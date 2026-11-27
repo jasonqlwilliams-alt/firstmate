@@ -41,6 +41,7 @@ cp "$REMOTE/state/parent-replies.status" "$SOURCE_BEFORE"
 
 cat > "$FAKEBIN/fake-ssh" <<'SH'
 #!/usr/bin/env bash
+[ "${FM_TEST_REMOTE_UNAVAILABLE:-0}" != 1 ] || exit 255
 while [ "$#" -gt 0 ]; do
   case "$1" in
     -o) shift 2 ;;
@@ -334,15 +335,49 @@ assert_no_grep 'done [key=retry-document]' "$PARENT/state/ios.status" \
 assert_no_grep 'blocked [key=remote-reply-document-ios]' "$PARENT/state/ios.status" \
   "local document storage failure raised a permanent remote refusal"
 rm -f "$retry_destination"
-remote_env "$ADAPTER" handle ios 8 "$RESULT_EIGHT" >/dev/null \
-  || fail "the document delta did not succeed after local storage recovered"
+commit_fakebin="$TMP_ROOT/commit-fakebin"
+mkdir "$commit_fakebin"
+cat > "$commit_fakebin/mv" <<'SH'
+#!/usr/bin/env bash
+case "${FM_TEST_BLOCK_CURSOR:-0}:${*: -1}" in 1:*/remote-replies/ios.cursor) exit 1 ;; esac
+command -p mv "$@"
+SH
+cat > "$commit_fakebin/rm" <<'SH'
+#!/usr/bin/env bash
+case "${FM_TEST_BLOCK_PENDING:-0}:${*: -1}" in 1:*/.remote-reply-ingest-ios.pending) exit 1 ;; esac
+command -p rm "$@"
+SH
+chmod +x "$commit_fakebin/mv" "$commit_fakebin/rm"
+if PATH="$commit_fakebin:$PATH" FM_TEST_BLOCK_CURSOR=1 remote_env "$ADAPTER" handle ios 8 "$RESULT_EIGHT" \
+  > "$TMP_ROOT/handle-cursor-fail.out" 2>&1; then
+  fail "reply handling acknowledged a batch whose cursor commit failed"
+fi
+assert_grep 'cannot commit remote reply cursor' "$TMP_ROOT/handle-cursor-fail.out" "fixture did not interrupt the cursor commit"
+assert_grep 'retry local storage' "$PARENT/state/ios.status" "the reply was not applied before the cursor failure"
+assert_absent "$PARENT/state/procevent-inbox/$SID.8.handled" "failed cursor commit acknowledged the capture"
+
+if PATH="$commit_fakebin:$PATH" FM_TEST_REMOTE_UNAVAILABLE=1 FM_TEST_BLOCK_PENDING=1 \
+  remote_env "$ADAPTER" handle ios 8 "$RESULT_EIGHT" \
+  > "$TMP_ROOT/handle-pending-fail.out" 2>&1; then
+  fail "reply handling acknowledged a batch whose pending marker could not be cleared"
+fi
+assert_grep 'cannot clear pending remote reply ingest' "$TMP_ROOT/handle-pending-fail.out" \
+  "receipt-backed recovery must reach marker cleanup without fetching the document"
+assert_absent "$PARENT/state/procevent-inbox/$SID.8.handled" "failed marker cleanup acknowledged the capture"
+retry_offset=$(LC_ALL=C wc -c < "$REMOTE/state/parent-replies.status" | tr -d ' ')
+assert_grep "offset=$retry_offset" "$PARENT/state/remote-replies/ios.cursor" \
+  "receipt-backed recovery did not advance the pending cursor"
+
+out=$(FM_TEST_REMOTE_UNAVAILABLE=1 remote_env "$ADAPTER" handle ios 8 "$RESULT_EIGHT") \
+  || fail "the committed receipt could not be recovered while transport was down"
+assert_contains "$out" 'ingested: ios appended=0' "receipt recovery applied the reply again"
+assert_present "$PARENT/state/procevent-inbox/$SID.8.handled" "receipt recovery did not acknowledge the capture"
+[ ! -L "$PARENT/state/.remote-reply-ingest-ios.pending" ] || fail "receipt recovery left the batch pending"
+pass "receipt-backed recovery finishes the local commit without remote transfer"
 assert_grep 'data/remote-secondmates/ios/data/reply/retry.md' "$PARENT/state/ios.status" \
   "the retried document pointer was not rewritten locally"
 cmp -s "$REMOTE/data/reply/retry.md" "$retry_destination" \
   || fail "the retried remote document was not copied byte-identically"
-retry_offset=$(LC_ALL=C wc -c < "$REMOTE/state/parent-replies.status" | tr -d ' ')
-assert_grep "offset=$retry_offset" "$PARENT/state/remote-replies/ios.cursor" \
-  "the recovered document delta did not advance the cursor"
 pass "local document storage failures remain retryable until delivery succeeds"
 
 # A remote mate cannot squat the decision keys this parent's pending-reply

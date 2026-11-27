@@ -1302,11 +1302,29 @@ test_failed_remote_batch_cannot_release_restart() {
   assert_no_grep 'fm-remote-secondmate-control.sh relaunch' "$dir/ssh.log" \
     "the failed batch sent a relaunch command"
 
+  cat > "$dir/fakebin/tail" <<'SH'
+#!/usr/bin/env bash
+command -p tail "$@" || exit "$?"
+case "${*: -1}" in */fake/mirror-result) exit 1 ;; esac
+SH
+  chmod +x "$dir/fakebin/tail"
+  if PATH="$dir/fakebin:$PATH" FM_HOME="$dir/home" FM_FAKE_DIR="$dir/fake" \
+    FM_FAKE_SSH_MODE=ok FM_SSH_BIN="$FM_TEST_SSH_BIN" \
+    "$ROOT/bin/fm-procevent-remote-reply.sh" ingest sm2 "$dir/fake/mirror-result" \
+    > "$dir/read-error.out" 2>&1; then
+    fail "replay committed after a failed payload read"
+  fi
+  assert_grep 'cannot read remote reply payload' "$dir/read-error.out" "replay did not report the payload read failure"
+  assert_absent "$dir/home/state/remote-replies/sm2.cursor" "a failed payload read advanced the cursor"
+  assert_no_grep 'blocked [corr=' "$dir/home/state/sm2.status" "a failed payload read published the blocker"
+
+  printf 'blocked ' >> "$dir/home/state/sm2.status"
   FM_HOME="$dir/home" FM_FAKE_DIR="$dir/fake" FM_FAKE_SSH_MODE=ok FM_SSH_BIN="$FM_TEST_SSH_BIN" \
     "$ROOT/bin/fm-procevent-remote-reply.sh" ingest sm2 "$dir/fake/mirror-result" \
     > "$dir/retry.out" 2>&1 || fail "the failed batch could not be replayed"$'\n'"$(cat "$dir/retry.out")"
   assert_contains "$(cat "$dir/retry.out")" 'ingested: sm2 appended=1' "replay must apply just the missing blocker"
-  assert_grep 'blocked [corr=' "$dir/home/state/sm2.status" "replay must publish the blocker"
+  grep -Eq '^blocked \[corr=[0-9a-f]{16}\]: one record was never written, see data/remote-secondmates/sm2/data/save-gap\.md$' \
+    "$dir/home/state/sm2.status" || fail "replay must publish the blocker as a complete status record"
   pass "an interrupted remote batch cannot authorize restart and can be replayed"
 }
 

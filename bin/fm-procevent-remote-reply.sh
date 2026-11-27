@@ -304,30 +304,58 @@ fetch_document() { # <id> <remote-relative> <result-var>
 # mirror exactly as a local secondmate would have written them. Newlines remain
 # framing rather than payload bytes, and blank separators are not carried into
 # the parent status stream.
-normalize_payload() { # <source> <destination>
-  LC_ALL=C tr '\000-\010\013-\037\177' '?' < "$1" > "$2"
+normalize_payload() { # <source>
+  LC_ALL=C tr '\000-\010\013-\037\177' '?' < "$1"
 }
 
 # The one place a line enters the parent status stream. A captured generation can
 # be replayed, so every append - a mirrored line or an escalation this adapter
 # raises itself - is at most once on exact bytes.
-# Returns 0 appended, 1 already present, 2 the write itself failed.
+# Returns 0 appended, 1 already present, 2 the append could not be completed.
 append_status_once() { # <status-file> <line>
-  grep -Fqx -- "$2" "$1" 2>/dev/null && return 1
-  printf '%s\n' "$2" >> "$1" || return 2
+  local file=$1 line=$2 last_byte grep_rc=0
+  if [ -e "$file" ] || [ -L "$file" ]; then
+    [ -f "$file" ] && [ ! -L "$file" ] || return 2
+    if [ -s "$file" ]; then
+      last_byte=$(set -o pipefail; tail -c 1 -- "$file" | LC_ALL=C od -An -tu1) || return 2
+      [ -n "$last_byte" ] || return 2
+      if [ "$last_byte" -ne 10 ]; then
+        printf ' [unterminated status line]\n' >> "$file" || return 2
+      fi
+    fi
+    LC_ALL=C grep -aFqx -- "$line" "$file" || grep_rc=$?
+    case "$grep_rc" in
+      0) return 1 ;;
+      1) ;;
+      *) return 2 ;;
+    esac
+  fi
+  printf '%s\n' "$line" >> "$file" || return 2
   return 0
 }
 
-cmd_ingest() {
-  local id=${1:-} result=${2:-} seq=${3:-} class blank payload normalized_payload schema status path from to from_hash to_hash payload_hash payload_bytes reason
-  local actual_bytes actual_hash line doc local_doc rewritten appended=0 cursor_already=0 lock pending status_file tmp
-  local fetch_rc append_rc undelivered=''
+ingest_cursor_at() { # <offset> <hash>
+  [ "$CURSOR_OFFSET" -eq "$1" ] && [ "$CURSOR_HASH" = "$2" ]
+}
+
+commit_ingest() { # <id> <pending> <from-offset> <from-hash> <to-offset> <to-hash>
+  local id=$1 pending=$2 from=$3 from_hash=$4 to=$5 to_hash=$6
+  if ! ingest_cursor_at "$to" "$to_hash"; then
+    ingest_cursor_at "$from" "$from_hash" || die "result does not continue the current cursor for $id"
+    write_cursor "$id" "$to" "$to_hash" || die "cannot commit remote reply cursor"
+  fi
+  rm -f -- "$pending" || die "cannot clear pending remote reply ingest for $id"
+}
+
+cmd_ingest() (
+  local id=${1:-} result=${2:-} seq=${3:-} class blank payload normalized_payload schema path from to from_hash to_hash payload_hash payload_bytes reason
+  local actual_bytes actual_hash line doc local_doc rewritten appended=0 lock='' pending status_file tmp
+  local fetch_rc append_rc undelivered='' payload_end=$'\034' payload_read=0
   validate_id "$id"
   [ -f "$result" ] && [ ! -L "$result" ] || die "result file is unavailable or unsafe: $result"
   class=$(classify_result "$result")
   [ "$class" != malformed ] || die "remote reply result is malformed"
   schema=$(result_field "$result" schema) || die "result schema is ambiguous"
-  status=$(result_field "$result" status) || die "result status is ambiguous"
   path=$(result_field "$result" path) || die "result path is ambiguous"
   from=$(result_field "$result" from_offset) || die "result start offset is ambiguous"
   to=$(result_field "$result" to_offset) || die "result end offset is ambiguous"
@@ -345,45 +373,47 @@ cmd_ingest() {
   blank=$(LC_ALL=C awk '$0 == "" { print NR; exit }' "$result")
   case "$blank" in ''|*[!0-9]*) die "result has no payload boundary" ;; esac
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-remote-reply-ingest.XXXXXX") || die "cannot create ingest staging directory"
-  trap 'rm -rf -- "$tmp"' EXIT
+  trap 'if [ -n "$lock" ]; then fm_lock_release "$lock"; fi; rm -rf -- "$tmp"' EXIT
   payload="$tmp/payload"
-  tail -n "+$((blank + 1))" "$result" > "$payload"
-  actual_bytes=$(LC_ALL=C wc -c < "$payload" | tr -d ' ')
-  actual_hash=$(sha256_file "$payload")
+  tail -n "+$((blank + 1))" "$result" > "$payload" || die "cannot read remote reply payload"
+  actual_bytes=$(LC_ALL=C wc -c < "$payload") || die "cannot measure remote reply payload"
+  actual_hash=$(set -o pipefail; sha256_file "$payload") || die "cannot hash remote reply payload"
   [ "$actual_bytes" -eq "$payload_bytes" ] && [ "$actual_hash" = "$payload_hash" ] \
     || die "result payload bytes do not match its committed digest"
-  normalized_payload="$tmp/normalized-payload"
-  normalize_payload "$payload" "$normalized_payload" || die "cannot normalize remote reply payload"
+  normalized_payload=$(normalize_payload "$payload" && printf '%s' "$payload_end") \
+    || die "cannot normalize remote reply payload"
+  if [ "$class" = delta ]; then
+    [[ "$normalized_payload" == *$'\n'"$payload_end" ]] || die "delta result has no complete payload"
+  fi
   status_file="$STATE/$id.status"
   mkdir -p "$STATE" || die "cannot create parent state directory"
   [ ! -L "$status_file" ] || die "parent status log is a symlink"
   lock=$(secondmate_reply_ingest_lock_path "$STATE" "$id")
   fm_lock_acquire_wait "$lock" || die "cannot lock remote reply ingest for $id"
   read_cursor "$id"
-  if [ "$CURSOR_OFFSET" -eq "$to" ] && [ "$CURSOR_HASH" = "$to_hash" ]; then
-    cursor_already=1
-  elif [ "$CURSOR_OFFSET" -ne "$from" ] || [ "$CURSOR_HASH" != "$from_hash" ]; then
-    die "result does not continue the current cursor for $id"
-  fi
+  ingest_cursor_at "$to" "$to_hash" || ingest_cursor_at "$from" "$from_hash" \
+    || die "result does not continue the current cursor for $id"
   if [ "$class" = continuity-broken ]; then
     line="blocked [key=remote-reply-continuity-$id]: remote reply continuity broke for $id ($reason)"
     append_rc=0
     append_status_once "$status_file" "$line" || append_rc=$?
-    [ "$append_rc" -ne 2 ] || { fm_lock_release "$lock"; die "cannot append continuity escalation"; }
-    fm_lock_release "$lock"
+    [ "$append_rc" -ne 2 ] || die "cannot append continuity escalation"
     printf 'continuity-broken: %s (%s)\n' "$id" "$reason"
     return 3
   fi
-  [ "$status" = delta ] && [ "$payload_bytes" -gt 0 ] || { fm_lock_release "$lock"; die "delta result has no payload"; }
   pending=$(secondmate_reply_ingest_pending_path "$STATE" "$id")
   if [ -e "$pending" ] || [ -L "$pending" ]; then
     [ "$(readlink "$pending")" = "$to:$to_hash" ] \
-      || { fm_lock_release "$lock"; die "another remote reply delta is incomplete for $id"; }
+      || die "another remote reply delta is incomplete for $id"
   else
     ln -s -- "$to:$to_hash" "$pending" \
-      || { fm_lock_release "$lock"; die "cannot mark remote reply ingest pending for $id"; }
+      || die "cannot mark remote reply ingest pending for $id"
   fi
-  while IFS= read -r line || [ -n "$line" ]; do
+  while IFS= read -r line; do
+    if [ "$line" = "$payload_end" ]; then
+      payload_read=1
+      break
+    fi
     [ -n "$line" ] || continue
     rewritten=$line
     while IFS= read -r doc; do
@@ -398,57 +428,62 @@ cmd_ingest() {
         continue
       fi
       [ "$fetch_rc" -ne "$SSH_UNAVAILABLE" ] \
-        || { fm_lock_release "$lock"; die "remote transport was unavailable while fetching $doc"; }
+        || die "remote transport was unavailable while fetching $doc"
       [ "$fetch_rc" -eq 0 ] \
-        || { fm_lock_release "$lock"; die "could not store referenced remote document: $doc"; }
+        || die "could not store referenced remote document: $doc"
       rewritten=${rewritten//"$doc"/"$local_doc"}
     done < <(printf '%s\n' "$line" | grep -Eo 'data/[A-Za-z0-9._/-]+\.md' | awk '!seen[$0]++')
     append_rc=0
     append_status_once "$status_file" "$rewritten" || append_rc=$?
-    [ "$append_rc" -ne 2 ] || { fm_lock_release "$lock"; die "cannot append remote reply"; }
+    [ "$append_rc" -ne 2 ] || die "cannot append remote reply"
     [ "$append_rc" -ne 0 ] || appended=$((appended + 1))
-  done < "$normalized_payload"
+  done <<< "$normalized_payload"
+  [ "$payload_read" -eq 1 ] || die "cannot read complete remote reply payload"
   if [ -n "$undelivered" ]; then
     line="blocked [key=remote-reply-document-$id]: remote documents did not transfer for $id ($undelivered)"
     append_rc=0
     append_status_once "$status_file" "$line" || append_rc=$?
-    [ "$append_rc" -ne 2 ] || { fm_lock_release "$lock"; die "cannot append document escalation"; }
+    [ "$append_rc" -ne 2 ] || die "cannot append document escalation"
     [ "$append_rc" -ne 0 ] || appended=$((appended + 1))
   fi
   while IFS= read -r corr; do
     [ -n "$corr" ] || continue
     fm_pending_reply_try_resolve "$STATE" "$corr" "$status_file" >/dev/null 2>&1 || true
-  done < <(grep -Eo 'corr=[A-Fa-f0-9]{16}' "$normalized_payload" | cut -d= -f2- | tr 'A-F' 'a-f' | awk '!seen[$0]++')
+  done < <(grep -Eo 'corr=[A-Fa-f0-9]{16}' <<< "$normalized_payload" | cut -d= -f2- | tr 'A-F' 'a-f' | awk '!seen[$0]++')
   if [ -n "$seq" ]; then
     write_ingest_receipt "$id" "$seq" "$result" \
-      || { fm_lock_release "$lock"; die "cannot commit remote reply ingestion receipt"; }
+      || die "cannot commit remote reply ingestion receipt"
   fi
-  if [ "$cursor_already" -eq 0 ]; then
-    write_cursor "$id" "$to" "$to_hash" || { fm_lock_release "$lock"; die "cannot commit remote reply cursor"; }
-  fi
-  rm -f -- "$pending" || { fm_lock_release "$lock"; die "cannot clear pending remote reply ingest for $id"; }
-  fm_lock_release "$lock"
-  trap - EXIT
-  rm -rf -- "$tmp"
+  commit_ingest "$id" "$pending" "$from" "$from_hash" "$to" "$to_hash"
   printf 'ingested: %s appended=%s offset=%s\n' "$id" "$appended" "$to"
-}
+)
+
+finish_receipted_ingest() ( # <id> <result>
+  local id=$1 result=$2 lock pending from from_hash to to_hash
+  to=$(result_field "$result" to_offset) || die "result end offset is ambiguous"
+  to_hash=$(result_field "$result" to_prefix_sha256) || die "result end hash is ambiguous"
+  lock=$(secondmate_reply_ingest_lock_path "$STATE" "$id")
+  fm_lock_acquire_wait "$lock" || die "cannot lock remote reply ingest for $id"
+  trap 'fm_lock_release "$lock"' EXIT
+  pending=$(secondmate_reply_ingest_pending_path "$STATE" "$id")
+  if [ "$(readlink "$pending" 2>/dev/null)" = "$to:$to_hash" ]; then
+    from=$(result_field "$result" from_offset) || die "result start offset is ambiguous"
+    from_hash=$(result_field "$result" from_prefix_sha256) || die "result start hash is ambiguous"
+    read_cursor "$id"
+    commit_ingest "$id" "$pending" "$from" "$from_hash" "$to" "$to_hash"
+  fi
+  printf 'ingested: %s appended=0 offset=%s\n' "$id" "$to"
+)
 
 cmd_handle_locked() {
-  local id=${1:-} seq=${2:-} result=${3:-} sid class rc=0 to to_hash pending
+  local id=${1:-} seq=${2:-} result=${3:-} sid class rc=0
   validate_id "$id"
   case "$seq" in ''|*[!0-9]*) die "sequence must be a nonnegative integer" ;; esac
   sid=$(source_id "$id")
   class=$(classify_result "$result")
   [ "$class" != malformed ] || die "remote reply result is malformed"
   if ingest_receipt_matches "$id" "$seq" "$result"; then
-    to=$(result_field "$result" to_offset) || die "result end offset is ambiguous"
-    to_hash=$(result_field "$result" to_prefix_sha256) || die "result end hash is ambiguous"
-    pending=$(secondmate_reply_ingest_pending_path "$STATE" "$id")
-    if [ "$(readlink "$pending" 2>/dev/null)" = "$to:$to_hash" ]; then
-      cmd_ingest "$id" "$result" "$seq" || rc=$?
-    else
-      printf 'ingested: %s appended=0 offset=%s\n' "$id" "$to"
-    fi
+    finish_receipted_ingest "$id" "$result" || rc=$?
   else
     cmd_ingest "$id" "$result" "$seq" || rc=$?
   fi
