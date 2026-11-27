@@ -1146,9 +1146,9 @@ fm_procevent_pending_remove() {  # <inbox> <id.sequence>
   rm -f -- "$1/.pending/$2"
 }
 
-fm_procevent_pending_prepare() {  # <inbox>
-  local inbox=$1 result base rc
-  if fm_workset_scan_due "$inbox" "$inbox/.pending"; then
+fm_procevent_pending_prepare() {  # <state> <inbox>
+  local state=$1 inbox=$2 result base id seq rc
+  if fm_workset_scan_due "$inbox" "$inbox/.pending" .legacy-checked-v2; then
     :
   else
     rc=$?
@@ -1157,9 +1157,12 @@ fm_procevent_pending_prepare() {  # <inbox>
   fi
   for result in "$inbox"/*.result; do
     [ -f "$result" ] && [ ! -L "$result" ] || continue
-    [ -e "${result%.result}.handled" ] && continue
     base=${result##*/}
-    fm_procevent_pending_add "$inbox" "${base%.result}" \
+    base=${base%.result}
+    id=${base%.*}
+    seq=${base##*.}
+    fm_procevent_is_handled "$state" "$id" "$seq" "$result" && continue
+    fm_procevent_pending_add "$inbox" "$id.$seq" \
       || { fm_workset_scan_abort; return 1; }
   done
   if [ ! -f "$inbox/.pending/.ready-v1" ]; then
@@ -1167,7 +1170,7 @@ fm_procevent_pending_prepare() {  # <inbox>
       || { [ -f "$inbox/.pending/.ready-v1" ] && [ ! -L "$inbox/.pending/.ready-v1" ]; } \
       || { fm_workset_scan_abort; return 1; }
   fi
-  fm_workset_scan_complete "$inbox/.pending"
+  fm_workset_scan_complete "$inbox/.pending" .legacy-checked-v2
 }
 
 # fm_procevent_pending <state>
@@ -1178,11 +1181,11 @@ fm_procevent_pending_prepare() {  # <inbox>
 # it; this is what makes a restart between publication and handling recover
 # instead of silently losing the result.
 fm_procevent_pending() {
-  local state=$1 inbox result base seq candidate scan_dir indexed=1
+  local state=$1 inbox result id seq candidate scan_dir indexed=1
   inbox=$(fm_procevent_inbox_dir "$state")
   [ -d "$inbox" ] || return 0
   scan_dir="$inbox/.pending"
-  if ! fm_procevent_pending_prepare "$inbox"; then
+  if ! fm_procevent_pending_prepare "$state" "$inbox"; then
     scan_dir=$inbox
     indexed=0
   fi
@@ -1194,13 +1197,13 @@ fm_procevent_pending() {
       case "$candidate" in *.result) result=$candidate ;; *) continue ;; esac
     fi
     [ -f "$result" ] && [ ! -L "$result" ] || continue
-    if [ -e "${result%.result}.handled" ]; then
+    id=$(fm_procevent_result_source_id "$result")
+    seq=$(fm_procevent_result_sequence "$result")
+    case "$seq" in ''|*[!0-9]*) continue ;; esac
+    if fm_procevent_is_handled "$state" "$id" "$seq" "$result"; then
       [ "$indexed" != 1 ] || fm_procevent_pending_remove "$inbox" "${candidate##*/}" || true
       continue
     fi
-    base=${result%.result}
-    seq=${base##*.}
-    case "$seq" in ''|*[!0-9]*) continue ;; esac
     printf '%s\t%s\n' "$seq" "$result"
   done | sort -n -k1,1 -k2,2 | cut -f2-
 }
@@ -1226,10 +1229,57 @@ fm_procevent_handled_marker() {
   printf '%s/%s.%s.handled\n' "$(fm_procevent_inbox_dir "$1")" "$2" "$3"
 }
 
-# fm_procevent_is_handled <state> <source-id> <sequence>
+fm_procevent_bearings_assignments() {  # <result> <id>
+  local result=$1 id=$2 tools board board_id owner
+  [[ "$id" =~ ^lavish-[0-9a-f]{16}$ ]] || return 0
+  [ -f "$result" ] && [ ! -L "$result" ] || return 0
+  tools=$(dirname "${BASH_SOURCE[0]}")
+  board=$(FM_HOME="${FM_HOME:-$tools/..}" "$tools/fm-bearings-board.sh" path) || return 1
+  board_id=$("$tools/fm-procevent-lavish.sh" source-id "$board" --allow-missing 2>/dev/null) || board_id=''
+  if [ "$id" != "$board_id" ] && ! LC_ALL=C grep -Fq 'fm-bearings-assignment.v1' "$result"; then
+    return 0
+  fi
+  owner=$(fm_procevent_result_adapter "$result") || {
+    printf 'error: cannot verify the Bearings capture adapter: %s\n' "$id" >&2
+    return 1
+  }
+  [ "$owner" = lavish ] || {
+    printf 'error: Bearings feedback has an unexpected capture adapter: %s\n' "$id" >&2
+    return 1
+  }
+  "$tools/fm-procevent-lavish.sh" assignments-complete "$result"
+}
+
+fm_procevent_bearings_handled_proof() {  # <result> <id> <seq> [is-handled|handled]
+  local result=$1 id=$2 tools assignments digest mode=${4:-is-handled}
+  [[ "$id" =~ ^lavish-[0-9a-f]{16}$ ]] || return 0
+  assignments=$(fm_procevent_bearings_assignments "$result" "$id") || return 1
+  [ -n "$assignments" ] || return 0
+  tools=$(dirname "${BASH_SOURCE[0]}")
+  digest=$(
+    { cat "${result%.result}.adapter" && printf '\0' && cat "$result"; } \
+      | perl -MDigest::SHA -e 'print Digest::SHA->new(256)->addfile(*STDIN)->hexdigest'
+  ) || return 1
+  if FM_HOME="${FM_HOME:-$tools/..}" "$tools/fm-bearings-assignment.py" \
+      "$mode" "$id" "$3" "$digest"; then
+    return 0
+  fi
+  printf '%s\n' "$assignments" >&2
+  printf 'error: Bearings helper requests require protected outcomes from trusted chat before acknowledgement.\n' >&2
+  return 1
+}
+
+# fm_procevent_is_handled <state> <source-id> <sequence> [result-path]
 fm_procevent_is_handled() {
-  local marker; marker=$(fm_procevent_handled_marker "$1" "$2" "$3")
-  [ -f "$marker" ] && [ ! -L "$marker" ]
+  local marker result=${4-}
+  if [ -n "$result" ]; then
+    marker=${result%.result}.handled
+  else
+    marker=$(fm_procevent_handled_marker "$1" "$2" "$3")
+    result=${marker%.handled}.result
+  fi
+  [ -f "$marker" ] && [ ! -L "$marker" ] || return 1
+  fm_procevent_bearings_handled_proof "$result" "$2" "$3" 2>/dev/null
 }
 
 # fm_procevent_mark_handled <state> <source-id> <sequence>
@@ -1256,6 +1306,7 @@ fm_procevent_mark_handled() {
   adapter_file="$inbox/$id.$seq.adapter"
   [ -f "$result" ] && [ ! -L "$result" ] || return 2
   [ -f "$adapter_file" ] && [ ! -L "$adapter_file" ] || return 2
+  fm_procevent_bearings_handled_proof "$result" "$id" "$seq" || return 2
   marker=$(fm_procevent_handled_marker "$state" "$id" "$seq")
   [ ! -L "$marker" ] || return 2
   tmp=$(umask 077; mktemp "$inbox/.handled.XXXXXX") || return 2

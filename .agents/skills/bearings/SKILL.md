@@ -168,28 +168,19 @@ Route the remaining board actions yourself:
 
 #### Charted Next helper requests
 
-For each helper request, resolve the captured task id and owner to the authoritative backlog record, verify it is still queued with an unmet start condition, and verify the selected role against the current eligible roster for the canonical configured inbox as described above.
-If the task, owner, role, inbox, or unmet condition cannot be confirmed, report what prevented routing.
-Treat the board submission as a request to seek authorization.
-Preview the advisory note in trusted chat with the exact task, owner, recipient role, and prerequisite information to be shared, including any open blocker.
-Ask whether to send that note and end the turn with the wake pending.
-Wait for a separate explicit confirmation from the captain in trusted chat before publishing.
-Keep any drafts or pending confirmation state private and outside the delivery inbox.
-After receiving that confirmation in the trusted chat, check the task again in the owner's authoritative backlog immediately before sending.
-Send only if the task is still queued with a specific unmet start condition, the task, owner, role, and information to share still match the confirmation, and the role is still eligible at the same canonical configured inbox.
-If any check fails, report what prevented routing and skip the send.
-Firstmate sends the confirmed advisory note through that verified inbox with the confirmed id as `role_target`, asking the role to help with the confirmed prerequisites and return evidence or recommendations.
-Include the source id, sequence, and request's position in the `assignments` output with the task identity in its provenance.
-Check that provenance before resending an individual request from a replayed capture.
+Treat the board submission as a request to open an action in the trusted chat host.
+Request a preview through `bin/fm-bearings-assignment.py` using the capture's source, sequence, and one-based assignment position.
+The trusted chat host presents the saved draft and accepts an explicit confirm or decline for that draft.
+Leave the capture pending when the protected endpoint or authenticated chat action is unavailable and report the reason.
+After the trusted action records confirmation, invoke the publisher with the request ID.
+Use the host's recorded action status for publication and acknowledgement.
 The helper's response is input for Firstmate to verify against the task's existing gates.
 The assignment and the response carry no authority to close or release a hold, change prerequisites, or dispatch the task.
 
 #### Acknowledge the board wake
 
-Keep the wake pending while any decoded helper request awaits confirmation.
-After every helper request and all other captured actions have been handled, acknowledge the wake with `bin/fm-procevent.sh handled <source-id> <sequence> --assignments-resolved` if the capture contained decoded helper requests.
-For a capture without decoded helper requests, use the ordinary `handled` command in `process-event-sources` after handling all captured actions.
-Report acknowledgement only after the command succeeds with `handled:` or `already-handled:`.
+Handle the other captured actions before invoking the ordinary `handled` command in `process-event-sources`.
+A helper capture stays pending until the protected publisher has an outcome for each request and the complete capture can be acknowledged.
 Leave the supervised listener in place for later submissions while the session is live.
 
 After handling, rebuild the board from a fresh snapshot with plain `build <data.json>` so acted-on items leave Captain's Call.

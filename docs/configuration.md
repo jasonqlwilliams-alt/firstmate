@@ -292,8 +292,41 @@ For URGENT-ALERT packets, an absent, empty, or unreadable file or a non-absolute
 The first non-comment, non-blank line is the directory path.
 The same inbox path is the Eleusis publish plane for `bin/fm-system-state-card.sh`: when configured, that generator drops a named-C: packet asking Eleusis to write Packet Router `Evidence/SYSTEM_STATE.md`.
 `bin/fm-urgent-alert.sh` remains the owner of URGENT-ALERT packets; the system-state script header owns its own packet shape and no-op when the inbox is absent.
-To make Continuum helper roles available on Charted Next, configure an existing `inbox/new` directory with eligible recipient roles listed in `registry/SEATS.md` under the same Packet Router root.
-See [Bearings usage](../README.md#built-in-skills).
+Charted Next helper requests use the same Packet Router transport through [Bearings assignment routing](#bearings-assignment-routing).
+
+## Bearings assignment routing
+
+Routing is disabled by default for every chat surface and backlog owner.
+The Bearings board can capture a request while routing is unavailable.
+An enabled surface and owner need a separately deployed protected publisher with a root-owned endpoint record bound to the originating home.
+The publisher's enablement record binds the surface, originating home, and owner to their respective verification evidence for authenticated confirmation, exact request binding, the owner write barrier, publication, and acknowledgement.
+The supervisor client uses locally authenticated Unix socket peer credentials to identify the protected publisher and supports only preview, publish, status, and capture acknowledgement operations.
+
+The chat host presents the draft stored by the publisher and records a separate authenticated human confirmation or decline through host-owned ingress.
+Prove that the model cannot invoke that ingress through browser control, pane input, synthetic user messages, ordinary hold intake, or transcript text.
+Prove that the model cannot write the publisher ledger, canonical Packet Router inbox, or parent routing storage through any alias or alternate mount.
+The deployment must preserve URGENT-ALERT and system-state publishing through narrowly typed operations with fixed packet kinds and destinations.
+Each enabled owner must provide a current authoritative backlog and destination and retain its writer barrier through packet installation.
+Cache-only, uncoordinated, and unavailable owners are ineligible for enablement.
+For remote owners the protected operation must run on the owner side with both the barrier and verified destination available for the entire commit.
+
+The protected host integration is provided by `bin/fm_bearings_assignment.py`.
+Its enablement store reads versioned, scope-bound records and verifies the actual content of each referenced evidence file.
+The host supplies capture reads, the same source lock used by the process-event runner, the protected marker commit, and verification evidence owned independently of the model.
+It must preserve the immutability of each durable capture generation.
+The runner's capture digest covers the adapter sidecar bytes, one NUL byte, and the result bytes, in that order.
+It also supplies the owner-local backlog and routing adapter holding verified roster and destination state stable across commit.
+When the Markdown adapter is used, all writers must honor the canonical tasks-axi writer lock, including routine commands, lifecycle transitions, handoff, dependencies, and any stale-lock recovery.
+Use owner-local permission controls for unmanaged writers and manual editing.
+The Markdown adapter uses the backing file revision as the task generation, so a write to the same backlog requires a new preview.
+The publisher takes its own publication serialization before the backlog writer barrier and takes no task control or metadata locks while the barrier is held.
+Acknowledgement takes the source lock before the protected ledger transaction.
+
+The trusted chat host displays the publisher's committed action status.
+A publication receipt records delivery to `inbox/new`.
+The handled acknowledgement requires a protected publication receipt, explicit decline, or verified stale result for every request in the complete capture.
+Delivery outcomes that cannot be established after a possible installation remain pending.
+Firstmate ships the protected host interface and refuses routing until a verified host deployment supplies it.
 
 ## Bearings detail canvas export (config/bearings-canvas-dir)
 

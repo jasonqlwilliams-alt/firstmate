@@ -78,9 +78,9 @@
 #            twice. Until this is called, the result stays eligible for
 #            bounded re-announcement on every reconcile. Marking a result
 #            handled does not retire its source registration or claim.
-#            Bearings results with decoded helper requests require
-#            --assignments-resolved after the supervisor resolves every
-#            request under the Bearings skill's trusted-chat procedure.
+#            Bearings helper requests require protected outcomes for all
+#            requests. The legacy --assignments-resolved flag is accepted
+#            for compatibility and grants no authority.
 # retire     Drop a registration, stop a runner this home owns, release the claim.
 #            Idempotent, and still the supported explicit path after a source has
 #            already retired itself on its adapter's terminal verdict. Existing
@@ -93,6 +93,7 @@
 # sweep-home Retire a bounded snapshot of this home's registrations and owned
 #            claims, then refuse unless no registration, runner record, or owned
 #            claim remains. Used by supported Firstmate home retirement.
+#            Pending or incomplete Bearings assignments refuse home retirement.
 # binding-retirement-preflight
 #            Refuse while an extension registration or unhandled captured result
 #            still owns the exact enabled binding digest. Called by the tracked
@@ -1638,35 +1639,23 @@ cmd_classify() {
   "$script" classify "$result"
 }
 
-check_handled_assignments() {  # <source-id> <sequence>
-  local id=$1 seq=$2 result board board_id assignments
-  local adapter="$SCRIPT_DIR/fm-procevent-lavish.sh"
-  result="$(fm_procevent_inbox_dir "$STATE")/$id.$seq.result"
-  [ "$(fm_procevent_result_adapter "$result")" = lavish ] || return 0
-  board=$(FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-bearings-board.sh" path) || return 1
-  board_id=$("$adapter" source-id "$board" 2>/dev/null) || return 0
-  [ "$id" = "$board_id" ] || return 0
-  assignments=$("$adapter" assignments "$result") || return 1
-  [ -n "$assignments" ] || return 0
-  printf '%s\n' "$assignments" >&2
-  printf 'error: Bearings helper requests are pending. Follow the Bearings skill and seek confirmation for eligible requests in trusted chat before acknowledging this wake.\n' >&2
-  return 1
-}
-
 cmd_handled() {
-  local id=${1-} seq=${2-} status
+  local id=${1-} seq=${2-} result protected status
   if [ "$#" -ne 2 ] && { [ "$#" -ne 3 ] || [ "$3" != --assignments-resolved ]; }; then
     usage
   fi
   fm_procevent_source_id_valid "$id" || die "source id must be path-safe: $id"
   case "$seq" in ''|*[!0-9]*) die "sequence must be a nonnegative integer: $seq" ;; esac
   owner_lease_refresh
-  fm_procevent_source_lock_acquire "$id" || die "cannot lock source: $id"
-  if [ "$#" -eq 2 ] && ! fm_procevent_is_handled "$STATE" "$id" "$seq" &&
-      ! check_handled_assignments "$id" "$seq"; then
-    fm_procevent_source_lock_release "$id"
-    return 1
+  result="$(fm_procevent_inbox_dir "$STATE")/$id.$seq.result"
+  # For assignments, the protected publisher acquires the source lock and
+  # commits the exact marker itself. Do not hold it during this request.
+  protected=$(fm_procevent_bearings_handled_proof "$result" "$id" "$seq" handled) || return 1
+  if [ -n "$protected" ]; then
+    printf '%s: %s %s\n' "$protected" "$id" "$seq"
+    return 0
   fi
+  fm_procevent_source_lock_acquire "$id" || die "cannot lock source: $id"
   fm_procevent_mark_handled "$STATE" "$id" "$seq"
   status=$?
   fm_procevent_source_lock_release "$id"
@@ -1866,8 +1855,17 @@ sweep_retire_source() {  # <source-id>
 }
 
 cmd_sweep_home() {
-  local preflight_only=${1-} path id owner attempted=0 failed=0
+  local preflight_only=${1-} path id owner seq assignments attempted=0 failed=0
   [ -z "$preflight_only" ] || [ "$preflight_only" = --preflight ] || usage
+  for path in "$(fm_procevent_inbox_dir "$STATE")"/*.result; do
+    [ -f "$path" ] && [ ! -L "$path" ] || continue
+    id=$(fm_procevent_result_source_id "$path")
+    seq=$(fm_procevent_result_sequence "$path")
+    fm_procevent_is_handled "$STATE" "$id" "$seq" "$path" && continue
+    if ! assignments=$(fm_procevent_bearings_assignments "$path" "$id") || [ -n "$assignments" ]; then
+      die "home retirement found pending Bearings feedback: $id $seq"
+    fi
+  done
   SWEEP_IDS=$'\n'
   for path in "$REG"/*.source; do
     if [ -e "$path" ] || [ -L "$path" ]; then
@@ -1980,7 +1978,7 @@ cmd_list() {
 }
 
 cmd_binding_retirement_preflight() {
-  local digest=${1-} rec id owner_state result
+  local digest=${1-} rec id seq owner_state result
   if [ "$#" -ne 1 ] || ! fm_procevent_digest_valid "$digest"; then
     die "binding-retirement-preflight requires one binding digest"
   fi
@@ -2006,7 +2004,9 @@ cmd_binding_retirement_preflight() {
     if [ -e "${result%.result}.handled" ] || [ -L "${result%.result}.handled" ]; then
       [ -f "${result%.result}.handled" ] && [ ! -L "${result%.result}.handled" ] \
         || die "binding retirement found unsafe handled-result state: ${result##*/}"
-      continue
+      id=$(fm_procevent_result_source_id "$result")
+      seq=$(fm_procevent_result_sequence "$result")
+      fm_procevent_is_handled "$STATE" "$id" "$seq" "$result" && continue
     fi
     fm_procevent_result_extension_load "$result"
     owner_state=$?

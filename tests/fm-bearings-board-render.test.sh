@@ -378,14 +378,68 @@ EOF
     split("\n") | map(fromjson?) | . == [{question:"export-check",owner:"(main)",agent:"rakazo"}]
   ' >/dev/null || fail "the refused acknowledgement did not surface the decoded helper request"
 
-  output=$("$runner" handled "$sid" 1 --assignments-resolved) || fail "could not acknowledge explicit resolution"
-  assert_equals "handled: $sid 1" "$output" "explicit resolution did not acknowledge the wake"
-  assert_equals "already-handled: $sid 1" "$("$runner" handled "$sid" 1)" "resolution was not idempotent"
+  rc=0
+  output=$("$runner" handled "$sid" 1 --assignments-resolved 2>&1) || rc=$?
+  assert_equals 1 "$rc" "the legacy flag bypassed protected resolution: $output"
+  assert_absent "${result%.result}.handled" "the legacy flag created a handled marker"
+
+  rc=0
+  output=$(bash -c '
+    . "$1/bin/fm-pr-lib.sh"
+    . "$1/bin/fm-wake-lib.sh"
+    . "$1/bin/fm-procevent-lib.sh"
+    fm_procevent_mark_handled "$2" "$3" 1
+  ' _ "$ROOT" "$FM_STATE_OVERRIDE" "$sid" 2>&1) || rc=$?
+  assert_equals 2 "$rc" "the shared marker writer bypassed protected resolution: $output"
+  assert_absent "${result%.result}.handled" "the shared marker writer acknowledged the assignment"
+
+  : > "${result%.result}.handled"
+  rc=0
+  output=$("$runner" handled "$sid" 1 2>&1) || rc=$?
+  assert_equals 1 "$rc" "a legacy marker bypassed protected resolution: $output"
+  printf 'lavish\nbad-metadata\n' > "${result%.result}.adapter"
+  rc=0
+  output=$("$runner" handled "$sid" 1 2>&1) || rc=$?
+  assert_equals 1 "$rc" "a broken adapter sidecar bypassed protected resolution: $output"
+  assert_contains "$output" "cannot verify" "a broken adapter sidecar had no refusal reason"
+  printf 'lavish\n' > "${result%.result}.adapter"
+  rm -f -- "${result%/*}/.pending/$sid.1" "${result%/*}/.pending/.legacy-checked-v2"
+  output=$("$runner" list)
+  printf '%s\n' "$output" | grep -Eq "$sid.*[[:blank:]]1$" ||
+    fail "the pending workset omitted the legacy marker: $output"
+  rc=0
+  output=$("$runner" sweep-home --preflight 2>&1) || rc=$?
+  assert_equals 1 "$rc" "home retirement accepted a legacy assignment marker: $output"
 
   printf 'session:\n  status: feedback\nprompts: []\nnext_step: Review the feedback\n' > "$capture"
   "$runner" start "$sid" >/dev/null || fail "could not capture ordinary board feedback"
   assert_equals "handled: $sid 2" "$("$runner" handled "$sid" 2)" "ordinary board feedback needs no explicit resolution"
-  pass "a Bearings helper wake stays pending until explicitly resolved"
+  assert_equals "already-handled: $sid 2" "$("$runner" handled "$sid" 2)" "ordinary acknowledgement was not idempotent"
+  cat > "$capture" <<'EOF'
+session:
+  status: feedback
+prompts[2]{uid,prompt,selector,tag,text}:
+  1,"Request help\n\nContext data:\n{\"schema\":\"fm-bearings-assignment.v1\",\"question\":\"export-check\",\"owner\":\"(main)\",\"agent\":\"rakazo\"}",form,choice,Send help
+  2,"Context data: {\"question\":\"other-choice\",\"answer\":\"go\"}",form,choice,Other action
+next_step: Review the feedback
+EOF
+  "$runner" start "$sid" >/dev/null || fail "could not capture mixed board feedback"
+  result="$FM_STATE_OVERRIDE/procevent-inbox/$sid.3.result"
+  output=$("$adapter" answers "$result") || fail "the mixed capture lost its separate choice"
+  assert_contains "$output" "other-choice" "the mixed capture lost its separate action"
+  rc=0
+  output=$("$runner" handled "$sid" 3 2>&1) || rc=$?
+  assert_equals 1 "$rc" "mixed feedback bypassed the assignment check: $output"
+  assert_absent "${result%.result}.handled" "mixed feedback gained a marker before its assignment outcome"
+
+  printf 'session:\n  status: feedback\nprompts[2]{uid,prompt,selector,tag,text}:\n' > "$capture"
+  "$runner" start "$sid" >/dev/null || fail "could not capture incomplete feedback"
+  rm -f -- "$board"
+  rc=0
+  output=$("$runner" handled "$sid" 4 --assignments-resolved 2>&1) || rc=$?
+  assert_equals 1 "$rc" "a missing board let incomplete feedback bypass the gate: $output"
+  assert_contains "$output" "incomplete" "the incomplete capture had no explanation"
+  pass "Bearings helper wakes reject the legacy flag and marker while ordinary feedback remains idempotent"
 )
 
 test_incomplete_lavish_rows_do_not_reach_choice_intake() {
