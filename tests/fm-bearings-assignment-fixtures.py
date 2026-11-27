@@ -12,7 +12,9 @@ import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
+from datetime import datetime
 from pathlib import Path
+from unittest.mock import patch
 
 from fm_bearings_assignment import (
     EnablementStore, LavishCaptures, Publisher, SupervisorEndpoint, TasksAxiBacklog,
@@ -56,6 +58,7 @@ class FixtureHost:
         self.permitted = True
         self.failure = None
         self.on_read = None
+        self.on_stage = None
         self.on_install = None
         self.note_override = None
         self.mutate("add", "prep", "Gather prerequisites")
@@ -158,11 +161,21 @@ class FixtureHost:
                 def fail_stage(_payload):
                     raise OSError("stage failed")
                 destination.stage = fail_stage
-            elif self.on_install:
+            elif self.on_stage:
+                original_stage = destination.stage
+
+                @contextmanager
+                def stage(payload):
+                    with original_stage(payload) as filename:
+                        self.on_stage()
+                        yield filename
+
+                destination.stage = stage
+            if self.on_install:
                 original = destination.install
 
-                def install(stage, packet_id):
-                    original(stage, packet_id)
+                def install(stage, packet_id, expires_at):
+                    original(stage, packet_id, expires_at)
                     self.on_install(packet_id)
 
                 destination.install = install
@@ -283,6 +296,48 @@ class PublisherTests(unittest.TestCase):
         host.enablement_file.write_bytes(original)
         self.assertEqual(host.preview()["outcome"], "awaiting-confirmation")
         self.assertEqual(host.packets(), [])
+
+    def test_observed_enablement_withdrawal_retires_all_unsettled_previews(self):
+        for operation in ("preview", "display", "confirm", "decline", "publish", "staged-publish"):
+            with self.subTest(operation=operation):
+                host = FixtureHost(self.host.directory / operation)
+                host.choices *= 2
+                request = host.preview()["request"]
+                sibling = host.preview(2)["request"]
+                host.decision(sibling)
+                binding = host.enablement_file.read_bytes()
+                if operation in {"publish", "staged-publish"}:
+                    host.decision(request)
+                if operation == "staged-publish":
+                    host.on_stage = host.enablement_file.unlink
+                elif operation == "display":
+                    host.enablement_file.write_bytes(b"invalid binding record")
+                else:
+                    host.enablement_file.unlink()
+                operations = {
+                    "preview": host.preview,
+                    "display": lambda: host.publisher.display_preview(SURFACE, host.origin, request),
+                    "confirm": lambda: host.decision(request),
+                    "decline": lambda: host.decision(request, "decline"),
+                    "publish": lambda: host.publish(request),
+                    "staged-publish": lambda: host.publish(request),
+                }
+                with self.assertRaises(Unavailable):
+                    operations[operation]()
+                host.enablement_file.write_bytes(binding)
+                host.on_stage = None
+                with self.assertRaisesRegex(Unavailable, "superseded"):
+                    host.publish(sibling)
+                with self.assertRaisesRegex(Unavailable, "superseded"):
+                    host.decision(request)
+                with self.assertRaises(Unavailable):
+                    host.ack()
+                self.assertEqual(host.packets(), [])
+                fresh = host.preview()["request"]
+                self.assertNotEqual(fresh, request)
+                host.decision(fresh)
+                self.assertEqual(host.publish(fresh)["outcome"], "published")
+                self.assertEqual(len(host.packets()), 1)
 
     def test_identical_positions_need_separate_decisions(self):
         host = self.host
@@ -538,6 +593,47 @@ class PublisherTests(unittest.TestCase):
         host.mutate("start", "deploy")
         self.assertEqual(host.publish(request), one)
 
+    def test_dated_hold_expiry_at_decision_and_packet_link(self):
+        host = self.host
+        host.mutate("unblock", "deploy", "--by", "prep")
+        host.mutate("hold", "deploy", "--reason", "Wait for launch", "--until", "2099-01-15")
+        host.choices *= 3
+        expiry = datetime(2099, 1, 15).timestamp()
+        with patch("fm_bearings_assignment.time.time", return_value=expiry - 1) as clock:
+            first, second, third = (host.preview(i)["request"] for i in range(1, 4))
+            host.decision(third)
+            host.on_read = lambda _snapshot: setattr(clock, "return_value", expiry)
+            for request, decision in ((first, "confirm"), (second, "decline")):
+                clock.return_value = expiry - 1
+                outcome = host.decision(request, decision)
+                self.assertEqual(outcome["outcome"], "stale")
+
+            host.on_read = None
+            clock.return_value = expiry - 1
+            host.on_stage = lambda: setattr(clock, "return_value", expiry)
+            result = host.publish(third)
+            self.assertEqual(result["outcome"], "stale")
+            self.assertNotIn("receipt", result)
+            self.assertEqual(host.packets(), [])
+            self.assertEqual(host.ack()["marker"], "handled")
+
+    def test_replaced_inbox_after_staging_can_settle_without_a_receipt(self):
+        host = self.host
+        request = self.confirmed()
+        displaced = host.inbox.with_name("displaced")
+
+        def replace_inbox():
+            host.inbox.rename(displaced)
+            host.inbox.mkdir()
+
+        host.on_stage = replace_inbox
+        outcome = host.publish(request)
+        self.assertEqual(outcome["outcome"], "stale")
+        self.assertNotIn("receipt", outcome)
+        self.assertEqual(list(displaced.iterdir()), [])
+        self.assertEqual(host.packets(), [])
+        self.assertEqual(host.ack()["marker"], "handled")
+
     def after_install(self, moved):
         host = self.host
         request = self.confirmed()
@@ -647,6 +743,21 @@ class PublisherTests(unittest.TestCase):
                     host.publisher.acknowledge(host.origin, SOURCE, 2, capture_digest, inbox=str(current))
                 self.assertEqual(host.packets(), [])
                 self.assertFalse(second.with_suffix(".handled").exists())
+
+    def test_durable_capture_accepts_the_runner_configured_limit(self):
+        host = self.host
+        with patch.dict(os.environ, {"FM_PROCEVENT_MAX_OUTPUT_BYTES": "2097152"}):
+            inbox = host.use_durable_captures()
+        result = inbox / f"{SOURCE}.1.result"
+        result.write_text(MIXED_CAPTURE + 'dom_snapshot: "' + 'a' * 1048576 + '"\n')
+        result.with_suffix(".adapter").write_bytes(b"lavish\n")
+        host.capture_digest = hashlib.sha256(b"lavish\n\0" + result.read_bytes()).hexdigest()
+        request = host.preview()["request"]
+        host.decision(request)
+        self.assertEqual(host.publish(request)["outcome"], "published")
+        self.assertEqual(host.ack()["marker"], "handled")
+        self.assertTrue(host.publisher.acknowledged(
+            host.origin, SOURCE, 1, host.capture_digest, inbox=str(inbox)))
 
     def test_endpoint_acknowledges_retained_assignment_after_board_repoint(self):
         host = self.host

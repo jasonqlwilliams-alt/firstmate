@@ -35,6 +35,15 @@ class Unavailable(Exception):
     """The host cannot prove the authority or the state this operation needs."""
 
 
+class PreinstallRefused(Unavailable):
+    pass
+
+
+def require_current_prerequisite(expires_at):
+    if expires_at is not None and time.time() >= expires_at:
+        raise PreinstallRefused("The confirmed hold has expired.")
+
+
 def encode(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
 
@@ -65,6 +74,10 @@ class LavishCaptures:
         require_private_directory(self.private_directory)
         if self.inbox.resolve() != self.inbox:
             raise Unavailable("capture inbox is not canonical")
+        limit = os.environ.get("FM_PROCEVENT_MAX_OUTPUT_BYTES") or "1048576"
+        if not re.fullmatch(r"[0-9]+", limit):
+            raise Unavailable("FM_PROCEVENT_MAX_OUTPUT_BYTES must be a nonnegative integer")
+        self.result_limit = int(limit)
 
     @staticmethod
     def read(path, maximum):
@@ -86,7 +99,7 @@ class LavishCaptures:
             raise Unavailable("invalid capture sequence")
         stem = f"{source}.{sequence}"
         adapter = self.read(self.inbox / (stem + ".adapter"), 64)
-        result = self.read(self.inbox / (stem + ".result"), 1048576)
+        result = self.read(self.inbox / (stem + ".result"), self.result_limit)
         if not re.fullmatch(rb"lavish\n(?:capture-tail=[nsx]{1,4}\n)?", adapter):
             raise Unavailable("the durable capture is not owned by Lavish")
         with tempfile.TemporaryDirectory(dir=self.private_directory) as snapshot:
@@ -262,6 +275,27 @@ class Publisher:
                 raise Unavailable("assignment verification evidence is incomplete")
         return binding
 
+    def checked_binding(self, db, surface, origin, owner, *, expected=None):
+        observed = None
+        try:
+            binding = self.binding(surface, origin, owner)
+            observed = digest(binding)
+            if expected is None or observed == expected:
+                return binding
+            raise Unavailable("enablement changed after preview")
+        except (Unavailable, OSError, ValueError, TypeError, AttributeError, KeyError) as error:
+            db.execute(
+                """UPDATE requests SET outcome = 'superseded'
+                   WHERE outcome IN ('awaiting-confirmation', 'confirmed') AND attempt IS NULL
+                     AND json_extract(CAST(draft AS TEXT), '$.surface') = ?
+                     AND json_extract(CAST(draft AS TEXT), '$.origin') = ?
+                     AND json_extract(CAST(draft AS TEXT), '$.owner') = ?
+                     AND json_extract(CAST(draft AS TEXT), '$.enablement') IS NOT ?""",
+                (surface, origin, owner, observed),
+            )
+            db.commit()
+            raise Unavailable(str(error)) from error
+
     def preview(self, surface, origin, source, sequence, position, *, inbox):
         capture = self.capture(origin, source, sequence, inbox=inbox)
         if type(position) is not int or not 1 <= position <= len(capture["assignments"]):
@@ -272,10 +306,10 @@ class Publisher:
         task = choice["question"]
         if not ROLE.fullmatch(role) or not ROLE.fullmatch(task):
             raise Unavailable("capture has an invalid task or role")
-        binding = self.binding(surface, origin, owner)
         slot = self.slot(capture, position)
         with closing(self.connect()) as db:
             db.execute("BEGIN IMMEDIATE")
+            binding = self.checked_binding(db, surface, origin, owner)
             if self.is_acknowledged(db, capture):
                 raise Unavailable("capture is already acknowledged")
             current = self.current(db, slot)
@@ -284,6 +318,7 @@ class Publisher:
                 return self.result(current, include_draft=True)
             with self.host.owning_backlog(binding) as backlog:
                 draft = self.draft(surface, capture, position, binding, backlog)
+                self.checked_binding(db, surface, origin, owner, expected=draft["enablement"])
             if current is not None and current["outcome"] != "superseded":
                 previous = json.loads(current["draft"])
                 previous.pop("preview")
@@ -324,6 +359,7 @@ class Publisher:
             "generation": snapshot["generation"], "destination": snapshot["destination"],
             "prerequisite": snapshot["prerequisite"],
             "prerequisite_digest": digest(snapshot["prerequisite"]),
+            "expires_at": snapshot["expires_at"],
             "note": note, "note_digest": hashlib.sha256(note.encode()).hexdigest(),
             "eligibility": snapshot["eligible"], "reason": snapshot["reason"],
         }
@@ -376,14 +412,18 @@ class Publisher:
             row, draft = self.authorized_request(db, request, event["surface"], event["origin"])
             if request != event["draft_digest"] or row["outcome"] != "awaiting-confirmation":
                 raise Unavailable("the displayed draft is no longer awaiting this decision")
+            scope = (draft["surface"], draft["origin"], draft["owner"])
+            binding = self.checked_binding(db, *scope, expected=draft["enablement"])
             capture = self.capture(draft["origin"], draft["source"], draft["sequence"])
             if self.capture_key(capture) != self.capture_key(draft):
                 self.supersede(db, request, "capture changed after preview")
-            binding = self.binding(draft["surface"], draft["origin"], draft["owner"])
-            if digest(binding) != draft["enablement"]:
-                self.supersede(db, request, "enablement changed after preview")
             with self.host.owning_backlog(binding) as backlog:
                 current = self.draft(draft["surface"], capture, draft["position"], binding, backlog)
+                self.checked_binding(db, *scope, expected=draft["enablement"])
+                try:
+                    require_current_prerequisite(draft["expires_at"])
+                except PreinstallRefused as error:
+                    return self.stale(db, request, str(error))
                 if {**current, "preview": draft["preview"]} != draft:
                     self.supersede(db, request, "the disclosed request changed after preview")
                 try:
@@ -399,7 +439,10 @@ class Publisher:
     def display_preview(self, surface, origin, request):
         """Read the stored proposal for the human-facing action renderer."""
         with closing(self.connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
             row, draft = self.authorized_request(db, request, surface, origin)
+            if row["outcome"] not in TERMINAL and not row["attempt"]:
+                self.checked_binding(db, surface, origin, draft["owner"], expected=draft["enablement"])
             capture = self.capture(origin, draft["source"], draft["sequence"])
             if self.capture_key(capture) != self.capture_key(draft):
                 raise Unavailable("capture changed after preview")
@@ -419,12 +462,11 @@ class Publisher:
                 return self.result(row)
             if row["attempt"]:
                 return self.recover(db, row, draft)
+            binding = self.checked_binding(db, surface, origin, draft["owner"], expected=draft["enablement"])
             if row["outcome"] != "confirmed":
                 raise Unavailable("the exact draft has no trusted confirmation")
-            binding = self.binding(surface, origin, draft["owner"])
-            if digest(binding) != draft["enablement"]:
-                return self.stale(db, request)
             with self.host.owning_backlog(binding) as backlog:
+                self.checked_binding(db, surface, origin, draft["owner"], expected=draft["enablement"])
                 capture = self.capture(origin, draft["source"], draft["sequence"])
                 if self.capture_key(capture) != self.capture_key(draft):
                     return self.stale(db, request)
@@ -433,8 +475,9 @@ class Publisher:
                     return self.stale(db, request, current["reason"] or "The disclosed request changed.")
                 return self.install(db, backlog, request, draft)
 
-    def stale(self, db, request, reason="The capture or enablement changed."):
-        db.execute("UPDATE requests SET outcome = 'stale', reason = ? WHERE id = ?", (reason, request))
+    def stale(self, db, request, reason="The capture changed."):
+        db.execute("UPDATE requests SET outcome = 'stale', reason = ?, attempt = NULL WHERE id = ?",
+                   (reason, request))
         db.commit()
         return self.result(self.lookup(db, request))
 
@@ -454,18 +497,22 @@ class Publisher:
         packet_id, packet = self.packet(request, draft)
         packet_digest = hashlib.sha256(packet).hexdigest()
         # The owner holds its write barrier across this entire operation.
-        with backlog.destination(draft["destination"]) as destination:
-            with destination.stage(packet) as staged:
-                attempt = {
-                    "request": request, "draft_digest": request, "packet_id": packet_id,
-                    "packet_digest": packet_digest, "destination": draft["destination"],
-                }
-                db.execute("UPDATE requests SET attempt = ? WHERE id = ?", (encode(attempt), request))
-                db.commit()
-                # The protected publisher serializes calls and recovery across this gap.
-                # A process death here leaves an attempt that must be reconciled.
-                destination.install(staged, packet_id)
-                return self.receipt(db, attempt)
+        attempt = {
+            "request": request, "draft_digest": request, "packet_id": packet_id,
+            "packet_digest": packet_digest, "destination": draft["destination"],
+        }
+
+        try:
+            with backlog.destination(draft["destination"]) as destination:
+                with destination.stage(packet) as staged:
+                    self.checked_binding(db, draft["surface"], draft["origin"], draft["owner"],
+                                         expected=draft["enablement"])
+                    db.execute("UPDATE requests SET attempt = ? WHERE id = ?", (encode(attempt), request))
+                    db.commit()
+                    destination.install(staged, packet_id, draft["expires_at"])
+                    return self.receipt(db, attempt)
+        except PreinstallRefused as error:
+            return self.stale(db, request, str(error))
 
     def recover(self, db, row, draft):
         attempt = json.loads(row["attempt"])
@@ -605,11 +652,14 @@ class SupervisorEndpoint:
 @contextmanager
 def open_destination(path, expected):
     """Pin a verified Packet Router directory across staging and installation."""
-    directory = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        directory = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except (FileNotFoundError, NotADirectoryError) as error:
+        raise PreinstallRefused("the confirmed inbox is unavailable") from error
     try:
         info = os.fstat(directory)
         if Path(path).resolve() != Path(path) or [str(path), info.st_dev, info.st_ino] != expected:
-            raise Unavailable("the confirmed inbox is unavailable")
+            raise PreinstallRefused("the confirmed inbox is unavailable")
         yield PacketDirectory(directory, path, info)
     finally:
         os.close(directory)
@@ -636,9 +686,14 @@ class PacketDirectory:
         finally:
             os.unlink(name, dir_fd=self.directory)
 
-    def install(self, staged, packet_id):
-        if not os.path.samestat(self.identity, os.stat(self.path, follow_symlinks=False)):
-            raise Unavailable("the confirmed inbox changed during publication")
+    def install(self, staged, packet_id, expires_at):
+        try:
+            current = os.stat(self.path, follow_symlinks=False)
+        except (FileNotFoundError, NotADirectoryError) as error:
+            raise PreinstallRefused("the confirmed inbox changed during publication") from error
+        if not os.path.samestat(self.identity, current):
+            raise PreinstallRefused("the confirmed inbox changed during publication")
+        require_current_prerequisite(expires_at)
         os.link(staged, packet_id + ".md", src_dir_fd=self.directory, dst_dir_fd=self.directory)
         os.fsync(self.directory)
 
@@ -732,6 +787,7 @@ class TasksAxiBacklog:
         row = self.row(task)
         permitted, destination = self.routing.read(role)
         prerequisites = []
+        expires_at = None
         reason = ""
         title = task
         if row is None or row["state"] != "queued":
@@ -751,6 +807,8 @@ class TasksAxiBacklog:
             if row["held"] == "yes":
                 prerequisites.append({"kind": row["hold_kind"], "reason": row["hold_reason"],
                                       "until": row["hold_until"]})
+                if row["hold_until"] != "-":
+                    expires_at = datetime.strptime(row["hold_until"], "%Y-%m-%d").timestamp()
             if not prerequisites:
                 reason = "The task has no current unmet start condition."
         if not permitted:
@@ -765,7 +823,7 @@ class TasksAxiBacklog:
         return {
             "generation": [identity.st_dev, identity.st_ino, identity.st_ctime_ns],
             "prerequisite": prerequisites, "destination": destination, "note": note,
-            "eligible": not reason, "reason": reason,
+            "eligible": not reason, "reason": reason, "expires_at": expires_at,
         }
 
     def destination(self, identity):

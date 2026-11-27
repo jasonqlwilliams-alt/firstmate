@@ -303,6 +303,9 @@ The first runnable trusted chat host is separate follow-up work.
 An enabled surface and owner need a separately deployed protected publisher with a root-owned endpoint record bound to the originating home.
 The publisher's enablement record binds the surface, originating home, and owner to their respective verification evidence for authenticated confirmation, exact request binding, the owner write barrier, publication, and acknowledgement.
 The supervisor client uses locally authenticated Unix socket peer credentials to identify the protected publisher and supports only preview, publish, and capture acknowledgement operations.
+Each enabled chat surface requires its own protected supervisor principal.
+Surfaces that share a Unix account must be prevented from reaching one another's publisher endpoints, since a Unix UID alone cannot distinguish those surfaces.
+This release enables no chat surface.
 
 The chat host presents the draft stored by the publisher and records a separate authenticated human confirmation or decline through host-owned ingress.
 Prove that the model cannot invoke that ingress through browser control, pane input, synthetic user messages, ordinary hold intake, or transcript text.
@@ -318,8 +321,10 @@ The host supplies capture reads with their canonical inbox path, the same source
 Protected preview and acknowledgement require the caller's capture inbox to match the host's inbox.
 It must preserve the immutability of each durable capture generation.
 The runner's capture digest covers the adapter sidecar bytes, one NUL byte, and the result bytes, in that order.
+Set the same `FM_PROCEVENT_MAX_OUTPUT_BYTES` for the runner and its protected publisher.
 It also supplies the owner-local backlog and routing adapter holding verified roster and destination state stable across commit.
 When the Markdown adapter is used, all writers must honor the canonical tasks-axi writer lock, including routine commands, lifecycle transitions, handoff, dependencies, and any stale-lock recovery.
+Remote backlog receipt preserves the pending transfer when that lock blocks the move and leaves lock recovery to the owner.
 Use owner-local permission controls for unmanaged writers and manual editing.
 The Markdown fixture adapter uses the backing file revision, so any write to that backlog invalidates a preview.
 A task deleted and recreated on the same day can have identical Markdown and identical `tasks-axi show --full` output.

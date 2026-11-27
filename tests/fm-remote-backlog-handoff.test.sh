@@ -306,17 +306,21 @@ assert_no_grep 'serialized-b' "$PARENT/data/backlog.md" "second serialized hando
 assert_absent "$PARENT/data/handoff/ios.outbox.md" "serialized handoffs left a pending outbox"
 pass "concurrent handoffs serialize staging through confirmed cleanup"
 
-# A stale tasks-axi lock is removed only on the destination host after the first
-# move refusal proves a retry is needed. The dead pid and age satisfy the same
-# conservative procedure tasks-axi prints.
 write_backlog '- [ ] stale-lock-item - remote stale lock recovery (repo: alpha)'
 printf '999999:abandoned:0:1\n' > "$REMOTE/data/backlog.md.lock"
 touch -t 202001010000 "$REMOTE/data/backlog.md.lock"
-handoff_env "$ROOT/bin/fm-backlog-handoff.sh" ios stale-lock-item >/dev/null \
-  || fail "host-local stale lock recovery did not retry receipt"
-assert_grep 'stale-lock-item' "$REMOTE/data/backlog.md" "stale-lock receipt lost the item"
-assert_absent "$REMOTE/data/backlog.md.lock" "stale destination lock survived successful receipt"
-pass "receiver removes one proven dead stale lock and retries once"
+if handoff_env "$ROOT/bin/fm-backlog-handoff.sh" ios stale-lock-item >/dev/null 2>&1; then
+  fail "receiver bypassed owner-side lock recovery"
+fi
+assert_equals '999999:abandoned:0:1' "$(cat "$REMOTE/data/backlog.md.lock")" \
+  "receiver removed or replaced the old lock"
+assert_no_grep 'stale-lock-item' "$REMOTE/data/backlog.md" "receiver wrote through the owner lock"
+assert_present "$PARENT/data/handoff/ios.outbox.md" "lock refusal lost the pending transfer"
+rm -f -- "$REMOTE/data/backlog.md.lock"
+handoff_env "$ROOT/bin/fm-backlog-handoff.sh" --resume-pending >/dev/null ||
+  fail "receiver did not retry after owner-side recovery"
+assert_grep 'stale-lock-item' "$REMOTE/data/backlog.md" "retried receipt lost the item"
+pass "receiver preserves stale owner locks and retries after external clearance"
 
 write_backlog '- [ ] protected-lock-item - arrives after protected publication (repo: alpha)'
 printf '999999:fm-bearings-owner-token:0:0\n' > "$REMOTE/data/backlog.md.lock"
