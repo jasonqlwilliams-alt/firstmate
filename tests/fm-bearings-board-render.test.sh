@@ -541,7 +541,7 @@ test_bearings_acknowledgement_corpus() (
   local runner="$ROOT/bin/fm-procevent.sh" adapter="$ROOT/bin/fm-procevent-lavish.sh"
   local template="$ROOT/.agents/skills/bearings/assets/board-template.html"
   local inbox="$FM_STATE_OVERRIDE/procevent-inbox" board board_id lineup lineup_id
-  local assignment framing limit version seq=0 checked=0
+  local assignment framing limit seq=0 checked=0
   fm_test_track_procevent_home "$FM_HOME" "$FM_PROCEVENT_CLAIM_ROOT"
   mkdir -p "$inbox" "$FM_HOME/.lavish"
   stub_lavish_capture_poll
@@ -624,6 +624,11 @@ prompts[1]{uid,prompt,selector,tag,text}:
   "",Ship it, yes, thanks,"",message,Freeform message
 next_step: Review the result.
 EOF
+  printf '%s\n%s\n%s\n%s\n%s\n%s' 'session:' '  status: feedback' '  session_ended: true' \
+    '  ended_by: user' 'prompts[1]{uid,prompt,selector,tag,text}:' \
+    '  "",Ship it, yes, thanks,"",message,Freeform message' > "$FM_TEST_BOARD_RESPONSE"
+  recorded "legacy unquoted message with commas at EOF" ordinary review $'assignments=v1\n' < "$FM_TEST_BOARD_RESPONSE"
+  recorded "clipped legacy message ending" pending review $'assignments=v1\ncapture-tail=xxxx\n' < "$FM_TEST_BOARD_RESPONSE"
   recorded "prose-only feedback with commas" ordinary review $'assignments=v1\n' <<'EOF'
 session:
   status: feedback
@@ -632,6 +637,8 @@ session:
 feedback[1]{text}:
   Ship it, yes, thanks
 EOF
+  printf 'session:\n  status: feedback\nfeedback[1]{text}:\n  Ship it, yes, thanks' > "$FM_TEST_BOARD_RESPONSE"
+  recorded "prose-only feedback with commas at EOF" ordinary review $'assignments=v1\n' < "$FM_TEST_BOARD_RESPONSE"
   recorded "malformed choice" pending review $'assignments=v1\n' <<'EOF'
 session:
   status: feedback
@@ -660,12 +667,60 @@ EOF
   printf '%s\n' 'help[1]: "Re-run the last poll once the server is healthy"' >> "$FM_TEST_BOARD_RESPONSE"
   recorded "poll error with help" ordinary review $'assignments=v1\n' < "$FM_TEST_BOARD_RESPONSE"
   recorded "clipped poll error with help prefix" pending review $'assignments=v1\ncapture-tail=x\n' < "$FM_TEST_BOARD_RESPONSE"
+  recorded "waiting response" ordinary review $'assignments=v1\n' <<'EOF'
+session:
+  status: waiting
+next_step: Wait for feedback.
+EOF
+  recorded "missing-session response" ordinary review $'assignments=v1\n' <<'EOF'
+error: No active Lavish Editor session for this file
+code: NOT_FOUND
+EOF
+  recorded "artifact failure with live snapshot footer" ordinary review $'assignments=v1\n' <<'EOF'
+session:
+  status: feedback
+prompts: []
+artifact_failures[1]{kind,detail,severity}:
+  artifact-asset-unavailable,<img> could not load /fixture/missing.png,fatal
+next_step: Repair the artifact.
+dom_snapshot: ""
+EOF
+  cat > "$FM_TEST_BOARD_RESPONSE" <<'EOF'
+session:
+  status: feedback
+prompts[1]:
+  - uid: layout-1
+    prompt: Fix the overflow.
+    selector: main > button
+    tag: layout-warnings
+    text: Layout issue
+    target:
+      type: layout-warnings
+      warnings[1]{id,selector,status,overflow_px}:
+        lw-1,main > button,open,4
+    attachments[1]{id,type,path,mime,bytes,width,height,name}:
+      attachment.png,image,/fixture/screenshot.png,image/png,512,32,32,screenshot.png
+next_step: Review the submission.
+dom_snapshot: "uid=1 main \"Release review\"\n  uid=2 button \"Approve\""
+EOF
+  recorded "expanded annotation with target and attachment" ordinary review $'assignments=v1\n' < "$FM_TEST_BOARD_RESPONSE"
+  sed 's/^prompts\[1\]:$/prompts[2]:/; /^next_step:/,$d' "$FM_TEST_BOARD_RESPONSE" > "$FM_HOME/mixed"
+  cat >> "$FM_HOME/mixed" <<'EOF'
+  - uid: request-1
+    prompt: "Context data: {\"schema\":\"fm-bearings-assignment.v1\",\"question\":\"export-check\",\"owner\":\"(main)\",\"agent\":\"rakazo\"}"
+    selector: ""
+    tag: choice
+    text: Send help
+EOF
+  recorded "expanded mixed feedback with clipped footer" pending review $'assignments=v1\ncapture-tail=xxxx\n' < "$FM_HOME/mixed"
+  sed -n '/^next_step:/,$p' "$FM_TEST_BOARD_RESPONSE" >> "$FM_HOME/mixed"
+  recorded "expanded mixed feedback with assignment and snapshot" protected review $'assignments=v1\n' < "$FM_HOME/mixed"
 
   board=$("$BOARD" path) || fail "could not locate the Bearings board"
   cp "$template" "$board"
   board_id=$("$adapter" source-id "$board") || fail "could not identify the Bearings board"
   lineup=$("$ROOT/bin/fm-lineup-board.sh" path) || fail "could not locate the Lineup board"
-  : > "$lineup"
+  printf '%s\n' '<meta name="fm-lavish-assignments" content="v1" />' > "$lineup"
   lineup_id=$("$adapter" source-id "$lineup") || fail "could not identify the Lineup board"
 
   framing='prompts[1]{uid,prompt,selector,tag,text}:'
@@ -688,26 +743,36 @@ EOF
   printf 'session:\n  file: %s\n  status: feedback\n%s\n%s\n%s\n' \
     "$lineup" "$framing" "$assignment" 'next_step: Review the feedback' > "$FM_TEST_BOARD_RESPONSE"
   recorded "assignment row submitted from another board" protected "$lineup_id" "" < "$FM_TEST_BOARD_RESPONSE"
+  sed '$d' "$FM_TEST_BOARD_RESPONSE" > "$FM_HOME/clipped-lineup-assignment"
+  recorded "visible assignment with clipped footer on ordinary board" pending "$lineup_id" $'capture-tail=xxxx\n' \
+    < "$FM_HOME/clipped-lineup-assignment"
+
+  "$adapter" arm "$lineup" >/dev/null || fail "could not arm the Lineup board"
+  printf 'session:\n  file: %s\n  status: feedback\n%s\n%s\n' "$lineup" "$framing" \
+    '  1,"Context data: {\"schema\":\"fm-lineup-answer.v1\",\"instructions\":\"Use the suggested lineup\"}",form,choice,Apply lineup' \
+    > "$FM_TEST_BOARD_RESPONSE"
+  FM_PROCEVENT_MAX_OUTPUT_BYTES=9 "$runner" start "$lineup_id" >/dev/null ||
+    fail "could not capture the Lineup response before its identity field"
+  assert_equals 'session:' "$(cat "$inbox/$lineup_id.1.result")" "the Lineup cap retained part of the file field"
+  assert_not_contains "$(cat "$inbox/$lineup_id.1.adapter")" "assignments=v1" "arbitrary markup opted Lineup into assignment handling"
+  expect_outcome "active Lineup clipped before session.file" ordinary "$lineup_id" 1
+  "$runner" retire "$lineup_id" >/dev/null || fail "could not retire Lineup"
+  "$runner" register lavish "$lineup_id" -- "$adapter" poll "$board" >/dev/null || fail "could not register a mismatched poll"
+  printf 'session:\n' > "$FM_TEST_BOARD_RESPONSE"
+  recorded "clipped poll with mismatched registration identity" pending "$lineup_id" $'capture-tail=ssxx\n' < "$FM_TEST_BOARD_RESPONSE"
+  "$runner" retire "$lineup_id" >/dev/null || fail "could not retire the mismatched poll"
 
   "$adapter" arm "$board" >/dev/null || fail "could not arm the Bearings board"
-  seq=0
-  for version in marked pre-upgrade; do
-    if [ "$version" = pre-upgrade ]; then
-      sed '/^<meta name="fm-lavish-assignments"/d' "$template" > "$board"
-    fi
-    printf 'session:\n  file: %s\n  status: feedback\nprompts: []\n' "$board" > "$FM_TEST_BOARD_RESPONSE"
-    "$runner" start "$board_id" >/dev/null || fail "could not capture the $version board's empty submission"
-    seq=$((seq + 1))
-    expect_outcome "$version board with no choice" ordinary "$board_id" "$seq"
-    printf 'session:\n  file: %s\n  status: feedback\n%s\n' "$board" "$framing" > "$FM_TEST_BOARD_RESPONSE"
-    limit=$(wc -c < "$FM_TEST_BOARD_RESPONSE" | tr -d '[:space:]')
-    printf '%s\n' "$assignment" 'next_step: Review the feedback' >> "$FM_TEST_BOARD_RESPONSE"
-    FM_PROCEVENT_MAX_OUTPUT_BYTES="$limit" "$runner" start "$board_id" >/dev/null ||
-      fail "could not capture the $version board's clipped request"
-    seq=$((seq + 1))
-    assert_contains "$(cat "$inbox/$board_id.$seq.adapter")" "assignments=v1" "$version board lost its capability"
-    expect_outcome "$version board with clipped assignment" pending "$board_id" "$seq"
-  done
+  printf 'session:\n  file: %s\n  status: feedback\nprompts: []\n' "$board" > "$FM_TEST_BOARD_RESPONSE"
+  "$runner" start "$board_id" >/dev/null || fail "could not capture the Bearings board's empty submission"
+  expect_outcome "Bearings board with no choice" ordinary "$board_id" 1
+  printf 'session:\n  file: %s\n  status: feedback\n%s\n' "$board" "$framing" > "$FM_TEST_BOARD_RESPONSE"
+  limit=$(wc -c < "$FM_TEST_BOARD_RESPONSE" | tr -d '[:space:]')
+  printf '%s\n' "$assignment" 'next_step: Review the feedback' >> "$FM_TEST_BOARD_RESPONSE"
+  FM_PROCEVENT_MAX_OUTPUT_BYTES="$limit" "$runner" start "$board_id" >/dev/null ||
+    fail "could not capture the Bearings board's clipped request"
+  assert_contains "$(cat "$inbox/$board_id.2.adapter")" "assignments=v1" "Bearings board lost its capability"
+  expect_outcome "Bearings board with clipped assignment" pending "$board_id" 2
   "$runner" retire "$board_id" >/dev/null || fail "could not retire the test board"
   unlink "$board"
   printf 'session:\n' > "$FM_TEST_BOARD_RESPONSE"
@@ -727,7 +792,7 @@ test_bearings_legacy_scan_skips_unchanged_handled_history() (
   export FM_HOME="$TMP_ROOT/legacy-board-history" FM_STATE_OVERRIDE="$TMP_ROOT/legacy-board-history/state"
   export FM_PROCEVENT_CLAIM_ROOT="$FM_HOME/procevent-claims"
   local runner="$ROOT/bin/fm-procevent.sh"
-  local sid=legacy-review inbox old pending late fakebin output rc=0
+  local sid=legacy-review inbox old pending late fakebin output index rc=0
   fm_test_track_procevent_home "$FM_HOME" "$FM_PROCEVENT_CLAIM_ROOT"
   inbox="$FM_STATE_OVERRIDE/procevent-inbox"
   mkdir -p "$inbox"
@@ -738,6 +803,11 @@ test_bearings_legacy_scan_skips_unchanged_handled_history() (
   printf 'session:\n  status: feedback\nprompts: []\nnext_step: Review the feedback\n' > "$old.result"
   printf 'lavish\n' > "$old.adapter"
   : > "$old.handled"
+  for ((index = 4; index <= 3002; index++)); do
+    printf 'session:\n  status: feedback\nprompts: []\n' > "$inbox/$sid.$index.result"
+    printf 'lavish\nassignments=v1\n' > "$inbox/$sid.$index.adapter"
+    : > "$inbox/$sid.$index.handled"
+  done
   sleep 0.05
   touch "$inbox"
 
@@ -753,6 +823,8 @@ SH
   export PATH="$fakebin:$PATH"
   output=$("$runner" list) || fail "could not discover legacy board captures"
   assert_present "$FM_TEST_DECODE_CALLS" "first legacy discovery accepted a marker without decoding"
+  assert_equals 1 "$(wc -l < "$FM_TEST_DECODE_CALLS" | tr -d '[:space:]')" \
+    "cold discovery needs only one decoder for 3000 ordinary Lavish markers"
   printf '%s\n' "$output" | grep -Eq "$sid.*[[:blank:]]0$" ||
     fail "the ordinary historical capture should be acknowledged: $output"
   unlink "$FM_TEST_DECODE_CALLS"

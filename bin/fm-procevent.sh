@@ -246,10 +246,8 @@ fi
 adapter_script() { printf '%s/bin/fm-procevent-%s.sh\n' "$FM_ROOT" "$1"; }
 
 lavish_assignment_board() {
-  # The standard Bearings path supported assignments before the HTML declaration.
   [ "$#" -eq 3 ] && [ "$1" = "$SCRIPT_DIR/fm-procevent-lavish.sh" ] && [ "$2" = poll ] &&
-    { [ "${3##*/}" = bearings-board.html ] ||
-      grep -qxF '<meta name="fm-lavish-assignments" content="v1" />' -- "$3" 2>/dev/null; }
+    [ "${3##*/}" = bearings-board.html ]
 }
 
 extension_lifecycle_lock_acquire() {
@@ -1658,7 +1656,7 @@ cmd_handled() {
   result="$(fm_procevent_inbox_dir "$STATE")/$id.$seq.result"
   # For assignments, the protected publisher acquires the source lock and
   # commits the exact marker itself. Do not hold it during this request.
-  protected=$(fm_procevent_assignment_handled_proof "$result" "$id" "$seq" handled) || return 1
+  protected=$(fm_procevent_assignment_handled_proof "$STATE" "$result" "$id" "$seq" handled) || return 1
   if [ -n "$protected" ]; then
     printf '%s: %s %s\n' "$protected" "$id" "$seq"
     return 0

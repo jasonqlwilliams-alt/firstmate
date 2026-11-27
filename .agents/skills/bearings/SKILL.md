@@ -150,6 +150,7 @@ While the session is live, the build and the watcher's ordinary reconcile can re
 
 A board answer arrives as an ordinary `procevent lavish <source-id> <sequence>` check wake.
 Identify it by comparing the wake source id with `bin/fm-procevent-lavish.sh source-id "$(bin/fm-bearings-board.sh path)"`, regardless of which answer kinds the result contains.
+If the board path changes while a mixed capture is pending, its other actions go through generic Lavish wake handling.
 Load `process-event-sources` for the result read, adapter classification, and handled acknowledgement.
 Run `bin/fm-procevent-lavish.sh assignments <result-file>` on the same captured result before deciding whether to acknowledge the wake.
 Handle every decoded helper request, even when the ordinary read shows only a choice label.

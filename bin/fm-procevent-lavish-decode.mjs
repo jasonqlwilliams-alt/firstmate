@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { basename, isAbsolute } from 'node:path';
+import { lstatSync, readFileSync } from 'node:fs';
+import { basename, isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { resolveInstalledToon } from './fm-procevent-lavish-codec.mjs';
 
@@ -98,14 +98,23 @@ function isLegacyEmptyClose(decode, lines) {
 
 // A retained standard poll predates assignments=v1. Its file field binds it
 // to its path-derived source, including after the board or registration is gone.
-function isOrdinaryLegacySource(decode, lines, path) {
+function isOrdinaryLegacySource(decode, lines, path, registry, truncated) {
   const source = /^(lavish-[a-f0-9]{16})\.\d+\.result$/.exec(basename(path))?.[1];
   if (!source) return true; // Custom Lavish registrations had no board identity.
-  if (lines[0] !== 'session:' || !lines[1]?.startsWith('  file: ')) return false;
+  const matchesSource = file => typeof file === 'string' && isAbsolute(file) &&
+    basename(file) !== 'bearings-board.html' &&
+    `lavish-${createHash('sha256').update(file).digest('hex').slice(0, 16)}` === source;
   try {
-    const { file } = decode(lines.slice(0, 2).join('\n'), { strict: true }).session;
-    return typeof file === 'string' && isAbsolute(file) && basename(file) !== 'bearings-board.html' &&
-      `lavish-${createHash('sha256').update(file).digest('hex').slice(0, 16)}` === source;
+    if (lines[0] === 'session:' && lines[1]?.startsWith('  file: ')) {
+      return matchesSource(decode(lines.slice(0, 2).join('\n'), { strict: true }).session.file);
+    }
+    if (!truncated || !registry || !lstatSync(registry).isDirectory()) return false;
+    const registration = join(registry, `${source}.source`);
+    if (!lstatSync(registration).isFile()) return false;
+    const prefix = `adapter=lavish\nargc=3\nargv:\n${adapter}\npoll\n`;
+    const record = readFileSync(registration, 'utf8');
+    const artifact = record.slice(prefix.length, -1);
+    return record === `${prefix}${artifact}\n` && !artifact.includes('\n') && matchesSource(artifact);
   } catch {
     return false;
   }
@@ -119,17 +128,33 @@ function legacyProseOnly(kind, columns, line) {
       /^  "",[^"].*,"",message,Freeform message$/.test(line));
 }
 
-function capturePrompts(toon, raw, tail, lifecycle, projection, path, result) {
+function captureLifecycle(lines) {
+  const start = lines.indexOf('session:');
+  if (start >= 0) {
+    for (let index = start + 1; /^\s/.test(lines[index] ?? ''); index++) {
+      const status = /^\s+status:\s*([A-Za-z_]+)\s*$/.exec(lines[index])?.[1];
+      if (['feedback', 'ended', 'waiting'].includes(status)) return status;
+      if (status) break;
+    }
+  }
+  const error = /^error:\s*(.*)$/.exec(lines[0] ?? '')?.[1];
+  if (error !== undefined && (error.startsWith('No active Lavish Editor session') ||
+      /^code:\s*NOT_FOUND\s*$/.test(lines[1] ?? ''))) return 'missing';
+  return 'unknown';
+}
+
+function capturePrompts(toon, raw, tail, projection, path, registry, result) {
   if (tail.startsWith('n')) {
     raw += '\n';
     tail = tail.slice(1);
   }
   const lines = raw.split(/\r?\n/);
   let partial = lines.pop();
+  const lifecycle = captureLifecycle([...lines, partial]);
   const forHandled = projection === 'assignments-for-handled' ||
     projection === 'legacy-assignments-for-handled';
   result.ordinary_legacy = projection === 'legacy-assignments-for-handled' &&
-    isOrdinaryLegacySource(toon.decode, lines, path);
+    isOrdinaryLegacySource(toon.decode, lines, path, registry, result.truncated);
   const handledEof = forHandled && !result.truncated && partial === '';
   if (handledEof && (isPollError(toon.decode, lines) || isLegacyEmptyClose(toon.decode, lines))) {
     result.declared = 0;
@@ -202,7 +227,8 @@ function capturePrompts(toon, raw, tail, lifecycle, projection, path, result) {
       if (outerBoundary) break;
       terminated = promptEof || /^\S/.test(partial) || (partial === '' && tail.startsWith('x'));
       if (fields) {
-        if (!result.truncated && /(?:^  |,)"(?:[^"\\]|\\.)*"$/.test(partial)) {
+        if (!result.truncated && (/(?:^  |,)"(?:[^"\\]|\\.)*"$/.test(partial) ||
+            (forHandled && /^  \S/.test(partial) && legacyProseOnly(result.kind, match[3], partial)))) {
           item = [partial];
           record();
           if (forHandled) terminated = true;
@@ -224,16 +250,78 @@ function capturePrompts(toon, raw, tail, lifecycle, projection, path, result) {
   result.complete = framed && (result.kind === null ? rowsComplete : result.prompts_complete);
 }
 
-const [lavish, path, tail, lifecycle, projection] = process.argv.slice(2);
-const result = { kind: null, declared: null, rows: [], malformed: 0, complete: false, truncated: !!tail };
+function decodeCapture(path, tail, projection, registry) {
+  const result = { kind: null, declared: null, rows: [], malformed: 0, complete: false, truncated: !!tail };
+  if (!toon) result.error = 'cannot resolve @toon-format/toon from lavish-axi on PATH';
+  else capturePrompts(toon, readFileSync(path, 'utf8'), tail, projection, path, registry, result);
+  return result;
+}
+
+function assignmentsIn(capture) {
+  const assignments = [];
+  if (capture.kind !== 'prompts') return assignments;
+  const slug = value => typeof value === 'string' && /^[A-Za-z0-9._-]{1,128}$/.test(value);
+  for (const { tag, prompt } of capture.rows) {
+    if (tag !== 'choice' || prompt === undefined) continue;
+    const context = /^Context data:\p{White_Space}*(\{.*\})\p{White_Space}*$/su
+      .exec(prompt.slice(prompt.lastIndexOf('\nContext data:') + 1));
+    if (!context) continue;
+    let data;
+    try {
+      data = JSON.parse(context[1]);
+    } catch {
+      continue;
+    }
+    const { schema, question, owner, agent } = data;
+    if (schema === 'fm-bearings-assignment.v1' && slug(question) && slug(agent) &&
+        typeof owner === 'string' && /[^\p{White_Space}]/u.test(owner)) {
+      assignments.push({ question, owner, agent });
+    }
+  }
+  return assignments;
+}
+
+function projectAssignments(path, capture, forHandled, batch = false) {
+  if (capture.error) {
+    if (!batch) process.stderr.write(`unreadable and incomplete Lavish prompt capture: ${path} (${capture.error})\n`);
+    return 4;
+  }
+  const assignments = assignmentsIn(capture);
+  if (!capture.complete && (!forHandled || assignments.length || !(capture.prompts_complete || capture.ordinary_legacy))) {
+    const detail = !forHandled && capture.prompts_complete ? ' (prompt block complete)' : '';
+    if (!batch) process.stderr.write(`incomplete Lavish prompt capture: ${path}${detail}\n`);
+    if (forHandled) return 3;
+  }
+  if (batch) return assignments.length ? 1 : 0;
+  for (const assignment of assignments) process.stdout.write(`${JSON.stringify(assignment)}\n`);
+  return 0;
+}
+
+const [lavish, adapter, projection, path, tail, registry] = process.argv.slice(2);
 let toon;
 try {
   const modulePath = resolveInstalledToon(lavish);
   const codec = await import(pathToFileURL(modulePath).href);
   if (typeof codec.decode !== 'function' || typeof codec.encode !== 'function') throw new Error('Missing TOON codec');
   toon = codec;
-} catch {
-  result.error = 'cannot resolve @toon-format/toon from lavish-axi on PATH';
+} catch {}
+
+if (projection === 'legacy-pending') {
+  const records = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(0)).split('\0');
+  if (records.length % 3 !== 1 || records.at(-1) !== '') process.exit(1);
+  for (let index = 0; index < records.length - 1; index += 3) {
+    const [result, resultTail, capability] = records.slice(index, index + 3);
+    const mode = capability === 'v1' ? 'assignments-for-handled' : 'legacy-assignments-for-handled';
+    try {
+      if (projectAssignments(result, decodeCapture(result, resultTail, mode, registry), true, true) === 0) continue;
+    } catch {}
+    process.stdout.write(`${result}\0`);
+  }
+} else {
+  const capture = decodeCapture(path, tail, projection, registry);
+  if (projection.endsWith('assignments-for-handled') || projection === 'assignments') {
+    process.exitCode = projectAssignments(path, capture, projection !== 'assignments');
+  } else {
+    process.stdout.write(JSON.stringify(capture));
+  }
 }
-if (toon) capturePrompts(toon, readFileSync(path, 'utf8'), tail, lifecycle, projection, path, result);
-process.stdout.write(JSON.stringify(result));

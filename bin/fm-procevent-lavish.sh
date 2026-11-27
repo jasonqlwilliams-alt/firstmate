@@ -382,7 +382,7 @@ cmd_silent() {
   [ -n "$file" ] || usage
   [ -f "$file" ] && [ ! -L "$file" ] || die "result file does not exist: $file"
   [ "$(cmd_classify "$file")" = ended ] || return 1
-  decode_lavish_capture "$file" ended silent | perl -MJSON::PP -e '
+  decode_lavish_capture "$file" silent | perl -MJSON::PP -e '
     local $/;
     my $capture = decode_json(<STDIN>);
     exit($capture->{complete} && !defined $capture->{kind} ? 0 : 1);
@@ -390,21 +390,41 @@ cmd_silent() {
 }
 
 
-capture_tail() {
-  fm_procevent_result_owner_field "$1" capture-tail 2>/dev/null || true
+run_lavish_decoder() {
+  local lavish
+  lavish=$(command -v lavish-axi) || lavish=''
+  command -v node >/dev/null 2>&1 || return 127
+  node --no-global-search-paths --experimental-import-meta-resolve "$SCRIPT_DIR/fm-procevent-lavish-decode.mjs" \
+    "$lavish" "$SCRIPT_DIR/fm-procevent-lavish.sh" "$@"
 }
 
 decode_lavish_capture() {
-  local file=$1 lifecycle=$2 projection=$3 lavish tail
-  lavish=$(command -v lavish-axi) || lavish=''
-  tail=$(capture_tail "$file")
-  if command -v node >/dev/null 2>&1; then
-    node --no-global-search-paths --experimental-import-meta-resolve "$SCRIPT_DIR/fm-procevent-lavish-decode.mjs" \
-      "$lavish" "$file" "$tail" "$lifecycle" "$projection" && return
-    printf '{"rows":[],"malformed":0,"error":"Lavish capture decoder failed"}\n'
-  else
-    printf '{"rows":[],"malformed":0,"error":"Node.js not found on PATH"}\n'
-  fi
+  local rc=0 error='Lavish capture decoder failed' tail=''
+  if fm_procevent_result_owner_load "$1"; then tail=$FM_PROCEVENT_RESULT_CAPTURE_TAIL; fi
+  run_lavish_decoder "$2" "$1" "$tail" || rc=$?
+  [ "$rc" -ne 0 ] || return 0
+  [ "$rc" -ne 127 ] || error='Node.js not found on PATH'
+  printf '{"rows":[],"malformed":0,"error":"%s"}\n' "$error"
+}
+
+cmd_assignments() {
+  local projection=$1 file=${2-} registry=${3-} rc=0 tail=''
+  [ -n "$file" ] || usage
+  [ -f "$file" ] && [ ! -L "$file" ] || die "result file does not exist: $file"
+  if fm_procevent_result_owner_load "$file"; then tail=$FM_PROCEVENT_RESULT_CAPTURE_TAIL; fi
+  run_lavish_decoder "$projection" "$file" "$tail" "$registry" || rc=$?
+  case "$rc" in
+    0|3) return "$rc" ;;
+    4) return 1 ;;
+    127) die "unreadable Lavish prompt capture: $file (Node.js not found on PATH)" ;;
+    *) die "unreadable Lavish prompt capture: $file (Lavish capture decoder failed)" ;;
+  esac
+}
+
+cmd_legacy_pending() {
+  local registry=$1 first
+  IFS= read -r -d '' first || return 0
+  { printf '%s\0' "$first"; cat; } | run_lavish_decoder legacy-pending '' '' "$registry"
 }
 
 # Print `key<TAB>answer<TAB>label[<TAB>mode]` for each non-reconcile structured choice the
@@ -423,30 +443,24 @@ cmd_choice_rows() {
   local projection=$1 file=${2-}
   [ -n "$file" ] || usage
   [ -f "$file" ] && [ ! -L "$file" ] || die "result file does not exist: $file"
-  decode_lavish_capture "$file" "$(cmd_classify "$file")" "$projection" | perl -MJSON::PP -e '
+  decode_lavish_capture "$file" "$projection" | perl -MJSON::PP -e '
     my ($projection, $path) = @ARGV;
-    my $for_handled = $projection =~ /assignments-for-handled\z/;
-    my $selection = $for_handled ? "assignments" : $projection;
     local $/;
     my $capture = decode_json(<STDIN>);
     if ($capture->{error}) {
       warn "unreadable and incomplete Lavish prompt capture: $path ($capture->{error})\n";
       exit 1;
     }
-    my $strict = $for_handled && !$capture->{ordinary_legacy};
     unless ($capture->{complete} || $capture->{prompts_complete}) {
-      warn "incomplete Lavish prompt capture: $path\n" if $strict || !$for_handled;
-      exit 3 if $strict || $selection ne "assignments";
-    } elsif (!$capture->{complete} && !$for_handled) {
+      warn "incomplete Lavish prompt capture: $path\n";
+      exit 3;
+    } elsif (!$capture->{complete}) {
       warn "incomplete Lavish prompt capture: $path (prompt block complete)\n";
     }
     binmode STDOUT, ":encoding(UTF-8)" or die "cannot set UTF-8 output: $!\n";
     exit 0 unless ($capture->{kind} // "") eq "prompts";
     my %seen;
     my @choices;
-    my $slug = qr/\A[A-Za-z0-9._-]{1,128}\z/;
-    # JSON numbers can match a slug regex after Perl stringifies them.
-    my $is_string = sub { defined($_[0]) && !ref($_[0]) && encode_json([$_[0]]) =~ /\A\["/ };
     for my $row (@{ $capture->{rows} }) {
       my %f = %$row;
       next unless defined $f{tag} && $f{tag} eq "choice";
@@ -457,19 +471,6 @@ cmd_choice_rows() {
       my $ctx = $1;
       my $data = eval { JSON::PP->new->decode($ctx) };
       next unless ref($data) eq "HASH";
-      if ($selection eq "assignments") {
-        next unless ($data->{schema} // "") eq "fm-bearings-assignment.v1";
-        my ($task, $owner, $agent) = @{$data}{qw(question owner agent)};
-        next unless $is_string->($task) && $task =~ $slug;
-        next unless $is_string->($owner) && $owner =~ /\S/;
-        next unless $is_string->($agent) && $agent =~ $slug;
-        if ($for_handled && !$capture->{complete}) {
-          warn "incomplete Lavish prompt capture: $path\n";
-          exit 3;
-        }
-        print JSON::PP->new->encode({ question => $task, owner => $owner, agent => $agent }), "\n";
-        next;
-      }
       my ($key, $selected, $note, $answer, $legacy);
       if (defined($data->{schema}) && !ref($data->{schema})
           && $data->{schema} eq "fm-bearings-answer.v1") {
@@ -516,7 +517,7 @@ cmd_choice_rows() {
       };
     }
     for my $choice (grep { defined } @choices) {
-      if ($selection eq "reconciles") {
+      if ($projection eq "reconciles") {
         next if $choice->{legacy};
         if ($choice->{selection} eq "reconcile") {
           print length($choice->{note})
@@ -550,7 +551,7 @@ cmd_read() {
   [ -f "$file" ] && [ ! -L "$file" ] || die "result file does not exist: $file"
   lifecycle=$(cmd_classify "$file")
   session_ended=$(session_field "$file" session_ended)
-  decode_lavish_capture "$file" "$lifecycle" read | perl -MJSON::PP -e '
+  decode_lavish_capture "$file" read | perl -MJSON::PP -e '
     my ($lifecycle, $session_ended) = @ARGV;
     local $/;
     my $capture = decode_json(<STDIN>);
@@ -644,9 +645,8 @@ case "${1-}" in
   silent)    shift; cmd_silent "$@" ;;
   answers)   shift; cmd_answers "$@" ;;
   reconciles) shift; cmd_reconciles "$@" ;;
-  assignments) shift; cmd_choice_rows assignments "$@" ;;
-  assignments-for-handled) shift; cmd_choice_rows assignments-for-handled "$@" ;;
-  legacy-assignments-for-handled) shift; cmd_choice_rows legacy-assignments-for-handled "$@" ;;
+  assignments|assignments-for-handled|legacy-assignments-for-handled) cmd_assignments "$@" ;;
+  legacy-pending) shift; cmd_legacy_pending "$@" ;;
   read)      shift; cmd_read "$@" ;;
   ''|-h|--help|help) usage ;;
   *) die "unknown command: $1" ;;

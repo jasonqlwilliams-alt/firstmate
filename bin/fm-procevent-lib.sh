@@ -1171,7 +1171,7 @@ fm_procevent_legacy_results() {
 }
 
 fm_procevent_pending_prepare() {  # <state> <inbox>
-  local state=$1 inbox=$2 result base id seq rc checked=''
+  local state=$1 inbox=$2 result base id seq rc checked='' tools
   local checkpoint=.legacy-checked-assignments
   if fm_workset_scan_due "$inbox" "$inbox/.pending" "$checkpoint"; then
     :
@@ -1183,9 +1183,19 @@ fm_procevent_pending_prepare() {  # <state> <inbox>
   if [ -f "$inbox/.pending/.ready-v1" ] && [ -f "$inbox/.pending/$checkpoint" ]; then
     checked="$inbox/.pending/$checkpoint"
   fi
+  tools=${BASH_SOURCE[0]%/*}
   if ! (
     set -o pipefail
     fm_procevent_legacy_results "$inbox" "$checked" | while IFS= read -r -d '' result; do
+      base=${result%.result}
+      if [ -f "$base.handled" ] && [ ! -L "$base.handled" ] && fm_procevent_result_owner_load "$result"; then
+        [ "$FM_PROCEVENT_RESULT_ADAPTER" = lavish ] || continue
+        printf '%s\0%s\0%s\0' "$result" "$FM_PROCEVENT_RESULT_CAPTURE_TAIL" "$FM_PROCEVENT_RESULT_ASSIGNMENTS"
+      else
+        fm_procevent_pending_add "$inbox" "${base##*/}" || exit 1
+      fi
+    done | "$tools/fm-procevent-lavish.sh" legacy-pending "$(fm_procevent_registry_dir "$state")" |
+    while IFS= read -r -d '' result; do
       base=${result##*/}
       base=${base%.result}
       id=${base%.*}
@@ -1261,26 +1271,26 @@ fm_procevent_handled_marker() {
   printf '%s/%s.%s.handled\n' "$(fm_procevent_inbox_dir "$1")" "$2" "$3"
 }
 
-fm_procevent_assignment_handled_proof() {  # <result> <id> <seq> [is-handled|handled]
-  local result=$1 id=$2 tools owner capability projection assignments digest mode=${4:-is-handled}
+fm_procevent_assignment_handled_proof() {  # <state> <result> <id> <seq> [is-handled|handled]
+  local state=$1 result=$2 id=$3 seq=$4 tools projection assignments digest mode=${5:-is-handled}
   [ -f "$result" ] && [ ! -L "$result" ] || return 0
-  owner=$(fm_procevent_result_adapter "$result") || {
+  fm_procevent_result_owner_load "$result" || {
     printf 'error: cannot verify the capture adapter: %s\n' "$id" >&2
     return 1
   }
-  [ "$owner" = lavish ] || return 0
-  tools=$(dirname "${BASH_SOURCE[0]}")
-  capability=$(fm_procevent_result_owner_field "$result" assignments) || return 1
+  [ "$FM_PROCEVENT_RESULT_ADAPTER" = lavish ] || return 0
+  tools=${BASH_SOURCE[0]%/*}
   projection='assignments-for-handled'
-  [ "$capability" = v1 ] || projection='legacy-assignments-for-handled'
-  assignments=$("$tools/fm-procevent-lavish.sh" "$projection" "$result") || return 1
+  [ "$FM_PROCEVENT_RESULT_ASSIGNMENTS" = v1 ] || projection='legacy-assignments-for-handled'
+  assignments=$("$tools/fm-procevent-lavish.sh" "$projection" "$result" \
+    "$(fm_procevent_registry_dir "$state")") || return 1
   [ -n "$assignments" ] || return 0
   digest=$(
     { cat "${result%.result}.adapter" && printf '\0' && cat "$result"; } \
       | perl -MDigest::SHA -e 'print Digest::SHA->new(256)->addfile(*STDIN)->hexdigest'
   ) || return 1
   if FM_HOME="${FM_HOME:-$tools/..}" "$tools/fm-bearings-assignment.py" \
-      "$mode" "$id" "$3" "$digest" "$(dirname -- "$result")"; then
+      "$mode" "$id" "$seq" "$digest" "$(dirname -- "$result")"; then
     return 0
   fi
   printf '%s\n' "$assignments" >&2
@@ -1298,7 +1308,7 @@ fm_procevent_is_handled() {
     result=${marker%.handled}.result
   fi
   [ -f "$marker" ] && [ ! -L "$marker" ] || return 1
-  fm_procevent_assignment_handled_proof "$result" "$2" "$3" 2>/dev/null
+  fm_procevent_assignment_handled_proof "$1" "$result" "$2" "$3" 2>/dev/null
 }
 
 # fm_procevent_mark_handled <state> <source-id> <sequence>
@@ -1325,7 +1335,7 @@ fm_procevent_mark_handled() {
   adapter_file="$inbox/$id.$seq.adapter"
   [ -f "$result" ] && [ ! -L "$result" ] || return 2
   [ -f "$adapter_file" ] && [ ! -L "$adapter_file" ] || return 2
-  fm_procevent_assignment_handled_proof "$result" "$id" "$seq" || return 2
+  fm_procevent_assignment_handled_proof "$state" "$result" "$id" "$seq" || return 2
   marker=$(fm_procevent_handled_marker "$state" "$id" "$seq")
   [ ! -L "$marker" ] || return 2
   tmp=$(umask 077; mktemp "$inbox/.handled.XXXXXX") || return 2
@@ -1359,8 +1369,8 @@ fm_procevent_result_sequence() {
   printf '%s\n' "${base##*.}"
 }
 
-fm_procevent_result_owner_field() {  # <result-path> <adapter|assignments|capture-tail>
-  local result=$1 field=$2 adapter_file="${1%.result}.adapter" adapter capability='' tail='' record=''
+fm_procevent_result_owner_load() {  # <result-path>
+  local result=$1 adapter_file="${1%.result}.adapter" adapter capability='' tail='' record=''
   [ -f "$result" ] && [ ! -L "$result" ] || return 1
   [ -f "$adapter_file" ] && [ ! -L "$adapter_file" ] || return 1
   {
@@ -1378,15 +1388,13 @@ fm_procevent_result_owner_field() {  # <result-path> <adapter|assignments|captur
     [ -z "$record" ] || return 1
   } < "$adapter_file" || return 1
   fm_procevent_adapter_valid "$adapter" || return 1
-  case "$field" in
-    adapter) printf '%s\n' "$adapter" ;;
-    assignments) printf '%s\n' "$capability" ;;
-    capture-tail) printf '%s\n' "$tail" ;;
-  esac
+  FM_PROCEVENT_RESULT_ADAPTER=$adapter
+  FM_PROCEVENT_RESULT_ASSIGNMENTS=$capability
+  FM_PROCEVENT_RESULT_CAPTURE_TAIL=$tail
 }
 
 fm_procevent_result_adapter() {
-  fm_procevent_result_owner_field "$1" adapter
+  fm_procevent_result_owner_load "$1" && printf '%s\n' "$FM_PROCEVENT_RESULT_ADAPTER"
 }
 
 # Load immutable extension identity for one captured result.
