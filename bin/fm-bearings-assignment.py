@@ -13,6 +13,7 @@ and carries schema fm-bearings-assignment-endpoint.v1, origin (canonical home
 path), socket (absolute Unix socket path), and uid (publisher process owner).
 The service authenticates the supervisor independently and exposes host
 ingress on a separate channel.
+The handled operations apply to captures containing helper requests.
 """
 import json
 import os

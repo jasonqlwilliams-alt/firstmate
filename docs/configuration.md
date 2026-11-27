@@ -330,7 +330,7 @@ The trusted chat host displays the publisher's committed action status.
 A publication receipt records delivery to `inbox/new`.
 The handled acknowledgement requires a protected publication receipt, explicit decline, or verified stale result for every request in the complete capture.
 The acknowledgement check uses structured rows in the saved Lavish capture, independent of the board that produced it.
-Ordinary feedback can be acknowledged once the capture establishes zero assignment rows, including when clipping affects only the footer after a complete prompt block.
+Use the generic `fm-procevent.sh handled` for ordinary feedback once the capture establishes zero assignment rows, including when clipping affects only the footer after a complete prompt block.
 Protected preview and publication require a complete capture with assignments.
 Delivery outcomes that cannot be established after a possible installation remain pending.
 

@@ -11,7 +11,7 @@ import sys
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 from fm_bearings_assignment import (
@@ -25,6 +25,13 @@ TASKS_AXI = shutil.which("tasks-axi")
 SURFACE = "protected-fixture"
 SOURCE = "lavish-fixture"
 ROLLOUT_PROPERTIES = ("confirmation", "exact-request", "owner-barrier", "publication", "handled")
+MIXED_CAPTURE = """session:
+  status: feedback
+prompts[2]{uid,prompt,selector,tag,text}:
+  1,"Context data: {\\"schema\\":\\"fm-bearings-assignment.v1\\",\\"question\\":\\"deploy\\",\\"owner\\":\\"owner\\",\\"agent\\":\\"helper\\"}",form,choice,Help
+  2,"Context data: {\\"question\\":\\"another-action\\",\\"answer\\":\\"go\\"}",form,choice,Other action
+next_step: Review the feedback
+"""
 
 
 class FixtureHost:
@@ -93,6 +100,16 @@ class FixtureHost:
             "origin": self.origin, "source": SOURCE, "sequence": 1, "digest": self.capture_digest,
             "assignments": copy.deepcopy(self.choices), "complete": self.complete,
         }
+
+    def use_durable_captures(self):
+        inbox = Path(self.origin) / "state" / "procevent-inbox"
+        inbox.mkdir(parents=True)
+        captures = LavishCaptures(
+            self.origin, inbox, ROOT / "bin/fm-procevent-lavish.sh", self.publisher.ledger.parent,
+        )
+        self.capture = captures.capture
+        self.commit_handled = captures.commit_handled
+        return inbox
 
     def binding(self, surface, origin, owner):
         return self.enablement.binding(surface, origin, owner)
@@ -545,24 +562,13 @@ class PublisherTests(unittest.TestCase):
 
     def test_real_capture_mixed_and_concrete_protected_marker(self):
         host = self.host
-        current = host.directory / "procevent-inbox"
-        current.mkdir()
+        current = host.use_durable_captures()
         stem = current / (SOURCE + ".1")
         result = Path(str(stem) + ".result")
         adapter = Path(str(stem) + ".adapter")
         marker = Path(str(stem) + ".handled")
         adapter.write_bytes(b"lavish\n")
-        result.write_text("""session:
-  status: feedback
-prompts[2]{uid,prompt,selector,tag,text}:
-  1,"Context data: {\\"schema\\":\\"fm-bearings-assignment.v1\\",\\"question\\":\\"deploy\\",\\"owner\\":\\"owner\\",\\"agent\\":\\"helper\\"}",form,choice,Help
-  2,"Context data: {\\"question\\":\\"another-action\\",\\"answer\\":\\"go\\"}",form,choice,Other action
-next_step: Review the feedback
-""")
-        captures = LavishCaptures(host.origin, current, SOURCE, ROOT / "bin/fm-procevent-lavish.sh",
-                                  host.publisher.ledger.parent)
-        host.capture = captures.capture
-        host.commit_handled = captures.commit_handled
+        result.write_text(MIXED_CAPTURE)
         host.capture_digest = hashlib.sha256(adapter.read_bytes() + b"\x00" + result.read_bytes()).hexdigest()
         other = subprocess.check_output([ROOT / "bin/fm-procevent-lavish.sh", "answers", result])
         self.assertIn(b"another-action", other)
@@ -608,6 +614,78 @@ next_step: Review the feedback
                     host.publisher.acknowledge(host.origin, SOURCE, 2, capture_digest)
                 self.assertEqual(host.packets(), [])
                 self.assertFalse(second.with_suffix(".handled").exists())
+
+    def test_endpoint_acknowledges_retained_assignment_after_board_repoint(self):
+        host = self.host
+        inbox = host.use_durable_captures()
+        home = Path(host.origin)
+        initial, replacement = home / "previous-board", home / "replacement-board"
+        for target in (initial, replacement):
+            target.mkdir()
+            (target / "bearings-board.html").touch()
+        alias = home / ".lavish"
+        alias.symlink_to(initial, target_is_directory=True)
+        source_id = [ROOT / "bin/fm-procevent-lavish.sh", "source-id", alias / "bearings-board.html"]
+        retained = subprocess.check_output(source_id, text=True).strip()
+        result = inbox / f"{retained}.1.result"
+        result.write_text(MIXED_CAPTURE)
+        result.with_suffix(".adapter").write_bytes(b"lavish\n")
+        capture_digest = hashlib.sha256(b"lavish\n\0" + result.read_bytes()).hexdigest()
+
+        alias.unlink()
+        alias.symlink_to(replacement, target_is_directory=True)
+        active = subprocess.check_output(source_id, text=True).strip()
+        self.assertNotEqual(retained, active)
+        active_result = inbox / f"{active}.1.result"
+        active_result.write_bytes(result.read_bytes())
+        active_result.with_suffix(".adapter").write_bytes(b"lavish\n")
+
+        endpoint = SupervisorEndpoint(host.publisher, SURFACE, host.origin, os.geteuid() + 1)
+        coordinates = {"origin": host.origin, "source": retained, "sequence": 1}
+        preview = endpoint.dispatch({"operation": "preview", **coordinates, "position": 1})
+        host.decision(preview["request"], "decline")
+        with self.assertRaises(Unavailable):
+            endpoint.dispatch({"operation": "handled", **coordinates, "digest": "0" * 64})
+        self.assertFalse(result.with_suffix(".handled").exists())
+        self.assertEqual(
+            endpoint.dispatch({"operation": "handled", **coordinates, "digest": capture_digest}),
+            {"marker": "handled", "message": "Board feedback acknowledged"},
+        )
+        self.assertEqual(result.with_suffix(".handled").read_text(), capture_digest + "\n")
+        proof = {"operation": "is-handled", **coordinates, "digest": capture_digest}
+        self.assertEqual(endpoint.dispatch(proof), {"marker": "already-handled"})
+        with self.assertRaises(Unavailable):
+            endpoint.dispatch({**proof, "source": active})
+        self.assertFalse(active_result.with_suffix(".handled").exists())
+        self.assertEqual(host.packets(), [])
+
+    def test_ordinary_feedback_uses_generic_handling_only(self):
+        host = self.host
+        inbox = host.use_durable_captures()
+        result = inbox / f"{SOURCE}.1.result"
+        payload = b"session:\n  status: feedback\nprompts: []\nnext_step: Review the feedback\n"
+        result.write_bytes(payload)
+        result.with_suffix(".adapter").write_bytes(b"lavish\n")
+        marker = result.with_suffix(".handled")
+        endpoint = SupervisorEndpoint(host.publisher, SURFACE, host.origin, os.geteuid() + 1)
+        request = {"origin": host.origin, "source": SOURCE, "sequence": 1,
+                   "digest": hashlib.sha256(b"lavish\n\0" + payload).hexdigest()}
+        with self.assertRaises(Unavailable):
+            endpoint.dispatch({"operation": "handled", **request})
+        self.assertFalse(marker.exists())
+        with closing(sqlite3.connect(host.publisher.ledger)) as ledger:
+            self.assertEqual(ledger.execute("SELECT COUNT(*) FROM acknowledgements").fetchone(), (0,))
+
+        output = subprocess.check_output(
+            [ROOT / "bin/fm-procevent.sh", "handled", SOURCE, "1"],
+            env={**os.environ, "FM_HOME": host.origin, "FM_STATE_OVERRIDE": str(inbox.parent),
+                 "FM_PROCEVENT_CLAIM_ROOT": str(Path(host.origin) / "claims")},
+            text=True,
+        )
+        self.assertEqual(output, f"handled: {SOURCE} 1\n")
+        self.assertEqual(marker.read_bytes(), b"")
+        with self.assertRaises(Unavailable):
+            endpoint.dispatch({"operation": "is-handled", **request})
 
 
 def isolated_principal_regression(directory):

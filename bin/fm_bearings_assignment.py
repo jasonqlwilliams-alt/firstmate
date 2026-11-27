@@ -57,10 +57,9 @@ def require_private_directory(path):
 class LavishCaptures:
     """Read the runner's existing durable capture using its own decoder."""
 
-    def __init__(self, origin, inbox, board_source, decoder, private_directory):
+    def __init__(self, origin, inbox, decoder, private_directory):
         self.origin = origin
         self.inbox = Path(inbox)
-        self.board_source = board_source
         self.decoder = decoder
         self.private_directory = Path(private_directory)
         require_private_directory(self.private_directory)
@@ -79,8 +78,10 @@ class LavishCaptures:
         return data
 
     def capture(self, origin, source, sequence):
-        if origin != self.origin or source != self.board_source or not ROLE.fullmatch(source):
-            raise Unavailable("capture belongs to another Bearings board")
+        if origin != self.origin:
+            raise Unavailable("capture belongs to another originating home")
+        if not ROLE.fullmatch(source):
+            raise Unavailable("invalid capture source")
         if type(sequence) is not int or sequence < 0:
             raise Unavailable("invalid capture sequence")
         stem = f"{source}.{sequence}"
@@ -230,6 +231,8 @@ class Publisher:
             raise Unavailable("capture identity could not be verified")
         if not capture["complete"]:
             raise Unavailable("assignment capture is incomplete")
+        if not capture["assignments"]:
+            raise Unavailable("capture has no helper requests")
         return capture
 
     @staticmethod
