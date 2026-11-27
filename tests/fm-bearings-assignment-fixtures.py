@@ -108,7 +108,7 @@ class FixtureHost:
 
     def use_durable_captures(self):
         inbox = self.capture_inbox
-        inbox.mkdir(parents=True)
+        inbox.mkdir(parents=True, exist_ok=True)
         captures = LavishCaptures(
             self.origin, inbox, ROOT / "bin/fm-procevent-lavish.sh", self.publisher.ledger.parent,
         )
@@ -198,6 +198,9 @@ class FixtureHost:
     def preview(self, position=1):
         return self.publisher.preview(SURFACE, self.origin, SOURCE, 1, position, inbox=str(self.capture_inbox))
 
+    def display(self, request):
+        return self.publisher.display_preview(SURFACE, self.origin, request)["draft"]
+
     def decision(self, request, decision="confirm", **overrides):
         return self.publisher.record_human_decision({
             "decision": decision, "principal": "authenticated-operator",
@@ -237,8 +240,8 @@ class PublisherTests(unittest.TestCase):
         with self.assertRaises(Unavailable):
             host.preview()
         host.enablement_file.write_bytes(binding)
-        draft = host.preview()
-        request = draft["request"]
+        request = host.preview()["request"]
+        draft = host.display(request)
         self.assertEqual(host.packets(), [])
         with self.assertRaises(Unavailable):
             host.publish(request)
@@ -254,7 +257,7 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(result["message"], "Published to Packet Router")
         self.assertEqual(result["receipt"]["draft_digest"], request)
         self.assertEqual(host.packets()[0].read_bytes().split(b"\n---\n\n", 1)[1],
-                         (draft["draft"]["note"] + "\n").encode())
+                         (draft["note"] + "\n").encode())
         self.assertEqual(result["receipt"]["packet_digest"],
                          hashlib.sha256(host.packets()[0].read_bytes()).hexdigest())
         with sqlite3.connect(host.publisher.ledger) as ledger:
@@ -403,8 +406,8 @@ class PublisherTests(unittest.TestCase):
 
     def test_eligible_repreview_replaces_a_stale_request_with_identical_fields(self):
         host = self.host
-        original = host.preview()
-        old = original["request"]
+        old = host.preview()["request"]
+        original = host.display(old)
         host.decision(old)
         host.permitted = False
         self.assertEqual(host.publish(old)["outcome"], "stale")
@@ -414,9 +417,10 @@ class PublisherTests(unittest.TestCase):
         fresh = reissued["request"]
         self.assertNotEqual(fresh, old)
         self.assertEqual(reissued["outcome"], "awaiting-confirmation")
-        for preview in (original, reissued):
-            del preview["draft"]["preview"]
-        self.assertEqual(original["draft"], reissued["draft"])
+        replacement = host.display(fresh)
+        for draft in (original, replacement):
+            del draft["preview"]
+        self.assertEqual(original, replacement)
         with self.assertRaises(Unavailable):
             host.publish(old)
         with self.assertRaises(Unavailable):
@@ -444,7 +448,7 @@ class PublisherTests(unittest.TestCase):
                     with self.assertRaises(OSError):
                         host.publish(request)
 
-                self.assertEqual(host.preview()["outcome"], outcome)
+                self.assertEqual(host.preview(), {"request": request, "outcome": outcome})
                 other = "second-surface"
                 host.install_binding(other)
                 host.enablement_file.unlink()
@@ -516,7 +520,7 @@ class PublisherTests(unittest.TestCase):
         self.assertIn("no longer queued", result["reason"])
         fresh = host.preview()
         self.assertEqual(fresh["outcome"], "stale")
-        self.assertFalse(fresh["draft"]["eligibility"])
+        self.assertFalse(host.display(fresh["request"])["eligibility"])
         self.assertEqual(host.packets(), [])
 
     def test_recreated_identical_task_cannot_reuse_confirmation(self):
@@ -537,8 +541,9 @@ class PublisherTests(unittest.TestCase):
         self.assertIn("no current unmet start condition", result["reason"])
         fresh = self.host.preview()
         self.assertEqual(fresh["outcome"], "stale")
-        self.assertFalse(fresh["draft"]["eligibility"])
-        self.assertEqual(fresh["draft"]["prerequisite"], [])
+        draft = self.host.display(fresh["request"])
+        self.assertFalse(draft["eligibility"])
+        self.assertEqual(draft["prerequisite"], [])
         self.assertEqual(self.host.packets(), [])
 
     def test_publish_wins_at_normal_tasks_axi_write_barrier(self):
@@ -744,20 +749,25 @@ class PublisherTests(unittest.TestCase):
                 self.assertEqual(host.packets(), [])
                 self.assertFalse(second.with_suffix(".handled").exists())
 
-    def test_durable_capture_accepts_the_runner_configured_limit(self):
+    def test_durable_capture_survives_a_lower_launch_limit(self):
         host = self.host
         with patch.dict(os.environ, {"FM_PROCEVENT_MAX_OUTPUT_BYTES": "2097152"}):
             inbox = host.use_durable_captures()
-        result = inbox / f"{SOURCE}.1.result"
-        result.write_text(MIXED_CAPTURE + 'dom_snapshot: "' + 'a' * 1048576 + '"\n')
-        result.with_suffix(".adapter").write_bytes(b"lavish\n")
-        host.capture_digest = hashlib.sha256(b"lavish\n\0" + result.read_bytes()).hexdigest()
-        request = host.preview()["request"]
-        host.decision(request)
-        self.assertEqual(host.publish(request)["outcome"], "published")
-        self.assertEqual(host.ack()["marker"], "handled")
-        self.assertTrue(host.publisher.acknowledged(
-            host.origin, SOURCE, 1, host.capture_digest, inbox=str(inbox)))
+            result = inbox / f"{SOURCE}.1.result"
+            result.write_text(MIXED_CAPTURE + 'dom_snapshot: "' + 'a' * 1572864 + '"\n')
+            result.with_suffix(".adapter").write_bytes(b"lavish\n")
+            host.capture_digest = hashlib.sha256(b"lavish\n\0" + result.read_bytes()).hexdigest()
+            request = host.preview()["request"]
+        with patch.dict(os.environ, {"FM_PROCEVENT_MAX_OUTPUT_BYTES": "1048576"}):
+            host.use_durable_captures()
+            host.publisher = Publisher(host.publisher.ledger, host)
+            self.assertEqual(host.preview(), {"request": request, "outcome": "awaiting-confirmation"})
+            host.display(request)
+            host.decision(request)
+            self.assertEqual(host.publish(request)["outcome"], "published")
+            self.assertEqual(host.ack()["marker"], "handled")
+            self.assertTrue(host.publisher.acknowledged(
+                host.origin, SOURCE, 1, host.capture_digest, inbox=str(inbox)))
 
     def test_endpoint_acknowledges_retained_assignment_after_board_repoint(self):
         host = self.host
@@ -787,6 +797,9 @@ class PublisherTests(unittest.TestCase):
         endpoint = SupervisorEndpoint(host.publisher, SURFACE, host.origin, os.geteuid() + 1)
         coordinates = {"origin": host.origin, "source": retained, "sequence": 1, "inbox": str(inbox)}
         preview = endpoint.dispatch({"operation": "preview", **coordinates, "position": 1})
+        self.assertEqual(set(preview), {"request", "outcome"})
+        self.assertEqual(preview["outcome"], "awaiting-confirmation")
+        self.assertIn("Gather prerequisites", host.display(preview["request"])["note"])
         host.decision(preview["request"], "decline")
         with self.assertRaises(Unavailable):
             endpoint.dispatch({"operation": "handled", **coordinates, "digest": "0" * 64})

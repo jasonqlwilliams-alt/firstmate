@@ -74,19 +74,15 @@ class LavishCaptures:
         require_private_directory(self.private_directory)
         if self.inbox.resolve() != self.inbox:
             raise Unavailable("capture inbox is not canonical")
-        limit = os.environ.get("FM_PROCEVENT_MAX_OUTPUT_BYTES") or "1048576"
-        if not re.fullmatch(r"[0-9]+", limit):
-            raise Unavailable("FM_PROCEVENT_MAX_OUTPUT_BYTES must be a nonnegative integer")
-        self.result_limit = int(limit)
 
     @staticmethod
-    def read(path, maximum):
+    def read(path, maximum=None):
         descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(descriptor, "rb") as stream:
             if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
                 raise Unavailable("the durable board capture is unavailable")
-            data = stream.read(maximum + 1)
-        if len(data) > maximum:
+            data = stream.read() if maximum is None else stream.read(maximum + 1)
+        if maximum is not None and len(data) > maximum:
             raise Unavailable("the durable board capture exceeds the supported size")
         return data
 
@@ -99,7 +95,7 @@ class LavishCaptures:
             raise Unavailable("invalid capture sequence")
         stem = f"{source}.{sequence}"
         adapter = self.read(self.inbox / (stem + ".adapter"), 64)
-        result = self.read(self.inbox / (stem + ".result"), self.result_limit)
+        result = self.read(self.inbox / (stem + ".result"))
         if not re.fullmatch(rb"lavish\n(?:capture-tail=[nsx]{1,4}\n)?", adapter):
             raise Unavailable("the durable capture is not owned by Lavish")
         with tempfile.TemporaryDirectory(dir=self.private_directory) as snapshot:
@@ -315,7 +311,7 @@ class Publisher:
             current = self.current(db, slot)
             if current is not None and (current["attempt"] or current["outcome"] in {"published", "declined"}):
                 self.scoped_draft(current, surface, origin)
-                return self.result(current, include_draft=True)
+                return self.request_status(current)
             with self.host.owning_backlog(binding) as backlog:
                 draft = self.draft(surface, capture, position, binding, backlog)
                 self.checked_binding(db, surface, origin, owner, expected=draft["enablement"])
@@ -323,7 +319,7 @@ class Publisher:
                 previous = json.loads(current["draft"])
                 previous.pop("preview")
                 if draft == previous and (current["outcome"] != "stale" or not draft["eligibility"]):
-                    return self.result(current, include_draft=True)
+                    return self.request_status(current)
             draft["preview"] = os.urandom(16).hex()
             request = digest(draft)
             outcome = "awaiting-confirmation" if draft["eligibility"] else "stale"
@@ -337,7 +333,7 @@ class Publisher:
                    ON CONFLICT(slot) DO UPDATE SET id = excluded.id""",
                 (slot, request),
             )
-            result = self.result(self.current(db, slot), include_draft=True)
+            result = self.request_status(self.current(db, slot))
             db.commit()
             return result
 
@@ -532,13 +528,16 @@ class Publisher:
         return self.result(self.lookup(db, attempt["request"]))
 
     @staticmethod
-    def result(row, include_draft=False):
-        result = {"request": row["id"], "outcome": row["outcome"]}
+    def request_status(row):
+        outcome = "indeterminate" if row["attempt"] and not row["receipt"] else row["outcome"]
+        return {"request": row["id"], "outcome": outcome}
+
+    @classmethod
+    def result(cls, row, include_draft=False):
+        result = cls.request_status(row)
         if row["receipt"]:
             result["receipt"] = json.loads(row["receipt"])
             result["message"] = "Published to Packet Router"
-        elif row["attempt"]:
-            result["outcome"] = "indeterminate"
         draft = json.loads(row["draft"])
         if include_draft:
             result["draft"] = draft

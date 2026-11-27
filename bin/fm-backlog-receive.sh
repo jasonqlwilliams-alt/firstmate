@@ -50,6 +50,23 @@ list_keys() { # <file>
   ' "$1"
 }
 
+recover_scratch_lock() {
+  perl -MErrno=ESRCH -MFcntl=O_RDONLY,O_NOFOLLOW,O_NONBLOCK,S_ISREG -e '
+    my ($path) = @ARGV;
+    sysopen(my $lock, $path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK) or exit 1;
+    my @held = stat($lock);
+    exit 1 unless @held && S_ISREG($held[2]) && $held[4] == $> && time() - $held[9] >= 30;
+    my $length = sysread($lock, my $token, 257);
+    exit 1 unless $length && $length <= 256
+      && $token =~ /\A([1-9][0-9]{0,9}):(?!fm-bearings-)\S+\n?\z/;
+    my $pid = $1;
+    exit 1 if $pid > 2147483647 || kill(0, $pid) || $! != ESRCH;
+    my @named = lstat($path);
+    exit 1 unless @named && $held[0] == $named[0] && $held[1] == $named[1];
+    exit(unlink($path) == 1 ? 0 : 1);
+  ' "$DELIVERED.lock"
+}
+
 [ "$#" -eq 4 ] || usage
 REL=$1
 EXPECTED_BYTES=$2
@@ -132,8 +149,10 @@ done
 if [ "${#TO_MOVE[@]}" -gt 0 ]; then
   fm_tasks_axi_compatible || die "a compatible tasks-axi is required for atomic backlog receipt; run bin/fm-bootstrap.sh for the required version"
   if ! MOVE_OUT=$(tasks-axi mv "${TO_MOVE[@]}" --file "$DELIVERED" --to "$DEST" 2>&1); then
-    [ -z "$MOVE_OUT" ] || printf '%s\n' "$MOVE_OUT" >&2
-    die "atomic backlog receipt failed; delivered outbox is preserved for retry"
+    if ! recover_scratch_lock || ! MOVE_OUT=$(tasks-axi mv "${TO_MOVE[@]}" --file "$DELIVERED" --to "$DEST" 2>&1); then
+      [ -z "$MOVE_OUT" ] || printf '%s\n' "$MOVE_OUT" >&2
+      die "atomic backlog receipt failed; delivered outbox is preserved for retry"
+    fi
   fi
 fi
 

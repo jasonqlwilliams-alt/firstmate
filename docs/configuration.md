@@ -308,12 +308,15 @@ Surfaces that share a Unix account must be prevented from reaching one another's
 This release enables no chat surface.
 
 The chat host presents the draft stored by the publisher and records a separate authenticated human confirmation or decline through host-owned ingress.
+The supervisor's preview response contains only the request ID and outcome.
 Prove that the model cannot invoke that ingress through browser control, pane input, synthetic user messages, ordinary hold intake, or transcript text.
 Prove that the model cannot write the publisher ledger, canonical Packet Router inbox, or parent routing storage through any alias or alternate mount.
 The deployment must preserve URGENT-ALERT and system-state publishing through narrowly typed operations with fixed packet kinds and destinations.
 Each enabled owner must provide a current authoritative backlog and destination and retain its writer barrier through packet installation.
 Cache-only, uncoordinated, and unavailable owners are ineligible for enablement.
 For remote owners the protected operation must run on the owner side with both the barrier and verified destination available for the entire commit.
+Before enabling the first surface, ensure that restoring a previously replaced valid enablement record cannot revive its previews or confirmations.
+Before that rollout, ensure a dated prerequisite remains active through the durable decision commit and the atomic packet install, including the interval after the final deadline check.
 
 The protected host interface is provided by `bin/fm_bearings_assignment.py`.
 Its enablement store reads versioned, scope-bound records and verifies the actual content of each referenced evidence file.
@@ -321,10 +324,11 @@ The host supplies capture reads with their canonical inbox path, the same source
 Protected preview and acknowledgement require the caller's capture inbox to match the host's inbox.
 It must preserve the immutability of each durable capture generation.
 The runner's capture digest covers the adapter sidecar bytes, one NUL byte, and the result bytes, in that order.
-Set the same `FM_PROCEVENT_MAX_OUTPUT_BYTES` for the runner and its protected publisher.
+`FM_PROCEVENT_MAX_OUTPUT_BYTES` limits newly captured output and does not change how the protected publisher reads retained captures.
 It also supplies the owner-local backlog and routing adapter holding verified roster and destination state stable across commit.
 When the Markdown adapter is used, all writers must honor the canonical tasks-axi writer lock, including routine commands, lifecycle transitions, handoff, dependencies, and any stale-lock recovery.
-Remote backlog receipt preserves the pending transfer when that lock blocks the move and leaves lock recovery to the owner.
+Remote backlog receipt recovers stale delivered scratch locks under the transfer lock.
+If the canonical backlog lock blocks the move, the receiver keeps the transfer pending for owner-side recovery.
 Use owner-local permission controls for unmanaged writers and manual editing.
 The Markdown fixture adapter uses the backing file revision, so any write to that backlog invalidates a preview.
 A task deleted and recreated on the same day can have identical Markdown and identical `tasks-axi show --full` output.
