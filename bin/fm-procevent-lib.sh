@@ -381,6 +381,9 @@ fm_procevent_registration_publish_locked() {  # <state> <adapter> <source-id> <a
   for arg in "$@"; do
     case "$arg" in *$'\n'*) return 1 ;; esac
   done
+  if [ "$adapter" = lavish ]; then
+    fm_procevent_record_bearings_source "$state" "$id" || return 1
+  fi
   reg=$(fm_procevent_registry_dir "$state")
   (umask 077; mkdir -p "$reg") || return 1
   [ -d "$reg" ] && [ ! -L "$reg" ] || return 1
@@ -1033,7 +1036,7 @@ fm_procevent_capture_reservation_remove_claim() {  # <state> <claim-token>
 fm_procevent_capture() {
   local state=$1 id=$2 adapter=$3 src=$4 extension_id=${5-} extension_version=${6-}
   local capability_version=${7-} package_digest=${8-} binding_digest=${9-}
-  local inbox seq dest tmp adapter_dest adapter_tmp extension_dest='' extension_tmp='' bearings_source
+  local inbox seq dest tmp adapter_dest adapter_tmp extension_dest='' extension_tmp=''
   [ "$#" -eq 4 ] || [ "$#" -eq 9 ] || return 1
   fm_procevent_source_id_valid "$id" || return 1
   fm_procevent_adapter_valid "$adapter" || return 1
@@ -1062,14 +1065,7 @@ fm_procevent_capture() {
     (umask 077; mkdir -p "$inbox") || return 1
   fi
   if [ "$#" -eq 4 ] && [ "$adapter" = lavish ]; then
-    if fm_procevent_bearings_source_matches "$inbox" "$id"; then
-      bearings_source="$inbox/.bearings-$id"
-      { [ -f "$bearings_source" ] && [ ! -L "$bearings_source" ]; } \
-        || (umask 077; set -C; : > "$bearings_source") 2>/dev/null \
-        || { [ -f "$bearings_source" ] && [ ! -L "$bearings_source" ]; } || return 1
-    elif [ "$?" -ne 1 ]; then
-      return 1
-    fi
+    fm_procevent_record_bearings_source "$state" "$id" || return 1
   fi
   seq=1
   while [ -e "$inbox/$id.$seq.result" ]; do seq=$((seq + 1)); done
@@ -1179,7 +1175,7 @@ fm_procevent_legacy_results() {
 
 fm_procevent_pending_prepare() {  # <state> <inbox>
   local state=$1 inbox=$2 result base id seq rc checked=''
-  local checkpoint=.legacy-checked-v3
+  local checkpoint=.legacy-checked-v4
   if fm_workset_scan_due "$inbox" "$inbox/.pending" "$checkpoint"; then
     :
   else
@@ -1292,24 +1288,38 @@ fm_procevent_bearings_source_matches() {  # <inbox> <id>
   [ "$id" = "$board_id" ]
 }
 
-fm_procevent_bearings_handled_proof() {  # <result> <id> <seq> [is-handled|handled]
-  local result=$1 id=$2 tools owner assignments digest mode=${4:-is-handled} source_status
-  [[ "$id" =~ ^lavish-[0-9a-f]{16}$ ]] || return 0
-  [ -f "$result" ] && [ ! -L "$result" ] || return 0
-  fm_procevent_bearings_source_matches "${result%/*}" "$id" || {
+fm_procevent_record_bearings_source() {  # <state> <id>
+  local state=$1 id=$2 inbox recorded source_status
+  inbox=$(fm_procevent_inbox_dir "$state")
+  fm_procevent_bearings_source_matches "$inbox" "$id" || {
     source_status=$?
     [ "$source_status" -eq 1 ] && return 0
     return 1
   }
+  recorded="$inbox/.bearings-$id"
+  [ ! -L "$inbox" ] || return 1
+  [ ! -L "$recorded" ] || return 1
+  [ -f "$recorded" ] && return 0
+  (umask 077; mkdir -p "$inbox") && fm_procevent_private_directory_valid "$inbox" 0 || return 1
+  (umask 077; set -C; : > "$recorded") 2>/dev/null \
+    || { [ -f "$recorded" ] && [ ! -L "$recorded" ]; }
+}
+
+fm_procevent_bearings_handled_proof() {  # <result> <id> <seq> [is-handled|handled]
+  local result=$1 id=$2 tools owner assignments digest mode=${4:-is-handled} source_status=0
+  [[ "$id" =~ ^lavish-[0-9a-f]{16}$ ]] || return 0
+  [ -f "$result" ] && [ ! -L "$result" ] || return 0
+  fm_procevent_bearings_source_matches "${result%/*}" "$id" || source_status=$?
   tools=$(dirname "${BASH_SOURCE[0]}")
   owner=$(fm_procevent_result_adapter "$result") || {
     printf 'error: cannot verify the Bearings capture adapter: %s\n' "$id" >&2
     return 1
   }
-  [ "$owner" = lavish ] || {
+  if [ "$owner" != lavish ]; then
+    [ "$source_status" -eq 1 ] && return 0
     printf 'error: Bearings feedback has an unexpected capture adapter: %s\n' "$id" >&2
     return 1
-  }
+  fi
   assignments=$("$tools/fm-procevent-lavish.sh" assignments-for-handled "$result") || return 1
   [ -n "$assignments" ] || return 0
   digest=$(

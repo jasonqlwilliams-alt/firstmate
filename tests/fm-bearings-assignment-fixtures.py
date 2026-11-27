@@ -410,6 +410,10 @@ class PublisherTests(unittest.TestCase):
             committed.set()
             result = publish.result(10)
         self.assertEqual(result["outcome"], "stale")
+        self.assertIn("no longer queued", result["reason"])
+        fresh = host.preview()
+        self.assertEqual(fresh["outcome"], "stale")
+        self.assertFalse(fresh["draft"]["eligibility"])
         self.assertEqual(host.packets(), [])
 
     def test_recreated_identical_task_cannot_reuse_confirmation(self):
@@ -425,7 +429,13 @@ class PublisherTests(unittest.TestCase):
     def test_prerequisite_completion(self):
         request = self.confirmed()
         self.host.mutate("done", "prep")
-        self.assertEqual(self.host.publish(request)["outcome"], "stale")
+        result = self.host.publish(request)
+        self.assertEqual(result["outcome"], "stale")
+        self.assertIn("no current unmet start condition", result["reason"])
+        fresh = self.host.preview()
+        self.assertEqual(fresh["outcome"], "stale")
+        self.assertFalse(fresh["draft"]["eligibility"])
+        self.assertEqual(fresh["draft"]["prerequisite"], [])
         self.assertEqual(self.host.packets(), [])
 
     def test_publish_wins_at_normal_tasks_axi_write_barrier(self):
@@ -516,7 +526,9 @@ class PublisherTests(unittest.TestCase):
         host.decision(decline, "decline")
         host.decision(stale)
         host.mutate("start", "deploy")
-        self.assertEqual(host.publish(stale)["outcome"], "stale")
+        result = host.publish(stale)
+        self.assertEqual(result["outcome"], "stale")
+        self.assertIn("no longer queued", result["reason"])
         self.assertEqual(host.publish(decline)["outcome"], "declined")
         host.marker_failure = True
         with self.assertRaises(Unavailable):
@@ -566,12 +578,36 @@ next_step: Review the feedback
         self.assertEqual(marker.read_text().strip(), host.capture_digest)
         self.assertEqual(host.ack()["marker"], "already-handled")
 
-        result.write_text(result.read_text().split("next_step:")[0])
-        view = captures.capture(host.origin, SOURCE, 1)
-        self.assertFalse(view["complete"])
-        self.assertEqual(len(view["assignments"]), 1)
+        second = current / (SOURCE + ".2.result")
+        second.with_suffix(".adapter").write_bytes(adapter.read_bytes())
+        complete = result.read_text()
+        second.write_text(complete)
+        preview = host.publisher.preview(SURFACE, host.origin, SOURCE, 2, 1)
+        request = preview["request"]
+        clipped = "".join(complete.splitlines(keepends=True)[:4])
+        second.write_text(clipped)
         with self.assertRaises(Unavailable):
-            host.publisher.acknowledge(host.origin, SOURCE, 1, view["digest"])
+            host.decision(request)
+        second.write_text(complete)
+        host.decision(request)
+
+        for incomplete in (clipped, complete.split("next_step:")[0]):
+            with self.subTest(incomplete=incomplete):
+                second.write_text(incomplete)
+                inspection = subprocess.check_output([ROOT / "bin/fm-procevent-lavish.sh", "assignments", second])
+                self.assertEqual([json.loads(line) for line in inspection.splitlines()],
+                                 [{"question": "deploy", "owner": "owner", "agent": "helper"}])
+                with self.assertRaises(Unavailable):
+                    host.publisher.preview(SURFACE, host.origin, SOURCE, 2, 1)
+                with self.assertRaises(Unavailable):
+                    host.publisher.display_preview(SURFACE, host.origin, request)
+                with self.assertRaises(Unavailable):
+                    host.publish(request)
+                capture_digest = hashlib.sha256(adapter.read_bytes() + b"\x00" + second.read_bytes()).hexdigest()
+                with self.assertRaises(Unavailable):
+                    host.publisher.acknowledge(host.origin, SOURCE, 2, capture_digest)
+                self.assertEqual(host.packets(), [])
+                self.assertFalse(second.with_suffix(".handled").exists())
 
 
 def isolated_principal_regression(directory):

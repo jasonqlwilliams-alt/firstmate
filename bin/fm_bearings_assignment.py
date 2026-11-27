@@ -92,22 +92,18 @@ class LavishCaptures:
             copy = Path(snapshot) / "snapshot.result"
             copy.write_bytes(result)
             copy.with_suffix(".adapter").write_bytes(adapter)
-            projection = self.decode(copy, "assignments-for-handled")
-            complete = projection.returncode == 0
-            if projection.returncode == 3:
-                projection = self.decode(copy, "assignments")
+            projection = subprocess.run(
+                [self.decoder, "assignments-for-handled", copy],
+                timeout=5, capture_output=True, text=True, check=False,
+            )
             if projection.returncode != 0:
                 raise Unavailable("the durable board capture could not be decoded")
         return {
             "origin": origin, "source": source, "sequence": sequence,
             "digest": hashlib.sha256(adapter + b"\x00" + result).hexdigest(),
             "assignments": [json.loads(line) for line in projection.stdout.splitlines()],
-            "complete": complete,
+            "complete": True,
         }
-
-    def decode(self, path, projection):
-        return subprocess.run([self.decoder, projection, path], timeout=5, capture_output=True,
-                              text=True, check=False)
 
     def commit_handled(self, capture, previously_acknowledged):
         """Install the marker under the host's process-event source lock."""
@@ -232,6 +228,8 @@ class Publisher:
         if ((capture["origin"], capture["source"], capture["sequence"])
                 != (origin, source, sequence) or not HEX_DIGEST.fullmatch(capture["digest"])):
             raise Unavailable("capture identity could not be verified")
+        if not capture["complete"]:
+            raise Unavailable("assignment capture is incomplete")
         return capture
 
     @staticmethod
@@ -382,7 +380,10 @@ class Publisher:
     def display_preview(self, surface, origin, request):
         """Read the stored proposal for the human-facing action renderer."""
         with closing(self.connect()) as db:
-            row, _ = self.authorized_request(db, request, surface, origin)
+            row, draft = self.authorized_request(db, request, surface, origin)
+            capture = self.capture(origin, draft["source"], draft["sequence"])
+            if capture["digest"] != draft["digest"]:
+                raise Unavailable("capture changed after preview")
             return self.result(row, include_draft=True)
 
     def publish(self, surface, origin, request):
@@ -484,8 +485,6 @@ class Publisher:
         return result
 
     def all_settled(self, db, capture):
-        if not capture["complete"]:
-            return False
         for position in range(1, len(capture["assignments"]) + 1):
             row = self.current(db, self.slot(capture, position))
             if row is None or row["outcome"] not in TERMINAL:

@@ -451,14 +451,21 @@ EOF
   other_capture="$FM_HOME/unrelated-response"
   : > "$other_artifact"
   other_sid=$("$adapter" source-id "$other_artifact") || fail "could not identify an unrelated source"
-  sed '/^next_step:/d' "$capture" > "$other_capture"
+  cat > "$other_capture" <<'EOF'
+session:
+  status: feedback
+prompts[1]{uid,prompt,selector,tag,text}:
+  1,"The example mentions fm-bearings-assignment.v1.",form,message,Comment
+EOF
   printf 'next_step: "cut off' >> "$other_capture"
   "$runner" register lavish "$other_sid" -- /bin/cat "$other_capture" >/dev/null ||
     fail "could not register unrelated feedback"
   "$runner" start "$other_sid" >/dev/null || fail "could not capture unrelated feedback"
   assert_equals "handled: $other_sid 1" "$("$runner" handled "$other_sid" 1)" \
     "quoted assignment data made an unrelated Lavish capture subject to Bearings acknowledgement"
-  cp "$other_capture" "$capture"
+  sed '/^next_step:/d' "$capture" > "$FM_HOME/clipped-response"
+  mv "$FM_HOME/clipped-response" "$capture"
+  printf 'next_step: "cut off' >> "$capture"
   "$runner" start "$sid" >/dev/null || fail "could not capture feedback with an incomplete assignment footer"
   rc=0
   output=$("$runner" handled "$sid" 4 2>&1) || rc=$?
@@ -509,19 +516,71 @@ EOF
   pass "Bearings helper wakes reject the legacy flag and marker while ordinary feedback remains idempotent"
 )
 
+test_bearings_arm_records_source_before_first_capture() (
+  fm_test_require_lavish_codec "Bearings arm provenance" || return 0
+  export FM_HOME="$TMP_ROOT/armed-board" FM_STATE_OVERRIDE="$TMP_ROOT/armed-board/state"
+  export FM_PROCEVENT_CLAIM_ROOT="$FM_HOME/procevent-claims"
+  export FM_TEST_BOARD_RESPONSE="$FM_HOME/response"
+  local runner="$ROOT/bin/fm-procevent.sh" adapter="$ROOT/bin/fm-procevent-lavish.sh"
+  local sid board inbox fakebin output rc=0
+  fm_test_track_procevent_home "$FM_HOME" "$FM_PROCEVENT_CLAIM_ROOT"
+  mkdir -p "$FM_HOME/board-artifacts" "$FM_HOME/other-artifacts" "$FM_STATE_OVERRIDE"
+  ln -s "$FM_HOME/board-artifacts" "$FM_HOME/.lavish"
+  board=$("$BOARD" path) || fail "could not locate the canonical board"
+  : > "$board"
+  sid=$("$adapter" source-id "$board") || fail "could not identify the board"
+  cat > "$FM_TEST_BOARD_RESPONSE" <<'EOF'
+session:
+  status: feedback
+prompts[1]{uid,prompt,selector,tag,text}:
+  1,"Context data: {\"schema\":\"fm-bearings-assignment.v1\",\"question\":\"export-check\",\"owner\":\"(main)\",\"agent\":\"rakazo\"}",form,choice,Send help
+next_step: Review the feedback
+EOF
+  fakebin=$(fm_fakebin "$FM_HOME")
+  fm_test_attach_lavish_codec "$fakebin" || fail "could not attach the Lavish codec"
+  cat > "$fakebin/lavish-axi" <<'SH'
+#!/usr/bin/env bash
+[ "$1" = poll ] || exit 1
+cat "$FM_TEST_BOARD_RESPONSE"
+SH
+  chmod +x "$fakebin/lavish-axi"
+  export PATH="$fakebin:$PATH"
+  "$adapter" arm "$board" >/dev/null || fail "could not arm the board"
+  inbox="$FM_STATE_OVERRIDE/procevent-inbox"
+  assert_present "$inbox/.bearings-$sid" "arming did not persist the source identity"
+  assert_absent "$inbox/$sid.1.result" "source provenance was recorded with a first capture"
+
+  mv "$FM_HOME/board-artifacts" "$FM_HOME/archived-board"
+  unlink "$FM_HOME/.lavish"
+  ln -s "$FM_HOME/other-artifacts" "$FM_HOME/.lavish"
+  : > "$board"
+  "$runner" start "$sid" >/dev/null || fail "could not capture the poll already registered for the old board"
+  output=$("$runner" handled "$sid" 1 2>&1) || rc=$?
+  assert_equals 1 "$rc" "cleanup before the first capture bypassed protected acknowledgement: $output"
+  assert_contains "$output" "trusted chat" "the first capture lost its assignment protection"
+  assert_absent "$inbox/$sid.1.handled" "the first helper capture gained a marker"
+  "$runner" retire "$sid" >/dev/null || fail "could not retire the source"
+  assert_present "$inbox/.bearings-$sid" "retirement removed the origin of a retained capture"
+  pass "arming preserves the board identity before the first capture and across retirement"
+)
+
 test_bearings_legacy_scan_skips_unchanged_handled_history() (
   fm_test_require_lavish_codec "Bearings legacy history discovery" || return 0
   export FM_HOME="$TMP_ROOT/legacy-board-history" FM_STATE_OVERRIDE="$TMP_ROOT/legacy-board-history/state"
   export FM_PROCEVENT_CLAIM_ROOT="$FM_HOME/procevent-claims"
   local runner="$ROOT/bin/fm-procevent.sh" adapter="$ROOT/bin/fm-procevent-lavish.sh"
-  local board sid inbox old pending late fakebin output
+  local board sid inbox old pending late fakebin output rc=0
   fm_test_track_procevent_home "$FM_HOME" "$FM_PROCEVENT_CLAIM_ROOT"
   inbox="$FM_STATE_OVERRIDE/procevent-inbox"
-  mkdir -p "$FM_HOME/.lavish" "$inbox"
+  mkdir -p "$FM_HOME/board-artifacts" "$inbox"
+  ln -s "$FM_HOME/board-artifacts" "$FM_HOME/.lavish"
   board=$("$BOARD" path) || fail "could not locate the canonical board"
   : > "$board"
   sid=$("$adapter" source-id "$board") || fail "could not identify the board"
-  "$runner" register lavish "$sid" -- /bin/true >/dev/null || fail "could not register the board"
+  mv "$FM_HOME/board-artifacts" "$FM_HOME/archived-board"
+  unlink "$FM_HOME/.lavish"
+  "$runner" register lavish "$sid" -- /bin/true >/dev/null || fail "could not retain the old source registration"
+  assert_absent "$inbox/.bearings-$sid" "fixture no longer represents a previously orphaned source"
   old="$inbox/$sid.1"
   pending="$inbox/$sid.2"
   late="$inbox/$sid.3"
@@ -554,15 +613,25 @@ SH
     fail "the later unhandled capture was skipped: $output"
   assert_absent "$FM_TEST_DECODE_CALLS" "discovering the new capture decoded acknowledged history again"
 
-  mv "$FM_HOME/.lavish" "$FM_HOME/archived-board"
   cp "$old.adapter" "$late.adapter"
-  printf 'session:\n  status: feedback\nprompts[2]{uid,prompt,selector,tag,text}:\n' > "$late.result"
+  cat > "$late.result" <<'EOF'
+session:
+  status: feedback
+prompts[1]{uid,prompt,selector,tag,text}:
+  1,"Context data: {\"schema\":\"fm-bearings-assignment.v1\",\"question\":\"export-check\",\"owner\":\"(main)\",\"agent\":\"rakazo\"}",form,choice,Send help
+next_step: Review the feedback
+EOF
   : > "$late.handled"
   touch -t 200001010000 "$late.adapter" "$late.result" "$late.handled"
   output=$("$runner" list) || fail "could not discover the backdated legacy capture"
   assert_present "$FM_TEST_DECODE_CALLS" "a newly discovered legacy marker skipped proof checking"
   printf '%s\n' "$output" | grep -Eq "$sid.*[[:blank:]]2$" ||
-    fail "the backdated legacy marker hid a capture whose prompt block is incomplete: $output"
+    fail "the backdated legacy marker hid an orphaned assignment capture: $output"
+  output=$("$runner" handled "$sid" 3 2>&1) || rc=$?
+  assert_equals 1 "$rc" "plain handled trusted a legacy marker for an orphaned assignment: $output"
+  assert_contains "$output" "trusted chat" "orphaned assignments did not reach the protected outcome guard"
+  assert_equals "handled: $sid 2" "$("$runner" handled "$sid" 2)" \
+    "the orphaned source blocked ordinary feedback"
   pass "legacy scan rechecks discovered markers without decoding acknowledged history"
 )
 
@@ -1094,6 +1163,7 @@ test_charted_rows_without_a_filed_date_follow_the_dated_rows_in_payload_order
 test_charted_next_sorts_four_labeled_tiers_and_keeps_warnings_unranked
 test_charted_next_assigns_only_a_roster_agent_through_the_supervised_answer_path
 test_charted_helper_wake_requires_explicit_resolution || exit 1
+test_bearings_arm_records_source_before_first_capture || exit 1
 test_bearings_legacy_scan_skips_unchanged_handled_history || exit 1
 test_incomplete_lavish_rows_do_not_reach_choice_intake
 test_feedback_requires_a_declared_prompt_block
