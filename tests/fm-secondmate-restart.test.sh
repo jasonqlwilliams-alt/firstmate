@@ -528,6 +528,11 @@ case "${FM_FAKE_SSH_MODE:-ok}" in
   unreachable) exit 255 ;;
 esac
 case "${rargs[1]:-}" in
+  get)
+    # The remote document fetch the mirror makes while ingesting a delta.
+    /bin/sleep 3
+    printf '# gap\n'
+    ;;
   observe)
     if [ "${FM_FAKE_SSH_MODE:-ok}" = slow-exit-dialog ] && [ "${rargs[3]:-}" = --exit-dialog ]; then
       /bin/sleep 8
@@ -537,6 +542,27 @@ case "${rargs[1]:-}" in
   send)
     # Model the live remote mate: act on the instruction and report back on the
     # parent channel, carrying the correlation token the request embedded.
+    if [ "${FM_FAKE_SSH_MODE:-ok}" = mirror-race ]; then
+      # The remote mate wrote its receipt and then a blocker naming a document.
+      # The real reply mirror ingests that one captured delta in the background.
+      corr=$(printf '%s' "${rargs[3]:-}" | grep -oE 'corr=[0-9a-f]{16}' | head -1)
+      payload="$FM_FAKE_DIR/mirror-payload"
+      printf 'done [%s]: Saved all open work.\nblocked [%s]: one record was never written, see data/save-gap.md\n' \
+        "$corr" "$corr" > "$payload"
+      sum() { sha256sum "$1" | awk '{print $1}'; }
+      : > "$FM_FAKE_DIR/empty"
+      {
+        printf 'schema=fm-remote-delta.v1\nstatus=delta\npath=state/parent-replies.status\n'
+        printf 'from_offset=0\nto_offset=%s\n' "$(wc -c < "$payload" | tr -d ' ')"
+        printf 'from_prefix_sha256=%s\nto_prefix_sha256=%s\n' "$(sum "$FM_FAKE_DIR/empty")" "$(sum "$payload")"
+        printf 'payload_sha256=%s\npayload_bytes=%s\nreason=\n\n' "$(sum "$payload")" "$(wc -c < "$payload" | tr -d ' ')"
+        cat "$payload"
+      } > "$FM_FAKE_DIR/mirror-result"
+      ( "$FM_FAKE_ROOT/bin/fm-procevent-remote-reply.sh" ingest "${rargs[2]}" "$FM_FAKE_DIR/mirror-result" \
+          > "$FM_FAKE_DIR/mirror.log" 2>&1
+        : > "$FM_FAKE_DIR/mirror-done" ) < /dev/null > /dev/null 2>&1 &
+      exit 0
+    fi
     if [ -n "${FM_FAKE_ANSWER_STATUS:-}" ]; then
       corr=$(printf '%s' "${rargs[3]:-}" | grep -oE 'corr=[0-9a-f]{16}' | head -1)
       [ -z "$corr" ] || printf '%s [%s]: %s\n' "${FM_FAKE_ANSWER_VERB:-done}" "$corr" \
@@ -1192,6 +1218,26 @@ test_negative_persist_answer_stops_remote_restart() {
   pass "T20 a negative persist answer stops the remote restart and reports it"
 }
 
+# A remote mate's receipt and its blocker arrive in one captured delta. The
+# mirror appends them line by line and fetches the blocker's document between
+# them, so the gate must not decide on the half-applied delta.
+test_remote_blocker_in_same_delta_as_receipt_stops_restart() {
+  local dir out rc
+  dir=$(new_case remote-mirror-race)
+  setup_remote_case "$dir" sm2 mirror-race
+  out=$(FM_FAKE_ROOT="$ROOT" run_restart "$dir" sm2); rc=$?
+  local deadline=$((SECONDS + 20))
+  until [ -e "$dir/fake/mirror-done" ] || [ "$SECONDS" -ge "$deadline" ]; do /bin/sleep 0.1; done
+  assert_grep 'blocked [corr=' "$dir/home/state/sm2.status" \
+    "the mirror must have applied the captured blocker"$'\n'"$(cat "$dir/fake/mirror.log")"
+  expect_code 3 "$rc" "a blocker captured with the receipt must stop the remote restart"$'\n'"$out"
+  assert_contains "$out" "stopped: sm2: it answered that its open work is not saved" \
+    "a blocker captured with the receipt must be reported"
+  ! grep -q '^fm-remote-secondmate-control.sh relaunch' "$dir/ssh.log" \
+    || fail "the remote mate was relaunched on a half-mirrored reply"$'\n'"$(cat "$dir/ssh.log")"
+  pass "a remote blocker captured with the save receipt stops the restart"
+}
+
 test_negative_or_unclear_reply_vetoes_save_receipt() {
   assert_persist_answer_stops_local blocked 'one record was never written' \
     'it answered that its open work is not saved' 'a blocked correction' with-receipt
@@ -1375,6 +1421,7 @@ test_remote_secondmate_control_relaunch_updates_parent_record
 test_negative_persist_answer_stops_local_restart
 test_unclear_persist_answer_stops_local_restart
 test_negative_persist_answer_stops_remote_restart
+test_remote_blocker_in_same_delta_as_receipt_stops_restart
 test_negative_or_unclear_reply_vetoes_save_receipt
 test_non_utf8_correction_vetoes_save_receipt
 test_incomplete_save_evidence_stops_restart

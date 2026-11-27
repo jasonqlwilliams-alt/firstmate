@@ -109,6 +109,10 @@ STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 . "$SCRIPT_DIR/fm-pending-reply-lib.sh"
 # shellcheck source=bin/fm-timeout-lib.sh
 . "$SCRIPT_DIR/fm-timeout-lib.sh"
+# shellcheck source=bin/fm-wake-lib.sh
+. "$SCRIPT_DIR/fm-wake-lib.sh"
+# shellcheck source=bin/fm-secondmate-registry-lib.sh
+. "$SCRIPT_DIR/fm-secondmate-registry-lib.sh"
 
 PERSIST_WAIT=${FM_SECONDMATE_PERSIST_WAIT:-900}
 PERSIST_POLL=${FM_SECONDMATE_PERSIST_POLL:-5}
@@ -185,8 +189,18 @@ report_unreached() {  # <id> <reason>
 # is saved. Anything else leaves the mate exactly as it is: no stop, and no
 # re-read message on top of the answer it just gave.
 release_or_stop() {  # <array-index>
-  local i=$1 why
-  fm_secondmate_persist_outcome "$STATE" "${CORR[i]}" || return 1
+  local i=$1 why lock='' rc=0
+  # A remote mate's replies reach the parent channel through the reply mirror,
+  # which appends one captured delta line by line. Read only between deltas so
+  # a receipt is never judged without a blocker captured alongside it. A busy
+  # mirror leaves the answer undecided until the next check.
+  if [ "${PLACEMENT[i]}" = remote ]; then
+    lock=$(secondmate_reply_ingest_lock_path "$STATE" "${IDS[$i]}")
+    fm_lock_acquire_wait_bounded "$lock" "$PERSIST_POLL" || return 1
+  fi
+  fm_secondmate_persist_outcome "$STATE" "${CORR[i]}" || rc=$?
+  [ -z "$lock" ] || fm_lock_release "$lock"
+  [ "$rc" -eq 0 ] || return 1
   fm_pending_reply_try_resolve "$STATE" "${CORR[i]}" || true
   pending_count=$((pending_count - 1))
   if [ "$FM_SECONDMATE_PERSIST_OUTCOME" = saved ]; then

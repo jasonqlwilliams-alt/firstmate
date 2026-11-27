@@ -357,7 +357,7 @@ cmd_ingest() {
   status_file="$STATE/$id.status"
   mkdir -p "$STATE" || die "cannot create parent state directory"
   [ ! -L "$status_file" ] || die "parent status log is a symlink"
-  lock="$STATE/.remote-reply-ingest-$id.lock"
+  lock=$(secondmate_reply_ingest_lock_path "$STATE" "$id")
   fm_lock_acquire_wait "$lock" || die "cannot lock remote reply ingest for $id"
   read_cursor "$id"
   if [ "$CURSOR_OFFSET" -eq "$to" ] && [ "$CURSOR_HASH" = "$to_hash" ]; then
