@@ -346,12 +346,20 @@ if (projection === 'legacy-pending') {
   if (records.length % 3 !== 1 || records.at(-1) !== '') process.exit(1);
   for (let index = 0; index < records.length - 1; index += 3) {
     const [result, resultTail, capability] = records.slice(index, index + 3);
-    const mode = capability === 'v1' ? 'assignments-for-handled' : 'legacy-assignments-for-handled';
+    const mode = ['v1', 'unknown'].includes(capability) ? 'assignments-for-handled' : 'legacy-assignments-for-handled';
+    let verdict = 'pending';
+    let origin = '';
     try {
       const capture = decodeCapture(result, resultTail, mode, registry, capability);
-      if (projectAssignments(result, capture, true, true) === 0 && !capture.registeredOrigin) continue;
+      const status = projectAssignments(result, capture, true, true);
+      if (status === 0) {
+        verdict = 'ordinary';
+        origin = capture.registeredOrigin ?? '';
+      } else if (status === 1) {
+        verdict = 'assignment';
+      }
     } catch {}
-    process.stdout.write(`${result}\0`);
+    process.stdout.write(`${result}\0${verdict}\0${origin}\0`);
   }
 } else {
   const capture = decodeCapture(path, tail, projection, registry, capability);

@@ -350,6 +350,13 @@ stub_lavish_capture_poll() {
   cat > "$fakebin/lavish-axi" <<'SH'
 #!/usr/bin/env bash
 [ "$1" = poll ] || exit 1
+if [ -n "${FM_TEST_POLL_PAUSE:-}" ]; then
+  : > "$FM_TEST_POLL_PAUSE.started"
+  until [ -f "$FM_TEST_POLL_PAUSE.release" ]; do
+    [ "$SECONDS" -lt 25 ] || exit 1
+    sleep 0.05
+  done
+fi
 cat "$FM_TEST_BOARD_RESPONSE"
 SH
   chmod +x "$fakebin/lavish-axi"
@@ -793,16 +800,30 @@ EOF
   : > "$inbox/$lineup_id.$legacy_lineup_seq.handled"
   expect_outcome "active clipped Lineup upgrades an older empty marker" repeat "$lineup_id" "$legacy_lineup_seq"
   local migrated_lineup_seq=$((seq + 1))
-  seq=$migrated_lineup_seq
-  printf 'session:\n' > "$inbox/$lineup_id.$migrated_lineup_seq.result"
-  printf 'lavish\ncapture-tail=ssxx\n' > "$inbox/$lineup_id.$migrated_lineup_seq.adapter"
-  : > "$inbox/$lineup_id.$migrated_lineup_seq.handled"
-  "$runner" list >/dev/null || fail "could not discover the legacy Lineup marker while armed"
+  local migrated_again=$((seq + 2)) migration_bin index
+  seq=$migrated_again
+  for index in "$migrated_lineup_seq" "$migrated_again"; do
+    printf 'session:\n' > "$inbox/$lineup_id.$index.result"
+    printf 'lavish\ncapture-tail=ssxx\n' > "$inbox/$lineup_id.$index.adapter"
+    : > "$inbox/$lineup_id.$index.handled"
+  done
+  local -x FM_TEST_REAL_NODE FM_TEST_DECODE_CALLS="$FM_HOME/migration-decodes"
+  FM_TEST_REAL_NODE=$(command -v node)
+  migration_bin=$(fm_fakebin "$FM_HOME/migration-node")
+  cat > "$migration_bin/node" <<'SH'
+#!/usr/bin/env bash
+printf '.\n' >> "$FM_TEST_DECODE_CALLS"
+exec "$FM_TEST_REAL_NODE" "$@"
+SH
+  chmod +x "$migration_bin/node"
+  PATH="$migration_bin:$PATH" "$runner" list >/dev/null || fail "could not discover legacy Lineup markers while armed"
+  assert_equals 1 "$(wc -l < "$FM_TEST_DECODE_CALLS" | tr -d '[:space:]')" "migration relaunched the decoder per verified marker"
   assert_absent "$inbox/.pending/$lineup_id.$migrated_lineup_seq" "history reissued the recognized legacy Lineup result"
   "$runner" retire "$lineup_id" >/dev/null || fail "could not retire Lineup"
   expect_outcome "fresh clipped Lineup after retirement" repeat "$lineup_id" 1
   expect_outcome "legacy clipped Lineup after retirement" repeat "$lineup_id" "$legacy_lineup_seq"
   expect_outcome "history-migrated Lineup after retirement" repeat "$lineup_id" "$migrated_lineup_seq"
+  expect_outcome "second history-migrated Lineup after retirement" repeat "$lineup_id" "$migrated_again"
   "$runner" register lavish "$lineup_id" -- "$adapter" poll "$board" >/dev/null || fail "could not register a mismatched poll"
   printf 'session:\n' > "$FM_TEST_BOARD_RESPONSE"
   recorded "clipped poll with mismatched registration identity" pending "$lineup_id" $'capture-tail=ssxx\n' < "$FM_TEST_BOARD_RESPONSE"
@@ -817,6 +838,7 @@ EOF
   assert_absent "$inbox/.pending/$lineup_id.1" "history replayed the acknowledged fresh Lineup capture"
   assert_absent "$inbox/.pending/$lineup_id.$legacy_lineup_seq" "history replayed the acknowledged legacy Lineup capture"
   assert_absent "$inbox/.pending/$lineup_id.$migrated_lineup_seq" "history replayed the migrated legacy Lineup capture"
+  assert_absent "$inbox/.pending/$lineup_id.$migrated_again" "history replayed the second migrated Lineup capture"
   assert_present "$inbox/.pending/$lineup_id.$seq" "history trusted a copied provenance marker"
   "$runner" retire "$lineup_id" >/dev/null || fail "could not retire the mismatched poll"
 
@@ -885,7 +907,34 @@ EOF
   FM_PROCEVENT_MAX_OUTPUT_BYTES=9 "$runner" start "$old_id" >/dev/null || fail "could not run the old verified registration"
   assert_contains "$(cat "$inbox/$old_id.2.adapter")" "assignments=v1" "repointing erased the registered Bearings capability"
   expect_outcome "clipped poll from old verified registration after repoint" pending "$old_id" 2
+  "$adapter" arm "$old_board" >/dev/null || fail "could not re-arm the exact old Bearings registration"
+  FM_PROCEVENT_MAX_OUTPUT_BYTES=9 "$runner" start "$old_id" >/dev/null || fail "could not run the re-armed Bearings source"
+  expect_outcome "clipped old Bearings poll after exact re-arm" pending "$old_id" 3
   "$runner" retire "$old_id" >/dev/null || fail "could not retire the previous Bearings source"
+
+  local promoted_dir="$FM_HOME/promoted-board" promoted_board promoted_id
+  local pause="$FM_HOME/in-flight-poll" start_pid attempt
+  mkdir "$promoted_dir"
+  promoted_board="$promoted_dir/bearings-board.html"
+  : > "$promoted_board"
+  promoted_id=$("$adapter" source-id "$promoted_board") || fail "could not identify the namesake to promote"
+  "$adapter" arm "$promoted_board" >/dev/null || fail "could not arm the ordinary namesake before promotion"
+  printf 'session:\n  file: %s\n  status: feedback\n%s\n%s\nnext_step: Review feedback\n' \
+    "$promoted_board" "$framing" "$assignment" > "$FM_TEST_BOARD_RESPONSE"
+  FM_TEST_POLL_PAUSE="$pause" FM_PROCEVENT_MAX_OUTPUT_BYTES=9 "$runner" start "$promoted_id" > "$FM_HOME/in-flight-start" &
+  start_pid=$!
+  for ((attempt = 0; attempt < 200; attempt++)); do
+    [ ! -f "$pause.started" ] || break
+    sleep 0.05
+  done
+  assert_present "$pause.started" "the ordinary poll must already be blocked before promotion"
+  unlink "$FM_HOME/.lavish"
+  ln -s "$promoted_dir" "$FM_HOME/.lavish"
+  : > "$pause.release"
+  wait "$start_pid" || fail "could not capture the in-flight poll after promotion"
+  assert_equals 'session:' "$(cat "$inbox/$promoted_id.1.result")" "the in-flight cap must hide the file and assignment"
+  expect_outcome "clipped assignment from namesake promoted during poll" pending "$promoted_id" 1
+  "$runner" retire "$promoted_id" >/dev/null || fail "could not retire the promoted source"
 
   local no_decoder
   no_decoder=$(fm_fakebin "$TMP_ROOT/corpus-no-decoder")
@@ -967,6 +1016,24 @@ SH
     "cold discovery needs only one decoder for 3000 ordinary Lavish markers"
   printf '%s\n' "$output" | grep -Eq "$sid.*[[:blank:]]1$" ||
     fail "history recovery should leave only the unmarked capture pending: $output"
+  unlink "$FM_TEST_DECODE_CALLS"
+
+  assert_present "$inbox/.pending/.legacy-checked-assignments" "the history checkpoint did not commit"
+  : > "$inbox/.pending/$sid.4"
+  : > "$inbox/.pending/$sid.5"
+  output=$(FM_TEST_NODE_UNAVAILABLE=1 "$runner" list) || fail "history listing failed after checkpoint interruption"
+  assert_equals 1 "$(wc -l < "$FM_TEST_DECODE_CALLS" | tr -d '[:space:]')" "list retried indexed markers after checkpoint interruption"
+  printf '%s\n' "$output" | grep -Eq "$sid.*[[:blank:]]1$" || fail "list reopened indexed history during the outage: $output"
+  unlink "$FM_TEST_DECODE_CALLS"
+  output=$(FM_TEST_NODE_UNAVAILABLE=1 "$runner" reconcile) || fail "reconcile failed after checkpoint interruption"
+  assert_contains "$output" 'published=1' "reconcile replayed indexed history during the outage"
+  assert_equals 1 "$(wc -l < "$FM_TEST_DECODE_CALLS" | tr -d '[:space:]')" "reconcile retried indexed markers after checkpoint interruption"
+  assert_present "$inbox/.pending/$sid.4" "the outage discarded an unresolved indexed marker"
+  unlink "$FM_TEST_DECODE_CALLS"
+  "$runner" list >/dev/null || fail "history did not retry indexed markers once Node returned"
+  assert_equals 1 "$(wc -l < "$FM_TEST_DECODE_CALLS" | tr -d '[:space:]')" "recovery did not batch the indexed markers"
+  assert_absent "$inbox/.pending/$sid.4" "history did not prune the first verified indexed marker"
+  assert_absent "$inbox/.pending/$sid.5" "history did not prune the second verified indexed marker"
   unlink "$FM_TEST_DECODE_CALLS"
 
   cp "$old.adapter" "$inbox/offline.1.adapter"

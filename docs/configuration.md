@@ -340,14 +340,16 @@ Acknowledgement takes the source lock before the protected ledger transaction.
 The trusted chat host displays the publisher's committed action status.
 A publication receipt records delivery to `inbox/new`.
 The handled acknowledgement requires a protected publication receipt, explicit decline, or verified stale result for every request in the complete capture.
-The process-event runner records the verified capability of standard Lavish polls in the registration and copies it into captures, using `assignments=v1` for the originating home's canonical Bearings board and `assignments=ordinary` for verified polls of other artifacts.
+The process-event runner preserves known Bearings capability across exact re-arms and records `assignments=v1` for those captures.
+It records `assignments=ordinary` for standard polls whose ordinary identity is verified across the poll and `assignments=unknown` when that identity cannot be established.
 A capture with assignments needs a complete response and a protected outcome for every request.
 Acknowledgement also accepts complete prompt blocks with zero assignments and supported empty-close and poll-error envelopes.
 Retained standard Lavish captures without a capability marker use the captured session file bound to the source ID, but a path named `bearings-board.html` can be a previous Bearings board after its home repoints the board directory.
 If clipping hides the session file of an older capture, an unambiguous matching registration can establish ordinary board identity, and both acknowledgement and historical discovery bind that evidence to the exact capture for future reads.
 A clipped standard capture whose board cannot be established stays pending unless the saved content establishes zero assignments.
 Retained custom Lavish sources and identified ordinary boards keep ordinary acknowledgement for clipped feedback with no visible assignment rows.
-If the Lavish decoder is unavailable during history discovery, legacy markers awaiting classification stay unresolved until the decoder returns.
+History discovery and pending-workset recovery batch their Lavish marker checks.
+If the decoder is unavailable, those markers stay unresolved until it returns.
 Protected preview and publication require a complete capture with assignments.
 Delivery outcomes that cannot be established after a possible installation remain pending.
 
