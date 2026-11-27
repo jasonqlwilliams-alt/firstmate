@@ -318,6 +318,20 @@ assert_grep 'stale-lock-item' "$REMOTE/data/backlog.md" "stale-lock receipt lost
 assert_absent "$REMOTE/data/backlog.md.lock" "stale destination lock survived successful receipt"
 pass "receiver removes one proven dead stale lock and retries once"
 
+write_backlog '- [ ] protected-lock-item - arrives after protected publication (repo: alpha)'
+printf '999999:fm-bearings-owner-token:0:0\n' > "$REMOTE/data/backlog.md.lock"
+touch -t 202001010000 "$REMOTE/data/backlog.md.lock"
+if handoff_env "$ROOT/bin/fm-backlog-handoff.sh" ios protected-lock-item >/dev/null 2>&1; then
+  fail "remote receive bypassed the protected publisher barrier"
+fi
+assert_present "$REMOTE/data/backlog.md.lock" "receiver removed the protected publisher lock"
+assert_no_grep 'protected-lock-item' "$REMOTE/data/backlog.md" "receiver mutated a protected owner backlog"
+assert_present "$PARENT/data/handoff/ios.outbox.md" "refusal lost the pending transfer"
+rm -f -- "$REMOTE/data/backlog.md.lock"
+handoff_env "$ROOT/bin/fm-backlog-handoff.sh" --resume-pending >/dev/null ||
+  fail "receiver could not replay after owner-side lock clearance"
+pass "receiver leaves protected publisher barriers for owner-side recovery"
+
 # Unreachable delivery keeps the backlog-format outbox visible to bootstrap.
 write_backlog '- [ ] pending-offline - waits for the remote Mac (repo: alpha)'
 set +e

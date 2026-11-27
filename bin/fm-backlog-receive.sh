@@ -14,6 +14,7 @@
 # for its own backlog or delivered lock whose pid is dead and whose mtime is at
 # least 30 seconds old. No live or uncertain lock is touched. On confirmed
 # receipt the delivered scratch file is removed; no other path is deletable.
+# Protected Bearings publisher locks require owner-side recovery.
 set -eu
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -70,6 +71,7 @@ remove_dead_stale_lock() { # <lock-path>
   local lock=$1 token pid age
   [ -f "$lock" ] && [ ! -L "$lock" ] || return 1
   IFS= read -r token < "$lock" || return 1
+  case "${token#*:}" in fm-bearings-*:*) return 1 ;; esac
   pid=${token%%:*}
   case "$pid" in ''|*[!0-9]*) return 1 ;; esac
   kill -0 "$pid" 2>/dev/null && return 1
