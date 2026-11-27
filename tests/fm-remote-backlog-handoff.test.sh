@@ -339,7 +339,30 @@ assert_present "$REMOTE/$crash_rel.lock" "the interrupted move did not leave its
 assert_present "$REMOTE/data/backlog.md.lock" "the interrupted move did not leave its canonical lock"
 assert_present "$REMOTE/$crash_rel" "the interrupted move lost the delivered scratch file"
 assert_no_grep 'scratch-crash' "$REMOTE/data/backlog.md" "the interrupted move reached the destination"
-touch -t 202001010000 "$REMOTE/$crash_rel.lock" "$REMOTE/data/backlog.md.lock"
+touch -t 202001010000 "$REMOTE/data/backlog.md.lock"
+touch -t 209901010000 "$REMOTE/$crash_rel.lock"
+abandoned_token=$(cat "$REMOTE/data/backlog.md.lock")
+crashed_receiver_pid=${abandoned_token%%:*}
+if kill -0 "$crashed_receiver_pid" 2>/dev/null; then
+  fail "the interrupted receiver PID was not reaped"
+fi
+if blocked=$(FM_HOME="$REMOTE" perl -MFcntl=LOCK_EX -e '
+  open(my $guard, ">>", shift @ARGV) or die "cannot open fixture guard: $!";
+  flock($guard, LOCK_EX) or die "cannot acquire fixture guard: $!";
+  my $status = system(@ARGV);
+  die "fixture receiver did not exit normally" if $status == -1 || ($status & 127);
+  exit($status >> 8);
+' "$REMOTE/data/backlog.md.lock-recovery" \
+  "$REMOTE_ROOT/bin/fm-backlog-receive.sh" "$crash_rel" "$crash_bytes" "$crash_hash" 1 2>&1); then
+  fail "receiver recovered an ordinary lock while the recovery guard was held"
+fi
+assert_contains "$blocked" "delivered outbox is preserved for retry" \
+  "receiver did not refuse the move under the recovery guard"
+assert_equals "$abandoned_token" "$(cat "$REMOTE/data/backlog.md.lock")" \
+  "receiver changed the canonical lock while the guard was held"
+assert_no_grep 'scratch-crash' "$REMOTE/data/backlog.md" "guarded retry reached the destination"
+assert_present "$REMOTE/$crash_rel.lock" "guarded retry cleared the fresh scratch lock"
+touch -t 202001010000 "$REMOTE/$crash_rel.lock"
 out=$(FM_HOME="$REMOTE" "$REMOTE_ROOT/bin/fm-backlog-receive.sh" "$crash_rel" "$crash_bytes" "$crash_hash" 1) ||
   fail "receiver could not retry the move after stale lock recovery"
 assert_equals 'received: scratch-crash moved=1 already=0' "$out" "scratch crash retry did not complete the move"
@@ -347,7 +370,7 @@ assert_grep 'scratch-crash' "$REMOTE/data/backlog.md" "scratch crash retry lost 
 assert_absent "$REMOTE/$crash_rel.lock" "scratch lock survived successful receipt"
 assert_absent "$REMOTE/data/backlog.md.lock" "canonical lock survived successful receipt"
 assert_absent "$REMOTE/$crash_rel" "successful receipt stranded the delivered scratch file"
-pass "receiver recovers both abandoned locks after an interrupted move"
+pass "receiver recovers abandoned locks after the recovery guard is released"
 
 write_backlog '- [ ] stale-lock-item - remote stale lock recovery (repo: alpha)'
 printf '999999:abandoned:0:1\n' > "$REMOTE/data/backlog.md.lock"
@@ -367,6 +390,16 @@ fi
 assert_present "$REMOTE/data/backlog.md.lock" "receiver removed the protected publisher lock"
 assert_no_grep 'protected-lock-item' "$REMOTE/data/backlog.md" "receiver mutated a protected owner backlog"
 assert_present "$PARENT/data/handoff/ios.outbox.md" "refusal lost the pending transfer"
+protected_token="$crashed_receiver_pid:fm-bearings-owner-token:0:0"
+printf '%s\n' "$protected_token" > "$REMOTE/data/backlog.md.lock"
+touch -t 202001010000 "$REMOTE/data/backlog.md.lock"
+if handoff_env "$ROOT/bin/fm-backlog-handoff.sh" --resume-pending >/dev/null 2>&1; then
+  fail "remote receive cleared an abandoned publisher token"
+fi
+assert_equals "$protected_token" "$(cat "$REMOTE/data/backlog.md.lock")" \
+  "receiver did not preserve the publisher token after its PID was reaped"
+assert_no_grep 'protected-lock-item' "$REMOTE/data/backlog.md" "receiver wrote through an abandoned publisher token"
+assert_present "$PARENT/data/handoff/ios.outbox.md" "abandoned publisher token lost the pending transfer"
 rm -f -- "$REMOTE/data/backlog.md.lock"
 handoff_env "$ROOT/bin/fm-backlog-handoff.sh" --resume-pending >/dev/null ||
   fail "receiver could not replay after owner-side lock clearance"

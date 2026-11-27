@@ -11,7 +11,16 @@ function legacyTag(token) {
   }
 }
 
-function recoverLegacyProse(line, fields, encode, nonChoiceOnly = false) {
+function hasLegacyChoiceTag(tokens) {
+  const firstQuote = tokens.findIndex((token, index) => index >= 1 && token.startsWith('"'));
+  const lastQuote = tokens.findLastIndex(token => token.startsWith('"'));
+  const lastTag = tokens.length - 2;
+  return tokens.some((token, tag) => tag >= 3 && tag <= lastTag &&
+    (tag === 3 || firstQuote < 0 || firstQuote >= tag - 1) &&
+    (tag === lastTag || lastQuote <= tag) && legacyTag(token) === 'choice');
+}
+
+function recoverLegacyProse(line, fields, encode, taggedAcknowledgement = false) {
   if (!/^  \S/.test(line)) return line;
   const tokens = [];
   const token = /"(?:[^"\\]|\\.)*"(?=,|$)|(?!")[^,]*/y;
@@ -28,19 +37,7 @@ function recoverLegacyProse(line, fields, encode, nonChoiceOnly = false) {
   if (index < 0) index = fields.indexOf('text');
   const overflow = tokens.length - fields.length;
   if (index < 0 || overflow < 0) return line;
-  if (nonChoiceOnly) {
-    const tag = fields.indexOf('tag');
-    if (tag < 0 || tag !== fields.lastIndexOf('tag')) return line;
-    const isProse = field => field === 'prompt' || field === 'text';
-    const first = tag + (fields.slice(tag + 1).some(isProse) ? 0 : overflow);
-    const last = tag + (fields.slice(0, tag).some(isProse) ? overflow : 0);
-    const expected = legacyTag(tokens[tag + (index < tag ? overflow : 0)]);
-    const isTag = value => /^[A-Za-z][\w-]*$/.test(value);
-    if (!isTag(expected) || expected === 'choice' ||
-        tokens.slice(first, last + 1).map(legacyTag).some(value => isTag(value) && value !== expected)) {
-      return line;
-    }
-  }
+  if (taggedAcknowledgement && hasLegacyChoiceTag(tokens)) return line;
   if (overflow > 0) {
     const parts = tokens.slice(index, index + overflow + 1);
     if (parts.some(part => part.startsWith('"'))) return line;
@@ -146,16 +143,19 @@ function capturePrompts(toon, raw, tail, lifecycle, projection, result) {
       result.declared = count;
       const fields = match[3]?.slice(1, -1).split(',');
       const single = `prompts[1]${match[3] ?? ''}:`;
+      const legacyTagged = framed && result.kind === 'prompts' && match[3] === '{uid,prompt,selector,tag,text}';
+      const legacyText = promptEof && result.kind === 'feedback' && match[3] === '{text}';
       let item = [];
       const record = () => {
         if (!item.length) return;
         const withinCount = ++seen <= count;
         let row = withinCount ? decodePrompt(toon.decode, single, item) : null;
-        if (!row && withinCount && fields && framed && projection === 'assignments-for-handled') {
-          const recovered = recoverLegacyProse(item[0], fields, toon.encode, true);
+        if (!row && withinCount && projection === 'assignments-for-handled' && (legacyTagged || legacyText)) {
+          const recovered = recoverLegacyProse(item[0], fields, toon.encode, legacyTagged);
           if (recovered !== item[0]) {
             const candidate = decodePrompt(toon.decode, single, [recovered]);
-            if (candidate?.tag && candidate.tag !== 'choice') row = candidate;
+            if (candidate && (legacyText || (/^[A-Za-z][\w-]*$/.test(candidate.tag ?? '') &&
+                candidate.tag !== 'choice'))) row = candidate;
           }
         }
         if (!row) result.malformed++;

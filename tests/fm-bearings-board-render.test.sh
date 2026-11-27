@@ -782,15 +782,41 @@ prompts[1]{uid,prompt,selector,tag,text}:
 next_step: Review the result.
 EOF
   sed '/^next_step:/d' "$inbox/$sid.1.result" > "$inbox/$sid.5.result"
-  for seq in 1 2 3 4 5; do printf 'lavish\n' > "$inbox/$sid.$seq.adapter"; done
+  cat > "$inbox/$sid.6.result" <<'EOF'
+session:
+  status: feedback
+  session_ended: true
+  ended_by: user
+prompts[1]{uid,prompt,selector,tag,text}:
+  "",Ship it, yes, thanks,"",message,Freeform message
+next_step: Review the result.
+EOF
+  cat > "$inbox/$sid.7.result" <<'EOF'
+session:
+  status: feedback
+  session_ended: true
+  ended_by: user
+feedback[1]{text}:
+  Ship it, yes, thanks
+EOF
+  sed 's/yes, thanks,/yes, choice, thanks,/' "$inbox/$sid.6.result" > "$inbox/$sid.8.result"
+  cp "$inbox/$sid.7.result" "$inbox/$sid.9.result"
+  for seq in 1 2 3 4 5 6 7 8 9; do printf 'lavish\n' > "$inbox/$sid.$seq.adapter"; done
   : > "$inbox/$sid.2.handled"
+  : > "$inbox/$sid.9.handled"
   output=$("$runner" list) || fail "could not list the legacy captures"
-  printf '%s\n' "$output" | grep -Eq "$sid.*[[:blank:]]4$" ||
+  printf '%s\n' "$output" | grep -Eq "$sid.*[[:blank:]]7$" ||
     fail "the historical legacy marker did not revalidate: $output"
   assert_equals "handled: $sid 1" "$("$runner" handled "$sid" 1)" \
     "a fully framed legacy message should be acknowledged"
   assert_equals "already-handled: $sid 2" "$("$runner" handled "$sid" 2)" \
     "the historical message should retain its acknowledgement"
+  assert_equals "already-handled: $sid 9" "$("$runner" handled "$sid" 9)" \
+    "the historical single-column prose should retain its acknowledgement"
+  for seq in 6 7 8; do
+    assert_equals "handled: $sid $seq" "$("$runner" handled "$sid" "$seq")" \
+      "complete legacy prose should be acknowledged for capture $seq"
+  done
   for seq in 3 4 5; do
     rc=0
     output=$("$runner" handled "$sid" "$seq" 2>&1) || rc=$?
