@@ -406,6 +406,26 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(self.host.publish(request)["outcome"], "stale")
         self.assertEqual(self.host.packets(), [])
 
+    def test_decisions_require_a_fresh_preview_after_inbox_replacement(self):
+        host = self.host
+        old = host.preview()["request"]
+        host.inbox.rename(host.inbox.with_name("old-new"))
+        host.inbox.mkdir()
+        for decision in ("confirm", "decline"):
+            with self.subTest(decision=decision):
+                with self.assertRaisesRegex(Unavailable, "changed after preview"):
+                    host.decision(old, decision)
+        with self.assertRaises(Unavailable):
+            host.ack()
+        self.assertFalse(host.marker.exists())
+        self.assertEqual(host.packets(), [])
+
+        fresh = host.preview()["request"]
+        self.assertNotEqual(old, fresh)
+        self.assertEqual(host.decision(fresh, "decline")["outcome"], "declined")
+        self.assertEqual(host.ack()["marker"], "handled")
+        self.assertEqual(host.packets(), [])
+
     def test_start_commits_before_the_publish_eligibility_read(self):
         host = self.host
         request = self.confirmed()

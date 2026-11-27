@@ -141,7 +141,7 @@ usage() { awk 'NR > 1 && !/^#/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "${BA
 # source and must never become two owners.
 cmd_source_id() {
   local artifact=${1-} real
-  [ "$#" -eq 1 ] && [ -n "$artifact" ] || usage
+  [ -n "$artifact" ] || usage
   case "$artifact" in *$'\n'*) die "artifact paths cannot contain newlines" ;; esac
   real=$(perl -MCwd=realpath -e '$p = realpath($ARGV[0]); defined($p) or exit 1; print "$p\n"' "$artifact" 2>/dev/null) \
     || die "cannot resolve the artifact path: $artifact"
@@ -417,12 +417,13 @@ decode_lavish_capture() {
 # `<origin>-decision-<key>` identities pre-collapse decks still carry; the
 # security property is the slug SHAPE, which is unchanged.
 cmd_choice_rows() {
-  local selection=$1 file=${2-} strict=${3-} projection=$1
+  local projection=$1 file=${2-}
   [ -n "$file" ] || usage
   [ -f "$file" ] && [ ! -L "$file" ] || die "result file does not exist: $file"
-  [ -z "$strict" ] || projection=assignments-for-handled
   decode_lavish_capture "$file" "$(cmd_classify "$file")" "$projection" | perl -MJSON::PP -e '
-    my ($selection, $path, $strict) = @ARGV;
+    my ($projection, $path) = @ARGV;
+    my $strict = $projection eq "assignments-for-handled";
+    my $selection = $strict ? "assignments" : $projection;
     local $/;
     my $capture = decode_json(<STDIN>);
     if ($capture->{error}) {
@@ -525,7 +526,7 @@ cmd_choice_rows() {
         ? "$choice->{key}\t$choice->{answer}\t$choice->{label}\t$choice->{mode}\n"
         : "$choice->{key}\t$choice->{answer}\t$choice->{label}\n";
     }
-  ' "$selection" "$file" "$strict"
+  ' "$projection" "$file"
 }
 
 cmd_answers() { cmd_choice_rows answers "$@"; }
@@ -640,7 +641,7 @@ case "${1-}" in
   answers)   shift; cmd_answers "$@" ;;
   reconciles) shift; cmd_reconciles "$@" ;;
   assignments) shift; cmd_choice_rows assignments "$@" ;;
-  assignments-for-handled) shift; cmd_choice_rows assignments "${1-}" strict ;;
+  assignments-for-handled) shift; cmd_choice_rows assignments-for-handled "$@" ;;
   read)      shift; cmd_read "$@" ;;
   ''|-h|--help|help) usage ;;
   *) die "unknown command: $1" ;;

@@ -87,6 +87,7 @@ function capturePrompts(toon, raw, tail, lifecycle, projection, result) {
   }
   const lines = raw.split(/\r?\n/);
   let partial = lines.pop();
+  const promptEof = projection === 'assignments-for-handled' && !result.truncated && partial === '';
   if (projection === 'assignments-for-handled' && !result.truncated && partial === '' &&
       isPollError(toon.decode, lines)) {
     result.declared = 0;
@@ -142,9 +143,7 @@ function capturePrompts(toon, raw, tail, lifecycle, projection, result) {
         if (fields) record();
       }
       if (outerBoundary) break;
-      const legacyProseAtEof = projection === 'assignments-for-handled' &&
-        match[1] === 'feedback' && match[3] === '{text}' && !result.truncated && partial === '';
-      terminated = legacyProseAtEof || /^\S/.test(partial) || (partial === '' && tail.startsWith('x'));
+      terminated = promptEof || /^\S/.test(partial) || (partial === '' && tail.startsWith('x'));
       if (fields) {
         if (!result.truncated && /(?:^  |,)"(?:[^"\\]|\\.)*"$/.test(partial)) {
           item = [partial];

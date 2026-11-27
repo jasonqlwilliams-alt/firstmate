@@ -280,18 +280,15 @@ class Publisher:
                 self.scoped_draft(current, surface, origin)
                 return self.result(current, include_draft=True)
             with self.host.owning_backlog(binding) as backlog:
-                snapshot = backlog.read(task, role)
-                if snapshot is None:
-                    raise Unavailable("the backlog or destination could not be verified")
-                draft = self.draft(surface, capture, position, choice, binding, snapshot)
+                draft = self.draft(surface, capture, position, binding, backlog)
             if current is not None:
                 previous = json.loads(current["draft"])
                 previous.pop("preview")
-                if draft == previous and (current["outcome"] != "stale" or not snapshot["eligible"]):
+                if draft == previous and (current["outcome"] != "stale" or not draft["eligibility"]):
                     return self.result(current, include_draft=True)
             draft["preview"] = os.urandom(16).hex()
             request = digest(draft)
-            outcome = "awaiting-confirmation" if snapshot["eligible"] else "stale"
+            outcome = "awaiting-confirmation" if draft["eligibility"] else "stale"
             db.execute(
                 """INSERT INTO requests(id, slot, draft, outcome) VALUES (?, ?, ?, ?)
                    ON CONFLICT(id) DO NOTHING""",
@@ -307,7 +304,11 @@ class Publisher:
             return result
 
     @classmethod
-    def draft(cls, surface, capture, position, choice, binding, snapshot):
+    def draft(cls, surface, capture, position, binding, backlog):
+        choice = capture["assignments"][position - 1]
+        snapshot = backlog.read(choice["question"], choice["agent"])
+        if snapshot is None:
+            raise Unavailable("the backlog or destination could not be verified")
         note = (
             f"{snapshot['note']}\n\n"
             f"Owner: {choice['owner']}\n"
@@ -370,14 +371,18 @@ class Publisher:
             binding = self.binding(draft["surface"], draft["origin"], draft["owner"])
             if capture["digest"] != draft["digest"] or digest(binding) != draft["enablement"]:
                 raise Unavailable("capture or enablement changed after preview")
-            try:
-                db.execute("INSERT INTO interactions VALUES (?, ?)", (event["surface"], event["interaction"]))
-            except sqlite3.IntegrityError as error:
-                raise Unavailable("human interaction was already used") from error
-            outcome = "confirmed" if event["decision"] == "confirm" else "declined"
-            db.execute("UPDATE requests SET decision = ?, outcome = ? WHERE id = ?",
-                       (encode({**event, "time": approval_time()}), outcome, request))
-            db.commit()
+            with self.host.owning_backlog(binding) as backlog:
+                current = self.draft(draft["surface"], capture, draft["position"], binding, backlog)
+                if {**current, "preview": draft["preview"]} != draft:
+                    raise Unavailable("the disclosed request changed after preview")
+                try:
+                    db.execute("INSERT INTO interactions VALUES (?, ?)", (event["surface"], event["interaction"]))
+                except sqlite3.IntegrityError as error:
+                    raise Unavailable("human interaction was already used") from error
+                outcome = "confirmed" if event["decision"] == "confirm" else "declined"
+                db.execute("UPDATE requests SET decision = ?, outcome = ? WHERE id = ?",
+                           (encode({**event, "time": approval_time()}), outcome, request))
+                db.commit()
             return self.result(self.lookup(db, request))
 
     def display_preview(self, surface, origin, request):
@@ -412,13 +417,9 @@ class Publisher:
                 capture = self.capture(origin, draft["source"], draft["sequence"])
                 if capture["digest"] != draft["digest"]:
                     return self.stale(db, request)
-                choice = capture["assignments"][draft["position"] - 1]
-                snapshot = backlog.read(draft["task"], draft["role"])
-                if snapshot is None:
-                    raise Unavailable("the backlog or destination could not be verified")
-                current = self.draft(surface, capture, draft["position"], choice, binding, snapshot)
+                current = self.draft(surface, capture, draft["position"], binding, backlog)
                 if {**current, "preview": draft["preview"]} != draft:
-                    return self.stale(db, request, snapshot["reason"] or "The disclosed request changed.")
+                    return self.stale(db, request, current["reason"] or "The disclosed request changed.")
                 return self.install(db, backlog, request, draft)
 
     def stale(self, db, request, reason="The capture or enablement changed."):

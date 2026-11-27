@@ -478,9 +478,6 @@ EOF
   mv "$FM_HOME/board-artifacts" "$FM_HOME/archived-board"
   unlink "$FM_HOME/.lavish"
   rc=0
-  output=$("$adapter" source-id "$board" --allow-missing 2>&1) || rc=$?
-  assert_equals 2 "$rc" "the generic source-id command still accepted the obsolete option: $output"
-  rc=0
   output=$("$adapter" source-id "$board" 2>&1) || rc=$?
   assert_equals 1 "$rc" "the generic source-id command accepted a missing artifact: $output"
   rc=0
@@ -522,7 +519,7 @@ test_lavish_handling_uses_capture_content() (
   export FM_PROCEVENT_CLAIM_ROOT="$FM_HOME/procevent-claims"
   export FM_TEST_BOARD_RESPONSE="$FM_HOME/response"
   local runner="$ROOT/bin/fm-procevent.sh" adapter="$ROOT/bin/fm-procevent-lavish.sh"
-  local lineup sid inbox fakebin limit output rc=0
+  local lineup sid inbox fakebin limit output projection rc=0
   fm_test_track_procevent_home "$FM_HOME" "$FM_PROCEVENT_CLAIM_ROOT"
   mkdir -p "$FM_HOME/.lavish" "$FM_STATE_OVERRIDE"
   lineup=$("$ROOT/bin/fm-lineup-board.sh" path) || fail "could not locate the Lineup board"
@@ -583,6 +580,37 @@ EOF
   "$runner" start legacy-review >/dev/null || fail "could not capture the prose-only Send & End response"
   assert_equals "handled: legacy-review 1" "$("$runner" handled legacy-review 1)" \
     "a complete legacy prose block needs no footer to establish zero assignments"
+
+  cat > "$FM_TEST_BOARD_RESPONSE" <<'EOF'
+session:
+  status: feedback
+  session_ended: true
+  ended_by: user
+prompts[2]{tag,text,prompt}:
+  "choice","Option B","Context data: {\"question\":\"select-option\",\"answer\":\"b\"}"
+  "choice","Recheck","Context data: {\"schema\":\"fm-bearings-answer.v1\",\"question\":\"recheck\",\"selection\":\"reconcile\",\"note\":\"Check again\"}"
+EOF
+  "$runner" register lavish footerless-review -- /bin/cat "$FM_TEST_BOARD_RESPONSE" >/dev/null ||
+    fail "could not register a footerless choice review"
+  "$runner" start footerless-review >/dev/null || fail "could not capture the footerless choices"
+  for projection in answers reconciles; do
+    rc=0
+    output=$("$adapter" "$projection" "$inbox/footerless-review.1.result" extra 2>/dev/null) || rc=$?
+    assert_equals 3 "$rc" "an extra argument changed the $projection projection"
+    assert_equals "" "$output" "an extra argument released choices before the prompt block was verified"
+  done
+  assert_equals "handled: footerless-review 1" "$("$runner" handled footerless-review 1)" \
+    "a newline-terminated choice block should establish zero assignments at EOF"
+
+  sed '/^next_step:/d' "$inbox/$sid.3.result" > "$FM_TEST_BOARD_RESPONSE"
+  "$runner" register lavish footerless-assignment -- /bin/cat "$FM_TEST_BOARD_RESPONSE" >/dev/null ||
+    fail "could not register a footerless assignment capture"
+  "$runner" start footerless-assignment >/dev/null || fail "could not capture the footerless assignment"
+  rc=0
+  output=$("$runner" handled footerless-assignment 1 2>&1) || rc=$?
+  assert_equals 1 "$rc" "an assignment was acknowledged without a complete frame: $output"
+  assert_contains "$output" "incomplete" "the assignment without a footer should require completeness"
+  assert_absent "$inbox/footerless-assignment.1.handled" "an assignment without a footer gained a marker"
   pass "Lavish handling uses decoded rows for Lineup and legacy prose"
 )
 
@@ -752,7 +780,7 @@ EOF
     assert_equals 3 "$rc" "partial capture did not report an incomplete read: $capture"
     assert_contains "$view" $'declared_items: 2\npresented_items: 1' "partial capture did not isolate the complete row: $capture"
     assert_contains "$view" "complete: no" "partial capture was certified complete: $capture"
-    assignments=$("$adapter" assignments "$capture") || fail "partial capture could not be read"
+    assignments=$("$adapter" assignments "$capture" extra) || fail "an extra argument changed the assignment projection"
     printf '%s\n' "$assignments" | jq -se '. == [{question:"kept",owner:"(main)",agent:"spur"}]' >/dev/null ||
       fail "partial capture did not isolate the complete assignment: $assignments"
   done
