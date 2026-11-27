@@ -320,7 +320,7 @@ append_status_once() { # <status-file> <line>
 
 cmd_ingest() {
   local id=${1:-} result=${2:-} seq=${3:-} class blank payload normalized_payload schema status path from to from_hash to_hash payload_hash payload_bytes reason
-  local actual_bytes actual_hash line doc local_doc rewritten appended=0 cursor_already=0 lock status_file tmp
+  local actual_bytes actual_hash line doc local_doc rewritten appended=0 cursor_already=0 lock pending status_file tmp
   local fetch_rc append_rc undelivered=''
   validate_id "$id"
   [ -f "$result" ] && [ ! -L "$result" ] || die "result file is unavailable or unsafe: $result"
@@ -375,6 +375,14 @@ cmd_ingest() {
     return 3
   fi
   [ "$status" = delta ] && [ "$payload_bytes" -gt 0 ] || { fm_lock_release "$lock"; die "delta result has no payload"; }
+  pending=$(secondmate_reply_ingest_pending_path "$STATE" "$id")
+  if [ -e "$pending" ] || [ -L "$pending" ]; then
+    [ "$(readlink "$pending")" = "$to:$to_hash" ] \
+      || { fm_lock_release "$lock"; die "another remote reply delta is incomplete for $id"; }
+  else
+    ln -s -- "$to:$to_hash" "$pending" \
+      || { fm_lock_release "$lock"; die "cannot mark remote reply ingest pending for $id"; }
+  fi
   while IFS= read -r line || [ -n "$line" ]; do
     [ -n "$line" ] || continue
     rewritten=$line
@@ -418,6 +426,7 @@ cmd_ingest() {
   if [ "$cursor_already" -eq 0 ]; then
     write_cursor "$id" "$to" "$to_hash" || { fm_lock_release "$lock"; die "cannot commit remote reply cursor"; }
   fi
+  rm -f -- "$pending" || { fm_lock_release "$lock"; die "cannot clear pending remote reply ingest for $id"; }
   fm_lock_release "$lock"
   trap - EXIT
   rm -rf -- "$tmp"
@@ -425,7 +434,7 @@ cmd_ingest() {
 }
 
 cmd_handle_locked() {
-  local id=${1:-} seq=${2:-} result=${3:-} sid class rc=0 to
+  local id=${1:-} seq=${2:-} result=${3:-} sid class rc=0 to to_hash pending
   validate_id "$id"
   case "$seq" in ''|*[!0-9]*) die "sequence must be a nonnegative integer" ;; esac
   sid=$(source_id "$id")
@@ -433,7 +442,13 @@ cmd_handle_locked() {
   [ "$class" != malformed ] || die "remote reply result is malformed"
   if ingest_receipt_matches "$id" "$seq" "$result"; then
     to=$(result_field "$result" to_offset) || die "result end offset is ambiguous"
-    printf 'ingested: %s appended=0 offset=%s\n' "$id" "$to"
+    to_hash=$(result_field "$result" to_prefix_sha256) || die "result end hash is ambiguous"
+    pending=$(secondmate_reply_ingest_pending_path "$STATE" "$id")
+    if [ "$(readlink "$pending" 2>/dev/null)" = "$to:$to_hash" ]; then
+      cmd_ingest "$id" "$result" "$seq" || rc=$?
+    else
+      printf 'ingested: %s appended=0 offset=%s\n' "$id" "$to"
+    fi
   else
     cmd_ingest "$id" "$result" "$seq" || rc=$?
   fi
@@ -531,6 +546,7 @@ cmd_retire_finalize_locked() {
   rm -f -- "$(cursor_path "$id")"
   rm -f -- "$CURSOR_DIR/$id".*.ingested
   rm -f -- "$(fm_pending_reply_remote_channel_watermark_path "$STATE" "$id")"
+  rm -f -- "$(secondmate_reply_ingest_pending_path "$STATE" "$id")"
 }
 
 cmd_retire() {

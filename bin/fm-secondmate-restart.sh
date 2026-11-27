@@ -189,14 +189,15 @@ report_unreached() {  # <id> <reason>
 # is saved. Anything else leaves the mate exactly as it is: no stop, and no
 # re-read message on top of the answer it just gave.
 release_or_stop() {  # <array-index>
-  local i=$1 why lock='' rc=0
-  # A remote mate's replies reach the parent channel through the reply mirror,
-  # which appends one captured delta line by line. Read only between deltas so
-  # a receipt is never judged without a blocker captured alongside it. A busy
-  # mirror leaves the answer undecided until the next check.
+  local i=$1 why lock='' pending rc=0
   if [ "${PLACEMENT[i]}" = remote ]; then
     lock=$(secondmate_reply_ingest_lock_path "$STATE" "${IDS[$i]}")
-    fm_lock_acquire_wait_bounded "$lock" "$PERSIST_POLL" || return 1
+    fm_lock_try_acquire "$lock" || return 1
+    pending=$(secondmate_reply_ingest_pending_path "$STATE" "${IDS[$i]}")
+    if [ -e "$pending" ] || [ -L "$pending" ]; then
+      fm_lock_release "$lock"
+      return 1
+    fi
   fi
   fm_secondmate_persist_outcome "$STATE" "${CORR[i]}" || rc=$?
   [ -z "$lock" ] || fm_lock_release "$lock"

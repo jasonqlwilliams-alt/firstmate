@@ -278,7 +278,7 @@ run_restart() {  # <case-dir> <args...>
   pane_pid=$!
   env FM_FAKE_PANE_PID="$pane_pid" \
     PATH="$dir/fakebin:$PATH" FM_HOME="$dir/home" FM_FAKE_DIR="$dir/fake" \
-    FM_SPAWN_NO_GUARD=1 FM_SECONDMATE_PERSIST_POLL=1 \
+    FM_SPAWN_NO_GUARD=1 FM_SECONDMATE_PERSIST_POLL="${FM_TEST_PERSIST_POLL:-1}" \
     FM_SECONDMATE_PERSIST_WAIT="${FM_TEST_PERSIST_WAIT:-30}" \
     FM_CONTROL_POLL=0.01 FM_CONTROL_EXIT_WAIT=2 FM_CONTROL_LAUNCH_WAIT=0.05 \
     FM_SSH_BIN="${FM_TEST_SSH_BIN:-ssh}" \
@@ -524,13 +524,31 @@ decode() { printf '%s' "$1" | base64 --decode 2>/dev/null || printf '%s' "$1" | 
 rargs=()
 while IFS= read -r -d '' a; do rargs+=("$a"); done < <(decode "$argv_b64")
 printf '%s\n' "${rargs[*]}" >> "$FM_FAKE_SSH_LOG"
+sum() {
+  local digest
+  if command -v shasum >/dev/null 2>&1; then
+    digest=$(shasum -a 256 "$1") || return 1
+  else
+    digest=$(sha256sum "$1") || return 1
+  fi
+  printf '%s\n' "${digest%% *}"
+}
 case "${FM_FAKE_SSH_MODE:-ok}" in
   unreachable) exit 255 ;;
 esac
 case "${rargs[1]:-}" in
   get)
-    # The remote document fetch the mirror makes while ingesting a delta.
-    /bin/sleep 3
+    case "${FM_FAKE_SSH_MODE:-ok}" in
+      mirror-failure) exit 255 ;;
+      mirror-race)
+        : > "$FM_FAKE_DIR/mirror-fetching"
+        deadline=$((SECONDS + 35))
+        until [ -e "$FM_FAKE_DIR/mirror-release" ]; do
+          [ "$SECONDS" -lt "$deadline" ] || exit 255
+          /bin/sleep 0.05
+        done
+        ;;
+    esac
     printf '# gap\n'
     ;;
   observe)
@@ -542,25 +560,33 @@ case "${rargs[1]:-}" in
   send)
     # Model the live remote mate: act on the instruction and report back on the
     # parent channel, carrying the correlation token the request embedded.
-    if [ "${FM_FAKE_SSH_MODE:-ok}" = mirror-race ]; then
-      # The remote mate wrote its receipt and then a blocker naming a document.
-      # The real reply mirror ingests that one captured delta in the background.
+    if [[ "${FM_FAKE_SSH_MODE:-ok}" == mirror-* && "${rargs[3]:-}" == *'Open-record persistence'* ]]; then
       corr=$(printf '%s' "${rargs[3]:-}" | grep -oE 'corr=[0-9a-f]{16}' | head -1)
+      [ -n "$corr" ] || exit 1
       payload="$FM_FAKE_DIR/mirror-payload"
       printf 'done [%s]: Saved all open work.\nblocked [%s]: one record was never written, see data/save-gap.md\n' \
         "$corr" "$corr" > "$payload"
-      sum() { sha256sum "$1" | awk '{print $1}'; }
       : > "$FM_FAKE_DIR/empty"
+      empty_hash=$(sum "$FM_FAKE_DIR/empty") || exit 1
+      payload_hash=$(sum "$payload") || exit 1
+      bytes=$(wc -c < "$payload" | tr -d ' ')
       {
         printf 'schema=fm-remote-delta.v1\nstatus=delta\npath=state/parent-replies.status\n'
-        printf 'from_offset=0\nto_offset=%s\n' "$(wc -c < "$payload" | tr -d ' ')"
-        printf 'from_prefix_sha256=%s\nto_prefix_sha256=%s\n' "$(sum "$FM_FAKE_DIR/empty")" "$(sum "$payload")"
-        printf 'payload_sha256=%s\npayload_bytes=%s\nreason=\n\n' "$(sum "$payload")" "$(wc -c < "$payload" | tr -d ' ')"
+        printf 'from_offset=0\nto_offset=%s\n' "$bytes"
+        printf 'from_prefix_sha256=%s\nto_prefix_sha256=%s\n' "$empty_hash" "$payload_hash"
+        printf 'payload_sha256=%s\npayload_bytes=%s\nreason=\n\n' "$payload_hash" "$bytes"
         cat "$payload"
       } > "$FM_FAKE_DIR/mirror-result"
       ( "$FM_FAKE_ROOT/bin/fm-procevent-remote-reply.sh" ingest "${rargs[2]}" "$FM_FAKE_DIR/mirror-result" \
           > "$FM_FAKE_DIR/mirror.log" 2>&1
-        : > "$FM_FAKE_DIR/mirror-done" ) < /dev/null > /dev/null 2>&1 &
+        printf '%s\n' "$?" > "$FM_FAKE_DIR/mirror-done" ) < /dev/null > /dev/null 2>&1 &
+      ready=mirror-fetching
+      [ "$FM_FAKE_SSH_MODE" != mirror-failure ] || ready=mirror-done
+      deadline=$((SECONDS + 15))
+      until [ -e "$FM_FAKE_DIR/$ready" ]; do
+        [ "$SECONDS" -lt "$deadline" ] || exit 1
+        /bin/sleep 0.05
+      done
       exit 0
     fi
     if [ -n "${FM_FAKE_ANSWER_STATUS:-}" ]; then
@@ -1222,20 +1248,66 @@ test_negative_persist_answer_stops_remote_restart() {
 # mirror appends them line by line and fetches the blocker's document between
 # them, so the gate must not decide on the half-applied delta.
 test_remote_blocker_in_same_delta_as_receipt_stops_restart() {
-  local dir out rc
+  local dir out rc restart_pid deadline local_exit=0
   dir=$(new_case remote-mirror-race)
   setup_remote_case "$dir" sm2 mirror-race
-  out=$(FM_FAKE_ROOT="$ROOT" run_restart "$dir" sm2); rc=$?
-  local deadline=$((SECONDS + 20))
-  until [ -e "$dir/fake/mirror-done" ] || [ "$SECONDS" -ge "$deadline" ]; do /bin/sleep 0.1; done
+  add_local_mate "$dir" sm1
+  printf -- '- sm1 - local domain (home: %s; scope: things; projects: p; added 2026-09-03)\n' \
+    "$dir/sm1-home" >> "$dir/home/data/secondmates.md"
+  arm_answer "$dir" sm1
+  FM_FAKE_ROOT="$ROOT" FM_TEST_PERSIST_POLL=16 FM_TEST_PERSIST_WAIT=16 \
+    run_restart "$dir" sm2 sm1 > "$dir/restart.out" &
+  restart_pid=$!
+  deadline=$((SECONDS + 15))
+  until [ -e "$dir/fake/mirror-fetching" ] || [ "$SECONDS" -ge "$deadline" ]; do /bin/sleep 0.05; done
+  assert_present "$dir/fake/mirror-fetching" "the mirror did not fetch the blocker's document"
+  assert_grep 'Saved all open work.' "$dir/home/state/sm2.status" "the receipt must already be visible"
+  assert_no_grep 'blocked [corr=' "$dir/home/state/sm2.status" "the blocker must still be withheld"
+  deadline=$((SECONDS + 12))
+  until [ "$SECONDS" -ge "$deadline" ]; do
+    if grep -Fxq /exit "$dir/fake/submitted"; then
+      local_exit=1
+      break
+    fi
+    /bin/sleep 0.05
+  done
+  : > "$dir/fake/mirror-release"
+  wait "$restart_pid"; rc=$?
+  out=$(cat "$dir/restart.out")
+  assert_equals 1 "$local_exit" "the confirmed local mate did not exit while the remote mirror was busy"$'\n'"$out"
+  assert_equals 0 "$(cat "$dir/fake/mirror-done")" "the held mirror did not finish successfully"
   assert_grep 'blocked [corr=' "$dir/home/state/sm2.status" \
     "the mirror must have applied the captured blocker"$'\n'"$(cat "$dir/fake/mirror.log")"
   expect_code 3 "$rc" "a blocker captured with the receipt must stop the remote restart"$'\n'"$out"
   assert_contains "$out" "stopped: sm2: it answered that its open work is not saved" \
     "a blocker captured with the receipt must be reported"
+  assert_contains "$out" "restarted: sm1" "the confirmed local mate must restart"
   ! grep -q '^fm-remote-secondmate-control.sh relaunch' "$dir/ssh.log" \
     || fail "the remote mate was relaunched on a half-mirrored reply"$'\n'"$(cat "$dir/ssh.log")"
   pass "a remote blocker captured with the save receipt stops the restart"
+}
+
+test_failed_remote_batch_cannot_release_restart() {
+  local dir out rc
+  dir=$(new_case remote-mirror-failure)
+  setup_remote_case "$dir" sm2 mirror-failure
+  out=$(FM_FAKE_ROOT="$ROOT" FM_TEST_PERSIST_WAIT=0 run_restart "$dir" sm2); rc=$?
+
+  assert_grep 'remote transport was unavailable' "$dir/fake/mirror.log" \
+    "the batch must fail while fetching the blocker's document"
+  assert_grep 'Saved all open work.' "$dir/home/state/sm2.status" "the failed batch must have exposed its receipt"
+  assert_no_grep 'blocked [corr=' "$dir/home/state/sm2.status" "the failed batch must have withheld its blocker"
+  expect_code 3 "$rc" "a receipt in an uncommitted remote batch must not release the restart"$'\n'"$out"
+  assert_contains "$out" 'nudged: sm2: it did not confirm within 0s' "the unfinished batch must stay undecided through the deadline"
+  assert_no_grep 'fm-remote-secondmate-control.sh relaunch' "$dir/ssh.log" \
+    "the failed batch sent a relaunch command"
+
+  FM_HOME="$dir/home" FM_FAKE_DIR="$dir/fake" FM_FAKE_SSH_MODE=ok FM_SSH_BIN="$FM_TEST_SSH_BIN" \
+    "$ROOT/bin/fm-procevent-remote-reply.sh" ingest sm2 "$dir/fake/mirror-result" \
+    > "$dir/retry.out" 2>&1 || fail "the failed batch could not be replayed"$'\n'"$(cat "$dir/retry.out")"
+  assert_contains "$(cat "$dir/retry.out")" 'ingested: sm2 appended=1' "replay must apply just the missing blocker"
+  assert_grep 'blocked [corr=' "$dir/home/state/sm2.status" "replay must publish the blocker"
+  pass "an interrupted remote batch cannot authorize restart and can be replayed"
 }
 
 test_negative_or_unclear_reply_vetoes_save_receipt() {
@@ -1422,6 +1494,7 @@ test_negative_persist_answer_stops_local_restart
 test_unclear_persist_answer_stops_local_restart
 test_negative_persist_answer_stops_remote_restart
 test_remote_blocker_in_same_delta_as_receipt_stops_restart
+test_failed_remote_batch_cannot_release_restart
 test_negative_or_unclear_reply_vetoes_save_receipt
 test_non_utf8_correction_vetoes_save_receipt
 test_incomplete_save_evidence_stops_restart
