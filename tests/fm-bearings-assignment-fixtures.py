@@ -27,6 +27,7 @@ sys.argv[1:] = []
 TASKS_AXI = shutil.which("tasks-axi")
 SURFACE = "protected-fixture"
 SOURCE = "lavish-fixture"
+ASSIGNMENT_ADAPTER = b"lavish\nassignments=v1\n"
 ROLLOUT_PROPERTIES = ("confirmation", "exact-request", "owner-barrier", "publication", "handled")
 MIXED_CAPTURE = """session:
   status: feedback
@@ -713,7 +714,7 @@ class PublisherTests(unittest.TestCase):
         result = Path(str(stem) + ".result")
         adapter = Path(str(stem) + ".adapter")
         marker = Path(str(stem) + ".handled")
-        adapter.write_bytes(b"lavish\n")
+        adapter.write_bytes(ASSIGNMENT_ADAPTER)
         result.write_text(MIXED_CAPTURE)
         host.capture_digest = hashlib.sha256(adapter.read_bytes() + b"\x00" + result.read_bytes()).hexdigest()
         other = subprocess.check_output([ROOT / "bin/fm-procevent-lavish.sh", "answers", result])
@@ -768,8 +769,8 @@ class PublisherTests(unittest.TestCase):
             inbox = host.use_durable_captures()
             result = inbox / f"{SOURCE}.1.result"
             result.write_text(MIXED_CAPTURE + 'dom_snapshot: "' + 'a' * 1572864 + '"\n')
-            result.with_suffix(".adapter").write_bytes(b"lavish\n")
-            host.capture_digest = hashlib.sha256(b"lavish\n\0" + result.read_bytes()).hexdigest()
+            result.with_suffix(".adapter").write_bytes(ASSIGNMENT_ADAPTER)
+            host.capture_digest = hashlib.sha256(ASSIGNMENT_ADAPTER + b"\0" + result.read_bytes()).hexdigest()
             request = host.preview()["request"]
         with patch.dict(os.environ, {"FM_PROCEVENT_MAX_OUTPUT_BYTES": "1048576"}):
             host.use_durable_captures()
@@ -796,8 +797,8 @@ class PublisherTests(unittest.TestCase):
         retained = subprocess.check_output(source_id, text=True).strip()
         result = inbox / f"{retained}.1.result"
         result.write_text(MIXED_CAPTURE)
-        result.with_suffix(".adapter").write_bytes(b"lavish\n")
-        capture_digest = hashlib.sha256(b"lavish\n\0" + result.read_bytes()).hexdigest()
+        result.with_suffix(".adapter").write_bytes(ASSIGNMENT_ADAPTER)
+        capture_digest = hashlib.sha256(ASSIGNMENT_ADAPTER + b"\0" + result.read_bytes()).hexdigest()
 
         alias.unlink()
         alias.symlink_to(replacement, target_is_directory=True)
@@ -805,7 +806,7 @@ class PublisherTests(unittest.TestCase):
         self.assertNotEqual(retained, active)
         active_result = inbox / f"{active}.1.result"
         active_result.write_bytes(result.read_bytes())
-        active_result.with_suffix(".adapter").write_bytes(b"lavish\n")
+        active_result.with_suffix(".adapter").write_bytes(ASSIGNMENT_ADAPTER)
 
         endpoint = SupervisorEndpoint(host.publisher, SURFACE, host.origin, os.geteuid() + 1)
         coordinates = {"origin": host.origin, "source": retained, "sequence": 1, "inbox": str(inbox)}
@@ -834,8 +835,8 @@ class PublisherTests(unittest.TestCase):
         inbox = host.use_durable_captures()
         result = inbox / f"{SOURCE}.1.result"
         result.write_text(MIXED_CAPTURE)
-        result.with_suffix(".adapter").write_bytes(b"lavish\n")
-        capture_digest = hashlib.sha256(b"lavish\n\0" + result.read_bytes()).hexdigest()
+        result.with_suffix(".adapter").write_bytes(ASSIGNMENT_ADAPTER)
+        capture_digest = hashlib.sha256(ASSIGNMENT_ADAPTER + b"\0" + result.read_bytes()).hexdigest()
         copied_inbox = host.directory / "copied-state" / inbox.name
         shutil.copytree(inbox, copied_inbox)
         endpoint = SupervisorEndpoint(host.publisher, SURFACE, host.origin, os.geteuid() + 1)

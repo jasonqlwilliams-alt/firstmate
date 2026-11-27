@@ -341,19 +341,34 @@ test_charted_next_assigns_only_a_roster_agent_through_the_supervised_answer_path
   pass "roster role requests survive both Lavish formats outside the hold intakes"
 }
 
+stub_lavish_capture_poll() {
+  local fakebin
+  fakebin=$(fm_fakebin "$FM_HOME")
+  fm_test_attach_lavish_codec "$fakebin" || fail "could not attach the Lavish codec"
+  cat > "$fakebin/lavish-axi" <<'SH'
+#!/usr/bin/env bash
+[ "$1" = poll ] || exit 1
+cat "$FM_TEST_BOARD_RESPONSE"
+SH
+  chmod +x "$fakebin/lavish-axi"
+  export PATH="$fakebin:$PATH"
+}
+
 test_charted_helper_wake_requires_explicit_resolution() (
   fm_test_require_lavish_codec "Bearings helper wake acknowledgement" || return 0
   export FM_HOME="$TMP_ROOT/helper-wake" FM_STATE_OVERRIDE="$TMP_ROOT/helper-wake/state"
   export FM_PROCEVENT_CLAIM_ROOT="$FM_HOME/procevent-claims"
-  local board sid capture result output other_artifact other_sid other_capture digest rc=0
+  local board sid capture result output other_artifact other_sid other_capture digest limit rc=0
   local runner="$ROOT/bin/fm-procevent.sh" adapter="$ROOT/bin/fm-procevent-lavish.sh"
   fm_test_track_procevent_home "$FM_HOME" "$FM_PROCEVENT_CLAIM_ROOT"
   mkdir -p "$FM_HOME/board-artifacts" "$FM_STATE_OVERRIDE"
   ln -s "$FM_HOME/board-artifacts" "$FM_HOME/.lavish"
   board=$("$BOARD" path) || fail "could not locate the canonical board"
-  : > "$board"
+  cp "$ROOT/.agents/skills/bearings/assets/board-template.html" "$board"
   sid=$("$adapter" source-id "$board") || fail "could not identify the canonical board source"
   capture="$FM_HOME/poll-response"
+  export FM_TEST_BOARD_RESPONSE="$capture"
+  stub_lavish_capture_poll
   cat > "$capture" <<'EOF'
 session:
   status: feedback
@@ -361,10 +376,11 @@ prompts[1]{uid,prompt,selector,tag,text}:
   1,"Request help\n\nContext data:\n{\"schema\":\"fm-bearings-assignment.v1\",\"question\":\"export-check\",\"owner\":\"(main)\",\"agent\":\"rakazo\"}",form,choice,"Confirm export prerequisite → rakazo"
 next_step: Review the feedback
 EOF
-  "$runner" register lavish "$sid" -- /bin/cat "$capture" >/dev/null ||
-    fail "could not register the captured poll response"
+  "$adapter" arm "$board" >/dev/null || fail "could not arm the assignment-capable board"
   "$runner" start "$sid" >/dev/null || fail "could not capture the helper selection"
   result="$FM_STATE_OVERRIDE/procevent-inbox/$sid.1.result"
+  assert_equals $'lavish\nassignments=v1' "$(cat "${result%.result}.adapter")" \
+    "the board declaration was not carried into the durable capture"
   output=$("$adapter" read "$result") || fail "could not read the captured result"
   assert_contains "$output" "complete: yes" "the helper capture should be complete"
   output=$("$adapter" assignments "$result") || fail "could not decode the helper request"
@@ -403,7 +419,7 @@ EOF
   output=$("$runner" handled "$sid" 1 2>&1) || rc=$?
   assert_equals 1 "$rc" "a broken adapter sidecar bypassed protected resolution: $output"
   assert_contains "$output" "cannot verify" "a broken adapter sidecar had no refusal reason"
-  printf 'lavish\n' > "${result%.result}.adapter"
+  printf 'lavish\nassignments=v1\n' > "${result%.result}.adapter"
   rm -f -- "${result%/*}/.pending/$sid.1" "${result%/*}/.pending/.ready-v1"
   output=$("$runner" list)
   printf '%s\n' "$output" | grep -Eq "$sid.*[[:blank:]]1$" ||
@@ -423,8 +439,10 @@ session:
 prompts[1]{uid,prompt,selector,tag,text}:
   1,"Ordinary feedback",form,message,Comment
 EOF
-  printf 'next_step: "cut off' >> "$capture"
-  "$runner" start "$sid" >/dev/null || fail "could not capture ordinary board feedback"
+  limit=$(wc -c < "$capture" | tr -d '[:space:]')
+  printf 'next_step: Review the feedback\n' >> "$capture"
+  FM_PROCEVENT_MAX_OUTPUT_BYTES="$limit" "$runner" start "$sid" >/dev/null ||
+    fail "could not capture ordinary board feedback with a clipped footer"
   rc=0
   output=$("$adapter" read "$FM_STATE_OVERRIDE/procevent-inbox/$sid.2.result") || rc=$?
   assert_equals 3 "$rc" "the ordinary capture footer should be incomplete: $output"
@@ -519,22 +537,14 @@ test_lavish_handling_uses_capture_content() (
   export FM_PROCEVENT_CLAIM_ROOT="$FM_HOME/procevent-claims"
   export FM_TEST_BOARD_RESPONSE="$FM_HOME/response"
   local runner="$ROOT/bin/fm-procevent.sh" adapter="$ROOT/bin/fm-procevent-lavish.sh"
-  local lineup sid inbox fakebin limit output projection rc=0
+  local lineup sid inbox limit output projection rc=0
   fm_test_track_procevent_home "$FM_HOME" "$FM_PROCEVENT_CLAIM_ROOT"
   mkdir -p "$FM_HOME/.lavish" "$FM_STATE_OVERRIDE"
   lineup=$("$ROOT/bin/fm-lineup-board.sh" path) || fail "could not locate the Lineup board"
   : > "$lineup"
   sid=$("$adapter" source-id "$lineup") || fail "could not identify the Lineup board"
   inbox="$FM_STATE_OVERRIDE/procevent-inbox"
-  fakebin=$(fm_fakebin "$FM_HOME")
-  fm_test_attach_lavish_codec "$fakebin" || fail "could not attach the Lavish codec"
-  cat > "$fakebin/lavish-axi" <<'SH'
-#!/usr/bin/env bash
-[ "$1" = poll ] || exit 1
-cat "$FM_TEST_BOARD_RESPONSE"
-SH
-  chmod +x "$fakebin/lavish-axi"
-  export PATH="$fakebin:$PATH"
+  stub_lavish_capture_poll
   "$adapter" arm "$lineup" >/dev/null || fail "could not arm Lineup"
 
   cat > "$FM_TEST_BOARD_RESPONSE" <<'EOF'
@@ -555,10 +565,8 @@ EOF
 
   printf 'session:\n  status: feedback\nprompts[2]{uid,prompt,selector,tag,text}:\n' > "$FM_TEST_BOARD_RESPONSE"
   "$runner" start "$sid" >/dev/null || fail "could not capture Lineup with missing rows"
-  rc=0
-  output=$("$runner" handled "$sid" 2 2>&1) || rc=$?
-  assert_equals 1 "$rc" "missing Lineup rows were treated as zero assignments: $output"
-  assert_absent "$inbox/$sid.2.handled" "a clipped prompt block gained a marker"
+  assert_equals "handled: $sid 2" "$("$runner" handled "$sid" 2)" \
+    "an unmarked clipped Lineup capture lost ordinary acknowledgement"
 
   cat > "$FM_TEST_BOARD_RESPONSE" <<'EOF'
 session:
@@ -609,7 +617,7 @@ EOF
   rc=0
   output=$("$runner" handled footerless-assignment 1 2>&1) || rc=$?
   assert_equals 1 "$rc" "an assignment was acknowledged without a complete frame: $output"
-  assert_contains "$output" "incomplete" "the assignment without a footer should require completeness"
+  assert_contains "$output" "trusted chat" "a decodable legacy assignment should require protected handling"
   assert_absent "$inbox/footerless-assignment.1.handled" "an assignment without a footer gained a marker"
   pass "Lavish handling uses decoded rows for Lineup and legacy prose"
 )
@@ -623,13 +631,15 @@ test_bearings_complete_poll_errors_can_be_handled() (
   fm_test_track_procevent_home "$FM_HOME" "$FM_PROCEVENT_CLAIM_ROOT"
   mkdir -p "$FM_HOME/.lavish" "$FM_STATE_OVERRIDE"
   board=$("$BOARD" path) || fail "could not locate the canonical board"
-  : > "$board"
+  cp "$ROOT/.agents/skills/bearings/assets/board-template.html" "$board"
   sid=$("$adapter" source-id "$board") || fail "could not identify the board"
   response="$FM_HOME/poll-response"
+  export FM_TEST_BOARD_RESPONSE="$response"
+  stub_lavish_capture_poll
   inbox="$FM_STATE_OVERRIDE/procevent-inbox"
-  printf 'error: Lavish Editor poll response was interrupted\ncode: SERVER_ERROR\n' > "$response"
+  printf 'error: Lavish Editor poll failed\ncode: SERVER_ERROR\n' > "$response"
   limit=$(wc -c < "$response" | tr -d '[:space:]')
-  "$runner" register lavish "$sid" -- /bin/cat "$response" >/dev/null || fail "could not register the board"
+  "$adapter" arm "$board" >/dev/null || fail "could not arm the board"
   "$runner" start "$sid" >/dev/null || fail "could not capture the poll error"
   assert_equals "handled: $sid 1" "$("$runner" handled "$sid" 1)" "a complete poll error could not be handled"
   "$runner" start "$sid" >/dev/null || fail "could not capture a legacy poll error"
@@ -719,7 +729,7 @@ test_lavish_legacy_empty_close_acknowledgement() (
   export FM_HOME="$TMP_ROOT/legacy-empty-close" FM_STATE_OVERRIDE="$TMP_ROOT/legacy-empty-close/state"
   export FM_PROCEVENT_CLAIM_ROOT="$FM_HOME/procevent-claims"
   local runner="$ROOT/bin/fm-procevent.sh" inbox="$FM_STATE_OVERRIDE/procevent-inbox"
-  local sid=empty-review seq output rc
+  local sid=empty-review seq output
   fm_test_track_procevent_home "$FM_HOME" "$FM_PROCEVENT_CLAIM_ROOT"
   mkdir -p "$inbox"
   "$runner" register lavish "$sid" -- /bin/true >/dev/null || fail "could not register legacy review"
@@ -739,12 +749,10 @@ test_lavish_legacy_empty_close_acknowledgement() (
   assert_equals "already-handled: $sid 2" "$("$runner" handled "$sid" 2)" \
     "a historical empty close should retain its acknowledgement"
   for seq in 3 4; do
-    rc=0
-    output=$("$runner" handled "$sid" "$seq" 2>&1) || rc=$?
-    assert_equals 1 "$rc" "an incomplete legacy close was acknowledged: $output"
-    assert_absent "$inbox/$sid.$seq.handled" "an incomplete legacy close gained a marker"
+    assert_equals "handled: $sid $seq" "$("$runner" handled "$sid" "$seq")" \
+      "an unmarked incomplete close lost ordinary acknowledgement"
   done
-  pass "complete legacy empty closes acknowledge and incomplete closes stay pending"
+  pass "unmarked legacy closes retain ordinary acknowledgement"
 )
 
 test_lavish_legacy_tagged_feedback_acknowledgement() (
@@ -801,11 +809,15 @@ feedback[1]{text}:
 EOF
   sed 's/yes, thanks,/yes, choice, thanks,/' "$inbox/$sid.6.result" > "$inbox/$sid.8.result"
   cp "$inbox/$sid.7.result" "$inbox/$sid.9.result"
-  for seq in 1 2 3 4 5 6 7 8 9; do printf 'lavish\n' > "$inbox/$sid.$seq.adapter"; done
+  printf 'session:\n  status: feedback\nprompts: []' > "$inbox/$sid.10.result"
+  printf '%s\n%s\n%s\n%s' 'session:' '  status: feedback' \
+    'prompts[1]{tag,text}:' '  "note","Quoted annotation"' > "$inbox/$sid.11.result"
+  for seq in 1 2 6 7 8 9 10 11; do printf 'lavish\n' > "$inbox/$sid.$seq.adapter"; done
+  for seq in 3 4 5; do printf 'lavish\nassignments=v1\n' > "$inbox/$sid.$seq.adapter"; done
   : > "$inbox/$sid.2.handled"
   : > "$inbox/$sid.9.handled"
   output=$("$runner" list) || fail "could not list the legacy captures"
-  printf '%s\n' "$output" | grep -Eq "$sid.*[[:blank:]]7$" ||
+  printf '%s\n' "$output" | grep -Eq "$sid.*[[:blank:]]9$" ||
     fail "the historical legacy marker did not revalidate: $output"
   assert_equals "handled: $sid 1" "$("$runner" handled "$sid" 1)" \
     "a fully framed legacy message should be acknowledged"
@@ -813,7 +825,7 @@ EOF
     "the historical message should retain its acknowledgement"
   assert_equals "already-handled: $sid 9" "$("$runner" handled "$sid" 9)" \
     "the historical single-column prose should retain its acknowledgement"
-  for seq in 6 7 8; do
+  for seq in 6 7 8 10 11; do
     assert_equals "handled: $sid $seq" "$("$runner" handled "$sid" "$seq")" \
       "complete legacy prose should be acknowledged for capture $seq"
   done
@@ -823,7 +835,7 @@ EOF
     assert_equals 1 "$rc" "an ambiguous, malformed, or unframed row was acknowledged: $output"
     assert_absent "$inbox/$sid.$seq.handled" "an unverified row gained a marker"
   done
-  pass "legacy tagged feedback acknowledges only when framing and tag are established"
+  pass "legacy feedback acknowledges while marked incomplete captures stay pending"
 )
 
 test_incomplete_lavish_rows_do_not_reach_choice_intake() {

@@ -1083,6 +1083,9 @@ fm_procevent_capture() {
   if ! cat "$src" > "$tmp"; then rm -f -- "$tmp" "$adapter_tmp" "$extension_tmp"; return 1; fi
   if ! {
     printf '%s\n' "$adapter" &&
+    if [ "$adapter" = lavish ] && [ "${FM_PROCEVENT_CAPTURE_ASSIGNMENTS:-}" = v1 ]; then
+      printf 'assignments=v1\n'
+    fi &&
     if [ "$adapter" = lavish ] && [ -n "${FM_PROCEVENT_CAPTURE_TAIL:-}" ]; then
       printf 'capture-tail=%s\n' "$FM_PROCEVENT_CAPTURE_TAIL"
     fi
@@ -1259,7 +1262,7 @@ fm_procevent_handled_marker() {
 }
 
 fm_procevent_assignment_handled_proof() {  # <result> <id> <seq> [is-handled|handled]
-  local result=$1 id=$2 tools owner assignments digest mode=${4:-is-handled}
+  local result=$1 id=$2 tools owner capability assignments digest mode=${4:-is-handled}
   [ -f "$result" ] && [ ! -L "$result" ] || return 0
   owner=$(fm_procevent_result_adapter "$result") || {
     printf 'error: cannot verify the capture adapter: %s\n' "$id" >&2
@@ -1267,7 +1270,12 @@ fm_procevent_assignment_handled_proof() {  # <result> <id> <seq> [is-handled|han
   }
   [ "$owner" = lavish ] || return 0
   tools=$(dirname "${BASH_SOURCE[0]}")
-  assignments=$("$tools/fm-procevent-lavish.sh" assignments-for-handled "$result") || return 1
+  capability=$(fm_procevent_result_owner_field "$result" assignments) || return 1
+  if [ "$capability" = v1 ]; then
+    assignments=$("$tools/fm-procevent-lavish.sh" assignments-for-handled "$result") || return 1
+  else
+    assignments=$("$tools/fm-procevent-lavish.sh" assignments "$result" 2>/dev/null) || return 0
+  fi
   [ -n "$assignments" ] || return 0
   digest=$(
     { cat "${result%.result}.adapter" && printf '\0' && cat "$result"; } \
@@ -1353,23 +1361,29 @@ fm_procevent_result_sequence() {
   printf '%s\n' "${base##*.}"
 }
 
-fm_procevent_result_owner_field() {  # <result-path> <adapter|capture-tail>
-  local result=$1 field=$2 adapter_file="${1%.result}.adapter" adapter tail='' extra=''
+fm_procevent_result_owner_field() {  # <result-path> <adapter|assignments|capture-tail>
+  local result=$1 field=$2 adapter_file="${1%.result}.adapter" adapter capability='' tail='' record=''
   [ -f "$result" ] && [ ! -L "$result" ] || return 1
   [ -f "$adapter_file" ] && [ ! -L "$adapter_file" ] || return 1
   {
     IFS= read -r adapter || return 1
-    if IFS= read -r tail; then
-      [ "$adapter" = lavish ] && [[ "$tail" =~ ^capture-tail=[nsx]{1,4}$ ]] || return 1
-      ! IFS= read -r extra && [ -z "$extra" ] || return 1
-    else
-      [ -z "$tail" ] || return 1
-    fi
+    while IFS= read -r record; do
+      [ "$adapter" = lavish ] || return 1
+      case "$record" in
+        assignments=v1) [ -z "$capability$tail" ] || return 1; capability=v1 ;;
+        capture-tail=*)
+          [ -z "$tail" ] && [[ "$record" =~ ^capture-tail=[nsx]{1,4}$ ]] || return 1
+          tail=${record#capture-tail=} ;;
+        *) return 1 ;;
+      esac
+    done
+    [ -z "$record" ] || return 1
   } < "$adapter_file" || return 1
   fm_procevent_adapter_valid "$adapter" || return 1
   case "$field" in
     adapter) printf '%s\n' "$adapter" ;;
-    capture-tail) printf '%s\n' "${tail#capture-tail=}" ;;
+    assignments) printf '%s\n' "$capability" ;;
+    capture-tail) printf '%s\n' "$tail" ;;
   esac
 }
 

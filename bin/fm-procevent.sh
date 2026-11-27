@@ -245,6 +245,11 @@ fi
 
 adapter_script() { printf '%s/bin/fm-procevent-%s.sh\n' "$FM_ROOT" "$1"; }
 
+lavish_assignment_board() {
+  [ "$#" -eq 3 ] && [ "$1" = "$SCRIPT_DIR/fm-procevent-lavish.sh" ] && [ "$2" = poll ] &&
+    [ -f "$3" ] && grep -qxF '<meta name="fm-lavish-assignments" content="v1" />' -- "$3" 2>/dev/null
+}
+
 extension_lifecycle_lock_acquire() {
   state_root_bind create || return 1
   (umask 077; mkdir -p "$REG") || return 1
@@ -854,6 +859,7 @@ cmd_start() {
   # Built-in adapters do not run the extension capture helper, so keep this
   # sentinel defined while sharing the no-result branch below under `set -u`.
   local truncated=0 capture_state='' durable='' reservation_terminal='' reservation_silent='' capture_tail=''
+  local capture_assignments=''
   fm_procevent_launch_floor_wait "$STATE" "$id" "$CLAIM_REG_IDENTITY" "$launch_floor"
   case "$?" in
     0) ;;
@@ -907,6 +913,9 @@ EOF
       FM_PROCEVENT_CAPTURE_RESERVATION_SILENT=$reservation_silent
     fi
   else
+    if [ "$adapter" = lavish ] && lavish_assignment_board "${ARGV[@]}"; then
+      capture_assignments=v1
+    fi
     [ ! -e "$out" ] && [ ! -L "$out" ] || {
       fm_procevent_source_lock_release "$id"
       die "cannot safely stage output"
@@ -1003,7 +1012,11 @@ EOF
   if [ "$extension_owner" -eq 1 ]; then
     :
   else
-    durable=$(FM_PROCEVENT_CAPTURE_TAIL="$capture_tail" fm_procevent_capture "$STATE" "$id" "$adapter" "$out") \
+    if [ -z "$capture_assignments" ] && [ "$adapter" = lavish ] && lavish_assignment_board "${ARGV[@]}"; then
+      capture_assignments=v1
+    fi
+    durable=$(FM_PROCEVENT_CAPTURE_TAIL="$capture_tail" FM_PROCEVENT_CAPTURE_ASSIGNMENTS="$capture_assignments" \
+      fm_procevent_capture "$STATE" "$id" "$adapter" "$out") \
       || { rm -f -- "$out"; die "cannot durably capture the result"; }
   fi
   [ "$extension_owner" -eq 1 ] || rm -f -- "$out"

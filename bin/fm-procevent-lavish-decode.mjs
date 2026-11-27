@@ -2,25 +2,7 @@ import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { resolveInstalledToon } from './fm-procevent-lavish-codec.mjs';
 
-function legacyTag(token) {
-  if (!token.startsWith('"')) return token.trim();
-  try {
-    return JSON.parse(token);
-  } catch {
-    return '';
-  }
-}
-
-function hasLegacyChoiceTag(tokens) {
-  const firstQuote = tokens.findIndex((token, index) => index >= 1 && token.startsWith('"'));
-  const lastQuote = tokens.findLastIndex(token => token.startsWith('"'));
-  const lastTag = tokens.length - 2;
-  return tokens.some((token, tag) => tag >= 3 && tag <= lastTag &&
-    (tag === 3 || firstQuote < 0 || firstQuote >= tag - 1) &&
-    (tag === lastTag || lastQuote <= tag) && legacyTag(token) === 'choice');
-}
-
-function recoverLegacyProse(line, fields, encode, taggedAcknowledgement = false) {
+function recoverLegacyProse(line, fields, encode) {
   if (!/^  \S/.test(line)) return line;
   const tokens = [];
   const token = /"(?:[^"\\]|\\.)*"(?=,|$)|(?!")[^,]*/y;
@@ -37,7 +19,6 @@ function recoverLegacyProse(line, fields, encode, taggedAcknowledgement = false)
   if (index < 0) index = fields.indexOf('text');
   const overflow = tokens.length - fields.length;
   if (index < 0 || overflow < 0) return line;
-  if (taggedAcknowledgement && hasLegacyChoiceTag(tokens)) return line;
   if (overflow > 0) {
     const parts = tokens.slice(index, index + overflow + 1);
     if (parts.some(part => part.startsWith('"'))) return line;
@@ -99,17 +80,6 @@ function isPollError(decode, lines) {
   }
 }
 
-function isLegacyEmptyClose(decode, lines) {
-  if (lines.length !== 4 || lines[0] !== 'session:' || !lines[1].startsWith('  file: ') ||
-      lines[2] !== '  status: ended' || lines[3] !== '  ended_by: user') return false;
-  try {
-    const { session } = decode(lines.join('\n'), { strict: true });
-    return typeof session?.file === 'string' && session.file.trim().length > 0;
-  } catch {
-    return false;
-  }
-}
-
 function capturePrompts(toon, raw, tail, lifecycle, projection, result) {
   if (tail.startsWith('n')) {
     raw += '\n';
@@ -117,9 +87,8 @@ function capturePrompts(toon, raw, tail, lifecycle, projection, result) {
   }
   const lines = raw.split(/\r?\n/);
   let partial = lines.pop();
-  const promptEof = projection === 'assignments-for-handled' && !result.truncated && partial === '';
-  if (promptEof && (isPollError(toon.decode, lines) ||
-      (lifecycle === 'ended' && isLegacyEmptyClose(toon.decode, lines)))) {
+  const forHandled = projection === 'assignments-for-handled' && !result.truncated;
+  if (forHandled && partial === '' && isPollError(toon.decode, lines)) {
     result.declared = 0;
     result.complete = true;
     return;
@@ -129,6 +98,7 @@ function capturePrompts(toon, raw, tail, lifecycle, projection, result) {
     lines.push(partial);
     partial = '';
   }
+  const promptEof = forHandled && partial === '';
 
   const header = /^(?:(prompts|feedback)\[(\d+)\](\{[^}]+\})?:|prompts: \[\]) *$/;
   const topLevelField = /^[A-Za-z_][\w.-]*(?:\[\d+\](?:\{[^}]+\})?)?:/;
@@ -143,21 +113,11 @@ function capturePrompts(toon, raw, tail, lifecycle, projection, result) {
       result.declared = count;
       const fields = match[3]?.slice(1, -1).split(',');
       const single = `prompts[1]${match[3] ?? ''}:`;
-      const legacyTagged = framed && result.kind === 'prompts' && match[3] === '{uid,prompt,selector,tag,text}';
-      const legacyText = promptEof && result.kind === 'feedback' && match[3] === '{text}';
       let item = [];
       const record = () => {
         if (!item.length) return;
         const withinCount = ++seen <= count;
-        let row = withinCount ? decodePrompt(toon.decode, single, item) : null;
-        if (!row && withinCount && projection === 'assignments-for-handled' && (legacyTagged || legacyText)) {
-          const recovered = recoverLegacyProse(item[0], fields, toon.encode, legacyTagged);
-          if (recovered !== item[0]) {
-            const candidate = decodePrompt(toon.decode, single, [recovered]);
-            if (candidate && (legacyText || (/^[A-Za-z][\w-]*$/.test(candidate.tag ?? '') &&
-                candidate.tag !== 'choice'))) row = candidate;
-          }
-        }
+        const row = withinCount ? decodePrompt(toon.decode, single, item) : null;
         if (!row) result.malformed++;
         let displayed = row;
         if (withinCount && fields && projection === 'read') {
