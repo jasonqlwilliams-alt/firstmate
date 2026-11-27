@@ -142,7 +142,9 @@ function capturePrompts(toon, raw, tail, lifecycle, projection, result) {
         if (fields) record();
       }
       if (outerBoundary) break;
-      terminated = /^\S/.test(partial) || (partial === '' && tail.startsWith('x'));
+      const legacyProseAtEof = projection === 'assignments-for-handled' &&
+        match[1] === 'feedback' && match[3] === '{text}' && !result.truncated && partial === '';
+      terminated = legacyProseAtEof || /^\S/.test(partial) || (partial === '' && tail.startsWith('x'));
       if (fields) {
         if (!result.truncated && /(?:^  |,)"(?:[^"\\]|\\.)*"$/.test(partial)) {
           item = [partial];

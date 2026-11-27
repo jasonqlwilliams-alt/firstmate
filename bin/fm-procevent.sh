@@ -78,8 +78,8 @@
 #            twice. Until this is called, the result stays eligible for
 #            bounded re-announcement on every reconcile. Marking a result
 #            handled does not retire its source registration or claim.
-#            Bearings helper requests require protected outcomes for all
-#            requests.
+#            Lavish captures with helper requests require protected outcomes
+#            for all requests.
 # retire     Drop a registration, stop a runner this home owns, release the claim.
 #            Idempotent, and still the supported explicit path after a source has
 #            already retired itself on its adapter's terminal verdict. Existing
@@ -1646,7 +1646,7 @@ cmd_handled() {
   result="$(fm_procevent_inbox_dir "$STATE")/$id.$seq.result"
   # For assignments, the protected publisher acquires the source lock and
   # commits the exact marker itself. Do not hold it during this request.
-  protected=$(fm_procevent_bearings_handled_proof "$result" "$id" "$seq" handled) || return 1
+  protected=$(fm_procevent_assignment_handled_proof "$result" "$id" "$seq" handled) || return 1
   if [ -n "$protected" ]; then
     printf '%s: %s %s\n' "$protected" "$id" "$seq"
     return 0

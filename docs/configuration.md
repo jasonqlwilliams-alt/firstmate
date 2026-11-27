@@ -316,8 +316,6 @@ The protected host interface is provided by `bin/fm_bearings_assignment.py`.
 Its enablement store reads versioned, scope-bound records and verifies the actual content of each referenced evidence file.
 The host supplies capture reads, the same source lock used by the process-event runner, the protected marker commit, and verification evidence owned independently of the model.
 It must preserve the immutability of each durable capture generation.
-Arming Bearings or Lineup records the board identity for its source ID in the process-event inbox.
-Wake routing and acknowledgement use that recorded identity after artifact cleanup or source retirement.
 The runner's capture digest covers the adapter sidecar bytes, one NUL byte, and the result bytes, in that order.
 It also supplies the owner-local backlog and routing adapter holding verified roster and destination state stable across commit.
 When the Markdown adapter is used, all writers must honor the canonical tasks-axi writer lock, including routine commands, lifecycle transitions, handoff, dependencies, and any stale-lock recovery.
@@ -331,8 +329,8 @@ Acknowledgement takes the source lock before the protected ledger transaction.
 The trusted chat host displays the publisher's committed action status.
 A publication receipt records delivery to `inbox/new`.
 The handled acknowledgement requires a protected publication receipt, explicit decline, or verified stale result for every request in the complete capture.
-Legacy Lavish captures whose board identity is unavailable still require protected outcomes when they contain structured assignment rows.
-A trusted decline of each request can settle such a capture when a protected host is available for its exact source.
+The acknowledgement check uses structured rows in the saved Lavish capture, independent of the board that produced it.
+Ordinary feedback can be acknowledged once the capture establishes zero assignment rows, including when clipping affects only the footer after a complete prompt block.
 Protected preview and publication require a complete capture with assignments.
 Delivery outcomes that cannot be established after a possible installation remain pending.
 
