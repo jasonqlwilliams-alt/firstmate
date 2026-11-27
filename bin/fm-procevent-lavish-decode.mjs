@@ -1,4 +1,6 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { basename, isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { resolveInstalledToon } from './fm-procevent-lavish-codec.mjs';
 
@@ -71,42 +73,93 @@ function hasEndFrame(decode, lines, lifecycle) {
 }
 
 function isPollError(decode, lines) {
-  if (lines.length !== 2 || !lines[0].startsWith('error: ') || !/^code: [A-Z_]+$/.test(lines[1])) return false;
+  if (!lines[0]?.startsWith('error: ') || !/^code: [A-Z_]+$/.test(lines[1] ?? '')) return false;
+  if (lines.length > 2 && !/^help\[\d+\]:/.test(lines[2])) return false;
   try {
     const response = decode(lines.join('\n'), { strict: true });
-    return typeof response.error === 'string' && response.error.trim().length > 0;
+    const { error, code, help, ...extra } = response;
+    return typeof error === 'string' && error.trim().length > 0 && typeof code === 'string' &&
+      !Object.keys(extra).length && (lines.length === 2 ||
+        (Array.isArray(help) && help.every(item => typeof item === 'string')));
   } catch {
     return false;
   }
 }
 
-function capturePrompts(toon, raw, tail, lifecycle, projection, result) {
+function isLegacyEmptyClose(decode, lines) {
+  if (lines.length !== 4 || lines[0] !== 'session:' || !lines[1].startsWith('  file: ') ||
+      lines[2] !== '  status: ended' || lines[3] !== '  ended_by: user') return false;
+  try {
+    return typeof decode(lines.join('\n'), { strict: true }).session.file === 'string';
+  } catch {
+    return false;
+  }
+}
+
+// A retained standard poll predates assignments=v1. Its file field binds it
+// to its path-derived source, including after the board or registration is gone.
+function isOrdinaryLegacySource(decode, lines, path) {
+  const source = /^(lavish-[a-f0-9]{16})\.\d+\.result$/.exec(basename(path))?.[1];
+  if (!source) return true; // Custom Lavish registrations had no board identity.
+  if (lines[0] !== 'session:' || !lines[1]?.startsWith('  file: ')) return false;
+  try {
+    const { file } = decode(lines.slice(0, 2).join('\n'), { strict: true }).session;
+    return typeof file === 'string' && isAbsolute(file) && basename(file) !== 'bearings-board.html' &&
+      `lavish-${createHash('sha256').update(file).digest('hex').slice(0, 16)}` === source;
+  } catch {
+    return false;
+  }
+}
+
+function legacyProseOnly(kind, columns, line) {
+  // Legacy feedback and message rows could print the prose without TOON
+  // quoting. Only the known prose slot may have swallowed delimiters.
+  return (kind === 'feedback' && columns === '{text}') ||
+    (kind === 'prompts' && columns === '{uid,prompt,selector,tag,text}' &&
+      /^  "",[^"].*,"",message,Freeform message$/.test(line));
+}
+
+function capturePrompts(toon, raw, tail, lifecycle, projection, path, result) {
   if (tail.startsWith('n')) {
     raw += '\n';
     tail = tail.slice(1);
   }
   const lines = raw.split(/\r?\n/);
   let partial = lines.pop();
-  const forHandled = projection === 'assignments-for-handled' && !result.truncated;
-  if (forHandled && partial === '' && isPollError(toon.decode, lines)) {
+  const forHandled = projection === 'assignments-for-handled' ||
+    projection === 'legacy-assignments-for-handled';
+  result.ordinary_legacy = projection === 'legacy-assignments-for-handled' &&
+    isOrdinaryLegacySource(toon.decode, lines, path);
+  const handledEof = forHandled && !result.truncated && partial === '';
+  if (handledEof && (isPollError(toon.decode, lines) || isLegacyEmptyClose(toon.decode, lines))) {
     result.declared = 0;
     result.complete = true;
     return;
   }
-  const framed = !result.truncated && partial === '' && hasEndFrame(toon.decode, lines, lifecycle);
+  const framed = !result.truncated && partial === '' &&
+    (!forHandled || lifecycle !== 'missing') && hasEndFrame(toon.decode, lines, lifecycle);
   if (!result.truncated && /^prompts(?:\[0\]:|: \[\]) *$/.test(partial)) {
     lines.push(partial);
     partial = '';
   }
-  const promptEof = forHandled && partial === '';
+  const promptEof = forHandled && !result.truncated && partial === '';
 
   const header = /^(?:(prompts|feedback)\[(\d+)\](\{[^}]+\})?:|prompts: \[\]) *$/;
+  const contentHeader = /^(?:prompts|feedback)(?:\[|:)/;
+  if (forHandled && [...lines, partial].filter(line => contentHeader.test(line)).length > 1) {
+    result.ordinary_legacy = false;
+    return;
+  }
   const topLevelField = /^[A-Za-z_][\w.-]*(?:\[\d+\](?:\{[^}]+\})?)?:/;
   let seen = 0;
   let terminated = false;
   for (const [index, line] of lines.entries()) {
     const match = header.exec(line);
     if (match && (match[1] !== 'feedback' || match[3])) {
+      if (forHandled && match[1] === 'feedback' && match[3] !== '{text}') {
+        result.ordinary_legacy = false;
+        return;
+      }
       const count = Number(match[2] ?? 0);
       if (!Number.isSafeInteger(count)) break;
       result.kind = match[1] ?? 'prompts';
@@ -118,13 +171,17 @@ function capturePrompts(toon, raw, tail, lifecycle, projection, result) {
         if (!item.length) return;
         const withinCount = ++seen <= count;
         const row = withinCount ? decodePrompt(toon.decode, single, item) : null;
-        if (!row) result.malformed++;
-        let displayed = row;
-        if (withinCount && fields && projection === 'read') {
+        const recoverForHandled = forHandled && withinCount && fields &&
+          legacyProseOnly(result.kind, match[3], item[0]);
+        let recoveredRow;
+        if (withinCount && fields && (projection === 'read' || (recoverForHandled && !row))) {
           const recovered = recoverLegacyProse(item[0], fields, toon.encode);
-          if (recovered !== item[0]) displayed = decodePrompt(toon.decode, single, [recovered]) ?? row;
+          if (recovered !== item[0]) recoveredRow = decodePrompt(toon.decode, single, [recovered]);
         }
-        if (displayed) result.rows.push(displayed);
+        if (recoverForHandled && recoveredRow?.tag === 'choice') recoveredRow = null;
+        if (!row && !(recoverForHandled && recoveredRow)) result.malformed++;
+        const decoded = recoveredRow ?? row;
+        if (decoded) result.rows.push(decoded);
         item = [];
       };
 
@@ -148,6 +205,7 @@ function capturePrompts(toon, raw, tail, lifecycle, projection, result) {
         if (!result.truncated && /(?:^  |,)"(?:[^"\\]|\\.)*"$/.test(partial)) {
           item = [partial];
           record();
+          if (forHandled) terminated = true;
         }
       } else {
         const spaces = /^ */.exec(partial)[0].length;
@@ -177,5 +235,5 @@ try {
 } catch {
   result.error = 'cannot resolve @toon-format/toon from lavish-axi on PATH';
 }
-if (toon) capturePrompts(toon, readFileSync(path, 'utf8'), tail, lifecycle, projection, result);
+if (toon) capturePrompts(toon, readFileSync(path, 'utf8'), tail, lifecycle, projection, path, result);
 process.stdout.write(JSON.stringify(result));

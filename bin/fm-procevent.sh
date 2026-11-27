@@ -246,8 +246,10 @@ fi
 adapter_script() { printf '%s/bin/fm-procevent-%s.sh\n' "$FM_ROOT" "$1"; }
 
 lavish_assignment_board() {
+  # The standard Bearings path supported assignments before the HTML declaration.
   [ "$#" -eq 3 ] && [ "$1" = "$SCRIPT_DIR/fm-procevent-lavish.sh" ] && [ "$2" = poll ] &&
-    [ -f "$3" ] && grep -qxF '<meta name="fm-lavish-assignments" content="v1" />' -- "$3" 2>/dev/null
+    { [ "${3##*/}" = bearings-board.html ] ||
+      grep -qxF '<meta name="fm-lavish-assignments" content="v1" />' -- "$3" 2>/dev/null; }
 }
 
 extension_lifecycle_lock_acquire() {
@@ -1012,9 +1014,6 @@ EOF
   if [ "$extension_owner" -eq 1 ]; then
     :
   else
-    if [ -z "$capture_assignments" ] && [ "$adapter" = lavish ] && lavish_assignment_board "${ARGV[@]}"; then
-      capture_assignments=v1
-    fi
     durable=$(FM_PROCEVENT_CAPTURE_TAIL="$capture_tail" FM_PROCEVENT_CAPTURE_ASSIGNMENTS="$capture_assignments" \
       fm_procevent_capture "$STATE" "$id" "$adapter" "$out") \
       || { rm -f -- "$out"; die "cannot durably capture the result"; }

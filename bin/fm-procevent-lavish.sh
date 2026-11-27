@@ -10,6 +10,7 @@
 #   fm-procevent-lavish.sh reconciles <result-file>
 #   fm-procevent-lavish.sh assignments <result-file>
 #   fm-procevent-lavish.sh assignments-for-handled <result-file>
+#   fm-procevent-lavish.sh legacy-assignments-for-handled <result-file>
 #   fm-procevent-lavish.sh read <result-file>
 #   fm-procevent-lavish.sh source-id <artifact.html>
 #   fm-procevent-lavish.sh retire <artifact.html>
@@ -84,7 +85,9 @@
 # or 1 on a capture or decoder error. Use `read` for the completeness verdict.
 # `assignments-for-handled` exits 3 without emitting rows if an incomplete
 # capture has assignments or its prompt block is incomplete.
-# A complete poll-error envelope has zero assignments for acknowledgement.
+# `legacy-assignments-for-handled` also preserves ordinary acknowledgement for
+# older captures attributable to a non-Bearings board or a custom source.
+# Complete empty-close and poll-error envelopes have zero assignments.
 # The fm-bearings-assignment.v1 context contains `question` (task id), `owner`
 # (non-blank home string), and `agent` (Packet Router role id). Both ids are
 # ASCII slugs of 1-128 characters. This command feeds neither hold intake.
@@ -422,18 +425,19 @@ cmd_choice_rows() {
   [ -f "$file" ] && [ ! -L "$file" ] || die "result file does not exist: $file"
   decode_lavish_capture "$file" "$(cmd_classify "$file")" "$projection" | perl -MJSON::PP -e '
     my ($projection, $path) = @ARGV;
-    my $strict = $projection eq "assignments-for-handled";
-    my $selection = $strict ? "assignments" : $projection;
+    my $for_handled = $projection =~ /assignments-for-handled\z/;
+    my $selection = $for_handled ? "assignments" : $projection;
     local $/;
     my $capture = decode_json(<STDIN>);
     if ($capture->{error}) {
       warn "unreadable and incomplete Lavish prompt capture: $path ($capture->{error})\n";
       exit 1;
     }
+    my $strict = $for_handled && !$capture->{ordinary_legacy};
     unless ($capture->{complete} || $capture->{prompts_complete}) {
-      warn "incomplete Lavish prompt capture: $path\n";
+      warn "incomplete Lavish prompt capture: $path\n" if $strict || !$for_handled;
       exit 3 if $strict || $selection ne "assignments";
-    } elsif (!$capture->{complete} && !$strict) {
+    } elsif (!$capture->{complete} && !$for_handled) {
       warn "incomplete Lavish prompt capture: $path (prompt block complete)\n";
     }
     binmode STDOUT, ":encoding(UTF-8)" or die "cannot set UTF-8 output: $!\n";
@@ -459,7 +463,7 @@ cmd_choice_rows() {
         next unless $is_string->($task) && $task =~ $slug;
         next unless $is_string->($owner) && $owner =~ /\S/;
         next unless $is_string->($agent) && $agent =~ $slug;
-        if ($strict && !$capture->{complete}) {
+        if ($for_handled && !$capture->{complete}) {
           warn "incomplete Lavish prompt capture: $path\n";
           exit 3;
         }
@@ -642,6 +646,7 @@ case "${1-}" in
   reconciles) shift; cmd_reconciles "$@" ;;
   assignments) shift; cmd_choice_rows assignments "$@" ;;
   assignments-for-handled) shift; cmd_choice_rows assignments-for-handled "$@" ;;
+  legacy-assignments-for-handled) shift; cmd_choice_rows legacy-assignments-for-handled "$@" ;;
   read)      shift; cmd_read "$@" ;;
   ''|-h|--help|help) usage ;;
   *) die "unknown command: $1" ;;

@@ -1262,7 +1262,7 @@ fm_procevent_handled_marker() {
 }
 
 fm_procevent_assignment_handled_proof() {  # <result> <id> <seq> [is-handled|handled]
-  local result=$1 id=$2 tools owner capability assignments digest mode=${4:-is-handled}
+  local result=$1 id=$2 tools owner capability projection assignments digest mode=${4:-is-handled}
   [ -f "$result" ] && [ ! -L "$result" ] || return 0
   owner=$(fm_procevent_result_adapter "$result") || {
     printf 'error: cannot verify the capture adapter: %s\n' "$id" >&2
@@ -1271,11 +1271,9 @@ fm_procevent_assignment_handled_proof() {  # <result> <id> <seq> [is-handled|han
   [ "$owner" = lavish ] || return 0
   tools=$(dirname "${BASH_SOURCE[0]}")
   capability=$(fm_procevent_result_owner_field "$result" assignments) || return 1
-  if [ "$capability" = v1 ]; then
-    assignments=$("$tools/fm-procevent-lavish.sh" assignments-for-handled "$result") || return 1
-  else
-    assignments=$("$tools/fm-procevent-lavish.sh" assignments "$result" 2>/dev/null) || return 0
-  fi
+  projection='assignments-for-handled'
+  [ "$capability" = v1 ] || projection='legacy-assignments-for-handled'
+  assignments=$("$tools/fm-procevent-lavish.sh" "$projection" "$result") || return 1
   [ -n "$assignments" ] || return 0
   digest=$(
     { cat "${result%.result}.adapter" && printf '\0' && cat "$result"; } \
@@ -1396,7 +1394,7 @@ fm_procevent_result_adapter() {
 # 2 = malformed or unsafe extension sidecar.
 fm_procevent_result_extension_load() {  # <result-path>
   local result=$1 file="${1%.result}.extension" schema_line id_line version_line capability_line
-  local package_line binding_line extra
+  local package_line binding_line _extra
   [ -e "$file" ] || return 1
   [ -f "$file" ] && [ ! -L "$file" ] || return 2
   [ "$(fm_pr_file_mode "$file")" = 600 ] \
@@ -1408,7 +1406,7 @@ fm_procevent_result_extension_load() {  # <result-path>
       && IFS= read -r capability_line \
       && IFS= read -r package_line \
       && IFS= read -r binding_line \
-      && ! IFS= read -r extra
+      && ! IFS= read -r _extra
   } < "$file" || return 2
   [ "$schema_line" = schema=fm-procevent-extension-owner.v1 ] || return 2
   [ "$capability_line" = capability_version=1 ] || return 2
