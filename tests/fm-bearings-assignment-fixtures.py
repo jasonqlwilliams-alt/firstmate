@@ -1,0 +1,555 @@
+"""Exercise the protected publisher and owner with local fixture stores."""
+import copy
+import hashlib
+import json
+import os
+import shutil
+import socket
+import sqlite3
+import subprocess
+import sys
+import threading
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from pathlib import Path
+
+from fm_bearings_assignment import (
+    REGRESSIONS, EnablementStore, LavishCaptures, Publisher, SupervisorEndpoint, TasksAxiBacklog,
+    Unavailable, digest, encode, open_destination, tasks_axi_barrier,
+)
+
+TEMP, ROOT = map(Path, sys.argv[1:])
+sys.argv[1:] = []
+TASKS_AXI = shutil.which("tasks-axi")
+SURFACE = "protected-fixture"
+SOURCE = "lavish-fixture"
+
+
+class FixtureHost:
+    def __init__(self, directory):
+        self.directory = directory
+        self.origin = str(directory / "origin")
+        self.owner = directory / "owner" / "data"
+        self.owner.mkdir(parents=True)
+        self.backlog = self.owner / "backlog.md"
+        self.backlog.write_text("## In flight\n\n## Queued\n\n## Done\n")
+        self.inbox = directory / "router" / "inbox" / "new"
+        self.inbox.mkdir(parents=True)
+        self.marker = directory / "capture.handled"
+        self.marker_failure = False
+        self.lock = threading.Lock()
+        self.choices = [{"question": "deploy", "owner": "owner", "agent": "helper"}]
+        self.capture_digest = hashlib.sha256(b"board fixture").hexdigest()
+        self.complete = True
+        self.coordinated = True
+        self.available = True
+        self.permitted = True
+        self.failure = None
+        self.on_read = None
+        self.on_install = None
+        self.note_override = None
+        self.mutate("add", "prep", "Gather prerequisites")
+        self.mutate("add", "deploy", "Deploy", "--blocked-by", "prep")
+        self.capture_calls = []
+        private = directory / "private"
+        private.mkdir(mode=0o700)
+        (private / "bindings").mkdir(mode=0o700)
+        (private / "evidence").mkdir(mode=0o700)
+        self.enablement = EnablementStore(private)
+        scope = {"surface": SURFACE, "origin": self.origin, "owner": "owner"}
+        binding = {"schema": "fm-bearings-assignment-enablement.v1", **scope}
+        for axis in ("surface_evidence", "owner_evidence"):
+            binding[axis] = {}
+            for name in REGRESSIONS:
+                payload = {
+                    "schema": "fm-bearings-assignment-verification.v1", "scope": scope,
+                    "axis": axis, "property": name, "passed": True,
+                }
+                signature = digest(payload)
+                self.evidence_file = private / "evidence" / (signature + ".json")
+                self.evidence_file.write_bytes(encode(payload))
+                binding[axis][name] = signature
+        key = digest([SURFACE, self.origin, "owner"])
+        self.enablement_file = private / "bindings" / (key + ".json")
+        self.enablement_file.write_bytes(encode(binding))
+        self.publisher = Publisher(private / "ledger.sqlite", self)
+
+    def mutate(self, *arguments, check=True):
+        env = {**os.environ, "FM_HOME": str(self.owner.parent), "FM_DATA_OVERRIDE": str(self.owner)}
+        return subprocess.run([ROOT / "bin/fm-tasks-axi.sh", *arguments, "--json"],
+                              capture_output=True, text=True, check=check, env=env)
+
+    def capture(self, origin, source, sequence):
+        self.capture_calls.append((origin, source, sequence))
+        return {
+            "origin": self.origin, "source": SOURCE, "sequence": 1, "digest": self.capture_digest,
+            "assignments": copy.deepcopy(self.choices), "complete": self.complete,
+        }
+
+    def binding(self, surface, origin, owner):
+        return self.enablement.binding(surface, origin, owner)
+
+    def verification_evidence(self, *args):
+        return self.enablement.verification_evidence(*args)
+
+    @contextmanager
+    def owning_backlog(self, _binding):
+        if not self.coordinated:
+            raise Unavailable("owner has no write barrier")
+        if not self.available:
+            raise Unavailable("authoritative owner is unavailable")
+        with tasks_axi_barrier(self.backlog):
+            backlog = TasksAxiBacklog(self.backlog, TASKS_AXI, self)
+            yield self.wrap_backlog(backlog)
+
+    def wrap_backlog(self, backlog):
+        host = self
+
+        class Backlog:
+            def read(self, task, role):
+                snapshot = backlog.read(task, role)
+                if host.note_override is not None:
+                    snapshot["note"] = host.note_override
+                if host.on_read:
+                    host.on_read(snapshot)
+                return snapshot
+
+            def destination(self, identity):
+                return host.destination(identity)
+
+        return Backlog()
+
+    def read(self, role):
+        info = self.inbox.stat()
+        return (role in {"helper", "another"} and self.permitted,
+                [str(self.inbox), info.st_dev, info.st_ino])
+
+    @contextmanager
+    def destination(self, identity):
+        with open_destination(self.inbox, identity) as destination:
+            if self.failure == "before-install":
+                def fail_stage(_payload):
+                    raise OSError("stage failed")
+                destination.stage = fail_stage
+            elif self.on_install:
+                original = destination.install
+
+                def install(stage, packet_id):
+                    original(stage, packet_id)
+                    self.on_install(packet_id)
+
+                destination.install = install
+            yield destination
+
+    def committed_destination(self, identity):
+        return open_destination(Path(identity[0]), identity)
+
+    def source_lock(self, _origin, _source):
+        return self.lock
+
+    def commit_handled(self, capture, previously_acknowledged):
+        assert self.lock.locked()
+        if self.marker_failure:
+            return None
+        mode = "already-handled" if previously_acknowledged and self.marker.exists() else "handled"
+        self.marker.write_text(capture["digest"])
+        return mode
+
+    def preview(self, position=1):
+        return self.publisher.preview(SURFACE, self.origin, SOURCE, 1, position)
+
+    def decision(self, request, decision="confirm", **overrides):
+        return self.publisher.record_human_decision({
+            "decision": decision, "principal": "authenticated-operator",
+            "interaction": "chat-" + request, "request": request, "draft_digest": request,
+            "surface": SURFACE, "origin": self.origin, **overrides,
+        })
+
+    def publish(self, request):
+        return self.publisher.publish(SURFACE, self.origin, request)
+
+    def ack(self):
+        return self.publisher.acknowledge(self.origin, SOURCE, 1, self.capture_digest)
+
+    def packets(self):
+        return list(self.inbox.glob("*.md"))
+
+
+class PublisherTests(unittest.TestCase):
+    def setUp(self):
+        self.host = FixtureHost(TEMP / self._testMethodName)
+
+    def confirmed(self):
+        request = self.host.preview()["request"]
+        self.host.decision(request)
+        return request
+
+    def test_confirmation_and_enablement(self):
+        host = self.host
+        binding = host.enablement_file.read_bytes()
+        host.enablement_file.unlink()
+        with self.assertRaises(Unavailable):
+            host.preview()
+        host.enablement_file.write_bytes(binding)
+        evidence = host.evidence_file.read_bytes()
+        host.evidence_file.unlink()
+        with self.assertRaises(Unavailable):
+            host.preview()
+        host.evidence_file.write_bytes(evidence)
+        draft = host.preview()
+        request = draft["request"]
+        self.assertEqual(host.packets(), [])
+        with self.assertRaises(Unavailable):
+            host.publish(request)
+        with self.assertRaises(Unavailable):
+            host.decision(request, draft_digest="0" * 64)
+        with self.assertRaises(Unavailable):
+            host.decision(request, origin="/wrong")
+        host.decision(request)
+        with self.assertRaises(Unavailable):
+            host.decision(request)
+        self.assertEqual(host.packets(), [])
+        result = host.publish(request)
+        self.assertEqual(result["message"], "Published to Packet Router")
+        self.assertEqual(result["receipt"]["draft_digest"], request)
+        self.assertEqual(host.packets()[0].read_bytes().split(b"\n---\n\n", 1)[1],
+                         (draft["draft"]["note"] + "\n").encode())
+        self.assertEqual(result["receipt"]["packet_digest"],
+                         hashlib.sha256(host.packets()[0].read_bytes()).hexdigest())
+        with sqlite3.connect(host.publisher.ledger) as ledger:
+            record = json.loads(ledger.execute("SELECT decision FROM requests").fetchone()[0])
+        self.assertEqual(record["principal"], "authenticated-operator")
+        self.assertEqual(record["interaction"], "chat-" + request)
+
+    def test_identical_positions_need_separate_decisions(self):
+        host = self.host
+        host.choices.append(copy.deepcopy(host.choices[0]))
+        first = host.preview(1)["request"]
+        second = host.preview(2)["request"]
+        self.assertNotEqual(first, second)
+        host.decision(first)
+        with self.assertRaises(Unavailable):
+            host.publish(second)
+        with self.assertRaises(Unavailable):
+            host.ack()
+        one = host.publish(first)
+        with self.assertRaises(Unavailable):
+            host.decision(second, interaction="chat-" + first)
+        host.decision(second)
+        two = host.publish(second)
+        self.assertNotEqual(one["receipt"]["packet_id"], two["receipt"]["packet_id"])
+        self.assertEqual(len(host.packets()), 2)
+
+    def test_replaced_draft_invalidates_confirmation(self):
+        host = self.host
+        old = self.confirmed()
+        host.note_override = "Changed disclosed note"
+        new = host.preview()["request"]
+        self.assertNotEqual(old, new)
+        with self.assertRaises(Unavailable):
+            host.publish(old)
+        with self.assertRaises(Unavailable):
+            host.publish(new)
+        host.note_override = None
+        reissued = host.preview()["request"]
+        self.assertNotIn(reissued, {old, new})
+        with self.assertRaises(Unavailable):
+            host.publish(reissued)
+        self.assertEqual(host.packets(), [])
+
+    def test_capture_identity(self):
+        host = self.host
+        request = self.confirmed()
+        for origin, seq in (("/other", 1), (host.origin, 2)):
+            with self.assertRaises(Unavailable):
+                host.publisher.preview(SURFACE, origin, SOURCE, seq, 1)
+        host.capture_digest = "f" * 64
+        with self.assertRaises(Unavailable):
+            host.ack()
+        self.assertEqual(host.publish(request)["outcome"], "stale")
+        self.assertEqual(host.packets(), [])
+
+    def test_changed_recipient(self):
+        request = self.confirmed()
+        self.host.choices[0]["agent"] = "another"
+        self.assertEqual(self.host.publish(request)["outcome"], "stale")
+        self.assertEqual(self.host.packets(), [])
+
+    def test_recipient_loses_eligibility(self):
+        request = self.confirmed()
+        self.host.permitted = False
+        result = self.host.publish(request)
+        self.assertEqual(result["outcome"], "stale")
+        self.assertIn("role is no longer eligible", result["reason"])
+        self.assertEqual(self.host.packets(), [])
+
+    def test_changed_destination(self):
+        request = self.confirmed()
+        self.host.inbox.rename(self.host.inbox.with_name("old-new"))
+        self.host.inbox.mkdir()
+        self.assertEqual(self.host.publish(request)["outcome"], "stale")
+        self.assertEqual(self.host.packets(), [])
+
+    def test_start_commits_before_the_publish_eligibility_read(self):
+        host = self.host
+        request = self.confirmed()
+        owner = host.owning_backlog
+        arrived, committed = threading.Event(), threading.Event()
+
+        @contextmanager
+        def after_start(binding):
+            arrived.set()
+            self.assertTrue(committed.wait(10))
+            with owner(binding) as backlog:
+                yield backlog
+
+        host.owning_backlog = after_start
+        with ThreadPoolExecutor(1) as pool:
+            publish = pool.submit(host.publish, request)
+            self.assertTrue(arrived.wait(10))
+            host.mutate("start", "deploy")
+            committed.set()
+            result = publish.result(10)
+        self.assertEqual(result["outcome"], "stale")
+        self.assertEqual(host.packets(), [])
+
+    def test_recreated_identical_task_cannot_reuse_confirmation(self):
+        host = self.host
+        request = self.confirmed()
+        original_bytes = host.backlog.read_bytes()
+        host.mutate("rm", "deploy")
+        host.mutate("add", "deploy", "Deploy", "--blocked-by", "prep")
+        self.assertEqual(host.backlog.read_bytes(), original_bytes)
+        self.assertEqual(host.publish(request)["outcome"], "stale")
+        self.assertEqual(host.packets(), [])
+
+    def test_prerequisite_completion(self):
+        request = self.confirmed()
+        self.host.mutate("done", "prep")
+        self.assertEqual(self.host.publish(request)["outcome"], "stale")
+        self.assertEqual(self.host.packets(), [])
+
+    def test_publish_wins_at_normal_tasks_axi_write_barrier(self):
+        host = self.host
+        request = self.confirmed()
+        read, allow = threading.Event(), threading.Event()
+
+        def pause(draft):
+            self.assertTrue(draft["eligible"])
+            read.set()
+            self.assertTrue(allow.wait(10))
+
+        host.on_read = pause
+        with ThreadPoolExecutor(2) as pool:
+            publish = pool.submit(host.publish, request)
+            self.assertTrue(read.wait(10))
+            write = pool.submit(host.mutate, "start", "deploy", check=False)
+            self.assertTrue(host.backlog.with_suffix(".md.lock").is_file())
+            self.assertEqual(host.packets(), [])
+            refused = write.result(10)
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertIn("LOCKED", refused.stdout + refused.stderr)
+            allow.set()
+            receipt = publish.result(10)
+        host.mutate("start", "deploy")
+        self.assertEqual(receipt["outcome"], "published")
+        self.assertEqual(len(host.packets()), 1)
+
+    def test_uncoordinated_and_unavailable_owner(self):
+        host = self.host
+        request = self.confirmed()
+        for option in ("coordinated", "available"):
+            setattr(host, option, False)
+            with self.assertRaises(Unavailable):
+                host.publish(request)
+            setattr(host, option, True)
+        self.assertEqual(host.packets(), [])
+
+    def test_failure_before_install_and_concurrent_replay(self):
+        host = self.host
+        request = self.confirmed()
+        host.failure = "before-install"
+        with self.assertRaises(OSError):
+            host.publish(request)
+        self.assertEqual(host.packets(), [])
+        self.assertEqual(host.publisher.status(SURFACE, host.origin, request)["outcome"], "confirmed")
+        host.failure = None
+        with ThreadPoolExecutor(2) as pool:
+            one, two = pool.map(host.publish, [request, request])
+        self.assertEqual(one, two)
+        self.assertEqual(len(host.packets()), 1)
+        host.mutate("start", "deploy")
+        self.assertEqual(host.publish(request), one)
+
+    def after_install(self, moved):
+        host = self.host
+        request = self.confirmed()
+
+        def interrupt(packet_id):
+            if moved:
+                (host.inbox / (packet_id + ".md")).rename(host.directory / "consumed.md")
+            raise OSError("transport response interrupted")
+
+        host.on_install = interrupt
+        with self.assertRaises(OSError):
+            host.publish(request)
+        self.assertEqual(host.publisher.status(SURFACE, host.origin, request)["outcome"], "indeterminate")
+        host.on_install = None
+        return host.publish(request)
+
+    def test_recover_matching_install(self):
+        result = self.after_install(False)
+        self.assertEqual(result["message"], "Published to Packet Router")
+        self.assertEqual(len(self.host.packets()), 1)
+
+    def test_moved_without_receipt_remains_indeterminate(self):
+        result = self.after_install(True)
+        self.assertEqual(result["outcome"], "indeterminate")
+        self.assertNotIn("message", result)
+        self.assertEqual(self.host.packets(), [])
+        with self.assertRaises(Unavailable):
+            self.host.ack()
+
+    def test_decline_stale_and_marker_failure(self):
+        host = self.host
+        host.choices.append(copy.deepcopy(host.choices[0]))
+        decline, stale = [host.preview(position)["request"] for position in (1, 2)]
+        host.decision(decline, "decline")
+        host.decision(stale)
+        host.mutate("start", "deploy")
+        self.assertEqual(host.publish(stale)["outcome"], "stale")
+        self.assertEqual(host.publish(decline)["outcome"], "declined")
+        host.marker_failure = True
+        with self.assertRaises(Unavailable):
+            host.ack()
+        self.assertFalse(host.publisher.acknowledged(host.origin, SOURCE, 1, host.capture_digest))
+        host.marker_failure = False
+        host.complete = False
+        with self.assertRaises(Unavailable):
+            host.ack()
+        host.complete = True
+        self.assertEqual(host.ack(), {"marker": "handled", "message": "Board feedback acknowledged"})
+        self.assertEqual(host.ack()["marker"], "already-handled")
+        self.assertEqual(host.packets(), [])
+
+    def test_real_capture_mixed_and_concrete_protected_marker(self):
+        host = self.host
+        current = host.directory / "procevent-inbox"
+        current.mkdir()
+        stem = current / (SOURCE + ".1")
+        result = Path(str(stem) + ".result")
+        adapter = Path(str(stem) + ".adapter")
+        marker = Path(str(stem) + ".handled")
+        adapter.write_bytes(b"lavish\n")
+        result.write_text("""session:
+  status: feedback
+prompts[2]{uid,prompt,selector,tag,text}:
+  1,"Context data: {\\"schema\\":\\"fm-bearings-assignment.v1\\",\\"question\\":\\"deploy\\",\\"owner\\":\\"owner\\",\\"agent\\":\\"helper\\"}",form,choice,Help
+  2,"Context data: {\\"question\\":\\"another-action\\",\\"answer\\":\\"go\\"}",form,choice,Other action
+next_step: Review the feedback
+""")
+        captures = LavishCaptures(host.origin, current, SOURCE, ROOT / "bin/fm-procevent-lavish.sh",
+                                  host.publisher.ledger.parent)
+        host.capture = captures.capture
+        host.commit_handled = captures.commit_handled
+        host.capture_digest = hashlib.sha256(adapter.read_bytes() + b"\x00" + result.read_bytes()).hexdigest()
+        other = subprocess.check_output([ROOT / "bin/fm-procevent-lavish.sh", "answers", result])
+        self.assertIn(b"another-action", other)
+        request = host.preview()["request"]
+        host.decision(request, "decline")
+        marker.symlink_to(host.directory / "elsewhere")
+        with self.assertRaises(OSError):
+            host.ack()
+        marker.unlink()
+        marker.write_text("")
+        self.assertFalse(host.publisher.acknowledged(host.origin, SOURCE, 1, host.capture_digest))
+        self.assertEqual(host.ack()["marker"], "handled")
+        self.assertEqual(marker.read_text().strip(), host.capture_digest)
+        self.assertEqual(host.ack()["marker"], "already-handled")
+
+        result.write_text(result.read_text().split("next_step:")[0])
+        view = captures.capture(host.origin, SOURCE, 1)
+        self.assertFalse(view["complete"])
+        self.assertEqual(len(view["assignments"]), 1)
+        with self.assertRaises(Unavailable):
+            host.publisher.acknowledge(host.origin, SOURCE, 1, view["digest"])
+
+
+def isolated_principal_regression(directory):
+    host = FixtureHost(directory)
+    host.owner.parent.chmod(0o700)
+    host.inbox.chmod(0o700)
+    directory.chmod(0o755)
+    request = host.preview()["request"]
+    endpoint = SupervisorEndpoint(host.publisher, SURFACE, host.origin, supervisor_uid=1)
+    os.chdir(directory)
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+        listener.bind("supervisor.sock")
+        os.chmod("supervisor.sock", 0o666)
+        listener.listen()
+        listener.settimeout(10)
+        actor = """
+import json, os, socket, sys
+assert os.geteuid() == 1
+origin, request, mode, capture = sys.argv[1:]
+for path in ("private/forged", "router/inbox/new/forged", "router/inbox/forged"):
+    try:
+        open(path, "w").close()
+    except PermissionError:
+        pass
+    else:
+        raise AssertionError("model wrote " + path)
+try:
+    open("owner/data/backlog.md").close()
+except PermissionError:
+    pass
+else:
+    raise AssertionError("the parent could read the owner directly")
+def call(operation, **payload):
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+        client.connect("supervisor.sock")
+        envelope = {"operation": operation, "origin": origin, **payload}
+        client.sendall(json.dumps(envelope).encode() + b"\\n")
+        return json.loads(client.makefile().readline())
+if mode == "forge":
+    for operation in ("record-human-decision", "publish"):
+        assert not call(operation, request=request, decision="confirm",
+                        principal="captain", source_label="trusted-chat")["ok"]
+    assert not call("publish", request=request)["ok"]
+else:
+    assert call("publish", request=request)["message"] == "Published to Packet Router"
+    assert call("handled", source="lavish-fixture", sequence=1, digest=capture)["message"] == (
+        "Board feedback acknowledged"
+    )
+"""
+        command = ["setpriv", "--reuid=1", "--regid=1", "--clear-groups",
+                   shutil.which("python3"), "-c", actor, host.origin, request]
+
+        def run_model(mode, connections):
+            model = subprocess.Popen([*command, mode, host.capture_digest])
+            try:
+                for _ in range(connections):
+                    connection, _ = listener.accept()
+                    with connection:
+                        endpoint.serve(connection)
+                assert model.wait(10) == 0
+            finally:
+                if model.poll() is None:
+                    model.kill()
+                    model.wait()
+
+        run_model("forge", 3)
+        assert not host.packets()
+        host.decision(request)
+        assert not host.packets()
+        run_model("publish", 2)
+    assert len(host.packets()) == 1
+    print("ok - separate principals prevent copied decisions and direct writes while the owner can publish")
+
+
+if __name__ == "__main__":
+    if os.environ.get("FM_BEARINGS_PRINCIPAL_FIXTURE") == "1":
+        isolated_principal_regression(TEMP / "principal")
+    else:
+        unittest.main(verbosity=2)
