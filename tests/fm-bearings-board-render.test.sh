@@ -714,6 +714,39 @@ EOF
   pass "legacy scan rechecks discovered markers without decoding acknowledged history"
 )
 
+test_lavish_legacy_empty_close_acknowledgement() (
+  fm_test_require_lavish_codec "Lavish legacy empty close acknowledgement" || return 0
+  export FM_HOME="$TMP_ROOT/legacy-empty-close" FM_STATE_OVERRIDE="$TMP_ROOT/legacy-empty-close/state"
+  export FM_PROCEVENT_CLAIM_ROOT="$FM_HOME/procevent-claims"
+  local runner="$ROOT/bin/fm-procevent.sh" inbox="$FM_STATE_OVERRIDE/procevent-inbox"
+  local sid=empty-review seq output rc
+  fm_test_track_procevent_home "$FM_HOME" "$FM_PROCEVENT_CLAIM_ROOT"
+  mkdir -p "$inbox"
+  "$runner" register lavish "$sid" -- /bin/true >/dev/null || fail "could not register legacy review"
+  printf 'session:\n  file: /review.html\n  status: ended\n  ended_by: user\n' > "$inbox/$sid.1.result"
+  cp "$inbox/$sid.1.result" "$inbox/$sid.2.result"
+  cp "$inbox/$sid.1.result" "$inbox/$sid.3.result"
+  printf 'session:\n  file: /review.html\n  status: ended\n' > "$inbox/$sid.4.result"
+  for seq in 1 2 3 4; do printf 'lavish\n' > "$inbox/$sid.$seq.adapter"; done
+  printf 'capture-tail=x\n' >> "$inbox/$sid.3.adapter"
+  : > "$inbox/$sid.2.handled"
+
+  output=$("$runner" list) || fail "could not list the legacy captures"
+  printf '%s\n' "$output" | grep -Eq "$sid.*[[:blank:]]3$" ||
+    fail "the legacy marker did not revalidate: $output"
+  assert_equals "handled: $sid 1" "$("$runner" handled "$sid" 1)" \
+    "a complete legacy empty close should be acknowledged"
+  assert_equals "already-handled: $sid 2" "$("$runner" handled "$sid" 2)" \
+    "a historical empty close should retain its acknowledgement"
+  for seq in 3 4; do
+    rc=0
+    output=$("$runner" handled "$sid" "$seq" 2>&1) || rc=$?
+    assert_equals 1 "$rc" "an incomplete legacy close was acknowledged: $output"
+    assert_absent "$inbox/$sid.$seq.handled" "an incomplete legacy close gained a marker"
+  done
+  pass "complete legacy empty closes acknowledge and incomplete closes stay pending"
+)
+
 test_incomplete_lavish_rows_do_not_reach_choice_intake() {
   local capture adapter view assignments rc
   fm_test_require_lavish_codec "Bearings partial capture decoding" || return 0
@@ -1245,6 +1278,7 @@ test_charted_helper_wake_requires_explicit_resolution || exit 1
 test_lavish_handling_uses_capture_content || exit 1
 test_bearings_complete_poll_errors_can_be_handled || exit 1
 test_bearings_legacy_scan_skips_unchanged_handled_history || exit 1
+test_lavish_legacy_empty_close_acknowledgement || exit 1
 test_incomplete_lavish_rows_do_not_reach_choice_intake
 test_feedback_requires_a_declared_prompt_block
 test_a_warning_row_reads_as_a_repair_not_as_queued_work

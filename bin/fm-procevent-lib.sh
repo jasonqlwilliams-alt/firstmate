@@ -1274,7 +1274,7 @@ fm_procevent_assignment_handled_proof() {  # <result> <id> <seq> [is-handled|han
       | perl -MDigest::SHA -e 'print Digest::SHA->new(256)->addfile(*STDIN)->hexdigest'
   ) || return 1
   if FM_HOME="${FM_HOME:-$tools/..}" "$tools/fm-bearings-assignment.py" \
-      "$mode" "$id" "$3" "$digest"; then
+      "$mode" "$id" "$3" "$digest" "$(dirname -- "$result")"; then
     return 0
   fi
   printf '%s\n' "$assignments" >&2

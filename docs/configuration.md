@@ -314,7 +314,8 @@ For remote owners the protected operation must run on the owner side with both t
 
 The protected host interface is provided by `bin/fm_bearings_assignment.py`.
 Its enablement store reads versioned, scope-bound records and verifies the actual content of each referenced evidence file.
-The host supplies capture reads, the same source lock used by the process-event runner, the protected marker commit, and verification evidence owned independently of the model.
+The host supplies capture reads with their canonical inbox path, the same source lock used by the process-event runner, the protected marker commit, and verification evidence owned independently of the model.
+Protected preview and acknowledgement require the caller's capture inbox to match the host's inbox.
 It must preserve the immutability of each durable capture generation.
 The runner's capture digest covers the adapter sidecar bytes, one NUL byte, and the result bytes, in that order.
 It also supplies the owner-local backlog and routing adapter holding verified roster and destination state stable across commit.

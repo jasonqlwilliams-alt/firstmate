@@ -38,6 +38,7 @@ class FixtureHost:
     def __init__(self, directory):
         self.directory = directory
         self.origin = str(directory / "origin")
+        self.capture_inbox = Path(self.origin) / "state" / "procevent-inbox"
         self.owner = directory / "owner" / "data"
         self.owner.mkdir(parents=True)
         self.backlog = self.owner / "backlog.md"
@@ -98,11 +99,12 @@ class FixtureHost:
         self.capture_calls.append((origin, source, sequence))
         return {
             "origin": self.origin, "source": SOURCE, "sequence": 1, "digest": self.capture_digest,
+            "inbox": str(self.capture_inbox),
             "assignments": copy.deepcopy(self.choices), "complete": self.complete,
         }
 
     def use_durable_captures(self):
-        inbox = Path(self.origin) / "state" / "procevent-inbox"
+        inbox = self.capture_inbox
         inbox.mkdir(parents=True)
         captures = LavishCaptures(
             self.origin, inbox, ROOT / "bin/fm-procevent-lavish.sh", self.publisher.ledger.parent,
@@ -181,7 +183,7 @@ class FixtureHost:
         return mode
 
     def preview(self, position=1):
-        return self.publisher.preview(SURFACE, self.origin, SOURCE, 1, position)
+        return self.publisher.preview(SURFACE, self.origin, SOURCE, 1, position, inbox=str(self.capture_inbox))
 
     def decision(self, request, decision="confirm", **overrides):
         return self.publisher.record_human_decision({
@@ -194,7 +196,7 @@ class FixtureHost:
         return self.publisher.publish(SURFACE, self.origin, request)
 
     def ack(self):
-        return self.publisher.acknowledge(self.origin, SOURCE, 1, self.capture_digest)
+        return self.publisher.acknowledge(self.origin, SOURCE, 1, self.capture_digest, inbox=str(self.capture_inbox))
 
     def packets(self):
         return list(self.inbox.glob("*.md"))
@@ -323,7 +325,7 @@ class PublisherTests(unittest.TestCase):
         request = self.confirmed()
         for origin, seq in (("/other", 1), (host.origin, 2)):
             with self.assertRaises(Unavailable):
-                host.publisher.preview(SURFACE, origin, SOURCE, seq, 1)
+                host.publisher.preview(SURFACE, origin, SOURCE, seq, 1, inbox=str(host.capture_inbox))
         host.capture_digest = "f" * 64
         with self.assertRaises(Unavailable):
             host.ack()
@@ -392,7 +394,7 @@ class PublisherTests(unittest.TestCase):
                 host.install_binding(other)
                 host.enablement_file.unlink()
                 with self.assertRaisesRegex(Unavailable, "different surface"):
-                    host.publisher.preview(other, host.origin, SOURCE, 1, 1)
+                    host.publisher.preview(other, host.origin, SOURCE, 1, 1, inbox=str(host.capture_inbox))
                 if outcome == "indeterminate":
                     with self.assertRaises(Unavailable):
                         host.ack()
@@ -409,12 +411,21 @@ class PublisherTests(unittest.TestCase):
     def test_decisions_require_a_fresh_preview_after_inbox_replacement(self):
         host = self.host
         old = host.preview()["request"]
-        host.inbox.rename(host.inbox.with_name("old-new"))
+        original_inbox = host.inbox.with_name("old-new")
+        host.inbox.rename(original_inbox)
         host.inbox.mkdir()
+        with self.assertRaisesRegex(Unavailable, "changed after preview"):
+            host.decision(old, "decline")
+        host.inbox.rmdir()
+        original_inbox.rename(host.inbox)
         for decision in ("confirm", "decline"):
             with self.subTest(decision=decision):
-                with self.assertRaisesRegex(Unavailable, "changed after preview"):
+                with self.assertRaisesRegex(Unavailable, "preview was superseded"):
                     host.decision(old, decision)
+        with self.assertRaisesRegex(Unavailable, "preview was superseded"):
+            host.publisher.display_preview(SURFACE, host.origin, old)
+        with self.assertRaisesRegex(Unavailable, "preview was superseded"):
+            host.publish(old)
         with self.assertRaises(Unavailable):
             host.ack()
         self.assertFalse(host.marker.exists())
@@ -570,7 +581,8 @@ class PublisherTests(unittest.TestCase):
         host.marker_failure = True
         with self.assertRaises(Unavailable):
             host.ack()
-        self.assertFalse(host.publisher.acknowledged(host.origin, SOURCE, 1, host.capture_digest))
+        self.assertFalse(host.publisher.acknowledged(
+            host.origin, SOURCE, 1, host.capture_digest, inbox=str(host.capture_inbox)))
         host.marker_failure = False
         host.complete = False
         with self.assertRaises(Unavailable):
@@ -599,7 +611,8 @@ class PublisherTests(unittest.TestCase):
             host.ack()
         marker.unlink()
         marker.write_text("")
-        self.assertFalse(host.publisher.acknowledged(host.origin, SOURCE, 1, host.capture_digest))
+        self.assertFalse(host.publisher.acknowledged(
+            host.origin, SOURCE, 1, host.capture_digest, inbox=str(current)))
         self.assertEqual(host.ack()["marker"], "handled")
         self.assertEqual(marker.read_text().strip(), host.capture_digest)
         self.assertEqual(host.ack()["marker"], "already-handled")
@@ -608,7 +621,7 @@ class PublisherTests(unittest.TestCase):
         second.with_suffix(".adapter").write_bytes(adapter.read_bytes())
         complete = result.read_text()
         second.write_text(complete)
-        preview = host.publisher.preview(SURFACE, host.origin, SOURCE, 2, 1)
+        preview = host.publisher.preview(SURFACE, host.origin, SOURCE, 2, 1, inbox=str(current))
         request = preview["request"]
         clipped = "".join(complete.splitlines(keepends=True)[:4])
         second.write_text(clipped)
@@ -624,14 +637,14 @@ class PublisherTests(unittest.TestCase):
                 self.assertEqual([json.loads(line) for line in inspection.splitlines()],
                                  [{"question": "deploy", "owner": "owner", "agent": "helper"}])
                 with self.assertRaises(Unavailable):
-                    host.publisher.preview(SURFACE, host.origin, SOURCE, 2, 1)
+                    host.publisher.preview(SURFACE, host.origin, SOURCE, 2, 1, inbox=str(current))
                 with self.assertRaises(Unavailable):
                     host.publisher.display_preview(SURFACE, host.origin, request)
                 with self.assertRaises(Unavailable):
                     host.publish(request)
                 capture_digest = hashlib.sha256(adapter.read_bytes() + b"\x00" + second.read_bytes()).hexdigest()
                 with self.assertRaises(Unavailable):
-                    host.publisher.acknowledge(host.origin, SOURCE, 2, capture_digest)
+                    host.publisher.acknowledge(host.origin, SOURCE, 2, capture_digest, inbox=str(current))
                 self.assertEqual(host.packets(), [])
                 self.assertFalse(second.with_suffix(".handled").exists())
 
@@ -661,7 +674,7 @@ class PublisherTests(unittest.TestCase):
         active_result.with_suffix(".adapter").write_bytes(b"lavish\n")
 
         endpoint = SupervisorEndpoint(host.publisher, SURFACE, host.origin, os.geteuid() + 1)
-        coordinates = {"origin": host.origin, "source": retained, "sequence": 1}
+        coordinates = {"origin": host.origin, "source": retained, "sequence": 1, "inbox": str(inbox)}
         preview = endpoint.dispatch({"operation": "preview", **coordinates, "position": 1})
         host.decision(preview["request"], "decline")
         with self.assertRaises(Unavailable):
@@ -679,6 +692,35 @@ class PublisherTests(unittest.TestCase):
         self.assertFalse(active_result.with_suffix(".handled").exists())
         self.assertEqual(host.packets(), [])
 
+    def test_protected_operations_refuse_a_copied_capture_inbox(self):
+        host = self.host
+        inbox = host.use_durable_captures()
+        result = inbox / f"{SOURCE}.1.result"
+        result.write_text(MIXED_CAPTURE)
+        result.with_suffix(".adapter").write_bytes(b"lavish\n")
+        capture_digest = hashlib.sha256(b"lavish\n\0" + result.read_bytes()).hexdigest()
+        copied_inbox = host.directory / "copied-state" / inbox.name
+        shutil.copytree(inbox, copied_inbox)
+        endpoint = SupervisorEndpoint(host.publisher, SURFACE, host.origin, os.geteuid() + 1)
+        coordinates = {"origin": host.origin, "source": SOURCE, "sequence": 1, "inbox": str(inbox)}
+        preview = {"operation": "preview", **coordinates, "position": 1}
+        handled = {"operation": "handled", **coordinates, "digest": capture_digest}
+        with self.assertRaisesRegex(Unavailable, "different capture inbox"):
+            endpoint.dispatch({**preview, "inbox": str(copied_inbox)})
+        request = endpoint.dispatch(preview)["request"]
+        host.decision(request, "decline")
+        with self.assertRaisesRegex(Unavailable, "different capture inbox"):
+            endpoint.dispatch({**handled, "inbox": str(copied_inbox)})
+        marker = result.with_suffix(".handled")
+        self.assertFalse(marker.exists())
+        self.assertFalse((copied_inbox / marker.name).exists())
+        self.assertEqual(endpoint.dispatch(handled)["marker"], "handled")
+        shutil.copy2(marker, copied_inbox)
+        proof = {**handled, "operation": "is-handled"}
+        self.assertEqual(endpoint.dispatch(proof)["marker"], "already-handled")
+        with self.assertRaisesRegex(Unavailable, "different capture inbox"):
+            endpoint.dispatch({**proof, "inbox": str(copied_inbox)})
+
     def test_ordinary_feedback_uses_generic_handling_only(self):
         host = self.host
         inbox = host.use_durable_captures()
@@ -688,7 +730,7 @@ class PublisherTests(unittest.TestCase):
         result.with_suffix(".adapter").write_bytes(b"lavish\n")
         marker = result.with_suffix(".handled")
         endpoint = SupervisorEndpoint(host.publisher, SURFACE, host.origin, os.geteuid() + 1)
-        request = {"origin": host.origin, "source": SOURCE, "sequence": 1,
+        request = {"origin": host.origin, "source": SOURCE, "sequence": 1, "inbox": str(inbox),
                    "digest": hashlib.sha256(b"lavish\n\0" + payload).hexdigest()}
         with self.assertRaises(Unavailable):
             endpoint.dispatch({"operation": "handled", **request})
@@ -724,7 +766,7 @@ def isolated_principal_regression(directory):
         actor = """
 import json, os, socket, sys
 assert os.geteuid() == 1
-origin, request, mode, capture = sys.argv[1:]
+origin, request, mode, capture, inbox = sys.argv[1:]
 for path in ("private/forged", "router/inbox/new/forged", "router/inbox/forged"):
     try:
         open(path, "w").close()
@@ -752,7 +794,7 @@ if mode == "forge":
     assert not call("status", request=request)["ok"]
 else:
     assert call("publish", request=request)["message"] == "Published to Packet Router"
-    assert call("handled", source="lavish-fixture", sequence=1, digest=capture)["message"] == (
+    assert call("handled", source="lavish-fixture", sequence=1, digest=capture, inbox=inbox)["message"] == (
         "Board feedback acknowledged"
     )
 """
@@ -760,7 +802,7 @@ else:
                    shutil.which("python3"), "-c", actor, host.origin, request]
 
         def run_model(mode, connections):
-            model = subprocess.Popen([*command, mode, host.capture_digest])
+            model = subprocess.Popen([*command, mode, host.capture_digest, str(host.capture_inbox)])
             try:
                 for _ in range(connections):
                     connection, _ = listener.accept()

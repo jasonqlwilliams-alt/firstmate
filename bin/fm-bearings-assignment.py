@@ -4,8 +4,8 @@
 Usage:
   fm-bearings-assignment.py preview SOURCE SEQUENCE POSITION
   fm-bearings-assignment.py publish REQUEST
-  fm-bearings-assignment.py handled SOURCE SEQUENCE CAPTURE_DIGEST
-  fm-bearings-assignment.py is-handled SOURCE SEQUENCE CAPTURE_DIGEST
+  fm-bearings-assignment.py handled SOURCE SEQUENCE CAPTURE_DIGEST INBOX
+  fm-bearings-assignment.py is-handled SOURCE SEQUENCE CAPTURE_DIGEST INBOX
 
 The client accepts no chat decisions or authority labels. The root-owned
 config/bearings-assignment-endpoint.json record belongs to the canonical home
@@ -13,7 +13,9 @@ and carries schema fm-bearings-assignment-endpoint.v1, origin (canonical home
 path), socket (absolute Unix socket path), and uid (publisher process owner).
 The service authenticates the supervisor independently and exposes host
 ingress on a separate channel.
-The handled operations apply to captures containing helper requests.
+Preview uses FM_STATE_OVERRIDE or the state directory in the Firstmate home.
+The handled operations apply to captures containing helper requests and take
+the inbox holding the capture.
 """
 import json
 import os
@@ -73,10 +75,15 @@ def main(command, *args):
     home = Path(os.environ.get("FM_HOME") or Path(__file__).resolve().parent.parent).resolve(strict=True)
     if command == "publish" and len(args) == 1:
         request = {"request": args[0]}
-    elif command in {"preview", "handled", "is-handled"} and len(args) == 3:
-        source, sequence, value = args
-        request = {"source": source, "sequence": int(sequence)}
-        request.update({"position": int(value)} if command == "preview" else {"digest": value})
+    elif command == "preview" and len(args) == 3:
+        source, sequence, position = args
+        state = Path(os.environ.get("FM_STATE_OVERRIDE") or home / "state")
+        inbox = (state / "procevent-inbox").resolve(strict=True)
+        request = {"source": source, "sequence": int(sequence), "position": int(position), "inbox": str(inbox)}
+    elif command in {"handled", "is-handled"} and len(args) == 4:
+        source, sequence, capture_digest, inbox = args
+        request = {"source": source, "sequence": int(sequence), "digest": capture_digest,
+                   "inbox": str(Path(inbox).resolve(strict=True))}
     else:
         raise ValueError("invalid operation or arguments")
     response = call(home, {"operation": command, **request})

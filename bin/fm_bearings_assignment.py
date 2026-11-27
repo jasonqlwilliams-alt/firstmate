@@ -101,6 +101,7 @@ class LavishCaptures:
                 raise Unavailable("the durable board capture could not be decoded")
         return {
             "origin": origin, "source": source, "sequence": sequence,
+            "inbox": str(self.inbox),
             "digest": hashlib.sha256(adapter + b"\x00" + result).hexdigest(),
             "assignments": [json.loads(line) for line in projection.stdout.splitlines()],
             "complete": True,
@@ -224,11 +225,13 @@ class Publisher:
         db.execute("PRAGMA synchronous = FULL")
         return db
 
-    def capture(self, origin, source, sequence):
+    def capture(self, origin, source, sequence, *, inbox=None):
         capture = self.host.capture(origin, source, sequence)
         if ((capture["origin"], capture["source"], capture["sequence"])
                 != (origin, source, sequence) or not HEX_DIGEST.fullmatch(capture["digest"])):
             raise Unavailable("capture identity could not be verified")
+        if inbox is not None and capture["inbox"] != inbox:
+            raise Unavailable("the protected publisher uses a different capture inbox")
         if not capture["complete"]:
             raise Unavailable("assignment capture is incomplete")
         if not capture["assignments"]:
@@ -237,7 +240,7 @@ class Publisher:
 
     @staticmethod
     def capture_key(capture):
-        return {field: capture[field] for field in ("origin", "source", "sequence", "digest")}
+        return {field: capture[field] for field in ("origin", "inbox", "source", "sequence", "digest")}
 
     @classmethod
     def slot(cls, capture, position):
@@ -259,8 +262,8 @@ class Publisher:
                 raise Unavailable("assignment verification evidence is incomplete")
         return binding
 
-    def preview(self, surface, origin, source, sequence, position):
-        capture = self.capture(origin, source, sequence)
+    def preview(self, surface, origin, source, sequence, position, *, inbox):
+        capture = self.capture(origin, source, sequence, inbox=inbox)
         if type(position) is not int or not 1 <= position <= len(capture["assignments"]):
             raise Unavailable("assignment position does not occur in this capture")
         choice = capture["assignments"][position - 1]
@@ -281,7 +284,7 @@ class Publisher:
                 return self.result(current, include_draft=True)
             with self.host.owning_backlog(binding) as backlog:
                 draft = self.draft(surface, capture, position, binding, backlog)
-            if current is not None:
+            if current is not None and current["outcome"] != "superseded":
                 previous = json.loads(current["draft"])
                 previous.pop("preview")
                 if draft == previous and (current["outcome"] != "stale" or not draft["eligibility"]):
@@ -350,9 +353,15 @@ class Publisher:
     def authorized_request(self, db, request, surface, origin):
         row = self.lookup(db, request)
         draft = self.scoped_draft(row, surface, origin)
-        if self.current(db, row["slot"])["id"] != request:
+        if row["outcome"] == "superseded" or self.current(db, row["slot"])["id"] != request:
             raise Unavailable("preview was superseded")
         return row, draft
+
+    @staticmethod
+    def supersede(db, request, message):
+        db.execute("UPDATE requests SET outcome = 'superseded' WHERE id = ?", (request,))
+        db.commit()
+        raise Unavailable(message)
 
     def record_human_decision(self, event):
         """Trusted host ingress only. Its adapter authenticates the human UI event."""
@@ -368,13 +377,15 @@ class Publisher:
             if request != event["draft_digest"] or row["outcome"] != "awaiting-confirmation":
                 raise Unavailable("the displayed draft is no longer awaiting this decision")
             capture = self.capture(draft["origin"], draft["source"], draft["sequence"])
+            if self.capture_key(capture) != self.capture_key(draft):
+                self.supersede(db, request, "capture changed after preview")
             binding = self.binding(draft["surface"], draft["origin"], draft["owner"])
-            if capture["digest"] != draft["digest"] or digest(binding) != draft["enablement"]:
-                raise Unavailable("capture or enablement changed after preview")
+            if digest(binding) != draft["enablement"]:
+                self.supersede(db, request, "enablement changed after preview")
             with self.host.owning_backlog(binding) as backlog:
                 current = self.draft(draft["surface"], capture, draft["position"], binding, backlog)
                 if {**current, "preview": draft["preview"]} != draft:
-                    raise Unavailable("the disclosed request changed after preview")
+                    self.supersede(db, request, "the disclosed request changed after preview")
                 try:
                     db.execute("INSERT INTO interactions VALUES (?, ?)", (event["surface"], event["interaction"]))
                 except sqlite3.IntegrityError as error:
@@ -390,7 +401,7 @@ class Publisher:
         with closing(self.connect()) as db:
             row, draft = self.authorized_request(db, request, surface, origin)
             capture = self.capture(origin, draft["source"], draft["sequence"])
-            if capture["digest"] != draft["digest"]:
+            if self.capture_key(capture) != self.capture_key(draft):
                 raise Unavailable("capture changed after preview")
             return self.result(row, include_draft=True)
 
@@ -415,7 +426,7 @@ class Publisher:
                 return self.stale(db, request)
             with self.host.owning_backlog(binding) as backlog:
                 capture = self.capture(origin, draft["source"], draft["sequence"])
-                if capture["digest"] != draft["digest"]:
+                if self.capture_key(capture) != self.capture_key(draft):
                     return self.stale(db, request)
                 current = self.draft(surface, capture, draft["position"], binding, backlog)
                 if {**current, "preview": draft["preview"]} != draft:
@@ -504,13 +515,13 @@ class Publisher:
             "SELECT 1 FROM acknowledgements WHERE capture = ?", (digest(self.capture_key(capture)),)
         ).fetchone() is not None
 
-    def acknowledge(self, origin, source, sequence, capture_digest):
+    def acknowledge(self, origin, source, sequence, capture_digest, *, inbox):
         """Take the same source lock the runner uses to retain the capture."""
         with self.host.source_lock(origin, source):
-            return self.acknowledge_locked(origin, source, sequence, capture_digest)
+            return self.acknowledge_locked(origin, source, sequence, capture_digest, inbox)
 
-    def acknowledge_locked(self, origin, source, sequence, capture_digest):
-        capture = self.capture(origin, source, sequence)
+    def acknowledge_locked(self, origin, source, sequence, capture_digest, inbox):
+        capture = self.capture(origin, source, sequence, inbox=inbox)
         with closing(self.connect()) as db:
             db.execute("BEGIN IMMEDIATE")
             if capture["digest"] != capture_digest or not self.all_settled(db, capture):
@@ -523,8 +534,8 @@ class Publisher:
             db.commit()
         return {"marker": marker, "message": "Board feedback acknowledged"}
 
-    def acknowledged(self, origin, source, sequence, capture_digest):
-        capture = self.capture(origin, source, sequence)
+    def acknowledged(self, origin, source, sequence, capture_digest, *, inbox):
+        capture = self.capture(origin, source, sequence, inbox=inbox)
         with closing(self.connect()) as db:
             return capture["digest"] == capture_digest and self.is_acknowledged(db, capture)
 
@@ -560,9 +571,9 @@ class SupervisorEndpoint:
         operation = request["operation"]
         fields = {
             "publish": {"request"},
-            "preview": {"source", "sequence", "position"},
-            "handled": {"source", "sequence", "digest"},
-            "is-handled": {"source", "sequence", "digest"},
+            "preview": {"inbox", "source", "sequence", "position"},
+            "handled": {"inbox", "source", "sequence", "digest"},
+            "is-handled": {"inbox", "source", "sequence", "digest"},
         }
         if operation not in fields or set(request) != fields[operation] | {"operation", "origin"}:
             raise Unavailable("invalid supervisor operation or fields")
@@ -576,14 +587,17 @@ class SupervisorEndpoint:
         source, sequence = request["source"], request["sequence"]
         if not ROLE.fullmatch(source) or type(sequence) is not int or sequence < 0:
             raise Unavailable("invalid capture coordinates")
+        inbox = request["inbox"]
+        if not isinstance(inbox, str) or not Path(inbox).is_absolute():
+            raise Unavailable("invalid capture inbox")
         if operation == "preview":
-            return self.publisher.preview(self.surface, self.origin, source, sequence, request["position"])
+            return self.publisher.preview(self.surface, self.origin, source, sequence, request["position"], inbox=inbox)
         capture_digest = request["digest"]
         if not HEX_DIGEST.fullmatch(capture_digest):
             raise Unavailable("invalid capture digest")
         if operation == "handled":
-            return self.publisher.acknowledge(self.origin, source, sequence, capture_digest)
-        if self.publisher.acknowledged(self.origin, source, sequence, capture_digest):
+            return self.publisher.acknowledge(self.origin, source, sequence, capture_digest, inbox=inbox)
+        if self.publisher.acknowledged(self.origin, source, sequence, capture_digest, inbox=inbox):
             return {"marker": "already-handled"}
         raise Unavailable("protected acknowledgement is pending")
 

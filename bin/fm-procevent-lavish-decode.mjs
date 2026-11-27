@@ -80,6 +80,17 @@ function isPollError(decode, lines) {
   }
 }
 
+function isLegacyEmptyClose(decode, lines) {
+  if (lines.length !== 4 || lines[0] !== 'session:' || !lines[1].startsWith('  file: ') ||
+      lines[2] !== '  status: ended' || lines[3] !== '  ended_by: user') return false;
+  try {
+    const { session } = decode(lines.join('\n'), { strict: true });
+    return typeof session?.file === 'string' && session.file.trim().length > 0;
+  } catch {
+    return false;
+  }
+}
+
 function capturePrompts(toon, raw, tail, lifecycle, projection, result) {
   if (tail.startsWith('n')) {
     raw += '\n';
@@ -88,8 +99,8 @@ function capturePrompts(toon, raw, tail, lifecycle, projection, result) {
   const lines = raw.split(/\r?\n/);
   let partial = lines.pop();
   const promptEof = projection === 'assignments-for-handled' && !result.truncated && partial === '';
-  if (projection === 'assignments-for-handled' && !result.truncated && partial === '' &&
-      isPollError(toon.decode, lines)) {
+  if (promptEof && (isPollError(toon.decode, lines) ||
+      (lifecycle === 'ended' && isLegacyEmptyClose(toon.decode, lines)))) {
     result.declared = 0;
     result.complete = true;
     return;
