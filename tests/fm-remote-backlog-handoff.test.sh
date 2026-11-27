@@ -324,6 +324,8 @@ if [ "$1" != mv ] || [ "${2-}" = --help ]; then
 fi
 while [ "$1" != --file ]; do shift; done
 (set -C; printf '%s:interrupted:0:1\n' "$FM_TEST_RECEIVER_PID" > "$2.lock")
+while [ "$1" != --to ]; do shift; done
+(set -C; printf '%s:interrupted:0:1\n' "$FM_TEST_RECEIVER_PID" > "$2.lock")
 kill -KILL "$FM_TEST_RECEIVER_PID"
 SH
 chmod +x "$crash_bin/tasks-axi"
@@ -334,32 +336,27 @@ PATH="$crash_bin:$PATH" FM_TEST_REAL_TASKS_AXI="$real_tasks_axi" FM_HOME="$REMOT
   > "$TMP_ROOT/scratch-crash.out" 2>&1 || crash_rc=$?
 assert_equals 137 "$crash_rc" "receiver did not die during the move"
 assert_present "$REMOTE/$crash_rel.lock" "the interrupted move did not leave its scratch lock"
+assert_present "$REMOTE/data/backlog.md.lock" "the interrupted move did not leave its canonical lock"
 assert_present "$REMOTE/$crash_rel" "the interrupted move lost the delivered scratch file"
 assert_no_grep 'scratch-crash' "$REMOTE/data/backlog.md" "the interrupted move reached the destination"
-touch -t 202001010000 "$REMOTE/$crash_rel.lock"
+touch -t 202001010000 "$REMOTE/$crash_rel.lock" "$REMOTE/data/backlog.md.lock"
 out=$(FM_HOME="$REMOTE" "$REMOTE_ROOT/bin/fm-backlog-receive.sh" "$crash_rel" "$crash_bytes" "$crash_hash" 1) ||
-  fail "receiver could not retry the move after scratch lock recovery"
+  fail "receiver could not retry the move after stale lock recovery"
 assert_equals 'received: scratch-crash moved=1 already=0' "$out" "scratch crash retry did not complete the move"
 assert_grep 'scratch-crash' "$REMOTE/data/backlog.md" "scratch crash retry lost the item"
 assert_absent "$REMOTE/$crash_rel.lock" "scratch lock survived successful receipt"
+assert_absent "$REMOTE/data/backlog.md.lock" "canonical lock survived successful receipt"
 assert_absent "$REMOTE/$crash_rel" "successful receipt stranded the delivered scratch file"
-pass "receiver recovers its abandoned scratch lock after an interrupted move"
+pass "receiver recovers both abandoned locks after an interrupted move"
 
 write_backlog '- [ ] stale-lock-item - remote stale lock recovery (repo: alpha)'
 printf '999999:abandoned:0:1\n' > "$REMOTE/data/backlog.md.lock"
 touch -t 202001010000 "$REMOTE/data/backlog.md.lock"
-if handoff_env "$ROOT/bin/fm-backlog-handoff.sh" ios stale-lock-item >/dev/null 2>&1; then
-  fail "receiver bypassed owner-side lock recovery"
-fi
-assert_equals '999999:abandoned:0:1' "$(cat "$REMOTE/data/backlog.md.lock")" \
-  "receiver removed or replaced the old lock"
-assert_no_grep 'stale-lock-item' "$REMOTE/data/backlog.md" "receiver wrote through the owner lock"
-assert_present "$PARENT/data/handoff/ios.outbox.md" "lock refusal lost the pending transfer"
-rm -f -- "$REMOTE/data/backlog.md.lock"
-handoff_env "$ROOT/bin/fm-backlog-handoff.sh" --resume-pending >/dev/null ||
-  fail "receiver did not retry after owner-side recovery"
+handoff_env "$ROOT/bin/fm-backlog-handoff.sh" ios stale-lock-item >/dev/null ||
+  fail "receiver did not retry after recovering a stale canonical lock"
 assert_grep 'stale-lock-item' "$REMOTE/data/backlog.md" "retried receipt lost the item"
-pass "receiver preserves stale owner locks and retries after external clearance"
+assert_absent "$REMOTE/data/backlog.md.lock" "stale canonical lock survived successful receipt"
+pass "receiver recovers a stale canonical lock independently of the scratch lock"
 
 write_backlog '- [ ] protected-lock-item - arrives after protected publication (repo: alpha)'
 printf '%s:fm-bearings-owner-token:0:0\n' "$$" > "$REMOTE/data/backlog.md.lock"

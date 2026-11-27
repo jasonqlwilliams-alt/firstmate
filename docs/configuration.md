@@ -327,8 +327,9 @@ The runner's capture digest covers the adapter sidecar bytes, one NUL byte, and 
 `FM_PROCEVENT_MAX_OUTPUT_BYTES` limits newly captured output and does not change how the protected publisher reads retained captures.
 It also supplies the owner-local backlog and routing adapter holding verified roster and destination state stable across commit.
 When the Markdown adapter is used, all writers must honor the canonical tasks-axi writer lock, including routine commands, lifecycle transitions, handoff, dependencies, and any stale-lock recovery.
-Remote backlog receipt recovers stale delivered scratch locks under the transfer lock.
-If the canonical backlog lock blocks the move, the receiver keeps the transfer pending for owner-side recovery.
+Remote backlog receipt recovers stale delivered scratch locks under the transfer lock and stale ordinary canonical locks under the backlog's `.lock-recovery` guard.
+The publisher takes the same guard when acquiring the canonical writer lock.
+Keep the recovery guard at a stable path accessible to both principals, and use it for any owner-side stale canonical lock recovery.
 Use owner-local permission controls for unmanaged writers and manual editing.
 The Markdown fixture adapter uses the backing file revision, so any write to that backlog invalidates a preview.
 A task deleted and recreated on the same day can have identical Markdown and identical `tasks-axi show --full` output.

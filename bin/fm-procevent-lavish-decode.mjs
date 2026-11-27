@@ -2,7 +2,16 @@ import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { resolveInstalledToon } from './fm-procevent-lavish-codec.mjs';
 
-function recoverLegacyProse(line, fields, encode) {
+function legacyTag(token) {
+  if (!token.startsWith('"')) return token.trim();
+  try {
+    return JSON.parse(token);
+  } catch {
+    return '';
+  }
+}
+
+function recoverLegacyProse(line, fields, encode, nonChoiceOnly = false) {
   if (!/^  \S/.test(line)) return line;
   const tokens = [];
   const token = /"(?:[^"\\]|\\.)*"(?=,|$)|(?!")[^,]*/y;
@@ -19,6 +28,19 @@ function recoverLegacyProse(line, fields, encode) {
   if (index < 0) index = fields.indexOf('text');
   const overflow = tokens.length - fields.length;
   if (index < 0 || overflow < 0) return line;
+  if (nonChoiceOnly) {
+    const tag = fields.indexOf('tag');
+    if (tag < 0 || tag !== fields.lastIndexOf('tag')) return line;
+    const isProse = field => field === 'prompt' || field === 'text';
+    const first = tag + (fields.slice(tag + 1).some(isProse) ? 0 : overflow);
+    const last = tag + (fields.slice(0, tag).some(isProse) ? overflow : 0);
+    const expected = legacyTag(tokens[tag + (index < tag ? overflow : 0)]);
+    const isTag = value => /^[A-Za-z][\w-]*$/.test(value);
+    if (!isTag(expected) || expected === 'choice' ||
+        tokens.slice(first, last + 1).map(legacyTag).some(value => isTag(value) && value !== expected)) {
+      return line;
+    }
+  }
   if (overflow > 0) {
     const parts = tokens.slice(index, index + overflow + 1);
     if (parts.some(part => part.startsWith('"'))) return line;
@@ -128,7 +150,14 @@ function capturePrompts(toon, raw, tail, lifecycle, projection, result) {
       const record = () => {
         if (!item.length) return;
         const withinCount = ++seen <= count;
-        const row = withinCount ? decodePrompt(toon.decode, single, item) : null;
+        let row = withinCount ? decodePrompt(toon.decode, single, item) : null;
+        if (!row && withinCount && fields && framed && projection === 'assignments-for-handled') {
+          const recovered = recoverLegacyProse(item[0], fields, toon.encode, true);
+          if (recovered !== item[0]) {
+            const candidate = decodePrompt(toon.decode, single, [recovered]);
+            if (candidate?.tag && candidate.tag !== 'choice') row = candidate;
+          }
+        }
         if (!row) result.malformed++;
         let displayed = row;
         if (withinCount && fields && projection === 'read') {

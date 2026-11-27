@@ -720,9 +720,17 @@ def tasks_axi_barrier(backlog):
     deadline = time.monotonic() + 2
     while True:
         try:
-            descriptor = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            recovery = os.open(f"{lock}-recovery",
+                               os.O_RDONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o666)
+            try:
+                if not stat.S_ISREG(os.fstat(recovery).st_mode):
+                    raise Unavailable("the authoritative backlog recovery guard is unavailable")
+                fcntl.flock(recovery, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                descriptor = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            finally:
+                os.close(recovery)
             break
-        except FileExistsError as error:
+        except (BlockingIOError, FileExistsError) as error:
             if time.monotonic() >= deadline:
                 raise Unavailable("the authoritative backlog write barrier is busy") from error
             time.sleep(0.025)

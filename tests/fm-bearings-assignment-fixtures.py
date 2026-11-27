@@ -1,5 +1,6 @@
 """Exercise the protected publisher and owner with local fixture stores."""
 import copy
+import fcntl
 import hashlib
 import json
 import os
@@ -545,6 +546,18 @@ class PublisherTests(unittest.TestCase):
         self.assertFalse(draft["eligibility"])
         self.assertEqual(draft["prerequisite"], [])
         self.assertEqual(self.host.packets(), [])
+
+    def test_publisher_waits_for_canonical_lock_recovery(self):
+        host = self.host
+        request = self.confirmed()
+        guard_path = host.backlog.with_name(host.backlog.name + ".lock-recovery")
+        with guard_path.open("a") as guard:
+            fcntl.flock(guard, fcntl.LOCK_EX)
+            with self.assertRaisesRegex(Unavailable, "barrier is busy"):
+                host.publish(request)
+            self.assertFalse(host.backlog.with_name(host.backlog.name + ".lock").exists())
+            self.assertEqual(host.packets(), [])
+        self.assertEqual(host.publish(request)["outcome"], "published")
 
     def test_publish_wins_at_normal_tasks_axi_write_barrier(self):
         host = self.host

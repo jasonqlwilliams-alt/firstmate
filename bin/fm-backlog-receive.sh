@@ -50,9 +50,15 @@ list_keys() { # <file>
   ' "$1"
 }
 
-recover_scratch_lock() {
-  perl -MErrno=ESRCH -MFcntl=O_RDONLY,O_NOFOLLOW,O_NONBLOCK,S_ISREG -e '
-    my ($path) = @ARGV;
+recover_stale_lock() {
+  perl -MErrno=ESRCH -MFcntl=O_CREAT,O_RDONLY,O_NOFOLLOW,O_NONBLOCK,S_ISREG,LOCK_EX,LOCK_NB -e '
+    my ($path, $guard_path) = @ARGV;
+    my $guard;
+    if (defined $guard_path) {
+      sysopen($guard, $guard_path, O_CREAT | O_RDONLY | O_NOFOLLOW | O_NONBLOCK, 0666) or exit 1;
+      my @info = stat($guard);
+      exit 1 unless @info && S_ISREG($info[2]) && flock($guard, LOCK_EX | LOCK_NB);
+    }
     sysopen(my $lock, $path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK) or exit 1;
     my @held = stat($lock);
     exit 1 unless @held && S_ISREG($held[2]) && $held[4] == $> && time() - $held[9] >= 30;
@@ -64,7 +70,7 @@ recover_scratch_lock() {
     my @named = lstat($path);
     exit 1 unless @named && $held[0] == $named[0] && $held[1] == $named[1];
     exit(unlink($path) == 1 ? 0 : 1);
-  ' "$DELIVERED.lock"
+  ' "$@"
 }
 
 [ "$#" -eq 4 ] || usage
@@ -149,7 +155,10 @@ done
 if [ "${#TO_MOVE[@]}" -gt 0 ]; then
   fm_tasks_axi_compatible || die "a compatible tasks-axi is required for atomic backlog receipt; run bin/fm-bootstrap.sh for the required version"
   if ! MOVE_OUT=$(tasks-axi mv "${TO_MOVE[@]}" --file "$DELIVERED" --to "$DEST" 2>&1); then
-    if ! recover_scratch_lock || ! MOVE_OUT=$(tasks-axi mv "${TO_MOVE[@]}" --file "$DELIVERED" --to "$DEST" 2>&1); then
+    recovered=0
+    recover_stale_lock "$DELIVERED.lock" && recovered=1
+    recover_stale_lock "$DEST.lock" "$DEST.lock-recovery" && recovered=1
+    if [ "$recovered" -eq 0 ] || ! MOVE_OUT=$(tasks-axi mv "${TO_MOVE[@]}" --file "$DELIVERED" --to "$DEST" 2>&1); then
       [ -z "$MOVE_OUT" ] || printf '%s\n' "$MOVE_OUT" >&2
       die "atomic backlog receipt failed; delivered outbox is preserved for retry"
     fi
