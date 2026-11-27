@@ -412,6 +412,9 @@ fm_procevent_registration_publish_locked() {  # <state> <adapter> <source-id> <a
   tmp=$(umask 077; mktemp "$reg/.source.XXXXXX") || return 1
   if {
     printf 'adapter=%s\n' "$adapter"
+    case "${FM_PROCEVENT_REGISTRATION_ASSIGNMENTS:-}" in
+      v1|ordinary) printf 'assignments=%s\n' "$FM_PROCEVENT_REGISTRATION_ASSIGNMENTS" ;;
+    esac
     printf 'argc=%s\n' "$#"
     printf 'argv:\n'
     printf '%s\n' "$@"
@@ -546,7 +549,8 @@ fm_procevent_registration_matches_locked() {  # <state> <adapter> <source-id> <a
     printf 'argc=%s\n' "$#"
     printf 'argv:\n'
     printf '%s\n' "$@"
-  } > "$tmp" && cmp -s -- "$tmp" "$dest"; then
+  } > "$tmp" && { cmp -s -- "$tmp" "$dest" ||
+    { [ "$adapter" = lavish ] && sed -e '2{/^assignments=v1$/d;}' -e '2{/^assignments=ordinary$/d;}' "$dest" | cmp -s -- "$tmp" -; }; }; then
     status=0
   fi
   rm -f -- "$tmp"
@@ -1343,9 +1347,9 @@ fm_procevent_assignment_handled_proof() {  # <state> <result> <id> <seq> [is-han
   return 1
 }
 
-# fm_procevent_is_handled <state> <source-id> <sequence> [result-path]
+# fm_procevent_is_handled <state> <source-id> <sequence> [result-path] [locked]
 fm_procevent_is_handled() {
-  local marker result=${4-}
+  local marker origin status=0 result=${4-} lock=${5-}
   if [ -n "$result" ]; then
     marker=${result%.result}.handled
   else
@@ -1353,7 +1357,39 @@ fm_procevent_is_handled() {
     result=${marker%.handled}.result
   fi
   [ -f "$marker" ] && [ ! -L "$marker" ] || return 1
-  fm_procevent_assignment_handled_proof "$1" "$result" "$2" "$3" 2>/dev/null
+  origin=$(fm_procevent_assignment_handled_proof "$1" "$result" "$2" "$3" is-handled record-origin 2>/dev/null) || return 1
+  [ -n "$origin" ] || return 0
+  if [ "$lock" != locked ]; then
+    fm_procevent_source_lock_acquire "$2" || return 1
+  fi
+  fm_procevent_install_handled_marker "$marker" "$origin" existing || status=$?
+  if [ "$lock" != locked ]; then
+    fm_procevent_source_lock_release "$2"
+  fi
+  [ "$status" -eq 1 ]
+}
+
+fm_procevent_install_handled_marker() {
+  local marker=$1 origin=$2 mode=${3-} tmp
+  [ ! -L "$marker" ] || return 2
+  tmp=$(umask 077; mktemp "${marker%/*}/.handled.XXXXXX") || return 2
+  if ! chmod 0600 "$tmp" || { [ -n "$origin" ] && ! printf '%s\n' "$origin" > "$tmp"; }; then
+    rm -f -- "$tmp"
+    return 2
+  fi
+  if [ "$mode" != existing ] && ln "$tmp" "$marker" 2>/dev/null; then
+    rm -f -- "$tmp"
+    return 0
+  fi
+  if [ -n "$origin" ] && [ -f "$marker" ] && [ ! -L "$marker" ] && [ ! -s "$marker" ] &&
+    ! mv -f -- "$tmp" "$marker"; then
+    rm -f -- "$tmp"
+    return 2
+  fi
+  rm -f -- "$tmp"
+  [ -f "$marker" ] && [ ! -L "$marker" ] || return 2
+  [ -z "$origin" ] || [ "$(cat -- "$marker")" = "$origin" ] || return 2
+  return 1
 }
 
 # fm_procevent_mark_handled <state> <source-id> <sequence>
@@ -1368,7 +1404,7 @@ fm_procevent_is_handled() {
 # a paired effect that has not yet run), 1 = already recorded (repeat call; do
 # not repeat a paired effect), 2 = error.
 fm_procevent_mark_handled() {
-  local state=$1 id=$2 seq=$3 inbox result adapter_file marker tmp origin
+  local state=$1 id=$2 seq=$3 inbox result adapter_file marker origin status=0
   fm_procevent_source_id_valid "$id" || return 2
   case "$seq" in ''|*[!0-9]*) return 2 ;; esac
   if [ "${FM_PROCEVENT_CAPTURE_PINNED_INBOX:-}" = 1 ]; then
@@ -1382,28 +1418,11 @@ fm_procevent_mark_handled() {
   [ -f "$adapter_file" ] && [ ! -L "$adapter_file" ] || return 2
   origin=$(fm_procevent_assignment_handled_proof "$state" "$result" "$id" "$seq" is-handled record-origin) || return 2
   marker=$(fm_procevent_handled_marker "$state" "$id" "$seq")
-  [ ! -L "$marker" ] || return 2
-  tmp=$(umask 077; mktemp "$inbox/.handled.XXXXXX") || return 2
-  if ! chmod 0600 "$tmp" || { [ -n "$origin" ] && ! printf '%s\n' "$origin" > "$tmp"; }; then
-    rm -f -- "$tmp"
-    return 2
-  fi
-  if ln "$tmp" "$marker" 2>/dev/null; then
-    rm -f -- "$tmp"
+  fm_procevent_install_handled_marker "$marker" "$origin" || status=$?
+  if [ "$status" -ne 2 ]; then
     fm_procevent_pending_remove "$inbox" "$id.$seq" || true
-    return 0
   fi
-  if [ -n "$origin" ] && [ -f "$marker" ] && [ ! -L "$marker" ] && [ ! -s "$marker" ] &&
-    ! mv -f -- "$tmp" "$marker"; then
-    rm -f -- "$tmp"
-    return 2
-  fi
-  rm -f -- "$tmp"
-  if [ -f "$marker" ] && [ ! -L "$marker" ]; then
-    fm_procevent_pending_remove "$inbox" "$id.$seq" || true
-    return 1
-  fi
-  return 2
+  return "$status"
 }
 
 # fm_procevent_result_source_id <result-path>

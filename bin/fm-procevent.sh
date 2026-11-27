@@ -246,16 +246,26 @@ fi
 adapter_script() { printf '%s/bin/fm-procevent-%s.sh\n' "$FM_ROOT" "$1"; }
 
 lavish_capture_capability() {
-  local id=$1 bearings source
-  shift
+  local id=$1 registered=$2 bearings artifact source
+  shift 2
   [ "$#" -eq 3 ] && [ "$1" = "$SCRIPT_DIR/fm-procevent-lavish.sh" ] && [ "$2" = poll ] || return 0
-  bearings=$(fm_procevent_lavish_bearings_path) || return 0
-  if [ "$3" = "$bearings" ]; then
+  if [ "$registered" = v1 ]; then
     printf 'v1\n'
-  elif [[ "$3" = /* && "$id" =~ ^lavish-[a-f0-9]{16}$ ]]; then
-    source=$(fm_procevent_lavish_source_id "$3") || return 0
-    [ "$source" != "$id" ] || printf 'ordinary\n'
+    return
   fi
+  artifact=$(perl -MCwd=realpath -e 'my $path = realpath($ARGV[0]); defined($path) or exit 1; print "$path\n"' "$3" 2>/dev/null) || return 0
+  bearings=$(fm_procevent_lavish_bearings_path) || bearings=''
+  if [ "$artifact" = "$bearings" ]; then
+    printf 'v1\n'
+    return
+  fi
+  [ "$artifact" = "$3" ] && [[ "$id" =~ ^lavish-[a-f0-9]{16}$ ]] || return 0
+  if [ "$registered" != ordinary ]; then
+    [ -n "$bearings" ] || return 0
+    [ "$registered" = new ] || [ "${3##*/}" != bearings-board.html ] || return 0
+  fi
+  source=$(fm_procevent_lavish_source_id "$3") || return 0
+  [ "$source" != "$id" ] || printf 'ordinary\n'
 }
 
 extension_lifecycle_lock_acquire() {
@@ -468,7 +478,7 @@ extension_registration_replacement_safe_locked() {  # <source-id>
 }
 
 cmd_register() {
-  local adapter=${1-} id=${2-} sep=${3-}
+  local adapter=${1-} id=${2-} sep=${3-} capability=''
   shift 3 2>/dev/null || usage
   fm_procevent_adapter_valid "$adapter" || die "adapter name must be lowercase alphanumeric or dash: $adapter"
   fm_procevent_source_id_valid "$id" || die "source id must be path-safe and at most 64 characters: $id"
@@ -485,7 +495,10 @@ cmd_register() {
     fm_procevent_source_lock_release "$id"
     die "cannot replace extension registration while its prior runner remains active: $id"
   fi
-  if ! fm_procevent_registration_publish_locked "$STATE" "$adapter" "$id" "$@"; then
+  if [ "$adapter" = lavish ]; then
+    capability=$(lavish_capture_capability "$id" new "$@")
+  fi
+  if ! FM_PROCEVENT_REGISTRATION_ASSIGNMENTS="$capability" fm_procevent_registration_publish_locked "$STATE" "$adapter" "$id" "$@"; then
     fm_procevent_source_lock_release "$id"
     die "cannot publish the registration"
   fi
@@ -600,7 +613,7 @@ publish_result() {  # <result-file>
   [ -n "$adapter" ] || return 1
   line=$(fm_procevent_event_line "$adapter" "$id" "$seq") || return 1
   fm_procevent_source_lock_acquire "$id" || return 1
-  if ! fm_procevent_is_handled "$STATE" "$id" "$seq"; then
+  if ! fm_procevent_is_handled "$STATE" "$id" "$seq" "$result" locked; then
     # A result its own adapter declares a routine no-op is recorded as handled
     # and never announced, so it neither wakes a handler now nor comes back on
     # a later reconcile's re-announcement. Recording it is what makes that
@@ -867,7 +880,7 @@ cmd_start() {
   # Built-in adapters do not run the extension capture helper, so keep this
   # sentinel defined while sharing the no-result branch below under `set -u`.
   local truncated=0 capture_state='' durable='' reservation_terminal='' reservation_silent='' capture_tail=''
-  local capture_assignments=''
+  local capture_assignments='' registered_assignments
   fm_procevent_launch_floor_wait "$STATE" "$id" "$CLAIM_REG_IDENTITY" "$launch_floor"
   case "$?" in
     0) ;;
@@ -922,7 +935,8 @@ EOF
     fi
   else
     if [ "$adapter" = lavish ]; then
-      capture_assignments=$(lavish_capture_capability "$id" "${ARGV[@]}")
+      registered_assignments=$(sed -n '2s/^assignments=//p' "$(source_file "$id")")
+      capture_assignments=$(lavish_capture_capability "$id" "$registered_assignments" "${ARGV[@]}")
     fi
     [ ! -e "$out" ] && [ ! -L "$out" ] || {
       fm_procevent_source_lock_release "$id"
@@ -1946,12 +1960,13 @@ cmd_sweep_home() {
 }
 
 cmd_list() {
-  local rec id adapter owner pending claim_state
+  local rec id adapter owner pending claim_state pending_results
   owner_lease_refresh
   if ! fm_procevent_any_registered "$STATE"; then
     printf 'no sources registered\n'
     return 0
   fi
+  pending_results=$(fm_procevent_pending "$STATE")
   printf '%-28s %-12s %-10s %s\n' SOURCE ADAPTER OWNER PENDING
   for rec in "$REG"/*.source; do
     [ -e "$rec" ] || continue
@@ -1977,7 +1992,7 @@ cmd_list() {
       *) owner=uncertain ;;
     esac
     fm_procevent_source_lock_release "$id"
-    pending=$(fm_procevent_pending "$STATE" | grep -c "/$id\." || true)
+    pending=$(grep -c "/$id\." <<< "$pending_results" || true)
     printf '%-28s %-12s %-10s %s\n' "$id" "$adapter" "$owner" "$pending"
   done
 }

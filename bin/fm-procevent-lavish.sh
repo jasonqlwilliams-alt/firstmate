@@ -424,11 +424,11 @@ cmd_assignments() {
 cmd_legacy_pending() {
   local registry=$1 first
   IFS= read -r -d '' first || return 0
-  if ! command -v node >/dev/null 2>&1; then
+  { printf '%s\0' "$first"; cat; } | {
+    run_lavish_decoder legacy-pending '' '' "$registry" && return 0
     cat >/dev/null
     return 4
-  fi
-  { printf '%s\0' "$first"; cat; } | run_lavish_decoder legacy-pending '' '' "$registry"
+  }
 }
 
 # Print `key<TAB>answer<TAB>label[<TAB>mode]` for each non-reconcile structured choice the

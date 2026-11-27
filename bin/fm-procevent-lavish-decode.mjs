@@ -103,10 +103,11 @@ function ordinaryLegacySource(decode, lines, raw, path, registry, capability, tr
   if (!source) return { ordinary_legacy: true }; // Custom Lavish registrations had no board identity.
   const matchesSource = file => typeof file === 'string' && isAbsolute(file) &&
     `lavish-${createHash('sha256').update(file).digest('hex').slice(0, 16)}` === source;
+  const legacyOrdinary = file => bearings && file !== bearings && matchesSource(file) && basename(file) !== 'bearings-board.html';
   try {
     if (lines[0] === 'session:' && lines[1]?.startsWith('  file: ')) {
       const { file } = decode(lines.slice(0, 2).join('\n'), { strict: true }).session;
-      return { ordinary_legacy: matchesSource(file) && (capability === 'ordinary' || (bearings && file !== bearings)) };
+      return { ordinary_legacy: capability === 'ordinary' ? matchesSource(file) : legacyOrdinary(file) };
     }
     if (!truncated) return {};
     if (capability === 'ordinary') return { ordinary_legacy: true };
@@ -117,7 +118,7 @@ function ordinaryLegacySource(decode, lines, raw, path, registry, capability, tr
       .update(readFileSync(`${stem}.adapter`)).update('\0').update(raw).digest('hex');
     if (lstatSync(marker, { throwIfNoEntry: false })?.isFile()) {
       const witness = /^ordinary-origin=v1\n([a-f0-9]{64})\n([^\n]+)\n$/.exec(readFileSync(marker, 'utf8'));
-      if (witness && witness[2] !== bearings && matchesSource(witness[2]) && witness[1] === digest()) {
+      if (witness && legacyOrdinary(witness[2]) && witness[1] === digest()) {
         return { ordinary_legacy: true };
       }
     }
@@ -125,9 +126,9 @@ function ordinaryLegacySource(decode, lines, raw, path, registry, capability, tr
     const registration = join(registry, `${source}.source`);
     if (!lstatSync(registration).isFile()) return {};
     const prefix = `adapter=lavish\nargc=3\nargv:\n${adapter}\npoll\n`;
-    const record = readFileSync(registration, 'utf8');
+    const record = readFileSync(registration, 'utf8').replace(/^adapter=lavish\nassignments=ordinary\n/, 'adapter=lavish\n');
     const artifact = record.slice(prefix.length, -1);
-    if (record === `${prefix}${artifact}\n` && !artifact.includes('\n') && artifact !== bearings && matchesSource(artifact)) {
+    if (record === `${prefix}${artifact}\n` && !artifact.includes('\n') && legacyOrdinary(artifact)) {
       return { ordinary_legacy: true, registeredOrigin: `ordinary-origin=v1\n${digest()}\n${artifact}` };
     }
   } catch {}
@@ -171,21 +172,25 @@ function capturePrompts(toon, raw, tail, projection, path, registry, capability,
   if (projection === 'legacy-assignments-for-handled') {
     Object.assign(result, ordinaryLegacySource(toon.decode, lines, raw, path, registry, capability, result.truncated));
   }
-  const handledEof = forHandled && !result.truncated && partial === '';
-  if (handledEof && (isPollError(toon.decode, lines) || isLegacyEmptyClose(toon.decode, lines))) {
-    result.declared = 0;
-    result.complete = true;
-    return;
+  if (forHandled && !result.truncated) {
+    const envelope = partial === '' ? lines : [...lines, partial];
+    if (isPollError(toon.decode, envelope) || isLegacyEmptyClose(toon.decode, envelope)) {
+      result.declared = 0;
+      result.complete = true;
+      return;
+    }
   }
   const framed = !result.truncated && partial === '' &&
     (!forHandled || lifecycle !== 'missing') && hasEndFrame(toon.decode, lines, lifecycle);
-  if (!result.truncated && /^prompts(?:\[0\]:|: \[\]) *$/.test(partial)) {
+  const header = /^(?:(prompts|feedback)\[(\d+)\](\{[^}]+\})?:|prompts: \[\]) *$/;
+  const finalHeader = header.exec(partial);
+  if (!result.truncated && finalHeader && (finalHeader[2] === '0' || finalHeader[1] === undefined) &&
+      (forHandled || (finalHeader[1] !== 'feedback' && !finalHeader[3]))) {
     lines.push(partial);
     partial = '';
   }
   const promptEof = forHandled && !result.truncated && partial === '';
 
-  const header = /^(?:(prompts|feedback)\[(\d+)\](\{[^}]+\})?:|prompts: \[\]) *$/;
   const contentHeader = /^(?:prompts|feedback)(?:\[|:)/;
   if (forHandled && [...lines, partial].filter(line => contentHeader.test(line)).length > 1) {
     result.ordinary_legacy = false;
@@ -203,6 +208,10 @@ function capturePrompts(toon, raw, tail, projection, path, registry, capability,
       }
       const count = Number(match[2] ?? 0);
       if (!Number.isSafeInteger(count)) break;
+      if (forHandled && count === 0 && match[3] && !/^\{[\w.-]+(?:,[\w.-]+)*\}$/.test(match[3])) {
+        result.ordinary_legacy = false;
+        return;
+      }
       result.kind = match[1] ?? 'prompts';
       result.declared = count;
       const fields = match[3]?.slice(1, -1).split(',');
@@ -339,7 +348,8 @@ if (projection === 'legacy-pending') {
     const [result, resultTail, capability] = records.slice(index, index + 3);
     const mode = capability === 'v1' ? 'assignments-for-handled' : 'legacy-assignments-for-handled';
     try {
-      if (projectAssignments(result, decodeCapture(result, resultTail, mode, registry, capability), true, true) === 0) continue;
+      const capture = decodeCapture(result, resultTail, mode, registry, capability);
+      if (projectAssignments(result, capture, true, true) === 0 && !capture.registeredOrigin) continue;
     } catch {}
     process.stdout.write(`${result}\0`);
   }
