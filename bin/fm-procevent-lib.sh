@@ -451,7 +451,7 @@ fm_procevent_extension_registration_publish_locked() {  # <state> <adapter> <sou
 # extension owner. Sets FM_PROCEVENT_EXTENSION_* on success.
 fm_procevent_extension_registration_load_locked() {  # <state> <source-id>
   local state=$1 id=$2 file adapter_line owner_line schema_line id_line version_line capability_line
-  local package_line binding_line config_line token_line argc_line argv_line extra
+  local package_line binding_line config_line token_line argc_line argv_line _extra
   file="$(fm_procevent_registry_dir "$state")/$id.source"
   [ -f "$file" ] && [ ! -L "$file" ] || return 2
   owner_line=$(sed -n '2p' "$file") || return 2
@@ -471,7 +471,7 @@ fm_procevent_extension_registration_load_locked() {  # <state> <source-id>
       && IFS= read -r token_line \
       && IFS= read -r argc_line \
       && IFS= read -r argv_line \
-      && ! IFS= read -r extra
+      && ! IFS= read -r _extra
   } < "$file" || return 2
   [ "$owner_line" = owner=extension ] || return 2
   [ "$schema_line" = extension_schema=fm-procevent-extension-owner.v1 ] || return 2
@@ -530,7 +530,7 @@ fm_procevent_registration_matches_locked() {  # <state> <adapter> <source-id> <a
 }
 
 fm_procevent_claim_load_locked() {  # <source-id>
-  local claim home pid token identity reg_dir reg_identity terminal state_root state_device state_inode state_owner state_mode extra
+  local claim home pid token identity reg_dir reg_identity terminal state_root state_device state_inode state_owner state_mode _extra
   claim=$(fm_procevent_claim_path "$1")
   [ -f "$claim" ] && [ ! -L "$claim" ] || return 1
   {
@@ -546,7 +546,7 @@ fm_procevent_claim_load_locked() {  # <source-id>
         && IFS= read -r state_inode \
         && IFS= read -r state_owner \
         && IFS= read -r state_mode \
-        && ! IFS= read -r extra
+        && ! IFS= read -r _extra
     else
       state_root=
       state_device=
