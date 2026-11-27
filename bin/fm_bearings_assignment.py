@@ -96,7 +96,7 @@ class LavishCaptures:
         stem = f"{source}.{sequence}"
         adapter = self.read(self.inbox / (stem + ".adapter"), 64)
         result = self.read(self.inbox / (stem + ".result"))
-        if not re.fullmatch(rb"lavish\n(?:assignments=v1\n)?(?:capture-tail=[nsx]{1,4}\n)?", adapter):
+        if not re.fullmatch(rb"lavish\n(?:assignments=(?:v1|ordinary)\n)?(?:capture-tail=[nsx]{1,4}\n)?", adapter):
             raise Unavailable("the durable capture is not owned by Lavish")
         with tempfile.TemporaryDirectory(dir=self.private_directory) as snapshot:
             copy = Path(snapshot) / "snapshot.result"

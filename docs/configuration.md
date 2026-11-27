@@ -340,13 +340,14 @@ Acknowledgement takes the source lock before the protected ledger transaction.
 The trusted chat host displays the publisher's committed action status.
 A publication receipt records delivery to `inbox/new`.
 The handled acknowledgement requires a protected publication receipt, explicit decline, or verified stale result for every request in the complete capture.
-The process-event runner records `assignments=v1` in the saved Lavish adapter metadata for the canonical Bearings board.
+The process-event runner records `assignments=v1` for the originating home's canonical Bearings board and `assignments=ordinary` for verified standard polls of other artifacts.
 A capture with assignments needs a complete response and a protected outcome for every request.
 Acknowledgement also accepts complete prompt blocks with zero assignments and supported empty-close and poll-error envelopes.
 Retained standard Lavish captures without the capability marker use the captured session file bound to the source ID to establish their board of origin.
-If clipping hides the session file, an active standard Lavish registration bound to the same source ID can establish ordinary board identity.
+If clipping hides the session file of an older capture, a matching active registration can establish ordinary board identity, and a successful acknowledgement binds that evidence to the exact capture for future reads.
 A clipped standard capture whose board cannot be established stays pending unless the saved content establishes zero assignments.
 Retained custom Lavish sources and identified ordinary boards keep ordinary acknowledgement for clipped feedback with no visible assignment rows.
+If the Lavish decoder is unavailable during history discovery, legacy markers awaiting classification stay unresolved until the decoder returns.
 Protected preview and publication require a complete capture with assignments.
 Delivery outcomes that cannot be established after a possible installation remain pending.
 

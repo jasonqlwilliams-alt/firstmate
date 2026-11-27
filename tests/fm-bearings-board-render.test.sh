@@ -556,6 +556,10 @@ test_bearings_acknowledgement_corpus() (
         assert_contains "$output" "handled: $id $sequence" "$label did not report acknowledgement"
         assert_present "$marker" "$label did not record acknowledgement"
         ;;
+      repeat)
+        assert_equals 0 "$rc" "$label should remain acknowledged: $output"
+        assert_equals "already-handled: $id $sequence" "$output" "$label lost its acknowledgement"
+        ;;
       protected)
         assert_equals 1 "$rc" "$label should require protected outcomes: $output"
         assert_contains "$output" "trusted chat" "$label did not reach the protected outcome check"
@@ -658,6 +662,12 @@ EOF
   printf '%s\n%s\n%s\n%s' 'session:' '  status: feedback' \
     'prompts[1]{tag,text}:' '  "note","Quoted annotation"' > "$FM_TEST_BOARD_RESPONSE"
   recorded "quoted legacy annotation without final newline" ordinary review $'assignments=v1\n' < "$FM_TEST_BOARD_RESPONSE"
+  printf 'session:\n  status: feedback\nprompts[1]{uid,prompt,selector,tag,text}:\n  1,Ordinary feedback,form,message,Comment' > "$FM_TEST_BOARD_RESPONSE"
+  recorded "tabular bare final field at EOF" ordinary review $'assignments=v1\n' < "$FM_TEST_BOARD_RESPONSE"
+  recorded "tabular bare final field clipped in row" pending review $'assignments=v1\ncapture-tail=xxxx\n' < "$FM_TEST_BOARD_RESPONSE"
+  printf 'session:\n  status: feedback\nprompts[1]:\n  - uid: lineup\n    prompt: Change the lineup\n    selector: form\n    tag: choice\n    text: Apply' > "$FM_TEST_BOARD_RESPONSE"
+  recorded "expanded ordinary choice with final scalar at EOF" ordinary review $'assignments=v1\n' < "$FM_TEST_BOARD_RESPONSE"
+  recorded "expanded ordinary choice clipped in final scalar" pending review $'assignments=v1\ncapture-tail=xxxx\n' < "$FM_TEST_BOARD_RESPONSE"
   printf 'session:\n  file: /review.html\n  status: ended\n  ended_by: user\n' > "$FM_TEST_BOARD_RESPONSE"
   recorded "footerless ended-by-user response" ordinary review $'assignments=v1\n' < "$FM_TEST_BOARD_RESPONSE"
   recorded "clipped empty-close prefix" pending review $'assignments=v1\ncapture-tail=x\n' < "$FM_TEST_BOARD_RESPONSE"
@@ -713,6 +723,8 @@ EOF
     text: Send help
 EOF
   recorded "expanded mixed feedback with clipped footer" pending review $'assignments=v1\ncapture-tail=xxxx\n' < "$FM_HOME/mixed"
+  perl -0777 -pe 'chomp' "$FM_HOME/mixed" > "$FM_HOME/mixed-eof"
+  recorded "expanded assignment with final scalar at EOF" pending review $'assignments=v1\n' < "$FM_HOME/mixed-eof"
   sed -n '/^next_step:/,$p' "$FM_TEST_BOARD_RESPONSE" >> "$FM_HOME/mixed"
   recorded "expanded mixed feedback with assignment and snapshot" protected review $'assignments=v1\n' < "$FM_HOME/mixed"
 
@@ -725,6 +737,8 @@ EOF
 
   framing='prompts[1]{uid,prompt,selector,tag,text}:'
   assignment='  1,"Context data: {\"schema\":\"fm-bearings-assignment.v1\",\"question\":\"export-check\",\"owner\":\"(main)\",\"agent\":\"rakazo\"}",form,choice,Send help'
+  printf 'session:\n  file: %s\n  status: feedback\n%s\n%s' "$board" "$framing" "$assignment" > "$FM_TEST_BOARD_RESPONSE"
+  recorded "tabular assignment with bare final field at EOF" pending "$board_id" "" < "$FM_TEST_BOARD_RESPONSE"
   printf 'session:\n  file: %s\n  status: feedback\n%s\n%s\n' "$board" "$framing" "$assignment" > "$FM_TEST_BOARD_RESPONSE"
   recorded "retained complete assignment row without footer" pending "$board_id" "" < "$FM_TEST_BOARD_RESPONSE"
   printf '%s\n' 'next_step: Review the feedback' >> "$FM_TEST_BOARD_RESPONSE"
@@ -756,11 +770,41 @@ EOF
   assert_equals 'session:' "$(cat "$inbox/$lineup_id.1.result")" "the Lineup cap retained part of the file field"
   assert_not_contains "$(cat "$inbox/$lineup_id.1.adapter")" "assignments=v1" "arbitrary markup opted Lineup into assignment handling"
   expect_outcome "active Lineup clipped before session.file" ordinary "$lineup_id" 1
+  printf 'session:\n' > "$FM_TEST_BOARD_RESPONSE"
+  recorded "legacy Lineup clipped before session.file" ordinary "$lineup_id" $'capture-tail=ssxx\n' < "$FM_TEST_BOARD_RESPONSE"
+  local legacy_lineup_seq=$seq
+  : > "$inbox/$lineup_id.$legacy_lineup_seq.handled"
+  expect_outcome "active clipped Lineup upgrades an older empty marker" repeat "$lineup_id" "$legacy_lineup_seq"
   "$runner" retire "$lineup_id" >/dev/null || fail "could not retire Lineup"
+  expect_outcome "fresh clipped Lineup after retirement" repeat "$lineup_id" 1
+  expect_outcome "legacy clipped Lineup after retirement" repeat "$lineup_id" "$legacy_lineup_seq"
   "$runner" register lavish "$lineup_id" -- "$adapter" poll "$board" >/dev/null || fail "could not register a mismatched poll"
   printf 'session:\n' > "$FM_TEST_BOARD_RESPONSE"
   recorded "clipped poll with mismatched registration identity" pending "$lineup_id" $'capture-tail=ssxx\n' < "$FM_TEST_BOARD_RESPONSE"
+  cp "$inbox/$lineup_id.$legacy_lineup_seq.handled" "$inbox/$lineup_id.$seq.handled"
+  rc=0
+  output=$("$runner" handled "$lineup_id" "$seq" 2>&1) || rc=$?
+  assert_equals 1 "$rc" "a legacy provenance marker accepted different capture coordinates: $output"
+  assert_contains "$output" 'incomplete' "a copied marker did not reach the capture classifier"
+  rm -rf -- "$inbox/.pending"
+  "$runner" list >/dev/null || fail "could not rebuild the Lineup history index"
+  assert_present "$inbox/.pending/.ready-v1" "the Lineup history rebuild did not complete"
+  assert_absent "$inbox/.pending/$lineup_id.1" "history replayed the acknowledged fresh Lineup capture"
+  assert_absent "$inbox/.pending/$lineup_id.$legacy_lineup_seq" "history replayed the acknowledged legacy Lineup capture"
+  assert_present "$inbox/.pending/$lineup_id.$seq" "history trusted a copied provenance marker"
   "$runner" retire "$lineup_id" >/dev/null || fail "could not retire the mismatched poll"
+
+  local namesake="$FM_HOME/bearings-board.html" namesake_id
+  : > "$namesake"
+  namesake_id=$("$adapter" source-id "$namesake") || fail "could not identify the ordinary namesake"
+  "$adapter" arm "$namesake" >/dev/null || fail "could not arm the ordinary namesake"
+  printf 'session:\n  file: %s\n  status: feedback\n%s\n  1,Ordinary feedback,form,message,Comment\n' \
+    "$namesake" "$framing" > "$FM_TEST_BOARD_RESPONSE"
+  FM_PROCEVENT_MAX_OUTPUT_BYTES=9 "$runner" start "$namesake_id" >/dev/null || fail "could not capture the clipped namesake"
+  "$runner" retire "$namesake_id" >/dev/null || fail "could not retire the ordinary namesake"
+  expect_outcome "ordinary namesake clipped and retired before handling" ordinary "$namesake_id" 1
+  printf 'session:\n  file: %s\n  status: feedback\n%s\n' "$namesake" "$framing" > "$FM_TEST_BOARD_RESPONSE"
+  recorded "retained namesake identified by captured path" ordinary "$namesake_id" $'capture-tail=ssxx\n' < "$FM_TEST_BOARD_RESPONSE"
 
   "$adapter" arm "$board" >/dev/null || fail "could not arm the Bearings board"
   printf 'session:\n  file: %s\n  status: feedback\nprompts: []\n' "$board" > "$FM_TEST_BOARD_RESPONSE"
@@ -792,7 +836,7 @@ test_bearings_legacy_scan_skips_unchanged_handled_history() (
   export FM_HOME="$TMP_ROOT/legacy-board-history" FM_STATE_OVERRIDE="$TMP_ROOT/legacy-board-history/state"
   export FM_PROCEVENT_CLAIM_ROOT="$FM_HOME/procevent-claims"
   local runner="$ROOT/bin/fm-procevent.sh"
-  local sid=legacy-review inbox old pending late fakebin output index rc=0
+  local sid=legacy-review inbox old pending late fakebin missing_codec output index rc=0
   fm_test_track_procevent_home "$FM_HOME" "$FM_PROCEVENT_CLAIM_ROOT"
   inbox="$FM_STATE_OVERRIDE/procevent-inbox"
   mkdir -p "$inbox"
@@ -821,19 +865,36 @@ exec "$FM_TEST_REAL_NODE" "$@"
 SH
   chmod +x "$fakebin/node"
   export PATH="$fakebin:$PATH"
+  cp "$old.adapter" "$pending.adapter"
+  cp "$old.result" "$pending.result"
+  mkdir -p "$inbox/.pending"
+  : > "$inbox/.pending/$sid.4"
+  missing_codec=$(fm_fakebin "$FM_HOME/missing-codec")
+  fm_fake_exit0 "$missing_codec" lavish-axi
+  output=$(PATH="$missing_codec:$PATH" "$runner" list) || fail "history listing failed without the Lavish codec"
+  assert_equals 1 "$(wc -l < "$FM_TEST_DECODE_CALLS" | tr -d '[:space:]')" \
+    "cold discovery without the codec relaunched the decoder for historical markers"
+  printf '%s\n' "$output" | grep -Eq "$sid.*[[:blank:]]1$" ||
+    fail "the outage replayed historical markers or hid the unmarked capture: $output"
+  assert_absent "$inbox/.pending/.legacy-checked-assignments" "the outage marked history as classified"
+  assert_present "$inbox/.pending/$sid.4" "the outage removed an unresolved indexed capture"
+  unlink "$inbox/.pending/$sid.4"
+  unlink "$FM_TEST_DECODE_CALLS"
+
   output=$("$runner" list) || fail "could not discover legacy board captures"
   assert_present "$FM_TEST_DECODE_CALLS" "first legacy discovery accepted a marker without decoding"
   assert_equals 1 "$(wc -l < "$FM_TEST_DECODE_CALLS" | tr -d '[:space:]')" \
     "cold discovery needs only one decoder for 3000 ordinary Lavish markers"
-  printf '%s\n' "$output" | grep -Eq "$sid.*[[:blank:]]0$" ||
-    fail "the ordinary historical capture should be acknowledged: $output"
+  printf '%s\n' "$output" | grep -Eq "$sid.*[[:blank:]]1$" ||
+    fail "history recovery should leave only the unmarked capture pending: $output"
   unlink "$FM_TEST_DECODE_CALLS"
 
-  cp "$old.adapter" "$pending.adapter"
-  cp "$old.result" "$pending.result"
+  cp "$old.adapter" "$inbox/offline.1.adapter"
+  cp "$old.result" "$inbox/offline.1.result"
   output=$("$runner" list) || fail "could not discover a later unhandled capture"
   printf '%s\n' "$output" | grep -Eq "$sid.*[[:blank:]]1$" ||
-    fail "the later unhandled capture was skipped: $output"
+    fail "the original unmarked capture was skipped: $output"
+  assert_present "$inbox/.pending/offline.1" "history discovery missed the new offline capture"
   assert_absent "$FM_TEST_DECODE_CALLS" "discovering the new capture decoded acknowledged history again"
 
   cp "$old.adapter" "$late.adapter"

@@ -98,26 +98,40 @@ function isLegacyEmptyClose(decode, lines) {
 
 // A retained standard poll predates assignments=v1. Its file field binds it
 // to its path-derived source, including after the board or registration is gone.
-function isOrdinaryLegacySource(decode, lines, path, registry, truncated) {
+function ordinaryLegacySource(decode, lines, raw, path, registry, capability, truncated) {
   const source = /^(lavish-[a-f0-9]{16})\.\d+\.result$/.exec(basename(path))?.[1];
-  if (!source) return true; // Custom Lavish registrations had no board identity.
+  if (!source) return { ordinary_legacy: true }; // Custom Lavish registrations had no board identity.
   const matchesSource = file => typeof file === 'string' && isAbsolute(file) &&
-    basename(file) !== 'bearings-board.html' &&
     `lavish-${createHash('sha256').update(file).digest('hex').slice(0, 16)}` === source;
   try {
     if (lines[0] === 'session:' && lines[1]?.startsWith('  file: ')) {
-      return matchesSource(decode(lines.slice(0, 2).join('\n'), { strict: true }).session.file);
+      const { file } = decode(lines.slice(0, 2).join('\n'), { strict: true }).session;
+      return { ordinary_legacy: matchesSource(file) && (capability === 'ordinary' || (bearings && file !== bearings)) };
     }
-    if (!truncated || !registry || !lstatSync(registry).isDirectory()) return false;
+    if (!truncated) return {};
+    if (capability === 'ordinary') return { ordinary_legacy: true };
+    if (!bearings) return {};
+    const stem = path.slice(0, -'.result'.length);
+    const marker = `${stem}.handled`;
+    const digest = () => createHash('sha256').update(basename(path)).update('\0')
+      .update(readFileSync(`${stem}.adapter`)).update('\0').update(raw).digest('hex');
+    if (lstatSync(marker, { throwIfNoEntry: false })?.isFile()) {
+      const witness = /^ordinary-origin=v1\n([a-f0-9]{64})\n([^\n]+)\n$/.exec(readFileSync(marker, 'utf8'));
+      if (witness && witness[2] !== bearings && matchesSource(witness[2]) && witness[1] === digest()) {
+        return { ordinary_legacy: true };
+      }
+    }
+    if (!registry || !lstatSync(registry, { throwIfNoEntry: false })?.isDirectory()) return {};
     const registration = join(registry, `${source}.source`);
-    if (!lstatSync(registration).isFile()) return false;
+    if (!lstatSync(registration).isFile()) return {};
     const prefix = `adapter=lavish\nargc=3\nargv:\n${adapter}\npoll\n`;
     const record = readFileSync(registration, 'utf8');
     const artifact = record.slice(prefix.length, -1);
-    return record === `${prefix}${artifact}\n` && !artifact.includes('\n') && matchesSource(artifact);
-  } catch {
-    return false;
-  }
+    if (record === `${prefix}${artifact}\n` && !artifact.includes('\n') && artifact !== bearings && matchesSource(artifact)) {
+      return { ordinary_legacy: true, registeredOrigin: `ordinary-origin=v1\n${digest()}\n${artifact}` };
+    }
+  } catch {}
+  return {};
 }
 
 function legacyProseOnly(kind, columns, line) {
@@ -143,18 +157,20 @@ function captureLifecycle(lines) {
   return 'unknown';
 }
 
-function capturePrompts(toon, raw, tail, projection, path, registry, result) {
+function capturePrompts(toon, raw, tail, projection, path, registry, capability, result) {
+  let text = raw.toString('utf8');
   if (tail.startsWith('n')) {
-    raw += '\n';
+    text += '\n';
     tail = tail.slice(1);
   }
-  const lines = raw.split(/\r?\n/);
+  const lines = text.split(/\r?\n/);
   let partial = lines.pop();
   const lifecycle = captureLifecycle([...lines, partial]);
   const forHandled = projection === 'assignments-for-handled' ||
     projection === 'legacy-assignments-for-handled';
-  result.ordinary_legacy = projection === 'legacy-assignments-for-handled' &&
-    isOrdinaryLegacySource(toon.decode, lines, path, registry, result.truncated);
+  if (projection === 'legacy-assignments-for-handled') {
+    Object.assign(result, ordinaryLegacySource(toon.decode, lines, raw, path, registry, capability, result.truncated));
+  }
   const handledEof = forHandled && !result.truncated && partial === '';
   if (handledEof && (isPollError(toon.decode, lines) || isLegacyEmptyClose(toon.decode, lines))) {
     result.declared = 0;
@@ -226,13 +242,19 @@ function capturePrompts(toon, raw, tail, projection, path, registry, result) {
       }
       if (outerBoundary) break;
       terminated = promptEof || /^\S/.test(partial) || (partial === '' && tail.startsWith('x'));
+      const finalRow = forHandled && !result.truncated && /^ +\S/.test(partial);
       if (fields) {
         if (!result.truncated && (/(?:^  |,)"(?:[^"\\]|\\.)*"$/.test(partial) ||
-            (forHandled && /^  \S/.test(partial) && legacyProseOnly(result.kind, match[3], partial)))) {
+            (finalRow && /^  \S/.test(partial)))) {
           item = [partial];
           record();
           if (forHandled) terminated = true;
         }
+      } else if (finalRow) {
+        if (/^  -(?: |$)/.test(partial)) record();
+        item.push(partial);
+        record();
+        terminated = true;
       } else {
         const spaces = /^ */.exec(partial)[0].length;
         const boundary = 's'.repeat(Math.min(spaces, 3)) + (partial.length > spaces ? 'x' : tail);
@@ -250,10 +272,10 @@ function capturePrompts(toon, raw, tail, projection, path, registry, result) {
   result.complete = framed && (result.kind === null ? rowsComplete : result.prompts_complete);
 }
 
-function decodeCapture(path, tail, projection, registry) {
+function decodeCapture(path, tail, projection, registry, capability) {
   const result = { kind: null, declared: null, rows: [], malformed: 0, complete: false, truncated: !!tail };
   if (!toon) result.error = 'cannot resolve @toon-format/toon from lavish-axi on PATH';
-  else capturePrompts(toon, readFileSync(path, 'utf8'), tail, projection, path, registry, result);
+  else capturePrompts(toon, readFileSync(path), tail, projection, path, registry, capability, result);
   return result;
 }
 
@@ -293,11 +315,14 @@ function projectAssignments(path, capture, forHandled, batch = false) {
     if (forHandled) return 3;
   }
   if (batch) return assignments.length ? 1 : 0;
+  if (recordOrigin === 'record-origin' && !assignments.length && capture.ordinary_legacy && capture.registeredOrigin) {
+    process.stdout.write(`${capture.registeredOrigin}\n`);
+  }
   for (const assignment of assignments) process.stdout.write(`${JSON.stringify(assignment)}\n`);
   return 0;
 }
 
-const [lavish, adapter, projection, path, tail, registry] = process.argv.slice(2);
+const [lavish, adapter, bearings, projection, path, tail, registry, capability, recordOrigin] = process.argv.slice(2);
 let toon;
 try {
   const modulePath = resolveInstalledToon(lavish);
@@ -308,17 +333,18 @@ try {
 
 if (projection === 'legacy-pending') {
   const records = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(0)).split('\0');
+  if (!toon) process.exit(4);
   if (records.length % 3 !== 1 || records.at(-1) !== '') process.exit(1);
   for (let index = 0; index < records.length - 1; index += 3) {
     const [result, resultTail, capability] = records.slice(index, index + 3);
     const mode = capability === 'v1' ? 'assignments-for-handled' : 'legacy-assignments-for-handled';
     try {
-      if (projectAssignments(result, decodeCapture(result, resultTail, mode, registry), true, true) === 0) continue;
+      if (projectAssignments(result, decodeCapture(result, resultTail, mode, registry, capability), true, true) === 0) continue;
     } catch {}
     process.stdout.write(`${result}\0`);
   }
 } else {
-  const capture = decodeCapture(path, tail, projection, registry);
+  const capture = decodeCapture(path, tail, projection, registry, capability);
   if (projection.endsWith('assignments-for-handled') || projection === 'assignments') {
     process.exitCode = projectAssignments(path, capture, projection !== 'assignments');
   } else {

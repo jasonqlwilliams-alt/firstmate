@@ -733,7 +733,8 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(host.ack()["marker"], "already-handled")
 
         second = current / (SOURCE + ".2.result")
-        second.with_suffix(".adapter").write_bytes(adapter.read_bytes())
+        second_adapter = b"lavish\nassignments=ordinary\n"
+        second.with_suffix(".adapter").write_bytes(second_adapter)
         complete = result.read_text()
         second.write_text(complete)
         preview = host.publisher.preview(SURFACE, host.origin, SOURCE, 2, 1, inbox=str(current))
@@ -757,7 +758,7 @@ class PublisherTests(unittest.TestCase):
                     host.publisher.display_preview(SURFACE, host.origin, request)
                 with self.assertRaises(Unavailable):
                     host.publish(request)
-                capture_digest = hashlib.sha256(adapter.read_bytes() + b"\x00" + second.read_bytes()).hexdigest()
+                capture_digest = hashlib.sha256(second_adapter + b"\x00" + second.read_bytes()).hexdigest()
                 with self.assertRaises(Unavailable):
                     host.publisher.acknowledge(host.origin, SOURCE, 2, capture_digest, inbox=str(current))
                 self.assertEqual(host.packets(), [])

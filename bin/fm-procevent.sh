@@ -245,9 +245,17 @@ fi
 
 adapter_script() { printf '%s/bin/fm-procevent-%s.sh\n' "$FM_ROOT" "$1"; }
 
-lavish_assignment_board() {
-  [ "$#" -eq 3 ] && [ "$1" = "$SCRIPT_DIR/fm-procevent-lavish.sh" ] && [ "$2" = poll ] &&
-    [ "${3##*/}" = bearings-board.html ]
+lavish_capture_capability() {
+  local id=$1 bearings source
+  shift
+  [ "$#" -eq 3 ] && [ "$1" = "$SCRIPT_DIR/fm-procevent-lavish.sh" ] && [ "$2" = poll ] || return 0
+  bearings=$(fm_procevent_lavish_bearings_path) || return 0
+  if [ "$3" = "$bearings" ]; then
+    printf 'v1\n'
+  elif [[ "$3" = /* && "$id" =~ ^lavish-[a-f0-9]{16}$ ]]; then
+    source=$(fm_procevent_lavish_source_id "$3") || return 0
+    [ "$source" != "$id" ] || printf 'ordinary\n'
+  fi
 }
 
 extension_lifecycle_lock_acquire() {
@@ -913,8 +921,8 @@ EOF
       FM_PROCEVENT_CAPTURE_RESERVATION_SILENT=$reservation_silent
     fi
   else
-    if [ "$adapter" = lavish ] && lavish_assignment_board "${ARGV[@]}"; then
-      capture_assignments=v1
+    if [ "$adapter" = lavish ]; then
+      capture_assignments=$(lavish_capture_capability "$id" "${ARGV[@]}")
     fi
     [ ! -e "$out" ] && [ ! -L "$out" ] || {
       fm_procevent_source_lock_release "$id"

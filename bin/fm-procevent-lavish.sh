@@ -149,11 +149,7 @@ cmd_source_id() {
   real=$(perl -MCwd=realpath -e '$p = realpath($ARGV[0]); defined($p) or exit 1; print "$p\n"' "$artifact" 2>/dev/null) \
     || die "cannot resolve the artifact path: $artifact"
   [ -f "$real" ] || die "artifact does not exist: $artifact"
-  if command -v shasum >/dev/null 2>&1; then
-    printf 'lavish-%s\n' "$(printf '%s' "$real" | shasum -a 256 | awk '{print substr($1,1,16)}')"
-  else
-    printf 'lavish-%s\n' "$(printf '%s' "$real" | sha256sum | awk '{print substr($1,1,16)}')"
-  fi
+  fm_procevent_lavish_source_id "$real"
 }
 
 cmd_arm() {
@@ -391,11 +387,12 @@ cmd_silent() {
 
 
 run_lavish_decoder() {
-  local lavish
+  local lavish bearings=''
   lavish=$(command -v lavish-axi) || lavish=''
   command -v node >/dev/null 2>&1 || return 127
+  case "$1" in legacy-*) bearings=$(fm_procevent_lavish_bearings_path) || bearings='' ;; esac
   node --no-global-search-paths --experimental-import-meta-resolve "$SCRIPT_DIR/fm-procevent-lavish-decode.mjs" \
-    "$lavish" "$SCRIPT_DIR/fm-procevent-lavish.sh" "$@"
+    "$lavish" "$SCRIPT_DIR/fm-procevent-lavish.sh" "$bearings" "$@"
 }
 
 decode_lavish_capture() {
@@ -408,11 +405,14 @@ decode_lavish_capture() {
 }
 
 cmd_assignments() {
-  local projection=$1 file=${2-} registry=${3-} rc=0 tail=''
+  local projection=$1 file=${2-} registry=${3-} rc=0 tail='' capability=''
   [ -n "$file" ] || usage
   [ -f "$file" ] && [ ! -L "$file" ] || die "result file does not exist: $file"
-  if fm_procevent_result_owner_load "$file"; then tail=$FM_PROCEVENT_RESULT_CAPTURE_TAIL; fi
-  run_lavish_decoder "$projection" "$file" "$tail" "$registry" || rc=$?
+  if fm_procevent_result_owner_load "$file"; then
+    tail=$FM_PROCEVENT_RESULT_CAPTURE_TAIL
+    capability=$FM_PROCEVENT_RESULT_ASSIGNMENTS
+  fi
+  run_lavish_decoder "$projection" "$file" "$tail" "$registry" "$capability" "${4-}" || rc=$?
   case "$rc" in
     0|3) return "$rc" ;;
     4) return 1 ;;
@@ -424,6 +424,10 @@ cmd_assignments() {
 cmd_legacy_pending() {
   local registry=$1 first
   IFS= read -r -d '' first || return 0
+  if ! command -v node >/dev/null 2>&1; then
+    cat >/dev/null
+    return 4
+  fi
   { printf '%s\0' "$first"; cat; } | run_lavish_decoder legacy-pending '' '' "$registry"
 }
 
