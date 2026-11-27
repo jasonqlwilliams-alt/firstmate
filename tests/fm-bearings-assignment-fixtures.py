@@ -15,7 +15,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from fm_bearings_assignment import (
-    REGRESSIONS, EnablementStore, LavishCaptures, Publisher, SupervisorEndpoint, TasksAxiBacklog,
+    EnablementStore, LavishCaptures, Publisher, SupervisorEndpoint, TasksAxiBacklog,
     Unavailable, digest, encode, open_destination, tasks_axi_barrier,
 )
 
@@ -24,6 +24,7 @@ sys.argv[1:] = []
 TASKS_AXI = shutil.which("tasks-axi")
 SURFACE = "protected-fixture"
 SOURCE = "lavish-fixture"
+ROLLOUT_PROPERTIES = ("confirmation", "exact-request", "owner-barrier", "publication", "handled")
 
 
 class FixtureHost:
@@ -57,23 +58,29 @@ class FixtureHost:
         (private / "bindings").mkdir(mode=0o700)
         (private / "evidence").mkdir(mode=0o700)
         self.enablement = EnablementStore(private)
-        scope = {"surface": SURFACE, "origin": self.origin, "owner": "owner"}
+        self.enablement_file = self.install_binding(SURFACE)
+        self.publisher = Publisher(private / "ledger.sqlite", self)
+
+    def write_evidence(self, payload):
+        signature = digest(payload)
+        path = self.enablement.directory / "evidence" / (signature + ".json")
+        path.write_bytes(encode(payload))
+        return signature
+
+    def install_binding(self, surface):
+        scope = {"surface": surface, "origin": self.origin, "owner": "owner"}
         binding = {"schema": "fm-bearings-assignment-enablement.v1", **scope}
         for axis in ("surface_evidence", "owner_evidence"):
             binding[axis] = {}
-            for name in REGRESSIONS:
-                payload = {
+            for name in ROLLOUT_PROPERTIES:
+                binding[axis][name] = self.write_evidence({
                     "schema": "fm-bearings-assignment-verification.v1", "scope": scope,
                     "axis": axis, "property": name, "passed": True,
-                }
-                signature = digest(payload)
-                self.evidence_file = private / "evidence" / (signature + ".json")
-                self.evidence_file.write_bytes(encode(payload))
-                binding[axis][name] = signature
-        key = digest([SURFACE, self.origin, "owner"])
-        self.enablement_file = private / "bindings" / (key + ".json")
-        self.enablement_file.write_bytes(encode(binding))
-        self.publisher = Publisher(private / "ledger.sqlite", self)
+                })
+        key = digest([surface, self.origin, "owner"])
+        path = self.enablement.directory / "bindings" / (key + ".json")
+        path.write_bytes(encode(binding))
+        return path
 
     def mutate(self, *arguments, check=True):
         env = {**os.environ, "FM_HOME": str(self.owner.parent), "FM_DATA_OVERRIDE": str(self.owner)}
@@ -192,11 +199,6 @@ class PublisherTests(unittest.TestCase):
         with self.assertRaises(Unavailable):
             host.preview()
         host.enablement_file.write_bytes(binding)
-        evidence = host.evidence_file.read_bytes()
-        host.evidence_file.unlink()
-        with self.assertRaises(Unavailable):
-            host.preview()
-        host.evidence_file.write_bytes(evidence)
         draft = host.preview()
         request = draft["request"]
         self.assertEqual(host.packets(), [])
@@ -221,6 +223,41 @@ class PublisherTests(unittest.TestCase):
             record = json.loads(ledger.execute("SELECT decision FROM requests").fetchone()[0])
         self.assertEqual(record["principal"], "authenticated-operator")
         self.assertEqual(record["interaction"], "chat-" + request)
+
+    def test_rollout_requires_every_property_at_both_scopes(self):
+        host = self.host
+        original = host.enablement_file.read_bytes()
+        for axis in ("surface_evidence", "owner_evidence"):
+            for name in ROLLOUT_PROPERTIES:
+                binding = json.loads(original)
+                signature = binding[axis].pop(name)
+                with self.subTest(axis=axis, property=name, problem="missing requirement"):
+                    host.enablement_file.write_bytes(encode(binding))
+                    with self.assertRaises(Unavailable):
+                        host.preview()
+
+                path = host.enablement.directory / "evidence" / (signature + ".json")
+                evidence = path.read_bytes()
+                with self.subTest(axis=axis, property=name, problem="missing evidence"):
+                    host.enablement_file.write_bytes(original)
+                    path.unlink()
+                    try:
+                        with self.assertRaises(Unavailable):
+                            host.preview()
+                    finally:
+                        path.write_bytes(evidence)
+
+                for coordinate in ("surface", "origin", "owner"):
+                    with self.subTest(axis=axis, property=name, wrong_scope=coordinate):
+                        elsewhere = json.loads(evidence)
+                        elsewhere["scope"][coordinate] = "another-" + coordinate
+                        binding[axis][name] = host.write_evidence(elsewhere)
+                        host.enablement_file.write_bytes(encode(binding))
+                        with self.assertRaises(Unavailable):
+                            host.preview()
+        host.enablement_file.write_bytes(original)
+        self.assertEqual(host.preview()["outcome"], "awaiting-confirmation")
+        self.assertEqual(host.packets(), [])
 
     def test_identical_positions_need_separate_decisions(self):
         host = self.host
@@ -283,6 +320,61 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(result["outcome"], "stale")
         self.assertIn("role is no longer eligible", result["reason"])
         self.assertEqual(self.host.packets(), [])
+
+    def test_eligible_repreview_replaces_a_stale_request_with_identical_fields(self):
+        host = self.host
+        original = host.preview()
+        old = original["request"]
+        host.decision(old)
+        host.permitted = False
+        self.assertEqual(host.publish(old)["outcome"], "stale")
+
+        host.permitted = True
+        reissued = host.preview()
+        fresh = reissued["request"]
+        self.assertNotEqual(fresh, old)
+        self.assertEqual(reissued["outcome"], "awaiting-confirmation")
+        for preview in (original, reissued):
+            del preview["draft"]["preview"]
+        self.assertEqual(original["draft"], reissued["draft"])
+        with self.assertRaises(Unavailable):
+            host.publish(old)
+        with self.assertRaises(Unavailable):
+            host.publish(fresh)
+        with self.assertRaises(Unavailable):
+            host.ack()
+        self.assertEqual(host.packets(), [])
+        host.decision(fresh)
+        self.assertEqual(host.publish(fresh)["outcome"], "published")
+        self.assertEqual(host.ack()["marker"], "handled")
+
+    def test_settled_and_uncertain_drafts_stay_private_across_surfaces(self):
+        for outcome in ("declined", "published", "indeterminate"):
+            with self.subTest(outcome=outcome):
+                host = FixtureHost(self.host.directory / outcome)
+                request = host.preview()["request"]
+                host.decision(request, "decline" if outcome == "declined" else "confirm")
+                if outcome == "published":
+                    host.publish(request)
+                elif outcome == "indeterminate":
+                    def interrupted(packet_id):
+                        (host.inbox / (packet_id + ".md")).unlink()
+                        raise OSError("commit interrupted")
+                    host.on_install = interrupted
+                    with self.assertRaises(OSError):
+                        host.publish(request)
+
+                self.assertEqual(host.preview()["outcome"], outcome)
+                other = "second-surface"
+                host.install_binding(other)
+                host.enablement_file.unlink()
+                with self.assertRaisesRegex(Unavailable, "different surface"):
+                    host.publisher.preview(other, host.origin, SOURCE, 1, 1)
+                if outcome == "indeterminate":
+                    with self.assertRaises(Unavailable):
+                        host.ack()
+                else:
+                    self.assertEqual(host.ack()["marker"], "handled")
 
     def test_changed_destination(self):
         request = self.confirmed()

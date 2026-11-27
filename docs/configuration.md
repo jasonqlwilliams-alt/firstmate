@@ -296,8 +296,10 @@ Charted Next helper requests use the same Packet Router transport through [Beari
 
 ## Bearings assignment routing
 
-Routing is disabled by default for every chat surface and backlog owner.
+Routing is unavailable on every chat surface and backlog owner in this release.
 The Bearings board can capture a request while routing is unavailable.
+Firstmate ships the protected publisher interface and acknowledgement checks in this release.
+The first runnable trusted chat host is separate follow-up work.
 An enabled surface and owner need a separately deployed protected publisher with a root-owned endpoint record bound to the originating home.
 The publisher's enablement record binds the surface, originating home, and owner to their respective verification evidence for authenticated confirmation, exact request binding, the owner write barrier, publication, and acknowledgement.
 The supervisor client uses locally authenticated Unix socket peer credentials to identify the protected publisher and supports only preview, publish, status, and capture acknowledgement operations.
@@ -310,7 +312,7 @@ Each enabled owner must provide a current authoritative backlog and destination 
 Cache-only, uncoordinated, and unavailable owners are ineligible for enablement.
 For remote owners the protected operation must run on the owner side with both the barrier and verified destination available for the entire commit.
 
-The protected host integration is provided by `bin/fm_bearings_assignment.py`.
+The protected host interface is provided by `bin/fm_bearings_assignment.py`.
 Its enablement store reads versioned, scope-bound records and verifies the actual content of each referenced evidence file.
 The host supplies capture reads, the same source lock used by the process-event runner, the protected marker commit, and verification evidence owned independently of the model.
 It must preserve the immutability of each durable capture generation.
@@ -318,7 +320,9 @@ The runner's capture digest covers the adapter sidecar bytes, one NUL byte, and 
 It also supplies the owner-local backlog and routing adapter holding verified roster and destination state stable across commit.
 When the Markdown adapter is used, all writers must honor the canonical tasks-axi writer lock, including routine commands, lifecycle transitions, handoff, dependencies, and any stale-lock recovery.
 Use owner-local permission controls for unmanaged writers and manual editing.
-The Markdown adapter uses the backing file revision as the task generation, so a write to the same backlog requires a new preview.
+The Markdown fixture adapter uses the backing file revision, so any write to that backlog invalidates a preview.
+A task deleted and recreated on the same day can have identical Markdown and identical `tasks-axi show --full` output.
+Markdown owner rollout requires a durable task generation that detects that recreation without invalidating previews after unrelated writes.
 The publisher takes its own publication serialization before the backlog writer barrier and takes no task control or metadata locks while the barrier is held.
 Acknowledgement takes the source lock before the protected ledger transaction.
 
@@ -326,7 +330,6 @@ The trusted chat host displays the publisher's committed action status.
 A publication receipt records delivery to `inbox/new`.
 The handled acknowledgement requires a protected publication receipt, explicit decline, or verified stale result for every request in the complete capture.
 Delivery outcomes that cannot be established after a possible installation remain pending.
-Firstmate ships the protected host interface and refuses routing until a verified host deployment supplies it.
 
 ## Bearings detail canvas export (config/bearings-canvas-dir)
 

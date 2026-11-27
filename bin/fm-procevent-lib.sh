@@ -1229,16 +1229,28 @@ fm_procevent_handled_marker() {
   printf '%s/%s.%s.handled\n' "$(fm_procevent_inbox_dir "$1")" "$2" "$3"
 }
 
-fm_procevent_bearings_assignments() {  # <result> <id>
-  local result=$1 id=$2 tools board board_id owner
+fm_procevent_lavish_path_id() {  # <canonical-artifact-path>
+  perl -MDigest::SHA=sha256_hex -e 'print "lavish-", substr(sha256_hex($ARGV[0]), 0, 16), "\n"' "$1"
+}
+
+fm_procevent_bearings_handled_proof() {  # <result> <id> <seq> [is-handled|handled]
+  local result=$1 id=$2 tools board real board_id owner assignments digest mode=${4:-is-handled}
   [[ "$id" =~ ^lavish-[0-9a-f]{16}$ ]] || return 0
   [ -f "$result" ] && [ ! -L "$result" ] || return 0
   tools=$(dirname "${BASH_SOURCE[0]}")
   board=$(FM_HOME="${FM_HOME:-$tools/..}" "$tools/fm-bearings-board.sh" path) || return 1
-  board_id=$("$tools/fm-procevent-lavish.sh" source-id "$board" --allow-missing 2>/dev/null) || board_id=''
-  if [ "$id" != "$board_id" ] && ! LC_ALL=C grep -Fq 'fm-bearings-assignment.v1' "$result"; then
-    return 0
-  fi
+  real=$(perl -MCwd=realpath -MFile::Basename=dirname,basename -e '
+    my ($board) = @ARGV;
+    if (-f $board) {
+      my $path = realpath($board) // exit 1;
+      print $path;
+    } elsif (!-e $board && !-l $board) {
+      my $parent = realpath(dirname($board)) // exit 1;
+      print "$parent/", basename($board);
+    } else { exit 1 }
+  ' "$board") || return 0
+  board_id=$(fm_procevent_lavish_path_id "$real") || return 1
+  [ "$id" = "$board_id" ] || return 0
   owner=$(fm_procevent_result_adapter "$result") || {
     printf 'error: cannot verify the Bearings capture adapter: %s\n' "$id" >&2
     return 1
@@ -1247,15 +1259,8 @@ fm_procevent_bearings_assignments() {  # <result> <id>
     printf 'error: Bearings feedback has an unexpected capture adapter: %s\n' "$id" >&2
     return 1
   }
-  "$tools/fm-procevent-lavish.sh" assignments-complete "$result"
-}
-
-fm_procevent_bearings_handled_proof() {  # <result> <id> <seq> [is-handled|handled]
-  local result=$1 id=$2 tools assignments digest mode=${4:-is-handled}
-  [[ "$id" =~ ^lavish-[0-9a-f]{16}$ ]] || return 0
-  assignments=$(fm_procevent_bearings_assignments "$result" "$id") || return 1
+  assignments=$("$tools/fm-procevent-lavish.sh" assignments-for-handled "$result") || return 1
   [ -n "$assignments" ] || return 0
-  tools=$(dirname "${BASH_SOURCE[0]}")
   digest=$(
     { cat "${result%.result}.adapter" && printf '\0' && cat "$result"; } \
       | perl -MDigest::SHA -e 'print Digest::SHA->new(256)->addfile(*STDIN)->hexdigest'

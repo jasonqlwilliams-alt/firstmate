@@ -92,7 +92,7 @@ class LavishCaptures:
             copy = Path(snapshot) / "snapshot.result"
             copy.write_bytes(result)
             copy.with_suffix(".adapter").write_bytes(adapter)
-            projection = self.decode(copy, "assignments-complete")
+            projection = self.decode(copy, "assignments-for-handled")
             complete = projection.returncode == 0
             if projection.returncode == 3:
                 projection = self.decode(copy, "assignments")
@@ -276,6 +276,7 @@ class Publisher:
                 raise Unavailable("capture is already acknowledged")
             current = self.current(db, slot)
             if current is not None and (current["attempt"] or current["outcome"] in {"published", "declined"}):
+                self.scoped_draft(current, surface, origin)
                 return self.result(current, include_draft=True)
             with self.host.owning_backlog(binding) as backlog:
                 snapshot = backlog.read(task, role)
@@ -285,7 +286,7 @@ class Publisher:
             if current is not None:
                 previous = json.loads(current["draft"])
                 previous.pop("preview")
-                if draft == previous:
+                if draft == previous and (current["outcome"] != "stale" or not snapshot["eligible"]):
                     return self.result(current, include_draft=True)
             draft["preview"] = os.urandom(16).hex()
             request = digest(draft)
@@ -337,11 +338,16 @@ class Publisher:
             raise Unavailable("unknown assignment request")
         return row
 
-    def authorized_request(self, db, request, surface, origin):
-        row = self.lookup(db, request)
+    @staticmethod
+    def scoped_draft(row, surface, origin):
         draft = json.loads(row["draft"])
         if (draft["surface"], draft["origin"]) != (surface, origin):
             raise Unavailable("request belongs to a different surface or originating home")
+        return draft
+
+    def authorized_request(self, db, request, surface, origin):
+        row = self.lookup(db, request)
+        draft = self.scoped_draft(row, surface, origin)
         if self.current(db, row["slot"])["id"] != request:
             raise Unavailable("preview was superseded")
         return row, draft

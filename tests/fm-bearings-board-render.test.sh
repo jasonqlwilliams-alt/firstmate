@@ -345,7 +345,7 @@ test_charted_helper_wake_requires_explicit_resolution() (
   fm_test_require_lavish_codec "Bearings helper wake acknowledgement" || return 0
   export FM_HOME="$TMP_ROOT/helper-wake" FM_STATE_OVERRIDE="$TMP_ROOT/helper-wake/state"
   export FM_PROCEVENT_CLAIM_ROOT="$FM_HOME/procevent-claims"
-  local board sid capture result output rc=0
+  local board sid capture result output other_artifact other_sid other_capture digest rc=0
   local runner="$ROOT/bin/fm-procevent.sh" adapter="$ROOT/bin/fm-procevent-lavish.sh"
   fm_test_track_procevent_home "$FM_HOME" "$FM_PROCEVENT_CLAIM_ROOT"
   mkdir -p "$FM_HOME/.lavish" "$FM_STATE_OVERRIDE"
@@ -380,7 +380,7 @@ EOF
 
   rc=0
   output=$("$runner" handled "$sid" 1 --assignments-resolved 2>&1) || rc=$?
-  assert_equals 1 "$rc" "the legacy flag bypassed protected resolution: $output"
+  assert_equals 2 "$rc" "the handled command still accepted the obsolete flag: $output"
   assert_absent "${result%.result}.handled" "the legacy flag created a handled marker"
 
   rc=0
@@ -407,13 +407,27 @@ EOF
   output=$("$runner" list)
   printf '%s\n' "$output" | grep -Eq "$sid.*[[:blank:]]1$" ||
     fail "the pending workset omitted the legacy marker: $output"
-  rc=0
-  output=$("$runner" sweep-home --preflight 2>&1) || rc=$?
-  assert_equals 1 "$rc" "home retirement accepted a legacy assignment marker: $output"
+  assert_equals "sweep preflight: ready" "$("$runner" sweep-home --preflight)" \
+    "pending Bearings feedback blocked home retirement"
+  printf 'malformed extension record\n' > "${result%.result}.extension"
+  chmod 600 "${result%.result}.extension"
+  printf -v digest 'sha256:%064d' 0
+  assert_equals "binding retirement preflight: ready" "$("$runner" binding-retirement-preflight "$digest")" \
+    "extension retirement inspected the ownership record of a marked result"
+  rm -- "${result%.result}.extension"
 
-  printf 'session:\n  status: feedback\nprompts: []\nnext_step: Review the feedback\n' > "$capture"
+  cat > "$capture" <<'EOF'
+session:
+  status: feedback
+prompts[1]{uid,prompt,selector,tag,text}:
+  1,"Ordinary feedback",form,message,Comment
+EOF
+  printf 'next_step: "cut off' >> "$capture"
   "$runner" start "$sid" >/dev/null || fail "could not capture ordinary board feedback"
-  assert_equals "handled: $sid 2" "$("$runner" handled "$sid" 2)" "ordinary board feedback needs no explicit resolution"
+  rc=0
+  output=$("$adapter" read "$FM_STATE_OVERRIDE/procevent-inbox/$sid.2.result") || rc=$?
+  assert_equals 3 "$rc" "the ordinary capture footer should be incomplete: $output"
+  assert_equals "handled: $sid 2" "$("$runner" handled "$sid" 2)" "a complete ordinary prompt block needs no footer"
   assert_equals "already-handled: $sid 2" "$("$runner" handled "$sid" 2)" "ordinary acknowledgement was not idempotent"
   cat > "$capture" <<'EOF'
 session:
@@ -432,13 +446,39 @@ EOF
   assert_equals 1 "$rc" "mixed feedback bypassed the assignment check: $output"
   assert_absent "${result%.result}.handled" "mixed feedback gained a marker before its assignment outcome"
 
+  other_artifact="$FM_HOME/.lavish/unrelated.html"
+  other_capture="$FM_HOME/unrelated-response"
+  : > "$other_artifact"
+  other_sid=$("$adapter" source-id "$other_artifact") || fail "could not identify an unrelated source"
+  sed '/^next_step:/d' "$capture" > "$other_capture"
+  printf 'next_step: "cut off' >> "$other_capture"
+  "$runner" register lavish "$other_sid" -- /bin/cat "$other_capture" >/dev/null ||
+    fail "could not register unrelated feedback"
+  "$runner" start "$other_sid" >/dev/null || fail "could not capture unrelated feedback"
+  assert_equals "handled: $other_sid 1" "$("$runner" handled "$other_sid" 1)" \
+    "quoted assignment data made an unrelated Lavish capture subject to Bearings acknowledgement"
+  cp "$other_capture" "$capture"
+  "$runner" start "$sid" >/dev/null || fail "could not capture feedback with an incomplete assignment footer"
+  rc=0
+  output=$("$runner" handled "$sid" 4 2>&1) || rc=$?
+  assert_equals 1 "$rc" "an incomplete assignment capture was acknowledged: $output"
+  assert_contains "$output" "incomplete" "the assignment capture footer should be incomplete"
+  assert_absent "$FM_STATE_OVERRIDE/procevent-inbox/$sid.4.handled" "an incomplete assignment capture gained a marker"
+
   printf 'session:\n  status: feedback\nprompts[2]{uid,prompt,selector,tag,text}:\n' > "$capture"
   "$runner" start "$sid" >/dev/null || fail "could not capture incomplete feedback"
   rm -f -- "$board"
   rc=0
-  output=$("$runner" handled "$sid" 4 --assignments-resolved 2>&1) || rc=$?
+  output=$("$adapter" source-id "$board" --allow-missing 2>&1) || rc=$?
+  assert_equals 2 "$rc" "the generic source-id command still accepted the obsolete option: $output"
+  rc=0
+  output=$("$adapter" source-id "$board" 2>&1) || rc=$?
+  assert_equals 1 "$rc" "the generic source-id command accepted a missing artifact: $output"
+  rc=0
+  output=$("$runner" handled "$sid" 5 2>&1) || rc=$?
   assert_equals 1 "$rc" "a missing board let incomplete feedback bypass the gate: $output"
   assert_contains "$output" "incomplete" "the incomplete capture had no explanation"
+  assert_absent "$FM_STATE_OVERRIDE/procevent-inbox/$sid.5.handled" "unknown board prompts gained a marker"
   pass "Bearings helper wakes reject the legacy flag and marker while ordinary feedback remains idempotent"
 )
 
@@ -969,7 +1009,7 @@ test_charted_next_reads_newest_filed_first
 test_charted_rows_without_a_filed_date_follow_the_dated_rows_in_payload_order
 test_charted_next_sorts_four_labeled_tiers_and_keeps_warnings_unranked
 test_charted_next_assigns_only_a_roster_agent_through_the_supervised_answer_path
-test_charted_helper_wake_requires_explicit_resolution
+test_charted_helper_wake_requires_explicit_resolution || exit 1
 test_incomplete_lavish_rows_do_not_reach_choice_intake
 test_feedback_requires_a_declared_prompt_block
 test_a_warning_row_reads_as_a_repair_not_as_queued_work

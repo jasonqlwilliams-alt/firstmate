@@ -179,17 +179,20 @@ bin/fm-doc-audience-check.sh
 ## Protected Bearings assignment fixtures
 
 Verified on 2026-11-27 UTC on Linux 6.18.58.1 WSL2 with Python 3.14.7, tasks-axi 0.2.5, and Lavish 0.1.46's codec.
-The publisher suite uses the real tasks-axi wrapper against a disposable backlog and verifies write-barrier ordering, exact confirmation, packet recovery, and the protected handled marker.
-On a host with mapped user namespaces, it also uses separate kernel principals to exercise the supervisor socket and prove the caller cannot write the fixture inbox, routing parent, or ledger.
+The publisher suite uses the real tasks-axi wrapper against a disposable backlog and verifies write-barrier ordering, exact request binding at the publisher, packet recovery, and the protected marker writer.
+Its fixture supplies decisions through the host interface.
+On a host with mapped user namespaces, it also uses separate kernel principals to exercise the supervisor socket and check that the caller cannot write the fixture inbox, routing parent, or ledger.
+The board-render suite exercises public `fm-procevent.sh handled` for ordinary feedback and refusal of unconfirmed requests.
 
 ```text
-$ bin/fm-test-run.sh --jobs 1 tests/fm-bearings-assignment.test.sh
-Ran 17 tests
+$ bin/fm-test-run.sh --jobs 1 tests/fm-bearings-assignment.test.sh tests/fm-bearings-board-render.test.sh tests/fm-test-run.test.sh
+Ran 20 tests
 OK
 ok - separate principals prevent copied decisions and direct writes while the owner can publish
 ```
 
-Use [Bearings assignment routing](../configuration.md#bearings-assignment-routing) for the additional verification required by an individual live chat deployment and backlog owner.
+Live authentication and successful end-to-end acknowledgement through a runnable trusted chat host are separate deployment checks.
+See [Bearings assignment routing](../configuration.md#bearings-assignment-routing).
 
 ## Harness and session-provider review
 

@@ -168,14 +168,9 @@ Route the remaining board actions yourself:
 
 #### Charted Next helper requests
 
-Treat the board submission as a request to open an action in the trusted chat host.
-Request a preview through `bin/fm-bearings-assignment.py` using the capture's source, sequence, and one-based assignment position.
-The trusted chat host presents the saved draft and accepts an explicit confirm or decline for that draft.
-Leave the capture pending when the protected endpoint or authenticated chat action is unavailable and report the reason.
-After the trusted action records confirmation, invoke the publisher with the request ID.
-Use the host's recorded action status for publication and acknowledgement.
-The helper's response is input for Firstmate to verify against the task's existing gates.
-The assignment and the response carry no authority to close or release a hold, change prerequisites, or dispatch the task.
+Assignment routing is unavailable on every chat surface and backlog owner in this release.
+Leave helper requests pending and report that routing is unavailable.
+See [Bearings assignment routing](../../../docs/configuration.md#bearings-assignment-routing) for the trusted host and owner requirements.
 
 #### Acknowledge the board wake
 

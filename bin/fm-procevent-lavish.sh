@@ -9,9 +9,9 @@
 #   fm-procevent-lavish.sh answers <result-file>
 #   fm-procevent-lavish.sh reconciles <result-file>
 #   fm-procevent-lavish.sh assignments <result-file>
-#   fm-procevent-lavish.sh assignments-complete <result-file>
+#   fm-procevent-lavish.sh assignments-for-handled <result-file>
 #   fm-procevent-lavish.sh read <result-file>
-#   fm-procevent-lavish.sh source-id <artifact.html> [--allow-missing]
+#   fm-procevent-lavish.sh source-id <artifact.html>
 #   fm-procevent-lavish.sh retire <artifact.html>
 #   fm-procevent-lavish.sh poll <artifact.html>
 #
@@ -82,8 +82,8 @@
 # in capture order, including recoverable requests from incomplete captures.
 # It exits 0 after decoding, with a warning on stderr for incomplete captures,
 # or 1 on a capture or decoder error. Use `read` for the completeness verdict.
-# `assignments-complete` uses the same projection but exits 3 for any
-# incomplete capture and emits no rows in that case.
+# `assignments-for-handled` exits 3 without emitting rows if an incomplete
+# capture has assignments or its prompt block is incomplete.
 # The fm-bearings-assignment.v1 context contains `question` (task id), `owner`
 # (non-blank home string), and `agent` (Packet Router role id). Both ids are
 # ASCII slugs of 1-128 characters. This command feeds neither hold intake.
@@ -139,26 +139,13 @@ usage() { awk 'NR > 1 && !/^#/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "${BA
 # session on the realpath of the artifact, so two names for one file are one
 # source and must never become two owners.
 cmd_source_id() {
-  local artifact=${1-} missing=${2-} real
-  [ -n "$artifact" ] || usage
-  [ -z "$missing" ] || [ "$missing" = --allow-missing ] || usage
+  local artifact=${1-} real
+  [ "$#" -eq 1 ] && [ -n "$artifact" ] || usage
   case "$artifact" in *$'\n'*) die "artifact paths cannot contain newlines" ;; esac
-  real=$(perl -MCwd=realpath -MFile::Basename=dirname,basename -e '
-    my ($artifact, $missing) = @ARGV;
-    if (-f $artifact) {
-      my $path = realpath($artifact) // exit 1;
-      print "$path\n";
-    } elsif ($missing && !-e $artifact && !-l $artifact) {
-      my $parent = realpath(dirname($artifact)) // exit 1;
-      print "$parent/", basename($artifact), "\n";
-    } else { exit 1 }
-  ' "$artifact" "$missing" 2>/dev/null) \
+  real=$(perl -MCwd=realpath -e '$p = realpath($ARGV[0]); defined($p) or exit 1; print "$p\n"' "$artifact" 2>/dev/null) \
     || die "cannot resolve the artifact path: $artifact"
-  if command -v shasum >/dev/null 2>&1; then
-    printf 'lavish-%s\n' "$(printf '%s' "$real" | shasum -a 256 | awk '{print substr($1,1,16)}')"
-  else
-    printf 'lavish-%s\n' "$(printf '%s' "$real" | sha256sum | awk '{print substr($1,1,16)}')"
-  fi
+  [ -f "$real" ] || die "artifact does not exist: $artifact"
+  fm_procevent_lavish_path_id "$real"
 }
 
 cmd_arm() {
@@ -436,14 +423,10 @@ cmd_choice_rows() {
       warn "unreadable and incomplete Lavish prompt capture: $path ($capture->{error})\n";
       exit 1;
     }
-    if ($strict && !$capture->{complete}) {
-      warn "incomplete Lavish prompt capture: $path\n";
-      exit 3;
-    }
     unless ($capture->{complete} || $capture->{prompts_complete}) {
       warn "incomplete Lavish prompt capture: $path\n";
-      exit 3 unless $selection eq "assignments";
-    } elsif (!$capture->{complete}) {
+      exit 3 if $strict || $selection ne "assignments";
+    } elsif (!$capture->{complete} && !$strict) {
       warn "incomplete Lavish prompt capture: $path (prompt block complete)\n";
     }
     binmode STDOUT, ":encoding(UTF-8)" or die "cannot set UTF-8 output: $!\n";
@@ -469,6 +452,10 @@ cmd_choice_rows() {
         next unless $is_string->($task) && $task =~ $slug;
         next unless $is_string->($owner) && $owner =~ /\S/;
         next unless $is_string->($agent) && $agent =~ $slug;
+        if ($strict && !$capture->{complete}) {
+          warn "incomplete Lavish prompt capture: $path\n";
+          exit 3;
+        }
         print JSON::PP->new->encode({ question => $task, owner => $owner, agent => $agent }), "\n";
         next;
       }
@@ -647,7 +634,7 @@ case "${1-}" in
   answers)   shift; cmd_answers "$@" ;;
   reconciles) shift; cmd_reconciles "$@" ;;
   assignments) shift; cmd_choice_rows assignments "$@" ;;
-  assignments-complete) shift; cmd_choice_rows assignments "${1-}" strict ;;
+  assignments-for-handled) shift; cmd_choice_rows assignments "${1-}" strict ;;
   read)      shift; cmd_read "$@" ;;
   ''|-h|--help|help) usage ;;
   *) die "unknown command: $1" ;;

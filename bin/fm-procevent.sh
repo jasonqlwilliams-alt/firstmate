@@ -9,7 +9,7 @@
 #   fm-procevent.sh start <source-id>
 #   fm-procevent.sh reconcile
 #   fm-procevent.sh classify <result-file>
-#   fm-procevent.sh handled <source-id> <sequence> [--assignments-resolved]
+#   fm-procevent.sh handled <source-id> <sequence>
 #   fm-procevent.sh retire <source-id> [--if-absent|--if-matches <adapter> -- <argv>...|--if-owner <registration-token>]
 #   fm-procevent.sh sweep-home [--preflight]
 #   fm-procevent.sh binding-retirement-preflight <binding-digest>
@@ -79,8 +79,7 @@
 #            bounded re-announcement on every reconcile. Marking a result
 #            handled does not retire its source registration or claim.
 #            Bearings helper requests require protected outcomes for all
-#            requests. The legacy --assignments-resolved flag is accepted
-#            for compatibility and grants no authority.
+#            requests.
 # retire     Drop a registration, stop a runner this home owns, release the claim.
 #            Idempotent, and still the supported explicit path after a source has
 #            already retired itself on its adapter's terminal verdict. Existing
@@ -93,7 +92,6 @@
 # sweep-home Retire a bounded snapshot of this home's registrations and owned
 #            claims, then refuse unless no registration, runner record, or owned
 #            claim remains. Used by supported Firstmate home retirement.
-#            Pending or incomplete Bearings assignments refuse home retirement.
 # binding-retirement-preflight
 #            Refuse while an extension registration or unhandled captured result
 #            still owns the exact enabled binding digest. Called by the tracked
@@ -1641,9 +1639,7 @@ cmd_classify() {
 
 cmd_handled() {
   local id=${1-} seq=${2-} result protected status
-  if [ "$#" -ne 2 ] && { [ "$#" -ne 3 ] || [ "$3" != --assignments-resolved ]; }; then
-    usage
-  fi
+  [ "$#" -eq 2 ] || usage
   fm_procevent_source_id_valid "$id" || die "source id must be path-safe: $id"
   case "$seq" in ''|*[!0-9]*) die "sequence must be a nonnegative integer: $seq" ;; esac
   owner_lease_refresh
@@ -1855,17 +1851,8 @@ sweep_retire_source() {  # <source-id>
 }
 
 cmd_sweep_home() {
-  local preflight_only=${1-} path id owner seq assignments attempted=0 failed=0
+  local preflight_only=${1-} path id attempted=0 failed=0
   [ -z "$preflight_only" ] || [ "$preflight_only" = --preflight ] || usage
-  for path in "$(fm_procevent_inbox_dir "$STATE")"/*.result; do
-    [ -f "$path" ] && [ ! -L "$path" ] || continue
-    id=$(fm_procevent_result_source_id "$path")
-    seq=$(fm_procevent_result_sequence "$path")
-    fm_procevent_is_handled "$STATE" "$id" "$seq" "$path" && continue
-    if ! assignments=$(fm_procevent_bearings_assignments "$path" "$id") || [ -n "$assignments" ]; then
-      die "home retirement found pending Bearings feedback: $id $seq"
-    fi
-  done
   SWEEP_IDS=$'\n'
   for path in "$REG"/*.source; do
     if [ -e "$path" ] || [ -L "$path" ]; then
@@ -1978,7 +1965,7 @@ cmd_list() {
 }
 
 cmd_binding_retirement_preflight() {
-  local digest=${1-} rec id seq owner_state result
+  local digest=${1-} rec id owner_state result
   if [ "$#" -ne 1 ] || ! fm_procevent_digest_valid "$digest"; then
     die "binding-retirement-preflight requires one binding digest"
   fi
@@ -2004,9 +1991,7 @@ cmd_binding_retirement_preflight() {
     if [ -e "${result%.result}.handled" ] || [ -L "${result%.result}.handled" ]; then
       [ -f "${result%.result}.handled" ] && [ ! -L "${result%.result}.handled" ] \
         || die "binding retirement found unsafe handled-result state: ${result##*/}"
-      id=$(fm_procevent_result_source_id "$result")
-      seq=$(fm_procevent_result_sequence "$result")
-      fm_procevent_is_handled "$STATE" "$id" "$seq" "$result" && continue
+      continue
     fi
     fm_procevent_result_extension_load "$result"
     owner_state=$?

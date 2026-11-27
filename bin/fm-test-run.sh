@@ -1532,6 +1532,9 @@ families_for_changed_path() {
       printf '%s\n' __script__:fm-bearings-assignment.test.sh
       printf '%s\n' __script__:fm-bearings-board-render.test.sh
       ;;
+    tests/fm-bearings-assignment-fixtures.py)
+      printf '%s\n' __script__:fm-bearings-assignment.test.sh
+      ;;
     bin/fm-bearings-snapshot.sh|bin/fm-fleet-snapshot.sh|bin/fm-fleet-view.sh|\
     bin/fm-home-summary-refresh.sh)
       printf '%s\n' snapshot-bearings
