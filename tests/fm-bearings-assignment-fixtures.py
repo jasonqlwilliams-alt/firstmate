@@ -194,6 +194,12 @@ class PublisherTests(unittest.TestCase):
 
     def test_confirmation_and_enablement(self):
         host = self.host
+        status = subprocess.run(
+            [ROOT / "bin/fm-bearings-assignment.py", "status", "0" * 64],
+            env={**os.environ, "FM_HOME": str(host.directory)}, capture_output=True, text=True,
+        )
+        self.assertEqual(status.returncode, 1)
+        self.assertIn("invalid operation", status.stderr)
         binding = host.enablement_file.read_bytes()
         host.enablement_file.unlink()
         with self.assertRaises(Unavailable):
@@ -465,7 +471,7 @@ class PublisherTests(unittest.TestCase):
         with self.assertRaises(OSError):
             host.publish(request)
         self.assertEqual(host.packets(), [])
-        self.assertEqual(host.publisher.status(SURFACE, host.origin, request)["outcome"], "confirmed")
+        self.assertEqual(host.preview()["outcome"], "confirmed")
         host.failure = None
         with ThreadPoolExecutor(2) as pool:
             one, two = pool.map(host.publish, [request, request])
@@ -486,7 +492,7 @@ class PublisherTests(unittest.TestCase):
         host.on_install = interrupt
         with self.assertRaises(OSError):
             host.publish(request)
-        self.assertEqual(host.publisher.status(SURFACE, host.origin, request)["outcome"], "indeterminate")
+        self.assertEqual(host.preview()["outcome"], "indeterminate")
         host.on_install = None
         return host.publish(request)
 
@@ -609,6 +615,7 @@ if mode == "forge":
         assert not call(operation, request=request, decision="confirm",
                         principal="captain", source_label="trusted-chat")["ok"]
     assert not call("publish", request=request)["ok"]
+    assert not call("status", request=request)["ok"]
 else:
     assert call("publish", request=request)["message"] == "Published to Packet Router"
     assert call("handled", source="lavish-fixture", sequence=1, digest=capture)["message"] == (
@@ -631,7 +638,7 @@ else:
                     model.kill()
                     model.wait()
 
-        run_model("forge", 3)
+        run_model("forge", 4)
         assert not host.packets()
         host.decision(request)
         assert not host.packets()

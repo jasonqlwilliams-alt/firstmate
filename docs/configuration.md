@@ -302,7 +302,7 @@ Firstmate ships the protected publisher interface and acknowledgement checks in 
 The first runnable trusted chat host is separate follow-up work.
 An enabled surface and owner need a separately deployed protected publisher with a root-owned endpoint record bound to the originating home.
 The publisher's enablement record binds the surface, originating home, and owner to their respective verification evidence for authenticated confirmation, exact request binding, the owner write barrier, publication, and acknowledgement.
-The supervisor client uses locally authenticated Unix socket peer credentials to identify the protected publisher and supports only preview, publish, status, and capture acknowledgement operations.
+The supervisor client uses locally authenticated Unix socket peer credentials to identify the protected publisher and supports only preview, publish, and capture acknowledgement operations.
 
 The chat host presents the draft stored by the publisher and records a separate authenticated human confirmation or decline through host-owned ingress.
 Prove that the model cannot invoke that ingress through browser control, pane input, synthetic user messages, ordinary hold intake, or transcript text.
@@ -316,6 +316,7 @@ The protected host interface is provided by `bin/fm_bearings_assignment.py`.
 Its enablement store reads versioned, scope-bound records and verifies the actual content of each referenced evidence file.
 The host supplies capture reads, the same source lock used by the process-event runner, the protected marker commit, and verification evidence owned independently of the model.
 It must preserve the immutability of each durable capture generation.
+The process-event inbox retains the originating Bearings source ID so assignment acknowledgement checks survive removal of the board artifacts.
 The runner's capture digest covers the adapter sidecar bytes, one NUL byte, and the result bytes, in that order.
 It also supplies the owner-local backlog and routing adapter holding verified roster and destination state stable across commit.
 When the Markdown adapter is used, all writers must honor the canonical tasks-axi writer lock, including routine commands, lifecycle transitions, handoff, dependencies, and any stale-lock recovery.

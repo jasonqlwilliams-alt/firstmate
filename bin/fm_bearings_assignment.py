@@ -2,7 +2,7 @@
 
 The host supplies immutable captures and verified surface/owner bindings.
 It alone calls record_human_decision from an authenticated UI event. The
-supervisor API exposes preview, publish, and status, with no decision method.
+supervisor API exposes preview, publish, and capture acknowledgement.
 See docs/configuration.md for the deployment guarantees this module requires.
 """
 
@@ -483,11 +483,6 @@ class Publisher:
             result["reason"] = row["reason"] or draft["reason"]
         return result
 
-    def status(self, surface, origin, request):
-        with closing(self.connect()) as db:
-            row, _ = self.authorized_request(db, request, surface, origin)
-            return self.result(row)
-
     def all_settled(self, db, capture):
         if not capture["complete"]:
             return False
@@ -561,7 +556,7 @@ class SupervisorEndpoint:
     def dispatch(self, request):
         operation = request["operation"]
         fields = {
-            "publish": {"request"}, "status": {"request"},
+            "publish": {"request"},
             "preview": {"source", "sequence", "position"},
             "handled": {"source", "sequence", "digest"},
             "is-handled": {"source", "sequence", "digest"},
@@ -570,12 +565,11 @@ class SupervisorEndpoint:
             raise Unavailable("invalid supervisor operation or fields")
         if request["origin"] != self.origin:
             raise Unavailable("the connected supervisor does not own this capture")
-        if operation in {"publish", "status"}:
+        if operation == "publish":
             request_id = request["request"]
             if not HEX_DIGEST.fullmatch(request_id):
                 raise Unavailable("invalid request id")
-            method = self.publisher.publish if operation == "publish" else self.publisher.status
-            return method(self.surface, self.origin, request_id)
+            return self.publisher.publish(self.surface, self.origin, request_id)
         source, sequence = request["source"], request["sequence"]
         if not ROLE.fullmatch(source) or type(sequence) is not int or sequence < 0:
             raise Unavailable("invalid capture coordinates")

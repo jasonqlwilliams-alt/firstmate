@@ -117,7 +117,12 @@ init_changed_fixture_repo() {
     fm-pi-windows-shell-invocation.test.sh \
     fm-afk-return.test.sh \
     fm-bearings-assignment.test.sh \
+    fm-bearings-board-render.test.sh \
     fm-bearings-snapshot.test.sh \
+    fm-extension-binding.test.sh \
+    fm-procevent.test.sh \
+    fm-procevent-when.test.sh \
+    fm-remote-reply.test.sh \
     fm-backend-cmux.test.sh \
     fm-backend-zellij.test.sh \
     fm-control-claude-exit-dialog.test.sh \
@@ -133,6 +138,12 @@ init_changed_fixture_repo() {
   : >"$repo/bin/fm-control-lib.sh"
   : >"$repo/bin/fm-timeout-lib.sh"
   : >"$repo/bin/fm-procevent-quota.sh"
+  : >"$repo/bin/fm-procevent.sh"
+  : >"$repo/bin/fm-procevent-lib.sh"
+  : >"$repo/bin/fm-procevent-lavish.sh"
+  : >"$repo/bin/fm-procevent-lavish-decode.mjs"
+  : >"$repo/bin/fm-procevent-lavish-codec.mjs"
+  printf '# fm-procevent-lavish.sh\n' >>"$repo/tests/fm-procevent.test.sh"
   : >"$repo/bin/fm-quota-axi-lib.sh"
   : >"$repo/bin/fm-quota-choose.sh"
   : >"$repo/bin/unmapped-source.sh"
@@ -298,7 +309,7 @@ test_shell_line_ending_policy_selects_runner_contract() {
 }
 
 test_changed_dependency_selection_and_unmapped_failure() {
-  local tmp repo listed rc
+  local tmp repo listed rc source
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-changed.XXXXXX")
   repo="$tmp/repo"
   init_changed_fixture_repo "$repo"
@@ -331,6 +342,23 @@ test_changed_dependency_selection_and_unmapped_failure() {
   assert_equals "tests/fm-bearings-assignment.test.sh" "$listed" "Bearings fixture selects its executable test"
   git -C "$repo" add tests/fm-bearings-assignment-fixtures.py
   git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm bearings-fixture-change
+
+  for source in bin/fm-procevent.sh bin/fm-procevent-lib.sh bin/fm-procevent-lavish.sh \
+    bin/fm-procevent-lavish-decode.mjs bin/fm-procevent-lavish-codec.mjs; do
+    printf '\n' >>"$repo/$source"
+    listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD)
+    assert_contains "$listed" "tests/fm-bearings-board-render.test.sh" "$source selects board acknowledgement tests"
+    case "$source" in
+      bin/fm-procevent-lavish*)
+        assert_contains "$listed" "tests/fm-bearings-assignment.test.sh" "$source selects publisher capture tests"
+        ;;
+    esac
+    case "$source" in
+      *.sh) assert_contains "$listed" "tests/fm-procevent.test.sh" "$source keeps process-event coverage" ;;
+    esac
+    git -C "$repo" add "$source"
+    git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm bearings-entrypoint-change
+  done
 
   printf '\n' >>"$repo/bin/fm-supervisor-target-lib.sh"
   listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD)

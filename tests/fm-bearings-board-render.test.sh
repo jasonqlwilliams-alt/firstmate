@@ -348,7 +348,8 @@ test_charted_helper_wake_requires_explicit_resolution() (
   local board sid capture result output other_artifact other_sid other_capture digest rc=0
   local runner="$ROOT/bin/fm-procevent.sh" adapter="$ROOT/bin/fm-procevent-lavish.sh"
   fm_test_track_procevent_home "$FM_HOME" "$FM_PROCEVENT_CLAIM_ROOT"
-  mkdir -p "$FM_HOME/.lavish" "$FM_STATE_OVERRIDE"
+  mkdir -p "$FM_HOME/board-artifacts" "$FM_STATE_OVERRIDE"
+  ln -s "$FM_HOME/board-artifacts" "$FM_HOME/.lavish"
   board=$("$BOARD" path) || fail "could not locate the canonical board"
   : > "$board"
   sid=$("$adapter" source-id "$board") || fail "could not identify the canonical board source"
@@ -403,7 +404,7 @@ EOF
   assert_equals 1 "$rc" "a broken adapter sidecar bypassed protected resolution: $output"
   assert_contains "$output" "cannot verify" "a broken adapter sidecar had no refusal reason"
   printf 'lavish\n' > "${result%.result}.adapter"
-  rm -f -- "${result%/*}/.pending/$sid.1" "${result%/*}/.pending/.legacy-checked-v2"
+  rm -f -- "${result%/*}/.pending/$sid.1" "${result%/*}/.pending/.ready-v1"
   output=$("$runner" list)
   printf '%s\n' "$output" | grep -Eq "$sid.*[[:blank:]]1$" ||
     fail "the pending workset omitted the legacy marker: $output"
@@ -467,7 +468,8 @@ EOF
 
   printf 'session:\n  status: feedback\nprompts[2]{uid,prompt,selector,tag,text}:\n' > "$capture"
   "$runner" start "$sid" >/dev/null || fail "could not capture incomplete feedback"
-  rm -f -- "$board"
+  mv "$FM_HOME/board-artifacts" "$FM_HOME/archived-board"
+  unlink "$FM_HOME/.lavish"
   rc=0
   output=$("$adapter" source-id "$board" --allow-missing 2>&1) || rc=$?
   assert_equals 2 "$rc" "the generic source-id command still accepted the obsolete option: $output"
@@ -479,7 +481,89 @@ EOF
   assert_equals 1 "$rc" "a missing board let incomplete feedback bypass the gate: $output"
   assert_contains "$output" "incomplete" "the incomplete capture had no explanation"
   assert_absent "$FM_STATE_OVERRIDE/procevent-inbox/$sid.5.handled" "unknown board prompts gained a marker"
+
+  rc=0
+  output=$("$runner" handled "$sid" 3 2>&1) || rc=$?
+  assert_equals 1 "$rc" "directory cleanup let plain handled acknowledge a helper request: $output"
+  assert_contains "$output" "trusted chat" "the retained complete request lost its assignment protection"
+  rc=0
+  output=$(bash -c '
+    . "$1/bin/fm-pr-lib.sh"
+    . "$1/bin/fm-wake-lib.sh"
+    . "$1/bin/fm-procevent-lib.sh"
+    fm_procevent_mark_handled "$2" "$3" 3
+  ' _ "$ROOT" "$FM_STATE_OVERRIDE" "$sid" 2>&1) || rc=$?
+  assert_equals 2 "$rc" "directory cleanup let the marker writer acknowledge a helper request: $output"
+  assert_absent "${result%.result}.handled" "a helper request gained a marker after directory cleanup"
+  rm -f -- "${result%/*}/.pending/$sid.1" "${result%/*}/.pending/.ready-v1"
+  output=$("$runner" list)
+  printf '%s\n' "$output" | grep -Eq "$sid.*[[:blank:]]4$" ||
+    fail "directory cleanup hid the pending result with a legacy marker: $output"
+  "$runner" retire "$sid" >/dev/null || fail "could not retire the source after board cleanup"
+  assert_equals "already-handled: $sid 2" "$("$runner" handled "$sid" 2)" \
+    "source retirement changed ordinary feedback acknowledgement"
+  rc=0
+  output=$("$runner" handled "$sid" 3 2>&1) || rc=$?
+  assert_equals 1 "$rc" "source retirement let plain handled acknowledge a helper request: $output"
+  assert_absent "${result%.result}.handled" "a helper request gained a marker after source retirement"
   pass "Bearings helper wakes reject the legacy flag and marker while ordinary feedback remains idempotent"
+)
+
+test_bearings_legacy_scan_skips_unchanged_handled_history() (
+  fm_test_require_lavish_codec "Bearings legacy history discovery" || return 0
+  export FM_HOME="$TMP_ROOT/legacy-board-history" FM_STATE_OVERRIDE="$TMP_ROOT/legacy-board-history/state"
+  export FM_PROCEVENT_CLAIM_ROOT="$FM_HOME/procevent-claims"
+  local runner="$ROOT/bin/fm-procevent.sh" adapter="$ROOT/bin/fm-procevent-lavish.sh"
+  local board sid inbox old pending late fakebin output
+  fm_test_track_procevent_home "$FM_HOME" "$FM_PROCEVENT_CLAIM_ROOT"
+  inbox="$FM_STATE_OVERRIDE/procevent-inbox"
+  mkdir -p "$FM_HOME/.lavish" "$inbox"
+  board=$("$BOARD" path) || fail "could not locate the canonical board"
+  : > "$board"
+  sid=$("$adapter" source-id "$board") || fail "could not identify the board"
+  "$runner" register lavish "$sid" -- /bin/true >/dev/null || fail "could not register the board"
+  old="$inbox/$sid.1"
+  pending="$inbox/$sid.2"
+  late="$inbox/$sid.3"
+  printf 'session:\n  status: feedback\nprompts: []\nnext_step: Review the feedback\n' > "$old.result"
+  printf 'lavish\n' > "$old.adapter"
+  : > "$old.handled"
+  sleep 0.05
+  touch "$inbox"
+
+  FM_TEST_REAL_NODE=$(command -v node)
+  export FM_TEST_REAL_NODE FM_TEST_DECODE_CALLS="$FM_HOME/decode-calls"
+  fakebin=$(fm_fakebin "$FM_HOME")
+  cat > "$fakebin/node" <<'SH'
+#!/usr/bin/env bash
+printf '.\n' >> "$FM_TEST_DECODE_CALLS"
+exec "$FM_TEST_REAL_NODE" "$@"
+SH
+  chmod +x "$fakebin/node"
+  export PATH="$fakebin:$PATH"
+  output=$("$runner" list) || fail "could not discover legacy board captures"
+  assert_present "$FM_TEST_DECODE_CALLS" "first legacy discovery accepted a marker without decoding"
+  printf '%s\n' "$output" | grep -Eq "$sid.*[[:blank:]]0$" ||
+    fail "the ordinary historical capture should be acknowledged: $output"
+  unlink "$FM_TEST_DECODE_CALLS"
+
+  cp "$old.adapter" "$pending.adapter"
+  cp "$old.result" "$pending.result"
+  output=$("$runner" list) || fail "could not discover a later unhandled capture"
+  printf '%s\n' "$output" | grep -Eq "$sid.*[[:blank:]]1$" ||
+    fail "the later unhandled capture was skipped: $output"
+  assert_absent "$FM_TEST_DECODE_CALLS" "discovering the new capture decoded acknowledged history again"
+
+  mv "$FM_HOME/.lavish" "$FM_HOME/archived-board"
+  cp "$old.adapter" "$late.adapter"
+  printf 'session:\n  status: feedback\nprompts[2]{uid,prompt,selector,tag,text}:\n' > "$late.result"
+  : > "$late.handled"
+  touch -t 200001010000 "$late.adapter" "$late.result" "$late.handled"
+  output=$("$runner" list) || fail "could not discover the backdated legacy capture"
+  assert_present "$FM_TEST_DECODE_CALLS" "a newly discovered legacy marker skipped proof checking"
+  printf '%s\n' "$output" | grep -Eq "$sid.*[[:blank:]]2$" ||
+    fail "the backdated legacy marker hid a capture whose prompt block is incomplete: $output"
+  pass "legacy scan rechecks discovered markers without decoding acknowledged history"
 )
 
 test_incomplete_lavish_rows_do_not_reach_choice_intake() {
@@ -1010,6 +1094,7 @@ test_charted_rows_without_a_filed_date_follow_the_dated_rows_in_payload_order
 test_charted_next_sorts_four_labeled_tiers_and_keeps_warnings_unranked
 test_charted_next_assigns_only_a_roster_agent_through_the_supervised_answer_path
 test_charted_helper_wake_requires_explicit_resolution || exit 1
+test_bearings_legacy_scan_skips_unchanged_handled_history || exit 1
 test_incomplete_lavish_rows_do_not_reach_choice_intake
 test_feedback_requires_a_declared_prompt_block
 test_a_warning_row_reads_as_a_repair_not_as_queued_work

@@ -1033,7 +1033,7 @@ fm_procevent_capture_reservation_remove_claim() {  # <state> <claim-token>
 fm_procevent_capture() {
   local state=$1 id=$2 adapter=$3 src=$4 extension_id=${5-} extension_version=${6-}
   local capability_version=${7-} package_digest=${8-} binding_digest=${9-}
-  local inbox seq dest tmp adapter_dest adapter_tmp extension_dest='' extension_tmp=''
+  local inbox seq dest tmp adapter_dest adapter_tmp extension_dest='' extension_tmp='' bearings_source
   [ "$#" -eq 4 ] || [ "$#" -eq 9 ] || return 1
   fm_procevent_source_id_valid "$id" || return 1
   fm_procevent_adapter_valid "$adapter" || return 1
@@ -1060,6 +1060,16 @@ fm_procevent_capture() {
   else
     inbox=$(fm_procevent_inbox_dir "$state")
     (umask 077; mkdir -p "$inbox") || return 1
+  fi
+  if [ "$#" -eq 4 ] && [ "$adapter" = lavish ]; then
+    if fm_procevent_bearings_source_matches "$inbox" "$id"; then
+      bearings_source="$inbox/.bearings-$id"
+      { [ -f "$bearings_source" ] && [ ! -L "$bearings_source" ]; } \
+        || (umask 077; set -C; : > "$bearings_source") 2>/dev/null \
+        || { [ -f "$bearings_source" ] && [ ! -L "$bearings_source" ]; } || return 1
+    elif [ "$?" -ne 1 ]; then
+      return 1
+    fi
   fi
   seq=1
   while [ -e "$inbox/$id.$seq.result" ]; do seq=$((seq + 1)); done
@@ -1146,31 +1156,60 @@ fm_procevent_pending_remove() {  # <inbox> <id.sequence>
   rm -f -- "$1/.pending/$2"
 }
 
+fm_procevent_legacy_results() {
+  perl -MTime::HiRes=stat,lstat -MFcntl=S_ISREG -e '
+    my ($inbox, $checked) = @ARGV;
+    my $cutoff = $checked eq "" ? undef : (stat($checked))[9];
+    opendir my $dir, $inbox or die "cannot open $inbox: $!";
+    while (defined(my $name = readdir $dir)) {
+      next unless $name =~ /\A(.+)\.result\z/s;
+      my $base = "$inbox/$1";
+      my @result = lstat("$base.result");
+      next unless @result && S_ISREG($result[2]);
+      if (defined($cutoff) && $result[10] < $cutoff) {
+        my @marker = lstat("$base.handled");
+        my @adapter = lstat("$base.adapter");
+        next if @marker && S_ISREG($marker[2]) && $marker[10] < $cutoff
+             && @adapter && S_ISREG($adapter[2]) && $adapter[10] < $cutoff;
+      }
+      print "$base.result\0";
+    }
+  ' "$1" "$2"
+}
+
 fm_procevent_pending_prepare() {  # <state> <inbox>
-  local state=$1 inbox=$2 result base id seq rc
-  if fm_workset_scan_due "$inbox" "$inbox/.pending" .legacy-checked-v2; then
+  local state=$1 inbox=$2 result base id seq rc checked=''
+  local checkpoint=.legacy-checked-v3
+  if fm_workset_scan_due "$inbox" "$inbox/.pending" "$checkpoint"; then
     :
   else
     rc=$?
     [ "$rc" -eq 1 ] && return 0
     return 1
   fi
-  for result in "$inbox"/*.result; do
-    [ -f "$result" ] && [ ! -L "$result" ] || continue
-    base=${result##*/}
-    base=${base%.result}
-    id=${base%.*}
-    seq=${base##*.}
-    fm_procevent_is_handled "$state" "$id" "$seq" "$result" && continue
-    fm_procevent_pending_add "$inbox" "$id.$seq" \
-      || { fm_workset_scan_abort; return 1; }
-  done
+  if [ -f "$inbox/.pending/.ready-v1" ] && [ -f "$inbox/.pending/$checkpoint" ]; then
+    checked="$inbox/.pending/$checkpoint"
+  fi
+  if ! (
+    set -o pipefail
+    fm_procevent_legacy_results "$inbox" "$checked" | while IFS= read -r -d '' result; do
+      base=${result##*/}
+      base=${base%.result}
+      id=${base%.*}
+      seq=${base##*.}
+      fm_procevent_is_handled "$state" "$id" "$seq" "$result" && continue
+      fm_procevent_pending_add "$inbox" "$id.$seq" || exit 1
+    done
+  ); then
+    fm_workset_scan_abort
+    return 1
+  fi
   if [ ! -f "$inbox/.pending/.ready-v1" ]; then
     (umask 077; set -C; : > "$inbox/.pending/.ready-v1") 2>/dev/null \
       || { [ -f "$inbox/.pending/.ready-v1" ] && [ ! -L "$inbox/.pending/.ready-v1" ]; } \
       || { fm_workset_scan_abort; return 1; }
   fi
-  fm_workset_scan_complete "$inbox/.pending" .legacy-checked-v2
+  fm_workset_scan_complete "$inbox/.pending" "$checkpoint"
 }
 
 # fm_procevent_pending <state>
@@ -1233,24 +1272,36 @@ fm_procevent_lavish_path_id() {  # <canonical-artifact-path>
   perl -MDigest::SHA=sha256_hex -e 'print "lavish-", substr(sha256_hex($ARGV[0]), 0, 16), "\n"' "$1"
 }
 
+fm_procevent_bearings_source_matches() {  # <inbox> <id>
+  local inbox=$1 id=$2 tools home board physical board_id recorded
+  [[ "$id" =~ ^lavish-[0-9a-f]{16}$ ]] || return 1
+  recorded="$inbox/.bearings-$id"
+  if [ -e "$recorded" ] || [ -L "$recorded" ]; then
+    [ -f "$recorded" ] && [ ! -L "$recorded" ] || return 2
+    return 0
+  fi
+  tools=$(dirname "${BASH_SOURCE[0]}")
+  home=${FM_HOME:-$tools/..}
+  board=$(FM_HOME="$home" "$tools/fm-bearings-board.sh" path) || return 2
+  physical=$(CDPATH='' cd -P -- "$home" && pwd -P) || return 2
+  board_id=$(fm_procevent_lavish_path_id "${physical%/}/${board#"$home"/}") || return 2
+  [ "$id" != "$board_id" ] || return 0
+  [ -f "$board" ] || return 1
+  physical=$(perl -MCwd=realpath -e 'my $path = realpath($ARGV[0]) // exit 1; print "$path\n"' "$board") || return 2
+  board_id=$(fm_procevent_lavish_path_id "$physical") || return 2
+  [ "$id" = "$board_id" ]
+}
+
 fm_procevent_bearings_handled_proof() {  # <result> <id> <seq> [is-handled|handled]
-  local result=$1 id=$2 tools board real board_id owner assignments digest mode=${4:-is-handled}
+  local result=$1 id=$2 tools owner assignments digest mode=${4:-is-handled} source_status
   [[ "$id" =~ ^lavish-[0-9a-f]{16}$ ]] || return 0
   [ -f "$result" ] && [ ! -L "$result" ] || return 0
+  fm_procevent_bearings_source_matches "${result%/*}" "$id" || {
+    source_status=$?
+    [ "$source_status" -eq 1 ] && return 0
+    return 1
+  }
   tools=$(dirname "${BASH_SOURCE[0]}")
-  board=$(FM_HOME="${FM_HOME:-$tools/..}" "$tools/fm-bearings-board.sh" path) || return 1
-  real=$(perl -MCwd=realpath -MFile::Basename=dirname,basename -e '
-    my ($board) = @ARGV;
-    if (-f $board) {
-      my $path = realpath($board) // exit 1;
-      print $path;
-    } elsif (!-e $board && !-l $board) {
-      my $parent = realpath(dirname($board)) // exit 1;
-      print "$parent/", basename($board);
-    } else { exit 1 }
-  ' "$board") || return 0
-  board_id=$(fm_procevent_lavish_path_id "$real") || return 1
-  [ "$id" = "$board_id" ] || return 0
   owner=$(fm_procevent_result_adapter "$result") || {
     printf 'error: cannot verify the Bearings capture adapter: %s\n' "$id" >&2
     return 1

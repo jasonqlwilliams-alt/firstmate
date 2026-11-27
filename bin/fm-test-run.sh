@@ -1469,6 +1469,14 @@ families_for_changed_path() {
       printf '%s\n' __script__:fm-procevent.test.sh
       printf '%s\n' __script__:fm-procevent-when.test.sh
       printf '%s\n' __script__:fm-remote-reply.test.sh
+      if [ "$path" != bin/fm-procevent-extension-capture.pl ]; then
+        printf '%s\n' __script__:fm-bearings-board-render.test.sh
+      fi
+      ;;
+    bin/fm-procevent-lavish.sh|bin/fm-procevent-lavish-decode.mjs|bin/fm-procevent-lavish-codec.mjs)
+      printf '%s\n' __script__:fm-bearings-assignment.test.sh
+      printf '%s\n' __script__:fm-bearings-board-render.test.sh
+      families_for_unmapped_bin "$path" || true
       ;;
     bin/fm-timeout-lib.sh)
       # The shared hard bound: session start's runtime bound, the fleet/bearings

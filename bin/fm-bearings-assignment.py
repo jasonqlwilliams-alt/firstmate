@@ -4,7 +4,6 @@
 Usage:
   fm-bearings-assignment.py preview SOURCE SEQUENCE POSITION
   fm-bearings-assignment.py publish REQUEST
-  fm-bearings-assignment.py status REQUEST
   fm-bearings-assignment.py handled SOURCE SEQUENCE CAPTURE_DIGEST
   fm-bearings-assignment.py is-handled SOURCE SEQUENCE CAPTURE_DIGEST
 
@@ -71,7 +70,7 @@ def main(command, *args):
         print(__doc__)
         return
     home = Path(os.environ.get("FM_HOME") or Path(__file__).resolve().parent.parent).resolve(strict=True)
-    if command in {"publish", "status"} and len(args) == 1:
+    if command == "publish" and len(args) == 1:
         request = {"request": args[0]}
     elif command in {"preview", "handled", "is-handled"} and len(args) == 3:
         source, sequence, value = args
