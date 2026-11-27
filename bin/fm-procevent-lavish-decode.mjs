@@ -70,6 +70,16 @@ function hasEndFrame(decode, lines, lifecycle) {
   }
 }
 
+function isPollError(decode, lines) {
+  if (lines.length !== 2 || !lines[0].startsWith('error: ') || !/^code: [A-Z_]+$/.test(lines[1])) return false;
+  try {
+    const response = decode(lines.join('\n'), { strict: true });
+    return typeof response.error === 'string' && response.error.trim().length > 0;
+  } catch {
+    return false;
+  }
+}
+
 function capturePrompts(toon, raw, tail, lifecycle, projection, result) {
   if (tail.startsWith('n')) {
     raw += '\n';
@@ -77,6 +87,12 @@ function capturePrompts(toon, raw, tail, lifecycle, projection, result) {
   }
   const lines = raw.split(/\r?\n/);
   let partial = lines.pop();
+  if (projection === 'assignments-for-handled' && !result.truncated && partial === '' &&
+      isPollError(toon.decode, lines)) {
+    result.declared = 0;
+    result.complete = true;
+    return;
+  }
   const framed = !result.truncated && partial === '' && hasEndFrame(toon.decode, lines, lifecycle);
   if (!result.truncated && /^prompts(?:\[0\]:|: \[\]) *$/.test(partial)) {
     lines.push(partial);

@@ -316,7 +316,8 @@ The protected host interface is provided by `bin/fm_bearings_assignment.py`.
 Its enablement store reads versioned, scope-bound records and verifies the actual content of each referenced evidence file.
 The host supplies capture reads, the same source lock used by the process-event runner, the protected marker commit, and verification evidence owned independently of the model.
 It must preserve the immutability of each durable capture generation.
-Arming the board records its source ID in the process-event inbox, where it survives artifact cleanup and source retirement.
+Arming Bearings or Lineup records the board identity for its source ID in the process-event inbox.
+Wake routing and acknowledgement use that recorded identity after artifact cleanup or source retirement.
 The runner's capture digest covers the adapter sidecar bytes, one NUL byte, and the result bytes, in that order.
 It also supplies the owner-local backlog and routing adapter holding verified roster and destination state stable across commit.
 When the Markdown adapter is used, all writers must honor the canonical tasks-axi writer lock, including routine commands, lifecycle transitions, handoff, dependencies, and any stale-lock recovery.

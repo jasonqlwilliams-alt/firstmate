@@ -12,6 +12,7 @@
 #   fm-procevent-lavish.sh assignments-for-handled <result-file>
 #   fm-procevent-lavish.sh read <result-file>
 #   fm-procevent-lavish.sh source-id <artifact.html>
+#   fm-procevent-lavish.sh origin <source-id>
 #   fm-procevent-lavish.sh retire <artifact.html>
 #   fm-procevent-lavish.sh poll <artifact.html>
 #
@@ -84,6 +85,8 @@
 # or 1 on a capture or decoder error. Use `read` for the completeness verdict.
 # `assignments-for-handled` exits 3 without emitting rows if an incomplete
 # capture has assignments or its prompt block is incomplete.
+# A complete poll-error envelope has zero assignments for acknowledgement.
+# `origin` prints bearings, lineup, or unknown for a canonical source ID.
 # The fm-bearings-assignment.v1 context contains `question` (task id), `owner`
 # (non-blank home string), and `agent` (Packet Router role id). Both ids are
 # ASCII slugs of 1-128 characters. This command feeds neither hold intake.
@@ -138,25 +141,43 @@ usage() { awk 'NR > 1 && !/^#/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "${BA
 # Canonical identity is physical, not the path string: Lavish itself keys a
 # session on the realpath of the artifact, so two names for one file are one
 # source and must never become two owners.
-cmd_source_id() {
-  local artifact=${1-} real
-  [ "$#" -eq 1 ] && [ -n "$artifact" ] || usage
+artifact_realpath() {
+  local artifact=$1 real
   case "$artifact" in *$'\n'*) die "artifact paths cannot contain newlines" ;; esac
   real=$(perl -MCwd=realpath -e '$p = realpath($ARGV[0]); defined($p) or exit 1; print "$p\n"' "$artifact" 2>/dev/null) \
     || die "cannot resolve the artifact path: $artifact"
   [ -f "$real" ] || die "artifact does not exist: $artifact"
+  printf '%s\n' "$real"
+}
+
+cmd_source_id() {
+  local real
+  [ "$#" -eq 1 ] && [ -n "$1" ] || usage
+  real=$(artifact_realpath "$1") || return 1
   fm_procevent_lavish_path_id "$real"
 }
 
+cmd_origin() {
+  [ "$#" -eq 1 ] && [[ "$1" =~ ^lavish-[0-9a-f]{16}$ ]] || usage
+  fm_procevent_lavish_origin "$(fm_procevent_inbox_dir "${FM_STATE_OVERRIDE:-$FM_HOME/state}")" "$1"
+}
+
 cmd_arm() {
-  local artifact=${1-} id real
+  local artifact=${1-} id real origin=''
   [ -n "$artifact" ] || usage
   [ "$#" -eq 1 ] || usage
   command -v lavish-axi >/dev/null 2>&1 || die "lavish-axi is not installed"
   poll_retry_delay >/dev/null
-  id=$(cmd_source_id "$artifact") || exit 1
-  real=$(perl -MCwd=realpath -e '$p = realpath($ARGV[0]); defined($p) or exit 1; print "$p\n"' "$artifact" 2>/dev/null) \
-    || die "cannot resolve the artifact path: $artifact"
+  real=$(artifact_realpath "$artifact") || exit 1
+  id=$(fm_procevent_lavish_path_id "$real") || exit 1
+  case "$artifact:${real##*/}" in
+    "$FM_HOME/.lavish/bearings-board.html:bearings-board.html") origin=bearings ;;
+    "$FM_HOME/.lavish/model-lineup.html:model-lineup.html") origin=lineup ;;
+  esac
+  if [ -n "$origin" ]; then
+    fm_procevent_record_lavish_origin "${FM_STATE_OVERRIDE:-$FM_HOME/state}" "$id" "$origin" \
+      || die "cannot pin the Lavish board origin: $id"
+  fi
   # This adapter's own listener command, which runs the plain blocking form with
   # no --timeout-ms so completion is a server event, and absorbs only the exact
   # transient interruption. Registering raw poll output is what let that
@@ -412,10 +433,11 @@ decode_lavish_capture() {
 # `<origin>-decision-<key>` identities pre-collapse decks still carry; the
 # security property is the slug SHAPE, which is unchanged.
 cmd_choice_rows() {
-  local selection=$1 file=${2-} strict=${3-}
+  local selection=$1 file=${2-} strict=${3-} projection=$1
   [ -n "$file" ] || usage
   [ -f "$file" ] && [ ! -L "$file" ] || die "result file does not exist: $file"
-  decode_lavish_capture "$file" "$(cmd_classify "$file")" "$selection" | perl -MJSON::PP -e '
+  [ -z "$strict" ] || projection=assignments-for-handled
+  decode_lavish_capture "$file" "$(cmd_classify "$file")" "$projection" | perl -MJSON::PP -e '
     my ($selection, $path, $strict) = @ARGV;
     local $/;
     my $capture = decode_json(<STDIN>);
@@ -628,6 +650,7 @@ case "${1-}" in
   retire)    shift; cmd_retire "$@" ;;
   poll)      shift; cmd_poll "$@" ;;
   source-id) shift; cmd_source_id "$@" ;;
+  origin)    shift; cmd_origin "$@" ;;
   classify)  shift; cmd_classify "$@" ;;
   terminal)  shift; cmd_terminal "$@" ;;
   silent)    shift; cmd_silent "$@" ;;

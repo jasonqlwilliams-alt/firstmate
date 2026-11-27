@@ -55,7 +55,7 @@ Do not ship a real benchmark snapshot, a provider mapping, or operator-specific 
 
 ## Handle the board wake
 
-Compare the wake's source id to `bin/fm-procevent-lavish.sh source-id` for the path returned by the lineup board script.
+Use `bin/fm-procevent-lavish.sh origin <source-id>` to identify a `lineup` wake.
 For a matching source load `process-event-sources` and follow its result-read, classify, and handled-acknowledgement contract.
 Use `bin/fm-procevent-lavish.sh classify` and `read` on the captured result; consume every annotation and session-ending message, including feedback sent without clicking Apply.
 An empty close changes nothing.

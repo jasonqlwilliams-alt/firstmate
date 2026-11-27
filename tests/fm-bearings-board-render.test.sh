@@ -522,12 +522,13 @@ test_bearings_arm_records_source_before_first_capture() (
   export FM_PROCEVENT_CLAIM_ROOT="$FM_HOME/procevent-claims"
   export FM_TEST_BOARD_RESPONSE="$FM_HOME/response"
   local runner="$ROOT/bin/fm-procevent.sh" adapter="$ROOT/bin/fm-procevent-lavish.sh"
-  local sid board inbox fakebin output rc=0
+  local sid board inbox fakebin output lineup lineup_sid rc=0
   fm_test_track_procevent_home "$FM_HOME" "$FM_PROCEVENT_CLAIM_ROOT"
   mkdir -p "$FM_HOME/board-artifacts" "$FM_HOME/other-artifacts" "$FM_STATE_OVERRIDE"
   ln -s "$FM_HOME/board-artifacts" "$FM_HOME/.lavish"
   board=$("$BOARD" path) || fail "could not locate the canonical board"
   : > "$board"
+  : > "$FM_HOME/other-artifacts/bearings-board.html"
   sid=$("$adapter" source-id "$board") || fail "could not identify the board"
   cat > "$FM_TEST_BOARD_RESPONSE" <<'EOF'
 session:
@@ -538,30 +539,98 @@ next_step: Review the feedback
 EOF
   fakebin=$(fm_fakebin "$FM_HOME")
   fm_test_attach_lavish_codec "$fakebin" || fail "could not attach the Lavish codec"
+  FM_TEST_REAL_PERL=$(command -v perl) || fail "Perl is required for the arming fixture"
+  export FM_TEST_REAL_PERL FM_TEST_BOARD_ALIAS="$board"
+  export FM_TEST_EXPECTED_ARTIFACT="$FM_HOME/board-artifacts/bearings-board.html"
+  cat > "$fakebin/perl" <<'SH'
+#!/usr/bin/env bash
+if [ "$1" = -MCwd=realpath ] && [ "${!#}" = "$FM_TEST_BOARD_ALIAS" ] &&
+   [ "$(readlink "$FM_HOME/.lavish")" = "$FM_HOME/board-artifacts" ]; then
+  "$FM_TEST_REAL_PERL" "$@" || exit "$?"
+  unlink "$FM_HOME/.lavish" && ln -s "$FM_HOME/other-artifacts" "$FM_HOME/.lavish"
+else
+  exec "$FM_TEST_REAL_PERL" "$@"
+fi
+SH
   cat > "$fakebin/lavish-axi" <<'SH'
 #!/usr/bin/env bash
-[ "$1" = poll ] || exit 1
+[ "$1" = poll ] && [ "$2" = "$FM_TEST_EXPECTED_ARTIFACT" ] || exit 1
 cat "$FM_TEST_BOARD_RESPONSE"
 SH
-  chmod +x "$fakebin/lavish-axi"
+  chmod +x "$fakebin/perl" "$fakebin/lavish-axi"
   export PATH="$fakebin:$PATH"
   "$adapter" arm "$board" >/dev/null || fail "could not arm the board"
   inbox="$FM_STATE_OVERRIDE/procevent-inbox"
-  assert_present "$inbox/.bearings-$sid" "arming did not persist the source identity"
+  assert_present "$inbox/.lavish-origin-$sid" "arming did not persist the source identity"
   assert_absent "$inbox/$sid.1.result" "source provenance was recorded with a first capture"
 
   mv "$FM_HOME/board-artifacts" "$FM_HOME/archived-board"
-  unlink "$FM_HOME/.lavish"
-  ln -s "$FM_HOME/other-artifacts" "$FM_HOME/.lavish"
-  : > "$board"
+  assert_equals "$FM_HOME/other-artifacts" "$(readlink "$FM_HOME/.lavish")" \
+    "arming fixture did not repoint the board during path resolution"
+  assert_equals bearings "$("$adapter" origin "$sid")" "the repointed board changed the old wake's handler"
   "$runner" start "$sid" >/dev/null || fail "could not capture the poll already registered for the old board"
   output=$("$runner" handled "$sid" 1 2>&1) || rc=$?
   assert_equals 1 "$rc" "cleanup before the first capture bypassed protected acknowledgement: $output"
   assert_contains "$output" "trusted chat" "the first capture lost its assignment protection"
   assert_absent "$inbox/$sid.1.handled" "the first helper capture gained a marker"
   "$runner" retire "$sid" >/dev/null || fail "could not retire the source"
-  assert_present "$inbox/.bearings-$sid" "retirement removed the origin of a retained capture"
+  assert_equals bearings "$("$adapter" origin "$sid")" "retirement removed the origin of a retained capture"
   pass "arming preserves the board identity before the first capture and across retirement"
+
+  lineup=$("$ROOT/bin/fm-lineup-board.sh" path) || fail "could not locate the Lineup board"
+  : > "$lineup"
+  lineup_sid=$("$adapter" source-id "$lineup") || fail "could not identify the Lineup board"
+  FM_TEST_EXPECTED_ARTIFACT="$FM_HOME/other-artifacts/model-lineup.html"
+  "$adapter" arm "$lineup" >/dev/null || fail "could not arm Lineup"
+  printf 'session:\n  status: feedback\nprompts[2]{uid,prompt,selector,tag,text}:\n' > "$FM_TEST_BOARD_RESPONSE"
+  "$runner" start "$lineup_sid" >/dev/null || fail "could not capture clipped Lineup feedback"
+  rc=0
+  output=$("$adapter" read "$inbox/$lineup_sid.1.result") || rc=$?
+  assert_equals 3 "$rc" "the Lineup prompt block should be clipped: $output"
+  assert_equals "handled: $lineup_sid 1" "$("$runner" handled "$lineup_sid" 1)" \
+    "positively identified Lineup feedback did not keep generic handling"
+  "$runner" retire "$lineup_sid" >/dev/null || fail "could not retire Lineup"
+  unlink "$FM_HOME/.lavish"
+  assert_equals lineup "$("$adapter" origin "$lineup_sid")" "Lineup lost its retained origin"
+  assert_equals "already-handled: $lineup_sid 1" "$("$runner" handled "$lineup_sid" 1)" \
+    "Lineup handling changed after board cleanup"
+  pass "a retained Lineup origin preserves generic handling of clipped feedback"
+)
+
+test_bearings_complete_poll_errors_can_be_handled() (
+  fm_test_require_lavish_codec "Bearings poll error handling" || return 0
+  export FM_HOME="$TMP_ROOT/board-poll-error" FM_STATE_OVERRIDE="$TMP_ROOT/board-poll-error/state"
+  export FM_PROCEVENT_CLAIM_ROOT="$FM_HOME/procevent-claims"
+  local runner="$ROOT/bin/fm-procevent.sh" adapter="$ROOT/bin/fm-procevent-lavish.sh"
+  local board sid response inbox limit output rc=0
+  fm_test_track_procevent_home "$FM_HOME" "$FM_PROCEVENT_CLAIM_ROOT"
+  mkdir -p "$FM_HOME/.lavish" "$FM_STATE_OVERRIDE"
+  board=$("$BOARD" path) || fail "could not locate the canonical board"
+  : > "$board"
+  sid=$("$adapter" source-id "$board") || fail "could not identify the board"
+  response="$FM_HOME/poll-response"
+  inbox="$FM_STATE_OVERRIDE/procevent-inbox"
+  printf 'error: Lavish Editor poll response was interrupted\ncode: SERVER_ERROR\n' > "$response"
+  limit=$(wc -c < "$response" | tr -d '[:space:]')
+  "$runner" register lavish "$sid" -- /bin/cat "$response" >/dev/null || fail "could not register the board"
+  "$runner" start "$sid" >/dev/null || fail "could not capture the poll error"
+  assert_equals "handled: $sid 1" "$("$runner" handled "$sid" 1)" "a complete poll error could not be handled"
+  "$runner" start "$sid" >/dev/null || fail "could not capture a legacy poll error"
+  : > "$inbox/$sid.2.handled"
+  output=$("$runner" list) || fail "could not revalidate the legacy poll-error marker"
+  printf '%s\n' "$output" | grep -Eq "$sid.*[[:blank:]]0$" ||
+    fail "a legacy marker for a complete poll error remained pending: $output"
+  assert_equals "already-handled: $sid 2" "$("$runner" handled "$sid" 2)" \
+    "a legacy poll-error marker could not be acknowledged again"
+
+  printf 'more response data\n' >> "$response"
+  FM_PROCEVENT_MAX_OUTPUT_BYTES="$limit" "$runner" start "$sid" >/dev/null ||
+    fail "could not capture the truncated poll-error prefix"
+  output=$("$runner" handled "$sid" 3 2>&1) || rc=$?
+  assert_equals 1 "$rc" "a truncated poll-error prefix was accepted: $output"
+  assert_contains "$output" "incomplete" "the truncated envelope should require completeness"
+  assert_absent "$inbox/$sid.3.handled" "a truncated poll-error prefix gained a marker"
+  pass "complete poll errors acknowledge and clipped error prefixes stay pending"
 )
 
 test_bearings_legacy_scan_skips_unchanged_handled_history() (
@@ -580,7 +649,7 @@ test_bearings_legacy_scan_skips_unchanged_handled_history() (
   mv "$FM_HOME/board-artifacts" "$FM_HOME/archived-board"
   unlink "$FM_HOME/.lavish"
   "$runner" register lavish "$sid" -- /bin/true >/dev/null || fail "could not retain the old source registration"
-  assert_absent "$inbox/.bearings-$sid" "fixture no longer represents a previously orphaned source"
+  assert_equals unknown "$("$adapter" origin "$sid")" "fixture no longer represents a previously orphaned source"
   old="$inbox/$sid.1"
   pending="$inbox/$sid.2"
   late="$inbox/$sid.3"
@@ -1164,6 +1233,7 @@ test_charted_next_sorts_four_labeled_tiers_and_keeps_warnings_unranked
 test_charted_next_assigns_only_a_roster_agent_through_the_supervised_answer_path
 test_charted_helper_wake_requires_explicit_resolution || exit 1
 test_bearings_arm_records_source_before_first_capture || exit 1
+test_bearings_complete_poll_errors_can_be_handled || exit 1
 test_bearings_legacy_scan_skips_unchanged_handled_history || exit 1
 test_incomplete_lavish_rows_do_not_reach_choice_intake
 test_feedback_requires_a_declared_prompt_block
