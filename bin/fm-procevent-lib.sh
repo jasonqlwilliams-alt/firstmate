@@ -526,8 +526,7 @@ fm_procevent_registration_matches_locked() {  # <state> <adapter> <source-id> <a
     printf 'argc=%s\n' "$#"
     printf 'argv:\n'
     printf '%s\n' "$@"
-  } > "$tmp" && { cmp -s -- "$tmp" "$dest" ||
-    { [ "$adapter" = lavish ] && sed -e '2{/^assignments=v1$/d;}' -e '2{/^assignments=ordinary$/d;}' "$dest" | cmp -s -- "$tmp" -; }; }; then
+  } > "$tmp" && cmp -s -- "$tmp" "$dest"; then
     status=0
   fi
   rm -f -- "$tmp"

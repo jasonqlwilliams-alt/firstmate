@@ -139,6 +139,8 @@ Its serve-first sequence publishes the board, establishes and verifies its Lavis
 Never bind or arm the board before its session is listed open.
 The supervised runner owns the blocking `lavish-axi poll` command for the board.
 While the session is live, the build and the watcher's ordinary reconcile can repair a missing listener.
+When updating to the release that removes the helper picker, rebuild any already-open Bearings board from a fresh payload with plain `bin/fm-bearings-board.sh build <data.json>` before relying on listener repair alone.
+Reload any open tab still showing the old board before using it again.
 
 ### Handling a board wake
 

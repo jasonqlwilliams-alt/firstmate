@@ -213,7 +213,11 @@ function capturePrompts(toon, text, tail, projection, lifecycle, result) {
       ![...lines, partial].some(line => /^(?:prompts|feedback)/.test(line))) result.declared = 0;
   const rowsComplete = seen === result.declared && !result.malformed;
   result.prompts_complete = result.kind !== null && terminated && rowsComplete;
-  result.complete = framed && (result.kind === null ? rowsComplete : result.prompts_complete);
+  const ordinaryFrameAtEof = !result.truncated && result.kind === null && result.declared === 0 &&
+    /^(?:next_step|dom_snapshot): "(?:[^"\\]|\\.)*" *$/.test(partial) &&
+    hasEndFrame(toon.decode, [...lines, partial], lifecycle);
+  result.complete = (framed || ordinaryFrameAtEof) &&
+    (result.kind === null ? rowsComplete : result.prompts_complete);
 }
 
 function decodeCapture(path, tail, projection, lifecycle) {

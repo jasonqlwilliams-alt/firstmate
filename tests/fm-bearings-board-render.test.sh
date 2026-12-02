@@ -265,8 +265,12 @@ test_charted_next_sorts_four_labeled_tiers_and_keeps_warnings_unranked() {
 }
 
 test_charted_next_disables_new_assignments_and_preserves_retained_requests() {
-  local home out capture adapter assignments answers format view
+  local home board out capture adapter assignments answers format view
   home=$(make_home charted-agent)
+  board="$home/.lavish/bearings-board.html"
+  mkdir -p "${board%/*}"
+  printf '%s\n' '<button>Queue assignment</button>' > "$board"
+  printf '%s\n' "$board" > "$home/lavish-open"
   adapter="$ROOT/bin/fm-procevent-lavish.sh"
   capture="$home/captured-result"
   out=$(render_board "$home" '[]' '[
@@ -283,7 +287,7 @@ test_charted_next_disables_new_assignments_and_preserves_retained_requests() {
       and ($rows[0].pickable | not)
       and $rows[3].pickable
       and .requests == []
-  ' >/dev/null || fail "the board exposed a helper picker while routing is disabled: $out"
+  ' >/dev/null || fail "the rebuilt open board exposed a helper picker while routing is disabled: $out"
 
   fm_test_require_lavish_codec "Bearings assignment capture decoding" || return 0
   # Lavish poll uses an expanded TOON array for prompts with a layout target.
@@ -684,6 +688,14 @@ EOF
   recorded "malformed poll error at EOF" pending review $'assignments=v1\n' < "$FM_TEST_BOARD_RESPONSE"
   printf 'session:\n  file: /review.html\n  status: ended\n  ended_by: user' > "$FM_TEST_BOARD_RESPONSE"
   recorded "empty close at EOF" ordinary review $'assignments=v1\n' < "$FM_TEST_BOARD_RESPONSE"
+  printf '\n%s' 'next_step: "The session has ended."' >> "$FM_TEST_BOARD_RESPONSE"
+  recorded "empty close with quoted footer at EOF" ordinary review $'assignments=v1\n' < "$FM_TEST_BOARD_RESPONSE"
+  "$runner" register lavish close-at-eof -- "$adapter" poll /review.html >/dev/null || fail "could not register an empty-close poll"
+  "$runner" start close-at-eof >/dev/null || fail "could not capture the empty close with a quoted footer"
+  assert_present "$inbox/close-at-eof.1.handled" "the runner did not acknowledge the verified empty close automatically"
+  recorded "empty close with quoted footer and known clipping" pending review $'capture-tail=x\n' < "$FM_TEST_BOARD_RESPONSE"
+  printf 'session:\n  file: /review.html\n  status: ended\n  ended_by: user\nnext_step: "The session has ended.' > "$FM_TEST_BOARD_RESPONSE"
+  recorded "empty close with unclosed quoted footer" pending review "" < "$FM_TEST_BOARD_RESPONSE"
   recorded "waiting response" ordinary review $'assignments=v1\n' <<'EOF'
 session:
   status: waiting
@@ -748,6 +760,10 @@ EOF
   recorded "tabular assignment with bare final field at EOF" pending "$board_id" "" < "$FM_TEST_BOARD_RESPONSE"
   printf 'session:\n  file: %s\n  status: feedback\n%s\n%s\n' "$board" "$framing" "$assignment" > "$FM_TEST_BOARD_RESPONSE"
   recorded "retained complete assignment row without footer" pending "$board_id" "" < "$FM_TEST_BOARD_RESPONSE"
+  recorded "retained assignment with quoted footer at EOF" pending "$board_id" "" < <(
+    cat "$FM_TEST_BOARD_RESPONSE"
+    printf '%s' 'next_step: "Review the feedback."'
+  )
   printf '%s\n' 'next_step: Review the feedback' >> "$FM_TEST_BOARD_RESPONSE"
   recorded "retained complete assignment without capability marker" protected "$board_id" "" < "$FM_TEST_BOARD_RESPONSE"
   local retained_seq=$seq
@@ -885,6 +901,28 @@ EOF
   pass "$checked Bearings acknowledgement corpus cases matched their expected outcomes"
 )
 
+test_guarded_lavish_retirement_matches_the_exact_registration() (
+  export FM_HOME="$TMP_ROOT/guarded-retirement" FM_STATE_OVERRIDE="$TMP_ROOT/guarded-retirement/state"
+  export FM_PROCEVENT_CLAIM_ROOT="$FM_HOME/procevent-claims"
+  local runner="$ROOT/bin/fm-procevent.sh" registration="$FM_STATE_OVERRIDE/procevent/guarded.source"
+  local capability output
+  fm_test_track_procevent_home "$FM_HOME" "$FM_PROCEVENT_CLAIM_ROOT"
+  for capability in v1 ordinary; do
+    "$runner" register lavish guarded -- /bin/false >/dev/null || fail "could not register the Lavish source"
+    awk -v stamp="assignments=$capability" '1; NR == 1 { print stamp }' "$registration" > "$registration.stamped"
+    mv "$registration.stamped" "$registration"
+    if output=$("$runner" retire guarded --if-matches lavish -- /bin/false 2>&1); then
+      fail "guarded retirement accepted a registration with an extra $capability stamp"
+    fi
+    assert_contains "$output" 'registration does not match' "guarded retirement refused for the wrong reason"
+    assert_present "$registration" "guarded retirement removed a different registration"
+  done
+  "$runner" register lavish guarded -- /bin/false >/dev/null || fail "could not restore the exact registration"
+  "$runner" retire guarded --if-matches lavish -- /bin/false >/dev/null || fail "the exact registration should retire"
+  assert_absent "$registration" "guarded retirement left the exact registration armed"
+  pass "guarded Lavish retirement requires an exact registration"
+)
+
 test_bearings_legacy_scan_skips_unchanged_handled_history() (
   fm_test_require_lavish_codec "Bearings legacy history discovery" || return 0
   export FM_HOME="$TMP_ROOT/legacy-board-history" FM_STATE_OVERRIDE="$TMP_ROOT/legacy-board-history/state"
@@ -907,7 +945,7 @@ test_bearings_legacy_scan_skips_unchanged_handled_history() (
     printf 'lavish\nassignments=v1\n' > "$inbox/$sid.$index.adapter"
     : > "$inbox/$sid.$index.handled"
   done
-  printf 'session:\n  status: waiting\nnext_step: Continue polling\n' > "$inbox/$sid.4.result"
+  printf 'session:\n  status: waiting\nnext_step: Continue polling\ndom_snapshot: ""' > "$inbox/$sid.4.result"
   sleep 0.05
   touch "$inbox"
 
@@ -1537,6 +1575,7 @@ test_charted_next_sorts_four_labeled_tiers_and_keeps_warnings_unranked
 test_charted_next_disables_new_assignments_and_preserves_retained_requests
 test_charted_helper_wake_requires_explicit_resolution || exit 1
 test_bearings_acknowledgement_corpus || exit 1
+test_guarded_lavish_retirement_matches_the_exact_registration || exit 1
 test_bearings_legacy_scan_skips_unchanged_handled_history || exit 1
 test_incomplete_lavish_rows_do_not_reach_choice_intake
 test_feedback_requires_a_declared_prompt_block
