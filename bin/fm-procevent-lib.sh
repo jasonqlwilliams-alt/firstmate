@@ -55,37 +55,6 @@ fm_procevent_lavish_source_id() {  # <canonical-artifact-path>
   perl -MDigest::SHA=sha256_hex -e 'print "lavish-", substr(sha256_hex($ARGV[0]), 0, 16), "\n"' "$1"
 }
 
-fm_procevent_lavish_bearings_path() {
-  local board tools=${BASH_SOURCE[0]%/*}
-  board=$(FM_HOME="$FM_HOME" "$tools/fm-bearings-board.sh" path) || return 1
-  perl -MCwd=realpath -MFile::Basename=dirname,basename -MTime::HiRes=lstat -e '
-    my ($board, $mode) = @ARGV;
-    my $dir = dirname($board);
-    my $real = realpath($board);
-    if (!defined $real) {
-      my $parent = realpath($dir);
-      if (!defined $parent) {
-        my $home = realpath(dirname($dir));
-        exit 1 unless defined $home;
-        $parent = "$home/" . basename($dir);
-      }
-      $real = "$parent/" . basename($board);
-    }
-    print "$real\n";
-    if ($mode eq "generation") {
-      my @entry = lstat($dir);
-      @entry = lstat(dirname($dir)) unless @entry;
-      exit 1 unless @entry;
-      print join(":", @entry[0,1,10]), "\n";
-      if (-l $board) {
-        my @link = lstat($board);
-        exit 1 unless @link;
-        print join(":", @link[0,1,10]), "\n";
-      }
-    }
-  ' "$board" "${1-}"
-}
-
 # A source id names a private file and a bounded wake slug, so it is held to the
 # same path-safe shape as a task id. Adapters derive it from canonical source
 # identity, never from a caller-supplied display string.
@@ -423,9 +392,6 @@ fm_procevent_registration_publish_locked() {  # <state> <adapter> <source-id> <a
   tmp=$(umask 077; mktemp "$reg/.source.XXXXXX") || return 1
   if {
     printf 'adapter=%s\n' "$adapter"
-    case "${FM_PROCEVENT_REGISTRATION_ASSIGNMENTS:-}" in
-      v1|ordinary) printf 'assignments=%s\n' "$FM_PROCEVENT_REGISTRATION_ASSIGNMENTS" ;;
-    esac
     printf 'argc=%s\n' "$#"
     printf 'argv:\n'
     printf '%s\n' "$@"
@@ -1122,9 +1088,6 @@ fm_procevent_capture() {
   if ! cat "$src" > "$tmp"; then rm -f -- "$tmp" "$adapter_tmp" "$extension_tmp"; return 1; fi
   if ! {
     printf '%s\n' "$adapter" &&
-    if [ "$adapter" = lavish ] && [ -n "${FM_PROCEVENT_CAPTURE_ASSIGNMENTS:-}" ]; then
-      printf 'assignments=%s\n' "$FM_PROCEVENT_CAPTURE_ASSIGNMENTS"
-    fi &&
     if [ "$adapter" = lavish ] && [ -n "${FM_PROCEVENT_CAPTURE_TAIL:-}" ]; then
       printf 'capture-tail=%s\n' "$FM_PROCEVENT_CAPTURE_TAIL"
     fi
@@ -1240,7 +1203,7 @@ fm_procevent_pending() {
     set -o pipefail
     local FM_WORKSET_SCAN_STAMP=''
     local index="$inbox/.pending" checkpoint=.legacy-checked-assignments checked='' scan=0 indexed=1 rc=0
-    local candidate result base marker id seq verdict origin failed tools=${BASH_SOURCE[0]%/*}
+    local candidate result base marker id seq verdict failed tools=${BASH_SOURCE[0]%/*}
     fm_workset_scan_due "$inbox" "$index" "$checkpoint" || rc=$?
     case "$rc" in
       0)
@@ -1269,7 +1232,7 @@ fm_procevent_pending() {
           marker="$base.handled"
           if [ -f "$marker" ] && [ ! -L "$marker" ] && fm_procevent_result_owner_load "$result"; then
             if [ "$FM_PROCEVENT_RESULT_ADAPTER" = lavish ]; then
-              printf '%s\0%s\0%s\0' "$result" "$FM_PROCEVENT_RESULT_CAPTURE_TAIL" "$FM_PROCEVENT_RESULT_ASSIGNMENTS"
+              printf '%s\0%s\0' "$result" "$FM_PROCEVENT_RESULT_CAPTURE_TAIL"
             elif [ "$indexed" -eq 1 ] && [ -f "$index/${base##*/}" ]; then
               fm_procevent_pending_remove "$inbox" "${base##*/}" || failed=1
             fi
@@ -1278,21 +1241,16 @@ fm_procevent_pending() {
           fi
         done
         exit "$failed"
-      } | "$tools/fm-procevent-lavish.sh" legacy-pending "$(fm_procevent_registry_dir "$state")" |
+      } | "$tools/fm-procevent-lavish.sh" pending-batch |
       {
         failed=0
-        while IFS= read -r -d '' result && IFS= read -r -d '' verdict && IFS= read -r -d '' origin; do
+        while IFS= read -r -d '' result && IFS= read -r -d '' verdict; do
           base=${result##*/}
           base=${base%.result}
           id=${base%.*}
           seq=${base##*.}
           case "$verdict" in
-            ordinary)
-              if [ -n "$origin" ] && ! fm_procevent_preserve_ordinary_marker "$id" "${result%.result}.handled" "$origin"; then
-                failed=1
-                continue
-              fi
-              ;;
+            ordinary) ;;
             assignment)
               if ! fm_procevent_protected_handled_proof "$result" "$id" "$seq" is-handled 2>/dev/null; then
                 fm_procevent_pending_emit "$result" "$inbox" "$indexed" || failed=1
@@ -1342,8 +1300,8 @@ fm_procevent_handled_marker() {
   printf '%s/%s.%s.handled\n' "$(fm_procevent_inbox_dir "$1")" "$2" "$3"
 }
 
-fm_procevent_assignment_handled_proof() {  # <state> <result> <id> <seq> [is-handled|handled] [record-origin]
-  local state=$1 result=$2 id=$3 seq=$4 tools projection assignments mode=${5:-is-handled} record_origin=${6-}
+fm_procevent_assignment_handled_proof() {  # <result> <id> <seq> [is-handled|handled]
+  local result=$1 id=$2 seq=$3 tools assignments mode=${4:-is-handled}
   [ -f "$result" ] && [ ! -L "$result" ] || return 0
   fm_procevent_result_owner_load "$result" || {
     printf 'error: cannot verify the capture adapter: %s\n' "$id" >&2
@@ -1351,18 +1309,8 @@ fm_procevent_assignment_handled_proof() {  # <state> <result> <id> <seq> [is-han
   }
   [ "$FM_PROCEVENT_RESULT_ADAPTER" = lavish ] || return 0
   tools=${BASH_SOURCE[0]%/*}
-  projection='assignments-for-handled'
-  case "$FM_PROCEVENT_RESULT_ASSIGNMENTS" in
-    v1|unknown) ;;
-    *) projection='legacy-assignments-for-handled' ;;
-  esac
-  assignments=$("$tools/fm-procevent-lavish.sh" "$projection" "$result" \
-    "$(fm_procevent_registry_dir "$state")" "$record_origin") || return 1
+  assignments=$("$tools/fm-procevent-lavish.sh" assignments-for-handled "$result") || return 1
   [ -n "$assignments" ] || return 0
-  if [ "$record_origin" = record-origin ] && [[ "$assignments" == $'ordinary-origin=v1\n'* ]]; then
-    printf '%s\n' "$assignments"
-    return 0
-  fi
   if fm_procevent_protected_handled_proof "$result" "$id" "$seq" "$mode"; then
     return 0
   fi
@@ -1381,9 +1329,9 @@ fm_procevent_protected_handled_proof() {
     "$mode" "$id" "$seq" "$digest" "$(dirname -- "$result")"
 }
 
-# fm_procevent_is_handled <state> <source-id> <sequence> [result-path] [locked]
+# fm_procevent_is_handled <state> <source-id> <sequence> [result-path]
 fm_procevent_is_handled() {
-  local marker origin result=${4-}
+  local marker result=${4-}
   if [ -n "$result" ]; then
     marker=${result%.result}.handled
   else
@@ -1391,44 +1339,7 @@ fm_procevent_is_handled() {
     result=${marker%.handled}.result
   fi
   [ -f "$marker" ] && [ ! -L "$marker" ] || return 1
-  origin=$(fm_procevent_assignment_handled_proof "$1" "$result" "$2" "$3" is-handled record-origin 2>/dev/null) || return 1
-  [ -n "$origin" ] || return 0
-  fm_procevent_preserve_ordinary_marker "$2" "$marker" "$origin" "${5-}"
-}
-
-fm_procevent_preserve_ordinary_marker() {
-  local id=$1 marker=$2 origin=$3 lock=${4-} status=0
-  if [ "$lock" != locked ]; then
-    fm_procevent_source_lock_acquire "$id" || return 1
-  fi
-  fm_procevent_install_handled_marker "$marker" "$origin" existing || status=$?
-  if [ "$lock" != locked ]; then
-    fm_procevent_source_lock_release "$id"
-  fi
-  [ "$status" -eq 1 ]
-}
-
-fm_procevent_install_handled_marker() {
-  local marker=$1 origin=$2 mode=${3-} tmp
-  [ ! -L "$marker" ] || return 2
-  tmp=$(umask 077; mktemp "${marker%/*}/.handled.XXXXXX") || return 2
-  if ! chmod 0600 "$tmp" || { [ -n "$origin" ] && ! printf '%s\n' "$origin" > "$tmp"; }; then
-    rm -f -- "$tmp"
-    return 2
-  fi
-  if [ "$mode" != existing ] && ln "$tmp" "$marker" 2>/dev/null; then
-    rm -f -- "$tmp"
-    return 0
-  fi
-  if [ -n "$origin" ] && [ -f "$marker" ] && [ ! -L "$marker" ] && [ ! -s "$marker" ] &&
-    ! mv -f -- "$tmp" "$marker"; then
-    rm -f -- "$tmp"
-    return 2
-  fi
-  rm -f -- "$tmp"
-  [ -f "$marker" ] && [ ! -L "$marker" ] || return 2
-  [ -z "$origin" ] || [ "$(cat -- "$marker")" = "$origin" ] || return 2
-  return 1
+  fm_procevent_assignment_handled_proof "$result" "$2" "$3" 2>/dev/null
 }
 
 # fm_procevent_mark_handled <state> <source-id> <sequence>
@@ -1443,7 +1354,7 @@ fm_procevent_install_handled_marker() {
 # a paired effect that has not yet run), 1 = already recorded (repeat call; do
 # not repeat a paired effect), 2 = error.
 fm_procevent_mark_handled() {
-  local state=$1 id=$2 seq=$3 inbox result adapter_file marker origin status=0
+  local state=$1 id=$2 seq=$3 inbox result adapter_file marker tmp status=2
   fm_procevent_source_id_valid "$id" || return 2
   case "$seq" in ''|*[!0-9]*) return 2 ;; esac
   if [ "${FM_PROCEVENT_CAPTURE_PINNED_INBOX:-}" = 1 ]; then
@@ -1455,9 +1366,20 @@ fm_procevent_mark_handled() {
   adapter_file="$inbox/$id.$seq.adapter"
   [ -f "$result" ] && [ ! -L "$result" ] || return 2
   [ -f "$adapter_file" ] && [ ! -L "$adapter_file" ] || return 2
-  origin=$(fm_procevent_assignment_handled_proof "$state" "$result" "$id" "$seq" is-handled record-origin) || return 2
+  fm_procevent_assignment_handled_proof "$result" "$id" "$seq" || return 2
   marker=$(fm_procevent_handled_marker "$state" "$id" "$seq")
-  fm_procevent_install_handled_marker "$marker" "$origin" || status=$?
+  [ ! -L "$marker" ] || return 2
+  tmp=$(umask 077; mktemp "$inbox/.handled.XXXXXX") || return 2
+  if ! chmod 0600 "$tmp"; then
+    rm -f -- "$tmp"
+    return 2
+  fi
+  if ln "$tmp" "$marker" 2>/dev/null; then
+    status=0
+  elif [ -f "$marker" ] && [ ! -L "$marker" ]; then
+    status=1
+  fi
+  rm -f -- "$tmp"
   if [ "$status" -ne 2 ]; then
     fm_procevent_pending_remove "$inbox" "$id.$seq" || true
   fi
@@ -1500,7 +1422,6 @@ fm_procevent_result_owner_load() {  # <result-path>
   } < "$adapter_file" || return 1
   fm_procevent_adapter_valid "$adapter" || return 1
   FM_PROCEVENT_RESULT_ADAPTER=$adapter
-  FM_PROCEVENT_RESULT_ASSIGNMENTS=$capability
   FM_PROCEVENT_RESULT_CAPTURE_TAIL=$tail
 }
 

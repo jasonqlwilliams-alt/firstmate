@@ -127,12 +127,6 @@ Apply the same ranking judgment as the chat digest and follow these board rules:
   Read due dates, the hold kind and any recorded hold-until, and reverse blockers from the current authoritative records.
   Use the filed date and latest recorded substantive activity for currency, such as a progress update or a changed prerequisite, excluding snapshot refreshes and board views.
   Unknown inputs contribute no signal, and warnings receive no tier.
-- Set `assignment_eligible: true` only when the authoritative backlog for the snapshot gate's owner confirms the task is still queued with a specific unmet start condition.
-  Leave it false or omit it when the state or condition is unknown, including for ready work, active work with a deferred hold, and repair notices.
-- Resolve this home's `config/packet-router-inbox` setting to its canonical existing `inbox/new` directory.
-  Read `registry/SEATS.md` directly under the root that contains that `inbox`.
-  Populate `continuum_agents` with eligible recipient ids from the role column alone.
-  Leave the roster absent or empty if the inbox, its registry, or eligible routes cannot be verified.
 - For the companion detail page and optional canvas export, every Charted Next row also copies `waits_since`, `owner`, `pr_url`, `report`, and `report_remote` from its snapshot `gates` entry, plus `blockers` as the `{id, title}` entries from `gate_blockers` matching that gate's `id` and `owner`.
   Every Recently Landed row likewise copies `filed`, `landed_on`, `pr_url`, `report`, and `report_remote` from its snapshot `landed` entry.
   Omit or pass null for any of those fields when the snapshot has no recorded value, and never invent or scrape them from prose.
@@ -169,8 +163,8 @@ Route the remaining board actions yourself:
 
 #### Charted Next helper requests
 
-Assignment routing is unavailable on every chat surface and backlog owner in this release.
-Leave helper requests pending and report that routing is unavailable.
+Charted Next omits the helper picker while assignment routing is unavailable on every chat surface and backlog owner.
+Leave retained helper requests and captures whose classification is uncertain pending for explicit resolution, and report the reason.
 See [Bearings assignment routing](../../../docs/configuration.md#bearings-assignment-routing) for the trusted host and owner requirements.
 
 #### Acknowledge the board wake

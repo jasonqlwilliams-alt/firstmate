@@ -10,7 +10,6 @@
 #   fm-procevent-lavish.sh reconciles <result-file>
 #   fm-procevent-lavish.sh assignments <result-file>
 #   fm-procevent-lavish.sh assignments-for-handled <result-file>
-#   fm-procevent-lavish.sh legacy-assignments-for-handled <result-file>
 #   fm-procevent-lavish.sh read <result-file>
 #   fm-procevent-lavish.sh source-id <artifact.html>
 #   fm-procevent-lavish.sh retire <artifact.html>
@@ -85,8 +84,6 @@
 # or 1 on a capture or decoder error. Use `read` for the completeness verdict.
 # `assignments-for-handled` exits 3 without emitting rows if an incomplete
 # capture has assignments or its prompt block is incomplete.
-# `legacy-assignments-for-handled` also preserves ordinary acknowledgement for
-# older captures attributable to a non-Bearings board or a custom source.
 # Complete empty-close and poll-error envelopes have zero assignments.
 # The fm-bearings-assignment.v1 context contains `question` (task id), `owner`
 # (non-blank home string), and `agent` (Packet Router role id). Both ids are
@@ -312,44 +309,47 @@ cmd_poll() {
   return "$rc"
 }
 
-# Read one field of the response's leading `session:` block. Those fields are
-# INDENTED, so each is read as the first indented match inside that block rather
-# than an anchored whole-line match; anchoring on "^status:" silently never
-# matches and treats every ended review as feedback. Confining the read to the
-# leading block is also what stops prompt payload text from forging a session
-# field. <field> is a fixed field name supplied by this adapter, never by input.
-session_field() {  # <result-file> <field>
-  awk -v field="$2" '
-    $0 == "session:" { in_s=1; next }
-    in_s && $0 !~ /^[[:space:]]/ { exit }
-    in_s && $0 ~ "^[[:space:]]+" field ":[[:space:]]*[A-Za-z_]+[[:space:]]*$" {
-      sub("^[[:space:]]+" field ":[[:space:]]*", ""); sub(/[[:space:]]*$/, ""); print; exit }
-  ' "$1"
+read_lavish_lifecycle() {
+  local line number=0 in_session=0 has_error=0 status='' error='' error_code=''
+  local status_field='^[[:space:]]+status:[[:space:]]*([A-Za-z_]+)[[:space:]]*$'
+  local ended_field='^[[:space:]]+session_ended:[[:space:]]*([A-Za-z_]+)[[:space:]]*$'
+  local code_field='^code:[[:space:]]*([A-Z_]+)[[:space:]]*$'
+  LAVISH_LIFECYCLE=unknown
+  LAVISH_SESSION_ENDED=''
+  while IFS= read -r line || [ -n "$line" ]; do
+    number=$((number + 1))
+    line=${line%$'\r'}
+    if [ "$line" = session: ]; then
+      in_session=1
+    elif [ "$in_session" -eq 1 ]; then
+      [[ "$line" == [[:space:]]* ]] || break
+      if [ -z "$status" ] && [[ "$line" =~ $status_field ]]; then status=${BASH_REMATCH[1]}; fi
+      if [ -z "$LAVISH_SESSION_ENDED" ] && [[ "$line" =~ $ended_field ]]; then LAVISH_SESSION_ENDED=${BASH_REMATCH[1]}; fi
+      if [ -n "$status" ] && [ -n "$LAVISH_SESSION_ENDED" ]; then break; fi
+    elif [ "$number" -eq 1 ] && [[ "$line" = error:* ]]; then
+      has_error=1
+      error=${line#error:}
+      error=${error#"${error%%[![:space:]]*}"}
+    elif [ "$number" -eq 2 ] && [ "$has_error" -eq 1 ] && [[ "$line" =~ $code_field ]]; then
+      error_code=${BASH_REMATCH[1]}
+    fi
+  done < "$1" || return 1
+  case "$status" in
+    feedback|ended|waiting) LAVISH_LIFECYCLE=$status ;;
+    *)
+      if [ "$error_code" = NOT_FOUND ] || [[ "$error" == "No active Lavish Editor session"* ]]; then
+        LAVISH_LIFECYCLE=missing
+      fi
+      ;;
+  esac
 }
 
-# Classify a completed result into a lifecycle state for the handler.
 cmd_classify() {
-  local file=${1-} status error_code error_message
+  local file=${1-}
   [ -n "$file" ] || usage
   [ -f "$file" ] || die "result file does not exist: $file"
-  status=$(session_field "$file" status)
-  case "$status" in
-    feedback) printf 'feedback\n'; return 0 ;;
-    ended)    printf 'ended\n'; return 0 ;;
-    waiting)  printf 'waiting\n'; return 0 ;;
-  esac
-  error_message=$(awk 'NR == 1 && /^error:[[:space:]]*/ { sub(/^error:[[:space:]]*/, ""); print }' "$file")
-  error_code=$(awk '
-    NR == 1 && /^error:[[:space:]]*/ { in_error=1; next }
-    in_error && /^code:[[:space:]]*[A-Z_]+[[:space:]]*$/ {
-      sub(/^code:[[:space:]]*/, ""); sub(/[[:space:]]*$/, ""); print; exit }
-    in_error { exit }
-  ' "$file")
-  if [ "$error_code" = NOT_FOUND ] || [[ "$error_message" == "No active Lavish Editor session"* ]]; then
-    printf 'missing\n'
-  else
-    printf 'unknown\n'
-  fi
+  read_lavish_lifecycle "$file" || return 1
+  printf '%s\n' "$LAVISH_LIFECYCLE"
 }
 
 # Whether a captured result ends this source, for the generic runner's automatic
@@ -362,10 +362,11 @@ cmd_terminal() {
   local file=${1-}
   [ -n "$file" ] || usage
   [ -f "$file" ] || die "result file does not exist: $file"
-  case "$(cmd_classify "$file")" in
+  read_lavish_lifecycle "$file" || return 1
+  case "$LAVISH_LIFECYCLE" in
     ended|missing) return 0 ;;
   esac
-  case "$(session_field "$file" session_ended)" in
+  case "$LAVISH_SESSION_ENDED" in
     true|True|TRUE) return 0 ;;
   esac
   return 1
@@ -377,8 +378,8 @@ cmd_silent() {
   local file=${1-}
   [ -n "$file" ] || usage
   [ -f "$file" ] && [ ! -L "$file" ] || die "result file does not exist: $file"
-  [ "$(cmd_classify "$file")" = ended ] || return 1
-  decode_lavish_capture "$file" silent | perl -MJSON::PP -e '
+  read_lavish_lifecycle "$file" && [ "$LAVISH_LIFECYCLE" = ended ] || return 1
+  decode_lavish_capture "$file" silent "$LAVISH_LIFECYCLE" | perl -MJSON::PP -e '
     local $/;
     my $capture = decode_json(<STDIN>);
     exit($capture->{complete} && !defined $capture->{kind} ? 0 : 1);
@@ -387,32 +388,33 @@ cmd_silent() {
 
 
 run_lavish_decoder() {
-  local lavish bearings=''
+  local lavish
   lavish=$(command -v lavish-axi) || lavish=''
   command -v node >/dev/null 2>&1 || return 127
-  case "$1" in legacy-*) bearings=$(fm_procevent_lavish_bearings_path) || bearings='' ;; esac
   node --no-global-search-paths --experimental-import-meta-resolve "$SCRIPT_DIR/fm-procevent-lavish-decode.mjs" \
-    "$lavish" "$SCRIPT_DIR/fm-procevent-lavish.sh" "$bearings" "$@"
+    "$lavish" "$@"
 }
 
 decode_lavish_capture() {
-  local rc=0 error='Lavish capture decoder failed' tail=''
+  local rc=0 error='Lavish capture decoder failed' tail='' lifecycle=${3-}
   if fm_procevent_result_owner_load "$1"; then tail=$FM_PROCEVENT_RESULT_CAPTURE_TAIL; fi
-  run_lavish_decoder "$2" "$1" "$tail" || rc=$?
+  if [ -z "$lifecycle" ]; then
+    read_lavish_lifecycle "$1" || return 1
+    lifecycle=$LAVISH_LIFECYCLE
+  fi
+  run_lavish_decoder "$2" "$1" "$tail" "$lifecycle" || rc=$?
   [ "$rc" -ne 0 ] || return 0
   [ "$rc" -ne 127 ] || error='Node.js not found on PATH'
   printf '{"rows":[],"malformed":0,"error":"%s"}\n' "$error"
 }
 
 cmd_assignments() {
-  local projection=$1 file=${2-} registry=${3-} rc=0 tail='' capability=''
+  local projection=$1 file=${2-} rc=0 tail=''
   [ -n "$file" ] || usage
   [ -f "$file" ] && [ ! -L "$file" ] || die "result file does not exist: $file"
-  if fm_procevent_result_owner_load "$file"; then
-    tail=$FM_PROCEVENT_RESULT_CAPTURE_TAIL
-    capability=$FM_PROCEVENT_RESULT_ASSIGNMENTS
-  fi
-  run_lavish_decoder "$projection" "$file" "$tail" "$registry" "$capability" "${4-}" || rc=$?
+  if fm_procevent_result_owner_load "$file"; then tail=$FM_PROCEVENT_RESULT_CAPTURE_TAIL; fi
+  read_lavish_lifecycle "$file" || return 1
+  run_lavish_decoder "$projection" "$file" "$tail" "$LAVISH_LIFECYCLE" || rc=$?
   case "$rc" in
     0|3) return "$rc" ;;
     4) return 1 ;;
@@ -421,11 +423,17 @@ cmd_assignments() {
   esac
 }
 
-cmd_legacy_pending() {
-  local registry=$1 first
-  IFS= read -r -d '' first || return 0
-  { printf '%s\0' "$first"; cat; } | {
-    run_lavish_decoder legacy-pending '' '' "$registry" && return 0
+cmd_pending_batch() {
+  local file tail
+  IFS= read -r -d '' file || return 0
+  {
+    while IFS= read -r -d '' tail; do
+      read_lavish_lifecycle "$file" 2>/dev/null || LAVISH_LIFECYCLE=unknown
+      printf '%s\0%s\0%s\0' "$file" "$tail" "$LAVISH_LIFECYCLE"
+      IFS= read -r -d '' file || break
+    done
+  } | {
+    run_lavish_decoder pending-batch && return 0
     cat >/dev/null
     return 4
   }
@@ -553,9 +561,10 @@ cmd_read() {
   local file=${1-} lifecycle session_ended
   [ -n "$file" ] || usage
   [ -f "$file" ] && [ ! -L "$file" ] || die "result file does not exist: $file"
-  lifecycle=$(cmd_classify "$file")
-  session_ended=$(session_field "$file" session_ended)
-  decode_lavish_capture "$file" read | perl -MJSON::PP -e '
+  read_lavish_lifecycle "$file" || return 1
+  lifecycle=$LAVISH_LIFECYCLE
+  session_ended=$LAVISH_SESSION_ENDED
+  decode_lavish_capture "$file" read "$lifecycle" | perl -MJSON::PP -e '
     my ($lifecycle, $session_ended) = @ARGV;
     local $/;
     my $capture = decode_json(<STDIN>);
@@ -649,8 +658,8 @@ case "${1-}" in
   silent)    shift; cmd_silent "$@" ;;
   answers)   shift; cmd_answers "$@" ;;
   reconciles) shift; cmd_reconciles "$@" ;;
-  assignments|assignments-for-handled|legacy-assignments-for-handled) cmd_assignments "$@" ;;
-  legacy-pending) shift; cmd_legacy_pending "$@" ;;
+  assignments|assignments-for-handled) cmd_assignments "$@" ;;
+  pending-batch) cmd_pending_batch ;;
   read)      shift; cmd_read "$@" ;;
   ''|-h|--help|help) usage ;;
   *) die "unknown command: $1" ;;

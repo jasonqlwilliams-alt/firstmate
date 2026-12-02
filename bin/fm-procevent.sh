@@ -245,33 +245,6 @@ fi
 
 adapter_script() { printf '%s/bin/fm-procevent-%s.sh\n' "$FM_ROOT" "$1"; }
 
-lavish_poll_argv() {
-  [ "$#" -eq 3 ] && [ "$1" = "$SCRIPT_DIR/fm-procevent-lavish.sh" ] && [ "$2" = poll ]
-}
-
-lavish_capture_capability() {
-  local id=$1 registered=$2 bearings artifact source
-  shift 2
-  lavish_poll_argv "$@" || return 0
-  if [ "$registered" = v1 ]; then
-    printf 'v1\n'
-    return
-  fi
-  artifact=$(perl -MCwd=realpath -e 'my $path = realpath($ARGV[0]); defined($path) or exit 1; print "$path\n"' "$3" 2>/dev/null) || return 0
-  bearings=$(fm_procevent_lavish_bearings_path) || bearings=''
-  if [ "$artifact" = "$bearings" ]; then
-    printf 'v1\n'
-    return
-  fi
-  [ "$artifact" = "$3" ] && [[ "$id" =~ ^lavish-[a-f0-9]{16}$ ]] || return 0
-  if [ "$registered" != ordinary ]; then
-    [ -n "$bearings" ] || return 0
-    [ "$registered" = new ] || [ "${3##*/}" != bearings-board.html ] || return 0
-  fi
-  source=$(fm_procevent_lavish_source_id "$3") || return 0
-  [ "$source" != "$id" ] || printf 'ordinary\n'
-}
-
 extension_lifecycle_lock_acquire() {
   state_root_bind create || return 1
   (umask 077; mkdir -p "$REG") || return 1
@@ -482,7 +455,7 @@ extension_registration_replacement_safe_locked() {  # <source-id>
 }
 
 cmd_register() {
-  local adapter=${1-} id=${2-} sep=${3-} capability='' registered=new
+  local adapter=${1-} id=${2-} sep=${3-}
   shift 3 2>/dev/null || usage
   fm_procevent_adapter_valid "$adapter" || die "adapter name must be lowercase alphanumeric or dash: $adapter"
   fm_procevent_source_id_valid "$id" || die "source id must be path-safe and at most 64 characters: $id"
@@ -499,14 +472,7 @@ cmd_register() {
     fm_procevent_source_lock_release "$id"
     die "cannot replace extension registration while its prior runner remains active: $id"
   fi
-  if [ "$adapter" = lavish ] && lavish_poll_argv "$@"; then
-    if [ "$(sed -n '2p' "$(source_file "$id")" 2>/dev/null)" = assignments=v1 ] &&
-      fm_procevent_registration_matches_locked "$STATE" "$adapter" "$id" "$@"; then
-      registered=v1
-    fi
-    capability=$(lavish_capture_capability "$id" "$registered" "$@")
-  fi
-  if ! FM_PROCEVENT_REGISTRATION_ASSIGNMENTS="$capability" fm_procevent_registration_publish_locked "$STATE" "$adapter" "$id" "$@"; then
+  if ! fm_procevent_registration_publish_locked "$STATE" "$adapter" "$id" "$@"; then
     fm_procevent_source_lock_release "$id"
     die "cannot publish the registration"
   fi
@@ -621,7 +587,7 @@ publish_result() {  # <result-file>
   [ -n "$adapter" ] || return 1
   line=$(fm_procevent_event_line "$adapter" "$id" "$seq") || return 1
   fm_procevent_source_lock_acquire "$id" || return 1
-  if ! fm_procevent_is_handled "$STATE" "$id" "$seq" "$result" locked; then
+  if ! fm_procevent_is_handled "$STATE" "$id" "$seq" "$result"; then
     # A result its own adapter declares a routine no-op is recorded as handled
     # and never announced, so it neither wakes a handler now nor comes back on
     # a later reconcile's re-announcement. Recording it is what makes that
@@ -888,7 +854,6 @@ cmd_start() {
   # Built-in adapters do not run the extension capture helper, so keep this
   # sentinel defined while sharing the no-result branch below under `set -u`.
   local truncated=0 capture_state='' durable='' reservation_terminal='' reservation_silent='' capture_tail=''
-  local capture_assignments='' registered_assignments board_generation resolved_generation resolved_capability
   fm_procevent_launch_floor_wait "$STATE" "$id" "$CLAIM_REG_IDENTITY" "$launch_floor"
   case "$?" in
     0) ;;
@@ -942,12 +907,6 @@ EOF
       FM_PROCEVENT_CAPTURE_RESERVATION_SILENT=$reservation_silent
     fi
   else
-    if [ "$adapter" = lavish ] && lavish_poll_argv "${ARGV[@]}"; then
-      registered_assignments=$(sed -n '2s/^assignments=//p' "$(source_file "$id")")
-      board_generation=$(fm_procevent_lavish_bearings_path generation) || board_generation=''
-      capture_assignments=$(lavish_capture_capability "$id" "$registered_assignments" "${ARGV[@]}")
-      capture_assignments=${capture_assignments:-unknown}
-    fi
     [ ! -e "$out" ] && [ ! -L "$out" ] || {
       fm_procevent_source_lock_release "$id"
       die "cannot safely stage output"
@@ -1044,20 +1003,7 @@ EOF
   if [ "$extension_owner" -eq 1 ]; then
     :
   else
-    case "$capture_assignments" in
-      v1|'') ;;
-      *)
-        resolved_capability=$(lavish_capture_capability "$id" "$registered_assignments" "${ARGV[@]}")
-        resolved_generation=$(fm_procevent_lavish_bearings_path generation) || resolved_generation=''
-        if [ "$resolved_capability" = v1 ]; then
-          capture_assignments=v1
-        elif [ "$capture_assignments" != ordinary ] || [ "$resolved_capability" != ordinary ] ||
-          [ -z "$board_generation" ] || [ "$board_generation" != "$resolved_generation" ]; then
-          capture_assignments=unknown
-        fi
-        ;;
-    esac
-    durable=$(FM_PROCEVENT_CAPTURE_TAIL="$capture_tail" FM_PROCEVENT_CAPTURE_ASSIGNMENTS="$capture_assignments" \
+    durable=$(FM_PROCEVENT_CAPTURE_TAIL="$capture_tail" \
       fm_procevent_capture "$STATE" "$id" "$adapter" "$out") \
       || { rm -f -- "$out"; die "cannot durably capture the result"; }
   fi
@@ -1701,7 +1647,7 @@ cmd_handled() {
   result="$(fm_procevent_inbox_dir "$STATE")/$id.$seq.result"
   # For assignments, the protected publisher acquires the source lock and
   # commits the exact marker itself. Do not hold it during this request.
-  protected=$(fm_procevent_assignment_handled_proof "$STATE" "$result" "$id" "$seq" handled) || return 1
+  protected=$(fm_procevent_assignment_handled_proof "$result" "$id" "$seq" handled) || return 1
   if [ -n "$protected" ]; then
     printf '%s: %s %s\n' "$protected" "$id" "$seq"
     return 0

@@ -219,7 +219,7 @@ test_charted_next_reads_newest_filed_first() {
   ]')
   printf '%s' "$out" | jq -e '
     [.charted[] | .title] == ["Filed in August", "Filed in July", "Filed in June"]
-      and all(.charted[]; .tier == null and .agents == [])
+      and all(.charted[]; .tier == null and .forms == 0)
       and .sort == null and .requests == []
   ' >/dev/null || fail "charted next was not ordered newest filed first: $out"
   pass "charted next renders the most recently filed work first"
@@ -259,12 +259,12 @@ test_charted_next_sorts_four_labeled_tiers_and_keeps_warnings_unranked() {
     and .sort.selected == "tier"
     and [.sort.byFiled[].title] == ["Active blocked hold","Newer urgent item","Active dated hold","Active aged hold","Urgent","Warning"]
     and [.sort.byTier[].title] == [.charted[].title]
-    and all(.charted[]; .agents == [] and .opens)
+    and all(.charted[]; .forms == 0 and .opens)
   ' >/dev/null || fail "the Charted Next sorter did not preserve ranks, dates, or disclosures: $out"
   pass "Charted Next ranks active holds with queued work in both sort modes"
 }
 
-test_charted_next_assigns_only_a_roster_agent_through_the_supervised_answer_path() {
+test_charted_next_disables_new_assignments_and_preserves_retained_requests() {
   local home out capture adapter assignments answers format view
   home=$(make_home charted-agent)
   adapter="$ROOT/bin/fm-procevent-lavish.sh"
@@ -279,24 +279,19 @@ test_charted_next_assigns_only_a_roster_agent_through_the_supervised_answer_path
   ]' 0 0 '[]' '["spur","eleusis"]')
   printf '%s' "$out" | jq -e '
     .charted as $rows
-    | $rows[0].agents == [{id:"spur",label:"spur"},{id:"eleusis",label:"eleusis"}]
-      and $rows[1].agents == $rows[0].agents
-      and all($rows[2:][]; .agents == [])
+    | all($rows[]; .forms == 0)
       and ($rows[0].pickable | not)
       and $rows[3].pickable
-      and .assignmentStatus.queued == ""
-      and .assignmentStatus.unavailable == "Open this board in Lavish to queue an assignment."
-      and (.requests | length) == 1
-      and (.requests[0] | .tag == "choice" and .text == "Gated one → eleusis" and
-        (.queueKey | fromjson) == ["assign-continuum-agent","gated-one","mate-one"] and
-        .data == {schema:"fm-bearings-assignment.v1",question:"gated-one",owner:"mate-one",agent:"eleusis"})
-  ' >/dev/null || fail "the helper selection did not queue one structured board answer: $out"
+      and .requests == []
+  ' >/dev/null || fail "the board exposed a helper picker while routing is disabled: $out"
 
   fm_test_require_lavish_codec "Bearings assignment capture decoding" || return 0
   # Lavish poll uses an expanded TOON array for prompts with a layout target.
   for format in tabular expanded; do
-    printf '%s' "$out" | jq --arg format "$format" -r '
-      .requests[0] as $request
+    jq -n --arg format "$format" -r '
+      {tag:"choice",text:"Gated one → eleusis",prompt:"Request help",
+        data:{schema:"fm-bearings-assignment.v1",question:"gated-one",owner:"mate-one",agent:"eleusis"}}
+      as $request
       | [($request | .data.agent = "spur"),$request,$request,
         ($request | .data.owner = "(main)" | .data.agent = "spur"),
         {tag:"choice",text:"Ordinary answer",prompt:"Answer",data:{
@@ -340,7 +335,7 @@ test_charted_next_assigns_only_a_roster_agent_through_the_supervised_answer_path
       assert_contains "$view" "| Fix the overflow." "layout instructions were lost"
     fi
   done
-  pass "roster role requests survive both Lavish formats outside the hold intakes"
+  pass "the board omits the picker and both Lavish formats retain prior requests outside the hold intakes"
 }
 
 stub_lavish_capture_poll() {
@@ -350,13 +345,6 @@ stub_lavish_capture_poll() {
   cat > "$fakebin/lavish-axi" <<'SH'
 #!/usr/bin/env bash
 [ "$1" = poll ] || exit 1
-if [ -n "${FM_TEST_POLL_PAUSE:-}" ]; then
-  : > "$FM_TEST_POLL_PAUSE.started"
-  until [ -f "$FM_TEST_POLL_PAUSE.release" ]; do
-    [ "$SECONDS" -lt 25 ] || exit 1
-    sleep 0.05
-  done
-fi
 cat "$FM_TEST_BOARD_RESPONSE"
 SH
   chmod +x "$fakebin/lavish-axi"
@@ -388,8 +376,7 @@ EOF
   "$adapter" arm "$board" >/dev/null || fail "could not arm the assignment-capable board"
   "$runner" start "$sid" >/dev/null || fail "could not capture the helper selection"
   result="$FM_STATE_OVERRIDE/procevent-inbox/$sid.1.result"
-  assert_equals $'lavish\nassignments=v1' "$(cat "${result%.result}.adapter")" \
-    "the board declaration was not carried into the durable capture"
+  assert_equals lavish "$(cat "${result%.result}.adapter")" "the new capture should carry only generic Lavish ownership"
   output=$("$adapter" read "$result") || fail "could not read the captured result"
   assert_contains "$output" "complete: yes" "the helper capture should be complete"
   output=$("$adapter" assignments "$result") || fail "could not decode the helper request"
@@ -562,10 +549,6 @@ test_bearings_acknowledgement_corpus() (
         assert_equals 0 "$rc" "$label should acknowledge ordinarily: $output"
         assert_contains "$output" "handled: $id $sequence" "$label did not report acknowledgement"
         assert_present "$marker" "$label did not record acknowledgement"
-        ;;
-      repeat)
-        assert_equals 0 "$rc" "$label should remain acknowledged: $output"
-        assert_equals "already-handled: $id $sequence" "$output" "$label lost its acknowledgement"
         ;;
       protected)
         assert_equals 1 "$rc" "$label should require protected outcomes: $output"
@@ -774,7 +757,7 @@ EOF
   recorded "retained assignment-capable board with no choices" ordinary "$board_id" "" < "$FM_TEST_BOARD_RESPONSE"
 
   printf 'session:\n  file: %s\n  status: feedback\n%s\n' "$lineup" "$framing" > "$FM_TEST_BOARD_RESPONSE"
-  recorded "Lineup clipped before its choice row" ordinary "$lineup_id" $'capture-tail=ssxx\n' < "$FM_TEST_BOARD_RESPONSE"
+  recorded "Lineup clipped before its choice row" pending "$lineup_id" $'capture-tail=ssxx\n' < "$FM_TEST_BOARD_RESPONSE"
   printf '%s\n' '  1,"Context data: {\"schema\":\"fm-lineup-answer.v1\",\"instructions\":\"Use the suggested lineup\"}",form,choice,Apply lineup' \
     'next_step: Review the lineup' >> "$FM_TEST_BOARD_RESPONSE"
   recorded "Lineup with a complete choice" ordinary "$lineup_id" "" < "$FM_TEST_BOARD_RESPONSE"
@@ -784,6 +767,22 @@ EOF
   sed '$d' "$FM_TEST_BOARD_RESPONSE" > "$FM_HOME/clipped-lineup-assignment"
   recorded "visible assignment with clipped footer on ordinary board" pending "$lineup_id" $'capture-tail=xxxx\n' \
     < "$FM_HOME/clipped-lineup-assignment"
+  printf 'session:\n  file: %s\n  status: feedback\n%s\n%s,"Send he' \
+    "$lineup" "$framing" "${assignment%,Send help}" > "$FM_TEST_BOARD_RESPONSE"
+  recorded "tabular assignment clipped inside its display label" pending "$lineup_id" \
+    $'assignments=ordinary\ncapture-tail=xxxx\n' < "$FM_TEST_BOARD_RESPONSE"
+  local partial_table_seq=$seq
+  printf 'session:\n  file: %s\n  status: feedback\nprompts[1]:\n' "$lineup" > "$FM_TEST_BOARD_RESPONSE"
+  cat >> "$FM_TEST_BOARD_RESPONSE" <<'EOF'
+  - uid: request-1
+    prompt: "Context data: {\"schema\":\"fm-bearings-assignment.v1\",\"question\":\"export-check\",\"owner\":\"(main)\",\"agent\":\"rakazo\"}"
+    selector: ""
+    tag: choice
+EOF
+  printf '    text: "Send he' >> "$FM_TEST_BOARD_RESPONSE"
+  recorded "expanded assignment clipped inside its display label" pending "$lineup_id" \
+    $'assignments=ordinary\ncapture-tail=xxxx\n' < "$FM_TEST_BOARD_RESPONSE"
+  local partial_expanded_seq=$seq
 
   "$adapter" arm "$lineup" >/dev/null || fail "could not arm the Lineup board"
   printf 'session:\n  file: %s\n  status: feedback\n%s\n%s\n' "$lineup" "$framing" \
@@ -793,53 +792,31 @@ EOF
     fail "could not capture the Lineup response before its identity field"
   assert_equals 'session:' "$(cat "$inbox/$lineup_id.1.result")" "the Lineup cap retained part of the file field"
   assert_not_contains "$(cat "$inbox/$lineup_id.1.adapter")" "assignments=v1" "arbitrary markup opted Lineup into assignment handling"
-  expect_outcome "active Lineup clipped before session.file" ordinary "$lineup_id" 1
+  expect_outcome "active Lineup clipped before session.file" pending "$lineup_id" 1
   printf 'session:\n' > "$FM_TEST_BOARD_RESPONSE"
-  recorded "legacy Lineup clipped before session.file" ordinary "$lineup_id" $'capture-tail=ssxx\n' < "$FM_TEST_BOARD_RESPONSE"
+  recorded "legacy Lineup clipped before session.file" pending "$lineup_id" $'capture-tail=ssxx\n' < "$FM_TEST_BOARD_RESPONSE"
   local legacy_lineup_seq=$seq
-  : > "$inbox/$lineup_id.$legacy_lineup_seq.handled"
-  expect_outcome "active clipped Lineup upgrades an older empty marker" repeat "$lineup_id" "$legacy_lineup_seq"
-  local migrated_lineup_seq=$((seq + 1))
-  local migrated_again=$((seq + 2)) migration_bin index
-  seq=$migrated_again
-  for index in "$migrated_lineup_seq" "$migrated_again"; do
-    printf 'session:\n' > "$inbox/$lineup_id.$index.result"
-    printf 'lavish\ncapture-tail=ssxx\n' > "$inbox/$lineup_id.$index.adapter"
-    : > "$inbox/$lineup_id.$index.handled"
-  done
-  local -x FM_TEST_REAL_NODE FM_TEST_DECODE_CALLS="$FM_HOME/migration-decodes"
-  FM_TEST_REAL_NODE=$(command -v node)
-  migration_bin=$(fm_fakebin "$FM_HOME/migration-node")
-  cat > "$migration_bin/node" <<'SH'
-#!/usr/bin/env bash
-printf '.\n' >> "$FM_TEST_DECODE_CALLS"
-exec "$FM_TEST_REAL_NODE" "$@"
-SH
-  chmod +x "$migration_bin/node"
-  PATH="$migration_bin:$PATH" "$runner" list >/dev/null || fail "could not discover legacy Lineup markers while armed"
-  assert_equals 1 "$(wc -l < "$FM_TEST_DECODE_CALLS" | tr -d '[:space:]')" "migration relaunched the decoder per verified marker"
-  assert_absent "$inbox/.pending/$lineup_id.$migrated_lineup_seq" "history reissued the recognized legacy Lineup result"
   "$runner" retire "$lineup_id" >/dev/null || fail "could not retire Lineup"
-  expect_outcome "fresh clipped Lineup after retirement" repeat "$lineup_id" 1
-  expect_outcome "legacy clipped Lineup after retirement" repeat "$lineup_id" "$legacy_lineup_seq"
-  expect_outcome "history-migrated Lineup after retirement" repeat "$lineup_id" "$migrated_lineup_seq"
-  expect_outcome "second history-migrated Lineup after retirement" repeat "$lineup_id" "$migrated_again"
+  expect_outcome "fresh clipped Lineup after retirement" pending "$lineup_id" 1
+  expect_outcome "legacy clipped Lineup after retirement" pending "$lineup_id" "$legacy_lineup_seq"
   "$runner" register lavish "$lineup_id" -- "$adapter" poll "$board" >/dev/null || fail "could not register a mismatched poll"
   printf 'session:\n' > "$FM_TEST_BOARD_RESPONSE"
   recorded "clipped poll with mismatched registration identity" pending "$lineup_id" $'capture-tail=ssxx\n' < "$FM_TEST_BOARD_RESPONSE"
-  cp "$inbox/$lineup_id.$legacy_lineup_seq.handled" "$inbox/$lineup_id.$seq.handled"
+  : > "$inbox/$lineup_id.$seq.handled"
+  : > "$inbox/$lineup_id.$partial_table_seq.handled"
+  : > "$inbox/$lineup_id.$partial_expanded_seq.handled"
   rc=0
   output=$("$runner" handled "$lineup_id" "$seq" 2>&1) || rc=$?
-  assert_equals 1 "$rc" "a legacy provenance marker accepted different capture coordinates: $output"
-  assert_contains "$output" 'incomplete' "a copied marker did not reach the capture classifier"
+  assert_equals 1 "$rc" "a legacy marker accepted an uncertain capture: $output"
+  assert_contains "$output" 'incomplete' "an uncertain marked result did not reach the capture classifier"
   rm -rf -- "$inbox/.pending"
   "$runner" list >/dev/null || fail "could not rebuild the Lineup history index"
   assert_present "$inbox/.pending/.ready-v1" "the Lineup history rebuild did not complete"
-  assert_absent "$inbox/.pending/$lineup_id.1" "history replayed the acknowledged fresh Lineup capture"
-  assert_absent "$inbox/.pending/$lineup_id.$legacy_lineup_seq" "history replayed the acknowledged legacy Lineup capture"
-  assert_absent "$inbox/.pending/$lineup_id.$migrated_lineup_seq" "history replayed the migrated legacy Lineup capture"
-  assert_absent "$inbox/.pending/$lineup_id.$migrated_again" "history replayed the second migrated Lineup capture"
-  assert_present "$inbox/.pending/$lineup_id.$seq" "history trusted a copied provenance marker"
+  assert_present "$inbox/.pending/$lineup_id.1" "history lost the pending fresh Lineup capture"
+  assert_present "$inbox/.pending/$lineup_id.$legacy_lineup_seq" "history lost the pending legacy Lineup capture"
+  assert_present "$inbox/.pending/$lineup_id.$seq" "history trusted an uncertain marker"
+  assert_present "$inbox/.pending/$lineup_id.$partial_table_seq" "history trusted a marker for the clipped tabular request"
+  assert_present "$inbox/.pending/$lineup_id.$partial_expanded_seq" "history trusted a marker for the clipped expanded request"
   "$runner" retire "$lineup_id" >/dev/null || fail "could not retire the mismatched poll"
 
   local namesake="$FM_HOME/bearings-board.html" namesake_id
@@ -850,9 +827,9 @@ SH
     "$namesake" "$framing" > "$FM_TEST_BOARD_RESPONSE"
   FM_PROCEVENT_MAX_OUTPUT_BYTES=9 "$runner" start "$namesake_id" >/dev/null || fail "could not capture the clipped namesake"
   "$runner" retire "$namesake_id" >/dev/null || fail "could not retire the ordinary namesake"
-  expect_outcome "ordinary namesake clipped and retired before handling" ordinary "$namesake_id" 1
+  expect_outcome "namesake clipped and retired before handling" pending "$namesake_id" 1
   printf 'session:\n  file: %s\n  status: feedback\n%s\n' "$namesake" "$framing" > "$FM_TEST_BOARD_RESPONSE"
-  recorded "retained namesake identified by captured path" ordinary "$namesake_id" $'assignments=ordinary\ncapture-tail=ssxx\n' < "$FM_TEST_BOARD_RESPONSE"
+  recorded "retained namesake path and historical stamp leave content uncertain" pending "$namesake_id" $'assignments=ordinary\ncapture-tail=ssxx\n' < "$FM_TEST_BOARD_RESPONSE"
   recorded "unmarked namesake with ambiguous legacy origin" pending "$namesake_id" $'capture-tail=ssxx\n' < "$FM_TEST_BOARD_RESPONSE"
 
   "$adapter" arm "$board" >/dev/null || fail "could not arm the Bearings board"
@@ -864,21 +841,19 @@ SH
   printf '%s\n' "$assignment" 'next_step: Review the feedback' >> "$FM_TEST_BOARD_RESPONSE"
   FM_PROCEVENT_MAX_OUTPUT_BYTES="$limit" "$runner" start "$board_id" >/dev/null ||
     fail "could not capture the Bearings board's clipped request"
-  assert_contains "$(cat "$inbox/$board_id.2.adapter")" "assignments=v1" "Bearings board lost its capability"
   expect_outcome "Bearings board with clipped assignment" pending "$board_id" 2
   local board_alias="$FM_HOME/review-alias.html"
   ln -s "$board" "$board_alias"
   "$runner" register lavish "$board_id" -- "$adapter" poll "$board_alias" >/dev/null || fail "could not register a canonical board alias"
   FM_PROCEVENT_MAX_OUTPUT_BYTES=9 "$runner" start "$board_id" >/dev/null || fail "could not capture the clipped board alias"
-  assert_contains "$(cat "$inbox/$board_id.3.adapter")" "assignments=v1" "a direct poll alias lost the physical Bearings identity"
   expect_outcome "canonical Bearings alias clipped before file" pending "$board_id" 3
-  "$runner" retire "$board_id" --if-matches lavish -- "$adapter" poll "$board_alias" >/dev/null || fail "could not retire the exact stamped registration"
+  "$runner" retire "$board_id" --if-matches lavish -- "$adapter" poll "$board_alias" >/dev/null || fail "could not retire the exact registration"
   unlink "$board"
   printf 'session:\n' > "$FM_TEST_BOARD_RESPONSE"
   recorded "retired source clipped before its board identity" pending "$board_id" $'capture-tail=ssxx\n' < "$FM_TEST_BOARD_RESPONSE"
   expect_outcome "archived assignment after artifact cleanup" protected "$board_id" "$retained_seq"
 
-  local previous="$FM_HOME/previous-board" replacement="$FM_HOME/replacement-board" old_board old_id old_source
+  local previous="$FM_HOME/previous-board" replacement="$FM_HOME/replacement-board" old_board old_id
   mv "$FM_HOME/.lavish" "$previous"
   mkdir "$replacement"
   ln -s "$previous" "$FM_HOME/.lavish"
@@ -886,9 +861,6 @@ SH
   : > "$old_board"
   old_id=$("$adapter" source-id "$old_board") || fail "could not identify the previous Bearings board"
   "$adapter" arm "$board" >/dev/null || fail "could not arm the previous Bearings board"
-  old_source="$FM_STATE_OVERRIDE/procevent/$old_id.source"
-  cp "$old_source" "$FM_HOME/verified-registration"
-  sed '/^assignments=/d' "$FM_HOME/verified-registration" > "$old_source"
   printf 'session:\n  file: %s\n  status: feedback\n%s\n  1,"Context d' "$old_board" "$framing" > "$FM_TEST_BOARD_RESPONSE"
   recorded "legacy Bearings clipped in a prompt before board repoint" pending "$old_id" $'capture-tail=xxxx\n' < "$FM_TEST_BOARD_RESPONSE"
   local old_prompt_seq=$seq
@@ -903,38 +875,7 @@ SH
     "$old_board" "$framing" "$assignment" > "$FM_TEST_BOARD_RESPONSE"
   FM_PROCEVENT_MAX_OUTPUT_BYTES=9 "$runner" start "$old_id" >/dev/null || fail "could not run the old unmarked registration"
   expect_outcome "clipped poll from old unmarked registration after repoint" pending "$old_id" 1
-  cp "$FM_HOME/verified-registration" "$old_source"
-  FM_PROCEVENT_MAX_OUTPUT_BYTES=9 "$runner" start "$old_id" >/dev/null || fail "could not run the old verified registration"
-  assert_contains "$(cat "$inbox/$old_id.2.adapter")" "assignments=v1" "repointing erased the registered Bearings capability"
-  expect_outcome "clipped poll from old verified registration after repoint" pending "$old_id" 2
-  "$adapter" arm "$old_board" >/dev/null || fail "could not re-arm the exact old Bearings registration"
-  FM_PROCEVENT_MAX_OUTPUT_BYTES=9 "$runner" start "$old_id" >/dev/null || fail "could not run the re-armed Bearings source"
-  expect_outcome "clipped old Bearings poll after exact re-arm" pending "$old_id" 3
   "$runner" retire "$old_id" >/dev/null || fail "could not retire the previous Bearings source"
-
-  local promoted_dir="$FM_HOME/promoted-board" promoted_board promoted_id
-  local pause="$FM_HOME/in-flight-poll" start_pid attempt
-  mkdir "$promoted_dir"
-  promoted_board="$promoted_dir/bearings-board.html"
-  : > "$promoted_board"
-  promoted_id=$("$adapter" source-id "$promoted_board") || fail "could not identify the namesake to promote"
-  "$adapter" arm "$promoted_board" >/dev/null || fail "could not arm the ordinary namesake before promotion"
-  printf 'session:\n  file: %s\n  status: feedback\n%s\n%s\nnext_step: Review feedback\n' \
-    "$promoted_board" "$framing" "$assignment" > "$FM_TEST_BOARD_RESPONSE"
-  FM_TEST_POLL_PAUSE="$pause" FM_PROCEVENT_MAX_OUTPUT_BYTES=9 "$runner" start "$promoted_id" > "$FM_HOME/in-flight-start" &
-  start_pid=$!
-  for ((attempt = 0; attempt < 200; attempt++)); do
-    [ ! -f "$pause.started" ] || break
-    sleep 0.05
-  done
-  assert_present "$pause.started" "the ordinary poll must already be blocked before promotion"
-  unlink "$FM_HOME/.lavish"
-  ln -s "$promoted_dir" "$FM_HOME/.lavish"
-  : > "$pause.release"
-  wait "$start_pid" || fail "could not capture the in-flight poll after promotion"
-  assert_equals 'session:' "$(cat "$inbox/$promoted_id.1.result")" "the in-flight cap must hide the file and assignment"
-  expect_outcome "clipped assignment from namesake promoted during poll" pending "$promoted_id" 1
-  "$runner" retire "$promoted_id" >/dev/null || fail "could not retire the promoted source"
 
   local no_decoder
   no_decoder=$(fm_fakebin "$TMP_ROOT/corpus-no-decoder")
@@ -966,6 +907,7 @@ test_bearings_legacy_scan_skips_unchanged_handled_history() (
     printf 'lavish\nassignments=v1\n' > "$inbox/$sid.$index.adapter"
     : > "$inbox/$sid.$index.handled"
   done
+  printf 'session:\n  status: waiting\nnext_step: Continue polling\n' > "$inbox/$sid.4.result"
   sleep 0.05
   touch "$inbox"
 
@@ -1592,7 +1534,7 @@ test_an_underway_identifier_label_is_not_replaced_by_run_status
 test_charted_next_reads_newest_filed_first
 test_charted_rows_without_a_filed_date_follow_the_dated_rows_in_payload_order
 test_charted_next_sorts_four_labeled_tiers_and_keeps_warnings_unranked
-test_charted_next_assigns_only_a_roster_agent_through_the_supervised_answer_path
+test_charted_next_disables_new_assignments_and_preserves_retained_requests
 test_charted_helper_wake_requires_explicit_resolution || exit 1
 test_bearings_acknowledgement_corpus || exit 1
 test_bearings_legacy_scan_skips_unchanged_handled_history || exit 1

@@ -297,9 +297,9 @@ Charted Next helper requests use the same Packet Router transport through [Beari
 ## Bearings assignment routing
 
 Routing is unavailable on every chat surface and backlog owner in this release.
-The Bearings board can capture a request while routing is unavailable.
+The Bearings board omits the helper picker while routing is unavailable.
 Firstmate ships the protected publisher interface and acknowledgement checks in this release.
-The first runnable trusted chat host is separate follow-up work.
+The `bearings-first-trusted-surface-20261127` follow-up owns the first runnable trusted chat host, per-surface picker enablement, capture capability stamps, re-arm and registration lifecycle, board-directory refresh, and retained-origin wake routing.
 An enabled surface and owner need a separately deployed protected publisher with a root-owned endpoint record bound to the originating home.
 The publisher's enablement record binds the surface, originating home, and owner to their respective verification evidence for authenticated confirmation, exact request binding, the owner write barrier, publication, and acknowledgement.
 The supervisor client uses locally authenticated Unix socket peer credentials to identify the protected publisher and supports only preview, publish, and capture acknowledgement operations.
@@ -340,14 +340,9 @@ Acknowledgement takes the source lock before the protected ledger transaction.
 The trusted chat host displays the publisher's committed action status.
 A publication receipt records delivery to `inbox/new`.
 The handled acknowledgement requires a protected publication receipt, explicit decline, or verified stale result for every request in the complete capture.
-The process-event runner preserves known Bearings capability across exact re-arms and records `assignments=v1` for those captures.
-It records `assignments=ordinary` for standard polls whose ordinary identity is verified across the poll and `assignments=unknown` when that identity cannot be established.
 A capture with assignments needs a complete response and a protected outcome for every request.
 Acknowledgement also accepts complete prompt blocks with zero assignments and supported empty-close and poll-error envelopes.
-Retained standard Lavish captures without a capability marker use the captured session file bound to the source ID, but a path named `bearings-board.html` can be a previous Bearings board after its home repoints the board directory.
-If clipping hides the session file of an older capture, an unambiguous matching registration can establish ordinary board identity, and both acknowledgement and historical discovery bind that evidence to the exact capture for future reads.
-A clipped standard capture whose board cannot be established stays pending unless the saved content establishes zero assignments.
-Retained custom Lavish sources and identified ordinary boards keep ordinary acknowledgement for clipped feedback with no visible assignment rows.
+Captures whose content cannot establish the assignment classification stay pending for explicit supervisor resolution, including captures with historical capability stamps or handled markers.
 History discovery and pending-workset recovery batch their Lavish marker checks.
 If the decoder is unavailable, those markers stay unresolved until it returns.
 Protected preview and publication require a complete capture with assignments.
