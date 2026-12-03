@@ -15,8 +15,8 @@
 # home's state/parent-replies.status log. The process-event runner owns blocking,
 # capture, publication, and one machine-wide source owner. Each captured delta is
 # terminal for that exact registration; `handle` validates and idempotently
-# ingests it, acknowledges the captured generation, then registers the next
-# cursor-anchored source. A continuity break is escalated and not re-armed.
+# ingests it, registers the next cursor-anchored source, then acknowledges the
+# captured generation. A continuity break is escalated and not re-armed.
 #
 # `autohandle` is the runner's own entry into that same `handle`: it takes the
 # canonical source id instead of the secondmate id and is called by the runner
@@ -45,8 +45,7 @@
 # a per-line property that fm-pending-reply-lib.sh consumes; it is never a gate
 # on the stream. Gating on it here made a remote mate's own progress lines and
 # newly raised decisions - which carry no corr= by contract - unrepresentable,
-# and rejecting one line failed the whole delta, so the cursor could never
-# advance past it. No single line can stop or wedge the stream.
+# and rejecting one of those lines prevented the cursor from advancing.
 #
 # What remains here is only what crossing a machine boundary genuinely adds:
 #   - cursor continuity and identity (offset plus prefix digest)
@@ -62,6 +61,13 @@
 #     wrote (see WINDOW_CLOSED_EMPTY below)
 # Line framing and size bounding belong to bin/fm-remote-delta-read.sh, which
 # delivers only whole lines and breaks continuity on an over-long one.
+#
+# Ingest holds the per-mate lock and marks the batch pending before publishing
+# any of its status lines. It clears the marker after applying the batch and
+# committing the cursor, so the restart pass cannot act on a partial batch.
+# A matching ingestion receipt lets `handle` finish an interrupted local
+# commit without replaying the status lines or fetching their documents again.
+#
 # Replay repairs a partial record by truncating the parent's live status log in
 # place, so readers already past the fragment can miss the replayed record and a
 # concurrent parent append can be lost.

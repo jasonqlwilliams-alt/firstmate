@@ -28,6 +28,8 @@
 #   B. RESTART. Only after that mate's own correlated answer on the parent
 #      channel is accepted as saved by fm_secondmate_persist_outcome in
 #      bin/fm-secondmate-restart-lib.sh.
+#      For remote mates, see the batch commit contract in
+#      bin/fm-procevent-remote-reply.sh.
 #      A negative or unclear answer or a failed status scan stops the restart for
 #      that mate. The pass reports the outcome and leaves its agent and
 #      conversation running without a re-read message. A mate that is mid-turn
@@ -60,12 +62,10 @@
 # See docs/agent-control.md, "Claude background-tasks exit
 # confirmation", for the case that goes straight to manual recovery.
 #
-# Placement changes the transport and nothing else. A local mate is restarted
-# with bin/fm-control.sh <id> relaunch; a remote mate is restarted by running THAT
-# SAME command on its host over bin/fm-on.sh, through the host-local
-# fm-remote-secondmate-control.sh relaunch verb. The restart decision, the
-# profile, the request text, the bound, the failure vocabulary, and this report
-# are all computed here in the primary and are identical for both.
+# A local mate is restarted with bin/fm-control.sh <id> relaunch. A remote mate
+# runs that command on its host over bin/fm-on.sh through the host-local
+# fm-remote-secondmate-control.sh relaunch verb. The primary owns the save
+# verdict, profile, request text, wait bound, and outcome report for both.
 #
 # Nothing here forces, stashes, or discards anything. bin/fm-control.sh owns the
 # restart transaction, its checkpoint, its journal, and its rollback; a refusal
@@ -443,8 +443,8 @@ while [ "$((pending_count + restart_active_count))" -gt 0 ]; do
       continue
     fi
     if [ "$now" -ge "${DEADLINE[i]}" ]; then
-      # A reply can land after the fleet-wide resolution pass. Recheck at the
-      # timeout decision so an answer already on disk wins over the fallback.
+      # Recheck at the deadline in case a reply became eligible for the save
+      # check after the fleet-wide pass.
       if ! release_or_stop "$i"; then
         fall_back_to_nudge "${IDS[$i]}" \
           "it did not confirm within ${PERSIST_WAIT}s that its open work is written down, so its conversation was not spent"
