@@ -43,6 +43,9 @@
 #      that becomes visible afterward can miss the restart decision.
 #      A correction cut off before its colon can be skipped, allowing a
 #      complete save receipt to release the restart.
+#      If the reply text starts with a correlation token followed immediately
+#      by a colon, as in `blocked: [corr=<id>]: reason`, the correction can
+#      be skipped and an earlier save receipt can still allow restart.
 #      Repair of a reply written to a local mate's own status file copies
 #      only the first matching reply to the parent channel, so the gate
 #      cannot see a later correction left in the mate's file.
