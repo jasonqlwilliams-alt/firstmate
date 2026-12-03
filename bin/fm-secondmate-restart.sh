@@ -38,6 +38,8 @@
 #      an acknowledgement.
 #      The gate decides on replies visible during its scan, so a correction
 #      that becomes visible afterward can miss the restart decision.
+#      A correction cut off before its colon can be skipped, allowing a
+#      complete save receipt to release the restart.
 #      Repair of a reply written to a local mate's own status file copies
 #      only the first matching reply to the parent channel, so the gate
 #      cannot see a later correction left in the mate's file.

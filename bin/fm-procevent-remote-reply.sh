@@ -62,6 +62,12 @@
 #     wrote (see WINDOW_CLOSED_EMPTY below)
 # Line framing and size bounding belong to bin/fm-remote-delta-read.sh, which
 # delivers only whole lines and breaks continuity on an over-long one.
+# Replay repairs a partial record by truncating the parent's live status log in
+# place, so readers already past the fragment can miss the replayed record and a
+# concurrent parent append can be lost.
+# Forcing retirement of the reply source alone while an incomplete batch
+# blocks restart can stall a re-armed source until teardown confirms the
+# second mate has retired.
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
