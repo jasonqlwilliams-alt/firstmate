@@ -1092,10 +1092,11 @@ remote_secondmate_teardown() {
   handoff_wake_retire \
     || { echo "error: remote receiver wake cleanup failed; preserving the local route for retry" >&2; return 1; }
   fm_pr_poll_registration_remove "$STATE" "$ID" "$SCRIPT_DIR/fm-pr-poll.sh" || return 1
+  status_retire_presentation_task "$STATE" "$ID" || return 1
+  rm -f -- "$(secondmate_reply_ingest_pending_path "$STATE" "$ID")" || return 1
   tmp="$SECONDMATE_REG.tmp.$$"
   grep -vE "^- $ID( |$)" "$SECONDMATE_REG" > "$tmp" || true
   mv -f -- "$tmp" "$SECONDMATE_REG"
-  status_retire_presentation_task "$STATE" "$ID" || return 1
   fm_backlog_atomic_transition remove "$STATE/$ID.meta" "task record" "$STATE" || return 1
   rm -f -- "$STATE/$ID.turn-ended" "$STATE/$ID.progress"
   printf 'teardown %s complete (remote %s:%s)\n' "$ID" "$remote_host" "$remote_home"

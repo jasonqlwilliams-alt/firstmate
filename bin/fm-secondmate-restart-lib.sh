@@ -98,7 +98,7 @@ fm_secondmate_persist_outcome() {  # <state-dir> <corr_id>
     if ! [[ "$header" =~ $reply_token ]]; then
       [[ ! "$header" =~ $header_corr && "$note" =~ $note_token ]] || continue
     fi
-    FM_SECONDMATE_PERSIST_NOTE=$(printf '%s' "$note" | LC_ALL=C tr -s '[:space:]' ' ')
+    FM_SECONDMATE_PERSIST_NOTE=$(printf '%s' "$note" | LC_ALL=C tr '\000-\010\013-\037\177' '?' | LC_ALL=C tr -s '[:space:]' ' ')
     case "$verb" in
       blocked|failed|needs-decision) FM_SECONDMATE_PERSIST_OUTCOME=not-saved ;;
       *) FM_SECONDMATE_PERSIST_OUTCOME=unclear ;;

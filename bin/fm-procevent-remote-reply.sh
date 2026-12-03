@@ -308,6 +308,30 @@ normalize_payload() { # <source>
   LC_ALL=C tr '\000-\010\013-\037\177' '?' < "$1"
 }
 
+discard_torn_status_tail() {
+  perl -MFcntl=:DEFAULT,:seek -e '
+    sysopen(my $status, $ARGV[0], O_RDWR | O_NOFOLLOW) or exit 1;
+    -f $status or exit 1;
+    my $end = sysseek($status, 0, SEEK_END);
+    defined($end) or exit 1;
+    my $offset = $end;
+    while ($offset > 0) {
+      my $length = $offset > 4096 ? 4096 : $offset;
+      $offset -= $length;
+      defined(sysseek($status, $offset, SEEK_SET)) or exit 1;
+      my $read = sysread($status, my $bytes, $length);
+      defined($read) && $read == $length or exit 1;
+      my $newline = rindex($bytes, "\n");
+      next if $newline < 0;
+      $offset += $newline + 1;
+      last;
+    }
+    exit 0 if $offset == $end;
+    my @current = stat($status);
+    @current && $current[7] == $end && truncate($status, $offset) && close($status) or exit 1;
+  ' -- "$1"
+}
+
 # The one place a line enters the parent status stream. A captured generation can
 # be replayed, so every append - a mirrored line or an escalation this adapter
 # raises itself - is at most once on exact bytes.
@@ -320,7 +344,7 @@ append_status_once() { # <status-file> <line>
       last_byte=$(set -o pipefail; tail -c 1 -- "$file" | LC_ALL=C od -An -tu1) || return 2
       [ -n "$last_byte" ] || return 2
       if [ "$last_byte" -ne 10 ]; then
-        printf ' [unterminated status line]\n' >> "$file" || return 2
+        discard_torn_status_tail "$file" || return 2
       fi
     fi
     LC_ALL=C grep -aFqx -- "$line" "$file" || grep_rc=$?
@@ -581,7 +605,6 @@ cmd_retire_finalize_locked() {
   rm -f -- "$(cursor_path "$id")"
   rm -f -- "$CURSOR_DIR/$id".*.ingested
   rm -f -- "$(fm_pending_reply_remote_channel_watermark_path "$STATE" "$id")"
-  rm -f -- "$(secondmate_reply_ingest_pending_path "$STATE" "$id")"
 }
 
 cmd_retire() {
