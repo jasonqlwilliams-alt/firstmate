@@ -36,6 +36,9 @@
 #      ordinary pending-reply machinery. Shared pending-reply
 #      settlement can treat a correlation mentioned in another reply's note as
 #      an acknowledgement.
+#      If a later mirrored batch from the same mate stays incomplete through
+#      the deadline, the restart reports a timeout and omits the save blocker
+#      already recorded.
 #      The gate decides on replies visible during its scan, so a correction
 #      that becomes visible afterward can miss the restart decision.
 #      A correction cut off before its colon can be skipped, allowing a

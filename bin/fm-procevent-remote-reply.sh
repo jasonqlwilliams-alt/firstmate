@@ -65,6 +65,9 @@
 # Replay repairs a partial record by truncating the parent's live status log in
 # place, so readers already past the fragment can miss the replayed record and a
 # concurrent parent append can be lost.
+# If the parent appends an unrelated status line to a torn mirrored save receipt
+# before replay, the joined line is read as an unclear save and the unrelated
+# line loses its separate record.
 # Forcing retirement of the reply source alone while an incomplete batch
 # blocks restart can stall a re-armed source until teardown confirms the
 # second mate has retired.
