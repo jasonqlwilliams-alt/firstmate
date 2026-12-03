@@ -1,0 +1,40 @@
+Commands received over loopback SSH, in arrival order
+fm-remote-secondmate-control.sh launch remote-mate pi - - herdr
+fm-remote-secondmate-control.sh capture remote-mate 25
+fm-remote-secondmate-control.sh state remote-mate
+fm-remote-secondmate-control.sh capture remote-mate 25
+fm-remote-secondmate-control.sh state remote-mate
+fm-remote-secondmate-control.sh send remote-mate corr=973852eeac3886f5
+fm-remote-delta-read.sh state/parent-replies.status 0
+fm-remote-secondmate-control.sh relaunch remote-mate pi default default
+fm-remote-secondmate-control.sh state remote-mate
+fm-remote-secondmate-control.sh send remote-mate corr=e7a01acb4381af73
+fm-remote-delta-read.sh state/parent-replies.status 64
+fm-remote-secondmate-control.sh state remote-mate
+fm-remote-secondmate-control.sh send remote-mate corr=84d9850bb539fac2
+fm-remote-delta-read.sh state/parent-replies.status 144
+fm-remote-secondmate-control.sh state remote-mate
+fm-remote-delta-read.sh state/parent-replies.status 236
+fm-remote-secondmate-control.sh send remote-mate corr=1635b6f11d52bb4e
+fm-remote-delta-read.sh state/parent-replies.status 236
+fm-remote-file.sh get data/save-gap.md
+fm-remote-secondmate-control.sh state remote-mate
+
+Pi session events from the same run
+start pid=4129000 local-mate
+start pid=4138294 remote-mate
+doorbell pid=4129000 local-mate
+shutdown pid=4129000 local-mate
+start pid=4167757 local-mate
+doorbell pid=4167757 local-mate
+doorbell pid=4167757 local-mate
+doorbell pid=4138294 remote-mate
+shutdown pid=4138294 remote-mate
+start pid=39809 remote-mate
+doorbell pid=39809 remote-mate
+doorbell pid=39809 remote-mate
+doorbell pid=39809 remote-mate
+shutdown pid=4167757 local-mate
+
+Final source cleanup
+swept: attempted=0

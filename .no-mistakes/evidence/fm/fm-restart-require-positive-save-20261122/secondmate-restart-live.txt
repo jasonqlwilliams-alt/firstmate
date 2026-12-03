@@ -1,0 +1,102 @@
+Firstmate save-gated restart live transcript
+Target 89fa02c51665d1bb36b0b2ccfe21bd9e263d507e
+Real Pi 1.5.0 sessions in private tmux and Herdr 0.9.5. The remote route used OpenSSH over loopback and the real Firstmate remote entrypoint and job worker. Save replies and open records were synthetic.
+registered: remote-reply-remote-mate (remote-reply)
+armed: remote-reply-remote-mate offset=0
+SOURCE                       ADAPTER      OWNER      PENDING
+remote-reply-remote-mate     remote-reply none       0
+
+### local-explicit-save
+$ fm-secondmate-restart.sh local-mate
+Persist request delivered through the durable inbox (corr=619879fa7919019c)
+Original Pi before any answer: pid=4129000 alive=yes
+restarted: local-mate (pi)
+summary: 1 of 1 restarted, 0 nudged, 0 unreached, 0 stopped
+Exit status: 0
+Final parent status for the request
+done [corr=619879fa7919019c]: Saved all open work. (via-helper)
+Original Pi pid=4129000 exited. Replacement Pi pid=4167757 is alive. Open work persisted in data/open-work.md.
+Scenario verified: local-explicit-save
+
+### local-blocked
+$ fm-secondmate-restart.sh local-mate
+Persist request delivered through the durable inbox (corr=6b1955bd4049ee1e)
+Original Pi before any answer: pid=4167757 alive=yes
+stopped: local-mate: it answered that its open work is not saved: Could not write the open records. (via-helper), so its agent was left running untouched
+summary: 0 of 1 restarted, 0 nudged, 0 unreached, 1 stopped
+Exit status: 3
+Final parent status for the request
+blocked [corr=6b1955bd4049ee1e]: Could not write the open records. (via-helper)
+Original Pi pid=4167757 is still alive and remains the recorded incarnation.
+Scenario verified: local-blocked
+
+### local-unclear
+$ fm-secondmate-restart.sh local-mate
+Persist request delivered through the durable inbox (corr=01f75dfd69194d8f)
+Original Pi before any answer: pid=4167757 alive=yes
+stopped: local-mate: its answer did not confirm that its open work is saved: Saved all open work. One necessary write failed. (via-helper), so its agent was left running untouched
+summary: 0 of 1 restarted, 0 nudged, 0 unreached, 1 stopped
+Exit status: 3
+Final parent status for the request
+done [corr=01f75dfd69194d8f]: Saved all open work. One necessary write failed. (via-helper)
+Original Pi pid=4167757 is still alive and remains the recorded incarnation.
+Scenario verified: local-unclear
+
+### remote-explicit-save
+$ fm-secondmate-restart.sh remote-mate
+Persist request delivered through the durable inbox (corr=973852eeac3886f5)
+Original Pi before any answer: pid=4138294 alive=yes
+restarted: remote-mate on sandbox (pi)
+summary: 1 of 1 restarted, 0 nudged, 0 unreached, 0 stopped
+Exit status: 0
+Final parent status for the request
+done [corr=973852eeac3886f5]: Saved all open work. (via-helper)
+Original Pi pid=4138294 exited. Replacement Pi pid=39809 is alive. Open work persisted in data/open-work.md.
+Scenario verified: remote-explicit-save
+
+### remote-blocked
+$ fm-secondmate-restart.sh remote-mate
+Persist request delivered through the durable inbox (corr=e7a01acb4381af73)
+Original Pi before any answer: pid=39809 alive=yes
+stopped: remote-mate: it answered that its open work is not saved: Could not write the open records. (via-helper), so its agent was left running untouched
+summary: 0 of 1 restarted, 0 nudged, 0 unreached, 1 stopped
+Exit status: 3
+Final parent status for the request
+blocked [corr=e7a01acb4381af73]: Could not write the open records. (via-helper)
+Original Pi pid=39809 is still alive and remains the recorded incarnation.
+Scenario verified: remote-blocked
+
+### remote-unclear
+$ fm-secondmate-restart.sh remote-mate
+Persist request delivered through the durable inbox (corr=84d9850bb539fac2)
+Original Pi before any answer: pid=39809 alive=yes
+stopped: remote-mate: its answer did not confirm that its open work is saved: Saved all open work. One necessary write failed. (via-helper), so its agent was left running untouched
+summary: 0 of 1 restarted, 0 nudged, 0 unreached, 1 stopped
+Exit status: 3
+Final parent status for the request
+done [corr=84d9850bb539fac2]: Saved all open work. One necessary write failed. (via-helper)
+Original Pi pid=39809 is still alive and remains the recorded incarnation.
+Scenario verified: remote-unclear
+
+### remote-same-batch
+$ fm-secondmate-restart.sh remote-mate
+Persist request delivered through the durable inbox (corr=1635b6f11d52bb4e)
+Original Pi before any answer: pid=39809 alive=yes
+Remote source status for this request while SSH download is stalled
+done [corr=1635b6f11d52bb4e]: Saved all open work.
+blocked [corr=1635b6f11d52bb4e]: One required record was never written, see data/save-gap.md
+Parent status for this request at the same instant
+done [corr=1635b6f11d52bb4e]: Saved all open work.
+Parent batch pending marker is present
+Four seconds later with 1s gate polling: original Pi alive=yes, new remote relaunch requests=0
+stopped: remote-mate: it answered that its open work is not saved: One required record was never written, see data/remote-secondmates/remote-mate/data/save-gap.md, so its agent was left running untouched
+summary: 0 of 1 restarted, 0 nudged, 0 unreached, 1 stopped
+Exit status: 3
+Final parent status for the request
+done [corr=1635b6f11d52bb4e]: Saved all open work.
+blocked [corr=1635b6f11d52bb4e]: One required record was never written, see data/remote-secondmates/remote-mate/data/save-gap.md
+Original Pi pid=39809 is still alive and remains the recorded incarnation.
+Blocker document is present in the parent home and the committed cursor covers both replies.
+Scenario verified: remote-same-batch
+retired: remote-reply-remote-mate
+no sources registered
