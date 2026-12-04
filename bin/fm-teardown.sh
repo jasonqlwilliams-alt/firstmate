@@ -1172,7 +1172,9 @@ teardown_resolve_task_tmp() {
 TASK_TMP_RECORD=$(fm_meta_get "$META" tasktmp)
 TASK_TMP_IDENTITY=
 if task_tmp_resolution=$(teardown_resolve_task_tmp "$TASK_TMP_RECORD" "$ID"); then
-  TASK_TMP_IDENTITY=${task_tmp_resolution%%$'\n'*}
+  if fm_task_tmp_has_canonical_spelling "$TASK_TMP_RECORD" "${task_tmp_resolution#*$'\n'}" "$ID"; then
+    TASK_TMP_IDENTITY=${task_tmp_resolution%%$'\n'*}
+  fi
 elif [ "$?" -eq 2 ]; then
   exit 1
 fi

@@ -218,6 +218,35 @@ SH
   pass "fm-teardown leaves a detached process under a trailing-slash record running"
 }
 
+test_teardown_preserves_initially_noncanonical_tasktmp() {
+  local id=td-parent-move original="$TMP_ROOT/original-parent" alias="$TMP_ROOT/parent-alias" fake
+  mkdir -p "$original/task"
+  printf 'original scratch\n' > "$original/task/keep"
+  ln -s "$original" "$alias"
+  [ "$alias/task" -ef "$original/task" ] || fail "the recorded path must initially use a parent alias"
+  fake=$(make_fake_root "$id" "$alias/task")
+  cat > "$fake/bin/lsof" <<'SH'
+#!/usr/bin/env bash
+: > "$FM_HOME/scanned"
+SH
+  cat > "$fake/bin/fm-remote-job-reap-orphans.sh" <<'SH'
+#!/usr/bin/env bash
+set -e
+unlink "$TASK_TMP_ALIAS"
+mv "$TASK_TMP_ORIGINAL" "$TASK_TMP_ALIAS"
+SH
+  chmod +x "$fake/bin/lsof" "$fake/bin/fm-remote-job-reap-orphans.sh"
+  FM_HOME="$fake" PATH="$fake/bin:$PATH" TASK_TMP_ALIAS="$alias" TASK_TMP_ORIGINAL="$original" \
+    bash "$fake/bin/fm-teardown.sh" "$id" > "$fake/teardown.log" 2>&1 \
+    || fail "teardown failed when the recorded path became canonical: $(cat "$fake/teardown.log")"
+  assert_absent "$fake/scanned" "teardown scanned a path recorded through a parent symlink"
+  assert_absent "$original" "the fixture did not move the original directory"
+  [ -d "$alias" ] && [ ! -L "$alias" ] || fail "the recorded parent did not become a real directory"
+  assert_present "$alias/task/keep" "teardown removed an initially noncanonical root after skipping its scan"
+  assert_absent "$fake/state/$id.meta" "teardown did not retire the task"
+  pass "fm-teardown preserves scratch when the recorded path becomes canonical after the scan"
+}
+
 test_teardown_preserves_replacement_tasktmp() {
   local phase=$1 id task_tmp fake hook
   local perl5lib=${PERL5LIB:-} perl5opt=${PERL5OPT:-}
@@ -512,6 +541,7 @@ for variant in doubled-slash trailing-slash trailing-dot dotdot-segment linked-p
   test_teardown_checks_but_preserves_noncanonical_tasktmp "$variant"
 done
 test_teardown_leaves_sleeper_under_trailing_slash_tasktmp
+test_teardown_preserves_initially_noncanonical_tasktmp
 test_teardown_preserves_replacement_tasktmp capture
 test_teardown_preserves_replacement_tasktmp bound-capture
 test_teardown_preserves_replacement_tasktmp scan
