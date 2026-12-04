@@ -81,6 +81,8 @@
 # the uncommitted cursor can capture an overlapping batch that ingestion
 # rejects, and its wake can remain unacknowledged after the cursor advances
 # past the capture's end.
+# When overlap blocks receipt recovery, the capture stays unacknowledged for
+# later handling even if the source is armed again.
 # Forcing retirement of the reply source alone while an incomplete batch
 # blocks restart can stall a re-armed source until teardown confirms the
 # second mate has retired.
@@ -505,29 +507,23 @@ cmd_ingest() (
 
 finish_receipted_ingest() ( # <id> <result>
   local id=$1 result=$2 lock pending from from_hash to to_hash
+  from=$(result_field "$result" from_offset) || die "result start offset is ambiguous"
+  from_hash=$(result_field "$result" from_prefix_sha256) || die "result start hash is ambiguous"
   to=$(result_field "$result" to_offset) || die "result end offset is ambiguous"
   to_hash=$(result_field "$result" to_prefix_sha256) || die "result end hash is ambiguous"
   lock=$(secondmate_reply_ingest_lock_path "$STATE" "$id")
   fm_lock_acquire_wait "$lock" || die "cannot lock remote reply ingest for $id"
   trap 'fm_lock_release "$lock"' EXIT
+  read_cursor "$id"
   pending=$(secondmate_reply_ingest_pending_path "$STATE" "$id")
   if [ "$(readlink "$pending" 2>/dev/null)" = "$to:$to_hash" ]; then
-    from=$(result_field "$result" from_offset) || die "result start offset is ambiguous"
-    from_hash=$(result_field "$result" from_prefix_sha256) || die "result start hash is ambiguous"
-    read_cursor "$id"
     commit_ingest "$id" "$pending" "$from" "$from_hash" "$to" "$to_hash"
-  elif [ ! -e "$pending" ] && [ ! -L "$pending" ]; then
-    # A release that predates the pending marker could write this receipt and
-    # stop before committing the cursor. Finish that commit only from the batch
-    # start, and keep a cursor already at or beyond the batch end.
-    from=$(result_field "$result" from_offset) || die "result start offset is ambiguous"
-    from_hash=$(result_field "$result" from_prefix_sha256) || die "result start hash is ambiguous"
-    read_cursor "$id"
-    if [ "$CURSOR_OFFSET" -lt "$to" ]; then
-      ingest_cursor_at "$from" "$from_hash" \
-        || die "result does not continue the current cursor for $id"
-      write_cursor "$id" "$to" "$to_hash" || die "cannot commit remote reply cursor"
-    fi
+  elif [ "$CURSOR_OFFSET" -lt "$to" ]; then
+    [ ! -e "$pending" ] && [ ! -L "$pending" ] \
+      || die "another remote reply delta is incomplete for $id"
+    ingest_cursor_at "$from" "$from_hash" \
+      || die "result does not continue the current cursor for $id"
+    write_cursor "$id" "$to" "$to_hash" || die "cannot commit remote reply cursor"
   fi
   printf 'ingested: %s appended=0 offset=%s\n' "$id" "$to"
 )
