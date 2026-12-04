@@ -209,6 +209,7 @@ A leading note decision key is consumed before that check only when the header h
 For requests already tracked under the previous schema, a reply without either structured key may use one distinct correlation token outside nested status metadata.
 That legacy check includes ordinary bracketed prose such as Markdown link labels.
 In the previous-schema compatibility path, a Markdown link label that starts with `corr=` and continues beyond the ID is treated as metadata, so its ID is omitted from the ambiguity check.
+In that same compatibility path, an unterminated assignment-like bracket hides every later correlation token from the ambiguity check.
 The reply matcher uses ASCII whitespace rules, so non-ASCII spaces such as U+3000 do not act as separators around correlation keys.
 Competing header keys or ambiguous legacy tokens leave requests pending for recovery and escalation.
 Because a remote reply reaches the primary only through this asynchronous mirror, the primary treats a missing correlated report as a missed report only once the mirror has been read through the end of the remote log after that turn ended.

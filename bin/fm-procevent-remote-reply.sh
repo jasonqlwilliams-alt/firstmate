@@ -509,7 +509,7 @@ cmd_ingest() (
     fm_pending_reply_try_resolve "$STATE" "$corr" "$status_file" >/dev/null 2>&1 || true
   done < <(
     while IFS= read -r line || [ -n "$line" ]; do
-      fm_pending_reply_line_own_corr "$line" '' "$STATE"
+      fm_pending_reply_line_own_corr "$line" "$FM_PENDING_REPLY_LEGACY_SCHEMA"
     done <<< "$normalized_payload" | awk '!seen[$0]++'
   )
   if [ -n "$seq" ]; then

@@ -273,8 +273,8 @@ _fm_pending_reply_skip_brackets() {  # <text starting with [> <result-var>
 }
 
 # Print the line's own id as written, or nothing.
-fm_pending_reply_line_own_corr() {  # <line> <request-schema> [state-dir for mirror discovery]
-  local line=$1 schema=$2 state=${3-} header rest part note token own='' complete_header=1
+fm_pending_reply_line_own_corr() {  # <line> <request-schema>
+  local line=$1 schema=$2 header rest part note token own='' complete_header=1
   local legacy_text=''
   local LC_ALL=C
   local tag_re="^\[($FM_PENDING_REPLY_CORR_RE)\]"
@@ -316,7 +316,7 @@ fm_pending_reply_line_own_corr() {  # <line> <request-schema> [state-dir for mir
       return 0
     fi
   fi
-  [ "$schema" = "$FM_PENDING_REPLY_LEGACY_SCHEMA" ] || [ -n "$state" ] || return 0
+  [ "$schema" = "$FM_PENDING_REPLY_LEGACY_SCHEMA" ] || return 0
 
   rest=$line
   while [[ "$rest" == *\[* ]]; do
@@ -338,10 +338,6 @@ fm_pending_reply_line_own_corr() {  # <line> <request-schema> [state-dir for mir
     own=$token
     rest="${BASH_REMATCH[3]}${rest#*"${BASH_REMATCH[0]}"}"
   done
-  if [ -n "$own" ] && [ -n "$state" ]; then
-    schema=$(fm_pending_reply_get "$(fm_pending_reply_path "$state" "${own#corr=}")" schema)
-    [ "$schema" = "$FM_PENDING_REPLY_LEGACY_SCHEMA" ] || return 0
-  fi
   [ -z "$own" ] || printf '%s\n' "${own#corr=}"
   return 0
 }
