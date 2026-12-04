@@ -514,11 +514,11 @@ test_current_supervision() {
 #!/usr/bin/env bash
 exec 3<>"$WATCHER_GATE"
 if [ -n "${WATCHER_WORKER_FILE:-}" ]; then
-  (read -r unused <&3) &
+  (read -r -t "$FM_TEST_STUB_MAX_BLOCK_SECONDS" unused <&3) &
   printf '%s\n' "$!" > "$WATCHER_WORKER_FILE"
 fi
 : > "$WATCHER_READY"
-read -r unused <&3
+read -r -t "$FM_TEST_STUB_MAX_BLOCK_SECONDS" unused <&3
 SH
   chmod +x "$script"
   start_fixture_process "$gate" FM_HOME="$dir/home" "$script"
