@@ -1,0 +1,32 @@
+
+$ bin/fm-test-run.sh --list --changed --base HEAD
+Changed only bin/fm-fresh-session-lib.sh
+tests/fm-primary-start.test.sh
+tests/fm-session-start.test.sh
+[exit 0]
+
+$ bin/fm-test-run.sh --list --changed --base HEAD
+Changed only bin/fm-lock.sh
+tests/fm-primary-start.test.sh
+tests/fm-session-start.test.sh
+tests/fm-claude-stop-autoarm.test.sh
+[exit 0]
+
+$ bin/fm-test-run.sh --list --changed --base HEAD
+Changed only bin/fm-wake-lib.sh
+tests/fm-primary-start.test.sh
+tests/fm-daemon.test.sh
+tests/fm-claude-stop-autoarm.test.sh
+[exit 0]
+
+$ bin/fm-test-run.sh --list --changed --base HEAD
+Changed only bin/fm-turnend-guard.sh
+tests/fm-primary-start.test.sh
+tests/fm-daemon.test.sh
+[exit 0]
+
+$ bin/fm-test-run.sh --list --changed --base HEAD
+Changed only tests/primary-start-herdr-fixture.py
+tests/fm-primary-start.test.sh
+tests/fm-session-start.test.sh
+[exit 0]

@@ -1,0 +1,16 @@
+default-off · Claude session 722923bc-d526-44c8-a7fc-3600b758e09d
+Normal startup digest received with no handoff pointer.
+
+sample · Claude session 86874174-c7f3-4a44-af7d-e4c505ef6912
+BRIEF HANDOFF
+--------------------------------------------------------------------------------
+Read the handoff for sample at {run-worktree}/.v/p/data/session-handoffs/sample-bzCSww.md.
+
+BOOTSTRAP
+
+follow-on · Claude session 448330f0-eff9-42e2-b4cb-f2db82363b00
+BRIEF HANDOFF
+--------------------------------------------------------------------------------
+Read the handoff for follow-on at {run-worktree}/.v/p/data/session-handoffs/follow-on-sr70uW.md.
+
+BOOTSTRAP

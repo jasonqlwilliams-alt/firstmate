@@ -1,0 +1,209 @@
+Firstmate 35a9bde4-rewake using real Claude Code and Herdr, disposable local home, synthetic brief and loopback Messages replies.
+$ git init -q -b main
+[exit 0]
+$ git add .
+[exit 0]
+$ git -c 'user.name=Local Verification' -c user.email=verify@example.invalid commit -qm 'Disposable product checkout'
+[exit 0]
+$ ~/.local/bin/claude --version
+2.1.337 (Claude Code)
+[exit 0]
+$ ~/.local/bin/herdr --version --session default
+herdr 0.9.5
+[exit 0]
+$ ~/.local/bin/herdr integration install claude --session default
+installed claude integration hook to {run-worktree}/.v/h/.claude/hooks/herdr-agent-state.sh
+ensured claude settings at {run-worktree}/.v/h/.claude/settings.json
+[exit 0]
+Herdr attached through an actively drained 150 × 43 PTY
+$ ~/.local/bin/herdr status --json --session default
+{"client":{"version":"0.9.5","channel":"stable","protocol":22,"endpoint_protocol_generation":1,"endpoint_capabilities":["surface_interest","presentation_effects_fence","health_check"],"remote_host_bridge":true,"remote_bridge_idle_timeout":true,"binary":"~/.local/bin/herdr","session":null},"server":{"status":"running","running":true,"version":"0.9.5","protocol":22,"capabilities":{"live_handoff":true,"detached_server_daemon":true,"endpoint_protocol_generation":1,"surface_interest":true,"health_check":true,"ssh_agent_registration":true},"compatible":true,"endpoint_compatible":true,"socket":"{run-worktree}/.v/c/herdr/herdr.sock","session":null,"restart_needed":false,"server_binary_stale":false},"update":{"restart_needed":false,"server_binary_stale":false}}
+[exit 0]
+$ ~/.local/bin/herdr workspace create --cwd {run-worktree}/.v/p --label 'Prior Claude' --no-focus --session default
+{"id":"cli:workspace:create","result":{"root_pane":{"agent_status":"unknown","cwd":"{run-worktree}/.v/p","focused":true,"foreground_cwd":"{run-worktree}/.v/p","pane_id":"w1:p1","revision":0,"scroll":{"max_offset_from_bottom":0,"offset_from_bottom":0,"viewport_rows":40},"tab_id":"w1:t1","terminal_id":"term_661d7512b67b51","workspace_id":"w1"},"tab":{"agent_status":"unknown","focused":true,"label":"1","number":1,"pane_count":1,"tab_id":"w1:t1","workspace_id":"w1"},"type":"workspace_created","workspace":{"active_tab_id":"w1:t1","agent_status":"unknown","focused":true,"label":"Prior Claude","number":1,"pane_count":1,"tab_count":1,"workspace_id":"w1"}}}
+[exit 0]
+$ ~/.local/bin/herdr pane run w1:p1 'cd -- {run-worktree}/.v/p && exec env FM_HOME={run-worktree}/.v/p ~/.local/bin/claude --dangerously-skip-permissions --session-id ca23ea5c-8db8-4df7-8a8a-b141c7c6bf7f' --session default
+[exit 0]
+$ {run-worktree}/.v/p/bin/fm-primary-start.sh ready --home {run-worktree}/.v/p --backend herdr --harness claude --session default
+supervision_reason=stale-beacon
+agent_detected=true
+primary_initialized=true
+recovery_ready=true
+supervision_healthy=false
+home={run-worktree}/.v/p
+session=default
+workspace=w1
+tab=w1:t1
+pane=w1:p1
+[exit 0]
+Verified readiness locates w1:p1 as the initialized primary
+$ {run-worktree}/.v/p/bin/fm-primary-start.sh start --home {run-worktree}/.v/p --backend herdr --harness claude --session default
+supervision_reason=stale-beacon
+agent_detected=true
+primary_initialized=true
+recovery_ready=true
+supervision_healthy=false
+home={run-worktree}/.v/p
+session=default
+workspace=w1
+tab=w1:t1
+pane=w1:p1
+[exit 0]
+Verified plain start reuses the running flag-off Claude
+$ Claude w1:p1 Bash | bin/fm-primary-start.sh prepare-fresh --home "$PWD" --brief sample --checkpoint data/checkpoint.json
+primary-start: fresh-session-per-brief is disabled
+[Claude Bash exit 2]
+Verified flag-off preparation is refused
+$ {run-worktree}/.v/p/bin/fm-primary-start.sh start --home {run-worktree}/.v/p --backend herdr --harness claude --session default --brief sample
+Loopback Messages request 1 (2 messages)
+primary-start: fresh-session-per-brief is disabled
+[exit 2]
+Verified flag-off brief request is refused
+Verified flag-off flow creates no handoff and keeps its owner
+Verified native startup for default-off receives the normal digest
+Verified native startup omitted BRIEF HANDOFF
+$ Claude w1:p1 Bash | bin/fm-primary-start.sh prepare-fresh --home "$PWD" --brief sample --checkpoint data/checkpoint.json
+Loopback Messages request 2 (4 messages)
+Loopback Messages request 3 (6 messages)
+Loopback Messages request 4 (8 messages)
+Loopback Messages request 5 (10 messages)
+Loopback Messages request 6 (12 messages)
+Loopback Messages request 7 (14 messages)
+Loopback Messages request 8 (16 messages)
+Loopback Messages request 9 (18 messages)
+handoff_note={run-worktree}/.v/p/data/session-handoffs/sample-ZbG543.md
+[Claude Bash exit 0]
+$ Claude w1:p1 /exit
+Loopback Messages request 10 (20 messages)
+$ {run-worktree}/.v/p/bin/fm-primary-start.sh start --home {run-worktree}/.v/p --backend herdr --harness claude --session default --brief other-brief
+primary-start: pending handoff requires --brief sample
+[exit 2]
+Verified a different brief ID cannot consume the pending handoff
+$ {run-worktree}/.v/p/bin/fm-primary-start.sh start --home {run-worktree}/.v/p --backend herdr --harness claude --session default --brief sample
+Loopback Messages request 11 (2 messages)
+supervision_reason=stale-beacon
+agent_detected=true
+primary_initialized=true
+recovery_ready=true
+supervision_healthy=false
+home={run-worktree}/.v/p
+session=default
+workspace=w3
+tab=w3:t1
+pane=w3:p1
+[exit 0]
+Loopback Messages request 12 (4 messages)
+Loopback Messages request 13 (6 messages)
+$ {run-worktree}/.v/p/bin/fm-primary-start.sh ready --home {run-worktree}/.v/p --backend herdr --harness claude --session default
+Loopback Messages request 14 (8 messages)
+supervision_reason=stale-beacon
+agent_detected=true
+primary_initialized=true
+recovery_ready=true
+supervision_healthy=false
+home={run-worktree}/.v/p
+session=default
+workspace=w3
+tab=w3:t1
+pane=w3:p1
+[exit 0]
+Verified readiness locates w3:p1 as the initialized primary
+Verified the successor is a distinct live Claude PID
+Successor argv ['~/.local/bin/claude', '--dangerously-skip-permissions', '--settings', '{"feedbackDrafts":"off","attribution":{"commit":"","pr":"","sessionUrl":false}}', 'Take the primary role in this home. Read the native session-start digest; run bin/fm-session-start.sh exactly once only if it was not delivered. Defer auxiliary tabs and relabeling. Finish current-generation secondmate recovery through the existing owners, then check bin/fm-primary-start.sh ready with this exact home, backend herdr, harness claude, session and workspace. Only after recovery_ready=true run any private layout with those exact IDs. Follow the emitted Claude supervision protocol; Stop owns watcher arming. Read docs/primary-recovery.md for the recovery sequence. Session=default Workspace=w3 Home={run-worktree}/.v/p Read the prepared brief handoff at the path reported in the digest.']
+Successor lock ('1934947\n', '1934947\nstart=proc:28466296\n')
+Verified the successor did not resume the predecessor transcript
+Verified the recorded start token matches the actual successor process
+Verified native startup for sample receives the normal digest
+Verified native startup for sample points to its own handoff
+Verified the follow-on receives a different Claude conversation ID
+$ {run-worktree}/.v/p/bin/fm-primary-start.sh start --home {run-worktree}/.v/p --backend herdr --harness claude --session default
+Loopback Messages request 15 (10 messages)
+Loopback Messages request 16 (12 messages)
+Loopback Messages request 17 (14 messages)
+supervision_reason=stale-beacon
+agent_detected=true
+primary_initialized=true
+recovery_ready=true
+supervision_healthy=false
+home={run-worktree}/.v/p
+session=default
+workspace=w3
+tab=w3:t1
+pane=w3:p1
+[exit 0]
+Verified repeating plain start preserves the successor pane, receipt and owner
+
+=== pid-only-rewake ===
+$ {run-worktree}/.v/p/bin/fm-startup-network.sh wait 20
+[exit 0]
+$ {run-worktree}/.v/p/bin/fm-inbox.sh note 'Pending synthetic work for Stop identity'
+queued 1796427292-OEByYV
+  Pending synthetic work for Stop identity
+  firstmate will pick this up at its next check.
+[exit 0]
+Verified the disposable away flag keeps background auto-arm quiet while the guard is probed
+Verified no live watcher record can satisfy the guard
+Verified there is an unacknowledged wake while the guard runs
+$ Claude w3:p1 Bash | 
+set -u
+pid=1934947
+guard() {
+    printf %s '{"session_id":"disposable-probe","stop_hook_active":false}' |
+      FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=0 FM_CLAUDE_AUTOARM_EPOCH_FRESH=120 bin/fm-turnend-guard.sh --claude
+}
+epoch=state/.claude-autoarm-epoch
+session_start=$(sed -n 's/^start=//p' state/.lock.start)
+for form in legacy mismatch exact; do
+    printf 'epoch=27 owner_pid=%s outcome=rewake updated_at=%s session_pid=%s\n' "$pid" "$(date +%s)" "$pid" > "$epoch"
+    case "$form" in
+        mismatch) printf 'synthetic-hook-identity\nstart=proc:1\n' >> "$epoch" ;;
+        exact) printf 'synthetic-hook-identity\nstart=%s\n' "$session_start" >> "$epoch" ;;
+    esac
+    printf 'ledger=%s\n' "$form"
+    cat "$epoch"
+    response=$(guard 2>&1)
+    status=$?
+    printf 'guard-exit=%s\n' "$status"
+    [ -z "$response" ] || printf '%s\n' "$response"
+done
+
+Loopback Messages request 18 (16 messages)
+Loopback Messages request 19 (18 messages)
+Loopback Messages request 20 (20 messages)
+ledger=legacy
+epoch=27 owner_pid=1934947 outcome=rewake updated_at=1796427294 session_pid=1934947
+guard-exit=2
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  TURN WOULD END BLIND - SUPERVISION IS OFF
+●  Pending wakes or captain inbox notes need supervision, but no live watcher holds this home lock (last beat: never).
+●  The Stop-owned auto-arm did not claim this home either, so recovery is NOT already under way.
+●  Away mode owns watcher supervision; load /afk and ensure the daemon is running instead of starting normal supervision directly.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ledger=mismatch
+epoch=27 owner_pid=1934947 outcome=rewake updated_at=1796427294 session_pid=1934947
+synthetic-hook-identity
+start=proc:1
+guard-exit=2
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  TURN WOULD END BLIND - SUPERVISION IS OFF
+●  Pending wakes or captain inbox notes need supervision, but no live watcher holds this home lock (last beat: never).
+●  The Stop-owned auto-arm did not claim this home either, so recovery is NOT already under way.
+●  Away mode owns watcher supervision; load /afk and ensure the daemon is running instead of starting normal supervision directly.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ledger=exact
+epoch=27 owner_pid=1934947 outcome=rewake updated_at=1796427294 session_pid=1934947
+synthetic-hook-identity
+start=proc:28466296
+guard-exit=0
+[Claude Bash exit 0]
+Verified the owner guard blocks on a recent PID-only rewake
+Verified the owner guard blocks on a mismatched start token
+Verified the otherwise identical rewake with the exact process start token permits Stop
+PASS pid-only-rewake
+$ ~/.local/bin/herdr server stop --session default
+[exit 0]
+Herdr attached client exited 1 after shutdown
+Herdr server exited 0
+Provider stopped and all owned child processes reaped
+Verified worktree HEAD 35a9bde42c3f93d9cb7071c7192bd8d2a18980e7
+Scenario results {"pid-only-rewake": "pass"}
