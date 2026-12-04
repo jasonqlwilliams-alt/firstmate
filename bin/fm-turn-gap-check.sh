@@ -159,10 +159,14 @@ watcher_process_running() {
     home=
     state=
     root_override=
+    root=
     if [ -r "/proc/$pid/cmdline" ] && [ -r "/proc/$pid/environ" ]; then
       {
         IFS= read -r -d '' interpreter && IFS= read -r -d '' script
       } 2>/dev/null < "/proc/$pid/cmdline" || continue
+      [ "${interpreter##*/}" = bash ] || continue
+      case "$script" in /*/bin/fm-watch.sh) ;; *) continue ;; esac
+      root=${script%/bin/fm-watch.sh}
       while IFS= read -r -d '' entry; do
         case "$entry" in
           FM_HOME=*) home=${entry#*=} ;;
@@ -172,15 +176,11 @@ watcher_process_running() {
       done 2>/dev/null < "/proc/$pid/environ" || continue
     elif [ "$_FM_UNAME" = Darwin ]; then
       {
-        IFS= read -r -d '' interpreter && IFS= read -r -d '' script &&
-          IFS= read -r -d '' home && IFS= read -r -d '' root_override && IFS= read -r -d '' state
+        IFS= read -r -d '' home && IFS= read -r -d '' root_override && IFS= read -r -d '' state
       } < <(python3 "$SCRIPT_DIR/fm-process-path.py" --watcher-process "$pid" 2>/dev/null) || continue
     else
       continue
     fi
-    [ "${interpreter##*/}" = bash ] || continue
-    case "$script" in /*/bin/fm-watch.sh) ;; *) continue ;; esac
-    root=${script%/bin/fm-watch.sh}
     home=${home:-${root_override:-$root}}
     state=${state:-$home/state}
     if [[ "$home" != /* || "$state" != /* ]]; then

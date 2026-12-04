@@ -332,7 +332,6 @@ start_fixture_process() {
 
 test_current_supervision() {
   local dir lock pid script gate diagnostic variable home state out cwd sibling orphan worker
-  local native_interpreter native_script native_home native_root native_state
   local -a watcher_env
   dir=$(make_case watcher)
   start_turn "$dir" 120
@@ -408,6 +407,12 @@ SH
   diagnostic="$dir/diagnostic.sh"
   cp "$script" "$diagnostic"
   start_fixture_process "$gate" FM_HOME="$dir/home" "$diagnostic" "$script"
+  if [ "$(uname -s)" = Darwin ]; then
+    if python3 "$ROOT/bin/fm-process-path.py" --watcher-process "$WATCHER_PID" \
+        > "$dir/native-watcher-paths" 2>/dev/null || [ -s "$dir/native-watcher-paths" ]; then
+      fail "the native reader must reject a Bash diagnostic without returning any fields"
+    fi
+  fi
   assert_hook_notice "$dir" Stop
   kill "$WATCHER_PID" && wait "$WATCHER_PID" 2>/dev/null
   PIDS=()
@@ -430,15 +435,10 @@ SH
     cp "$dir/home/state/.lock" "$state/.lock"
     start_fixture_process "$gate" "${watcher_env[@]}" "$script"
     if [ "$variable" = FM_ROOT_OVERRIDE ] && [ "$(uname -s)" = Darwin ]; then
-      {
-        IFS= read -r -d '' native_interpreter && IFS= read -r -d '' native_script &&
-          IFS= read -r -d '' native_home && IFS= read -r -d '' native_root && IFS= read -r -d '' native_state
-      } < <(python3 "$ROOT/bin/fm-process-path.py" --watcher-process "$WATCHER_PID") \
-        || fail "the native reader must return the interpreter, script, and three watcher path fields"
-      [ "${native_interpreter##*/}" = bash ] && [ "$native_script" = "$script" ] \
-        || fail "the native reader must preserve the watcher script path as one argument"
-      [ -z "$native_home" ] && [ "$native_root" = "$home" ] && [ -z "$native_state" ] \
-        || fail "the native reader must preserve the complete root path and empty fields"
+      python3 "$ROOT/bin/fm-process-path.py" --watcher-process "$WATCHER_PID" > "$dir/native-watcher-paths" \
+        || fail "the native reader must accept an absolute Bash watcher"
+      cmp -s "$dir/native-watcher-paths" <(printf '%s\0' '' "$home" '') \
+        || fail "the native reader must return only the three watcher path fields"
       if python3 "$ROOT/bin/fm-process-path.py" --watcher-process "$WATCHER_PID" WATCHER_GATE >/dev/null 2>&1; then
         fail "the watcher process mode must reject caller-selected fields"
       fi

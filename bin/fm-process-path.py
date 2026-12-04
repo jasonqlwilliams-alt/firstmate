@@ -109,16 +109,23 @@ def main(argv):
             if sys.platform != "darwin":
                 raise ValueError("watcher process mode requires macOS")
             arguments, entries = process_snapshot(int(argv[2]))
-            if len(arguments) < 2:
-                raise ValueError("missing interpreter or script argument")
-            values = arguments[:2] + [
+            if len(arguments) < 2 or os.path.basename(arguments[0]) != b"bash":
+                raise ValueError("not a Bash watcher process")
+            script = arguments[1]
+            suffix = b"/bin/fm-watch.sh"
+            root = script[:-len(suffix)]
+            if not script.endswith(suffix) or not root.startswith(b"/"):
+                raise ValueError("not an absolute watcher script path")
+            home, root_override, state = [
                 environment_value(entries, name, optional=True)
                 for name in ("FM_HOME", "FM_ROOT_OVERRIDE", "FM_STATE_OVERRIDE")
             ]
+            if not home and not root_override:
+                home = root
         except (OSError, ValueError) as error:
             print(f"error: cannot read watcher process: {error}", file=sys.stderr)
             return 1
-        sys.stdout.buffer.write(b"\0".join(values) + b"\0")
+        sys.stdout.buffer.write(b"\0".join((home, root_override, state)) + b"\0")
         return 0
     if len(argv) not in (2, 3):
         print("usage: fm-process-path.py <pid> [NAME] | --watcher-process <pid>", file=sys.stderr)
