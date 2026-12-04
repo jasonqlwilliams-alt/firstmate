@@ -94,14 +94,6 @@ function isLegacyEmptyClose(decode, lines) {
   }
 }
 
-function legacyProseOnly(columns, line) {
-  // Legacy feedback and message rows could print the prose without TOON
-  // quoting. Only the known prose slot may have swallowed delimiters.
-  return columns === '{text}' ||
-    (columns === '{uid,prompt,selector,tag,text}' &&
-      /^  "",[^"].*,"",message,Freeform message$/.test(line));
-}
-
 function capturePrompts(toon, text, tail, projection, lifecycle, result) {
   if (tail.startsWith('n')) {
     text += '\n';
@@ -135,6 +127,7 @@ function capturePrompts(toon, text, tail, projection, lifecycle, result) {
   }
   const topLevelField = /^[A-Za-z_][\w.-]*(?:\[\d+\](?:\{[^}]+\})?)?:/;
   const closedQuotes = /^(?:[^"\\]|\\.|"(?:[^"\\]|\\.)*")*\\?$/;
+  const unquotedProse = /^(?:[^"\\]|\\.)*\\?$/;
   let seen = 0;
   let terminated = false;
   for (const [index, line] of lines.entries()) {
@@ -151,17 +144,21 @@ function capturePrompts(toon, text, tail, projection, lifecycle, result) {
       result.kind = match[1] ?? 'prompts';
       result.declared = count;
       const fields = match[3]?.slice(1, -1).split(',');
+      const textOnly = match[3] === '{text}';
       const single = `prompts[1]${match[3] ?? ''}:`;
       let item = [];
       const record = (atEof = false) => {
         if (!item.length) return;
-        const checkQuotes = forHandled && (atEof || match[3] === '{text}');
-        const canDecode = ++seen <= count && (!checkQuotes || item.every(line => closedQuotes.test(line)));
+        const legacyMessage = forHandled && match[3] === '{uid,prompt,selector,tag,text}' &&
+          /^  "",([^"].*),"",message,Freeform message$/.exec(item[0]);
+        const checkQuotes = forHandled && (atEof || textOnly);
+        const canDecode = ++seen <= count &&
+          (!legacyMessage || unquotedProse.test(legacyMessage[1])) &&
+          (!checkQuotes || item.every(line => closedQuotes.test(line)));
         const row = canDecode ? decodePrompt(toon.decode, single, item) : null;
-        const recoverForHandled = forHandled && canDecode && fields &&
-          legacyProseOnly(match[3], item[0]);
+        const recoverForHandled = forHandled && canDecode && (textOnly || legacyMessage);
         let recoveredRow;
-        if (recoverForHandled && !row && match[3] === '{text}') {
+        if (recoverForHandled && !row && textOnly) {
           if (/^  \S/.test(item[0])) recoveredRow = { text: item[0].slice(2) };
         } else if (canDecode && fields && (projection === 'read' || (recoverForHandled && !row))) {
           const recovered = recoverLegacyProse(item[0], fields, toon.encode);

@@ -630,6 +630,24 @@ EOF
     '  "",Ship it, yes, thanks,"",message,Freeform message' > "$FM_TEST_BOARD_RESPONSE"
   recorded "legacy unquoted message with commas at EOF" ordinary review $'assignments=v1\n' < "$FM_TEST_BOARD_RESPONSE"
   recorded "clipped legacy message ending" pending review $'assignments=v1\ncapture-tail=xxxx\n' < "$FM_TEST_BOARD_RESPONSE"
+  local tagged_prose
+  for tagged_prose in 'Review "Draft, please' 'Review "Draft" please'; do
+    printf '%s\n%s\n%s\n%s\n%s\n  "",%s,"",message,Freeform message' 'session:' '  status: feedback' \
+      '  session_ended: true' '  ended_by: user' 'prompts[1]{uid,prompt,selector,tag,text}:' "$tagged_prose" \
+      > "$FM_TEST_BOARD_RESPONSE"
+    recorded "legacy tagged message at EOF: $tagged_prose" pending review "" < "$FM_TEST_BOARD_RESPONSE"
+    printf '\nnext_step: Review the result.\n' >> "$FM_TEST_BOARD_RESPONSE"
+    recorded "framed legacy tagged message: $tagged_prose" pending review "" < "$FM_TEST_BOARD_RESPONSE"
+  done
+  recorded "framed tagged message with correctly encoded quotes" ordinary review "" <<'EOF'
+session:
+  status: feedback
+  session_ended: true
+  ended_by: user
+prompts[1]{uid,prompt,selector,tag,text}:
+  "","Review \"Draft\" please","",message,Freeform message
+next_step: Review the result.
+EOF
   recorded "prose-only feedback with commas" ordinary review $'assignments=v1\n' <<'EOF'
 session:
   status: feedback
