@@ -1427,6 +1427,26 @@ SH
   pass "dispatch preserves an unreadable record and reports incomplete rollback"
 }
 
+test_rollback_reports_an_unsearchable_record_parent() (
+  local FM_HOME="$TMP_ROOT/rollback-unsearchable-parent" id=atomic-rollback-parent rc=0
+  local state="$FM_HOME/state" meta="$FM_HOME/state/$id.meta"
+  . "$ROOT/bin/fm-backlog-transition-lib.sh"
+  mkdir -p "$state"
+  printf 'spawn_gen=attempt\n' > "$meta"
+  chmod 600 "$state"
+  if [ -x "$state" ]; then
+    chmod 700 "$state"
+    pass "skipped unsearchable rollback parent (runner can bypass directory permissions)"
+    return
+  fi
+
+  fm_backlog_atomic_transition rollback "$meta" "$ROOT/bin/fm-busy-event.sh" "$state" "$id" attempt "" || rc=$?
+  chmod 700 "$state"
+  expect_code 1 "$rc" "rollback reported that the record was absent under an unsearchable parent"
+  [ "$(cat "$meta")" = spawn_gen=attempt ] || fail "rollback changed the task record"
+  pass "rollback reports an unsearchable record parent without an armed busy generation"
+)
+
 test_dispatch_reports_an_incomplete_busy_rollback() {
   local case_dir id out rc=0
   id=atomic-dispatch-busy-remove-failure-b5
@@ -3166,6 +3186,7 @@ test_dispatch_refuses_to_commit_without_a_published_record
 test_dispatch_leaves_no_record_when_the_transition_fails
 test_dispatch_reports_an_incomplete_record_rollback
 test_dispatch_reports_an_unreadable_record_during_rollback
+test_rollback_reports_an_unsearchable_record_parent
 test_dispatch_reports_an_incomplete_busy_rollback
 test_dispatch_rolls_back_before_a_failed_launch_delivery
 test_dispatch_defers_interruption_across_backlog_commit

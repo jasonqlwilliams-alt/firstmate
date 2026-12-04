@@ -116,7 +116,13 @@ META
 # --- fm-teardown side (real subprocess) ---
 
 test_teardown_removes_tasktmp_dir() {
-  local id=td-rm-z2
+  local id=td-rm-z2 legacy
+  if [ "${1:-}" = legacy-loop ]; then
+    legacy=$(mktemp -d /tmp/fm-legacy-loop-XXXXXX) || fail "could not allocate legacy loop fixture"
+    FM_TEST_CLEANUP_DIRS+=("$legacy")
+    rmdir "$legacy" && ln -s "$legacy" "$legacy" || fail "could not create the legacy symlink loop"
+    id=${legacy#/tmp/fm-}
+  fi
   local task_tmp="$TMP_ROOT/fm-$id"
   mkdir -p "$task_tmp/gotmp"
   printf 'leftover\n' > "$task_tmp/gotmp/build-artifact"
@@ -129,7 +135,7 @@ test_teardown_removes_tasktmp_dir() {
     || fail "teardown exited non-zero with a valid tasktmp"
   [ ! -e "$task_tmp" ] \
     || fail "teardown did not remove the tasktmp dir ($task_tmp still exists)"
-  pass "fm-teardown removes the dir pointed to by tasktmp= in meta"
+  pass "fm-teardown removes the private tasktmp (${1:-ordinary})"
 }
 
 test_generated_tasktmp_accepts_system_tmp_alias() (
@@ -465,6 +471,7 @@ test_teardown_skips_gracefully_when_dir_missing() {
 }
 
 test_teardown_removes_tasktmp_dir
+test_teardown_removes_tasktmp_dir legacy-loop
 test_generated_tasktmp_accepts_system_tmp_alias
 for variant in doubled-slash trailing-slash trailing-dot dotdot-segment linked-parent; do
   test_teardown_checks_but_preserves_noncanonical_tasktmp "$variant"

@@ -310,7 +310,7 @@ const fs = require("fs");
 try {
   const response = JSON.parse(fs.readFileSync(0, "utf8"));
   const close = response?.result?.close;
-  const stopped = close?.handle === process.argv[1] && close.ptyKilled === true && close.ptyStopVerdict === undefined;
+  const stopped = close?.handle === process.argv[1] && close.ptyKilled === true;
   process.exit(response?.ok === true && stopped ? 0 : 1);
 } catch {
   process.exit(1);

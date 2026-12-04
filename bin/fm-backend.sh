@@ -371,11 +371,11 @@ fm_meta_get() {  # <meta-file> <key>
 # depends on the reader's working directory, as is a final `..` component.
 fm_task_tmp_private_root() {  # <recorded-tasktmp> <task-id>
   local status=0
-  perl -MCwd=getcwd -MErrno=ENOENT,ENOTDIR -MFcntl=S_ISDIR -e '
+  perl -MCwd=getcwd -MErrno=ENOENT,ENOTDIR,ELOOP -MFcntl=S_ISDIR -e '
     sub read_entry {
-      my ($path, $follow_link) = @_;
+      my ($path, $follow_link, $ignore_loop) = @_;
       my @entry = $follow_link ? stat($path) : lstat($path);
-      return @entry if @entry || $! == ENOENT || $! == ENOTDIR;
+      return @entry if @entry || $! == ENOENT || $! == ENOTDIR || ($ignore_loop && $! == ELOOP);
       exit 2;
     }
     sub same_root {
@@ -390,7 +390,7 @@ fm_task_tmp_private_root() {  # <recorded-tasktmp> <task-id>
     my $normalized = "/" . join "/", @parts;
     my @entry = read_entry($normalized, 0);
     exit 1 unless @entry && S_ISDIR($entry[2]) && $entry[4] == $>;
-    exit 1 if same_root(\@entry, read_entry($legacy, 1));
+    exit 1 if same_root(\@entry, read_entry($legacy, 1, 1));
 
     chdir $normalized or exit 2;
     my @root = stat ".";
@@ -399,7 +399,7 @@ fm_task_tmp_private_root() {  # <recorded-tasktmp> <task-id>
     my $physical = getcwd();
     exit 2 unless defined $physical && length $physical;
     exit 1 if $physical eq "/" || $physical =~ /\n/;
-    exit 1 if same_root(\@root, read_entry($legacy, 1));
+    exit 1 if same_root(\@root, read_entry($legacy, 1, 1));
     exit 1 unless same_root(\@root, read_entry($normalized, 0))
                && same_root(\@root, read_entry($recorded, 1))
                && same_root(\@root, read_entry($physical, 0));

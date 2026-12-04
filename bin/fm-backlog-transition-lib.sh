@@ -795,6 +795,8 @@ fm_backlog_dispatch_rollback() {
     elif [ "$record_gen" = "$spawn_gen" ]; then
       fm_backlog_record_remove "$meta" "provisional task record" "$state" || failed=1
     fi
+  elif [ ! -d "$state" ] || [ ! -x "$state" ]; then
+    failed=1
   fi
   if [ -n "$gen" ]; then
     "$busy_script" retire "$state" "$id" --gen "$gen" >/dev/null 2>&1 || failed=1

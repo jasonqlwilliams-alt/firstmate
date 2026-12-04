@@ -414,13 +414,13 @@ test_kill_is_best_effort_close() {
 test_close_confirmation_requires_exact_stopped_pty() {
   local variant
   orca_case close-confirmation
-  printf '{"ok":true,"result":{"close":{"handle":"term-123","ptyKilled":true}}}\n' > "$RESP/1.out"
+  printf '{"ok":true,"result":{"close":{"handle":"term-123","ptyKilled":true,"ptyStopVerdict":null}}}\n' > "$RESP/1.out"
   printf '{"ok":true,"result":{"close":{"handle":"term-123","ptyKilled":false}}}\n' > "$RESP/2.out"
   printf '{"ok":true,"result":{"close":{"handle":"term-other","ptyKilled":true}}}\n' > "$RESP/3.out"
   printf '{"ok":false,"error":{"code":"runtime_unavailable","message":"terminal_handle_stale"}}\n' > "$RESP/4.out"
   PATH="$FB:$PATH" FM_ORCA_LOG="$LOG" FM_ORCA_RESPONSES="$RESP" \
     bash -c '. "$0/bin/backends/orca.sh"; fm_backend_orca_close_confirmed term-123' "$ROOT" \
-    || fail "the exact stopped PTY receipt should confirm close"
+    || fail "an extra verdict field should not invalidate the exact stopped PTY receipt"
   for variant in running mismatched unreachable empty; do
     if PATH="$FB:$PATH" FM_ORCA_LOG="$LOG" FM_ORCA_RESPONSES="$RESP" \
       bash -c '. "$0/bin/backends/orca.sh"; fm_backend_orca_close_confirmed term-123' "$ROOT"; then
