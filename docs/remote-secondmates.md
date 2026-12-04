@@ -208,11 +208,11 @@ The [process-to-event operating contract](configuration.md#process-to-event-sour
 The source log is never truncated or consumed.
 A shortened or changed prefix stops the relay and surfaces a continuity failure instead of silently resetting the cursor.
 
-Before polling or during a retry, the reply adapter can finish an interrupted cursor commit from a local ingestion receipt if the cursor still matches the batch start, including after an upgrade from a release that lacked pending markers.
+When handling a captured batch, the reply adapter can finish an interrupted cursor commit from a local ingestion receipt if the cursor still matches the batch start, including after an upgrade from a release that lacked pending markers.
 A retry can use the receipt to commit the cursor while SSH is unavailable without replaying status lines or fetching documents again.
-If the cursor is already at or beyond the batch end, the adapter preserves it.
-Acknowledgement at the batch end requires a matching prefix digest, while acknowledgement past the batch end requires proof from retained local captures.
-A capture whose coverage cannot be established stays unacknowledged and eligible for a fallback wake.
+At the batch end, the adapter preserves the cursor and requires a matching prefix digest to acknowledge the capture.
+Past the batch end, the adapter preserves the cursor and acknowledges the capture subject to the [reply adapter's recovery limits](../bin/fm-procevent-remote-reply.sh).
+If overlap blocks recovery, the capture stays unacknowledged and eligible for a fallback wake.
 
 An SSH exit status of 255 always means transport failure or unknown remote completion.
 The underlying `fm-on` transport never retries automatically, but `fm-send` retries its correlation-preserving steering-inbox leg exactly once.

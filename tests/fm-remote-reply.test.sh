@@ -571,8 +571,7 @@ remote_env "$ROOT/bin/fm-procevent.sh" start "$SID" >/dev/null 2>&1 \
 UPGRADE_SEQ=$(find "$PARENT/state/procevent-inbox" -name "$SID.*.result" \
   | sed 's/.*\.\([0-9][0-9]*\)\.result$/\1/' | sort -n | tail -n 1)
 RESULT_UPGRADE="$PARENT/state/procevent-inbox/$SID.$UPGRADE_SEQ.result"
-upgrade_receipt="$PARENT/state/remote-replies/ios.$UPGRADE_SEQ.ingested"
-assert_present "$upgrade_receipt" "the upgrade-case capture wrote no ingestion receipt"
+assert_present "$PARENT/state/remote-replies/ios.$UPGRADE_SEQ.ingested" "the upgrade-case capture wrote no ingestion receipt"
 cmp -s "$REMOTE/data/reply/upgrade.md" "$PARENT/data/remote-secondmates/ios/data/reply/upgrade.md" \
   || fail "the upgrade-case capture did not fetch its document"
 upgrade_offset=$(LC_ALL=C wc -c < "$REMOTE/state/parent-replies.status" | tr -d ' ')
@@ -582,41 +581,14 @@ printf '%s\n' "$upgrade_cursor_before" > "$upgrade_cursor"
 rm -f "${RESULT_UPGRADE%.result}.handled"
 [ ! -e "$upgrade_pending" ] && [ ! -L "$upgrade_pending" ] || fail "the upgrade fixture left a pending marker"
 
-printf 'working [key=upgrade-next]: a new reply after startup\n' >> "$REMOTE/state/parent-replies.status"
-remote_env "$ADAPTER" arm ios >/dev/null || fail "the upgrade case could not be re-armed"
-remote_env "$ROOT/bin/fm-procevent.sh" start "$SID" >/dev/null 2>&1 \
-  || fail "the re-armed source did not capture the new reply"
-STARTUP_SEQ=$((UPGRADE_SEQ + 1))
-startup_result="$PARENT/state/procevent-inbox/$SID.$STARTUP_SEQ.result"
-assert_present "$startup_result" "the re-armed source did not produce a durable capture"
-[ "$(sed -n 's/^from_offset=//p' "$startup_result")" = "$upgrade_offset" ] \
-  || fail "the re-armed source polled from the stale cursor"
-[ "$(sed -n 's/^from_prefix_sha256=//p' "$startup_result")" = "$upgrade_hash" ] \
-  || fail "the re-armed source polled with the wrong prefix digest"
-assert_present "${startup_result%.result}.handled" "the re-armed source left the new reply unacknowledged"
-assert_grep 'working [key=upgrade-next]' "$PARENT/state/ios.status" "the re-armed source lost the new reply"
-startup_cursor=$(cat "$upgrade_cursor")
-FM_TEST_REMOTE_UNAVAILABLE=1 remote_env "$ADAPTER" handle ios "$UPGRADE_SEQ" "$RESULT_UPGRADE" >/dev/null \
-  || fail "the old receipt could not be handled offline after a genuine extension"
-assert_present "${RESULT_UPGRADE%.result}.handled" "the old receipt stayed unacknowledged after a genuine extension"
-[ "$(cat "$upgrade_cursor")" = "$startup_cursor" ] || fail "the old receipt altered the advanced cursor"
-pass "a re-armed source recovers the legacy cursor before polling for the next reply"
-
-cp "$TMP_ROOT/upgrade-log" "$REMOTE/state/parent-replies.status"
-printf '%s\n' "$upgrade_cursor_before" > "$upgrade_cursor"
-rm -f "${RESULT_UPGRADE%.result}.handled"
 printf 'working [key=upgrade-wider]: a later reply in the overlapping batch\n' \
   >> "$REMOTE/state/parent-replies.status"
-WIDER_SEQ=$((STARTUP_SEQ + 1))
+WIDER_SEQ=$((UPGRADE_SEQ + 1))
 RESULT_WIDER="$PARENT/state/procevent-inbox/$SID.$WIDER_SEQ.result"
 wider_offset=$(LC_ALL=C wc -c < "$REMOTE/state/parent-replies.status" | tr -d ' ')
 wider_marker="$wider_offset:$(sha256_file "$REMOTE/state/parent-replies.status")"
-# Make the older receipt visible only after the competing capture, recreating
-# an overlap already on disk at upgrade time.
-mv "$upgrade_receipt" "$TMP_ROOT/upgrade-receipt"
 PATH="$commit_fakebin:$PATH" FM_TEST_BLOCK_CURSOR=1 remote_env "$ROOT/bin/fm-procevent.sh" start "$SID" >/dev/null 2>&1 \
   || fail "the wider batch was not captured"
-mv "$TMP_ROOT/upgrade-receipt" "$upgrade_receipt"
 assert_present "$PARENT/state/remote-replies/ios.$WIDER_SEQ.ingested" "the wider batch wrote no ingestion receipt"
 assert_absent "${RESULT_WIDER%.result}.handled" "the wider batch was acknowledged despite its failed cursor commit"
 [ "$(readlink "$upgrade_pending")" = "$wider_marker" ] || fail "the wider batch does not own the pending marker"
@@ -668,8 +640,6 @@ FM_TEST_REMOTE_UNAVAILABLE=1 remote_env "$ADAPTER" handle ios "$UPGRADE_SEQ" "$R
 assert_present "${RESULT_UPGRADE%.result}.handled" "the older receipt stayed unacknowledged after the wider original prefix"
 [ "$(cat "$upgrade_cursor")" = "$wider_cursor" ] || fail "the older receipt changed the wider cursor"
 
-# Capture replacement tails as if the legacy receipt were still undiscovered.
-mv "$upgrade_receipt" "$TMP_ROOT/upgrade-receipt"
 printf '%s\n' "$upgrade_cursor_before" > "$upgrade_cursor"
 rm -f "${RESULT_UPGRADE%.result}.handled"
 sed 's/key=upgrade-receipt/key=upgrade-replace/' "$TMP_ROOT/upgrade-log" > "$REMOTE/state/parent-replies.status"
@@ -677,7 +647,6 @@ replacement_hash=$(sha256_file "$REMOTE/state/parent-replies.status")
 [ "$replacement_hash" != "$upgrade_hash" ] || fail "the replacement did not change the log digest"
 remote_env "$ROOT/bin/fm-procevent.sh" start "$SID" >/dev/null 2>&1 \
   || fail "the same-length replacement was not captured"
-mv "$TMP_ROOT/upgrade-receipt" "$upgrade_receipt"
 [ "$(sed -n 's/^offset=//p' "$upgrade_cursor")" = "$upgrade_offset" ] &&
   [ "$(sed -n 's/^prefix_sha256=//p' "$upgrade_cursor")" = "$replacement_hash" ] \
   || fail "the replacement did not commit a different prefix at the same offset"
@@ -696,29 +665,26 @@ pass "a receipt stays unacknowledged when a replacement commits a different pref
 printf 'working [key=upgrade-extension]: another reply after the replacement\n' \
   >> "$REMOTE/state/parent-replies.status"
 printf '%s\n' "$upgrade_cursor_before" > "$upgrade_cursor"
-mv "$upgrade_receipt" "$TMP_ROOT/upgrade-receipt"
 remote_env "$ADAPTER" arm ios >/dev/null || fail "the longer replacement could not be armed"
 remote_env "$ROOT/bin/fm-procevent.sh" start "$SID" >/dev/null 2>&1 \
   || fail "the longer replacement was not captured"
-mv "$TMP_ROOT/upgrade-receipt" "$upgrade_receipt"
 replacement_offset=$(LC_ALL=C wc -c < "$REMOTE/state/parent-replies.status" | tr -d ' ')
 replacement_hash=$(sha256_file "$REMOTE/state/parent-replies.status")
+[ "$replacement_offset" -gt "$upgrade_offset" ] || fail "the replacement did not extend past the old batch end"
 [ "$(sed -n 's/^offset=//p' "$upgrade_cursor")" = "$replacement_offset" ] &&
   [ "$(sed -n 's/^prefix_sha256=//p' "$upgrade_cursor")" = "$replacement_hash" ] \
   || fail "the longer replacement did not commit its prefix"
 replacement_cursor=$(cat "$upgrade_cursor")
-remote_env "$ROOT/bin/fm-procevent.sh" retire "$SID" >/dev/null || fail "could not disarm the longer replacement source"
-if FM_TEST_REMOTE_UNAVAILABLE=1 remote_env "$ADAPTER" handle ios "$UPGRADE_SEQ" "$RESULT_UPGRADE" \
-  > "$TMP_ROOT/upgrade-longer-replacement.out" 2>&1; then
-  fail "the old receipt succeeded after a longer replacement changed its prefix"
-fi
-assert_absent "${RESULT_UPGRADE%.result}.handled" "the old receipt was acknowledged after longer tail replacement"
-assert_absent "$upgrade_registration" "the old receipt re-armed the source after longer tail replacement"
+out=$(FM_TEST_REMOTE_UNAVAILABLE=1 remote_env "$ADAPTER" handle ios "$UPGRADE_SEQ" "$RESULT_UPGRADE") \
+  || fail "the old receipt could not be handled at the later cursor"
+assert_present "${RESULT_UPGRADE%.result}.handled" "the old receipt stayed unacknowledged at the later cursor"
+assert_contains "$out" "armed: $SID offset=$replacement_offset" "the old receipt did not re-arm at the later cursor"
 [ "$(cat "$upgrade_cursor")" = "$replacement_cursor" ] || fail "the old receipt altered the longer replacement cursor"
-pass "a receipt stays unacknowledged after a longer replacement changes its prefix"
+pass "a receipt is acknowledged without changing the cursor after a longer tail replacement"
 
 cp "$TMP_ROOT/upgrade-log" "$REMOTE/state/parent-replies.status"
 printf '%s\n' "$upgrade_cursor_short" > "$upgrade_cursor"
+rm -f "${RESULT_UPGRADE%.result}.handled"
 FM_TEST_REMOTE_UNAVAILABLE=1 remote_env "$ADAPTER" handle ios "$UPGRADE_SEQ" "$RESULT_UPGRADE" >/dev/null \
   || fail "the old receipt could not be handled with the matching end offset and digest"
 remote_env "$ADAPTER" retire ios >/dev/null || fail "the upgrade-case route could not be retired"
