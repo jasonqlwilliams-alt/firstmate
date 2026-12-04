@@ -322,7 +322,7 @@ class Publisher:
                 draft = self.draft(surface, capture, position, binding, backlog)
                 self.checked_binding(db, surface, origin, owner, expected=draft["enablement"])
             if current is not None and current["outcome"] != "superseded":
-                previous = self.stored_draft(current)
+                previous = json.loads(current["draft"])
                 previous.pop("preview")
                 if draft == previous and (current["outcome"] != "stale" or not draft["eligibility"]):
                     return self.request_status(current)
@@ -381,14 +381,8 @@ class Publisher:
         return row
 
     @staticmethod
-    def stored_draft(row):
+    def scoped_draft(row, surface, origin):
         draft = json.loads(row["draft"])
-        draft.pop("expires_at", None)
-        return draft
-
-    @classmethod
-    def scoped_draft(cls, row, surface, origin):
-        draft = cls.stored_draft(row)
         if (draft["surface"], draft["origin"]) != (surface, origin):
             raise Unavailable("request belongs to a different surface or originating home")
         return draft
@@ -577,13 +571,6 @@ class Publisher:
                 return False
             if row["outcome"] == "declined" and not row["decision"]:
                 return False
-            if row["outcome"] == "stale" and row["reason"] == HOLD_EXPIRED:
-                draft = self.stored_draft(row)
-                binding = self.binding(draft["surface"], draft["origin"], draft["owner"])
-                with self.host.owning_backlog(binding) as backlog:
-                    current = self.draft(draft["surface"], capture, position, binding, backlog)
-                    if current["generation"] == draft["generation"] and has_dated_hold(current):
-                        return False
         return True
 
     def is_acknowledged(self, db, capture):

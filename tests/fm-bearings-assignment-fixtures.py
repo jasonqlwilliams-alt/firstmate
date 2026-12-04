@@ -619,7 +619,7 @@ class PublisherTests(unittest.TestCase):
         host.mutate("start", "deploy")
         self.assertEqual(host.publish(request), one)
 
-    def test_dated_hold_follows_owner_at_decision_install_and_acknowledgement(self):
+    def test_dated_hold_settles_before_owner_goes_offline(self):
         host = self.host
         host.mutate("unblock", "deploy", "--by", "prep")
         host.mutate("hold", "deploy", "--reason", "Wait for launch", "--until", "2099-01-15")
@@ -659,11 +659,19 @@ class PublisherTests(unittest.TestCase):
             held = True
             host.on_stage = None
             self.assertEqual(host.publish(fourth)["outcome"], "published")
-            with self.assertRaises(Unavailable):
-                host.ack()
-            self.assertFalse(host.marker.exists())
-            held = False
-            self.assertEqual(host.ack()["marker"], "handled")
+
+        host.available = False
+        endpoint = SupervisorEndpoint(host.publisher, SURFACE, host.origin, os.geteuid() + 1)
+        handled = {"operation": "handled", "origin": host.origin, "source": SOURCE, "sequence": 1,
+                   "inbox": str(host.capture_inbox), "digest": host.capture_digest}
+        proof = {**handled, "operation": "is-handled"}
+        with self.assertRaises(Unavailable):
+            endpoint.dispatch(proof)
+        self.assertEqual(endpoint.dispatch(handled),
+                         {"marker": "handled", "message": "Board feedback acknowledged"})
+        self.assertEqual(host.marker.read_text(), host.capture_digest)
+        self.assertEqual(endpoint.dispatch(proof), {"marker": "already-handled"})
+        self.assertEqual(endpoint.dispatch(handled)["marker"], "already-handled")
 
     def test_replaced_inbox_after_staging_can_settle_without_a_receipt(self):
         host = self.host
