@@ -60,11 +60,12 @@ The turn-end guard remains the final backstop rather than the normal continuity 
 
 ## Claude watcher-gap alert
 
-[`fm-turn-gap-check.sh`](../bin/fm-turn-gap-check.sh) tracks turns for the Claude primary that owns the home's session lock.
+[`fm-turn-gap-check.sh`](../bin/fm-turn-gap-check.sh) tracks turns for the Claude primary that owns the session lock in a [main or secondmate home](turnend-guard.md#guard-predicates).
 It times the turn from the first prompt submission or the owning session's auto-arm rewake, keeping the start time and any alert claim when another prompt arrives during the turn.
-For a tracked turn without an alert claim, a `PreToolUse` or `Stop` checkpoint at or beyond the configured grace period checks for an identity-matched live watcher lock holder or a live watcher process for the effective home and state directory.
+For a tracked turn without an alert claim, a checkpoint at or beyond the configured grace period checks for an identity-matched live watcher lock holder or a live watcher process for the effective home and state directory.
+The hook checks at `PreToolUse` for every tool and at `Stop`, even when the home has no supervision demand.
 A lock left by an exited watcher counts as absent, and a [healthy away daemon](turnend-guard.md#guard-predicates) also satisfies supervision.
-On macOS, if the OS withholds a verified live Bash watcher's environment, the hook treats it as possible supervision for this home.
+On macOS, a verified live Bash watcher whose environment is withheld suppresses the alert because the hook cannot rule out a match for this home.
 
 When none of those supervision checks succeeds, the hook tries to claim the alert for the turn, appends a `turn-gap:` entry to the stop log, and returns a nonblocking `Firstmate notice:` for Claude to display.
 The [environment settings](configuration.md#environment-variables) control the grace period (`FM_TURN_GAP_GRACE`) and stop log path (`FM_TURN_GAP_LOG`).
