@@ -703,8 +703,10 @@ class PacketDirectory:
         with os.fdopen(descriptor, "rb") as packet:
             if not stat.S_ISREG(os.fstat(packet.fileno()).st_mode):
                 return False
-            payload = packet.read(2**20)
-        if hashlib.sha256(payload).hexdigest() != expected_digest:
+            packet_digest = hashlib.sha256()
+            while chunk := packet.read(2**20):
+                packet_digest.update(chunk)
+        if packet_digest.hexdigest() != expected_digest:
             return False
         os.fsync(self.directory)
         return True

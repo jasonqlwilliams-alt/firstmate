@@ -659,13 +659,13 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(host.packets(), [])
         self.assertEqual(host.ack()["marker"], "handled")
 
-    def after_install(self, moved):
+    def after_install(self, alter_packet=None):
         host = self.host
         request = self.confirmed()
 
         def interrupt(packet_id):
-            if moved:
-                (host.inbox / (packet_id + ".md")).rename(host.directory / "consumed.md")
+            if alter_packet is not None:
+                alter_packet(host.inbox / (packet_id + ".md"))
             raise OSError("transport response interrupted")
 
         host.on_install = interrupt
@@ -676,12 +676,45 @@ class PublisherTests(unittest.TestCase):
         return host.publish(request)
 
     def test_recover_matching_install(self):
-        result = self.after_install(False)
+        result = self.after_install()
         self.assertEqual(result["message"], "Published to Packet Router")
         self.assertEqual(len(self.host.packets()), 1)
 
+    def test_recover_large_matching_install(self):
+        host = self.host
+        host.note_override = "x" * (2**20)
+        result = self.after_install()
+        self.assertEqual(result.get("message"), "Published to Packet Router")
+        packet, = host.packets()
+        payload = packet.read_bytes()
+        self.assertGreater(len(payload), 2**20)
+        self.assertEqual(result["receipt"]["packet_digest"], hashlib.sha256(payload).hexdigest())
+        self.assertEqual(host.ack()["marker"], "handled")
+
+    def test_recovery_refuses_extra_bytes_after_exact_mib(self):
+        host = self.host
+        host.note_override = ""
+        request = host.preview()["request"]
+        _, packet_without_note = host.publisher.packet(request, host.display(request))
+        host.note_override = "x" * (2**20 - len(packet_without_note))
+
+        def append_extra_bytes(packet):
+            self.assertEqual(packet.stat().st_size, 2**20)
+            with packet.open("ab") as stream:
+                stream.write(b"extra bytes")
+
+        result = self.after_install(append_extra_bytes)
+        self.assertEqual(result["outcome"], "indeterminate")
+        self.assertNotIn("receipt", result)
+        self.assertNotIn("message", result)
+        packet, = host.packets()
+        self.assertTrue(packet.read_bytes().endswith(b"extra bytes"))
+        with self.assertRaises(Unavailable):
+            host.ack()
+        self.assertFalse(host.marker.exists())
+
     def test_moved_without_receipt_remains_indeterminate(self):
-        result = self.after_install(True)
+        result = self.after_install(lambda packet: packet.rename(self.host.directory / "consumed.md"))
         self.assertEqual(result["outcome"], "indeterminate")
         self.assertNotIn("message", result)
         self.assertEqual(self.host.packets(), [])
