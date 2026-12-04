@@ -1479,8 +1479,12 @@ handle_wake() {  # <reason> <state>
                      idle\ *s,\ possible\ wedge,\ escalation\ *)
                        if [ -n "$task" ]; then
                          last=$(last_status_line "$state/$task.status")
-                         status_is_paused_or_captain_held "$last" \
-                           || decision="escalate|${reason#stale: }"
+                         if ! status_is_paused_or_captain_held "$last"; then
+                           case "$decision" in
+                             escalate\|*) decision="escalate|${reason#stale: }; ${decision#*|}" ;;
+                             *) decision="escalate|${reason#stale: }" ;;
+                           esac
+                         fi
                        fi
                        ;;
                    esac ;;

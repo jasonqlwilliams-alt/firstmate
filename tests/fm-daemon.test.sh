@@ -209,21 +209,34 @@ test_stale_masked_event_escalates_at_captured_endpoint() {
 }
 
 test_stale_read_failure_surfaces_without_advancing_seen() {
-  local dir state key out
-  dir=$(make_supercase stale-unreadable); state="$dir/state"
-  printf 'working: retrying upload\n' > "$state/stale-r3.status"
-  key=$(printf '%s' stale-r3 | tr ':/.' '___')
-  printf '3@%s' "$(_fm_open_decisions_file_ident "$state/stale-r3.status")" \
-    > "$state/.subsuper-seen-status-$key"
-  (
-    # shellcheck disable=SC2329 # Invoked indirectly by the function under test.
-    _fm_status_read_span() { return 1; }
-    FM_ESCALATE_BATCH_SECS=999 handle_wake "stale: sess:fm-stale-r3" "$state"
-  )
-  out=$(cat "$state/.subsuper-escalations" 2>/dev/null || true)
-  case "$out" in *"unreadable status span"*) ;; *) fail "a stale span read failure was silently absorbed" ;; esac
-  [ "$(status_seen_offset "$state" stale-r3)" = 3 ] \
-    || fail "a stale span read failure advanced the daemon seen marker"
+  local dir state wake_type target out
+  for wake_type in ordinary enriched; do
+    dir=$(make_supercase "stale-unreadable-$wake_type"); state="$dir/state"
+    target=sess:fm-stale-r3
+    if [ "$wake_type" = enriched ]; then
+      target="$target (idle 500s, possible wedge, escalation 3)"
+    fi
+    printf 'working: retrying upload\n' > "$state/stale-r3.status"
+    printf '3@%s' "$(_fm_open_decisions_file_ident "$state/stale-r3.status")" \
+      > "$state/.subsuper-seen-status-stale-r3"
+    (
+      # shellcheck disable=SC2329 # Invoked indirectly by the function under test.
+      _fm_status_read_span() { return 1; }
+      FM_ESCALATE_BATCH_SECS=999 handle_wake "stale: $target" "$state"
+    ) || fail "$wake_type: could not handle the stale wake"
+    out=$(cat "$state/.subsuper-escalations" 2>/dev/null || true)
+    assert_contains "$out" "unreadable status span for stale-r3" "$wake_type: stale wake missed the read error"
+    [ "$(status_seen_offset "$state" stale-r3)" = 3 ] \
+      || fail "$wake_type: a stale span read failure advanced the status position"
+    status_presentation_marker_reported_matches "$state/.subsuper-seen-status-stale-r3" \
+      "$(status_observed_signature "$state/stale-r3.status")" \
+      || fail "$wake_type: the buffered read error did not leave a receipt"
+    if [ "$wake_type" = enriched ]; then
+      assert_contains "$out" "$target" "the read error displaced the wedge detail"
+      [ "$(wc -l < "$state/.subsuper-escalations" | tr -d ' ')" = 1 ] \
+        || fail "the wedge and read error did not share a digest entry"
+    fi
+  done
   pass "a stale span read failure surfaces without advancing its marker"
 }
 
@@ -1104,6 +1117,36 @@ test_queued_herdr_blocked_alert_surfaces_after_pane_reuse() {
   assert_absent "$state/.subsuper-stale-z-replacement" "the blocked alert started the replacement's stale timer"
   assert_absent "$state/.subsuper-seen-status-z-replacement" "the blocked alert advanced the replacement's status cursor"
   pass "a native Herdr blocked alert reaches the digest despite a paused replacement"
+}
+
+test_enriched_wedge_keeps_the_verified_owners_blocker() {
+  local dir state win=shared:w1:p2 wedge blocker buffer out
+  dir=$(make_supercase shared-pane-wedge-blocker)
+  state="$dir/state"
+  buffer="$state/.subsuper-escalations"
+  fm_write_meta "$state/a-retired.meta" "window=$win" backend=herdr herdr_terminal_id=old
+  fm_write_meta "$state/z-live.meta" "window=$win" backend=herdr herdr_terminal_id=live
+  printf 'paused: waiting on a vendor\n' > "$state/a-retired.status"
+  blocker='blocked [key=deploy]: need approval to release'
+  printf '%s\nworking: preparing release notes\n' "$blocker" > "$state/z-live.status"
+  wedge="$win (idle 500s, possible wedge, escalation 3, demand-deep-inspection: inspect the repeated wedge)"
+  stub_herdr_live_terminal
+
+  mkdir "$buffer"
+  if FM_ESCALATE_BATCH_SECS=999 handle_wake "stale: $wedge" "$state" 2>/dev/null; then
+    fail "an unwritable digest accepted the enriched wedge"
+  fi
+  assert_absent "$state/.subsuper-seen-status-z-live" "failed buffering marked the blocker as seen"
+  rmdir "$buffer"
+  FM_ESCALATE_BATCH_SECS=999 handle_wake "stale: $wedge" "$state" || fail "the enriched wedge did not recover"
+  out=$(cat "$buffer" 2>/dev/null || true)
+  assert_contains "$out" "$wedge" "the enriched wedge lost its diagnostic detail"
+  assert_contains "$out" "$blocker" "the enriched wedge lost the verified owner's blocker"
+  [ "$(wc -l < "$buffer" | tr -d ' ')" = 1 ] || fail "the wedge and blocker did not share a digest entry"
+  [ "$(status_seen_offset "$state" z-live)" = "$(log_size "$state/z-live.status")" ] \
+    || fail "successful buffering did not commit the verified owner's captured position"
+  assert_absent "$state/.subsuper-seen-status-a-retired" "the enriched wedge acknowledged the retired record's status"
+  pass "an enriched wedge reports the verified owner's blocker before marking it seen"
 }
 
 test_away_stale_wake_judges_the_pane_owner_on_a_shared_pane() {
@@ -3186,6 +3229,7 @@ test_named_endpoint_loss_preserves_the_live_tasks_tracking
 (test_shared_pane_cleanup_preserves_live_owners_watcher_markers) || exit 1
 (test_inbox_alerts_keep_the_original_task_after_pane_reuse) || exit 1
 (test_queued_herdr_blocked_alert_surfaces_after_pane_reuse) || exit 1
+(test_enriched_wedge_keeps_the_verified_owners_blocker) || exit 1
 (test_away_stale_wake_judges_the_pane_owner_on_a_shared_pane) || exit 1
 (test_away_stale_recheck_judges_the_marked_record_on_a_shared_pane) || exit 1
 (test_away_rechecks_leave_aliased_timers_alone) || exit 1

@@ -271,6 +271,7 @@ Set `FM_CLAUDE_LIVE_E2E_KEEP=1` to retain the isolated transcripts and evidence.
 If another task reuses a pane between the watcher queueing an ordinary stale wake and the away daemon draining it, the daemon judges the wake against the pane's verified owner at drain time.
 A bare legacy Zellij tab title that equals another task's home-scoped title can be accepted as proof of pane ownership for both task records.
 If one of two tasks sharing a timer key is retired while a recheck is deferred, the surviving task can inherit the timer.
+If buffering an actionable alert fails and a later ordinary stale wake for the same pane arrives before the retry, the later wake can supersede the alert during the recovery drain.
 
 The goal is continuity without a Pi, omp, or OpenCode model-memory re-arm step.
 No zero-latency guarantee is claimed because lock verification, watcher startup, and bounded retry delays remain deliberate safety work.
