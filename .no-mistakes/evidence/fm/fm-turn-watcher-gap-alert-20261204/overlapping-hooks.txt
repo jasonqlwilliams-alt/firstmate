@@ -1,0 +1,8 @@
+Before the duplicate-notice fix (ab22df74)
+not ok - expected PreToolUse to stay silent, got: {"systemMessage":"Firstmate notice: Could not record the watcher-gap turn start."}
+
+Target (6c67538f)
+Winning PreToolUse stdout: {"systemMessage":"Firstmate notice: this turn ran for 60 seconds and there is no watcher running. Could not record the watcher-gap turn start."}
+Overlapping PreToolUse stdout: (empty)
+Persisted stop log: [2026-12-04T11:58:50-0800] turn-gap: turn_started_at=1796414209 elapsed=60s grace=60s checkpoint=check no live watcher lock holder or watcher process
+ok - turn-start write failures notify without blocking or discarding a known overdue rewake

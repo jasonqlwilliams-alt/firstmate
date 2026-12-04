@@ -1,0 +1,194 @@
+{
+  "case": "supervision",
+  "harness": "2.1.337 (Claude Code)",
+  "provider": "localhost Anthropic Messages emulator with scripted replies",
+  "observations": [
+    {
+      "observation": "session lock",
+      "value": "lock: held by live harness pid 659125"
+    },
+    {
+      "observation": "first overdue checkpoint with real watcher",
+      "value": {
+        "pid": 662723,
+        "watch_lock": true
+      }
+    },
+    {
+      "observation": "synthetic provider request",
+      "value": {
+        "number": 1,
+        "return": "read",
+        "last_roles": [
+          "user"
+        ]
+      }
+    },
+    {
+      "observation": "second overdue checkpoint with real watcher",
+      "value": {
+        "pid": 662723,
+        "watch_lock": false
+      }
+    },
+    {
+      "observation": "synthetic provider request",
+      "value": {
+        "number": 2,
+        "return": "read",
+        "last_roles": [
+          "user",
+          "assistant",
+          "user"
+        ]
+      }
+    },
+    {
+      "observation": "third overdue checkpoint with stale lock and live sibling",
+      "value": {
+        "local_stale_pid": 662723,
+        "local_pid_alive": false,
+        "sibling_watcher_pid": 667257,
+        "sibling_pid_alive": true
+      }
+    },
+    {
+      "observation": "synthetic provider request",
+      "value": {
+        "number": 3,
+        "return": "read",
+        "last_roles": [
+          "assistant",
+          "user",
+          "assistant",
+          "user"
+        ]
+      }
+    },
+    {
+      "observation": "alert with stale primary lock and live sibling watcher",
+      "value": "[2026-12-04T11:59:51-0800] turn-gap: turn_started_at=1796414385 elapsed=600s grace=600s checkpoint=check no live watcher lock holder or watcher process"
+    },
+    {
+      "observation": "synthetic provider request",
+      "value": {
+        "number": 4,
+        "return": "text",
+        "last_roles": [
+          "assistant",
+          "user",
+          "assistant",
+          "user"
+        ]
+      }
+    },
+    {
+      "observation": "final operator log",
+      "value": "existing operator stop-log entry\n[2026-12-04T11:59:51-0800] turn-gap: turn_started_at=1796414385 elapsed=600s grace=600s checkpoint=check no live watcher lock holder or watcher process\n"
+    }
+  ],
+  "claude_stream_excerpt": [
+    {
+      "type": "assistant",
+      "content": [
+        {
+          "type": "tool_use",
+          "id": "toolu_gap_01",
+          "name": "Read",
+          "input": {
+            "file_path": "<disposable-primary>/README.txt"
+          }
+        }
+      ],
+      "is_error": null
+    },
+    {
+      "type": "user",
+      "message": {
+        "role": "user",
+        "content": [
+          {
+            "tool_use_id": "toolu_gap_01",
+            "type": "tool_result",
+            "content": "1\tSynthetic read completed.\n2\t"
+          }
+        ]
+      }
+    },
+    {
+      "type": "assistant",
+      "content": [
+        {
+          "type": "tool_use",
+          "id": "toolu_gap_02",
+          "name": "Read",
+          "input": {
+            "file_path": "<disposable-primary>/README.txt"
+          }
+        }
+      ],
+      "is_error": null
+    },
+    {
+      "type": "user",
+      "message": {
+        "role": "user",
+        "content": [
+          {
+            "tool_use_id": "toolu_gap_02",
+            "type": "tool_result",
+            "content": "1\tSynthetic read completed.\n2\t"
+          }
+        ]
+      }
+    },
+    {
+      "type": "assistant",
+      "content": [
+        {
+          "type": "tool_use",
+          "id": "toolu_gap_03",
+          "name": "Read",
+          "input": {
+            "file_path": "<disposable-primary>/README.txt"
+          }
+        }
+      ],
+      "is_error": null
+    },
+    {
+      "type": "system",
+      "subtype": "informational",
+      "content": "PreToolUse:Read says: Firstmate notice: this turn ran for 600 seconds and there is no watcher running.",
+      "level": "notice"
+    },
+    {
+      "type": "user",
+      "message": {
+        "role": "user",
+        "content": [
+          {
+            "tool_use_id": "toolu_gap_03",
+            "type": "tool_result",
+            "content": "1\tSynthetic read completed.\n2\t"
+          }
+        ]
+      }
+    },
+    {
+      "type": "assistant",
+      "content": [
+        {
+          "type": "text",
+          "text": "Completed synthetic operator turn."
+        }
+      ],
+      "is_error": null
+    },
+    {
+      "type": "result",
+      "content": "Completed synthetic operator turn.",
+      "is_error": false
+    }
+  ]
+}

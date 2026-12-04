@@ -1,0 +1,48 @@
+{
+  "case": "stop-only",
+  "harness": "2.1.337 (Claude Code)",
+  "provider": "localhost Anthropic Messages emulator with scripted replies",
+  "observations": [
+    {
+      "observation": "session lock",
+      "value": "lock: held by live harness pid 659216"
+    },
+    {
+      "observation": "synthetic provider request",
+      "value": {
+        "number": 1,
+        "return": "text",
+        "last_roles": [
+          "user"
+        ]
+      }
+    },
+    {
+      "observation": "final operator log",
+      "value": "existing operator stop-log entry\n[2026-12-04T11:59:49-0800] turn-gap: turn_started_at=1796414385 elapsed=840s grace=600s checkpoint=stop no live watcher lock holder or watcher process\n"
+    }
+  ],
+  "claude_stream_excerpt": [
+    {
+      "type": "assistant",
+      "content": [
+        {
+          "type": "text",
+          "text": "Completed synthetic operator turn."
+        }
+      ],
+      "is_error": null
+    },
+    {
+      "type": "system",
+      "subtype": "informational",
+      "content": "Stop says: Firstmate notice: this turn ran for 840 seconds and there is no watcher running.",
+      "level": "notice"
+    },
+    {
+      "type": "result",
+      "content": "Completed synthetic operator turn.",
+      "is_error": false
+    }
+  ]
+}

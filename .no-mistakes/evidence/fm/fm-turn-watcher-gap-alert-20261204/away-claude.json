@@ -1,0 +1,150 @@
+{
+  "case": "away",
+  "harness": "2.1.337 (Claude Code)",
+  "provider": "localhost Anthropic Messages emulator with scripted replies",
+  "observations": [
+    {
+      "observation": "session lock",
+      "value": "lock: held by live harness pid 707646"
+    },
+    {
+      "observation": "away daemon between cycles at an overdue checkpoint",
+      "value": {
+        "daemon_pid": 709205,
+        "watcher_pid": null,
+        "beacon_age_seconds": 320
+      }
+    },
+    {
+      "observation": "synthetic provider request",
+      "value": {
+        "number": 1,
+        "return": "read",
+        "last_roles": [
+          "user"
+        ]
+      }
+    },
+    {
+      "observation": "away daemon with a stale beacon at the next checkpoint",
+      "value": {
+        "daemon_pid": 709205,
+        "watcher_pid": null,
+        "beacon_age_seconds": 500
+      }
+    },
+    {
+      "observation": "synthetic provider request",
+      "value": {
+        "number": 2,
+        "return": "read",
+        "last_roles": [
+          "user",
+          "assistant",
+          "user"
+        ]
+      }
+    },
+    {
+      "observation": "restored fresh beacon before Stop with synthetic work pending",
+      "value": {
+        "away": true,
+        "beacon_age_seconds": 0
+      }
+    },
+    {
+      "observation": "synthetic provider request",
+      "value": {
+        "number": 3,
+        "return": "text",
+        "last_roles": [
+          "assistant",
+          "user",
+          "assistant",
+          "user"
+        ]
+      }
+    },
+    {
+      "observation": "final operator log",
+      "value": "existing operator stop-log entry\n[2026-12-04T12:00:23-0800] turn-gap: turn_started_at=1796414420 elapsed=600s grace=600s checkpoint=check no live watcher lock holder or watcher process\n"
+    }
+  ],
+  "claude_stream_excerpt": [
+    {
+      "type": "assistant",
+      "content": [
+        {
+          "type": "tool_use",
+          "id": "toolu_gap_01",
+          "name": "Read",
+          "input": {
+            "file_path": "<disposable-primary>/README.txt"
+          }
+        }
+      ],
+      "is_error": null
+    },
+    {
+      "type": "user",
+      "message": {
+        "role": "user",
+        "content": [
+          {
+            "tool_use_id": "toolu_gap_01",
+            "type": "tool_result",
+            "content": "1\tSynthetic read completed.\n2\t"
+          }
+        ]
+      }
+    },
+    {
+      "type": "assistant",
+      "content": [
+        {
+          "type": "tool_use",
+          "id": "toolu_gap_02",
+          "name": "Read",
+          "input": {
+            "file_path": "<disposable-primary>/README.txt"
+          }
+        }
+      ],
+      "is_error": null
+    },
+    {
+      "type": "system",
+      "subtype": "informational",
+      "content": "PreToolUse:Read says: Firstmate notice: this turn ran for 600 seconds and there is no watcher running.",
+      "level": "notice"
+    },
+    {
+      "type": "user",
+      "message": {
+        "role": "user",
+        "content": [
+          {
+            "tool_use_id": "toolu_gap_02",
+            "type": "tool_result",
+            "content": "1\tSynthetic read completed.\n2\t"
+          }
+        ]
+      }
+    },
+    {
+      "type": "assistant",
+      "content": [
+        {
+          "type": "text",
+          "text": "Completed synthetic operator turn."
+        }
+      ],
+      "is_error": null
+    },
+    {
+      "type": "result",
+      "content": "Completed synthetic operator turn.",
+      "is_error": false
+    }
+  ]
+}

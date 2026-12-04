@@ -1,0 +1,205 @@
+{
+  "case": "rewake",
+  "harness": "2.1.337 (Claude Code)",
+  "provider": "localhost Anthropic Messages emulator with scripted replies",
+  "observations": [
+    {
+      "observation": "session lock",
+      "value": "lock: held by live harness pid 659085"
+    },
+    {
+      "observation": "synthetic provider request",
+      "value": {
+        "number": 1,
+        "return": "text",
+        "last_roles": [
+          "user"
+        ]
+      }
+    },
+    {
+      "observation": "live watcher process ancestry",
+      "value": {
+        "claude_pid": 659085,
+        "watcher_pid": 664502,
+        "chain": [
+          "bin/fm-watch.sh",
+          "bin/fm-watch-arm.sh",
+          "bin/fm-watch-arm.sh",
+          "bin/fm-watch-arm.sh",
+          "bin/fm-claude-stop-autoarm.sh"
+        ],
+        "ledger": "epoch=1 owner_pid=662936 outcome=arming updated_at=1796414385"
+      }
+    },
+    {
+      "observation": "inbox submission while parked",
+      "value": "queued 1796414385-MLY7L1\n  AR003 synthetic operator note\n  firstmate will pick this up at its next check."
+    },
+    {
+      "observation": "native asyncRewake reached Claude with watcher retired",
+      "value": {
+        "ledger": "epoch=1 owner_pid=662936 outcome=rewake updated_at=1796414385 session_pid=659085 recovery_generation=666158.1796414385.luMDhR",
+        "watcher_pid": 664502,
+        "watcher_alive": false
+      }
+    },
+    {
+      "observation": "pending work before checkpoint",
+      "value": {
+        "inbox/1796414385-MLY7L1.note": "id=1796414385-MLY7L1\nat=2026-12-04T19:59:49Z\nsource=text\n--\nAR003 synthetic operator note\n",
+        ".wake-queue": "1796414385\t1\tcheck\tinbox:1796414385-MLY7L1\tcheck: captain inbox note 1796414385-MLY7L1 - AR003 synthetic operator note\n"
+      }
+    },
+    {
+      "observation": "synthetic provider request",
+      "value": {
+        "number": 2,
+        "return": "read",
+        "last_roles": [
+          "user",
+          "assistant",
+          "user"
+        ]
+      }
+    },
+    {
+      "observation": "after overdue rewake Read",
+      "value": {
+        "stop_log_entry": "[2026-12-04T11:59:52-0800] turn-gap: turn_started_at=1796414385 elapsed=605s grace=600s checkpoint=check no live watcher lock holder or watcher process",
+        "pending_work_byte_identical": true,
+        "watcher_pid": null,
+        "wake_ledger": "epoch=1 owner_pid=662936 outcome=rewake updated_at=1796414385 session_pid=659085 recovery_generation=666158.1796414385.luMDhR"
+      }
+    },
+    {
+      "observation": "synthetic provider request",
+      "value": {
+        "number": 3,
+        "return": "read",
+        "last_roles": [
+          "assistant",
+          "user",
+          "assistant",
+          "user"
+        ]
+      }
+    },
+    {
+      "observation": "operator acknowledgement after the checks",
+      "value": [
+        "acked 1796414385-MLY7L1",
+        ""
+      ]
+    },
+    {
+      "observation": "synthetic provider request",
+      "value": {
+        "number": 4,
+        "return": "text",
+        "last_roles": [
+          "assistant",
+          "user",
+          "assistant",
+          "user"
+        ]
+      }
+    },
+    {
+      "observation": "final operator log",
+      "value": "existing operator stop-log entry\n[2026-12-04T11:59:52-0800] turn-gap: turn_started_at=1796414385 elapsed=605s grace=600s checkpoint=check no live watcher lock holder or watcher process\n"
+    }
+  ],
+  "claude_stream_excerpt": [
+    {
+      "type": "assistant",
+      "content": [
+        {
+          "type": "text",
+          "text": "Completed synthetic operator turn."
+        }
+      ],
+      "is_error": null
+    },
+    {
+      "type": "result",
+      "content": "Completed synthetic operator turn.",
+      "is_error": false
+    },
+    {
+      "type": "assistant",
+      "content": [
+        {
+          "type": "tool_use",
+          "id": "toolu_gap_02",
+          "name": "Read",
+          "input": {
+            "file_path": "<disposable-primary>/README.txt"
+          }
+        }
+      ],
+      "is_error": null
+    },
+    {
+      "type": "system",
+      "subtype": "informational",
+      "content": "PreToolUse:Read says: Firstmate notice: this turn ran for 605 seconds and there is no watcher running.",
+      "level": "notice"
+    },
+    {
+      "type": "user",
+      "message": {
+        "role": "user",
+        "content": [
+          {
+            "tool_use_id": "toolu_gap_02",
+            "type": "tool_result",
+            "content": "1\tSynthetic read completed.\n2\t"
+          }
+        ]
+      }
+    },
+    {
+      "type": "assistant",
+      "content": [
+        {
+          "type": "tool_use",
+          "id": "toolu_gap_03",
+          "name": "Read",
+          "input": {
+            "file_path": "<disposable-primary>/README.txt"
+          }
+        }
+      ],
+      "is_error": null
+    },
+    {
+      "type": "user",
+      "message": {
+        "role": "user",
+        "content": [
+          {
+            "tool_use_id": "toolu_gap_03",
+            "type": "tool_result",
+            "content": "1\tSynthetic read completed.\n2\t"
+          }
+        ]
+      }
+    },
+    {
+      "type": "assistant",
+      "content": [
+        {
+          "type": "text",
+          "text": "Completed synthetic operator turn."
+        }
+      ],
+      "is_error": null
+    },
+    {
+      "type": "result",
+      "content": "Completed synthetic operator turn.",
+      "is_error": false
+    }
+  ]
+}
