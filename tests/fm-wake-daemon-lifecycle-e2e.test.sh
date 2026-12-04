@@ -129,11 +129,9 @@ test_stale_pane_transient_persistent_resume() {
   printf 'working: compiling\n' > "$state/stale-w2.status"
 
   # Transient: first stale observation self-handles and records a marker.
-  stale_marker_record "$win" "$state"
-  case "$(FM_STATE_OVERRIDE="$state" classify_stale "$win" "$state")" in
-    self\|*) : ;;
-    *) fail "transient stale did not self-handle" ;;
-  esac
+  FM_STATE_OVERRIDE="$state" handle_wake "stale: $win" "$state" \
+    || fail "transient stale could not be handled"
+  [ ! -s "$state/.subsuper-escalations" ] || fail "transient stale did not self-handle"
   [ -e "$state/.subsuper-stale-$key" ] || fail "transient stale did not record a persistence marker"
 
   # Persistent: the marker ages past the threshold and the pane is still idle, so
@@ -152,7 +150,8 @@ test_stale_pane_transient_persistent_resume() {
   # Resumed: a fresh transient marker but the crew is provably working again ->
   # housekeeping clears the marker without escalating. The proof is the crew's
   # own semantic busy-state record (bin/fm-busy-lib.sh), not rendered pane text.
-  stale_marker_record "$win" "$state"
+  FM_STATE_OVERRIDE="$state" handle_wake "stale: $win" "$state" \
+    || fail "resumed stale could not be handled"
   echo $(( $(date +%s) - 500 )) > "$state/.subsuper-stale-$key"
   printf 'Working...\n' > "$dir/pane.txt"
   fm_write_meta "$state/stale-w2.meta" "window=$win" "worktree=$dir/wt" "kind=ship" "harness=pi"

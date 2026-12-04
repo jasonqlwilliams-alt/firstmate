@@ -112,7 +112,7 @@ An Orca terminal can survive after its recorded handle goes stale.
 On Herdr and Zellij, the watcher ties each saved pane hash to the task record and endpoint incarnation that supplied it.
 A capture for a different task or incarnation starts a fresh stale check even when the screen contents are identical.
 Where the away daemon runs, it judges an ordinary stale wake on a pane that several task records name by the one record whose recorded terminal identity matches the live endpoint, and rechecks each daemon stale or pause timer against the task record that owns it.
-When no single record verifies, it falls back to the first record that names the pane.
+When no single record verifies, the daemon surfaces the stale wake without assigning it to a task.
 On upgrade, an older hash without that identity also starts a fresh check and can repeat a reminder once if the watcher cannot tie the saved reminder to the currently verified task.
 
 The report is keyed to the task record's backend, target, and spawn generation, so a relaunch can report a fresh loss even when it reuses the target.
@@ -122,8 +122,9 @@ During recovery, the drain presents the latest loss row for every named task on 
 Handle the presented wakes before running the drain's [printed acknowledgement](#recovery-episode-acknowledgement).
 Where the away daemon runs, it routes the loss to its escalation digest.
 For a named loss, it clears the named task's daemon pause and stale markers if the loss record still matches the task's current endpoint incarnation, leaving shared pane tracking to the watcher.
+For an unnamed loss, the daemon clears task timers only if the recorded window lookup identifies a task with a current loss record for that window.
 Pause reconciliation keeps that task's timers cleared while the loss record still matches, even if the task still declares a wait.
-The away daemon's existing marker names can alias task IDs such as `worker.old` and `worker_old`.
+The away daemon leaves timer markers with ambiguous task keys alone, such as when `worker.old` and `worker_old` share a key.
 
 The [backend verification record](verification/runtime-backends.md#recorded-endpoint-loss) covers tmux and Herdr.
 The [watcher triage regressions](../tests/fm-watch-triage.test.sh) cover wake ordering, park marks, idle secondmate polling, Zellij presence verdicts, and quiet capture failures on the experimental backends.
@@ -263,6 +264,8 @@ Set `FM_CLAUDE_LIVE_E2E_KEEP=1` to retain the isolated transcripts and evidence.
 `tests/fm-turnend-guard.test.sh` covers the cooperative `--claude` guard, including monotonic failed-epoch progression, the integrated bounded fail-open, post-alarm continuation suppression, and positive recovery reset; [`turnend-guard.md`](turnend-guard.md#regression-coverage) lists that suite's full generation and legacy claim coverage.
 
 ## Active limits and verification
+
+If another task reuses a pane between the watcher queueing an ordinary stale wake and the away daemon draining it, the daemon judges the wake against the pane's verified owner at drain time.
 
 The goal is continuity without a Pi, omp, or OpenCode model-memory re-arm step.
 No zero-latency guarantee is claimed because lock verification, watcher startup, and bounded retry delays remain deliberate safety work.
