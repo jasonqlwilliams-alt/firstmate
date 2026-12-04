@@ -65,11 +65,11 @@
 # Ingest holds the per-mate lock and marks the batch pending before publishing
 # any of its status lines. It clears the marker after applying the batch and
 # committing the cursor, so the restart pass cannot act on a partial batch.
-# A matching ingestion receipt lets `handle` finish an interrupted local
-# commit without replaying the status lines or fetching their documents again.
-# A receipt with no pending marker, left by a release that predates the
-# marker, commits a cursor still at its batch start and keeps one already at or
-# beyond its batch end.
+# A matching ingestion receipt lets the source and `handle` finish an
+# interrupted local commit from the batch start without replaying status lines
+# or fetching documents again, including receipts from before pending markers.
+# A receipt behind the current cursor is acknowledged only if local captures
+# establish that its prefix is covered.
 #
 # Replay repairs a partial record by truncating the parent's live status log in
 # place, so readers already past the fragment can miss the replayed record and a
@@ -83,9 +83,6 @@
 # past the capture's end.
 # When overlap blocks receipt recovery, the capture stays unacknowledged for
 # later handling even if the source is armed again.
-# If the remote log replaces its uncommitted tail with longer content after a
-# legacy receipt is written, the handler preserves a cursor already past the
-# batch end and acknowledges the capture without verifying the prefix at that end.
 # Forcing retirement of the reply source alone while an incomplete batch
 # blocks restart can stall a re-armed source until teardown confirms the
 # second mate has retired.
@@ -96,6 +93,7 @@ FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
+INBOX="$STATE/procevent-inbox"
 REMOTE_LOG='state/parent-replies.status'
 WAIT_SECONDS=${FM_REMOTE_REPLY_WAIT_SECONDS:-55}
 MAX_DOC_BYTES=${FM_REMOTE_REPLY_MAX_DOC_BYTES:-262144}
@@ -224,6 +222,13 @@ result_field() { # <result> <field>
   ' "$1"
 }
 
+result_payload() { # <result>
+  local blank
+  blank=$(LC_ALL=C awk '$0 == "" { print NR; exit }' "$1")
+  [ -n "$blank" ] || return 1
+  tail -n "+$((blank + 1))" "$1"
+}
+
 classify_result() {
   local file=$1 schema status
   [ -f "$file" ] && [ ! -L "$file" ] || { printf 'malformed\n'; return 0; }
@@ -275,9 +280,10 @@ cmd_arm() {
 WINDOW_CLOSED_EMPTY=75
 
 cmd_source() {
-  local id=${1:-} started rc=0
+  local id=${1:-} started cursor rc=0
   validate_id "$id"
-  read_cursor "$id"
+  cursor=$(read_poll_cursor "$id") || return 1
+  read -r CURSOR_OFFSET CURSOR_HASH <<< "$cursor"
   started=$(fm_pending_reply_now)
   "$SCRIPT_DIR/fm-on.sh" "$id" fm-remote-delta-read.sh \
     "$REMOTE_LOG" "$CURSOR_OFFSET" "$CURSOR_HASH" "$WAIT_SECONDS" < /dev/null || rc=$?
@@ -393,14 +399,119 @@ commit_ingest() { # <id> <from-offset> <from-hash> <to-offset> <to-hash> [owned-
   if ! ingest_cursor_at "$to" "$to_hash"; then
     ingest_cursor_at "$from" "$from_hash" || die "result does not continue the current cursor for $id"
     write_cursor "$id" "$to" "$to_hash" || die "cannot commit remote reply cursor"
+    CURSOR_OFFSET=$to
+    CURSOR_HASH=$to_hash
   fi
   if [ -n "$pending" ]; then
     rm -f -- "$pending" || die "cannot clear pending remote reply ingest for $id"
   fi
 }
 
+read_delta_bounds() { # <result>; sets DELTA_FROM, DELTA_FROM_HASH, DELTA_TO, DELTA_TO_HASH
+  local result=$1 offset_pattern='^(0|[1-9][0-9]*)$' hash_pattern='^[a-f0-9]{64}$'
+  [ "$(classify_result "$result")" = delta ] &&
+    [ "$(result_field "$result" path)" = "$REMOTE_LOG" ] || return 1
+  DELTA_FROM=$(result_field "$result" from_offset) &&
+    DELTA_FROM_HASH=$(result_field "$result" from_prefix_sha256) &&
+    DELTA_TO=$(result_field "$result" to_offset) &&
+    DELTA_TO_HASH=$(result_field "$result" to_prefix_sha256) || return 1
+  [[ "$DELTA_FROM" =~ $offset_pattern && "$DELTA_TO" =~ $offset_pattern &&
+    "$DELTA_FROM_HASH" =~ $hash_pattern && "$DELTA_TO_HASH" =~ $hash_pattern ]] &&
+    [ "$DELTA_FROM" -lt "$DELTA_TO" ]
+}
+
+read_receipted_capture() { # <id> <inbox-result>
+  local id=$1 result=$2 seq=${2%.result}
+  seq=${seq##*.}
+  case "$seq" in ''|*[!0-9]*) return 1 ;; esac
+  [ -f "$result" ] && [ ! -L "$result" ] || return 1
+  # A damaged receipt remains for its own handler to diagnose.
+  (ingest_receipt_matches "$id" "$seq" "$result") 2>/dev/null &&
+    read_delta_bounds "$result"
+}
+
+read_poll_cursor() ( # <id>
+  local id=$1 lock sid pending owner result best_to best_hash
+  lock=$(secondmate_reply_ingest_lock_path "$STATE" "$id")
+  fm_lock_acquire_wait "$lock" || die "cannot lock remote reply ingest for $id"
+  trap 'fm_lock_release "$lock"' EXIT
+  read_cursor "$id"
+  if [ -d "$INBOX" ] && [ ! -L "$INBOX" ]; then
+    sid=$(source_id "$id")
+    pending=$(secondmate_reply_ingest_pending_path "$STATE" "$id")
+    # Use the furthest receipt from this start so an overlapping shorter
+    # receipt cannot strand the cursor inside the longer one.
+    while :; do
+      best_to=-1
+      owner=''
+      if [ -e "$pending" ] || [ -L "$pending" ]; then
+        owner=$(readlink "$pending") || break
+      fi
+      for result in "$INBOX/$sid".*.result; do
+        if [ -f "${result%.result}.handled" ] && [ ! -L "${result%.result}.handled" ]; then
+          continue
+        fi
+        read_receipted_capture "$id" "$result" || continue
+        if [ -n "$owner" ]; then
+          [ "$owner" = "$DELTA_TO:$DELTA_TO_HASH" ] || continue
+          ingest_cursor_at "$DELTA_TO" "$DELTA_TO_HASH" ||
+            ingest_cursor_at "$DELTA_FROM" "$DELTA_FROM_HASH" || continue
+        else
+          ingest_cursor_at "$DELTA_FROM" "$DELTA_FROM_HASH" || continue
+        fi
+        [ "$DELTA_TO" -gt "$best_to" ] || continue
+        best_to=$DELTA_TO
+        best_hash=$DELTA_TO_HASH
+      done
+      [ "$best_to" -ge 0 ] || break
+      commit_ingest "$id" "$CURSOR_OFFSET" "$CURSOR_HASH" "$best_to" "$best_hash" "${owner:+$pending}"
+    done
+  fi
+  printf '%s %s\n' "$CURSOR_OFFSET" "$CURSOR_HASH"
+)
+
+receipt_lineage_edges() { # <id> <source-id> <minimum-end-offset>
+  local id=$1 sid=$2 minimum=$3 result seq
+  for result in "$INBOX/$sid".*.result; do
+    read_receipted_capture "$id" "$result" || continue
+    [ "$DELTA_TO" -gt "$minimum" ] || continue
+    seq=${result%.result}
+    printf '%s %s %s %s %s\n' "$DELTA_TO" "$DELTA_TO_HASH" "$DELTA_FROM" "$DELTA_FROM_HASH" "${seq##*.}"
+  done
+}
+
+receipt_cursor_covers() { # <id> <result> <from-offset> <from-hash> <to-offset> <to-hash>
+  local id=$1 result=$2 from=$3 from_hash=$4 to=$5 to_hash=$6 sid witness bytes payload_hash
+  [ -d "$INBOX" ] && [ ! -L "$INBOX" ] || return 1
+  sid=$(source_id "$id")
+  bytes=$((to - from))
+  payload_hash=$(result_field "$result" payload_sha256) || return 1
+  # Walk backward from the committed cursor by exact offset/digest pairs.
+  # An overlapping capture from the same start can also prove coverage
+  # through the bytes it shares with the receipt.
+  while IFS= read -r witness; do
+    [ "$witness" != boundary ] || return 0
+    [ "$(result_field "$result" payload_bytes)" = "$bytes" ] || continue
+    if [ "$(result_payload "$INBOX/$sid.$witness.result" | head -c "$bytes" | sha256_file /dev/stdin)" = "$payload_hash" ]; then
+      return 0
+    fi
+  done < <(
+    receipt_lineage_edges "$id" "$sid" "$to" | LC_ALL=C sort -k1,1nr |
+      LC_ALL=C awk -v cursor="$CURSOR_OFFSET:$CURSOR_HASH" -v start="$from:$from_hash" -v end="$to:$to_hash" '
+        BEGIN { covered[cursor] = 1 }
+        ($1 ":" $2) in covered {
+          predecessor = $3 ":" $4
+          if (predecessor == end) { print "boundary"; exit }
+          covered[predecessor] = 1
+          if (predecessor == start) print $5
+        }
+      '
+  )
+  return 1
+}
+
 cmd_ingest() (
-  local id=${1:-} result=${2:-} seq=${3:-} class blank payload normalized_payload schema path from to from_hash to_hash payload_hash payload_bytes reason
+  local id=${1:-} result=${2:-} seq=${3:-} class payload normalized_payload schema path from to from_hash to_hash payload_hash payload_bytes reason
   local actual_bytes actual_hash line doc local_doc rewritten appended=0 lock='' pending status_file tmp
   local fetch_rc append_rc undelivered='' payload_end=$'\034' payload_read=0
   validate_id "$id"
@@ -422,12 +533,10 @@ cmd_ingest() (
     case "$hash" in *[!A-Fa-f0-9]*|'') die "result carries an invalid SHA-256 value" ;; esac
     [ "${#hash}" -eq 64 ] || die "result carries an invalid SHA-256 length"
   done
-  blank=$(LC_ALL=C awk '$0 == "" { print NR; exit }' "$result")
-  case "$blank" in ''|*[!0-9]*) die "result has no payload boundary" ;; esac
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-remote-reply-ingest.XXXXXX") || die "cannot create ingest staging directory"
   trap 'if [ -n "$lock" ]; then fm_lock_release "$lock"; fi; rm -rf -- "$tmp"' EXIT
   payload="$tmp/payload"
-  tail -n "+$((blank + 1))" "$result" > "$payload" || die "cannot read remote reply payload"
+  result_payload "$result" > "$payload" || die "cannot read remote reply payload"
   actual_bytes=$(LC_ALL=C wc -c < "$payload") || die "cannot measure remote reply payload"
   actual_hash=$(set -o pipefail; sha256_file "$payload") || die "cannot hash remote reply payload"
   [ "$actual_bytes" -eq "$payload_bytes" ] && [ "$actual_hash" = "$payload_hash" ] \
@@ -512,10 +621,8 @@ cmd_ingest() (
 
 finish_receipted_ingest() ( # <id> <result>
   local id=$1 result=$2 lock pending from from_hash to to_hash
-  from=$(result_field "$result" from_offset) || die "result start offset is ambiguous"
-  from_hash=$(result_field "$result" from_prefix_sha256) || die "result start hash is ambiguous"
-  to=$(result_field "$result" to_offset) || die "result end offset is ambiguous"
-  to_hash=$(result_field "$result" to_prefix_sha256) || die "result end hash is ambiguous"
+  read_delta_bounds "$result" || die "receipted result does not describe a valid delta"
+  from=$DELTA_FROM from_hash=$DELTA_FROM_HASH to=$DELTA_TO to_hash=$DELTA_TO_HASH
   lock=$(secondmate_reply_ingest_lock_path "$STATE" "$id")
   fm_lock_acquire_wait "$lock" || die "cannot lock remote reply ingest for $id"
   trap 'fm_lock_release "$lock"' EXIT
@@ -529,6 +636,9 @@ finish_receipted_ingest() ( # <id> <result>
     [ ! -e "$pending" ] && [ ! -L "$pending" ] \
       || die "another remote reply delta is incomplete for $id"
     commit_ingest "$id" "$from" "$from_hash" "$to" "$to_hash"
+  else
+    receipt_cursor_covers "$id" "$result" "$from" "$from_hash" "$to" "$to_hash" \
+      || die "current cursor does not cover the receipted prefix for $id"
   fi
   printf 'ingested: %s appended=0 offset=%s\n' "$id" "$to"
 )
@@ -585,7 +695,7 @@ cmd_handle() {
 retirement_capture_scan() {
   local id=$1 sid inbox path base seq pending=0
   sid=$(source_id "$id")
-  inbox="$STATE/procevent-inbox"
+  inbox="$INBOX"
   [ -e "$inbox" ] || return 1
   [ -d "$inbox" ] && [ ! -L "$inbox" ] || die "remote reply inbox is unsafe"
   for path in "$inbox/$sid".*.result "$inbox/$sid".*.adapter "$inbox/$sid".*.handled; do
