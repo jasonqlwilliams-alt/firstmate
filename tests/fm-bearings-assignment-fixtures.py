@@ -720,8 +720,8 @@ class PublisherTests(unittest.TestCase):
         result = Path(str(stem) + ".result")
         adapter = Path(str(stem) + ".adapter")
         marker = Path(str(stem) + ".handled")
-        adapter.write_bytes(ASSIGNMENT_ADAPTER)
-        result.write_text(MIXED_CAPTURE)
+        adapter.write_bytes(ASSIGNMENT_ADAPTER + b"capture-tail=n\n")
+        result.write_text(MIXED_CAPTURE.removesuffix("\n"))
         host.capture_digest = hashlib.sha256(adapter.read_bytes() + b"\x00" + result.read_bytes()).hexdigest()
         other = subprocess.check_output([ROOT / "bin/fm-procevent-lavish.sh", "answers", result])
         self.assertIn(b"another-action", other)
@@ -741,7 +741,7 @@ class PublisherTests(unittest.TestCase):
         second = current / (SOURCE + ".2.result")
         second_adapter = b"lavish\nassignments=ordinary\n"
         second.with_suffix(".adapter").write_bytes(second_adapter)
-        complete = result.read_text()
+        complete = MIXED_CAPTURE
         second.write_text(complete)
         preview = host.publisher.preview(SURFACE, host.origin, SOURCE, 2, 1, inbox=str(current))
         request = preview["request"]

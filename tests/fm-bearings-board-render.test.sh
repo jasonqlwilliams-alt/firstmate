@@ -581,6 +581,14 @@ test_bearings_acknowledgement_corpus() (
     expect_outcome "$label" "$outcome" "$id" "$seq"
   }
 
+  capture_without_final_newline() {
+    local id=$1 sequence=$2 bytes
+    bytes=$(wc -c < "$FM_TEST_BOARD_RESPONSE")
+    FM_PROCEVENT_MAX_OUTPUT_BYTES=$((bytes - 1)) "$runner" start "$id" >/dev/null ||
+      fail "could not capture $id at the final newline"
+    grep -Fxq 'capture-tail=n' "$inbox/$id.$sequence.adapter" || fail "the cap did not drop exactly one final newline for $id"
+  }
+
   recorded "footerless choice" ordinary review $'assignments=v1\n' <<'EOF'
 session:
   file: /answered.html
@@ -667,7 +675,7 @@ EOF
   recorded "text-only prompt clipped inside prose" pending review $'capture-tail=xxxx\n' < "$FM_TEST_BOARD_RESPONSE"
   printf '\nnext_step: Review the result.\n' >> "$FM_TEST_BOARD_RESPONSE"
   recorded "framed text-only prompt with a comma" ordinary review "" < "$FM_TEST_BOARD_RESPONSE"
-  local prose_header prose_footer prose_output prose_rc
+  local prose_header prose_footer prose_output prose_rc prose_source
   local quoted_prose='Use A,"B", then continue\nSecond line'
   local displayed_prose=$'| Use A,"B", then continue\n| Second line'
   for prose_header in prompts feedback; do
@@ -685,6 +693,17 @@ EOF
     assert_equals 3 "$prose_rc" "read should retain the strict decode verdict for recovered $prose_header"
     assert_contains "$prose_output" 'presented_items: 1' "read dropped framed text-only $prose_header"
     assert_contains "$prose_output" "$displayed_prose" "read did not decode the legacy $prose_header line break"
+    prose_source="newline-$prose_header"
+    "$runner" register lavish "$prose_source" -- "$adapter" poll "/$prose_source.html" >/dev/null ||
+      fail "could not register the capped $prose_header poll"
+    capture_without_final_newline "$prose_source" 1
+    prose_rc=0
+    prose_output=$("$adapter" read "$inbox/$prose_source.1.result") || prose_rc=$?
+    assert_equals 3 "$prose_rc" "read changed the strict decode verdict for recovered $prose_header"
+    assert_contains "$prose_output" 'presented_items: 1' "read dropped text-only $prose_header at the final newline"
+    assert_contains "$prose_output" "$displayed_prose" "read lost the recovered $prose_header text at the final newline"
+    expect_outcome "framed text-only $prose_header with a restored newline" ordinary "$prose_source" 1
+    "$runner" retire "$prose_source" >/dev/null || fail "could not retire the capped $prose_header poll"
     for prose_footer in 'next_step: "Review the result."' $'next_step: Review the result.\ndom_snapshot: "uid=1 main"'; do
       printf 'session:\n  status: feedback\n%s[1]{text}:\n  %s\n%s' \
         "$prose_header" "$quoted_prose" "$prose_footer" > "$FM_TEST_BOARD_RESPONSE"
@@ -787,6 +806,12 @@ EOF
   "$runner" start close-at-eof >/dev/null || fail "could not capture the empty close with a quoted footer"
   assert_present "$inbox/close-at-eof.1.handled" "the runner did not acknowledge the verified empty close automatically"
   recorded "empty close with quoted footer and known clipping" pending review $'capture-tail=x\n' < "$FM_TEST_BOARD_RESPONSE"
+  printf '\n' >> "$FM_TEST_BOARD_RESPONSE"
+  "$runner" register lavish close-at-cap -- "$adapter" poll /review.html >/dev/null || fail "could not register the capped empty-close poll"
+  capture_without_final_newline close-at-cap 1
+  assert_present "$inbox/close-at-cap.1.handled" "the runner did not acknowledge the empty close with a restored newline"
+  assert_not_contains "$(cat "$FM_STATE_OVERRIDE/.wake-queue")" 'procevent lavish close-at-cap 1' \
+    "the empty close with a restored newline published a wake"
   printf 'session:\n  file: /review.html\n  status: ended\n  ended_by: user\nnext_step: "The session has ended.' > "$FM_TEST_BOARD_RESPONSE"
   recorded "empty close with unclosed quoted footer" pending review "" < "$FM_TEST_BOARD_RESPONSE"
   recorded "waiting response" ordinary review $'assignments=v1\n' <<'EOF'
@@ -965,6 +990,10 @@ EOF
   "$runner" register lavish "$board_id" -- "$adapter" poll "$board_alias" >/dev/null || fail "could not register a canonical board alias"
   FM_PROCEVENT_MAX_OUTPUT_BYTES=9 "$runner" start "$board_id" >/dev/null || fail "could not capture the clipped board alias"
   expect_outcome "canonical Bearings alias clipped before file" pending "$board_id" 3
+  printf 'session:\n  file: %s\n  status: feedback\n%s\n%s\n%s\n' \
+    "$board" "$framing" "$assignment" 'next_step: Review the feedback' > "$FM_TEST_BOARD_RESPONSE"
+  capture_without_final_newline "$board_id" 4
+  expect_outcome "fully framed assignment with a restored newline" protected "$board_id" 4
   "$runner" retire "$board_id" --if-matches lavish -- "$adapter" poll "$board_alias" >/dev/null || fail "could not retire the exact registration"
   unlink "$board"
   printf 'session:\n' > "$FM_TEST_BOARD_RESPONSE"

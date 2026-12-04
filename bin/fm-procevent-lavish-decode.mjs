@@ -101,14 +101,13 @@ function isLegacyEmptyClose(decode, lines) {
 function capturePrompts(toon, text, tail, projection, lifecycle, result) {
   const forHandled = projection === 'assignments-for-handled';
   const forRead = projection === 'read';
-  const captureIntact = !result.truncated || (forHandled && tail === 'n');
   if (tail.startsWith('n')) {
     text += '\n';
     tail = tail.slice(1);
   }
   const lines = text.split(/\r?\n/);
   let partial = lines.pop();
-  if (forHandled && captureIntact) {
+  if (forHandled && !result.truncated) {
     const envelope = partial === '' ? lines : [...lines, partial];
     if (isPollError(toon.decode, envelope) || isLegacyEmptyClose(toon.decode, envelope)) {
       result.declared = 0;
@@ -116,7 +115,7 @@ function capturePrompts(toon, text, tail, projection, lifecycle, result) {
       return;
     }
   }
-  const framed = captureIntact && partial === '' &&
+  const framed = !result.truncated && partial === '' &&
     (!forHandled || lifecycle !== 'missing') && hasEndFrame(toon.decode, lines, lifecycle);
   const header = /^(?:(prompts|feedback)\[(\d+)\](\{[^}]+\})?:|prompts: \[\]) *$/;
   const finalHeader = header.exec(partial);
@@ -125,7 +124,7 @@ function capturePrompts(toon, text, tail, projection, lifecycle, result) {
     lines.push(partial);
     partial = '';
   }
-  const promptEof = forHandled && captureIntact && partial === '';
+  const promptEof = forHandled && !result.truncated && partial === '';
   const hasQuotedEndFrameAtEof = () => !result.truncated &&
     /^(?:next_step|dom_snapshot): "(?:[^"\\]|\\.)*" *$/.test(partial) &&
     hasEndFrame(toon.decode, [...lines, partial], lifecycle);
@@ -221,19 +220,19 @@ function capturePrompts(toon, text, tail, projection, lifecycle, result) {
       break;
     }
   }
-  if (result.declared === null && captureIntact &&
+  if (result.declared === null && !result.truncated &&
       ['ended', 'waiting', 'missing'].includes(lifecycle) &&
       ![...lines, partial].some(line => /^(?:prompts|feedback)/.test(line))) result.declared = 0;
   const rowsComplete = seen === result.declared && !result.malformed;
   result.prompts_complete = result.kind !== null && terminated && rowsComplete;
   const ordinaryFrameAtEof = result.kind === null && result.declared === 0 && hasQuotedEndFrameAtEof();
-  const completeFrame = framed && (!result.truncated || result.kind === null);
-  result.complete = (completeFrame || ordinaryFrameAtEof) &&
+  result.complete = (framed || ordinaryFrameAtEof) &&
     (result.kind === null ? rowsComplete : result.prompts_complete);
 }
 
 function decodeCapture(path, tail, projection, lifecycle) {
-  const result = { kind: null, declared: null, rows: [], malformed: 0, complete: false, truncated: !!tail };
+  const result = { kind: null, declared: null, rows: [], malformed: 0, complete: false,
+    truncated: !!tail && tail !== 'n' };
   if (!toon) result.error = 'cannot resolve @toon-format/toon from lavish-axi on PATH';
   else capturePrompts(toon, readFileSync(path, 'utf8'), tail, projection, lifecycle, result);
   return result;
