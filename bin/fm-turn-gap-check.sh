@@ -151,16 +151,21 @@ watcher_process_running() {
   local darwin_exec=0x4000 procps_fork_noexec=1
   while read -r pid flags args; do
     case "$args" in */bin/fm-watch.sh*) ;; *) continue ;; esac
-    if [ "$_FM_UNAME" = Darwin ]; then
-      [[ "$flags" =~ ^[[:xdigit:]]+$ ]] && (( (16#$flags & darwin_exec) != 0 )) || continue
-    else
-      [[ "$flags" =~ ^[0-9]+$ ]] && (( (10#$flags & procps_fork_noexec) == 0 )) || continue
-    fi
     home=
     state=
     root_override=
     root=
-    if [ -r "/proc/$pid/cmdline" ] && [ -r "/proc/$pid/environ" ]; then
+    if [ "$_FM_UNAME" = Darwin ]; then
+      [[ "$flags" =~ ^[[:xdigit:]]+$ ]] && (( (16#$flags & darwin_exec) != 0 )) || continue
+      {
+        IFS= read -r -d '' home && IFS= read -r -d '' root_override && IFS= read -r -d '' state
+      } < <(python3 "$SCRIPT_DIR/fm-process-path.py" --watcher-process "$pid" 2>/dev/null) || continue
+      if [ -z "$home$root_override$state" ]; then
+        fm_pid_alive "$pid" && return 0
+        continue
+      fi
+    elif [ -r "/proc/$pid/cmdline" ] && [ -r "/proc/$pid/environ" ]; then
+      [[ "$flags" =~ ^[0-9]+$ ]] && (( (10#$flags & procps_fork_noexec) == 0 )) || continue
       {
         IFS= read -r -d '' interpreter && IFS= read -r -d '' script
       } 2>/dev/null < "/proc/$pid/cmdline" || continue
@@ -174,10 +179,6 @@ watcher_process_running() {
           FM_STATE_OVERRIDE=*) state=${entry#*=} ;;
         esac
       done 2>/dev/null < "/proc/$pid/environ" || continue
-    elif [ "$_FM_UNAME" = Darwin ]; then
-      {
-        IFS= read -r -d '' home && IFS= read -r -d '' root_override && IFS= read -r -d '' state
-      } < <(python3 "$SCRIPT_DIR/fm-process-path.py" --watcher-process "$pid" 2>/dev/null) || continue
     else
       continue
     fi
@@ -197,9 +198,12 @@ watcher_process_running() {
 if watcher_lock_live || watcher_process_running; then
   exit 0
 fi
-(set -C; : > "$ALERTED") 2>/dev/null || exit 0
 
 msg="Firstmate notice: this turn ran for ${gap} seconds and there is no watcher running."
+if ! (set -C; : > "$ALERTED") 2>/dev/null; then
+  [ ! -e "$ALERTED" ] || exit 0
+  msg="$msg Could not record the once-per-turn alert claim."
+fi
 if ! {
   printf '[%s] turn-gap: turn_started_at=%s elapsed=%ss grace=%ss checkpoint=%s no live watcher lock holder or watcher process\n' \
     "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$started_at" "$gap" "$GAP_GRACE" "$MODE" >> "$GAP_LOG"

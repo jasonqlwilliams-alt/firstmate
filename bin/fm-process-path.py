@@ -63,6 +63,8 @@ def parse_darwin_process(data):
         end = next_string(offset)
         arguments.append(data[offset:end - 1])
         offset = end
+    if offset == len(data):
+        return arguments, None
     entries = []
     while offset < len(data) and data[offset] != 0:
         end = next_string(offset)
@@ -85,6 +87,8 @@ def process_snapshot(pid):
 def environment_value(entries, name, optional=False):
     if not name.isidentifier() or not name.isascii():
         raise ValueError("environment name must be an identifier")
+    if entries is None:
+        raise ValueError("process environment was withheld")
     prefix = name.encode() + b"="
     matches = [entry[len(prefix):] for entry in entries if entry.startswith(prefix)]
     if optional and len(matches) <= 1:
@@ -116,6 +120,9 @@ def main(argv):
             root = script[:-len(suffix)]
             if not script.endswith(suffix) or not root.startswith(b"/"):
                 raise ValueError("not an absolute watcher script path")
+            if entries is None:
+                sys.stdout.buffer.write(b"\0\0\0")
+                return 0
             home, root_override, state = [
                 environment_value(entries, name, optional=True)
                 for name in ("FM_HOME", "FM_ROOT_OVERRIDE", "FM_STATE_OVERRIDE")

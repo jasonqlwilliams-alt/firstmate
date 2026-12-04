@@ -49,8 +49,9 @@ A long Claude primary turn can leave incoming work unnoticed until it ends.
 `bin/fm-turn-gap-check.sh` uses Claude's first prompt submission or the owning session's auto-arm rewake to time the turn, keeping that start time and any alert claim when another prompt arrives during the turn.
 At the first PreToolUse or Stop checkpoint at or beyond `FM_TURN_GAP_GRACE` (default 600 seconds) with neither a live watcher lock holder nor a live watcher process for the home, the hook appends one `turn-gap:` event to `state/turn-gap.log` and shows a notify-only notice.
 A lock left by an exited watcher counts as absent, and a live away daemon suppresses the notice only while it owns supervision and its watcher beacon is fresh.
+On macOS, when the OS withholds a live watcher candidate's environment, the hook treats it as possible supervision for this home and suppresses the alert.
 Set `FM_TURN_GAP_LOG` to the path of an external stop log to append events there.
-If the append fails, the operator notice reports the failure.
+The operator notice reports failures to record the alert claim or append to the stop log.
 A tool call or stretch of generation that crosses grace can only be checked at the next PreToolUse or Stop.
 When Stop is the only checkpoint at or beyond grace, the turn can end with no log entry or notice if parallel auto-arm replaces the rewake ledger or starts a watcher before the alert hook checks.
 The parallel Stop hooks can also silence the next turn's alert if the turn-end stamp is written after auto-arm publishes that turn's rewake.

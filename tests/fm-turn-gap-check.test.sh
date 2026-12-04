@@ -312,6 +312,79 @@ test_stop_log_failure_notifies() {
   pass "both alert checkpoints report failed appends without blocking"
 }
 
+test_alert_claim_failure_notifies() {
+  local event dir out log checkpoint
+  for event in PreToolUse Stop; do
+    dir=$(make_case "claim-failure-$event")
+    log="$dir/operator stop.log"
+    : > "$log"
+    assert_hook_silent "$dir" UserPromptSubmit FM_TEST_NOW=946685000
+    ln -s "$dir/missing/claim" "$dir/home/state/.claude-turn-gap-alerted.$$.legacy" \
+      || fail "could not obstruct creation of the fixture's claim"
+    out=$(run_hook "$dir" "$event" FM_TEST_NOW=946685060 FM_TURN_GAP_LOG="$log") \
+      || fail "$event must remain nonblocking when the claim write fails"
+    assert_notice "$out"
+    printf '%s\n' "$out" | jq -e '.systemMessage | contains("Could not record the once-per-turn alert claim")' >/dev/null \
+      || fail "$event must report the failed claim write"
+    checkpoint=check
+    [ "$event" != Stop ] || checkpoint=stop
+    assert_gap_log_entry "$log" 946685000 60 60 "$checkpoint"
+  done
+  pass "both alert checkpoints report failed claims and append to a writable stop log"
+}
+
+test_macos_withheld_watcher_environment() {
+  local dir probe event
+  local -a native_env
+  dir=$(make_case withheld-watcher-environment)
+  probe="$dir/probe"
+  mkdir "$probe"
+  cat > "$probe/uname" <<'SH'
+#!/usr/bin/env bash
+printf 'Darwin\n'
+SH
+  cat > "$probe/ps" <<'SH'
+#!/usr/bin/env bash
+if [ "$1" = -axww ]; then
+  printf '%s 4000 bash /sibling/bin/fm-watch.sh\n' "$FM_TEST_WATCHER_PID"
+else
+  exec "$FM_TEST_REAL_PS" "$@"
+fi
+SH
+  cat > "$probe/python3" <<'SH'
+#!/usr/bin/env bash
+if [ "${1##*/}" != fm-process-path.py ]; then
+  exec "$FM_TEST_REAL_PYTHON" "$@"
+fi
+exec "$FM_TEST_REAL_PYTHON" - "$@" <<'PY'
+import os
+import runpy
+import struct
+import sys
+
+main = runpy.run_path(sys.argv[1])["main"]
+sys.platform = "darwin"
+packet = struct.pack("@i", 2) + b"/bin/bash\0\0bash\0/sibling/bin/fm-watch.sh\0"
+if os.environ["FM_TEST_ENV_VISIBLE"] == "yes":
+    packet += b"FM_HOME=/sibling\0\0"
+parser = main.__globals__["parse_darwin_process"]
+main.__globals__["darwin_process"] = lambda pid: parser(packet)
+sys.exit(main(sys.argv[1:]))
+PY
+SH
+  chmod +x "$probe/uname" "$probe/ps" "$probe/python3"
+  native_env=(PATH="$probe:$TMP_ROOT/clock:$PATH" FM_TEST_REAL_PS="$(command -v ps)"
+    FM_TEST_REAL_PYTHON="$(command -v python3)" FM_TEST_WATCHER_PID="$$")
+  start_turn "$dir" 120
+  for event in PreToolUse Stop; do
+    assert_hook_silent "$dir" "$event" "${native_env[@]}" FM_TEST_ENV_VISIBLE=no
+  done
+  assert_absent "$dir/home/state/turn-gap.log" "a watcher with a withheld environment must suppress logging"
+  start_turn "$dir" 120
+  assert_hook_notice "$dir" PreToolUse "${native_env[@]}" FM_TEST_ENV_VISIBLE=yes
+  pass "macOS treats withheld watcher paths as unknown and visible sibling paths as unrelated"
+}
+
 start_fixture_process() {
   local gate=$1 attempt
   shift
@@ -332,6 +405,7 @@ start_fixture_process() {
 
 test_current_supervision() {
   local dir lock pid script gate diagnostic variable home state out cwd sibling orphan worker
+  local watcher_env_visible=yes
   local -a watcher_env
   dir=$(make_case watcher)
   start_turn "$dir" 120
@@ -368,6 +442,9 @@ read -r unused <&3
 SH
   chmod +x "$script"
   start_fixture_process "$gate" FM_HOME="$dir/home" "$script"
+  if [ "$(uname -s)" = Darwin ] && ! python3 "$ROOT/bin/fm-process-path.py" "$WATCHER_PID" WATCHER_GATE >/dev/null 2>&1; then
+    watcher_env_visible=no
+  fi
   (
     cd "$dir/home" || exit 1
     assert_hook_silent "$dir" PreToolUse FM_HOME=. FM_STATE_OVERRIDE=./state
@@ -399,7 +476,11 @@ SH
   (
     cd "$sibling/home" || exit 1
     start_turn "$sibling" 120 FM_HOME=. FM_STATE_OVERRIDE=./state
-    assert_hook_notice "$sibling" Stop FM_HOME=. FM_STATE_OVERRIDE=./state
+    if [ "$watcher_env_visible" = yes ]; then
+      assert_hook_notice "$sibling" Stop FM_HOME=. FM_STATE_OVERRIDE=./state
+    else
+      assert_hook_silent "$sibling" Stop FM_HOME=. FM_STATE_OVERRIDE=./state
+    fi
   ) || fail "matching relative spellings in different working directories must not suppress the alert"
   kill "$WATCHER_PID" && wait "$WATCHER_PID" 2>/dev/null
   PIDS=()
@@ -437,19 +518,28 @@ SH
     if [ "$variable" = FM_ROOT_OVERRIDE ] && [ "$(uname -s)" = Darwin ]; then
       python3 "$ROOT/bin/fm-process-path.py" --watcher-process "$WATCHER_PID" > "$dir/native-watcher-paths" \
         || fail "the native reader must accept an absolute Bash watcher"
-      cmp -s "$dir/native-watcher-paths" <(printf '%s\0' '' "$home" '') \
-        || fail "the native reader must return only the three watcher path fields"
+      if [ "$watcher_env_visible" = yes ]; then
+        cmp -s "$dir/native-watcher-paths" <(printf '%s\0' '' "$home" '') \
+          || fail "the native reader must return only the three watcher path fields"
+        out=$(python3 "$ROOT/bin/fm-process-path.py" "$WATCHER_PID" WATCHER_GATE) \
+          || fail "the existing single-field mode must still read explicit names"
+        [ "$out" = "$gate" ] || fail "the single-field mode must return the requested value"
+      else
+        cmp -s "$dir/native-watcher-paths" <(printf '\0\0\0') \
+          || fail "the native reader must report withheld watcher paths as unknown"
+      fi
       if python3 "$ROOT/bin/fm-process-path.py" --watcher-process "$WATCHER_PID" WATCHER_GATE >/dev/null 2>&1; then
         fail "the watcher process mode must reject caller-selected fields"
       fi
-      out=$(python3 "$ROOT/bin/fm-process-path.py" "$WATCHER_PID" WATCHER_GATE) \
-        || fail "the existing single-field mode must still read explicit names"
-      [ "$out" = "$gate" ] || fail "the single-field mode must return the requested value"
     fi
     start_turn "$dir" 120 FM_HOME="$home" FM_STATE_OVERRIDE="$state"
     assert_hook_silent "$dir" PreToolUse FM_HOME="$home" FM_STATE_OVERRIDE="$state"
     start_turn "$dir" 120
-    assert_hook_notice "$dir" Stop
+    if [ "$watcher_env_visible" = yes ]; then
+      assert_hook_notice "$dir" Stop
+    else
+      assert_hook_silent "$dir" Stop
+    fi
     kill "$WATCHER_PID" && wait "$WATCHER_PID" 2>/dev/null
     PIDS=()
     assert_hook_notice "$dir" PreToolUse FM_HOME="$home" FM_STATE_OVERRIDE="$state"
@@ -515,6 +605,8 @@ test_rewake_stop_and_external_log
 test_queued_prompt_preserves_open_turn
 test_reused_pid_starts_a_new_turn
 test_stop_log_failure_notifies
+test_alert_claim_failure_notifies
+test_macos_withheld_watcher_environment
 test_current_supervision
 test_away_daemon
 test_only_owner_changes_turn
