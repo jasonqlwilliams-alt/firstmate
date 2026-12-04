@@ -3154,6 +3154,10 @@ PL
         diagnostic="$case_dir/private-temp/task/gotmp"
         touch "$case_dir/other-temp/task/gotmp"
         ;;
+      missing-during-mkdir)
+        diagnostic="$case_dir/private-temp/task/gotmp"
+        printf 'original scratch\n' > "$case_dir/private-temp/task/original"
+        ;;
       intact-root)
         diagnostic="$case_dir/private-temp/task/gotmp"
         touch "$case_dir/private-temp/task/gotmp"
@@ -3184,13 +3188,19 @@ SH
     cat > "$case_dir/fakebin/mkdir" <<'SH'
 #!/usr/bin/env bash
 base=${0%/fakebin/mkdir}
-if [ "$#" -ne 2 ] || [ "$1" != -p ] || [ "$2" != "$base/private-temp/task/gotmp" ]; then
+if [ "${*: -1}" != "$base/private-temp/task/gotmp" ]; then
   exec /bin/mkdir "$@"
 fi
-if [ "$FM_TEST_TEMP_ABORT_SCENARIO" = during-mkdir ]; then
-  mv "$base/private-temp" "$base/moved-temp" && ln -s "$base/other-temp" "$base/private-temp" || exit 1
-  exec /bin/mkdir "$@"
-fi
+case "$FM_TEST_TEMP_ABORT_SCENARIO" in
+  during-mkdir)
+    mv "$base/private-temp" "$base/moved-temp" && ln -s "$base/other-temp" "$base/private-temp" || exit 1
+    exec /bin/mkdir "$@"
+    ;;
+  missing-during-mkdir)
+    mv "$base/private-temp/task" "$base/moved-task" || exit 1
+    exec /bin/mkdir "$@"
+    ;;
+esac
 /bin/mkdir "$@" || exit
 inventory="$base/fakebin/tmux.windows"
 [ -s "$inventory" ] || [ -e "$base/zellij-tab-created" ] || exit 1
@@ -3208,6 +3218,10 @@ SH
     FM_TEST_TEMP_ROOT="$case_dir/private-temp/task" PERL5LIB="$perl5lib" PERL5OPT="$perl5opt" \
     run_spawn "$case_dir" "$id" --secondmate --backend "$backend") || rc=$?
   case "$scenario" in
+    missing-during-mkdir)
+      assert_present "$case_dir/moved-task/original" "recovery lost the moved scratch"
+      assert_absent "$case_dir/private-temp/task" "gotmp preparation recreated the missing root"
+      ;;
     before-entry) assert_present "$case_dir/private-temp/task-moved/original" "recovery lost the moved scratch" ;;
     after-entry-newline)
       assert_present "$case_dir/private-temp-moved"$'\n'"/task/original" "recovery lost scratch moved beneath a newline path"
@@ -3221,7 +3235,7 @@ SH
   assert_contains "$out" "$diagnostic" "recovery did not reach the expected failure"
   assert_not_contains "$out" "failed-dispatch cleanup" "rollback misreported cleanup of the preserved prior record"
   case "$scenario" in
-    fresh-allocation|intact-root) ;;
+    fresh-allocation|intact-root|missing-during-mkdir) ;;
     before-entry|after-entry-newline|after-entry-loop)
       assert_absent "$case_dir/private-temp/task" "the fixture did not move the recorded directory"
       ;;
@@ -3229,7 +3243,7 @@ SH
   esac
   cmp -s "$case_dir/prior.meta" "$meta" || fail "refused recovery changed or removed the previous task record"
   case "$scenario" in
-    owned|during-mkdir|legacy|before-entry|after-entry-newline|after-entry-loop)
+    owned|during-mkdir|missing-during-mkdir|legacy|before-entry|after-entry-newline|after-entry-loop)
       [ ! -s "$case_dir/fakebin/tmux.windows" ] || fail "refused recovery left its replacement window open"
       ;;
     reassigned)
@@ -3353,5 +3367,6 @@ test_secondmate_recovery_temp_abort legacy
 test_secondmate_recovery_temp_abort reassigned
 test_secondmate_recovery_temp_abort fresh-allocation
 test_secondmate_recovery_temp_abort during-mkdir
+test_secondmate_recovery_temp_abort missing-during-mkdir
 test_secondmate_recovery_temp_abort intact-root
 test_secondmate_recovery_temp_abort zellij

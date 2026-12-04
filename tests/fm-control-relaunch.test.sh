@@ -2135,7 +2135,7 @@ test_spawn_relaunch_closes_recreated_endpoint_on_temp_refusal() {
 #!/usr/bin/env bash
 base=${FM_FAKE_DIR%/*}
 /bin/mkdir "$@" || exit
-if [ "$#" -eq 2 ] && [ "$1" = -p ] && [ "$2" = "$base/private-temp/gotmp" ]; then
+if [ "${*: -1}" = "$base/private-temp/gotmp" ]; then
   [ -s "$FM_FAKE_DIR/windows" ] || exit 1
   mv "$base/private-temp" "$base/moved-temp"
 fi
