@@ -76,8 +76,8 @@
 # line loses its separate record.
 # If ingestion fails while fetching a document, a startup or spawn re-arm from
 # the uncommitted cursor can capture an overlapping batch that ingestion
-# rejects and whose wake can require manual acknowledgement once a later batch
-# commits past it.
+# rejects, and its wake can remain unacknowledged after the cursor advances
+# past the capture's end.
 # Forcing retirement of the reply source alone while an incomplete batch
 # blocks restart can stall a re-armed source until teardown confirms the
 # second mate has retired.
