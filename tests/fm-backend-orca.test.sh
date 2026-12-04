@@ -980,7 +980,11 @@ test_scout_teardown_removes_orca_worktree_via_helper() {
     "backend=orca" "orca_worktree_id=wt-teardown" \
     "decisions_reviewed=1" "decision_keys=" "tasktmp=$task_tmp"
   printf '{"ok":true,"result":{"worktree":{"id":"wt-teardown","path":"%s"}}}\n' "$wt" > "$RESP/1.out"
-  printf '{"ok":true,"result":{"close":{"handle":"term-teardown","ptyKilled":true}}}\n' > "$RESP/2.out"
+  if [ "$scenario" = live-pty ]; then
+    printf '{"ok":true,"result":{"close":{"handle":"term-teardown","ptyKilled":false,"ptyStopVerdict":"live"}}}\n' > "$RESP/2.out"
+  else
+    printf '{"ok":true,"result":{"close":{"handle":"term-teardown","ptyKilled":true}}}\n' > "$RESP/2.out"
+  fi
   printf '{"ok":true,"result":{}}\n' > "$RESP/3.out"
   neutral=$(neutral_fm_root "$CASE_DIR/neutral")
   teardown=(env "PATH=$FB:$PATH" "FM_ORCA_LOG=$LOG" "FM_ORCA_RESPONSES=$RESP"
@@ -1002,11 +1006,11 @@ test_scout_teardown_removes_orca_worktree_via_helper() {
   assert_contains "$(cat "$LOG")" $'orca\x1f''worktree'$'\x1f''rm'$'\x1f''--worktree'$'\x1f''id:wt-teardown'$'\x1f''--force'$'\x1f''--json' \
     "teardown did not remove the Orca worktree through orca worktree rm"
   assert_absent "$state/$id.meta" "teardown should remove task metadata"
-  if [ "$scenario" = stale-retry ]; then
-    assert_present "$task_tmp/keep" "a stale-handle reply on retry should preserve scratch"
-  else
-    assert_absent "$task_tmp" "a confirmed stop should allow scratch removal"
-  fi
+  case "$scenario" in
+    stale-retry) assert_present "$task_tmp/keep" "a stale-handle reply on retry should preserve scratch" ;;
+    live-pty) assert_present "$task_tmp/keep" "a successful close with a live PTY should preserve scratch" ;;
+    confirmed-stop) assert_absent "$task_tmp" "a confirmed stop should allow scratch removal" ;;
+  esac
   pass "fm-teardown.sh backend=orca: scout report gate then helper-backed worktree removal ($scenario)"
 }
 
@@ -1375,7 +1379,11 @@ test_secondmate_force_teardown_removes_orca_child_via_orca() {
     "backend=orca" "orca_worktree_id=wt-child-cleanup" "tasktmp=$task_tmp"
   printf '{"ok":true,"result":{"worktree":{"id":"wt-child-cleanup","path":"%s"}}}\n' "$childwt" > "$RESP/1.out"
   printf '{"ok":true,"result":{"worktree":{"id":"wt-child-cleanup","path":"%s"}}}\n' "$childwt" > "$RESP/2.out"
-  printf '{"ok":true,"result":{"close":{"handle":"term-child-cleanup","ptyKilled":true}}}\n' > "$RESP/3.out"
+  if [ "$scenario" = live-pty ]; then
+    printf '{"ok":true,"result":{"close":{"handle":"term-child-cleanup","ptyKilled":false,"ptyStopVerdict":"live"}}}\n' > "$RESP/3.out"
+  else
+    printf '{"ok":true,"result":{"close":{"handle":"term-child-cleanup","ptyKilled":true}}}\n' > "$RESP/3.out"
+  fi
   printf '{"ok":true,"result":{}}\n' > "$RESP/4.out"
   add_tmux_fake "$FB"
   neutral=$(neutral_fm_root "$CASE_DIR/neutral")
@@ -1398,11 +1406,11 @@ test_secondmate_force_teardown_removes_orca_child_via_orca() {
   assert_not_contains "$(cat "$LOG")" $'orca\x1f''terminal'$'\x1f''close'$'\x1f''--terminal'$'\x1f'"fm-$child_id" \
     "child cleanup closed the stable alias instead of the Orca terminal"
   assert_absent "$home/state/domain.meta" "parent metadata should be removed after forced teardown"
-  if [ "$scenario" = stale-retry ]; then
-    assert_present "$task_tmp/keep" "forced teardown should preserve child scratch after a stale-handle reply"
-  else
-    assert_absent "$task_tmp" "a confirmed stop should allow child scratch removal"
-  fi
+  case "$scenario" in
+    stale-retry) assert_present "$task_tmp/keep" "forced teardown should preserve child scratch after a stale-handle reply" ;;
+    live-pty) assert_present "$task_tmp/keep" "a successful close with a live PTY should preserve child scratch" ;;
+    confirmed-stop) assert_absent "$task_tmp" "a confirmed stop should allow child scratch removal" ;;
+  esac
   pass "fm-teardown.sh --force: removes Orca secondmate children through Orca ($scenario)"
 }
 
@@ -1535,6 +1543,7 @@ test_peek_send_and_crew_state_route_through_orca_meta
 test_peek_and_crew_state_fail_closed_on_orca_error_json
 test_target_exists_rejects_orca_error_json
 test_scout_teardown_removes_orca_worktree_via_helper confirmed-stop
+test_scout_teardown_removes_orca_worktree_via_helper live-pty
 test_scout_teardown_removes_orca_worktree_via_helper stale-retry
 test_scout_teardown_refuses_orca_id_path_mismatch
 test_teardown_removes_orca_worktree_when_path_missing
@@ -1547,6 +1556,7 @@ test_ship_teardown_refuses_orca_id_path_mismatch
 test_teardown_refuses_orca_missing_worktree_id
 test_teardown_refuses_orca_worktree_without_terminal_handle
 test_secondmate_force_teardown_removes_orca_child_via_orca confirmed-stop
+test_secondmate_force_teardown_removes_orca_child_via_orca live-pty
 test_secondmate_force_teardown_removes_orca_child_via_orca stale-retry
 test_secondmate_force_teardown_refuses_orca_child_id_path_mismatch
 test_secondmate_force_teardown_refuses_partial_orca_child

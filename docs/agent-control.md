@@ -165,7 +165,6 @@ When the scan includes that root, teardown checks its physical path and identity
 Detached processes may survive secondmate teardown and forced child cleanup even when those operations remove the directory.
 Teardown leaves the fixed legacy directory for manual reconciliation under any spelling, skipping both the scan and removal for it.
 
-On abort, spawn uses directory identity to check whether the current task record refers to the root.
 Before handoff, an aborted spawn tries to remove an unreferenced root it allocated, using `rmdir` so any remaining files are preserved.
 If an unreferenced root remains, the launch warning identifies its path for inspection after endpoint closure.
 When bootstrap receives that warning during failed secondmate recovery, it includes the path in the `SECONDMATE_LIVENESS` summary.

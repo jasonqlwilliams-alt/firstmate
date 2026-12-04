@@ -1287,7 +1287,7 @@ spawn_abort_cleanup() {
   fi
   [ -z "$SPAWN_SLOT_ACQUIRE_FILE" ] || rm -f -- "$SPAWN_SLOT_ACQUIRE_FILE" 2>/dev/null || true
   if [ "$status" -ne 0 ] && [ -n "$TASK_TMP" ] \
-     && ! [ "$(fm_meta_get "$STATE/$ID.meta" tasktmp 2>/dev/null)" -ef "$TASK_TMP" ]; then
+     && [ "$(fm_meta_get "$STATE/$ID.meta" tasktmp 2>/dev/null)" != "$TASK_TMP" ]; then
     if [ "$SPAWN_TASK_TMP_CREATED" = 1 ] && [ "$SPAWN_TASK_TMP_HANDED_OFF" = 0 ]; then
       rmdir -- "$TASK_TMP/gotmp" "$TASK_TMP" 2>/dev/null || true
     fi
