@@ -202,9 +202,11 @@ If the confined remote reader permanently refuses a referenced document, the mat
 An SSH exit status of 255 while fetching a referenced document leaves the delta uncommitted for the process-event runner's normal retry because remote completion is unknown.
 The process-event runner applies each captured delta through this adapter as soon as it is captured, so a mirrored reply reaches the primary status channel without depending on the wake handler running the adapter itself.
 New marked requests and recovery reposts include the reply format `<verb> [corr=<id>]: <answer>`.
-A mirrored line with a single distinct top-level correlation token in its header settles the request that token names and closes that request's own open escalation decision.
-For replies sent under older charters, a line without a top-level header token can settle a request if it contains exactly one distinct correlation token anywhere on the line.
-Competing header tokens, or multiple distinct tokens on a line without a header token, leave requests pending for recovery and escalation.
+A mirrored reply settles its own request and closes that request's open escalation decision.
+A single distinct top-level `[corr=<id>]` in the header identifies the request.
+When the header has no correlation key, a `[corr=<id>]` at the start of the note, optionally after a decision key, identifies the request.
+For requests already tracked under the previous schema, a reply without either structured key may use one distinct correlation token outside nested metadata.
+Competing header keys or ambiguous legacy tokens leave requests pending for recovery and escalation.
 Because a remote reply reaches the primary only through this asynchronous mirror, the primary treats a missing correlated report as a missed report only once the mirror has been read through the end of the remote log after that turn ended.
 A remote mate that did answer is therefore never asked to repost while its answer is still in flight, and a genuinely missing answer still gets exactly one repost once the mirror is known to be current.
 The [process-to-event operating contract](configuration.md#process-to-event-sources-stateprocevent) owns automatic application and fallback wake ordering.

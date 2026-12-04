@@ -133,10 +133,11 @@ _FM_PENDING_REPLY_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd 2>/dev/n
 . "$_FM_PENDING_REPLY_LIB_DIR/fm-secondmate-registry-lib.sh"
 
 FM_PENDING_REPLY_SCHEMA='fm-pending-reply.v2'
+FM_PENDING_REPLY_LEGACY_SCHEMA='fm-pending-reply.v1'
 FM_PENDING_REPLY_CORR_RE='corr=[A-Fa-f0-9]{16}'
 FM_PENDING_REPLY_GRACE_DEFAULT=120
-# Version of the matching rules included in the parent and wrong-home scan signatures.
-FM_PENDING_REPLY_SETTLE_RULES=3
+# Version of the matching rules included in the parent scan signature.
+FM_PENDING_REPLY_SETTLE_RULES=4
 
 fm_pending_reply_now() {
   if [ -n "${FM_PENDING_REPLY_NOW:-}" ]; then
@@ -249,52 +250,83 @@ fm_pending_reply_extract_corr() {  # <text>
 }
 
 # Print the line's own id as written, or nothing.
-fm_pending_reply_line_own_corr() {  # <line>
-  local line=$1 rest token own='' depth=0
+fm_pending_reply_line_own_corr() {  # <line> <request-schema> [state-dir for mirror discovery]
+  local line=$1 schema=$2 state=${3-} rest part note tag token own='' depth=0 in_header=1
+  local legacy=0 legacy_text=''
   local LC_ALL=C
   local tag_re="^\[($FM_PENDING_REPLY_CORR_RE)\]"
-  local bare_re="^[[:space:]]+($FM_PENDING_REPLY_CORR_RE)([[:space:]]|\[|$)"
-  local chunk_re='^([[:space:]]+|[^][[:space:]]+)'
+  local note_re="${tag_re}([[:space:]]|:|$)"
+  local chunk_re='^[^]:[]+'
   local legacy_re="(^|[^[:alnum:]_])($FM_PENDING_REPLY_CORR_RE)([^[:alnum:]_]|$)"
   case "$line" in *corr=*) ;; *) return 0 ;; esac
-  rest=" ${line%%:*}"
+  if [ "$schema" = "$FM_PENDING_REPLY_LEGACY_SCHEMA" ] || [ -n "$state" ]; then legacy=1; fi
+  rest=$line
   while [ -n "$rest" ]; do
-    if [ "$depth" -eq 0 ] && { [[ "$rest" =~ $tag_re ]] || [[ "$rest" =~ $bare_re ]]; }; then
-      token=${BASH_REMATCH[1]}
-      [ -z "$own" ] || [ "$token" = "$own" ] || return 0
-      own=$token
-    fi
     case "$rest" in
-      \[*) depth=$((depth + 1)); rest=${rest:1} ;;
+      \[*)
+        if [ "$depth" -eq 0 ] && [[ "$rest" =~ $tag_re ]]; then
+          tag=${BASH_REMATCH[0]}
+          token=${BASH_REMATCH[1]}
+          if [ "$in_header" -eq 1 ]; then
+            [ -z "$own" ] || [ "$token" = "$own" ] || return 0
+            own=$token
+          else
+            legacy_text+=" $tag"
+          fi
+          rest=${rest#"$tag"}
+        else
+          depth=$((depth + 1))
+          rest=${rest:1}
+        fi
+        ;;
       \]*)
         if [ "$depth" -gt 0 ]; then depth=$((depth - 1)); fi
         rest=${rest:1}
         ;;
+      :*)
+        if [ "$depth" -eq 0 ] && [ "$in_header" -eq 1 ]; then
+          [ -z "$own" ] || break
+          note=$(status_line_note "reply$rest")
+          if [[ "$note" =~ $note_re ]]; then
+            own=${BASH_REMATCH[1]}
+            break
+          fi
+          [ "$legacy" -eq 1 ] || return 0
+          in_header=0
+        fi
+        rest=${rest:1}
+        ;;
       *)
         [[ "$rest" =~ $chunk_re ]]
-        rest=${rest#"${BASH_REMATCH[0]}"}
+        part=${BASH_REMATCH[0]}
+        if [ "$legacy" -eq 1 ] && [ "$depth" -eq 0 ]; then legacy_text+=" $part"; fi
+        rest=${rest#"$part"}
         ;;
     esac
   done
-  if [ -z "$own" ]; then
-    rest=$line
+  if [ -z "$own" ] && [ "$legacy" -eq 1 ]; then
+    rest=$legacy_text
     while [[ "$rest" =~ $legacy_re ]]; do
       token=${BASH_REMATCH[2]}
       [ -z "$own" ] || [ "$token" = "$own" ] || return 0
       own=$token
       rest="${BASH_REMATCH[3]}${rest#*"${BASH_REMATCH[0]}"}"
     done
+    if [ -n "$own" ] && [ -n "$state" ]; then
+      schema=$(fm_pending_reply_get "$(fm_pending_reply_path "$state" "${own#corr=}")" schema)
+      [ "$schema" = "$FM_PENDING_REPLY_LEGACY_SCHEMA" ] || return 0
+    fi
   fi
   [ -z "$own" ] || printf '%s\n' "${own#corr=}"
   return 0
 }
 
 # 0 if <line>'s own correlation key is <corr_id>.
-fm_pending_reply_line_is_for() {  # <line> <corr_id>
-  local line=$1 corr=$2
+fm_pending_reply_line_is_for() {  # <line> <corr_id> <request-schema>
+  local line=$1 corr=$2 schema=$3
   [ -n "$corr" ] || return 1
   case "$line" in *"corr=$corr"*) ;; *) return 1 ;; esac
-  [ "$(fm_pending_reply_line_own_corr "$line")" = "$corr" ]
+  [ "$(fm_pending_reply_line_own_corr "$line" "$schema")" = "$corr" ]
 }
 
 # Sanitize a short request summary: single line, bounded, no control chars.
@@ -689,13 +721,13 @@ fm_pending_reply_discard_undelivered() {  # <state-dir> <corr_id>
 # Only the line's own correlation key counts (fm_pending_reply_line_own_corr).
 # The parent's own pending-reply-missed escalation line must not self-resolve:
 # it names the request with pending-reply-id= rather than corr=.
-fm_pending_reply_line_resolves() {  # <line> <corr_id>
-  local line=$1 corr=$2
+fm_pending_reply_line_resolves() {  # <line> <corr_id> <request-schema>
+  local line=$1 corr=$2 schema=$3
   [ -n "$line" ] && [ -n "$corr" ] || return 1
   case "$line" in
     *pending-reply-missed*) return 1 ;;
   esac
-  fm_pending_reply_line_is_for "$line" "$corr"
+  fm_pending_reply_line_is_for "$line" "$corr" "$schema"
 }
 
 # 0 if a status line closes <corr_id>'s own reserved escalation decision with
@@ -717,12 +749,12 @@ fm_pending_reply_line_closes_decision() {  # <line> <corr_id>
 # Scan a status file for a correlated resolve. Prints the matching line or empty.
 # With the optional <parent> flag, the file is the record's parent status and
 # the close of the request's own decision settles it as well.
-fm_pending_reply_find_resolve_line() {  # <status-file> <corr_id> [parent]
-  local status_file=$1 corr=$2 parent=${3-} line
+fm_pending_reply_find_resolve_line() {  # <status-file> <corr_id> <request-schema> [parent]
+  local status_file=$1 corr=$2 schema=$3 parent=${4-} line
   [ -f "$status_file" ] || return 0
   while IFS= read -r line || [ -n "$line" ]; do
     [ -n "$line" ] || continue
-    if fm_pending_reply_line_resolves "$line" "$corr" \
+    if fm_pending_reply_line_resolves "$line" "$corr" "$schema" \
       || { [ "$parent" = parent ] && fm_pending_reply_line_closes_decision "$line" "$corr"; }; then
       printf '%s' "$line"
       return 0
@@ -792,7 +824,7 @@ fm_pending_reply_try_resolve() {  # <state-dir> <corr_id> [status-file-override]
 
 _fm_pending_reply_try_resolve_locked() {  # <state-dir> <corr_id> [status-file-override]
   local state=$1 corr=$2 status_override=${3-}
-  local rec phase delivered marker delivery_entry delivery_state status_file signature previous line via now
+  local rec phase delivered marker delivery_entry delivery_state status_file signature previous line via now schema
   local unconfirmed=0
   rec=$(fm_pending_reply_path "$state" "$corr")
   [ -f "$rec" ] || return 1
@@ -816,7 +848,8 @@ _fm_pending_reply_try_resolve_locked() {  # <state-dir> <corr_id> [status-file-o
     previous=$(fm_pending_reply_get "$rec" parent_status_scan_signature)
     [ "$signature" != "$previous" ] || return 1
   fi
-  line=$(fm_pending_reply_find_resolve_line "$status_file" "$corr" parent)
+  schema=$(fm_pending_reply_get "$rec" schema)
+  line=$(fm_pending_reply_find_resolve_line "$status_file" "$corr" "$schema" parent)
   if [ -z "$line" ]; then
     if [ -z "$status_override" ] && [ "$unconfirmed" = 0 ]; then
       fm_pending_reply_set "$rec" parent_status_scan_signature "$signature" || return 1
@@ -1422,7 +1455,7 @@ _fm_pending_reply_maybe_escalate_locked() {  # <state-dir> <corr_id>
 # parent-replies.status is its parent channel, not a stranded self-home file.
 fm_pending_reply_detect_wrong_home() {  # <state-dir> <corr_id> <secondmate-home>
   local state=$1 corr=$2 sm_home=$3
-  local rec delivered hits first sightings snapshot previous status_file line line_no sighting_base sighting_id phase changed=0
+  local rec delivered hits first sightings snapshot previous status_file line line_no sighting_base sighting_id phase schema changed=0
   local remote_parent_channel=0
   rec=$(fm_pending_reply_path "$state" "$corr")
   [ -f "$rec" ] || return 1
@@ -1431,7 +1464,7 @@ fm_pending_reply_detect_wrong_home() {  # <state-dir> <corr_id> <secondmate-home
   [ "$phase" != resolved ] || return 0
   delivered=$(fm_pending_reply_get "$rec" delivered_epoch)
   [ -n "$delivered" ] || return 0
-  snapshot="rules${FM_PENDING_REPLY_SETTLE_RULES}:$(fm_pending_reply_status_set_signature "$sm_home/state")"
+  snapshot=$(fm_pending_reply_status_set_signature "$sm_home/state")
   previous=$(fm_pending_reply_get "$rec" wrong_home_scan_signature)
   hits=$(fm_pending_reply_get "$rec" wrong_home_hits)
   case "$hits" in ''|*[!0-9]*) hits=0 ;; esac
@@ -1440,6 +1473,7 @@ fm_pending_reply_detect_wrong_home() {  # <state-dir> <corr_id> <secondmate-home
     return 0
   fi
   sightings=$(fm_pending_reply_get "$rec" wrong_home_sightings)
+  schema=$(fm_pending_reply_get "$rec" schema)
   # shellcheck source=bin/fm-parent-channel-lib.sh
   . "$_FM_PENDING_REPLY_LIB_DIR/fm-parent-channel-lib.sh"
   if fm_parent_channel_destination "$sm_home" "$sm_home/state" >/dev/null 2>&1 \
@@ -1457,7 +1491,7 @@ fm_pending_reply_detect_wrong_home() {  # <state-dir> <corr_id> <secondmate-home
     line_no=0
     while IFS= read -r line || [ -n "$line" ]; do
       line_no=$((line_no + 1))
-      fm_pending_reply_line_resolves "$line" "$corr" || continue
+      fm_pending_reply_line_resolves "$line" "$corr" "$schema" || continue
       sighting_id="$sighting_base:$line_no"
       [ -n "$first" ] || first=$sighting_id
       case ",$sightings," in
@@ -1488,7 +1522,7 @@ fm_pending_reply_detect_wrong_home() {  # <state-dir> <corr_id> <secondmate-home
 # stay evidence, not acknowledgement.
 fm_pending_reply_restatement_copy_same_basename() {  # <state-dir> <corr_id> <secondmate-home>
   local state=$1 corr=$2 sm_home=$3
-  local rec task_id parent_status stranded line
+  local rec task_id parent_status stranded line schema
   rec=$(fm_pending_reply_path "$state" "$corr")
   [ -f "$rec" ] || return 1
   [ -n "$sm_home" ] && [ -d "$sm_home" ] || return 1
@@ -1498,7 +1532,8 @@ fm_pending_reply_restatement_copy_same_basename() {  # <state-dir> <corr_id> <se
   stranded="$sm_home/state/${task_id}.status"
   [ -f "$stranded" ] && [ ! -L "$stranded" ] || return 1
   [ "$stranded" != "$parent_status" ] || return 1
-  line=$(fm_pending_reply_find_resolve_line "$stranded" "$corr")
+  schema=$(fm_pending_reply_get "$rec" schema)
+  line=$(fm_pending_reply_find_resolve_line "$stranded" "$corr" "$schema")
   [ -n "$line" ] || return 1
   # shellcheck source=bin/fm-parent-channel-lib.sh
   . "$_FM_PENDING_REPLY_LIB_DIR/fm-parent-channel-lib.sh"

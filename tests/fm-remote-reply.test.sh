@@ -219,11 +219,19 @@ MENTIONED_CORR=$(fm_pending_reply_create "$PARENT" "$PARENT/state" ios 'save ope
 [ -n "$MENTIONED_CORR" ] || fail "could not create the mentioned pending-reply record"
 fm_pending_reply_mark_delivered "$PARENT/state" "$MENTIONED_CORR" \
   || fail "could not mark the mentioned request delivered"
+LEGACY_CORR=$(fm_pending_reply_create "$PARENT" "$PARENT/state" ios 'finish the earlier audit')
+[ -n "$LEGACY_CORR" ] || fail "could not create the previous-schema request"
+fm_pending_reply_set "$PARENT/state/pending-replies/$LEGACY_CORR" schema fm-pending-reply.v1 \
+  || fail "could not set the previous request schema"
+fm_pending_reply_mark_delivered "$PARENT/state" "$LEGACY_CORR" \
+  || fail "could not mark the previous-schema request delivered"
 {
   printf 'working [key=version-audit]: family --version audit complete (data/reply/report.md)\n'
   printf 'needs-decision [key=rough-cut-version]: implement --version or retire the tool\n'
   printf 'done [corr=%s] [source=retry[corr=%s]]: release chain audited; save request corr=%s still writing\n' \
     "$PENDING_CORR" "$MENTIONED_CORR" "$MENTIONED_CORR"
+  printf 'done [key=audit]: audit complete; save request corr=%s still writing\n' "$MENTIONED_CORR"
+  printf 'done: earlier audit complete (corr=%s) [source=retry[corr=%s]]\n' "$LEGACY_CORR" "$MENTIONED_CORR"
 } >> "$REMOTE/state/parent-replies.status"
 remote_env "$ROOT/bin/fm-procevent.sh" start "$SID" >/dev/null \
   || fail "the mirrored status stream was not captured"
@@ -249,6 +257,8 @@ printf '%s' "$OPEN" | grep -q '^rough-cut-version	needs-decision	' \
   || fail "the correlated answer in the same delta did not settle its pending-reply record"
 [ "$(fm_pending_reply_get "$PARENT/state/pending-replies/$MENTIONED_CORR" phase)" = awaiting_report ] \
   || fail "a mirrored answer to another request settled the request it only mentions"
+[ "$(fm_pending_reply_get "$PARENT/state/pending-replies/$LEGACY_CORR" phase)" = resolved ] \
+  || fail "a mirrored legacy reply must settle the previous-schema request it names"
 pass "a remote mate's new decision folds open exactly as a local mate's does"
 
 # Ingesting the same generation again is idempotent: no duplicated lines and no

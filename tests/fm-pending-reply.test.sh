@@ -791,13 +791,14 @@ test_mentioned_corr_does_not_settle_another_request() {
   b=$(fm_pending_reply_create "$home" "$state" "hibit" "save open work")
   fm_pending_reply_mark_delivered "$state" "$a"
   fm_pending_reply_mark_delivered "$state" "$b"
-  printf 'blocked [corr=%s] corr=%s: conflicting header\n' "$a" "$b" > "$state/hibit.status"
+  printf 'blocked [corr=%s] [corr=%s]: conflicting header\n' "$a" "$b" > "$state/hibit.status"
   if fm_pending_reply_try_resolve "$state" "$a" || fm_pending_reply_try_resolve "$state" "$b"; then
     fail "a reply with conflicting top-level keys must settle neither"
   fi
   {
-    printf 'done [corr=%s] [source=retry[corr=%s]] corr=%s: audit answered; save request corr=%s is still writing\n' \
+    printf 'done [corr=%s] [source=retry[corr=%s]] [corr=%s]: audit answered; save request corr=%s is still writing\n' \
       "$a" "$b" "$a" "$b"
+    printf 'done [key=audit]: audit complete; save request corr=%s is still writing\n' "$b"
     printf 'working: corr=%s queued behind corr=%s\n' "$a" "$b"
     printf 'done [key=audit]: see corr=%s and [corr=%s]\n' "$a" "$b"
   } >> "$state/hibit.status"
@@ -810,6 +811,8 @@ test_mentioned_corr_does_not_settle_another_request() {
   sm_home=$(bind_local_mate "$home" hibit)
   printf 'done [source=retry[corr=%s]] [corr=%s]: stranded answer mentions corr=%s\n' \
     "$b" "$a" "$b" > "$sm_home/state/hibit.status"
+  printf 'done [key=audit]: stranded audit complete; save request corr=%s is still writing\n' \
+    "$b" >> "$sm_home/state/hibit.status"
   fm_pending_reply_detect_wrong_home "$state" "$b" "$sm_home" || fail "wrong-home scan failed"
   rec=$(fm_pending_reply_path "$state" "$b")
   [ "$(fm_pending_reply_get "$rec" wrong_home_hits)" = 0 ] \
@@ -819,7 +822,13 @@ test_mentioned_corr_does_not_settle_another_request() {
     fail "wrong-home repair copied a reply that only mentions B"
   fi
 
-  printf 'blocked: [corr=%s]: still writing the backlog\n' "$b" >> "$state/hibit.status"
+  printf 'blocked: [key=save] [corr=%s]: still writing the backlog (see corr=%s)\n' \
+    "$b" "$a" >> "$sm_home/state/hibit.status"
+  fm_pending_reply_detect_wrong_home "$state" "$b" "$sm_home" || fail "wrong-home rescan failed"
+  [ "$(fm_pending_reply_get "$rec" wrong_home_hits)" = 1 ] \
+    || fail "B's own note-leading reply must count as a wrong-home sighting"
+  fm_pending_reply_restatement_copy_same_basename "$state" "$b" "$sm_home" \
+    || fail "wrong-home repair did not copy B's own reply"
   fm_pending_reply_try_resolve "$state" "$b" || fail "B's own note-leading reply must settle B"
   [ "$(phase_of "$state" "$b")" = resolved ] || fail "B must resolve from its own reply"
   pass "a mentioned correlation never settles another request, and its own reply still does"
@@ -1105,11 +1114,11 @@ test_tick_skips_terminal_and_reuses_target_observation() {
     fm_backend_capture() { fail "native busy observations should not capture"; }
     # shellcheck disable=SC2329
     fm_pending_reply_find_resolve_line() {
-      local status_file=$1 corr=$2 line
+      local status_file=$1 corr=$2 schema=$3 line
       printf '%s\t%s\n' "$status_file" "$corr" >> "$scan_log"
       [ -f "$status_file" ] || return 0
       while IFS= read -r line || [ -n "$line" ]; do
-        fm_pending_reply_line_resolves "$line" "$corr" || continue
+        fm_pending_reply_line_resolves "$line" "$corr" "$schema" || continue
         printf '%s' "$line"
         return 0
       done < "$status_file"
@@ -1834,11 +1843,24 @@ test_late_legacy_records_reconcile_and_escalate() {
   replied=$(FM_PENDING_REPLY_DIR_OVERRIDE="$staging" \
     fm_pending_reply_create "$home" "$state" mate "late correlated reply")
   FM_PENDING_REPLY_DIR_OVERRIDE="$staging" \
-    fm_pending_reply_mark_delivered "$state" "$replied" || fail "late reply delivery setup failed"
-  printf 'done: audit complete (corr=%s)\n' "$replied" > "$state/mate.status"
+  fm_pending_reply_mark_delivered "$state" "$replied" || fail "late reply delivery setup failed"
+  fm_pending_reply_set "$staging/$replied" schema fm-pending-reply.v1 \
+    || fail "late reply must use a previous-schema request"
+  printf 'done [source=retry: [corr=%s] still writing]: unrelated audit complete\n' \
+    "$replied" > "$state/mate.status"
+  if FM_PENDING_REPLY_DIR_OVERRIDE="$staging" fm_pending_reply_try_resolve "$state" "$replied"; then
+    fail "a nested correlation must not settle a previous-schema request"
+  fi
 
   escalated=$(FM_PENDING_REPLY_DIR_OVERRIDE="$staging" \
     fm_pending_reply_create "$home" "$state" mate "late missed request")
+  printf 'working: audit request corr=%s depends on corr=%s\n' \
+    "$replied" "$escalated" >> "$state/mate.status"
+  if FM_PENDING_REPLY_DIR_OVERRIDE="$staging" fm_pending_reply_try_resolve "$state" "$replied"; then
+    fail "an ambiguous legacy reply must leave the request pending"
+  fi
+  printf 'done: audit complete (corr=%s) [source=retry[corr=%s]]\n' \
+    "$replied" "$escalated" >> "$state/mate.status"
   FM_PENDING_REPLY_DIR_OVERRIDE="$staging" \
     fm_pending_reply_mark_delivered "$state" "$escalated" || fail "late escalation delivery setup failed"
   FM_PENDING_REPLY_DIR_OVERRIDE="$staging" \
