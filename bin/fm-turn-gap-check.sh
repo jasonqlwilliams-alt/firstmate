@@ -80,7 +80,7 @@ turn_start() {
     [ "$FM_AUTOARM_OUTCOME" = rewake ] && [ "$FM_AUTOARM_SESSION" = "$FM_SESSION_LOCK_PID" ] \
       && [ "$FM_AUTOARM_SESSION_GENERATION" = "$FM_SESSION_LOCK_GENERATION" ] || return 1
     started=$FM_AUTOARM_UPDATED_AT
-    cache_start=1
+    [ -e "$ALERTED" ] || cache_start=1
   fi
   case "$started" in ''|*[!0-9]*|?????????????*) return 1 ;; esac
   started_at=$started

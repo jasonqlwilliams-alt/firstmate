@@ -355,6 +355,9 @@ test_turn_start_write_failure_notifies() {
   printf '%s\n' "$out" | jq -e '.systemMessage | contains("Could not record the watcher-gap turn start")' >/dev/null \
     || fail "the gap notice must include the failed cache write"
   assert_gap_log_entry "$dir/home/state/turn-gap.log" "$rewake_at" 60 60 check
+  assert_hook_silent "$dir" PreToolUse FM_TEST_NOW="$((rewake_at + 61))"
+  assert_hook_silent "$dir" UserPromptSubmit FM_TEST_NOW="$((rewake_at + 62))"
+  [ "$(wc -l < "$dir/home/state/turn-gap.log")" -eq 1 ] || fail "the claimed turn must log only one gap"
   pass "turn-start write failures notify without blocking or discarding a known overdue rewake"
 }
 
