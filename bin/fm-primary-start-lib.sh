@@ -344,12 +344,8 @@ primary_finish_pending_name() {
   terminal=$(fm_meta_get "$receipt" terminal)
   note=$(fm_meta_get "$receipt" handoff_note)
   if ! rename_output=$(primary_cli agent rename "$PRIMARY_PANE" helm 2>&1); then
-    if [ -z "$note" ] || ! jq -e '.error.code == "agent_name_taken"' <<< "$rename_output" >/dev/null; then
-      [ -z "$rename_output" ] || printf '%s\n' "$rename_output" >&2
-      primary_die "primary was detected but naming failed; retry start to finish naming"
-    fi
-    # A refused fresh session can keep its display name through opt-out.
-    printf 'primary-start: name helm is already used; the new primary is in pane %s\n' "$PRIMARY_PANE" >&2
+    [ -z "$rename_output" ] || printf '%s\n' "$rename_output" >&2
+    primary_die "primary was detected but naming failed; retry start to finish naming"
   fi
   primary_record launched "$terminal" "$note" "$(fm_meta_get "$receipt" herdr_bin)"
 }

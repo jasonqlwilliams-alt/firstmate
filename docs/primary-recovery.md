@@ -86,6 +86,7 @@ Check the [quota backup compatibility rule](backup-helm.md#arm) and enable the [
 2. From an operator terminal, use the [start command](#start) with the same `--brief <id>`.
    It launches a new Claude session without restoring a transcript.
    The digest supplies the private note's path only during full startup by the bound lock owner.
+   Compaction can replay the handoff pointer if initial startup emitted it but did not publish its completion record.
    If the note becomes unavailable after lock acquisition, follow the durable records in the digest.
    The note captures in-flight work, open holds with their owners, workers and their recorded panes, open decision events and their source paths, and unacknowledged wakes.
    Use the startup digest for the persistent secondmate inventory.
@@ -100,6 +101,7 @@ If preparation reports an unsettled prior launch, retry `start` without a brief 
 The outgoing process must exit before the successor can claim the lock.
 The lock continues to name the outgoing PID until the bound successor publishes its own PID and process start token through the home's existing lock writer.
 With the flag enabled, only a verified Claude process in the Herdr terminal recorded for the prepared handoff can take ownership, including after an interrupted publication.
+If publication stops between writing the start token and PID and the predecessor's PID is reused, a retry can temporarily mistake the unrelated harness for the outgoing owner and refuse takeover.
 The recorded Herdr client must remain available for that ownership check.
 The [Claude Stop hooks](turnend-guard.md#harness-integrations) follow the new owner, and the successor uses the usual inbox and wake-drain procedures.
 
@@ -110,8 +112,7 @@ If a submitted fresh launch arrives after the flag is removed, its recorded hand
 The resumed Claude takes the lock through the normal startup path.
 Use the [session launcher](configuration.md#launch-bound-session-ownership-configsession-lock-owner) to run the resume command if the home uses launch-bound ownership.
 Exit any read-only fresh Claude left by rollback before preparing or launching another brief, because replacing its receipt can leave the old pane outside the fresh-launch checks.
-If a refused fresh pane stays open, readiness uses the verified lock owner, and a later start with `--brief` uses the selected handoff.
-If the old pane still holds the display name `helm`, use the pane ID printed by the fresh launch.
+If a refused fresh pane stays open, readiness uses the verified lock owner.
 The handoff files require no migration and can stay in place.
 
 ## Ownership boundaries

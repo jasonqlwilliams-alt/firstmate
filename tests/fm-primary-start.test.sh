@@ -1168,13 +1168,18 @@ successor_pid=$!
 export FM_PRIMARY_TEST_SUCCESSOR_PID=$successor_pid
 lock_as "$successor_pid" >/dev/null || fail 'the resumed session could not take the lock'
 FM_PRIMARY_TEST_PID="$successor_pid" initialize_primary
+resumed_pane="{\"pane_id\":\"w1:p2\",\"workspace_id\":\"w1\",\"tab_id\":\"w1:t2\",\"terminal_id\":\"resumed\",\"cwd\":\"$HOME_FIXTURE\",\"active\":true,\"process_pid\":$successor_pid}"
 world "panes=[{\"pane_id\":\"w1:p1\",\"workspace_id\":\"w1\",\"tab_id\":\"w1:t1\",\"terminal_id\":\"term-1\",\"cwd\":\"$HOME_FIXTURE\",\"active\":true,\"agent_name\":\"helm\",\"process_pid\":$FM_PRIMARY_TEST_RIVAL_PID},
-              {\"pane_id\":\"w1:p2\",\"workspace_id\":\"w1\",\"tab_id\":\"w1:t2\",\"terminal_id\":\"resumed\",\"cwd\":\"$HOME_FIXTURE\",\"active\":true,\"process_pid\":$successor_pid}]"
+              $resumed_pane]"
 capture ready
 expect_rc 0
 contains 'pane=w1:p2'
 pass 'readiness selects the resumed owner with the refused launch still open'
 
+kill "$FM_PRIMARY_TEST_RIVAL_PID"
+wait "$FM_PRIMARY_TEST_RIVAL_PID" 2>/dev/null || true
+FM_PRIMARY_TEST_RIVAL_PID=''
+world "panes=[$resumed_pane]"
 : > "$HOME_FIXTURE/config/fresh-session-per-brief"
 OUT=$(TASKS_AXI_BACKEND=markdown FM_PRIMARY_TEST_LOCK_CLAIMANT="$successor_pid" "$BIN" prepare-fresh \
   --home "$HOME_FIXTURE" --brief after-rollback --checkpoint "$HOME_FIXTURE/checkpoint.json") \
@@ -1186,20 +1191,16 @@ successor_pid=''
 sleep 240 &
 live_primary_pid=$!
 export FM_PRIMARY_TEST_PID=$live_primary_pid
-world "launch_pid=$live_primary_pid"
+world 'panes=[]' "launch_pid=$live_primary_pid"
 capture start --brief after-rollback
 expect_rc 0
-contains 'pane=w1:p3'
-contains 'name helm is already used; the new primary is in pane w1:p3'
+contains 'pane=w2:p1'
 grep -Fxq "handoff_note=$next_note" "$state/.primary-start" || fail 'start returned the prior brief instead of launching the prepared one'
-grep -Fxq 'phase=launched' "$state/.primary-start" || fail 'the name collision left the new launch unsettled'
+grep -Fxq 'phase=launched' "$state/.primary-start" || fail 'the next launch did not finish naming'
 kill "$live_primary_pid"
 wait "$live_primary_pid" 2>/dev/null || true
 live_primary_pid=''
-kill "$FM_PRIMARY_TEST_RIVAL_PID"
-wait "$FM_PRIMARY_TEST_RIVAL_PID" 2>/dev/null || true
-FM_PRIMARY_TEST_RIVAL_PID=''
-pass 'a different brief launches while the previous refused pane remains open'
+pass 'a different brief launches after the previous refused pane closes'
 
 reset_world
 sleep 240 &
