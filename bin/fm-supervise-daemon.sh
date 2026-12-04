@@ -1467,7 +1467,7 @@ handle_wake() {  # <reason> <state>
   distilled=${decision#*|}
   [ "$kind" = signal ] && sync_pause_markers_from_signal "$state" "$arg"
   if [ "$kind" = stale ] && [ "$action" = escalate ]; then
-    [ -n "$task" ] || task=$(stale_owner_task "$arg" "$state")
+    [ -n "${task:-}" ] || task=$(stale_owner_task "$arg" "$state")
     last=$(last_status_line "$state/$task.status")
     reconcile_pause_tracking "$arg" "$state" "$last" "$task"
   fi

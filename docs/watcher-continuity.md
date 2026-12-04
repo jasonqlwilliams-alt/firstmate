@@ -111,6 +111,8 @@ An Orca terminal can survive after its recorded handle goes stale.
 
 On Herdr and Zellij, the watcher ties each saved pane hash to the task record and endpoint incarnation that supplied it.
 A capture for a different task or incarnation starts a fresh stale check even when the screen contents are identical.
+Where the away daemon runs, it judges an ordinary stale wake on a pane that several task records name by the one record whose recorded terminal identity matches the live endpoint, and rechecks each daemon stale or pause timer against the task record that owns it.
+When no single record verifies, it falls back to the first record that names the pane.
 On upgrade, an older hash without that identity also starts a fresh check and can repeat a reminder once if the watcher cannot tie the saved reminder to the currently verified task.
 
 The report is keyed to the task record's backend, target, and spawn generation, so a relaunch can report a fresh loss even when it reuses the target.
