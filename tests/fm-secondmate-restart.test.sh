@@ -1655,8 +1655,15 @@ SH
         || fail "the partial receipt fixture must end before a newline"
     fi
     expect_code 3 "$rc" "$mode save evidence must not release the restart"$'\n'"$out"
-    assert_contains "$out" 'stopped: sm1: its answer did not confirm that its open work is saved' \
-      "$mode save evidence must be reported as unclear"
+    if [ "$mode" = scan-error ]; then
+      assert_contains "$out" 'stopped: sm1: Firstmate could not read the evidence of whether its open work is saved' \
+        "a failed status scan must be reported as unreadable evidence, not as the mate's answer"
+      assert_not_contains "$out" 'its answer did not confirm' \
+        "a failed status scan must not claim an answer was observed"
+    else
+      assert_contains "$out" 'stopped: sm1: its answer did not confirm that its open work is saved' \
+        "$mode save evidence must be reported as unclear"
+    fi
     assert_contains "$out" "$expected" "the pass must report why $mode save evidence was inconclusive"
     ! grep -Eq '^/(exit|quit)$' "$dir/fake/literal" \
       || fail "$mode save evidence sent an exit command"

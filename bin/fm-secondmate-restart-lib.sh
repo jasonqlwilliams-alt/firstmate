@@ -44,7 +44,7 @@ fm_secondmate_persist_request() {  # <running-harness>
 }
 
 # Read the persist answers on <corr_id>'s parent channel. Publishes:
-#   FM_SECONDMATE_PERSIST_OUTCOME  saved|not-saved|unclear
+#   FM_SECONDMATE_PERSIST_OUTCOME  saved|not-saved|unclear|unreadable
 #   FM_SECONDMATE_PERSIST_NOTE     an explanation of the outcome, if available
 #   FM_SECONDMATE_PERSIST_QUIET_SIGNATURE  the status file signature and any
 #                                  committed remote cursor taken before
@@ -58,6 +58,7 @@ fm_secondmate_persist_request() {  # <running-harness>
 # scan for the same request vetoes the receipt.
 # blocked, failed, and needs-decision are the status vocabulary's negative
 # verbs. Other matched replies are unclear and also stop the restart.
+# A failed status scan leaves the save evidence unreadable and stops the restart.
 # Local and remote replies follow the same verdict rules.
 FM_SECONDMATE_PERSIST_OUTCOME=""
 FM_SECONDMATE_PERSIST_NOTE=""
@@ -100,7 +101,7 @@ fm_secondmate_persist_outcome() {  # <state-dir> <corr_id> [quiet-signature] [lo
       { grep -aF -e "corr=$corr" || [ "$?" -eq 1 ]; } |
       LC_ALL=C tr '\000' '?'
   ); then
-    FM_SECONDMATE_PERSIST_OUTCOME=unclear
+    FM_SECONDMATE_PERSIST_OUTCOME=unreadable
     FM_SECONDMATE_PERSIST_NOTE="the parent status scan failed"
     return 0
   fi

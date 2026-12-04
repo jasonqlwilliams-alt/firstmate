@@ -88,7 +88,7 @@
 #
 # Output: one restarted:, nudged:, unreached:, or stopped: line per mate,
 # followed by a summary: line. The stopped: outcome reports a negative or
-# unclear save outcome.
+# unclear save outcome, or that the save evidence could not be read.
 #
 # Exit status: 0 every named mate restarted; 3 at least one was nudged, left
 # unreached, or stopped and every mate was still accounted for; 1 the input
@@ -233,6 +233,8 @@ release_or_stop() {  # <array-index> [full]
   fi
   if [ "$FM_SECONDMATE_PERSIST_OUTCOME" = not-saved ]; then
     why="it answered that its open work is not saved"
+  elif [ "$FM_SECONDMATE_PERSIST_OUTCOME" = unreadable ]; then
+    why="Firstmate could not read the evidence of whether its open work is saved"
   else
     why="its answer did not confirm that its open work is saved"
   fi
