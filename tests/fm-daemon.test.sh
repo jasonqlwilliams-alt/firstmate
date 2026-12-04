@@ -905,6 +905,75 @@ test_queued_stale_does_not_start_tracking_replacement() {
   pass "a queued stale wake leaves the replacement's timer untouched after Herdr pane reuse"
 }
 
+# Two task records name one Herdr pane: the earlier record's terminal is gone
+# and a later worker owns the pane now. Only the recorded terminal identity
+# says which record the live pane belongs to. The stub matches a record whose
+# recorded terminal is "live", like a real pane read would.
+stub_herdr_live_terminal() {
+  fm_backend_source herdr || fail "could not load the Herdr backend"
+  fm_backend_herdr_task_identity_state() {
+    if [ "$(fm_meta_get "${FM_BACKEND_HERDR_ENDPOINT_META:-}" herdr_terminal_id)" = live ]; then
+      printf 'match'
+    else
+      printf 'mismatch'
+    fi
+  }
+}
+
+test_away_stale_wake_judges_the_pane_owner_on_a_shared_pane() {
+  local dir state win=shared:w1:p2 order gone live
+  dir=$(make_supercase away-stale-shared-pane)
+  for order in gone-first live-first; do
+    state="$dir/$order"; mkdir "$state"
+    case "$order" in
+      gone-first) gone=a-gone; live=z-live ;;
+      live-first) gone=z-gone; live=a-live ;;
+    esac
+    fm_write_meta "$state/$gone.meta" "window=$win" backend=herdr kind=ship herdr_terminal_id=old
+    fm_write_meta "$state/$live.meta" "window=$win" backend=herdr kind=ship herdr_terminal_id=live
+    printf 'paused: waiting on the vendor\n' > "$state/$gone.status"
+    printf 'working: implementing\n' > "$state/$live.status"
+    (
+      stub_herdr_live_terminal
+      FM_STATE_OVERRIDE="$state" handle_wake "stale: $win" "$state"
+    ) || fail "$order: could not handle the stale wake"
+    assert_present "$state/.subsuper-stale-$live" "$order: the stale wake did not start the pane owner's wedge timer"
+    assert_absent "$state/.subsuper-paused-$gone" "$order: the stale wake judged the pane by the other record's declared wait"
+    assert_absent "$state/.subsuper-stale-$gone" "$order: the stale wake started a timer for a record that no longer owns the pane"
+  done
+  pass "an away stale wake on a shared Herdr pane judges the record whose recorded terminal owns it"
+}
+
+test_away_stale_recheck_judges_the_marked_record_on_a_shared_pane() {
+  local dir state win=shared:w1:p3 order gone live
+  dir=$(make_supercase away-stale-recheck-shared-pane)
+  for order in gone-first live-first; do
+    state="$dir/$order"; mkdir "$state"
+    case "$order" in
+      gone-first) gone=a-gone; live=z-live ;;
+      live-first) gone=z-gone; live=a-live ;;
+    esac
+    fm_write_meta "$state/$gone.meta" "window=$win" backend=herdr kind=ship herdr_terminal_id=old
+    fm_write_meta "$state/$live.meta" "window=$win" backend=herdr kind=ship herdr_terminal_id=live harness=claude
+    printf 'paused: waiting on the vendor\n' > "$state/$gone.status"
+    printf 'working: implementing\n' > "$state/$live.status"
+    echo $(( $(date +%s) - 500 )) > "$state/.subsuper-stale-$live"
+    (
+      stub_herdr_live_terminal
+      fm_backend_capture() {
+        [ "${FM_BACKEND_HERDR_ENDPOINT_META:-}" = "$state/$live.meta" ] || return 1
+        printf 'idle prompt\n'
+      }
+      fm_backend_busy_state() { printf 'idle'; }
+      FM_STATE_OVERRIDE="$state" FM_STALE_ESCALATE_SECS=240 housekeeping "$state"
+    ) || fail "$order: housekeeping failed"
+    grep -Fq "possible wedge" "$state/.subsuper-escalations" 2>/dev/null \
+      || fail "$order: the persisted stale was judged by the other record and never escalated"
+    assert_absent "$state/.subsuper-stale-$live" "$order: the escalated wedge kept its persistence timer"
+  done
+  pass "the away stale persistence recheck judges the record that owns its timer on a shared Herdr pane"
+}
+
 test_handle_wake_paused_signal_records_pause_marker() {
   local dir state key win
   dir=$(make_supercase handle-paused-signal)
@@ -2905,6 +2974,8 @@ test_stale_captain_held_classifies_pause
 test_handle_wake_paused_records_pause_marker
 test_named_endpoint_loss_preserves_the_live_tasks_tracking
 (test_queued_stale_does_not_start_tracking_replacement) || exit 1
+(test_away_stale_wake_judges_the_pane_owner_on_a_shared_pane) || exit 1
+(test_away_stale_recheck_judges_the_marked_record_on_a_shared_pane) || exit 1
 test_handle_wake_paused_signal_records_pause_marker
 test_handle_wake_terminal_signal_clears_pause_tracking
 test_housekeeping_migrates_watcher_pause_marker
