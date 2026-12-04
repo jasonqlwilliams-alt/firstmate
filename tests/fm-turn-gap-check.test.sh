@@ -266,18 +266,29 @@ SH
     if [ "$variable" = FM_ROOT_OVERRIDE ]; then
       {
         IFS= read -r -d '' native_home && IFS= read -r -d '' native_root && IFS= read -r -d '' native_state
-      } < <(python3 "$ROOT/bin/fm-process-path.py" --null "$WATCHER_PID" FM_HOME FM_ROOT_OVERRIDE FM_STATE_OVERRIDE) \
-        || fail "the native reader must return one value per requested variable"
+      } < <(python3 "$ROOT/bin/fm-process-path.py" --watcher-environment "$WATCHER_PID") \
+        || fail "the native reader must return three watcher path fields"
       [ -z "$native_home" ] && [ "$native_root" = "$home" ] && [ -z "$native_state" ] \
         || fail "the native reader must preserve the complete root path and empty fields"
+      if python3 "$ROOT/bin/fm-process-path.py" --watcher-environment "$WATCHER_PID" WATCHER_GATE >/dev/null 2>&1; then
+        fail "the watcher environment mode must reject caller-selected fields"
+      fi
+      out=$(python3 "$ROOT/bin/fm-process-path.py" "$WATCHER_PID" WATCHER_GATE) \
+        || fail "the existing single-field mode must still read explicit names"
+      [ "$out" = "$gate" ] || fail "the single-field mode must return the requested value"
     fi
     start_turn "$dir" 120 FM_HOME="$home" FM_STATE_OVERRIDE="$state"
-    out=$(run_hook "$dir" PreToolUse FM_HOME="$home" FM_STATE_OVERRIDE="$state")
+    out=$(run_hook "$dir" PreToolUse FM_HOME="$home" FM_STATE_OVERRIDE="$state") \
+      || fail "the supervised checkpoint must remain nonblocking"
     [ -z "$out" ] || fail "the watcher must supervise the full path from $variable"
     start_turn "$dir" 120
     assert_notice "$(run_hook "$dir" Stop)"
     kill "$WATCHER_PID" && wait "$WATCHER_PID" 2>/dev/null
     PIDS=()
+    out=$(run_hook "$dir" PreToolUse FM_HOME="$home" FM_STATE_OVERRIDE="$state") \
+      || fail "the unsupervised checkpoint must remain nonblocking"
+    assert_notice "$out"
+    [ -s "$state/turn-gap.log" ] || fail "the event must be logged in the same overridden state"
   done
   pass "watcher supervision matches complete home, root fallback, and state paths"
 }

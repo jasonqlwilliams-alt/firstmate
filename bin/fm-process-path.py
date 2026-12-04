@@ -99,17 +99,20 @@ def process_path(pid):
 
 
 def main(argv):
-    if len(argv) >= 4 and argv[1] == "--null":
+    if len(argv) == 3 and argv[1] == "--watcher-environment":
         try:
             entries = process_environment(int(argv[2]))
-            values = [environment_value(entries, name, optional=True) for name in argv[3:]]
+            values = [
+                environment_value(entries, name, optional=True)
+                for name in ("FM_HOME", "FM_ROOT_OVERRIDE", "FM_STATE_OVERRIDE")
+            ]
         except (OSError, ValueError) as error:
             print(f"error: cannot read process environment: {error}", file=sys.stderr)
             return 1
         sys.stdout.buffer.write(b"\0".join(values) + b"\0")
         return 0
     if len(argv) not in (2, 3):
-        print("usage: fm-process-path.py <pid> [NAME] | --null <pid> NAME...", file=sys.stderr)
+        print("usage: fm-process-path.py <pid> [NAME] | --watcher-environment <pid>", file=sys.stderr)
         return 2
     name = argv[2] if len(argv) == 3 else "PATH"
     try:

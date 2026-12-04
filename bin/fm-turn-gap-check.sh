@@ -6,6 +6,8 @@
 # final check. Stop retires the start and resets the once-per-turn alert claim.
 # The Stop fallback can miss a gap if auto-arm replaces the ledger or starts
 # a watcher before the check runs.
+# An Escape interrupt without a closing hook can leave the clock and alert
+# claim in effect for the next prompt.
 #
 # FM_TURN_GAP_GRACE defaults to 600 seconds. FM_TURN_GAP_LOG selects the
 # append-only stop log and defaults to state/turn-gap.log.
@@ -111,7 +113,7 @@ watcher_process_running() {
     elif [ "$_FM_UNAME" = Darwin ]; then
       {
         IFS= read -r -d '' home && IFS= read -r -d '' root_override && IFS= read -r -d '' state
-      } < <(python3 "$SCRIPT_DIR/fm-process-path.py" --null "$pid" FM_HOME FM_ROOT_OVERRIDE FM_STATE_OVERRIDE 2>/dev/null) || continue
+      } < <(python3 "$SCRIPT_DIR/fm-process-path.py" --watcher-environment "$pid" 2>/dev/null) || continue
       root=${root_override:-$root}
     else
       continue
