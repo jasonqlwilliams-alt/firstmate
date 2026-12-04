@@ -82,6 +82,7 @@ Check the [quota backup compatibility rule](backup-helm.md#arm) and enable the [
 1. Within the current lock-owning Claude, persist a JSON checkpoint with the brief's goal, current state, evidence paths, exact next action, fences, and any dated decisions.
    The `prepare-fresh` help describes the fields.
    Run `bin/fm-primary-start.sh prepare-fresh --home <absolute-home> --brief <id> --checkpoint <json-file>`.
+   If the wake queue mutex disappears during inspection, preparation can refuse, and you can retry after the queue settles.
    Keep the printed note path and finish the outgoing session normally after preparation succeeds.
 2. From an operator terminal, use the [start command](#start) with the same `--brief <id>`.
    It launches a new Claude session without restoring a transcript.
