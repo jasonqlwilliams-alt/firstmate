@@ -766,10 +766,12 @@ test_stale_terminal_escalates() {
   printf 'done: ready in branch fm/t1\n' > "$state/fin-t5.status"
   out=$(FM_STATE_OVERRIDE="$state" classify_stale "sess:fm-fin-t5" "$state")
   case "$out" in escalate\|*) ;; *) fail "terminal stale did not escalate: $out" ;; esac
-  fm_write_meta "$state/herdr-t5.meta" "window=default:w1:p2" "backend=herdr"
+  fm_write_meta "$state/herdr-t5.meta" "window=default:w1:p2" backend=herdr herdr_terminal_id=live
   printf 'done: ready in branch fm/herdr\n' > "$state/herdr-t5.status"
-  out=$(FM_STATE_OVERRIDE="$state" classify_stale "default:w1:p2" "$state")
-  case "$out" in escalate\|*) ;; *) fail "terminal herdr stale did not escalate through metadata: $out" ;; esac
+  out=$(stub_herdr_live_terminal; FM_STATE_OVERRIDE="$state" classify_stale "default:w1:p2" "$state")
+  case "$out" in escalate\|*"done: ready in branch fm/herdr") ;;
+    *) fail "terminal Herdr stale did not escalate the verified owner's status: $out" ;;
+  esac
   pass "stale + terminal status escalates immediately"
 }
 
@@ -972,6 +974,41 @@ test_away_stale_wake_surfaces_when_shared_owner_is_unreadable() {
   pass "an unreadable shared Herdr or Zellij pane surfaces without assigning a task"
 }
 
+test_queued_stale_surfaces_after_owner_relaunches_elsewhere() {
+  local dir state backend old_win new_win digest
+  dir=$(make_supercase queued-stale-owner-relaunched)
+  for backend in herdr zellij; do
+    state="$dir/$backend"; mkdir "$state"
+    case "$backend" in
+      herdr) old_win=shared:w1:p2; new_win=shared:w1:p3 ;;
+      zellij) old_win=shared:2; new_win=shared:3 ;;
+    esac
+    fm_write_meta "$state/a-retired.meta" "window=$old_win" "backend=$backend" herdr_terminal_id=old
+    fm_write_meta "$state/z-worker.meta" "window=$old_win" "backend=$backend" herdr_terminal_id=before
+    printf 'paused: waiting on the vendor\n' > "$state/a-retired.status"
+    append_wake "$state" stale "$old_win" "stale: $old_win" || fail "$backend: could not queue the stale wake"
+    fm_write_meta "$state/z-worker.meta" "window=$new_win" "backend=$backend" herdr_terminal_id=after
+    (
+      export PATH="$dir/fakebin:$PATH" FM_HOME="$dir" FM_STATE_OVERRIDE="$state" FM_ESCALATE_BATCH_SECS=999
+      fm_backend_source "$backend" || fail "could not load the $backend backend"
+      fm_backend_herdr_task_identity_state() {
+        if [ "$1" = "$old_win" ]; then printf 'mismatch'; else printf 'match'; fi
+      }
+      fm_backend_zellij_tab_for_pane() {
+        [ "$2" = 3 ] && printf '7'
+      }
+      fm_backend_zellij_tab_matches_label() { [ "$2" = 7 ] && [ "$3" = fm-z-worker ]; }
+      handle_durable_wakes fallback "$state" || fail "$backend: could not drain the stale wake"
+      handle_wake "stale: $new_win" "$state" || fail "$backend: could not handle the new pane's wake"
+    ) || fail "$backend: stale wake handling failed"
+    digest=$(cat "$state/.subsuper-escalations" 2>/dev/null || true)
+    [ "$digest" = "$old_win (task owner unverified)" ] || fail "$backend: expected only the retired pane to surface, got '$digest'"
+    assert_absent "$state/.subsuper-paused-a-retired" "$backend: the retired record suppressed the stale wake"
+    assert_present "$state/.subsuper-stale-z-worker" "$backend: the new pane did not track its verified owner"
+  done
+  pass "a queued stale wake surfaces after its owner relaunches on another pane"
+}
+
 test_away_stale_wake_judges_the_pane_owner_on_a_shared_pane() {
   local dir state win=shared:w1:p2 order gone live
   dir=$(make_supercase away-stale-shared-pane)
@@ -1027,19 +1064,24 @@ test_away_stale_recheck_judges_the_marked_record_on_a_shared_pane() {
 }
 
 test_away_rechecks_leave_aliased_timers_alone() {
-  local dir state win=shared:w1:p3
+  local dir state win=shared:w1:p3 started
   dir=$(make_supercase away-stale-marker-alias)
   state="$dir/state"
   fm_write_meta "$state/worker.old.meta" "window=$win" backend=herdr herdr_terminal_id=old
   fm_write_meta "$state/worker_old.meta" "window=$win" backend=herdr herdr_terminal_id=live
   printf 'working: implementing\n' > "$state/worker_old.status"
-  printf '1\n' > "$state/.subsuper-stale-worker_old"
+  (
+    stub_herdr_live_terminal
+    handle_wake "stale: $win" "$state" || fail "could not handle the first stale wake"
+  ) || fail "the verified worker's stale wake failed"
+  [ -s "$state/.subsuper-stale-worker_old" ] || fail "the first stale wake did not start a timer"
+  started=$(cat "$state/.subsuper-stale-worker_old")
   fm_backend_capture() {
     [ "${FM_BACKEND_HERDR_ENDPOINT_META:-}" = "$state/worker_old.meta" ] || return 1
     printf 'idle prompt\n'
   }
   FM_HEARTBEAT_SCAN_SECS=999999 FM_STALE_ESCALATE_SECS=0 housekeeping "$state"
-  [ "$(cat "$state/.subsuper-stale-worker_old")" = 1 ] || fail "the stale recheck changed an ambiguous timer"
+  [ "$(cat "$state/.subsuper-stale-worker_old")" = "$started" ] || fail "the stale recheck changed an ambiguous timer"
 
   printf 'paused: waiting on the vendor\n' > "$state/worker_old.status"
   printf '2\n' > "$state/.subsuper-paused-worker_old"
@@ -1047,7 +1089,7 @@ test_away_rechecks_leave_aliased_timers_alone() {
   FM_HEARTBEAT_SCAN_SECS=999999 FM_PAUSE_RESURFACE_SECS=0 housekeeping "$state"
   [ "$(cat "$state/.subsuper-paused-worker_old")" = 2 ] || fail "the pause recheck changed an ambiguous timer"
   [ "$(cat "$state/.subsuper-pause-until-due-worker_old")" = 3 ] || fail "the pause recheck cleared an ambiguous due marker"
-  [ "$(cat "$state/.subsuper-stale-worker_old")" = 1 ] || fail "pause reconciliation changed an ambiguous stale timer"
+  [ "$(cat "$state/.subsuper-stale-worker_old")" = "$started" ] || fail "pause reconciliation changed an ambiguous stale timer"
   [ ! -s "$state/.subsuper-escalations" ] || fail "a recheck escalated an ambiguous timer"
   pass "stale and pause rechecks leave colliding task markers untouched"
 }
@@ -3054,6 +3096,7 @@ test_named_endpoint_loss_preserves_the_live_tasks_tracking
 (test_unnamed_endpoint_loss_leaves_replacement_tracking) || exit 1
 (test_queued_stale_uses_verified_owner_at_drain_time) || exit 1
 (test_away_stale_wake_surfaces_when_shared_owner_is_unreadable) || exit 1
+(test_queued_stale_surfaces_after_owner_relaunches_elsewhere) || exit 1
 (test_away_stale_wake_judges_the_pane_owner_on_a_shared_pane) || exit 1
 (test_away_stale_recheck_judges_the_marked_record_on_a_shared_pane) || exit 1
 (test_away_rechecks_leave_aliased_timers_alone) || exit 1

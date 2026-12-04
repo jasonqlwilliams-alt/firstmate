@@ -489,31 +489,36 @@ _stale_key() { printf '%s' "$1" | tr ':/.' '___'; }
 # A Herdr or Zellij target can stay named by several task records after pane
 # reuse. Among those, the one record whose recorded terminal identity matches
 # the live endpoint (the same per-record check the watcher's loss path uses)
-# owns the pane. A target named by one record or a non-reusable backend keeps
-# the recorded-window lookup.
+# owns the pane.
 stale_owner_task() {  # <window> <state>
-  local win=$1 state=$2 meta task backend owner='' verified=0
-  local -a candidates=()
+  local win=$1 state=$2 meta task backend recorded='' owner='' needs_verification=0
   for meta in "$state"/*.meta; do
     [ -f "$meta" ] || continue
-    case "$(fm_backend_of_meta "$meta")" in herdr|zellij) ;; *) continue ;; esac
     [ "$(fm_backend_target_of_meta "$meta")" = "$win" ] || continue
-    candidates+=("$meta")
+    task=${meta##*/}; task=${task%.meta}
+    backend=$(fm_backend_of_meta "$meta")
+    case "$backend" in
+      herdr|zellij)
+        needs_verification=1
+        [ "$(FM_BACKEND_HERDR_ENDPOINT_META="$meta" \
+          fm_backend_endpoint_state "$backend" "$win" "fm-$task" 2>/dev/null)" = present ] || continue
+        [ -z "$owner" ] || return 1
+        owner=$task
+        ;;
+      *) [ -n "$recorded" ] || recorded=$task ;;
+    esac
   done
-  if [ "${#candidates[@]}" -ge 2 ]; then
-    for meta in "${candidates[@]}"; do
-      task=${meta##*/}; task=${task%.meta}
-      backend=$(fm_backend_of_meta "$meta")
-      [ "$(FM_BACKEND_HERDR_ENDPOINT_META="$meta" \
-        fm_backend_endpoint_state "$backend" "$win" "fm-$task" 2>/dev/null)" = present ] || continue
-      owner=$task
-      verified=$((verified + 1))
-    done
-    [ "$verified" -eq 1 ] || return 1
+  if [ "$needs_verification" -eq 1 ]; then
+    [ -n "$owner" ] || return 1
     printf '%s' "$owner"
-    return 0
+  elif [ -n "$recorded" ]; then
+    printf '%s' "$recorded"
+  else
+    case "$win" in
+      *:fm-?*) printf '%s' "${win##*:fm-}" ;;
+      *) return 1 ;;
+    esac
   fi
-  window_to_task "$win" "$state"
 }
 
 stale_marker_task() {  # <key> <state>
@@ -526,14 +531,6 @@ stale_marker_task() {  # <key> <state>
     owner=$task
   done
   printf '%s' "$owner"
-}
-
-stale_task_key() {  # <task> <state>
-  local task=$1 state=$2 key owner
-  key=$(_stale_key "$task")
-  owner=$(stale_marker_task "$key" "$state") || return 1
-  [ -z "$owner" ] || [ "$owner" = "$task" ] || return 1
-  printf '%s' "$key"
 }
 
 # stale_marker_owner: "<task>\t<target>" for a task-derived marker key.
@@ -551,14 +548,14 @@ stale_marker_owner() {  # <key> <state>
 
 stale_marker_record() {  # <task> <state> - create if absent
   local task=$1 state=$2 key marker
-  key=$(stale_task_key "$task" "$state") || return 0
+  key=$(_stale_key "$task")
   marker="$state/.subsuper-stale-$key"
   [ -e "$marker" ] || _now > "$marker"
 }
 
 stale_marker_remove() {  # <task> <state>
   local task=$1 state=$2 key
-  key=$(stale_task_key "$task" "$state") || return 0
+  key=$(_stale_key "$task")
   rm -f "$state/.subsuper-stale-$key"
 }
 
@@ -567,20 +564,20 @@ stale_marker_remove() {  # <task> <state>
 # create-if-absent so pane redraws cannot reset the recheck interval.
 pause_marker_record() {  # <task> <state> - create if absent
   local task=$1 state=$2 key marker
-  key=$(stale_task_key "$task" "$state") || return 0
+  key=$(_stale_key "$task")
   marker="$state/.subsuper-paused-$key"
   [ -e "$marker" ] || _now > "$marker"
 }
 
 pause_marker_remove() {  # <task> <state>
   local task=$1 state=$2 key
-  key=$(stale_task_key "$task" "$state") || return 0
+  key=$(_stale_key "$task")
   rm -f "$state/.subsuper-paused-$key" "$state/.subsuper-pause-until-due-$key"
 }
 
 clear_task_pause_tracking() {  # <task> <state>
   local task=$1 state=$2 key
-  key=$(stale_task_key "$task" "$state") || return 0
+  key=$(_stale_key "$task")
   rm -f "$state/.subsuper-paused-$key" "$state/.subsuper-pause-until-due-$key" "$state/.subsuper-stale-$key"
 }
 
@@ -603,7 +600,7 @@ task_has_current_endpoint_loss() {  # <task> <state>
 
 reconcile_pause_tracking() {  # <window> <state> <last-status-line> <task>
   local win=$1 state=$2 last=$3 task=$4 key marker watcher_key
-  key=$(stale_task_key "$task" "$state") || return 0
+  key=$(_stale_key "$task")
   marker="$state/.subsuper-paused-$key"
   watcher_key=$(_stale_key "$win")
   if task_has_current_endpoint_loss "$task" "$state"; then
@@ -630,6 +627,7 @@ migrate_watcher_pause_markers() {  # <state>
     watcher_key=$(_stale_key "$win")
     last=$(last_status_line "$state/$task.status")
     if status_is_paused_or_captain_held "$last" || [ -e "$state/.subsuper-paused-$key" ] || [ -e "$state/.paused-$watcher_key" ]; then
+      stale_marker_task "$key" "$state" >/dev/null || continue
       reconcile_pause_tracking "$win" "$state" "$last" "$task"
     fi
   done
