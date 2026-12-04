@@ -177,8 +177,8 @@ class FixtureHost:
             if self.on_install:
                 original = destination.install
 
-                def install(stage, packet_id, expires_at):
-                    original(stage, packet_id, expires_at)
+                def install(stage, packet_id):
+                    original(stage, packet_id)
                     self.on_install(packet_id)
 
                 destination.install = install
@@ -619,32 +619,50 @@ class PublisherTests(unittest.TestCase):
         host.mutate("start", "deploy")
         self.assertEqual(host.publish(request), one)
 
-    def test_dated_hold_expiry_at_decision_and_packet_link(self):
+    def test_dated_hold_follows_owner_at_decision_install_and_acknowledgement(self):
         host = self.host
         host.mutate("unblock", "deploy", "--by", "prep")
         host.mutate("hold", "deploy", "--reason", "Wait for launch", "--until", "2099-01-15")
-        host.choices *= 3
-        expiry = datetime(2099, 1, 15, tzinfo=timezone.utc).timestamp()
-        self.addCleanup(time.tzset)
-        with (patch.dict(os.environ, {"TZ": "UTC-9"}),
-              patch("fm_bearings_assignment.time.time", return_value=expiry - 1) as clock):
-            time.tzset()
-            self.assertEqual(datetime.fromtimestamp(expiry).hour, 9)
-            first, second, third = (host.preview(i)["request"] for i in range(1, 4))
-            self.assertEqual(host.decision(third)["outcome"], "confirmed")
-            host.on_read = lambda _snapshot: setattr(clock, "return_value", expiry)
-            for request, decision in ((first, "confirm"), (second, "decline")):
-                clock.return_value = expiry - 1
-                outcome = host.decision(request, decision)
-                self.assertEqual(outcome["outcome"], "stale")
+        host.choices *= 4
+        held = True
+        run = subprocess.run
 
-            host.on_read = None
-            clock.return_value = expiry - 1
-            host.on_stage = lambda: setattr(clock, "return_value", expiry)
+        def owner_read(args, **kwargs):
+            result = run(args, **kwargs)
+            if args[:3] == [TASKS_AXI, "show", "deploy"]:
+                self.assertIn("  held: yes\n", result.stdout)
+                if not held:
+                    result.stdout = result.stdout.replace("  held: yes\n", "  held: no\n", 1)
+            return result
+
+        def release_hold():
+            nonlocal held
+            held = False
+
+        utc_after_midnight = datetime(2099, 1, 15, 0, 30, tzinfo=timezone.utc).timestamp()
+        with (patch("fm_bearings_assignment.subprocess.run", side_effect=owner_read),
+              patch("fm_bearings_assignment.time.time", return_value=utc_after_midnight)):
+            first, second, third, fourth = (host.preview(i)["request"] for i in range(1, 5))
+            self.assertEqual(host.decision(third)["outcome"], "confirmed")
+            self.assertEqual(host.decision(fourth)["outcome"], "confirmed")
+            held = False
+            for request, decision in ((first, "confirm"), (second, "decline")):
+                self.assertEqual(host.decision(request, decision)["outcome"], "stale")
+
+            held = True
+            host.on_stage = release_hold
             result = host.publish(third)
             self.assertEqual(result["outcome"], "stale")
             self.assertNotIn("receipt", result)
             self.assertEqual(host.packets(), [])
+
+            held = True
+            host.on_stage = None
+            self.assertEqual(host.publish(fourth)["outcome"], "published")
+            with self.assertRaises(Unavailable):
+                host.ack()
+            self.assertFalse(host.marker.exists())
+            held = False
             self.assertEqual(host.ack()["marker"], "handled")
 
     def test_replaced_inbox_after_staging_can_settle_without_a_receipt(self):
@@ -813,8 +831,14 @@ class PublisherTests(unittest.TestCase):
         inbox = host.use_durable_captures()
         unicode_owner = "owner\u2028west"
         host.install_binding(SURFACE, unicode_owner)
-        choices = [{"question": "deploy", "owner": owner, "agent": "helper"}
-                   for owner in ("owner", unicode_owner)]
+        task_title = "Deploy\u0085west"
+        blocker_title = "Gather\u0085prerequisites"
+        hold_reason = "Wait\u0085for launch"
+        host.mutate("add", "prep-unicode", blocker_title)
+        host.mutate("add", "deploy-unicode", task_title, "--blocked-by", "prep-unicode")
+        host.mutate("hold", "deploy-unicode", "--reason", hold_reason, "--until", "2099-01-15")
+        choices = [{"question": "deploy", "owner": "owner", "agent": "helper"},
+                   {"question": "deploy-unicode", "owner": unicode_owner, "agent": "helper"}]
         prompts = []
         for position, choice in enumerate(choices, 1):
             context = json.dumps({"schema": "fm-bearings-assignment.v1", **choice})
@@ -829,7 +853,12 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(host.capture(host.origin, SOURCE, 1)["assignments"], choices)
         for position, choice in enumerate(choices, 1):
             request = host.preview(position)["request"]
-            self.assertEqual(host.display(request)["owner"], choice["owner"])
+            draft = host.display(request)
+            self.assertEqual(draft["owner"], choice["owner"])
+            if choice["owner"] == unicode_owner:
+                self.assertIn(f"{task_title} (deploy-unicode)", draft["note"])
+                self.assertIn(f"- {blocker_title} (prep-unicode)", draft["note"])
+                self.assertIn(f"- {hold_reason} (until 2099-01-15)", draft["note"])
             self.assertEqual(host.decision(request, "decline")["outcome"], "declined")
         self.assertEqual(host.ack()["marker"], "handled")
         self.assertTrue(host.publisher.acknowledged(host.origin, SOURCE, 1, host.capture_digest, inbox=str(inbox)))

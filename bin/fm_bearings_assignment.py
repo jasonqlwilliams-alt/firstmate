@@ -27,6 +27,7 @@ REGRESSIONS = frozenset({
     "confirmation", "exact-request", "owner-barrier", "publication", "handled",
 })
 TERMINAL = frozenset({"published", "declined", "stale"})
+HOLD_EXPIRED = "The confirmed hold has expired."
 HEX_DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 ROLE = re.compile(r"[A-Za-z0-9._-]{1,128}\Z")
 
@@ -39,9 +40,13 @@ class PreinstallRefused(Unavailable):
     pass
 
 
-def require_current_prerequisite(expires_at):
-    if expires_at is not None and time.time() >= expires_at:
-        raise PreinstallRefused("The confirmed hold has expired.")
+def has_dated_hold(snapshot):
+    return any(gate.get("until", "-") != "-" for gate in snapshot["prerequisite"])
+
+
+def hold_expired(draft, current):
+    return (draft["generation"] == current["generation"]
+            and has_dated_hold(draft) and not has_dated_hold(current))
 
 
 def encode(value):
@@ -317,7 +322,7 @@ class Publisher:
                 draft = self.draft(surface, capture, position, binding, backlog)
                 self.checked_binding(db, surface, origin, owner, expected=draft["enablement"])
             if current is not None and current["outcome"] != "superseded":
-                previous = json.loads(current["draft"])
+                previous = self.stored_draft(current)
                 previous.pop("preview")
                 if draft == previous and (current["outcome"] != "stale" or not draft["eligibility"]):
                     return self.request_status(current)
@@ -356,7 +361,6 @@ class Publisher:
             "generation": snapshot["generation"], "destination": snapshot["destination"],
             "prerequisite": snapshot["prerequisite"],
             "prerequisite_digest": digest(snapshot["prerequisite"]),
-            "expires_at": snapshot["expires_at"],
             "note": note, "note_digest": hashlib.sha256(note.encode()).hexdigest(),
             "eligibility": snapshot["eligible"], "reason": snapshot["reason"],
         }
@@ -377,8 +381,14 @@ class Publisher:
         return row
 
     @staticmethod
-    def scoped_draft(row, surface, origin):
+    def stored_draft(row):
         draft = json.loads(row["draft"])
+        draft.pop("expires_at", None)
+        return draft
+
+    @classmethod
+    def scoped_draft(cls, row, surface, origin):
+        draft = cls.stored_draft(row)
         if (draft["surface"], draft["origin"]) != (surface, origin):
             raise Unavailable("request belongs to a different surface or originating home")
         return draft
@@ -417,10 +427,8 @@ class Publisher:
             with self.host.owning_backlog(binding) as backlog:
                 current = self.draft(draft["surface"], capture, draft["position"], binding, backlog)
                 self.checked_binding(db, *scope, expected=draft["enablement"])
-                try:
-                    require_current_prerequisite(draft["expires_at"])
-                except PreinstallRefused as error:
-                    return self.stale(db, request, str(error))
+                if hold_expired(draft, current):
+                    return self.stale(db, request, HOLD_EXPIRED)
                 if {**current, "preview": draft["preview"]} != draft:
                     self.supersede(db, request, "the disclosed request changed after preview")
                 try:
@@ -468,9 +476,17 @@ class Publisher:
                 if self.capture_key(capture) != self.capture_key(draft):
                     return self.stale(db, request)
                 current = self.draft(surface, capture, draft["position"], binding, backlog)
-                if {**current, "preview": draft["preview"]} != draft:
-                    return self.stale(db, request, current["reason"] or "The disclosed request changed.")
-                return self.install(db, backlog, request, draft)
+                reason = self.stale_reason(draft, current)
+                if reason:
+                    return self.stale(db, request, reason)
+                return self.install(db, backlog, request, draft, capture, binding)
+
+    @staticmethod
+    def stale_reason(draft, current):
+        if hold_expired(draft, current):
+            return HOLD_EXPIRED
+        if {**current, "preview": draft["preview"]} != draft:
+            return current["reason"] or "The disclosed request changed."
 
     def stale(self, db, request, reason="The capture changed."):
         db.execute("UPDATE requests SET outcome = 'stale', reason = ?, attempt = NULL WHERE id = ?",
@@ -490,7 +506,7 @@ class Publisher:
         headers = "\n".join(f"{key}: {json.dumps(value)}" for key, value in fields.items())
         return packet_id, f"---\n{headers}\n---\n\n{draft['note']}\n".encode()
 
-    def install(self, db, backlog, request, draft):
+    def install(self, db, backlog, request, draft, capture, binding):
         packet_id, packet = self.packet(request, draft)
         packet_digest = hashlib.sha256(packet).hexdigest()
         # The owner holds its write barrier across this entire operation.
@@ -502,11 +518,17 @@ class Publisher:
         try:
             with backlog.destination(draft["destination"]) as destination:
                 with destination.stage(packet) as staged:
+                    reason = None
+                    if has_dated_hold(draft):
+                        current = self.draft(draft["surface"], capture, draft["position"], binding, backlog)
+                        reason = self.stale_reason(draft, current)
                     self.checked_binding(db, draft["surface"], draft["origin"], draft["owner"],
                                          expected=draft["enablement"])
+                    if reason:
+                        return self.stale(db, request, reason)
                     db.execute("UPDATE requests SET attempt = ? WHERE id = ?", (encode(attempt), request))
                     db.commit()
-                    destination.install(staged, packet_id, draft["expires_at"])
+                    destination.install(staged, packet_id)
                     return self.receipt(db, attempt)
         except PreinstallRefused as error:
             return self.stale(db, request, str(error))
@@ -555,6 +577,13 @@ class Publisher:
                 return False
             if row["outcome"] == "declined" and not row["decision"]:
                 return False
+            if row["outcome"] == "stale" and row["reason"] == HOLD_EXPIRED:
+                draft = self.stored_draft(row)
+                binding = self.binding(draft["surface"], draft["origin"], draft["owner"])
+                with self.host.owning_backlog(binding) as backlog:
+                    current = self.draft(draft["surface"], capture, position, binding, backlog)
+                    if current["generation"] == draft["generation"] and has_dated_hold(current):
+                        return False
         return True
 
     def is_acknowledged(self, db, capture):
@@ -686,14 +715,13 @@ class PacketDirectory:
         finally:
             os.unlink(name, dir_fd=self.directory)
 
-    def install(self, staged, packet_id, expires_at):
+    def install(self, staged, packet_id):
         try:
             current = os.stat(self.path, follow_symlinks=False)
         except (FileNotFoundError, NotADirectoryError) as error:
             raise PreinstallRefused("the confirmed inbox changed during publication") from error
         if not os.path.samestat(self.identity, current):
             raise PreinstallRefused("the confirmed inbox changed during publication")
-        require_current_prerequisite(expires_at)
         os.link(staged, packet_id + ".md", src_dir_fd=self.directory, dst_dir_fd=self.directory)
         os.fsync(self.directory)
 
@@ -768,12 +796,12 @@ class TasksAxiBacklog:
              "--file", str(self.backlog)],
             cwd=self.backlog.parent, capture_output=True, text=True, timeout=5, check=False,
         )
-        lines = result.stdout.splitlines() + result.stderr.splitlines()
+        lines = result.stdout.split("\n")
         if result.returncode:
-            if "code: NOT_FOUND" in lines:
+            if "code: NOT_FOUND" in lines or "code: NOT_FOUND" in result.stderr.split("\n"):
                 return None
             raise Unavailable("the authoritative task could not be read")
-        if not lines or lines[0] != "task:":
+        if lines[0] != "task:":
             raise Unavailable("the authoritative task response is unrecognized")
         row = {}
         for line in lines[1:]:
@@ -797,7 +825,6 @@ class TasksAxiBacklog:
         row = self.row(task)
         permitted, destination = self.routing.read(role)
         prerequisites = []
-        expires_at = None
         reason = ""
         title = task
         if row is None or row["state"] != "queued":
@@ -817,9 +844,6 @@ class TasksAxiBacklog:
             if row["held"] == "yes":
                 prerequisites.append({"kind": row["hold_kind"], "reason": row["hold_reason"],
                                       "until": row["hold_until"]})
-                if row["hold_until"] != "-":
-                    hold_date = datetime.strptime(row["hold_until"], "%Y-%m-%d")
-                    expires_at = hold_date.replace(tzinfo=timezone.utc).timestamp()
             if not prerequisites:
                 reason = "The task has no current unmet start condition."
         if not permitted:
@@ -834,7 +858,7 @@ class TasksAxiBacklog:
         return {
             "generation": [identity.st_dev, identity.st_ino, identity.st_ctime_ns],
             "prerequisite": prerequisites, "destination": destination, "note": note,
-            "eligible": not reason, "reason": reason, "expires_at": expires_at,
+            "eligible": not reason, "reason": reason,
         }
 
     def destination(self, identity):
