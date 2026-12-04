@@ -366,8 +366,16 @@ fm_backend_herdr_client_call() {
     "$@"
     return "$?"
   fi
-  local rc=0
-  fm_run_timed --kill 3 "$@" 9>&- || rc=$?
+  local rc=0 limit=3 remaining
+  if [ -n "${herdr_abort_poll_deadline:-}" ]; then
+    remaining=$((herdr_abort_poll_deadline - SECONDS))
+    [ "$remaining" -ge "$limit" ] || limit=$remaining
+  fi
+  if [ "$limit" -gt 0 ]; then
+    fm_run_timed --kill "$limit" "$@" 9>&- || rc=$?
+  else
+    rc=124
+  fi
   if [ "$rc" -eq 124 ]; then
     printf 'timeout\n' >&9
   fi
@@ -968,7 +976,7 @@ fm_backend_herdr_presentation_session_lock_path() {  # <session>
 # Labels, workspace order, and ambient client state are never focus authority.
 fm_backend_herdr_projection_focus_snapshot() {  # <session>
   local session=$1 list snapshot workspace tab tabs
-  list=$(fm_backend_herdr_cli "$session" workspace list 2>/dev/null) || return 1
+  list=$(fm_backend_herdr_cli "$session" workspace list 2>/dev/null) || return "$?"
   snapshot=$(printf '%s' "$list" | jq -r '
     [.result.workspaces[]? | select(.focused == true)]
     | select(length == 1)
@@ -982,7 +990,7 @@ fm_backend_herdr_projection_focus_snapshot() {  # <session>
   workspace=${snapshot%%$'\t'*}
   tab=${snapshot#*$'\t'}
   [ -n "$workspace" ] && [ -n "$tab" ] && [ "$workspace" != "$tab" ] || return 1
-  tabs=$(fm_backend_herdr_cli "$session" tab list --workspace "$workspace" 2>/dev/null) || return 1
+  tabs=$(fm_backend_herdr_cli "$session" tab list --workspace "$workspace" 2>/dev/null) || return "$?"
   printf '%s' "$tabs" | jq -e --arg tab "$tab" '
     (.result.tabs | type) == "array"
     and ([.result.tabs[] | select(.focused == true)] | length) == 1
@@ -1404,6 +1412,18 @@ FMEOF
   fi
 }
 
+fm_backend_herdr_poll_pane_gone() {  # <session> <pane-id>
+  local attempt=0 max_attempts=${FM_BACKEND_HERDR_DEATH_CLOSE_POLLS:-40} presence
+  local herdr_abort_poll_deadline=$((SECONDS + 3))
+  while [ "$attempt" -lt "$max_attempts" ]; do
+    presence=$(fm_backend_herdr_pane_presence_state "$1" "$2") || return "$?"
+    [ "$presence" = dead ] && return 0
+    sleep 0.05
+    attempt=$((attempt + 1))
+  done
+  return 1
+}
+
 # fm_backend_herdr_death_close_pane: end the exact pane's proved lone idle
 # shell so Herdr removes the emptied workspace through its focus-preserving
 # pane-death path, then confirm the pane is gone.
@@ -1414,24 +1434,21 @@ FMEOF
 # exited or reused pid is never signaled.
 # Returns 0 only when the pane is confirmed gone.
 fm_backend_herdr_death_close_pane() {  # <session> <pane-id> <shell-pid> [guard-tab-id]
-  local session=$1 pane_id=$2 shell_pid=$3 guard_tab=${4:-} ps_bin attempt max_attempts presence resampled_pid
+  local session=$1 pane_id=$2 shell_pid=$3 guard_tab=${4:-} ps_bin resampled_pid
   ps_bin=${FM_HERDR_PS_BIN:-ps}
   case "$shell_pid" in
     ''|*[!0-9]*) return 1 ;;
   esac
   command -v "$ps_bin" >/dev/null 2>&1 || return 1
-  max_attempts=${FM_BACKEND_HERDR_DEATH_CLOSE_POLLS:-40}
   fm_backend_herdr_pid_is_bare_shell "$ps_bin" "$shell_pid" || return 1
   [ -z "$guard_tab" ] || fm_backend_herdr_projection_target_tab_mutation_allowed "$session" "$guard_tab" || return 1
   fm_backend_herdr_require_task_identity "$session:$pane_id" || return 1
   kill -HUP "$shell_pid" 2>/dev/null || true
-  attempt=0
-  while [ "$attempt" -lt "$max_attempts" ]; do
-    presence=$(fm_backend_herdr_pane_presence_state "$session" "$pane_id") || return 1
-    [ "$presence" = dead ] && return 0
-    sleep 0.05
-    attempt=$((attempt + 1))
-  done
+  if fm_backend_herdr_poll_pane_gone "$session" "$pane_id"; then
+    return 0
+  elif [ "$?" -ne 1 ]; then
+    return 1
+  fi
   # SIGKILL escalation revalidates exact pane ownership, not just the pid: a
   # fresh strict pane sample must still name the SAME shell pid, so a pid
   # that exited and was reused by an unrelated process is never signaled.
@@ -1441,14 +1458,7 @@ fm_backend_herdr_death_close_pane() {  # <session> <pane-id> <shell-pid> [guard-
   [ -z "$guard_tab" ] || fm_backend_herdr_projection_target_tab_mutation_allowed "$session" "$guard_tab" || return 1
   fm_backend_herdr_require_task_identity "$session:$pane_id" || return 1
   kill -KILL "$shell_pid" 2>/dev/null || true
-  attempt=0
-  while [ "$attempt" -lt "$max_attempts" ]; do
-    presence=$(fm_backend_herdr_pane_presence_state "$session" "$pane_id") || return 1
-    [ "$presence" = dead ] && return 0
-    sleep 0.05
-    attempt=$((attempt + 1))
-  done
-  return 1
+  fm_backend_herdr_poll_pane_gone "$session" "$pane_id" || return 1
 }
 
 # fm_backend_herdr_pid_is_bare_shell: <pid> currently resolves to a bare
@@ -1482,6 +1492,7 @@ fm_backend_herdr_pid_is_bare_shell() {  # <ps-bin> <pid>
 # projection cleanup and every pane-death close path both rely on it.
 fm_backend_herdr_pane_idle_shell_pid() {  # <session> <pane-id>
   local attempt=0 max_attempts=${FM_BACKEND_HERDR_IDLE_SHELL_PROOF_POLLS:-10}
+  local herdr_abort_poll_deadline=$((SECONDS + 3))
   while :; do
     if fm_backend_herdr_pane_idle_shell_sample "$1" "$2"; then
       return 0
@@ -3545,7 +3556,12 @@ fm_backend_herdr_kill_serialized() {  # <session> <pane>
   local session=$1 pane=$2
   local before active_tab info target_pane target_tab target_ws plan shell_pid plan_move_record close_failed workspace_presence
   fm_backend_herdr_require_task_identity "$session:$pane" || return 1
-  before=$(fm_backend_herdr_projection_focus_snapshot "$session") || before=
+  before=$(fm_backend_herdr_projection_focus_snapshot "$session") || {
+    if [ "$?" -eq 124 ] && [ "${herdr_abort_close:-0}" = 1 ]; then
+      return 0
+    fi
+    before=
+  }
   if [ -n "$before" ]; then
     active_tab=${before#*$'\t'}
     info=$(fm_backend_herdr_cli "$session" pane get "$pane" 2>/dev/null) || info=
@@ -3589,6 +3605,9 @@ fm_backend_herdr_kill_serialized() {  # <session> <pane>
     fi
   fi
   fm_backend_herdr_explicit_close_pane_confirmed "$session" "$pane" || true
+  if [ -n "$before" ] && { [ "$target_pane" != "$pane" ] || [ "$target_tab" != "$active_tab" ]; }; then
+    fm_backend_herdr_projection_focus_restore "$session" "$before" "task kill" || true
+  fi
 }
 
 fm_backend_herdr_abort_kill() {  # <target>

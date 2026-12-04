@@ -2182,7 +2182,7 @@ test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for
   dir=$(new_case "missing-herdr-$scenario" rl-hmiss)
   add_ship_task "$dir" rl-hmiss claude
   meta="$dir/home/state/rl-hmiss.meta"
-  if [ "$scenario" = hung-close ]; then
+  if [ "$scenario" != normal ]; then
     task_tmp="$dir/private-temp"
     mkdir "$task_tmp"
   fi
@@ -2211,6 +2211,19 @@ set -u
 D=$FM_FAKE_DIR
 WT_DIR=${D%/fake}/wt
 cmd="${1:-} ${2:-}"
+if [ -e "$D/workspaces" ] && [ ! -e "$D/read-started" ]; then
+  stall=
+  case "${FM_HERDR_ABORT_CASE:-}:$cmd" in
+    hung-workspace-read:workspace\ list|hung-tab-read:tab\ list) stall=1 ;;
+    hung-target-read:pane\ get)
+      [ "${3:-}" != w2:p3 ] || [ ! -e "$D/focus-tab-listed" ] || stall=1 ;;
+  esac
+  if [ -n "$stall" ]; then
+    printf '%s\n' "$cmd" > "$D/read-started"
+    /bin/sleep 12
+    : > "$D/read-returned"
+  fi
+fi
 case "$cmd" in
   "status --json")
     if [ -e "$D/workspaces" ]; then
@@ -2270,6 +2283,10 @@ case "$cmd" in
     printf '{"error":{"code":"tab_not_found","message":"tab target %s not found"}}\n' "$tab"
     exit 1 ;;
   "pane process-info")
+    if [ "${FM_HERDR_ABORT_CASE:-}" = slow-proof ] && [ -e "$D/workspaces" ]; then
+      /bin/sleep 0.8
+      printf '%s\n' sample >> "$D/proof-replies"
+    fi
     if [ -e "$D/herdr-launched" ]; then
       printf '{"result":{"type":"pane_process_info","process_info":{"pane_id":"w2:p3","shell_pid":2,"foreground_processes":[{"pid":123,"name":"claude","argv":["claude"],"cmdline":"claude"}]}}}\n'
     else
@@ -2285,6 +2302,7 @@ case "$cmd" in
     exit 0 ;;
   "tab list")
     if [ -e "$D/workspaces" ]; then
+      [ "$4" != w1 ] || : > "$D/focus-tab-listed"
       jq --arg workspace "$4" '{result: {tabs: [.[] | select(.workspace_id == $workspace) |
         {tab_id: .active_tab_id, workspace_id, focused}]}}' "$D/workspaces"
       exit $?
@@ -2307,7 +2325,9 @@ case "$cmd" in
     cp "$D/workspaces" "$D/close-started"
     jq 'map(.focused = (.workspace_id == "w3"))' "$D/workspaces" > "$D/focus" &&
       mv "$D/focus" "$D/workspaces" || exit 1
-    /bin/sleep 12
+    if [ "${FM_HERDR_ABORT_CASE:-}" = hung-close ]; then
+      /bin/sleep 12
+    fi
     : > "$D/close-returned"
     exit 1 ;;
   "tab focus")
@@ -2332,7 +2352,7 @@ exit 0
 SH
   chmod +x "$dir/fakebin/herdr"
 
-  if [ "$scenario" = hung-close ]; then
+  if [ "$scenario" != normal ]; then
     cp "$meta" "$dir/meta.before"
     printf '%s\n' '[{"workspace_id":"w2","active_tab_id":"w2:t3","focused":false},{"workspace_id":"w1","active_tab_id":"w1:t1","focused":true},{"workspace_id":"w3","active_tab_id":"w3:t1","focused":false}]' > "$dir/fake/original-workspaces"
     cat > "$dir/fakebin/mkdir" <<'SH'
@@ -2358,22 +2378,43 @@ jq '{result: {type: "workspace_list", workspaces: .}}' "$workspaces"
 SH
     chmod +x "$dir/fakebin/mkdir" "$dir/fakebin/workspace-move"
     out=$(unset HERDR_PANE_ID HERDR_SOCKET_PATH
-      HERDR_SESSION=fmses FM_BACKEND_HERDR_IDLE_SHELL_PROOF_POLLS=1 \
+      HERDR_SESSION=fmses FM_BACKEND_HERDR_IDLE_SHELL_PROOF_POLLS=10 FM_HERDR_ABORT_CASE="$scenario" \
         FM_BACKEND_HERDR_WORKSPACE_MOVER="$dir/fakebin/workspace-move" \
         run_spawn "$dir" rl-hmiss --relaunch --harness claude); rc=$?
     expect_code 1 "$rc" "Herdr relaunch should refuse the changed temp root: $out"
     assert_contains "$out" "temporary directory changed before metadata publication" "relaunch did not reach scratch refusal"
-    assert_present "$dir/fake/close-started" "relaunch did not attempt to close its unpublished pane"
-    jq -e 'map(.workspace_id) == ["w1","w3","w2"]' "$dir/fake/close-started" >/dev/null \
-      || fail "the pane close did not stall after workspace repositioning"
-    assert_absent "$dir/fake/close-returned" "relaunch waited for the stalled Herdr request"
+    case "$scenario" in
+      hung-workspace-read|hung-tab-read)
+        assert_absent "$dir/fake/close-started" "relaunch attempted a close without a focus snapshot"
+        ;;
+      hung-target-read)
+        assert_present "$dir/fake/close-returned" "relaunch did not fall back to closing its unpublished pane"
+        ;;
+      hung-close|slow-proof)
+        assert_present "$dir/fake/close-started" "relaunch did not attempt to close its unpublished pane"
+        jq -e 'map(.workspace_id) == ["w1","w3","w2"]' "$dir/fake/close-started" >/dev/null \
+          || fail "the pane close did not follow workspace repositioning"
+        if [ "$scenario" = slow-proof ]; then
+          assert_present "$dir/fake/proof-replies" "the fixture did not return a slow proof sample"
+          [ "$(grep -c '^sample$' "$dir/fake/proof-replies")" -le 5 ] || fail "slow proof samples exhausted the retry count"
+        else
+          assert_absent "$dir/fake/close-returned" "relaunch waited for the stalled Herdr close"
+        fi
+        ;;
+    esac
+    case "$scenario" in
+      hung-*-read)
+        assert_present "$dir/fake/read-started" "the fixture did not stall a Herdr read"
+        assert_absent "$dir/fake/read-returned" "relaunch waited for the stalled Herdr read"
+        ;;
+    esac
     jq -e --slurpfile original "$dir/fake/original-workspaces" '. == $original[0]' "$dir/fake/workspaces" >/dev/null \
       || fail "relaunch did not restore workspace order and the exact focused tab"
     expect_code 1 "$(printf '%s\n' "$out" | grep -Fc 'warning: Herdr abort cleanup timed out for rl-hmiss at fmses:w2:p3.')" \
-      "relaunch should warn once about the stalled Herdr close"
+      "relaunch should warn once about the timed-out Herdr cleanup"
     cmp -s "$dir/meta.before" "$meta" || fail "the refusal did not preserve the prior Herdr record"
     assert_absent "${meta%/*}/.meta-rl-hmiss.lock" "relaunch retained the metadata lock after the Herdr request timed out"
-    pass "fm-spawn restores Herdr presentation after an unpublished pane close times out"
+    pass "fm-spawn protects Herdr presentation during abort cleanup ($scenario)"
     return 0
   fi
 
@@ -3667,6 +3708,10 @@ test_spawn_relaunch_refuses_a_live_agent
 test_spawn_relaunch_recreates_a_missing_endpoint
 test_spawn_relaunch_closes_recreated_endpoint_on_temp_refusal
 test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher hung-close
+test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher hung-workspace-read
+test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher hung-tab-read
+test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher hung-target-read
+test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher slow-proof
 test_control_relaunch_recreates_a_missing_endpoint
 test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher
 test_spawn_relaunch_refuses_a_symlinked_task_record_before_inspection
