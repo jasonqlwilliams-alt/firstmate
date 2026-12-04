@@ -444,52 +444,76 @@ SH
 
 # --- T2d: a silent mate's unchanged status log is scanned once per change ----
 test_silent_unchanged_log_is_not_rescanned() {
-  local dir out rc status scans_before_change scans_total
+  local dir out rc status
+  if [ "$(uname -s)" != Linux ]; then
+    echo '# skipping T2d (requires Linux inotify)'
+    return 0
+  fi
+  command -v python3 >/dev/null || fail 'T2d requires python3 to observe status reads'
   dir=$(new_case silent-unchanged-log)
   add_local_mate "$dir" sm1
   status="$dir/home/state/sm1.status"
   printf 'working: unrelated\n' > "$status"
-  # Count every full read of the parent status log that hunts for this reply.
-  cat > "$dir/fakebin/grep" <<'SH'
+  date +%s > "$dir/fake/started"
+  printf '0\n' > "$dir/fake/elapsed"
+  cat > "$dir/fakebin/date" <<'SH'
 #!/usr/bin/env bash
-set -u
-case "${1:-}:${3:-}" in
-  -aF:corr=*)
-    printf 'scan\n' >> "${FM_FAKE_DIR}/scans"
-    ;;
-esac
-command -p grep "$@"
+if [ "$#" -eq 1 ] && [ "$1" = +%s ]; then
+  read -r started < "$FM_FAKE_DIR/started"
+  read -r elapsed < "$FM_FAKE_DIR/elapsed"
+  printf '%s\n' "$((started + elapsed))"
+else
+  exec /bin/date "$@"
+fi
 SH
-  chmod +x "$dir/fakebin/grep"
-  # The first poll sleep appends one unrelated line, so the input changes once
-  # mid-wait; later poll sleeps stay short.
+  mv "$dir/fakebin/sleep" "$dir/fakebin/fixture-sleep"
   cat > "$dir/fakebin/sleep" <<'SH'
 #!/usr/bin/env bash
-if [ ! -e "$FM_FAKE_DIR/scans-before-change" ] && [ -e "$FM_FAKE_DIR/scans" ]; then
+[ "${1:-}" = 7 ] || exec "${0%/*}/fixture-sleep" "$@"
+read -r elapsed < "$FM_FAKE_DIR/elapsed"
+if [ "$elapsed" -eq 7 ]; then
   printf 'working: still unrelated\n' >> "${FM_FAKE_DIR%/fake}/home/state/sm1.status"
-  cp "$FM_FAKE_DIR/scans" "$FM_FAKE_DIR/scans-before-change"
-  exit 0
 fi
-case "${1:-}" in
-  1) /bin/sleep 0.05 ;;
-  0.3|1.2) ;;
-  *) exec /bin/sleep "$@" ;;
-esac
-exit 0
+printf '%s\n' "$((elapsed + 7))" > "$FM_FAKE_DIR/elapsed"
 SH
-  chmod +x "$dir/fakebin/sleep"
+  cat > "$dir/fakebin/observe-status" <<'PY'
+#!/usr/bin/env python3
+import ctypes
+import os
+import struct
+import subprocess
+import sys
+from pathlib import Path
 
-  out=$(FM_TEST_PERSIST_WAIT=4 run_restart "$dir" sm1); rc=$?
+IN_ACCESS, IN_CLOSE_WRITE, IN_OPEN = 0x01, 0x08, 0x20
+fixture = Path(os.environ['FM_FAKE_DIR'])
+status = Path(os.environ['FM_STATE_OVERRIDE']) / 'sm1.status'
+libc = ctypes.CDLL(None, use_errno=True)
+fd = libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)
+status_watch = libc.inotify_add_watch(fd, os.fsencode(status), IN_OPEN | IN_ACCESS)
+clock_watch = libc.inotify_add_watch(fd, os.fsencode(fixture / 'elapsed'), IN_OPEN | IN_CLOSE_WRITE)
+if min(fd, status_watch, clock_watch) < 0:
+    raise OSError(os.strerror(ctypes.get_errno()))
+
+result = subprocess.run([os.environ['FM_FAKE_RESTART'], *sys.argv[1:]])
+reads_by_poll = [0]
+for watch, mask, _, _ in struct.iter_unpack('iIII', os.read(fd, 65536)):
+    if watch == status_watch and mask == IN_ACCESS:
+        reads_by_poll[-1] += 1
+    elif watch == clock_watch and mask == IN_CLOSE_WRITE:
+        reads_by_poll.append(0)
+(fixture / 'status-reads').write_text(' '.join(map(str, reads_by_poll)))
+sys.exit(result.returncode)
+PY
+  chmod +x "$dir/fakebin/date" "$dir/fakebin/sleep" "$dir/fakebin/observe-status"
+
+  out=$(FM_TEST_PERSIST_WAIT=28 FM_TEST_PERSIST_POLL=7 FM_FAKE_RESTART="$RESTART" \
+    RESTART="$dir/fakebin/observe-status" run_restart "$dir" sm1); rc=$?
 
   expect_code 3 "$rc" "a silent mate must fall back at the deadline"$'\n'"$out"
   assert_contains "$out" "nudged: sm1" "a silent mate must take the timeout fallback"
-  scans_before_change=$(wc -l < "$dir/fake/scans-before-change")
-  scans_total=$(wc -l < "$dir/fake/scans")
-  [ "$scans_before_change" -eq 1 ] \
-    || fail "an unchanged silent log was rescanned before it changed: $scans_before_change scans"
-  # One scan after the change, then only the deadline recheck.
-  [ "$scans_total" -eq 3 ] \
-    || fail "expected one scan per change plus the deadline recheck, saw $scans_total scans"
+  assert_equals '1 0 1 0 1' "$(cat "$dir/fake/status-reads")" \
+    "expected one status read at the first poll, after the change, and at the deadline"
   pass "T2d an unchanged silent log is scanned once per change and again at the deadline"
 }
 
