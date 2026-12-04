@@ -552,4 +552,36 @@ assert_absent "$PARENT/state/remote-replies/ios.caught-up" \
   "adapter retirement left a caught-up watermark a later route could inherit"
 pass "remote reply retirement quiesces and refuses unhandled captured results"
 
+# A release that predates the pending marker could write the ingestion receipt
+# and stop before committing the cursor. Reconstruct that upgrade state from a
+# genuinely applied capture: receipt present, no pending marker, cursor still at
+# the batch start, capture unacknowledged.
+remote_env "$ADAPTER" arm ios >/dev/null || fail "the retired route could not be re-armed for the upgrade case"
+remote_env "$ROOT/bin/fm-procevent.sh" start "$SID" >/dev/null 2>&1 \
+  || fail "the batch before the upgrade case was not captured"
+upgrade_cursor_before=$(cat "$PARENT/state/remote-replies/ios.cursor")
+printf 'done [key=upgrade-receipt]: applied by the previous release\n' \
+  >> "$REMOTE/state/parent-replies.status"
+remote_env "$ROOT/bin/fm-procevent.sh" start "$SID" >/dev/null 2>&1 \
+  || fail "the upgrade-case line was not captured"
+UPGRADE_SEQ=$(find "$PARENT/state/procevent-inbox" -name "$SID.*.result" \
+  | sed 's/.*\.\([0-9][0-9]*\)\.result$/\1/' | sort -n | tail -n 1)
+RESULT_UPGRADE="$PARENT/state/procevent-inbox/$SID.$UPGRADE_SEQ.result"
+assert_present "$PARENT/state/remote-replies/ios.$UPGRADE_SEQ.ingested" "the upgrade-case capture wrote no ingestion receipt"
+upgrade_offset=$(LC_ALL=C wc -c < "$REMOTE/state/parent-replies.status" | tr -d ' ')
+printf '%s\n' "$upgrade_cursor_before" > "$PARENT/state/remote-replies/ios.cursor"
+rm -f "$PARENT/state/procevent-inbox/$SID.$UPGRADE_SEQ.handled"
+[ ! -L "$PARENT/state/.remote-reply-ingest-ios.pending" ] || fail "the upgrade fixture left a pending marker"
+out=$(FM_TEST_REMOTE_UNAVAILABLE=1 remote_env "$ADAPTER" handle ios "$UPGRADE_SEQ" "$RESULT_UPGRADE") \
+  || fail "the previous release's receipt could not be recovered while transport was down"
+assert_contains "$out" 'ingested: ios appended=0' "upgrade recovery applied the reply again"
+assert_contains "$out" "armed: $SID offset=$upgrade_offset" "upgrade recovery re-armed from the batch start"
+assert_grep "offset=$upgrade_offset" "$PARENT/state/remote-replies/ios.cursor" \
+  "upgrade recovery acknowledged the capture without committing its cursor"
+assert_present "$PARENT/state/procevent-inbox/$SID.$UPGRADE_SEQ.handled" "upgrade recovery did not acknowledge the capture"
+[ "$(grep -cF 'done [key=upgrade-receipt]' "$PARENT/state/ios.status")" -eq 1 ] \
+  || fail "upgrade recovery duplicated the applied line"
+pass "a receipt without a pending marker commits a cursor still at its batch start"
+remote_env "$ADAPTER" retire ios >/dev/null || fail "the upgrade-case route could not be retired"
+
 echo "ALL TESTS PASSED"

@@ -67,6 +67,9 @@
 # committing the cursor, so the restart pass cannot act on a partial batch.
 # A matching ingestion receipt lets `handle` finish an interrupted local
 # commit without replaying the status lines or fetching their documents again.
+# A receipt with no pending marker, left by a release that predates the
+# marker, commits a cursor still at its batch start and keeps one already at or
+# beyond its batch end.
 #
 # Replay repairs a partial record by truncating the parent's live status log in
 # place, so readers already past the fragment can miss the replayed record and a
@@ -513,6 +516,18 @@ finish_receipted_ingest() ( # <id> <result>
     from_hash=$(result_field "$result" from_prefix_sha256) || die "result start hash is ambiguous"
     read_cursor "$id"
     commit_ingest "$id" "$pending" "$from" "$from_hash" "$to" "$to_hash"
+  elif [ ! -e "$pending" ] && [ ! -L "$pending" ]; then
+    # A release that predates the pending marker could write this receipt and
+    # stop before committing the cursor. Finish that commit only from the batch
+    # start, and keep a cursor already at or beyond the batch end.
+    from=$(result_field "$result" from_offset) || die "result start offset is ambiguous"
+    from_hash=$(result_field "$result" from_prefix_sha256) || die "result start hash is ambiguous"
+    read_cursor "$id"
+    if [ "$CURSOR_OFFSET" -lt "$to" ]; then
+      ingest_cursor_at "$from" "$from_hash" \
+        || die "result does not continue the current cursor for $id"
+      write_cursor "$id" "$to" "$to_hash" || die "cannot commit remote reply cursor"
+    fi
   fi
   printf 'ingested: %s appended=0 offset=%s\n' "$id" "$to"
 )
