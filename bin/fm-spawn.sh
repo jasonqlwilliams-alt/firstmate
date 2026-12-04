@@ -4134,6 +4134,7 @@ if [ "$RELAUNCH" -eq 1 ] || {
       TASK_TMP=$recorded_task_tmp
     fi
   elif [ "$?" -eq 3 ]; then
+    printf 'error: cannot confirm identity of task temporary directory %s for %s\n' "$recorded_task_tmp" "$ID" >&2
     if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" = secondmate ]; then
       SPAWN_ENDPOINT_ABORT_CLEANUP=1
     fi

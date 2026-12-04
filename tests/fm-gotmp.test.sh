@@ -232,15 +232,18 @@ test_teardown_preserves_replacement_tasktmp() {
   else
     printf '#!/bin/sh\nexit 0\n' > "$fake/bin/lsof"
     chmod +x "$fake/bin/lsof"
-    if [ "$phase" = capture ]; then
+    if [ "$phase" = capture ] || [ "$phase" = bound-capture ]; then
       hook="$fake/replace-task-tmp"
       cp "$fake/state/$id.meta" "$fake/meta.before"
       cat > "$fake/ReplaceTaskTmp.pm" <<'PL'
 *CORE::GLOBAL::chdir = sub {
   my ($path) = @_;
   if ($path eq $ENV{MOVE_TASK_TMP} && !-e "$path-new") {
+    my $move_after_entry = $ENV{MOVE_TASK_TMP_PHASE} eq "bound-capture";
+    return 0 if $move_after_entry && !CORE::chdir($path);
     my $hook = $ENV{MOVE_TASK_TMP_HOOK};
     system($hook, $path) == 0 or die "could not replace the fixture directory: $?";
+    return 1 if $move_after_entry;
   }
   return CORE::chdir($path);
 };
@@ -260,13 +263,13 @@ SH
   chmod +x "$hook"
   local rc=0
   FM_HOME="$fake" PATH="$fake/bin:$PATH" MOVE_TASK_TMP="$task_tmp" MOVE_TASK_TMP_HOOK="$hook" \
-    PERL5LIB="$perl5lib" PERL5OPT="$perl5opt" \
+    MOVE_TASK_TMP_PHASE="$phase" PERL5LIB="$perl5lib" PERL5OPT="$perl5opt" \
     bash "$fake/bin/fm-teardown.sh" "$id" > "$fake/teardown.log" 2>&1 || rc=$?
   assert_present "$task_tmp/keep" "teardown removed a replacement directory it did not own"
   [ "$task_tmp" = "$(cd -P -- "$task_tmp" && pwd -P)" ] && [ ! "$task_tmp" -ef "$task_tmp-new" ] \
     || fail "the fixture did not replace the directory at the same canonical pathname"
-  if [ "$phase" = capture ]; then
-    expect_code 1 "$rc" "teardown should refuse a root move during initial capture: $(cat "$fake/teardown.log")"
+  if [ "$phase" = capture ] || [ "$phase" = bound-capture ]; then
+    expect_code 1 "$rc" "teardown should refuse a root move during $phase: $(cat "$fake/teardown.log")"
     assert_contains "$(cat "$fake/teardown.log")" "cannot inspect task temporary directory $task_tmp" \
       "teardown did not report the identity failure during initial capture"
     cmp -s "$fake/meta.before" "$fake/state/$id.meta" || fail "teardown changed or retired the task record"
@@ -502,6 +505,7 @@ for variant in doubled-slash trailing-slash trailing-dot dotdot-segment linked-p
 done
 test_teardown_leaves_sleeper_under_trailing_slash_tasktmp
 test_teardown_preserves_replacement_tasktmp capture
+test_teardown_preserves_replacement_tasktmp bound-capture
 test_teardown_preserves_replacement_tasktmp scan
 test_teardown_preserves_replacement_tasktmp cleanup
 for scope in leaf parent; do

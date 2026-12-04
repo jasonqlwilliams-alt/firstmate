@@ -3104,7 +3104,10 @@ test_secondmate_recovery_temp_abort() {
   printf 'charter for %s\n' "$id" > "$mate/data/charter.md"
   out=$(run_spawn "$case_dir" "$id" "$mate" --secondmate) || fail "secondmate spawn failed: $out"
   rm -f "$case_dir/fakebin/tmux.windows"
-  sed '/^tasktmp=/d' "$meta" > "$case_dir/prior.meta"
+  case "$scenario" in
+    legacy) sed -e '/^tasktmp=/d' -e '/^spawn_gen=/d' "$meta" ;;
+    *) sed '/^tasktmp=/d' "$meta" ;;
+  esac > "$case_dir/prior.meta"
   if [ "$scenario" = fresh-allocation ]; then
     diagnostic="could not create a private task temp root"
     mv "$case_dir/fakebin/mktemp" "$case_dir/fakebin/mktemp.real"
@@ -3179,13 +3182,14 @@ SH
     run_spawn "$case_dir" "$id" --secondmate --backend "$backend") || rc=$?
   expect_code 1 "$rc" "secondmate recovery should refuse in the $scenario case: $out"
   assert_contains "$out" "$diagnostic" "recovery did not reach the expected failure"
+  assert_not_contains "$out" "failed-dispatch cleanup" "rollback misreported cleanup of the preserved prior record"
   case "$scenario" in
     fresh-allocation|intact-root) ;;
     *) [ "$case_dir/private-temp" -ef "$case_dir/other-temp" ] || fail "the recovery fixture did not replace the recorded parent" ;;
   esac
   cmp -s "$case_dir/prior.meta" "$meta" || fail "refused recovery changed or removed the previous task record"
   case "$scenario" in
-    owned|during-mkdir) [ ! -s "$case_dir/fakebin/tmux.windows" ] || fail "refused recovery left its replacement window open" ;;
+    owned|during-mkdir|legacy) [ ! -s "$case_dir/fakebin/tmux.windows" ] || fail "refused recovery left its replacement window open" ;;
     reassigned)
       assert_grep '@2 ' "$case_dir/other-window" "the fixture did not replace the created window ID"
       cmp -s "$case_dir/other-window" "$case_dir/fakebin/tmux.windows" || fail "refused recovery closed another home's window" ;;
@@ -3300,6 +3304,7 @@ test_manual_backend_home_dispatches_and_completes_without_touching_the_backlog
 test_a_secondmate_home_keeps_its_own_books
 test_a_persistent_secondmate_is_never_a_backlog_item
 test_secondmate_recovery_temp_abort owned
+test_secondmate_recovery_temp_abort legacy
 test_secondmate_recovery_temp_abort reassigned
 test_secondmate_recovery_temp_abort fresh-allocation
 test_secondmate_recovery_temp_abort during-mkdir

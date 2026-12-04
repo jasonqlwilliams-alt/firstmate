@@ -400,7 +400,7 @@ fm_task_tmp_private_root() {  # <recorded-tasktmp> <task-id>
     exit 2 unless defined $physical && length $physical;
     exit 1 if $physical eq "/" || $physical =~ /\n/;
     exit 1 if same_root(\@root, read_entry($legacy, 1, 1));
-    exit 1 unless same_root(\@root, read_entry($normalized, 0))
+    exit 3 unless same_root(\@root, read_entry($normalized, 0))
                && same_root(\@root, read_entry($recorded, 1))
                && same_root(\@root, read_entry($physical, 0));
     print "$root[0]:$root[1]\n$physical\n";
