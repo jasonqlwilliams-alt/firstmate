@@ -1,0 +1,12 @@
+Live tmux pane before restart: %0 2325551 pi (Pi process 2325639)
+$ FM_SECONDMATE_PERSIST_WAIT=28 FM_SECONDMATE_PERSIST_POLL=7 bin/fm-secondmate-restart.sh mate
+Poll at 00s: 1 status file reads; Pi process 2325639 still running
+Poll at 07s: 0 status file reads; Pi process 2325639 still running
+Poll at 14s: 0 status file reads; Pi process 2325639 still running
+Poll at 21s: 0 status file reads; Pi process 2325639 still running
+Published 51-byte correlated receipt before the final poll. The metadata fixture kept the ordinary poll signature constant.
+Deadline at 28s: 3 status file reads
+restarted: mate (pi)
+summary: 1 of 1 restarted, 0 nudged, 0 unreached, 0 stopped
+Exit: 0
+Live tmux pane after release: %0 2325551 pi (replacement Pi process 2358321)

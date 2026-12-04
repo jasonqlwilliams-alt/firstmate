@@ -1,0 +1,27 @@
+Live tmux pane before restart: %0 1813563 pi (Pi process 1813670)
+$ FM_SECONDMATE_PERSIST_WAIT=28 FM_SECONDMATE_PERSIST_POLL=7 bin/fm-secondmate-restart.sh mate
+Poll at 00s: 1 status file reads; Pi process 1813670 still running
+Poll at 07s: 0 status file reads; Pi process 1813670 still running
+Appended an unrelated status line between polls.
+Poll at 14s: 1 status file reads; Pi process 1813670 still running
+Poll at 21s: 0 status file reads; Pi process 1813670 still running
+Deadline at 28s: 1 status file reads
+nudged: mate: it did not confirm within 28s that its open work is written down, so its conversation was not spent
+summary: 0 of 1 restarted, 1 nudged, 0 unreached, 0 stopped
+Exit: 3
+Live tmux pane after fallback: %0 1813563 pi (same Pi process 1813670)
+Rendered Pi pane (last lines):
+ : Firstmate instruction waiting: list
+ '<disposable-lab>/silent/parent/state/mate.inbox'
+ /*.msg and, in numeric order, read and act on each, then mv each handled file to
+ '<disposable-lab>/silent/parent/state/mate.inbox'
+ /handled/.
+
+
+ Restart lab ready.
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+<disposable-lab>/silent/mate (master)
+↑2 ↓2 0.0%/33k (auto)                                                                                                deterministic

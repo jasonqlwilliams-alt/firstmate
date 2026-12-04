@@ -1,0 +1,13 @@
+$ fm-procevent-remote-reply.sh arm mate
+registered: remote-reply-mate (remote-reply)
+armed: remote-reply-mate offset=52
+$ fm-procevent.sh start remote-reply-mate
+autohandled: remote-reply-mate
+cannot retire terminal source; it remains registered: remote-reply-mate
+captured: <disposable-lab>/remote/parent/state/procevent-inbox/remote-reply-mate.1.result
+$ fm-procevent-remote-reply.sh source mate  # allow an empty source window to close
+Empty poll exit: 75
+Persisted beside one another before retirement: mate.1.ingested, mate.caught-up, mate.cursor
+$ fm-procevent-remote-reply.sh retire mate
+retired: remote-reply-mate
+Exit: 0. The route's cursor, ingestion receipt, and caught-up watermark are gone. Its mirrored status remains.

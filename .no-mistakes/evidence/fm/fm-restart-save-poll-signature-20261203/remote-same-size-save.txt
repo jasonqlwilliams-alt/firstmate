@@ -1,0 +1,30 @@
+Remote-route lab uses actual Firstmate host commands, Herdr pane w1:p2, Pi PID 1969247.
+ingested: mate appended=0 offset=1
+$ FM_SECONDMATE_PERSIST_WAIT=28 FM_SECONDMATE_PERSIST_POLL=7 bin/fm-secondmate-restart.sh mate
+Poll at 00s: 1 status file read
+Poll at 07s: 0 status file reads while log and cursor were unchanged
+$ fm-procevent-remote-reply.sh ingest mate save.delta  # deliberately interrupt cursor publication
+Fixture withheld this cursor commit.
+error: cannot commit remote reply cursor
+The complete receipt replaced a torn unrelated line on the same inode at the same 51-byte length; the poll sees the original coarse metadata.
+Poll at 14s: 0 status file reads with ingest pending; original Pi PID 1969247 still running
+$ fm-procevent-remote-reply.sh ingest mate save.delta  # retry the identical delta
+ingested: mate appended=0 offset=52
+Committed cursor moved from offset 1 to 52; mirrored receipt count remained one.
+Next ordinary poll at 21s: 1 status file reads
+restarted: mate on local-herdr (pi)
+summary: 1 of 1 restarted, 0 nudged, 0 unreached, 0 stopped
+Exit: 0
+Live remote Herdr pane w1:p2, replacement Pi PID 2175071. Clock is still 21s, ahead of the deadline at 28s.
+Rendered Pi pane:
+  fm-branch-supervision.ts, fm-calm.ts, fm-primary-pi-watch.ts, fm-primary-turnend-guard.ts, lab.ts
+
+
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+<disposable-lab>/remote/mate (master)
+0.0%/33k (auto)                                                                                           deterministic
+
+transport to isolated Herdr host: fm-remote-secondmate-control.sh send mate
+transport to isolated Herdr host: fm-remote-secondmate-control.sh relaunch mate
