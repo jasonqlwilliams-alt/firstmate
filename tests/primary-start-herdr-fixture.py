@@ -100,6 +100,14 @@ elif command in (["pane", "get"], ["pane", "process-info"], ["agent", "get"],
     if pane is None:
         error("pane_not_found")
     if command == ["pane", "get"]:
+        if os.environ.get("FM_PRIMARY_TEST_PAUSE_PANE_PROOF"):
+            data = Path(os.environ["FM_HOME"]) / "data"
+            (data / "pane-proof-entered").touch()
+            deadline = time.monotonic() + 15
+            while not (data / "release-pane-proof").exists():
+                if time.monotonic() >= deadline:
+                    error("fixture_pane_proof_timeout")
+                time.sleep(0.05)
         state["gets"] = state.get("gets", 0) + 1
         if state.get("change_terminal") and state["gets"] >= 2:
             pane["terminal_id"] = "foreign-terminal"

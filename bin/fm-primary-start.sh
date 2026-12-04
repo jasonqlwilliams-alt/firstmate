@@ -8,6 +8,7 @@
 #     --harness claude [--workspace <exact-id>]
 #   fm-primary-start.sh prepare-fresh --home <absolute-home> --brief <id>
 #     --checkpoint <json-file>
+#   fm-primary-start.sh disable-fresh --home <absolute-home>
 #
 # Only Herdr + Claude is supported. Home must be a primary checkout with its
 # tracked Claude hooks and existing state directory, not a secondmate or task
@@ -32,6 +33,7 @@
 # Exit Claude normally, then run start --brief with the same id. The successor
 # launches without --resume and uses native SessionStart to replace the stale
 # lock record. A new owner requires a prepared handoff while enabled.
+# disable-fresh removes the flag under the same mutex used to publish an owner.
 #
 # ready is read-only, including when the server is stopped. It prints separate
 # agent_detected, primary_initialized, recovery_ready, and supervision_healthy
@@ -75,6 +77,10 @@ case "$MODE" in
     [ -z "$PRIMARY_BACKEND$PRIMARY_HARNESS$PRIMARY_SESSION$PRIMARY_WORKSPACE" ] \
       || primary_die "prepare-fresh takes home, brief, and checkpoint"
     ;;
+  disable-fresh)
+    [ -z "$PRIMARY_BACKEND$PRIMARY_HARNESS$PRIMARY_SESSION$PRIMARY_WORKSPACE$PRIMARY_BRIEF$PRIMARY_CHECKPOINT" ] \
+      || primary_die "disable-fresh takes only --home"
+    ;;
   start|ready)
     [ "$PRIMARY_BACKEND" = herdr ] && [ "$PRIMARY_HARNESS" = claude ] \
       || primary_die "only explicit --backend herdr --harness claude is supported"
@@ -82,7 +88,7 @@ case "$MODE" in
     [ -z "$PRIMARY_CHECKPOINT" ] || primary_die "checkpoint requires prepare-fresh"
     [ "$MODE" != ready ] || [ -z "$PRIMARY_BRIEF" ] || primary_die "--brief requires start or prepare-fresh"
     ;;
-  *) primary_die "expected start, ready, or prepare-fresh; see --help" ;;
+  *) primary_die "expected start, ready, prepare-fresh, or disable-fresh; see --help" ;;
 esac
 PRIMARY_HOME=$(cd -- "$PRIMARY_HOME" 2>/dev/null && pwd -P) || primary_die "home is unavailable"
 # An operator may invoke this from another agent; ambient operational overrides
@@ -98,6 +104,12 @@ primary_validate_home
 if [ "$MODE" = prepare-fresh ]; then
   primary_prepare_fresh
   exit $?
+fi
+if [ "$MODE" = disable-fresh ]; then
+  fm_lock_acquire_wait "$STATE/.lock.acquire" existing-parent || exit 2
+  trap 'fm_lock_release "$STATE/.lock.acquire"' EXIT
+  rm -f -- "$FM_HOME/config/fresh-session-per-brief" || primary_die "cannot remove the fresh-session-per-brief flag"
+  exit 0
 fi
 fm_backend_herdr_tool_check || exit 2
 if [ "$MODE" = ready ]; then

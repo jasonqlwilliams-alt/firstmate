@@ -86,10 +86,9 @@ If the current Claude owns a PID-only lock, run `bin/fm-lock.sh` from inside tha
    It launches a new Claude session without restoring a transcript.
    SessionStart points at the prepared note and runs the normal digest.
    The note captures in-flight work, open holds with their owners, workers and their recorded panes, open decision events and their source paths, and unacknowledged wakes.
-   Persistent secondmates can appear in the recorded routes even when idle, so use the startup digest for the current fleet inventory.
+   Use the startup digest for the persistent secondmate inventory.
    The handoff reads the same operator-configured backlog as the home's own backlog tools, including any selected adapter ([backlog configuration](configuration.md#backlog-backend-taskstoml--configbacklog-backend)).
-   For non-captain holds, the note uses the recorded category and reason, and the category alone may leave the person responsible unclear.
-   The open-decision section can reference a status log even when that log contains no open decisions.
+   Holds that only have a scheduling category retain their reason and show an unspecified owner.
    The checkpoint supplies the current brief state.
    Ordinary worker metadata does not record a worker state field.
    If a Markdown task title contains hold-annotation syntax, the handoff may misreport that hold, so verify it in the original backlog.
@@ -103,8 +102,8 @@ During the first opt-in handover, a pre-existing recovery record that stores onl
 A crashed predecessor's in-flight Stop hook may still write its block budget or failure marker once after the successor takes the lock.
 [Quota backup](backup-helm.md) is incompatible with fresh sessions.
 
-To roll back, exit the fresh session if it has started, remove the flag, and run `claude --resume <prior-session-id>` in the home.
-Wait for any outstanding launch attempt to settle before removing the flag, because a fresh claimant already verifying its recorded pane can still acquire the lock.
+To roll back, exit the fresh session if it owns the lock, run `bin/fm-primary-start.sh disable-fresh --home <absolute-home>`, and run `claude --resume <prior-session-id>` in the home.
+The command removes the flag under the session lock acquisition mutex, and any claimant still verifying its pane rechecks the flag before publishing ownership.
 If a submitted fresh launch arrives after the flag is removed, its recorded handoff binding prevents it from taking the lock.
 The resumed Claude takes the lock through the normal startup path.
 If a refused fresh launch and the resumed session are both open in the same Herdr session, `start` and `ready` can report an ambiguous primary until the refused session exits.

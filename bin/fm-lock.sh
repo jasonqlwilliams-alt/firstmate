@@ -76,6 +76,8 @@ mkdir -p "$STATE" 2>/dev/null || {
 }
 # shellcheck source=bin/fm-wake-lib.sh
 . "$SCRIPT_DIR/fm-wake-lib.sh"
+# shellcheck source=bin/fm-fresh-session-lib.sh
+. "$SCRIPT_DIR/fm-fresh-session-lib.sh"
 CLAIM_LOCK="$STATE/.lock.acquire"
 CLAIM_LOCK_HELD=0
 release_claim_lock() {
@@ -83,6 +85,10 @@ release_claim_lock() {
     fm_lock_release "$CLAIM_LOCK"
     CLAIM_LOCK_HELD=0
   fi
+}
+refuse_disabled_fresh_launch() {
+  echo "error: fresh-session-per-brief is disabled; this fresh launch cannot take the session lock" >&2
+  exit 1
 }
 trap release_claim_lock EXIT
 trap 'exit 1' HUP INT TERM
@@ -176,6 +182,19 @@ if [ -f "$LOCK" ] && [ ! -L "$LOCK" ] && fm_session_lock_read "$LOCK"; then
   fi
 fi
 
+# Prove the pane before acquiring the publication mutex so opt-out can proceed
+# during Herdr calls. Verify the same launch binding again under the mutex.
+fresh_launch_seen=0
+verified_binding=''
+if fm_fresh_session_enabled "$FM_HOME" && fm_fresh_launch_receipt_matches_note "$launch_receipt" "$launch_note"; then
+  fresh_launch_seen=1
+  if [ -n "$me_start" ] && fm_claude_pid_alive "$me"; then
+    # shellcheck source=bin/fm-backend.sh
+    . "$SCRIPT_DIR/fm-backend.sh"
+    verified_binding=$(fm_fresh_claim_verified_binding "$STATE" "$me" "$launch_note") || verified_binding=''
+  fi
+fi
+
 if ! fm_lock_try_acquire "$CLAIM_LOCK"; then
   if [ "$legacy_self" -eq 1 ] && ! fm_fresh_session_enabled "$FM_HOME" \
     && ! fm_fresh_launch_receipt_matches_note "$launch_receipt" "$launch_note"; then
@@ -213,12 +232,10 @@ if [ -e "$LOCK" ] || [ -L "$LOCK" ]; then
 fi
 if ! { [ "$old" = "$me" ] && [ -n "$me_start" ] && [ "$FM_SESSION_LOCK_START" = "$me_start" ]; }; then
   if fm_fresh_session_enabled "$FM_HOME"; then
-    # shellcheck source=bin/fm-fresh-session-lib.sh
-    . "$SCRIPT_DIR/fm-fresh-session-lib.sh"
-    fm_fresh_session_check_claim "$STATE" "$old" "$FM_SESSION_LOCK_START" "$me" "$me_start" || exit 1
-  elif fm_fresh_launch_receipt_matches_note "$launch_receipt" "$launch_note"; then
-    echo "error: fresh-session-per-brief is disabled; this fresh launch cannot take the session lock" >&2
-    exit 1
+    fm_fresh_session_check_claim "$STATE" "$old" "$FM_SESSION_LOCK_START" "$me" "$me_start" "$verified_binding" || exit 1
+    fm_fresh_session_enabled "$FM_HOME" || refuse_disabled_fresh_launch
+  elif [ "$fresh_launch_seen" -eq 1 ] || fm_fresh_launch_receipt_matches_note "$launch_receipt" "$launch_note"; then
+    refuse_disabled_fresh_launch
   fi
 fi
 if [ "$old" = "$me" ]; then
