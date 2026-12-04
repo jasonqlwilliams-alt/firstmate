@@ -1388,6 +1388,45 @@ test_dispatch_reports_an_incomplete_record_rollback() {
   pass "dispatch reports when failed-transition rollback cannot remove its record"
 }
 
+test_dispatch_reports_an_unreadable_record_during_rollback() {
+  local case_dir id meta probe real out rc=0
+  id=atomic-dispatch-unreadable-meta-b5
+  case_dir=$(make_home dispatch-unreadable-meta "$id")
+  probe="$case_dir/read-probe"
+  touch "$probe"
+  chmod 000 "$probe"
+  if [ -r "$probe" ]; then
+    pass "skipped unreadable rollback record (runner can bypass file permissions)"
+    return
+  fi
+  add_item "$case_dir" "$id"
+  meta="$(home_of "$case_dir")/state/$id.meta"
+  real=$(command -v tasks-axi)
+  cat > "$case_dir/fakebin/tasks-axi" <<SH
+#!/usr/bin/env bash
+if [ "\${1:-}" = start ]; then
+  chmod 000 "$meta"
+  exit 1
+fi
+exec "$real" "\$@"
+SH
+  chmod +x "$case_dir/fakebin/tasks-axi"
+
+  out=$(run_ship_spawn "$case_dir" "$id") || rc=$?
+  [ "$rc" -ne 0 ] || fail "spawn reported success though the backlog transition failed"
+  assert_present "$meta" "rollback removed the unreadable task record"
+  [ ! -r "$meta" ] || fail "the failed transition left the task record readable"
+  assert_contains "$out" "failed-dispatch cleanup did not remove both task and busy records for $id" \
+    "rollback reported success without reading the record generation"
+  assert_absent "$(home_of "$case_dir")/state/$id.busy-state" \
+    "the unreadable record prevented busy-state rollback"
+  assert_absent "$(home_of "$case_dir")/state/$id.busy-gen" \
+    "the unreadable record prevented busy-generation rollback"
+  [ "$(row_state "$case_dir" "$id")" = queued ] \
+    || fail "failed rollback changed the backlog row"
+  pass "dispatch preserves an unreadable record and reports incomplete rollback"
+}
+
 test_dispatch_reports_an_incomplete_busy_rollback() {
   local case_dir id out rc=0
   id=atomic-dispatch-busy-remove-failure-b5
@@ -3126,6 +3165,7 @@ test_dispatch_refuses_a_closed_item
 test_dispatch_refuses_to_commit_without_a_published_record
 test_dispatch_leaves_no_record_when_the_transition_fails
 test_dispatch_reports_an_incomplete_record_rollback
+test_dispatch_reports_an_unreadable_record_during_rollback
 test_dispatch_reports_an_incomplete_busy_rollback
 test_dispatch_rolls_back_before_a_failed_launch_delivery
 test_dispatch_defers_interruption_across_backlog_commit
