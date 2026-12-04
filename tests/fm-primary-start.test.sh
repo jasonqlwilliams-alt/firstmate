@@ -699,6 +699,29 @@ contains 'backlog file resolves outside'
 rm "$HOME_FIXTURE/data/backlog.md"
 mv "$HOME_FIXTURE/foreign-backlog.md" "$HOME_FIXTURE/data/backlog.md"
 
+foreign_wakes="$TMP_ROOT/foreign-wakes"
+foreign_wake_lock="$TMP_ROOT/foreign-wake.lock"
+printf '123\t5\tsignal\tsecondmate\tforeign queue payload\n' > "$foreign_wakes"
+mkdir "$foreign_wake_lock"
+printf '%s\n' "$successor_pid" > "$foreign_wake_lock/pid"
+mv "$HOME_FIXTURE/state/.wake-queue" "$HOME_FIXTURE/state/local-queue.fixture"
+ln -s "$foreign_wakes" "$HOME_FIXTURE/state/.wake-queue"
+RC=0
+OUT=$(prepare "$FM_PRIMARY_TEST_PID" 2>&1) || RC=$?
+expect_rc 2
+contains 'unsafe wake queue'
+[ ! -e "$HOME_FIXTURE/state/.fresh-session" ] || fail 'a linked foreign wake queue authorized a handoff'
+rm "$HOME_FIXTURE/state/.wake-queue"
+mv "$HOME_FIXTURE/state/local-queue.fixture" "$HOME_FIXTURE/state/.wake-queue"
+
+ln -s "$foreign_wake_lock" "$HOME_FIXTURE/state/.wake-queue.lock"
+RC=0
+OUT=$(prepare "$FM_PRIMARY_TEST_PID" 2>&1) || RC=$?
+expect_rc 2
+contains 'unsafe wake queue mutex'
+[ -L "$HOME_FIXTURE/state/.wake-queue.lock" ] || fail 'preparation touched a foreign mutex link'
+rm "$HOME_FIXTURE/state/.wake-queue.lock"
+
 mkdir "$HOME_FIXTURE/state/.wake-queue.lock"
 printf '%s\n' "$successor_pid" > "$HOME_FIXTURE/state/.wake-queue.lock/pid"
 RC=0
@@ -708,7 +731,8 @@ contains 'cannot snapshot the wake queue within 1s'
 [ ! -e "$HOME_FIXTURE/state/.fresh-session" ] || fail 'a contended wake queue authorized a handoff'
 rm -r "$HOME_FIXTURE/state/.wake-queue.lock"
 
-OUT=$(prepare "$FM_PRIMARY_TEST_PID") || fail 'owner could not prepare the brief'
+OUT=$(FM_WAKE_QUEUE="$foreign_wakes" FM_WAKE_QUEUE_LOCK="$foreign_wake_lock" \
+  FM_STATUS_PRESENTATION_LOCK_TIMEOUT=1 prepare "$FM_PRIMARY_TEST_PID") || fail 'owner could not prepare with foreign wake overrides'
 note=${OUT#handoff_note=}
 [ -f "$note" ] || fail 'prepare did not publish the note'
 case "$note" in "$HOME_FIXTURE/data/session-handoffs/"*) ;; *) fail 'prepare did not use the private handoff directory' ;; esac
@@ -721,7 +745,7 @@ for content in 'Brief handoff: sample' 'Coordinate delivery' 'Review received' '
     '## Open decision events' 'review the result' 'new status'; do
   grep -Fq -- "$content" "$note" || fail "handoff note omitted $content"
 done
-if grep -Eq 'Unrelated queued work|Already answered|unrelated status detail|fixture-private-(model|trace)' "$note"; then
+if grep -Eq 'Unrelated queued work|Already answered|unrelated status detail|fixture-private-(model|trace)|foreign queue payload' "$note"; then
   fail 'handoff note included unrelated backlog or status history'
 fi
 pass 'opted-in lock owner publishes the complete private brief handoff before launch'
@@ -748,6 +772,14 @@ if [ "$mode" = all ]; then
 fi
 SH
 chmod +x "$FAKEBIN/tasks-axi"
+printf 'backend = "beads"\n' > "$TMP_ROOT/foreign-tasks.toml"
+ln -s "$TMP_ROOT/foreign-tasks.toml" "$HOME_FIXTURE/.tasks.toml"
+RC=0
+OUT=$(prepare "$FM_PRIMARY_TEST_PID" beads 2>&1) || RC=$?
+expect_rc 2
+contains 'handoff backlog configuration is a symlink'
+[ "$(tail -1 "$HOME_FIXTURE/state/.fresh-session")" = "$note" ] || fail 'linked adapter config replaced the prepared handoff'
+rm "$HOME_FIXTURE/.tasks.toml"
 OUT=$(prepare "$FM_PRIMARY_TEST_PID" beads) || fail 'owner could not snapshot the non-Markdown backlog'
 beads_note=${OUT#handoff_note=}
 grep -Fq 'Build the brief' "$beads_note" || fail 'non-Markdown handoff omitted in-flight work'
@@ -828,6 +860,24 @@ lock_as "$winner" "$note" >/dev/null || fail 'the winning session did not recogn
 pass 'crash between atomic replacements retains the reservation and concurrent retry has one owner'
 
 launch_receipt="$HOME_FIXTURE/state/.primary-start"
+for unsettled_phase in creating detecting; do
+  sed "s/^phase=prepared$/phase=$unsettled_phase/" "$HOME_FIXTURE/data/interrupted-launch-receipt" > "$launch_receipt"
+  RC=0
+  OUT=$(prepare "$winner" 2>&1) || RC=$?
+  expect_rc 2
+  contains 'prior primary launch is unsettled'
+  contains 'retry fm-primary-start.sh start without --brief'
+  [ "$(tail -1 "$HOME_FIXTURE/state/.fresh-session")" = "$note" ] || fail "$unsettled_phase receipt lost its handoff binding"
+done
+sed 's/^terminal=.*/terminal=unverified/' "$HOME_FIXTURE/data/interrupted-launch-receipt" > "$launch_receipt"
+RC=0
+OUT=$(prepare "$winner" 2>&1) || RC=$?
+expect_rc 2
+contains 'prior primary launch is unsettled'
+[ "$(tail -1 "$HOME_FIXTURE/state/.fresh-session")" = "$note" ] || fail 'unverified prepared receipt lost its handoff binding'
+cp "$HOME_FIXTURE/data/interrupted-launch-receipt" "$launch_receipt"
+pass 'preparation preserves the old binding until the previous launch is settled'
+
 : > "$FM_PRIMARY_TEST_LOG"
 capture start
 expect_rc 0
@@ -921,6 +971,34 @@ grep -Fq 'watcher auto-arm FAILED' "$HOME_FIXTURE/data/stop-output" || fail 'the
 [ ! -e "$state/.claude-autoarm-failure-alarmed" ] || fail 'the prior process alarm survived the new owner claim'
 grep -Fxq "start=$owner_start" "$state/.claude-autoarm-epoch" || fail 'the failed outcome lost the new owner start token'
 pass 'a reused PID gets its own Stop recovery and failure episode'
+
+next_owner_start=$(FM_WAKE_NO_MKDIR=1 FM_HOME="$HOME_FIXTURE" bash -c \
+  '. "$1/bin/fm-session-lock-record-lib.sh"; fm_pid_start_time "$2"' _ "$CODE" "$loser")
+printf '%s\n' "$loser" > "$state/next-owner.fixture"
+printf '%s\nstart=%s\n' "$loser" "$next_owner_start" > "$state/next-owner-start.fixture"
+export FM_PRIMARY_TEST_REAL_MKTEMP
+FM_PRIMARY_TEST_REAL_MKTEMP=$(command -v mktemp)
+cat > "$FAKEBIN/mktemp" <<'SH'
+#!/usr/bin/env bash
+case "$1" in
+  "$FM_HOME/state/.claude-autoarm-output.XXXXXX")
+    mv "$FM_HOME/state/next-owner-start.fixture" "$FM_HOME/state/.lock.start" || exit 99
+    mv "$FM_HOME/state/next-owner.fixture" "$FM_HOME/state/.lock" || exit 99
+    ;;
+esac
+exec "$FM_PRIMARY_TEST_REAL_MKTEMP" "$@"
+SH
+chmod +x "$FAKEBIN/mktemp"
+cat > "$CODE/bin/fm-watch-arm.sh" <<'SH'
+#!/usr/bin/env bash
+printf 'armed\n' > "$FM_HOME/data/armed-after-owner-change"
+SH
+stop_as "$winner" || fail 'stale Stop hook should return silently'
+rm "$FAKEBIN/mktemp"
+[ "$(cat "$state/.lock")" = "$loser" ] || fail 'fixture did not change the lock owner before watcher admission'
+[ "$(sed -n 's/^start=//p' "$state/.lock.start")" = "$next_owner_start" ] || fail 'fixture did not publish the successor start token'
+[ ! -e "$HOME_FIXTURE/data/armed-after-owner-change" ] || fail 'stale Stop hook admitted a watcher'
+pass 'a Stop hook whose lock owner changed before watcher admission stays silent'
 
 reset_world
 lock_as "$successor_pid" >/dev/null || fail 'could not start the rollback fixture lock'

@@ -300,9 +300,22 @@ cat > "$FAKEBIN/idle-driver" <<SH
 #!/usr/bin/env bash
 case "\$1" in
   target-exists) exit 0 ;;
-  lock-status) cat '$LOCK_STATE'; exit 0 ;;
+  lock-status)
+    state=\$(cat '$LOCK_STATE')
+    if [ "\${FM_BACKUP_TEST_ENABLE_FRESH_AT:-}" = lock-release ] && [ "\$state" = released ]; then
+      : > "\$FM_HOME/config/fresh-session-per-brief"
+    fi
+    printf '%s\n' "\$state"
+    exit 0
+    ;;
   busy) exit 1 ;;
-  composer) printf 'empty\\n'; exit 0 ;;
+  composer)
+    if [ "\${FM_BACKUP_TEST_ENABLE_FRESH_AT:-}" = composer ]; then
+      : > "\$FM_HOME/config/fresh-session-per-brief"
+    fi
+    printf 'empty\\n'
+    exit 0
+    ;;
   send)
     printf '%s\\n' "\$2" >> '$SEND_LOG'
     if [ "\$2" = /exit ]; then printf 'released\\n' > '$LOCK_STATE'; fi
@@ -333,6 +346,26 @@ done
 rm "$H/config/fresh-session-per-brief"
 pass 'quota backup refuses fresh-session mode before pane mutation'
 
+for change_at in composer lock-release; do
+  printf 'held\n' > "$LOCK_STATE"
+  : >"$SEND_LOG"
+  : >"$LAUNCH_LOG"
+  if out=$(FM_HOME="$H" FM_BACKUP_HELM_DRIVER="$FAKEBIN/idle-driver" FM_BACKUP_TEST_ENABLE_FRESH_AT="$change_at" \
+    helm handover --harness pi --backend tmux --target firstmate:0 --workspace "$H" 2>&1); then
+    fail "quota backup accepted fresh mode enabled at $change_at"
+  fi
+  assert_contains "$out" 'incompatible with config/fresh-session-per-brief' 'the late incompatibility is named'
+  [ ! -s "$LAUNCH_LOG" ] || fail "quota backup launched after fresh mode was enabled at $change_at"
+  if [ "$change_at" = composer ]; then
+    [ ! -s "$SEND_LOG" ] || fail 'quota backup sent into the pane after the initial idle wait enabled fresh mode'
+  else
+    cmp -s "$SEND_LOG" <(printf '/stow\n/exit\n') || fail 'lock-release fixture did not reach /exit'
+  fi
+  rm "$H/config/fresh-session-per-brief"
+done
+pass 'quota backup rechecks fresh mode before /stow and again before launch'
+
+printf 'held\n' > "$LOCK_STATE"
 : >"$SEND_LOG"
 : >"$LAUNCH_LOG"
 printf '999999\n' > "$H/state/.lock"

@@ -340,12 +340,18 @@ primary_settle_prepared_launch() {
 
 primary_prepare_fresh() {
   local checkpoint dir note tmp created backlog_backend=markdown receipt="$STATE/.fresh-session"
+  local launch_receipt="$STATE/.primary-start" backend_config="$FM_HOME/config/backlog-backend"
   fm_fresh_session_enabled "$FM_HOME/config" || primary_die "fresh-session-per-brief is disabled"
   fm_fresh_brief_id_valid "$PRIMARY_BRIEF" || primary_die "prepare-fresh requires a valid --brief id"
   [ -n "$PRIMARY_CHECKPOINT" ] && [ -f "$PRIMARY_CHECKPOINT" ] \
     || primary_die "prepare-fresh requires a checkpoint JSON file"
   checkpoint=$(fm_fresh_checkpoint_render "$PRIMARY_CHECKPOINT") || primary_die "invalid brief checkpoint"
+  if [ -e "$backend_config" ] || [ -L "$backend_config" ]; then
+    fm_backlog_record_present "$backend_config" "backlog backend selection" "$FM_HOME" \
+      || primary_die "$FM_BACKLOG_TRANSITION_ERROR"
+  fi
   if ! fm_backlog_backend_manual "$FM_HOME/config"; then
+    fm_fresh_backlog_config_safe "$FM_HOME" || primary_die "cannot use the home's backlog configuration"
     backlog_backend=$(fm_tasks_axi_backend_resolve "$FM_HOME") || primary_die "cannot resolve the backlog backend"
   fi
   fm_lock_try_acquire "$STATE/.primary-start.lock" || primary_die "another primary launch is in progress"
@@ -357,7 +363,14 @@ primary_prepare_fresh() {
   if [ -e "$receipt" ] || [ -L "$receipt" ]; then
     [ -f "$receipt" ] && [ ! -L "$receipt" ] || primary_die "brief handoff receipt is unsafe"
   fi
-  primary_settle_prepared_launch
+  if [ -e "$launch_receipt" ] || [ -L "$launch_receipt" ]; then
+    [ -f "$launch_receipt" ] && [ ! -L "$launch_receipt" ] && [ -r "$launch_receipt" ] \
+      || primary_die "prior primary launch receipt is unsafe"
+    primary_settle_prepared_launch
+    [ "$(fm_meta_get "$launch_receipt" phase)" = launched ] \
+      && [ "$(fm_meta_get "$launch_receipt" home)" = "$FM_HOME" ] \
+      || primary_die "prior primary launch is unsettled; retry fm-primary-start.sh start without --brief in the recorded Herdr session while its owner is live, or archive the receipt after verifying the prior launch is retired"
+  fi
 
   umask 077
   dir="$FM_HOME/data/session-handoffs"

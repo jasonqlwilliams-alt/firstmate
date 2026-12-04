@@ -158,13 +158,39 @@ fm_fresh_checkpoint_render() {  # <durable checkpoint JSON>
   ' -- "$1"
 }
 
+fm_fresh_backlog_config_safe() {  # <home>
+  if [ -L "$1/.tasks.toml" ]; then
+    printf 'error: handoff backlog configuration is a symlink at %s/.tasks.toml\n' "$1" >&2
+    return 1
+  fi
+  if ! fm_backlog_config_present "$1" "$1"; then
+    printf 'error: %s\n' "$FM_BACKLOG_TRANSITION_ERROR" >&2
+    return 1
+  fi
+}
+
+fm_fresh_wake_lock_is_local() {  # <lock-path>
+  local lock=$1 owner
+  if [ ! -L "$lock" ]; then
+    [ ! -e "$lock" ] || [ -d "$lock" ]
+    return $?
+  fi
+  owner=$(fm_lock_link_owner "$lock") || return 1
+  case "$owner" in
+    "$lock".owner.[a-zA-Z0-9][a-zA-Z0-9][a-zA-Z0-9][a-zA-Z0-9][a-zA-Z0-9][a-zA-Z0-9])
+      [ ! -L "$owner" ] && { [ ! -e "$owner" ] || [ -d "$owner" ]; } ;;
+    *) return 1 ;;
+  esac
+}
+
 fm_fresh_handoff_snapshot() {  # <state> <data> <backlog-backend>; no wake acknowledgement
   local state=$1 data=$2 backend=$3 meta id endpoint host worker_state status decisions rows rc=0
-  local queue_timeout=${FM_STATUS_PRESENTATION_LOCK_TIMEOUT:-10}
+  local queue="$1/.wake-queue" queue_lock="$1/.wake-queue.lock" queue_timeout=${FM_STATUS_PRESENTATION_LOCK_TIMEOUT:-10}
   printf '\n## Backlog and holds\n\n'
   if [ "$backend" != markdown ]; then
+    fm_fresh_backlog_config_safe "$FM_HOME" || return 1
     printf 'Source: %s backlog via fm-tasks-axi.sh\n\n' "$backend"
-    rows=$(fm_run_timed 15 "$SCRIPT_DIR/fm-tasks-axi.sh" list --limit 100000 \
+    rows=$(TASKS_AXI_BACKEND="$backend" fm_run_timed 15 "$SCRIPT_DIR/fm-tasks-axi.sh" list --limit 100000 \
       --fields blocked_by,hold_reason,hold_until,held,hold_kind) || return 1
     printf '%s\n' "$rows" | awk -F, '
       /^tasks\[[0-9]+\]\{/ { sub(/^tasks\[[0-9]+\]/, "Fields "); print }
@@ -241,17 +267,24 @@ fm_fresh_handoff_snapshot() {  # <state> <data> <backlog-backend>; no wake ackno
     decisions=$(status_open_decisions "$status") || return 1
     if [ -n "$decisions" ]; then printf '%s\n' "$decisions"; fi
   done
-  printf '\n## Unacknowledged wakes\n\nSource: %s\n\n' "$FM_WAKE_QUEUE"
+  printf '\n## Unacknowledged wakes\n\nSource: %s\n\n' "$queue"
   case "$queue_timeout" in ''|*[!0-9]*|0) queue_timeout=10 ;; esac
-  if ! fm_lock_acquire_wait_bounded "$FM_WAKE_QUEUE_LOCK" "$queue_timeout"; then
+  if ! fm_fresh_wake_lock_is_local "$queue_lock" || ! fm_fresh_wake_lock_is_local "$queue_lock.steal"; then
+    printf 'error: unsafe wake queue mutex at %s\n' "$queue_lock" >&2
+    return 1
+  fi
+  if ! fm_lock_acquire_wait_bounded "$queue_lock" "$queue_timeout"; then
     printf 'error: cannot snapshot the wake queue within %ss\n' "$queue_timeout" >&2
     return 1
   fi
-  if [ -f "$FM_WAKE_QUEUE" ]; then
-    cat "$FM_WAKE_QUEUE" || rc=$?
+  if [ -L "$queue" ] || { [ -e "$queue" ] && [ ! -f "$queue" ]; }; then
+    printf 'error: unsafe wake queue at %s\n' "$queue" >&2
+    rc=1
+  elif [ -f "$queue" ]; then
+    cat "$queue" || rc=$?
   else
     printf 'Wake queue absent.\n'
   fi
-  fm_lock_release "$FM_WAKE_QUEUE_LOCK"
+  fm_lock_release "$queue_lock"
   return "$rc"
 }

@@ -709,6 +709,7 @@ cmd_handover() {
       empty) ;;
       *) die "Claude composer is not empty; handover refused so typed input is not mixed with /stow" ;;
     esac
+    require_backup_compatible
     printf 'backup-helm: sending %s\n' "$STOW_COMMAND"
     helm_send_slash "$STOW_COMMAND" || die "could not submit $STOW_COMMAND to the Claude helm"
     if ! wait_until "$stow_timeout" "$poll" helm_is_idle; then
@@ -722,13 +723,13 @@ cmd_handover() {
       die "session lock is still held after ${lock_timeout}s; lock file left untouched"
     fi
   elif lock_is_released; then
-    require_backup_compatible
     printf 'backup-helm: session lock already free or stale; skipping Claude /stow and /exit\n'
   else
     die "session lock is neither held by a live harness nor free or stale; handover refused without /stow, /exit, or a lock change"
   fi
 
   launch=$(build_launch_command) || die "could not build the $SUCCESSOR_HARNESS launch command; its executable is no longer resolvable"
+  require_backup_compatible
   printf 'backup-helm: launch-command: %s\n' "$launch"
   helm_launch "$launch" || die "could not submit the $SUCCESSOR_HARNESS launch command"
   printf 'backup-helm: launched %s; its session start takes the helm and arms supervision\n' "$(successor_describe)"

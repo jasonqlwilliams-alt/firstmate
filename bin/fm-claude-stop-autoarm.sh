@@ -237,6 +237,11 @@ autoarm_record() {  # <outcome>
   fm_autoarm_write_owned "$STATE" "$MY_GEN" "$1" >/dev/null 2>&1 || true
 }
 
+autoarm_session_is_current() {
+  [ -z "$STOP_OWNER_PID" ] || { fm_fresh_session_owned_by_self "$STATE" \
+    && [ "$FM_SESSION_LOCK_PID" = "$STOP_OWNER_PID" ] && [ "$FM_SESSION_LOCK_START" = "$STOP_OWNER_START" ]; }
+}
+
 # X mode cadence: source the generated config so an X instance polls at its
 # 30s cadence (fm-bootstrap.sh x_mode_setup contract).
 # shellcheck source=/dev/null
@@ -267,14 +272,17 @@ while [ "$attempt" -lt "$AUTOARM_ATTEMPTS" ]; do
   ARM_RC=124
   LEASE_REMAINING=$((LEASE_DEADLINE - SECONDS))
   if [ "$LEASE_REMAINING" -gt 0 ]; then
+    if ! autoarm_session_is_current; then
+      [ -z "$OUT" ] || rm -f "$OUT" 2>/dev/null || true
+      exit 0
+    fi
     # This runner waits and reaps its bounded child tree. It never detaches a
     # watcher or outlives this hook. Do not reset the lease for retries.
     FM_GUARD_GRACE="$GRACE" fm_run_timed --wait-on-term "$LEASE_REMAINING" \
       "$SCRIPT_DIR/fm-watch-arm.sh" >"${OUT:-/dev/null}" 2>&1
     ARM_RC=$?
   fi
-  if [ -n "$STOP_OWNER_PID" ] && ! { fm_fresh_session_owned_by_self "$STATE" \
-    && [ "$FM_SESSION_LOCK_PID" = "$STOP_OWNER_PID" ] && [ "$FM_SESSION_LOCK_START" = "$STOP_OWNER_START" ]; }; then
+  if ! autoarm_session_is_current; then
     [ -z "$OUT" ] || rm -f "$OUT" 2>/dev/null || true
     exit 0
   fi

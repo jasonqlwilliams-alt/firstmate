@@ -87,12 +87,14 @@ The primary coordinates and supervises the brief, and delegates build work to wo
    The note captures in-flight work, open holds with their owners, workers and their recorded panes, open decision events and their source paths, and unacknowledged wakes.
    The checkpoint supplies the current brief state.
    Ordinary worker metadata does not record a worker state field.
+   If a Markdown task title contains hold-annotation syntax, the handoff may misreport that hold, so verify it in the original backlog.
    Reconcile this snapshot against the normal startup digest, which can include newer events.
 
 The outgoing process must exit before the successor can claim the lock.
 The lock continues to name the outgoing PID until the bound successor publishes its own PID through the existing lock writer.
 With the flag enabled, only the claimant in the Herdr terminal recorded for the prepared handoff can take ownership, including after an interrupted publication.
 Stop hooks use the resulting lock owner and the normal inbox and wake-drain paths remain in use.
+A crashed predecessor's in-flight Stop hook may still write its block budget or failure marker once after the successor takes the lock.
 [Quota backup](backup-helm.md) is incompatible with fresh sessions.
 
 To roll back, exit the fresh session if it has started, remove the flag, and run `claude --resume <prior-session-id>` in the home.
