@@ -197,7 +197,6 @@ The remote charter appends replies to `state/parent-replies.status` in the remot
 The remote home's own outcome publishers append there too, through the channel contract in `bin/fm-parent-channel-lib.sh` ([secondmate-parent-channel.md](secondmate-parent-channel.md)).
 A process-event source performs a non-destructive, cursor-anchored delta read, fetches only referenced `data/*.md` documents through the confined reader, mirrors every content-bearing line at most once into the primary status channel, and does not carry blank separators.
 The channel carries the mate's status and decision model: an uncorrelated progress line and a newly raised `needs-decision` travel the same path as a correlated answer, and reach the parent's open-decision fold identically.
-Correlation is a per-line property that settles a pending request; it is never a gate on the stream, so no single line can stop or wedge the relay or hold the cursor back.
 Transport normalization rewrites NUL, every other C0 control except tab and newline, and DEL to `?`, while printable ASCII and all high bytes, including UTF-8, pass through unchanged.
 If the confined remote reader permanently refuses a referenced document, the mate's line is mirrored with its original pointer and the adapter appends one keyed escalation naming the gap instead of stalling the stream.
 An SSH exit status of 255 while fetching a referenced document leaves the delta uncommitted for the process-event runner's normal retry because remote completion is unknown.
@@ -205,7 +204,7 @@ The process-event runner applies each captured delta through this adapter as soo
 A mirrored line that carries a correlation token settles its pending-reply record and closes that request's own open escalation decision.
 Because a remote reply reaches the primary only through this asynchronous mirror, the primary treats a missing correlated report as a missed report only once the mirror has been read through the end of the remote log after that turn ended.
 A remote mate that did answer is therefore never asked to repost while its answer is still in flight, and a genuinely missing answer still gets exactly one repost once the mirror is known to be current.
-The [process-to-event operating contract](configuration.md#process-to-event-sources-stateprocevent) owns automatic application, one-announcement replay deduplication, and the unhandled fallback path.
+The [process-to-event operating contract](configuration.md#process-to-event-sources-stateprocevent) owns automatic application and fallback wake ordering.
 The source log is never truncated or consumed.
 A shortened or changed prefix stops the relay and surfaces a continuity failure instead of silently resetting the cursor.
 
@@ -235,7 +234,9 @@ Changed live routes receive a marked instruction to re-read the transferred file
 The primary records that remote nudge before delivery and retries it during locked startup convergence after a failed send.
 Local secondmates retain their generation-specific local pointer contract; remote transfers do not copy those primary-local instruction paths.
 
-A live remote second mate is restarted with `relaunch`.
+See the [shared save gate](../bin/fm-secondmate-restart.sh) for restart outcomes and the [reply adapter](../bin/fm-procevent-remote-reply.sh) for when the gate can read a mirrored batch, batch recovery, and reply-source retirement limits.
+
+The restart pass uses `relaunch` to replace a live remote second mate.
 On the remote host itself `fm-remote-secondmate-control.sh relaunch` runs the ordinary [control plane](agent-control.md) as a local relaunch there, because the remote endpoint record was written by a host-local launch.
 When invoked from the parent side — either through `fm-secondmate-restart.sh` (which passes `FM_STATE_OVERRIDE` so `cmd_relaunch_parent` can find the parent's endpoint records) or directly as `fm-remote-secondmate-control.sh relaunch <id> <harness> <model> <effort>` against a parent-side record — the command drives the relaunch over `fm-on.sh` and, on success, writes the resolved runtime profile back into the parent's `state/<id>.meta`.
 Recovery therefore never relaunches onto a stale harness, model, or effort that the parent recorded before the remote relaunch happened.
@@ -248,7 +249,7 @@ SSH exit 255 leaves completion unknown and the route preserved, exactly as every
 Session start and every remote launch converge the persistent remote home on the primary's own default-branch commit rather than on the Firstmate copy that host keeps.
 The [`secondmate-provisioning` skill](../.agents/skills/secondmate-provisioning/SKILL.md) owns the guarded convergence contract, including the distinct `/updatefirstmate` behavior, and [`bin/fm-remote-secondmate-control.sh`](../bin/fm-remote-secondmate-control.sh) owns the commit-import mechanics.
 Neither session start nor launch moves the host's own Firstmate copy, and an unsafe or unavailable target is reported and left untouched.
-A completed sync reports which watched instruction paths its advance changed, because the primary cannot diff a checkout it cannot read and needs that fact to decide whether the running remote agent must be replaced to actually reload.
+The updater uses the watched instruction paths reported by a remote sync in its status summary.
 
 Retire a remote second mate with the normal guarded command:
 
@@ -280,6 +281,7 @@ bin/fm-test-run.sh tests/fm-remote-herdr-guard.test.sh
 bin/fm-test-run.sh tests/fm-project-origin.test.sh
 bin/fm-test-run.sh tests/fm-secondmate-sync.test.sh
 bin/fm-test-run.sh tests/fm-remote-reply.test.sh
+bin/fm-test-run.sh tests/fm-secondmate-restart.test.sh
 bin/fm-test-run.sh tests/fm-remote-backlog-handoff.test.sh
 bin/fm-test-run.sh tests/fm-remote-secondmate-lifecycle-e2e.test.sh
 bin/fm-test-run.sh tests/fm-remote-secondmate-trace-context.test.sh
