@@ -38,7 +38,9 @@ with open(os.environ["FM_PRIMARY_TEST_LOG"], "a") as log:
 
 
 def save():
-    state_path.write_text(json.dumps(state))
+    temporary = state_path.with_name(f"{state_path.name}.{os.getpid()}.tmp")
+    temporary.write_text(json.dumps(state))
+    temporary.replace(state_path)
 
 
 def emit(result):

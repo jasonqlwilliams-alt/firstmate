@@ -855,6 +855,16 @@ PY
 cp "$HOME_FIXTURE/state/.primary-start" "$HOME_FIXTURE/data/interrupted-launch-receipt"
 pass 'fresh start binds the note before submitting a launch whose acknowledgement may be lost'
 
+predecessor_start=$(cat "$HOME_FIXTURE/state/.lock.start")
+RC=0
+OUT=$(lock_as "$FM_PRIMARY_TEST_RIVAL_PID" "$note" 2>&1) || RC=$?
+expect_rc 1
+contains 'claimant does not match the recorded Herdr launch'
+[ "$(cat "$HOME_FIXTURE/state/.lock")" = "$FM_PRIMARY_TEST_PID" ] \
+  && [ "$(cat "$HOME_FIXTURE/state/.lock.start")" = "$predecessor_start" ] \
+  || fail 'the refused rival changed the stale predecessor lock'
+pass 'the correct note alone cannot claim the stale predecessor lock from outside the recorded pane'
+
 successor_bin="$TMP_ROOT/successor-bin"
 mkdir "$successor_bin"
 printf '#!/bin/sh\nexit 99\n' > "$successor_bin/herdr"

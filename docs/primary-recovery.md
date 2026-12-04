@@ -114,6 +114,7 @@ The resumed Claude takes the lock through the normal startup path.
 Use the [session launcher](configuration.md#launch-bound-session-ownership-configsession-lock-owner) to run the resume command if the home uses launch-bound ownership.
 Exit any read-only fresh Claude left by rollback before preparing or launching another brief, because replacing its receipt can leave the old pane outside the fresh-launch checks.
 If a refused fresh pane stays open, readiness uses the verified lock owner.
+A refused pane still registering with Herdr can make discovery report ambiguous readiness.
 The handoff files require no migration and can stay in place.
 
 ## Ownership boundaries
