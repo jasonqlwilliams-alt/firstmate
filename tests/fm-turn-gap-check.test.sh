@@ -420,15 +420,21 @@ test_away_daemon() {
   pass "away supervision needs both a live daemon and a fresh watcher beacon"
 }
 
+assert_guest_hook_silent() {
+  local dir=$1 event=$2 out
+  out=$(bash -c '"$@"; rc=$?; exit "$rc"' _ "$TMP_ROOT/claude" "$0" --guest "$TMP_ROOT" "$dir" "$event") \
+    || fail "the non-owner's $event must exit 0"
+  [ -z "$out" ] || fail "the non-owner's $event must be silent"
+}
+
 test_only_owner_changes_turn() {
-  local dir event out
+  local dir
   dir=$(make_case owned)
+  assert_guest_hook_silent "$dir" UserPromptSubmit
+  assert_absent "$dir/home/state/.claude-turn-started" "the non-owner's prompt must not start a turn"
   start_turn "$dir" 120
-  for event in UserPromptSubmit PreToolUse Stop; do
-    out=$(bash -c '"$@"; rc=$?; exit "$rc"' _ "$TMP_ROOT/claude" "$0" --guest "$TMP_ROOT" "$dir" "$event") \
-      || fail "the non-owner's $event must exit 0"
-    [ -z "$out" ] || fail "the non-owner's $event must be silent"
-  done
+  assert_guest_hook_silent "$dir" PreToolUse
+  assert_guest_hook_silent "$dir" Stop
   assert_absent "$dir/home/state/.claude-turn-ended" "the non-owner's Stop must not retire the turn"
   assert_absent "$dir/home/state/turn-gap.log" "the non-owner must not log"
   HOOK_PAYLOAD='{"cursor_version":"1.0","hook_event_name":"preToolUse","tool_name":"Read"}' assert_hook_silent "$dir" PreToolUse

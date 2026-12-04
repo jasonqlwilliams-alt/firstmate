@@ -191,8 +191,5 @@ if ! {
 } 2>/dev/null; then
   msg="$msg Could not append the watcher-gap event to the stop log."
 fi
-if [ "$MODE" = check ]; then
-  msg="$msg End the turn when practical so monitoring can resume."
-fi
 printf '{"systemMessage":"%s"}\n' "$msg"
 exit 0
