@@ -45,23 +45,7 @@ This is deliberate Option B ordering: the fleet is protected before the model ha
 
 Claude's Stop hook starts the successor arm at the next Stop after the handling turn, rather than before notification as Pi, omp, and OpenCode do.
 The durable wake queue preserves actionable events during the residual active-turn window, and the bounded turn-end guard enforces recovery at Stop when no watcher is live and no open generation claim is still deciding, so a finished, hung, or identity-mismatched claim cannot suppress it ([`turnend-guard.md`](turnend-guard.md#harness-integrations) owns that boundary).
-A long Claude primary turn can leave incoming work unnoticed until it ends.
-`bin/fm-turn-gap-check.sh` uses Claude's first prompt submission or the owning session's auto-arm rewake to time the turn, keeping that start time and any alert claim when another prompt arrives during the turn.
-At the first PreToolUse or Stop checkpoint at or beyond `FM_TURN_GAP_GRACE` (default 600 seconds) with neither a live watcher lock holder nor a live watcher process for the home, the hook appends one `turn-gap:` event to `state/turn-gap.log` and shows a notify-only notice.
-A lock left by an exited watcher counts as absent, and a live away daemon suppresses the notice only while it owns supervision and its watcher beacon is fresh.
-On macOS, when the OS withholds a live watcher candidate's environment, the hook treats it as possible supervision for this home and suppresses the alert.
-Set `FM_TURN_GAP_LOG` to the path of an external stop log to append events there.
-The operator notice reports failures to record the alert claim or append to the stop log.
-Once-per-turn delivery depends on writing the alert claim in the home's state directory, so later eligible checkpoints can repeat the log entry and notice if that write fails.
-A gap notice includes any turn-start write failure from the same hook, while other hooks suppress standalone tracking warnings if they see the alert claim before sending their notice.
-A tool call or stretch of generation that crosses grace can only be checked at the next PreToolUse or Stop.
-When Stop is the only checkpoint at or beyond grace, the turn can end with no log entry or notice if parallel auto-arm replaces the rewake ledger or starts a watcher before the alert hook checks.
-The parallel Stop hooks can also silence the next turn's alert if the turn-end stamp is written after auto-arm publishes that turn's rewake.
-The alert hook can count a Stop as a turn end even when the turn-end guard rejects it.
-If Escape interrupts Claude without a closing hook, the next prompt can inherit the interrupted turn's clock and alert claim.
-After an API failure that fires StopFailure without Stop, the next prompt can inherit the clock and an alert claim that keeps the alert silent until a completed Stop.
-A failed or suppressed auto-arm can start an untracked recovery turn without a prompt submission or a session PID in the ledger.
-The hook never claims, drains, or writes the wake queue or any inbox.
+See the [watcher-gap alert](#claude-watcher-gap-alert) for the checks during this active-turn window.
 The recovery-episode contract below owns once-per-generation announcement.
 A handling successor does not re-announce; it enters its poll loop immediately and keeps scanning signals, stale panes, and checks.
 Claude's model no longer re-arms after ordinary wakes.
@@ -73,6 +57,31 @@ Grok retains its tracked background-task notification protocol.
 No adapter starts a replacement with shell `&`.
 
 The turn-end guard remains the final backstop rather than the normal continuity mechanism and cooperates with the auto-arm in its `--claude` mode.
+
+## Claude watcher-gap alert
+
+[`fm-turn-gap-check.sh`](../bin/fm-turn-gap-check.sh) tracks turns for the Claude primary that owns the home's session lock.
+It times the turn from the first prompt submission or the owning session's auto-arm rewake, keeping the start time and any alert claim when another prompt arrives during the turn.
+For a tracked turn without an alert claim, a `PreToolUse` or `Stop` checkpoint at or beyond the configured grace period checks for an identity-matched live watcher lock holder or a live watcher process for the effective home and state directory.
+A lock left by an exited watcher counts as absent, and a [healthy away daemon](turnend-guard.md#guard-predicates) also satisfies supervision.
+On macOS, if the OS withholds a verified live Bash watcher's environment, the hook treats it as possible supervision for this home.
+
+When none of those supervision checks succeeds, the hook tries to claim the alert for the turn, appends a `turn-gap:` entry to the stop log, and returns a nonblocking `Firstmate notice:` for Claude to display.
+The [environment settings](configuration.md#environment-variables) control the grace period (`FM_TURN_GAP_GRACE`) and stop log path (`FM_TURN_GAP_LOG`).
+The hook leaves watcher arming to the existing supervision path and never claims, drains, or writes the wake queue or any inbox.
+If claiming the alert fails because the state directory cannot record the claim, the hook reports the failure and proceeds, so later eligible checkpoints can repeat the entry and notice.
+If appending to the stop log fails, the notice reports that failure and a recorded claim still prevents another attempt during the turn.
+A gap notice includes any turn-start write failure from the same invocation.
+A hook that sees an alert claim for the tracked turn before sending a standalone tracking warning suppresses that warning.
+
+A tool call or stretch of generation that crosses grace can only be checked at the next `PreToolUse` or `Stop`.
+When `Stop` is the only checkpoint at or beyond grace, the turn can end with no log entry or notice if parallel auto-arm replaces the rewake ledger or starts a watcher before the alert hook checks.
+The parallel `Stop` hooks can also silence the next turn's alert if the turn-end stamp is written after auto-arm publishes that turn's rewake.
+The alert hook retires the tracked start and clears its claim at `Stop`, even when the turn-end guard rejects it.
+An Escape interrupt without a closing hook or an API failure that fires `StopFailure` without `Stop` can leave the clock and alert claim in effect for the next prompt.
+A failed or suppressed auto-arm can start an untracked recovery turn without a prompt submission or a session PID in the ledger.
+
+The [watcher-gap regression](../tests/fm-turn-gap-check.test.sh) covers both alert checkpoints and checks that the pending inbox note and wake queue survive them.
 
 ## Recorded endpoint loss
 

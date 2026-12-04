@@ -1,29 +1,7 @@
 #!/usr/bin/env bash
 # Notify-only alert for a Claude primary turn past grace without a watcher.
-# UserPromptSubmit records the owning session's turn start in
-# state/.claude-turn-started. A session-bound auto-arm rewake is also a start
-# signal. PreToolUse checks the elapsed time and Stop gives the ending turn a
-# final check. Stop retires the start and resets the once-per-turn alert claim.
-# A tool call or stretch of generation that crosses grace can only be checked
-# at the next PreToolUse or Stop.
-# When Stop is the only checkpoint at or beyond grace, the turn can end with
-# no log entry or notice if parallel auto-arm replaces the rewake ledger or
-# starts a watcher before the alert hook checks.
-# The parallel Stop hooks can also silence the next turn's alert if the
-# turn-end stamp is written after auto-arm publishes that turn's rewake.
-# The alert hook can retire a turn even if the turn-end guard rejects Stop.
-# An Escape interrupt without a closing hook can leave the clock and alert
-# claim in effect for the next prompt.
-# After an API failure that fires StopFailure without Stop, the next prompt
-# can inherit the clock and an alert claim that keeps the alert silent until
-# a completed Stop.
-# A failed or suppressed auto-arm can start an untracked recovery turn
-# without a prompt submission or a session PID in the ledger.
-#
-# FM_TURN_GAP_GRACE defaults to 600 seconds. FM_TURN_GAP_LOG selects the
-# append-only stop log and defaults to state/turn-gap.log.
-# The hook exits 0 and uses a Claude systemMessage for the operator notice.
-# See docs/watcher-continuity.md for the checkpoint and supervision contract.
+# UserPromptSubmit passes --start, PreToolUse passes no flag, and Stop passes --stop.
+# See docs/watcher-continuity.md#claude-watcher-gap-alert for the checkpoint contract.
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
