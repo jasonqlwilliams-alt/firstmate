@@ -1,0 +1,7 @@
+Native SessionStart delivered to Claude Code; large output is persisted by Claude. Key lines from the synthetic startup digest:
+BRIEF HANDOFF
+Read the handoff for sample at <lab-home>/data/session-handoffs/sample-HOm4C4.md.
+1796416613	71	heartbeat	-	SYNTHETIC_PENDING_HANDOFF_WAKE
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 71 --recovery-generation 361916.1796416616.cSv6jk
+SUPERVISION OPERATING INSTRUCTIONS - primary harness: claude
+   After handling all emitted wakes and reconciling open decisions and unread status lines, run the exact `--ack-through` command printed as `WAKE_ACK_REQUIRED`; until then the work remains durable for idempotent re-handling after interruption.

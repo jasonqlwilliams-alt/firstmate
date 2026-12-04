@@ -1,0 +1,42 @@
+$ git init -q -b main
+[exit 0]
+$ git add .
+[exit 0]
+$ git -c 'user.name=Local Firstmate Validation' -c user.email=fm@example.invalid -c commit.gpgsign=false commit -qm 'Synthetic Firstmate checkout'
+[exit 0]
+Installed product versions
+$ ~/.local/bin/herdr --version --session default
+herdr 0.9.5
+[exit 0]
+$ ~/.local/bin/claude --version
+2.1.337 (Claude Code)
+[exit 0]
+$ {run-worktree}/.fl/p/bin/fm-primary-start.sh start --home {run-worktree}/.fl/p --backend herdr --session default --harness claude
+primary-start: home pane w1:p1 has ambiguous agent state
+[exit 2]
+$ {run-worktree}/.fl/p/bin/fm-primary-start.sh start --home {run-worktree}/.fl/p --backend herdr --session default --harness claude
+agent_detected=true
+primary_initialized=true
+recovery_ready=true
+supervision_healthy=true
+home={run-worktree}/.fl/p
+session=default
+workspace=w1
+tab=w1:t1
+pane=w1:p1
+[exit 0]
+$ Claude pane w1:p1, synthetic request LAB_PREPARE_RACE
+handoff_note={run-worktree}/.fl/p/data/session-handoffs/race-5dlrcE.md
+status=0
+
+$ {run-worktree}/.fl/p/bin/fm-primary-start.sh start --home {run-worktree}/.fl/p --backend herdr --session default --harness claude --brief race
+intercepted actual fresh claim Herdr process-info call with predecessor lock 1118594 still in place.
+$ rm config/fresh-session-per-brief
+primary-start: home pane w2:p1 has ambiguous agent state
+ [exit 2]
+$ {run-worktree}/.fl/p/bin/fm-lock.sh status
+lock: held by live harness pid 1128321
+[exit 0]
+## Rollback while SessionStart is verifying its Herdr pane
+Removed the flag before the real process-info RPC completed. Lock changed from 1118594 to 1128321. Startup in fresh Claude session 3cffa9bd-2b10-45c2-b917-0eef1e52043b received an owning digest.
+Result: FAIL

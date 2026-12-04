@@ -1,0 +1,5 @@
+SESSION START - <lab-home>
+BRIEF HANDOFF
+WAKE QUEUE
+check: captain inbox note 1796418116-U0jcIs - SYNTHETIC_ARCHIVE_INBOX
+Read the prepared brief handoff at the path reported in the digest."}]}, {"role": "assistant", "content": [{"type": "text", "text": "Loopback validation turn complete."}]}, {"role": "user", "content": [{"type": "text", "text": "<system-reminder>

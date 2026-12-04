@@ -1,0 +1,349 @@
+Firstmate 30d11551 plus the test-phase fresh launch fixes, with real Claude Code and Herdr using only synthetic data and a loopback API.
+$ git init -q -b main
+
+[exit 0]
+$ git add .
+
+[exit 0]
+$ git -c 'user.name=Local Validation' -c user.email=local@example.invalid -c commit.gpgsign=false commit -qm 'Disposable Firstmate checkout'
+
+[exit 0]
+$ ~/.local/bin/herdr --version --session default
+herdr 0.9.5
+[exit 0]
+$ ~/.local/bin/claude --version
+2.1.337 (Claude Code)
+[exit 0]
+Isolated Herdr PTY initialized at 140 columns × 42 rows.
+$ bin/fm-primary-start.sh start --home {run-worktree}/.fv/t/p --backend herdr --session default --harness claude
+primary-start: home pane w2:p1 has ambiguous agent state
+[exit 2]
+$ bin/fm-primary-start.sh ready --home {run-worktree}/.fv/t/p --backend herdr --session default --harness claude
+supervision_reason=stale-beacon
+agent_detected=true
+primary_initialized=true
+recovery_ready=true
+supervision_healthy=false
+home={run-worktree}/.fv/t/p
+session=default
+workspace=w2
+tab=w2:t1
+pane=w2:p1
+[exit 0]
+$ bin/fm-primary-start.sh start --home {run-worktree}/.fv/t/p --backend herdr --session default --harness claude
+supervision_reason=stale-beacon
+agent_detected=true
+primary_initialized=true
+recovery_ready=true
+supervision_healthy=false
+home={run-worktree}/.fv/t/p
+session=default
+workspace=w2
+tab=w2:t1
+pane=w2:p1
+[exit 0]
+Original Claude session 0c36f0b8-ed49-40fa-b8e1-9a494d7cc86c, PID 3058553, pane w2:p1, start proc:27557009
+$ Claude pane w2:p1 invokes bin/fm-primary-start.sh prepare-fresh --home {run-worktree}/.fv/t/p --brief stop-recovery --checkpoint {run-worktree}/.fv/t/p/data/checkpoint.json in local Bash mode
+handoff_note={run-worktree}/.fv/t/p/data/session-handoffs/stop-recovery-YPh9Yj.md
+[Bash exit 0]
+$ Claude pane w2:p1 exits via /exit
+$ bin/fm-primary-start.sh start --home {run-worktree}/.fv/t/p --backend herdr --session default --harness claude --brief stop-recovery
+initialization_reason=current primary has not completed native session-start
+agent_detected=true
+primary_initialized=false
+recovery_ready=false
+supervision_healthy=false
+home={run-worktree}/.fv/t/p
+session=default
+workspace=w3
+tab=w3:t1
+pane=w3:p1
+[exit 0]
+$ bin/fm-primary-start.sh ready --home {run-worktree}/.fv/t/p --backend herdr --session default --harness claude
+agent_detected=true
+primary_initialized=true
+recovery_ready=true
+supervision_healthy=true
+home={run-worktree}/.fv/t/p
+session=default
+workspace=w3
+tab=w3:t1
+pane=w3:p1
+[exit 0]
+$ bin/fm-primary-start.sh start --home {run-worktree}/.fv/t/p --backend herdr --session default --harness claude
+agent_detected=true
+primary_initialized=true
+recovery_ready=true
+supervision_healthy=true
+home={run-worktree}/.fv/t/p
+session=default
+workspace=w3
+tab=w3:t1
+pane=w3:p1
+[exit 0]
+Fresh Claude session 57491070-fd22-48ea-a71e-5f695739f21b, PID 3075294, pane w3:p1, start proc:27558374.
+Actual successor argv: {run-worktree}/.fv/t/b/claude --dangerously-skip-permissions --settings '{"feedbackDrafts":"off","attribution":{"commit":"","pr":"","sessionUrl":false}}' 'Take the primary role in this home. Read the native session-start digest; run bin/fm-session-start.sh exactly once only if it was not delivered. Defer auxiliary tabs and relabeling. Finish current-generation secondmate recovery through the existing owners, then check bin/fm-primary-start.sh ready with this exact home, backend herdr, harness claude, session and workspace. Only after recovery_ready=true run any private layout with those exact IDs. Follow the emitted Claude supervision protocol; Stop owns watcher arming. Read docs/primary-recovery.md for the recovery sequence. Session=default Workspace=w3 Home={run-worktree}/.fv/t/p Read the prepared brief handoff at the path reported in the digest.'
+$ Claude pane w3:p1 invokes : > state/pending-work.meta; printf "%s\n" 'epoch=20 owner_pid=3058553 outcome=rewake updated_at=1796418222 session_pid=3075294' > state/.claude-autoarm-epoch; printf %s '{"session_id": "57491070-fd22-48ea-a71e-5f695739f21b", "stop_hook_active": false}' | FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=0 bin/fm-turnend-guard.sh --claude; echo guard=$?; rm -f state/.turnend-claude-blocks; printf "%s\n" 'epoch=21 owner_pid=3058553 outcome=rewake updated_at=1796418222 session_pid=3075294' 'synthetic prior hook identity' start=proc:1 > state/.claude-autoarm-epoch; printf %s '{"session_id": "57491070-fd22-48ea-a71e-5f695739f21b", "stop_hook_active": false}' | FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=0 bin/fm-turnend-guard.sh --claude; echo guard=$?; rm -f state/.turnend-claude-blocks; printf "%s\n" 'epoch=22 owner_pid=3058553 outcome=rewake updated_at=1796418222 session_pid=3075294' 'synthetic prior hook identity' start=proc:27558374 > state/.claude-autoarm-epoch; printf %s '{"session_id": "57491070-fd22-48ea-a71e-5f695739f21b", "stop_hook_active": false}' | FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=0 bin/fm-turnend-guard.sh --claude; echo guard=$?; rm -f state/.turnend-claude-blocks; touch state/.afk; rm -f state/pending-work.meta in local Bash mode
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  TURN WOULD END BLIND - SUPERVISION IS OFF
+●  1 task(s) in flight, but no live watcher holds this home lock (last beat: 2s ago).
+●  The Stop-owned auto-arm did not claim this home either, so recovery is NOT already under way.
+●  watcher supervision needs Stop-owned automatic recovery; inspect the hook registration and startup status before ending the turn.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+guard=2
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  TURN WOULD END BLIND - SUPERVISION IS OFF
+●  1 task(s) in flight, but no live watcher holds this home lock (last beat: 3s ago).
+●  The Stop-owned auto-arm did not claim this home either, so recovery is NOT already under way.
+●  watcher supervision needs Stop-owned automatic recovery; inspect the hook registration and startup status before ending the turn.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+guard=2
+guard=0
+[Bash exit 0]
+## stop-legacy PASS
+$ Claude pane w3:p1 invokes rm -f state/.afk; : > state/pending-work.meta; printf %s '{"session_id": "57491070-fd22-48ea-a71e-5f695739f21b", "stop_hook_active": false}' | FM_CLAUDE_AUTOARM_ATTEMPTS=1 FM_PROCEVENT_LAUNCH_CONFIRM_SECONDS=invalid bin/fm-claude-stop-autoarm.sh; echo autoarm=$?; for i in 1 2 3 4 5; do printf %s '{"session_id": "57491070-fd22-48ea-a71e-5f695739f21b", "stop_hook_active": false}' | FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=0 bin/fm-turnend-guard.sh --claude; echo guard=$?; test ! -e state/.claude-autoarm-failure-alarmed || break; done; test ! -e state/.claude-autoarm-failure-alarmed || echo alarm-present; touch state/.afk in local Bash mode
+firstmate watcher auto-arm FAILED - the Stop-owned automatic supervision mechanism is broken after 1 bounded attempts, and no live watcher with a fresh beacon was verified.
+watcher: FAILED - FM_PROCEVENT_LAUNCH_CONFIRM_SECONDS must be whole seconds from 1 to 600
+Do not launch a manual background arm from this notice; investigate the automatic Stop hook and watcher startup before ending blind.
+autoarm=2
+guard=0
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  TURN WOULD END BLIND - SUPERVISION IS OFF
+●  1 task(s) in flight, but no live watcher holds this home lock (last beat: 9s ago).
+●  The Stop-owned auto-arm did not claim this home either, so recovery is NOT already under way.
+●  watcher supervision needs Stop-owned automatic recovery; inspect the hook registration and startup status before ending the turn.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+guard=2
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  TURN WOULD END BLIND - SUPERVISION IS OFF
+●  1 task(s) in flight, but no live watcher holds this home lock (last beat: 10s ago).
+●  The Stop-owned auto-arm did not claim this home either, so recovery is NOT already under way.
+●  watcher supervision needs Stop-owned automatic recovery; inspect the hook registration and startup status before ending the turn.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+guard=2
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  TURN WOULD END BLIND - SUPERVISION IS OFF
+●  1 task(s) in flight, but no live watcher holds this home lock (last beat: 11s ago).
+●  The Stop-owned auto-arm did not claim this home either, so recovery is NOT already under way.
+●  watcher supervision needs Stop-owned automatic recovery; inspect the hook registration and startup status before ending the turn.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+guard=2
+{"systemMessage":"FIRSTMATE SUPERVISION IS GENUINELY DOWN: 1 task(s) in flight, the Stop-owned auto-arm exhausted its bounded retries and one failure notice, no watcher or automatic continuation exists, and the block budget is exhausted. Keep this session attended and diagnose the automatic Stop-hook and watcher startup before relying on unattended supervision."}
+guard=0
+alarm-present
+[Bash exit 0]
+$ Claude pane w3:p1 exits via /exit
+$ bin/fm-primary-start.sh disable-fresh --home {run-worktree}/.fv/t/p
+
+[exit 0]
+$ ~/.local/bin/herdr pane run w4:p1 'exec ~/.local/bin/claude --dangerously-skip-permissions --resume 0c36f0b8-ed49-40fa-b8e1-9a494d7cc86c' --session default
+
+[exit 0]
+$ Claude pane w4:p1 invokes bin/fm-session-start.sh in local Bash mode
+
+================================================================================
+SESSION START - {run-worktree}/.fv/t/p
+================================================================================
+
+LOCK
+--------------------------------------------------------------------------------
+lock acquired: harness pid 3127706
+
+BOOTSTRAP
+--------------------------------------------------------------------------------
+MISSING: treehouse (install: curl -fsSL https://kunchenguid.github.io/treehouse/install.sh | sh)
+MISSING: no-mistakes (install: curl -fsSL https://raw.githubusercontent.com/kunchenguid/no-mistakes/main/docs/install.sh | sh)
+MISSING: gh-axi (install: npm install -g gh-axi && gh-axi setup hooks)
+MISSING: chrome-devtools-axi (install: npm install -g chrome-devtools-axi && chrome-devtools-axi setup hooks)
+MISSING: tasks-axi (install: npm install -g tasks-axi)
+MISSING: quota-axi (install: npm install -g quota-axi)
+PRESENTATION_UNAVAILABLE: lavish-axi (requires >=0.1.46; install: npm install -g lavish-axi && lavish-axi setup hooks) - nonvisual work may proceed with plain-text decisions and reports; install or upgrade before using Lavish
+
+WAKE QUEUE
+--------------------------------------------------------------------------------
+1796418215	2	check	startup-network	check: startup-network: deferred startup network checks finished (done); read them with {run-worktree}/.fv/t/p/bin/fm-startup-network.sh report
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 2 --recovery-generation 3092551.1796418221.8fz9wB
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+================================================================================
+SUPERVISION OPERATING INSTRUCTIONS - primary harness: claude
+================================================================================
+Current state:
+- Lock: held by this session; this session owns normal supervision unless away mode says otherwise.
+- Away mode: active; load /afk and keep normal harness supervision paused while the daemon owns the watcher.
+- X mode: inactive; use the default watcher cadence.
+- Ordinary wake: the Stop-owned auto-arm (bin/fm-claude-stop-autoarm.sh) already owns watcher continuity; drain and handle the wake, and do not arm another cycle yourself.
+
+{run-worktree}/.fv/t/p/bin/fm-supervision-instructions.sh: line 110: {run-worktree}/.fv/t/p/docs/supervision-protocols/unknown.md: No such file or directory
+
+================================================================================
+READ-ONCE CONTRACT
+================================================================================
+Everything below is printed in full for this session start: every state/*.meta,
+a compact data/backlog.md listing, a bounded tail of every state/*.status,
+data/projects.md, data/secondmates.md, data/captain.md, data/captain-shared.md,
+and data/learnings.md.
+A one-line SYSTEM_STATE pointer also prints; it is not a dump of
+data/system-state.md.
+Do NOT re-read any of them after reading this digest, and do NOT bulk-read
+data/backlog.md or state/*.status: re-reading everything defeats the entire
+point of this command.
+
+Go to a source directly only when:
+  - this digest flagged it ABSENT (then rebuild or create it per AGENTS.md),
+  - its contents looked unparseable or corrupt,
+  - an individual full status log is needed for older wake-event history, or a
+    status line was capped and its tail matters (each task's full log path is
+    printed with its tail),
+  - a full task body is needed (bin/fm-tasks-axi.sh show <id> --full, or data/backlog.md),
+  - the backlog listing disclosed omitted queued items and this turn needs them,
+  - the NETWORK CHECKS section reported its checks still IN PROGRESS and this
+    turn needs their verdict (bin/fm-startup-network.sh report),
+  - or a STARTUP TRUNCATED banner named the stage that would have printed it, in
+    which case that stage's sources were never emitted and must be reconciled.
+
+================================================================================
+FLEET STATE
+================================================================================
+
+data/backlog.md
+--------------------------------------------------------------------------------
+ABSENT
+
+Work under way (state/*.meta)
+--------------------------------------------------------------------------------
+
+--- pending-work ---
+endpoint: unknown (no window recorded)
+status tail: (no status file yet: {run-worktree}/.fv/t/p/state/pending-work.status)
+
+Orphan status logs (state/*.status without matching .meta)
+--------------------------------------------------------------------------------
+(none)
+
+AFK
+--------------------------------------------------------------------------------
+present - away-mode supervision is active; the daemon owns the watcher (legacy flag with no posture record).
+
+================================================================================
+NETWORK CHECKS
+================================================================================
+IN PROGRESS - the deferred network checks have not finished yet.
+NOT yet confirmed: GitHub authentication, dead-secondmate relaunch, secondmate convergence, pending handoff delivery, project clone refresh with its drift reporting, inactive terminal-outcome reconciliation, and home-summary publication.
+Started 1s ago, bounded at 85s.
+Only a FAILED or otherwise actionable result arrives as a `check: startup-network` wake; a clean success stays silent.
+The durable result is readable on demand with {run-worktree}/.fv/t/p/bin/fm-startup-network.sh report; until it finishes, treat none of it as confirmed.
+
+================================================================================
+CONTEXT
+================================================================================
+
+data/projects.md
+--------------------------------------------------------------------------------
+ABSENT
+
+data/secondmates.md
+--------------------------------------------------------------------------------
+ABSENT
+
+data/captain.md
+--------------------------------------------------------------------------------
+ABSENT
+
+data/captain-shared.md (shared, main-authoritative, read-only in secondmate homes)
+--------------------------------------------------------------------------------
+ABSENT
+
+data/learnings.md
+--------------------------------------------------------------------------------
+ABSENT
+
+data/system-state.md (pointer)
+--------------------------------------------------------------------------------
+SYSTEM_STATE: data/system-state.md status=absent (run bin/fm-system-state-card.sh; (load system-state-card; do not browse Atlas for live rev/hold/routing))
+
+================================================================================
+NEXT STEP
+================================================================================
+Away mode is active. Follow the supervision operating instructions block above:
+load /afk and ensure the daemon is running, because the daemon owns watcher
+supervision.
+
+The digest above is complete for this session start. The READ-ONCE CONTRACT
+section near the top of it governs what may still be read from disk.
+[Bash exit 0]
+Restored original conversation 0c36f0b8-ed49-40fa-b8e1-9a494d7cc86c in pane w4:p1, lock PID 3127706
+$ bin/fm-primary-start.sh ready --home {run-worktree}/.fv/t/p --backend herdr --session default --harness claude
+agent_detected=true
+primary_initialized=true
+recovery_ready=true
+supervision_healthy=true
+home={run-worktree}/.fv/t/p
+session=default
+workspace=w4
+tab=w4:t1
+pane=w4:p1
+[exit 0]
+$ Claude pane w4:p1 invokes rm -f state/.afk; printf "%s\n" 'epoch=40 owner_pid=3058553 outcome=rewake updated_at=1796418259 session_pid=3075294' 'synthetic prior hook identity' start=proc:27558374 > state/.claude-autoarm-epoch; printf %s '{"session_id": "0c36f0b8-ed49-40fa-b8e1-9a494d7cc86c", "stop_hook_active": false}' | FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=0 bin/fm-turnend-guard.sh --claude; echo guard=$?; echo new-budget:; cat state/.turnend-claude-blocks; printf %s '{"session_id": "0c36f0b8-ed49-40fa-b8e1-9a494d7cc86c", "stop_hook_active": false}' | FM_CLAUDE_AUTOARM_ATTEMPTS=1 FM_PROCEVENT_LAUNCH_CONFIRM_SECONDS=invalid bin/fm-claude-stop-autoarm.sh; echo autoarm=$?; if test ! -e state/.claude-autoarm-failure-alarmed && test ! -e state/.turnend-claude-blocks; then echo old-episode-cleared; fi; for i in 1 2 3 4 5; do printf %s '{"session_id": "0c36f0b8-ed49-40fa-b8e1-9a494d7cc86c", "stop_hook_active": false}' | FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=0 bin/fm-turnend-guard.sh --claude; echo guard=$?; test ! -e state/.claude-autoarm-failure-alarmed || break; done; test ! -e state/.claude-autoarm-failure-alarmed || echo new-alarm-present; rm -f state/pending-work.meta; touch state/.afk in local Bash mode
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  TURN WOULD END BLIND - SUPERVISION IS OFF
+●  1 task(s) in flight, but no live watcher holds this home lock (last beat: 44s ago).
+●  The Stop-owned auto-arm did not claim this home either, so recovery is NOT already under way.
+●  watcher supervision needs Stop-owned automatic recovery; inspect the hook registration and startup status before ending the turn.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+guard=2
+new-budget:
+session=57491070-fd22-48ea-a71e-5f695739f21b
+count=13
+epoch=23
+firstmate watcher auto-arm FAILED - the Stop-owned automatic supervision mechanism is broken after 1 bounded attempts, and no live watcher with a fresh beacon was verified.
+watcher: FAILED - FM_PROCEVENT_LAUNCH_CONFIRM_SECONDS must be whole seconds from 1 to 600
+Do not launch a manual background arm from this notice; investigate the automatic Stop hook and watcher startup before ending blind.
+autoarm=2
+old-episode-cleared
+guard=0
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  TURN WOULD END BLIND - SUPERVISION IS OFF
+●  1 task(s) in flight, but no live watcher holds this home lock (last beat: 46s ago).
+●  The Stop-owned auto-arm did not claim this home either, so recovery is NOT already under way.
+●  watcher supervision needs Stop-owned automatic recovery; inspect the hook registration and startup status before ending the turn.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+guard=2
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  TURN WOULD END BLIND - SUPERVISION IS OFF
+●  1 task(s) in flight, but no live watcher holds this home lock (last beat: 47s ago).
+●  The Stop-owned auto-arm did not claim this home either, so recovery is NOT already under way.
+●  watcher supervision needs Stop-owned automatic recovery; inspect the hook registration and startup status before ending the turn.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+guard=2
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  TURN WOULD END BLIND - SUPERVISION IS OFF
+●  1 task(s) in flight, but no live watcher holds this home lock (last beat: 47s ago).
+●  The Stop-owned auto-arm did not claim this home either, so recovery is NOT already under way.
+●  watcher supervision needs Stop-owned automatic recovery; inspect the hook registration and startup status before ending the turn.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+guard=2
+{"systemMessage":"FIRSTMATE SUPERVISION IS GENUINELY DOWN: 1 task(s) in flight, the Stop-owned auto-arm exhausted its bounded retries and one failure notice, no watcher or automatic continuation exists, and the block budget is exhausted. Keep this session attended and diagnose the automatic Stop-hook and watcher startup before relying on unattended supervision."}
+guard=0
+new-alarm-present
+[Bash exit 0]
+## rollback-episode PASS
+$ ~/.local/bin/herdr server stop --session default
+
+[exit 0]
+Herdr viewer exit 1 after server stop.
+Joined isolated child 3057708, exit 0.
+Joined isolated child 3060761, exit 128.
+Joined isolated child 3060812, exit 255.
+Joined isolated child 3061472, exit 0.
+Joined isolated child 3062304, exit 0.
+Joined isolated child 3071904, exit 143.
+Joined isolated child 3072823, exit 0.
+Joined isolated child 3080225, exit 0.
+Joined isolated child 3081243, exit 0.
+Joined isolated child 3135630, exit 0.
+Joined isolated child 3138218, exit 0.
+Joined isolated child 3057743, exit 0.
+Joined isolated child 3165165, exit -15.
+Joined isolated child 3165178, exit -15.
+Joined isolated child 3164911, exit -15.
+Loopback server, Herdr viewer and isolated child processes stopped.

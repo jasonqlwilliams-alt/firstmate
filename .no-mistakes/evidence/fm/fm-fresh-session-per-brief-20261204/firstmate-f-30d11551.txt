@@ -1,0 +1,148 @@
+Firstmate 30d11551 with real Claude Code and Herdr using only synthetic data and a loopback API.
+$ git init -q -b main
+
+[exit 0]
+$ git add .
+
+[exit 0]
+$ git -c 'user.name=Local Validation' -c user.email=local@example.invalid -c commit.gpgsign=false commit -qm 'Disposable Firstmate checkout'
+
+[exit 0]
+$ ~/.local/bin/herdr --version --session default
+herdr 0.9.5
+[exit 0]
+$ ~/.local/bin/claude --version
+2.1.337 (Claude Code)
+[exit 0]
+Isolated Herdr PTY initialized at 140 columns × 42 rows.
+$ bin/fm-primary-start.sh start --home {run-worktree}/.fv/f/p --backend herdr --session default --harness claude
+primary-start: home pane w2:p1 has ambiguous agent state
+[exit 2]
+$ bin/fm-primary-start.sh ready --home {run-worktree}/.fv/f/p --backend herdr --session default --harness claude
+supervision_reason=stale-beacon
+agent_detected=true
+primary_initialized=true
+recovery_ready=true
+supervision_healthy=false
+home={run-worktree}/.fv/f/p
+session=default
+workspace=w2
+tab=w2:t1
+pane=w2:p1
+[exit 0]
+Original Claude session 5ade2869-a20f-4990-a7c4-932e01b1e9d2, PID 2285553, pane w2:p1, start proc:27516844
+$ Claude pane w2:p1 invokes bin/fm-primary-start.sh prepare-fresh --home {run-worktree}/.fv/f/p --brief disabled --checkpoint {run-worktree}/.fv/f/p/data/checkpoint.json
+
+● Stop hook feedback
+
+● Loopback validation turn complete.
+
+✻ Cogitated for 0s · done 8:57 PM
+
+● Stop hook feedback
+
+● Loopback validation turn complete.
+
+✻ Crunched for 0s · done 8:57 PM
+
+● Stop hook feedback
+
+● Loopback validation turn complete.
+
+✻ Cogitated for 0s · done 8:57 PM
+
+● Stop hook feedback
+
+● Loopback validation turn complete.
+
+✻ Baked for 0s · done 8:57 PM
+
+● Stop hook feedback
+
+● Loopback validation turn complete.
+
+✻ Churned for 0s · done 8:57 PM
+
+● Stop hook feedback
+
+● Loopback validation turn complete.
+
+✻ Worked for 0s · done 8:57 PM
+
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯  
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle)
+Model requests received: 30. Tool action selected: True
+## default FAIL
+Traceback (most recent call last):
+  File "{run-worktree}/.fv/live.py", line 210, in result
+    fn()
+    ~~^^
+  File "{run-worktree}/.fv/live.py", line 476, in <lambda>
+    lab.setup_owner()
+    
+  File "{run-worktree}/.fv/live.py", line 379, in default
+    def default(lab):
+    
+  File "{run-worktree}/.fv/live.py", line 316, in prepare
+    cmd=f'bin/fm-primary-start.sh prepare-fresh --home {quote(self.project)} --brief {quote(brief)} --checkpoint {quote(self.checkpoint())}'
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.fv/live.py", line 257, in action
+    self.send(pane,local)
+        ^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.fv/live.py", line 21, in eventually
+    raise AssertionError(f'Timed out: {description}. Last observation: {last!r}')
+AssertionError: Timed out: LAB_ACTION_PREPARE_DISABLED actual Claude Bash tool. Last observation: False
+
+$ bin/fm-primary-start.sh start --home {run-worktree}/.fv/f/p --backend herdr --session default --harness claude --brief archive
+primary-start: a prepared brief handoff is required. Prepare a new handoff with fm-primary-start.sh prepare-fresh from the current owner, or run fm-primary-start.sh disable-fresh --home <absolute-home> and claude --resume <prior-session-id> to recover the prior session.
+[exit 2]
+$ bin/fm-backup-helm.sh arm
+error: quota backup is incompatible with config/fresh-session-per-brief
+[exit 1]
+## quota-and-plan PASS
+$ ~/.local/bin/herdr pane run w3:p1 'printf "isolated worker pane\n"; sleep 300' --session default
+
+[exit 0]
+$ bin/fm-inbox.sh note SYNTHETIC_ARCHIVE_INBOX
+queued 1796417863-Ja9qdy
+  SYNTHETIC_ARCHIVE_INBOX
+  firstmate will pick this up at its next check.
+[exit 0]
+$ Claude pane w2:p1 invokes bin/fm-primary-start.sh prepare-fresh --home {run-worktree}/.fv/f/p --brief archive --checkpoint {run-worktree}/.fv/f/p/data/checkpoint.json
+primary-start: prior primary launch is unsettled; retry fm-primary-start.sh start without --brief in the recorded Herdr session while its owner is live, or archive the receipt after verifying the prior launch is retired
+[Bash exit 2]
+Traceback (most recent call last):
+  File "{run-worktree}/.fv/live.py", line 679, in <module>
+    lab.setup()
+    ~~~~~~~~~^^
+  File "{run-worktree}/.fv/live.py", line 479, in flow
+    lab.result('quota-and-plan',lambda: gate(lab))
+    ^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.fv/live.py", line 417, in handoff_inputs
+    lab.run('bin/fm-inbox.sh','note','SYNTHETIC_ARCHIVE_INBOX',check=True)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.fv/live.py", line 316, in prepare
+    cmd=f'bin/fm-primary-start.sh prepare-fresh --home {quote(self.project)} --brief {quote(brief)} --checkpoint {quote(self.checkpoint())}'
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.fv/live.py", line 265, in action
+    self.log(f'{output.rstrip()}\n[Bash exit {actual}]')
+           ^^^^^^^^^^^^^^^^^^
+AssertionError: prepare-archive expected 0, got 2
+
+bytearray(b'5l\x1b]8;;\x1b\\\x1b[4;2H\x1b[0;2;38;2;148;226;213;49m\xe2\x97\x8f\x1b[25;2H\xe2\x97\x8f\x1b[0m\x1b[42;140H\x1b[?25l\x1b[?2026l\x1b[42;140H\x1b[?25l\x1b[?2026h\x1b[?25l\x1b]8;;\x1b\\\x1b[4;2H\x1b[0;2;38;2;249;226;175;49m\xe2\x97\x8f\x1b[25;2H\xe2\x97\x8f\x1b[0m\x1b[42;140H\x1b[?25l\x1b[?2026l\x1b[42;140H\x1b[?25l\x1b[?2026h\x1b[?25l\x1b]8;;\x1b\\\x1b[4;2H\x1b[0;2;38;2;148;226;213;49m\xe2\x97\x8f\x1b[25;2H\xe2\x97\x8f\x1b[0m\x1b[42;140H\x1b[?25l\x1b[?2026l\x1b[42;140H\x1b[?25l\x1b[?2026h\x1b[?25l\x1b]8;;\x1b\\\x1b[4;2H\x1b[0;2;38;2;249;226;175;49m\xe2\x97\x8f\x1b[25;2H\xe2\x97\x8f\x1b[0m\x1b[42;140H\x1b[?25l\x1b[?2026l\x1b[42;140H\x1b[?25l\x1b[?2026h\x1b[?25l\x1b]8;;\x1b\\\x1b[4;2H\x1b[0;2;38;2;148;226;213;49m\xe2\x97\x8f\x1b[25;2H\xe2\x97\x8f\x1b[0m\x1b[42;140H\x1b[?25l\x1b[?2026l\x1b[42;140H\x1b[?25l\x1b[?2026h\x1b[?25l\x1b]8;;\x1b\\\x1b[4;2H\x1b[0;2;38;2;249;226;175;49m\xe2\x97\x8f\x1b[25;2H\xe2\x97\x8f\x1b[0m\x1b[42;140H\x1b[?25l\x1b[?2026l\x1b[42;140H\x1b[?25l\x1b[?2026h\x1b[?25l\x1b]8;;\x1b\\\x1b[4;2H\x1b[0;2;38;2;148;226;213;49m\xe2\x97\x8f\x1b[25;2H\xe2\x97\x8f\x1b[0m\x1b[42;140H\x1b[?25l\x1b[?2026l\x1b[42;140H\x1b[?25l\x1b[?2026h\x1b[?25l\x1b]8;;\x1b\\\x1b[4;2H\x1b[0;2;38;2;249;226;175;49m\xe2\x97\x8f\x1b[25;2H\xe2\x97\x8f\x1b[0m\x1b[42;140H\x1b[?25l\x1b[?2026l\x1b[42;140H\x1b[?25l\x1b[?2026h\x1b[?25l\x1b]8;;\x1b\\\x1b[4;2H\x1b[0;2;38;2;148;226;213;49m\xe2\x97\x8f\x1b[25;2H\xe2\x97\x8f\x1b[0m\x1b[42;140H\x1b[?25l\x1b[?2026l\x1b[42;140H\x1b[?25l\x1b[?2026h\x1b[?25l\x1b]8;;\x1b\\\x1b[4;2H\x1b[0;2;38;2;249;226;175;49m\xe2\x97\x8f\x1b[25;2H\xe2\x97\x8f\x1b[0m\x1b[42;140H\x1b[?25l\x1b[?2026l\x1b[42;140H\x1b[?25l\x1b[?2026h\x1b[?25l\x1b]8;;\x1b\\\x1b[4;2H\x1b[0;2;38;2;148;226;213;49m\xe2\x97\x8f\x1b[25;2H\xe2\x97\x8f\x1b[0m\x1b[42;140H\x1b[?25l\x1b[?2026l\x1b[42;140H\x1b[?25l\x1b[?2026h\x1b[?25l\x1b]8;;\x1b\\\x1b[4;2H\x1b[0;2;38;2;249;226;175;49m\xe2\x97\x8f\x1b[25;2H\xe2\x97\x8f\x1b[0m\x1b[42;140H\x1b[?25l\x1b[?2026l\x1b[42;140H\x1b[?25l\x1b[?2026h\x1b[?25l\x1b]8;;\x1b\\\x1b[4;2H\x1b[0;2;38;2;148;226;213;49m\xe2\x97\x8f\x1b[25;2H\xe2\x97\x8f\x1b[0m\x1b[42;140H\x1b[?25l\x1b[?2026l\x1b[42;140H\x1b[?25l\x1b[?2026h\x1b[?25l\x1b]8;;\x1b\\\x1b[4;2H\x1b[0;2;38;2;249;226;175;49m\xe2\x97\x8f\x1b[25;2H\xe2\x97\x8f\x1b[0m\x1b[42;140H\x1b[?25l\x1b[?2026l\x1b[42;140H\x1b[?25l\x1b[?2026h\x1b[?25l\x1b]8;;\x1b\\\x1b[4;2H\x1b[0;2;38;2;148;226;213;49m\xe2\x97\x8f\x1b[25;2H\xe2\x97\x8f\x1b[0m\x1b[42;140H\x1b[?25l\x1b[?2026l\x1b[42;140H\x1b[?25l\x1b[?2026h\x1b[?25l\x1b]8;;\x1b\\\x1b[4;2H\x1b[0;2;38;2;249;226;175;49m\xe2\x97\x8f\x1b[25;2H\xe2\x97\x8f\x1b[0m\x1b[42;140H\x1b[?25l\x1b[?2026l\x1b[42;140H\x1b[?25l\x1b[?2026h\x1b[?25l\x1b]8;;\x1b\\\x1b[4;2H\x1b[0;2;38;2;148;226;213;49m\xe2\x97\x8f\x1b[25;2H\xe2\x97\x8f\x1b[0m\x1b[42;140H\x1b[?25l\x1b[?2026l\x1b[42;140H\x1b[?25l\x1b[?2026h\x1b[?25l\x1b]8;;\x1b\\\x1b[4;2H\x1b[0;2;38;2;249;226;175;49m\xe2\x97\x8f\x1b[25;2H\xe2\x97\x8f\x1b[0m\x1b[42;140H\x1b[?25l\x1b[?2026l\x1b[42;140H\x1b[?25l\x1b[?2026h\x1b[?25l\x1b]8;;\x1b\\\x1b[4;2H\x1b[0;2;38;2;148;226;213;49m\xe2\x97\x8f\x1b[25;2H\xe2\x97\x8f\x1b[0m\x1b[42;140H\x1b[?25l\x1b[?2026l\x1b[42;140H\x1b[?25l\x1b[?2026h\x1b[?25l\x1b]8;;\x1b\\\x1b[4;2H\x1b[0;2;38;2;249;226;175;49m\xe2\x97\x8f\x1b[25;2H\xe2\x97\x8f\x1b[0m\x1b[42;140H\x1b[?25l\x1b[?2026l\x1b[42;140H\x1b[?25l\x1b[?2026h\x1b[?25l\x1b]8;;\x1b\\\x1b[4;2H\x1b[0;2;38;2;148;226;213;49m\xe2\x97\x8f\x1b[25;2H\xe2\x97\x8f\x1b[0m\x1b[42;140H\x1b[?25l\x1b[?2026l\x1b[42;140H\x1b[?25l\x1b[?2026h\x1b[?25l\x1b]8;;\x1b\\\x1b[4;2H\x1b[0;2;38;2;249;226;175;49m\xe2\x97\x8f\x1b[25;2H\xe2\x97\x8f\x1b[0m\x1b[42;140H\x1b[?25l\x1b[?2026l\x1b[42;140H\x1b[?25l\x1b[?2026h\x1b[?25l\x1b]8;;\x1b\\\x1b[4;2H\x1b[0;2;38;2;148;226;213;49m\xe2\x97\x8f\x1b[25;2H\xe2\x97\x8f\x1b[0m\x1b[42;140H\x1b[?25l\x1b[?2026l\x1b[42;140H\x1b[?25l\x1b[?2026h\x1b[?25l\x1b]8;;\x1b\\\x1b[4;2H\x1b[0;2;38;2;249;226;175;49m\xe2\x97\x8f\x1b[25;2H\xe2\x97\x8f\x1b[0m\x1b[42;140H\x1b[?25l\x1b[?2026l\x1b[42;140H\x1b[?25l\x1b[?2026h\x1b[?25l\x1b]8;;\x1b\\\x1b[6;2H\x1b[0;2;38;2;108;112;134;49m\xc2\xb7\x1b[6;3H \x1b[0;2;38;2;166;173;200;49misolated-worker\x1b[0m\x1b[42;140H\x1b[?25l\x1b[?2026l\x1b[42;140H\x1b[?25l\x1b[?2026h\x1b[?25l\x1b]8;;\x1b\\\x1b[42;140H\x1b[?25l\x1b[?2026l\x1b[42;140H\x1b[?25l\x1b[?2026h\x1b[?25l\x1b]8;;\x1b\\\x1b[4;2H\x1b[0;2;38;2;148;226;213;49m\xe2\x97\x8f\x1b[25;2H\xe2\x97\x8f\x1b[0m\x1b[42;140H\x1b[?25l\x1b[?2026l\x1b[42;140H\x1b[?25l\x1b[?2026h\x1b[?25l\x1b]8;;\x1b\\\x1b[4;2H\x1b[0;2;38;2;249;226;175;49m\xe2\x97\x8f\x1b[25;2H\xe2\x97\x8f\x1b[0m\x1b[42;140H\x1b[?25l\x1b[?2026l\x1b[42;140H\x1b[?25l')
+$ ~/.local/bin/herdr server stop --session default
+
+[exit 0]
+Herdr viewer exit 1 after server stop.
+Joined isolated child 2284372, exit 0.
+Joined isolated child 2289555, exit 128.
+Joined isolated child 2289665, exit 255.
+Joined isolated child 2290729, exit 0.
+Joined isolated child 2291741, exit 0.
+Joined isolated child 2284396, exit 0.
+Joined isolated child 2439172, exit -1.
+Joined isolated child 2447532, exit -15.
+Joined isolated child 2447886, exit -15.
+Loopback server, Herdr viewer and isolated child processes stopped.

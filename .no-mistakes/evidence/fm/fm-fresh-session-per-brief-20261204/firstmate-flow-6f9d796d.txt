@@ -1,0 +1,352 @@
+Commit 6f9d796d26aa0debe8c0778687d39d5fdebfaf82
+Actual Firstmate CLI, Claude Code and Herdr. Synthetic state and loopback API only.
+$ git init -q -b main
+
+[exit 0]
+$ git add .
+
+[exit 0]
+$ git -c 'user.name=Local Firstmate Validation' -c user.email=fm@example.invalid -c commit.gpgsign=false commit -qm 'Disposable Firstmate checkout'
+
+[exit 0]
+Isolated lab f0
+$ ~/.local/bin/herdr --version --session default
+herdr 0.9.5
+[exit 0]
+$ ~/.local/bin/claude --version
+2.1.337 (Claude Code)
+[exit 0]
+$ {run-worktree}/.fv/f0/p/bin/fm-primary-start.sh start --home {run-worktree}/.fv/f0/p --backend herdr --session default --harness claude
+primary-start: home pane w2:p1 has ambiguous agent state
+[exit 2]
+Disposable Claude presented bypass prompt, accepting only within lab
+$ {run-worktree}/.fv/f0/p/bin/fm-primary-start.sh start --home {run-worktree}/.fv/f0/p --backend herdr --session default --harness claude
+agent_detected=true
+primary_initialized=true
+recovery_ready=true
+supervision_healthy=true
+home={run-worktree}/.fv/f0/p
+session=default
+workspace=w2
+tab=w2:t1
+pane=w2:p1
+[exit 0]
+$ {run-worktree}/.fv/f0/p/bin/fm-primary-start.sh ready --home {run-worktree}/.fv/f0/p --backend herdr --session default --harness claude
+agent_detected=true
+primary_initialized=true
+recovery_ready=true
+supervision_healthy=true
+home={run-worktree}/.fv/f0/p
+session=default
+workspace=w2
+tab=w2:t1
+pane=w2:p1
+[exit 0]
+$ Claude pane w2:p1 issues bin/fm-primary-start.sh prepare-fresh --home {run-worktree}/.fv/f0/p --brief sample --checkpoint data/checkpoint.json
+Loopback endpoint requested actual Bash tool for LAB_ACTION_DISABLED_PREP
+primary-start: fresh-session-per-brief is disabled
+
+status=2
+
+## default
+Flag absent. Normal native SessionStart completed, ready found the owner, and prepare-fresh refused. Claude session e0326445-789d-4a7b-a913-87a183a32dab.
+Result: PASS
+$ {run-worktree}/.fv/f0/p/bin/fm-primary-start.sh start --home {run-worktree}/.fv/f0/p --backend herdr --session default --harness claude --brief sample
+primary-start: a prepared brief handoff is required. Prepare a new handoff with fm-primary-start.sh prepare-fresh from the current owner, or run fm-primary-start.sh disable-fresh --home <absolute-home> and claude --resume <prior-session-id> to recover the prior session.
+[exit 2]
+$ {run-worktree}/.fv/f0/p/bin/fm-backup-helm.sh arm
+error: quota backup is incompatible with config/fresh-session-per-brief
+[exit 1]
+## quota
+The public quota backup arm refused the opt-in home before starting any backup handover.
+Result: PASS
+$ Claude pane w2:p1 issues bin/fm-primary-start.sh prepare-fresh --home {run-worktree}/.fv/f0/p --brief sample --checkpoint data/checkpoint.json
+Loopback endpoint requested actual Bash tool for LAB_ACTION_PREPARE_SAMPLE
+handoff_note={run-worktree}/.fv/f0/p/data/session-handoffs/sample-HOm4C4.md
+
+status=0
+
+## handoff
+The private generated note contains the checkpoint, actual worker pane, owner/reason data, open decision and pending wake. Idle secondmate and routine log were excluded.
+Result: PASS
+$ {run-worktree}/.fv/f0/p/bin/fm-primary-start.sh start --home {run-worktree}/.fv/f0/p --backend herdr --session default --harness claude --brief sample
+primary-start: the outgoing Claude still holds the lock; exit it normally before starting the brief
+[exit 2]
+$ {run-worktree}/.fv/f0/p/bin/fm-primary-start.sh start --home {run-worktree}/.fv/f0/p --backend herdr --session default --harness claude --brief wrong
+primary-start: pending handoff requires --brief sample
+[exit 2]
+$ ~/.local/bin/herdr pane run w4:p1 'env FM_FRESH_SESSION_NOTE={run-worktree}/.fv/f0/p/data/session-handoffs/sample-HOm4C4.md FM_CONFIG_OVERRIDE={run-worktree}/.fv/f0/alternate-config ~/.local/bin/claude --dangerously-skip-permissions LAB_RIVAL_OPEN' --session default
+
+[exit 0]
+## reserve
+Start during the outgoing Claude, a different brief, and a real claimant in another pane with the matching note and alternate config all failed to take the lock.
+Result: PASS
+$ {run-worktree}/.fv/f0/p/bin/fm-primary-start.sh start --home {run-worktree}/.fv/f0/p --backend herdr --session default --harness claude --brief sample
+primary-start: home pane w5:p1 has ambiguous agent state
+[exit 2]
+$ {run-worktree}/.fv/f0/p/bin/fm-primary-start.sh start --home {run-worktree}/.fv/f0/p --backend herdr --session default --harness claude
+agent_detected=true
+primary_initialized=true
+recovery_ready=true
+supervision_healthy=true
+home={run-worktree}/.fv/f0/p
+session=default
+workspace=w5
+tab=w5:t1
+pane=w5:p1
+[exit 0]
+Outgoing Claude session/PID e0326445-789d-4a7b-a913-87a183a32dab 318204 fresh Claude session/PID 9ccd9c37-53a8-484d-bb13-8c367e367d19 377127
+Fresh argv: ~/.local/bin/claude --dangerously-skip-permissions --settings '{"feedbackDrafts":"off","attribution":{"commit":"","pr":"","sessionUrl":false}}' 'Take the primary role in this home. Read the native session-start digest; run bin/fm-session-start.sh exactly once only if it was not delivered. Defer auxiliary tabs and relabeling. Finish current-generation secondmate recovery through the existing owners, then check bin/fm-primary-start.sh ready with this exact home, backend herdr, harness claude, session and workspace. Only after recovery_ready=true run any private layout with those exact IDs. Follow the emitted Claude supervision protocol; Stop owns watcher arming. Read docs/primary-recovery.md for the recovery sequence. Session=default Workspace=w5 Home={run-worktree}/.fv/f0/p Read the prepared brief handoff at the path reported in the digest.'
+Native handoff and wake context reached localhost: {run-worktree}/.fv/f0/p/data/session-handoffs/sample-HOm4C4.md SYNTHETIC_PENDING_HANDOFF_WAKE
+Captured live Herdr pane w5:p1 for rendered transcript: Fresh Claude primary after Firstmate handoff
+$ Claude pane w5:p1 issues bin/fm-wake-drain.sh
+Loopback endpoint requested actual Bash tool for LAB_ACTION_DRAIN_WAKE
+1796416606	1	check	startup-network	check: startup-network: deferred startup network checks finished (done); read them with {run-worktree}/.fv/f0/p/bin/fm-startup-network.sh report
+1796416613	71	heartbeat	-	SYNTHETIC_PENDING_HANDOFF_WAKE
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 71 --recovery-generation 411470.1796416637.gn9Oaw
+OPEN DECISIONS (still open, folded from the durable status logs - not just the latest line):
+sample [key=sample-review] needs-decision: Choose a review date
+OPEN DECISIONS: close one by answering it: bin/fm-send.sh <task> --resolve-key <key> '<answer>'
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+
+status=0
+
+$ Claude pane w5:p1 issues bin/fm-wake-drain.sh --ack-through 71 --recovery-generation 411470.1796416637.gn9Oaw
+Loopback endpoint requested actual Bash tool for LAB_ACTION_ACK_WAKE
+wake drain: acknowledged wakes through 71 (2 row(s) consumed), but a newer recovery episode is pending; re-run bin/fm-wake-drain.sh and use the new WAKE_ACK_REQUIRED command
+
+status=0
+
+## fresh
+New local Claude conversation and PID, no --resume, native digest with exact note and queued wake. Real drain kept the wake durable until its printed acknowledgement. Worker inbox remained.
+Result: PASS
+Native Stop ledger: epoch=11 owner_pid=420771 outcome=arming updated_at=1796416640 session_pid=377127 start=proc:27400167
+$ Claude pane w4:p1 issues printf '%s' '{"session_id":"synthetic-rival","stop_hook_active":false}' | bin/fm-turnend-guard.sh --claude; printf 'guard=%s\n' "$?"; printf '{}' | bin/fm-claude-stop-autoarm.sh; printf 'autoarm=%s\n' "$?"
+Loopback endpoint requested actual Bash tool for LAB_ACTION_OTHER_STOP
+guard=0
+autoarm=0
+
+status=0
+
+## stop
+Native Stop produced an epoch with the live successor PID and start token. Both public Stop entry points executed from another real Claude and exited silently without taking ownership.
+Result: PASS
+$ Claude pane w5:p1 issues bin/fm-primary-start.sh prepare-fresh --home {run-worktree}/.fv/f0/p --brief second --checkpoint data/checkpoint.json
+Loopback endpoint requested actual Bash tool for LAB_ACTION_PREPARE_SECOND
+handoff_note={run-worktree}/.fv/f0/p/data/session-handoffs/second-ZdxGR5.md
+
+status=0
+
+$ {run-worktree}/.fv/f0/p/bin/fm-primary-start.sh start --home {run-worktree}/.fv/f0/p --backend herdr --session default --harness claude --brief second
+primary-start: home pane w6:p1 has ambiguous agent state
+[exit 2]
+$ {run-worktree}/.fv/f0/p/bin/fm-primary-start.sh start --home {run-worktree}/.fv/f0/p --backend herdr --session default --harness claude
+agent_detected=true
+primary_initialized=true
+recovery_ready=true
+supervision_healthy=true
+home={run-worktree}/.fv/f0/p
+session=default
+workspace=w6
+tab=w6:t1
+pane=w6:p1
+[exit 0]
+## second
+With an old read-only Claude still open, the operator prepared another brief and a distinct real Claude owned its exact handoff.
+Result: PASS
+$ {run-worktree}/.fv/f0/p/bin/fm-primary-start.sh disable-fresh --home {run-worktree}/.fv/f0/p
+
+[exit 0]
+$ ~/.local/bin/herdr pane run w7:p1 'env ~/.local/bin/claude --dangerously-skip-permissions --resume e0326445-789d-4a7b-a913-87a183a32dab' --session default
+
+[exit 0]
+$ Claude pane w7:p1 issues bin/fm-session-start.sh
+Loopback endpoint requested actual Bash tool for LAB_ACTION_RESUME_FLOW
+
+================================================================================
+SESSION START - {run-worktree}/.fv/f0/p
+================================================================================
+
+LOCK
+--------------------------------------------------------------------------------
+lock acquired: harness pid 502141
+
+BOOTSTRAP
+--------------------------------------------------------------------------------
+NOTICE: auto-detected herdr runtime (HERDR_ENV=1) - spawning into the EXPERIMENTAL herdr backend. Set config/backend or pass --backend tmux to opt out.
+
+WAKE QUEUE
+--------------------------------------------------------------------------------
+OPEN DECISIONS (still open, folded from the durable status logs - not just the latest line):
+sample [key=sample-review] needs-decision: Choose a review date
+OPEN DECISIONS: close one by answering it: bin/fm-send.sh <task> --resolve-key <key> '<answer>'
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 0 --recovery-generation 491669.1796416663.LkI2MM
+WARNING: watcher still down (same stale episode; last beat: 7s ago, grace 1s) - full banner already printed this episode.
+================================================================================
+SUPERVISION OPERATING INSTRUCTIONS - primary harness: claude
+================================================================================
+Current state:
+- Lock: held by this session; this session owns normal supervision unless away mode says otherwise.
+- Away mode: inactive.
+- X mode: inactive; use the default watcher cadence.
+- Ordinary wake: the Stop-owned auto-arm (bin/fm-claude-stop-autoarm.sh) already owns watcher continuity; drain and handle the wake, and do not arm another cycle yourself.
+
+Mode: Claude Stop-hook-owned supervision.
+
+When this session owns supervision and away mode is not active:
+1. Drain first with `bin/fm-wake-drain.sh`.
+   After handling all emitted wakes and reconciling open decisions and unread status lines, run the exact `--ack-through` command printed as `WAKE_ACK_REQUIRED`; until then the work remains durable for idempotent re-handling after interruption.
+2. Routine watcher arm and re-arm are owned by the Stop `asyncRewake` hook (`bin/fm-claude-stop-autoarm.sh`), never by you.
+   Every turn end while supervision is needed launches or attaches one home-scoped watcher cycle with no model arm command.
+   Quiet waiting spends no model tokens between wakes, but while supervision demand remains the hook requests one short lease-maintenance turn about every six hours, before its native eight-hour deadline.
+   Drain and acknowledge any real wakes, then stop promptly to let the next Stop renew; held backlog alone does not require supervision.
+   An actionable close wakes you through the hook's exit-2 rewake, delivered as a `Stop hook feedback` message.
+3. On a `Stop hook feedback` wake (`signal:`, `stale:`, `check:`, or `heartbeat`), run `bin/fm-wake-drain.sh` first and handle the wake.
+   Do not run `bin/fm-watch-arm.sh` after an ordinary wake; the next turn end re-arms automatically when supervision is still needed.
+   Do not invent a wake from an attach-status line alone; drain and act only on real wake records, the drain's `OPEN DECISIONS` and `UNREAD STATUS` entries, or a real watcher reason line.
+4. On the one `Stop hook feedback` automatic-mechanism failure notice (`firstmate watcher auto-arm FAILED ...`), drain, inspect the automatic mechanism failure, and do not turn the notice into a repeating manual-arm loop.
+5. If the Stop hook does not claim the home or reports an exhausted failure, inspect its registration and watcher startup path before ending blind.
+   Keep the Stop-owned automatic mechanism as the only Claude arm owner.
+6. Treat `watcher: started ...` and `watcher: attached ...` inside automatic arm output as proof that one live cycle exists.
+   On attach, the arm follows verified identity-matched successors instead of exiting when the first cycle ends.
+7. The durable wake queue preserves actionable events between a rewake and the next Stop-launched arm, while the bounded turn-end guard prevents a blind Stop when recovery did not start.
+   No PreToolUse hook denies fleet commands based on watcher status.
+   [`watcher-continuity.md`](../watcher-continuity.md) owns the exact session-lock recovery boundary.
+8. The turn-end guard (`bin/fm-turnend-guard.sh --claude`) remains the final backstop.
+   It requires the PID-strict live-watcher and fresh-beacon predicate at the Stop boundary; [`turnend-guard.md`](../turnend-guard.md#guard-predicates) owns the distinct model-aware mid-turn pull-guard rules.
+   It allows the stop when a watcher is healthy or an open auto-arm generation claim owns recovery, while fresh failure epochs advance the bounded one-time attended fail-open progression described in [`turnend-guard.md`](../turnend-guard.md).
+9. Waiting on the hook-owned cycle is silent: do not send idle progress while the watcher is parked.
+
+The watcher itself remains `bin/fm-watch.sh`, and `bin/fm-watch-arm.sh` remains the verified arm wrapper that the Stop hook foregrounds.
+Re-arm attaches to an existing healthy cycle when one is already present and follows its verified successor chain.
+See [`watcher-continuity.md`](../watcher-continuity.md) for the arm-layer successor and clean-close failure contract and the Claude ownership model.
+
+
+================================================================================
+READ-ONCE CONTRACT
+================================================================================
+Everything below is printed in full for this session start: every state/*.meta,
+a compact data/backlog.md listing, a bounded tail of every state/*.status,
+data/projects.md, data/secondmates.md, data/captain.md, data/captain-shared.md,
+and data/learnings.md.
+A one-line SYSTEM_STATE pointer also prints; it is not a dump of
+data/system-state.md.
+Do NOT re-read any of them after reading this digest, and do NOT bulk-read
+data/backlog.md or state/*.status: re-reading everything defeats the entire
+point of this command.
+
+Go to a source directly only when:
+  - this digest flagged it ABSENT (then rebuild or create it per AGENTS.md),
+  - its contents looked unparseable or corrupt,
+  - an individual full status log is needed for older wake-event history, or a
+    status line was capped and its tail matters (each task's full log path is
+    printed with its tail),
+  - a full task body is needed (bin/fm-tasks-axi.sh show <id> --full, or data/backlog.md),
+  - the backlog listing disclosed omitted queued items and this turn needs them,
+  - the NETWORK CHECKS section reported its checks still IN PROGRESS and this
+    turn needs their verdict (bin/fm-startup-network.sh report),
+  - or a STARTUP TRUNCATED banner named the stage that would have printed it, in
+    which case that stage's sources were never emitted and must be reconciled.
+
+================================================================================
+FLEET STATE
+================================================================================
+
+data/backlog.md
+--------------------------------------------------------------------------------
+compact backlog listing (manual backend; done rows omitted; every in-flight, held, and blocked title line kept; other queued bounded to 20; indented task bodies omitted)
+## Queued
+- [ ] approval - Approve release (hold: Approval required) (hold-kind: captain)
+- [ ] vendor - External review (hold: Vendor team must confirm) (hold-kind: external)
+- [ ] later - Hold for scheduling (hold: Schedule a window) (hold-kind: parked)
+(shown 0 in-flight, 3 held or blocked queued, 0 of 0 other queued title line(s); 0 done row(s) omitted)
+Full task bodies remain available on demand: bin/fm-tasks-axi.sh show <id> --full when compatible tasks-axi is available, or data/backlog.md.
+
+Work under way (state/*.meta)
+--------------------------------------------------------------------------------
+
+--- sample ---
+backend=herdr
+window=default:w3:p1
+harness=claude
+endpoint: unknown (unreadable identity, backend=herdr window=default:w3:p1)
+status tail (last 5 line(s), each capped at 220 characters, wake-EVENT history, not current state; full log: {run-worktree}/.fv/f0/p/state/sample.status):
+needs-decision [key=sample-review]: Choose a review date
+progress: routine unrelated worker progress
+
+Orphan status logs (state/*.status without matching .meta)
+--------------------------------------------------------------------------------
+
+--- routine ---
+status tail (last 5 line(s), each capped at 220 characters, wake-EVENT history, not current state; full log: {run-worktree}/.fv/f0/p/state/routine.status):
+progress: no decision needed
+
+AFK
+--------------------------------------------------------------------------------
+absent
+
+================================================================================
+NETWORK CHECKS
+================================================================================
+completed off the startup path in 1s: GitHub authentication, dead-secondmate relaunch, secondmate convergence, pending handoff delivery, project clone refresh with its drift reporting, inactive terminal-outcome reconciliation, and home-summary publication.
+NOTICE: auto-detected herdr runtime (HERDR_ENV=1) - spawning into the EXPERIMENTAL herdr backend. Set config/backend or pass --backend tmux to opt out.
+NEEDS_GH_AUTH
+These ran AFTER the sections above were composed, so re-read any record a line here names.
+
+================================================================================
+CONTEXT
+================================================================================
+
+data/projects.md
+--------------------------------------------------------------------------------
+ABSENT
+
+data/secondmates.md
+--------------------------------------------------------------------------------
+ABSENT
+
+data/captain.md
+--------------------------------------------------------------------------------
+ABSENT
+
+data/captain-shared.md (shared, main-authoritative, read-only in secondmate homes)
+--------------------------------------------------------------------------------
+ABSENT
+
+data/learnings.md
+--------------------------------------------------------------------------------
+ABSENT
+
+data/system-state.md (pointer)
+--------------------------------------------------------------------------------
+SYSTEM_STATE: data/system-state.md status=absent (run bin/fm-system-state-card.sh; (load system-state-card; do not browse Atlas for live rev/hold/routing))
+
+================================================================================
+NEXT STEP
+================================================================================
+Follow the supervision operating instructions block above for harness 'claude'.
+This script never starts supervision itself.
+
+The digest above is complete for this session start. The READ-ONCE CONTRACT
+section near the top of it governs what may still be read from disk.
+
+status=0
+
+$ {run-worktree}/.fv/f0/p/bin/fm-primary-start.sh ready --home {run-worktree}/.fv/f0/p --backend herdr --session default --harness claude
+agent_detected=true
+primary_initialized=true
+recovery_ready=true
+supervision_healthy=true
+home={run-worktree}/.fv/f0/p
+session=default
+workspace=w7
+tab=w7:t1
+pane=w7:p1
+[exit 0]
+Captured live Herdr pane w7:p1 for rendered transcript: Resumed original Claude after disabling fresh mode
+## rollback
+The operator disabled fresh mode and resumed the same original Claude conversation on a new PID. Ready selected the resumed owner with older read-only Claude still visible. Both handoff files and the worker inbox survived.
+Result: PASS
+Isolated Herdr server stop exit 0
+Isolated Herdr TUI exit 1
+Observed scenario results: {'default': 'PASS', 'quota': 'PASS', 'handoff': 'PASS', 'reserve': 'PASS', 'fresh': 'PASS', 'stop': 'PASS', 'second': 'PASS', 'rollback': 'PASS'}

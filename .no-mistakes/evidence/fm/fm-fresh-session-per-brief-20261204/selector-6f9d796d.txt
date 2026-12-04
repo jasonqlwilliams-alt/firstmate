@@ -1,0 +1,78 @@
+
+# Only changed file is tests/primary-start-herdr-fixture.py
+tests/primary-start-herdr-fixture.py
+$ bin/fm-test-run.sh --list --changed --base HEAD
+tests/fm-primary-start.test.sh
+tests/fm-session-start.test.sh
+[required selections present]
+
+# Only changed file is bin/fm-lock.sh
+bin/fm-lock.sh
+$ bin/fm-test-run.sh --list --changed --base HEAD
+tests/fm-backlog-atomicity.test.sh
+tests/fm-bootstrap-network-parallel.test.sh
+tests/fm-bootstrap.test.sh
+tests/fm-fleet-sync.test.sh
+tests/fm-gate-refuse.test.sh
+tests/fm-gotmp.test.sh
+tests/fm-session-start.test.sh
+tests/fm-sessionstart-nudge.test.sh
+tests/fm-startup-network.test.sh
+tests/fm-tangle-guard.test.sh
+tests/fm-update.test.sh
+tests/fm-primary-start.test.sh
+tests/fm-claude-stop-autoarm.test.sh
+[required selections present]
+
+# Only changed file is bin/fm-wake-lib.sh
+bin/fm-wake-lib.sh
+$ bin/fm-test-run.sh --list --changed --base HEAD
+tests/fm-cursor-primary.test.sh
+tests/fm-daemon.test.sh
+tests/fm-guard-stale-banner.test.sh
+tests/fm-inactive-reconcile.test.sh
+tests/fm-mail-check.test.sh
+tests/fm-mail.test.sh
+tests/fm-pi-watch-extension.test.sh
+tests/fm-session-lock-ancestry.test.sh
+tests/fm-supervision-events.test.sh
+tests/fm-task-inbox.test.sh
+tests/fm-tool-update-check.test.sh
+tests/fm-turnend-guard.test.sh
+tests/fm-wake-daemon-lifecycle-e2e.test.sh
+tests/fm-wake-drain-unread-status.test.sh
+tests/fm-wake-queue.test.sh
+tests/fm-watch-arm.test.sh
+tests/fm-watch-checkpoint.test.sh
+tests/fm-watch-recovery-loop.test.sh
+tests/fm-watch-triage.test.sh
+tests/fm-watcher-lock.test.sh
+tests/fm-primary-start.test.sh
+tests/fm-claude-stop-autoarm.test.sh
+[required selections present]
+
+# Only changed file is bin/fm-turnend-guard.sh
+bin/fm-turnend-guard.sh
+$ bin/fm-test-run.sh --list --changed --base HEAD
+tests/fm-cursor-primary.test.sh
+tests/fm-daemon.test.sh
+tests/fm-guard-stale-banner.test.sh
+tests/fm-inactive-reconcile.test.sh
+tests/fm-mail-check.test.sh
+tests/fm-mail.test.sh
+tests/fm-pi-watch-extension.test.sh
+tests/fm-session-lock-ancestry.test.sh
+tests/fm-supervision-events.test.sh
+tests/fm-task-inbox.test.sh
+tests/fm-tool-update-check.test.sh
+tests/fm-turnend-guard.test.sh
+tests/fm-wake-daemon-lifecycle-e2e.test.sh
+tests/fm-wake-drain-unread-status.test.sh
+tests/fm-wake-queue.test.sh
+tests/fm-watch-arm.test.sh
+tests/fm-watch-checkpoint.test.sh
+tests/fm-watch-recovery-loop.test.sh
+tests/fm-watch-triage.test.sh
+tests/fm-watcher-lock.test.sh
+tests/fm-primary-start.test.sh
+[required selections present]

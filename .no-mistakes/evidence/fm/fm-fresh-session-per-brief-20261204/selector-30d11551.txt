@@ -1,0 +1,28 @@
+
+Isolated change to tests/primary-start-herdr-fixture.py
+tests/primary-start-herdr-fixture.py
+$ bin/fm-test-run.sh --list --changed --base HEAD
+tests/fm-primary-start.test.sh
+tests/fm-session-start.test.sh
+
+Isolated change to bin/fm-lock.sh
+bin/fm-lock.sh
+$ bin/fm-test-run.sh --list --changed --base HEAD
+tests/fm-session-start.test.sh
+tests/fm-primary-start.test.sh
+tests/fm-claude-stop-autoarm.test.sh
+
+Isolated change to bin/fm-wake-lib.sh
+bin/fm-wake-lib.sh
+$ bin/fm-test-run.sh --list --changed --base HEAD
+tests/fm-daemon.test.sh
+tests/fm-turnend-guard.test.sh
+tests/fm-primary-start.test.sh
+tests/fm-claude-stop-autoarm.test.sh
+
+Isolated change to bin/fm-turnend-guard.sh
+bin/fm-turnend-guard.sh
+$ bin/fm-test-run.sh --list --changed --base HEAD
+tests/fm-daemon.test.sh
+tests/fm-turnend-guard.test.sh
+tests/fm-primary-start.test.sh

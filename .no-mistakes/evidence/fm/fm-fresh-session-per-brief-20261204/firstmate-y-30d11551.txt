@@ -1,0 +1,322 @@
+Firstmate 30d11551 plus the test-phase fresh launch fixes, with real Claude Code and Herdr using only synthetic data and a loopback API.
+$ git init -q -b main
+
+[exit 0]
+$ git add .
+
+[exit 0]
+$ git -c 'user.name=Local Validation' -c user.email=local@example.invalid -c commit.gpgsign=false commit -qm 'Disposable Firstmate checkout'
+
+[exit 0]
+$ ~/.local/bin/herdr --version --session default
+herdr 0.9.5
+[exit 0]
+$ ~/.local/bin/claude --version
+2.1.337 (Claude Code)
+[exit 0]
+Isolated Herdr PTY initialized at 140 columns × 42 rows.
+$ bin/fm-primary-start.sh start --home {run-worktree}/.fv/y/p --backend herdr --session default --harness claude
+primary-start: home pane w2:p1 has ambiguous agent state
+[exit 2]
+$ bin/fm-primary-start.sh ready --home {run-worktree}/.fv/y/p --backend herdr --session default --harness claude
+supervision_reason=stale-beacon
+agent_detected=true
+primary_initialized=true
+recovery_ready=true
+supervision_healthy=false
+home={run-worktree}/.fv/y/p
+session=default
+workspace=w2
+tab=w2:t1
+pane=w2:p1
+[exit 0]
+$ bin/fm-primary-start.sh start --home {run-worktree}/.fv/y/p --backend herdr --session default --harness claude
+supervision_reason=stale-beacon
+agent_detected=true
+primary_initialized=true
+recovery_ready=true
+supervision_healthy=false
+home={run-worktree}/.fv/y/p
+session=default
+workspace=w2
+tab=w2:t1
+pane=w2:p1
+[exit 0]
+Original Claude session a9894146-9688-4336-bc53-cb0406ee1c8c, PID 2911328, pane w2:p1, start proc:27546033
+$ Claude pane w2:p1 invokes bin/fm-primary-start.sh prepare-fresh --home {run-worktree}/.fv/y/p --brief race --checkpoint {run-worktree}/.fv/y/p/data/checkpoint.json in local Bash mode
+handoff_note={run-worktree}/.fv/y/p/data/session-handoffs/race-xL3igz.md
+[Bash exit 0]
+$ Claude pane w2:p1 exits via /exit
+$ bin/fm-primary-start.sh start --home {run-worktree}/.fv/y/p --backend herdr --session default --harness claude --brief race
+initialization_reason=current primary has not completed native session-start
+agent_detected=true
+primary_initialized=false
+recovery_ready=false
+supervision_healthy=false
+home={run-worktree}/.fv/y/p
+session=default
+workspace=w3
+tab=w3:t1
+pane=w3:p1
+[exit 0]
+Pinned Herdr client paused an actual process-info call before the fresh claim took the acquisition mutex.
+initialization_reason=current primary has not completed native session-start
+agent_detected=true
+primary_initialized=false
+recovery_ready=false
+supervision_healthy=false
+home={run-worktree}/.fv/y/p
+session=default
+workspace=w3
+tab=w3:t1
+pane=w3:p1
+[acknowledged launch, exit 0]
+$ bin/fm-primary-start.sh ready --home {run-worktree}/.fv/y/p --backend herdr --session default --harness claude
+initialization_reason=current primary has not completed native session-start
+agent_detected=true
+primary_initialized=false
+recovery_ready=false
+supervision_healthy=false
+home={run-worktree}/.fv/y/p
+session=default
+workspace=w3
+tab=w3:t1
+pane=w3:p1
+[exit 1]
+$ bin/fm-primary-start.sh disable-fresh --home {run-worktree}/.fv/y/p
+
+[exit 0]
+$ Claude pane w3:p1 invokes bin/fm-lock.sh in local Bash mode
+error: fresh-session-per-brief is disabled; this fresh launch cannot take the session lock
+[Bash exit 1]
+$ bin/fm-primary-start.sh ready --home {run-worktree}/.fv/y/p --backend herdr --session default --harness claude
+initialization_reason=current primary has not completed native session-start
+agent_detected=false
+primary_initialized=false
+recovery_ready=false
+supervision_healthy=false
+home={run-worktree}/.fv/y/p
+session=default
+workspace=w3
+tab=
+pane=
+[exit 1]
+Opt-out completed while the real client was paused. The returned proof and a later retry both preserved the outgoing lock records.
+## rollback-race PASS
+$ ~/.local/bin/herdr pane run w4:p1 'exec ~/.local/bin/claude --dangerously-skip-permissions --resume a9894146-9688-4336-bc53-cb0406ee1c8c' --session default
+
+[exit 0]
+$ Claude pane w4:p1 invokes bin/fm-session-start.sh in local Bash mode
+
+================================================================================
+SESSION START - {run-worktree}/.fv/y/p
+================================================================================
+
+LOCK
+--------------------------------------------------------------------------------
+lock acquired: harness pid 2949055
+
+BOOTSTRAP
+--------------------------------------------------------------------------------
+MISSING: treehouse (install: curl -fsSL https://kunchenguid.github.io/treehouse/install.sh | sh)
+MISSING: no-mistakes (install: curl -fsSL https://raw.githubusercontent.com/kunchenguid/no-mistakes/main/docs/install.sh | sh)
+MISSING: gh-axi (install: npm install -g gh-axi && gh-axi setup hooks)
+MISSING: chrome-devtools-axi (install: npm install -g chrome-devtools-axi && chrome-devtools-axi setup hooks)
+MISSING: tasks-axi (install: npm install -g tasks-axi)
+MISSING: quota-axi (install: npm install -g quota-axi)
+PRESENTATION_UNAVAILABLE: lavish-axi (requires >=0.1.46; install: npm install -g lavish-axi && lavish-axi setup hooks) - nonvisual work may proceed with plain-text decisions and reports; install or upgrade before using Lavish
+
+WAKE QUEUE
+--------------------------------------------------------------------------------
+1796418086	1	check	startup-network	check: startup-network: deferred startup network checks finished (done); read them with {run-worktree}/.fv/y/p/bin/fm-startup-network.sh report
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 1 --recovery-generation 2919274.1796418086.m10Mvg
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  Pending wakes or captain inbox notes need supervision, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  After draining queued wakes, watcher supervision needs Stop-owned automatic recovery; inspect the hook registration and startup status before ending the turn.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+================================================================================
+SUPERVISION OPERATING INSTRUCTIONS - primary harness: claude
+================================================================================
+Current state:
+- Lock: held by this session; this session owns normal supervision unless away mode says otherwise.
+- Away mode: inactive.
+- X mode: inactive; use the default watcher cadence.
+- Ordinary wake: the Stop-owned auto-arm (bin/fm-claude-stop-autoarm.sh) already owns watcher continuity; drain and handle the wake, and do not arm another cycle yourself.
+
+{run-worktree}/.fv/y/p/bin/fm-supervision-instructions.sh: line 110: {run-worktree}/.fv/y/p/docs/supervision-protocols/unknown.md: No such file or directory
+
+================================================================================
+READ-ONCE CONTRACT
+================================================================================
+Everything below is printed in full for this session start: every state/*.meta,
+a compact data/backlog.md listing, a bounded tail of every state/*.status,
+data/projects.md, data/secondmates.md, data/captain.md, data/captain-shared.md,
+and data/learnings.md.
+A one-line SYSTEM_STATE pointer also prints; it is not a dump of
+data/system-state.md.
+Do NOT re-read any of them after reading this digest, and do NOT bulk-read
+data/backlog.md or state/*.status: re-reading everything defeats the entire
+point of this command.
+
+Go to a source directly only when:
+  - this digest flagged it ABSENT (then rebuild or create it per AGENTS.md),
+  - its contents looked unparseable or corrupt,
+  - an individual full status log is needed for older wake-event history, or a
+    status line was capped and its tail matters (each task's full log path is
+    printed with its tail),
+  - a full task body is needed (bin/fm-tasks-axi.sh show <id> --full, or data/backlog.md),
+  - the backlog listing disclosed omitted queued items and this turn needs them,
+  - the NETWORK CHECKS section reported its checks still IN PROGRESS and this
+    turn needs their verdict (bin/fm-startup-network.sh report),
+  - or a STARTUP TRUNCATED banner named the stage that would have printed it, in
+    which case that stage's sources were never emitted and must be reconciled.
+
+================================================================================
+FLEET STATE
+================================================================================
+
+data/backlog.md
+--------------------------------------------------------------------------------
+ABSENT
+
+Work under way (state/*.meta)
+--------------------------------------------------------------------------------
+(none)
+
+Orphan status logs (state/*.status without matching .meta)
+--------------------------------------------------------------------------------
+(none)
+
+AFK
+--------------------------------------------------------------------------------
+absent
+
+================================================================================
+NETWORK CHECKS
+================================================================================
+IN PROGRESS - the deferred network checks have not finished yet.
+NOT yet confirmed: GitHub authentication, dead-secondmate relaunch, secondmate convergence, pending handoff delivery, project clone refresh with its drift reporting, inactive terminal-outcome reconciliation, and home-summary publication.
+Started 3s ago, bounded at 85s.
+Only a FAILED or otherwise actionable result arrives as a `check: startup-network` wake; a clean success stays silent.
+The durable result is readable on demand with {run-worktree}/.fv/y/p/bin/fm-startup-network.sh report; until it finishes, treat none of it as confirmed.
+
+================================================================================
+CONTEXT
+================================================================================
+
+data/projects.md
+--------------------------------------------------------------------------------
+ABSENT
+
+data/secondmates.md
+--------------------------------------------------------------------------------
+ABSENT
+
+data/captain.md
+--------------------------------------------------------------------------------
+ABSENT
+
+data/captain-shared.md (shared, main-authoritative, read-only in secondmate homes)
+--------------------------------------------------------------------------------
+ABSENT
+
+data/learnings.md
+--------------------------------------------------------------------------------
+ABSENT
+
+data/system-state.md (pointer)
+--------------------------------------------------------------------------------
+SYSTEM_STATE: data/system-state.md status=absent (run bin/fm-system-state-card.sh; (load system-state-card; do not browse Atlas for live rev/hold/routing))
+
+================================================================================
+NEXT STEP
+================================================================================
+Follow the supervision operating instructions block above for harness 'claude'.
+This script never starts supervision itself.
+
+The digest above is complete for this session start. The READ-ONCE CONTRACT
+section near the top of it governs what may still be read from disk.
+[Bash exit 0]
+Restored original conversation a9894146-9688-4336-bc53-cb0406ee1c8c in pane w4:p1, lock PID 2949055
+$ bin/fm-primary-start.sh ready --home {run-worktree}/.fv/y/p --backend herdr --session default --harness claude
+agent_detected=true
+primary_initialized=true
+recovery_ready=true
+supervision_healthy=true
+home={run-worktree}/.fv/y/p
+session=default
+workspace=w4
+tab=w4:t1
+pane=w4:p1
+[exit 0]
+$ bin/fm-primary-start.sh start --home {run-worktree}/.fv/y/p --backend herdr --session default --harness claude
+agent_detected=true
+primary_initialized=true
+recovery_ready=true
+supervision_healthy=true
+home={run-worktree}/.fv/y/p
+session=default
+workspace=w4
+tab=w4:t1
+pane=w4:p1
+[exit 0]
+## rollback-readiness PASS
+$ Claude pane w3:p1 invokes printf %s '{"session_id": "refused-clone", "stop_hook_active": false}' | bin/fm-turnend-guard.sh --claude; echo guard=$?; printf "{}" | bin/fm-claude-stop-autoarm.sh; echo async=$? in local Bash mode
+guard=0
+async=0
+[Bash exit 0]
+## rollback-refused-stop PASS
+$ Claude pane w4:p1 invokes bin/fm-primary-start.sh prepare-fresh --home {run-worktree}/.fv/y/p --brief after-rollback --checkpoint {run-worktree}/.fv/y/p/data/checkpoint.json in local Bash mode
+handoff_note={run-worktree}/.fv/y/p/data/session-handoffs/after-rollback-BEVDyH.md
+[Bash exit 0]
+$ Claude pane w4:p1 exits via /exit
+$ bin/fm-primary-start.sh start --home {run-worktree}/.fv/y/p --backend herdr --session default --harness claude --brief after-rollback
+primary-start: name helm is already used; the new primary is in pane w3:p2
+initialization_reason=current primary has not completed native session-start
+agent_detected=true
+primary_initialized=false
+recovery_ready=false
+supervision_healthy=false
+home={run-worktree}/.fv/y/p
+session=default
+workspace=w3
+tab=w3:t2
+pane=w3:p2
+[exit 0]
+$ bin/fm-primary-start.sh ready --home {run-worktree}/.fv/y/p --backend herdr --session default --harness claude
+agent_detected=true
+primary_initialized=true
+recovery_ready=true
+supervision_healthy=true
+home={run-worktree}/.fv/y/p
+session=default
+workspace=w3
+tab=w3:t2
+pane=w3:p2
+[exit 0]
+Brief after-rollback opened in w3:p2. Refused pane w3:p1 stayed open with its old conversation.
+## next-brief PASS
+$ ~/.local/bin/herdr server stop --session default
+
+[exit 0]
+Herdr viewer exit 1 after server stop.
+Joined isolated child 2910512, exit 0.
+Joined isolated child 2914098, exit 128.
+Joined isolated child 2914289, exit 255.
+Joined isolated child 2915320, exit 0.
+Joined isolated child 2927817, exit 143.
+Joined isolated child 2928284, exit -15.
+Joined isolated child 2955904, exit 0.
+Joined isolated child 2979451, exit 143.
+Joined isolated child 2980812, exit -15.
+Joined isolated child 2980813, exit -15.
+Joined isolated child 2998623, exit 0.
+Joined isolated child 3000340, exit 0.
+Joined isolated child 2910555, exit 0.
+Joined isolated child 3017776, exit -15.
+Joined isolated child 3018124, exit -15.
+Loopback server, Herdr viewer and isolated child processes stopped.

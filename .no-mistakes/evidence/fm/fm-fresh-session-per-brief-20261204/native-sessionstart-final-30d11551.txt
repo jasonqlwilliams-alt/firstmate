@@ -1,0 +1,9 @@
+Selected lines from the native SessionStart context in the real Claude conversation.
+
+SESSION START - <lab-home>
+lock acquired: harness pid 2972557
+BRIEF HANDOFF
+Read the handoff for archive at <lab-home>/data/session-handoffs/archive-U9sESQ.md.
+WAKE QUEUE
+1796418116	2	check	inbox:1796418116-U0jcIs	check: captain inbox note 1796418116-U0jcIs - SYNTHETIC_ARCHIVE_INBOX
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 2 --recovery-generation 2959136.1796418122.1vgybn

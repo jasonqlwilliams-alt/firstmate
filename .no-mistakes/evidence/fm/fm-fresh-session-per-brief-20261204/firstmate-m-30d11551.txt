@@ -1,0 +1,173 @@
+Firstmate 30d11551 plus the test-phase fresh launch fixes, with real Claude Code and Herdr using only synthetic data and a loopback API.
+$ git init -q -b main
+
+[exit 0]
+$ git add .
+
+[exit 0]
+$ git -c 'user.name=Local Validation' -c user.email=local@example.invalid -c commit.gpgsign=false commit -qm 'Disposable Firstmate checkout'
+
+[exit 0]
+$ ~/.local/bin/herdr --version --session default
+herdr 0.9.5
+[exit 0]
+$ ~/.local/bin/claude --version
+2.1.337 (Claude Code)
+[exit 0]
+Isolated Herdr PTY initialized at 140 columns × 42 rows.
+$ bin/fm-primary-start.sh start --home {run-worktree}/.fv/m/p --backend herdr --session default --harness claude
+primary-start: home pane w2:p1 has ambiguous agent state
+[exit 2]
+$ bin/fm-primary-start.sh ready --home {run-worktree}/.fv/m/p --backend herdr --session default --harness claude
+supervision_reason=stale-beacon
+agent_detected=true
+primary_initialized=true
+recovery_ready=true
+supervision_healthy=false
+home={run-worktree}/.fv/m/p
+session=default
+workspace=w2
+tab=w2:t1
+pane=w2:p1
+[exit 0]
+$ bin/fm-primary-start.sh start --home {run-worktree}/.fv/m/p --backend herdr --session default --harness claude
+supervision_reason=stale-beacon
+agent_detected=true
+primary_initialized=true
+recovery_ready=true
+supervision_healthy=false
+home={run-worktree}/.fv/m/p
+session=default
+workspace=w2
+tab=w2:t1
+pane=w2:p1
+[exit 0]
+Original Claude session d67cb495-073a-43da-b886-2f6543663c6f, PID 2930229, pane w2:p1, start proc:27547301
+$ Claude pane w2:p1 invokes bin/fm-primary-start.sh prepare-fresh --home {run-worktree}/.fv/m/p --brief disabled --checkpoint {run-worktree}/.fv/m/p/data/checkpoint.json in local Bash mode
+primary-start: fresh-session-per-brief is disabled
+[Bash exit 2]
+$ bin/fm-primary-start.sh start --home {run-worktree}/.fv/m/p --backend herdr --session default --harness claude
+agent_detected=true
+primary_initialized=true
+recovery_ready=true
+supervision_healthy=true
+home={run-worktree}/.fv/m/p
+session=default
+workspace=w2
+tab=w2:t1
+pane=w2:p1
+[exit 0]
+## default PASS
+$ bin/fm-primary-start.sh start --home {run-worktree}/.fv/m/p --backend herdr --session default --harness claude --brief archive
+primary-start: a prepared brief handoff is required. Prepare a new handoff with fm-primary-start.sh prepare-fresh from the current owner, or run fm-primary-start.sh disable-fresh --home <absolute-home> and claude --resume <prior-session-id> to recover the prior session.
+[exit 2]
+$ bin/fm-backup-helm.sh arm
+error: quota backup is incompatible with config/fresh-session-per-brief
+[exit 1]
+## quota-and-plan PASS
+$ ~/.local/bin/herdr pane run w3:p1 'printf "isolated worker pane\n"; sleep 300' --session default
+
+[exit 0]
+$ bin/fm-inbox.sh note SYNTHETIC_ARCHIVE_INBOX
+queued 1796418116-U0jcIs
+  SYNTHETIC_ARCHIVE_INBOX
+  firstmate will pick this up at its next check.
+[exit 0]
+$ Claude pane w2:p1 invokes bin/fm-primary-start.sh prepare-fresh --home {run-worktree}/.fv/m/p --brief archive --checkpoint {run-worktree}/.fv/m/p/data/checkpoint.json in local Bash mode
+handoff_note={run-worktree}/.fv/m/p/data/session-handoffs/archive-U9sESQ.md
+[Bash exit 0]
+The generated note shows the active holds, worker route, dated decision, open decision and the pending inbox wake. The note and wake remain pending.
+## handoff PASS
+$ bin/fm-primary-start.sh start --home {run-worktree}/.fv/m/p --backend herdr --session default --harness claude --brief archive
+primary-start: the outgoing Claude still holds the lock; exit it normally before starting the brief
+[exit 2]
+$ bin/fm-primary-start.sh start --home {run-worktree}/.fv/m/p --backend herdr --session default --harness claude --brief different
+primary-start: pending handoff requires --brief archive
+[exit 2]
+$ Claude pane w2:p1 exits via /exit
+$ ~/.local/bin/herdr pane run w4:p1 'exec env FM_FRESH_SESSION_NOTE={run-worktree}/.fv/m/p/data/session-handoffs/archive-U9sESQ.md FM_CONFIG_OVERRIDE={run-worktree}/.fv/m/alt ~/.local/bin/claude --dangerously-skip-permissions "Synthetic competing Claude"' --session default
+
+[exit 0]
+$ Claude pane w4:p1 invokes bin/fm-lock.sh in local Bash mode
+error: claimant does not match the recorded Herdr launch for brief archive
+[Bash exit 1]
+## reserve PASS
+$ bin/fm-primary-start.sh start --home {run-worktree}/.fv/m/p --backend herdr --session default --harness claude --brief archive
+initialization_reason=current primary has not completed native session-start
+agent_detected=true
+primary_initialized=false
+recovery_ready=false
+supervision_healthy=false
+home={run-worktree}/.fv/m/p
+session=default
+workspace=w5
+tab=w5:t1
+pane=w5:p1
+[exit 0]
+$ bin/fm-primary-start.sh ready --home {run-worktree}/.fv/m/p --backend herdr --session default --harness claude
+agent_detected=true
+primary_initialized=true
+recovery_ready=true
+supervision_healthy=true
+home={run-worktree}/.fv/m/p
+session=default
+workspace=w5
+tab=w5:t1
+pane=w5:p1
+[exit 0]
+$ bin/fm-primary-start.sh start --home {run-worktree}/.fv/m/p --backend herdr --session default --harness claude
+agent_detected=true
+primary_initialized=true
+recovery_ready=true
+supervision_healthy=true
+home={run-worktree}/.fv/m/p
+session=default
+workspace=w5
+tab=w5:t1
+pane=w5:p1
+[exit 0]
+Fresh Claude session 94aa00e0-feb4-47bb-8453-ee5c90d5d246, PID 2972557, pane w5:p1, start proc:27551172.
+Actual successor argv: {run-worktree}/.fv/m/b/claude --dangerously-skip-permissions --settings '{"feedbackDrafts":"off","attribution":{"commit":"","pr":"","sessionUrl":false}}' 'Take the primary role in this home. Read the native session-start digest; run bin/fm-session-start.sh exactly once only if it was not delivered. Defer auxiliary tabs and relabeling. Finish current-generation secondmate recovery through the existing owners, then check bin/fm-primary-start.sh ready with this exact home, backend herdr, harness claude, session and workspace. Only after recovery_ready=true run any private layout with those exact IDs. Follow the emitted Claude supervision protocol; Stop owns watcher arming. Read docs/primary-recovery.md for the recovery sequence. Session=default Workspace=w5 Home={run-worktree}/.fv/m/p Read the prepared brief handoff at the path reported in the digest.'
+## fresh-start-returns-success PASS
+Native SessionStart and the normal wake digest appeared in the synthetic Claude API request with the exact handoff path.
+## fresh-digest PASS
+$ Claude pane w5:p1 invokes bin/fm-wake-drain.sh; bin/fm-inbox.sh drain in local Bash mode
+1796418147	3	check	startup-network	check: startup-network: deferred startup network checks finished (done); read them with {run-worktree}/.fv/m/p/bin/fm-startup-network.sh report
+1796418116	2	check	inbox:1796418116-U0jcIs	check: captain inbox note 1796418116-U0jcIs - SYNTHETIC_ARCHIVE_INBOX
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 3 --recovery-generation 3018130.1796418159.lXPJsm
+OPEN DECISIONS (still open, folded from the durable status logs - not just the latest line):
+review [key=review-due] needs-decision: Choose a review date
+OPEN DECISIONS: close one by answering it: bin/fm-send.sh <task> --resolve-key <key> '<answer>'
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+1796418116-U0jcIs
+    SYNTHETIC_ARCHIVE_INBOX
+
+Ack with: fm-inbox.sh drain --ack <id>...
+[Bash exit 0]
+$ Claude pane w5:p1 invokes bin/fm-wake-drain.sh --ack-through 3 --recovery-generation 3018130.1796418159.lXPJsm; bin/fm-inbox.sh drain --ack 1796418116-U0jcIs in local Bash mode
+wake drain: acknowledged wakes through 3 (3 row(s) consumed), but a newer recovery episode is pending; re-run bin/fm-wake-drain.sh and use the new WAKE_ACK_REQUIRED command
+acked 1796418116-U0jcIs
+[Bash exit 0]
+## drain PASS
+Real native Stop ledger: epoch=7 owner_pid=3022216 outcome=arming updated_at=1796418161 session_pid=2972557 start=proc:27551172
+$ Claude pane w4:p1 invokes printf %s '{"session_id": "losing-pane", "stop_hook_active": false}' | bin/fm-turnend-guard.sh --claude; echo guard=$?; printf %s '{"session_id": "losing-pane", "stop_hook_active": false}' | bin/fm-claude-stop-autoarm.sh; echo async=$? in local Bash mode
+guard=0
+async=0
+[Bash exit 0]
+## stop-owner PASS
+$ ~/.local/bin/herdr server stop --session default
+
+[exit 0]
+Herdr viewer exit 1 after server stop.
+Joined isolated child 2929561, exit 0.
+Joined isolated child 2933319, exit 128.
+Joined isolated child 2933411, exit 255.
+Joined isolated child 2934679, exit 0.
+Joined isolated child 2935864, exit 0.
+Joined isolated child 2958299, exit 143.
+Joined isolated child 2984060, exit 0.
+Joined isolated child 2929630, exit 0.
+Joined isolated child 3027450, exit 143.
+Joined isolated child 3029016, exit -15.
+Joined isolated child 2953761, exit -1.
+Loopback server, Herdr viewer and isolated child processes stopped.
