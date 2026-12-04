@@ -77,6 +77,7 @@ A hook that sees an alert claim for the tracked turn before sending a standalone
 A tool call or stretch of generation that crosses grace can only be checked at the next `PreToolUse` or `Stop`.
 When `Stop` is the only checkpoint at or beyond grace, the turn can end with no log entry or notice if parallel auto-arm replaces the rewake ledger or starts a watcher before the alert hook checks.
 The parallel `Stop` hooks can also silence the next turn's alert if the turn-end stamp is written after auto-arm publishes that turn's rewake.
+On macOS system Bash (Bash 3.2), whole-second file-time comparisons can also discard a successor rewake published later in the same second as the previous turn-end stamp or a session-lock record.
 The alert hook retires the tracked start and clears its claim at `Stop`, even when the turn-end guard rejects it.
 An Escape interrupt without a closing hook or an API failure that fires `StopFailure` without `Stop` can leave the clock and alert claim in effect for the next prompt.
 A failed or suppressed auto-arm can start an untracked recovery turn without a prompt submission or a session PID in the ledger.

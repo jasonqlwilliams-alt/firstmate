@@ -16,25 +16,20 @@ run_hook() {
     *) payload="{\"hook_event_name\":\"$event\",\"session_id\":\"turn-gap-test\"}" ;;
   esac
   payload=${HOOK_PAYLOAD:-$payload}
-  command=$(jq -er --arg event "$event" --argjson payload "$payload" '
-    def matches_tool($tool):
-      (.matcher // "") as $matcher
-      | if $matcher == "" or $matcher == "*" then true
-        elif $matcher | test("^[A-Za-z0-9_ ,|-]+$") then
-          any($matcher | splits("[|,]") | gsub("^ +| +$"; ""); . == $tool)
-        else $tool | test($matcher)
-        end;
+  command=$(jq -er --arg event "$event" '
     [
       .hooks[$event][]
-      | select($event != "PreToolUse" or matches_tool($payload.tool_name))
+      | .matcher as $matcher
       | .hooks[]
       | select(.type == "command")
-      | .command
-      | select(contains("/bin/fm-turn-gap-check.sh"))
-    ] | unique
-      | if length > 1 then error("multiple watcher-gap commands matched") else .[0] // "" end
+      | select(.command | contains("/bin/fm-turn-gap-check.sh"))
+      | {command, matcher: $matcher, condition: .if}
+    ]
+    | if length != 1 then error("expected one watcher-gap command for " + $event) else .[0] end
+    | if $event == "PreToolUse" and ((.matcher | IN(null, "", "*", ".*") | not) or .condition != null)
+      then error("the watcher-gap PreToolUse hook must run for every tool")
+      else .command end
   ' "$ROOT/.claude/settings.json") || return 1
-  [ -n "$command" ] || return 0
   printf '%s\n' "$payload" | env -u FM_STATE_OVERRIDE -u FM_TURN_GAP_LOG \
     -u GROK_AGENT -u GROK_HOOK_EVENT CLAUDE_PROJECT_DIR="$ROOT" \
     FM_ROOT_OVERRIDE="$dir/root" FM_HOME="$dir/home" FM_TURN_GAP_GRACE=60 \
