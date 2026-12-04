@@ -85,6 +85,9 @@ The primary coordinates and supervises the brief, and delegates build work to wo
    It launches a new Claude session without restoring a transcript.
    SessionStart points at the prepared note and runs the normal digest.
    The note captures in-flight work, open holds with their owners, workers and their recorded panes, open decision events and their source paths, and unacknowledged wakes.
+   The handoff reads the same operator-configured backlog as the home's own backlog tools, including any selected adapter ([backlog configuration](configuration.md#backlog-backend-taskstoml--configbacklog-backend)).
+   For non-captain holds, the note uses the recorded category and reason, and the category alone may leave the person responsible unclear.
+   The open-decision section can reference a status log even when that log contains no open decisions.
    The checkpoint supplies the current brief state.
    Ordinary worker metadata does not record a worker state field.
    If a Markdown task title contains hold-annotation syntax, the handoff may misreport that hold, so verify it in the original backlog.
@@ -94,6 +97,7 @@ The outgoing process must exit before the successor can claim the lock.
 The lock continues to name the outgoing PID until the bound successor publishes its own PID through the existing lock writer.
 With the flag enabled, only the claimant in the Herdr terminal recorded for the prepared handoff can take ownership, including after an interrupted publication.
 Stop hooks use the resulting lock owner and the normal inbox and wake-drain paths remain in use.
+During the first opt-in handover, a pre-existing recovery record that stores only a PID can match the successor if it reuses that PID.
 A crashed predecessor's in-flight Stop hook may still write its block budget or failure marker once after the successor takes the lock.
 [Quota backup](backup-helm.md) is incompatible with fresh sessions.
 
