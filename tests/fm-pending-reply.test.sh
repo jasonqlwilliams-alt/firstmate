@@ -791,18 +791,20 @@ test_mentioned_corr_does_not_settle_another_request() {
   b=$(fm_pending_reply_create "$home" "$state" "hibit" "save open work")
   fm_pending_reply_mark_delivered "$state" "$a"
   fm_pending_reply_mark_delivered "$state" "$b"
-  printf 'blocked [corr=%s] [corr=%s]: conflicting header\n' "$a" "$b" > "$state/hibit.status"
+  printf 'blocked corr=%s [corr=%s]: conflicting header\n' "$a" "$b" > "$state/hibit.status"
   if fm_pending_reply_try_resolve "$state" "$a" || fm_pending_reply_try_resolve "$state" "$b"; then
     fail "a reply with conflicting top-level keys must settle neither"
   fi
+  printf 'done corr=%s [key=audit]: [corr=%s] is still writing\n' "$a" "$b" >> "$state/hibit.status"
+  fm_pending_reply_try_resolve "$state" "$a" || fail "A's bare header must take precedence over B in the note"
   {
     printf 'done [corr=%s] [source=retry[corr=%s]] [corr=%s]: audit answered; save request corr=%s is still writing\n' \
       "$a" "$b" "$a" "$b"
     printf 'done [key=audit]: audit complete; save request corr=%s is still writing\n' "$b"
+    printf 'done [key=audit]: [key=save] [corr=%s] is still blocked; audit complete\n' "$b"
     printf 'working: corr=%s queued behind corr=%s\n' "$a" "$b"
     printf 'done [key=audit]: see corr=%s and [corr=%s]\n' "$a" "$b"
   } >> "$state/hibit.status"
-  fm_pending_reply_try_resolve "$state" "$a" || fail "A's own reply must settle A"
   if fm_pending_reply_try_resolve "$state" "$b"; then
     fail "a reply to another request that mentions B must not settle B"
   fi
@@ -812,6 +814,8 @@ test_mentioned_corr_does_not_settle_another_request() {
   printf 'done [source=retry[corr=%s]] [corr=%s]: stranded answer mentions corr=%s\n' \
     "$b" "$a" "$b" > "$sm_home/state/hibit.status"
   printf 'done [key=audit]: stranded audit complete; save request corr=%s is still writing\n' \
+    "$b" >> "$sm_home/state/hibit.status"
+  printf 'done [key=audit]: [key=save] [corr=%s] is still blocked; stranded audit complete\n' \
     "$b" >> "$sm_home/state/hibit.status"
   fm_pending_reply_detect_wrong_home "$state" "$b" "$sm_home" || fail "wrong-home scan failed"
   rec=$(fm_pending_reply_path "$state" "$b")
@@ -1854,10 +1858,12 @@ test_late_legacy_records_reconcile_and_escalate() {
 
   escalated=$(FM_PENDING_REPLY_DIR_OVERRIDE="$staging" \
     fm_pending_reply_create "$home" "$state" mate "late missed request")
-  printf 'working: audit request corr=%s depends on corr=%s\n' \
-    "$replied" "$escalated" >> "$state/mate.status"
+  fm_pending_reply_set "$staging/$escalated" schema fm-pending-reply.v1 \
+    || fail "late escalation must use a previous-schema request"
+  printf 'working: [audit complete (corr=%s)](data/reply/report.md); save request corr=%s is still writing\n' \
+    "$escalated" "$replied" >> "$state/mate.status"
   if FM_PENDING_REPLY_DIR_OVERRIDE="$staging" fm_pending_reply_try_resolve "$state" "$replied"; then
-    fail "an ambiguous legacy reply must leave the request pending"
+    fail "a correlation in a Markdown link label must make the legacy reply ambiguous"
   fi
   printf 'done: audit complete (corr=%s) [source=retry[corr=%s]]\n' \
     "$replied" "$escalated" >> "$state/mate.status"

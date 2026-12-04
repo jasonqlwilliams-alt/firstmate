@@ -203,9 +203,11 @@ An SSH exit status of 255 while fetching a referenced document leaves the delta 
 The process-event runner applies each captured delta through this adapter as soon as it is captured, so a mirrored reply reaches the primary status channel without depending on the wake handler running the adapter itself.
 New marked requests and recovery reposts include the reply format `<verb> [corr=<id>]: <answer>`.
 A mirrored reply settles its own request and closes that request's open escalation decision.
-A single distinct top-level `[corr=<id>]` in the header identifies the request.
-When the header has no correlation key, a `[corr=<id>]` at the start of the note, optionally after a decision key, identifies the request.
-For requests already tracked under the previous schema, a reply without either structured key may use one distinct correlation token outside nested metadata.
+A single distinct top-level header key, written as `corr=<id>` or `[corr=<id>]`, identifies the request.
+When the header has no correlation key, a `[corr=<id>]` at the start of the note identifies the request.
+A leading note decision key is consumed before that check only when the header has no decision key.
+For requests already tracked under the previous schema, a reply without either structured key may use one distinct correlation token outside nested status metadata.
+That legacy check includes ordinary bracketed prose such as Markdown link labels.
 Competing header keys or ambiguous legacy tokens leave requests pending for recovery and escalation.
 Because a remote reply reaches the primary only through this asynchronous mirror, the primary treats a missing correlated report as a missed report only once the mirror has been read through the end of the remote log after that turn ended.
 A remote mate that did answer is therefore never asked to repost while its answer is still in flight, and a genuinely missing answer still gets exactly one repost once the mirror is known to be current.

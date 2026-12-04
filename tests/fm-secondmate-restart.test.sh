@@ -1577,7 +1577,10 @@ test_negative_or_unclear_reply_vetoes_save_receipt() {
     'it answered that its open work is not saved' 'a blocked correction' with-receipt
   assert_persist_answer_stops_local blocked 'one record was never written' \
     'it answered that its open work is not saved' 'a recovery correction with repeated correlation' \
-    with-receipt 'blocked [<corr>] [<corr>] [key=save]'
+    with-receipt 'blocked <corr> <corr> [key=save]'
+  assert_persist_answer_stops_local blocked 'one record was never written' \
+    'it answered that its open work is not saved' 'a correction with a bare header correlation' \
+    with-receipt 'blocked <corr> [key=save]'
   assert_persist_answer_stops_local blocked 'one record was never written' \
     'it answered that its open work is not saved' 'a correction with intervening tags' \
     with-receipt 'blocked [key=save] [source=recovery] [<corr>]'
@@ -1692,6 +1695,8 @@ printf 'blocked [corr=ffffffffffffffff] [source=retry[corr=%s]]: another request
 printf 'blocked: the audit is blocked; the save request is corr=%s\n' "$corr" \
   >> "$(cat "$FM_FAKE_DIR/answer-status")"
 printf 'blocked: [key=audit] corr=%s is a separate request\n' "$corr" \
+  >> "$(cat "$FM_FAKE_DIR/answer-status")"
+printf 'blocked [key=audit]: [key=save] [corr=%s] is a separate request\n' "$corr" \
   >> "$(cat "$FM_FAKE_DIR/answer-status")"
 SH
   chmod +x "$dir/fake/on-doorbell"

@@ -325,8 +325,13 @@ _fm_classify_is_corr_token() {  # <word>
   return 1
 }
 
+status_line_header() {  # <status-line> <result-var>
+  printf -v "$2" '%s' "${1%%:*}"
+}
+
 status_line_verb() {  # <status-line> -> leading verb word
-  local v=${1%%:*} out='' word
+  local v out='' word
+  status_line_header "$1" v
   v=${v%%\[*}
   v=${v#"${v%%[![:space:]]*}"}
   v=${v%"${v##*[![:space:]]}"}
@@ -355,7 +360,9 @@ status_line_verb() {  # <status-line> -> leading verb word
 # 0 when a complete "[key=...]" token sits in the documented position before
 # the line's first colon (or anywhere on a line that has no colon at all).
 _fm_key_before_colon() {  # <status-line>
-  case "${1%%:*}" in
+  local header
+  status_line_header "$1" header
+  case "$header" in
     *\[key=*\]*) return 0 ;;
     *) return 1 ;;
   esac
@@ -403,7 +410,7 @@ status_line_note() {  # <status-line> -> text after the first colon, trimmed
 _fm_decision_key() {  # <status-line> [<missing-key-value>] -> key slug or missing value (default: "default")
   local k
   if _fm_key_before_colon "$1"; then
-    k=${1%%:*}
+    status_line_header "$1" k
     k=${k#*\[key=}
     k=${k%%\]*}
   else

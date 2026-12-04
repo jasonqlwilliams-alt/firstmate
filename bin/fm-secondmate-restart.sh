@@ -46,6 +46,10 @@
 #      that becomes visible afterward can miss the restart decision.
 #      A correction cut off before its colon can be skipped, allowing a
 #      complete save receipt to release the restart.
+#      A current-schema blocker needs a correlation key in the header or a
+#      bracketed key at the start of the note. A blocker that puts its token
+#      only in prose, as in `blocked: work is unwritten (corr=<id>)`, can leave
+#      an earlier save receipt in force.
 #      Repair of a reply written to a local mate's own status file copies
 #      only the first matching reply to the parent channel, so the gate
 #      cannot see a later correction left in the mate's file.

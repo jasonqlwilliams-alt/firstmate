@@ -230,7 +230,9 @@ fm_pending_reply_mark_delivered "$PARENT/state" "$LEGACY_CORR" \
   printf 'needs-decision [key=rough-cut-version]: implement --version or retire the tool\n'
   printf 'done [corr=%s] [source=retry[corr=%s]]: release chain audited; save request corr=%s still writing\n' \
     "$PENDING_CORR" "$MENTIONED_CORR" "$MENTIONED_CORR"
+  printf 'done corr=%s [key=audit]: [corr=%s] is still writing\n' "$PENDING_CORR" "$MENTIONED_CORR"
   printf 'done [key=audit]: audit complete; save request corr=%s still writing\n' "$MENTIONED_CORR"
+  printf 'done [key=audit]: [key=save] [corr=%s] is still blocked; audit complete\n' "$MENTIONED_CORR"
   printf 'done: earlier audit complete (corr=%s) [source=retry[corr=%s]]\n' "$LEGACY_CORR" "$MENTIONED_CORR"
 } >> "$REMOTE/state/parent-replies.status"
 remote_env "$ROOT/bin/fm-procevent.sh" start "$SID" >/dev/null \

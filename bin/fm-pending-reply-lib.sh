@@ -137,7 +137,7 @@ FM_PENDING_REPLY_LEGACY_SCHEMA='fm-pending-reply.v1'
 FM_PENDING_REPLY_CORR_RE='corr=[A-Fa-f0-9]{16}'
 FM_PENDING_REPLY_GRACE_DEFAULT=120
 # Version of the matching rules included in the parent scan signature.
-FM_PENDING_REPLY_SETTLE_RULES=4
+FM_PENDING_REPLY_SETTLE_RULES=2
 
 fm_pending_reply_now() {
   if [ -n "${FM_PENDING_REPLY_NOW:-}" ]; then
@@ -249,73 +249,98 @@ fm_pending_reply_extract_corr() {  # <text>
   printf '%s' "$text" | grep -oE "$FM_PENDING_REPLY_CORR_RE" 2>/dev/null | head -1 | cut -d= -f2- | tr 'A-F' 'a-f' || true
 }
 
-# Print the line's own id as written, or nothing.
-fm_pending_reply_line_own_corr() {  # <line> <request-schema> [state-dir for mirror discovery]
-  local line=$1 schema=$2 state=${3-} rest part note tag token own='' depth=0 in_header=1
-  local legacy=0 legacy_text=''
-  local LC_ALL=C
-  local tag_re="^\[($FM_PENDING_REPLY_CORR_RE)\]"
-  local note_re="${tag_re}([[:space:]]|:|$)"
-  local chunk_re='^[^]:[]+'
-  local legacy_re="(^|[^[:alnum:]_])($FM_PENDING_REPLY_CORR_RE)([^[:alnum:]_]|$)"
-  case "$line" in *corr=*) ;; *) return 0 ;; esac
-  if [ "$schema" = "$FM_PENDING_REPLY_LEGACY_SCHEMA" ] || [ -n "$state" ]; then legacy=1; fi
-  rest=$line
-  while [ -n "$rest" ]; do
-    case "$rest" in
-      \[*)
-        if [ "$depth" -eq 0 ] && [[ "$rest" =~ $tag_re ]]; then
-          tag=${BASH_REMATCH[0]}
-          token=${BASH_REMATCH[1]}
-          if [ "$in_header" -eq 1 ]; then
-            [ -z "$own" ] || [ "$token" = "$own" ] || return 0
-            own=$token
-          else
-            legacy_text+=" $tag"
-          fi
-          rest=${rest#"$tag"}
-        else
-          depth=$((depth + 1))
-          rest=${rest:1}
-        fi
-        ;;
+_fm_pending_reply_skip_brackets() {  # <text starting with [> <result-var>
+  local bracket_tail=${1:1} depth=1 bracket_text_re='^[^][]+'
+  while [ -n "$bracket_tail" ]; do
+    case "$bracket_tail" in
+      \[*) depth=$((depth + 1)); bracket_tail=${bracket_tail:1} ;;
       \]*)
-        if [ "$depth" -gt 0 ]; then depth=$((depth - 1)); fi
-        rest=${rest:1}
-        ;;
-      :*)
-        if [ "$depth" -eq 0 ] && [ "$in_header" -eq 1 ]; then
-          [ -z "$own" ] || break
-          note=$(status_line_note "reply$rest")
-          if [[ "$note" =~ $note_re ]]; then
-            own=${BASH_REMATCH[1]}
-            break
-          fi
-          [ "$legacy" -eq 1 ] || return 0
-          in_header=0
+        depth=$((depth - 1))
+        bracket_tail=${bracket_tail:1}
+        if [ "$depth" -eq 0 ]; then
+          printf -v "$2" '%s' "$bracket_tail"
+          return 0
         fi
-        rest=${rest:1}
         ;;
       *)
-        [[ "$rest" =~ $chunk_re ]]
-        part=${BASH_REMATCH[0]}
-        if [ "$legacy" -eq 1 ] && [ "$depth" -eq 0 ]; then legacy_text+=" $part"; fi
-        rest=${rest#"$part"}
+        [[ "$bracket_tail" =~ $bracket_text_re ]]
+        bracket_tail=${bracket_tail#"${BASH_REMATCH[0]}"}
         ;;
     esac
   done
-  if [ -z "$own" ] && [ "$legacy" -eq 1 ]; then
-    rest=$legacy_text
-    while [[ "$rest" =~ $legacy_re ]]; do
-      token=${BASH_REMATCH[2]}
+  printf -v "$2" '%s' ''
+  return 1
+}
+
+# Print the line's own id as written, or nothing.
+fm_pending_reply_line_own_corr() {  # <line> <request-schema> [state-dir for mirror discovery]
+  local line=$1 schema=$2 state=${3-} header rest part note token own='' complete_header=1
+  local legacy_text=''
+  local LC_ALL=C
+  local tag_re="^\[($FM_PENDING_REPLY_CORR_RE)\]"
+  local note_re="${tag_re}([[:space:]]|:|$)"
+  local bare_re="[[:space:]]($FM_PENDING_REPLY_CORR_RE)([[:space:]]|$)"
+  local metadata_re='^\[[[:alpha:]_][[:alnum:]_.-]*='
+  local legacy_re="(^|[^[:alnum:]_])($FM_PENDING_REPLY_CORR_RE)([^[:alnum:]_]|$)"
+  case "$line" in *corr=*) ;; *) return 0 ;; esac
+  status_line_header "$line" header
+  rest=" $header"
+  while [ -n "$rest" ]; do
+    part=${rest%%\[*}
+    rest=${rest#"$part"}
+    while [[ "$part" =~ $bare_re ]]; do
+      token=${BASH_REMATCH[1]}
       [ -z "$own" ] || [ "$token" = "$own" ] || return 0
       own=$token
-      rest="${BASH_REMATCH[3]}${rest#*"${BASH_REMATCH[0]}"}"
+      part="${BASH_REMATCH[2]}${part#*"${BASH_REMATCH[0]}"}"
     done
-    if [ -n "$own" ] && [ -n "$state" ]; then
-      schema=$(fm_pending_reply_get "$(fm_pending_reply_path "$state" "${own#corr=}")" schema)
-      [ "$schema" = "$FM_PENDING_REPLY_LEGACY_SCHEMA" ] || return 0
+    [ -n "$rest" ] || break
+    if [[ "$rest" =~ $tag_re ]]; then
+      token=${BASH_REMATCH[1]}
+      [ -z "$own" ] || [ "$token" = "$own" ] || return 0
+      own=$token
+      rest=${rest#"${BASH_REMATCH[0]}"}
+    elif ! _fm_pending_reply_skip_brackets "$rest" rest; then
+      complete_header=0
+      break
     fi
+  done
+  if [ -n "$own" ]; then
+    printf '%s\n' "${own#corr=}"
+    return 0
+  fi
+  if [ "$complete_header" -eq 1 ] && [ "$header" != "$line" ]; then
+    note=$(status_line_note "$line")
+    if [[ "$note" =~ $note_re ]]; then
+      printf '%s\n' "${BASH_REMATCH[1]#corr=}"
+      return 0
+    fi
+  fi
+  [ "$schema" = "$FM_PENDING_REPLY_LEGACY_SCHEMA" ] || [ -n "$state" ] || return 0
+
+  rest=$line
+  while [[ "$rest" == *\[* ]]; do
+    part=${rest%%\[*}
+    legacy_text+=$part
+    rest=${rest#"$part"}
+    if [[ "$rest" =~ $metadata_re ]] && ! [[ "$rest" =~ $tag_re ]]; then
+      legacy_text+=' '
+      _fm_pending_reply_skip_brackets "$rest" rest || break
+    else
+      legacy_text+='['
+      rest=${rest:1}
+    fi
+  done
+  rest="$legacy_text$rest"
+  while [[ "$rest" =~ $legacy_re ]]; do
+    token=${BASH_REMATCH[2]}
+    [ -z "$own" ] || [ "$token" = "$own" ] || return 0
+    own=$token
+    rest="${BASH_REMATCH[3]}${rest#*"${BASH_REMATCH[0]}"}"
+  done
+  if [ -n "$own" ] && [ -n "$state" ]; then
+    schema=$(fm_pending_reply_get "$(fm_pending_reply_path "$state" "${own#corr=}")" schema)
+    [ "$schema" = "$FM_PENDING_REPLY_LEGACY_SCHEMA" ] || return 0
   fi
   [ -z "$own" ] || printf '%s\n' "${own#corr=}"
   return 0
