@@ -823,7 +823,7 @@ fm_pending_reply_resolve_via_of_line() {  # <line>
 
 # Idempotently resolve an expectation from a correlated parent report.
 # Returns 0 when the record is resolved after the call (already or newly).
-fm_pending_reply_try_resolve() {  # <state-dir> <corr_id> [status-file-override]
+fm_pending_reply_try_resolve() {  # <state-dir> <corr_id> [reply-stream]
   # Serialized per correlation so a resolution and an escalation cannot interleave.
   # bin/fm-wake-lib.sh owns the lock primitives but assigns its own globals when
   # sourced, so they are declared local here: that contains them to this call
@@ -843,12 +843,17 @@ fm_pending_reply_try_resolve() {  # <state-dir> <corr_id> [status-file-override]
   return "$rc"
 }
 
-_fm_pending_reply_try_resolve_locked() {  # <state-dir> <corr_id> [status-file-override]
-  local state=$1 corr=$2 status_override=${3-}
+_fm_pending_reply_try_resolve_locked() {  # <state-dir> <corr_id> [reply-stream]
+  local state=$1 corr=$2 reply_stream=${3-}
   local rec phase delivered marker delivery_entry delivery_state status_file signature previous line via now schema
   local unconfirmed=0
   rec=$(fm_pending_reply_path "$state" "$corr")
   [ -f "$rec" ] || return 1
+  status_file=$(fm_pending_reply_get "$rec" parent_status)
+  if [ -n "$reply_stream" ]; then
+    [ "${reply_stream##*/}" = "${status_file##*/}" ] \
+      && [ "${reply_stream%/*}" -ef "${status_file%/*}" ] || return 1
+  fi
   phase=$(fm_pending_reply_get "$rec" phase)
   if [ "$phase" = resolved ]; then
     _fm_pending_reply_close_escalation_locked "$state" "$corr" || true
@@ -863,8 +868,7 @@ _fm_pending_reply_try_resolve_locked() {  # <state-dir> <corr_id> [status-file-o
     case "$delivery_state" in attempted|confirmed) ;; *) return 1 ;; esac
     unconfirmed=1
   fi
-  status_file=${status_override:-$(fm_pending_reply_get "$rec" parent_status)}
-  if [ -z "$status_override" ] && [ "$unconfirmed" = 0 ]; then
+  if [ -z "$reply_stream" ] && [ "$unconfirmed" = 0 ]; then
     signature="rules${FM_PENDING_REPLY_SETTLE_RULES}:$(fm_pending_reply_file_signature "$status_file")"
     previous=$(fm_pending_reply_get "$rec" parent_status_scan_signature)
     [ "$signature" != "$previous" ] || return 1
@@ -872,7 +876,7 @@ _fm_pending_reply_try_resolve_locked() {  # <state-dir> <corr_id> [status-file-o
   schema=$(fm_pending_reply_get "$rec" schema)
   line=$(fm_pending_reply_find_resolve_line "$status_file" "$corr" "$schema" parent)
   if [ -z "$line" ]; then
-    if [ -z "$status_override" ] && [ "$unconfirmed" = 0 ]; then
+    if [ -z "$reply_stream" ] && [ "$unconfirmed" = 0 ]; then
       fm_pending_reply_set "$rec" parent_status_scan_signature "$signature" || return 1
     fi
     return 1

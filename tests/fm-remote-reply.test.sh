@@ -225,6 +225,17 @@ fm_pending_reply_set "$PARENT/state/pending-replies/$LEGACY_CORR" schema fm-pend
   || fail "could not set the previous request schema"
 fm_pending_reply_mark_delivered "$PARENT/state" "$LEGACY_CORR" \
   || fail "could not mark the previous-schema request delivered"
+CROSS_STREAM_CORR=$(FM_PENDING_REPLY_GRACE_SECS=0 \
+  fm_pending_reply_create "$PARENT" "$PARENT/state" android 'save open work')
+[ -n "$CROSS_STREAM_CORR" ] || fail "could not create the other mate's request"
+fm_pending_reply_set "$PARENT/state/pending-replies/$CROSS_STREAM_CORR" schema fm-pending-reply.v1 \
+  || fail "could not set the other mate's request schema"
+fm_pending_reply_mark_delivered "$PARENT/state" "$CROSS_STREAM_CORR" \
+  && fm_pending_reply_mark_turn_completed "$PARENT/state" "$CROSS_STREAM_CORR" request \
+  && FM_PENDING_REPLY_SEND_HOOK=true fm_pending_reply_send_recovery "$PARENT/state" "$CROSS_STREAM_CORR" \
+  && fm_pending_reply_mark_turn_completed "$PARENT/state" "$CROSS_STREAM_CORR" recovery \
+  && fm_pending_reply_maybe_escalate "$PARENT/state" "$CROSS_STREAM_CORR" \
+  || fail "could not escalate the other mate's missed request"
 {
   printf 'working [key=version-audit]: family --version audit complete (data/reply/report.md)\n'
   printf 'needs-decision [key=rough-cut-version]: implement --version or retire the tool\n'
@@ -234,6 +245,7 @@ fm_pending_reply_mark_delivered "$PARENT/state" "$LEGACY_CORR" \
   printf 'done [key=audit]: audit complete; save request corr=%s still writing\n' "$MENTIONED_CORR"
   printf 'done [key=audit]: [key=save] [corr=%s] is still blocked; audit complete\n' "$MENTIONED_CORR"
   printf 'done: earlier audit complete (corr=%s) [source=retry[corr=%s]]\n' "$LEGACY_CORR" "$MENTIONED_CORR"
+  printf 'working: Android save request corr=%s is still writing\n' "$CROSS_STREAM_CORR"
 } >> "$REMOTE/state/parent-replies.status"
 remote_env "$ROOT/bin/fm-procevent.sh" start "$SID" >/dev/null \
   || fail "the mirrored status stream was not captured"
@@ -261,6 +273,12 @@ printf '%s' "$OPEN" | grep -q '^rough-cut-version	needs-decision	' \
   || fail "a mirrored answer to another request settled the request it only mentions"
 [ "$(fm_pending_reply_get "$PARENT/state/pending-replies/$LEGACY_CORR" phase)" = resolved ] \
   || fail "a mirrored legacy reply must settle the previous-schema request it names"
+assert_grep "Android save request corr=$CROSS_STREAM_CORR" "$PARENT/state/ios.status" \
+  "the cross-stream mention must still be mirrored"
+[ "$(fm_pending_reply_get "$PARENT/state/pending-replies/$CROSS_STREAM_CORR" phase)" = escalated ] \
+  || fail "a mirrored reply settled a request assigned to the other mate"
+assert_contains "$(status_open_decisions "$PARENT/state/android.status")" \
+  "pending-reply-id=$CROSS_STREAM_CORR" "a mirrored reply closed the other mate's escalation"
 pass "a remote mate's new decision folds open exactly as a local mate's does"
 
 # Ingesting the same generation again is idempotent: no duplicated lines and no

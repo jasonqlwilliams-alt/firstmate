@@ -66,7 +66,7 @@ FM_SECONDMATE_PERSIST_NOTE=""
 FM_SECONDMATE_PERSIST_QUIET_SIGNATURE=""
 fm_secondmate_persist_outcome() {  # <state-dir> <corr_id> [quiet-signature] [locked-cursor-path]
   local state=$1 corr=$2 quiet=${3-} cursor_path=${4-} cursor rec status_file signature
-  local replies line note verb schema
+  local replies line note verb
   FM_SECONDMATE_PERSIST_OUTCOME=""
   FM_SECONDMATE_PERSIST_NOTE=""
   FM_SECONDMATE_PERSIST_QUIET_SIGNATURE=""
@@ -103,7 +103,6 @@ fm_secondmate_persist_outcome() {  # <state-dir> <corr_id> [quiet-signature] [lo
     FM_SECONDMATE_PERSIST_NOTE="the parent status scan failed"
     return 0
   fi
-  schema=$(fm_pending_reply_get "$rec" schema)
   while IFS= read -r line; do
     case "$line" in
       "done [corr=$corr]: $_FM_SECONDMATE_SAVED_RECEIPT"|"done [corr=$corr]: $_FM_SECONDMATE_SAVED_RECEIPT (via-helper)")
@@ -117,7 +116,7 @@ fm_secondmate_persist_outcome() {  # <state-dir> <corr_id> [quiet-signature] [lo
     case "$verb" in
       ''|[!A-Za-z]*|*[!A-Za-z0-9_-]*) continue ;;
     esac
-    fm_pending_reply_line_is_for "$line" "$corr" "$schema" || continue
+    fm_pending_reply_line_is_for "$line" "$corr" "$FM_PENDING_REPLY_SCHEMA" || continue
     note=$(status_line_note "$line")
     FM_SECONDMATE_PERSIST_NOTE=$(printf '%s' "$note" | LC_ALL=C tr '\000-\010\013-\037\177' '?' | LC_ALL=C tr -s '[:space:]' ' ')
     case "$verb" in
