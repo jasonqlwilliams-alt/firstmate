@@ -75,7 +75,7 @@ This touches only the firstmate repo and its own worktrees, never anything under
    - `nudged: <id>: <reason>` - the restart was not safe, so the mate got the older re-read message instead and is still running the conversation and launch-time settings it started with.
      Never report one of these as a clean reload.
    - `unreached: <id>: <reason>` - no safe running outcome could be confirmed, including an ambiguous relaunch result.
-   - `stopped: <id>: <reason>` - the mate answered that its open work is not saved, did not clearly say it is, or Firstmate could not read the evidence of its answer, so its agent and conversation were left running untouched; relay its reason, and restart it later only after it confirms the save.
+   - `stopped: <id>: <reason>` - the mate answered that its open work is not saved, did not clearly say it is, or Firstmate could not read whether it answered at all, so its agent and conversation were left running untouched; relay its reason, and restart it later only after it confirms the save.
 
 4. **Send the re-read message to the mates listed for it.**
    For every target on the `nudge-secondmates:` line (do nothing when it says `none`), send the one-line re-read steer:
