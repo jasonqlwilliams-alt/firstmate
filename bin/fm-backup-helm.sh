@@ -160,6 +160,17 @@ require_home() {
   STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 }
 
+require_backup_compatible() {
+  local config="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
+  if [ -f "$config/fresh-session-per-brief" ]; then
+    # shellcheck source=bin/fm-session-lock-lib.sh
+    . "$SCRIPT_DIR/fm-session-lock-lib.sh"
+    if fm_fresh_session_enabled "$config"; then
+      die "quota backup is incompatible with config/fresh-session-per-brief"
+    fi
+  fi
+}
+
 abs_path() {
   local path=$1 dir base
   [ -n "$path" ] || return 1
@@ -656,6 +667,7 @@ cmd_handover() {
     esac
   done
   require_home
+  require_backup_compatible
   [ -n "$SUCCESSOR_HARNESS" ] || die "handover needs --harness; there is no default successor"
   validate_successor
   backend_supported "$HELM_BACKEND" || die "handover supports only tmux or herdr, not '${HELM_BACKEND:-}'"
@@ -702,6 +714,7 @@ cmd_handover() {
     if ! wait_until "$stow_timeout" "$poll" helm_is_idle; then
       die "$STOW_COMMAND is still running after ${stow_timeout}s; handover refused without /exit"
     fi
+    require_backup_compatible
     printf 'backup-helm: sending %s\n' "$EXIT_COMMAND"
     helm_send_slash "$EXIT_COMMAND" || die "could not submit $EXIT_COMMAND to the Claude helm"
     printf 'backup-helm: waiting for session lock free or stale\n'
@@ -709,6 +722,7 @@ cmd_handover() {
       die "session lock is still held after ${lock_timeout}s; lock file left untouched"
     fi
   elif lock_is_released; then
+    require_backup_compatible
     printf 'backup-helm: session lock already free or stale; skipping Claude /stow and /exit\n'
   else
     die "session lock is neither held by a live harness nor free or stale; handover refused without /stow, /exit, or a lock change"
@@ -750,6 +764,7 @@ cmd_arm() {
     esac
   done
   require_home
+  require_backup_compatible
   provider_valid "$provider" || die "invalid provider: $provider"
   scope_valid "$scope" || die "invalid scope: $scope"
   backend_supported "${backend:-tmux}" || die "arm supports only tmux or herdr, not '$backend'"

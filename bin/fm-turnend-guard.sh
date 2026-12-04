@@ -154,11 +154,13 @@ fi
 # so this exempts them while guarding every real secondmate home.
 fm_primary_scope_matches "$FM_ROOT" "$STATE" || exit 0
 
+STOP_OWNER_PID=''
 if [ "$CLAUDE_MODE" -eq 1 ] && [ -f "$CONFIG/fresh-session-per-brief" ]; then
   # shellcheck source=bin/fm-session-lock-lib.sh
   . "$SCRIPT_DIR/fm-session-lock-lib.sh"
   if fm_fresh_session_enabled "$CONFIG"; then
     fm_fresh_session_owned_by_self "$STATE" || exit 0
+    STOP_OWNER_PID=$FM_SESSION_LOCK_PID
   fi
 fi
 
@@ -287,12 +289,26 @@ fi
 #     so the guard re-blocked without limit and the attended fail-open below
 #     never became reachable.
 BUDGET_CHARGED_EPOCH=
+autoarm_outcome() {
+  if [ -n "$STOP_OWNER_PID" ]; then
+    fm_autoarm_ledger_read "$STATE" "$STOP_OWNER_PID" || return 1
+    printf '%s\n' "$FM_AUTOARM_OUTCOME"
+  else
+    sed -n '1s/^.*outcome=\([a-z][a-z-]*\) .*$/\1/p' "$STATE/.claude-autoarm-epoch" 2>/dev/null || true
+  fi
+}
+
 budget_account_current_epoch() {  # [observe|block]
   local mode=${1:-observe} current_epoch outcome old_session old_count old_epoch tmp initialized charged
   fm_lock_try_acquire "$BUDGET_LOCK" || return 1
-  current_epoch='' outcome=''
-  if read_current_autoarm; then
-    current_epoch=$FM_AUTOARM_GEN outcome=$FM_AUTOARM_OUTCOME
+  current_epoch=''
+  outcome=''
+  if [ -z "$STOP_OWNER_PID" ]; then
+    current_epoch=$(sed -n '1s/^epoch=\([0-9][0-9]*\) .*/\1/p' "$STATE/.claude-autoarm-epoch" 2>/dev/null || true)
+    outcome=$(autoarm_outcome)
+  elif fm_autoarm_ledger_read "$STATE" "$STOP_OWNER_PID"; then
+    current_epoch=$FM_AUTOARM_GEN
+    outcome=$FM_AUTOARM_OUTCOME
   fi
   initialized=0
   charged=0
@@ -358,8 +374,8 @@ autoarm_owns_recovery() {
   # watcher go unnoticed for turn after turn; the outcome cases below still
   # cover a claim that finished moments ago, so a genuine handoff is not
   # duplicated, while a stale one now reaches the block.
-  if fm_autoarm_claim_open "$STATE" "$GRACE"; then
-    ! failure_notice_current || budget_account_current_epoch || true
+  if fm_autoarm_claim_open "$STATE" "$GRACE" "$STOP_OWNER_PID"; then
+    [ ! -e "$FAILURE_NOTICE" ] || budget_account_current_epoch || true
     return 0
   fi
   # Legacy shim: a pre-generation build's claim holds the owner lock with the
@@ -367,13 +383,12 @@ autoarm_owns_recovery() {
   # proof so an upgrade mid-session cannot double-arm.
   pid=$(cat "$OWNER_LOCK/pid" 2>/dev/null || true)
   role=$(fm_lock_role "$OWNER_LOCK" 2>/dev/null || true)
-  if [ -z "$SESSION_OWNER_GENERATION" ] && fm_pid_alive "$pid" && [ "$role" = autoarm ] \
+  if [ -z "$STOP_OWNER_PID" ] && fm_pid_alive "$pid" && [ "$role" = autoarm ] \
     && ! fm_autoarm_claim_abandoned "$STATE" "$GRACE"; then
     ! failure_notice_current || budget_account_current_epoch || true
     return 0
   fi
-  read_current_autoarm || return 1
-  outcome=$FM_AUTOARM_OUTCOME
+  outcome=$(autoarm_outcome) || return 1
   case "$outcome" in
     rewake)
       age=$(fm_path_age "$STATE/.claude-autoarm-epoch")
@@ -407,8 +422,9 @@ terminal_fail_open() {
   ! failure_alarm_current || return 1
   # A live open generation claim is a concurrent recovery decision to step
   # aside for, exactly like the legacy live-owner case below.
-  fm_autoarm_claim_open "$STATE" "$GRACE" && return 2
+  fm_autoarm_claim_open "$STATE" "$GRACE" "$STOP_OWNER_PID" && return 2
   if ! fm_lock_try_acquire "$OWNER_LOCK"; then
+    [ -z "$STOP_OWNER_PID" ] || return 1
     pid=$(cat "$OWNER_LOCK/pid" 2>/dev/null || true)
     role=$(fm_lock_role "$OWNER_LOCK" 2>/dev/null || true)
     # Same legacy abandonment test as autoarm_owns_recovery: a claim whose
@@ -460,7 +476,7 @@ terminal_fail_open() {
   # claimant that published "arming" between the pre-check above and the lock
   # acquisition is active recovery, and alarming over it would fire the
   # episode's one attended fail-open while a continuation is under way.
-  if fm_autoarm_claim_open "$STATE" "$GRACE"; then
+  if fm_autoarm_claim_open "$STATE" "$GRACE" "$STOP_OWNER_PID"; then
     fm_lock_release "$BUDGET_LOCK"
     fm_lock_release "$OWNER_LOCK"
     return 2
@@ -485,8 +501,9 @@ write_failure_alarm() {
 
 failure_episode_verified() {
   [ ! -e "$STATE/.afk" ] || return 1
-  failure_notice_current && read_current_autoarm || return 1
-  case "$FM_AUTOARM_OUTCOME" in
+  [ -e "$FAILURE_NOTICE" ] || return 1
+  outcome=$(autoarm_outcome) || return 1
+  case "$outcome" in
     failed|failed-suppressed) return 0 ;;
     *) return 1 ;;
   esac

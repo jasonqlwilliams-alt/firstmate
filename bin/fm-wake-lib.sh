@@ -1992,8 +1992,8 @@ _fm_autoarm_epoch_field() {  # <epoch-file> <field>
 # FM_AUTOARM_IDENTITY (line 2 of the entry, and ONLY
 # line 2 - identity is never substituted from a lock, so a transient
 # micro-mutex hold or a reused pid can never authenticate a stale entry).
-fm_autoarm_ledger_read() {  # <state-dir>
-  local state=$1 epoch token
+fm_autoarm_ledger_read() {  # <state-dir> [session-pid]
+  local state=$1 session=${2:-} epoch token
   local -a fields=()
   epoch="$state/.claude-autoarm-epoch"
   FM_AUTOARM_GEN=
@@ -2010,26 +2010,22 @@ fm_autoarm_ledger_read() {  # <state-dir>
   } 2>/dev/null < "$epoch" || return 1
   for token in ${fields[@]+"${fields[@]}"}; do
     case "$token" in
-      epoch=?*) FM_AUTOARM_GEN=${token#*=} ;;
-      owner_pid=?*) FM_AUTOARM_OWNER=${token#*=} ;;
-      outcome=?*) FM_AUTOARM_OUTCOME=${token#*=} ;;
-      session_pid=?*) FM_AUTOARM_SESSION=${token#*=} ;;
+      epoch=?*) FM_AUTOARM_GEN=${FM_AUTOARM_GEN:-${token#*=}} ;;
+      owner_pid=?*) FM_AUTOARM_OWNER=${FM_AUTOARM_OWNER:-${token#*=}} ;;
+      outcome=?*) FM_AUTOARM_OUTCOME=${FM_AUTOARM_OUTCOME:-${token#*=}} ;;
+      session_pid=?*) FM_AUTOARM_SESSION=${FM_AUTOARM_SESSION:-${token#*=}} ;;
       updated_at=?*)
         # shellcheck disable=SC2034 # Read by the watcher-gap hook.
         FM_AUTOARM_UPDATED_AT=${token#*=}
         ;;
-      session_generation=?*) FM_AUTOARM_SESSION_GENERATION=${token#*=} ;;
-      recovery_generation=?*) FM_AUTOARM_RECOVERY=${token#*=} ;;
+      recovery_generation=?*) FM_AUTOARM_RECOVERY=${FM_AUTOARM_RECOVERY:-${token#*=}} ;;
     esac
   done
   case "$FM_AUTOARM_GEN" in
     ''|*[!0-9]*) return 1 ;;
   esac
-  [ -n "$FM_AUTOARM_OWNER" ] && [ -n "$FM_AUTOARM_OUTCOME" ]
-}
-
-fm_autoarm_marker_current() {
-  [ -e "$1" ] && { [ -z "$2" ] || [ "$(cat "$1" 2>/dev/null)" = "$2" ]; }
+  [ -n "$FM_AUTOARM_OWNER" ] && [ -n "$FM_AUTOARM_OUTCOME" ] \
+    && { [ -z "$session" ] || [ "$FM_AUTOARM_SESSION" = "$session" ]; }
 }
 
 # True while the CURRENT ledger claim is open and healthy - the defer predicate
@@ -2041,13 +2037,13 @@ fm_autoarm_marker_current() {
 # entry is never open: real generation claims always record identity, a legacy
 # build's entry gets its deference from its held role-carrying lock through
 # the legacy shim, and anything else must not defer.
-fm_autoarm_claim_open() {  # <state-dir> [grace]
+fm_autoarm_claim_open() {  # <state-dir> [grace] [session-pid]
   local state=$1 grace=${2:-${FM_GUARD_GRACE:-300}} epoch current
   epoch="$state/.claude-autoarm-epoch"
   case "$grace" in
     ''|*[!0-9]*|0) grace=300 ;;
   esac
-  fm_autoarm_ledger_read "$state" || return 1
+  fm_autoarm_ledger_read "$state" "${3:-}" || return 1
   [ "$FM_AUTOARM_OUTCOME" = arming ] || return 1
   fm_autoarm_session_current "$state" "$FM_AUTOARM_SESSION_GENERATION" || return 1
   fm_pid_alive "$FM_AUTOARM_OWNER" || return 1
@@ -2105,19 +2101,8 @@ fm_autoarm_midturn_healthy() {  # <state-dir> [grace]
 # when a competing claimant won the race (the ledger holds an open claim), and
 # 1 when the micro-mutex is contended, the mandatory identity cannot be
 # computed, or the write failed.
-fm_autoarm_session_current() {  # <state-dir> <session-generation>
-  local state=$1 generation=$2
-  if [ -z "$generation" ]; then
-    [ ! -e "$state/.lock.owner-format" ] && [ ! -L "$state/.lock.owner-format" ]
-    return
-  fi
-  fm_session_lock_read "$state/.lock" && [ "$FM_SESSION_LOCK_GENERATION" = "$generation" ] \
-    && [ "$FM_SESSION_LOCK_KIND" != startup ] \
-    && fm_session_owner_liveness "$FM_SESSION_LOCK_PID" "$FM_SESSION_LOCK_START"
-}
-
-fm_autoarm_claim_next() {  # <state-dir> [grace] [session-generation]
-  local state=$1 grace=${2:-${FM_GUARD_GRACE:-300}} session_generation=${3:-} lock epoch pid gen identity tmp
+fm_autoarm_claim_next() {  # <state-dir> [grace] [session-pid]
+  local state=$1 grace=${2:-${FM_GUARD_GRACE:-300}} session=${3:-} lock epoch pid gen identity tmp
   lock="$state/.claude-autoarm.lock"
   epoch="$state/.claude-autoarm-epoch"
   FM_AUTOARM_MY_GEN=
@@ -2128,13 +2113,15 @@ fm_autoarm_claim_next() {  # <state-dir> [grace] [session-generation]
   identity=$(fm_pid_identity "$pid" 2>/dev/null) || return 1
   [ -n "$identity" ] || return 1
   fm_lock_try_acquire "$lock" || return 1
-  if ! fm_autoarm_session_current "$state" "$session_generation"; then
+  if fm_autoarm_claim_open "$state" "$grace" "$session"; then
     fm_lock_release "$lock"
     return 2
   fi
-  if fm_autoarm_claim_open "$state" "$grace"; then
+  if [ -n "$session" ] && [ "$FM_AUTOARM_SESSION" != "$session" ] \
+    && { [ -e "$state/.claude-autoarm-failure-notified" ] || [ -e "$state/.claude-autoarm-failure-alarmed" ]; } \
+    && ! fm_failure_episode_reset "$state"; then
     fm_lock_release "$lock"
-    return 2
+    return 1
   fi
   gen=$(_fm_autoarm_epoch_field "$epoch" epoch 2>/dev/null || true)
   case "$gen" in
@@ -2143,10 +2130,11 @@ fm_autoarm_claim_next() {  # <state-dir> [grace] [session-generation]
   gen=$((gen + 1))
   tmp="$epoch.tmp.$pid"
   if ! {
-      printf 'epoch=%s owner_pid=%s outcome=arming updated_at=%s' "$gen" "$pid" "$(date +%s)"
-      [ -z "$session_generation" ] || printf ' session_generation=%s' "$session_generation"
-      printf '\n%s\n' "$identity"
-    } > "$tmp" 2>/dev/null || ! mv -f "$tmp" "$epoch" 2>/dev/null; then
+    printf 'epoch=%s owner_pid=%s outcome=arming updated_at=%s' "$gen" "$pid" "$(date +%s)"
+    [ -z "$session" ] || printf ' session_pid=%s' "$session"
+    printf '\n%s\n' "$identity"
+  } > "$tmp" 2>/dev/null \
+    || ! mv -f "$tmp" "$epoch" 2>/dev/null; then
     rm -f "$tmp" 2>/dev/null || true
     fm_lock_release "$lock"
     return 1
@@ -2181,8 +2169,8 @@ fm_autoarm_write_owned() {  # <state-dir> <gen> <outcome> [marker-file] [session
     return 2
   fi
   identity=$FM_AUTOARM_IDENTITY
-  session_generation=$FM_AUTOARM_SESSION_GENERATION
-  tmp="$epoch.tmp.$FM_AUTOARM_OWNER"
+  session=${session:-$FM_AUTOARM_SESSION}
+  tmp="$epoch.tmp.$pid"
   if ! {
       printf 'epoch=%s owner_pid=%s outcome=%s updated_at=%s' \
         "$gen" "$FM_AUTOARM_OWNER" "$outcome" "$(date +%s)"

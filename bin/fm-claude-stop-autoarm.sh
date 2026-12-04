@@ -129,9 +129,6 @@ fm_hook_payload_is_foreign_host "$PAYLOAD" && exit 0
 # --- scope: genuine primary checkout only -----------------------------------
 fm_primary_scope_matches "$FM_ROOT" "$STATE" || exit 0
 
-FRESH_SESSION=0
-if fm_fresh_session_enabled "$CONFIG"; then FRESH_SESSION=1; fi
-
 # --- identity: only the lock-owning session's hooks may arm ------------------
 # Use the shared liveness predicate before trying to reclaim a stale numeric
 # owner. See docs/watcher-continuity.md for the hook's reclaim boundary.
@@ -139,9 +136,11 @@ if fm_fresh_session_enabled "$CONFIG"; then FRESH_SESSION=1; fi
 # idle or away home remains byte-for-byte inert. A missing or malformed PID
 # line or an unreadable owner record keeps the hook inert.
 RECOVER_SESSION_LOCK=0
-if [ "$FRESH_SESSION" -eq 1 ]; then
+STOP_OWNER_PID=''
+if fm_fresh_session_enabled "$CONFIG"; then
   fm_fresh_session_owned_by_self "$STATE" || exit 0
-elif ! fm_session_hook_owns_lock "$STATE"; then
+  STOP_OWNER_PID=$FM_SESSION_LOCK_PID
+elif ! fm_session_lock_owned_by_self "$STATE"; then
   case "$FM_SESSION_LOCK_PID" in
     ''|*[!0-9]*) exit 0 ;;
   esac
@@ -184,11 +183,12 @@ autoarm_session_still_owns() {
 # pre-generation build (or the guard's own terminal-check), which the legacy
 # shim defers to while genuinely deciding and reclaims once when proven
 # abandoned.
-fm_autoarm_claim_open "$STATE" "$GRACE" && exit 0
-fm_autoarm_claim_next "$STATE" "$GRACE" "$SESSION_OWNER_GENERATION"
+fm_autoarm_claim_open "$STATE" "$GRACE" "$STOP_OWNER_PID" && exit 0
+fm_autoarm_claim_next "$STATE" "$GRACE" "$STOP_OWNER_PID"
 CLAIM_RC=$?
 if [ "$CLAIM_RC" -ne 0 ]; then
   [ "$CLAIM_RC" -eq 2 ] && exit 0
+  [ -z "$STOP_OWNER_PID" ] || exit 0
   ROLE=$(fm_lock_role "$OWNER_LOCK" 2>/dev/null || true)
   [ -n "$ROLE" ] || exit 0
   fm_autoarm_release_abandoned "$STATE" "$GRACE" "$SESSION_OWNER_GENERATION" || exit 0
@@ -268,7 +268,7 @@ while [ "$attempt" -lt "$AUTOARM_ATTEMPTS" ]; do
       "$SCRIPT_DIR/fm-watch-arm.sh" >"${OUT:-/dev/null}" 2>&1
     ARM_RC=$?
   fi
-  if [ "$FRESH_SESSION" -eq 1 ] && ! fm_fresh_session_owned_by_self "$STATE"; then
+  if [ -n "$STOP_OWNER_PID" ] && ! fm_fresh_session_owned_by_self "$STATE"; then
     [ -z "$OUT" ] || rm -f "$OUT" 2>/dev/null || true
     exit 0
   fi

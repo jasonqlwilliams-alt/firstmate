@@ -20,6 +20,8 @@ fm_backend_source herdr
 . "$SCRIPT_DIR/fm-classify-lib.sh"
 # shellcheck source=bin/fm-tasks-axi-lib.sh
 . "$SCRIPT_DIR/fm-tasks-axi-lib.sh"
+# shellcheck source=bin/fm-backlog-transition-lib.sh
+. "$SCRIPT_DIR/fm-backlog-transition-lib.sh"
 # shellcheck source=bin/fm-supervision-lib.sh
 . "$SCRIPT_DIR/fm-supervision-lib.sh"
 # shellcheck source=bin/fm-secondmate-registry-lib.sh
@@ -104,16 +106,8 @@ primary_read_lock() {
   fi
 }
 
-primary_pane_home_matches() {  # <pane JSON> <expected-home>
-  local cwd actual expected
-  cwd=$(printf '%s' "$1" | jq -er '.cwd | select(type == "string" and startswith("/"))') || return 1
-  actual=$(cd -- "$cwd" 2>/dev/null && pwd -P) || return 1
-  expected=$(cd -- "$2" 2>/dev/null && pwd -P) || return 1
-  [ "$actual" = "$expected" ]
-}
-
 primary_receipt_matches_pane() {
-  local id=$1 ws=$2 receipt="$STATE/.primary-start" terminal info
+  local id=$1 ws=$2 receipt="$STATE/.primary-start" terminal
   [ -f "$receipt" ] && [ ! -L "$receipt" ] && [ -r "$receipt" ] || return 1
   case "$(fm_meta_get "$receipt" phase)" in detecting|launched) ;; *) return 1 ;; esac
   [ "$(fm_meta_get "$receipt" home)" = "$FM_HOME" ] \
@@ -121,14 +115,7 @@ primary_receipt_matches_pane() {
     && [ "$(fm_meta_get "$receipt" workspace)" = "$ws" ] \
     && [ "$(fm_meta_get "$receipt" pane)" = "$id" ] || return 1
   terminal=$(fm_meta_get "$receipt" terminal)
-  [ -n "$terminal" ] || return 1
-  info=$(primary_cli pane get "$id") || return 1
-  printf '%s' "$info" | jq -e --arg id "$id" --arg ws "$ws" --arg terminal "$terminal" '
-    .error == null and .result.pane.pane_id == $id
-    and .result.pane.workspace_id == $ws
-    and .result.pane.terminal_id == $terminal
-  ' >/dev/null || return 1
-  primary_pane_home_matches "$(printf '%s' "$info" | jq -c '.result.pane')" "$FM_HOME"
+  fm_primary_herdr_pane_matches "$PRIMARY_SESSION" "$id" "$ws" "$terminal" "$FM_HOME"
 }
 
 primary_discover() {
@@ -141,7 +128,7 @@ primary_discover() {
   printf '%s' "$workspaces" | jq -e '.error == null and (.result.workspaces | type == "array")' >/dev/null \
     || primary_die "malformed workspace inventory"
   while IFS= read -r row; do
-    primary_pane_home_matches "$row" "$FM_HOME" || continue
+    fm_primary_pane_home_matches "$row" "$FM_HOME" || continue
     id=$(printf '%s' "$row" | jq -er '.pane_id') || primary_die "home pane lacks an id"
     ws=$(printf '%s' "$row" | jq -er '.workspace_id') || primary_die "home pane lacks a workspace"
     printf '%s' "$workspaces" | jq -e --arg ws "$ws" '[.result.workspaces[] | select(.workspace_id == $ws)] | length == 1' >/dev/null \
@@ -177,24 +164,12 @@ EOF
 }
 
 primary_owner_in_pane() {
-  local candidate=$1 info shell pid parent n=0 comm args
+  local candidate=$1 comm args
   [ "$PRIMARY_LOCK" = live ] && [ -n "$candidate" ] || return 1
   comm=$(ps -p "$PRIMARY_OWNER" -o comm= 2>/dev/null) || return 1
   args=$(ps -p "$PRIMARY_OWNER" -o args= 2>/dev/null) || return 1
   fm_harness_process_matches "$comm" "$args" && [ "$FM_HARNESS_IS_CLAUDE" = 1 ] || return 1
-  info=$(primary_cli pane process-info --pane "$candidate") || return 1
-  shell=$(printf '%s' "$info" | jq -er --arg p "$candidate" '
-    select(.result.process_info.pane_id == $p) | .result.process_info.shell_pid | select(type == "number" and . > 1)
-  ') || return 1
-  pid=$PRIMARY_OWNER
-  while [ "$n" -lt 64 ]; do
-    [ "$pid" = "$shell" ] && return 0
-    parent=$(ps -p "$pid" -o ppid= 2>/dev/null | tr -d ' ') || return 1
-    case "$parent" in ''|*[!0-9]*|0|1) return 1 ;; esac
-    [ "$parent" != "$pid" ] || return 1
-    pid=$parent n=$((n + 1))
-  done
-  return 1
+  fm_primary_herdr_pid_in_pane "$PRIMARY_SESSION" "$candidate" "$PRIMARY_OWNER"
 }
 
 primary_mates_ready() {
@@ -392,6 +367,7 @@ primary_select_fresh_handoff() {
     [ -z "$PRIMARY_BRIEF" ] || primary_die "fresh-session-per-brief is disabled"
     return 0
   fi
+  if [ -z "$PRIMARY_BRIEF" ] && [ "$PRIMARY_LOCK" = live ]; then return 0; fi
   fm_fresh_session_read "$STATE" || rc=$?
   [ "$rc" -ne 2 ] || primary_die "brief handoff receipt is unreadable"
   if [ "$rc" = 0 ] && fm_fresh_session_pending "$PRIMARY_OWNER" "$PRIMARY_OWNER_START"; then
@@ -399,7 +375,7 @@ primary_select_fresh_handoff() {
     [ "$PRIMARY_LOCK" != live ] || primary_die "the outgoing Claude still holds the lock; exit it normally before starting the brief"
     fm_fresh_note_available || primary_die "the prepared brief handoff note is unavailable"
     PRIMARY_FRESH_NOTE=$FM_FRESH_NOTE
-  elif [ -n "$PRIMARY_BRIEF" ] || [ "$PRIMARY_LOCK" != live ]; then
+  else
     primary_die "a prepared brief handoff is required. $(fm_fresh_session_preparation_hint)"
   fi
 }
@@ -455,7 +431,7 @@ primary_start() {
   PRIMARY_FOUND_WORKSPACE=$(printf '%s' "$out" | jq -er '.result.root_pane.workspace_id') || primary_die "created workspace response is incomplete"
   pane=$(primary_cli pane get "$PRIMARY_PANE") || primary_die "created pane cannot be revalidated"
   pane=$(printf '%s' "$pane" | jq -ec '.result.pane') || primary_die "created pane is unreadable"
-  primary_pane_home_matches "$pane" "$FM_HOME" || primary_die "created pane belongs to another home"
+  fm_primary_pane_home_matches "$pane" "$FM_HOME" || primary_die "created pane belongs to another home"
   [ "$(printf '%s' "$pane" | jq -r '.workspace_id')" = "$PRIMARY_FOUND_WORKSPACE" ] || primary_die "created pane moved unexpectedly"
   terminal=$(printf '%s' "$pane" | jq -er '.terminal_id') || primary_die "created terminal identity is unreadable"
   shell_pid=$(fm_backend_herdr_pane_idle_shell_pid "$PRIMARY_SESSION" "$PRIMARY_PANE") \
@@ -483,7 +459,7 @@ primary_start() {
   launch_pane=$PRIMARY_PANE
   out=$(primary_cli pane get "$launch_pane") || primary_die "launch pane became unreadable"
   [ "$(printf '%s' "$out" | jq -r '.result.pane.terminal_id')" = "$terminal" ] \
-    && primary_pane_home_matches "$(printf '%s' "$out" | jq -c '.result.pane')" "$FM_HOME" \
+    && fm_primary_pane_home_matches "$(printf '%s' "$out" | jq -c '.result.pane')" "$FM_HOME" \
     && [ "$(fm_backend_herdr_pane_idle_shell_pid "$PRIMARY_SESSION" "$launch_pane")" = "$shell_pid" ] \
     || primary_die "launch pane identity changed; no command was submitted"
   primary_read_lock

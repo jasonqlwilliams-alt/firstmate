@@ -667,11 +667,13 @@ cat > "$HOME_FIXTURE/data/backlog.md" <<'EOF'
 - [ ] sample - Coordinate delivery (blocked-by: approval)
 ## Queued
 - [ ] approval - Approve rollout (hold: rollout approval) (hold-kind: captain) (hold-until: 2000-01-01)
+- [ ] vendor - Await vendor (hold: Vendor team must confirm) (hold-kind: external)
 - [ ] unrelated - Unrelated queued work
 ## Done
 - [x] answered - Already answered (hold: historical answer) (hold-kind: captain)
 EOF
-printf '%s\n' 'window=fixture:w2:p3' 'harness=claude' > "$HOME_FIXTURE/state/sample.meta"
+printf '%s\n' 'window=fixture:w2:p3' 'backend=herdr' 'model=fixture-private-model' \
+  'traceparent=fixture-private-trace' > "$HOME_FIXTURE/state/sample.meta"
 printf '%s\n' 'needs-decision [key=sample-review]: review the result' > "$HOME_FIXTURE/state/sample.status"
 printf '%s\n' 'progress: unrelated status detail' >> "$HOME_FIXTURE/state/sample.status"
 printf '123\t4\tsignal\tsample\tnew status\n' > "$HOME_FIXTURE/state/.wake-queue"
@@ -687,6 +689,25 @@ RC=0
 OUT=$(prepare "$successor_pid" 2>&1) || RC=$?
 expect_rc 2
 contains 'requires the current verified Claude lock owner'
+mv "$HOME_FIXTURE/data/backlog.md" "$HOME_FIXTURE/foreign-backlog.md"
+ln -s ../foreign-backlog.md "$HOME_FIXTURE/data/backlog.md"
+RC=0
+OUT=$(prepare "$FM_PRIMARY_TEST_PID" 2>&1) || RC=$?
+expect_rc 2
+contains 'backlog file resolves outside'
+[ ! -e "$HOME_FIXTURE/state/.fresh-session" ] || fail 'a linked foreign backlog authorized a handoff'
+rm "$HOME_FIXTURE/data/backlog.md"
+mv "$HOME_FIXTURE/foreign-backlog.md" "$HOME_FIXTURE/data/backlog.md"
+
+mkdir "$HOME_FIXTURE/state/.wake-queue.lock"
+printf '%s\n' "$successor_pid" > "$HOME_FIXTURE/state/.wake-queue.lock/pid"
+RC=0
+OUT=$(FM_STATUS_PRESENTATION_LOCK_TIMEOUT=1 prepare "$FM_PRIMARY_TEST_PID" 2>&1) || RC=$?
+expect_rc 2
+contains 'cannot snapshot the wake queue within 1s'
+[ ! -e "$HOME_FIXTURE/state/.fresh-session" ] || fail 'a contended wake queue authorized a handoff'
+rm -r "$HOME_FIXTURE/state/.wake-queue.lock"
+
 OUT=$(prepare "$FM_PRIMARY_TEST_PID") || fail 'owner could not prepare the brief'
 note=${OUT#handoff_note=}
 [ -f "$note" ] || fail 'prepare did not publish the note'
@@ -695,10 +716,12 @@ case "$note" in "$HOME_FIXTURE/data/session-handoffs/"*) ;; *) fail 'prepare did
 for content in 'Brief handoff: sample' 'Coordinate delivery' 'Review received' 'data/sample/report.md' \
     'Read the reply before steering the worker' 'Wait for approval before merging' \
     '2026-12-04T01:02:03Z Keep the rollout gated' 'approval - Approve rollout (hold: rollout approval) (hold-kind: captain)' 'fixture:w2:p3' \
+    'Hold owner: captain. Reason: rollout approval' 'Hold owner: external. Reason: Vendor team must confirm' \
+    "Source: $HOME_FIXTURE/state/sample.meta" "Evidence: $HOME_FIXTURE/state/sample.status" \
     '## Open decision events' 'review the result' 'new status'; do
   grep -Fq -- "$content" "$note" || fail "handoff note omitted $content"
 done
-if grep -Eq 'Unrelated queued work|Already answered|unrelated status detail' "$note"; then
+if grep -Eq 'Unrelated queued work|Already answered|unrelated status detail|fixture-private-(model|trace)' "$note"; then
   fail 'handoff note included unrelated backlog or status history'
 fi
 pass 'opted-in lock owner publishes the complete private brief handoff before launch'
@@ -711,12 +734,13 @@ while [ "$#" -gt 1 ]; do
   shift
   case "$1" in --state) shift; mode=$1 ;; esac
 done
-printf 'tasks[4]{id,state,kind,repo,title,blocked_by,hold_reason,hold_until,held,hold_kind}:\n'
+printf 'tasks[5]{id,state,kind,repo,title,blocked_by,hold_reason,hold_until,held,hold_kind}:\n'
 if [ "$mode" = all ] || [ "$mode" = in_flight ]; then
   printf '%s\n' '  active,in_flight,task,sample,Build the brief,none,"-","-",no,"-"'
 fi
 if [ "$mode" = all ] || [ "$mode" = queued ]; then
   printf '%s\n' '  due,queued,task,sample,Due call,none,"Approve delivery, then hand off",2000-01-01,no,captain' \
+    '  vendor,queued,task,sample,Vendor handover,none,"Vendor team must confirm, then reply","-",yes,external' \
     '  plain,queued,task,sample,Unrelated queue entry,none,"-","-",no,"-"'
 fi
 if [ "$mode" = all ]; then
@@ -729,6 +753,8 @@ beads_note=${OUT#handoff_note=}
 grep -Fq 'Build the brief' "$beads_note" || fail 'non-Markdown handoff omitted in-flight work'
 grep -Fq 'Due call,none,"Approve delivery, then hand off",2000-01-01,no,captain' "$beads_note" \
   || fail 'non-Markdown handoff omitted a due captain call or its owner'
+grep -Fq 'Hold owner: external. Reason: "Vendor team must confirm, then reply"' "$beads_note" \
+  || fail 'non-Markdown handoff omitted the external owner or its reason'
 if grep -Eq 'Unrelated queue entry|Previously closed' "$beads_note"; then
   fail 'non-Markdown handoff included unrelated or closed work'
 fi
@@ -736,6 +762,12 @@ rm "$FAKEBIN/tasks-axi"
 note=$beads_note
 pass 'non-Markdown handoff retains due captain calls and excludes closed or unrelated work'
 
+world 'workspaces=[{"workspace_id":"w1","label":"firstmate"}]' \
+  "panes=[{\"pane_id\":\"w1:p1\",\"workspace_id\":\"w1\",\"tab_id\":\"w1:t1\",\"terminal_id\":\"outgoing\",\"cwd\":\"$HOME_FIXTURE\",\"active\":true}]"
+capture start
+expect_rc 0
+contains 'agent_detected=true'
+no_mutation
 capture start --brief sample
 expect_rc 2
 contains 'outgoing Claude still holds the lock'
@@ -744,6 +776,10 @@ if lock_as "$successor_pid" "$note" >/dev/null 2>&1; then fail 'successor displa
 kill "$FM_PRIMARY_TEST_PID"
 wait "$FM_PRIMARY_TEST_PID" 2>/dev/null || true
 live_primary_pid=''
+world 'panes=[]' "launch_pid=$successor_pid"
+if lock_as "$FM_PRIMARY_TEST_RIVAL_PID" "$note" >/dev/null 2>&1; then
+  fail 'a note path alone admitted a claimant before the launcher ran'
+fi
 capture start --brief other
 expect_rc 2
 contains 'pending handoff requires --brief sample'
@@ -780,11 +816,10 @@ lock_as "$successor_pid" "$note" > "$HOME_FIXTURE/data/first-claim" 2>&1 &
 first_claim=$!
 lock_as "$FM_PRIMARY_TEST_RIVAL_PID" "$note" > "$HOME_FIXTURE/data/second-claim" 2>&1 &
 second_claim=$!
-successes=0
-if wait "$first_claim"; then successes=$((successes + 1)); fi
-if wait "$second_claim"; then successes=$((successes + 1)); fi
-[ "$successes" = 1 ] || fail 'interrupted handoff did not recover to exactly one concurrent winner'
+wait "$first_claim" || fail "recorded-pane successor was refused: $(cat "$HOME_FIXTURE/data/first-claim")"
+if wait "$second_claim"; then fail 'rival presenting the same note took the lock'; fi
 winner=$(cat "$HOME_FIXTURE/state/.lock")
+[ "$winner" = "$successor_pid" ] || fail 'lock belongs to a process outside the recorded pane'
 [ "$(head -1 "$HOME_FIXTURE/state/.lock.start")" = "$winner" ] || fail 'winning PID is missing its verified start token'
 lock_as "$winner" "$note" >/dev/null || fail 'the winning session did not recognize its lock'
 pass 'crash between atomic replacements retains the reservation and concurrent retry has one owner'
@@ -805,9 +840,10 @@ guard_as() {
     FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=0 "$CODE/bin/fm-turnend-guard.sh" --claude \
     <<< "{\"session_id\":\"$1\",\"stop_hook_active\":false}"
 }
-loser=$successor_pid
-[ "$loser" != "$winner" ] || loser=$FM_PRIMARY_TEST_RIVAL_PID
+loser=$FM_PRIMARY_TEST_RIVAL_PID
 state="$HOME_FIXTURE/state"
+printf 'epoch=1 owner_pid=%s outcome=rewake updated_at=%s session_pid=%s\n' \
+  "$loser" "$(date +%s)" "$FM_PRIMARY_TEST_PID" > "$state/.claude-autoarm-epoch"
 stop_rc=0
 guard_as "$winner" > "$HOME_FIXTURE/data/stop-output" 2>&1 || stop_rc=$?
 [ "$stop_rc" = 2 ] || fail 'the owner guard did not block with missing supervision'
@@ -832,10 +868,17 @@ guard_as "$winner" || fail 'owner guard blocked with verified supervision'
   || fail 'owner guard failed to clear the failure episode'
 rm -r "$state/.watch.lock"
 
+{
+  printf 'epoch=2 owner_pid=%s outcome=arming updated_at=%s session_pid=%s\n' \
+    "$loser" "$(date +%s)" "$FM_PRIMARY_TEST_PID"
+  FM_WAKE_NO_MKDIR=1 FM_HOME="$HOME_FIXTURE" bash -c '. "$1/bin/fm-wake-lib.sh"; fm_pid_identity "$2"' \
+    _ "$CODE" "$loser"
+} > "$state/.claude-autoarm-epoch"
 stop_rc=0
 stop_as "$winner" > "$HOME_FIXTURE/data/stop-output" 2>&1 || stop_rc=$?
 [ "$stop_rc" = 2 ] && [ "$(cat "$HOME_FIXTURE/data/armed-by")" = "$winner" ] \
   || fail "new lock owner did not take over the Stop hook (exit $stop_rc): $(cat "$HOME_FIXTURE/data/stop-output")"
+guard_as "$winner" || fail 'the owner guard rejected its own fresh rewake'
 pass 'both Claude Stop hooks protect the new owner from a competing session'
 
 reset_world

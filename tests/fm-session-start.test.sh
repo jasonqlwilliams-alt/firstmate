@@ -989,6 +989,28 @@ test_fresh_brief_handoff_pointer() {
   out=$(run_named_harness_session_start claude "$home" "$root" "$fakebin:$BASE_PATH")
   assert_contains "$out" 'next session lock claim is reserved for brief handoff-brief' 'unbound startup did not stay read-only'
   assert_not_contains "$out" "$note" 'unbound startup exposed the handoff note path'
+  cp "$ROOT/tests/primary-start-herdr-fixture.py" "$fakebin/herdr"
+  chmod +x "$fakebin/herdr"
+  export FM_PRIMARY_TEST_STATE="$home/state/herdr-fixture.json" FM_PRIMARY_TEST_LOG="$home/state/herdr-fixture.log"
+  export FM_PRIMARY_TEST_PID="$SESSION_START_TEST_HARNESS_PID"
+  cat > "$FM_PRIMARY_TEST_STATE" <<EOF
+{"workspaces":[{"workspace_id":"w1","label":"firstmate"}],"panes":[{"pane_id":"w1:p1","workspace_id":"w1","tab_id":"w1:t1","terminal_id":"actual-terminal","cwd":"$home","active":true}]}
+EOF
+  touch -t 200001010000 "$home/state/.fresh-session"
+  cat > "$home/state/.primary-start" <<EOF
+phase=prepared
+home=$home
+session=fixture
+workspace=w1
+pane=w1:p1
+terminal=wrong-terminal
+EOF
+  out=$(FM_FRESH_SESSION_NOTE="$note" run_named_harness_session_start claude "$home" "$root" "$fakebin:$BASE_PATH")
+  assert_contains "$out" 'claimant does not match the recorded Herdr launch' 'unmatched terminal admitted the claimant'
+  assert_not_contains "$out" "$note" 'unmatched terminal received the handoff pointer'
+  [ "$(cat "$home/state/.lock")" = 999999999 ] || fail 'unmatched terminal replaced the lock'
+  printf 'phase=prepared\nhome=%s\nsession=fixture\nworkspace=w1\npane=w1:p1\nterminal=actual-terminal\n' \
+    "$home" > "$home/state/.primary-start"
   out=$(FM_FRESH_SESSION_NOTE="$note" run_named_harness_session_start claude "$home" "$root" "$fakebin:$BASE_PATH")
   assert_contains "$out" "Read the handoff for handoff-brief at $note." 'new lock owner lost the prepared note pointer'
   assert_not_contains "$out" 'private checkpoint text' 'digest copied the contents of the private handoff note'

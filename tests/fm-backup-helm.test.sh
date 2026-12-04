@@ -315,6 +315,23 @@ SH
 chmod +x "$FAKEBIN/idle-driver"
 : >"$SEND_LOG"
 : >"$LAUNCH_LOG"
+: > "$H/config/fresh-session-per-brief"
+for action in handover arm; do
+  args=()
+  if [ "$action" = handover ]; then args=(--harness pi); fi
+  if out=$(FM_HOME="$H" FM_BACKUP_HELM_DRIVER="$FAKEBIN/idle-driver" \
+    helm "$action" ${args[@]+"${args[@]}"} --backend tmux --target firstmate:0 --workspace "$H" 2>&1); then
+    fail "quota backup $action accepted fresh-session mode"
+  fi
+  assert_contains "$out" 'incompatible with config/fresh-session-per-brief' 'the incompatible mode is named'
+done
+[ ! -s "$SEND_LOG" ] && [ ! -s "$LAUNCH_LOG" ] || fail 'fresh-session refusal changed the helm'
+[ "$(cat "$LOCK_STATE")" = held ] || fail 'fresh-session refusal released the owner'
+rm "$H/config/fresh-session-per-brief"
+pass 'quota backup refuses fresh-session mode before pane mutation'
+
+: >"$SEND_LOG"
+: >"$LAUNCH_LOG"
 printf '999999\n' > "$H/state/.lock"
 out=$(
   FM_HOME="$H" FM_BACKUP_HELM_DRIVER="$FAKEBIN/idle-driver" \

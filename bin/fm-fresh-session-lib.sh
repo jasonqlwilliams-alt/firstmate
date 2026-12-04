@@ -5,7 +5,7 @@
 # brief ID, and absolute immutable note path. A receipt reserves the next claim
 # while state/.lock still names that owner. Fall back to the PID when the
 # sidecar cannot describe it, including between the writer's two renames.
-# The note path serves as a per-launch binding in FM_FRESH_SESSION_NOTE.
+# FM_FRESH_SESSION_NOTE identifies the prepared brief.
 
 fm_fresh_brief_id_valid() {
   case "$1" in ''|[!A-Za-z0-9]*|*[!A-Za-z0-9._-]*) return 1 ;; esac
@@ -42,6 +42,61 @@ fm_fresh_session_pending() {  # <lock-pid> <lock-start>
   return 1
 }
 
+fm_primary_pane_home_matches() {  # <pane JSON> <expected-home>
+  local cwd actual expected
+  cwd=$(printf '%s' "$1" | jq -er '.cwd | select(type == "string" and startswith("/"))') || return 1
+  actual=$(cd -- "$cwd" 2>/dev/null && pwd -P) || return 1
+  expected=$(cd -- "$2" 2>/dev/null && pwd -P) || return 1
+  [ "$actual" = "$expected" ]
+}
+
+fm_primary_herdr_pane_matches() {  # <session> <pane> <workspace> <terminal> <home>
+  local info
+  [ -n "$2" ] && [ -n "$3" ] && [ -n "$4" ] || return 1
+  info=$(fm_backend_herdr_cli "$1" pane get "$2") || return 1
+  printf '%s' "$info" | jq -e --arg id "$2" --arg ws "$3" --arg terminal "$4" '
+    .error == null and .result.pane.pane_id == $id
+    and .result.pane.workspace_id == $ws
+    and .result.pane.terminal_id == $terminal
+  ' >/dev/null || return 1
+  fm_primary_pane_home_matches "$(printf '%s' "$info" | jq -c '.result.pane')" "$5"
+}
+
+fm_primary_herdr_pid_in_pane() {  # <session> <pane> <pid>
+  local info shell pid=$3 parent n=0
+  info=$(fm_backend_herdr_cli "$1" pane process-info --pane "$2") || return 1
+  shell=$(printf '%s' "$info" | jq -er --arg p "$2" '
+    select(.result.process_info.pane_id == $p) | .result.process_info.shell_pid | select(type == "number" and . > 1)
+  ') || return 1
+  while [ "$n" -lt 64 ]; do
+    [ "$pid" = "$shell" ] && return 0
+    parent=$(ps -p "$pid" -o ppid= 2>/dev/null | tr -d ' ') || return 1
+    case "$parent" in ''|*[!0-9]*|0|1) return 1 ;; esac
+    [ "$parent" != "$pid" ] || return 1
+    pid=$parent n=$((n + 1))
+  done
+  return 1
+}
+
+fm_fresh_claim_matches_launch() (  # <state> <claimant-pid>
+  local receipt="$1/.primary-start" home session pane workspace terminal
+  [ -f "$receipt" ] && [ ! -L "$receipt" ] && [ "$receipt" -nt "$1/.fresh-session" ] || return 1
+  # shellcheck source=bin/fm-backend.sh
+  . "$SCRIPT_DIR/fm-backend.sh"
+  fm_backend_source herdr || return 1
+  case "$(fm_meta_get "$receipt" phase)" in prepared|detecting|launched) ;; *) return 1 ;; esac
+  home=$(fm_meta_get "$receipt" home)
+  [ "$home" = "$FM_HOME" ] || return 1
+  session=$(fm_meta_get "$receipt" session)
+  case "$session" in ''|*[!A-Za-z0-9_-]*) return 1 ;; esac
+  pane=$(fm_meta_get "$receipt" pane)
+  workspace=$(fm_meta_get "$receipt" workspace)
+  terminal=$(fm_meta_get "$receipt" terminal)
+  fm_primary_herdr_pane_matches "$session" "$pane" "$workspace" "$terminal" "$home" \
+    && fm_primary_herdr_pid_in_pane "$session" "$pane" "$2" \
+    && fm_primary_herdr_pane_matches "$session" "$pane" "$workspace" "$terminal" "$home"
+)
+
 fm_fresh_session_check_claim() {  # <state> <lock-pid> <lock-start> <claimant-pid> <claimant-start>
   local rc=0 current
   fm_fresh_session_read "$1" || rc=$?
@@ -71,6 +126,10 @@ fm_fresh_session_check_claim() {  # <state> <lock-pid> <lock-start> <claimant-pi
       return 1
     fi
   fi
+  if ! fm_fresh_claim_matches_launch "$1" "$4"; then
+    echo "error: claimant does not match the recorded Herdr launch for brief $FM_FRESH_BRIEF" >&2
+    return 1
+  fi
 }
 
 fm_fresh_checkpoint_render() {  # <durable checkpoint JSON>
@@ -99,7 +158,8 @@ fm_fresh_checkpoint_render() {  # <durable checkpoint JSON>
 }
 
 fm_fresh_handoff_snapshot() {  # <state> <data> <backlog-backend>; no wake acknowledgement
-  local state=$1 data=$2 backend=$3 meta status decisions rows rc=0
+  local state=$1 data=$2 backend=$3 meta id endpoint host worker_state status decisions rows rc=0
+  local queue_timeout=${FM_STATUS_PRESENTATION_LOCK_TIMEOUT:-10}
   printf '\n## Backlog and holds\n\n'
   if [ "$backend" != markdown ]; then
     printf 'Source: %s backlog via fm-tasks-axi.sh\n\n' "$backend"
@@ -107,10 +167,25 @@ fm_fresh_handoff_snapshot() {  # <state> <data> <backlog-backend>; no wake ackno
       --fields blocked_by,hold_reason,hold_until,held,hold_kind) || return 1
     printf '%s\n' "$rows" | awk -F, '
       /^tasks\[[0-9]+\]\{/ { sub(/^tasks\[[0-9]+\]/, "Fields "); print }
-      /^  [A-Za-z0-9._-]+,/ && ($2 == "in_flight" || ($2 != "done" && ($NF == "captain" || $(NF-1) == "yes"))) {
-        print
+      /^  [A-Za-z0-9._-]+,/ {
+        open = $2 != "done" && ($NF == "captain" || $(NF-1) == "yes")
+        if ($2 == "in_flight" || open) print
+        if (open) {
+          owner = $NF
+          if (owner == "-" || owner == "\"-\"") owner = "unspecified"
+          reason = ""
+          if (match($0, /,("(\\.|[^"\\])*"|[^",]*),[^,]*,(yes|no),[^,]+$/)) {
+            reason = substr($0, RSTART + 1, RLENGTH - 1)
+            sub(/,[^,]*,(yes|no),[^,]+$/, "", reason)
+          }
+          printf "    Hold owner: %s. Reason: %s\n", owner, reason
+        }
       }' || return 1
-  elif [ -f "$data/backlog.md" ]; then
+  elif [ -e "$data/backlog.md" ] || [ -L "$data/backlog.md" ]; then
+    if ! fm_backlog_record_present "$data/backlog.md" "backlog file" "$data"; then
+      printf 'error: %s\n' "$FM_BACKLOG_TRANSITION_ERROR" >&2
+      return 1
+    fi
     printf 'Source: %s\n\n' "$data/backlog.md"
     awk -v today="$(date +%F)" '
       /^##[[:space:]]+In flight[[:space:]]*$/ { section="in_flight"; next }
@@ -123,8 +198,21 @@ fm_fresh_handoff_snapshot() {  # <state> <data> <backlog-backend>; no wake ackno
           sub(/^\(hold-until:[[:space:]]*/, "", until_date)
           sub(/\)$/, "", until_date)
         }
-        if (section == "in_flight" || /\(hold-kind:[[:space:]]*captain\)/ ||
-            (/\(hold:[[:space:]]*[^)]+\)/ && (until_date == "" || until_date > today))) print
+        owner="unspecified"
+        if (match($0, /\(hold-kind:[[:space:]]*[^)]+\)/)) {
+          owner=substr($0, RSTART, RLENGTH)
+          sub(/^\(hold-kind:[[:space:]]*/, "", owner)
+          sub(/\)$/, "", owner)
+        }
+        reason=""
+        if (match($0, /\(hold:[[:space:]]*[^)]+\)/)) {
+          reason=substr($0, RSTART, RLENGTH)
+          sub(/^\(hold:[[:space:]]*/, "", reason)
+          sub(/\)$/, "", reason)
+        }
+        open = owner == "captain" || (reason != "" && (until_date == "" || until_date > today))
+        if (section == "in_flight" || open) print
+        if (open) printf "  Hold owner: %s. Reason: %s\n", owner, reason
       }' "$data/backlog.md" || return 1
   else
     printf 'Backlog absent at %s.\n' "$data/backlog.md"
@@ -132,8 +220,18 @@ fm_fresh_handoff_snapshot() {  # <state> <data> <backlog-backend>; no wake ackno
   printf '\n## In-flight workers and recorded panes\n'
   for meta in "$state"/*.meta; do
     [ -f "$meta" ] && [ ! -L "$meta" ] || continue
-    printf '\n### %s\n\n' "$meta"
-    cat "$meta" || return 1
+    id=${meta##*/}; id=${id%.meta}
+    endpoint=$(fm_backend_target_of_meta "$meta") || endpoint=''
+    host=$(fm_meta_get "$meta" remote_host)
+    worker_state=$(fm_meta_get "$meta" state)
+    printf '\n### %s\n\nSource: %s\n' "$id" "$meta"
+    if [ -n "$endpoint" ]; then
+      printf 'Endpoint: %s %s%s\n' "$(fm_backend_of_meta "$meta")" "${host:+$host }" "$endpoint"
+    fi
+    if [ -n "$worker_state" ]; then printf 'State: %s\n' "$worker_state"; fi
+    for status in "$state/$id.status" "$data/$id/report.md"; do
+      if [ -f "$status" ] && [ ! -L "$status" ]; then printf 'Evidence: %s\n' "$status"; fi
+    done
   done
   printf '\n## Open decision events\n'
   for status in "$state"/*.status; do
@@ -143,7 +241,11 @@ fm_fresh_handoff_snapshot() {  # <state> <data> <backlog-backend>; no wake ackno
     if [ -n "$decisions" ]; then printf '%s\n' "$decisions"; fi
   done
   printf '\n## Unacknowledged wakes\n\nSource: %s\n\n' "$FM_WAKE_QUEUE"
-  fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK" || return 1
+  case "$queue_timeout" in ''|*[!0-9]*|0) queue_timeout=10 ;; esac
+  if ! fm_lock_acquire_wait_bounded "$FM_WAKE_QUEUE_LOCK" "$queue_timeout"; then
+    printf 'error: cannot snapshot the wake queue within %ss\n' "$queue_timeout" >&2
+    return 1
+  fi
   if [ -f "$FM_WAKE_QUEUE" ]; then
     cat "$FM_WAKE_QUEUE" || rc=$?
   else

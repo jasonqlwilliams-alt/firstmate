@@ -89,8 +89,9 @@ The primary coordinates and supervises the brief, and delegates build work to wo
 
 The outgoing process must exit before the successor can claim the lock.
 The lock continues to name the outgoing PID until the bound successor publishes its own PID through the existing lock writer.
-With the flag enabled, only the launch bound to a prepared, unconsumed handoff can take ownership, including after an interrupted publication.
+With the flag enabled, only the claimant in the Herdr terminal recorded for the prepared handoff can take ownership, including after an interrupted publication.
 Stop hooks use the resulting lock owner and the normal inbox and wake-drain paths remain in use.
+[Quota backup](backup-helm.md) is incompatible with fresh sessions.
 
 To roll back, exit the fresh session if it has started, remove the flag, and run `claude --resume <prior-session-id>` in the home.
 The resumed Claude takes the lock through the normal startup path.

@@ -65,7 +65,8 @@ def create(workspace, home):
 
 
 def public(pane):
-    return {k: v for k, v in pane.items() if k not in ("active", "kind", "status", "process")}
+    return {k: v for k, v in pane.items()
+            if k not in ("active", "kind", "status", "process", "process_pid")}
 
 
 command = args[:2]
@@ -106,9 +107,10 @@ elif command in (["pane", "get"], ["pane", "process-info"], ["agent", "get"],
         emit({"pane": public(pane)})
     elif command == ["pane", "process-info"]:
         process = pane.get("process", "claude" if pane["active"] else "bash")
+        process_pid = pane.get("process_pid", pid)
         emit({"type": "pane_process_info", "process_info": {
-            "pane_id": target, "shell_pid": pid, "foreground_process_group_id": pid,
-            "foreground_processes": [{"pid": pid, "name": process, "argv0": process,
+            "pane_id": target, "shell_pid": process_pid, "foreground_process_group_id": process_pid,
+            "foreground_processes": [{"pid": process_pid, "name": process, "argv0": process,
                                       "argv": [process], "cmdline": process}]}})
     elif command == ["agent", "get"]:
         if not pane["active"]:
@@ -119,6 +121,8 @@ elif command in (["pane", "get"], ["pane", "process-info"], ["agent", "get"],
         state["submitted"] = args[3]
         if not state.get("stall"):
             pane["active"] = True
+            if state.get("launch_pid"):
+                pane["process_pid"] = state["launch_pid"]
             if state.get("launch_process"):
                 pane["process"] = state["launch_process"]
         save()
