@@ -146,7 +146,7 @@ cmd_source_id() {
   real=$(perl -MCwd=realpath -e '$p = realpath($ARGV[0]); defined($p) or exit 1; print "$p\n"' "$artifact" 2>/dev/null) \
     || die "cannot resolve the artifact path: $artifact"
   [ -f "$real" ] || die "artifact does not exist: $artifact"
-  fm_procevent_lavish_source_id "$real"
+  perl -MDigest::SHA=sha256_hex -e 'print "lavish-", substr(sha256_hex($ARGV[0]), 0, 16), "\n"' "$real"
 }
 
 cmd_arm() {

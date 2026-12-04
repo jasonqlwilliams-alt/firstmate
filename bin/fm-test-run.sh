@@ -1476,7 +1476,7 @@ families_for_changed_path() {
     bin/fm-procevent-lavish.sh|bin/fm-procevent-lavish-decode.mjs|bin/fm-procevent-lavish-codec.mjs)
       printf '%s\n' __script__:fm-bearings-assignment.test.sh
       printf '%s\n' __script__:fm-bearings-board-render.test.sh
-      families_for_unmapped_bin "$path" || true
+      families_for_unmapped_bin bin/fm-procevent-lavish.sh || true
       ;;
     bin/fm-timeout-lib.sh)
       # The shared hard bound: session start's runtime bound, the fleet/bearings
@@ -1542,6 +1542,9 @@ families_for_changed_path() {
       ;;
     tests/fm-bearings-assignment-fixtures.py)
       printf '%s\n' __script__:fm-bearings-assignment.test.sh
+      ;;
+    tests/assets/board-render-harness.mjs)
+      printf '%s\n' __script__:fm-bearings-board-render.test.sh
       ;;
     bin/fm-bearings-snapshot.sh|bin/fm-fleet-snapshot.sh|bin/fm-fleet-view.sh|\
     bin/fm-home-summary-refresh.sh)

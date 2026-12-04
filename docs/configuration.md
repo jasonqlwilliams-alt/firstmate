@@ -298,7 +298,10 @@ Charted Next helper requests use the same Packet Router transport through [Beari
 
 Routing is unavailable on every chat surface and backlog owner in this release.
 The Bearings board omits the helper picker while routing is unavailable.
-When applying this update, rebuild any already-open Bearings board with plain `bin/fm-bearings-board.sh build <data.json>` using a fresh board payload, then reload any open tab still showing the old board. [Bearings board build procedure](../.agents/skills/bearings/SKILL.md#lavish-board-mode)
+
+**One-time upgrade note.** After updating to this release, refresh each already-open Bearings board with plain `bin/fm-bearings-board.sh build <data.json>` using a fresh board payload, then reload any tab still showing the old board. [Bearings board build procedure](../.agents/skills/bearings/SKILL.md#lavish-board-mode)
+Any assignment request submitted from an old tab stays pending until the supervisor resolves it through the protected path.
+
 Firstmate ships the protected publisher interface and acknowledgement checks in this release.
 The `bearings-first-trusted-surface-20261127` follow-up owns the first runnable trusted chat host, per-surface picker enablement, capture capability stamps, re-arm and registration lifecycle, board-directory refresh, and retained-origin wake routing.
 An enabled surface and owner need a separately deployed protected publisher with a root-owned endpoint record bound to the originating home.

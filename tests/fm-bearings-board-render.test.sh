@@ -349,6 +349,9 @@ stub_lavish_capture_poll() {
   cat > "$fakebin/lavish-axi" <<'SH'
 #!/usr/bin/env bash
 [ "$1" = poll ] || exit 1
+if [ -n "${FM_TEST_REFRESH_BOARD:-}" ]; then
+  mv -f -- "$FM_TEST_REFRESH_BOARD.next" "$FM_TEST_REFRESH_BOARD" || exit 1
+fi
 cat "$FM_TEST_BOARD_RESPONSE"
 SH
   chmod +x "$fakebin/lavish-axi"
@@ -809,6 +812,14 @@ EOF
   assert_equals 'session:' "$(cat "$inbox/$lineup_id.1.result")" "the Lineup cap retained part of the file field"
   assert_not_contains "$(cat "$inbox/$lineup_id.1.adapter")" "assignments=v1" "arbitrary markup opted Lineup into assignment handling"
   expect_outcome "active Lineup clipped before session.file" pending "$lineup_id" 1
+  cp "$board" "$board.next"
+  printf 'nex' >> "$FM_TEST_BOARD_RESPONSE"
+  limit=$(wc -c < "$FM_TEST_BOARD_RESPONSE" | tr -d '[:space:]')
+  printf 't_step: Review the lineup\n' >> "$FM_TEST_BOARD_RESPONSE"
+  FM_TEST_REFRESH_BOARD="$board" FM_PROCEVENT_MAX_OUTPUT_BYTES="$limit" "$runner" start "$lineup_id" >/dev/null ||
+    fail "could not capture the ordinary Lineup prompt during a Bearings refresh"
+  assert_absent "$board.next" "the Bearings refresh did not run during the Lineup poll"
+  expect_outcome "complete Lineup prompt with a clipped footer during a Bearings refresh" ordinary "$lineup_id" 2
   printf 'session:\n' > "$FM_TEST_BOARD_RESPONSE"
   recorded "legacy Lineup clipped before session.file" pending "$lineup_id" $'capture-tail=ssxx\n' < "$FM_TEST_BOARD_RESPONSE"
   local legacy_lineup_seq=$seq

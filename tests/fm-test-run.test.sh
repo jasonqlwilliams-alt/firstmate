@@ -90,7 +90,7 @@ test_changed_file_selection_is_conservative() {
 
 init_changed_fixture_repo() {
   local repo=$1 script
-  mkdir -p "$repo/bin" "$repo/tests"
+  mkdir -p "$repo/bin" "$repo/tests/assets"
   cp "$RUNNER" "$repo/bin/fm-test-run.sh"
   cp "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"
   chmod +x "$repo/bin/fm-test-run.sh"
@@ -134,6 +134,7 @@ init_changed_fixture_repo() {
   : >"$repo/tests/lib.sh"
   : >"$repo/tests/fm-backend-herdr-eventwait.test.py"
   : >"$repo/tests/fm-bearings-assignment-fixtures.py"
+  : >"$repo/tests/assets/board-render-harness.mjs"
   : >"$repo/bin/fm-supervisor-target-lib.sh"
   : >"$repo/bin/fm-control-lib.sh"
   : >"$repo/bin/fm-timeout-lib.sh"
@@ -343,6 +344,12 @@ test_changed_dependency_selection_and_unmapped_failure() {
   git -C "$repo" add tests/fm-bearings-assignment-fixtures.py
   git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm bearings-fixture-change
 
+  printf '\n' >>"$repo/tests/assets/board-render-harness.mjs"
+  listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD) || fail "could not select tests for the board renderer harness"
+  assert_equals "tests/fm-bearings-board-render.test.sh" "$listed" "the renderer harness selects its executable test"
+  git -C "$repo" add tests/assets/board-render-harness.mjs
+  git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm bearings-render-harness-change
+
   for source in bin/fm-procevent.sh bin/fm-procevent-lib.sh bin/fm-procevent-lavish.sh \
     bin/fm-procevent-lavish-decode.mjs bin/fm-procevent-lavish-codec.mjs; do
     printf '\n' >>"$repo/$source"
@@ -353,9 +360,7 @@ test_changed_dependency_selection_and_unmapped_failure() {
         assert_contains "$listed" "tests/fm-bearings-assignment.test.sh" "$source selects publisher capture tests"
         ;;
     esac
-    case "$source" in
-      *.sh) assert_contains "$listed" "tests/fm-procevent.test.sh" "$source keeps process-event coverage" ;;
-    esac
+    assert_contains "$listed" "tests/fm-procevent.test.sh" "$source keeps process-event coverage"
     git -C "$repo" add "$source"
     git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm bearings-entrypoint-change
   done
