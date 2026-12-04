@@ -8,6 +8,8 @@
 # a watcher before the check runs.
 # An Escape interrupt without a closing hook can leave the clock and alert
 # claim in effect for the next prompt.
+# An API failure that fires StopFailure without Stop leaves the clock and
+# alert claim in effect until the next completed Stop.
 # A failed or suppressed auto-arm can start an untracked recovery turn
 # without a prompt submission or a session PID in the ledger.
 #
@@ -23,9 +25,9 @@ FM_HOME="${FM_HOME:-$FM_ROOT}"
 STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 WATCH="$SCRIPT_DIR/fm-watch.sh"
 EPOCH="$STATE/.claude-autoarm-epoch"
+SESSION_LOCK="$STATE/.lock"
 TURN_STARTED="$STATE/.claude-turn-started"
 TURN_ENDED="$STATE/.claude-turn-ended"
-ALERTED="$STATE/.claude-turn-gap-alerted"
 GAP_LOG="${FM_TURN_GAP_LOG:-$STATE/turn-gap.log}"
 
 GAP_GRACE=${FM_TURN_GAP_GRACE:-600}
@@ -54,11 +56,19 @@ FM_WAKE_NO_MKDIR=1 . "$SCRIPT_DIR/fm-wake-lib.sh"
 . "$SCRIPT_DIR/fm-session-lock-lib.sh"
 
 turn_start() {
-  local pid started
+  local pid started recorded_incarnation
+  incarnation=${FM_SESSION_LOCK_GENERATION:-${FM_SESSION_LOCK_START:-legacy}}
+  ALERTED="$STATE/.claude-turn-gap-alerted.$FM_SESSION_LOCK_PID.${incarnation//[^a-zA-Z0-9]/_}"
   started_at=
   cache_start=0
-  if ! read -r pid started 2>/dev/null < "$TURN_STARTED" || [ "$pid" != "$FM_SESSION_LOCK_PID" ]; then
+  if ! read -r pid started recorded_incarnation 2>/dev/null < "$TURN_STARTED" \
+    || [ "$pid" != "$FM_SESSION_LOCK_PID" ] || [ "$recorded_incarnation" != "$incarnation" ]; then
     [ "$EPOCH" -nt "$TURN_ENDED" ] || return 1
+    [ "$EPOCH" -nt "$SESSION_LOCK" ] || return 1
+    if [ -z "$FM_SESSION_LOCK_GENERATION" ] && [ -n "$FM_SESSION_LOCK_START" ] \
+      && [ ! "$EPOCH" -nt "$SESSION_LOCK.start" ]; then
+      return 1
+    fi
     fm_autoarm_ledger_read "$STATE" || return 1
     [ "$FM_AUTOARM_OUTCOME" = rewake ] && [ "$FM_AUTOARM_SESSION" = "$FM_SESSION_LOCK_PID" ] \
       && [ "$FM_AUTOARM_SESSION_GENERATION" = "$FM_SESSION_LOCK_GENERATION" ] || return 1
@@ -77,17 +87,17 @@ turn_gap_due() {
 
 now=$(date +%s)
 if [ "$MODE" = check ]; then
-  fm_session_lock_read "$STATE/.lock" && [ -n "$FM_SESSION_LOCK_PID" ] && turn_start || exit 0
+  fm_session_lock_read "$SESSION_LOCK" && [ -n "$FM_SESSION_LOCK_PID" ] && turn_start || exit 0
   [ "$cache_start" -eq 1 ] || turn_gap_due || exit 0
 fi
-fm_session_lock_owned_by_self "$STATE" || exit 0
+fm_session_hook_owns_lock "$STATE" || exit 0
 turn_start || started_at=
 if [ "$cache_start" -eq 1 ] && [ -n "$started_at" ] && [ "$MODE" != stop ]; then
-  { printf '%s %s\n' "$FM_SESSION_LOCK_PID" "$started_at" > "$TURN_STARTED"; } 2>/dev/null
+  { printf '%s %s %s\n' "$FM_SESSION_LOCK_PID" "$started_at" "$incarnation" > "$TURN_STARTED"; } 2>/dev/null
 fi
 if [ "$MODE" = start ]; then
   [ -z "$started_at" ] || exit 0
-  if { printf '%s %s\n' "$FM_SESSION_LOCK_PID" "$now" > "$TURN_STARTED"; } 2>/dev/null; then
+  if { printf '%s %s %s\n' "$FM_SESSION_LOCK_PID" "$now" "$incarnation" > "$TURN_STARTED"; } 2>/dev/null; then
     rm -f "$ALERTED" 2>/dev/null
   fi
   exit 0
@@ -98,27 +108,52 @@ if [ "$MODE" = stop ]; then
 fi
 turn_gap_due || exit 0
 
-fm_afk_daemon_owns_supervision "$STATE" && exit 0
-watcher_pid=$(cat "$STATE/.watch.lock/pid" 2>/dev/null || true)
-if fm_pid_alive "$watcher_pid" && fm_watcher_lock_matches_pid "$STATE" "$WATCH" "$watcher_pid" "$FM_HOME"; then
-  exit 0
-fi
+fm_afk_daemon_healthy "$STATE" && exit 0
+
+watcher_cwd() {
+  local pid=$1 cwd
+  if [ -L "/proc/$pid/cwd" ]; then
+    cwd=$(readlink "/proc/$pid/cwd" 2>/dev/null) || return 1
+  elif [ "$_FM_UNAME" = Darwin ]; then
+    cwd=$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p')
+  else
+    return 1
+  fi
+  case "$cwd" in /*) printf '%s\n' "$cwd" ;; *) return 1 ;; esac
+}
+
+watcher_lock_live() {
+  local pid lock_home home cwd
+  pid=$(cat "$STATE/.watch.lock/pid" 2>/dev/null) || return 1
+  fm_pid_alive "$pid" || return 1
+  lock_home=$(cat "$STATE/.watch.lock/fm-home" 2>/dev/null) || return 1
+  case "$lock_home" in
+    '') return 1 ;;
+    /*) home=$lock_home ;;
+    *)
+      cwd=$(watcher_cwd "$pid") || return 1
+      home="$cwd/$lock_home"
+      ;;
+  esac
+  [ "$home" -ef "$FM_HOME" ] && fm_watcher_lock_matches_pid "$STATE" "$WATCH" "$pid" "$lock_home"
+}
 
 watcher_process_running() {
-  local pid args interpreter script root home state entry root_override
+  local pid args interpreter script root home state entry root_override cwd
   while read -r pid args; do
     interpreter=${args%% *}
     [ "${interpreter##*/}" = bash ] || continue
     script=${args#* }
-    case "$script" in /*/bin/fm-watch.sh) ;; *) continue ;; esac
-    root=${script%/bin/fm-watch.sh}
+    case "$script" in */bin/fm-watch.sh|bin/fm-watch.sh) ;; *) continue ;; esac
+    root=${script%bin/fm-watch.sh}
     home=
     state=
+    root_override=
     if [ -r "/proc/$pid/environ" ]; then
       while IFS= read -r -d '' entry; do
         case "$entry" in
           FM_HOME=*) home=${entry#*=} ;;
-          FM_ROOT_OVERRIDE=?*) root=${entry#*=} ;;
+          FM_ROOT_OVERRIDE=*) root_override=${entry#*=} ;;
           FM_STATE_OVERRIDE=*) state=${entry#*=} ;;
         esac
       done 2>/dev/null < "/proc/$pid/environ" || continue
@@ -126,18 +161,25 @@ watcher_process_running() {
       {
         IFS= read -r -d '' home && IFS= read -r -d '' root_override && IFS= read -r -d '' state
       } < <(python3 "$SCRIPT_DIR/fm-process-path.py" --watcher-environment "$pid" 2>/dev/null) || continue
-      root=${root_override:-$root}
     else
       continue
     fi
-    home=${home:-$root}
-    [ "$home" = "$FM_HOME" ] && [ "${state:-$home/state}" = "$STATE" ] || continue
+    home=${home:-${root_override:-${root:-.}}}
+    state=${state:-$home/state}
+    if [[ "$home" != /* || "$state" != /* ]]; then
+      cwd=$(watcher_cwd "$pid") || continue
+      [[ "$home" = /* ]] || home="$cwd/$home"
+      [[ "$state" = /* ]] || state="$cwd/$state"
+    fi
+    [ "$home" -ef "$FM_HOME" ] && [ "$state" -ef "$STATE" ] || continue
     fm_pid_alive "$pid" && return 0
   done < <(ps -axww -o pid= -o args= 2>/dev/null)
   return 1
 }
 
-watcher_process_running && exit 0
+if watcher_lock_live || watcher_process_running; then
+  exit 0
+fi
 (set -C; : > "$ALERTED") 2>/dev/null || exit 0
 
 msg="Firstmate notice: this turn ran for ${gap} seconds and there is no watcher running."

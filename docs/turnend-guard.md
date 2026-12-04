@@ -52,10 +52,11 @@ The [foreground checkpoint boundary](watcher-continuity.md#foreground-checkpoint
 The pull guard's alarm names the failing condition, either a missing live watcher process or a stale beacon with its age, and uses that condition to decide when to print a new full banner.
 
 While `state/.afk` exists the away-mode daemon (`bin/fm-supervise-daemon.sh`) owns supervision and runs the watcher one-shot: the watcher exits on every wake and the daemon starts its replacement, so a turn boundary regularly lands in a hand-off where no watcher process holds the lock and nothing is wrong.
-The turn-end guard therefore accepts `fm_afk_daemon_owns_supervision` from `bin/fm-wake-lib.sh` as proof of supervision on that path: away mode must be active, and this home's `state/.supervise-daemon.lock` must name a live pid whose current process identity still matches the identity the daemon recorded for itself.
+`fm_afk_daemon_owns_supervision` requires active away mode and a live PID in this home's `state/.supervise-daemon.lock` whose process identity matches the daemon's recorded identity.
 That is the same identity discipline the watcher lock uses, so a recycled pid, a lock left behind by a killed daemon, and a daemon that never recorded its identity all fail it.
 A daemon that cannot record its own identity at startup logs a warning and keeps running, because a supervisor must not refuse to run over an unreadable `ps`; that warning is what names the cause when the guard then keeps blocking away-mode turn boundaries for the rest of that daemon's life.
-The proof covers ownership only, never freshness: the guard still requires a fresh beacon, so a daemon that stops restarting its watcher still blocks once the beacon passes grace, and a home with no daemon and no watcher blocks exactly as it did before.
+`fm_afk_daemon_healthy` combines ownership with a fresh watcher beacon for the turn-end guard and watcher-gap alert.
+A daemon that stops restarting its watcher therefore loses the exemption once the beacon passes grace.
 That beacon check uses the poll-derived grace described below rather than the flat `FM_GUARD_GRACE` default, because the daemon starts a fresh one-shot watcher only after it finishes handling the previous wake, and that handling can legitimately outrun a fixed 300-second window under load (a slow registered check, a busy supervisor pane) with the daemon perfectly healthy throughout.
 With away mode off the daemon lock proves nothing and the strict watcher predicate is unchanged.
 
@@ -70,7 +71,7 @@ The Claude Stop-hook auto-arm (`bin/fm-claude-stop-autoarm.sh`) and the watcher'
 `fm_poll_derived_grace` in `bin/fm-wake-lib.sh` is the single owner of that formula.
 The auto-arm hook exports its resolved `FM_GUARD_GRACE` to `bin/fm-watch-arm.sh` so the wrapper uses the hook's threshold and the watcher inherits it as the default for its pre-acquisition check.
 An explicit `FM_WATCHER_STALE_GRACE` takes precedence for the watcher's pre-acquisition check.
-`bin/fm-turnend-guard.sh`'s away-mode branch (`fm_afk_daemon_owns_supervision`, above) also derives its beacon grace from `fm_poll_derived_grace` rather than falling back to the bare 300-second default, for the same reason: the daemon's watcher-restart cadence there is not a fixed poll loop, so a flat grace misreads a daemon that is genuinely still cycling as down.
+`fm_afk_daemon_healthy` also defaults to `fm_poll_derived_grace` because the daemon's watcher-restart cadence can exceed 300 seconds.
 Every other direct `FM_GUARD_GRACE` reader (`bin/fm-guard.sh`, the strict-watcher checks in `bin/fm-turnend-guard.sh` and its harness-specific wrappers, `bin/fm-wake-lib.sh`) still falls back to the bare 300-second default unless `FM_GUARD_GRACE` is set explicitly in the environment.
 
 ## Harness integrations

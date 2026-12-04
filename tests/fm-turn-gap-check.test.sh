@@ -66,6 +66,7 @@ make_case() {
   git init -q "$dir/root" || fail "could not initialize primary fixture"
   printf '# lab\n' > "$dir/root/AGENTS.md"
   printf '%s\n' "$$" > "$dir/home/state/.lock"
+  fm_touch_epoch "$(( $(date +%s) - 600 ))" "$dir/home/state/.lock"
   printf '%s\n' "$dir"
 }
 
@@ -204,6 +205,34 @@ test_queued_prompt_preserves_open_turn() {
   pass "queued prompts preserve the open turn's start and alert claim"
 }
 
+set_fixture_incarnation() {
+  local dir=$1 ticks=$2
+  mkdir -p "$dir/proc/$$"
+  {
+    printf '%s (claude) S' "$$"
+    printf ' 0%.0s' {1..18}
+    printf ' %s\n' "$ticks"
+  } > "$dir/proc/$$/stat"
+  printf '%s\nstart=proc:%s\n' "$$" "$ticks" > "$dir/home/state/.lock.start"
+}
+
+test_reused_pid_starts_a_new_turn() {
+  local dir
+  dir=$(make_case reused-pid)
+  set_fixture_incarnation "$dir" 100
+  fm_touch_epoch "$(( $(date +%s) - 600 ))" "$dir/home/state/.lock.start"
+  record_autoarm "$dir" rewake || fail "could not publish the first incarnation's rewake"
+  assert_hook_notice "$dir" PreToolUse FM_PROC_ROOT_OVERRIDE="$dir/proc"
+
+  set_fixture_incarnation "$dir" 200
+  assert_hook_silent "$dir" PreToolUse FM_PROC_ROOT_OVERRIDE="$dir/proc"
+  start_turn "$dir" 0 FM_PROC_ROOT_OVERRIDE="$dir/proc"
+  assert_hook_silent "$dir" PreToolUse FM_PROC_ROOT_OVERRIDE="$dir/proc"
+  assert_hook_notice "$dir" PreToolUse FM_PROC_ROOT_OVERRIDE="$dir/proc" FM_TEST_NOW="$(( $(date +%s) + 120 ))"
+  [ "$(wc -l < "$dir/home/state/turn-gap.log")" -eq 2 ] || fail "each incarnation must report its own overdue turn"
+  pass "a reused PID inherits neither the previous rewake nor its notice"
+}
+
 test_stop_log_failure_notifies() {
   local event dir out
   for event in PreToolUse Stop; do
@@ -222,8 +251,11 @@ start_watcher() {
   local script=$1 gate=$2 attempt
   shift 2
   rm -f "$gate.ready"
-  env -u FM_HOME -u FM_ROOT_OVERRIDE -u FM_STATE_OVERRIDE \
-    WATCHER_GATE="$gate" WATCHER_READY="$gate.ready" "$@" "$script" &
+  (
+    cd "${WATCHER_CWD:-$PWD}" || exit 1
+    exec env -u FM_HOME -u FM_ROOT_OVERRIDE -u FM_STATE_OVERRIDE \
+      WATCHER_GATE="$gate" WATCHER_READY="$gate.ready" "$@" "$script"
+  ) &
   WATCHER_PID=$!
   PIDS+=("$WATCHER_PID")
   for attempt in 1 2 3 4 5 6 7 8 9 10; do
@@ -234,20 +266,25 @@ start_watcher() {
 }
 
 test_current_supervision() {
-  local dir lock pid script gate variable home state out native_home native_root native_state
+  local dir lock pid script gate variable home state out native_home native_root native_state cwd sibling
   local -a watcher_env
   dir=$(make_case watcher)
   start_turn "$dir" 120
   lock="$dir/home/state/.watch.lock"
+  cwd=$PWD
+  cd "$dir/home" || fail "could not enter the watcher fixture directory"
   sleep 300 &
   pid=$!
   PIDS+=("$pid")
   record_live_lock "$lock" "$pid"
   printf '%s\n' "$dir/home" > "$lock/fm-home"
   printf '%s\n' "$ROOT/bin/fm-watch.sh" > "$lock/watcher-path"
+  assert_hook_silent "$dir" PreToolUse FM_HOME=. FM_STATE_OVERRIDE=./state
+  printf '.\n' > "$lock/fm-home"
   assert_hook_silent "$dir" PreToolUse
   kill "$pid" && wait "$pid" 2>/dev/null
   PIDS=()
+  cd "$cwd" || fail "could not leave the watcher fixture directory"
   touch "$dir/home/state/.last-watcher-beat"
 
   script="$TMP_ROOT/watch fixture/bin/fm-watch.sh"
@@ -262,7 +299,21 @@ read -r unused <&3
 SH
   chmod +x "$script"
   start_watcher "$script" "$gate" FM_HOME="$dir/home"
+  (
+    cd "$dir/home" || exit 1
+    assert_hook_silent "$dir" PreToolUse FM_HOME=. FM_STATE_OVERRIDE=./state
+  ) || fail "an absolute watcher home must match a relative hook home"
+  kill "$WATCHER_PID" && wait "$WATCHER_PID" 2>/dev/null
+  PIDS=()
+
+  WATCHER_CWD="$dir/home" start_watcher "$script" "$gate" FM_HOME=. FM_STATE_OVERRIDE=./state
   assert_hook_silent "$dir" PreToolUse
+  sibling=$(make_case relative-sibling)
+  (
+    cd "$sibling/home" || exit 1
+    start_turn "$sibling" 120 FM_HOME=. FM_STATE_OVERRIDE=./state
+    assert_hook_notice "$sibling" Stop FM_HOME=. FM_STATE_OVERRIDE=./state
+  ) || fail "matching relative spellings in different working directories must not suppress the alert"
   kill "$WATCHER_PID" && wait "$WATCHER_PID" 2>/dev/null
   PIDS=()
   assert_hook_notice "$dir" Stop
@@ -311,7 +362,7 @@ SH
 }
 
 test_away_daemon() {
-  local dir pid
+  local dir pid beat
   dir=$(make_case away)
   start_turn "$dir" 120
   touch "$dir/home/state/.afk"
@@ -319,11 +370,23 @@ test_away_daemon() {
   pid=$!
   PIDS+=("$pid")
   record_live_lock "$dir/home/state/.supervise-daemon.lock" "$pid"
-  assert_hook_silent "$dir" PreToolUse
+  beat="$dir/home/state/.last-watcher-beat"
+  fm_touch_epoch "$(( $(date +%s) - 320 ))" "$beat"
+  assert_hook_silent "$dir" PreToolUse FM_POLL=300 FM_GUARD_GRACE=
+  fm_touch_epoch "$(( $(date +%s) - 500 ))" "$beat"
+  assert_hook_notice "$dir" PreToolUse FM_POLL=300 FM_GUARD_GRACE=
+  assert_hook_silent "$dir" Stop
+
+  start_turn "$dir" 120
+  rm -f "$beat"
+  assert_hook_notice "$dir" Stop
+
+  start_turn "$dir" 120
+  touch "$beat"
   kill "$pid" && wait "$pid" 2>/dev/null
   PIDS=()
   assert_hook_notice "$dir" Stop
-  pass "an away marker with a dead daemon still permits the Stop notice"
+  pass "away supervision needs both a live daemon and a fresh watcher beacon"
 }
 
 test_only_owner_changes_turn() {
@@ -346,6 +409,7 @@ command -v jq >/dev/null 2>&1 || fail "test host must provide jq"
 test_prompt_turns
 test_rewake_stop_and_external_log
 test_queued_prompt_preserves_open_turn
+test_reused_pid_starts_a_new_turn
 test_stop_log_failure_notifies
 test_current_supervision
 test_away_daemon

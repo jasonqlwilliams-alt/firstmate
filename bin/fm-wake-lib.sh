@@ -406,6 +406,14 @@ fm_afk_daemon_owns_supervision() {
   [ "$current" = "$recorded" ]
 }
 
+fm_afk_daemon_healthy() {
+  local state=$1 grace beat
+  fm_afk_daemon_owns_supervision "$state" || return 1
+  beat=$(fm_path_mtime "$state/.last-watcher-beat") || return 1
+  grace=${FM_GUARD_GRACE:-$(fm_poll_derived_grace)}
+  [ "$(( $(date +%s) - beat ))" -lt "$grace" ]
+}
+
 # fm_watcher_supervision_verdict <state> <watch-path> [grace] [home] [root]
 # Model-aware "is supervision healthy right now" verdict for the pull warning
 # guard (bin/fm-guard.sh), NOT the arm layer or the turn-end guard. Sets:
