@@ -109,6 +109,7 @@ init_changed_fixture_repo() {
     fm-backend-herdr-smoke.test.sh \
     fm-secondmate-safety.test.sh \
     fm-session-start.test.sh \
+    fm-primary-start.test.sh \
     fm-afk-pi-herdr-return-e2e.test.sh \
     fm-backend.test.sh \
     fm-pr-merge.test.sh \
@@ -420,6 +421,27 @@ test_changed_dependency_selection_and_unmapped_failure() {
   [ -z "$listed" ] || fail "a retired unmapped source without consumers selected tests: $listed"
   rm -rf "$tmp"
   pass "changed selection covers dependents, fails closed for live unmapped source, and accepts retired unconsumed source"
+}
+
+test_changed_fresh_handover_inputs_select_regressions() {
+  local tmp repo listed path family_test
+  tmp=$(fm_test_tmproot fm-test-run-fresh-handover)
+  repo="$tmp/repo"
+  init_changed_fixture_repo "$repo"
+
+  for path in tests/primary-start-herdr-fixture.py bin/fm-lock.sh bin/fm-wake-lib.sh bin/fm-turnend-guard.sh; do
+    : >"$repo/$path"
+    listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD) || fail "selection failed for $path"
+    assert_contains "$listed" "tests/fm-primary-start.test.sh" "$path must select primary handover coverage"
+    case "$path" in
+      tests/*|bin/fm-lock.sh) family_test=tests/fm-session-start.test.sh ;;
+      *) family_test=tests/fm-daemon.test.sh ;;
+    esac
+    assert_contains "$listed" "$family_test" "$path must also select $family_test"
+    rm "$repo/$path"
+  done
+  rm -rf "$tmp"
+  pass "each changed fresh handover input selects primary and existing dependent coverage"
 }
 
 # A direct test reference is per-script evidence. Widening it to the referencing
@@ -1704,6 +1726,7 @@ test_task_marker_refuses_the_primary_checkout
 test_changed_runner_surfaces_select_their_family
 test_shell_line_ending_policy_selects_runner_contract
 test_changed_dependency_selection_and_unmapped_failure
+test_changed_fresh_handover_inputs_select_regressions
 test_changed_bin_reference_selects_per_script_not_per_family
 test_changed_uses_bounded_automatic_concurrency
 test_windows_posix_mode_emulation_does_not_fail_parallel_runs

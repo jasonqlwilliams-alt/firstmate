@@ -102,7 +102,6 @@ fm_fresh_claim_matches_launch() (  # <state> <claimant-pid> <handoff-note>
   fm_fresh_launch_receipt_matches_note "$receipt" "$3" || return 1
   # shellcheck source=bin/fm-backend.sh
   . "$SCRIPT_DIR/fm-backend.sh"
-  fm_backend_source herdr || return 1
   case "$(fm_meta_get "$receipt" phase)" in prepared|detecting|launched) ;; *) return 1 ;; esac
   home=$(fm_meta_get "$receipt" home)
   [ "$home" = "$FM_HOME" ] || return 1

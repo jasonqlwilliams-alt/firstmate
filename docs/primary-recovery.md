@@ -108,6 +108,7 @@ Wait for any outstanding launch attempt to settle before removing the flag, beca
 If a submitted fresh launch arrives after the flag is removed, its recorded handoff binding prevents it from taking the lock.
 The resumed Claude takes the lock through the normal startup path.
 If a refused fresh launch and the resumed session are both open in the same Herdr session, `start` and `ready` can report an ambiguous primary until the refused session exits.
+If the refused pane stays open, launcher discovery can return that pane from the previous brief when another brief is started.
 The handoff files require no migration and can stay in place.
 
 ## Ownership boundaries
