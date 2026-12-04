@@ -394,7 +394,7 @@ fm_task_tmp_private_root() {  # <recorded-tasktmp> <task-id>
 
     chdir $normalized or exit 2;
     my @root = stat ".";
-    exit 3 unless @root;
+    exit 3 unless same_root(\@entry, @root);
     exit 1 unless $root[4] == $>;
     my $physical = getcwd();
     exit 2 unless defined $physical && length $physical;

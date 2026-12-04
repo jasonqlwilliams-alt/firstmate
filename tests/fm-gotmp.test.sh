@@ -220,6 +220,7 @@ SH
 
 test_teardown_preserves_replacement_tasktmp() {
   local phase=$1 id task_tmp fake hook
+  local perl5lib=${PERL5LIB:-} perl5opt=${PERL5OPT:-}
   id="td-move-$phase"
   task_tmp="$TMP_ROOT/$id-original/task-root"
   mkdir -p "$task_tmp"
@@ -231,6 +232,23 @@ test_teardown_preserves_replacement_tasktmp() {
   else
     printf '#!/bin/sh\nexit 0\n' > "$fake/bin/lsof"
     chmod +x "$fake/bin/lsof"
+    if [ "$phase" = capture ]; then
+      hook="$fake/replace-task-tmp"
+      cp "$fake/state/$id.meta" "$fake/meta.before"
+      cat > "$fake/ReplaceTaskTmp.pm" <<'PL'
+*CORE::GLOBAL::chdir = sub {
+  my ($path) = @_;
+  if ($path eq $ENV{MOVE_TASK_TMP} && !-e "$path-new") {
+    my $hook = $ENV{MOVE_TASK_TMP_HOOK};
+    system($hook, $path) == 0 or die "could not replace the fixture directory: $?";
+  }
+  return CORE::chdir($path);
+};
+1;
+PL
+      perl5lib=$fake
+      perl5opt=-MReplaceTaskTmp
+    fi
   fi
   cat > "$hook" <<'SH'
 #!/usr/bin/env bash
@@ -241,12 +259,18 @@ printf 'unrelated data\n' > "$MOVE_TASK_TMP/keep"
 SH
   chmod +x "$hook"
   local rc=0
-  FM_HOME="$fake" PATH="$fake/bin:$PATH" MOVE_TASK_TMP="$task_tmp" \
+  FM_HOME="$fake" PATH="$fake/bin:$PATH" MOVE_TASK_TMP="$task_tmp" MOVE_TASK_TMP_HOOK="$hook" \
+    PERL5LIB="$perl5lib" PERL5OPT="$perl5opt" \
     bash "$fake/bin/fm-teardown.sh" "$id" > "$fake/teardown.log" 2>&1 || rc=$?
   assert_present "$task_tmp/keep" "teardown removed a replacement directory it did not own"
   [ "$task_tmp" = "$(cd -P -- "$task_tmp" && pwd -P)" ] && [ ! "$task_tmp" -ef "$task_tmp-new" ] \
     || fail "the fixture did not replace the directory at the same canonical pathname"
-  if [ "$phase" = scan ]; then
+  if [ "$phase" = capture ]; then
+    expect_code 1 "$rc" "teardown should refuse a root move during initial capture: $(cat "$fake/teardown.log")"
+    assert_contains "$(cat "$fake/teardown.log")" "cannot inspect task temporary directory $task_tmp" \
+      "teardown did not report the identity failure during initial capture"
+    cmp -s "$fake/meta.before" "$fake/state/$id.meta" || fail "teardown changed or retired the task record"
+  elif [ "$phase" = scan ]; then
     expect_code 1 "$rc" "teardown should refuse a root move during process enumeration: $(cat "$fake/teardown.log")"
     assert_contains "$(cat "$fake/teardown.log")" "temporary directory changed during the process scan" \
       "teardown did not detect the directory identity change during enumeration"
@@ -477,6 +501,7 @@ for variant in doubled-slash trailing-slash trailing-dot dotdot-segment linked-p
   test_teardown_checks_but_preserves_noncanonical_tasktmp "$variant"
 done
 test_teardown_leaves_sleeper_under_trailing_slash_tasktmp
+test_teardown_preserves_replacement_tasktmp capture
 test_teardown_preserves_replacement_tasktmp scan
 test_teardown_preserves_replacement_tasktmp cleanup
 for scope in leaf parent; do
