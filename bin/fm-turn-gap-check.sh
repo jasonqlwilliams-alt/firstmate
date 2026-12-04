@@ -8,6 +8,8 @@
 # a watcher before the check runs.
 # An Escape interrupt without a closing hook can leave the clock and alert
 # claim in effect for the next prompt.
+# A failed or suppressed auto-arm can start an untracked recovery turn
+# without a prompt submission or a session PID in the ledger.
 #
 # FM_TURN_GAP_GRACE defaults to 600 seconds. FM_TURN_GAP_LOG selects the
 # append-only stop log and defaults to state/turn-gap.log.
@@ -50,27 +52,39 @@ fm_hook_payload_is_foreign_host "$PAYLOAD" && exit 0
 FM_WAKE_NO_MKDIR=1 . "$SCRIPT_DIR/fm-wake-lib.sh"
 # shellcheck source=bin/fm-session-lock-lib.sh
 . "$SCRIPT_DIR/fm-session-lock-lib.sh"
-fm_session_lock_owned_by_self "$STATE" || exit 0
 
 turn_start() {
-  local pid started cache=0
+  local pid started
+  started_at=
+  cache_start=0
   if ! read -r pid started 2>/dev/null < "$TURN_STARTED" || [ "$pid" != "$FM_SESSION_LOCK_PID" ]; then
     [ "$EPOCH" -nt "$TURN_ENDED" ] || return 1
     fm_autoarm_ledger_read "$STATE" || return 1
     [ "$FM_AUTOARM_OUTCOME" = rewake ] && [ "$FM_AUTOARM_SESSION" = "$FM_SESSION_LOCK_PID" ] \
       && [ "$FM_AUTOARM_SESSION_GENERATION" = "$FM_SESSION_LOCK_GENERATION" ] || return 1
     started=$FM_AUTOARM_UPDATED_AT
-    cache=1
+    cache_start=1
   fi
   case "$started" in ''|*[!0-9]*|?????????????*) return 1 ;; esac
-  if [ "$cache" -eq 1 ] && [ "$MODE" != stop ]; then
-    { printf '%s %s\n' "$FM_SESSION_LOCK_PID" "$started" > "$TURN_STARTED"; } 2>/dev/null
-  fi
-  printf '%s\n' "$started"
+  started_at=$started
+}
+
+turn_gap_due() {
+  [ -n "$started_at" ] && [ ! -e "$ALERTED" ] || return 1
+  gap=$((now - 10#$started_at))
+  [ "$gap" -ge "$GAP_GRACE" ]
 }
 
 now=$(date +%s)
-started_at=$(turn_start) || started_at=
+if [ "$MODE" = check ]; then
+  fm_session_lock_read "$STATE/.lock" && [ -n "$FM_SESSION_LOCK_PID" ] && turn_start || exit 0
+  [ "$cache_start" -eq 1 ] || turn_gap_due || exit 0
+fi
+fm_session_lock_owned_by_self "$STATE" || exit 0
+turn_start || started_at=
+if [ "$cache_start" -eq 1 ] && [ -n "$started_at" ] && [ "$MODE" != stop ]; then
+  { printf '%s %s\n' "$FM_SESSION_LOCK_PID" "$started_at" > "$TURN_STARTED"; } 2>/dev/null
+fi
 if [ "$MODE" = start ]; then
   [ -z "$started_at" ] || exit 0
   if { printf '%s %s\n' "$FM_SESSION_LOCK_PID" "$now" > "$TURN_STARTED"; } 2>/dev/null; then
@@ -82,9 +96,7 @@ if [ "$MODE" = stop ]; then
   touch "$TURN_ENDED" 2>/dev/null
   trap 'rm -f "$TURN_STARTED" "$ALERTED" 2>/dev/null' EXIT
 fi
-[ -n "$started_at" ] || exit 0
-gap=$((now - 10#$started_at))
-[ "$gap" -ge "$GAP_GRACE" ] && [ ! -e "$ALERTED" ] || exit 0
+turn_gap_due || exit 0
 
 fm_afk_daemon_owns_supervision "$STATE" && exit 0
 watcher_pid=$(cat "$STATE/.watch.lock/pid" 2>/dev/null || true)

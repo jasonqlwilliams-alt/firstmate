@@ -72,8 +72,7 @@ make_case() {
 start_turn() {
   local dir=$1 age=$2
   shift 2
-  [ -z "$(run_hook "$dir" UserPromptSubmit FM_TEST_NOW="$(( $(date +%s) - age ))" "$@")" ] \
-    || fail "prompt submission must be silent"
+  assert_hook_silent "$dir" UserPromptSubmit FM_TEST_NOW="$(( $(date +%s) - age ))" "$@"
 }
 
 record_autoarm() (
@@ -123,27 +122,51 @@ assert_notice() {
     >/dev/null || fail "expected one notify-only message, got: $1"
 }
 
+assert_hook_notice() {
+  local out
+  out=$(run_hook "$@") || fail "$2 must exit 0 when it reports a watcher gap"
+  assert_notice "$out"
+}
+
+assert_hook_silent() {
+  local out
+  out=$(run_hook "$@") || fail "$2 must exit 0 when it stays silent"
+  [ -z "$out" ] || fail "expected $2 to stay silent, got: $out"
+}
+
 test_prompt_turns() {
-  local dir out log
+  local dir log probe ps_log
+  local -a probe_env
   dir=$(make_case prompt)
   seed_pending_work "$dir"
   log="$dir/home/state/turn-gap.log"
+  probe="$dir/probe"
+  ps_log="$dir/ps.log"
+  mkdir "$probe"
+  cat > "$probe/ps" <<'SH'
+#!/usr/bin/env bash
+printf 'ps\n' >> "$FM_TEST_PS_LOG"
+exec "$FM_TEST_REAL_PS" "$@"
+SH
+  chmod +x "$probe/ps"
+  probe_env=(PATH="$probe:$TMP_ROOT/clock:$PATH" FM_TEST_PS_LOG="$ps_log" FM_TEST_REAL_PS="$(command -v ps)")
 
   start_turn "$dir" 20
-  [ -z "$(run_hook "$dir" PreToolUse)" ] || fail "a turn inside grace must stay silent"
+  assert_hook_silent "$dir" PreToolUse "${probe_env[@]}"
+  assert_absent "$ps_log" "a turn inside grace must not query processes"
   assert_absent "$log" "a turn inside grace must not log"
-  assert_notice "$(run_hook "$dir" PreToolUse FM_TEST_NOW="$(( $(date +%s) + 120 ))")"
-  [ -z "$(run_hook "$dir" PreToolUse FM_TEST_NOW="$(( $(date +%s) + 120 ))")" ] \
-    || fail "the same turn must not alert twice"
-  [ -z "$(run_hook "$dir" Stop FM_TEST_NOW="$(( $(date +%s) + 120 ))")" ] \
-    || fail "Stop must not repeat an in-turn notice"
+  assert_hook_notice "$dir" PreToolUse FM_TEST_NOW="$(( $(date +%s) + 120 ))"
+  assert_hook_silent "$dir" PreToolUse FM_TEST_NOW="$(( $(date +%s) + 120 ))" "${probe_env[@]}"
+  assert_absent "$ps_log" "a turn that already alerted must not query processes"
+  assert_hook_silent "$dir" Stop FM_TEST_NOW="$(( $(date +%s) + 120 ))"
+  assert_hook_silent "$dir" PreToolUse "${probe_env[@]}"
+  assert_absent "$ps_log" "a checkpoint without a turn start must not query processes"
   [ "$(wc -l < "$log")" -eq 1 ] || fail "the fresh session's first turn must append one event"
   assert_pending_work "$dir"
 
   start_turn "$dir" 120
-  out=$(run_hook "$dir" Stop)
-  assert_notice "$out"
-  [ -z "$(run_hook "$dir" Stop)" ] || fail "a retired turn must not alert again"
+  assert_hook_notice "$dir" Stop
+  assert_hook_silent "$dir" Stop
   [ "$(wc -l < "$log")" -eq 2 ] || fail "Stop must append one event after a long turn without tools"
   tail -n 1 "$log" | grep -Eq '^\[[0-9T:+-]+\] turn-gap: turn_started_at=[0-9]+ elapsed=[0-9]+s grace=60s checkpoint=stop no live watcher lock holder or watcher process$' \
     || fail "the stop log must record its timestamp, turn start, grace, checkpoint, and both absences"
@@ -157,10 +180,9 @@ test_rewake_stop_and_external_log() {
   log="$dir/operator stop.log"
   printf 'existing operator entry\n' > "$log"
   record_autoarm "$dir" rewake || fail "could not publish the rewake ledger"
-  [ -z "$(run_hook "$dir" PreToolUse FM_TEST_NOW="$(( $(date +%s) - 100 ))")" ] \
-    || fail "the rewake turn is within grace at its first tool call"
+  assert_hook_silent "$dir" PreToolUse FM_TEST_NOW="$(( $(date +%s) - 100 ))"
   record_autoarm "$dir" arming || fail "could not rotate the ledger"
-  assert_notice "$(run_hook "$dir" Stop FM_TURN_GAP_LOG="$log")"
+  assert_hook_notice "$dir" Stop FM_TURN_GAP_LOG="$log"
   [ "$(wc -l < "$log")" -eq 2 ] && [ "$(head -n 1 "$log")" = "existing operator entry" ] \
     || fail "the configured stop log must append after the operator's existing entry"
   assert_absent "$dir/home/state/turn-gap.log" "the override must select the external log"
@@ -175,10 +197,9 @@ test_queued_prompt_preserves_open_turn() {
   payload='{"hook_event_name":"UserPromptSubmit","session_id":"turn-gap-test","prompt":"Queued during the turn"}'
   start_turn "$dir" 120
   HOOK_PAYLOAD="$payload" start_turn "$dir" 0
-  assert_notice "$(run_hook "$dir" PreToolUse)"
+  assert_hook_notice "$dir" PreToolUse
   HOOK_PAYLOAD="$payload" start_turn "$dir" 0
-  [ -z "$(run_hook "$dir" Stop FM_TEST_NOW="$(( $(date +%s) + 120 ))")" ] \
-    || fail "the queued prompt must preserve the alert claim"
+  assert_hook_silent "$dir" Stop FM_TEST_NOW="$(( $(date +%s) + 120 ))"
   [ "$(wc -l < "$log")" -eq 1 ] || fail "the queued prompts must leave one event for the turn"
   pass "queued prompts preserve the open turn's start and alert claim"
 }
@@ -224,7 +245,7 @@ test_current_supervision() {
   record_live_lock "$lock" "$pid"
   printf '%s\n' "$dir/home" > "$lock/fm-home"
   printf '%s\n' "$ROOT/bin/fm-watch.sh" > "$lock/watcher-path"
-  [ -z "$(run_hook "$dir" PreToolUse)" ] || fail "an identity-matched live lock holder must suppress the alert"
+  assert_hook_silent "$dir" PreToolUse
   kill "$pid" && wait "$pid" 2>/dev/null
   PIDS=()
   touch "$dir/home/state/.last-watcher-beat"
@@ -241,10 +262,10 @@ read -r unused <&3
 SH
   chmod +x "$script"
   start_watcher "$script" "$gate" FM_HOME="$dir/home"
-  [ -z "$(run_hook "$dir" PreToolUse)" ] || fail "a running same-home watcher must suppress the alert before lock acquisition"
+  assert_hook_silent "$dir" PreToolUse
   kill "$WATCHER_PID" && wait "$WATCHER_PID" 2>/dev/null
   PIDS=()
-  assert_notice "$(run_hook "$dir" Stop)"
+  assert_hook_notice "$dir" Stop
 
   for variable in FM_HOME FM_ROOT_OVERRIDE FM_STATE_OVERRIDE; do
     dir=$(make_case "watcher-$variable")
@@ -278,16 +299,12 @@ SH
       [ "$out" = "$gate" ] || fail "the single-field mode must return the requested value"
     fi
     start_turn "$dir" 120 FM_HOME="$home" FM_STATE_OVERRIDE="$state"
-    out=$(run_hook "$dir" PreToolUse FM_HOME="$home" FM_STATE_OVERRIDE="$state") \
-      || fail "the supervised checkpoint must remain nonblocking"
-    [ -z "$out" ] || fail "the watcher must supervise the full path from $variable"
+    assert_hook_silent "$dir" PreToolUse FM_HOME="$home" FM_STATE_OVERRIDE="$state"
     start_turn "$dir" 120
-    assert_notice "$(run_hook "$dir" Stop)"
+    assert_hook_notice "$dir" Stop
     kill "$WATCHER_PID" && wait "$WATCHER_PID" 2>/dev/null
     PIDS=()
-    out=$(run_hook "$dir" PreToolUse FM_HOME="$home" FM_STATE_OVERRIDE="$state") \
-      || fail "the unsupervised checkpoint must remain nonblocking"
-    assert_notice "$out"
+    assert_hook_notice "$dir" PreToolUse FM_HOME="$home" FM_STATE_OVERRIDE="$state"
     [ -s "$state/turn-gap.log" ] || fail "the event must be logged in the same overridden state"
   done
   pass "watcher supervision matches complete home, root fallback, and state paths"
@@ -302,10 +319,10 @@ test_away_daemon() {
   pid=$!
   PIDS+=("$pid")
   record_live_lock "$dir/home/state/.supervise-daemon.lock" "$pid"
-  [ -z "$(run_hook "$dir" PreToolUse)" ] || fail "a live away daemon owns supervision"
+  assert_hook_silent "$dir" PreToolUse
   kill "$pid" && wait "$pid" 2>/dev/null
   PIDS=()
-  assert_notice "$(run_hook "$dir" Stop)"
+  assert_hook_notice "$dir" Stop
   pass "an away marker with a dead daemon still permits the Stop notice"
 }
 
@@ -314,14 +331,14 @@ test_only_owner_changes_turn() {
   dir=$(make_case owned)
   start_turn "$dir" 120
   for event in UserPromptSubmit PreToolUse Stop; do
-    out=$(bash -c '"$@"; rc=$?; exit "$rc"' _ "$TMP_ROOT/claude" "$0" --guest "$TMP_ROOT" "$dir" "$event")
+    out=$(bash -c '"$@"; rc=$?; exit "$rc"' _ "$TMP_ROOT/claude" "$0" --guest "$TMP_ROOT" "$dir" "$event") \
+      || fail "the non-owner's $event must exit 0"
     [ -z "$out" ] || fail "the non-owner's $event must be silent"
   done
   assert_absent "$dir/home/state/.claude-turn-ended" "the non-owner's Stop must not retire the turn"
   assert_absent "$dir/home/state/turn-gap.log" "the non-owner must not log"
-  [ -z "$(HOOK_PAYLOAD='{"cursor_version":"1.0","hook_event_name":"preToolUse"}' run_hook "$dir" PreToolUse)" ] \
-    || fail "the Cursor compatibility hook must stay silent"
-  assert_notice "$(run_hook "$dir" PreToolUse)"
+  HOOK_PAYLOAD='{"cursor_version":"1.0","hook_event_name":"preToolUse"}' assert_hook_silent "$dir" PreToolUse
+  assert_hook_notice "$dir" PreToolUse
   pass "the current lock owner alone may record, report, and retire a turn"
 }
 

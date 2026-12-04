@@ -55,6 +55,7 @@ A long tool call or a stretch of generation can pass the deadline between checkp
 Claude runs its Stop hooks in parallel, so the fallback can miss a gap when auto-arm replaces the ledger or starts a watcher before the alert reads it.
 The alert hook can count a Stop as a turn end even when the turn-end guard rejects it.
 If Escape interrupts Claude without a closing hook, the next prompt can inherit the interrupted turn's clock and alert claim.
+A failed or suppressed auto-arm can start an untracked recovery turn without a prompt submission or a session PID in the ledger.
 The hook never claims, drains, or writes the wake queue or any inbox.
 The recovery-episode contract below owns once-per-generation announcement.
 A handling successor does not re-announce; it enters its poll loop immediately and keeps scanning signals, stale panes, and checks.

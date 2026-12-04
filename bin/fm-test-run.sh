@@ -804,7 +804,6 @@ tests/fm-tmux-exact-target.test.sh 600
 tests/fm-tool-update-check.test.sh 14176
 tests/fm-trace-context-lib.test.sh 209
 tests/fm-trace-context-spawn.test.sh 44702
-tests/fm-turn-gap-check.test.sh 1200
 tests/fm-turnend-guard.test.sh 42565
 tests/fm-update.test.sh 5212
 tests/fm-upstream-sync.test.sh 4002
