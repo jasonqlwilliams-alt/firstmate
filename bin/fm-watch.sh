@@ -956,6 +956,11 @@ clear_write_tracking() {  # <window-key>
 # never per poll.
 wedge_timer_check() {  # <window> <since-file> <triage-label> <escalation-count-file> <task>
   local win=$1 since_file=$2 label=$3 escalation_file=$4 task=$5 since age n reason
+  if captain_held_silenced "$(last_status_line "$STATE/$task.status")"; then
+    rm -f "$since_file" "$escalation_file"
+    clear_write_tracking "$(window_key "$win")"
+    return 0
+  fi
   since=$(cat "$since_file" 2>/dev/null || true)
   case "$since" in
     ''|*[!0-9]*)
