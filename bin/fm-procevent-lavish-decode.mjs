@@ -101,6 +101,7 @@ function isLegacyEmptyClose(decode, lines) {
 function capturePrompts(toon, text, tail, projection, lifecycle, result) {
   const forHandled = projection === 'assignments-for-handled';
   const forRead = projection === 'read';
+  const restoredFinalNewline = tail === 'n';
   if (tail.startsWith('n')) {
     text += '\n';
     tail = tail.slice(1);
@@ -214,7 +215,7 @@ function capturePrompts(toon, text, tail, projection, lifecycle, result) {
       } else {
         const spaces = /^ */.exec(partial)[0].length;
         const boundary = 's'.repeat(Math.min(spaces, 3)) + (partial.length > spaces ? 'x' : tail);
-        if (terminated || /^  -(?: |$)/.test(partial) ||
+        if (terminated || restoredFinalNewline || /^  -(?: |$)/.test(partial) ||
             (result.truncated && /^(?:ssx|$)/.test(boundary))) record();
       }
       break;

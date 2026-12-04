@@ -777,6 +777,11 @@ EOF
   printf 'session:\n  status: feedback\nprompts[1]:\n  - uid: lineup\n    prompt: Change the lineup\n    selector: form\n    tag: choice\n    text: Apply' > "$FM_TEST_BOARD_RESPONSE"
   recorded "expanded ordinary choice with final scalar at EOF" ordinary review $'assignments=v1\n' < "$FM_TEST_BOARD_RESPONSE"
   recorded "expanded ordinary choice with a recoverable final newline" ordinary review $'capture-tail=n\n' < "$FM_TEST_BOARD_RESPONSE"
+  rc=0
+  output=$("$adapter" read "$inbox/review.$seq.result") || rc=$?
+  assert_equals 3 "$rc" "read certified the footerless Lineup response"
+  assert_contains "$output" 'presented_items: 1' "read dropped the expanded Lineup choice"
+  assert_contains "$output" '| Apply' "read lost the expanded Lineup choice label"
   recorded "expanded ordinary choice clipped in final scalar" pending review $'assignments=v1\ncapture-tail=xxxx\n' < "$FM_TEST_BOARD_RESPONSE"
   printf ' "B' >> "$FM_TEST_BOARD_RESPONSE"
   recorded "expanded bare final field with an open quote at EOF" pending review "" < "$FM_TEST_BOARD_RESPONSE"
@@ -863,6 +868,16 @@ EOF
   perl -0777 -pe 'chomp' "$FM_HOME/mixed" > "$FM_HOME/mixed-eof"
   recorded "expanded assignment with final scalar at EOF" pending review $'assignments=v1\n' < "$FM_HOME/mixed-eof"
   recorded "footerless assignment with a recoverable final newline" pending review $'assignments=v1\ncapture-tail=n\n' < "$FM_HOME/mixed-eof"
+  rc=0
+  output=$("$adapter" read "$inbox/review.$seq.result") || rc=$?
+  assert_equals 3 "$rc" "read certified the footerless mixed response"
+  assert_contains "$output" 'presented_items: 2' "read dropped the final expanded assignment"
+  assert_contains "$output" '| Send help' "read lost the expanded assignment label"
+  output=$("$adapter" assignments "$inbox/review.$seq.result" 2>"$FM_HOME/inspection-status") ||
+    fail "could not inspect the footerless assignment"
+  printf '%s\n' "$output" | jq -se '. == [{question:"export-check",owner:"(main)",agent:"rakazo"}]' >/dev/null ||
+    fail "inspection lost the final expanded assignment: $output"
+  assert_grep 'incomplete Lavish prompt capture' "$FM_HOME/inspection-status" "inspection hid the missing footer"
   sed -n '/^next_step:/,$p' "$FM_TEST_BOARD_RESPONSE" >> "$FM_HOME/mixed"
   recorded "expanded mixed feedback with assignment and snapshot" protected review $'assignments=v1\n' < "$FM_HOME/mixed"
 
