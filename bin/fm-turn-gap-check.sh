@@ -135,7 +135,8 @@ watcher_process_running() {
     root_override=
     root=
     if [ "$_FM_UNAME" = Darwin ]; then
-      [[ "$flags" =~ ^[[:xdigit:]]+$ ]] && (( (16#$flags & darwin_exec) != 0 )) || continue
+      [[ "$flags" =~ ^[[:xdigit:]]+$ ]] || continue
+      (( (16#$flags & darwin_exec) != 0 )) || continue
       {
         IFS= read -r -d '' home && IFS= read -r -d '' root_override && IFS= read -r -d '' state
       } < <(python3 "$SCRIPT_DIR/fm-process-path.py" --watcher-process "$pid" 2>/dev/null) || continue
@@ -144,7 +145,8 @@ watcher_process_running() {
         continue
       fi
     elif [ -r "/proc/$pid/cmdline" ] && [ -r "/proc/$pid/environ" ]; then
-      [[ "$flags" =~ ^[0-9]+$ ]] && (( (10#$flags & procps_fork_noexec) == 0 )) || continue
+      [[ "$flags" =~ ^[0-9]+$ ]] || continue
+      (( (10#$flags & procps_fork_noexec) == 0 )) || continue
       {
         IFS= read -r -d '' interpreter && IFS= read -r -d '' script
       } 2>/dev/null < "/proc/$pid/cmdline" || continue
