@@ -46,26 +46,52 @@ fm_secondmate_persist_request() {  # <running-harness>
 # Read the persist answers on <corr_id>'s parent channel. Publishes:
 #   FM_SECONDMATE_PERSIST_OUTCOME  saved|not-saved|unclear
 #   FM_SECONDMATE_PERSIST_NOTE     an explanation of the outcome, if available
+#   FM_SECONDMATE_PERSIST_QUIET_SIGNATURE  the status file signature and any
+#                                  committed remote cursor taken before
+#                                  a completed scan that found no reply, else empty
+# Passing that signature back as <quiet-signature> skips the read when the
+# signature is unchanged, returning 1 with no outcome as the scan would have.
+# An unavailable signature never matches. Pass an empty signature to bypass
+# the cache.
 # A saved verdict requires a newline-terminated done with the requested save
 # receipt and a successful status scan. A contrary reply recognized by this
 # scan for the same request vetoes the receipt.
 # blocked, failed, and needs-decision are the status vocabulary's negative
 # verbs. Other matched replies are unclear and also stop the restart.
-# The answer is the same correlated parent-channel line for a local and a remote
-# mate, so placement plays no part here.
+# Local and remote replies follow the same verdict rules.
 FM_SECONDMATE_PERSIST_OUTCOME=""
 FM_SECONDMATE_PERSIST_NOTE=""
-fm_secondmate_persist_outcome() {  # <state-dir> <corr_id>
-  local state=$1 corr=$2 rec status_file replies line header note verb reply_token header_corr note_token
+FM_SECONDMATE_PERSIST_QUIET_SIGNATURE=""
+fm_secondmate_persist_outcome() {  # <state-dir> <corr_id> [quiet-signature] [locked-cursor-path]
+  local state=$1 corr=$2 quiet=${3-} cursor_path=${4-} cursor rec status_file signature
+  local replies line header note verb reply_token header_corr note_token
   reply_token="\[corr=$corr\]|(^|[[:space:]])corr=$corr([[:space:]]|\[|$)"
   header_corr="\[$FM_PENDING_REPLY_CORR_RE\]|(^|[[:space:]])$FM_PENDING_REPLY_CORR_RE([[:space:]]|\[|$)"
   note_token="^[[:space:]]*(\[corr=$corr\]|corr=$corr)([[:space:]]|$)"
   FM_SECONDMATE_PERSIST_OUTCOME=""
   FM_SECONDMATE_PERSIST_NOTE=""
+  FM_SECONDMATE_PERSIST_QUIET_SIGNATURE=""
   rec=$(fm_pending_reply_path "$state" "$corr")
   [ -f "$rec" ] || return 1
   status_file=$(fm_pending_reply_get "$rec" parent_status)
   [ -f "$status_file" ] || return 1
+  # Sample before reading so a detectable change during the scan invalidates
+  # a quiet result on the next poll.
+  signature=$(fm_pending_reply_file_signature "$status_file")
+  case "$signature" in missing|unreadable) signature='' ;; esac
+  # A remote batch can replace a torn tail without changing the size or
+  # coarse timestamps. The committed cursor distinguishes that replacement.
+  if [ -n "$signature" ] && [ -n "$cursor_path" ] && { [ -e "$cursor_path" ] || [ -L "$cursor_path" ]; }; then
+    if [ -f "$cursor_path" ] && [ ! -L "$cursor_path" ] && cursor=$(< "$cursor_path"); then
+      signature+=$'\n'"$cursor"
+    else
+      signature=''
+    fi
+  fi
+  if [ -n "$signature" ] && [ "$signature" = "$quiet" ]; then
+    FM_SECONDMATE_PERSIST_QUIET_SIGNATURE=$signature
+    return 1
+  fi
   # Mark trailing fragments to distinguish a truncated record from a complete
   # save receipt.
   if ! replies=$(
@@ -103,7 +129,9 @@ fm_secondmate_persist_outcome() {  # <state-dir> <corr_id>
     esac
     return 0
   done <<< "$replies"
-  [ "$FM_SECONDMATE_PERSIST_OUTCOME" = saved ]
+  [ "$FM_SECONDMATE_PERSIST_OUTCOME" = saved ] && return 0
+  FM_SECONDMATE_PERSIST_QUIET_SIGNATURE=$signature
+  return 1
 }
 
 # Resolve one mate's restart capability from its durable record alone.

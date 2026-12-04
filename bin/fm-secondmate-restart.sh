@@ -34,6 +34,9 @@
 #      that mate. The pass reports the outcome and leaves its agent and
 #      conversation running without a re-read message. A mate that is mid-turn
 #      queues the request behind that turn. The bound below limits the wait.
+#      When a successful scan finds no reply, later polls reuse that result
+#      while the reply input appears unchanged. Before reporting a timeout,
+#      the gate checks again without reusing the earlier scan.
 #      On timeout the restart pass leaves settlement and recovery to the
 #      ordinary pending-reply machinery. Shared pending-reply
 #      settlement can treat a correlation mentioned in another reply's note as
@@ -157,6 +160,7 @@ PLAN=()
 REASON=()
 CORR=()
 DEADLINE=()
+QUIET_SIG=()
 PLACEMENT=()
 HOST=()
 HARNESS=()
@@ -203,8 +207,10 @@ report_unreached() {  # <id> <reason>
 # A resolved persist answer releases the restart only when it says the open work
 # is saved. Anything else leaves the mate exactly as it is: no stop, and no
 # re-read message on top of the answer it just gave.
-release_or_stop() {  # <array-index>
-  local i=$1 why lock='' pending rc=0
+# For remote mates, hold the ingest lock across the signature check and scan.
+release_or_stop() {  # <array-index> [full]
+  local i=$1 why lock='' pending cursor_path='' rc=0 quiet=${QUIET_SIG[$1]-}
+  [ "${2-}" != full ] || quiet=''
   if [ "${PLACEMENT[i]}" = remote ]; then
     lock=$(secondmate_reply_ingest_lock_path "$STATE" "${IDS[$i]}")
     fm_lock_try_acquire "$lock" || return 1
@@ -213,8 +219,10 @@ release_or_stop() {  # <array-index>
       fm_lock_release "$lock"
       return 1
     fi
+    cursor_path=$(secondmate_reply_cursor_path "$STATE" "${IDS[$i]}")
   fi
-  fm_secondmate_persist_outcome "$STATE" "${CORR[i]}" || rc=$?
+  fm_secondmate_persist_outcome "$STATE" "${CORR[i]}" "$quiet" "$cursor_path" || rc=$?
+  QUIET_SIG[i]=$FM_SECONDMATE_PERSIST_QUIET_SIGNATURE
   [ -z "$lock" ] || fm_lock_release "$lock"
   [ "$rc" -eq 0 ] || return 1
   fm_pending_reply_try_resolve "$STATE" "${CORR[i]}" || true
@@ -449,7 +457,7 @@ while [ "$((pending_count + restart_active_count))" -gt 0 ]; do
     if [ "$now" -ge "${DEADLINE[i]}" ]; then
       # Recheck at the deadline in case a reply became eligible for the save
       # check after the fleet-wide pass.
-      if ! release_or_stop "$i"; then
+      if ! release_or_stop "$i" full; then
         fall_back_to_nudge "${IDS[$i]}" \
           "it did not confirm within ${PERSIST_WAIT}s that its open work is written down, so its conversation was not spent"
         PLAN[i]="done"
