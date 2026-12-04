@@ -1,0 +1,19 @@
+Firstmate process-event CLI using real OpenSSH on loopback, real remote-entrypoint and remote-job worker, synthetic local records.
+
+## Offline upgrade recovery and the next online poll
+Real receipt 2 covers offsets 44 to 122
+Expected end digest from the synthetic log c4795889e019225260153645789a53e8d0d57cb28fdf3805e3d9954a536aacbe
+Upgrade snapshot has the genuine applied status and document, cursor at batch start, and no pending marker or acknowledgement.
+OpenSSH connection probe exit=255 (connection refused=True)
+$ fm-procevent-remote-reply.sh handle ios 2 <captured result> [SSH port refuses connections]
+ingested: ios appended=0 offset=122
+registered: remote-reply-ios (remote-reply)
+armed: remote-reply-ios offset=44
+handled: remote-reply-ios 2
+exit=0 acknowledgement=True registration=True
+schema=fm-remote-reply-cursor.v1
+offset=44
+prefix_sha256=5498457de337bf58d729ea41e134ed4825cc2218f01090182dcd9086ad0f8db0
+Outcome base reproducibility PASS
+All completed assertions: base reproducibility
+OpenSSH daemon stopped and waited. Disposable worker stopped. PID namespace reaps any remaining descendants.

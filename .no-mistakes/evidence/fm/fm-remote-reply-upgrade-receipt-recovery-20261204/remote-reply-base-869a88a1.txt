@@ -1,0 +1,40 @@
+Firstmate CLI over real OpenSSH on an isolated loopback network, with synthetic status and document records.
+
+## Seed genuine captures and document delivery
+$ fm-procevent-remote-reply.sh arm ios
+registered: remote-reply-ios (remote-reply)
+armed: remote-reply-ios offset=0
+exit=0
+$ fm-procevent.sh start remote-reply-ios
+autohandled: remote-reply-ios
+captured: {run-worktree}/.remote-reply-base-gate/parent/state/procevent-inbox/remote-reply-ios.1.result
+cannot retire terminal source; it remains registered: remote-reply-ios
+exit=0
+capture=1 from=0:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 to=45:40ee21ea8c276a8d510237b70024813391132af42b0d698beef55d6a77f3b77d handled=True
+$ fm-procevent.sh start remote-reply-ios
+autohandled: remote-reply-ios
+captured: {run-worktree}/.remote-reply-base-gate/parent/state/procevent-inbox/remote-reply-ios.2.result
+cannot retire terminal source; it remains registered: remote-reply-ios
+exit=0
+capture=2 from=45:40ee21ea8c276a8d510237b70024813391132af42b0d698beef55d6a77f3b77d to=128:4f4c675292b556b8004249ec9b847cad2ba3841087f8ef93960553d0833bc9a9 handled=True
+
+## Base commit reproduces stale cursor after offline acknowledgement
+$ ssh-client remote-mac probe
+ssh: connect to host 127.0.0.1 port 42290: Connection refused
+exit=255
+upgrade cursor at (45, '40ee21ea8c276a8d510237b70024813391132af42b0d698beef55d6a77f3b77d'), no marker=True, receipt=True
+$ fm-procevent-remote-reply.sh handle ios 2 remote-reply-ios.2.result
+ingested: ios appended=0 offset=128
+registered: remote-reply-ios (remote-reply)
+armed: remote-reply-ios offset=45
+handled: remote-reply-ios 2
+exit=0
+schema=fm-remote-reply-cursor.v1
+offset=45
+prefix_sha256=40ee21ea8c276a8d510237b70024813391132af42b0d698beef55d6a77f3b77d
+capture=2 acknowledged=True registered=True pending=False
+Base re-armed and marked the capture handled at the stale cursor.
+Outcome Base commit reproduces stale cursor after offline acknowledgement: PASS
+
+OpenSSH terminated and waited. Disposable worker stopped. Private PID namespace reaps descendants.
+Private process namespace confirms all child processes have exited and were reaped.

@@ -1,0 +1,115 @@
+Firstmate process-event CLI using real OpenSSH on loopback, real remote-entrypoint and remote-job worker, synthetic local records.
+
+## Offline upgrade recovery and the next online poll
+Real receipt 2 covers offsets 44 to 122
+Expected end digest from the synthetic log c4795889e019225260153645789a53e8d0d57cb28fdf3805e3d9954a536aacbe
+Upgrade snapshot has the genuine applied status and document, cursor at batch start, and no pending marker or acknowledgement.
+OpenSSH connection probe exit=255 (connection refused=True)
+$ fm-procevent-remote-reply.sh handle ios 2 <captured result> [SSH port refuses connections]
+ingested: ios appended=0 offset=122
+registered: remote-reply-ios (remote-reply)
+armed: remote-reply-ios offset=122
+handled: remote-reply-ios 2
+exit=0 acknowledgement=True registration=True
+schema=fm-remote-reply-cursor.v1
+offset=122
+prefix_sha256=c4795889e019225260153645789a53e8d0d57cb28fdf3805e3d9954a536aacbe
+
+## Matching end offset and digest
+$ fm-procevent-remote-reply.sh handle ios 2 <captured result> [SSH port refuses connections]
+ingested: ios appended=0 offset=122
+registered: remote-reply-ios (remote-reply)
+armed: remote-reply-ios offset=122
+handled: remote-reply-ios 2
+exit=0 acknowledgement=True registration=True
+schema=fm-remote-reply-cursor.v1
+offset=122
+prefix_sha256=c4795889e019225260153645789a53e8d0d57cb28fdf3805e3d9954a536aacbe
+Outcome exact-match PASS
+Next live capture from_offset=122; to_offset=189; handled=True
+Outcome offline-recovery PASS
+
+## Receipt retry after a genuine extension
+Genuine extension cursor offset 189 with digest 98526d7e1d78dc54f2496e8f1e8cf80feb1c27d4367ce89878a578ba5033ebd9
+$ fm-procevent-remote-reply.sh handle ios 2 <captured result> [SSH port refuses connections]
+ingested: ios appended=0 offset=122
+registered: remote-reply-ios (remote-reply)
+armed: remote-reply-ios offset=189
+handled: remote-reply-ios 2
+exit=0 acknowledgement=True registration=True
+schema=fm-remote-reply-cursor.v1
+offset=189
+prefix_sha256=98526d7e1d78dc54f2496e8f1e8cf80feb1c27d4367ce89878a578ba5033ebd9
+Outcome later-match PASS
+
+## A wider capture owns the pending marker
+Competing marker before retry 189:98526d7e1d78dc54f2496e8f1e8cf80feb1c27d4367ce89878a578ba5033ebd9
+$ fm-procevent-remote-reply.sh handle ios 2 <captured result> [SSH port refuses connections]
+error: another remote reply delta is incomplete for ios
+exit=1 acknowledgement=False registration=False
+schema=fm-remote-reply-cursor.v1
+offset=44
+prefix_sha256=5498457de337bf58d729ea41e134ed4825cc2218f01090182dcd9086ad0f8db0
+Competing marker after retry 189:98526d7e1d78dc54f2496e8f1e8cf80feb1c27d4367ce89878a578ba5033ebd9
+$ fm-procevent-remote-reply.sh handle ios 3 <captured result> [SSH port refuses connections]
+ingested: ios appended=0 offset=189
+registered: remote-reply-ios (remote-reply)
+armed: remote-reply-ios offset=189
+handled: remote-reply-ios 3
+exit=0 acknowledgement=True registration=True
+schema=fm-remote-reply-cursor.v1
+offset=189
+prefix_sha256=98526d7e1d78dc54f2496e8f1e8cf80feb1c27d4367ce89878a578ba5033ebd9
+Pending marker after its owner was handled: False
+Outcome competing-marker PASS
+
+## Cursor inside a wider legacy batch
+$ fm-procevent-remote-reply.sh autohandle remote-reply-ios 3 <captured result> [SSH port refuses connections]
+error: result does not continue the current cursor for ios
+exit=1 acknowledgement=False registration=False
+schema=fm-remote-reply-cursor.v1
+offset=122
+prefix_sha256=c4795889e019225260153645789a53e8d0d57cb28fdf3805e3d9954a536aacbe
+Outcome inside-batch PASS
+
+## Restarting a poll with an outstanding legacy receipt
+registered: remote-reply-ios (remote-reply)
+armed: remote-reply-ios offset=44
+Real SSH requests after re-arm
+fm-remote-delta-read.sh state/parent-replies.status 44 5498457de337bf58d729ea41e134ed4825cc2218f01090182dcd9086ad0f8db0 2
+fm-remote-file.sh get data/reply/legacy.md 262144
+Expected capture from_offset=122; actual from_offset=44
+New generation acknowledged=False; pending marker=True
+schema=fm-remote-reply-cursor.v1
+offset=44
+prefix_sha256=5498457de337bf58d729ea41e134ed4825cc2218f01090182dcd9086ad0f8db0
+Outcome restart-overlap FAIL (first poll still saw the stale offset; first poll re-fetched the legacy document; new reply stalled during the legacy document failure)
+
+## Conflicting replacement at equal offset
+Old receipt end_offset=122 end_digest=c4795889e019225260153645789a53e8d0d57cb28fdf3805e3d9954a536aacbe
+Replacement cursor offset=122 end_digest=511d39afd59fe4754cad8f4194a1c9dc87656625d1fb8abe1599dc203f07af0a
+Replacement's digest through the old receipt's end is 511d39afd59fe4754cad8f4194a1c9dc87656625d1fb8abe1599dc203f07af0a
+$ fm-procevent-remote-reply.sh handle ios 2 <captured result> [SSH port refuses connections]
+error: result does not match the current cursor for ios
+exit=1 acknowledgement=False registration=False
+schema=fm-remote-reply-cursor.v1
+offset=122
+prefix_sha256=511d39afd59fe4754cad8f4194a1c9dc87656625d1fb8abe1599dc203f07af0a
+Outcome replaced-equal PASS
+
+## Conflicting replacement at later offset
+Old receipt end_offset=122 end_digest=c4795889e019225260153645789a53e8d0d57cb28fdf3805e3d9954a536aacbe
+Replacement cursor offset=189 end_digest=ef719bce5c65ba5f117d142472e359aa5dcf2c8762d73eebc3d1c71726b27bf9
+Replacement's digest through the old receipt's end is 511d39afd59fe4754cad8f4194a1c9dc87656625d1fb8abe1599dc203f07af0a
+$ fm-procevent-remote-reply.sh handle ios 2 <captured result> [SSH port refuses connections]
+ingested: ios appended=0 offset=122
+registered: remote-reply-ios (remote-reply)
+armed: remote-reply-ios offset=189
+handled: remote-reply-ios 2
+exit=0 acknowledgement=True registration=True
+schema=fm-remote-reply-cursor.v1
+offset=189
+prefix_sha256=ef719bce5c65ba5f117d142472e359aa5dcf2c8762d73eebc3d1c71726b27bf9
+Outcome replaced-later FAIL (conflicting receipt succeeded; conflicting capture was acknowledged; conflicting receipt re-armed the source)
+All completed assertions: exact-match, offline-recovery, later-match, competing-marker, inside-batch, restart-overlap, replaced-equal, replaced-later
+OpenSSH daemon stopped and waited. Disposable worker stopped. PID namespace reaps any remaining descendants.

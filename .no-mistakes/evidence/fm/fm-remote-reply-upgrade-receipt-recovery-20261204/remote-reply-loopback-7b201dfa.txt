@@ -1,0 +1,196 @@
+Firstmate CLI over real OpenSSH on an isolated loopback network, with synthetic status and document records.
+
+## Seed genuine captures and document delivery
+$ fm-procevent-remote-reply.sh arm ios
+registered: remote-reply-ios (remote-reply)
+armed: remote-reply-ios offset=0
+exit=0
+$ fm-procevent.sh start remote-reply-ios
+autohandled: remote-reply-ios
+captured: {run-worktree}/.remote-reply-gate/parent/state/procevent-inbox/remote-reply-ios.1.result
+cannot retire terminal source; it remains registered: remote-reply-ios
+exit=0
+capture=1 from=0:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 to=45:40ee21ea8c276a8d510237b70024813391132af42b0d698beef55d6a77f3b77d handled=True
+$ fm-procevent.sh start remote-reply-ios
+autohandled: remote-reply-ios
+captured: {run-worktree}/.remote-reply-gate/parent/state/procevent-inbox/remote-reply-ios.2.result
+cannot retire terminal source; it remains registered: remote-reply-ios
+exit=0
+capture=2 from=45:40ee21ea8c276a8d510237b70024813391132af42b0d698beef55d6a77f3b77d to=128:4f4c675292b556b8004249ec9b847cad2ba3841087f8ef93960553d0833bc9a9 handled=True
+
+## Offline upgrade recovery and next online poll
+$ ssh-client remote-mac probe
+ssh: connect to host 127.0.0.1 port 42290: Connection refused
+exit=255
+upgrade cursor at (45, '40ee21ea8c276a8d510237b70024813391132af42b0d698beef55d6a77f3b77d'), no marker=True, receipt=True
+$ fm-procevent-remote-reply.sh handle ios 2 remote-reply-ios.2.result
+ingested: ios appended=0 offset=128
+registered: remote-reply-ios (remote-reply)
+armed: remote-reply-ios offset=128
+handled: remote-reply-ios 2
+exit=0
+schema=fm-remote-reply-cursor.v1
+offset=128
+prefix_sha256=4f4c675292b556b8004249ec9b847cad2ba3841087f8ef93960553d0833bc9a9
+capture=2 acknowledged=True registered=True pending=False
+$ fm-procevent.sh start remote-reply-ios
+autohandled: remote-reply-ios
+captured: {run-worktree}/.remote-reply-gate/parent/state/procevent-inbox/remote-reply-ios.3.result
+cannot retire terminal source; it remains registered: remote-reply-ios
+exit=0
+capture=3 from=128:4f4c675292b556b8004249ec9b847cad2ba3841087f8ef93960553d0833bc9a9 to=178:229808573c15f434fb38ec8468c19fd356c5a35f3b33d481f0e79b876e0e3a65 handled=True
+Outcome Offline upgrade recovery and next online poll: PASS
+
+## Startup poll skips already delivered document even when it is unavailable
+$ fm-procevent-remote-reply.sh arm ios
+registered: remote-reply-ios (remote-reply)
+armed: remote-reply-ios offset=45
+exit=0
+$ fm-procevent.sh start remote-reply-ios
+autohandled: remote-reply-ios
+captured: {run-worktree}/.remote-reply-gate/parent/state/procevent-inbox/remote-reply-ios.3.result
+cannot retire terminal source; it remains registered: remote-reply-ios
+exit=0
+capture=3 from=128:4f4c675292b556b8004249ec9b847cad2ba3841087f8ef93960553d0833bc9a9 to=178:229808573c15f434fb38ec8468c19fd356c5a35f3b33d481f0e79b876e0e3a65 handled=True
+OpenSSH command requests after startup:
+fm-remote-delta-read.sh state/parent-replies.status 128 4f4c675292b556b8004249ec9b847cad2ba3841087f8ef93960553d0833bc9a9 3
+Outcome Startup poll skips already delivered document even when it is unavailable: PASS
+
+## Matching end offset and prefix is acknowledged without rewriting cursor
+$ fm-procevent-remote-reply.sh handle ios 2 remote-reply-ios.2.result
+ingested: ios appended=0 offset=128
+registered: remote-reply-ios (remote-reply)
+armed: remote-reply-ios offset=128
+handled: remote-reply-ios 2
+exit=0
+schema=fm-remote-reply-cursor.v1
+offset=128
+prefix_sha256=4f4c675292b556b8004249ec9b847cad2ba3841087f8ef93960553d0833bc9a9
+capture=2 acknowledged=True registered=True pending=False
+Outcome Matching end offset and prefix is acknowledged without rewriting cursor: PASS
+
+## Offline retry proves lineage through two genuine extensions
+$ fm-procevent-remote-reply.sh arm ios
+registered: remote-reply-ios (remote-reply)
+armed: remote-reply-ios offset=128
+exit=0
+$ fm-procevent.sh start remote-reply-ios
+autohandled: remote-reply-ios
+captured: {run-worktree}/.remote-reply-gate/parent/state/procevent-inbox/remote-reply-ios.3.result
+cannot retire terminal source; it remains registered: remote-reply-ios
+exit=0
+capture=3 from=128:4f4c675292b556b8004249ec9b847cad2ba3841087f8ef93960553d0833bc9a9 to=178:229808573c15f434fb38ec8468c19fd356c5a35f3b33d481f0e79b876e0e3a65 handled=True
+$ fm-procevent.sh start remote-reply-ios
+autohandled: remote-reply-ios
+captured: {run-worktree}/.remote-reply-gate/parent/state/procevent-inbox/remote-reply-ios.4.result
+cannot retire terminal source; it remains registered: remote-reply-ios
+exit=0
+capture=4 from=178:229808573c15f434fb38ec8468c19fd356c5a35f3b33d481f0e79b876e0e3a65 to=224:ab8ee93849fe6783bdde5010265b7fdba1d876cc73aef9e2dada34998b913619 handled=True
+$ fm-procevent-remote-reply.sh handle ios 2 remote-reply-ios.2.result
+ingested: ios appended=0 offset=128
+registered: remote-reply-ios (remote-reply)
+armed: remote-reply-ios offset=224
+handled: remote-reply-ios 2
+exit=0
+schema=fm-remote-reply-cursor.v1
+offset=224
+prefix_sha256=ab8ee93849fe6783bdde5010265b7fdba1d876cc73aef9e2dada34998b913619
+capture=2 acknowledged=True registered=True pending=False
+Outcome Offline retry proves lineage through two genuine extensions: PASS
+
+## Seed genuine wider capture from the same restart cursor
+$ fm-procevent-remote-reply.sh arm ios
+registered: remote-reply-ios (remote-reply)
+armed: remote-reply-ios offset=45
+exit=0
+$ fm-procevent.sh start remote-reply-ios
+autohandled: remote-reply-ios
+captured: {run-worktree}/.remote-reply-gate/parent/state/procevent-inbox/remote-reply-ios.3.result
+cannot retire terminal source; it remains registered: remote-reply-ios
+exit=0
+capture=3 from=45:40ee21ea8c276a8d510237b70024813391132af42b0d698beef55d6a77f3b77d to=178:229808573c15f434fb38ec8468c19fd356c5a35f3b33d481f0e79b876e0e3a65 handled=True
+
+## Competing marker belongs to the wider capture
+$ fm-procevent-remote-reply.sh handle ios 2 remote-reply-ios.2.result
+error: another remote reply delta is incomplete for ios
+exit=1
+schema=fm-remote-reply-cursor.v1
+offset=45
+prefix_sha256=40ee21ea8c276a8d510237b70024813391132af42b0d698beef55d6a77f3b77d
+capture=2 acknowledged=False registered=False pending=178:229808573c15f434fb38ec8468c19fd356c5a35f3b33d481f0e79b876e0e3a65
+$ fm-procevent-remote-reply.sh handle ios 3 remote-reply-ios.3.result
+ingested: ios appended=0 offset=178
+registered: remote-reply-ios (remote-reply)
+armed: remote-reply-ios offset=178
+handled: remote-reply-ios 3
+exit=0
+schema=fm-remote-reply-cursor.v1
+offset=178
+prefix_sha256=229808573c15f434fb38ec8468c19fd356c5a35f3b33d481f0e79b876e0e3a65
+capture=3 acknowledged=True registered=True pending=False
+$ fm-procevent-remote-reply.sh handle ios 2 remote-reply-ios.2.result
+ingested: ios appended=0 offset=128
+registered: remote-reply-ios (remote-reply)
+armed: remote-reply-ios offset=178
+handled: remote-reply-ios 2
+exit=0
+schema=fm-remote-reply-cursor.v1
+offset=178
+prefix_sha256=229808573c15f434fb38ec8468c19fd356c5a35f3b33d481f0e79b876e0e3a65
+capture=2 acknowledged=True registered=True pending=False
+Outcome Competing marker belongs to the wider capture: PASS
+
+## Cursor inside an overlapping batch cannot acknowledge it
+$ fm-procevent-remote-reply.sh autohandle remote-reply-ios 3 remote-reply-ios.3.result
+error: result does not continue the current cursor for ios
+exit=1
+schema=fm-remote-reply-cursor.v1
+offset=128
+prefix_sha256=4f4c675292b556b8004249ec9b847cad2ba3841087f8ef93960553d0833bc9a9
+capture=3 acknowledged=False registered=False pending=False
+Outcome Cursor inside an overlapping batch cannot acknowledge it: PASS
+
+## Equal-offset replacement rejects the old receipt
+$ fm-procevent-remote-reply.sh arm ios
+registered: remote-reply-ios (remote-reply)
+armed: remote-reply-ios offset=45
+exit=0
+$ fm-procevent.sh start remote-reply-ios
+autohandled: remote-reply-ios
+captured: {run-worktree}/.remote-reply-gate/parent/state/procevent-inbox/remote-reply-ios.3.result
+cannot retire terminal source; it remains registered: remote-reply-ios
+exit=0
+capture=3 from=45:40ee21ea8c276a8d510237b70024813391132af42b0d698beef55d6a77f3b77d to=128:d196ad49a308e792722c428c7175317ab338e04271ac01602a7215f869df2305 handled=True
+legacy digest=4f4c675292b556b8004249ec9b847cad2ba3841087f8ef93960553d0833bc9a9; replacement digest through same offset=d196ad49a308e792722c428c7175317ab338e04271ac01602a7215f869df2305
+$ fm-procevent-remote-reply.sh handle ios 2 remote-reply-ios.2.result
+error: result does not match the current cursor for ios
+exit=1
+schema=fm-remote-reply-cursor.v1
+offset=128
+prefix_sha256=d196ad49a308e792722c428c7175317ab338e04271ac01602a7215f869df2305
+capture=2 acknowledged=False registered=False pending=False
+Outcome Equal-offset replacement rejects the old receipt: PASS
+
+## Later-offset replacement rejects the old receipt
+$ fm-procevent-remote-reply.sh arm ios
+registered: remote-reply-ios (remote-reply)
+armed: remote-reply-ios offset=45
+exit=0
+$ fm-procevent.sh start remote-reply-ios
+autohandled: remote-reply-ios
+captured: {run-worktree}/.remote-reply-gate/parent/state/procevent-inbox/remote-reply-ios.3.result
+cannot retire terminal source; it remains registered: remote-reply-ios
+exit=0
+capture=3 from=45:40ee21ea8c276a8d510237b70024813391132af42b0d698beef55d6a77f3b77d to=178:c97b07c9653b9c350a734d30b6cf89f6ba62777144c8e421ec96b821a2dd05f8 handled=True
+legacy digest=4f4c675292b556b8004249ec9b847cad2ba3841087f8ef93960553d0833bc9a9; replacement digest through same offset=d196ad49a308e792722c428c7175317ab338e04271ac01602a7215f869df2305
+$ fm-procevent-remote-reply.sh handle ios 2 remote-reply-ios.2.result
+error: current cursor does not cover the receipted prefix for ios
+exit=1
+schema=fm-remote-reply-cursor.v1
+offset=178
+prefix_sha256=c97b07c9653b9c350a734d30b6cf89f6ba62777144c8e421ec96b821a2dd05f8
+capture=2 acknowledged=False registered=False pending=False
+Outcome Later-offset replacement rejects the old receipt: PASS
+
+OpenSSH terminated and waited. Disposable worker stopped. Private PID namespace reaps descendants.
+Private process namespace confirms all child processes have exited and were reaped.
