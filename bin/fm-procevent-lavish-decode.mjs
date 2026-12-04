@@ -101,7 +101,6 @@ function isLegacyEmptyClose(decode, lines) {
 function capturePrompts(toon, text, tail, projection, lifecycle, result) {
   const forHandled = projection === 'assignments-for-handled';
   const forRead = projection === 'read';
-  const restoredFinalNewline = tail === 'n';
   if (tail.startsWith('n')) {
     text += '\n';
     tail = tail.slice(1);
@@ -125,7 +124,8 @@ function capturePrompts(toon, text, tail, projection, lifecycle, result) {
     lines.push(partial);
     partial = '';
   }
-  const promptEof = forHandled && !result.truncated && partial === '';
+  const lineEof = !result.truncated && partial === '';
+  const lastContentLine = lineEof ? lines.findLastIndex(line => !/^ *$/.test(line)) : -1;
   const hasQuotedEndFrameAtEof = () => !result.truncated &&
     /^(?:next_step|dom_snapshot): "(?:[^"\\]|\\.)*" *$/.test(partial) &&
     hasEndFrame(toon.decode, [...lines, partial], lifecycle);
@@ -195,10 +195,11 @@ function capturePrompts(toon, text, tail, projection, lifecycle, result) {
         }
         if (!fields && /^  -(?: |$)/.test(body)) record();
         item.push(body);
-        if (fields) record();
+        const atEof = i === lastContentLine;
+        if (fields || atEof) record(atEof);
       }
       if (outerBoundary) break;
-      terminated = promptEof || /^\S/.test(partial) || (partial === '' && tail.startsWith('x'));
+      terminated = (forHandled && lineEof) || /^\S/.test(partial) || (partial === '' && tail.startsWith('x'));
       const finalRow = forHandled && !result.truncated && /^ +\S/.test(partial);
       if (fields) {
         if (!result.truncated && (/(?:^  |,)"(?:[^"\\]|\\.)*"$/.test(partial) ||
@@ -215,7 +216,7 @@ function capturePrompts(toon, text, tail, projection, lifecycle, result) {
       } else {
         const spaces = /^ */.exec(partial)[0].length;
         const boundary = 's'.repeat(Math.min(spaces, 3)) + (partial.length > spaces ? 'x' : tail);
-        if (terminated || restoredFinalNewline || /^  -(?: |$)/.test(partial) ||
+        if (terminated || /^  -(?: |$)/.test(partial) ||
             (result.truncated && /^(?:ssx|$)/.test(boundary))) record();
       }
       break;

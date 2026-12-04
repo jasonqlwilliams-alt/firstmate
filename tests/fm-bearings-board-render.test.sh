@@ -774,17 +774,33 @@ EOF
   recorded "tabular bare final field clipped in row" pending review $'assignments=v1\ncapture-tail=xxxx\n' < "$FM_TEST_BOARD_RESPONSE"
   printf ' "B' >> "$FM_TEST_BOARD_RESPONSE"
   recorded "tabular bare final field with an open quote at EOF" pending review "" < "$FM_TEST_BOARD_RESPONSE"
+  recorded "tabular open quote before a restored final newline" pending review $'capture-tail=n\n' < "$FM_TEST_BOARD_RESPONSE"
+  recorded "tabular open quote before a literal final newline" pending review "" < <(
+    cat "$FM_TEST_BOARD_RESPONSE"
+    printf '\n'
+  )
   printf 'session:\n  status: feedback\nprompts[1]:\n  - uid: lineup\n    prompt: Change the lineup\n    selector: form\n    tag: choice\n    text: Apply' > "$FM_TEST_BOARD_RESPONSE"
   recorded "expanded ordinary choice with final scalar at EOF" ordinary review $'assignments=v1\n' < "$FM_TEST_BOARD_RESPONSE"
-  recorded "expanded ordinary choice with a recoverable final newline" ordinary review $'capture-tail=n\n' < "$FM_TEST_BOARD_RESPONSE"
-  rc=0
-  output=$("$adapter" read "$inbox/review.$seq.result") || rc=$?
-  assert_equals 3 "$rc" "read certified the footerless Lineup response"
-  assert_contains "$output" 'presented_items: 1' "read dropped the expanded Lineup choice"
-  assert_contains "$output" '| Apply' "read lost the expanded Lineup choice label"
+  local eof_metadata
+  for eof_metadata in $'capture-tail=n\n' ''; do
+    recorded "expanded ordinary choice with a final newline" ordinary review "$eof_metadata" < <(
+      cat "$FM_TEST_BOARD_RESPONSE"
+      if [ -z "$eof_metadata" ]; then printf '\n'; fi
+    )
+    rc=0
+    output=$("$adapter" read "$inbox/review.$seq.result") || rc=$?
+    assert_equals 3 "$rc" "read certified the footerless Lineup response"
+    assert_contains "$output" 'presented_items: 1' "read dropped the expanded Lineup choice"
+    assert_contains "$output" '| Apply' "read lost the expanded Lineup choice label"
+  done
   recorded "expanded ordinary choice clipped in final scalar" pending review $'assignments=v1\ncapture-tail=xxxx\n' < "$FM_TEST_BOARD_RESPONSE"
   printf ' "B' >> "$FM_TEST_BOARD_RESPONSE"
   recorded "expanded bare final field with an open quote at EOF" pending review "" < "$FM_TEST_BOARD_RESPONSE"
+  recorded "expanded open quote before a restored final newline" pending review $'capture-tail=n\n' < "$FM_TEST_BOARD_RESPONSE"
+  recorded "expanded open quote before a literal final newline" pending review "" < <(
+    cat "$FM_TEST_BOARD_RESPONSE"
+    printf '\n'
+  )
   printf 'session:\n  file: /review.html\n  status: ended\n  ended_by: user\n' > "$FM_TEST_BOARD_RESPONSE"
   recorded "footerless ended-by-user response" ordinary review $'assignments=v1\n' < "$FM_TEST_BOARD_RESPONSE"
   recorded "clipped empty-close prefix" pending review $'assignments=v1\ncapture-tail=x\n' < "$FM_TEST_BOARD_RESPONSE"
@@ -867,17 +883,22 @@ EOF
   recorded "expanded mixed feedback with clipped footer" pending review $'assignments=v1\ncapture-tail=xxxx\n' < "$FM_HOME/mixed"
   perl -0777 -pe 'chomp' "$FM_HOME/mixed" > "$FM_HOME/mixed-eof"
   recorded "expanded assignment with final scalar at EOF" pending review $'assignments=v1\n' < "$FM_HOME/mixed-eof"
-  recorded "footerless assignment with a recoverable final newline" pending review $'assignments=v1\ncapture-tail=n\n' < "$FM_HOME/mixed-eof"
-  rc=0
-  output=$("$adapter" read "$inbox/review.$seq.result") || rc=$?
-  assert_equals 3 "$rc" "read certified the footerless mixed response"
-  assert_contains "$output" 'presented_items: 2' "read dropped the final expanded assignment"
-  assert_contains "$output" '| Send help' "read lost the expanded assignment label"
-  output=$("$adapter" assignments "$inbox/review.$seq.result" 2>"$FM_HOME/inspection-status") ||
-    fail "could not inspect the footerless assignment"
-  printf '%s\n' "$output" | jq -se '. == [{question:"export-check",owner:"(main)",agent:"rakazo"}]' >/dev/null ||
-    fail "inspection lost the final expanded assignment: $output"
-  assert_grep 'incomplete Lavish prompt capture' "$FM_HOME/inspection-status" "inspection hid the missing footer"
+  local mixed_response
+  for mixed_response in "$FM_HOME/mixed-eof" "$FM_HOME/mixed"; do
+    eof_metadata=$'assignments=v1\n'
+    if [ "$mixed_response" = "$FM_HOME/mixed-eof" ]; then eof_metadata+=$'capture-tail=n\n'; fi
+    recorded "footerless assignment with a final newline" pending review "$eof_metadata" < "$mixed_response"
+    rc=0
+    output=$("$adapter" read "$inbox/review.$seq.result") || rc=$?
+    assert_equals 3 "$rc" "read certified the footerless mixed response"
+    assert_contains "$output" 'presented_items: 2' "read dropped the final expanded assignment"
+    assert_contains "$output" '| Send help' "read lost the expanded assignment label"
+    output=$("$adapter" assignments "$inbox/review.$seq.result" 2>"$FM_HOME/inspection-status") ||
+      fail "could not inspect the footerless assignment"
+    printf '%s\n' "$output" | jq -se '. == [{question:"export-check",owner:"(main)",agent:"rakazo"}]' >/dev/null ||
+      fail "inspection lost the final expanded assignment: $output"
+    assert_grep 'incomplete Lavish prompt capture' "$FM_HOME/inspection-status" "inspection hid the missing footer"
+  done
   sed -n '/^next_step:/,$p' "$FM_TEST_BOARD_RESPONSE" >> "$FM_HOME/mixed"
   recorded "expanded mixed feedback with assignment and snapshot" protected review $'assignments=v1\n' < "$FM_HOME/mixed"
 
