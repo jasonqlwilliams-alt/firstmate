@@ -10,10 +10,11 @@ import sqlite3
 import subprocess
 import sys
 import threading
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -80,8 +81,8 @@ class FixtureHost:
         path.write_bytes(encode(payload))
         return signature
 
-    def install_binding(self, surface):
-        scope = {"surface": surface, "origin": self.origin, "owner": "owner"}
+    def install_binding(self, surface, owner="owner"):
+        scope = {"surface": surface, "origin": self.origin, "owner": owner}
         binding = {"schema": "fm-bearings-assignment-enablement.v1", **scope}
         for axis in ("surface_evidence", "owner_evidence"):
             binding[axis] = {}
@@ -90,7 +91,7 @@ class FixtureHost:
                     "schema": "fm-bearings-assignment-verification.v1", "scope": scope,
                     "axis": axis, "property": name, "passed": True,
                 })
-        key = digest([surface, self.origin, "owner"])
+        key = digest([surface, self.origin, owner])
         path = self.enablement.directory / "bindings" / (key + ".json")
         path.write_bytes(encode(binding))
         return path
@@ -623,10 +624,14 @@ class PublisherTests(unittest.TestCase):
         host.mutate("unblock", "deploy", "--by", "prep")
         host.mutate("hold", "deploy", "--reason", "Wait for launch", "--until", "2099-01-15")
         host.choices *= 3
-        expiry = datetime(2099, 1, 15).timestamp()
-        with patch("fm_bearings_assignment.time.time", return_value=expiry - 1) as clock:
+        expiry = datetime(2099, 1, 15, tzinfo=timezone.utc).timestamp()
+        self.addCleanup(time.tzset)
+        with (patch.dict(os.environ, {"TZ": "UTC-9"}),
+              patch("fm_bearings_assignment.time.time", return_value=expiry - 1) as clock):
+            time.tzset()
+            self.assertEqual(datetime.fromtimestamp(expiry).hour, 9)
             first, second, third = (host.preview(i)["request"] for i in range(1, 4))
-            host.decision(third)
+            self.assertEqual(host.decision(third)["outcome"], "confirmed")
             host.on_read = lambda _snapshot: setattr(clock, "return_value", expiry)
             for request, decision in ((first, "confirm"), (second, "decline")):
                 clock.return_value = expiry - 1
@@ -802,6 +807,32 @@ class PublisherTests(unittest.TestCase):
                     host.publisher.acknowledge(host.origin, SOURCE, 2, capture_digest, inbox=str(current))
                 self.assertEqual(host.packets(), [])
                 self.assertFalse(second.with_suffix(".handled").exists())
+
+    def test_durable_capture_preserves_unicode_owner_in_json_lines(self):
+        host = self.host
+        inbox = host.use_durable_captures()
+        unicode_owner = "owner\u2028west"
+        host.install_binding(SURFACE, unicode_owner)
+        choices = [{"question": "deploy", "owner": owner, "agent": "helper"}
+                   for owner in ("owner", unicode_owner)]
+        prompts = []
+        for position, choice in enumerate(choices, 1):
+            context = json.dumps({"schema": "fm-bearings-assignment.v1", **choice})
+            prompt = json.dumps("Context data: " + context)
+            prompts.append(f"  {position},{prompt},form,choice,Help\n")
+        payload = ("session:\n  status: feedback\nprompts[2]{uid,prompt,selector,tag,text}:\n"
+                   + "".join(prompts) + "next_step: Review the feedback\n").encode()
+        result = inbox / f"{SOURCE}.1.result"
+        result.write_bytes(payload)
+        result.with_suffix(".adapter").write_bytes(ASSIGNMENT_ADAPTER)
+        host.capture_digest = hashlib.sha256(ASSIGNMENT_ADAPTER + b"\0" + payload).hexdigest()
+        self.assertEqual(host.capture(host.origin, SOURCE, 1)["assignments"], choices)
+        for position, choice in enumerate(choices, 1):
+            request = host.preview(position)["request"]
+            self.assertEqual(host.display(request)["owner"], choice["owner"])
+            self.assertEqual(host.decision(request, "decline")["outcome"], "declined")
+        self.assertEqual(host.ack()["marker"], "handled")
+        self.assertTrue(host.publisher.acknowledged(host.origin, SOURCE, 1, host.capture_digest, inbox=str(inbox)))
 
     def test_durable_capture_survives_a_lower_launch_limit(self):
         host = self.host

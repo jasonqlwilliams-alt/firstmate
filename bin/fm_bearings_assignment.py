@@ -104,15 +104,16 @@ class LavishCaptures:
             copy.with_suffix(".adapter").write_bytes(adapter)
             projection = subprocess.run(
                 [self.decoder, "assignments-for-handled", copy],
-                timeout=5, capture_output=True, text=True, check=False,
+                timeout=5, capture_output=True, check=False,
             )
             if projection.returncode != 0:
                 raise Unavailable("the durable board capture could not be decoded")
+        records = projection.stdout.removesuffix(b"\n").split(b"\n") if projection.stdout else []
         return {
             "origin": origin, "source": source, "sequence": sequence,
             "inbox": str(self.inbox),
             "digest": hashlib.sha256(adapter + b"\x00" + result).hexdigest(),
-            "assignments": [json.loads(line) for line in projection.stdout.splitlines()],
+            "assignments": [json.loads(record) for record in records],
             "complete": True,
         }
 
@@ -817,7 +818,8 @@ class TasksAxiBacklog:
                 prerequisites.append({"kind": row["hold_kind"], "reason": row["hold_reason"],
                                       "until": row["hold_until"]})
                 if row["hold_until"] != "-":
-                    expires_at = datetime.strptime(row["hold_until"], "%Y-%m-%d").timestamp()
+                    hold_date = datetime.strptime(row["hold_until"], "%Y-%m-%d")
+                    expires_at = hold_date.replace(tzinfo=timezone.utc).timestamp()
             if not prerequisites:
                 reason = "The task has no current unmet start condition."
         if not permitted:
