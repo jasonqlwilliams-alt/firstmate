@@ -1346,7 +1346,7 @@ fm_backend_herdr_emptying_close_plan() {  # <session> <pane-id> <workspace-id> <
       printf 'refuse\n'
       return 0
     fi
-    if response=$("$mover" "$socket" "$ws_id" "$len" 2>/dev/null); then
+    if response=$(fm_backend_herdr_client_call "$mover" "$socket" "$ws_id" "$len" 2>/dev/null); then
       move_status=0
     else
       move_status=$?
@@ -1401,7 +1401,7 @@ FMEOF
   esac
   mover=${FM_BACKEND_HERDR_WORKSPACE_MOVER:-$FM_BACKEND_HERDR_ROOT/bin/backends/herdr-workspace-move.py}
   if { [ -n "$guard_tab" ] && ! fm_backend_herdr_projection_target_tab_mutation_allowed "$session" "$guard_tab"; } \
-    || ! response=$("$mover" "$socket" "$ws" "$index" 2>/dev/null) \
+    || ! response=$(fm_backend_herdr_client_call "$mover" "$socket" "$ws" "$index" 2>/dev/null) \
     || ! printf '%s' "$response" | jq -e --argjson expected "$order" --arg focused "$focused" '
       .result.type == "workspace_list"
       and ([.result.workspaces[].workspace_id] == $expected)
@@ -3555,6 +3555,7 @@ fm_backend_herdr_send_text_submit() {  # <target> <text> <retries> <enter-sleep>
 fm_backend_herdr_kill_serialized() {  # <session> <pane>
   local session=$1 pane=$2
   local before active_tab info target_pane target_tab target_ws plan shell_pid plan_move_record close_failed workspace_presence
+  local target_read_status=0
   fm_backend_herdr_require_task_identity "$session:$pane" || return 1
   before=$(fm_backend_herdr_projection_focus_snapshot "$session") || {
     if [ "$?" -eq 124 ] && [ "${herdr_abort_close:-0}" = 1 ]; then
@@ -3564,7 +3565,10 @@ fm_backend_herdr_kill_serialized() {  # <session> <pane>
   }
   if [ -n "$before" ]; then
     active_tab=${before#*$'\t'}
-    info=$(fm_backend_herdr_cli "$session" pane get "$pane" 2>/dev/null) || info=
+    info=$(fm_backend_herdr_cli "$session" pane get "$pane" 2>/dev/null) || {
+      target_read_status=$?
+      info=
+    }
     target_pane=$(printf '%s' "$info" | jq -r '.result.pane.pane_id // empty' 2>/dev/null)
     target_tab=$(printf '%s' "$info" | jq -r '.result.pane.tab_id // empty' 2>/dev/null)
     target_ws=$(printf '%s' "$info" | jq -r '.result.pane.workspace_id // empty' 2>/dev/null)
@@ -3605,7 +3609,7 @@ fm_backend_herdr_kill_serialized() {  # <session> <pane>
     fi
   fi
   fm_backend_herdr_explicit_close_pane_confirmed "$session" "$pane" || true
-  if [ -n "$before" ] && { [ "$target_pane" != "$pane" ] || [ "$target_tab" != "$active_tab" ]; }; then
+  if [ "${herdr_abort_close:-0}" = 1 ] && [ "$target_read_status" -eq 124 ]; then
     fm_backend_herdr_projection_focus_restore "$session" "$before" "task kill" || true
   fi
 }
@@ -3614,7 +3618,7 @@ fm_backend_herdr_abort_kill() {  # <target>
   local herdr_abort_close=1 timeout_notice
   # shellcheck source=bin/fm-timeout-lib.sh
   . "$FM_BACKEND_HERDR_ROOT/bin/fm-timeout-lib.sh" || return 1
-  timeout_notice=$(fm_backend_herdr_kill "$1" 9>&1 >/dev/null 2>&1) || true
+  timeout_notice=$(fm_backend_herdr_kill "$1" 9>&1 >/dev/null) || true
   [ -z "$timeout_notice" ] || return 124
 }
 

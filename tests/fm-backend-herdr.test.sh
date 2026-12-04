@@ -3093,12 +3093,19 @@ test_kill_emptying_non_focused_uses_pane_death() {
 }
 
 test_kill_focused_workspace_stays_plain_close() {
-  local dir log resp fb out status bgpid
-  dir="$TMP_ROOT/kill-focused"; mkdir -p "$dir/responses"
+  local scenario=${1:-focused} dir log resp fb out status bgpid
+  dir="$TMP_ROOT/kill-$scenario"; mkdir -p "$dir/responses"
   log="$dir/log"; resp="$dir/responses"; : > "$log"
   printf '%s\n' '{"result":{"workspaces":[{"workspace_id":"w1","active_tab_id":"w1:t1","focused":false},{"workspace_id":"w2","active_tab_id":"w2:t2","focused":true}]}}' > "$resp/1.out"
   printf '%s\n' '{"result":{"tabs":[{"tab_id":"w2:t2","focused":true}]}}' > "$resp/2.out"
-  printf '%s\n' '{"result":{"pane":{"pane_id":"w2:p2","tab_id":"w2:t2","workspace_id":"w2"}}}' > "$resp/3.out"
+  if [ "$scenario" = unreadable-target ]; then
+    printf '1\n' > "$resp/3.exit"
+    printf '%s\n' '{"result":{"workspaces":[{"workspace_id":"w1","active_tab_id":"w1:t1","focused":true},{"workspace_id":"w2","active_tab_id":"w2:t2","focused":false}]}}' > "$resp/6.out"
+    printf '%s\n' '{"result":{"tabs":[{"tab_id":"w1:t1","focused":true}]}}' > "$resp/7.out"
+    printf '%s\n' '{"result":{"tab":{"tab_id":"w2:t2","workspace_id":"w2"}}}' > "$resp/8.out"
+  else
+    printf '%s\n' '{"result":{"pane":{"pane_id":"w2:p2","tab_id":"w2:t2","workspace_id":"w2"}}}' > "$resp/3.out"
+  fi
   printf '%s\n' '{"error":{"code":"pane_not_found"}}' > "$resp/5.out"
   sleep 300 & bgpid=$!
   make_death_lab "$dir" "$bgpid"
@@ -3115,12 +3122,13 @@ test_kill_focused_workspace_stays_plain_close() {
       fm_backend_herdr_kill fmtest:w2:p2
     ' "$ROOT" 2>&1)
   status=$?
-  [ "$status" -eq 0 ] || fail "a focused-workspace kill should stay best-effort: $out"
-  assert_contains "$(cat "$log")" $'pane\x1fclose\x1fw2:p2' "a focused-workspace kill did not use the plain close"
-  assert_not_contains "$(cat "$log")" $'pane\x1fprocess-info' "a focused-workspace kill ran the idle-shell proof"
-  kill -0 "$bgpid" 2>/dev/null || fail "a focused-workspace kill signaled the pane's shell"
+  [ "$status" -eq 0 ] || fail "an ordinary $scenario kill should stay best-effort: $out"
+  assert_contains "$(cat "$log")" $'pane\x1fclose\x1fw2:p2' "an ordinary $scenario kill did not use the plain close"
+  assert_not_contains "$(cat "$log")" $'pane\x1fprocess-info' "an ordinary $scenario kill ran the idle-shell proof"
+  kill -0 "$bgpid" 2>/dev/null || fail "an ordinary $scenario kill signaled the pane's shell"
   kill "$bgpid" 2>/dev/null || true; wait "$bgpid" 2>/dev/null || true
-  pass "fm_backend_herdr_kill: killing the focused workspace's tab keeps the legitimate plain close"
+  assert_not_contains "$(cat "$log")" $'tab\x1ffocus' "an ordinary $scenario kill restored stale focus"
+  pass "fm_backend_herdr_kill: an ordinary $scenario kill keeps the plain close"
 }
 
 test_kill_refuses_when_presentation_lock_is_unavailable() {
@@ -5680,6 +5688,7 @@ test_projection_close_death_never_sigkills_a_reused_pid
 test_projection_close_failed_removal_rolls_back_the_reposition
 test_kill_emptying_non_focused_uses_pane_death
 test_kill_focused_workspace_stays_plain_close
+test_kill_focused_workspace_stays_plain_close unreadable-target
 test_endpoint_confirmed_gone_gates_on_structured_presence
 test_kill_refuses_when_presentation_lock_is_unavailable
 test_projection_seeded_prune_refuses_active_tab

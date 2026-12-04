@@ -2331,6 +2331,7 @@ case "$cmd" in
     : > "$D/close-returned"
     exit 1 ;;
   "tab focus")
+    [ "${FM_HERDR_ABORT_CASE:-}" != restore-rejected ] || exit 1
     jq --arg tab "$3" 'map(.focused = (.active_tab_id == $tab))' "$D/workspaces" > "$D/focus" &&
       mv "$D/focus" "$D/workspaces"
     exit $? ;;
@@ -2374,6 +2375,11 @@ jq --arg id "$2" --argjson at "$3" '
   .[:$at] + [$target] + .[$at:]
 ' "$workspaces" > "$workspaces.moved"
 mv "$workspaces.moved" "$workspaces"
+: > "$FM_FAKE_DIR/move-$3-started"
+case "$FM_HERDR_ABORT_CASE:$3" in
+  hung-move:3|hung-rollback:0) /bin/sleep 12 ;;
+esac
+: > "$FM_FAKE_DIR/move-$3-returned"
 jq '{result: {type: "workspace_list", workspaces: .}}' "$workspaces"
 SH
     chmod +x "$dir/fakebin/mkdir" "$dir/fakebin/workspace-move"
@@ -2389,6 +2395,18 @@ SH
         ;;
       hung-target-read)
         assert_present "$dir/fake/close-returned" "relaunch did not fall back to closing its unpublished pane"
+        ;;
+      hung-move|hung-rollback)
+        assert_present "$dir/fake/move-3-started" "the fixture did not move the workspace"
+        assert_present "$dir/fake/move-0-started" "relaunch did not attempt to roll back the workspace move"
+        if [ "$scenario" = hung-move ]; then
+          assert_absent "$dir/fake/move-3-returned" "relaunch waited for stalled workspace repositioning"
+          assert_present "$dir/fake/move-0-returned" "rollback did not have its own deadline"
+        else
+          assert_absent "$dir/fake/move-0-returned" "relaunch waited for stalled workspace rollback"
+          assert_contains "$out" "could not restore the original workspace order after a failed removal" \
+            "relaunch hid the workspace rollback warning"
+        fi
         ;;
       hung-close|slow-proof)
         assert_present "$dir/fake/close-started" "relaunch did not attempt to close its unpublished pane"
@@ -2408,10 +2426,17 @@ SH
         assert_absent "$dir/fake/read-returned" "relaunch waited for the stalled Herdr read"
         ;;
     esac
-    jq -e --slurpfile original "$dir/fake/original-workspaces" '. == $original[0]' "$dir/fake/workspaces" >/dev/null \
-      || fail "relaunch did not restore workspace order and the exact focused tab"
-    expect_code 1 "$(printf '%s\n' "$out" | grep -Fc 'warning: Herdr abort cleanup timed out for rl-hmiss at fmses:w2:p3.')" \
-      "relaunch should warn once about the timed-out Herdr cleanup"
+    if [ "$scenario" = restore-rejected ]; then
+      jq -e 'map(select(.focused).active_tab_id) == ["w3:t1"]' "$dir/fake/workspaces" >/dev/null \
+        || fail "the fixture did not leave focus on the neighboring tab"
+      assert_contains "$out" "exact-tab restoration failed" "relaunch hid the rejected focus restoration"
+      assert_not_contains "$out" "Herdr abort cleanup timed out" "a rejected focus restore was reported as a timeout"
+    else
+      jq -e --slurpfile original "$dir/fake/original-workspaces" '. == $original[0]' "$dir/fake/workspaces" >/dev/null \
+        || fail "relaunch did not restore workspace order and the exact focused tab"
+      expect_code 1 "$(printf '%s\n' "$out" | grep -Fc 'warning: Herdr abort cleanup timed out for rl-hmiss at fmses:w2:p3.')" \
+        "relaunch should warn once about the timed-out Herdr cleanup"
+    fi
     cmp -s "$dir/meta.before" "$meta" || fail "the refusal did not preserve the prior Herdr record"
     assert_absent "${meta%/*}/.meta-rl-hmiss.lock" "relaunch retained the metadata lock after the Herdr request timed out"
     pass "fm-spawn protects Herdr presentation during abort cleanup ($scenario)"
@@ -3712,6 +3737,9 @@ test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for
 test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher hung-tab-read
 test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher hung-target-read
 test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher slow-proof
+test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher hung-move
+test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher hung-rollback
+test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher restore-rejected
 test_control_relaunch_recreates_a_missing_endpoint
 test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher
 test_spawn_relaunch_refuses_a_symlinked_task_record_before_inspection
