@@ -1,0 +1,10 @@
+Native SessionStart attachments stored by real Claude Code 2.1.337 in the isolated Herdr session.
+
+flag-off original · Claude session 713639dc-bc6d-44b4-885b-6fd7b915c29c
+[no handoff section]
+
+follow-on · Claude session 76910c7f-ea5a-4e8c-9c3d-52ec9785396b
+{run-worktree}/.fv/g/p/data/session-handoffs/follow-on-07U9uj.md
+
+sample · Claude session 12a0717d-6bf9-46f5-a4e5-aded414ae8b1
+{run-worktree}/.fv/g/p/data/session-handoffs/sample-sTsFq7.md

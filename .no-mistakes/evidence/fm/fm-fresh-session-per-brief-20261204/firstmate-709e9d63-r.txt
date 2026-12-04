@@ -1,0 +1,60 @@
+$ git init -q -b main
+
+[exit 0]
+$ git add .
+
+[exit 0]
+$ git -c 'user.name=Local Verification' -c user.email=local@example.invalid commit -qm 'Disposable test checkout'
+
+[exit 0]
+$ ~/.local/bin/claude --version
+2.1.337 (Claude Code)
+[exit 0]
+$ ~/.local/bin/herdr --version --session default
+herdr 0.9.5
+[exit 0]
+$ ~/.local/bin/herdr integration install claude --session default
+installed claude integration hook to {run-worktree}/.fv/r/h/.claude/hooks/herdr-agent-state.sh
+ensured claude settings at {run-worktree}/.fv/r/h/.claude/settings.json
+[exit 0]
+Herdr attached to an actively drained 146 × 42 PTY.
+$ ~/.local/bin/herdr pane run w2:p1 'exec env FM_HOME={run-worktree}/.fv/r/p {run-worktree}/.fv/r/b/claude --dangerously-skip-permissions --session-id 178df40b-4958-42ce-a44f-4290fe13794b' --session default
+
+[exit 0]
+Verified Herdr accepted Claude launch
+Final ready output:
+initialization_reason=current primary has not completed native session-start
+agent_detected=false
+primary_initialized=false
+recovery_ready=false
+supervision_healthy=false
+home={run-worktree}/.fv/r/p
+session=default
+workspace=
+tab=
+pane=
+
+default-off FAILED | Timed out waiting for Firstmate ready
+Traceback (most recent call last):
+  File "{run-worktree}/.fv/drive.py", line 238, in report
+    except Exception as e:
+         ^^^^
+  File "{run-worktree}/.fv/drive.py", line 293, in observe_default
+    base_pid=pid()
+              ~~^^
+  File "{run-worktree}/.fv/drive.py", line 157, in ready
+    except AssertionError:
+             ^^^^^^^^^^^^^
+  File "{run-worktree}/.fv/drive.py", line 31, in wait_for
+    raise AssertionError(f"Timed out waiting for {desc}")
+AssertionError: Timed out waiting for Firstmate ready
+
+$ ~/.local/bin/herdr server stop --session default
+
+[exit 0]
+Disposable terminal server stop returned 0
+Herdr frontend exit 1
+Reaped disposable child 3286701 | status 0
+Reaped disposable child 3286774 | status 0
+Herdr frontend exit 1
+No disposable process children remain.

@@ -1,0 +1,60 @@
+$ git init -q -b main
+
+[exit 0]
+$ git add .
+
+[exit 0]
+$ git -c 'user.name=Local Verification' -c user.email=local@example.invalid commit -qm 'Disposable test checkout'
+
+[exit 0]
+$ ~/.local/bin/claude --version
+2.1.337 (Claude Code)
+[exit 0]
+$ ~/.local/bin/herdr --version --session default
+herdr 0.9.5
+[exit 0]
+$ ~/.local/bin/herdr integration install claude --session default
+installed claude integration hook to {run-worktree}/.fv/f/h/.claude/hooks/herdr-agent-state.sh
+ensured claude settings at {run-worktree}/.fv/f/h/.claude/settings.json
+[exit 0]
+Herdr attached to an actively drained 146 × 42 PTY.
+$ ~/.local/bin/herdr pane run w2:p1 'exec env FM_HOME={run-worktree}/.fv/f/p {run-worktree}/.fv/f/b/claude --dangerously-skip-permissions --session-id 04c95925-4d31-4bf5-9364-9ee05a6af923' --session default
+
+[exit 0]
+Verified Herdr accepted Claude launch
+Final ready output:
+initialization_reason=current primary has not completed native session-start
+agent_detected=false
+primary_initialized=false
+recovery_ready=false
+supervision_healthy=false
+home={run-worktree}/.fv/f/p
+session=default
+workspace=
+tab=
+pane=
+
+default-off FAILED | Timed out waiting for Firstmate ready
+Traceback (most recent call last):
+  File "{run-worktree}/.fv/drive.py", line 229, in report
+    while buf:=os.read(master,65536): dest.write(buf); dest.flush()
+    
+  File "{run-worktree}/.fv/drive.py", line 284, in observe_default
+    base_pane=None
+    
+  File "{run-worktree}/.fv/drive.py", line 156, in ready
+    return rc==0 and (not pane or fields(o).get("pane")==pane) and o
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.fv/drive.py", line 31, in wait_for
+    raise AssertionError(f"Timed out waiting for {desc}")
+AssertionError: Timed out waiting for Firstmate ready
+
+$ ~/.local/bin/herdr server stop --session default
+
+[exit 0]
+Disposable terminal server stop returned 0
+Herdr frontend exit 1
+Reaped disposable child 3209152 | status 0
+Reaped disposable child 3209294 | status 0
+Herdr frontend exit 1
+No disposable process children remain.

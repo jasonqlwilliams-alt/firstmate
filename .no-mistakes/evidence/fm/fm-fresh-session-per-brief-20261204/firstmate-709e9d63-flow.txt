@@ -1,0 +1,28 @@
+$ git init -q -b main
+
+[exit 0]
+$ git add .
+
+[exit 0]
+$ git -c 'user.name=Local Verification' -c user.email=local@example.invalid commit -qm 'Disposable test checkout'
+
+[exit 0]
+$ ~/.local/bin/claude --version
+2.1.337 (Claude Code)
+[exit 0]
+$ ~/.local/bin/herdr --version --session default
+herdr 0.9.5
+[exit 0]
+$ ~/.local/bin/herdr integration install claude --session default
+installed claude integration hook to {run-worktree}/.fv/flow/h/.claude/hooks/herdr-agent-state.sh
+ensured claude settings at {run-worktree}/.fv/flow/h/.claude/settings.json
+[exit 0]
+$ ~/.local/bin/herdr server stop --session default
+server is not running or cannot be reached at {run-worktree}/.fv/flow/h/c/herdr/herdr.sock: No such file or directory (os error 2)
+[exit 1]
+Disposable terminal server stop returned 1
+Herdr frontend exit 1
+Reaped disposable child 3139639 | status 0
+Reaped disposable child 3139706 | status 256
+Herdr frontend exit 1
+No disposable process children remain.

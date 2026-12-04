@@ -1,0 +1,190 @@
+$ git init -q -b main
+[exit 0]
+$ git add .
+[exit 0]
+$ git -c 'user.name=Local Verification' -c user.email=local@example.invalid commit -qm 'Disposable product checkout'
+[exit 0]
+$ ~/.local/bin/claude --version
+2.1.337 (Claude Code)
+[exit 0]
+$ ~/.local/bin/herdr --version --session default
+herdr 0.9.5
+[exit 0]
+$ ~/.local/bin/herdr integration install claude --session default
+installed claude integration hook to {run-worktree}/.fv/j/h/.claude/hooks/herdr-agent-state.sh
+ensured claude settings at {run-worktree}/.fv/j/h/.claude/settings.json
+[exit 0]
+Verified Herdr is attached to an actively drained 146 × 42 PTY
+$ ~/.local/bin/herdr pane run w2:p1 'cd -- {run-worktree}/.fv/j/p && exec env FM_HOME={run-worktree}/.fv/j/p {run-worktree}/.fv/j/b/claude --dangerously-skip-permissions --session-id b48b3c2c-a5f2-45bc-9948-a92ae99aaca4' --session default
+[exit 0]
+$ bin/fm-primary-start.sh ready
+supervision_reason=stale-beacon
+agent_detected=true
+primary_initialized=true
+recovery_ready=true
+supervision_healthy=false
+home={run-worktree}/.fv/j/p
+session=default
+workspace=w2
+tab=w2:t1
+pane=w2:p1
+[exit 0]
+Verified readiness selects pane w2:p1
+$ bin/fm-primary-start.sh start --home {run-worktree}/.fv/j/p --backend herdr --session default --harness claude
+supervision_reason=stale-beacon
+agent_detected=true
+primary_initialized=true
+recovery_ready=true
+supervision_healthy=false
+home={run-worktree}/.fv/j/p
+session=default
+workspace=w2
+tab=w2:t1
+pane=w2:p1
+[exit 0]
+Verified normal flag-off start retains the running primary
+$ Claude w2:p1 Bash | bin/fm-primary-start.sh prepare-fresh --home {run-worktree}/.fv/j/p --brief sample --checkpoint data/checkpoint.json
+primary-start: fresh-session-per-brief is disabled
+[Claude Bash exit 2]
+Verified prepare-fresh returns 2
+Verified default home refuses prepare-fresh
+$ bin/fm-primary-start.sh start --home {run-worktree}/.fv/j/p --backend herdr --session default --harness claude --brief sample
+primary-start: fresh-session-per-brief is disabled
+[exit 2]
+Verified default home refuses --brief
+Verified flag-off refusal creates no handoff
+Captured claude-herdr-a620918f-stop-default.html
+$ bin/fm-backup-helm.sh arm --backend herdr --target default:w2:p1
+error: quota backup is incompatible with config/fresh-session-per-brief
+[exit 1]
+Verified quota backup refuses to arm in fresh mode
+$ bin/fm-primary-start.sh start --home {run-worktree}/.fv/j/p --backend herdr --session default --harness claude --brief sample
+primary-start: a prepared brief handoff is required. Prepare a new handoff with fm-primary-start.sh prepare-fresh from the current owner, or run fm-primary-start.sh disable-fresh --home <absolute-home> and claude --resume <prior-session-id> to recover the prior session.
+[exit 2]
+Verified starting without preparation is refused
+$ bin/fm-inbox.sh note 'Synthetic inbox note that must survive the handoff'
+queued 1796424758-WQmMnI
+  Synthetic inbox note that must survive the handoff
+  firstmate will pick this up at its next check.
+[exit 0]
+$ Claude w2:p1 Bash | bin/fm-primary-start.sh prepare-fresh --home {run-worktree}/.fv/j/p --brief sample --checkpoint data/checkpoint.json
+error: unsafe wake queue at {run-worktree}/.fv/j/p/state/.wake-queue
+primary-start: cannot publish the handoff note
+[Claude Bash exit 2]
+Verified prepare-fresh returns 2
+Verified handoff refuses an out-of-home queue symlink
+Verified unsafe queue is untouched and no receipt is published
+$ Claude w2:p1 Bash | bin/fm-primary-start.sh prepare-fresh --home {run-worktree}/.fv/j/p --brief sample --checkpoint data/checkpoint.json
+handoff_note={run-worktree}/.fv/j/p/data/session-handoffs/sample-QnnDpO.md
+[Claude Bash exit 0]
+Verified prepare-fresh returns 0
+Verified handoff contains Brief handoff: sample
+Verified handoff contains Captured at 
+Verified handoff contains Coordinate synthetic artifact delivery
+Verified handoff contains Worker review received
+Verified handoff contains data/sample/report.md
+Verified handoff contains Read the review before steering the worker
+Verified handoff contains Wait for approval before merging
+Verified handoff contains 2026-12-04T01:02:03Z Keep rollout gated
+Verified handoff contains Hold owner: captain. Reason: rollout approval
+Verified handoff contains Hold owner: external. Reason: Vendor team must confirm
+Verified handoff contains Hold owner: unspecified. Reason: Schedule a window
+Verified handoff contains Endpoint: herdr default:w2:p1
+Verified handoff contains review the result
+Verified handoff contains ## Unacknowledged wakes
+Verified handoff contains inbox
+Verified handoff excludes unrelated and foreign records
+Verified handoff file mode is 0600
+Verified preparation leaves the inbox wake queued
+$ bin/fm-primary-start.sh start --home {run-worktree}/.fv/j/p --backend herdr --session default --harness claude --brief sample
+primary-start: the outgoing Claude still holds the lock; exit it normally before starting the brief
+[exit 2]
+Verified live predecessor still owns the unchanged lock
+$ Claude w2:p1 /exit
+$ bin/fm-primary-start.sh start --home {run-worktree}/.fv/j/p --backend herdr --session default --harness claude --brief wrong-brief
+primary-start: pending handoff requires --brief sample
+[exit 2]
+Verified wrong brief ID is refused
+$ bin/fm-primary-start.sh start --home {run-worktree}/.fv/j/p --backend herdr --session default --harness claude --brief sample
+initialization_reason=current primary has not completed native session-start
+agent_detected=true
+primary_initialized=false
+recovery_ready=false
+supervision_healthy=false
+home={run-worktree}/.fv/j/p
+session=default
+workspace=w3
+tab=w3:t1
+pane=w3:p1
+[exit 0]
+$ bin/fm-primary-start.sh ready
+supervision_reason=stale-beacon
+agent_detected=true
+primary_initialized=true
+recovery_ready=true
+supervision_healthy=false
+home={run-worktree}/.fv/j/p
+session=default
+workspace=w3
+tab=w3:t1
+pane=w3:p1
+[exit 0]
+Verified readiness selects pane w3:p1
+Verified new lock PID is the actual successor Claude process
+Verified new lock start token matches the kernel start time
+Verified successor Claude argv opens with no --resume
+Successor PID 1588419 in w3:p1
+1588419
+start=proc:28214195
+
+w3:p1 native SessionStart context delivered to Claude: Read the handoff for sample at {run-worktree}/.fv/j/p/data/session-handoffs/sample-QnnDpO.md.
+Verified Claude received the correct prewritten handoff pointer through native hooks
+$ bin/fm-primary-start.sh start --home {run-worktree}/.fv/j/p --backend herdr --session default --harness claude
+supervision_reason=stale-beacon
+agent_detected=true
+primary_initialized=true
+recovery_ready=true
+supervision_healthy=false
+home={run-worktree}/.fv/j/p
+session=default
+workspace=w3
+tab=w3:t1
+pane=w3:p1
+[exit 0]
+Verified retry keeps the same receipt, pane and lock owner
+Captured claude-herdr-a620918f-stop-fresh.html
+$ ~/.local/bin/herdr pane run w4:p1 'cd -- {run-worktree}/.fv/j/p && exec env FM_HOME={run-worktree}/.fv/j/p FM_FRESH_SESSION_NOTE={run-worktree}/.fv/j/p/data/session-handoffs/sample-QnnDpO.md {run-worktree}/.fv/j/b/claude --dangerously-skip-permissions --session-id c8d6c78c-fd9c-419f-85ee-7776622f5f0a' --session default
+[exit 0]
+
+=== two-session-stop ===
+$ bin/fm-startup-network.sh wait 20
+[exit 0]
+$ Claude w4:p1 Bash | printf '%s' '{"session_id":"disposable-probe","stop_hook_active":false}' | bin/fm-turnend-guard.sh --claude; echo guard=$?; printf '%s' '{"session_id":"disposable-probe","stop_hook_active":false}' | bin/fm-claude-stop-autoarm.sh; echo autoarm=$?
+guard=0
+autoarm=0
+[Claude Bash exit 0]
+Protected records changed after rival Stop: []
+Verified unbound Claude’s real Stop hooks leave the owner’s lock, epoch, budget and wakes unchanged
+$ Claude w3:p1 Bash | printf '%s' '{"session_id":"disposable-probe","stop_hook_active":false}' | bin/fm-claude-stop-autoarm.sh; echo autoarm=$?; cat state/.claude-autoarm-epoch
+autoarm=2
+epoch=13 owner_pid=1656898 outcome=failed-suppressed updated_at=1796424785 session_pid=1588419
+linux-starttime=28216370 cmdline-hex=626173680062696e2f666d2d636c617564652d73746f702d6175746f61726d2e736800
+start=proc:28214195
+[Claude Bash exit 0]
+Verified explicit owner Stop advanced the recovery epoch
+Verified owner Stop records a bounded watcher launch failure against the new PID and start token
+$ Claude w4:p1 Bash | printf '%s' '{"session_id":"disposable-probe","stop_hook_active":false}' | bin/fm-turnend-guard.sh --claude; printf '%s' '{"session_id":"disposable-probe","stop_hook_active":false}' | bin/fm-claude-stop-autoarm.sh
+[Claude Bash exit 0]
+Protected records changed after second rival Stop: []
+Verified rival Stops cannot clear the new owner’s failure markers or charge its budget
+Captured claude-herdr-a620918f-stop-rival-stop.html
+$ ~/.local/bin/herdr pane close w4:p1 --session default
+{"id":"cli:pane:close","result":{"type":"ok"}}
+[exit 0]
+PASS two-session-stop
+$ bin/fm-startup-network.sh wait 20
+[exit 0]
+$ ~/.local/bin/herdr server stop --session default
+[exit 0]
+Herdr PTY client exit 1
+Scenario results {"two-session-stop": "pass"}

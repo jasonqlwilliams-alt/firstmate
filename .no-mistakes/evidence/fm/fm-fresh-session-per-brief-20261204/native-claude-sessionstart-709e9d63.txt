@@ -1,0 +1,14 @@
+Native SessionStart output saved by Claude Code v2.1.337 in disposable Herdr 0.9.5 panes.
+
+Claude session 22a9a284-a033-4ab0-a112-1000fe5c5f7d
+BRIEF HANDOFF
+Read the handoff for sample at {run-worktree}/.fv/f4/p/data/session-handoffs/sample-NyAfuN.md.
+
+Claude session 61bc9cdd-c85e-4248-af65-f8122850feca
+BRIEF HANDOFF
+Read the handoff for follow-on at {run-worktree}/.fv/f4/p/data/session-handoffs/follow-on-efWTSb.md.
+
+Compaction hook CLI from the same fresh owner, after staging away its startup completion record.
+$ Claude w3:p1 local Bash | printf '%s' '{"source":"compact"}' | bin/fm-sessionstart-run.sh
+BRIEF HANDOFF
+Read the handoff for sample at {run-worktree}/.fv/f4/p/data/session-handoffs/sample-NyAfuN.md.

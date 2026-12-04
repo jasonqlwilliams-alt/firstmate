@@ -1,0 +1,81 @@
+$ git init -q -b main
+
+[exit 0]
+$ git add .
+
+[exit 0]
+$ git -c 'user.name=Local Verification' -c user.email=local@example.invalid commit -qm 'Disposable test checkout'
+
+[exit 0]
+$ ~/.local/bin/claude --version
+2.1.337 (Claude Code)
+[exit 0]
+$ ~/.local/bin/herdr --version --session default
+herdr 0.9.5
+[exit 0]
+$ ~/.local/bin/herdr integration install claude --session default
+installed claude integration hook to {run-worktree}/.fv/f1/h/.claude/hooks/herdr-agent-state.sh
+ensured claude settings at {run-worktree}/.fv/f1/h/.claude/settings.json
+[exit 0]
+Herdr attached to an actively drained 146 × 42 PTY.
+$ ~/.local/bin/herdr pane run w2:p1 'exec env FM_HOME={run-worktree}/.fv/f1/p {run-worktree}/.fv/f1/b/claude --dangerously-skip-permissions --session-id 8e4a9952-dd99-4faa-b70a-0b647b246e9e' --session default
+
+[exit 0]
+Verified Herdr accepted Claude launch
+Claude proposed importing the enclosing checkout instructions. Selected No.
+Claude proposed importing the enclosing checkout instructions. Selected No.
+Claude proposed importing the enclosing checkout instructions. Selected No.
+$ bin/fm-primary-start.sh ready (following startup)
+supervision_reason=stale-beacon
+agent_detected=true
+primary_initialized=true
+recovery_ready=true
+supervision_healthy=false
+home={run-worktree}/.fv/f1/p
+session=default
+workspace=w2
+tab=w2:t1
+pane=w2:p1
+[exit 0]
+$ bin/fm-primary-start.sh start --home {run-worktree}/.fv/f1/p --backend herdr --session default --harness claude
+supervision_reason=stale-beacon
+agent_detected=true
+primary_initialized=true
+recovery_ready=true
+supervision_healthy=false
+home={run-worktree}/.fv/f1/p
+session=default
+workspace=w2
+tab=w2:t1
+pane=w2:p1
+[exit 0]
+Verified flag-off start recognizes the existing Claude primary
+$ Claude w2:p1 local Bash | bin/fm-primary-start.sh prepare-fresh --home {run-worktree}/.fv/f1/p --brief sample --checkpoint data/checkpoint.json
+default-off FAILED | Timed out waiting for local Bash result in w2:p1
+Traceback (most recent call last):
+  File "{run-worktree}/.fv/drive.py", line 237, in report
+    try: fn()
+         ~~^^
+  File "{run-worktree}/.fv/drive.py", line 296, in observe_default
+    rc,out=bash_in(base_pane,prep_command("sample"))
+           ~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.fv/drive.py", line 136, in bash_in
+    wait_for(result.is_file,f"local Bash result in {pane}",limit)
+    ~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.fv/drive.py", line 31, in wait_for
+    raise AssertionError(f"Timed out waiting for {desc}")
+AssertionError: Timed out waiting for local Bash result in w2:p1
+
+$ ~/.local/bin/herdr server stop --session default
+
+[exit 0]
+Disposable terminal server stop returned 0
+Herdr frontend exit 1
+Reaped disposable child 3352407 | status 0
+Reaped disposable child 3359954 | status 32768
+Reaped disposable child 3360093 | status 65280
+Reaped disposable child 3361215 | status 0
+Reaped disposable child 3361962 | status 0
+Reaped disposable child 3352504 | status 0
+Herdr frontend exit 1
+No disposable process children remain.

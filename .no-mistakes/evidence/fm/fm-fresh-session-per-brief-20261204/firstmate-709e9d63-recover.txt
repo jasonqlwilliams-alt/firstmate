@@ -1,0 +1,45 @@
+$ git init -q -b main
+
+[exit 0]
+$ git add .
+
+[exit 0]
+$ git -c 'user.name=Local Verification' -c user.email=local@example.invalid commit -qm 'Disposable test checkout'
+
+[exit 0]
+$ ~/.local/bin/claude --version
+2.1.337 (Claude Code)
+[exit 0]
+$ ~/.local/bin/herdr --version --session default
+herdr 0.9.5
+[exit 0]
+$ ~/.local/bin/herdr integration install claude --session default
+installed claude integration hook to {run-worktree}/.fv/recover/h/.claude/hooks/herdr-agent-state.sh
+ensured claude settings at {run-worktree}/.fv/recover/h/.claude/settings.json
+[exit 0]
+Herdr attached to an actively drained 146 × 42 PTY.
+default-off FAILED | {"error":{"code":"server_unavailable","message":"request handling failed: receiving on a closed channel"},"id":"cli:workspace:create"}
+
+Traceback (most recent call last):
+  File "{run-worktree}/.fv/drive.py", line 228, in report
+    try: fn()
+         ~~^^
+  File "{run-worktree}/.fv/drive.py", line 282, in observe_default
+    base_pane=run_claude(["--session-id",baseid])
+  File "{run-worktree}/.fv/drive.py", line 172, in run_claude
+    obj=hj("workspace","create","--cwd",str(P),"--label","probe","--no-focus")
+  File "{run-worktree}/.fv/drive.py", line 95, in hj
+    if rc: raise ValueError(out)
+           ^^^^^^^^^^^^^^^^^^^^^
+ValueError: {"error":{"code":"server_unavailable","message":"request handling failed: receiving on a closed channel"},"id":"cli:workspace:create"}
+
+
+$ ~/.local/bin/herdr server stop --session default
+server is not running or cannot be reached at {run-worktree}/.fv/recover/h/c/herdr/herdr.sock: No such file or directory (os error 2)
+[exit 1]
+Disposable terminal server stop returned 1
+Herdr frontend exit -15
+Reaped disposable child 3153094 | status 0
+Reaped disposable child 3153163 | status 256
+Herdr frontend exit -15
+No disposable process children remain.

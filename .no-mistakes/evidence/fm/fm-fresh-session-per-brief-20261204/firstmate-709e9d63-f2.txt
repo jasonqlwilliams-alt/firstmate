@@ -1,0 +1,124 @@
+$ git init -q -b main
+
+[exit 0]
+$ git add .
+
+[exit 0]
+$ git -c 'user.name=Local Verification' -c user.email=local@example.invalid commit -qm 'Disposable test checkout'
+
+[exit 0]
+$ ~/.local/bin/claude --version
+2.1.337 (Claude Code)
+[exit 0]
+$ ~/.local/bin/herdr --version --session default
+herdr 0.9.5
+[exit 0]
+$ ~/.local/bin/herdr integration install claude --session default
+installed claude integration hook to {run-worktree}/.fv/f2/h/.claude/hooks/herdr-agent-state.sh
+ensured claude settings at {run-worktree}/.fv/f2/h/.claude/settings.json
+[exit 0]
+Herdr attached to an actively drained 146 × 42 PTY.
+$ ~/.local/bin/herdr pane run w2:p1 'exec env FM_HOME={run-worktree}/.fv/f2/p {run-worktree}/.fv/f2/b/claude --dangerously-skip-permissions --session-id 57ad1b44-dc6a-4a96-a7b9-ea45beead12a' --session default
+
+[exit 0]
+Verified Herdr accepted Claude launch
+Claude proposed importing the enclosing checkout instructions. Selected No.
+Claude proposed importing the enclosing checkout instructions. Selected No.
+$ bin/fm-primary-start.sh ready (following startup)
+supervision_reason=stale-beacon
+agent_detected=true
+primary_initialized=true
+recovery_ready=true
+supervision_healthy=false
+home={run-worktree}/.fv/f2/p
+session=default
+workspace=w2
+tab=w2:t1
+pane=w2:p1
+[exit 0]
+$ bin/fm-primary-start.sh start --home {run-worktree}/.fv/f2/p --backend herdr --session default --harness claude
+supervision_reason=stale-beacon
+agent_detected=true
+primary_initialized=true
+recovery_ready=true
+supervision_healthy=false
+home={run-worktree}/.fv/f2/p
+session=default
+workspace=w2
+tab=w2:t1
+pane=w2:p1
+[exit 0]
+Verified flag-off start recognizes the existing Claude primary
+$ Claude w2:p1 local Bash | bin/fm-primary-start.sh prepare-fresh --home {run-worktree}/.fv/f2/p --brief sample --checkpoint data/checkpoint.json
+primary-start: fresh-session-per-brief is disabled
+
+BASH_STATUS=2
+
+Verified flag-off preparation refuses and leaves no handoff
+$ bin/fm-primary-start.sh start --home {run-worktree}/.fv/f2/p --backend herdr --session default --harness claude --brief sample
+Loopback Messages API received a Claude request. Native handoff section present in messages: False
+primary-start: fresh-session-per-brief is disabled
+[exit 2]
+Verified flag-off --brief cannot replace the existing owner
+Captured claude-herdr-709e9d63-f2-default.html
+default-off passed
+$ bin/fm-backup-helm.sh arm --backend herdr --target default:w2:p1
+error: quota backup is incompatible with config/fresh-session-per-brief
+[exit 1]
+Verified quota backup arm refuses when fresh brief mode is enabled
+$ bin/fm-primary-start.sh start --home {run-worktree}/.fv/f2/p --backend herdr --session default --harness claude --brief sample
+primary-start: a prepared brief handoff is required. Prepare a new handoff with fm-primary-start.sh prepare-fresh from the current owner, or run fm-primary-start.sh disable-fresh --home <absolute-home> and claude --resume <prior-session-id> to recover the prior session.
+[exit 2]
+Verified fresh start without a checkpoint refuses
+$ Claude w2:p1 local Bash | bin/fm-primary-start.sh prepare-fresh --home {run-worktree}/.fv/f2/p --brief sample --checkpoint data/checkpoint.json
+error: unsafe wake queue at {run-worktree}/.fv/f2/p/state/.wake-queue
+primary-start: cannot publish the handoff note
+
+BASH_STATUS=2
+
+Verified linked foreign queue refused without writing a receipt or touching the target
+$ Claude w2:p1 local Bash | bin/fm-primary-start.sh prepare-fresh --home {run-worktree}/.fv/f2/p --brief sample --checkpoint data/checkpoint.json
+Loopback Messages API received a Claude request. Native handoff section present in messages: False
+Loopback Messages API received a Claude request. Native handoff section present in messages: False
+Loopback Messages API received a Claude request. Native handoff section present in messages: False
+Loopback Messages API received a Claude request. Native handoff section present in messages: False
+Loopback Messages API received a Claude request. Native handoff section present in messages: False
+Loopback Messages API received a Claude request. Native handoff section present in messages: False
+Loopback Messages API received a Claude request. Native handoff section present in messages: False
+Loopback Messages API received a Claude request. Native handoff section present in messages: False
+Loopback Messages API received a Claude request. Native handoff section present in messages: False
+Loopback Messages API received a Claude request. Native handoff section present in messages: False
+Loopback Messages API received a Claude request. Native handoff section present in messages: False
+Loopback Messages API received a Claude request. Native handoff section present in messages: False
+Loopback Messages API received a Claude request. Native handoff section present in messages: False
+Loopback Messages API received a Claude request. Native handoff section present in messages: False
+Loopback Messages API received a Claude request. Native handoff section present in messages: False
+handoff-and-guards FAILED | Timed out waiting for local Bash result in w2:p1
+Traceback (most recent call last):
+  File "{run-worktree}/.fv/drive.py", line 237, in report
+    time.sleep(.6)
+         ^^^^
+  File "{run-worktree}/.fv/drive.py", line 333, in snapshot
+    rc,out=bash_in(base_pane,prep_command("sample"))
+     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.fv/drive.py", line 312, in prepare
+    write(state("sample.status"),"needs-decision [key=sample-review]: review the result\nprogress: unrelated status detail\n")
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.fv/drive.py", line 136, in bash_in
+    try:
+  File "{run-worktree}/.fv/drive.py", line 31, in wait_for
+    raise AssertionError(f"Timed out waiting for {desc}")
+AssertionError: Timed out waiting for local Bash result in w2:p1
+
+$ ~/.local/bin/herdr server stop --session default
+
+[exit 0]
+Disposable terminal server stop returned 0
+Herdr frontend exit 1
+Reaped disposable child 3403428 | status 0
+Reaped disposable child 3407926 | status 32768
+Reaped disposable child 3407978 | status 65280
+Reaped disposable child 3408673 | status 0
+Reaped disposable child 3403544 | status 0
+Herdr frontend exit 1
+No disposable process children remain.

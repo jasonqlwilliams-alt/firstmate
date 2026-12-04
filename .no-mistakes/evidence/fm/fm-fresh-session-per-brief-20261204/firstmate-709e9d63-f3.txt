@@ -1,0 +1,355 @@
+$ git init -q -b main
+
+[exit 0]
+$ git add .
+
+[exit 0]
+$ git -c 'user.name=Local Verification' -c user.email=local@example.invalid commit -qm 'Disposable test checkout'
+
+[exit 0]
+$ ~/.local/bin/claude --version
+2.1.337 (Claude Code)
+[exit 0]
+$ ~/.local/bin/herdr --version --session default
+herdr 0.9.5
+[exit 0]
+$ ~/.local/bin/herdr integration install claude --session default
+installed claude integration hook to {run-worktree}/.fv/f3/h/.claude/hooks/herdr-agent-state.sh
+ensured claude settings at {run-worktree}/.fv/f3/h/.claude/settings.json
+[exit 0]
+Herdr attached to an actively drained 146 × 42 PTY.
+$ ~/.local/bin/herdr pane run w2:p1 'exec env FM_HOME={run-worktree}/.fv/f3/p {run-worktree}/.fv/f3/b/claude --dangerously-skip-permissions --session-id 97698b65-2141-41a5-83e1-81e67f2f8eb3' --session default
+
+[exit 0]
+Verified Herdr accepted Claude launch
+Claude proposed importing the enclosing checkout instructions. Selected No.
+Claude proposed importing the enclosing checkout instructions. Selected No.
+$ bin/fm-primary-start.sh ready (following startup)
+supervision_reason=stale-beacon
+agent_detected=true
+primary_initialized=true
+recovery_ready=true
+supervision_healthy=false
+home={run-worktree}/.fv/f3/p
+session=default
+workspace=w2
+tab=w2:t1
+pane=w2:p1
+[exit 0]
+$ bin/fm-primary-start.sh start --home {run-worktree}/.fv/f3/p --backend herdr --session default --harness claude
+supervision_reason=stale-beacon
+agent_detected=true
+primary_initialized=true
+recovery_ready=true
+supervision_healthy=false
+home={run-worktree}/.fv/f3/p
+session=default
+workspace=w2
+tab=w2:t1
+pane=w2:p1
+[exit 0]
+Verified flag-off start recognizes the existing Claude primary
+$ Claude w2:p1 local Bash | bin/fm-primary-start.sh prepare-fresh --home {run-worktree}/.fv/f3/p --brief sample --checkpoint data/checkpoint.json
+primary-start: fresh-session-per-brief is disabled
+
+BASH_STATUS=2
+
+Verified flag-off preparation refuses and leaves no handoff
+$ bin/fm-primary-start.sh start --home {run-worktree}/.fv/f3/p --backend herdr --session default --harness claude --brief sample
+Loopback Messages API received a Claude request. Native handoff section present in messages: False
+primary-start: fresh-session-per-brief is disabled
+[exit 2]
+Verified flag-off --brief cannot replace the existing owner
+Captured claude-herdr-709e9d63-f3-default.html
+default-off passed
+$ bin/fm-backup-helm.sh arm --backend herdr --target default:w2:p1
+error: quota backup is incompatible with config/fresh-session-per-brief
+[exit 1]
+Verified quota backup arm refuses when fresh brief mode is enabled
+$ bin/fm-primary-start.sh start --home {run-worktree}/.fv/f3/p --backend herdr --session default --harness claude --brief sample
+primary-start: a prepared brief handoff is required. Prepare a new handoff with fm-primary-start.sh prepare-fresh from the current owner, or run fm-primary-start.sh disable-fresh --home <absolute-home> and claude --resume <prior-session-id> to recover the prior session.
+[exit 2]
+Verified fresh start without a checkpoint refuses
+$ Claude w2:p1 local Bash | bin/fm-primary-start.sh prepare-fresh --home {run-worktree}/.fv/f3/p --brief sample --checkpoint data/checkpoint.json
+Loopback Messages API received a Claude request. Native handoff section present in messages: False
+Loopback Messages API received a Claude request. Native handoff section present in messages: False
+Loopback Messages API received a Claude request. Native handoff section present in messages: False
+Loopback Messages API received a Claude request. Native handoff section present in messages: False
+Loopback Messages API received a Claude request. Native handoff section present in messages: False
+Loopback Messages API received a Claude request. Native handoff section present in messages: False
+Loopback Messages API received a Claude request. Native handoff section present in messages: False
+Loopback Messages API received a Claude request. Native handoff section present in messages: False
+Loopback Messages API received a Claude request. Native handoff section present in messages: False
+error: unsafe wake queue at {run-worktree}/.fv/f3/p/state/.wake-queue
+primary-start: cannot publish the handoff note
+
+BASH_STATUS=2
+
+Verified linked foreign queue refused without writing a receipt or touching the target
+$ Claude w2:p1 local Bash | bin/fm-primary-start.sh prepare-fresh --home {run-worktree}/.fv/f3/p --brief sample --checkpoint data/checkpoint.json
+Loopback Messages API received a Claude request. Native handoff section present in messages: False
+Loopback Messages API received a Claude request. Native handoff section present in messages: False
+Loopback Messages API received a Claude request. Native handoff section present in messages: False
+Loopback Messages API received a Claude request. Native handoff section present in messages: False
+Loopback Messages API received a Claude request. Native handoff section present in messages: False
+Loopback Messages API received a Claude request. Native handoff section present in messages: False
+Loopback Messages API received a Claude request. Native handoff section present in messages: False
+Loopback Messages API received a Claude request. Native handoff section present in messages: False
+Loopback Messages API received a Claude request. Native handoff section present in messages: False
+handoff_note={run-worktree}/.fv/f3/p/data/session-handoffs/sample-xUUo7r.md
+
+BASH_STATUS=0
+
+Verified prepare publishes a handoff file
+Verified handoff contains Brief handoff: sample
+Verified handoff contains Captured at 
+Verified handoff contains Coordinate delivery of sample artifact
+Verified handoff contains Worker review received
+Verified handoff contains Read the existing review before steering
+Verified handoff contains data/sample/report.md
+Verified handoff contains Wait for approval before merging
+Verified handoff contains 2026-12-04T01:02:03Z Keep rollout gated
+Verified handoff contains Hold owner: captain. Reason: rollout approval
+Verified handoff contains Hold owner: external. Reason: Vendor team must confirm
+Verified handoff contains Hold owner: unspecified. Reason: Schedule a window
+Verified handoff contains herdr default:w2:p1
+Verified handoff contains review the result
+Verified handoff contains 1796423559	450	signal	sample	local synthetic wake requiring acknowledgement
+Verified handoff excludes unrelated backlog, private metadata, routine events and foreign queue
+Verified preparation preserved the pending wake
+Verified handoff is private (0600)
+$ bin/fm-primary-start.sh start --home {run-worktree}/.fv/f3/p --backend herdr --session default --harness claude --brief sample
+primary-start: the outgoing Claude still holds the lock; exit it normally before starting the brief
+[exit 2]
+Verified start refuses while the outgoing owner is live
+handoff-and-guards passed
+$ Claude w2:p1 /exit
+Verified retiring predecessor leaves the original lock until takeover
+$ bin/fm-primary-start.sh start --home {run-worktree}/.fv/f3/p --backend herdr --session default --harness claude --brief different
+primary-start: pending handoff requires --brief sample
+[exit 2]
+Verified wrong brief ID cannot submit a launch
+$ bin/fm-primary-start.sh start --home {run-worktree}/.fv/f3/p --backend herdr --session default --harness claude --brief sample
+Loopback Messages API received a Claude request. Native handoff section present in messages: False
+Loopback Messages API received a Claude request. Native handoff section present in messages: True
+recovery_reason=current locked startup generation is incomplete
+supervision_reason=stale-beacon
+agent_detected=true
+primary_initialized=true
+recovery_ready=false
+supervision_healthy=false
+home={run-worktree}/.fv/f3/p
+session=default
+workspace=w3
+tab=w3:t1
+pane=w3:p1
+[exit 0]
+Verified fresh start reports launch success and persists a launched receipt
+$ bin/fm-primary-start.sh ready (following startup)
+supervision_reason=stale-beacon
+agent_detected=true
+primary_initialized=true
+recovery_ready=true
+supervision_healthy=false
+home={run-worktree}/.fv/f3/p
+session=default
+workspace=w3
+tab=w3:t1
+pane=w3:p1
+[exit 0]
+Verified startup writes a new live lock PID
+Verified lock sidecar start token matches the kernel identity of the new Claude
+Verified actual successor Claude argv opens a fresh conversation
+Successor sample owns PID 3627068 with 3627068
+start=proc:28098946 in w3:p1.
+Captured claude-herdr-709e9d63-f3-sample.html
+$ bin/fm-primary-start.sh start --home {run-worktree}/.fv/f3/p --backend herdr --session default --harness claude
+Loopback Messages API received a Claude request. Native handoff section present in messages: True
+supervision_reason=stale-beacon
+agent_detected=true
+primary_initialized=true
+recovery_ready=true
+supervision_healthy=false
+home={run-worktree}/.fv/f3/p
+session=default
+workspace=w3
+tab=w3:t1
+pane=w3:p1
+[exit 0]
+Verified start retry reuses the same primary
+fresh-native-start passed
+Verified startup presents the synthetic wake and preserves durable delivery until explicit acknowledgement
+$ Claude w3:p1 local Bash | bin/fm-wake-drain.sh > data/presented; cat data/presented; args=$(sed -n 's/^WAKE_ACK_REQUIRED: after handling completes run bin\/fm-wake-drain.sh //p' data/presented | tail -1); test -n "$args" && bin/fm-wake-drain.sh $args
+Loopback Messages API received a Claude request. Native handoff section present in messages: True
+Loopback Messages API received a Claude request. Native handoff section present in messages: True
+Loopback Messages API received a Claude request. Native handoff section present in messages: True
+Loopback Messages API received a Claude request. Native handoff section present in messages: True
+Loopback Messages API received a Claude request. Native handoff section present in messages: True
+Loopback Messages API received a Claude request. Native handoff section present in messages: True
+Loopback Messages API received a Claude request. Native handoff section present in messages: True
+Loopback Messages API received a Claude request. Native handoff section present in messages: True
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 450 --recovery-generation 3535599.1796423566.okGOr1
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+1796423559	450	signal	sample	local synthetic wake requiring acknowledgement
+1796423616	2	check	startup-network	check: startup-network: deferred startup network checks finished (done); read them with {run-worktree}/.fv/f3/p/bin/fm-startup-network.sh report
+OPEN DECISIONS (still open, folded from the durable status logs - not just the latest line):
+sample [key=sample-review] needs-decision: review the result
+OPEN DECISIONS: close one by answering it: bin/fm-send.sh <task> --resolve-key <key> '<answer>'
+
+BASH_STATUS=1
+
+wake-continuity FAILED | successor presents existing inbox wake and clears it only after generation-bound acknowledgement
+Traceback (most recent call last):
+  File "{run-worktree}/.fv/drive.py", line 241, in report
+    try: fn()
+         ~~^^
+  File "{run-worktree}/.fv/drive.py", line 380, in continuity
+    check(rc==0 and "local synthetic wake requiring acknowledgement" in out and wake_line not in read(state(".wake-queue")),"successor presents existing inbox wake and clears it only after generation-bound acknowledgement")
+    ~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.fv/drive.py", line 23, in check
+    if not condition: raise AssertionError(description)
+                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: successor presents existing inbox wake and clears it only after generation-bound acknowledgement
+
+$ ~/.local/bin/herdr pane run w4:p1 'exec env FM_HOME={run-worktree}/.fv/f3/p {run-worktree}/.fv/f3/b/claude --dangerously-skip-permissions --session-id 0b2d1fdb-161f-4f52-88fc-84f73b93866b' --session default
+
+[exit 0]
+Verified Herdr accepted Claude launch
+$ Claude w4:p1 local Bash | FM_FRESH_SESSION_NOTE={run-worktree}/.fv/f3/p/data/session-handoffs/sample-xUUo7r.md bin/fm-lock.sh
+Loopback Messages API received a Claude request. Native handoff section present in messages: True
+error: another live firstmate session holds the lock (pid 3627068); operate read-only until resolved
+
+BASH_STATUS=1
+
+Verified rival could not acquire the current Claude owner's lock even with the handoff path
+$ Claude w4:p1 local Bash | printf '%s' '{"session_id":"synthetic-probe","stop_hook_active":false}' | bin/fm-turnend-guard.sh --claude; echo guard=$?; printf '%s' '{"session_id":"synthetic-probe","stop_hook_active":false}' | bin/fm-claude-stop-autoarm.sh; echo autoarm=$?
+Loopback Messages API received a Claude request. Native handoff section present in messages: False
+Loopback Messages API received a Claude request. Native handoff section present in messages: True
+Loopback Messages API received a Claude request. Native handoff section present in messages: True
+Loopback Messages API received a Claude request. Native handoff section present in messages: True
+Loopback Messages API received a Claude request. Native handoff section present in messages: True
+Loopback Messages API received a Claude request. Native handoff section present in messages: True
+
+ ▐▛███▛█   Claude Code v2.1.337
+▝▜██████▀  Opus 5.5 · API Usage Billing
+ ▝▝   ▝▝   {run-worktree}/.fv/f3/p
+
+
+! { FM_FRESH_SESSION_NOTE={run-worktree}/.fv/f3/p/data/ses
+  sion-handoffs/sample-xUUo7r.md bin/fm-lock.sh; } >
+  {run-worktree}/.fv/f3/result-02ae9f7d14.tmp 2>&1; r=$?;
+  printf '\nBASH_STATUS=%s\n' "$r" >>
+  {run-worktree}/.fv/f3/result-02ae9f7d14.tmp; mv
+  {run-worktree}/.fv/f3/result-02ae9f7d14.tmp
+  {run-worktree}/.fv/f3/result-02ae9f7d14; cat
+  {run-worktree}/.fv/f3/result-02ae9f7d14
+  ⎿  error: another live firstmate session holds the lock (pid 3627068); operate read-only until resolved
+
+     BASH_STATUS=1
+
+● Local validation endpoint received this Claude turn.
+
+✻ Brewed for 1s · done 2:33 PM
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+! [Pasted text #1 +1 lines]
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ! for shell mode
+
+two-session-stop FAILED | Timed out waiting for local Bash result in w4:p1
+Traceback (most recent call last):
+  File "{run-worktree}/.fv/drive.py", line 241, in report
+    pump=threading.Thread(target=drain); pump.start()
+         ^^^^
+  File "{run-worktree}/.fv/drive.py", line 394, in guard
+    tmp=RUN/"original-completion"
+               ^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.fv/drive.py", line 137, in bash_in
+    keys(pane,"Ctrl+u")
+        ^^^^^^^^^^^^^^^
+  File "{run-worktree}/.fv/drive.py", line 31, in wait_for
+    raise AssertionError(f"Timed out waiting for {desc}")
+AssertionError: Timed out waiting for local Bash result in w4:p1
+
+$ Claude w3:p1 local Bash | bin/fm-primary-start.sh prepare-fresh --home {run-worktree}/.fv/f3/p --brief follow-on --checkpoint data/checkpoint.json
+handoff_note={run-worktree}/.fv/f3/p/data/session-handoffs/follow-on-9GUbHs.md
+
+BASH_STATUS=0
+
+Verified prepare publishes a handoff file
+$ Claude w3:p1 /exit
+Loopback Messages API received a Claude request. Native handoff section present in messages: True
+Verified retiring predecessor leaves the original lock until takeover
+$ bin/fm-primary-start.sh start --home {run-worktree}/.fv/f3/p --backend herdr --session default --harness claude --brief different
+primary-start: pending handoff requires --brief follow-on
+[exit 2]
+Verified wrong brief ID cannot submit a launch
+$ bin/fm-primary-start.sh start --home {run-worktree}/.fv/f3/p --backend herdr --session default --harness claude --brief follow-on
+Loopback Messages API received a Claude request. Native handoff section present in messages: False
+Loopback Messages API received a Claude request. Native handoff section present in messages: True
+agent_detected=true
+primary_initialized=true
+recovery_ready=true
+supervision_healthy=true
+home={run-worktree}/.fv/f3/p
+session=default
+workspace=w5
+tab=w5:t1
+pane=w5:p1
+[exit 0]
+Verified fresh start reports launch success and persists a launched receipt
+Loopback Messages API received a Claude request. Native handoff section present in messages: True
+$ bin/fm-primary-start.sh ready (following startup)
+agent_detected=true
+primary_initialized=true
+recovery_ready=true
+supervision_healthy=true
+home={run-worktree}/.fv/f3/p
+session=default
+workspace=w5
+tab=w5:t1
+pane=w5:p1
+[exit 0]
+Verified startup writes a new live lock PID
+Verified lock sidecar start token matches the kernel identity of the new Claude
+Verified actual successor Claude argv opens a fresh conversation
+Successor follow-on owns PID 3776045 with 3776045
+start=proc:28106329 in w5:p1.
+Captured claude-herdr-709e9d63-f3-follow-on.html
+Verified next brief has a new note while the earlier handoff stays intact
+next-brief passed
+$ ~/.local/bin/herdr server stop --session default
+
+[exit 0]
+Disposable terminal server stop returned 0
+Herdr frontend exit 1
+Reaped disposable child 3523776 | status 0
+Reaped disposable child 3529188 | status 32768
+Reaped disposable child 3529263 | status 65280
+Reaped disposable child 3531101 | status 0
+Reaped disposable child 3619863 | status 15
+Reaped disposable child 3633653 | status 0
+Reaped disposable child 3786199 | status 0
+Reaped disposable child 3787666 | status 0
+Reaped disposable child 3523912 | status 0
+Reaped disposable child 3804979 | status 15
+Reaped disposable child 3804976 | status 15
+Reaped disposable child 3804983 | status 15
+Herdr frontend exit 1
+No disposable process children remain.
