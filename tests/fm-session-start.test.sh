@@ -1037,6 +1037,20 @@ EOF
 
   out=$(FM_FRESH_SESSION_NOTE="$note" run_named_harness_session_start claude "$home" "$root" "$fakebin:$BASE_PATH" --reemit --source compact)
   assert_not_contains "$out" "$note" 'compaction reintroduced the initial handoff pointer'
+
+  # A compact hook must finish an interrupted startup without repeating its brief handoff.
+  mkdir "$root/bin"
+  printf '# Firstmate fixture\n' > "$root/AGENTS.md"
+  [ -f "$home/state/.session-start-complete" ] || fail 'fixture startup did not record completion'
+  rm "$home/state/.session-start-complete" || fail 'could not simulate an interrupted startup'
+  out=$(env -u CLAUDECODE -u PI_CODING_AGENT -u FM_PI_HARNESS -u GROK_AGENT \
+    FM_FAKE_HARNESS=claude FM_FAKE_HARNESS_PID="$SESSION_START_TEST_HARNESS_PID" \
+    FM_HOME="$home" FM_ROOT_OVERRIDE="$root" FM_FRESH_SESSION_NOTE="$note" PATH="$fakebin:$BASE_PATH" \
+    "$ROOT/bin/fm-sessionstart-run.sh" <<< '{"source":"compact"}') || fail 'compact hook failed'
+  [ -f "$home/state/.session-start-complete" ] || fail 'compact hook did not finish the interrupted startup'
+  FM_HOME="$home" FM_ROOT_OVERRIDE="$root" PATH="$fakebin:$BASE_PATH" \
+    "$ROOT/bin/fm-startup-network.sh" wait 30 >/dev/null || fail 'compact startup network fixture did not finish'
+  assert_not_contains "$out" "$note" 'compaction replayed the handoff while finishing interrupted startup'
   pass 'fresh brief startup points only the bound lock owner at the handoff note'
 }
 
