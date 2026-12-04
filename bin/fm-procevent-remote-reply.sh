@@ -65,8 +65,19 @@
 # Ingest holds the per-mate lock and marks the batch pending before publishing
 # any of its status lines. It clears the marker after applying the batch and
 # committing the cursor, so the restart pass cannot act on a partial batch.
-# A matching ingestion receipt lets `handle` finish an interrupted local
-# commit without replaying the status lines or fetching their documents again.
+# Under the ingest lock, `handle` checks the cursor against a matching local
+# receipt. It can finish the commit offline without replaying status lines or
+# fetching documents again.
+# A receipt from a release that predates pending markers can advance the cursor
+# when its offset and prefix digest match the batch start and no marker exists.
+# A competing marker or a cursor inside the batch blocks that recovery and
+# leaves the capture unacknowledged even if another operation re-arms the
+# source. The handler clears only the batch's own marker.
+# At the exact end offset, the handler preserves the cursor and requires a
+# matching prefix digest before acknowledging the capture. If the cursor is
+# past the end and the batch owns no marker, the handler preserves the cursor
+# and acknowledges the capture without verifying the prefix at the batch end.
+# This can acknowledge an old batch after a longer tail replacement commits.
 #
 # Replay repairs a partial record by truncating the parent's live status log in
 # place, so readers already past the fragment can miss the replayed record and a
@@ -78,6 +89,10 @@
 # the uncommitted cursor can capture an overlapping batch that ingestion
 # rejects, and its wake can remain unacknowledged after the cursor advances
 # past the capture's end.
+# If the remote log replaces its uncommitted tail before an offline retry of a
+# legacy receipt, the handler can commit the old batch, re-arm, and acknowledge
+# the capture, and the next poll that reaches the remote can report
+# `prefix-changed` and disarm the source.
 # Forcing retirement of the reply source alone while an incomplete batch
 # blocks restart can stall a re-armed source until teardown confirms the
 # second mate has retired.
@@ -380,13 +395,15 @@ ingest_cursor_at() { # <offset> <hash>
   [ "$CURSOR_OFFSET" -eq "$1" ] && [ "$CURSOR_HASH" = "$2" ]
 }
 
-commit_ingest() { # <id> <pending> <from-offset> <from-hash> <to-offset> <to-hash>
-  local id=$1 pending=$2 from=$3 from_hash=$4 to=$5 to_hash=$6
+commit_ingest() { # <id> <from-offset> <from-hash> <to-offset> <to-hash> [owned-pending-marker]
+  local id=$1 from=$2 from_hash=$3 to=$4 to_hash=$5 pending=${6:-}
   if ! ingest_cursor_at "$to" "$to_hash"; then
     ingest_cursor_at "$from" "$from_hash" || die "result does not continue the current cursor for $id"
     write_cursor "$id" "$to" "$to_hash" || die "cannot commit remote reply cursor"
   fi
-  rm -f -- "$pending" || die "cannot clear pending remote reply ingest for $id"
+  if [ -n "$pending" ]; then
+    rm -f -- "$pending" || die "cannot clear pending remote reply ingest for $id"
+  fi
 }
 
 cmd_ingest() (
@@ -496,23 +513,29 @@ cmd_ingest() (
     write_ingest_receipt "$id" "$seq" "$result" \
       || die "cannot commit remote reply ingestion receipt"
   fi
-  commit_ingest "$id" "$pending" "$from" "$from_hash" "$to" "$to_hash"
+  commit_ingest "$id" "$from" "$from_hash" "$to" "$to_hash" "$pending"
   printf 'ingested: %s appended=%s offset=%s\n' "$id" "$appended" "$to"
 )
 
 finish_receipted_ingest() ( # <id> <result>
   local id=$1 result=$2 lock pending from from_hash to to_hash
+  from=$(result_field "$result" from_offset) || die "result start offset is ambiguous"
+  from_hash=$(result_field "$result" from_prefix_sha256) || die "result start hash is ambiguous"
   to=$(result_field "$result" to_offset) || die "result end offset is ambiguous"
   to_hash=$(result_field "$result" to_prefix_sha256) || die "result end hash is ambiguous"
   lock=$(secondmate_reply_ingest_lock_path "$STATE" "$id")
   fm_lock_acquire_wait "$lock" || die "cannot lock remote reply ingest for $id"
   trap 'fm_lock_release "$lock"' EXIT
+  read_cursor "$id"
   pending=$(secondmate_reply_ingest_pending_path "$STATE" "$id")
   if [ "$(readlink "$pending" 2>/dev/null)" = "$to:$to_hash" ]; then
-    from=$(result_field "$result" from_offset) || die "result start offset is ambiguous"
-    from_hash=$(result_field "$result" from_prefix_sha256) || die "result start hash is ambiguous"
-    read_cursor "$id"
-    commit_ingest "$id" "$pending" "$from" "$from_hash" "$to" "$to_hash"
+    commit_ingest "$id" "$from" "$from_hash" "$to" "$to_hash" "$pending"
+  elif [ "$CURSOR_OFFSET" -eq "$to" ]; then
+    ingest_cursor_at "$to" "$to_hash" || die "result does not match the current cursor for $id"
+  elif [ "$CURSOR_OFFSET" -lt "$to" ]; then
+    [ ! -e "$pending" ] && [ ! -L "$pending" ] \
+      || die "another remote reply delta is incomplete for $id"
+    commit_ingest "$id" "$from" "$from_hash" "$to" "$to_hash"
   fi
   printf 'ingested: %s appended=0 offset=%s\n' "$id" "$to"
 )
