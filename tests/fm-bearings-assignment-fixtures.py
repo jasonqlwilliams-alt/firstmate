@@ -242,6 +242,8 @@ class PublisherTests(unittest.TestCase):
         with self.assertRaises(Unavailable):
             host.preview()
         host.enablement_file.write_bytes(binding)
+        role = "another"
+        host.choices[0]["agent"] = role
         request = host.preview()["request"]
         draft = host.display(request)
         self.assertEqual(host.packets(), [])
@@ -258,10 +260,14 @@ class PublisherTests(unittest.TestCase):
         result = host.publish(request)
         self.assertEqual(result["message"], "Published to Packet Router")
         self.assertEqual(result["receipt"]["draft_digest"], request)
-        self.assertEqual(host.packets()[0].read_bytes().split(b"\n---\n\n", 1)[1],
-                         (draft["note"] + "\n").encode())
+        packet = host.packets()[0].read_bytes()
+        headers, body = packet.removeprefix(b"---\n").split(b"\n---\n\n", 1)
+        fields = dict(line.split(": ", 1) for line in headers.decode().splitlines())
+        self.assertEqual(json.loads(fields["role_target"]), role)
+        self.assertEqual(json.loads(fields["ask_of"]), role)
+        self.assertEqual(body, (draft["note"] + "\n").encode())
         self.assertEqual(result["receipt"]["packet_digest"],
-                         hashlib.sha256(host.packets()[0].read_bytes()).hexdigest())
+                         hashlib.sha256(packet).hexdigest())
         with sqlite3.connect(host.publisher.ledger) as ledger:
             record = json.loads(ledger.execute("SELECT decision FROM requests").fetchone()[0])
         self.assertEqual(record["principal"], "authenticated-operator")
@@ -896,25 +902,37 @@ def isolated_principal_regression(directory):
     directory.chmod(0o711)
     request = host.preview()["request"]
     endpoint = SupervisorEndpoint(host.publisher, SURFACE, host.origin, supervisor_uid=1)
+    publisher_uid = 2
     config = Path(host.origin) / "config"
     config.mkdir(parents=True)
     config.parent.chmod(0o755)
     config.chmod(0o755)
+    host.capture_inbox.mkdir(parents=True)
+    host.capture_inbox.parent.chmod(0o755)
+    host.capture_inbox.chmod(0o755)
     manifest = config / "bearings-assignment-endpoint.json"
-    manifest.write_bytes(encode({
+    record = {
         "schema": "fm-bearings-assignment-endpoint.v1", "origin": host.origin,
-        "socket": str(directory / "supervisor.sock"), "uid": 2,
-    }))
+        "socket": str(directory / "supervisor.sock"), "uid": publisher_uid,
+    }
+    manifest.write_bytes(encode(record))
     manifest.chmod(0o644)
     client_script = directory / "assignment-client.py"
     shutil.copyfile(ROOT / "bin/fm-bearings-assignment.py", client_script)
     client_script.chmod(0o444)
     os.chdir(directory)
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
-        listener.bind("supervisor.sock")
-        os.chmod("supervisor.sock", 0o666)
-        listener.listen()
-        listener.settimeout(10)
+    with (socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener,
+          socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as publisher_listener):
+        for sock, path, uid in ((listener, "supervisor.sock", 0),
+                                (publisher_listener, "publisher.sock", publisher_uid)):
+            sock.bind(path)
+            os.chmod(path, 0o666)
+            os.setresuid(uid, uid, 0)
+            try:
+                sock.listen()
+            finally:
+                os.setresuid(0, 0, 0)
+            sock.settimeout(10)
         actor = """
 import json, os, socket, subprocess, sys
 origin, request, mode, capture, inbox = sys.argv[1:]
@@ -924,14 +942,16 @@ def call(operation, **payload):
         envelope = {"operation": operation, "origin": origin, **payload}
         client.sendall(json.dumps(envelope).encode() + b"\\n")
         return json.loads(client.makefile().readline())
+def cli(*args):
+    return subprocess.run([sys.executable, "-B", "assignment-client.py", *args],
+                          env={**os.environ, "FM_HOME": origin}, capture_output=True, text=True)
 if mode == "wrong-supervisor":
     reply = call("publish", request=request)
     assert not reply["ok"] and reply["error"] == "the supervisor connection has the wrong principal", reply
     sys.exit(0)
 assert os.geteuid() == 1
 if mode == "wrong-publisher":
-    result = subprocess.run([sys.executable, "-B", "assignment-client.py", "publish", request],
-                            env={**os.environ, "FM_HOME": origin}, capture_output=True, text=True)
+    result = cli("publish", request)
     assert result.returncode == 1 and "the connected publisher has the wrong principal" in result.stderr, result
     assert not result.stdout, result
     sys.exit(0)
@@ -955,12 +975,13 @@ if mode == "forge":
     assert not call("publish", request=request)["ok"]
     assert not call("status", request=request)["ok"]
 else:
-    assert call("publish", request=request)["message"] == "Published to Packet Router"
-    assert call("handled", source="lavish-fixture", sequence=1, digest=capture, inbox=inbox)["message"] == (
-        "Board feedback acknowledged"
-    )
+    published = cli("publish", request)
+    assert published.returncode == 0, published
+    assert json.loads(published.stdout)["message"] == "Published to Packet Router", published
+    handled = cli("handled", "lavish-fixture", "1", capture, inbox)
+    assert handled.returncode == 0 and handled.stdout == "handled\\n", handled
 """
-        def run_model(mode, connections, uid=1):
+        def run_model(listener, mode, connections, uid=1):
             command = ["setpriv", f"--reuid={uid}", f"--regid={uid}", "--clear-groups",
                        sys.executable, "-c", actor, host.origin, request]
             model = subprocess.Popen([*command, mode, host.capture_digest, str(host.capture_inbox)])
@@ -979,17 +1000,19 @@ else:
                     model.kill()
                     model.wait()
 
-        run_model("forge", 4)
+        run_model(listener, "forge", 4)
         assert not host.packets()
         host.decision(request)
-        run_model("wrong-supervisor", 1, uid=0)
+        run_model(listener, "wrong-supervisor", 1, uid=0)
         assert not host.packets() and not host.marker.exists()
-        run_model("wrong-publisher", 1)
+        run_model(listener, "wrong-publisher", 1)
         assert not host.packets() and not host.marker.exists()
-        run_model("publish", 2)
+        record["socket"] = str(directory / "publisher.sock")
+        manifest.write_bytes(encode(record))
+        run_model(publisher_listener, "publish", 2)
     assert len(host.packets()) == 1
     assert host.marker.exists()
-    print("ok - separate principals refuse wrong peers, copied decisions, and direct writes")
+    print("ok - the client accepts the protected peer and separate principals refuse wrong peers and direct writes")
 
 
 if __name__ == "__main__":

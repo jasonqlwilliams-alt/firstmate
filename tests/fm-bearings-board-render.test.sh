@@ -640,11 +640,21 @@ feedback[1]{text}:
 EOF
   printf 'session:\n  status: feedback\nfeedback[1]{text}:\n  Ship it, yes, thanks' > "$FM_TEST_BOARD_RESPONSE"
   recorded "prose-only feedback with commas at EOF" ordinary review $'assignments=v1\n' < "$FM_TEST_BOARD_RESPONSE"
+  printf '\nnext_step: Review the result.\n' >> "$FM_TEST_BOARD_RESPONSE"
+  recorded "framed prose-only feedback with commas" ordinary review "" < "$FM_TEST_BOARD_RESPONSE"
   printf 'session:\n  status: feedback\nprompts[1]{text}:\n  Keep this, please' > "$FM_TEST_BOARD_RESPONSE"
   recorded "text-only prompt with a comma at EOF" ordinary review "" < "$FM_TEST_BOARD_RESPONSE"
   recorded "text-only prompt clipped inside prose" pending review $'capture-tail=xxxx\n' < "$FM_TEST_BOARD_RESPONSE"
   printf '\nnext_step: Review the result.\n' >> "$FM_TEST_BOARD_RESPONSE"
   recorded "framed text-only prompt with a comma" ordinary review "" < "$FM_TEST_BOARD_RESPONSE"
+  local prose_header
+  for prose_header in prompts feedback; do
+    printf 'session:\n  status: feedback\n%s[1]{text}:\n  Use A,"B", then continue' "$prose_header" > "$FM_TEST_BOARD_RESPONSE"
+    recorded "text-only $prose_header with a quoted fragment at EOF" ordinary review "" < "$FM_TEST_BOARD_RESPONSE"
+    recorded "text-only $prose_header clipped in quoted-fragment prose" pending review $'capture-tail=xxxx\n' < "$FM_TEST_BOARD_RESPONSE"
+    printf '\nnext_step: Review the result.\n' >> "$FM_TEST_BOARD_RESPONSE"
+    recorded "framed text-only $prose_header with a quoted fragment" ordinary review "" < "$FM_TEST_BOARD_RESPONSE"
+  done
   recorded "malformed choice" pending review $'assignments=v1\n' <<'EOF'
 session:
   status: feedback
