@@ -204,9 +204,6 @@ report_unreached() {  # <id> <reason>
   printf 'unreached: %s: %s\n' "$1" "$2"
 }
 
-# A resolved persist answer releases the restart only when it says the open work
-# is saved. Anything else leaves the mate exactly as it is: no stop, and no
-# re-read message on top of the answer it just gave.
 # For remote mates, hold the ingest lock across the signature check and scan.
 release_or_stop() {  # <array-index> [full]
   local i=$1 why lock='' pending cursor_path='' rc=0 quiet=${QUIET_SIG[$1]-}
