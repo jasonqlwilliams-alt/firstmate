@@ -30,6 +30,7 @@ EOF
 make_orca_fakebin() {  # <dir> -> echoes fakebin dir
   local fb="$1/fakebin"
   mkdir -p "$fb"
+  fm_test_track_task_tmps "$fb"
   cat > "$fb/orca" <<'SH'
 #!/usr/bin/env bash
 set -u
@@ -44,6 +45,28 @@ next=$(( $(cat "$COUNT_FILE" 2>/dev/null || echo 0) + 1 ))
 } >> "$LOG"
 if [ "${1:-}" = status ] && [ "${FM_ORCA_STATUS_RESPONSE:-ready}" != sequence ]; then
   printf '{"ok":true,"result":{"runtime":{"reachable":true,"state":"ready"}}}\n'
+  exit 0
+fi
+if [ "${FM_ORCA_CLAUDE_COMPOSER:-0}" = 1 ]; then
+  case "$*" in
+    'terminal read --terminal term-io --screen --json')
+      composer=$(cat "$RESP/composer")
+      printf 'read %s\n' "$composer" >> "$RESP/doorbell-trace"
+      jq -nc --arg row $'❯\302\240'"$composer" \
+        '{ok:true,result:{terminal:{source:"screen",tail:["────────────────────────",$row,"────────────────────────"]}}}'
+      ;;
+    'terminal send --terminal term-io --text  --enter --json')
+      printf 'enter\n' >> "$RESP/doorbell-trace"
+      : > "$RESP/composer"
+      printf '{"ok":true,"result":{"send":{"handle":"term-io","accepted":true}}}\n'
+      ;;
+    'terminal send --terminal term-io --text '*)
+      printf '%s' "$6" >> "$RESP/composer"
+      printf 'type %s\n' "$6" >> "$RESP/doorbell-trace"
+      printf '{"ok":true,"result":{"send":{"handle":"term-io","accepted":true}}}\n'
+      ;;
+    *) exit 1 ;;
+  esac
   exit 0
 fi
 n=$next
@@ -507,7 +530,7 @@ test_spawn_preserves_orca_metadata_when_pathless_worktree_cleanup_fails() {
 }
 
 test_spawn_writes_orca_metadata_and_launches_harness() {
-  local proj wt data state config id out log
+  local proj wt data state config id out log task_tmp
   id="orcaspawnz1"
   proj="$TMP_ROOT/spawn-project"
   wt="$TMP_ROOT/spawn-wt"
@@ -537,11 +560,13 @@ test_spawn_writes_orca_metadata_and_launches_harness() {
   assert_grep "worktree=$wt" "$state/$id.meta" "meta missing Orca worktree path"
   assert_not_contains "$(cat "$log")" $'orca\x1f''terminal'$'\x1f''create' \
     "spawn should reuse the implicit terminal returned by Orca worktree creation"
-  assert_contains "$(cat "$log")" $'orca\x1f''terminal'$'\x1f''send'$'\x1f''--terminal'$'\x1f''term-spawn'$'\x1f''--text'$'\x1f''export GOTMPDIR=/tmp/fm-orcaspawnz1/gotmp'$'\x1f''--enter'$'\x1f''--json' \
+  task_tmp=$(sed -n 's/^tasktmp=//p' "$state/$id.meta")
+  [ -n "$task_tmp" ] && [ -d "$task_tmp/gotmp" ] \
+    || fail "Orca spawn did not record a task root with a Go temp directory"
+  assert_contains "$(cat "$log")" $'orca\x1f''terminal'$'\x1f''send'$'\x1f''--terminal'$'\x1f''term-spawn'$'\x1f''--text'$'\x1f'"export GOTMPDIR=$task_tmp/gotmp"$'\x1f''--enter'$'\x1f''--json' \
     "spawn did not export GOTMPDIR through the Orca terminal"
   assert_contains "$(cat "$log")" "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false CLAUDE_CODE_SEND_FEEDBACK=0 claude --dangerously-skip-permissions --settings '{\"feedbackDrafts\":\"off\",\"attribution\":{\"commit\":\"\",\"pr\":\"\",\"sessionUrl\":false}}'" \
     "spawn did not send the selected harness launch command through Orca"
-  rm -rf "/tmp/fm-$id"
   pass "fm-spawn.sh --backend orca: reuses implicit terminal, records metadata, launches harness"
 }
 
@@ -734,7 +759,7 @@ test_spawn_releases_orca_resources_when_metadata_write_fails() {
 }
 
 test_peek_send_and_crew_state_route_through_orca_meta() {
-  local wt state id out neutral record body doorbell
+  local wt state id out neutral record body inbox doorbell trace
   id="orcaiopathz2"
   wt="$TMP_ROOT/io-wt"
   fm_git_init_commit "$wt"
@@ -749,19 +774,26 @@ test_peek_send_and_crew_state_route_through_orca_meta() {
     FM_ROOT_OVERRIDE="$neutral" FM_STATE_OVERRIDE="$state" FM_SEND_SETTLE=0 \
     "$ROOT/bin/fm-peek.sh" "fm-$id" 10 )
   [ "$out" = ready ] || fail "fm-peek should read through Orca metadata, got '$out'"
+  printf '{"ok":true,"result":{"terminal":{"source":"screen","tail":["Codex","›"]}}}\n' > "$RESP/2.out"
+  out=$( PATH="$FB:$PATH" FM_ORCA_LOG="$LOG" FM_ORCA_RESPONSES="$RESP" \
+    FM_ROOT_OVERRIDE="$neutral" FM_HOME="$neutral" FM_STATE_OVERRIDE="$state" FM_SEND_SETTLE=0 \
+    "$ROOT/bin/fm-send.sh" "fm-$id" "wait for Claude" 2>&1 ) \
+    || fail "a Codex screen should still permit durable queueing: $out"
+  assert_contains "$out" 'blocked the doorbell' 'a Codex screen should refuse the Claude doorbell'
+  assert_not_contains "$(cat "$LOG")" $'terminal\x1f''send' 'the Claude doorbell wrote into Codex'
+  assert_present "$state/$id.inbox/001.msg" 'the refusal lost the inbox record'
   # The ring reads a proven-empty composer, types the doorbell, rereads the
   # composer holding exactly that doorbell, then sends one Enter.
-  mkdir -p "$state/$id.inbox/handled"
-  doorbell=$(bash -c '. "$1"; fm_task_inbox_doorbell_line "$2"' _ \
-    "$ROOT/bin/fm-task-inbox-lib.sh" "$state/$id.inbox/001.msg")
-  printf '{"ok":true,"result":{"terminal":{"tail":["Codex","›"]}}}\n' > "$RESP/2.out"
-  printf '{"ok":true,"result":{"send":{"handle":"term-io","accepted":true}}}\n' > "$RESP/3.out"
-  jq -nc --arg row "› $doorbell" '{ok:true,result:{terminal:{tail:["Codex",$row]}}}' > "$RESP/4.out"
-  printf '{"ok":true,"result":{"send":{"handle":"term-io","accepted":true}}}\n' > "$RESP/5.out"
-  PATH="$FB:$PATH" FM_ORCA_LOG="$LOG" FM_ORCA_RESPONSES="$RESP" \
+  inbox="$state/$id.inbox"
+  doorbell=": Firstmate instruction waiting: list '$inbox'/*.msg and, in numeric order, read and act on each, then mv each handled file to '$inbox'/handled/."
+  : > "$RESP/composer"
+  PATH="$FB:$PATH" FM_ORCA_LOG="$LOG" FM_ORCA_RESPONSES="$RESP" FM_ORCA_CLAUDE_COMPOSER=1 \
     FM_ROOT_OVERRIDE="$neutral" FM_HOME="$neutral" FM_STATE_OVERRIDE="$state" FM_SEND_SETTLE=0 \
     "$ROOT/bin/fm-send.sh" "fm-$id" "hello orca"
-  printf '{"ok":true,"result":{"terminal":{"tail":["idle prompt"]}}}\n' > "$RESP/6.out"
+  trace=$(printf 'read \ntype %s\nread %s\nenter' "$doorbell" "$doorbell")
+  [ "$(cat "$RESP/doorbell-trace")" = "$trace" ] \
+    || fail 'the Orca terminal must show the literal doorbell after typing and before Enter'
+  printf '{"ok":true,"result":{"terminal":{"tail":["idle prompt"]}}}\n' > "$RESP/3.out"
   out=$( PATH="$FB:$PATH" FM_ORCA_LOG="$LOG" FM_ORCA_RESPONSES="$RESP" \
     FM_ROOT_OVERRIDE="$ROOT" FM_STATE_OVERRIDE="$state" "$ROOT/bin/fm-crew-state.sh" "$id" )
   assert_contains "$out" "state: unknown" "crew-state should fall back cleanly for an idle Orca scout"
@@ -769,18 +801,12 @@ test_peek_send_and_crew_state_route_through_orca_meta() {
     "peek/crew-state did not read the recorded Orca terminal"
   assert_not_contains "$(cat "$LOG")" $'orca\x1f''terminal'$'\x1f''read'$'\x1f''--terminal'$'\x1f'"fm-$id" \
     "crew-state should not read the stable Orca alias as a terminal handle"
-  record="$state/$id.inbox/001.msg"
+  record="$state/$id.inbox/002.msg"
   [ -f "$record" ] || fail "send did not enqueue through the task inbox"
   body=$(bash -c '. "$1"; fm_task_inbox_body "$2"' _ "$ROOT/bin/fm-task-inbox-lib.sh" "$record")
   [ "$body" = "hello orca" ] || fail "Orca task inbox did not preserve the send body, got '$body'"
   assert_not_contains "$(cat "$LOG")" $'--text\x1fhello orca\x1f' \
     "send typed the payload instead of recording it"
-  assert_contains "$(cat "$LOG")" $'orca\x1f''terminal'$'\x1f''send'$'\x1f''--terminal'$'\x1f''term-io'$'\x1f''--text'$'\x1f'': Firstmate instruction waiting:' \
-    "send did not ring the inbox doorbell through the recorded Orca terminal"
-  assert_contains "$(cat "$LOG")" $'orca\x1f''terminal'$'\x1f''send'$'\x1f''--terminal'$'\x1f''term-io'$'\x1f''--text'$'\x1f'$'\x1f''--enter' \
-    "the doorbell's Enter should follow once the plain capture proves the composer holds it"
-  assert_contains "$(cat "$LOG")" $'orca\x1f''terminal'$'\x1f''send'$'\x1f''--terminal'$'\x1f''term-io'$'\x1f''--text'$'\x1f\x1f''--enter'$'\x1f''--json' \
-    "send did not submit the doorbell through the recorded Orca terminal"
   pass "fm-peek/fm-send/fm-crew-state route through backend=orca metadata and its durable inbox"
 }
 

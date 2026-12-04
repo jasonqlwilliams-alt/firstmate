@@ -488,22 +488,19 @@ stale_marker_record() {  # <window> <state>  — create if absent
   [ -e "$marker" ] || _now > "$marker"
 }
 
-stale_marker_remove() {  # <window> <state>
-  local win=$1 state=$2 key
-  key=$(_stale_key "$(window_to_task "$win" "$state")")
+stale_marker_remove() {  # <window> <state> [task]
+  local win=$1 state=$2 task=${3:-} key
+  [ -n "$task" ] || task=$(window_to_task "$win" "$state")
+  key=$(_stale_key "$task")
   rm -f "$state/.subsuper-stale-$key"
 }
 
-# Pause marker: state/.subsuper-paused-<key> holds the epoch a declared wait (a
-# paused: external wait or a verified captain-held transfer) was first observed
-# declared, whether its pane read idle or busy. Housekeeping ages it against
-# PAUSE_RESURFACE_SECS (much longer than a wedge) and re-surfaces the wait once
-# per window. Recording is create-if-absent so the timestamp is stable across a
-# churny pane (many distinct stale hashes map to one marker), keeping the cadence
-# hash-immune.
-pause_marker_record() {  # <window> <state> - create if absent
-  local win=$1 state=$2 key marker
-  key=$(_stale_key "$(window_to_task "$win" "$state")")
+# The pause marker uses the task-derived key and holds the epoch when the wait
+# was first observed, whether its pane read idle or busy. Recording is
+# create-if-absent so pane redraws cannot reset the recheck interval.
+pause_marker_record() {  # <task> <state> - create if absent
+  local task=$1 state=$2 key marker
+  key=$(_stale_key "$task")
   marker="$state/.subsuper-paused-$key"
   [ -e "$marker" ] || _now > "$marker"
 }
@@ -514,32 +511,45 @@ pause_marker_remove() {  # <window> <state>
   rm -f "$state/.subsuper-paused-$key" "$state/.subsuper-pause-until-due-$key"
 }
 
-clear_pause_tracking() {  # <window> <state>
-  local win=$1 state=$2 task key watcher_key
-  task=$(window_to_task "$win" "$state")
+clear_task_pause_tracking() {  # <task> <state>
+  local task=$1 state=$2 key
   key=$(_stale_key "$task")
+  rm -f "$state/.subsuper-paused-$key" "$state/.subsuper-pause-until-due-$key" "$state/.subsuper-stale-$key"
+}
+
+clear_pause_tracking() {  # <window> <state> <task>
+  local win=$1 state=$2 task=$3 watcher_key
   watcher_key=$(_stale_key "$win")
-  rm -f "$state/.subsuper-paused-$key" "$state/.subsuper-pause-until-due-$key" "$state/.subsuper-stale-$key" \
-    "$state/.paused-$watcher_key" "$state/.paused-rechecked-$watcher_key" "$state/.paused-resurfaced-$watcher_key" \
+  clear_task_pause_tracking "$task" "$state"
+  rm -f "$state/.paused-$watcher_key" "$state/.paused-rechecked-$watcher_key" "$state/.paused-resurfaced-$watcher_key" \
     "$state/.stale-$watcher_key" "$state/.stale-since-$watcher_key" "$state/.wedge-escalations-$watcher_key" \
     "$state/.writing-since-$watcher_key" "$state/.writing-resurfaced-$watcher_key"
 }
 
-reconcile_pause_tracking() {  # <window> <state> <last-status-line>
-  local win=$1 state=$2 last=$3 task key marker watcher_key incarnation
-  task=$(window_to_task "$win" "$state")
+task_has_current_endpoint_loss() {  # <task> <state>
+  local task=$1 state=$2 incarnation marker="$2/$1.missing-endpoint"
+  case "$task" in ''|*[!A-Za-z0-9._-]*) return 1 ;; esac
+  [ -s "$marker" ] \
+    && incarnation=$(fm_backend_endpoint_incarnation "$state/$task.meta") \
+    && [ "$incarnation" = "$(cat "$marker" 2>/dev/null)" ]
+}
+
+reconcile_pause_tracking() {  # <window> <state> <last-status-line> [task]
+  local win=$1 state=$2 last=$3 task=${4:-} key marker watcher_key
+  [ -n "$task" ] || task=$(window_to_task "$win" "$state")
   key=$(_stale_key "$task")
   marker="$state/.subsuper-paused-$key"
   watcher_key=$(_stale_key "$win")
-  if [ -s "$state/$task.missing-endpoint" ] \
-    && incarnation=$(fm_backend_endpoint_incarnation "$state/$task.meta") \
-    && [ "$incarnation" = "$(cat "$state/$task.missing-endpoint" 2>/dev/null)" ]; then
-    clear_pause_tracking "$win" "$state"
+  if task_has_current_endpoint_loss "$task" "$state"; then
+    case "$(fm_backend_of_meta "$state/$task.meta")" in
+      herdr) clear_task_pause_tracking "$task" "$state" ;;
+      *) clear_pause_tracking "$win" "$state" "$task" ;;
+    esac
   elif status_is_paused_or_captain_held "$last"; then
-    stale_marker_remove "$win" "$state"
-    pause_marker_record "$win" "$state"
+    stale_marker_remove "$win" "$state" "$task"
+    pause_marker_record "$task" "$state"
   elif [ -e "$marker" ] || [ -e "$state/.paused-$watcher_key" ]; then
-    clear_pause_tracking "$win" "$state"
+    clear_pause_tracking "$win" "$state" "$task"
   fi
 }
 
@@ -554,7 +564,7 @@ migrate_watcher_pause_markers() {  # <state>
     watcher_key=$(_stale_key "$win")
     last=$(last_status_line "$state/$task.status")
     if status_is_paused_or_captain_held "$last" || [ -e "$state/.subsuper-paused-$key" ] || [ -e "$state/.paused-$watcher_key" ]; then
-      reconcile_pause_tracking "$win" "$state" "$last"
+      reconcile_pause_tracking "$win" "$state" "$last" "$task"
     fi
   done
 }
@@ -570,7 +580,7 @@ sync_pause_markers_from_signal() {  # <state> <signal files>
     task=$(basename "$f"); task=${task%.status}
     win=$(window_for_task "$task" "$state" 2>/dev/null || true)
     [ -n "$win" ] || continue
-    reconcile_pause_tracking "$win" "$state" "$last"
+    reconcile_pause_tracking "$win" "$state" "$last" "$task"
   done
 }
 
@@ -653,7 +663,7 @@ pane_is_busy() {  # <target> [backend]
   case "$native" in
     busy) return 0 ;;
   esac
-  tail40=$(fm_backend_capture "$backend" "$target" 40 2>/dev/null) || return 1
+  tail40=$(fm_backend_capture "$backend" "$target" 40 '' explicit 2>/dev/null) || return 1
   printf '%s' "$tail40" | grep -v '^[[:space:]]*$' | tail -12 \
     | fm_busy_lines_match "$harness"
 }
@@ -1262,13 +1272,8 @@ inject_msg() {  # <message> [state]
   fm_operational_input_encode away-supervisor "$msg" encoded || return 1
   msg=$encoded
   target="${FM_SUPERVISOR_TARGET:-$FM_SUPERVISOR_TARGET_DEFAULT}"
-  # BACKEND-AWARE (previously a raw `tmux display-message` pane-exists probe):
-  # dispatches through bin/fm-backend.sh so a herdr supervisor pane is checked
-  # via the herdr adapter instead of always assuming tmux. Falls back to tmux
-  # when unset (sourced/test contexts that never ran fm_super_main's startup
-  # discovery), matching this function's pre-existing default assumption.
   backend="${FM_SUPERVISOR_BACKEND:-tmux}"
-  fm_backend_target_exists "$backend" "$target" || return 1
+  fm_backend_target_exists "$backend" "$target" '' explicit || return 1
   # (3) Busy-guard: never inject into an in-use supervisor pane.
   if pane_is_busy "$target" "$backend"; then
     log "inject deferred: supervisor pane busy (agent mid-turn)"
@@ -1283,7 +1288,7 @@ inject_msg() {  # <message> [state]
   #      target - typing the escalation into a shell could execute it - so defer
   #      on anything that is not affirmatively 'empty'. A deferred escalation
   #      stays buffered for the next cycle or the catch-up flush.
-  composer=$(fm_backend_composer_state "$backend" "$target" 2>/dev/null)
+  composer=$(fm_backend_composer_state "$backend" "$target" '' explicit 2>/dev/null)
   if [ "$composer" != empty ]; then
     log "inject deferred: supervisor composer not confirmed-empty (state=${composer:-unknown}: pending input, dead-shell prompt, or unreadable pane)"
     return 1
@@ -1297,7 +1302,7 @@ inject_msg() {  # <message> [state]
   # re-export of fm_tmux_submit_core - byte-identical to calling it directly.
   retries=${FM_INJECT_CONFIRM_RETRIES:-$INJECT_CONFIRM_RETRIES_DEFAULT}
   sleep_s=${FM_INJECT_CONFIRM_SLEEP:-$INJECT_CONFIRM_SLEEP_DEFAULT}
-  verdict=$(fm_backend_send_text_submit "$backend" "$target" "$msg" "$retries" "$sleep_s" "$sleep_s")
+  verdict=$(fm_backend_send_text_submit "$backend" "$target" "$msg" "$retries" "$sleep_s" "$sleep_s" '' explicit)
   if [ "$verdict" = empty ]; then
     return 0  # Backend confirmed the submit.
   fi
@@ -1361,6 +1366,16 @@ handle_wake() {  # <reason> <state>
               kind=stale; arg=${reason#stale: }
               decision="escalate|$arg"
               arg=${arg%" ($FM_RECORDED_ENDPOINT_GONE)"} ;;
+    stale:\ *" ($FM_RECORDED_ENDPOINT_GONE for task "*")")
+              arg=${reason#stale: }
+              task=${arg##*" ($FM_RECORDED_ENDPOINT_GONE for task "}
+              task=${task%)}
+              # The watcher owns shared pane tracking. The named record can
+              # be gone even though another worker still owns this pane.
+              if task_has_current_endpoint_loss "$task" "$state"; then
+                clear_task_pause_tracking "$task" "$state"
+              fi
+              decision="escalate|$arg" ;;
     stale:*)  kind=stale; arg="${reason#stale: }"; stale_detail="${arg#"$arg"}"
               case "$arg" in *" ("*) stale_detail="${arg#*" ("}"; arg="${arg%% \(*}" ;; esac
               task=$(window_to_task "$arg" "$state")
@@ -1647,17 +1662,18 @@ fm_super_main() {
   local TARGET="$FM_SUPERVISOR_TARGET"
 
   # --- validate supervisor target at startup (a missing target is a typo) ---
-  # Dispatches through bin/fm-backend.sh instead of a raw `tmux display-message`
-  # probe, so a herdr supervisor pane is checked via the herdr adapter; for
-  # backend=tmux this runs the exact same `tmux display-message -p -t "$TARGET"
-  # '#{pane_id}'` call as before.
-  if ! fm_backend_target_exists "$BACKEND" "$TARGET"; then
-    echo "error: supervisor target '$TARGET' does not resolve to a $BACKEND pane; set FM_SUPERVISOR_TARGET" >&2
-    log "startup failed: target '$TARGET' not found (backend=$BACKEND)"
+  fm_backend_target_exists "$BACKEND" "$TARGET" '' explicit || {
+    if [ "$?" -eq 2 ] && [ "$BACKEND" = tmux ]; then
+      echo "error: could not verify supervisor target '$TARGET' as a $BACKEND pane; check FM_SUPERVISOR_TARGET" >&2
+      log "startup failed: could not verify target '$TARGET' (backend=$BACKEND)"
+    else
+      echo "error: supervisor target '$TARGET' does not resolve to a $BACKEND pane; set FM_SUPERVISOR_TARGET" >&2
+      log "startup failed: target '$TARGET' not found (backend=$BACKEND)"
+    fi
     fm_lock_release "$LOCK" 2>/dev/null || true
     rm -f "$PIDFILE" 2>/dev/null || true
     exit 1
-  fi
+  }
 
   local afk_status="off"
   afk_active "$STATE" && afk_status="on"
@@ -1719,12 +1735,16 @@ fm_super_main() {
     # has nowhere to go, and firstmate itself is the consumer of escalations.
     # Catch-up signals persist in state/*.status and flow on the next run, so
     # this delays rather than loses work.
-    if ! fm_backend_target_exists "$BACKEND" "$TARGET"; then
-      log "warn: supervisor target '$TARGET' gone; backing off ${INJECT_FAIL_SLEEP}s, will retry"
+    fm_backend_target_exists "$BACKEND" "$TARGET" '' explicit || {
+      if [ "$?" -eq 2 ] && [ "$BACKEND" = tmux ]; then
+        log "warn: supervisor target '$TARGET' unavailable; backing off ${INJECT_FAIL_SLEEP}s, will retry"
+      else
+        log "warn: supervisor target '$TARGET' gone; backing off ${INJECT_FAIL_SLEEP}s, will retry"
+      fi
       # Flush is pointless with no pane; preserve any buffered escalations.
       sleep "$INJECT_FAIL_SLEEP"
       continue
-    fi
+    }
 
     # --- (re)start watcher if it has exited --------------------------------
     if [ -z "${WATCHER_PID:-}" ] || ! kill -0 "${WATCHER_PID:-}" 2>/dev/null; then
