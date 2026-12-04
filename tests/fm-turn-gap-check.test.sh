@@ -333,6 +333,31 @@ test_alert_claim_failure_notifies() {
   pass "both alert checkpoints report failed claims and append to a writable stop log"
 }
 
+test_turn_start_write_failure_notifies() {
+  local dir out rewake_at
+  dir=$(make_case turn-start-write-failure)
+  mkdir "$dir/home/state/.claude-turn-started" || fail "could not obstruct the fixture's turn-start write"
+  out=$(run_hook "$dir" UserPromptSubmit) || fail "a failed prompt start write must remain nonblocking"
+  printf '%s\n' "$out" | jq -se '. == [{"systemMessage":"Firstmate notice: Could not record the watcher-gap turn start."}]' >/dev/null \
+    || fail "the prompt hook must report the failed start write"
+
+  rewake_at=$(( $(date +%s) - 120 ))
+  record_autoarm "$dir" rewake "$rewake_at" || fail "could not publish the fixture's rewake"
+  out=$(run_hook "$dir" PreToolUse FM_TEST_NOW="$((rewake_at + 59))") \
+    || fail "a failed rewake cache write must remain nonblocking"
+  printf '%s\n' "$out" | jq -se '. == [{"systemMessage":"Firstmate notice: Could not record the watcher-gap turn start."}]' >/dev/null \
+    || fail "the tool hook must report the failed cache write inside grace"
+  assert_absent "$dir/home/state/turn-gap.log" "a failed cache write inside grace must not log a gap"
+
+  out=$(run_hook "$dir" PreToolUse FM_TEST_NOW="$((rewake_at + 60))") \
+    || fail "an overdue rewake with a failed cache write must remain nonblocking"
+  assert_notice "$out"
+  printf '%s\n' "$out" | jq -e '.systemMessage | contains("Could not record the watcher-gap turn start")' >/dev/null \
+    || fail "the gap notice must include the failed cache write"
+  assert_gap_log_entry "$dir/home/state/turn-gap.log" "$rewake_at" 60 60 check
+  pass "turn-start write failures notify without blocking or discarding a known overdue rewake"
+}
+
 test_macos_withheld_watcher_environment() {
   local dir probe event
   local -a native_env
@@ -403,9 +428,22 @@ start_fixture_process() {
   [ -f "$gate.ready" ] || fail "the fixture process must be running before the hook check"
 }
 
+fixture_watcher_visibility() {
+  local pid=$1 script=$2 gate=$3 observed
+  if [ "$(uname -s)" = Darwin ]; then
+    observed=$(LC_ALL=C /bin/ps -Eww -p "$pid" -o command=) || return 1
+    [[ " $observed " = *" $script "* ]] || return 1
+    if [[ " $observed " != *" WATCHER_GATE=$gate "* ]]; then
+      printf 'no\n'
+      return 0
+    fi
+  fi
+  printf 'yes\n'
+}
+
 test_current_supervision() {
   local dir lock pid script gate diagnostic variable home state out cwd sibling orphan worker
-  local watcher_env_visible=yes
+  local watcher_env_visible
   local -a watcher_env
   dir=$(make_case watcher)
   start_turn "$dir" 120
@@ -442,9 +480,6 @@ read -r unused <&3
 SH
   chmod +x "$script"
   start_fixture_process "$gate" FM_HOME="$dir/home" "$script"
-  if [ "$(uname -s)" = Darwin ] && ! python3 "$ROOT/bin/fm-process-path.py" "$WATCHER_PID" WATCHER_GATE >/dev/null 2>&1; then
-    watcher_env_visible=no
-  fi
   (
     cd "$dir/home" || exit 1
     assert_hook_silent "$dir" PreToolUse FM_HOME=. FM_STATE_OVERRIDE=./state
@@ -471,6 +506,8 @@ SH
   PIDS=()
 
   WATCHER_CWD="$dir/home" start_fixture_process "$gate" FM_HOME=. FM_STATE_OVERRIDE=./state "$script"
+  watcher_env_visible=$(fixture_watcher_visibility "$WATCHER_PID" "$script" "$gate") \
+    || fail "the system process listing must show the relative watcher fixture"
   assert_hook_silent "$dir" PreToolUse
   sibling=$(make_case relative-sibling)
   (
@@ -515,6 +552,8 @@ SH
     mkdir -p "$state"
     cp "$dir/home/state/.lock" "$state/.lock"
     start_fixture_process "$gate" "${watcher_env[@]}" "$script"
+    watcher_env_visible=$(fixture_watcher_visibility "$WATCHER_PID" "$script" "$gate") \
+      || fail "the system process listing must show the watcher fixture for $variable"
     if [ "$variable" = FM_ROOT_OVERRIDE ] && [ "$(uname -s)" = Darwin ]; then
       python3 "$ROOT/bin/fm-process-path.py" --watcher-process "$WATCHER_PID" > "$dir/native-watcher-paths" \
         || fail "the native reader must accept an absolute Bash watcher"
@@ -606,6 +645,7 @@ test_queued_prompt_preserves_open_turn
 test_reused_pid_starts_a_new_turn
 test_stop_log_failure_notifies
 test_alert_claim_failure_notifies
+test_turn_start_write_failure_notifies
 test_macos_withheld_watcher_environment
 test_current_supervision
 test_away_daemon

@@ -100,24 +100,24 @@ fi
 fm_session_hook_owns_lock "$STATE" || exit 0
 umask 077
 turn_start || started_at=
-if [ "$cache_start" -eq 1 ] && [ -n "$started_at" ] && [ "$MODE" != stop ]; then
-  { printf '%s %s %s\n' "$FM_SESSION_LOCK_PID" "$started_at" "$incarnation" > "$TURN_STARTED"; } 2>/dev/null
+msg=
+start_to_record=
+if [ "$MODE" = start ] && [ -z "$started_at" ]; then
+  start_to_record=$now
+elif [ "$cache_start" -eq 1 ] && [ "$MODE" != stop ]; then
+  start_to_record=$started_at
 fi
-if [ "$MODE" = start ]; then
-  [ -z "$started_at" ] || exit 0
-  if { printf '%s %s %s\n' "$FM_SESSION_LOCK_PID" "$now" "$incarnation" > "$TURN_STARTED"; } 2>/dev/null; then
-    rm -f "$ALERTED" 2>/dev/null
+if [ -n "$start_to_record" ]; then
+  if { printf '%s %s %s\n' "$FM_SESSION_LOCK_PID" "$start_to_record" "$incarnation" > "$TURN_STARTED"; } 2>/dev/null; then
+    [ -n "$started_at" ] || rm -f "$ALERTED" 2>/dev/null
+  else
+    msg="Could not record the watcher-gap turn start."
   fi
-  exit 0
 fi
 if [ "$MODE" = stop ]; then
   touch "$TURN_ENDED" 2>/dev/null
   trap 'rm -f "$TURN_STARTED" "$ALERTED" 2>/dev/null' EXIT
 fi
-turn_gap_due || exit 0
-
-fm_afk_daemon_healthy "$STATE" && exit 0
-
 watcher_cwd() {
   local pid=$1 cwd
   if [ -L "/proc/$pid/cwd" ]; then
@@ -195,20 +195,27 @@ watcher_process_running() {
   return 1
 }
 
-if watcher_lock_live || watcher_process_running; then
-  exit 0
-fi
+report_turn_gap() {
+  local claim_failure=
+  turn_gap_due || return 0
+  fm_afk_daemon_healthy "$STATE" && return 0
+  if watcher_lock_live || watcher_process_running; then
+    return 0
+  fi
 
-msg="Firstmate notice: this turn ran for ${gap} seconds and there is no watcher running."
-if ! (set -C; : > "$ALERTED") 2>/dev/null; then
-  [ ! -e "$ALERTED" ] || exit 0
-  msg="$msg Could not record the once-per-turn alert claim."
-fi
-if ! {
-  printf '[%s] turn-gap: turn_started_at=%s elapsed=%ss grace=%ss checkpoint=%s no live watcher lock holder or watcher process\n' \
-    "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$started_at" "$gap" "$GAP_GRACE" "$MODE" >> "$GAP_LOG"
-} 2>/dev/null; then
-  msg="$msg Could not append the watcher-gap event to the stop log."
-fi
-printf '{"systemMessage":"%s"}\n' "$msg"
+  if ! (set -C; : > "$ALERTED") 2>/dev/null; then
+    [ ! -e "$ALERTED" ] || return 0
+    claim_failure=" Could not record the once-per-turn alert claim."
+  fi
+  msg="this turn ran for ${gap} seconds and there is no watcher running.${msg:+ $msg}$claim_failure"
+  if ! {
+    printf '[%s] turn-gap: turn_started_at=%s elapsed=%ss grace=%ss checkpoint=%s no live watcher lock holder or watcher process\n' \
+      "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$started_at" "$gap" "$GAP_GRACE" "$MODE" >> "$GAP_LOG"
+  } 2>/dev/null; then
+    msg="$msg Could not append the watcher-gap event to the stop log."
+  fi
+}
+
+[ "$MODE" = start ] || report_turn_gap
+[ -z "$msg" ] || printf '{"systemMessage":"Firstmate notice: %s"}\n' "$msg"
 exit 0
