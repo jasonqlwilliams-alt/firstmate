@@ -6,6 +6,8 @@
 # final check. Stop retires the start and resets the once-per-turn alert claim.
 # The Stop fallback can miss a gap if auto-arm replaces the ledger or starts
 # a watcher before the check runs.
+# The parallel Stop hooks can also silence the next turn's alert if the
+# turn-end stamp is written after auto-arm publishes that turn's rewake.
 # An Escape interrupt without a closing hook can leave the clock and alert
 # claim in effect for the next prompt.
 # An API failure that fires StopFailure without Stop leaves the clock and
@@ -144,8 +146,8 @@ watcher_process_running() {
     interpreter=${args%% *}
     [ "${interpreter##*/}" = bash ] || continue
     script=${args#* }
-    case "$script" in */bin/fm-watch.sh|bin/fm-watch.sh) ;; *) continue ;; esac
-    root=${script%bin/fm-watch.sh}
+    case "$script" in /*/bin/fm-watch.sh) ;; *) continue ;; esac
+    root=${script%/bin/fm-watch.sh}
     home=
     state=
     root_override=
@@ -164,7 +166,7 @@ watcher_process_running() {
     else
       continue
     fi
-    home=${home:-${root_override:-${root:-.}}}
+    home=${home:-${root_override:-$root}}
     state=${state:-$home/state}
     if [[ "$home" != /* || "$state" != /* ]]; then
       cwd=$(watcher_cwd "$pid") || continue

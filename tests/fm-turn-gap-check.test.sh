@@ -11,10 +11,30 @@ NOTE_ID="$NOTE_TIME-Fixt01"
 run_hook() {
   local dir=$1 event=$2 command payload
   shift 2
-  command=$(jq -er --arg event "$event" '
-    .hooks[$event][].hooks[].command | select(contains("/bin/fm-turn-gap-check.sh"))
+  case "$event" in
+    PreToolUse) payload='{"hook_event_name":"PreToolUse","session_id":"turn-gap-test","tool_name":"Read","tool_input":{"file_path":"AGENTS.md"}}' ;;
+    *) payload="{\"hook_event_name\":\"$event\",\"session_id\":\"turn-gap-test\"}" ;;
+  esac
+  payload=${HOOK_PAYLOAD:-$payload}
+  command=$(jq -er --arg event "$event" --argjson payload "$payload" '
+    def matches_tool($tool):
+      (.matcher // "") as $matcher
+      | if $matcher == "" or $matcher == "*" then true
+        elif $matcher | test("^[A-Za-z0-9_ ,|-]+$") then
+          any($matcher | splits("[|,]") | gsub("^ +| +$"; ""); . == $tool)
+        else $tool | test($matcher)
+        end;
+    [
+      .hooks[$event][]
+      | select($event != "PreToolUse" or matches_tool($payload.tool_name))
+      | .hooks[]
+      | select(.type == "command")
+      | .command
+      | select(contains("/bin/fm-turn-gap-check.sh"))
+    ] | unique
+      | if length > 1 then error("multiple watcher-gap commands matched") else .[0] // "" end
   ' "$ROOT/.claude/settings.json") || return 1
-  payload=${HOOK_PAYLOAD:-"{\"hook_event_name\":\"$event\",\"session_id\":\"turn-gap-test\"}"}
+  [ -n "$command" ] || return 0
   printf '%s\n' "$payload" | env -u FM_STATE_OVERRIDE -u FM_TURN_GAP_LOG \
     -u GROK_AGENT -u GROK_HOOK_EVENT CLAUDE_PROJECT_DIR="$ROOT" \
     FM_ROOT_OVERRIDE="$dir/root" FM_HOME="$dir/home" FM_TURN_GAP_GRACE=60 \
@@ -135,6 +155,19 @@ assert_hook_silent() {
   [ -z "$out" ] || fail "expected $2 to stay silent, got: $out"
 }
 
+assert_timed_hook_notice() {
+  local dir=$1 event=$2 start=$3 checkpoint_time=$4 checkpoint=$5 out elapsed
+  elapsed=$((checkpoint_time - start))
+  out=$(run_hook "$dir" "$event" FM_TEST_NOW="$checkpoint_time") || fail "$event must exit 0 when reporting a watcher gap"
+  assert_notice "$out"
+  printf '%s\n' "$out" | jq -e --arg elapsed "$elapsed" \
+    '.systemMessage | contains("this turn ran for " + $elapsed + " seconds")' >/dev/null \
+    || fail "$event must report the fixture's exact elapsed time of $elapsed seconds"
+  tail -n 1 "$dir/home/state/turn-gap.log" | grep -Eq \
+    "^\[[0-9T:+-]+\] turn-gap: turn_started_at=$start elapsed=${elapsed}s grace=60s checkpoint=$checkpoint no live watcher lock holder or watcher process$" \
+    || fail "$event must log the fixture's exact turn start and elapsed time"
+}
+
 test_prompt_turns() {
   local dir log probe ps_log
   local -a probe_env
@@ -152,25 +185,23 @@ SH
   chmod +x "$probe/ps"
   probe_env=(PATH="$probe:$TMP_ROOT/clock:$PATH" FM_TEST_PS_LOG="$ps_log" FM_TEST_REAL_PS="$(command -v ps)")
 
-  start_turn "$dir" 20
-  assert_hook_silent "$dir" PreToolUse "${probe_env[@]}"
+  assert_hook_silent "$dir" UserPromptSubmit FM_TEST_NOW=946685000
+  assert_hook_silent "$dir" PreToolUse FM_TEST_NOW=946685059 "${probe_env[@]}"
   assert_absent "$ps_log" "a turn inside grace must not query processes"
   assert_absent "$log" "a turn inside grace must not log"
-  assert_hook_notice "$dir" PreToolUse FM_TEST_NOW="$(( $(date +%s) + 120 ))"
-  assert_hook_silent "$dir" PreToolUse FM_TEST_NOW="$(( $(date +%s) + 120 ))" "${probe_env[@]}"
+  assert_timed_hook_notice "$dir" PreToolUse 946685000 946685137 check
+  assert_hook_silent "$dir" PreToolUse FM_TEST_NOW=946685138 "${probe_env[@]}"
   assert_absent "$ps_log" "a turn that already alerted must not query processes"
-  assert_hook_silent "$dir" Stop FM_TEST_NOW="$(( $(date +%s) + 120 ))"
+  assert_hook_silent "$dir" Stop FM_TEST_NOW=946685139
   assert_hook_silent "$dir" PreToolUse "${probe_env[@]}"
   assert_absent "$ps_log" "a checkpoint without a turn start must not query processes"
   [ "$(wc -l < "$log")" -eq 1 ] || fail "the fresh session's first turn must append one event"
   assert_pending_work "$dir"
 
-  start_turn "$dir" 120
-  assert_hook_notice "$dir" Stop
+  assert_hook_silent "$dir" UserPromptSubmit FM_TEST_NOW=946685200
+  assert_timed_hook_notice "$dir" Stop 946685200 946685311 stop
   assert_hook_silent "$dir" Stop
   [ "$(wc -l < "$log")" -eq 2 ] || fail "Stop must append one event after a long turn without tools"
-  tail -n 1 "$log" | grep -Eq '^\[[0-9T:+-]+\] turn-gap: turn_started_at=[0-9]+ elapsed=[0-9]+s grace=60s checkpoint=stop no live watcher lock holder or watcher process$' \
-    || fail "the stop log must record its timestamp, turn start, grace, checkpoint, and both absences"
   assert_pending_work "$dir"
   pass "fresh Claude turns notify once at tool use or Stop and preserve the inbox and queue"
 }
@@ -400,7 +431,7 @@ test_only_owner_changes_turn() {
   done
   assert_absent "$dir/home/state/.claude-turn-ended" "the non-owner's Stop must not retire the turn"
   assert_absent "$dir/home/state/turn-gap.log" "the non-owner must not log"
-  HOOK_PAYLOAD='{"cursor_version":"1.0","hook_event_name":"preToolUse"}' assert_hook_silent "$dir" PreToolUse
+  HOOK_PAYLOAD='{"cursor_version":"1.0","hook_event_name":"preToolUse","tool_name":"Read"}' assert_hook_silent "$dir" PreToolUse
   assert_hook_notice "$dir" PreToolUse
   pass "the current lock owner alone may record, report, and retire a turn"
 }

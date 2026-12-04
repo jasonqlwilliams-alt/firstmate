@@ -53,6 +53,7 @@ Set `FM_TURN_GAP_LOG` to the path of an external stop log to append events there
 If the append fails, the operator notice reports the failure.
 A long tool call or a stretch of generation can pass the deadline between checkpoints, so the alert waits until the next checkpoint or the end of the turn.
 Claude runs its Stop hooks in parallel, so the fallback can miss a gap when auto-arm replaces the ledger or starts a watcher before the alert reads it.
+Those parallel hooks can also silence the next turn's alert if the turn-end stamp is written after auto-arm publishes that turn's rewake.
 The alert hook can count a Stop as a turn end even when the turn-end guard rejects it.
 If Escape interrupts Claude without a closing hook, the next prompt can inherit the interrupted turn's clock and alert claim.
 An API failure that fires StopFailure without Stop leaves the clock and alert claim in effect until the next completed Stop.
