@@ -1134,7 +1134,7 @@ fm_backend_herdr_projection_target_tab_mutation_allowed() {  # <session> <tab-id
 # exactly as before this hardening.
 fm_backend_herdr_projection_close_pane_focus_preserving() {  # <session> <pane-id> [required-agent-state]
   local session=$1 pane_id=$2 required_agent_state=${3:-}
-  local before active_tab info target_pane target_tab target_ws close_status state plan plan_shell_pid plan_move_record workspace_presence
+  local before active_tab info target_pane target_tab target_ws close_status state plan plan_shell_pid plan_move_record workspace_presence=
   local skip_restore=0
   FM_BACKEND_HERDR_PROJECTION_CLOSE_AGENT_STATE=""
   [ -n "$pane_id" ] || return 0
@@ -1235,13 +1235,16 @@ fm_backend_herdr_projection_close_pane_focus_preserving() {  # <session> <pane-i
   fi
   if [ "$close_status" -eq 0 ] && [ -n "$plan_move_record" ]; then
     workspace_presence=$(fm_backend_herdr_workspace_presence_state "$session" "$target_ws")
-    if [ "$workspace_presence" != dead ]; then
+    if [ "$workspace_presence" != dead ] &&
+       { [ "$workspace_presence" != present ] || [ "${herdr_abort_close:-0}" != 1 ]; }; then
       echo "warning: herdr presentation cleanup did not confirm removal of the repositioned workspace" >&2
       [ "${herdr_abort_close:-0}" = 1 ] || close_status=1
     fi
   fi
   if [ "$close_status" -ne 0 ]; then
     fm_backend_herdr_emptying_move_rollback "$plan_move_record" "$session" "$target_tab" || true
+  elif [ "$workspace_presence" = present ]; then
+    fm_backend_herdr_emptying_move_rollback "$plan_move_record" "$session" || true
   fi
   if [ -n "$herdr_abort_signal_focus" ]; then
     before=$herdr_abort_signal_focus
@@ -1438,7 +1441,7 @@ fm_backend_herdr_emptying_close_plan() {  # <session> <pane-id> <workspace-id> <
 # The rollback is verified against the mover's returned order and
 # warns on any failure, so a lasting reorder is never silent.
 fm_backend_herdr_emptying_move_rollback() {  # <move-record> [session] [guard-tab-id]
-  local record=$1 session=${2:-} guard_tab=${3:-} marker ws index socket order mover response
+  local record=$1 session=${2:-} guard_tab=${3:-} marker ws index socket order mover response focus
   [ -n "$record" ] || return 0
   IFS=$'\t' read -r marker ws index socket order <<FMEOF
 $record
@@ -1455,6 +1458,8 @@ FMEOF
   esac
   mover=${FM_BACKEND_HERDR_WORKSPACE_MOVER:-$FM_BACKEND_HERDR_ROOT/bin/backends/herdr-workspace-move.py}
   if { [ -n "$guard_tab" ] && ! fm_backend_herdr_projection_target_tab_mutation_allowed "$session" "$guard_tab"; } \
+    || { [ "${herdr_abort_close:-0}" = 1 ] && [ -z "$guard_tab" ] &&
+         { ! focus=$(fm_backend_herdr_projection_focus_snapshot "$session") || [ "${focus%%$'\t'*}" = "$ws" ]; }; } \
     || ! response=$(fm_backend_herdr_client_call "$mover" "$socket" "$ws" "$index" 2>/dev/null) \
     || ! printf '%s' "$response" | jq -e --argjson expected "$order" '
       .result.type == "workspace_list"
