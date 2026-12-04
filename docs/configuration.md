@@ -347,7 +347,7 @@ The handled acknowledgement requires a protected publication receipt, explicit d
 A capture with assignments needs a complete response and a protected outcome for every request.
 Acknowledgement also accepts complete prompt blocks with zero assignments and supported empty-close and poll-error envelopes.
 Captures whose content cannot establish the assignment classification stay pending for explicit supervisor resolution, including captures with historical capability stamps or handled markers.
-An old-format Lavish Send & End message whose text contains a quoted fragment stays pending until the supervisor resolves it manually.
+A legacy Lavish Send & End message with unescaped double quotes in the unquoted `prompt` field of a `uid,prompt,selector,tag,text` row stays pending until the supervisor resolves it manually.
 History discovery and pending-workset recovery batch their Lavish marker checks.
 If the decoder is unavailable, those markers stay unresolved until it returns.
 Protected preview and publication require a complete capture with assignments.

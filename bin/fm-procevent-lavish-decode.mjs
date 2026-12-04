@@ -102,6 +102,7 @@ function capturePrompts(toon, text, tail, projection, lifecycle, result) {
   const lines = text.split(/\r?\n/);
   let partial = lines.pop();
   const forHandled = projection === 'assignments-for-handled';
+  const forRead = projection === 'read';
   if (forHandled && !result.truncated) {
     const envelope = partial === '' ? lines : [...lines, partial];
     if (isPollError(toon.decode, envelope) || isLegacyEmptyClose(toon.decode, envelope)) {
@@ -158,11 +159,13 @@ function capturePrompts(toon, text, tail, projection, lifecycle, result) {
         const row = canDecode ? decodePrompt(toon.decode, single, item) : null;
         const recoverForHandled = forHandled && canDecode && (textOnly || legacyMessage);
         let recoveredRow;
-        if (recoverForHandled && !row && textOnly) {
-          if (/^  \S/.test(item[0])) recoveredRow = { text: item[0].slice(2) };
-        } else if (canDecode && fields && (projection === 'read' || (recoverForHandled && !row))) {
+        if (canDecode && fields && (forRead || (recoverForHandled && !row && !textOnly))) {
           const recovered = recoverLegacyProse(item[0], fields, toon.encode);
           if (recovered !== item[0]) recoveredRow = decodePrompt(toon.decode, single, [recovered]);
+        }
+        if (canDecode && textOnly && !row && !recoveredRow && /^  \S/.test(item[0]) &&
+            (forHandled || (forRead && framed && closedQuotes.test(item[0])))) {
+          recoveredRow = { text: item[0].slice(2) };
         }
         if (recoverForHandled && recoveredRow?.tag === 'choice') recoveredRow = null;
         if (!row && !(recoverForHandled && recoveredRow)) result.malformed++;

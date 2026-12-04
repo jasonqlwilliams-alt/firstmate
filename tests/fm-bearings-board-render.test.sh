@@ -665,18 +665,31 @@ EOF
   recorded "text-only prompt clipped inside prose" pending review $'capture-tail=xxxx\n' < "$FM_TEST_BOARD_RESPONSE"
   printf '\nnext_step: Review the result.\n' >> "$FM_TEST_BOARD_RESPONSE"
   recorded "framed text-only prompt with a comma" ordinary review "" < "$FM_TEST_BOARD_RESPONSE"
-  local prose_header
+  local prose_header prose_output prose_rc
   for prose_header in prompts feedback; do
     printf 'session:\n  status: feedback\n%s[1]{text}:\n  Use A,"B", then continue' "$prose_header" > "$FM_TEST_BOARD_RESPONSE"
     recorded "text-only $prose_header with a quoted fragment at EOF" ordinary review "" < "$FM_TEST_BOARD_RESPONSE"
+    prose_rc=0
+    prose_output=$("$adapter" read "$inbox/review.$seq.result") || prose_rc=$?
+    assert_equals 3 "$prose_rc" "read should still require a frame for text-only $prose_header"
+    assert_not_contains "$prose_output" '| Use A,"B", then continue' "read recovered prose from an unframed row"
     recorded "text-only $prose_header clipped in quoted-fragment prose" pending review $'capture-tail=xxxx\n' < "$FM_TEST_BOARD_RESPONSE"
     printf '\nnext_step: Review the result.\n' >> "$FM_TEST_BOARD_RESPONSE"
     recorded "framed text-only $prose_header with a quoted fragment" ordinary review "" < "$FM_TEST_BOARD_RESPONSE"
+    prose_rc=0
+    prose_output=$("$adapter" read "$inbox/review.$seq.result") || prose_rc=$?
+    assert_equals 3 "$prose_rc" "read should retain the strict decode verdict for recovered $prose_header"
+    assert_contains "$prose_output" 'presented_items: 1' "read dropped framed text-only $prose_header"
+    assert_contains "$prose_output" '| Use A,"B", then continue' "read changed the literal $prose_header prose"
     printf 'session:\n  status: feedback\n%s[1]{text}:\n  "Ship the' "$prose_header" > "$FM_TEST_BOARD_RESPONSE"
     recorded "text-only $prose_header clipped inside an opening quote without a tail" pending review "" < "$FM_TEST_BOARD_RESPONSE"
     printf 'session:\n  status: feedback\n%s[1]{text}:\n  Use A,"B", then "Ship the\nnext_step: Review the result.\n' \
       "$prose_header" > "$FM_TEST_BOARD_RESPONSE"
     recorded "framed text-only $prose_header with an unclosed quote" pending review "" < "$FM_TEST_BOARD_RESPONSE"
+    prose_rc=0
+    prose_output=$("$adapter" read "$inbox/review.$seq.result") || prose_rc=$?
+    assert_equals 3 "$prose_rc" "read should leave unclosed text-only $prose_header incomplete"
+    assert_not_contains "$prose_output" '| Use A,"B", then "Ship the' "read recovered prose with an unclosed quote"
     printf 'session:\n  status: feedback\n%s[1]{text}:\n  Use "B' "$prose_header" > "$FM_TEST_BOARD_RESPONSE"
     recorded "text-only $prose_header with an open quote in a bare scalar at EOF" pending review "" < "$FM_TEST_BOARD_RESPONSE"
     printf '\nnext_step: Review the result.\n' >> "$FM_TEST_BOARD_RESPONSE"
