@@ -105,7 +105,7 @@ record_autoarm() (
   . "$ROOT/bin/fm-wake-lib.sh"
   fm_autoarm_claim_next "$STATE" || return 1
   if [ "$outcome" = rewake ]; then
-    at=$(( $(date +%s) - 120 ))
+    at=${3:-$(( $(date +%s) - 120 ))}
     PATH="$TMP_ROOT/clock:$PATH" FM_TEST_REAL_DATE="$REAL_DATE" FM_TEST_NOW="$at" \
       fm_autoarm_write_owned "$STATE" "$FM_AUTOARM_MY_GEN" rewake "" "$$" fixture || return 1
     fm_touch_epoch "$at" "$STATE/.claude-autoarm-epoch"
@@ -155,6 +155,20 @@ assert_hook_silent() {
   [ -z "$out" ] || fail "expected $2 to stay silent, got: $out"
 }
 
+assert_file_mode() {
+  local path=$1 expected=$2 mode
+  mode=$(stat -c %a "$path" 2>/dev/null || stat -f %Lp "$path" 2>/dev/null) \
+    || fail "could not read permissions for $path"
+  [ "$mode" = "$expected" ] || fail "$path has mode $mode, expected $expected"
+}
+
+assert_gap_log_entry() {
+  local log=$1 start=$2 elapsed=$3 grace=$4 checkpoint=$5
+  tail -n 1 "$log" | grep -Eq \
+    "^\[[0-9T:+-]+\] turn-gap: turn_started_at=$start elapsed=${elapsed}s grace=${grace}s checkpoint=$checkpoint no live watcher lock holder or watcher process$" \
+    || fail "$checkpoint must log the fixture's exact turn start, elapsed time, and grace"
+}
+
 assert_timed_hook_notice() {
   local dir=$1 event=$2 start=$3 checkpoint_time=$4 checkpoint=$5 grace=$6 out elapsed
   shift 6
@@ -164,13 +178,11 @@ assert_timed_hook_notice() {
   printf '%s\n' "$out" | jq -e --arg elapsed "$elapsed" \
     '.systemMessage | contains("this turn ran for " + $elapsed + " seconds")' >/dev/null \
     || fail "$event must report the fixture's exact elapsed time of $elapsed seconds"
-  tail -n 1 "$dir/home/state/turn-gap.log" | grep -Eq \
-    "^\[[0-9T:+-]+\] turn-gap: turn_started_at=$start elapsed=${elapsed}s grace=${grace}s checkpoint=$checkpoint no live watcher lock holder or watcher process$" \
-    || fail "$event must log the fixture's exact turn start, elapsed time, and grace"
+  assert_gap_log_entry "$dir/home/state/turn-gap.log" "$start" "$elapsed" "$grace" "$checkpoint"
 }
 
 test_prompt_turns() {
-  local dir log probe ps_log
+  local dir log probe ps_log claim
   local -a probe_env
   dir=$(make_case prompt)
   seed_pending_work "$dir"
@@ -187,13 +199,19 @@ SH
   probe_env=(PATH="$probe:$TMP_ROOT/clock:$PATH" FM_TEST_PS_LOG="$ps_log" FM_TEST_REAL_PS="$(command -v ps)")
 
   assert_hook_silent "$dir" UserPromptSubmit FM_TEST_NOW=946685000
+  assert_file_mode "$dir/home/state/.claude-turn-started" 600
   assert_hook_silent "$dir" PreToolUse FM_TEST_NOW=946685059 "${probe_env[@]}"
   assert_absent "$ps_log" "a turn inside grace must not query processes"
   assert_absent "$log" "a turn inside grace must not log"
   assert_timed_hook_notice "$dir" PreToolUse 946685000 946685060 check 60
+  assert_file_mode "$log" 600
+  for claim in "$dir/home/state"/.claude-turn-gap-alerted.*; do
+    assert_file_mode "$claim" 600
+  done
   assert_hook_silent "$dir" PreToolUse FM_TEST_NOW=946685061 "${probe_env[@]}"
   assert_absent "$ps_log" "a turn that already alerted must not query processes"
   assert_hook_silent "$dir" Stop FM_TEST_NOW=946685062
+  assert_file_mode "$dir/home/state/.claude-turn-ended" 600
   assert_hook_silent "$dir" PreToolUse "${probe_env[@]}"
   assert_absent "$ps_log" "a checkpoint without a turn start must not query processes"
   [ "$(wc -l < "$log")" -eq 1 ] || fail "the fresh session's first turn must append one event"
@@ -218,14 +236,19 @@ test_default_grace_boundary() {
 }
 
 test_rewake_stop_and_external_log() {
-  local dir log
+  local dir log rewake_at
   dir=$(make_case rewake)
   log="$dir/operator stop.log"
   printf 'existing operator entry\n' > "$log"
-  record_autoarm "$dir" rewake || fail "could not publish the rewake ledger"
-  assert_hook_silent "$dir" PreToolUse FM_TEST_NOW="$(( $(date +%s) - 100 ))"
+  chmod 640 "$log" || fail "could not set the fixture's operator-selected log mode"
+  rewake_at=$(( $(date +%s) - 120 ))
+  record_autoarm "$dir" rewake "$rewake_at" || fail "could not publish the rewake ledger"
+  assert_hook_silent "$dir" PreToolUse FM_TEST_NOW="$((rewake_at + 20))"
+  assert_file_mode "$dir/home/state/.claude-turn-started" 600
   record_autoarm "$dir" arming || fail "could not rotate the ledger"
-  assert_hook_notice "$dir" Stop FM_TURN_GAP_LOG="$log"
+  assert_hook_notice "$dir" Stop FM_TEST_NOW="$((rewake_at + 60))" FM_TURN_GAP_LOG="$log"
+  assert_gap_log_entry "$log" "$rewake_at" 60 60 stop
+  assert_file_mode "$log" 640
   [ "$(wc -l < "$log")" -eq 2 ] && [ "$(head -n 1 "$log")" = "existing operator entry" ] \
     || fail "the configured stop log must append after the operator's existing entry"
   assert_absent "$dir/home/state/turn-gap.log" "the override must select the external log"

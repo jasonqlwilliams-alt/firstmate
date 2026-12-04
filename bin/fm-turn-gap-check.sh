@@ -95,6 +95,7 @@ if [ "$MODE" = check ]; then
   [ "$cache_start" -eq 1 ] || turn_gap_due || exit 0
 fi
 fm_session_hook_owns_lock "$STATE" || exit 0
+umask 077
 turn_start || started_at=
 if [ "$cache_start" -eq 1 ] && [ -n "$started_at" ] && [ "$MODE" != stop ]; then
   { printf '%s %s %s\n' "$FM_SESSION_LOCK_PID" "$started_at" "$incarnation" > "$TURN_STARTED"; } 2>/dev/null
