@@ -1,0 +1,53 @@
+Firstmate restart CLI with a private tmux server, synthetic second mate, and real Unix file permissions.
+
+=== Base reproduction / unreadable log for a silent mate ===
+$ bin/fm-secondmate-restart.sh fm-sm1
+Input: regular empty status file, mode 000. The mate sends no reply.
+Filesystem probe: EACCES (Permission denied).
+cat: <sandbox>/parent/state/sm1.status: Permission denied
+<sandbox>/bin/fm-pending-reply-lib.sh: line 677: <sandbox>/parent/state/sm1.status: Permission denied
+stopped: sm1: its answer did not confirm that its open work is saved: the parent status scan failed, so its agent was left running untouched
+summary: 0 of 1 restarted, 0 nudged, 0 unreached, 1 stopped
+exit status: 3
+pane before: %1 3050964 0 160x30 | pane after: %1 3050964 0 160x30 (pane ID, PID, dead flag, grid)
+inbox records: 1 | terminal input received: [": Firstmate instruction waiting: list '<sandbox>/parent/state/sm1.inbox'/*.msg and, in numeric order, read and act on each, then mv each handled file to '<sandbox>/parent/state/sm1.inbox'/handled/."]
+Base regression reproduced.
+
+=== Target / unreadable log for a silent mate ===
+$ bin/fm-secondmate-restart.sh fm-sm1
+Input: regular empty status file, mode 000. The mate sends no reply.
+Filesystem probe: EACCES (Permission denied).
+cat: <sandbox>/parent/state/sm1.status: Permission denied
+<checkout>/bin/fm-pending-reply-lib.sh: line 677: <sandbox>/parent/state/sm1.status: Permission denied
+stopped: sm1: Firstmate could not read the evidence of whether its open work is saved: the parent status scan failed, so its agent was left running untouched
+summary: 0 of 1 restarted, 0 nudged, 0 unreached, 1 stopped
+exit status: 3
+pane before: %2 3052548 0 160x30 | pane after: %2 3052548 0 160x30 (pane ID, PID, dead flag, grid)
+inbox records: 1 | terminal input received: [": Firstmate instruction waiting: list '<sandbox>/parent/state/sm1.inbox'/*.msg and, in numeric order, read and act on each, then mv each handled file to '<sandbox>/parent/state/sm1.inbox'/handled/."]
+Checks passed.
+
+=== Target / matching save receipt behind an unreadable log ===
+$ bin/fm-secondmate-restart.sh fm-sm1
+Input: complete matching save receipt, installed atomically at mode 000.
+Filesystem probe: EACCES (Permission denied).
+cat: <sandbox>/parent/state/sm1.status: Permission denied
+<checkout>/bin/fm-pending-reply-lib.sh: line 677: <sandbox>/parent/state/sm1.status: Permission denied
+stopped: sm1: Firstmate could not read the evidence of whether its open work is saved: the parent status scan failed, so its agent was left running untouched
+summary: 0 of 1 restarted, 0 nudged, 0 unreached, 1 stopped
+exit status: 3
+pane before: %3 3053951 0 160x30 | pane after: %3 3053951 0 160x30 (pane ID, PID, dead flag, grid)
+inbox records: 1 | terminal input received: [": Firstmate instruction waiting: list '<sandbox>/parent/state/sm1.inbox'/*.msg and, in numeric order, read and act on each, then mv each handled file to '<sandbox>/parent/state/sm1.inbox'/handled/."]
+Checks passed.
+
+=== Target / readable but nonconfirming reply ===
+$ bin/fm-secondmate-restart.sh fm-sm1
+Input: correlated reply through fm-secondmate-report.sh, “I may have missed a record.”
+stopped: sm1: its answer did not confirm that its open work is saved: I may have missed a record (via-helper), so its agent was left running untouched
+summary: 0 of 1 restarted, 0 nudged, 0 unreached, 1 stopped
+exit status: 3
+pane before: %4 3056031 0 160x30 | pane after: %4 3056031 0 160x30 (pane ID, PID, dead flag, grid)
+inbox records: 1 | terminal input received: [": Firstmate instruction waiting: list '<sandbox>/parent/state/sm1.inbox'/*.msg and, in numeric order, read and act on each, then mv each handled file to '<sandbox>/parent/state/sm1.inbox'/handled/."]
+Checks passed.
+
+Private tmux server stopped and reaped (exit 0).
+Disposable homes and private socket removed.
