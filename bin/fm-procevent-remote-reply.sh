@@ -86,6 +86,10 @@
 # If the remote log replaces its uncommitted tail with longer content after a
 # legacy receipt is written, the handler preserves a cursor already past the
 # batch end and acknowledges the capture without verifying the prefix at that end.
+# If the remote log replaces its uncommitted tail before an offline retry of a
+# legacy receipt, the handler can commit the old batch, re-arm, and acknowledge
+# the capture, and the next poll that reaches the remote can report
+# `prefix-changed` and disarm the source.
 # Forcing retirement of the reply source alone while an incomplete batch
 # blocks restart can stall a re-armed source until teardown confirms the
 # second mate has retired.
