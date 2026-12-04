@@ -89,7 +89,7 @@ Check the [quota backup compatibility rule](backup-helm.md#arm) and enable the [
    Compaction can replay the handoff pointer if initial startup emitted it but did not publish its completion record.
    If the note becomes unavailable after lock acquisition, follow the durable records in the digest.
    The note captures in-flight work, open holds with their owners, workers and their recorded panes, open decision events and their source paths, and unacknowledged wakes.
-   Use the startup digest for the persistent secondmate inventory.
+   The note omits persistent secondmate routes, so use pending replies and the startup digest's secondmate inventory to identify routed work that is still active.
    The handoff reads the same operator-configured backlog as the home's own backlog tools, including any selected adapter ([backlog configuration](configuration.md#backlog-backend-taskstoml--configbacklog-backend)).
    Holds that only have a scheduling category retain their reason and show an unspecified owner.
    The checkpoint supplies the current brief state.
@@ -98,6 +98,7 @@ Check the [quota backup compatibility rule](backup-helm.md#arm) and enable the [
    Reconcile this snapshot against the normal startup digest, which can include newer events.
 
 If preparation reports an unsettled prior launch, retry `start` without a brief argument in its recorded Herdr session while its owner is live, or archive the receipt only after verifying the prior launch is retired.
+After a lost launch response, settling a prepared receipt can confirm the lock owner even if its pane has yet to receive the usual `helm` name.
 The outgoing process must exit before the successor can claim the lock.
 The lock continues to name the outgoing PID until the bound successor publishes its own PID and process start token through the home's existing lock writer.
 With the flag enabled, only a verified Claude process in the Herdr terminal recorded for the prepared handoff can take ownership, including after an interrupted publication.
