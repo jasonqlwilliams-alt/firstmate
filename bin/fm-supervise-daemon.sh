@@ -481,7 +481,7 @@ stale_endpoint_is_present() {  # <backend> <window> <task> <meta>
     fm_backend_endpoint_state "$backend" "$win" "fm-$task" 2>/dev/null)" = present ]
 }
 
-# stale_owner_task: the task record a window-keyed stale wake judges.
+# stale_owner_task: the task record and backend a window-keyed stale wake judges.
 # A Herdr or Zellij target can stay named by several task records after pane
 # reuse. Among those, the one record whose recorded terminal identity matches
 # the live endpoint (the same per-record check the watcher's loss path uses)
@@ -498,9 +498,9 @@ stale_owner_task() {  # <window> <state>
         needs_verification=1
         stale_endpoint_is_present "$backend" "$win" "$task" "$meta" || continue
         [ -z "$owner" ] || return 1
-        owner=$task
+        owner="$task"$'\t'"$backend"
         ;;
-      *) [ -n "$recorded" ] || recorded=$task ;;
+      *) [ -n "$recorded" ] || recorded="$task"$'\t'"$backend" ;;
     esac
   done
   if [ "$needs_verification" -eq 1 ]; then
@@ -510,7 +510,7 @@ stale_owner_task() {  # <window> <state>
     printf '%s' "$recorded"
   else
     case "$win" in
-      *:fm-?*) printf '%s' "${win##*:fm-}" ;;
+      *:fm-?*) printf '%s\ttmux' "${win##*:fm-}" ;;
       *) return 1 ;;
     esac
   fi
@@ -1394,7 +1394,7 @@ is_wake_reason() {  # <reason>
 # is populated, suppression markers commit, and the digest names the decision
 # instead of "unknown wake:".
 handle_wake() {  # <reason> <state>
-  local reason=$1 state=$2 decision action distilled task last stale_detail
+  local reason=$1 state=$2 decision action distilled owner task backend last stale_detail
   local capture="$state/.subsuper-classified-end.$$" span_record='' span_rc='' endpoint ident rest sig marker
   local kind="" arg="" classification_failed=0 span_failure_repeat=0
   : > "$capture" || return 1
@@ -1436,7 +1436,8 @@ handle_wake() {  # <reason> <state>
               decision="escalate|${reason#stale: }" ;;
     stale:*)  kind=stale; arg="${reason#stale: }"; stale_detail="${arg#"$arg"}"
               case "$arg" in *" ("*) stale_detail="${arg#*" ("}"; arg="${arg%% \(*}" ;; esac
-              task=$(stale_owner_task "$arg" "$state") || task=''
+              owner=$(stale_owner_task "$arg" "$state") || owner=''
+              task=${owner%%$'\t'*}; backend=${owner#*$'\t'}
               if [ -n "$task" ]; then
                 span_record=$(status_span_first_actionable_record "$state/$task.status" \
                   "$(status_seen_offset "$state" "$task")")
@@ -1463,31 +1464,19 @@ handle_wake() {  # <reason> <state>
               else
                 decision=$(classify_stale "$arg" "$state" "$task" "$span_record" "$span_rc")
               fi
-              # An enriched wedge reason carries the watcher's own escalation count
-              # and its "do not re-absorb on the run-step/pane state alone" demand,
-              # so it outranks this daemon's cheaper status-log absorption - EXCEPT
-              # under a current declared wait. A `pause` verdict is not run-step or
-              # pane state at all: it is the crew's own declaration that this pane
-              # waits by design, which is the one question the wedge timer cannot
-              # answer for itself. Overriding it escalated healthy declared waits
-              # once per STALE_ESCALATE_SECS for as long as the wait lasted.
-              # Housekeeping (2b) then owns the re-surface, so the wait is still
-              # bounded - by one recheck per PAUSE_RESURFACE_SECS instead.
-              case "${decision%%|*}" in
-                pause) : ;;
-                *) case "$stale_detail" in
-                     idle\ *s,\ possible\ wedge,\ escalation\ *)
-                       if [ -n "$task" ]; then
-                         last=$(last_status_line "$state/$task.status")
-                         if ! status_is_paused_or_captain_held "$last"; then
-                           case "$decision" in
-                             escalate\|*) decision="escalate|${reason#stale: }; ${decision#*|}" ;;
-                             *) decision="escalate|${reason#stale: }" ;;
-                           esac
-                         fi
-                       fi
-                       ;;
-                   esac ;;
+              case "$stale_detail" in
+                idle\ *s,\ possible\ wedge,\ escalation\ *)
+                  if [ -n "$task" ]; then
+                    if [ "$backend" = herdr ] || [ "$backend" = zellij ] \
+                      || { [ "${decision%%|*}" != pause ] \
+                        && ! status_is_paused_or_captain_held "$(last_status_line "$state/$task.status")"; }; then
+                      case "$decision" in
+                        escalate\|*) decision="escalate|${reason#stale: }; ${decision#*|}" ;;
+                        *) decision="escalate|${reason#stale: }" ;;
+                      esac
+                    fi
+                  fi
+                  ;;
               esac ;;
     check:*)  decision=$(classify_check "$reason") ;;
     heartbeat|heartbeat:*) decision=$(classify_heartbeat) ;;

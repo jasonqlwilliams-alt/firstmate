@@ -113,6 +113,7 @@ On Herdr and Zellij, the watcher ties each saved pane hash to the task record an
 A capture for a different task or incarnation starts a fresh stale check even when the screen contents are identical.
 Where the away daemon runs, it judges an ordinary Herdr or Zellij stale wake by the one task record whose terminal identity matches the live endpoint, even if only one record names the pane.
 When no single record verifies, the daemon surfaces the stale wake without assigning it to a task.
+When the drain presents a Herdr or Zellij wedge alert, the away daemon surfaces it even if the pane's current owner has declared a wait.
 It rechecks each stale or pause timer against the task record that owns it.
 Before clearing pane-keyed watcher markers during pause reconciliation, the daemon verifies that the task record still owns the Herdr or Zellij pane.
 On upgrade, an older hash without that identity also starts a fresh check and can repeat a reminder once if the watcher cannot tie the saved reminder to the currently verified task.

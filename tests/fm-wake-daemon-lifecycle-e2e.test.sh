@@ -146,19 +146,21 @@ test_stale_pane_transient_persistent_resume() {
     || fail "missing task metadata leaked a raw read error: $(cat "$dir/housekeeping.err")"
   [ -s "$state/.subsuper-escalations" ] || fail "persistent stale did not escalate"
   [ ! -e "$state/.subsuper-stale-$key" ] || fail "stale marker not cleared after escalation"
+  : > "$state/.subsuper-escalations"
 
   # Resumed: a fresh transient marker but the crew is provably working again ->
   # housekeeping clears the marker without escalating. The proof is the crew's
   # own semantic busy-state record (bin/fm-busy-lib.sh), not rendered pane text.
   FM_STATE_OVERRIDE="$state" handle_wake "stale: $win" "$state" \
     || fail "resumed stale could not be handled"
+  [ -s "$state/.subsuper-stale-$key" ] || fail "resumed stale did not record a fresh persistence marker"
+  [ ! -s "$state/.subsuper-escalations" ] || fail "resumed stale escalated before its persistence recheck"
   echo $(( $(date +%s) - 500 )) > "$state/.subsuper-stale-$key"
   printf 'Working...\n' > "$dir/pane.txt"
   fm_write_meta "$state/stale-w2.meta" "window=$win" "worktree=$dir/wt" "kind=ship" "harness=pi"
   resumed_gen=$("$ROOT/bin/fm-busy-event.sh" arm "$state" stale-w2)
   "$ROOT/bin/fm-busy-event.sh" apply "$state" stale-w2 busy --gen "$resumed_gen" \
     --source pi-ext --event agent-start
-  : > "$state/.subsuper-escalations"
   PATH="$fakebin:$PATH" FM_FAKE_TMUX_WINDOW="$win" FM_FAKE_TMUX_CAPTURE="$dir/pane.txt" \
     FM_STATE_OVERRIDE="$state" FM_STALE_ESCALATE_SECS=240 housekeeping "$state"
   [ ! -e "$state/.subsuper-stale-$key" ] || fail "resumed stale marker was not cleared"

@@ -1119,6 +1119,52 @@ test_queued_herdr_blocked_alert_surfaces_after_pane_reuse() {
   pass "a native Herdr blocked alert reaches the digest despite a paused replacement"
 }
 
+test_queued_wedge_survives_replacement_pause() {
+  local dir state backend win wedge buffer
+  dir=$(make_supercase queued-wedge-paused-replacement)
+  for backend in herdr zellij; do
+    state="$dir/$backend"; mkdir "$state"
+    buffer="$state/.subsuper-escalations"
+    case "$backend" in
+      herdr)
+        win=shared:w1:p2
+        wedge="$win (idle 500s, possible wedge, escalation 1)"
+        ;;
+      zellij)
+        win=shared:2
+        wedge="$win (idle 500s, possible wedge, escalation 3, demand-deep-inspection: inspect the repeated wedge)"
+        ;;
+    esac
+    fm_write_meta "$state/a-original.meta" "window=$win" "backend=$backend" herdr_terminal_id=old
+    printf 'working: compiling\n' > "$state/a-original.status"
+    append_wake "$state" stale "$win" "stale: $wedge" || fail "$backend: could not queue the wedge"
+
+    fm_write_meta "$state/z-replacement.meta" "window=$win" "backend=$backend" herdr_terminal_id=live
+    printf 'paused: awaiting a vendor release\n' > "$state/z-replacement.status"
+    printf '17\n' > "$state/.subsuper-paused-z-replacement"
+    (
+      export PATH="$dir/fakebin:$PATH" FM_HOME="$dir" FM_STATE_OVERRIDE="$state" FM_ESCALATE_BATCH_SECS=999
+      if [ "$backend" = herdr ]; then
+        stub_herdr_live_terminal
+      else
+        fm_backend_source zellij || fail "could not load the Zellij backend"
+        fm_backend_zellij_tab_for_pane() { [ "$2" = 2 ] && printf '7'; }
+        fm_backend_zellij_tab_matches_label() { [ "$2" = 7 ] && [ "$3" = fm-z-replacement ]; }
+      fi
+      handle_durable_wakes fallback "$state" || fail "$backend: could not drain the wedge"
+      [ "$(cat "$buffer" 2>/dev/null)" = "$wedge" ] || fail "$backend: the replacement's pause hid the queued wedge"
+      [ ! -s "$state/.wake-queue" ] || fail "$backend: the surfaced wedge was not acknowledged"
+      [ "$(cat "$state/.subsuper-paused-z-replacement")" = 17 ] || fail "$backend: the wedge altered the replacement's pause timer"
+
+      : > "$buffer"
+      handle_wake "stale: $win" "$state" || fail "$backend: could not handle ordinary stale"
+      [ ! -s "$buffer" ] || fail "$backend: ordinary stale escalated a declared wait"
+      [ "$(cat "$state/.subsuper-paused-z-replacement")" = 17 ] || fail "$backend: ordinary stale altered the pause timer"
+    ) || fail "$backend: could not handle stale wakes on the reused pane"
+  done
+  pass "a paused replacement can absorb ordinary stale wakes and still surface a queued wedge"
+}
+
 test_enriched_wedge_keeps_the_verified_owners_blocker() {
   local dir state win=shared:w1:p2 wedge blocker buffer out
   dir=$(make_supercase shared-pane-wedge-blocker)
@@ -3229,6 +3275,7 @@ test_named_endpoint_loss_preserves_the_live_tasks_tracking
 (test_shared_pane_cleanup_preserves_live_owners_watcher_markers) || exit 1
 (test_inbox_alerts_keep_the_original_task_after_pane_reuse) || exit 1
 (test_queued_herdr_blocked_alert_surfaces_after_pane_reuse) || exit 1
+(test_queued_wedge_survives_replacement_pause) || exit 1
 (test_enriched_wedge_keeps_the_verified_owners_blocker) || exit 1
 (test_away_stale_wake_judges_the_pane_owner_on_a_shared_pane) || exit 1
 (test_away_stale_recheck_judges_the_marked_record_on_a_shared_pane) || exit 1
