@@ -105,9 +105,11 @@ The [Claude Stop hooks](turnend-guard.md#harness-integrations) follow the new ow
 
 To roll back, exit the fresh session if it owns the lock, run `bin/fm-primary-start.sh disable-fresh --home <absolute-home>`, and run `claude --resume <prior-session-id>` in the home.
 The command removes the flag under the session lock acquisition mutex, and any claimant still verifying its pane rechecks the flag before publishing ownership.
+If `prepare-fresh` is settling a prior launch, `disable-fresh` can wait for its Herdr pane read to finish.
 If a submitted fresh launch arrives after the flag is removed, its recorded handoff binding prevents it from taking the lock.
 The resumed Claude takes the lock through the normal startup path.
 Use the [session launcher](configuration.md#launch-bound-session-ownership-configsession-lock-owner) to run the resume command if the home uses launch-bound ownership.
+Exit any read-only fresh Claude left by rollback before preparing or launching another brief, because replacing its receipt can leave the old pane outside the fresh-launch checks.
 If a refused fresh pane stays open, readiness uses the verified lock owner, and a later start with `--brief` uses the selected handoff.
 If the old pane still holds the display name `helm`, use the pane ID printed by the fresh launch.
 The handoff files require no migration and can stay in place.

@@ -288,9 +288,7 @@ read_current_autoarm() {
   fm_autoarm_ledger_read "$STATE" || rc=$?
   guard_session_current || return 1
   fm_autoarm_stop_owner_matches "$STATE" || return 2
-  [ -z "$SESSION_OWNER_GENERATION$STOP_OWNER_START$FM_AUTOARM_SESSION_START" ] || return "$rc"
-  FM_AUTOARM_GEN=$(sed -n '1s/^epoch=\([0-9][0-9]*\) .*/\1/p' "$STATE/.claude-autoarm-epoch" 2>/dev/null || true)
-  FM_AUTOARM_OUTCOME=$(sed -n '1s/^.*outcome=\([a-z][a-z-]*\) .*$/\1/p' "$STATE/.claude-autoarm-epoch" 2>/dev/null || true)
+  return "$rc"
 }
 
 budget_account_current_epoch() {  # [observe|block]
