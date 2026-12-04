@@ -52,6 +52,7 @@ A lock left by an exited watcher counts as absent, and a live away daemon suppre
 On macOS, when the OS withholds a live watcher candidate's environment, the hook treats it as possible supervision for this home and suppresses the alert.
 Set `FM_TURN_GAP_LOG` to the path of an external stop log to append events there.
 The operator notice reports failures to record the alert claim or append to the stop log.
+Once-per-turn delivery depends on writing the alert claim in the home's state directory, so later eligible checkpoints can repeat the log entry and notice if that write fails.
 A tool call or stretch of generation that crosses grace can only be checked at the next PreToolUse or Stop.
 When Stop is the only checkpoint at or beyond grace, the turn can end with no log entry or notice if parallel auto-arm replaces the rewake ledger or starts a watcher before the alert hook checks.
 The parallel Stop hooks can also silence the next turn's alert if the turn-end stamp is written after auto-arm publishes that turn's rewake.
