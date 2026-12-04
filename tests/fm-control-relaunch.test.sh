@@ -2211,7 +2211,7 @@ set -u
 D=$FM_FAKE_DIR
 WT_DIR=${D%/fake}/wt
 cmd="${1:-} ${2:-}"
-if [ -e "$D/workspaces" ] && [ ! -e "$D/read-started" ]; then
+if [ -e "$D/workspaces" ] && [ ! -e "$D/read-started" ] && [ ! -e "$D/read-failed" ]; then
   stall=
   case "${FM_HERDR_ABORT_CASE:-}:$cmd" in
     failed-workspace-read:workspace\ list|failed-tab-read:tab\ list)
@@ -2221,6 +2221,12 @@ if [ -e "$D/workspaces" ] && [ ! -e "$D/read-started" ]; then
     hung-workspace-read:workspace\ list|hung-tab-read:tab\ list) stall=1 ;;
     hung-target-read:pane\ get)
       [ "${3:-}" != w2:p3 ] || [ ! -e "$D/focus-tab-listed" ] || stall=1 ;;
+    failed-target-read:pane\ get)
+      if [ "${3:-}" = w2:p3 ] && [ -e "$D/focus-tab-listed" ]; then
+        printf '%s\n' "$cmd" > "$D/read-failed"
+        exit 1
+      fi
+      ;;
   esac
   if [ -n "$stall" ]; then
     printf '%s\n' "$cmd" > "$D/read-started"
@@ -2327,6 +2333,15 @@ case "$cmd" in
   "pane close")
     [ "${3:-}" = w2:p3 ] && [ -e "$D/workspaces" ] || exit 1
     cp "$D/workspaces" "$D/close-started"
+    case "${FM_HERDR_ABORT_CASE:-}" in
+      close-confirmed)
+        jq 'map(select(.workspace_id != "w2"))' "$D/workspaces" > "$D/remaining" &&
+          mv "$D/remaining" "$D/workspaces" && unlink "$D/herdr-created"
+        exit $? ;;
+      close-rejected)
+        : > "$D/close-returned"
+        exit 1 ;;
+    esac
     jq 'map(.focused = (.workspace_id == "w3"))' "$D/workspaces" > "$D/focus" &&
       mv "$D/focus" "$D/workspaces" || exit 1
     if [ "${FM_HERDR_ABORT_CASE:-}" = hung-close ]; then
@@ -2360,6 +2375,10 @@ SH
   if [ "$scenario" != normal ]; then
     cp "$meta" "$dir/meta.before"
     printf '%s\n' '[{"workspace_id":"w2","active_tab_id":"w2:t3","focused":false},{"workspace_id":"w1","active_tab_id":"w1:t1","focused":true},{"workspace_id":"w3","active_tab_id":"w3:t1","focused":false}]' > "$dir/fake/original-workspaces"
+    if [ "$scenario" = active-target ]; then
+      jq 'map(.focused = (.workspace_id == "w2"))' "$dir/fake/original-workspaces" > "$dir/active-workspaces"
+      mv "$dir/active-workspaces" "$dir/fake/original-workspaces"
+    fi
     cat > "$dir/fakebin/mkdir" <<'SH'
 #!/usr/bin/env bash
 base=${FM_FAKE_DIR%/*}
@@ -2394,12 +2413,17 @@ SH
     expect_code 1 "$rc" "Herdr relaunch should refuse the changed temp root: $out"
     assert_contains "$out" "temporary directory changed before metadata publication" "relaunch did not reach scratch refusal"
     case "$scenario" in
-      hung-workspace-read|hung-tab-read|failed-workspace-read|failed-tab-read)
-        assert_absent "$dir/fake/close-started" "relaunch attempted a close without a focus snapshot"
+      hung-*-read|failed-*-read|active-target)
+        assert_absent "$dir/fake/close-started" "relaunch attempted an unsafe close ($scenario)"
         assert_present "$dir/fake/herdr-created" "relaunch did not retain the replacement pane"
         ;;
-      hung-target-read)
-        assert_present "$dir/fake/close-returned" "relaunch did not fall back to closing its unpublished pane"
+      close-rejected)
+        assert_present "$dir/fake/close-returned" "the fixture did not reject the close"
+        assert_present "$dir/fake/herdr-created" "relaunch did not leave the rejected pane open"
+        ;;
+      close-confirmed)
+        assert_present "$dir/fake/close-started" "relaunch did not close its unpublished pane"
+        assert_absent "$dir/fake/herdr-created" "the replacement pane is still open"
         ;;
       hung-move|hung-rollback)
         assert_present "$dir/fake/move-3-started" "the fixture did not move the workspace"
@@ -2438,7 +2462,11 @@ SH
       assert_not_contains "$out" "could not restore the original workspace order after a failed removal" \
         "relaunch reported an order failure without a failed order rollback"
     fi
-    if [ "$scenario" = restore-rejected ]; then
+    if [ "$scenario" = close-confirmed ]; then
+      jq -e --slurpfile original "$dir/fake/original-workspaces" '. == ($original[0] | map(select(.workspace_id != "w2")))' \
+        "$dir/fake/workspaces" >/dev/null || fail "closing the replacement pane disturbed focus or the remaining order"
+      assert_not_contains "$out" "warning: Herdr abort cleanup" "a confirmed close produced a warning"
+    elif [ "$scenario" = restore-rejected ]; then
       jq -e 'map(select(.focused).active_tab_id) == ["w3:t1"]' "$dir/fake/workspaces" >/dev/null \
         || fail "the fixture did not leave focus on the neighboring tab"
       assert_contains "$out" "exact-tab restoration failed" "relaunch hid the rejected focus restoration"
@@ -2446,19 +2474,20 @@ SH
     else
       jq -e --slurpfile original "$dir/fake/original-workspaces" '. == $original[0]' "$dir/fake/workspaces" >/dev/null \
         || fail "relaunch did not restore workspace order and the exact focused tab"
-      case "$scenario" in
-        failed-*-read)
-          expect_code 1 "$(printf '%s\n' "$out" | grep -Fc 'warning: Herdr abort cleanup could not capture focus; leaving pane fmses:w2:p3 open for manual cleanup.')" \
-            "relaunch should warn once about the unreadable focus snapshot"
-          assert_not_contains "$out" "Herdr abort cleanup timed out" "a failed focus read was reported as a timeout"
-          ;;
-        *)
-          expect_code 1 "$(printf '%s\n' "$out" | grep -Fc 'warning: Herdr abort cleanup timed out for rl-hmiss at fmses:w2:p3.')" \
-            "relaunch should warn once about the timed-out Herdr cleanup"
-          assert_not_contains "$out" "Herdr abort cleanup could not capture focus" "relaunch warned twice about the focus timeout"
-          ;;
-      esac
     fi
+    case "$scenario" in
+      failed-*-read|active-target|close-rejected|restore-rejected)
+        expect_code 1 "$(printf '%s\n' "$out" | grep -Fc 'warning: Herdr abort cleanup could not confirm pane fmses:w2:p3 closed for rl-hmiss.')" \
+          "relaunch should warn once that the pane close was unconfirmed"
+        assert_not_contains "$out" "Herdr abort cleanup timed out" "an unconfirmed close was reported as a timeout"
+        ;;
+      close-confirmed) ;;
+      *)
+        expect_code 1 "$(printf '%s\n' "$out" | grep -Fc 'warning: Herdr abort cleanup timed out for rl-hmiss at fmses:w2:p3.')" \
+          "relaunch should warn once about the timed-out Herdr cleanup"
+        assert_not_contains "$out" "Herdr abort cleanup could not confirm" "relaunch warned twice about the timeout"
+        ;;
+    esac
     cmp -s "$dir/meta.before" "$meta" || fail "the refusal did not preserve the prior Herdr record"
     assert_absent "${meta%/*}/.meta-rl-hmiss.lock" "relaunch retained the metadata lock after the Herdr request timed out"
     pass "fm-spawn protects Herdr presentation during abort cleanup ($scenario)"
@@ -3760,6 +3789,10 @@ test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for
 test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher failed-workspace-read
 test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher failed-tab-read
 test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher hung-target-read
+test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher failed-target-read
+test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher active-target
+test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher close-rejected
+test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher close-confirmed
 test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher slow-proof
 test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher hung-move
 test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher hung-rollback

@@ -1229,6 +1229,8 @@ spawn_abort_cleanup() {
           :
         elif [ "$?" -eq 124 ]; then
           printf 'warning: Herdr abort cleanup timed out for %s at %s.\n' "$ID" "$T" >&2
+        else
+          printf 'warning: Herdr abort cleanup could not confirm pane %s closed for %s. Inspect it for manual cleanup.\n' "$T" "$ID" >&2
         fi
         ;;
     esac

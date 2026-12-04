@@ -1065,8 +1065,10 @@ fm_backend_herdr_foreground_client_present() {  # <session>
 fm_backend_herdr_projection_target_tab_mutation_allowed() {  # <session> <tab-id>
   local session=$1 target_tab=$2 foreground_rc=0 focus active_tab
   FM_BACKEND_HERDR_PROJECTION_MUTATION_FOCUS=""
-  fm_backend_herdr_foreground_client_present "$session" || foreground_rc=$?
-  [ "$foreground_rc" -eq 1 ] && return 0
+  if [ "${herdr_abort_close:-0}" != 1 ]; then
+    fm_backend_herdr_foreground_client_present "$session" || foreground_rc=$?
+    [ "$foreground_rc" -eq 1 ] && return 0
+  fi
   focus=$(fm_backend_herdr_projection_focus_snapshot "$session") || return 1
   active_tab=${focus#*$'\t'}
   if [ "$target_tab" != "$active_tab" ]; then
@@ -1075,6 +1077,7 @@ fm_backend_herdr_projection_target_tab_mutation_allowed() {  # <session> <tab-id
     FM_BACKEND_HERDR_PROJECTION_MUTATION_FOCUS=$focus
     return 0
   fi
+  [ "${herdr_abort_close:-0}" != 1 ] || return 1
   if [ "$foreground_rc" -eq 0 ]; then
     echo "warning: herdr presentation cleanup target is the captain's active tab; refusing a close that cannot preserve focus" >&2
   else
@@ -1106,19 +1109,22 @@ fm_backend_herdr_projection_close_pane_focus_preserving() {  # <session> <pane-i
   FM_BACKEND_HERDR_PROJECTION_CLOSE_AGENT_STATE=""
   [ -n "$pane_id" ] || return 0
   before=$(fm_backend_herdr_projection_focus_snapshot "$session") || {
-    echo "warning: herdr presentation cleanup could not capture exact active workspace and tab; refusing focus-unsafe pane close" >&2
+    [ "${herdr_abort_close:-0}" = 1 ] ||
+      echo "warning: herdr presentation cleanup could not capture exact active workspace and tab; refusing focus-unsafe pane close" >&2
     return 1
   }
   active_tab=${before#*$'\t'}
   info=$(fm_backend_herdr_cli "$session" pane get "$pane_id" 2>/dev/null) || {
-    echo "warning: herdr presentation cleanup could not verify the exact pane; refusing focus-unsafe pane close" >&2
+    [ "${herdr_abort_close:-0}" = 1 ] ||
+      echo "warning: herdr presentation cleanup could not verify the exact pane; refusing focus-unsafe pane close" >&2
     return 1
   }
   target_pane=$(printf '%s' "$info" | jq -r '.result.pane.pane_id // empty' 2>/dev/null)
-  target_tab=$(printf '%s' "$info" | jq -r '.result.pane.tab_id // empty' 2>/dev/null)
+  target_tab=$(printf '%s' "$info" | jq -r '.result.pane.tab_id | strings' 2>/dev/null)
   target_ws=$(printf '%s' "$info" | jq -r '.result.pane.workspace_id // empty' 2>/dev/null)
   if [ "$target_pane" != "$pane_id" ] || [ -z "$target_tab" ]; then
-    echo "warning: herdr presentation cleanup received an ambiguous exact-pane response; refusing focus-unsafe pane close" >&2
+    [ "${herdr_abort_close:-0}" = 1 ] ||
+      echo "warning: herdr presentation cleanup received an ambiguous exact-pane response; refusing focus-unsafe pane close" >&2
     return 1
   fi
   if [ -n "$required_agent_state" ]; then
@@ -1126,7 +1132,10 @@ fm_backend_herdr_projection_close_pane_focus_preserving() {  # <session> <pane-i
     FM_BACKEND_HERDR_PROJECTION_CLOSE_AGENT_STATE=$state
     [ "$state" = "$required_agent_state" ] || return 1
   fi
-  [ "$target_tab" != "$active_tab" ] || skip_restore=1
+  if [ "$target_tab" = "$active_tab" ]; then
+    [ "${herdr_abort_close:-0}" != 1 ] || return 1
+    skip_restore=1
+  fi
   plan=plain
   plan_shell_pid=
   plan_move_record=
@@ -1173,6 +1182,7 @@ fm_backend_herdr_projection_close_pane_focus_preserving() {  # <session> <pane-i
       fi
     else
       close_status=1
+      [ "${herdr_abort_close:-0}" != 1 ] || skip_restore=1
     fi
   elif fm_backend_herdr_projection_target_tab_mutation_allowed "$session" "$target_tab"; then
     if [ -n "${FM_BACKEND_HERDR_PROJECTION_MUTATION_FOCUS:-}" ]; then
@@ -1186,6 +1196,7 @@ fm_backend_herdr_projection_close_pane_focus_preserving() {  # <session> <pane-i
     fi
   else
     close_status=1
+    [ "${herdr_abort_close:-0}" != 1 ] || skip_restore=1
   fi
   if [ "$close_status" -eq 0 ] && [ -n "$plan_move_record" ]; then
     workspace_presence=$(fm_backend_herdr_workspace_presence_state "$session" "$target_ws")
@@ -1198,7 +1209,8 @@ fm_backend_herdr_projection_close_pane_focus_preserving() {  # <session> <pane-i
     fm_backend_herdr_emptying_move_rollback "$plan_move_record" "$session" "$target_tab" || true
   fi
   if [ "$skip_restore" -eq 0 ]; then
-    fm_backend_herdr_projection_focus_restore "$session" "$before" "pane close" || return 2
+    fm_backend_herdr_projection_focus_restore "$session" "$before" "pane close" ||
+      [ "${herdr_abort_close:-0}" = 1 ] || return 2
   fi
   [ "$close_status" -eq 0 ]
 }
@@ -3554,24 +3566,15 @@ fm_backend_herdr_send_text_submit() {  # <target> <text> <retries> <enter-sleep>
 fm_backend_herdr_kill_serialized() {  # <session> <pane>
   local session=$1 pane=$2
   local before active_tab info target_pane target_tab target_ws plan shell_pid plan_move_record close_failed workspace_presence
-  local snapshot_status target_read_status=0
   fm_backend_herdr_require_task_identity "$session:$pane" || return 1
-  before=$(fm_backend_herdr_projection_focus_snapshot "$session") || {
-    snapshot_status=$?
-    if [ "${herdr_abort_close:-0}" = 1 ]; then
-      if [ "$snapshot_status" -ne 124 ]; then
-        printf 'warning: Herdr abort cleanup could not capture focus; leaving pane %s open for manual cleanup.\n' "$session:$pane" >&2
-      fi
-      return 0
-    fi
-    before=
-  }
+  if [ "${herdr_abort_close:-0}" = 1 ]; then
+    fm_backend_herdr_projection_close_pane_focus_preserving "$session" "$pane"
+    return "$?"
+  fi
+  before=$(fm_backend_herdr_projection_focus_snapshot "$session") || before=
   if [ -n "$before" ]; then
     active_tab=${before#*$'\t'}
-    info=$(fm_backend_herdr_cli "$session" pane get "$pane" 2>/dev/null) || {
-      target_read_status=$?
-      info=
-    }
+    info=$(fm_backend_herdr_cli "$session" pane get "$pane" 2>/dev/null) || info=
     target_pane=$(printf '%s' "$info" | jq -r '.result.pane.pane_id // empty' 2>/dev/null)
     target_tab=$(printf '%s' "$info" | jq -r '.result.pane.tab_id // empty' 2>/dev/null)
     target_ws=$(printf '%s' "$info" | jq -r '.result.pane.workspace_id // empty' 2>/dev/null)
@@ -3612,23 +3615,24 @@ fm_backend_herdr_kill_serialized() {  # <session> <pane>
     fi
   fi
   fm_backend_herdr_explicit_close_pane_confirmed "$session" "$pane" || true
-  if [ "${herdr_abort_close:-0}" = 1 ] && [ "$target_read_status" -eq 124 ]; then
-    fm_backend_herdr_projection_focus_restore "$session" "$before" "task kill" || true
-  fi
 }
 
 fm_backend_herdr_abort_kill() {  # <target>
-  local herdr_abort_close=1 timeout_notice
+  local herdr_abort_close=1 timeout_notice close_status=0
   # shellcheck source=bin/fm-timeout-lib.sh
   . "$FM_BACKEND_HERDR_ROOT/bin/fm-timeout-lib.sh" || return 1
-  timeout_notice=$(fm_backend_herdr_kill "$1" 9>&1 >/dev/null) || true
+  timeout_notice=$(fm_backend_herdr_kill "$1" 9>&1 >/dev/null) || close_status=$?
   [ -z "$timeout_notice" ] || return 124
+  return "$close_status"
 }
 
 fm_backend_herdr_kill() {  # <target>
-  fm_backend_herdr_target_ready "$1" || return 0
+  fm_backend_herdr_target_ready "$1" || {
+    [ "${herdr_abort_close:-0}" != 1 ] || return 1
+    return 0
+  }
   local session=$FM_BACKEND_HERDR_SESSION pane=$FM_BACKEND_HERDR_PANE
-  local lock_path attempt=0 lock_held=0
+  local lock_path attempt=0 lock_held=0 close_status=0
   if ! declare -F fm_lock_try_acquire >/dev/null 2>&1; then
     # shellcheck source=bin/fm-wake-lib.sh
     . "$FM_BACKEND_HERDR_ROOT/bin/fm-wake-lib.sh"
@@ -3644,11 +3648,13 @@ fm_backend_herdr_kill() {  # <target>
     done
   fi
   if [ "$lock_held" = 1 ]; then
-    fm_backend_herdr_kill_serialized "$session" "$pane"
+    fm_backend_herdr_kill_serialized "$session" "$pane" || close_status=$?
     fm_lock_release "$lock_path" || true
   else
+    [ "${herdr_abort_close:-0}" != 1 ] || return 1
     echo "warning: herdr task kill could not acquire its session presentation lock; refusing an unlocked pane close" >&2
   fi
+  [ "${herdr_abort_close:-0}" != 1 ] || return "$close_status"
 }
 
 # fm_backend_herdr_endpoint_confirmed_gone: gate durable-record removal on
