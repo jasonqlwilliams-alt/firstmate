@@ -32,7 +32,8 @@ secondmate_registry_lock_path() { printf '%s/.secondmate-registry.lock\n' "$1"; 
 secondmate_reply_lifecycle_lock_path() { printf '%s/.remote-reply-lifecycle-%s.lock\n' "$1" "$2"; }
 secondmate_reply_ingest_lock_path() { printf '%s/.remote-reply-ingest-%s.lock\n' "$1" "$2"; }
 secondmate_reply_ingest_pending_path() { printf '%s/.remote-reply-ingest-%s.pending\n' "$1" "$2"; }
-secondmate_reply_cursor_path() { printf '%s/remote-replies/%s.cursor\n' "$1" "$2"; }
+secondmate_reply_path() { printf '%s/remote-replies%s' "$1" "${2:+/$2}"; }
+secondmate_reply_cursor_path() { secondmate_reply_path "$1" "$2.cursor"; }
 
 secondmate_registry_parse_line() {
   local line=$1

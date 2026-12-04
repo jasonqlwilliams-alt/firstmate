@@ -467,25 +467,9 @@ SH
   chmod +x "$dir/fakebin/date" "$dir/fakebin/sleep" "$dir/fake/on-poll-sleep"
 }
 
-# --- T2d: a silent mate's unchanged status log is scanned once per change ----
-test_silent_unchanged_log_is_not_rescanned() {
-  local dir out rc status
-  if [ "$(uname -s)" != Linux ]; then
-    echo '# skipping T2d (requires Linux inotify)'
-    return 0
-  fi
-  command -v python3 >/dev/null || fail 'T2d requires python3 to observe status reads'
-  dir=$(new_case silent-unchanged-log)
-  add_local_mate "$dir" sm1
-  status="$dir/home/state/sm1.status"
-  printf 'working: unrelated\n' > "$status"
-  cat > "$dir/fake/on-poll-sleep" <<'SH'
-#!/usr/bin/env bash
-if [ "$1" -eq 7 ]; then
-  printf 'working: still unrelated\n' >> "$FM_STATE_OVERRIDE/sm1.status"
-fi
-SH
-  install_poll_clock "$dir"
+install_status_read_observer() {
+  local dir=$1
+  command -v python3 >/dev/null || fail 'python3 is required to observe status reads'
   cat > "$dir/fakebin/observe-status" <<'PY'
 #!/usr/bin/env python3
 import ctypes
@@ -497,7 +481,7 @@ from pathlib import Path
 
 IN_ACCESS, IN_CLOSE_WRITE, IN_OPEN = 0x01, 0x08, 0x20
 fixture = Path(os.environ['FM_FAKE_DIR'])
-status = Path(os.environ['FM_STATE_OVERRIDE']) / 'sm1.status'
+status = Path(os.environ['FM_STATE_OVERRIDE']) / f'{sys.argv[1]}.status'
 libc = ctypes.CDLL(None, use_errno=True)
 fd = libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)
 status_watch = libc.inotify_add_watch(fd, os.fsencode(status), IN_OPEN | IN_ACCESS)
@@ -512,10 +496,31 @@ for watch, mask, _, _ in struct.iter_unpack('iIII', os.read(fd, 65536)):
         reads_by_poll[-1] += 1
     elif watch == clock_watch and mask == IN_CLOSE_WRITE:
         reads_by_poll.append(0)
-(fixture / 'status-reads').write_text(' '.join(map(str, reads_by_poll)))
+(fixture / 'status-reads').write_text(' '.join(map(str, reads_by_poll)) + '\n')
 sys.exit(result.returncode)
 PY
   chmod +x "$dir/fakebin/observe-status"
+}
+
+# --- T2d: a silent mate's unchanged status log is scanned once per change ----
+test_silent_unchanged_log_is_not_rescanned() {
+  local dir out rc status
+  if [ "$(uname -s)" != Linux ]; then
+    echo '# skipping T2d (requires Linux inotify)'
+    return 0
+  fi
+  dir=$(new_case silent-unchanged-log)
+  add_local_mate "$dir" sm1
+  status="$dir/home/state/sm1.status"
+  printf 'working: unrelated\n' > "$status"
+  cat > "$dir/fake/on-poll-sleep" <<'SH'
+#!/usr/bin/env bash
+if [ "$1" -eq 7 ]; then
+  printf 'working: still unrelated\n' >> "$FM_STATE_OVERRIDE/sm1.status"
+fi
+SH
+  install_poll_clock "$dir"
+  install_status_read_observer "$dir"
 
   out=$(FM_TEST_PERSIST_WAIT=28 FM_TEST_PERSIST_POLL=7 FM_FAKE_RESTART="$RESTART" \
     RESTART="$dir/fakebin/observe-status" run_restart "$dir" sm1); rc=$?
@@ -1498,13 +1503,14 @@ test_remote_replay_discards_torn_replies() {
 }
 
 test_same_size_remote_reply_releases_next_poll() {
-  local dir out rc
+  local dir out rc first_reads quiet_reads
   if [ "$(uname -s)" != Linux ]; then
     echo '# skipping same-size remote replay (requires the GNU stat fixture)'
     return 0
   fi
   dir=$(new_case remote-same-size-replay)
   setup_remote_case "$dir" sm2 mirror-same-size
+  : > "$dir/home/state/sm2.status"
   cat > "$dir/fakebin/stat" <<'SH'
 #!/usr/bin/env bash
 if [ "${*: -1}" = "$FM_STATE_OVERRIDE/sm2.status" ]; then
@@ -1522,19 +1528,21 @@ SH
 set -eu
 status="$FM_STATE_OVERRIDE/sm2.status"
 case "$1" in
-  0)
+  7)
     wc -c < "$status" > "$FM_FAKE_DIR/before-size"
     "$FM_FAKE_ROOT/bin/fm-procevent-remote-reply.sh" ingest sm2 "$FM_FAKE_DIR/mirror-result" \
       > "$FM_FAKE_DIR/mirror.log" 2>&1
     cp "$status" "$FM_FAKE_DIR/mirrored-status"
     ;;
-  7) : > "$status" ;;
+  14) : > "$status" ;;
 esac
 SH
   chmod +x "$dir/fakebin/stat"
   install_poll_clock "$dir"
+  install_status_read_observer "$dir"
 
-  out=$(FM_FAKE_ROOT="$ROOT" FM_TEST_PERSIST_WAIT=28 FM_TEST_PERSIST_POLL=7 run_restart "$dir" sm2); rc=$?
+  out=$(FM_FAKE_ROOT="$ROOT" FM_TEST_PERSIST_WAIT=28 FM_TEST_PERSIST_POLL=7 FM_FAKE_RESTART="$RESTART" \
+    RESTART="$dir/fakebin/observe-status" run_restart "$dir" sm2); rc=$?
 
   assert_present "$dir/fake/status-stat" "the initial poll must have sampled the coarse metadata"
   assert_grep 'ingested: sm2 appended=1' "$dir/fake/mirror.log" "ingest must commit the save receipt"
@@ -1546,7 +1554,9 @@ SH
     'the committed replacement must keep the same byte count'
   expect_code 0 "$rc" "the save receipt must release restart on the next poll"$'\n'"$out"
   assert_contains "$out" 'restarted: sm2' 'the reply available for only one poll must release restart'
-  pass 'a same-size committed remote reply releases restart on the next poll'
+  read -r first_reads quiet_reads _ < "$dir/fake/status-reads" || fail 'could not read remote poll counts'
+  assert_equals '1 0' "$first_reads $quiet_reads" 'only the first remote poll should read before ingest'
+  pass 'an unchanged remote log is skipped and a committed reply releases the next poll'
 }
 
 test_save_reason_is_terminal_safe() {
