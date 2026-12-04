@@ -309,14 +309,15 @@ The publisher's enablement record binds the surface, originating home, and owner
 The supervisor client uses locally authenticated Unix socket peer credentials to identify the protected publisher and supports only preview, publish, and capture acknowledgement operations.
 Each enabled chat surface requires its own protected supervisor principal.
 Surfaces that share a Unix account must be prevented from reaching one another's publisher endpoints, since a Unix UID alone cannot distinguish those surfaces.
-This release enables no chat surface.
 
 The chat host presents the draft stored by the publisher and records a separate authenticated human confirmation or decline through host-owned ingress.
+The decision binds the exact capture and request position, task generation, owner, recipient role, destination inbox, prerequisites, and advisory note shown in the preview.
 The supervisor's preview response contains only the request ID and outcome.
 Prove that the model cannot invoke that ingress through browser control, pane input, synthetic user messages, ordinary hold intake, or transcript text.
 Prove that the model cannot write the publisher ledger, canonical Packet Router inbox, or parent routing storage through any alias or alternate mount.
 The deployment must preserve URGENT-ALERT and system-state publishing through narrowly typed operations with fixed packet kinds and destinations.
-Each enabled owner must provide a current authoritative backlog and destination and retain its writer barrier through packet installation.
+Under the owning backlog's writer barrier, the publisher verifies that the same task generation is still queued with the confirmed unmet prerequisites and that the role remains eligible at the same inbox.
+The owner holds that barrier from the final eligibility read through packet installation.
 Cache-only, uncoordinated, and unavailable owners are ineligible for enablement.
 For remote owners the protected operation must run on the owner side with both the barrier and verified destination available for the entire commit.
 Before enabling the first surface, ensure that restoring a previously replaced valid enablement record cannot revive its previews or confirmations.
@@ -332,6 +333,7 @@ The runner's capture digest covers the adapter sidecar bytes, one NUL byte, and 
 It also supplies the owner-local backlog and routing adapter holding verified roster and destination state stable across commit.
 When the Markdown adapter is used, all writers must honor the canonical tasks-axi writer lock, including routine commands, lifecycle transitions, handoff, dependencies, and any stale-lock recovery.
 Remote backlog receipt recovers stale delivered scratch locks under the transfer lock and stale ordinary canonical locks under the backlog's `.lock-recovery` guard.
+It preserves protected publisher locks even after their recorded process exits.
 The publisher takes the same guard when acquiring the canonical writer lock.
 Keep the recovery guard at a stable path accessible to both principals, and use it for any owner-side stale canonical lock recovery.
 Use owner-local permission controls for unmanaged writers and manual editing.
@@ -341,11 +343,16 @@ Markdown owner rollout requires a durable task generation that detects that recr
 The publisher takes its own publication serialization before the backlog writer barrier and takes no task control or metadata locks while the barrier is held.
 Acknowledgement takes the source lock before the protected ledger transaction.
 
-The trusted chat host displays the publisher's committed action status.
-A publication receipt records delivery to `inbox/new`.
-The handled acknowledgement requires a protected publication receipt, explicit decline, or verified stale result for every request in the complete capture.
-A capture with assignments needs a complete response and a protected outcome for every request.
-Acknowledgement also accepts complete prompt blocks with zero assignments and supported empty-close and poll-error envelopes.
+The publisher reserves one stable packet ID per request and installs the packet atomically without overwriting an existing packet.
+The trusted chat host reports **Published to Packet Router** after the publisher commits a receipt linking the request, packet ID and digest, and destination in `inbox/new`.
+The helper note asks for evidence or recommendations and leaves the task's existing start conditions in force.
+Delivery outcomes that cannot be established after a possible installation remain pending.
+
+The publisher accepts an explicit acknowledgement of a complete assignment capture once every request has a publication receipt, an explicit decline, or a verified stale or ineligible outcome.
+It can acknowledge a settled capture while the backlog owner is offline, provided it can verify the exact capture and commit the handled marker.
+The chat host reports **Board feedback acknowledged** after the protected acknowledgement succeeds.
+The runner applies the capture classifier to explicit acknowledgement, automatic marker writes, and historical marker checks.
+Ordinary acknowledgement accepts complete prompt blocks with zero assignments, including supported footerless captures, and supported empty-close and poll-error envelopes.
 Captures whose content cannot establish the assignment classification stay pending for explicit supervisor resolution, including captures with historical capability stamps or handled markers.
 Resolve the handled-marker upgrade path before enabling any surface, because an unreadable legacy handled marker can leave a settled capture pending when the protected publisher runs under a separate Unix UID.
 Resolve the lack of chat-surface binding for acknowledgement before enabling any surface, because a replacement surface can currently acknowledge another surface's settled capture.
@@ -354,7 +361,7 @@ Explicit `fm-procevent.sh handled` can decode ordinary Lavish feedback twice bec
 History discovery and pending-workset recovery batch their Lavish marker checks.
 If the decoder is unavailable, those markers stay unresolved until it returns.
 Protected preview and publication require a complete capture with assignments.
-Delivery outcomes that cannot be established after a possible installation remain pending.
+See the [assignment and acknowledgement fixtures](verification/process-event-sources.md#protected-bearings-assignment-fixtures) for the verification entry points.
 
 ## Bearings detail canvas export (config/bearings-canvas-dir)
 
@@ -1193,7 +1200,7 @@ The runner stores the bounded result at mode `0600` before any event references 
 Across any number of drains and restarts, only a durable handled acknowledgement stops bounded re-announcement of a captured result.
 The `bin/fm-procevent.sh handled` acknowledgement is generation-keyed, private, path-safe, and idempotent.
 It atomically deduplicates by the exact source and sequence, so a paired effect gated on its first-time-vs-repeat report is never authorized twice.
-For captures with Charted Next helper requests, follow the [Bearings board-wake acknowledgement procedure](../.agents/skills/bearings/SKILL.md#acknowledge-the-board-wake).
+For the acknowledgement requirements on Lavish captures with helper requests or uncertain classification, see [Bearings assignment routing](#bearings-assignment-routing).
 Default and fallback `check` publication is still best-effort, so the same source and sequence can repeat even before any restart; handlers deduplicate that identity rather than assuming a wake is unique.
 The runner proves nothing about the source side, and the handled acknowledgement proves nothing about a paired external effect performed before it: a crash between that effect and the acknowledgement call can still repeat the effect on replay, so this is never a generic exactly-once guarantee.
 The published `lavish-axi poll` clears feedback destructively before returning it, so a result lost between that clearing and the runner reading process output is unrecoverable.
