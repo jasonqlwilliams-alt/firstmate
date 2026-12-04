@@ -1085,6 +1085,27 @@ test_inbox_alerts_keep_the_original_task_after_pane_reuse() {
   pass "all steering-inbox alerts preserve the original task after Herdr pane reuse"
 }
 
+test_queued_herdr_blocked_alert_surfaces_after_pane_reuse() {
+  local dir state win=shared:w1:p2 alert
+  dir=$(make_supercase queued-herdr-blocked)
+  state="$dir/state"
+  export PATH="$dir/fakebin:$PATH" FM_HOME="$dir" FM_STATE_OVERRIDE="$state" FM_ESCALATE_BATCH_SECS=999
+  fm_write_meta "$state/a-blocked.meta" "window=$win" backend=herdr kind=ship herdr_terminal_id=old
+  alert="$win (herdr: agent blocked - waiting on human, escalated immediately, not via wedge timer)"
+  append_wake "$state" stale "$win" "stale: $alert" || fail "could not queue the native blocked alert"
+
+  fm_write_meta "$state/z-replacement.meta" "window=$win" backend=herdr kind=ship herdr_terminal_id=live
+  printf 'paused: awaiting a vendor release\n' > "$state/z-replacement.status"
+  stub_herdr_live_terminal
+  handle_durable_wakes fallback "$state" || fail "could not drain the native blocked alert"
+  [ "$(cat "$state/.subsuper-escalations" 2>/dev/null)" = "$alert" ] || fail "the replacement's pause suppressed or changed the native blocked alert"
+  [ ! -s "$state/.wake-queue" ] || fail "the escalated native blocked alert was not acknowledged"
+  assert_absent "$state/.subsuper-paused-z-replacement" "the blocked alert started the replacement's pause timer"
+  assert_absent "$state/.subsuper-stale-z-replacement" "the blocked alert started the replacement's stale timer"
+  assert_absent "$state/.subsuper-seen-status-z-replacement" "the blocked alert advanced the replacement's status cursor"
+  pass "a native Herdr blocked alert reaches the digest despite a paused replacement"
+}
+
 test_away_stale_wake_judges_the_pane_owner_on_a_shared_pane() {
   local dir state win=shared:w1:p2 order gone live
   dir=$(make_supercase away-stale-shared-pane)
@@ -3164,6 +3185,7 @@ test_named_endpoint_loss_preserves_the_live_tasks_tracking
 (test_queued_stale_surfaces_after_owner_relaunches_elsewhere) || exit 1
 (test_shared_pane_cleanup_preserves_live_owners_watcher_markers) || exit 1
 (test_inbox_alerts_keep_the_original_task_after_pane_reuse) || exit 1
+(test_queued_herdr_blocked_alert_surfaces_after_pane_reuse) || exit 1
 (test_away_stale_wake_judges_the_pane_owner_on_a_shared_pane) || exit 1
 (test_away_stale_recheck_judges_the_marked_record_on_a_shared_pane) || exit 1
 (test_away_rechecks_leave_aliased_timers_alone) || exit 1

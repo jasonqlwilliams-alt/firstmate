@@ -1430,7 +1430,9 @@ handle_wake() {  # <reason> <state>
                 clear_task_pause_tracking "$task" "$state"
               fi
               decision="escalate|$arg" ;;
-    stale:\ *" (unread firstmate instruction: "*")"|stale:\ *" (steering-inbox ladder bookkeeping unwritable: "*")")
+    stale:\ *" (unread firstmate instruction: "*")"|\
+    stale:\ *" (steering-inbox ladder bookkeeping unwritable: "*")"|\
+    stale:\ *" (herdr: agent blocked - waiting on human, escalated immediately, not via wedge timer)")
               decision="escalate|${reason#stale: }" ;;
     stale:*)  kind=stale; arg="${reason#stale: }"; stale_detail="${arg#"$arg"}"
               case "$arg" in *" ("*) stale_detail="${arg#*" ("}"; arg="${arg%% \(*}" ;; esac

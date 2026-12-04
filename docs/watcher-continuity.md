@@ -122,7 +122,7 @@ A successful capture or a positive presence verdict for that task re-arms its re
 The wake keeps its window key for routing.
 During recovery, the drain presents the latest loss row for every named task on a window, along with the latest unnamed loss and ordinary stale rows for that window when present.
 Handle the presented wakes before running the drain's [printed acknowledgement](#recovery-episode-acknowledgement).
-When the drain presents a steering-inbox alert, the away daemon routes it to the escalation digest with its original task context.
+When the drain presents a steering-inbox or native Herdr blocked alert, the away daemon routes the original alert to the escalation digest.
 Where the away daemon runs, it routes the loss to its escalation digest.
 For a named loss, it clears the named task's daemon pause and stale markers if the loss record still matches the task's current endpoint incarnation, leaving shared pane tracking to the watcher.
 For an unnamed loss, the daemon clears task timers only if the recorded window lookup identifies a task with a current loss record for that window.
@@ -269,6 +269,8 @@ Set `FM_CLAUDE_LIVE_E2E_KEEP=1` to retain the isolated transcripts and evidence.
 ## Active limits and verification
 
 If another task reuses a pane between the watcher queueing an ordinary stale wake and the away daemon draining it, the daemon judges the wake against the pane's verified owner at drain time.
+A bare legacy Zellij tab title that equals another task's home-scoped title can be accepted as proof of pane ownership for both task records.
+If one of two tasks sharing a timer key is retired while a recheck is deferred, the surviving task can inherit the timer.
 
 The goal is continuity without a Pi, omp, or OpenCode model-memory re-arm step.
 No zero-latency guarantee is claimed because lock verification, watcher startup, and bounded retry delays remain deliberate safety work.
