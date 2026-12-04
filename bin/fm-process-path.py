@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read one variable (default PATH) from a process's native environment: fm-process-path.py <pid> [NAME]."""
+"""Read named variables from a process's native environment."""
 
 import ctypes
 import os
@@ -68,22 +68,30 @@ def parse_darwin_environment(data):
     return entries
 
 
-def process_env(pid, name="PATH"):
+def process_environment(pid):
     if not 0 < pid <= 2**31 - 1:
         raise ValueError("pid must be a positive native process id")
+    if sys.platform == "darwin":
+        return darwin_environment(pid)
+    if sys.platform.startswith("linux"):
+        return Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
+    raise ValueError("native process environment is unsupported")
+
+
+def environment_value(entries, name, optional=False):
     if not name.isidentifier() or not name.isascii():
         raise ValueError("environment name must be an identifier")
-    if sys.platform == "darwin":
-        entries = darwin_environment(pid)
-    elif sys.platform.startswith("linux"):
-        entries = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
-    else:
-        raise ValueError("native process environment is unsupported")
     prefix = name.encode() + b"="
     matches = [entry[len(prefix):] for entry in entries if entry.startswith(prefix)]
+    if optional and len(matches) <= 1:
+        return matches[0] if matches else b""
     if len(matches) != 1 or not matches[0]:
         raise ValueError(f"process environment has no unique nonempty {name}")
     return matches[0]
+
+
+def process_env(pid, name="PATH"):
+    return environment_value(process_environment(pid), name)
 
 
 def process_path(pid):
@@ -91,8 +99,17 @@ def process_path(pid):
 
 
 def main(argv):
+    if len(argv) >= 4 and argv[1] == "--null":
+        try:
+            entries = process_environment(int(argv[2]))
+            values = [environment_value(entries, name, optional=True) for name in argv[3:]]
+        except (OSError, ValueError) as error:
+            print(f"error: cannot read process environment: {error}", file=sys.stderr)
+            return 1
+        sys.stdout.buffer.write(b"\0".join(values) + b"\0")
+        return 0
     if len(argv) not in (2, 3):
-        print("usage: fm-process-path.py <pid> [NAME]", file=sys.stderr)
+        print("usage: fm-process-path.py <pid> [NAME] | --null <pid> NAME...", file=sys.stderr)
         return 2
     name = argv[2] if len(argv) == 3 else "PATH"
     try:

@@ -5,7 +5,8 @@ set -u
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-NOTE_ID=1796399369-2mE2nr
+NOTE_TIME=946684800
+NOTE_ID="$NOTE_TIME-Fixt01"
 
 run_hook() {
   local dir=$1 event=$2 command payload
@@ -70,17 +71,26 @@ make_case() {
 
 start_turn() {
   local dir=$1 age=$2
-  [ -z "$(run_hook "$dir" UserPromptSubmit FM_TEST_NOW="$(( $(date +%s) - age ))")" ] \
+  shift 2
+  [ -z "$(run_hook "$dir" UserPromptSubmit FM_TEST_NOW="$(( $(date +%s) - age ))" "$@")" ] \
     || fail "prompt submission must be silent"
 }
 
-record_rewake() {
-  local dir=$1 at
-  at=$(( $(date +%s) - 120 ))
-  printf 'epoch=7 owner_pid=1 outcome=rewake updated_at=%s session_pid=%s recovery_generation=g\n' \
-    "$at" "$$" > "$dir/home/state/.claude-autoarm-epoch"
-  fm_touch_epoch "$at" "$dir/home/state/.claude-autoarm-epoch"
-}
+record_autoarm() (
+  local dir=$1 outcome=$2 at
+  unset FM_STATE_OVERRIDE
+  FM_HOME="$dir/home"
+  STATE="$FM_HOME/state"
+  # shellcheck source=bin/fm-wake-lib.sh
+  . "$ROOT/bin/fm-wake-lib.sh"
+  fm_autoarm_claim_next "$STATE" || return 1
+  if [ "$outcome" = rewake ]; then
+    at=$(( $(date +%s) - 120 ))
+    PATH="$TMP_ROOT/clock:$PATH" FM_TEST_REAL_DATE="$REAL_DATE" FM_TEST_NOW="$at" \
+      fm_autoarm_write_owned "$STATE" "$FM_AUTOARM_MY_GEN" rewake "" "$$" fixture || return 1
+    fm_touch_epoch "$at" "$STATE/.claude-autoarm-epoch"
+  fi
+)
 
 record_live_lock() {
   local lock=$1 pid=$2
@@ -92,9 +102,9 @@ record_live_lock() {
 seed_pending_work() {
   local dir=$1
   mkdir "$dir/home/state/inbox"
-  printf 'id=%s\nat=2026-12-04T16:00:00Z\nsource=text\n--\ncaptain note\n' "$NOTE_ID" > "$dir/note.expected"
+  printf 'id=%s\nat=2000-01-01T00:00:00Z\nsource=text\n--\ncaptain note\n' "$NOTE_ID" > "$dir/note.expected"
   cp "$dir/note.expected" "$dir/home/state/inbox/$NOTE_ID.note"
-  printf '1\t1796399369\tcheck\tinbox:%s\tcheck: captain note\n' "$NOTE_ID" > "$dir/queue.expected"
+  printf '1\t%s\tcheck\tinbox:%s\tcheck: captain note\n' "$NOTE_TIME" "$NOTE_ID" > "$dir/queue.expected"
   cp "$dir/queue.expected" "$dir/home/state/.wake-queue"
 }
 
@@ -146,10 +156,10 @@ test_rewake_stop_and_external_log() {
   dir=$(make_case rewake)
   log="$dir/operator stop.log"
   printf 'existing operator entry\n' > "$log"
-  record_rewake "$dir"
+  record_autoarm "$dir" rewake || fail "could not publish the rewake ledger"
   [ -z "$(run_hook "$dir" PreToolUse FM_TEST_NOW="$(( $(date +%s) - 100 ))")" ] \
     || fail "the rewake turn is within grace at its first tool call"
-  printf 'epoch=8 owner_pid=1 outcome=arming updated_at=%s\n' "$(date +%s)" > "$dir/home/state/.claude-autoarm-epoch"
+  record_autoarm "$dir" arming || fail "could not rotate the ledger"
   assert_notice "$(run_hook "$dir" Stop FM_TURN_GAP_LOG="$log")"
   [ "$(wc -l < "$log")" -eq 2 ] && [ "$(head -n 1 "$log")" = "existing operator entry" ] \
     || fail "the configured stop log must append after the operator's existing entry"
@@ -158,8 +168,53 @@ test_rewake_stop_and_external_log() {
   pass "the rewake start survives auto-arm ledger rotation and Stop appends to the configured log"
 }
 
+test_queued_prompt_preserves_open_turn() {
+  local dir payload log
+  dir=$(make_case queued-prompt)
+  log="$dir/home/state/turn-gap.log"
+  payload='{"hook_event_name":"UserPromptSubmit","session_id":"turn-gap-test","prompt":"Queued during the turn"}'
+  start_turn "$dir" 120
+  HOOK_PAYLOAD="$payload" start_turn "$dir" 0
+  assert_notice "$(run_hook "$dir" PreToolUse)"
+  HOOK_PAYLOAD="$payload" start_turn "$dir" 0
+  [ -z "$(run_hook "$dir" Stop FM_TEST_NOW="$(( $(date +%s) + 120 ))")" ] \
+    || fail "the queued prompt must preserve the alert claim"
+  [ "$(wc -l < "$log")" -eq 1 ] || fail "the queued prompts must leave one event for the turn"
+  pass "queued prompts preserve the open turn's start and alert claim"
+}
+
+test_stop_log_failure_notifies() {
+  local event dir out
+  for event in PreToolUse Stop; do
+    dir=$(make_case "log-failure-$event")
+    start_turn "$dir" 120
+    out=$(run_hook "$dir" "$event" FM_TURN_GAP_LOG="$dir") || fail "$event must remain nonblocking"
+    assert_notice "$out"
+    printf '%s\n' "$out" | jq -e '.systemMessage | contains("Could not append")' >/dev/null \
+      || fail "$event must report the failed log append"
+    assert_absent "$dir/home/state/turn-gap.log" "a failed external append must not use the default log"
+  done
+  pass "both alert checkpoints report failed appends without blocking"
+}
+
+start_watcher() {
+  local script=$1 gate=$2 attempt
+  shift 2
+  rm -f "$gate.ready"
+  env -u FM_HOME -u FM_ROOT_OVERRIDE -u FM_STATE_OVERRIDE \
+    WATCHER_GATE="$gate" WATCHER_READY="$gate.ready" "$@" "$script" &
+  WATCHER_PID=$!
+  PIDS+=("$WATCHER_PID")
+  for attempt in 1 2 3 4 5 6 7 8 9 10; do
+    [ ! -f "$gate.ready" ] || break
+    sleep 0.1
+  done
+  [ -f "$gate.ready" ] || fail "the watcher process must be running before it acquires a lock"
+}
+
 test_current_supervision() {
-  local dir lock pid script gate attempt other_home
+  local dir lock pid script gate variable home state out native_home native_root native_state
+  local -a watcher_env
   dir=$(make_case watcher)
   start_turn "$dir" 120
   lock="$dir/home/state/.watch.lock"
@@ -185,24 +240,46 @@ exec 3<>"$WATCHER_GATE"
 read -r unused <&3
 SH
   chmod +x "$script"
-  env -u FM_STATE_OVERRIDE FM_HOME="$dir/home" WATCHER_GATE="$gate" WATCHER_READY="$gate.ready" "$script" &
-  pid=$!
-  PIDS+=("$pid")
-  for attempt in 1 2 3 4 5 6 7 8 9 10; do
-    [ ! -f "$gate.ready" ] || break
-    sleep 0.1
-  done
-  [ -f "$gate.ready" ] || fail "the watcher process must be running before it acquires a lock"
+  start_watcher "$script" "$gate" FM_HOME="$dir/home"
   [ -z "$(run_hook "$dir" PreToolUse)" ] || fail "a running same-home watcher must suppress the alert before lock acquisition"
-  [ -z "$(run_hook "$dir" PreToolUse FM_STATE_OVERRIDE="$dir/home/state")" ] \
-    || fail "an explicit override to the same state must still see the running watcher"
-  other_home=$(make_case other-home)
-  start_turn "$other_home" 120
-  assert_notice "$(run_hook "$other_home" Stop)"
-  kill "$pid" && wait "$pid" 2>/dev/null
+  kill "$WATCHER_PID" && wait "$WATCHER_PID" 2>/dev/null
   PIDS=()
-  assert_notice "$(run_hook "$dir" PreToolUse)"
-  pass "live lock and process checks suppress alerts only for the supervised home"
+  assert_notice "$(run_hook "$dir" Stop)"
+
+  for variable in FM_HOME FM_ROOT_OVERRIDE FM_STATE_OVERRIDE; do
+    dir=$(make_case "watcher-$variable")
+    case "$variable" in
+      FM_HOME|FM_ROOT_OVERRIDE)
+        home="$dir/home Copy"
+        state="$home/state"
+        watcher_env=("$variable=$home")
+        ;;
+      FM_STATE_OVERRIDE)
+        home="$dir/home"
+        state="$home/state Copy"
+        watcher_env=("FM_HOME=$home" "FM_STATE_OVERRIDE=$state")
+        ;;
+    esac
+    mkdir -p "$state"
+    cp "$dir/home/state/.lock" "$state/.lock"
+    start_watcher "$script" "$gate" "${watcher_env[@]}"
+    if [ "$variable" = FM_ROOT_OVERRIDE ]; then
+      {
+        IFS= read -r -d '' native_home && IFS= read -r -d '' native_root && IFS= read -r -d '' native_state
+      } < <(python3 "$ROOT/bin/fm-process-path.py" --null "$WATCHER_PID" FM_HOME FM_ROOT_OVERRIDE FM_STATE_OVERRIDE) \
+        || fail "the native reader must return one value per requested variable"
+      [ -z "$native_home" ] && [ "$native_root" = "$home" ] && [ -z "$native_state" ] \
+        || fail "the native reader must preserve the complete root path and empty fields"
+    fi
+    start_turn "$dir" 120 FM_HOME="$home" FM_STATE_OVERRIDE="$state"
+    out=$(run_hook "$dir" PreToolUse FM_HOME="$home" FM_STATE_OVERRIDE="$state")
+    [ -z "$out" ] || fail "the watcher must supervise the full path from $variable"
+    start_turn "$dir" 120
+    assert_notice "$(run_hook "$dir" Stop)"
+    kill "$WATCHER_PID" && wait "$WATCHER_PID" 2>/dev/null
+    PIDS=()
+  done
+  pass "watcher supervision matches complete home, root fallback, and state paths"
 }
 
 test_away_daemon() {
@@ -240,6 +317,8 @@ test_only_owner_changes_turn() {
 command -v jq >/dev/null 2>&1 || fail "test host must provide jq"
 test_prompt_turns
 test_rewake_stop_and_external_log
+test_queued_prompt_preserves_open_turn
+test_stop_log_failure_notifies
 test_current_supervision
 test_away_daemon
 test_only_owner_changes_turn

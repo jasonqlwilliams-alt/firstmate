@@ -46,12 +46,14 @@ This is deliberate Option B ordering: the fleet is protected before the model ha
 Claude's Stop hook starts the successor arm at the next Stop after the handling turn, rather than before notification as Pi, omp, and OpenCode do.
 The durable wake queue preserves actionable events during the residual active-turn window, and the bounded turn-end guard enforces recovery at Stop when no watcher is live and no open generation claim is still deciding, so a finished, hung, or identity-mismatched claim cannot suppress it ([`turnend-guard.md`](turnend-guard.md#harness-integrations) owns that boundary).
 A long Claude primary turn can leave incoming work unnoticed until it ends.
-`bin/fm-turn-gap-check.sh` uses Claude's prompt submission or the owning session's auto-arm rewake to time the turn.
+`bin/fm-turn-gap-check.sh` uses Claude's first prompt submission or the owning session's auto-arm rewake to time the turn, keeping that start time and any alert claim when another prompt arrives during the turn.
 At the first PreToolUse or Stop checkpoint past `FM_TURN_GAP_GRACE` (default 600 seconds) with neither a live watcher lock holder nor a live watcher process for the home, the hook appends one `turn-gap:` event to `state/turn-gap.log` and shows a notify-only notice.
 A lock left by an exited watcher counts as absent, and a live away daemon suppresses the notice while it owns supervision.
 Set `FM_TURN_GAP_LOG` to the path of an external stop log to append events there.
+If the append fails, the operator notice reports the failure.
 A long tool call or a stretch of generation can pass the deadline between checkpoints, so the alert waits until the next checkpoint or the end of the turn.
-Claude runs its Stop hooks in parallel, so a watcher already started by auto-arm can satisfy supervision by the time the Stop check runs.
+Claude runs its Stop hooks in parallel, so the fallback can miss a gap when auto-arm replaces the ledger or starts a watcher before the alert reads it.
+The alert hook can count a Stop as a turn end even when the turn-end guard rejects it.
 The hook never claims, drains, or writes the wake queue or any inbox.
 The recovery-episode contract below owns once-per-generation announcement.
 A handling successor does not re-announce; it enters its poll loop immediately and keeps scanning signals, stale panes, and checks.

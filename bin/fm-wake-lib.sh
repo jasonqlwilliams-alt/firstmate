@@ -1979,7 +1979,8 @@ _fm_autoarm_epoch_field() {  # <epoch-file> <field>
 }
 
 # Parse the current ledger claim. Sets FM_AUTOARM_GEN, FM_AUTOARM_OWNER,
-# FM_AUTOARM_OUTCOME, FM_AUTOARM_SESSION, FM_AUTOARM_RECOVERY, and
+# FM_AUTOARM_OUTCOME, FM_AUTOARM_SESSION, FM_AUTOARM_SESSION_GENERATION,
+# FM_AUTOARM_UPDATED_AT, FM_AUTOARM_RECOVERY, and
 # FM_AUTOARM_IDENTITY (line 2 of the entry, and ONLY
 # line 2 - identity is never substituted from a lock, so a transient
 # micro-mutex hold or a reused pid can never authenticate a stale entry).
@@ -1991,6 +1992,7 @@ fm_autoarm_ledger_read() {  # <state-dir>
   FM_AUTOARM_OWNER=
   FM_AUTOARM_OUTCOME=
   FM_AUTOARM_SESSION=
+  FM_AUTOARM_UPDATED_AT=
   FM_AUTOARM_RECOVERY=
   FM_AUTOARM_SESSION_GENERATION=
   FM_AUTOARM_IDENTITY=
@@ -2004,6 +2006,10 @@ fm_autoarm_ledger_read() {  # <state-dir>
       owner_pid=?*) FM_AUTOARM_OWNER=${token#*=} ;;
       outcome=?*) FM_AUTOARM_OUTCOME=${token#*=} ;;
       session_pid=?*) FM_AUTOARM_SESSION=${token#*=} ;;
+      updated_at=?*)
+        # shellcheck disable=SC2034 # Read by the watcher-gap hook.
+        FM_AUTOARM_UPDATED_AT=${token#*=}
+        ;;
       session_generation=?*) FM_AUTOARM_SESSION_GENERATION=${token#*=} ;;
       recovery_generation=?*) FM_AUTOARM_RECOVERY=${token#*=} ;;
     esac
