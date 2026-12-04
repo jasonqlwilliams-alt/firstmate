@@ -1,0 +1,65 @@
+{
+  "target": "268a9d6da49a1ef9095777bf131c5b0d99509594",
+  "case": "away",
+  "harness": "Claude Code 2.1.337",
+  "provider": "loopback synthetic Messages responses",
+  "passed": true,
+  "observations": [
+    {
+      "observation": "Firstmate lock status",
+      "status": "lock: held by live harness pid 4128989"
+    },
+    {
+      "observation": "overdue Read while the real away daemon is between watcher cycles",
+      "daemon_pid": 4141537,
+      "watcher_alive": false,
+      "beacon_age": 320
+    },
+    {
+      "observation": "localhost provider response",
+      "request": 1,
+      "action": "read"
+    },
+    {
+      "observation": "same away daemon with overdue beacon",
+      "daemon_pid": 4141537,
+      "beacon_age": 500,
+      "previous_gap_log_entries": 0
+    },
+    {
+      "observation": "localhost provider response",
+      "request": 2,
+      "action": "read"
+    },
+    {
+      "observation": "alert for stale away supervision",
+      "stop_log": "[2026-12-04T13:16:24-0800] turn-gap: turn_started_at=1796418969 elapsed=600s grace=600s checkpoint=check no live watcher lock holder or watcher process"
+    },
+    {
+      "observation": "localhost provider response",
+      "request": 3,
+      "action": "done"
+    },
+    {
+      "observation": "Claude process completed",
+      "exit_status": 0
+    },
+    {
+      "observation": "Claude stream",
+      "events": [
+        {
+          "tool_executed": true
+        },
+        "PreToolUse:Read says: Firstmate notice: this turn ran for 600 seconds and there is no watcher running.",
+        {
+          "tool_executed": true
+        },
+        {
+          "result": "Completed synthetic operator turn.",
+          "is_error": false,
+          "num_turns": 3
+        }
+      ]
+    }
+  ]
+}

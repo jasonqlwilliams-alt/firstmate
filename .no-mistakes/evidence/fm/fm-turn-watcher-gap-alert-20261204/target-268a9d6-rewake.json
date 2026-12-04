@@ -1,0 +1,89 @@
+{
+  "target": "268a9d6da49a1ef9095777bf131c5b0d99509594",
+  "case": "rewake",
+  "harness": "Claude Code 2.1.337",
+  "provider": "loopback synthetic Messages responses",
+  "passed": true,
+  "observations": [
+    {
+      "observation": "Firstmate lock status",
+      "status": "lock: held by live harness pid 4123851"
+    },
+    {
+      "observation": "localhost provider response",
+      "request": 1,
+      "action": "done"
+    },
+    {
+      "observation": "real watcher spawned by Claude's Stop hook",
+      "pid": 4131254,
+      "process_chain": [
+        "bin/fm-watch.sh",
+        "bin/fm-watch-arm.sh",
+        "bin/fm-watch-arm.sh",
+        "bin/fm-watch-arm.sh",
+        "bin/fm-claude-stop-autoarm.sh",
+        "claude"
+      ]
+    },
+    {
+      "observation": "operator submits inbox note during the idle watcher cycle",
+      "output": "queued 1796418965-RxvQko\n  Synthetic pending note\n  firstmate will pick this up at its next check."
+    },
+    {
+      "observation": "native asyncRewake reached Claude after the watcher retired",
+      "ledger": "epoch=1 owner_pid=4129041 outcome=rewake updated_at=1796418965 session_pid=4123851 recovery_generation=4133227.1796418965.I8J3kq",
+      "watcher_alive": false,
+      "pending": {
+        ".wake-queue": "1796418965\t1\tcheck\tinbox:1796418965-RxvQko\tcheck: captain inbox note 1796418965-RxvQko - Synthetic pending note\n",
+        "inbox/1796418965-RxvQko.note": "id=1796418965-RxvQko\nat=2026-12-04T21:16:14Z\nsource=text\n--\nSynthetic pending note\n"
+      }
+    },
+    {
+      "observation": "localhost provider response",
+      "request": 2,
+      "action": "read"
+    },
+    {
+      "observation": "overdue rewake Read",
+      "stop_log": "[2026-12-04T13:16:17-0800] turn-gap: turn_started_at=1796418965 elapsed=605s grace=600s checkpoint=check no live watcher lock holder or watcher process",
+      "pending_and_queue_byte_identical": true
+    },
+    {
+      "observation": "operator acknowledges the still-pending note",
+      "outcome": "acked 1796418965-RxvQko"
+    },
+    {
+      "observation": "operator acknowledges the separately preserved wake",
+      "output": ""
+    },
+    {
+      "observation": "localhost provider response",
+      "request": 3,
+      "action": "done"
+    },
+    {
+      "observation": "Claude process completed",
+      "exit_status": 0
+    },
+    {
+      "observation": "Claude stream",
+      "events": [
+        {
+          "result": "Completed synthetic operator turn.",
+          "is_error": false,
+          "num_turns": 1
+        },
+        "PreToolUse:Read says: Firstmate notice: this turn ran for 605 seconds and there is no watcher running.",
+        {
+          "tool_executed": true
+        },
+        {
+          "result": "Completed synthetic operator turn.",
+          "is_error": false,
+          "num_turns": 2
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,69 @@
+{
+  "target": "268a9d6da49a1ef9095777bf131c5b0d99509594",
+  "case": "boundary",
+  "harness": "Claude Code 2.1.337",
+  "provider": "loopback synthetic Messages responses",
+  "passed": true,
+  "observations": [
+    {
+      "observation": "Firstmate lock status",
+      "status": "lock: held by live harness pid 4016713"
+    },
+    {
+      "observation": "localhost provider response",
+      "request": 1,
+      "action": "read"
+    },
+    {
+      "observation": "Read at 599 seconds",
+      "gap_log_entries": 0
+    },
+    {
+      "observation": "localhost provider response",
+      "request": 2,
+      "action": "read"
+    },
+    {
+      "observation": "Read at 600 seconds",
+      "stop_log": "[2026-12-04T13:15:00-0800] turn-gap: turn_started_at=1796418894 elapsed=600s grace=600s checkpoint=check no live watcher lock holder or watcher process"
+    },
+    {
+      "observation": "localhost provider response",
+      "request": 3,
+      "action": "read"
+    },
+    {
+      "observation": "Read at 601 seconds",
+      "gap_log_entries": 1
+    },
+    {
+      "observation": "localhost provider response",
+      "request": 4,
+      "action": "done"
+    },
+    {
+      "observation": "Claude process completed",
+      "exit_status": 0
+    },
+    {
+      "observation": "Claude stream",
+      "events": [
+        {
+          "tool_executed": true
+        },
+        "PreToolUse:Read says: Firstmate notice: this turn ran for 600 seconds and there is no watcher running.",
+        {
+          "tool_executed": true
+        },
+        {
+          "tool_executed": true
+        },
+        {
+          "result": "Completed synthetic operator turn.",
+          "is_error": false,
+          "num_turns": 4
+        }
+      ]
+    }
+  ]
+}

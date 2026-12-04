@@ -1,0 +1,37 @@
+{
+  "target": "268a9d6da49a1ef9095777bf131c5b0d99509594",
+  "case": "stop-only",
+  "harness": "Claude Code 2.1.337",
+  "provider": "loopback synthetic Messages responses",
+  "passed": true,
+  "observations": [
+    {
+      "observation": "Firstmate lock status",
+      "status": "lock: held by live harness pid 3878713"
+    },
+    {
+      "observation": "localhost provider response",
+      "request": 1,
+      "action": "done"
+    },
+    {
+      "observation": "Stop only",
+      "stop_log": "[2026-12-04T13:13:26-0800] turn-gap: turn_started_at=1796418797 elapsed=840s grace=600s checkpoint=stop no live watcher lock holder or watcher process"
+    },
+    {
+      "observation": "Claude process completed",
+      "exit_status": 0
+    },
+    {
+      "observation": "Claude stream",
+      "events": [
+        "Stop says: Firstmate notice: this turn ran for 840 seconds and there is no watcher running.",
+        {
+          "result": "Completed synthetic operator turn.",
+          "is_error": false,
+          "num_turns": 1
+        }
+      ]
+    }
+  ]
+}

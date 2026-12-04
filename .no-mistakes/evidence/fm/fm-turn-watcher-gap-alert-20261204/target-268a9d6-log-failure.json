@@ -1,0 +1,38 @@
+{
+  "target": "268a9d6da49a1ef9095777bf131c5b0d99509594",
+  "case": "log-failure",
+  "harness": "Claude Code 2.1.337",
+  "provider": "loopback synthetic Messages responses",
+  "passed": true,
+  "observations": [
+    {
+      "observation": "Firstmate lock status",
+      "status": "lock: held by live harness pid 4147089"
+    },
+    {
+      "observation": "localhost provider response",
+      "request": 1,
+      "action": "done"
+    },
+    {
+      "observation": "configured sink is a directory",
+      "fallback_log_exists": false,
+      "continued": true
+    },
+    {
+      "observation": "Claude process completed",
+      "exit_status": 0
+    },
+    {
+      "observation": "Claude stream",
+      "events": [
+        "Stop says: Firstmate notice: this turn ran for 600 seconds and there is no watcher running. Could not append the watcher-gap event to the stop log.",
+        {
+          "result": "Completed synthetic operator turn.",
+          "is_error": false,
+          "num_turns": 1
+        }
+      ]
+    }
+  ]
+}
