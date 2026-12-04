@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read named variables from a process's native environment."""
+"""Read native process data for launcher environment and watcher checks."""
 
 import ctypes
 import os
@@ -13,7 +13,7 @@ KERN_ARGMAX = 8
 KERN_PROCARGS2 = 49
 
 
-def darwin_environment(pid):
+def darwin_process(pid):
     sysctl = ctypes.CDLL(None, use_errno=True).sysctl
     sysctl.argtypes = [
         ctypes.POINTER(ctypes.c_int), ctypes.c_uint, ctypes.c_void_p,
@@ -38,10 +38,10 @@ def darwin_environment(pid):
         raise ValueError("invalid process argument limit")
     buffer = ctypes.create_string_buffer(argmax.value)
     size = read([CTL_KERN, KERN_PROCARGS2, pid], buffer)
-    return parse_darwin_environment(buffer.raw[:size])
+    return parse_darwin_process(buffer.raw[:size])
 
 
-def parse_darwin_environment(data):
+def parse_darwin_process(data):
     integer_size = struct.calcsize("@i")
     if len(data) < integer_size:
         raise ValueError("missing process argument count")
@@ -58,23 +58,29 @@ def parse_darwin_environment(data):
     offset = next_string(integer_size)
     while offset < len(data) and data[offset] == 0:
         offset += 1
+    arguments = []
     for _ in range(argc):
-        offset = next_string(offset)
+        end = next_string(offset)
+        arguments.append(data[offset:end - 1])
+        offset = end
     entries = []
     while offset < len(data) and data[offset] != 0:
         end = next_string(offset)
         entries.append(data[offset:end - 1])
         offset = end
-    return entries
+    return arguments, entries
 
 
-def process_environment(pid):
+def process_snapshot(pid, include_arguments=False):
     if not 0 < pid <= 2**31 - 1:
         raise ValueError("pid must be a positive native process id")
     if sys.platform == "darwin":
-        return darwin_environment(pid)
+        return darwin_process(pid)
     if sys.platform.startswith("linux"):
-        return Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
+        process = Path(f"/proc/{pid}")
+        arguments = (process / "cmdline").read_bytes().split(b"\0")[:-1] if include_arguments else []
+        entries = (process / "environ").read_bytes().split(b"\0")
+        return arguments, entries
     raise ValueError("native process environment is unsupported")
 
 
@@ -91,7 +97,8 @@ def environment_value(entries, name, optional=False):
 
 
 def process_env(pid, name="PATH"):
-    return environment_value(process_environment(pid), name)
+    _, entries = process_snapshot(pid)
+    return environment_value(entries, name)
 
 
 def process_path(pid):
@@ -99,20 +106,22 @@ def process_path(pid):
 
 
 def main(argv):
-    if len(argv) == 3 and argv[1] == "--watcher-environment":
+    if len(argv) == 3 and argv[1] == "--watcher-process":
         try:
-            entries = process_environment(int(argv[2]))
-            values = [
+            arguments, entries = process_snapshot(int(argv[2]), include_arguments=True)
+            if len(arguments) < 2:
+                raise ValueError("missing interpreter or script argument")
+            values = arguments[:2] + [
                 environment_value(entries, name, optional=True)
                 for name in ("FM_HOME", "FM_ROOT_OVERRIDE", "FM_STATE_OVERRIDE")
             ]
         except (OSError, ValueError) as error:
-            print(f"error: cannot read process environment: {error}", file=sys.stderr)
+            print(f"error: cannot read watcher process: {error}", file=sys.stderr)
             return 1
         sys.stdout.buffer.write(b"\0".join(values) + b"\0")
         return 0
     if len(argv) not in (2, 3):
-        print("usage: fm-process-path.py <pid> [NAME] | --watcher-environment <pid>", file=sys.stderr)
+        print("usage: fm-process-path.py <pid> [NAME] | --watcher-process <pid>", file=sys.stderr)
         return 2
     name = argv[2] if len(argv) == 3 else "PATH"
     try:

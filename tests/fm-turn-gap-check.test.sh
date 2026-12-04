@@ -278,14 +278,14 @@ test_stop_log_failure_notifies() {
   pass "both alert checkpoints report failed appends without blocking"
 }
 
-start_watcher() {
-  local script=$1 gate=$2 attempt
-  shift 2
+start_fixture_process() {
+  local gate=$1 attempt
+  shift
   rm -f "$gate.ready"
   (
     cd "${WATCHER_CWD:-$PWD}" || exit 1
     exec env -u FM_HOME -u FM_ROOT_OVERRIDE -u FM_STATE_OVERRIDE \
-      WATCHER_GATE="$gate" WATCHER_READY="$gate.ready" "$@" "$script"
+      WATCHER_GATE="$gate" WATCHER_READY="$gate.ready" "$@"
   ) &
   WATCHER_PID=$!
   PIDS+=("$WATCHER_PID")
@@ -293,11 +293,12 @@ start_watcher() {
     [ ! -f "$gate.ready" ] || break
     sleep 0.1
   done
-  [ -f "$gate.ready" ] || fail "the watcher process must be running before it acquires a lock"
+  [ -f "$gate.ready" ] || fail "the fixture process must be running before the hook check"
 }
 
 test_current_supervision() {
-  local dir lock pid script gate variable home state out native_home native_root native_state cwd sibling
+  local dir lock pid script gate diagnostic variable home state out cwd sibling
+  local native_interpreter native_script native_home native_root native_state
   local -a watcher_env
   dir=$(make_case watcher)
   start_turn "$dir" 120
@@ -329,7 +330,7 @@ exec 3<>"$WATCHER_GATE"
 read -r unused <&3
 SH
   chmod +x "$script"
-  start_watcher "$script" "$gate" FM_HOME="$dir/home"
+  start_fixture_process "$gate" FM_HOME="$dir/home" "$script"
   (
     cd "$dir/home" || exit 1
     assert_hook_silent "$dir" PreToolUse FM_HOME=. FM_STATE_OVERRIDE=./state
@@ -337,7 +338,7 @@ SH
   kill "$WATCHER_PID" && wait "$WATCHER_PID" 2>/dev/null
   PIDS=()
 
-  WATCHER_CWD="$dir/home" start_watcher "$script" "$gate" FM_HOME=. FM_STATE_OVERRIDE=./state
+  WATCHER_CWD="$dir/home" start_fixture_process "$gate" FM_HOME=. FM_STATE_OVERRIDE=./state "$script"
   assert_hook_silent "$dir" PreToolUse
   sibling=$(make_case relative-sibling)
   (
@@ -347,7 +348,13 @@ SH
   ) || fail "matching relative spellings in different working directories must not suppress the alert"
   kill "$WATCHER_PID" && wait "$WATCHER_PID" 2>/dev/null
   PIDS=()
+
+  diagnostic="$dir/diagnostic.sh"
+  cp "$script" "$diagnostic"
+  start_fixture_process "$gate" FM_HOME="$dir/home" "$diagnostic" "$script"
   assert_hook_notice "$dir" Stop
+  kill "$WATCHER_PID" && wait "$WATCHER_PID" 2>/dev/null
+  PIDS=()
 
   for variable in FM_HOME FM_ROOT_OVERRIDE FM_STATE_OVERRIDE; do
     dir=$(make_case "watcher-$variable")
@@ -365,16 +372,19 @@ SH
     esac
     mkdir -p "$state"
     cp "$dir/home/state/.lock" "$state/.lock"
-    start_watcher "$script" "$gate" "${watcher_env[@]}"
+    start_fixture_process "$gate" "${watcher_env[@]}" "$script"
     if [ "$variable" = FM_ROOT_OVERRIDE ]; then
       {
-        IFS= read -r -d '' native_home && IFS= read -r -d '' native_root && IFS= read -r -d '' native_state
-      } < <(python3 "$ROOT/bin/fm-process-path.py" --watcher-environment "$WATCHER_PID") \
-        || fail "the native reader must return three watcher path fields"
+        IFS= read -r -d '' native_interpreter && IFS= read -r -d '' native_script &&
+          IFS= read -r -d '' native_home && IFS= read -r -d '' native_root && IFS= read -r -d '' native_state
+      } < <(python3 "$ROOT/bin/fm-process-path.py" --watcher-process "$WATCHER_PID") \
+        || fail "the native reader must return the interpreter, script, and three watcher path fields"
+      [ "${native_interpreter##*/}" = bash ] && [ "$native_script" = "$script" ] \
+        || fail "the native reader must preserve the watcher script path as one argument"
       [ -z "$native_home" ] && [ "$native_root" = "$home" ] && [ -z "$native_state" ] \
         || fail "the native reader must preserve the complete root path and empty fields"
-      if python3 "$ROOT/bin/fm-process-path.py" --watcher-environment "$WATCHER_PID" WATCHER_GATE >/dev/null 2>&1; then
-        fail "the watcher environment mode must reject caller-selected fields"
+      if python3 "$ROOT/bin/fm-process-path.py" --watcher-process "$WATCHER_PID" WATCHER_GATE >/dev/null 2>&1; then
+        fail "the watcher process mode must reject caller-selected fields"
       fi
       out=$(python3 "$ROOT/bin/fm-process-path.py" "$WATCHER_PID" WATCHER_GATE) \
         || fail "the existing single-field mode must still read explicit names"
@@ -389,7 +399,7 @@ SH
     assert_hook_notice "$dir" PreToolUse FM_HOME="$home" FM_STATE_OVERRIDE="$state"
     [ -s "$state/turn-gap.log" ] || fail "the event must be logged in the same overridden state"
   done
-  pass "watcher supervision matches complete home, root fallback, and state paths"
+  pass "supervision requires the watcher script itself and matching home and state paths"
 }
 
 test_away_daemon() {
