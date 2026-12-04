@@ -101,6 +101,7 @@ function isLegacyEmptyClose(decode, lines) {
 function capturePrompts(toon, text, tail, projection, lifecycle, result) {
   const forHandled = projection === 'assignments-for-handled';
   const forRead = projection === 'read';
+  const inspectRows = forRead || forHandled || projection === 'assignments';
   if (tail.startsWith('n')) {
     text += '\n';
     tail = tail.slice(1);
@@ -126,9 +127,6 @@ function capturePrompts(toon, text, tail, projection, lifecycle, result) {
   }
   const lineEof = !result.truncated && partial === '';
   const lastContentLine = lineEof ? lines.findLastIndex(line => !/^ *$/.test(line)) : -1;
-  const hasQuotedEndFrameAtEof = () => !result.truncated &&
-    /^(?:next_step|dom_snapshot): "(?:[^"\\]|\\.)*" *$/.test(partial) &&
-    hasEndFrame(toon.decode, [...lines, partial], lifecycle);
 
   const contentHeader = /^(?:prompts|feedback)(?:\[|:)/;
   if (forHandled && [...lines, partial].filter(line => contentHeader.test(line)).length > 1) {
@@ -154,30 +152,28 @@ function capturePrompts(toon, text, tail, projection, lifecycle, result) {
       result.declared = count;
       const fields = match[3]?.slice(1, -1).split(',');
       const textOnly = match[3] === '{text}';
-      const canPresentText = forRead && textOnly && (framed || hasQuotedEndFrameAtEof());
       const single = `prompts[1]${match[3] ?? ''}:`;
       let item = [];
       const record = (atEof = false) => {
         if (!item.length) return;
-        const legacyMessage = forHandled && match[3] === '{uid,prompt,selector,tag,text}' &&
+        const legacyMessage = inspectRows && match[3] === '{uid,prompt,selector,tag,text}' &&
           /^  "",([^"].*),"",message,Freeform message$/.exec(item[0]);
-        const checkQuotes = forHandled && (atEof || textOnly);
+        const recoverLegacyRow = inspectRows && (textOnly || (legacyMessage && unquotedProse.test(legacyMessage[1])));
+        const checkQuotes = inspectRows && (atEof || textOnly);
         const canDecode = ++seen <= count &&
-          (!legacyMessage || unquotedProse.test(legacyMessage[1])) &&
+          (!legacyMessage || recoverLegacyRow || forRead) &&
           (!checkQuotes || item.every(line => closedQuotes.test(line)));
         const row = canDecode ? decodePrompt(toon.decode, single, item) : null;
-        const recoverForHandled = forHandled && canDecode && (textOnly || legacyMessage);
         let recoveredRow;
-        if (canDecode && fields && (forRead || (recoverForHandled && !row && !textOnly))) {
+        if (canDecode && (recoverLegacyRow || (forRead && fields))) {
           const recovered = recoverLegacyProse(item[0], fields, toon.encode);
           if (recovered !== item[0]) recoveredRow = decodePrompt(toon.decode, single, [recovered]);
         }
-        if (canDecode && textOnly && !row && !recoveredRow && /^  \S/.test(item[0]) &&
-            (forHandled || (canPresentText && closedQuotes.test(item[0])))) {
+        if (canDecode && recoverLegacyRow && textOnly && !row && !recoveredRow && /^  \S/.test(item[0])) {
           recoveredRow = { text: unescapeLegacyProse(item[0].slice(2)) };
         }
-        if (recoverForHandled && recoveredRow?.tag === 'choice') recoveredRow = null;
-        if (!row && !(recoverForHandled && recoveredRow)) result.malformed++;
+        if (!forRead && recoveredRow?.tag === 'choice') recoveredRow = null;
+        if (!row && !(forHandled && recoveredRow)) result.malformed++;
         const decoded = recoveredRow ?? row;
         if (decoded) result.rows.push(decoded);
         item = [];
@@ -200,7 +196,7 @@ function capturePrompts(toon, text, tail, projection, lifecycle, result) {
       }
       if (outerBoundary) break;
       terminated = (forHandled && lineEof) || /^\S/.test(partial) || (partial === '' && tail.startsWith('x'));
-      const finalRow = forHandled && !result.truncated && /^ +\S/.test(partial);
+      const finalRow = inspectRows && !result.truncated && /^ +\S/.test(partial);
       if (fields) {
         if (!result.truncated && (/(?:^  |,)"(?:[^"\\]|\\.)*"$/.test(partial) ||
             (finalRow && /^  \S/.test(partial)))) {
@@ -212,7 +208,7 @@ function capturePrompts(toon, text, tail, projection, lifecycle, result) {
         if (/^  -(?: |$)/.test(partial)) record();
         item.push(partial);
         record(true);
-        terminated = true;
+        if (forHandled) terminated = true;
       } else {
         const spaces = /^ */.exec(partial)[0].length;
         const boundary = 's'.repeat(Math.min(spaces, 3)) + (partial.length > spaces ? 'x' : tail);
@@ -227,7 +223,9 @@ function capturePrompts(toon, text, tail, projection, lifecycle, result) {
       ![...lines, partial].some(line => /^(?:prompts|feedback)/.test(line))) result.declared = 0;
   const rowsComplete = seen === result.declared && !result.malformed;
   result.prompts_complete = result.kind !== null && terminated && rowsComplete;
-  const ordinaryFrameAtEof = result.kind === null && result.declared === 0 && hasQuotedEndFrameAtEof();
+  const ordinaryFrameAtEof = result.kind === null && result.declared === 0 && !result.truncated &&
+    /^(?:next_step|dom_snapshot): "(?:[^"\\]|\\.)*" *$/.test(partial) &&
+    hasEndFrame(toon.decode, [...lines, partial], lifecycle);
   result.complete = (framed || ordinaryFrameAtEof) &&
     (result.kind === null ? rowsComplete : result.prompts_complete);
 }

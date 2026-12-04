@@ -683,8 +683,9 @@ EOF
     recorded "text-only $prose_header with a quoted fragment at EOF" ordinary review "" < "$FM_TEST_BOARD_RESPONSE"
     prose_rc=0
     prose_output=$("$adapter" read "$inbox/review.$seq.result") || prose_rc=$?
-    assert_equals 3 "$prose_rc" "read should still require a frame for text-only $prose_header"
-    assert_not_contains "$prose_output" '| Use A,"B", then continue' "read recovered prose from an unframed row"
+    assert_equals 3 "$prose_rc" "read certified footerless text-only $prose_header"
+    assert_contains "$prose_output" 'presented_items: 1' "read dropped footerless text-only $prose_header"
+    assert_contains "$prose_output" "$displayed_prose" "read lost the footerless $prose_header text"
     recorded "text-only $prose_header clipped in quoted-fragment prose" pending review $'capture-tail=xxxx\n' < "$FM_TEST_BOARD_RESPONSE"
     printf '\nnext_step: Review the result.\n' >> "$FM_TEST_BOARD_RESPONSE"
     recorded "framed text-only $prose_header with a quoted fragment" ordinary review "" < "$FM_TEST_BOARD_RESPONSE"
@@ -721,8 +722,8 @@ EOF
       prose_rc=0
       prose_output=$("$adapter" read "$inbox/review.$seq.result") || prose_rc=$?
       assert_equals 3 "$prose_rc" "read certified $prose_header with a clipped footer"
-      assert_contains "$prose_output" 'presented_items: 0' "read recovered $prose_header before a clipped $prose_footer"
-      assert_not_contains "$prose_output" '| Use A,"B", then continue' "read emitted prose before a clipped footer"
+      assert_contains "$prose_output" 'presented_items: 1' "read dropped $prose_header before a clipped $prose_footer"
+      assert_contains "$prose_output" "$displayed_prose" "read lost the $prose_header text before a clipped footer"
     done
     printf 'session:\n  status: feedback\n%s[1]{text}:\n  "Ship the' "$prose_header" > "$FM_TEST_BOARD_RESPONSE"
     recorded "text-only $prose_header clipped inside an opening quote without a tail" pending review "" < "$FM_TEST_BOARD_RESPONSE"
@@ -771,6 +772,11 @@ EOF
   recorded "quoted legacy annotation without final newline" ordinary review $'assignments=v1\n' < "$FM_TEST_BOARD_RESPONSE"
   printf 'session:\n  status: feedback\nprompts[1]{uid,prompt,selector,tag,text}:\n  1,Ordinary feedback,form,message,Comment' > "$FM_TEST_BOARD_RESPONSE"
   recorded "tabular bare final field at EOF" ordinary review $'assignments=v1\n' < "$FM_TEST_BOARD_RESPONSE"
+  rc=0
+  output=$("$adapter" read "$inbox/review.$seq.result") || rc=$?
+  assert_equals 3 "$rc" "read certified the footerless tabular response"
+  assert_contains "$output" 'presented_items: 1' "read dropped the tabular row at EOF"
+  assert_contains "$output" '| Ordinary feedback' "read lost the tabular message at EOF"
   recorded "tabular bare final field clipped in row" pending review $'assignments=v1\ncapture-tail=xxxx\n' < "$FM_TEST_BOARD_RESPONSE"
   printf ' "B' >> "$FM_TEST_BOARD_RESPONSE"
   recorded "tabular bare final field with an open quote at EOF" pending review "" < "$FM_TEST_BOARD_RESPONSE"
@@ -780,12 +786,13 @@ EOF
     printf '\n'
   )
   printf 'session:\n  status: feedback\nprompts[1]:\n  - uid: lineup\n    prompt: Change the lineup\n    selector: form\n    tag: choice\n    text: Apply' > "$FM_TEST_BOARD_RESPONSE"
-  recorded "expanded ordinary choice with final scalar at EOF" ordinary review $'assignments=v1\n' < "$FM_TEST_BOARD_RESPONSE"
-  local eof_metadata
-  for eof_metadata in $'capture-tail=n\n' ''; do
-    recorded "expanded ordinary choice with a final newline" ordinary review "$eof_metadata" < <(
+  local eof_form eof_metadata
+  for eof_form in bare restored literal; do
+    eof_metadata=''
+    if [ "$eof_form" = restored ]; then eof_metadata=$'capture-tail=n\n'; fi
+    recorded "expanded ordinary choice at $eof_form EOF" ordinary review "$eof_metadata" < <(
       cat "$FM_TEST_BOARD_RESPONSE"
-      if [ -z "$eof_metadata" ]; then printf '\n'; fi
+      if [ "$eof_form" = literal ]; then printf '\n'; fi
     )
     rc=0
     output=$("$adapter" read "$inbox/review.$seq.result") || rc=$?
@@ -882,12 +889,15 @@ EOF
 EOF
   recorded "expanded mixed feedback with clipped footer" pending review $'assignments=v1\ncapture-tail=xxxx\n' < "$FM_HOME/mixed"
   perl -0777 -pe 'chomp' "$FM_HOME/mixed" > "$FM_HOME/mixed-eof"
-  recorded "expanded assignment with final scalar at EOF" pending review $'assignments=v1\n' < "$FM_HOME/mixed-eof"
   local mixed_response
-  for mixed_response in "$FM_HOME/mixed-eof" "$FM_HOME/mixed"; do
-    eof_metadata=$'assignments=v1\n'
-    if [ "$mixed_response" = "$FM_HOME/mixed-eof" ]; then eof_metadata+=$'capture-tail=n\n'; fi
-    recorded "footerless assignment with a final newline" pending review "$eof_metadata" < "$mixed_response"
+  for eof_form in bare restored literal; do
+    mixed_response="$FM_HOME/mixed-eof"
+    eof_metadata=''
+    case "$eof_form" in
+      restored) eof_metadata=$'capture-tail=n\n' ;;
+      literal) mixed_response="$FM_HOME/mixed" ;;
+    esac
+    recorded "footerless assignment at $eof_form EOF" pending review "$eof_metadata" < "$mixed_response"
     rc=0
     output=$("$adapter" read "$inbox/review.$seq.result") || rc=$?
     assert_equals 3 "$rc" "read certified the footerless mixed response"
@@ -913,6 +923,11 @@ EOF
   assignment='  1,"Context data: {\"schema\":\"fm-bearings-assignment.v1\",\"question\":\"export-check\",\"owner\":\"(main)\",\"agent\":\"rakazo\"}",form,choice,Send help'
   printf 'session:\n  file: %s\n  status: feedback\n%s\n%s' "$board" "$framing" "$assignment" > "$FM_TEST_BOARD_RESPONSE"
   recorded "tabular assignment with bare final field at EOF" pending "$board_id" "" < "$FM_TEST_BOARD_RESPONSE"
+  output=$("$adapter" assignments "$inbox/$board_id.$seq.result" 2>"$FM_HOME/inspection-status") ||
+    fail "could not inspect the footerless tabular assignment"
+  printf '%s\n' "$output" | jq -se '. == [{question:"export-check",owner:"(main)",agent:"rakazo"}]' >/dev/null ||
+    fail "inspection lost the final tabular assignment: $output"
+  assert_grep 'incomplete Lavish prompt capture' "$FM_HOME/inspection-status" "inspection hid the missing tabular footer"
   printf 'session:\n  file: %s\n  status: feedback\n%s\n%s\n' "$board" "$framing" "$assignment" > "$FM_TEST_BOARD_RESPONSE"
   recorded "retained complete assignment row without footer" pending "$board_id" "" < "$FM_TEST_BOARD_RESPONSE"
   recorded "retained assignment with quoted footer at EOF" pending "$board_id" "" < <(
