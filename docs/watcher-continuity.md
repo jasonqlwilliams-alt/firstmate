@@ -114,6 +114,7 @@ A capture for a different task or incarnation starts a fresh stale check even wh
 Where the away daemon runs, it judges an ordinary Herdr or Zellij stale wake by the one task record whose terminal identity matches the live endpoint, even if only one record names the pane.
 When no single record verifies, the daemon surfaces the stale wake without assigning it to a task.
 It rechecks each stale or pause timer against the task record that owns it.
+Before clearing pane-keyed watcher markers during pause reconciliation, the daemon verifies that the task record still owns the Herdr or Zellij pane.
 On upgrade, an older hash without that identity also starts a fresh check and can repeat a reminder once if the watcher cannot tie the saved reminder to the currently verified task.
 
 The report is keyed to the task record's backend, target, and spawn generation, so a relaunch can report a fresh loss even when it reuses the target.
@@ -121,6 +122,7 @@ A successful capture or a positive presence verdict for that task re-arms its re
 The wake keeps its window key for routing.
 During recovery, the drain presents the latest loss row for every named task on a window, along with the latest unnamed loss and ordinary stale rows for that window when present.
 Handle the presented wakes before running the drain's [printed acknowledgement](#recovery-episode-acknowledgement).
+When the drain presents a steering-inbox alert, the away daemon routes it to the escalation digest with its original task context.
 Where the away daemon runs, it routes the loss to its escalation digest.
 For a named loss, it clears the named task's daemon pause and stale markers if the loss record still matches the task's current endpoint incarnation, leaving shared pane tracking to the watcher.
 For an unnamed loss, the daemon clears task timers only if the recorded window lookup identifies a task with a current loss record for that window.

@@ -406,18 +406,8 @@ classify_signal() {  # <reason-after-colon> <state>
 # classify_stale decides the WAKE itself (one-shot per distinct hash). On a
 # first sight of a non-terminal stale it returns "self" and the caller records a
 # timestamp marker; persistence is escalated by housekeeping's recheck, not here.
-classify_stale() {  # <window> <state> [<span-record> <span-status> [task]]
-  local win=$1 state=$2 record=${3-} rc=${4-} task last event rest
-  task=${5-$(stale_owner_task "$win" "$state")}
-  if [ -z "$task" ]; then
-    printf 'escalate|%s (task owner unverified)' "$win"
-    return
-  fi
-  if [ -z "$rc" ]; then
-    record=$(status_span_first_actionable_record "$state/$task.status" \
-      "$(status_seen_offset "$state" "$task")")
-    rc=$?
-  fi
+classify_stale() {  # <window> <state> <task> <span-record> <span-status>
+  local win=$1 state=$2 task=$3 record=$4 rc=$5 last event rest
   last=$(last_status_line "$state/$task.status")
   if [ "$rc" -eq 2 ]; then
     printf 'escalate|unreadable status span for %s' "$task"
@@ -485,6 +475,12 @@ classify_unknown() {  # <reason>
 
 _stale_key() { printf '%s' "$1" | tr ':/.' '___'; }
 
+stale_endpoint_is_present() {  # <backend> <window> <task> <meta>
+  local backend=$1 win=$2 task=$3 meta=$4
+  [ "$(FM_BACKEND_HERDR_ENDPOINT_META="$meta" \
+    fm_backend_endpoint_state "$backend" "$win" "fm-$task" 2>/dev/null)" = present ]
+}
+
 # stale_owner_task: the task record a window-keyed stale wake judges.
 # A Herdr or Zellij target can stay named by several task records after pane
 # reuse. Among those, the one record whose recorded terminal identity matches
@@ -500,8 +496,7 @@ stale_owner_task() {  # <window> <state>
     case "$backend" in
       herdr|zellij)
         needs_verification=1
-        [ "$(FM_BACKEND_HERDR_ENDPOINT_META="$meta" \
-          fm_backend_endpoint_state "$backend" "$win" "fm-$task" 2>/dev/null)" = present ] || continue
+        stale_endpoint_is_present "$backend" "$win" "$task" "$meta" || continue
         [ -z "$owner" ] || return 1
         owner=$task
         ;;
@@ -582,9 +577,19 @@ clear_task_pause_tracking() {  # <task> <state>
 }
 
 clear_pause_tracking() {  # <window> <state> <task>
-  local win=$1 state=$2 task=$3 watcher_key
-  watcher_key=$(_stale_key "$win")
+  local win=$1 state=$2 task=$3 meta="$2/$3.meta" backend watcher_key
   clear_task_pause_tracking "$task" "$state"
+  backend=$(fm_backend_of_meta "$meta")
+  case "$backend" in
+    herdr|zellij)
+      [ "$(fm_backend_target_of_meta "$meta")" = "$win" ] || return 0
+      stale_endpoint_is_present "$backend" "$win" "$task" "$meta" || return 0
+      ;;
+    tmux)
+      case "$win" in *:fm-?*) ;; *) [ -f "$meta" ] || return 0 ;; esac
+      ;;
+  esac
+  watcher_key=$(_stale_key "$win")
   rm -f "$state/.paused-$watcher_key" "$state/.paused-rechecked-$watcher_key" "$state/.paused-resurfaced-$watcher_key" \
     "$state/.stale-$watcher_key" "$state/.stale-since-$watcher_key" "$state/.wedge-escalations-$watcher_key" \
     "$state/.writing-since-$watcher_key" "$state/.writing-resurfaced-$watcher_key"
@@ -1425,6 +1430,8 @@ handle_wake() {  # <reason> <state>
                 clear_task_pause_tracking "$task" "$state"
               fi
               decision="escalate|$arg" ;;
+    stale:\ *" (unread firstmate instruction: "*")"|stale:\ *" (steering-inbox ladder bookkeeping unwritable: "*")")
+              decision="escalate|${reason#stale: }" ;;
     stale:*)  kind=stale; arg="${reason#stale: }"; stale_detail="${arg#"$arg"}"
               case "$arg" in *" ("*) stale_detail="${arg#*" ("}"; arg="${arg%% \(*}" ;; esac
               task=$(stale_owner_task "$arg" "$state") || task=''
@@ -1452,7 +1459,7 @@ handle_wake() {  # <reason> <state>
               elif [ "$span_failure_repeat" -eq 1 ]; then
                 decision="self|unreadable status span already reported for $task"
               else
-                decision=$(classify_stale "$arg" "$state" "$span_record" "$span_rc" "$task")
+                decision=$(classify_stale "$arg" "$state" "$task" "$span_record" "$span_rc")
               fi
               # An enriched wedge reason carries the watcher's own escalation count
               # and its "do not re-absorb on the run-step/pane state alone" demand,
