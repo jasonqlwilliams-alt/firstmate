@@ -83,6 +83,9 @@
 # past the capture's end.
 # When overlap blocks receipt recovery, the capture stays unacknowledged for
 # later handling even if the source is armed again.
+# If the remote log replaces its uncommitted tail with longer content after a
+# legacy receipt is written, the handler preserves a cursor already past the
+# batch end and acknowledges the capture without verifying the prefix at that end.
 # Forcing retirement of the reply source alone while an incomplete batch
 # blocks restart can stall a re-armed source until teardown confirms the
 # second mate has retired.
