@@ -286,10 +286,10 @@ SH
   pass "fm-teardown preserves a replacement directory when the task root moves during $phase"
 }
 
-test_teardown_retains_uninspectable_tasktmp() {
-  local phase=$1 scope=$2 id task_tmp restricted fake rc=0
+test_teardown_handles_uninspectable_tasktmp() {
+  local phase=$1 scope=$2 spelling=${3:-canonical} id task_tmp recorded restricted fake rc=0
   local perl5lib=${PERL5LIB:-} perl5opt=${PERL5OPT:-}
-  id="td-inspect-$phase-$scope"
+  id="td-inspect-$phase-$scope-$spelling"
   task_tmp="$TMP_ROOT/$id-parent/private"
   restricted=$task_tmp
   [ "$scope" != parent ] || restricted=${task_tmp%/*}
@@ -301,7 +301,9 @@ test_teardown_retains_uninspectable_tasktmp() {
     printf 'skip: task temp inspection test requires directory permissions to restrict this user\n'
     return 0
   fi
-  fake=$(make_fake_root "$id" "$task_tmp")
+  recorded=$task_tmp
+  [ "$spelling" != trailing-slash ] || recorded+=/
+  fake=$(make_fake_root "$id" "$recorded")
   cp "$fake/state/$id.meta" "$fake/meta.before"
   if [ "$phase" = bound ]; then
     chmod 700 "$restricted"
@@ -333,12 +335,18 @@ SH
     fail "the lookup fixture did not restrict the parent after entry"
   fi
   chmod 700 "$restricted"
-  expect_code 1 "$rc" "teardown should refuse a $scope inspection failure during $phase: $(cat "$fake/teardown.log")"
-  assert_grep "cannot inspect task temporary directory $task_tmp" "$fake/teardown.log" \
-    "teardown did not identify the unreadable directory"
-  cmp -s "$fake/meta.before" "$fake/state/$id.meta" || fail "teardown changed or retired the task record"
   assert_present "$task_tmp/gotmp/artifact" "teardown removed the build artifact"
-  pass "fm-teardown retains the task record when temp $scope inspection fails during $phase"
+  if [ "$spelling" = trailing-slash ]; then
+    expect_code 0 "$rc" "teardown should skip an unreadable temp path recorded with a trailing slash: $(cat "$fake/teardown.log")"
+    assert_absent "$fake/state/$id.meta" "teardown did not retire the task after skipping scratch"
+    pass "fm-teardown skips uninspectable scratch recorded with a trailing slash"
+  else
+    expect_code 1 "$rc" "teardown should refuse a $scope inspection failure during $phase: $(cat "$fake/teardown.log")"
+    assert_grep "cannot inspect task temporary directory $task_tmp" "$fake/teardown.log" \
+      "teardown did not identify the unreadable directory"
+    cmp -s "$fake/meta.before" "$fake/state/$id.meta" || fail "teardown changed or retired the task record"
+    pass "fm-teardown retains the task record when temp $scope inspection fails during $phase"
+  fi
 }
 
 test_teardown_preserves_shared_tasktmp() {
@@ -509,10 +517,11 @@ test_teardown_preserves_replacement_tasktmp bound-capture
 test_teardown_preserves_replacement_tasktmp scan
 test_teardown_preserves_replacement_tasktmp cleanup
 for scope in leaf parent; do
-  test_teardown_retains_uninspectable_tasktmp capture "$scope"
-  test_teardown_retains_uninspectable_tasktmp removal "$scope"
+  test_teardown_handles_uninspectable_tasktmp capture "$scope"
+  test_teardown_handles_uninspectable_tasktmp removal "$scope"
 done
-test_teardown_retains_uninspectable_tasktmp bound parent
+test_teardown_handles_uninspectable_tasktmp bound parent
+test_teardown_handles_uninspectable_tasktmp capture parent trailing-slash
 test_teardown_preserves_shared_tasktmp legacy
 test_teardown_preserves_shared_tasktmp symlink
 for variant in symlink-dot doubled-slash dot-segment dotdot-segment trailing-dot linked-parent relative canonical-target; do

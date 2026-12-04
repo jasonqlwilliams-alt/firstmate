@@ -1353,7 +1353,7 @@ test_teardown_refuses_orca_worktree_without_terminal_handle() {
 }
 
 test_secondmate_force_teardown_removes_orca_child_via_orca() {
-  local scenario=$1 home subhome childproj childwt child_id neutral out rc task_tmp
+  local scenario=$1 home subhome childproj childwt child_id neutral out rc task_tmp recorded
   local -a teardown
   orca_case "secondmate-child-cleanup-$scenario"
   home="$CASE_DIR/orca-child-parent"
@@ -1364,6 +1364,16 @@ test_secondmate_force_teardown_removes_orca_child_via_orca() {
   task_tmp="$CASE_DIR/orca-child-tasktmp"
   mkdir -p "$home/state" "$home/data" "$subhome/state" "$subhome/projects" "$task_tmp"
   printf 'scratch output\n' > "$task_tmp/keep"
+  recorded=$task_tmp
+  if [ "$scenario" = excluded-spelling ]; then
+    recorded+=/
+    chmod 600 "$task_tmp" || fail "could not restrict child scratch"
+    if (cd "$task_tmp") 2>/dev/null; then
+      chmod 700 "$task_tmp"
+      printf 'skip: Orca scratch spelling test requires directory permissions to restrict this user\n'
+      return 0
+    fi
+  fi
   printf 'domain\n' > "$subhome/.fm-secondmate-home"
   fm_git_worktree "$childproj" "$childwt" "fm/$child_id"
   fm_write_meta "$home/state/domain.meta" \
@@ -1376,7 +1386,7 @@ test_secondmate_force_teardown_removes_orca_child_via_orca() {
     "window=fm-$child_id" "endpoint_task_id=$child_id" \
     "terminal=term-child-cleanup" "worktree=$childwt" "project=$childproj" \
     "harness=claude" "kind=ship" "mode=no-mistakes" "yolo=off" \
-    "backend=orca" "orca_worktree_id=wt-child-cleanup" "tasktmp=$task_tmp"
+    "backend=orca" "orca_worktree_id=wt-child-cleanup" "tasktmp=$recorded"
   printf '{"ok":true,"result":{"worktree":{"id":"wt-child-cleanup","path":"%s"}}}\n' "$childwt" > "$RESP/1.out"
   printf '{"ok":true,"result":{"worktree":{"id":"wt-child-cleanup","path":"%s"}}}\n' "$childwt" > "$RESP/2.out"
   if [ "$scenario" = unconfirmed-stop ]; then
@@ -1398,6 +1408,9 @@ test_secondmate_force_teardown_removes_orca_child_via_orca() {
   out=$("${teardown[@]}" 2>&1)
   rc=$?
   set -e
+  if [ "$scenario" = excluded-spelling ]; then
+    chmod 700 "$task_tmp" || fail "could not restore child scratch permissions"
+  fi
   expect_code 0 "$rc" "forced secondmate teardown should remove Orca child work through Orca"$'\n'"$out"
   assert_contains "$(cat "$LOG")" $'orca\x1f''terminal'$'\x1f''close'$'\x1f''--terminal'$'\x1f''term-child-cleanup'$'\x1f''--json' \
     "child cleanup did not close the recorded Orca terminal"
@@ -1409,6 +1422,7 @@ test_secondmate_force_teardown_removes_orca_child_via_orca() {
   case "$scenario" in
     stale-retry) assert_present "$task_tmp/keep" "forced teardown should preserve child scratch after a stale-handle reply" ;;
     unconfirmed-stop) assert_present "$task_tmp/keep" "an unconfirmed PTY stop should preserve child scratch" ;;
+    excluded-spelling) assert_present "$task_tmp/keep" "forced teardown removed scratch recorded with a trailing slash" ;;
     confirmed-stop) assert_absent "$task_tmp" "a confirmed stop should allow child scratch removal" ;;
   esac
   pass "fm-teardown.sh --force: removes Orca secondmate children through Orca ($scenario)"
@@ -1556,6 +1570,7 @@ test_ship_teardown_refuses_orca_id_path_mismatch
 test_teardown_refuses_orca_missing_worktree_id
 test_teardown_refuses_orca_worktree_without_terminal_handle
 test_secondmate_force_teardown_removes_orca_child_via_orca confirmed-stop
+test_secondmate_force_teardown_removes_orca_child_via_orca excluded-spelling
 test_secondmate_force_teardown_removes_orca_child_via_orca unconfirmed-stop
 test_secondmate_force_teardown_removes_orca_child_via_orca stale-retry
 test_secondmate_force_teardown_refuses_orca_child_id_path_mismatch

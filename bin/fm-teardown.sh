@@ -1156,6 +1156,11 @@ PR_URL=$(grep '^pr=' "$META" | tail -1 | cut -d= -f2- || true)
 
 teardown_resolve_task_tmp() {
   local status=0
+  case "$1" in
+    "/tmp/fm-$2"|*/|*//*|*/./*|*/.|*/../*|*/..|*$'\n'*) return 1 ;;
+    /*) ;;
+    *) return 1 ;;
+  esac
   fm_task_tmp_private_root "$@" || status=$?
   if [ "$status" -eq 2 ] || [ "$status" -eq 3 ]; then
     printf 'REFUSED: cannot inspect task temporary directory %s for %s; retaining the task record.\n' "$1" "$2" >&2
