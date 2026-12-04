@@ -124,15 +124,6 @@ primary_receipt_matches_pane() {
     && [ "$(fm_meta_get "$receipt" session)" = "$PRIMARY_SESSION" ] \
     && [ "$(fm_meta_get "$receipt" workspace)" = "$ws" ] \
     && [ "$(fm_meta_get "$receipt" pane)" = "$id" ] || return 1
-  [ -z "$PRIMARY_FRESH_NOTE" ] || fm_fresh_launch_receipt_matches_note "$receipt" "$PRIMARY_FRESH_NOTE" || return 1
-  if [ "$PRIMARY_LOCK" != live ]; then
-    if fm_fresh_session_enabled "$FM_HOME"; then
-      fm_fresh_session_read "$STATE" && fm_fresh_session_pending "$PRIMARY_OWNER" "$PRIMARY_OWNER_START" \
-        && fm_fresh_note_available && fm_fresh_launch_receipt_matches_note "$receipt" "$FM_FRESH_NOTE" || return 1
-    else
-      [ -z "$(fm_meta_get "$receipt" handoff_note)" ] || return 1
-    fi
-  fi
   terminal=$(fm_meta_get "$receipt" terminal)
   fm_primary_herdr_pane_matches "$PRIMARY_SESSION" "$id" "$ws" "$terminal" "$FM_HOME"
 }
@@ -162,10 +153,8 @@ primary_discover() {  # [fresh pane just submitted]
       live)
         agent=$(primary_cli agent get "$id") || primary_die "cannot inspect home agent $id"
         [ "$(printf '%s' "$agent" | jq -r '.result.agent.agent')" = claude ] || continue
-        if [ "$PRIMARY_LOCK" = live ]; then
-          primary_owner_in_pane "$id" || continue
-        else
-          primary_receipt_matches_pane "$id" "$ws" || continue
+        if ! primary_owner_in_pane "$id" && ! primary_receipt_matches_pane "$id" "$ws"; then
+          continue
         fi
         [ -z "$PRIMARY_PANE" ] || primary_die "multiple live primary candidates; no agent was changed"
         PRIMARY_PANE=$id PRIMARY_FOUND_WORKSPACE=$ws
@@ -464,8 +453,7 @@ primary_start() {
       primary_settle_prepared_launch
     fi
     if [ -f "$receipt" ] && [ ! -L "$receipt" ] \
-      && [ "$(fm_meta_get "$receipt" phase)" = detecting ] \
-      && [ "$(fm_meta_get "$receipt" pane)" = "$PRIMARY_PANE" ]; then
+      && [ "$(fm_meta_get "$receipt" phase)" = detecting ]; then
       primary_finish_pending_name
     fi
     primary_report || true

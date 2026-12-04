@@ -701,9 +701,7 @@ if [ "$LOCK_RC" -ne 0 ]; then
     printf '%s\n' "$BAR"
   }
 fi
-# Clear and compact can run a full digest to finish an interrupted startup.
-if [ "$READ_ONLY" -eq 0 ] && [ "$REEMIT" -eq 0 ] && [ "${SESSION_SOURCE:-startup}" = startup ] \
-  && [ -n "${FM_FRESH_SESSION_NOTE:-}" ] \
+if [ "$READ_ONLY" -eq 0 ] && [ "$REEMIT" -eq 0 ] && [ -n "${FM_FRESH_SESSION_NOTE:-}" ] \
   && fm_fresh_session_enabled "$FM_HOME"; then
   # shellcheck source=bin/fm-fresh-session-lib.sh
   . "$SCRIPT_DIR/fm-fresh-session-lib.sh"

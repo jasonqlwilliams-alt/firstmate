@@ -2045,8 +2045,15 @@ fm_autoarm_session_current() {  # <state-dir> <session-generation> [session-pid 
 }
 
 fm_autoarm_stop_owner_matches() {  # <state-dir>, after reading the ledger
-  if [ -z "$FM_AUTOARM_SESSION_START" ] && fm_fresh_session_enabled "$FM_HOME"; then
-    return 1
+  if [ -z "$FM_AUTOARM_SESSION_START" ] && [ -z "$FM_AUTOARM_SESSION_GENERATION" ] \
+    && fm_fresh_session_enabled "$FM_HOME"; then
+    # Legacy Stop records carry only a session PID. Keep their PID match
+    # while requiring a verified lock owner for the fresh session itself.
+    local lock="$1/.lock"
+    [ -f "$lock" ] && [ ! -L "$lock" ] && fm_session_lock_read "$lock" \
+      && [ "$FM_SESSION_LOCK_PID" = "$FM_AUTOARM_SESSION" ] && [ -n "$FM_SESSION_LOCK_START" ] \
+      && fm_autoarm_session_current "$1" "" "$FM_SESSION_LOCK_PID" "$FM_SESSION_LOCK_START"
+    return
   fi
   fm_autoarm_session_current "$1" "$FM_AUTOARM_SESSION_GENERATION" "$FM_AUTOARM_SESSION" "$FM_AUTOARM_SESSION_START"
 }

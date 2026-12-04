@@ -108,6 +108,7 @@ With the flag enabled, only a verified Claude process in the Herdr terminal reco
 If publication stops between writing the start token and PID and the predecessor's PID is reused, a retry can temporarily mistake the unrelated harness for the outgoing owner and refuse takeover.
 The recorded Herdr client must remain available for that ownership check.
 The [Claude Stop hooks](turnend-guard.md#harness-integrations) follow the new owner, and the successor uses the usual inbox and wake-drain procedures.
+During the first opt-in handover, a pre-existing recovery record that stores only a PID can match the successor if it reuses that PID.
 
 To roll back, exit the fresh session if it owns the lock, run `bin/fm-primary-start.sh disable-fresh --home <absolute-home>`, and run `claude --resume <prior-session-id>` in the home.
 The command removes the flag under the session lock acquisition mutex, and any claimant still verifying its pane rechecks the flag before publishing ownership.
@@ -116,8 +117,7 @@ If a submitted fresh launch arrives after the flag is removed, its recorded hand
 The resumed Claude takes the lock through the normal startup path.
 Use the [session launcher](configuration.md#launch-bound-session-ownership-configsession-lock-owner) to run the resume command if the home uses launch-bound ownership.
 Exit any read-only fresh Claude left by rollback before preparing or launching another brief, because replacing its receipt can leave the old pane outside the fresh-launch checks.
-If a refused fresh pane stays open, readiness uses the verified lock owner.
-A refused pane still registering with Herdr can make discovery report ambiguous readiness.
+If both the refused and resumed sessions stay open in the same Herdr session, `start` and `ready` can report ambiguous readiness, and a later start can select the previous brief's pane.
 The handoff files require no migration and can stay in place.
 
 ## Ownership boundaries

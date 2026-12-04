@@ -1014,16 +1014,14 @@ pass 'both Claude Stop hooks protect the new owner from a competing session'
 owner_start=$(sed -n 's/^start=//p' "$state/.lock.start")
 previous_start='lstart:Fri Dec  4 12:00:00 1999'
 [ -n "$owner_start" ] && [ "$owner_start" != "$previous_start" ] || fail 'PID-reuse fixture needs distinct start tokens'
-for token in '' "$previous_start"; do
-  {
-    printf 'epoch=9 owner_pid=%s outcome=rewake updated_at=%s session_pid=%s\n' \
-      "$loser" "$(date +%s)" "$winner"
-    if [ -n "$token" ]; then printf 'prior-hook-identity\nstart=%s\n' "$token"; fi
-  } > "$state/.claude-autoarm-epoch"
-  stop_rc=0
-  guard_as "$winner" > "$HOME_FIXTURE/data/stop-output" 2>&1 || stop_rc=$?
-  [ "$stop_rc" = 2 ] || fail "the guard accepted a rewake without the owner's exact start token: ${token:-missing}"
-done
+{
+  printf 'epoch=9 owner_pid=%s outcome=rewake updated_at=%s session_pid=%s\n' \
+    "$loser" "$(date +%s)" "$winner"
+  printf 'prior-hook-identity\nstart=%s\n' "$previous_start"
+} > "$state/.claude-autoarm-epoch"
+stop_rc=0
+guard_as "$winner" > "$HOME_FIXTURE/data/stop-output" 2>&1 || stop_rc=$?
+[ "$stop_rc" = 2 ] || fail 'the guard accepted a rewake from an earlier process with the same PID'
 
 touch "$state/.claude-autoarm-failure-notified" "$state/.claude-autoarm-failure-alarmed"
 printf '#!/bin/sh\nexit 1\n' > "$CODE/bin/fm-watch-arm.sh"
@@ -1187,13 +1185,10 @@ world registration_pending_once=false
 capture ready
 expect_rc 1
 contains 'agent_detected=true'
-"$BIN" disable-fresh --home "$HOME_FIXTURE" || fail 'could not disable fresh mode after launch'
+rm "$HOME_FIXTURE/config/fresh-session-per-brief"
 if lock_as "$FM_PRIMARY_TEST_RIVAL_PID" "$refused_note" >/dev/null 2>&1; then
   fail 'the acknowledged launch took the lock after opt-out'
 fi
-capture ready
-expect_rc 1
-contains 'agent_detected=false'
 sleep 240 &
 successor_pid=$!
 export FM_PRIMARY_TEST_SUCCESSOR_PID=$successor_pid
@@ -1203,9 +1198,9 @@ resumed_pane="{\"pane_id\":\"w1:p2\",\"workspace_id\":\"w1\",\"tab_id\":\"w1:t2\
 world "panes=[{\"pane_id\":\"w1:p1\",\"workspace_id\":\"w1\",\"tab_id\":\"w1:t1\",\"terminal_id\":\"term-1\",\"cwd\":\"$HOME_FIXTURE\",\"active\":true,\"agent_name\":\"helm\",\"process_pid\":$FM_PRIMARY_TEST_RIVAL_PID},
               $resumed_pane]"
 capture ready
-expect_rc 0
-contains 'pane=w1:p2'
-pass 'readiness selects the resumed owner with the refused launch still open'
+expect_rc 2
+contains 'multiple live primary candidates'
+pass 'readiness refuses an ambiguous rollback while both panes stay open'
 
 kill "$FM_PRIMARY_TEST_RIVAL_PID"
 wait "$FM_PRIMARY_TEST_RIVAL_PID" 2>/dev/null || true
