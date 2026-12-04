@@ -502,6 +502,8 @@ There is no shared learnings file by captain decision.
 To opt in to coordinated Claude primary handoffs through the Herdr launcher, create an empty regular file at `config/fresh-session-per-brief` in the primary home after checking the prerequisites in [primary recovery](primary-recovery.md#fresh-session-per-brief).
 The flag is off by default and is gitignored.
 Firstmate checks the flag in the home that owns the session lock even when `FM_CONFIG_OVERRIDE` points elsewhere.
+Firstmate ignores a symlink at the flag path.
+When `config/` is a symlink, Firstmate reads the flag only if `config/` resolves to a directory inside the owning home and warns otherwise.
 Notes are stored in the home's private `data/session-handoffs/` directory.
 Copy a note if you need a record elsewhere.
 

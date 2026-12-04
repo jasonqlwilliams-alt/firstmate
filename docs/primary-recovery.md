@@ -8,6 +8,8 @@ It does not configure host autostart or restart a running primary.
 
 ## Start
 
+If the home uses fresh sessions per brief, follow the [brief handoff procedure](#fresh-session-per-brief).
+
 Run the command from an installed Firstmate checkout, selecting the operational home and named Herdr session explicitly:
 
 ```sh
