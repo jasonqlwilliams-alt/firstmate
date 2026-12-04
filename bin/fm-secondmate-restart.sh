@@ -88,7 +88,7 @@
 #
 # Output: one restarted:, nudged:, unreached:, or stopped: line per mate,
 # followed by a summary: line. The stopped: outcome reports a negative or
-# unclear save outcome.
+# unclear save outcome, or that the save evidence could not be read.
 #
 # Exit status: 0 every named mate restarted; 3 at least one was nudged, left
 # unreached, or stopped and every mate was still accounted for; 1 the input
@@ -204,9 +204,6 @@ report_unreached() {  # <id> <reason>
   printf 'unreached: %s: %s\n' "$1" "$2"
 }
 
-# A resolved persist answer releases the restart only when it says the open work
-# is saved. Anything else leaves the mate exactly as it is: no stop, and no
-# re-read message on top of the answer it just gave.
 # For remote mates, hold the ingest lock across the signature check and scan.
 release_or_stop() {  # <array-index> [full]
   local i=$1 why lock='' pending cursor_path='' rc=0 quiet=${QUIET_SIG[$1]-}
@@ -233,6 +230,8 @@ release_or_stop() {  # <array-index> [full]
   fi
   if [ "$FM_SECONDMATE_PERSIST_OUTCOME" = not-saved ]; then
     why="it answered that its open work is not saved"
+  elif [ "$FM_SECONDMATE_PERSIST_OUTCOME" = unreadable ]; then
+    why="Firstmate could not read the evidence of whether its open work is saved"
   else
     why="its answer did not confirm that its open work is saved"
   fi
