@@ -3125,21 +3125,30 @@ SH
     printf 'tasktmp=%s\n' "$case_dir/private-temp/task" >> "$case_dir/prior.meta"
     case "$scenario" in
       reassigned) touch "$case_dir/reassign-window" ;;
-      before-entry)
+      before-entry|after-entry-newline|after-entry-loop)
         diagnostic="cannot confirm identity of task temporary directory $case_dir/private-temp/task"
         printf 'original scratch\n' > "$case_dir/private-temp/task/original"
-        cat > "$case_dir/MoveBeforeEntry.pm" <<'PL'
+        cat > "$case_dir/MoveTaskTmp.pm" <<'PL'
 *CORE::GLOBAL::chdir = sub {
   my ($path) = @_;
-  if ($path eq $ENV{FM_TEST_TEMP_ROOT}) {
-    rename $path, "$path-moved" or die "could not move the fixture directory: $!";
+  return CORE::chdir($path) unless $path eq $ENV{FM_TEST_TEMP_ROOT};
+  my $scenario = $ENV{FM_TEST_TEMP_ABORT_SCENARIO};
+  my $before_entry = $scenario eq "before-entry";
+  return 0 if !$before_entry && !CORE::chdir($path);
+  my $source = $path;
+  $source =~ s{/[^/]+$}{} unless $before_entry;
+  my $destination = "$source-moved";
+  $destination .= "\n" if $scenario eq "after-entry-newline";
+  rename $source, $destination or die "could not move the fixture directory: $!";
+  if ($scenario eq "after-entry-loop") {
+    symlink $source, $source or die "could not leave a fixture symlink loop: $!";
   }
-  return CORE::chdir($path);
+  return $before_entry ? CORE::chdir($path) : 1;
 };
 1;
 PL
         perl5lib=$case_dir
-        perl5opt=-MMoveBeforeEntry
+        perl5opt=-MMoveTaskTmp
         ;;
       during-mkdir)
         diagnostic="$case_dir/private-temp/task/gotmp"
@@ -3198,20 +3207,31 @@ SH
   out=$(FM_TEST_TEMP_ABORT_SCENARIO="$scenario" FM_ZELLIJ_SESSION=fixture-session \
     FM_TEST_TEMP_ROOT="$case_dir/private-temp/task" PERL5LIB="$perl5lib" PERL5OPT="$perl5opt" \
     run_spawn "$case_dir" "$id" --secondmate --backend "$backend") || rc=$?
-  if [ "$scenario" = before-entry ]; then
-    assert_absent "$case_dir/private-temp/task" "the fixture did not move the recorded directory"
-    assert_present "$case_dir/private-temp/task-moved/original" "recovery lost the moved scratch"
-  fi
+  case "$scenario" in
+    before-entry) assert_present "$case_dir/private-temp/task-moved/original" "recovery lost the moved scratch" ;;
+    after-entry-newline)
+      assert_present "$case_dir/private-temp-moved"$'\n'"/task/original" "recovery lost scratch moved beneath a newline path"
+      ;;
+    after-entry-loop)
+      [ -L "$case_dir/private-temp" ] || fail "the fixture did not leave a symlink loop"
+      assert_present "$case_dir/private-temp-moved/task/original" "recovery lost scratch moved away from the loop"
+      ;;
+  esac
   expect_code 1 "$rc" "secondmate recovery should refuse in the $scenario case: $out"
   assert_contains "$out" "$diagnostic" "recovery did not reach the expected failure"
   assert_not_contains "$out" "failed-dispatch cleanup" "rollback misreported cleanup of the preserved prior record"
   case "$scenario" in
-    fresh-allocation|intact-root|before-entry) ;;
+    fresh-allocation|intact-root) ;;
+    before-entry|after-entry-newline|after-entry-loop)
+      assert_absent "$case_dir/private-temp/task" "the fixture did not move the recorded directory"
+      ;;
     *) [ "$case_dir/private-temp" -ef "$case_dir/other-temp" ] || fail "the recovery fixture did not replace the recorded parent" ;;
   esac
   cmp -s "$case_dir/prior.meta" "$meta" || fail "refused recovery changed or removed the previous task record"
   case "$scenario" in
-    owned|during-mkdir|legacy|before-entry) [ ! -s "$case_dir/fakebin/tmux.windows" ] || fail "refused recovery left its replacement window open" ;;
+    owned|during-mkdir|legacy|before-entry|after-entry-newline|after-entry-loop)
+      [ ! -s "$case_dir/fakebin/tmux.windows" ] || fail "refused recovery left its replacement window open"
+      ;;
     reassigned)
       assert_grep '@2 ' "$case_dir/other-window" "the fixture did not replace the created window ID"
       cmp -s "$case_dir/other-window" "$case_dir/fakebin/tmux.windows" || fail "refused recovery closed another home's window" ;;
@@ -3327,6 +3347,8 @@ test_a_secondmate_home_keeps_its_own_books
 test_a_persistent_secondmate_is_never_a_backlog_item
 test_secondmate_recovery_temp_abort owned
 test_secondmate_recovery_temp_abort before-entry
+test_secondmate_recovery_temp_abort after-entry-newline
+test_secondmate_recovery_temp_abort after-entry-loop
 test_secondmate_recovery_temp_abort legacy
 test_secondmate_recovery_temp_abort reassigned
 test_secondmate_recovery_temp_abort fresh-allocation

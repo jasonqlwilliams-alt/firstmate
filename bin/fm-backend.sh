@@ -373,9 +373,9 @@ fm_task_tmp_private_root() {  # <recorded-tasktmp> <task-id>
   local status=0
   perl -MCwd=getcwd -MErrno=ENOENT,ENOTDIR,ELOOP -MFcntl=S_ISDIR -e '
     sub read_entry {
-      my ($path, $follow_link, $ignore_loop) = @_;
+      my ($path, $follow_link, $loop_is_missing) = @_;
       my @entry = $follow_link ? stat($path) : lstat($path);
-      return @entry if @entry || $! == ENOENT || $! == ENOTDIR || ($ignore_loop && $! == ELOOP);
+      return @entry if @entry || $! == ENOENT || $! == ENOTDIR || ($loop_is_missing && $! == ELOOP);
       exit 2;
     }
     sub same_root {
@@ -397,12 +397,12 @@ fm_task_tmp_private_root() {  # <recorded-tasktmp> <task-id>
     exit 3 unless same_root(\@entry, @root);
     exit 1 unless $root[4] == $>;
     my $physical = getcwd();
+    exit 3 unless same_root(\@root, read_entry($normalized, 0, 1))
+               && same_root(\@root, read_entry($recorded, 1, 1));
     exit 2 unless defined $physical && length $physical;
+    exit 3 unless same_root(\@root, read_entry($physical, 0, 1));
     exit 1 if $physical eq "/" || $physical =~ /\n/;
     exit 1 if same_root(\@root, read_entry($legacy, 1, 1));
-    exit 3 unless same_root(\@root, read_entry($normalized, 0))
-               && same_root(\@root, read_entry($recorded, 1))
-               && same_root(\@root, read_entry($physical, 0));
     print "$root[0]:$root[1]\n$physical\n";
   ' -- "$1" "/tmp/fm-$2" || status=$?
   case "$status" in

@@ -633,7 +633,6 @@ test_relaunch_does_not_reuse_legacy_root_by_another_spelling() {
       /tmp/fm-"$id"+*) ;;
       *) fail "relaunch recorded a non-canonical replacement root for $variant: $task_tmp" ;;
     esac
-    FM_TEST_CLEANUP_DIRS+=("$task_tmp")
     assert_absent "$legacy/gotmp" "relaunch wrote beneath the shared legacy root through its $variant spelling"
   done
   pass "fm-control relaunch: another spelling of the shared legacy root still gets a fresh allocation"
