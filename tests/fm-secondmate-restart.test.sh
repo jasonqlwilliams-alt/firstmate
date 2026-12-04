@@ -504,7 +504,7 @@ PY
 
 # --- T2d: a silent mate's unchanged status log is scanned once per change ----
 test_silent_unchanged_log_is_not_rescanned() {
-  local dir out rc status
+  local dir out rc status real_restart="$RESTART"
   if [ "$(uname -s)" != Linux ]; then
     echo '# skipping T2d (requires Linux inotify)'
     return 0
@@ -522,7 +522,7 @@ SH
   install_poll_clock "$dir"
   install_status_read_observer "$dir"
 
-  out=$(FM_TEST_PERSIST_WAIT=28 FM_TEST_PERSIST_POLL=7 FM_FAKE_RESTART="$RESTART" \
+  out=$(FM_TEST_PERSIST_WAIT=28 FM_TEST_PERSIST_POLL=7 FM_FAKE_RESTART="$real_restart" \
     RESTART="$dir/fakebin/observe-status" run_restart "$dir" sm1); rc=$?
 
   expect_code 3 "$rc" "a silent mate must fall back at the deadline"$'\n'"$out"
@@ -1503,7 +1503,7 @@ test_remote_replay_discards_torn_replies() {
 }
 
 test_same_size_remote_reply_releases_next_poll() {
-  local dir out rc first_reads quiet_reads
+  local dir out rc first_reads quiet_reads real_restart="$RESTART"
   if [ "$(uname -s)" != Linux ]; then
     echo '# skipping same-size remote replay (requires the GNU stat fixture)'
     return 0
@@ -1541,7 +1541,7 @@ SH
   install_poll_clock "$dir"
   install_status_read_observer "$dir"
 
-  out=$(FM_FAKE_ROOT="$ROOT" FM_TEST_PERSIST_WAIT=28 FM_TEST_PERSIST_POLL=7 FM_FAKE_RESTART="$RESTART" \
+  out=$(FM_FAKE_ROOT="$ROOT" FM_TEST_PERSIST_WAIT=28 FM_TEST_PERSIST_POLL=7 FM_FAKE_RESTART="$real_restart" \
     RESTART="$dir/fakebin/observe-status" run_restart "$dir" sm2); rc=$?
 
   assert_present "$dir/fake/status-stat" "the initial poll must have sampled the coarse metadata"
