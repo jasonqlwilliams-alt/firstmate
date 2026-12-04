@@ -45,6 +45,9 @@ This is deliberate Option B ordering: the fleet is protected before the model ha
 
 Claude's Stop hook starts the successor arm at the next Stop after the handling turn, rather than before notification as Pi, omp, and OpenCode do.
 The durable wake queue preserves actionable events during the residual active-turn window, and the bounded turn-end guard enforces recovery at Stop when no watcher is live and no open generation claim is still deciding, so a finished, hung, or identity-mismatched claim cannot suppress it ([`turnend-guard.md`](turnend-guard.md#harness-integrations) owns that boundary).
+That window is deliberately not covered by a detached watcher, so a long handling turn can leave incoming work unnoticed until it ends.
+`bin/fm-turn-gap-check.sh`, registered as a Claude PreToolUse and Stop hook, makes that gap visible without changing it: once a rewake turn passes `FM_TURN_GAP_GRACE` (default 600 seconds) with no live watcher holding the lock, it logs one `turn-gap:` line to `state/.watch-triage.log` and shows the operator one notice, at most once per turn.
+It never claims, drains, or writes the wake queue or any inbox; its header owns the exact conditions.
 The recovery-episode contract below owns once-per-generation announcement.
 A handling successor does not re-announce; it enters its poll loop immediately and keeps scanning signals, stale panes, and checks.
 Claude's model no longer re-arms after ordinary wakes.
