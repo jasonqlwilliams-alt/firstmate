@@ -115,7 +115,8 @@ On upgrade, an older hash without that identity also starts a fresh check and ca
 
 The away daemon judges ordinary Herdr or Zellij stale wakes by the verified owner at drain time, even if only one task record names the pane or the pane was reused after the wake was queued.
 When ownership cannot be verified, the daemon surfaces the wake with `task owner unverified`.
-Stale and pause timer rechecks use the timer's own task record and require a capture verified for that task before escalating.
+Stale and pause timer rechecks use the timer's own task record, and rechecks on Herdr or Zellij require a capture verified for that task.
+A timed recheck that cannot read the recorded pane drops the timer quietly.
 Pause reconciliation also verifies ownership before clearing pane-keyed Herdr or Zellij watcher markers.
 For these daemon checks on Zellij, a scoped tab title takes precedence over a matching legacy title.
 Daemon timer keys distinguish task IDs such as `worker.old` and `worker_old`.
@@ -131,6 +132,7 @@ Handle the presented wakes before running the drain's [printed acknowledgement](
 The away daemon routes endpoint losses, steering-inbox alerts, and native Herdr blocked alerts directly to the escalation digest.
 An already-queued Herdr or Zellij wedge alert reaches that digest even if the pane's current owner declares a wait.
 The digest preserves the actionable status event selected during wedge triage or its first unreadable-status notice before the daemon records the corresponding status position or error receipt.
+For a tmux task with a declared wait, the daemon follows the pause cadence and surfaces any actionable status or first unreadable-status notice on its own.
 For a named loss, it clears the named task's daemon pause and stale markers if the loss record still matches the task's current endpoint incarnation, leaving shared pane tracking to the watcher.
 For an unnamed loss, the daemon clears task timers only if the recorded window lookup identifies a task with a current loss record for that window.
 Pause reconciliation keeps that task's timers cleared while the loss record still matches, even if the task still declares a wait.
