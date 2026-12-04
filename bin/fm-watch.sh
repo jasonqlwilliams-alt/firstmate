@@ -943,6 +943,14 @@ clear_write_tracking() {  # <window-key>
   rm -f "$STATE/.writing-since-$key" "$STATE/.writing-resurfaced-$key"
 }
 
+suppress_held_wedge() {  # <window> <since-file> <escalation-count-file> <task>
+  local win=$1 since_file=$2 escalation_file=$3 task=$4
+  captain_held_silenced "$(last_status_line "$STATE/$task.status")" || return 1
+  rm -f "$since_file" "$escalation_file"
+  clear_write_tracking "$(window_key "$win")"
+  return 0
+}
+
 # Repeat-poll wedge-timer bookkeeping for an already-classified stale hash
 # absorbed as provably-working - repairs a missing/corrupt timer (self-heals a
 # watcher restart between recording the hash and recording the timer), or
@@ -955,12 +963,8 @@ clear_write_tracking() {  # <window-key>
 # about to escalate: at most one bounded walk per window per STALE_ESCALATE_SECS,
 # never per poll.
 wedge_timer_check() {  # <window> <since-file> <triage-label> <escalation-count-file> <task>
-  local win=$1 since_file=$2 label=$3 escalation_file=$4 task=$5 since age n reason
-  if captain_held_silenced "$(last_status_line "$STATE/$task.status")"; then
-    rm -f "$since_file" "$escalation_file"
-    clear_write_tracking "$(window_key "$win")"
-    return 0
-  fi
+  local win=$1 since_file=$2 label=$3 escalation_file=$4 task=$5 since age n reason written
+  suppress_held_wedge "$win" "$since_file" "$escalation_file" "$task" && return 0
   since=$(cat "$since_file" 2>/dev/null || true)
   case "$since" in
     ''|*[!0-9]*)
@@ -973,7 +977,10 @@ wedge_timer_check() {  # <window> <since-file> <triage-label> <escalation-count-
     *)
       age=$(( $(date +%s) - since ))
       if [ "$age" -ge "$STALE_ESCALATE_SECS" ]; then
-        if crew_worktree_written_since "$task" "$STATE" "$since_file"; then
+        written=0
+        crew_worktree_written_since "$task" "$STATE" "$since_file" && written=1
+        suppress_held_wedge "$win" "$since_file" "$escalation_file" "$task" && return 0
+        if [ "$written" -eq 1 ]; then
           wedge_defer_writing "$win" "$since_file" "$label" "$age"
           return 0
         fi
