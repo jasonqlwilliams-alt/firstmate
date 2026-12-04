@@ -952,6 +952,7 @@ test_unnamed_endpoint_loss_leaves_replacement_tracking() {
   pass "an unnamed loss escalates and clears only a record with confirmed loss"
 }
 
+# shellcheck disable=SC2329 # The daemon calls the backend stubs indirectly.
 test_away_stale_wake_surfaces_when_shared_owner_is_unreadable() {
   local dir state backend win reason digest
   dir=$(make_supercase away-stale-unreadable)
@@ -985,6 +986,7 @@ test_away_stale_wake_surfaces_when_shared_owner_is_unreadable() {
   pass "an unreadable shared Herdr or Zellij pane surfaces without assigning a task"
 }
 
+# shellcheck disable=SC2329 # The daemon calls the backend stubs indirectly.
 test_queued_stale_surfaces_after_owner_relaunches_elsewhere() {
   local dir state backend old_win new_win digest
   dir=$(make_supercase queued-stale-owner-relaunched)
@@ -1000,6 +1002,7 @@ test_queued_stale_surfaces_after_owner_relaunches_elsewhere() {
     append_wake "$state" stale "$old_win" "stale: $old_win" || fail "$backend: could not queue the stale wake"
     fm_write_meta "$state/z-worker.meta" "window=$new_win" "backend=$backend" herdr_terminal_id=after
     (
+      # shellcheck disable=SC2030 # Scope this backend's fixture environment to the subshell.
       export PATH="$dir/fakebin:$PATH" FM_HOME="$dir" FM_STATE_OVERRIDE="$state" FM_ESCALATE_BATCH_SECS=999
       fm_backend_source "$backend" || fail "could not load the $backend backend"
       fm_backend_herdr_task_identity_state() {
@@ -1020,6 +1023,7 @@ test_queued_stale_surfaces_after_owner_relaunches_elsewhere() {
   pass "a queued stale wake surfaces after its owner relaunches on another pane"
 }
 
+# shellcheck disable=SC2329 # The daemon calls the backend stubs indirectly.
 test_shared_pane_cleanup_preserves_live_owners_watcher_markers() {
   local dir state backend win key marker
   local -a markers=(paused paused-rechecked paused-resurfaced stale stale-since wedge-escalations writing-since writing-resurfaced)
@@ -1074,10 +1078,12 @@ test_shared_pane_cleanup_preserves_live_owners_watcher_markers() {
   pass "only the verified pane owner can clear shared watcher markers during pause reconciliation"
 }
 
+# shellcheck disable=SC2329 # The Zellij adapter calls the stubs indirectly.
 test_zellij_scoped_owner_wins_over_colliding_legacy_title() {
   local dir state digest win=shared:2 retired=firstmate-12ab34cd-build
   dir=$(make_supercase zellij-scoped-owner)
   state="$dir/state"; digest="$state/.subsuper-escalations"
+  # shellcheck disable=SC2031 # This fixture starts in its own subshell and sets its own environment.
   export PATH="$dir/fakebin:$PATH" FM_HOME="$dir" FM_STATE_OVERRIDE="$state" FM_ESCALATE_BATCH_SECS=999
   fm_write_meta "$state/build.meta" "window=$win" backend=zellij kind=ship harness=claude
   fm_write_meta "$state/$retired.meta" "window=$win" backend=zellij kind=ship harness=claude
@@ -1190,6 +1196,7 @@ test_recovery_keeps_herdr_blocked_alert_after_ordinary_stale() {
   pass "recovery delivers the original blocked alert and classifies later ordinary staleness"
 }
 
+# shellcheck disable=SC2329 # The daemon calls the backend stubs indirectly.
 test_queued_wedge_survives_replacement_pause() {
   local dir state backend win wedge buffer
   dir=$(make_supercase queued-wedge-paused-replacement)
@@ -1214,6 +1221,7 @@ test_queued_wedge_survives_replacement_pause() {
     printf 'paused: awaiting a vendor release\n' > "$state/z-replacement.status"
     printf '17\n' > "$state/.subsuper-paused-z-replacement"
     (
+      # shellcheck disable=SC2030 # Scope this backend's fixture environment to the subshell.
       export PATH="$dir/fakebin:$PATH" FM_HOME="$dir" FM_STATE_OVERRIDE="$state" FM_ESCALATE_BATCH_SECS=999
       if [ "$backend" = herdr ]; then
         stub_herdr_live_terminal
@@ -1342,10 +1350,12 @@ test_away_rechecks_discard_legacy_aliased_timers() {
   pass "legacy ambiguous timers are discarded and a current pause starts a fresh cadence"
 }
 
+# shellcheck disable=SC2329 # The daemon calls the backend stubs indirectly.
 test_away_timer_stays_with_retired_record() {
   local dir state first=shared:w1:p2 second=shared:w2:p2 digest
   dir=$(make_supercase retired-aliased-timer)
   state="$dir/state"; digest="$state/.subsuper-escalations"
+  # shellcheck disable=SC2031 # This fixture starts in its own subshell and sets its own environment.
   export PATH="$dir/fakebin:$PATH" FM_HOME="$dir" FM_STATE_OVERRIDE="$state" FM_ESCALATE_BATCH_SECS=999
   fm_write_meta "$state/worker.old.meta" "window=$first" backend=herdr kind=ship herdr_terminal_id=live
   printf 'working: the first task\n' > "$state/worker.old.status"

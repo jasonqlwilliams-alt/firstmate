@@ -226,9 +226,8 @@ SH
   gen=$("$ROOT/bin/fm-busy-event.sh" arm "$state" held)
   "$ROOT/bin/fm-busy-event.sh" apply "$state" held busy --gen "$gen" \
     --source pi-ext --event agent-start || fail "could not publish the held worker's busy state"
-  "$ROOT/bin/fm-afk-contract.sh" propose >/dev/null \
-    && "$ROOT/bin/fm-afk-contract.sh" confirm >/dev/null \
-    || fail "could not enter the away posture"
+  "$ROOT/bin/fm-afk-contract.sh" propose >/dev/null || fail "could not propose the away posture"
+  "$ROOT/bin/fm-afk-contract.sh" confirm >/dev/null || fail "could not enter the away posture"
   afk_enter "$state"
   PATH="$fakebin:$PATH" FM_TEST_CAPTURE_LOG="$reads" FM_WORKTREE_WRITE_TIMEOUT=20 FM_PAUSE_RESURFACE_SECS=1 \
     FM_BACKEND_HERDR_EVENTS_FORCE=0 FM_BUSY_TURN_MAX_SECS=0 FM_STALE_ESCALATE_SECS=0 \
@@ -292,7 +291,9 @@ test_away_daemon_reports_closed_paused_window_once() (
     FM_SUPERVISOR_BACKEND=tmux FM_SUPERVISOR_TARGET=away:supervisor FM_INJECT_SKIP=heartbeat \
     FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
     FM_HOUSEKEEPING_TICK=1 FM_PAUSE_RESURFACE_SECS=999999 FM_HEARTBEAT_SCAN_SECS=999999 \
-    FM_ESCALATE_BATCH_SECS=999999 FM_MAX_DEFER_SECS=0 "$DAEMON" > "$dir/daemon.out" 2>&1 & pid=$!
+    FM_ESCALATE_BATCH_SECS=999999 FM_MAX_DEFER_SECS=0 "$DAEMON" > "$dir/daemon.out" 2>&1 &
+  # shellcheck disable=SC2031 # This subshell launched the daemon immediately above.
+  pid=$!
 
   for ((i=0; i<150; i++)); do
     [ -e "$marker" ] && [ -e "$state/.subsuper-last-housekeep" ] && [ ! -s "$state/.wake-queue" ] && break
