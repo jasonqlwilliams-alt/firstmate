@@ -123,6 +123,8 @@ FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 # owner; this adapter contributes only capture and capability facts).
 # shellcheck source=bin/fm-composer-lib.sh
 . "$FM_BACKEND_ZELLIJ_ROOT/bin/fm-composer-lib.sh"
+# shellcheck source=bin/fm-session-lock-lib.sh
+. "$FM_BACKEND_ZELLIJ_ROOT/bin/fm-session-lock-lib.sh"
 
 # Verified minimum: report.md recommends "likely Zellij 0.44 or newer" for
 # returned pane/tab IDs and dump-screen --pane-id; empirically verified
@@ -236,7 +238,10 @@ fm_backend_zellij_session_exists() {  # <session>
 fm_backend_zellij_server_ensure() {  # <session>
   local session=$1 i
   fm_backend_zellij_session_exists "$session" && return 0
-  ( nohup zellij attach -b "$session" </dev/null >/dev/null 2>&1 & ) || return 1
+  (
+    fm_session_owner_clear || exit 1
+    nohup zellij attach -b "$session" </dev/null >/dev/null 2>&1 &
+  ) || return 1
   for i in $(seq 1 20); do
     fm_backend_zellij_session_exists "$session" && return 0
     sleep 0.5
@@ -351,7 +356,10 @@ fm_backend_zellij_create_task() {  # <session> <label> <cwd>
     return 1
   fi
   prev_active=$(printf '%s' "$tabs" | jq -r '.[]? | select(.active == true) | .tab_id' 2>/dev/null | head -1)
-  tab_id=$(fm_backend_zellij_cli "$session" action new-tab --cwd "$cwd" --name "$title" 2>/dev/null | tr -d '[:space:]')
+  tab_id=$(
+    fm_session_owner_clear &&
+      fm_backend_zellij_cli "$session" action new-tab --cwd "$cwd" --name "$title" 2>/dev/null | tr -d '[:space:]'
+  )
   case "$tab_id" in
     ''|*[!0-9]*)
       echo "error: zellij new-tab did not return a numeric tab id for '$title' (got '$tab_id'; session '$session' may not exist)" >&2
@@ -604,19 +612,22 @@ fm_backend_zellij_composer_observed_append() {  # <target> <before> <text> [expe
 
 # fm_backend_zellij_send_text_submit: type <text> into <target> once (raw,
 # unsubmitted, via send_literal), then drive the shared verify-and-retry-Enter
-# loop (bin/fm-composer-lib.sh: fm_composer_submit_retry_core) against the
-# real composer verdict above. Echoes empty|pending|unknown|send-failed, a
-# subset of the proof-carrying submit vocabulary. Only a positively classified
-# empty composer confirms delivery - a pane that merely CHANGED does not, so
-# the old heuristic's false "delivery confirmed" cannot recur.
+# loop (bin/fm-composer-lib.sh: fm_composer_submit_retry_core). The automatic
+# Claude guard supplies its own pre-write proof in place of the generic paste
+# check. Only a positively classified empty composer confirms delivery.
 fm_backend_zellij_send_text_submit() {  # <target> <text> <retries> <enter-sleep> <settle> [expected-label]
   local target=$1 text=$2 retries=$3 sleep_s=$4 settle=$5 expected_label=${6:-} before
-  before=$(fm_backend_zellij_composer_content "$target" "$expected_label") \
-    || { printf 'send-failed'; return 0; }
+  if [ -z "${fm_submit_claude_backend:-}" ]; then
+    before=$(fm_backend_zellij_composer_content "$target" "$expected_label") \
+      || { printf 'send-failed'; return 0; }
+  fi
+  fm_composer_submit_check_input "$target" empty || return 0
   fm_backend_zellij_send_literal "$target" "$text" "$expected_label" || { printf 'send-failed'; return 0; }
   sleep "$settle"
-  fm_backend_zellij_composer_observed_append "$target" "$before" "$text" "$expected_label" \
-    || { printf 'send-failed'; return 0; }
+  if [ -z "${fm_submit_claude_backend:-}" ]; then
+    fm_backend_zellij_composer_observed_append "$target" "$before" "$text" "$expected_label" \
+      || { printf 'send-failed'; return 0; }
+  fi
   fm_composer_submit_retry_core fm_backend_zellij_send_key fm_backend_zellij_composer_state \
     "$target" "$retries" "$sleep_s" "$expected_label"
 }

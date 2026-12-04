@@ -129,6 +129,8 @@ _FM_PENDING_REPLY_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd 2>/dev/n
 . "$_FM_PENDING_REPLY_LIB_DIR/fm-classify-lib.sh"
 # shellcheck source=bin/fm-workset-lib.sh
 . "$_FM_PENDING_REPLY_LIB_DIR/fm-workset-lib.sh"
+# shellcheck source=bin/fm-secondmate-registry-lib.sh
+. "$_FM_PENDING_REPLY_LIB_DIR/fm-secondmate-registry-lib.sh"
 
 FM_PENDING_REPLY_SCHEMA='fm-pending-reply.v1'
 FM_PENDING_REPLY_CORR_RE='corr=[A-Fa-f0-9]{16}'
@@ -690,9 +692,9 @@ fm_pending_reply_file_signature() {  # <path>
   local path=$1
   [ -f "$path" ] || { printf 'missing'; return 0; }
   if [ "$(uname -s 2>/dev/null)" = Darwin ]; then
-    LC_ALL=C /usr/bin/stat -f '%d:%i:%z:%m:%c' "$path" 2>/dev/null || printf 'unreadable'
+    LC_ALL=C /usr/bin/stat -L -f '%d:%i:%z:%Fm:%Fc' "$path" 2>/dev/null || printf 'unreadable'
   else
-    LC_ALL=C stat -c '%d:%i:%s:%Y:%Z' "$path" 2>/dev/null || printf 'unreadable'
+    LC_ALL=C TZ=UTC0 stat -L -c '%d:%i:%s:%y:%z' "$path" 2>/dev/null || printf 'unreadable'
   fi
 }
 
@@ -959,7 +961,7 @@ fm_pending_reply_mark_turn_completed() {  # <state-dir> <corr_id> [which: reques
 # unarmed, or broken simply never advances the watermark, so the request stays
 # durably open and un-nagged; the mirror escalates its own continuity failures.
 fm_pending_reply_remote_channel_watermark_path() {  # <state-dir> <task_id>
-  printf '%s/remote-replies/%s.caught-up' "$1" "$2"
+  secondmate_reply_path "$1" "$2.caught-up"
 }
 
 # Record that the mirrored remote reply log for <task_id> was read through its

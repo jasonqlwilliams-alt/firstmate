@@ -13,11 +13,12 @@ Ask the worker to reissue the question with an unreserved key so it can enter `O
 | Script                   | Purpose                                                                              |
 | ------------------------ | ------------------------------------------------------------------------------------ |
 | `fm-session-start.sh`    | Compose lock, bootstrap, and wake drain into the single ordered session-start digest |
+| `fm-session-launch.sh`   | Start a foreground harness with a fresh binding on an enabled home |
 | `fm-sessionstart-nudge.sh` | Print the native session-start hook nudge when the primary has not already run the digest |
 | `fm-sessionstart-run.sh` | Route a native session-open hook to the full digest, a context re-emit, or the nudge |
 | `fm-operational-input.sh` | Construct and parse the canonical cross-language operational-input protocol |
 | `fm-bootstrap.sh`        | Detect toolchain and fleet problems, run the locked session-start sweeps, and install approved tools |
-| `fm-startup-network.sh`  | Run session start's home-summary publication, network checks, and inactive-outcome scan off its blocking path, retaining reports and durable findings |
+| `fm-startup-network.sh`  | Run and report session start's home-summary publication, network checks, and inactive-outcome scan |
 | `fm-system-state-card.sh` | Generate the TTL 60m live SYSTEM_STATE card from probes, write `data/system-state.md`, and optionally publish it through Eleusis |
 | `fm-fleet-sync.sh`       | Refresh project clones with safe fast-forwards, self-heals, `STUCK:` reports, branch pruning, and bounded recovery from an orphaned `.git/packed-refs.lock` |
 | `fm-fleet-snapshot.sh`   | Print structured fleet snapshot JSON (schema `fm-fleet-snapshot.v1`) and refresh only its parent-side remote-ledger cache. See [secondmate home summary rules](architecture.md#registered-secondmate-current-state). |
@@ -27,9 +28,9 @@ Ask the worker to reissue the question with an unreserved key so it can enter `O
 | `fm-bearings-board.sh`   | Build the stable interactive `/bearings lavish` fleet board                          |
 | `fm-lineup-board.sh`    | Build the interactive model lineup board and apply its resolved choices             |
 | `fm-secondmate-reconcile.sh` | Queue Bearings reconcile requests for later supervision delivery and ask each mismatched home through its durable inbox with a per-home cooldown |
-| `fm-update.sh`           | Fast-forward-only self-update of firstmate and local or remote secondmate homes, classifying every live mate left on the target commit for restart or fallback nudge |
-| `fm-secondmate-restart.sh` | Persist open conversational work, then restart eligible second mates or report the fallback outcome |
-| `fm-secondmate-restart-lib.sh` | Shared second-mate restart capability and persistence-request contract |
+| [`fm-update.sh`](../bin/fm-update.sh) | Fast-forward Firstmate and secondmate homes and list candidates for the restart pass or a re-read request |
+| [`fm-secondmate-restart.sh`](../bin/fm-secondmate-restart.sh) | Run the second-mate save and restart pass and report each outcome |
+| [`fm-secondmate-restart-lib.sh`](../bin/fm-secondmate-restart-lib.sh) | Share second-mate restart capability checks and save-reply handling |
 | `fm-on.sh`               | Execute one tracked Firstmate command in a configured remote secondmate home, using its job worker except for the doctor bootstrap |
 | `fm-remote-job-lib.sh`   | Shared bounded remote job queue, worker readiness, LaunchAgent contract, and filesystem-composed PATH |
 | `fm-remote-job-worker.sh` | Long-lived remote queue worker for tracked `fm-*.sh` commands in the account runtime |
@@ -45,15 +46,15 @@ Ask the worker to reissue the question with an unreserved key so it can enter `O
 | `fm-herdr-lab.sh`        | Provision and guardedly operate an isolated, never-default Herdr lab session         |
 | `fm-herdr-lab-viewer.py` | The pty engine behind `fm-herdr-lab.sh viewer`: one real foreground Herdr client on a non-zero window grid |
 | `fm-install-herdr.sh`    | Install CI's exact-version Herdr pin with official asset URL, SHA-256, and protocol checks |
-| `fm-install-treehouse.sh`| Install CI's exact-version Treehouse pin for real-Herdr E2E that needs spawn worktrees |
+| `fm-install-treehouse.sh`| Install the pinned Treehouse build for the [required Herdr CI lane](herdr-backend.md#setup) |
 | `fm-herdr-ci-cleanup.sh` | Snapshot and tear down only job-owned `fm-lab-*` sessions in the Herdr CI lane       |
 | `fm-test-run.sh`         | Behavior-test runner: selection, portable lanes, bounded concurrency, budgets, coverage guard, timing/JSON; refuses to execute in the repository primary checkout when `FM_TASK_ID` marks a task worker |
 | `fm-test-isolation-proof.sh` | Concurrent isolation harness and portable candidate set owner |
 | `fm-ensure-agents-md.sh` | Ensure a project's real `AGENTS.md`, its `CLAUDE.md` `@AGENTS.md` pointer, and self-governance guidance (explicit project mark documented in the helper's header and help) |
 | `fm-guard.sh`            | Warn on primary-checkout tangles, main-session pending wakes, and unhealthy supervision |
 | `fm-primary-scope-lib.sh` | Shared marker-or-plain-checkout primary-home predicate for tracked hooks             |
-| `fm-session-lock-lib.sh` | Shared session-lock harness ancestry, liveness, and owner publication |
-| [fm-session-lock-record-lib.sh](../bin/fm-session-lock-record-lib.sh) | Shared session-lock record parser and process start-time check |
+| `fm-session-lock-lib.sh` | Shared launch binding, session ownership verification, and legacy harness ancestry |
+| [fm-session-lock-record-lib.sh](../bin/fm-session-lock-record-lib.sh) | Shared session-lock record, process liveness proof, and owner publication |
 | `fm-claude-stop-autoarm.sh` | Claude Stop `asyncRewake` hook owning watcher continuity with demand-gated six-hour renewal and single-flight exit-2 rewake (docs/watcher-continuity.md) |
 | `fm-turnend-guard.sh`    | Shared primary turn-end guard predicate so no turn ends blind (docs/turnend-guard.md) |
 | `fm-turnend-guard-grok.sh` | Grok Stop-hook adapter for the primary turn-end guard                              |
