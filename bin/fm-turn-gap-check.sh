@@ -141,9 +141,15 @@ watcher_lock_live() {
 }
 
 watcher_process_running() {
-  local pid args interpreter script root home state entry root_override cwd
-  while read -r pid args; do
+  local pid flags args interpreter script root home state entry root_override cwd
+  local darwin_exec=0x4000 procps_fork_noexec=1
+  while read -r pid flags args; do
     case "$args" in */bin/fm-watch.sh*) ;; *) continue ;; esac
+    if [ "$_FM_UNAME" = Darwin ]; then
+      [[ "$flags" =~ ^[[:xdigit:]]+$ ]] && (( (16#$flags & darwin_exec) != 0 )) || continue
+    else
+      [[ "$flags" =~ ^[0-9]+$ ]] && (( (10#$flags & procps_fork_noexec) == 0 )) || continue
+    fi
     home=
     state=
     root_override=
@@ -178,7 +184,7 @@ watcher_process_running() {
     fi
     [ "$home" -ef "$FM_HOME" ] && [ "$state" -ef "$STATE" ] || continue
     fm_pid_alive "$pid" && return 0
-  done < <(ps -axww -o pid= -o args= 2>/dev/null)
+  done < <(LC_ALL=C ps -axww -o pid= -o flags= -o args= 2>/dev/null)
   return 1
 }
 

@@ -297,7 +297,7 @@ start_fixture_process() {
 }
 
 test_current_supervision() {
-  local dir lock pid script gate diagnostic variable home state out cwd sibling
+  local dir lock pid script gate diagnostic variable home state out cwd sibling orphan worker
   local native_interpreter native_script native_home native_root native_state
   local -a watcher_env
   dir=$(make_case watcher)
@@ -326,6 +326,10 @@ test_current_supervision() {
   cat > "$script" <<'SH'
 #!/usr/bin/env bash
 exec 3<>"$WATCHER_GATE"
+if [ -n "${WATCHER_WORKER_FILE:-}" ]; then
+  (read -r unused <&3) &
+  printf '%s\n' "$!" > "$WATCHER_WORKER_FILE"
+fi
 : > "$WATCHER_READY"
 read -r unused <&3
 SH
@@ -336,6 +340,24 @@ SH
     assert_hook_silent "$dir" PreToolUse FM_HOME=. FM_STATE_OVERRIDE=./state
   ) || fail "an absolute watcher home must match a relative hook home"
   kill "$WATCHER_PID" && wait "$WATCHER_PID" 2>/dev/null
+  PIDS=()
+
+  orphan=$(make_case orphan-worker)
+  start_turn "$orphan" 120
+  start_fixture_process "$gate" FM_HOME="$orphan/home" WATCHER_WORKER_FILE="$orphan/worker" "$script"
+  IFS= read -r worker < "$orphan/worker" || fail "the watcher must have forked a worker"
+  PIDS+=("$worker")
+  assert_hook_silent "$orphan" PreToolUse
+  kill -KILL "$WATCHER_PID" || fail "could not terminate the fixture watcher"
+  wait "$WATCHER_PID" 2>/dev/null || true
+  PIDS=("$worker")
+  out=$(ps -ww -p "$worker" -o args=) || fail "the forked worker must survive the watcher"
+  case "$out" in
+    *" $script") ;;
+    *) fail "the surviving worker must retain the watcher's arguments" ;;
+  esac
+  assert_hook_notice "$orphan" PreToolUse
+  kill "$worker" || fail "could not terminate the fixture worker"
   PIDS=()
 
   WATCHER_CWD="$dir/home" start_fixture_process "$gate" FM_HOME=. FM_STATE_OVERRIDE=./state "$script"
@@ -373,7 +395,7 @@ SH
     mkdir -p "$state"
     cp "$dir/home/state/.lock" "$state/.lock"
     start_fixture_process "$gate" "${watcher_env[@]}" "$script"
-    if [ "$variable" = FM_ROOT_OVERRIDE ]; then
+    if [ "$variable" = FM_ROOT_OVERRIDE ] && [ "$(uname -s)" = Darwin ]; then
       {
         IFS= read -r -d '' native_interpreter && IFS= read -r -d '' native_script &&
           IFS= read -r -d '' native_home && IFS= read -r -d '' native_root && IFS= read -r -d '' native_state
@@ -399,7 +421,7 @@ SH
     assert_hook_notice "$dir" PreToolUse FM_HOME="$home" FM_STATE_OVERRIDE="$state"
     [ -s "$state/turn-gap.log" ] || fail "the event must be logged in the same overridden state"
   done
-  pass "supervision requires the watcher script itself and matching home and state paths"
+  pass "supervision requires an executed watcher with matching home and state paths"
 }
 
 test_away_daemon() {

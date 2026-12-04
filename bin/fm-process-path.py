@@ -71,16 +71,14 @@ def parse_darwin_process(data):
     return arguments, entries
 
 
-def process_snapshot(pid, include_arguments=False):
+def process_snapshot(pid):
     if not 0 < pid <= 2**31 - 1:
         raise ValueError("pid must be a positive native process id")
     if sys.platform == "darwin":
         return darwin_process(pid)
     if sys.platform.startswith("linux"):
-        process = Path(f"/proc/{pid}")
-        arguments = (process / "cmdline").read_bytes().split(b"\0")[:-1] if include_arguments else []
-        entries = (process / "environ").read_bytes().split(b"\0")
-        return arguments, entries
+        entries = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
+        return [], entries
     raise ValueError("native process environment is unsupported")
 
 
@@ -108,7 +106,9 @@ def process_path(pid):
 def main(argv):
     if len(argv) == 3 and argv[1] == "--watcher-process":
         try:
-            arguments, entries = process_snapshot(int(argv[2]), include_arguments=True)
+            if sys.platform != "darwin":
+                raise ValueError("watcher process mode requires macOS")
+            arguments, entries = process_snapshot(int(argv[2]))
             if len(arguments) < 2:
                 raise ValueError("missing interpreter or script argument")
             values = arguments[:2] + [
