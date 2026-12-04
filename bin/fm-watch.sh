@@ -1097,12 +1097,10 @@ handle_paused_stale() {  # <window> <task> <hash>
 # A busy pane past BUSY_TURN_MAX_SECS is normally a wedge suspect because a hung
 # foreground call can hide behind a busy signature. A `paused:` declaration
 # instead identifies that live foreground call as the expected external wait.
-# An active captain backlog hold takes the same cadence only when the recorded
-# endpoint is positively agent-less. A live worker retains the wedge path even
-# with a captain-held status: queue ownership is not evidence of agent health. handle_paused_stale keeps either exception bounded by re-surfacing
-# it once per PAUSE_RESURFACE_SECS. Away mode receives a paused declaration as an
-# undecorated wake identity for daemon classification, which is why that
-# declaration is read before the afk branch rather than after it.
+# A backlog hold alone qualifies only when the recorded endpoint is positively
+# agent-less. The wedge timer separately checks a live worker's captain-held
+# declaration while the away-posture record exists. The watcher hands external
+# waits to the daemon as plain stale wakes under the legacy daemon flag.
 busy_turn_bound_check() {  # <window> <task> <hash> <since-file> <escalation-file>
   local win=$1 task=$2 h=$3 since_file=$4 escalation_file=$5 key statusf declared last
   statusf="$STATE/$task.status"
@@ -1113,13 +1111,8 @@ busy_turn_bound_check() {  # <window> <task> <hash> <since-file> <escalation-fil
   fi
   if status_is_paused "$last"; then
     if afk_present; then
-      # Away mode is daemon-owned, so this bound hands off the PLAIN wake identity
-      # and lets the daemon classify the declaration itself - the undecorated
-      # identity the rest of this function's contract promises. Running the wedge
-      # timer here instead would decorate the wake as a possible wedge, and that
-      # decoration overrides the daemon's own pause verdict for the pane: the
-      # ladder then climbs on every re-arm, escalating a crew that declared the
-      # wait itself once per FM_STALE_ESCALATE_SECS for as long as the wait lasts.
+      # The plain wake requests wait triage. The daemon may surface an enriched
+      # wedge despite a current pause (docs/watcher-continuity.md#recorded-endpoint-loss).
       # The one-shot is keyed on the DECLARATION (the status log's signature),
       # never on the pane hash: a busy pane's harness footer ticks on every
       # capture, so a hash-keyed one-shot would re-fire on every poll and the

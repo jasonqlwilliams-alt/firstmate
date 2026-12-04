@@ -41,15 +41,10 @@
 #     drain and acknowledges it only after routing completes.
 #   - Fail-safe-to-escalate: any wake the classifier cannot confidently mark
 #     routine is escalated.
-#   - Bounded wedge latency: a stale pane without a declared wait is escalated
-#     only after it has been idle for STALE_ESCALATE_SECS
-#     (configurable), rechecked once. A wedged crewmate is therefore detected
-#     within STALE_ESCALATE_SECS + a tick, never lost. A declared wait - either a
-#     paused: external wait or a verified captain-held transfer, per
-#     fm-classify-lib.sh's combined predicate - instead gets its own longer
-#     PAUSE_RESURFACE_SECS recheck, never a wedge escalation, whether its pane
-#     reads idle or busy. For the endpoint-loss exception see
-#     docs/watcher-continuity.md#recorded-endpoint-loss.
+#   - Housekeeping rechecks ordinary stale wakes at STALE_ESCALATE_SECS and
+#     uses PAUSE_RESURFACE_SECS for declared waits, whether idle or busy.
+#     See docs/watcher-continuity.md#recorded-endpoint-loss for ownership and
+#     the routing of endpoint losses and already-queued wedge alerts.
 #     A captain-held transfer is not rechecked at all while
 #     the away-posture record (state/.afk-contract) exists: nobody is there to
 #     answer it, and the return brief lists it.
