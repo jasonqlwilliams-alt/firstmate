@@ -65,11 +65,9 @@
 # Ingest holds the per-mate lock and marks the batch pending before publishing
 # any of its status lines. It clears the marker after applying the batch and
 # committing the cursor, so the restart pass cannot act on a partial batch.
-# A matching ingestion receipt lets the source and `handle` finish an
-# interrupted local commit from the batch start without replaying status lines
-# or fetching documents again, including receipts from before pending markers.
-# A receipt behind the current cursor is acknowledged only if local captures
-# establish that its prefix is covered.
+# The source and `handle` recover receipts under that same lock and clear only
+# markers owned by the batch being committed.
+# See docs/remote-secondmates.md#normal-operation for receipt recovery behavior.
 #
 # Replay repairs a partial record by truncating the parent's live status log in
 # place, so readers already past the fragment can miss the replayed record and a
@@ -81,8 +79,6 @@
 # the uncommitted cursor can capture an overlapping batch that ingestion
 # rejects, and its wake can remain unacknowledged after the cursor advances
 # past the capture's end.
-# When overlap blocks receipt recovery, the capture stays unacknowledged for
-# later handling even if the source is armed again.
 # Forcing retirement of the reply source alone while an incomplete batch
 # blocks restart can stall a re-armed source until teardown confirms the
 # second mate has retired.

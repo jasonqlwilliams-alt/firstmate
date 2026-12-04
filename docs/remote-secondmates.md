@@ -208,6 +208,12 @@ The [process-to-event operating contract](configuration.md#process-to-event-sour
 The source log is never truncated or consumed.
 A shortened or changed prefix stops the relay and surfaces a continuity failure instead of silently resetting the cursor.
 
+Before polling or during a retry, the reply adapter can finish an interrupted cursor commit from a local ingestion receipt if the cursor still matches the batch start, including after an upgrade from a release that lacked pending markers.
+A retry can use the receipt to commit the cursor while SSH is unavailable without replaying status lines or fetching documents again.
+If the cursor is already at or beyond the batch end, the adapter preserves it.
+Acknowledgement at the batch end requires a matching prefix digest, while acknowledgement past the batch end requires proof from retained local captures.
+A capture whose coverage cannot be established stays unacknowledged and eligible for a fallback wake.
+
 An SSH exit status of 255 always means transport failure or unknown remote completion.
 The underlying `fm-on` transport never retries automatically, but `fm-send` retries its correlation-preserving steering-inbox leg exactly once.
 Semantic callers preserve the route or pending request; an operation that is not idempotent requires same-host reconciliation rather than a blind resend, while an unconfirmed steer may be retried only through the correlation-preserving command described above.
@@ -234,7 +240,7 @@ Changed live routes receive a marked instruction to re-read the transferred file
 The primary records that remote nudge before delivery and retries it during locked startup convergence after a failed send.
 Local secondmates retain their generation-specific local pointer contract; remote transfers do not copy those primary-local instruction paths.
 
-See the [shared save gate](../bin/fm-secondmate-restart.sh) for restart outcomes and the [reply adapter](../bin/fm-procevent-remote-reply.sh) for when the gate can read a mirrored batch, batch recovery, and reply-source retirement limits.
+See the [shared save gate](../bin/fm-secondmate-restart.sh) for restart outcomes and the [reply adapter](../bin/fm-procevent-remote-reply.sh) for when the gate can read a mirrored batch and for reply-source retirement limits.
 
 The restart pass uses `relaunch` to replace a live remote second mate.
 On the remote host itself `fm-remote-secondmate-control.sh relaunch` runs the ordinary [control plane](agent-control.md) as a local relaunch there, because the remote endpoint record was written by a host-local launch.
