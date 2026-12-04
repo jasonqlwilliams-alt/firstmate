@@ -378,6 +378,60 @@ SH
   fi
 }
 
+test_teardown_preserves_tasktmp_when_legacy_alias_is_uninspectable() {
+  local phase=$1 legacy id fake task_tmp restricted rc=0
+  legacy=$(mktemp -d /tmp/fm-legacy-inspect-XXXXXX) || fail "could not allocate legacy alias fixture"
+  FM_TEST_CLEANUP_DIRS+=("$legacy")
+  id=${legacy#/tmp/fm-}
+  restricted="$TMP_ROOT/$id-archive"
+  task_tmp="$TMP_ROOT/$id-private"
+  mkdir -p "$restricted/legacy" "$task_tmp/gotmp"
+  rmdir "$legacy" && ln -s "$restricted/legacy" "$legacy" || fail "could not link the legacy alias"
+  printf 'build output\n' > "$task_tmp/gotmp/artifact"
+  chmod 600 "$restricted"
+  if (cd "$legacy") 2>/dev/null; then
+    chmod 700 "$restricted"
+    printf 'skip: legacy alias inspection test requires directory permissions to restrict this user\n'
+    return 0
+  fi
+
+  fake=$(make_fake_root "$id" "$task_tmp")
+  if [ "$phase" != capture ]; then
+    chmod 700 "$restricted"
+  fi
+  cat > "$fake/bin/lsof" <<'SH'
+#!/usr/bin/env bash
+set -e
+: > "$FM_HOME/scanned"
+if [ "$INSPECTION_PHASE" = scan ]; then
+  chmod 600 "$INSPECTION_ARCHIVE"
+fi
+SH
+  cat > "$fake/bin/fm-remote-job-reap-orphans.sh" <<'SH'
+#!/usr/bin/env bash
+case "$INSPECTION_PHASE" in
+  scan) chmod 700 "$INSPECTION_ARCHIVE" ;;
+  removal) chmod 600 "$INSPECTION_ARCHIVE" ;;
+esac
+SH
+  chmod +x "$fake/bin/lsof" "$fake/bin/fm-remote-job-reap-orphans.sh"
+  FM_HOME="$fake" PATH="$fake/bin:$PATH" INSPECTION_ARCHIVE="$restricted" INSPECTION_PHASE="$phase" \
+    bash "$fake/bin/fm-teardown.sh" "$id" > "$fake/teardown.log" 2>&1 || rc=$?
+  chmod 700 "$restricted"
+
+  expect_code 0 "$rc" "teardown should finish when the legacy alias lookup fails during $phase: $(cat "$fake/teardown.log")"
+  assert_present "$task_tmp/gotmp/artifact" "teardown removed scratch without ruling out legacy ownership"
+  assert_absent "$fake/state/$id.meta" "teardown did not retire the task after preserving scratch"
+  expect_code 1 "$(grep -Fc "warning: cannot inspect legacy task temporary directory $legacy;" "$fake/teardown.log")" \
+    "teardown should warn once about the inaccessible alias"
+  if [ "$phase" = capture ]; then
+    assert_absent "$fake/scanned" "teardown scanned scratch after the alias inspection failed"
+  else
+    assert_present "$fake/scanned" "the fixture did not start the process scan"
+  fi
+  pass "fm-teardown preserves scratch when the legacy alias becomes uninspectable during $phase"
+}
+
 test_teardown_preserves_shared_tasktmp() {
   local variant=$1 id fake legacy_task_tmp task_tmp
   legacy_task_tmp=$(mktemp -d /tmp/fm-legacy-XXXXXX) || fail "could not allocate legacy fixture"
@@ -552,6 +606,9 @@ for scope in leaf parent; do
 done
 test_teardown_handles_uninspectable_tasktmp bound parent
 test_teardown_handles_uninspectable_tasktmp capture parent trailing-slash
+for phase in capture scan removal; do
+  test_teardown_preserves_tasktmp_when_legacy_alias_is_uninspectable "$phase"
+done
 test_teardown_preserves_shared_tasktmp legacy
 test_teardown_preserves_shared_tasktmp symlink
 for variant in symlink-dot doubled-slash dot-segment dotdot-segment trailing-dot linked-parent relative canonical-target; do

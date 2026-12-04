@@ -363,7 +363,8 @@ fm_meta_get() {  # <meta-file> <key>
 # fm_task_tmp_private_root: the single ownership check for a task's recorded
 # private temp root (meta tasktmp=). Prints its device:inode and physical path
 # on separate lines for an owned, non-legacy directory.
-# Returns 1 when ineligible, 2 on lookup failure, or 3 on identity-read failure.
+# Returns 1 when ineligible, 2 on root lookup failure, 3 on identity-read
+# failure, or 4 when only the legacy lookup failed.
 # Doubled slashes, `.` segments and a trailing slash are dropped before the final
 # component is checked for a symlink, and the legacy shared root /tmp/fm-<id>
 # is recognised by device and inode however it is spelled, including through
@@ -372,10 +373,15 @@ fm_meta_get() {  # <meta-file> <key>
 fm_task_tmp_private_root() {  # <recorded-tasktmp> <task-id>
   local status=0
   perl -MCwd=getcwd -MErrno=ENOENT,ENOTDIR,ELOOP -MFcntl=S_ISDIR -e '
+    my $legacy_lookup_failed;
     sub read_entry {
-      my ($path, $follow_link, $loop_is_missing) = @_;
+      my ($path, $follow_link, $loop_is_missing, $legacy_lookup) = @_;
       my @entry = $follow_link ? stat($path) : lstat($path);
       return @entry if @entry || $! == ENOENT || $! == ENOTDIR || ($loop_is_missing && $! == ELOOP);
+      if ($legacy_lookup) {
+        $legacy_lookup_failed = 1;
+        return ();
+      }
       exit 2;
     }
     sub same_root {
@@ -390,7 +396,7 @@ fm_task_tmp_private_root() {  # <recorded-tasktmp> <task-id>
     my $normalized = "/" . join "/", @parts;
     my @entry = read_entry($normalized, 0);
     exit 1 unless @entry && S_ISDIR($entry[2]) && $entry[4] == $>;
-    exit 1 if same_root(\@entry, read_entry($legacy, 1, 1));
+    exit 1 if same_root(\@entry, read_entry($legacy, 1, 1, 1));
 
     chdir $normalized or exit(($! == ENOENT || $! == ENOTDIR || $! == ELOOP) ? 3 : 2);
     my @root = stat ".";
@@ -402,11 +408,12 @@ fm_task_tmp_private_root() {  # <recorded-tasktmp> <task-id>
     exit 2 unless defined $physical && length $physical;
     exit 3 unless same_root(\@root, read_entry($physical, 0, 1));
     exit 1 if $physical eq "/" || $physical =~ /\n/;
-    exit 1 if same_root(\@root, read_entry($legacy, 1, 1));
+    exit 1 if same_root(\@root, read_entry($legacy, 1, 1, 1));
+    exit 4 if $legacy_lookup_failed;
     print "$root[0]:$root[1]\n$physical\n";
   ' -- "$1" "/tmp/fm-$2" || status=$?
   case "$status" in
-    0|1|2|3) return "$status" ;;
+    0|1|2|3|4) return "$status" ;;
     *) return 2 ;;
   esac
 }

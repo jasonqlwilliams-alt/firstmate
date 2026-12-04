@@ -1162,10 +1162,15 @@ teardown_resolve_task_tmp() {
     *) return 1 ;;
   esac
   fm_task_tmp_private_root "$@" || status=$?
-  if [ "$status" -eq 2 ] || [ "$status" -eq 3 ]; then
-    printf 'REFUSED: cannot inspect task temporary directory %s for %s; retaining the task record.\n' "$1" "$2" >&2
-    return 2
-  fi
+  case "$status" in
+    2|3)
+      printf 'REFUSED: cannot inspect task temporary directory %s for %s; retaining the task record.\n' "$1" "$2" >&2
+      return 2
+      ;;
+    4)
+      printf 'warning: cannot inspect legacy task temporary directory /tmp/fm-%s; preserving %s.\n' "$2" "$1" >&2
+      ;;
+  esac
   return "$status"
 }
 
@@ -2243,11 +2248,13 @@ task_cwd_is_under_root() {  # <root> <cwd>
   [ "$1" = "$2" ] || path_is_ancestor_of "$1" "$2"
 }
 
-# Use a single cwd listing, without lsof's recursive +D file-tree walk.
+# Run the scanner outside the task copy with one nonrecursive cwd listing.
+lsof_cwd_inventory() (
+  cd / && lsof -a -d cwd -Fpn 2>/dev/null
+)
+
 lsof_pids_with_cwd_under() {  # <resolved-dir>...
-  local dir out pid path line
-  out=$(lsof -a -d cwd -Fpn 2>/dev/null) || return 1
-  [ -n "$out" ] || return 0
+  local dir pid path line
   pid=
   while IFS= read -r line; do
     case "$line" in
@@ -2269,9 +2276,7 @@ lsof_pids_with_cwd_under() {  # <resolved-dir>...
       '') ;;
       *) return 1 ;;
     esac
-  done <<EOF
-$out
-EOF
+  done
 }
 
 proc_pids_with_cwd_under() {  # <resolved-worktree>
@@ -2293,15 +2298,14 @@ proc_pids_with_cwd_under() {  # <resolved-worktree>
 }
 
 pids_with_cwd_under() {  # <scanner> <dir>...
-  local scanner=$1
+  local scanner=$1 inventory
   shift
-  # This function runs in a command substitution. Keep the scanner itself
-  # outside the task copy even if the operator invoked teardown from inside it.
-  cd / || return 1
   if [ "$scanner" = /proc ]; then
+    cd / || return 1
     proc_pids_with_cwd_under "$1"
   else
-    lsof_pids_with_cwd_under "$@"
+    inventory=$(lsof_cwd_inventory) || return 1
+    lsof_pids_with_cwd_under "$@" <<< "$inventory"
   fi
 }
 
@@ -2432,7 +2436,8 @@ teardown_orca_close_and_remove_task_tmp() {
 
 task_pids_under_roots() {  # <scanner> <worktree>
   TASK_PIDS=
-  local scanner=$1 worktree=$2 resolved pids ancestry_scan task_tmp=
+  local scanner=$1 worktree=$2 resolved pids ancestry_scan task_tmp= current_task_tmp
+  local status=0 inventory
   local -a roots=()
   if [ -n "$worktree" ] && [ -d "$worktree" ]; then
     if ! resolved=$(CDPATH='' cd -- "$worktree" >/dev/null && pwd -P && printf '.'); then
@@ -2441,18 +2446,39 @@ task_pids_under_roots() {  # <scanner> <worktree>
     fi
     roots+=("${resolved%$'\n.'}")
   fi
-  if [ "$scanner" = lsof ] && task_tmp=$(teardown_task_tmp_root "$TASK_TMP_RECORD" "$ID" "$TASK_TMP_IDENTITY"); then
-    roots+=("$task_tmp")
-  elif [ "$?" -eq 2 ]; then
-    return 1
+  if [ "$scanner" = lsof ]; then
+    task_tmp=$(teardown_task_tmp_root "$TASK_TMP_RECORD" "$ID" "$TASK_TMP_IDENTITY") || status=$?
+    case "$status" in
+      2) return 1 ;;
+      4) TASK_TMP_IDENTITY= ;;
+    esac
   fi
-  [ -n "${roots[0]:-}" ] || return 0
-  if ! pids=$(pids_with_cwd_under "$scanner" "${roots[@]}"); then
+  [ -n "${roots[0]:-}$task_tmp" ] || return 0
+  status=0
+  if [ "$scanner" = lsof ]; then
+    inventory=$(lsof_cwd_inventory) || status=$?
+    if [ "$status" -eq 0 ]; then
+      if [ -n "$task_tmp" ]; then
+        if current_task_tmp=$(teardown_task_tmp_root "$TASK_TMP_RECORD" "$ID" "$TASK_TMP_IDENTITY") &&
+           [ "$current_task_tmp" = "$task_tmp" ]; then
+          roots+=("$task_tmp")
+        elif [ "$?" -eq 4 ]; then
+          TASK_TMP_IDENTITY=
+        else
+          echo "REFUSED: task $ID's temporary directory changed during the process scan." >&2
+          return 1
+        fi
+      fi
+      [ -n "${roots[0]:-}" ] || return 0
+      pids=$(lsof_pids_with_cwd_under "${roots[@]}" <<< "$inventory") || status=$?
+    elif [ -n "$task_tmp" ]; then
+      roots+=("$task_tmp")
+    fi
+  else
+    pids=$(pids_with_cwd_under "$scanner" "${roots[@]}") || status=$?
+  fi
+  if [ "$status" -ne 0 ]; then
     echo "REFUSED: cannot determine leaked processes under ${roots[*]} for $ID ($scanner failed); preserving the worktree/tasktmp for manual inspection or retry." >&2
-    return 1
-  fi
-  if [ -n "$task_tmp" ] && [ "$(teardown_task_tmp_root "$TASK_TMP_RECORD" "$ID" "$TASK_TMP_IDENTITY")" != "$task_tmp" ]; then
-    echo "REFUSED: task $ID's temporary directory changed during the process scan." >&2
     return 1
   fi
   [ -n "$pids" ] || return 0
