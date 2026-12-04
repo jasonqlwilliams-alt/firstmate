@@ -17,7 +17,22 @@
 # sealing the first transition.
 
 fm_fresh_session_enabled() {  # <operational-home>
-  local flag="$1/config/fresh-session-per-brief"
+  local config="$1/config" home resolved flag
+  if [ -L "$config" ]; then
+    home=$(CDPATH= cd -P -- "$1" 2>/dev/null && pwd -P) || return 1
+    resolved=$(CDPATH= cd -P -- "$config" 2>/dev/null && pwd -P) || resolved=''
+    case "$resolved" in
+      "${home%/}"/*) config=$resolved ;;
+      *)
+        if [ "${_FM_FRESH_WARNED_CONFIG_HOME:-}" != "$home" ]; then
+          printf 'warning: ignoring config/fresh-session-per-brief because %q does not resolve inside its home\n' "$home/config" >&2
+          _FM_FRESH_WARNED_CONFIG_HOME=$home
+        fi
+        return 1
+        ;;
+    esac
+  fi
+  flag="$config/fresh-session-per-brief"
   [ -f "$flag" ] && [ ! -L "$flag" ]
 }
 

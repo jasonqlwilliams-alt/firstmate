@@ -662,8 +662,29 @@ world running=true
 : > "$alternate_config/fresh-session-per-brief"
 FM_CONFIG_OVERRIDE="$alternate_config" lock_as "$FM_PRIMARY_TEST_PID" >/dev/null \
   || fail 'an override enabled fresh mode for a flag-off home'
-rm "$alternate_config/fresh-session-per-brief"
 pass 'lock acquisition uses the home flag even with a separate config directory'
+
+mv "$HOME_FIXTURE/config" "$HOME_FIXTURE/local-config"
+ln -s "$alternate_config" "$HOME_FIXTURE/config"
+printf '%s\n' 999999999 > "$HOME_FIXTURE/state/.lock"
+rm -f "$HOME_FIXTURE/state/.lock.start"
+RC=0
+OUT=$(lock_as "$FM_PRIMARY_TEST_PID" 2>&1) || RC=$?
+expect_rc 0
+contains 'warning: ignoring config/fresh-session-per-brief'
+[ "$(printf '%s\n' "$OUT" | grep -c '^warning:')" -eq 1 ] || fail 'the foreign config link did not produce exactly one warning'
+[ "$(cat "$HOME_FIXTURE/state/.lock")" = "$FM_PRIMARY_TEST_PID" ] || fail 'the foreign config link prevented ordinary lock acquisition'
+[ -f "$alternate_config/fresh-session-per-brief" ] || fail 'lock acquisition changed the foreign flag'
+rm "$HOME_FIXTURE/config"
+ln -s local-config "$HOME_FIXTURE/config"
+: > "$HOME_FIXTURE/local-config/fresh-session-per-brief"
+capture start --brief sample
+expect_rc 2
+contains 'a prepared brief handoff is required'
+rm "$HOME_FIXTURE/config" "$HOME_FIXTURE/local-config/fresh-session-per-brief" "$alternate_config/fresh-session-per-brief"
+mv "$HOME_FIXTURE/local-config" "$HOME_FIXTURE/config"
+pass 'fresh mode honors an in-home config link and ignores a foreign config link'
+
 cat > "$HOME_FIXTURE/checkpoint.json" <<'EOF'
 {
   "goal": "Coordinate delivery",
