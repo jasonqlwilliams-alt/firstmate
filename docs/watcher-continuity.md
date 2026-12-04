@@ -80,6 +80,7 @@ The parallel `Stop` hooks can also silence the next turn's alert if the turn-end
 The hook compares file times at filesystem precision, so a successor rewake can follow the previous turn-end stamp or a session-lock record within the same second.
 The alert hook retires the tracked start and clears its claim at `Stop`, even when the turn-end guard rejects it.
 An Escape interrupt without a closing hook or an API failure that fires `StopFailure` without `Stop` can leave the clock and alert claim in effect for the next prompt.
+The first turn of a newly resumed Claude process can go untracked if its `UserPromptSubmit` hook runs before the process acquires the session lock.
 A failed or suppressed auto-arm can start an untracked recovery turn without a prompt submission or a session PID in the ledger.
 
 The [watcher-gap regression](../tests/fm-turn-gap-check.test.sh) covers both alert checkpoints and checks that the pending inbox note and wake queue survive them.
