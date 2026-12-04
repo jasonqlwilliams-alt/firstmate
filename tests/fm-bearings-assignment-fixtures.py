@@ -903,6 +903,7 @@ def isolated_principal_regression(directory):
     request = host.preview()["request"]
     endpoint = SupervisorEndpoint(host.publisher, SURFACE, host.origin, supervisor_uid=1)
     publisher_uid = 2
+    unrelated_uid = 3
     config = Path(host.origin) / "config"
     config.mkdir(parents=True)
     config.parent.chmod(0o755)
@@ -922,8 +923,10 @@ def isolated_principal_regression(directory):
     client_script.chmod(0o444)
     os.chdir(directory)
     with (socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener,
+          socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as unrelated_listener,
           socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as publisher_listener):
         for sock, path, uid in ((listener, "supervisor.sock", 0),
+                                (unrelated_listener, "unrelated.sock", unrelated_uid),
                                 (publisher_listener, "publisher.sock", publisher_uid)):
             sock.bind(path)
             os.chmod(path, 0o666)
@@ -1003,10 +1006,14 @@ else:
         run_model(listener, "forge", 4)
         assert not host.packets()
         host.decision(request)
-        run_model(listener, "wrong-supervisor", 1, uid=0)
-        assert not host.packets() and not host.marker.exists()
-        run_model(listener, "wrong-publisher", 1)
-        assert not host.packets() and not host.marker.exists()
+        for uid in (0, unrelated_uid):
+            run_model(listener, "wrong-supervisor", 1, uid=uid)
+            assert not host.packets() and not host.marker.exists()
+        for wrong_listener, path in ((listener, "supervisor.sock"), (unrelated_listener, "unrelated.sock")):
+            record["socket"] = str(directory / path)
+            manifest.write_bytes(encode(record))
+            run_model(wrong_listener, "wrong-publisher", 1)
+            assert not host.packets() and not host.marker.exists()
         record["socket"] = str(directory / "publisher.sock")
         manifest.write_bytes(encode(record))
         run_model(publisher_listener, "publish", 2)

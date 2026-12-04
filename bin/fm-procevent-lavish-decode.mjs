@@ -2,6 +2,11 @@ import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { resolveInstalledToon } from './fm-procevent-lavish-codec.mjs';
 
+function unescapeLegacyProse(value) {
+  const escapes = { n: '\n', t: '\t', r: '\r' };
+  return value.replace(/\\(.)/g, (_, escaped) => escapes[escaped] ?? escaped);
+}
+
 function recoverLegacyProse(line, fields, encode) {
   if (!/^  \S/.test(line)) return line;
   const tokens = [];
@@ -24,12 +29,11 @@ function recoverLegacyProse(line, fields, encode) {
     if (parts.some(part => part.startsWith('"'))) return line;
     tokens.splice(index, parts.length, parts.join(','));
   }
-  const escapes = { n: '\n', t: '\t', r: '\r' };
   for (const [field, value] of tokens.entries()) {
     if (!['text', 'prompt'].includes(fields[field]) || value.startsWith('"')) continue;
     if ((overflow > 0 && field === index) || value.includes('\\') ||
         (fields.length === 1 && value.includes(':'))) {
-      tokens[field] = encode(value.replace(/\\(.)/g, (_, escaped) => escapes[escaped] ?? escaped));
+      tokens[field] = encode(unescapeLegacyProse(value));
     }
   }
   return `  ${tokens.join(',')}`;
@@ -95,15 +99,16 @@ function isLegacyEmptyClose(decode, lines) {
 }
 
 function capturePrompts(toon, text, tail, projection, lifecycle, result) {
+  const forHandled = projection === 'assignments-for-handled';
+  const forRead = projection === 'read';
+  const captureIntact = !result.truncated || (forHandled && tail === 'n');
   if (tail.startsWith('n')) {
     text += '\n';
     tail = tail.slice(1);
   }
   const lines = text.split(/\r?\n/);
   let partial = lines.pop();
-  const forHandled = projection === 'assignments-for-handled';
-  const forRead = projection === 'read';
-  if (forHandled && !result.truncated) {
+  if (forHandled && captureIntact) {
     const envelope = partial === '' ? lines : [...lines, partial];
     if (isPollError(toon.decode, envelope) || isLegacyEmptyClose(toon.decode, envelope)) {
       result.declared = 0;
@@ -111,7 +116,7 @@ function capturePrompts(toon, text, tail, projection, lifecycle, result) {
       return;
     }
   }
-  const framed = !result.truncated && partial === '' &&
+  const framed = captureIntact && partial === '' &&
     (!forHandled || lifecycle !== 'missing') && hasEndFrame(toon.decode, lines, lifecycle);
   const header = /^(?:(prompts|feedback)\[(\d+)\](\{[^}]+\})?:|prompts: \[\]) *$/;
   const finalHeader = header.exec(partial);
@@ -120,7 +125,7 @@ function capturePrompts(toon, text, tail, projection, lifecycle, result) {
     lines.push(partial);
     partial = '';
   }
-  const promptEof = forHandled && !result.truncated && partial === '';
+  const promptEof = forHandled && captureIntact && partial === '';
   const hasQuotedEndFrameAtEof = () => !result.truncated &&
     /^(?:next_step|dom_snapshot): "(?:[^"\\]|\\.)*" *$/.test(partial) &&
     hasEndFrame(toon.decode, [...lines, partial], lifecycle);
@@ -169,7 +174,7 @@ function capturePrompts(toon, text, tail, projection, lifecycle, result) {
         }
         if (canDecode && textOnly && !row && !recoveredRow && /^  \S/.test(item[0]) &&
             (forHandled || (canPresentText && closedQuotes.test(item[0])))) {
-          recoveredRow = { text: item[0].slice(2) };
+          recoveredRow = { text: unescapeLegacyProse(item[0].slice(2)) };
         }
         if (recoverForHandled && recoveredRow?.tag === 'choice') recoveredRow = null;
         if (!row && !(recoverForHandled && recoveredRow)) result.malformed++;
@@ -216,13 +221,14 @@ function capturePrompts(toon, text, tail, projection, lifecycle, result) {
       break;
     }
   }
-  if (result.declared === null && !result.truncated &&
+  if (result.declared === null && captureIntact &&
       ['ended', 'waiting', 'missing'].includes(lifecycle) &&
       ![...lines, partial].some(line => /^(?:prompts|feedback)/.test(line))) result.declared = 0;
   const rowsComplete = seen === result.declared && !result.malformed;
   result.prompts_complete = result.kind !== null && terminated && rowsComplete;
   const ordinaryFrameAtEof = result.kind === null && result.declared === 0 && hasQuotedEndFrameAtEof();
-  result.complete = (framed || ordinaryFrameAtEof) &&
+  const completeFrame = framed && (!result.truncated || result.kind === null);
+  result.complete = (completeFrame || ordinaryFrameAtEof) &&
     (result.kind === null ? rowsComplete : result.prompts_complete);
 }
 

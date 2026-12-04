@@ -658,6 +658,8 @@ feedback[1]{text}:
 EOF
   printf 'session:\n  status: feedback\nfeedback[1]{text}:\n  Ship it, yes, thanks' > "$FM_TEST_BOARD_RESPONSE"
   recorded "prose-only feedback with commas at EOF" ordinary review $'assignments=v1\n' < "$FM_TEST_BOARD_RESPONSE"
+  recorded "footerless prose with a recoverable final newline" ordinary review $'capture-tail=n\n' < "$FM_TEST_BOARD_RESPONSE"
+  recorded "prose clipped before an indented continuation" pending review $'capture-tail=nssx\n' < "$FM_TEST_BOARD_RESPONSE"
   printf '\nnext_step: Review the result.\n' >> "$FM_TEST_BOARD_RESPONSE"
   recorded "framed prose-only feedback with commas" ordinary review "" < "$FM_TEST_BOARD_RESPONSE"
   printf 'session:\n  status: feedback\nprompts[1]{text}:\n  Keep this, please' > "$FM_TEST_BOARD_RESPONSE"
@@ -666,8 +668,10 @@ EOF
   printf '\nnext_step: Review the result.\n' >> "$FM_TEST_BOARD_RESPONSE"
   recorded "framed text-only prompt with a comma" ordinary review "" < "$FM_TEST_BOARD_RESPONSE"
   local prose_header prose_footer prose_output prose_rc
+  local quoted_prose='Use A,"B", then continue\nSecond line'
+  local displayed_prose=$'| Use A,"B", then continue\n| Second line'
   for prose_header in prompts feedback; do
-    printf 'session:\n  status: feedback\n%s[1]{text}:\n  Use A,"B", then continue' "$prose_header" > "$FM_TEST_BOARD_RESPONSE"
+    printf 'session:\n  status: feedback\n%s[1]{text}:\n  %s' "$prose_header" "$quoted_prose" > "$FM_TEST_BOARD_RESPONSE"
     recorded "text-only $prose_header with a quoted fragment at EOF" ordinary review "" < "$FM_TEST_BOARD_RESPONSE"
     prose_rc=0
     prose_output=$("$adapter" read "$inbox/review.$seq.result") || prose_rc=$?
@@ -680,19 +684,19 @@ EOF
     prose_output=$("$adapter" read "$inbox/review.$seq.result") || prose_rc=$?
     assert_equals 3 "$prose_rc" "read should retain the strict decode verdict for recovered $prose_header"
     assert_contains "$prose_output" 'presented_items: 1' "read dropped framed text-only $prose_header"
-    assert_contains "$prose_output" '| Use A,"B", then continue' "read changed the literal $prose_header prose"
+    assert_contains "$prose_output" "$displayed_prose" "read did not decode the legacy $prose_header line break"
     for prose_footer in 'next_step: "Review the result."' $'next_step: Review the result.\ndom_snapshot: "uid=1 main"'; do
-      printf 'session:\n  status: feedback\n%s[1]{text}:\n  Use A,"B", then continue\n%s' \
-        "$prose_header" "$prose_footer" > "$FM_TEST_BOARD_RESPONSE"
+      printf 'session:\n  status: feedback\n%s[1]{text}:\n  %s\n%s' \
+        "$prose_header" "$quoted_prose" "$prose_footer" > "$FM_TEST_BOARD_RESPONSE"
       recorded "text-only $prose_header with a closed quoted footer at EOF: $prose_footer" ordinary review "" \
         < "$FM_TEST_BOARD_RESPONSE"
       prose_rc=0
       prose_output=$("$adapter" read "$inbox/review.$seq.result") || prose_rc=$?
       assert_equals 3 "$prose_rc" "read certified recovered $prose_header as complete at EOF"
       assert_contains "$prose_output" 'presented_items: 1' "read dropped text-only $prose_header before $prose_footer"
-      assert_contains "$prose_output" '| Use A,"B", then continue' "read changed the literal $prose_header prose at EOF"
-      printf 'session:\n  status: feedback\n%s[1]{text}:\n  Use A,"B", then continue\n%s' \
-        "$prose_header" "${prose_footer%\"}" > "$FM_TEST_BOARD_RESPONSE"
+      assert_contains "$prose_output" "$displayed_prose" "read did not decode the legacy $prose_header line break at EOF"
+      printf 'session:\n  status: feedback\n%s[1]{text}:\n  %s\n%s' \
+        "$prose_header" "$quoted_prose" "${prose_footer%\"}" > "$FM_TEST_BOARD_RESPONSE"
       recorded "text-only $prose_header with a clipped quoted footer at EOF: $prose_footer" ordinary review "" \
         < "$FM_TEST_BOARD_RESPONSE"
       prose_rc=0
@@ -733,6 +737,7 @@ next_step: Review the result.
 EOF
   printf 'session:\n  status: feedback\nprompts: []' > "$FM_TEST_BOARD_RESPONSE"
   recorded "empty prompt list without final newline" ordinary review $'assignments=v1\n' < "$FM_TEST_BOARD_RESPONSE"
+  recorded "empty prompt list with a recoverable final newline" ordinary review $'capture-tail=n\n' < "$FM_TEST_BOARD_RESPONSE"
   printf 'session:\n  status: feedback\nprompts[0]{tag,text}:' > "$FM_TEST_BOARD_RESPONSE"
   recorded "zero-count tabular prompts at EOF" ordinary review $'assignments=v1\n' < "$FM_TEST_BOARD_RESPONSE"
   recorded "clipped zero-count tabular declaration" pending review $'assignments=v1\ncapture-tail=xxxx\n' < "$FM_TEST_BOARD_RESPONSE"
@@ -752,6 +757,7 @@ EOF
   recorded "tabular bare final field with an open quote at EOF" pending review "" < "$FM_TEST_BOARD_RESPONSE"
   printf 'session:\n  status: feedback\nprompts[1]:\n  - uid: lineup\n    prompt: Change the lineup\n    selector: form\n    tag: choice\n    text: Apply' > "$FM_TEST_BOARD_RESPONSE"
   recorded "expanded ordinary choice with final scalar at EOF" ordinary review $'assignments=v1\n' < "$FM_TEST_BOARD_RESPONSE"
+  recorded "expanded ordinary choice with a recoverable final newline" ordinary review $'capture-tail=n\n' < "$FM_TEST_BOARD_RESPONSE"
   recorded "expanded ordinary choice clipped in final scalar" pending review $'assignments=v1\ncapture-tail=xxxx\n' < "$FM_TEST_BOARD_RESPONSE"
   printf ' "B' >> "$FM_TEST_BOARD_RESPONSE"
   recorded "expanded bare final field with an open quote at EOF" pending review "" < "$FM_TEST_BOARD_RESPONSE"
@@ -768,12 +774,15 @@ EOF
   recorded "poll error with help at EOF" ordinary review $'assignments=v1\n' < "$FM_TEST_BOARD_RESPONSE"
   printf 'error: Lavish Editor poll failed\ncode: SERVER_ERROR' > "$FM_TEST_BOARD_RESPONSE"
   recorded "poll error without help at EOF" ordinary review $'assignments=v1\n' < "$FM_TEST_BOARD_RESPONSE"
+  recorded "poll error with a recoverable final newline" ordinary review $'capture-tail=n\n' < "$FM_TEST_BOARD_RESPONSE"
   printf 'error: Lavish Editor poll failed\ncode: SERVER_ERROR\nhelp[2]: "Only one item"' > "$FM_TEST_BOARD_RESPONSE"
   recorded "malformed poll error at EOF" pending review $'assignments=v1\n' < "$FM_TEST_BOARD_RESPONSE"
   printf 'session:\n  file: /review.html\n  status: ended\n  ended_by: user' > "$FM_TEST_BOARD_RESPONSE"
   recorded "empty close at EOF" ordinary review $'assignments=v1\n' < "$FM_TEST_BOARD_RESPONSE"
+  recorded "empty close with a recoverable final newline" ordinary review $'capture-tail=n\n' < "$FM_TEST_BOARD_RESPONSE"
   printf '\n%s' 'next_step: "The session has ended."' >> "$FM_TEST_BOARD_RESPONSE"
   recorded "empty close with quoted footer at EOF" ordinary review $'assignments=v1\n' < "$FM_TEST_BOARD_RESPONSE"
+  recorded "framed empty close with a recoverable final newline" ordinary review $'capture-tail=n\n' < "$FM_TEST_BOARD_RESPONSE"
   "$runner" register lavish close-at-eof -- "$adapter" poll /review.html >/dev/null || fail "could not register an empty-close poll"
   "$runner" start close-at-eof >/dev/null || fail "could not capture the empty close with a quoted footer"
   assert_present "$inbox/close-at-eof.1.handled" "the runner did not acknowledge the verified empty close automatically"
@@ -828,6 +837,7 @@ EOF
   recorded "expanded mixed feedback with clipped footer" pending review $'assignments=v1\ncapture-tail=xxxx\n' < "$FM_HOME/mixed"
   perl -0777 -pe 'chomp' "$FM_HOME/mixed" > "$FM_HOME/mixed-eof"
   recorded "expanded assignment with final scalar at EOF" pending review $'assignments=v1\n' < "$FM_HOME/mixed-eof"
+  recorded "footerless assignment with a recoverable final newline" pending review $'assignments=v1\ncapture-tail=n\n' < "$FM_HOME/mixed-eof"
   sed -n '/^next_step:/,$p' "$FM_TEST_BOARD_RESPONSE" >> "$FM_HOME/mixed"
   recorded "expanded mixed feedback with assignment and snapshot" protected review $'assignments=v1\n' < "$FM_HOME/mixed"
 
