@@ -600,7 +600,7 @@ PL
 
 test_relaunch_does_not_reuse_legacy_root_by_another_spelling() {
   local dir id legacy variant recorded out rc task_tmp
-  for variant in doubled-slash dot-segment trailing-dot linked-parent relative; do
+  for variant in doubled-slash dot-segment trailing-dot linked-parent relative canonical-target; do
     legacy=$(mktemp -d /tmp/fm-rlsp-XXXXXX) || fail "could not allocate the legacy temp root"
     FM_TEST_CLEANUP_DIRS+=("$legacy")
     id=${legacy#/tmp/fm-}
@@ -612,6 +612,12 @@ test_relaunch_does_not_reuse_legacy_root_by_another_spelling() {
       trailing-dot) recorded="/tmp/fm-$id/." ;;
       linked-parent) ln -s /tmp "$dir/tmp-link"; recorded="$dir/tmp-link/fm-$id" ;;
       relative) recorded="fm-$id" ;;
+      canonical-target)
+        recorded="$dir/shared-target"
+        mv "$legacy" "$recorded" && ln -s "$recorded" "$legacy" || fail "could not link the legacy name to the canonical target"
+        [ "$recorded" = "$(cd -P -- "$recorded" && pwd -P)" ] && [ "$recorded" -ef "$legacy" ] \
+          || fail "the recorded target is not the canonical directory behind the legacy name"
+        ;;
     esac
     printf 'tasktmp=%s\n' "$recorded" >> "$dir/home/state/$id.meta"
     out=$( cd /tmp && run_control "$dir" "$id" relaunch --note "continue after legacy temp root" ); rc=$?

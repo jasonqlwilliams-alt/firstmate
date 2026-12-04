@@ -337,6 +337,12 @@ test_teardown_preserves_shared_tasktmp() {
       ln -s /tmp "$TMP_ROOT/tmp-link-$id"
       task_tmp="$TMP_ROOT/tmp-link-$id/fm-$id"
       ;;
+    canonical-target)
+      task_tmp="$TMP_ROOT/shared-target"
+      mv "$legacy_task_tmp" "$task_tmp" &&
+        ln -s "$task_tmp" "$legacy_task_tmp" || fail "could not link the legacy name to the canonical target"
+      [ "$task_tmp" = "$(cd -P -- "$task_tmp" && pwd -P)" ] || fail "the recorded target is not canonical"
+      ;;
     relative)
       task_tmp="../../../../../../../../../../../../../../../../tmp/fm-$id"
       ;;
@@ -475,7 +481,7 @@ done
 test_teardown_retains_uninspectable_tasktmp bound parent
 test_teardown_preserves_shared_tasktmp legacy
 test_teardown_preserves_shared_tasktmp symlink
-for variant in symlink-dot doubled-slash dot-segment dotdot-segment trailing-dot linked-parent relative; do
+for variant in symlink-dot doubled-slash dot-segment dotdot-segment trailing-dot linked-parent relative canonical-target; do
   test_teardown_preserves_shared_tasktmp "$variant"
 done
 test_teardown_skips_gracefully_without_tasktmp

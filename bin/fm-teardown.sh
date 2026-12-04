@@ -2415,6 +2415,14 @@ teardown_remove_task_tmp() {
   fi
 }
 
+teardown_orca_close_and_remove_task_tmp() {
+  local terminal=$1
+  shift
+  if [ -n "$terminal" ] && fm_backend_source orca && fm_backend_orca_close_confirmed "$terminal" 2>/dev/null; then
+    teardown_remove_task_tmp "$@"
+  fi
+}
+
 task_pids_under_roots() {  # <scanner> <worktree>
   TASK_PIDS=
   local scanner=$1 worktree=$2 resolved pids ancestry_scan task_tmp=
@@ -3605,7 +3613,7 @@ cleanup_firstmate_home_children() {
         *) require_owned_worktree_slot_record "$child_id" "$child_wt" || return 1 ;;
       esac
     fi
-    if [ -n "$child_t" ]; then
+    if [ -n "$child_t" ] && { [ "$child_backend" != orca ] || [ "$child_kind" = secondmate ]; }; then
       if [ "$child_backend" = herdr ]; then
         fm_backend_herdr_parse_target "$child_t" || return 1
         if ! teardown_herdr_session_lock_held "$FM_BACKEND_HERDR_SESSION"; then
@@ -3645,7 +3653,7 @@ cleanup_firstmate_home_children() {
       if [ -n "$child_wt" ] && [ -d "$child_wt" ]; then
         validate_child_worktree_for_removal "$child_wt" "$child_proj" >/dev/null || return 1
       fi
-      teardown_remove_task_tmp "$(fm_meta_get "$child_meta" tasktmp)" "$child_id" || return 1
+      teardown_orca_close_and_remove_task_tmp "$child_t" "$(fm_meta_get "$child_meta" tasktmp)" "$child_id" || return 1
       if [ -n "$child_wt" ] && [ -d "$child_wt" ]; then
         rm -f "$child_wt/.claude/settings.local.json" "$child_wt/.opencode/plugins/fm-turn-end.js" \
           "$child_wt/.fm-grok-turnend" "$child_wt/.fm-kimi-turnend"
@@ -4023,8 +4031,7 @@ if [ "$BACKEND" = orca ] && [ "$KIND" != secondmate ]; then
     require_orca_worktree_path_match_if_present "$ORCA_WORKTREE_ID" "$WT" || exit 1
     ORCA_PATH_MATCH_VERIFIED=1
   fi
-  [ -z "$T_ORCA" ] || fm_backend_kill "$BACKEND" "$T" "$(meta_value "$META" zellij_tab_id)" "fm-$ID" 2>/dev/null || true
-  teardown_remove_task_tmp "$TASK_TMP_RECORD" "$ID" "$TASK_TMP_IDENTITY" || exit 1
+  teardown_orca_close_and_remove_task_tmp "$T_ORCA" "$TASK_TMP_RECORD" "$ID" "$TASK_TMP_IDENTITY" || exit 1
   if [ -d "$WT" ]; then
     branch=$(git -C "$WT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo HEAD)
     if [ "$branch" != "HEAD" ]; then

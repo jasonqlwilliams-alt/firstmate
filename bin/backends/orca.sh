@@ -297,7 +297,27 @@ fm_backend_orca_send_text_submit() {  # <terminal-id> <text> <retries> <enter-sl
     "$terminal" "$retries" "$sleep_s"
 }
 
+fm_backend_orca_close() {
+  fm_backend_orca_tool_check || return 1
+  orca terminal close --terminal "$1" --json 2>/dev/null
+}
+
+fm_backend_orca_close_confirmed() {
+  local terminal=$1 out
+  out=$(fm_backend_orca_close "$terminal") || return 1
+  printf '%s' "$out" | node -e '
+const fs = require("fs");
+try {
+  const response = JSON.parse(fs.readFileSync(0, "utf8"));
+  const close = response?.result?.close;
+  const stopped = close?.handle === process.argv[1] && close.ptyKilled === true && close.ptyStopVerdict === undefined;
+  process.exit(response?.ok === true && stopped ? 0 : 1);
+} catch {
+  process.exit(1);
+}
+' -- "$terminal"
+}
+
 fm_backend_orca_kill() {  # <terminal-id>
-  fm_backend_orca_tool_check || return 0
-  orca terminal close --terminal "$1" --json >/dev/null 2>&1 || true
+  fm_backend_orca_close "$1" >/dev/null || true
 }
