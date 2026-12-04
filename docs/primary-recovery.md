@@ -85,6 +85,8 @@ The primary coordinates and supervises the brief, and delegates build work to wo
    It launches a new Claude session without restoring a transcript.
    SessionStart points at the prepared note and runs the normal digest.
    The note captures in-flight work, open holds with their owners, workers and their recorded panes, open decision events and their source paths, and unacknowledged wakes.
+   The checkpoint supplies the current brief state.
+   Ordinary worker metadata does not record a worker state field.
    Reconcile this snapshot against the normal startup digest, which can include newer events.
 
 The outgoing process must exit before the successor can claim the lock.

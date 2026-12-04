@@ -996,7 +996,6 @@ test_fresh_brief_handoff_pointer() {
   cat > "$FM_PRIMARY_TEST_STATE" <<EOF
 {"workspaces":[{"workspace_id":"w1","label":"firstmate"}],"panes":[{"pane_id":"w1:p1","workspace_id":"w1","tab_id":"w1:t1","terminal_id":"actual-terminal","cwd":"$home","active":true}]}
 EOF
-  touch -t 200001010000 "$home/state/.fresh-session"
   cat > "$home/state/.primary-start" <<EOF
 phase=prepared
 home=$home
@@ -1004,13 +1003,22 @@ session=fixture
 workspace=w1
 pane=w1:p1
 terminal=wrong-terminal
+handoff_note=$note
 EOF
+  touch -r "$home/state/.fresh-session" "$home/state/.primary-start"
   out=$(FM_FRESH_SESSION_NOTE="$note" run_named_harness_session_start claude "$home" "$root" "$fakebin:$BASE_PATH")
   assert_contains "$out" 'claimant does not match the recorded Herdr launch' 'unmatched terminal admitted the claimant'
   assert_not_contains "$out" "$note" 'unmatched terminal received the handoff pointer'
   [ "$(cat "$home/state/.lock")" = 999999999 ] || fail 'unmatched terminal replaced the lock'
-  printf 'phase=prepared\nhome=%s\nsession=fixture\nworkspace=w1\npane=w1:p1\nterminal=actual-terminal\n' \
-    "$home" > "$home/state/.primary-start"
+  printf 'phase=prepared\nhome=%s\nsession=fixture\nworkspace=w1\npane=w1:p1\nterminal=actual-terminal\nhandoff_note=%s\n' \
+    "$home" "$home/data/session-handoffs/stale-note.md" > "$home/state/.primary-start"
+  touch -r "$home/state/.fresh-session" "$home/state/.primary-start"
+  out=$(FM_FRESH_SESSION_NOTE="$note" run_named_harness_session_start claude "$home" "$root" "$fakebin:$BASE_PATH")
+  assert_contains "$out" 'claimant does not match the recorded Herdr launch' 'an earlier handoff receipt admitted the claimant'
+  [ "$(cat "$home/state/.lock")" = 999999999 ] || fail 'a stale handoff receipt replaced the lock'
+  printf 'phase=prepared\nhome=%s\nsession=fixture\nworkspace=w1\npane=w1:p1\nterminal=actual-terminal\nhandoff_note=%s\n' \
+    "$home" "$note" > "$home/state/.primary-start"
+  touch -r "$home/state/.fresh-session" "$home/state/.primary-start"
   out=$(FM_FRESH_SESSION_NOTE="$note" run_named_harness_session_start claude "$home" "$root" "$fakebin:$BASE_PATH")
   assert_contains "$out" "Read the handoff for handoff-brief at $note." 'new lock owner lost the prepared note pointer'
   assert_not_contains "$out" 'private checkpoint text' 'digest copied the contents of the private handoff note'

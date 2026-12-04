@@ -785,15 +785,18 @@ expect_rc 2
 contains 'pending handoff requires --brief sample'
 no_mutation
 if lock_as "$FM_PRIMARY_TEST_RIVAL_PID" >/dev/null 2>&1; then fail 'unbound claimant took a reserved lock'; fi
+world lost_run_response=true
 capture start --brief sample
-expect_rc 0
+expect_rc 2
+contains 'launch outcome is unknown; receipt retained'
 python3 - "$note" <<'PY'
 import json, os, shlex, sys
 argv = shlex.split(json.load(open(os.environ['FM_PRIMARY_TEST_STATE']))['submitted'])
 assert 'FM_FRESH_SESSION_NOTE='+sys.argv[1] in argv and '--resume' not in argv, argv
 PY
 [ "$(cat "$HOME_FIXTURE/state/.lock")" = "$FM_PRIMARY_TEST_PID" ] || fail 'launcher replaced the lock before SessionStart'
-pass 'fresh start binds the note to the new Claude launch and waits for native lock acquisition'
+cp "$HOME_FIXTURE/state/.primary-start" "$HOME_FIXTURE/data/interrupted-launch-receipt"
+pass 'fresh start binds the note before submitting a launch whose acknowledgement may be lost'
 
 cat > "$FAKEBIN/mv" <<'SH'
 #!/usr/bin/env bash
@@ -823,6 +826,22 @@ winner=$(cat "$HOME_FIXTURE/state/.lock")
 [ "$(head -1 "$HOME_FIXTURE/state/.lock.start")" = "$winner" ] || fail 'winning PID is missing its verified start token'
 lock_as "$winner" "$note" >/dev/null || fail 'the winning session did not recognize its lock'
 pass 'crash between atomic replacements retains the reservation and concurrent retry has one owner'
+
+launch_receipt="$HOME_FIXTURE/state/.primary-start"
+: > "$FM_PRIMARY_TEST_LOG"
+capture start
+expect_rc 0
+contains 'agent_detected=true'
+grep -Fxq 'phase=launched' "$launch_receipt" || fail 'verified live start left the prepared receipt unresolved'
+grep -Fxq "handoff_note=$note" "$launch_receipt" || fail 'settling the receipt lost its original handoff'
+no_mutation
+cp "$HOME_FIXTURE/data/interrupted-launch-receipt" "$launch_receipt"
+OUT=$(prepare "$winner") || fail 'the verified owner could not prepare its next brief'
+next_note=${OUT#handoff_note=}
+[ -f "$next_note" ] && [ "$next_note" != "$note" ] || fail 'next preparation did not produce a new note'
+grep -Fxq 'phase=launched' "$launch_receipt" || fail 'next preparation left the old receipt unresolved'
+grep -Fxq "handoff_note=$note" "$launch_receipt" || fail 'next preparation rebound the previous launch'
+pass 'live start and next preparation settle a proven interrupted launch without resubmitting'
 
 cat > "$CODE/bin/fm-watch-arm.sh" <<'SH'
 #!/usr/bin/env bash
@@ -880,6 +899,28 @@ stop_as "$winner" > "$HOME_FIXTURE/data/stop-output" 2>&1 || stop_rc=$?
   || fail "new lock owner did not take over the Stop hook (exit $stop_rc): $(cat "$HOME_FIXTURE/data/stop-output")"
 guard_as "$winner" || fail 'the owner guard rejected its own fresh rewake'
 pass 'both Claude Stop hooks protect the new owner from a competing session'
+
+owner_start=$(sed -n 's/^start=//p' "$state/.lock.start")
+previous_start='lstart:Fri Dec  4 12:00:00 1999'
+[ -n "$owner_start" ] && [ "$owner_start" != "$previous_start" ] || fail 'PID-reuse fixture needs distinct start tokens'
+{
+  printf 'epoch=9 owner_pid=%s outcome=rewake updated_at=%s session_pid=%s\n' \
+    "$loser" "$(date +%s)" "$winner"
+  printf 'prior-hook-identity\nstart=%s\n' "$previous_start"
+} > "$state/.claude-autoarm-epoch"
+stop_rc=0
+guard_as "$winner" > "$HOME_FIXTURE/data/stop-output" 2>&1 || stop_rc=$?
+[ "$stop_rc" = 2 ] || fail 'the guard accepted a rewake from an earlier process with the same PID'
+
+touch "$state/.claude-autoarm-failure-notified" "$state/.claude-autoarm-failure-alarmed"
+printf '#!/bin/sh\nexit 1\n' > "$CODE/bin/fm-watch-arm.sh"
+stop_rc=0
+FM_CLAUDE_AUTOARM_ATTEMPTS=1 stop_as "$winner" > "$HOME_FIXTURE/data/stop-output" 2>&1 || stop_rc=$?
+[ "$stop_rc" = 2 ] || fail 'the new owner inherited the old process failure alarm'
+grep -Fq 'watcher auto-arm FAILED' "$HOME_FIXTURE/data/stop-output" || fail 'the new owner failure notice was suppressed'
+[ ! -e "$state/.claude-autoarm-failure-alarmed" ] || fail 'the prior process alarm survived the new owner claim'
+grep -Fxq "start=$owner_start" "$state/.claude-autoarm-epoch" || fail 'the failed outcome lost the new owner start token'
+pass 'a reused PID gets its own Stop recovery and failure episode'
 
 reset_world
 lock_as "$successor_pid" >/dev/null || fail 'could not start the rollback fixture lock'

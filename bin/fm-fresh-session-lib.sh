@@ -78,13 +78,14 @@ fm_primary_herdr_pid_in_pane() {  # <session> <pane> <pid>
   return 1
 }
 
-fm_fresh_claim_matches_launch() (  # <state> <claimant-pid>
+fm_fresh_claim_matches_launch() (  # <state> <claimant-pid> <handoff-note>
   local receipt="$1/.primary-start" home session pane workspace terminal
-  [ -f "$receipt" ] && [ ! -L "$receipt" ] && [ "$receipt" -nt "$1/.fresh-session" ] || return 1
+  [ -f "$receipt" ] && [ ! -L "$receipt" ] && [ -n "$3" ] || return 1
   # shellcheck source=bin/fm-backend.sh
   . "$SCRIPT_DIR/fm-backend.sh"
   fm_backend_source herdr || return 1
   case "$(fm_meta_get "$receipt" phase)" in prepared|detecting|launched) ;; *) return 1 ;; esac
+  [ "$(fm_meta_get "$receipt" handoff_note)" = "$3" ] || return 1
   home=$(fm_meta_get "$receipt" home)
   [ "$home" = "$FM_HOME" ] || return 1
   session=$(fm_meta_get "$receipt" session)
@@ -126,7 +127,7 @@ fm_fresh_session_check_claim() {  # <state> <lock-pid> <lock-start> <claimant-pi
       return 1
     fi
   fi
-  if ! fm_fresh_claim_matches_launch "$1" "$4"; then
+  if ! fm_fresh_claim_matches_launch "$1" "$4" "$FM_FRESH_NOTE"; then
     echo "error: claimant does not match the recorded Herdr launch for brief $FM_FRESH_BRIEF" >&2
     return 1
   fi

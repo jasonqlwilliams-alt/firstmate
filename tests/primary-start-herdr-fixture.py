@@ -7,7 +7,6 @@ import sys
 import time
 
 state_path = Path(os.environ["FM_PRIMARY_TEST_STATE"])
-state = json.loads(state_path.read_text())
 args = sys.argv[1:]
 pid = int(os.environ["FM_PRIMARY_TEST_PID"])
 
@@ -29,6 +28,7 @@ if Path(sys.argv[0]).name == "ps":
                "ppid=": "1" if is_harness else claimant or "1"}.get(field, ""))
     sys.exit(0)
 
+state = json.loads(state_path.read_text())
 if len(args) < 2 or args[-2:] != ["--session", "fixture"]:
     raise SystemExit("fake Herdr refuses a missing or unexpected trailing session")
 args = args[:-2]
@@ -126,6 +126,8 @@ elif command in (["pane", "get"], ["pane", "process-info"], ["agent", "get"],
             if state.get("launch_process"):
                 pane["process"] = state["launch_process"]
         save()
+        if state.get("lost_run_response"):
+            error("simulated_lost_run_response")
         emit({"type": "submitted"})
     else:
         if state.get("rename_fail_once"):

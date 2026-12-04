@@ -161,7 +161,7 @@ require_home() {
 }
 
 require_backup_compatible() {
-  local config="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
+  local config="$FM_HOME/config"
   if [ -f "$config/fresh-session-per-brief" ]; then
     # shellcheck source=bin/fm-session-lock-lib.sh
     . "$SCRIPT_DIR/fm-session-lock-lib.sh"

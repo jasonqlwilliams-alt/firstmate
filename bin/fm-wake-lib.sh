@@ -1992,14 +1992,15 @@ _fm_autoarm_epoch_field() {  # <epoch-file> <field>
 # FM_AUTOARM_IDENTITY (line 2 of the entry, and ONLY
 # line 2 - identity is never substituted from a lock, so a transient
 # micro-mutex hold or a reused pid can never authenticate a stale entry).
-fm_autoarm_ledger_read() {  # <state-dir> [session-pid]
-  local state=$1 session=${2:-} epoch token
+fm_autoarm_ledger_read() {  # <state-dir> [session-pid] [session-start]
+  local state=$1 session=${2:-} epoch token start_record=''
   local -a fields=()
   epoch="$state/.claude-autoarm-epoch"
   FM_AUTOARM_GEN=
   FM_AUTOARM_OWNER=
   FM_AUTOARM_OUTCOME=
   FM_AUTOARM_SESSION=
+  FM_AUTOARM_SESSION_START=
   FM_AUTOARM_UPDATED_AT=
   FM_AUTOARM_RECOVERY=
   FM_AUTOARM_SESSION_GENERATION=
@@ -2007,7 +2008,9 @@ fm_autoarm_ledger_read() {  # <state-dir> [session-pid]
   {
     IFS=' ' read -r -a fields || return 1
     IFS= read -r FM_AUTOARM_IDENTITY || true
+    IFS= read -r start_record || true
   } 2>/dev/null < "$epoch" || return 1
+  case "$start_record" in start=?*) FM_AUTOARM_SESSION_START=${start_record#start=} ;; esac
   for token in ${fields[@]+"${fields[@]}"}; do
     case "$token" in
       epoch=?*) FM_AUTOARM_GEN=${FM_AUTOARM_GEN:-${token#*=}} ;;
@@ -2025,7 +2028,12 @@ fm_autoarm_ledger_read() {  # <state-dir> [session-pid]
     ''|*[!0-9]*) return 1 ;;
   esac
   [ -n "$FM_AUTOARM_OWNER" ] && [ -n "$FM_AUTOARM_OUTCOME" ] \
-    && { [ -z "$session" ] || [ "$FM_AUTOARM_SESSION" = "$session" ]; }
+    && { [ -z "$session" ] || fm_autoarm_session_matches "$session" "${3:-}"; }
+}
+
+fm_autoarm_session_matches() {  # <session-pid> <session-start>
+  [ "$FM_AUTOARM_SESSION" = "$1" ] \
+    && { [ -z "$FM_AUTOARM_SESSION_START" ] || [ "$FM_AUTOARM_SESSION_START" = "$2" ]; }
 }
 
 # True while the CURRENT ledger claim is open and healthy - the defer predicate
@@ -2037,13 +2045,13 @@ fm_autoarm_ledger_read() {  # <state-dir> [session-pid]
 # entry is never open: real generation claims always record identity, a legacy
 # build's entry gets its deference from its held role-carrying lock through
 # the legacy shim, and anything else must not defer.
-fm_autoarm_claim_open() {  # <state-dir> [grace] [session-pid]
+fm_autoarm_claim_open() {  # <state-dir> [grace] [session-pid] [session-start]
   local state=$1 grace=${2:-${FM_GUARD_GRACE:-300}} epoch current
   epoch="$state/.claude-autoarm-epoch"
   case "$grace" in
     ''|*[!0-9]*|0) grace=300 ;;
   esac
-  fm_autoarm_ledger_read "$state" "${3:-}" || return 1
+  fm_autoarm_ledger_read "$state" "${3:-}" "${4:-}" || return 1
   [ "$FM_AUTOARM_OUTCOME" = arming ] || return 1
   fm_autoarm_session_current "$state" "$FM_AUTOARM_SESSION_GENERATION" || return 1
   fm_pid_alive "$FM_AUTOARM_OWNER" || return 1
@@ -2083,8 +2091,8 @@ fm_autoarm_midturn_healthy() {  # <state-dir> [grace]
   fm_session_lock_read "$state/.lock" || return 1
   lock_pid=$FM_SESSION_LOCK_PID
   fm_session_lock_start_matches "$lock_pid" "$FM_SESSION_LOCK_START" || return 1
-  [ -n "$FM_AUTOARM_SESSION" ] && [ "$FM_AUTOARM_SESSION" = "$lock_pid" ] \
-    && [ "$FM_AUTOARM_SESSION_GENERATION" = "$FM_SESSION_LOCK_GENERATION" ] || return 1
+  fm_autoarm_session_matches "$lock_pid" "$FM_SESSION_LOCK_START" || return 1
+  [ "$FM_AUTOARM_SESSION_GENERATION" = "$FM_SESSION_LOCK_GENERATION" ] || return 1
   fm_autoarm_marker_current "$state/.claude-autoarm-failure-notified" "$FM_SESSION_LOCK_GENERATION" && return 1
   fm_autoarm_marker_current "$state/.claude-autoarm-failure-alarmed" "$FM_SESSION_LOCK_GENERATION" && return 1
   fm_pid_alive "$lock_pid" || return 1
@@ -2101,8 +2109,8 @@ fm_autoarm_midturn_healthy() {  # <state-dir> [grace]
 # when a competing claimant won the race (the ledger holds an open claim), and
 # 1 when the micro-mutex is contended, the mandatory identity cannot be
 # computed, or the write failed.
-fm_autoarm_claim_next() {  # <state-dir> [grace] [session-pid]
-  local state=$1 grace=${2:-${FM_GUARD_GRACE:-300}} session=${3:-} lock epoch pid gen identity tmp
+fm_autoarm_claim_next() {  # <state-dir> [grace] [session-pid] [session-start]
+  local state=$1 grace=${2:-${FM_GUARD_GRACE:-300}} session=${3:-} start=${4:-} lock epoch pid gen identity tmp
   lock="$state/.claude-autoarm.lock"
   epoch="$state/.claude-autoarm-epoch"
   FM_AUTOARM_MY_GEN=
@@ -2113,11 +2121,11 @@ fm_autoarm_claim_next() {  # <state-dir> [grace] [session-pid]
   identity=$(fm_pid_identity "$pid" 2>/dev/null) || return 1
   [ -n "$identity" ] || return 1
   fm_lock_try_acquire "$lock" || return 1
-  if fm_autoarm_claim_open "$state" "$grace" "$session"; then
+  if fm_autoarm_claim_open "$state" "$grace" "$session" "$start"; then
     fm_lock_release "$lock"
     return 2
   fi
-  if [ -n "$session" ] && [ "$FM_AUTOARM_SESSION" != "$session" ] \
+  if [ -n "$session" ] && ! fm_autoarm_session_matches "$session" "$start" \
     && { [ -e "$state/.claude-autoarm-failure-notified" ] || [ -e "$state/.claude-autoarm-failure-alarmed" ]; } \
     && ! fm_failure_episode_reset "$state"; then
     fm_lock_release "$lock"
@@ -2133,6 +2141,7 @@ fm_autoarm_claim_next() {  # <state-dir> [grace] [session-pid]
     printf 'epoch=%s owner_pid=%s outcome=arming updated_at=%s' "$gen" "$pid" "$(date +%s)"
     [ -z "$session" ] || printf ' session_pid=%s' "$session"
     printf '\n%s\n' "$identity"
+    [ -z "$start" ] || printf 'start=%s\n' "$start"
   } > "$tmp" 2>/dev/null \
     || ! mv -f "$tmp" "$epoch" 2>/dev/null; then
     rm -f "$tmp" 2>/dev/null || true
@@ -2164,7 +2173,8 @@ fm_autoarm_write_owned() {  # <state-dir> <gen> <outcome> [marker-file] [session
     sleep 0.02
     i=$((i + 1))
   done
-  if ! fm_autoarm_still_owner "$state" "$gen"; then
+  if ! fm_autoarm_still_owner "$state" "$gen" \
+    || { [ -n "$FM_AUTOARM_SESSION_START" ] && [ -n "$session" ] && [ "$session" != "$FM_AUTOARM_SESSION" ]; }; then
     fm_lock_release "$lock"
     return 2
   fi
@@ -2178,7 +2188,8 @@ fm_autoarm_write_owned() {  # <state-dir> <gen> <outcome> [marker-file] [session
       [ -z "$recovery" ] || printf ' recovery_generation=%s' "$recovery"
       [ -z "$session_generation" ] || printf ' session_generation=%s' "$session_generation"
       printf '\n'
-      [ -z "$identity" ] || printf '%s\n' "$identity"
+      [ -z "$identity$FM_AUTOARM_SESSION_START" ] || printf '%s\n' "$identity"
+      [ -z "$FM_AUTOARM_SESSION_START" ] || printf 'start=%s\n' "$FM_AUTOARM_SESSION_START"
     } > "$tmp" 2>/dev/null || ! mv -f "$tmp" "$epoch" 2>/dev/null; then
     rm -f "$tmp" 2>/dev/null || true
     fm_lock_release "$lock"

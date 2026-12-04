@@ -316,10 +316,13 @@ chmod +x "$FAKEBIN/idle-driver"
 : >"$SEND_LOG"
 : >"$LAUNCH_LOG"
 : > "$H/config/fresh-session-per-brief"
+OVERRIDE_CONFIG="$TMP_ROOT/backup-config"
+mkdir "$OVERRIDE_CONFIG"
+printf 'pi\n' > "$OVERRIDE_CONFIG/backup-helm-successor"
 for action in handover arm; do
   args=()
   if [ "$action" = handover ]; then args=(--harness pi); fi
-  if out=$(FM_HOME="$H" FM_BACKUP_HELM_DRIVER="$FAKEBIN/idle-driver" \
+  if out=$(FM_HOME="$H" FM_CONFIG_OVERRIDE="$OVERRIDE_CONFIG" FM_BACKUP_HELM_DRIVER="$FAKEBIN/idle-driver" \
     helm "$action" ${args[@]+"${args[@]}"} --backend tmux --target firstmate:0 --workspace "$H" 2>&1); then
     fail "quota backup $action accepted fresh-session mode"
   fi

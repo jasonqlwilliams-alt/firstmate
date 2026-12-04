@@ -137,9 +137,11 @@ fm_primary_scope_matches "$FM_ROOT" "$STATE" || exit 0
 # line or an unreadable owner record keeps the hook inert.
 RECOVER_SESSION_LOCK=0
 STOP_OWNER_PID=''
+STOP_OWNER_START=''
 if fm_fresh_session_enabled "$CONFIG"; then
   fm_fresh_session_owned_by_self "$STATE" || exit 0
   STOP_OWNER_PID=$FM_SESSION_LOCK_PID
+  STOP_OWNER_START=$FM_SESSION_LOCK_START
 elif ! fm_session_lock_owned_by_self "$STATE"; then
   case "$FM_SESSION_LOCK_PID" in
     ''|*[!0-9]*) exit 0 ;;
@@ -183,8 +185,8 @@ autoarm_session_still_owns() {
 # pre-generation build (or the guard's own terminal-check), which the legacy
 # shim defers to while genuinely deciding and reclaims once when proven
 # abandoned.
-fm_autoarm_claim_open "$STATE" "$GRACE" "$STOP_OWNER_PID" && exit 0
-fm_autoarm_claim_next "$STATE" "$GRACE" "$STOP_OWNER_PID"
+fm_autoarm_claim_open "$STATE" "$GRACE" "$STOP_OWNER_PID" "$STOP_OWNER_START" && exit 0
+fm_autoarm_claim_next "$STATE" "$GRACE" "$STOP_OWNER_PID" "$STOP_OWNER_START"
 CLAIM_RC=$?
 if [ "$CLAIM_RC" -ne 0 ]; then
   [ "$CLAIM_RC" -eq 2 ] && exit 0
@@ -207,7 +209,10 @@ MY_GEN=$FM_AUTOARM_MY_GEN
 autoarm_commit() {  # <outcome> [marker-file]
   local outcome=$1 marker=${2:-} session_pid recovery
   if [ "$outcome" = rewake ]; then
-    autoarm_session_still_owns || return 2
+    fm_session_lock_owned_by_self "$STATE" || return 2
+    if [ -n "$STOP_OWNER_PID" ]; then
+      [ "$FM_SESSION_LOCK_PID" = "$STOP_OWNER_PID" ] && [ "$FM_SESSION_LOCK_START" = "$STOP_OWNER_START" ] || return 2
+    fi
     session_pid=$FM_SESSION_LOCK_PID
     fm_recovery_marker_snapshot "$STATE/.watcher-down" || return 2
     case "$FM_RECOVERY_MARKER_TOKEN" in
@@ -268,7 +273,8 @@ while [ "$attempt" -lt "$AUTOARM_ATTEMPTS" ]; do
       "$SCRIPT_DIR/fm-watch-arm.sh" >"${OUT:-/dev/null}" 2>&1
     ARM_RC=$?
   fi
-  if [ -n "$STOP_OWNER_PID" ] && ! fm_fresh_session_owned_by_self "$STATE"; then
+  if [ -n "$STOP_OWNER_PID" ] && ! { fm_fresh_session_owned_by_self "$STATE" \
+    && [ "$FM_SESSION_LOCK_PID" = "$STOP_OWNER_PID" ] && [ "$FM_SESSION_LOCK_START" = "$STOP_OWNER_START" ]; }; then
     [ -z "$OUT" ] || rm -f "$OUT" 2>/dev/null || true
     exit 0
   fi
