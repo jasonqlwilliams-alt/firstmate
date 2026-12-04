@@ -52,8 +52,16 @@ if [ "${FM_ORCA_UNREACHABLE_AFTER_CLOSE:-0}" = 1 ]; then
     exit 1
   fi
 fi
-if [ "${1:-}" = terminal ] && [ "${2:-}" = close ] && [ -n "${FM_ORCA_RESTRICT_TEMP_ON_CLOSE:-}" ]; then
-  chmod 600 "$FM_ORCA_RESTRICT_TEMP_ON_CLOSE" || exit 1
+if [ "${1:-}" = terminal ] && [ "${2:-}" = close ]; then
+  if [ -e "$RESP/terminal-closed" ]; then
+    printf '%s\n' "$next" > "$COUNT_FILE"
+    printf '{"ok":false,"error":{"code":"terminal_handle_stale","message":"terminal handle stale"}}\n'
+    exit 1
+  fi
+  if [ -n "${FM_ORCA_RESTRICT_TEMP_ON_CLOSE:-}" ]; then
+    chmod 600 "$FM_ORCA_RESTRICT_TEMP_ON_CLOSE" || exit 1
+    : > "$RESP/terminal-closed"
+  fi
 fi
 if [ "${1:-}" = status ] && [ "${FM_ORCA_STATUS_RESPONSE:-ready}" != sequence ]; then
   printf '{"ok":true,"result":{"runtime":{"reachable":true,"state":"ready"}}}\n'
@@ -398,23 +406,27 @@ test_kill_is_best_effort_close() {
   pass "fm_backend_orca_kill: calls terminal close and stays best-effort"
 }
 
-test_close_confirmation_requires_exact_stopped_pty() {
+test_close_confirmation_accepts_stopped_or_stale() {
   local variant
   orca_case close-confirmation
   printf '{"ok":true,"result":{"close":{"handle":"term-123","ptyKilled":true}}}\n' > "$RESP/1.out"
   printf '{"ok":true,"result":{"close":{"handle":"term-123","ptyKilled":false}}}\n' > "$RESP/2.out"
   printf '{"ok":true,"result":{"close":{"handle":"term-other","ptyKilled":true}}}\n' > "$RESP/3.out"
-  printf '{"ok":false,"error":{"code":"terminal_handle_stale"}}\n' > "$RESP/4.out"
+  printf '{"ok":false,"error":{"code":"runtime_unavailable","message":"terminal_handle_stale"}}\n' > "$RESP/4.out"
   PATH="$FB:$PATH" FM_ORCA_LOG="$LOG" FM_ORCA_RESPONSES="$RESP" \
     bash -c '. "$0/bin/backends/orca.sh"; fm_backend_orca_close_confirmed term-123' "$ROOT" \
     || fail "the exact stopped PTY receipt should confirm close"
-  for variant in running mismatched stale empty; do
+  for variant in running mismatched unreachable empty; do
     if PATH="$FB:$PATH" FM_ORCA_LOG="$LOG" FM_ORCA_RESPONSES="$RESP" \
       bash -c '. "$0/bin/backends/orca.sh"; fm_backend_orca_close_confirmed term-123' "$ROOT"; then
       fail "the $variant close result should leave terminal shutdown unconfirmed"
     fi
   done
-  pass "Orca close confirmation requires a stopped PTY receipt for the requested handle"
+  : > "$RESP/terminal-closed"
+  PATH="$FB:$PATH" FM_ORCA_LOG="$LOG" FM_ORCA_RESPONSES="$RESP" \
+    bash -c '. "$0/bin/backends/orca.sh"; fm_backend_orca_close_confirmed term-123' "$ROOT" \
+    || fail "an explicit stale-handle reply should confirm absence despite its error exit status"
+  pass "Orca close confirmation accepts an exact stop receipt or a stale-handle reply"
 }
 
 test_remove_worktree_refuses_empty_id() {
@@ -914,6 +926,7 @@ assert_orca_teardown_leaves_worktree_on_temp_refusal() {
   assert_contains "$(cat "$LOG")" $'orca\x1fterminal\x1fclose' "the fixture did not reach terminal cleanup"
   assert_not_contains "$(cat "$LOG")" $'orca\x1fworktree\x1frm' "teardown removed an Orca worktree that it must be able to retry"
   assert_present "$meta" "teardown retired the record for the unfinished cleanup"
+  assert_present "$RESP/terminal-closed" "the fixture did not close the terminal before the scratch refusal"
   : > "$LOG"
   rm -f "$RESP/.count"
 }
@@ -940,6 +953,7 @@ test_scout_teardown_removes_orca_worktree_via_helper() {
   orca_case teardown
   printf '{"ok":true,"result":{"worktree":{"id":"wt-teardown","path":"%s"}}}\n' "$wt" > "$RESP/1.out"
   printf '{"ok":true,"result":{"close":{"handle":"term-teardown","ptyKilled":true}}}\n' > "$RESP/2.out"
+  printf '{"ok":true,"result":{}}\n' > "$RESP/3.out"
   neutral=$(neutral_fm_root "$CASE_DIR/neutral")
   teardown=(env "PATH=$FB:$PATH" "FM_ORCA_LOG=$LOG" "FM_ORCA_RESPONSES=$RESP"
     "FM_ROOT_OVERRIDE=$neutral" "FM_STATE_OVERRIDE=$state" "FM_DATA_OVERRIDE=$data" "FM_CONFIG_OVERRIDE=$config"
@@ -1457,7 +1471,7 @@ test_send_key_enter_and_interrupt
 test_send_key_refuses_unknown_key
 test_send_key_refuses_escape_until_supported
 test_kill_is_best_effort_close
-test_close_confirmation_requires_exact_stopped_pty
+test_close_confirmation_accepts_stopped_or_stale
 test_remove_worktree_refuses_empty_id
 test_remove_worktree_rejects_orca_error_json
 test_worktree_path_resolves_id

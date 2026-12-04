@@ -570,26 +570,29 @@ test_relaunch_does_not_touch_legacy_root_repointed_during_lookup() {
   add_ship_task "$dir" "$id" claude
   mkdir -p "$dir/scratch/fm-$id"
   recorded="$dir/scratch/fm-$id"
+  mv "$legacy" "$dir/prior-legacy" && ln -s "$dir/prior-legacy" "$legacy" \
+    || fail "could not set up the legacy symlink"
+  [ "$legacy" -ef "$dir/prior-legacy" ] && [ ! "$legacy" -ef "$recorded" ] \
+    || fail "the legacy name must initially identify a different directory"
   printf 'tasktmp=%s\n' "$recorded" >> "$dir/home/state/$id.meta"
   cat > "$dir/RepointTaskTmp.pm" <<'PL'
-use File::Basename qw(dirname);
-
 *CORE::GLOBAL::chdir = sub {
   my ($path) = @_;
-  if ($path eq $ENV{REPOINT_TASK_TMP}) {
-    my $parent = dirname($path);
-    unless (-l $parent) {
-      rename $parent, "$parent-moved" or die "cannot move task tmp parent: $!";
-      symlink "/tmp", $parent or die "cannot repoint task tmp parent: $!";
+  if (defined $path && $path eq $ENV{REPOINT_TASK_TMP}) {
+    my $legacy = $ENV{REPOINT_LEGACY_TMP};
+    unless (readlink($legacy) eq $path) {
+      unlink $legacy or die "cannot remove legacy symlink: $!";
+      symlink $path, $legacy or die "cannot repoint legacy symlink: $!";
     }
   }
   return CORE::chdir($path);
 };
 1;
 PL
-  out=$(PERL5LIB="$dir" PERL5OPT=-MRepointTaskTmp REPOINT_TASK_TMP="$recorded" \
+  out=$(PERL5LIB="$dir" PERL5OPT=-MRepointTaskTmp REPOINT_TASK_TMP="$recorded" REPOINT_LEGACY_TMP="$legacy" \
     run_control "$dir" "$id" relaunch --note "continue after temp root recovery"); rc=$?
   [ "$recorded" -ef "$legacy" ] || fail "the lookup fixture did not repoint the alias"
+  [ "$recorded" = "$(cd -P -- "$recorded" && pwd -P)" ] || fail "the lookup fixture changed the recorded spelling"
   assert_absent "$legacy/gotmp" "relaunch wrote beneath the shared legacy root during lookup"
   expect_code 0 "$rc" "relaunch should allocate a fresh root after resolving a shared root: $out"
   task_tmp=$(meta_field "$dir" "$id" tasktmp)

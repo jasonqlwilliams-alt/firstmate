@@ -232,21 +232,19 @@ set -e
 mv "$MOVE_TASK_TMP" "$MOVE_TASK_TMP-new"
 mkdir "$MOVE_TASK_TMP"
 printf 'unrelated data\n' > "$MOVE_TASK_TMP/keep"
-if [ "$MOVE_TASK_PHASE" = scan ]; then
-  parent=${MOVE_TASK_TMP%/*}
-  mv "$parent" "$parent-moved"
-  ln -s "$parent-moved" "$parent"
-fi
 SH
   chmod +x "$hook"
   local rc=0
-  FM_HOME="$fake" PATH="$fake/bin:$PATH" MOVE_TASK_TMP="$task_tmp" MOVE_TASK_PHASE="$phase" \
+  FM_HOME="$fake" PATH="$fake/bin:$PATH" MOVE_TASK_TMP="$task_tmp" \
     bash "$fake/bin/fm-teardown.sh" "$id" > "$fake/teardown.log" 2>&1 || rc=$?
   assert_present "$task_tmp/keep" "teardown removed a replacement directory it did not own"
+  [ "$task_tmp" = "$(cd -P -- "$task_tmp" && pwd -P)" ] && [ ! "$task_tmp" -ef "$task_tmp-new" ] \
+    || fail "the fixture did not replace the directory at the same canonical pathname"
   if [ "$phase" = scan ]; then
     expect_code 1 "$rc" "teardown should refuse a root move during process enumeration: $(cat "$fake/teardown.log")"
+    assert_contains "$(cat "$fake/teardown.log")" "temporary directory changed during the process scan" \
+      "teardown did not detect the directory identity change during enumeration"
     assert_present "$fake/state/$id.meta" "teardown retired a task after an incomplete scan"
-    [ -L "${task_tmp%/*}" ] || fail "the scan fixture did not replace the parent with a symlink"
   else
     expect_code 0 "$rc" "teardown should finish after the original root moves: $(cat "$fake/teardown.log")"
     assert_absent "$fake/state/$id.meta" "teardown did not retire the task after preserving the replacement"
