@@ -98,7 +98,6 @@ The outgoing process must exit before the successor can claim the lock.
 The lock continues to name the outgoing PID until the bound successor publishes its own PID through the existing lock writer.
 With the flag enabled, only the claimant in the Herdr terminal recorded for the prepared handoff can take ownership, including after an interrupted publication.
 Stop hooks use the resulting lock owner and the normal inbox and wake-drain paths remain in use.
-During the first opt-in handover, a pre-existing recovery record that stores only a PID can match the successor if it reuses that PID.
 A crashed predecessor's in-flight Stop hook may still write its block budget or failure marker once after the successor takes the lock.
 [Quota backup](backup-helm.md) is incompatible with fresh sessions.
 
@@ -106,8 +105,6 @@ To roll back, exit the fresh session if it owns the lock, run `bin/fm-primary-st
 The command removes the flag under the session lock acquisition mutex, and any claimant still verifying its pane rechecks the flag before publishing ownership.
 If a submitted fresh launch arrives after the flag is removed, its recorded handoff binding prevents it from taking the lock.
 The resumed Claude takes the lock through the normal startup path.
-If a refused fresh launch and the resumed session are both open in the same Herdr session, `start` and `ready` can report an ambiguous primary until the refused session exits.
-If the refused pane stays open, launcher discovery can return that pane from the previous brief when another brief is started.
 The handoff files require no migration and can stay in place.
 
 ## Ownership boundaries

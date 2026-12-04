@@ -983,14 +983,16 @@ pass 'both Claude Stop hooks protect the new owner from a competing session'
 owner_start=$(sed -n 's/^start=//p' "$state/.lock.start")
 previous_start='lstart:Fri Dec  4 12:00:00 1999'
 [ -n "$owner_start" ] && [ "$owner_start" != "$previous_start" ] || fail 'PID-reuse fixture needs distinct start tokens'
-{
-  printf 'epoch=9 owner_pid=%s outcome=rewake updated_at=%s session_pid=%s\n' \
-    "$loser" "$(date +%s)" "$winner"
-  printf 'prior-hook-identity\nstart=%s\n' "$previous_start"
-} > "$state/.claude-autoarm-epoch"
-stop_rc=0
-guard_as "$winner" > "$HOME_FIXTURE/data/stop-output" 2>&1 || stop_rc=$?
-[ "$stop_rc" = 2 ] || fail 'the guard accepted a rewake from an earlier process with the same PID'
+for token in '' "$previous_start"; do
+  {
+    printf 'epoch=9 owner_pid=%s outcome=rewake updated_at=%s session_pid=%s\n' \
+      "$loser" "$(date +%s)" "$winner"
+    if [ -n "$token" ]; then printf 'prior-hook-identity\nstart=%s\n' "$token"; fi
+  } > "$state/.claude-autoarm-epoch"
+  stop_rc=0
+  guard_as "$winner" > "$HOME_FIXTURE/data/stop-output" 2>&1 || stop_rc=$?
+  [ "$stop_rc" = 2 ] || fail "the guard accepted a rewake without the owner's exact start token: ${token:-missing}"
+done
 
 touch "$state/.claude-autoarm-failure-notified" "$state/.claude-autoarm-failure-alarmed"
 printf '#!/bin/sh\nexit 1\n' > "$CODE/bin/fm-watch-arm.sh"
@@ -1125,6 +1127,69 @@ expect_rc 2
 contains 'a prepared brief handoff is required'
 no_mutation
 pass 'a consumed receipt cannot report or launch a fresh brief'
+
+reset_world
+sleep 240 &
+live_primary_pid=$!
+export FM_PRIMARY_TEST_PID=$live_primary_pid
+sleep 240 &
+FM_PRIMARY_TEST_RIVAL_PID=$!
+lock_as "$live_primary_pid" >/dev/null || fail 'could not lock the acknowledged launch fixture'
+: > "$HOME_FIXTURE/config/fresh-session-per-brief"
+OUT=$(prepare "$live_primary_pid") || fail 'could not prepare the acknowledged launch fixture'
+refused_note=${OUT#handoff_note=}
+kill "$live_primary_pid"
+wait "$live_primary_pid" 2>/dev/null || true
+live_primary_pid=''
+world "launch_pid=$FM_PRIMARY_TEST_RIVAL_PID"
+capture start --brief sample
+expect_rc 0
+contains 'pane=w1:p1'
+capture ready
+expect_rc 1
+contains 'agent_detected=true'
+"$BIN" disable-fresh --home "$HOME_FIXTURE" || fail 'could not disable fresh mode after launch'
+if lock_as "$FM_PRIMARY_TEST_RIVAL_PID" "$refused_note" >/dev/null 2>&1; then
+  fail 'the acknowledged launch took the lock after opt-out'
+fi
+capture ready
+expect_rc 1
+contains 'agent_detected=false'
+sleep 240 &
+successor_pid=$!
+export FM_PRIMARY_TEST_SUCCESSOR_PID=$successor_pid
+lock_as "$successor_pid" >/dev/null || fail 'the resumed session could not take the lock'
+FM_PRIMARY_TEST_PID="$successor_pid" initialize_primary
+world "panes=[{\"pane_id\":\"w1:p1\",\"workspace_id\":\"w1\",\"tab_id\":\"w1:t1\",\"terminal_id\":\"term-1\",\"cwd\":\"$HOME_FIXTURE\",\"active\":true,\"process_pid\":$FM_PRIMARY_TEST_RIVAL_PID},
+              {\"pane_id\":\"w1:p2\",\"workspace_id\":\"w1\",\"tab_id\":\"w1:t2\",\"terminal_id\":\"resumed\",\"cwd\":\"$HOME_FIXTURE\",\"active\":true,\"process_pid\":$successor_pid}]"
+capture ready
+expect_rc 0
+contains 'pane=w1:p2'
+pass 'readiness selects the resumed owner with the refused launch still open'
+
+: > "$HOME_FIXTURE/config/fresh-session-per-brief"
+OUT=$(TASKS_AXI_BACKEND=markdown FM_PRIMARY_TEST_LOCK_CLAIMANT="$successor_pid" "$BIN" prepare-fresh \
+  --home "$HOME_FIXTURE" --brief after-rollback --checkpoint "$HOME_FIXTURE/checkpoint.json") \
+  || fail 'the resumed owner could not prepare a different brief'
+next_note=${OUT#handoff_note=}
+kill "$successor_pid"
+wait "$successor_pid" 2>/dev/null || true
+successor_pid=''
+sleep 240 &
+live_primary_pid=$!
+export FM_PRIMARY_TEST_PID=$live_primary_pid
+world "launch_pid=$live_primary_pid"
+capture start --brief after-rollback
+expect_rc 0
+contains 'pane=w1:p3'
+grep -Fxq "handoff_note=$next_note" "$state/.primary-start" || fail 'start returned the prior brief instead of launching the prepared one'
+kill "$live_primary_pid"
+wait "$live_primary_pid" 2>/dev/null || true
+live_primary_pid=''
+kill "$FM_PRIMARY_TEST_RIVAL_PID"
+wait "$FM_PRIMARY_TEST_RIVAL_PID" 2>/dev/null || true
+FM_PRIMARY_TEST_RIVAL_PID=''
+pass 'a different brief launches while the previous refused pane remains open'
 
 reset_world
 sleep 240 &

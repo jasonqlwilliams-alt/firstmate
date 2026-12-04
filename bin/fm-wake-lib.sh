@@ -2034,14 +2034,18 @@ fm_autoarm_ledger_read() {  # <state-dir> [session-pid session-start]
 }
 
 fm_autoarm_session_matches() {  # <session-pid> <session-start>
-  [ "$FM_AUTOARM_SESSION" = "$1" ] \
-    && { [ -z "$FM_AUTOARM_SESSION_START" ] || [ "$FM_AUTOARM_SESSION_START" = "$2" ]; }
+  [ "$FM_AUTOARM_SESSION" = "$1" ] || return 1
+  if [ -z "$FM_AUTOARM_SESSION_START" ]; then
+    ! fm_fresh_session_enabled "$FM_HOME"
+  else
+    [ "$FM_AUTOARM_SESSION_START" = "$2" ]
+  fi
 }
 
 fm_autoarm_stop_owner_matches() {  # <state-dir> <session-pid> <session-start>
   local lock="$1/.lock" session=$2 start=$3
   if [ -z "$session" ]; then
-    [ -n "$FM_AUTOARM_SESSION_START" ] || return 0
+    if [ -z "$FM_AUTOARM_SESSION_START" ] && ! fm_fresh_session_enabled "$FM_HOME"; then return 0; fi
     [ -f "$lock" ] && [ ! -L "$lock" ] && fm_session_lock_read "$lock" || return 1
     session=$FM_SESSION_LOCK_PID start=$FM_SESSION_LOCK_START
     [ -n "$start" ] && fm_pid_alive "$session" && fm_session_lock_start_matches "$session" "$start" || return 1
