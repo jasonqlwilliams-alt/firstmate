@@ -586,7 +586,8 @@ printf 'working [key=upgrade-wider]: a later reply in the overlapping batch\n' \
 WIDER_SEQ=$((UPGRADE_SEQ + 1))
 RESULT_WIDER="$PARENT/state/procevent-inbox/$SID.$WIDER_SEQ.result"
 wider_offset=$(LC_ALL=C wc -c < "$REMOTE/state/parent-replies.status" | tr -d ' ')
-wider_marker="$wider_offset:$(sha256_file "$REMOTE/state/parent-replies.status")"
+wider_hash=$(sha256_file "$REMOTE/state/parent-replies.status")
+wider_marker="$wider_offset:$wider_hash"
 PATH="$commit_fakebin:$PATH" FM_TEST_BLOCK_CURSOR=1 remote_env "$ROOT/bin/fm-procevent.sh" start "$SID" >/dev/null 2>&1 \
   || fail "the wider batch was not captured"
 assert_present "$PARENT/state/remote-replies/ios.$WIDER_SEQ.ingested" "the wider batch wrote no ingestion receipt"
@@ -633,6 +634,9 @@ pass "handling overlapping pre-marker receipts shortest first leaves the wider r
 printf '%s\n' "$upgrade_cursor_before" > "$upgrade_cursor"
 FM_TEST_REMOTE_UNAVAILABLE=1 remote_env "$ADAPTER" handle ios "$WIDER_SEQ" "$RESULT_WIDER" >/dev/null \
   || fail "the wider receipt could not be handled from its batch start"
+[ "$(sed -n 's/^offset=//p' "$upgrade_cursor")" = "$wider_offset" ] &&
+  [ "$(sed -n 's/^prefix_sha256=//p' "$upgrade_cursor")" = "$wider_hash" ] \
+  || fail "the wider receipt did not commit the offset and digest of its batch end"
 wider_cursor=$(cat "$upgrade_cursor")
 rm -f "${RESULT_UPGRADE%.result}.handled"
 FM_TEST_REMOTE_UNAVAILABLE=1 remote_env "$ADAPTER" handle ios "$UPGRADE_SEQ" "$RESULT_UPGRADE" >/dev/null \
@@ -687,6 +691,7 @@ printf '%s\n' "$upgrade_cursor_short" > "$upgrade_cursor"
 rm -f "${RESULT_UPGRADE%.result}.handled"
 FM_TEST_REMOTE_UNAVAILABLE=1 remote_env "$ADAPTER" handle ios "$UPGRADE_SEQ" "$RESULT_UPGRADE" >/dev/null \
   || fail "the old receipt could not be handled with the matching end offset and digest"
+[ "$(cat "$upgrade_cursor")" = "$upgrade_cursor_short" ] || fail "the old receipt altered the matching end cursor"
 remote_env "$ADAPTER" retire ios >/dev/null || fail "the upgrade-case route could not be retired"
 
 echo "ALL TESTS PASSED"
