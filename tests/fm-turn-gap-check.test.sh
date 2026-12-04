@@ -1,208 +1,245 @@
 #!/usr/bin/env bash
-# Behavioral tests for bin/fm-turn-gap-check.sh, the notify-only alert for a
-# Claude primary turn that runs past grace with no watcher.
-#
-# Each case builds a disposable primary root and home with a rewake auto-arm
-# ledger bound to a live stand-in session process, then drives the real hook
-# through its PreToolUse and Stop entry points.
+# Drive the tracked Claude commands beneath a real lock-owning process.
 set -u
 
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-TMP_ROOT=$(fm_test_tmproot fm-turn-gap-check)
-CHECK="$ROOT/bin/fm-turn-gap-check.sh"
-PAYLOAD='{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"true"}}'
-SESSION_PID=
-SLEEPERS=()
+NOTE_ID=1796399369-2mE2nr
 
-stop_sleepers() {
+run_hook() {
+  local dir=$1 event=$2 command payload
+  shift 2
+  command=$(jq -er --arg event "$event" '
+    .hooks[$event][].hooks[].command | select(contains("/bin/fm-turn-gap-check.sh"))
+  ' "$ROOT/.claude/settings.json") || return 1
+  payload=${HOOK_PAYLOAD:-"{\"hook_event_name\":\"$event\",\"session_id\":\"turn-gap-test\"}"}
+  printf '%s\n' "$payload" | env -u FM_STATE_OVERRIDE -u FM_TURN_GAP_LOG \
+    -u GROK_AGENT -u GROK_HOOK_EVENT CLAUDE_PROJECT_DIR="$ROOT" \
+    FM_ROOT_OVERRIDE="$dir/root" FM_HOME="$dir/home" FM_TURN_GAP_GRACE=60 \
+    PATH="$TMP_ROOT/clock:$PATH" FM_TEST_REAL_DATE="$REAL_DATE" \
+    FM_TEST_NOW="$(date +%s)" "$@" bash -c "$command"
+}
+
+case "${1:-}" in
+  --guest)
+    TMP_ROOT=$2
+    REAL_DATE=$(command -v date)
+    run_hook "$3" "$4"
+    exit $?
+    ;;
+  --owner) TMP_ROOT=$2 ;;
+  *)
+    TMP_ROOT=$(fm_test_tmproot fm-turn-gap-check) || exit 1
+    mkdir -p "$TMP_ROOT/clock"
+    ln -s /bin/bash "$TMP_ROOT/claude"
+    cat > "$TMP_ROOT/clock/date" <<'SH'
+#!/usr/bin/env bash
+if [ "$*" = +%s ]; then
+  printf '%s\n' "$FM_TEST_NOW"
+else
+  exec "$FM_TEST_REAL_DATE" "$@"
+fi
+SH
+    chmod +x "$TMP_ROOT/clock/date"
+    "$TMP_ROOT/claude" "$0" --owner "$TMP_ROOT"
+    exit $?
+    ;;
+esac
+
+REAL_DATE=$(command -v date)
+PIDS=()
+cleanup() {
   local pid
-  for pid in ${SLEEPERS[@]+"${SLEEPERS[@]}"}; do
+  for pid in ${PIDS[@]+"${PIDS[@]}"}; do
     kill "$pid" 2>/dev/null || true
     wait "$pid" 2>/dev/null || true
   done
-  SLEEPERS=()
+  fm_test_cleanup
 }
+trap cleanup EXIT
 
-# Sets SLEEPER to a new live stand-in process tracked for cleanup.
-SLEEPER=
-start_sleeper() {
-  sleep 300 >/dev/null 2>&1 &
-  SLEEPER=$!
-  SLEEPERS+=("$SLEEPER")
-}
-
-# make_case <name>: a plain-checkout primary root and a home whose session lock
-# names a live stand-in session, with one task in flight and a stale beacon.
 make_case() {
-  local name=$1 dir
-  dir="$TMP_ROOT/$name"
-  mkdir -p "$dir/root/bin" "$dir/home/state/inbox" "$dir/home/config"
-  git init -q "$dir/root"
+  local dir="$TMP_ROOT/$1"
+  mkdir -p "$dir/root/bin" "$dir/home/state"
+  git init -q "$dir/root" || fail "could not initialize primary fixture"
   printf '# lab\n' > "$dir/root/AGENTS.md"
-  fm_write_meta "$dir/home/state/task.meta" "window=firstmate:fm-task" "kind=ship"
-  printf '%s\n' "$SESSION_PID" > "$dir/home/state/.lock"
-  printf 'captain note\n' > "$dir/home/state/inbox/1-note.md"
-  printf '1\t1\tsignal\tk\tpayload\n' > "$dir/home/state/.wake-queue"
-  fm_touch_epoch $(( $(date +%s) - 900 )) "$dir/home/state/.last-watcher-beat"
+  printf '%s\n' "$$" > "$dir/home/state/.lock"
   printf '%s\n' "$dir"
 }
 
-# record_rewake <dir> <gen> <seconds-ago>: the ledger a Stop auto-arm writes
-# when its watcher closed and it rewoke the session.
+start_turn() {
+  local dir=$1 age=$2
+  [ -z "$(run_hook "$dir" UserPromptSubmit FM_TEST_NOW="$(( $(date +%s) - age ))")" ] \
+    || fail "prompt submission must be silent"
+}
+
 record_rewake() {
-  local dir=$1 gen=$2 ago=$3 at
-  at=$(( $(date +%s) - ago ))
-  printf 'epoch=%s owner_pid=1 outcome=rewake updated_at=%s session_pid=%s recovery_generation=g\n' \
-    "$gen" "$at" "$SESSION_PID" > "$dir/home/state/.claude-autoarm-epoch"
+  local dir=$1 at
+  at=$(( $(date +%s) - 120 ))
+  printf 'epoch=7 owner_pid=1 outcome=rewake updated_at=%s session_pid=%s recovery_generation=g\n' \
+    "$at" "$$" > "$dir/home/state/.claude-autoarm-epoch"
   fm_touch_epoch "$at" "$dir/home/state/.claude-autoarm-epoch"
 }
 
-record_watcher_lock() {
-  local dir=$1 pid=$2 lock
-  lock="$dir/home/state/.watch.lock"
+record_live_lock() {
+  local lock=$1 pid=$2
   mkdir -p "$lock"
   printf '%s\n' "$pid" > "$lock/pid"
-  printf '%s\n' "$dir/home" > "$lock/fm-home"
-  printf '%s\n' "$ROOT/bin/fm-watch.sh" > "$lock/watcher-path"
   fm_test_pid_identity "$pid" > "$lock/pid-identity"
 }
 
-run_check() {
+seed_pending_work() {
   local dir=$1
-  shift
-  printf '%s' "$PAYLOAD" | env -u FM_STATE_OVERRIDE FM_ROOT_OVERRIDE="$dir/root" FM_HOME="$dir/home" \
-    FM_TURN_GAP_GRACE=60 "$@" "$CHECK"
+  mkdir "$dir/home/state/inbox"
+  printf 'id=%s\nat=2026-12-04T16:00:00Z\nsource=text\n--\ncaptain note\n' "$NOTE_ID" > "$dir/note.expected"
+  cp "$dir/note.expected" "$dir/home/state/inbox/$NOTE_ID.note"
+  printf '1\t1796399369\tcheck\tinbox:%s\tcheck: captain note\n' "$NOTE_ID" > "$dir/queue.expected"
+  cp "$dir/queue.expected" "$dir/home/state/.wake-queue"
 }
 
-run_stop() {
-  local dir=$1
-  printf '{"hook_event_name":"Stop"}' | env -u FM_STATE_OVERRIDE FM_ROOT_OVERRIDE="$dir/root" \
-    FM_HOME="$dir/home" FM_TURN_GAP_GRACE=60 "$CHECK" --stop
+assert_pending_work() {
+  local dir=$1 listed
+  listed=$(env -u FM_STATE_OVERRIDE FM_HOME="$dir/home" "$ROOT/bin/fm-inbox.sh" list)
+  [ "$listed" = "$NOTE_ID"$'\n    captain note' ] || fail "the valid note must remain pending"
+  cmp -s "$dir/note.expected" "$dir/home/state/inbox/$NOTE_ID.note" || fail "the pending note changed"
+  [ "$(ls -A "$dir/home/state/inbox")" = "$NOTE_ID.note" ] || fail "the inbox acquired extra entries"
+  cmp -s "$dir/queue.expected" "$dir/home/state/.wake-queue" || fail "the wake queue changed"
 }
 
-protected_digest() {
-  local dir=$1
-  (cd "$dir/home/state" && cat inbox/1-note.md .wake-queue && ls -A inbox) | cksum
+assert_notice() {
+  printf '%s\n' "$1" | jq -se \
+    'length == 1 and (.[0] | keys == ["systemMessage"] and (.systemMessage | contains("no watcher running")))' \
+    >/dev/null || fail "expected one notify-only message, got: $1"
 }
 
-alert_count() {
-  grep -c 'turn-gap:' "$1/home/state/.watch-triage.log" 2>/dev/null || printf '0\n'
+test_prompt_turns() {
+  local dir out log
+  dir=$(make_case prompt)
+  seed_pending_work "$dir"
+  log="$dir/home/state/turn-gap.log"
+
+  start_turn "$dir" 20
+  [ -z "$(run_hook "$dir" PreToolUse)" ] || fail "a turn inside grace must stay silent"
+  assert_absent "$log" "a turn inside grace must not log"
+  assert_notice "$(run_hook "$dir" PreToolUse FM_TEST_NOW="$(( $(date +%s) + 120 ))")"
+  [ -z "$(run_hook "$dir" PreToolUse FM_TEST_NOW="$(( $(date +%s) + 120 ))")" ] \
+    || fail "the same turn must not alert twice"
+  [ -z "$(run_hook "$dir" Stop FM_TEST_NOW="$(( $(date +%s) + 120 ))")" ] \
+    || fail "Stop must not repeat an in-turn notice"
+  [ "$(wc -l < "$log")" -eq 1 ] || fail "the fresh session's first turn must append one event"
+  assert_pending_work "$dir"
+
+  start_turn "$dir" 120
+  out=$(run_hook "$dir" Stop)
+  assert_notice "$out"
+  [ -z "$(run_hook "$dir" Stop)" ] || fail "a retired turn must not alert again"
+  [ "$(wc -l < "$log")" -eq 2 ] || fail "Stop must append one event after a long turn without tools"
+  tail -n 1 "$log" | grep -Eq '^\[[0-9T:+-]+\] turn-gap: turn_started_at=[0-9]+ elapsed=[0-9]+s grace=60s checkpoint=stop no live watcher lock holder or watcher process$' \
+    || fail "the stop log must record its timestamp, turn start, grace, checkpoint, and both absences"
+  assert_pending_work "$dir"
+  pass "fresh Claude turns notify once at tool use or Stop and preserve the inbox and queue"
 }
 
-test_fires_once_past_grace_without_watcher() {
-  local dir out before rc
-  dir=$(make_case fires)
-  record_rewake "$dir" 7 120
-  before=$(protected_digest "$dir")
-  out=$(run_check "$dir"); rc=$?
-  [ "$rc" -eq 0 ] || fail "the alert must never deny the tool call, rc=$rc"
-  printf '%s' "$out" | jq -e '.systemMessage | test("no watcher running")' >/dev/null \
-    || fail "past grace with no watcher must print one systemMessage, got: $out"
-  printf '%s' "$out" | jq -e 'has("hookSpecificOutput") | not' >/dev/null \
-    || fail "the alert must not carry a permission decision: $out"
-  [ "$(alert_count "$dir")" -eq 1 ] || fail "expected one turn-gap triage line"
-  grep -q 'rewake epoch 7 ' "$dir/home/state/.watch-triage.log" \
-    || fail "the triage line must name the rewake generation"
-
-  out=$(run_check "$dir")
-  [ -z "$out" ] || fail "a second tool call in the same turn must stay silent, got: $out"
-  [ "$(alert_count "$dir")" -eq 1 ] || fail "the same turn must log only once"
-  [ "$(protected_digest "$dir")" = "$before" ] \
-    || fail "the alert must not touch the captain inbox or the wake queue"
-  pass "fm-turn-gap-check: fires once past grace with no watcher and leaves inbox and queue untouched"
+test_rewake_stop_and_external_log() {
+  local dir log
+  dir=$(make_case rewake)
+  log="$dir/operator stop.log"
+  printf 'existing operator entry\n' > "$log"
+  record_rewake "$dir"
+  [ -z "$(run_hook "$dir" PreToolUse FM_TEST_NOW="$(( $(date +%s) - 100 ))")" ] \
+    || fail "the rewake turn is within grace at its first tool call"
+  printf 'epoch=8 owner_pid=1 outcome=arming updated_at=%s\n' "$(date +%s)" > "$dir/home/state/.claude-autoarm-epoch"
+  assert_notice "$(run_hook "$dir" Stop FM_TURN_GAP_LOG="$log")"
+  [ "$(wc -l < "$log")" -eq 2 ] && [ "$(head -n 1 "$log")" = "existing operator entry" ] \
+    || fail "the configured stop log must append after the operator's existing entry"
+  assert_absent "$dir/home/state/turn-gap.log" "the override must select the external log"
+  assert_absent "$dir/home/state/.watch-triage.log" "the watcher debug log must not receive turn-gap events"
+  pass "the rewake start survives auto-arm ledger rotation and Stop appends to the configured log"
 }
 
-test_stop_ends_turn_and_next_generation_alerts_again() {
-  local dir out
-  dir=$(make_case stop-rearm)
-  record_rewake "$dir" 7 120
-  out=$(run_check "$dir")
-  [ -n "$out" ] || fail "setup: the first long turn must alert"
-  run_stop "$dir" >/dev/null
-  assert_absent "$dir/home/state/.claude-turn-gap-alerted" "Stop must clear the once-per-turn marker"
-  out=$(run_check "$dir")
-  [ -z "$out" ] || fail "after Stop the old rewake must not alert again, got: $out"
-
-  # The next rewake follows that Stop; backdate the Stop so the new turn is
-  # already past grace.
-  fm_touch_epoch $(( $(date +%s) - 100 )) "$dir/home/state/.claude-turn-ended"
-  record_rewake "$dir" 8 90
-  out=$(run_check "$dir")
-  [ -n "$out" ] || fail "a later rewake turn past grace must alert again"
-  [ "$(alert_count "$dir")" -eq 2 ] || fail "expected one triage line per long turn"
-  pass "fm-turn-gap-check: Stop ends the turn, and the next long rewake turn alerts again"
-}
-
-test_live_watcher_or_fresh_turn_stays_silent() {
-  local dir out wpid
-  dir=$(make_case live-watcher)
-  record_rewake "$dir" 7 120
-  start_sleeper
-  wpid=$SLEEPER
-  record_watcher_lock "$dir" "$wpid"
-  out=$(run_check "$dir")
-  [ -z "$out" ] || fail "a live identity-matched watcher holding the lock must stay silent, got: $out"
-
-  kill "$wpid" 2>/dev/null || true
-  wait "$wpid" 2>/dev/null || true
-  out=$(run_check "$dir")
-  [ -n "$out" ] || fail "a lock left by a dead watcher is no watcher and must alert"
-
-  dir=$(make_case within-grace)
-  record_rewake "$dir" 7 20
-  out=$(run_check "$dir")
-  [ -z "$out" ] || fail "a turn inside grace must stay silent, got: $out"
-
-  dir=$(make_case new-cycle)
-  record_rewake "$dir" 7 120
+test_current_supervision() {
+  local dir lock pid script gate attempt other_home
+  dir=$(make_case watcher)
+  start_turn "$dir" 120
+  lock="$dir/home/state/.watch.lock"
+  sleep 300 &
+  pid=$!
+  PIDS+=("$pid")
+  record_live_lock "$lock" "$pid"
+  printf '%s\n' "$dir/home" > "$lock/fm-home"
+  printf '%s\n' "$ROOT/bin/fm-watch.sh" > "$lock/watcher-path"
+  [ -z "$(run_hook "$dir" PreToolUse)" ] || fail "an identity-matched live lock holder must suppress the alert"
+  kill "$pid" && wait "$pid" 2>/dev/null
+  PIDS=()
   touch "$dir/home/state/.last-watcher-beat"
-  out=$(run_check "$dir")
-  [ -z "$out" ] || fail "a watcher beacon newer than the rewake means monitoring resumed, got: $out"
-  [ "$(alert_count "$dir")" -eq 0 ] || fail "silent cases must not log"
-  pass "fm-turn-gap-check: a live watcher, a turn inside grace, or a newer beacon stays silent"
+
+  script="$TMP_ROOT/watch fixture/bin/fm-watch.sh"
+  gate="$TMP_ROOT/watcher-gate"
+  mkdir -p "${script%/*}"
+  mkfifo "$gate"
+  cat > "$script" <<'SH'
+#!/usr/bin/env bash
+exec 3<>"$WATCHER_GATE"
+: > "$WATCHER_READY"
+read -r unused <&3
+SH
+  chmod +x "$script"
+  env -u FM_STATE_OVERRIDE FM_HOME="$dir/home" WATCHER_GATE="$gate" WATCHER_READY="$gate.ready" "$script" &
+  pid=$!
+  PIDS+=("$pid")
+  for attempt in 1 2 3 4 5 6 7 8 9 10; do
+    [ ! -f "$gate.ready" ] || break
+    sleep 0.1
+  done
+  [ -f "$gate.ready" ] || fail "the watcher process must be running before it acquires a lock"
+  [ -z "$(run_hook "$dir" PreToolUse)" ] || fail "a running same-home watcher must suppress the alert before lock acquisition"
+  [ -z "$(run_hook "$dir" PreToolUse FM_STATE_OVERRIDE="$dir/home/state")" ] \
+    || fail "an explicit override to the same state must still see the running watcher"
+  other_home=$(make_case other-home)
+  start_turn "$other_home" 120
+  assert_notice "$(run_hook "$other_home" Stop)"
+  kill "$pid" && wait "$pid" 2>/dev/null
+  PIDS=()
+  assert_notice "$(run_hook "$dir" PreToolUse)"
+  pass "live lock and process checks suppress alerts only for the supervised home"
 }
 
-test_out_of_scope_homes_stay_silent() {
-  local dir out
-  dir=$(make_case arming)
-  printf 'epoch=7 owner_pid=1 outcome=arming updated_at=1\nid\n' > "$dir/home/state/.claude-autoarm-epoch"
-  out=$(run_check "$dir")
-  [ -z "$out" ] || fail "an arming ledger means a watcher cycle is in progress, got: $out"
+test_away_daemon() {
+  local dir pid
+  dir=$(make_case away)
+  start_turn "$dir" 120
+  touch "$dir/home/state/.afk"
+  sleep 300 &
+  pid=$!
+  PIDS+=("$pid")
+  record_live_lock "$dir/home/state/.supervise-daemon.lock" "$pid"
+  [ -z "$(run_hook "$dir" PreToolUse)" ] || fail "a live away daemon owns supervision"
+  kill "$pid" && wait "$pid" 2>/dev/null
+  PIDS=()
+  assert_notice "$(run_hook "$dir" Stop)"
+  pass "an away marker with a dead daemon still permits the Stop notice"
+}
 
-  dir=$(make_case afk)
-  record_rewake "$dir" 7 120
-  : > "$dir/home/state/.afk"
-  out=$(run_check "$dir")
-  [ -z "$out" ] || fail "away mode owns supervision and must stay silent, got: $out"
-
-  dir=$(make_case idle)
-  record_rewake "$dir" 7 120
-  rm -f "$dir/home/state/task.meta" "$dir/home/state/.wake-queue" "$dir/home/state/inbox/1-note.md"
-  out=$(run_check "$dir")
-  [ -z "$out" ] || fail "a home that no longer needs supervision must stay silent, got: $out"
-
-  dir=$(make_case other-session)
-  record_rewake "$dir" 7 120
-  start_sleeper
-  printf '%s\n' "$SLEEPER" > "$dir/home/state/.lock"
-  out=$(run_check "$dir")
-  [ -z "$out" ] || fail "a rewake bound to another session must stay silent, got: $out"
-
-  dir=$(make_case cursor-host)
-  record_rewake "$dir" 7 120
-  out=$(printf '%s' '{"cursor_version":"1.0","hook_event_name":"preToolUse"}' \
-    | env -u FM_STATE_OVERRIDE FM_ROOT_OVERRIDE="$dir/root" FM_HOME="$dir/home" FM_TURN_GAP_GRACE=60 "$CHECK")
-  [ -z "$out" ] || fail "a foreign host duplicate must stay silent, got: $out"
-  pass "fm-turn-gap-check: arming, away, idle, foreign-session, and foreign-host cases stay silent"
+test_only_owner_changes_turn() {
+  local dir event out
+  dir=$(make_case owned)
+  start_turn "$dir" 120
+  for event in UserPromptSubmit PreToolUse Stop; do
+    out=$(bash -c '"$@"; rc=$?; exit "$rc"' _ "$TMP_ROOT/claude" "$0" --guest "$TMP_ROOT" "$dir" "$event")
+    [ -z "$out" ] || fail "the non-owner's $event must be silent"
+  done
+  assert_absent "$dir/home/state/.claude-turn-ended" "the non-owner's Stop must not retire the turn"
+  assert_absent "$dir/home/state/turn-gap.log" "the non-owner must not log"
+  [ -z "$(HOOK_PAYLOAD='{"cursor_version":"1.0","hook_event_name":"preToolUse"}' run_hook "$dir" PreToolUse)" ] \
+    || fail "the Cursor compatibility hook must stay silent"
+  assert_notice "$(run_hook "$dir" PreToolUse)"
+  pass "the current lock owner alone may record, report, and retire a turn"
 }
 
 command -v jq >/dev/null 2>&1 || fail "test host must provide jq"
-start_sleeper
-SESSION_PID=$SLEEPER
-test_fires_once_past_grace_without_watcher
-test_stop_ends_turn_and_next_generation_alerts_again
-test_live_watcher_or_fresh_turn_stays_silent
-test_out_of_scope_homes_stay_silent
-stop_sleepers
+test_prompt_turns
+test_rewake_stop_and_external_log
+test_current_supervision
+test_away_daemon
+test_only_owner_changes_turn

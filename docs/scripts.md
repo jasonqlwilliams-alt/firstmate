@@ -56,7 +56,7 @@ Ask the worker to reissue the question with an unreserved key so it can enter `O
 | `fm-session-lock-lib.sh` | Shared launch binding, session ownership verification, and legacy harness ancestry |
 | [fm-session-lock-record-lib.sh](../bin/fm-session-lock-record-lib.sh) | Shared session-lock record, process liveness proof, and owner publication |
 | `fm-claude-stop-autoarm.sh` | Claude Stop `asyncRewake` hook owning watcher continuity with demand-gated six-hour renewal and single-flight exit-2 rewake (docs/watcher-continuity.md) |
-| `fm-turn-gap-check.sh`   | Claude PreToolUse and Stop hook that logs and shows one notify-only notice when a rewake turn runs past grace with no watcher (docs/watcher-continuity.md) |
+| `fm-turn-gap-check.sh`   | Claude primary turn-start, tool-use, and Stop hook for the notify-only watcher-gap alert (docs/watcher-continuity.md) |
 | `fm-turnend-guard.sh`    | Shared primary turn-end guard predicate so no turn ends blind (docs/turnend-guard.md) |
 | `fm-turnend-guard-grok.sh` | Grok Stop-hook adapter for the primary turn-end guard                              |
 | `fm-kimi-turnend-hook.sh` | Surgically install or remove Kimi's guarded global crew turn-end hook                |

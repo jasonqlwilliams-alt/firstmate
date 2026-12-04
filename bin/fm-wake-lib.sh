@@ -152,24 +152,6 @@ fm_path_age() {
   echo $(( $(date +%s) - m ))
 }
 
-# fm_triage_log_append <log> <line> [max-bytes]
-# The one bounded, best-effort writer of state/.watch-triage.log lines: the
-# watcher's absorbed-wake triage (bin/fm-push-transition-lib.sh triage_log) and
-# the Claude primary's mid-turn watcher-gap alert (bin/fm-turn-gap-check.sh).
-# Past max-bytes (default 262144) it keeps the newest 2000 lines.
-fm_triage_log_append() {
-  local log=$1 line=$2 max=${3:-262144} sz
-  case "$max" in ''|*[!0-9]*|0) max=262144 ;; esac
-  printf '[%s] %s\n' "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$line" >> "$log" 2>/dev/null || return 0
-  sz=$(wc -c < "$log" 2>/dev/null | tr -d '[:space:]')
-  case "$sz" in ''|*[!0-9]*) return 0 ;; esac
-  if [ "$sz" -ge "$max" ]; then
-    tail -n 2000 "$log" > "$log.tmp" 2>/dev/null && mv -f "$log.tmp" "$log" 2>/dev/null
-    rm -f "$log.tmp" 2>/dev/null || true
-  fi
-  return 0
-}
-
 # fm_poll_derived_grace [poll-seconds]
 # Default guard-grace derivation: max(300, poll + 60).
 # Defaults to $FM_POLL (fm-watch.sh's own poll env var) when no argument is
