@@ -1157,19 +1157,17 @@ PR_URL=$(grep '^pr=' "$META" | tail -1 | cut -d= -f2- || true)
 teardown_resolve_task_tmp() {
   local status=0
   fm_task_tmp_private_root "$@" || status=$?
-  if [ "$status" -eq 2 ]; then
+  if [ "$status" -eq 2 ] || [ "$status" -eq 3 ]; then
     printf 'REFUSED: cannot inspect task temporary directory %s for %s; retaining the task record.\n' "$1" "$2" >&2
+    return 2
   fi
   return "$status"
 }
 
 TASK_TMP_RECORD=$(fm_meta_get "$META" tasktmp)
 TASK_TMP_IDENTITY=
-if task_tmp=$(teardown_resolve_task_tmp "$TASK_TMP_RECORD" "$ID"); then
-  TASK_TMP_IDENTITY=$(fm_task_tmp_identity "$task_tmp") || {
-    printf 'REFUSED: cannot identify task temporary directory %s for %s; retaining the task record.\n' "$task_tmp" "$ID" >&2
-    exit 1
-  }
+if task_tmp_resolution=$(teardown_resolve_task_tmp "$TASK_TMP_RECORD" "$ID"); then
+  TASK_TMP_IDENTITY=${task_tmp_resolution%%$'\n'*}
 elif [ "$?" -eq 2 ]; then
   exit 1
 fi
@@ -2400,8 +2398,11 @@ require_treehouse_return_caller_outside() {  # <copy>
 }
 
 teardown_task_tmp_root() {
+  local resolution
   [ -n "$TASK_TMP_IDENTITY" ] || return 1
-  teardown_resolve_task_tmp "$TASK_TMP_RECORD" "$ID" "$TASK_TMP_IDENTITY"
+  resolution=$(teardown_resolve_task_tmp "$TASK_TMP_RECORD" "$ID") || return "$?"
+  [ "${resolution%%$'\n'*}" = "$TASK_TMP_IDENTITY" ] || return 1
+  printf '%s\n' "${resolution#*$'\n'}"
 }
 
 task_pids_under_roots() {  # <scanner> <worktree>
@@ -3555,7 +3556,7 @@ preflight_firstmate_home_herdr_children() {  # <home>
 
 cleanup_firstmate_home_children() {
   local home=$1 sub_state child_meta child_id child_t child_wt child_proj child_kind child_home child_backend child_orca_worktree_id child_return_rc child_busy_gen child_owner_rc child_treehouse
-  local child_tmp
+  local child_tmp_resolution
   sub_state="$home/state"
   [ -d "$sub_state" ] || return 0
   for child_meta in "$sub_state"/*.meta; do
@@ -3669,8 +3670,8 @@ cleanup_firstmate_home_children() {
     fi
     retire_busy_state "$sub_state" "$child_id" "$child_busy_gen" || return 1
     status_retire_presentation_task "$sub_state" "$child_id" || return 1
-    if child_tmp=$(teardown_resolve_task_tmp "$(fm_meta_get "$child_meta" tasktmp)" "$child_id"); then
-      rm -rf -- "$child_tmp" || return 1
+    if child_tmp_resolution=$(teardown_resolve_task_tmp "$(fm_meta_get "$child_meta" tasktmp)" "$child_id"); then
+      rm -rf -- "${child_tmp_resolution#*$'\n'}" || return 1
     elif [ "$?" -eq 2 ]; then
       return 1
     fi

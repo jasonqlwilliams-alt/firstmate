@@ -557,6 +557,36 @@ test_relaunch_uses_physical_path_for_nested_tmp_alias() {
   pass "fm-control relaunch: a nested /tmp alias uses the checked physical directory"
 }
 
+test_relaunch_does_not_touch_legacy_root_repointed_during_lookup() {
+  local dir id legacy recorded out rc task_tmp
+  legacy=$(mktemp -d /tmp/fm-rl-lookup-XXXXXX) || fail "could not allocate a shared legacy root"
+  FM_TEST_CLEANUP_DIRS+=("$legacy")
+  id=${legacy#/tmp/fm-}
+  dir=$(new_case repointed-during-lookup "$id")
+  add_ship_task "$dir" "$id" claude
+  mkdir -p "$dir/private/fm-$id"
+  ln -s "$dir/private" "$dir/tmp-link"
+  recorded="$dir/tmp-link/fm-$id"
+  printf 'tasktmp=%s/\n' "$recorded" >> "$dir/home/state/$id.meta"
+  cat > "$dir/repoint-on-cd" <<'SH'
+cd() {
+  if [ "${1:-}" = -P ] && [ "${3:-}" = "$REPOINT_TASK_TMP" ] && [ ! "$REPOINT_TASK_TMP" -ef "$LEGACY_TASK_TMP" ]; then
+    rm "${REPOINT_TASK_TMP%/*}" && ln -s /tmp "${REPOINT_TASK_TMP%/*}" || return 1
+  fi
+  builtin cd "$@"
+}
+SH
+  out=$(BASH_ENV="$dir/repoint-on-cd" REPOINT_TASK_TMP="$recorded" LEGACY_TASK_TMP="$legacy" \
+    run_control "$dir" "$id" relaunch --note "continue after temp root recovery"); rc=$?
+  [ "$recorded" -ef "$legacy" ] || fail "the lookup fixture did not repoint the alias"
+  assert_absent "$legacy/gotmp" "relaunch wrote beneath the shared legacy root during lookup"
+  expect_code 0 "$rc" "relaunch should allocate a fresh root after resolving a shared root: $out"
+  task_tmp=$(meta_field "$dir" "$id" tasktmp)
+  [ -n "$task_tmp" ] && [ "$task_tmp/gotmp" -ef "$(cat "$dir/fake/gotmpdir")" ] \
+    || fail "the replacement pane did not receive the new Go temp directory"
+  pass "fm-control relaunch: a lookup-time alias change leaves the shared root untouched"
+}
+
 test_relaunch_does_not_reuse_legacy_root_by_another_spelling() {
   local dir id legacy variant recorded out rc task_tmp
   for variant in doubled-slash dot-segment trailing-dot linked-parent relative; do
@@ -3475,6 +3505,7 @@ test_same_harness_relaunch_keeps_identity_and_reuses_the_endpoint
 test_relaunch_replaces_stale_task_temp_roots
 test_relaunch_keeps_task_temp_metadata_single_line
 test_relaunch_refuses_repointed_task_temp_alias
+test_relaunch_does_not_touch_legacy_root_repointed_during_lookup
 test_relaunch_uses_physical_path_for_nested_tmp_alias
 test_relaunch_does_not_reuse_legacy_root_by_another_spelling
 test_relaunch_from_linked_home_preserves_recorded_worktree

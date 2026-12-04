@@ -361,17 +361,17 @@ fm_meta_get() {  # <meta-file> <key>
 }
 
 # fm_task_tmp_private_root: the single ownership check for a task's recorded
-# private temp root (meta tasktmp=). Prints the root's physical path when the
-# recorded value names a directory this task may reuse or remove.
-# Returns 1 when ineligible or 2 when inspection fails.
+# private temp root (meta tasktmp=). Prints its device:inode and physical path
+# on separate lines when the directory is eligible for reuse or removal.
+# Returns 1 when ineligible, 2 on lookup failure, or 3 on identity-read failure.
 # Doubled slashes, `.` segments and a trailing slash are dropped before the final
 # component is checked for a symlink, and the legacy shared root /tmp/fm-<id>
 # is recognised by device and inode however it is spelled, including through
 # `..` segments or a symlinked parent. A relative value is refused because it
 # depends on the reader's working directory, as is a final `..` component.
 # Callers use the printed physical path for filesystem checks and operations.
-fm_task_tmp_private_root() {  # <recorded-tasktmp> <task-id> [<expected-identity>]
-  local recorded=$1 id=$2 expected=${3:-} part normalized='' physical identity
+fm_task_tmp_private_root() (  # <recorded-tasktmp> <task-id>
+  local recorded=$1 legacy="/tmp/fm-$2" part normalized='' physical
   local -a parts=()
   case "$recorded" in /*) ;; *) return 1 ;; esac
   IFS=/ read -r -a parts <<< "$recorded" || true
@@ -390,24 +390,24 @@ fm_task_tmp_private_root() {  # <recorded-tasktmp> <task-id> [<expected-identity
     return 2
   fi
   [ -O "$normalized" ] || return 1
-  [ ! "$normalized" -ef "/tmp/fm-$id" ] || return 1
-  physical=$(CDPATH='' cd -P -- "$normalized" 2>/dev/null && pwd -P && printf '.') || return 2
+  [ ! "$normalized" -ef "$legacy" ] || return 1
+  CDPATH='' cd -P -- "$normalized" 2>/dev/null || return 2
+  physical=$(pwd -P && printf '.') || return 2
   physical=${physical%$'\n.'}
   case "$physical" in ''|/|*$'\n'*) return 1 ;; esac
-  [ "$recorded" -ef "$physical" ] || return 1
-  if [ -n "$expected" ]; then
-    identity=$(fm_task_tmp_identity "$physical") || return 2
-    [ "$identity" = "$expected" ] || return 1
-  fi
-  printf '%s\n' "$physical"
-}
-
-fm_task_tmp_identity() {
-  case "${OSTYPE:-}" in
-    darwin*) /usr/bin/stat -f '%d:%i' "$1" 2>/dev/null ;;
-    *) stat -c '%d:%i' "$1" 2>/dev/null ;;
-  esac
-}
+  perl -e '
+    my ($normalized, $recorded, $physical, $legacy) = @ARGV;
+    my @root = stat ".";
+    exit 3 unless @root;
+    exit 1 unless $root[4] == $>;
+    my $same_root = sub { @_ && $_[0] == $root[0] && $_[1] == $root[1] };
+    exit 1 if $same_root->(stat $legacy);
+    exit 1 unless $same_root->(lstat $normalized)
+               && $same_root->(stat $recorded)
+               && $same_root->(lstat $physical);
+    print "$root[0]:$root[1]\n$physical\n";
+  ' -- "$normalized" "$recorded" "$physical" "$legacy"
+)
 
 # fm_backend_of_meta: the backend recorded in <meta-file>, defaulting to
 # `tmux` when the field is absent - the P1 compatibility contract.

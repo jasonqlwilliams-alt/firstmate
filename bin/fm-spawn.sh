@@ -1019,7 +1019,7 @@ SPAWN_META_PUBLISH_STARTED=0
 SPAWN_ENDPOINT_ABORT_CLEANUP=0
 TASK_TMP=
 TASK_TMP_RECORD=
-TASK_TMP_IDENTITY=
+TASK_TMP_RESOLUTION=
 SPAWN_TASK_TMP_CREATED=0
 SPAWN_TASK_TMP_HANDED_OFF=0
 SPAWN_FRESH_COMMIT_PENDING=0
@@ -1108,8 +1108,7 @@ spawn_task_tmp_is_current() {
   if [ "$SPAWN_TASK_TMP_CREATED" = 1 ]; then
     return 0
   fi
-  [ -n "$TASK_TMP_IDENTITY" ] &&
-    [ "$(fm_task_tmp_private_root "$TASK_TMP_RECORD" "$ID" "$TASK_TMP_IDENTITY")" = "$TASK_TMP" ]
+  [ "$(fm_task_tmp_private_root "$TASK_TMP_RECORD" "$ID")" = "$TASK_TMP_RESOLUTION" ]
 }
 
 spawn_publish_task_meta() {
@@ -4130,8 +4129,14 @@ if [ "$RELAUNCH" -eq 1 ] || {
     && [ -z "$(fm_meta_get "$task_tmp_meta" remote_host)" ]
 }; then
   recorded_task_tmp=$(fm_meta_get "$task_tmp_meta" tasktmp)
-  if TASK_TMP=$(fm_task_tmp_private_root "$recorded_task_tmp" "$ID"); then
+  if TASK_TMP_RESOLUTION=$(fm_task_tmp_private_root "$recorded_task_tmp" "$ID"); then
+    TASK_TMP=${TASK_TMP_RESOLUTION#*$'\n'}
     TASK_TMP_RECORD=$recorded_task_tmp
+  elif [ "$?" -eq 3 ]; then
+    if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" = secondmate ]; then
+      SPAWN_ENDPOINT_ABORT_CLEANUP=1
+    fi
+    exit 1
   fi
 fi
 if [ -z "$TASK_TMP" ]; then
@@ -4141,13 +4146,6 @@ if [ -z "$TASK_TMP" ]; then
   }
   TASK_TMP_RECORD=$TASK_TMP
   SPAWN_TASK_TMP_CREATED=1
-else
-  TASK_TMP_IDENTITY=$(fm_task_tmp_identity "$TASK_TMP") || {
-    if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" = secondmate ]; then
-      SPAWN_ENDPOINT_ABORT_CLEANUP=1
-    fi
-    exit 1
-  }
 fi
 mkdir -p "$TASK_TMP/gotmp"
 
