@@ -1,0 +1,30 @@
+$ fm-remote-file.sh put state/handoff/sample.outbox.md 1024 74 f2913a8e015e27f96d068448c15010b382577ca8e858dc1ab3f3ae726989df9a 1 → exit 0
+stored: state/handoff/sample.outbox.md bytes=74
+$ fm-backlog-receive.sh state/handoff/sample.outbox.md 74 f2913a8e015e27f96d068448c15010b382577ca8e858dc1ab3f3ae726989df9a 1 → exit 1
+error: "backlog lock looks stale: <receiver-home>/data/backlog.md.lock"
+code: LOCKED
+help[1]: "If no tasks-axi process is running, remove <receiver-home>/data/backlog.md.lock and retry"
+error: atomic backlog receipt failed; delivered outbox is preserved for retry
+Disk while guarded: original lock and full outbox preserved. Task absent.
+$ fm-backlog-receive.sh state/handoff/sample.outbox.md 74 f2913a8e015e27f96d068448c15010b382577ca8e858dc1ab3f3ae726989df9a 1 → exit 0
+received: sample moved=1 already=0
+$ tasks-axi show sample --full
+task:
+  id: sample
+  title: Recover a delivered item
+  state: queued
+  blocked: no
+  blocked_by: none
+  held: no
+  hold_reason: "-"
+  hold_kind: "-"
+  hold_until: "-"
+  kind: task
+  repo: "-"
+  priority: "-"
+  created: "-"
+  closed: "-"
+  deps: none
+  links: none
+  body: ""
+Disk after receipt: canonical lock and delivered outbox cleared.

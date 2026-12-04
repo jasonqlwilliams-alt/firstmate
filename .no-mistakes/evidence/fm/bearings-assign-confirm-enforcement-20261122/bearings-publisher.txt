@@ -1,0 +1,136 @@
+
+=== exact-confirmation-and-capture-settlement ===
+supervisor UID 1 preview -> {"error": "assignment routing is unavailable for this surface and owner", "ok": false}
+supervisor UID 1 preview -> {"ok": true, "outcome": "awaiting-confirmation", "request": "7c8a4f867c4663b093620dbcf6336124ebe8557a3446fbd71bc00043a43288b8"}
+host preview: 'Could you help with the start conditions for Deploy (deploy)?\n\n- Gather prerequisites (prep)\n\nPlease return evidence or recommendations to Firstmate.\n\nOwner: owner\nBearings request: lavish-fixture / 1 / 1'
+supervisor UID 1 record-human-decision -> {"error": "invalid supervisor operation or fields", "ok": false}
+supervisor UID 1 publish -> {"error": "invalid supervisor operation or fields", "ok": false}
+supervisor UID 3 publish -> {"error": "the supervisor connection has the wrong principal", "ok": false}
+supervisor UID 1 publish -> {"error": "the exact draft has no trusted confirmation", "ok": false}
+mismatched host draft digest -> the displayed draft is no longer awaiting this decision
+supervisor UID 1 handled -> {"error": "assignment capture still lacks protected outcomes", "ok": false}
+protected host ingress confirm -> confirmed
+supervisor UID 1 publish -> {"message": "Published to Packet Router", "ok": true, "outcome": "published", "receipt": {"destination": ["<disposable-owner>/router/inbox/new", 2096, 8037488], "draft_digest": "7c8a4f867c4663b093620dbcf6336124ebe8557a3446fbd71bc00043a43288b8", "packet_digest": "03886ee2a12f1aeae8587ad681538edcf1e2b29a1bf5f8899aeedf52bab0288c", "packet_id": "pkt-bearings-7c8a4f867c4663b093620dbcf6336124ebe8557a3446fbd71bc00043a43288b8", "request": "7c8a4f867c4663b093620dbcf6336124ebe8557a3446fbd71bc00043a43288b8"}, "request": "7c8a4f867c4663b093620dbcf6336124ebe8557a3446fbd71bc00043a43288b8"}
+disk: pkt-bearings-7c8a4f867c4663b093620dbcf6336124ebe8557a3446fbd71bc00043a43288b8.md SHA-256 03886ee2a12f1aeae8587ad681538edcf1e2b29a1bf5f8899aeedf52bab0288c
+supervisor UID 1 publish -> {"message": "Published to Packet Router", "ok": true, "outcome": "published", "receipt": {"destination": ["<disposable-owner>/router/inbox/new", 2096, 8037488], "draft_digest": "7c8a4f867c4663b093620dbcf6336124ebe8557a3446fbd71bc00043a43288b8", "packet_digest": "03886ee2a12f1aeae8587ad681538edcf1e2b29a1bf5f8899aeedf52bab0288c", "packet_id": "pkt-bearings-7c8a4f867c4663b093620dbcf6336124ebe8557a3446fbd71bc00043a43288b8", "request": "7c8a4f867c4663b093620dbcf6336124ebe8557a3446fbd71bc00043a43288b8"}, "request": "7c8a4f867c4663b093620dbcf6336124ebe8557a3446fbd71bc00043a43288b8"}
+supervisor UID 1 handled -> {"error": "assignment capture still lacks protected outcomes", "ok": false}
+supervisor UID 1 preview -> {"ok": true, "outcome": "awaiting-confirmation", "request": "ee20f2275e745c333c3d9bc89d5f1d59f9f8d9ea417302ebe1ef37d57da1151d"}
+protected host ingress decline -> declined
+supervisor UID 1 handled -> {"marker": "handled", "message": "Board feedback acknowledged", "ok": true}
+supervisor UID 1 is-handled -> {"marker": "already-handled", "ok": true}
+supervisor UID 1 handled -> {"marker": "already-handled", "message": "Board feedback acknowledged", "ok": true}
+disk: handled marker contains capture digest ea190beece2fabdb7d4cb10fdf53164bcc9daf49285527fd3edc92379e92e32f
+
+=== owner-backlog-eligibility ===
+supervisor UID 1 preview -> {"ok": true, "outcome": "awaiting-confirmation", "request": "702af405e472f1b0c73f1f85fb9b8fca57da9d0a31978cddf4ea2a0d35da5693"}
+protected host ingress confirm -> confirmed
+supervisor UID 1 publish -> {"error": "owner has no write barrier", "ok": false}
+real tasks-axi show deploy: task:
+  id: deploy
+  title: Deploy
+  state: in_flight
+  blocked: yes
+  blocked_by: prep
+  held: no
+  hold_reason: "-"
+  hold_kind: "-"
+  hold_until: "-"
+  kind: task
+  repo: "-"
+  priority: "-"
+  created: 2026-12-04
+  closed: "-"
+  deps: "blocked-by:prep"
+  links: none
+  body: ""
+help[2]:
+  - Run `tasks-axi unblock deploy --by <other> --backend=markdown --file=<disposable-owner>/owner/data/backlog.md` to clear a blocker
+  - Run `tasks-axi start deploy --backend=markdown --file=<disposable-owner>/owner/data/backlog.md` to move it to in flight
+real tasks-axi start deploy: {
+  "ok": true,
+  "action": "start",
+  "task": {
+    "id": "deploy",
+    "title": "Deploy",
+    "state": "in_flight",
+    "kind": null,
+    "repo": null,
+    "priority": null,
+    "created": "2026-12-04",
+    "closed": null,
+    "deps": [
+      {
+        "type": "blocked-by",
+        "id": "prep"
+      }
+    ],
+    "hold": null,
+    "links": [],
+    "body": null,
+    "blocked": true,
+    "blocked_by": [
+      "prep"
+    ],
+    "held": false
+  }
+}
+supervisor UID 1 publish -> {"ok": true, "outcome": "stale", "reason": "The exact task is no longer queued.", "request": "702af405e472f1b0c73f1f85fb9b8fca57da9d0a31978cddf4ea2a0d35da5693"}
+supervisor UID 1 handled -> {"marker": "handled", "message": "Board feedback acknowledged", "ok": true}
+supervisor UID 1 is-handled -> {"marker": "already-handled", "ok": true}
+supervisor UID 1 handled -> {"marker": "already-handled", "message": "Board feedback acknowledged", "ok": true}
+disk: handled marker contains capture digest 8ea4acfed9c71c6184cf2d8101dcd51584a6d801d144a6c68bc4cbb612a4d951
+
+=== publisher-writer-barrier ===
+supervisor UID 1 preview -> {"ok": true, "outcome": "awaiting-confirmation", "request": "c122d63204ab0bf39ac472342933c6b4a0e37c8118993bd5ff4a38d97456eecf"}
+protected host ingress confirm -> confirmed
+real tasks-axi start during publication: error: backlog is locked by another tasks-axi process
+code: LOCKED
+help[1]: Wait a moment and retry 
+protected publish -> published Published to Packet Router
+disk: pkt-bearings-c122d63204ab0bf39ac472342933c6b4a0e37c8118993bd5ff4a38d97456eecf.md SHA-256 e629eaad00f67ab3637b8c2d86a9bbc6b490ed99d0008d348a402635b865f191
+real tasks-axi start after install: {
+  "ok": true,
+  "action": "start",
+  "task": {
+    "id": "deploy",
+    "title": "Deploy",
+    "state": "in_flight",
+    "kind": null,
+    "repo": null,
+    "priority": null,
+    "created": "2026-12-04",
+    "closed": null,
+    "deps": [
+      {
+        "type": "blocked-by",
+        "id": "prep"
+      }
+    ],
+    "hold": null,
+    "links": [],
+    "body": null,
+    "blocked": true,
+    "blocked_by": [
+      "prep"
+    ],
+    "held": false
+  }
+}
+
+=== recovery-after-crash-visible ===
+supervisor UID 1 preview -> {"ok": true, "outcome": "awaiting-confirmation", "request": "6626ee62a3247adcdd964fec6de7e0275618a6e02709faa3f1697b3b056e3b02"}
+protected host ingress confirm -> confirmed
+publisher killed after real atomic install; installed filename: pkt-bearings-6626ee62a3247adcdd964fec6de7e0275618a6e02709faa3f1697b3b056e3b02.md
+supervisor UID 1 publish -> {"message": "Published to Packet Router", "ok": true, "outcome": "published", "receipt": {"destination": ["<disposable-owner>/router/inbox/new", 2096, 8038868], "draft_digest": "6626ee62a3247adcdd964fec6de7e0275618a6e02709faa3f1697b3b056e3b02", "packet_digest": "7652cf960df19c912081739d5594c712e1d0efacfdda62a2d27d43b271ee9121", "packet_id": "pkt-bearings-6626ee62a3247adcdd964fec6de7e0275618a6e02709faa3f1697b3b056e3b02", "request": "6626ee62a3247adcdd964fec6de7e0275618a6e02709faa3f1697b3b056e3b02"}, "request": "6626ee62a3247adcdd964fec6de7e0275618a6e02709faa3f1697b3b056e3b02"}
+disk: pkt-bearings-6626ee62a3247adcdd964fec6de7e0275618a6e02709faa3f1697b3b056e3b02.md SHA-256 7652cf960df19c912081739d5594c712e1d0efacfdda62a2d27d43b271ee9121
+supervisor UID 1 handled -> {"marker": "handled", "message": "Board feedback acknowledged", "ok": true}
+supervisor UID 1 is-handled -> {"marker": "already-handled", "ok": true}
+supervisor UID 1 handled -> {"marker": "already-handled", "message": "Board feedback acknowledged", "ok": true}
+disk: handled marker contains capture digest 8ea4acfed9c71c6184cf2d8101dcd51584a6d801d144a6c68bc4cbb612a4d951
+
+=== recovery-after-crash-consumed ===
+supervisor UID 1 preview -> {"ok": true, "outcome": "awaiting-confirmation", "request": "d5bfb87a19644e52fbabe5d7aa7eab1167752013d4038096d57517ff5292302c"}
+protected host ingress confirm -> confirmed
+publisher killed after real atomic install; installed filename: pkt-bearings-d5bfb87a19644e52fbabe5d7aa7eab1167752013d4038096d57517ff5292302c.md
+supervisor UID 1 publish -> {"ok": true, "outcome": "indeterminate", "request": "d5bfb87a19644e52fbabe5d7aa7eab1167752013d4038096d57517ff5292302c"}
+supervisor UID 1 handled -> {"error": "assignment capture still lacks protected outcomes", "ok": false}

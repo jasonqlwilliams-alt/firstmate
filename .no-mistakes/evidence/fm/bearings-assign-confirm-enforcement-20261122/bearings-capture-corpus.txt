@@ -1,0 +1,410 @@
+footerless choice | exit=0 | marker=present
+handled: review 1
+
+Send & End with only prose | exit=0 | marker=present
+handled: review 2
+
+legacy non-choice rows with an unquoted message | exit=0 | marker=present
+handled: review 3
+
+legacy unquoted message with commas | exit=0 | marker=present
+handled: review 4
+
+legacy unquoted message with commas at EOF | exit=0 | marker=present
+handled: review 5
+
+clipped legacy message ending | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/review.6.result
+
+legacy tagged message at EOF: Review "Draft, please | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/review.7.result
+
+framed legacy tagged message: Review "Draft, please | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/review.8.result
+
+legacy tagged message at EOF: Review "Draft" please | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/review.9.result
+
+framed legacy tagged message: Review "Draft" please | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/review.10.result
+
+framed tagged message with correctly encoded quotes | exit=0 | marker=present
+handled: review 11
+
+prose-only feedback with commas | exit=0 | marker=present
+handled: review 12
+
+prose-only feedback with commas at EOF | exit=0 | marker=present
+handled: review 13
+
+footerless prose with a recoverable final newline | exit=0 | marker=present
+handled: review 14
+
+prose clipped before an indented continuation | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/review.15.result
+
+framed prose-only feedback with commas | exit=0 | marker=present
+handled: review 16
+
+text-only prompt with a comma at EOF | exit=0 | marker=present
+handled: review 17
+
+text-only prompt clipped inside prose | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/review.18.result
+
+framed text-only prompt with a comma | exit=0 | marker=present
+handled: review 19
+
+text-only prompts with a quoted fragment at EOF | exit=0 | marker=present
+handled: review 20
+
+text-only prompts clipped in quoted-fragment prose | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/review.21.result
+
+framed text-only prompts with a quoted fragment | exit=0 | marker=present
+handled: review 22
+
+truncated: newline-prompts at 115 bytes
+not-autohandled: newline-prompts (left for the handler; still unacknowledged)
+framed text-only prompts with a restored newline | exit=0 | marker=present
+handled: newline-prompts 1
+
+text-only prompts with a closed quoted footer at EOF: next_step: "Review the result." | exit=0 | marker=present
+handled: review 23
+
+text-only prompts with a clipped quoted footer at EOF: next_step: "Review the result." | exit=0 | marker=present
+handled: review 24
+
+text-only prompts with a closed quoted footer at EOF: next_step: Review the result.
+dom_snapshot: "uid=1 main" | exit=0 | marker=present
+handled: review 25
+
+text-only prompts with a clipped quoted footer at EOF: next_step: Review the result.
+dom_snapshot: "uid=1 main" | exit=0 | marker=present
+handled: review 26
+
+text-only prompts clipped inside an opening quote without a tail | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/review.27.result
+
+framed text-only prompts with an unclosed quote | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/review.28.result
+
+text-only prompts with an open quote in a bare scalar at EOF | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/review.29.result
+
+framed text-only prompts with an open quote in a bare scalar | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/review.30.result
+
+text-only prompts with balanced quotes in a bare scalar at EOF | exit=0 | marker=present
+handled: review 31
+
+text-only feedback with a quoted fragment at EOF | exit=0 | marker=present
+handled: review 32
+
+text-only feedback clipped in quoted-fragment prose | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/review.33.result
+
+framed text-only feedback with a quoted fragment | exit=0 | marker=present
+handled: review 34
+
+truncated: newline-feedback at 116 bytes
+not-autohandled: newline-feedback (left for the handler; still unacknowledged)
+framed text-only feedback with a restored newline | exit=0 | marker=present
+handled: newline-feedback 1
+
+text-only feedback with a closed quoted footer at EOF: next_step: "Review the result." | exit=0 | marker=present
+handled: review 35
+
+text-only feedback with a clipped quoted footer at EOF: next_step: "Review the result." | exit=0 | marker=present
+handled: review 36
+
+text-only feedback with a closed quoted footer at EOF: next_step: Review the result.
+dom_snapshot: "uid=1 main" | exit=0 | marker=present
+handled: review 37
+
+text-only feedback with a clipped quoted footer at EOF: next_step: Review the result.
+dom_snapshot: "uid=1 main" | exit=0 | marker=present
+handled: review 38
+
+text-only feedback clipped inside an opening quote without a tail | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/review.39.result
+
+framed text-only feedback with an unclosed quote | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/review.40.result
+
+text-only feedback with an open quote in a bare scalar at EOF | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/review.41.result
+
+framed text-only feedback with an open quote in a bare scalar | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/review.42.result
+
+text-only feedback with balanced quotes in a bare scalar at EOF | exit=0 | marker=present
+handled: review 43
+
+malformed choice | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/review.44.result
+
+ambiguous legacy row | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/review.45.result
+
+empty prompt list without final newline | exit=0 | marker=present
+handled: review 46
+
+empty prompt list with a recoverable final newline | exit=0 | marker=present
+handled: review 47
+
+zero-count tabular prompts at EOF | exit=0 | marker=present
+handled: review 48
+
+clipped zero-count tabular declaration | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/review.49.result
+
+zero-count legacy tabular feedback at EOF | exit=0 | marker=present
+handled: review 50
+
+malformed zero-count legacy declaration at EOF | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/review.51.result
+
+malformed zero-count prompt columns at EOF | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/review.52.result
+
+quoted legacy annotation without final newline | exit=0 | marker=present
+handled: review 53
+
+tabular bare final field at EOF | exit=0 | marker=present
+handled: review 54
+
+tabular bare final field clipped in row | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/review.55.result
+
+tabular bare final field with an open quote at EOF | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/review.56.result
+
+tabular open quote before a restored final newline | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/review.57.result
+
+tabular open quote before a literal final newline | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/review.58.result
+
+expanded ordinary choice at bare EOF | exit=0 | marker=present
+handled: review 59
+
+expanded ordinary choice at restored EOF | exit=0 | marker=present
+handled: review 60
+
+expanded ordinary choice at literal EOF | exit=0 | marker=present
+handled: review 61
+
+expanded ordinary choice clipped in final scalar | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/review.62.result
+
+expanded bare final field with an open quote at EOF | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/review.63.result
+
+expanded open quote before a restored final newline | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/review.64.result
+
+expanded open quote before a literal final newline | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/review.65.result
+
+footerless ended-by-user response | exit=0 | marker=present
+handled: review 66
+
+clipped empty-close prefix | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/review.67.result
+
+poll error without help | exit=0 | marker=present
+handled: review 68
+
+clipped poll error prefix | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/review.69.result
+
+poll error with help | exit=0 | marker=present
+handled: review 70
+
+clipped poll error with help prefix | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/review.71.result
+
+poll error with help at EOF | exit=0 | marker=present
+handled: review 72
+
+poll error without help at EOF | exit=0 | marker=present
+handled: review 73
+
+poll error with a recoverable final newline | exit=0 | marker=present
+handled: review 74
+
+malformed poll error at EOF | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/review.75.result
+
+empty close at EOF | exit=0 | marker=present
+handled: review 76
+
+empty close with a recoverable final newline | exit=0 | marker=present
+handled: review 77
+
+empty close with quoted footer at EOF | exit=0 | marker=present
+handled: review 78
+
+framed empty close with a recoverable final newline | exit=0 | marker=present
+handled: review 79
+
+empty close with quoted footer and known clipping | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/review.80.result
+
+truncated: close-at-cap at 98 bytes
+empty close with unclosed quoted footer | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/review.81.result
+
+waiting response | exit=0 | marker=present
+handled: review 82
+
+missing-session response | exit=0 | marker=present
+handled: review 83
+
+artifact failure with live snapshot footer | exit=0 | marker=present
+handled: review 84
+
+expanded annotation with target and attachment | exit=0 | marker=present
+handled: review 85
+
+expanded mixed feedback with clipped footer | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/review.86.result
+
+footerless assignment at bare EOF | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/review.87.result
+
+footerless assignment at restored EOF | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/review.88.result
+
+footerless assignment at literal EOF | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/review.89.result
+
+expanded mixed feedback with assignment and snapshot | exit=1 | marker=absent
+fm-bearings-assignment: assignment routing is unavailable on this chat surface and owner
+{"question":"export-check","owner":"(main)","agent":"rakazo"}
+error: Bearings helper requests require protected outcomes from trusted chat before acknowledgement.
+
+tabular assignment with bare final field at EOF | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/lavish-820d47e8aeaabd67.91.result
+
+retained complete assignment row without footer | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/lavish-820d47e8aeaabd67.92.result
+
+retained assignment with quoted footer at EOF | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/lavish-820d47e8aeaabd67.93.result
+
+retained complete assignment without capability marker | exit=1 | marker=absent
+fm-bearings-assignment: assignment routing is unavailable on this chat surface and owner
+{"question":"export-check","owner":"(main)","agent":"rakazo"}
+error: Bearings helper requests require protected outcomes from trusted chat before acknowledgement.
+
+retained clipped assignment without capability marker | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/lavish-820d47e8aeaabd67.95.result
+
+retained assignment-capable board with no choices | exit=0 | marker=present
+handled: lavish-820d47e8aeaabd67 96
+
+Lineup clipped before its choice row | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/lavish-744b7a71b01163d4.97.result
+
+Lineup with a complete choice | exit=0 | marker=present
+handled: lavish-744b7a71b01163d4 98
+
+assignment row submitted from another board | exit=1 | marker=absent
+fm-bearings-assignment: assignment routing is unavailable on this chat surface and owner
+{"question":"export-check","owner":"(main)","agent":"rakazo"}
+error: Bearings helper requests require protected outcomes from trusted chat before acknowledgement.
+
+visible assignment with clipped footer on ordinary board | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/lavish-744b7a71b01163d4.100.result
+
+tabular assignment clipped inside its display label | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/lavish-744b7a71b01163d4.101.result
+
+expanded assignment clipped inside its display label | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/lavish-744b7a71b01163d4.102.result
+
+truncated: lavish-744b7a71b01163d4 at 9 bytes
+not-autohandled: lavish-744b7a71b01163d4 (left for the handler; still unacknowledged)
+active Lineup clipped before session.file | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/lavish-744b7a71b01163d4.1.result
+
+truncated: lavish-744b7a71b01163d4 at 379 bytes
+not-autohandled: lavish-744b7a71b01163d4 (left for the handler; still unacknowledged)
+complete Lineup prompt with a clipped footer during a Bearings refresh | exit=0 | marker=present
+handled: lavish-744b7a71b01163d4 2
+
+legacy Lineup clipped before session.file | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/lavish-744b7a71b01163d4.103.result
+
+fresh clipped Lineup after retirement | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/lavish-744b7a71b01163d4.1.result
+
+legacy clipped Lineup after retirement | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/lavish-744b7a71b01163d4.103.result
+
+clipped poll with mismatched registration identity | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/lavish-744b7a71b01163d4.104.result
+
+truncated: lavish-e59a6e1f48485846 at 9 bytes
+not-autohandled: lavish-e59a6e1f48485846 (left for the handler; still unacknowledged)
+namesake clipped and retired before handling | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/lavish-e59a6e1f48485846.1.result
+
+retained namesake path and historical stamp leave content uncertain | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/lavish-e59a6e1f48485846.105.result
+
+unmarked namesake with ambiguous legacy origin | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/lavish-e59a6e1f48485846.106.result
+
+not-autohandled: lavish-820d47e8aeaabd67 (left for the handler; still unacknowledged)
+Bearings board with no choice | exit=0 | marker=present
+handled: lavish-820d47e8aeaabd67 1
+
+truncated: lavish-820d47e8aeaabd67 at 250 bytes
+not-autohandled: lavish-820d47e8aeaabd67 (left for the handler; still unacknowledged)
+Bearings board with clipped assignment | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/lavish-820d47e8aeaabd67.2.result
+
+truncated: lavish-820d47e8aeaabd67 at 9 bytes
+not-autohandled: lavish-820d47e8aeaabd67 (left for the handler; still unacknowledged)
+canonical Bearings alias clipped before file | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/lavish-820d47e8aeaabd67.3.result
+
+truncated: lavish-820d47e8aeaabd67 at 437 bytes
+not-autohandled: lavish-820d47e8aeaabd67 (left for the handler; still unacknowledged)
+fully framed assignment with a restored newline | exit=1 | marker=absent
+fm-bearings-assignment: assignment routing is unavailable on this chat surface and owner
+{"question":"export-check","owner":"(main)","agent":"rakazo"}
+error: Bearings helper requests require protected outcomes from trusted chat before acknowledgement.
+
+retired source clipped before its board identity | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/lavish-820d47e8aeaabd67.107.result
+
+archived assignment after artifact cleanup | exit=1 | marker=absent
+fm-bearings-assignment: assignment routing is unavailable on this chat surface and owner
+{"question":"export-check","owner":"(main)","agent":"rakazo"}
+error: Bearings helper requests require protected outcomes from trusted chat before acknowledgement.
+
+legacy Bearings clipped in a prompt before board repoint | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/lavish-1a76951da363dccf.108.result
+
+legacy Bearings clipped before file while armed | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/lavish-1a76951da363dccf.109.result
+
+legacy clipped Bearings prompt after board repoint | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/lavish-1a76951da363dccf.108.result
+
+legacy clipped Bearings header with still-armed old registration | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/lavish-1a76951da363dccf.109.result
+
+truncated: lavish-1a76951da363dccf at 9 bytes
+not-autohandled: lavish-1a76951da363dccf (left for the handler; still unacknowledged)
+clipped poll from old unmarked registration after repoint | exit=1 | marker=absent
+incomplete Lavish prompt capture: <corpus-home>/state/procevent-inbox/lavish-1a76951da363dccf.1.result
+
+retained assignment without decoder | exit=1 | marker=absent
+error: unreadable Lavish prompt capture: <corpus-home>/state/procevent-inbox/lavish-820d47e8aeaabd67.94.result (Lavish capture decoder failed)
+
+ok - 125 Bearings acknowledgement corpus cases matched their expected outcomes

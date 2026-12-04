@@ -1,0 +1,52 @@
+$ lavish-axi <board-home>/.lavish/bearings-board.html
+session:
+  file: <board-home>/.lavish/bearings-board.html
+  url: "http://127.0.0.1:42779/session/e39b972981f110f4"
+  status: opened
+$ bin/fm-procevent-lavish.sh source-id <board-home>/.lavish/bearings-board.html
+lavish-e39b972981f110f4
+$ bin/fm-procevent-lavish.sh arm <board-home>/.lavish/bearings-board.html
+registered: lavish-e39b972981f110f4 (lavish)
+armed: lavish-e39b972981f110f4
+artifact: <board-home>/.lavish/bearings-board.html
+$ bin/fm-procevent.sh reconcile
+reconciled: published=0 started=1 stopped=0 uncertain=0 failed=0
+Browser queued sample-helper from the retained board.
+$ bin/fm-procevent-lavish.sh assignments-for-handled <board-home>/state/procevent-inbox/lavish-e39b972981f110f4.1.result
+{"question":"deploy","owner":"(main)","agent":"sample-helper"}
+fm-bearings-assignment: assignment routing is unavailable on this chat surface and owner
+{"question":"deploy","owner":"(main)","agent":"sample-helper"}
+error: Bearings helper requests require protected outcomes from trusted chat before acknowledgement.
+$ bin/fm-procevent.sh handled lavish-e39b972981f110f4 1
+exit 1 fm-bearings-assignment: assignment routing is unavailable on this chat surface and owner
+{"question":"deploy","owner":"(main)","agent":"sample-helper"}
+error: Bearings helper requests require protected outcomes from trusted chat before acknowledgement.
+fm-bearings-assignment: assignment routing is unavailable on this chat surface and owner
+$ bin/fm-bearings-assignment.py preview lavish-e39b972981f110f4 1 1
+exit 1 fm-bearings-assignment: assignment routing is unavailable on this chat surface and owner
+$ bin/fm-bearings-board.sh build <board-home>/payload.json
+board: <board-home>/.lavish/bearings-board.html
+detail: <board-home>/.lavish/bearings-detail.html
+canvas: off
+session:
+  file: <board-home>/.lavish/bearings-board.html
+  url: "http://127.0.0.1:42779/session/e39b972981f110f4"
+  status: opened
+session: live
+served: <board-home>/.lavish/bearings-board.html
+bound: lavish-e39b972981f110f4
+already-armed: lavish-e39b972981f110f4
+listening: live
+Browser after refresh: both queued cards visible; zero helper pickers or queue controls.
+$ bin/fm-procevent.sh retire lavish-e39b972981f110f4
+retired: lavish-e39b972981f110f4
+Lavish server exit { code: null, signal: 'SIGTERM' }
+
+Checking the retained capture after source retirement
+$ bin/fm-procevent.sh handled lavish-e39b972981f110f4 1 --assignments-resolved
+exit 2
+Generic process-to-event runner: supervise a registered long-polling child
+outside the agent's foreground turn and turn completed results into normalized
+durable wakes.
+no sources registered
+The pending workset still contains <board-home>/state/procevent-inbox/lavish-e39b972981f110f4.1.result after retirement. No handled marker exists.
