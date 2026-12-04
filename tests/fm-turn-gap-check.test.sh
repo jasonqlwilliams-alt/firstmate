@@ -107,6 +107,18 @@ record_autoarm() (
   fi
 )
 
+touch_fixture_subsecond() {
+  python3 - "$@" <<'PY'
+import os
+import sys
+
+seconds, fraction = map(int, sys.argv[1:3])
+timestamp = seconds * 1_000_000_000 + fraction
+for path in sys.argv[3:]:
+    os.utime(path, ns=(timestamp, timestamp))
+PY
+}
+
 record_live_lock() {
   local lock=$1 pid=$2
   mkdir -p "$lock"
@@ -231,13 +243,24 @@ test_default_grace_boundary() {
 }
 
 test_rewake_stop_and_external_log() {
-  local dir log rewake_at
+  local dir log rewake_at state
   dir=$(make_case rewake)
+  state="$dir/home/state"
   log="$dir/operator stop.log"
   printf 'existing operator entry\n' > "$log"
   chmod 640 "$log" || fail "could not set the fixture's operator-selected log mode"
   rewake_at=$(( $(date +%s) - 120 ))
   record_autoarm "$dir" rewake "$rewake_at" || fail "could not publish the rewake ledger"
+  touch "$state/.claude-turn-ended" || fail "could not record the previous turn end"
+  touch_fixture_subsecond "$rewake_at" 500000000 "$state/.claude-autoarm-epoch" || fail "could not set rewake time"
+  touch_fixture_subsecond "$rewake_at" 800000000 "$state/.claude-turn-ended" || fail "could not set later turn end"
+  assert_hook_silent "$dir" PreToolUse FM_TEST_NOW="$((rewake_at + 60))"
+  assert_absent "$state/.claude-turn-started" "a later same-second turn end must retire the rewake"
+  touch_fixture_subsecond "$rewake_at" 100000000 "$state/.claude-turn-ended" || fail "could not set earlier turn end"
+  touch_fixture_subsecond "$rewake_at" 800000000 "$state/.lock" || fail "could not set later session lock"
+  assert_hook_silent "$dir" PreToolUse FM_TEST_NOW="$((rewake_at + 60))"
+  assert_absent "$state/.claude-turn-started" "a later same-second session lock must reject the rewake"
+  touch_fixture_subsecond "$rewake_at" 100000000 "$state/.lock" || fail "could not set earlier session lock"
   assert_hook_silent "$dir" PreToolUse FM_TEST_NOW="$((rewake_at + 20))"
   assert_file_mode "$dir/home/state/.claude-turn-started" 600
   record_autoarm "$dir" arming || fail "could not rotate the ledger"
@@ -277,14 +300,18 @@ set_fixture_incarnation() {
 }
 
 test_reused_pid_starts_a_new_turn() {
-  local dir
+  local dir rewake_at state
   dir=$(make_case reused-pid)
+  state="$dir/home/state"
+  rewake_at=$(( $(date +%s) - 120 ))
   set_fixture_incarnation "$dir" 100
-  fm_touch_epoch "$(( $(date +%s) - 600 ))" "$dir/home/state/.lock.start"
-  record_autoarm "$dir" rewake || fail "could not publish the first incarnation's rewake"
+  record_autoarm "$dir" rewake "$rewake_at" || fail "could not publish the first incarnation's rewake"
+  touch_fixture_subsecond "$rewake_at" 100000000 "$state/.lock.start" || fail "could not set earlier lock proof"
+  touch_fixture_subsecond "$rewake_at" 500000000 "$state/.claude-autoarm-epoch" || fail "could not set rewake time"
   assert_hook_notice "$dir" PreToolUse FM_PROC_ROOT_OVERRIDE="$dir/proc"
 
   set_fixture_incarnation "$dir" 200
+  touch_fixture_subsecond "$rewake_at" 800000000 "$state/.lock.start" || fail "could not set later lock proof"
   assert_hook_silent "$dir" PreToolUse FM_PROC_ROOT_OVERRIDE="$dir/proc"
   start_turn "$dir" 0 FM_PROC_ROOT_OVERRIDE="$dir/proc"
   assert_hook_silent "$dir" PreToolUse FM_PROC_ROOT_OVERRIDE="$dir/proc"

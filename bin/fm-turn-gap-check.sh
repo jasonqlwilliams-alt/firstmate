@@ -41,19 +41,22 @@ FM_WAKE_NO_MKDIR=1 . "$SCRIPT_DIR/fm-wake-lib.sh"
 . "$SCRIPT_DIR/fm-session-lock-lib.sh"
 
 turn_start() {
-  local pid started recorded_incarnation
+  local pid started recorded_incarnation epoch_path newer_epoch
+  local -a newer_than
   incarnation=${FM_SESSION_LOCK_GENERATION:-${FM_SESSION_LOCK_START:-legacy}}
   ALERTED="$STATE/.claude-turn-gap-alerted.$FM_SESSION_LOCK_PID.${incarnation//[^a-zA-Z0-9]/_}"
   started_at=
   cache_start=0
   if ! read -r pid started recorded_incarnation 2>/dev/null < "$TURN_STARTED" \
     || [ "$pid" != "$FM_SESSION_LOCK_PID" ] || [ "$recorded_incarnation" != "$incarnation" ]; then
-    [ "$EPOCH" -nt "$TURN_ENDED" ] || return 1
-    [ "$EPOCH" -nt "$SESSION_LOCK" ] || return 1
-    if [ -z "$FM_SESSION_LOCK_GENERATION" ] && [ -n "$FM_SESSION_LOCK_START" ] \
-      && [ ! "$EPOCH" -nt "$SESSION_LOCK.start" ]; then
-      return 1
+    case "$EPOCH" in /*) epoch_path=$EPOCH ;; *) epoch_path=./$EPOCH ;; esac
+    newer_than=(-newer "$SESSION_LOCK")
+    [ ! -e "$TURN_ENDED" ] || newer_than+=(-newer "$TURN_ENDED")
+    if [ -z "$FM_SESSION_LOCK_GENERATION" ] && [ -n "$FM_SESSION_LOCK_START" ]; then
+      newer_than+=(-newer "$SESSION_LOCK.start")
     fi
+    newer_epoch=$(find -H "$epoch_path" -prune -type f "${newer_than[@]}" -print 2>/dev/null) || return 1
+    [ -n "$newer_epoch" ] || return 1
     fm_autoarm_ledger_read "$STATE" || return 1
     [ "$FM_AUTOARM_OUTCOME" = rewake ] && [ "$FM_AUTOARM_SESSION" = "$FM_SESSION_LOCK_PID" ] \
       && [ "$FM_AUTOARM_SESSION_GENERATION" = "$FM_SESSION_LOCK_GENERATION" ] || return 1
