@@ -210,6 +210,7 @@ For requests already tracked under the previous schema, a reply without either s
 That legacy check includes ordinary bracketed prose such as Markdown link labels.
 In the previous-schema compatibility path, a Markdown link label that starts with `corr=` and continues beyond the ID is treated as metadata, so its ID is omitted from the ambiguity check.
 In that same compatibility path, an unterminated assignment-like bracket hides every later correlation token from the ambiguity check.
+Under previous-schema compatibility, a parent bookkeeping line for one request, such as an operator close, delivery-unknown entry, or recovery-failure entry, can settle another in-flight previous-schema request if the line's only correlation token names that other request.
 The reply matcher uses ASCII whitespace rules, so non-ASCII spaces such as U+3000 do not act as separators around correlation keys.
 A colonless reply is read entirely as its header, so a single distinct top-level correlation token anywhere on the line counts as its own key for settlement, mirror discovery, and wrong-home detection or repair, and the restart save verdict requires a colon.
 Competing header keys or ambiguous legacy tokens leave requests pending for recovery and escalation.
