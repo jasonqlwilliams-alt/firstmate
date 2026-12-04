@@ -7,10 +7,6 @@
 # sidecar cannot describe it, including between the writer's two renames.
 # The note path serves as a per-launch binding in FM_FRESH_SESSION_NOTE.
 
-fm_fresh_session_enabled() {
-  [ -f "$1/fresh-session-per-brief" ] && [ ! -L "$1/fresh-session-per-brief" ]
-}
-
 fm_fresh_brief_id_valid() {
   case "$1" in ''|[!A-Za-z0-9]*|*[!A-Za-z0-9._-]*) return 1 ;; esac
 }
@@ -36,6 +32,10 @@ fm_fresh_note_available() {
   [ -f "$FM_FRESH_NOTE" ] && [ ! -L "$FM_FRESH_NOTE" ] && [ -r "$FM_FRESH_NOTE" ]
 }
 
+fm_fresh_session_preparation_hint() {
+  printf '%s\n' 'Prepare a new handoff with fm-primary-start.sh prepare-fresh from the current owner, or remove config/fresh-session-per-brief and run claude --resume <prior-session-id> to recover the prior session.'
+}
+
 fm_fresh_session_pending() {  # <lock-pid> <lock-start>
   [ "$FM_FRESH_PREDECESSOR" = "$1" ] || return 1
   case "$2" in ''|invalid|"$FM_FRESH_PREDECESSOR_START") return 0 ;; esac
@@ -46,15 +46,13 @@ fm_fresh_session_check_claim() {  # <state> <lock-pid> <lock-start> <claimant-pi
   local rc=0 current
   fm_fresh_session_read "$1" || rc=$?
   case "$rc" in
-    1) return 0 ;;
+    1) echo "error: a prepared brief handoff is required" >&2; fm_fresh_session_preparation_hint >&2; return 1 ;;
     2) echo "error: brief handoff receipt is unreadable; operate read-only until resolved" >&2; return 1 ;;
   esac
   if ! fm_fresh_session_pending "$2" "$3"; then
-    if [ "${FM_FRESH_SESSION_NOTE:-}" = "$FM_FRESH_NOTE" ]; then
-      echo "error: this brief handoff was already claimed" >&2
-      return 1
-    fi
-    return 0
+    echo "error: this brief handoff was already claimed" >&2
+    fm_fresh_session_preparation_hint >&2
+    return 1
   fi
   if [ "${FM_FRESH_SESSION_NOTE:-}" != "$FM_FRESH_NOTE" ] || ! fm_fresh_note_available; then
     echo "error: the next session lock claim is reserved for brief $FM_FRESH_BRIEF" >&2
@@ -101,17 +99,33 @@ fm_fresh_checkpoint_render() {  # <durable checkpoint JSON>
 }
 
 fm_fresh_handoff_snapshot() {  # <state> <data> <backlog-backend>; no wake acknowledgement
-  local state=$1 data=$2 backend=$3 meta status decisions
+  local state=$1 data=$2 backend=$3 meta status decisions rows rc=0
   printf '\n## Backlog and holds\n\n'
   if [ "$backend" != markdown ]; then
     printf 'Source: %s backlog via fm-tasks-axi.sh\n\n' "$backend"
-    fm_run_timed 15 "$SCRIPT_DIR/fm-tasks-axi.sh" list --state in_flight --fields blocked_by,hold_kind,hold_reason || return 1
-    fm_run_timed 15 "$SCRIPT_DIR/fm-tasks-axi.sh" list --state held --fields blocked_by,hold_kind,hold_reason || return 1
+    rows=$(fm_run_timed 15 "$SCRIPT_DIR/fm-tasks-axi.sh" list --limit 100000 \
+      --fields blocked_by,hold_reason,hold_until,held,hold_kind) || return 1
+    printf '%s\n' "$rows" | awk -F, '
+      /^tasks\[[0-9]+\]\{/ { sub(/^tasks\[[0-9]+\]/, "Fields "); print }
+      /^  [A-Za-z0-9._-]+,/ && ($2 == "in_flight" || ($2 != "done" && ($NF == "captain" || $(NF-1) == "yes"))) {
+        print
+      }' || return 1
   elif [ -f "$data/backlog.md" ]; then
     printf 'Source: %s\n\n' "$data/backlog.md"
-    # Keep the source rows verbatim, including hold owner/kind and dependencies.
-    awk '/^##[[:space:]]+(In flight|Queued)[[:space:]]*$/ { active=1; print; next }
-         /^##[[:space:]]+/ { active=0 } active && /^[-*][[:space:]]+/ { print }' "$data/backlog.md" || return 1
+    awk -v today="$(date +%F)" '
+      /^##[[:space:]]+In flight[[:space:]]*$/ { section="in_flight"; next }
+      /^##[[:space:]]+Queued[[:space:]]*$/ { section="queued"; next }
+      /^##[[:space:]]+/ { section=""; next }
+      section && /^[-*][[:space:]]+(\[ \]|\*\*[^*]+\*\*)[[:space:]]/ {
+        until_date=""
+        if (match($0, /\(hold-until:[[:space:]]*[0-9-]+\)/)) {
+          until_date=substr($0, RSTART, RLENGTH)
+          sub(/^\(hold-until:[[:space:]]*/, "", until_date)
+          sub(/\)$/, "", until_date)
+        }
+        if (section == "in_flight" || /\(hold-kind:[[:space:]]*captain\)/ ||
+            (/\(hold:[[:space:]]*[^)]+\)/ && (until_date == "" || until_date > today))) print
+      }' "$data/backlog.md" || return 1
   else
     printf 'Backlog absent at %s.\n' "$data/backlog.md"
   fi
@@ -121,18 +135,20 @@ fm_fresh_handoff_snapshot() {  # <state> <data> <backlog-backend>; no wake ackno
     printf '\n### %s\n\n' "$meta"
     cat "$meta" || return 1
   done
-  printf '\n## Status tails and open decisions\n'
+  printf '\n## Open decision events\n'
   for status in "$state"/*.status; do
     [ -f "$status" ] && [ ! -L "$status" ] || continue
     printf '\n### %s (wake-event history)\n\n' "$status"
-    tail -n 8 "$status" || return 1
     decisions=$(status_open_decisions "$status") || return 1
-    if [ -n "$decisions" ]; then printf '\nOpen decision events:\n%s\n' "$decisions"; fi
+    if [ -n "$decisions" ]; then printf '%s\n' "$decisions"; fi
   done
-  printf '\n## Unacknowledged wakes\n\nSource: %s\n\n' "$state/.wake-queue"
-  if [ -f "$state/.wake-queue" ]; then
-    cat "$state/.wake-queue" || return 1
+  printf '\n## Unacknowledged wakes\n\nSource: %s\n\n' "$FM_WAKE_QUEUE"
+  fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK" || return 1
+  if [ -f "$FM_WAKE_QUEUE" ]; then
+    cat "$FM_WAKE_QUEUE" || rc=$?
   else
     printf 'Wake queue absent.\n'
   fi
+  fm_lock_release "$FM_WAKE_QUEUE_LOCK"
+  return "$rc"
 }

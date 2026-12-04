@@ -701,14 +701,13 @@ if [ "$LOCK_RC" -ne 0 ]; then
     printf '%s\n' "$BAR"
   }
 fi
-if [ "$READ_ONLY" -eq 0 ] && [ -n "${FM_FRESH_SESSION_NOTE:-}" ] \
-  && [ -f "$CONFIG/fresh-session-per-brief" ]; then
+if [ "$READ_ONLY" -eq 0 ] && [ "$REEMIT" -eq 0 ] && [ -n "${FM_FRESH_SESSION_NOTE:-}" ] \
+  && fm_fresh_session_enabled "$CONFIG"; then
   # shellcheck source=bin/fm-fresh-session-lib.sh
   . "$SCRIPT_DIR/fm-fresh-session-lib.sh"
-  if fm_fresh_session_enabled "$CONFIG" && fm_fresh_session_read "$STATE" \
-    && [ "$FM_FRESH_SESSION_NOTE" = "$FM_FRESH_NOTE" ] && fm_session_lock_owned_by_self "$STATE" \
-    && ! fm_fresh_session_pending "$FM_SESSION_LOCK_PID" "$FM_SESSION_LOCK_START" \
-    && fm_claude_pid_alive "$FM_SESSION_LOCK_PID"; then
+  if fm_fresh_session_read "$STATE" \
+    && [ "$FM_FRESH_SESSION_NOTE" = "$FM_FRESH_NOTE" ] && fm_fresh_session_owned_by_self "$STATE" \
+    && ! fm_fresh_session_pending "$FM_SESSION_LOCK_PID" "$FM_SESSION_LOCK_START"; then
     subsection "BRIEF HANDOFF"
     if fm_fresh_note_available; then
       printf 'Read the handoff for %s at %s.\n' "$FM_FRESH_BRIEF" "$FM_FRESH_NOTE"

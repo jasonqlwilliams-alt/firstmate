@@ -501,8 +501,8 @@ There is no shared learnings file by captain decision.
 
 The optional local, gitignored `config/fresh-session-per-brief` presence flag enables coordinated Claude primary handoffs through the Herdr launcher.
 The flag is off by default and stays local to the primary home.
-Notes default to `data/session-handoffs/`.
-Set `--handoff-dir` when preparing a brief to use another private directory, as a path relative to the home or an absolute path.
+Notes are stored in the home's private `data/session-handoffs/` directory.
+Copy a note if you need a record elsewhere.
 See [primary recovery](primary-recovery.md#fresh-session-per-brief) for the handoff and rollback sequence.
 
 ## Startup memory budget (config/startup-memory-budget)

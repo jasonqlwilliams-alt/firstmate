@@ -129,6 +129,9 @@ fm_hook_payload_is_foreign_host "$PAYLOAD" && exit 0
 # --- scope: genuine primary checkout only -----------------------------------
 fm_primary_scope_matches "$FM_ROOT" "$STATE" || exit 0
 
+FRESH_SESSION=0
+if fm_fresh_session_enabled "$CONFIG"; then FRESH_SESSION=1; fi
+
 # --- identity: only the lock-owning session's hooks may arm ------------------
 # Use the shared liveness predicate before trying to reclaim a stale numeric
 # owner. See docs/watcher-continuity.md for the hook's reclaim boundary.
@@ -136,7 +139,9 @@ fm_primary_scope_matches "$FM_ROOT" "$STATE" || exit 0
 # idle or away home remains byte-for-byte inert. A missing or malformed PID
 # line or an unreadable owner record keeps the hook inert.
 RECOVER_SESSION_LOCK=0
-if ! fm_session_hook_owns_lock "$STATE"; then
+if [ "$FRESH_SESSION" -eq 1 ]; then
+  fm_fresh_session_owned_by_self "$STATE" || exit 0
+elif ! fm_session_hook_owns_lock "$STATE"; then
   case "$FM_SESSION_LOCK_PID" in
     ''|*[!0-9]*) exit 0 ;;
   esac
@@ -262,6 +267,10 @@ while [ "$attempt" -lt "$AUTOARM_ATTEMPTS" ]; do
     FM_GUARD_GRACE="$GRACE" fm_run_timed --wait-on-term "$LEASE_REMAINING" \
       "$SCRIPT_DIR/fm-watch-arm.sh" >"${OUT:-/dev/null}" 2>&1
     ARM_RC=$?
+  fi
+  if [ "$FRESH_SESSION" -eq 1 ] && ! fm_fresh_session_owned_by_self "$STATE"; then
+    [ -z "$OUT" ] || rm -f "$OUT" 2>/dev/null || true
+    exit 0
   fi
 
   # AFK may have appeared mid-cycle: the daemon owns triage now, so suppress

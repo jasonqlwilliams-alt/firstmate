@@ -83,7 +83,8 @@ initialize_primary() {
   if [ -r "/proc/$FM_PRIMARY_TEST_PID/stat" ]; then
     start_token=$(awk '{print "proc:" $22}' "/proc/$FM_PRIMARY_TEST_PID/stat")
   else
-    start_token='lstart:fixture-start claude'
+    start_token=$(LC_ALL=C TZ=UTC0 /bin/ps -p "$FM_PRIMARY_TEST_PID" -o lstart= | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+    start_token="lstart:$start_token"
   fi
   printf '%s\n' "$FM_PRIMARY_TEST_PID" > "$HOME_FIXTURE/state/.lock"
   printf '%s\nstart=%s\n' "$FM_PRIMARY_TEST_PID" "$start_token" > "$HOME_FIXTURE/state/.lock.start"
@@ -622,6 +623,7 @@ pass 'the public startup-generation readiness probe creates no state even for an
 reset_world
 sleep 240 &
 successor_pid=$!
+export FM_PRIMARY_TEST_SUCCESSOR_PID="$successor_pid"
 sleep 240 &
 FM_PRIMARY_TEST_RIVAL_PID=$!
 export FM_PRIMARY_TEST_RIVAL_PID
@@ -630,9 +632,25 @@ lock_as() {
     "$CODE/bin/fm-lock.sh"
 }
 prepare() {
-  TASKS_AXI_BACKEND=markdown FM_PRIMARY_TEST_LOCK_CLAIMANT="$1" "$BIN" prepare-fresh --home "$HOME_FIXTURE" \
-    --brief sample --checkpoint "$HOME_FIXTURE/checkpoint.json" --handoff-dir data/private-notes
+  TASKS_AXI_BACKEND="${2:-markdown}" FM_PRIMARY_TEST_LOCK_CLAIMANT="$1" "$BIN" prepare-fresh --home "$HOME_FIXTURE" \
+    --brief sample --checkpoint "$HOME_FIXTURE/checkpoint.json"
 }
+: > "$HOME_FIXTURE/config/fresh-session-per-brief"
+world running=false
+capture start
+expect_rc 2
+contains 'a prepared brief handoff is required'
+contains 'prepare-fresh'
+contains 'claude --resume'
+no_mutation
+RC=0
+OUT=$(lock_as "$FM_PRIMARY_TEST_PID" 2>&1) || RC=$?
+expect_rc 1
+contains 'a prepared brief handoff is required'
+contains 'claude --resume'
+[ ! -e "$HOME_FIXTURE/state/.lock" ] || fail 'unprepared SessionStart wrote the lock'
+rm "$HOME_FIXTURE/config/fresh-session-per-brief"
+world running=true
 lock_as "$FM_PRIMARY_TEST_PID" >/dev/null || fail 'could not start the outgoing fixture lock'
 cat > "$HOME_FIXTURE/checkpoint.json" <<'EOF'
 {
@@ -648,10 +666,14 @@ cat > "$HOME_FIXTURE/data/backlog.md" <<'EOF'
 ## In flight
 - [ ] sample - Coordinate delivery (blocked-by: approval)
 ## Queued
-- [ ] approval - Approve rollout (hold: rollout approval) (hold-kind: captain)
+- [ ] approval - Approve rollout (hold: rollout approval) (hold-kind: captain) (hold-until: 2000-01-01)
+- [ ] unrelated - Unrelated queued work
+## Done
+- [x] answered - Already answered (hold: historical answer) (hold-kind: captain)
 EOF
 printf '%s\n' 'window=fixture:w2:p3' 'harness=claude' > "$HOME_FIXTURE/state/sample.meta"
 printf '%s\n' 'needs-decision [key=sample-review]: review the result' > "$HOME_FIXTURE/state/sample.status"
+printf '%s\n' 'progress: unrelated status detail' >> "$HOME_FIXTURE/state/sample.status"
 printf '123\t4\tsignal\tsample\tnew status\n' > "$HOME_FIXTURE/state/.wake-queue"
 wakes=$(cat "$HOME_FIXTURE/state/.wake-queue")
 
@@ -659,7 +681,7 @@ RC=0
 OUT=$(prepare "$FM_PRIMARY_TEST_PID" 2>&1) || RC=$?
 expect_rc 2
 contains 'fresh-session-per-brief is disabled'
-[ ! -e "$HOME_FIXTURE/data/private-notes" ] || fail 'disabled preparation created a handoff directory'
+[ ! -e "$HOME_FIXTURE/data/session-handoffs" ] || fail 'disabled preparation created a handoff directory'
 : > "$HOME_FIXTURE/config/fresh-session-per-brief"
 RC=0
 OUT=$(prepare "$successor_pid" 2>&1) || RC=$?
@@ -668,15 +690,51 @@ contains 'requires the current verified Claude lock owner'
 OUT=$(prepare "$FM_PRIMARY_TEST_PID") || fail 'owner could not prepare the brief'
 note=${OUT#handoff_note=}
 [ -f "$note" ] || fail 'prepare did not publish the note'
-case "$note" in "$HOME_FIXTURE/data/private-notes/"*) ;; *) fail 'prepare ignored the configured note directory' ;; esac
+case "$note" in "$HOME_FIXTURE/data/session-handoffs/"*) ;; *) fail 'prepare did not use the private handoff directory' ;; esac
 [ "$(cat "$HOME_FIXTURE/state/.wake-queue")" = "$wakes" ] || fail 'prepare changed the unacknowledged wake queue'
 for content in 'Brief handoff: sample' 'Coordinate delivery' 'Review received' 'data/sample/report.md' \
     'Read the reply before steering the worker' 'Wait for approval before merging' \
-    '2026-12-04T01:02:03Z Keep the rollout gated' 'hold-kind: captain' 'fixture:w2:p3' \
-    'Open decision events:' 'review the result' 'new status'; do
+    '2026-12-04T01:02:03Z Keep the rollout gated' 'approval - Approve rollout (hold: rollout approval) (hold-kind: captain)' 'fixture:w2:p3' \
+    '## Open decision events' 'review the result' 'new status'; do
   grep -Fq -- "$content" "$note" || fail "handoff note omitted $content"
 done
+if grep -Eq 'Unrelated queued work|Already answered|unrelated status detail' "$note"; then
+  fail 'handoff note included unrelated backlog or status history'
+fi
 pass 'opted-in lock owner publishes the complete private brief handoff before launch'
+
+cat > "$FAKEBIN/tasks-axi" <<'SH'
+#!/usr/bin/env bash
+[ "$TASKS_AXI_BACKEND" = beads ] && [ -z "${TASKS_AXI_FILE:-}" ] && [ "$1" = list ] || exit 2
+mode=all
+while [ "$#" -gt 1 ]; do
+  shift
+  case "$1" in --state) shift; mode=$1 ;; esac
+done
+printf 'tasks[4]{id,state,kind,repo,title,blocked_by,hold_reason,hold_until,held,hold_kind}:\n'
+if [ "$mode" = all ] || [ "$mode" = in_flight ]; then
+  printf '%s\n' '  active,in_flight,task,sample,Build the brief,none,"-","-",no,"-"'
+fi
+if [ "$mode" = all ] || [ "$mode" = queued ]; then
+  printf '%s\n' '  due,queued,task,sample,Due call,none,"Approve delivery, then hand off",2000-01-01,no,captain' \
+    '  plain,queued,task,sample,Unrelated queue entry,none,"-","-",no,"-"'
+fi
+if [ "$mode" = all ]; then
+  printf '%s\n' '  closed,done,task,sample,Previously closed,none,Old call,"-",no,captain'
+fi
+SH
+chmod +x "$FAKEBIN/tasks-axi"
+OUT=$(prepare "$FM_PRIMARY_TEST_PID" beads) || fail 'owner could not snapshot the non-Markdown backlog'
+beads_note=${OUT#handoff_note=}
+grep -Fq 'Build the brief' "$beads_note" || fail 'non-Markdown handoff omitted in-flight work'
+grep -Fq 'Due call,none,"Approve delivery, then hand off",2000-01-01,no,captain' "$beads_note" \
+  || fail 'non-Markdown handoff omitted a due captain call or its owner'
+if grep -Eq 'Unrelated queue entry|Previously closed' "$beads_note"; then
+  fail 'non-Markdown handoff included unrelated or closed work'
+fi
+rm "$FAKEBIN/tasks-axi"
+note=$beads_note
+pass 'non-Markdown handoff retains due captain calls and excludes closed or unrelated work'
 
 capture start --brief sample
 expect_rc 2
@@ -742,15 +800,43 @@ stop_as() {
   FM_HOME="$HOME_FIXTURE" FM_ROOT_OVERRIDE="$HOME_FIXTURE" FM_PRIMARY_TEST_LOCK_CLAIMANT="$1" \
     FM_FRESH_SESSION_NOTE="$note" "$CODE/bin/fm-claude-stop-autoarm.sh" <<< '{}'
 }
+guard_as() {
+  FM_HOME="$HOME_FIXTURE" FM_ROOT_OVERRIDE="$HOME_FIXTURE" FM_PRIMARY_TEST_LOCK_CLAIMANT="$1" \
+    FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=0 "$CODE/bin/fm-turnend-guard.sh" --claude \
+    <<< "{\"session_id\":\"$1\",\"stop_hook_active\":false}"
+}
 loser=$successor_pid
 [ "$loser" != "$winner" ] || loser=$FM_PRIMARY_TEST_RIVAL_PID
+state="$HOME_FIXTURE/state"
+stop_rc=0
+guard_as "$winner" > "$HOME_FIXTURE/data/stop-output" 2>&1 || stop_rc=$?
+[ "$stop_rc" = 2 ] || fail 'the owner guard did not block with missing supervision'
+budget=$(cat "$state/.turnend-claude-blocks")
+guard_as "$loser" || fail 'nonowner guard blocked with missing supervision'
+[ "$(cat "$state/.turnend-claude-blocks")" = "$budget" ] || fail 'nonowner guard replaced the owner budget'
 stop_as "$loser" || fail 'nonowner Stop hook should stay silent'
 [ ! -e "$HOME_FIXTURE/data/armed-by" ] || fail 'nonowner Stop hook armed'
+
+mkdir "$state/.watch.lock"
+printf '%s\n' "$winner" > "$state/.watch.lock/pid"
+printf '%s\n' "$HOME_FIXTURE" > "$state/.watch.lock/fm-home"
+printf '%s\n' "$CODE/bin/fm-watch.sh" > "$state/.watch.lock/watcher-path"
+FM_WAKE_NO_MKDIR=1 FM_HOME="$HOME_FIXTURE" bash -c '. "$1/bin/fm-wake-lib.sh"; fm_pid_identity "$2"' \
+  _ "$CODE" "$winner" > "$state/.watch.lock/pid-identity"
+touch "$state/.last-watcher-beat" "$state/.claude-autoarm-failure-notified" "$state/.claude-autoarm-failure-alarmed"
+guard_as "$loser" || fail 'nonowner guard blocked with verified supervision'
+[ -e "$state/.claude-autoarm-failure-notified" ] && [ -e "$state/.claude-autoarm-failure-alarmed" ] \
+  || fail 'nonowner guard cleared the owner failure markers'
+guard_as "$winner" || fail 'owner guard blocked with verified supervision'
+[ ! -e "$state/.claude-autoarm-failure-notified" ] && [ ! -e "$state/.claude-autoarm-failure-alarmed" ] \
+  || fail 'owner guard failed to clear the failure episode'
+rm -r "$state/.watch.lock"
+
 stop_rc=0
 stop_as "$winner" > "$HOME_FIXTURE/data/stop-output" 2>&1 || stop_rc=$?
 [ "$stop_rc" = 2 ] && [ "$(cat "$HOME_FIXTURE/data/armed-by")" = "$winner" ] \
   || fail "new lock owner did not take over the Stop hook (exit $stop_rc): $(cat "$HOME_FIXTURE/data/stop-output")"
-pass 'only the winning new session can arm its Claude Stop hook'
+pass 'both Claude Stop hooks protect the new owner from a competing session'
 
 reset_world
 lock_as "$successor_pid" >/dev/null || fail 'could not start the rollback fixture lock'
@@ -766,3 +852,16 @@ lock_as "$FM_PRIMARY_TEST_RIVAL_PID" >/dev/null || fail 'flag-off acquisition di
 [ "$(cat "$HOME_FIXTURE/state/.lock")" = "$FM_PRIMARY_TEST_RIVAL_PID" ] || fail 'normal startup did not restore lock ownership'
 [ -f "$HOME_FIXTURE/state/.fresh-session" ] || fail 'flag-off acquisition deleted the handoff receipt'
 pass 'turning off the flag restores ordinary acquisition without deleting the handoff'
+
+: > "$HOME_FIXTURE/config/fresh-session-per-brief"
+capture start --brief sample
+expect_rc 2
+contains 'a prepared brief handoff is required'
+kill "$FM_PRIMARY_TEST_RIVAL_PID"
+wait "$FM_PRIMARY_TEST_RIVAL_PID" 2>/dev/null || true
+FM_PRIMARY_TEST_RIVAL_PID=''
+capture start
+expect_rc 2
+contains 'a prepared brief handoff is required'
+no_mutation
+pass 'a consumed receipt cannot report or launch a fresh brief'

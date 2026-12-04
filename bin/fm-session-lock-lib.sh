@@ -189,6 +189,15 @@ fm_session_lock_owner_alive() {  # <pid> <recorded-start>
   fm_session_lock_start_matches "$1" "$2" && fm_harness_pid_alive "$1"
 }
 
+fm_fresh_session_enabled() {
+  [ -f "$1/fresh-session-per-brief" ] && [ ! -L "$1/fresh-session-per-brief" ]
+}
+
+fm_fresh_session_owned_by_self() {  # <state>
+  [ -f "$1/.lock" ] && [ ! -L "$1/.lock" ] && fm_session_lock_owned_by_self "$1" \
+    && [ -n "$FM_SESSION_LOCK_START" ] && fm_claude_pid_alive "$FM_SESSION_LOCK_PID"
+}
+
 fm_session_lock_write_start() {  # <lock-file> <pid> <start>
   local sidecar="$1.start" pid=$2 start=$3 tmp
   [ -n "$start" ] && [ ! -d "$sidecar" ] || return 1

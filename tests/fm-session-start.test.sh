@@ -979,8 +979,8 @@ test_fresh_brief_handoff_pointer() {
   IFS='|' read -r root home fakebin <<< "$rec"
   make_fake_toolchain "$fakebin"
   make_fake_ps_claude "$fakebin"
-  mkdir -p "$home/data/notes"
-  note="$home/data/notes/brief-abc.md"
+  mkdir -p "$home/data/session-handoffs"
+  note="$home/data/session-handoffs/brief-abc.md"
   printf 'private checkpoint text\n' > "$note"
   printf '%s\n' 999999999 > "$home/state/.lock"
   printf '%s\n' 999999999 proc:1 handoff-brief "$note" > "$home/state/.fresh-session"
@@ -996,9 +996,8 @@ test_fresh_brief_handoff_pointer() {
   FM_HOME="$home" FM_ROOT_OVERRIDE="$root" PATH="$fakebin:$BASE_PATH" \
     "$ROOT/bin/fm-startup-network.sh" wait 30 >/dev/null || fail 'fresh startup network fixture did not finish'
 
-  rm "$home/config/fresh-session-per-brief"
   out=$(FM_FRESH_SESSION_NOTE="$note" run_named_harness_session_start claude "$home" "$root" "$fakebin:$BASE_PATH" --reemit --source compact)
-  assert_not_contains "$out" "$note" 'disabled mode still put the handoff in the digest'
+  assert_not_contains "$out" "$note" 'compaction reintroduced the initial handoff pointer'
   pass 'fresh brief startup points only the bound lock owner at the handoff note'
 }
 

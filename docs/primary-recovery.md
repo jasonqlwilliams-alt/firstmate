@@ -84,12 +84,12 @@ The primary coordinates and supervises the brief, and delegates build work to wo
 2. From an operator terminal, use the [start command](#start) with `--brief <id>`.
    It launches a new Claude session without restoring a transcript.
    SessionStart points at the prepared note and runs the normal digest.
-   The note captures the backlog, workers and their recorded panes, status-event tails, and unacknowledged queue while preparing the handoff.
+   The note captures in-flight work, open holds with their owners, workers and their recorded panes, open decision events and their source paths, and unacknowledged wakes.
    Reconcile this snapshot against the normal startup digest, which can include newer events.
 
 The outgoing process must exit before the successor can claim the lock.
 The lock continues to name the outgoing PID until the bound successor publishes its own PID through the existing lock writer.
-While that claim is pending, a different session is refused, including after an interrupted publication.
+With the flag enabled, only the launch bound to a prepared, unconsumed handoff can take ownership, including after an interrupted publication.
 Stop hooks use the resulting lock owner and the normal inbox and wake-drain paths remain in use.
 
 To roll back, exit the fresh session if it has started, remove the flag, and run `claude --resume <prior-session-id>` in the home.

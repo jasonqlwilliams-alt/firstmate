@@ -154,6 +154,14 @@ fi
 # so this exempts them while guarding every real secondmate home.
 fm_primary_scope_matches "$FM_ROOT" "$STATE" || exit 0
 
+if [ "$CLAUDE_MODE" -eq 1 ] && [ -f "$CONFIG/fresh-session-per-brief" ]; then
+  # shellcheck source=bin/fm-session-lock-lib.sh
+  . "$SCRIPT_DIR/fm-session-lock-lib.sh"
+  if fm_fresh_session_enabled "$CONFIG"; then
+    fm_fresh_session_owned_by_self "$STATE" || exit 0
+  fi
+fi
+
 # --- the actual predicate ----------------------------------------------------
 # shellcheck source=bin/fm-wake-lib.sh
 . "$SCRIPT_DIR/fm-wake-lib.sh"

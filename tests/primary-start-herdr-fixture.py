@@ -16,18 +16,17 @@ if Path(sys.argv[0]).name == "ps":
         print(f"{pid} 1 bash")
     elif "-o" in args:
         field = args[args.index("-o") + 1]
+        if field == "lstart=":
+            os.execv("/bin/ps", ["/bin/ps", *args])
+        requested = args[args.index("-p") + 1]
         claimant = os.environ.get("FM_PRIMARY_TEST_LOCK_CLAIMANT")
-        if claimant:
-            requested = args[args.index("-p") + 1]
-            is_harness = requested in [str(pid), claimant, os.environ["FM_PRIMARY_TEST_RIVAL_PID"]]
-            if field == "lstart=":
-                os.execv("/bin/ps", ["/bin/ps", *args])
-            print({"stat=": "S", "comm=": "claude" if is_harness else "bash",
-                   "args=": "claude" if is_harness else "bash",
-                   "ppid=": "1" if is_harness else claimant}.get(field, ""))
-        else:
-            print({"stat=": "S", "comm=": "claude", "args=": "claude", "ppid=": "1",
-                   "lstart=": "fixture-start claude"}.get(field, ""))
+        is_harness = requested in {
+            str(pid), os.environ.get("FM_PRIMARY_TEST_SUCCESSOR_PID"),
+            os.environ.get("FM_PRIMARY_TEST_RIVAL_PID"),
+        }
+        command_name = "claude" if is_harness else "bash"
+        print({"stat=": "S", "comm=": command_name, "args=": command_name,
+               "ppid=": "1" if is_harness else claimant or "1"}.get(field, ""))
     sys.exit(0)
 
 if len(args) < 2 or args[-2:] != ["--session", "fixture"]:

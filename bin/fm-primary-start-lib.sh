@@ -357,22 +357,15 @@ primary_prepare_fresh() {
   fm_lock_try_acquire "$STATE/.lock.acquire" \
     || primary_die "session lock acquisition or startup sweep is in progress; retry preparation after it finishes"
   trap 'fm_lock_release "$STATE/.lock.acquire"' EXIT
-  if ! { [ -f "$STATE/.lock" ] && [ ! -L "$STATE/.lock" ] \
-    && fm_session_lock_owned_by_self "$STATE" && [ -n "$FM_SESSION_LOCK_START" ] \
-    && fm_claude_pid_alive "$FM_SESSION_LOCK_PID"; }; then
-    primary_die "prepare-fresh requires the current verified Claude lock owner"
-  fi
+  fm_fresh_session_owned_by_self "$STATE" || primary_die "prepare-fresh requires the current verified Claude lock owner"
   if [ -e "$receipt" ] || [ -L "$receipt" ]; then
     [ -f "$receipt" ] && [ ! -L "$receipt" ] || primary_die "brief handoff receipt is unsafe"
   fi
 
   umask 077
-  dir=${PRIMARY_HANDOFF_DIR:-data/session-handoffs}
-  case "$dir" in *$'\n'*|*$'\r'*|*$'\t'*) primary_die "handoff directory contains a record separator" ;; esac
-  case "$dir" in /*) ;; *) dir="$FM_HOME/$dir" ;; esac
+  dir="$FM_HOME/data/session-handoffs"
+  [ ! -L "$FM_HOME/data" ] && [ ! -L "$dir" ] || primary_die "handoff directory is unsafe"
   mkdir -p -- "$dir" || primary_die "cannot create the handoff directory"
-  dir=$(cd -- "$dir" && pwd -P) || primary_die "cannot open the handoff directory"
-  case "$dir" in *$'\n'*|*$'\r'*|*$'\t'*) primary_die "handoff directory contains a record separator" ;; esac
   created=$(date -u +%Y-%m-%dT%H:%M:%SZ) || primary_die "cannot timestamp the handoff"
   tmp=$(mktemp "$dir/.brief-handoff.XXXXXX") || primary_die "cannot stage the handoff note"
   note="$dir/$PRIMARY_BRIEF-${tmp##*.}.md"
@@ -406,11 +399,8 @@ primary_select_fresh_handoff() {
     [ "$PRIMARY_LOCK" != live ] || primary_die "the outgoing Claude still holds the lock; exit it normally before starting the brief"
     fm_fresh_note_available || primary_die "the prepared brief handoff note is unavailable"
     PRIMARY_FRESH_NOTE=$FM_FRESH_NOTE
-  elif [ -n "$PRIMARY_BRIEF" ]; then
-    # After the recorded handoff has been claimed, a retry can only report
-    # that live primary. It cannot start a new session with a completed note.
-    [ "$rc" = 0 ] && [ "$PRIMARY_BRIEF" = "$FM_FRESH_BRIEF" ] && [ "$PRIMARY_LOCK" = live ] \
-      || primary_die "no pending handoff matches that brief"
+  elif [ -n "$PRIMARY_BRIEF" ] || [ "$PRIMARY_LOCK" != live ]; then
+    primary_die "a prepared brief handoff is required. $(fm_fresh_session_preparation_hint)"
   fi
 }
 
@@ -482,8 +472,6 @@ primary_start() {
   if [ -n "$PRIMARY_FRESH_NOTE" ]; then
     printf -v command '%s %q' "$command" "FM_FRESH_SESSION_NOTE=$PRIMARY_FRESH_NOTE"
     prompt="$prompt Read the prepared brief handoff at the path reported in the digest."
-  elif fm_fresh_session_enabled "$FM_HOME/config"; then
-    printf -v command '%s -u %q' "$command" FM_FRESH_SESSION_NOTE
   fi
   printf -v command '%s %q %q %q' "$command" "FM_HOME=$FM_HOME" 'CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false' 'CLAUDE_CODE_SEND_FEEDBACK=0'
   if fm_session_owner_enabled; then
@@ -506,6 +494,8 @@ primary_start() {
       && fm_fresh_note_available; }; then
       primary_die "brief handoff changed during launch preparation; no command was submitted"
     fi
+  elif fm_fresh_session_enabled "$FM_HOME/config"; then
+    primary_die "fresh-session-per-brief was enabled during launch preparation; no command was submitted. $(fm_fresh_session_preparation_hint)"
   fi
   primary_cli pane run "$PRIMARY_PANE" "$command" >/dev/null || primary_die "launch outcome is unknown; receipt retained, no retry"
   primary_record detecting "$terminal"
