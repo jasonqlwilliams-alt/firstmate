@@ -518,6 +518,8 @@ finish_receipted_ingest() ( # <id> <result>
   pending=$(secondmate_reply_ingest_pending_path "$STATE" "$id")
   if [ "$(readlink "$pending" 2>/dev/null)" = "$to:$to_hash" ]; then
     commit_ingest "$id" "$pending" "$from" "$from_hash" "$to" "$to_hash"
+  elif [ "$CURSOR_OFFSET" -eq "$to" ]; then
+    ingest_cursor_at "$to" "$to_hash" || die "result does not match the current cursor for $id"
   elif [ "$CURSOR_OFFSET" -lt "$to" ]; then
     [ ! -e "$pending" ] && [ ! -L "$pending" ] \
       || die "another remote reply delta is incomplete for $id"

@@ -575,6 +575,8 @@ assert_present "$PARENT/state/remote-replies/ios.$UPGRADE_SEQ.ingested" "the upg
 cmp -s "$REMOTE/data/reply/upgrade.md" "$PARENT/data/remote-secondmates/ios/data/reply/upgrade.md" \
   || fail "the upgrade-case capture did not fetch its document"
 upgrade_offset=$(LC_ALL=C wc -c < "$REMOTE/state/parent-replies.status" | tr -d ' ')
+upgrade_hash=$(sha256_file "$REMOTE/state/parent-replies.status")
+cp "$REMOTE/state/parent-replies.status" "$TMP_ROOT/upgrade-log"
 printf '%s\n' "$upgrade_cursor_before" > "$upgrade_cursor"
 rm -f "${RESULT_UPGRADE%.result}.handled"
 [ ! -e "$upgrade_pending" ] && [ ! -L "$upgrade_pending" ] || fail "the upgrade fixture left a pending marker"
@@ -608,6 +610,8 @@ assert_contains "$out" 'ingested: ios appended=0' "upgrade recovery applied the 
 assert_contains "$out" "armed: $SID offset=$upgrade_offset" "upgrade recovery re-armed from the batch start"
 [ "$(sed -n 's/^offset=//p' "$upgrade_cursor")" = "$upgrade_offset" ] \
   || fail "upgrade recovery acknowledged the capture without committing its cursor"
+[ "$(sed -n 's/^prefix_sha256=//p' "$upgrade_cursor")" = "$upgrade_hash" ] \
+  || fail "upgrade recovery did not commit the digest of the remote log through the batch end"
 assert_present "${RESULT_UPGRADE%.result}.handled" "upgrade recovery did not acknowledge the capture"
 [ "$(grep -cF 'done [key=upgrade-receipt]' "$PARENT/state/ios.status")" -eq 1 ] \
   || fail "upgrade recovery duplicated the applied line"
@@ -629,6 +633,33 @@ pass "handling overlapping pre-marker receipts shortest first leaves the wider r
 printf '%s\n' "$upgrade_cursor_before" > "$upgrade_cursor"
 FM_TEST_REMOTE_UNAVAILABLE=1 remote_env "$ADAPTER" handle ios "$WIDER_SEQ" "$RESULT_WIDER" >/dev/null \
   || fail "the wider receipt could not be handled from its batch start"
+
+printf '%s\n' "$upgrade_cursor_before" > "$upgrade_cursor"
+rm -f "${RESULT_UPGRADE%.result}.handled"
+sed 's/key=upgrade-receipt/key=upgrade-replace/' "$TMP_ROOT/upgrade-log" > "$REMOTE/state/parent-replies.status"
+replacement_hash=$(sha256_file "$REMOTE/state/parent-replies.status")
+[ "$replacement_hash" != "$upgrade_hash" ] || fail "the replacement did not change the log digest"
+remote_env "$ROOT/bin/fm-procevent.sh" start "$SID" >/dev/null 2>&1 \
+  || fail "the same-length replacement was not captured"
+[ "$(sed -n 's/^offset=//p' "$upgrade_cursor")" = "$upgrade_offset" ] &&
+  [ "$(sed -n 's/^prefix_sha256=//p' "$upgrade_cursor")" = "$replacement_hash" ] \
+  || fail "the replacement did not commit a different prefix at the same offset"
+replacement_cursor=$(cat "$upgrade_cursor")
+remote_env "$ROOT/bin/fm-procevent.sh" retire "$SID" >/dev/null || fail "could not disarm the replacement source"
+if FM_TEST_REMOTE_UNAVAILABLE=1 remote_env "$ADAPTER" handle ios "$UPGRADE_SEQ" "$RESULT_UPGRADE" \
+  > "$TMP_ROOT/upgrade-replaced-prefix.out" 2>&1; then
+  fail "the old receipt succeeded with a different digest at the same end offset"
+fi
+assert_no_grep 'ingested:' "$TMP_ROOT/upgrade-replaced-prefix.out" "the old receipt reported ingestion after tail replacement"
+assert_absent "${RESULT_UPGRADE%.result}.handled" "the old receipt was acknowledged after tail replacement"
+assert_absent "$upgrade_registration" "the old receipt re-armed the source after tail replacement"
+[ "$(cat "$upgrade_cursor")" = "$replacement_cursor" ] || fail "the old receipt altered the replacement cursor"
+pass "a receipt stays unacknowledged when a replacement commits a different prefix at the same offset"
+
+cp "$TMP_ROOT/upgrade-log" "$REMOTE/state/parent-replies.status"
+printf '%s\n' "$upgrade_cursor_short" > "$upgrade_cursor"
+FM_TEST_REMOTE_UNAVAILABLE=1 remote_env "$ADAPTER" handle ios "$UPGRADE_SEQ" "$RESULT_UPGRADE" >/dev/null \
+  || fail "the old receipt could not be handled with the matching end offset and digest"
 remote_env "$ADAPTER" retire ios >/dev/null || fail "the upgrade-case route could not be retired"
 
 echo "ALL TESTS PASSED"
