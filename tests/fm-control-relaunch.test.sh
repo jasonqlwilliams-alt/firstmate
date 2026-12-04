@@ -2214,6 +2214,10 @@ cmd="${1:-} ${2:-}"
 if [ -e "$D/workspaces" ] && [ ! -e "$D/read-started" ]; then
   stall=
   case "${FM_HERDR_ABORT_CASE:-}:$cmd" in
+    failed-workspace-read:workspace\ list|failed-tab-read:tab\ list)
+      printf '%s\n' "$cmd" > "$D/read-failed"
+      exit 1
+      ;;
     hung-workspace-read:workspace\ list|hung-tab-read:tab\ list) stall=1 ;;
     hung-target-read:pane\ get)
       [ "${3:-}" != w2:p3 ] || [ ! -e "$D/focus-tab-listed" ] || stall=1 ;;
@@ -2390,8 +2394,9 @@ SH
     expect_code 1 "$rc" "Herdr relaunch should refuse the changed temp root: $out"
     assert_contains "$out" "temporary directory changed before metadata publication" "relaunch did not reach scratch refusal"
     case "$scenario" in
-      hung-workspace-read|hung-tab-read)
+      hung-workspace-read|hung-tab-read|failed-workspace-read|failed-tab-read)
         assert_absent "$dir/fake/close-started" "relaunch attempted a close without a focus snapshot"
+        assert_present "$dir/fake/herdr-created" "relaunch did not retain the replacement pane"
         ;;
       hung-target-read)
         assert_present "$dir/fake/close-returned" "relaunch did not fall back to closing its unpublished pane"
@@ -2425,7 +2430,14 @@ SH
         assert_present "$dir/fake/read-started" "the fixture did not stall a Herdr read"
         assert_absent "$dir/fake/read-returned" "relaunch waited for the stalled Herdr read"
         ;;
+      failed-*-read)
+        assert_present "$dir/fake/read-failed" "the fixture did not fail a Herdr read"
+        ;;
     esac
+    if [ "$scenario" != hung-rollback ]; then
+      assert_not_contains "$out" "could not restore the original workspace order after a failed removal" \
+        "relaunch reported an order failure without a failed order rollback"
+    fi
     if [ "$scenario" = restore-rejected ]; then
       jq -e 'map(select(.focused).active_tab_id) == ["w3:t1"]' "$dir/fake/workspaces" >/dev/null \
         || fail "the fixture did not leave focus on the neighboring tab"
@@ -2434,8 +2446,18 @@ SH
     else
       jq -e --slurpfile original "$dir/fake/original-workspaces" '. == $original[0]' "$dir/fake/workspaces" >/dev/null \
         || fail "relaunch did not restore workspace order and the exact focused tab"
-      expect_code 1 "$(printf '%s\n' "$out" | grep -Fc 'warning: Herdr abort cleanup timed out for rl-hmiss at fmses:w2:p3.')" \
-        "relaunch should warn once about the timed-out Herdr cleanup"
+      case "$scenario" in
+        failed-*-read)
+          expect_code 1 "$(printf '%s\n' "$out" | grep -Fc 'warning: Herdr abort cleanup could not capture focus; leaving pane fmses:w2:p3 open for manual cleanup.')" \
+            "relaunch should warn once about the unreadable focus snapshot"
+          assert_not_contains "$out" "Herdr abort cleanup timed out" "a failed focus read was reported as a timeout"
+          ;;
+        *)
+          expect_code 1 "$(printf '%s\n' "$out" | grep -Fc 'warning: Herdr abort cleanup timed out for rl-hmiss at fmses:w2:p3.')" \
+            "relaunch should warn once about the timed-out Herdr cleanup"
+          assert_not_contains "$out" "Herdr abort cleanup could not capture focus" "relaunch warned twice about the focus timeout"
+          ;;
+      esac
     fi
     cmp -s "$dir/meta.before" "$meta" || fail "the refusal did not preserve the prior Herdr record"
     assert_absent "${meta%/*}/.meta-rl-hmiss.lock" "relaunch retained the metadata lock after the Herdr request timed out"
@@ -3735,6 +3757,8 @@ test_spawn_relaunch_closes_recreated_endpoint_on_temp_refusal
 test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher hung-close
 test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher hung-workspace-read
 test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher hung-tab-read
+test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher failed-workspace-read
+test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher failed-tab-read
 test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher hung-target-read
 test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher slow-proof
 test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher hung-move

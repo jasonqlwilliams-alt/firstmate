@@ -1272,7 +1272,7 @@ fm_backend_herdr_workspace_move_capable() {  # <session>
 # workspace) or "death <shell-pid>" (end the proved lone idle shell so Herdr
 # removes the emptied workspace through its focus-preserving pane-death path).
 # Whenever the repositioning mover was invoked, a preceding
-# "moved<TAB><ws><TAB><original-index><TAB><socket><TAB><focused><TAB><pre-move-order-json>"
+# "moved<TAB><ws><TAB><original-index><TAB><socket><TAB><pre-move-order-json>"
 # record line is echoed first so the caller can hand it to
 # fm_backend_herdr_emptying_move_rollback when removal is not confirmed.
 # Never fails; every ambiguity plans "plain".
@@ -1354,7 +1354,7 @@ fm_backend_herdr_emptying_close_plan() {  # <session> <pane-id> <workspace-id> <
     # Every mover invocation is recorded, even an unverified one, so a later
     # unconfirmed removal can restore the exact original order; restoring an
     # unmoved workspace to its own position is a verified no-op.
-    printf 'moved\t%s\t%s\t%s\t%s\t%s\n' "$ws_id" "$r" "$socket" "$focused_ws" "$before_order"
+    printf 'moved\t%s\t%s\t%s\t%s\n' "$ws_id" "$r" "$socket" "$before_order"
     if [ "$move_status" -ne 0 ] \
       || ! printf '%s' "$response" | jq -e --arg ws "$ws_id" --arg focused "$focused_ws" \
         --argjson before "$before_order" '
@@ -1379,14 +1379,14 @@ fm_backend_herdr_emptying_close_plan() {  # <session> <pane-id> <workspace-id> <
 # workspace order recorded by an emptying-close plan whose removal was not
 # confirmed, under the caller's still-held session lock.
 # <move-record> is the plan's tab-separated
-# "moved<TAB><ws><TAB><original-index><TAB><socket><TAB><focused><TAB><pre-move-order-json>"
+# "moved<TAB><ws><TAB><original-index><TAB><socket><TAB><pre-move-order-json>"
 # line, or empty for a no-op when no move was attempted.
-# The rollback is verified against the mover's returned order and focus and
+# The rollback is verified against the mover's returned order and
 # warns on any failure, so a lasting reorder is never silent.
 fm_backend_herdr_emptying_move_rollback() {  # <move-record> [session] [guard-tab-id]
-  local record=$1 session=${2:-} guard_tab=${3:-} marker ws index socket focused order mover response
+  local record=$1 session=${2:-} guard_tab=${3:-} marker ws index socket order mover response
   [ -n "$record" ] || return 0
-  IFS=$'\t' read -r marker ws index socket focused order <<FMEOF
+  IFS=$'\t' read -r marker ws index socket order <<FMEOF
 $record
 FMEOF
   if [ "$marker" != moved ] || [ -z "$ws" ] || [ -z "$socket" ] || [ -z "$order" ]; then
@@ -1402,10 +1402,9 @@ FMEOF
   mover=${FM_BACKEND_HERDR_WORKSPACE_MOVER:-$FM_BACKEND_HERDR_ROOT/bin/backends/herdr-workspace-move.py}
   if { [ -n "$guard_tab" ] && ! fm_backend_herdr_projection_target_tab_mutation_allowed "$session" "$guard_tab"; } \
     || ! response=$(fm_backend_herdr_client_call "$mover" "$socket" "$ws" "$index" 2>/dev/null) \
-    || ! printf '%s' "$response" | jq -e --argjson expected "$order" --arg focused "$focused" '
+    || ! printf '%s' "$response" | jq -e --argjson expected "$order" '
       .result.type == "workspace_list"
       and ([.result.workspaces[].workspace_id] == $expected)
-      and ([.result.workspaces[] | select(.focused == true) | .workspace_id] == [$focused])
     ' >/dev/null 2>&1; then
     echo "warning: herdr presentation cleanup could not restore the original workspace order after a failed removal" >&2
     return 1
@@ -3555,10 +3554,14 @@ fm_backend_herdr_send_text_submit() {  # <target> <text> <retries> <enter-sleep>
 fm_backend_herdr_kill_serialized() {  # <session> <pane>
   local session=$1 pane=$2
   local before active_tab info target_pane target_tab target_ws plan shell_pid plan_move_record close_failed workspace_presence
-  local target_read_status=0
+  local snapshot_status target_read_status=0
   fm_backend_herdr_require_task_identity "$session:$pane" || return 1
   before=$(fm_backend_herdr_projection_focus_snapshot "$session") || {
-    if [ "$?" -eq 124 ] && [ "${herdr_abort_close:-0}" = 1 ]; then
+    snapshot_status=$?
+    if [ "${herdr_abort_close:-0}" = 1 ]; then
+      if [ "$snapshot_status" -ne 124 ]; then
+        printf 'warning: Herdr abort cleanup could not capture focus; leaving pane %s open for manual cleanup.\n' "$session:$pane" >&2
+      fi
       return 0
     fi
     before=
