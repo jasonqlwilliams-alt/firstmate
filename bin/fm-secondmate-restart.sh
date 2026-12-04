@@ -204,10 +204,10 @@ report_unreached() {  # <id> <reason>
 # A resolved persist answer releases the restart only when it says the open work
 # is saved. Anything else leaves the mate exactly as it is: no stop, and no
 # re-read message on top of the answer it just gave.
-# A poll skips the read while the status file is unchanged since a completed
-# scan found no reply; pass "full" for the deadline recheck, which always reads.
+# A poll skips the read while the status file and any remote ingest cursor are
+# unchanged since a completed scan found no reply. Pass "full" to force a read.
 release_or_stop() {  # <array-index> [full]
-  local i=$1 why lock='' pending rc=0 quiet=${QUIET_SIG[$1]-}
+  local i=$1 why lock='' pending cursor_path='' rc=0 quiet=${QUIET_SIG[$1]-}
   [ "${2-}" != full ] || quiet=''
   if [ "${PLACEMENT[i]}" = remote ]; then
     lock=$(secondmate_reply_ingest_lock_path "$STATE" "${IDS[$i]}")
@@ -217,8 +217,9 @@ release_or_stop() {  # <array-index> [full]
       fm_lock_release "$lock"
       return 1
     fi
+    cursor_path=$(secondmate_reply_cursor_path "$STATE" "${IDS[$i]}")
   fi
-  fm_secondmate_persist_outcome "$STATE" "${CORR[i]}" "$quiet" || rc=$?
+  fm_secondmate_persist_outcome "$STATE" "${CORR[i]}" "$quiet" "$cursor_path" || rc=$?
   QUIET_SIG[i]=$FM_SECONDMATE_PERSIST_QUIET_SIGNATURE
   [ -z "$lock" ] || fm_lock_release "$lock"
   [ "$rc" -eq 0 ] || return 1

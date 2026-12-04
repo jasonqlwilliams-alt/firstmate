@@ -46,10 +46,10 @@ fm_secondmate_persist_request() {  # <running-harness>
 # Read the persist answers on <corr_id>'s parent channel. Publishes:
 #   FM_SECONDMATE_PERSIST_OUTCOME  saved|not-saved|unclear
 #   FM_SECONDMATE_PERSIST_NOTE     an explanation of the outcome, if available
-#   FM_SECONDMATE_PERSIST_QUIET_SIGNATURE  the parent status file signature
-#                                  (fm_pending_reply_file_signature) taken before
+#   FM_SECONDMATE_PERSIST_QUIET_SIGNATURE  the status file signature and any
+#                                  committed remote cursor taken before
 #                                  a completed scan that found no reply, else empty
-# Passing that signature back as <quiet-signature> skips the read when the file
+# Passing that signature back as <quiet-signature> skips the read when the
 # signature is unchanged, returning 1 with no outcome as the scan would have.
 # A missing or unreadable file never matches, and the caller omits the argument
 # whenever a full scan is required.
@@ -63,8 +63,9 @@ fm_secondmate_persist_request() {  # <running-harness>
 FM_SECONDMATE_PERSIST_OUTCOME=""
 FM_SECONDMATE_PERSIST_NOTE=""
 FM_SECONDMATE_PERSIST_QUIET_SIGNATURE=""
-fm_secondmate_persist_outcome() {  # <state-dir> <corr_id> [quiet-signature]
-  local state=$1 corr=$2 quiet=${3-} rec status_file signature replies line header note verb reply_token header_corr note_token
+fm_secondmate_persist_outcome() {  # <state-dir> <corr_id> [quiet-signature] [locked-cursor-path]
+  local state=$1 corr=$2 quiet=${3-} cursor_path=${4-} cursor rec status_file signature
+  local replies line header note verb reply_token header_corr note_token
   reply_token="\[corr=$corr\]|(^|[[:space:]])corr=$corr([[:space:]]|\[|$)"
   header_corr="\[$FM_PENDING_REPLY_CORR_RE\]|(^|[[:space:]])$FM_PENDING_REPLY_CORR_RE([[:space:]]|\[|$)"
   note_token="^[[:space:]]*(\[corr=$corr\]|corr=$corr)([[:space:]]|$)"
@@ -78,6 +79,13 @@ fm_secondmate_persist_outcome() {  # <state-dir> <corr_id> [quiet-signature]
   # Taken before the read, so a write during the scan forces the next one.
   signature=$(fm_pending_reply_file_signature "$status_file")
   case "$signature" in missing|unreadable) signature='' ;; esac
+  if [ -n "$signature" ] && [ -n "$cursor_path" ] && { [ -e "$cursor_path" ] || [ -L "$cursor_path" ]; }; then
+    if [ -f "$cursor_path" ] && [ ! -L "$cursor_path" ] && cursor=$(< "$cursor_path"); then
+      signature+=$'\n'"$cursor"
+    else
+      signature=''
+    fi
+  fi
   if [ -n "$signature" ] && [ "$signature" = "$quiet" ]; then
     FM_SECONDMATE_PERSIST_QUIET_SIGNATURE=$signature
     return 1

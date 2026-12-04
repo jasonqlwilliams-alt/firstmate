@@ -442,18 +442,8 @@ SH
   pass "T2c a reply between the preliminary scan and timeout decision wins"
 }
 
-# --- T2d: a silent mate's unchanged status log is scanned once per change ----
-test_silent_unchanged_log_is_not_rescanned() {
-  local dir out rc status
-  if [ "$(uname -s)" != Linux ]; then
-    echo '# skipping T2d (requires Linux inotify)'
-    return 0
-  fi
-  command -v python3 >/dev/null || fail 'T2d requires python3 to observe status reads'
-  dir=$(new_case silent-unchanged-log)
-  add_local_mate "$dir" sm1
-  status="$dir/home/state/sm1.status"
-  printf 'working: unrelated\n' > "$status"
+install_poll_clock() {
+  local dir=$1
   date +%s > "$dir/fake/started"
   printf '0\n' > "$dir/fake/elapsed"
   cat > "$dir/fakebin/date" <<'SH'
@@ -471,11 +461,31 @@ SH
 #!/usr/bin/env bash
 [ "${1:-}" = 7 ] || exec "${0%/*}/fixture-sleep" "$@"
 read -r elapsed < "$FM_FAKE_DIR/elapsed"
-if [ "$elapsed" -eq 7 ]; then
-  printf 'working: still unrelated\n' >> "${FM_FAKE_DIR%/fake}/home/state/sm1.status"
-fi
 printf '%s\n' "$((elapsed + 7))" > "$FM_FAKE_DIR/elapsed"
+exec "$FM_FAKE_DIR/on-poll-sleep" "$elapsed"
 SH
+  chmod +x "$dir/fakebin/date" "$dir/fakebin/sleep" "$dir/fake/on-poll-sleep"
+}
+
+# --- T2d: a silent mate's unchanged status log is scanned once per change ----
+test_silent_unchanged_log_is_not_rescanned() {
+  local dir out rc status
+  if [ "$(uname -s)" != Linux ]; then
+    echo '# skipping T2d (requires Linux inotify)'
+    return 0
+  fi
+  command -v python3 >/dev/null || fail 'T2d requires python3 to observe status reads'
+  dir=$(new_case silent-unchanged-log)
+  add_local_mate "$dir" sm1
+  status="$dir/home/state/sm1.status"
+  printf 'working: unrelated\n' > "$status"
+  cat > "$dir/fake/on-poll-sleep" <<'SH'
+#!/usr/bin/env bash
+if [ "$1" -eq 7 ]; then
+  printf 'working: still unrelated\n' >> "$FM_STATE_OVERRIDE/sm1.status"
+fi
+SH
+  install_poll_clock "$dir"
   cat > "$dir/fakebin/observe-status" <<'PY'
 #!/usr/bin/env python3
 import ctypes
@@ -505,7 +515,7 @@ for watch, mask, _, _ in struct.iter_unpack('iIII', os.read(fd, 65536)):
 (fixture / 'status-reads').write_text(' '.join(map(str, reads_by_poll)))
 sys.exit(result.returncode)
 PY
-  chmod +x "$dir/fakebin/date" "$dir/fakebin/sleep" "$dir/fakebin/observe-status"
+  chmod +x "$dir/fakebin/observe-status"
 
   out=$(FM_TEST_PERSIST_WAIT=28 FM_TEST_PERSIST_POLL=7 FM_FAKE_RESTART="$RESTART" \
     RESTART="$dir/fakebin/observe-status" run_restart "$dir" sm1); rc=$?
@@ -666,24 +676,40 @@ case "${rargs[1]:-}" in
       blocker="blocked [$corr]:"
       status="$FM_HOME/state/${rargs[2]}.status"
       printf '%s\n' "$receipt" > "$payload"
-      if [ "$FM_FAKE_SSH_MODE" != mirror-torn-save ]; then
-        printf '%s one record was never written, see data/save-gap.md\n' "$blocker" >> "$payload"
-      fi
+      case "$FM_FAKE_SSH_MODE" in
+        mirror-torn-save|mirror-same-size) ;;
+        *) printf '%s one record was never written, see data/save-gap.md\n' "$blocker" >> "$payload" ;;
+      esac
       case "$FM_FAKE_SSH_MODE" in
         mirror-torn-save) printf '%s' "$receipt" >> "$status" ;;
         mirror-torn-blocker) printf '%s\n%s' "$receipt" "$blocker" >> "$status" ;;
       esac
       : > "$FM_FAKE_DIR/empty"
-      empty_hash=$(sum "$FM_FAKE_DIR/empty") || exit 1
+      from=0
+      from_hash=$(sum "$FM_FAKE_DIR/empty") || exit 1
       payload_hash=$(sum "$payload") || exit 1
+      to_hash=$payload_hash
       bytes=$(wc -c < "$payload" | tr -d ' ')
+      if [ "$FM_FAKE_SSH_MODE" = mirror-same-size ]; then
+        prefix='working: '
+        printf '%s%*s' "$prefix" "$((bytes - ${#prefix}))" '' > "$status"
+        from=1
+        printf '\n' > "$FM_FAKE_DIR/remote-prefix"
+        from_hash=$(sum "$FM_FAKE_DIR/remote-prefix") || exit 1
+        cat "$FM_FAKE_DIR/remote-prefix" "$payload" > "$FM_FAKE_DIR/remote-log"
+        to_hash=$(sum "$FM_FAKE_DIR/remote-log") || exit 1
+        mkdir -p "$FM_STATE_OVERRIDE/remote-replies"
+        printf 'schema=fm-remote-reply-cursor.v1\noffset=%s\nprefix_sha256=%s\n' "$from" "$from_hash" \
+          > "$FM_STATE_OVERRIDE/remote-replies/${rargs[2]}.cursor"
+      fi
       {
         printf 'schema=fm-remote-delta.v1\nstatus=delta\npath=state/parent-replies.status\n'
-        printf 'from_offset=0\nto_offset=%s\n' "$bytes"
-        printf 'from_prefix_sha256=%s\nto_prefix_sha256=%s\n' "$empty_hash" "$payload_hash"
+        printf 'from_offset=%s\nto_offset=%s\n' "$from" "$((from + bytes))"
+        printf 'from_prefix_sha256=%s\nto_prefix_sha256=%s\n' "$from_hash" "$to_hash"
         printf 'payload_sha256=%s\npayload_bytes=%s\nreason=\n\n' "$payload_hash" "$bytes"
         cat "$payload"
       } > "$FM_FAKE_DIR/mirror-result"
+      [ "$FM_FAKE_SSH_MODE" != mirror-same-size ] || exit 0
       ( "$FM_FAKE_ROOT/bin/fm-procevent-remote-reply.sh" ingest "${rargs[2]}" "$FM_FAKE_DIR/mirror-result" \
           > "$FM_FAKE_DIR/mirror.log" 2>&1
         printf '%s\n' "$?" > "$FM_FAKE_DIR/mirror-done" ) < /dev/null > /dev/null 2>&1 &
@@ -1471,6 +1497,58 @@ test_remote_replay_discards_torn_replies() {
   pass "remote replay uses the complete save receipt or blocker after a torn append"
 }
 
+test_same_size_remote_reply_releases_next_poll() {
+  local dir out rc
+  if [ "$(uname -s)" != Linux ]; then
+    echo '# skipping same-size remote replay (requires the GNU stat fixture)'
+    return 0
+  fi
+  dir=$(new_case remote-same-size-replay)
+  setup_remote_case "$dir" sm2 mirror-same-size
+  cat > "$dir/fakebin/stat" <<'SH'
+#!/usr/bin/env bash
+if [ "${*: -1}" = "$FM_STATE_OVERRIDE/sm2.status" ]; then
+  snapshot="$FM_FAKE_DIR/status-stat"
+  if [ ! -f "$snapshot" ]; then
+    command -p stat "$@" > "$snapshot" || exit "$?"
+  fi
+  cat "$snapshot"
+else
+  command -p stat "$@"
+fi
+SH
+  cat > "$dir/fake/on-poll-sleep" <<'SH'
+#!/usr/bin/env bash
+set -eu
+status="$FM_STATE_OVERRIDE/sm2.status"
+case "$1" in
+  0)
+    wc -c < "$status" > "$FM_FAKE_DIR/before-size"
+    "$FM_FAKE_ROOT/bin/fm-procevent-remote-reply.sh" ingest sm2 "$FM_FAKE_DIR/mirror-result" \
+      > "$FM_FAKE_DIR/mirror.log" 2>&1
+    cp "$status" "$FM_FAKE_DIR/mirrored-status"
+    ;;
+  7) : > "$status" ;;
+esac
+SH
+  chmod +x "$dir/fakebin/stat"
+  install_poll_clock "$dir"
+
+  out=$(FM_FAKE_ROOT="$ROOT" FM_TEST_PERSIST_WAIT=28 FM_TEST_PERSIST_POLL=7 run_restart "$dir" sm2); rc=$?
+
+  assert_present "$dir/fake/status-stat" "the initial poll must have sampled the coarse metadata"
+  assert_grep 'ingested: sm2 appended=1' "$dir/fake/mirror.log" "ingest must commit the save receipt"
+  grep -Fxq "offset=$(wc -c < "$dir/fake/remote-log")" "$dir/home/state/remote-replies/sm2.cursor" \
+    || fail 'ingest must advance the committed cursor over the save receipt'
+  cmp -s "$dir/fake/mirror-payload" "$dir/fake/mirrored-status" \
+    || fail 'the complete save receipt must replace the unrelated torn line'
+  assert_equals "$(cat "$dir/fake/before-size")" "$(wc -c < "$dir/fake/mirrored-status")" \
+    'the committed replacement must keep the same byte count'
+  expect_code 0 "$rc" "the save receipt must release restart on the next poll"$'\n'"$out"
+  assert_contains "$out" 'restarted: sm2' 'the reply available for only one poll must release restart'
+  pass 'a same-size committed remote reply releases restart on the next poll'
+}
+
 test_save_reason_is_terminal_safe() {
   local dir out rc
   dir=$(new_case display-safe)
@@ -1672,6 +1750,7 @@ test_negative_persist_answer_stops_remote_restart
 test_remote_blocker_in_same_delta_as_receipt_stops_restart
 test_failed_remote_batch_cannot_release_restart
 test_remote_replay_discards_torn_replies
+test_same_size_remote_reply_releases_next_poll
 test_save_reason_is_terminal_safe
 test_negative_or_unclear_reply_vetoes_save_receipt
 test_non_utf8_correction_vetoes_save_receipt

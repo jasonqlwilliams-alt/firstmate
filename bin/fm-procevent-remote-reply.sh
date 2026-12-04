@@ -135,12 +135,11 @@ source_id() {
   printf 'remote-reply-%s\n' "$1"
 }
 
-cursor_path() { printf '%s/%s.cursor\n' "$CURSOR_DIR" "$1"; }
 ingest_receipt_path() { printf '%s/%s.%s.ingested\n' "$CURSOR_DIR" "$1" "$2"; }
 
 read_cursor() { # <id>; sets CURSOR_OFFSET and CURSOR_HASH
-  local path=$1 offset hash schema
-  path=$(cursor_path "$path")
+  local id=$1 path offset hash schema
+  path=$(secondmate_reply_cursor_path "$STATE" "$id")
   CURSOR_OFFSET=0
   CURSOR_HASH=$(empty_hash) || die "cannot establish the empty cursor hash"
   [ -e "$path" ] || return 0
@@ -160,7 +159,7 @@ write_cursor() { # <id> <offset> <hash>
   local id=$1 offset=$2 hash=$3 path tmp
   mkdir -p "$CURSOR_DIR" || return 1
   chmod 700 "$CURSOR_DIR" 2>/dev/null || true
-  path=$(cursor_path "$id")
+  path=$(secondmate_reply_cursor_path "$STATE" "$id")
   [ ! -L "$path" ] || return 1
   tmp=$(umask 077; mktemp "$CURSOR_DIR/.cursor.XXXXXX") || return 1
   {
@@ -621,7 +620,7 @@ cmd_retire_finalize_locked() {
       done
     fi
   fi
-  rm -f -- "$(cursor_path "$id")"
+  rm -f -- "$(secondmate_reply_cursor_path "$STATE" "$id")"
   rm -f -- "$CURSOR_DIR/$id".*.ingested
   rm -f -- "$(fm_pending_reply_remote_channel_watermark_path "$STATE" "$id")"
 }
