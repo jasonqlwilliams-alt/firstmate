@@ -1225,9 +1225,11 @@ spawn_abort_cleanup() {
         { fm_backend_source tmux && fm_backend_tmux_kill_created "$T" "${WID:-}"; } 2>/dev/null || true
         ;;
       herdr)
-        FM_BACKEND_HERDR_SPAWN_TARGET="${FM_BACKEND_HERDR_SPAWN_TARGET:-}" \
-          FM_BACKEND_HERDR_SPAWN_TERMINAL="${FM_BACKEND_HERDR_SPAWN_TERMINAL:-}" \
-          fm_backend_run_timed 10000 fm_backend_kill herdr "$T" || true
+        if fm_backend_source herdr && fm_backend_herdr_abort_kill "$T"; then
+          :
+        elif [ "$?" -eq 124 ]; then
+          printf 'warning: Herdr abort cleanup timed out for %s at %s.\n' "$ID" "$T" >&2
+        fi
         ;;
     esac
   fi

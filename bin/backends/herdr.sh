@@ -361,6 +361,19 @@ fm_backend_herdr_workspace_label() {
   printf 'firstmate'
 }
 
+fm_backend_herdr_client_call() {
+  if [ "${herdr_abort_close:-0}" != 1 ]; then
+    "$@"
+    return "$?"
+  fi
+  local rc=0
+  fm_run_timed --kill 3 "$@" 9>&- || rc=$?
+  if [ "$rc" -eq 124 ]; then
+    printf 'timeout\n' >&9
+  fi
+  return "$rc"
+}
+
 # fm_backend_herdr_cli: run `herdr <args...>` scoped to <session>, setting
 # BOTH the HERDR_SESSION env var AND appending a trailing `--session <name>`
 # CLI flag. Verified empirically (docs/herdr-backend.md "Session targeting: the
@@ -393,14 +406,14 @@ fm_backend_herdr_cli() {  # <session> <herdr-subcommand-and-args...>
     HERDR_SESSION="$session" exec "$client_bin" "$@" --session "$session"
   fi
   failed_bin=$client_bin
-  { err=$(HERDR_SESSION="$session" "$failed_bin" "$@" --session "$session" 2>&1 1>&3 3>&-) || rc=$?; } 3>&1
+  { err=$(HERDR_SESSION="$session" fm_backend_herdr_client_call "$failed_bin" "$@" --session "$session" 2>&1 1>&3 3>&-) || rc=$?; } 3>&1
   if [ "$rc" -ne 0 ]; then
     case "$err" in
       *protocol_mismatch*)
         fm_backend_herdr_client_select "$session" force
         selected_bin=$(fm_backend_herdr_bin)
         if [ "$selected_bin" != "$failed_bin" ]; then
-          HERDR_SESSION="$session" "$selected_bin" "$@" --session "$session"
+          HERDR_SESSION="$session" fm_backend_herdr_client_call "$selected_bin" "$@" --session "$session"
           return $?
         fi
         ;;
@@ -483,7 +496,7 @@ fm_backend_herdr_client_candidates() {
 # client did not report. Never fails.
 fm_backend_herdr_client_status() {  # <bin> <session>
   local bin=$1 session=$2 out
-  out=$(HERDR_SESSION="$session" "$bin" status --json --session "$session" 2>/dev/null) || out=
+  out=$(HERDR_SESSION="$session" fm_backend_herdr_client_call "$bin" status --json --session "$session" 2>/dev/null) || out=
   printf '%s' "$out" | jq -r '
     [ (if (.server | type) == "object" and .server.running != null then (.server.running | tostring) else "" end),
       (if (.server | type) == "object" and (.server | has("compatible"))
@@ -1414,7 +1427,7 @@ fm_backend_herdr_death_close_pane() {  # <session> <pane-id> <shell-pid> [guard-
   kill -HUP "$shell_pid" 2>/dev/null || true
   attempt=0
   while [ "$attempt" -lt "$max_attempts" ]; do
-    presence=$(fm_backend_herdr_pane_presence_state "$session" "$pane_id")
+    presence=$(fm_backend_herdr_pane_presence_state "$session" "$pane_id") || return 1
     [ "$presence" = dead ] && return 0
     sleep 0.05
     attempt=$((attempt + 1))
@@ -1430,7 +1443,7 @@ fm_backend_herdr_death_close_pane() {  # <session> <pane-id> <shell-pid> [guard-
   kill -KILL "$shell_pid" 2>/dev/null || true
   attempt=0
   while [ "$attempt" -lt "$max_attempts" ]; do
-    presence=$(fm_backend_herdr_pane_presence_state "$session" "$pane_id")
+    presence=$(fm_backend_herdr_pane_presence_state "$session" "$pane_id") || return 1
     [ "$presence" = dead ] && return 0
     sleep 0.05
     attempt=$((attempt + 1))
@@ -1472,6 +1485,8 @@ fm_backend_herdr_pane_idle_shell_pid() {  # <session> <pane-id>
   while :; do
     if fm_backend_herdr_pane_idle_shell_sample "$1" "$2"; then
       return 0
+    elif [ "$?" -eq 124 ] && [ "${herdr_abort_close:-0}" = 1 ]; then
+      return 1
     fi
     attempt=$((attempt + 1))
     [ "$attempt" -lt "$max_attempts" ] || return 1
@@ -1485,7 +1500,7 @@ fm_backend_herdr_pane_idle_shell_pid() {  # <session> <pane-id>
 fm_backend_herdr_pane_idle_shell_sample() {  # <session> <pane-id>
   local session=$1 pane=$2 info shell_pid foreground_pgid count
   local process_pid name argv0 shell_name rows stat ps_bin
-  info=$(fm_backend_herdr_cli "$session" pane process-info --pane "$pane" 2>/dev/null) || return 1
+  info=$(fm_backend_herdr_cli "$session" pane process-info --pane "$pane" 2>/dev/null) || return "$?"
   printf '%s' "$info" | jq -e --arg pane "$pane" '
     .result.type == "pane_process_info"
     and .result.process_info.pane_id == $pane
@@ -2112,8 +2127,11 @@ fm_backend_herdr_container_ensure() {  # <cwd-for-a-fresh-workspace> [<launcher-
 # fm_backend_herdr_pane_presence_state: classify one exact pane get response
 # as dead|present|unknown from its JSON body, never from process exit status.
 fm_backend_herdr_pane_presence_state() {  # <session> <pane_id>
-  local session=$1 pane_id=$2 out code pid
-  out=$(fm_backend_herdr_cli "$session" pane get "$pane_id" 2>&1)
+  local session=$1 pane_id=$2 out code pid rc=0
+  out=$(fm_backend_herdr_cli "$session" pane get "$pane_id" 2>&1) || rc=$?
+  if [ "${herdr_abort_close:-0}" = 1 ] && [ "$rc" -eq 124 ]; then
+    return 124
+  fi
   code=$(printf '%s' "$out" | jq -r '.error.code // empty' 2>/dev/null)
   if [ -n "$code" ]; then
     [ "$code" = "pane_not_found" ] && printf 'dead' || printf 'unknown'
@@ -2143,7 +2161,7 @@ fm_backend_herdr_explicit_close_pane_confirmed() {  # <session> <pane_id>
   local session=$1 pane_id=$2 presence
   fm_backend_herdr_require_task_identity "$session:$pane_id" || return 1
   fm_backend_herdr_cli "$session" pane close "$pane_id" >/dev/null 2>&1 || return 1
-  presence=$(fm_backend_herdr_pane_presence_state "$session" "$pane_id")
+  presence=$(fm_backend_herdr_pane_presence_state "$session" "$pane_id") || return 1
   [ "$presence" = dead ]
 }
 
@@ -3571,6 +3589,14 @@ fm_backend_herdr_kill_serialized() {  # <session> <pane>
     fi
   fi
   fm_backend_herdr_explicit_close_pane_confirmed "$session" "$pane" || true
+}
+
+fm_backend_herdr_abort_kill() {  # <target>
+  local herdr_abort_close=1 timeout_notice
+  # shellcheck source=bin/fm-timeout-lib.sh
+  . "$FM_BACKEND_HERDR_ROOT/bin/fm-timeout-lib.sh" || return 1
+  timeout_notice=$(fm_backend_herdr_kill "$1" 9>&1 >/dev/null 2>&1) || true
+  [ -z "$timeout_notice" ] || return 124
 }
 
 fm_backend_herdr_kill() {  # <target>

@@ -2178,9 +2178,14 @@ test_control_relaunch_recreates_a_missing_endpoint() {
 }
 
 test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher() {
-  local dir out rc
-  dir=$(new_case missing-herdr rl-hmiss)
+  local scenario=${1:-normal} dir out rc task_tmp=/tmp/fm-rl-hmiss meta
+  dir=$(new_case "missing-herdr-$scenario" rl-hmiss)
   add_ship_task "$dir" rl-hmiss claude
+  meta="$dir/home/state/rl-hmiss.meta"
+  if [ "$scenario" = hung-close ]; then
+    task_tmp="$dir/private-temp"
+    mkdir "$task_tmp"
+  fi
   {
     echo "window=fmses:w1:p2"
     echo "endpoint_task_id=rl-hmiss"
@@ -2190,7 +2195,7 @@ test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for
     echo "kind=ship"
     echo "mode=no-mistakes"
     echo "yolo=off"
-    echo "tasktmp=/tmp/fm-rl-hmiss"
+    echo "tasktmp=$task_tmp"
     echo "model=default"
     echo "effort=default"
     echo "backend=herdr"
@@ -2199,7 +2204,7 @@ test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for
     echo "herdr_tab_id=w1:t2"
     echo "herdr_pane_id=w1:p2"
     echo "herdr_terminal_id=term-old"
-  } > "$dir/home/state/rl-hmiss.meta"
+  } > "$meta"
   cat > "$dir/fakebin/herdr" <<'SH'
 #!/usr/bin/env bash
 set -u
@@ -2208,7 +2213,15 @@ WT_DIR=${D%/fake}/wt
 cmd="${1:-} ${2:-}"
 case "$cmd" in
   "status --json")
+    if [ -e "$D/workspaces" ]; then
+      printf '{"client":{"version":"0.7.5","protocol":16},"server":{"running":true}}\n'
+      exit 0
+    fi
     printf '{"client":{"version":"0.7.1","protocol":14},"server":{"running":true}}\n'
+    exit 0 ;;
+  "api schema")
+    # shellcheck disable=SC2016
+    printf '%s\n' '{"schemas":{"request":{"oneOf":[{"properties":{"method":{"const":"workspace.move"}}}],"$defs":{"WorkspaceMoveParams":{"required":["workspace_id","insert_index"],"properties":{"insert_index":{"type":"integer"}}}}}}}'
     exit 0 ;;
   "session list")
     printf '{"sessions":[{"name":"fmses","running":true,"socket_path":"%s/herdr.sock"}]}\n' "$D"
@@ -2242,6 +2255,10 @@ case "$cmd" in
     exit 1 ;;
   "tab get")
     tab=${3:-}
+    if [ "$tab" = "w1:t1" ] && [ -e "$D/workspaces" ]; then
+      printf '{"result":{"tab":{"tab_id":"w1:t1","workspace_id":"w1"}}}\n'
+      exit 0
+    fi
     if [ "$tab" = "w2:t1" ]; then
       printf '{"result":{"tab":{"tab_id":"w2:t1","workspace_id":"w2"}}}\n'
       exit 0
@@ -2260,9 +2277,18 @@ case "$cmd" in
     fi
     exit 0 ;;
   "workspace list")
+    if [ -e "$D/workspaces" ]; then
+      jq '{result: {workspaces: .}}' "$D/workspaces"
+      exit $?
+    fi
     printf '{"result":{"workspaces":[{"workspace_id":"w2","label":"firstmate"}]}}\n'
     exit 0 ;;
   "tab list")
+    if [ -e "$D/workspaces" ]; then
+      jq --arg workspace "$4" '{result: {tabs: [.[] | select(.workspace_id == $workspace) |
+        {tab_id: .active_tab_id, workspace_id, focused}]}}' "$D/workspaces"
+      exit $?
+    fi
     printf '{"result":{"tabs":[{"tab_id":"w2:t1","label":"super","workspace_id":"w2","pane_id":"w2:p1"}]}}\n'
     exit 0 ;;
   "tab create")
@@ -2270,8 +2296,24 @@ case "$cmd" in
     printf '{"result":{"tab":{"tab_id":"w2:t3"},"root_pane":{"pane_id":"w2:p3","terminal_id":"term-new"}}}\n'
     exit 0 ;;
   "pane list")
+    if [ -e "$D/workspaces" ]; then
+      printf '{"result":{"panes":[{"pane_id":"w2:p3","tab_id":"w2:t3"}]}}\n'
+      exit 0
+    fi
     printf '{"result":{"panes":[{"pane_id":"w2:p1","tab_id":"w2:t1"},{"pane_id":"w2:p3","tab_id":"w2:t3"}]}}\n'
     exit 0 ;;
+  "pane close")
+    [ "${3:-}" = w2:p3 ] && [ -e "$D/workspaces" ] || exit 1
+    cp "$D/workspaces" "$D/close-started"
+    jq 'map(.focused = (.workspace_id == "w3"))' "$D/workspaces" > "$D/focus" &&
+      mv "$D/focus" "$D/workspaces" || exit 1
+    /bin/sleep 12
+    : > "$D/close-returned"
+    exit 1 ;;
+  "tab focus")
+    jq --arg tab "$3" 'map(.focused = (.active_tab_id == $tab))' "$D/workspaces" > "$D/focus" &&
+      mv "$D/focus" "$D/workspaces"
+    exit $? ;;
   "pane send-text"|"pane run")
     payload=${4:-}
     printf '%s\n' "$payload" >> "$D/literal"
@@ -2289,6 +2331,51 @@ esac
 exit 0
 SH
   chmod +x "$dir/fakebin/herdr"
+
+  if [ "$scenario" = hung-close ]; then
+    cp "$meta" "$dir/meta.before"
+    printf '%s\n' '[{"workspace_id":"w2","active_tab_id":"w2:t3","focused":false},{"workspace_id":"w1","active_tab_id":"w1:t1","focused":true},{"workspace_id":"w3","active_tab_id":"w3:t1","focused":false}]' > "$dir/fake/original-workspaces"
+    cat > "$dir/fakebin/mkdir" <<'SH'
+#!/usr/bin/env bash
+base=${FM_FAKE_DIR%/*}
+/bin/mkdir "$@" || exit
+if [ "${*: -1}" = "$base/private-temp/gotmp" ]; then
+  mv "$base/private-temp" "$base/moved-temp" &&
+    cp "$FM_FAKE_DIR/original-workspaces" "$FM_FAKE_DIR/workspaces"
+fi
+SH
+    cat > "$dir/fakebin/workspace-move" <<'SH'
+#!/usr/bin/env bash
+set -e
+workspaces="$FM_FAKE_DIR/workspaces"
+jq --arg id "$2" --argjson at "$3" '
+  (.[] | select(.workspace_id == $id)) as $target |
+  map(select(.workspace_id != $id)) |
+  .[:$at] + [$target] + .[$at:]
+' "$workspaces" > "$workspaces.moved"
+mv "$workspaces.moved" "$workspaces"
+jq '{result: {type: "workspace_list", workspaces: .}}' "$workspaces"
+SH
+    chmod +x "$dir/fakebin/mkdir" "$dir/fakebin/workspace-move"
+    out=$(unset HERDR_PANE_ID HERDR_SOCKET_PATH
+      HERDR_SESSION=fmses FM_BACKEND_HERDR_IDLE_SHELL_PROOF_POLLS=1 \
+        FM_BACKEND_HERDR_WORKSPACE_MOVER="$dir/fakebin/workspace-move" \
+        run_spawn "$dir" rl-hmiss --relaunch --harness claude); rc=$?
+    expect_code 1 "$rc" "Herdr relaunch should refuse the changed temp root: $out"
+    assert_contains "$out" "temporary directory changed before metadata publication" "relaunch did not reach scratch refusal"
+    assert_present "$dir/fake/close-started" "relaunch did not attempt to close its unpublished pane"
+    jq -e 'map(.workspace_id) == ["w1","w3","w2"]' "$dir/fake/close-started" >/dev/null \
+      || fail "the pane close did not stall after workspace repositioning"
+    assert_absent "$dir/fake/close-returned" "relaunch waited for the stalled Herdr request"
+    jq -e --slurpfile original "$dir/fake/original-workspaces" '. == $original[0]' "$dir/fake/workspaces" >/dev/null \
+      || fail "relaunch did not restore workspace order and the exact focused tab"
+    expect_code 1 "$(printf '%s\n' "$out" | grep -Fc 'warning: Herdr abort cleanup timed out for rl-hmiss at fmses:w2:p3.')" \
+      "relaunch should warn once about the stalled Herdr close"
+    cmp -s "$dir/meta.before" "$meta" || fail "the refusal did not preserve the prior Herdr record"
+    assert_absent "${meta%/*}/.meta-rl-hmiss.lock" "relaunch retained the metadata lock after the Herdr request timed out"
+    pass "fm-spawn restores Herdr presentation after an unpublished pane close times out"
+    return 0
+  fi
 
   # 1. Stale launcher pane refuses without mutating metadata.
   out=$(HERDR_SESSION=fmses HERDR_PANE_ID=w99:p99 HERDR_SOCKET_PATH="$dir/fake/herdr.sock" \
@@ -3579,6 +3666,7 @@ test_spawn_relaunch_refuses_non_gemini_agy_models
 test_spawn_relaunch_refuses_a_live_agent
 test_spawn_relaunch_recreates_a_missing_endpoint
 test_spawn_relaunch_closes_recreated_endpoint_on_temp_refusal
+test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher hung-close
 test_control_relaunch_recreates_a_missing_endpoint
 test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher
 test_spawn_relaunch_refuses_a_symlinked_task_record_before_inspection
