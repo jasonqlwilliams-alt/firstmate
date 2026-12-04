@@ -1,0 +1,57 @@
+Firstmate target 2ee8852c08ec189dddbd9eaeea1f1310a8def77c
+Disposable homes with the OpenSSH client, a loopback SSH server, the real Firstmate remote entrypoint and worker, Herdr 0.9.5, and Pi 1.5.0. The tester supplied synthetic replies through fm-secondmate-report.sh.
+
+$ FM_HOME=<parent> bin/fm-secondmate-restart.sh remote-saved remote-conflict remote-unclear
+remote-saved inbox delivered save request corr=1f8a61cc1b9af8c2 with the exact receipt and blocker instructions
+remote-conflict inbox delivered save request corr=f52eb0ea0a0fa73e with the exact receipt and blocker instructions
+remote-unclear inbox delivered save request corr=3828072297c8d8e7 with the exact receipt and blocker instructions
+$ FM_HOME=<remote-conflict> bin/fm-secondmate-report.sh done f52eb0ea0a0fa73e Saved all open work.
+$ FM_HOME=<remote-conflict> bin/fm-secondmate-report.sh --doc blocked f52eb0ea0a0fa73e data/held.md one record could not be saved; see
+$ FM_HOME=<remote-saved> bin/fm-secondmate-report.sh done 1f8a61cc1b9af8c2 Saved all open work.
+$ FM_HOME=<remote-unclear> bin/fm-secondmate-report.sh working 3828072297c8d8e7 I started saving the records
+$ FM_HOME=<parent> bin/fm-procevent.sh start remote-reply-remote-conflict
+Parent status for remote-conflict:
+done [corr=f52eb0ea0a0fa73e]: Saved all open work. (via-helper)
+The reply-batch marker was present while SSH was holding the blocker document.
+$ FM_HOME=<parent> bin/fm-procevent.sh start remote-reply-remote-saved
+autohandled: remote-reply-remote-saved
+cannot retire terminal source; it remains registered: remote-reply-remote-saved
+captured: <fixture>/parent/state/procevent-inbox/remote-reply-remote-saved.1.result
+$ FM_HOME=<parent> bin/fm-procevent.sh start remote-reply-remote-unclear
+autohandled: remote-reply-remote-unclear
+cannot retire terminal source; it remains registered: remote-reply-remote-unclear
+captured: <fixture>/parent/state/procevent-inbox/remote-reply-remote-unclear.1.result
+After two polls the partial receipt caused no remote relaunch request and the original Pi PID remained live.
+not-autohandled: remote-reply-remote-conflict (left for the handler; still unacknowledged)
+retired: remote-reply-remote-conflict (adapter classified the captured result terminal)
+captured: <fixture>/parent/state/procevent-inbox/remote-reply-remote-conflict.1.result
+process-event capture exit=0
+$ FM_HOME=<parent> bin/fm-procevent-remote-reply.sh handle remote-conflict 1 <capture>/remote-reply-remote-conflict.1.result
+ingested: remote-conflict appended=1 offset=158
+registered: remote-reply-remote-conflict (remote-reply)
+armed: remote-reply-remote-conflict offset=158
+handled: remote-reply-remote-conflict 1
+Reply cursor committed at 158 bytes.
+Parent status for remote-saved:
+done [corr=1f8a61cc1b9af8c2]: Saved all open work. (via-helper)
+Parent status for remote-conflict:
+done [corr=f52eb0ea0a0fa73e]: Saved all open work. (via-helper)
+blocked [corr=f52eb0ea0a0fa73e]: one record could not be saved; see (data/remote-secondmates/remote-conflict/data/held.md via-helper)
+Parent status for remote-unclear:
+working [corr=3828072297c8d8e7]: I started saving the records (via-helper)
+stopped: remote-unclear: its answer did not confirm that its open work is saved: I started saving the records (via-helper), so its agent was left running untouched
+stopped: remote-conflict: it answered that its open work is not saved: one record could not be saved; see (data/remote-secondmates/remote-conflict/data/held.md via-helper), so its agent was left running untouched
+restarted: remote-saved on fixture (pi)
+summary: 1 of 3 restarted, 0 nudged, 0 unreached, 2 stopped
+restart exit=3
+remote-saved Pi PID/start tick before=[(18374, 23963278)] after=[(66819, 23967312)]
+remote-saved synthetic work record survived relaunch: One pending record.
+remote-conflict Pi PID/start tick before=[(26164, 23963967)] after=[(26164, 23963967)]
+remote-conflict TUI still displays: Keep test conversation marker remote-conflict.
+remote-conflict steering messages=1
+remote-unclear Pi PID/start tick before=[(33985, 23964703)] after=[(33985, 23964703)]
+remote-unclear TUI still displays: Keep test conversation marker remote-unclear.
+remote-unclear steering messages=1
+2026/12/04 03:04:46 ssh exec fm-remote-file.sh get data/held.md
+2026/12/04 03:04:49 ssh exec fm-remote-secondmate-control.sh relaunch remote-saved
+2026/12/04 03:04:56 ssh exec fm-remote-file.sh get data/held.md

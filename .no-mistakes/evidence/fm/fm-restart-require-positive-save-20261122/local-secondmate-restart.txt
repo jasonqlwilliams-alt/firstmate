@@ -1,0 +1,29 @@
+Firstmate target 2ee8852c08ec189dddbd9eaeea1f1310a8def77c
+Disposable Firstmate homes with real tmux 3.7c and Pi 1.5.0. The tester sent synthetic replies through fm-secondmate-report.sh.
+
+$ FM_HOME=<parent> bin/fm-secondmate-restart.sh local-saved local-blocked local-unclear
+
+local-saved kept the original Pi PID and the command stayed pending for two polls after the first receipt below. The second receipt matches the issued request.
+done [corr=0123456789abcdef]: Saved all open work. (via-helper)
+done [corr=f9da12596f4666be]: Saved all open work. (via-helper)
+
+local-blocked reply
+blocked [corr=52d6d24d749ac5f5]: the backlog write failed (via-helper)
+
+local-unclear reply
+done [corr=fcfb574d083d6edf]: Saved all open work. One record remains unwritten. (via-helper)
+
+stopped: local-blocked: it answered that its open work is not saved: the backlog write failed (via-helper), so its agent was left running untouched
+stopped: local-unclear: its answer did not confirm that its open work is saved: Saved all open work. One record remains unwritten. (via-helper), so its agent was left running untouched
+restarted: local-saved (pi)
+summary: 1 of 3 restarted, 0 nudged, 0 unreached, 2 stopped
+
+restart exit=3
+local-saved Pi PID/start tick before=[(715, 23960360)] after=[(12726, 23962774)]
+local-saved synthetic work record survived relaunch: One pending record.
+local-blocked Pi PID/start tick before=[(3429, 23960845)] after=[(3429, 23960845)]
+local-blocked TUI still displays: Keep test conversation marker local-blocked.
+local-blocked steering messages=1
+local-unclear Pi PID/start tick before=[(6304, 23961333)] after=[(6304, 23961333)]
+local-unclear TUI still displays: Keep test conversation marker local-unclear.
+local-unclear steering messages=1
