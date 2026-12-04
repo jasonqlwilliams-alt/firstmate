@@ -355,9 +355,9 @@ test_changed_dependency_selection_and_unmapped_failure() {
     printf '\n' >>"$repo/$source"
     listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD)
     assert_contains "$listed" "tests/fm-bearings-board-render.test.sh" "$source selects board acknowledgement tests"
+    assert_contains "$listed" "tests/fm-bearings-assignment.test.sh" "$source selects publisher capture tests"
     case "$source" in
       bin/fm-procevent-lavish*)
-        assert_contains "$listed" "tests/fm-bearings-assignment.test.sh" "$source selects publisher capture tests"
         assert_not_contains "$listed" "tests/fm-brief.test.sh" "$source must not select unrelated pure contract tests"
         ;;
     esac

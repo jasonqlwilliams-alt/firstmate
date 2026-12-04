@@ -1476,6 +1476,7 @@ families_for_changed_path() {
       printf '%s\n' __script__:fm-procevent-when.test.sh
       printf '%s\n' __script__:fm-remote-reply.test.sh
       if [ "$path" != bin/fm-procevent-extension-capture.pl ]; then
+        printf '%s\n' __script__:fm-bearings-assignment.test.sh
         printf '%s\n' __script__:fm-bearings-board-render.test.sh
       fi
       ;;
