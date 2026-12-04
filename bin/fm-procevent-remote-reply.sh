@@ -388,13 +388,15 @@ ingest_cursor_at() { # <offset> <hash>
   [ "$CURSOR_OFFSET" -eq "$1" ] && [ "$CURSOR_HASH" = "$2" ]
 }
 
-commit_ingest() { # <id> <pending> <from-offset> <from-hash> <to-offset> <to-hash>
-  local id=$1 pending=$2 from=$3 from_hash=$4 to=$5 to_hash=$6
+commit_ingest() { # <id> <from-offset> <from-hash> <to-offset> <to-hash> [owned-pending-marker]
+  local id=$1 from=$2 from_hash=$3 to=$4 to_hash=$5 pending=${6:-}
   if ! ingest_cursor_at "$to" "$to_hash"; then
     ingest_cursor_at "$from" "$from_hash" || die "result does not continue the current cursor for $id"
     write_cursor "$id" "$to" "$to_hash" || die "cannot commit remote reply cursor"
   fi
-  rm -f -- "$pending" || die "cannot clear pending remote reply ingest for $id"
+  if [ -n "$pending" ]; then
+    rm -f -- "$pending" || die "cannot clear pending remote reply ingest for $id"
+  fi
 }
 
 cmd_ingest() (
@@ -504,7 +506,7 @@ cmd_ingest() (
     write_ingest_receipt "$id" "$seq" "$result" \
       || die "cannot commit remote reply ingestion receipt"
   fi
-  commit_ingest "$id" "$pending" "$from" "$from_hash" "$to" "$to_hash"
+  commit_ingest "$id" "$from" "$from_hash" "$to" "$to_hash" "$pending"
   printf 'ingested: %s appended=%s offset=%s\n' "$id" "$appended" "$to"
 )
 
@@ -520,15 +522,13 @@ finish_receipted_ingest() ( # <id> <result>
   read_cursor "$id"
   pending=$(secondmate_reply_ingest_pending_path "$STATE" "$id")
   if [ "$(readlink "$pending" 2>/dev/null)" = "$to:$to_hash" ]; then
-    commit_ingest "$id" "$pending" "$from" "$from_hash" "$to" "$to_hash"
+    commit_ingest "$id" "$from" "$from_hash" "$to" "$to_hash" "$pending"
   elif [ "$CURSOR_OFFSET" -eq "$to" ]; then
     ingest_cursor_at "$to" "$to_hash" || die "result does not match the current cursor for $id"
   elif [ "$CURSOR_OFFSET" -lt "$to" ]; then
     [ ! -e "$pending" ] && [ ! -L "$pending" ] \
       || die "another remote reply delta is incomplete for $id"
-    ingest_cursor_at "$from" "$from_hash" \
-      || die "result does not continue the current cursor for $id"
-    write_cursor "$id" "$to" "$to_hash" || die "cannot commit remote reply cursor"
+    commit_ingest "$id" "$from" "$from_hash" "$to" "$to_hash"
   fi
   printf 'ingested: %s appended=0 offset=%s\n' "$id" "$to"
 )
