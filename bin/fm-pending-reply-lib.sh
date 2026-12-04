@@ -278,7 +278,7 @@ fm_pending_reply_line_own_corr() {  # <line> <request-schema>
   local legacy_text=''
   local LC_ALL=C
   local tag_re="^\[($FM_PENDING_REPLY_CORR_RE)\]"
-  local note_re="${tag_re}([[:space:]]|:|$)"
+  local note_re="^(\[($FM_PENDING_REPLY_CORR_RE)\]|($FM_PENDING_REPLY_CORR_RE))([[:space:]]|:|$)"
   local bare_re="[[:space:]]($FM_PENDING_REPLY_CORR_RE)([[:space:]]|$)"
   local metadata_re='^\[[[:alpha:]_][[:alnum:]_.-]*='
   local legacy_re="(^|[^[:alnum:]_])($FM_PENDING_REPLY_CORR_RE)([^[:alnum:]_]|$)"
@@ -312,7 +312,8 @@ fm_pending_reply_line_own_corr() {  # <line> <request-schema>
   if [ "$complete_header" -eq 1 ] && [ "$header" != "$line" ]; then
     note=$(status_line_note "$line")
     if [[ "$note" =~ $note_re ]]; then
-      printf '%s\n' "${BASH_REMATCH[1]#corr=}"
+      token="${BASH_REMATCH[2]}${BASH_REMATCH[3]}"
+      printf '%s\n' "${token#corr=}"
       return 0
     fi
   fi

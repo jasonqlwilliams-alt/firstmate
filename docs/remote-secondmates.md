@@ -204,7 +204,7 @@ The process-event runner applies each captured delta through this adapter as soo
 New marked requests and recovery reposts include the reply format `<verb> [corr=<id>]: <answer>`.
 A mirrored reply settles its own request and closes that request's open escalation decision.
 A single distinct top-level header key, written as `corr=<id>` or `[corr=<id>]`, identifies the request.
-When the header has no correlation key, a `[corr=<id>]` at the start of the note identifies the request.
+When the header has no correlation key, a bare `corr=<id>` or bracketed `[corr=<id>]` at the start of the note identifies the request.
 A leading note decision key is consumed before that check only when the header has no decision key.
 For requests already tracked under the previous schema, a reply without either structured key may use one distinct correlation token outside nested status metadata.
 That legacy check includes ordinary bracketed prose such as Markdown link labels.

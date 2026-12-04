@@ -1593,8 +1593,14 @@ test_negative_or_unclear_reply_vetoes_save_receipt() {
   assert_persist_answer_stops_local blocked '[<corr>]: one record could not be written (see corr=ffffffffffffffff)' \
     'it answered that its open work is not saved' 'a note-head correlation followed by a colon' \
     with-receipt blocked
+  assert_persist_answer_stops_local blocked '<corr> one record could not be written' \
+    'it answered that its open work is not saved' 'a correction with a bare note-head correlation' \
+    with-receipt blocked
   assert_persist_answer_stops_local blocked '[key=save] [<corr>] one record was never written (see corr=ffffffffffffffff)' \
     'it answered that its open work is not saved' 'a bracketed correlation after a note-head key' \
+    with-receipt blocked
+  assert_persist_answer_stops_local blocked '[key=save] <corr> one record was never written' \
+    'it answered that its open work is not saved' 'a bare correlation after a note-head key' \
     with-receipt blocked
   assert_persist_answer_stops_local note 'I may have missed a record' \
     'its answer did not confirm that its open work is saved' 'an unclear correction' with-receipt
@@ -1694,7 +1700,7 @@ printf 'blocked [corr=ffffffffffffffff] [source=retry[corr=%s]]: another request
   >> "$(cat "$FM_FAKE_DIR/answer-status")"
 printf 'blocked: the audit is blocked; the save request is corr=%s\n' "$corr" \
   >> "$(cat "$FM_FAKE_DIR/answer-status")"
-printf 'blocked: [key=audit] corr=%s is a separate request\n' "$corr" \
+printf 'blocked corr=ffffffffffffffff: [key=audit] corr=%s is a separate request\n' "$corr" \
   >> "$(cat "$FM_FAKE_DIR/answer-status")"
 printf 'blocked [key=audit]: [key=save] [corr=%s] is a separate request\n' "$corr" \
   >> "$(cat "$FM_FAKE_DIR/answer-status")"
@@ -1713,6 +1719,8 @@ SH
     "$dir/home/state/sm1.status" "the reply with a nested correlation must reach the parent channel"
   assert_grep 'blocked: the audit is blocked; the save request is corr=abcdef0123456789' \
     "$dir/home/state/sm1.status" "the reply with a prose mention must reach the parent channel"
+  assert_grep 'blocked corr=ffffffffffffffff: [key=audit] corr=abcdef0123456789' \
+    "$dir/home/state/sm1.status" "the reply with conflicting bare keys must reach the parent channel"
   expect_code 0 "$rc" "only a reply with the issued correlation and a leading verb can veto the receipt"$'\n'"$out"
   assert_contains "$out" 'restarted: sm1' "the pass must report the restart"
   assert_grep '/exit' "$dir/fake/submitted" "the mate must receive the exit command"
