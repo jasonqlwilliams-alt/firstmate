@@ -4,11 +4,14 @@
 # state/.claude-turn-started. A session-bound auto-arm rewake is also a start
 # signal. PreToolUse checks the elapsed time and Stop gives the ending turn a
 # final check. Stop retires the start and resets the once-per-turn alert claim.
+# A tool call or stretch of generation that crosses grace can only be checked
+# at the next PreToolUse or Stop.
 # When Stop is the only checkpoint at or beyond grace, the turn can end with
 # no log entry or notice if parallel auto-arm replaces the rewake ledger or
 # starts a watcher before the alert hook checks.
 # The parallel Stop hooks can also silence the next turn's alert if the
 # turn-end stamp is written after auto-arm publishes that turn's rewake.
+# The alert hook can retire a turn even if the turn-end guard rejects Stop.
 # An Escape interrupt without a closing hook can leave the clock and alert
 # claim in effect for the next prompt.
 # After an API failure that fires StopFailure without Stop, the next prompt

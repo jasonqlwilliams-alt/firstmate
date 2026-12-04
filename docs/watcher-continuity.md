@@ -51,7 +51,7 @@ At the first PreToolUse or Stop checkpoint at or beyond `FM_TURN_GAP_GRACE` (def
 A lock left by an exited watcher counts as absent, and a live away daemon suppresses the notice only while it owns supervision and its watcher beacon is fresh.
 Set `FM_TURN_GAP_LOG` to the path of an external stop log to append events there.
 If the append fails, the operator notice reports the failure.
-A long tool call or a stretch of generation can pass the deadline between checkpoints, so the alert waits until the next checkpoint or the end of the turn.
+A tool call or stretch of generation that crosses grace can only be checked at the next PreToolUse or Stop.
 When Stop is the only checkpoint at or beyond grace, the turn can end with no log entry or notice if parallel auto-arm replaces the rewake ledger or starts a watcher before the alert hook checks.
 The parallel Stop hooks can also silence the next turn's alert if the turn-end stamp is written after auto-arm publishes that turn's rewake.
 The alert hook can count a Stop as a turn end even when the turn-end guard rejects it.
