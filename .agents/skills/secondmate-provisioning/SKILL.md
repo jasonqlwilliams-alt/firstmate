@@ -259,7 +259,10 @@ Raw deletion is unsupported because a blocking process-event child can outlive i
 With `--force`, teardown is the explicit discard path.
 The worktree-slot ownership contract in `bin/fm-teardown.sh` still applies: `--force` never authorizes returning a descendant pool slot that another task may own.
 It discards child work and state inside the secondmate home, removes the route, releases the lease, and removes the retired secondmate home.
-It also closes child windows, except that a tmux child window stays open with a warning when teardown cannot verify it or finds evidence tying the teardown caller to it ([tmux task window cleanup](../../../docs/tmux-backend.md#task-window-cleanup)); the rest of forced cleanup still proceeds, so close any retained window manually once it is safe.
+Teardown attempts to close child windows.
+If teardown cannot verify a tmux child window or finds evidence tying the caller to it, it leaves the window open, warns on the host running teardown, and continues the rest of forced cleanup.
+The primary prints the remote command's output only if that command fails, so a successful remote retirement can leave a window open without showing the warning on the primary.
+See [tmux task window cleanup](../../../docs/tmux-backend.md#task-window-cleanup).
 If forced teardown contends with a fresh task publication in any affected home, one command refuses without publishing or removing task state; treat that refusal as terminal and inspect the other operation before retrying.
 Relaunch and non-forced teardown remain outside that serialization.
 Never use `--force` unless the captain explicitly said to discard the work.
