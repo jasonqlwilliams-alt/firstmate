@@ -358,6 +358,7 @@ test_changed_dependency_selection_and_unmapped_failure() {
     case "$source" in
       bin/fm-procevent-lavish*)
         assert_contains "$listed" "tests/fm-bearings-assignment.test.sh" "$source selects publisher capture tests"
+        assert_not_contains "$listed" "tests/fm-brief.test.sh" "$source must not select unrelated pure contract tests"
         ;;
     esac
     assert_contains "$listed" "tests/fm-procevent.test.sh" "$source keeps process-event coverage"

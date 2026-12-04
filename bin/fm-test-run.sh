@@ -1273,7 +1273,13 @@ bin_consumers_of() {
   local needle=$1 b
   for b in bin/*.sh bin/backends/*.sh; do
     [ -f "$b" ] || continue
-    [ "$(basename "$b")" = "$needle" ] || ! grep -Fq "$needle" "$b" || printf '%s\n' "$b"
+    [ "$(basename "$b")" != "$needle" ] || continue
+    if [ "$b" = bin/fm-test-run.sh ]; then
+      sed '/^families_for_changed_path() {/,/^}/d' "$b" | grep -F -- "$needle" >/dev/null || continue
+    else
+      grep -Fq -- "$needle" "$b" || continue
+    fi
+    printf '%s\n' "$b"
   done
 }
 

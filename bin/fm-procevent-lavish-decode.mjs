@@ -160,7 +160,9 @@ function capturePrompts(toon, text, tail, projection, lifecycle, result) {
           legacyProseOnly(match[3], item[0]);
         let recoveredRow;
         if (recoverForHandled && !row && match[3] === '{text}') {
-          if (/^  \S/.test(item[0])) recoveredRow = { text: item[0].slice(2) };
+          if (/^  (?=\S)(?:[^"\\]|\\.|"(?:[^"\\]|\\.)*")+$/.test(item[0])) {
+            recoveredRow = { text: item[0].slice(2) };
+          }
         } else if (withinCount && fields && (projection === 'read' || (recoverForHandled && !row))) {
           const recovered = recoverLegacyProse(item[0], fields, toon.encode);
           if (recovered !== item[0]) recoveredRow = decodePrompt(toon.decode, single, [recovered]);

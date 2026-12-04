@@ -654,6 +654,11 @@ EOF
     recorded "text-only $prose_header clipped in quoted-fragment prose" pending review $'capture-tail=xxxx\n' < "$FM_TEST_BOARD_RESPONSE"
     printf '\nnext_step: Review the result.\n' >> "$FM_TEST_BOARD_RESPONSE"
     recorded "framed text-only $prose_header with a quoted fragment" ordinary review "" < "$FM_TEST_BOARD_RESPONSE"
+    printf 'session:\n  status: feedback\n%s[1]{text}:\n  "Ship the' "$prose_header" > "$FM_TEST_BOARD_RESPONSE"
+    recorded "text-only $prose_header clipped inside an opening quote without a tail" pending review "" < "$FM_TEST_BOARD_RESPONSE"
+    printf 'session:\n  status: feedback\n%s[1]{text}:\n  Use A,"B", then "Ship the\nnext_step: Review the result.\n' \
+      "$prose_header" > "$FM_TEST_BOARD_RESPONSE"
+    recorded "framed text-only $prose_header with an unclosed quote" pending review "" < "$FM_TEST_BOARD_RESPONSE"
   done
   recorded "malformed choice" pending review $'assignments=v1\n' <<'EOF'
 session:
