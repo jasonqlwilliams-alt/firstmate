@@ -3556,7 +3556,7 @@ preflight_firstmate_home_herdr_children() {  # <home>
 
 cleanup_firstmate_home_children() {
   local home=$1 sub_state child_meta child_id child_t child_wt child_proj child_kind child_home child_backend child_orca_worktree_id child_return_rc child_busy_gen child_owner_rc child_treehouse
-  local child_tmp_resolution
+  local child_tmp_record child_tmp_resolution
   sub_state="$home/state"
   [ -d "$sub_state" ] || return 0
   for child_meta in "$sub_state"/*.meta; do
@@ -3670,8 +3670,11 @@ cleanup_firstmate_home_children() {
     fi
     retire_busy_state "$sub_state" "$child_id" "$child_busy_gen" || return 1
     status_retire_presentation_task "$sub_state" "$child_id" || return 1
-    if child_tmp_resolution=$(teardown_resolve_task_tmp "$(fm_meta_get "$child_meta" tasktmp)" "$child_id"); then
-      rm -rf -- "${child_tmp_resolution#*$'\n'}" || return 1
+    child_tmp_record=$(fm_meta_get "$child_meta" tasktmp)
+    if child_tmp_resolution=$(teardown_resolve_task_tmp "$child_tmp_record" "$child_id"); then
+      if fm_task_tmp_has_canonical_spelling "$child_tmp_record" "${child_tmp_resolution#*$'\n'}" "$child_id"; then
+        rm -rf -- "$child_tmp_record" || return 1
+      fi
     elif [ "$?" -eq 2 ]; then
       return 1
     fi
@@ -4175,7 +4178,9 @@ remove_kimi_turnend_auth "$STATE" "$ID" || exit 1
 fm_backend_clear_transition "$BACKEND" "$STATE" "$T" || true
 # Remove the private task temp root before removing its record below.
 if task_tmp=$(teardown_task_tmp_root); then
-  rm -rf -- "$task_tmp"
+  if fm_task_tmp_has_canonical_spelling "$TASK_TMP_RECORD" "$task_tmp" "$ID"; then
+    rm -rf -- "$TASK_TMP_RECORD"
+  fi
 elif [ "$?" -eq 2 ]; then
   exit 1
 fi

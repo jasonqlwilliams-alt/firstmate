@@ -141,12 +141,14 @@ Switching harness is therefore one ordinary relaunch rather than a separate mech
 
 Each fresh task dispatch creates a private temporary root on the agent's host, even when an earlier task or a task in another home has the same ID.
 An explicit task relaunch or recovery of the same recorded secondmate can reuse the root in that task's `tasktmp=` metadata on the agent's host.
-Reuse and teardown require an absolute recorded path naming an existing directory owned by the current user with no symlink at its final component.
-They check directory identity and use the resolved physical path for filesystem operations, including when the recorded spelling uses doubled slashes, `.` segments, a trailing slash, `..` segments, or a stable symlinked parent.
+Ownership checks require an absolute recorded path naming an existing directory owned by the current user with no symlink at its final component.
+They compare directory identities across equivalent spellings, including doubled slashes, `.` segments, a trailing slash, `..` segments, or a stable symlinked parent.
+Reuse and removal require the recorded spelling to match the physical path, with the standard short `/tmp` spelling retained for Firstmate allocations on macOS.
 A symlinked parent must continue to name the same directory during and between relaunch and teardown commands.
+A concurrent storage move can redirect a pathname if it replaces a parent directory with a symlink between validation and creation or removal.
 For a reused root, Firstmate preserves the recorded spelling in `tasktmp=` and rechecks the prepared directory's identity and physical path before publishing the replacement record and again before sending `GOTMPDIR`.
 If the reused root's identity or physical path cannot be confirmed before publication, Firstmate preserves the prior record and attempts to close any endpoint created by that relaunch or recovery, subject to [tmux's abort cleanup guard](tmux-backend.md#aborted-replacement-cleanup) on that backend.
-The launch uses the checked physical path for `GOTMPDIR` and retains the short `/tmp` spelling for ordinary allocations.
+The launch uses the recorded path for `GOTMPDIR`.
 Firstmate skips reuse and removal for relative paths, a final `..` component, the filesystem root, and physical paths containing a newline.
 Temporary files and any detached processes still using the directory can carry over to the replacement.
 Firstmate allocates a fresh root when the recorded path is missing, fails the reuse checks, or names the old fixed directory `/tmp/fm-<id>` that same-ID tasks may share, however that path is spelled.
@@ -154,7 +156,7 @@ Firstmate allocates a fresh root when the recorded path is missing, fails the re
 Teardown rechecks the recorded root's device and inode before scanning or removing it.
 Forced secondmate home teardown resolves each eligible child root immediately before removal.
 An inspection error stops the current teardown before it removes the task record.
-Direct ship and scout teardown uses `lsof` to scan for processes with a readable working directory under the eligible root.
+Direct ship and scout teardown uses `lsof` to scan for processes with a readable working directory under the checked physical root, including a root whose recorded spelling precludes removal.
 When the scan includes that root, teardown checks its physical path and identity again before acting on the results.
 Detached processes may survive secondmate teardown and forced child cleanup even when those operations remove the directory.
 Teardown leaves the fixed legacy directory for manual reconciliation under any spelling, skipping both the scan and removal for it.

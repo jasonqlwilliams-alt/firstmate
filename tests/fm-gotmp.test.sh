@@ -132,8 +132,8 @@ test_teardown_removes_tasktmp_dir() {
   pass "fm-teardown removes the dir pointed to by tasktmp= in meta"
 }
 
-test_teardown_removes_tasktmp_dir_by_equivalent_spelling() {
-  local variant=$1 id task_tmp recorded fake
+test_teardown_checks_but_preserves_noncanonical_tasktmp() {
+  local variant=$1 id task_tmp recorded fake rc=0
   id="td-sp-$variant"
   task_tmp="$TMP_ROOT/fm-$id+private"
   mkdir -p "$task_tmp/gotmp"
@@ -142,6 +142,7 @@ test_teardown_removes_tasktmp_dir_by_equivalent_spelling() {
     doubled-slash) recorded="/${task_tmp//\//\/\/}" ;;
     trailing-slash) recorded="$task_tmp/" ;;
     trailing-dot) recorded="$task_tmp/." ;;
+    dotdot-segment) recorded="$task_tmp/../${task_tmp##*/}" ;;
     linked-parent)
       ln -s "$TMP_ROOT" "$TMP_ROOT/root-link-$id"
       recorded="$TMP_ROOT/root-link-$id/${task_tmp##*/}"
@@ -149,12 +150,18 @@ test_teardown_removes_tasktmp_dir_by_equivalent_spelling() {
   esac
   [ "$recorded" -ef "$task_tmp" ] || fail "precondition: $recorded does not name $task_tmp"
   fake=$(make_fake_root "$id" "$recorded")
-  FM_HOME="$fake" bash "$fake/bin/fm-teardown.sh" "$id" > "$fake/teardown.log" 2>&1 \
+  printf '#!/bin/sh\nexit 1\n' > "$fake/bin/lsof"
+  chmod +x "$fake/bin/lsof"
+  FM_HOME="$fake" PATH="$fake/bin:$PATH" bash "$fake/bin/fm-teardown.sh" "$id" > "$fake/teardown.log" 2>&1 || rc=$?
+  expect_code 1 "$rc" "teardown should attempt a process scan under the $variant spelling"
+  assert_contains "$(cat "$fake/teardown.log")" "cannot determine leaked processes under $task_tmp" \
+    "teardown did not recognise the physical root through the $variant spelling"
+  printf '#!/bin/sh\nexit 0\n' > "$fake/bin/lsof"
+  FM_HOME="$fake" PATH="$fake/bin:$PATH" bash "$fake/bin/fm-teardown.sh" "$id" > "$fake/teardown.log" 2>&1 \
     || fail "$variant teardown failed: $(cat "$fake/teardown.log")"
-  [ ! -e "$task_tmp" ] || fail "teardown did not recognise its own root through the $variant spelling $recorded"
-  [ "$variant" != linked-parent ] || [ -L "$TMP_ROOT/root-link-$id" ] \
-    || fail "teardown removed the symlinked parent instead of the task root"
-  pass "fm-teardown removes its own task temp root recorded with a $variant spelling"
+  assert_present "$task_tmp/gotmp/build-artifact" "teardown removed a root recorded with the $variant spelling"
+  assert_absent "$fake/state/$id.meta" "teardown did not retire the task"
+  pass "fm-teardown recognises the $variant spelling for scanning and preserves its files"
 }
 
 test_teardown_preserves_replacement_tasktmp() {
@@ -190,14 +197,15 @@ SH
     assert_present "$fake/state/$id.meta" "teardown retired a task after an incomplete scan"
     assert_present "$task_tmp-new" "teardown removed the moved root after an incomplete scan"
   else
-    expect_code 0 "$rc" "teardown should follow the original root through the updated alias: $(cat "$fake/teardown.log")"
-    assert_absent "$alias/task-root" "teardown did not remove the moved root"
+    expect_code 0 "$rc" "teardown should finish after the original root moves: $(cat "$fake/teardown.log")"
+    assert_present "$alias/task-root" "teardown removed the moved root through a noncanonical record"
   fi
   pass "fm-teardown preserves a replacement directory when the task root moves during $phase"
 }
 
 test_teardown_retains_uninspectable_tasktmp() {
   local phase=$1 scope=$2 id task_tmp restricted fake rc=0
+  local perl5lib=${PERL5LIB:-} perl5opt=${PERL5OPT:-}
   id="td-inspect-$phase-$scope"
   task_tmp="$TMP_ROOT/$id-parent/private"
   restricted=$task_tmp
@@ -212,7 +220,22 @@ test_teardown_retains_uninspectable_tasktmp() {
   fi
   fake=$(make_fake_root "$id" "$task_tmp")
   cp "$fake/state/$id.meta" "$fake/meta.before"
-  if [ "$phase" = removal ]; then
+  if [ "$phase" = bound ]; then
+    chmod 700 "$restricted"
+    cat > "$fake/RestrictTaskTmp.pm" <<'PL'
+*CORE::GLOBAL::chdir = sub {
+  my ($path) = @_;
+  return 0 unless CORE::chdir($path);
+  if ($path eq $ENV{INSPECTION_TEST_TASK_TMP}) {
+    chmod 0600, $ENV{INSPECTION_TEST_ROOT} or die "cannot restrict task tmp parent: $!";
+  }
+  return 1;
+};
+1;
+PL
+    perl5lib=$fake
+    perl5opt=-MRestrictTaskTmp
+  elif [ "$phase" = removal ]; then
     chmod 700 "$restricted"
     cat > "$fake/bin/fm-remote-job-reap-orphans.sh" <<'SH'
 #!/usr/bin/env bash
@@ -220,8 +243,12 @@ chmod 600 "$INSPECTION_TEST_ROOT"
 SH
     chmod +x "$fake/bin/fm-remote-job-reap-orphans.sh"
   fi
-  FM_HOME="$fake" INSPECTION_TEST_ROOT="$restricted" \
+  FM_HOME="$fake" INSPECTION_TEST_ROOT="$restricted" INSPECTION_TEST_TASK_TMP="$task_tmp" \
+    PERL5LIB="$perl5lib" PERL5OPT="$perl5opt" \
     bash "$fake/bin/fm-teardown.sh" "$id" > "$fake/teardown.log" 2>&1 || rc=$?
+  if [ "$phase" = bound ] && (cd "$task_tmp") 2>/dev/null; then
+    fail "the lookup fixture did not restrict the parent after entry"
+  fi
   chmod 700 "$restricted"
   expect_code 1 "$rc" "teardown should refuse a $scope inspection failure during $phase: $(cat "$fake/teardown.log")"
   assert_grep "cannot inspect task temporary directory $task_tmp" "$fake/teardown.log" \
@@ -382,8 +409,8 @@ test_teardown_skips_gracefully_when_dir_missing() {
 }
 
 test_teardown_removes_tasktmp_dir
-for variant in doubled-slash trailing-slash trailing-dot linked-parent; do
-  test_teardown_removes_tasktmp_dir_by_equivalent_spelling "$variant"
+for variant in doubled-slash trailing-slash trailing-dot dotdot-segment linked-parent; do
+  test_teardown_checks_but_preserves_noncanonical_tasktmp "$variant"
 done
 test_teardown_preserves_replacement_tasktmp scan
 test_teardown_preserves_replacement_tasktmp cleanup
@@ -391,6 +418,7 @@ for scope in leaf parent; do
   test_teardown_retains_uninspectable_tasktmp capture "$scope"
   test_teardown_retains_uninspectable_tasktmp removal "$scope"
 done
+test_teardown_retains_uninspectable_tasktmp bound parent
 test_teardown_preserves_shared_tasktmp legacy
 test_teardown_preserves_shared_tasktmp symlink
 for variant in symlink-dot doubled-slash dot-segment dotdot-segment trailing-dot linked-parent relative; do

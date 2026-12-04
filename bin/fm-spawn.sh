@@ -1018,7 +1018,6 @@ SPAWN_META_LOCK_HELD=0
 SPAWN_META_PUBLISH_STARTED=0
 SPAWN_ENDPOINT_ABORT_CLEANUP=0
 TASK_TMP=
-TASK_TMP_RECORD=
 TASK_TMP_RESOLUTION=
 SPAWN_TASK_TMP_CREATED=0
 SPAWN_TASK_TMP_HANDED_OFF=0
@@ -1108,7 +1107,7 @@ spawn_task_tmp_is_current() {
   if [ "$SPAWN_TASK_TMP_CREATED" = 1 ]; then
     return 0
   fi
-  [ "$(fm_task_tmp_private_root "$TASK_TMP_RECORD" "$ID")" = "$TASK_TMP_RESOLUTION" ]
+  [ "$(fm_task_tmp_private_root "$TASK_TMP" "$ID")" = "$TASK_TMP_RESOLUTION" ]
 }
 
 spawn_publish_task_meta() {
@@ -1203,7 +1202,7 @@ spawn_abort_cleanup() {
             echo "kind=$KIND"
             [ -z "${MODE:-}" ] || echo "mode=$MODE"
             [ -z "${YOLO:-}" ] || echo "yolo=$YOLO"
-            printf 'tasktmp=%s\n' "$TASK_TMP_RECORD"
+            printf 'tasktmp=%s\n' "$TASK_TMP"
             echo "model=${MODEL:-default}"
             echo "effort=${EFFORT:-default}"
             echo "backend=orca"
@@ -4130,8 +4129,9 @@ if [ "$RELAUNCH" -eq 1 ] || {
 }; then
   recorded_task_tmp=$(fm_meta_get "$task_tmp_meta" tasktmp)
   if TASK_TMP_RESOLUTION=$(fm_task_tmp_private_root "$recorded_task_tmp" "$ID"); then
-    TASK_TMP=${TASK_TMP_RESOLUTION#*$'\n'}
-    TASK_TMP_RECORD=$recorded_task_tmp
+    if fm_task_tmp_has_canonical_spelling "$recorded_task_tmp" "${TASK_TMP_RESOLUTION#*$'\n'}" "$ID"; then
+      TASK_TMP=$recorded_task_tmp
+    fi
   elif [ "$?" -eq 3 ]; then
     if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" = secondmate ]; then
       SPAWN_ENDPOINT_ABORT_CLEANUP=1
@@ -4144,7 +4144,6 @@ if [ -z "$TASK_TMP" ]; then
     echo "error: could not create a private task temp root under /tmp for $ID" >&2
     exit 1
   }
-  TASK_TMP_RECORD=$TASK_TMP
   SPAWN_TASK_TMP_CREATED=1
 fi
 mkdir -p "$TASK_TMP/gotmp"
@@ -4834,7 +4833,7 @@ preserve_relaunch_meta() {
   echo "kind=$KIND"
   [ -z "$MODE" ] || echo "mode=$MODE"
   [ -z "$YOLO" ] || echo "yolo=$YOLO"
-  printf 'tasktmp=%s\n' "$TASK_TMP_RECORD"
+  printf 'tasktmp=%s\n' "$TASK_TMP"
   echo "model=${MODEL:-default}"
   echo "effort=${EFFORT:-default}"
   [ -z "$PI_POSTURE" ] || echo "pi_posture=$PI_POSTURE"
@@ -5127,12 +5126,8 @@ if ! spawn_task_tmp_is_current; then
   echo "error: task $ID's temporary directory changed before launch delivery" >&2
   exit 1
 fi
-launch_task_tmp=$TASK_TMP
-if [[ "$TASK_TMP_RECORD" =~ ^"/tmp/fm-$ID+"[A-Za-z0-9]{6}$ ]]; then
-  launch_task_tmp=$TASK_TMP_RECORD
-fi
 SPAWN_TASK_TMP_HANDED_OFF=1
-spawn_send_text_line "$T" "export GOTMPDIR=$(printf '%q' "$launch_task_tmp/gotmp")"
+spawn_send_text_line "$T" "export GOTMPDIR=$(printf '%q' "$TASK_TMP/gotmp")"
 # Mark the pane as a task worker so bin/fm-test-run.sh can refuse to run the
 # suite in the repository's primary checkout. Ship and scout workers are the
 # ones assigned an isolated worktree; a secondmate runs its own home instead.

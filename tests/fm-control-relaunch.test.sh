@@ -468,9 +468,9 @@ test_relaunch_replaces_stale_task_temp_roots() {
   pass "fm-control relaunch: a missing or symlinked temp root gets a fresh allocation"
 }
 
-test_relaunch_keeps_task_temp_metadata_single_line() {
+test_relaunch_reuses_only_canonically_recorded_task_temp() {
   local dir id=rl-recorded-tmp variant parent recorded task_tmp gotmpdir expected_gotmpdir out rc
-  for variant in linked-parent newline-parent; do
+  for variant in canonical trailing-slash linked-parent newline-parent; do
     dir=$(new_case "$variant" "$id")
     add_ship_task "$dir" "$id" claude
     parent="$dir/scratch space"
@@ -479,32 +479,37 @@ test_relaunch_keeps_task_temp_metadata_single_line() {
       parent+=$'\narchive'
     fi
     mkdir -p "$parent/task-root"
-    ln -s "$parent" "$dir/tmp-link"
-    recorded="$dir/tmp-link/task-root"
+    recorded="$parent/task-root"
+    case "$variant" in
+      trailing-slash) recorded="$recorded/" ;;
+      linked-parent|newline-parent)
+        ln -s "$parent" "$dir/tmp-link"
+        recorded="$dir/tmp-link/task-root"
+        ;;
+    esac
     printf 'tasktmp=%s\n' "$recorded" >> "$dir/home/state/$id.meta"
     out=$(run_control "$dir" "$id" relaunch --note "continue after temp root recovery"); rc=$?
     expect_code 0 "$rc" "relaunch with a $variant temp root should succeed: $out"
     task_tmp=$(meta_field "$dir" "$id" tasktmp)
-    if [ "$variant" = linked-parent ]; then
+    if [ "$variant" = canonical ]; then
       [ "$task_tmp" = "$recorded" ] || fail "relaunch rewrote the recorded spelling of the temp root"
       expected_gotmpdir="$parent/task-root/gotmp"
-      assert_present "$expected_gotmpdir" "relaunch did not reuse the linked private root"
-      rm "$dir/tmp-link"
+      assert_present "$expected_gotmpdir" "relaunch did not reuse the canonical private root"
     else
       case "$task_tmp" in
         /tmp/fm-"$id"+*) ;;
-        *) fail "relaunch must record a fresh root for a multiline physical path: $task_tmp" ;;
+        *) fail "relaunch must record a fresh root for the $variant spelling: $task_tmp" ;;
       esac
       expected_gotmpdir="$task_tmp/gotmp"
       assert_present "$expected_gotmpdir" "relaunch did not create the fresh Go temp directory"
-      assert_absent "$parent/task-root/gotmp" "relaunch reused a multiline physical path"
+      assert_absent "$parent/task-root/gotmp" "relaunch reused a root recorded with the $variant spelling"
       assert_absent "$dir/scratch space/gotmp" "relaunch used the unrelated prefix of the physical path"
     fi
     gotmpdir=$(cat "$dir/fake/gotmpdir")
     [ "$gotmpdir" -ef "$expected_gotmpdir" ] \
       || fail "the replacement pane did not receive the checked Go temp directory: $gotmpdir"
   done
-  pass "fm-control relaunch: private roots keep their recorded spelling or get a fresh single-line record"
+  pass "fm-control relaunch: only canonically recorded private roots are reused"
 }
 
 test_relaunch_refuses_repointed_task_temp_alias() {
@@ -514,15 +519,14 @@ test_relaunch_refuses_repointed_task_temp_alias() {
   id=${legacy#/tmp/fm-}
   dir=$(new_case repointed-temp "$id")
   add_ship_task "$dir" "$id" claude
-  mkdir -p "$dir/private/fm-$id"
-  ln -s "$dir/private" "$dir/tmp-link"
-  recorded="$dir/tmp-link/fm-$id"
+  mkdir -p "$dir/scratch/fm-$id"
+  recorded="$dir/scratch/fm-$id"
   printf 'tasktmp=%s\n' "$recorded" >> "$dir/home/state/$id.meta"
   cp "$dir/home/state/$id.meta" "$dir/meta.before"
   cat > "$dir/fake/before-exit" <<'SH'
 #!/usr/bin/env bash
-link="$FM_FAKE_DIR/../tmp-link"
-rm "$link" && ln -s /tmp "$link"
+parent="$FM_FAKE_DIR/../scratch"
+mv "$parent" "$parent-moved" && ln -s /tmp "$parent"
 SH
   chmod +x "$dir/fake/before-exit"
   out=$(run_control "$dir" "$id" relaunch --note "continue after temp root recovery"); rc=$?
@@ -535,8 +539,8 @@ SH
   pass "fm-control relaunch: a repointed task temp alias blocks metadata publication and launch"
 }
 
-test_relaunch_uses_physical_path_for_nested_tmp_alias() {
-  local dir id legacy parent_link recorded gotmpdir out rc
+test_relaunch_replaces_nested_tmp_alias() {
+  local dir id legacy parent_link recorded task_tmp gotmpdir out rc
   legacy=$(mktemp -d /tmp/fm-rl-nested-XXXXXX) || fail "could not reserve a unique task ID"
   FM_TEST_CLEANUP_DIRS+=("$legacy")
   id=${legacy#/tmp/fm-}
@@ -549,12 +553,12 @@ test_relaunch_uses_physical_path_for_nested_tmp_alias() {
   recorded="$parent_link/cde"
   printf 'tasktmp=%s\n' "$recorded" >> "$dir/home/state/$id.meta"
   out=$(run_control "$dir" "$id" relaunch --note "continue with the existing temp root"); rc=$?
-  expect_code 0 "$rc" "relaunch should reuse the nested temp directory: $out"
-  [ "$(meta_field "$dir" "$id" tasktmp)" = "$recorded" ] || fail "relaunch rewrote the recorded spelling"
+  expect_code 0 "$rc" "relaunch should replace the nested temp alias: $out"
+  task_tmp=$(meta_field "$dir" "$id" tasktmp)
+  assert_absent "$dir/private/cde/gotmp" "relaunch wrote under the nested alias"
   gotmpdir=$(cat "$dir/fake/gotmpdir")
-  rm "$parent_link" || fail "could not remove the test alias"
-  [ "$gotmpdir" -ef "$dir/private/cde/gotmp" ] || fail "the pane received the nested alias instead of the checked Go temp directory"
-  pass "fm-control relaunch: a nested /tmp alias uses the checked physical directory"
+  [ -n "$task_tmp" ] && [ "$gotmpdir" -ef "$task_tmp/gotmp" ] || fail "the pane did not receive the replacement Go temp directory"
+  pass "fm-control relaunch: a nested /tmp alias gets a fresh root"
 }
 
 test_relaunch_does_not_touch_legacy_root_repointed_during_lookup() {
@@ -564,19 +568,26 @@ test_relaunch_does_not_touch_legacy_root_repointed_during_lookup() {
   id=${legacy#/tmp/fm-}
   dir=$(new_case repointed-during-lookup "$id")
   add_ship_task "$dir" "$id" claude
-  mkdir -p "$dir/private/fm-$id"
-  ln -s "$dir/private" "$dir/tmp-link"
-  recorded="$dir/tmp-link/fm-$id"
-  printf 'tasktmp=%s/\n' "$recorded" >> "$dir/home/state/$id.meta"
-  cat > "$dir/repoint-on-cd" <<'SH'
-cd() {
-  if [ "${1:-}" = -P ] && [ "${3:-}" = "$REPOINT_TASK_TMP" ] && [ ! "$REPOINT_TASK_TMP" -ef "$LEGACY_TASK_TMP" ]; then
-    rm "${REPOINT_TASK_TMP%/*}" && ln -s /tmp "${REPOINT_TASK_TMP%/*}" || return 1
-  fi
-  builtin cd "$@"
-}
-SH
-  out=$(BASH_ENV="$dir/repoint-on-cd" REPOINT_TASK_TMP="$recorded" LEGACY_TASK_TMP="$legacy" \
+  mkdir -p "$dir/scratch/fm-$id"
+  recorded="$dir/scratch/fm-$id"
+  printf 'tasktmp=%s\n' "$recorded" >> "$dir/home/state/$id.meta"
+  cat > "$dir/RepointTaskTmp.pm" <<'PL'
+use File::Basename qw(dirname);
+
+*CORE::GLOBAL::chdir = sub {
+  my ($path) = @_;
+  if ($path eq $ENV{REPOINT_TASK_TMP}) {
+    my $parent = dirname($path);
+    unless (-l $parent) {
+      rename $parent, "$parent-moved" or die "cannot move task tmp parent: $!";
+      symlink "/tmp", $parent or die "cannot repoint task tmp parent: $!";
+    }
+  }
+  return CORE::chdir($path);
+};
+1;
+PL
+  out=$(PERL5LIB="$dir" PERL5OPT=-MRepointTaskTmp REPOINT_TASK_TMP="$recorded" \
     run_control "$dir" "$id" relaunch --note "continue after temp root recovery"); rc=$?
   [ "$recorded" -ef "$legacy" ] || fail "the lookup fixture did not repoint the alias"
   assert_absent "$legacy/gotmp" "relaunch wrote beneath the shared legacy root during lookup"
@@ -3503,10 +3514,10 @@ test_relaunch_from_guarded_path
 
 test_same_harness_relaunch_keeps_identity_and_reuses_the_endpoint
 test_relaunch_replaces_stale_task_temp_roots
-test_relaunch_keeps_task_temp_metadata_single_line
+test_relaunch_reuses_only_canonically_recorded_task_temp
 test_relaunch_refuses_repointed_task_temp_alias
 test_relaunch_does_not_touch_legacy_root_repointed_during_lookup
-test_relaunch_uses_physical_path_for_nested_tmp_alias
+test_relaunch_replaces_nested_tmp_alias
 test_relaunch_does_not_reuse_legacy_root_by_another_spelling
 test_relaunch_from_linked_home_preserves_recorded_worktree
 test_relaunch_preserves_registered_merge_poll

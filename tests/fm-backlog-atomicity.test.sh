@@ -3059,8 +3059,7 @@ SH
     chmod +x "$case_dir/fakebin/mktemp"
   else
     diagnostic="temporary directory changed before metadata publication"
-    ln -s "$case_dir/private-temp" "$case_dir/temp-link"
-    printf 'tasktmp=%s\n' "$case_dir/temp-link/task" >> "$case_dir/prior.meta"
+    printf 'tasktmp=%s\n' "$case_dir/private-temp/task" >> "$case_dir/prior.meta"
     if [ "$scenario" = reassigned ]; then
       touch "$case_dir/reassign-window"
     fi
@@ -3075,7 +3074,7 @@ if [ "$#" -eq 2 ] && [ "$1" = -p ] && [ "$2" = "$base/private-temp/task/gotmp" ]
     sed 's/^@1 /@2 /' "$inventory" > "$base/other-window"
     cp "$base/other-window" "$inventory"
   fi
-  rm "$base/temp-link" && ln -s "$base/other-temp" "$base/temp-link"
+  mv "$base/private-temp" "$base/moved-temp" && ln -s "$base/other-temp" "$base/private-temp"
 fi
 SH
     chmod +x "$case_dir/fakebin/mkdir"
@@ -3086,7 +3085,7 @@ SH
   expect_code 1 "$rc" "secondmate recovery should refuse in the $scenario case: $out"
   assert_contains "$out" "$diagnostic" "recovery did not reach the expected failure"
   if [ "$scenario" != fresh-allocation ]; then
-    [ "$case_dir/temp-link" -ef "$case_dir/other-temp" ] || fail "the recovery fixture did not change the alias"
+    [ "$case_dir/private-temp" -ef "$case_dir/other-temp" ] || fail "the recovery fixture did not replace the recorded parent"
   fi
   cmp -s "$case_dir/prior.meta" "$meta" || fail "refused recovery changed or removed the previous task record"
   case "$scenario" in
