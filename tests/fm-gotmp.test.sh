@@ -399,12 +399,20 @@ test_teardown_preserves_tasktmp_when_legacy_alias_is_uninspectable() {
   if [ "$phase" != capture ]; then
     chmod 700 "$restricted"
   fi
+  if [ "$phase" = scan ]; then
+    ( cd "$task_tmp/gotmp" && exec sleep 300 ) &
+    SLEEPER_PID=$!
+    SLEEPER_IDENTITY=$(fm_test_cwd_sleeper_identity "$SLEEPER_PID") || fail "fixture sleeper did not start"
+  fi
   cat > "$fake/bin/lsof" <<'SH'
 #!/usr/bin/env bash
 set -e
 : > "$FM_HOME/scanned"
 if [ "$INSPECTION_PHASE" = scan ]; then
   chmod 600 "$INSPECTION_ARCHIVE"
+  if kill -0 "$FIXTURE_PID" 2>/dev/null; then
+    printf 'p%s\nfcwd\nn%s\n' "$FIXTURE_PID" "$FIXTURE_CWD"
+  fi
 fi
 SH
   cat > "$fake/bin/fm-remote-job-reap-orphans.sh" <<'SH'
@@ -416,6 +424,7 @@ esac
 SH
   chmod +x "$fake/bin/lsof" "$fake/bin/fm-remote-job-reap-orphans.sh"
   FM_HOME="$fake" PATH="$fake/bin:$PATH" INSPECTION_ARCHIVE="$restricted" INSPECTION_PHASE="$phase" \
+    FIXTURE_PID="$SLEEPER_PID" FIXTURE_CWD="$task_tmp/gotmp" \
     bash "$fake/bin/fm-teardown.sh" "$id" > "$fake/teardown.log" 2>&1 || rc=$?
   chmod 700 "$restricted"
 
@@ -428,6 +437,12 @@ SH
     assert_absent "$fake/scanned" "teardown scanned scratch after the alias inspection failed"
   else
     assert_present "$fake/scanned" "the fixture did not start the process scan"
+  fi
+  if [ "$phase" = scan ]; then
+    fm_test_owner_is_alive "$SLEEPER_PID" "$SLEEPER_IDENTITY" || fail "teardown signalled the fixture sleeper"
+    fm_test_stop_sleeper "$SLEEPER_PID" "$SLEEPER_IDENTITY"
+    SLEEPER_PID=
+    SLEEPER_IDENTITY=
   fi
   pass "fm-teardown preserves scratch when the legacy alias becomes uninspectable during $phase"
 }

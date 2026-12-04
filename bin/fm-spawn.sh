@@ -1224,7 +1224,11 @@ spawn_abort_cleanup() {
         # names this task's exact session and window (bin/backends/tmux.sh).
         { fm_backend_source tmux && fm_backend_tmux_kill_created "$T" "${WID:-}"; } 2>/dev/null || true
         ;;
-      herdr) fm_backend_kill herdr "$T" 2>/dev/null || true ;;
+      herdr)
+        FM_BACKEND_HERDR_SPAWN_TARGET="${FM_BACKEND_HERDR_SPAWN_TARGET:-}" \
+          FM_BACKEND_HERDR_SPAWN_TERMINAL="${FM_BACKEND_HERDR_SPAWN_TERMINAL:-}" \
+          fm_backend_run_timed 10000 fm_backend_kill herdr "$T" || true
+        ;;
     esac
   fi
   if [ "$SPAWN_TASK_LOCK_HELD" = 1 ]; then

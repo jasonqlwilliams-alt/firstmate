@@ -107,7 +107,15 @@ case "${1:-}" in
     mv "$0.remaining" "$0.windows"
     exit $? ;;
   new-window) fm_fake_tmux_new_window "$0.windows" @1 "$@"; exit 0 ;;
-  if-shell) fm_fake_tmux_if_shell_kill "$0.windows" "$@"; exit $? ;;
+  if-shell)
+    if [ "${FM_TEST_TEMP_ABORT_SCENARIO:-}" = hung-close ] && [[ "${*: -1}" = "kill-window -t "* ]]; then
+      : > "$0.close-started"
+      sleep 8
+      : > "$0.close-returned"
+    fi
+    fm_fake_tmux_if_shell_kill "$0.windows" "$@"
+    exit $?
+    ;;
 esac
 exit 0
 SH
@@ -3249,6 +3257,12 @@ SH
     reassigned)
       assert_grep '@2 ' "$case_dir/other-window" "the fixture did not replace the created window ID"
       cmp -s "$case_dir/other-window" "$case_dir/fakebin/tmux.windows" || fail "refused recovery closed another home's window" ;;
+    hung-close)
+      assert_present "$case_dir/fakebin/tmux.close-started" "recovery did not attempt the guarded close"
+      assert_absent "$case_dir/fakebin/tmux.close-returned" "recovery waited for the blocked endpoint close"
+      assert_absent "${meta%/*}/.meta-$id.lock" "recovery retained the metadata lock after the close timed out"
+      assert_absent "${meta%/*}/.task-set.lock" "recovery retained the home task-set lock after the close timed out"
+      ;;
     fresh-allocation|intact-root)
       assert_grep "fm-$id" "$case_dir/fakebin/tmux.windows" "unrelated temp preparation failure closed the recovery window" ;;
     zellij)
@@ -3360,6 +3374,7 @@ test_manual_backend_home_dispatches_and_completes_without_touching_the_backlog
 test_a_secondmate_home_keeps_its_own_books
 test_a_persistent_secondmate_is_never_a_backlog_item
 test_secondmate_recovery_temp_abort owned
+test_secondmate_recovery_temp_abort hung-close
 test_secondmate_recovery_temp_abort before-entry
 test_secondmate_recovery_temp_abort after-entry-newline
 test_secondmate_recovery_temp_abort after-entry-loop

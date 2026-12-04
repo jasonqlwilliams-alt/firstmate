@@ -194,7 +194,7 @@ fm_backend_tmux_kill() {  # <target>
 # change between the check and the close; any mismatch, malformed argument or
 # missing window leaves every window open. Status: nonzero when the guarded
 # command could not run; a zero status does not prove the window closed.
-fm_backend_tmux_kill_created() {  # <session:window> <@window-id>
+fm_backend_tmux_kill_created() (  # <session:window> <@window-id>
   local target=${1:-} id=${2:-} session window condition
   case "$target" in
     :*|*:|*:*:*) return 1 ;;
@@ -203,8 +203,10 @@ fm_backend_tmux_kill_created() {  # <session:window> <@window-id>
   esac
   [[ "$id" =~ ^@[0-9]+$ ]] || return 1
   condition="#{&&:#{==:#{window_id},$id},#{&&:#{==:#{session_name},$(fm_tmux_format_literal "$session")},#{==:#{window_name},$(fm_tmux_format_literal "$window")}}}"
-  tmux if-shell -F -t "$id" "$condition" "kill-window -t $id" 2>/dev/null
-}
+  # shellcheck source=bin/fm-timeout-lib.sh
+  . "$FM_BACKEND_LIB_DIR/fm-timeout-lib.sh" || return 1
+  fm_run_timed --kill 5 tmux if-shell -F -t "$id" "$condition" "kill-window -t $id" 2>/dev/null
+)
 
 # Teardown snapshots the exact window and every pane PID before checking
 # caller ancestry. The server compares that snapshot again before closing.
