@@ -406,6 +406,14 @@ fm_afk_daemon_owns_supervision() {
   [ "$current" = "$recorded" ]
 }
 
+fm_afk_daemon_healthy() {
+  local state=$1 grace beat
+  fm_afk_daemon_owns_supervision "$state" || return 1
+  beat=$(fm_path_mtime "$state/.last-watcher-beat") || return 1
+  grace=${FM_GUARD_GRACE:-$(fm_poll_derived_grace)}
+  [ "$(( $(date +%s) - beat ))" -lt "$grace" ]
+}
+
 # fm_watcher_supervision_verdict <state> <watch-path> [grace] [home] [root]
 # Model-aware "is supervision healthy right now" verdict for the pull warning
 # guard (bin/fm-guard.sh), NOT the arm layer or the turn-end guard. Sets:
@@ -1979,7 +1987,8 @@ _fm_autoarm_epoch_field() {  # <epoch-file> <field>
 }
 
 # Parse the current ledger claim. Sets FM_AUTOARM_GEN, FM_AUTOARM_OWNER,
-# FM_AUTOARM_OUTCOME, FM_AUTOARM_SESSION, FM_AUTOARM_RECOVERY, and
+# FM_AUTOARM_OUTCOME, FM_AUTOARM_SESSION, FM_AUTOARM_SESSION_GENERATION,
+# FM_AUTOARM_UPDATED_AT, FM_AUTOARM_RECOVERY, and
 # FM_AUTOARM_IDENTITY (line 2 of the entry, and ONLY
 # line 2 - identity is never substituted from a lock, so a transient
 # micro-mutex hold or a reused pid can never authenticate a stale entry).
@@ -1991,6 +2000,7 @@ fm_autoarm_ledger_read() {  # <state-dir>
   FM_AUTOARM_OWNER=
   FM_AUTOARM_OUTCOME=
   FM_AUTOARM_SESSION=
+  FM_AUTOARM_UPDATED_AT=
   FM_AUTOARM_RECOVERY=
   FM_AUTOARM_SESSION_GENERATION=
   FM_AUTOARM_IDENTITY=
@@ -2004,6 +2014,10 @@ fm_autoarm_ledger_read() {  # <state-dir>
       owner_pid=?*) FM_AUTOARM_OWNER=${token#*=} ;;
       outcome=?*) FM_AUTOARM_OUTCOME=${token#*=} ;;
       session_pid=?*) FM_AUTOARM_SESSION=${token#*=} ;;
+      updated_at=?*)
+        # shellcheck disable=SC2034 # Read by the watcher-gap hook.
+        FM_AUTOARM_UPDATED_AT=${token#*=}
+        ;;
       session_generation=?*) FM_AUTOARM_SESSION_GENERATION=${token#*=} ;;
       recovery_generation=?*) FM_AUTOARM_RECOVERY=${token#*=} ;;
     esac
