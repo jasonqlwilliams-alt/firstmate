@@ -508,7 +508,11 @@ cmd_ingest() (
   while IFS= read -r corr; do
     [ -n "$corr" ] || continue
     fm_pending_reply_try_resolve "$STATE" "$corr" "$status_file" >/dev/null 2>&1 || true
-  done < <(grep -Eo 'corr=[A-Fa-f0-9]{16}' <<< "$normalized_payload" | cut -d= -f2- | tr 'A-F' 'a-f' | awk '!seen[$0]++')
+  done < <(
+    while IFS= read -r line || [ -n "$line" ]; do
+      fm_pending_reply_line_own_corrs "$line"
+    done <<< "$normalized_payload" | tr 'A-F' 'a-f' | awk '!seen[$0]++'
+  )
   if [ -n "$seq" ]; then
     write_ingest_receipt "$id" "$seq" "$result" \
       || die "cannot commit remote reply ingestion receipt"

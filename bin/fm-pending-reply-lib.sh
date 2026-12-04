@@ -251,13 +251,41 @@ fm_pending_reply_extract_corr() {  # <text>
   printf '%s' "$text" | grep -oE "$FM_PENDING_REPLY_CORR_RE" 2>/dev/null | head -1 | cut -d= -f2- | tr 'A-F' 'a-f' || true
 }
 
-# 0 if <text> carries the exact correlation token for <corr_id>.
-fm_pending_reply_text_has_corr() {  # <text> <corr_id>
-  local text=$1 corr=$2 token
-  token=$(fm_pending_reply_corr_token "$corr")
-  case "$text" in
-    *"$token"*) return 0 ;;
-  esac
+# A reply's own correlation keys, the one rule every settlement reader shares.
+# They are the tokens in the line's header (the text before its first colon),
+# written as [corr=<id>] or as a whole-word corr=<id>; when the header carries
+# none, the single token that opens the note, after any note-head [key=...].
+# A token anywhere else is a mention of another request, never this reply's
+# key, so a reply to one request cannot settle a request it only names.
+# Prints each own id as written, one per line, or nothing.
+fm_pending_reply_line_own_corrs() {  # <line>
+  local line=$1 header rest note found=0
+  local re='\[corr=([A-Fa-f0-9]{16})\]|(^|[[:space:]])corr=([A-Fa-f0-9]{16})([[:space:]]|\[|$)'
+  case "$line" in *corr=*) ;; *) return 0 ;; esac
+  header=${line%%:*}
+  rest=$header
+  while [[ "$rest" =~ $re ]]; do
+    printf '%s\n' "${BASH_REMATCH[1]}${BASH_REMATCH[3]}"
+    found=1
+    # Hand the closing delimiter back so an adjacent token still matches.
+    rest="${BASH_REMATCH[4]}${rest#*"${BASH_REMATCH[0]}"}"
+  done
+  [ "$found" = 0 ] || return 0
+  [ "$header" != "$line" ] || return 0
+  note=$(status_line_note "$line")
+  if [[ "$note" =~ ^(\[corr=([A-Fa-f0-9]{16})\]|corr=([A-Fa-f0-9]{16}))([[:space:]]|$) ]]; then
+    printf '%s\n' "${BASH_REMATCH[2]}${BASH_REMATCH[3]}"
+  fi
+  return 0
+}
+
+# 0 if <line>'s own correlation keys include exactly <corr_id>.
+fm_pending_reply_line_is_for() {  # <line> <corr_id>
+  local line=$1 corr=$2 own
+  case "$line" in *"corr=$corr"*) ;; *) return 1 ;; esac
+  while IFS= read -r own; do
+    [ "$own" != "$corr" ] || return 0
+  done < <(fm_pending_reply_line_own_corrs "$line")
   return 1
 }
 
@@ -643,7 +671,9 @@ fm_pending_reply_discard_undelivered() {  # <state-dir> <corr_id>
 
 # 0 if a status line is a correlated acknowledgement for <corr_id>.
 # Accepts short status replies and status lines that point at a document.
-# Unrelated verbs without the token never match. Stale/wrong corr never match.
+# Only the line's own correlation key counts (fm_pending_reply_line_own_corrs):
+# a line that merely mentions <corr_id> never matches, nor does a line without
+# the token or with a stale/wrong one.
 # The parent's own pending-reply-missed escalation line must not self-resolve:
 # it names the request with pending-reply-id= rather than corr=.
 fm_pending_reply_line_resolves() {  # <line> <corr_id>
@@ -652,7 +682,7 @@ fm_pending_reply_line_resolves() {  # <line> <corr_id>
   case "$line" in
     *pending-reply-missed*) return 1 ;;
   esac
-  fm_pending_reply_text_has_corr "$line" "$corr"
+  fm_pending_reply_line_is_for "$line" "$corr"
 }
 
 # 0 if a status line closes <corr_id>'s own reserved escalation decision with
@@ -1017,7 +1047,7 @@ fm_pending_reply_recovery_message() {  # <record-path>
   corr=$(fm_pending_reply_get "$rec" corr_id)
   summary=$(fm_pending_reply_get "$rec" request_summary)
   token=$(fm_pending_reply_corr_token "$corr")
-  msg="REPOST REQUIRED: previous marked request had no correlated parent report. Reply on the parent status channel including ${token}. Original request: ${summary}"
+  msg="REPOST REQUIRED: previous marked request had no correlated parent report. Reply on the parent status channel with a line headed by your verb and [${token}]. Original request: ${summary}"
   fm_pending_reply_embed_corr "$msg" "$corr" msg
   printf '%s' "$msg"
 }

@@ -55,7 +55,8 @@ fm_secondmate_persist_request() {  # <running-harness>
 # the cache.
 # A saved verdict requires a newline-terminated done with the requested save
 # receipt and a successful status scan. A contrary reply recognized by this
-# scan for the same request vetoes the receipt.
+# scan for the same request, by the reply's own correlation key
+# (fm_pending_reply_line_own_corrs), vetoes the receipt.
 # blocked, failed, and needs-decision are the status vocabulary's negative
 # verbs. Other matched replies are unclear and also stop the restart.
 # A failed status scan leaves the save evidence unreadable and stops the restart.
@@ -65,10 +66,7 @@ FM_SECONDMATE_PERSIST_NOTE=""
 FM_SECONDMATE_PERSIST_QUIET_SIGNATURE=""
 fm_secondmate_persist_outcome() {  # <state-dir> <corr_id> [quiet-signature] [locked-cursor-path]
   local state=$1 corr=$2 quiet=${3-} cursor_path=${4-} cursor rec status_file signature
-  local replies line header note verb reply_token header_corr note_token
-  reply_token="\[corr=$corr\]|(^|[[:space:]])corr=$corr([[:space:]]|\[|$)"
-  header_corr="\[$FM_PENDING_REPLY_CORR_RE\]|(^|[[:space:]])$FM_PENDING_REPLY_CORR_RE([[:space:]]|\[|$)"
-  note_token="^[[:space:]]*(\[corr=$corr\]|corr=$corr)([[:space:]]|$)"
+  local replies line note verb
   FM_SECONDMATE_PERSIST_OUTCOME=""
   FM_SECONDMATE_PERSIST_NOTE=""
   FM_SECONDMATE_PERSIST_QUIET_SIGNATURE=""
@@ -118,11 +116,8 @@ fm_secondmate_persist_outcome() {  # <state-dir> <corr_id> [quiet-signature] [lo
     case "$verb" in
       ''|[!A-Za-z]*|*[!A-Za-z0-9_-]*) continue ;;
     esac
-    header=${line%%:*}
+    fm_pending_reply_line_is_for "$line" "$corr" || continue
     note=$(status_line_note "$line")
-    if ! [[ "$header" =~ $reply_token ]]; then
-      [[ ! "$header" =~ $header_corr && "$note" =~ $note_token ]] || continue
-    fi
     FM_SECONDMATE_PERSIST_NOTE=$(printf '%s' "$note" | LC_ALL=C tr '\000-\010\013-\037\177' '?' | LC_ALL=C tr -s '[:space:]' ' ')
     case "$verb" in
       blocked|failed|needs-decision) FM_SECONDMATE_PERSIST_OUTCOME=not-saved ;;

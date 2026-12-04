@@ -34,6 +34,8 @@
 #      earlier release, while a close for another request never does
 #  18. Settled history adds no per-record helper processes or locks to a tick,
 #      while an unfinished escalation close is still retried
+#  19. A reply settles only the request its own leading correlation names, never
+#      one it merely mentions
 set -u
 
 # shellcheck source=tests/lib.sh
@@ -482,7 +484,7 @@ test_foreign_blocker_is_not_selected_as_escalation() {
   fm_pending_reply_mark_turn_completed "$state" "$corr" recovery
   fm_pending_reply_maybe_escalate "$state" "$corr" || fail "genuine escalation failed"
   rec=$(fm_pending_reply_path "$state" "$corr")
-  printf 'blocked [key=release]: foreign decision pending-reply-id=%s corr=%s\n' \
+  printf 'blocked [key=release] [corr=%s]: foreign decision pending-reply-id=%s\n' \
     "$corr" "$corr" >> "$state/hibit.status"
 
   fm_pending_reply_try_resolve "$state" "$corr" || fail "correlated foreign blocker should resolve the record"
@@ -777,6 +779,45 @@ test_unrelated_and_stale_corr_cannot_resolve() {
   fi
   [ "$(phase_of "$state" "$corr")" = awaiting_report ] || fail "phase must stay awaiting_report"
   pass "unrelated events and stale correlation ids cannot resolve"
+}
+
+# A reply settles only the request its own leading correlation names. A reply
+# to request A that merely mentions request B's token must leave B pending, on
+# the parent channel and as wrong-home evidence alike, while B's own replies -
+# header-tagged, note-leading, or through the helper - still settle B.
+test_mentioned_corr_does_not_settle_another_request() {
+  local home state a b sm_home rec
+  home=$(setup_parent mentioned-corr)
+  state="$home/state"
+  # shellcheck disable=SC2031
+  export FM_PENDING_REPLY_NOW=6100
+  a=$(fm_pending_reply_create "$home" "$state" "hibit" "answer the audit")
+  b=$(fm_pending_reply_create "$home" "$state" "hibit" "save open work")
+  fm_pending_reply_mark_delivered "$state" "$a"
+  fm_pending_reply_mark_delivered "$state" "$b"
+  {
+    printf 'done [corr=%s]: audit answered; save request corr=%s is still writing\n' "$a" "$b"
+    printf 'working: corr=%s queued behind corr=%s\n' "$a" "$b"
+    printf 'done [key=audit]: see [corr=%s] for the save\n' "$b"
+  } > "$state/hibit.status"
+  fm_pending_reply_try_resolve "$state" "$a" || fail "A's own reply must settle A"
+  if fm_pending_reply_try_resolve "$state" "$b"; then
+    fail "a reply to another request that mentions B must not settle B"
+  fi
+  [ "$(phase_of "$state" "$b")" = awaiting_report ] || fail "B must stay awaiting its own reply"
+
+  sm_home=$(bind_local_mate "$home" hibit)
+  printf 'done [corr=%s]: stranded answer mentions corr=%s\n' "$a" "$b" > "$sm_home/state/child.status"
+  fm_pending_reply_detect_wrong_home "$state" "$b" "$sm_home" || fail "wrong-home scan failed"
+  rec=$(fm_pending_reply_path "$state" "$b")
+  [ "$(fm_pending_reply_get "$rec" wrong_home_hits)" = 0 ] \
+    || [ -z "$(fm_pending_reply_get "$rec" wrong_home_hits)" ] \
+    || fail "a mention of B in A's stranded reply counted as B's wrong-home report"
+
+  printf 'blocked: corr=%s still writing the backlog\n' "$b" >> "$state/hibit.status"
+  fm_pending_reply_try_resolve "$state" "$b" || fail "B's own note-leading reply must settle B"
+  [ "$(phase_of "$state" "$b")" = resolved ] || fail "B must resolve from its own reply"
+  pass "a mentioned correlation never settles another request, and its own reply still does"
 }
 
 test_restart_preserves_expectation_and_parent_destination() {
@@ -1843,6 +1884,7 @@ test_undelivered_records_are_scan_immutable
 test_delivery_confirmation_fallback_reconciles
 test_delivery_confirmation_serializes_with_reconciliation
 test_unrelated_and_stale_corr_cannot_resolve
+test_mentioned_corr_does_not_settle_another_request
 test_restart_preserves_expectation_and_parent_destination
 test_wrong_home_detected_not_acknowledged
 test_unmarked_captain_input_creates_no_expectation

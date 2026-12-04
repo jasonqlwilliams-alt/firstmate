@@ -213,10 +213,17 @@ PENDING_CORR=$(fm_pending_reply_create "$PARENT" "$PARENT/state" ios 'audit the 
 [ -n "$PENDING_CORR" ] || fail "could not create the parent pending-reply record"
 fm_pending_reply_mark_delivered "$PARENT/state" "$PENDING_CORR" \
   || fail "could not mark the pending-reply request delivered"
+# A second request whose token the answer above only mentions: mirroring that
+# answer must not settle it.
+MENTIONED_CORR=$(fm_pending_reply_create "$PARENT" "$PARENT/state" ios 'save open work')
+[ -n "$MENTIONED_CORR" ] || fail "could not create the mentioned pending-reply record"
+fm_pending_reply_mark_delivered "$PARENT/state" "$MENTIONED_CORR" \
+  || fail "could not mark the mentioned request delivered"
 {
   printf 'working [key=version-audit]: family --version audit complete (data/reply/report.md)\n'
   printf 'needs-decision [key=rough-cut-version]: implement --version or retire the tool\n'
-  printf 'done [corr=%s]: release chain audited\n' "$PENDING_CORR"
+  printf 'done [corr=%s]: release chain audited; save request corr=%s still writing\n' \
+    "$PENDING_CORR" "$MENTIONED_CORR"
 } >> "$REMOTE/state/parent-replies.status"
 remote_env "$ROOT/bin/fm-procevent.sh" start "$SID" >/dev/null \
   || fail "the mirrored status stream was not captured"
@@ -240,6 +247,8 @@ printf '%s' "$OPEN" | grep -q '^rough-cut-version	needs-decision	' \
   || fail "the remote mate's new decision did not surface as open to the parent: $OPEN"
 [ "$(fm_pending_reply_get "$PARENT/state/pending-replies/$PENDING_CORR" phase)" = resolved ] \
   || fail "the correlated answer in the same delta did not settle its pending-reply record"
+[ "$(fm_pending_reply_get "$PARENT/state/pending-replies/$MENTIONED_CORR" phase)" = awaiting_report ] \
+  || fail "a mirrored answer to another request settled the request it only mentions"
 pass "a remote mate's new decision folds open exactly as a local mate's does"
 
 # Ingesting the same generation again is idempotent: no duplicated lines and no
