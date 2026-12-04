@@ -323,7 +323,7 @@ primary_finish_pending_name() {
 primary_settle_prepared_launch() {
   local receipt="$STATE/.primary-start" selected_session=$PRIMARY_SESSION
   local PRIMARY_SESSION PRIMARY_FOUND_WORKSPACE PRIMARY_PANE terminal
-  fm_fresh_session_enabled "$FM_HOME/config" && [ -f "$receipt" ] && [ ! -L "$receipt" ] \
+  fm_fresh_session_enabled "$FM_HOME" && [ -f "$receipt" ] && [ ! -L "$receipt" ] \
     && [ "$(fm_meta_get "$receipt" phase)" = prepared ] || return 0
   PRIMARY_SESSION=$(fm_meta_get "$receipt" session)
   [ -z "$selected_session" ] || [ "$PRIMARY_SESSION" = "$selected_session" ] || return 0
@@ -341,7 +341,7 @@ primary_settle_prepared_launch() {
 primary_prepare_fresh() {
   local checkpoint dir note tmp created backlog_backend=markdown receipt="$STATE/.fresh-session"
   local launch_receipt="$STATE/.primary-start" backend_config="$FM_HOME/config/backlog-backend"
-  fm_fresh_session_enabled "$FM_HOME/config" || primary_die "fresh-session-per-brief is disabled"
+  fm_fresh_session_enabled "$FM_HOME" || primary_die "fresh-session-per-brief is disabled"
   fm_fresh_brief_id_valid "$PRIMARY_BRIEF" || primary_die "prepare-fresh requires a valid --brief id"
   [ -n "$PRIMARY_CHECKPOINT" ] && [ -f "$PRIMARY_CHECKPOINT" ] \
     || primary_die "prepare-fresh requires a checkpoint JSON file"
@@ -398,7 +398,7 @@ primary_prepare_fresh() {
 
 primary_select_fresh_handoff() {
   local rc=0
-  if ! fm_fresh_session_enabled "$FM_HOME/config"; then
+  if ! fm_fresh_session_enabled "$FM_HOME"; then
     [ -z "$PRIMARY_BRIEF" ] || primary_die "fresh-session-per-brief is disabled"
     return 0
   fi
@@ -503,12 +503,12 @@ primary_start() {
   primary_read_lock
   [ "$PRIMARY_LOCK" != live ] || primary_die "another primary took the lock; no command was submitted"
   if [ -n "$PRIMARY_FRESH_NOTE" ]; then
-    if ! { fm_fresh_session_enabled "$FM_HOME/config" && fm_fresh_session_read "$STATE" \
+    if ! { fm_fresh_session_enabled "$FM_HOME" && fm_fresh_session_read "$STATE" \
       && fm_fresh_session_pending "$PRIMARY_OWNER" "$PRIMARY_OWNER_START" && [ "$PRIMARY_FRESH_NOTE" = "$FM_FRESH_NOTE" ] \
       && fm_fresh_note_available; }; then
       primary_die "brief handoff changed during launch preparation; no command was submitted"
     fi
-  elif fm_fresh_session_enabled "$FM_HOME/config"; then
+  elif fm_fresh_session_enabled "$FM_HOME"; then
     primary_die "fresh-session-per-brief was enabled during launch preparation; no command was submitted. $(fm_fresh_session_preparation_hint)"
   fi
   primary_cli pane run "$PRIMARY_PANE" "$command" >/dev/null || primary_die "launch outcome is unknown; receipt retained, no retry"

@@ -974,7 +974,7 @@ SH
 }
 
 test_fresh_brief_handoff_pointer() {
-  local rec root home fakebin note out
+  local rec root home fakebin note out alternate_config
   rec=$(new_world fresh-brief)
   IFS='|' read -r root home fakebin <<< "$rec"
   make_fake_toolchain "$fakebin"
@@ -1019,7 +1019,10 @@ EOF
   printf 'phase=prepared\nhome=%s\nsession=fixture\nworkspace=w1\npane=w1:p1\nterminal=actual-terminal\nhandoff_note=%s\n' \
     "$home" "$note" > "$home/state/.primary-start"
   touch -r "$home/state/.fresh-session" "$home/state/.primary-start"
-  out=$(FM_FRESH_SESSION_NOTE="$note" run_named_harness_session_start claude "$home" "$root" "$fakebin:$BASE_PATH")
+  alternate_config="$home/alternate-config"
+  mkdir "$alternate_config"
+  out=$(FM_CONFIG_OVERRIDE="$alternate_config" FM_FRESH_SESSION_NOTE="$note" \
+    run_named_harness_session_start claude "$home" "$root" "$fakebin:$BASE_PATH")
   assert_contains "$out" "Read the handoff for handoff-brief at $note." 'new lock owner lost the prepared note pointer'
   assert_not_contains "$out" 'private checkpoint text' 'digest copied the contents of the private handoff note'
   [ "$(cat "$home/state/.lock")" = "$SESSION_START_TEST_HARNESS_PID" ] || fail 'startup did not commit its own lock PID'

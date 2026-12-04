@@ -643,15 +643,23 @@ contains 'a prepared brief handoff is required'
 contains 'prepare-fresh'
 contains 'claude --resume'
 no_mutation
+alternate_config="$TMP_ROOT/alternate-config"
+mkdir "$alternate_config"
+printf '%s\n' 999999999 > "$HOME_FIXTURE/state/.lock"
 RC=0
-OUT=$(lock_as "$FM_PRIMARY_TEST_PID" 2>&1) || RC=$?
+OUT=$(FM_CONFIG_OVERRIDE="$alternate_config" lock_as "$FM_PRIMARY_TEST_PID" 2>&1) || RC=$?
 expect_rc 1
 contains 'a prepared brief handoff is required'
 contains 'claude --resume'
-[ ! -e "$HOME_FIXTURE/state/.lock" ] || fail 'unprepared SessionStart wrote the lock'
+[ "$(cat "$HOME_FIXTURE/state/.lock")" = 999999999 ] \
+  && [ ! -e "$HOME_FIXTURE/state/.lock.start" ] || fail 'unprepared SessionStart replaced the stale owner'
 rm "$HOME_FIXTURE/config/fresh-session-per-brief"
 world running=true
-lock_as "$FM_PRIMARY_TEST_PID" >/dev/null || fail 'could not start the outgoing fixture lock'
+: > "$alternate_config/fresh-session-per-brief"
+FM_CONFIG_OVERRIDE="$alternate_config" lock_as "$FM_PRIMARY_TEST_PID" >/dev/null \
+  || fail 'an override enabled fresh mode for a flag-off home'
+rm "$alternate_config/fresh-session-per-brief"
+pass 'lock acquisition uses the home flag even with a separate config directory'
 cat > "$HOME_FIXTURE/checkpoint.json" <<'EOF'
 {
   "goal": "Coordinate delivery",
@@ -902,11 +910,11 @@ printf 'signal: sample handoff wake\n'
 SH
 stop_as() {
   FM_HOME="$HOME_FIXTURE" FM_ROOT_OVERRIDE="$HOME_FIXTURE" FM_PRIMARY_TEST_LOCK_CLAIMANT="$1" \
-    FM_FRESH_SESSION_NOTE="$note" "$CODE/bin/fm-claude-stop-autoarm.sh" <<< '{}'
+    FM_CONFIG_OVERRIDE="$alternate_config" FM_FRESH_SESSION_NOTE="$note" "$CODE/bin/fm-claude-stop-autoarm.sh" <<< '{}'
 }
 guard_as() {
   FM_HOME="$HOME_FIXTURE" FM_ROOT_OVERRIDE="$HOME_FIXTURE" FM_PRIMARY_TEST_LOCK_CLAIMANT="$1" \
-    FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=0 "$CODE/bin/fm-turnend-guard.sh" --claude \
+    FM_CONFIG_OVERRIDE="$alternate_config" FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=0 "$CODE/bin/fm-turnend-guard.sh" --claude \
     <<< "{\"session_id\":\"$1\",\"stop_hook_active\":false}"
 }
 loser=$FM_PRIMARY_TEST_RIVAL_PID

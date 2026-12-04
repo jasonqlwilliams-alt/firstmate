@@ -16,6 +16,11 @@
 # two renames. The launch-v1 writer preserves the legacy record it read while
 # sealing the first transition.
 
+fm_fresh_session_enabled() {  # <operational-home>
+  local flag="$1/config/fresh-session-per-brief"
+  [ -f "$flag" ] && [ ! -L "$flag" ]
+}
+
 fm_proc_start_ticks() {
   local path=$1 stat_line ticks
   local -a stat_fields

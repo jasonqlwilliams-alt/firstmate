@@ -138,7 +138,7 @@ fm_primary_scope_matches "$FM_ROOT" "$STATE" || exit 0
 RECOVER_SESSION_LOCK=0
 STOP_OWNER_PID=''
 STOP_OWNER_START=''
-if fm_fresh_session_enabled "$CONFIG"; then
+if fm_fresh_session_enabled "$FM_HOME"; then
   fm_fresh_session_owned_by_self "$STATE" || exit 0
   STOP_OWNER_PID=$FM_SESSION_LOCK_PID
   STOP_OWNER_START=$FM_SESSION_LOCK_START

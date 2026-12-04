@@ -76,6 +76,7 @@ No watcher is needed when the home has no supervision demand.
 
 With [the local flag](configuration.md#fresh-claude-session-per-brief-configfresh-session-per-brief) enabled, use a fresh Claude session for the next brief.
 The primary coordinates and supervises the brief, and delegates build work to workers.
+If the current Claude owns a PID-only lock, run `bin/fm-lock.sh` from inside that Claude with the flag disabled, then verify that `state/.lock.start` contains the PID from `state/.lock` and its start token and that `bin/fm-lock.sh status` reports the owner live before enabling the flag.
 
 1. Within the current lock-owning Claude, persist a JSON checkpoint with the brief's goal, current state, evidence paths, exact next action, fences, and any dated decisions.
    The `prepare-fresh` help describes the fields.
@@ -85,6 +86,7 @@ The primary coordinates and supervises the brief, and delegates build work to wo
    It launches a new Claude session without restoring a transcript.
    SessionStart points at the prepared note and runs the normal digest.
    The note captures in-flight work, open holds with their owners, workers and their recorded panes, open decision events and their source paths, and unacknowledged wakes.
+   Persistent secondmates can appear in the recorded routes even when idle, so use the startup digest for the current fleet inventory.
    The handoff reads the same operator-configured backlog as the home's own backlog tools, including any selected adapter ([backlog configuration](configuration.md#backlog-backend-taskstoml--configbacklog-backend)).
    For non-captain holds, the note uses the recorded category and reason, and the category alone may leave the person responsible unclear.
    The open-decision section can reference a status log even when that log contains no open decisions.

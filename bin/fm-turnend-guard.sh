@@ -154,18 +154,6 @@ fi
 # so this exempts them while guarding every real secondmate home.
 fm_primary_scope_matches "$FM_ROOT" "$STATE" || exit 0
 
-STOP_OWNER_PID=''
-STOP_OWNER_START=''
-if [ "$CLAUDE_MODE" -eq 1 ] && [ -f "$CONFIG/fresh-session-per-brief" ]; then
-  # shellcheck source=bin/fm-session-lock-lib.sh
-  . "$SCRIPT_DIR/fm-session-lock-lib.sh"
-  if fm_fresh_session_enabled "$CONFIG"; then
-    fm_fresh_session_owned_by_self "$STATE" || exit 0
-    STOP_OWNER_PID=$FM_SESSION_LOCK_PID
-    STOP_OWNER_START=$FM_SESSION_LOCK_START
-  fi
-fi
-
 # --- the actual predicate ----------------------------------------------------
 # shellcheck source=bin/fm-wake-lib.sh
 . "$SCRIPT_DIR/fm-wake-lib.sh"
@@ -194,6 +182,16 @@ failure_notice_current() {
 failure_alarm_current() {
   fm_autoarm_marker_current "$FAILURE_ALARM" "$SESSION_OWNER_GENERATION"
 }
+
+STOP_OWNER_PID=''
+STOP_OWNER_START=''
+if [ "$CLAUDE_MODE" -eq 1 ] && fm_fresh_session_enabled "$FM_HOME"; then
+  # shellcheck source=bin/fm-session-lock-lib.sh
+  . "$SCRIPT_DIR/fm-session-lock-lib.sh"
+  fm_fresh_session_owned_by_self "$STATE" || exit 0
+  STOP_OWNER_PID=$FM_SESSION_LOCK_PID
+  STOP_OWNER_START=$FM_SESSION_LOCK_START
+fi
 
 BUDGET_FILE="$STATE/.turnend-claude-blocks"
 BUDGET_LOCK="$STATE/.turnend-claude-blocks.lock"

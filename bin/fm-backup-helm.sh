@@ -105,6 +105,8 @@
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=bin/fm-session-lock-record-lib.sh
+. "$SCRIPT_DIR/fm-session-lock-record-lib.sh"
 FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 
 WATCH_NAME=backup-helm-claude-runway
@@ -161,13 +163,8 @@ require_home() {
 }
 
 require_backup_compatible() {
-  local config="$FM_HOME/config"
-  if [ -f "$config/fresh-session-per-brief" ]; then
-    # shellcheck source=bin/fm-session-lock-lib.sh
-    . "$SCRIPT_DIR/fm-session-lock-lib.sh"
-    if fm_fresh_session_enabled "$config"; then
-      die "quota backup is incompatible with config/fresh-session-per-brief"
-    fi
+  if fm_fresh_session_enabled "$FM_HOME"; then
+    die "quota backup is incompatible with config/fresh-session-per-brief"
   fi
 }
 

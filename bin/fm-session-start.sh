@@ -702,7 +702,7 @@ if [ "$LOCK_RC" -ne 0 ]; then
   }
 fi
 if [ "$READ_ONLY" -eq 0 ] && [ "$REEMIT" -eq 0 ] && [ -n "${FM_FRESH_SESSION_NOTE:-}" ] \
-  && fm_fresh_session_enabled "$CONFIG"; then
+  && fm_fresh_session_enabled "$FM_HOME"; then
   # shellcheck source=bin/fm-fresh-session-lib.sh
   . "$SCRIPT_DIR/fm-fresh-session-lib.sh"
   if fm_fresh_session_read "$STATE" \
