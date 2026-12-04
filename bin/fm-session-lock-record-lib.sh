@@ -19,8 +19,8 @@
 fm_fresh_session_enabled() {  # <operational-home>
   local config="$1/config" home resolved flag
   if [ -L "$config" ]; then
-    home=$(CDPATH= cd -P -- "$1" 2>/dev/null && pwd -P) || return 1
-    resolved=$(CDPATH= cd -P -- "$config" 2>/dev/null && pwd -P) || resolved=''
+    home=$(CDPATH='' cd -P -- "$1" 2>/dev/null && pwd -P) || return 1
+    resolved=$(CDPATH='' cd -P -- "$config" 2>/dev/null && pwd -P) || resolved=''
     case "$resolved" in
       "${home%/}"/*) config=$resolved ;;
       *)
