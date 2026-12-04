@@ -659,6 +659,12 @@ EOF
     printf 'session:\n  status: feedback\n%s[1]{text}:\n  Use A,"B", then "Ship the\nnext_step: Review the result.\n' \
       "$prose_header" > "$FM_TEST_BOARD_RESPONSE"
     recorded "framed text-only $prose_header with an unclosed quote" pending review "" < "$FM_TEST_BOARD_RESPONSE"
+    printf 'session:\n  status: feedback\n%s[1]{text}:\n  Use "B' "$prose_header" > "$FM_TEST_BOARD_RESPONSE"
+    recorded "text-only $prose_header with an open quote in a bare scalar at EOF" pending review "" < "$FM_TEST_BOARD_RESPONSE"
+    printf '\nnext_step: Review the result.\n' >> "$FM_TEST_BOARD_RESPONSE"
+    recorded "framed text-only $prose_header with an open quote in a bare scalar" pending review "" < "$FM_TEST_BOARD_RESPONSE"
+    printf 'session:\n  status: feedback\n%s[1]{text}:\n  Use "B"' "$prose_header" > "$FM_TEST_BOARD_RESPONSE"
+    recorded "text-only $prose_header with balanced quotes in a bare scalar at EOF" ordinary review "" < "$FM_TEST_BOARD_RESPONSE"
   done
   recorded "malformed choice" pending review $'assignments=v1\n' <<'EOF'
 session:
@@ -691,9 +697,13 @@ EOF
   printf 'session:\n  status: feedback\nprompts[1]{uid,prompt,selector,tag,text}:\n  1,Ordinary feedback,form,message,Comment' > "$FM_TEST_BOARD_RESPONSE"
   recorded "tabular bare final field at EOF" ordinary review $'assignments=v1\n' < "$FM_TEST_BOARD_RESPONSE"
   recorded "tabular bare final field clipped in row" pending review $'assignments=v1\ncapture-tail=xxxx\n' < "$FM_TEST_BOARD_RESPONSE"
+  printf ' "B' >> "$FM_TEST_BOARD_RESPONSE"
+  recorded "tabular bare final field with an open quote at EOF" pending review "" < "$FM_TEST_BOARD_RESPONSE"
   printf 'session:\n  status: feedback\nprompts[1]:\n  - uid: lineup\n    prompt: Change the lineup\n    selector: form\n    tag: choice\n    text: Apply' > "$FM_TEST_BOARD_RESPONSE"
   recorded "expanded ordinary choice with final scalar at EOF" ordinary review $'assignments=v1\n' < "$FM_TEST_BOARD_RESPONSE"
   recorded "expanded ordinary choice clipped in final scalar" pending review $'assignments=v1\ncapture-tail=xxxx\n' < "$FM_TEST_BOARD_RESPONSE"
+  printf ' "B' >> "$FM_TEST_BOARD_RESPONSE"
+  recorded "expanded bare final field with an open quote at EOF" pending review "" < "$FM_TEST_BOARD_RESPONSE"
   printf 'session:\n  file: /review.html\n  status: ended\n  ended_by: user\n' > "$FM_TEST_BOARD_RESPONSE"
   recorded "footerless ended-by-user response" ordinary review $'assignments=v1\n' < "$FM_TEST_BOARD_RESPONSE"
   recorded "clipped empty-close prefix" pending review $'assignments=v1\ncapture-tail=x\n' < "$FM_TEST_BOARD_RESPONSE"

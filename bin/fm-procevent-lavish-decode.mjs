@@ -134,6 +134,7 @@ function capturePrompts(toon, text, tail, projection, lifecycle, result) {
     return;
   }
   const topLevelField = /^[A-Za-z_][\w.-]*(?:\[\d+\](?:\{[^}]+\})?)?:/;
+  const closedQuotes = /^(?:[^"\\]|\\.|"(?:[^"\\]|\\.)*")*\\?$/;
   let seen = 0;
   let terminated = false;
   for (const [index, line] of lines.entries()) {
@@ -152,18 +153,17 @@ function capturePrompts(toon, text, tail, projection, lifecycle, result) {
       const fields = match[3]?.slice(1, -1).split(',');
       const single = `prompts[1]${match[3] ?? ''}:`;
       let item = [];
-      const record = () => {
+      const record = (atEof = false) => {
         if (!item.length) return;
-        const withinCount = ++seen <= count;
-        const row = withinCount ? decodePrompt(toon.decode, single, item) : null;
-        const recoverForHandled = forHandled && withinCount && fields &&
+        const checkQuotes = forHandled && (atEof || match[3] === '{text}');
+        const canDecode = ++seen <= count && (!checkQuotes || item.every(line => closedQuotes.test(line)));
+        const row = canDecode ? decodePrompt(toon.decode, single, item) : null;
+        const recoverForHandled = forHandled && canDecode && fields &&
           legacyProseOnly(match[3], item[0]);
         let recoveredRow;
         if (recoverForHandled && !row && match[3] === '{text}') {
-          if (/^  (?=\S)(?:[^"\\]|\\.|"(?:[^"\\]|\\.)*")+$/.test(item[0])) {
-            recoveredRow = { text: item[0].slice(2) };
-          }
-        } else if (withinCount && fields && (projection === 'read' || (recoverForHandled && !row))) {
+          if (/^  \S/.test(item[0])) recoveredRow = { text: item[0].slice(2) };
+        } else if (canDecode && fields && (projection === 'read' || (recoverForHandled && !row))) {
           const recovered = recoverLegacyProse(item[0], fields, toon.encode);
           if (recovered !== item[0]) recoveredRow = decodePrompt(toon.decode, single, [recovered]);
         }
@@ -195,13 +195,13 @@ function capturePrompts(toon, text, tail, projection, lifecycle, result) {
         if (!result.truncated && (/(?:^  |,)"(?:[^"\\]|\\.)*"$/.test(partial) ||
             (finalRow && /^  \S/.test(partial)))) {
           item = [partial];
-          record();
+          record(true);
           if (forHandled) terminated = true;
         }
       } else if (finalRow) {
         if (/^  -(?: |$)/.test(partial)) record();
         item.push(partial);
-        record();
+        record(true);
         terminated = true;
       } else {
         const spaces = /^ */.exec(partial)[0].length;
