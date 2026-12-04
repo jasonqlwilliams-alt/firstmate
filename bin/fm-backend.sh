@@ -414,8 +414,9 @@ fm_task_tmp_private_root() {  # <recorded-tasktmp> <task-id>
 fm_task_tmp_has_canonical_spelling() {
   local recorded=$1 physical=$2 id=$3
   [ "$recorded" = "$physical" ] ||
-    [[ "${OSTYPE:-}" == darwin* && "$physical" == "/private$recorded" &&
-       "$recorded" =~ ^"/tmp/fm-$id+"[A-Za-z0-9]{6}$ ]]
+    { [[ "$recorded" =~ ^"/tmp/fm-$id+"[A-Za-z0-9]{6}$ ]] &&
+      [ "${recorded##*/}" = "${physical##*/}" ] &&
+      test /tmp -ef "${physical%/*}"; }
 }
 
 # fm_backend_of_meta: the backend recorded in <meta-file>, defaulting to

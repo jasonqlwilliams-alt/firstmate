@@ -15,9 +15,9 @@ set -u
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 TEARDOWN="$ROOT/bin/fm-teardown.sh"
 TMP_ROOT=$(fm_test_tmproot fm-gotmp-tests)
-LEGACY_SLEEPER_PID=
-LEGACY_SLEEPER_IDENTITY=
-trap 'fm_test_stop_sleeper "$LEGACY_SLEEPER_PID" "$LEGACY_SLEEPER_IDENTITY"; fm_test_cleanup' EXIT
+SLEEPER_PID=
+SLEEPER_IDENTITY=
+trap 'fm_test_stop_sleeper "$SLEEPER_PID" "$SLEEPER_IDENTITY"; fm_test_cleanup' EXIT
 
 # Build a fake FM_HOME/FM_ROOT so the real fm-teardown.sh (symlinked in) resolves
 # state and helper scripts inside it. Stub the helper scripts fm-teardown calls so no
@@ -132,8 +132,31 @@ test_teardown_removes_tasktmp_dir() {
   pass "fm-teardown removes the dir pointed to by tasktmp= in meta"
 }
 
+test_generated_tasktmp_accepts_system_tmp_alias() (
+  local target="$TMP_ROOT/system-target" alias="$TMP_ROOT/system-tmp" leaf=fm-td-short+Ab12Cd
+  mkdir -p "$target/$leaf" "$target/nested/$leaf"
+  ln -s "$target" "$alias"
+  # shellcheck source=bin/fm-backend.sh
+  . "$ROOT/bin/fm-backend.sh"
+  test() {
+    if [[ "$1" == /tmp && "$2" == -ef ]]; then
+      builtin test "$alias" -ef "$3"
+    else
+      builtin test "$@"
+    fi
+  }
+  fm_task_tmp_has_canonical_spelling "/tmp/$leaf" "$target/$leaf" td-short \
+    || fail "the generated spelling did not qualify through a system temp alias"
+  if fm_task_tmp_has_canonical_spelling "/tmp/$leaf/" "$target/$leaf" td-short ||
+     fm_task_tmp_has_canonical_spelling "$alias/$leaf" "$target/$leaf" td-short ||
+     fm_task_tmp_has_canonical_spelling "/tmp/$leaf" "$target/nested/$leaf" td-short; then
+    fail "a noncanonical spelling outside the generated system temp children qualified"
+  fi
+  pass "the exact generated spelling qualifies through a system temp alias"
+)
+
 test_teardown_checks_but_preserves_noncanonical_tasktmp() {
-  local variant=$1 id task_tmp recorded fake rc=0
+  local variant=$1 id task_tmp recorded fake resolution
   id="td-sp-$variant"
   task_tmp="$TMP_ROOT/fm-$id+private"
   mkdir -p "$task_tmp/gotmp"
@@ -149,57 +172,86 @@ test_teardown_checks_but_preserves_noncanonical_tasktmp() {
       ;;
   esac
   [ "$recorded" -ef "$task_tmp" ] || fail "precondition: $recorded does not name $task_tmp"
+  resolution=$(
+    # shellcheck source=bin/fm-backend.sh
+    . "$ROOT/bin/fm-backend.sh"
+    fm_task_tmp_private_root "$recorded" "$id"
+  ) || fail "ownership check rejected the $variant spelling"
+  [ "${resolution#*$'\n'}" = "$task_tmp" ] || fail "ownership check returned the wrong physical root"
   fake=$(make_fake_root "$id" "$recorded")
   printf '#!/bin/sh\nexit 1\n' > "$fake/bin/lsof"
   chmod +x "$fake/bin/lsof"
-  FM_HOME="$fake" PATH="$fake/bin:$PATH" bash "$fake/bin/fm-teardown.sh" "$id" > "$fake/teardown.log" 2>&1 || rc=$?
-  expect_code 1 "$rc" "teardown should attempt a process scan under the $variant spelling"
-  assert_contains "$(cat "$fake/teardown.log")" "cannot determine leaked processes under $task_tmp" \
-    "teardown did not recognise the physical root through the $variant spelling"
-  printf '#!/bin/sh\nexit 0\n' > "$fake/bin/lsof"
   FM_HOME="$fake" PATH="$fake/bin:$PATH" bash "$fake/bin/fm-teardown.sh" "$id" > "$fake/teardown.log" 2>&1 \
     || fail "$variant teardown failed: $(cat "$fake/teardown.log")"
   assert_present "$task_tmp/gotmp/build-artifact" "teardown removed a root recorded with the $variant spelling"
   assert_absent "$fake/state/$id.meta" "teardown did not retire the task"
-  pass "fm-teardown recognises the $variant spelling for scanning and preserves its files"
+  pass "ownership checks recognise the $variant spelling and teardown preserves its files"
+}
+
+test_teardown_leaves_sleeper_under_trailing_slash_tasktmp() {
+  local id=td-reap-trailing task_tmp="$TMP_ROOT/reap-trailing" fake
+  mkdir -p "$task_tmp"
+  fake=$(make_fake_root "$id" "$task_tmp/")
+  ( cd "$task_tmp" && exec sleep 300 ) &
+  SLEEPER_PID=$!
+  SLEEPER_IDENTITY=$(fm_test_cwd_sleeper_identity "$SLEEPER_PID") || fail "fixture sleeper did not start"
+  cat > "$fake/bin/lsof" <<'SH'
+#!/usr/bin/env bash
+if kill -0 "$FIXTURE_PID" 2>/dev/null; then
+  printf 'p%s\nfcwd\nn%s\n' "$FIXTURE_PID" "$FIXTURE_CWD"
+fi
+SH
+  chmod +x "$fake/bin/lsof"
+  FM_HOME="$fake" PATH="$fake/bin:$PATH" FIXTURE_PID="$SLEEPER_PID" FIXTURE_CWD="$task_tmp" \
+    bash "$fake/bin/fm-teardown.sh" "$id" > "$fake/teardown.log" 2>&1 \
+    || fail "trailing-slash teardown failed: $(cat "$fake/teardown.log")"
+  fm_test_owner_is_alive "$SLEEPER_PID" "$SLEEPER_IDENTITY" || fail "teardown signalled the fixture sleeper"
+  fm_test_stop_sleeper "$SLEEPER_PID" "$SLEEPER_IDENTITY"
+  SLEEPER_PID=
+  SLEEPER_IDENTITY=
+  pass "fm-teardown leaves a detached process under a trailing-slash record running"
 }
 
 test_teardown_preserves_replacement_tasktmp() {
-  local phase=$1 id task_tmp alias fake hook
+  local phase=$1 id task_tmp fake hook
   id="td-move-$phase"
   task_tmp="$TMP_ROOT/$id-original/task-root"
-  alias="$TMP_ROOT/$id-link"
   mkdir -p "$task_tmp"
-  ln -s "${task_tmp%/*}" "$alias"
-  fake=$(make_fake_root "$id" "$alias/task-root")
+  printf 'original data\n' > "$task_tmp/original"
+  fake=$(make_fake_root "$id" "$task_tmp")
   hook="$fake/bin/fm-remote-job-reap-orphans.sh"
-  if [ "$phase" = scan ]; then hook="$fake/bin/lsof"; fi
+  if [ "$phase" = scan ]; then
+    hook="$fake/bin/lsof"
+  else
+    printf '#!/bin/sh\nexit 0\n' > "$fake/bin/lsof"
+    chmod +x "$fake/bin/lsof"
+  fi
   cat > "$hook" <<'SH'
 #!/usr/bin/env bash
 set -e
 mv "$MOVE_TASK_TMP" "$MOVE_TASK_TMP-new"
 mkdir "$MOVE_TASK_TMP"
 printf 'unrelated data\n' > "$MOVE_TASK_TMP/keep"
-if [ "$MOVE_TASK_PHASE" = cleanup ]; then
-  mkdir "$MOVE_TASK_TMP-parent"
-  mv "$MOVE_TASK_TMP-new" "$MOVE_TASK_TMP-parent/task-root"
-  rm "$MOVE_TASK_ALIAS"
-  ln -s "$MOVE_TASK_TMP-parent" "$MOVE_TASK_ALIAS"
+if [ "$MOVE_TASK_PHASE" = scan ]; then
+  parent=${MOVE_TASK_TMP%/*}
+  mv "$parent" "$parent-moved"
+  ln -s "$parent-moved" "$parent"
 fi
 SH
   chmod +x "$hook"
   local rc=0
-  FM_HOME="$fake" PATH="$fake/bin:$PATH" MOVE_TASK_TMP="$task_tmp" MOVE_TASK_ALIAS="$alias" MOVE_TASK_PHASE="$phase" \
+  FM_HOME="$fake" PATH="$fake/bin:$PATH" MOVE_TASK_TMP="$task_tmp" MOVE_TASK_PHASE="$phase" \
     bash "$fake/bin/fm-teardown.sh" "$id" > "$fake/teardown.log" 2>&1 || rc=$?
   assert_present "$task_tmp/keep" "teardown removed a replacement directory it did not own"
   if [ "$phase" = scan ]; then
     expect_code 1 "$rc" "teardown should refuse a root move during process enumeration: $(cat "$fake/teardown.log")"
     assert_present "$fake/state/$id.meta" "teardown retired a task after an incomplete scan"
-    assert_present "$task_tmp-new" "teardown removed the moved root after an incomplete scan"
+    [ -L "${task_tmp%/*}" ] || fail "the scan fixture did not replace the parent with a symlink"
   else
     expect_code 0 "$rc" "teardown should finish after the original root moves: $(cat "$fake/teardown.log")"
-    assert_present "$alias/task-root" "teardown removed the moved root through a noncanonical record"
+    assert_absent "$fake/state/$id.meta" "teardown did not retire the task after preserving the replacement"
   fi
+  assert_present "$task_tmp-new/original" "teardown removed the moved original root"
   pass "fm-teardown preserves a replacement directory when the task root moves during $phase"
 }
 
@@ -294,8 +346,8 @@ test_teardown_preserves_shared_tasktmp() {
   fake=$(make_fake_root "$id" "$task_tmp")
   if command -v lsof >/dev/null; then
     ( cd "$legacy_task_tmp/gotmp" && exec sleep 300 ) &
-    LEGACY_SLEEPER_PID=$!
-    LEGACY_SLEEPER_IDENTITY=$(fm_test_cwd_sleeper_identity "$LEGACY_SLEEPER_PID") \
+    SLEEPER_PID=$!
+    SLEEPER_IDENTITY=$(fm_test_cwd_sleeper_identity "$SLEEPER_PID") \
       || fail "legacy sleeper did not start inside the shared root"
   else
     printf 'skip: %s task temp process preservation requires lsof\n' "$variant"
@@ -305,12 +357,12 @@ test_teardown_preserves_shared_tasktmp() {
   [ ! -e "$fake/state/$id.meta" ] || fail "$variant teardown left the task record"
   [ -f "$legacy_task_tmp/gotmp/keep" ] || fail "$variant teardown removed a potentially shared temp root"
   [ "$variant" != symlink ] || [ -L "$task_tmp" ] || fail "symlink teardown removed the recorded link"
-  if [ -n "$LEGACY_SLEEPER_IDENTITY" ]; then
-    fm_test_owner_is_alive "$LEGACY_SLEEPER_PID" "$LEGACY_SLEEPER_IDENTITY" \
+  if [ -n "$SLEEPER_IDENTITY" ]; then
+    fm_test_owner_is_alive "$SLEEPER_PID" "$SLEEPER_IDENTITY" \
       || fail "$variant teardown signalled a process in the shared temp root"
-    fm_test_stop_sleeper "$LEGACY_SLEEPER_PID" "$LEGACY_SLEEPER_IDENTITY"
-    LEGACY_SLEEPER_PID=''
-    LEGACY_SLEEPER_IDENTITY=''
+    fm_test_stop_sleeper "$SLEEPER_PID" "$SLEEPER_IDENTITY"
+    SLEEPER_PID=''
+    SLEEPER_IDENTITY=''
   fi
   pass "fm-teardown leaves the $variant task temp path alone"
 }
@@ -409,9 +461,11 @@ test_teardown_skips_gracefully_when_dir_missing() {
 }
 
 test_teardown_removes_tasktmp_dir
+test_generated_tasktmp_accepts_system_tmp_alias
 for variant in doubled-slash trailing-slash trailing-dot dotdot-segment linked-parent; do
   test_teardown_checks_but_preserves_noncanonical_tasktmp "$variant"
 done
+test_teardown_leaves_sleeper_under_trailing_slash_tasktmp
 test_teardown_preserves_replacement_tasktmp scan
 test_teardown_preserves_replacement_tasktmp cleanup
 for scope in leaf parent; do

@@ -43,6 +43,9 @@ next=$(( $(cat "$COUNT_FILE" 2>/dev/null || echo 0) + 1 ))
   for a in "$@"; do printf '\x1f%s' "$a"; done
   printf '\n'
 } >> "$LOG"
+if [ "${1:-}" = terminal ] && [ "${2:-}" = close ] && [ -n "${FM_ORCA_RESTRICT_TEMP_ON_CLOSE:-}" ]; then
+  chmod 600 "$FM_ORCA_RESTRICT_TEMP_ON_CLOSE" || exit 1
+fi
 if [ "${1:-}" = status ] && [ "${FM_ORCA_STATUS_RESPONSE:-ready}" != sequence ]; then
   printf '{"ok":true,"result":{"runtime":{"reachable":true,"state":"ready"}}}\n'
   exit 0
@@ -851,30 +854,55 @@ test_target_exists_rejects_orca_error_json() {
   pass "fm_backend_target_exists: Orca ok:false read JSON is not live"
 }
 
+assert_orca_teardown_leaves_worktree_on_temp_refusal() {
+  local task_tmp=$1 meta=$2 out rc=0
+  shift 2
+  chmod 600 "$task_tmp" || fail "could not restrict the temp root"
+  if (cd "$task_tmp") 2>/dev/null; then
+    chmod 700 "$task_tmp"
+    printf 'skip: Orca temp refusal test requires directory permissions to restrict this user\n'
+    return 0
+  fi
+  chmod 700 "$task_tmp" || fail "could not restore temp root permissions"
+  out=$(FM_ORCA_RESTRICT_TEMP_ON_CLOSE="$task_tmp" "$@" 2>&1) || rc=$?
+  chmod 700 "$task_tmp" || fail "could not restore temp root permissions"
+  expect_code 1 "$rc" "Orca teardown should refuse an uninspectable temp root"$'\n'"$out"
+  assert_contains "$out" "cannot inspect task temporary directory $task_tmp" "teardown did not report the temp refusal"
+  assert_contains "$(cat "$LOG")" $'orca\x1fterminal\x1fclose' "the fixture did not reach terminal cleanup"
+  assert_not_contains "$(cat "$LOG")" $'orca\x1fworktree\x1frm' "teardown removed an Orca worktree that it must be able to retry"
+  assert_present "$meta" "teardown retired the record for the unfinished cleanup"
+  : > "$LOG"
+  rm -f "$RESP/.count"
+}
+
 test_scout_teardown_removes_orca_worktree_via_helper() {
-  local proj wt data state config id out rc neutral
+  local proj wt data state config id out rc neutral task_tmp
+  local -a teardown
   id="orcateardownz3"
   proj="$TMP_ROOT/teardown-project"
   wt="$TMP_ROOT/teardown-wt"
   data="$TMP_ROOT/teardown-data"
   state="$TMP_ROOT/teardown-state"
   config="$TMP_ROOT/teardown-config"
+  task_tmp="$TMP_ROOT/teardown-tasktmp"
   fm_git_worktree "$proj" "$wt" "fm/$id"
-  mkdir -p "$data/$id" "$state" "$config"
+  mkdir -p "$data/$id" "$state" "$config" "$task_tmp"
   printf 'report\n' > "$data/$id/report.md"
   touch "$state/.last-watcher-beat"
   fm_write_meta "$state/$id.meta" \
     "window=fm-$id" "endpoint_task_id=$id" "terminal=term-teardown" "worktree=$wt" "project=$proj" \
     "harness=claude" "kind=scout" "mode=no-mistakes" "yolo=off" \
     "backend=orca" "orca_worktree_id=wt-teardown" \
-    "decisions_reviewed=1" "decision_keys="
+    "decisions_reviewed=1" "decision_keys=" "tasktmp=$task_tmp"
   orca_case teardown
   printf '{"ok":true,"result":{"worktree":{"id":"wt-teardown","path":"%s"}}}\n' "$wt" > "$RESP/1.out"
   neutral=$(neutral_fm_root "$CASE_DIR/neutral")
+  teardown=(env "PATH=$FB:$PATH" "FM_ORCA_LOG=$LOG" "FM_ORCA_RESPONSES=$RESP"
+    "FM_ROOT_OVERRIDE=$neutral" "FM_STATE_OVERRIDE=$state" "FM_DATA_OVERRIDE=$data" "FM_CONFIG_OVERRIDE=$config"
+    "$ROOT/bin/fm-teardown.sh" "$id")
+  assert_orca_teardown_leaves_worktree_on_temp_refusal "$task_tmp" "$state/$id.meta" "${teardown[@]}"
   set +e
-  out=$( PATH="$FB:$PATH" FM_ORCA_LOG="$LOG" FM_ORCA_RESPONSES="$RESP" \
-    FM_ROOT_OVERRIDE="$neutral" FM_STATE_OVERRIDE="$state" FM_DATA_OVERRIDE="$data" FM_CONFIG_OVERRIDE="$config" \
-    "$ROOT/bin/fm-teardown.sh" "$id" 2>&1 )
+  out=$("${teardown[@]}" 2>&1)
   rc=$?
   set -e
   expect_code 0 "$rc" "Orca scout teardown should succeed once report exists"$'\n'"$out"
@@ -883,6 +911,7 @@ test_scout_teardown_removes_orca_worktree_via_helper() {
   assert_contains "$(cat "$LOG")" $'orca\x1f''worktree'$'\x1f''rm'$'\x1f''--worktree'$'\x1f''id:wt-teardown'$'\x1f''--force'$'\x1f''--json' \
     "teardown did not remove the Orca worktree through orca worktree rm"
   assert_absent "$state/$id.meta" "teardown should remove task metadata"
+  assert_absent "$task_tmp" "teardown should remove the task temp root on retry"
   pass "fm-teardown.sh backend=orca: scout report gate then helper-backed worktree removal"
 }
 
@@ -1225,13 +1254,15 @@ test_teardown_refuses_orca_worktree_without_terminal_handle() {
 }
 
 test_secondmate_force_teardown_removes_orca_child_via_orca() {
-  local home subhome childproj childwt child_id neutral out rc
+  local home subhome childproj childwt child_id neutral out rc task_tmp
+  local -a teardown
   home="$TMP_ROOT/orca-child-parent"
   subhome="$TMP_ROOT/orca-child-secondmate"
   childproj="$subhome/projects/alpha"
   childwt="$TMP_ROOT/orca-child-worktree"
   child_id="orcachildz6"
-  mkdir -p "$home/state" "$home/data" "$subhome/state" "$subhome/projects"
+  task_tmp="$TMP_ROOT/orca-child-tasktmp"
+  mkdir -p "$home/state" "$home/data" "$subhome/state" "$subhome/projects" "$task_tmp"
   printf 'domain\n' > "$subhome/.fm-secondmate-home"
   fm_git_worktree "$childproj" "$childwt" "fm/$child_id"
   fm_write_meta "$home/state/domain.meta" \
@@ -1244,7 +1275,7 @@ test_secondmate_force_teardown_removes_orca_child_via_orca() {
     "window=fm-$child_id" "endpoint_task_id=$child_id" \
     "terminal=term-child-cleanup" "worktree=$childwt" "project=$childproj" \
     "harness=claude" "kind=ship" "mode=no-mistakes" "yolo=off" \
-    "backend=orca" "orca_worktree_id=wt-child-cleanup"
+    "backend=orca" "orca_worktree_id=wt-child-cleanup" "tasktmp=$task_tmp"
   orca_case secondmate-child-cleanup
   printf '{"ok":true,"result":{"worktree":{"id":"wt-child-cleanup","path":"%s"}}}\n' "$childwt" > "$RESP/1.out"
   printf '{"ok":true,"result":{"worktree":{"id":"wt-child-cleanup","path":"%s"}}}\n' "$childwt" > "$RESP/2.out"
@@ -1252,9 +1283,11 @@ test_secondmate_force_teardown_removes_orca_child_via_orca() {
   printf '{"ok":true,"result":{}}\n' > "$RESP/4.out"
   add_tmux_fake "$FB"
   neutral=$(neutral_fm_root "$CASE_DIR/neutral")
+  teardown=(env "PATH=$FB:$PATH" "FM_ORCA_LOG=$LOG" "FM_ORCA_RESPONSES=$RESP"
+    "FM_ROOT_OVERRIDE=$neutral" "FM_HOME=$home" "$ROOT/bin/fm-teardown.sh" domain --force)
+  assert_orca_teardown_leaves_worktree_on_temp_refusal "$task_tmp" "$subhome/state/$child_id.meta" "${teardown[@]}"
   set +e
-  out=$( PATH="$FB:$PATH" FM_ORCA_LOG="$LOG" FM_ORCA_RESPONSES="$RESP" \
-    FM_ROOT_OVERRIDE="$neutral" FM_HOME="$home" "$ROOT/bin/fm-teardown.sh" domain --force 2>&1 )
+  out=$("${teardown[@]}" 2>&1)
   rc=$?
   set -e
   expect_code 0 "$rc" "forced secondmate teardown should remove Orca child work through Orca"$'\n'"$out"
@@ -1265,6 +1298,7 @@ test_secondmate_force_teardown_removes_orca_child_via_orca() {
   assert_not_contains "$(cat "$LOG")" $'orca\x1f''terminal'$'\x1f''close'$'\x1f''--terminal'$'\x1f'"fm-$child_id" \
     "child cleanup closed the stable alias instead of the Orca terminal"
   assert_absent "$home/state/domain.meta" "parent metadata should be removed after forced teardown"
+  assert_absent "$task_tmp" "forced teardown should remove the child task temp root on retry"
   pass "fm-teardown.sh --force: removes Orca secondmate children through Orca"
 }
 

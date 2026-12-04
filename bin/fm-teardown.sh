@@ -2398,11 +2398,21 @@ require_treehouse_return_caller_outside() {  # <copy>
 }
 
 teardown_task_tmp_root() {
-  local resolution
-  [ -n "$TASK_TMP_IDENTITY" ] || return 1
-  resolution=$(teardown_resolve_task_tmp "$TASK_TMP_RECORD" "$ID") || return "$?"
-  [ "${resolution%%$'\n'*}" = "$TASK_TMP_IDENTITY" ] || return 1
-  printf '%s\n' "${resolution#*$'\n'}"
+  local recorded=$1 id=$2 resolution physical
+  [ "$#" -lt 3 ] || [ -n "$3" ] || return 1
+  resolution=$(teardown_resolve_task_tmp "$recorded" "$id") || return "$?"
+  [ "$#" -lt 3 ] || [ "${resolution%%$'\n'*}" = "$3" ] || return 1
+  physical=${resolution#*$'\n'}
+  fm_task_tmp_has_canonical_spelling "$recorded" "$physical" "$id" || return 1
+  printf '%s\n' "$physical"
+}
+
+teardown_remove_task_tmp() {
+  if teardown_task_tmp_root "$@" >/dev/null; then
+    rm -rf -- "$1"
+  elif [ "$?" -eq 2 ]; then
+    return 1
+  fi
 }
 
 task_pids_under_roots() {  # <scanner> <worktree>
@@ -2416,7 +2426,7 @@ task_pids_under_roots() {  # <scanner> <worktree>
     fi
     roots+=("${resolved%$'\n.'}")
   fi
-  if [ "$scanner" = lsof ] && task_tmp=$(teardown_task_tmp_root); then
+  if [ "$scanner" = lsof ] && task_tmp=$(teardown_task_tmp_root "$TASK_TMP_RECORD" "$ID" "$TASK_TMP_IDENTITY"); then
     roots+=("$task_tmp")
   elif [ "$?" -eq 2 ]; then
     return 1
@@ -2426,7 +2436,7 @@ task_pids_under_roots() {  # <scanner> <worktree>
     echo "REFUSED: cannot determine leaked processes under ${roots[*]} for $ID ($scanner failed); preserving the worktree/tasktmp for manual inspection or retry." >&2
     return 1
   fi
-  if [ -n "$task_tmp" ] && [ "$(teardown_task_tmp_root)" != "$task_tmp" ]; then
+  if [ -n "$task_tmp" ] && [ "$(teardown_task_tmp_root "$TASK_TMP_RECORD" "$ID" "$TASK_TMP_IDENTITY")" != "$task_tmp" ]; then
     echo "REFUSED: task $ID's temporary directory changed during the process scan." >&2
     return 1
   fi
@@ -3556,7 +3566,6 @@ preflight_firstmate_home_herdr_children() {  # <home>
 
 cleanup_firstmate_home_children() {
   local home=$1 sub_state child_meta child_id child_t child_wt child_proj child_kind child_home child_backend child_orca_worktree_id child_return_rc child_busy_gen child_owner_rc child_treehouse
-  local child_tmp_record child_tmp_resolution
   sub_state="$home/state"
   [ -d "$sub_state" ] || return 0
   for child_meta in "$sub_state"/*.meta; do
@@ -3635,6 +3644,9 @@ cleanup_firstmate_home_children() {
     elif [ "$child_backend" = orca ]; then
       if [ -n "$child_wt" ] && [ -d "$child_wt" ]; then
         validate_child_worktree_for_removal "$child_wt" "$child_proj" >/dev/null || return 1
+      fi
+      teardown_remove_task_tmp "$(fm_meta_get "$child_meta" tasktmp)" "$child_id" || return 1
+      if [ -n "$child_wt" ] && [ -d "$child_wt" ]; then
         rm -f "$child_wt/.claude/settings.local.json" "$child_wt/.opencode/plugins/fm-turn-end.js" \
           "$child_wt/.fm-grok-turnend" "$child_wt/.fm-kimi-turnend"
       fi
@@ -3670,13 +3682,8 @@ cleanup_firstmate_home_children() {
     fi
     retire_busy_state "$sub_state" "$child_id" "$child_busy_gen" || return 1
     status_retire_presentation_task "$sub_state" "$child_id" || return 1
-    child_tmp_record=$(fm_meta_get "$child_meta" tasktmp)
-    if child_tmp_resolution=$(teardown_resolve_task_tmp "$child_tmp_record" "$child_id"); then
-      if fm_task_tmp_has_canonical_spelling "$child_tmp_record" "${child_tmp_resolution#*$'\n'}" "$child_id"; then
-        rm -rf -- "$child_tmp_record" || return 1
-      fi
-    elif [ "$?" -eq 2 ]; then
-      return 1
+    if [ "$child_backend" != orca ] || [ "$child_kind" = secondmate ]; then
+      teardown_remove_task_tmp "$(fm_meta_get "$child_meta" tasktmp)" "$child_id" || return 1
     fi
     fm_backlog_atomic_transition remove "$sub_state/$child_id.meta" "task record" "$sub_state" || return 1
     rm -f "$sub_state/$child_id.turn-ended" "$sub_state/$child_id.progress" \
@@ -4016,6 +4023,8 @@ if [ "$BACKEND" = orca ] && [ "$KIND" != secondmate ]; then
     require_orca_worktree_path_match_if_present "$ORCA_WORKTREE_ID" "$WT" || exit 1
     ORCA_PATH_MATCH_VERIFIED=1
   fi
+  [ -z "$T_ORCA" ] || fm_backend_kill "$BACKEND" "$T" "$(meta_value "$META" zellij_tab_id)" "fm-$ID" 2>/dev/null || true
+  teardown_remove_task_tmp "$TASK_TMP_RECORD" "$ID" "$TASK_TMP_IDENTITY" || exit 1
   if [ -d "$WT" ]; then
     branch=$(git -C "$WT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo HEAD)
     if [ "$branch" != "HEAD" ]; then
@@ -4027,7 +4036,6 @@ if [ "$BACKEND" = orca ] && [ "$KIND" != secondmate ]; then
       "$WT/.opencode/plugins/fm-busy-state.js" \
       "$WT/.fm-grok-turnend" "$WT/.fm-kimi-turnend"
   fi
-  [ -z "$T_ORCA" ] || fm_backend_kill "$BACKEND" "$T" "$(meta_value "$META" zellij_tab_id)" "fm-$ID" 2>/dev/null || true
   fm_backend_remove_worktree "$BACKEND" "$ORCA_WORKTREE_ID"
 elif [ "$TEARDOWN_RETURNS_TASK_COPY" = 1 ]; then
   if [ "$KEEP_PANE" = 1 ]; then
@@ -4177,12 +4185,8 @@ remove_grok_turnend_auth "$STATE" "$ID" || exit 1
 remove_kimi_turnend_auth "$STATE" "$ID" || exit 1
 fm_backend_clear_transition "$BACKEND" "$STATE" "$T" || true
 # Remove the private task temp root before removing its record below.
-if task_tmp=$(teardown_task_tmp_root); then
-  if fm_task_tmp_has_canonical_spelling "$TASK_TMP_RECORD" "$task_tmp" "$ID"; then
-    rm -rf -- "$TASK_TMP_RECORD"
-  fi
-elif [ "$?" -eq 2 ]; then
-  exit 1
+if [ "$BACKEND" != orca ] || [ "$KIND" = secondmate ]; then
+  teardown_remove_task_tmp "$TASK_TMP_RECORD" "$ID" "$TASK_TMP_IDENTITY" || exit 1
 fi
 remove_pr_poll_artifacts "$STATE" "$ID" || exit 1
 retire_busy_state "$STATE" "$ID" "$BUSY_GEN" || exit 1
