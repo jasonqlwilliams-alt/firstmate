@@ -2524,7 +2524,7 @@ fm_wake_restore_queue() {
 
 # Presentation generally keeps the newest row per kind and key and groups all
 # heartbeats together. See docs/watcher-continuity.md#recorded-endpoint-loss for
-# the stale-wake exception. Deduplication leaves the durable queue unchanged.
+# the stale-wake exceptions. Deduplication leaves the durable queue unchanged.
 fm_wake_print_deduped() {
   local file=$1
   _fm_wake_require_classify
@@ -2534,10 +2534,19 @@ fm_wake_print_deduped() {
       if ($3 == "heartbeat") {
         dedupe = "heartbeat"
       } else if ($3 == "stale") {
-        loss = "stale: " $4 " (" gone
+        prefix = "stale: " $4 " ("
+        loss = prefix gone
         named = loss " for task "
         if ($5 == loss ")" || (index($5, named) == 1 && substr($5, length(named) + 1) ~ /^[A-Za-z0-9._-]+\)$/)) {
           dedupe = dedupe SUBSEP $5
+        } else if (index($5, prefix) == 1) {
+          detail = substr($5, length(prefix) + 1)
+          if (detail ~ /^(unread firstmate instruction: |steering-inbox ladder bookkeeping unwritable: ).*\)$/ ||
+              detail == "herdr: agent blocked - waiting on human, escalated immediately, not via wedge timer)") {
+            dedupe = dedupe SUBSEP $5
+          } else if (detail ~ /^idle [0-9]+s, possible wedge, escalation /) {
+            dedupe = dedupe SUBSEP "wedge"
+          }
         }
       }
       if (!(dedupe in seen)) {

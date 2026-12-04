@@ -1008,7 +1008,7 @@ test_queued_stale_surfaces_after_owner_relaunches_elsewhere() {
       fm_backend_zellij_tab_for_pane() {
         [ "$2" = 3 ] && printf '7'
       }
-      fm_backend_zellij_tab_matches_label() { [ "$2" = 7 ] && [ "$3" = fm-z-worker ]; }
+      fm_backend_zellij_tab_label_match() { [ "$2" = 7 ] && [ "$3" = fm-z-worker ] && printf 'legacy'; }
       handle_durable_wakes fallback "$state" || fail "$backend: could not drain the stale wake"
       handle_wake "stale: $new_win" "$state" || fail "$backend: could not handle the new pane's wake"
     ) || fail "$backend: stale wake handling failed"
@@ -1051,7 +1051,7 @@ test_shared_pane_cleanup_preserves_live_owners_watcher_markers() {
       else
         fm_backend_source zellij || fail "could not load the Zellij backend"
         fm_backend_zellij_tab_for_pane() { [ "$2" = 2 ] && printf '7'; }
-        fm_backend_zellij_tab_matches_label() { [ "$2" = 7 ] && [ "$3" = fm-z-live ]; }
+        fm_backend_zellij_tab_label_match() { [ "$2" = 7 ] && [ "$3" = fm-z-live ] && printf 'legacy'; }
       fi
       FM_STATE_OVERRIDE="$state" handle_wake "signal: $state/a-retired.status" "$state"
       assert_absent "$state/.subsuper-paused-a-retired" "$backend: old task retained its own pause timer"
@@ -1072,6 +1072,52 @@ test_shared_pane_cleanup_preserves_live_owners_watcher_markers() {
     ) || fail "$backend: shared-pane pause cleanup failed"
   done
   pass "only the verified pane owner can clear shared watcher markers during pause reconciliation"
+}
+
+test_zellij_scoped_owner_wins_over_colliding_legacy_title() {
+  local dir state digest win=shared:2 retired=firstmate-12ab34cd-build
+  dir=$(make_supercase zellij-scoped-owner)
+  state="$dir/state"; digest="$state/.subsuper-escalations"
+  export PATH="$dir/fakebin:$PATH" FM_HOME="$dir" FM_STATE_OVERRIDE="$state" FM_ESCALATE_BATCH_SECS=999
+  fm_write_meta "$state/build.meta" "window=$win" backend=zellij kind=ship harness=claude
+  fm_write_meta "$state/$retired.meta" "window=$win" backend=zellij kind=ship harness=claude
+  printf 'paused: awaiting a vendor release\n' > "$state/build.status"
+  printf 'working: retired task progress\n' > "$state/$retired.status"
+  printf '1\n' > "$state/.paused-shared_2"
+  printf '1\n' > "$state/.paused-resurfaced-shared_2"
+  fm_backend_source zellij || fail "could not load the Zellij backend"
+  fm_backend_zellij_home_label() { printf 'firstmate-12ab34cd'; }
+  fm_backend_zellij_session_exists() { [ "$1" = shared ]; }
+  fm_backend_zellij_cli() {
+    case "$*" in
+      'shared action list-panes --json') printf '[{"id":2,"tab_id":7,"is_plugin":false}]' ;;
+      'shared action list-tabs --json') printf '[{"tab_id":7,"name":"fm-firstmate-12ab34cd-build"}]' ;;
+      'shared action dump-screen --pane-id 2') printf 'idle prompt\n' ;;
+      *) return 1 ;;
+    esac
+  }
+
+  append_wake "$state" stale "$win" "stale: $win" || fail "could not queue the Zellij stale wake"
+  handle_durable_wakes fallback "$state" || fail "could not drain the Zellij stale wake"
+  [ ! -s "$digest" ] || fail "the colliding legacy title hid the scoped owner's pause"
+  assert_present "$state/.subsuper-paused-build" "the scoped owner did not enter pause tracking"
+  handle_wake "signal: $state/$retired.status" "$state" || fail "could not handle the retired task's signal"
+  assert_present "$state/.paused-resurfaced-shared_2" "the retired task cleared the scoped owner's pause throttle"
+  FM_PAUSE_RESURFACE_SECS=0 housekeeping "$state"
+  assert_contains "$(cat "$digest" 2>/dev/null || true)" "awaiting external" "the scoped owner's pause recheck did not surface"
+  assert_present "$state/.paused-shared_2" "housekeeping cleared the scoped owner's pause tracking"
+
+  printf 'working: release arrived\n' >> "$state/build.status"
+  handle_wake "signal: $state/build.status" "$state" || fail "could not handle the scoped owner's resume signal"
+  assert_absent "$state/.paused-shared_2" "the scoped owner could not clear its pause tracking"
+  : > "$digest"
+  printf '1\n' > "$state/.subsuper-stale-$retired"
+  FM_STALE_ESCALATE_SECS=0 housekeeping "$state"
+  [ ! -s "$digest" ] || fail "the retired task's timer read the scoped owner's pane"
+  handle_wake "stale: $win" "$state" || fail "could not handle the scoped owner's stale wake"
+  FM_STALE_ESCALATE_SECS=0 housekeeping "$state"
+  assert_contains "$(cat "$digest" 2>/dev/null || true)" "(possible wedge): $win" "the scoped owner's stale timer did not recheck its idle pane"
+  pass "the scoped Zellij owner wins attribution, pause cleanup and rechecks against a colliding legacy title"
 }
 
 test_inbox_alerts_keep_the_original_task_after_pane_reuse() {
@@ -1119,6 +1165,31 @@ test_queued_herdr_blocked_alert_surfaces_after_pane_reuse() {
   pass "a native Herdr blocked alert reaches the digest despite a paused replacement"
 }
 
+test_recovery_keeps_herdr_blocked_alert_after_ordinary_stale() {
+  local dir state win=shared:w1:p2 alert buffer
+  dir=$(make_supercase retry-herdr-blocked)
+  state="$dir/state"; buffer="$state/.subsuper-escalations"
+  export PATH="$dir/fakebin:$PATH" FM_HOME="$dir" FM_STATE_OVERRIDE="$state" FM_ESCALATE_BATCH_SECS=999
+  fm_write_meta "$state/replacement.meta" "window=$win" backend=herdr kind=ship herdr_terminal_id=live
+  printf 'paused: awaiting a vendor release\n' > "$state/replacement.status"
+  stub_herdr_live_terminal
+  alert="$win (herdr: agent blocked - waiting on human, escalated immediately, not via wedge timer)"
+  append_wake "$state" stale "$win" "stale: $alert" || fail "could not queue the blocked alert"
+  mkdir "$buffer"
+  if handle_durable_wakes fallback "$state" 2>/dev/null; then
+    fail "an unwritable digest accepted the blocked alert"
+  fi
+  [ -s "$state/.wake-queue" ] || fail "the failed drain acknowledged the blocked alert"
+  rmdir "$buffer"
+
+  append_wake "$state" stale "$win" "stale: $win" || fail "could not queue ordinary staleness"
+  handle_durable_wakes fallback "$state" || fail "could not retry the drain"
+  [ "$(cat "$buffer" 2>/dev/null)" = "$alert" ] || fail "ordinary staleness superseded the retained blocked alert"
+  assert_present "$state/.subsuper-paused-replacement" "the retry skipped ordinary stale classification"
+  [ ! -s "$state/.wake-queue" ] || fail "the retry did not acknowledge both wakes"
+  pass "recovery delivers the original blocked alert and classifies later ordinary staleness"
+}
+
 test_queued_wedge_survives_replacement_pause() {
   local dir state backend win wedge buffer
   dir=$(make_supercase queued-wedge-paused-replacement)
@@ -1149,7 +1220,7 @@ test_queued_wedge_survives_replacement_pause() {
       else
         fm_backend_source zellij || fail "could not load the Zellij backend"
         fm_backend_zellij_tab_for_pane() { [ "$2" = 2 ] && printf '7'; }
-        fm_backend_zellij_tab_matches_label() { [ "$2" = 7 ] && [ "$3" = fm-z-replacement ]; }
+        fm_backend_zellij_tab_label_match() { [ "$2" = 7 ] && [ "$3" = fm-z-replacement ] && printf 'legacy'; }
       fi
       handle_durable_wakes fallback "$state" || fail "$backend: could not drain the wedge"
       [ "$(cat "$buffer" 2>/dev/null)" = "$wedge" ] || fail "$backend: the replacement's pause hid the queued wedge"
@@ -1249,35 +1320,49 @@ test_away_stale_recheck_judges_the_marked_record_on_a_shared_pane() {
   pass "the away stale persistence recheck judges the record that owns its timer on a shared Herdr pane"
 }
 
-test_away_rechecks_leave_aliased_timers_alone() {
-  local dir state win=shared:w1:p3 started
+test_away_rechecks_discard_legacy_aliased_timers() {
+  local dir state win=shared:w1:p3
   dir=$(make_supercase away-stale-marker-alias)
   state="$dir/state"
-  fm_write_meta "$state/worker.old.meta" "window=$win" backend=herdr herdr_terminal_id=old
   fm_write_meta "$state/worker_old.meta" "window=$win" backend=herdr herdr_terminal_id=live
-  printf 'working: implementing\n' > "$state/worker_old.status"
-  (
-    stub_herdr_live_terminal
-    handle_wake "stale: $win" "$state" || fail "could not handle the first stale wake"
-  ) || fail "the verified worker's stale wake failed"
-  [ -s "$state/.subsuper-stale-worker_old" ] || fail "the first stale wake did not start a timer"
-  started=$(cat "$state/.subsuper-stale-worker_old")
-  fm_backend_capture() {
-    [ "${FM_BACKEND_HERDR_ENDPOINT_META:-}" = "$state/worker_old.meta" ] || return 1
-    printf 'idle prompt\n'
-  }
-  FM_HEARTBEAT_SCAN_SECS=999999 FM_STALE_ESCALATE_SECS=0 housekeeping "$state"
-  [ "$(cat "$state/.subsuper-stale-worker_old")" = "$started" ] || fail "the stale recheck changed an ambiguous timer"
-
   printf 'paused: waiting on the vendor\n' > "$state/worker_old.status"
+  # These are the legacy persisted markers without any task ID. A retired
+  # worker.old could have written all three, even with only worker_old present.
+  printf '1\n' > "$state/.subsuper-stale-worker_old"
   printf '2\n' > "$state/.subsuper-paused-worker_old"
   printf '3\n' > "$state/.subsuper-pause-until-due-worker_old"
-  FM_HEARTBEAT_SCAN_SECS=999999 FM_PAUSE_RESURFACE_SECS=0 housekeeping "$state"
-  [ "$(cat "$state/.subsuper-paused-worker_old")" = 2 ] || fail "the pause recheck changed an ambiguous timer"
-  [ "$(cat "$state/.subsuper-pause-until-due-worker_old")" = 3 ] || fail "the pause recheck cleared an ambiguous due marker"
-  [ "$(cat "$state/.subsuper-stale-worker_old")" = "$started" ] || fail "pause reconciliation changed an ambiguous stale timer"
-  [ ! -s "$state/.subsuper-escalations" ] || fail "a recheck escalated an ambiguous timer"
-  pass "stale and pause rechecks leave colliding task markers untouched"
+  fm_backend_capture() { printf 'idle prompt\n'; }
+  FM_STALE_ESCALATE_SECS=0 FM_PAUSE_RESURFACE_SECS=999999 housekeeping "$state"
+  [ ! -s "$state/.subsuper-escalations" ] || fail "an unowned legacy marker aged the survivor's pause"
+  assert_absent "$state/.subsuper-stale-worker_old" "the legacy stale marker remained"
+  assert_absent "$state/.subsuper-paused-worker_old" "the legacy pause marker remained"
+  assert_absent "$state/.subsuper-pause-until-due-worker_old" "the legacy due marker remained"
+  FM_PAUSE_RESURFACE_SECS=0 housekeeping "$state"
+  assert_contains "$(cat "$state/.subsuper-escalations" 2>/dev/null || true)" "awaiting external" "the surviving task did not start a fresh pause cadence"
+  pass "legacy ambiguous timers are discarded and a current pause starts a fresh cadence"
+}
+
+test_away_timer_stays_with_retired_record() {
+  local dir state first=shared:w1:p2 second=shared:w2:p2 digest
+  dir=$(make_supercase retired-aliased-timer)
+  state="$dir/state"; digest="$state/.subsuper-escalations"
+  export PATH="$dir/fakebin:$PATH" FM_HOME="$dir" FM_STATE_OVERRIDE="$state" FM_ESCALATE_BATCH_SECS=999
+  fm_write_meta "$state/worker.old.meta" "window=$first" backend=herdr kind=ship herdr_terminal_id=live
+  printf 'working: the first task\n' > "$state/worker.old.status"
+  stub_herdr_live_terminal
+  fm_backend_capture() { printf 'idle prompt\n'; }
+  fm_backend_busy_state() { printf 'idle'; }
+  handle_wake "stale: $first" "$state" || fail "could not track the first task's stale wake"
+  fm_write_meta "$state/worker_old.meta" "window=$second" backend=herdr kind=ship herdr_terminal_id=live
+  printf 'working: the second task\n' > "$state/worker_old.status"
+  rm "$state/worker.old.meta" "$state/worker.old.status"
+
+  FM_STALE_ESCALATE_SECS=0 housekeeping "$state"
+  [ ! -s "$digest" ] || fail "the surviving task inherited a retired task's stale timer"
+  handle_wake "stale: $second" "$state" || fail "could not track the surviving task's stale wake"
+  FM_STALE_ESCALATE_SECS=0 housekeeping "$state"
+  assert_contains "$(cat "$digest" 2>/dev/null || true)" "(possible wedge): $second" "the surviving task's own stale wake did not start a timer"
+  pass "retiring a task cannot transfer its stale timer to an aliased task ID"
 }
 
 test_handle_wake_paused_signal_records_pause_marker() {
@@ -3273,13 +3358,16 @@ test_named_endpoint_loss_preserves_the_live_tasks_tracking
 (test_away_stale_wake_surfaces_when_shared_owner_is_unreadable) || exit 1
 (test_queued_stale_surfaces_after_owner_relaunches_elsewhere) || exit 1
 (test_shared_pane_cleanup_preserves_live_owners_watcher_markers) || exit 1
+(test_zellij_scoped_owner_wins_over_colliding_legacy_title) || exit 1
 (test_inbox_alerts_keep_the_original_task_after_pane_reuse) || exit 1
 (test_queued_herdr_blocked_alert_surfaces_after_pane_reuse) || exit 1
+(test_recovery_keeps_herdr_blocked_alert_after_ordinary_stale) || exit 1
 (test_queued_wedge_survives_replacement_pause) || exit 1
 (test_enriched_wedge_keeps_the_verified_owners_blocker) || exit 1
 (test_away_stale_wake_judges_the_pane_owner_on_a_shared_pane) || exit 1
 (test_away_stale_recheck_judges_the_marked_record_on_a_shared_pane) || exit 1
-(test_away_rechecks_leave_aliased_timers_alone) || exit 1
+(test_away_rechecks_discard_legacy_aliased_timers) || exit 1
+(test_away_timer_stays_with_retired_record) || exit 1
 test_handle_wake_paused_signal_records_pause_marker
 test_handle_wake_terminal_signal_clears_pause_tracking
 test_housekeeping_migrates_watcher_pause_marker
