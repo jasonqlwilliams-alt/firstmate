@@ -678,9 +678,9 @@ case "${rargs[1]:-}" in
       payload="$FM_FAKE_DIR/mirror-payload"
       receipt="done [$corr]: Saved all open work."
       blocker="blocked [$corr]:"
-      if [ "$FM_FAKE_SSH_MODE" = mirror-ambiguous-blocker ]; then
-        blocker="failed [corr=ffffffffffffffff] [$corr]:"
-      fi
+      case "$FM_FAKE_SSH_MODE" in
+        mirror-ambiguous-*) blocker="${FM_FAKE_SSH_MODE#mirror-ambiguous-} [corr=ffffffffffffffff] [$corr]:" ;;
+      esac
       status="$FM_HOME/state/${rargs[2]}.status"
       printf '%s\n' "$receipt" > "$payload"
       case "$FM_FAKE_SSH_MODE" in
@@ -1483,24 +1483,27 @@ SH
   pass "an interrupted remote batch cannot authorize restart and can be replayed"
 }
 
-test_ambiguous_mirrored_failure_vetoes_save_receipt() {
-  local dir out rc status
-  dir=$(new_case mirror-ambiguous-blocker)
-  setup_remote_case "$dir" sm2 mirror-ambiguous-blocker
-  out=$(FM_FAKE_ROOT="$ROOT" FM_TEST_PERSIST_WAIT=0 run_restart "$dir" sm2); rc=$?
+test_ambiguous_mirrored_replies_veto_save_receipt() {
+  local dir out rc status verb mode
+  for verb in blocked failed needs-decision working done; do
+    mode="mirror-ambiguous-$verb"
+    dir=$(new_case "$mode")
+    setup_remote_case "$dir" sm2 "$mode"
+    out=$(FM_FAKE_ROOT="$ROOT" FM_TEST_PERSIST_WAIT=0 run_restart "$dir" sm2); rc=$?
 
-  status="$dir/home/state/sm2.status"
-  assert_equals 0 "$(cat "$dir/fake/mirror-done")" "the reply batch must commit"
-  assert_contains "$(head -1 "$status")" ']: Saved all open work.' \
-    "the mirrored receipt must precede the failure"
-  assert_grep 'failed [corr=ffffffffffffffff] [corr=' "$status" \
-    "the mirrored failure must carry both header keys"
-  expect_code 3 "$rc" "an ambiguous mirrored failure must stop restart"$'\n'"$out"
-  assert_contains "$out" 'stopped: sm2: its answer did not confirm that its open work is saved: one record was never written' \
-    "the ambiguous mirrored failure must be reported as an unclear answer"
-  assert_no_grep 'fm-remote-secondmate-control.sh relaunch' "$dir/ssh.log" \
-    "the ambiguous mirrored failure must prevent relaunch"
-  pass "a mirrored failure with two header keys vetoes an earlier save receipt"
+    status="$dir/home/state/sm2.status"
+    assert_equals 0 "$(cat "$dir/fake/mirror-done")" "the $verb batch must commit"
+    assert_contains "$(head -1 "$status")" ']: Saved all open work.' \
+      "the mirrored receipt must precede the $verb correction"
+    assert_grep "$verb [corr=ffffffffffffffff] [corr=" "$status" \
+      "the mirrored $verb correction must carry both header keys"
+    expect_code 3 "$rc" "an ambiguous mirrored $verb reply must stop restart"$'\n'"$out"
+    assert_contains "$out" 'stopped: sm2: its answer did not confirm that its open work is saved: one record was never written' \
+      "the ambiguous mirrored $verb reply must be reported as an unclear answer"
+    assert_no_grep 'fm-remote-secondmate-control.sh relaunch' "$dir/ssh.log" \
+      "the ambiguous mirrored $verb reply must prevent relaunch"
+  done
+  pass "negative and unclear mirrored replies with two header keys veto an earlier save receipt"
 }
 
 test_remote_replay_discards_torn_replies() {
@@ -1596,14 +1599,17 @@ test_save_reason_is_terminal_safe() {
 }
 
 test_negative_or_unclear_reply_vetoes_save_receipt() {
+  local verb
   assert_persist_answer_stops_local blocked 'one record was never written' \
     'it answered that its open work is not saved' 'a blocked correction' with-receipt
   assert_persist_answer_stops_local blocked 'one record was never written' \
     'it answered that its open work is not saved' 'a recovery correction with repeated correlation' \
     with-receipt 'blocked <corr> <corr> [key=save]'
-  assert_persist_answer_stops_local blocked 'one record was never written' \
-    'its answer did not confirm that its open work is saved' 'a correction with conflicting header keys' \
-    with-receipt 'blocked corr=ffffffffffffffff <corr> [key=save]'
+  for verb in blocked failed needs-decision working done; do
+    assert_persist_answer_stops_local "$verb" 'one record was never written' \
+      'its answer did not confirm that its open work is saved' "a $verb correction with conflicting header keys" \
+      with-receipt "$verb corr=ffffffffffffffff <corr> [key=save]"
+  done
   assert_persist_answer_stops_local blocked 'one record was never written' \
     'it answered that its open work is not saved' 'a correction with a bare header correlation' \
     with-receipt 'blocked <corr> [key=save]'
@@ -1810,7 +1816,7 @@ test_negative_persist_answer_stops_local_restart
 test_unclear_persist_answer_stops_local_restart
 test_negative_persist_answer_stops_remote_restart
 test_remote_blocker_in_same_delta_as_receipt_stops_restart
-test_ambiguous_mirrored_failure_vetoes_save_receipt
+test_ambiguous_mirrored_replies_veto_save_receipt
 test_failed_remote_batch_cannot_release_restart
 test_remote_replay_discards_torn_replies
 test_same_size_remote_reply_releases_next_poll

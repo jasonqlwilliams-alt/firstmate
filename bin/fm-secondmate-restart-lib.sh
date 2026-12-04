@@ -122,7 +122,6 @@ fm_secondmate_persist_outcome() {  # <state-dir> <corr_id> [quiet-signature] [lo
         *) FM_SECONDMATE_PERSIST_OUTCOME=unclear ;;
       esac
     else
-      case "$verb" in blocked|failed) ;; *) continue ;; esac
       fm_pending_reply_line_has_conflicting_header_corr "$line" "$corr" || continue
       FM_SECONDMATE_PERSIST_OUTCOME=unclear
     fi
