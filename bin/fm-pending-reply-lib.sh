@@ -272,40 +272,54 @@ _fm_pending_reply_skip_brackets() {  # <text starting with [> <result-var>
   return 1
 }
 
-# Print the line's own id as written, or nothing.
-fm_pending_reply_line_own_corr() {  # <line> <request-schema>
-  local line=$1 schema=$2 header rest part note token own='' complete_header=1
-  local legacy_text=''
+_fm_pending_reply_collect_header_corrs() {  # <header> <result-var>
+  local rest=" $1" part collected='' rc=0
   local LC_ALL=C
   local tag_re="^\[($FM_PENDING_REPLY_CORR_RE)\]"
-  local note_re="^(\[($FM_PENDING_REPLY_CORR_RE)\]|($FM_PENDING_REPLY_CORR_RE))([[:space:]]|:|$)"
   local bare_re="[[:space:]]($FM_PENDING_REPLY_CORR_RE)([[:space:]]|$)"
-  local metadata_re='^\[[[:alpha:]_][[:alnum:]_.-]*='
-  local legacy_re="(^|[^[:alnum:]_])($FM_PENDING_REPLY_CORR_RE)([^[:alnum:]_]|$)"
-  case "$line" in *corr=*) ;; *) return 0 ;; esac
-  status_line_header "$line" header
-  rest=" $header"
   while [ -n "$rest" ]; do
     part=${rest%%\[*}
     rest=${rest#"$part"}
     while [[ "$part" =~ $bare_re ]]; do
-      token=${BASH_REMATCH[1]}
-      [ -z "$own" ] || [ "$token" = "$own" ] || return 0
-      own=$token
+      collected+=" ${BASH_REMATCH[1]}"
       part="${BASH_REMATCH[2]}${part#*"${BASH_REMATCH[0]}"}"
     done
     [ -n "$rest" ] || break
     if [[ "$rest" =~ $tag_re ]]; then
-      token=${BASH_REMATCH[1]}
-      [ -z "$own" ] || [ "$token" = "$own" ] || return 0
-      own=$token
+      collected+=" ${BASH_REMATCH[1]}"
       rest=${rest#"${BASH_REMATCH[0]}"}
     elif ! _fm_pending_reply_skip_brackets "$rest" rest; then
-      complete_header=0
+      rc=1
       break
     fi
   done
-  if [ -n "$own" ]; then
+  printf -v "$2" '%s' "${collected# }"
+  return "$rc"
+}
+
+fm_pending_reply_line_has_conflicting_header_corr() {  # <line> <corr_id>
+  local header header_corrs target="corr=$2"
+  status_line_header "$1" header
+  _fm_pending_reply_collect_header_corrs "$header" header_corrs || true
+  case " $header_corrs " in *" $target "*) ;; *) return 1 ;; esac
+  [[ "${header_corrs//"$target"/}" == *[![:space:]]* ]]
+}
+
+# Print the line's own id as written, or nothing.
+fm_pending_reply_line_own_corr() {  # <line> <request-schema>
+  local line=$1 schema=$2 header header_corrs rest part note token own='' complete_header=1
+  local legacy_text=''
+  local LC_ALL=C
+  local tag_re="^\[($FM_PENDING_REPLY_CORR_RE)\]"
+  local note_re="^(\[($FM_PENDING_REPLY_CORR_RE)\]|($FM_PENDING_REPLY_CORR_RE))([[:space:]]|:|$)"
+  local metadata_re='^\[[[:alpha:]_][[:alnum:]_.-]*='
+  local legacy_re="(^|[^[:alnum:]_])($FM_PENDING_REPLY_CORR_RE)([^[:alnum:]_]|$)"
+  case "$line" in *corr=*) ;; *) return 0 ;; esac
+  status_line_header "$line" header
+  _fm_pending_reply_collect_header_corrs "$header" header_corrs || complete_header=0
+  if [ -n "$header_corrs" ]; then
+    own=${header_corrs%% *}
+    [[ "${header_corrs//"$own"/}" != *[![:space:]]* ]] || return 0
     printf '%s\n' "${own#corr=}"
     return 0
   fi

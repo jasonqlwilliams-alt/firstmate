@@ -116,13 +116,18 @@ fm_secondmate_persist_outcome() {  # <state-dir> <corr_id> [quiet-signature] [lo
     case "$verb" in
       ''|[!A-Za-z]*|*[!A-Za-z0-9_-]*) continue ;;
     esac
-    fm_pending_reply_line_is_for "$line" "$corr" "$FM_PENDING_REPLY_SCHEMA" || continue
+    if fm_pending_reply_line_is_for "$line" "$corr" "$FM_PENDING_REPLY_SCHEMA"; then
+      case "$verb" in
+        blocked|failed|needs-decision) FM_SECONDMATE_PERSIST_OUTCOME=not-saved ;;
+        *) FM_SECONDMATE_PERSIST_OUTCOME=unclear ;;
+      esac
+    else
+      case "$verb" in blocked|failed) ;; *) continue ;; esac
+      fm_pending_reply_line_has_conflicting_header_corr "$line" "$corr" || continue
+      FM_SECONDMATE_PERSIST_OUTCOME=unclear
+    fi
     note=$(status_line_note "$line")
     FM_SECONDMATE_PERSIST_NOTE=$(printf '%s' "$note" | LC_ALL=C tr '\000-\010\013-\037\177' '?' | LC_ALL=C tr -s '[:space:]' ' ')
-    case "$verb" in
-      blocked|failed|needs-decision) FM_SECONDMATE_PERSIST_OUTCOME=not-saved ;;
-      *) FM_SECONDMATE_PERSIST_OUTCOME=unclear ;;
-    esac
     return 0
   done <<< "$replies"
   [ "$FM_SECONDMATE_PERSIST_OUTCOME" = saved ] && return 0

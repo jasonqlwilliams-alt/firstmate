@@ -213,6 +213,7 @@ In that same compatibility path, an unterminated assignment-like bracket hides e
 The reply matcher uses ASCII whitespace rules, so non-ASCII spaces such as U+3000 do not act as separators around correlation keys.
 A colonless reply is read entirely as its header, so a single distinct top-level correlation token anywhere on the line counts as its own key for settlement, mirror discovery, and wrong-home detection or repair, and the restart save verdict requires a colon.
 Competing header keys or ambiguous legacy tokens leave requests pending for recovery and escalation.
+A blocked or failed reply whose header includes the restart's save key alongside a different key makes the save verdict inconclusive and stops the restart.
 During a live Firstmate update, a watcher still running the previous code can settle requests by substring until it restarts, affecting recovery and escalation independently of the secondmate restart's save verdict, which uses the new matcher.
 Because a remote reply reaches the primary only through this asynchronous mirror, the primary treats a missing correlated report as a missed report only once the mirror has been read through the end of the remote log after that turn ended.
 A remote mate that did answer is therefore never asked to repost while its answer is still in flight, and a genuinely missing answer still gets exactly one repost once the mirror is known to be current.
