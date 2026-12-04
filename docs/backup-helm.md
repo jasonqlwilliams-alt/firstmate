@@ -56,7 +56,9 @@ That watch treats any exhausted Claude window as exhausted, so a Fable window at
 
 Both arming and handover refuse while [fresh sessions per brief](configuration.md#fresh-claude-session-per-brief-configfresh-session-per-brief) are enabled in the home.
 An already-armed handover also checks the flag before sending `/stow` or `/exit` and before launching the successor.
-Let any in-progress quota handover settle before opting in, because it can still submit `/exit` after the flag is enabled.
+Before opting in, let any in-progress quota handover finish and retire the watch in that home with `FM_HOME=/path/to/home bin/fm-procevent-when.sh retire backup-helm-claude-runway`.
+If retirement reports a missing outcome, verify the handover has settled before enabling fresh sessions.
+A handover that has already passed the flag check can still submit `/exit`.
 
 Run this from the live Claude helm pane, with `FM_HOME` pointing at that operational home:
 

@@ -77,7 +77,7 @@ No watcher is needed when the home has no supervision demand.
 The primary coordinates and supervises the brief, and delegates build work to workers.
 Preparation requires a live Claude that owns the lock with a verified process start token.
 If the current Claude owns a PID-only lock, run `bin/fm-lock.sh` from inside that Claude with the flag disabled, then verify that `state/.lock.start` contains the PID from `state/.lock` and its start token and that `bin/fm-lock.sh status` reports the owner live.
-Check the [quota backup compatibility rule](backup-helm.md#arm) and enable the [local flag](configuration.md#fresh-claude-session-per-brief-configfresh-session-per-brief) before preparation.
+Follow the [quota watch retirement procedure](backup-helm.md#arm) before enabling the [local flag](configuration.md#fresh-claude-session-per-brief-configfresh-session-per-brief).
 
 1. Within the current lock-owning Claude, persist a JSON checkpoint with the brief's goal, current state, evidence paths, exact next action, fences, and any dated decisions.
    The `prepare-fresh` help describes the fields.
@@ -86,8 +86,8 @@ Check the [quota backup compatibility rule](backup-helm.md#arm) and enable the [
    Keep the printed note path and finish the outgoing session normally after preparation succeeds.
 2. From an operator terminal, use the [start command](#start) with the same `--brief <id>`.
    It launches a new Claude session without restoring a transcript.
-   The digest supplies the private note's path only during full startup by the bound lock owner.
-   Compaction can replay the handoff pointer if initial startup emitted it but did not publish its completion record.
+   The bound lock owner receives the private note's path in the initial startup digest, including when startup runs manually.
+   `/clear` and `/compact` omit the pointer even when they finish an interrupted startup.
    If the note becomes unavailable after lock acquisition, follow the durable records in the digest.
    The note captures in-flight work, open holds with their owners, workers and their recorded panes, open decision events and their source paths, and unacknowledged wakes.
    The note omits persistent secondmate routes, so use pending replies and the startup digest's secondmate inventory to identify routed work that is still active.
@@ -130,5 +130,5 @@ The secondmate restart tool remains the owner of persist-before-restart updates 
 Neither is a cold-boot prerequisite.
 
 The fake-backed regression entry point is `bin/fm-test-run.sh tests/fm-primary-start.test.sh`.
-`tests/fm-session-start.test.sh` covers delivery of the handoff pointer to the new lock owner.
+`tests/fm-session-start.test.sh` covers handoff delivery to the new lock owner and verifies that compaction omits the pointer with or without a startup completion record.
 These fixture suites simulate recovery and leave interactive recovery verification to the operator.
