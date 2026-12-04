@@ -1,0 +1,36 @@
+Fixture: local Git origin, four real Pi endpoints in private tmux, synthetic parent-channel replies.
+Pi 1.5.0 / tmux 3.7c
+Target changes only the updatefirstmate procedure.
+M	.agents/skills/updatefirstmate/SKILL.md
+$ bin/fm-update.sh
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  4 task(s) in flight, but no live watcher process holds this home lock (last beat: 2s ago).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  use the foreground fallback bin/fm-watch-checkpoint.sh --seconds 180; drain, handle, acknowledge, and repeat after each return. This harness has no verified exit callback; the owning model must continue the loop.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+firstmate: updated 61d50e2..ce4c5fd (instructions changed: .agents/skills)
+secondmate advanced: updated 61d50e2..ce4c5fd (instructions changed: .agents/skills)
+secondmate blocked: already current
+secondmate current: already current
+secondmate unclear: already current
+reread-firstmate: yes
+restart-secondmates: fm-advanced fm-blocked fm-current fm-unclear
+nudge-secondmates: none
+$ FM_HOME=<isolated primary> bin/fm-secondmate-restart.sh fm-advanced fm-blocked fm-current fm-unclear
+advanced received: done [corr=525483a0bac4b12a]: Saved all open work. (via-helper)
+current received: done [corr=43127e63c8d25e51]: Saved all open work. (via-helper)
+blocked received: blocked [corr=a5673fc3bd5d2dc3]: The open decision could not be written. (via-helper)
+unclear received: done [corr=9fe062873f3d54a3]: One note was saved. The decision is still in this conversation. (via-helper)
+stopped: blocked: it answered that its open work is not saved: The open decision could not be written. (via-helper), so its agent was left running untouched
+stopped: unclear: its answer did not confirm that its open work is saved: One note was saved. The decision is still in this conversation. (via-helper), so its agent was left running untouched
+restarted: advanced (pi)
+restarted: current (pi)
+summary: 2 of 4 restarted, 0 nudged, 0 unreached, 2 stopped
+Restart CLI exit status: 3
+advanced endpoint %1, Pi PID 3119359 -> 3158566, 1 request, saved record retained.
+current endpoint %2, Pi PID 3119732 -> 3160388, 1 request, saved record retained.
+blocked endpoint %3, Pi PID 3120119 -> 3120119, 1 request, no restart transaction.
+unclear endpoint %4, Pi PID 3120513 -> 3120513, 1 request, no restart transaction.
+Private tmux server and Pi processes stopped.
