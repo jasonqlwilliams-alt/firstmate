@@ -2,6 +2,9 @@
 # Drive the tracked Claude commands beneath a real lock-owning process.
 set -u
 
+unset FM_SESSION_OWNER_ID FM_SESSION_OWNER_HOME FM_SESSION_OWNER_PID \
+  FM_SESSION_OWNER_START FM_SESSION_OWNER_KIND
+
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
