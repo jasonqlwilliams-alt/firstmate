@@ -48,6 +48,10 @@
 #      If the reply text starts with a correlation token followed immediately
 #      by a colon, as in `blocked: [corr=<id>]: reason`, the correction can
 #      be skipped and an earlier save receipt can still allow restart.
+#      The save matcher recognizes correlation tokens only in the reply header
+#      or at the start of the note, so an earlier save receipt can still allow
+#      restart when a later blocker carries the token only at the end of the
+#      note, as in `blocked: work is unwritten (corr=<id>)`.
 #      Repair of a reply written to a local mate's own status file copies
 #      only the first matching reply to the parent channel, so the gate
 #      cannot see a later correction left in the mate's file.
