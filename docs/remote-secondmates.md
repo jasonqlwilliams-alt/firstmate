@@ -206,13 +206,9 @@ Because a remote reply reaches the primary only through this asynchronous mirror
 A remote mate that did answer is therefore never asked to repost while its answer is still in flight, and a genuinely missing answer still gets exactly one repost once the mirror is known to be current.
 The [process-to-event operating contract](configuration.md#process-to-event-sources-stateprocevent) owns automatic application and fallback wake ordering.
 The source log is never truncated or consumed.
-A shortened or changed prefix stops the relay and surfaces a continuity failure instead of silently resetting the cursor.
+When a poll detects a break in the committed prefix, the relay stops, preserves the cursor, and surfaces a continuity failure.
 
-When handling a captured batch, the reply adapter can finish an interrupted cursor commit from a local ingestion receipt if the cursor still matches the batch start, including after an upgrade from a release that lacked pending markers.
-A retry can use the receipt to commit the cursor while SSH is unavailable without replaying status lines or fetching documents again.
-At the batch end, the adapter preserves the cursor and requires a matching prefix digest to acknowledge the capture.
-Past the batch end, the adapter preserves the cursor and acknowledges the capture subject to the [reply adapter's recovery limits](../bin/fm-procevent-remote-reply.sh).
-If overlap blocks recovery, the capture stays unacknowledged and eligible for a fallback wake.
+An interrupted reply cursor commit can recover offline from a local receipt, including after an upgrade from a release that lacked pending markers, subject to the [reply adapter's recovery rules and limits](../bin/fm-procevent-remote-reply.sh).
 
 An SSH exit status of 255 always means transport failure or unknown remote completion.
 The underlying `fm-on` transport never retries automatically, but `fm-send` retries its correlation-preserving steering-inbox leg exactly once.

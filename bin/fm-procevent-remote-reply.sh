@@ -65,11 +65,19 @@
 # Ingest holds the per-mate lock and marks the batch pending before publishing
 # any of its status lines. It clears the marker after applying the batch and
 # committing the cursor, so the restart pass cannot act on a partial batch.
-# A matching ingestion receipt lets `handle` finish an interrupted local
-# commit without replaying the status lines or fetching their documents again.
-# A receipt with no pending marker, left by a release that predates the
-# marker, commits a cursor still at its batch start and keeps one already at or
-# beyond its batch end.
+# Under the ingest lock, `handle` checks the cursor against a matching local
+# receipt. It can finish the commit offline without replaying status lines or
+# fetching documents again.
+# A receipt from a release that predates pending markers can advance the cursor
+# when its offset and prefix digest match the batch start and no marker exists.
+# A competing marker or a cursor inside the batch blocks that recovery and
+# leaves the capture unacknowledged even if another operation re-arms the
+# source. The handler clears only the batch's own marker.
+# At the exact end offset, the handler preserves the cursor and requires a
+# matching prefix digest before acknowledging the capture. If the cursor is
+# past the end and the batch owns no marker, the handler preserves the cursor
+# and acknowledges the capture without verifying the prefix at the batch end.
+# This can acknowledge an old batch after a longer tail replacement commits.
 #
 # Replay repairs a partial record by truncating the parent's live status log in
 # place, so readers already past the fragment can miss the replayed record and a
@@ -81,11 +89,6 @@
 # the uncommitted cursor can capture an overlapping batch that ingestion
 # rejects, and its wake can remain unacknowledged after the cursor advances
 # past the capture's end.
-# When overlap blocks receipt recovery, the capture stays unacknowledged for
-# later handling even if the source is armed again.
-# If the remote log replaces its uncommitted tail with longer content after a
-# legacy receipt is written, the handler preserves a cursor already past the
-# batch end and acknowledges the capture without verifying the prefix at that end.
 # If the remote log replaces its uncommitted tail before an offline retry of a
 # legacy receipt, the handler can commit the old batch, re-arm, and acknowledge
 # the capture, and the next poll that reaches the remote can report
