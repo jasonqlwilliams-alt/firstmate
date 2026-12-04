@@ -47,16 +47,16 @@ Claude's Stop hook starts the successor arm at the next Stop after the handling 
 The durable wake queue preserves actionable events during the residual active-turn window, and the bounded turn-end guard enforces recovery at Stop when no watcher is live and no open generation claim is still deciding, so a finished, hung, or identity-mismatched claim cannot suppress it ([`turnend-guard.md`](turnend-guard.md#harness-integrations) owns that boundary).
 A long Claude primary turn can leave incoming work unnoticed until it ends.
 `bin/fm-turn-gap-check.sh` uses Claude's first prompt submission or the owning session's auto-arm rewake to time the turn, keeping that start time and any alert claim when another prompt arrives during the turn.
-At the first PreToolUse or Stop checkpoint past `FM_TURN_GAP_GRACE` (default 600 seconds) with neither a live watcher lock holder nor a live watcher process for the home, the hook appends one `turn-gap:` event to `state/turn-gap.log` and shows a notify-only notice.
+At the first PreToolUse or Stop checkpoint at or beyond `FM_TURN_GAP_GRACE` (default 600 seconds) with neither a live watcher lock holder nor a live watcher process for the home, the hook appends one `turn-gap:` event to `state/turn-gap.log` and shows a notify-only notice.
 A lock left by an exited watcher counts as absent, and a live away daemon suppresses the notice only while it owns supervision and its watcher beacon is fresh.
 Set `FM_TURN_GAP_LOG` to the path of an external stop log to append events there.
 If the append fails, the operator notice reports the failure.
 A long tool call or a stretch of generation can pass the deadline between checkpoints, so the alert waits until the next checkpoint or the end of the turn.
-Claude runs its Stop hooks in parallel, so the fallback can miss a gap when auto-arm replaces the ledger or starts a watcher before the alert reads it.
-Those parallel hooks can also silence the next turn's alert if the turn-end stamp is written after auto-arm publishes that turn's rewake.
+When Stop is the only checkpoint at or beyond grace, the turn can end with no log entry or notice if parallel auto-arm replaces the rewake ledger or starts a watcher before the alert hook checks.
+The parallel Stop hooks can also silence the next turn's alert if the turn-end stamp is written after auto-arm publishes that turn's rewake.
 The alert hook can count a Stop as a turn end even when the turn-end guard rejects it.
 If Escape interrupts Claude without a closing hook, the next prompt can inherit the interrupted turn's clock and alert claim.
-An API failure that fires StopFailure without Stop leaves the clock and alert claim in effect until the next completed Stop.
+After an API failure that fires StopFailure without Stop, the next prompt can inherit the clock and an alert claim that keeps the alert silent until a completed Stop.
 A failed or suppressed auto-arm can start an untracked recovery turn without a prompt submission or a session PID in the ledger.
 The hook never claims, drains, or writes the wake queue or any inbox.
 The recovery-episode contract below owns once-per-generation announcement.

@@ -156,16 +156,17 @@ assert_hook_silent() {
 }
 
 assert_timed_hook_notice() {
-  local dir=$1 event=$2 start=$3 checkpoint_time=$4 checkpoint=$5 out elapsed
+  local dir=$1 event=$2 start=$3 checkpoint_time=$4 checkpoint=$5 grace=$6 out elapsed
+  shift 6
   elapsed=$((checkpoint_time - start))
-  out=$(run_hook "$dir" "$event" FM_TEST_NOW="$checkpoint_time") || fail "$event must exit 0 when reporting a watcher gap"
+  out=$(run_hook "$dir" "$event" FM_TEST_NOW="$checkpoint_time" "$@") || fail "$event must exit 0 when reporting a watcher gap"
   assert_notice "$out"
   printf '%s\n' "$out" | jq -e --arg elapsed "$elapsed" \
     '.systemMessage | contains("this turn ran for " + $elapsed + " seconds")' >/dev/null \
     || fail "$event must report the fixture's exact elapsed time of $elapsed seconds"
   tail -n 1 "$dir/home/state/turn-gap.log" | grep -Eq \
-    "^\[[0-9T:+-]+\] turn-gap: turn_started_at=$start elapsed=${elapsed}s grace=60s checkpoint=$checkpoint no live watcher lock holder or watcher process$" \
-    || fail "$event must log the fixture's exact turn start and elapsed time"
+    "^\[[0-9T:+-]+\] turn-gap: turn_started_at=$start elapsed=${elapsed}s grace=${grace}s checkpoint=$checkpoint no live watcher lock holder or watcher process$" \
+    || fail "$event must log the fixture's exact turn start, elapsed time, and grace"
 }
 
 test_prompt_turns() {
@@ -189,21 +190,31 @@ SH
   assert_hook_silent "$dir" PreToolUse FM_TEST_NOW=946685059 "${probe_env[@]}"
   assert_absent "$ps_log" "a turn inside grace must not query processes"
   assert_absent "$log" "a turn inside grace must not log"
-  assert_timed_hook_notice "$dir" PreToolUse 946685000 946685137 check
-  assert_hook_silent "$dir" PreToolUse FM_TEST_NOW=946685138 "${probe_env[@]}"
+  assert_timed_hook_notice "$dir" PreToolUse 946685000 946685060 check 60
+  assert_hook_silent "$dir" PreToolUse FM_TEST_NOW=946685061 "${probe_env[@]}"
   assert_absent "$ps_log" "a turn that already alerted must not query processes"
-  assert_hook_silent "$dir" Stop FM_TEST_NOW=946685139
+  assert_hook_silent "$dir" Stop FM_TEST_NOW=946685062
   assert_hook_silent "$dir" PreToolUse "${probe_env[@]}"
   assert_absent "$ps_log" "a checkpoint without a turn start must not query processes"
   [ "$(wc -l < "$log")" -eq 1 ] || fail "the fresh session's first turn must append one event"
   assert_pending_work "$dir"
 
   assert_hook_silent "$dir" UserPromptSubmit FM_TEST_NOW=946685200
-  assert_timed_hook_notice "$dir" Stop 946685200 946685311 stop
+  assert_timed_hook_notice "$dir" Stop 946685200 946685311 stop 60
   assert_hook_silent "$dir" Stop
   [ "$(wc -l < "$log")" -eq 2 ] || fail "Stop must append one event after a long turn without tools"
   assert_pending_work "$dir"
   pass "fresh Claude turns notify once at tool use or Stop and preserve the inbox and queue"
+}
+
+test_default_grace_boundary() {
+  local dir
+  dir=$(make_case default-grace)
+  assert_hook_silent "$dir" UserPromptSubmit FM_TEST_NOW=946685000 env -u FM_TURN_GAP_GRACE
+  assert_hook_silent "$dir" PreToolUse FM_TEST_NOW=946685599 env -u FM_TURN_GAP_GRACE
+  assert_absent "$dir/home/state/turn-gap.log" "the default grace must not log at 599 seconds"
+  assert_timed_hook_notice "$dir" PreToolUse 946685000 946685600 check 600 env -u FM_TURN_GAP_GRACE
+  pass "an unset grace first reports the watcher gap at 600 seconds"
 }
 
 test_rewake_stop_and_external_log() {
@@ -476,6 +487,7 @@ test_only_owner_changes_turn() {
 
 command -v jq >/dev/null 2>&1 || fail "test host must provide jq"
 test_prompt_turns
+test_default_grace_boundary
 test_rewake_stop_and_external_log
 test_queued_prompt_preserves_open_turn
 test_reused_pid_starts_a_new_turn
