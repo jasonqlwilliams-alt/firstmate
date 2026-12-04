@@ -974,7 +974,7 @@ SH
 }
 
 test_fresh_brief_handoff_pointer() {
-  local rec root home fakebin note out alternate_config
+  local rec root home fakebin note out alternate_config herdr_bin
   rec=$(new_world fresh-brief)
   IFS='|' read -r root home fakebin <<< "$rec"
   make_fake_toolchain "$fakebin"
@@ -991,6 +991,7 @@ test_fresh_brief_handoff_pointer() {
   assert_not_contains "$out" "$note" 'unbound startup exposed the handoff note path'
   cp "$ROOT/tests/primary-start-herdr-fixture.py" "$fakebin/herdr"
   chmod +x "$fakebin/herdr"
+  herdr_bin="$(cd "$fakebin" && pwd -P)/herdr"
   export FM_PRIMARY_TEST_STATE="$home/state/herdr-fixture.json" FM_PRIMARY_TEST_LOG="$home/state/herdr-fixture.log"
   export FM_PRIMARY_TEST_PID="$SESSION_START_TEST_HARNESS_PID"
   cat > "$FM_PRIMARY_TEST_STATE" <<EOF
@@ -1004,20 +1005,25 @@ workspace=w1
 pane=w1:p1
 terminal=wrong-terminal
 handoff_note=$note
+herdr_bin=$herdr_bin
 EOF
   touch -r "$home/state/.fresh-session" "$home/state/.primary-start"
   out=$(FM_FRESH_SESSION_NOTE="$note" run_named_harness_session_start claude "$home" "$root" "$fakebin:$BASE_PATH")
   assert_contains "$out" 'claimant does not match the recorded Herdr launch' 'unmatched terminal admitted the claimant'
   assert_not_contains "$out" "$note" 'unmatched terminal received the handoff pointer'
   [ "$(cat "$home/state/.lock")" = 999999999 ] || fail 'unmatched terminal replaced the lock'
-  printf 'phase=prepared\nhome=%s\nsession=fixture\nworkspace=w1\npane=w1:p1\nterminal=actual-terminal\nhandoff_note=%s\n' \
-    "$home" "$home/data/session-handoffs/stale-note.md" > "$home/state/.primary-start"
+  printf 'phase=prepared\nhome=%s\nsession=fixture\nworkspace=w1\npane=w1:p1\nterminal=actual-terminal\nhandoff_note=%s\nherdr_bin=%s\n' \
+    "$home" "$home/data/session-handoffs/stale-note.md" "$herdr_bin" > "$home/state/.primary-start"
   touch -r "$home/state/.fresh-session" "$home/state/.primary-start"
   out=$(FM_FRESH_SESSION_NOTE="$note" run_named_harness_session_start claude "$home" "$root" "$fakebin:$BASE_PATH")
   assert_contains "$out" 'claimant does not match the recorded Herdr launch' 'an earlier handoff receipt admitted the claimant'
   [ "$(cat "$home/state/.lock")" = 999999999 ] || fail 'a stale handoff receipt replaced the lock'
   printf 'phase=prepared\nhome=%s\nsession=fixture\nworkspace=w1\npane=w1:p1\nterminal=actual-terminal\nhandoff_note=%s\n' \
     "$home" "$note" > "$home/state/.primary-start"
+  out=$(FM_FRESH_SESSION_NOTE="$note" run_named_harness_session_start claude "$home" "$root" "$fakebin:$BASE_PATH")
+  assert_contains "$out" 'claimant does not match the recorded Herdr launch' 'an unpinned receipt admitted the claimant'
+  [ "$(cat "$home/state/.lock")" = 999999999 ] || fail 'an unpinned receipt replaced the lock'
+  printf 'herdr_bin=%s\n' "$herdr_bin" >> "$home/state/.primary-start"
   touch -r "$home/state/.fresh-session" "$home/state/.primary-start"
   alternate_config="$home/alternate-config"
   mkdir "$alternate_config"

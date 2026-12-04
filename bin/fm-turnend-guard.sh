@@ -185,12 +185,19 @@ failure_alarm_current() {
 
 STOP_OWNER_PID=''
 STOP_OWNER_START=''
-if [ "$CLAUDE_MODE" -eq 1 ] && fm_fresh_session_enabled "$FM_HOME"; then
-  # shellcheck source=bin/fm-session-lock-lib.sh
-  . "$SCRIPT_DIR/fm-session-lock-lib.sh"
-  fm_fresh_session_owned_by_self "$STATE" || exit 0
-  STOP_OWNER_PID=$FM_SESSION_LOCK_PID
-  STOP_OWNER_START=$FM_SESSION_LOCK_START
+if [ "$CLAUDE_MODE" -eq 1 ]; then
+  fresh_mode=0
+  if fm_fresh_session_enabled "$FM_HOME"; then fresh_mode=1; fi
+  if [ "$fresh_mode" -eq 1 ] \
+    || fm_fresh_launch_receipt_matches_note "$STATE/.primary-start" "${FM_FRESH_SESSION_NOTE:-}"; then
+    # shellcheck source=bin/fm-session-lock-lib.sh
+    . "$SCRIPT_DIR/fm-session-lock-lib.sh"
+    fm_fresh_session_owned_by_self "$STATE" || exit 0
+    if [ "$fresh_mode" -eq 1 ]; then
+      STOP_OWNER_PID=$FM_SESSION_LOCK_PID
+      STOP_OWNER_START=$FM_SESSION_LOCK_START
+    fi
+  fi
 fi
 
 BUDGET_FILE="$STATE/.turnend-claude-blocks"

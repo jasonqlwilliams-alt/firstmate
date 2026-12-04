@@ -829,12 +829,10 @@ world lost_run_response=true
 capture start --brief sample
 expect_rc 2
 contains 'launch outcome is unknown; receipt retained'
-python3 - "$note" "$(cd "$FAKEBIN" && pwd -P)/herdr" <<'PY'
+python3 - "$note" <<'PY'
 import json, os, shlex, sys
 argv = shlex.split(json.load(open(os.environ['FM_PRIMARY_TEST_STATE']))['submitted'])
 assert 'FM_FRESH_SESSION_NOTE='+sys.argv[1] in argv and '--resume' not in argv, argv
-assert 'FM_BACKEND_HERDR_BIN='+sys.argv[2] in argv, argv
-assert 'FM_BACKEND_HERDR_CLIENT_SESSION=fixture' in argv, argv
 PY
 [ "$(cat "$HOME_FIXTURE/state/.lock")" = "$FM_PRIMARY_TEST_PID" ] || fail 'launcher replaced the lock before SessionStart'
 cp "$HOME_FIXTURE/state/.primary-start" "$HOME_FIXTURE/data/interrupted-launch-receipt"
@@ -920,7 +918,8 @@ stop_as() {
 }
 guard_as() {
   FM_HOME="$HOME_FIXTURE" FM_ROOT_OVERRIDE="$HOME_FIXTURE" FM_PRIMARY_TEST_LOCK_CLAIMANT="$1" \
-    FM_CONFIG_OVERRIDE="$alternate_config" FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=0 "$CODE/bin/fm-turnend-guard.sh" --claude \
+    FM_CONFIG_OVERRIDE="$alternate_config" FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=0 FM_FRESH_SESSION_NOTE="${2:-}" \
+    "$CODE/bin/fm-turnend-guard.sh" --claude \
     <<< "{\"session_id\":\"$1\",\"stop_hook_active\":false}"
 }
 loser=$FM_PRIMARY_TEST_RIVAL_PID
@@ -1055,6 +1054,16 @@ lock_as "$successor_pid" >/dev/null || fail 'flag-off acquisition did not ignore
 [ "$(cat "$HOME_FIXTURE/state/.lock")" = "$successor_pid" ] || fail 'normal startup did not restore lock ownership'
 [ -f "$HOME_FIXTURE/state/.fresh-session" ] || fail 'flag-off acquisition deleted the handoff receipt'
 pass 'turning off the flag refuses the submitted fresh launch and lets the resumed session acquire'
+
+: > "$state/rollback-work.meta"
+stop_rc=0
+guard_as "$successor_pid" > "$HOME_FIXTURE/data/stop-output" 2>&1 || stop_rc=$?
+[ "$stop_rc" = 2 ] || fail 'the resumed owner did not block with missing supervision'
+budget=$(cat "$state/.turnend-claude-blocks")
+OUT=$(guard_as "$FM_PRIMARY_TEST_RIVAL_PID" "$rollback_note" 2>&1) || fail "refused fresh session blocked Stop: $OUT"
+[ -z "$OUT" ] || fail "refused fresh session printed a Stop notice: $OUT"
+[ "$(cat "$state/.turnend-claude-blocks")" = "$budget" ] || fail 'refused fresh session replaced the resumed owner budget'
+pass 'the refused fresh launch leaves the resumed session Stop budget intact after opt-out'
 
 : > "$FM_PRIMARY_TEST_LOG"
 : > "$HOME_FIXTURE/config/fresh-session-per-brief"

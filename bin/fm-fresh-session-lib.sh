@@ -109,7 +109,7 @@ fm_fresh_claim_matches_launch() (  # <state> <claimant-pid> <handoff-note>
   session=$(fm_meta_get "$receipt" session)
   case "$session" in ''|*[!A-Za-z0-9_-]*) return 1 ;; esac
   PRIMARY_FRESH_HERDR=$(fm_meta_get "$receipt" herdr_bin)
-  [ -z "$PRIMARY_FRESH_HERDR" ] || fm_primary_herdr_path_valid "$PRIMARY_FRESH_HERDR" || return 1
+  fm_primary_herdr_path_valid "$PRIMARY_FRESH_HERDR" || return 1
   pane=$(fm_meta_get "$receipt" pane)
   workspace=$(fm_meta_get "$receipt" workspace)
   terminal=$(fm_meta_get "$receipt" terminal)

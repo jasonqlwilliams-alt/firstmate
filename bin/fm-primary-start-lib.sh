@@ -496,8 +496,7 @@ primary_start() {
     printf -v command '%s -u %q' "$command" "$name"
   done
   if [ -n "$PRIMARY_FRESH_NOTE" ]; then
-    printf -v command '%s %q %q %q' "$command" "FM_FRESH_SESSION_NOTE=$PRIMARY_FRESH_NOTE" \
-      "FM_BACKEND_HERDR_BIN=$PRIMARY_FRESH_HERDR" "FM_BACKEND_HERDR_CLIENT_SESSION=$PRIMARY_SESSION"
+    printf -v command '%s %q' "$command" "FM_FRESH_SESSION_NOTE=$PRIMARY_FRESH_NOTE"
     prompt="$prompt Read the prepared brief handoff at the path reported in the digest."
   fi
   printf -v command '%s %q %q %q' "$command" "FM_HOME=$FM_HOME" 'CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false' 'CLAUDE_CODE_SEND_FEEDBACK=0'
