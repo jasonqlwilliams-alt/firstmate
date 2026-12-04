@@ -51,15 +51,14 @@ fm_secondmate_persist_request() {  # <running-harness>
 #                                  a completed scan that found no reply, else empty
 # Passing that signature back as <quiet-signature> skips the read when the
 # signature is unchanged, returning 1 with no outcome as the scan would have.
-# A missing or unreadable file never matches, and the caller omits the argument
-# whenever a full scan is required.
+# An unavailable signature never matches. Pass an empty signature to bypass
+# the cache.
 # A saved verdict requires a newline-terminated done with the requested save
 # receipt and a successful status scan. A contrary reply recognized by this
 # scan for the same request vetoes the receipt.
 # blocked, failed, and needs-decision are the status vocabulary's negative
 # verbs. Other matched replies are unclear and also stop the restart.
-# The answer is the same correlated parent-channel line for a local and a remote
-# mate, so placement plays no part here.
+# Local and remote replies follow the same verdict rules.
 FM_SECONDMATE_PERSIST_OUTCOME=""
 FM_SECONDMATE_PERSIST_NOTE=""
 FM_SECONDMATE_PERSIST_QUIET_SIGNATURE=""
@@ -76,9 +75,12 @@ fm_secondmate_persist_outcome() {  # <state-dir> <corr_id> [quiet-signature] [lo
   [ -f "$rec" ] || return 1
   status_file=$(fm_pending_reply_get "$rec" parent_status)
   [ -f "$status_file" ] || return 1
-  # Taken before the read, so a write during the scan forces the next one.
+  # Sample before reading so a detectable change during the scan invalidates
+  # a quiet result on the next poll.
   signature=$(fm_pending_reply_file_signature "$status_file")
   case "$signature" in missing|unreadable) signature='' ;; esac
+  # A remote batch can replace a torn tail without changing the size or
+  # coarse timestamps. The committed cursor distinguishes that replacement.
   if [ -n "$signature" ] && [ -n "$cursor_path" ] && { [ -e "$cursor_path" ] || [ -L "$cursor_path" ]; }; then
     if [ -f "$cursor_path" ] && [ ! -L "$cursor_path" ] && cursor=$(< "$cursor_path"); then
       signature+=$'\n'"$cursor"

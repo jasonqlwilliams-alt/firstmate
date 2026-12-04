@@ -34,6 +34,9 @@
 #      that mate. The pass reports the outcome and leaves its agent and
 #      conversation running without a re-read message. A mate that is mid-turn
 #      queues the request behind that turn. The bound below limits the wait.
+#      When a successful scan finds no reply, later polls reuse that result
+#      while the reply input appears unchanged. Before reporting a timeout,
+#      the gate checks again without reusing the earlier scan.
 #      On timeout the restart pass leaves settlement and recovery to the
 #      ordinary pending-reply machinery. Shared pending-reply
 #      settlement can treat a correlation mentioned in another reply's note as
@@ -204,8 +207,7 @@ report_unreached() {  # <id> <reason>
 # A resolved persist answer releases the restart only when it says the open work
 # is saved. Anything else leaves the mate exactly as it is: no stop, and no
 # re-read message on top of the answer it just gave.
-# A poll skips the read while the status file and any remote ingest cursor are
-# unchanged since a completed scan found no reply. Pass "full" to force a read.
+# For remote mates, hold the ingest lock across the signature check and scan.
 release_or_stop() {  # <array-index> [full]
   local i=$1 why lock='' pending cursor_path='' rc=0 quiet=${QUIET_SIG[$1]-}
   [ "${2-}" != full ] || quiet=''
