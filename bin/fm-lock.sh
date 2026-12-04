@@ -150,7 +150,7 @@ if fm_session_owner_mode_active "$STATE" || fm_session_owner_context_present; th
     launch_candidate_may_replace || exit 1
   fi
   verify_fresh_pane "$FM_SESSION_OWNER_PID" "$FM_SESSION_OWNER_START"
-  claim_launch_owner() (
+  claim_launch_owner() {
     fm_lock_acquire_wait "$CLAIM_LOCK"
     CLAIM_LOCK_HELD=1
     trap release_claim_lock EXIT
@@ -164,8 +164,8 @@ if fm_session_owner_mode_active "$STATE" || fm_session_owner_context_present; th
     fi
     verify_fresh_takeover "$FM_SESSION_OWNER_PID" "$FM_SESSION_OWNER_START"
     fm_session_owner_publish "$LOCK" "$FM_LOCK_OWNER_DIR"
-  )
-  claim_launch_owner || exit 1
+  }
+  (claim_launch_owner) || exit 1
   fm_session_owner_context || exit 1
   if ! fm_session_lock_read "$LOCK" || ! fm_session_owner_matches_context; then
     echo 'error: cannot verify committed session owner generation' >&2
