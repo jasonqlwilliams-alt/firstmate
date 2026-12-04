@@ -625,6 +625,45 @@ test_sweep_names_spawn_error_over_earlier_advisory() {
   pass "sweep: failed relaunch names spawn's error over an earlier advisory"
 }
 
+# make_refusing_herdr <world>: a herdr stub whose recorded pane is confidently
+# gone and whose tab create refuses with Herdr's own JSON error on stderr
+# (the shape herdr 0.9.5 writes), so a Herdr relaunch fails inside the adapter.
+make_refusing_herdr() {
+  local fb="$1/herdr-fakebin"
+  mkdir -p "$fb"
+  cat > "$fb/herdr" <<'SH'
+#!/usr/bin/env bash
+case "${1:-} ${2:-}" in
+  "status --json") printf '{"client":{"version":"0.7.1","protocol":14},"server":{"running":true}}\n' ;;
+  "workspace list") printf '{"result":{"workspaces":[{"workspace_id":"w1","label":"2ndmate-sm1"}]}}\n' ;;
+  "tab list") printf '{"result":{"tabs":[]}}\n' ;;
+  "pane get") printf '{"error":{"code":"pane_not_found","message":"pane not found"}}\n'; exit 1 ;;
+  "tab create")
+    printf '{"id":"cli:tab:create","error":{"code":"workspace_not_found","message":"fixture refused tab create"}}\n' >&2
+    exit 1 ;;
+  *) printf 'unexpected herdr call: %s\n' "$*" >&2; exit 1 ;;
+esac
+SH
+  chmod +x "$fb/herdr"
+  printf '%s\n' "$fb"
+}
+
+test_sweep_names_herdr_tab_create_refusal_over_earlier_advisory() {
+  local w fb herdrfb out line
+  w=$(new_world 'sweep herdr-refusal')
+  add_sm_home "$w" sm1 fmtest:w1:p9
+  printf 'backend=herdr\n' >> "$w/home/state/sm1.meta"
+  fb=$(make_toolchain "$w"); herdrfb=$(make_refusing_herdr "$w")
+
+  out=$(PATH="$herdrfb:$fb:$BASE_PATH" TMUX='' HERDR_ENV='' HERDR_PANE_ID='' HERDR_SESSION=fmtest \
+    FM_BACKEND=herdr FM_HOME="$w/home" "$ROOT/bin/fm-bootstrap.sh" 2>&1)
+  line=$(printf '%s\n' "$out" | grep '^SECONDMATE_LIVENESS: secondmate sm1: respawn failed' || true)
+
+  assert_equals "SECONDMATE_LIVENESS: secondmate sm1: respawn failed after recorded endpoint confidently missing: error: herdr tab create for 'fm-sm1' in workspace w1 (session fmtest) failed: workspace_not_found: fixture refused tab create" \
+    "$line" "the liveness line should name Herdr's tab-create refusal"
+  pass "sweep: failed Herdr relaunch names Herdr's own tab-create diagnostic over an earlier advisory"
+}
+
 test_sweep_never_acts_on_unverified_harness_dead_reading() {
   local w fb tmuxfb log out
   w=$(new_world sweep-unverified-harness)
@@ -759,6 +798,7 @@ test_sweep_reports_home_traversal_failure
 test_sweep_reports_task_temp_creation_failure
 test_sweep_reports_retained_temp_root_after_failed_recovery
 test_sweep_names_spawn_error_over_earlier_advisory
+test_sweep_names_herdr_tab_create_refusal_over_earlier_advisory
 test_sweep_never_acts_on_unverified_harness_dead_reading
 test_sweep_converges_no_retouch_once_alive
 test_sweep_skipped_under_detect_only

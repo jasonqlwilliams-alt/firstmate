@@ -431,6 +431,46 @@ fm_backend_herdr_cli() {  # <session> <herdr-subcommand-and-args...>
   return "$rc"
 }
 
+# fm_backend_herdr_cli_diagnosed: run one fm_backend_herdr_cli call whose
+# failure a creation path must report. Sets FM_BACKEND_HERDR_CLI_OUT to the
+# call's stdout and, only on failure, FM_BACKEND_HERDR_CLI_REASON to one line
+# naming Herdr's own diagnostic (fm_backend_herdr_failure_reason), then returns
+# the call's exit status. Callers print that reason inside their own error:
+# line, so a caller that summarizes spawn output, such as the startup liveness
+# sweep, names Herdr's refusal rather than an earlier advisory.
+fm_backend_herdr_cli_diagnosed() {  # <session> <herdr-subcommand-and-args...>
+  local errf err="" rc=0
+  FM_BACKEND_HERDR_CLI_OUT=""
+  FM_BACKEND_HERDR_CLI_REASON=""
+  if errf=$(mktemp "${TMPDIR:-/tmp}/fm-herdr-diag.XXXXXX" 2>/dev/null); then
+    FM_BACKEND_HERDR_CLI_OUT=$(fm_backend_herdr_cli "$@" 2>"$errf") || rc=$?
+    err=$(cat "$errf" 2>/dev/null)
+    rm -f "$errf"
+  else
+    FM_BACKEND_HERDR_CLI_OUT=$(fm_backend_herdr_cli "$@" 2>/dev/null) || rc=$?
+  fi
+  [ "$rc" -eq 0 ] \
+    || FM_BACKEND_HERDR_CLI_REASON=$(fm_backend_herdr_failure_reason "$err" "$FM_BACKEND_HERDR_CLI_OUT" "$rc")
+  return "$rc"
+}
+
+# fm_backend_herdr_failure_reason: one line for a failed Herdr call. Herdr
+# reports a refusal as a JSON object with .error.code and .error.message (on
+# stderr in 0.9.5); the first such object on stderr or stdout wins as
+# "<code>: <message>". Otherwise the first nonblank stderr line is used, and
+# with no diagnostic at all, the exit status.
+fm_backend_herdr_failure_reason() {  # <stderr> <stdout> <exit-status>
+  local reason
+  reason=$(printf '%s\n%s\n' "$1" "$2" | jq -Rr '
+    fromjson? | objects | .error | objects
+    | [.code, .message] | map(strings | select(length > 0)) | join(": ")
+    | select(length > 0)
+  ' 2>/dev/null | awk 'NF { print; exit }')
+  [ -n "$reason" ] || reason=$(printf '%s\n' "$1" | awk 'NF { print; exit }')
+  reason=$(printf '%s' "$reason" | tr '\r\n\t' '   ')
+  printf '%s\n' "${reason:-no diagnostic (herdr exit status $3)}"
+}
+
 # --- client selection --------------------------------------------------------
 #
 # Every operation routed through fm_backend_herdr_cli starts with the first
@@ -2157,7 +2197,11 @@ fm_backend_herdr_workspace_ensure() {  # <session> <cwd> [<launcher-relationship
     printf '%s' "$wsid"
     return 0
   fi
-  out=$(fm_backend_herdr_cli "$session" workspace create --cwd "$cwd" --label "$label" --no-focus 2>/dev/null) || return 1
+  if ! fm_backend_herdr_cli_diagnosed "$session" workspace create --cwd "$cwd" --label "$label" --no-focus; then
+    echo "error: herdr workspace create for '$label' in session '$session' failed: $FM_BACKEND_HERDR_CLI_REASON" >&2
+    return 1
+  fi
+  out=$FM_BACKEND_HERDR_CLI_OUT
   wsid=$(printf '%s' "$out" | jq -r '.result.workspace.workspace_id // empty' 2>/dev/null)
   [ -n "$wsid" ] || return 1
   FM_BACKEND_HERDR_WS_ID=$wsid
@@ -2684,7 +2728,11 @@ fm_backend_herdr_create_task() {  # <container> <label> <cwd> <seeded_default_ta
 $dup_tabs
 EOF
   fi
-  out=$(fm_backend_herdr_cli "$session" tab create --workspace "$wsid" --cwd "$cwd" --label "$label" --no-focus 2>/dev/null) || return 1
+  if ! fm_backend_herdr_cli_diagnosed "$session" tab create --workspace "$wsid" --cwd "$cwd" --label "$label" --no-focus; then
+    echo "error: herdr tab create for '$label' in workspace $wsid (session $session) failed: $FM_BACKEND_HERDR_CLI_REASON" >&2
+    return 1
+  fi
+  out=$FM_BACKEND_HERDR_CLI_OUT
   tab_id=$(printf '%s' "$out" | jq -r '.result.tab.tab_id // empty' 2>/dev/null)
   pane_id=$(printf '%s' "$out" | jq -r '.result.root_pane.pane_id // empty' 2>/dev/null)
   if [ -z "$tab_id" ] || [ -z "$pane_id" ]; then
@@ -2745,7 +2793,7 @@ EOF
 # A missing, failed, or malformed create response stays ambiguous and grants no
 # cleanup authority.
 fm_backend_herdr_projection_create_task() {  # <cwd> <workspace-label> <task-label>
-  local cwd=$1 workspace_label=$2 task_label=$3 session out tabs panes tab_count pane_count focus_before active_tab
+  local cwd=$1 workspace_label=$2 task_label=$3 session out reason tabs panes tab_count pane_count focus_before active_tab
   FM_BACKEND_HERDR_PROJECTION_SESSION=""
   FM_BACKEND_HERDR_PROJECTION_WORKSPACE_ID=""
   FM_BACKEND_HERDR_PROJECTION_SEEDED_TAB_ID=""
@@ -2763,11 +2811,12 @@ fm_backend_herdr_projection_create_task() {  # <cwd> <workspace-label> <task-lab
     echo "error: herdr presentation workspace create could not capture exact active workspace and tab; refusing a focus-unsafe projection" >&2
     return 1
   }
-  if out=$(fm_backend_herdr_cli "$session" workspace create --cwd "$cwd" --label "$workspace_label" --no-focus 2>/dev/null); then
-    :
+  if fm_backend_herdr_cli_diagnosed "$session" workspace create --cwd "$cwd" --label "$workspace_label" --no-focus; then
+    out=$FM_BACKEND_HERDR_CLI_OUT
   else
+    reason=$FM_BACKEND_HERDR_CLI_REASON
     fm_backend_herdr_projection_focus_restore "$session" "$focus_before" "workspace create" || true
-    echo "error: herdr presentation workspace create failed ambiguously; leaving its journal quarantined" >&2
+    echo "error: herdr presentation workspace create failed ambiguously ($reason); leaving its journal quarantined" >&2
     return 1
   fi
   fm_backend_herdr_projection_focus_restore "$session" "$focus_before" "workspace create" || {
@@ -2792,13 +2841,14 @@ fm_backend_herdr_projection_create_task() {  # <cwd> <workspace-label> <task-lab
     echo "error: herdr presentation task-tab create could not capture exact active workspace and tab; refusing a focus-unsafe projection" >&2
     return 1
   }
-  if out=$(fm_backend_herdr_cli "$session" tab create \
+  if fm_backend_herdr_cli_diagnosed "$session" tab create \
     --workspace "$FM_BACKEND_HERDR_PROJECTION_WORKSPACE_ID" \
-    --cwd "$cwd" --label "$task_label" --no-focus 2>/dev/null); then
-    :
+    --cwd "$cwd" --label "$task_label" --no-focus; then
+    out=$FM_BACKEND_HERDR_CLI_OUT
   else
+    reason=$FM_BACKEND_HERDR_CLI_REASON
     fm_backend_herdr_projection_focus_restore "$session" "$focus_before" "task-tab create" || true
-    echo "error: herdr presentation task-tab create failed ambiguously; leaving its journal quarantined" >&2
+    echo "error: herdr presentation task-tab create failed ambiguously ($reason); leaving its journal quarantined" >&2
     return 1
   fi
   fm_backend_herdr_projection_focus_restore "$session" "$focus_before" "task-tab create" || {
@@ -2965,7 +3015,7 @@ fm_backend_herdr_projection_reclaim_rollback() {  # <session> <new-pane> <termin
 fm_backend_herdr_projection_reclaim_task() {  # <session> <journal> <task-id> <home> <meta-workspace> <meta-tab> <meta-pane> <parent-label> <task-label> <cwd> <terminal-id>
   local session=$1 journal=$2 id=$3 home=$4 meta_workspace=$5 meta_tab=$6 meta_pane=$7
   local parent_label=$8 task_label=$9 cwd=${10} canonical_home state focus_before active_tab out new_tab new_pane info close_status
-  local expected_terminal=${11} new_terminal
+  local expected_terminal=${11} new_terminal reason
   FM_BACKEND_HERDR_PROJECTION_TAB_ID=""
   FM_BACKEND_HERDR_PROJECTION_PANE_ID=""
   FM_BACKEND_HERDR_PROJECTION_TERMINAL_ID=""
@@ -3021,12 +3071,14 @@ fm_backend_herdr_projection_reclaim_task() {  # <session> <journal> <task-id> <h
     echo "warning: herdr presentation reclaim for $id would replace the active tab; spawning flat" >&2
     return 2
   fi
-  if ! out=$(fm_backend_herdr_cli "$session" tab create \
-    --workspace "$meta_workspace" --cwd "$cwd" --label "$task_label" --no-focus 2>/dev/null); then
+  if ! fm_backend_herdr_cli_diagnosed "$session" tab create \
+    --workspace "$meta_workspace" --cwd "$cwd" --label "$task_label" --no-focus; then
+    reason=$FM_BACKEND_HERDR_CLI_REASON
     fm_backend_herdr_projection_focus_restore "$session" "$focus_before" "husk replacement create" || return 1
-    echo "warning: herdr presentation reclaim for $id could not create an exact replacement; spawning flat" >&2
+    echo "warning: herdr presentation reclaim for $id could not create an exact replacement ($reason); spawning flat" >&2
     return 2
   fi
+  out=$FM_BACKEND_HERDR_CLI_OUT
   new_tab=$(printf '%s' "$out" | jq -r '.result.tab.tab_id // empty' 2>/dev/null)
   new_pane=$(printf '%s' "$out" | jq -r '.result.root_pane.pane_id // empty' 2>/dev/null)
   new_terminal=$(printf '%s' "$out" | jq -r '.result.root_pane.terminal_id | strings' 2>/dev/null)

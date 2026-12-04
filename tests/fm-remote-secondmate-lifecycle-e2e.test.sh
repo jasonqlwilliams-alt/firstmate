@@ -763,6 +763,15 @@ foreign_ring_after=$(grep -Ec '^pane send-(text|keys) .*'"$recycled_pane" "$HERD
 assert_grep 'doorbell not typed because' "$TMP_ROOT/recycled-send.err" \
   "a steer to the recycled pane was not held for recovery"
 rm -rf "$REMOTE_HOME/state/parent-route/ios.inbox"
+printf 'workspace_not_found\n' > "$HERDR_STATE.tab-create-refused"
+BOOT_REFUSED=$(remote_env "$ROOT/bin/fm-bootstrap.sh")
+rm -f "$HERDR_STATE.tab-create-refused"
+refused_line=$(printf '%s\n' "$BOOT_REFUSED" | grep '^SECONDMATE_LIVENESS: secondmate ios: respawn failed' || true)
+assert_contains "$refused_line" "respawn failed after remote endpoint missing on its configured host: error: herdr tab create for 'fm-ios'" \
+  "startup did not lead with the remote Herdr tab-create refusal"
+assert_contains "$refused_line" 'failed: workspace_not_found: fixture refused tab create' \
+  "startup did not name Herdr's own tab-create diagnostic"
+pass "startup names a remote Herdr tab-create refusal rather than surrounding context"
 BOOT_RECYCLED=$(remote_env "$ROOT/bin/fm-bootstrap.sh")
 assert_not_contains "$BOOT_RECYCLED" 'SECONDMATE_LIVENESS: secondmate ios: respawn failed' \
   "startup failed to replace the recycled remote endpoint"

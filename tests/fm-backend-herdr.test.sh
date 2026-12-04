@@ -39,7 +39,8 @@ export FM_BACKEND_HERDR_SUBMIT_MIN_SLEEP=0
 # unit-separated args, to $FM_HERDR_LOG) and returns the canned response for
 # that call read from $FM_HERDR_RESPONSES/<n>.out, consumed IN ORDER (call 1
 # reads 1.out, call 2 reads 2.out, ...) so a test can script a short sequence
-# of calls precisely. A missing response file means "succeed with empty
+# of calls precisely. An optional <n>.err is written to stderr first, and an
+# optional <n>.exit makes that call exit with its status. A missing response file means "succeed with empty
 # stdout" (mirrors send-text/send-keys/pane close/tab close, which are silent
 # on success in the real CLI - verified in herdr-verification-p2.md).
 make_herdr_fakebin() {  # <dir> -> echoes fakebin dir
@@ -77,6 +78,7 @@ if [ "${1:-}" = terminal ] && [ "${2:-}" = title ] && [ "${3:-}" = clear ]; then
 fi
 n=$next
 echo "$n" > "$COUNT_FILE"
+[ ! -f "$RESP/$n.err" ] || cat "$RESP/$n.err" >&2
 if [ -f "$RESP/$n.exit" ]; then
   exit "$(cat "$RESP/$n.exit")"
 fi
@@ -1688,6 +1690,63 @@ test_create_task_creates_with_no_focus_flag() {
   assert_contains "$(cat "$log")" $'\x1f''tab'$'\x1f''create'$'\x1f''--workspace'$'\x1f''w1'$'\x1f''--cwd'$'\x1f''/tmp/proj'$'\x1f''--label'$'\x1f''fm-newtask'$'\x1f''--no-focus' \
     "create_task's tab create did not pass --no-focus"
   pass "fm_backend_herdr_create_task: tab create passes --no-focus"
+}
+
+# Herdr writes a refusal as a JSON error object on stderr (verified: herdr
+# 0.9.5, `tab create` against a session with no server). A creation failure
+# must forward that diagnostic inside the adapter's own error: line, so the
+# startup liveness sweep names it instead of an earlier advisory.
+test_create_task_forwards_herdr_tab_create_diagnostic() {
+  local dir resp fb out status
+  dir="$TMP_ROOT/create-task-diag"; mkdir -p "$dir/responses"; resp="$dir/responses"; : > "$dir/log"
+  printf '{"result":{"tabs":[]}}\n' > "$resp/1.out"
+  printf '{"id":"cli:tab:create","error":{"code":"server_not_running","message":"no herdr server is running"}}\n' > "$resp/2.err"
+  printf '1\n' > "$resp/2.exit"
+  fb=$(make_herdr_fakebin "$dir")
+  out=$( PATH="$fb:$PATH" FM_HERDR_LOG="$dir/log" FM_HERDR_RESPONSES="$resp" \
+    bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_create_task fmtest:w1 fm-newtask /tmp/proj' "$ROOT" 2>&1 )
+  status=$?
+  [ "$status" -ne 0 ] || fail "create_task should fail when herdr refuses tab create"
+  assert_equals "error: herdr tab create for 'fm-newtask' in workspace w1 (session fmtest) failed: server_not_running: no herdr server is running" \
+    "$out" "create_task did not forward herdr's tab-create diagnostic as one error line"
+
+  dir="$TMP_ROOT/create-task-diag-text"; mkdir -p "$dir/responses"; resp="$dir/responses"; : > "$dir/log"
+  printf '{"result":{"tabs":[]}}\n' > "$resp/1.out"
+  printf '\nherdr: socket closed\nsecond line\n' > "$resp/2.err"
+  printf '1\n' > "$resp/2.exit"
+  fb=$(make_herdr_fakebin "$dir")
+  out=$( PATH="$fb:$PATH" FM_HERDR_LOG="$dir/log" FM_HERDR_RESPONSES="$resp" \
+    bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_create_task fmtest:w1 fm-newtask /tmp/proj' "$ROOT" 2>&1 )
+  assert_equals "error: herdr tab create for 'fm-newtask' in workspace w1 (session fmtest) failed: herdr: socket closed" \
+    "$out" "create_task did not forward the first nonblank plain-text diagnostic"
+
+  dir="$TMP_ROOT/create-task-diag-silent"; mkdir -p "$dir/responses"; resp="$dir/responses"; : > "$dir/log"
+  printf '{"result":{"tabs":[]}}\n' > "$resp/1.out"
+  printf '3\n' > "$resp/2.exit"
+  fb=$(make_herdr_fakebin "$dir")
+  out=$( PATH="$fb:$PATH" FM_HERDR_LOG="$dir/log" FM_HERDR_RESPONSES="$resp" \
+    bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_create_task fmtest:w1 fm-newtask /tmp/proj' "$ROOT" 2>&1 )
+  assert_equals "error: herdr tab create for 'fm-newtask' in workspace w1 (session fmtest) failed: no diagnostic (herdr exit status 3)" \
+    "$out" "create_task did not name the exit status of a silent herdr failure"
+  pass "fm_backend_herdr_create_task: a failed tab create forwards herdr's own diagnostic"
+}
+
+test_container_ensure_forwards_herdr_workspace_create_diagnostic() {
+  local dir resp fb out status
+  dir="$TMP_ROOT/container-diag"; mkdir -p "$dir/responses"; resp="$dir/responses"; : > "$dir/log"
+  # status --json is answered by the fakebin itself; 1: workspace list (empty)
+  printf '{"result":{"workspaces":[]}}\n' > "$resp/1.out"
+  printf '{"id":"cli:workspace:create","error":{"code":"invalid_cwd","message":"cwd does not exist"}}\n' > "$resp/2.err"
+  printf '1\n' > "$resp/2.exit"
+  fb=$(make_herdr_fakebin "$dir")
+  out=$( PATH="$fb:$PATH" FM_HERDR_LOG="$dir/log" FM_HERDR_RESPONSES="$resp" HERDR_SESSION=fmtest \
+    bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_container_ensure /tmp/proj other-home' "$ROOT" 2>&1 )
+  status=$?
+  [ "$status" -ne 0 ] || fail "container_ensure should fail when herdr refuses workspace create"
+  assert_contains "$(printf '%s\n' "$out" | head -n 1)" \
+    "error: herdr workspace create for 'firstmate' in session 'fmtest' failed: invalid_cwd: cwd does not exist" \
+    "container_ensure did not lead with herdr's workspace-create diagnostic"
+  pass "fm_backend_herdr_container_ensure: a failed workspace create forwards herdr's own diagnostic"
 }
 
 # --- default-on disposable presentation projection --------------------------
@@ -5657,6 +5716,8 @@ test_create_task_refuses_when_agent_state_ambiguous
 test_create_task_husk_replacement_creates_before_closing
 test_create_task_creates_and_parses_ids
 test_create_task_creates_with_no_focus_flag
+test_create_task_forwards_herdr_tab_create_diagnostic
+test_container_ensure_forwards_herdr_workspace_create_diagnostic
 test_presentation_defaults_on_at_or_above_the_floor
 test_presentation_default_falls_back_below_the_floor
 test_presentation_unreadable_release_falls_back
