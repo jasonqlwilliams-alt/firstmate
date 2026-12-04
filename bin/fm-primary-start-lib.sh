@@ -350,7 +350,7 @@ primary_settle_prepared_launch() {
   primary_read_lock
   [ "$PRIMARY_LOCK" = live ] && [ -n "$PRIMARY_OWNER_START" ] && fm_claude_pid_alive "$PRIMARY_OWNER" \
     && ! fm_fresh_session_pending "$PRIMARY_OWNER" "$PRIMARY_OWNER_START" \
-    && fm_fresh_claim_verified_binding "$STATE" "$PRIMARY_OWNER" "$FM_FRESH_NOTE" >/dev/null || return 0
+    && fm_fresh_claim_matches_launch "$STATE" "$PRIMARY_OWNER" "$FM_FRESH_NOTE" || return 0
   PRIMARY_FOUND_WORKSPACE=$(fm_meta_get "$receipt" workspace)
   PRIMARY_PANE=$(fm_meta_get "$receipt" pane)
   terminal=$(fm_meta_get "$receipt" terminal)
@@ -378,7 +378,6 @@ primary_prepare_fresh() {
   fm_lock_try_acquire "$STATE/.lock.acquire" \
     || primary_die "session lock acquisition or startup sweep is in progress; retry preparation after it finishes"
   trap 'fm_lock_release "$STATE/.lock.acquire"; fm_lock_release "$STATE/.primary-start.lock"' EXIT
-  fm_fresh_session_enabled "$FM_HOME" || primary_die "fresh-session-per-brief is disabled"
   fm_fresh_session_owned_by_self "$STATE" || primary_die "prepare-fresh requires the current verified Claude lock owner"
   if [ -e "$receipt" ] || [ -L "$receipt" ]; then
     [ -f "$receipt" ] && [ ! -L "$receipt" ] || primary_die "brief handoff receipt is unsafe"

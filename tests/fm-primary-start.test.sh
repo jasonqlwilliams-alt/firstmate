@@ -21,10 +21,6 @@ export FM_PRIMARY_TEST_PID
 live_primary_pid=$FM_PRIMARY_TEST_PID
 cleanup() {
   local pid
-  if [ -n "${rollback_claim:-}" ]; then
-    touch "$HOME_FIXTURE/data/release-pane-proof"
-    wait "$rollback_claim" 2>/dev/null || true
-  fi
   for pid in "$live_primary_pid" "${successor_pid:-}" "${FM_PRIMARY_TEST_RIVAL_PID:-}"; do
     [ -z "$pid" ] || kill "$pid" 2>/dev/null || true
   done
@@ -701,7 +697,6 @@ cat > "$HOME_FIXTURE/data/backlog.md" <<'EOF'
 ## Queued
 - [ ] approval - Approve rollout (hold: rollout approval) (hold-kind: captain) (hold-until: 2000-01-01)
 - [ ] vendor - Await vendor (hold: Vendor team must confirm) (hold-kind: external)
-- [ ] later - Hold for scheduling (hold: Schedule a window) (hold-kind: parked)
 - [ ] unrelated - Unrelated queued work
 ## Done
 - [x] answered - Already answered (hold: historical answer) (hold-kind: captain)
@@ -710,9 +705,6 @@ printf '%s\n' 'window=fixture:w2:p3' 'backend=herdr' 'model=fixture-private-mode
   'traceparent=fixture-private-trace' > "$HOME_FIXTURE/state/sample.meta"
 printf '%s\n' 'needs-decision [key=sample-review]: review the result' > "$HOME_FIXTURE/state/sample.status"
 printf '%s\n' 'progress: unrelated status detail' >> "$HOME_FIXTURE/state/sample.status"
-printf '%s\n' 'kind=secondmate' 'window=remote:idle-mate' 'remote_backend=herdr' \
-  'remote_host=fixture-mate' 'remote_target=fixture:w2:p4' > "$HOME_FIXTURE/state/idle-mate.meta"
-printf '%s\n' 'progress: waiting for work' > "$HOME_FIXTURE/state/routine.status"
 printf '123\t4\tsignal\tsample\tnew status\n' > "$HOME_FIXTURE/state/.wake-queue"
 wakes=$(cat "$HOME_FIXTURE/state/.wake-queue")
 
@@ -787,12 +779,6 @@ if grep -Eq 'Unrelated queued work|Already answered|unrelated status detail|fixt
 fi
 pass 'opted-in lock owner publishes the complete private brief handoff before launch'
 
-grep -Fq 'Hold owner: unspecified. Reason: Schedule a window' "$note" \
-  || fail 'parked hold should retain its reason with an unspecified owner'
-if grep -Fq '### idle-mate' "$note"; then fail 'idle secondmate listed as in flight'; fi
-if grep -Fq "$HOME_FIXTURE/state/routine.status" "$note"; then fail 'routine log listed under open decisions'; fi
-pass 'the handoff omits idle secondmates and routine logs and preserves unassigned holds'
-
 cat > "$FAKEBIN/tasks-axi" <<'SH'
 #!/usr/bin/env bash
 [ "$TASKS_AXI_BACKEND" = beads ] && [ -z "${TASKS_AXI_FILE:-}" ] && [ "$1" = list ] || exit 2
@@ -801,14 +787,13 @@ while [ "$#" -gt 1 ]; do
   shift
   case "$1" in --state) shift; mode=$1 ;; esac
 done
-printf 'tasks[6]{id,state,kind,repo,title,blocked_by,hold_reason,hold_until,held,hold_kind}:\n'
+printf 'tasks[5]{id,state,kind,repo,title,blocked_by,hold_reason,hold_until,held,hold_kind}:\n'
 if [ "$mode" = all ] || [ "$mode" = in_flight ]; then
   printf '%s\n' '  active,in_flight,task,sample,Build the brief,none,"-","-",no,"-"'
 fi
 if [ "$mode" = all ] || [ "$mode" = queued ]; then
   printf '%s\n' '  due,queued,task,sample,Due call,none,"Approve delivery, then hand off",2000-01-01,no,captain' \
     '  vendor,queued,task,sample,Vendor handover,none,"Vendor team must confirm, then reply","-",yes,external' \
-    '  later,queued,task,sample,Hold for scheduling,none,"Schedule a window","-",yes,parked' \
     '  plain,queued,task,sample,Unrelated queue entry,none,"-","-",no,"-"'
 fi
 if [ "$mode" = all ]; then
@@ -831,8 +816,6 @@ grep -Fq 'Due call,none,"Approve delivery, then hand off",2000-01-01,no,captain'
   || fail 'non-Markdown handoff omitted a due captain call or its owner'
 grep -Fq 'Hold owner: external. Reason: "Vendor team must confirm, then reply"' "$beads_note" \
   || fail 'non-Markdown handoff omitted the external owner or its reason'
-grep -Fq 'Hold owner: unspecified. Reason: "Schedule a window"' "$beads_note" \
-  || fail 'non-Markdown handoff assigned a parked hold to its category'
 if grep -Eq 'Unrelated queue entry|Previously closed' "$beads_note"; then
   fail 'non-Markdown handoff included unrelated or closed work'
 fi
@@ -1077,6 +1060,7 @@ world stall=true lost_run_response=true
 capture start --brief sample
 expect_rc 2
 contains 'launch outcome is unknown; receipt retained'
+rm "$HOME_FIXTURE/config/fresh-session-per-brief"
 python3 - "$rollback_note" "$FM_PRIMARY_TEST_RIVAL_PID" <<'PY'
 import json, os, shlex, sys
 from pathlib import Path
@@ -1088,34 +1072,6 @@ assert not pane['active'], state
 pane.update(active=True, process_pid=int(sys.argv[2]))
 fixture.write_text(json.dumps(state))
 PY
-for disable in unlink command; do
-  : > "$HOME_FIXTURE/config/fresh-session-per-brief"
-  rm -f "$HOME_FIXTURE/data/pane-proof-entered" "$HOME_FIXTURE/data/release-pane-proof"
-  FM_PRIMARY_TEST_PAUSE_PANE_PROOF=1 lock_as "$FM_PRIMARY_TEST_RIVAL_PID" "$rollback_note" \
-    > "$HOME_FIXTURE/data/rollback-claim" 2>&1 &
-  rollback_claim=$!
-  for ((i=0; i<200; i++)); do
-    [ ! -e "$HOME_FIXTURE/data/pane-proof-entered" ] || break
-    sleep 0.05
-  done
-  [ -e "$HOME_FIXTURE/data/pane-proof-entered" ] || fail 'claimant never reached pane verification'
-  if [ "$disable" = command ]; then
-    "$BIN" disable-fresh --home "$HOME_FIXTURE" || fail 'could not disable fresh mode during pane verification'
-  else
-    rm "$HOME_FIXTURE/config/fresh-session-per-brief"
-  fi
-  [ ! -e "$HOME_FIXTURE/config/fresh-session-per-brief" ] || fail 'opt-out did not remove the flag'
-  touch "$HOME_FIXTURE/data/release-pane-proof"
-  RC=0
-  wait "$rollback_claim" || RC=$?
-  rollback_claim=''
-  OUT=$(cat "$HOME_FIXTURE/data/rollback-claim")
-  expect_rc 1
-  contains 'this fresh launch cannot take the session lock'
-  [ "$(cat "$HOME_FIXTURE/state/.lock")" = "$predecessor_pid" ] \
-    && [ "$(cat "$HOME_FIXTURE/state/.lock.start")" = "$predecessor_start" ] || fail 'in-flight proof changed the lock after opt-out'
-done
-pass 'opt-out during pane verification preserves both lock records'
 RC=0
 OUT=$(lock_as "$FM_PRIMARY_TEST_RIVAL_PID" "$rollback_note" 2>&1) || RC=$?
 expect_rc 1

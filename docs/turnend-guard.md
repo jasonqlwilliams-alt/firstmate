@@ -118,7 +118,7 @@ For flag-off homes using legacy session ownership with no session-bound ledger e
 A failed reclaim re-blocks to protect supervision during a mid-session upgrade.
 
 In [fresh-session mode](primary-recovery.md#fresh-session-per-brief), both Claude Stop hooks require the verified Claude session-lock owner and scope auto-arm claims, outcomes, and failure state to its exact PID and process start token.
-Legacy entries without a start token provide no recovery proof in this mode.
+An older recovery record that carries only a session PID can match a successor that reuses that PID.
 Session-bound entries must still match the current lock owner after rollback, so the resumed session's next claim can clear the departed owner's failure episode and budget.
 A fresh launch refused after opt-out remains ineligible to change the resumed owner's Stop state.
 An in-flight Stop hook left by a crashed predecessor may still write its budget or failure marker once after the successor takes the lock.

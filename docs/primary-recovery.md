@@ -88,13 +88,14 @@ Follow the [quota watch retirement procedure](backup-helm.md#arm) before enablin
    Keep the printed note path and finish the outgoing session normally after preparation succeeds.
 2. From an operator terminal, use the [start command](#start) with the same `--brief <id>`.
    It launches a new Claude session without restoring a transcript.
-   The bound lock owner receives the private note's path in the initial startup digest, including when startup runs manually.
-   `/clear` and `/compact` omit the pointer even when they finish an interrupted startup.
+   The bound lock owner receives the private note's path during full startup, including when startup runs manually.
+   Compaction can replay the handoff pointer if initial startup emitted it but did not publish its completion record.
    If the note becomes unavailable after lock acquisition, follow the durable records in the digest.
    The note captures in-flight work, open holds with their owners, workers and their recorded panes, open decision events and their source paths, and unacknowledged wakes.
-   The note omits persistent secondmate routes, so use pending replies and the startup digest's secondmate inventory to identify routed work that is still active.
+   Persistent secondmate routes can appear even when idle, so check pending replies and the startup digest's secondmate inventory to identify active work.
    The handoff reads the same operator-configured backlog as the home's own backlog tools, including any selected adapter ([backlog configuration](configuration.md#backlog-backend-taskstoml--configbacklog-backend)).
-   Holds that only have a scheduling category retain their reason and show an unspecified owner.
+   For non-captain holds, the note uses the recorded category and reason, and the category alone may leave the person responsible unclear.
+   Decision headings can be empty, and the open-decision section can reference a status log with no open events.
    The checkpoint supplies the current brief state.
    Ordinary worker metadata does not record a worker state field.
    If a Markdown task title contains hold-annotation syntax, the handoff may misreport that hold, so verify it in the original backlog.
@@ -110,9 +111,8 @@ The recorded Herdr client must remain available for that ownership check.
 The [Claude Stop hooks](turnend-guard.md#harness-integrations) follow the new owner, and the successor uses the usual inbox and wake-drain procedures.
 During the first opt-in handover, a pre-existing recovery record that stores only a PID can match the successor if it reuses that PID.
 
-To roll back, exit the fresh session if it owns the lock, run `bin/fm-primary-start.sh disable-fresh --home <absolute-home>`, and run `claude --resume <prior-session-id>` in the home.
-The command removes the flag under the session lock acquisition mutex, and any claimant still verifying its pane rechecks the flag before publishing ownership.
-If `prepare-fresh` is settling a prior launch, `disable-fresh` can wait for its Herdr pane read to finish.
+Wait for any outstanding launch attempt to settle before removing the flag, because a fresh claimant already verifying its recorded pane can still acquire the lock.
+To roll back, exit the fresh session if it owns the lock, remove `config/fresh-session-per-brief`, and run `claude --resume <prior-session-id>` in the home.
 If a submitted fresh launch arrives after the flag is removed, its recorded handoff binding prevents it from taking the lock.
 The resumed Claude takes the lock through the normal startup path.
 Use the [session launcher](configuration.md#launch-bound-session-ownership-configsession-lock-owner) to run the resume command if the home uses launch-bound ownership.
@@ -132,5 +132,5 @@ The secondmate restart tool remains the owner of persist-before-restart updates 
 Neither is a cold-boot prerequisite.
 
 The fake-backed regression entry point is `bin/fm-test-run.sh tests/fm-primary-start.test.sh`.
-`tests/fm-session-start.test.sh` covers handoff delivery to the new lock owner and verifies that compaction omits the pointer with or without a startup completion record.
+`tests/fm-session-start.test.sh` covers handoff delivery to the new lock owner and compaction after completed startup.
 These fixture suites simulate recovery and leave interactive recovery verification to the operator.
