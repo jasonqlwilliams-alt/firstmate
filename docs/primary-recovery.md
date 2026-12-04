@@ -104,6 +104,7 @@ A crashed predecessor's in-flight Stop hook may still write its block budget or 
 [Quota backup](backup-helm.md) is incompatible with fresh sessions.
 
 To roll back, exit the fresh session if it has started, remove the flag, and run `claude --resume <prior-session-id>` in the home.
+If a submitted fresh launch arrives after the flag is removed, its recorded handoff binding prevents it from taking the lock.
 The resumed Claude takes the lock through the normal startup path.
 The handoff files require no migration and can stay in place.
 

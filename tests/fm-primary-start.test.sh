@@ -829,15 +829,21 @@ world lost_run_response=true
 capture start --brief sample
 expect_rc 2
 contains 'launch outcome is unknown; receipt retained'
-python3 - "$note" <<'PY'
+python3 - "$note" "$(cd "$FAKEBIN" && pwd -P)/herdr" <<'PY'
 import json, os, shlex, sys
 argv = shlex.split(json.load(open(os.environ['FM_PRIMARY_TEST_STATE']))['submitted'])
 assert 'FM_FRESH_SESSION_NOTE='+sys.argv[1] in argv and '--resume' not in argv, argv
+assert 'FM_BACKEND_HERDR_BIN='+sys.argv[2] in argv, argv
+assert 'FM_BACKEND_HERDR_CLIENT_SESSION=fixture' in argv, argv
 PY
 [ "$(cat "$HOME_FIXTURE/state/.lock")" = "$FM_PRIMARY_TEST_PID" ] || fail 'launcher replaced the lock before SessionStart'
 cp "$HOME_FIXTURE/state/.primary-start" "$HOME_FIXTURE/data/interrupted-launch-receipt"
 pass 'fresh start binds the note before submitting a launch whose acknowledgement may be lost'
 
+successor_bin="$TMP_ROOT/successor-bin"
+mkdir "$successor_bin"
+printf '#!/bin/sh\nexit 99\n' > "$successor_bin/herdr"
+chmod +x "$successor_bin/herdr"
 cat > "$FAKEBIN/mv" <<'SH'
 #!/usr/bin/env bash
 if [ "${!#}" = "$FM_HOME/state/.lock" ]; then
@@ -855,7 +861,7 @@ rm "$FAKEBIN/mv"
 [ "$(head -1 "$HOME_FIXTURE/state/.lock.start")" = "$successor_pid" ] || fail 'crash did not occur between the two renames'
 if lock_as "$FM_PRIMARY_TEST_RIVAL_PID" >/dev/null 2>&1; then fail 'interrupted handoff lost the reservation'; fi
 
-lock_as "$successor_pid" "$note" > "$HOME_FIXTURE/data/first-claim" 2>&1 &
+PATH="$successor_bin:$PATH" lock_as "$successor_pid" "$note" > "$HOME_FIXTURE/data/first-claim" 2>&1 &
 first_claim=$!
 lock_as "$FM_PRIMARY_TEST_RIVAL_PID" "$note" > "$HOME_FIXTURE/data/second-claim" 2>&1 &
 second_claim=$!
@@ -865,7 +871,7 @@ winner=$(cat "$HOME_FIXTURE/state/.lock")
 [ "$winner" = "$successor_pid" ] || fail 'lock belongs to a process outside the recorded pane'
 [ "$(head -1 "$HOME_FIXTURE/state/.lock.start")" = "$winner" ] || fail 'winning PID is missing its verified start token'
 lock_as "$winner" "$note" >/dev/null || fail 'the winning session did not recognize its lock'
-pass 'crash between atomic replacements retains the reservation and concurrent retry has one owner'
+pass 'the recorded-pane successor wins a concurrent retry after interrupted publication even with a different Herdr on PATH'
 
 launch_receipt="$HOME_FIXTURE/state/.primary-start"
 for unsettled_phase in creating detecting; do
@@ -894,7 +900,7 @@ grep -Fxq 'phase=launched' "$launch_receipt" || fail 'verified live start left t
 grep -Fxq "handoff_note=$note" "$launch_receipt" || fail 'settling the receipt lost its original handoff'
 no_mutation
 cp "$HOME_FIXTURE/data/interrupted-launch-receipt" "$launch_receipt"
-OUT=$(prepare "$winner") || fail 'the verified owner could not prepare its next brief'
+OUT=$(PATH="$successor_bin:$PATH" prepare "$winner") || fail 'the verified owner could not prepare its next brief'
 next_note=${OUT#handoff_note=}
 [ -f "$next_note" ] && [ "$next_note" != "$note" ] || fail 'next preparation did not produce a new note'
 grep -Fxq 'phase=launched' "$launch_receipt" || fail 'next preparation left the old receipt unresolved'
@@ -1013,20 +1019,51 @@ lock_as "$successor_pid" >/dev/null || fail 'could not start the rollback fixtur
 OUT=$(prepare "$successor_pid" 2>&1) && fail 'preparation should require the flag'
 case "$OUT" in *'fresh-session-per-brief is disabled'*) ;; *) fail "$OUT" ;; esac
 : > "$HOME_FIXTURE/config/fresh-session-per-brief"
-prepare "$successor_pid" >/dev/null || fail 'could not prepare the rollback fixture'
+OUT=$(prepare "$successor_pid") || fail 'could not prepare the rollback fixture'
+rollback_note=${OUT#handoff_note=}
+predecessor_pid=$successor_pid
+predecessor_start=$(cat "$HOME_FIXTURE/state/.lock.start")
 kill "$successor_pid"
 wait "$successor_pid" 2>/dev/null || true
 successor_pid=''
+world stall=true lost_run_response=true
+capture start --brief sample
+expect_rc 2
+contains 'launch outcome is unknown; receipt retained'
 rm "$HOME_FIXTURE/config/fresh-session-per-brief"
-lock_as "$FM_PRIMARY_TEST_RIVAL_PID" >/dev/null || fail 'flag-off acquisition did not ignore the retained handoff'
-[ "$(cat "$HOME_FIXTURE/state/.lock")" = "$FM_PRIMARY_TEST_RIVAL_PID" ] || fail 'normal startup did not restore lock ownership'
+python3 - "$rollback_note" "$FM_PRIMARY_TEST_RIVAL_PID" <<'PY'
+import json, os, shlex, sys
+from pathlib import Path
+fixture = Path(os.environ['FM_PRIMARY_TEST_STATE'])
+state = json.loads(fixture.read_text())
+assert 'FM_FRESH_SESSION_NOTE='+sys.argv[1] in shlex.split(state['submitted']), state
+pane, = state['panes']
+assert not pane['active'], state
+pane.update(active=True, process_pid=int(sys.argv[2]))
+fixture.write_text(json.dumps(state))
+PY
+RC=0
+OUT=$(lock_as "$FM_PRIMARY_TEST_RIVAL_PID" "$rollback_note" 2>&1) || RC=$?
+expect_rc 1
+contains 'this fresh launch cannot take the session lock'
+[ "$(cat "$HOME_FIXTURE/state/.lock")" = "$predecessor_pid" ] \
+  && [ "$(cat "$HOME_FIXTURE/state/.lock.start")" = "$predecessor_start" ] || fail 'queued launch changed the lock after opt-out'
+sleep 240 &
+successor_pid=$!
+export FM_PRIMARY_TEST_SUCCESSOR_PID="$successor_pid"
+lock_as "$successor_pid" >/dev/null || fail 'flag-off acquisition did not ignore the retained handoff'
+[ "$(cat "$HOME_FIXTURE/state/.lock")" = "$successor_pid" ] || fail 'normal startup did not restore lock ownership'
 [ -f "$HOME_FIXTURE/state/.fresh-session" ] || fail 'flag-off acquisition deleted the handoff receipt'
-pass 'turning off the flag restores ordinary acquisition without deleting the handoff'
+pass 'turning off the flag refuses the submitted fresh launch and lets the resumed session acquire'
 
+: > "$FM_PRIMARY_TEST_LOG"
 : > "$HOME_FIXTURE/config/fresh-session-per-brief"
 capture start --brief sample
 expect_rc 2
 contains 'a prepared brief handoff is required'
+kill "$successor_pid"
+wait "$successor_pid" 2>/dev/null || true
+successor_pid=''
 kill "$FM_PRIMARY_TEST_RIVAL_PID"
 wait "$FM_PRIMARY_TEST_RIVAL_PID" 2>/dev/null || true
 FM_PRIMARY_TEST_RIVAL_PID=''

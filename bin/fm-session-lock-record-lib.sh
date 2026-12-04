@@ -21,6 +21,11 @@ fm_fresh_session_enabled() {  # <operational-home>
   [ -f "$flag" ] && [ ! -L "$flag" ]
 }
 
+fm_fresh_launch_receipt_matches_note() {  # <launch-receipt> <handoff-note>
+  [ -n "$2" ] && [ -f "$1" ] && [ ! -L "$1" ] && [ -r "$1" ] || return 1
+  [ "$(sed -n 's/^handoff_note=//p' "$1")" = "$2" ]
+}
+
 fm_proc_start_ticks() {
   local path=$1 stat_line ticks
   local -a stat_fields

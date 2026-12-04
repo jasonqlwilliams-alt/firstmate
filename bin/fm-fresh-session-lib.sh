@@ -50,10 +50,28 @@ fm_primary_pane_home_matches() {  # <pane JSON> <expected-home>
   [ "$actual" = "$expected" ]
 }
 
+fm_primary_herdr_path_valid() {  # <client-path>
+  case "$1" in
+    *$'\n'*|*$'\r'*|*$'\t'*) return 1 ;;
+    /*) [ -f "$1" ] && [ -x "$1" ] ;;
+    *) return 1 ;;
+  esac
+}
+
+fm_primary_herdr_cli() {  # <session> <herdr-args...>
+  local session=$1
+  shift
+  if [ -n "${PRIMARY_FRESH_HERDR:-}" ]; then
+    HERDR_SESSION="$session" "$PRIMARY_FRESH_HERDR" "$@" --session "$session"
+  else
+    fm_backend_herdr_cli "$session" "$@"
+  fi
+}
+
 fm_primary_herdr_pane_matches() {  # <session> <pane> <workspace> <terminal> <home>
   local info
   [ -n "$2" ] && [ -n "$3" ] && [ -n "$4" ] || return 1
-  info=$(fm_backend_herdr_cli "$1" pane get "$2") || return 1
+  info=$(fm_primary_herdr_cli "$1" pane get "$2") || return 1
   printf '%s' "$info" | jq -e --arg id "$2" --arg ws "$3" --arg terminal "$4" '
     .error == null and .result.pane.pane_id == $id
     and .result.pane.workspace_id == $ws
@@ -64,7 +82,7 @@ fm_primary_herdr_pane_matches() {  # <session> <pane> <workspace> <terminal> <ho
 
 fm_primary_herdr_pid_in_pane() {  # <session> <pane> <pid>
   local info shell pid=$3 parent n=0
-  info=$(fm_backend_herdr_cli "$1" pane process-info --pane "$2") || return 1
+  info=$(fm_primary_herdr_cli "$1" pane process-info --pane "$2") || return 1
   shell=$(printf '%s' "$info" | jq -er --arg p "$2" '
     select(.result.process_info.pane_id == $p) | .result.process_info.shell_pid | select(type == "number" and . > 1)
   ') || return 1
@@ -80,16 +98,18 @@ fm_primary_herdr_pid_in_pane() {  # <session> <pane> <pid>
 
 fm_fresh_claim_matches_launch() (  # <state> <claimant-pid> <handoff-note>
   local receipt="$1/.primary-start" home session pane workspace terminal
-  [ -f "$receipt" ] && [ ! -L "$receipt" ] && [ -n "$3" ] || return 1
+  local PRIMARY_FRESH_HERDR
+  fm_fresh_launch_receipt_matches_note "$receipt" "$3" || return 1
   # shellcheck source=bin/fm-backend.sh
   . "$SCRIPT_DIR/fm-backend.sh"
   fm_backend_source herdr || return 1
   case "$(fm_meta_get "$receipt" phase)" in prepared|detecting|launched) ;; *) return 1 ;; esac
-  [ "$(fm_meta_get "$receipt" handoff_note)" = "$3" ] || return 1
   home=$(fm_meta_get "$receipt" home)
   [ "$home" = "$FM_HOME" ] || return 1
   session=$(fm_meta_get "$receipt" session)
   case "$session" in ''|*[!A-Za-z0-9_-]*) return 1 ;; esac
+  PRIMARY_FRESH_HERDR=$(fm_meta_get "$receipt" herdr_bin)
+  [ -z "$PRIMARY_FRESH_HERDR" ] || fm_primary_herdr_path_valid "$PRIMARY_FRESH_HERDR" || return 1
   pane=$(fm_meta_get "$receipt" pane)
   workspace=$(fm_meta_get "$receipt" workspace)
   terminal=$(fm_meta_get "$receipt" terminal)

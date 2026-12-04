@@ -150,6 +150,8 @@ rm -f "$probe" 2>/dev/null || {
   exit 1
 }
 me_start=$(fm_pid_start_time "$me") || me_start=''
+launch_receipt="$STATE/.primary-start"
+launch_note=${FM_FRESH_SESSION_NOTE:-}
 legacy_self=0
 require_legacy_mode() {
   if fm_session_owner_mode_active "$STATE" || [ -n "${FM_SESSION_LOCK_GENERATION:-}" ]; then
@@ -161,7 +163,9 @@ if [ -f "$LOCK" ] && [ ! -L "$LOCK" ] && fm_session_lock_read "$LOCK"; then
   require_legacy_mode || exit 1
   old=$FM_SESSION_LOCK_PID
   if [ "$old" = "$me" ]; then
-    if [ "$FM_SESSION_LOCK_START" = "$me_start" ] && { [ -n "$me_start" ] || ! fm_fresh_session_enabled "$FM_HOME"; }; then
+    if [ "$FM_SESSION_LOCK_START" = "$me_start" ] && { [ -n "$me_start" ] || {
+      ! fm_fresh_session_enabled "$FM_HOME" && ! fm_fresh_launch_receipt_matches_note "$launch_receipt" "$launch_note"
+    }; }; then
       echo "lock acquired: harness pid $me"
       exit 0
     fi
@@ -173,7 +177,8 @@ if [ -f "$LOCK" ] && [ ! -L "$LOCK" ] && fm_session_lock_read "$LOCK"; then
 fi
 
 if ! fm_lock_try_acquire "$CLAIM_LOCK"; then
-  if [ "$legacy_self" -eq 1 ] && ! fm_fresh_session_enabled "$FM_HOME"; then
+  if [ "$legacy_self" -eq 1 ] && ! fm_fresh_session_enabled "$FM_HOME" \
+    && ! fm_fresh_launch_receipt_matches_note "$launch_receipt" "$launch_note"; then
     require_legacy_mode || exit 1
     echo "lock acquired: harness pid $me"
     exit 0
@@ -206,10 +211,15 @@ if [ -e "$LOCK" ] || [ -L "$LOCK" ]; then
     exit 1
   fi
 fi
-if fm_fresh_session_enabled "$FM_HOME" && ! { [ "$old" = "$me" ] && [ -n "$me_start" ] && [ "$FM_SESSION_LOCK_START" = "$me_start" ]; }; then
-  # shellcheck source=bin/fm-fresh-session-lib.sh
-  . "$SCRIPT_DIR/fm-fresh-session-lib.sh"
-  fm_fresh_session_check_claim "$STATE" "$old" "$FM_SESSION_LOCK_START" "$me" "$me_start" || exit 1
+if ! { [ "$old" = "$me" ] && [ -n "$me_start" ] && [ "$FM_SESSION_LOCK_START" = "$me_start" ]; }; then
+  if fm_fresh_session_enabled "$FM_HOME"; then
+    # shellcheck source=bin/fm-fresh-session-lib.sh
+    . "$SCRIPT_DIR/fm-fresh-session-lib.sh"
+    fm_fresh_session_check_claim "$STATE" "$old" "$FM_SESSION_LOCK_START" "$me" "$me_start" || exit 1
+  elif fm_fresh_launch_receipt_matches_note "$launch_receipt" "$launch_note"; then
+    echo "error: fresh-session-per-brief is disabled; this fresh launch cannot take the session lock" >&2
+    exit 1
+  fi
 fi
 if [ "$old" = "$me" ]; then
   if [ "$FM_SESSION_LOCK_START" != "$me_start" ]; then

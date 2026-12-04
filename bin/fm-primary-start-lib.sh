@@ -32,6 +32,7 @@ fm_backend_source herdr
 PRIMARY_PANE='' PRIMARY_TAB='' PRIMARY_FOUND_WORKSPACE=
 PRIMARY_OWNER='' PRIMARY_OWNER_START='' PRIMARY_LOCK=
 PRIMARY_FRESH_NOTE=''
+PRIMARY_FRESH_HERDR=''
 PRIMARY_LABEL=$(fm_backend_herdr_workspace_label)
 
 primary_validate_home() {
@@ -56,7 +57,16 @@ primary_hooks_present() {
   ' "$FM_HOME/.claude/settings.json" >/dev/null 2>&1
 }
 
-primary_cli() { fm_backend_herdr_cli "$PRIMARY_SESSION" "$@"; }
+primary_cli() { fm_primary_herdr_cli "$PRIMARY_SESSION" "$@"; }
+
+primary_pin_fresh_herdr() {
+  local bin
+  fm_backend_herdr_client_select "$PRIMARY_SESSION" force
+  bin=$(command -v "$(fm_backend_herdr_bin)") || primary_die "cannot resolve the selected Herdr client"
+  PRIMARY_FRESH_HERDR=$(fm_lock_abs_path "$bin") || primary_die "cannot resolve the selected Herdr client path"
+  fm_primary_herdr_path_valid "$PRIMARY_FRESH_HERDR" || primary_die "the selected Herdr client path is invalid"
+  FM_BACKEND_HERDR_BIN=$PRIMARY_FRESH_HERDR
+}
 
 primary_server_state() {
   local out
@@ -297,13 +307,14 @@ primary_report() {
   [ "$initialized" = true ] && [ "$recovered" = true ]
 }
 
-primary_record() {  # <phase> [terminal-id] [handoff-note]
+primary_record() {  # <phase> [terminal-id] [handoff-note] [herdr-bin]
   local tmp
   tmp=$(umask 077; mktemp "$STATE/.primary-start.XXXXXX") || primary_die "cannot publish launch receipt"
   if ! {
     printf 'phase=%s\nhome=%s\nsession=%s\nworkspace=%s\npane=%s\nterminal=%s\n' \
       "$1" "$FM_HOME" "$PRIMARY_SESSION" "$PRIMARY_FOUND_WORKSPACE" "$PRIMARY_PANE" "${2:-}" \
-      && { [ -z "${3:-}" ] || printf 'handoff_note=%s\n' "$3"; }
+      && { [ -z "${3:-}" ] || printf 'handoff_note=%s\n' "$3"; } \
+      && { [ -z "${4:-}" ] || printf 'herdr_bin=%s\n' "$4"; }
   } > "$tmp"; then primary_die "cannot write launch receipt"; fi
   mv -f -- "$tmp" "$STATE/.primary-start" || primary_die "cannot publish launch receipt"
 }
@@ -317,7 +328,7 @@ primary_finish_pending_name() {
   terminal=$(fm_meta_get "$receipt" terminal)
   primary_cli agent rename "$PRIMARY_PANE" helm >/dev/null \
     || primary_die "primary was detected but naming failed; retry start to finish naming"
-  primary_record launched "$terminal" "$(fm_meta_get "$receipt" handoff_note)"
+  primary_record launched "$terminal" "$(fm_meta_get "$receipt" handoff_note)" "$(fm_meta_get "$receipt" herdr_bin)"
 }
 
 primary_settle_prepared_launch() {
@@ -327,7 +338,7 @@ primary_settle_prepared_launch() {
     && [ "$(fm_meta_get "$receipt" phase)" = prepared ] || return 0
   PRIMARY_SESSION=$(fm_meta_get "$receipt" session)
   [ -z "$selected_session" ] || [ "$PRIMARY_SESSION" = "$selected_session" ] || return 0
-  fm_fresh_session_read "$STATE" && [ "$(fm_meta_get "$receipt" handoff_note)" = "$FM_FRESH_NOTE" ] || return 0
+  fm_fresh_session_read "$STATE" && fm_fresh_launch_receipt_matches_note "$receipt" "$FM_FRESH_NOTE" || return 0
   primary_read_lock
   [ "$PRIMARY_LOCK" = live ] && [ -n "$PRIMARY_OWNER_START" ] && fm_claude_pid_alive "$PRIMARY_OWNER" \
     && ! fm_fresh_session_pending "$PRIMARY_OWNER" "$PRIMARY_OWNER_START" \
@@ -335,7 +346,7 @@ primary_settle_prepared_launch() {
   PRIMARY_FOUND_WORKSPACE=$(fm_meta_get "$receipt" workspace)
   PRIMARY_PANE=$(fm_meta_get "$receipt" pane)
   terminal=$(fm_meta_get "$receipt" terminal)
-  primary_record launched "$terminal" "$FM_FRESH_NOTE"
+  primary_record launched "$terminal" "$FM_FRESH_NOTE" "$(fm_meta_get "$receipt" herdr_bin)"
 }
 
 primary_prepare_fresh() {
@@ -419,6 +430,7 @@ primary_start() {
   local out pane terminal command prompt flag name old_terminal old_pane receipt="$STATE/.primary-start" deadline launch_pane shell_pid
   primary_read_lock
   primary_select_fresh_handoff
+  if [ -n "$PRIMARY_FRESH_NOTE" ]; then primary_pin_fresh_herdr; fi
   primary_server_state
   if [ "$PRIMARY_SERVER" = stopped ]; then
     [ "$PRIMARY_LOCK" != live ] || primary_die "a live primary holds the lock; server was left stopped"
@@ -476,15 +488,16 @@ primary_start() {
     || primary_die "created pane is not a proven idle shell"
   primary_read_lock
   [ "$PRIMARY_LOCK" != live ] || primary_die "a primary took the lock during creation; no launch was submitted"
-  primary_record prepared "$terminal" "$PRIMARY_FRESH_NOTE"
+  primary_record prepared "$terminal" "$PRIMARY_FRESH_NOTE" "$PRIMARY_FRESH_HERDR"
   prompt='Take the primary role in this home. Read the native session-start digest; run bin/fm-session-start.sh exactly once only if it was not delivered. Defer auxiliary tabs and relabeling. Finish current-generation secondmate recovery through the existing owners, then check bin/fm-primary-start.sh ready with this exact home, backend herdr, harness claude, session and workspace. Only after recovery_ready=true run any private layout with those exact IDs. Follow the emitted Claude supervision protocol; Stop owns watcher arming. Read docs/primary-recovery.md for the recovery sequence.'
   prompt="$prompt Session=$PRIMARY_SESSION Workspace=$PRIMARY_FOUND_WORKSPACE Home=$FM_HOME"
   printf -v command 'cd -- %q && exec env' "$FM_HOME"
-  for name in "${FM_LAUNCH_CLEAR_NAMES[@]}" FM_ROOT FM_BACKEND FM_TASK_ID FM_OMP_HARNESS ANTIGRAVITY_AGENT GEMINI_CLI GEMINI_CLI_SYSTEM_SETTINGS_PATH GROK_HOOK_EVENT; do
+  for name in "${FM_LAUNCH_CLEAR_NAMES[@]}" FM_ROOT FM_BACKEND FM_TASK_ID FM_OMP_HARNESS ANTIGRAVITY_AGENT GEMINI_CLI GEMINI_CLI_SYSTEM_SETTINGS_PATH GROK_HOOK_EVENT FM_FRESH_SESSION_NOTE; do
     printf -v command '%s -u %q' "$command" "$name"
   done
   if [ -n "$PRIMARY_FRESH_NOTE" ]; then
-    printf -v command '%s %q' "$command" "FM_FRESH_SESSION_NOTE=$PRIMARY_FRESH_NOTE"
+    printf -v command '%s %q %q %q' "$command" "FM_FRESH_SESSION_NOTE=$PRIMARY_FRESH_NOTE" \
+      "FM_BACKEND_HERDR_BIN=$PRIMARY_FRESH_HERDR" "FM_BACKEND_HERDR_CLIENT_SESSION=$PRIMARY_SESSION"
     prompt="$prompt Read the prepared brief handoff at the path reported in the digest."
   fi
   printf -v command '%s %q %q %q' "$command" "FM_HOME=$FM_HOME" 'CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false' 'CLAUDE_CODE_SEND_FEEDBACK=0'
@@ -512,7 +525,7 @@ primary_start() {
     primary_die "fresh-session-per-brief was enabled during launch preparation; no command was submitted. $(fm_fresh_session_preparation_hint)"
   fi
   primary_cli pane run "$PRIMARY_PANE" "$command" >/dev/null || primary_die "launch outcome is unknown; receipt retained, no retry"
-  primary_record detecting "$terminal" "$PRIMARY_FRESH_NOTE"
+  primary_record detecting "$terminal" "$PRIMARY_FRESH_NOTE" "$PRIMARY_FRESH_HERDR"
   deadline=$(( $(date +%s) + 30 ))
   while :; do
     primary_discover
