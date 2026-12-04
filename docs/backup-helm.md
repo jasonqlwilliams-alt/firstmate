@@ -54,6 +54,9 @@ That watch treats any exhausted Claude window as exhausted, so a Fable window at
 
 ## Arm
 
+Both arming and handover refuse while [fresh sessions per brief](configuration.md#fresh-claude-session-per-brief-configfresh-session-per-brief) are enabled in the home.
+An already-armed handover also checks the flag before sending `/stow` or `/exit` and before launching the successor.
+
 Run this from the live Claude helm pane, with `FM_HOME` pointing at that operational home:
 
 ```sh
@@ -105,8 +108,8 @@ Firstmate on the new helm drains an ordinary `when` wake, classifies it, acknowl
 Do not run handover again from that wake.
 
 A `fired` outcome means the successor was launched.
-`action-failed` means Claude was left in place.
-Read the captured output, then re-arm only after the blocker is gone.
+An `action-failed` outcome requires checking the captured output and current lock owner because handover can fail after Claude exits.
+Re-arm only after the blocker is gone.
 
 ## Switching back
 

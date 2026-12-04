@@ -137,8 +137,8 @@ primary_receipt_matches_pane() {
   fm_primary_herdr_pane_matches "$PRIMARY_SESSION" "$id" "$ws" "$terminal" "$FM_HOME"
 }
 
-primary_discover() {
-  local panes workspaces row id ws state agent home_spaces=''
+primary_discover() {  # [fresh pane just submitted]
+  local pending_fresh_pane=${1:-} panes workspaces row id ws state agent home_spaces=''
   PRIMARY_PANE='' PRIMARY_TAB='' PRIMARY_FOUND_WORKSPACE=
   panes=$(primary_cli pane list) || primary_die "pane inventory is unreadable"
   workspaces=$(primary_cli workspace list) || primary_die "workspace inventory is unreadable"
@@ -170,6 +170,11 @@ primary_discover() {
         [ -z "$PRIMARY_PANE" ] || primary_die "multiple live primary candidates; no agent was changed"
         PRIMARY_PANE=$id PRIMARY_FOUND_WORKSPACE=$ws
         PRIMARY_TAB=$(printf '%s' "$row" | jq -er '.tab_id') || primary_die "primary tab is unreadable"
+        ;;
+      unknown)
+        # Herdr can report an unknown agent while this exact launch registers.
+        # Let the caller's bounded detection poll retry without resubmitting it.
+        [ "$id" = "$pending_fresh_pane" ] || primary_die "home pane $id has ambiguous agent state"
         ;;
       *) primary_die "home pane $id has ambiguous agent state" ;;
     esac
@@ -331,15 +336,22 @@ primary_record() {  # <phase> [terminal-id] [handoff-note] [herdr-bin]
 }
 
 primary_finish_pending_name() {
-  local terminal receipt="$STATE/.primary-start"
+  local terminal note rename_output receipt="$STATE/.primary-start"
   if ! { [ "$(fm_meta_get "$receipt" phase)" = detecting ] \
     && primary_receipt_matches_pane "$PRIMARY_PANE" "$PRIMARY_FOUND_WORKSPACE"; }; then
     primary_die "pending primary launch no longer matches its terminal; no agent was renamed"
   fi
   terminal=$(fm_meta_get "$receipt" terminal)
-  primary_cli agent rename "$PRIMARY_PANE" helm >/dev/null \
-    || primary_die "primary was detected but naming failed; retry start to finish naming"
-  primary_record launched "$terminal" "$(fm_meta_get "$receipt" handoff_note)" "$(fm_meta_get "$receipt" herdr_bin)"
+  note=$(fm_meta_get "$receipt" handoff_note)
+  if ! rename_output=$(primary_cli agent rename "$PRIMARY_PANE" helm 2>&1); then
+    if [ -z "$note" ] || ! jq -e '.error.code == "agent_name_taken"' <<< "$rename_output" >/dev/null; then
+      [ -z "$rename_output" ] || printf '%s\n' "$rename_output" >&2
+      primary_die "primary was detected but naming failed; retry start to finish naming"
+    fi
+    # A refused fresh session can keep its display name through opt-out.
+    printf 'primary-start: name helm is already used; the new primary is in pane %s\n' "$PRIMARY_PANE" >&2
+  fi
+  primary_record launched "$terminal" "$note" "$(fm_meta_get "$receipt" herdr_bin)"
 }
 
 primary_settle_prepared_launch() {
@@ -540,7 +552,7 @@ primary_start() {
   primary_record detecting "$terminal" "$PRIMARY_FRESH_NOTE" "$PRIMARY_FRESH_HERDR"
   deadline=$(( $(date +%s) + 30 ))
   while :; do
-    primary_discover
+    primary_discover "${PRIMARY_FRESH_NOTE:+$launch_pane}"
     if [ -n "$PRIMARY_PANE" ]; then
       [ "$PRIMARY_PANE" = "$launch_pane" ] || primary_die "another primary appeared; submitted launch remains uncertain"
       primary_finish_pending_name

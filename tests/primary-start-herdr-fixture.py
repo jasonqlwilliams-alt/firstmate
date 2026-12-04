@@ -66,7 +66,7 @@ def create(workspace, home):
 
 def public(pane):
     return {k: v for k, v in pane.items()
-            if k not in ("active", "kind", "status", "process", "process_pid")}
+            if k not in ("active", "kind", "status", "process", "process_pid", "registration_pending")}
 
 
 command = args[:2]
@@ -123,12 +123,18 @@ elif command in (["pane", "get"], ["pane", "process-info"], ["agent", "get"],
     elif command == ["agent", "get"]:
         if not pane["active"]:
             error("agent_not_found")
+        status = pane.get("status", "idle")
+        if pane.pop("registration_pending", False):
+            status = "unknown"
+            save()
         emit({"agent": {"agent": pane.get("kind", "claude"),
-                        "agent_status": pane.get("status", "idle")}})
+                        "agent_status": status}})
     elif command == ["pane", "run"]:
         state["submitted"] = args[3]
         if not state.get("stall"):
             pane["active"] = True
+            if state.get("registration_pending_once"):
+                pane["registration_pending"] = True
             if state.get("launch_pid"):
                 pane["process_pid"] = state["launch_pid"]
             if state.get("launch_process"):
@@ -142,6 +148,8 @@ elif command in (["pane", "get"], ["pane", "process-info"], ["agent", "get"],
             state["rename_fail_once"] = False
             save()
             error("simulated_rename_failure")
+        if any(other is not pane and other.get("agent_name") == args[3] for other in state["panes"]):
+            error("agent_name_taken")
         pane["agent_name"] = args[3]
         save()
         emit({"type": "renamed"})

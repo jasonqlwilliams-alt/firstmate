@@ -74,17 +74,19 @@ No watcher is needed when the home has no supervision demand.
 
 ## Fresh session per brief
 
-With [the local flag](configuration.md#fresh-claude-session-per-brief-configfresh-session-per-brief) enabled, use a fresh Claude session for the next brief.
 The primary coordinates and supervises the brief, and delegates build work to workers.
-If the current Claude owns a PID-only lock, run `bin/fm-lock.sh` from inside that Claude with the flag disabled, then verify that `state/.lock.start` contains the PID from `state/.lock` and its start token and that `bin/fm-lock.sh status` reports the owner live before enabling the flag.
+Preparation requires a live Claude that owns the lock with a verified process start token.
+If the current Claude owns a PID-only lock, run `bin/fm-lock.sh` from inside that Claude with the flag disabled, then verify that `state/.lock.start` contains the PID from `state/.lock` and its start token and that `bin/fm-lock.sh status` reports the owner live.
+Check the [quota backup compatibility rule](backup-helm.md#arm) and enable the [local flag](configuration.md#fresh-claude-session-per-brief-configfresh-session-per-brief) before preparation.
 
 1. Within the current lock-owning Claude, persist a JSON checkpoint with the brief's goal, current state, evidence paths, exact next action, fences, and any dated decisions.
    The `prepare-fresh` help describes the fields.
    Run `bin/fm-primary-start.sh prepare-fresh --home <absolute-home> --brief <id> --checkpoint <json-file>`.
    Keep the printed note path and finish the outgoing session normally after preparation succeeds.
-2. From an operator terminal, use the [start command](#start) with `--brief <id>`.
+2. From an operator terminal, use the [start command](#start) with the same `--brief <id>`.
    It launches a new Claude session without restoring a transcript.
-   SessionStart points at the prepared note and runs the normal digest.
+   The digest supplies the private note's path only during full startup by the bound lock owner.
+   If the note becomes unavailable after lock acquisition, follow the durable records in the digest.
    The note captures in-flight work, open holds with their owners, workers and their recorded panes, open decision events and their source paths, and unacknowledged wakes.
    Use the startup digest for the persistent secondmate inventory.
    The handoff reads the same operator-configured backlog as the home's own backlog tools, including any selected adapter ([backlog configuration](configuration.md#backlog-backend-taskstoml--configbacklog-backend)).
@@ -94,17 +96,20 @@ If the current Claude owns a PID-only lock, run `bin/fm-lock.sh` from inside tha
    If a Markdown task title contains hold-annotation syntax, the handoff may misreport that hold, so verify it in the original backlog.
    Reconcile this snapshot against the normal startup digest, which can include newer events.
 
+If preparation reports an unsettled prior launch, retry `start` without a brief argument in its recorded Herdr session while its owner is live, or archive the receipt only after verifying the prior launch is retired.
 The outgoing process must exit before the successor can claim the lock.
-The lock continues to name the outgoing PID until the bound successor publishes its own PID through the existing lock writer.
-With the flag enabled, only the claimant in the Herdr terminal recorded for the prepared handoff can take ownership, including after an interrupted publication.
-Stop hooks use the resulting lock owner and the normal inbox and wake-drain paths remain in use.
-A crashed predecessor's in-flight Stop hook may still write its block budget or failure marker once after the successor takes the lock.
-[Quota backup](backup-helm.md) is incompatible with fresh sessions.
+The lock continues to name the outgoing PID until the bound successor publishes its own PID and process start token through the home's existing lock writer.
+With the flag enabled, only a verified Claude process in the Herdr terminal recorded for the prepared handoff can take ownership, including after an interrupted publication.
+The recorded Herdr client must remain available for that ownership check.
+The [Claude Stop hooks](turnend-guard.md#harness-integrations) follow the new owner, and the successor uses the usual inbox and wake-drain procedures.
 
 To roll back, exit the fresh session if it owns the lock, run `bin/fm-primary-start.sh disable-fresh --home <absolute-home>`, and run `claude --resume <prior-session-id>` in the home.
 The command removes the flag under the session lock acquisition mutex, and any claimant still verifying its pane rechecks the flag before publishing ownership.
 If a submitted fresh launch arrives after the flag is removed, its recorded handoff binding prevents it from taking the lock.
 The resumed Claude takes the lock through the normal startup path.
+Use the [session launcher](configuration.md#launch-bound-session-ownership-configsession-lock-owner) to run the resume command if the home uses launch-bound ownership.
+If a refused fresh pane stays open, readiness uses the verified lock owner, and a later start with `--brief` uses the selected handoff.
+If the old pane still holds the display name `helm`, use the pane ID printed by the fresh launch.
 The handoff files require no migration and can stay in place.
 
 ## Ownership boundaries
@@ -119,4 +124,5 @@ The secondmate restart tool remains the owner of persist-before-restart updates 
 Neither is a cold-boot prerequisite.
 
 The fake-backed regression entry point is `bin/fm-test-run.sh tests/fm-primary-start.test.sh`.
-It does not launch real harnesses or certify end-to-end interactive recovery on an operator's host.
+`tests/fm-session-start.test.sh` covers delivery of the handoff pointer to the new lock owner.
+These fixture suites simulate recovery and leave interactive recovery verification to the operator.

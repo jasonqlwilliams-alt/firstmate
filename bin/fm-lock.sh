@@ -90,6 +90,32 @@ refuse_disabled_fresh_launch() {
   echo "error: fresh-session-per-brief is disabled; this fresh launch cannot take the session lock" >&2
   exit 1
 }
+launch_receipt="$STATE/.primary-start"
+launch_note=${FM_FRESH_SESSION_NOTE:-}
+fresh_launch_seen=0
+verified_binding=''
+
+# Herdr proof runs outside the acquisition mutex so opt-out can proceed.
+verify_fresh_pane() {
+  if fm_fresh_session_enabled "$FM_HOME" && fm_fresh_launch_receipt_matches_note "$launch_receipt" "$launch_note"; then
+    fresh_launch_seen=1
+    if [ -n "$2" ] && fm_claude_pid_alive "$1"; then
+      # shellcheck source=bin/fm-backend.sh
+      . "$SCRIPT_DIR/fm-backend.sh"
+      verified_binding=$(fm_fresh_claim_verified_binding "$STATE" "$1" "$launch_note") || verified_binding=''
+    fi
+  fi
+}
+
+# Both publication paths recheck the same receipt and flag under the mutex.
+verify_fresh_takeover() {
+  if fm_fresh_session_enabled "$FM_HOME"; then
+    fm_fresh_session_check_claim "$STATE" "$FM_SESSION_LOCK_PID" "$FM_SESSION_LOCK_START" "$1" "$2" "$verified_binding" || exit 1
+    fm_fresh_session_enabled "$FM_HOME" || refuse_disabled_fresh_launch
+  elif [ "$fresh_launch_seen" -eq 1 ] || fm_fresh_launch_receipt_matches_note "$launch_receipt" "$launch_note"; then
+    refuse_disabled_fresh_launch
+  fi
+}
 trap release_claim_lock EXIT
 trap 'exit 1' HUP INT TERM
 
@@ -123,17 +149,20 @@ if fm_session_owner_mode_active "$STATE" || fm_session_owner_context_present; th
     fi
     launch_candidate_may_replace || exit 1
   fi
+  verify_fresh_pane "$FM_SESSION_OWNER_PID" "$FM_SESSION_OWNER_START"
   claim_launch_owner() (
     fm_lock_acquire_wait "$CLAIM_LOCK"
     CLAIM_LOCK_HELD=1
     trap release_claim_lock EXIT
     trap 'exit 1' HUP INT TERM
     fm_session_owner_context || { echo 'error: session owner lifetime ended during lock acquisition' >&2; exit 1; }
+    FM_SESSION_LOCK_PID='' FM_SESSION_LOCK_START=''
     if [ -e "$LOCK" ] || [ -L "$LOCK" ]; then
       fm_session_lock_read "$LOCK" || { echo 'error: session owner record is unreadable' >&2; exit 1; }
       fm_session_owner_matches_context && exit 0
       launch_candidate_may_replace || exit 1
     fi
+    verify_fresh_takeover "$FM_SESSION_OWNER_PID" "$FM_SESSION_OWNER_START"
     fm_session_owner_publish "$LOCK" "$FM_LOCK_OWNER_DIR"
   )
   claim_launch_owner || exit 1
@@ -156,8 +185,6 @@ rm -f "$probe" 2>/dev/null || {
   exit 1
 }
 me_start=$(fm_pid_start_time "$me") || me_start=''
-launch_receipt="$STATE/.primary-start"
-launch_note=${FM_FRESH_SESSION_NOTE:-}
 legacy_self=0
 require_legacy_mode() {
   if fm_session_owner_mode_active "$STATE" || [ -n "${FM_SESSION_LOCK_GENERATION:-}" ]; then
@@ -182,18 +209,7 @@ if [ -f "$LOCK" ] && [ ! -L "$LOCK" ] && fm_session_lock_read "$LOCK"; then
   fi
 fi
 
-# Prove the pane before acquiring the publication mutex so opt-out can proceed
-# during Herdr calls. Verify the same launch binding again under the mutex.
-fresh_launch_seen=0
-verified_binding=''
-if fm_fresh_session_enabled "$FM_HOME" && fm_fresh_launch_receipt_matches_note "$launch_receipt" "$launch_note"; then
-  fresh_launch_seen=1
-  if [ -n "$me_start" ] && fm_claude_pid_alive "$me"; then
-    # shellcheck source=bin/fm-backend.sh
-    . "$SCRIPT_DIR/fm-backend.sh"
-    verified_binding=$(fm_fresh_claim_verified_binding "$STATE" "$me" "$launch_note") || verified_binding=''
-  fi
-fi
+verify_fresh_pane "$me" "$me_start"
 
 if ! fm_lock_try_acquire "$CLAIM_LOCK"; then
   if [ "$legacy_self" -eq 1 ] && ! fm_fresh_session_enabled "$FM_HOME" \
@@ -214,6 +230,7 @@ CLAIM_LOCK_HELD=1
 require_legacy_mode || exit 1
 
 old=''
+FM_SESSION_LOCK_PID='' FM_SESSION_LOCK_START=''
 if [ -e "$LOCK" ] || [ -L "$LOCK" ]; then
   if [ ! -f "$LOCK" ] || [ -L "$LOCK" ]; then
     echo "error: session lock is not a regular file; operate read-only until resolved" >&2
@@ -231,12 +248,7 @@ if [ -e "$LOCK" ] || [ -L "$LOCK" ]; then
   fi
 fi
 if ! { [ "$old" = "$me" ] && [ -n "$me_start" ] && [ "$FM_SESSION_LOCK_START" = "$me_start" ]; }; then
-  if fm_fresh_session_enabled "$FM_HOME"; then
-    fm_fresh_session_check_claim "$STATE" "$old" "$FM_SESSION_LOCK_START" "$me" "$me_start" "$verified_binding" || exit 1
-    fm_fresh_session_enabled "$FM_HOME" || refuse_disabled_fresh_launch
-  elif [ "$fresh_launch_seen" -eq 1 ] || fm_fresh_launch_receipt_matches_note "$launch_receipt" "$launch_note"; then
-    refuse_disabled_fresh_launch
-  fi
+  verify_fresh_takeover "$me" "$me_start"
 fi
 if [ "$old" = "$me" ]; then
   if [ "$FM_SESSION_LOCK_START" != "$me_start" ]; then

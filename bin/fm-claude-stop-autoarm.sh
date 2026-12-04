@@ -10,11 +10,9 @@
 #   - Scope: only a genuine primary checkout (plain checkout or validly marked
 #     secondmate home) with AGENTS.md, bin/, and the effective state dir - the
 #     exact fm-turnend-guard.sh scope. Child crew/scout worktrees stay inert.
-#   - Identity: only when THIS session's harness ancestor holds state/.lock.
-#     When an existing numeric owner fails the shared harness-liveness predicate,
-#     the hook delegates guarded recovery to bin/fm-lock.sh and then re-verifies
-#     ownership. A live owner, missing lock, malformed lock, or unresolved
-#     ancestry remains inert, so a competing session never arms or rewakes.
+#   - Identity: only the verified owner of state/.lock may arm or rewake.
+#     See docs/watcher-continuity.md for stale-owner recovery and the
+#     session-bound Stop rules it points to.
 #   - AFK: while state/.afk exists the away daemon owns the watcher and triage;
 #     this hook exits 0 and NEVER rewakes the primary (checked again at
 #     translation time so a mid-cycle AFK transition is honored).
@@ -138,11 +136,12 @@ fm_primary_scope_matches "$FM_ROOT" "$STATE" || exit 0
 RECOVER_SESSION_LOCK=0
 STOP_OWNER_PID=''
 STOP_OWNER_START=''
-if fm_fresh_session_enabled "$FM_HOME"; then
+if fm_fresh_session_enabled "$FM_HOME" \
+  || fm_fresh_launch_receipt_matches_note "$STATE/.primary-start" "${FM_FRESH_SESSION_NOTE:-}"; then
   fm_fresh_session_owned_by_self "$STATE" || exit 0
   STOP_OWNER_PID=$FM_SESSION_LOCK_PID
   STOP_OWNER_START=$FM_SESSION_LOCK_START
-elif ! fm_session_lock_owned_by_self "$STATE"; then
+elif ! fm_session_hook_owns_lock "$STATE"; then
   case "$FM_SESSION_LOCK_PID" in
     ''|*[!0-9]*) exit 0 ;;
   esac
@@ -170,7 +169,9 @@ fi
 
 SESSION_OWNER_GENERATION=$FM_SESSION_LOCK_GENERATION
 autoarm_session_still_owns() {
-  fm_session_hook_owns_lock "$STATE" && [ "$FM_SESSION_LOCK_GENERATION" = "$SESSION_OWNER_GENERATION" ]
+  fm_session_hook_owns_lock "$STATE" && [ "$FM_SESSION_LOCK_GENERATION" = "$SESSION_OWNER_GENERATION" ] \
+    && { [ -z "$STOP_OWNER_START" ] \
+      || { [ "$FM_SESSION_LOCK_PID" = "$STOP_OWNER_PID" ] && [ "$FM_SESSION_LOCK_START" = "$STOP_OWNER_START" ]; }; }
 }
 
 # --- single-flight generation claim --------------------------------------------
@@ -185,8 +186,8 @@ autoarm_session_still_owns() {
 # pre-generation build (or the guard's own terminal-check), which the legacy
 # shim defers to while genuinely deciding and reclaims once when proven
 # abandoned.
-fm_autoarm_claim_open "$STATE" "$GRACE" "$STOP_OWNER_PID" "$STOP_OWNER_START" && exit 0
-fm_autoarm_claim_next "$STATE" "$GRACE" "$STOP_OWNER_PID" "$STOP_OWNER_START"
+fm_autoarm_claim_open "$STATE" "$GRACE" && exit 0
+fm_autoarm_claim_next "$STATE" "$GRACE" "$SESSION_OWNER_GENERATION" "$STOP_OWNER_PID" "$STOP_OWNER_START"
 CLAIM_RC=$?
 if [ "$CLAIM_RC" -ne 0 ]; then
   [ "$CLAIM_RC" -eq 2 ] && exit 0
@@ -209,10 +210,7 @@ MY_GEN=$FM_AUTOARM_MY_GEN
 autoarm_commit() {  # <outcome> [marker-file]
   local outcome=$1 marker=${2:-} session_pid recovery
   if [ "$outcome" = rewake ]; then
-    fm_session_lock_owned_by_self "$STATE" || return 2
-    if [ -n "$STOP_OWNER_PID" ]; then
-      [ "$FM_SESSION_LOCK_PID" = "$STOP_OWNER_PID" ] && [ "$FM_SESSION_LOCK_START" = "$STOP_OWNER_START" ] || return 2
-    fi
+    autoarm_session_still_owns || return 2
     session_pid=$FM_SESSION_LOCK_PID
     fm_recovery_marker_snapshot "$STATE/.watcher-down" || return 2
     case "$FM_RECOVERY_MARKER_TOKEN" in
@@ -237,11 +235,6 @@ autoarm_record() {  # <outcome>
   fm_autoarm_write_owned "$STATE" "$MY_GEN" "$1" >/dev/null 2>&1 || true
 }
 
-autoarm_session_is_current() {
-  [ -z "$STOP_OWNER_PID" ] || { fm_fresh_session_owned_by_self "$STATE" \
-    && [ "$FM_SESSION_LOCK_PID" = "$STOP_OWNER_PID" ] && [ "$FM_SESSION_LOCK_START" = "$STOP_OWNER_START" ]; }
-}
-
 # X mode cadence: source the generated config so an X instance polls at its
 # 30s cadence (fm-bootstrap.sh x_mode_setup contract).
 # shellcheck source=/dev/null
@@ -260,29 +253,25 @@ HEALTHY=0
 LEASE_EXPIRED=0
 attempt=0
 while [ "$attempt" -lt "$AUTOARM_ATTEMPTS" ]; do
+  attempt=$((attempt + 1))
+  OUT=$(mktemp "$STATE/.claude-autoarm-output.XXXXXX") || OUT=
   # A superseded owner must not start or attach another watcher or mutate any
-  # watcher/wake state: re-verify generation ownership before every arm
-  # invocation, first attempt and retries alike.
+  # watcher/wake state: re-verify ownership after preparing the output file
+  # and before invoking the arm, first attempt and retries alike.
   if ! fm_autoarm_still_owner "$STATE" "$MY_GEN"; then
     [ -z "$OUT" ] || rm -f "$OUT" 2>/dev/null || true
     exit 0
   fi
-  attempt=$((attempt + 1))
-  OUT=$(mktemp "$STATE/.claude-autoarm-output.XXXXXX") || OUT=
   ARM_RC=124
   LEASE_REMAINING=$((LEASE_DEADLINE - SECONDS))
   if [ "$LEASE_REMAINING" -gt 0 ]; then
-    if ! autoarm_session_is_current; then
-      [ -z "$OUT" ] || rm -f "$OUT" 2>/dev/null || true
-      exit 0
-    fi
     # This runner waits and reaps its bounded child tree. It never detaches a
     # watcher or outlives this hook. Do not reset the lease for retries.
     FM_GUARD_GRACE="$GRACE" fm_run_timed --wait-on-term "$LEASE_REMAINING" \
       "$SCRIPT_DIR/fm-watch-arm.sh" >"${OUT:-/dev/null}" 2>&1
     ARM_RC=$?
   fi
-  if ! autoarm_session_is_current; then
+  if ! fm_autoarm_still_owner "$STATE" "$MY_GEN"; then
     [ -z "$OUT" ] || rm -f "$OUT" 2>/dev/null || true
     exit 0
   fi
@@ -375,13 +364,15 @@ if [ "$LEASE_EXPIRED" -eq 1 ]; then
     # Reclaim only a provably dead lock through its existing serialized owner.
     # Clearing it on the successor's startup would mint a second down episode
     # after the handling turn had already acknowledged the first one.
-    if ! fm_recovery_transition "$STATE/.watcher-down" release-lock "$STATE/.watch.lock" handling "$SESSION_OWNER_GENERATION"; then
+    if ! fm_recovery_transition "$STATE/.watcher-down" release-lock "$STATE/.watch.lock" handling \
+      "$SESSION_OWNER_GENERATION" "$STOP_OWNER_PID" "$STOP_OWNER_START"; then
       fm_lock_release "$STATE/.watch.lock"
       ACTIONABLE=0
     fi
   elif fm_watcher_healthy "$STATE" "$SCRIPT_DIR/fm-watch.sh" "$GRACE" "$FM_HOME"; then
     # An attached peer watcher remains live; never release its lock.
-    fm_recovery_marker_publish "$STATE/.watcher-down" handling "$SESSION_OWNER_GENERATION" || ACTIONABLE=0
+    fm_recovery_marker_publish "$STATE/.watcher-down" handling \
+      "$SESSION_OWNER_GENERATION" "$STOP_OWNER_PID" "$STOP_OWNER_START" || ACTIONABLE=0
   else
     ACTIONABLE=0
   fi

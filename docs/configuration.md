@@ -499,11 +499,11 @@ There is no shared learnings file by captain decision.
 
 ## Fresh Claude session per brief (config/fresh-session-per-brief)
 
-The optional local, gitignored `config/fresh-session-per-brief` presence flag enables coordinated Claude primary handoffs through the Herdr launcher.
-The flag is off by default and stays local to the primary home.
+To opt in to coordinated Claude primary handoffs through the Herdr launcher, create an empty regular file at `config/fresh-session-per-brief` in the primary home after checking the prerequisites in [primary recovery](primary-recovery.md#fresh-session-per-brief).
+The flag is off by default and is gitignored.
+Firstmate checks the flag in the home that owns the session lock even when `FM_CONFIG_OVERRIDE` points elsewhere.
 Notes are stored in the home's private `data/session-handoffs/` directory.
 Copy a note if you need a record elsewhere.
-See [primary recovery](primary-recovery.md#fresh-session-per-brief) for the handoff and rollback sequence.
 
 ## Startup memory budget (config/startup-memory-budget)
 

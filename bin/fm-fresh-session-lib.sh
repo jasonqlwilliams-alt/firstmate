@@ -23,7 +23,10 @@ fm_fresh_session_read() {  # <state>; 1 absent, 2 unreadable or malformed
     ! IFS= read -r extra && [ -z "$extra" ]
   } < "$receipt" || return 2
   case "$FM_FRESH_PREDECESSOR" in ''|0|1|*[!0-9]*) return 2 ;; esac
-  case "$FM_FRESH_PREDECESSOR_START" in proc:?*|lstart:?*) ;; *) return 2 ;; esac
+  case "$FM_FRESH_PREDECESSOR_START" in
+    proc:?*|lstart:?*) ;;
+    *) fm_session_owner_token_valid "$FM_FRESH_PREDECESSOR_START" || return 2 ;;
+  esac
   fm_fresh_brief_id_valid "$FM_FRESH_BRIEF" || return 2
   case "$FM_FRESH_NOTE" in *$'\r'*|*$'\t'*) return 2 ;; /*.md) ;; *) return 2 ;; esac
 }
@@ -125,7 +128,7 @@ fm_fresh_claim_verified_binding() (  # <state> <claimant-pid> <handoff-note>
 )
 
 fm_fresh_session_check_claim() {  # <state> <lock-pid> <lock-start> <claimant-pid> <claimant-start> <verified-binding>
-  local rc=0 current binding
+  local rc=0 binding
   fm_fresh_session_read "$1" || rc=$?
   case "$rc" in
     1) echo "error: a prepared brief handoff is required" >&2; fm_fresh_session_preparation_hint >&2; return 1 ;;
@@ -144,14 +147,11 @@ fm_fresh_session_check_claim() {  # <state> <lock-pid> <lock-start> <claimant-pi
     echo "error: brief handoff requires a new verified Claude session" >&2
     return 1
   fi
-  # A different start time is only positive evidence of PID reuse when it can
-  # be read. Refuse on ambiguous liveness instead of displacing a live owner.
-  if kill -0 "$2" 2>/dev/null; then
-    current=$(fm_pid_start_time "$2") || current=''
-    if [ -z "$current" ] || [ "$current" = "$FM_FRESH_PREDECESSOR_START" ]; then
-      echo "error: the outgoing brief session still holds the lock" >&2
-      return 1
-    fi
+  rc=0
+  fm_session_owner_liveness "$2" "$FM_FRESH_PREDECESSOR_START" || rc=$?
+  if [ "$rc" -ne 2 ]; then
+    echo "error: the outgoing brief session still holds the lock or its exit cannot be verified" >&2
+    return 1
   fi
   if [ -z "$6" ] || ! binding=$(fm_fresh_launch_binding "$1" "$FM_FRESH_NOTE") || [ "$binding" != "$6" ]; then
     echo "error: claimant does not match the recorded Herdr launch for brief $FM_FRESH_BRIEF" >&2

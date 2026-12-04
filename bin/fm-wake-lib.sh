@@ -748,11 +748,11 @@ _fm_recovery_marker_write_locked() {
 # new down stretch mints a new generation.
 # docs/watcher-continuity.md owns the recovery contract and sequence-safety rationale.
 _fm_recovery_marker_publish() {
-  local marker=$1 kind=${2:-downtime} session_generation=${3-} lock saved_token generation='' status=pending
+  local marker=$1 kind=${2:-downtime} lock saved_token generation='' status=pending
   case "$kind" in handling|downtime) ;; *) return 1 ;; esac
   lock="${marker}.lock"
   fm_lock_acquire_wait "$lock" || return 1
-  if [ "$#" -ge 3 ] && ! fm_autoarm_session_current "${marker%/*}" "$session_generation"; then
+  if [ "$#" -ge 3 ] && ! fm_autoarm_session_current "${marker%/*}" "${@:3}"; then
     fm_lock_release "$lock"
     return 1
   fi
@@ -1868,7 +1868,7 @@ fm_failure_episode_reset() {
       ;;
     *) return 1 ;;
   esac
-  if [ "$#" -ge 3 ] && ! fm_autoarm_session_current "$state" "$3"; then
+  if [ "$#" -ge 3 ] && ! fm_autoarm_session_current "$state" "${@:3}"; then
     [ "$acquired" -eq 0 ] || fm_lock_release "$lock"
     return 1
   fi
@@ -1901,12 +1901,13 @@ fm_failure_episode_reset() {
 # generation. This is an optimistic, generation-based single-flight design:
 #
 #   - The CURRENT claim is the ledger's latest entry: line 1 begins with the
-#     "epoch=N owner_pid=P outcome=O updated_at=T" record. A "rewake" outcome
-#     also records "session_pid=S recovery_generation=G", binding that
-#     handling turn to its live session-lock owner and watcher recovery episode.
-#     Launch-bound claims also record "session_generation=H" for the verified
-#     session owner. Failure markers carry that same generation.
-#     Line 2 is the claiming process's pid-identity, the same identity every other
+#     "epoch=N owner_pid=P outcome=O updated_at=T" record. A session-bound claim
+#     also records "session_pid=S" there and "start=<session-start-token>" on
+#     line 3. A "rewake" outcome records "session_pid=S recovery_generation=G"
+#     on line 1 to identify its session and watcher recovery episode.
+#     Launch-bound claims also record "session_generation=H" on line 1.
+#     Their failure markers carry that same generation.
+#     Line 2 is the claiming hook's pid-identity, the same identity every other
 #     supervision lock in this repo records (fm_pid_identity above). The
 #     identity is MANDATORY: a claimant that cannot record it does not claim
 #     (continuity falls to the synchronous guard), and the identity is read
@@ -1987,13 +1988,13 @@ _fm_autoarm_epoch_field() {  # <epoch-file> <field>
 }
 
 # Parse the current ledger claim. Sets FM_AUTOARM_GEN, FM_AUTOARM_OWNER,
-# FM_AUTOARM_OUTCOME, FM_AUTOARM_SESSION, FM_AUTOARM_SESSION_GENERATION,
-# FM_AUTOARM_UPDATED_AT, FM_AUTOARM_RECOVERY, and
+# FM_AUTOARM_OUTCOME, FM_AUTOARM_SESSION, FM_AUTOARM_SESSION_START,
+# FM_AUTOARM_SESSION_GENERATION, FM_AUTOARM_UPDATED_AT, FM_AUTOARM_RECOVERY, and
 # FM_AUTOARM_IDENTITY (line 2 of the entry, and ONLY
 # line 2 - identity is never substituted from a lock, so a transient
 # micro-mutex hold or a reused pid can never authenticate a stale entry).
-fm_autoarm_ledger_read() {  # <state-dir> [session-pid session-start]
-  local state=$1 session=${2:-} epoch token start_record=''
+fm_autoarm_ledger_read() {  # <state-dir>
+  local state=$1 epoch token start_record=''
   local -a fields=()
   epoch="$state/.claude-autoarm-epoch"
   FM_AUTOARM_GEN=
@@ -2021,36 +2022,37 @@ fm_autoarm_ledger_read() {  # <state-dir> [session-pid session-start]
         # shellcheck disable=SC2034 # Read by the watcher-gap hook.
         FM_AUTOARM_UPDATED_AT=${token#*=}
         ;;
+      session_generation=?*) FM_AUTOARM_SESSION_GENERATION=${FM_AUTOARM_SESSION_GENERATION:-${token#*=}} ;;
       recovery_generation=?*) FM_AUTOARM_RECOVERY=${FM_AUTOARM_RECOVERY:-${token#*=}} ;;
     esac
   done
-  if [ "$#" -gt 1 ] && ! fm_autoarm_stop_owner_matches "$state" "$session" "${3:-}"; then
-    return 2
-  fi
   case "$FM_AUTOARM_GEN" in
     ''|*[!0-9]*) return 1 ;;
   esac
   [ -n "$FM_AUTOARM_OWNER" ] && [ -n "$FM_AUTOARM_OUTCOME" ]
 }
 
-fm_autoarm_session_matches() {  # <session-pid> <session-start>
-  [ "$FM_AUTOARM_SESSION" = "$1" ] || return 1
-  if [ -z "$FM_AUTOARM_SESSION_START" ]; then
-    ! fm_fresh_session_enabled "$FM_HOME"
-  else
-    [ "$FM_AUTOARM_SESSION_START" = "$2" ]
+fm_autoarm_session_current() {  # <state-dir> <session-generation> [session-pid session-start]
+  local state=$1 generation=$2 session=${3:-} start=${4:-}
+  if [ -z "$generation" ]; then
+    [ ! -e "$state/.lock.owner-format" ] && [ ! -L "$state/.lock.owner-format" ] || return 1
+    [ -n "$start" ] || return 0
   fi
+  fm_session_lock_read "$state/.lock" && [ "$FM_SESSION_LOCK_GENERATION" = "$generation" ] \
+    && [ "$FM_SESSION_LOCK_KIND" != startup ] \
+    && { [ -z "$start" ] || { [ "$FM_SESSION_LOCK_PID" = "$session" ] && [ "$FM_SESSION_LOCK_START" = "$start" ]; }; } \
+    && fm_session_owner_liveness "$FM_SESSION_LOCK_PID" "$FM_SESSION_LOCK_START"
 }
 
-fm_autoarm_stop_owner_matches() {  # <state-dir> <session-pid> <session-start>
-  local lock="$1/.lock" session=$2 start=$3
-  if [ -z "$session" ]; then
-    if [ -z "$FM_AUTOARM_SESSION_START" ] && ! fm_fresh_session_enabled "$FM_HOME"; then return 0; fi
-    [ -f "$lock" ] && [ ! -L "$lock" ] && fm_session_lock_read "$lock" || return 1
-    session=$FM_SESSION_LOCK_PID start=$FM_SESSION_LOCK_START
-    [ -n "$start" ] && fm_pid_alive "$session" && fm_session_lock_start_matches "$session" "$start" || return 1
+fm_autoarm_stop_owner_matches() {  # <state-dir>, after reading the ledger
+  if [ -z "$FM_AUTOARM_SESSION_START" ] && fm_fresh_session_enabled "$FM_HOME"; then
+    return 1
   fi
-  fm_autoarm_session_matches "$session" "$start"
+  fm_autoarm_session_current "$1" "$FM_AUTOARM_SESSION_GENERATION" "$FM_AUTOARM_SESSION" "$FM_AUTOARM_SESSION_START"
+}
+
+fm_autoarm_marker_current() {
+  [ -e "$1" ] && { [ -z "$2" ] || [ "$(cat "$1" 2>/dev/null)" = "$2" ]; }
 }
 
 # True while the CURRENT ledger claim is open and healthy - the defer predicate
@@ -2062,15 +2064,15 @@ fm_autoarm_stop_owner_matches() {  # <state-dir> <session-pid> <session-start>
 # entry is never open: real generation claims always record identity, a legacy
 # build's entry gets its deference from its held role-carrying lock through
 # the legacy shim, and anything else must not defer.
-fm_autoarm_claim_open() {  # <state-dir> [grace] [session-pid] [session-start]
+fm_autoarm_claim_open() {  # <state-dir> [grace]
   local state=$1 grace=${2:-${FM_GUARD_GRACE:-300}} epoch current
   epoch="$state/.claude-autoarm-epoch"
   case "$grace" in
     ''|*[!0-9]*|0) grace=300 ;;
   esac
-  fm_autoarm_ledger_read "$state" "${3:-}" "${4:-}" || return 1
+  fm_autoarm_ledger_read "$state" || return 1
   [ "$FM_AUTOARM_OUTCOME" = arming ] || return 1
-  fm_autoarm_session_current "$state" "$FM_AUTOARM_SESSION_GENERATION" || return 1
+  fm_autoarm_stop_owner_matches "$state" || return 1
   fm_pid_alive "$FM_AUTOARM_OWNER" || return 1
   [ -n "$FM_AUTOARM_IDENTITY" ] || return 1
   current=$(fm_pid_identity "$FM_AUTOARM_OWNER" 2>/dev/null) || return 1
@@ -2108,8 +2110,7 @@ fm_autoarm_midturn_healthy() {  # <state-dir> [grace]
   fm_session_lock_read "$state/.lock" || return 1
   lock_pid=$FM_SESSION_LOCK_PID
   fm_session_lock_start_matches "$lock_pid" "$FM_SESSION_LOCK_START" || return 1
-  fm_autoarm_session_matches "$lock_pid" "$FM_SESSION_LOCK_START" || return 1
-  [ "$FM_AUTOARM_SESSION_GENERATION" = "$FM_SESSION_LOCK_GENERATION" ] || return 1
+  [ "$FM_AUTOARM_SESSION" = "$lock_pid" ] && fm_autoarm_stop_owner_matches "$state" || return 1
   fm_autoarm_marker_current "$state/.claude-autoarm-failure-notified" "$FM_SESSION_LOCK_GENERATION" && return 1
   fm_autoarm_marker_current "$state/.claude-autoarm-failure-alarmed" "$FM_SESSION_LOCK_GENERATION" && return 1
   fm_pid_alive "$lock_pid" || return 1
@@ -2126,8 +2127,9 @@ fm_autoarm_midturn_healthy() {  # <state-dir> [grace]
 # when a competing claimant won the race (the ledger holds an open claim), and
 # 1 when the micro-mutex is contended, the mandatory identity cannot be
 # computed, or the write failed.
-fm_autoarm_claim_next() {  # <state-dir> [grace] [session-pid] [session-start]
-  local state=$1 grace=${2:-${FM_GUARD_GRACE:-300}} session=${3:-} start=${4:-} lock epoch pid gen identity tmp
+fm_autoarm_claim_next() {  # <state-dir> [grace] [session-generation] [session-pid session-start]
+  local state=$1 grace=${2:-${FM_GUARD_GRACE:-300}} session_generation=${3:-} session=${4:-} start=${5:-}
+  local lock epoch pid gen identity tmp
   lock="$state/.claude-autoarm.lock"
   epoch="$state/.claude-autoarm-epoch"
   FM_AUTOARM_MY_GEN=
@@ -2138,14 +2140,17 @@ fm_autoarm_claim_next() {  # <state-dir> [grace] [session-pid] [session-start]
   identity=$(fm_pid_identity "$pid" 2>/dev/null) || return 1
   [ -n "$identity" ] || return 1
   fm_lock_try_acquire "$lock" || return 1
-  if fm_autoarm_claim_open "$state" "$grace" "$session" "$start"; then
+  if ! fm_autoarm_session_current "$state" "$session_generation" "$session" "$start" \
+    || { [ -z "$start" ] && fm_fresh_session_enabled "$FM_HOME"; } \
+    || fm_autoarm_claim_open "$state" "$grace"; then
     fm_lock_release "$lock"
     return 2
   fi
-  if { [ -e "$state/.claude-autoarm-failure-notified" ] || [ -e "$state/.claude-autoarm-failure-alarmed" ] \
+  if [ -z "$session_generation" ] \
+    && { [ -e "$state/.claude-autoarm-failure-notified" ] || [ -e "$state/.claude-autoarm-failure-alarmed" ] \
     || { [ -n "$FM_AUTOARM_SESSION_START" ] && [ -e "$state/.turnend-claude-blocks" ]; }; } \
-    && ! fm_autoarm_stop_owner_matches "$state" "$session" "$start" \
-    && ! fm_failure_episode_reset "$state"; then
+    && ! fm_autoarm_stop_owner_matches "$state" \
+    && ! fm_failure_episode_reset "$state" acquire "$session_generation" "$session" "$start"; then
     fm_lock_release "$lock"
     return 1
   fi
@@ -2158,6 +2163,7 @@ fm_autoarm_claim_next() {  # <state-dir> [grace] [session-pid] [session-start]
   if ! {
     printf 'epoch=%s owner_pid=%s outcome=arming updated_at=%s' "$gen" "$pid" "$(date +%s)"
     [ -z "$session" ] || printf ' session_pid=%s' "$session"
+    [ -z "$session_generation" ] || printf ' session_generation=%s' "$session_generation"
     printf '\n%s\n' "$identity"
     [ -z "$start" ] || printf 'start=%s\n' "$start"
   } > "$tmp" 2>/dev/null \
@@ -2184,7 +2190,6 @@ fm_autoarm_write_owned() {  # <state-dir> <gen> <outcome> [marker-file] [session
   local state=$1 gen=$2 outcome=$3 marker=${4:-} session=${5:-} recovery=${6:-} session_generation lock epoch identity tmp i
   lock="$state/.claude-autoarm.lock"
   epoch="$state/.claude-autoarm-epoch"
-  pid=${BASHPID:-$$}
   i=0
   while ! fm_lock_try_acquire "$lock"; do
     [ "$i" -lt 20 ] || return 1
@@ -2197,8 +2202,9 @@ fm_autoarm_write_owned() {  # <state-dir> <gen> <outcome> [marker-file] [session
     return 2
   fi
   identity=$FM_AUTOARM_IDENTITY
+  session_generation=$FM_AUTOARM_SESSION_GENERATION
   session=${session:-$FM_AUTOARM_SESSION}
-  tmp="$epoch.tmp.$pid"
+  tmp="$epoch.tmp.$FM_AUTOARM_OWNER"
   if ! {
       printf 'epoch=%s owner_pid=%s outcome=%s updated_at=%s' \
         "$gen" "$FM_AUTOARM_OWNER" "$outcome" "$(date +%s)"
@@ -2214,7 +2220,7 @@ fm_autoarm_write_owned() {  # <state-dir> <gen> <outcome> [marker-file] [session
     return 1
   fi
   if [ -n "$marker" ] && {
-    ! fm_autoarm_session_current "$state" "$session_generation" \
+    ! fm_autoarm_stop_owner_matches "$state" \
       || ! printf '%s' "$session_generation" > "$marker" 2>/dev/null
   }; then
     fm_lock_release "$lock"
@@ -2232,7 +2238,7 @@ fm_autoarm_still_owner() {  # <state-dir> <gen>
   pid=${BASHPID:-$$}
   fm_autoarm_ledger_read "$state" || return 1
   [ "$FM_AUTOARM_GEN" = "$gen" ] && [ "$FM_AUTOARM_OWNER" = "$pid" ] \
-    && fm_autoarm_session_current "$state" "$FM_AUTOARM_SESSION_GENERATION"
+    && fm_autoarm_stop_owner_matches "$state"
 }
 
 fm_autoarm_reset_owned() {  # <state-dir> <gen>
@@ -2243,7 +2249,7 @@ fm_autoarm_reset_owned() {  # <state-dir> <gen>
     fm_lock_release "$lock"
     return 2
   fi
-  if ! fm_failure_episode_reset "$state" acquire "$FM_AUTOARM_SESSION_GENERATION"; then
+  if ! fm_failure_episode_reset "$state" acquire "$FM_AUTOARM_SESSION_GENERATION" "$FM_AUTOARM_SESSION" "$FM_AUTOARM_SESSION_START"; then
     fm_lock_release "$lock"
     return 1
   fi

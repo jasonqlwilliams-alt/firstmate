@@ -1141,10 +1141,18 @@ refused_note=${OUT#handoff_note=}
 kill "$live_primary_pid"
 wait "$live_primary_pid" 2>/dev/null || true
 live_primary_pid=''
-world "launch_pid=$FM_PRIMARY_TEST_RIVAL_PID"
+world "launch_pid=$FM_PRIMARY_TEST_RIVAL_PID" registration_pending_once=true
 capture start --brief sample
 expect_rc 0
 contains 'pane=w1:p1'
+python3 - <<'PY'
+import json, os
+with open(os.environ['FM_PRIMARY_TEST_LOG']) as log:
+    calls = [json.loads(line)['args'] for line in log]
+assert sum(call[:2] == ['pane', 'run'] for call in calls) == 1, calls
+PY
+pass 'the fresh launcher waits for agent registration without resubmitting the pane'
+world registration_pending_once=false
 capture ready
 expect_rc 1
 contains 'agent_detected=true'
@@ -1160,7 +1168,7 @@ successor_pid=$!
 export FM_PRIMARY_TEST_SUCCESSOR_PID=$successor_pid
 lock_as "$successor_pid" >/dev/null || fail 'the resumed session could not take the lock'
 FM_PRIMARY_TEST_PID="$successor_pid" initialize_primary
-world "panes=[{\"pane_id\":\"w1:p1\",\"workspace_id\":\"w1\",\"tab_id\":\"w1:t1\",\"terminal_id\":\"term-1\",\"cwd\":\"$HOME_FIXTURE\",\"active\":true,\"process_pid\":$FM_PRIMARY_TEST_RIVAL_PID},
+world "panes=[{\"pane_id\":\"w1:p1\",\"workspace_id\":\"w1\",\"tab_id\":\"w1:t1\",\"terminal_id\":\"term-1\",\"cwd\":\"$HOME_FIXTURE\",\"active\":true,\"agent_name\":\"helm\",\"process_pid\":$FM_PRIMARY_TEST_RIVAL_PID},
               {\"pane_id\":\"w1:p2\",\"workspace_id\":\"w1\",\"tab_id\":\"w1:t2\",\"terminal_id\":\"resumed\",\"cwd\":\"$HOME_FIXTURE\",\"active\":true,\"process_pid\":$successor_pid}]"
 capture ready
 expect_rc 0
@@ -1182,7 +1190,9 @@ world "launch_pid=$live_primary_pid"
 capture start --brief after-rollback
 expect_rc 0
 contains 'pane=w1:p3'
+contains 'name helm is already used; the new primary is in pane w1:p3'
 grep -Fxq "handoff_note=$next_note" "$state/.primary-start" || fail 'start returned the prior brief instead of launching the prepared one'
+grep -Fxq 'phase=launched' "$state/.primary-start" || fail 'the name collision left the new launch unsettled'
 kill "$live_primary_pid"
 wait "$live_primary_pid" 2>/dev/null || true
 live_primary_pid=''
