@@ -74,6 +74,10 @@
 # If the parent appends an unrelated status line to a torn mirrored save receipt
 # before replay, the joined line is read as an unclear save and the unrelated
 # line loses its separate record.
+# If ingestion fails while fetching a document, a startup or spawn re-arm from
+# the uncommitted cursor can capture an overlapping batch that ingestion
+# rejects and whose wake can require manual acknowledgement once a later batch
+# commits past it.
 # Forcing retirement of the reply source alone while an incomplete batch
 # blocks restart can stall a re-armed source until teardown confirms the
 # second mate has retired.
