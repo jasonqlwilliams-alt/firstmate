@@ -1587,6 +1587,12 @@ test_negative_or_unclear_reply_vetoes_save_receipt() {
   assert_persist_answer_stops_local blocked '[<corr>] one record could not be written' \
     'it answered that its open work is not saved' 'a correction with a bracketed note-head correlation' \
     with-receipt blocked
+  assert_persist_answer_stops_local blocked '[<corr>]: one record could not be written' \
+    'it answered that its open work is not saved' 'a note-head correlation followed by a colon' \
+    with-receipt blocked
+  assert_persist_answer_stops_local blocked 'one record could not be written (<corr>)' \
+    'it answered that its open work is not saved' 'a correction sent under the old charter' \
+    with-receipt blocked
   assert_persist_answer_stops_local blocked '<corr> one record could not be written' \
     'it answered that its open work is not saved' 'a correction with a bare note-head correlation' \
     with-receipt blocked
@@ -1690,6 +1696,8 @@ printf 'blocked [corr=%s]: a different correlation\n' "$(printf '%s' "$corr" | t
   >> "$(cat "$FM_FAKE_DIR/answer-status")"
 printf 'blocked [corr=ffffffffffffffff]: [corr=%s] another request is blocked\n' "$corr" \
   >> "$(cat "$FM_FAKE_DIR/answer-status")"
+printf 'blocked [corr=ffffffffffffffff] [source=retry[corr=%s]]: another request is blocked\n' "$corr" \
+  >> "$(cat "$FM_FAKE_DIR/answer-status")"
 SH
   chmod +x "$dir/fake/on-doorbell"
 
@@ -1701,6 +1709,8 @@ SH
     "the case-changed reply must be present on the parent channel"
   assert_grep 'blocked [corr=ffffffffffffffff]: [corr=abcdef0123456789]' "$dir/home/state/sm1.status" \
     "the reply with conflicting header and note correlations must be present on the parent channel"
+  assert_grep 'blocked [corr=ffffffffffffffff] [source=retry[corr=abcdef0123456789]]' \
+    "$dir/home/state/sm1.status" "the reply with a nested correlation must reach the parent channel"
   expect_code 0 "$rc" "only a reply with the issued correlation and a leading verb can veto the receipt"$'\n'"$out"
   assert_contains "$out" 'restarted: sm1' "the pass must report the restart"
   assert_grep '/exit' "$dir/fake/submitted" "the mate must receive the exit command"

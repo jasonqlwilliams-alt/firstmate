@@ -222,8 +222,8 @@ fm_pending_reply_mark_delivered "$PARENT/state" "$MENTIONED_CORR" \
 {
   printf 'working [key=version-audit]: family --version audit complete (data/reply/report.md)\n'
   printf 'needs-decision [key=rough-cut-version]: implement --version or retire the tool\n'
-  printf 'done [corr=%s]: release chain audited; save request corr=%s still writing\n' \
-    "$PENDING_CORR" "$MENTIONED_CORR"
+  printf 'done [corr=%s] [source=retry[corr=%s]]: release chain audited; save request corr=%s still writing\n' \
+    "$PENDING_CORR" "$MENTIONED_CORR" "$MENTIONED_CORR"
 } >> "$REMOTE/state/parent-replies.status"
 remote_env "$ROOT/bin/fm-procevent.sh" start "$SID" >/dev/null \
   || fail "the mirrored status stream was not captured"

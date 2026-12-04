@@ -34,8 +34,8 @@
 #      earlier release, while a close for another request never does
 #  18. Settled history adds no per-record helper processes or locks to a tick,
 #      while an unfinished escalation close is still retried
-#  19. A reply settles only the request its own leading correlation names, never
-#      one it merely mentions
+#  19. A reply settles using its own header correlation or an unambiguous
+#      legacy correlation
 set -u
 
 # shellcheck source=tests/lib.sh
@@ -781,10 +781,6 @@ test_unrelated_and_stale_corr_cannot_resolve() {
   pass "unrelated events and stale correlation ids cannot resolve"
 }
 
-# A reply settles only the request its own leading correlation names. A reply
-# to request A that merely mentions request B's token must leave B pending, on
-# the parent channel and as wrong-home evidence alike, while B's own replies -
-# header-tagged, note-leading, or through the helper - still settle B.
 test_mentioned_corr_does_not_settle_another_request() {
   local home state a b sm_home rec
   home=$(setup_parent mentioned-corr)
@@ -795,11 +791,16 @@ test_mentioned_corr_does_not_settle_another_request() {
   b=$(fm_pending_reply_create "$home" "$state" "hibit" "save open work")
   fm_pending_reply_mark_delivered "$state" "$a"
   fm_pending_reply_mark_delivered "$state" "$b"
+  printf 'blocked [corr=%s] corr=%s: conflicting header\n' "$a" "$b" > "$state/hibit.status"
+  if fm_pending_reply_try_resolve "$state" "$a" || fm_pending_reply_try_resolve "$state" "$b"; then
+    fail "a reply with conflicting top-level keys must settle neither"
+  fi
   {
-    printf 'done [corr=%s]: audit answered; save request corr=%s is still writing\n' "$a" "$b"
+    printf 'done [corr=%s] [source=retry[corr=%s]] corr=%s: audit answered; save request corr=%s is still writing\n' \
+      "$a" "$b" "$a" "$b"
     printf 'working: corr=%s queued behind corr=%s\n' "$a" "$b"
-    printf 'done [key=audit]: see [corr=%s] for the save\n' "$b"
-  } > "$state/hibit.status"
+    printf 'done [key=audit]: see corr=%s and [corr=%s]\n' "$a" "$b"
+  } >> "$state/hibit.status"
   fm_pending_reply_try_resolve "$state" "$a" || fail "A's own reply must settle A"
   if fm_pending_reply_try_resolve "$state" "$b"; then
     fail "a reply to another request that mentions B must not settle B"
@@ -807,14 +808,18 @@ test_mentioned_corr_does_not_settle_another_request() {
   [ "$(phase_of "$state" "$b")" = awaiting_report ] || fail "B must stay awaiting its own reply"
 
   sm_home=$(bind_local_mate "$home" hibit)
-  printf 'done [corr=%s]: stranded answer mentions corr=%s\n' "$a" "$b" > "$sm_home/state/child.status"
+  printf 'done [source=retry[corr=%s]] [corr=%s]: stranded answer mentions corr=%s\n' \
+    "$b" "$a" "$b" > "$sm_home/state/hibit.status"
   fm_pending_reply_detect_wrong_home "$state" "$b" "$sm_home" || fail "wrong-home scan failed"
   rec=$(fm_pending_reply_path "$state" "$b")
   [ "$(fm_pending_reply_get "$rec" wrong_home_hits)" = 0 ] \
     || [ -z "$(fm_pending_reply_get "$rec" wrong_home_hits)" ] \
     || fail "a mention of B in A's stranded reply counted as B's wrong-home report"
+  if fm_pending_reply_restatement_copy_same_basename "$state" "$b" "$sm_home"; then
+    fail "wrong-home repair copied a reply that only mentions B"
+  fi
 
-  printf 'blocked: corr=%s still writing the backlog\n' "$b" >> "$state/hibit.status"
+  printf 'blocked: [corr=%s]: still writing the backlog\n' "$b" >> "$state/hibit.status"
   fm_pending_reply_try_resolve "$state" "$b" || fail "B's own note-leading reply must settle B"
   [ "$(phase_of "$state" "$b")" = resolved ] || fail "B must resolve from its own reply"
   pass "a mentioned correlation never settles another request, and its own reply still does"
@@ -1830,7 +1835,7 @@ test_late_legacy_records_reconcile_and_escalate() {
     fm_pending_reply_create "$home" "$state" mate "late correlated reply")
   FM_PENDING_REPLY_DIR_OVERRIDE="$staging" \
     fm_pending_reply_mark_delivered "$state" "$replied" || fail "late reply delivery setup failed"
-  printf 'done [corr=%s]: reply after upgrade\n' "$replied" > "$state/mate.status"
+  printf 'done: audit complete (corr=%s)\n' "$replied" > "$state/mate.status"
 
   escalated=$(FM_PENDING_REPLY_DIR_OVERRIDE="$staging" \
     fm_pending_reply_create "$home" "$state" mate "late missed request")

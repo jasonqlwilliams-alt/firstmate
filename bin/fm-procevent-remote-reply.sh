@@ -506,12 +506,11 @@ cmd_ingest() (
     [ "$append_rc" -ne 0 ] || appended=$((appended + 1))
   fi
   while IFS= read -r corr; do
-    [ -n "$corr" ] || continue
     fm_pending_reply_try_resolve "$STATE" "$corr" "$status_file" >/dev/null 2>&1 || true
   done < <(
     while IFS= read -r line || [ -n "$line" ]; do
-      fm_pending_reply_line_own_corrs "$line"
-    done <<< "$normalized_payload" | tr 'A-F' 'a-f' | awk '!seen[$0]++'
+      fm_pending_reply_line_own_corr "$line"
+    done <<< "$normalized_payload" | awk '!seen[$0]++'
   )
   if [ -n "$seq" ]; then
     write_ingest_receipt "$id" "$seq" "$result" \

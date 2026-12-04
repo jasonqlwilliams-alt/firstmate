@@ -56,7 +56,7 @@ fm_secondmate_persist_request() {  # <running-harness>
 # A saved verdict requires a newline-terminated done with the requested save
 # receipt and a successful status scan. A contrary reply recognized by this
 # scan for the same request, by the reply's own correlation key
-# (fm_pending_reply_line_own_corrs), vetoes the receipt.
+# (fm_pending_reply_line_own_corr), vetoes the receipt.
 # blocked, failed, and needs-decision are the status vocabulary's negative
 # verbs. Other matched replies are unclear and also stop the restart.
 # A failed status scan leaves the save evidence unreadable and stops the restart.
