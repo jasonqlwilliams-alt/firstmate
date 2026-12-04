@@ -1,0 +1,69 @@
+
+[base-unreadable]
+Input: empty regular status file with mode 000. Operator read returned EACCES.
+Existing Pi pane before restart request: %0 pid=1282187 dead=0 size=220x55
+$ FM_HOME=<disposable-parent> FM_SECONDMATE_PERSIST_WAIT=4 FM_SECONDMATE_PERSIST_POLL=1 bin/fm-secondmate-restart.sh fm-sm1
+cat: <worktree>/.restart-lab/c0-pmjhmacg/parent/state/sm1.status: Permission denied
+<worktree>/.restart-lab/base/bin/fm-pending-reply-lib.sh: line 677: <worktree>/.restart-lab/c0-pmjhmacg/parent/state/sm1.status: Permission denied
+stopped: sm1: its answer did not confirm that its open work is saved: the parent status scan failed, so its agent was left running untouched
+summary: 0 of 1 restarted, 0 nudged, 0 unreached, 1 stopped
+Exit status: 3
+Inbox records and Pi submissions: 1 and 1
+Existing Pi pane after restart request:  %0 pid=1282187 dead=0 size=220x55
+The original Pi process and session remain active.
+
+[unreadable]
+Input: empty regular status file with mode 000. Operator read returned EACCES.
+Existing Pi pane before restart request: %0 pid=1294085 dead=0 size=220x55
+$ FM_HOME=<disposable-parent> FM_SECONDMATE_PERSIST_WAIT=4 FM_SECONDMATE_PERSIST_POLL=1 bin/fm-secondmate-restart.sh fm-sm1
+cat: <worktree>/.restart-lab/c1-hkpx9ymf/parent/state/sm1.status: Permission denied
+<worktree>/bin/fm-pending-reply-lib.sh: line 677: <worktree>/.restart-lab/c1-hkpx9ymf/parent/state/sm1.status: Permission denied
+stopped: sm1: Firstmate could not read the evidence of whether its open work is saved: the parent status scan failed, so its agent was left running untouched
+summary: 0 of 1 restarted, 0 nudged, 0 unreached, 1 stopped
+Exit status: 3
+Inbox records and Pi submissions: 1 and 1
+Existing Pi pane after restart request:  %0 pid=1294085 dead=0 size=220x55
+The original Pi process and session remain active.
+Parent status file was empty when access was restored.
+
+[partial-eio]
+Input: correlated save receipt followed by a blocker. A POSIX read fault returns EIO before the blocker.
+Existing Pi pane before restart request: %0 pid=1302939 dead=0 size=220x55
+$ FM_HOME=<disposable-parent> FM_SECONDMATE_PERSIST_WAIT=4 FM_SECONDMATE_PERSIST_POLL=1 bin/fm-secondmate-restart.sh fm-sm1
+test input: status read returned EIO after the complete save receipt
+cat: <worktree>/.restart-lab/c2-168sdguz/parent/state/sm1.status: Input/output error
+stopped: sm1: Firstmate could not read the evidence of whether its open work is saved: the parent status scan failed, so its agent was left running untouched
+summary: 0 of 1 restarted, 0 nudged, 0 unreached, 1 stopped
+Exit status: 3
+Inbox records and Pi submissions: 1 and 1
+Existing Pi pane after restart request:  %0 pid=1302939 dead=0 size=220x55
+The original Pi process and session remain active.
+Parent channel with fault injection disabled:
+done [corr=7fb925528aa323a6]: Saved all open work.
+blocked [corr=7fb925528aa323a6]: One record was never written.
+
+[readable-unclear]
+Input: a readable correlated status note from the local test worker.
+Existing Pi pane before restart request: %0 pid=1313040 dead=0 size=220x55
+$ FM_HOME=<disposable-parent> FM_SECONDMATE_PERSIST_WAIT=4 FM_SECONDMATE_PERSIST_POLL=1 bin/fm-secondmate-restart.sh fm-sm1
+stopped: sm1: its answer did not confirm that its open work is saved: I am still checking which records need to be saved., so its agent was left running untouched
+summary: 0 of 1 restarted, 0 nudged, 0 unreached, 1 stopped
+Exit status: 3
+Inbox records and Pi submissions: 1 and 1
+Existing Pi pane after restart request:  %0 pid=1313040 dead=0 size=220x55
+The original Pi process and session remain active.
+Parent channel: note [corr=d73e7b02bef128fe]: I am still checking which records need to be saved.
+
+[readable-silent]
+Input: empty readable status file. The test worker posts no parent-channel report.
+Existing Pi pane before restart request: %0 pid=1324777 dead=0 size=220x55
+$ FM_HOME=<disposable-parent> FM_SECONDMATE_PERSIST_WAIT=4 FM_SECONDMATE_PERSIST_POLL=1 bin/fm-secondmate-restart.sh fm-sm1
+nudged: sm1: it did not confirm within 4s that its open work is written down, so its conversation was not spent
+summary: 0 of 1 restarted, 1 nudged, 0 unreached, 0 stopped
+Exit status: 3
+Inbox records and Pi submissions: 2 and 2
+Existing Pi pane after restart request:  %0 pid=1324777 dead=0 size=220x55
+The original Pi process and session remain active.
+Parent status file remained empty. The second inbox record was the re-read message.
+
+Each disposable tmux server and localhost provider was stopped.
