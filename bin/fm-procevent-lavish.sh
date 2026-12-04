@@ -428,7 +428,8 @@ cmd_pending_batch() {
   IFS= read -r -d '' file || return 0
   {
     while IFS= read -r -d '' tail; do
-      read_lavish_lifecycle "$file" 2>/dev/null || LAVISH_LIFECYCLE=unknown
+      # The reader defaults to unknown before opening the capture.
+      read_lavish_lifecycle "$file" 2>/dev/null || :
       printf '%s\0%s\0%s\0' "$file" "$tail" "$LAVISH_LIFECYCLE"
       IFS= read -r -d '' file || break
     done

@@ -1266,10 +1266,12 @@ fm_procevent_pending() {
       }
     } 3>&1; then
       [ "$scan" -eq 1 ] || exit 0
+      # shellcheck disable=SC2317 # Successful pipeline stages can reach checkpoint creation.
       if [ -f "$index/.ready-v1" ] || (umask 077; set -C; : > "$index/.ready-v1") 2>/dev/null; then
         fm_workset_scan_complete "$index" "$checkpoint" && exit 0
       fi
     fi
+    # shellcheck disable=SC2317 # A failed pipeline or checkpoint write reaches this cleanup.
     fm_workset_scan_abort
   ) | sort -n -k1,1 -k2,2 | cut -f2-
 }
