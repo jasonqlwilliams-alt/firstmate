@@ -119,6 +119,8 @@ init_changed_fixture_repo() {
     fm-bearings-assignment.test.sh \
     fm-bearings-board-render.test.sh \
     fm-bearings-snapshot.test.sh \
+    fm-remote-backlog-handoff.test.sh \
+    fm-tasks-axi.test.sh \
     fm-extension-binding.test.sh \
     fm-procevent.test.sh \
     fm-procevent-when.test.sh \
@@ -135,6 +137,9 @@ init_changed_fixture_repo() {
   : >"$repo/tests/fm-backend-herdr-eventwait.test.py"
   : >"$repo/tests/fm-bearings-assignment-fixtures.py"
   : >"$repo/tests/assets/board-render-harness.mjs"
+  : >"$repo/bin/fm-tasks-axi.sh"
+  : >"$repo/bin/fm-tasks-axi-lib.sh"
+  printf '# fm-tasks-axi.sh\n' >>"$repo/tests/fm-tasks-axi.test.sh"
   : >"$repo/bin/fm-supervisor-target-lib.sh"
   : >"$repo/bin/fm-control-lib.sh"
   : >"$repo/bin/fm-timeout-lib.sh"
@@ -364,6 +369,23 @@ test_changed_dependency_selection_and_unmapped_failure() {
     assert_contains "$listed" "tests/fm-procevent.test.sh" "$source keeps process-event coverage"
     git -C "$repo" add "$source"
     git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm bearings-entrypoint-change
+  done
+
+  for source in bin/fm-tasks-axi.sh bin/fm-tasks-axi-lib.sh; do
+    printf '\n' >>"$repo/$source"
+    listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD)
+    assert_contains "$listed" "tests/fm-bearings-assignment.test.sh" "$source selects the publisher barrier tests"
+    case "$source" in
+      bin/fm-tasks-axi.sh)
+        assert_contains "$listed" "tests/fm-tasks-axi.test.sh" "$source keeps direct consumer coverage"
+        ;;
+      bin/fm-tasks-axi-lib.sh)
+        assert_contains "$listed" "tests/fm-remote-backlog-handoff.test.sh" "$source selects receiver lock recovery tests"
+        assert_contains "$listed" "tests/fm-brief.test.sh" "$source keeps pure contract coverage"
+        ;;
+    esac
+    git -C "$repo" add "$source"
+    git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm backlog-writer-change
   done
 
   printf '\n' >>"$repo/bin/fm-supervisor-target-lib.sh"
