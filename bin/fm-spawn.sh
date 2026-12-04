@@ -1218,13 +1218,14 @@ spawn_abort_cleanup() {
   if [ "$status" -ne 0 ] \
      && [ "$SPAWN_ENDPOINT_ABORT_CLEANUP" = 1 ] \
      && [ "$SPAWN_META_PUBLISH_STARTED" != 1 ]; then
-    if [ "$BACKEND" = tmux ]; then
-      # The guarded close leaves the window open unless the created id still
-      # names this task's exact session and window (bin/backends/tmux.sh).
-      { fm_backend_source tmux && fm_backend_tmux_kill_created "$T" "${WID:-}"; } 2>/dev/null || true
-    else
-      fm_backend_kill "$BACKEND" "$T" "${ZELLIJ_TAB_ID:-}" "$W" 2>/dev/null || true
-    fi
+    case "$BACKEND" in
+      tmux)
+        # The guarded close leaves the window open unless the created id still
+        # names this task's exact session and window (bin/backends/tmux.sh).
+        { fm_backend_source tmux && fm_backend_tmux_kill_created "$T" "${WID:-}"; } 2>/dev/null || true
+        ;;
+      herdr) fm_backend_kill herdr "$T" 2>/dev/null || true ;;
+    esac
   fi
   if [ "$SPAWN_TASK_LOCK_HELD" = 1 ]; then
     SPAWN_TASK_LOCK_HELD=0
@@ -4146,7 +4147,12 @@ if [ -z "$TASK_TMP" ]; then
   }
   SPAWN_TASK_TMP_CREATED=1
 fi
-mkdir -p "$TASK_TMP/gotmp"
+if ! mkdir -p "$TASK_TMP/gotmp"; then
+  if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" = secondmate ] && ! spawn_task_tmp_is_current; then
+    SPAWN_ENDPOINT_ABORT_CLEANUP=1
+  fi
+  exit 1
+fi
 
 # Per-harness turn-end hook where enabled: a file that touches
 # state/<id>.turn-ended when the agent finishes a turn. Worktree-resident hooks

@@ -3094,7 +3094,7 @@ test_a_persistent_secondmate_is_never_a_backlog_item() {
 }
 
 test_secondmate_recovery_temp_abort() {
-  local scenario=$1 case_dir id=atomic-mate-temp meta mate diagnostic out rc=0
+  local scenario=$1 case_dir id=atomic-mate-temp meta mate diagnostic out rc=0 backend=tmux
   case_dir=$(make_home "mate-temp-$scenario")
   mate="$case_dir/mate-home"
   meta="$(home_of "$case_dir")/state/$id.meta"
@@ -3119,41 +3119,81 @@ SH
   else
     diagnostic="temporary directory changed before metadata publication"
     printf 'tasktmp=%s\n' "$case_dir/private-temp/task" >> "$case_dir/prior.meta"
-    if [ "$scenario" = reassigned ]; then
-      touch "$case_dir/reassign-window"
+    case "$scenario" in
+      reassigned) touch "$case_dir/reassign-window" ;;
+      during-mkdir)
+        diagnostic="$case_dir/private-temp/task/gotmp"
+        touch "$case_dir/other-temp/task/gotmp"
+        ;;
+      intact-root)
+        diagnostic="$case_dir/private-temp/task/gotmp"
+        touch "$case_dir/private-temp/task/gotmp"
+        ;;
+      zellij)
+        backend=zellij
+        cat > "$case_dir/fakebin/zellij" <<'SH'
+#!/usr/bin/env bash
+base=${0%/fakebin/zellij}
+case "${1:-}:${4:-}" in
+  --version:) printf 'zellij 0.44.0\n' ;;
+  list-sessions:) printf '%s\n' "$FM_ZELLIJ_SESSION" ;;
+  --session:list-tabs)
+    if [ -d "$base/moved-temp" ]; then
+      printf '[{"tab_id":3,"name":"fm-atomic-mate-temp"}]\n'
+    else
+      printf '[]\n'
     fi
+    ;;
+  --session:new-tab) touch "$base/zellij-tab-created"; printf '3\n' ;;
+  --session:list-panes) printf '[{"tab_id":3,"id":7,"is_plugin":false}]\n' ;;
+  --session:close-tab-by-id|--session:close-pane) printf '%s\n' "$*" >> "$base/zellij-close" ;;
+esac
+SH
+        chmod +x "$case_dir/fakebin/zellij"
+        ;;
+    esac
     cat > "$case_dir/fakebin/mkdir" <<'SH'
 #!/usr/bin/env bash
 base=${0%/fakebin/mkdir}
-/bin/mkdir "$@" || exit
-if [ "$#" -eq 2 ] && [ "$1" = -p ] && [ "$2" = "$base/private-temp/task/gotmp" ]; then
-  inventory="$base/fakebin/tmux.windows"
-  [ -s "$inventory" ] || exit 1
-  if [ -e "$base/reassign-window" ]; then
-    sed 's/^@1 /@2 /' "$inventory" > "$base/other-window"
-    cp "$base/other-window" "$inventory"
-  fi
-  mv "$base/private-temp" "$base/moved-temp" && ln -s "$base/other-temp" "$base/private-temp"
+if [ "$#" -ne 2 ] || [ "$1" != -p ] || [ "$2" != "$base/private-temp/task/gotmp" ]; then
+  exec /bin/mkdir "$@"
 fi
+if [ "$FM_TEST_TEMP_ABORT_SCENARIO" = during-mkdir ]; then
+  mv "$base/private-temp" "$base/moved-temp" && ln -s "$base/other-temp" "$base/private-temp" || exit 1
+  exec /bin/mkdir "$@"
+fi
+/bin/mkdir "$@" || exit
+inventory="$base/fakebin/tmux.windows"
+[ -s "$inventory" ] || [ -e "$base/zellij-tab-created" ] || exit 1
+if [ -e "$base/reassign-window" ]; then
+  sed 's/^@1 /@2 /' "$inventory" > "$base/other-window"
+  cp "$base/other-window" "$inventory"
+fi
+mv "$base/private-temp" "$base/moved-temp" && ln -s "$base/other-temp" "$base/private-temp"
 SH
     chmod +x "$case_dir/fakebin/mkdir"
   fi
   cp "$case_dir/prior.meta" "$meta"
 
-  out=$(run_spawn "$case_dir" "$id" --secondmate) || rc=$?
+  out=$(FM_TEST_TEMP_ABORT_SCENARIO="$scenario" FM_ZELLIJ_SESSION=fixture-session \
+    run_spawn "$case_dir" "$id" --secondmate --backend "$backend") || rc=$?
   expect_code 1 "$rc" "secondmate recovery should refuse in the $scenario case: $out"
   assert_contains "$out" "$diagnostic" "recovery did not reach the expected failure"
-  if [ "$scenario" != fresh-allocation ]; then
-    [ "$case_dir/private-temp" -ef "$case_dir/other-temp" ] || fail "the recovery fixture did not replace the recorded parent"
-  fi
+  case "$scenario" in
+    fresh-allocation|intact-root) ;;
+    *) [ "$case_dir/private-temp" -ef "$case_dir/other-temp" ] || fail "the recovery fixture did not replace the recorded parent" ;;
+  esac
   cmp -s "$case_dir/prior.meta" "$meta" || fail "refused recovery changed or removed the previous task record"
   case "$scenario" in
-    owned) [ ! -s "$case_dir/fakebin/tmux.windows" ] || fail "refused recovery left its replacement window open" ;;
+    owned|during-mkdir) [ ! -s "$case_dir/fakebin/tmux.windows" ] || fail "refused recovery left its replacement window open" ;;
     reassigned)
       assert_grep '@2 ' "$case_dir/other-window" "the fixture did not replace the created window ID"
       cmp -s "$case_dir/other-window" "$case_dir/fakebin/tmux.windows" || fail "refused recovery closed another home's window" ;;
-    fresh-allocation)
-      assert_grep "fm-$id" "$case_dir/fakebin/tmux.windows" "fresh allocation failure closed the recovery window" ;;
+    fresh-allocation|intact-root)
+      assert_grep "fm-$id" "$case_dir/fakebin/tmux.windows" "unrelated temp preparation failure closed the recovery window" ;;
+    zellij)
+      assert_present "$case_dir/zellij-tab-created" "manual Zellij recovery did not create a tab"
+      assert_absent "$case_dir/zellij-close" "refused Zellij recovery issued a tab or pane close" ;;
   esac
   pass "secondmate recovery preserves its prior record and handles the $scenario window"
 }
@@ -3262,3 +3302,6 @@ test_a_persistent_secondmate_is_never_a_backlog_item
 test_secondmate_recovery_temp_abort owned
 test_secondmate_recovery_temp_abort reassigned
 test_secondmate_recovery_temp_abort fresh-allocation
+test_secondmate_recovery_temp_abort during-mkdir
+test_secondmate_recovery_temp_abort intact-root
+test_secondmate_recovery_temp_abort zellij

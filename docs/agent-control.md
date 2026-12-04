@@ -148,7 +148,7 @@ Firstmate also accepts its exact generated `/tmp` child paths when the system `/
 A symlinked parent must continue to name the same directory during and between relaunch and teardown commands.
 A concurrent storage move can redirect a pathname if it replaces a parent directory with a symlink between validation and creation or removal.
 For a reused root, Firstmate preserves the recorded spelling in `tasktmp=` and rechecks the prepared directory's identity and physical path before publishing the replacement record and again before sending `GOTMPDIR`.
-If the reused root's identity or physical path cannot be confirmed before publication, Firstmate preserves the prior record and attempts to close any endpoint created by that relaunch or recovery, subject to [tmux's abort cleanup guard](tmux-backend.md#aborted-replacement-cleanup) on that backend.
+If the reused root's identity or physical path cannot be confirmed before publication, Firstmate preserves the prior record and attempts to close any tmux or Herdr endpoint created by that relaunch or recovery, subject to [tmux's abort cleanup guard](tmux-backend.md#aborted-replacement-cleanup) on that backend.
 The launch uses the recorded path for `GOTMPDIR`.
 Firstmate skips reuse and removal for relative paths, a final `..` component, the filesystem root, and physical paths containing a newline.
 Temporary files and any detached processes still using the directory can carry over to the replacement.
