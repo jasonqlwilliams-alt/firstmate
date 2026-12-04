@@ -157,6 +157,7 @@ PLAN=()
 REASON=()
 CORR=()
 DEADLINE=()
+QUIET_SIG=()
 PLACEMENT=()
 HOST=()
 HARNESS=()
@@ -203,8 +204,11 @@ report_unreached() {  # <id> <reason>
 # A resolved persist answer releases the restart only when it says the open work
 # is saved. Anything else leaves the mate exactly as it is: no stop, and no
 # re-read message on top of the answer it just gave.
-release_or_stop() {  # <array-index>
-  local i=$1 why lock='' pending rc=0
+# A poll skips the read while the status file is unchanged since a completed
+# scan found no reply; pass "full" for the deadline recheck, which always reads.
+release_or_stop() {  # <array-index> [full]
+  local i=$1 why lock='' pending rc=0 quiet=${QUIET_SIG[$1]-}
+  [ "${2-}" != full ] || quiet=''
   if [ "${PLACEMENT[i]}" = remote ]; then
     lock=$(secondmate_reply_ingest_lock_path "$STATE" "${IDS[$i]}")
     fm_lock_try_acquire "$lock" || return 1
@@ -214,7 +218,8 @@ release_or_stop() {  # <array-index>
       return 1
     fi
   fi
-  fm_secondmate_persist_outcome "$STATE" "${CORR[i]}" || rc=$?
+  fm_secondmate_persist_outcome "$STATE" "${CORR[i]}" "$quiet" || rc=$?
+  QUIET_SIG[i]=$FM_SECONDMATE_PERSIST_QUIET_SIGNATURE
   [ -z "$lock" ] || fm_lock_release "$lock"
   [ "$rc" -eq 0 ] || return 1
   fm_pending_reply_try_resolve "$STATE" "${CORR[i]}" || true
@@ -449,7 +454,7 @@ while [ "$((pending_count + restart_active_count))" -gt 0 ]; do
     if [ "$now" -ge "${DEADLINE[i]}" ]; then
       # Recheck at the deadline in case a reply became eligible for the save
       # check after the fleet-wide pass.
-      if ! release_or_stop "$i"; then
+      if ! release_or_stop "$i" full; then
         fall_back_to_nudge "${IDS[$i]}" \
           "it did not confirm within ${PERSIST_WAIT}s that its open work is written down, so its conversation was not spent"
         PLAN[i]="done"

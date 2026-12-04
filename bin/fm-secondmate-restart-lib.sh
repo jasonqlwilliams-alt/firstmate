@@ -46,6 +46,13 @@ fm_secondmate_persist_request() {  # <running-harness>
 # Read the persist answers on <corr_id>'s parent channel. Publishes:
 #   FM_SECONDMATE_PERSIST_OUTCOME  saved|not-saved|unclear
 #   FM_SECONDMATE_PERSIST_NOTE     an explanation of the outcome, if available
+#   FM_SECONDMATE_PERSIST_QUIET_SIGNATURE  the parent status file signature
+#                                  (fm_pending_reply_file_signature) taken before
+#                                  a completed scan that found no reply, else empty
+# Passing that signature back as <quiet-signature> skips the read when the file
+# signature is unchanged, returning 1 with no outcome as the scan would have.
+# A missing or unreadable file never matches, and the caller omits the argument
+# whenever a full scan is required.
 # A saved verdict requires a newline-terminated done with the requested save
 # receipt and a successful status scan. A contrary reply recognized by this
 # scan for the same request vetoes the receipt.
@@ -55,17 +62,26 @@ fm_secondmate_persist_request() {  # <running-harness>
 # mate, so placement plays no part here.
 FM_SECONDMATE_PERSIST_OUTCOME=""
 FM_SECONDMATE_PERSIST_NOTE=""
-fm_secondmate_persist_outcome() {  # <state-dir> <corr_id>
-  local state=$1 corr=$2 rec status_file replies line header note verb reply_token header_corr note_token
+FM_SECONDMATE_PERSIST_QUIET_SIGNATURE=""
+fm_secondmate_persist_outcome() {  # <state-dir> <corr_id> [quiet-signature]
+  local state=$1 corr=$2 quiet=${3-} rec status_file signature replies line header note verb reply_token header_corr note_token
   reply_token="\[corr=$corr\]|(^|[[:space:]])corr=$corr([[:space:]]|\[|$)"
   header_corr="\[$FM_PENDING_REPLY_CORR_RE\]|(^|[[:space:]])$FM_PENDING_REPLY_CORR_RE([[:space:]]|\[|$)"
   note_token="^[[:space:]]*(\[corr=$corr\]|corr=$corr)([[:space:]]|$)"
   FM_SECONDMATE_PERSIST_OUTCOME=""
   FM_SECONDMATE_PERSIST_NOTE=""
+  FM_SECONDMATE_PERSIST_QUIET_SIGNATURE=""
   rec=$(fm_pending_reply_path "$state" "$corr")
   [ -f "$rec" ] || return 1
   status_file=$(fm_pending_reply_get "$rec" parent_status)
   [ -f "$status_file" ] || return 1
+  # Taken before the read, so a write during the scan forces the next one.
+  signature=$(fm_pending_reply_file_signature "$status_file")
+  case "$signature" in missing|unreadable) signature='' ;; esac
+  if [ -n "$signature" ] && [ "$signature" = "$quiet" ]; then
+    FM_SECONDMATE_PERSIST_QUIET_SIGNATURE=$signature
+    return 1
+  fi
   # Mark trailing fragments to distinguish a truncated record from a complete
   # save receipt.
   if ! replies=$(
@@ -103,7 +119,9 @@ fm_secondmate_persist_outcome() {  # <state-dir> <corr_id>
     esac
     return 0
   done <<< "$replies"
-  [ "$FM_SECONDMATE_PERSIST_OUTCOME" = saved ]
+  [ "$FM_SECONDMATE_PERSIST_OUTCOME" = saved ] && return 0
+  FM_SECONDMATE_PERSIST_QUIET_SIGNATURE=$signature
+  return 1
 }
 
 # Resolve one mate's restart capability from its durable record alone.

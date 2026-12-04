@@ -442,6 +442,57 @@ SH
   pass "T2c a reply between the preliminary scan and timeout decision wins"
 }
 
+# --- T2d: a silent mate's unchanged status log is scanned once per change ----
+test_silent_unchanged_log_is_not_rescanned() {
+  local dir out rc status scans_before_change scans_total
+  dir=$(new_case silent-unchanged-log)
+  add_local_mate "$dir" sm1
+  status="$dir/home/state/sm1.status"
+  printf 'working: unrelated\n' > "$status"
+  # Count every full read of the parent status log that hunts for this reply.
+  cat > "$dir/fakebin/grep" <<'SH'
+#!/usr/bin/env bash
+set -u
+case "${1:-}:${3:-}" in
+  -aF:corr=*)
+    printf 'scan\n' >> "${FM_FAKE_DIR}/scans"
+    ;;
+esac
+command -p grep "$@"
+SH
+  chmod +x "$dir/fakebin/grep"
+  # The first poll sleep appends one unrelated line, so the input changes once
+  # mid-wait; later poll sleeps stay short.
+  cat > "$dir/fakebin/sleep" <<'SH'
+#!/usr/bin/env bash
+if [ ! -e "$FM_FAKE_DIR/scans-before-change" ] && [ -e "$FM_FAKE_DIR/scans" ]; then
+  printf 'working: still unrelated\n' >> "${FM_FAKE_DIR%/fake}/home/state/sm1.status"
+  cp "$FM_FAKE_DIR/scans" "$FM_FAKE_DIR/scans-before-change"
+  exit 0
+fi
+case "${1:-}" in
+  1) /bin/sleep 0.05 ;;
+  0.3|1.2) ;;
+  *) exec /bin/sleep "$@" ;;
+esac
+exit 0
+SH
+  chmod +x "$dir/fakebin/sleep"
+
+  out=$(FM_TEST_PERSIST_WAIT=4 run_restart "$dir" sm1); rc=$?
+
+  expect_code 3 "$rc" "a silent mate must fall back at the deadline"$'\n'"$out"
+  assert_contains "$out" "nudged: sm1" "a silent mate must take the timeout fallback"
+  scans_before_change=$(wc -l < "$dir/fake/scans-before-change")
+  scans_total=$(wc -l < "$dir/fake/scans")
+  [ "$scans_before_change" -eq 1 ] \
+    || fail "an unchanged silent log was rescanned before it changed: $scans_before_change scans"
+  # One scan after the change, then only the deadline recheck.
+  [ "$scans_total" -eq 3 ] \
+    || fail "expected one scan per change plus the deadline recheck, saw $scans_total scans"
+  pass "T2d an unchanged silent log is scanned once per change and again at the deadline"
+}
+
 # --- T3: a runtime that cannot prove a restart never gets one ----------------
 test_unprovable_runtime_falls_back() {
   local dir out rc
@@ -1569,6 +1620,7 @@ test_persist_gates_and_asks_only_for_open_records
 test_persist_precedes_restart
 test_arrived_answer_precedes_deadline_check
 test_answer_between_resolution_and_timeout_wins
+test_silent_unchanged_log_is_not_rescanned
 test_unprovable_runtime_falls_back
 test_unknown_mate_is_accounted_for
 test_refused_restart_falls_back_without_claiming_a_reload
