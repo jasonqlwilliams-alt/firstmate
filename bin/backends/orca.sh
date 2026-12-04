@@ -303,20 +303,19 @@ fm_backend_orca_close() {
 }
 
 fm_backend_orca_close_confirmed() {
-  local terminal=$1 out status=0
-  out=$(fm_backend_orca_close "$terminal") || status=$?
+  local terminal=$1 out
+  out=$(fm_backend_orca_close "$terminal") || return 1
   printf '%s' "$out" | node -e '
 const fs = require("fs");
 try {
   const response = JSON.parse(fs.readFileSync(0, "utf8"));
-  if (response?.ok === false && response?.error?.code === "terminal_handle_stale") process.exit(0);
   const close = response?.result?.close;
   const stopped = close?.handle === process.argv[1] && close.ptyKilled === true && close.ptyStopVerdict === undefined;
-  process.exit(process.argv[2] === "0" && response?.ok === true && stopped ? 0 : 1);
+  process.exit(response?.ok === true && stopped ? 0 : 1);
 } catch {
   process.exit(1);
 }
-' -- "$terminal" "$status"
+' -- "$terminal"
 }
 
 fm_backend_orca_kill() {  # <terminal-id>

@@ -53,15 +53,20 @@ if [ "${FM_ORCA_UNREACHABLE_AFTER_CLOSE:-0}" = 1 ]; then
   fi
 fi
 if [ "${1:-}" = terminal ] && [ "${2:-}" = close ]; then
-  if [ -e "$RESP/terminal-closed" ]; then
+  if [ -e "$RESP/terminal-layout-retired" ] ||
+     { [ -n "${FM_ORCA_STALE_RUNNING_PID:-}" ] && kill -0 "$FM_ORCA_STALE_RUNNING_PID" 2>/dev/null; }; then
     printf '%s\n' "$next" > "$COUNT_FILE"
     printf '{"ok":false,"error":{"code":"terminal_handle_stale","message":"terminal handle stale"}}\n'
     exit 1
   fi
   if [ -n "${FM_ORCA_RESTRICT_TEMP_ON_CLOSE:-}" ]; then
     chmod 600 "$FM_ORCA_RESTRICT_TEMP_ON_CLOSE" || exit 1
-    : > "$RESP/terminal-closed"
+    : > "$RESP/terminal-layout-retired"
   fi
+fi
+if [ "${1:-}" = worktree ] && [ "${2:-}" = rm ] && [ -n "${FM_ORCA_STALE_RUNNING_PID:-}" ]; then
+  echo 'Orca worktree removal unavailable while PTY is stopping' >&2
+  exit 1
 fi
 if [ "${1:-}" = status ] && [ "${FM_ORCA_STATUS_RESPONSE:-ready}" != sequence ]; then
   printf '{"ok":true,"result":{"runtime":{"reachable":true,"state":"ready"}}}\n'
@@ -406,7 +411,7 @@ test_kill_is_best_effort_close() {
   pass "fm_backend_orca_kill: calls terminal close and stays best-effort"
 }
 
-test_close_confirmation_accepts_stopped_or_stale() {
+test_close_confirmation_requires_exact_stopped_pty() {
   local variant
   orca_case close-confirmation
   printf '{"ok":true,"result":{"close":{"handle":"term-123","ptyKilled":true}}}\n' > "$RESP/1.out"
@@ -422,11 +427,12 @@ test_close_confirmation_accepts_stopped_or_stale() {
       fail "the $variant close result should leave terminal shutdown unconfirmed"
     fi
   done
-  : > "$RESP/terminal-closed"
-  PATH="$FB:$PATH" FM_ORCA_LOG="$LOG" FM_ORCA_RESPONSES="$RESP" \
-    bash -c '. "$0/bin/backends/orca.sh"; fm_backend_orca_close_confirmed term-123' "$ROOT" \
-    || fail "an explicit stale-handle reply should confirm absence despite its error exit status"
-  pass "Orca close confirmation accepts an exact stop receipt or a stale-handle reply"
+  : > "$RESP/terminal-layout-retired"
+  if PATH="$FB:$PATH" FM_ORCA_LOG="$LOG" FM_ORCA_RESPONSES="$RESP" \
+    bash -c '. "$0/bin/backends/orca.sh"; fm_backend_orca_close_confirmed term-123' "$ROOT"; then
+    fail "a stale-handle reply should leave the PTY stop unconfirmed"
+  fi
+  pass "Orca close confirmation requires a stopped PTY receipt for the requested handle"
 }
 
 test_remove_worktree_refuses_empty_id() {
@@ -909,6 +915,28 @@ assert_orca_teardown_keeps_temp_when_unreachable() {
   rm -f "$RESP/.count" "$RESP/unreachable"
 }
 
+assert_orca_teardown_keeps_temp_when_stale_and_running() {
+  local task_tmp=$1 meta=$2 pid identity out rc=0
+  shift 2
+  (exec sleep 120 3< "$task_tmp/keep") &
+  pid=$!
+  if ! identity=$(fm_test_cwd_sleeper_identity "$pid"); then
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+    fail "the stale-handle fixture could not start its process"
+  fi
+  out=$(FM_ORCA_STALE_RUNNING_PID="$pid" "$@" 2>&1) || rc=$?
+  fm_test_owner_is_alive "$pid" "$identity" || fail "the fixture process stopped before the stale-handle check"
+  fm_test_stop_sleeper "$pid" "$identity"
+  expect_code 1 "$rc" "Orca teardown should report the worktree removal error"$'\n'"$out"
+  assert_contains "$out" "Orca worktree removal unavailable while PTY is stopping" "teardown did not reach worktree removal"
+  assert_contains "$(cat "$LOG")" $'orca\x1fterminal\x1fclose' "the fixture did not reach terminal close"
+  assert_present "$meta" "teardown retired the record for the unfinished cleanup"
+  assert_present "$task_tmp/keep" "teardown deleted scratch after a stale reply for the running process"
+  : > "$LOG"
+  rm -f "$RESP/.count"
+}
+
 assert_orca_teardown_leaves_worktree_on_temp_refusal() {
   local task_tmp=$1 meta=$2 out rc=0
   shift 2
@@ -926,7 +954,7 @@ assert_orca_teardown_leaves_worktree_on_temp_refusal() {
   assert_contains "$(cat "$LOG")" $'orca\x1fterminal\x1fclose' "the fixture did not reach terminal cleanup"
   assert_not_contains "$(cat "$LOG")" $'orca\x1fworktree\x1frm' "teardown removed an Orca worktree that it must be able to retry"
   assert_present "$meta" "teardown retired the record for the unfinished cleanup"
-  assert_present "$RESP/terminal-closed" "the fixture did not close the terminal before the scratch refusal"
+  assert_present "$RESP/terminal-layout-retired" "the fixture did not retire the layout before the scratch refusal"
   : > "$LOG"
   rm -f "$RESP/.count"
 }
@@ -959,6 +987,7 @@ test_scout_teardown_removes_orca_worktree_via_helper() {
     "FM_ROOT_OVERRIDE=$neutral" "FM_STATE_OVERRIDE=$state" "FM_DATA_OVERRIDE=$data" "FM_CONFIG_OVERRIDE=$config"
     "$ROOT/bin/fm-teardown.sh" "$id")
   assert_orca_teardown_keeps_temp_when_unreachable "$task_tmp" "$state/$id.meta" "${teardown[@]}"
+  assert_orca_teardown_keeps_temp_when_stale_and_running "$task_tmp" "$state/$id.meta" "${teardown[@]}"
   assert_orca_teardown_leaves_worktree_on_temp_refusal "$task_tmp" "$state/$id.meta" "${teardown[@]}"
   set +e
   out=$("${teardown[@]}" 2>&1)
@@ -970,7 +999,11 @@ test_scout_teardown_removes_orca_worktree_via_helper() {
   assert_contains "$(cat "$LOG")" $'orca\x1f''worktree'$'\x1f''rm'$'\x1f''--worktree'$'\x1f''id:wt-teardown'$'\x1f''--force'$'\x1f''--json' \
     "teardown did not remove the Orca worktree through orca worktree rm"
   assert_absent "$state/$id.meta" "teardown should remove task metadata"
-  assert_absent "$task_tmp" "teardown should remove the task temp root on retry"
+  if [ -e "$RESP/terminal-layout-retired" ]; then
+    assert_present "$task_tmp/keep" "a stale-handle reply on retry should preserve scratch"
+  else
+    assert_absent "$task_tmp" "a confirmed stop should allow scratch removal"
+  fi
   pass "fm-teardown.sh backend=orca: scout report gate then helper-backed worktree removal"
 }
 
@@ -1358,7 +1391,11 @@ test_secondmate_force_teardown_removes_orca_child_via_orca() {
   assert_not_contains "$(cat "$LOG")" $'orca\x1f''terminal'$'\x1f''close'$'\x1f''--terminal'$'\x1f'"fm-$child_id" \
     "child cleanup closed the stable alias instead of the Orca terminal"
   assert_absent "$home/state/domain.meta" "parent metadata should be removed after forced teardown"
-  assert_absent "$task_tmp" "forced teardown should remove the child task temp root on retry"
+  if [ -e "$RESP/terminal-layout-retired" ]; then
+    assert_present "$task_tmp/keep" "forced teardown should preserve child scratch after a stale-handle reply"
+  else
+    assert_absent "$task_tmp" "a confirmed stop should allow child scratch removal"
+  fi
   pass "fm-teardown.sh --force: removes Orca secondmate children through Orca"
 }
 
@@ -1471,7 +1508,7 @@ test_send_key_enter_and_interrupt
 test_send_key_refuses_unknown_key
 test_send_key_refuses_escape_until_supported
 test_kill_is_best_effort_close
-test_close_confirmation_accepts_stopped_or_stale
+test_close_confirmation_requires_exact_stopped_pty
 test_remove_worktree_refuses_empty_id
 test_remove_worktree_rejects_orca_error_json
 test_worktree_path_resolves_id

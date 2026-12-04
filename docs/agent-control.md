@@ -157,7 +157,8 @@ Firstmate allocates a fresh root when the recorded path is missing, fails the re
 Teardown rechecks the recorded root's device and inode before scanning or removing it.
 Forced secondmate home teardown resolves each eligible child root immediately before removal.
 An inspection error stops the current teardown before it removes the task record.
-Orca teardown requires a confirmed PTY stop or an explicit stale-handle reply for the recorded terminal before removing the task temp root.
+Orca teardown requires a confirmed PTY stop for the recorded terminal before removing the task temp root.
+When Orca cannot confirm shutdown, a cleanup retry may leave scratch files for manual removal.
 Direct ship and scout teardown uses `lsof` to scan for processes with a readable working directory under the checked physical root when its spelling qualifies for reaping.
 When the scan includes that root, teardown checks its physical path and identity again before acting on the results.
 Detached processes may survive secondmate teardown and forced child cleanup even when those operations remove the directory.
