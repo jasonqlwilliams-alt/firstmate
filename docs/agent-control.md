@@ -151,6 +151,7 @@ For a reused root, Firstmate preserves the recorded spelling in `tasktmp=` and r
 If the reused root's identity or physical path cannot be confirmed before publication, Firstmate preserves the prior record and attempts to close any tmux or Herdr endpoint created by that relaunch or recovery, subject to [tmux's abort cleanup guard](tmux-backend.md#aborted-replacement-cleanup) on that backend.
 The launch uses the recorded path for `GOTMPDIR`.
 Firstmate skips reuse and removal for relative paths, a final `..` component, the filesystem root, and physical paths containing a newline.
+Relaunch and recovery resolve recorded paths with doubled slashes, dot segments, or a trailing slash even though those spellings are ineligible for reuse, so a concurrent move can make spawn refuse before it reaches fresh allocation.
 Temporary files and any detached processes still using the directory can carry over to the replacement.
 Firstmate allocates a fresh root when the recorded path is missing, fails the reuse checks, or names the old fixed directory `/tmp/fm-<id>` that same-ID tasks may share, however that path is spelled.
 
