@@ -147,6 +147,7 @@ Reuse, process reaping by temp root, and removal require the recorded spelling t
 Firstmate also accepts its exact generated `/tmp` child paths when the system `/tmp` resolves to another directory.
 A symlinked parent must continue to name the same directory during and between relaunch and teardown commands.
 A concurrent storage move can redirect `gotmp` creation during relaunch or secondmate recovery, or scratch removal during teardown, if it replaces the validated root or one of its parents with another directory or a symlink between validation and the operation.
+If another process creates `gotmp` under a reused root between spawn's directory check and its creation attempt, relaunch or recovery can fail and any newly created endpoint may need manual cleanup.
 For a reused root, Firstmate preserves the recorded spelling in `tasktmp=` and rechecks the prepared directory's identity and physical path before publishing the replacement record and again before sending `GOTMPDIR`.
 If the reused root's identity or physical path cannot be confirmed before publication, Firstmate preserves the prior record and attempts to close any tmux or Herdr endpoint created by that relaunch or recovery, subject to [tmux's abort cleanup guard](tmux-backend.md#aborted-replacement-cleanup) on that backend.
 The launch uses the recorded path for `GOTMPDIR`.
@@ -158,6 +159,7 @@ Firstmate allocates a fresh root when the recorded path is missing, fails the re
 Teardown rechecks the recorded root's device and inode before scanning or removing it.
 Forced secondmate home teardown resolves each eligible child root immediately before removal.
 A failure to inspect an eligible recorded root stops teardown before it removes the task record.
+If a secondmate's temp root becomes unreadable after its home is retired, direct teardown or forced descendant cleanup keeps the task record, and retrying may require manual reconciliation.
 If only the legacy alias cannot be inspected, teardown warns once, preserves the scratch, and retires the task record.
 Orca teardown requires a confirmed PTY stop for the recorded terminal before removing the task temp root.
 When Orca cannot confirm shutdown, an initial teardown or a retry can retire the task record while leaving scratch files in place.
