@@ -334,7 +334,7 @@ test_alert_claim_failure_notifies() {
 }
 
 test_turn_start_write_failure_notifies() {
-  local dir out rewake_at
+  local dir out rewake_at probe
   dir=$(make_case turn-start-write-failure)
   mkdir "$dir/home/state/.claude-turn-started" || fail "could not obstruct the fixture's turn-start write"
   out=$(run_hook "$dir" UserPromptSubmit) || fail "a failed prompt start write must remain nonblocking"
@@ -349,8 +349,22 @@ test_turn_start_write_failure_notifies() {
     || fail "the tool hook must report the failed cache write inside grace"
   assert_absent "$dir/home/state/turn-gap.log" "a failed cache write inside grace must not log a gap"
 
-  out=$(run_hook "$dir" PreToolUse FM_TEST_NOW="$((rewake_at + 60))") \
-    || fail "an overdue rewake with a failed cache write must remain nonblocking"
+  probe="$dir/probe"
+  mkdir "$probe" || fail "could not set up the overlapping hook fixture"
+  cat > "$probe/ps" <<'SH'
+#!/usr/bin/env bash
+if [ "$1" = -axww ]; then
+  PATH="$FM_TEST_WINNER_PATH" "$CLAUDE_PROJECT_DIR/bin/fm-turn-gap-check.sh" </dev/null > "$FM_TEST_WINNER_OUTPUT" \
+    || : > "$FM_TEST_WINNER_OUTPUT"
+else
+  exec "$FM_TEST_REAL_PS" "$@"
+fi
+SH
+  chmod +x "$probe/ps"
+  assert_hook_silent "$dir" PreToolUse FM_TEST_NOW="$((rewake_at + 60))" \
+    PATH="$probe:$TMP_ROOT/clock:$PATH" FM_TEST_REAL_PS="$(command -v ps)" \
+    FM_TEST_WINNER_PATH="$TMP_ROOT/clock:$PATH" FM_TEST_WINNER_OUTPUT="$dir/winner-output"
+  out=$(cat "$dir/winner-output") || fail "the overlapping hook must run during watcher discovery"
   assert_notice "$out"
   printf '%s\n' "$out" | jq -e '.systemMessage | contains("Could not record the watcher-gap turn start")' >/dev/null \
     || fail "the gap notice must include the failed cache write"

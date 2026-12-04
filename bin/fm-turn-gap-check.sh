@@ -101,6 +101,7 @@ fm_session_hook_owns_lock "$STATE" || exit 0
 umask 077
 turn_start || started_at=
 msg=
+gap_reported=0
 start_to_record=
 if [ "$MODE" = start ] && [ -z "$started_at" ]; then
   start_to_record=$now
@@ -207,6 +208,7 @@ report_turn_gap() {
     [ ! -e "$ALERTED" ] || return 0
     claim_failure=" Could not record the once-per-turn alert claim."
   fi
+  gap_reported=1
   msg="this turn ran for ${gap} seconds and there is no watcher running.${msg:+ $msg}$claim_failure"
   if ! {
     printf '[%s] turn-gap: turn_started_at=%s elapsed=%ss grace=%ss checkpoint=%s no live watcher lock holder or watcher process\n' \
@@ -217,5 +219,9 @@ report_turn_gap() {
 }
 
 [ "$MODE" = start ] || report_turn_gap
-[ -z "$msg" ] || printf '{"systemMessage":"Firstmate notice: %s"}\n' "$msg"
+[ -n "$msg" ] || exit 0
+if [ "$gap_reported" -eq 0 ] && [ -n "$started_at" ] && [ -e "$ALERTED" ]; then
+  exit 0
+fi
+printf '{"systemMessage":"Firstmate notice: %s"}\n' "$msg"
 exit 0
