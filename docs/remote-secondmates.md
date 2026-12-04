@@ -204,7 +204,7 @@ The process-event runner applies each captured delta through this adapter as soo
 A mirrored line that carries a correlation token settles its pending-reply record and closes that request's own open escalation decision.
 Because a remote reply reaches the primary only through this asynchronous mirror, the primary treats a missing correlated report as a missed report only once the mirror has been read through the end of the remote log after that turn ended.
 A remote mate that did answer is therefore never asked to repost while its answer is still in flight, and a genuinely missing answer still gets exactly one repost once the mirror is known to be current.
-The [process-to-event operating contract](configuration.md#process-to-event-sources-stateprocevent) owns automatic application, one-announcement replay deduplication, and the unhandled fallback path.
+The [process-to-event operating contract](configuration.md#process-to-event-sources-stateprocevent) owns automatic application and fallback wake ordering.
 The source log is never truncated or consumed.
 A shortened or changed prefix stops the relay and surfaces a continuity failure instead of silently resetting the cursor.
 
@@ -234,9 +234,7 @@ Changed live routes receive a marked instruction to re-read the transferred file
 The primary records that remote nudge before delivery and retries it during locked startup convergence after a failed send.
 Local secondmates retain their generation-specific local pointer contract; remote transfers do not copy those primary-local instruction paths.
 
-During the [update restart pass](../bin/fm-secondmate-restart.sh), the save check waits up to its deadline for an in-progress or incomplete reply batch to commit.
-This lets a blocker in the same mirrored batch stop the restart even when the save receipt reaches the primary status log first.
-The [reply adapter](../bin/fm-procevent-remote-reply.sh) documents batch recovery and reply-source retirement limits.
+See the [shared save gate](../bin/fm-secondmate-restart.sh) for restart outcomes and the [reply adapter](../bin/fm-procevent-remote-reply.sh) for when the gate can read a mirrored batch, batch recovery, and reply-source retirement limits.
 
 The restart pass uses `relaunch` to replace a live remote second mate.
 On the remote host itself `fm-remote-secondmate-control.sh relaunch` runs the ordinary [control plane](agent-control.md) as a local relaunch there, because the remote endpoint record was written by a host-local launch.

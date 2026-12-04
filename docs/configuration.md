@@ -563,7 +563,7 @@ Ask Firstmate for `/lineup` or its `/models` alias to open a Lavish board showin
 The suggestions come from Firstmate's quota-aware judgment; models without matching public evidence appear as `no public score`.
 You can override any offered pick, request ordered fallback arrays for dispatch, and enter written instructions that take precedence over the dropdowns.
 Applying saves the resolved dispatch profiles, secondmate pin, and backup successor in this home's gitignored `config/`, propagates inherited settings to second mates, and reports the changes; invalid picks are refused before publication.
-Restarting running second mates is optional and off by default.
+Restarting running second mates is optional and off by default, and an authorized restart goes through the [shared save gate](../bin/fm-secondmate-restart.sh).
 The helm pick is reported as a handover instruction and does not switch the running helm.
 Changing the backup successor does not change an already armed Claude-runway watch; [backup helm](backup-helm.md#arm) owns its re-arm procedure.
 [`fm-lineup-board.sh --help`](../bin/fm-lineup-board.sh) owns the exact board payload, private benchmark cache, validation, and apply contract.
@@ -1032,7 +1032,7 @@ Leaving that to a handler means it can silently not happen, so immediately after
 That call runs strictly after terminal retirement, because a handling adapter re-arms its own next source and retiring afterwards would drop that fresh registration and leave the source silently dead.
 Exit 0 means the adapter fully applied and acknowledged the result; a missing command, an error, or any other exit is not a capture failure but leaves the result unacknowledged and therefore still eligible for re-announcement, so a handler receives it exactly as before and an adapter with no such command needs no change.
 Announcement ordering is adapter-declared through `bin/fm-procevent-<adapter>.sh self-announcing`: an adapter that answers exit 0 declares that every result its autohandle fully applies is announced through a durable downstream channel of its own, so the runner applies first and publishes a `check` wake only for what remains unhandled afterwards; every other adapter keeps the strict publish-before-apply order, and its autohandle runs only when this capture's own wake was successfully appended to the durable queue.
-The remote-secondmate reply adapter declares itself self-announcing: a captured reply reaches its local status mirror and settles its correlated pending-reply expectation without any handler step, the mirrored status bytes are the single wake for one remote note through the same signal classification a local secondmate's append gets, a byte-identical replayed capture adds no bytes and stays quiet, and only a capture the adapter could not fully apply is published as a `check` wake, whose adapter handling remains idempotent.
+The [remote-secondmate reply adapter](../bin/fm-procevent-remote-reply.sh) uses this mode and owns the mirror's batch commit and replay rules.
 
 Keyed captain answers from built-in adapters use one more seam of the same kind, and the runner still decides nothing about them.
 Some built-in sources carry the captain's answer to a captain-held task, and what such an answer means is owned once by `bin/fm-captain-hold.sh`'s keyed-answer intake rather than by any channel.

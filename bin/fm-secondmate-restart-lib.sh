@@ -17,10 +17,8 @@
 # to the ordinary re-read nudge instead of being stopped for a launch that must
 # be refused.
 #
-# Placement is resolved from the same remote_host= signal bin/fm-send.sh routes
-# on, and it changes only the transport: the restart itself is bin/fm-control.sh
-# <id> relaunch either way, run here for a local mate and run on the host over
-# bin/fm-on.sh for a remote one.
+# Resolve placement from the same remote_host= signal bin/fm-send.sh routes on.
+# bin/fm-secondmate-restart.sh owns the remote batch check and relaunch routing.
 
 _FM_SECONDMATE_RESTART_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=bin/fm-backend.sh disable=SC1091
@@ -49,10 +47,10 @@ fm_secondmate_persist_request() {  # <running-harness>
 #   FM_SECONDMATE_PERSIST_OUTCOME  saved|not-saved|unclear
 #   FM_SECONDMATE_PERSIST_NOTE     an explanation of the outcome, if available
 # A saved verdict requires a newline-terminated done with the requested save
-# receipt and a successful status scan. A contrary reply for the same request
-# visible in that scan vetoes the receipt.
+# receipt and a successful status scan. A contrary reply recognized by this
+# scan for the same request vetoes the receipt.
 # blocked, failed, and needs-decision are the status vocabulary's negative
-# verbs. Other replies are unclear and also stop the restart.
+# verbs. Other matched replies are unclear and also stop the restart.
 # The answer is the same correlated parent-channel line for a local and a remote
 # mate, so placement plays no part here.
 FM_SECONDMATE_PERSIST_OUTCOME=""
