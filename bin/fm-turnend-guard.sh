@@ -296,24 +296,30 @@ fi
 #     so the guard re-blocked without limit and the attended fail-open below
 #     never became reachable.
 BUDGET_CHARGED_EPOCH=
+guard_autoarm_ledger_read() {
+  local rc=0
+  fm_autoarm_ledger_read "$STATE" "$STOP_OWNER_PID" "$STOP_OWNER_START" || rc=$?
+  [ -z "$STOP_OWNER_PID$FM_AUTOARM_SESSION_START" ] || return "$rc"
+  FM_AUTOARM_GEN=$(sed -n '1s/^epoch=\([0-9][0-9]*\) .*/\1/p' "$STATE/.claude-autoarm-epoch" 2>/dev/null || true)
+  FM_AUTOARM_OUTCOME=$(sed -n '1s/^.*outcome=\([a-z][a-z-]*\) .*$/\1/p' "$STATE/.claude-autoarm-epoch" 2>/dev/null || true)
+}
+
 autoarm_outcome() {
-  if [ -n "$STOP_OWNER_PID" ]; then
-    fm_autoarm_ledger_read "$STATE" "$STOP_OWNER_PID" "$STOP_OWNER_START" || return 1
-    printf '%s\n' "$FM_AUTOARM_OUTCOME"
-  else
-    sed -n '1s/^.*outcome=\([a-z][a-z-]*\) .*$/\1/p' "$STATE/.claude-autoarm-epoch" 2>/dev/null || true
-  fi
+  guard_autoarm_ledger_read || return 1
+  printf '%s\n' "$FM_AUTOARM_OUTCOME"
 }
 
 budget_account_current_epoch() {  # [observe|block]
-  local mode=${1:-observe} current_epoch outcome old_session old_count old_epoch tmp initialized charged
+  local mode=${1:-observe} current_epoch outcome old_session old_count old_epoch tmp initialized charged ledger_rc=0
   fm_lock_try_acquire "$BUDGET_LOCK" || return 1
   current_epoch=''
   outcome=''
-  if [ -z "$STOP_OWNER_PID" ]; then
-    current_epoch=$(sed -n '1s/^epoch=\([0-9][0-9]*\) .*/\1/p' "$STATE/.claude-autoarm-epoch" 2>/dev/null || true)
-    outcome=$(autoarm_outcome)
-  elif fm_autoarm_ledger_read "$STATE" "$STOP_OWNER_PID" "$STOP_OWNER_START"; then
+  guard_autoarm_ledger_read || ledger_rc=$?
+  if [ "$ledger_rc" -eq 2 ] && [ -n "$FM_AUTOARM_SESSION_START" ]; then
+    fm_lock_release "$BUDGET_LOCK"
+    return 1
+  fi
+  if [ "$ledger_rc" -eq 0 ]; then
     current_epoch=$FM_AUTOARM_GEN
     outcome=$FM_AUTOARM_OUTCOME
   fi
@@ -390,7 +396,7 @@ autoarm_owns_recovery() {
   # proof so an upgrade mid-session cannot double-arm.
   pid=$(cat "$OWNER_LOCK/pid" 2>/dev/null || true)
   role=$(fm_lock_role "$OWNER_LOCK" 2>/dev/null || true)
-  if [ -z "$STOP_OWNER_PID" ] && fm_pid_alive "$pid" && [ "$role" = autoarm ] \
+  if [ -z "$STOP_OWNER_PID$FM_AUTOARM_SESSION_START" ] && fm_pid_alive "$pid" && [ "$role" = autoarm ] \
     && ! fm_autoarm_claim_abandoned "$STATE" "$GRACE"; then
     ! failure_notice_current || budget_account_current_epoch || true
     return 0
@@ -431,7 +437,7 @@ terminal_fail_open() {
   # aside for, exactly like the legacy live-owner case below.
   fm_autoarm_claim_open "$STATE" "$GRACE" "$STOP_OWNER_PID" "$STOP_OWNER_START" && return 2
   if ! fm_lock_try_acquire "$OWNER_LOCK"; then
-    [ -z "$STOP_OWNER_PID" ] || return 1
+    [ -z "$STOP_OWNER_PID$FM_AUTOARM_SESSION_START" ] || return 1
     pid=$(cat "$OWNER_LOCK/pid" 2>/dev/null || true)
     role=$(fm_lock_role "$OWNER_LOCK" 2>/dev/null || true)
     # Same legacy abandonment test as autoarm_owns_recovery: a claim whose

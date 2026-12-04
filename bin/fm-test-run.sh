@@ -1387,7 +1387,10 @@ families_for_changed_path() {
       printf '%s\n' real-herdr-gated
       printf '%s\n' pure-contract-unit
       ;;
-    bin/fm-wake-lib.sh|bin/fm-turnend-guard.sh)
+    bin/fm-wake-lib.sh)
+      printf '%s\n' watcher-wake-lock "__script__:fm-primary-start.test.sh" "__script__:fm-claude-stop-autoarm.test.sh"
+      ;;
+    bin/fm-turnend-guard.sh)
       printf '%s\n' watcher-wake-lock "__script__:fm-primary-start.test.sh"
       ;;
     bin/fm-watch*|bin/fm-wake*|bin/fm-inactive-reconcile.sh|\
@@ -1415,7 +1418,7 @@ families_for_changed_path() {
       printf '%s\n' secondmate
       ;;
     bin/fm-lock.sh)
-      printf '%s\n' session-bootstrap "__script__:fm-primary-start.test.sh"
+      printf '%s\n' session-bootstrap "__script__:fm-primary-start.test.sh" "__script__:fm-claude-stop-autoarm.test.sh"
       ;;
     bin/fm-session-start.sh|bin/fm-fleet-sync.sh|\
     bin/fm-sessionstart-nudge.sh|bin/fm-startup-network.sh|bin/fm-tangle*|bin/fm-update.sh|\

@@ -190,7 +190,7 @@ fm_autoarm_claim_next "$STATE" "$GRACE" "$STOP_OWNER_PID" "$STOP_OWNER_START"
 CLAIM_RC=$?
 if [ "$CLAIM_RC" -ne 0 ]; then
   [ "$CLAIM_RC" -eq 2 ] && exit 0
-  [ -z "$STOP_OWNER_PID" ] || exit 0
+  [ -z "$STOP_OWNER_PID$FM_AUTOARM_SESSION_START" ] || exit 0
   ROLE=$(fm_lock_role "$OWNER_LOCK" 2>/dev/null || true)
   [ -n "$ROLE" ] || exit 0
   fm_autoarm_release_abandoned "$STATE" "$GRACE" "$SESSION_OWNER_GENERATION" || exit 0

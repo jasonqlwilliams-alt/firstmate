@@ -1992,7 +1992,7 @@ _fm_autoarm_epoch_field() {  # <epoch-file> <field>
 # FM_AUTOARM_IDENTITY (line 2 of the entry, and ONLY
 # line 2 - identity is never substituted from a lock, so a transient
 # micro-mutex hold or a reused pid can never authenticate a stale entry).
-fm_autoarm_ledger_read() {  # <state-dir> [session-pid] [session-start]
+fm_autoarm_ledger_read() {  # <state-dir> [session-pid session-start]
   local state=$1 session=${2:-} epoch token start_record=''
   local -a fields=()
   epoch="$state/.claude-autoarm-epoch"
@@ -2024,16 +2024,29 @@ fm_autoarm_ledger_read() {  # <state-dir> [session-pid] [session-start]
       recovery_generation=?*) FM_AUTOARM_RECOVERY=${FM_AUTOARM_RECOVERY:-${token#*=}} ;;
     esac
   done
+  if [ "$#" -gt 1 ] && ! fm_autoarm_stop_owner_matches "$state" "$session" "${3:-}"; then
+    return 2
+  fi
   case "$FM_AUTOARM_GEN" in
     ''|*[!0-9]*) return 1 ;;
   esac
-  [ -n "$FM_AUTOARM_OWNER" ] && [ -n "$FM_AUTOARM_OUTCOME" ] \
-    && { [ -z "$session" ] || fm_autoarm_session_matches "$session" "${3:-}"; }
+  [ -n "$FM_AUTOARM_OWNER" ] && [ -n "$FM_AUTOARM_OUTCOME" ]
 }
 
 fm_autoarm_session_matches() {  # <session-pid> <session-start>
   [ "$FM_AUTOARM_SESSION" = "$1" ] \
     && { [ -z "$FM_AUTOARM_SESSION_START" ] || [ "$FM_AUTOARM_SESSION_START" = "$2" ]; }
+}
+
+fm_autoarm_stop_owner_matches() {  # <state-dir> <session-pid> <session-start>
+  local lock="$1/.lock" session=$2 start=$3
+  if [ -z "$session" ]; then
+    [ -n "$FM_AUTOARM_SESSION_START" ] || return 0
+    [ -f "$lock" ] && [ ! -L "$lock" ] && fm_session_lock_read "$lock" || return 1
+    session=$FM_SESSION_LOCK_PID start=$FM_SESSION_LOCK_START
+    [ -n "$start" ] && fm_pid_alive "$session" && fm_session_lock_start_matches "$session" "$start" || return 1
+  fi
+  fm_autoarm_session_matches "$session" "$start"
 }
 
 # True while the CURRENT ledger claim is open and healthy - the defer predicate
@@ -2125,8 +2138,9 @@ fm_autoarm_claim_next() {  # <state-dir> [grace] [session-pid] [session-start]
     fm_lock_release "$lock"
     return 2
   fi
-  if [ -n "$session" ] && ! fm_autoarm_session_matches "$session" "$start" \
-    && { [ -e "$state/.claude-autoarm-failure-notified" ] || [ -e "$state/.claude-autoarm-failure-alarmed" ]; } \
+  if { [ -e "$state/.claude-autoarm-failure-notified" ] || [ -e "$state/.claude-autoarm-failure-alarmed" ] \
+    || { [ -n "$FM_AUTOARM_SESSION_START" ] && [ -e "$state/.turnend-claude-blocks" ]; }; } \
+    && ! fm_autoarm_stop_owner_matches "$state" "$session" "$start" \
     && ! fm_failure_episode_reset "$state"; then
     fm_lock_release "$lock"
     return 1

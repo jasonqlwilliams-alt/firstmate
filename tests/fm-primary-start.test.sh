@@ -914,7 +914,7 @@ printf 'signal: sample handoff wake\n'
 SH
 stop_as() {
   FM_HOME="$HOME_FIXTURE" FM_ROOT_OVERRIDE="$HOME_FIXTURE" FM_PRIMARY_TEST_LOCK_CLAIMANT="$1" \
-    FM_CONFIG_OVERRIDE="$alternate_config" FM_FRESH_SESSION_NOTE="$note" "$CODE/bin/fm-claude-stop-autoarm.sh" <<< '{}'
+    FM_CONFIG_OVERRIDE="$alternate_config" FM_FRESH_SESSION_NOTE="${2-$note}" "$CODE/bin/fm-claude-stop-autoarm.sh" <<< '{}'
 }
 guard_as() {
   FM_HOME="$HOME_FIXTURE" FM_ROOT_OVERRIDE="$HOME_FIXTURE" FM_PRIMARY_TEST_LOCK_CLAIMANT="$1" \
@@ -1081,3 +1081,65 @@ expect_rc 2
 contains 'a prepared brief handoff is required'
 no_mutation
 pass 'a consumed receipt cannot report or launch a fresh brief'
+
+reset_world
+sleep 240 &
+live_primary_pid=$!
+export FM_PRIMARY_TEST_PID=$live_primary_pid
+lock_as "$live_primary_pid" >/dev/null || fail 'could not start the prior session'
+: > "$HOME_FIXTURE/config/fresh-session-per-brief"
+OUT=$(prepare "$live_primary_pid") || fail 'could not prepare the fresh alarm fixture'
+note=${OUT#handoff_note=}
+kill "$live_primary_pid"
+wait "$live_primary_pid" 2>/dev/null || true
+live_primary_pid=''
+bash -c 'trap "exit 0" TERM; while :; do sleep 1; done' &
+successor_pid=$!
+export FM_PRIMARY_TEST_SUCCESSOR_PID=$successor_pid
+world "launch_pid=$successor_pid"
+capture start --brief sample
+expect_rc 0
+lock_as "$successor_pid" "$note" >/dev/null || fail 'fresh session could not take the prepared lock'
+: > "$state/rollback-work.meta"
+printf '#!/bin/sh\nexit 1\n' > "$CODE/bin/fm-watch-arm.sh"
+
+assert_stop_alarm_as() {
+  local turn result
+  for turn in 1 2 3; do
+    result=0
+    OUT=$(FM_CLAUDE_TURNEND_BLOCK_BUDGET=1 FM_CLAUDE_AUTOARM_EPOCH_FRESH=300 guard_as "$1" 2>&1) || result=$?
+    if [ "$result" = 0 ] && [ -f "$state/.claude-autoarm-failure-alarmed" ]; then
+      contains 'SUPERVISION IS GENUINELY DOWN'
+      return 0
+    fi
+  done
+  fail "session $1 did not raise its own Stop alarm: $OUT"
+}
+
+RC=0
+OUT=$(FM_CLAUDE_AUTOARM_ATTEMPTS=1 stop_as "$successor_pid" 2>&1) || RC=$?
+expect_rc 2
+contains 'watcher auto-arm FAILED'
+assert_stop_alarm_as "$successor_pid"
+budget=$(cat "$state/.turnend-claude-blocks")
+kill -TERM "$successor_pid"
+wait "$successor_pid" || fail 'the fresh session did not exit normally'
+successor_pid=''
+rm "$HOME_FIXTURE/config/fresh-session-per-brief"
+
+sleep 240 &
+FM_PRIMARY_TEST_RIVAL_PID=$!
+export FM_PRIMARY_TEST_RIVAL_PID
+lock_as "$FM_PRIMARY_TEST_RIVAL_PID" >/dev/null || fail 'the resumed session did not acquire the lock'
+RC=0
+OUT=$(FM_CLAUDE_AUTOARM_EPOCH_FRESH=300 guard_as "$FM_PRIMARY_TEST_RIVAL_PID" 2>&1) || RC=$?
+expect_rc 2
+[ "$(cat "$state/.turnend-claude-blocks")" = "$budget" ] || fail 'the guard charged the departed session budget'
+RC=0
+OUT=$(FM_CLAUDE_AUTOARM_ATTEMPTS=1 stop_as "$FM_PRIMARY_TEST_RIVAL_PID" '' 2>&1) || RC=$?
+expect_rc 2
+contains 'watcher auto-arm FAILED'
+[ ! -e "$state/.claude-autoarm-failure-alarmed" ] && [ ! -e "$state/.turnend-claude-blocks" ] \
+  || fail 'the resumed session inherited the departed session alarm or budget'
+assert_stop_alarm_as "$FM_PRIMARY_TEST_RIVAL_PID"
+pass 'rollback starts a new Stop failure episode after the fresh owner exits'

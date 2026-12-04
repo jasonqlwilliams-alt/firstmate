@@ -110,6 +110,7 @@ init_changed_fixture_repo() {
     fm-secondmate-safety.test.sh \
     fm-session-start.test.sh \
     fm-primary-start.test.sh \
+    fm-claude-stop-autoarm.test.sh \
     fm-afk-pi-herdr-return-e2e.test.sh \
     fm-backend.test.sh \
     fm-pr-merge.test.sh \
@@ -438,6 +439,11 @@ test_changed_fresh_handover_inputs_select_regressions() {
       *) family_test=tests/fm-daemon.test.sh ;;
     esac
     assert_contains "$listed" "$family_test" "$path must also select $family_test"
+    case "$path" in
+      bin/fm-lock.sh|bin/fm-wake-lib.sh)
+        assert_contains "$listed" "tests/fm-claude-stop-autoarm.test.sh" "$path must select async Stop coverage"
+        ;;
+    esac
     rm "$repo/$path"
   done
   rm -rf "$tmp"
