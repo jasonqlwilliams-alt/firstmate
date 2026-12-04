@@ -1,0 +1,36 @@
+herdr-owner | 57418df35fc15d02c286a7f591367514df865ccd | synthetic local input
+Firstmate watcher exit 0: stale: hx:w1:p1
+Herdr server exit 0
+Herdr hx:w1:p1 reused: term_661d74fab0a7c1 -> term_661d7502245ad1
+After the ordinary stale wake was classified
+  Digest: (empty)
+  Timers: .subsuper-paused-a-original=1796427250 .subsuper-stale-z-replacement=1796427253
+  Queue: 1796427249	1	stale	hx:w1:p1	stale: hx:w1:p1
+After the replacement's timer matured and the original identity was reported gone
+  Digest: hx:w1:p1 (the recorded endpoint is gone for task a-original)
+          stale persisted 8s (possible wedge): hx:w1:p1
+  Timers: (empty)
+  Queue: (empty)
+Firstmate away daemon exit 0
+Herdr server exit 0
+Private tmux server stop command exit 0
+.supervise-daemon.log:
+[2026-12-04T15:34:10-0800] daemon starting (pid 1836415); target=away:supervisor; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=8s; batch=999999s
+[2026-12-04T15:34:12-0800] wake: check: rearm-resurface
+[2026-12-04T15:34:13-0800] self-handle: stale: hx:w1:p1 -> transient stale (hx:w1:p1): working: local replacement build
+[2026-12-04T15:34:16-0800] wake: stale: hx:w1:p1 (the recorded endpoint is gone for task a-original)
+[2026-12-04T15:34:17-0800] escalate: stale: hx:w1:p1 (the recorded endpoint is gone for task a-original) -> hx:w1:p1 (the recorded endpoint is gone for task a-original)
+[2026-12-04T15:34:23-0800] inject deferred: supervisor composer not confirmed-empty (state=unknown: pending input, dead-shell prompt, or unreadable pane)
+[2026-12-04T15:34:23-0800] daemon shutting down
+OBSERVED RESULT: PASS
+
+Control using scripts from base commit ffe61aaf96dcc5dfa835d1e76d39c3c72d1ccef4
+Firstmate watcher exit 0: stale: hx:w1:p1
+Herdr hx:w1:p1 reused: term_661d751da735f1 -> term_661d7524f6cd61
+    raise AssertionError(f"Timed out waiting for {description}. {last_error or ''}")
+AssertionError: Timed out waiting for an ordinary stale timer for the verified replacement. 
+Firstmate away daemon exit 0
+Private tmux server stop command exit 0
+[2026-12-04T15:34:50-0800] self-handle (paused): stale: hx:w1:p1 -> paused (awaiting external), rechecked on a long cadence: paused: the retired worker is awaiting a release
+[2026-12-04T15:35:02-0800] self-handle (paused): stale: hx:w1:p1 -> paused (awaiting external), rechecked on a long cadence: paused: the retired worker is awaiting a release
+OBSERVED RESULT: EXPECTED FAILURE ON BASE

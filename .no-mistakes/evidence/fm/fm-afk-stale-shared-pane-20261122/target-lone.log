@@ -1,0 +1,13 @@
+target / lone
+Herdr server exit: 0
+Herdr reused hx:w1:p1 with terminal term_661d71f1ddc2c1 → term_661d71f2580a81
+Only the retired record still points at the old pane
+  escalation buffer: hx:w1:p1 (task owner unverified)
+  timers and pause tracking: .subsuper-paused-a-retired=1796426428
+  wake queue: (empty)
+  [2026-12-04T15:20:28-0800] daemon starting (pid 62550); target=away:supervisor; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=7s; batch=99999s
+  [2026-12-04T15:20:30-0800] wake: check: rearm-resurface
+  [2026-12-04T15:20:30-0800] escalate: stale: hx:w1:p1 -> hx:w1:p1 (task owner unverified)
+Firstmate daemon exit: 0
+Herdr server exit: 0
+OBSERVED RESULT: pass

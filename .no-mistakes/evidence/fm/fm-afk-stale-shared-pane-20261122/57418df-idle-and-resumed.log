@@ -1,0 +1,23 @@
+tmux-resume | 57418df35fc15d02c286a7f591367514df865ccd | synthetic local input
+Actual tmux pane capture: 'bash-5.3$'
+Readable idle control rechecks and escalates
+  Digest: stale persisted 91s (possible wedge): away:fm-build
+  Timers: (empty)
+  Queue: (empty)
+Worker build published pi-ext agent-start generation g1796427278.1920189.8668
+Fresh stale was tracked and cleared after semantic resume, with the original digest unchanged
+  Digest: stale persisted 91s (possible wedge): away:fm-build
+  Timers: (empty)
+  Queue: 1796427280	3	signal	fixture-nudge.status	signal: $DISPOSABLE_HOME/state/fixture-nudge.status
+         1796427280	4	signal	fixture-nudge.status	signal: $DISPOSABLE_HOME/state/fixture-nudge.status
+Firstmate away daemon exit 0
+Private tmux server stop command exit 0
+.supervise-daemon.log:
+[2026-12-04T15:34:30-0800] daemon starting (pid 1895199); target=away:supervisor; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=7s; batch=999999s
+[2026-12-04T15:34:32-0800] wake: check: rearm-resurface
+[2026-12-04T15:34:33-0800] self-handle: stale: away:fm-build -> transient stale (away:fm-build): working: synthetic interactive shell
+[2026-12-04T15:34:36-0800] wake: check: rearm-resurface
+[2026-12-04T15:34:37-0800] self-handle: stale: away:fm-build -> transient stale (away:fm-build): working: synthetic interactive shell
+[2026-12-04T15:34:41-0800] inject deferred: supervisor composer not confirmed-empty (state=unknown: pending input, dead-shell prompt, or unreadable pane)
+[2026-12-04T15:34:41-0800] daemon shutting down
+OBSERVED RESULT: PASS

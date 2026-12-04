@@ -1,0 +1,9 @@
+target / held-empty
+Herdr pane hx:w1:p1 was busy when the worktree scan started. Scan found: (no new files)
+Worker status published before scan release: captain-held [key=route]: tracked by task-decision-route
+Watcher while away: (no wake)
+Watcher markers after the hold: (empty)
+Watcher after return, exit 0: stale: hx:w1:p1 (idle 2s, possible wedge, escalation 1)
+Post-return wake queue: 1796426467	1	stale	hx:w1:p1	stale: hx:w1:p1 (idle 2s, possible wedge, escalation 1)
+Herdr server exit: 0
+OBSERVED RESULT: pass

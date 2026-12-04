@@ -1,0 +1,25 @@
+target / ordinary
+Real watcher exit 0: stale: hx:w1:p1
+Herdr server exit: 0
+Herdr reused hx:w1:p1 with terminal term_661d713f770b91 → term_661d714ac34ef1
+First drain after reuse
+  escalation buffer: (empty)
+  timers and pause tracking: .subsuper-stale-z-replacement=1796426256 .subsuper-paused-a-original=1796426253
+  wake queue: 1796426249	1	stale	hx:w1:p1	stale: hx:w1:p1
+  [2026-12-04T15:17:33-0800] daemon starting (pid 3992037); target=away:supervisor; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=7s; batch=99999s
+  [2026-12-04T15:17:35-0800] wake: check: rearm-resurface
+  [2026-12-04T15:17:36-0800] self-handle: stale: hx:w1:p1 -> transient stale (hx:w1:p1): working: local build
+After the replacement's own timer matured
+  escalation buffer: hx:w1:p1 (the recorded endpoint is gone for task a-original)
+stale persisted 7s (possible wedge): hx:w1:p1
+  timers and pause tracking: (empty)
+  wake queue: 1796426263	3	heartbeat	heartbeat	heartbeat
+  [2026-12-04T15:17:33-0800] daemon starting (pid 3992037); target=away:supervisor; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=7s; batch=99999s
+  [2026-12-04T15:17:35-0800] wake: check: rearm-resurface
+  [2026-12-04T15:17:36-0800] self-handle: stale: hx:w1:p1 -> transient stale (hx:w1:p1): working: local build
+  [2026-12-04T15:17:39-0800] wake: stale: hx:w1:p1 (the recorded endpoint is gone for task a-original)
+  [2026-12-04T15:17:40-0800] escalate: stale: hx:w1:p1 (the recorded endpoint is gone for task a-original) -> hx:w1:p1 (the recorded endpoint is gone for task a-original)
+  [2026-12-04T15:17:43-0800] wake: heartbeat
+Firstmate daemon exit: 0
+Herdr server exit: 0
+OBSERVED RESULT: pass

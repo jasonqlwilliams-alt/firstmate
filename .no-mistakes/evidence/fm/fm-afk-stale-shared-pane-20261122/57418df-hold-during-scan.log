@@ -1,0 +1,21 @@
+hold-empty | 57418df35fc15d02c286a7f591367514df865ccd | synthetic local input
+Worker held published pi-ext agent-start generation g1796427261.1867333.29714
+Live pane hx:w1:p1 term_661d750c1d4731; scan has no new file
+Worker appends during the paused scan: captain-held [key=route]: tracked by task-decision-route
+While away, wake queue and all four wedge/write tracking markers are empty
+Firstmate watcher exit 0
+Watcher after return: stale: hx:w1:p1 (idle 2s, possible wedge, escalation 1)
+Queue after return: 1796427271	1	stale	hx:w1:p1	stale: hx:w1:p1 (idle 2s, possible wedge, escalation 1)
+Herdr server exit 0
+OBSERVED RESULT: PASS
+
+hold-write | 57418df35fc15d02c286a7f591367514df865ccd | synthetic local input
+Worker held published pi-ext agent-start generation g1796427264.1877671.8594
+Live pane hx:w1:p1 term_661d750f954ef1; scan has a real newer file
+Worker appends during the paused scan: captain-held [key=route]: tracked by task-decision-route
+While away, wake queue and all four wedge/write tracking markers are empty
+Firstmate watcher exit 0
+Watcher after return: stale: hx:w1:p1 (idle 2s, possible wedge, escalation 1)
+Queue after return: 1796427275	1	stale	hx:w1:p1	stale: hx:w1:p1 (idle 2s, possible wedge, escalation 1)
+Herdr server exit 0
+OBSERVED RESULT: PASS

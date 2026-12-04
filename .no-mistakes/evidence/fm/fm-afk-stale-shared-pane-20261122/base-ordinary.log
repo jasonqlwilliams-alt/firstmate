@@ -1,0 +1,14 @@
+base / ordinary
+Real watcher exit 0: stale: hx:w1:p1
+Herdr server exit: 0
+Herdr reused hx:w1:p1 with terminal term_661d7221075711 → term_661d7225bd1921
+First drain after reuse
+  escalation buffer: (empty)
+  timers and pause tracking: .subsuper-paused-a-original=1796426482
+  wake queue: 1796426482	1	stale	hx:w1:p1	stale: hx:w1:p1
+  [2026-12-04T15:21:22-0800] daemon starting (pid 153670); target=away:supervisor; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=7s; batch=99999s
+  [2026-12-04T15:21:23-0800] wake: check: rearm-resurface
+  [2026-12-04T15:21:24-0800] self-handle (paused): stale: hx:w1:p1 -> paused (awaiting external), rechecked on a long cadence: paused: old vendor wait
+Firstmate daemon exit: 0
+Herdr server exit: 0
+OBSERVED RESULT: fail

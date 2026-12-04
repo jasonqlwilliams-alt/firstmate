@@ -1,0 +1,13 @@
+target / wedge
+Herdr server exit: 0
+Herdr reused hx:w1:p1 with terminal term_661d71c65dda11 → term_661d71c6e05eb1
+A queued wedge and the replacement's unread blocker
+  escalation buffer: hx:w1:p1 (idle 120s, possible wedge, escalation 1); stale + actionable status: blocked [key=vendor]: approval required for test account
+  timers and pause tracking: (empty)
+  wake queue: (empty)
+  [2026-12-04T15:19:43-0800] daemon starting (pid 17856); target=away:supervisor; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=7s; batch=99999s
+  [2026-12-04T15:19:44-0800] wake: check: rearm-resurface
+  [2026-12-04T15:19:45-0800] escalate: stale: hx:w1:p1 (idle 120s, possible wedge, escalation 1) -> hx:w1:p1 (idle 120s, possible wedge, escalation 1); stale + actionable status: blocked [key=vendor]: approval required for test account
+Firstmate daemon exit: 0
+Herdr server exit: 0
+OBSERVED RESULT: pass

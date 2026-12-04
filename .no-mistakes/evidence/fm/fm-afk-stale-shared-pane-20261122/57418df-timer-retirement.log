@@ -1,0 +1,24 @@
+timer-alias | 57418df35fc15d02c286a7f591367514df865ccd | synthetic local input
+Only the dotted task has a timer while both records exist
+  Digest: (empty)
+  Timers: .subsuper-stale-@worker.old=1796427251
+  Queue: (empty)
+After retirement and disposal of ambiguous upgrade-era timers
+  Digest: (empty)
+  Timers: (empty)
+  Queue: (empty)
+The survivor's first own stale wake starts its independent timer
+  Digest: (empty)
+  Timers: .subsuper-stale-@worker_old=1796427258
+  Queue: (empty)
+Firstmate away daemon exit 0
+Herdr server exit 0
+Private tmux server stop command exit 0
+.supervise-daemon.log:
+[2026-12-04T15:34:09-0800] daemon starting (pid 1831289); target=away:supervisor; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=8s; batch=999999s
+[2026-12-04T15:34:10-0800] wake: check: rearm-resurface
+[2026-12-04T15:34:11-0800] self-handle: stale: hx:w1:p1 -> transient stale (hx:w1:p1): working: dotted task
+[2026-12-04T15:34:17-0800] wake: check: rearm-resurface
+[2026-12-04T15:34:18-0800] self-handle: stale: hx:w1:p2 -> transient stale (hx:w1:p2): working: underscore task
+[2026-12-04T15:34:20-0800] daemon shutting down
+OBSERVED RESULT: PASS

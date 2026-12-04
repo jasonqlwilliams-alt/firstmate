@@ -1,0 +1,35 @@
+recovery | 57418df35fc15d02c286a7f591367514df865ccd | synthetic local input
+Herdr server exit 0
+Herdr hx:w1:p1 reused: term_661d7502cab791 -> term_661d750387f871
+Digest buffer obstructed by a directory, actionable stale rows retained
+  Digest: (empty)
+  Timers: .subsuper-paused-z-replacement=1796427252
+  Queue: 1796427251	1	stale	hx:w1:p1	stale: hx:w1:p1 (herdr: agent blocked - waiting on human, escalated immediately, not via wedge timer)
+         1796427251	2	stale	hx:w1:p1	stale: hx:w1:p1 (unread firstmate instruction: $DISPOSABLE_HOME/state/a-original.inbox/001.msg still unhandled after 3 doorbell delivery attempts with an idle pane; inspect the worker)
+         1796427251	3	stale	hx:w1:p1	stale: hx:w1:p1 (steering-inbox ladder bookkeeping unwritable: $DISPOSABLE_HOME/state/a-original.inbox/001.msg could not be recorded; inspect the inbox directory)
+Digest restored after ordinary stale arrived on the same pane
+  Digest: hx:w1:p1 (herdr: agent blocked - waiting on human, escalated immediately, not via wedge timer)
+          hx:w1:p1 (unread firstmate instruction: $DISPOSABLE_HOME/state/a-original.inbox/001.msg still unhandled after 3 doorbell delivery attempts with an idle pane; inspect the worker)
+          hx:w1:p1 (steering-inbox ladder bookkeeping unwritable: $DISPOSABLE_HOME/state/a-original.inbox/001.msg could not be recorded; inspect the inbox directory)
+  Timers: .subsuper-paused-z-replacement=1796427252
+  Queue: (empty)
+Firstmate away daemon exit 0
+Herdr server exit 0
+Private tmux server stop command exit 0
+.supervise-daemon.log:
+[2026-12-04T15:34:12-0800] daemon starting (pid 1841570); target=away:supervisor; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=999999s; batch=999999s
+[2026-12-04T15:34:13-0800] inject deferred: supervisor composer not confirmed-empty (state=unknown: pending input, dead-shell prompt, or unreadable pane)
+[2026-12-04T15:34:13-0800] wake: check: rearm-resurface
+[2026-12-04T15:34:14-0800] escalate: stale: hx:w1:p1 (herdr: agent blocked - waiting on human, escalated immediately, not via wedge timer) -> hx:w1:p1 (herdr: agent blocked - waiting on human, escalated immediately, not via wedge timer)
+[2026-12-04T15:34:14-0800] escalate: stale: hx:w1:p1 (unread firstmate instruction: $DISPOSABLE_HOME/state/a-original.inbox/001.msg still unhandled after 3 doorbell delivery attempts with an idle pane; inspect the worker) -> hx:w1:p1 (unread firstmate instruction: $DISPOSABLE_HOME/state/a-original.inbox/001.msg still unhandled after 3 doorbell delivery attempts with an idle pane; inspect the worker)
+[2026-12-04T15:34:14-0800] escalate: stale: hx:w1:p1 (steering-inbox ladder bookkeeping unwritable: $DISPOSABLE_HOME/state/a-original.inbox/001.msg could not be recorded; inspect the inbox directory) -> hx:w1:p1 (steering-inbox ladder bookkeeping unwritable: $DISPOSABLE_HOME/state/a-original.inbox/001.msg could not be recorded; inspect the inbox directory)
+[2026-12-04T15:34:14-0800] wake classification failed; retaining durable wakes
+[2026-12-04T15:34:14-0800] durable wake handling was not acknowledged; restarting for recovery
+[2026-12-04T15:34:16-0800] wake: check: rearm-resurface
+[2026-12-04T15:34:17-0800] escalate: stale: hx:w1:p1 (herdr: agent blocked - waiting on human, escalated immediately, not via wedge timer) -> hx:w1:p1 (herdr: agent blocked - waiting on human, escalated immediately, not via wedge timer)
+[2026-12-04T15:34:17-0800] escalate: stale: hx:w1:p1 (unread firstmate instruction: $DISPOSABLE_HOME/state/a-original.inbox/001.msg still unhandled after 3 doorbell delivery attempts with an idle pane; inspect the worker) -> hx:w1:p1 (unread firstmate instruction: $DISPOSABLE_HOME/state/a-original.inbox/001.msg still unhandled after 3 doorbell delivery attempts with an idle pane; inspect the worker)
+[2026-12-04T15:34:17-0800] escalate: stale: hx:w1:p1 (steering-inbox ladder bookkeeping unwritable: $DISPOSABLE_HOME/state/a-original.inbox/001.msg could not be recorded; inspect the inbox directory) -> hx:w1:p1 (steering-inbox ladder bookkeeping unwritable: $DISPOSABLE_HOME/state/a-original.inbox/001.msg could not be recorded; inspect the inbox directory)
+[2026-12-04T15:34:17-0800] self-handle (paused): stale: hx:w1:p1 -> paused (awaiting external), rechecked on a long cadence: paused: unrelated vendor dependency
+[2026-12-04T15:34:18-0800] inject deferred: supervisor composer not confirmed-empty (state=unknown: pending input, dead-shell prompt, or unreadable pane)
+[2026-12-04T15:34:19-0800] daemon shutting down
+OBSERVED RESULT: PASS

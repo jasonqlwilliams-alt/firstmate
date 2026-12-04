@@ -1,0 +1,24 @@
+queued-wedges | 57418df35fc15d02c286a7f591367514df865ccd | synthetic local input
+Herdr server exit 0
+Herdr hx:w1:p1 reused: term_661d750b7b5941 -> term_661d750c053a71
+Queued pre-reuse wedge and the replacement's separate pause
+  Digest: hx:w1:p1 (idle 120s, possible wedge, escalation 1)
+  Timers: .subsuper-paused-z-replacement=1796427261
+  Queue: (empty)
+A later wedge preserved the replacement's unread blocker before acknowledging it
+  Digest: hx:w1:p1 (idle 120s, possible wedge, escalation 1)
+          hx:w1:p1 (idle 125s, possible wedge, escalation 2); stale + actionable status: blocked [key=vendor]: approval required for synthetic renewal
+  Timers: (empty)
+  Queue: (empty)
+Firstmate away daemon exit 0
+Herdr server exit 0
+Private tmux server stop command exit 0
+.supervise-daemon.log:
+[2026-12-04T15:34:21-0800] daemon starting (pid 1867128); target=away:supervisor; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=999999s; batch=999999s
+[2026-12-04T15:34:22-0800] wake: check: rearm-resurface
+[2026-12-04T15:34:24-0800] escalate: stale: hx:w1:p1 (idle 120s, possible wedge, escalation 1) -> hx:w1:p1 (idle 120s, possible wedge, escalation 1)
+[2026-12-04T15:34:25-0800] wake: check: rearm-resurface
+[2026-12-04T15:34:27-0800] escalate: stale: hx:w1:p1 (idle 125s, possible wedge, escalation 2) -> hx:w1:p1 (idle 125s, possible wedge, escalation 2); stale + actionable status: blocked [key=vendor]: approval required for synthetic renewal
+[2026-12-04T15:34:28-0800] inject deferred: supervisor composer not confirmed-empty (state=unknown: pending input, dead-shell prompt, or unreadable pane)
+[2026-12-04T15:34:29-0800] daemon shutting down
+OBSERVED RESULT: PASS

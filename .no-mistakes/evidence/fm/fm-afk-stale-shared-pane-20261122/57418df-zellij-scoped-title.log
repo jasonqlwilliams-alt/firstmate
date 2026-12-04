@@ -1,0 +1,27 @@
+zellij-scoped | 57418df35fc15d02c286a7f591367514df865ccd | synthetic local input
+Zellij zx:1 has live tab 1 titled fm-firstmate-0a72b5c3-build
+After retired signal and owner pause recheck, pane-keyed watcher markers survived: .paused-zx_1 .paused-resurfaced-zx_1
+Owner's due wait resurfaced in the escalation buffer
+  Digest: paused 6s (awaiting external, recheck whether the wait still holds): zx:1
+  Timers: .subsuper-paused-build=1796427280
+  Queue: 1796427279	2	signal	firstmate-0a72b5c3-build.status	signal: $DISPOSABLE_HOME/state/firstmate-0a72b5c3-build.status
+         1796427279	3	signal	firstmate-0a72b5c3-build.status	signal: $DISPOSABLE_HOME/state/firstmate-0a72b5c3-build.status
+The resumed scoped owner cleared the pane throttle, then its own stale recheck reported a wedge
+  Digest: paused 6s (awaiting external, recheck whether the wait still holds): zx:1
+          stale persisted 2s (possible wedge): zx:1
+  Timers: (empty)
+  Queue: (empty)
+Firstmate away daemon exit 0
+Zellij TUI exit 0
+Private tmux server stop command exit 0
+.supervise-daemon.log:
+[2026-12-04T15:34:31-0800] daemon starting (pid 1898502); target=away:supervisor; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=2s; batch=999999s
+[2026-12-04T15:34:35-0800] wake: check: rearm-resurface
+[2026-12-04T15:34:36-0800] self-handle (paused): stale: zx:1 -> paused (awaiting external), rechecked on a long cadence: paused: a vendor release is pending
+[2026-12-04T15:34:40-0800] wake: signal: $DISPOSABLE_HOME/state/firstmate-0a72b5c3-build.status
+[2026-12-04T15:34:42-0800] self-handle: signal: $DISPOSABLE_HOME/state/firstmate-0a72b5c3-build.status -> routine signal: firstmate-0a72b5c3-build.status: working: final note from the retired Zellij task
+[2026-12-04T15:34:47-0800] wake: check: rearm-resurface
+[2026-12-04T15:34:49-0800] self-handle: stale: zx:1 -> transient stale (zx:1): working: vendor delivered, resumed
+[2026-12-04T15:34:53-0800] inject deferred: supervisor composer not confirmed-empty (state=unknown: pending input, dead-shell prompt, or unreadable pane)
+[2026-12-04T15:34:54-0800] daemon shutting down
+OBSERVED RESULT: PASS

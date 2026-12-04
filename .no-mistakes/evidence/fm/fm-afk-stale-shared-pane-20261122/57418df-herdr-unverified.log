@@ -1,0 +1,17 @@
+herdr-lone | 57418df35fc15d02c286a7f591367514df865ccd | synthetic local input
+Herdr server exit 0
+Herdr hx:w1:p1 reused: term_661d74faa83fc1 -> term_661d74fb2a59d1
+A stale row with only a mismatched retired record at its pane address
+  Digest: hx:w1:p1 (task owner unverified)
+  Timers: .subsuper-paused-a-retired=1796427243
+  Queue: (empty)
+Firstmate away daemon exit 0
+Herdr server exit 0
+Private tmux server stop command exit 0
+.supervise-daemon.log:
+[2026-12-04T15:34:03-0800] daemon starting (pid 1812047); target=away:supervisor; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=999999s; batch=999999s
+[2026-12-04T15:34:04-0800] wake: check: rearm-resurface
+[2026-12-04T15:34:06-0800] escalate: stale: hx:w1:p1 -> hx:w1:p1 (task owner unverified)
+[2026-12-04T15:34:07-0800] inject deferred: supervisor composer not confirmed-empty (state=unknown: pending input, dead-shell prompt, or unreadable pane)
+[2026-12-04T15:34:07-0800] daemon shutting down
+OBSERVED RESULT: PASS

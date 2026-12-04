@@ -1,0 +1,13 @@
+target / pause
+Herdr server exit: 0
+Herdr reused hx:w1:p1 with terminal term_661d718a5526d1 → term_661d718adff8a1
+Older wedge drained after the replacement declared a pause
+  escalation buffer: hx:w1:p1 (idle 120s, possible wedge, escalation 1)
+  timers and pause tracking: .subsuper-paused-z-replacement=1796426320
+  wake queue: (empty)
+  [2026-12-04T15:18:40-0800] daemon starting (pid 4098431); target=away:supervisor; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=7s; batch=99999s
+  [2026-12-04T15:18:41-0800] wake: check: rearm-resurface
+  [2026-12-04T15:18:42-0800] escalate: stale: hx:w1:p1 (idle 120s, possible wedge, escalation 1) -> hx:w1:p1 (idle 120s, possible wedge, escalation 1)
+Firstmate daemon exit: 0
+Herdr server exit: 0
+OBSERVED RESULT: pass

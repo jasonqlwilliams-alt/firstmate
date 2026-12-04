@@ -1,0 +1,12 @@
+target / collision
+Zellij zx:1 owns tab title fm-firstmate-2b39a964-build
+Collision between build's scoped title and retired task firstmate-2b39a964-build's legacy title
+  escalation buffer: zx:1 (task owner unverified)
+  timers and pause tracking: .subsuper-paused-build=1796426296
+  wake queue: 1796426306	2	heartbeat	heartbeat	heartbeat
+  [2026-12-04T15:18:16-0800] daemon starting (pid 4065380); target=away:supervisor; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=7s; batch=99999s
+  [2026-12-04T15:18:23-0800] wake: stale: zx:1
+  [2026-12-04T15:18:24-0800] escalate: stale: zx:1 -> zx:1 (task owner unverified)
+Firstmate daemon exit: 0
+Zellij client exit: 0
+OBSERVED RESULT: fail

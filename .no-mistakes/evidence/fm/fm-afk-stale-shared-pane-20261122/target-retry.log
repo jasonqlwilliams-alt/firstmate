@@ -1,0 +1,28 @@
+target / retry
+Herdr server exit: 0
+Herdr reused hx:w1:p1 with terminal term_661d7195728471 → term_661d7195f776c1
+Buffer is unavailable and the native blocked alert remains queued
+  escalation buffer: (empty)
+  timers and pause tracking: .subsuper-paused-z-replacement=1796426332
+  wake queue: 1796426331	1	stale	hx:w1:p1	stale: hx:w1:p1 (herdr: agent blocked - waiting on human, escalated immediately, not via wedge timer)
+  [2026-12-04T15:18:51-0800] daemon starting (pid 4126588); target=away:supervisor; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=999999s; batch=99999s
+  [2026-12-04T15:18:53-0800] inject deferred: supervisor composer not confirmed-empty (state=unknown: pending input, dead-shell prompt, or unreadable pane)
+  [2026-12-04T15:18:53-0800] wake: check: rearm-resurface
+  [2026-12-04T15:18:54-0800] escalate: stale: hx:w1:p1 (herdr: agent blocked - waiting on human, escalated immediately, not via wedge timer) -> hx:w1:p1 (herdr: agent blocked - waiting on human, escalated immediately, not via wedge timer)
+  [2026-12-04T15:18:54-0800] wake classification failed; retaining durable wakes
+  [2026-12-04T15:18:54-0800] durable wake handling was not acknowledged; restarting for recovery
+Buffered digest after the queue was acknowledged
+  escalation buffer: (empty)
+  timers and pause tracking: .subsuper-paused-z-replacement=1796426332
+  wake queue: (empty)
+  [2026-12-04T15:18:51-0800] daemon starting (pid 4126588); target=away:supervisor; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=999999s; batch=99999s
+  [2026-12-04T15:18:53-0800] inject deferred: supervisor composer not confirmed-empty (state=unknown: pending input, dead-shell prompt, or unreadable pane)
+  [2026-12-04T15:18:53-0800] wake: check: rearm-resurface
+  [2026-12-04T15:18:54-0800] escalate: stale: hx:w1:p1 (herdr: agent blocked - waiting on human, escalated immediately, not via wedge timer) -> hx:w1:p1 (herdr: agent blocked - waiting on human, escalated immediately, not via wedge timer)
+  [2026-12-04T15:18:54-0800] wake classification failed; retaining durable wakes
+  [2026-12-04T15:18:54-0800] durable wake handling was not acknowledged; restarting for recovery
+  [2026-12-04T15:18:55-0800] wake: check: rearm-resurface
+  [2026-12-04T15:18:56-0800] self-handle (paused): stale: hx:w1:p1 -> paused (awaiting external), rechecked on a long cadence: paused: independent vendor dependency
+Firstmate daemon exit: 0
+Herdr server exit: 0
+OBSERVED RESULT: fail

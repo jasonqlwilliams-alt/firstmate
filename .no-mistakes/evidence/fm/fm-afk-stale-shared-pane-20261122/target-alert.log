@@ -1,0 +1,13 @@
+target / alert
+Herdr server exit: 0
+Herdr reused hx:w1:p1 with terminal term_661d718dff8f21 → term_661d718eaa2ee1
+Buffered digest after the queue was acknowledged
+  escalation buffer: hx:w1:p1 (herdr: agent blocked - waiting on human, escalated immediately, not via wedge timer)
+  timers and pause tracking: .subsuper-paused-z-replacement=1796426324
+  wake queue: (empty)
+  [2026-12-04T15:18:44-0800] daemon starting (pid 4104459); target=away:supervisor; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=999999s; batch=99999s
+  [2026-12-04T15:18:46-0800] wake: check: rearm-resurface
+  [2026-12-04T15:18:48-0800] escalate: stale: hx:w1:p1 (herdr: agent blocked - waiting on human, escalated immediately, not via wedge timer) -> hx:w1:p1 (herdr: agent blocked - waiting on human, escalated immediately, not via wedge timer)
+Firstmate daemon exit: 0
+Herdr server exit: 0
+OBSERVED RESULT: pass

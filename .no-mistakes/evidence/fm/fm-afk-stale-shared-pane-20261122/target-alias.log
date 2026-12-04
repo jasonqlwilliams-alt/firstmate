@@ -1,0 +1,38 @@
+target / alias
+Overdue timer held while both aliasing records exist
+  escalation buffer: (empty)
+  timers and pause tracking: .subsuper-stale-worker_old=1796426446
+  wake queue: 1796426456	9	signal	worker_old.status	signal: $DISPOSABLE_HOME/state/worker_old.status
+1796426456	10	signal	worker_old.status	signal: $DISPOSABLE_HOME/state/worker_old.status
+  [2026-12-04T15:20:34-0800] daemon starting (pid 71662); target=away:supervisor; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=9s; batch=99999s
+  [2026-12-04T15:20:40-0800] wake: heartbeat
+  [2026-12-04T15:20:42-0800] wake force-self (FM_INJECT_SKIP): heartbeat
+  [2026-12-04T15:20:45-0800] wake: stale: hx:w1:p1
+  [2026-12-04T15:20:46-0800] self-handle: stale: hx:w1:p1 -> transient stale (hx:w1:p1): working: first task
+  [2026-12-04T15:20:49-0800] wake: signal: $DISPOSABLE_HOME/state/worker.old.status
+  [2026-12-04T15:20:49-0800] self-handle: signal: $DISPOSABLE_HOME/state/worker.old.status -> routine signal: worker.old.status: working: first task
+  [2026-12-04T15:20:52-0800] wake: signal: $DISPOSABLE_HOME/state/worker_old.status
+  [2026-12-04T15:20:52-0800] self-handle: signal: $DISPOSABLE_HOME/state/worker_old.status -> routine signal: worker_old.status: working: distinct surviving task
+  [2026-12-04T15:20:55-0800] wake: signal: $DISPOSABLE_HOME/state/worker.old.status
+  [2026-12-04T15:20:55-0800] self-handle: signal: $DISPOSABLE_HOME/state/worker.old.status -> routine signal: worker.old.status: working: first task
+Surviving record verifies against its separate Herdr pane hx:w2:p1: present
+Retired worker.old. Surviving endpoint hx:w2:p1 did not emit a new stale wake
+  escalation buffer: stale persisted 12s (possible wedge): hx:w2:p1
+  timers and pause tracking: (empty)
+  wake queue: 1796426459	11	heartbeat	heartbeat	heartbeat
+  [2026-12-04T15:20:34-0800] daemon starting (pid 71662); target=away:supervisor; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=9s; batch=99999s
+  [2026-12-04T15:20:40-0800] wake: heartbeat
+  [2026-12-04T15:20:42-0800] wake force-self (FM_INJECT_SKIP): heartbeat
+  [2026-12-04T15:20:45-0800] wake: stale: hx:w1:p1
+  [2026-12-04T15:20:46-0800] self-handle: stale: hx:w1:p1 -> transient stale (hx:w1:p1): working: first task
+  [2026-12-04T15:20:49-0800] wake: signal: $DISPOSABLE_HOME/state/worker.old.status
+  [2026-12-04T15:20:49-0800] self-handle: signal: $DISPOSABLE_HOME/state/worker.old.status -> routine signal: worker.old.status: working: first task
+  [2026-12-04T15:20:52-0800] wake: signal: $DISPOSABLE_HOME/state/worker_old.status
+  [2026-12-04T15:20:52-0800] self-handle: signal: $DISPOSABLE_HOME/state/worker_old.status -> routine signal: worker_old.status: working: distinct surviving task
+  [2026-12-04T15:20:55-0800] wake: signal: $DISPOSABLE_HOME/state/worker.old.status
+  [2026-12-04T15:20:55-0800] self-handle: signal: $DISPOSABLE_HOME/state/worker.old.status -> routine signal: worker.old.status: working: first task
+  [2026-12-04T15:20:58-0800] wake: signal: $DISPOSABLE_HOME/state/worker_old.status
+  [2026-12-04T15:20:58-0800] self-handle: signal: $DISPOSABLE_HOME/state/worker_old.status -> routine signal: worker_old.status: working: distinct surviving task
+Firstmate daemon exit: 0
+Herdr server exit: 0
+OBSERVED RESULT: fail
