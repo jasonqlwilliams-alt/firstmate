@@ -673,16 +673,12 @@ export -f fm_fake_tmux_new_window
 # and window names the condition compares, so a reused id under another name
 # survives as it does under real tmux.
 fm_fake_tmux_if_shell_kill() {  # <inventory-file> if-shell <args...>
-  local inventory=$1 id='' condition='' re session window
+  local inventory=$1 id condition re session window
   shift 2
-  while [ "$#" -gt 0 ]; do
-    case "$1" in
-      -F) ;;
-      -t) id=$2; shift ;;
-      *) [ -n "$condition" ] || condition=$1 ;;
-    esac
-    shift
-  done
+  [ "$#" -eq 5 ] && [ "$1" = -F ] && [ "$2" = -t ] || return 1
+  id=$3
+  condition=$4
+  [ "$5" = "kill-window -t $id" ] || return 1
   re='#\{==:#\{session_name\},(.*)\},#\{==:#\{window_name\},(.*)\}\}\}$'
   [[ "$condition" =~ $re ]] || return 0
   session=${BASH_REMATCH[1]}

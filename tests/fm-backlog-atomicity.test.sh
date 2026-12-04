@@ -3095,6 +3095,7 @@ test_a_persistent_secondmate_is_never_a_backlog_item() {
 
 test_secondmate_recovery_temp_abort() {
   local scenario=$1 case_dir id=atomic-mate-temp meta mate diagnostic out rc=0 backend=tmux
+  local perl5lib=${PERL5LIB:-} perl5opt=${PERL5OPT:-}
   case_dir=$(make_home "mate-temp-$scenario")
   mate="$case_dir/mate-home"
   meta="$(home_of "$case_dir")/state/$id.meta"
@@ -3124,6 +3125,22 @@ SH
     printf 'tasktmp=%s\n' "$case_dir/private-temp/task" >> "$case_dir/prior.meta"
     case "$scenario" in
       reassigned) touch "$case_dir/reassign-window" ;;
+      before-entry)
+        diagnostic="cannot confirm identity of task temporary directory $case_dir/private-temp/task"
+        printf 'original scratch\n' > "$case_dir/private-temp/task/original"
+        cat > "$case_dir/MoveBeforeEntry.pm" <<'PL'
+*CORE::GLOBAL::chdir = sub {
+  my ($path) = @_;
+  if ($path eq $ENV{FM_TEST_TEMP_ROOT}) {
+    rename $path, "$path-moved" or die "could not move the fixture directory: $!";
+  }
+  return CORE::chdir($path);
+};
+1;
+PL
+        perl5lib=$case_dir
+        perl5opt=-MMoveBeforeEntry
+        ;;
       during-mkdir)
         diagnostic="$case_dir/private-temp/task/gotmp"
         touch "$case_dir/other-temp/task/gotmp"
@@ -3179,17 +3196,22 @@ SH
   cp "$case_dir/prior.meta" "$meta"
 
   out=$(FM_TEST_TEMP_ABORT_SCENARIO="$scenario" FM_ZELLIJ_SESSION=fixture-session \
+    FM_TEST_TEMP_ROOT="$case_dir/private-temp/task" PERL5LIB="$perl5lib" PERL5OPT="$perl5opt" \
     run_spawn "$case_dir" "$id" --secondmate --backend "$backend") || rc=$?
+  if [ "$scenario" = before-entry ]; then
+    assert_absent "$case_dir/private-temp/task" "the fixture did not move the recorded directory"
+    assert_present "$case_dir/private-temp/task-moved/original" "recovery lost the moved scratch"
+  fi
   expect_code 1 "$rc" "secondmate recovery should refuse in the $scenario case: $out"
   assert_contains "$out" "$diagnostic" "recovery did not reach the expected failure"
   assert_not_contains "$out" "failed-dispatch cleanup" "rollback misreported cleanup of the preserved prior record"
   case "$scenario" in
-    fresh-allocation|intact-root) ;;
+    fresh-allocation|intact-root|before-entry) ;;
     *) [ "$case_dir/private-temp" -ef "$case_dir/other-temp" ] || fail "the recovery fixture did not replace the recorded parent" ;;
   esac
   cmp -s "$case_dir/prior.meta" "$meta" || fail "refused recovery changed or removed the previous task record"
   case "$scenario" in
-    owned|during-mkdir|legacy) [ ! -s "$case_dir/fakebin/tmux.windows" ] || fail "refused recovery left its replacement window open" ;;
+    owned|during-mkdir|legacy|before-entry) [ ! -s "$case_dir/fakebin/tmux.windows" ] || fail "refused recovery left its replacement window open" ;;
     reassigned)
       assert_grep '@2 ' "$case_dir/other-window" "the fixture did not replace the created window ID"
       cmp -s "$case_dir/other-window" "$case_dir/fakebin/tmux.windows" || fail "refused recovery closed another home's window" ;;
@@ -3304,6 +3326,7 @@ test_manual_backend_home_dispatches_and_completes_without_touching_the_backlog
 test_a_secondmate_home_keeps_its_own_books
 test_a_persistent_secondmate_is_never_a_backlog_item
 test_secondmate_recovery_temp_abort owned
+test_secondmate_recovery_temp_abort before-entry
 test_secondmate_recovery_temp_abort legacy
 test_secondmate_recovery_temp_abort reassigned
 test_secondmate_recovery_temp_abort fresh-allocation

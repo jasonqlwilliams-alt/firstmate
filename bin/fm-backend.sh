@@ -392,7 +392,7 @@ fm_task_tmp_private_root() {  # <recorded-tasktmp> <task-id>
     exit 1 unless @entry && S_ISDIR($entry[2]) && $entry[4] == $>;
     exit 1 if same_root(\@entry, read_entry($legacy, 1, 1));
 
-    chdir $normalized or exit 2;
+    chdir $normalized or exit(($! == ENOENT || $! == ENOTDIR || $! == ELOOP) ? 3 : 2);
     my @root = stat ".";
     exit 3 unless same_root(\@entry, @root);
     exit 1 unless $root[4] == $>;

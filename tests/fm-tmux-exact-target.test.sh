@@ -333,7 +333,9 @@ restart_server() {  # <session> <window> <dir>
 created=$(fm_backend_tmux_create_task firstmate fm-created "$worker_cwd") \
   || fail "could not create the task window"
 fm_backend_tmux_kill_created firstmate:fm-created "$created" || true
-window_present "$created firstmate:fm-created" \
+remaining_window_ids=$(tmux list-windows -a -F '#{window_id}') \
+  || fail "could not read the window inventory after the guarded close"
+grep -Fxq -- "$created" <<< "$remaining_window_ids" \
   && fail "the guarded close must close the task's own window"
 pass "guarded close closes the window the task created"
 
