@@ -94,11 +94,11 @@ function isLegacyEmptyClose(decode, lines) {
   }
 }
 
-function legacyProseOnly(kind, columns, line) {
+function legacyProseOnly(columns, line) {
   // Legacy feedback and message rows could print the prose without TOON
   // quoting. Only the known prose slot may have swallowed delimiters.
-  return (kind === 'feedback' && columns === '{text}') ||
-    (kind === 'prompts' && columns === '{uid,prompt,selector,tag,text}' &&
+  return columns === '{text}' ||
+    (columns === '{uid,prompt,selector,tag,text}' &&
       /^  "",[^"].*,"",message,Freeform message$/.test(line));
 }
 
@@ -157,7 +157,7 @@ function capturePrompts(toon, text, tail, projection, lifecycle, result) {
         const withinCount = ++seen <= count;
         const row = withinCount ? decodePrompt(toon.decode, single, item) : null;
         const recoverForHandled = forHandled && withinCount && fields &&
-          legacyProseOnly(result.kind, match[3], item[0]);
+          legacyProseOnly(match[3], item[0]);
         let recoveredRow;
         if (withinCount && fields && (projection === 'read' || (recoverForHandled && !row))) {
           const recovered = recoverLegacyProse(item[0], fields, toon.encode);

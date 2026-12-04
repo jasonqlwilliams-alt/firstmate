@@ -893,9 +893,22 @@ def isolated_principal_regression(directory):
     host = FixtureHost(directory)
     host.owner.parent.chmod(0o700)
     host.inbox.chmod(0o700)
-    directory.chmod(0o755)
+    directory.chmod(0o711)
     request = host.preview()["request"]
     endpoint = SupervisorEndpoint(host.publisher, SURFACE, host.origin, supervisor_uid=1)
+    config = Path(host.origin) / "config"
+    config.mkdir(parents=True)
+    config.parent.chmod(0o755)
+    config.chmod(0o755)
+    manifest = config / "bearings-assignment-endpoint.json"
+    manifest.write_bytes(encode({
+        "schema": "fm-bearings-assignment-endpoint.v1", "origin": host.origin,
+        "socket": str(directory / "supervisor.sock"), "uid": 2,
+    }))
+    manifest.chmod(0o644)
+    client_script = directory / "assignment-client.py"
+    shutil.copyfile(ROOT / "bin/fm-bearings-assignment.py", client_script)
+    client_script.chmod(0o444)
     os.chdir(directory)
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
         listener.bind("supervisor.sock")
@@ -903,9 +916,25 @@ def isolated_principal_regression(directory):
         listener.listen()
         listener.settimeout(10)
         actor = """
-import json, os, socket, sys
-assert os.geteuid() == 1
+import json, os, socket, subprocess, sys
 origin, request, mode, capture, inbox = sys.argv[1:]
+def call(operation, **payload):
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+        client.connect("supervisor.sock")
+        envelope = {"operation": operation, "origin": origin, **payload}
+        client.sendall(json.dumps(envelope).encode() + b"\\n")
+        return json.loads(client.makefile().readline())
+if mode == "wrong-supervisor":
+    reply = call("publish", request=request)
+    assert not reply["ok"] and reply["error"] == "the supervisor connection has the wrong principal", reply
+    sys.exit(0)
+assert os.geteuid() == 1
+if mode == "wrong-publisher":
+    result = subprocess.run([sys.executable, "-B", "assignment-client.py", "publish", request],
+                            env={**os.environ, "FM_HOME": origin}, capture_output=True, text=True)
+    assert result.returncode == 1 and "the connected publisher has the wrong principal" in result.stderr, result
+    assert not result.stdout, result
+    sys.exit(0)
 for path in ("private/forged", "router/inbox/new/forged", "router/inbox/forged"):
     try:
         open(path, "w").close()
@@ -919,12 +948,6 @@ except PermissionError:
     pass
 else:
     raise AssertionError("the parent could read the owner directly")
-def call(operation, **payload):
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
-        client.connect("supervisor.sock")
-        envelope = {"operation": operation, "origin": origin, **payload}
-        client.sendall(json.dumps(envelope).encode() + b"\\n")
-        return json.loads(client.makefile().readline())
 if mode == "forge":
     for operation in ("record-human-decision", "publish"):
         assert not call(operation, request=request, decision="confirm",
@@ -937,16 +960,19 @@ else:
         "Board feedback acknowledged"
     )
 """
-        command = ["setpriv", "--reuid=1", "--regid=1", "--clear-groups",
-                   shutil.which("python3"), "-c", actor, host.origin, request]
-
-        def run_model(mode, connections):
+        def run_model(mode, connections, uid=1):
+            command = ["setpriv", f"--reuid={uid}", f"--regid={uid}", "--clear-groups",
+                       sys.executable, "-c", actor, host.origin, request]
             model = subprocess.Popen([*command, mode, host.capture_digest, str(host.capture_inbox)])
             try:
                 for _ in range(connections):
                     connection, _ = listener.accept()
                     with connection:
-                        endpoint.serve(connection)
+                        if mode == "wrong-publisher":
+                            connection.settimeout(10)
+                            assert connection.recv(1) == b"", "the client sent a request to the wrong publisher"
+                        else:
+                            endpoint.serve(connection)
                 assert model.wait(10) == 0
             finally:
                 if model.poll() is None:
@@ -956,14 +982,18 @@ else:
         run_model("forge", 4)
         assert not host.packets()
         host.decision(request)
-        assert not host.packets()
+        run_model("wrong-supervisor", 1, uid=0)
+        assert not host.packets() and not host.marker.exists()
+        run_model("wrong-publisher", 1)
+        assert not host.packets() and not host.marker.exists()
         run_model("publish", 2)
     assert len(host.packets()) == 1
-    print("ok - separate principals prevent copied decisions and direct writes while the owner can publish")
+    assert host.marker.exists()
+    print("ok - separate principals refuse wrong peers, copied decisions, and direct writes")
 
 
 if __name__ == "__main__":
     if os.environ.get("FM_BEARINGS_PRINCIPAL_FIXTURE") == "1":
-        isolated_principal_regression(TEMP / "principal")
+        isolated_principal_regression(TEMP)
     else:
         unittest.main(verbosity=2)

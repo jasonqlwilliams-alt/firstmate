@@ -10,9 +10,10 @@ PYTHONPATH="$ROOT/bin" python3 -B "$ROOT/tests/fm-bearings-assignment-fixtures.p
 if command -v unshare >/dev/null && command -v setpriv >/dev/null &&
     unshare --map-root-user --map-users=auto --map-groups=auto \
       setpriv --reuid=1 --regid=1 --clear-groups true 2>/dev/null; then
+  PRINCIPAL_ROOT=$(fm_test_tmproot fm-bearings-principals)
   FM_BEARINGS_PRINCIPAL_FIXTURE=1 PYTHONPATH="$ROOT/bin" \
     unshare --map-root-user --map-users=auto --map-groups=auto \
-      python3 -B "$ROOT/tests/fm-bearings-assignment-fixtures.py" "$TMP_ROOT" "$ROOT"
+      python3 -B "$ROOT/tests/fm-bearings-assignment-fixtures.py" "$PRINCIPAL_ROOT" "$ROOT"
 else
   printf 'info: distinct-principal fixture requires mapped Linux user namespaces\n'
 fi
