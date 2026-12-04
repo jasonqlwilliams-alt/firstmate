@@ -665,7 +665,7 @@ EOF
   recorded "text-only prompt clipped inside prose" pending review $'capture-tail=xxxx\n' < "$FM_TEST_BOARD_RESPONSE"
   printf '\nnext_step: Review the result.\n' >> "$FM_TEST_BOARD_RESPONSE"
   recorded "framed text-only prompt with a comma" ordinary review "" < "$FM_TEST_BOARD_RESPONSE"
-  local prose_header prose_output prose_rc
+  local prose_header prose_footer prose_output prose_rc
   for prose_header in prompts feedback; do
     printf 'session:\n  status: feedback\n%s[1]{text}:\n  Use A,"B", then continue' "$prose_header" > "$FM_TEST_BOARD_RESPONSE"
     recorded "text-only $prose_header with a quoted fragment at EOF" ordinary review "" < "$FM_TEST_BOARD_RESPONSE"
@@ -681,6 +681,26 @@ EOF
     assert_equals 3 "$prose_rc" "read should retain the strict decode verdict for recovered $prose_header"
     assert_contains "$prose_output" 'presented_items: 1' "read dropped framed text-only $prose_header"
     assert_contains "$prose_output" '| Use A,"B", then continue' "read changed the literal $prose_header prose"
+    for prose_footer in 'next_step: "Review the result."' $'next_step: Review the result.\ndom_snapshot: "uid=1 main"'; do
+      printf 'session:\n  status: feedback\n%s[1]{text}:\n  Use A,"B", then continue\n%s' \
+        "$prose_header" "$prose_footer" > "$FM_TEST_BOARD_RESPONSE"
+      recorded "text-only $prose_header with a closed quoted footer at EOF: $prose_footer" ordinary review "" \
+        < "$FM_TEST_BOARD_RESPONSE"
+      prose_rc=0
+      prose_output=$("$adapter" read "$inbox/review.$seq.result") || prose_rc=$?
+      assert_equals 3 "$prose_rc" "read certified recovered $prose_header as complete at EOF"
+      assert_contains "$prose_output" 'presented_items: 1' "read dropped text-only $prose_header before $prose_footer"
+      assert_contains "$prose_output" '| Use A,"B", then continue' "read changed the literal $prose_header prose at EOF"
+      printf 'session:\n  status: feedback\n%s[1]{text}:\n  Use A,"B", then continue\n%s' \
+        "$prose_header" "${prose_footer%\"}" > "$FM_TEST_BOARD_RESPONSE"
+      recorded "text-only $prose_header with a clipped quoted footer at EOF: $prose_footer" ordinary review "" \
+        < "$FM_TEST_BOARD_RESPONSE"
+      prose_rc=0
+      prose_output=$("$adapter" read "$inbox/review.$seq.result") || prose_rc=$?
+      assert_equals 3 "$prose_rc" "read certified $prose_header with a clipped footer"
+      assert_contains "$prose_output" 'presented_items: 0' "read recovered $prose_header before a clipped $prose_footer"
+      assert_not_contains "$prose_output" '| Use A,"B", then continue' "read emitted prose before a clipped footer"
+    done
     printf 'session:\n  status: feedback\n%s[1]{text}:\n  "Ship the' "$prose_header" > "$FM_TEST_BOARD_RESPONSE"
     recorded "text-only $prose_header clipped inside an opening quote without a tail" pending review "" < "$FM_TEST_BOARD_RESPONSE"
     printf 'session:\n  status: feedback\n%s[1]{text}:\n  Use A,"B", then "Ship the\nnext_step: Review the result.\n' \

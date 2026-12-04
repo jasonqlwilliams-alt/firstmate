@@ -121,6 +121,9 @@ function capturePrompts(toon, text, tail, projection, lifecycle, result) {
     partial = '';
   }
   const promptEof = forHandled && !result.truncated && partial === '';
+  const hasQuotedEndFrameAtEof = () => !result.truncated &&
+    /^(?:next_step|dom_snapshot): "(?:[^"\\]|\\.)*" *$/.test(partial) &&
+    hasEndFrame(toon.decode, [...lines, partial], lifecycle);
 
   const contentHeader = /^(?:prompts|feedback)(?:\[|:)/;
   if (forHandled && [...lines, partial].filter(line => contentHeader.test(line)).length > 1) {
@@ -146,6 +149,7 @@ function capturePrompts(toon, text, tail, projection, lifecycle, result) {
       result.declared = count;
       const fields = match[3]?.slice(1, -1).split(',');
       const textOnly = match[3] === '{text}';
+      const canPresentText = forRead && textOnly && (framed || hasQuotedEndFrameAtEof());
       const single = `prompts[1]${match[3] ?? ''}:`;
       let item = [];
       const record = (atEof = false) => {
@@ -164,7 +168,7 @@ function capturePrompts(toon, text, tail, projection, lifecycle, result) {
           if (recovered !== item[0]) recoveredRow = decodePrompt(toon.decode, single, [recovered]);
         }
         if (canDecode && textOnly && !row && !recoveredRow && /^  \S/.test(item[0]) &&
-            (forHandled || (forRead && framed && closedQuotes.test(item[0])))) {
+            (forHandled || (canPresentText && closedQuotes.test(item[0])))) {
           recoveredRow = { text: item[0].slice(2) };
         }
         if (recoverForHandled && recoveredRow?.tag === 'choice') recoveredRow = null;
@@ -217,9 +221,7 @@ function capturePrompts(toon, text, tail, projection, lifecycle, result) {
       ![...lines, partial].some(line => /^(?:prompts|feedback)/.test(line))) result.declared = 0;
   const rowsComplete = seen === result.declared && !result.malformed;
   result.prompts_complete = result.kind !== null && terminated && rowsComplete;
-  const ordinaryFrameAtEof = !result.truncated && result.kind === null && result.declared === 0 &&
-    /^(?:next_step|dom_snapshot): "(?:[^"\\]|\\.)*" *$/.test(partial) &&
-    hasEndFrame(toon.decode, [...lines, partial], lifecycle);
+  const ordinaryFrameAtEof = result.kind === null && result.declared === 0 && hasQuotedEndFrameAtEof();
   result.complete = (framed || ordinaryFrameAtEof) &&
     (result.kind === null ? rowsComplete : result.prompts_complete);
 }
