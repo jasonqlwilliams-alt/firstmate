@@ -206,6 +206,14 @@ if [ -e "$LOCK" ] || [ -L "$LOCK" ]; then
     exit 1
   fi
 fi
+CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
+if [ -f "$CONFIG/fresh-session-per-brief" ]; then
+  # shellcheck source=bin/fm-fresh-session-lib.sh
+  . "$SCRIPT_DIR/fm-fresh-session-lib.sh"
+  if fm_fresh_session_enabled "$CONFIG"; then
+    fm_fresh_session_check_claim "$STATE" "$old" "$FM_SESSION_LOCK_START" "$me" "$me_start" || exit 1
+  fi
+fi
 if [ "$old" = "$me" ]; then
   if [ "$FM_SESSION_LOCK_START" != "$me_start" ]; then
     if [ -z "$me_start" ]; then

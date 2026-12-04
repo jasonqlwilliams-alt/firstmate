@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Public-interface regressions for primary cold boot and readiness. All terminal
-# commands and process views are fakes; the only real process is a sleep used
-# as a live PID for the existing session-lock owner's kill-0 checks.
+# commands and process views are fakes; sleep processes provide live PIDs for
+# the existing session-lock owner's kill-0 and start-time checks.
 set -eu
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -18,7 +18,14 @@ chmod +x "$FAKEBIN/claude"
 sleep 240 &
 FM_PRIMARY_TEST_PID=$!
 export FM_PRIMARY_TEST_PID
-cleanup() { kill "$FM_PRIMARY_TEST_PID" 2>/dev/null || true; fm_test_cleanup; }
+live_primary_pid=$FM_PRIMARY_TEST_PID
+cleanup() {
+  local pid
+  for pid in "$live_primary_pid" "${successor_pid:-}" "${FM_PRIMARY_TEST_RIVAL_PID:-}"; do
+    [ -z "$pid" ] || kill "$pid" 2>/dev/null || true
+  done
+  fm_test_cleanup
+}
 trap cleanup EXIT
 export PATH="$FAKEBIN:$PATH"
 export FM_BACKEND_HERDR_IDLE_SHELL_PROOF_POLLS=1
@@ -105,6 +112,7 @@ s=json.load(open(os.environ['FM_PRIMARY_TEST_STATE']))
 argv=shlex.split(s['submitted'])
 assert sys.argv[1] in argv and 'FM_HOME='+sys.argv[1] in argv, argv
 assert '--dangerously-skip-permissions' in argv and '--permission-mode' not in argv
+assert '--resume' not in argv and not any(a.startswith('FM_FRESH_SESSION_NOTE=') for a in argv)
 assert argv[-1].count('Take the primary role') == 1 and 'recovery_ready=true' in argv[-1]
 assert 'FM_TASK_ID' in argv and 'CLAUDECODE' in argv and 'FM_ROOT_OVERRIDE' in argv
 rows=[json.loads(l)['args'] for l in open(os.environ['FM_PRIMARY_TEST_LOG'])]
@@ -465,6 +473,8 @@ pass 'unfinished, failed, stale-owner, recycled-pid and probe-only generations d
 initialize_primary
 mkdir -p "$TMP_ROOT/mate"
 printf -- '- mate - Test (home: %s; scope: tests; projects: none; added 2026-11-14)\n' "$TMP_ROOT/mate" > "$HOME_FIXTURE/data/secondmates.md"
+# Explicitly model an older backend without the optional home-binding API.
+printf '%s\n' 'unset -f fm_backend_herdr_pane_home_state' >> "$CODE/bin/backends/herdr.sh"
 capture ready
 expect_rc 1
 contains 'no valid route metadata'
@@ -487,8 +497,7 @@ contains 'primary_initialized=true'
 contains 'supervision_healthy=false'
 pass 'registered missing mates and unavailable home-binding support keep layout gated'
 
-# The separate recovery change supplies this API. Model its public contract
-# here without incorporating or altering its out-of-scope implementation.
+# Supply the binding API in the fixture to drive both readiness outcomes.
 cat >> "$CODE/bin/backends/herdr.sh" <<'SH'
 fm_backend_herdr_pane_home_state() { printf '%s' "${FM_PRIMARY_TEST_HOME_STATE:-match}"; }
 SH
@@ -609,3 +618,151 @@ RC=0
 FM_HOME="$TMP_ROOT/absent-home" "$CODE/bin/fm-startup-network.sh" ready "$FM_PRIMARY_TEST_PID" || RC=$?
 [ "$RC" = 1 ] && [ ! -e "$TMP_ROOT/absent-home" ] || fail 'network ready created a missing state directory'
 pass 'the public startup-generation readiness probe creates no state even for an absent home'
+
+reset_world
+sleep 240 &
+successor_pid=$!
+sleep 240 &
+FM_PRIMARY_TEST_RIVAL_PID=$!
+export FM_PRIMARY_TEST_RIVAL_PID
+lock_as() {
+  FM_HOME="$HOME_FIXTURE" FM_PRIMARY_TEST_LOCK_CLAIMANT="$1" FM_FRESH_SESSION_NOTE="${2:-}" \
+    "$CODE/bin/fm-lock.sh"
+}
+prepare() {
+  TASKS_AXI_BACKEND=markdown FM_PRIMARY_TEST_LOCK_CLAIMANT="$1" "$BIN" prepare-fresh --home "$HOME_FIXTURE" \
+    --brief sample --checkpoint "$HOME_FIXTURE/checkpoint.json" --handoff-dir data/private-notes
+}
+lock_as "$FM_PRIMARY_TEST_PID" >/dev/null || fail 'could not start the outgoing fixture lock'
+cat > "$HOME_FIXTURE/checkpoint.json" <<'EOF'
+{
+  "goal": "Coordinate delivery",
+  "current_state": "Review received",
+  "next_step": "Read the reply before steering the worker",
+  "evidence_paths": ["data/sample/report.md"],
+  "fences": ["Wait for approval before merging"],
+  "decisions": [{"at": "2026-12-04T01:02:03Z", "decision": "Keep the rollout gated"}]
+}
+EOF
+cat > "$HOME_FIXTURE/data/backlog.md" <<'EOF'
+## In flight
+- [ ] sample - Coordinate delivery (blocked-by: approval)
+## Queued
+- [ ] approval - Approve rollout (hold: rollout approval) (hold-kind: captain)
+EOF
+printf '%s\n' 'window=fixture:w2:p3' 'harness=claude' > "$HOME_FIXTURE/state/sample.meta"
+printf '%s\n' 'needs-decision [key=sample-review]: review the result' > "$HOME_FIXTURE/state/sample.status"
+printf '123\t4\tsignal\tsample\tnew status\n' > "$HOME_FIXTURE/state/.wake-queue"
+wakes=$(cat "$HOME_FIXTURE/state/.wake-queue")
+
+RC=0
+OUT=$(prepare "$FM_PRIMARY_TEST_PID" 2>&1) || RC=$?
+expect_rc 2
+contains 'fresh-session-per-brief is disabled'
+[ ! -e "$HOME_FIXTURE/data/private-notes" ] || fail 'disabled preparation created a handoff directory'
+: > "$HOME_FIXTURE/config/fresh-session-per-brief"
+RC=0
+OUT=$(prepare "$successor_pid" 2>&1) || RC=$?
+expect_rc 2
+contains 'requires the current verified Claude lock owner'
+OUT=$(prepare "$FM_PRIMARY_TEST_PID") || fail 'owner could not prepare the brief'
+note=${OUT#handoff_note=}
+[ -f "$note" ] || fail 'prepare did not publish the note'
+case "$note" in "$HOME_FIXTURE/data/private-notes/"*) ;; *) fail 'prepare ignored the configured note directory' ;; esac
+[ "$(cat "$HOME_FIXTURE/state/.wake-queue")" = "$wakes" ] || fail 'prepare changed the unacknowledged wake queue'
+for content in 'Brief handoff: sample' 'Coordinate delivery' 'Review received' 'data/sample/report.md' \
+    'Read the reply before steering the worker' 'Wait for approval before merging' \
+    '2026-12-04T01:02:03Z Keep the rollout gated' 'hold-kind: captain' 'fixture:w2:p3' \
+    'Open decision events:' 'review the result' 'new status'; do
+  grep -Fq -- "$content" "$note" || fail "handoff note omitted $content"
+done
+pass 'opted-in lock owner publishes the complete private brief handoff before launch'
+
+capture start --brief sample
+expect_rc 2
+contains 'outgoing Claude still holds the lock'
+no_mutation
+if lock_as "$successor_pid" "$note" >/dev/null 2>&1; then fail 'successor displaced the live outgoing owner'; fi
+kill "$FM_PRIMARY_TEST_PID"
+wait "$FM_PRIMARY_TEST_PID" 2>/dev/null || true
+live_primary_pid=''
+capture start --brief other
+expect_rc 2
+contains 'pending handoff requires --brief sample'
+no_mutation
+if lock_as "$FM_PRIMARY_TEST_RIVAL_PID" >/dev/null 2>&1; then fail 'unbound claimant took a reserved lock'; fi
+capture start --brief sample
+expect_rc 0
+python3 - "$note" <<'PY'
+import json, os, shlex, sys
+argv = shlex.split(json.load(open(os.environ['FM_PRIMARY_TEST_STATE']))['submitted'])
+assert 'FM_FRESH_SESSION_NOTE='+sys.argv[1] in argv and '--resume' not in argv, argv
+PY
+[ "$(cat "$HOME_FIXTURE/state/.lock")" = "$FM_PRIMARY_TEST_PID" ] || fail 'launcher replaced the lock before SessionStart'
+pass 'fresh start binds the note to the new Claude launch and waits for native lock acquisition'
+
+cat > "$FAKEBIN/mv" <<'SH'
+#!/usr/bin/env bash
+if [ "${!#}" = "$FM_HOME/state/.lock" ]; then
+  kill -KILL "$PPID"
+  exit 99
+fi
+exec "$FM_PRIMARY_TEST_REAL_MV" "$@"
+SH
+export FM_PRIMARY_TEST_REAL_MV
+FM_PRIMARY_TEST_REAL_MV=$(command -v mv)
+chmod +x "$FAKEBIN/mv"
+if lock_as "$successor_pid" "$note" >/dev/null 2>&1; then fail 'crash fixture did not interrupt the lock writer'; fi
+rm "$FAKEBIN/mv"
+[ "$(cat "$HOME_FIXTURE/state/.lock")" = "$FM_PRIMARY_TEST_PID" ] || fail 'interrupted handoff lost the lock record'
+[ "$(head -1 "$HOME_FIXTURE/state/.lock.start")" = "$successor_pid" ] || fail 'crash did not occur between the two renames'
+if lock_as "$FM_PRIMARY_TEST_RIVAL_PID" >/dev/null 2>&1; then fail 'interrupted handoff lost the reservation'; fi
+
+lock_as "$successor_pid" "$note" > "$HOME_FIXTURE/data/first-claim" 2>&1 &
+first_claim=$!
+lock_as "$FM_PRIMARY_TEST_RIVAL_PID" "$note" > "$HOME_FIXTURE/data/second-claim" 2>&1 &
+second_claim=$!
+successes=0
+if wait "$first_claim"; then successes=$((successes + 1)); fi
+if wait "$second_claim"; then successes=$((successes + 1)); fi
+[ "$successes" = 1 ] || fail 'interrupted handoff did not recover to exactly one concurrent winner'
+winner=$(cat "$HOME_FIXTURE/state/.lock")
+[ "$(head -1 "$HOME_FIXTURE/state/.lock.start")" = "$winner" ] || fail 'winning PID is missing its verified start token'
+lock_as "$winner" "$note" >/dev/null || fail 'the winning session did not recognize its lock'
+pass 'crash between atomic replacements retains the reservation and concurrent retry has one owner'
+
+cat > "$CODE/bin/fm-watch-arm.sh" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$FM_PRIMARY_TEST_LOCK_CLAIMANT" >> "$FM_HOME/data/armed-by"
+printf 'pending:downtime:fixture-handoff\n' > "$FM_HOME/state/.watcher-down"
+touch "$FM_HOME/state/.last-watcher-beat"
+printf 'signal: sample handoff wake\n'
+SH
+stop_as() {
+  FM_HOME="$HOME_FIXTURE" FM_ROOT_OVERRIDE="$HOME_FIXTURE" FM_PRIMARY_TEST_LOCK_CLAIMANT="$1" \
+    FM_FRESH_SESSION_NOTE="$note" "$CODE/bin/fm-claude-stop-autoarm.sh" <<< '{}'
+}
+loser=$successor_pid
+[ "$loser" != "$winner" ] || loser=$FM_PRIMARY_TEST_RIVAL_PID
+stop_as "$loser" || fail 'nonowner Stop hook should stay silent'
+[ ! -e "$HOME_FIXTURE/data/armed-by" ] || fail 'nonowner Stop hook armed'
+stop_rc=0
+stop_as "$winner" > "$HOME_FIXTURE/data/stop-output" 2>&1 || stop_rc=$?
+[ "$stop_rc" = 2 ] && [ "$(cat "$HOME_FIXTURE/data/armed-by")" = "$winner" ] \
+  || fail "new lock owner did not take over the Stop hook (exit $stop_rc): $(cat "$HOME_FIXTURE/data/stop-output")"
+pass 'only the winning new session can arm its Claude Stop hook'
+
+reset_world
+lock_as "$successor_pid" >/dev/null || fail 'could not start the rollback fixture lock'
+OUT=$(prepare "$successor_pid" 2>&1) && fail 'preparation should require the flag'
+case "$OUT" in *'fresh-session-per-brief is disabled'*) ;; *) fail "$OUT" ;; esac
+: > "$HOME_FIXTURE/config/fresh-session-per-brief"
+prepare "$successor_pid" >/dev/null || fail 'could not prepare the rollback fixture'
+kill "$successor_pid"
+wait "$successor_pid" 2>/dev/null || true
+successor_pid=''
+rm "$HOME_FIXTURE/config/fresh-session-per-brief"
+lock_as "$FM_PRIMARY_TEST_RIVAL_PID" >/dev/null || fail 'flag-off acquisition did not ignore the retained handoff'
+[ "$(cat "$HOME_FIXTURE/state/.lock")" = "$FM_PRIMARY_TEST_RIVAL_PID" ] || fail 'normal startup did not restore lock ownership'
+[ -f "$HOME_FIXTURE/state/.fresh-session" ] || fail 'flag-off acquisition deleted the handoff receipt'
+pass 'turning off the flag restores ordinary acquisition without deleting the handoff'

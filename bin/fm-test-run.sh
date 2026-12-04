@@ -1434,6 +1434,9 @@ families_for_changed_path() {
     bin/fm-primary-start.sh|bin/fm-primary-start-lib.sh|docs/primary-recovery.md|tests/primary-start-herdr-fixture.py)
       printf '%s\n' "__script__:fm-primary-start.test.sh"
       ;;
+    bin/fm-fresh-session-lib.sh)
+      printf '%s\n' "__script__:fm-primary-start.test.sh" "__script__:fm-session-start.test.sh"
+      ;;
     bin/fm-launch-policy-lib.sh)
       printf '%s\n' "__script__:fm-primary-start.test.sh"
       printf '%s\n' "__script__:fm-spawn-dispatch-profile.test.sh"

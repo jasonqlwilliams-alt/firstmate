@@ -72,6 +72,30 @@ During the first recovery turn, readiness can succeed before the first Stop arms
 Under Claude autoarm, a fresh watcher beacon remains healthy during the next turn after the watcher exits; stale or absent evidence is unhealthy unless the current autoarm recovery generation proves the handoff.
 No watcher is needed when the home has no supervision demand.
 
+## Fresh session per brief
+
+With [the local flag](configuration.md#fresh-claude-session-per-brief-configfresh-session-per-brief) enabled, use a fresh Claude session for the next brief.
+The primary coordinates and supervises the brief, and delegates build work to workers.
+
+1. Within the current lock-owning Claude, persist a JSON checkpoint with the brief's goal, current state, evidence paths, exact next action, fences, and any dated decisions.
+   The `prepare-fresh` help describes the fields.
+   Run `bin/fm-primary-start.sh prepare-fresh --home <absolute-home> --brief <id> --checkpoint <json-file>`.
+   Keep the printed note path and finish the outgoing session normally after preparation succeeds.
+2. From an operator terminal, use the [start command](#start) with `--brief <id>`.
+   It launches a new Claude session without restoring a transcript.
+   SessionStart points at the prepared note and runs the normal digest.
+   The note captures the backlog, workers and their recorded panes, status-event tails, and unacknowledged queue while preparing the handoff.
+   Reconcile this snapshot against the normal startup digest, which can include newer events.
+
+The outgoing process must exit before the successor can claim the lock.
+The lock continues to name the outgoing PID until the bound successor publishes its own PID through the existing lock writer.
+While that claim is pending, a different session is refused, including after an interrupted publication.
+Stop hooks use the resulting lock owner and the normal inbox and wake-drain paths remain in use.
+
+To roll back, exit the fresh session if it has started, remove the flag, and run `claude --resume <prior-session-id>` in the home.
+The resumed Claude takes the lock through the normal startup path.
+The handoff files require no migration and can stay in place.
+
 ## Ownership boundaries
 
 Keep any home-specific layout behind the read-only readiness gate, immediately before its first side effect.

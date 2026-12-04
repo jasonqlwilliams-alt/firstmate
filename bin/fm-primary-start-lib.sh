@@ -14,6 +14,12 @@ fm_backend_source herdr
 . "$SCRIPT_DIR/fm-wake-lib.sh"
 # shellcheck source=bin/fm-session-lock-lib.sh
 . "$SCRIPT_DIR/fm-session-lock-lib.sh"
+# shellcheck source=bin/fm-fresh-session-lib.sh
+. "$SCRIPT_DIR/fm-fresh-session-lib.sh"
+# shellcheck source=bin/fm-classify-lib.sh
+. "$SCRIPT_DIR/fm-classify-lib.sh"
+# shellcheck source=bin/fm-tasks-axi-lib.sh
+. "$SCRIPT_DIR/fm-tasks-axi-lib.sh"
 # shellcheck source=bin/fm-supervision-lib.sh
 . "$SCRIPT_DIR/fm-supervision-lib.sh"
 # shellcheck source=bin/fm-secondmate-registry-lib.sh
@@ -23,6 +29,7 @@ fm_backend_source herdr
 
 PRIMARY_PANE='' PRIMARY_TAB='' PRIMARY_FOUND_WORKSPACE=
 PRIMARY_OWNER='' PRIMARY_OWNER_START='' PRIMARY_LOCK=
+PRIMARY_FRESH_NOTE=''
 PRIMARY_LABEL=$(fm_backend_herdr_workspace_label)
 
 primary_validate_home() {
@@ -337,9 +344,80 @@ primary_finish_pending_name() {
   primary_record launched "$terminal"
 }
 
+primary_prepare_fresh() {
+  local checkpoint dir note tmp created backlog_backend=markdown receipt="$STATE/.fresh-session"
+  fm_fresh_session_enabled "$FM_HOME/config" || primary_die "fresh-session-per-brief is disabled"
+  fm_fresh_brief_id_valid "$PRIMARY_BRIEF" || primary_die "prepare-fresh requires a valid --brief id"
+  [ -n "$PRIMARY_CHECKPOINT" ] && [ -f "$PRIMARY_CHECKPOINT" ] \
+    || primary_die "prepare-fresh requires a checkpoint JSON file"
+  checkpoint=$(fm_fresh_checkpoint_render "$PRIMARY_CHECKPOINT") || primary_die "invalid brief checkpoint"
+  if ! fm_backlog_backend_manual "$FM_HOME/config"; then
+    backlog_backend=$(fm_tasks_axi_backend_resolve "$FM_HOME") || primary_die "cannot resolve the backlog backend"
+  fi
+  fm_lock_try_acquire "$STATE/.lock.acquire" \
+    || primary_die "session lock acquisition or startup sweep is in progress; retry preparation after it finishes"
+  trap 'fm_lock_release "$STATE/.lock.acquire"' EXIT
+  if ! { [ -f "$STATE/.lock" ] && [ ! -L "$STATE/.lock" ] \
+    && fm_session_lock_owned_by_self "$STATE" && [ -n "$FM_SESSION_LOCK_START" ] \
+    && fm_claude_pid_alive "$FM_SESSION_LOCK_PID"; }; then
+    primary_die "prepare-fresh requires the current verified Claude lock owner"
+  fi
+  if [ -e "$receipt" ] || [ -L "$receipt" ]; then
+    [ -f "$receipt" ] && [ ! -L "$receipt" ] || primary_die "brief handoff receipt is unsafe"
+  fi
+
+  umask 077
+  dir=${PRIMARY_HANDOFF_DIR:-data/session-handoffs}
+  case "$dir" in *$'\n'*|*$'\r'*|*$'\t'*) primary_die "handoff directory contains a record separator" ;; esac
+  case "$dir" in /*) ;; *) dir="$FM_HOME/$dir" ;; esac
+  mkdir -p -- "$dir" || primary_die "cannot create the handoff directory"
+  dir=$(cd -- "$dir" && pwd -P) || primary_die "cannot open the handoff directory"
+  case "$dir" in *$'\n'*|*$'\r'*|*$'\t'*) primary_die "handoff directory contains a record separator" ;; esac
+  created=$(date -u +%Y-%m-%dT%H:%M:%SZ) || primary_die "cannot timestamp the handoff"
+  tmp=$(mktemp "$dir/.brief-handoff.XXXXXX") || primary_die "cannot stage the handoff note"
+  note="$dir/$PRIMARY_BRIEF-${tmp##*.}.md"
+  if ! {
+    printf '# Brief handoff: %s\n\nCaptured at %s.\n\n%s\n' "$PRIMARY_BRIEF" "$created" "$checkpoint" \
+      && fm_fresh_handoff_snapshot "$STATE" "$FM_HOME/data" "$backlog_backend"
+  } > "$tmp" || ! ln -- "$tmp" "$note"; then
+    rm -f -- "$tmp"
+    primary_die "cannot publish the handoff note"
+  fi
+  rm -f -- "$tmp"
+  tmp=$(mktemp "$STATE/.fresh-session.XXXXXX") || primary_die "cannot stage the handoff receipt"
+  if ! printf '%s\n' "$FM_SESSION_LOCK_PID" "$FM_SESSION_LOCK_START" "$PRIMARY_BRIEF" "$note" > "$tmp" \
+    || ! mv -f -- "$tmp" "$receipt"; then
+    rm -f -- "$tmp"
+    primary_die "cannot publish the handoff receipt"
+  fi
+  printf 'handoff_note=%s\n' "$note"
+}
+
+primary_select_fresh_handoff() {
+  local rc=0
+  if ! fm_fresh_session_enabled "$FM_HOME/config"; then
+    [ -z "$PRIMARY_BRIEF" ] || primary_die "fresh-session-per-brief is disabled"
+    return 0
+  fi
+  fm_fresh_session_read "$STATE" || rc=$?
+  [ "$rc" -ne 2 ] || primary_die "brief handoff receipt is unreadable"
+  if [ "$rc" = 0 ] && fm_fresh_session_pending "$PRIMARY_OWNER" "$PRIMARY_OWNER_START"; then
+    [ "$PRIMARY_BRIEF" = "$FM_FRESH_BRIEF" ] || primary_die "pending handoff requires --brief $FM_FRESH_BRIEF"
+    [ "$PRIMARY_LOCK" != live ] || primary_die "the outgoing Claude still holds the lock; exit it normally before starting the brief"
+    fm_fresh_note_available || primary_die "the prepared brief handoff note is unavailable"
+    PRIMARY_FRESH_NOTE=$FM_FRESH_NOTE
+  elif [ -n "$PRIMARY_BRIEF" ]; then
+    # After the recorded handoff has been claimed, a retry can only report
+    # that live primary. It cannot start a new session with a completed note.
+    [ "$rc" = 0 ] && [ "$PRIMARY_BRIEF" = "$FM_FRESH_BRIEF" ] && [ "$PRIMARY_LOCK" = live ] \
+      || primary_die "no pending handoff matches that brief"
+  fi
+}
+
 primary_start() {
   local out pane terminal command prompt flag name old_terminal old_pane receipt="$STATE/.primary-start" deadline launch_pane shell_pid
   primary_read_lock
+  primary_select_fresh_handoff
   primary_server_state
   if [ "$PRIMARY_SERVER" = stopped ]; then
     [ "$PRIMARY_LOCK" != live ] || primary_die "a live primary holds the lock; server was left stopped"
@@ -401,6 +479,12 @@ primary_start() {
   for name in "${FM_LAUNCH_CLEAR_NAMES[@]}" FM_ROOT FM_BACKEND FM_TASK_ID FM_OMP_HARNESS ANTIGRAVITY_AGENT GEMINI_CLI GEMINI_CLI_SYSTEM_SETTINGS_PATH GROK_HOOK_EVENT; do
     printf -v command '%s -u %q' "$command" "$name"
   done
+  if [ -n "$PRIMARY_FRESH_NOTE" ]; then
+    printf -v command '%s %q' "$command" "FM_FRESH_SESSION_NOTE=$PRIMARY_FRESH_NOTE"
+    prompt="$prompt Read the prepared brief handoff at the path reported in the digest."
+  elif fm_fresh_session_enabled "$FM_HOME/config"; then
+    printf -v command '%s -u %q' "$command" FM_FRESH_SESSION_NOTE
+  fi
   printf -v command '%s %q %q %q' "$command" "FM_HOME=$FM_HOME" 'CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false' 'CLAUDE_CODE_SEND_FEEDBACK=0'
   if fm_session_owner_enabled; then
     printf -v command '%s %q --' "$command" "$FM_HOME/bin/fm-session-launch.sh"
@@ -416,6 +500,13 @@ primary_start() {
     || primary_die "launch pane identity changed; no command was submitted"
   primary_read_lock
   [ "$PRIMARY_LOCK" != live ] || primary_die "another primary took the lock; no command was submitted"
+  if [ -n "$PRIMARY_FRESH_NOTE" ]; then
+    if ! { fm_fresh_session_enabled "$FM_HOME/config" && fm_fresh_session_read "$STATE" \
+      && fm_fresh_session_pending "$PRIMARY_OWNER" "$PRIMARY_OWNER_START" && [ "$PRIMARY_FRESH_NOTE" = "$FM_FRESH_NOTE" ] \
+      && fm_fresh_note_available; }; then
+      primary_die "brief handoff changed during launch preparation; no command was submitted"
+    fi
+  fi
   primary_cli pane run "$PRIMARY_PANE" "$command" >/dev/null || primary_die "launch outcome is unknown; receipt retained, no retry"
   primary_record detecting "$terminal"
   deadline=$(( $(date +%s) + 30 ))

@@ -973,6 +973,35 @@ SH
   pass "concurrent session-lock acquisition admits exactly one live harness"
 }
 
+test_fresh_brief_handoff_pointer() {
+  local rec root home fakebin note out
+  rec=$(new_world fresh-brief)
+  IFS='|' read -r root home fakebin <<< "$rec"
+  make_fake_toolchain "$fakebin"
+  make_fake_ps_claude "$fakebin"
+  mkdir -p "$home/data/notes"
+  note="$home/data/notes/brief-abc.md"
+  printf 'private checkpoint text\n' > "$note"
+  printf '%s\n' 999999999 > "$home/state/.lock"
+  printf '%s\n' 999999999 proc:1 handoff-brief "$note" > "$home/state/.fresh-session"
+  : > "$home/config/fresh-session-per-brief"
+
+  out=$(run_named_harness_session_start claude "$home" "$root" "$fakebin:$BASE_PATH")
+  assert_contains "$out" 'next session lock claim is reserved for brief handoff-brief' 'unbound startup did not stay read-only'
+  assert_not_contains "$out" "$note" 'unbound startup exposed the handoff note path'
+  out=$(FM_FRESH_SESSION_NOTE="$note" run_named_harness_session_start claude "$home" "$root" "$fakebin:$BASE_PATH")
+  assert_contains "$out" "Read the handoff for handoff-brief at $note." 'new lock owner lost the prepared note pointer'
+  assert_not_contains "$out" 'private checkpoint text' 'digest copied the contents of the private handoff note'
+  [ "$(cat "$home/state/.lock")" = "$SESSION_START_TEST_HARNESS_PID" ] || fail 'startup did not commit its own lock PID'
+  FM_HOME="$home" FM_ROOT_OVERRIDE="$root" PATH="$fakebin:$BASE_PATH" \
+    "$ROOT/bin/fm-startup-network.sh" wait 30 >/dev/null || fail 'fresh startup network fixture did not finish'
+
+  rm "$home/config/fresh-session-per-brief"
+  out=$(FM_FRESH_SESSION_NOTE="$note" run_named_harness_session_start claude "$home" "$root" "$fakebin:$BASE_PATH" --reemit --source compact)
+  assert_not_contains "$out" "$note" 'disabled mode still put the handoff in the digest'
+  pass 'fresh brief startup points only the bound lock owner at the handoff note'
+}
+
 # --- output ordering ----------------------------------------------------------
 
 # The digest is delivered through a harness that truncates from the TAIL, so
@@ -2764,6 +2793,7 @@ session_start_cases=(
   test_lock_write_failure_read_only_path
   test_trace_context_effective_state_is_frozen_after_lock
   test_session_lock_concurrent_single_winner
+  test_fresh_brief_handoff_pointer
   test_output_ordering_diagnostics_lead
   test_read_once_contract_is_stated_once_before_its_subject
   test_herdr_backend_diagnostics_follow_real_session_start

@@ -152,6 +152,10 @@ fm_harness_pid_alive() {
   fm_harness_process_matches "$comm" "$args"
 }
 
+fm_claude_pid_alive() {
+  fm_harness_pid_alive "$1" && [ "$FM_HARNESS_IS_CLAUDE" -eq 1 ]
+}
+
 # Ownership requires the start-time check and a lock PID that names ANY
 # harness ancestor of the current process. Check the whole chain because the
 # lock owner sits at an unknown depth in a contiguous Claude run - it is the
