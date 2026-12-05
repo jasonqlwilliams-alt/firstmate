@@ -1,0 +1,49 @@
+Original target failure
+
+## Startup recovery with concurrent gotmp creation under the same verified root
+spawned lab-concurrent harness=codex kind=secondmate mode=secondmate yolo=off window=firstmate:fm-lab-concurrent worktree=/tmp/mate-concurrent
+mkdir: cannot create directory ‘<lab>/scratch-concurrent/gotmp’: File exists
+Recovery status=1. Concurrent writer created gotmp and its file.
+@8 fm-lab-concurrent
+Recovery failed after concurrent directory creation.
+
+Live Firstmate relaunch and recovery after the repair
+
+## Canonical scratch reuse on startup recovery
+spawned fx-reuse harness=codex kind=secondmate mode=secondmate yolo=off window=firstmate:fm-fx-reuse worktree=/tmp/mate-fx-reuse
+spawned fx-reuse harness=codex kind=secondmate mode=secondmate yolo=off window=firstmate:fm-fx-reuse worktree=/tmp/mate-fx-reuse
+Worker received GOTMPDIR=/tmp/scratch-fx-reuse/gotmp
+Persisted tasktmp=/tmp/scratch-fx-reuse; running worker received the same root.
+
+## Explicit relaunch skips an ineligible trailing-dot spelling and hands off a new scratch root
+spawned fx-dot harness=codex kind=secondmate mode=secondmate yolo=off window=firstmate:fm-fx-dot worktree=/tmp/mate-fx-dot
+spawned fx-dot harness=codex kind=secondmate mode=secondmate yolo=off window=firstmate:fm-fx-dot worktree=/tmp/mate-fx-dot
+Worker received GOTMPDIR=/tmp/fm-fx-dot+4iqOQ3/gotmp
+Persisted tasktmp=/tmp/fm-fx-dot+4iqOQ3; running worker received the same root.
+
+## Secondmate recovery rejects a shared legacy root recorded through a symlinked parent
+spawned fx-alias harness=codex kind=secondmate mode=secondmate yolo=off window=firstmate:fm-fx-alias worktree=/tmp/mate-fx-alias
+spawned fx-alias harness=codex kind=secondmate mode=secondmate yolo=off window=firstmate:fm-fx-alias worktree=/tmp/mate-fx-alias
+Worker received GOTMPDIR=/tmp/fm-fx-alias+Jumk6A/gotmp
+Persisted tasktmp=/tmp/fm-fx-alias+Jumk6A; running worker received the same root.
+
+## Startup recovery with concurrent gotmp creation under the same verified root
+spawned fx-concurrent harness=codex kind=secondmate mode=secondmate yolo=off window=firstmate:fm-fx-concurrent worktree=/tmp/mate-fx-concurrent
+spawned fx-concurrent harness=codex kind=secondmate mode=secondmate yolo=off window=firstmate:fm-fx-concurrent worktree=/tmp/mate-fx-concurrent
+Recovery status=0. Concurrent writer created gotmp and its file.
+@8 fm-fx-concurrent
+Worker received GOTMPDIR=/tmp/scratch-fx-concurrent/gotmp
+Persisted tasktmp=/tmp/scratch-fx-concurrent; running worker received the same root.
+
+## Recovery refuses an owned root that disappears before gotmp creation
+spawned fx-move harness=codex kind=secondmate mode=secondmate yolo=off window=firstmate:fm-fx-move worktree=/tmp/mate-fx-move
+mkdir: cannot create directory ‘/tmp/scratch-fx-move/gotmp’: No such file or directory
+Recovery status=1.
+Moved scratch and prior metadata survived. The replacement tmux window was closed.
+
+
+## Explicit relaunch accepts gotmp created by a concurrent writer under the reused root
+spawned fx-explicit-race harness=codex kind=secondmate mode=secondmate yolo=off window=firstmate:fm-fx-explicit-race worktree=/tmp/mate-fx-explicit-race
+spawned fx-explicit-race harness=codex kind=secondmate mode=secondmate yolo=off window=firstmate:fm-fx-explicit-race worktree=/tmp/mate-fx-explicit-race
+Worker received GOTMPDIR=/tmp/scratch-fx-explicit-race/gotmp
+Persisted tasktmp=/tmp/scratch-fx-explicit-race; running worker received the same root.

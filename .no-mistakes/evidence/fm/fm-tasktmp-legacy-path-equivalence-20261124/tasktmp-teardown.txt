@@ -1,0 +1,73 @@
+Firstmate teardown on private tmux and real lsof with disposable process and path fixtures
+
+## Base reproduction with legacy scratch found through a symlinked parent
+Recorded tasktmp=<lab>/shared-parent/fm-legacy-proof
+Directory identity 2096:5761061 at <lab>/shared-parent/fm-legacy-proof
+Directory identity 2096:5761061 at /tmp/fm-legacy-proof
+p2379810
+n/tmp/fm-legacy-proof/gotmp
+teardown: reaping leaked worktree process(es) for legacy-proof: 2379810
+teardown legacy-proof complete (window firstmate:fm-legacy-proof, worktree <lab>/missing-wt-legacy-proof)
+Observed base regression. Shared scratch was removed and its process was reaped.
+
+## Target teardown with the same legacy scratch spelling
+Recorded tasktmp=<lab>/shared-parent/fm-legacy-proof
+Directory identity 2096:5760940 at <lab>/shared-parent/fm-legacy-proof
+Directory identity 2096:5760940 at /tmp/fm-legacy-proof
+p2387259
+n/tmp/fm-legacy-proof/gotmp
+teardown legacy-proof complete (window firstmate:fm-legacy-proof, worktree <lab>/missing-wt-legacy-proof)
+Shared scratch and its process survived. Task record was retired.
+
+## Canonical private scratch reaped and removed; unrelated process remains
+Recorded tasktmp=<lab>/canonical-proof
+p2390006
+n<lab>/canonical-proof/gotmp
+p2390099
+n<lab>
+teardown: reaping leaked worktree process(es) for canonical-proof: 2390006
+teardown canonical-proof complete (window firstmate:fm-canonical-proof, worktree <lab>/missing-wt-canonical-proof)
+Canonical scratch, its process, and its task state were removed. The process outside the root survived.
+
+## Documented spelling exclusions preserve scratch even when the same inode is reachable
+p2394842
+n<lab>/excluded-trailing/physical
+Recorded tasktmp=<lab>/excluded-trailing/physical/
+teardown excluded-trailing complete (window firstmate:fm-excluded-trailing, worktree <lab>/missing-wt-excluded-trailing)
+trailing: scratch and process survived; record retired.
+p2398330
+n<lab>/excluded-doubled/physical
+Recorded tasktmp=<lab>/excluded-doubled//physical
+teardown excluded-doubled complete (window firstmate:fm-excluded-doubled, worktree <lab>/missing-wt-excluded-doubled)
+doubled: scratch and process survived; record retired.
+p2402851
+n<lab>/excluded-dot/physical
+Recorded tasktmp=<lab>/excluded-dot/physical/.
+teardown excluded-dot complete (window firstmate:fm-excluded-dot, worktree <lab>/missing-wt-excluded-dot)
+dot: scratch and process survived; record retired.
+p2408048
+n<lab>/excluded-dotdot/physical
+Recorded tasktmp=<lab>/excluded-dotdot/physical/../physical
+teardown excluded-dotdot complete (window firstmate:fm-excluded-dotdot, worktree <lab>/missing-wt-excluded-dotdot)
+dotdot: scratch and process survived; record retired.
+p2413526
+n<lab>/excluded-relative/physical
+Recorded tasktmp=.tasktmp-lab/excluded-relative/physical
+teardown excluded-relative complete (window firstmate:fm-excluded-relative, worktree <lab>/missing-wt-excluded-relative)
+relative: scratch and process survived; record retired.
+p2418047
+n<lab>/excluded-linked-parent/physical
+Recorded tasktmp=<lab>/excluded-linked-parent.alias/physical
+teardown excluded-linked-parent complete (window firstmate:fm-excluded-linked-parent, worktree <lab>/missing-wt-excluded-linked-parent)
+linked-parent: scratch and process survived; record retired.
+p2424561
+n<lab>/excluded-final-link/physical
+Recorded tasktmp=<lab>/excluded-final-link/link
+teardown excluded-final-link complete (window firstmate:fm-excluded-final-link, worktree <lab>/missing-wt-excluded-final-link)
+final-link: scratch and process survived; record retired.
+p2430385
+n<lab>/excluded-initial-loop/physical
+Recorded tasktmp=<lab>/excluded-initial-loop/loop/physical
+teardown excluded-initial-loop complete (window firstmate:fm-excluded-initial-loop, worktree <lab>/missing-wt-excluded-initial-loop)
+initial-loop: scratch and process survived; record retired.
+

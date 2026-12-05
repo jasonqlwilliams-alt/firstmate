@@ -1,0 +1,19 @@
+Live Herdr 0.9.5, attached 120×40 terminal viewer
+
+{"version":"0.9.5","protocol":22,"running":true}
+## Ordinary Herdr cleanup warns when rollback returns a different focused workspace
+[{"id":"w1","label":"candidate","focused":false},{"id":"w2","label":"viewer","focused":true},{"id":"w3","label":"neighbor","focused":false}]
+workspace.move index=3 receipt=[{"id":"w2","focused":true},{"id":"w3","focused":false},{"id":"w1","focused":false}]
+Injected close transport failure for ordinary rollback of w1:p1
+workspace.move index=0 receipt=[{"id":"w1","focused":false},{"id":"w2","focused":false},{"id":"w3","focused":true}]
+warning: herdr presentation cleanup could not restore the original workspace order after a failed removal
+[{"id":"w1","label":"candidate","focused":false},{"id":"w2","label":"viewer","focused":true},{"id":"w3","label":"neighbor","focused":false}]
+The mover restored order but its receipt had different focus. Firstmate warned, retained the pane, and restored the original viewer tab.
+## Herdr startup recovery keeps its prior metadata and closes only the unpublished pane when its temp root moves
+spawned herdr-mate harness=codex kind=secondmate mode=secondmate yolo=off window=fm-lab-tasktmp:w4:p2 worktree=/tmp/herdr-secondmate
+mkdir: cannot create directory ‘/tmp/herdr-scratch/gotmp’: No such file or directory
+Recovery status=1
+Herdr before rollback: [{"id":"w1","label":"candidate","focused":false},{"id":"w2","label":"viewer","focused":true},{"id":"w3","label":"neighbor","focused":false}]
+Herdr after rollback:  [{"id":"w1","label":"candidate","focused":false},{"id":"w2","label":"viewer","focused":true},{"id":"w3","label":"neighbor","focused":false}]
+The recorded task and moved scratch survived. Herdr pane inventory, workspace order, and viewer focus match the pre-recovery state.
+

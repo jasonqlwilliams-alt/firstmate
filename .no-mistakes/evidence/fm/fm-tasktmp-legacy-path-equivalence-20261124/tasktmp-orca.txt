@@ -1,0 +1,29 @@
+Live Firstmate teardown against the Orca 1.4.290 Linux headless runtime on localhost.
+The lab translated only the worktree identifier for show and remove requests. The real Orca CLI supplied all endpoint replies and removed the real disposable worktrees.
+
+{"reachable":true,"state":"ready","appVersion":"1.4.290"}
+
+## Orca confirmed live terminal stop
+spawned orca-confirmed harness=codex kind=ship mode=local-only yolo=off window=fm-orca-confirmed worktree=/tmp/orca-verify-home/orca/workspaces/orca-verify-project/fm-orca-confirmed
+/tmp/fm-orca-confirmed+plI0mf/gotmp
+Native worktree ID from spawn: 12710483-6341-48eb-85e5-2d71dd117db6::/tmp/orca-verify-home/orca/workspaces/orca-verify-project/fm-orca-confirmed
+REFUSED: Orca endpoint metadata for task orca-confirmed is malformed or inconsistent; preserving task state.
+REFUSED: Orca endpoint metadata for task orca-confirmed is malformed or inconsistent; preserving task state.
+Both versions refused the compound worktree ID before terminal close. Using a disposable worktree-ID translation for the live close checks below.
+teardown: reaping leaked worktree process(es) for orca-confirmed: 468 544 1064
+teardown: force-killing leaked worktree process(es) for orca-confirmed: 468 544
+teardown orca-confirmed complete (window term_fa60c087-d180-4d0c-a39b-418990b61f30, worktree /tmp/orca-verify-home/orca/workspaces/orca-verify-project/fm-orca-confirmed)
+Orca CLI exit=0
+{"ok":true,"close":{"handle":"term_fa60c087-d180-4d0c-a39b-418990b61f30","tabId":"109deb0c-ebdf-4a3f-be78-efa0ead33887","ptyKilled":true},"error":null}
+Confirmed stop: scratch removed with task record and worktree.
+
+## Orca unconfirmed live terminal stop
+spawned orca-unconfirmed harness=codex kind=ship mode=local-only yolo=off window=fm-orca-unconfirmed worktree=/tmp/orca-stale-home/orca/workspaces/orca-stale-project/fm-orca-unconfirmed
+/tmp/fm-orca-unconfirmed+NhDFpv/gotmp
+Testing a stale recorded handle term_00000000-0000-0000-0000-000000000001. The task was spawned with a different live terminal.
+teardown: reaping leaked worktree process(es) for orca-unconfirmed: 469 545 1065
+teardown: force-killing leaked worktree process(es) for orca-unconfirmed: 469 545
+teardown orca-unconfirmed complete (window term_00000000-0000-0000-0000-000000000001, worktree /tmp/orca-stale-home/orca/workspaces/orca-stale-project/fm-orca-unconfirmed)
+Orca CLI exit=1
+{"ok":false,"close":null,"error":"terminal_handle_stale"}
+Unconfirmed stop: scratch preserved after task and worktree retirement.

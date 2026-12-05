@@ -1,0 +1,43 @@
+Original target, actual refusal after premature home retirement
+
+## Direct secondmate retirement when scratch loses search permission after the pane closes
+REFUSED: cannot inspect task temporary directory <lab>/retirement/direct/private for lab-direct; retaining the task record.
+Synthetic storage event applied after exact tmux endpoint close (deny).
+First retirement attempt returned 1. Secondmate home was already removed.
+Secondmate route was already removed.
+
+## Forced retirement when a nested secondmate scratch root loses search permission after its pane closes
+REFUSED: cannot inspect task temporary directory <lab>/retirement/deep/private for lab-deep; retaining the task record.
+Synthetic storage event applied after exact tmux endpoint close (deny).
+First retirement attempt returned 1. Secondmate home was already removed.
+Secondmate route survived.
+
+Repaired target, refusal followed by a successful retry
+
+## Direct secondmate retirement when scratch loses search permission after the pane closes
+REFUSED: cannot inspect task temporary directory <lab>/retirement-fixed2/direct/private for lab-direct; retaining the task record.
+Synthetic storage event applied after exact tmux endpoint close (deny).
+First retirement attempt returned 1. Secondmate home survived.
+Secondmate route survived.
+warning: leaving tmux window firstmate:fm-lab-direct open: cannot verify the exact window and its pane inventory
+teardown lab-direct complete (window firstmate:fm-lab-direct, worktree /tmp/retire-fixed2-mate)
+Retry retired the home and removed scratch after search permission was restored.
+
+## Forced retirement when a nested secondmate scratch root loses search permission after its pane closes
+REFUSED: cannot inspect task temporary directory <lab>/retirement-fixed2/deep/private for lab-deep; retaining the task record.
+Synthetic storage event applied after exact tmux endpoint close (deny).
+First retirement attempt returned 1. Secondmate home survived.
+Secondmate route survived.
+warning: leaving tmux window firstmate:fm-lab-deep open: cannot verify the exact window and its pane inventory
+teardown lab-top complete (window firstmate:fm-lab-top, worktree /tmp/retire-fixed2-top)
+Retry retired the home and removed scratch after search permission was restored.
+
+
+## Direct secondmate retirement when the previously verified parent becomes a symlink loop after the pane closes
+REFUSED: cannot inspect task temporary directory <lab>/retirement-loop/direct/private for lab-direct; retaining the task record.
+Synthetic storage event applied after exact tmux endpoint close (loop).
+First retirement attempt returned 1. Secondmate home survived.
+Secondmate route survived.
+warning: leaving tmux window firstmate:fm-lab-direct open: cannot verify the exact window and its pane inventory
+teardown lab-direct complete (window firstmate:fm-lab-direct, worktree /tmp/retire-loop-mate)
+Retry retired the home and removed scratch after the loop was replaced with the original directory.

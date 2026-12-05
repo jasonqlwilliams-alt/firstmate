@@ -1,0 +1,6 @@
+Private tmux 3.7c protects windows across guarded abort cleanup
+
+ok - guarded close closes the window the task created
+ok - guarded close leaves a window whose name no longer matches
+ok - guarded close leaves another home's window that reused the id after a restart
+
