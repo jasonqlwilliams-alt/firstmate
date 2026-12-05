@@ -860,6 +860,40 @@ test_mentioned_corr_does_not_settle_another_request() {
   pass "a mentioned correlation never settles another request, and its own reply still does"
 }
 
+test_torn_status_does_not_settle_or_copy() {
+  local home state sm_home corr rec parent_status stranded
+  home=$(setup_parent torn-status)
+  state="$home/state"
+  sm_home=$(bind_local_mate "$home" hibit)
+  parent_status="$state/hibit.status"
+  stranded="$sm_home/state/hibit.status"
+  corr=$(fm_pending_reply_create "$home" "$state" hibit "save open work")
+  rec=$(fm_pending_reply_path "$state" "$corr")
+  fm_pending_reply_mark_delivered "$state" "$corr" || fail "could not mark the request delivered"
+
+  printf 'done: [corr=%s]' "$corr" > "$parent_status"
+  if fm_pending_reply_try_resolve "$state" "$corr" \
+    || fm_pending_reply_try_resolve "$state" "$corr" "$parent_status"; then
+    fail "a torn Markdown link label must not settle the request in either parent scan"
+  fi
+  cp "$parent_status" "$stranded"
+  fm_pending_reply_detect_wrong_home "$state" "$corr" "$sm_home" || fail "wrong-home scan failed"
+  [ -z "$(fm_pending_reply_get "$rec" wrong_home_first_sighting)" ] \
+    || fail "the torn link label must not count as a wrong-home sighting"
+  if fm_pending_reply_restatement_copy_same_basename "$state" "$corr" "$sm_home"; then
+    fail "same-basename repair must not copy the torn link label"
+  fi
+  assert_equals awaiting_report "$(phase_of "$state" "$corr")" "the request must stay eligible for recovery"
+
+  printf '(data/save-trace.md) was referenced by the audit.\n' >> "$parent_status"
+  if fm_pending_reply_try_resolve "$state" "$corr"; then
+    fail "the complete Markdown link label still only mentions the request"
+  fi
+  printf 'done [corr=%s]: Saved all open work.\n' "$corr" >> "$parent_status"
+  fm_pending_reply_try_resolve "$state" "$corr" || fail "the complete save reply must settle its own request"
+  pass "a torn status record cannot settle a request or be copied"
+}
+
 test_old_scan_signatures_do_not_hide_replies() {
   local home state sm_home parent_corr stranded_corr rec
   home=$(setup_parent old-scan-signatures)
@@ -2029,6 +2063,7 @@ test_delivery_confirmation_fallback_reconciles
 test_delivery_confirmation_serializes_with_reconciliation
 test_unrelated_and_stale_corr_cannot_resolve
 test_mentioned_corr_does_not_settle_another_request
+test_torn_status_does_not_settle_or_copy
 test_old_scan_signatures_do_not_hide_replies
 test_restart_preserves_expectation_and_parent_destination
 test_wrong_home_detected_not_acknowledged

@@ -338,6 +338,9 @@ fm_pending_reply_line_has_uncertain_header_corr() {  # <line> <corr_id>
           header+=${rest%"$tail"}
           rest=$tail
         else
+          if [[ "$rest" == *"[$target]"* ]] && status_verb_is_known "$(status_line_verb "$1")"; then
+            return 0
+          fi
           header+=${rest%%:*}
           break
         fi
@@ -873,7 +876,7 @@ fm_pending_reply_line_closes_decision() {  # <line> <corr_id>
 fm_pending_reply_find_resolve_line() {  # <status-file> <corr_id> <request-schema> [parent]
   local status_file=$1 corr=$2 schema=$3 parent=${4-} line
   [ -f "$status_file" ] || return 0
-  while IFS= read -r line || [ -n "$line" ]; do
+  while IFS= read -r line; do
     [ -n "$line" ] || continue
     if fm_pending_reply_line_resolves "$line" "$corr" "$schema" \
       || { [ "$parent" = parent ] && fm_pending_reply_line_closes_decision "$line" "$corr"; }; then
@@ -1614,7 +1617,7 @@ fm_pending_reply_detect_wrong_home() {  # <state-dir> <corr_id> <secondmate-home
     sighting_base=$(fm_pending_reply_sighting_encode "$status_file" 0) || continue
     sighting_base=${sighting_base%:0}
     line_no=0
-    while IFS= read -r line || [ -n "$line" ]; do
+    while IFS= read -r line; do
       line_no=$((line_no + 1))
       fm_pending_reply_line_resolves "$line" "$corr" "$schema" || continue
       sighting_id="$sighting_base:$line_no"

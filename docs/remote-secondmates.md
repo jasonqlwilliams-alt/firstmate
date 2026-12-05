@@ -215,10 +215,11 @@ The legacy check can omit a token in Markdown emphasis such as `_corr=<id>_` or 
 Parent bookkeeping is excluded from reply matching, and an exact operator close can still settle the request named by its decision key.
 Structured key positions use the status grammar's whitespace rules for the active locale.
 Structured reply keys require a colon separating the header and note.
+Settlement, wrong-home sightings, and reply repair require a newline-terminated status record.
 Competing header keys or ambiguous legacy tokens leave requests pending for recovery and escalation.
 After a complete save receipt, any later negative or unclear line from the mate that contains the issued save key stops the restart, including a line whose key appears only in prose or whose header is malformed.
 A well-formed, newline-terminated `done` reply with its own key for a different request leaves the save receipt valid even if its note mentions the save key.
-A mate's blocker with the issued save key in its header can also stop the restart before a receipt, even if the line contains malformed metadata.
+A mate's blocker with the issued save key in its header can also stop the restart before a receipt, even if the line contains malformed metadata such as an unclosed header group around a complete save tag.
 During a live Firstmate update, a watcher still running the previous code can settle requests by substring until it restarts, affecting recovery and escalation independently of the secondmate restart's save verdict, which uses the new matcher.
 Because a remote reply reaches the primary only through this asynchronous mirror, the primary treats a missing correlated report as a missed report only once the mirror has been read through the end of the remote log after that turn ended.
 A remote mate that did answer is therefore never asked to repost while its answer is still in flight, and a genuinely missing answer still gets exactly one repost once the mirror is known to be current.

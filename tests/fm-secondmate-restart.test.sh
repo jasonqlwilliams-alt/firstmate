@@ -684,6 +684,7 @@ case "${rargs[1]:-}" in
         mirror-malformed-source-key) blocker="blocked [source=retry:2] [$corr]:" ;;
         mirror-malformed-key) blocker="blocked [key=save backlog] [$corr]:" ;;
         mirror-malformed-note-key) blocker="blocked [$corr]: [key=save backlog]" ;;
+        mirror-malformed-unclosed) blocker="blocked [source=retry [$corr]:" ;;
       esac
       status="$FM_HOME/state/${rargs[2]}.status"
       case "$FM_FAKE_SSH_MODE" in
@@ -1518,7 +1519,8 @@ test_ambiguous_mirrored_replies_veto_save_receipt() {
 
 test_malformed_mirrored_blocker_precedes_receipt() {
   local dir out rc status mode
-  for mode in mirror-malformed-first mirror-malformed-source-key mirror-malformed-key mirror-malformed-note-key; do
+  for mode in mirror-malformed-first mirror-malformed-source-key mirror-malformed-key \
+    mirror-malformed-note-key mirror-malformed-unclosed; do
     dir=$(new_case "$mode")
     setup_remote_case "$dir" sm2 "$mode"
     out=$(FM_FAKE_ROOT="$ROOT" FM_TEST_PERSIST_WAIT=0 run_restart "$dir" sm2); rc=$?
@@ -1537,6 +1539,32 @@ test_malformed_mirrored_blocker_precedes_receipt() {
       "the later save receipt must not release the relaunch"
   done
   pass "a malformed mirrored blocker vetoes a later save receipt"
+}
+
+test_unclosed_local_blocker_precedes_receipt() {
+  local dir out rc status
+  dir=$(new_case unclosed-header-before-save)
+  add_local_mate "$dir" sm1
+  cat > "$dir/fake/on-doorbell" <<'SH'
+#!/usr/bin/env bash
+corr=${FM_PENDING_REPLY_EXISTING_CORR:-}
+[ -n "$corr" ] || exit 0
+printf 'blocked [source=retry [corr=%s]: one record was never written\ndone [corr=%s]: Saved all open work.\n' \
+  "$corr" "$corr" >> "$FM_STATE_OVERRIDE/sm1.status"
+SH
+  chmod +x "$dir/fake/on-doorbell"
+
+  out=$(FM_TEST_PERSIST_WAIT=0 run_restart "$dir" sm1); rc=$?
+
+  status="$dir/home/state/sm1.status"
+  assert_contains "$(head -1 "$status")" 'blocked [source=retry [corr=' "the unclosed group must reach the parent"
+  assert_contains "$(sed -n '2p' "$status")" ']: Saved all open work.' "the receipt must follow the blocker"
+  expect_code 3 "$rc" "the save tag inside the unclosed group must stop the restart"$'\n'"$out"
+  assert_contains "$out" 'stopped: sm1: its answer did not confirm that its open work is saved' \
+    "the unclosed group must produce an inconclusive verdict"
+  assert_contains "$out" 'one record was never written' "the stop must report the blocker"
+  assert_no_grep '/exit' "$dir/fake/literal" "the later receipt must not stop the local mate"
+  pass "a local blocker with a save tag in an unclosed group vetoes a later receipt"
 }
 
 test_remote_replay_discards_torn_replies() {
@@ -1934,6 +1962,7 @@ test_negative_persist_answer_stops_remote_restart
 test_remote_blocker_in_same_delta_as_receipt_stops_restart
 test_ambiguous_mirrored_replies_veto_save_receipt
 test_malformed_mirrored_blocker_precedes_receipt
+test_unclosed_local_blocker_precedes_receipt
 test_failed_remote_batch_cannot_release_restart
 test_remote_replay_discards_torn_replies
 test_same_size_remote_reply_releases_next_poll
