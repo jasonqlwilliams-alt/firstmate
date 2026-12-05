@@ -39,6 +39,9 @@ make_fake_tools() {  # <dir>
   mkdir -p "$fakebin"
 cat > "$fakebin/gh-axi" <<'SH'
 #!/usr/bin/env bash
+if [ -n "${FAKE_GH_PROFILE_LOG:-}" ]; then
+  printf 'gh-axi %s\n' "$1" >> "$FAKE_GH_PROFILE_LOG"
+fi
 if [ "${1:-}" = api ]; then
   if [ "${2:-}" = --help ]; then
     printf 'usage: gh-axi api [<method>] <path>\n'
@@ -48,15 +51,23 @@ if [ "${1:-}" = api ]; then
     exit 0
   fi
   if [ -n "${FAKE_GH_FILTER_LOG:-}" ]; then
-    [ "${2:-}" = GET ] || exit 2
-    path=$3
-    shift 3
+    shift
+    case "$1" in
+      GET|-X=GET) shift ;;
+      -X) [ "$2" = GET ] || exit 2; shift 2 ;;
+      *) exit 2 ;;
+    esac
+    path=$1
+    shift
     selector=''
     filter=''
+    input=''
     while [ "$#" -gt 0 ]; do
       case "$1" in
         --full) ;;
         --jq) filter=$2; shift ;;
+        --input) input=$2; shift ;;
+        --input=-) input=- ;;
         --repo|-R) selector=$2; shift ;;
         --repo=*|-R=*) selector=${1#*=} ;;
         *) exit 2 ;;
@@ -64,6 +75,9 @@ if [ "${1:-}" = api ]; then
       shift
     done
     gh_args=(api "$path" --method GET --jq "$filter")
+    if [ "$input" = - ]; then
+      gh_args+=(--input -)
+    fi
     if [ -n "$selector" ]; then
       if [ "${FAKE_GH_MODERN:-}" = 1 ]; then
         export GH_REPO=$selector
@@ -71,7 +85,7 @@ if [ "${1:-}" = api ]; then
         gh_args+=(--repo "$selector")
       fi
     fi
-    exec "$FM_REAL_GH" "${gh_args[@]}"
+    exec "${GH_BIN:-$FM_REAL_GH}" "${gh_args[@]}"
   fi
   if [ "${FAKE_GH_MODERN:-}" = 1 ] && [ "${2:-}" != /user ]; then
     printf 'wrapper API: %s\n' "$*"
@@ -105,9 +119,6 @@ if [ "${1:-}" = api ]; then
   fi
   if [ -n "${FAKE_GH_ORIGIN_AFTER_CHECK:-}" ]; then
     git remote set-url origin "$FAKE_GH_ORIGIN_AFTER_CHECK" || exit 1
-  fi
-  if [ -n "${FAKE_GH_DEFAULT_AFTER_CHECK:-}" ]; then
-    git config remote."$FAKE_GH_DEFAULT_AFTER_CHECK".gh-resolved base || exit 1
   fi
   if [[ "${4:-}" = '{login: .login}'* ]]; then
     account=${FAKE_GH_ACCOUNT:-captain}
@@ -166,6 +177,18 @@ if [ "$*" = browse ] || [ "$*" = 'repo set-default --view' ]; then
   done
   if [ "$*" = browse ]; then
     printf 'https://%s\n' "${default:-$preferred}"
+    if [ -n "${GH_HOST:-}" ]; then
+      if [ -n "${FAKE_GH_DEFAULT_AFTER_PIN:-}" ]; then
+        git config remote."$FAKE_GH_DEFAULT_AFTER_PIN".gh-resolved base || exit 1
+      fi
+      if [ -n "${FAKE_GH_SWITCH_ACCOUNT:-}" ]; then
+        if [ -f "$FAKE_GH_SWITCH_ACCOUNT.pinned" ]; then
+          touch "$FAKE_GH_SWITCH_ACCOUNT"
+        else
+          touch "$FAKE_GH_SWITCH_ACCOUNT.pinned"
+        fi
+      fi
+    fi
   elif [ -n "$default" ]; then
     printf '%s\n' "${default#*/}"
   fi
@@ -446,6 +469,7 @@ EOF
   done
 
   git -C "$repo" config remote.fork.gh-resolved base || fail "could not configure the approved PR default"
+  local switch_marker="$home/pr-recheck-account"
   for shim in "$GH_SHIM" "$GH_AXI_SHIM"; do
     out=$(cd "$repo" && FM_HOME="$home" GH_AXI_LOG="$log" \
       FM_DELIVERY_GUARD_ROOT="$ROOT" FM_REAL_GH_AXI="$fakebin/gh-axi" PATH="$fakebin:$PATH" \
@@ -454,13 +478,20 @@ EOF
     assert_contains "$out" 'repository=github.com/captain/widgets account=captain' "the guard ignored the configured default"
     assert_contains "$(cat "$log")" 'pr comment 1 --body safe' "the shim changed the implicit PR invocation"
     : > "$log"
-    out=$(cd "$repo" && FM_HOME="$home" GH_AXI_LOG="$log" FAKE_GH_DEFAULT_AFTER_CHECK=upstream \
+    out=$(cd "$repo" && FM_HOME="$home" GH_AXI_LOG="$log" FAKE_GH_DEFAULT_AFTER_PIN=upstream \
       FM_DELIVERY_GUARD_ROOT="$ROOT" FM_REAL_GH_AXI="$fakebin/gh-axi" PATH="$fakebin:$PATH" \
-      "$shim" pr comment 1 --body safe 2>&1); rc=$?
+      env -u GH_HOST -u GH_REPO "$shim" pr comment 1 --body safe 2>&1); rc=$?
     expect_code 1 "$rc" "a default repository change during authorization must refuse the write: $out"
     assert_contains "$out" 'repository changed during authorization' "the guard missed a concurrent default change"
     [ ! -s "$log" ] || fail "the default change sent a PR mutation to the delegate"
     git -C "$repo" config --unset remote.upstream.gh-resolved || fail "could not restore the fixture default"
+    rm -f "$switch_marker" "$switch_marker.pinned"
+    out=$(cd "$repo" && FM_HOME="$home" GH_AXI_LOG="$log" FAKE_GH_SWITCH_ACCOUNT="$switch_marker" \
+      FM_DELIVERY_GUARD_ROOT="$ROOT" FM_REAL_GH_AXI="$fakebin/gh-axi" PATH="$fakebin:$PATH" \
+      env -u GH_HOST -u GH_REPO "$shim" pr comment 1 --body safe 2>&1); rc=$?
+    expect_code 1 "$rc" "an account change during implicit PR repository verification must refuse the write: $out"
+    assert_contains "$out" 'account intruder is not captain-approved' "the account check preceded the implicit repository recheck"
+    [ ! -s "$log" ] || fail "an unapproved account reached the delegate"
   done
 
   out=$(cd "$repo" && FM_HOME="$home" GH_AXI_LOG="$log" \
@@ -533,7 +564,7 @@ PY_PTY
   for shim in "$GH_SHIM" "$GH_AXI_SHIM"; do
     out=$(cd "$repo" && FM_HOME="$home" GH_AXI_LOG="$log" \
       FM_DELIVERY_GUARD_ROOT="$ROOT" FM_REAL_GH_AXI="$fakebin/gh-axi" PATH="$fakebin:$PATH" \
-      "$shim" pr create --title safe --body safe 2>&1); rc=$?
+      "$shim" pr create --head topic --title safe --body safe 2>&1); rc=$?
     [ "$rc" -ne 0 ] || fail "pinning must preserve the original unapproved Enterprise default: $out"
     assert_contains "$out" 'pull-request would write to enterprise.example/upstream/widgets' "the pin filtered out the configured default"
     [ ! -s "$log" ] || fail "the unapproved Enterprise default reached the delegate"
@@ -559,6 +590,9 @@ EOF
   mkdir -p "$GH_CONFIG_DIR"
   cat > "$fakebin/gh" <<'SH'
 #!/usr/bin/env bash
+if [ -n "${FAKE_GH_PROFILE_LOG:-}" ]; then
+  printf 'gh %s\n' "$1" >> "$FAKE_GH_PROFILE_LOG"
+fi
 host=${GH_HOST:-$(sed -n 's/^"\([a-z.]*\)":.*$/\1/p' "$GH_CONFIG_DIR/hosts.yml")}
 case "$host" in *$'\n'*) host=github.com ;; esac
 if [ "${1:-}:${2:-}:${3:-}" = auth:token:--user ]; then
@@ -603,6 +637,9 @@ if [ -n "${FAKE_GH_FILTER_LOG:-}" ] && [ "${1:-}" = api ]; then
   if [ "${7:-}" = --repo ]; then
     printf 'unknown flag: --repo\n' >&2
     exit 1
+  fi
+  if [ "${7:-}" = --input ]; then
+    [ "${8:-}" = - ] && [ "$(cat)" = 'filtered read input' ] || exit 2
   fi
   case "$2:${GH_REPO:-}" in
     '/repos/{owner}/{repo}/issues:captain/widgets')
@@ -665,6 +702,35 @@ if [ -n "${FAKE_GH_READ_PAYLOAD:-}" ]; then
 fi
 SH
   PATH="$fixture_path" "$GUARD" arm widgets "$repo" >/dev/null || fail "could not arm the host fixture"
+
+  local profile_log="$home/profile-delegates" override="$fakebin/profile-gh"
+  cat > "$override" <<'SH'
+#!/usr/bin/env bash
+printf 'override %s\n' "$1" >> "$FAKE_GH_PROFILE_LOG"
+printf 'override read result\n'
+SH
+  chmod +x "$override"
+  for shim in "$GH_SHIM" "$GH_AXI_SHIM"; do
+    out=$(PATH="$fixture_path" GH_BIN="$override" FAKE_GH_PROFILE_LOG="$profile_log" \
+      "$shim" pr comment 7 --body safe 2>&1); rc=$?
+    expect_code 1 "$rc" "a guarded PR write must refuse a separate CLI profile: $out"
+    assert_contains "$out" 'with GH_BIN set' "the PR write did not reject the profile override"
+    out=$(printf '{}\n' | PATH="$fixture_path" GH_BIN="$override" FAKE_GH_PROFILE_LOG="$profile_log" \
+      "$shim" api -XPOST /repos/captain/widgets/pulls --input - 2>&1); rc=$?
+    expect_code 1 "$rc" "a guarded REST write must refuse a separate CLI profile: $out"
+    assert_contains "$out" 'with GH_BIN set' "the REST write did not reject the profile override"
+  done
+  out=$(PATH="$fixture_path" GH_BIN="$override" FAKE_GH_PROFILE_LOG="$profile_log" env -u GH_REPO \
+    "$GH_AXI_SHIM" api POST /repos/captain/widgets/pulls 2>&1); rc=$?
+  expect_code 1 "$rc" "a wrapper-delegated write must refuse a separate CLI profile: $out"
+  assert_contains "$out" 'with GH_BIN set' "the wrapper write did not reject the profile override"
+  [ ! -e "$profile_log" ] || fail "a write with GH_BIN set reached a probe or delegate"
+  out=$(PATH="$fixture_path" GH_BIN="$override" FAKE_GH_PROFILE_LOG="$profile_log" \
+    FAKE_GH_FILTER_LOG="$home/profile-read" env -u GH_REPO "$GH_AXI_SHIM" api GET \
+    /repos/captain/widgets/issues --jq '.[].body' 2>&1); rc=$?
+  expect_code 0 "$rc" "a wrapper read should retain its profile override: $out"
+  [ "$out" = 'override read result' ] || fail "the wrapper read lost its CLI profile"
+  [ ! -e "$GH_ACCOUNT_LOG" ] || fail "the wrapper read reached write authorization"
 
   local stream_alias="$home/stream-alias" real_cat
   real_cat=$(command -v cat)
@@ -892,6 +958,16 @@ SH
   expect_code 0 "$rc" "current wrapper piped input should remain a read: $out"
   assert_contains "$out" 'wrapper API: api /repos/upstream/widgets --input=- --full --jq .name' "the methodless read changed delegates or arguments"
   assert_contains "$out" 'current wrapper read body' "the wrapper read lost its stdin"
+  for method in '-X GET' '-X=GET'; do
+    read -r -a method_args <<< "$method"
+    : > "$filter_log"
+    out=$(printf '%s\n' 'filtered read input' | PATH="$fixture_path" FAKE_GH_MODERN=1 \
+      FAKE_GH_FILTER_LOG="$filter_log" env -u GH_REPO "$GH_AXI_SHIM" api "${method_args[@]}" \
+      /repos/upstream/widgets/issues --input - --jq '.[].body' --full 2>&1); rc=$?
+    expect_code 0 "$rc" "the current wrapper should retain piped reads with $method: $out"
+    [ "$out" = 'upstream issue body' ] || fail "the wrapper did not return the filtered result with $method: $out"
+    [ "$(cat "$filter_log")" = 'GET /repos/upstream/widgets/issues' ] || fail "the wrapper did not send one native GET with $method"
+  done
   local -a read_selector_args
   for selector in '--repo captain/widgets' '--repo=captain/widgets' '-R captain/widgets' '-R=captain/widgets'; do
     read -r -a read_selector_args <<< "$selector"

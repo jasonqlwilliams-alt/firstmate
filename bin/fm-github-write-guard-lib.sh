@@ -151,6 +151,14 @@ fm_github_guard_real_gh() {
     [ ! "$FM_REAL_GH" -ef "$FM_DELIVERY_GUARD_ROOT/bin/fm-delivery-shims/gh" ]
 }
 
+fm_github_guard_check_profile() {
+  if [ -n "${GH_BIN:-}" ]; then
+    printf 'REFUSED: %s cannot verify the GitHub CLI profile for a guarded write with GH_BIN set.\n' \
+      "$FM_GITHUB_GUARD_TOOL" >&2
+    return 1
+  fi
+}
+
 fm_github_guard_browse_target() {
   fm_github_guard_real_gh || return 1
   local url
@@ -442,20 +450,19 @@ fm_github_guard_parse_api() {  # <arguments after api>
   done
 
   [ "$method_set" = 0 ] || [ -z "$positional_method" ] || return 1
+  method=$(printf '%s' "${method:-$positional_method}" | fm_github_guard_upper)
   if [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ] && [ "$FM_GITHUB_API_INPUT" = - ] &&
     [ "$FM_GITHUB_API_CALLER_REPO" = 0 ] &&
+    { [ -z "${GH_BIN:-}" ] || [[ "$method" = GET || "$method" = HEAD || "$method" = OPTIONS ]]; } &&
     help=$(unset GH_REPO; "$FM_REAL_GH_AXI" api --help </dev/null 2>/dev/null) &&
     [[ "$help" != *--input* ]]; then
     FM_GITHUB_API_LEGACY_PIPE=1
   fi
-  if [ "$method_set" = 0 ]; then
-    method=$positional_method
-    if [ -z "$method" ] && { [ "$FM_GITHUB_API_LEGACY_PIPE" = 1 ] ||
-      { [ "$FM_GITHUB_GUARD_TOOL" = gh ] && { [ -n "$FM_GITHUB_API_INPUT" ] || [ "$native_fields" = 1 ]; }; }; }; then
-      method=POST
-    fi
+  if [ "$method_set" = 0 ] && [ -z "$method" ] && { [ "$FM_GITHUB_API_LEGACY_PIPE" = 1 ] ||
+    { [ "$FM_GITHUB_GUARD_TOOL" = gh ] && { [ -n "$FM_GITHUB_API_INPUT" ] || [ "$native_fields" = 1 ]; }; }; }; then
+    method=POST
   fi
-  case "$(printf '%s' "$method" | fm_github_guard_upper)" in
+  case "$method" in
     ''|GET|HEAD|OPTIONS) ;;
     *) [ "$FM_GITHUB_API_CALLER_REPO" = 0 ] || return 1; FM_GITHUB_API_WRITE=1 ;;
   esac
@@ -686,6 +693,7 @@ fm_github_guard_check() {  # <argv...>
     return 1
   }
   if fm_github_guard_pr_mutation "$@"; then
+    fm_github_guard_check_profile || return $?
     if ! fm_github_guard_pr_options "${FM_GITHUB_PR_ARGS[@]}"; then
       printf 'REFUSED: %s could not resolve the pull-request selectors before writing.\n' "$FM_GITHUB_GUARD_TOOL" >&2
       return 1
@@ -713,7 +721,6 @@ fm_github_guard_check() {  # <argv...>
       fm_github_guard_check_transport || return $?
       fm_github_guard_bind_pr_update "$target" || return $?
     fi
-    fm_github_guard_check_write_target "$repo" "$target" || return $?
     if [ -z "$selector" ]; then
       if [ "$(fm_github_guard_pr_target '' "$require_default")" != "$target" ]; then
         printf 'REFUSED: %s pull-request repository changed during authorization.\n' "$FM_GITHUB_GUARD_TOOL" >&2
@@ -727,7 +734,8 @@ fm_github_guard_check() {  # <argv...>
         export GH_REPO=$FM_GITHUB_PR_REPO
       fi
     fi
-    return 0
+    fm_github_guard_check_write_target "$repo" "$target"
+    return $?
   elif [ "$?" = 2 ]; then
     printf 'REFUSED: %s could not resolve the pull-request command before writing.\n' "$FM_GITHUB_GUARD_TOOL" >&2
     return 1
@@ -755,11 +763,14 @@ fm_github_guard_check() {  # <argv...>
         { fm_github_guard_api_repo_placeholders "${path%%/*}" ||
           fm_github_guard_api_branch_placeholder "${path%%/*}"; } || return 0
     fi
+    if [ "$FM_GITHUB_API_WRITE" = 1 ]; then
+      fm_github_guard_check_profile || return $?
+    fi
     if [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ] &&
       { [ "$FM_GITHUB_API_LEGACY_PIPE" = 1 ] ||
-        { [ "$FM_GITHUB_API_INPUT" = - ] && [ "$FM_GITHUB_API_NATIVE" = 1 ] && [ "$FM_GITHUB_API_CALLER_REPO" = 0 ]; } ||
         { [ "$FM_GITHUB_API_WRITE" = 1 ] &&
-          { [ -n "${GH_REPO:-}" ] || { [ "$FM_GITHUB_API_NATIVE" = 1 ] && [ -z "$FM_GITHUB_API_INPUT" ]; }; }; }; }; then
+          { [ -n "${GH_REPO:-}" ] ||
+            { [ "$FM_GITHUB_API_NATIVE" = 1 ] && [[ "$FM_GITHUB_API_INPUT" = - || -z "$FM_GITHUB_API_INPUT" ]]; }; }; }; }; then
       native_api=1
     fi
     if [ "$FM_GITHUB_API_WRITE" = 1 ]; then
