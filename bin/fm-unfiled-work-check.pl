@@ -163,7 +163,7 @@ sub effective_archive {
 
 sub markdown_rows {
     my ($text, $archive) = @_;
-    my (@rows, $in_row, $fence, $fence_in_body);
+    my (@rows, $in_row, $fence, $fence_in_body, $fence_quote_depth);
     my $section = '';
     my $date = qr/\d{4}-\d{2}-\d{2}/;
     my $dependency = qr/blocked-by:[ \t]+$task_id/;
@@ -176,17 +176,22 @@ sub markdown_rows {
     /x;
     for my $line (split /\r?\n/, $text) {
         my $body_line = $in_row && $line =~ /\A  (.*)\z/ ? $1 : undef;
-        if (defined($fence) && $fence_in_body && !defined($body_line) && $line =~ /\S/) {
+        my $block_line = $body_line // $line;
+        my $quote_depth = 0;
+        $quote_depth++ while $block_line =~ s/\A {0,3}>[ \t]?//;
+        if (defined($fence) && ($quote_depth < $fence_quote_depth
+                || ($fence_in_body && !defined($body_line) && $line =~ /\S/))) {
             undef $fence;
         }
-        my $block_line = $body_line // $line;
         if (defined $fence) {
-            undef $fence if $block_line =~ /\A {0,3}(`{3,}+|~{3,}+)[ \t]*\z/ && index($1, $fence) == 0;
+            undef $fence if $quote_depth == $fence_quote_depth
+                && $block_line =~ /\A {0,3}(`{3,}+|~{3,}+)[ \t]*\z/ && index($1, $fence) == 0;
             next;
         }
         if ($block_line =~ /\A {0,3}(?:(`{3,}+)[^`]*|(~{3,}+).*)\z/) {
             $fence = $1 // $2;
             $fence_in_body = defined $body_line;
+            $fence_quote_depth = $quote_depth;
             $in_row = 0 unless $fence_in_body;
             next;
         }

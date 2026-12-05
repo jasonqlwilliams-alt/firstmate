@@ -448,7 +448,8 @@ test_fenced_examples_leave_alerts_enabled() {
   mkdir "$data/backlog-example" "$data/default-example" "$data/configured-example" \
     "$data/queued-after-fence" "$data/archived-after-fence" "$data/configured-filed"
   touch "$data/backlog-path.md" "$data/default-path.md" "$data/configured-path.md" \
-    "$data/body-example.md" "$data/after-body.md"
+    "$data/body-example.md" "$data/after-body.md" "$data/after-default.md" \
+    "$data/backlog-quoted.md" "$data/default-quoted.md" "$data/configured-quoted.md"
   cat >> "$data/backlog.md" <<'MD'
 ## Queued
 ````markdown
@@ -461,8 +462,13 @@ test_fenced_examples_leave_alerts_enabled() {
 - [ ] queued-after-fence - An actual task after a fenced example
 - [ ] body - An actual task with a fenced example in its body
   ~~~markdown
+  > ~~~
   See [the example](data/body-example.md).
   ~~~
+  > > ~~~markdown
+  > > > ~~~
+  > > See [the quoted example](data/backlog-quoted.md).
+  > > ~~~
   See [a filed report](data/after-body.md).
 MD
   cat >> "$data/done-archive.md" <<'MD'
@@ -470,18 +476,25 @@ MD
 - [x] default-example - See data/default-path.md.
  ~~~
 - [x] archived-after-fence - An actual archived task
+  > ```
+  > See data/default-quoted.md.
+  See data/after-default.md.
 MD
   printf '[markdown]\narchive = "data/history.md"\n' > "$dir/home/.tasks.toml"
   cat > "$data/history.md" <<'MD'
 ## Archived 2026-12-01
 - [x] configured-filed - An actual archived task before an unclosed fence
+  >~~~
+  > See `data/configured-quoted.md`.
+  >~~~
 ```
 - [x] configured-example - See `data/configured-path.md`.
 MD
   stop_silently "$dir" "$NOW"
   stop_silently "$dir" "$DUE"
-  assert_alerts "$dir" 7 data/backlog-example data/backlog-path.md data/body-example.md \
-    data/default-example data/default-path.md data/configured-example data/configured-path.md
+  assert_alerts "$dir" 10 data/backlog-example data/backlog-path.md data/body-example.md \
+    data/default-example data/default-path.md data/configured-example data/configured-path.md \
+    data/backlog-quoted.md data/default-quoted.md data/configured-quoted.md
   pass "fenced examples in the backlog and archives cannot file work"
 }
 

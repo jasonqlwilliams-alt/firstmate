@@ -108,6 +108,7 @@ The exclusions are hidden entries, symlinks, registered secondmates and secondma
 A top-level directory in `data/` can trigger an unfiled-work alert even if it holds only a nested configured archive.
 
 The check supports Markdown backlogs and reads the full active backlog and both optional archives, the default Done archive and the archive selected by the project's `.tasks.toml` or the user-level `~/.tasks-axi/config.toml` fallback.
+The check reads TOML escape sequences in a configured archive path literally.
 An unsupported backend, a missing active backlog, or an unresolved or unreadable Markdown source skips the scan and attempts to log one diagnostic for that Stop.
 
 The 30-minute grace period starts when the first eligible Stop confirms and records that an entry is unfiled.
