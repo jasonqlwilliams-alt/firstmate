@@ -888,7 +888,7 @@ SH
   expect_code 0 "$rc" "an approved lock with a reason should delegate: $out"
   assert_contains "$out" 'arg=https://github.com/captain/widgets/pull/7' "the authorized lock URL was not forwarded"
 
-  for method in -XPOST -X=POST '-X POST' -iXPOST -iX=POST '-iX POST'; do
+  for method in -XPOST -X=POST '-X POST'; do
     read -r -a method_args <<< "$method"
     out=$(PATH="$fixture_path" GH_HOST=github.com "$GH_AXI_SHIM" api "${method_args[@]}" '/repos/{owner}/{repo}/pulls' \
       --field 'title={owner}/{repo}' 2>&1); rc=$?
@@ -899,6 +899,25 @@ SH
     assert_contains "$out" 'arg=title=captain/widgets' "raw REST did not bind the native field"
     case "$out" in *'arg=--repo'*) fail "raw REST unexpectedly injected a repository flag" ;; esac
   done
+
+  for method in -iXPOST -iX=POST '-iX POST'; do
+    read -r -a method_args <<< "$method"
+    out=$(PATH="$fixture_path" GH_HOST=github.com "$GH_AXI_SHIM" api "${method_args[@]}" \
+      /repos/captain/widgets/pulls 2>&1); rc=$?
+    expect_code 1 "$rc" "the wrapper must refuse the native bundle $method: $out"
+    assert_contains "$out" 'could not resolve the GitHub API request' "the bundle reached wrapper fallback"
+    assert_not_contains "$out" 'delegated to' "the wrapper forwarded the native bundle"
+    out=$(PATH="$fixture_path" GH_HOST=github.com "$GH_SHIM" api "${method_args[@]}" \
+      /repos/captain/widgets/pulls 2>&1); rc=$?
+    expect_code 0 "$rc" "native gh should retain the bundle $method: $out"
+    assert_contains "$out" 'repository=github.com/captain/widgets account=captain' "the native bundle skipped write authorization"
+    assert_contains "$out" "arg=${method_args[0]}" "the native delegate lost the grouped flag"
+  done
+  out=$(printf '%s\n' 'read input' | PATH="$fixture_path" env -u GH_REPO "$GH_AXI_SHIM" api -iXGET \
+    /repos/upstream/widgets/issues --input - 2>&1); rc=$?
+  expect_code 1 "$rc" "the legacy stdin fallback must refuse bundled methods: $out"
+  assert_contains "$out" 'could not resolve the GitHub API request' "the bundle reached the stdin fallback"
+  assert_not_contains "$out" 'delegated to' "the wrapper forwarded the native read bundle"
 
   for endpoint in '/repos/:owner/:repo/pulls' '/repos/{owner}/:repo/pulls'; do
     out=$(PATH="$fixture_path" GH_HOST=github.com "$GH_AXI_SHIM" api -XPOST "$endpoint" 2>&1); rc=$?
@@ -973,7 +992,7 @@ SH
     for endpoint in 'https://api.github.com/repos/captain/widgets/pulls' \
       'https://enterprise.example/api/v3/repos/upstream/widgets/pulls' 'https://api.github.com/user' \
       'https://api.github.com/graphql/' 'https://enterprise.example/api/graphql'; do
-      out=$(PATH="$fixture_path" GH_HOST=github.com "$shim" api -iX POST "$endpoint" 2>&1); rc=$?
+      out=$(PATH="$fixture_path" GH_HOST=github.com "$shim" api -X POST "$endpoint" 2>&1); rc=$?
       [ "$rc" -ne 0 ] || fail "the unprovable repository request should be refused: $out"
       assert_contains "$out" 'could not resolve the GitHub API repository' "write bypassed repository authorization"
       assert_not_contains "$out" 'delegated to' "the unprovable write reached native gh"

@@ -383,7 +383,11 @@ fm_github_guard_parse_api() {  # <arguments after api>
             [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ] && [ "$short" = "${arg#-}" ] || return 1
             flag=-R; suffix=${short:1}
             ;;
-          [XfFHpqt]*) flag=-${short:0:1}; suffix=${short:1} ;;
+          X*)
+            [ "$FM_GITHUB_GUARD_TOOL" = gh ] || [ "$short" = "${arg#-}" ] || return 1
+            flag=-X; suffix=${short:1}
+            ;;
+          [fFHpqt]*) flag=-${short:0:1}; suffix=${short:1} ;;
           *) return 1 ;;
         esac
         ;;

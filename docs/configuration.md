@@ -237,7 +237,8 @@ Either setting can change after its own last check, including while the other ch
 Relative account-scoped REST writes such as `/user/keys` and `/user/repos` are outside the repository-delivery guard.
 Relative account-scoped REST calls use the selected CLI's own input support.
 Pull-request branch updates require the head repository to match the approved repository.
-Native `gh` updates use the verified pull-request URL, and `gh-axi` updates require a pull-request number and use the verified repository.
+Native `gh` updates use the verified pull-request URL.
+Guarded `gh-axi pr update-branch` uses the verified repository and requires a pull-request number in decimal without leading zeroes.
 The shims refuse REST writes when pinning the host would change how GitHub CLI expands repository placeholders.
 A `gh-axi` write using native fallback can be refused when it combines an explicit host with an implicit repository placeholder context.
 Guarded REST writes bind the expanded endpoint and typed field values before authorization and preserve `GH_REPO`.
