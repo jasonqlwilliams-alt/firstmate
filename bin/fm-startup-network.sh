@@ -29,7 +29,7 @@
 #     worker, truncated digest, crashed session) loses no finding: the next run
 #     re-derives the same inactive terminal child, dead secondmate, stuck clone,
 #     or undelivered handoff. There is no once-only signal to miss.
-#   - Results are durable and always surface. Network sweep output lands in
+#   - Finished results are durable. Network sweep output lands in
 #     state/.startup-network.report and reaches the agent either inline in the
 #     digest or, when it finishes too late for the digest to inline it, as a
 #     `check: startup-network` wake. Inactive-scan findings land directly in the
@@ -42,13 +42,13 @@
 #     acknowledgement written after harvest prints the finished result
 #     suppresses the wake, so a claimant that exits first cannot lose the
 #     result. While the worker is still running the digest states by name what
-#     is not yet confirmed.
+#     is not yet confirmed. For held cleanup diagnostics, see the launch-bound
+#     session ownership section of docs/configuration.md.
 #   - The worker takes the acquisition claim a successor needs to publish its
 #     owner record, then rechecks the captured owner under that claim before
 #     running the sweep. On a launch-bound home it passes the generation and
 #     claim holder proof to bootstrap and the inactive-outcome scan, and it
-#     enforces the sweep deadline itself, so the claim outlives every sweep
-#     descendant the deadline stops.
+#     owns the sweep deadline and holds the claim through deadline cleanup.
 #
 # Usage: fm-startup-network.sh start --locked <0|1> --harvest-pid <pid>
 #          Launch the detached worker and return immediately. Single-flight: a
@@ -70,13 +70,12 @@
 #          Print the digest's NETWORK CHECKS section and release the inline-print
 #          claim. Called by bin/fm-session-start.sh, not by hand.
 #        fm-startup-network.sh report
-#          Print the current state and report without changing anything, then the
-#          last run's per-step elapsed times. This is the ONLY command that prints
-#          those timings: `harvest` composes the session-start digest, and adding
-#          diagnostic detail there would make every startup pay for a question
-#          only a slow run raises.
+#          Print the current state and report without changing anything.
+#          While a cleanup diagnostic is present, print it in place of the
+#          normal report. Only `report` prints per-step elapsed times.
 #        fm-startup-network.sh wait [<seconds>]
 #          Block until the report is published, up to <seconds> (default 120).
+#          Print a held cleanup diagnostic and exit 1 if one appears.
 #          For operators and tests. Session start does not call wait.
 #        fm-startup-network.sh ready <lock-pid>
 #          Read-only: exit 0 only for a successfully published locked generation
@@ -119,8 +118,8 @@
 #
 # Reconciliation and network sweeps share FM_STARTUP_NETWORK_TIMEOUT (default
 # 120s). Home-summary publication has its own FM_HOME_SUMMARY_TIMEOUT bound.
-# Hitting the bound is reported as an actionable NETWORK_CHECKS: line, never as
-# silence. bin/fm-timeout-lib.sh remains the single owner of bounded execution.
+# A finished timeout is reported as an actionable NETWORK_CHECKS: line.
+# bin/fm-timeout-lib.sh remains the single owner of bounded execution.
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -492,9 +491,8 @@ lock_unchanged() {  # <lock-pid> <owner-generation>
     && [ "$(cat "$STATE/.lock" 2>/dev/null)" = "$expected" ]
 }
 
-# The claim holder bounds the sweep itself, so no deadline can end the holder
-# while a sweep descendant still runs. A startup-only sweep is reaped when it
-# ends; a continuing sweep is reaped on timeout or interruption.
+# The claim holder controls the deadline and keeps the acquisition claim
+# until required cleanup within the sweep's process session is proven.
 run_sweeps() {  # <lock-pid> <owner-generation> <sweep-budget>
   local lock_pid=$1 lock_generation=$2 budget=$3 claim="$STATE/.lock.acquire"
   local deadline=$3 reap_mode=() began=$SECONDS

@@ -198,8 +198,7 @@ fm_run_startup_interruptible() {
 # Run the command as its own process session and, when it exits, reap every
 # process group left in that session, including groups that nested bounds
 # created. With --deadline-only, a command that exits normally without timing
-# out leaves its session alone. A caller holding a mutex across this call
-# therefore outlives every timed-out descendant.
+# out leaves its session alone.
 fm_run_startup_deadline() {  # [--deadline-only] --network-budget <seconds> <seconds> <command...>
   local scope=startup scanner python= network_budget
   if [ "${1:-}" = --deadline-only ]; then

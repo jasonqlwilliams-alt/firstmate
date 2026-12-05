@@ -142,7 +142,7 @@ Ordinary dead-direct-report recovery is owned by `stuck-crewmate-recovery`, whil
 
 The gitignored per-home file `config/session-lock-owner` enables launch-bound ownership when it contains `launch-v1`.
 Leave it absent in every primary and secondmate home until that home is deliberately enabled as described below.
-Unbound recovery holds the acquisition claim through its mutations, and a launch waits for that claim.
+When no session owner is live, unbound recovery holds the acquisition claim through its recovery command, and a launch waits for that claim.
 An unbound watcher start holds the claim until startup recovery and the first beacon are complete, or until failed-start cleanup finishes.
 A watcher checks for a change of owner before its next poll or push event, and a replacement session rejects a watcher started under a different owner.
 If an unbound watcher passes the owner check before a replacement session publishes, an in-flight action such as a pane doorbell, a push-handling write, or shutdown recovery publication can still complete, and the watcher exits at its next cycle if it is still running.
@@ -150,18 +150,18 @@ On restart the claim also covers the bounded wait for the predecessor's shutdown
 If the predecessor or an initializing watcher exceeds its shutdown window, the arm refuses the restart or stop and reports its PID and process state for manual shutdown.
 The acquisition claim stays held until the watcher has exited or its process identity has changed.
 If an unrelated process reuses the PID in a pre-enablement watcher record that lacks a start token, restart can keep the acquisition claim held and report that PID as an unproven watcher shutdown.
-After a rejected watcher handoff, the ordinary replacement watcher starts only after pending prompt delivery settles, so a stalled prompt can leave supervision down until the next session event.
-A shortened adapter readiness timeout can retire a watcher arm while it waits for a long startup sweep to release the acquisition claim, leaving the session unwatched until its next arm attempt.
+See [watcher continuity](watcher-continuity.md#actionable-wake-ordering) for the handling handoff and retry behavior.
 If removing the acquisition claim fails, a watcher arm can report ready while it still holds the claim, leaving a later sweep or launch waiting until the arm exits.
-Git commands in a claimed network sweep run their automatic maintenance in the foreground.
-A continuing network sweep reaps its process session after a clone-refresh timeout, an inner network timeout, or the outer sweep deadline before it releases its claim.
-If process scans fail or still find live sweep processes when the cleanup window expires, the sweep stops retrying and keeps the acquisition claim held. Check `bin/fm-startup-network.sh report` for this state and its host restart instructions. This state does not produce a wake.
+Local Git fetches and fast-forwards in a claimed network sweep run their automatic maintenance in the foreground.
+A continuing network sweep holds its claim through cleanup of the local clone-refresh group on a clone timeout or of the whole local sweep process session on a network or whole-sweep timeout.
+If the final scan cannot prove that whole-sweep cleanup succeeded, the sweep stops retrying and keeps the acquisition claim held.
+Check `bin/fm-startup-network.sh report` for the cleanup diagnostic and its host restart instructions, as a sweep held in cleanup produces no wake.
 A process group first discovered after the cleanup window keeps the claim held until manual recovery if the final scan still finds it running.
 When the whole-sweep deadline fires while a clone refresh is stopped, cleanup can kill the refresh without resuming it for rollback, leaving a Git lock that the next refresh may need to recover.
 A clone-refresh timeout leaves a diagnostic in the report and allows the stage to report completion if the other checks finish.
 A slow cleanup scan after clone refresh can push the startup network stage past its deadline and leave it reported as incomplete, with the acquisition claim held until cleanup proves the clone group has stopped.
-Only descendants of the claim-holding worker can use that worker's identity.
-Terminal servers started during continuing-sweep recovery run in their own process sessions and survive sweep cleanup.
+The verifier checks the current session generation and live claim holder, and accepts only that worker and its current descendants.
+The [Herdr server launch](herdr-backend.md#current-transport-behavior) covers server lifetime during continuing-sweep recovery.
 A remote secondmate's in-flight fetch or fast-forward can finish after the local sweep deadline releases the claim.
 The remote worker checks for cancellation on its next poll and stops the job if it is still running.
 The tmux worker-container launch clears the launch binding before starting a tmux server or opening a worker window.
@@ -1506,6 +1506,7 @@ FM_ARM_CONFIRM_TIMEOUT=10   # seconds fm-watch-arm waits to confirm a fresh watc
 FM_ARM_ATTACH_POLL=0.5  # seconds between checks while fm-watch-arm is attached to an existing healthy watcher cycle
 # The readiness timeout defaults to 12,000 ms, or 35,000 ms on Windows, in homes without launch-bound ownership.
 # In launch-bound homes, it defaults to 202,000 ms, or 225,000 ms on Windows.
+# The extra time on Windows lets a slow Git Bash/MSYS watcher finish confirmation before the adapter retires its arm.
 # Copying the shorter legacy values into a launch-bound home's environment overrides the longer defaults and can retire an arm while it waits for a startup sweep.
 # FM_OPENCODE_ARM_READY_TIMEOUT_MS=   # OpenCode waits for an arm attempt to report started, healthy, wake, or failure.
 # FM_PI_ARM_READY_TIMEOUT_MS=         # Pi waits for a successor arm to report started or attached.
