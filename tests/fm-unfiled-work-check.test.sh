@@ -179,7 +179,8 @@ test_markdown_sources_and_exclusions() {
   done
   for name in captain captain-shared learnings memory-archive note-archive projects system-state charter \
     status-report-2026-12-04 standalone file-id helm-mate bold-reference italic_reference \
-    unicode-prefix unicode-punctuation unicode-configured adjacent-bold vendor-literal vendor-configured; do
+    unicode-prefix unicode-punctuation unicode-configured adjacent-bold vendor-literal vendor-configured \
+    vendor-single; do
     printf 'content\n' > "$data/$name.md"
   done
   ln -s "$data/indented" "$data/symlink"
@@ -211,7 +212,7 @@ test_markdown_sources_and_exclusions() {
 - [ ] unicode-boundary - compare 旧data/unicode-prefix.md with the actual file —data/unicode-punctuation.md.
 - [ ] emphasized-references - see **data/bold-reference.md** and **data/literal\*/report.md**
   参照**data/adjacent-bold.md**。
-  A vendor path is literal: `vendor/**data/vendor-literal.md**`.
+  A vendor path is literal: `vendor/foo**data/vendor-literal.md**`.
   Supporting record _data/italic_reference.md_ and unpaired marker data/unmatched-emphasis__.
 ## In flight
 - **_flying** - in flight
@@ -221,14 +222,15 @@ MD
     '- [x] _archived - archived work' \
     '- [x] archived-annotation - past work blocked-by: rollout - see data/archive-edge/report.md' \
     '  An unrelated path is 旧data/unicode-archive-dir/report.md.' \
-    '  Also see vendor/*data/emphasis-dir/report.md*.' \
+    '  Also see vendor/*data/emphasis-dir/report.md* and "vendor/foo*data/emphasis-dir/report.md*".' \
     '## Notes' '- [x] archived-example - example' \
     >> "$data/done-archive.md"
   printf '[ markdown ]\narchive = ""\narchive = "data/Done #1.md " # historical rows\n' > "$dir/home/.tasks.toml"
   printf '%s\n' '## Archived 2026-12-01' '*  [X]  cfg-archive  -  filed earlier' \
     '  Archive body references to data/custom-body and __data/emphasized-configured/archive.txt__' \
     '  An unrelated path is édata/unicode-configured.md. 参照***data/adjacent-configured/report.md***。' \
-    '  The separate vendor path is vendor/***data/vendor-configured.md***.' '## Notes' \
+    '  The separate vendor path is <vendor/foo***data/vendor-configured.md***>.' \
+    "  A single-quoted vendor path is 'vendor/foo**data/vendor-single.md**'." '## Notes' \
     '- [x] configured-example - example' > "$data/Done #1.md "
   cat > "$dir/home/prunable.md" <<'MD'
 ## In flight
@@ -245,12 +247,12 @@ MD
   ) || fail "tasks-axi must produce both archive row types"
   stop_silently "$dir" "$NOW"
   stop_silently "$dir" "$DUE"
-  assert_alerts "$dir" 26 data/indented data/invalid data/suffix data/prefix \
+  assert_alerts "$dir" 27 data/indented data/invalid data/suffix data/prefix \
     data/preamble-example.md data/review.md data/review data/notes-example \
     data/done-open data/done-checklist data/archived-example data/configured-example data/held-only data/archive-edge \
     data/active-hold-first data/active-hold-last data/active-edge-first data/active-edge-last data/underscore-edge \
     data/unmatched-emphasis data/unicode-prefix.md data/unicode-archive-dir data/unicode-configured.md \
-    data/vendor-literal.md data/emphasis-dir data/vendor-configured.md
+    data/vendor-literal.md data/emphasis-dir data/vendor-configured.md data/vendor-single.md
   pass "Markdown lookup respects the row grammar in the active backlog and both archives"
 }
 
@@ -339,6 +341,34 @@ MD
       'data/R\u00e9sum\u00e9.md' data/archive-filed
     pass "case-sensitive paths and IDs retain their distinct spellings"
   fi
+}
+
+test_configured_home_alias_resolves_filing_evidence() {
+  local dir data configured_home
+  dir=$(make_case configured-home-alias)
+  data="$dir/home/data"
+  configured_home="$dir/packet-link"
+  ln -s home "$configured_home"
+  mkdir "$data/archive-filed" "$data/symlink-target" "$dir/.tasks-axi"
+  ln -s symlink-target "$data/linked-dir"
+  touch "$data/bare.md" "$data/code.md" "$data/double.md" "$data/single.md" \
+    "$data/angle.md" "$data/link.md" "$data/unfiled.md"
+  {
+    printf '\n## Queued\n- [ ] alias-paths - See %s/data/bare.md and `%s/data/code.md`.\n' "$configured_home" "$configured_home"
+    printf '  Also see "%s/data/double.md", \047%s/data/single.md\047, and <%s/data/angle.md>.\n' \
+      "$configured_home" "$configured_home" "$configured_home"
+    printf '  See [the link](%s/data/link.md) and [the symlink](%s/data/linked-dir/report.md).\n' \
+      "$configured_home" "$configured_home"
+    printf '  This reference steps outside the home: [outside](%s/../home/data/unfiled.md).\n' "$configured_home"
+  } >> "$data/backlog.md"
+  printf '[markdown]\narchive = "%s/data/history.md"\n' "$configured_home" > "$dir/home/.tasks.toml"
+  printf '## Archived 2026-12-01\n- [x] archive-filed - archived\n' > "$data/history.md"
+  stop_silently "$dir" "$NOW" FM_HOME="$configured_home"
+  assert_alerts "$dir" 0
+  mv "$dir/home/.tasks.toml" "$dir/.tasks-axi/config.toml"
+  stop_silently "$dir" "$DUE" FM_HOME="$configured_home"
+  assert_alerts "$dir" 2 data/unfiled.md data/symlink-target
+  pass "configured home aliases resolve filing references and both archive settings"
 }
 
 test_indeterminate_archive_logs_diagnostic() {
@@ -924,6 +954,7 @@ test_eleusis_packets_hide_private_artifact_names
 test_markdown_sources_and_exclusions
 test_archive_fallback_and_backlog_relative_paths
 test_path_matching_follows_volume_case_rules
+test_configured_home_alias_resolves_filing_evidence
 test_indeterminate_archive_logs_diagnostic
 test_filing_and_disappearance_retire_seen_record
 test_full_markdown_rows_leave_unrelated_alerts_enabled

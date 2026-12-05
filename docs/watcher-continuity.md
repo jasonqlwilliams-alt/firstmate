@@ -96,6 +96,7 @@ The [watcher-gap regression](../tests/fm-turn-gap-check.test.sh) covers both ale
 The check considers top-level directories, including empty directories, and Markdown files in `data/` whose paths are valid UTF-8.
 An entry counts as filed when a task row in the active backlog or either archive has its exact ID or references its path in the title or body.
 Path references and archive settings use the on-disk spelling when the volume resolves a UTF-8 case alias.
+An absolute reference or archive setting can also use the configured `FM_HOME` path when it resolves to the same home.
 Outside Markdown link destinations, bare, quoted, angle-bracketed, and code-span paths must use the on-disk home prefix's Unicode normalization form to count as filing evidence.
 A different normalization form can raise an unfiled-work alert even on a volume that resolves both spellings.
 The directory name or standalone Markdown filename stem supplies the ID.
@@ -125,6 +126,7 @@ A disk-full copy can leave a partial packet in the inbox for Packet Router to re
 The check never deletes or overwrites entries in the inbox.
 Delivery is at least once because a later Stop can copy the packet again if Packet Router takes it before the check saves completion.
 If Packet Router takes a packet during copy verification, the check can log it as unwritten and copy it again under the next numbered attempt name.
+A stalled Packet Router mount can hold the Stop hook's session-publication lock and delay session start until the inbox operation returns.
 While the entry remains unfiled, later Stops retry a failed packet copy without repeating the local alert.
 Each failed attempt logs `unfiled-work packet not written:` when the local log is writable.
 Alerts recorded without a configured inbox stay log-only after an inbox is configured.

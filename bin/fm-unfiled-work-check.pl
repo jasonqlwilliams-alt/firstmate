@@ -6,6 +6,7 @@ use Encode qw(decode encode FB_CROAK LEAVE_SRC);
 use Errno qw(ENOENT);
 use Fcntl qw(O_APPEND O_CREAT O_NOFOLLOW O_NONBLOCK O_RDONLY O_RDWR SEEK_END);
 use File::Basename qw(basename dirname);
+use File::Spec;
 use File::Temp qw(tempfile);
 use FindBin qw($Bin);
 use JSON::PP ();
@@ -16,6 +17,7 @@ my ($mode, $state, $now, @owner) = @ARGV;
 my ($home, $root, $backend, $backlog_bound);
 ($home, $root, $backend, $backlog_bound) = splice(@owner, 0, 4) if $mode eq 'scan';
 my $data = $ENV{FM_DATA_OVERRIDE};
+my $home_alias;
 my $log = "$state/turn-gap.log";
 my $ledger = "$state/.unfiled-work-seen";
 my $packet_inbox = $ENV{FM_UNFILED_PACKET_INBOX} // '';
@@ -90,6 +92,8 @@ sub home_local_path {
     my $suffix;
     if (index($path, "$home/") == 0) {
         $suffix = substr($path, length($home) + 1);
+    } elsif (defined($home_alias) && index($path, "$home_alias/") == 0) {
+        $suffix = substr($path, length($home_alias) + 1);
     } else {
         my @home_parts = split m{/}, substr($home, 1);
         my ($leading, @aliases) = split m{/}, $path, @home_parts + 2;
@@ -231,7 +235,9 @@ sub eligible_entries {
 
 sub reference_paths {
     my $text = utf8_text($_[0]);
-    my @prefixes = grep { defined } map { eval { utf8_text($_) } } (basename($data), $data);
+    my @paths = (basename($data), $data);
+    push @paths, $home_alias . substr($data, length($home)) if defined $home_alias;
+    my @prefixes = grep { defined } map { eval { utf8_text($_) } } @paths;
     my $prefix = join('|', map { quotemeta($_) } @prefixes);
     my $start = @prefixes ? qr{(?:\./)?(?:$prefix)/}iu : qr{(?!)};
     my $escape = qr/\\([[:punct:]])/a;
@@ -246,10 +252,10 @@ sub reference_paths {
                             | (?<link>(?:[^\s()<>\\]++|$backslash|(?&balanced))*))
           (?:[ \t]+(?:"(?:[^"\\\r\n]++|$backslash)*"|'(?:[^'\\\r\n]++|$backslash)*'
                     | \((?:[^()\\\r\n]++|$backslash)*\)))?[ \t]*\)
-        | (?<!\x60)(?<ticks>\x60+)(?<code>$start[^\r\n]*?)\k<ticks>(?!\x60)
-        | <(?<angle>$start[^<>\r\n]+)>
-        | "(?<double>$start[^"\r\n]+)"
-        | '(?<single>$start[^'\r\n]+)'
+        | (?<!\x60)(?<ticks>\x60++)(?<code>[^\r\n]*?)(?<!\x60)\k<ticks>(?!\x60)
+        | <(?<angle>[^<>\r\n]*)>
+        | "(?<double>[^"\r\n]*)"
+        | (?<!(?u:\w))'(?<single>[^'\r\n]*)'
         | (?<external>(?<![\w.+-])(?:[A-Za-z][A-Za-z0-9+.-]*:)?//[^\s\x60<>"']+)
         | (?<![/%.-])(?:(?=\*)|(?<!(?u:[\w*])))
           (?:(?<![\\*])(?<emphasis>\*{1,3}|_{1,3}))?
@@ -263,9 +269,11 @@ sub reference_paths {
           (?(<emphasis>)\k<emphasis>(?![\w*_]))
     }gxa) {
         next if defined $+{external};
-        my $bare = defined $+{bare};
+        my $bare = $+{bare};
         my $link = $+{link} // $+{link_angle};
-        my $path = encode('UTF-8', $link // $+{code} // $+{angle} // $+{double} // $+{single} // $+{bare});
+        my $literal = $+{code} // $+{angle} // $+{double} // $+{single};
+        next if defined($literal) && $literal !~ m{\A$start};
+        my $path = encode('UTF-8', $link // $literal // $bare);
         if (defined $link) {
             $path =~ s/$escape/$1/g;
             next if $path =~ m{\A(?:[A-Za-z][A-Za-z0-9+.-]*:|//)};
@@ -445,6 +453,14 @@ sub scan {
     }
     if (!$backlog_bound) {
         return submit_results({diagnostic => 'unfiled-work check skipped: cannot resolve the home-local Markdown backlog'});
+    }
+    my $configured_home = File::Spec->rel2abs($ENV{FM_HOME});
+    if ($configured_home ne $home) {
+        my @configured = stat($configured_home);
+        my @canonical = stat($home);
+        if (@configured && @canonical && -d _ && $configured[0] == $canonical[0] && $configured[1] == $canonical[1]) {
+            $home_alias = $configured_home;
+        }
     }
     my $resolved_data = home_local_path($data);
     if (!defined($resolved_data)) {
