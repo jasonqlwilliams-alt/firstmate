@@ -696,7 +696,6 @@ if [ -n "${FAKE_GH_FILTER_LOG:-}" ] && [ "${1:-}" = api ]; then
     shift
   done
   case "$method" in GET|HEAD) ;; *) exit 2 ;; esac
-  [ -n "$filter$template" ] || exit 2
   printf '%s %s\n' "$method" "$path" >> "$FAKE_GH_FILTER_LOG"
   if [ -n "$selector" ]; then
     printf 'unknown flag: --repo\n' >&2
@@ -708,9 +707,11 @@ if [ -n "${FAKE_GH_FILTER_LOG:-}" ] && [ "${1:-}" = api ]; then
     [ "$input" = - ] && [ "$(cat)" = 'filtered read input' ] || exit 2
   fi
   if [ "$method" = HEAD ]; then
-    [ "$path:${GH_REPO:-}" = '/repos/{owner}/{repo}/issues:captain/widgets' ]
+    [ -z "$filter$template" ] &&
+      [ "$request_host$path:${GH_REPO:-}" = 'github.com/repos/{owner}/{repo}/issues:captain/widgets' ]
     exit $?
   fi
+  [ -n "$filter$template" ] || exit 2
   if [ -n "$template" ]; then
     [ "$template" = '{{range .}}{{.body}}{{end}}' ] || exit 2
     filter='.[].body'
@@ -1161,7 +1162,7 @@ SH
   [ ! -e "$GH_ACCOUNT_LOG" ] || fail "a methodless piped read reached write authorization"
   local projection
   local -a projection_args
-  for method in '' GET -XgEt -XhEaD; do
+  for method in '' GET -XgEt; do
     read -r -a method_args <<< "$method"
     for projection in jq template; do
       case "$projection" in
@@ -1174,17 +1175,35 @@ SH
         ${method_args[@]+"${method_args[@]}"} '/repos/{owner}/{repo}/issues' --input=- "${projection_args[@]}" \
         < "$legacy_input" 2>&1); rc=$?
       expect_code 0 "$rc" "piped legacy $method with $projection must preserve caller-owned GH_REPO: $out"
-      if [ "$method" = -XhEaD ]; then
-        [ -z "$out" ] || fail "HEAD returned a response body: $out"
-        expected=HEAD
-      else
-        [ "$out" = 'captain issue body' ] || fail "the legacy read selected another repository or lost its filter: $out"
-        expected=GET
-      fi
-      [ "$(cat "$filter_log")" = "$expected /repos/{owner}/{repo}/issues" ] || fail "the delegate did not receive one $expected"
+      [ "$out" = 'captain issue body' ] || fail "the legacy read selected another repository or lost its filter: $out"
+      [ "$(cat "$filter_log")" = 'GET /repos/{owner}/{repo}/issues' ] || fail "the delegate did not receive one GET"
       [ ! -e "$GH_ACCOUNT_LOG" ] || fail "a piped legacy read reached write authorization"
     done
   done
+  : > "$filter_log"
+  out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_VERSION=0.1.40 FAKE_GH_STDIN=1 \
+    FAKE_GH_FILTER_LOG="$filter_log" FAKE_GH_FILTER_INPUT="$legacy_input" "$GH_AXI_SHIM" api -XhEaD \
+    '/repos/{owner}/{repo}/issues' --input=- < "$legacy_input" 2>&1); rc=$?
+  expect_code 0 "$rc" "piped legacy HEAD must preserve stdin and caller-owned GH_REPO: $out"
+  [ -z "$out" ] || fail "HEAD returned a response body: $out"
+  [ "$(cat "$filter_log")" = 'HEAD /repos/{owner}/{repo}/issues' ] || fail "the delegate did not receive one HEAD"
+  [ ! -e "$GH_ACCOUNT_LOG" ] || fail "a piped legacy HEAD reached write authorization"
+
+  out=$(PATH="$fixture_path" GH_HOST=github.com env -u GH_REPO "$GH_AXI_SHIM" api -X OPTIONS \
+    /repos/captain/widgets/pulls --input - < "$legacy_input" 2>&1); rc=$?
+  expect_code 1 "$rc" "legacy stdin fallback must refuse OPTIONS: $out"
+  assert_contains "$out" 'gh-axi API methods are GET, HEAD, POST, PUT, PATCH, or DELETE' "OPTIONS missed method validation"
+  assert_not_contains "$out" 'delegated to' "OPTIONS reached the native fallback"
+  out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_VERSION=0.1.40 "$GH_AXI_SHIM" api -XTRACE \
+    /repos/captain/widgets/pulls 2>&1); rc=$?
+  expect_code 1 "$rc" "legacy repository fallback must refuse TRACE: $out"
+  assert_contains "$out" 'gh-axi API methods are GET, HEAD, POST, PUT, PATCH, or DELETE' "TRACE missed method validation"
+  assert_not_contains "$out" 'delegated to' "TRACE reached the native fallback"
+  [ ! -e "$GH_ACCOUNT_LOG" ] || fail "an unsupported legacy method reached write authorization"
+  out=$(PATH="$fixture_path" GH_HOST=github.com "$GH_SHIM" api -X OPTIONS \
+    /repos/captain/widgets/pulls 2>&1); rc=$?
+  expect_code 0 "$rc" "OPTIONS should still reach direct native gh: $out"
+  assert_contains "$out" 'arg=OPTIONS' "the direct native method changed"
   out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_VERSION=0.1.40 FAKE_GH_STDIN=1 \
     FAKE_GH_FILTER_LOG="$filter_log" "$GH_AXI_SHIM" api GET '/repos/{owner}/{repo}/issues' --jq '.[].body' 2>&1); rc=$?
   expect_code 1 "$rc" "a non-piped legacy read should retain the wrapper's repository-flag refusal: $out"

@@ -940,13 +940,21 @@ fm_github_guard_check() {  # <argv...>
         return 1
       fi
     fi
-    if [ "$native_api" = 1 ] && [ "$FM_GITHUB_API_INVALID_SINGLETON" = 1 ]; then
-      printf 'REFUSED: gh-axi requires a single nonempty value for each API method, input, jq, and template option.\n' >&2
-      return 1
-    fi
-    if [ "$native_api" = 1 ] && [ "$FM_GITHUB_API_LEGACY_BOOLEAN" = 1 ]; then
-      printf 'REFUSED: legacy gh-axi accepts only bare --paginate for API Boolean options.\n' >&2
-      return 1
+    if [ "$native_api" = 1 ]; then
+      if [ "$FM_GITHUB_API_INVALID_SINGLETON" = 1 ]; then
+        printf 'REFUSED: gh-axi requires a single nonempty value for each API method, input, jq, and template option.\n' >&2
+        return 1
+      fi
+      if [ "$FM_GITHUB_API_LEGACY_BOOLEAN" = 1 ]; then
+        printf 'REFUSED: legacy gh-axi accepts only bare --paginate for API Boolean options.\n' >&2
+        return 1
+      fi
+      case "$FM_GITHUB_API_METHOD" in
+        ''|GET|HEAD|POST|PUT|PATCH|DELETE) ;;
+        *)
+          printf 'REFUSED: gh-axi API methods are GET, HEAD, POST, PUT, PATCH, or DELETE.\n' >&2
+          return 1 ;;
+      esac
     fi
     if [ "$FM_GITHUB_API_WRITE" = 1 ]; then
       if [ "$leading_options" = 1 ]; then
