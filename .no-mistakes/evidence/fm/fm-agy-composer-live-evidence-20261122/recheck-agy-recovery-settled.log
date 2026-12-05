@@ -1,0 +1,13 @@
+Two opt-in guards running in real 80x30 tmux with disposable API inputs and dummy OAuth tokens.
+# agy 1.5.24 launched with no network egress and a private home
+# agy 1.5.24 launched with no network egress and a private home
+First guard received SIGKILL after the isolation check and token creation.
+The interrupted server and its profile and token were still present.
+not ok - agy (version-unknown): no agy settings at ~/.gemini/antigravity-cli/settings.json to copy; sign in to agy first
+Restart with intentionally missing source settings exited 1.
+Abandoned server stopped: True
+Abandoned token absent: True
+Abandoned owner marker absent: True
+Abandoned profile absent: True
+Active server, marker and token preserved: True
+Active guard stopped by TERM with exit 143. Its server and profile removed: True

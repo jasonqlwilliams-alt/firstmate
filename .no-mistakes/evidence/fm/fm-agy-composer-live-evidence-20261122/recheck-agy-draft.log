@@ -1,0 +1,14 @@
+agy in real 80x30 tmux with isolated networking, a disposable HOME, synthetic Gemini API inputs, and a dummy OAuth file.
+$ FM_AGY_COMPOSER_LIVE=1 FM_AGY_COMPOSER_LIVE_OAUTH=1 FM_AGY_COMPOSER_LIVE_CAPTURE_DIR=<evidence> bash tests/fm-agy-composer-live-e2e.test.sh
+Temporary credential file mode before typing: 600
+# agy 1.5.24 launched with no network egress and a private home
+ok - agy (1.5.24): idle composer classifies empty
+ok - agy (1.5.24): the fit check refuses the long notice and accepts the short notice
+not ok - agy (1.5.24): short draft was never proven and classified pending in one frame
+Guard exit 1. Bytes entered by the guard via tmux:
+send-keys -t agylive:agy -l zz\ probe 
+Tmux sends: 1
+Temporary profile removed: True
+Private server stopped: True
+Wrapped capture published: False
+Separate real tmux capture retained from immediately before the literal send.

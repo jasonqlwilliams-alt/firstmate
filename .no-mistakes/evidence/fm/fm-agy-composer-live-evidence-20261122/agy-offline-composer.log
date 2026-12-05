@@ -1,0 +1,12 @@
+Completed disposable offline agy onboarding with data collection unchecked and reached the composer.
+$ FM_AGY_COMPOSER_LIVE=1 FM_AGY_COMPOSER_LIVE_OAUTH=1 FM_AGY_COMPOSER_LIVE_CAPTURE_DIR=<evidence> bash tests/fm-agy-composer-live-e2e.test.sh
+Disposable settings select the Gemini API provider and use a synthetic key, a loopback-only base URL, and a synthetic OAuth file.
+# agy 1.5.24 launched with no network egress and a private home
+ok - agy (1.5.24): idle composer classifies empty
+ok - agy (1.5.24): the fit check refuses the long notice and accepts the short notice
+not ok - agy (1.5.24): short draft was never proven and classified pending in one frame
+Guard exit: 1
+Keystroke-injection calls made by the guard: 1
+-L fm-agy-live-1652187 send-keys -t agylive:agy -l zz\ probe 
+Private tmux server after exit: absent
+Private fixture after exit: absent

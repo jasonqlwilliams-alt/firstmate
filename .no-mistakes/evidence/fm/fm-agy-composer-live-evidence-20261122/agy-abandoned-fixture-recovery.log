@@ -1,0 +1,9 @@
+Before enabling the guard, both synthetic profiles have a mode-0600 token, owner marker, and real private tmux session.
+Abandoned pane size: 80x30
+Active pane size: 80x30
+
+$ FM_AGY_COMPOSER_LIVE=1 FM_AGY_COMPOSER_LIVE_OAUTH=1 bash tests/fm-agy-composer-live-e2e.test.sh
+not ok - agy (version-unknown): no agy settings at ~/.gemini/antigravity-cli/settings.json to copy; sign in to agy first
+Guard exit after recovery: 1 (new source profile intentionally has no settings).
+Abandoned server stopped and its token, marker, and profile removed.
+Active owner kept its server, token, and marker.

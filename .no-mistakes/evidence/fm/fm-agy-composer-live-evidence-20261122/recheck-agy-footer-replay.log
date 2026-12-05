@@ -1,0 +1,5 @@
+Diagnostic replay only. The frame came from the live tmux run.
+Geometry: 10 13 80x30
+Observed frame, expected zz probe: unknown
+After restoring just the shortcut label, expected zz probe: pending
+After restoring just the shortcut label, expected zz prose: unknown

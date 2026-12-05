@@ -1,0 +1,7 @@
+$ FM_AGY_COMPOSER_LIVE=1 FM_AGY_COMPOSER_LIVE_OAUTH=1 bash tests/fm-agy-composer-live-e2e.test.sh
+Isolated synthetic OAuth file mode: 0600. Launch reported egress-blocked.
+# agy 1.5.24 launched with no network egress and a private home
+not ok - agy (1.5.24): idle composer never classified empty (last verdict: unknown)
+Guard exit status: 1
+Guard sent zero keystrokes and produced no wrapped export.
+Private tmux server stopped. Profile, owner marker, and synthetic token removed.

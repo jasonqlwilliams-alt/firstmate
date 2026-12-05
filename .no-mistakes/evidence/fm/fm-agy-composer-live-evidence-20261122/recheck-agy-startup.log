@@ -1,0 +1,10 @@
+agy in real 80x30 tmux with isolated networking, a disposable HOME, synthetic Gemini API inputs, and a dummy OAuth file.
+$ FM_AGY_COMPOSER_LIVE=1 FM_AGY_COMPOSER_LIVE_OAUTH=1 FM_AGY_COMPOSER_LIVE_CAPTURE_DIR=<evidence> bash tests/fm-agy-composer-live-e2e.test.sh
+Temporary credential file mode before typing: 600
+# agy 1.5.24 launched with no network egress and a private home
+not ok - agy (1.5.24): idle composer never classified empty (last verdict: unknown)
+Guard exit 1. Bytes entered by the guard via tmux:
+Tmux sends: 0
+Temporary profile removed: True
+Private server stopped: True
+Wrapped capture published: False

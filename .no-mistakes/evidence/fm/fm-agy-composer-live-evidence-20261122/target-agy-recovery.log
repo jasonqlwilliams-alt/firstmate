@@ -1,0 +1,8 @@
+dead fixture: real private tmux pane 80x30, token mode 600
+active fixture: real private tmux pane 80x30, token mode 600
+
+$ FM_AGY_COMPOSER_LIVE=1 FM_AGY_COMPOSER_LIVE_OAUTH=1 bash tests/fm-agy-composer-live-e2e.test.sh
+not ok - agy (version-unknown): no agy settings at ~/.gemini/antigravity-cli/settings.json to copy; sign in to agy first
+Guard exit: 1 (the new disposable source profile intentionally has no settings).
+Abandoned server stopped and its token, marker and profile were removed.
+Active owner retained its server, token and marker until fixture teardown.

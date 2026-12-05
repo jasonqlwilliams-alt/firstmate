@@ -1,0 +1,29 @@
+Target f0bd54f35d992a5bd652599e77bc9bda328ecabb
+$ FM_AGY_COMPOSER_LIVE=1 FM_AGY_COMPOSER_LIVE_OAUTH=1 FM_AGY_COMPOSER_LIVE_CAPTURE_DIR=<evidence> bash tests/fm-agy-composer-live-e2e.test.sh
+Real agy 1.5.24 in private 80x30 tmux. The launcher reported egress-blocked.
+Synthetic token copy mode: 0600
+Real idle and draft frames have been retained. The draft frame ends with:
+10 13 80x30
+      ▄▀▀▄
+     ▀▀▀▀▀▀
+    ▀▀▀▀▀▀▀▀
+   ▄▀▀    ▀▀▄
+  ▄▀▀      ▀▀▄
+  Antigravity CLI 1.5.24
+  Gemini API key
+  Gemini 3.1 Pro (Low)
+  {run-worktree}/.ag
+────────────────────────────────────────────────────────────────────────────────
+> zz probe
+────────────────────────────────────────────────────────────────────────────────
+                                                            Gemini 3.1 Pro · low
+Draft footer retains "? for shortcuts": False
+# agy 1.5.24 launched with no network egress and a private home
+ok - agy (1.5.24): idle composer classifies empty
+ok - agy (1.5.24): the fit check refuses the long notice and accepts the short notice
+not ok - agy (1.5.24): short draft was never proven and classified pending in one frame
+Guard exit status: 1
+Guard keystrokes: token=absent fm-agy-live-1419967 send-keys -t agylive:agy -l zz\ probe 
+Wrapped export created: False
+Private tmux server stopped: True
+Private fixture removed: True

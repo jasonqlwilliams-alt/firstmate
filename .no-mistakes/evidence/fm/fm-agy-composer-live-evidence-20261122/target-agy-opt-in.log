@@ -1,0 +1,36 @@
+$ bin/fm-test-run.sh --list --family live-harness-optin | rg -x <guard path>
+tests/fm-agy-composer-live-e2e.test.sh
+
+$  bin/fm-test-run.sh tests/fm-agy-composer-live-e2e.test.sh
+FM_TEST_BEGIN 2026-12-05T02:41:53Z tests/fm-agy-composer-live-e2e.test.sh family=live-harness-optin expected_gate_skip=live-capability
+skip: live: set FM_AGY_COMPOSER_LIVE_OAUTH=1 to authorize an isolated copy of the agy sign-in token
+FM_TEST_END 2026-12-05T02:41:53Z tests/fm-agy-composer-live-e2e.test.sh exit=0 duration_ms=87 gate_skip=true
+FM_TEST_SUMMARY total=1 failed=0 skipped_gate=1 duration_ms=157
+FM_TEST_SUMMARY_FAMILY family=live-harness-optin count=1 duration_ms=87 failed=0
+FM_TEST_SLOWEST rank=1 script=tests/fm-agy-composer-live-e2e.test.sh duration_ms=87
+
+$ FM_LIVE=1 bin/fm-test-run.sh tests/fm-agy-composer-live-e2e.test.sh
+FM_TEST_BEGIN 2026-12-05T02:41:53Z tests/fm-agy-composer-live-e2e.test.sh family=live-harness-optin expected_gate_skip=live-capability
+skip: live: set FM_AGY_COMPOSER_LIVE_OAUTH=1 to authorize an isolated copy of the agy sign-in token
+FM_TEST_END 2026-12-05T02:41:53Z tests/fm-agy-composer-live-e2e.test.sh exit=0 duration_ms=82 gate_skip=true
+FM_TEST_SUMMARY total=1 failed=0 skipped_gate=1 duration_ms=145
+FM_TEST_SUMMARY_FAMILY family=live-harness-optin count=1 duration_ms=82 failed=0
+FM_TEST_SLOWEST rank=1 script=tests/fm-agy-composer-live-e2e.test.sh duration_ms=82
+
+$ FM_AGY_COMPOSER_LIVE=1 bin/fm-test-run.sh tests/fm-agy-composer-live-e2e.test.sh
+FM_TEST_BEGIN 2026-12-05T02:41:53Z tests/fm-agy-composer-live-e2e.test.sh family=live-harness-optin expected_gate_skip=live-capability
+skip: live: set FM_AGY_COMPOSER_LIVE_OAUTH=1 to authorize an isolated copy of the agy sign-in token
+FM_TEST_END 2026-12-05T02:41:53Z tests/fm-agy-composer-live-e2e.test.sh exit=0 duration_ms=76 gate_skip=true
+FM_TEST_SUMMARY total=1 failed=0 skipped_gate=1 duration_ms=149
+FM_TEST_SUMMARY_FAMILY family=live-harness-optin count=1 duration_ms=76 failed=0
+FM_TEST_SLOWEST rank=1 script=tests/fm-agy-composer-live-e2e.test.sh duration_ms=76
+
+$ FM_AGY_COMPOSER_LIVE_OAUTH=1 bin/fm-test-run.sh tests/fm-agy-composer-live-e2e.test.sh
+FM_TEST_BEGIN 2026-12-05T02:41:54Z tests/fm-agy-composer-live-e2e.test.sh family=live-harness-optin expected_gate_skip=live-capability
+skip: live: opt-in; set FM_AGY_COMPOSER_LIVE=1 to run
+FM_TEST_END 2026-12-05T02:41:54Z tests/fm-agy-composer-live-e2e.test.sh exit=0 duration_ms=83 gate_skip=true
+FM_TEST_SUMMARY total=1 failed=0 skipped_gate=1 duration_ms=150
+FM_TEST_SUMMARY_FAMILY family=live-harness-optin count=1 duration_ms=83 failed=0
+FM_TEST_SLOWEST rank=1 script=tests/fm-agy-composer-live-e2e.test.sh duration_ms=83
+
+No agy profile or agy guard socket was created.

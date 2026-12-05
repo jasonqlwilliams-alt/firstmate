@@ -1,0 +1,30 @@
+Interrupted-run trial 1
+$ FM_AGY_COMPOSER_LIVE=1 FM_AGY_COMPOSER_LIVE_OAUTH=1 bash tests/fm-agy-composer-live-e2e.test.sh
+$ FM_AGY_COMPOSER_LIVE=1 FM_AGY_COMPOSER_LIVE_OAUTH=1 bash tests/fm-agy-composer-live-e2e.test.sh
+An exclusive lock was refused while the real agy pane held its shared profile lock.
+
+Guard exit status: -9
+SIGKILL left a real tmux server, a synthetic token, and the ownership marker for recovery.
+$ FM_AGY_COMPOSER_LIVE=1 FM_AGY_COMPOSER_LIVE_OAUTH=1 bash tests/fm-agy-composer-live-e2e.test.sh
+not ok - agy (version-unknown): no agy settings at ~/.gemini/antigravity-cli/settings.json to copy; sign in to agy first
+Guard exit status: 1
+Private tmux server stopped. Profile, owner marker, and synthetic token removed.
+The concurrent guard retained its live server, own profile and synthetic token.
+# agy 1.5.24 launched with no network egress and a private home
+Guard exit status: 143
+Private tmux server stopped. Profile, owner marker, and synthetic token removed.
+Interrupted-run trial 2
+$ FM_AGY_COMPOSER_LIVE=1 FM_AGY_COMPOSER_LIVE_OAUTH=1 bash tests/fm-agy-composer-live-e2e.test.sh
+$ FM_AGY_COMPOSER_LIVE=1 FM_AGY_COMPOSER_LIVE_OAUTH=1 bash tests/fm-agy-composer-live-e2e.test.sh
+An exclusive lock was refused while the real agy pane held its shared profile lock.
+
+Guard exit status: -9
+SIGKILL left a real tmux server, a synthetic token, and the ownership marker for recovery.
+$ FM_AGY_COMPOSER_LIVE=1 FM_AGY_COMPOSER_LIVE_OAUTH=1 bash tests/fm-agy-composer-live-e2e.test.sh
+not ok - agy (version-unknown): no agy settings at ~/.gemini/antigravity-cli/settings.json to copy; sign in to agy first
+Guard exit status: 1
+Private tmux server stopped. Profile, owner marker, and synthetic token removed.
+The concurrent guard retained its live server, own profile and synthetic token.
+# agy 1.5.24 launched with no network egress and a private home
+Guard exit status: 143
+Private tmux server stopped. Profile, owner marker, and synthetic token removed.

@@ -1,0 +1,21 @@
+Target f0bd54f35d992a5bd652599e77bc9bda328ecabb
+
+Recovery trial early-1
+$ FM_AGY_COMPOSER_LIVE=1 FM_AGY_COMPOSER_LIVE_OAUTH=1 FM_AGY_COMPOSER_LIVE_CAPTURE_DIR=<evidence> bash tests/fm-agy-composer-live-e2e.test.sh
+$ FM_AGY_COMPOSER_LIVE=1 FM_AGY_COMPOSER_LIVE_OAUTH=1 FM_AGY_COMPOSER_LIVE_CAPTURE_DIR=<evidence> bash tests/fm-agy-composer-live-e2e.test.sh
+Real agy 1.5.24 in private 80x30 tmux. The launcher reported egress-blocked.
+Synthetic token copy mode: 0600
+
+Guard exit status: -9
+Interrupted fixture still has its real tmux server, profile and synthetic token.
+Real agy 1.5.24 in private 80x30 tmux. The launcher reported egress-blocked.
+Synthetic token copy mode: 0600
+$ FM_AGY_COMPOSER_LIVE=1 FM_AGY_COMPOSER_LIVE_OAUTH=1 FM_AGY_COMPOSER_LIVE_CAPTURE_DIR=<evidence> bash tests/fm-agy-composer-live-e2e.test.sh
+not ok - agy (version-unknown): no agy settings at ~/.gemini/antigravity-cli/settings.json to copy; sign in to agy first
+Guard exit status: 1
+Private tmux server stopped: True
+Private fixture removed: False
+Original target exited recovery as though successful and lost the owner marker. Residual agy startup files after the server stopped:
+  home/.gemini/config/projects/default-cli-project.json (+4.5 ms relative to profile recreation)
+  home/.gemini/antigravity-cli/jetski_state.pbtxt (+5.8 ms relative to profile recreation)
+  home/.gemini/antigravity-cli/cache/default_project_id.txt (+1.0 ms relative to profile recreation)

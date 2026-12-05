@@ -1,0 +1,13 @@
+Target f0bd54f35d992a5bd652599e77bc9bda328ecabb
+This run includes the worktree test-only profile-lock fix.
+$ FM_AGY_COMPOSER_LIVE=1 FM_AGY_COMPOSER_LIVE_OAUTH=1 FM_AGY_COMPOSER_LIVE_CAPTURE_DIR=<evidence> bash tests/fm-agy-composer-live-e2e.test.sh
+Real agy 1.5.24 in private 80x30 tmux. The launcher reported egress-blocked.
+A competing exclusive profile lock was refused while the agy launcher was active.
+Synthetic token copy mode: 0600
+The real theme picker is visible in the captured pane.
+# agy 1.5.24 launched with no network egress and a private home
+not ok - agy (1.5.24): idle composer never classified empty (last verdict: unknown)
+Guard exit status: 1
+Guard key sends: 0. Wrapped export created: False
+Private tmux server stopped: True
+Private fixture removed: True

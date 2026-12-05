@@ -1,0 +1,6 @@
+Diagnostic replay using the retained agy 1.5.24 tmux draft.
+Cursor 10 13, pane 80x30.
+Verbatim live frame, expect "zz probe" -> unknown
+Verbatim live frame, expect "zz prose" -> unknown
+Restore the shortcut label, expect "zz probe" -> pending
+Restore the shortcut label, expect "zz prose" -> unknown

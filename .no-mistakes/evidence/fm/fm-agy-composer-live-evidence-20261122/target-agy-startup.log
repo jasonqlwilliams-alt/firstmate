@@ -1,0 +1,14 @@
+Target 0750fc64251019e453c1854d33d0888c7a23674b
+Real agy via the guard in a new 80x30 tmux server. HOME and XDG are disposable.
+A transport shim maps each private tmux name to a relative socket to fit Linux AF_UNIX length limits.
+Gemini API settings with a synthetic local key, a loopback URL and a synthetic OAuth file.
+Startup profile needs onboarding.
+$ FM_AGY_COMPOSER_LIVE=1 FM_AGY_COMPOSER_LIVE_OAUTH=1 FM_AGY_COMPOSER_LIVE_CAPTURE_DIR=<evidence> bash tests/fm-agy-composer-live-e2e.test.sh
+# agy 1.5.24 launched with no network egress and a private home
+not ok - agy (1.5.24): idle composer never classified empty (last verdict: unknown)
+Guard exit status: 1
+Observed token-copy modes: 0o600
+Guard send-keys calls: 0
+Private tmux server after exit: absent
+Private guard profile after exit: absent
+Guard capture directory exists: no

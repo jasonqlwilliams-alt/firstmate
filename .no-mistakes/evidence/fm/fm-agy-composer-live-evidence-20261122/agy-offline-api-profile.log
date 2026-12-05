@@ -1,0 +1,8 @@
+$ FM_AGY_COMPOSER_LIVE=1 FM_AGY_COMPOSER_LIVE_OAUTH=1 FM_AGY_COMPOSER_LIVE_CAPTURE_DIR=<evidence> bash tests/fm-agy-composer-live-e2e.test.sh
+Disposable settings select the Gemini API provider and use a synthetic key, a loopback-only base URL, and a synthetic OAuth file.
+# agy 1.5.24 launched with no network egress and a private home
+not ok - agy (1.5.24): idle composer never classified empty (last verdict: unknown)
+Guard exit: 1
+Keystroke-injection calls: 0
+Private tmux server after exit: absent
+Private fixture after exit: absent

@@ -1,0 +1,121 @@
+Target f0bd54f35d992a5bd652599e77bc9bda328ecabb
+This run includes the worktree test-only profile-lock fix.
+
+Recovery trial early-1
+$ FM_AGY_COMPOSER_LIVE=1 FM_AGY_COMPOSER_LIVE_OAUTH=1 FM_AGY_COMPOSER_LIVE_CAPTURE_DIR=<evidence> bash tests/fm-agy-composer-live-e2e.test.sh
+$ FM_AGY_COMPOSER_LIVE=1 FM_AGY_COMPOSER_LIVE_OAUTH=1 FM_AGY_COMPOSER_LIVE_CAPTURE_DIR=<evidence> bash tests/fm-agy-composer-live-e2e.test.sh
+Real agy 1.5.24 in private 80x30 tmux. The launcher reported egress-blocked.
+A competing exclusive profile lock was refused while the agy launcher was active.
+Synthetic token copy mode: 0600
+
+Guard exit status: -9
+Interrupted fixture still has its real tmux server, profile and synthetic token.
+Real agy 1.5.24 in private 80x30 tmux. The launcher reported egress-blocked.
+A competing exclusive profile lock was refused while the agy launcher was active.
+Synthetic token copy mode: 0600
+$ FM_AGY_COMPOSER_LIVE=1 FM_AGY_COMPOSER_LIVE_OAUTH=1 FM_AGY_COMPOSER_LIVE_CAPTURE_DIR=<evidence> bash tests/fm-agy-composer-live-e2e.test.sh
+not ok - agy (version-unknown): no agy settings at ~/.gemini/antigravity-cli/settings.json to copy; sign in to agy first
+Guard exit status: 1
+Private tmux server stopped: True
+Private fixture removed: True
+The sibling guard is still running with its own server, marker and token.
+# agy 1.5.24 launched with no network egress and a private home
+Guard exit status: 143
+Private tmux server stopped: True
+Private fixture removed: True
+
+Recovery trial early-2
+$ FM_AGY_COMPOSER_LIVE=1 FM_AGY_COMPOSER_LIVE_OAUTH=1 FM_AGY_COMPOSER_LIVE_CAPTURE_DIR=<evidence> bash tests/fm-agy-composer-live-e2e.test.sh
+$ FM_AGY_COMPOSER_LIVE=1 FM_AGY_COMPOSER_LIVE_OAUTH=1 FM_AGY_COMPOSER_LIVE_CAPTURE_DIR=<evidence> bash tests/fm-agy-composer-live-e2e.test.sh
+Real agy 1.5.24 in private 80x30 tmux. The launcher reported egress-blocked.
+A competing exclusive profile lock was refused while the agy launcher was active.
+Synthetic token copy mode: 0600
+
+Guard exit status: -9
+Interrupted fixture still has its real tmux server, profile and synthetic token.
+Real agy 1.5.24 in private 80x30 tmux. The launcher reported egress-blocked.
+A competing exclusive profile lock was refused while the agy launcher was active.
+Synthetic token copy mode: 0600
+$ FM_AGY_COMPOSER_LIVE=1 FM_AGY_COMPOSER_LIVE_OAUTH=1 FM_AGY_COMPOSER_LIVE_CAPTURE_DIR=<evidence> bash tests/fm-agy-composer-live-e2e.test.sh
+not ok - agy (version-unknown): no agy settings at ~/.gemini/antigravity-cli/settings.json to copy; sign in to agy first
+Guard exit status: 1
+Private tmux server stopped: True
+Private fixture removed: True
+The sibling guard is still running with its own server, marker and token.
+# agy 1.5.24 launched with no network egress and a private home
+Guard exit status: 143
+Private tmux server stopped: True
+Private fixture removed: True
+
+Recovery trial early-3
+$ FM_AGY_COMPOSER_LIVE=1 FM_AGY_COMPOSER_LIVE_OAUTH=1 FM_AGY_COMPOSER_LIVE_CAPTURE_DIR=<evidence> bash tests/fm-agy-composer-live-e2e.test.sh
+$ FM_AGY_COMPOSER_LIVE=1 FM_AGY_COMPOSER_LIVE_OAUTH=1 FM_AGY_COMPOSER_LIVE_CAPTURE_DIR=<evidence> bash tests/fm-agy-composer-live-e2e.test.sh
+Real agy 1.5.24 in private 80x30 tmux. The launcher reported egress-blocked.
+A competing exclusive profile lock was refused while the agy launcher was active.
+Synthetic token copy mode: 0600
+
+Guard exit status: -9
+Interrupted fixture still has its real tmux server, profile and synthetic token.
+Real agy 1.5.24 in private 80x30 tmux. The launcher reported egress-blocked.
+A competing exclusive profile lock was refused while the agy launcher was active.
+Synthetic token copy mode: 0600
+$ FM_AGY_COMPOSER_LIVE=1 FM_AGY_COMPOSER_LIVE_OAUTH=1 FM_AGY_COMPOSER_LIVE_CAPTURE_DIR=<evidence> bash tests/fm-agy-composer-live-e2e.test.sh
+not ok - agy (version-unknown): no agy settings at ~/.gemini/antigravity-cli/settings.json to copy; sign in to agy first
+Guard exit status: 1
+Private tmux server stopped: True
+Private fixture removed: True
+The sibling guard is still running with its own server, marker and token.
+# agy 1.5.24 launched with no network egress and a private home
+Guard exit status: 143
+Private tmux server stopped: True
+Private fixture removed: True
+
+Recovery trial settled
+$ FM_AGY_COMPOSER_LIVE=1 FM_AGY_COMPOSER_LIVE_OAUTH=1 FM_AGY_COMPOSER_LIVE_CAPTURE_DIR=<evidence> bash tests/fm-agy-composer-live-e2e.test.sh
+$ FM_AGY_COMPOSER_LIVE=1 FM_AGY_COMPOSER_LIVE_OAUTH=1 FM_AGY_COMPOSER_LIVE_CAPTURE_DIR=<evidence> bash tests/fm-agy-composer-live-e2e.test.sh
+Real agy 1.5.24 in private 80x30 tmux. The launcher reported egress-blocked.
+A competing exclusive profile lock was refused while the agy launcher was active.
+Synthetic token copy mode: 0600
+# agy 1.5.24 launched with no network egress and a private home
+Guard exit status: -9
+Interrupted fixture still has its real tmux server, profile and synthetic token.
+Real agy 1.5.24 in private 80x30 tmux. The launcher reported egress-blocked.
+A competing exclusive profile lock was refused while the agy launcher was active.
+Synthetic token copy mode: 0600
+$ FM_AGY_COMPOSER_LIVE=1 FM_AGY_COMPOSER_LIVE_OAUTH=1 FM_AGY_COMPOSER_LIVE_CAPTURE_DIR=<evidence> bash tests/fm-agy-composer-live-e2e.test.sh
+not ok - agy (version-unknown): no agy settings at ~/.gemini/antigravity-cli/settings.json to copy; sign in to agy first
+Guard exit status: 1
+Private tmux server stopped: True
+Private fixture removed: True
+The sibling guard is still running with its own server, marker and token.
+# agy 1.5.24 launched with no network egress and a private home
+Guard exit status: 143
+Private tmux server stopped: True
+Private fixture removed: True
+
+Recovery trial blocked-delete
+$ FM_AGY_COMPOSER_LIVE=1 FM_AGY_COMPOSER_LIVE_OAUTH=1 FM_AGY_COMPOSER_LIVE_CAPTURE_DIR=<evidence> bash tests/fm-agy-composer-live-e2e.test.sh
+$ FM_AGY_COMPOSER_LIVE=1 FM_AGY_COMPOSER_LIVE_OAUTH=1 FM_AGY_COMPOSER_LIVE_CAPTURE_DIR=<evidence> bash tests/fm-agy-composer-live-e2e.test.sh
+Real agy 1.5.24 in private 80x30 tmux. The launcher reported egress-blocked.
+A competing exclusive profile lock was refused while the agy launcher was active.
+Synthetic token copy mode: 0600
+
+Guard exit status: -9
+Interrupted fixture still has its real tmux server, profile and synthetic token.
+Real agy 1.5.24 in private 80x30 tmux. The launcher reported egress-blocked.
+A competing exclusive profile lock was refused while the agy launcher was active.
+Synthetic token copy mode: 0600
+$ FM_AGY_COMPOSER_LIVE=1 FM_AGY_COMPOSER_LIVE_OAUTH=1 FM_AGY_COMPOSER_LIVE_CAPTURE_DIR=<evidence> bash tests/fm-agy-composer-live-e2e.test.sh
+not ok - agy (version-unknown): could not remove an abandoned agy guard fixture
+Guard exit status: 1
+With an undeletable fixture entry, recovery stopped tmux and unlinked the token while preserving the owner marker.
+$ FM_AGY_COMPOSER_LIVE=1 FM_AGY_COMPOSER_LIVE_OAUTH=1 FM_AGY_COMPOSER_LIVE_CAPTURE_DIR=<evidence> bash tests/fm-agy-composer-live-e2e.test.sh
+not ok - agy (version-unknown): no agy settings at ~/.gemini/antigravity-cli/settings.json to copy; sign in to agy first
+Guard exit status: 1
+Private tmux server stopped: True
+Private fixture removed: True
+The sibling guard is still running with its own server, marker and token.
+# agy 1.5.24 launched with no network egress and a private home
+Guard exit status: 143
+Private tmux server stopped: True
+Private fixture removed: True

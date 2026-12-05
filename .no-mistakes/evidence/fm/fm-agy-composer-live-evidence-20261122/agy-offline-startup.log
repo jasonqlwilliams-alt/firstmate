@@ -1,0 +1,9 @@
+$ FM_AGY_COMPOSER_LIVE=1 FM_AGY_COMPOSER_LIVE_OAUTH=1 FM_AGY_COMPOSER_LIVE_CAPTURE_DIR=<evidence> bash tests/fm-agy-composer-live-e2e.test.sh
+Input profile: disposable synthetic OAuth record using an invalid Google bearer value.
+# agy 1.5.24 launched with no network egress and a private home
+not ok - agy (1.5.24): idle composer never classified empty (last verdict: unknown)
+Guard exit: 1
+Private mode-0600 token copy observed: 1
+Keystroke-injection calls: 0
+Private tmux server after exit: absent
+Private fixture after exit: absent

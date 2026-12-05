@@ -1,0 +1,15 @@
+This disposable profile completed the real onboarding TUI offline with optional data collection disabled.
+$ FM_AGY_COMPOSER_LIVE=1 FM_AGY_COMPOSER_LIVE_OAUTH=1 bash tests/fm-agy-composer-live-e2e.test.sh
+agy 1.5.24 launched with egress blocked, a synthetic Gemini API key and a disposable profile.
+Snapshot geometry: 10 13 80x30
+expectation=zz\ probe snapshot=unknown doorbell-read=unknown
+expectation=zz\ prose snapshot=unknown doorbell-read=unknown
+expectation='' snapshot=unknown doorbell-read=unknown
+# agy 1.5.24 launched with no network egress and a private home
+ok - agy (1.5.24): idle composer classifies empty
+ok - agy (1.5.24): the fit check refuses the long notice and accepts the short notice
+not ok - agy (1.5.24): short draft was never proven and classified pending in one frame
+Guard exit status: 1
+Observed tmux key sends: ['token=absent -L fm-agy-live-3236475 send-keys -t agylive:agy -l zz\\ probe ']
+The only input was the literal short draft. No Enter, draft extension, or wrapped export.
+Private tmux server stopped. Profile, owner marker, and synthetic token removed.
