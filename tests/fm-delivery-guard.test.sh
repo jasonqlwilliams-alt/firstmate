@@ -670,13 +670,15 @@ if [ "${1:-}:${2:-}:${3:-}" = config:list:--host ]; then
 fi
 if [ -n "${FAKE_GH_FILTER_LOG:-}" ] && [ "${1:-}" = api ]; then
   shift
-  path='' method='' filter='' input='' selector=''
+  path='' method='' filter='' input='' selector='' request_host=$host
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --method) method=$2; shift ;;
       --jq) filter=$2; shift ;;
       --input) input=$2; shift ;;
       --repo) selector=$2; shift ;;
+      --hostname) request_host=$2; shift ;;
+      --hostname=*) request_host=${1#*=} ;;
       /*) path=$1 ;;
       *) exit 2 ;;
     esac
@@ -696,6 +698,16 @@ if [ -n "${FAKE_GH_FILTER_LOG:-}" ] && [ "${1:-}" = api ]; then
   case "$path:${GH_REPO:-}" in
     '/repos/{owner}/{repo}/issues:captain/widgets')
       printf '%s\n' '[{"title":"not selected","body":"captain issue body"}]' ;;
+    '/repos/{owner}/{repo}/issues:')
+      context=$("$0" browse) || exit 2
+      context=${context#*://}
+      case "$request_host/${context#*/}" in
+        enterprise.example/configured/enterprise-widgets)
+          printf '%s\n' '[{"title":"not selected","body":"Enterprise default issue body"}]' ;;
+        enterprise.example/captain/widgets)
+          printf '%s\n' '[{"title":"not selected","body":"Other repository issue body"}]' ;;
+        *) exit 2 ;;
+      esac ;;
     '/repos/upstream/widgets/issues:')
       printf '%s\n' '[{"title":"not selected","body":"upstream issue body"}]' ;;
     '/repos/upstream/widgets/issues/7/comments:captain/widgets')
@@ -1201,7 +1213,7 @@ SH
   local native_only
   local -a native_only_args
   for native_only in --silent --verbose --include -i --slurp '--preview fixture' '-pfixture' \
-    '--cache=30s' '-q .name' '-t={{.name}}'; do
+    '--cache=30s' '-q .name' '-t={{.name}}' --allow-escape-sequences --paginate=false; do
     read -r -a native_only_args <<< "$native_only"
     out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_VERSION=0.1.40 "$GH_AXI_SHIM" \
       api -XPATCH /repos/captain/widgets/pulls/7 "${native_only_args[@]}" 2>&1); rc=$?
@@ -1212,6 +1224,16 @@ SH
     expect_code 1 "$rc" "legacy stdin fallback must reject $native_only: $out"
     assert_not_contains "$out" 'delegated to' "a native-only option reached the stdin fallback"
   done
+  out=$(PATH="$fixture_path" GH_HOST=github.com "$GH_SHIM" api -XGET /repos/captain/widgets/pulls \
+    --paginate=false --allow-escape-sequences 2>&1); rc=$?
+  expect_code 0 "$rc" "native Boolean options should remain available: $out"
+  assert_contains "$out" 'arg=--paginate=false' "native pagination argument was lost"
+  assert_contains "$out" 'arg=--allow-escape-sequences' "native escape setting was lost"
+  out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_MODERN=1 "$GH_AXI_SHIM" \
+    api /repos/captain/widgets/pulls --paginate --allow-escape-sequences 2>&1); rc=$?
+  expect_code 0 "$rc" "supported wrapper Boolean options should remain available: $out"
+  assert_contains "$out" 'wrapper API: api /repos/captain/widgets/pulls --paginate --allow-escape-sequences' \
+    "supported Boolean options did not reach the wrapper"
   for singleton_case in "--input=$legacy_input" '--input='; do
     out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_VERSION=0.1.40 "$GH_AXI_SHIM" api -X PATCH \
       /repos/captain/widgets/pulls/7 "$singleton_case" --input "$legacy_input" 2>&1); rc=$?
@@ -1564,6 +1586,24 @@ SH
   git remote add enterprise https://enterprise.example/configured/enterprise-widgets \
     || fail "could not add the Enterprise remote"
   git config remote.enterprise.gh-resolved base || fail "could not set the Enterprise default"
+  local -a read_host_args
+  for selector in '--hostname enterprise.example' '--hostname=enterprise.example'; do
+    read -r -a read_host_args <<< "$selector"
+    : > "$filter_log"
+    out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_FILTER_LOG="$filter_log" FAKE_GH_FILTER_INPUT="$legacy_input" \
+      env -u GH_REPO "$GH_AXI_SHIM" api GET '/repos/{owner}/{repo}/issues' "${read_host_args[@]}" \
+      --input - --jq '.[].body' < "$legacy_input" 2>&1); rc=$?
+    expect_code 0 "$rc" "the legacy GET should resolve placeholders on the requested host: $out"
+    [ "$out" = 'Enterprise default issue body' ] || fail "the legacy GET returned another repository's records: $out"
+    [ "$(cat "$filter_log")" = 'GET /repos/{owner}/{repo}/issues' ] || fail "the legacy GET altered the caller's endpoint"
+  done
+  : > "$filter_log"
+  out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_FILTER_LOG="$filter_log" env -u GH_REPO \
+    "$GH_AXI_SHIM" api GET '/repos/{owner}/{repo}/issues' --hostname invalid/host \
+    --input - --jq '.[].body' < "$legacy_input" 2>&1); rc=$?
+  expect_code 1 "$rc" "the legacy GET must refuse an unprovable hostname: $out"
+  assert_contains "$out" 'could not preserve the GitHub API read host' "the legacy fallback did not refuse the hostname"
+  [ ! -s "$filter_log" ] || fail "the legacy GET reached the native delegate with an unprovable hostname"
   out=$(PATH="$fixture_path" env -u GH_REPO "$GH_SHIM" api --hostname github.com -XPOST \
     /repos/captain/widgets/pulls --field 'title={owner}/{repo}' 2>&1); rc=$?
   expect_code 1 "$rc" "a native API host flag must preserve the original repository context: $out"
@@ -1607,6 +1647,37 @@ PY_PTY
     expect_code 1 "$rc" "interactive placeholder resolution requires a verifiable default: $out"
     assert_contains "$out" 'could not preserve the GitHub API placeholder repository' "the REST probe ignored the original terminal context"
     [ ! -e "$GH_ACCOUNT_LOG" ] || fail "an interactive write with an unproven placeholder reached the account lookup"
+    for source in 0 1; do
+      for method in GET POST; do
+        out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_MODERN="$source" \
+          python3 - "$GH_AXI_SHIM" "$method" <<'PY_PTY'
+import os
+import pty
+import subprocess
+import sys
+
+shim, method = sys.argv[1:]
+input_args = ["--input", "-"] if method == "GET" else ["--input=-"]
+master, terminal = pty.openpty()
+try:
+    result = subprocess.run(
+        [shim, "api", method, "/repos/captain/widgets/pulls", *input_args],
+        stdin=terminal, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=10,
+    )
+    sys.stdout.buffer.write(result.stdout)
+    sys.exit(result.returncode)
+finally:
+    os.close(terminal)
+    os.close(master)
+PY_PTY
+        ); rc=$?
+        expect_code 1 "$rc" "the wrapper $method must refuse terminal input without reading it: $out"
+        assert_contains "$out" '--input - requires piped or redirected stdin' "the wrapper did not preserve terminal validation"
+        assert_not_contains "$out" 'delegated to' "the invocation reached native fallback"
+        assert_not_contains "$out" 'wrapper API:' "the invocation reached the wrapper delegate"
+        [ ! -e "$GH_ACCOUNT_LOG" ] || fail "the terminal input reached write authorization"
+      done
+    done
   fi
 
   printf '"enterprise.example":\n    user: fixture\n' > "$GH_CONFIG_DIR/hosts.yml"
@@ -2355,6 +2426,29 @@ test_check_pr_body_patterns() {
   out=$(printf '## What Changed\n- A safe change.\n' | "$GUARD" check-pr-body - 2>&1)
   rc=$?
   expect_code 0 "$rc" "clean PR body via stdin should pass"
+
+  mkdir -p "$dir/capture-failure" "$dir/scan-failure"
+  cat > "$dir/capture-failure/cat" <<'SH'
+#!/usr/bin/env bash
+IFS= read -r line
+printf '%s\n' "$line"
+exit 1
+SH
+  cat > "$dir/scan-failure/grep" <<'SH'
+#!/usr/bin/env bash
+exit 2
+SH
+  chmod +x "$dir/capture-failure/cat" "$dir/scan-failure/grep"
+  out=$(printf 'Safe prefix.\nPrivate corr=fixture.\n' | PATH="$dir/capture-failure:$PATH" \
+    "$GUARD" check-pr-body - 2>&1); rc=$?
+  expect_code 1 "$rc" "a partial stdin capture must not pass: $out"
+  assert_contains "$out" 'cannot capture complete input' "the scanner ignored a short write"
+  out=$(PATH="$dir/scan-failure:$PATH" "$GUARD" check-pr-body "$file" 2>&1); rc=$?
+  expect_code 1 "$rc" "a scan error must not look like a clean body: $out"
+  assert_contains "$out" 'cannot complete PR body scan' "the scanner ignored a read or scan error"
+  out=$("$GUARD" check-pr-body "$dir/missing-body" 2>&1); rc=$?
+  expect_code 1 "$rc" "an unavailable snapshot must not pass: $out"
+  assert_contains "$out" 'cannot read input' "the scanner ignored a missing input file"
 
   # Routing marker alone is refused
   printf 'prefix [fm-from-firstmate] suffix\n' > "$file"

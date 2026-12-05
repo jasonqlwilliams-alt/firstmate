@@ -393,6 +393,7 @@ fm_github_guard_parse_api() {  # <arguments after api>
   FM_GITHUB_API_CALLER_REPO=0
   FM_GITHUB_API_LEGACY_PIPE=0
   FM_GITHUB_API_INVALID_SINGLETON=0
+  FM_GITHUB_API_LEGACY_BOOLEAN=0
   while [ "$#" -gt 0 ]; do
     arg=$1
     shift
@@ -427,7 +428,12 @@ fm_github_guard_parse_api() {  # <arguments after api>
         flag=${arg%%=*}
         suffix=${arg#"$flag"}
         case "$flag" in
-          --help|--paginate|--allow-escape-sequences) continue ;;
+          --help) continue ;;
+          --paginate|--allow-escape-sequences)
+            if [ "$flag" = --allow-escape-sequences ] || [ -n "$suffix" ]; then
+              FM_GITHUB_API_LEGACY_BOOLEAN=1
+            fi
+            continue ;;
           --slurp|--silent|--verbose|--include)
             [ "$FM_GITHUB_GUARD_TOOL" = gh ] || return 1
             continue ;;
@@ -888,6 +894,10 @@ fm_github_guard_check() {  # <argv...>
       printf 'REFUSED: %s could not resolve the GitHub API request.\n' "$FM_GITHUB_GUARD_TOOL" >&2
       return 1
     fi
+    if [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ] && [ "$FM_GITHUB_API_INPUT" = - ] && [ -t 0 ]; then
+      printf 'REFUSED: gh-axi --input - requires piped or redirected stdin.\n' >&2
+      return 1
+    fi
     if [[ "$FM_GITHUB_API_PATH" = *://* ]]; then
       if [ "$FM_GITHUB_API_WRITE" = 1 ]; then
         printf 'REFUSED: %s could not resolve the GitHub API repository before writing.\n' "$FM_GITHUB_GUARD_TOOL" >&2
@@ -922,6 +932,10 @@ fm_github_guard_check() {  # <argv...>
     fi
     if [ "$native_api" = 1 ] && [ "$FM_GITHUB_API_INVALID_SINGLETON" = 1 ]; then
       printf 'REFUSED: gh-axi requires a single nonempty value for each API method, input, jq, and template option.\n' >&2
+      return 1
+    fi
+    if [ "$native_api" = 1 ] && [ "$FM_GITHUB_API_LEGACY_BOOLEAN" = 1 ]; then
+      printf 'REFUSED: legacy gh-axi accepts only bare --paginate for API Boolean options.\n' >&2
       return 1
     fi
     if [ "$FM_GITHUB_API_WRITE" = 1 ]; then
@@ -1004,6 +1018,11 @@ fm_github_guard_check() {  # <argv...>
       FM_GITHUB_API_ARGS[FM_GITHUB_API_NATIVE_PATH_ARG]=$endpoint
     fi
     if [ "$native_api" = 1 ]; then
+      if [ "$FM_GITHUB_API_WRITE" = 0 ] && [ -n "$FM_GITHUB_API_HOST" ] &&
+        ! fm_github_guard_pin_host "$FM_GITHUB_API_HOST"; then
+        printf 'REFUSED: gh-axi could not preserve the GitHub API read host.\n' >&2
+        return 1
+      fi
       # gh-axi would append --repo, which gh api rejects. Keep GH_REPO for
       # gh's placeholders and pass native API options and stdin through.
       # shellcheck disable=SC2034 # Arguments consumed by the gh-axi shim.

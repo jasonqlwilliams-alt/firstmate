@@ -265,8 +265,8 @@ cmd_check_pr() {  # <repo> <target>
   authorize_exact_target pull-request "$target" "$FM_REPOSITORY_POLICY_FORK_ID"
 }
 
-cmd_check_pr_body() {  # [<repo>] <body-file>
-  local body_file tmp=""
+cmd_check_pr_body() (  # [<repo>] <body-file>
+  local body_file tmp status
   case "$#" in
     1) body_file=$1 ;;
     2) body_file=$2 ;;
@@ -275,26 +275,27 @@ cmd_check_pr_body() {  # [<repo>] <body-file>
 
   if [ "$body_file" = "-" ]; then
     tmp=$(mktemp "${TMPDIR:-/tmp}/fm-check-pr-body.XXXXXX") || die "cannot create temporary file for PR body check"
-    cat > "$tmp"
+    trap 'rm -f -- "$tmp"' EXIT
+    cat > "$tmp" || die "cannot capture complete input for PR body check"
     body_file=$tmp
   elif [ ! -f "$body_file" ]; then
-    return 0
+    die "cannot read input for PR body check"
   fi
 
   local reasons=()
-  if grep -F -q -- '[fm-from-firstmate]' "$body_file"; then
-    reasons+=("routing marker [fm-from-firstmate]")
-  fi
-  if grep -E -q -- 'corr=[A-Fa-f0-9]{16}|corr=' "$body_file"; then
-    reasons+=("correlation token (corr=...)")
-  fi
-  if grep -E -q -- '(/home/|/Users/|\.treehouse)' "$body_file"; then
-    reasons+=("local absolute path")
-  fi
-
-  if [ -n "$tmp" ]; then
-    rm -f "$tmp"
-  fi
+  set -- 'routing marker [fm-from-firstmate]' '\[fm-from-firstmate\]' \
+    'correlation token (corr=...)' 'corr=' \
+    'local absolute path' '(/home/|/Users/|\.treehouse)'
+  while [ "$#" -gt 0 ]; do
+    status=0
+    grep -aE -- "$2" < "$body_file" >/dev/null || status=$?
+    case "$status" in
+      0) reasons+=("$1") ;;
+      1) ;;
+      *) die "cannot complete PR body scan" ;;
+    esac
+    shift 2
+  done
 
   if [ "${#reasons[@]}" -gt 0 ]; then
     local detail
@@ -302,7 +303,7 @@ cmd_check_pr_body() {  # [<repo>] <body-file>
     detail=${detail%, }
     die "pull-request body contains private fleet internals or local paths ($detail)"
   fi
-}
+)
 
 cmd_pr_target() {  # <repo>
   local repo=$1 project
