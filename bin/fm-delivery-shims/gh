@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Spawn-only gh shim: fail closed on PR writes outside the configured fork.
+# Spawn-only gh shim: guard pull-request and REST repository writes.
 set -u
 
 ROOT=${FM_DELIVERY_GUARD_ROOT:-}

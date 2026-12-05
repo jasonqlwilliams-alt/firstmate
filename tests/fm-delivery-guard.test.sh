@@ -12,6 +12,8 @@ GH_SHIM="$ROOT/bin/fm-delivery-shims/gh"
 GH_AXI_SHIM="$ROOT/bin/fm-delivery-shims/gh-axi"
 GIT_SHIM="$ROOT/bin/fm-delivery-shims/git"
 TMP_ROOT=$(fm_test_tmproot fm-delivery-guard)
+export GH_CONFIG_DIR="$TMP_ROOT/gh-config"
+unset GH_HOST GH_REPO
 
 make_policy() {  # <home>
   local home=$1
@@ -42,8 +44,11 @@ if [ "${1:-}" = api ]; then
     printf 'Error: "unknown flag: --repo"\ncode: UNKNOWN\n'
     exit 1
   fi
-  [ "${GH_HOST:-}" = github.com ] || exit 3
+  [ "${GH_HOST:-}" = "${FAKE_GH_ACCOUNT_HOST:-github.com}" ] || exit 3
   case " $* " in *" --hostname "*) exit 4 ;; esac
+  if [ -n "${GH_ACCOUNT_LOG:-}" ]; then
+    printf '%s\n' "$GH_HOST" >> "$GH_ACCOUNT_LOG"
+  fi
   printf 'api_response:\n  body: %s\n  truncated: false\n' "${FAKE_GH_ACCOUNT:-captain}"
   exit 0
 fi
@@ -60,6 +65,12 @@ printf 'https://github.com/captain/widgets/pull/1\n'
 SH
 cat > "$fakebin/gh" <<'SH'
 #!/usr/bin/env bash
+if [ "$*" = 'repo set-default --view' ]; then
+  if [ -n "${FAKE_GH_DEFAULT_REPO:-}" ]; then
+    printf '%s\n' "$FAKE_GH_DEFAULT_REPO"
+  fi
+  exit 0
+fi
 if [ "${1:-}" = api ]; then
   [ "${GH_HOST:-}" = github.com ] || exit 3
   case " $* " in *" --hostname "*) exit 4 ;; esac
@@ -227,17 +238,19 @@ EOF
 
 test_gh_axi_pr_write_shim_refuses_and_allows() {
   local rec repo home fakebin upstream fork gate out rc log fork_repo expected
+  local FM_REAL_GH
   rec=$(make_repo pr-shim)
   IFS='|' read -r repo home fakebin upstream fork gate <<EOF
 $rec
 EOF
+  export FM_REAL_GH="$fakebin/gh"
   log="$home/gh.log"
   : > "$log"
   FM_HOME="$home" GH_AXI_LOG="$log" PATH="$fakebin:$PATH" "$GUARD" arm widgets "$repo" >/dev/null
 
   out=$(cd "$repo" && FM_HOME="$home" GH_REPO=captain/widgets GH_AXI_LOG="$log" \
     FM_DELIVERY_GUARD_ROOT="$ROOT" FM_REAL_GH_AXI="$fakebin/gh-axi" PATH="$fakebin:$PATH" \
-    "$GH_AXI_SHIM" pr create --title safe --body safe 2>&1)
+    "$GH_AXI_SHIM" pr create --title safe --body https://example.invalid/owner/widgets/pull/1 2>&1)
   rc=$?
   expect_code 0 "$rc" "gh-axi shim should allow the configured PR repository"
   assert_contains "$out" "DELIVERY TARGET: project=widgets action=pull-request repository=github.com/captain/widgets account=captain" \
@@ -245,7 +258,7 @@ EOF
   fork_repo=$(jq -er '.repositories.widgets.forkPushUrl | ltrimstr("https://github.com/") | rtrimstr(".git")' \
     "$home/config/repository-policy.json") \
     || fail "could not read the fixture's approved fork URL"
-  expected=$(printf '%s\n' 'pr create --title safe --body safe' "GH_REPO=$fork_repo")
+  expected=$(printf '%s\n' 'pr create --title safe --body https://example.invalid/owner/widgets/pull/1' "GH_REPO=$fork_repo")
   [ "$(cat "$log")" = "$expected" ] \
     || fail "allowed gh-axi PR did not forward the original arguments and approved GH_REPO"
 
@@ -258,11 +271,11 @@ EOF
     "GraphQL refusal did not explain why its repository cannot be proven"
   out=$(cd "$repo" && FM_HOME="$home" GH_AXI_LOG="$log" \
     FM_DELIVERY_GUARD_ROOT="$ROOT" FM_REAL_GH_AXI="$fakebin/gh-axi" PATH="$fakebin:$PATH" \
-    "$GH_AXI_SHIM" api /repos/upstream/widgets/pulls --field title=unsafe 2>&1)
+    "$GH_AXI_SHIM" api POST /repos/upstream/widgets/pulls --field title=unsafe 2>&1)
   rc=$?
-  [ "$rc" -ne 0 ] || fail "implicit POST API write should be destination-guarded"
+  [ "$rc" -ne 0 ] || fail "positional POST API write should be destination-guarded"
   assert_contains "$out" "pull-request would write to github.com/upstream/widgets" \
-    "implicit POST API refusal did not identify the unsafe repository"
+    "positional POST API refusal did not identify the unsafe repository"
   out=$(cd "$repo" && FM_HOME="$home" GH_AXI_LOG="$log" \
     FM_DELIVERY_GUARD_ROOT="$ROOT" FM_REAL_GH_AXI="$fakebin/gh-axi" PATH="$fakebin:$PATH" \
     "$GH_AXI_SHIM" api --method=post /repos/upstream/widgets/pulls 2>&1)
@@ -293,8 +306,100 @@ EOF
   expected=$(printf '%s\n' 'pr create --title safe --body safe' 'GH_REPO=<unset>')
   [ "$(cat "$log")" = "$expected" ] \
     || fail "gh-axi PR did not forward the original arguments with GH_REPO unset"
+  : > "$log"
+  out=$(cd "$repo" && FM_HOME="$home" GH_AXI_LOG="$log" FAKE_GH_DEFAULT_REPO=upstream/widgets \
+    FM_DELIVERY_GUARD_ROOT="$ROOT" FM_REAL_GH_AXI="$fakebin/gh-axi" PATH="$fakebin:$PATH" \
+    env -u GH_REPO "$GH_AXI_SHIM" pr create --title safe --body safe 2>&1)
+  rc=$?
+  [ "$rc" -ne 0 ] || fail "gh-axi must refuse a different configured default repository"
+  [ ! -s "$log" ] || fail "the shim delegated a PR with an unapproved default repository"
   pass "delivery guard: gh-axi PR writes are refused or allowed by the same durable target"
 }
+
+test_github_shims_use_effective_host() (
+  local rec repo home fakebin upstream fork gate out rc shim method expected fixture_path
+  local -a method_args
+  rec=$(make_repo effective-host)
+  IFS='|' read -r repo home fakebin upstream fork gate <<EOF
+$rec
+EOF
+  cd "$repo" || fail "could not enter the delivery fixture"
+  unset GH_HOST
+  export FM_HOME="$home" GH_REPO=captain/widgets GH_CONFIG_DIR="$home/gh"
+  fixture_path="$fakebin:$PATH"
+  export FM_DELIVERY_GUARD_ROOT="$ROOT"
+  export FM_REAL_GH="$fakebin/gh" FM_REAL_GH_AXI="$fakebin/gh-axi"
+  export GH_ACCOUNT_LOG="$home/accounts"
+  mkdir -p "$GH_CONFIG_DIR"
+  cat > "$fakebin/gh" <<'SH'
+#!/usr/bin/env bash
+host=${GH_HOST:-$(sed -n 's/^\([a-z.]*\):$/\1/p' "$GH_CONFIG_DIR/hosts.yml")}
+printf 'delegated to %s\n' "$host"
+printf 'GH_REPO=%s\n' "${GH_REPO-<unset>}"
+printf 'arg=%s\n' "$@"
+case " $* " in *' --input - '*) cat ;; esac
+SH
+  PATH="$fixture_path" "$GUARD" arm widgets "$repo" >/dev/null || fail "could not arm the host fixture"
+
+  for shim in "$GH_SHIM" "$GH_AXI_SHIM"; do
+    printf 'enterprise.example:\n    user: fixture\n' > "$GH_CONFIG_DIR/hosts.yml"
+    out=$({ if [ "$shim" = "$GH_AXI_SHIM" ]; then
+      PATH="$fixture_path" "$shim" api POST /repos/captain/widgets/pulls
+    else
+      PATH="$fixture_path" "$shim" api -X POST /repos/captain/widgets/pulls
+    fi; } 2>&1); rc=$?
+    [ "$rc" -ne 0 ] || fail "an unapproved configured host should be refused: $out"
+    assert_contains "$out" 'pull-request would write to enterprise.example/captain/widgets' \
+      "the guard did not authorize against the configured host"
+    [ ! -e "$GH_ACCOUNT_LOG" ] || fail "an unapproved destination reached the account lookup"
+  done
+  out=$(PATH="$fixture_path" "$GH_AXI_SHIM" pr create --title safe --body safe 2>&1); rc=$?
+  [ "$rc" -ne 0 ] || fail "a PR with a bare GH_REPO must use the configured CLI host"
+  assert_contains "$out" 'pull-request would write to enterprise.example/captain/widgets' \
+    "PR authorization ignored the configured host"
+
+  for method in -XPOST -X=POST '-X POST'; do
+    read -r -a method_args <<< "$method"
+    out=$(PATH="$fixture_path" GH_HOST=github.com "$GH_AXI_SHIM" api "${method_args[@]}" '/repos/{owner}/{repo}/pulls' \
+      --field 'title={owner}/{repo}' 2>&1); rc=$?
+    expect_code 0 "$rc" "the raw REST write should succeed with $method: $out"
+    assert_contains "$out" 'delegated to github.com' "the explicit environment host was not pinned"
+    assert_contains "$out" 'GH_REPO=captain/widgets' "raw REST lost its placeholder context"
+    assert_contains "$out" 'arg=/repos/{owner}/{repo}/pulls' "raw REST changed the native endpoint"
+    assert_contains "$out" 'arg=title={owner}/{repo}' "raw REST changed the native field"
+    case "$out" in *'arg=--repo'*) fail "raw REST unexpectedly injected a repository flag" ;; esac
+  done
+
+  out=$(printf '{"body":"safe stdin"}\n' | PATH="$fixture_path" GH_HOST=github.com "$GH_AXI_SHIM" api POST \
+    /repos/captain/widgets/pulls --input - 2>&1); rc=$?
+  expect_code 0 "$rc" "piped raw REST write should succeed: $out"
+  expected=$(printf 'arg=--method\narg=POST')
+  assert_contains "$out" "$expected" "positional method did not reach native gh as an option"
+  assert_contains "$out" '{"body":"safe stdin"}' "inspected REST input did not reach the delegate"
+  assert_contains "$(cat "$GH_ACCOUNT_LOG")" github.com "account lookup ignored the pinned host"
+
+  rm -f "$GH_ACCOUNT_LOG"
+  out=$(PATH="$fixture_path" "$GH_SHIM" api /repos/upstream/widgets/pulls -q POST 2>&1); rc=$?
+  expect_code 0 "$rc" "filtered read should keep its native delegate: $out"
+  assert_contains "$out" 'delegated to enterprise.example' "filtered read should retain its original host resolution"
+  [ ! -e "$GH_ACCOUNT_LOG" ] || fail "a filtered read reached the write account check"
+
+  out=$(PATH="$fixture_path" "$GH_AXI_SHIM" api POST /repos/captain/widgets/pulls --hostname github.com 2>&1); rc=$?
+  expect_code 0 "$rc" "the explicit API host should outrank the configured host: $out"
+  assert_contains "$out" 'delegated to github.com' "the API hostname did not pin the delegated environment"
+
+  jq '.repositories.widgets.forkPushUrl = "https://enterprise.example/captain/widgets.git"' \
+    "$home/config/repository-policy.json" > "$home/new-policy" || fail "could not prepare the enterprise policy"
+  mv "$home/new-policy" "$home/config/repository-policy.json"
+  : > "$GH_ACCOUNT_LOG"
+  out=$(PATH="$fixture_path" FAKE_GH_ACCOUNT_HOST=enterprise.example "$GH_SHIM" api /repos/captain/widgets/pulls -f title=safe 2>&1); rc=$?
+  expect_code 0 "$rc" "the configured enterprise destination should be checked and allowed: $out"
+  [ "$(cat "$GH_ACCOUNT_LOG")" = enterprise.example ] || fail "the account lookup used a different host"
+  assert_contains "$out" 'repository=enterprise.example/captain/widgets account=captain' \
+    "the Enterprise write did not announce the checked identity"
+  assert_contains "$out" 'delegated to enterprise.example' "the Enterprise write lost the pinned host"
+  pass "delivery guard: REST writes pin the checked host and preserve native request context"
+)
 
 
 test_pre_push_with_exported_gh_repo() {
@@ -1181,6 +1286,7 @@ test_authenticated_account_mismatch_refuses
 test_effective_push_url_rewrite_refuses
 test_no_mistakes_checks_branch_and_pr_targets
 test_gh_axi_pr_write_shim_refuses_and_allows
+test_github_shims_use_effective_host || exit $?
 test_pre_push_with_exported_gh_repo
 test_check_pr_body_patterns
 test_shims_refuse_pr_body_leaks

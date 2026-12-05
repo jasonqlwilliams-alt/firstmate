@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Spawn-only gh-axi shim: fail closed on PR writes outside the configured fork.
+# Spawn-only gh-axi shim: guard pull-request and REST repository writes.
+# REST writes with native flags or GH_REPO delegate directly to gh api.
 set -u
 
 ROOT=${FM_DELIVERY_GUARD_ROOT:-}
@@ -28,4 +29,11 @@ if [ -n "${FM_SAVED_STDIN_FILE:-}" ] && [ -f "$FM_SAVED_STDIN_FILE" ]; then
   exec 0< "$FM_SAVED_STDIN_FILE"
   rm -f "$FM_SAVED_STDIN_FILE"
 fi
-exec "$REAL" "$@"
+if [ "${FM_GITHUB_DELEGATE_GH:-0}" = 1 ]; then
+  if [ -z "${FM_REAL_GH:-}" ] || [ ! -x "$FM_REAL_GH" ] || [ "$FM_REAL_GH" -ef "$ROOT/bin/fm-delivery-shims/gh" ]; then
+    echo "REFUSED: the real gh executable is required for a raw REST write." >&2
+    exit 1
+  fi
+  REAL=$FM_REAL_GH
+fi
+exec "$REAL" ${FM_GITHUB_DELEGATE_ARGS[@]+"${FM_GITHUB_DELEGATE_ARGS[@]}"}
