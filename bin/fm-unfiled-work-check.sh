@@ -12,13 +12,28 @@ DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
 
 # shellcheck source=bin/fm-session-lock-lib.sh
 . "$SCRIPT_DIR/fm-session-lock-lib.sh"
-if [ "${1:-}" = --owner-current ]; then
-  [ "$#" -eq 6 ] || exit 1
-  fm_session_lock_matches_generation "$2" "$3" "$4" \
-    && [ "$FM_SESSION_LOCK_START" = "$5" ] \
-    && fm_session_lock_start_matches "$3" "$6"
-  exit $?
-fi
+case "${1:-}" in
+  --publish|--release-publication)
+    [ "$#" -ge 2 ] || exit 1
+    FM_STATE_OVERRIDE=$2
+    # shellcheck source=bin/fm-wake-lib.sh
+    FM_WAKE_NO_MKDIR=1 . "$SCRIPT_DIR/fm-wake-lib.sh"
+    claim="$STATE/.lock.acquire"
+    if [ "$1" = --release-publication ]; then
+      fm_lock_release "$claim"
+      exit $?
+    fi
+    [ "$#" -eq 7 ] || exit 1
+    fm_lock_try_acquire "$claim" || exit 0
+    if ! { fm_session_lock_matches_generation "$STATE" "$4" "$5" \
+        && [ "$FM_SESSION_LOCK_START" = "$6" ] \
+        && fm_session_lock_start_matches "$4" "$7"; }; then
+      fm_lock_release "$claim"
+      exit 0
+    fi
+    exec perl "$SCRIPT_DIR/fm-unfiled-work-check.pl" --publish "$STATE" "$3"
+    ;;
+esac
 
 PAYLOAD=$(cat 2>/dev/null || true)
 # shellcheck source=bin/fm-primary-scope-lib.sh
@@ -85,6 +100,6 @@ fm_lock_try_acquire "$lock" 2>/dev/null || exit 0
 trap 'fm_lock_release "$lock" 2>/dev/null' EXIT
 now=$(date +%s) || exit 0
 FM_HOME="$home" FM_DATA_OVERRIDE="$data" perl "$SCRIPT_DIR/fm-unfiled-work-check.pl" \
-  "$root" "$state" "$now" "$backend" "$backlog_bound" "$secondmates" \
+  scan "$state" "$now" "$root" "$backend" "$backlog_bound" "$secondmates" \
   "$owner_pid" "$owner_generation" "$owner_recorded_start" "$owner_start" 2>/dev/null
 exit 0

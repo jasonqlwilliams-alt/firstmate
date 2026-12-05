@@ -100,6 +100,7 @@ The exclusions are hidden entries, symlinks, registered secondmates and secondma
 At the first Stop that confirms an entry is unfiled, the check records its first-seen time in the home's state directory.
 That first observation can be a turn after absorption, so an alert can arrive a turn plus 30 minutes after the work entered `data/`.
 At the first Stop at least 30 minutes later with a complete backlog lookup that still shows no filing, the check appends one `unfiled-work:` line to the private home-local `turn-gap.log`.
+If an existing log grants access to the group or other users, overdue alerts stay pending until the log is replaced with a private file.
 Filing or removing the entry retires its record, and edits to the entry leave the original first-seen time and logged status intact.
 
 ## Recorded endpoint loss

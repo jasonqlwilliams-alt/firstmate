@@ -221,11 +221,12 @@ test_archive_fallback_and_backlog_relative_paths() {
   data="$dir/home/instance/records"
   mkdir -p "$data/encoded dir" "$data/relative-dir" "$data/home-relative" "$data/old-task" "$dir/.tasks-axi"
   mkdir "$data/audit" "$data/audit(v2)" "$data/audit((v3))" "$data/plain" "$data/plain(v2)" \
+    "$data/comma" "$data/ready!" \
     "$data/valid-parent" "$data/missing-parent" "$data/symlink-parent" "$dir/link-target"
   ln -s "$dir/link-target" "$data/link"
   touch "$data/encoded file.md" "$data/relative.md" "$data/unfiled.md" "$data/anchor.md" \
     "$data/query#name.md" "$data/url-only.md" "$data/wrong-alias.md" "$data/absolute.md" \
-    "$data/results(v2).md" "$data/plain-report(v2).md"
+    "$data/results(v2).md" "$data/plain-report(v2).md" "$data/comma,final.md"
   printf '[markdown]\npath = "records/wrong.md"\n' > "$dir/home/instance/.tasks.toml"
   printf "[ markdown ]\narchive = 'records/unused.md'\narchive = 'records/relative-dir/../User History #1.md '\n" \
     > "$dir/user-config.toml"
@@ -243,13 +244,14 @@ test_archive_fallback_and_backlog_relative_paths() {
   The bare references are records/plain(v2)/report.md and records/plain-report(v2).md.
   See records/relative-dir/../valid-parent/report.md.
   These do not resolve locally: records/missing/../missing-parent/report.md and records/link/../symlink-parent/report.md.
+  See records/comma,final.md. Related material lives at records/ready!.
 MD
   printf '  The absolute address is <%s>.\n' "$data/absolute.md" >> "$data/backlog.md"
   stop_silently "$dir" "$NOW" FM_DATA_OVERRIDE="$data"
   stop_silently "$dir" "$DUE" FM_DATA_OVERRIDE="$data"
-  assert_alerts "$dir" 7 instance/records/unfiled.md instance/records/url-only.md \
+  assert_alerts "$dir" 8 instance/records/unfiled.md instance/records/url-only.md \
     instance/records/wrong-alias.md instance/records/audit instance/records/plain \
-    instance/records/missing-parent instance/records/symlink-parent
+    instance/records/missing-parent instance/records/symlink-parent instance/records/comma
   pass "symlinked user config selects the archive and complete home-local paths file their work"
 }
 
@@ -351,13 +353,15 @@ test_committed_alert_survives_interrupted_ledger_update() {
   ledger="$dir/home/state/.unfiled-work-seen"
   mkdir "$dir/home/data/absorbed"
   stop_silently "$dir" "$NOW"
+  mkdir "$dir/home/data/later"
+  stop_silently "$dir" "$((NOW + 1))"
   cp -p "$ledger" "$dir/before-append"
   stop_silently "$dir" "$DUE"
   assert_alerts "$dir" 1 data/absorbed
   cp -p "$dir/before-append" "$ledger"
   stop_silently "$dir" "$((DUE + 1))"
-  assert_alerts "$dir" 1 data/absorbed
-  pass "an append committed before ledger publication still counts exactly once"
+  assert_alerts "$dir" 2 data/absorbed data/later
+  pass "a Stop recovers committed alerts and appends newly overdue work exactly once"
 }
 
 test_unavailable_sources_block_alerts() {
@@ -416,9 +420,14 @@ test_stop_log_is_local_and_private() {
   rm "$log"
   printf 'operator entry\n' > "$log"
   chmod 644 "$log"
+  exec 9< "$log"
   stop_silently "$dir" "$((DUE + 1))" FM_TURN_GAP_LOG="$outside"
+  assert_equals "operator entry" "$(cat <&9)" "a reader of the permissive inode received task details"
+  exec 9<&-
+  mv "$log" "$dir/old-turn-gap.log"
+  stop_silently "$dir" "$((DUE + 2))" FM_TURN_GAP_LOG="$outside"
   assert_equals "external log" "$(cat "$outside")" "an external override received task details"
-  assert_equals "operator entry" "$(head -n 1 "$log")" "the check replaced an existing log line"
+  assert_equals "operator entry" "$(cat "$dir/old-turn-gap.log")" "the hook modified the permissive inode"
   assert_alerts "$dir" 1 data/absorbed
   assert_private_log "$log"
   pass "task details stay in the private home-local stop log"
@@ -462,6 +471,51 @@ test_replaced_owner_cannot_publish_stop_results() {
   pass "owner replacement prevents alert, diagnostic, and observation writes"
 }
 
+test_stop_shares_the_session_publication_mutex() {
+  local dir state ledger
+  dir=$(make_case session-publication)
+  state="$dir/home/state"
+  ledger="$state/.unfiled-work-seen"
+  mkdir "$dir/home/data/overdue"
+  stop_silently "$dir" "$NOW"
+  cp "$ledger" "$dir/before-contention"
+  (
+    FM_HOME="$dir/home"
+    FM_STATE_OVERRIDE="$state"
+    # shellcheck source=bin/fm-wake-lib.sh
+    FM_WAKE_NO_MKDIR=1 . "$ROOT/bin/fm-wake-lib.sh"
+    fm_lock_try_acquire "$state/.lock.acquire" || fail "the fixture must hold the session publication mutex"
+    trap 'fm_lock_release "$state/.lock.acquire"' EXIT
+    stop_silently "$dir" "$DUE"
+    assert_alerts "$dir" 0
+    cmp "$ledger" "$dir/before-contention" || fail "Stop changed the ledger during session publication"
+  ) || fail "Stop must leave all writes pending while the owner publisher holds the mutex"
+
+  cat > "$dir/fakebin/perl" <<'PERL_SHIM'
+#!/usr/bin/env bash
+if [ "${2:-}" = --publish ]; then
+  (
+    FM_STATE_OVERRIDE="$3"
+    FM_WAKE_NO_MKDIR=1 . "$TEST_STOP_ROOT/bin/fm-wake-lib.sh"
+    if fm_lock_try_acquire "$STATE/.lock.acquire"; then
+      fm_lock_release "$STATE/.lock.acquire"
+      printf 'free\n' > "$FM_HOME/mutex-observation"
+    else
+      printf 'held\n' > "$FM_HOME/mutex-observation"
+    fi
+  )
+fi
+exec "$TEST_STOP_PERL" "$@"
+PERL_SHIM
+  chmod +x "$dir/fakebin/perl"
+  stop_silently "$dir" "$DUE" TEST_STOP_ROOT="$ROOT" TEST_STOP_PERL="$(command -v perl)"
+  assert_present "$dir/home/mutex-observation" "the fixture must observe contention at publication"
+  assert_equals held "$(cat "$dir/home/mutex-observation")" "the mutex must remain held during the commit"
+  assert_alerts "$dir" 1 data/overdue
+  assert_absent "$state/.lock.acquire" "the Stop must release the session publication mutex"
+  pass "Stop serializes its writes with session-owner publication"
+}
+
 command -v jq >/dev/null 2>&1 || fail "test host must provide jq"
 command -v perl >/dev/null 2>&1 || fail "test host must provide perl"
 test_clock_and_once_only
@@ -477,3 +531,4 @@ test_unavailable_sources_block_alerts
 test_stop_log_is_local_and_private
 test_nonowner_is_inert
 test_replaced_owner_cannot_publish_stop_results
+test_stop_shares_the_session_publication_mutex
