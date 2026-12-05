@@ -68,6 +68,12 @@ unset TASKS_AXI_FILE TASKS_AXI_BACKEND
 # shellcheck disable=SC2034
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
+# fm_evidence_redact: every pane dump, transcript, or file a test writes as
+# evidence pipes through it before the bytes are written; the library header
+# owns what it replaces.
+# shellcheck source=bin/fm-evidence-redact-lib.sh
+. "$ROOT/bin/fm-evidence-redact-lib.sh"
+
 # --- reporters --------------------------------------------------------------
 
 fail() {

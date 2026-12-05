@@ -679,18 +679,20 @@ test_relaunch_from_linked_home_preserves_recorded_worktree() {
 
   out=$(run_control "$dir" rl42 relaunch --note "continue from linked home"); rc=$?
   if [ "${FM_TEST_EVIDENCE:-0}" = 1 ]; then
-    printf '# evidence begin: linked-home relaunch\n'
-    printf '$ bin/fm-control.sh rl42 relaunch --note "continue from linked home"\n%s\nexit=%s\n' "$out" "$rc"
-    printf 'worker HEAD before=%s after=%s\n' "$head" "$(git -C "$dir/wt" rev-parse HEAD)"
-    printf 'saved task metadata:\n'; cat "$dir/home/state/rl42.meta"
-    printf 'worker status:\n'; git -C "$dir/wt" status --short
-    printf 'preserved task.txt:\n'; cat "$dir/wt/task.txt"
-    if [ -e "$fetch_head" ]; then
-      printf 'worker FETCH_HEAD:\n'; cat "$fetch_head"
-    else
-      printf 'worker FETCH_HEAD absent\n'
-    fi
-    printf '# evidence end\n'
+    {
+      printf '# evidence begin: linked-home relaunch\n'
+      printf '$ bin/fm-control.sh rl42 relaunch --note "continue from linked home"\n%s\nexit=%s\n' "$out" "$rc"
+      printf 'worker HEAD before=%s after=%s\n' "$head" "$(git -C "$dir/wt" rev-parse HEAD)"
+      printf 'saved task metadata:\n'; cat "$dir/home/state/rl42.meta"
+      printf 'worker status:\n'; git -C "$dir/wt" status --short
+      printf 'preserved task.txt:\n'; cat "$dir/wt/task.txt"
+      if [ -e "$fetch_head" ]; then
+        printf 'worker FETCH_HEAD:\n'; cat "$fetch_head"
+      else
+        printf 'worker FETCH_HEAD absent\n'
+      fi
+      printf '# evidence end\n'
+    } | fm_evidence_redact
   fi
   expect_code 0 "$rc" "a linked spawning home should relaunch its recorded copy"$'\n'"$out"
   [ "$(meta_field "$dir" rl42 worktree)" = "$dir/wt" ] || fail "relaunch replaced the recorded copy"

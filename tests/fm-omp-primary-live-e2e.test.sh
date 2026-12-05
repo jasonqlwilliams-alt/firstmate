@@ -30,9 +30,9 @@ fail() {
     printf '# rpc frame types seen:\n' >&2
     grep -o '"type":"[a-z_]*"' "$RPC_LOG" 2>/dev/null | sort | uniq -c | sort -rn | head -30 >&2
     printf '# guard spy log:\n' >&2
-    tail -12 "${GUARD_SPY_LOG:-/dev/null}" >&2 2>/dev/null
+    tail -12 "${GUARD_SPY_LOG:-/dev/null}" 2>/dev/null | fm_evidence_redact >&2
     printf '# last stderr lines:\n' >&2
-    tail -5 "${RPC_ERR:-/dev/null}" >&2
+    tail -5 "${RPC_ERR:-/dev/null}" | fm_evidence_redact >&2
     if [ "${FM_OMP_LIVE_KEEP:-0}" = 1 ]; then
       printf '# lab kept at %s\n' "$LAB" >&2
       trap - EXIT

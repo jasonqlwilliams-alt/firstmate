@@ -153,7 +153,7 @@ EOF
   )
   status=$?
   if [ "${FM_TEST_EVIDENCE:-0}" = 1 ]; then
-    printf '%s\n' "$out"
+    printf '%s\n' "$out" | fm_evidence_redact
   fi
   lock_pid=$(sed -n 's/^T1_LOCK_PID=//p' <<<"$out" | tail -1)
   messages=$(sed -n 's/^T1_MESSAGES=//p' <<<"$out" | tail -1)
@@ -215,8 +215,10 @@ test_handling_successor_does_not_go_blind() {
   ! grep -F 'check: rearm-resurface' "$out" >/dev/null \
     || { kill -TERM "$child" 2>/dev/null || true; fail "handling successor emitted synthetic recovery instead of supervising: $(cat "$out")"; }
   if [ "${FM_TEST_EVIDENCE:-0}" = 1 ]; then
-    printf 'T2_WATCH_OUTPUT=%s\n' "$(tr '\n' ' ' < "$out")"
-    printf 'T2_QUEUE_ROW=%s\n' "$(grep "$(printf '\tsignal\tcrew.status\t')" "$state/.wake-queue" | tail -1)"
+    {
+      printf 'T2_WATCH_OUTPUT=%s\n' "$(tr '\n' ' ' < "$out")"
+      printf 'T2_QUEUE_ROW=%s\n' "$(grep "$(printf '\tsignal\tcrew.status\t')" "$state/.wake-queue" | tail -1)"
+    } | fm_evidence_redact
   fi
   kill -TERM "$child" 2>/dev/null || true
   wait "$child" 2>/dev/null || true

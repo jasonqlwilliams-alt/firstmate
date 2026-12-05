@@ -51,7 +51,7 @@ wait_for_text() {
     sleep 0.5
     i=$((i + 1))
   done
-  capture >&2
+  capture | fm_evidence_redact >&2
   return 1
 }
 
@@ -64,7 +64,7 @@ wait_for_exact_line() {
     sleep 0.5
     i=$((i + 1))
   done
-  capture >&2
+  capture | fm_evidence_redact >&2
   return 1
 }
 

@@ -107,7 +107,7 @@ check_harness_idle_empty() {  # <name> <launch-cmd...>
   if [ "$verdict" != empty ]; then
     printf '# %s pane tail at failure:\n' "$name" >&2
     tmux -L "$SOCKET" capture-pane -p -t "$SESSION:$win" 2>/dev/null \
-      | grep '[^[:space:]]' | tail -8 | sed 's/^/#   /' >&2
+      | grep '[^[:space:]]' | tail -8 | fm_evidence_redact | sed 's/^/#   /' >&2
     FAILED=1
     printf 'not ok - %s (%s): idle composer never classified empty (last verdict: %s)\n' \
       "$name" "$version" "${verdict:-unreadable}" >&2
@@ -147,7 +147,7 @@ check_rovo_idle_and_typed() {
   if [ "$verdict" != empty ]; then
     printf '# rovo pane tail at failure:\n' >&2
     tmux -L "$SOCKET" capture-pane -p -t "$SESSION:$win" 2>/dev/null \
-      | grep '[^[:space:]]' | tail -8 | sed 's/^/#   /' >&2
+      | grep '[^[:space:]]' | tail -8 | fm_evidence_redact | sed 's/^/#   /' >&2
     FAILED=1
     printf 'not ok - rovo (%s): idle composer never classified empty on a rovo pane (last verdict: %s)\n' \
       "$version" "${verdict:-unreadable}" >&2

@@ -164,7 +164,7 @@ while [ "$i" -lt 100 ]; do
   sleep 0.2; i=$((i+1))
 done
 if [ -n "${FM_CODEX_SIGNIN_CAPTURE:-}" ]; then
-  printf '%s\n' "$screen" > "$FM_CODEX_SIGNIN_CAPTURE" || fail "$VERSION: private capture write failed"
+  printf '%s\n' "$screen" | fm_evidence_redact > "$FM_CODEX_SIGNIN_CAPTURE" || fail "$VERSION: private capture write failed"
 fi
 NATIVE_PID=$(fm_backend_codex_agent_pid tmux "$TARGET") || fail "$VERSION: exact native PID could not be verified"
 NATIVE_IDENTITY=$(LC_ALL=C ps -p "$NATIVE_PID" -o lstart= -o comm=) || fail "$VERSION: native birth identity unavailable"

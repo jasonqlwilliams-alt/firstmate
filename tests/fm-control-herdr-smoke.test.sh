@@ -29,8 +29,10 @@ fail() {
   printf 'not ok - %s\n' "$1" >&2
   if [ "${FM_TEST_EVIDENCE:-0}" = 1 ] && [ -n "${PANE_ID:-}" ]; then
     printf '# evidence: failed real Herdr pane\n' >&2
-    fm_backend_herdr_capture "$SESSION:$PANE_ID" 60 >&2 || true
-    herdr pane process-info --pane "$PANE_ID" --session "$SESSION" >&2 || true
+    {
+      fm_backend_herdr_capture "$SESSION:$PANE_ID" 60 || true
+      herdr pane process-info --pane "$PANE_ID" --session "$SESSION" || true
+    } 2>&1 | fm_evidence_redact >&2
   fi
   cleanup_all
   exit 1
@@ -39,14 +41,16 @@ pass() { printf 'ok - %s\n' "$1"; }
 
 relaunch_evidence() {
   [ "${FM_TEST_EVIDENCE:-0}" = 1 ] || return 0
-  printf '# evidence begin: real Herdr %s\n' "$1"
-  printf '$ bin/fm-spawn.sh hsmoke --relaunch --harness codex\n%s\n' "$OUT"
-  printf 'pane cwd=%s\n' "$(fm_backend_herdr_current_path "$SESSION:$PANE_ID")"
-  printf 'saved task metadata:\n'
-  cat "$HOME_DIR/state/hsmoke.meta"
-  printf 'actual pane output:\n'
-  fm_backend_herdr_capture "$SESSION:$PANE_ID" 30
-  printf '\n# evidence end\n'
+  {
+    printf '# evidence begin: real Herdr %s\n' "$1"
+    printf '$ bin/fm-spawn.sh hsmoke --relaunch --harness codex\n%s\n' "$OUT"
+    printf 'pane cwd=%s\n' "$(fm_backend_herdr_current_path "$SESSION:$PANE_ID")"
+    printf 'saved task metadata:\n'
+    cat "$HOME_DIR/state/hsmoke.meta"
+    printf 'actual pane output:\n'
+    fm_backend_herdr_capture "$SESSION:$PANE_ID" 30
+    printf '\n# evidence end\n'
+  } | fm_evidence_redact
 }
 
 command -v herdr >/dev/null 2>&1 || { echo "skip: herdr not found"; exit 0; }
@@ -422,7 +426,7 @@ case "$OUT" in
 esac
 [ "$(sed -n 's/^herdr_pane_id=//p' "$HOME_DIR/state/hsmoke.meta" | tail -1)" = "$PANE_ID" ] \
   || fail "stale launcher refusal mutated herdr_pane_id"
-[ "${FM_TEST_EVIDENCE:-0}" != 1 ] || printf '# evidence: stale launcher refused: %s\n' "$OUT"
+[ "${FM_TEST_EVIDENCE:-0}" != 1 ] || printf '# evidence: stale launcher refused: %s\n' "$OUT" | fm_evidence_redact
 
 # 2. Foreign socket launcher must fail closed without mutating metadata.
 if OUT=$(env PATH="$FAKEBIN:$PATH" FM_HOME="$HOME_DIR" HERDR_SESSION="$SESSION" \
@@ -437,7 +441,7 @@ case "$OUT" in
 esac
 [ "$(sed -n 's/^herdr_pane_id=//p' "$HOME_DIR/state/hsmoke.meta" | tail -1)" = "$PANE_ID" ] \
   || fail "foreign-socket refusal mutated herdr_pane_id"
-[ "${FM_TEST_EVIDENCE:-0}" != 1 ] || printf '# evidence: foreign socket refused: %s\n' "$OUT"
+[ "${FM_TEST_EVIDENCE:-0}" != 1 ] || printf '# evidence: foreign socket refused: %s\n' "$OUT" | fm_evidence_redact
 
 # 3. Live launcher pane: missing worker pane is recreated in launcher workspace
 #    and re-bound to the same recorded worktree.
@@ -457,14 +461,16 @@ NEW_WS_ID=$(sed -n 's/^herdr_workspace_id=//p' "$HOME_DIR/state/hsmoke.meta" | t
 [ "$(sed -n 's/^worktree=//p' "$HOME_DIR/state/hsmoke.meta" | tail -1)" = "$WT" ] \
   || fail "missing-endpoint Herdr relaunch changed the recorded worktree"
 if [ "${FM_TEST_EVIDENCE:-0}" = 1 ]; then
-  printf '# evidence begin: recreated Herdr worker endpoint\n'
-  printf 'control result: %s\n' "$OUT"
-  printf 'old pane: %s; new pane: %s; launcher workspace: %s\n' "$PANE_ID" "$NEW_PANE_ID" "$SUP_WS"
-  printf 'saved task endpoint and copy:\n'
-  sed -n '/^window=/p; /^worktree=/p; /^herdr_workspace_id=/p; /^herdr_tab_id=/p; /^herdr_pane_id=/p' "$HOME_DIR/state/hsmoke.meta"
-  printf 'Herdr pane record:\n'
-  herdr pane get "$NEW_PANE_ID" --session "$SESSION"
-  printf '# evidence end\n'
+  {
+    printf '# evidence begin: recreated Herdr worker endpoint\n'
+    printf 'control result: %s\n' "$OUT"
+    printf 'old pane: %s; new pane: %s; launcher workspace: %s\n' "$PANE_ID" "$NEW_PANE_ID" "$SUP_WS"
+    printf 'saved task endpoint and copy:\n'
+    sed -n '/^window=/p; /^worktree=/p; /^herdr_workspace_id=/p; /^herdr_tab_id=/p; /^herdr_pane_id=/p' "$HOME_DIR/state/hsmoke.meta"
+    printf 'Herdr pane record:\n'
+    herdr pane get "$NEW_PANE_ID" --session "$SESSION"
+    printf '# evidence end\n'
+  } | fm_evidence_redact
 fi
 pass "real herdr: missing-endpoint control relaunch recreates the pane in the launcher workspace while refusing stale or foreign launchers"
 

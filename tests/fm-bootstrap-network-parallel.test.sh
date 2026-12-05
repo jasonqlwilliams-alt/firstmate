@@ -318,7 +318,7 @@ EOF
       printf '=== %s bootstrap network output ===\n%s\n' "$mode" "$out"
       printf '=== %s remote operation timeline ===\n' "$mode"
       cat "$log"
-    } >> "$FM_TEST_EVIDENCE_FILE"
+    } | fm_evidence_redact >> "$FM_TEST_EVIDENCE_FILE"
   fi
 
   pass "bootstrap network ($mode): per-mate output stays intact, fail-closed, and correctly sequenced"
