@@ -23,8 +23,8 @@ No synthetic maintenance record is queued, so renewal cannot create its own supe
 Handle renewal by draining and acknowledging any real wakes, then stop promptly: the next eligible Stop acquires the successor generation.
 `FM_CLAUDE_AUTOARM_LEASE_SECONDS` may shorten the lease for isolated tests; zero, invalid values, and values above 21,600 use the six-hour bound.
 The hook fires on every Stop, and an eligible primary with supervision need admits one home-scoped owner that foregrounds `bin/fm-watch-arm.sh` inside the hook-owned process tree.
-The hook reclaims a stale numeric session-lock owner through `bin/fm-lock.sh` before changing auto-arm state, using the [shared session-lock liveness check](primary-recovery.md#start).
-A live owner outside the hook's ancestry, an absent lock, or a malformed PID line keeps the hook inert.
+The hook uses the [shared session-lock verifier](../bin/fm-session-lock-lib.sh) before changing auto-arm state and delegates stale-owner recovery to `bin/fm-lock.sh`.
+An absent lock, an unreadable owner record, or a live owner the hook cannot verify keeps it inert.
 The stale-owner claim occurs only after the existing AFK and supervision-need gates pass.
 After each non-actionable arm close, the hook rechecks the identity-matched watcher lock and fresh beacon before retrying a bounded number of times.
 A cycle-end failure is benign when that live-watcher predicate is true, and the hook suppresses the arm output and continues silently.
@@ -45,6 +45,7 @@ This is deliberate Option B ordering: the fleet is protected before the model ha
 
 Claude's Stop hook starts the successor arm at the next Stop after the handling turn, rather than before notification as Pi, omp, and OpenCode do.
 The durable wake queue preserves actionable events during the residual active-turn window, and the bounded turn-end guard enforces recovery at Stop when no watcher is live and no open generation claim is still deciding, so a finished, hung, or identity-mismatched claim cannot suppress it ([`turnend-guard.md`](turnend-guard.md#harness-integrations) owns that boundary).
+See the [watcher-gap alert](#claude-watcher-gap-alert) for the checks during this active-turn window.
 The recovery-episode contract below owns once-per-generation announcement.
 A handling successor does not re-announce; it enters its poll loop immediately and keeps scanning signals, stale panes, and checks.
 Claude's model no longer re-arms after ordinary wakes.
@@ -57,27 +58,70 @@ No adapter starts a replacement with shell `&`.
 
 The turn-end guard remains the final backstop rather than the normal continuity mechanism and cooperates with the auto-arm in its `--claude` mode.
 
+## Claude watcher-gap alert
+
+[`fm-turn-gap-check.sh`](../bin/fm-turn-gap-check.sh) tracks turns for the Claude primary that owns the session lock in a [main or secondmate home](turnend-guard.md#guard-predicates).
+It times the turn from the first prompt submission or the owning session's auto-arm rewake, keeping the start time and any alert claim when another prompt arrives during the turn.
+For a tracked turn without an alert claim, a checkpoint at or beyond the configured grace period checks for an identity-matched live watcher lock holder or a live watcher process for the effective home and state directory.
+The hook checks at `PreToolUse` for every tool and at `Stop`, even when the home has no supervision demand.
+A lock left by an exited watcher counts as absent, and a [healthy away daemon](turnend-guard.md#guard-predicates) also satisfies supervision.
+On macOS, a verified live Bash watcher whose environment is withheld suppresses the alert because the hook cannot rule out a match for this home.
+
+When none of those supervision checks succeeds, the hook tries to claim the alert for the turn, appends a `turn-gap:` entry to the stop log, and returns a nonblocking `Firstmate notice:` for Claude to display.
+The [environment settings](configuration.md#environment-variables) control the grace period (`FM_TURN_GAP_GRACE`) and stop log path (`FM_TURN_GAP_LOG`).
+The hook leaves watcher arming to the existing supervision path and never claims, drains, or writes the wake queue or any inbox.
+If claiming the alert fails because the state directory cannot record the claim, the hook reports the failure and proceeds, so later eligible checkpoints can repeat the entry and notice.
+If appending to the stop log fails, the notice reports that failure and a recorded claim still prevents another attempt during the turn.
+A gap notice includes any turn-start write failure from the same invocation.
+A hook that sees an alert claim for the tracked turn before sending a standalone tracking warning suppresses that warning.
+
+A tool call or stretch of generation that crosses grace can only be checked at the next `PreToolUse` or `Stop`.
+When `Stop` is the only checkpoint at or beyond grace, the turn can end with no log entry or notice if parallel auto-arm replaces the rewake ledger or starts a watcher before the alert hook checks.
+The parallel `Stop` hooks can also silence the next turn's alert if the turn-end stamp is written after auto-arm publishes that turn's rewake.
+The hook compares file times at filesystem precision, so a successor rewake can follow the previous turn-end stamp or a session-lock record within the same second.
+The alert hook retires the tracked start and clears its claim at `Stop`, even when the turn-end guard rejects it.
+An Escape interrupt without a closing hook or an API failure that fires `StopFailure` without `Stop` can leave the clock and alert claim in effect for the next prompt.
+The first turn of a newly resumed Claude process can go untracked if its `UserPromptSubmit` hook runs before the process acquires the session lock.
+A failed or suppressed auto-arm can start an untracked recovery turn without a prompt submission or a session PID in the ledger.
+
+The [watcher-gap regression](../tests/fm-turn-gap-check.test.sh) covers both alert checkpoints and checks that the pending inbox note and wake queue survive them.
+
 ## Recorded endpoint loss
 
-When the backend confirms that a local task's recorded endpoint is missing, the watcher clears pause tracking.
-The watcher queues `stale: <window> (the recorded endpoint is gone)` once for that recorded endpoint unless a matching [retained-copy park mark](#parking-a-task-with-its-copy-retained) suppresses the report.
+On Herdr and Zellij, the watcher checks recorded endpoints per task, even when multiple task records share one pane target.
+It queues one loss wake per confirmed endpoint incarnation unless a matching [retained-copy park mark](#parking-a-task-with-its-copy-retained) suppresses the report.
+tmux queues `stale: <window> (the recorded endpoint is gone)`.
+Herdr queues `stale: <window> (the recorded endpoint is gone for task <task>)`.
 Routine polling checks local idle secondmate presence without capturing their screens and skips recorded-endpoint polling for remote mates.
 A secondmate enters the pane-stale path only while its latest status declares `paused:` or `captain-held:`.
 A backlog hold alone leaves the secondmate on the idle polling path.
 
 The presence check in [`fm-backend.sh`](../bin/fm-backend.sh) returns `unreadable` when the evidence is inconclusive, and the watcher stays quiet.
 tmux and Herdr can confirm loss on an idle presence check or after a failed screen capture.
-For Zellij, an idle presence check can verify the recorded pane against its expected tab title.
-A missing pane or a changed title is inconclusive because the recorded session may have been renamed or replaced.
+Herdr can confirm replacement using the [recorded worker binding](herdr-backend.md#restart-and-liveness-behavior).
+Physical absence clears the pane's pause tracking.
+A verified replacement leaves the current pane's tracking to its live task.
+On Zellij, the watcher uses the expected tab title to verify idle presence and screen capture for the live task, including after pane ID reuse.
+On the idle polling path, it clears a resumed secondmate's pause tracking only after verifying its tab.
+Missing panes and mismatched titles leave endpoint loss unconfirmed because the recorded session may have been renamed or replaced.
+The watcher leaves the old task's loss unreported after Zellij reuses its pane ID.
 Failed screen captures on Zellij, cmux, and Orca stay quiet in recorded-endpoint monitoring.
 A cmux surface can move out of its recorded workspace, and a successful capture can read another surface in that workspace.
 An Orca terminal can survive after its recorded handle goes stale.
 
-The report is keyed to the recorded backend, target, and spawn generation, so a relaunch can report a fresh loss even when it reuses the target.
-A successful capture or a positive presence verdict re-arms the report, and teardown keeps the loss record until it retires the task record.
-The wake keeps its window key for routing and has a separate deduplication identity, so the drain presents both the endpoint loss and any ordinary stale wake for that window, collapsing repeated loss rows to one.
-After handling both wakes, use the drain's [printed acknowledgement](#recovery-episode-acknowledgement) to retire them.
-Where the away daemon runs, it routes the loss to its escalation digest and keeps pause tracking cleared while the loss still matches the current endpoint, even if the wait remains declared.
+On Herdr and Zellij, the watcher ties each saved pane hash to the task record and endpoint incarnation that supplied it.
+A capture for a different task or incarnation starts a fresh stale check even when the screen contents are identical.
+On upgrade, an older hash without that identity also starts a fresh check and can repeat a reminder once if the watcher cannot tie the saved reminder to the currently verified task.
+
+The report is keyed to the task record's backend, target, and spawn generation, so a relaunch can report a fresh loss even when it reuses the target.
+A successful capture or a positive presence verdict for that task re-arms its report, and teardown keeps the loss record until it retires the task record.
+The wake keeps its window key for routing.
+During recovery, the drain presents the latest loss row for every named task on a window, along with the latest unnamed loss and ordinary stale rows for that window when present.
+Handle the presented wakes before running the drain's [printed acknowledgement](#recovery-episode-acknowledgement).
+Where the away daemon runs, it routes the loss to its escalation digest.
+For a named loss, it clears the named task's daemon pause and stale markers if the loss record still matches the task's current endpoint incarnation, leaving shared pane tracking to the watcher.
+Pause reconciliation keeps that task's timers cleared while the loss record still matches, even if the task still declares a wait.
+The away daemon's existing marker names can alias task IDs such as `worker.old` and `worker_old`.
 
 The [backend verification record](verification/runtime-backends.md#recorded-endpoint-loss) covers tmux and Herdr.
 The [watcher triage regressions](../tests/fm-watch-triage.test.sh) cover wake ordering, park marks, idle secondmate polling, Zellij presence verdicts, and quiet capture failures on the experimental backends.
@@ -153,7 +197,8 @@ A live initial queue-lock holder produces one PID-naming advisory and skips the 
 Acknowledgement invocations and every other mutation-critical queue-lock acquire retain blocking semantics, so acknowledgement atomicity is unchanged.
 Main records its presented set in `state/.main-eligible-rows`.
 A branch grant is published through `bin/fm-wake-grant.sh` under that same lock in `state/.branch-eligible-rows`, bound to the live branch process and extension generation recorded in `state/.branch-eligible-owner`, and publication is refused if main already claimed any requested row.
-A main drain validates that owner evidence under the queue lock and reclaims the grant when its process is gone or its identity no longer matches.
+On a launch-bound home, the owner record also ties the grant to the current session-lock generation.
+A main drain validates that owner evidence under the queue lock and reclaims the grant when the check fails.
 A main drain claims every currently unclaimed row and excludes an active branch grant from both presentation and acknowledgement.
 Because that exclusion makes those rows invisible to main, `bin/fm-guard.sh`'s queued-wake warning counts only the rows the calling actor can itself present or retire, so an actor is never sent to a drain that provably has nothing for it.
 `bin/fm-wake-lib.sh` owns that per-actor count (`fm_wake_actor_pending_count`) alongside the grant row-list and owner-record reads that the drain and `bin/fm-wake-grant.sh` share.

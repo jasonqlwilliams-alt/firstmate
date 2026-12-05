@@ -144,12 +144,6 @@ fm_test_prepend_lavish_fixture() {
 
 FM_TEST_CLEANUP_DIRS=()
 
-fm_test_pid_identity() {
-  local pid=$1
-  FM_STATE_OVERRIDE="${TMPDIR:-/tmp}" bash -c \
-    '. "$1"; fm_pid_identity "$2"' _ "$ROOT/bin/fm-wake-lib.sh" "$pid"
-}
-
 fm_test_stale_start_token() {
   local stale ticks
   case "$1" in
@@ -214,17 +208,60 @@ FM_TEST_STUB_MAX_BLOCK_SECONDS=${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}
 export FM_TEST_STUB_MAX_BLOCK_SECONDS
 
 fm_test_cleanup() {
-  local d
-  fm_test_reap_procevent_homes
-  for d in "${FM_TEST_CLEANUP_DIRS[@]:-}"; do
-    [ -n "$d" ] && rm -rf "$d"
-  done
+  local d scratch status=0
+  local -a dirs=("${FM_TEST_CLEANUP_DIRS[@]:-}")
+  fm_test_reap_procevent_homes || status=1
   if [ -f "$FM_TEST_CLEANUP_REGISTRY" ]; then
     while IFS= read -r d; do
-      [ -n "$d" ] && rm -rf "$d"
+      case "$d" in
+        treehouse-scratch$'\t'*)
+          scratch=${d#*$'\t'}
+          fm_test_treehouse_remove "$scratch" || status=1
+          ;;
+        '') ;;
+        *) dirs+=("$d") ;;
+      esac
     done < "$FM_TEST_CLEANUP_REGISTRY"
-    rm -f "$FM_TEST_CLEANUP_REGISTRY"
+    rm -f "$FM_TEST_CLEANUP_REGISTRY" || status=1
   fi
+  for d in "${dirs[@]}"; do
+    [ -n "$d" ] || continue
+    rm -rf -- "$d" || status=1
+  done
+  return "$status"
+}
+
+fm_test_track_treehouse_scratch() {
+  printf 'treehouse-scratch\t%s\n' "$1" >> "$FM_TEST_CLEANUP_REGISTRY"
+}
+
+fm_test_cleanup_exit() {
+  local status=$1
+  shift
+  "$@" || [ "$status" -ne 0 ] || status=1
+  exit "$status"
+}
+
+fm_test_cleanup_after() {
+  "$@" || true
+  fm_test_cleanup
+}
+
+fm_test_track_task_tmps() {
+  local fakebin=$1 real_mktemp
+  real_mktemp=$(command -v mktemp) || return 1
+  {
+    printf '#!/usr/bin/env bash\nreal_mktemp=%q\nregistry=%q\n' "$real_mktemp" "$FM_TEST_CLEANUP_REGISTRY"
+    cat <<'SH'
+set -eu
+path=$("$real_mktemp" "$@")
+if [ "$#" -eq 2 ] && [ "$1" = -d ] && [[ "$2" =~ ^/tmp/fm-[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}\+XXXXXX$ ]]; then
+  printf '%s\n' "$path" >> "$registry"
+fi
+printf '%s\n' "$path"
+SH
+  } > "$fakebin/mktemp"
+  chmod +x "$fakebin/mktemp"
 }
 
 fm_test_tmproot() {
@@ -241,19 +278,32 @@ fm_test_tmproot() {
   printf '%s\n' "$root"
 }
 
+# shellcheck source=tests/treehouse-test-helpers.sh
+. "$ROOT/tests/treehouse-test-helpers.sh" || fail "cannot load Treehouse test setup"
+
 if [ "${FM_TEST_FIXTURE_REAPER_CHILD:-0}" != 1 ]; then
   FM_TEST_CLEANUP_REGISTRY=$(mktemp "${FM_TEST_REGISTRY_DIR:-${TMPDIR:-/tmp}}/.fm-test-cleanup.$$.XXXXXX") || return 1
-  FM_TEST_OWNER_IDENTITY=$(fm_test_pid_identity "$$") || {
+  FM_TEST_OWNER_IDENTITY=$(TZ=UTC0 fm_test_pid_identity "$$") || {
     rm -f "$FM_TEST_CLEANUP_REGISTRY"
     return 1
   }
   FM_TEST_PROCEVENT_REGISTRY=$(mktemp "${TMPDIR:-/tmp}/.fm-test-procevent.$$.XXXXXX") || return 1
 
-  trap fm_test_cleanup EXIT
-  trap 'fm_test_cleanup; exit 130' INT
-  trap 'fm_test_cleanup; exit 143' TERM
-  trap 'fm_test_cleanup; exit 129' HUP
-  trap 'fm_test_cleanup; exit 131' QUIT
+  trap 'fm_test_cleanup_exit "$?" fm_test_cleanup' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  trap 'exit 129' HUP
+  trap 'exit 131' QUIT
+
+  FM_TEST_OWNED_TREEHOUSE=
+  if [ -z "${FM_TEST_TREEHOUSE_DIR:-}" ] || [ ! -f "$FM_TEST_TREEHOUSE_DIR/.fm-test-treehouse" ]; then
+    fm_test_treehouse_setup "$$" "$FM_TEST_OWNER_IDENTITY" || fail "cannot create a Treehouse test directory"
+    FM_TEST_OWNED_TREEHOUSE=$FM_TEST_TREEHOUSE_DIR
+    if ! fm_test_track_treehouse_scratch "$FM_TEST_TREEHOUSE_DIR"; then
+      fm_test_treehouse_remove "$FM_TEST_TREEHOUSE_DIR"
+      fail "cannot register the Treehouse test directory for cleanup"
+    fi
+  fi
 fi
 
 # --- detached fixture cleanup ----------------------------------------------
@@ -401,6 +451,26 @@ fm_test_owner_is_alive() {  # <pid> <identity>
   [ "$identity" = "$2" ]
 }
 
+fm_test_cwd_sleeper_identity() {
+  local pid=$1 command_name i
+  for ((i=0; i<100; i++)); do
+    command_name=$(ps -p "$pid" -o comm= 2>/dev/null) || return 1
+    case "$command_name" in
+      sleep|*/sleep) TZ=UTC0 fm_test_pid_identity "$pid"; return ;;
+    esac
+    sleep 0.05
+  done
+  return 1
+}
+
+fm_test_stop_sleeper() {
+  local pid=$1 identity=$2
+  if [ -n "$identity" ] && fm_test_owner_is_alive "$pid" "$identity"; then
+    kill "$pid" 2>/dev/null || return 0
+    wait "$pid" 2>/dev/null || true
+  fi
+}
+
 fm_test_finish_fixture_reaper() {  # <exit status>
   local status=$1
   trap '' INT TERM HUP QUIT
@@ -430,7 +500,7 @@ fm_test_arm_fixture_reaper() {
       sleep 0.2
     done
     fm_test_reap_fixture_processes || exit 1
-    fm_test_cleanup
+    fm_test_cleanup || exit 1
     rm -rf -- "$TMPDIR"
   ' _ "$ROOT/tests/lib.sh" "$$" "$owner_identity" "$FM_TEST_CLEANUP_REGISTRY" \
     "$FM_TEST_PROCEVENT_REGISTRY" >/dev/null 2>&1 </dev/null &
@@ -443,46 +513,14 @@ fm_test_arm_fixture_reaper() {
   trap 'exit 131' QUIT
 }
 
-# fm_test_reap_orphans: best-effort sweep for fixture roots left behind by a
-# prior run that was killed hard enough to skip the traps above (e.g. a
-# SIGKILL timeout). Only removes directories carrying the .fm-test-fixture
-# marker fm_test_tmproot writes, so it never touches unrelated fm-* tmp dirs
-# from real (non-test) firstmate commands. The marker identifies the owning
-# shell across PID reuse, so the same live owner always wins over the age
-# fallback for dead or unowned roots.
-FM_TEST_ORPHAN_MAX_AGE_SECONDS=${FM_TEST_ORPHAN_MAX_AGE_SECONDS:-3600}
-
-fm_test_reap_orphans() {
-  local marker dir mtime now owner_pid owner_identity current_identity
-  now=$(date +%s)
-  for marker in "${TMPDIR:-/tmp}"/fm-*/.fm-test-fixture; do
-    [ -e "$marker" ] || continue
-    owner_pid=$(sed -n '1p' "$marker" 2>/dev/null) || owner_pid=
-    owner_identity=$(sed -n '2,$p' "$marker" 2>/dev/null) || owner_identity=
-    case "$owner_pid" in
-      '' | *[!0-9]*) ;;
-      *)
-        current_identity=$(fm_test_pid_identity "$owner_pid" 2>/dev/null) || current_identity=
-        if [ -n "$owner_identity" ] && [ "$current_identity" = "$owner_identity" ]; then
-          continue
-        fi
-        ;;
-    esac
-    mtime=$(stat -c %Y "$marker" 2>/dev/null || stat -f %m "$marker" 2>/dev/null) || continue
-    [ $((now - mtime)) -ge "$FM_TEST_ORPHAN_MAX_AGE_SECONDS" ] || continue
-    dir=$(dirname "$marker")
-    if [ -d "$dir" ] && [ ! -L "$dir" ]; then
-      find "$dir" -type d -exec chmod u+rwx {} + 2>/dev/null || true
-    fi
-    rm -rf "$dir"
-  done
-}
-
 # A parent coordinator can reap once before it starts isolated child sections.
 # Those children use their own EXIT cleanup and must not spend their bounded
 # execution window repeating the same global stale-fixture scan.
 if [ "${FM_TEST_SKIP_ORPHAN_REAP:-0}" != 1 ]; then
   fm_test_reap_orphans
+  if [ ! "${TMPDIR:-/tmp}" -ef /tmp ]; then
+    fm_test_reap_orphans /tmp fm-test-treehouse.
+  fi
 fi
 
 # --- live-capability gate ---------------------------------------------------
@@ -596,6 +634,38 @@ fm_fakebin() {
   printf '%s\n' "$fakebin"
 }
 
+fm_fake_tmux_window_ids() {  # <tmux args...>, reads ID and name pairs from stdin
+  local id name target
+  while [ "$#" -ge 2 ] && [ "$1" != -f ]; do shift; done
+  [ "$#" -ge 2 ] || return 1
+  case "$2" in
+    '#{==:#{session_name}:#{window_name},'*'}')
+      target=${2#'#{==:#{session_name}:#{window_name},'}
+      target=${target%\}}
+      ;;
+    *) return 1 ;;
+  esac
+  while IFS=' ' read -r id name; do
+    if [ "$name" = "$target" ]; then printf '%s\n' "$id"; fi
+  done
+}
+export -f fm_fake_tmux_window_ids
+
+fm_fake_tmux_new_window() {  # <inventory-file> <id> <new-window args...>
+  local inventory=$1 id=$2 session name
+  shift 2
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      -t) session=${2%:}; session=${session#=}; shift ;;
+      -n) name=$2; shift ;;
+    esac
+    shift
+  done
+  printf '%s %s:%s\n' "$id" "$session" "$name" >> "$inventory"
+  printf '%s\n' "$id"
+}
+export -f fm_fake_tmux_new_window
+
 fm_fake_exit0() {
   local fakebin=$1 tool
   shift
@@ -644,15 +714,15 @@ SH
   chmod +x "$fakebin/fm-crash-inject"
 }
 
-# fm_fake_version_tool <fakebin> <tool> <override-env-var> <default-version>
-# The stub answers `--version` with <override-env-var> when that variable is set
+# fm_fake_version_tool <fakebin> <tool> <override-env-var> <default-version> [version-flag]
+# The stub answers the version flag (default `--version`) with <override-env-var> when that variable is set
 # and non-empty, and with <default-version> otherwise; every other invocation
 # exits 0. A case that needs to drive a version floor exports the variable.
 fm_fake_version_tool() {
-  local fakebin=$1 tool=$2 override=$3 default=$4
+  local fakebin=$1 tool=$2 override=$3 default=$4 version_flag=${5:---version}
   cat > "$fakebin/$tool" <<SH
 #!/usr/bin/env bash
-if [ "\${1:-}" = --version ]; then
+if [ "\${1:-}" = '$version_flag' ]; then
   printf '%s\n' "\${$override:-$default}"
   exit 0
 fi

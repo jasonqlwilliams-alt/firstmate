@@ -400,9 +400,10 @@
 # success. A ship or scout dispatch therefore REFUSES up front, before any
 # endpoint, worktree, or record exists, unless the home's backlog has an
 # unheld, unblocked Queued or In flight item for the id; a transition that fails
-# after publication removes the record it just wrote rather than leaving a
-# worker the backlog does not own. A relaunch re-reads the row instead of
-# re-running the transition, so an eligible In-flight item is left untouched.
+# after publication attempts to roll back the new record and reports any
+# endpoint and local copy left for manual cleanup. A relaunch re-reads the row
+# instead of re-running the transition, so an eligible In-flight item is left
+# untouched.
 # The transition is
 # skipped entirely for --secondmate spawns (persistent agents are not work
 # items), on a config/backlog-backend=manual home, and in a markdown home that
@@ -533,6 +534,7 @@ fi
 . "$SCRIPT_DIR/fm-ff-lib.sh"
 # shellcheck source=bin/fm-wake-lib.sh
 . "$SCRIPT_DIR/fm-wake-lib.sh"
+fm_session_mutation_allowed "fm-spawn" || exit 1
 fm_backlog_directory_present "$STATE" "state directory" || {
   echo "error: spawn refused: $FM_BACKLOG_TRANSITION_ERROR" >&2
   exit 1
@@ -819,9 +821,8 @@ spawn_remote_secondmate() {
   if [ "$rc" -ne 0 ]; then
     fm_lock_release "$registry_lock" || true
     fm_lock_release "$SPAWN_TASK_LOCK" || true
-    # Summary first, then the doctor's own text: a caller that reports only the
-    # first line, such as the startup liveness sweep, must still say something
-    # actionable.
+    # Lead with the route-specific refusal, then forward the doctor's output
+    # for repair details.
     if [ "$rc" -eq 255 ]; then
       echo "error: remote secondmate $id readiness could not be confirmed; preserved route $host:$home" >&2
     else
@@ -987,6 +988,7 @@ spawn_remote_secondmate() {
 }
 
 BACKEND=
+SES=
 ORCA_ABORT_CLEANUP=0
 ORCA_WORKTREE_ID=
 ORCA_TERMINAL=
@@ -1014,6 +1016,9 @@ SPAWN_META_TMP=
 SPAWN_META_LOCK=
 SPAWN_META_LOCK_HELD=0
 SPAWN_META_PUBLISH_STARTED=0
+TASK_TMP=
+SPAWN_TASK_TMP_CREATED=0
+SPAWN_TASK_TMP_HANDED_OFF=0
 SPAWN_FRESH_COMMIT_PENDING=0
 SPAWN_TASK_SET_LOCK=
 SPAWN_TASK_SET_LOCK_HELD=0
@@ -1249,6 +1254,15 @@ spawn_abort_cleanup() {
     fm_lock_release "$CONFIG_INHERIT_LOCK" || true
   fi
   [ -z "$SPAWN_SLOT_ACQUIRE_FILE" ] || rm -f -- "$SPAWN_SLOT_ACQUIRE_FILE" 2>/dev/null || true
+  if [ "$status" -ne 0 ] && [ -n "$TASK_TMP" ] \
+     && [ "$(fm_meta_get "$STATE/$ID.meta" tasktmp 2>/dev/null)" != "$TASK_TMP" ]; then
+    if [ "$SPAWN_TASK_TMP_CREATED" = 1 ] && [ "$SPAWN_TASK_TMP_HANDED_OFF" = 0 ]; then
+      rmdir -- "$TASK_TMP/gotmp" "$TASK_TMP" 2>/dev/null || true
+    fi
+    if [ -d "$TASK_TMP" ]; then
+      echo "warning: task $ID's temporary directory remains at $TASK_TMP; inspect it after closing endpoint $T" >&2
+    fi
+  fi
   return "$status"
 }
 trap spawn_abort_cleanup EXIT
@@ -1588,6 +1602,23 @@ else
   ARG3=${POS[2]:-}
 fi
 [ -z "$HARNESS_ARG" ] || ARG3=$HARNESS_ARG
+
+SECONDMATE_OWNER_WRAPPER=0
+if [ "$KIND" = secondmate ]; then
+  if [ -z "$FIRSTMATE_HOME" ] && { [ -e "$STATE/$ID.meta" ] || [ -L "$STATE/$ID.meta" ]; }; then
+    fm_backlog_record_present "$STATE/$ID.meta" "task record" "$STATE" || {
+      echo "error: secondmate task record is unsafe: $FM_BACKLOG_TRANSITION_ERROR" >&2
+      exit 1
+    }
+    FIRSTMATE_HOME=$(grep '^home=' "$STATE/$ID.meta" | cut -d= -f2- || true)
+  fi
+  if [ -z "$FIRSTMATE_HOME" ]; then
+    FIRSTMATE_HOME=$(secondmate_registry_field "$DATA/secondmates.md" "$ID" home || true)
+  fi
+  if [ -n "$FIRSTMATE_HOME" ] && FM_HOME="$FIRSTMATE_HOME" fm_session_owner_enabled; then
+    SECONDMATE_OWNER_WRAPPER=1
+  fi
+fi
 
 shell_quote() {
   printf "'"
@@ -2037,12 +2068,15 @@ case "$ARG3" in
     RAW_LAUNCH=1
     LAUNCH=$ARG3
     RAW_EXECUTABLE=$(perl -MText::ParseWords=shellwords -e '
-      for my $word (shellwords($ARGV[0])) {
-        next if $word =~ /^[A-Za-z_][A-Za-z0-9_]*=/;
-        print $word; exit 0;
+      my @words = shellwords($ARGV[0]);
+      shift @words while @words && $words[0] =~ /^[A-Za-z_][A-Za-z0-9_]*=/;
+      if ($ARGV[1] eq "1" && @words && $words[0] eq "exec") {
+        shift @words;
+        shift @words if @words && $words[0] eq "--";
       }
-      exit 1;
-    ' -- "$LAUNCH") || { echo "error: raw launch has no executable" >&2; exit 1; }
+      exit 1 unless @words;
+      print $words[0];
+    ' -- "$LAUNCH" "$SECONDMATE_OWNER_WRAPPER") || { echo "error: raw launch has no executable" >&2; exit 1; }
     HARNESS=$(basename -- "$RAW_EXECUTABLE")
     ;;
   '')
@@ -2374,8 +2408,8 @@ resolve_rovo_binary() {
 # on an OAuth device-code prompt ("Sign in at this page ... Waiting for
 # approval...") waiting for a human who is not there, which would look to
 # supervision like a wedged worker rather than a missing credential.
-muse_worker_meta_api_key_present() {
-  local session worker_env
+muse_worker_meta_api_key_present() {  # [destination-session]
+  local destination=${1:-} session worker_env
   if [ "$LAUNCH_ENV_ENABLED" = 1 ]; then
     case $'\n'"$LAUNCH_ENV_NAMES"$'\n' in
       *$'\nMETA_API_KEY\n'*) ;;
@@ -2383,7 +2417,9 @@ muse_worker_meta_api_key_present() {
     esac
   fi
   [ "$BACKEND" = tmux ] || return 1
-  if [ -n "${TMUX:-}" ]; then
+  if [ -n "$destination" ]; then
+    session="=$destination:"
+  elif [ -n "${TMUX:-}" ]; then
     session=$(tmux display-message -p '#S' 2>/dev/null) || return 1
   else
     tmux has-session -t firstmate 2>/dev/null || return 1
@@ -2396,9 +2432,8 @@ muse_worker_meta_api_key_present() {
   return 1
 }
 
-muse_credential_present() {
-  local auth=$1
-  [ -s "$auth" ] || muse_worker_meta_api_key_present
+muse_credential_present() {  # <auth-file> [destination-session]
+  [ -s "$1" ] || muse_worker_meta_api_key_present "${2:-}"
 }
 
 model_flag_for_harness() {
@@ -2499,14 +2534,14 @@ effort_flag_for_harness() {
   esac
 }
 
-resolve_additional_launch_executables() {
+resolve_additional_launch_executables() {  # [destination-session]
   case "$LAUNCH" in
     *__MUSEBIN__*)
       MUSE_BIN=$(spawn_resolve_launch_binary resolve_muse_binary) || exit 1
       MUSE_CONFIG_HOME=$(resolve_directory_input XDG_CONFIG_HOME "${XDG_CONFIG_HOME:-${HOME:-}/.config}") || exit 1
       MUSE_DATA_HOME=$(resolve_directory_input XDG_DATA_HOME "${XDG_DATA_HOME:-${HOME:-}/.local/share}") || exit 1
       MUSE_AUTH_FILE="$MUSE_CONFIG_HOME/muse/auth.json"
-      if ! muse_credential_present "$MUSE_AUTH_FILE"; then
+      if ! muse_credential_present "$MUSE_AUTH_FILE" "${1:-}"; then
         if [ -n "${META_API_KEY:-}" ]; then
           echo "error: muse has no worker-reachable credential; META_API_KEY is set for fm-spawn but cannot be proven present in the $BACKEND worker environment. Store the fleet credential at '$MUSE_AUTH_FILE' with 'muse login' or 'muse auth set --api-key-stdin'. The secret will not be copied into the launch command." >&2
         else
@@ -2540,7 +2575,12 @@ resolve_additional_launch_executables() {
       ;;
   esac
 }
-[ "$RELAUNCH" -eq 1 ] || resolve_additional_launch_executables
+if [ "$RELAUNCH" -eq 0 ]; then
+  if [ "$BACKEND" = tmux ] && [ "$HARNESS" = muse ]; then
+    SES=$(fm_backend_tmux_launch_session) || exit 1
+  fi
+  resolve_additional_launch_executables "$SES"
+fi
 
 json_escape() {
   printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'
@@ -2688,19 +2728,6 @@ validate_firstmate_operational_dirs() {
     fi
   done
 }
-
-if [ "$KIND" = secondmate ]; then
-  if [ -z "$FIRSTMATE_HOME" ] && { [ -e "$STATE/$ID.meta" ] || [ -L "$STATE/$ID.meta" ]; }; then
-    fm_backlog_record_present "$STATE/$ID.meta" "task record" "$STATE" || {
-      echo "error: secondmate task record is unsafe: $FM_BACKLOG_TRANSITION_ERROR" >&2
-      exit 1
-    }
-    FIRSTMATE_HOME=$(grep '^home=' "$STATE/$ID.meta" | cut -d= -f2- || true)
-  fi
-  if [ -z "$FIRSTMATE_HOME" ]; then
-    FIRSTMATE_HOME=$(secondmate_registry_value "$ID" home || true)
-  fi
-fi
 
 if [ "$KIND" = secondmate ]; then
   [ -n "$FIRSTMATE_HOME" ] || { echo "error: no firstmate home supplied or registered for $ID" >&2; exit 1; }
@@ -3300,7 +3327,7 @@ elif [ "$RELAUNCH" -eq 1 ] && [ "$RELAUNCH_RECREATE" -eq 1 ]; then
   # is not a one-way door.
   case "$BACKEND" in
     tmux)
-      SES=$(fm_backend_tmux_container_ensure)
+      SES=$(fm_backend_tmux_container_ensure) || exit 1
       T="$SES:$W"
       WID=$(fm_backend_tmux_create_task "$SES" "$W" "$WT") || exit 1
       WT_TARGET="$WID"
@@ -3336,7 +3363,7 @@ EOF
 else
 case "$BACKEND" in
   tmux)
-    SES=$(fm_backend_tmux_container_ensure)
+    SES=$(fm_backend_tmux_container_ensure "$SES") || exit 1
     T="$SES:$W"
     # #134 robustness (tmux): fm_backend_tmux_create_task captures a stable window
     # id and pins the window name (automatic-rename/allow-rename off) so a captain's
@@ -3899,7 +3926,11 @@ if [ "$RELAUNCH" -eq 1 ]; then
   }
   resolve_launch_executables
   validate_launch_models
-  resolve_additional_launch_executables
+  if [ "$RELAUNCH_RECREATE" -eq 1 ]; then
+    resolve_additional_launch_executables "$SES"
+  else
+    resolve_additional_launch_executables
+  fi
 elif [ "$KIND" != secondmate ] && [ "$BACKEND" != orca ]; then
   # Check legacy or lost leases before get can reset any reusable slot.
   fm_treehouse_require_recorded_leases "$PROJ_ABS" "$STATE" || exit 1
@@ -4046,12 +4077,36 @@ if [ "$KIND" != secondmate ]; then
   esac
 fi
 
-# Per-task temp root: /tmp/fm-<id>/ with Go's build temp nested at gotmp/. Go won't
-# create GOTMPDIR, so mkdir before it is used; fm-teardown removes the whole root.
-# Nested (not a bare /tmp/fm-<id>/gotmp) so other per-task temp can live alongside
-# later, and teardown cleans one deterministic path. GOTMPDIR (not TMPDIR) is the
-# targeted knob: TMPDIR is too broad (affects every program's temp, not just Go's).
-TASK_TMP="/tmp/fm-$ID"
+# Per-task temp root: /tmp/fm-<id>+XXXXXX/ with Go's build temp nested at gotmp/.
+# mktemp creates the root atomically under a fresh random suffix, so no other
+# home spawning the same task id can share it. Go won't create GOTMPDIR, so mkdir
+# before it is used. Record the root as tasktmp= for teardown to validate.
+# Nested (not a bare root used as GOTMPDIR) so other per-task temp can live
+# alongside later. The short suffix keeps paths inside the socket-path limits
+# Go and tmux impose. GOTMPDIR (not TMPDIR) is the targeted knob: TMPDIR is too
+# broad (affects every program's temp, not just Go's).
+task_tmp_meta="$STATE/$ID.meta"
+if [ "$RELAUNCH" -eq 1 ] || {
+  [ "$KIND" = secondmate ] && [ -f "$task_tmp_meta" ] && [ ! -L "$task_tmp_meta" ] \
+    && [ "$(fm_meta_get "$task_tmp_meta" kind)" = secondmate ] \
+    && [ "$(fm_meta_get "$task_tmp_meta" home)" = "$PROJ_ABS" ] \
+    && [ -z "$(fm_meta_get "$task_tmp_meta" remote_host)" ]
+}; then
+  TASK_TMP=$(fm_meta_get "$task_tmp_meta" tasktmp)
+  case "$TASK_TMP" in
+    "/tmp/fm-$ID") TASK_TMP= ;;
+  esac
+  if [ ! -d "$TASK_TMP" ] || [ -L "$TASK_TMP" ] || [ ! -O "$TASK_TMP" ]; then
+    TASK_TMP=
+  fi
+fi
+if [ -z "$TASK_TMP" ]; then
+  TASK_TMP=$(mktemp -d "/tmp/fm-$ID+XXXXXX") || {
+    echo "error: could not create a private task temp root under /tmp for $ID" >&2
+    exit 1
+  }
+  SPAWN_TASK_TMP_CREATED=1
+fi
 mkdir -p "$TASK_TMP/gotmp"
 
 # Per-harness turn-end hook where enabled: a file that touches
@@ -4943,9 +4998,14 @@ case "$HARNESS" in
     ;;
 esac
 LAUNCH=${LAUNCH//__WORKTREE__/$sq_worktree}
+raw_harness_unset=
 case "$HARNESS" in
   claude|codex|opencode|pi|pi-signed|grok|kimi|gemini|muse|rovo|agy)
-    LAUNCH="env -u CURSOR_AGENT -u CURSOR_INVOKED_AS -u GEMINI_CLI $LAUNCH"
+    if [ "$SECONDMATE_OWNER_WRAPPER" -eq 1 ] && [ "$RAW_LAUNCH" -eq 1 ]; then
+      raw_harness_unset=' CURSOR_AGENT CURSOR_INVOKED_AS GEMINI_CLI'
+    else
+      LAUNCH="env -u CURSOR_AGENT -u CURSOR_INVOKED_AS -u GEMINI_CLI $LAUNCH"
+    fi
     ;;
 esac
 # Crewmate panes are created by a long-lived tmux/herdr daemon that does not
@@ -4982,11 +5042,15 @@ if [ "$KIND" = secondmate ]; then
   # not enable them across the launch boundary (bin/fm-trace-context-lib.sh header).
   # Reuse the single frozen decision from the carrier resolution above so the
   # injected carrier and this on/off snapshot are guaranteed to agree.
+  if [ "$SECONDMATE_OWNER_WRAPPER" -eq 1 ]; then
+    if [ "$RAW_LAUNCH" -eq 0 ]; then LAUNCH="exec env $LAUNCH"; fi
+    LAUNCH="$(shell_quote "$PROJ_ABS/bin/fm-session-launch.sh") -- /bin/bash -c $(shell_quote "$LAUNCH")"
+  fi
   LAUNCH="FM_ROOT_OVERRIDE= FM_STATE_OVERRIDE= FM_DATA_OVERRIDE= FM_PROJECTS_OVERRIDE= FM_CONFIG_OVERRIDE= FM_PUBLIC_FOLLOWUP_PRIMARY_HOME=$sq_primary_home FM_HOME=$sq_home FM_TRACE_CONTEXT=$SPAWN_TRACE_EFFECTIVE FM_SUPERVISION_MODEL=$supervision_model $LAUNCH"
 fi
 _fm_wake_require_classify || exit 1
 reserved_key_prefixes=${FM_CLASSIFY_RESERVED_KEY_PREFIXES:-$FM_CLASSIFY_RESERVED_KEY_PREFIXES_DEFAULT}
-LAUNCH="export FM_CLASSIFY_RESERVED_KEY_PREFIXES=$(shell_quote "$reserved_key_prefixes"); $LAUNCH"
+LAUNCH="unset FM_SESSION_OWNER_ID FM_SESSION_OWNER_HOME FM_SESSION_OWNER_PID FM_SESSION_OWNER_START FM_SESSION_OWNER_KIND FM_BOOTSTRAP_NETWORK_LOCK_PID FM_BOOTSTRAP_NETWORK_LOCK_GEN FM_BOOTSTRAP_NETWORK_WORKER_PID FM_BOOTSTRAP_NETWORK_WORKER_START FM_TIMEOUT_STARTUP_SCOPE$raw_harness_unset; export FM_CLASSIFY_RESERVED_KEY_PREFIXES=$(shell_quote "$reserved_key_prefixes"); $LAUNCH"
 if [ -z "$SPAWN_TRACEPARENT" ] && [ "$RELAUNCH" -eq 1 ]; then
   LAUNCH="unset TRACEPARENT; $LAUNCH"
 fi
@@ -5020,7 +5084,8 @@ spawn_record_traceparent() {
 # Export GOTMPDIR into the crewmate's pane shell so the agent and every child
 # process (go build, go test, ...) inherit it. Sent before the launch command so
 # the env is set when the agent starts; the brief sleep lets the export land.
-spawn_send_text_line "$T" "export GOTMPDIR=$TASK_TMP/gotmp"
+SPAWN_TASK_TMP_HANDED_OFF=1
+spawn_send_text_line "$T" "export GOTMPDIR=$(printf '%q' "$TASK_TMP/gotmp")"
 # Mark the pane as a task worker so bin/fm-test-run.sh can refuse to run the
 # suite in the repository's primary checkout. Ship and scout workers are the
 # ones assigned an isolated worktree; a secondmate runs its own home instead.
@@ -5172,7 +5237,7 @@ fi
 if [ "$SPAWN_BACKLOG_COMMIT_STATUS" -ne 0 ]; then
   if [ "$RELAUNCH" -eq 0 ]; then
     if spawn_fresh_commit_rollback; then
-      echo "error: task $ID's backlog item could not be moved to In flight ($FM_BACKLOG_TRANSITION_ERROR); its record was removed so no worker is left that the backlog does not own - close out endpoint $T and local copy $WT by hand, then re-run the spawn" >&2
+      echo "error: task $ID's backlog item could not be moved to In flight ($FM_BACKLOG_TRANSITION_ERROR); its record was removed - close out endpoint $T and local copy $WT by hand, then re-run the spawn" >&2
     else
       echo "error: task $ID's backlog item could not be moved to In flight ($FM_BACKLOG_TRANSITION_ERROR), and failed-dispatch cleanup is incomplete; the provisional record may remain at $STATE/$ID.meta - close out endpoint $T and local copy $WT by hand, then remove the record and busy state before retrying" >&2
     fi

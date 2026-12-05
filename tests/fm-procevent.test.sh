@@ -179,10 +179,10 @@ exec "$FM_HISTORY_CAT" "$@"
 SH
 chmod +x "$HHISTORY/fakebin/cat"
 printf 'pending result\n' > "$HHISTORY/state/procevent-inbox/offline.9000.result"
-printf 'lavish\n' > "$HHISTORY/state/procevent-inbox/offline.9000.adapter"
+printf 'when\n' > "$HHISTORY/state/procevent-inbox/offline.9000.adapter"
 for ((history_i = 0; history_i < 50; history_i++)); do
   printf 'retained payload\n' > "$HHISTORY/state/procevent-inbox/offline.$history_i.result"
-  printf 'lavish\n' > "$HHISTORY/state/procevent-inbox/offline.$history_i.adapter"
+  printf 'when\n' > "$HHISTORY/state/procevent-inbox/offline.$history_i.adapter"
   : > "$HHISTORY/state/procevent-inbox/offline.$history_i.handled"
 done
 FM_PROCEVENT_CLAIM_ROOT="$HHISTORY/claims" pe "$HHISTORY" reconcile >/dev/null
@@ -197,7 +197,7 @@ history_before=$(wc -l < "$HHISTORY/commands")
 [ "$history_before" -gt 0 ] || fail "the result-read probe observed no external helper work"
 for ((history_i = 50; history_i < 3000; history_i++)); do
   printf 'retained payload\n' > "$HHISTORY/state/procevent-inbox/offline.$history_i.result"
-  printf 'lavish\n' > "$HHISTORY/state/procevent-inbox/offline.$history_i.adapter"
+  printf 'when\n' > "$HHISTORY/state/procevent-inbox/offline.$history_i.adapter"
   : > "$HHISTORY/state/procevent-inbox/offline.$history_i.handled"
 done
 # Exercise migration from the large retained inbox, then compare steady state.
@@ -403,16 +403,16 @@ assert_contains "$future_out" "cannot durably record handling" "premature acknow
 assert_absent "$H2/state/procevent-inbox/src-cut.7.handled" "premature acknowledgement creates no marker for the future generation"
 mkdir -p "$H2/state/procevent-inbox"
 printf 'stranded result\n' > "$H2/state/procevent-inbox/src-cut.7.result"
-printf 'lavish\n' > "$H2/state/procevent-inbox/src-cut.7.adapter"
+printf 'when\n' > "$H2/state/procevent-inbox/src-cut.7.adapter"
 chmod 0600 "$H2/state/procevent-inbox/src-cut.7.result" "$H2/state/procevent-inbox/src-cut.7.adapter"
 out=$(pe "$H2" reconcile)
 assert_contains "$out" "published=1" "a durably captured but unhandled result is announced after restart"
-assert_contains "$(wake_payloads "$H2")" "procevent lavish src-cut 7" "durable adapter identity survives without a registration"
+assert_contains "$(wake_payloads "$H2")" "procevent when src-cut 7" "durable adapter identity survives without a registration"
 assert_absent "$H2/state/procevent-inbox/src-cut.7.handled" "recovery alone never marks the recovered result handled"
 mv "$H2/state/.wake-queue" "$H2/state/.wake-queue.drained-1"
 out=$(pe "$H2" reconcile)
 assert_contains "$out" "published=1" "an unhandled result is re-announced on every reconcile, not only the first"
-assert_contains "$(wake_payloads "$H2")" "procevent lavish src-cut 7" "the repeat wake preserves its deduplication identity"
+assert_contains "$(wake_payloads "$H2")" "procevent when src-cut 7" "the repeat wake preserves its deduplication identity"
 [ "$(count_results "$H2" src-cut)" = 1 ] || fail "repeat re-announcement created a second durable copy"
 mv "$H2/state/.wake-queue" "$H2/state/.wake-queue.drained-2"
 
@@ -434,7 +434,7 @@ pass "an unhandled result survives restart and repeat drains, and only explicit 
 HRACE="$TMP_ROOT/hrace"; new_home "$HRACE"
 mkdir -p "$HRACE/state/procevent-inbox"
 printf 'racing result\n' > "$HRACE/state/procevent-inbox/racing-src.1.result"
-printf 'lavish\n' > "$HRACE/state/procevent-inbox/racing-src.1.adapter"
+printf 'when\n' > "$HRACE/state/procevent-inbox/racing-src.1.adapter"
 chmod 0600 "$HRACE/state/procevent-inbox/racing-src.1.result" "$HRACE/state/procevent-inbox/racing-src.1.adapter"
 RACE_PUBLISH_READY="$TMP_ROOT/race-publish-ready"
 RACE_PUBLISH_RELEASE="$TMP_ROOT/race-publish-release"
@@ -457,7 +457,7 @@ pass "publication cannot race a handled acknowledgement"
 HPRIVATE="$TMP_ROOT/hprivate"; new_home "$HPRIVATE"
 mkdir -p "$HPRIVATE/state/procevent-inbox"
 printf 'private result\n' > "$HPRIVATE/state/procevent-inbox/private-src.1.result"
-printf 'lavish\n' > "$HPRIVATE/state/procevent-inbox/private-src.1.adapter"
+printf 'when\n' > "$HPRIVATE/state/procevent-inbox/private-src.1.adapter"
 chmod 0600 "$HPRIVATE/state/procevent-inbox/private-src.1.result" "$HPRIVATE/state/procevent-inbox/private-src.1.adapter"
 FAIL_CHMOD_BIN="$TMP_ROOT/fail-chmod-bin"
 mkdir -p "$FAIL_CHMOD_BIN"
@@ -1045,13 +1045,13 @@ pass "Lavish classification staging stays bounded while nonmatches stream"
 # effect a second time.
 HW="$TMP_ROOT/hw"; new_home "$HW"
 TRIGW="$TMP_ROOT/trigger-restart-cut"
-pe_register "$HW" lavish restart-cut-src -- "$BLOCKER" "$TRIGW" "restart cut payload" >/dev/null
+pe_register "$HW" when restart-cut-src -- "$BLOCKER" "$TRIGW" "restart cut payload" >/dev/null
 pe "$HW" start restart-cut-src > "$TMP_ROOT/restart-cut-start.log" 2>&1 &
 restart_cut_start_pid=$!
 sleep 0.5
 : > "$TRIGW"
 wait_for "$HW/state/.wake-queue" || fail "the restart-cut source published no event"
-assert_contains "$(wake_payloads "$HW")" "procevent lavish restart-cut-src 1" \
+assert_contains "$(wake_payloads "$HW")" "procevent when restart-cut-src 1" \
   "capture and publish reaches the wake queue before any handling"
 
 # Retire the registration now that the source has completed and captured its
@@ -1075,7 +1075,7 @@ mv "$HW/state/.wake-queue" "$HW/state/.wake-queue.drained-unhandled"
 out=$(pe "$HW" reconcile)
 assert_contains "$out" "published=1" \
   "a replacement session's reconcile resurfaces a drained-but-unhandled result"
-assert_contains "$(wake_payloads "$HW")" "procevent lavish restart-cut-src 1" \
+assert_contains "$(wake_payloads "$HW")" "procevent when restart-cut-src 1" \
   "the exact same captured source and sequence resurfaces, never a substitute"
 
 # Acknowledge handling through the owned interface.

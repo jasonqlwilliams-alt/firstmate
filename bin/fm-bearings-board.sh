@@ -106,13 +106,10 @@
 #   4: all remaining work.
 # Ranked boards default to tier order with ties sorted by newest filed date.
 # Warnings carry no tier.
-# Optional top-level `continuum_agents` is an array of unique Packet Router
-# role ids, displayed verbatim. Each is a 1-128 character ASCII slug (letters,
-# digits, dots, underscores, hyphens).
-# The assignment control requires a roster and a Charted Next row with
-# `assignment_eligible: true` (verified queued work with an unmet start
-# condition), a tier, `dispatchable: false`, and a non-blank `owner`.
-# The assignment request format is owned by fm-procevent-lavish.sh.
+# Optional top-level `continuum_agents` lists unique Packet Router role ids as
+# 1-128 character ASCII slugs (letters, digits, dots, underscores, hyphens).
+# A Charted Next row with `assignment_eligible: true` requires a tier,
+# `dispatchable: false`, and a non-blank `owner`.
 # For the companion detail page and optional canvas export, a Charted Next row
 # MAY also carry `waits_since` (same date/timestamp rule as `filed`), `owner`
 # (nullable string), `blockers` (nullable array of `{id, title?}` objects with

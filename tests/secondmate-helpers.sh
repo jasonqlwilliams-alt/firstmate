@@ -18,6 +18,7 @@
 make_fake_tmux() {
   local dir=$1 fakebin capture
   fakebin=$(fm_fakebin "$dir")
+  fm_test_track_task_tmps "$fakebin"
   capture="$dir/pane.txt"
   # A real, positively identified empty agent composer. A blank capture is
   # deliberately unknown under the fleet-wide strict blank-row posture.
@@ -26,32 +27,74 @@ make_fake_tmux() {
 #!/usr/bin/env bash
 set -u
 case "${1:-}" in
+  -V) printf 'tmux 3.2\n'; exit 0 ;;
   has-session|new-session|new-window|send-keys|kill-window)
     printf '%s\n' "$*" >> "$FM_FAKE_TMUX_LOG"
+    case "$1" in
+      new-window) fm_fake_tmux_new_window "$0.windows" @100 "$@" ;;
+      kill-window) rm -f "$0.windows" ;;
+    esac
+    exit 0
+    ;;
+  if-shell)
+    printf '%s\n' "$*" >> "$FM_FAKE_TMUX_LOG"
+    [ -r "$0.close-windows" ] && [ "$#" = 7 ] && [ "$2 $3" = '-F -t' ] || exit 1
+    window_id=${4#\$1:}
+    [ "$4" = "\$1:$window_id" ] && [[ "$window_id" =~ ^@[0-9]+$ ]] || exit 1
+    [[ "$5" == *'#{'* ]] \
+      && [ "$6" = "kill-window -t '\$1:$window_id'" ] && [ "$7" = 'display-message -p changed' ] || exit 1
+    printf 'guarded-close %s\n' "$window_id" >> "$FM_FAKE_TMUX_LOG"
     exit 0
     ;;
   list-windows)
+    if [ -r "$0.close-windows" ] && [ "$#" = 5 ] && [ "$2 $3 $4" = '-t =firstmate: -F' ]; then
+      count=$(awk 'END { print NR }' "$0.close-windows")
+      while read -r name number; do
+        if [[ "$5" == *"$name"* ]]; then
+          printf '@%s:1:$1:%s:2147483647:%%%s:/dev/ttys%s:|%s\n' "$number" "$name" "$number" "$number" "$count"
+        else
+          printf -- '-|%s\n' "$count"
+        fi
+      done < "$0.close-windows"
+      exit 0
+    fi
     session=
     prev=
     for arg in "$@"; do
-      if [ "$prev" = -t ]; then session=${arg#=}; break; fi
+      if [ "$prev" = -t ]; then session=${arg#=}; session=${session%:}; break; fi
       prev=$arg
     done
+    case "$*" in *window_id*) ids=1 ;; *) ids=0 ;; esac
+    n=0
     while IFS= read -r recorded; do
       [ -n "$recorded" ] || continue
+      n=$((n + 1))
       if [ -z "$session" ]; then
         printf '%s\n' "$recorded"
         continue
       fi
       case "$recorded" in
-        "$session":*) printf '%s\n' "${recorded#*:}" ;;
-        *:*) ;;
-        *) printf '%s\n' "$recorded" ;;
+        "$session":*) name=${recorded#*:} ;;
+        *:*) continue ;;
+        *) name=$recorded ;;
       esac
-    done <<EOF
-${FM_FAKE_TMUX_WINDOW:-}
-EOF
+      if [ "$ids" = 1 ]; then printf '@%s %s:%s\n' "$n" "$session" "$name"; else printf '%s\n' "$name"; fi
+    done <<< "${FM_FAKE_TMUX_WINDOW:-}" | if [ "$ids" = 1 ]; then
+      { cat; [ ! -f "$0.windows" ] || cat "$0.windows"; } | fm_fake_tmux_window_ids "$@"
+    else
+      cat
+    fi
     exit 0
+    ;;
+  list-panes)
+    if [ "${3:-}" = @100 ] && [ -f "$0.windows" ]; then
+      printf '%%100\n'
+      exit 0
+    fi
+    printf '%s\n' "${FM_FAKE_TMUX_WINDOW:-}" | awk -v target="${3:-}" '
+      length { n++; if ("@" n == target || $0 == target) present=1 }
+      END { exit !present }
+    '
     ;;
   display-message)
     case "$*" in

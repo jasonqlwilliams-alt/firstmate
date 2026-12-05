@@ -44,7 +44,8 @@ unset TMUX TMUX_PANE HERDR_ENV HERDR_PANE_ID HERDR_SESSION HERDR_SOCKET_PATH \
 make_fake_toolchain() {
   local dir=$1 fakebin
   fakebin=$(fm_fakebin "$dir")
-  fm_fake_exit0 "$fakebin" tmux node chrome-devtools-axi
+  fm_fake_exit0 "$fakebin" node chrome-devtools-axi
+  fm_fake_version_tool "$fakebin" tmux FM_FAKE_TMUX_VERSION 'tmux 3.2' -V
   fm_fake_version_tool "$fakebin" lavish-axi FM_FAKE_LAVISH_AXI_VERSION 0.1.46
   cat > "$fakebin/gh-axi" <<'SH'
 #!/usr/bin/env bash
@@ -309,6 +310,62 @@ manual backlog backend still requires missing tasks-axi^1^-^1^manual^exact^MISSI
 manual backlog backend suppresses tasks-axi availability^1^0.2.4^1^manual^empty^^
 ROWS
   pass "bootstrap reports treehouse lease + tasks-axi/quota-axi bootstrap contracts"
+}
+
+test_tmux_min_version() {
+  local home="$TMP_ROOT/tmux-floor/home" fakebin out version server
+  mkdir -p "$home"
+  fakebin=$(make_fake_toolchain "$TMP_ROOT/tmux-floor")
+  for version in 'tmux 3.0a' 'tmux 3.1c' 'tmux 3.2' 'tmux 3.2a' 'tmux 3.10' 'tmux 10.0' 'tmux development'; do
+    out=$(PATH="$fakebin:$BASE_PATH" FM_HOME="$home" FM_ROOT_OVERRIDE="$home" FM_BACKEND=tmux \
+      FM_FAKE_TREEHOUSE_LEASE_HELP=1 FM_FAKE_TMUX_VERSION="$version" FM_BOOTSTRAP_DETECT_ONLY=1 \
+      "$ROOT/bin/fm-bootstrap.sh")
+    case "$version" in
+      'tmux 3.0a'|'tmux 3.1c'|'tmux development')
+        assert_contains "$out" 'MISSING: tmux (install:' "$version should report a tmux prerequisite failure"
+        assert_not_contains "$out" 'TMUX_SERVER:' "$version should report the client prerequisite only"
+        assert_contains "$out" 'tmux >=3.2' "$version should report the minimum" ;;
+      *)
+        assert_not_contains "$out" 'MISSING: tmux' "$version should satisfy the prerequisite"
+        assert_not_contains "$out" 'TMUX_SERVER:' "$version should satisfy the server prerequisite" ;;
+    esac
+  done
+  cat > "$fakebin/tmux" <<'SH'
+#!/usr/bin/env bash
+case "$1" in
+  -V) printf '%s\n' 'tmux 3.2' ;;
+  list-windows)
+    case "$FM_FAKE_TMUX_SERVER" in
+      old)
+        for arg in "$@"; do
+          [ "$arg" = -f ] || continue
+          printf '%s\n' 'usage: list-windows [-a] [-F format] [-t target-session]' >&2
+          exit 1
+        done ;;
+      stopped) printf '%s\n' 'no server running on /tmp/tmux-test/default' >&2; exit 1 ;;
+      empty) printf '%s\n' 'no current target' >&2; exit 1 ;;
+      current) exit 0 ;;
+      stalled) exec sleep 10 ;;
+    esac ;;
+esac
+SH
+  for server in old stopped empty current stalled; do
+    out=$(PATH="$fakebin:$BASE_PATH" FM_HOME="$home" FM_ROOT_OVERRIDE="$home" FM_BACKEND=tmux \
+      FM_FAKE_TREEHOUSE_LEASE_HELP=1 FM_FAKE_TMUX_SERVER="$server" FM_BOOTSTRAP_DETECT_ONLY=1 \
+      "$ROOT/bin/fm-bootstrap.sh")
+    if [ "$server" = old ]; then
+      assert_contains "$out" 'start a new server after the old sessions are no longer needed' \
+        "a current client with an incompatible server must explain how to replace the server"
+      assert_not_contains "$out" 'MISSING: tmux' "a server failure must not recommend a client install"
+    elif [ "$server" = stalled ]; then
+      assert_contains "$out" 'TMUX_SERVER:' "a stalled server must time out as an unresolved server probe"
+      assert_not_contains "$out" 'MISSING: tmux' "a stalled server must not recommend a client install"
+    else
+      assert_not_contains "$out" 'MISSING: tmux' "a $server tmux server should satisfy the prerequisite"
+      assert_not_contains "$out" 'TMUX_SERVER:' "a $server tmux server should satisfy the prerequisite"
+    fi
+  done
+  pass "bootstrap checks the tmux client minimum and running server capability"
 }
 
 test_no_mistakes_min_version() {
@@ -843,6 +900,7 @@ make_routine_bootstrap_fixture() {
   cat > "$fakebin/tmux" <<'SH'
 #!/usr/bin/env bash
 case "${1:-}" in
+  -V) printf '%s\n' 'tmux 3.2' ;;
   display-message)
     case "$*" in
       *'#{cursor_y}'*) printf '%s\n' 0 ;;
@@ -850,7 +908,11 @@ case "${1:-}" in
     esac
     ;;
   capture-pane) printf '❯\n' ;;
-  list-windows) printf '%s\n' fm-sm ;;
+  list-windows)
+    case "$*" in
+      *window_id*) printf '%s\n' '@1 firstmate:fm-sm' | fm_fake_tmux_window_ids "$@" ;;
+      *) printf '%s\n' fm-sm ;;
+    esac ;;
 esac
 exit 0
 SH
@@ -930,6 +992,64 @@ SH
     FM_FAKE_TREEHOUSE_LEASE_HELP=1 FM_BOOTSTRAP_NETWORK=sikp "$ROOT/bin/fm-bootstrap.sh")" = "$all_out" ] \
     || fail "an unrecognized FM_BOOTSTRAP_NETWORK value did not fall back to the complete run"
   pass "bootstrap: FM_BOOTSTRAP_NETWORK partitions one run into local and network halves"
+}
+
+test_local_bootstrap_accepts_verified_launch_owner() {
+  local case_dir fakebin node_binary out
+  node_binary=$(command -v node) || return 0
+  [ "$(uname -s)" = Linux ] || return 0
+  case_dir="$TMP_ROOT/local-launch-owner"
+  mkdir -p "$case_dir/home/config"
+  printf 'manual\n' > "$case_dir/home/config/backlog-backend"
+  printf 'launch-v1\n' > "$case_dir/home/config/session-lock-owner"
+  fakebin=$(make_fake_toolchain "$case_dir")
+  rm "$fakebin/node"
+  ln -s "$node_binary" "$fakebin/node"
+
+  FM_HOME="$case_dir/home" FM_ROOT_OVERRIDE="$case_dir/home" FM_BOOTSTRAP_NETWORK=skip \
+    PATH="$fakebin:$BASE_PATH" "$ROOT/bin/fm-bootstrap.sh" >/dev/null \
+    || fail 'local bootstrap detect-only pass failed'
+  assert_absent "$case_dir/home/config/startup-memory-budget" 'unbound bootstrap published a local default'
+
+  # shellcheck disable=SC2016
+  out=$(FM_HOME="$case_dir/home" FM_ROOT_OVERRIDE="$case_dir/home" FM_BOOTSTRAP_NETWORK=skip \
+    PATH="$fakebin:$BASE_PATH" "$ROOT/bin/fm-session-launch.sh" -- bash -ec '
+      "$1/bin/fm-lock.sh"
+      "$1/bin/fm-bootstrap.sh"
+    ' _ "$ROOT" 2>&1) || fail "standalone bootstrap failed: $out"
+  [ -s "$case_dir/home/config/startup-memory-budget" ] || fail 'verified local bootstrap did not publish the required default'
+  pass 'bootstrap: standalone local reconciliation uses the verified launch owner'
+}
+
+test_startup_only_refreshes_local_project_clone() {
+  local case_dir home source project fakebin node_binary expected out
+  node_binary=$(command -v node) || return 0
+  [ "$(uname -s)" = Linux ] || return 0
+  case_dir="$TMP_ROOT/startup-only-clone-refresh"
+  home="$case_dir/home"
+  source="$case_dir/source"
+  project="$home/projects/synthetic"
+  mkdir -p "$home/config" "$home/projects" "$home/state"
+  printf 'manual\n' > "$home/config/backlog-backend"
+  printf 'launch-v1\n' > "$home/config/session-lock-owner"
+  fakebin=$(make_fake_toolchain "$case_dir")
+  rm "$fakebin/node"
+  ln -s "$node_binary" "$fakebin/node"
+
+  fm_git_init_commit "$source" || fail 'could not initialize the synthetic project'
+  git clone -q "$source" "$project" || fail 'could not clone the synthetic project'
+  printf 'advanced while Firstmate was down\n' > "$source/README.md"
+  git -C "$source" -c user.name='Firstmate Tests' -c user.email='tests@example.invalid' \
+    commit -qam 'Advance the project' || fail 'could not advance the local origin'
+  expected=$(git -C "$source" rev-parse HEAD) || fail 'could not resolve the local origin tip'
+
+  out=$(FM_HOME="$home" FM_ROOT_OVERRIDE="$ROOT" PATH="$fakebin:$BASE_PATH" \
+    FM_STARTUP_NETWORK_TIMEOUT=25 FM_SESSION_START_TIMEOUT=40 "$ROOT/bin/fm-session-start.sh" 2>&1) \
+    || fail "standalone startup failed: $out"
+  assert_contains "$out" 'STARTUP-ONLY' 'standalone startup did not report its permitted lifetime'
+  [ "$(git -C "$project" rev-parse HEAD)" = "$expected" ] \
+    || fail 'standalone startup did not fast-forward the project clone to the local origin tip'
+  pass 'bootstrap: startup-only authority runs the real project refresh before returning'
 }
 
 test_network_sweeps_recheck_lock_ownership() {
@@ -1164,6 +1284,7 @@ ROWS
 }
 
 test_bootstrap_reporting
+test_tmux_min_version
 test_no_mistakes_min_version
 test_gh_axi_min_version
 test_lavish_axi_min_version
@@ -1186,6 +1307,8 @@ test_fleet_sync_timeout_is_computed_before_launch
 test_routine_bootstrap_confirmations_are_silent
 test_routine_bootstrap_contract_runs_under_system_bash
 test_network_phase_partitions_the_run
+test_local_bootstrap_accepts_verified_launch_owner
+test_startup_only_refreshes_local_project_clone
 test_network_sweeps_recheck_lock_ownership
 test_network_phases_record_per_step_elapsed_times
 test_tasks_axi_verdict_handoff_is_consumed_once

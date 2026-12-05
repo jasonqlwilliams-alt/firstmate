@@ -13,7 +13,7 @@
 #      diffs the two command logs byte-for-byte - the report's P1 checklist
 #      item "run current main scripts and refactored scripts against the same
 #      fake tools and compare command logs". The teardown old-vs-new case also
-#      overlays a content-historical permissive tmux kill fixture: after the
+#      uses a content-historical permissive tmux kill fixture: after the
 #      exact-selector change lands on the default branch, merge-base with main
 #      collapses to HEAD and can no longer supply that baseline.
 #   3. Asserts the `--backend`/`FM_BACKEND` selection refuses unknown backends
@@ -43,7 +43,7 @@ TMP_ROOT=$(fm_test_tmproot fm-backend-tests)
 # HOME and reach the developer's real store, while empty falls through to it
 # and adds no launch prefix, since fm-spawn only prefixes a non-empty value.
 SPAWN_HOME="$TMP_ROOT/user-home"
-mkdir -p "$SPAWN_HOME"
+mkdir -p "$SPAWN_HOME/state"
 
 write_spawn_brief() {  # <file> <id>
   cat > "$1" <<EOF
@@ -153,8 +153,6 @@ resolve_permissive_tmux_kill_ref() {
 # before it reaches the behavior under test.
 # FM_ROOT_OVERRIDE pointed at this dir's root makes
 # "$FM_ROOT/bin/fm-project-mode.sh" (etc.) resolve correctly.
-# The teardown conformance case applies its explicitly historical tmux adapter
-# after this complete baseline has been materialized.
 
 build_old_bin() {  # <name> -> echoes root dir (root/bin/<script> is the entry point)
   local name=$1 root archive
@@ -661,27 +659,36 @@ make_send_fakebin() {  # <dir> -> echoes fakebin dir; logs every tmux call to $F
 #!/usr/bin/env bash
 set -u
 { printf 'tmux'; for a in "$@"; do printf '\x1f%s' "$a"; done; printf '\n'; } >> "${FM_TMUX_LOG:?}"
-case "${1:-}" in
-  send-keys) exit 0 ;;
+command=${1:-}
+case "$command" in
   display-message)
     for a in "$@"; do case "$a" in *cursor_y*) printf '1\n'; exit 0 ;; esac; done
     printf 'fakepane\n'; exit 0 ;;
-  capture-pane)
-    start= end=
+  capture-pane|send-keys)
+    target=
+    shift
     while [ $# -gt 0 ]; do
       case "$1" in
-        -S) start=$2; shift 2 ;;
-        -E) end=$2; shift 2 ;;
+        -t) target=$2; shift 2 ;;
+        -S|-E) shift 2 ;;
+        -l|Enter|Escape) break ;;
         *) shift ;;
       esac
     done
-    if [ "$start" = 1 ] && [ "$end" = 1 ]; then
-      printf '│    │\n'
+    case "$target" in
+      sess:0.1) composer="$FM_TMUX_LOG.split" ;;
+      sess:win) composer="$FM_TMUX_LOG.window" ;;
+      *) printf 'can\047t find pane: %s\n' "$target" >&2; exit 1 ;;
+    esac
+    if [ "$command" = capture-pane ]; then
+      printf 'pane transcript\n❯ %s\n' "$(cat "$composer")"
     else
-      printf '╭────╮\n│    │\n╰────╯\n'
+      case "${1:-}" in
+        -l) printf '%s' "$2" > "$composer" ;;
+        Enter) : > "$composer" ;;
+      esac
     fi
     exit 0 ;;
-  list-windows) exit 0 ;;
 esac
 exit 0
 SH
@@ -693,15 +700,25 @@ run_send_case() {  # <bin-root> <fakebin> <log> <home> -- <send args...>
   local bin=$1 fb=$2 log=$3 home=$4; shift 4
   [ "${1:-}" = -- ] && shift
   : > "$log"
+  printf 'split draft' > "$log.split"
+  printf 'window draft' > "$log.window"
+  case "$1" in
+    sess:0.1) : > "$log.split" ;;
+    sess:win) : > "$log.window" ;;
+  esac
   env PATH="$fb:$PATH" FM_ROOT_OVERRIDE="$bin" FM_HOME="$home" FM_TMUX_LOG="$log" \
     FM_SEND_SETTLE=0 FM_SEND_SLEEP=0 \
     "$bin/bin/fm-send.sh" "$@" >/dev/null 2>&1
 }
 
-strip_send_preflight() {  # <log>
-  local preflight
-  preflight=$'tmux\x1fdisplay-message\x1f-p\x1f-t\x1fsess:win\x1f#{pane_id}'
-  awk -v preflight="$preflight" '$0 != preflight { print }' "$1"
+assert_tmux_key_destination() {  # <tmux-log> <pane> <key>
+  awk -F $'\x1f' -v pane="$2" -v key="$3" '
+    $2 == "send-keys" && $5 != "-l" {
+      if ($3 == "-t" && $4 == pane && $5 == key && NF == 5) received = 1
+      else wrong = 1
+    }
+    END { exit !(received && !wrong) }
+  ' "$1" || fail "fm-send should send only the named key $3 to pane $2"
 }
 
 # The byte-identical old-vs-new tmux log comparison this test used to run
@@ -712,91 +729,138 @@ strip_send_preflight() {  # <log>
 # verdict comes from one full styled capture instead of a second band capture -
 # so the current contract is asserted directly instead.
 test_send_tmux_contract() {
-  local fb log home rc
+  local fb log home rc pane
   fb=$(make_send_fakebin "$TMP_ROOT/send-fake")
   home="$TMP_ROOT/send-home"; mkdir -p "$home/state"
   log="$TMP_ROOT/send-new.log"
 
   # Case 1: --key path - target verified, named key sent, no typing.
-  run_send_case "$ROOT" "$fb" "$log" "$home" -- "sess:win" --key Escape
+  pane=sess:0.1
+  run_send_case "$ROOT" "$fb" "$log" "$home" -- "$pane" --key Escape
   rc=$?
   expect_code 0 "$rc" "fm-send --key should succeed against a live fake pane"
-  assert_contains "$(cat "$log")" $'\x1f''display-message'$'\x1f''-p'$'\x1f''-t'$'\x1f''sess:win'$'\x1f''#{pane_id}' \
-    "fm-send --key did not verify the explicit tmux target before sending"
-  assert_contains "$(cat "$log")" $'\x1f''Escape' "fm-send --key did not send the named key"
+  assert_tmux_key_destination "$log" "$pane" Escape
   assert_not_contains "$(cat "$log")" $'\x1f''-l'$'\x1f' "fm-send --key must not type literal text"
 
   # Case 2: plain text - typed literally exactly once, submitted with Enter,
-  # confirmed against the bordered-empty fake composer.
-  run_send_case "$ROOT" "$fb" "$log" "$home" -- "sess:win" hello captain
+  # confirmed against the receiving pane's empty composer.
+  run_send_case "$ROOT" "$fb" "$log" "$home" -- "$pane" hello captain
   rc=$?
   expect_code 0 "$rc" "fm-send plain text should confirm against the empty fake composer"
-  assert_contains "$(cat "$log")" $'\x1f''send-keys'$'\x1f''-t'$'\x1f''sess:win'$'\x1f''-l'$'\x1f''hello captain' \
+  assert_contains "$(cat "$log")" $'\x1fsend-keys\x1f-t\x1f'"$pane"$'\x1f-l\x1fhello captain' \
     "fm-send did not send the literal text with send-keys -l"
   [ "$(grep -c $'\x1f''-l'$'\x1f' "$log")" -eq 1 ] \
     || fail "fm-send must type the text exactly once (Enter-only retries, never a retype)"
-  assert_contains "$(cat "$log")" $'\x1f''Enter' "fm-send did not submit with Enter"
+  assert_tmux_key_destination "$log" "$pane" Enter
+  [ ! -s "$log.split" ] && [ "$(cat "$log.window")" = 'window draft' ] \
+    || fail "plain text should clear the split composer while the other window keeps its draft"
 
   # Case 3: a slash command still opens the popup-settle path (verified in
   # tests/fm-send-popup-settle.test.sh) and ends in the same command shape:
   # one literal type, then Enter.
-  run_send_case "$ROOT" "$fb" "$log" "$home" -- "sess:win" /some-skill
+  pane=sess:win
+  run_send_case "$ROOT" "$fb" "$log" "$home" -- "$pane" /some-skill
   rc=$?
   expect_code 0 "$rc" "fm-send /skill should confirm against the empty fake composer"
-  assert_contains "$(cat "$log")" $'\x1f''send-keys'$'\x1f''-t'$'\x1f''sess:win'$'\x1f''-l'$'\x1f''/some-skill' \
+  assert_contains "$(cat "$log")" $'\x1fsend-keys\x1f-t\x1f'"$pane"$'\x1f-l\x1f/some-skill' \
     "fm-send /skill did not type the literal slash command"
   [ "$(grep -c $'\x1f''-l'$'\x1f' "$log")" -eq 1 ] \
     || fail "fm-send /skill must type the text exactly once"
+  assert_tmux_key_destination "$log" "$pane" Enter
+  [ ! -s "$log.window" ] && [ "$(cat "$log.split")" = 'split draft' ] \
+    || fail "a slash command should clear its window composer while the split pane keeps its draft"
+
+  run_send_case "$ROOT" "$fb" "$log" "$home" -- "sess:0.99" --key Escape
+  rc=$?
+  expect_code 1 "$rc" "fm-send should refuse a missing explicit pane"
+  assert_not_contains "$(cat "$log")" $'\x1f''send-keys'$'\x1f' \
+    "fm-send must not send a key to a missing explicit pane"
 
   pass "fm-send.sh: explicit tmux targets are verified; text types once and submits with Enter"
 }
 
-# --- old vs new: fm-peek.sh --------------------------------------------------
+# --- fm-peek.sh -------------------------------------------------------------
 
-make_peek_fakebin() {  # <dir> <capture-output> -> echoes fakebin dir
-  local dir=$1 payload=$2 fb="$1/fakebin"
+make_peek_fakebin() {  # <dir> -> echoes fakebin dir
+  local fb="$1/fakebin"
   mkdir -p "$fb"
-  printf '%s' "$payload" > "$dir/capture.out"
-  cat > "$fb/tmux" <<SH
+  cat > "$fb/tmux" <<'SH'
 #!/usr/bin/env bash
 set -u
-{ printf 'tmux'; for a in "\$@"; do printf '\\x1f%s' "\$a"; done; printf '\\n'; } >> "\${FM_TMUX_LOG:?}"
-case "\${1:-}" in
-  capture-pane) cat "$dir/capture.out" ;;
+target= start= format=
+prev=
+for arg in "$@"; do
+  case "$prev" in
+    -t) target=$arg ;;
+    -S) start=$arg ;;
+    -F) format=$arg ;;
+  esac
+  prev=$arg
+done
+case "${1:-}" in
+  list-windows)
+    case "${PEEK_INVENTORY:-live}" in
+      adhoc)
+        if [ "$format" = '#{session_name}:#{window_name}' ]; then
+          printf '%s\n' 'sess:scratch' 'sess:scratch'
+        else
+          printf '%s\n' '@4 sess:scratch' '@5 sess:scratch' | fm_fake_tmux_window_ids "$@"
+        fi ;;
+      foreign) printf '@7 other:win\n' | fm_fake_tmux_window_ids "$@" ;;
+      unreadable) printf 'error connecting to fixture (Permission denied)\n' >&2; exit 1 ;;
+      *) printf '@7 sess:win-neighbour\n@3 sess:win\n' | fm_fake_tmux_window_ids "$@" ;;
+    esac ;;
+  capture-pane)
+    case "$target" in
+      @3|=sess:=win|sess:win)
+        printf '%s\n' 'oldest history' 'older history' 'latest history' | tail -n "${start#-}"
+        printf 'recorded screen\n' ;;
+      sess:0.1) printf 'explicit split pane\n' ;;
+      sess:scratch) printf 'ad hoc screen\n' ;;
+      *) printf 'neighbour screen\n' ;;
+    esac ;;
 esac
-exit 0
 SH
   chmod +x "$fb/tmux"
   printf '%s\n' "$fb"
 }
 
-test_peek_conformance_old_vs_new() {
-  local old_bin fb log_old log_new home out_old out_new payload neutral_root
-  payload=$'line one\nline two\ncaptain on deck'
-  old_bin=$(build_old_bin peek-old)
-  fb=$(make_peek_fakebin "$TMP_ROOT/peek-fake" "$payload")
+test_peek_tmux_contract() {
+  local fb home out neutral_root
+  fb=$(make_peek_fakebin "$TMP_ROOT/peek-fake")
   home="$TMP_ROOT/peek-home"; mkdir -p "$home/state"
-  log_old="$TMP_ROOT/peek-old.log"; log_new="$TMP_ROOT/peek-new.log"
-  # A fresh non-git dir keeps fm-guard.sh's worktree-tangle check inert (it warns
-  # to stderr, discarded below) - neither run needs FM_ROOT for anything beyond
-  # that guard, since STATE/HOME are already overridden directly.
+  fm_write_meta "$home/state/worker.meta" "window=sess:win"
   neutral_root="$TMP_ROOT/peek-neutral-root"; mkdir -p "$neutral_root"
 
-  : > "$log_old"
-  out_old=$(PATH="$fb:$PATH" FM_ROOT_OVERRIDE="$neutral_root" FM_HOME="$home" FM_TMUX_LOG="$log_old" \
-    "$old_bin/bin/fm-peek.sh" "sess:win" 25 2>/dev/null)
-  : > "$log_new"
-  out_new=$(PATH="$fb:$PATH" FM_ROOT_OVERRIDE="$neutral_root" FM_HOME="$home" FM_TMUX_LOG="$log_new" \
-    "$ROOT/bin/fm-peek.sh" "sess:win" 25 2>/dev/null)
+  out=$(PATH="$fb:$PATH" FM_ROOT_OVERRIDE="$neutral_root" FM_HOME="$home" \
+    "$ROOT/bin/fm-peek.sh" worker 2 2>/dev/null)
+  [ "$out" = $'older history\nlatest history\nrecorded screen' ] \
+    || fail "fm-peek should return the recorded screen and exactly two history lines"
+  out=$(PATH="$fb:$PATH" FM_ROOT_OVERRIDE="$neutral_root" FM_HOME="$home" \
+    "$ROOT/bin/fm-peek.sh" sess:0.1 2 2>/dev/null)
+  [ "$out" = 'explicit split pane' ] || fail "fm-peek should accept an explicit pane selector"
+  out=$(PATH="$fb:$PATH" FM_ROOT_OVERRIDE="$neutral_root" FM_HOME="$home" PEEK_INVENTORY=adhoc \
+    "$ROOT/bin/fm-peek.sh" scratch 2 2>/dev/null)
+  [ "$out" = 'ad hoc screen' ] || fail "an unrecorded bare name should retain its ad hoc capture"
+  fm_write_meta "$home/state/scratch-worker.meta" 'window=sess:scratch'
+  if out=$(PATH="$fb:$PATH" FM_ROOT_OVERRIDE="$neutral_root" FM_HOME="$home" PEEK_INVENTORY=adhoc \
+    "$ROOT/bin/fm-peek.sh" scratch 2 2>&1); then
+    fail "a bare name that resolves to worker metadata should require a unique recorded target"
+  fi
+  assert_contains "$out" 'could not resolve tmux window sess:scratch' "duplicate recorded windows should be unreadable"
 
-  [ "$out_old" = "$out_new" ] || fail "fm-peek output differs old vs new"$'\n'"--- old ---"$'\n'"$out_old"$'\n'"--- new ---"$'\n'"$out_new"
-  [ "$out_new" = "$payload" ] || fail "fm-peek did not pass through the fake capture-pane output exactly"
-  diff -u "$log_old" "$log_new" > "$TMP_ROOT/peek-diff.txt" 2>&1 \
-    || fail "fm-peek: tmux command log differs old vs new"$'\n'"$(cat "$TMP_ROOT/peek-diff.txt")"
-  assert_contains "$(cat "$log_new")" $'\x1f''capture-pane'$'\x1f''-p'$'\x1f''-t'$'\x1f''sess:win'$'\x1f''-S'$'\x1f''-25' \
-    "fm-peek did not call capture-pane -p -t <target> -S -<lines> exactly"
+  if out=$(PATH="$fb:$PATH" FM_ROOT_OVERRIDE="$neutral_root" FM_HOME="$home" PEEK_INVENTORY=foreign \
+    "$ROOT/bin/fm-peek.sh" worker 2 2>&1); then
+    fail "fm-peek should reject the same window name in another session"
+  fi
+  assert_contains "$out" "window sess:win not found" "fm-peek should report a missing recorded window"
+  if out=$(PATH="$fb:$PATH" FM_ROOT_OVERRIDE="$neutral_root" FM_HOME="$home" PEEK_INVENTORY=unreadable \
+    "$ROOT/bin/fm-peek.sh" worker 2 2>&1); then
+    fail "fm-peek should fail when tmux cannot read the inventory"
+  fi
+  assert_contains "$out" "could not resolve tmux window sess:win" "fm-peek should report an unreadable inventory"
 
-  pass "fm-peek.sh: capture-pane invocation and output are byte-identical old vs new"
+  pass "fm-peek returns the selected pane and requested history and distinguishes lookup failures"
 }
 
 # --- old vs new: fm-spawn.sh --------------------------------------------------
@@ -804,15 +868,19 @@ test_peek_conformance_old_vs_new() {
 make_spawn_fakebin() {  # <dir> <fake-worktree-path> -> echoes fakebin dir
   local dir=$1 wt=$2 fb="$1/fakebin"
   mkdir -p "$fb"
+  fm_test_track_task_tmps "$fb"
   cat > "$fb/tmux" <<SH
 #!/usr/bin/env bash
 set -u
 { printf 'tmux'; for a in "\$@"; do printf '\\x1f%s' "\$a"; done; printf '\\n'; } >> "\${FM_TMUX_LOG:?}"
 case "\${1:-}" in
+  -V) printf 'tmux 3.2\\n'; exit 0 ;;
   display-message)
     for a in "\$@"; do case "\$a" in *pane_current_path*) printf '%s\\n' "$wt"; exit 0 ;; esac; done
     printf 'firstmate\\n'; exit 0 ;;
-  list-windows) exit 0 ;;
+  new-window) printf '@1\\n'; exit 0 ;;
+  # The exact-window reads confirm the window this fake created.
+  list-windows) case "\$*" in *window_id*) printf '@1\\n' ;; esac; exit 0 ;;
 esac
 exit 0
 SH
@@ -825,7 +893,7 @@ run_spawn_case() {  # <bin-root> <fakebin> <log> <state> <data> <config> <proj> 
   local bin=$1 fb=$2 log=$3 state=$4 data=$5 config=$6 proj=$7; shift 7
   [ "${1:-}" = -- ] && shift
   : > "$log"
-  env PATH="$fb:$PATH" FM_ROOT_OVERRIDE="$bin" HOME="$SPAWN_HOME" CLAUDE_CONFIG_DIR='' \
+  env PATH="$fb:$PATH" FM_ROOT_OVERRIDE="$bin" FM_HOME="$SPAWN_HOME" HOME="$SPAWN_HOME" CLAUDE_CONFIG_DIR='' \
     FM_STATE_OVERRIDE="$state" FM_DATA_OVERRIDE="$data" FM_CONFIG_OVERRIDE="$config" \
     FM_PROJECTS_OVERRIDE="$TMP_ROOT/unused-projects" \
     FM_SPAWN_NO_GUARD=1 TMUX="fake,1,0" FM_TMUX_LOG="$log" \
@@ -865,12 +933,14 @@ run_spawn_case() {  # <bin-root> <fakebin> <log> <state> <data> <config> <proj> 
 make_spawn_symlink_fakebin() {  # <dir> <initial-project-path> <worktree-path> -> echoes fakebin dir
   local dir=$1 initial_path=$2 wt=$3 fb="$1/fakebin" counter="$1/poll-count"
   mkdir -p "$fb"
+  fm_test_track_task_tmps "$fb"
   : > "$counter"
   cat > "$fb/tmux" <<SH
 #!/usr/bin/env bash
 set -u
 { printf 'tmux'; for a in "\$@"; do printf '\\x1f%s' "\$a"; done; printf '\\n'; } >> "\${FM_TMUX_LOG:?}"
 case "\${1:-}" in
+  -V) printf 'tmux 3.2\\n'; exit 0 ;;
   display-message)
     for a in "\$@"; do case "\$a" in *pane_current_path*)
       printf x >> "$counter"
@@ -882,7 +952,9 @@ case "\${1:-}" in
       exit 0
     ;; esac; done
     printf 'firstmate\\n'; exit 0 ;;
-  list-windows) exit 0 ;;
+  new-window) printf '@1\\n'; exit 0 ;;
+  # The exact-window reads confirm the window this fake created.
+  list-windows) case "\$*" in *window_id*) printf '@1\\n' ;; esac; exit 0 ;;
 esac
 exit 0
 SH
@@ -924,8 +996,6 @@ run_spawn_symlink_case() {  # <label> <physical|logical>
   expect_code 0 "$rc" "fm-spawn.sh should succeed for a project reached through a symlinked prefix when the backend reports $first_reply cwd"$'\n'"$out"
   assert_contains "$out" "worktree=$wt" \
     "fm-spawn.sh did not resolve a symlinked-prefix project to its real worktree when the backend reports $first_reply cwd"
-
-  rm -rf "/tmp/fm-$id"
 }
 
 test_spawn_symlinked_project_prefix_avoids_false_refusal() {
@@ -937,13 +1007,35 @@ test_spawn_symlinked_project_prefix_avoids_false_refusal() {
 # --- old vs new: fm-teardown.sh ----------------------------------------------
 
 make_teardown_fakebin() {  # <dir> -> echoes fakebin dir; logs tmux+treehouse calls
-  local dir=$1 fb="$1/fakebin"
+  local dir=$1 fb="$1/fakebin" real_ps
   mkdir -p "$fb"
+  real_ps=$(command -v ps)
   cat > "$fb/tmux" <<'SH'
 #!/usr/bin/env bash
 set -u
 { printf 'tmux'; for a in "$@"; do printf '\x1f%s' "$a"; done; printf '\n'; } >> "${FM_TMUX_LOG:?}"
+snapshot='@42:1:$1:fm-teardownconform1:2147483647:%42:/dev/ttys042:'
+case "${1:-}" in
+  list-windows)
+    [ "$#" = 5 ] && [ "$2 $3 $4" = '-t =firstmate: -F' ] && [[ "$5" == *fm-teardownconform1* ]] || exit 1
+    printf '%s|1\n' "$snapshot"
+    ;;
+  if-shell)
+    [ "$#" = 7 ] && [ "$2 $3 $4" = '-F -t $1:@42' ] \
+      && [[ "$5" == *'#{'* ]] \
+      && [ "$6" = "kill-window -t '\$1:@42'" ] && [ "$7" = 'display-message -p changed' ] || exit 1
+    printf 'guarded-close @42\n' >> "$FM_TMUX_LOG"
+    ;;
+esac
 exit 0
+SH
+  cat > "$fb/ps" <<SH
+#!/usr/bin/env bash
+if [ "\$1 \$2" = '-o tty=' ]; then
+  printf 'ttys099\n'
+  exit 0
+fi
+exec '$real_ps' "\$@"
 SH
   cat > "$fb/treehouse" <<'SH'
 #!/usr/bin/env bash
@@ -951,7 +1043,7 @@ set -u
 { printf 'treehouse'; for a in "$@"; do printf '\x1f%s' "$a"; done; printf '\n'; } >> "${FM_TMUX_LOG:?}"
 exit 0
 SH
-  chmod +x "$fb/tmux" "$fb/treehouse"
+  chmod +x "$fb/tmux" "$fb/ps" "$fb/treehouse"
   printf '%s\n' "$fb"
 }
 
@@ -964,27 +1056,18 @@ SH
 run_teardown_case() {
   local script=$1 fmroot=$2 fb=$3 log=$4 state=$5 data=$6 config=$7 id=$8
   : > "$log"
-  env PATH="$fb:$PATH" FM_ROOT_OVERRIDE="$fmroot" \
+  env TMUX= TMUX_PANE= PATH="$fb:$PATH" FM_ROOT_OVERRIDE="$fmroot" \
     FM_STATE_OVERRIDE="$state" FM_DATA_OVERRIDE="$data" FM_CONFIG_OVERRIDE="$config" \
     FM_TMUX_LOG="$log" \
     "$script" "$id"
 }
 
 test_teardown_conformance_old_vs_new() {
-  local old_bin fb proj wt id old_tmux_ref saved_base_ref
+  local old_bin fb proj wt id old_tmux_ref
   local state_old state_new config_old config_new data log_old log_new out_old out_new rc_old rc_new
-  # Force the post-squash topology inside this case: merge-base with main may
-  # equal HEAD on default-branch CI, and that must not make the legacy kill
-  # fixture self-referential. build_old_bin still uses BASE_REF for entrypoints;
-  # only the tmux kill adapter is pinned to the content-historical permissive ref.
-  saved_base_ref=$BASE_REF
-  BASE_REF=$(git -C "$ROOT" rev-parse HEAD)
   old_tmux_ref=$(resolve_permissive_tmux_kill_ref) \
-    || { BASE_REF=$saved_base_ref; fail "unable to locate a historical bin/backends/tmux.sh with permissive kill-window selectors"; }
-  old_bin=$(build_old_bin teardown-old)
-  git -C "$ROOT" show "$old_tmux_ref:bin/backends/tmux.sh" > "$old_bin/bin/backends/tmux.sh" \
-    || { BASE_REF=$saved_base_ref; fail "could not materialize historical tmux adapter from $old_tmux_ref"; }
-  BASE_REF=$saved_base_ref
+    || fail "unable to locate a historical bin/backends/tmux.sh with permissive kill-window selectors"
+  old_bin=$(BASE_REF="$old_tmux_ref" build_old_bin teardown-old) || fail "could not materialize historical teardown"
   proj="$TMP_ROOT/teardown-project"; wt="$TMP_ROOT/teardown-wt"
   id="teardownconform1"
   fm_git_worktree "$proj" "$wt" "fm/$id"
@@ -1016,17 +1099,11 @@ test_teardown_conformance_old_vs_new() {
   expect_code 0 "$rc_new" "new fm-teardown.sh (scout, report present) should succeed"$'\n'"$out_new"
   assert_contains "$(cat "$log_new")" "treehouse"$'\x1f''return'$'\x1f''--force'$'\x1f'"$wt" \
     "teardown did not call treehouse return --force <worktree>"
-  # The legacy fixture's adapter comes from BASE_REF, so its selector form is
-  # whatever the merge-base carried: permissive while the exact-selector change
-  # was still on a branch, exact for every branch cut after it landed on main.
-  # Pinning the old form here would make this case pass once and then fail
-  # forever, so the '=' exactness markers are normalized away and the legacy run
-  # is only required to have reached tmux window cleanup for this task. The
-  # exact-selector contract belongs to the current script, asserted below.
-  assert_contains "$(tr -d '=' < "$log_old")" "tmux"$'\x1f''kill-window'$'\x1f''-t'$'\x1f'"firstmate:fm-$id" \
+  assert_contains "$(cat "$log_old")" "tmux"$'\x1f''kill-window'$'\x1f''-t'$'\x1f'"firstmate:fm-$id" \
     "legacy teardown fixture did not exercise tmux window cleanup for the task"
-  assert_contains "$(cat "$log_new")" "tmux"$'\x1f''kill-window'$'\x1f''-t'$'\x1f'"=firstmate:=fm-$id" \
-    "teardown did not call tmux kill-window with exact session and window selectors"
+  grep -Fxq 'guarded-close @42' "$log_new" || fail "teardown did not request guarded closure of the recorded window"
+  assert_not_contains "$(cat "$log_new")" "tmux"$'\x1f''kill-window'$'\x1f' \
+    "teardown also requested unguarded closure"
 
   pass "fm-teardown.sh: treehouse return remains compatible while tmux cleanup uses exact selectors"
 }
@@ -1079,7 +1156,7 @@ test_spawn_default_backend_writes_no_meta_field() {
   state="$TMP_ROOT/nobackend-state"; config="$TMP_ROOT/nobackend-config"
   mkdir -p "$state" "$config"
 
-  out=$(PATH="$fb:$PATH" FM_ROOT_OVERRIDE="$ROOT" HOME="$SPAWN_HOME" CLAUDE_CONFIG_DIR='' \
+  out=$(PATH="$fb:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$SPAWN_HOME" HOME="$SPAWN_HOME" CLAUDE_CONFIG_DIR='' \
     FM_STATE_OVERRIDE="$state" FM_DATA_OVERRIDE="$data" FM_CONFIG_OVERRIDE="$config" \
     FM_PROJECTS_OVERRIDE="$TMP_ROOT/unused-projects" FM_SPAWN_NO_GUARD=1 TMUX="fake,1,0" \
     FM_TMUX_LOG="$TMP_ROOT/nobackend.log" \
@@ -1087,7 +1164,6 @@ test_spawn_default_backend_writes_no_meta_field() {
   expect_code 0 $? "explicit --backend tmux should spawn successfully"$'\n'"$out"
   assert_no_grep 'backend=' "$state/$id.meta" \
     "an explicit --backend tmux (the default) must not write backend= to meta (P1 compatibility contract)"
-  rm -rf "/tmp/fm-$id"
   pass "fm-spawn.sh: an explicit --backend tmux resolves silently and writes no backend= (missing means tmux)"
 }
 
@@ -1103,7 +1179,7 @@ test_spawn_explicit_backend_flag_beats_autodetect_herdr_env() {
 
   # HERDR_ENV=1 is present (as if firstmate itself were running under herdr),
   # but an explicit --backend tmux flag must still win outright.
-  out=$(PATH="$fb:$PATH" FM_ROOT_OVERRIDE="$ROOT" HOME="$SPAWN_HOME" CLAUDE_CONFIG_DIR='' \
+  out=$(PATH="$fb:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$SPAWN_HOME" HOME="$SPAWN_HOME" CLAUDE_CONFIG_DIR='' \
     FM_STATE_OVERRIDE="$state" FM_DATA_OVERRIDE="$data" FM_CONFIG_OVERRIDE="$config" \
     FM_PROJECTS_OVERRIDE="$TMP_ROOT/unused-projects" FM_SPAWN_NO_GUARD=1 TMUX="fake,1,0" HERDR_ENV=1 \
     FM_TMUX_LOG="$TMP_ROOT/explicit-backend.log" \
@@ -1111,7 +1187,6 @@ test_spawn_explicit_backend_flag_beats_autodetect_herdr_env() {
   expect_code 0 $? "explicit --backend tmux should spawn successfully even with HERDR_ENV=1 set"$'\n'"$out"
   assert_no_grep 'backend=' "$state/$id.meta" \
     "an explicit --backend tmux must win over an ambient HERDR_ENV=1 auto-detect marker"
-  rm -rf "/tmp/fm-$id"
   pass "fm-spawn.sh: explicit --backend tmux wins over an ambient HERDR_ENV=1 auto-detect marker"
 }
 
@@ -1130,7 +1205,7 @@ test_spawn_autodetect_nesting_resolves_tmux_silently() {
   # (tmux nested inside a herdr pane) - the full fm-spawn.sh pipeline, not just
   # fm_backend_name, must resolve this to tmux and stay completely silent about
   # it (today's default path, byte-identical).
-  out=$(PATH="$fb:$PATH" FM_ROOT_OVERRIDE="$ROOT" HOME="$SPAWN_HOME" CLAUDE_CONFIG_DIR='' \
+  out=$(PATH="$fb:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$SPAWN_HOME" HOME="$SPAWN_HOME" CLAUDE_CONFIG_DIR='' \
     FM_STATE_OVERRIDE="$state" FM_DATA_OVERRIDE="$data" FM_CONFIG_OVERRIDE="$config" \
     FM_PROJECTS_OVERRIDE="$TMP_ROOT/unused-projects" FM_SPAWN_NO_GUARD=1 TMUX="fake,1,0" HERDR_ENV=1 \
     FM_TMUX_LOG="$TMP_ROOT/nest.log" \
@@ -1141,7 +1216,6 @@ test_spawn_autodetect_nesting_resolves_tmux_silently() {
   case "$out" in
     *NOTICE*) fail "auto-detecting tmux (even nested inside herdr) must stay silent, no NOTICE expected"$'\n'"$out" ;;
   esac
-  rm -rf "/tmp/fm-$id"
   pass "fm-spawn.sh: auto-detect resolves nested tmux-in-herdr to tmux and stays silent end to end"
 }
 
@@ -1163,7 +1237,7 @@ test_meta_get_and_backend_of_meta
 test_resolve_selector_three_forms
 test_resolve_selector_retains_metadata
 test_send_tmux_contract
-test_peek_conformance_old_vs_new
+test_peek_tmux_contract
 test_spawn_symlinked_project_prefix_avoids_false_refusal
 test_teardown_conformance_old_vs_new
 test_spawn_refuses_unknown_backend_flag

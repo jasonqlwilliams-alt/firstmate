@@ -392,7 +392,12 @@ probe_successor() {
     probe_line refused "could not create a probe output file"
     return 1
   }
-  (cd "$dir" && fm_run_timed "$timeout" env "${PROBE_ENV_UNSET[@]}" "${argv[@]}" </dev/null >"$out" 2>&1)
+  (
+    # shellcheck source=bin/fm-session-lock-lib.sh
+    . "$SCRIPT_DIR/fm-session-lock-lib.sh"
+    fm_session_owner_clear
+    cd "$dir" && fm_run_timed "$timeout" env "${PROBE_ENV_UNSET[@]}" "${argv[@]}" </dev/null >"$out" 2>&1
+  )
   rc=$?
   if [ "$rc" -eq 0 ] && grep -qF "$expected" "$out"; then
     rm -f "$out"
@@ -498,7 +503,7 @@ helm_target_exists() {
     driver target-exists
     return $?
   fi
-  fm_backend_target_exists "$HELM_BACKEND" "$HELM_TARGET"
+  fm_backend_target_exists "$HELM_BACKEND" "$HELM_TARGET" '' explicit
 }
 
 helm_busy() {
@@ -509,7 +514,7 @@ helm_busy() {
   local native tail
   native=$(fm_backend_busy_state "$HELM_BACKEND" "$HELM_TARGET" 2>/dev/null || printf 'unknown')
   [ "$native" = busy ] && return 0
-  tail=$(fm_backend_capture "$HELM_BACKEND" "$HELM_TARGET" 40 2>/dev/null) || return 0
+  tail=$(fm_backend_capture "$HELM_BACKEND" "$HELM_TARGET" 40 '' explicit 2>/dev/null) || return 0
   printf '%s' "$tail" | grep -v '^[[:space:]]*$' | tail -12 | fm_busy_lines_match claude
 }
 
@@ -518,7 +523,7 @@ helm_composer() {
     driver composer
     return $?
   fi
-  fm_backend_composer_state "$HELM_BACKEND" "$HELM_TARGET" 2>/dev/null || printf 'unknown'
+  fm_backend_composer_state "$HELM_BACKEND" "$HELM_TARGET" '' explicit 2>/dev/null || printf 'unknown'
 }
 
 helm_send_slash() {
@@ -527,7 +532,7 @@ helm_send_slash() {
     driver send "$text"
     return $?
   fi
-  verdict=$(fm_backend_send_text_submit "$HELM_BACKEND" "$HELM_TARGET" "$text" 4 0.8 0.8) || return 1
+  verdict=$(fm_backend_send_text_submit "$HELM_BACKEND" "$HELM_TARGET" "$text" 4 0.8 0.8 '' explicit) || return 1
   [ "$verdict" = empty ]
 }
 
@@ -541,7 +546,7 @@ helm_launch() {
     tmux)
       fm_backend_source tmux || return 1
       fm_backend_tmux_send_literal "$HELM_TARGET" "$cmd" || return 1
-      fm_backend_tmux_send_key "$HELM_TARGET" Enter
+      fm_backend_tmux_send_key "$HELM_TARGET" Enter explicit
       ;;
     herdr)
       fm_backend_source herdr || return 1
@@ -591,7 +596,8 @@ lock_is_held_live() {
   fi
   status=$("$SCRIPT_DIR/fm-lock.sh" status)
   case "$status" in
-    'lock: held by live harness pid '*) return 0 ;;
+    'lock: held by live harness pid '*|'lock: held by live legacy pid '*|\
+    'lock: held by live launch pid '*|'lock: held by live native pid '*) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -600,7 +606,7 @@ lock_is_held_live() {
 # Its first message is the session-start instruction, so the successor takes
 # the helm and arms supervision without waiting for a captain message.
 build_launch_command() {
-  local bin prompt env_extra='' pre='' post='' flags='' word
+  local bin prompt env_extra='' pre='' post='' flags='' word launcher=''
   bin=$(successor_bin) || return 1
   # shellcheck source=bin/fm-operational-input.sh
   . "$SCRIPT_DIR/fm-operational-input.sh"
@@ -621,8 +627,13 @@ build_launch_command() {
     cursor) pre=' --trust --yolo'; post=" --workspace $(printf '%q' "$HELM_WORKSPACE")" ;;
     *) return 1 ;;
   esac
-  printf 'cd -- %q && FM_HOME=%q exec env -u CLAUDECODE -u PI_CODING_AGENT -u GROK_AGENT -u FM_PI_HARNESS -u GEMINI_CLI -u CURSOR_AGENT -u CURSOR_INVOKED_AS -u FM_OMP_HARNESS%s %q%s%s%s %q\n' \
-    "$HELM_WORKSPACE" "$FM_HOME" "$env_extra" "$bin" "$pre" "$flags" "$post" "$prompt"
+  # shellcheck source=bin/fm-session-lock-record-lib.sh
+  . "$SCRIPT_DIR/fm-session-lock-record-lib.sh"
+  if fm_session_owner_enabled; then
+    printf -v launcher '%q -- ' "$SCRIPT_DIR/fm-session-launch.sh"
+  fi
+  printf 'cd -- %q && FM_HOME=%q exec env -u CLAUDECODE -u PI_CODING_AGENT -u GROK_AGENT -u FM_PI_HARNESS -u GEMINI_CLI -u CURSOR_AGENT -u CURSOR_INVOKED_AS -u FM_OMP_HARNESS%s %s%q%s%s%s %q\n' \
+    "$HELM_WORKSPACE" "$FM_HOME" "$env_extra" "$launcher" "$bin" "$pre" "$flags" "$post" "$prompt"
 }
 
 # --- handover ---------------------------------------------------------------
@@ -660,7 +671,12 @@ cmd_handover() {
   if ! probe_successor; then
     die "successor $SUCCESSOR_HARNESS did not answer its probe; refusing to leave the Claude helm"
   fi
-  helm_target_exists || die "helm target $HELM_TARGET is not a live $HELM_BACKEND pane"
+  helm_target_exists || {
+    if [ "$?" -eq 2 ] && [ "$HELM_BACKEND" = tmux ]; then
+      die "could not verify helm target $HELM_TARGET as a live $HELM_BACKEND pane"
+    fi
+    die "helm target $HELM_TARGET is not a live $HELM_BACKEND pane"
+  }
 
   local idle_timeout stow_timeout lock_timeout poll launch
   idle_timeout=${FM_BACKUP_HELM_IDLE_TIMEOUT:-1200}

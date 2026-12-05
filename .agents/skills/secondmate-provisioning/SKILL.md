@@ -229,7 +229,8 @@ If the secondmate is already running and only inherited local material changed, 
 To move a live LOCAL secondmate onto a newly pinned harness, model, or effort without a full recovery, set `config/secondmate-harness` and then relaunch it with `bin/fm-control.sh <id> relaunch`, which re-resolves that pin, stops the agent, and launches the replacement in the same home ([`docs/agent-control.md`](../../../docs/agent-control.md)).
 That plane refuses a remotely placed secondmate by name, because its agent runs on another host where none of the plane's postconditions can be read.
 Move a REMOTE one with `bin/fm-on.sh <id> fm-remote-secondmate-control.sh relaunch <id> <harness> <model|default|-> <effort|default|->`, which runs that same control-plane relaunch on its host; pass the profile explicitly and use `default` for an absent pin, because `config/secondmate-harness` is not inherited and the copy on that host belongs to a different home ([`docs/remote-secondmates.md`](../../../docs/remote-secondmates.md)).
-A successful update restarts every live mate of both placements on its own, including one already on the target commit; the `/updatefirstmate` skill owns that pass, and `bin/fm-secondmate-restart.sh` owns its persist gate and failure vocabulary.
+After a successful update, `/updatefirstmate` runs the save and restart pass for eligible live mates in both placements, including those already on the target commit.
+`bin/fm-secondmate-restart.sh` owns the save confirmation required for restart and reports the outcome for each mate.
 
 Do not reconstruct a secondmate's whole tree from the main home.
 The main firstmate reconciles only direct reports.
@@ -257,7 +258,11 @@ Raw deletion is unsupported because a blocking process-event child can outlive i
 
 With `--force`, teardown is the explicit discard path.
 The worktree-slot ownership contract in `bin/fm-teardown.sh` still applies: `--force` never authorizes returning a descendant pool slot that another task may own.
-It kills child windows, discards child work and state inside the secondmate home, removes the route, releases the lease, and removes the retired secondmate home.
+It discards child work and state inside the secondmate home, removes the route, releases the lease, and removes the retired secondmate home.
+Teardown attempts to close child windows.
+If teardown cannot verify a tmux child window or finds evidence tying the caller to it, it leaves the window open, warns on the host running teardown, and continues the rest of forced cleanup.
+The primary prints the remote command's output only if that command fails, so a successful remote retirement can leave a window open without showing the warning on the primary.
+See [tmux task window cleanup](../../../docs/tmux-backend.md#task-window-cleanup).
 If forced teardown contends with a fresh task publication in any affected home, one command refuses without publishing or removing task state; treat that refusal as terminal and inspect the other operation before retrying.
 Relaunch and non-forced teardown remain outside that serialization.
 Never use `--force` unless the captain explicitly said to discard the work.
