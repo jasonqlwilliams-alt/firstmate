@@ -443,8 +443,16 @@ fm_backend_herdr_cli_diagnosed() {  # <session> <herdr-subcommand-and-args...>
 }
 
 fm_backend_herdr_call_diagnosed() {  # <command> [<args>...]
-  local err rc
+  local rc=0
   FM_BACKEND_HERDR_CLI_REASON=""
+  fm_backend_herdr_call_capture "$@" || rc=$?
+  [ "$rc" -eq 0 ] \
+    || FM_BACKEND_HERDR_CLI_REASON=$(fm_backend_herdr_failure_reason "$FM_BACKEND_HERDR_CLI_ERR" "$FM_BACKEND_HERDR_CLI_OUT" "$rc")
+  return "$rc"
+}
+
+fm_backend_herdr_call_capture() {  # <command> [<args>...]
+  local err rc
   {
     IFS= read -r -d '' FM_BACKEND_HERDR_CLI_OUT
     IFS= read -r -d '' FM_BACKEND_HERDR_CLI_ERR
@@ -454,8 +462,6 @@ fm_backend_herdr_call_diagnosed() {  # <command> [<args>...]
     { err=$("$@" 2>&1 1>&3 3>&-) || rc=$?; } 3>&1
     printf '\0%s\0%s\n' "$err" "$rc"
   )
-  [ "$rc" -eq 0 ] \
-    || FM_BACKEND_HERDR_CLI_REASON=$(fm_backend_herdr_failure_reason "$FM_BACKEND_HERDR_CLI_ERR" "$FM_BACKEND_HERDR_CLI_OUT" "$rc")
   return "$rc"
 }
 
@@ -468,7 +474,7 @@ fm_backend_herdr_failure_reason() {  # <stderr> <stdout> <exit-status>
   local reason
   reason=$(printf '%s\n%s\n' "$1" "$2" | jq -Rr '
     fromjson? | objects | .error | objects
-    | [.code, .message] | map(strings | select(length > 0)) | join(": ")
+    | [.code, .message] | map(strings | gsub("[\r\n\t]"; " ") | select(test("[^[:space:]]"))) | join(": ")
     | select(length > 0)
   ' 2>/dev/null | awk 'NF { print; exit }')
   [ -n "$reason" ] || reason=$(printf '%s\n%s\n' "$1" "$2" | awk 'NF { print; exit }')
@@ -476,10 +482,21 @@ fm_backend_herdr_failure_reason() {  # <stderr> <stdout> <exit-status>
   printf '%s\n' "${reason:-no diagnostic (herdr exit status $3)}"
 }
 
-fm_backend_herdr_report_probe_failure() {  # <operation> <output> <exit-status>
+fm_backend_herdr_probe() {  # <session> <subcommand> [<args>...]
+  local rc=0
+  fm_backend_herdr_call_capture fm_backend_herdr_cli "$@" || rc=$?
+  FM_BACKEND_HERDR_PROBE_OUT=$FM_BACKEND_HERDR_CLI_OUT
+  if [ -z "$FM_BACKEND_HERDR_PROBE_OUT" ] && [ -n "$FM_BACKEND_HERDR_CLI_ERR" ]; then
+    FM_BACKEND_HERDR_PROBE_OUT=$(jq -ces 'select(length == 1) | .[0] | select(.error | type == "object")' \
+      <<< "$FM_BACKEND_HERDR_CLI_ERR" 2>/dev/null) || FM_BACKEND_HERDR_PROBE_OUT=
+  fi
+  return "$rc"
+}
+
+fm_backend_herdr_report_probe_failure() {  # <operation> <output> <exit-status> [<stderr>]
   [ "${herdr_husk_diagnostics:-0}" = 1 ] || return 0
   if [ "$3" -ne 0 ] || printf '%s\n' "$2" | jq -e '.error | type == "object"' >/dev/null 2>&1; then
-    printf 'error: herdr %s failed: %s\n' "$1" "$(fm_backend_herdr_failure_reason "$2" '' "$3")" >&2
+    printf 'error: herdr %s failed: %s\n' "$1" "$(fm_backend_herdr_failure_reason "${4:-}" "$2" "$3")" >&2
   fi
 }
 
@@ -608,13 +625,16 @@ fm_backend_herdr_tool_check() {
 fm_backend_herdr_version_check() {
   fm_backend_herdr_tool_check || return 1
   local diagnostics=${1:-} status protocol version detail
-  if ! fm_backend_herdr_call_diagnosed herdr status --json; then
-    detail='; is herdr installed correctly?'
-    [ "$diagnostics" != diagnosed ] || detail=": $FM_BACKEND_HERDR_CLI_REASON"
-    printf "error: 'herdr status --json' failed%s\n" "$detail" >&2
+  if [ "$diagnostics" = diagnosed ]; then
+    if ! fm_backend_herdr_call_diagnosed herdr status --json; then
+      printf "error: 'herdr status --json' failed: %s\n" "$FM_BACKEND_HERDR_CLI_REASON" >&2
+      return 1
+    fi
+    status=$FM_BACKEND_HERDR_CLI_OUT
+  elif ! status=$(herdr status --json 2>/dev/null); then
+    echo "error: 'herdr status --json' failed; is herdr installed correctly?" >&2
     return 1
   fi
-  status=$FM_BACKEND_HERDR_CLI_OUT
   protocol=$(printf '%s' "$status" | jq -r '.client.protocol // empty' 2>/dev/null) || protocol=
   version=$(printf '%s' "$status" | jq -r '.client.version // empty' 2>/dev/null) || version=
   case "$protocol" in
@@ -1886,11 +1906,16 @@ fm_backend_herdr_projection_order_best_effort() {  # <session> <created-workspac
 # If the server refuses to bind, launch stderr goes to /dev/null and the
 # readiness timeout includes the last readable status diagnostic when available.
 fm_backend_herdr_server_ensure() {  # <session> [diagnosed]
-  local session=$1 diagnostics=${2:-} sample i status_reason=
+  local session=$1 diagnostics=${2:-} sample i status status_reason=
   for ((i = 0; i <= 20; i++)); do
     sample=$(
-      fm_backend_herdr_cli_diagnosed "$session" status --json || true
-      if [ "$(printf '%s' "$FM_BACKEND_HERDR_CLI_OUT" | jq -r '.server.running // false' 2>/dev/null)" = true ]; then
+      if [ "$diagnostics" = diagnosed ]; then
+        fm_backend_herdr_cli_diagnosed "$session" status --json || true
+        status=$FM_BACKEND_HERDR_CLI_OUT
+      else
+        status=$(fm_backend_herdr_cli "$session" status --json 2>/dev/null) || true
+      fi
+      if [ "$(printf '%s' "$status" | jq -r '.server.running // false' 2>/dev/null)" = true ]; then
         printf 'running'
       elif [ "$diagnostics" = diagnosed ] && [ -n "$FM_BACKEND_HERDR_CLI_REASON" ] &&
         [[ $FM_BACKEND_HERDR_CLI_ERR$FM_BACKEND_HERDR_CLI_OUT = *[![:space:]]* ]]; then
@@ -1932,21 +1957,28 @@ fm_backend_herdr_server_ensure() {  # <session> [diagnosed]
 # duplicate means for them - fm_backend_herdr_workspace_ensure refuses to guess
 # which one is the caller's, while the read-only recovery path below keeps its
 # historical first-match behavior.
-fm_backend_herdr_workspace_find_all() {  # <session>
-  local session=$1 label
+fm_backend_herdr_workspace_find_all() {  # <session> [diagnosed]
+  local session=$1 diagnostics=${2:-} label list
   label=$(fm_backend_herdr_workspace_label)
-  if ! fm_backend_herdr_cli_diagnosed "$session" workspace list; then
-    echo "error: herdr workspace list in session '$session' failed: $FM_BACKEND_HERDR_CLI_REASON" >&2
-    return 1
+  if [ "$diagnostics" = diagnosed ]; then
+    if ! fm_backend_herdr_cli_diagnosed "$session" workspace list; then
+      echo "error: herdr workspace list in session '$session' failed: $FM_BACKEND_HERDR_CLI_REASON" >&2
+      return 1
+    fi
+    list=$FM_BACKEND_HERDR_CLI_OUT
+  else
+    list=$(fm_backend_herdr_cli "$session" workspace list 2>/dev/null) || return 0
   fi
   # NOTE: the jq variable is $want, NOT $label - `label` is a jq reserved
   # keyword (label/break), so declaring a jq variable named "label" is a
   # compile error that `2>/dev/null` would silently swallow, making this find
   # ALWAYS return empty and every spawn mint a fresh "firstmate" workspace
   # (the workspace leak).
-  printf '%s' "$FM_BACKEND_HERDR_CLI_OUT" | jq -r --arg want "$label" \
+  printf '%s' "$list" | jq -r --arg want "$label" \
     '.result.workspaces[]? | select(.label == $want) | .workspace_id' 2>/dev/null || {
-    echo "error: could not parse herdr workspace list output for session '$session'" >&2
+    if [ "$diagnostics" = diagnosed ]; then
+      echo "error: could not parse herdr workspace list output for session '$session'" >&2
+    fi
     return 1
   }
 }
@@ -1959,7 +1991,7 @@ fm_backend_herdr_workspace_find_all() {  # <session>
 # NOT the spawn-time resolver: placing a new worker by first label match is
 # exactly the defect fm_backend_herdr_workspace_ensure now refuses.
 fm_backend_herdr_workspace_find() {  # <session>
-  fm_backend_herdr_workspace_find_all "$1" 2>/dev/null | head -1
+  fm_backend_herdr_workspace_find_all "$1" | head -1
 }
 
 # fm_backend_herdr_launcher_identity: the EXACT herdr workspace that the
@@ -2230,7 +2262,7 @@ fm_backend_herdr_workspace_ensure() {  # <session> <cwd> [<launcher-relationship
     esac
   fi
   label=$(fm_backend_herdr_workspace_label)
-  if ! matches=$(fm_backend_herdr_workspace_find_all "$session" 2>&1); then
+  if ! matches=$(fm_backend_herdr_workspace_find_all "$session" diagnosed 2>&1); then
     inventory_detail=${matches##*$'\n'}
     inventory_detail=${inventory_detail#error: }
     matches=
@@ -2299,7 +2331,8 @@ fm_backend_herdr_container_ensure() {  # <cwd-for-a-fresh-workspace> [<launcher-
 # as dead|present|unknown from its JSON body, never from process exit status.
 fm_backend_herdr_pane_presence_state() {  # <session> <pane_id>
   local session=$1 pane_id=$2 out code pid rc=0
-  out=$(fm_backend_herdr_cli "$session" pane get "$pane_id" 2>&1) || rc=$?
+  fm_backend_herdr_probe "$session" pane get "$pane_id" || rc=$?
+  out=$FM_BACKEND_HERDR_PROBE_OUT
   if [ "${herdr_abort_close:-0}" = 1 ] && [ "$rc" -eq 124 ]; then
     return 124
   fi
@@ -2309,7 +2342,7 @@ fm_backend_herdr_pane_presence_state() {  # <session> <pane_id>
   elif [ -z "$code" ] && pid=$(printf '%s' "$out" | jq -r '.result.pane.pane_id // empty' 2>/dev/null) && [ "$pid" = "$pane_id" ]; then
     printf 'present'
   else
-    fm_backend_herdr_report_probe_failure "pane get for $session:$pane_id" "$out" "$rc"
+    fm_backend_herdr_report_probe_failure "pane get for $session:$pane_id" "$out" "$rc" "$FM_BACKEND_HERDR_CLI_ERR"
     printf 'unknown'
   fi
 }
@@ -2545,7 +2578,8 @@ fm_backend_herdr_pane_agent_state() {  # <session> <pane_id>
     esac
     return 0
   fi
-  out=$(fm_backend_herdr_cli "$session" agent get "$pane_id" 2>&1) || rc=$?
+  fm_backend_herdr_probe "$session" agent get "$pane_id" || rc=$?
+  out=$FM_BACKEND_HERDR_PROBE_OUT
   code=$(printf '%s' "$out" | jq -r '.error.code // empty' 2>/dev/null)
   if [ "$code" = agent_not_found ]; then
     printf 'no-agent'
@@ -2555,7 +2589,7 @@ fm_backend_herdr_pane_agent_state() {  # <session> <pane_id>
   case "$status" in
     working|idle|done|blocked) ;;
     *)
-      fm_backend_herdr_report_probe_failure "agent get for $session:$pane_id" "$out" "$rc"
+      fm_backend_herdr_report_probe_failure "agent get for $session:$pane_id" "$out" "$rc" "$FM_BACKEND_HERDR_CLI_ERR"
       printf 'unknown'
       return 0
       ;;
@@ -2613,7 +2647,8 @@ fm_backend_herdr_server_running_state() {  # <session>
 # A missing or malformed identity never confirms ownership or absence.
 fm_backend_herdr_pane_identity_state() {  # <session> <pane> <terminal_id|cwd> <expected> [binding]
   local session=$1 pane=$2 field=$3 expected=$4 detail=${5:-} info actual rc=0
-  info=$(fm_backend_herdr_cli "$session" pane get "$pane" 2>&1) || rc=$?
+  fm_backend_herdr_probe "$session" pane get "$pane" || rc=$?
+  info=$FM_BACKEND_HERDR_PROBE_OUT
   actual=$(printf '%s' "$info" | jq -esr --arg pane "$pane" --arg field "$field" --argjson rc "$rc" '
     select(length == 1) | .[0]
     | if .error.code == "pane_not_found" and .result == null then "missing"
@@ -2624,7 +2659,7 @@ fm_backend_herdr_pane_identity_state() {  # <session> <pane> <terminal_id|cwd> <
         | "value=" + .
       end
   ' 2>/dev/null) || {
-    fm_backend_herdr_report_probe_failure "pane get for $session:$pane identity" "$info" "$rc"
+    fm_backend_herdr_report_probe_failure "pane get for $session:$pane identity" "$info" "$rc" "$FM_BACKEND_HERDR_CLI_ERR"
     printf 'unreadable'
     return 0
   }

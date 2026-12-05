@@ -1453,6 +1453,7 @@ test_create_task_refuses_duplicate_label_when_agent_live() {
   printf '{"result":{"pane":{"pane_id":"w1:p2"}}}\n' > "$resp/3.out"
   # 4: agent get -> a genuinely registered, live agent (idle, not just working)
   printf '{"result":{"agent":{"agent_status":"idle"}}}\n' > "$resp/4.out"
+  printf 'herdr: advisory accompanying the agent response\n' > "$resp/4.err"
   # 5: pane process-info -> a live Pi process backs that registration (#4115)
   printf '%s\n' '{"result":{"type":"pane_process_info","process_info":{"pane_id":"w1:p2","shell_pid":4242,"foreground_process_group_id":4243,"foreground_processes":[{"pid":4243,"name":"node","argv0":"pi"}]}}}' > "$resp/5.out"
   fb=$(make_herdr_fakebin "$dir")
@@ -1461,6 +1462,7 @@ test_create_task_refuses_duplicate_label_when_agent_live() {
   status=$?
   [ "$status" -ne 0 ] || fail "create_task should still refuse when the duplicate's pane hosts a live (even idle) registered agent"
   assert_contains "$out" "already exists" "create_task did not report the duplicate label for a live agent"
+  assert_contains "$(cat "$log")" $'pane\x1fprocess-info' "the advisory prevented checking the process behind the agent registration"
   assert_not_contains "$(cat "$log")" $'\x1f''tab'$'\x1f''create' "create_task must not create a replacement tab when the duplicate is live"
   assert_not_contains "$(cat "$log")" $'\x1f''pane'$'\x1f''close' "create_task must not close a live agent's pane"
   pass "fm_backend_herdr_create_task: a same-labeled tab with a live (even idle) registered agent still refuses exactly as before"
@@ -1524,12 +1526,16 @@ test_create_task_closes_and_replaces_no_agent_husk() {
   printf '{"result":{"panes":[{"pane_id":"w1:p2","tab_id":"w1:t2","terminal_id":"term-2"}]}}\n' > "$resp/2.out"
   # 3: pane get -> the pane is alive (a session-restore restarts the shell)
   printf '{"result":{"pane":{"pane_id":"w1:p2"}}}\n' > "$resp/3.out"
+  printf 'herdr: advisory accompanying the pane response\n' > "$resp/3.err"
   # 4: agent get -> agent_not_found: nothing registered - a restored plain shell
-  printf '{"error":{"code":"agent_not_found","message":"agent target w1:p2 not found"}}\n' > "$resp/4.out"
+  printf '{"error":{"code":"agent_not_found","message":"agent target w1:p2 not found"}}\n' > "$resp/4.err"
+  printf '1\n' > "$resp/4.exit"
   # 5: tab create -> the replacement tab (created BEFORE the husk is closed)
   printf '{"result":{"tab":{"tab_id":"w1:t3"},"root_pane":{"pane_id":"w1:p3"}}}\n' > "$resp/5.out"
   cp "$resp/3.out" "$resp/6.out"
-  cp "$resp/4.out" "$resp/7.out"
+  cp "$resp/3.err" "$resp/6.err"
+  cp "$resp/4.err" "$resp/7.err"
+  cp "$resp/4.exit" "$resp/7.exit"
   cp "$resp/2.out" "$resp/8.out"
   printf '{"result":{"tabs":[{"tab_id":"w1:t3","label":"fm-husk2","workspace_id":"w1"}]}}\n' > "$resp/10.out"
   fb=$(make_herdr_fakebin "$dir")
@@ -1845,14 +1851,14 @@ test_create_task_forwards_herdr_tab_create_diagnostic() {
   local dir resp fb out status
   dir="$TMP_ROOT/create-task-diag"; mkdir -p "$dir/responses"; resp="$dir/responses"; : > "$dir/log"
   printf '{"result":{"tabs":[]}}\n' > "$resp/1.out"
-  printf '{"id":"cli:tab:create","error":{"code":"server_not_running","message":"no herdr server is running"}}\n' > "$resp/2.err"
+  printf '%s\n' '{"id":"cli:tab:create","error":{"code":"server_not_running","message":"no herdr server is running\nPermission denied opening the socket"}}' > "$resp/2.err"
   printf '1\n' > "$resp/2.exit"
   fb=$(make_herdr_fakebin "$dir")
   out=$( PATH="$fb:$PATH" FM_HERDR_LOG="$dir/log" FM_HERDR_RESPONSES="$resp" \
     bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_create_task fmtest:w1 fm-newtask /tmp/proj' "$ROOT" 2>&1 )
   status=$?
   [ "$status" -ne 0 ] || fail "create_task should fail when herdr refuses tab create"
-  assert_equals "error: herdr tab create for 'fm-newtask' in workspace w1 (session fmtest) failed: server_not_running: no herdr server is running" \
+  assert_equals "error: herdr tab create for 'fm-newtask' in workspace w1 (session fmtest) failed: server_not_running: no herdr server is running Permission denied opening the socket" \
     "$out" "create_task did not forward herdr's tab-create diagnostic as one error line"
 
   dir="$TMP_ROOT/create-task-diag-text"; mkdir -p "$dir/responses"; resp="$dir/responses"; : > "$dir/log"
@@ -5190,6 +5196,7 @@ case "$1 $2" in
       identity=term-foreign
     fi
     printf '{"result":{"pane":{"pane_id":"w1:p2","terminal_id":"%s","foreground_cwd":"/unrelated"}}}\n' "$identity"
+    if [ "${FM_TEST_PANE_ADVISORY:-0}" = 1 ]; then printf 'herdr: advisory accompanying the pane identity\n' >&2; fi
     ;;
   'agent get')
     state=idle
@@ -5221,7 +5228,7 @@ SH
     . "$ROOT/bin/fm-backend.sh"
     fm_backend_source herdr || fail "could not load the Herdr adapter"
     local target=fmtest:w1:p2
-    [ "$(FM_BACKEND_HERDR_ENDPOINT_META="$state/worker.meta" fm_backend_agent_state herdr "$target")" = alive ] ||
+    [ "$(FM_TEST_PANE_ADVISORY=1 FM_BACKEND_HERDR_ENDPOINT_META="$state/worker.meta" fm_backend_agent_state herdr "$target")" = alive ] ||
       fail "matching worker should be alive"
     out=$("$ROOT/bin/fm-peek.sh" "$target" 5 2>/dev/null)
     [ "$out" = 'captured worker' ] || fail "explicit metadata-matched target did not capture: $out"
