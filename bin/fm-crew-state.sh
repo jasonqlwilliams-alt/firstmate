@@ -119,7 +119,9 @@ ID=${1:-}
 
 # Fleet snapshot composition supplies its captured metadata path here so every
 # state read resolves the same task generation selected by that snapshot.
-META=${FM_CREW_STATE_META_OVERRIDE:-"$STATE/$ID.meta"}
+LIVE_META="$STATE/$ID.meta"
+META=${FM_CREW_STATE_META_OVERRIDE:-"$LIVE_META"}
+FM_BACKEND_HERDR_ENDPOINT_META=$META
 LOG=${FM_CREW_STATE_STATUS_OVERRIDE:-"$STATE/$ID.status"}
 NM_TIMEOUT=${FM_CREW_STATE_NM_TIMEOUT:-10}
 case "$NM_TIMEOUT" in ''|*[!0-9]*) NM_TIMEOUT=10 ;; esac
@@ -144,16 +146,7 @@ emit() {  # <state> <source> [detail]
 # --- meta resolution --------------------------------------------------------
 
 [ -f "$META" ] || emit unknown none "no metadata for $ID"
-if [ -z "${FM_CREW_STATE_META_OVERRIDE:-}" ]; then
-  META_CAPTURE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/fm-crew-meta.XXXXXX") \
-    || emit unknown none "could not capture metadata for $ID"
-  trap 'rm -rf -- "$META_CAPTURE_DIR"' EXIT
-  cp -P -- "$META" "$META_CAPTURE_DIR/" 2>/dev/null \
-    || emit unknown none "could not capture metadata for $ID"
-  META="$META_CAPTURE_DIR/${META##*/}"
-fi
-[ -f "$META" ] && [ ! -L "$META" ] || emit unknown none "no readable metadata for $ID"
-FM_BACKEND_HERDR_ENDPOINT_META=$META
+{ SELECTED_META=$(<"$META"); } 2>/dev/null || emit unknown none "no readable metadata for $ID"
 
 meta_value() {  # <key>
   grep "^$1=" "$META" 2>/dev/null | tail -1 | cut -d= -f2- || true
@@ -250,6 +243,19 @@ fi
 TASK_BACKEND=$(fm_backend_of_meta "$META")
 BACKEND_TARGET=$(fm_backend_target_of_meta "$META")
 EXPECTED_LABEL="fm-$ID"
+ENDPOINT_PARKED=0
+if { [ -n "${FM_CREW_STATE_META_OVERRIDE:-}" ] && [ "${FM_CREW_STATE_PARKED_OVERRIDE:-0}" = 1 ]; } \
+  || fm_backend_endpoint_parked_retained "$META" "$STATE"; then
+  ENDPOINT_PARKED=1
+fi
+require_current_endpoint() {
+  local parked=$ENDPOINT_PARKED
+  if [ "$parked" = 0 ] && fm_backend_endpoint_parked_retained "$META" "$STATE"; then
+    parked=1
+  fi
+  fm_meta_matches "$LIVE_META" "$SELECTED_META" || emit unknown none "task generation changed during state read"
+  [ "$parked" = 0 ] || emit unknown none "endpoint parked, copy retained"
+}
 pane_readable() {  # <target>
   case "$TASK_BACKEND" in
     tmux) fm_backend_target_exists tmux "$1" ;;
@@ -807,9 +813,7 @@ fi
 # both classifier-backed backends (tmux and herdr) - and every death-class
 # verdict reports unknown rather than trusting a possibly-stale status log as
 # the current state.
-if fm_backend_endpoint_parked_retained "$META" "$STATE"; then
-  emit unknown none "endpoint parked, copy retained"
-fi
+require_current_endpoint
 [ -n "$BACKEND_TARGET" ] || emit unknown none "no backend target recorded"
 if ! pane_readable "$BACKEND_TARGET"; then
   # A failed probe is not itself evidence the pane is gone: the herdr CLI can
@@ -834,7 +838,10 @@ if ! pane_readable "$BACKEND_TARGET"; then
   # Backends with no classifier (orca, zellij, and cmux all report unverified)
   # keep their historical capture-failure-means-gone reading.
   case "$TASK_BACKEND" in
-    tmux|herdr) AGENT_STATE=$(fm_backend_agent_state "$TASK_BACKEND" "$BACKEND_TARGET") ;;
+    tmux|herdr)
+      require_current_endpoint
+      AGENT_STATE=$(fm_backend_agent_state "$TASK_BACKEND" "$BACKEND_TARGET")
+      ;;
     *) AGENT_STATE=none ;;
   esac
   case "$TASK_BACKEND:$AGENT_STATE" in
@@ -861,6 +868,7 @@ fi
 # verdict permits the status-log fallback below. Missing, malformed, stale, or
 # unverified semantic state remains unknown.
 if [ "$KIND" != secondmate ]; then
+  require_current_endpoint
   BUSY_VERDICT=$(crew_busy_verdict "$BACKEND_TARGET")
   case "${BUSY_VERDICT%% *}" in
     busy) emit working pane "harness busy (${BUSY_VERDICT#* })" ;;

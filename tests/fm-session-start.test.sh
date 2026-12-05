@@ -1421,6 +1421,14 @@ SH
 
   pass "a parked tmux endpoint takes precedence over its neighbor; stale and unmarked gone endpoints stay dead"
 
+  out=$(TMPDIR="$home/unavailable-tmp" FM_SESSION_START_STAGE_FILE=/dev/null \
+    run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
+  assert_contains "$out" "spawn_gen=spawn-parked" "startup lost readable task metadata without scratch space"
+  assert_contains "$out" "endpoint: parked, copy retained (backend=tmux window=fm-sess:fm-mate)" \
+    "startup lost the park mark without scratch space"
+  assert_contains "$out" "endpoint: dead (backend=tmux window=fm-sess:dead-window)" \
+    "startup lost the unmarked dead verdict without scratch space"
+
   # Another home's worker can reuse the exact window name in a shared session.
   # The current mark stays authoritative and the digest never reads that
   # worker's process details.
@@ -1601,6 +1609,13 @@ SH
     || fail "the fleet snapshot did not preserve unknown endpoint presence for the parked scout"
   [ ! -s "$log" ] || fail "startup or the fleet snapshot read the other worker's pane or process details: $(cat "$log")"
 
+  out=$(TMPDIR="$home/unavailable-tmp" FM_TEST_HERDR_REUSED=1 FM_TEST_HERDR_PROBE_LOG="$log" \
+    PATH="$fakebin:$BASE_PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" \
+    "$ROOT/bin/fm-crew-state.sh" task-parked)
+  assert_contains "$out" 'state: unknown · source: none · endpoint parked, copy retained' \
+    "the direct state read lost the park mark without scratch space"
+  [ ! -s "$log" ] || fail "the direct state read probed a parked endpoint: $(cat "$log")"
+
   PATH="$fakebin:$BASE_PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" \
     "$ROOT/bin/fm-park-retained.sh" task-parked clear >/dev/null \
     || fail "could not clear the scout's mark for the unmarked control"
@@ -1626,20 +1641,34 @@ SH
   cat > "$fakebin/no-mistakes" <<'SH'
 #!/usr/bin/env bash
 if [ "$*" = 'axi status' ]; then
-  mv -- "$FM_TEST_RELAUNCH_META.next" "$FM_TEST_RELAUNCH_META"
+  if [ -n "${FM_TEST_RELAUNCH_META:-}" ]; then
+    mv -- "$FM_TEST_RELAUNCH_META.next" "$FM_TEST_RELAUNCH_META" &&
+      "$FM_TEST_CLEAR_PARK_BIN" task-relaunch clear >/dev/null
+  else
+    printf 'branch: main\nhead: %s\nstatus: running\n' "$(git rev-parse HEAD)"
+  fi
 fi
 SH
   chmod +x "$fakebin/no-mistakes"
   : > "$log"
+  out=$(TMPDIR="$home/unavailable-tmp" FM_TEST_HERDR_REUSED=1 FM_TEST_HERDR_PROBE_LOG="$log" \
+    PATH="$fakebin:$BASE_PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" \
+    "$ROOT/bin/fm-crew-state.sh" task-relaunch)
+  assert_contains "$out" 'state: working · source: run-step' \
+    "the parked ship lost its authoritative run state without scratch space"
+  [ ! -s "$log" ] || fail "the authoritative run read probed a parked endpoint: $(cat "$log")"
+
   out=$(FM_TEST_HERDR_REUSED=1 FM_TEST_HERDR_PROBE_LOG="$log" FM_TEST_RELAUNCH_META="$meta" \
+    FM_TEST_CLEAR_PARK_BIN="$ROOT/bin/fm-park-retained.sh" \
     PATH="$fakebin:$BASE_PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" \
     "$ROOT/bin/fm-crew-state.sh" task-relaunch)
   grep -Fxq 'spawn_gen=spawn-new' "$meta" || fail "the pipeline lookup did not publish the replacement generation"
-  assert_contains "$out" 'state: unknown · source: none · endpoint parked, copy retained' \
-    "the state read lost the park mark for the generation it selected"
+  assert_absent "$home/state/task-relaunch.parked-retained" "the pipeline lookup did not clear the park mark"
+  assert_contains "$out" 'state: unknown · source: none · task generation changed during state read' \
+    "the state read did not discard the retired generation"
   [ ! -s "$log" ] || fail "relaunch exposed the old pane to inspection: $(cat "$log")"
 
-  pass "crew state retains the selected park mark across a relaunch during pipeline lookup"
+  pass "crew state skips the retired pane after relaunch and park clear during pipeline lookup"
 }
 
 test_endpoint_liveness_herdr() {
