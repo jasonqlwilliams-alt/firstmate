@@ -292,6 +292,41 @@ MD
   pass "symlinked user config selects the archive and complete home-local paths file their work"
 }
 
+test_path_matching_follows_volume_case_rules() {
+  local dir data
+  dir=$(make_case case-aliases)
+  data="$dir/home/data"
+  mkdir "$data/Bundle" "$data/CaseID" "$data/SymlinkTarget" "$data/archive-filed"
+  touch "$data/Report.md" "$data/Bare.md" "$data/Absolute.md" "$data/Default-Report.md" \
+    "$data/Exact.md" "$data/Already-Filed.md"
+  ln "$data/Exact.md" "$data/Unlinked.md"
+  ln -s "$data/SymlinkTarget" "$data/MixedLink"
+  mv "$data/done-archive.md" "$data/.archive-case"
+  mv "$data/.archive-case" "$data/Done-Archive.md"
+  cat >> "$data/backlog.md" <<'MD'
+## Queued
+- [ ] caseid - an ID with different case
+- [ ] path-aliases - [report](DATA/report.md) and DATA/bare.md.
+  A descendant [of the bundle](DATA/bundle/missing.md) and [a symlink](DATA/mixedlink/report.md).
+  Also [a named hard link](DATA/exact.md) and data/Already-Filed.md.
+MD
+  printf '  See <%s/HOME/DATA/absolute.md>.\n' "$dir" >> "$data/backlog.md"
+  printf '%s\n' '  See [the default archive report](DATA/default-report.md).' >> "$data/Done-Archive.md"
+  printf '[markdown]\narchive = "DATA/history.md"\n' > "$dir/home/.tasks.toml"
+  printf '## Archived 2026-12-01\n- [x] archive-filed - archived\n' > "$data/History.md"
+  stop_silently "$dir" "$NOW"
+  stop_silently "$dir" "$DUE"
+  if [ -f "$data/report.md" ]; then
+    assert_alerts "$dir" 3 data/CaseID data/SymlinkTarget data/Unlinked.md
+    pass "case-insensitive paths use on-disk names across references and archives"
+  else
+    assert_alerts "$dir" 12 data/CaseID data/SymlinkTarget data/Unlinked.md data/Report.md data/Bare.md \
+      data/Bundle data/Absolute.md data/Default-Report.md data/History.md data/Done-Archive.md \
+      data/Exact.md data/archive-filed
+    pass "case-sensitive paths and IDs retain their distinct spellings"
+  fi
+}
+
 test_indeterminate_archive_logs_diagnostic() {
   local dir log config scope
   for scope in project user; do
@@ -841,6 +876,7 @@ test_overdue_alert_drops_one_eleusis_packet
 test_eleusis_packets_hide_private_artifact_names
 test_markdown_sources_and_exclusions
 test_archive_fallback_and_backlog_relative_paths
+test_path_matching_follows_volume_case_rules
 test_indeterminate_archive_logs_diagnostic
 test_filing_and_disappearance_retire_seen_record
 test_full_markdown_rows_leave_unrelated_alerts_enabled

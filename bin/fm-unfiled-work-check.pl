@@ -18,10 +18,10 @@ my ($home, $data) = @ENV{qw(FM_HOME FM_DATA_OVERRIDE)};
 my $log = "$state/turn-gap.log";
 my $ledger = "$state/.unfiled-work-seen";
 my $packet_inbox = $ENV{FM_UNFILED_PACKET_INBOX} // '';
-my $default_archive = $mode eq 'scan' ? "$data/done-archive.md" : undef;
 my $grace = 30 * 60;
 my $json = JSON::PP->new->ascii->canonical->allow_nonref;
 my $task_id = qr/[A-Za-z0-9_-][A-Za-z0-9._-]*/;
+my %directory_names;
 my %system_entry = map { $_ => 1 } qw(
   backlog.md done-archive.md note-archive.md captain.md captain-shared.md
   learnings.md memory-archive.md charter.md projects.md secondmates.md system-state.md
@@ -52,19 +52,57 @@ sub read_text {
     }
 }
 
+sub on_disk_component {
+    my ($directory, $part) = @_;
+    my @requested = lstat("$directory/$part");
+    return $part unless @requested;
+    return if -l _;
+    if (!exists($directory_names{$directory})) {
+        opendir(my $dir, $directory) or return $part;
+        $directory_names{$directory} = { map { $_ => 1 } grep { $_ ne '.' && $_ ne '..' } readdir($dir) };
+    }
+    my $names = $directory_names{$directory};
+    return $part if $names->{$part};
+    my @aliases;
+    for my $name (keys %$names) {
+        my @actual = lstat("$directory/$name");
+        next unless @actual && !-l _ && $actual[0] == $requested[0] && $actual[1] == $requested[1];
+        return $name if lc($name) eq lc($part);
+        push @aliases, $name;
+    }
+    return $aliases[0] if @aliases == 1;
+    return;
+}
+
 sub home_local_path {
     my ($path) = @_;
-    return unless index($path, "$home/") == 0;
+    my ($prefix) = $path =~ m{\A(\Q$home\E)/}i;
+    return unless defined $prefix;
+    if ($prefix ne $home) {
+        my @aliases = split m{/}, substr($prefix, 1);
+        my $parent = '';
+        for my $part (split m{/}, substr($home, 1)) {
+            my $alias = shift @aliases;
+            if ($alias ne $part) {
+                my @requested = lstat("$parent/$alias");
+                return unless @requested && -d _;
+                my @actual = lstat("$parent/$part");
+                return unless @actual && $actual[0] == $requested[0] && $actual[1] == $requested[1];
+            }
+            $parent .= "/$part";
+        }
+    }
     my $resolved = $home;
-    for my $part (split m{/+}, substr($path, length($home) + 1)) {
+    for my $part (split m{/+}, substr($path, length($prefix) + 1)) {
         next if $part eq '';
         return if -e $resolved && !-d $resolved;
         if ($part eq '..') {
             return if $resolved eq $home || !-d $resolved;
             $resolved = dirname($resolved);
         } elsif ($part ne '.') {
-            $resolved .= "/$part";
-            return if -l $resolved;
+            my $name = on_disk_component($resolved, $part);
+            return unless defined $name;
+            $resolved .= "/$name";
         }
     }
     return $resolved;
@@ -87,6 +125,7 @@ sub archive_setting {
 }
 
 sub effective_archive {
+    my ($default_archive) = @_;
     my $archive = archive_setting("$root/.tasks.toml");
     if (!defined($archive) && length($ENV{HOME} // '')) {
         $archive = archive_setting("$ENV{HOME}/.tasks-axi/config.toml", 1);
@@ -149,12 +188,13 @@ sub eligible_entries {
     opendir(my $state_dir, $state) or die "Cannot scan state directory\n";
     my %metadata = map { $_ => 1 } grep { /\.meta\z/ } readdir($state_dir);
     opendir(my $dir, $data) or die "Cannot scan data directory\n";
+    my %excluded = map { $_ => 1 } grep { defined } map { home_local_path("$data/$_") } keys %system_entry;
+    $excluded{$archive} = 1;
     my @entries;
     for my $name (sort readdir($dir)) {
-        next if $name =~ /\A\./ || $system_entry{$name}
-            || $name =~ /\Astatus-report-\d{4}-\d{2}-\d{2}\.md\z/;
+        next if $name =~ /\A\./ || $name =~ /\Astatus-report-\d{4}-\d{2}-\d{2}\.md\z/;
         my $path = "$data/$name";
-        next if (defined($archive) && $path eq $archive) || -l $path;
+        next if $excluded{$path} || -l $path;
         my $directory = -d $path;
         next unless $directory || ($name =~ /\.md\z/ && -f $path);
         my $id = $directory ? $name : substr($name, 0, -3);
@@ -176,7 +216,7 @@ sub eligible_entries {
 sub reference_paths {
     my ($text) = @_;
     my $prefix = join('|', map { quotemeta($_) } (basename($data), $data));
-    my $start = qr{(?:\./)?(?:$prefix)/};
+    my $start = qr{(?:\./)?(?:$prefix)/}i;
     my $escape = qr/\\([[:punct:]])/a;
     my $backslash = qr/(?>$escape|\\)/;
     my (%references, %parents);
@@ -376,7 +416,13 @@ sub scan {
     if (!$backlog_bound) {
         return submit_results({diagnostic => 'unfiled-work check skipped: cannot resolve the home-local Markdown backlog'});
     }
-    my $archive = eval { effective_archive() };
+    my $resolved_data = home_local_path($data);
+    if (!defined($resolved_data)) {
+        return submit_results({diagnostic => 'unfiled-work check skipped: cannot resolve the home-local Markdown backlog'});
+    }
+    $data = $resolved_data;
+    my $default_archive = home_local_path("$data/done-archive.md") // "$data/done-archive.md";
+    my $archive = eval { effective_archive($default_archive) };
     if (!defined($archive)) {
         return submit_results({diagnostic => 'unfiled-work check skipped: cannot resolve the Markdown archive'});
     }
