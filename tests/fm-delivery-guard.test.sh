@@ -524,9 +524,25 @@ if [ "$*" = 'repo set-default --view' ]; then
   exit 0
 fi
 if [ "${1:-}:${2:-}" = pr:view ]; then
-  jq -nc --arg head "${FAKE_GH_HEAD_REPO:-}" \
-    '{url:"https://github.com/captain/widgets/pull/7",headRepository:{nameWithOwner:$head}}'
+  number=7
+  head=${FAKE_GH_HEAD_REPO:-}
+  if [ -n "${FAKE_GH_PR_LOOKUPS:-}" ]; then
+    if [ -s "$FAKE_GH_PR_LOOKUPS" ]; then
+      number=8
+      head=upstream/widgets
+    fi
+    printf '%s\n' "$*" >> "$FAKE_GH_PR_LOOKUPS"
+  fi
+  jq -nc --arg head "$head" --argjson number "$number" \
+    '{url:("https://github.com/captain/widgets/pull/" + ($number | tostring)),number:$number,headRepository:{nameWithOwner:$head}}'
   exit 0
+fi
+if [ "${1:-}:${2:-}" = pr:update-branch ] && [ -n "${FAKE_GH_PR_LOOKUPS:-}" ]; then
+  if [[ "${3:-}" =~ ^[0-9]+$ ]] && [ "${4:-}:${5:-}" = --repo:github.com/captain/widgets ]; then
+    printf 'updated PR %s in %s\n' "$3" "$5"
+  else
+    "$0" pr view | jq -r '"updated PR \(.number)"'
+  fi
 fi
 if [ "${1:-}:${2:-}:${3:-}:${4:-}" = api:--method:GET:repos/captain/widgets/pulls/7 ]; then
   printf '%s\n' "${FAKE_GH_HEAD_REPO:-}"
@@ -557,6 +573,15 @@ SH
   assert_contains "$out" 'pull-request would write to enterprise.example/captain/widgets' \
     "PR authorization ignored the configured host"
 
+  out=$(PATH="$fixture_path" GH_HOST=enterprise.example "$GH_SHIM" pr --repo captain/widgets new \
+    --title safe --body safe 2>&1); rc=$?
+  expect_code 1 "$rc" "the native new alias must authorize the same destination as create: $out"
+  assert_contains "$out" 'pull-request would write to enterprise.example/captain/widgets' "pr new skipped target authorization"
+  assert_not_contains "$out" 'delegated to' "an unapproved pr new reached the delegate"
+  out=$(PATH="$fixture_path" GH_HOST=github.com "$GH_SHIM" pr new --title safe --body 'private corr=alias' 2>&1); rc=$?
+  expect_code 1 "$rc" "the native new alias must inspect the PR body: $out"
+  assert_contains "$out" 'correlation token' "pr new skipped body inspection"
+
   for method in -XPOST -X=POST '-X POST' -iXPOST -iX=POST '-iX POST'; do
     read -r -a method_args <<< "$method"
     out=$(PATH="$fixture_path" GH_HOST=github.com "$GH_AXI_SHIM" api "${method_args[@]}" '/repos/{owner}/{repo}/pulls' \
@@ -568,6 +593,18 @@ SH
     assert_contains "$out" 'arg=title={owner}/{repo}' "raw REST changed the native field"
     case "$out" in *'arg=--repo'*) fail "raw REST unexpectedly injected a repository flag" ;; esac
   done
+
+  for endpoint in '/repos/:owner/:repo/pulls' '/repos/{owner}/:repo/pulls'; do
+    out=$(PATH="$fixture_path" GH_HOST=github.com "$GH_AXI_SHIM" api -XPOST "$endpoint" 2>&1); rc=$?
+    expect_code 0 "$rc" "the authorized endpoint should expand each supported owner and repository form: $out"
+    assert_contains "$out" 'repository=github.com/captain/widgets account=captain' "a placeholder endpoint was not authorized"
+    assert_contains "$out" "arg=$endpoint" "the original endpoint template changed"
+  done
+  out=$(PATH="$fixture_path" GH_HOST=github.com GH_REPO=captain/other "$GH_AXI_SHIM" api -XPOST \
+    /repos/:owner/:repo/pulls 2>&1); rc=$?
+  expect_code 1 "$rc" "colon placeholders must authorize their expanded repository: $out"
+  assert_contains "$out" 'pull-request would write to github.com/captain/other' "colon placeholders bypassed the repository policy"
+  assert_not_contains "$out" 'delegated to' "an unapproved expanded route reached the delegate"
 
   out=$(printf '{"body":"safe stdin"}\n' | PATH="$fixture_path" GH_HOST=github.com "$GH_AXI_SHIM" api POST \
     /repos/captain/widgets/pulls --input - 2>&1); rc=$?
@@ -587,7 +624,8 @@ SH
 
   for shim in "$GH_SHIM" "$GH_AXI_SHIM"; do
     for endpoint in 'https://api.github.com/repos/captain/widgets/pulls' \
-      'https://enterprise.example/api/v3/repos/upstream/widgets/pulls' 'https://api.github.com/user'; do
+      'https://enterprise.example/api/v3/repos/upstream/widgets/pulls' 'https://api.github.com/user' \
+      'https://api.github.com/graphql/' 'https://enterprise.example/api/graphql'; do
       out=$(PATH="$fixture_path" GH_HOST=github.com "$shim" api -iX POST "$endpoint" 2>&1); rc=$?
       [ "$rc" -ne 0 ] || fail "the unprovable repository request should be refused: $out"
       assert_contains "$out" 'could not resolve the GitHub API repository' "write bypassed repository authorization"
@@ -602,8 +640,11 @@ SH
     fi
     expect_code 0 "$rc" "a relative account write should retain main's behavior: $out"
     [ ! -e "$GH_ACCOUNT_LOG" ] || fail "a relative account write reached repository authorization"
-    for endpoint in 'graphql' '/graphql?query=fixture' 'https://api.github.com/graphql/' \
-      'https://enterprise.example/api/graphql'; do
+    out=$(PATH="$fixture_path" env -u GH_REPO "$shim" api 'https://api.github.com/graphql' 2>&1); rc=$?
+    expect_code 0 "$rc" "absolute reads should pass through without write authorization: $out"
+    assert_contains "$out" 'https://api.github.com/graphql' "the absolute read did not reach its delegate"
+    [ ! -e "$GH_ACCOUNT_LOG" ] || fail "an absolute read reached repository authorization"
+    for endpoint in 'graphql' '/graphql?query=fixture' '/api/graphql'; do
       out=$(PATH="$fixture_path" "$shim" api "$endpoint" 2>&1); rc=$?
       [ "$rc" -ne 0 ] || fail "the GraphQL request should be refused: $out"
       assert_contains "$out" 'GraphQL is unavailable' "GraphQL spelling bypassed the guard"
@@ -714,7 +755,49 @@ SH
   done
   out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_HEAD_REPO=captain/widgets "$GH_AXI_SHIM" pr update-branch 7 2>&1); rc=$?
   expect_code 0 "$rc" "a wrapper branch update with an approved head should succeed: $out"
-  assert_contains "$(cat "$GH_AXI_LOG")" 'pr update-branch 7' "the approved wrapper update was not delegated"
+  assert_contains "$(cat "$GH_AXI_LOG")" 'pr update-branch 7 --repo captain/widgets' "the approved wrapper update was not bound"
+
+  local lookup_log="$home/pr-lookups"
+  local -a update_args
+  for selector in '' topic; do
+    : > "$lookup_log"
+    update_args=(--rebase)
+    [ -z "$selector" ] || update_args+=("$selector")
+    out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_HEAD_REPO=captain/widgets FAKE_GH_PR_LOOKUPS="$lookup_log" \
+      "$GH_SHIM" pr update-branch "${update_args[@]}" 2>&1); rc=$?
+    expect_code 0 "$rc" "the approved PR should be bound before the delegated update: $out"
+    assert_contains "$out" 'updated PR 7 in github.com/captain/widgets' "the delegate re-resolved to a different PR"
+    assert_contains "$out" 'arg=--rebase' "binding the update lost the requested update mode"
+    [ "$(wc -l < "$lookup_log")" -eq 1 ] || fail "the update looked up the branch selector again"
+  done
+
+  out=$(PATH="$fixture_path" GH_HOST=github.com GH_REPO=captain/merge "$GH_AXI_SHIM" api -XPUT \
+    '/repos/captain/widgets/pulls/7/{repo}' 2>&1); rc=$?
+  expect_code 0 "$rc" "a merge action supplied by a repository placeholder should retain its behavior: $out"
+  assert_contains "$out" 'arg=/repos/captain/widgets/pulls/7/{repo}' "the delegated action template changed"
+  out=$(PATH="$fixture_path" GH_HOST=github.com GH_REPO=captain/update-branch \
+    FAKE_GH_HEAD_REPO=upstream/widgets "$GH_AXI_SHIM" api -XPUT '/repos/captain/widgets/pulls/7/:repo' 2>&1); rc=$?
+  expect_code 1 "$rc" "a placeholder-expanded update-branch must still authorize the head: $out"
+  assert_contains "$out" 'without an approved head repository' "the action check missed the expanded route"
+
+  (git switch --quiet -c update-branch &&
+    out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_HEAD_REPO=upstream/widgets env -u GH_REPO \
+      "$GH_SHIM" api -XPUT '/repos/captain/widgets/pulls/7/:branch' 2>&1); rc=$?
+    git switch --quiet - || exit 1
+    expect_code 1 "$rc" "a branch placeholder must resolve the update action: $out"
+    assert_contains "$out" 'without an approved head repository' "the action check missed a branch placeholder"
+  ) || fail "the branch placeholder fixture failed"
+
+  local safe_input="$home/safe.json"
+  printf '%s\n' '{"body":"safe"}' > "$safe_input"
+  out=$(PATH="$fixture_path" GH_HOST=github.com env -u GH_REPO "$GH_AXI_SHIM" api POST \
+    /repos/captain/widgets/pulls --input "$safe_input" 2>&1); rc=$?
+  expect_code 1 "$rc" "a positional wrapper write should not get a native regular-file fallback: $out"
+  assert_contains "$out" 'unknown flag --input for gh-axi api' "standalone regular-file input unexpectedly selected native gh"
+  out=$(PATH="$fixture_path" GH_HOST=github.com env -u GH_REPO "$GH_AXI_SHIM" api -XPOST \
+    /repos/captain/widgets/pulls --input "$safe_input" 2>&1); rc=$?
+  expect_code 0 "$rc" "an explicit native method should preserve regular input: $out"
+  assert_contains "$out" "arg=$safe_input" "native method delegation lost the input file"
 
   local json_file="$home/body.json"
   printf '%s\n' '{"body":"from \/home\/fixture; \u0063orr=trace; \u005bfm-from-firstmate]"}' > "$json_file"
