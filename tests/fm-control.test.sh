@@ -100,6 +100,9 @@ case "${1:-}" in
       if [ -f "$D/codex-case" ] && [ "$payload" = /quit ]; then
         : > "$D/typed-quit"
         [ "${FM_FAKE_CODEX_EXIT_MODE:-}" != after-literal ] || : > "$D/picker"
+      elif [ "$(cat "$D/command")" = claude ] && [ "$payload" = /exit ]; then
+        # Claude shows the typed command and stops only on its Enter.
+        : > "$D/typed-exit"
       elif [ -z "${FM_FAKE_NEVER_DIES:-}" ] \
          && { [ "$payload" = /exit ] || [ "$payload" = /quit ]; }; then
         printf 'zsh' > "$D/command"
@@ -133,6 +136,10 @@ case "${1:-}" in
         elif [ -f "$D/typed-quit" ] && [ -z "${FM_FAKE_NEVER_DIES:-}" ]; then
           printf 'zsh' > "$D/command"
         fi
+      fi
+      if [ "$payload" = Enter ] && [ -f "$D/typed-exit" ]; then
+        rm -f "$D/typed-exit"
+        [ -n "${FM_FAKE_NEVER_DIES:-}" ] || printf 'zsh' > "$D/command"
       fi
       if [ -n "${FM_FAKE_INTERRUPT_STOPS_AGENT:-}" ] \
          && { [ "$payload" = Escape ] || [ "$payload" = C-c ]; }; then
@@ -232,6 +239,7 @@ case "${1:-}" in
         printf 'Codex\n›\n'
       fi
     elif [ -f "$D/pane" ]; then cat "$D/pane"
+    elif [ "$(cat "$D/command")" = claude ] && [ -f "$D/typed-exit" ]; then printf '────────────────────────\n❯ /exit\n────────────────────────\n'
     elif [ "$(cat "$D/command")" = claude ]; then printf '────────────────────────\n❯ \n────────────────────────\n'
     else printf '╭────╮\n│    │\n╰────╯\n'; fi
     exit 0 ;;
