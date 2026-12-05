@@ -949,11 +949,11 @@ test_status_protocol_uses_guarded_writer() {
     assert_grep "HERDR_LAB_HELPER='./bin/fm-herdr-lab.sh'" "$brief" \
       "the $id Herdr instructions did not retain the relative root"
     # shellcheck disable=SC2016 # Match literal Markdown backticks.
-    command=$(sed -n 's/^   `\(.*\)"{state}: {one short line}"\(.*\)`$/\1"$1"\2/p' "$brief")
+    command=$(sed -n 's/^   `\(.*\) "{state}: {one short line}"`$/\1/p' "$brief")
     [ -n "$command" ] || fail "status protocol has no runnable command in $brief"
-    (cd "$home" && FM_CLASSIFY_RESERVED_KEY_PREFIXES='pending-reply- def' bash -c "$command" _ 'done: report delivered') \
+    (cd "$home" && FM_CLASSIFY_RESERVED_KEY_PREFIXES='pending-reply- def' bash -c "$command"' "$1"' _ 'done: report delivered') \
       || fail "the $id status command could not append an ordinary report"
-    if (cd "$home" && bash -c "$command" _ 'needs-decision [key=pending-reply-color]: choose blue or green') 2>"$home/append.err"; then
+    if (cd "$home" && bash -c "$command"' "$1"' _ 'needs-decision [key=pending-reply-color]: choose blue or green') 2>"$home/append.err"; then
       fail "the $id status command accepted a reserved key"
     fi
     assert_grep 'reserved prefix' "$home/append.err" "the $id status command refused the report for the wrong reason"

@@ -3774,7 +3774,7 @@ rovo_wait_for_delivery() {
 }
 
 rovo_spawn_fail() {  # <detail>
-  "$SCRIPT_DIR/fm-status-append.sh" "$STATE/$ID.status" "failed: $1"
+  printf 'failed: %s\n' "$1" >> "$STATE/$ID.status"
   echo "error: $1; inspect window $T" >&2
   rovo_endpoint_cleanup
 }

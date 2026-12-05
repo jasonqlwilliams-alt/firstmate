@@ -195,7 +195,9 @@ An unreachable or unreadable remote read is unknown, not evidence that the endpo
 Marked requests keep the existing correlation contract.
 The remote charter appends replies to `state/parent-replies.status` in the remote home.
 The remote home's own outcome publishers append there too, through the channel contract in `bin/fm-parent-channel-lib.sh` ([secondmate-parent-channel.md](secondmate-parent-channel.md)).
-A process-event source performs a non-destructive, cursor-anchored delta read, fetches only referenced `data/*.md` documents through the confined reader, mirrors every content-bearing line at most once into the primary status channel, and does not carry blank separators.
+A process-event source performs a non-destructive, cursor-anchored delta read and fetches only referenced `data/*.md` documents through the confined reader.
+The mirror preserves the order of content-bearing source occurrences, including identical lines at different positions, and omits blank separators.
+Occurrence records make retries and cursor recapture idempotent for indexed ranges. If the cursor is lost, recapturing history mirrored before occurrence records were introduced can append that history again.
 The channel carries the mate's status and decision model: an uncorrelated progress line and a newly raised `needs-decision` travel the same path as a correlated answer, and reach the parent's open-decision fold identically.
 Transport normalization rewrites NUL, every other C0 control except tab and newline, and DEL to `?`, while printable ASCII and all high bytes, including UTF-8, pass through unchanged.
 If the confined remote reader permanently refuses a referenced document, the mate's line is mirrored with its original pointer and the adapter appends one keyed escalation naming the gap instead of stalling the stream.
@@ -222,7 +224,7 @@ Once separated, a fragment that already looks like a complete status record can 
 Older persisted charters that append with a raw `echo` can still join an unfinished record to the next report until the charter is regenerated.
 Competing header keys or ambiguous legacy tokens leave requests pending for recovery and escalation.
 After a complete save receipt, any later line from the mate containing the issued save key stops the restart unless it repeats the exact receipt. This includes a success for another request that mentions the save key.
-Before a receipt, a negative or unclear line that carries the issued save key in its header or at the start of its note stops the restart even if the answer is empty. A blocker can also stop the restart if an unclosed header group surrounds a complete save tag.
+Before a receipt, a negative or unclear line that carries the issued save key in its header or at the start of its note stops the restart even if the answer is empty. Restart also stops on a colonless status verb followed by structured tags carrying the save key, or when an unclosed header group surrounds a complete save tag.
 During a live Firstmate update, a watcher still running the previous code can settle requests by substring until it restarts, affecting recovery and escalation independently of the secondmate restart's save verdict, which uses the new matcher.
 Because a remote reply reaches the primary only through this asynchronous mirror, the primary treats a missing correlated report as a missed report only once the mirror has been read through the end of the remote log after that turn ended.
 A remote mate that did answer is therefore never asked to repost while its answer is still in flight, and a genuinely missing answer still gets exactly one repost once the mirror is known to be current.

@@ -301,7 +301,11 @@ fm_pending_reply_line_has_uncertain_header_corr() {  # <line> <corr_id>
   local rest=$1 header='' prefix tail strict_header
   local header_corrs='' target="corr=$2" malformed=0
   status_line_header "$1" strict_header
-  [ "$strict_header" != "$1" ] || return 1
+  if [ "$strict_header" = "$1" ]; then
+    _fm_pending_reply_collect_header_corrs "$strict_header" header_corrs || return 1
+    [[ " $header_corrs " == *" $target "* ]]
+    return
+  fi
   while :; do
     prefix=${rest%%:*}
     prefix=${prefix%%\[*}

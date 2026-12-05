@@ -359,6 +359,7 @@ cmd_ingest() (
   local id=${1:-} result=${2:-} seq=${3:-} class blank payload normalized_payload schema path from to from_hash to_hash payload_hash payload_bytes reason
   local actual_bytes actual_hash line doc local_doc rewritten appended=0 lock='' pending status_file tmp
   local fetch_rc append_rc undelivered='' payload_end=$'\034' payload_read=0
+  local occurrences source_offset occurrence
   validate_id "$id"
   [ -f "$result" ] && [ ! -L "$result" ] || die "result file is unavailable or unsafe: $result"
   class=$(classify_result "$result")
@@ -392,6 +393,7 @@ cmd_ingest() (
     || die "cannot normalize remote reply payload"
   if [ "$class" = delta ]; then
     [[ "$normalized_payload" == *$'\n'"$payload_end" ]] || die "delta result has no complete payload"
+    [ "$((10#$to - 10#$from))" -eq "$actual_bytes" ] || die "delta payload does not span its source range"
   fi
   status_file="$STATE/$id.status"
   mkdir -p "$STATE" || die "cannot create parent state directory"
@@ -417,11 +419,21 @@ cmd_ingest() (
     ln -s -- "$to:$to_hash" "$pending" \
       || die "cannot mark remote reply ingest pending for $id"
   fi
+  source_offset=$((10#$CURSOR_OFFSET))
+  if ingest_cursor_at "$to" "$to_hash"; then
+    normalized_payload=$payload_end
+  else
+    occurrences="$CURSOR_DIR/$id.occurrences"
+    [ ! -L "$occurrences" ] && (umask 077; mkdir -p "$occurrences") \
+      || die "cannot prepare remote reply occurrence records for $id"
+  fi
   while IFS= read -r line; do
     if [ "$line" = "$payload_end" ]; then
       payload_read=1
       break
     fi
+    occurrence="$occurrences/$source_offset"
+    source_offset=$((source_offset + $(printf '%s\n' "$line" | LC_ALL=C wc -c)))
     [ -n "$line" ] || continue
     rewritten=$line
     while IFS= read -r doc; do
@@ -442,7 +454,7 @@ cmd_ingest() (
       rewritten=${rewritten//"$doc"/"$local_doc"}
     done < <(printf '%s\n' "$line" | grep -Eo 'data/[A-Za-z0-9._/-]+\.md' | awk '!seen[$0]++')
     append_rc=0
-    fm_status_append_record "$status_file" "$rewritten" replay || append_rc=$?
+    fm_status_append_record "$status_file" "$rewritten" replay "$occurrence" "$line" || append_rc=$?
     [ "$append_rc" -ne 2 ] || die "cannot append remote reply"
     [ "$append_rc" -ne 0 ] || appended=$((appended + 1))
   done <<< "$normalized_payload"

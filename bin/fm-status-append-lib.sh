@@ -9,11 +9,24 @@ fm_status_read_stdin() {  # <result-var>
   printf -v "$1" '%s' "${stdin_record%$'\n'}"
 }
 
-fm_status_append_record() {  # <status-file> <line> [once|replay]
+fm_status_append_record() {  # <status-file> <line> [once|replay [occurrence-path-prefix source-line]]
   local rc=0
-  printf '%s\n' "$2" | perl -MFcntl=:DEFAULT,:seek,:flock -e '
-    my ($file, $mode) = @ARGV;
+  {
+    if [ -n "${4-}" ]; then
+      printf '%s\n' "$5"
+    fi
+    printf '%s\n' "$2"
+  } | perl -MFcntl=:DEFAULT,:seek,:flock -e '
+    my ($file, $mode, $occurrence_prefix) = @ARGV;
     binmode(STDIN, ":raw") or exit 2;
+    my $occurrence;
+    if ($occurrence_prefix ne "") {
+      require Digest::SHA;
+      require File::Temp;
+      my $source_line = <STDIN>;
+      defined($source_line) && $source_line =~ /\n\z/ or exit 2;
+      $occurrence = $occurrence_prefix . "." . Digest::SHA::sha256_hex($source_line);
+    }
     my $record = do { local $/; <STDIN> };
     defined($record) && $record =~ /\n\z/ or exit 2;
     sysopen(my $status, $file, O_RDWR | O_CREAT | O_APPEND | O_NOFOLLOW | O_NONBLOCK)
@@ -50,7 +63,27 @@ fm_status_append_record() {  # <status-file> <line> [once|replay]
       $separator = "";
     }
 
-    if ($mode ne "" && $end > 0) {
+    if (defined($occurrence)) {
+      if (-e $occurrence || -l $occurrence) {
+        sysopen(my $index, $occurrence, O_RDONLY | O_NOFOLLOW | O_NONBLOCK) or exit 2;
+        -f $index or exit 2;
+        my $entry = <$index>;
+        defined($entry) && $entry =~ /\A([0-9]+) ([0-9]+) ([0-9a-f]{64})\n\z/ or exit 2;
+        my ($position, $length, $hash) = ($1, $2, $3);
+        if ($position + $length <= $end) {
+          defined(sysseek($status, $position, SEEK_SET)) or exit 2;
+          my $read = sysread($status, my $previous, $length);
+          defined($read) && $read == $length or exit 2;
+          exit 1 if Digest::SHA::sha256_hex($previous) eq $hash;
+        }
+      }
+      my ($index, $temporary) = File::Temp::tempfile("$occurrence.XXXXXX");
+      unless (printf($index "%d %d %s\n", $end, length($record), Digest::SHA::sha256_hex($record))
+          && close($index) && rename($temporary, $occurrence)) {
+        unlink($temporary);
+        exit 2;
+      }
+    } elsif ($mode ne "" && $end > 0) {
       seek($status, 0, SEEK_SET) or exit 2;
       local $! = 0;
       while (my $existing = <$status>) {
@@ -61,7 +94,7 @@ fm_status_append_record() {  # <status-file> <line> [once|replay]
     my $append = $separator . $record;
     my $written = syswrite($status, $append);
     defined($written) && $written == length($append) && close($status) or exit 2;
-  ' -- "$1" "${3-}" || rc=$?
+  ' -- "$1" "${3-}" "${4-}" || rc=$?
   case "$rc" in
     0|1) return "$rc" ;;
     *) return 2 ;;

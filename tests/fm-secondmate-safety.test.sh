@@ -63,18 +63,18 @@ test_fm_home_parameterization() {
   brief="$home_one/data/task-a/brief.md"
   [ -f "$brief" ] || fail "brief was not written under FM_HOME/data"
   # shellcheck disable=SC2016 # Match literal Markdown backticks.
-  launch=$(sed -n 's/^   `\(.*\)"{state}: {one short line}"\(.*\)`$/\1"$1"\2/p' "$brief")
+  launch=$(sed -n 's/^   `\(.*\) "{state}: {one short line}"`$/\1/p' "$brief")
   [ -n "$launch" ] || fail "ship brief has no status command"
-  (cd "$home_two" && bash -c "$launch" _ 'done: ship report') || fail "ship status command failed"
+  (cd "$home_two" && bash -c "$launch"' "$1"' _ 'done: ship report') || fail "ship status command failed"
   cmp -s "$home_one/state/task-a.status" <(printf 'done: ship report\n') || fail "ship report did not reach its home"
   [ ! -e "$home_two/state/task-a.status" ] || fail "ship report leaked into the scout home"
 
   FM_HOME="$home_two" "$ROOT/bin/fm-brief.sh" task-b app --scout >/dev/null || fail "scout brief scaffold failed under FM_HOME"
   brief="$home_two/data/task-b/brief.md"
   # shellcheck disable=SC2016 # Match literal Markdown backticks.
-  launch=$(sed -n 's/^   `\(.*\)"{state}: {one short line}"\(.*\)`$/\1"$1"\2/p' "$brief")
+  launch=$(sed -n 's/^   `\(.*\) "{state}: {one short line}"`$/\1/p' "$brief")
   [ -n "$launch" ] || fail "scout brief has no status command"
-  (cd "$home_one" && bash -c "$launch" _ 'done: scout report') || fail "scout status command failed"
+  (cd "$home_one" && bash -c "$launch"' "$1"' _ 'done: scout report') || fail "scout status command failed"
   cmp -s "$home_two/state/task-b.status" <(printf 'done: scout report\n') || fail "scout report did not reach its home"
   [ ! -e "$home_one/state/task-b.status" ] || fail "scout report leaked into the ship home"
 

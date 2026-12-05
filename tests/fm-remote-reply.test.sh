@@ -342,8 +342,10 @@ assert_grep "offset=$nul_offset" "$PARENT/state/remote-replies/ios.cursor" \
 pass "NUL bytes are normalized in place before shell line processing"
 
 printf '# Retryable remote answer\n' > "$REMOTE/data/reply/retry.md"
-printf 'done [key=retry-document]: retry local storage (data/reply/retry.md)\n' \
-  >> "$REMOTE/state/parent-replies.status"
+{
+  printf 'working [key=retry-document]: preparing the report\n'
+  printf 'done [key=retry-document]: retry local storage (data/reply/retry.md)\n'
+} >> "$REMOTE/state/parent-replies.status"
 # Obstruct local document storage BEFORE the capture, so the runner's own
 # automatic application fails for real. That is the documented fallback: a
 # capture whose application does not complete stays unacknowledged and
@@ -357,6 +359,8 @@ remote_env "$ROOT/bin/fm-procevent.sh" start "$SID" >/dev/null 2>&1 \
 RESULT_EIGHT="$PARENT/state/procevent-inbox/$SID.8.result"
 assert_absent "$PARENT/state/procevent-inbox/$SID.8.handled" \
   "a capture whose automatic application failed was acknowledged anyway"
+assert_grep 'working [key=retry-document]: preparing the report' "$PARENT/state/ios.status" \
+  "the first occurrence must already be visible before the document failure"
 # The self-announcing declaration never silences a capture the adapter could
 # NOT fully apply: this one must still publish its check wake for the handler.
 assert_grep "procevent remote-reply $SID 8" "$PARENT/state/.wake-queue" \
@@ -421,6 +425,8 @@ assert_grep 'data/remote-secondmates/ios/data/reply/retry.md' "$PARENT/state/ios
   "the retried document pointer was not rewritten locally"
 cmp -s "$REMOTE/data/reply/retry.md" "$retry_destination" \
   || fail "the retried remote document was not copied byte-identically"
+[ "$(grep -Fxc 'working [key=retry-document]: preparing the report' "$PARENT/state/ios.status")" -eq 1 ] \
+  || fail "retrying a partially applied range must not repeat the first occurrence"
 pass "local document storage failures remain retryable until delivery succeeds"
 
 # A remote mate cannot squat the decision keys this parent's pending-reply

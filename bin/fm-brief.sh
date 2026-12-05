@@ -317,7 +317,7 @@ fi
 
 REPO=${POS[1]}
 STATUS_APPEND_BIN=$(shell_quote "$SCRIPT_DIR/fm-status-append.sh")
-STATUS_PROTOCOL="   \`printf '%s\n' \"{state}: {one short line}\" | $STATUS_APPEND_BIN --stdin $STATUS_FILE\`
+STATUS_PROTOCOL="   \`$STATUS_APPEND_BIN $STATUS_FILE \"{state}: {one short line}\"\`
    A \`[key=<slug>]\` on that line must not start with a prefix reserved by \`bin/fm-classify-lib.sh\`. The append command names the prefix, refuses the line, and asks you to pick another key."
 
 if [ "$HERDR_LAB" -eq 1 ]; then

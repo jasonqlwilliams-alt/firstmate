@@ -691,6 +691,10 @@ case "${rargs[1]:-}" in
         mirror-malformed-*)
           printf '%s one record was never written\n%s\n' "$blocker" "$receipt" > "$payload"
           ;;
+        mirror-repeated-correction)
+          correction="done [corr=ffffffffffffffff]: Audit complete. Save request $corr has an unwritten record."
+          printf '%s\n%s\n%s\n' "$correction" "$receipt" "$correction" > "$payload"
+          ;;
         mirror-torn-save|mirror-same-size)
           printf '%s\n' "$receipt" > "$payload"
           ;;
@@ -1935,9 +1939,34 @@ SH
   pass "parent answers and escalation notices cannot veto a mate's save receipt"
 }
 
+test_repeated_mirrored_correction_vetoes_receipt() {
+  local dir out rc status
+  dir=$(new_case remote-repeated-correction)
+  setup_remote_case "$dir" sm2 mirror-repeated-correction
+  status="$dir/home/state/sm2.status"
+  out=$(FM_FAKE_ROOT="$ROOT" FM_TEST_PERSIST_WAIT=0 run_restart "$dir" sm2); rc=$?
+
+  assert_equals 0 "$(cat "$dir/fake/mirror-done")" "the mirror must commit the batch"
+  assert_equals "$(sed -n '1p' "$status")" "$(sed -n '3p' "$status")" \
+    "both occurrences of the correction must surround the receipt"
+  assert_grep 'has an unwritten record' "$status" "the correction must be mirrored"
+  assert_contains "$(sed -n '2p' "$status")" ']: Saved all open work.' "the receipt must remain between the corrections"
+  expect_code 3 "$rc" "the correction after the receipt must stop the restart"$'\n'"$out"
+  assert_contains "$out" 'has an unwritten record' "the final correction must explain the stop"
+  assert_no_grep 'fm-remote-secondmate-control.sh relaunch' "$dir/ssh.log" "the remote mate still relaunched"
+
+  cp "$status" "$dir/status-before-replay"
+  rm -f "$dir/home/state/remote-replies/sm2.cursor"
+  FM_HOME="$dir/home" FM_STATE_OVERRIDE="$dir/home/state" \
+    "$ROOT/bin/fm-procevent-remote-reply.sh" ingest sm2 "$dir/fake/mirror-result" \
+    || fail "the same range must remain replayable after losing the cursor"
+  cmp -s "$dir/status-before-replay" "$status" || fail "replaying the range duplicated its source occurrences"
+  pass "distinct mirrored occurrences retain their restart order across replay"
+}
+
 test_escalation_preserves_torn_save_blocker() {
   local mode dir out rc status correction escalation expected
-  for mode in header-after note-head-before unrelated-done-after; do
+  for mode in header-after note-head-before colonless-before unrelated-done-after; do
     dir=$(new_case "save-blocker-$mode")
     add_local_mate "$dir" sm1
     status="$dir/home/state/sm1.status"
@@ -1954,27 +1983,31 @@ receipt="done [corr=$corr]: Saved all open work."
 case "$FM_FAKE_SAVE_MODE" in
   header-after) printf '%s\nblocked [corr=%s]: one record was never written' "$receipt" "$corr" >> "$status" ;;
   note-head-before) printf 'blocked: [corr=%s]' "$corr" >> "$status" ;;
+  colonless-before) printf 'blocked [corr=%s]' "$corr" >> "$status" ;;
   unrelated-done-after)
     printf '%s\ndone [corr=ffffffffffffffff]: Audit complete. Save correction corr=%s says one record was never written' \
       "$receipt" "$corr" >> "$status"
     ;;
 esac
 fm_pending_reply_maybe_escalate "$FM_STATE_OVERRIDE" "$audit"
-if [ "$FM_FAKE_SAVE_MODE" = note-head-before ]; then
-  printf '%s\n' "$receipt" >> "$status"
-fi
+case "$FM_FAKE_SAVE_MODE" in
+  *-before) printf '%s\n' "$receipt" >> "$status" ;;
+esac
 SH
     chmod +x "$dir/fake/on-doorbell"
 
     out=$(FM_FAKE_ROOT="$ROOT" FM_FAKE_SAVE_MODE="$mode" FM_TEST_PERSIST_WAIT=0 run_restart "$dir" sm1); rc=$?
 
-    if [ "$mode" = note-head-before ]; then
+    if [[ "$mode" == *-before ]]; then
       correction=$(sed -n '1p' "$status")
       escalation=$(sed -n '2p' "$status")
-      [[ "$correction" == 'blocked: [corr='*']' ]] || fail "the append must preserve the empty blocker"
+      case "$mode:$correction" in
+        'note-head-before:blocked: [corr='*']') expected='it answered that its open work is not saved' ;;
+        'colonless-before:blocked [corr='*']') expected='its answer did not confirm that its open work is saved' ;;
+        *) fail "the append must preserve the empty blocker for $mode" ;;
+      esac
       assert_contains "$(sed -n '3p' "$status")" ']: Saved all open work.' \
         "the mate must send a later save receipt"
-      expected='it answered that its open work is not saved'
     else
       correction=$(sed -n '2p' "$status")
       escalation=$(sed -n '3p' "$status")
@@ -2037,6 +2070,7 @@ test_incomplete_save_evidence_stops_restart
 test_unrelated_headers_do_not_veto_save_receipt
 test_operator_close_does_not_count_as_a_save_reply
 test_parent_bookkeeping_does_not_veto_save_receipt
+test_repeated_mirrored_correction_vetoes_receipt
 test_escalation_preserves_torn_save_blocker
 
 echo "# all fm-secondmate-restart tests passed"
