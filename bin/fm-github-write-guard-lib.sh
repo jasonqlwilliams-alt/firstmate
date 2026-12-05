@@ -339,7 +339,6 @@ fm_github_guard_check_transport() {
 }
 
 fm_github_guard_check_write_target() {  # <repo> <target>; after pinning GH_HOST
-  fm_github_guard_check_transport || return $?
   "$FM_DELIVERY_GUARD_ROOT/bin/fm-delivery-guard.sh" check-pr "$1" "$2" || return $?
   fm_github_guard_check_transport
 }
