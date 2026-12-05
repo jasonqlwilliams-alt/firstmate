@@ -98,6 +98,7 @@ An entry counts as filed when a task row in the active backlog or either archive
 The check skips fenced and indented code blocks when reading task rows and their bodies. Fence markers can be indented by up to three columns within their enclosing list item, block quote, or document.
 Without a matching closing marker, the check skips the rest of the enclosing container.
 Extra padding after a task's list marker can make the check treat a two-space-indented fence in that task's body as document-level. If the fence has no matching closer, later rows and references in that backlog or archive can be skipped through the end of the document.
+The reader approximates CommonMark's container rules. When a paragraph continues without its quote marker or list indentation, a following Setext-style underline can make the check skip an indented filing link and raise a false overdue alert.
 Path references and archive settings use the on-disk spelling when the volume resolves a UTF-8 case alias.
 An absolute reference or archive setting can also use the configured `FM_HOME` path when it resolves to the same home.
 Outside Markdown link destinations, bare, quoted, angle-bracketed, and code-span paths must use the on-disk home prefix's Unicode normalization form to count as filing evidence.
