@@ -107,9 +107,12 @@
 # Exit status is non-zero if any selected script exits non-zero, a configured
 # --fail-on-gate-skip token appears, the measured duration exceeds
 # --max-wall-ms, timing-artifact finalization fails, or a concurrent worker
-# violates its isolation check. Other gate skips (first meaningful line
-# matching ^skip:) remain successful and are counted as skipped_gate; each one
-# is logged with its reason and recorded in the timing artifact.
+# violates its isolation check.
+# A suite that exits zero is a gate skip if its first nonblank output line
+# starts with "skip:" after ignoring leading lines with the prefix
+# "warning: could not remove orphaned fixture ". Gate skips without a matching
+# --fail-on-gate-skip token keep exit zero, count toward skipped_gate, and
+# have their reasons logged and recorded in the timing artifact.
 #
 # expected_gate_skip classes identify a suite's expected capability gates: herdr,
 # treehouse, herdr,treehouse (either prerequisite), optional-binary (an optional
@@ -1352,7 +1355,8 @@ families_for_changed_path() {
     tests/treehouse-test-helpers.sh)
       printf '%s\n' "__script__:fm-test-fixtures.test.sh" \
         "__script__:fm-test-fixture-cleanup.test.sh" "__script__:fm-treehouse-lease-safety.test.sh" \
-        "__script__:fm-backend-autodetect-smoke.test.sh"
+        "__script__:fm-backend-autodetect-smoke.test.sh" \
+        "__script__:fm-test-run.test.sh" "__script__:fm-test-isolation-proof.test.sh"
       ;;
     bin/fm-test-isolation-proof.sh)
       # Same reason as the runner above: the proof drives every
@@ -1757,27 +1761,6 @@ select_changed() {
   if [ "${#SCRIPTS[@]}" -eq 0 ]; then
     log "no tests selected for changes vs $base (map is conservative; use --all for the complete suite)"
   fi
-}
-
-detect_gate_skip() {
-  # True when the first non-empty output line is a skip: gate message.
-  local file=$1 first
-  first=$(awk 'NF { print; exit }' "$file" 2>/dev/null || true)
-  case "$first" in
-    skip:*) return 0 ;;
-    *) return 1 ;;
-  esac
-}
-
-# Echo the reason a gate skip gave, i.e. the first meaningful output line with
-# its leading "skip:" removed. Tabs and stray whitespace are folded so the
-# reason stays one field of the tab-separated record the JSON artifact is built
-# from. Callers only use this once detect_gate_skip has already said yes.
-gate_skip_reason() {
-  local file=$1 first
-  first=$(awk 'NF { print; exit }' "$file" 2>/dev/null || true)
-  first=${first#skip:}
-  printf '%s\n' "$first" | tr '\t' ' ' | sed -e 's/^ *//' -e 's/ *$//'
 }
 
 # True when any output line contains "skip: <token>" (token may contain spaces).
@@ -2369,7 +2352,7 @@ family_bump() {
 
 record_script_result() {
   local script=$1 rc=$2 duration=$3 out=$4 end_iso=$5
-  local base family expected gate_skip gate_reason fail_delta
+  local base family expected gate_skip gate_line gate_reason fail_delta
   base=$(basename "$script")
   family=$(family_for_basename "$base")
   expected=$(expected_gate_skip_for_script "$script" "$family")
@@ -2381,9 +2364,9 @@ record_script_result() {
 
   gate_skip=false
   gate_reason=
-  if [ "$rc" -eq 0 ] && detect_gate_skip "$out"; then
+  if [ "$rc" -eq 0 ] && gate_line=$(fm_test_gate_skip_line "$out"); then
     gate_skip=true
-    gate_reason=$(gate_skip_reason "$out")
+    gate_reason=$(printf '%s\n' "${gate_line#skip:}" | tr '\t' ' ' | sed -e 's/^ *//' -e 's/ *$//')
     SKIPPED_GATE=$((SKIPPED_GATE + 1))
     # A capability skip is the runner's only record of what this host could not
     # exercise, so name it rather than leaving a silent green.

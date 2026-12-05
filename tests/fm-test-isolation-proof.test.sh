@@ -35,6 +35,7 @@ test_family_pool_json_identifies_admission() {
   skipped_json="$tmp/skipped-proof.json"
   mkdir -p "$repo/bin" "$repo/tests"
   cp "$PROOF" "$proof"
+  cp "$ROOT/tests/treehouse-test-helpers.sh" "$repo/tests/"
   cat >"$repo/bin/fm-test-run.sh" <<'SH'
 #!/usr/bin/env bash
 if { [ "$1" = --list ] || [ "$1" = --list-scheduled ]; } && [ "$2" = --family ]; then
@@ -100,6 +101,7 @@ SH
   cat >"$repo/tests/fm-proof-skipped.test.sh" <<'SH'
 #!/usr/bin/env bash
 echo
+echo 'warning: could not remove orphaned fixture /fixture: permission denied' >&2
 echo "skip: herdr not found"
 SH
   chmod +x "$proof" "$repo/bin/fm-test-run.sh" "$repo/tests/fm-proof-"*.test.sh
