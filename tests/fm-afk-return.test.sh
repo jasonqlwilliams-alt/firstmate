@@ -114,6 +114,7 @@ test_return_gate_owns_remediation_and_reports_catchup_to_bearings() {
   } > "$dir/home/data/backlog.md"
   date +%s > "$dir/home/state/.afk"
   printf 'repair-task.status: blocked synthetic dependency\n' > "$dir/home/state/.subsuper-escalations"
+  : > "$dir/home/state/.subsuper-escalations.unconfirmed"
   printf 'fm away-mode inject WEDGED: 4555s undelivered\n' > "$dir/home/state/.subsuper-inject-wedged"
   {
     printf '1784074271\t2\tsignal\trepair-task.status\tsignal: synthetic status\n'
@@ -159,8 +160,8 @@ test_return_gate_owns_remediation_and_reports_catchup_to_bearings() {
     || fail "Bearings did not reserve the catch-up posture outside bounded action-free gate rows: $out"
   toon=$(FM_HOME="$dir/home" FM_STATE_OVERRIDE="$dir/home/state" "$ROOT/bin/fm-bearings-snapshot.sh" 2>&1) \
     || fail "default Bearings should render behind the return catch-up gate: $toon"
-  gate_header=$(printf '%s\n' "$toon" | awk '/^gates\[[0-9]+\]\{/ { print; exit }')
-  assert_contains "$gate_header" '{id,title,blocked_by,reason,owner,filed}' "catch-up removed filed from the TOON gate schema"
+  gate_header=$(printf '%s\n' "$toon" | sed -nE 's/^gates\[[0-9]+\]\{([^}]*)\}:$/\1/p')
+  assert_contains ",$gate_header," ',filed,' "catch-up removed filed from the TOON gate schema"
   assert_contains "$toon" '2026-06-20' "catch-up removed durable gate dates from default Bearings output"
 
   # The guard itself still separates its two branches by exit status, so an
@@ -193,6 +194,7 @@ test_return_gate_owns_remediation_and_reports_catchup_to_bearings() {
   assert_contains "$out" 'catch-up clear' "successful check did not announce that ordinary work may proceed"
   [ ! -e "$gate" ] || fail "successful check left the return gate behind"
   [ ! -e "$dir/home/state/.subsuper-escalations" ] || fail "successful check left delivered escalation state behind"
+  [ ! -e "$dir/home/state/.subsuper-escalations.unconfirmed" ] || fail "successful check left the prior session's delivery note behind"
   [ ! -e "$dir/home/state/.subsuper-inject-wedged" ] || fail "successful check left the wedge marker behind"
   [ -s "$dir/home/state/.fake-drain" ] || fail "successful return consumed its wake before handling completed"
   [ ! -e "$dir/home/state/.fake-drain-acks" ] || fail "successful return acknowledged its wake inside evidence publication"

@@ -247,6 +247,7 @@ clear_delivery_artifacts() {
   rm -f \
     "$STATE/.subsuper-escalations" \
     "$STATE/.subsuper-escalations.since" \
+    "$STATE/.subsuper-escalations.unconfirmed" \
     "$STATE/.subsuper-inject-wedged"
 }
 

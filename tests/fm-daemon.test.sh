@@ -3170,8 +3170,8 @@ test_daemon_herdr_reused_supervisor_pane() {
     fm_write_meta "$state/old-worker.meta" "window=$target" "backend=herdr" "herdr_terminal_id=term-old-worker"
     afk_enter "$state"
     printf 'fixture escalation\n' > "$state/.subsuper-escalations"
-    ln -s "$(command -v sleep)" "$dir/opencode"
-    "$dir/opencode" 60 &
+    ln -s "$(command -v sleep)" "$dir/kimi-code"
+    "$dir/kimi-code" 60 &
     export FM_TEST_SUPERVISOR_PROCESS=$!
     cat > "$dir/fakebin/herdr" <<'SH'
 #!/usr/bin/env bash
@@ -3223,7 +3223,7 @@ SH
     fi
     assert_contains "$out" "Herdr endpoint identity mismatch" "literal worker selector did not check the stale binding"
   ) || fail "supervisor recovery with a reused Herdr pane ID"
-  pass "away daemon delivers to a supervisor at a reused pane ID while a literal worker selector refuses access"
+  pass "away daemon identifies kimi-code on a reused pane while a literal worker selector refuses access"
 }
 
 test_pane_is_busy_herdr_native_busy_state() {
@@ -3232,7 +3232,7 @@ test_pane_is_busy_herdr_native_busy_state() {
   (
     fm_backend_busy_state() { [ "$1" = herdr ] && [ "$2" = "default:w1:p2" ] || fail "unexpected busy_state args: $1 $2"; printf 'busy'; }
     fm_backend_capture() { fail "capture should not be consulted when busy_state is conclusive"; }
-    FM_STATE_OVERRIDE="$dir/state" FM_TEST_DAEMON_HARNESS=claude pane_is_busy "default:w1:p2" herdr \
+    FM_STATE_OVERRIDE="$dir/state" pane_is_busy "default:w1:p2" herdr claude \
       || fail "pane_is_busy should report busy from herdr's native busy_state"
   ) || fail "herdr native-busy pane_is_busy subshell failed"
   pass "pane_is_busy: herdr native busy_state='busy' short-circuits without a capture fallback"
@@ -3242,23 +3242,23 @@ test_primary_busy_guard_is_harness_scoped() {
   (
     fm_backend_busy_state() { printf 'unknown'; }
     fm_backend_capture() { printf 'esc interrupt\n'; }
-    if FM_TEST_DAEMON_HARNESS=claude pane_is_busy "default:w1:p2" herdr; then
+    if pane_is_busy "default:w1:p2" herdr claude; then
       fail "OpenCode's rendered signature must not classify a Claude primary busy"
     fi
-    FM_TEST_DAEMON_HARNESS=opencode pane_is_busy "default:w1:p2" herdr \
+    pane_is_busy "default:w1:p2" herdr opencode \
       || fail "OpenCode's rendered signature should classify an OpenCode primary busy"
   ) || fail "harness-scoped primary busy guard subshell failed"
   pass "primary busy guard isolates rendered signatures by detected harness"
 }
 
-test_pane_is_busy_defaults_to_tmux_when_backend_omitted() {
+test_pane_is_busy_uses_supplied_tmux_harness() {
   local dir fakebin capture
   dir=$(make_supercase busy-default-backend)
   fakebin="$dir/fakebin"; capture="$dir/pane.txt"
   printf 'Ctrl+c:cancel\n' > "$capture"
-  PATH="$fakebin:$PATH" FM_FAKE_TMUX_CAPTURE="$capture" FM_STATE_OVERRIDE="$dir/state" FM_TEST_DAEMON_HARNESS=grok pane_is_busy "fakepane" \
-    || fail "pane_is_busy with no backend arg should still default to tmux"
-  pass "pane_is_busy: omitted backend defaults to tmux for Grok's isolated fallback"
+  PATH="$fakebin:$PATH" FM_FAKE_TMUX_CAPTURE="$capture" FM_STATE_OVERRIDE="$dir/state" pane_is_busy "fakepane" tmux grok \
+    || fail "pane_is_busy did not recognize Grok's busy signature on tmux"
+  pass "pane_is_busy uses the supplied Grok harness on tmux"
 }
 
 test_pane_input_pending_herdr_dispatch() {
@@ -3510,9 +3510,13 @@ SH
     afk_enter "$state"
     if [ "$kind" = unconfirmed ]; then
       export FM_TEST_BLIND_KEYS="$keys" FM_SUPERVISOR_BACKEND=tmux FM_SUPERVISOR_TARGET="$target"
-      PATH="$dir/bin:$PATH" FM_INJECT_CONFIRM_RETRIES=1 escalate_flush "$state" \
-        || fail 'an unconfirmed tmux Enter must consume the batch'
+      printf '%s\n' "$(( $(_now) - 60 ))" > "$state/.subsuper-escalations.since"
+      PATH="$dir/bin:$PATH" FM_INJECT_CONFIRM_RETRIES=1 FM_ESCALATE_BATCH_SECS=99999 \
+        FM_MAX_DEFER_SECS=1 housekeeping "$state"
       unset FM_TEST_BLIND_KEYS
+      assert_contains "$(cat "$LOG")" 'inject delivery unconfirmed after Enter' 'max-defer did not report uncertainty'
+      assert_not_contains "$(cat "$LOG")" 'max-defer flush succeeded' 'max-defer reported unconfirmed delivery as confirmed'
+      assert_absent "$state/.subsuper-inject-wedged" 'max-defer raised a wedge alarm for a consumed batch'
       check_unconfirmed_digest "$dir/bin" "$state" "$keys" "$event"
       continue
     fi
@@ -3549,14 +3553,15 @@ SH
 test_herdr_claude_flush_retains_only_pre_enter_deferrals() (
   # shellcheck source=bin/fm-supervise-daemon.sh
   . "$DAEMON"
-  local dir state LOG
+  local dir state LOG rc=0 daemon_pid='' i
   dir=$(make_supercase herdr-claude-flush)
   state="$dir/state"
   LOG="$dir/daemon.log"
   ln -s "$(command -v sleep)" "$dir/claude"
-  "$dir/claude" 60 &
+  "$dir/claude" 120 &
   export FM_TEST_HERDR_AGENT_PID=$!
-  trap 'kill "$FM_TEST_HERDR_AGENT_PID" 2>/dev/null || true' EXIT
+  trap 'if [ -n "$daemon_pid" ]; then kill "$daemon_pid" 2>/dev/null || true; wait_for_exit "$daemon_pid" 100 || true; fi
+    kill "$FM_TEST_HERDR_AGENT_PID" 2>/dev/null || true' EXIT
   export FM_TEST_HERDR_FIXTURE="$dir" FM_SUPERVISOR_BACKEND=herdr FM_SUPERVISOR_TARGET=away-fixture:p1
   export FM_INJECT_CONFIRM_RETRIES=1 FM_INJECT_CONFIRM_SLEEP=0 FM_BACKEND_HERDR_SUBMIT_MIN_SLEEP=0
   cat > "$dir/fakebin/herdr" <<'SH'
@@ -3585,7 +3590,10 @@ case "$1 $2" in
     status=idle
     if [ -f "$fixture/entered" ]; then
       rm -f "$fixture/entered"
-      [ "${FM_TEST_HERDR_READBACK:-}" != after ] || sleep 8
+      if [ "${FM_TEST_HERDR_READBACK:-}" = after ]; then
+        : > "$fixture/readback-pending"
+        sleep 8
+      fi
       status=working
     elif [ -s "$fixture/draft" ] && [ "${FM_TEST_HERDR_READBACK:-}" = before ]; then
       sleep 8
@@ -3608,11 +3616,48 @@ SH
   PATH="$dir/fakebin:$PATH" escalate_flush "$state" || fail 'the deferred Herdr digest did not retry'
   : > "$dir/keys"
   escalate_add "$state" "done: uncertain Herdr event"
-  PATH="$dir/fakebin:$PATH" FM_TEST_HERDR_READBACK=after escalate_flush "$state" \
-    || fail 'an unconfirmed Herdr Enter should consume the batch'
+  PATH="$dir/fakebin:$PATH" FM_TEST_HERDR_READBACK=after escalate_flush "$state" || rc=$?
+  expect_code 2 "$rc" 'an unconfirmed Herdr Enter should report a distinct consumed outcome'
   assert_contains "$(cat "$LOG")" 'inject delivery unconfirmed after Enter' 'uncertain delivery was not logged'
   check_unconfirmed_digest "$dir/fakebin" "$state" "$dir/keys" 'uncertain Herdr event'
   pass 'Herdr keeps a pre-Enter deferral and never repeats an unconfirmed submission'
+
+  queue_check() {
+    FM_HOME="$dir" FM_STATE_OVERRIDE="$state" bash -c '. "$1"; fm_wake_append check "$2" "check: $2"' \
+      _ "$ROOT/bin/fm-wake-lib.sh" "$1"
+  }
+  start_herdr_daemon() {
+    PATH="$dir/fakebin:$PATH" FM_HOME="$dir" FM_STATE_OVERRIDE="$state" FM_TEST_HERDR_READBACK="${1:-}" \
+      FM_ESCALATE_BATCH_SECS=0 FM_MAX_DEFER_SECS=0 FM_POLL=1 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
+      "$DAEMON" >> "$dir/daemon.out" 2>&1 &
+    daemon_pid=$!
+  }
+  : > "$dir/keys"
+  rm -f "$dir/readback-pending"
+  queue_check term-during-readback || fail 'could not queue the shutdown fixture wake'
+  start_herdr_daemon after
+  for ((i=0; i<150; i++)); do
+    [ ! -e "$dir/readback-pending" ] || break
+    sleep 0.1
+  done
+  [ "$i" -lt 150 ] || fail "the daemon did not reach the post-Enter readback: $(cat "$dir/daemon.out")"
+  kill -TERM "$daemon_pid" || fail 'could not stop the daemon during readback'
+  wait_for_exit "$daemon_pid" 140 || fail 'the daemon did not finish its shutdown'
+  daemon_pid=''
+  [ ! -s "$state/.wake-queue" ] || fail 'the submitted check wake was left replayable at shutdown'
+  [ ! -s "$state/.subsuper-escalations" ] || fail 'shutdown left the uncertain batch buffered'
+
+  queue_check following-restart || fail 'could not queue the post-restart wake'
+  start_herdr_daemon
+  for ((i=0; i<150; i++)); do
+    [ "$(tr -cd '\r' < "$dir/keys" | wc -c | tr -d ' ')" -ge 2 ] && break
+    sleep 0.1
+  done
+  [ "$i" -lt 150 ] || fail "the restarted daemon did not submit the next wake: $(cat "$dir/daemon.out")"
+  assert_contains "$(tr '\r' '\n' < "$dir/keys" | sed -n '2p')" 'check: following-restart' 'restart did not deliver the new wake'
+  [ "$(tr '\r' '\n' < "$dir/keys" | grep -Fc 'check: term-during-readback')" -eq 1 ] \
+    || fail 'the shutdown wake was submitted again after restart'
+  pass 'shutdown during readback leaves the submitted wake acknowledged across restart'
 )
 
 test_afk_start_refuses_when_flag_cannot_be_written
@@ -3750,7 +3795,7 @@ test_discover_supervisor_target_herdr
 test_daemon_herdr_reused_supervisor_pane
 test_pane_is_busy_herdr_native_busy_state
 test_primary_busy_guard_is_harness_scoped
-test_pane_is_busy_defaults_to_tmux_when_backend_omitted
+test_pane_is_busy_uses_supplied_tmux_harness
 test_pane_input_pending_herdr_dispatch
 test_inject_msg_herdr_busy_guard_defers
 test_inject_msg_herdr_composer_guard_defers

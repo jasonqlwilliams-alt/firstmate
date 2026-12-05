@@ -729,8 +729,7 @@ mark_escalated_seen() {  # <state> <captured-endpoint-file>
 # proven empty while a modal dialog or dead shell never is.
 # pane_is_busy / pane_input_pending: BACKEND-AWARE (dispatch goes through
 # bin/fm-backend.sh's generic per-backend primitives rather than a hand-rolled
-# case statement here). <backend> defaults to tmux when omitted, so every
-# existing caller/test that passes only <target> is unaffected.
+# case statement here).
 #
 # This rendered reader applies only to the supervisor pane during away-mode
 # injection. It never classifies a recorded worker task. The detected primary
@@ -743,13 +742,12 @@ fm_daemon_target_harness() {  # <target> <backend>
   "$FM_DAEMON_DIR/fm-harness.sh" foreground <<< "$pids"
 }
 
-pane_is_busy() {  # <target> [backend] [harness]
-  local target=$1 backend=${2:-tmux} native tail40 harness=${3:-}
+pane_is_busy() {  # <target> <backend> <harness>
+  local target=$1 backend=$2 harness=$3 native tail40
   native=$(fm_backend_busy_state "$backend" "$target" 2>/dev/null)
   case "$native" in
     busy) return 0 ;;
   esac
-  [ -n "$harness" ] || harness=$(fm_daemon_target_harness "$target" "$backend") || return 1
   tail40=$(fm_backend_capture "$backend" "$target" 40 '' explicit 2>/dev/null) || return 1
   printf '%s' "$tail40" | grep -v '^[[:space:]]*$' | tail -12 \
     | fm_busy_lines_match "$harness"
@@ -791,12 +789,13 @@ escalate_add() {  # <state> <distilled-item>
 }
 
 # Flush the escalation buffer as ONE batched, single-line digest to the
-# supervisor pane. Returns 0 on successful inject (or empty buffer), non-zero on
-# inject failure (buffer preserved for retry / catch-up).
+# supervisor pane. Returns 0 for confirmed delivery or an empty buffer,
+# 2 for an unconfirmed batch consumed after Enter, or 1 to leave it buffered.
 escalate_flush() {  # <state>
   local state=$1 buf n msg rc=0 flush_in_progress=0
   buf="$state/.subsuper-escalations"
   [ -s "$buf" ] || return 0
+  [ "${wake_ack_pending:-0}" -eq 0 ] || return 1
   flush_in_progress=1
   n=$(wc -l < "$buf" 2>/dev/null || echo 0)
   # Join buffered items with the literal " | " separator into one digest line.
@@ -816,8 +815,7 @@ escalate_flush() {  # <state>
         : > "${buf}.unconfirmed"
       else
         rm -f "${buf}.unconfirmed"
-      fi
-      rc=0 ;;
+      fi ;;
   esac
   flush_in_progress=0
   if [ "${shutdown_pending:-0}" -eq 1 ]; then cleanup; fi
@@ -1117,7 +1115,7 @@ _oldest_line_age() {  # <buf> -> seconds since the oldest buffered item first ar
 #  1) batch flush: if the escalation buffer's oldest content is older than
 #     ESCALATE_BATCH_SECS (or batching is disabled), inject one digest.
 #  1b) max-defer escape: if the buffer is STILL undelivered past MAX_DEFER_SECS,
-#     attempt one normal delivery; if it cannot confirm, raise the wedge alarm.
+#     attempt one normal delivery and raise the wedge alarm if still buffered.
 #     Never silently defer forever.
 #  2) stale recheck: for each pending stale marker past STALE_ESCALATE_SECS,
 #     re-peek the pane; still idle -> escalate (wedge); resumed -> clear marker.
@@ -1128,7 +1126,7 @@ _oldest_line_age() {  # <buf> -> seconds since the oldest buffered item first ar
 #  3) heartbeat scan: every HEARTBEAT_SCAN_SECS, grep state/*.status for a
 #     captain-relevant line the per-wake classifier missed and escalate it.
 housekeeping() {  # <state>
-  local state=$1 now due f key task win marker age last max_defer oldest pause_secs marker_epoch until bounded_until pause_reason owner
+  local state=$1 now due f key task win marker age last max_defer oldest flush_rc pause_secs marker_epoch until bounded_until pause_reason owner
   now=$(_now)
   migrate_watcher_pause_markers "$state"
 
@@ -1143,22 +1141,24 @@ housekeeping() {  # <state>
   fi
 
   # (1b) max-defer escape. If anything is still buffered past MAX_DEFER_SECS,
-  # retry the normal delivery path. If that still cannot confirm, raise a loud
+  # retry the normal delivery path. If the batch stays buffered, raise a loud
   # wedge alarm while preserving the buffer.
   max_defer=${FM_MAX_DEFER_SECS:-$MAX_DEFER_SECS_DEFAULT}
-  if afk_active "$state" && [ "$max_defer" -gt 0 ] && [ -s "$state/.subsuper-escalations" ]; then
+  if [ "${wake_ack_pending:-0}" -eq 0 ] && afk_active "$state" \
+    && [ "$max_defer" -gt 0 ] && [ -s "$state/.subsuper-escalations" ]; then
     oldest=$(_oldest_line_age "$state/.subsuper-escalations")
     # Throttle the alarm to once per max-defer window (the wedge marker doubles
     # as the throttle). A successful flush clears the buffer; a failed one alarms
     # and waits.
     if [ "$oldest" -ge "$max_defer" ] \
        && [ "$(_file_age "$state/.subsuper-inject-wedged")" -ge "$max_defer" ]; then
-      if escalate_flush "$state"; then
-        log "inject recovered: max-defer flush succeeded after ${oldest}s undelivered"
-        rm -f "$state/.subsuper-inject-wedged"
-      else
-        inject_wedge_alarm "$state" "$oldest"
-      fi
+      flush_rc=0
+      escalate_flush "$state" || flush_rc=$?
+      case "$flush_rc" in
+        0) log "inject recovered: max-defer flush succeeded after ${oldest}s undelivered" ;;
+        2) ;;
+        *) inject_wedge_alarm "$state" "$oldest" ;;
+      esac
     fi
   fi
 
@@ -1564,7 +1564,6 @@ handle_wake() {  # <reason> <state>
         # housekeeping re-escalates the same pane as a false wedge later.
         [ "$kind" = "stale" ] && [ -n "$task" ] && stale_marker_remove "$task" "$state"
         mark_escalated_seen "$state" "$capture" || classification_failed=1
-        [ "${FM_ESCALATE_BATCH_SECS:-$ESCALATE_BATCH_SECS_DEFAULT}" -le 0 ] && { escalate_flush "$state" || true; }
       else
         classification_failed=1
       fi
@@ -1637,12 +1636,17 @@ handle_durable_wakes() {  # <watcher-reason> <state>
     handle_wake "$payload" "$state" || failed=1
     handled=$((handled + 1))
   done < "$out"
-  if [ "$handled" -eq 0 ]; then handle_wake "$fallback_reason" "$state" || failed=1; fi
-
   ack_through=$(sed -n 's/^WAKE_ACK_REQUIRED:.*--ack-through \([0-9][0-9]*\) --recovery-generation [A-Za-z0-9._-][A-Za-z0-9._-]*$/\1/p' "$err" | tail -1)
   ack_generation=$(sed -n 's/^WAKE_ACK_REQUIRED:.*--ack-through [0-9][0-9]* --recovery-generation \([A-Za-z0-9._-][A-Za-z0-9._-]*\)$/\1/p' "$err" | tail -1)
   grep -v '^WAKE_ACK_REQUIRED:' "$err" >&2 || true
   rm -f "$out" "$err"
+  if [ "$handled" -eq 0 ] && [ ! -s "$state/.wake-queue" ]; then
+    handle_wake "$fallback_reason" "$state" || failed=1
+    if [ -z "$ack_through" ] && [ -z "$ack_generation" ]; then
+      [ "$failed" -eq 0 ]
+      return
+    fi
+  fi
   if [ "$failed" -ne 0 ]; then
     log "wake classification failed; retaining durable wakes"
     return 1
@@ -1798,9 +1802,9 @@ fm_super_main() {
   migrate_watcher_pause_markers "$STATE"
 
   # --- shutdown: flush buffered escalations, reap child, release lock -------
-  local WATCHER_PID="" CUR_TMP="" shutdown_pending=0
+  local WATCHER_PID="" CUR_TMP="" shutdown_pending=0 wake_ack_pending=0
   cleanup() {
-    if [ "${flush_in_progress:-0}" -eq 1 ]; then
+    if [ "${flush_in_progress:-0}" -eq 1 ] || [ "$wake_ack_pending" -eq 1 ]; then
       shutdown_pending=1
       return
     fi
@@ -1899,8 +1903,16 @@ fm_super_main() {
           continue
         fi
         log "wake: $reason"
-        if ! handle_durable_wakes "$reason" "$STATE"; then
+        wake_ack_pending=1
+        if handle_durable_wakes "$reason" "$STATE"; then
+          wake_ack_pending=0
+        else
+          wake_ack_pending=2
           log "durable wake handling was not acknowledged; restarting for recovery"
+        fi
+        if [ "$shutdown_pending" -eq 1 ]; then cleanup; fi
+        if [ "${FM_ESCALATE_BATCH_SECS:-$ESCALATE_BATCH_SECS_DEFAULT}" -le 0 ]; then
+          escalate_flush "$STATE" || true
         fi
         trim_log
       fi
