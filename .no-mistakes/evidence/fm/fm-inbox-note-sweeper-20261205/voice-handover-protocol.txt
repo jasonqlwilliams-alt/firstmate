@@ -1,0 +1,18 @@
+Local fm-voice-client.py → fm-voice-relay.py → fm-inbox.sh
+Synthetic input, local SSH shim, and Nova Sonic protocol stand-in from tests/fm-voice-relay.test.sh.
+The client, relay, and inbox processes are the product. The model is synthetic.
+
+Tool result the real relay sent to the model boundary:
+{
+  "queued": true,
+  "note_id": "1796496847-bqR2JS",
+  "queued_text": "take the flaky sign-in test on alpha and open a pull request for it",
+  "handover": "Firstmate received this request. You did not do the work yourself."
+}
+
+Actual client output (handover excerpts):
+  handed to the first mate: take the flaky sign-in test on alpha and open a pull request for it
+  assistant: That is queued with the first mate as 1796496847-bqR2JS. I have not done any of it myself.
+
+Durable wake queue:
+1796496847	1	check	inbox:1796496847-bqR2JS	check: captain inbox note 1796496847-bqR2JS

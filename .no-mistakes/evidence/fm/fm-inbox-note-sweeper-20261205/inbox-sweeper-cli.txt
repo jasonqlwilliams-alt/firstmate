@@ -1,0 +1,261 @@
+Firstmate inbox CLI transcript on 900cc881ddf3c41da0b8dadbcadaee3415206149
+Synthetic notes in isolated local homes. FM_POLL=1 uses the real watcher poll loop.
+Wake-drain stderr excerpts omit unrelated liveness notices.
+
+=== Baseline on 12d28783c01746fdcb2b7f081759aa7689f771ea ===
+$ bin/fm-inbox.sh note 'synthetic stranded note'
+queued 1796496916-c7ZHgt
+  synthetic stranded note
+  firstmate will pick this up at its next check.
+[exit 0]
+$ bin/fm-wake-drain.sh
+1796496917	1	check	inbox:1796496916-c7ZHgt	check: captain inbox note 1796496916-c7ZHgt - synthetic stranded note
+[stderr]
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 1 --recovery-generation 3363827.1796496917.Ku8bmF
+[exit 0]
+$ bin/fm-wake-drain.sh --ack-through 1 --recovery-generation 3363827.1796496917.Ku8bmF
+[stdout empty]
+[exit 0]
+$ bin/fm-wake-drain.sh
+[stdout empty]
+[exit 0]
+$ bin/fm-watch-checkpoint.sh --seconds 4
+checkpoint: no actionable wake within 4s
+[exit 124]
+[The note is still pending, with an empty wake queue.]
+
+=== Normal watcher and main drain on the target ===
+$ bin/fm-inbox.sh note 'synthetic stranded note'
+queued 1796496922-YJVZpT
+  synthetic stranded note
+  firstmate will pick this up at its next check.
+[exit 0]
+$ bin/fm-inbox.sh note 'another synthetic note'
+queued 1796496922-lBajmy
+  another synthetic note
+  firstmate will pick this up at its next check.
+[exit 0]
+$ bin/fm-wake-drain.sh
+1796496922	1	check	inbox:1796496922-YJVZpT	check: captain inbox note 1796496922-YJVZpT
+1796496922	2	check	inbox:1796496922-lBajmy	check: captain inbox note 1796496922-lBajmy
+PENDING CAPTAIN NOTES (still in the inbox; handle each, then run bin/fm-inbox.sh drain --ack <id>):
+1796496922-YJVZpT
+1796496922-lBajmy
+[stderr]
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 2 --recovery-generation 3370956.1796496922.iAtm6k
+[exit 0]
+$ bin/fm-wake-drain.sh --ack-through 2 --recovery-generation 3370956.1796496922.iAtm6k
+[stdout empty]
+[exit 0]
+$ bin/fm-wake-drain.sh
+PENDING CAPTAIN NOTES (still in the inbox; handle each, then run bin/fm-inbox.sh drain --ack <id>):
+1796496922-YJVZpT
+1796496922-lBajmy
+[exit 0]
+$ bin/fm-watch-checkpoint.sh --seconds 4
+check: captain inbox notes pending
+[exit 0]
+$ bin/fm-wake-drain.sh
+1796496924	3	check	inbox:1796496922-YJVZpT	check: captain inbox note 1796496922-YJVZpT
+1796496924	4	check	inbox:1796496922-lBajmy	check: captain inbox note 1796496922-lBajmy
+PENDING CAPTAIN NOTES (still in the inbox; handle each, then run bin/fm-inbox.sh drain --ack <id>):
+1796496922-YJVZpT
+1796496922-lBajmy
+[stderr]
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 4 --recovery-generation 3375543.1796496924.ESwA8y
+[exit 0]
+$ env FM_WATCH_HANDLING_SUCCESSOR=1 bin/fm-watch-checkpoint.sh --seconds 4
+checkpoint: no actionable wake within 4s
+[exit 124]
+$ bin/fm-wake-drain.sh
+1796496924	3	check	inbox:1796496922-YJVZpT	check: captain inbox note 1796496922-YJVZpT
+1796496924	4	check	inbox:1796496922-lBajmy	check: captain inbox note 1796496922-lBajmy
+PENDING CAPTAIN NOTES (still in the inbox; handle each, then run bin/fm-inbox.sh drain --ack <id>):
+1796496922-YJVZpT
+1796496922-lBajmy
+[stderr]
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 4 --recovery-generation 3375543.1796496924.ESwA8y
+[exit 0]
+
+=== Acknowledge wakes and a note, then respect cooldown and recover after a clock change ===
+$ bin/fm-wake-drain.sh --ack-through 4 --recovery-generation 3375543.1796496924.ESwA8y
+[stdout empty]
+[exit 0]
+$ bin/fm-inbox.sh drain --ack 1796496922-lBajmy
+acked 1796496922-lBajmy
+[exit 0]
+$ env FM_WATCH_HANDLING_SUCCESSOR=1 bin/fm-watch-checkpoint.sh --seconds 4
+checkpoint: no actionable wake within 4s
+[exit 124]
+$ bin/fm-wake-drain.sh
+PENDING CAPTAIN NOTES (still in the inbox; handle each, then run bin/fm-inbox.sh drain --ack <id>):
+1796496922-YJVZpT
+[stderr]
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 0 --recovery-generation 3403616.1796496934.5c1hdW
+[exit 0]
+[Set the pending note's re-wake timestamp to 301 seconds in the past.]
+$ env FM_WATCH_HANDLING_SUCCESSOR=1 bin/fm-watch-checkpoint.sh --seconds 4
+check: captain inbox notes pending
+[exit 0]
+$ bin/fm-wake-drain.sh
+1796496935	5	check	inbox:1796496922-YJVZpT	check: captain inbox note 1796496922-YJVZpT
+PENDING CAPTAIN NOTES (still in the inbox; handle each, then run bin/fm-inbox.sh drain --ack <id>):
+1796496922-YJVZpT
+[stderr]
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 5 --recovery-generation 3403616.1796496934.5c1hdW
+[exit 0]
+$ bin/fm-wake-drain.sh --ack-through 5 --recovery-generation 3403616.1796496934.5c1hdW
+[stdout empty]
+[exit 0]
+[Set the pending note's re-wake timestamp to 2 hours in the future.]
+$ env FM_WATCH_HANDLING_SUCCESSOR=1 bin/fm-watch-checkpoint.sh --seconds 4
+check: captain inbox notes pending
+[exit 0]
+$ bin/fm-wake-drain.sh
+1796496936	6	check	inbox:1796496922-YJVZpT	check: captain inbox note 1796496922-YJVZpT
+PENDING CAPTAIN NOTES (still in the inbox; handle each, then run bin/fm-inbox.sh drain --ack <id>):
+1796496922-YJVZpT
+[stderr]
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 6 --recovery-generation 3409608.1796496936.TrSZo6
+[exit 0]
+$ bin/fm-wake-drain.sh --ack-through 6 --recovery-generation 3409608.1796496936.TrSZo6
+[stdout empty]
+[exit 0]
+$ bin/fm-inbox.sh drain --ack 1796496922-YJVZpT
+acked 1796496922-YJVZpT
+[exit 0]
+$ bin/fm-inbox.sh drain --ack 1796496922-YJVZpT
+already-acked 1796496922-YJVZpT
+[exit 0]
+$ env FM_WATCH_HANDLING_SUCCESSOR=1 bin/fm-watch-checkpoint.sh --seconds 4
+checkpoint: no actionable wake within 4s
+[exit 124]
+$ bin/fm-wake-drain.sh
+[stdout empty]
+[stderr]
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 0 --recovery-generation 3420452.1796496941.UN0cFo
+[exit 0]
+
+=== Main lists pending IDs while a live branch receives only its granted signal ===
+$ bin/fm-inbox.sh note 'synthetic captain-only note'
+queued 1796496942-begcKf
+  synthetic captain-only note
+  firstmate will pick this up at its next check.
+[exit 0]
+$ bin/fm-wake-drain.sh
+1796496942	1	check	inbox:1796496942-begcKf	check: captain inbox note 1796496942-begcKf
+PENDING CAPTAIN NOTES (still in the inbox; handle each, then run bin/fm-inbox.sh drain --ack <id>):
+1796496942-begcKf
+[stderr]
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 1 --recovery-generation 3421884.1796496942.ww49ij
+[exit 0]
+$ bin/fm-wake-drain.sh --ack-through 1 --recovery-generation 3421884.1796496942.ww49ij
+[stdout empty]
+[exit 0]
+$ bash -c '. bin/fm-wake-lib.sh; fm_wake_append signal synthetic-task "signal: synthetic task output"'
+[stdout empty]
+[exit 0]
+$ bin/fm-wake-grant.sh activate 3363504 local-test
+[stdout empty]
+[exit 0]
+$ bin/fm-wake-grant.sh publish local-test 2
+[stdout empty]
+[exit 0]
+$ bin/fm-wake-drain.sh
+WAKE ROWS HELD BY SUPERVISION BRANCH: 1 queued row(s) (2) are granted to the live supervision branch, which presents and acknowledges them.
+PENDING CAPTAIN NOTES (still in the inbox; handle each, then run bin/fm-inbox.sh drain --ack <id>):
+1796496942-begcKf
+[exit 0]
+$ env FM_SUPERVISION_ACTOR=branch bin/fm-wake-drain.sh
+1796496943	2	signal	synthetic-task	signal: synthetic task output
+[stderr]
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 2 --recovery-generation 3424310.1796496943.Yg2Q0c
+[exit 0]
+$ env FM_SUPERVISION_ACTOR=branch bin/fm-wake-drain.sh --ack-through 2 --recovery-generation 3424310.1796496943.Yg2Q0c
+[stdout empty]
+[exit 0]
+$ bin/fm-wake-grant.sh deactivate 3363504 local-test
+[stdout empty]
+[exit 0]
+
+=== Read and append failures preserve capture receipts and pending notes ===
+[Used a directory at the disposable queue path to force a read failure.]
+$ bin/fm-inbox.sh note 'synthetic note saved during a read failure'
+queued 1796496944-fnYiWG
+  synthetic note saved during a read failure
+[stderr]
+fm-inbox: could not read the wake queue
+fm-inbox: note 1796496944-fnYiWG is saved at $FM_HOME/state/inbox/1796496944-fnYiWG.note. Wake delivery could not be confirmed
+[exit 1]
+$ env FM_WATCH_HANDLING_SUCCESSOR=1 bin/fm-watch-checkpoint.sh --seconds 4
+checkpoint: no actionable wake within 4s
+[exit 124]
+[Used a directory at the disposable sequence path to force an append failure.]
+$ bin/fm-inbox.sh note 'synthetic note saved during an append failure'
+queued 1796496948-QdYh8Z
+  synthetic note saved during an append failure
+[stderr]
+{run-worktree}/bin/fm-wake-lib.sh: line 2528: $FM_HOME/state/.wake-queue.seq: Is a directory
+fm-inbox: note 1796496948-QdYh8Z is saved at $FM_HOME/state/inbox/1796496948-QdYh8Z.note. Wake delivery could not be confirmed
+[exit 1]
+[Restored both queue paths.]
+$ env FM_WATCH_HANDLING_SUCCESSOR=1 bin/fm-watch-checkpoint.sh --seconds 4
+check: captain inbox notes pending
+[exit 0]
+$ bin/fm-wake-drain.sh
+1796496949	1	check	inbox:1796496944-fnYiWG	check: captain inbox note 1796496944-fnYiWG
+1796496949	2	check	inbox:1796496948-QdYh8Z	check: captain inbox note 1796496948-QdYh8Z
+PENDING CAPTAIN NOTES (still in the inbox; handle each, then run bin/fm-inbox.sh drain --ack <id>):
+1796496944-fnYiWG
+1796496948-QdYh8Z
+[stderr]
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 2 --recovery-generation 3429802.1796496945.36fJqm
+[exit 0]
+$ bin/fm-wake-drain.sh --ack-through 2 --recovery-generation 3429802.1796496945.36fJqm
+[stdout empty]
+[exit 0]
+
+=== Corrupted sequence and a final row truncated before the payload ===
+$ bin/fm-inbox.sh note 'synthetic note with bad queue sequence'
+queued 1796496950-yK23FG
+  synthetic note with bad queue sequence
+  firstmate will pick this up at its next check.
+[exit 0]
+$ bin/fm-inbox.sh note 'synthetic note with truncated row'
+queued 1796496950-LQUsuu
+  synthetic note with truncated row
+  firstmate will pick this up at its next check.
+[exit 0]
+$ bin/fm-wake-drain.sh
+1796496950	1	check	inbox:1796496950-yK23FG	check: captain inbox note 1796496950-yK23FG
+1796496950	2	check	inbox:1796496950-LQUsuu	check: captain inbox note 1796496950-LQUsuu
+PENDING CAPTAIN NOTES (still in the inbox; handle each, then run bin/fm-inbox.sh drain --ack <id>):
+1796496950-LQUsuu
+1796496950-yK23FG
+[stderr]
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 2 --recovery-generation 3437535.1796496950.KlkOiQ
+[exit 0]
+$ bin/fm-wake-drain.sh --ack-through 2 --recovery-generation 3437535.1796496950.KlkOiQ
+[stdout empty]
+[exit 0]
+[Damaged queue with no final newline]
+1	invalid	check	inbox:1796496950-yK23FG	bad sequence
+1	2	check	inbox:1796496950-LQUsuu
+$ env FM_WATCH_HANDLING_SUCCESSOR=1 bin/fm-watch-checkpoint.sh --seconds 4
+check: captain inbox notes pending
+[exit 0]
+$ bin/fm-wake-drain.sh
+1796496951	3	check	inbox:1796496950-LQUsuu	check: captain inbox note 1796496950-LQUsuu
+1796496951	4	check	inbox:1796496950-yK23FG	check: captain inbox note 1796496950-yK23FG
+PENDING CAPTAIN NOTES (still in the inbox; handle each, then run bin/fm-inbox.sh drain --ack <id>):
+1796496950-LQUsuu
+1796496950-yK23FG
+[stderr]
+wake drain: retired 2 unusable queue row(s) that carried no sequence to present or acknowledge:
+wake drain:   1	invalid	check	inbox:1796496950-yK23FG	bad sequence
+wake drain:   1	2	check	inbox:1796496950-LQUsuu
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 4 --recovery-generation 3439443.1796496951.KEtLJs
+[exit 0]
+$ bin/fm-wake-drain.sh --ack-through 4 --recovery-generation 3439443.1796496951.KEtLJs
+[stdout empty]
+[exit 0]
