@@ -146,7 +146,7 @@ emit() {  # <state> <source> [detail]
 # --- meta resolution --------------------------------------------------------
 
 [ -f "$META" ] || emit unknown none "no metadata for $ID"
-SELECTED_ENDPOINT=$(fm_backend_endpoint_incarnation "$META") || SELECTED_ENDPOINT=
+SELECTED_ENDPOINT=$(fm_backend_endpoint_park_identity "$META") || SELECTED_ENDPOINT=
 
 meta_value() {  # <key>
   grep "^$1=" "$META" 2>/dev/null | tail -1 | cut -d= -f2- || true
@@ -248,7 +248,7 @@ require_current_endpoint() {
   if fm_backend_endpoint_parked_retained "$LIVE_META" "$STATE"; then
     emit unknown none "endpoint parked, copy retained"
   fi
-  current=$(fm_backend_endpoint_incarnation "$LIVE_META") || current=
+  current=$(fm_backend_endpoint_park_identity "$LIVE_META") || current=
   [ -n "$SELECTED_ENDPOINT" ] && [ "$current" = "$SELECTED_ENDPOINT" ] \
     || emit unknown none "task generation changed during state read"
 }

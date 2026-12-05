@@ -1400,7 +1400,7 @@ SH
   printf 'window=fm-sess:fm-mate\nkind=ship\n' > "$home/state/mate.meta"
   printf 'window=fm-sess:fm-mate2\nkind=ship\n' > "$home/state/mate2.meta"
   printf 'window=fm-sess:stale-window\nkind=ship\nspawn_gen=spawn-stale\n' > "$home/state/task-stale.meta"
-  printf 'window=fm-sess:dead-window\nkind=ship\nspawn_gen=spawn-dead\n' > "$home/state/task-dead.meta"
+  printf 'window=fm-sess:dead-window\nkind=ship\n' > "$home/state/task-dead.meta"
   for id in mate task-stale; do
     PATH="$fakebin:$BASE_PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" \
       "$ROOT/bin/fm-park-retained.sh" "$id" mark >/dev/null \
@@ -1450,6 +1450,7 @@ SH
       > "$home/state/$id.meta.pr-update"
   done
   printf 'spawn_gen=legacy-20261204T000000Z-1\n' >> "$home/state/mate.meta.pr-update"
+  printf 'spawn_gen=legacy-20261204T000000Z-2\n' >> "$home/state/task-dead.meta.pr-update"
   out=$(FM_TEST_REAL_CAT="$real_cat" FM_TEST_PR_STATE="$home/state" \
     run_session_start "$home" "$root" "$pr_fakebin:$fakebin:$BASE_PATH")
   assert_absent "$home/state/mate.meta.pr-update" "the marked task's PR update was not published during the digest"
@@ -1457,7 +1458,7 @@ SH
   assert_contains "$out" "endpoint: parked, copy retained (backend=tmux window=fm-sess:fm-mate)" \
     "a legacy teardown stamp hid the current park mark"
   assert_contains "$out" "endpoint: dead (backend=tmux window=fm-sess:dead-window)" \
-    "a PR update hid the missing verdict for the same endpoint generation"
+    "a legacy teardown stamp hid the unmarked dead verdict"
 
   # Another home's worker can reuse the exact window name in a shared session.
   # The current mark stays authoritative and the digest never reads that
@@ -1662,13 +1663,14 @@ SH
 
   meta="$home/state/task-relaunch.meta"
   fm_write_meta "$meta" 'window=park-test:p-reused' 'kind=ship' 'backend=herdr' \
-    'herdr_terminal_id=term-parked' 'spawn_gen=spawn-parked' "worktree=$worktree"
+    'herdr_terminal_id=term-parked' "worktree=$worktree"
   PATH="$fakebin:$BASE_PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" \
     "$ROOT/bin/fm-park-retained.sh" task-relaunch mark >/dev/null \
     || fail "could not mark the ship before relaunch"
   fm_write_meta "$meta.next" 'window=park-test:p-new' 'kind=ship' 'backend=herdr' \
     'herdr_terminal_id=term-new' 'spawn_gen=spawn-new' "worktree=$worktree"
-  { cat "$meta"; printf 'pr=https://github.com/example/repo/pull/1\npr_head=abc123\n'; } > "$meta.pr-update"
+  { cat "$meta"; printf 'pr=https://github.com/example/repo/pull/1\npr_head=abc123\nspawn_gen=legacy-20261204T000000Z-3\n'; } \
+    > "$meta.pr-update"
   cat > "$fakebin/no-mistakes" <<'SH'
 #!/usr/bin/env bash
 if [ "$*" = 'axi status' ]; then
@@ -1696,7 +1698,7 @@ SH
   assert_absent "$meta.pr-update" "the pipeline lookup did not publish the same-generation PR update"
   assert_absent "$home/state/task-relaunch.parked-retained" "the pipeline lookup did not clear the same-generation mark"
   assert_contains "$out" 'state: unknown · source: none · backend target gone: park-test:p-reused' \
-    "clearing the mark and publishing a PR hid the ordinary endpoint verdict"
+    "a legacy teardown stamp hid the ordinary endpoint verdict after clearing the mark"
 
   PATH="$fakebin:$BASE_PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" \
     "$ROOT/bin/fm-park-retained.sh" task-relaunch mark >/dev/null \
