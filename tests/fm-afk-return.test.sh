@@ -113,7 +113,8 @@ test_return_gate_owns_remediation_and_reports_catchup_to_bearings() {
     printf '\n## Done\n'
   } > "$dir/home/data/backlog.md"
   date +%s > "$dir/home/state/.afk"
-  printf 'repair-task.status: blocked synthetic dependency\n' > "$dir/home/state/.subsuper-escalations"
+  printf 'already submitted status\n' > "$dir/home/state/.subsuper-escalations"
+  printf 'remaining buffered status\n' > "$dir/home/state/.subsuper-escalations.prepared"
   : > "$dir/home/state/.subsuper-escalations.unconfirmed"
   printf 'fm away-mode inject WEDGED: 4555s undelivered\n' > "$dir/home/state/.subsuper-inject-wedged"
   {
@@ -133,7 +134,8 @@ test_return_gate_owns_remediation_and_reports_catchup_to_bearings() {
   grep -F $'evidence\twake\twake annotation: latest wake-EVENT observed at drain, not current state: repair-task.status: blocked synthetic dependency' "$gate" >/dev/null \
     || fail "the separate drain annotation was not retained as away-return evidence"
   grep -F $'evidence\twedge\tfm away-mode inject WEDGED: 4555s undelivered' "$gate" >/dev/null || fail "wedge evidence was not retained in the durable gate"
-  grep -F $'evidence\tescalation\trepair-task.status: blocked synthetic dependency' "$gate" >/dev/null || fail "buffered escalation evidence was not retained in the durable gate"
+  grep -Fx $'evidence\tescalation\tremaining buffered status' "$gate" >/dev/null \
+    || fail "catch-up did not use the prepared remainder"
   [ "$(wc -l < "$dir/home/stop.log" | tr -d ' ')" -eq 1 ] || fail "return begin did not stop away mode exactly once"
   [ -s "$dir/home/state/.fake-drain" ] || fail "blocked return acknowledged its emitted wake before handling completed"
   [ ! -e "$dir/home/state/.fake-drain-acks" ] || fail "blocked return crossed the post-handling acknowledgement boundary"
@@ -194,6 +196,7 @@ test_return_gate_owns_remediation_and_reports_catchup_to_bearings() {
   assert_contains "$out" 'catch-up clear' "successful check did not announce that ordinary work may proceed"
   [ ! -e "$gate" ] || fail "successful check left the return gate behind"
   [ ! -e "$dir/home/state/.subsuper-escalations" ] || fail "successful check left delivered escalation state behind"
+  [ ! -e "$dir/home/state/.subsuper-escalations.prepared" ] || fail "successful check left prepared escalation state behind"
   [ ! -e "$dir/home/state/.subsuper-escalations.unconfirmed" ] || fail "successful check left the prior session's delivery note behind"
   [ ! -e "$dir/home/state/.subsuper-inject-wedged" ] || fail "successful check left the wedge marker behind"
   [ -s "$dir/home/state/.fake-drain" ] || fail "successful return consumed its wake before handling completed"

@@ -781,12 +781,28 @@ stale_window_is_busy() {  # <window> <state> <task>
   [ "${verdict%% *}" = busy ]
 }
 
+escalate_install_prepared() {  # <state>
+  local state=$1 buf="$1/.subsuper-escalations" prepared="$1/.subsuper-escalations.prepared"
+  [ -e "$prepared" ] || return 0
+  if [ -s "$prepared" ]; then
+    _now > "${buf}.since" || return 1
+  else
+    rm -f "${buf}.since" || return 1
+  fi
+  if ! mv -f "$prepared" "$buf"; then
+    log "escalation buffer replacement failed; delivery remains blocked until the prepared remainder is installed"
+    return 1
+  fi
+  rm -f "$state/.subsuper-inject-wedged" || true
+}
+
 escalate_add() {  # <state> <distilled-item> [wake-sequence]
   local state=$1 item=$2 sequence=${3:-} buf prefix=''
   buf="$state/.subsuper-escalations"
+  escalate_install_prepared "$state" || return 1
   if [ -n "$sequence" ]; then
     prefix="@wake:$sequence"$'\t'
-    if [ -s "$buf" ] && grep -q "^$prefix" "$buf"; then return 0; fi
+    if [ -s "$buf" ] && grep -Fxq -- "$prefix$item" "$buf"; then return 0; fi
   fi
   [ -s "$buf" ] || _now > "${buf}.since"
   printf '%s%s\n' "$prefix" "$item" >> "$buf"
@@ -796,8 +812,9 @@ escalate_add() {  # <state> <distilled-item> [wake-sequence]
 # supervisor pane. Returns 0 for confirmed delivery or an empty buffer,
 # 2 for an unconfirmed batch consumed after Enter, or 1 to leave it buffered.
 escalate_flush() {  # <state>
-  local state=$1 buf queue retained items n msg rc=0 flush_in_progress=0
+  local state=$1 buf queue retained prepared items n msg rc=0 flush_in_progress=0
   buf="$state/.subsuper-escalations"
+  escalate_install_prepared "$state" || return 1
   [ -s "$buf" ] || return 0
   queue="${FM_WAKE_QUEUE:-$state/.wake-queue}"
   [ -e "$queue" ] || queue=/dev/null
@@ -820,20 +837,23 @@ escalate_flush() {  # <state>
   if [ -e "${buf}.unconfirmed" ]; then
     msg="Delivery of the previous digest was unconfirmed. $msg"
   fi
-  inject_msg "$msg" "$state" || rc=$?
-  case "$rc" in
-    0|2)
-      mv -f "$retained" "$buf"
-      if [ ! -s "$buf" ]; then
-        rm -f "${buf}.since" "$state/.subsuper-inject-wedged"
-      fi
-      if [ "$rc" -eq 2 ]; then
-        : > "${buf}.unconfirmed"
-      else
-        rm -f "${buf}.unconfirmed"
-      fi ;;
-  esac
-  rm -f "$retained"
+  prepared="${buf}.prepared"
+  if mv -f "$retained" "$prepared"; then
+    inject_msg "$msg" "$state" || rc=$?
+    case "$rc" in
+      0|2)
+        if [ "$rc" -eq 2 ]; then
+          : > "${buf}.unconfirmed"
+        else
+          rm -f "${buf}.unconfirmed"
+        fi
+        escalate_install_prepared "$state" || rc=1 ;;
+      *) rm -f "$prepared" ;;
+    esac
+  else
+    rm -f "$retained"
+    rc=1
+  fi
   flush_in_progress=0
   if [ "${shutdown_pending:-0}" -eq 1 ]; then cleanup; fi
   return "$rc"
@@ -1144,14 +1164,16 @@ _oldest_line_age() {  # <buf> -> seconds since the oldest buffered item first ar
 #     captain-relevant line the per-wake classifier missed and escalate it.
 housekeeping() {  # <state>
   local state=$1 now due f key task win marker age last max_defer oldest flush_rc pause_secs marker_epoch until bounded_until pause_reason owner
+  local buffer="$1/.subsuper-escalations"
   now=$(_now)
   migrate_watcher_pause_markers "$state"
+  escalate_install_prepared "$state" || true
 
   # (1) batch flush
   if [ "${FM_ESCALATE_BATCH_SECS:-$ESCALATE_BATCH_SECS_DEFAULT}" -le 0 ]; then
     escalate_flush "$state" || true
   else
-    due=$(_oldest_line_age "$state/.subsuper-escalations")
+    due=$(_oldest_line_age "$buffer")
     if [ "$due" -ge "${FM_ESCALATE_BATCH_SECS:-$ESCALATE_BATCH_SECS_DEFAULT}" ]; then
       escalate_flush "$state" || true
     fi
@@ -1162,8 +1184,8 @@ housekeeping() {  # <state>
   # wedge alarm while preserving the buffer.
   max_defer=${FM_MAX_DEFER_SECS:-$MAX_DEFER_SECS_DEFAULT}
   if afk_active "$state" \
-    && [ "$max_defer" -gt 0 ] && [ -s "$state/.subsuper-escalations" ]; then
-    oldest=$(_oldest_line_age "$state/.subsuper-escalations")
+    && [ "$max_defer" -gt 0 ] && [ -s "$buffer" ] && [ ! -e "$buffer.prepared" ]; then
+    oldest=$(_oldest_line_age "$buffer")
     # Throttle the alarm to once per max-defer window (the wedge marker doubles
     # as the throttle). A successful flush clears the buffer; a failed one alarms
     # and waits.
@@ -1171,8 +1193,11 @@ housekeeping() {  # <state>
        && [ "$(_file_age "$state/.subsuper-inject-wedged")" -ge "$max_defer" ]; then
       flush_rc=0
       escalate_flush "$state" || flush_rc=$?
-      if [ -s "$state/.subsuper-escalations" ]; then
-        inject_wedge_alarm "$state" "$oldest"
+      if [ -s "$buffer" ]; then
+        age=$(_oldest_line_age "$buffer")
+        if [ ! -e "$buffer.prepared" ] && [ "$age" -ge "$max_defer" ]; then
+          inject_wedge_alarm "$state" "$age"
+        fi
       elif [ "$flush_rc" -eq 0 ]; then
         log "inject recovered: max-defer flush succeeded after ${oldest}s undelivered"
       fi
@@ -1853,6 +1878,7 @@ fm_super_main() {
     exit 0
   }
   trap cleanup TERM INT
+  escalate_install_prepared "$STATE" || true
 
   # --- crash-loop guard -----------------------------------------------------
   local crash_times=() backoff_secs=$CRASH_NORMAL_SLEEP

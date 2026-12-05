@@ -242,7 +242,8 @@ the operational prefix lets firstmate distinguish it from a real captain message
 
 ### Stale-artifact lifecycle
 
-The session-scoped delivery artifacts are `state/.subsuper-escalations`, its `.since` and `.unconfirmed` sidecars, and `state/.subsuper-inject-wedged`.
+The session-scoped delivery artifacts are `state/.subsuper-escalations`, its `.prepared`, `.since`, and `.unconfirmed` sidecars, and `state/.subsuper-inject-wedged`.
+The daemon installs a prepared remainder before resuming delivery to avoid replaying an earlier digest whose submission could have landed.
 The `.unconfirmed` note is carried within the current away session and cleared on fresh entry or completed return catch-up.
 Always enter through `bin/fm-afk-launch.sh`, which clears prior-session artifacts only for a fresh entry and preserves the current session's buffer on refresh.
 Always exit through `bin/fm-afk-launch.sh stop`, which keeps `state/.afk` present through the daemon's shutdown flush, clears it, and archives the posture record last.

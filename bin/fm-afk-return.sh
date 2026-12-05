@@ -246,6 +246,7 @@ print_blockers() {  # <file>
 clear_delivery_artifacts() {
   rm -f \
     "$STATE/.subsuper-escalations" \
+    "$STATE/.subsuper-escalations.prepared" \
     "$STATE/.subsuper-escalations.since" \
     "$STATE/.subsuper-escalations.unconfirmed" \
     "$STATE/.subsuper-inject-wedged"
@@ -638,8 +639,10 @@ EOF
     wedge=$(head -1 "$STATE/.subsuper-inject-wedged" 2>/dev/null || true)
     append_evidence wedge "$wedge" "$evidence"
   fi
-  if [ -s "$STATE/.subsuper-escalations" ]; then
-    escalations=$(fm_afk_escalation_text < "$STATE/.subsuper-escalations" 2>/dev/null || true)
+  local escalation_buffer="$STATE/.subsuper-escalations"
+  if [ -e "$escalation_buffer.prepared" ]; then escalation_buffer+=.prepared; fi
+  if [ -s "$escalation_buffer" ]; then
+    escalations=$(fm_afk_escalation_text < "$escalation_buffer" 2>/dev/null || true)
     append_evidence escalation "$escalations" "$evidence"
   fi
 

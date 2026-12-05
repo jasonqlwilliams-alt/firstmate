@@ -180,6 +180,7 @@ unit_clear_stale() {
   st=$(mktemp -d "${TMPDIR:-/tmp}/fm-afk-clear.XXXXXX")
   mkdir -p "$st/state"
   : > "$st/state/.subsuper-escalations"
+  : > "$st/state/.subsuper-escalations.prepared"
   : > "$st/state/.subsuper-escalations.since"
   : > "$st/state/.subsuper-escalations.unconfirmed"
   : > "$st/state/.subsuper-inject-wedged"
@@ -189,6 +190,7 @@ unit_clear_stale() {
   FM_HOME="$st" FM_STATE_OVERRIDE="$st/state" \
     bash -c '. "$1"; fm_afk_clear_stale_artifacts "$2"' _ "$START" "$st/state"
   if [ ! -e "$st/state/.subsuper-escalations" ] \
+     && [ ! -e "$st/state/.subsuper-escalations.prepared" ] \
      && [ ! -e "$st/state/.subsuper-escalations.since" ] \
      && [ ! -e "$st/state/.subsuper-escalations.unconfirmed" ] \
      && [ ! -e "$st/state/.subsuper-inject-wedged" ]; then
@@ -396,6 +398,7 @@ unit_failed_start_rolls_back_state() {
   st=$(mktemp -d "${TMPDIR:-/tmp}/fm-afk-failed-start.XXXXXX")
   mkdir -p "$st/state"
   printf 'pending\n' > "$st/state/.subsuper-escalations"
+  printf 'remainder\n' > "$st/state/.subsuper-escalations.prepared"
   : > "$st/state/.subsuper-escalations.unconfirmed"
   printf 'wedged\n' > "$st/state/.subsuper-inject-wedged"
   confirm_posture "$st" || fail "failed start: could not confirm fixture posture"
@@ -404,6 +407,7 @@ unit_failed_start_rolls_back_state() {
     fail "failed start: unsupported backend unexpectedly succeeded"
   elif [ ! -e "$st/state/.afk" ] \
     && [ "$(cat "$st/state/.subsuper-escalations")" = pending ] \
+    && [ "$(cat "$st/state/.subsuper-escalations.prepared")" = remainder ] \
     && [ -e "$st/state/.subsuper-escalations.unconfirmed" ] \
     && [ "$(cat "$st/state/.subsuper-inject-wedged")" = wedged ]; then
     pass "failed start: away flag and delivery artifacts roll back"

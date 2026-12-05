@@ -349,10 +349,8 @@ fm_task_inbox_doorbell_line() {  # <record-path> [harness]
 # watcher's ladder, which counts it as an attempt and escalates a record that
 # stays unread as a stuck steer (fm_task_inbox_due_action).
 fm_task_inbox_ring() {  # <backend> <target> <record-path> [expected-label] [harness] [meta] [deadline-ms] [expected-home]
-  local harness
-  harness=$(_fm_control_write_family "${5:-}")
   fm_control_with_input_lock "${6:-}" "$1" "$2" "${5:-}" \
-    _fm_task_inbox_ring "$1" "$2" "$3" "${4:-}" "$harness" "${7:-}" "${8:-}"
+    _fm_task_inbox_ring "$1" "$2" "$3" "${4:-}" "${5:-}" "${6:-}" "${7:-}" "${8:-}"
 }
 
 _fm_task_inbox_ring_read_ms() {  # <harness> [deadline-ms]
@@ -369,9 +367,11 @@ _fm_task_inbox_ring_read_ms() {  # <harness> [deadline-ms]
 }
 
 _fm_task_inbox_ring() {
-  local backend=$1 target=$2 rec=$3 label=${4:-} harness=${5:-} deadline=${6:-} expected_home=${7:-}
+  local backend=$1 target=$2 rec=$3 label=${4:-} harness=${5:-} meta=${6:-} deadline=${7:-} expected_home=${8:-}
   local line screen state i=0 strict=0 read_ms
   local -a probe=(fm_backend_agent_state)
+  [ -z "$meta" ] || harness=$(fm_meta_get "$meta" harness)
+  if [ "$(fm_control_harness_family "$harness" || true)" = claude ]; then harness=claude; fi
   case "$harness" in claude|codex|rovo|agy) strict=1 ;; esac
   read_ms=$(_fm_task_inbox_ring_read_ms "$harness" "$deadline") || return 1
   if [ -n "$read_ms" ]; then

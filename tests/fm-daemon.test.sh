@@ -409,7 +409,7 @@ EOF
 }
 
 test_ack_failure_does_not_replay_or_block_escalations() (
-  local dir state fakebin queue
+  local dir state fakebin queue status
   dir=$(make_supercase durable-ack-failure)
   state="$dir/state"
   fakebin="$dir/daemon-bin"
@@ -439,10 +439,14 @@ EOF
     fail 'the first acknowledgement unexpectedly succeeded'
   fi
   printf '%s\n' "$(( $(_now) - 60 ))" > "$state/.subsuper-escalations.since"
-  FM_ESCALATE_BATCH_SECS=999 FM_MAX_DEFER_SECS=1 FM_WEDGE_ALARM_CHANNEL=off \
+  FM_ESCALATE_BATCH_SECS=999 FM_MAX_DEFER_SECS=30 FM_WEDGE_ALARM_CHANNEL=off \
     FM_SUPERVISOR_BACKEND=herdr housekeeping "$state"
   assert_contains "$(cat "$dir/submitted")" 'older acknowledged event' 'failed ack blocked an older event'
   assert_not_contains "$(cat "$dir/submitted")" 'event with failed acknowledgement' 'queued event was submitted before ack'
+  assert_absent "$state/.subsuper-inject-wedged" 'a partial flush assigned the delivered event age to the remaining wake'
+  printf '%s\n' "$(( $(_now) - 60 ))" > "$state/.subsuper-escalations.since"
+  FM_ESCALATE_BATCH_SECS=999 FM_MAX_DEFER_SECS=30 FM_WEDGE_ALARM_CHANNEL=off \
+    FM_SUPERVISOR_BACKEND=herdr housekeeping "$state"
   [ -s "$state/.subsuper-inject-wedged" ] || fail 'failed acknowledgement suppressed the max-defer alarm'
   rm "$dir/fail-ack"
   handle_durable_wakes fallback "$state" || fail 'retry did not acknowledge the wake'
@@ -450,7 +454,62 @@ EOF
   assert_contains "$(tail -1 "$dir/submitted")" 'Supervisor escalate (1 event(s)): check: event with failed acknowledgement' \
     'acknowledgement retry submitted a duplicate'
   [ ! -s "$queue" ] && [ ! -s "$state/.subsuper-escalations" ] || fail 'completed wake remains replayable'
-  pass 'a failed wake acknowledgement leaves other escalations and the max-defer alarm active'
+  pass 'a partial wake flush restarts the max-defer timer for the remaining batch'
+
+  status="$state/retrying.status"
+  printf 'blocked: first status before retry\n' > "$status"
+  printf '3\t3\tsignal\tretrying.status\tsignal: %s\n' "$status" > "$queue"
+  touch "$dir/fail-ack"
+  if handle_durable_wakes fallback "$state"; then
+    fail 'the first signal acknowledgement unexpectedly succeeded'
+  fi
+  printf 'done: newer status during retry\n' >> "$status"
+  rm "$dir/fail-ack"
+  handle_durable_wakes fallback "$state" || fail 'retry did not acknowledge the signal'
+  escalate_flush "$state" || fail 'acknowledged signal did not flush'
+  assert_contains "$(tail -1 "$dir/submitted")" 'Supervisor escalate (2 event(s))' 'retry did not preserve both updates'
+  assert_contains "$(tail -1 "$dir/submitted")" 'first status before retry' 'retry lost the earlier blocked status'
+  assert_contains "$(tail -1 "$dir/submitted")" 'newer status during retry' 'retry lost the newer status before committing its cursor'
+  pass 'a retried wake retains each newly classified status before advancing the cursor'
+)
+
+test_failed_buffer_replace_cannot_replay_a_digest() (
+  local dir state buffer backlog submit_rc
+  for submit_rc in 0 2; do
+    dir=$(make_supercase "buffer-replace-failure-$submit_rc")
+    state="$dir/state"
+    buffer="$state/.subsuper-escalations"
+    backlog="$state/.wake-queue"
+    FM_WAKE_QUEUE=$backlog
+    afk_enter "$state"
+    printf '1\t2\tcheck\twaiting\tcheck: waiting for ack\n' > "$backlog"
+    escalate_add "$state" 'already submitted event' || fail 'could not populate the original digest'
+    escalate_add "$state" 'waiting for ack' 2 || fail 'could not populate the remainder'
+    mv() {
+      [ "${*: -1}" != "$buffer" ] || [ ! -e "$dir/fail-install" ] || return 1
+      command mv "$@"
+    }
+    inject_msg() {
+      printf '%s\n' "$1" >> "$dir/submitted"
+      touch "$dir/fail-install"
+      return "$submit_rc"
+    }
+    if escalate_flush "$state" || escalate_flush "$state" || escalate_add "$state" 'retry should wait'; then
+      fail 'failed buffer replacement did not suspend flushes and appends'
+    fi
+    [ "$(wc -l < "$dir/submitted" | tr -d ' ')" = 1 ] || fail 'failed replacement caused a second submission'
+    rm "$dir/fail-install"
+    : > "$backlog"
+    submitted="$dir/submitted" FM_WAKE_QUEUE="$backlog" bash -c '
+      . "$1"
+      inject_msg() { printf "%s\n" "$1" >> "$submitted"; }
+      escalate_flush "$2"
+    ' _ "$DAEMON" "$state" || fail 'new process did not recover the prepared remainder'
+    assert_contains "$(tail -1 "$dir/submitted")" 'waiting for ack' 'recovery lost the remaining wake'
+    [ "$(grep -Fc 'already submitted event' "$dir/submitted")" = 1 ] || fail 'recovery replayed a submitted digest'
+    [ ! -s "$buffer" ] || fail 'the delivered remainder stayed in the buffer'
+  done
+  pass 'a failed replacement preserves the remainder without replaying either submit outcome'
 )
 
 test_missing_status_stale_is_acknowledged_without_diagnostic() {
@@ -3841,6 +3900,7 @@ test_escalation_buffer_failure_retains_wake_and_position
 test_catchall_buffer_failure_preserves_position
 test_durable_wake_failure_retains_entire_batch
 test_ack_failure_does_not_replay_or_block_escalations || exit 1
+test_failed_buffer_replace_cannot_replay_a_digest || exit 1
 test_missing_status_stale_is_acknowledged_without_diagnostic
 test_transient_unreadable_signal_recovers_without_advancing
 test_permission_recovery_reclassifies_catchall_status
