@@ -105,6 +105,8 @@
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=bin/fm-session-lock-record-lib.sh
+. "$SCRIPT_DIR/fm-session-lock-record-lib.sh"
 FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 
 WATCH_NAME=backup-helm-claude-runway
@@ -158,6 +160,12 @@ require_home() {
   fi
   [ -d "$FM_HOME" ] || die "FM_HOME '$FM_HOME' is not a directory"
   STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
+}
+
+require_backup_compatible() {
+  if fm_fresh_session_enabled "$FM_HOME"; then
+    die "quota backup is incompatible with config/fresh-session-per-brief"
+  fi
 }
 
 abs_path() {
@@ -656,6 +664,7 @@ cmd_handover() {
     esac
   done
   require_home
+  require_backup_compatible
   [ -n "$SUCCESSOR_HARNESS" ] || die "handover needs --harness; there is no default successor"
   validate_successor
   backend_supported "$HELM_BACKEND" || die "handover supports only tmux or herdr, not '${HELM_BACKEND:-}'"
@@ -697,11 +706,13 @@ cmd_handover() {
       empty) ;;
       *) die "Claude composer is not empty; handover refused so typed input is not mixed with /stow" ;;
     esac
+    require_backup_compatible
     printf 'backup-helm: sending %s\n' "$STOW_COMMAND"
     helm_send_slash "$STOW_COMMAND" || die "could not submit $STOW_COMMAND to the Claude helm"
     if ! wait_until "$stow_timeout" "$poll" helm_is_idle; then
       die "$STOW_COMMAND is still running after ${stow_timeout}s; handover refused without /exit"
     fi
+    require_backup_compatible
     printf 'backup-helm: sending %s\n' "$EXIT_COMMAND"
     helm_send_slash "$EXIT_COMMAND" || die "could not submit $EXIT_COMMAND to the Claude helm"
     printf 'backup-helm: waiting for session lock free or stale\n'
@@ -715,6 +726,7 @@ cmd_handover() {
   fi
 
   launch=$(build_launch_command) || die "could not build the $SUCCESSOR_HARNESS launch command; its executable is no longer resolvable"
+  require_backup_compatible
   printf 'backup-helm: launch-command: %s\n' "$launch"
   helm_launch "$launch" || die "could not submit the $SUCCESSOR_HARNESS launch command"
   printf 'backup-helm: launched %s; its session start takes the helm and arms supervision\n' "$(successor_describe)"
@@ -750,6 +762,7 @@ cmd_arm() {
     esac
   done
   require_home
+  require_backup_compatible
   provider_valid "$provider" || die "invalid provider: $provider"
   scope_valid "$scope" || die "invalid scope: $scope"
   backend_supported "${backend:-tmux}" || die "arm supports only tmux or herdr, not '$backend'"

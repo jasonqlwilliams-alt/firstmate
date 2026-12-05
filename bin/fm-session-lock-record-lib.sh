@@ -16,6 +16,31 @@
 # two renames. The launch-v1 writer preserves the legacy record it read while
 # sealing the first transition.
 
+fm_fresh_session_enabled() {  # <operational-home>
+  local config="$1/config" home resolved flag
+  if [ -L "$config" ]; then
+    home=$(CDPATH='' cd -P -- "$1" 2>/dev/null && pwd -P) || return 1
+    resolved=$(CDPATH='' cd -P -- "$config" 2>/dev/null && pwd -P) || resolved=''
+    case "$resolved" in
+      "${home%/}"/*) config=$resolved ;;
+      *)
+        if [ "${_FM_FRESH_WARNED_CONFIG_HOME:-}" != "$home" ]; then
+          printf 'warning: ignoring config/fresh-session-per-brief because %q does not resolve inside its home\n' "$home/config" >&2
+          _FM_FRESH_WARNED_CONFIG_HOME=$home
+        fi
+        return 1
+        ;;
+    esac
+  fi
+  flag="$config/fresh-session-per-brief"
+  [ -f "$flag" ] && [ ! -L "$flag" ]
+}
+
+fm_fresh_launch_receipt_matches_note() {  # <launch-receipt> <handoff-note>
+  [ -n "$2" ] && [ -f "$1" ] && [ ! -L "$1" ] && [ -r "$1" ] || return 1
+  [ "$(sed -n 's/^handoff_note=//p' "$1")" = "$2" ]
+}
+
 fm_proc_start_ticks() {
   local path=$1 stat_line ticks
   local -a stat_fields

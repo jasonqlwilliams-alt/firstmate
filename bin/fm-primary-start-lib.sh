@@ -14,6 +14,14 @@ fm_backend_source herdr
 . "$SCRIPT_DIR/fm-wake-lib.sh"
 # shellcheck source=bin/fm-session-lock-lib.sh
 . "$SCRIPT_DIR/fm-session-lock-lib.sh"
+# shellcheck source=bin/fm-fresh-session-lib.sh
+. "$SCRIPT_DIR/fm-fresh-session-lib.sh"
+# shellcheck source=bin/fm-classify-lib.sh
+. "$SCRIPT_DIR/fm-classify-lib.sh"
+# shellcheck source=bin/fm-tasks-axi-lib.sh
+. "$SCRIPT_DIR/fm-tasks-axi-lib.sh"
+# shellcheck source=bin/fm-backlog-transition-lib.sh
+. "$SCRIPT_DIR/fm-backlog-transition-lib.sh"
 # shellcheck source=bin/fm-supervision-lib.sh
 . "$SCRIPT_DIR/fm-supervision-lib.sh"
 # shellcheck source=bin/fm-secondmate-registry-lib.sh
@@ -23,6 +31,8 @@ fm_backend_source herdr
 
 PRIMARY_PANE='' PRIMARY_TAB='' PRIMARY_FOUND_WORKSPACE=
 PRIMARY_OWNER='' PRIMARY_OWNER_START='' PRIMARY_LOCK=
+PRIMARY_FRESH_NOTE=''
+PRIMARY_FRESH_HERDR=''
 PRIMARY_LABEL=$(fm_backend_herdr_workspace_label)
 
 primary_validate_home() {
@@ -47,7 +57,16 @@ primary_hooks_present() {
   ' "$FM_HOME/.claude/settings.json" >/dev/null 2>&1
 }
 
-primary_cli() { fm_backend_herdr_cli "$PRIMARY_SESSION" "$@"; }
+primary_cli() { fm_primary_herdr_cli "$PRIMARY_SESSION" "$@"; }
+
+primary_pin_fresh_herdr() {
+  local bin
+  fm_backend_herdr_client_select "$PRIMARY_SESSION" force
+  bin=$(command -v "$(fm_backend_herdr_bin)") || primary_die "cannot resolve the selected Herdr client"
+  PRIMARY_FRESH_HERDR=$(fm_lock_abs_path "$bin") || primary_die "cannot resolve the selected Herdr client path"
+  fm_primary_herdr_path_valid "$PRIMARY_FRESH_HERDR" || primary_die "the selected Herdr client path is invalid"
+  FM_BACKEND_HERDR_BIN=$PRIMARY_FRESH_HERDR
+}
 
 primary_server_state() {
   local out
@@ -97,16 +116,8 @@ primary_read_lock() {
   fi
 }
 
-primary_pane_home_matches() {  # <pane JSON> <expected-home>
-  local cwd actual expected
-  cwd=$(printf '%s' "$1" | jq -er '.cwd | select(type == "string" and startswith("/"))') || return 1
-  actual=$(cd -- "$cwd" 2>/dev/null && pwd -P) || return 1
-  expected=$(cd -- "$2" 2>/dev/null && pwd -P) || return 1
-  [ "$actual" = "$expected" ]
-}
-
 primary_receipt_matches_pane() {
-  local id=$1 ws=$2 receipt="$STATE/.primary-start" terminal info
+  local id=$1 ws=$2 receipt="$STATE/.primary-start" terminal
   [ -f "$receipt" ] && [ ! -L "$receipt" ] && [ -r "$receipt" ] || return 1
   case "$(fm_meta_get "$receipt" phase)" in detecting|launched) ;; *) return 1 ;; esac
   [ "$(fm_meta_get "$receipt" home)" = "$FM_HOME" ] \
@@ -114,18 +125,11 @@ primary_receipt_matches_pane() {
     && [ "$(fm_meta_get "$receipt" workspace)" = "$ws" ] \
     && [ "$(fm_meta_get "$receipt" pane)" = "$id" ] || return 1
   terminal=$(fm_meta_get "$receipt" terminal)
-  [ -n "$terminal" ] || return 1
-  info=$(primary_cli pane get "$id") || return 1
-  printf '%s' "$info" | jq -e --arg id "$id" --arg ws "$ws" --arg terminal "$terminal" '
-    .error == null and .result.pane.pane_id == $id
-    and .result.pane.workspace_id == $ws
-    and .result.pane.terminal_id == $terminal
-  ' >/dev/null || return 1
-  primary_pane_home_matches "$(printf '%s' "$info" | jq -c '.result.pane')" "$FM_HOME"
+  fm_primary_herdr_pane_matches "$PRIMARY_SESSION" "$id" "$ws" "$terminal" "$FM_HOME"
 }
 
-primary_discover() {
-  local panes workspaces row id ws state agent home_spaces=''
+primary_discover() {  # [fresh pane just submitted]
+  local pending_fresh_pane=${1:-} panes workspaces row id ws state agent home_spaces=''
   PRIMARY_PANE='' PRIMARY_TAB='' PRIMARY_FOUND_WORKSPACE=
   panes=$(primary_cli pane list) || primary_die "pane inventory is unreadable"
   workspaces=$(primary_cli workspace list) || primary_die "workspace inventory is unreadable"
@@ -134,7 +138,7 @@ primary_discover() {
   printf '%s' "$workspaces" | jq -e '.error == null and (.result.workspaces | type == "array")' >/dev/null \
     || primary_die "malformed workspace inventory"
   while IFS= read -r row; do
-    primary_pane_home_matches "$row" "$FM_HOME" || continue
+    fm_primary_pane_home_matches "$row" "$FM_HOME" || continue
     id=$(printf '%s' "$row" | jq -er '.pane_id') || primary_die "home pane lacks an id"
     ws=$(printf '%s' "$row" | jq -er '.workspace_id') || primary_die "home pane lacks a workspace"
     printf '%s' "$workspaces" | jq -e --arg ws "$ws" '[.result.workspaces[] | select(.workspace_id == $ws)] | length == 1' >/dev/null \
@@ -156,6 +160,11 @@ primary_discover() {
         PRIMARY_PANE=$id PRIMARY_FOUND_WORKSPACE=$ws
         PRIMARY_TAB=$(printf '%s' "$row" | jq -er '.tab_id') || primary_die "primary tab is unreadable"
         ;;
+      unknown)
+        # Herdr can report an unknown agent while this exact launch registers.
+        # Let the caller's bounded detection poll retry without resubmitting it.
+        [ "$id" = "$pending_fresh_pane" ] || primary_die "home pane $id has ambiguous agent state"
+        ;;
       *) primary_die "home pane $id has ambiguous agent state" ;;
     esac
   done <<EOF
@@ -170,24 +179,12 @@ EOF
 }
 
 primary_owner_in_pane() {
-  local candidate=$1 info shell pid parent n=0 comm args
+  local candidate=$1 comm args
   [ "$PRIMARY_LOCK" = live ] && [ -n "$candidate" ] || return 1
   comm=$(ps -p "$PRIMARY_OWNER" -o comm= 2>/dev/null) || return 1
   args=$(ps -p "$PRIMARY_OWNER" -o args= 2>/dev/null) || return 1
   fm_harness_process_matches "$comm" "$args" && [ "$FM_HARNESS_IS_CLAUDE" = 1 ] || return 1
-  info=$(primary_cli pane process-info --pane "$candidate") || return 1
-  shell=$(printf '%s' "$info" | jq -er --arg p "$candidate" '
-    select(.result.process_info.pane_id == $p) | .result.process_info.shell_pid | select(type == "number" and . > 1)
-  ') || return 1
-  pid=$PRIMARY_OWNER
-  while [ "$n" -lt 64 ]; do
-    [ "$pid" = "$shell" ] && return 0
-    parent=$(ps -p "$pid" -o ppid= 2>/dev/null | tr -d ' ') || return 1
-    case "$parent" in ''|*[!0-9]*|0|1) return 1 ;; esac
-    [ "$parent" != "$pid" ] || return 1
-    pid=$parent n=$((n + 1))
-  done
-  return 1
+  fm_primary_herdr_pid_in_pane "$PRIMARY_SESSION" "$candidate" "$PRIMARY_OWNER"
 }
 
 primary_mates_ready() {
@@ -315,31 +312,143 @@ primary_report() {
   [ "$initialized" = true ] && [ "$recovered" = true ]
 }
 
-primary_record() {  # <phase> [terminal-id]
+primary_record() {  # <phase> [terminal-id] [handoff-note] [herdr-bin]
   local tmp
   tmp=$(umask 077; mktemp "$STATE/.primary-start.XXXXXX") || primary_die "cannot publish launch receipt"
   if ! {
     printf 'phase=%s\nhome=%s\nsession=%s\nworkspace=%s\npane=%s\nterminal=%s\n' \
-      "$1" "$FM_HOME" "$PRIMARY_SESSION" "$PRIMARY_FOUND_WORKSPACE" "$PRIMARY_PANE" "${2:-}"
+      "$1" "$FM_HOME" "$PRIMARY_SESSION" "$PRIMARY_FOUND_WORKSPACE" "$PRIMARY_PANE" "${2:-}" \
+      && { [ -z "${3:-}" ] || printf 'handoff_note=%s\n' "$3"; } \
+      && { [ -z "${4:-}" ] || printf 'herdr_bin=%s\n' "$4"; }
   } > "$tmp"; then primary_die "cannot write launch receipt"; fi
   mv -f -- "$tmp" "$STATE/.primary-start" || primary_die "cannot publish launch receipt"
 }
 
 primary_finish_pending_name() {
-  local terminal
-  if ! { [ "$(fm_meta_get "$STATE/.primary-start" phase)" = detecting ] \
+  local terminal note rename_output receipt="$STATE/.primary-start"
+  if ! { [ "$(fm_meta_get "$receipt" phase)" = detecting ] \
     && primary_receipt_matches_pane "$PRIMARY_PANE" "$PRIMARY_FOUND_WORKSPACE"; }; then
     primary_die "pending primary launch no longer matches its terminal; no agent was renamed"
   fi
-  terminal=$(fm_meta_get "$STATE/.primary-start" terminal)
-  primary_cli agent rename "$PRIMARY_PANE" helm >/dev/null \
-    || primary_die "primary was detected but naming failed; retry start to finish naming"
-  primary_record launched "$terminal"
+  terminal=$(fm_meta_get "$receipt" terminal)
+  note=$(fm_meta_get "$receipt" handoff_note)
+  if ! rename_output=$(primary_cli agent rename "$PRIMARY_PANE" helm 2>&1); then
+    [ -z "$rename_output" ] || printf '%s\n' "$rename_output" >&2
+    primary_die "primary was detected but naming failed; retry start to finish naming"
+  fi
+  primary_record launched "$terminal" "$note" "$(fm_meta_get "$receipt" herdr_bin)"
+}
+
+primary_settle_prepared_launch() {
+  local receipt="$STATE/.primary-start" selected_session=$PRIMARY_SESSION
+  local PRIMARY_SESSION PRIMARY_FOUND_WORKSPACE PRIMARY_PANE terminal
+  fm_fresh_session_enabled "$FM_HOME" && [ -f "$receipt" ] && [ ! -L "$receipt" ] \
+    && [ "$(fm_meta_get "$receipt" phase)" = prepared ] || return 0
+  PRIMARY_SESSION=$(fm_meta_get "$receipt" session)
+  [ -z "$selected_session" ] || [ "$PRIMARY_SESSION" = "$selected_session" ] || return 0
+  fm_fresh_session_read "$STATE" && fm_fresh_launch_receipt_matches_note "$receipt" "$FM_FRESH_NOTE" || return 0
+  primary_read_lock
+  [ "$PRIMARY_LOCK" = live ] && [ -n "$PRIMARY_OWNER_START" ] && fm_claude_pid_alive "$PRIMARY_OWNER" \
+    && ! fm_fresh_session_pending "$PRIMARY_OWNER" "$PRIMARY_OWNER_START" \
+    && fm_fresh_claim_matches_launch "$STATE" "$PRIMARY_OWNER" "$FM_FRESH_NOTE" || return 0
+  PRIMARY_FOUND_WORKSPACE=$(fm_meta_get "$receipt" workspace)
+  PRIMARY_PANE=$(fm_meta_get "$receipt" pane)
+  terminal=$(fm_meta_get "$receipt" terminal)
+  primary_record launched "$terminal" "$FM_FRESH_NOTE" "$(fm_meta_get "$receipt" herdr_bin)"
+}
+
+primary_prepare_fresh() {
+  local checkpoint_path checkpoint dir note tmp created backlog_backend=markdown receipt="$STATE/.fresh-session"
+  local data="$FM_HOME/data"
+  local launch_receipt="$STATE/.primary-start" backend_config="$FM_HOME/config/backlog-backend"
+  fm_fresh_session_enabled "$FM_HOME" || primary_die "fresh-session-per-brief is disabled"
+  fm_fresh_brief_id_valid "$PRIMARY_BRIEF" || primary_die "prepare-fresh requires a valid --brief id"
+  [ -n "$PRIMARY_CHECKPOINT" ] || primary_die "prepare-fresh requires a checkpoint JSON file"
+  fm_lock_try_acquire "$STATE/.primary-start.lock" || primary_die "another primary launch is in progress"
+  trap 'fm_lock_release "$STATE/.primary-start.lock"' EXIT
+  fm_lock_try_acquire "$STATE/.lock.acquire" \
+    || primary_die "session lock acquisition or startup sweep is in progress; retry preparation after it finishes"
+  trap 'fm_lock_release "$STATE/.lock.acquire"; fm_lock_release "$STATE/.primary-start.lock"' EXIT
+  fm_fresh_session_owned_by_self "$STATE" || primary_die "prepare-fresh requires the current verified Claude lock owner"
+
+  checkpoint_path=$(fm_backlog_canonical_existing "$PRIMARY_CHECKPOINT" && printf '.') \
+    || primary_die "prepare-fresh requires a checkpoint JSON file"
+  checkpoint_path=${checkpoint_path%.}
+  case "$checkpoint_path" in
+    "$data"/*) ;;
+    *) primary_die "checkpoint resolves outside this home's private data directory" ;;
+  esac
+  [ -f "$checkpoint_path" ] || primary_die "prepare-fresh requires a checkpoint JSON file"
+  checkpoint=$(fm_fresh_checkpoint_render "$checkpoint_path") || primary_die "invalid brief checkpoint"
+
+  if [ -e "$backend_config" ] || [ -L "$backend_config" ]; then
+    fm_backlog_record_present "$backend_config" "backlog backend selection" "$FM_HOME" \
+      || primary_die "$FM_BACKLOG_TRANSITION_ERROR"
+  fi
+  if ! fm_backlog_backend_manual "$FM_HOME/config"; then
+    fm_fresh_backlog_config_safe "$FM_HOME" || primary_die "cannot use the home's backlog configuration"
+    backlog_backend=$(fm_tasks_axi_backend_resolve "$FM_HOME") || primary_die "cannot resolve the backlog backend"
+  fi
+  if [ -e "$receipt" ] || [ -L "$receipt" ]; then
+    [ -f "$receipt" ] && [ ! -L "$receipt" ] || primary_die "brief handoff receipt is unsafe"
+  fi
+  if [ -e "$launch_receipt" ] || [ -L "$launch_receipt" ]; then
+    [ -f "$launch_receipt" ] && [ ! -L "$launch_receipt" ] && [ -r "$launch_receipt" ] \
+      || primary_die "prior primary launch receipt is unsafe"
+    primary_settle_prepared_launch
+    [ "$(fm_meta_get "$launch_receipt" phase)" = launched ] \
+      && [ "$(fm_meta_get "$launch_receipt" home)" = "$FM_HOME" ] \
+      || primary_die "prior primary launch is unsettled; retry fm-primary-start.sh start without --brief in the recorded Herdr session while its owner is live, or archive the receipt after verifying the prior launch is retired"
+  fi
+
+  umask 077
+  dir="$data/session-handoffs"
+  [ ! -L "$data" ] && [ ! -L "$dir" ] || primary_die "handoff directory is unsafe"
+  mkdir -p -- "$dir" || primary_die "cannot create the handoff directory"
+  created=$(date -u +%Y-%m-%dT%H:%M:%SZ) || primary_die "cannot timestamp the handoff"
+  tmp=$(mktemp "$dir/.brief-handoff.XXXXXX") || primary_die "cannot stage the handoff note"
+  note="$dir/$PRIMARY_BRIEF-${tmp##*.}.md"
+  if ! {
+    printf '# Brief handoff: %s\n\nCaptured at %s.\n\n%s\n' "$PRIMARY_BRIEF" "$created" "$checkpoint" \
+      && fm_fresh_handoff_snapshot "$STATE" "$data" "$backlog_backend"
+  } > "$tmp" || ! ln -- "$tmp" "$note"; then
+    rm -f -- "$tmp"
+    primary_die "cannot publish the handoff note"
+  fi
+  rm -f -- "$tmp"
+  tmp=$(mktemp "$STATE/.fresh-session.XXXXXX") || primary_die "cannot stage the handoff receipt"
+  if ! printf '%s\n' "$FM_SESSION_LOCK_PID" "$FM_SESSION_LOCK_START" "$PRIMARY_BRIEF" "$note" > "$tmp" \
+    || ! mv -f -- "$tmp" "$receipt"; then
+    rm -f -- "$tmp"
+    primary_die "cannot publish the handoff receipt"
+  fi
+  printf 'handoff_note=%s\n' "$note"
+}
+
+primary_select_fresh_handoff() {
+  local rc=0
+  if ! fm_fresh_session_enabled "$FM_HOME"; then
+    [ -z "$PRIMARY_BRIEF" ] || primary_die "fresh-session-per-brief is disabled"
+    return 0
+  fi
+  if [ -z "$PRIMARY_BRIEF" ] && [ "$PRIMARY_LOCK" = live ]; then return 0; fi
+  fm_fresh_session_read "$STATE" || rc=$?
+  [ "$rc" -ne 2 ] || primary_die "brief handoff receipt is unreadable"
+  if [ "$rc" = 0 ] && fm_fresh_session_pending "$PRIMARY_OWNER" "$PRIMARY_OWNER_START"; then
+    [ "$PRIMARY_BRIEF" = "$FM_FRESH_BRIEF" ] || primary_die "pending handoff requires --brief $FM_FRESH_BRIEF"
+    [ "$PRIMARY_LOCK" != live ] || primary_die "the outgoing Claude still holds the lock; exit it normally before starting the brief"
+    fm_fresh_note_available || primary_die "the prepared brief handoff note is unavailable"
+    PRIMARY_FRESH_NOTE=$FM_FRESH_NOTE
+  else
+    primary_die "a prepared brief handoff is required. $(fm_fresh_session_preparation_hint)"
+  fi
 }
 
 primary_start() {
   local out pane terminal command prompt flag name old_terminal old_pane receipt="$STATE/.primary-start" deadline launch_pane shell_pid
   primary_read_lock
+  primary_select_fresh_handoff
+  if [ -n "$PRIMARY_FRESH_NOTE" ]; then primary_pin_fresh_herdr; fi
   primary_server_state
   if [ "$PRIMARY_SERVER" = stopped ]; then
     [ "$PRIMARY_LOCK" != live ] || primary_die "a live primary holds the lock; server was left stopped"
@@ -348,7 +457,10 @@ primary_start() {
   fi
   primary_discover
   if [ -n "$PRIMARY_PANE" ]; then
-    if [ "$PRIMARY_LOCK" = live ]; then primary_owner_in_pane "$PRIMARY_PANE" || primary_die "another primary holds the session lock"; fi
+    if [ "$PRIMARY_LOCK" = live ]; then
+      primary_owner_in_pane "$PRIMARY_PANE" || primary_die "another primary holds the session lock"
+      primary_settle_prepared_launch
+    fi
     if [ -f "$receipt" ] && [ ! -L "$receipt" ] \
       && [ "$(fm_meta_get "$receipt" phase)" = detecting ]; then
       primary_finish_pending_name
@@ -387,20 +499,24 @@ primary_start() {
   PRIMARY_FOUND_WORKSPACE=$(printf '%s' "$out" | jq -er '.result.root_pane.workspace_id') || primary_die "created workspace response is incomplete"
   pane=$(primary_cli pane get "$PRIMARY_PANE") || primary_die "created pane cannot be revalidated"
   pane=$(printf '%s' "$pane" | jq -ec '.result.pane') || primary_die "created pane is unreadable"
-  primary_pane_home_matches "$pane" "$FM_HOME" || primary_die "created pane belongs to another home"
+  fm_primary_pane_home_matches "$pane" "$FM_HOME" || primary_die "created pane belongs to another home"
   [ "$(printf '%s' "$pane" | jq -r '.workspace_id')" = "$PRIMARY_FOUND_WORKSPACE" ] || primary_die "created pane moved unexpectedly"
   terminal=$(printf '%s' "$pane" | jq -er '.terminal_id') || primary_die "created terminal identity is unreadable"
   shell_pid=$(fm_backend_herdr_pane_idle_shell_pid "$PRIMARY_SESSION" "$PRIMARY_PANE") \
     || primary_die "created pane is not a proven idle shell"
   primary_read_lock
   [ "$PRIMARY_LOCK" != live ] || primary_die "a primary took the lock during creation; no launch was submitted"
-  primary_record prepared "$terminal"
+  primary_record prepared "$terminal" "$PRIMARY_FRESH_NOTE" "$PRIMARY_FRESH_HERDR"
   prompt='Take the primary role in this home. Read the native session-start digest; run bin/fm-session-start.sh exactly once only if it was not delivered. Defer auxiliary tabs and relabeling. Finish current-generation secondmate recovery through the existing owners, then check bin/fm-primary-start.sh ready with this exact home, backend herdr, harness claude, session and workspace. Only after recovery_ready=true run any private layout with those exact IDs. Follow the emitted Claude supervision protocol; Stop owns watcher arming. Read docs/primary-recovery.md for the recovery sequence.'
   prompt="$prompt Session=$PRIMARY_SESSION Workspace=$PRIMARY_FOUND_WORKSPACE Home=$FM_HOME"
   printf -v command 'cd -- %q && exec env' "$FM_HOME"
-  for name in "${FM_LAUNCH_CLEAR_NAMES[@]}" FM_ROOT FM_BACKEND FM_TASK_ID FM_OMP_HARNESS ANTIGRAVITY_AGENT GEMINI_CLI GEMINI_CLI_SYSTEM_SETTINGS_PATH GROK_HOOK_EVENT; do
+  for name in "${FM_LAUNCH_CLEAR_NAMES[@]}" FM_ROOT FM_BACKEND FM_TASK_ID FM_OMP_HARNESS ANTIGRAVITY_AGENT GEMINI_CLI GEMINI_CLI_SYSTEM_SETTINGS_PATH GROK_HOOK_EVENT FM_FRESH_SESSION_NOTE; do
     printf -v command '%s -u %q' "$command" "$name"
   done
+  if [ -n "$PRIMARY_FRESH_NOTE" ]; then
+    printf -v command '%s %q' "$command" "FM_FRESH_SESSION_NOTE=$PRIMARY_FRESH_NOTE"
+    prompt="$prompt Read the prepared brief handoff at the path reported in the digest."
+  fi
   printf -v command '%s %q %q %q' "$command" "FM_HOME=$FM_HOME" 'CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false' 'CLAUDE_CODE_SEND_FEEDBACK=0'
   if fm_session_owner_enabled; then
     printf -v command '%s %q --' "$command" "$FM_HOME/bin/fm-session-launch.sh"
@@ -411,16 +527,25 @@ primary_start() {
   launch_pane=$PRIMARY_PANE
   out=$(primary_cli pane get "$launch_pane") || primary_die "launch pane became unreadable"
   [ "$(printf '%s' "$out" | jq -r '.result.pane.terminal_id')" = "$terminal" ] \
-    && primary_pane_home_matches "$(printf '%s' "$out" | jq -c '.result.pane')" "$FM_HOME" \
+    && fm_primary_pane_home_matches "$(printf '%s' "$out" | jq -c '.result.pane')" "$FM_HOME" \
     && [ "$(fm_backend_herdr_pane_idle_shell_pid "$PRIMARY_SESSION" "$launch_pane")" = "$shell_pid" ] \
     || primary_die "launch pane identity changed; no command was submitted"
   primary_read_lock
   [ "$PRIMARY_LOCK" != live ] || primary_die "another primary took the lock; no command was submitted"
+  if [ -n "$PRIMARY_FRESH_NOTE" ]; then
+    if ! { fm_fresh_session_enabled "$FM_HOME" && fm_fresh_session_read "$STATE" \
+      && fm_fresh_session_pending "$PRIMARY_OWNER" "$PRIMARY_OWNER_START" && [ "$PRIMARY_FRESH_NOTE" = "$FM_FRESH_NOTE" ] \
+      && fm_fresh_note_available; }; then
+      primary_die "brief handoff changed during launch preparation; no command was submitted"
+    fi
+  elif fm_fresh_session_enabled "$FM_HOME"; then
+    primary_die "fresh-session-per-brief was enabled during launch preparation; no command was submitted. $(fm_fresh_session_preparation_hint)"
+  fi
   primary_cli pane run "$PRIMARY_PANE" "$command" >/dev/null || primary_die "launch outcome is unknown; receipt retained, no retry"
-  primary_record detecting "$terminal"
+  primary_record detecting "$terminal" "$PRIMARY_FRESH_NOTE" "$PRIMARY_FRESH_HERDR"
   deadline=$(( $(date +%s) + 30 ))
   while :; do
-    primary_discover
+    primary_discover "${PRIMARY_FRESH_NOTE:+$launch_pane}"
     if [ -n "$PRIMARY_PANE" ]; then
       [ "$PRIMARY_PANE" = "$launch_pane" ] || primary_die "another primary appeared; submitted launch remains uncertain"
       primary_finish_pending_name

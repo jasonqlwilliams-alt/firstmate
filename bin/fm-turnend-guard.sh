@@ -158,7 +158,19 @@ fm_primary_scope_matches "$FM_ROOT" "$STATE" || exit 0
 # shellcheck source=bin/fm-wake-lib.sh
 . "$SCRIPT_DIR/fm-wake-lib.sh"
 SESSION_OWNER_GENERATION=
-if fm_session_owner_mode_active "$STATE"; then
+STOP_OWNER_PID=''
+STOP_OWNER_START=''
+if [ "$CLAUDE_MODE" -eq 1 ] && { fm_fresh_session_enabled "$FM_HOME" \
+  || fm_fresh_launch_receipt_matches_note "$STATE/.primary-start" "${FM_FRESH_SESSION_NOTE:-}"; }; then
+  # shellcheck source=bin/fm-session-lock-lib.sh
+  . "$SCRIPT_DIR/fm-session-lock-lib.sh"
+  fm_fresh_session_owned_by_self "$STATE" || exit 0
+  STOP_OWNER_PID=$FM_SESSION_LOCK_PID
+  SESSION_OWNER_GENERATION=$FM_SESSION_LOCK_GENERATION
+  if [ -z "$SESSION_OWNER_GENERATION" ]; then
+    STOP_OWNER_START=$FM_SESSION_LOCK_START
+  fi
+elif fm_session_owner_mode_active "$STATE"; then
   # shellcheck source=bin/fm-session-lock-lib.sh
   . "$SCRIPT_DIR/fm-session-lock-lib.sh"
   fm_session_hook_owns_lock "$STATE" || exit 0
@@ -166,13 +178,7 @@ if fm_session_owner_mode_active "$STATE"; then
 fi
 
 guard_session_current() {
-  fm_autoarm_session_current "$STATE" "$SESSION_OWNER_GENERATION"
-}
-
-read_current_autoarm() {
-  fm_autoarm_ledger_read "$STATE" \
-    && [ "$FM_AUTOARM_SESSION_GENERATION" = "$SESSION_OWNER_GENERATION" ] \
-    && guard_session_current
+  fm_autoarm_session_current "$STATE" "$SESSION_OWNER_GENERATION" "$STOP_OWNER_PID" "$STOP_OWNER_START"
 }
 
 failure_notice_current() {
@@ -206,7 +212,7 @@ fi
 # by every proof of supervision below.
 allow_supervised_stop() {
   [ "$CLAUDE_MODE" -eq 1 ] || exit 0
-  fm_failure_episode_reset "$STATE" acquire "$SESSION_OWNER_GENERATION" && exit 0
+  fm_failure_episode_reset "$STATE" acquire "$SESSION_OWNER_GENERATION" "$STOP_OWNER_PID" "$STOP_OWNER_START" && exit 0
   guard_session_current || exit 0
   exit 2
 }
@@ -279,12 +285,27 @@ fi
 #     so the guard re-blocked without limit and the attended fail-open below
 #     never became reachable.
 BUDGET_CHARGED_EPOCH=
+read_current_autoarm() {
+  local rc=0
+  fm_autoarm_ledger_read "$STATE" || rc=$?
+  guard_session_current || return 1
+  fm_autoarm_stop_owner_matches "$STATE" || return 2
+  return "$rc"
+}
+
 budget_account_current_epoch() {  # [observe|block]
-  local mode=${1:-observe} current_epoch outcome old_session old_count old_epoch tmp initialized charged
+  local mode=${1:-observe} current_epoch outcome old_session old_count old_epoch tmp initialized charged ledger_rc=0
   fm_lock_try_acquire "$BUDGET_LOCK" || return 1
-  current_epoch='' outcome=''
-  if read_current_autoarm; then
-    current_epoch=$FM_AUTOARM_GEN outcome=$FM_AUTOARM_OUTCOME
+  current_epoch=''
+  outcome=''
+  read_current_autoarm || ledger_rc=$?
+  if [ "$ledger_rc" -eq 2 ] && [ -n "$FM_AUTOARM_SESSION_START" ]; then
+    fm_lock_release "$BUDGET_LOCK"
+    return 1
+  fi
+  if [ "$ledger_rc" -eq 0 ]; then
+    current_epoch=$FM_AUTOARM_GEN
+    outcome=$FM_AUTOARM_OUTCOME
   fi
   initialized=0
   charged=0
@@ -359,7 +380,8 @@ autoarm_owns_recovery() {
   # proof so an upgrade mid-session cannot double-arm.
   pid=$(cat "$OWNER_LOCK/pid" 2>/dev/null || true)
   role=$(fm_lock_role "$OWNER_LOCK" 2>/dev/null || true)
-  if [ -z "$SESSION_OWNER_GENERATION" ] && fm_pid_alive "$pid" && [ "$role" = autoarm ] \
+  if [ -z "$SESSION_OWNER_GENERATION$STOP_OWNER_PID$FM_AUTOARM_SESSION_START" ] \
+    && fm_pid_alive "$pid" && [ "$role" = autoarm ] \
     && ! fm_autoarm_claim_abandoned "$STATE" "$GRACE"; then
     ! failure_notice_current || budget_account_current_epoch || true
     return 0
@@ -401,6 +423,7 @@ terminal_fail_open() {
   # aside for, exactly like the legacy live-owner case below.
   fm_autoarm_claim_open "$STATE" "$GRACE" && return 2
   if ! fm_lock_try_acquire "$OWNER_LOCK"; then
+    [ -z "$STOP_OWNER_PID$FM_AUTOARM_SESSION_START" ] || return 1
     pid=$(cat "$OWNER_LOCK/pid" 2>/dev/null || true)
     role=$(fm_lock_role "$OWNER_LOCK" 2>/dev/null || true)
     # Same legacy abandonment test as autoarm_owns_recovery: a claim whose
@@ -439,7 +462,7 @@ terminal_fail_open() {
     return 1
   fi
   if fm_watcher_healthy "$STATE" "$WATCH" "$GRACE" "$FM_HOME"; then
-    if ! fm_failure_episode_reset "$STATE" held "$SESSION_OWNER_GENERATION"; then
+    if ! fm_failure_episode_reset "$STATE" held "$SESSION_OWNER_GENERATION" "$STOP_OWNER_PID" "$STOP_OWNER_START"; then
       fm_lock_release "$BUDGET_LOCK"
       fm_lock_release "$OWNER_LOCK"
       return 1

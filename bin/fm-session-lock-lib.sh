@@ -152,6 +152,10 @@ fm_harness_pid_alive() {
   fm_harness_process_matches "$comm" "$args"
 }
 
+fm_claude_pid_alive() {
+  fm_harness_pid_alive "$1" && [ "$FM_HARNESS_IS_CLAUDE" -eq 1 ]
+}
+
 # Ownership requires the start-time check and a lock PID that names ANY
 # harness ancestor of the current process. Check the whole chain because the
 # lock owner sits at an unknown depth in a contiguous Claude run - it is the
@@ -183,6 +187,11 @@ EOF
 
 fm_session_lock_owner_alive() {  # <pid> <recorded-start>
   fm_session_lock_start_matches "$1" "$2" && fm_harness_pid_alive "$1"
+}
+
+fm_fresh_session_owned_by_self() {  # <state>
+  [ -f "$1/.lock" ] && [ ! -L "$1/.lock" ] && fm_session_lock_owned_by_self "$1" \
+    && [ -n "$FM_SESSION_LOCK_START" ] && fm_claude_pid_alive "$FM_SESSION_LOCK_PID"
 }
 
 fm_session_lock_write_start() {  # <lock-file> <pid> <start>

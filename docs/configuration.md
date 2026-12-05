@@ -565,6 +565,14 @@ Fleet-local operational facts and gotchas live locally in `data/learnings.md`; i
 The file is created lazily on first learning and follows the internal [`stow` skill's](../.agents/skills/stow/SKILL.md) aging-tier and cold-archive contract: inspect the current file first and curate it instead of appending forever.
 There is no shared learnings file by captain decision.
 
+## Fresh Claude session per brief (config/fresh-session-per-brief)
+
+To opt in to coordinated Claude primary handoffs through the Herdr launcher, create an empty regular file at `config/fresh-session-per-brief` in the primary home after checking the prerequisites in [primary recovery](primary-recovery.md#fresh-session-per-brief).
+The flag is off by default and is gitignored.
+Firstmate checks the flag in the home that owns the session lock even when `FM_CONFIG_OVERRIDE` points elsewhere.
+Firstmate ignores a symlink at the flag path.
+When `config/` is a symlink, Firstmate reads the flag only if `config/` resolves to a directory inside the owning home and warns otherwise.
+
 ## Startup memory budget (config/startup-memory-budget)
 
 `config/startup-memory-budget` is the primary-authoritative per-home allowance for the startup prompt-memory surface: `data/captain.md`, `data/captain-shared.md`, and `data/learnings.md` together.

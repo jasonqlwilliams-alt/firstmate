@@ -23,7 +23,8 @@
 # was bootstrap-then-lock):
 #
 #   1. lock          - acquire the per-home session lock FIRST, before any
-#                       mutating step runs.
+#                       mutating step runs. A verified fresh Claude launch
+#                       receives its private brief handoff path here.
 #   2. bootstrap      - home-local stale Herdr projection cleanup runs only
 #                       when this session actually holds the lock. Detect-only
 #                       diagnostics always run. Bootstrap's six MUTATING sweeps
@@ -699,6 +700,21 @@ if [ "$LOCK_RC" -ne 0 ]; then
     printf '●  otherwise mutate fleet state from this session.\n'
     printf '%s\n' "$BAR"
   }
+fi
+if [ "$READ_ONLY" -eq 0 ] && [ "$REEMIT" -eq 0 ] && [ -n "${FM_FRESH_SESSION_NOTE:-}" ] \
+  && fm_fresh_session_enabled "$FM_HOME"; then
+  # shellcheck source=bin/fm-fresh-session-lib.sh
+  . "$SCRIPT_DIR/fm-fresh-session-lib.sh"
+  if fm_fresh_session_read "$STATE" \
+    && [ "$FM_FRESH_SESSION_NOTE" = "$FM_FRESH_NOTE" ] && fm_fresh_session_owned_by_self "$STATE" \
+    && ! fm_fresh_session_pending "$FM_SESSION_LOCK_PID" "$FM_SESSION_LOCK_START"; then
+    subsection "BRIEF HANDOFF"
+    if fm_fresh_note_available; then
+      printf 'Read the handoff for %s at %s.\n' "$FM_FRESH_BRIEF" "$FM_FRESH_NOTE"
+    else
+      printf 'The handoff note for %s is unavailable at %s. Use the durable records below.\n' "$FM_FRESH_BRIEF" "$FM_FRESH_NOTE"
+    fi
+  fi
 fi
 STARTUP_OWNER_PID='' STARTUP_OWNER_START='' STARTUP_OWNER_GEN=''
 if [ "$READ_ONLY" -eq 0 ] && fm_session_lock_owned_by_self "$STATE" && [ -n "$FM_SESSION_LOCK_START" ]; then

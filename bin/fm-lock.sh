@@ -84,6 +84,20 @@ release_claim_lock() {
     CLAIM_LOCK_HELD=0
   fi
 }
+launch_receipt="$STATE/.primary-start"
+launch_note=${FM_FRESH_SESSION_NOTE:-}
+
+# Validate the prepared handoff under the acquisition mutex, for either lock format.
+verify_fresh_takeover() {
+  if fm_fresh_session_enabled "$FM_HOME"; then
+    # shellcheck source=bin/fm-fresh-session-lib.sh
+    . "$SCRIPT_DIR/fm-fresh-session-lib.sh"
+    fm_fresh_session_check_claim "$STATE" "$FM_SESSION_LOCK_PID" "$FM_SESSION_LOCK_START" "$1" "$2" || exit 1
+  elif fm_fresh_launch_receipt_matches_note "$launch_receipt" "$launch_note"; then
+    echo "error: fresh-session-per-brief is disabled; this fresh launch cannot take the session lock" >&2
+    exit 1
+  fi
+}
 trap release_claim_lock EXIT
 trap 'exit 1' HUP INT TERM
 
@@ -117,20 +131,22 @@ if fm_session_owner_mode_active "$STATE" || fm_session_owner_context_present; th
     fi
     launch_candidate_may_replace || exit 1
   fi
-  claim_launch_owner() (
+  claim_launch_owner() {
     fm_lock_acquire_wait "$CLAIM_LOCK"
     CLAIM_LOCK_HELD=1
     trap release_claim_lock EXIT
     trap 'exit 1' HUP INT TERM
     fm_session_owner_context || { echo 'error: session owner lifetime ended during lock acquisition' >&2; exit 1; }
+    FM_SESSION_LOCK_PID='' FM_SESSION_LOCK_START=''
     if [ -e "$LOCK" ] || [ -L "$LOCK" ]; then
       fm_session_lock_read "$LOCK" || { echo 'error: session owner record is unreadable' >&2; exit 1; }
       fm_session_owner_matches_context && exit 0
       launch_candidate_may_replace || exit 1
     fi
+    verify_fresh_takeover "$FM_SESSION_OWNER_PID" "$FM_SESSION_OWNER_START"
     fm_session_owner_publish "$LOCK" "$FM_LOCK_OWNER_DIR"
-  )
-  claim_launch_owner || exit 1
+  }
+  (claim_launch_owner) || exit 1
   fm_session_owner_context || exit 1
   if ! fm_session_lock_read "$LOCK" || ! fm_session_owner_matches_context; then
     echo 'error: cannot verify committed session owner generation' >&2
@@ -161,7 +177,9 @@ if [ -f "$LOCK" ] && [ ! -L "$LOCK" ] && fm_session_lock_read "$LOCK"; then
   require_legacy_mode || exit 1
   old=$FM_SESSION_LOCK_PID
   if [ "$old" = "$me" ]; then
-    if [ "$FM_SESSION_LOCK_START" = "$me_start" ]; then
+    if [ "$FM_SESSION_LOCK_START" = "$me_start" ] && { [ -n "$me_start" ] || {
+      ! fm_fresh_session_enabled "$FM_HOME" && ! fm_fresh_launch_receipt_matches_note "$launch_receipt" "$launch_note"
+    }; }; then
       echo "lock acquired: harness pid $me"
       exit 0
     fi
@@ -173,7 +191,8 @@ if [ -f "$LOCK" ] && [ ! -L "$LOCK" ] && fm_session_lock_read "$LOCK"; then
 fi
 
 if ! fm_lock_try_acquire "$CLAIM_LOCK"; then
-  if [ "$legacy_self" -eq 1 ]; then
+  if [ "$legacy_self" -eq 1 ] && ! fm_fresh_session_enabled "$FM_HOME" \
+    && ! fm_fresh_launch_receipt_matches_note "$launch_receipt" "$launch_note"; then
     require_legacy_mode || exit 1
     echo "lock acquired: harness pid $me"
     exit 0
@@ -190,6 +209,7 @@ CLAIM_LOCK_HELD=1
 require_legacy_mode || exit 1
 
 old=''
+FM_SESSION_LOCK_PID='' FM_SESSION_LOCK_START=''
 if [ -e "$LOCK" ] || [ -L "$LOCK" ]; then
   if [ ! -f "$LOCK" ] || [ -L "$LOCK" ]; then
     echo "error: session lock is not a regular file; operate read-only until resolved" >&2
@@ -205,6 +225,9 @@ if [ -e "$LOCK" ] || [ -L "$LOCK" ]; then
     echo "error: another live firstmate session holds the lock (pid $old); operate read-only until resolved" >&2
     exit 1
   fi
+fi
+if ! { [ "$old" = "$me" ] && [ -n "$me_start" ] && [ "$FM_SESSION_LOCK_START" = "$me_start" ]; }; then
+  verify_fresh_takeover "$me" "$me_start"
 fi
 if [ "$old" = "$me" ]; then
   if [ "$FM_SESSION_LOCK_START" != "$me_start" ]; then
