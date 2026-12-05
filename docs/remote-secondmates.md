@@ -236,7 +236,9 @@ If a reply was mirrored with its original unresolved document pointer before a b
 After fully retiring a remote mate, operators can manually delete its remaining per-line occurrence index at `state/remote-replies/<mate-id>.occurrences/` in the parent home pending an automatic cleanup fix.
 For previous-schema requests, the ambiguity check can skip a reply's own correlation token in a reference-style Markdown link label such as `[corr=<id>; audit complete][audit-report]`, allowing a token mentioned elsewhere in the reply to settle a different request.
 For previous-schema requests, the ambiguity check can also skip a reply's own token in escaped Markdown brackets such as `\[corr=<id>, report delivered\]`, allowing a mention of another request's token to settle that request.
+When a reply's header omits a correlation token, a bare `corr=<id>` at the start of its note can settle the request it names even if the reply's own different token appears later in the note.
 After an upgrade, a wrong-home sighting saved under the previous matching rules can survive a rescan, so a later escalation may point to a reply that no longer matches.
+If a skipped sync leaves a local or remote mate on a checkout without `--stdin` support, sync its home before relaunching because both routine and correlated reports in a newly generated charter require that option to reach the parent channel.
 Making every local status writer append each record in a single atomic write is tracked as follow-up work for the torn-write races.
 
 During a live Firstmate update, a watcher still running the previous code can settle requests by substring until it restarts, affecting recovery and escalation independently of the secondmate restart's save verdict, which uses the new matcher.
