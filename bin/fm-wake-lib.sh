@@ -1807,6 +1807,10 @@ fm_treehouse_slot_foreign_records() {  # <worktree> <exclude-meta>
   [ "$found" = 1 ]
 }
 
+# The first Treehouse release with the state-only `treehouse lease` repair
+# command that the refusal below prints.
+FM_TREEHOUSE_LEASE_REPAIR_MIN_VERSION=3.0.0
+
 # Refuse allocation before Treehouse can reset a recorded slot whose durable
 # lease is missing. Callers hold the project's allocation/return lock. Inspect
 # every reachable local home, including held and exited tasks: metadata, rather
@@ -1845,7 +1849,8 @@ fm_treehouse_require_recorded_leases() {  # <project> <record-state>
           | length == 1 and .[0].leased == true
         ' "$state" >/dev/null 2>&1; then
           echo "REFUSED: Treehouse pool slot $slot is still recorded by task $(basename "$meta" .meta) ($field) but lacks a durable lease; refusing allocation before Treehouse can reset that copy" >&2
-          echo "Repair its lease with the state-only treehouse lease command, or retire a stale record with fm-teardown.sh <id> --retire-stale-record; no allocation was sent" >&2
+          echo "Repair its lease from the project with the state-only command: treehouse lease $slot_name --lease-holder $(basename "$meta" .meta)" >&2
+          echo "That command needs Treehouse $FM_TREEHOUSE_LEASE_REPAIR_MIN_VERSION or newer; upgrade an older Treehouse first. Or retire a stale record with fm-teardown.sh <id> --retire-stale-record; no allocation was sent" >&2
           return 1
         fi
       done
