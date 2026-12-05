@@ -147,7 +147,7 @@ An unbound watcher start holds the claim until startup recovery and the first be
 On restart the claim also covers the bounded wait for the predecessor's shutdown.
 If the predecessor or an initializing watcher exceeds its shutdown window, the arm refuses the restart or stop and reports its PID and process state for manual shutdown.
 The acquisition claim stays held until the watcher has exited or its process identity has changed.
-If a restart keeps the acquisition claim held and asks you to stop an unrelated process that reused a pre-enablement watcher's PID, stop the session and clear the stale watcher record manually.
+If an unrelated process reuses the PID in a pre-enablement watcher record that lacks a start token, restart can keep the acquisition claim held and report that PID as an unproven watcher shutdown.
 After a rejected watcher handoff, the ordinary replacement watcher starts only after pending prompt delivery settles, so a stalled prompt can leave supervision down until the next session event.
 Git commands in a claimed network sweep run their automatic maintenance in the foreground.
 A continuing network sweep reaps its process session after a clone-refresh timeout, an inner network timeout, or the outer sweep deadline before it releases its claim.
