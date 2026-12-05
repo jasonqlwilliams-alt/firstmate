@@ -42,6 +42,12 @@ cat > "$fakebin/gh-axi" <<'SH'
 if [ -n "${FAKE_GH_PROFILE_LOG:-}" ]; then
   printf 'gh-axi %s\n' "$1" >> "$FAKE_GH_PROFILE_LOG"
 fi
+if [ "${1:-}" = --version ]; then
+  version=0.1.30
+  [ "${FAKE_GH_MODERN:-}" != 1 ] || version=0.1.53
+  printf '%s\n' "${FAKE_GH_VERSION:-$version}"
+  exit 0
+fi
 if [ "${1:-}" = api ]; then
   if [ "${2:-}" = --help ]; then
     printf 'usage: gh-axi api [<method>] <path>\n'
@@ -105,6 +111,7 @@ if [ "${1:-}" = api ]; then
       esac
     done
     printf 'wrapper API: %s\n' "$*"
+    printf 'wrapper GH_REPO=%s\n' "${GH_REPO-<unset>}"
     case " $* " in *' --input - '*|*' --input=- '*) cat ;; esac
     exit 0
   fi
@@ -652,22 +659,39 @@ if [ "${1:-}:${2:-}:${3:-}" = config:list:--host ]; then
   exit 0
 fi
 if [ -n "${FAKE_GH_FILTER_LOG:-}" ] && [ "${1:-}" = api ]; then
-  [ "${3:-}:${4:-}:${5:-}" = --method:GET:--jq ] || exit 2
-  printf 'GET %s\n' "$2" >> "$FAKE_GH_FILTER_LOG"
-  if [ "${7:-}" = --repo ]; then
+  shift
+  path='' method='' filter='' input='' selector=''
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --method) method=$2; shift ;;
+      --jq) filter=$2; shift ;;
+      --input) input=$2; shift ;;
+      --repo) selector=$2; shift ;;
+      /*) path=$1 ;;
+      *) exit 2 ;;
+    esac
+    shift
+  done
+  [ "$method" = GET ] && [ -n "$filter" ] || exit 2
+  printf '%s %s\n' "$method" "$path" >> "$FAKE_GH_FILTER_LOG"
+  if [ -n "$selector" ]; then
     printf 'unknown flag: --repo\n' >&2
     exit 1
   fi
-  if [ "${7:-}" = --input ]; then
-    [ "${8:-}" = - ] && [ "$(cat)" = 'filtered read input' ] || exit 2
+  if [ -n "${FAKE_GH_FILTER_INPUT:-}" ]; then
+    [ "$input" = - ] && cmp -s "$FAKE_GH_FILTER_INPUT" - || exit 2
+  elif [ -n "$input" ]; then
+    [ "$input" = - ] && [ "$(cat)" = 'filtered read input' ] || exit 2
   fi
-  case "$2:${GH_REPO:-}" in
+  case "$path:${GH_REPO:-}" in
     '/repos/{owner}/{repo}/issues:captain/widgets')
       printf '%s\n' '[{"title":"not selected","body":"captain issue body"}]' ;;
     '/repos/upstream/widgets/issues:')
       printf '%s\n' '[{"title":"not selected","body":"upstream issue body"}]' ;;
+    '/repos/upstream/widgets/issues/7/comments:captain/widgets')
+      printf '%s\n' '[{"id":42,"body":"legacy comment body","author":"fixture"}]' ;;
     *) exit 2 ;;
-  esac | jq -r "$6"
+  esac | jq -r "$filter"
   exit $?
 fi
 if [ "$*" = 'repo set-default --view' ]; then
@@ -1018,12 +1042,16 @@ SH
   assert_contains "$out" 'wrapper API: api PATCH /user --full' "the guard changed the wrapper account write"
   [ ! -e "$GH_ACCOUNT_LOG" ] || fail "a wrapper read or account-scoped write reached write authorization"
 
-  out=$(printf '{"body":"safe stdin"}\n' | PATH="$fixture_path" GH_HOST=github.com "$GH_AXI_SHIM" api \
-    /repos/upstream/widgets/issues/7/comments --input - --jq '.[].body' 2>&1); rc=$?
+  local legacy_input="$home/legacy-input.json"
+  printf '{"body":"safe stdin"}\n' > "$legacy_input"
+  : > "$filter_log"
+  out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_FILTER_LOG="$filter_log" FAKE_GH_FILTER_INPUT="$legacy_input" \
+    "$GH_AXI_SHIM" api /repos/upstream/widgets/issues/7/comments --input - --jq '.[].body' \
+    < "$legacy_input" 2>&1); rc=$?
   expect_code 0 "$rc" "the legacy fallback should preserve a methodless filtered read: $out"
-  expected=$(printf 'arg=--method\narg=GET')
-  assert_contains "$out" "$expected" "native gh did not receive an explicit GET for legacy stdin"
-  assert_contains "$out" '{"body":"safe stdin"}' "the fallback lost the piped input"
+  [ "$out" = 'legacy comment body' ] || fail "the legacy delegate did not project only the comment body: $out"
+  [ "$(cat "$filter_log")" = 'GET /repos/upstream/widgets/issues/7/comments' ] \
+    || fail "native gh did not receive an explicit GET for legacy stdin"
   [ ! -e "$GH_ACCOUNT_LOG" ] || fail "a methodless piped read reached write authorization"
   out=$(printf 'read input\n' | PATH="$fixture_path" "$GH_AXI_SHIM" api GET \
     /repos/upstream/widgets --input - 2>&1); rc=$?
@@ -1038,17 +1066,32 @@ SH
   assert_contains "$out" 'repository=github.com/captain/widgets account=captain' "the structured login did not reach policy authorization"
   assert_contains "$out" '[axi-debug] gh api /user --jq' "the fixture did not emit diagnostics separately"
   assert_contains "$out" 'wrapper API: api -X PATCH /repos/captain/widgets/pulls/7' "the write lost its wrapper output"
+  out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_MODERN=1 FAKE_GH_VERSION=0.1.41 \
+    "$GH_AXI_SHIM" api -X=PATCH /repos/captain/widgets/pulls/7 --field 'title={owner}/{repo}' 2>&1); rc=$?
+  expect_code 0 "$rc" "the first release with repository forwarding should authorize the wrapper write: $out"
+  assert_contains "$out" 'wrapper API: api -X=PATCH /repos/captain/widgets/pulls/7 --field title=captain/widgets' \
+    "a supported wrapper lost its output or verified repository context"
+  assert_contains "$out" 'wrapper GH_REPO=captain/widgets' "the supported wrapper lost the caller's repository context"
+  out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_VERSION=0.1.40 \
+    "$GH_AXI_SHIM" api -X=PATCH /repos/captain/widgets/pulls/7 --field 'title={owner}/{repo}' 2>&1); rc=$?
+  expect_code 0 "$rc" "the last release without repository forwarding should use native gh: $out"
+  assert_contains "$out" 'arg=title=captain/widgets' "the legacy fallback lost repository context"
   out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_MODERN=1 FAKE_GH_USER_RESPONSE='{"id":42}' \
     FAKE_GH_ACCOUNT_DIAGNOSTIC='login: captain' env -u GH_REPO \
     "$GH_AXI_SHIM" api -X=PATCH /repos/captain/widgets/pulls/7 --raw-field title=safe 2>&1); rc=$?
   expect_code 1 "$rc" "a diagnostic must not stand in for a missing login: $out"
   assert_contains "$out" 'returned no authenticated GitHub account' "the guard did not reject a missing login"
   assert_not_contains "$out" 'wrapper API:' "the missing login reached the write delegate"
-  out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_MODERN=1 env -u GH_REPO \
+  out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_MODERN=1 \
     "$GH_AXI_SHIM" api -X PATCH -X=PATCH /repos/captain/widgets/pulls/7 2>&1); rc=$?
   expect_code 1 "$rc" "duplicate wrapper method flags should retain wrapper validation: $out"
   assert_contains "$out" '-X may only be given once' "duplicate flags bypassed wrapper validation"
   rm -f "$GH_ACCOUNT_LOG"
+  out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_VERSION=unknown \
+    "$GH_AXI_SHIM" api -X=PATCH /repos/captain/widgets/pulls/7 2>&1); rc=$?
+  expect_code 1 "$rc" "an unverified repository-forwarding contract should refuse the write: $out"
+  assert_contains "$out" 'could not verify how the wrapper passes GH_REPO' "an unknown wrapper reached write delegation"
+  [ ! -e "$GH_ACCOUNT_LOG" ] || fail "an unverified wrapper version reached write authorization"
 
   local account_transport="$home/account-transport"
   local -a transport_args
@@ -1278,6 +1321,24 @@ SH
       assert_contains "$out" 'correlation token' "JSON Unicode escapes bypassed the correlation check"
       assert_contains "$out" 'routing marker' "JSON Unicode escapes bypassed the routing check"
       assert_not_contains "$out" 'delegated to' "encoded private text reached the delegate"
+    done
+  done
+
+  local pr_input leaked_text
+  for pr_input in \
+    '{"title":"Safe title","head":"topic/corr=private","base":"main"}' \
+    '{"title":"Private \u0063orr=title","head":"topic","base":"main"}'; do
+    printf '%s\n' "$pr_input" > "$json_file"
+    for shim in "$GH_SHIM" "$GH_AXI_SHIM"; do
+      for source in "$json_file" -; do
+        out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_MODERN=1 "$shim" api -X POST \
+          /repos/captain/widgets/pulls --input "$source" < "$json_file" 2>&1); rc=$?
+        expect_code 1 "$rc" "private text in a captured PR payload should be refused: $out"
+        assert_contains "$out" 'correlation token' "raw or decoded inspection missed private PR text"
+        for leaked_text in 'delegated to' 'wrapper API:'; do
+          assert_not_contains "$out" "$leaked_text" "private PR text reached a delegate"
+        done
+      done
     done
   done
 

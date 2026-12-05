@@ -651,7 +651,7 @@ fm_github_guard_capture_api_body() {
 }
 
 fm_github_guard_check_api_body() {  # <repo> <route>; after capture
-  local repo=$1 route=$2 flag field body input=$FM_GITHUB_API_INPUT decoded merge=0
+  local repo=$1 route=$2 flag field body input=$FM_GITHUB_API_INPUT decoded merge=0 pr_title=0
   [[ ! "$route" =~ ^repos/[^/]+/[^/]+/pulls/[0-9]+/merge(-async)?/?$ ]] || merge=1
   set -- ${FM_GITHUB_API_FIELDS[@]+"${FM_GITHUB_API_FIELDS[@]}"}
   while [ "$#" -gt 0 ]; do
@@ -673,8 +673,14 @@ fm_github_guard_check_api_body() {  # <repo> <route>; after capture
     fi
   done
   [ "$input" != - ] || input=$FM_SAVED_STDIN_FILE
-  if [ -n "$input" ] && decoded=$(jq -r --arg merge "$merge" '
+  [ -n "$input" ] || return 0
+  "$FM_DELIVERY_GUARD_ROOT/bin/fm-delivery-guard.sh" check-pr-body "$repo" "$input" || return $?
+  if [[ "$route" =~ ^repos/[^/]+/[^/]+/pulls(/[0-9]+)?/?$ ]]; then
+    pr_title=1
+  fi
+  if decoded=$(jq -r --arg merge "$merge" --arg pr_title "$pr_title" '
     objects | (.body, (.comments[]? | objects | .body),
+      (if $pr_title == "1" then .title else empty end),
       (if $merge == "1" then .commit_title, .commit_message else empty end)) | strings
   ' < "$input" 2>/dev/null); then
     printf '%s' "$decoded" | "$FM_DELIVERY_GUARD_ROOT/bin/fm-delivery-guard.sh" check-pr-body "$repo" - || return $?
@@ -683,7 +689,7 @@ fm_github_guard_check_api_body() {  # <repo> <route>; after capture
 
 fm_github_guard_check() {  # <argv...>
   local repo target path endpoint selector host context_host original_repo placeholder_repo='' native_api=0 require_default=0
-  local literal_repository=0 placeholder_branch=''
+  local literal_repository=0 placeholder_branch='' wrapper_version
   FM_GITHUB_DELEGATE_ARGS=("$@")
   FM_GITHUB_DELEGATE_GH=0
   FM_SAVED_STDIN_FILE=''
@@ -767,10 +773,17 @@ fm_github_guard_check() {  # <argv...>
     if [ "$FM_GITHUB_API_WRITE" = 1 ]; then
       fm_github_guard_check_profile || return $?
     fi
-    if [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ] &&
-      { [ "$FM_GITHUB_API_LEGACY_PIPE" = 1 ] ||
-        { [ "$FM_GITHUB_API_WRITE" = 1 ] && [ -n "${GH_REPO:-}" ]; }; }; then
+    if [ "$FM_GITHUB_API_LEGACY_PIPE" = 1 ]; then
       native_api=1
+    elif [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ] && [ "$FM_GITHUB_API_WRITE" = 1 ] && [ -n "${GH_REPO:-}" ]; then
+      if ! wrapper_version=$(unset GH_REPO; "$FM_REAL_GH_AXI" --version </dev/null 2>/dev/null) ||
+        [[ ! "$wrapper_version" =~ ^0\.1\.(0|[1-9][0-9]{0,2})$ ]]; then
+        printf 'REFUSED: %s could not verify how the wrapper passes GH_REPO to GitHub API writes.\n' "$FM_GITHUB_GUARD_TOOL" >&2
+        return 1
+      fi
+      if [ "${BASH_REMATCH[1]}" -lt 41 ]; then
+        native_api=1
+      fi
     fi
     if [ "$FM_GITHUB_API_WRITE" = 1 ]; then
       endpoint=$FM_GITHUB_API_PATH
