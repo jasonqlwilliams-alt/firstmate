@@ -231,9 +231,12 @@ For example, an unrelated append can supply the missing newline on an otherwise 
 A colonless blocker torn inside a later metadata tag can be skipped even if it already contains a complete save tag, either at the top level or inside an unclosed group.
 A clear negative reply after a save receipt stops a local or remote restart with a message that the answer did not confirm the save.
 The first mirror recapture after losing a cursor across an upgrade can append older unindexed events after newer indexed ones, reopening a decision the newer events closed.
+Even with the cursor intact, retrying a mirror batch that stalled before an upgrade can append an already-mirrored uncorrelated decision again and reopen it once.
 If a reply was mirrored with its original unresolved document pointer before a batch stalled, a retry can leave that pointer in the status log even after the document transfers successfully.
 After fully retiring a remote mate, operators can manually delete its remaining per-line occurrence index at `state/remote-replies/<mate-id>.occurrences/` in the parent home pending an automatic cleanup fix.
 For previous-schema requests, the ambiguity check can skip a reply's own correlation token in a reference-style Markdown link label such as `[corr=<id>; audit complete][audit-report]`, allowing a token mentioned elsewhere in the reply to settle a different request.
+For previous-schema requests, the ambiguity check can also skip a reply's own token in escaped Markdown brackets such as `\[corr=<id>, report delivered\]`, allowing a mention of another request's token to settle that request.
+After an upgrade, a wrong-home sighting saved under the previous matching rules can survive a rescan, so a later escalation may point to a reply that no longer matches.
 Making every local status writer append each record in a single atomic write is tracked as follow-up work for the torn-write races.
 
 During a live Firstmate update, a watcher still running the previous code can settle requests by substring until it restarts, affecting recovery and escalation independently of the secondmate restart's save verdict, which uses the new matcher.
