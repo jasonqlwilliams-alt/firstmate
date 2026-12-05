@@ -10,14 +10,16 @@ use FindBin qw($Bin);
 use JSON::PP ();
 use POSIX qw(strftime);
 
-my ($mode, $state, $now, $root, $backend, $backlog_bound, $registry, @owner) = @ARGV;
+my ($mode, $state, $now, @owner) = @ARGV;
+my ($root, $backend, $backlog_bound);
+($root, $backend, $backlog_bound) = splice(@owner, 0, 3) if $mode eq 'scan';
 my ($home, $data) = @ENV{qw(FM_HOME FM_DATA_OVERRIDE)};
 my $log = "$state/turn-gap.log";
 my $ledger = "$state/.unfiled-work-seen";
-my $default_archive = "$data/done-archive.md";
+my $default_archive = $mode eq 'scan' ? "$data/done-archive.md" : undef;
 my $grace = 30 * 60;
 my $json = JSON::PP->new->ascii->canonical->allow_nonref;
-my $task_id = qr/[A-Za-z0-9][A-Za-z0-9._-]*/;
+my $task_id = qr/[A-Za-z0-9_-][A-Za-z0-9._-]*/;
 my %system_entry = map { $_ => 1 } qw(
   backlog.md done-archive.md note-archive.md captain.md captain-shared.md
   learnings.md memory-archive.md charter.md projects.md secondmates.md system-state.md
@@ -141,7 +143,7 @@ sub markdown_rows {
 
 sub eligible_entries {
     my ($archive) = @_;
-    my %secondmate = map { $_ => 1 } split /\n/, $registry;
+    my %secondmate = map { chomp; $_ => 1 } <STDIN>;
     opendir(my $dir, $data) or die "Cannot scan data directory\n";
     my @entries;
     for my $name (sort readdir($dir)) {
@@ -322,6 +324,8 @@ if ($mode eq '--publish') {
         my $claim_pid = read_text("$state/.lock.acquire/pid", 0);
         die "Publication mutex is not held\n" unless $claim_pid eq "$$\n";
         my $payload = do { local $/; <STDIN> };
+        die "Stop caller no longer owns publication\n" unless @owner == 4
+            && system('bash', "$Bin/fm-unfiled-work-check.sh", '--verify-publication', $state, @owner) == 0;
         publish($json->decode(utf8_text($payload)));
     };
     exec 'bash', "$Bin/fm-unfiled-work-check.sh", '--release-publication', $state;
