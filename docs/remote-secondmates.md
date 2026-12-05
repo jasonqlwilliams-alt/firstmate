@@ -208,14 +208,13 @@ When the header has no correlation key, a bare `corr=<id>` or bracketed `[corr=<
 A leading note decision key is consumed before that check only when the header has no decision key.
 For requests already tracked under the previous schema, a reply without either structured key may use one distinct correlation token outside nested status metadata.
 That legacy check includes ordinary bracketed prose such as Markdown link labels.
-In the previous-schema compatibility path, a Markdown link label that starts with `corr=` and continues beyond the ID is treated as metadata, so its ID is omitted from the ambiguity check.
 In that same compatibility path, an unterminated assignment-like bracket hides every later correlation token from the ambiguity check.
 Parent bookkeeping is excluded from reply matching, and an exact operator close can still settle the request named by its decision key.
 Structured key positions use the status grammar's whitespace rules for the active locale.
 Structured reply keys require a colon separating the header and note.
 Competing header keys or ambiguous legacy tokens leave requests pending for recovery and escalation.
 A negative or unclear reply whose header includes the restart's save key alongside a different key makes the save verdict inconclusive and stops the restart.
-During a live Firstmate update, a watcher still running the previous code can settle requests by substring until it restarts, affecting recovery and escalation independently of the secondmate restart's save verdict, which uses the new matcher.
+Before sending restart save requests during a live update, Firstmate waits for any older parent watcher to retire so it cannot settle those requests by substring.
 Because a remote reply reaches the primary only through this asynchronous mirror, the primary treats a missing correlated report as a missed report only once the mirror has been read through the end of the remote log after that turn ended.
 A remote mate that did answer is therefore never asked to repost while its answer is still in flight, and a genuinely missing answer still gets exactly one repost once the mirror is known to be current.
 The [process-to-event operating contract](configuration.md#process-to-event-sources-stateprocevent) owns automatic application and fallback wake ordering.

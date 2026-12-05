@@ -83,7 +83,8 @@
 #
 # Output: one restarted:, nudged:, unreached:, or stopped: line per mate,
 # followed by a summary: line. The stopped: outcome reports a negative or
-# unclear save outcome, or that the save evidence could not be read.
+# unclear save outcome, unreadable save evidence, or an unverified watcher
+# cutover before the request was sent.
 #
 # Exit status: 0 every named mate restarted; 3 at least one was nudged, left
 # unreached, or stopped and every mate was still accounted for; 1 the input
@@ -340,6 +341,7 @@ harvest_restarts() {
 # Every request goes out before any restart, so the fleet persists concurrently
 # and one busy mate delays only itself.
 
+reply_schema_ready=
 i=0
 while [ "$i" -lt "${#IDS[@]}" ]; do
   id=${IDS[$i]}
@@ -388,6 +390,21 @@ while [ "$i" -lt "${#IDS[@]}" ]; do
     fi
   fi
 
+  if [ -z "$reply_schema_ready" ]; then
+    if FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
+      "$SCRIPT_DIR/fm-watch-arm.sh" --ensure-reply-schema "$FM_PENDING_REPLY_SCHEMA"; then
+      reply_schema_ready=1
+    else
+      reply_schema_ready=0
+    fi
+  fi
+  if [ "$reply_schema_ready" -eq 0 ]; then
+    stopped_count=$((stopped_count + 1))
+    printf 'stopped: %s: could not confirm that the parent watcher uses the current reply rules\n' "$id"
+    PLAN[i]="done"
+    i=$((i + 1))
+    continue
+  fi
   if ! corr=$(fm_pending_reply_create "$FM_HOME" "$STATE" "$id" \
     "$persist_request"); then
     REASON[i]="its answer about the open work cannot be tracked, so a clean reload could not be proven"

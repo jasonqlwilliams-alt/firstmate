@@ -1872,6 +1872,11 @@ test_late_legacy_records_reconcile_and_escalate() {
   if FM_PENDING_REPLY_DIR_OVERRIDE="$staging" fm_pending_reply_try_resolve "$state" "$replied"; then
     fail "a correlation in a Markdown link label must make the legacy reply ambiguous"
   fi
+  printf 'done: [corr=%s; audit complete](data/reply/report.md). Save request corr=%s is still writing\n' \
+    "$escalated" "$replied" >> "$state/mate.status"
+  if FM_PENDING_REPLY_DIR_OVERRIDE="$staging" fm_pending_reply_try_resolve "$state" "$replied"; then
+    fail "a Markdown link label opening with a correlation must make the legacy reply ambiguous"
+  fi
   printf 'done: audit complete (corr=%s) [source=retry[corr=%s]]\n' \
     "$replied" "$escalated" >> "$state/mate.status"
   FM_PENDING_REPLY_DIR_OVERRIDE="$staging" \

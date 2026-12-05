@@ -320,7 +320,7 @@ _fm_pending_reply_line_is_bookkeeping() {  # <line>
 # Print the line's own id as written, or nothing.
 fm_pending_reply_line_own_corr() {  # <line> <request-schema>
   local line=$1 schema=$2 header header_corrs rest part note token own='' complete_header=1
-  local legacy_text=''
+  local legacy_text='' after_brackets
   local tag_re="^\[($FM_PENDING_REPLY_CORR_RE)\]"
   local note_re="^(\[($FM_PENDING_REPLY_CORR_RE)\]|($FM_PENDING_REPLY_CORR_RE))([[:space:]]|:|$)"
   local metadata_re='^\[[[:alpha:]_][[:alnum:]_.-]*='
@@ -354,8 +354,12 @@ fm_pending_reply_line_own_corr() {  # <line> <request-schema>
     legacy_text+=$part
     rest=${rest#"$part"}
     if [[ "$rest" =~ $metadata_re ]] && ! [[ "$rest" =~ $tag_re ]]; then
-      legacy_text+=' '
-      _fm_pending_reply_skip_brackets "$rest" rest || break
+      _fm_pending_reply_skip_brackets "$rest" after_brackets || { rest=''; break; }
+      case "$after_brackets" in
+        \(*\)*) legacy_text+=${rest%"$after_brackets"} ;; # Inline Markdown link label.
+        *) legacy_text+=' ' ;;
+      esac
+      rest=$after_brackets
     else
       legacy_text+='['
       rest=${rest:1}

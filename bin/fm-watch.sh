@@ -2110,6 +2110,10 @@ trap watcher_interrupted HUP INT TERM
 WATCHER_PID=${BASHPID:-$$}
 printf '%s\n' "$FM_HOME" > "$WATCH_LOCK/fm-home" || true
 printf '%s\n' "$WATCH_PATH" > "$WATCH_LOCK/watcher-path" || true
+printf '%s\n' "$FM_PENDING_REPLY_SCHEMA" > "$WATCH_LOCK/pending-reply-schema" || {
+  echo "watcher: FAILED - could not publish its pending-reply schema" >&2
+  exit 1
+}
 # shellcheck disable=SC2034 # Consumed by wake() in the separately linted transition owner.
 FM_WATCH_DELIVERY_PID=$WATCHER_PID
 FM_WATCH_DELIVERY_IDENTITY=$(fm_pid_identity "$WATCHER_PID" 2>/dev/null || true)

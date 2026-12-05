@@ -59,6 +59,8 @@
 # watcher. NEVER `pkill -f
 # bin/fm-watch.sh`: that pattern matches every firstmate home's watcher
 # (secondmate homes run the same script) and would kill siblings.
+# --ensure-reply-schema SCHEMA: retire a verified older watcher before issuing
+# restart save requests. The normal harness owner remains responsible for re-arm.
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -235,6 +237,31 @@ clear_stale_recorded_watcher_lock() {
   fm_recovery_transition "$STATE/.watcher-down" clear-stale-lock "$WATCH_LOCK" downtime
 }
 
+ensure_reply_schema() {  # <required-schema>
+  local schema=$1 pid path retired_pid='' deadline=$((SECONDS + 20))
+  while [ "$SECONDS" -lt "$deadline" ]; do
+    [ -e "$WATCH_LOCK" ] || [ -L "$WATCH_LOCK" ] || return 0
+    pid=$(cat "$WATCH_LOCK/pid" 2>/dev/null || true)
+    if fm_session_owner_pid_valid "$pid"; then
+      fm_pid_alive "$pid" || return 0
+      path=$(cat "$WATCH_LOCK/watcher-path" 2>/dev/null || true)
+      # A running watcher can belong to a different checkout during the cutover.
+      if [[ "$path" = /*/fm-watch.sh ]] \
+        && fm_watcher_lock_matches_pid "$STATE" "$path" "$pid" "$FM_HOME" \
+        && [ "$(cat "$WATCH_LOCK/pid" 2>/dev/null)" = "$pid" ]; then
+        [ "$(cat "$WATCH_LOCK/pending-reply-schema" 2>/dev/null)" != "$schema" ] || return 0
+        if [ "$pid" != "$retired_pid" ]; then
+          kill -TERM "$pid" 2>/dev/null || true
+          retired_pid=$pid
+        fi
+      fi
+    fi
+    sleep 0.1
+  done
+  echo "watcher: FAILED - could not confirm that the older pending-reply watcher retired" >&2
+  return 1
+}
+
 # A watcher is "healthy" iff the lock names a live process that is genuinely THIS
 # home's watcher (the identity match guards against a recycled/reused pid) AND the
 # liveness beacon is fresh within GRACE. Sets HEALTHY_PID on success. This is the
@@ -390,6 +417,11 @@ handling_watcher_pid=
 case "${1:-}" in
   ''|arm|--arm) mode=arm ;;
   --restart) mode=restart ;;
+  --ensure-reply-schema)
+    [ "$#" -eq 2 ] && [ -n "$2" ] || exit 2
+    ensure_reply_schema "$2"
+    exit $?
+    ;;
   --handling-delivered)
     mode=handling-delivered
     handling_generation=${2:-}
@@ -399,7 +431,7 @@ case "${1:-}" in
     case "$handling_watcher_pid" in ''|*[!0-9]*) echo "watcher: invalid successor watcher pid" >&2; exit 2 ;; esac
     [ "$#" -eq 4 ] || { echo "watcher: unexpected handling delivery arguments" >&2; exit 2; }
     ;;
-  *) echo "usage: $(basename "$0") [--restart | --handling-delivered GENERATION --watcher-pid PID]" >&2; exit 2 ;;
+  *) echo "usage: $(basename "$0") [--restart | --ensure-reply-schema SCHEMA | --handling-delivered GENERATION --watcher-pid PID]" >&2; exit 2 ;;
 esac
 
 if [ "$mode" = handling-delivered ]; then

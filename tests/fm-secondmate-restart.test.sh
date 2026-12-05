@@ -1804,6 +1804,40 @@ SH
   pass "an operator closure leaves the save request unanswered at the restart gate"
 }
 
+test_live_update_waits_for_legacy_watcher() (
+  local dir state watcher_pid out rc i
+  dir=$(new_case reply-cutover)
+  add_local_mate "$dir" sm1
+  state="$dir/home/state"
+  env PATH="$dir/fakebin:$PATH" FM_HOME="$dir/home" FM_STATE_OVERRIDE="$state" \
+    FM_FAKE_DIR="$dir/fake" FM_POLL=1 "$ROOT/bin/fm-watch.sh" > "$dir/watcher.log" 2>&1 &
+  watcher_pid=$!
+  trap 'kill "$watcher_pid" 2>/dev/null || true; wait "$watcher_pid" 2>/dev/null || true' EXIT
+  for ((i=0; i<100; i++)); do
+    [ ! -s "$state/.watch.lock/pid-identity" ] || break
+    /bin/sleep 0.1
+  done
+  [ "$(cat "$state/.watch.lock/pid" 2>/dev/null)" = "$watcher_pid" ] \
+    && [ -s "$state/.watch.lock/pid-identity" ] \
+    || fail "watcher did not acquire supervision: $(cat "$dir/watcher.log")"
+  # Keep the real watcher process and singleton, with the lock state a prior
+  # release would have published before the checkout advanced.
+  rm -f "$state/.watch.lock/pending-reply-schema"
+  cat > "$dir/fake/on-doorbell" <<'SH'
+#!/usr/bin/env bash
+[ -n "${FM_PENDING_REPLY_EXISTING_CORR:-}" ] || exit 0
+cat "${FM_FAKE_DIR%/fake}/home/state/.watch.lock/pid" > "$FM_FAKE_DIR/save-watcher" 2>/dev/null || true
+SH
+  chmod +x "$dir/fake/on-doorbell"
+
+  out=$(FM_TEST_PERSIST_WAIT=0 run_restart "$dir" sm1); rc=$?
+  expect_code 3 "$rc" "the save request should time out without an answer ($out)"
+  assert_contains "$out" 'did not confirm within 0s' 'the save request was not delivered'
+  [ -f "$dir/fake/save-watcher" ] && [ ! -s "$dir/fake/save-watcher" ] \
+    || fail "a legacy watcher still owned the home at save delivery"
+  pass "save delivery waits for the legacy watcher to retire"
+)
+
 test_usage_includes_all_exit_statuses
 test_persist_gates_and_asks_only_for_open_records
 test_persist_precedes_restart
@@ -1846,5 +1880,6 @@ test_ideographic_space_correction_vetoes_save_receipt
 test_incomplete_save_evidence_stops_restart
 test_unrelated_headers_do_not_veto_save_receipt
 test_operator_close_does_not_count_as_a_save_reply
+test_live_update_waits_for_legacy_watcher
 
 echo "# all fm-secondmate-restart tests passed"
