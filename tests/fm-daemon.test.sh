@@ -23,7 +23,11 @@ if [ -z "${FM_TEST_DAEMON_SOURCED:-}" ]; then
 fi
 
 TMP_ROOT=$(fm_test_tmproot fm-daemon-tests)
-FM_DAEMON_PRIMARY_HARNESS=claude
+# The shared fake tmux cannot render a Claude composer frame, which a Claude
+# primary's guarded injection requires, so generic cases use a non-Claude
+# primary. Claude injection runs against a real stand-in below, and cases
+# that need another primary set it themselves.
+FM_DAEMON_PRIMARY_HARNESS=opencode
 export FM_DAEMON_PRIMARY_HARNESS
 
 test_afk_start_refuses_when_flag_cannot_be_written() {
@@ -3372,6 +3376,102 @@ test_inject_msg_defers_on_unrecognized_composer_state() {
   pass "inject_msg: unrecognized composer states defer by default"
 }
 
+# A Claude primary gets the guarded Claude proofs on a real tmux server: an
+# empty composer frame takes the digest after one Enter, while Claude's
+# background-tasks exit confirmation or an unsent draft defers with the digest
+# still buffered and no key sent. When the confirmation opens after the digest
+# is typed, the Enter that would confirm it is withheld.
+test_inject_msg_claude_primary_requires_composer_proof() {
+  local dir state socket tmux_bin pane keys out kind
+  command -v cc >/dev/null && command -v tmux >/dev/null || { echo 'skip: cc or tmux not found'; return 0; }
+  dir="$TMP_ROOT/inject-claude"
+  state="$dir/state"
+  mkdir -p "$state" "$dir/bin"
+  tmux_bin=$(command -v tmux)
+  socket="fm-daemon-claude-$$"
+  cat > "$dir/stub.c" <<'C'
+#include <stdio.h>
+#include <termios.h>
+#include <unistd.h>
+static void out(const char *s) { for (; *s; s++) { if (*s == '\n') fputs("\r\n", stdout); else putchar(*s); } }
+static void composer(const char *t) {
+  printf("\033[2J\033[H");
+  out("Claude stand-in\n\n────────────────────────\n\xe2\x9d\xaf ");
+  out(t);
+  out("\0337\n────────────────────────\0338");
+  fflush(stdout);
+}
+static void dialog(const char *path) {
+  FILE *f = fopen(path, "r"); char line[4096];
+  if (!f) return;
+  printf("\033[2J\033[H");
+  while (fgets(line, sizeof(line), f)) out(line);
+  fclose(f);
+  fflush(stdout);
+}
+int main(int argc, char **argv) {
+  struct termios t; FILE *f; char b[4096] = ""; size_t n = 0; char c;
+  if (argc != 2 && argc != 3) return 2;
+  if (tcgetattr(0, &t) == 0) { t.c_lflag &= ~(ICANON | ECHO); t.c_iflag &= ~ICRNL; tcsetattr(0, TCSANOW, &t); }
+  composer(b);
+  while (read(0, &c, 1) == 1) {
+    f = fopen(argv[1], "a"); if (!f) return 2; fputc(c, f); fclose(f);
+    if (argc == 3) { dialog(argv[2]); continue; }
+    if (c == '\r') { n = 0; b[0] = 0; composer(b); continue; }
+    if (n + 1 < sizeof(b)) { b[n++] = c; b[n] = 0; }
+    composer(b);
+  }
+  return 0;
+}
+C
+  cc -o "$dir/claude-stand-in" "$dir/stub.c" || fail 'could not compile the Claude stand-in'
+  printf '#!/usr/bin/env bash\nexec %q -f /dev/null -L %q "$@"\n' "$tmux_bin" "$socket" > "$dir/bin/tmux"
+  chmod +x "$dir/bin/tmux"
+  for kind in empty dialog draft dialog-after-typing; do
+    keys="$dir/$kind.keys"
+    : > "$keys"
+    if [ "$kind" = dialog ]; then
+      PATH="$dir/bin:$PATH" tmux new-session -d -s "$kind" -x 100 -y 40 \
+        "stty raw -echo; cat '$ROOT/tests/fixtures/claude-exit/background-tasks.screen'; cat > '$keys'"
+    elif [ "$kind" = dialog-after-typing ]; then
+      PATH="$dir/bin:$PATH" tmux new-session -d -s "$kind" -x 100 -y 40 \
+        "'$dir/claude-stand-in' '$keys' '$ROOT/tests/fixtures/claude-exit/background-tasks.screen'"
+    else
+      PATH="$dir/bin:$PATH" tmux new-session -d -s "$kind" -x 100 -y 40 "'$dir/claude-stand-in' '$keys'"
+    fi
+    sleep 0.5
+    pane=$(PATH="$dir/bin:$PATH" tmux display-message -p -t "$kind:" '#{pane_id}')
+    if [ "$kind" = draft ]; then
+      PATH="$dir/bin:$PATH" tmux send-keys -t "$pane" -l 'half-typed captain note'
+      sleep 0.3
+      : > "$keys"
+    fi
+    rm -f "$state/.subsuper-escalations"
+    escalate_add "$state" "event $kind: done: PR 1"
+    afk_enter "$state"
+    out=$(PATH="$dir/bin:$PATH" FM_DAEMON_PRIMARY_HARNESS=claude FM_SUPERVISOR_BACKEND=tmux \
+      FM_SUPERVISOR_TARGET="$pane" FM_ESCALATE_BATCH_SECS=0 escalate_flush "$state" 2>&1) || true
+    case "$kind" in
+      empty)
+        grep -F 'away-supervisor' "$keys" >/dev/null || fail "Claude primary did not receive the digest: $out"
+        [ "$(tr -cd '\r' < "$keys" | wc -c | tr -d ' ')" = 1 ] || fail 'Claude primary digest should submit with exactly one Enter'
+        [ ! -s "$state/.subsuper-escalations" ] || fail 'a delivered Claude digest stayed buffered'
+        ;;
+      dialog-after-typing)
+        grep -F 'away-supervisor' "$keys" >/dev/null || fail "the digest was never typed: $out"
+        [ "$(tr -cd '\r' < "$keys" | wc -c | tr -d ' ')" = 0 ] || fail 'an Enter reached the exit confirmation opened after typing'
+        [ -s "$state/.subsuper-escalations" ] || fail 'the withheld digest was not kept buffered'
+        ;;
+      *)
+        [ ! -s "$keys" ] || fail "Claude primary $kind received input: $(cat "$keys")"
+        [ -s "$state/.subsuper-escalations" ] || fail "Claude primary $kind lost the buffered digest"
+        ;;
+    esac
+  done
+  PATH="$dir/bin:$PATH" tmux kill-server 2>/dev/null || true
+  pass "inject_msg: a Claude primary needs a proven-empty composer frame and defers on its exit dialog or a draft"
+}
+
 test_afk_start_refuses_when_flag_cannot_be_written
 test_afk_start_ignores_stale_pidfile_without_lock
 test_afk_start_reclaims_stale_daemon_lock_reused_pid
@@ -3515,3 +3615,4 @@ test_inject_msg_herdr_pane_gone_defers
 test_inject_msg_herdr_submits_through_backend_dispatch
 test_inject_msg_defers_on_dead_shell_unknown
 test_inject_msg_defers_on_unrecognized_composer_state
+test_inject_msg_claude_primary_requires_composer_proof

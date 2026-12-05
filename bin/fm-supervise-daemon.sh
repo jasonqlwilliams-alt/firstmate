@@ -187,6 +187,9 @@ FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 # (fm_busy_classify).
 # shellcheck source=bin/fm-busy-lib.sh
 . "$FM_DAEMON_DIR/fm-busy-lib.sh"
+# The harness family rule that selects Claude's guarded injection.
+# shellcheck source=bin/fm-control-lib.sh
+. "$FM_DAEMON_DIR/fm-control-lib.sh"
 
 # --- tunables ---------------------------------------------------------------
 # Supervisor backends this daemon knows how to inject into today. zellij, orca,
@@ -1329,7 +1332,7 @@ legacy_tmux_window_for_task() {  # <task-key> <state>
 #     line, or a previous injection's unsent text), defer entirely - injecting
 #     would merge with the human's text.
 inject_msg() {  # <message> [state]
-  local msg=$1 state target backend retries sleep_s verdict composer encoded
+  local msg=$1 state target backend retries sleep_s verdict composer encoded submit_mode
   state="${2:-$(_state_root)}"
   # (1) Presence-gate: inject ONLY when afk is active. When afk is off, the
   # daemon self-handles and stays quiet; firstmate drives the normal always-on
@@ -1359,7 +1362,17 @@ inject_msg() {  # <message> [state]
   #      target - typing the escalation into a shell could execute it - so defer
   #      on anything that is not affirmatively 'empty'. A deferred escalation
   #      stays buffered for the next cycle or the catch-up flush.
-  composer=$(fm_backend_composer_state "$backend" "$target" '' explicit 2>/dev/null)
+  #      A Claude primary uses the guarded Claude reader instead, which also
+  #      refuses the background-tasks exit confirmation, and the Claude submit
+  #      mode below, which proves the composer holds exactly the digest before
+  #      each Enter. The primary pane has no task lifecycle lock to take.
+  submit_mode=explicit
+  if [ "$(fm_control_harness_family "$(fm_daemon_primary_harness)" 2>/dev/null || true)" = claude ]; then
+    submit_mode=claude
+    composer=$(fm_backend_guarded_composer_state "$backend" "$target" '' '' claude '' automatic 2>/dev/null)
+  else
+    composer=$(fm_backend_composer_state "$backend" "$target" '' explicit 2>/dev/null)
+  fi
   if [ "$composer" != empty ]; then
     log "inject deferred: supervisor composer not confirmed-empty (state=${composer:-unknown}: pending input, dead-shell prompt, or unreadable pane)"
     return 1
@@ -1373,7 +1386,7 @@ inject_msg() {  # <message> [state]
   # re-export of fm_tmux_submit_core - byte-identical to calling it directly.
   retries=${FM_INJECT_CONFIRM_RETRIES:-$INJECT_CONFIRM_RETRIES_DEFAULT}
   sleep_s=${FM_INJECT_CONFIRM_SLEEP:-$INJECT_CONFIRM_SLEEP_DEFAULT}
-  verdict=$(fm_backend_send_text_submit "$backend" "$target" "$msg" "$retries" "$sleep_s" "$sleep_s" '' explicit)
+  verdict=$(fm_backend_send_text_submit "$backend" "$target" "$msg" "$retries" "$sleep_s" "$sleep_s" '' "$submit_mode")
   if [ "$verdict" = empty ]; then
     return 0  # Backend confirmed the submit.
   fi

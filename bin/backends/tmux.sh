@@ -30,10 +30,16 @@ fm_backend_tmux_resolve_bare_selector() {  # <name>
     || { echo "error: no window named $name" >&2; return 1; }
 }
 
-fm_backend_tmux_exact_pane() {  # <session:window>
+# A `%<n>` pane id is already exact, such as the away supervisor's own pane;
+# it resolves only while that pane exists.
+fm_backend_tmux_exact_pane() {  # <session:window|%pane-id>
   local window pane
-  [[ $1 = *:* ]] || return 1
-  window=$(fm_tmux_exact_target "$1") || return 1
+  if [[ $1 =~ ^%[0-9]+$ ]]; then
+    window=$1
+  else
+    [[ $1 = *:* ]] || return 1
+    window=$(fm_tmux_exact_target "$1") || return 1
+  fi
   pane=$(tmux display-message -p -t "$window" '#{pane_id}' 2>/dev/null) || return 1
   [[ $pane =~ ^%[0-9]+$ ]] || return 1
   printf '%s\n' "$pane"

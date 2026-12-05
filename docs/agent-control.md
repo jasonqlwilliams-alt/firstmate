@@ -69,6 +69,8 @@ If the restart sees the confirmation before sending that request or a fallback r
 
 The Claude exit path used by `exit` and `relaunch` checks the visible screen before interrupting a busy agent, before typing `/exit`, before submitting it, and while waiting for the agent to stop.
 A recognized confirmation stops that path with `exit=unconfirmed` before it sends further input, and a second-mate restart reports the mate as `unreached`.
+Those checks use the same composer proof as automatic Claude input: the composer must read as an empty Claude frame before the busy interrupt or `/exit` is typed, and must hold exactly `/exit` before the first Enter.
+An unsent draft therefore refuses `exit` and `relaunch` with `exit=unconfirmed` and a diagnostic saying the composer holds unsent text; the draft is never cleared or submitted, so inspect it with `bin/fm-peek.sh <task-id>`, then submit or clear it in the pane before retrying.
 A submit retry requires a live agent and a capture showing `/exit` still in the composer.
 Stop checks, further screen reads, and retries after the first Enter share the `FM_CONTROL_EXIT_WAIT` budget.
 If the screen cannot be read in time, the restart may report a timeout without naming the dialog.

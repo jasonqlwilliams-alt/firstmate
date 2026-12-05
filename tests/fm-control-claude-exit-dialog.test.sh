@@ -153,6 +153,7 @@ int main(int argc, char **argv) {
   struct termios t;
   if (tcgetattr(0, &t) == 0) { t.c_lflag &= ~(ICANON | ECHO); t.c_iflag &= ~ICRNL; tcsetattr(0, TCSANOW, &t); }
   char buf[4096] = ""; size_t n = 0; int in_dialog = 0; char c;
+  if (!strcmp(mode, "draft")) { strcpy(buf, "half-typed note"); n = strlen(buf); }
   if (!strcmp(mode, "initial-dialog")) { in_dialog = 1; dialog(screen); } else composer(buf);
   FILE *f = fopen(pid_path, "w"); if (!f) return 2;
   fprintf(f, "%d\n", getpid()); fclose(f);
@@ -235,7 +236,7 @@ run_fixture() {
 
 for mode in restart-live-open restart-initial restart-clipped restart-narrow initial-clipped initial-narrow exit-clipped exit-narrow \
     doorbell-normal doorbell-clipped doorbell-narrow restart-unsubmitted restart exit plain initial-dialog initial-busy picker-history \
-    changed-heading no-list no-stay selection-on-2 relabeled extra-choice history history-plain; do
+    changed-heading no-list no-stay selection-on-2 relabeled extra-choice history history-plain draft; do
   session=fixture
   case "$mode" in *-clipped) session=short ;; *-narrow) session=narrow ;; esac
   target="$session:fm-exitdialog"
@@ -310,6 +311,15 @@ for mode in restart-live-open restart-initial restart-clipped restart-narrow ini
       [ -z "$keys" ] || fail "$mode wrote into the dialog: $keys"
       assert_contains "$screen" '❯ 1. Exit and stop tasks' "$mode did not leave the dialog open"
       kill -0 "$pid" 2>/dev/null || fail 'the doorbell stopped the agent'
+      kill -TERM "$pid"
+      ;;
+    draft)
+      [ "$rc" -ne 0 ] || fail "exit reported success over an unsent draft: $out"
+      assert_contains "$out" 'composer holds unsent text' 'the draft refusal did not name the unsent text'
+      assert_contains "$out" 'fm-peek.sh exitdialog' 'the draft refusal did not name the operator step'
+      assert_contains "$screen" 'half-typed note' 'the exit path changed the draft'
+      [ -z "$keys" ] || fail "exit typed over an unsent draft: $keys"
+      kill -0 "$pid" 2>/dev/null || fail 'the draft refusal stopped the agent'
       kill -TERM "$pid"
       ;;
     restart*|exit*|initial-*|picker-history|changed-heading|no-list)
@@ -436,10 +446,6 @@ if [ "$FM_DIALOG_MODE" = submit-relaunching ] && [ ! -e "$FM_DIALOG_CASE/trigger
 fi
 phase=$(cat "$FM_DIALOG_CASE/phase")
 composer() {
-  if [ "$FM_DIALOG_MODE" = retry ]; then
-    printf '❯ %s\n' "${1:-}"
-    return
-  fi
   if [ "$FM_DIALOG_MODE" = submit-crlf ]; then
     printf '────────────────────────\r\n❯ %s\r\n────────────────────────\n' "${1:-}"
     return

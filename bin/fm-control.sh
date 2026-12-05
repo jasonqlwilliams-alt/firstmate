@@ -577,7 +577,7 @@ codex_signin_exit() {
 # the first Enter, so retries require a fresh pending verdict for /exit.
 # See docs/agent-control.md for the Claude exit and recovery contract.
 claude_exit_screen_state() {  # [expected-pending] [remaining-ms]
-  fm_backend_guarded_composer_state "$BACKEND" "$T" "$LABEL" "${1:-}" claude "${2:-}"
+  fm_backend_guarded_composer_state "$BACKEND" "$T" "$LABEL" "${1:-}" claude "${2:-}" automatic
 }
 
 claude_exit_unconfirmed() {  # <interrupt-result> <exit-command-state> <reason> [observed-agent-state]
@@ -594,11 +594,27 @@ claude_exit_dialog_refusal() {  # <interrupt-result> <exit-command-state> [obser
   claude_exit_unconfirmed "$1" "$2" 'Claude is showing its background-tasks exit confirmation because the session still runs background tasks, and no key was sent to it' "${3:-}"
 }
 
+# Before typing, Claude's composer must be proven empty; before the first
+# Enter, it must hold exactly the typed exit command. A draft is never cleared
+# or submitted: the exit is refused and the text stays for the operator.
 claude_exit_guard_input() {  # <interrupt-result> <exit-command-state> [expected-pending] [observed-agent-state]
-  case "$(claude_exit_screen_state "${3:-}" 5000)" in
+  local want=empty screen
+  [ -z "${3:-}" ] || want=pending
+  screen=$(claude_exit_screen_state "${3:-}" 5000)
+  [ "$screen" != "$want" ] || return 0
+  case "$screen" in
     exit-confirm) claude_exit_dialog_refusal "$1" "$2" "${4:-}" ;;
     timeout) claude_exit_unconfirmed "$1" "$2" 'the Claude viewport read timed out' "${4:-}" ;;
   esac
+  if [ "$want" = empty ]; then
+    case "$screen" in
+      pending|pending-unproven)
+        claude_exit_unconfirmed "$1" "$2" "Claude's composer holds unsent text, which was left untouched; inspect it with bin/fm-peek.sh $ID, then submit or clear that text in the pane before retrying" "${4:-}"
+        ;;
+    esac
+    claude_exit_unconfirmed "$1" "$2" "Claude's composer could not be proven empty (screen=$screen), so nothing was typed; inspect it with bin/fm-peek.sh $ID before retrying" "${4:-}"
+  fi
+  claude_exit_unconfirmed "$1" "$2" "Claude's composer did not prove it holds exactly $3 (screen=$screen), so Enter was withheld; inspect it with bin/fm-peek.sh $ID, then clear the typed text in the pane before retrying" "${4:-}"
 }
 
 claude_exit_submit() {  # <literal-exit-command> <interrupt-result>
