@@ -309,9 +309,9 @@ For every actionable wake, follow the ordinary-wake continuation in the emitted 
 No turn ends blind while work is under way, including turns described as holding or waiting.
 
 At the start of every wake-handling turn, drain the durable wake queue before peeking, reading beyond the reason line, steering, or starting work.
-Use a completed drain from the session-start digest in place of a separate drain, and handle the wakes the digest presents before taking any other action.
+Use a completed drain from the session-start digest in place of a separate drain.
 Leave the queue untouched in startup-only and lock-refused runs.
-Treat any `OPEN DECISIONS` section from the drain as actionable reconciliation input even when no wake record was queued.
+Handle the wakes presented by the session-start digest and reconcile any `OPEN DECISIONS` from the drain before taking other action, even when the queue is empty and no `WAKE_ACK_REQUIRED` command is printed.
 Treat any `UNREAD STATUS` section as newly surfaced status that must be read this turn; those lines are not re-printed after this presentation.
 Treat any `RECORD DIVERGENCE` section as a contradiction between two records of one captain call, never as proof the captain ruled; load `captain-hold-lifecycle` and reconcile it in whichever direction the evidence supports.
 Handle any `STATUS OUTCOME BACKSTOP` section as a recovered wake even when no queue row remains.
