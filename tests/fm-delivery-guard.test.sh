@@ -40,18 +40,20 @@ make_fake_tools() {  # <dir>
 cat > "$fakebin/gh-axi" <<'SH'
 #!/usr/bin/env bash
 if [ "${1:-}" = api ]; then
-  if [[ "${2:-}" = /repos/* ]]; then
-    case " $* " in
-      *" --raw-field "*|*" --input "*) printf 'wrapper method: GET\n'; exit 0 ;;
-    esac
+  if [ "${2:-}" != /user ]; then
+    for arg in "$@"; do
+      case "$arg" in
+        --raw-field|--input|-f) printf 'unknown flag %s for gh-axi api\n' "$arg" >&2; exit 1 ;;
+      esac
+    done
   fi
   if [ -n "${GH_REPO:-}" ]; then
     printf 'Error: "unknown flag: --repo"\ncode: UNKNOWN\n'
     exit 1
   fi
   if [ "${2:-}" != /user ]; then
-    case " $* " in
-      *" -f "*) echo "unknown flag -f for gh-axi api" >&2; exit 1 ;;
+    case "${2:-}" in
+      /*) printf 'wrapper method: GET\n' ;;
     esac
     printf 'wrapper API: %s\n' "$*"
     exit 0
@@ -77,9 +79,16 @@ printf 'https://github.com/captain/widgets/pull/1\n'
 SH
 cat > "$fakebin/gh" <<'SH'
 #!/usr/bin/env bash
+if [ "${1:-}:${2:-}:${3:-}" = auth:token:--user ]; then
+  printf 'no oauth token found for %s account %s\n' "${GH_HOST:-github.com}" "$4" >&2
+  exit 1
+fi
 if [ "$*" = browse ] || [ "$*" = 'repo set-default --view' ]; then
   if [ -n "${GH_REPO:-}" ]; then
-    printf 'https://%s/%s\n' "${GH_HOST:-github.com}" "$GH_REPO"
+    case "$GH_REPO" in
+      */*/*) printf 'https://%s\n' "${GH_REPO#www.}" ;;
+      *) printf 'https://%s/%s\n' "${GH_HOST:-github.com}" "$GH_REPO" ;;
+    esac
     exit 0
   fi
   preferred=''
@@ -119,6 +128,16 @@ fi
 printf '%s\n' "$*" >> "${GH_LOG:-$GH_AXI_LOG}"
 if [ -n "${CAPTURE_STDIN:-}" ]; then
   cat >> "${GH_LOG:-$GH_AXI_LOG}"
+fi
+if [ -n "${FAKE_GH_READ_PR_FILE:-}" ]; then
+  shift 2
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --body-file|-F) cat -- "$2" >> "${GH_LOG:-$GH_AXI_LOG}" || exit 1; break ;;
+      -F=*|--body-file=*) cat -- "${1#*=}" >> "${GH_LOG:-$GH_AXI_LOG}" || exit 1; break ;;
+    esac
+    shift
+  done
 fi
 printf 'https://github.com/captain/widgets/pull/1\n'
 SH
@@ -428,7 +447,7 @@ finally:
 PY_PTY
     ); rc=$?
     [ "$rc" -ne 0 ] || fail "an interactive PR without a configured default must refuse an unproven destination"
-    assert_contains "$out" 'could not preserve the implicit pull-request repository' "the guard lost the caller terminal state"
+    assert_contains "$out" 'could not preserve the pull-request repository' "the guard lost the caller terminal state"
     [ ! -s "$log" ] || fail "the interactive implicit create reached the delegate"
   fi
 
@@ -449,6 +468,7 @@ PY_PTY
 test_github_shims_use_effective_host() (
   local rec repo home fakebin upstream fork gate out rc shim method expected fixture_path header endpoint
   local -a method_args header_args
+  local source selector
   rec=$(make_repo effective-host)
   IFS='|' read -r repo home fakebin upstream fork gate <<EOF
 $rec
@@ -463,9 +483,29 @@ EOF
   mkdir -p "$GH_CONFIG_DIR"
   cat > "$fakebin/gh" <<'SH'
 #!/usr/bin/env bash
-host=${GH_HOST:-$(sed -n 's/^"\([a-z.]*\)":$/\1/p' "$GH_CONFIG_DIR/hosts.yml")}
+host=${GH_HOST:-$(sed -n 's/^"\([a-z.]*\)":.*$/\1/p' "$GH_CONFIG_DIR/hosts.yml")}
+case "$host" in *$'\n'*) host=github.com ;; esac
+if [ "${1:-}:${2:-}:${3:-}" = auth:token:--user ]; then
+  printf 'no oauth token found for %s account %s\n' "$host" "$4" >&2
+  exit 1
+fi
 if [ "$*" = browse ]; then
-  printf 'https://%s/%s\n' "$host" "${GH_REPO:?}"
+  case "${GH_REPO:-}" in
+    */*/*)
+      target=${GH_REPO#www.}
+      printf 'https://%s\n' "$target"
+      ;;
+    */*)
+      printf 'https://%s/%s\n' "${host#www.}" "$GH_REPO"
+      ;;
+    *)
+      if [ -z "${GH_HOST:-}" ] || [ "$GH_HOST" = enterprise.example ]; then
+        git remote get-url enterprise
+      else
+        git remote get-url origin
+      fi
+      ;;
+  esac
   exit 0
 fi
 if [ "${1:-}:${2:-}:${3:-}" = config:list:--host ]; then
@@ -558,13 +598,18 @@ SH
   [ ! -e "$GH_ACCOUNT_LOG" ] || fail "a refused request reached the account lookup"
 
   out=$(PATH="$fixture_path" "$GH_AXI_SHIM" api /repos/captain/widgets/pulls --raw-field title=safe 2>&1); rc=$?
-  expect_code 0 "$rc" "a wrapper field call with no method must keep its GET default: $out"
-  assert_contains "$out" 'wrapper method: GET' "the shim changed a wrapper field read into a write"
+  expect_code 1 "$rc" "the wrapper must reject a raw field call without an explicit method: $out"
+  assert_contains "$out" 'unknown flag --raw-field for gh-axi api' "the guard promoted an unsupported field into a write"
 
   out=$(printf '{"body":"safe stdin"}\n' | PATH="$fixture_path" "$GH_AXI_SHIM" api \
     /repos/captain/widgets/pulls --input - 2>&1); rc=$?
-  expect_code 0 "$rc" "wrapper input with no method must keep its GET default: $out"
-  assert_contains "$out" 'wrapper method: GET' "the shim changed wrapper input into a write"
+  expect_code 1 "$rc" "the wrapper must reject an input flag without an explicit method: $out"
+  assert_contains "$out" 'unknown flag --input for gh-axi api' "the guard promoted unsupported input into a write"
+
+  out=$(PATH="$fixture_path" env -u GH_REPO "$GH_AXI_SHIM" api /repos/captain/widgets/pulls --field state=open 2>&1); rc=$?
+  expect_code 0 "$rc" "the wrapper supports a default GET with a typed field: $out"
+  assert_contains "$out" 'wrapper method: GET' "a supported field read changed delegates or method"
+  [ ! -e "$GH_ACCOUNT_LOG" ] || fail "a wrapper read reached write authorization"
 
   local fifo="$home/body-stream"
   mkfifo "$fifo" || fail "could not create the request body pipe"
@@ -590,6 +635,41 @@ SH
   [ "$(cat "$GH_ACCOUNT_LOG")" = "$(printf 'github.com\ngithub.com\ngithub.com\ngithub.com')" ] \
     || fail "a wrapper read or alternate transport reached the write account lookup"
 
+  local json_file="$home/body.json"
+  printf '%s\n' '{"body":"from \/home\/fixture; \u0063orr=trace; \u005bfm-from-firstmate]"}' > "$json_file"
+  for shim in "$GH_SHIM" "$GH_AXI_SHIM"; do
+    for source in "$json_file" -; do
+      out=$(PATH="$fixture_path" GH_HOST=github.com "$shim" api -XPOST /repos/captain/widgets/pulls \
+        --input "$source" < "$json_file" 2>&1); rc=$?
+      expect_code 1 "$rc" "decoded private text in REST input should be refused: $out"
+      assert_contains "$out" 'local absolute path' "JSON slash escapes bypassed the body check"
+      assert_contains "$out" 'correlation token' "JSON Unicode escapes bypassed the correlation check"
+      assert_contains "$out" 'routing marker' "JSON Unicode escapes bypassed the routing check"
+      assert_not_contains "$out" 'delegated to' "encoded private text reached the delegate"
+    done
+  done
+
+  rm -f "$GH_ACCOUNT_LOG"
+  printf '"github.com": {}\n"enterprise.example": {}\n' > "$GH_CONFIG_DIR/hosts.yml"
+  git remote set-url origin https://github.com/captain/widgets || fail "could not set the GitHub remote"
+  git remote add enterprise https://enterprise.example/configured/enterprise-widgets \
+    || fail "could not add the Enterprise remote"
+  git config remote.enterprise.gh-resolved base || fail "could not set the Enterprise default"
+  out=$(PATH="$fixture_path" env -u GH_REPO "$GH_SHIM" api --hostname github.com -XPOST \
+    /repos/captain/widgets/pulls --field 'title={owner}/{repo}' 2>&1); rc=$?
+  expect_code 1 "$rc" "a native API host flag must preserve the original repository context: $out"
+  assert_contains "$out" 'could not preserve the GitHub API placeholder repository' "a typed field changed repository context"
+  out=$(PATH="$fixture_path" GH_HOST=enterprise.example env -u GH_REPO "$GH_SHIM" api --hostname github.com -XPOST \
+    '/repos/captain/widgets/refs/:owner' 2>&1); rc=$?
+  expect_code 1 "$rc" "a native host flag must preserve repository placeholders in the endpoint: $out"
+  assert_contains "$out" 'could not preserve the GitHub API placeholder repository' "an endpoint changed repository context"
+  out=$(PATH="$fixture_path" env -u GH_REPO "$GH_AXI_SHIM" api POST \
+    '/repos/captain/widgets/refs/{repo}' 2>&1); rc=$?
+  expect_code 1 "$rc" "a positional wrapper write must preserve the original repository context: $out"
+  assert_contains "$out" 'could not preserve the GitHub API placeholder repository' "the wrapper changed repository context"
+  [ ! -e "$GH_ACCOUNT_LOG" ] || fail "a placeholder write whose context changed reached the account lookup"
+
+  printf '"enterprise.example":\n    user: fixture\n' > "$GH_CONFIG_DIR/hosts.yml"
   out=$(PATH="$fixture_path" GH_HOST=github.com env -u GH_REPO "$GH_AXI_SHIM" api \
     /repos/captain/widgets/pulls -f title=safe 2>&1); rc=$?
   [ "$rc" -ne 0 ] || fail "a native field by itself should keep the wrapper's rejection: $out"
@@ -614,6 +694,29 @@ SH
   assert_contains "$out" 'repository=enterprise.example/captain/widgets account=captain' \
     "the Enterprise write did not announce the checked identity"
   assert_contains "$out" 'GH_HOST=enterprise.example' "the delegate did not receive the verified host in its environment"
+  rm -f "$GH_ACCOUNT_LOG"
+  printf '"www.enterprise.example":\n    user: fixture\n' > "$GH_CONFIG_DIR/hosts.yml"
+  out=$(PATH="$fixture_path" "$GH_SHIM" api -XPOST /repos/captain/widgets/pulls 2>&1); rc=$?
+  expect_code 1 "$rc" "the literal REST host is outside the canonical Enterprise policy: $out"
+  assert_contains "$out" 'pull-request would write to www.enterprise.example/captain/widgets' \
+    "a normalized browser hostname replaced the literal REST host"
+  [ ! -e "$GH_ACCOUNT_LOG" ] || fail "the unapproved literal REST host passed authorization"
+
+  jq '.repositories.widgets.forkPushUrl = "https://www.enterprise.example/captain/widgets.git"' \
+    "$home/config/repository-policy.json" > "$home/new-policy" || fail "could not prepare the literal Enterprise policy"
+  mv "$home/new-policy" "$home/config/repository-policy.json"
+  for selector in '--repo=www.enterprise.example/captain/widgets' 'https://www.enterprise.example/captain/widgets/pull/1'; do
+    out=$(PATH="$fixture_path" "$GH_SHIM" pr comment "$selector" --body safe 2>&1); rc=$?
+    expect_code 1 "$rc" "a normalized PR host belongs to a different policy destination: $out"
+    assert_contains "$out" 'pull-request would write to enterprise.example/captain/widgets' \
+      "the native PR hostname was checked using REST semantics"
+  done
+  [ ! -e "$GH_ACCOUNT_LOG" ] || fail "the unapproved normalized PR host passed authorization"
+
+  out=$(PATH="$fixture_path" FAKE_GH_ACCOUNT_HOST=www.enterprise.example "$GH_SHIM" api -XPOST \
+    /repos/captain/widgets/pulls 2>&1); rc=$?
+  expect_code 0 "$rc" "REST should retain its approved literal hostname: $out"
+  assert_contains "$out" 'GH_HOST=www.enterprise.example' "the real command did not receive the checked literal host"
   pass "delivery guard: REST writes pin the checked host and preserve native request context"
 )
 
@@ -1433,6 +1536,28 @@ EOF
   assert_contains "$out" "local absolute path" \
     "gh stdin refusal did not name local path"
   [ ! -s "$log_gh" ] || fail "refused gh PR command still reached the real executable"
+
+  local notes="$home/notes.md"
+  printf '%s\n' 'Safe regular file body' > "$notes"
+  out=$(cd "$repo" && FM_HOME="$home" GH_REPO=captain/widgets GH_LOG="$log_gh" FAKE_GH_READ_PR_FILE=1 \
+    FM_DELIVERY_GUARD_ROOT="$ROOT" PATH="$fakebin:$PATH" \
+    "$GH_SHIM" pr merge 1 -sd "-F=$notes" 2>&1); rc=$?
+  expect_code 0 "$rc" "nested native shorthand and an equals body file should reach gh: $out"
+  assert_contains "$(cat "$log_gh")" 'Safe regular file body' "the delegate did not receive the selected file"
+
+  : > "$log_gh"
+  out=$(printf 'Safe stdin file body\n' | (cd "$repo" && FM_HOME="$home" GH_REPO=captain/widgets \
+    GH_LOG="$log_gh" CAPTURE_STDIN=1 FM_DELIVERY_GUARD_ROOT="$ROOT" PATH="$fakebin:$PATH" \
+    "$GH_SHIM" pr merge 1 -sdF=- 2>&1)); rc=$?
+  expect_code 0 "$rc" "a bundled equals stdin argument should reach gh: $out"
+  assert_contains "$(cat "$log_gh")" 'Safe stdin file body' "the bundled shorthand did not preserve stdin"
+
+  : > "$log_gh"
+  out=$(cd "$repo" && FM_HOME="$home" GH_REPO=captain/widgets GH_LOG="$log_gh" FAKE_GH_READ_PR_FILE=1 \
+    FM_DELIVERY_GUARD_ROOT="$ROOT" PATH="$fakebin:$PATH" \
+    "$GH_SHIM" pr create --title safe --body-file <(printf '%s\n' 'Rendered PR body') 2>&1); rc=$?
+  expect_code 0 "$rc" "native PR process substitution should remain available: $out"
+  assert_contains "$(cat "$log_gh")" 'Rendered PR body' "the delegate lost the PR body stream"
 
   # gh api: leaked body field is refused
   : > "$log_gh"

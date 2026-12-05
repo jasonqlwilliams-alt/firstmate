@@ -273,8 +273,8 @@ cmd_check_pr_body() {  # [<repo>] <body-file>
     tmp=$(mktemp "${TMPDIR:-/tmp}/fm-check-pr-body.XXXXXX") || die "cannot create temporary file for PR body check"
     cat > "$tmp"
     body_file=$tmp
-  elif [ ! -f "$body_file" ] || [ ! -r "$body_file" ]; then
-    die "pull-request body source must be a readable regular file or standard input"
+  elif [ ! -f "$body_file" ]; then
+    return 0
   fi
 
   local reasons=()

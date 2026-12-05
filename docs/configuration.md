@@ -220,11 +220,12 @@ The hook checks Git's effective push URL regardless of the remote name or the va
 For a `no-mistakes` proxy push, the hook requires the effective destination to resolve to this checkout's registered gate under `${NM_HOME:-$HOME/.no-mistakes}/repos`.
 It then requires both the reported fork branch destination and upstream PR destination to match `forkPushUrl` before the local gate receives objects.
 Spawned workers in an armed home receive guarded `gh` and `gh-axi` command shims that apply the same repository and account check to pull-request and REST repository writes and refuse GraphQL calls whose mutation destination cannot be proven.
-The shims ask GitHub CLI to resolve the destination of implicit pull-request writes before pinning its host, then verify that the pin preserves that repository.
+The shims ask GitHub CLI to resolve the destination of pull-request writes before pinning its host, then verify that the pin preserves that repository.
 For other guarded writes, the shims use an explicit host selector, `GH_HOST`, or GitHub CLI's configured default before checking the repository and account.
 When host configuration cannot be resolved, set `GH_HOST` explicitly for the intended destination.
 Pull-request writes preserve the caller's repository selection, including `GH_REPO`, and refuse an implicit destination the shim cannot verify.
 Guarded REST writes require relative repository endpoints and use the CLI's authenticated account.
+The shims refuse REST writes when pinning the host would change how GitHub CLI expands repository placeholders.
 The shims refuse writes when the selected GitHub host has an alternate `api_host` because allowing that transport would require a captain-approved addition to the repository policy.
 Explicit repository REST writes through `gh-axi api` with `GH_REPO`, a native method flag, or an input flag return native `gh api` output and preserve the repository context used for placeholders.
 Their guarded `git` shim refuses `send-pack` and `--no-verify` hook bypasses.
