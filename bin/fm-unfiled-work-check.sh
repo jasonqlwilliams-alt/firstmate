@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Stop-log check for work in data/ that has no backlog item after 30 minutes.
+# Stop-log check for unfiled work in the home's data directory.
 # The Claude primary's Stop hook runs it beside bin/fm-turn-gap-check.sh --stop.
 # See docs/watcher-continuity.md#unfiled-work-alert for the contract.
 set -u
