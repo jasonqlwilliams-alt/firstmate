@@ -81,17 +81,26 @@ fm_session_mutation_allowed() { # <action> [binding-var]
   return 1
 }
 
-FM_SESSION_UNBOUND_HOLD_PID=
-fm_session_recovery_hold() {
-  local mode=${1:-} claim="$STATE/.lock.acquire" self holder start acquired=0 rc=0
+FM_SESSION_MUTATION_HOLD_PID=
+fm_session_mutation_claim() {
+  local mode=${1:-} claim="$STATE/.lock.acquire" self holder start
   fm_current_pid self || return 1
   holder=$(cat "$claim/pid" 2>/dev/null) || holder=
   start=$(cat "$claim/start" 2>/dev/null) || start=
   if ! { fm_session_owner_token_valid "$start" && fm_session_owner_liveness "$holder" "$start" \
     && fm_pid_has_ancestor "$self" "$holder"; }; then
-    fm_lock_try_acquire "$claim" || return 1
-    acquired=1
+    if [ "$mode" = wait ]; then
+      fm_lock_acquire_wait "$claim" || return 1
+    else
+      fm_lock_try_acquire "$claim" || return 1
+    fi
+    FM_SESSION_MUTATION_HOLD_PID=$self
   fi
+}
+
+fm_session_recovery_hold() {
+  local mode=${1:-} held_before=$FM_SESSION_MUTATION_HOLD_PID rc=0
+  fm_session_mutation_claim || return 1
   if [ -e "$STATE/.lock" ] || [ -L "$STATE/.lock" ]; then
     if fm_session_lock_read "$STATE/.lock"; then
       fm_session_owner_liveness "$FM_SESSION_LOCK_PID" "$FM_SESSION_LOCK_START" || rc=$?
@@ -101,22 +110,21 @@ fm_session_recovery_hold() {
     case "$rc:$mode:${FM_SESSION_LOCK_KIND:-}" in
       2:*|0:away:launch|0:away:native) ;;
       *)
-        [ "$acquired" -eq 0 ] || fm_lock_release "$claim"
+        [ "$held_before" = "$FM_SESSION_MUTATION_HOLD_PID" ] || fm_session_mutation_release
         return 1
         ;;
     esac
   fi
-  [ "$acquired" -eq 0 ] || FM_SESSION_UNBOUND_HOLD_PID=$self
 }
 
-# End an unbound recovery hold this process took, before it waits on work that
+# End an acquisition hold this process took, before it waits on work that
 # is not its own mutation. A hold left in place ends when its process exits.
 fm_session_mutation_release() {
   local self
-  [ -n "$FM_SESSION_UNBOUND_HOLD_PID" ] && fm_current_pid self \
-    && [ "$self" = "$FM_SESSION_UNBOUND_HOLD_PID" ] || return 0
+  [ -n "$FM_SESSION_MUTATION_HOLD_PID" ] && fm_current_pid self \
+    && [ "$self" = "$FM_SESSION_MUTATION_HOLD_PID" ] || return 0
   fm_lock_release "$STATE/.lock.acquire"
-  FM_SESSION_UNBOUND_HOLD_PID=
+  FM_SESSION_MUTATION_HOLD_PID=
 }
 
 # Pass a variable name to capture this frame's pid without forking it in $().
@@ -286,6 +294,7 @@ fm_watcher_release_handling_wait() {
   local state=$1 pid=$2 owner
   owner=$(fm_lock_link_owner "$state/.watch.lock") || return 1
   [ "$(cat "$owner/pid" 2>/dev/null)" = "$pid" ] || return 1
+  [ "$#" -lt 3 ] || fm_watcher_owner_matches "$state" "$3" || return 1
   rm -f -- "$owner/awaiting-handling"
 }
 
@@ -881,6 +890,10 @@ _fm_recovery_marker_begin_handling() {
     fm_lock_release "$lock"
     return 1
   fi
+  if [ "$#" -ge 5 ] && ! fm_watcher_owner_matches "${marker%/*}" "$5"; then
+    fm_lock_release "$lock"
+    return 1
+  fi
   case "$line" in
     pending:handling:*|announced:handling:*) ;;
     pending:downtime:*)
@@ -900,7 +913,7 @@ _fm_recovery_marker_begin_handling() {
     *) fm_lock_release "$lock"; return 1 ;;
   esac
   if [ -n "$watcher" ]; then
-    fm_watcher_release_handling_wait "${marker%/*}" "$watcher" || rc=$?
+    fm_watcher_release_handling_wait "${marker%/*}" "$watcher" "${@:5}" || rc=$?
   fi
   fm_lock_release "$lock" || return $?
   return "$rc"

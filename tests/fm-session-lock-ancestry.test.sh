@@ -1685,6 +1685,79 @@ SH
   pass "session lock: a bound watcher checks its verified owner ($mode)"
 }
 
+test_stale_bound_arm_preserves_replacement_watcher() {
+  local home fakebin owner stale_arm replacement watcher rc=0 i
+  home=$(launch_owner_home stale-bound-arm)
+  fakebin=$(fm_fakebin "$home")
+  printf 'manual\n' > "$home/config/backlog-backend"
+  touch "$home/state/home-summary.json"
+  cat > "$fakebin/cat" <<'SH'
+#!/bin/bash
+if [ "$1" = "/proc/$FM_SESSION_OWNER_PID/stat" ] && [ ! -e "$FM_HOME/arm-paused" ]; then
+  "$FM_TEST_REAL_CAT" "$@" || exit "$?"
+  : > "$FM_HOME/arm-paused"
+  for ((i = 0; i < 300; i++)); do
+    [ ! -e "$FM_HOME/resume-arm" ] || exit 0
+    sleep 0.05
+  done
+  exit 1
+fi
+exec "$FM_TEST_REAL_CAT" "$@"
+SH
+  chmod +x "$fakebin/cat"
+  FM_HOME="$home" FM_BIN="$ROOT/bin" FM_TEST_FAKEBIN="$fakebin" FM_TEST_REAL_CAT="$(command -v cat)" \
+    "$ROOT/bin/fm-session-launch.sh" -- bash -ec '
+      "$FM_BIN/fm-lock.sh"
+      PATH="$FM_TEST_FAKEBIN:$PATH" "$FM_BIN/fm-watch-arm.sh" --restart > "$FM_HOME/stale-arm.out" 2>&1 &
+      printf "%s\n" "$!" > "$FM_HOME/stale-arm-pid"
+      for ((i = 0; i < 300; i++)); do
+        [ ! -e "$FM_HOME/owner-exit" ] || exit 0
+        sleep 0.05
+      done
+      exit 1
+    ' > "$home/owner.out" 2>&1 &
+  owner=$!
+  OWNER_RECORD_PIDS="${OWNER_RECORD_PIDS:-} $owner"
+  owner_fixture_wait "$home/stale-arm-pid"
+  read -r stale_arm < "$home/stale-arm-pid"
+  OWNER_RECORD_PIDS="$OWNER_RECORD_PIDS $stale_arm"
+  owner_fixture_wait "$home/arm-paused"
+  : > "$home/owner-exit"
+  wait "$owner" || fail 'the original launch did not exit cleanly'
+
+  FM_HOME="$home" FM_BIN="$ROOT/bin" "$ROOT/bin/fm-session-launch.sh" -- bash -ec '
+    "$FM_BIN/fm-lock.sh"
+    FM_POLL=1 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
+      "$FM_BIN/fm-watch-arm.sh" > "$FM_HOME/replacement-arm.out" 2>&1 &
+    arm=$!
+    trap '\''kill -TERM "$arm" 2>/dev/null || true; wait "$arm" 2>/dev/null || true'\'' EXIT
+    for ((i = 0; i < 400; i++)); do
+      [ ! -e "$FM_HOME/replacement-exit" ] || exit 0
+      sleep 0.05
+    done
+    exit 1
+  ' > "$home/replacement.out" 2>&1 &
+  replacement=$!
+  OWNER_RECORD_PIDS="$OWNER_RECORD_PIDS $replacement"
+  for ((i = 0; i < 200; i++)); do
+    grep -qs '^watcher: started pid=' "$home/replacement-arm.out" && break
+    sleep 0.05
+  done
+  assert_grep 'watcher: started pid=' "$home/replacement-arm.out" 'the replacement did not start its watcher'
+  read -r watcher < "$home/state/.watch.lock/pid"
+  : > "$home/resume-arm"
+  owner_fixture_wait_for_exit "$stale_arm"
+  FM_HOME="$home" FM_BIN="$ROOT/bin" bash -ec '
+    . "$FM_BIN/fm-wake-lib.sh"
+    fm_watcher_healthy "$STATE" "$FM_BIN/fm-watch.sh"
+    [ "$FM_WATCHER_HEALTHY_PID" = "$1" ]
+  ' _ "$watcher" || fail 'the stale restart stopped or displaced the replacement watcher'
+  : > "$home/replacement-exit"
+  wait "$replacement" || rc=$?
+  [ "$rc" -eq 0 ] || fail 'the replacement launch did not exit cleanly'
+  pass 'session lock: a stale restart cannot stop the replacement watcher'
+}
+
 test_away_watcher_holds_claim_across_owner_exit() {
   local mode=$1 home fakebin real_mv daemon owner old_pid launcher i
   home=$(launch_owner_home "away-watcher-claim-$mode")
@@ -2077,6 +2150,7 @@ if command -v node >/dev/null 2>&1 && [ "$(uname -s)" = Linux ]; then
   test_bound_watcher_keeps_verified_owner live
   test_bound_watcher_keeps_verified_owner dead
   test_bound_watcher_keeps_verified_owner replaced
+  test_stale_bound_arm_preserves_replacement_watcher
   test_away_watcher_holds_claim_across_owner_exit before
   test_away_watcher_holds_claim_across_owner_exit during
   test_failed_watcher_lock_cannot_confirm_old_beacon

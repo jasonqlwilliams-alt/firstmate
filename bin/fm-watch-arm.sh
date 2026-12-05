@@ -64,7 +64,26 @@ set -u
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=bin/fm-wake-lib.sh
 . "$SCRIPT_DIR/fm-wake-lib.sh"
-fm_session_mutation_allowed "fm-watch-arm" || exit 1
+arm_binding=
+fm_session_mutation_allowed "fm-watch-arm" arm_binding || exit 1
+arm_owner_mode=0
+if fm_session_owner_mode_active "$STATE"; then
+  arm_owner_mode=1
+  [ -n "$arm_binding" ] || { arm_binding=$(fm_watcher_owner_generation "$STATE") || exit 1; }
+fi
+
+arm_owner_current() {
+  [ "$arm_owner_mode" -eq 0 ] || fm_watcher_owner_matches "$STATE" "$arm_binding"
+}
+
+arm_claim() {
+  [ "$arm_owner_mode" -eq 1 ] || return 0
+  arm_owner_current && fm_session_mutation_claim "${1:-}" || return 1
+  if ! arm_owner_current; then
+    fm_session_mutation_release
+    return 1
+  fi
+}
 
 WATCH="$SCRIPT_DIR/fm-watch.sh"
 WATCH_LOCK="$STATE/.watch.lock"
@@ -153,6 +172,10 @@ cycle_log_append() {
     sleep 0.02
     i=$((i + 1))
   done
+  if ! arm_owner_current; then
+    fm_lock_release "$CYCLE_LOG_LOCK"
+    return 0
+  fi
   printf 'arm_pid=%s\twatcher_pid=%s\torigin=%s\tstarted_at=%s\tended_at=%s\texit_code=%s\tsignal=%s\treason=%s\tbeacon_age=%s\tlock_before=%s\tlock_after=%s\tsuccessor=%s\n' \
     "$ARM_PID" \
     "$(cycle_clean_field "$cycle_watcher_pid")" \
@@ -177,6 +200,7 @@ cycle_log_append() {
         tail -n "$CYCLE_LOG_KEEP_LINES" "$CYCLE_LOG" 2>/dev/null \
           | tail -c "$CYCLE_LOG_MAX_BYTES" > "$raw" 2>/dev/null \
           && awk 'NR > 1 || /^arm_pid=/' "$raw" > "$tmp" 2>/dev/null \
+          && arm_owner_current \
           && mv -f "$tmp" "$CYCLE_LOG" 2>/dev/null
         rm -f "$tmp" "$raw" 2>/dev/null || true
       fi
@@ -202,6 +226,10 @@ cycle_mark_predecessor_successor() {
     sleep 0.02
     i=$((i + 1))
   done
+  if ! arm_owner_current; then
+    fm_lock_release "$CYCLE_LOG_LOCK"
+    return 0
+  fi
   tmp="$CYCLE_LOG.link.$ARM_PID"
   awk -v target="arm_pid=$predecessor" -v replacement="successor=$(cycle_clean_field "$successor")" '
     {
@@ -219,7 +247,7 @@ cycle_mark_predecessor_successor() {
         print lines[i]
       }
     }
-  ' "$CYCLE_LOG" > "$tmp" 2>/dev/null && mv -f "$tmp" "$CYCLE_LOG" 2>/dev/null
+  ' "$CYCLE_LOG" > "$tmp" 2>/dev/null && arm_owner_current && mv -f "$tmp" "$CYCLE_LOG" 2>/dev/null
   rm -f "$tmp" 2>/dev/null || true
   fm_lock_release "$CYCLE_LOG_LOCK"
 }
@@ -253,7 +281,17 @@ healthy_watcher() {
 report_attached() {
   local age
   age=$(fm_path_age "$BEAT")
+  arm_owner_current || { fm_session_mutation_release; return 1; }
   echo "watcher: attached pid=$HEALTHY_PID (beacon ${age}s)"
+  fm_session_mutation_release
+}
+
+claim_healthy_watcher() {
+  [ "$arm_owner_mode" -eq 1 ] || return 0
+  arm_claim || return 1
+  healthy_watcher && return 0
+  fm_session_mutation_release
+  return 1
 }
 
 # Give a successor the same bounded confirmation window used for a fresh child.
@@ -265,7 +303,8 @@ wait_for_healthy_successor() {
   # second cannot collapse to a few milliseconds when called near a boundary.
   deadline=$(( $(date +%s) + CONFIRM_TIMEOUT + 1 ))
   while :; do
-    healthy_watcher && return 0
+    arm_owner_current || return 1
+    healthy_watcher && claim_healthy_watcher && return 0
     [ "$(date +%s)" -ge "$deadline" ] && return 1
     sleep 0.2
   done
@@ -314,23 +353,28 @@ close_unobserved_cycle() {
 attach_and_wait() {
   local attached_pid=$1
   while :; do
+    arm_owner_current || return 1
     if healthy_watcher; then
-      if [ "$HEALTHY_PID" != "$attached_pid" ] || [ "$HEALTHY_IDENTITY" != "$cycle_watcher_identity" ]; then
+      if [ "$HEALTHY_PID" = "$attached_pid" ] && [ "$HEALTHY_IDENTITY" = "$cycle_watcher_identity" ]; then
+        sleep "$ATTACH_POLL"
+        continue
+      fi
+      if claim_healthy_watcher; then
         cycle_log_append unknown unknown lock-replaced "attached:$HEALTHY_PID"
         attached_pid=$HEALTHY_PID
         cycle_begin "$attached_pid" attached "$HEALTHY_IDENTITY"
-        report_attached
+        report_attached || return 1
+        continue
       fi
-      sleep "$ATTACH_POLL"
-      continue
     fi
     if wait_for_healthy_successor; then
       cycle_log_append unknown unknown attached-cycle-ended "attached:$HEALTHY_PID"
       attached_pid=$HEALTHY_PID
       cycle_begin "$attached_pid" attached "$HEALTHY_IDENTITY"
-      report_attached
+      report_attached || return 1
       continue
     fi
+    arm_owner_current || return 1
     if close_unobserved_cycle; then
       cycle_log_append unknown unknown attached-delivered-wake none
       return 0
@@ -402,15 +446,18 @@ case "${1:-}" in
   *) echo "usage: $(basename "$0") [--restart | --handling-delivered GENERATION --watcher-pid PID]" >&2; exit 2 ;;
 esac
 
+arm_claim wait || exit 1
 if [ "$mode" = handling-delivered ]; then
-  if fm_session_owner_mode_active "$STATE"; then
-    fm_recovery_marker_begin_handling "$STATE/.watcher-down" "$handling_generation" "$handling_watcher_pid" "$WATCH"
+  handling_rc=0
+  if [ "$arm_owner_mode" -eq 1 ]; then
+    fm_recovery_marker_begin_handling "$STATE/.watcher-down" "$handling_generation" "$handling_watcher_pid" "$WATCH" "$arm_binding" || handling_rc=$?
   else
-    fm_pid_alive "$handling_watcher_pid" \
+    { fm_pid_alive "$handling_watcher_pid" \
       && fm_watcher_lock_matches_pid "$STATE" "$WATCH" "$handling_watcher_pid" "$FM_HOME" \
-      && fm_recovery_marker_begin_handling "$STATE/.watcher-down" "$handling_generation"
+      && fm_recovery_marker_begin_handling "$STATE/.watcher-down" "$handling_generation"; } || handling_rc=$?
   fi
-  exit $?
+  fm_session_mutation_release
+  exit "$handling_rc"
 fi
 
 watcher_shutdown_liveness() {
@@ -450,12 +497,19 @@ stop_watcher() {
       fi
       [ "$status" -ne 2 ] || return 0
       if [ "$status" -eq 0 ] && [ "$sent" -eq 0 ]; then
-        if [ "$signal" = CONT ] && [ "$term_sent" -eq 0 ]; then
-          kill -TERM "$pid" 2>/dev/null || true
+        if arm_owner_current; then
+          if [ "$signal" = CONT ] && [ "$term_sent" -eq 0 ]; then
+            kill -TERM "$pid" 2>/dev/null || true
+            term_sent=1
+          fi
+          if [ "$signal" = TERM ] || arm_owner_current; then
+            kill -s "$signal" "$pid" 2>/dev/null || true
+            term_sent=1
+            sent=1
+          fi
+        elif [ "$relation" = predecessor ] && [ "$term_sent" -eq 0 ]; then
+          return 1
         fi
-        kill -s "$signal" "$pid" 2>/dev/null || true
-        term_sent=1
-        sent=1
       fi
       sleep 0.1
     done
@@ -475,10 +529,10 @@ stop_watcher() {
   return 1
 }
 
-if [ "$mode" = restart ] || fm_session_owner_mode_active "$STATE"; then
+if [ "$mode" = restart ] || [ "$arm_owner_mode" -eq 1 ]; then
   # Home-scoped stop: only the watcher pid recorded in THIS home's lock.
   lock_pid=$(cat "$WATCH_LOCK/pid" 2>/dev/null || true)
-  if fm_session_owner_mode_active "$STATE"; then
+  if [ "$arm_owner_mode" -eq 1 ]; then
     if fm_session_owner_pid_valid "$lock_pid" && {
       [ "$mode" = restart ] \
         || ! fm_watcher_owner_matches "$STATE" "$(cat "$WATCH_LOCK/owner-generation" 2>/dev/null || true)"
@@ -528,8 +582,7 @@ if [ "$mode" = arm ] && healthy_watcher; then
   cycle_mark_predecessor_successor "attached:$HEALTHY_PID"
   cycle_begin "$HEALTHY_PID" attached "$HEALTHY_IDENTITY"
   # Waiting on a cycle is not this arm's mutation; do not block a launch on it.
-  fm_session_mutation_release
-  report_attached
+  report_attached || exit 1
   attach_and_wait "$HEALTHY_PID"
   exit $?
 fi
@@ -544,12 +597,12 @@ child_confirmed=0
 stop_child() {
   local pid=${child-${!:-}} interrupted=${1:-0} rc=0
   STOP_CHILD_RC=0
-  if [ -n "$pid" ] && [ "$child_confirmed" -eq 0 ] && fm_session_owner_mode_active "$STATE"; then
+  if [ -n "$pid" ] && [ "$child_confirmed" -eq 0 ] && [ "$arm_owner_mode" -eq 1 ]; then
     [ "$interrupted" -eq 0 ] || trap '' HUP TERM INT
     stop_watcher "$pid" child || rc=$?
   else
     [ "$interrupted" -eq 0 ] || trap - HUP TERM INT
-    if [ -n "$pid" ]; then
+    if [ -n "$pid" ] && arm_owner_current; then
       kill -TERM "$pid" 2>/dev/null || true
     fi
   fi
@@ -580,7 +633,7 @@ child_out=$(mktemp "$STATE/.watch-arm-output.XXXXXX") || {
 handling_requested=0
 watcher_handling=${FM_WATCH_HANDLING_SUCCESSOR:-0}
 handling_caller_start=
-if fm_session_owner_mode_active "$STATE"; then
+if [ "$arm_owner_mode" -eq 1 ]; then
   [ "${FM_WATCH_REQUEST_HANDOFF:-0}" != 1 ] || handling_requested=1
   watcher_handling=$handling_requested
   if [ "$handling_requested" -eq 1 ]; then
@@ -593,6 +646,11 @@ if fm_session_owner_mode_active "$STATE"; then
 elif [ -n "${FM_WATCH_PREDECESSOR_ARM_PID:-}" ]; then
   handling_requested=1
   watcher_handling=1
+fi
+if ! arm_owner_current; then
+  rm -f "$child_out"
+  fm_session_mutation_release
+  exit 1
 fi
 FM_WATCH_HANDLING_SUCCESSOR="$watcher_handling" FM_WATCH_HANDLING_CALLER_PID="$PPID" \
   FM_WATCH_HANDLING_CALLER_START="$handling_caller_start" "$WATCH" >"$child_out" &
@@ -620,8 +678,8 @@ owned_child_finished() {
       child=
       child_out=
       cycle_mark_predecessor_successor "attached:$HEALTHY_PID"
-      report_attached
       cycle_begin "$HEALTHY_PID" attached "$HEALTHY_IDENTITY"
+      report_attached || return 1
       attach_and_wait "$HEALTHY_PID"
       return $?
     fi
@@ -659,6 +717,10 @@ owned_child_finished() {
 # collapsing when startup begins just before the next second boundary.
 deadline=$(( $(date +%s) + CONFIRM_TIMEOUT + 1 ))
 while :; do
+  if ! arm_owner_current; then
+    stop_child || true
+    exit 1
+  fi
   if healthy_watcher && [ "$HEALTHY_PID" = "$child" ]; then
     cycle_refresh_lock_before
     if ! handling_generation=$(handling_successor_generation); then
@@ -667,23 +729,27 @@ while :; do
       echo "watcher: FAILED - established successor could not inspect handling state"
       exit 1
     fi
-    if ! fm_session_owner_mode_active "$STATE" \
-      || { healthy_watcher && [ "$HEALTHY_PID" = "$child" ]; }; then
+    if [ "$arm_owner_mode" -eq 0 ] \
+      || { healthy_watcher && [ "$HEALTHY_PID" = "$child" ] && arm_owner_current; }; then
       if [ -z "$handling_generation" ] && [ "$handling_requested" -eq 1 ] \
-        && fm_session_owner_mode_active "$STATE" \
-        && ! fm_watcher_release_handling_wait "$STATE" "$child"; then
+        && [ "$arm_owner_mode" -eq 1 ] \
+        && ! fm_watcher_release_handling_wait "$STATE" "$child" "$arm_binding"; then
         stop_child || true
         echo "watcher: FAILED - could not release the handling successor"
         exit 1
       fi
-      fm_session_mutation_release
-      child_confirmed=1
       cycle_mark_predecessor_successor "started:$child"
+      if ! arm_owner_current; then
+        stop_child || true
+        exit 1
+      fi
+      child_confirmed=1
       if [ -n "$handling_generation" ]; then
         echo "watcher: started pid=$child (beacon fresh) recovery-generation=$handling_generation"
       else
         echo "watcher: started pid=$child (beacon fresh)"
       fi
+      fm_session_mutation_release
       wait "$child"
       rc=$?
       owned_child_finished "$rc"
@@ -691,7 +757,7 @@ while :; do
     fi
   fi
   if { [ -n "$HEALTHY_PID" ] && [ "$HEALTHY_PID" != "$child" ] \
-    && ! fm_session_owner_mode_active "$STATE"; } || ! fm_pid_alive "$child"; then
+    && [ "$arm_owner_mode" -eq 0 ]; } || ! fm_pid_alive "$child"; then
     wait "$child"
     rc=$?
     fm_session_mutation_release
@@ -702,7 +768,7 @@ while :; do
   sleep 0.2
 done
 
-fm_session_owner_mode_active "$STATE" || trap - HUP TERM INT
+[ "$arm_owner_mode" -eq 1 ] || trap - HUP TERM INT
 print_watch_output "$child_out"
 stop_child || { cycle_log_append 1 none confirmation-timeout none; exit 1; }
 rc=$STOP_CHILD_RC
