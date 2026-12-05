@@ -1900,6 +1900,11 @@ watcher_event_read() {
   TMPDIR="$FM_CHECK_SCRATCH_DIR" FM_BACKEND_EVENTS_CAPABILITY_CONFIRMED=1 fm_backend_wait_transition "$@"
 }
 
+watcher_owner_current() {
+  ! fm_session_owner_mode_active "$STATE" \
+    || fm_watcher_owner_matches "$STATE" "${watcher_owner_generation:-}"
+}
+
 # event_wait_or_sleep: the terminal wait of each supervision cycle. For a home
 # with push-capable windows (herdr), it replaces the blind `sleep POLL` with a
 # bounded wait on the backend's native transition stream, so a crew going
@@ -1976,6 +1981,7 @@ event_wait_or_sleep() {
   case "$rc" in
     0)
       _event_cap_fails=0
+      watcher_owner_current || exit 0
       handle_push_transition "$first_backend" "$first_session" "$rec"
       ;;
     2)
@@ -2030,11 +2036,15 @@ watcher_record_identity() {
 }
 
 watcher_launch_bound=0
+watcher_owner_generation=
 if fm_session_owner_mode_active "$STATE"; then
   watcher_launch_bound=1
   trap watcher_interrupted HUP INT TERM
 fi
 fm_session_mutation_allowed fm-watch || exit 1
+if [ "$watcher_launch_bound" -eq 1 ]; then
+  watcher_owner_generation=$(fm_watcher_owner_generation "$STATE") || exit 1
+fi
 if ! fm_lock_try_acquire "$WATCH_LOCK"; then
   BEAT="$STATE/.last-watcher-beat"
   if [ -n "${FM_LOCK_HELD_PID:-}" ]; then
@@ -2055,7 +2065,11 @@ if ! fm_lock_try_acquire "$WATCH_LOCK"; then
   exit 0
 fi
 if [ "$watcher_launch_bound" -eq 1 ]; then
-  : > "$WATCH_LOCK/starting" || exit 1
+  if ! { : > "$WATCH_LOCK/starting" \
+    && printf '%s\n' "$watcher_owner_generation" > "$WATCH_LOCK/owner-generation"; }; then
+    fm_lock_release "$WATCH_LOCK"
+    exit 1
+  fi
   watcher_record_identity
 fi
 WATCHER_RECOVERY_PENDING=0
@@ -2156,10 +2170,14 @@ watcher_cleanup() {
   fm_check_output_cleanup
   fm_custom_check_snapshot_cleanup
   fm_pr_closure_stage_cleanup
-  if [ "$owns_lock" -eq 1 ] \
-    && ! fm_recovery_transition "$WATCHER_DOWNTIME_MARKER" "$transition" "$WATCH_LOCK" downtime; then
-    echo "watcher: recovery state could not be persisted; retaining stale lock evidence" >&2
-    cleanup_status=1
+  if [ "$owns_lock" -eq 1 ]; then
+    if ! watcher_owner_current; then
+      fm_lock_release "$WATCH_LOCK"
+      owns_lock=0
+    elif ! fm_recovery_transition "$WATCHER_DOWNTIME_MARKER" "$transition" "$WATCH_LOCK" downtime; then
+      echo "watcher: recovery state could not be persisted; retaining stale lock evidence" >&2
+      cleanup_status=1
+    fi
   fi
   if [ -n "$WATCHER_CHECKPOINT_CLOSE" ] && [ "$owns_lock" -eq 1 ] \
     && [ "$cleanup_status" -eq 0 ] && [ ! -e "$WATCH_LOCK" ] && [ ! -L "$WATCH_LOCK" ]; then
@@ -2278,6 +2296,7 @@ fi
 # between receipt publication and fixed-path removal.
 # Finish only identity-bound retirement receipts before any check can run.
 retirement_wake=
+watcher_owner_current || exit 0
 if ! fm_pr_poll_retirement_recover_all "$STATE" "$SCRIPT_DIR/fm-pr-poll.sh"; then
   retirement_wake="check: rejected unauthenticated PR poll retirement receipts:$FM_PR_POLL_RETIREMENT_REJECTED"
   fm_wake_append check pr-poll-retirement "$retirement_wake" || exit 1
@@ -2292,14 +2311,17 @@ if [ "$watcher_launch_bound" -eq 1 ] && [ "${FM_WATCH_HANDLING_SUCCESSOR:-0}" = 
   while [ -e "$WATCH_LOCK/awaiting-handling" ]; do
     watcher_sleep 1
     [ -e "$WATCH_LOCK/awaiting-handling" ] || break
+    watcher_owner_current || exit 0
     watcher_handling_authorized || exit 1
     watcher_publish_beat || exit 0
   done
+  watcher_owner_current || exit 0
   watcher_handling_authorized || exit 1
 fi
 [ -z "$retirement_wake" ] || wake "$retirement_wake"
 
 while :; do
+  watcher_owner_current || exit 0
   if [ "$watcher_launch_bound" -eq 1 ]; then
     watcher_publish_beat startup || exit 1
     watcher_complete_startup || exit 1

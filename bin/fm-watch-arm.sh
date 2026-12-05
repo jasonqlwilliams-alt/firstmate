@@ -475,11 +475,14 @@ stop_watcher() {
   return 1
 }
 
-if [ "$mode" = restart ]; then
+if [ "$mode" = restart ] || fm_session_owner_mode_active "$STATE"; then
   # Home-scoped stop: only the watcher pid recorded in THIS home's lock.
   lock_pid=$(cat "$WATCH_LOCK/pid" 2>/dev/null || true)
   if fm_session_owner_mode_active "$STATE"; then
-    if fm_session_owner_pid_valid "$lock_pid"; then
+    if fm_session_owner_pid_valid "$lock_pid" && {
+      [ "$mode" = restart ] \
+        || ! fm_watcher_owner_matches "$STATE" "$(cat "$WATCH_LOCK/owner-generation" 2>/dev/null || true)"
+    }; then
       lock_start=$(cat "$WATCH_LOCK/start" 2>/dev/null) || lock_start=
       fm_session_owner_token_valid "$lock_start" || lock_start=
       restart_rc=0

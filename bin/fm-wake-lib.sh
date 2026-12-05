@@ -204,6 +204,20 @@ fm_watcher_lock_unheld() {
   [ -z "$pid" ]
 }
 
+fm_watcher_owner_generation() {
+  local lock="$1/.lock"
+  [ -e "$lock" ] || [ -L "$lock" ] || return 0
+  fm_session_lock_read "$lock" || return 1
+  case "$FM_SESSION_LOCK_KIND" in
+    launch|native|startup) printf '%s\n' "$FM_SESSION_LOCK_GENERATION" ;;
+  esac
+}
+
+fm_watcher_owner_matches() {
+  local current
+  current=$(fm_watcher_owner_generation "$1") && [ "$current" = "$2" ]
+}
+
 FM_WATCHER_MATCHED_IDENTITY=
 fm_watcher_lock_matches_pid() {
   local state=$1 watch_path=$2 pid=$3 home=${4:-$FM_HOME} mode=${5:-} grace=${6:-}
@@ -230,6 +244,7 @@ fm_watcher_lock_matches_pid() {
   fi
   if [ "$record" != "$lockdir" ]; then
     [ ! -e "$record/starting" ] && [ ! -L "$record/starting" ] \
+      && FM_HOME="$home" fm_watcher_owner_matches "$state" "$(cat "$record/owner-generation" 2>/dev/null || true)" \
       && fm_lock_points_to_owner "$lockdir" "$record" || return 1
   fi
   FM_WATCHER_MATCHED_IDENTITY=$lock_identity
@@ -528,6 +543,7 @@ fm_lock_clean_known_files() {
     "$lockdir/start" \
     "$lockdir/fm-home" \
     "$lockdir/pid-identity" \
+    "$lockdir/owner-generation" \
     "$lockdir/role" \
     "$lockdir/starting" \
     "$lockdir/awaiting-handling" \

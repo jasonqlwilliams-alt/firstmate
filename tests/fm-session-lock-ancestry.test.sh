@@ -1208,7 +1208,7 @@ assert_watcher_waits_for_shutdown_proof() {
 test_unbound_watch_arm_holds_claim_until_confirmed() {
   local mode=${1:-confirm} confirm_timeout=10 rc=0 expected_rc=1
   local home fakebin real_ln real_mv real_touch real_stat real_rm arm launcher paused_watcher i state predecessor= wake_reason=
-  local request_handoff=0 child_arm
+  local request_handoff=0 child_arm claim_probe=0
   local -a arm_command
   home=$(launch_owner_home "watch-arm-$mode")
   case "$mode" in timeout|overdue) confirm_timeout=1 ;; esac
@@ -1310,6 +1310,7 @@ SH
       ;;
   esac
   case "$mode" in handling-*) request_handoff=1 ;; esac
+  case "$mode" in confirm|handling-*) claim_probe=1 ;; esac
   if [ "$mode" = legacy ]; then
     rm "$home/config/session-lock-owner"
     rm "$home/state/.last-watcher-beat"
@@ -1351,9 +1352,16 @@ SH
     OWNER_RECORD_PIDS="$OWNER_RECORD_PIDS $child_arm"
   fi
   owner_fixture_wait "$home/watcher-singleton"
-  FM_HOME="$home" FM_BIN="$ROOT/bin" "$ROOT/bin/fm-session-launch.sh" -- bash -ec '
+  FM_HOME="$home" FM_BIN="$ROOT/bin" FM_TEST_CLAIM_PROBE="$claim_probe" "$ROOT/bin/fm-session-launch.sh" -- bash -ec '
     : > "$FM_HOME/launch-entered"
-    "$FM_BIN/fm-lock.sh"
+    if [ "$FM_TEST_CLAIM_PROBE" = 1 ]; then
+      . "$FM_BIN/fm-wake-lib.sh"
+      fm_lock_acquire_wait "$STATE/.lock.acquire"
+      : > "$FM_HOME/claim-opened"
+      trap '\''fm_lock_release "$STATE/.lock.acquire"'\'' EXIT
+    else
+      "$FM_BIN/fm-lock.sh"
+    fi
     test -e "$FM_HOME/singleton-write-finished"
     if [ -e "$FM_HOME/downtime-case" ]; then
       grep -qF -f "$FM_HOME/downtime-case" "$FM_HOME/state/.watch-deliveries.log"
@@ -1403,6 +1411,7 @@ SH
   fi
   for i in $(seq 1 20); do
     assert_absent "$home/state/.lock" "a launch published while the watcher was initializing"
+    assert_absent "$home/claim-opened" "the acquisition claim opened while the watcher was initializing"
     sleep 0.05
   done
   : > "$home/allow-singleton"
@@ -1414,6 +1423,7 @@ SH
   ' || fail "the initializing watcher cannot be authenticated for restart"
   for i in $(seq 1 20); do
     assert_absent "$home/state/.lock" "a launch published using the predecessor's beacon"
+    assert_absent "$home/claim-opened" "the acquisition claim opened using the predecessor's beacon"
     sleep 0.05
   done
   if [[ "$mode" = late-queued || "$mode" = handling-queued || "$mode" = handling-abandoned* ]]; then
@@ -1424,7 +1434,7 @@ SH
   if [ "$mode" = handling-empty ]; then
     owner_fixture_wait "$home/watcher-handoff"
     for i in $(seq 1 20); do
-      assert_absent "$home/state/.lock" 'a replacement published while handoff removal was blocked'
+      assert_absent "$home/claim-opened" 'the acquisition claim opened while handoff removal was blocked'
       sleep 0.05
     done
     : > "$home/allow-handoff"
@@ -1516,7 +1526,7 @@ SH
   kill -CONT "$paused_watcher" || fail "could not resume the confirmed watcher"
   owner_fixture_wait_for_exit "$paused_watcher"
   OWNER_RECORD_STOPPED_PID=
-  pass "session lock: a launch waits for watcher startup and proceeds during the confirmed cycle"
+  pass "session lock: the acquisition claim opens after watcher startup and confirmation"
 }
 
 test_failed_watcher_lock_cannot_confirm_old_beacon() {

@@ -144,6 +144,8 @@ The gitignored per-home file `config/session-lock-owner` enables launch-bound ow
 Leave it absent in every primary and secondmate home until that home is deliberately enabled as described below.
 Unbound recovery holds the acquisition claim through its mutations, and a launch waits for that claim.
 An unbound watcher start holds the claim until startup recovery and the first beacon are complete, or until failed-start cleanup finishes.
+A watcher checks for a change of owner before its next poll or push event, and a replacement session rejects a watcher started under a different owner.
+An ownership change during a poll can leave that poll's actions in flight until the next check.
 On restart the claim also covers the bounded wait for the predecessor's shutdown.
 If the predecessor or an initializing watcher exceeds its shutdown window, the arm refuses the restart or stop and reports its PID and process state for manual shutdown.
 The acquisition claim stays held until the watcher has exited or its process identity has changed.
@@ -155,6 +157,7 @@ If process scans fail or still find live sweep processes when the cleanup window
 A process group first discovered after the cleanup window keeps the claim held until manual recovery if the final scan still finds it running.
 When the whole-sweep deadline fires while a clone refresh is stopped, cleanup can kill the refresh without resuming it for rollback, leaving a Git lock that the next refresh may need to recover.
 A clone-refresh timeout leaves a diagnostic in the report and allows the stage to report completion if the other checks finish.
+A slow cleanup scan after clone refresh can push the startup network stage past its deadline and leave it reported as incomplete, with the acquisition claim held until cleanup proves the clone group has stopped.
 Only descendants of the claim-holding worker can use that worker's identity.
 Terminal servers started during continuing-sweep recovery run in their own process sessions and survive sweep cleanup.
 A remote secondmate's in-flight fetch or fast-forward can finish after the local sweep deadline releases the claim.
