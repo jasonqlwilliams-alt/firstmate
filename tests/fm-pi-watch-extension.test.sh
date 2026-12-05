@@ -3407,6 +3407,7 @@ test_opencode_primary_watch_plugin_rearms_after_wake() {
   : > "$home/state/task.meta"
   if [ "$mode" = waiting ]; then
     printf 'launch-v1\n' > "$home/config/session-lock-owner"
+    # shellcheck disable=SC2016 # The generated lock stub expands its positional argument.
     printf '#!/bin/sh\n[ "$1" = verify-hook ]\n' > "$repo/bin/fm-lock.sh"
     chmod +x "$repo/bin/fm-lock.sh"
   fi

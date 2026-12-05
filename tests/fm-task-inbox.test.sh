@@ -578,6 +578,7 @@ SH
   rec=$(inbox_lib "$state" fm_task_inbox_write "$state" t1 "second instruction")
   age_path "$rec"
 
+  # shellcheck disable=SC2016 # The replacement shell expands its environment and argument.
   FM_HOME="$dir" FM_BIN="$ROOT/bin" "$ROOT/bin/fm-session-launch.sh" -- bash -ec '
     "$FM_BIN/fm-lock.sh"
     . "$FM_BIN/fm-wake-lib.sh"

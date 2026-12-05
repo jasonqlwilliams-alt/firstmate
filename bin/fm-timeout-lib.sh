@@ -174,7 +174,7 @@ fm_cancel_startup_child() {
 }
 
 fm_run_startup_interruptible() {
-  local startup_child= startup_cancel= rc=0 restore_monitor=0
+  local startup_child='' startup_cancel='' rc=0 restore_monitor=0
   if [ "$1" = --own-group ]; then
     shift
     if [[ "$-" != *m* ]]; then
@@ -200,7 +200,7 @@ fm_run_startup_interruptible() {
 # created. With --deadline-only, a command that exits normally without timing
 # out leaves its session alone.
 fm_run_startup_deadline() {  # [--deadline-only] --network-budget <seconds> <seconds> <command...>
-  local scope=startup scanner python= network_budget
+  local scope=startup scanner python='' network_budget
   if [ "${1:-}" = --deadline-only ]; then
     scope=deadline
     shift
@@ -221,6 +221,7 @@ fm_run_startup_deadline() {  # [--deadline-only] --network-budget <seconds> <sec
       }
       ;;
   esac
+  # shellcheck disable=SC2016 # Node evaluates the template literals.
   exec node -e '
     const { execFileSync, spawn } = require("node:child_process");
     const { writeFileSync } = require("node:fs");

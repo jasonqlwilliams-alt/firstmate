@@ -1239,6 +1239,7 @@ childProcess.spawn = (...args) => {
   return child;
 };
 JS
+  # shellcheck disable=SC2016 # The fixture shell expands its positional argument.
   NODE_OPTIONS="--require=$preload" FM_TEST_CANCELLED_RUNNER_PID="$pid_file" \
     fm_test_run_fixture bash -uc '
       . "$1/bin/fm-timeout-lib.sh"
@@ -1300,6 +1301,7 @@ childProcess.execFileSync = (file, args, ...options) => {
   return scan(file, args, ...options);
 };
 JS
+  # shellcheck disable=SC2016 # The fixture shell expands its positional arguments.
   FM_TEST_ROLLBACK="$home" FM_TEST_ROLLBACK_MODE="$mode" NODE_OPTIONS="--require=$preload" fm_test_start_fixture bash -uc '
     . "$1/bin/fm-timeout-lib.sh"
     fm_run_startup_interruptible fm_run_startup_deadline --deadline-only --network-budget 2 3 bash "$2" "$3"
@@ -1328,6 +1330,7 @@ test_unavailable_startup_scanner_prevents_work() {
     options=()
     [ "$scope" != deadline ] || options=(--deadline-only)
     rc=0
+    # shellcheck disable=SC2016 # Each child shell expands its own script.
     PATH="$fakebin:$PATH" FM_TEST_STARTUP_UNSCANNED="$ran" fm_test_run_fixture bash -uc '
       . "$1/bin/fm-timeout-lib.sh"
       shift
@@ -1364,6 +1367,7 @@ test_startup_only_group_timeout_preserves_claim() {
   [ -s "$scan_failure" ] || fail 'startup cancellation did not reach the sweep reaper'
   kill -KILL -- "-$startup" || fail 'the startup group exited before the hard-kill fixture'
   wait "$startup" 2>/dev/null || true
+  # shellcheck disable=SC2016 # The successor shell expands its launch environment.
   FM_HOME="$home" FM_ROOT_OVERRIDE="$root" fm_test_start_fixture "$root/bin/fm-session-launch.sh" -- bash -ec '
     : > "$FM_HOME/digest-successor-entered"
     "$FM_ROOT_OVERRIDE/bin/fm-lock.sh"
@@ -1414,8 +1418,10 @@ test_continuing_sweep_cannot_outlive_its_claim() {
 sleep "${FM_FAKE_SUMMARY_SLEEP:-0}"
 SH
   git init -q "$home/remote" || fail 'could not create the refresh remote'
-  git -C "$home/remote" config maintenance.autoDetach true &&
-    git -C "$home/remote" config gc.autoDetach true || fail 'could not set ordinary Git defaults'
+  {
+    git -C "$home/remote" config maintenance.autoDetach true &&
+      git -C "$home/remote" config gc.autoDetach true
+  } || fail 'could not set ordinary Git defaults'
   git -C "$home/remote" -c user.name=fixture -c user.email=fixture@example.invalid \
     -c commit.gpgsign=false -c maintenance.auto=false commit -qm initial --allow-empty \
     || fail 'could not populate the refresh remote'
@@ -1619,22 +1625,26 @@ JS
     if [ "$deadline" = maintenance ]; then
       clone="$home/clone"
       git init -q "$clone" || fail 'could not create the clone refresh fixture'
-      git -C "$clone" config maintenance.strategy gc &&
-        git -C "$clone" config maintenance.auto true &&
-        git -C "$clone" config maintenance.autoDetach true &&
-        git -C "$clone" config gc.autoDetach true &&
-        git -C "$clone" config gc.autoPackLimit 1 &&
-        git -C "$clone" config gc.cruftPacks true &&
-        git -C "$clone" config gc.recentObjectsHook 'exec "$FM_HOME/hold-maintenance"' \
-        || fail 'could not configure maintenance in the refresh fixture'
+      # shellcheck disable=SC2016 # Git's hook shell expands FM_HOME at runtime.
+      {
+        git -C "$clone" config maintenance.strategy gc &&
+          git -C "$clone" config maintenance.auto true &&
+          git -C "$clone" config maintenance.autoDetach true &&
+          git -C "$clone" config gc.autoDetach true &&
+          git -C "$clone" config gc.autoPackLimit 1 &&
+          git -C "$clone" config gc.cruftPacks true &&
+          git -C "$clone" config gc.recentObjectsHook 'exec "$FM_HOME/hold-maintenance"'
+      } || fail 'could not configure maintenance in the refresh fixture'
       for object in first second; do
-        object=$(printf '%s\n' "$object" | git -C "$clone" hash-object -w --stdin) &&
-          printf '%s\n' "$object" | git -C "$clone" pack-objects .git/objects/pack/pack >/dev/null \
-          || fail 'could not seed a pack for automatic maintenance'
+        {
+          object=$(printf '%s\n' "$object" | git -C "$clone" hash-object -w --stdin) &&
+            printf '%s\n' "$object" | git -C "$clone" pack-objects .git/objects/pack/pack >/dev/null
+        } || fail 'could not seed a pack for automatic maintenance'
       done
-      git -C "$clone" prune-packed &&
-        touch -t 200001010000 "$clone"/.git/objects/pack/*.pack \
-        || fail 'could not age the unreachable fixture objects'
+      {
+        git -C "$clone" prune-packed &&
+          touch -t 200001010000 "$clone"/.git/objects/pack/*.pack
+      } || fail 'could not age the unreachable fixture objects'
     fi
     rm -f "$home/refresh-pid"
     began=$SECONDS
@@ -1735,7 +1745,7 @@ JS
           ;;
         *) assert_present "$home/refresh-rollback" "the $deadline cleanup cut off a refresh after TERM" ;;
       esac
-      assert_equals done "$(sed -n 's/^state=//p' "$home/state/.startup-network.status")" \
+      assert_equals 'done' "$(sed -n 's/^state=//p' "$home/state/.startup-network.status")" \
         'a clone-only timeout marked the whole stage incomplete'
       assert_equals 0 "$(sed -n 's/^rc=//p' "$home/state/.startup-network.status")" \
         'a clone-only timeout published an unsuccessful stage'
@@ -1816,6 +1826,7 @@ JS
       assert_contains "$output" "$reason" "$command did not report the cause of the held claim"
       assert_contains "$output" 'restart the host' "$command did not name the manual recovery"
     done
+    # shellcheck disable=SC2016 # The replacement shell expands its launch environment.
     FM_HOME="$home" FM_ROOT_OVERRIDE="$root" fm_test_start_fixture "$root/bin/fm-session-launch.sh" -- bash -ec '
       : > "$FM_HOME/replacement-entered"
       "$FM_ROOT_OVERRIDE/bin/fm-lock.sh"

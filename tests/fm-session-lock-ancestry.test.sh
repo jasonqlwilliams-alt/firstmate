@@ -1207,7 +1207,7 @@ assert_watcher_waits_for_shutdown_proof() {
 
 test_unbound_watch_arm_holds_claim_until_confirmed() {
   local mode=${1:-confirm} confirm_timeout=10 rc=0 expected_rc=1
-  local home fakebin real_ln real_mv real_touch real_stat real_rm arm launcher paused_watcher i state predecessor= wake_reason=
+  local home fakebin real_ln real_mv real_touch real_stat real_rm arm launcher paused_watcher i state predecessor='' wake_reason=''
   local request_handoff=0 child_arm claim_probe=0
   local -a arm_command
   home=$(launch_owner_home "watch-arm-$mode")

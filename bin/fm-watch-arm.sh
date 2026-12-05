@@ -474,7 +474,7 @@ watcher_shutdown_token() {
 }
 
 stop_watcher() {
-  local pid=$1 relation=$2 recorded=${3:-} start= signal status stop_deadline state sent term_sent=0
+  local pid=$1 relation=$2 recorded=${3:-} start='' signal status stop_deadline state sent term_sent=0
   for signal in TERM CONT; do
     sent=0
     stop_deadline=$((SECONDS + 6))
