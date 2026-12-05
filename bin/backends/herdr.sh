@@ -1883,15 +1883,17 @@ fm_backend_herdr_projection_order_best_effort() {  # <session> <created-workspac
 # fds, so a pipe-capturing caller such as Linux `fm-remote-doctor.sh --fix`
 # can reach EOF once this function returns. Bounded poll for the server to
 # report running.
-# If startup capture is unavailable, launch output goes to /dev/null and only status diagnostics can accompany the timeout.
+# If the server refuses to bind, launch stderr goes to /dev/null and the
+# readiness timeout includes the last readable status diagnostic when available.
 fm_backend_herdr_server_ensure() {  # <session> [diagnosed]
-  local session=$1 diagnostics=${2:-} sample i launch_log= launch_reason= status_reason=
+  local session=$1 diagnostics=${2:-} sample i status_reason=
   for ((i = 0; i <= 20; i++)); do
     sample=$(
       fm_backend_herdr_cli_diagnosed "$session" status --json || true
       if [ "$(printf '%s' "$FM_BACKEND_HERDR_CLI_OUT" | jq -r '.server.running // false' 2>/dev/null)" = true ]; then
         printf 'running'
-      elif [ "$diagnostics" = diagnosed ] && [ -n "$FM_BACKEND_HERDR_CLI_REASON" ]; then
+      elif [ "$diagnostics" = diagnosed ] && [ -n "$FM_BACKEND_HERDR_CLI_REASON" ] &&
+        [[ $FM_BACKEND_HERDR_CLI_ERR$FM_BACKEND_HERDR_CLI_OUT = *[![:space:]]* ]]; then
         printf 'error:%s' "$FM_BACKEND_HERDR_CLI_REASON"
       fi
     )
@@ -1900,47 +1902,20 @@ fm_backend_herdr_server_ensure() {  # <session> [diagnosed]
       error:*) status_reason=${sample#error:} ;;
     esac
     if [ "$i" -eq 0 ]; then
-      if [ "$diagnostics" = diagnosed ] && command -v perl >/dev/null 2>&1; then
-        launch_log=$(mktemp "${TMPDIR:-/tmp}/fm-herdr-server.XXXXXX" 2>/dev/null) || launch_log=
-      fi
       (
         # shellcheck source=bin/fm-launch-policy-lib.sh
         . "$FM_BACKEND_HERDR_ROOT/bin/fm-launch-policy-lib.sh"
         fm_launch_environment_clear
-        if [ -n "$launch_log" ] && exec 3> >(
-          fm_backend_herdr_close_inherited_fds
-          exec perl -MFcntl=O_WRONLY,O_APPEND,O_NOFOLLOW -e '
-            my $path = shift;
-            while (sysread(STDIN, my $chunk, 8192)) {
-              next unless defined $path;
-              my $log;
-              if (sysopen($log, $path, O_WRONLY | O_APPEND | O_NOFOLLOW) && -f $log && -O $log) {
-                print {$log} $chunk;
-                close $log;
-              } else {
-                undef $path;
-              }
-            }
-          ' "$launch_log"
-        ); then
-          exec 1>&3 2>&1 3>&-
-        fi
+        exec </dev/null >/dev/null 2>&1
         fm_backend_herdr_close_inherited_fds
         fm_backend_herdr_cli "$session" server
-      ) </dev/null >/dev/null 2>&1 &
+      ) &
     else
       sleep 0.5
     fi
   done
-  if [ -n "$launch_log" ]; then
-    if [ "$sample" != running ]; then
-      launch_reason=$(awk 'NF { last = $0 } END { print last }' "$launch_log")
-      [ -z "$launch_reason" ] || launch_reason=$(fm_backend_herdr_failure_reason "$launch_reason" '' 1)
-    fi
-    rm -f -- "$launch_log"
-  fi
   [ "$sample" != running ] || return 0
-  echo "error: herdr server for session '$session' did not report running within 10s${launch_reason:+ (server launch: $launch_reason)}${status_reason:+ (status: $status_reason)}" >&2
+  echo "error: herdr server for session '$session' did not report running within 10s${status_reason:+ (status: $status_reason)}" >&2
   return 1
 }
 
