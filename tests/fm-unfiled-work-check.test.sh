@@ -338,6 +338,21 @@ test_full_markdown_rows_leave_unrelated_alerts_enabled() {
   pass "the full Markdown title and body file their references while unrelated work ages"
 }
 
+test_long_artifact_names_leave_alerts_enabled() {
+  local dir data long_directory long_markdown
+  dir=$(make_case long-artifact-names)
+  data="$dir/home/data"
+  long_directory=$(printf '%0255d' 0)
+  long_markdown=$(printf '%0252d.md' 0)
+  mkdir "$data/$long_directory" || fail "could not create long directory fixture"
+  touch "$data/$long_markdown" "$data/ordinary.md" || fail "could not create Markdown fixtures"
+  stop_silently "$dir" "$NOW"
+  assert_alerts "$dir" 0
+  stop_silently "$dir" "$DUE"
+  assert_alerts "$dir" 3 "data/$long_directory" "data/$long_markdown" data/ordinary.md
+  pass "artifacts with filesystem-length names and their siblings all age and alert"
+}
+
 test_unsupported_backend_does_not_query_or_time_work() {
   local dir log
   dir=$(make_case unsupported)
@@ -616,6 +631,7 @@ test_archive_fallback_and_backlog_relative_paths
 test_indeterminate_archive_logs_diagnostic
 test_filing_and_disappearance_retire_seen_record
 test_full_markdown_rows_leave_unrelated_alerts_enabled
+test_long_artifact_names_leave_alerts_enabled
 test_unsupported_backend_does_not_query_or_time_work
 test_effective_manual_config
 test_committed_alert_survives_interrupted_ledger_update
