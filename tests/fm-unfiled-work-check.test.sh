@@ -74,7 +74,7 @@ CLOCK
 - [ ] flight-checkbox - running (since 2026-12-04)
 ## Queued
 - [ ] queued-task - waiting (since 2026-12-04)
-## Done
+## Done(2026)
 - [x] done-task - finished (done 2026-12-04)
 MD
   printf '## Archived 2026-12-01\n- [x] archived-task - old (done 2026-12-01)\n' > "$dir/home/data/done-archive.md"
@@ -147,7 +147,8 @@ test_markdown_sources_and_exclusions() {
   for id in live-task flight-checkbox queued-task done-task archived-task cfg-archive default-body custom-body \
     directory-ref helm-mate draft-mate meta-mate extensions handoff remote-secondmates \
     session-handoffs .hidden indented invalid suffix prefix review "review notes" notes-example \
-    done-open archived-example configured-example; do
+    done-open archived-example configured-example archived-open archived-flying archived-title-path \
+    archived-body-path held-only; do
     mkdir "$data/$id"
   done
   for name in captain captain-shared learnings memory-archive note-archive projects system-state charter \
@@ -175,15 +176,28 @@ test_markdown_sources_and_exclusions() {
 MD
   printf '  Archived body reference to data/default-body/archive.txt\n## Notes\n- [x] archived-example - example\n' \
     >> "$data/done-archive.md"
-  printf '[markdown]\narchive = "data/Done #1.md" # historical rows\n' > "$dir/home/.tasks.toml"
+  printf '[ markdown ]\narchive = ""\narchive = "data/Done #1.md" # historical rows\n' > "$dir/home/.tasks.toml"
   printf '%s\n' '## Archived 2026-12-01' '- [x] cfg-archive - filed earlier' \
     '  Archive body reference to data/custom-body' '## Notes' \
     '- [x] configured-example - example' > "$data/Done #1.md"
+  cat > "$dir/home/prunable.md" <<'MD'
+## In flight
+- **archived-flying** - In flight work
+## Queued
+- [ ] archived-open - title (see data/archived-title-path/report.md) (hold: waiting on data/held-only/report.md) (hold-kind: captain)
+  Supporting record data/archived-body-path/report.md
+MD
+  (
+    cd "$dir/home" || exit 1
+    export HOME="$dir" TASKS_AXI_BACKEND=markdown TASKS_AXI_FILE="$dir/home/prunable.md"
+    tasks-axi prune --state queued --keep 0 >/dev/null &&
+      tasks-axi prune --state in_flight --keep 0 >/dev/null
+  ) || fail "tasks-axi must produce both archive row types"
   stop_silently "$dir" "$NOW"
   stop_silently "$dir" "$DUE"
-  assert_alerts "$dir" 11 data/indented data/invalid data/suffix data/prefix \
+  assert_alerts "$dir" 12 data/indented data/invalid data/suffix data/prefix \
     data/preamble-example.md data/review.md data/review data/notes-example \
-    data/done-open data/archived-example data/configured-example
+    data/done-open data/archived-example data/configured-example data/held-only
   pass "Markdown lookup respects the row grammar in the active backlog and both archives"
 }
 
@@ -191,35 +205,48 @@ test_archive_fallback_and_backlog_relative_paths() {
   local dir data
   dir=$(make_case relocated)
   data="$dir/home/instance/records"
-  mkdir -p "$data/encoded dir" "$data/relative-dir" "$data/old-task" "$dir/.tasks-axi"
-  touch "$data/encoded file.md" "$data/relative.md" "$data/unfiled.md"
+  mkdir -p "$data/encoded dir" "$data/relative-dir" "$data/home-relative" "$data/old-task" "$dir/.tasks-axi"
+  touch "$data/encoded file.md" "$data/relative.md" "$data/unfiled.md" "$data/anchor.md" \
+    "$data/query#name.md" "$data/url-only.md" "$data/wrong-alias.md" "$data/absolute.md"
   printf '[markdown]\npath = "records/wrong.md"\n' > "$dir/home/instance/.tasks.toml"
-  printf "[markdown]\narchive = 'records/User History #1.md'\n" > "$dir/.tasks-axi/config.toml"
+  printf "[ markdown ]\narchive = 'records/unused.md'\narchive = 'records/User History #1.md'\n" \
+    > "$dir/.tasks-axi/config.toml"
   printf '## Archived 2026-12-01\n- [x] old-task - archived\n' > "$data/User History #1.md"
   cat > "$data/backlog.md" <<'MD'
 ## Queued
 - [ ] references - files records/relative.md and [the report](records/encoded%20dir/report.md)
   Includes [encoded file](records/encoded%20file.md) and records/relative-dir/report.md.
+  See [the findings](records/anchor.md#findings) and [the review](records/query%23name.md?view=full#summary).
+  Older path data/wrong-alias.md and remote URL https://tracker.example/?file=records/url-only.md.
+  Also see instance/records/home-relative/report.md.
 MD
+  printf '  The absolute address is <%s>.\n' "$data/absolute.md" >> "$data/backlog.md"
   stop_silently "$dir" "$NOW" FM_DATA_OVERRIDE="$data"
   stop_silently "$dir" "$DUE" FM_DATA_OVERRIDE="$data"
-  assert_alerts "$dir" 1 "instance/records/unfiled.md"
+  assert_alerts "$dir" 3 instance/records/unfiled.md instance/records/url-only.md instance/records/wrong-alias.md
   pass "the user archive fallback and backlog-relative link destinations file their work"
 }
 
 test_indeterminate_archive_logs_diagnostic() {
-  local dir log
-  dir=$(make_case indeterminate-archive)
-  log="$dir/home/state/turn-gap.log"
-  mkdir "$dir/home/data/unfiled"
-  printf '[markdown]\narchive = 7\n' > "$dir/home/.tasks.toml"
-  stop_silently "$dir" "$NOW"
-  assert_absent "$dir/home/state/.unfiled-work-seen" "an indeterminate archive must prevent timing"
-  assert_present "$log" "the stop log must record why the check was skipped"
-  assert_equals 1 "$(wc -l < "$log" | tr -d ' ')" "the skipped Stop must append one diagnostic"
-  assert_grep 'cannot resolve the Markdown archive' "$log" "the diagnostic must name the archive lookup"
-  assert_private_log "$log"
-  pass "an indeterminate archive records a private diagnostic and skips the scan"
+  local dir log config scope
+  for scope in project user; do
+    dir=$(make_case "indeterminate-archive-$scope")
+    log="$dir/home/state/turn-gap.log"
+    mkdir "$dir/home/data/unfiled" "$dir/.tasks-axi"
+    if [ "$scope" = project ]; then
+      config="$dir/home/.tasks.toml"
+    else
+      config="$dir/.tasks-axi/config.toml"
+    fi
+    printf '[ markdown ]\narchive = "data/history.md"\narchive = " "\n' > "$config"
+    stop_silently "$dir" "$NOW"
+    assert_absent "$dir/home/state/.unfiled-work-seen" "an indeterminate archive must prevent timing"
+    assert_present "$log" "the stop log must record why the check was skipped"
+    assert_equals 1 "$(wc -l < "$log" | tr -d ' ')" "the skipped Stop must append one diagnostic"
+    assert_grep 'cannot resolve the Markdown archive' "$log" "the diagnostic must name the archive lookup"
+    assert_private_log "$log"
+  done
+  pass "an explicitly blank project or user archive records one diagnostic and skips the scan"
 }
 
 test_filing_and_disappearance_retire_seen_record() {
@@ -254,12 +281,7 @@ test_adapter_confirms_first_observation() {
 #!/usr/bin/env bash
 printf 'called\n' >> "$FM_HOME/adapter-calls"
 [ "$PWD" = "$FM_HOME" ] && [ -z "${TASKS_AXI_FILE+x}" ] || exit 2
-if [ "$1" = show ]; then
-  [ "$2" = long-text ] && [ "$3" = --full ] && [ -f "$FM_HOME/detail" ] || exit 2
-  cat "$FM_HOME/detail"
-  exit $?
-fi
-[ "$1" = list ] || exit 2
+[ "$#" -eq 3 ] && [ "$1" = list ] && [ "$2" = --fields ] && [ "$3" = body,links ] || exit 2
 if [ ! -f "$FM_HOME/rows" ]; then
   printf 'count: 1 of 2 total\n'
   exit 0
@@ -289,9 +311,10 @@ ROWS
     printf '%s",none\n' "${truncated//%s/526}"
   } >> "$dir/home/rows"
   stop_silently "$dir" "$NOW" TASKS_AXI_FILE="$dir/other-home.md"
-  assert_absent "$dir/home/state/.unfiled-work-seen" "a failed full-row lookup must never start the clock"
-  printf 'task:\n  id: long-text\n  title: %080d data/by-long-title.md\n  body: %0500d data/by-long-body.md\n  links: none\n' \
-    0 0 > "$dir/home/detail"
+  assert_absent "$dir/home/state/.unfiled-work-seen" "truncated data must never establish absence"
+  assert_equals 2 "$(wc -l < "$dir/home/adapter-calls" | tr -d ' ')" "each eligible Stop must list only once"
+  sed -i.bak '/long-text/d' "$dir/home/rows"
+  printf '%s\n' '  complete-text,queued,task,"-",data/by-long-title.md,data/by-long-body.md,none' >> "$dir/home/rows"
   stop_silently "$dir" "$((NOW + 1))" TASKS_AXI_FILE="$dir/other-home.md"
   sed -i.bak '/closed-bead/d' "$dir/home/rows"
   stop_silently "$dir" "$DUE" TASKS_AXI_FILE="$dir/other-home.md"
@@ -300,7 +323,29 @@ ROWS
   assert_alerts "$dir" 2 data/loose-bead.md data/by-body.md
   stop_silently "$dir" "$((DUE + 1800))" TASKS_AXI_FILE="$dir/other-home.md"
   assert_alerts "$dir" 3 data/closed-bead
-  pass "complete home-bound listings and untruncated task details establish filing evidence"
+  pass "one uncapped home-bound listing establishes absence only from complete evidence"
+}
+
+test_adapter_timeout_logs_diagnostic() {
+  local dir log
+  dir=$(make_case adapter-timeout)
+  log="$dir/home/state/turn-gap.log"
+  printf 'backend = "beads"\n' > "$dir/home/.tasks.toml"
+  mkdir "$dir/home/data/unfiled"
+  cat > "$dir/fakebin/tasks-axi" <<'ADAPTER'
+#!/usr/bin/env bash
+printf 'called\n' >> "$FM_HOME/adapter-calls"
+exec sleep 30
+ADAPTER
+  chmod +x "$dir/fakebin/tasks-axi"
+  stop_silently "$dir" "$NOW"
+  assert_absent "$dir/home/state/.unfiled-work-seen" "a timed out Stop must skip the observation update"
+  assert_equals 1 "$(wc -l < "$dir/home/adapter-calls" | tr -d ' ')" "a timed out Stop must attempt one list"
+  assert_present "$log" "the stop log must record the timeout"
+  assert_equals 1 "$(wc -l < "$log" | tr -d ' ')" "a timed out Stop must append one diagnostic"
+  assert_grep 'backlog list timed out' "$log" "the diagnostic must name the timed out lookup"
+  assert_private_log "$log"
+  pass "the adapter deadline skips the Stop with one private diagnostic"
 }
 
 test_effective_manual_config() {
@@ -401,6 +446,7 @@ test_archive_fallback_and_backlog_relative_paths
 test_indeterminate_archive_logs_diagnostic
 test_filing_and_disappearance_retire_seen_record
 test_adapter_confirms_first_observation
+test_adapter_timeout_logs_diagnostic
 test_effective_manual_config
 test_committed_alert_survives_interrupted_ledger_update
 test_unavailable_sources_block_alerts
