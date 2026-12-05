@@ -334,7 +334,7 @@ fm_backend_zellij_tab_label_match() {  # <session> <tab_id> <label>
 
 fm_backend_zellij_is_scoped_title() {
   local LC_ALL=C
-  [[ $1 =~ ^fm-(firstmate|2ndmate-[A-Za-z0-9_-][A-Za-z0-9._-]*)-[0-9a-f]{8}-[A-Za-z0-9_-][A-Za-z0-9._-]*$ ]]
+  [[ $1 =~ ^fm-(firstmate|2ndmate-[A-Za-z0-9._-]+)-[0-9a-f]{8}-[A-Za-z0-9_-][A-Za-z0-9._-]*$ ]]
 }
 
 fm_backend_zellij_tab_matches_label() {  # <session> <tab_id> <label>

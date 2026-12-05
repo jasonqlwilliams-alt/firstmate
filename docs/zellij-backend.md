@@ -56,7 +56,7 @@ zellij_pane_id=<pane-id>
 
 Recorded pane ids are numeric and are never trusted alone after a session recreation.
 Metadata-routed pane reads and input require a single matching terminal pane in the inventory and verify its owning tab's expected scoped or unambiguous legacy title.
-A title that can name a valid task in any home's scoped namespace is reserved for that scoped match.
+A title that can name a valid task in any home's scoped namespace is reserved for that scoped match, including titles for dot-prefixed secondmate IDs.
 An otherwise unambiguous legacy title can still match when it ends at the home prefix with an empty task suffix.
 An explicit raw `session:pane` target remains a pane-existence-only operator escape hatch.
 

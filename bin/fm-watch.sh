@@ -1274,18 +1274,15 @@ clear_unobserved_resume_tracking() {  # <window-key> <window> <task>
     case "$line" in *:*) ;; *) continue ;; esac
     case "$(status_line_verb "$line")" in
       "$paused"|"$held") wait=$line; continue ;;
-      working) event_key=$(_fm_decision_key "$line" '') || continue ;;
-      "$resolve") event_key=$(_fm_decision_key "$line") || continue ;;
+      working|"$resolve") event_key=$(_fm_decision_key "$line") || continue ;;
       *) continue ;;
     esac
-    if [ -n "$event_key" ]; then
-      if [ -z "$wait" ]; then
-        wait=$(head -c "$size" "$statusf" 2>/dev/null | tail -n 1)
-        status_is_paused_or_captain_held "$wait" || return 0
-      fi
-      wait_key=$(_fm_decision_key "$wait") || continue
-      [ "$event_key" = "$wait_key" ] || continue
+    if [ -z "$wait" ]; then
+      wait=$(head -c "$size" "$statusf" 2>/dev/null | last_status_line -)
+      status_is_paused_or_captain_held "$wait" || return 0
     fi
+    wait_key=$(_fm_decision_key "$wait") || continue
+    [ "$event_key" = "$wait_key" ] || continue
     task_hold_has_no_agent "$win" "$task" || clear_pause_tracking "$key"
     return 0
   done < <(tail -c "+$((10#$size + 1))" "$statusf" 2>/dev/null)

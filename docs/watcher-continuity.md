@@ -105,7 +105,8 @@ A verified replacement leaves the current pane's tracking to its live task.
 On Zellij, the watcher uses the expected tab title to verify idle presence and screen capture for the live task, including after pane ID reuse.
 On the idle polling path, it clears a resumed secondmate's pause tracking only after verifying its tab.
 In attended polling, a verified capture replays status events after the last reminded wait in order.
-An unkeyed `working:` event or a `working:` or `resolved:` event matching the wait active at that point restarts the cadence for a fresh wait.
+A `working:` or `resolved:` event restarts the cadence for a fresh wait when its key matches the wait active at that point.
+An event without an explicit key uses the default key.
 Missing panes and mismatched titles leave endpoint loss unconfirmed because the recorded session may have been renamed or replaced.
 The watcher leaves the old task's loss unreported after Zellij reuses its pane ID.
 Failed screen captures on Zellij, cmux, and Orca stay quiet in recorded-endpoint monitoring.
@@ -130,7 +131,7 @@ See [active limits](#active-limits-and-verification) for races during ownership 
 An endpoint loss report is keyed to the task record's backend, target, and spawn generation, so a relaunch can report a fresh loss even when it reuses the target.
 A successful capture or a positive presence verdict for that task re-arms its report, and teardown keeps the loss record until it retires the task record.
 If the same task loses the same endpoint again while a matching loss row is still unclaimed, that row covers the repeat.
-Once a drain claims the row or a branch grant reserves it, a repeat loss gets a new sequence so the earlier acknowledgement leaves it queued.
+A repeat loss gets a new sequence when no matching loss row is unclaimed, so acknowledgement of an earlier loss leaves the repeat queued.
 The wake keeps its window key for routing.
 During recovery, the drain presents the latest loss row for every named task on a window, along with the latest unnamed loss and the latest other stale row for that window when present.
 If buffering an actionable alert fails and a later ordinary stale wake for the same pane arrives before the retry, the later wake can supersede the alert during the recovery drain.
@@ -222,6 +223,7 @@ A branch grant is published through `bin/fm-wake-grant.sh` under that same lock 
 On a launch-bound home, the owner record also ties the grant to the current session-lock generation.
 A main drain validates that owner evidence under the queue lock and reclaims the grant when the check fails.
 A main drain claims every currently unclaimed row and excludes an active branch grant from both presentation and acknowledgement.
+A main acknowledgement can claim additional rows through its cutoff and preserves existing claims above that cutoff.
 Because that exclusion makes those rows invisible to main, `bin/fm-guard.sh`'s queued-wake warning counts only the rows the calling actor can itself present or retire, so an actor is never sent to a drain that provably has nothing for it.
 `bin/fm-wake-lib.sh` owns that per-actor count (`fm_wake_actor_pending_count`) alongside the grant row-list and owner-record reads that the drain and `bin/fm-wake-grant.sh` share.
 A row a live grant reserves is therefore never counted as drainable for main; rather than going silent about a visibly non-empty queue, the guard prints a distinct advisory naming the live supervision branch as the holder and saying not to drain those rows from here.

@@ -2444,7 +2444,7 @@ SH
 )
 
 test_herdr_successor_repeats_endpoint_loss() (
-  local mode=$1 dir state fakebin out marker pid='' target=test:w1:p2 generation loss
+  local mode=$1 dir state fakebin out marker pid='' target=test:w1:p2 generation loss expected_sequence=1
   command -v jq >/dev/null 2>&1 || { echo "skip: jq is required by the Herdr adapter"; return 0; }
   dir=$(make_case "herdr-successor-loss-$mode")
   state="$dir/state"; fakebin="$dir/fakebin"; out="$dir/watch.out"
@@ -2480,6 +2480,14 @@ SH
     return 1
   }
 
+  lose_recovered_mate() {
+    : > "$dir/present"
+    watch_bg "$state" "$fakebin" "$out" env "FM_HOME=$dir" FM_WATCH_HANDLING_SUCCESSOR=1
+    pid=$!
+    wait_loss_marker absent || fail "the recovered Herdr mate did not clear the loss marker: $(cat "$out")"
+    rm -f "$dir/present"
+  }
+
   watch_bg "$state" "$fakebin" "$out" env "FM_HOME=$dir"
   pid=$!
   wait_for_exit "$pid" 150 || fail "the first Herdr loss did not wake the watcher"
@@ -2494,11 +2502,7 @@ SH
     [ -n "$generation" ] || fail "the first drain did not offer acknowledgement through sequence 1"
   fi
 
-  : > "$dir/present"
-  watch_bg "$state" "$fakebin" "$out" env "FM_HOME=$dir" FM_WATCH_HANDLING_SUCCESSOR=1
-  pid=$!
-  wait_loss_marker absent || fail "the recovered Herdr mate did not clear the loss marker: $(cat "$out")"
-  rm -f "$dir/present"
+  lose_recovered_mate
   if [ "$mode" = presented ]; then
     wait_for_exit "$pid" 150 || fail "the presented Herdr loss suppressed the repeat"
     pid=''
@@ -2508,21 +2512,21 @@ SH
     awk -F '\t' -v loss="$loss" 'NR == 1 && $2 == "2" && $3 == "stale" && $5 == loss { found=1 }
       END { exit !(NR == 1 && found) }' "$state/.wake-queue" \
       || fail "the first acknowledgement did not leave the repeat Herdr loss queued"
-    pass "acknowledging a presented Herdr loss leaves the later loss queued"
-    return 0
+    expected_sequence=2
+    lose_recovered_mate
   fi
   wait_loss_marker present || fail "the successor did not record the repeat loss quietly: $(cat "$out")"
-  wait_poll_cycle "$state" "$pid" || fail "the unread Herdr loss was delivered again: $(cat "$out")"
+  wait_poll_cycle "$state" "$pid" || fail "the unclaimed Herdr loss was delivered again: $(cat "$out")"
   reap "$pid"; pid=''
   [ "$(wc -l < "$state/.wake-queue")" -eq 1 ] || fail "the repeat loss added a second unread wake"
-  [ "$(cat "$state/.wake-queue.seq")" -eq 1 ] || fail "the repeat loss changed the pending wake sequence"
+  [ "$(cat "$state/.wake-queue.seq")" -eq "$expected_sequence" ] || fail "the repeat loss changed the pending wake sequence"
+  if [ "$mode" = presented ]; then
+    pass "acknowledging a presented Herdr loss leaves the later loss available for coalescing"
+    return 0
+  fi
   ack_stopped_cycle "$state" || fail "could not acknowledge the pending Herdr loss"
 
-  : > "$dir/present"
-  watch_bg "$state" "$fakebin" "$out" env "FM_HOME=$dir" FM_WATCH_HANDLING_SUCCESSOR=1
-  pid=$!
-  wait_loss_marker absent || fail "the mate's second recovery did not clear the loss marker: $(cat "$out")"
-  rm -f "$dir/present"
+  lose_recovered_mate
   wait_for_exit "$pid" 150 || fail "a fresh loss after acknowledgement did not wake the watcher"
   pid=''
   assert_contains "$(cat "$out")" "$loss" "the fresh wake did not name the lost mate"
@@ -4302,7 +4306,11 @@ SH
   # shellcheck disable=SC2030,SC2031
   export FM_HOME="$dir" FM_PAUSE_RESURFACE_SECS=240
   throttle="$state/.paused-resurfaced-$key"
-  printf 'paused [key=release]: waiting for the first release\n' > "$statusf"
+  case "$mode" in
+    working) printf 'paused: waiting for the first release\n' ;;
+    resolved) printf 'paused [key=release]: waiting for the first release\n \t\n' ;;
+    *) printf 'paused [key=release]: waiting for the first release\n' ;;
+  esac > "$statusf"
   set_mtime "$(( $(date +%s) - 500 ))" "$statusf"
   printf '%s' "$(seen_sig "$statusf")" > "$state/.seen-mate_status"
   watch_bg "$state" "$fakebin" "$out"
@@ -4319,6 +4327,7 @@ SH
   : > "$dir/unreadable"
   case "$mode" in
     working) printf 'working: the first release landed\n' >> "$statusf" ;;
+    keyed-working) printf 'working [key=release]: the first release landed\n' >> "$statusf" ;;
     resolved) printf 'resolved: [key=release] the first release landed\n' >> "$statusf" ;;
     resolved-replacement)
       printf '%s\n' 'paused [key=intermediate]: waiting for validation' \
@@ -4327,6 +4336,7 @@ SH
     replacement)
       printf '%s\n' 'done [key=child-report]: inactive terminal child=child' \
         'working [key=other]: progress in a separate phase' \
+        'working: tidying the backlog' \
         'paused [key=intermediate]: waiting for validation' \
         'resolved [key=release]: the superseded wait cleared' >> "$statusf"
       ;;
@@ -4344,10 +4354,10 @@ SH
   watch_bg "$state" "$fakebin" "$out"
   pid=$!
   if [ "$mode" = replacement ]; then
-    wait_for_exit "$pid" 150 || fail "[$backend] unrelated child status delayed the direct replacement recheck"
+    wait_for_exit "$pid" 150 || fail "[$backend] status from another phase delayed the direct replacement recheck"
     pid=''
     assert_contains "$(cat "$out")" 'awaiting external' "[$backend] the replacement wake was not a pause recheck"
-    pass "$backend: unrelated child status preserves the immediate direct replacement recheck"
+    pass "$backend: status from another phase preserves the immediate direct replacement recheck"
     return 0
   fi
   for i in $(seq 1 300); do
@@ -4369,7 +4379,7 @@ SH
 # title must not claim that tab. Otherwise its presence check runs against the
 # live mate's pane and clears the live mate's pause reminder.
 test_zellij_legacy_label_cannot_claim_a_scoped_title() (
-  local mode dir state fakebin out statusf throttle key=test_7 pid='' tag reminder old i peek
+  local mode dir state fakebin out statusf throttle key=test_7 pid='' tag reminder old i peek foreign
   command -v jq >/dev/null 2>&1 || { echo "skip: jq is required by the Zellij adapter"; return 0; }
   for mode in distinct overlap; do
     dir=$(make_case "zellij-legacy-scoped-$mode")
@@ -4435,11 +4445,13 @@ SH
     [ "$(cat "$throttle" 2>/dev/null)" = "$reminder" ] \
       || fail "[$mode] the old record's title match cleared the live pause reminder"
   done
-  printf '%s\n' fm-2ndmate-sibling-0123abcd-worker > "$dir/tab"
-  fm_write_meta "$state/2ndmate-sibling-0123abcd-worker.meta" window=test:7 backend=zellij kind=secondmate
-  if PATH="$fakebin:$PATH" FM_STATE_OVERRIDE="$state" "$ROOT/bin/fm-peek.sh" 2ndmate-sibling-0123abcd-worker >/dev/null 2>&1; then
-    fail "a legacy selector read another home's scoped Zellij tab"
-  fi
+  for foreign in 2ndmate-sibling-0123abcd-worker 2ndmate-.ops-0123abcd-worker; do
+    printf 'fm-%s\n' "$foreign" > "$dir/tab"
+    fm_write_meta "$state/$foreign.meta" window=test:7 backend=zellij kind=secondmate
+    if PATH="$fakebin:$PATH" FM_STATE_OVERRIDE="$state" "$ROOT/bin/fm-peek.sh" "$foreign" >/dev/null 2>&1; then
+      fail "the legacy selector $foreign read another home's scoped Zellij tab"
+    fi
+  done
   printf 'fm-%s-\n' "$tag" > "$dir/tab"
   fm_write_meta "$state/$tag-.meta" window=test:7 backend=zellij kind=secondmate
   peek=$(PATH="$fakebin:$PATH" FM_STATE_OVERRIDE="$state" "$ROOT/bin/fm-peek.sh" "$tag-" 2>/dev/null) \
@@ -6562,6 +6574,7 @@ test_secondmate_unpause_clears_pause_tracking
 test_zellij_secondmate_resume_restarts_pause_cadence || exit 1
 test_unobserved_resume_restarts_pause_cadence zellij resolved || exit 1
 test_unobserved_resume_restarts_pause_cadence herdr working || exit 1
+test_unobserved_resume_restarts_pause_cadence herdr keyed-working || exit 1
 test_unobserved_resume_restarts_pause_cadence zellij resolved-replacement || exit 1
 test_unobserved_resume_restarts_pause_cadence zellij replacement || exit 1
 test_zellij_legacy_label_cannot_claim_a_scoped_title || exit 1

@@ -137,7 +137,7 @@ FM_CLASSIFY_CAPTAIN_HELD_VERB_DEFAULT='captain-held'
 # Return the last non-blank line of a status file (empty if missing/blank).
 last_status_line() {
   local f=$1
-  [ -e "$f" ] || return 0
+  [ "$f" = - ] || [ -e "$f" ] || return 0
   grep -v '^[[:space:]]*$' "$f" 2>/dev/null | tail -1
 }
 
