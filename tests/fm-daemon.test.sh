@@ -3383,7 +3383,7 @@ test_inject_msg_defers_on_unrecognized_composer_state() {
 # is typed, the Enter that would confirm it is withheld.
 test_inject_msg_claude_primary_requires_composer_proof() {
   local dir state socket tmux_bin pane keys out kind
-  command -v cc >/dev/null && command -v tmux >/dev/null || { echo 'skip: cc or tmux not found'; return 0; }
+  if ! command -v cc >/dev/null || ! command -v tmux >/dev/null; then echo 'skip: cc or tmux not found'; return 0; fi
   dir="$TMP_ROOT/inject-claude"
   state="$dir/state"
   mkdir -p "$state" "$dir/bin"
