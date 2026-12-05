@@ -1466,12 +1466,10 @@ EOF
   esac
 }
 
-# Composer SNAPSHOT: one capture of a composer read, held in three globals so
-# a caller can run more than one judgment against the same screen. An
-# adapter's `*_composer_snapshot` sets them (call it without command
-# substitution; it fails when the capture fails) and its composer verdict is
-# its classification of that snapshot; bin/fm-backend.sh's
-# fm_backend_guarded_composer_state is the caller that needs both halves.
+# Composer SNAPSHOT: adapters set these common globals so multiple verdicts
+# can use the same screen. Call `*_composer_snapshot` without command
+# substitution and require a successful capture before classifying it.
+# See fm_tmux_composer_snapshot for optional tmux export geometry.
 #   FM_COMPOSER_SNAPSHOT_SCREEN  the captured screen (styled when caps say so)
 #   FM_COMPOSER_SNAPSHOT_CAPS    the capability descriptor for that capture
 #   FM_COMPOSER_SNAPSHOT_CURSOR  the cursor row, or empty without cursor=1

@@ -192,10 +192,14 @@ not ok - agy (1.5.18): idle composer never classified empty (last verdict: pendi
 ```
 
 The [redacted screen](agy-composer/tmux-first-use-1.5.18.ansi) has its [cursor](agy-composer/tmux-first-use-1.5.18.cursor) at column 2, row 27.
-The wrapped-input capture is deferred until the agy classifier recognizes the tmux palette mode hint and the guard can confirm an idle, empty composer before typing.
-In offline Gemini API mode on agy 1.5.24, typing removes `? for shortcuts`, so the guard classifies the visible draft as `unknown` and the doorbell withholds Enter.
-The current guard exercises the doorbell's classifier on live drafts and keeps the probe text in the composer.
-Run it with both opt-ins.
+In a separate verification with a disposable offline Gemini API profile, agy 1.5.24 passed the idle and fit checks and removed `? for shortcuts` after the guard typed `zz probe`.
+The exact-draft check returned `unknown`, so the guard stopped before extending the draft.
+The live wrapped-input capture remains deferred.
+
+The opt-in guard uses the doorbell's classifier in its own 80-column tmux pane and leaves the probe text unsubmitted.
+It requires a proven idle composer, checks the notice-width limit, and extends the short draft only after proving its exact text and rejecting a different expectation on the same frame.
+For a wrapped draft it verifies that the rendered rows contain the whole draft and that the same frame neither reads `empty` nor proves the first row alone.
+Run the OAuth-profile guard on Linux with network namespace support and an existing agy OAuth sign-in.
 
 ```bash
 FM_AGY_COMPOSER_LIVE=1 FM_AGY_COMPOSER_LIVE_OAUTH=1 bash tests/fm-agy-composer-live-e2e.test.sh
