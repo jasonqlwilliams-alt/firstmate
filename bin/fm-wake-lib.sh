@@ -1846,7 +1846,6 @@ fm_treehouse_require_recorded_leases() {  # <project> <record-state>
         ' "$state" >/dev/null 2>&1; then
           echo "REFUSED: Treehouse pool slot $slot is still recorded by task $(basename "$meta" .meta) ($field) but lacks a durable lease; refusing allocation before Treehouse can reset that copy" >&2
           echo "Repair its lease with the state-only treehouse lease command, or retire a stale record with fm-teardown.sh <id> --retire-stale-record; no allocation was sent" >&2
-          echo "Standalone lease repair requires Treehouse 3.0 or later, so upgrade older versions before using it." >&2
           return 1
         fi
       done

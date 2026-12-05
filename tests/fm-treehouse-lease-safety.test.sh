@@ -140,8 +140,6 @@ for placement in same-home secondmate; do
   [ "$rc" -ne 0 ] || fail 'spawn allocated despite a recorded unleased slot'
   assert_contains "$out" 'before Treehouse can reset' 'refusal did not explain pre-allocation protection'
   assert_contains "$out" 'first' 'refusal did not identify the held record'
-  assert_contains "$out" 'Standalone lease repair requires Treehouse 3.0 or later' \
-    'refusal did not name the minimum Treehouse version for lease repair'
   [ "$(wc -l < "$FM_TEST_TREEHOUSE_CALLS")" = "$calls" ] || fail 'refusal happened after calling Treehouse'
   assert_present "$SLOT/preserved.txt" 'allocation erased uncommitted work before refusing'
   [ "$(git -C "$SLOT" rev-parse HEAD)" = "$before" ] || fail 'allocation reset the recorded copy before refusing'
