@@ -1625,6 +1625,7 @@ run_check() {
 FM_ACTIVE_CHECK_PID=
 FM_ACTIVE_CHECK_PGID=
 FM_CHECK_OUTPUT=
+FM_CHECK_SCRATCH_DIR=
 FM_CHECK_RESULT=
 FM_CAPTURE_RC=
 FM_CHECK_SIGNAL_PENDING=
@@ -1647,7 +1648,12 @@ watcher_interrupted() {
 }
 
 fm_check_output_cleanup() {
-  [ -z "$FM_CHECK_OUTPUT" ] || rm -rf -- "${FM_CHECK_OUTPUT%/*}"
+  if [ -n "$FM_CHECK_SCRATCH_DIR" ]; then
+    rm -rf -- "$FM_CHECK_SCRATCH_DIR"
+    FM_CHECK_SCRATCH_DIR=
+  elif [ -n "$FM_CHECK_OUTPUT" ]; then
+    rm -f -- "$FM_CHECK_OUTPUT"
+  fi
   FM_CHECK_OUTPUT=
 }
 
@@ -1683,11 +1689,17 @@ fm_active_check_stop() {
 }
 
 watcher_start_capture() {
-  local pgid capture_dir
+  local pgid
   fm_check_output_cleanup
   FM_CHECK_RESULT=
-  capture_dir=$(mktemp -d "$STATE/.fm-check-output.XXXXXX") || return 1
-  FM_CHECK_OUTPUT="$capture_dir/output"
+  if [ "$1" = --scratch-dir ]; then
+    shift
+    FM_CHECK_SCRATCH_DIR=$(mktemp -d "$STATE/.fm-check-output.XXXXXX") || return 1
+    FM_CHECK_OUTPUT="$FM_CHECK_SCRATCH_DIR/output"
+  else
+    FM_CHECK_OUTPUT=$(mktemp "$STATE/.fm-check-output.XXXXXX") || return 1
+    chmod 0600 "$FM_CHECK_OUTPUT" || { fm_check_output_cleanup; return 1; }
+  fi
   FM_CHECK_SIGNAL_PENDING=
   trap 'FM_CHECK_SIGNAL_PENDING=1' HUP INT TERM
   set -m
@@ -1839,13 +1851,17 @@ heartbeat_scan_finds_actionable() {
   return "$found"
 }
 
-watcher_capture_wait() {
-  watcher_start_capture "$@" < /dev/null && watcher_finish_capture || exit 1
-  return "$FM_CAPTURE_RC"
-}
-
 watcher_sleep() {
-  watcher_capture_wait exec sleep "$@"
+  local rc=0
+  FM_CHECK_SIGNAL_PENDING=
+  trap 'FM_CHECK_SIGNAL_PENDING=1' HUP INT TERM
+  sleep "$@" &
+  FM_ACTIVE_CHECK_PID=$!
+  trap watcher_interrupted HUP INT TERM
+  [ -z "$FM_CHECK_SIGNAL_PENDING" ] || watcher_interrupted
+  wait "$FM_ACTIVE_CHECK_PID" || rc=$?
+  FM_ACTIVE_CHECK_PID=
+  return "$rc"
 }
 
 watcher_wait() {
@@ -1871,7 +1887,7 @@ watcher_wait() {
 }
 
 watcher_event_read() {
-  TMPDIR="${FM_CHECK_OUTPUT%/*}" FM_BACKEND_EVENTS_CAPABILITY_CONFIRMED=1 fm_backend_wait_transition "$@"
+  TMPDIR="$FM_CHECK_SCRATCH_DIR" FM_BACKEND_EVENTS_CAPABILITY_CONFIRMED=1 fm_backend_wait_transition "$@"
 }
 
 # event_wait_or_sleep: the terminal wait of each supervision cycle. For a home
@@ -1932,8 +1948,9 @@ event_wait_or_sleep() {
   fi
 
   if fm_session_owner_mode_active "$STATE"; then
-    rc=0
-    watcher_capture_wait watcher_event_read "$first_backend" "$first_session" "$POLL" "$STATE" "${windows[@]}" || rc=$?
+    watcher_start_capture --scratch-dir watcher_event_read "$first_backend" "$first_session" "$POLL" "$STATE" "${windows[@]}" < /dev/null \
+      && watcher_finish_capture || exit 1
+    rc=$FM_CAPTURE_RC
     rec=$FM_CHECK_RESULT
   else
     rec=$(FM_BACKEND_EVENTS_CAPABILITY_CONFIRMED=1 fm_backend_wait_transition "$first_backend" "$first_session" "$POLL" "$STATE" "${windows[@]}")
@@ -2206,10 +2223,12 @@ watcher_publish_beat() {
 while :; do
   if [ "$watcher_launch_bound" -eq 1 ]; then
     watcher_publish_beat startup || exit 1
-    if [ "$WATCHER_RECOVERY_PENDING" -eq 0 ]; then
-      rm -f -- "$WATCH_LOCK/starting" || exit 1
-      fm_session_mutation_release
+    if [ "$WATCHER_RECOVERY_PENDING" -eq 1 ]; then
+      procevent_surface_queued
+      resurface_after_downtime
     fi
+    rm -f -- "$WATCH_LOCK/starting" || exit 1
+    fm_session_mutation_release
     watcher_launch_bound=0
   else
     watcher_publish_beat || exit 0

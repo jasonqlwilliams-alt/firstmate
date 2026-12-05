@@ -413,27 +413,36 @@ if [ "$mode" = handling-delivered ]; then
   exit $?
 fi
 
-stop_watcher_bounded() {
+stop_watcher() {
   local pid=$1 start=$2 signal status stop_deadline state
+  [ "$start" != invalid ] || start=
   for signal in TERM CONT; do
     status=0
     fm_session_owner_liveness "$pid" "$start" || status=$?
     [ "$status" -ne 2 ] || return 0
-    if [ "$status" -eq 0 ]; then
+    if [ "$status" -eq 0 ] && [ -n "$start" ]; then
       kill -s "$signal" "$pid" 2>/dev/null || true
     fi
     stop_deadline=$((SECONDS + 6))
-    while [ "$SECONDS" -lt "$stop_deadline" ] && fm_pid_alive "$pid"; do
+    while [ "$SECONDS" -lt "$stop_deadline" ]; do
       status=0
       fm_session_owner_liveness "$pid" "$start" || status=$?
       [ "$status" -ne 2 ] || return 0
       sleep 0.1
     done
-    fm_pid_alive "$pid" || return 0
   done
+  status=0
+  fm_session_owner_liveness "$pid" "$start" || status=$?
+  [ "$status" -ne 2 ] || return 0
+  trap ':' HUP INT TERM
   state=$(ps -p "$pid" -o stat= 2>/dev/null) || state=
   state=${state//[[:space:]]/}
-  printf 'watcher: FAILED - pid %s did not stop within the shutdown window (state=%s)\n' "$pid" "${state:-unknown}" >&2
+  printf 'watcher: FAILED - shutdown unproven for pid %s (state=%s). Stop that watcher manually. Waiting for proof of shutdown.\n' "$pid" "${state:-unknown}" >&2
+  while [ "$status" -ne 2 ]; do
+    sleep 1
+    status=0
+    fm_session_owner_liveness "$pid" "$start" || status=$?
+  done
   return 1
 }
 
@@ -453,7 +462,7 @@ if [ "$mode" = restart ]; then
         trap 'restart_rc=129' HUP
         trap 'restart_rc=143' TERM
         trap 'restart_rc=130' INT
-        stop_watcher_bounded "$lock_pid" "$predecessor_start" || stop_rc=$?
+        stop_watcher "$lock_pid" "$predecessor_start" || stop_rc=$?
         trap 'handle_attached_signal HUP 129' HUP
         trap 'handle_attached_signal TERM 143' TERM
         trap 'handle_attached_signal INT 130' INT
@@ -507,7 +516,7 @@ stop_child() {
     [ "$interrupted" -eq 0 ] || trap '' HUP TERM INT
     start=$(fm_session_owner_token "$pid") || start=invalid
     fm_pid_has_ancestor "$pid" "$ARM_PID" || start=invalid
-    stop_watcher_bounded "$pid" "$start" || rc=$?
+    stop_watcher "$pid" "$start" || rc=$?
   else
     [ "$interrupted" -eq 0 ] || trap - HUP TERM INT
     if [ -n "$pid" ]; then
