@@ -87,6 +87,30 @@ A failed or suppressed auto-arm can start an untracked recovery turn without a p
 
 The [watcher-gap regression](../tests/fm-turn-gap-check.test.sh) covers both alert checkpoints and checks that the pending inbox note and wake queue survive them.
 
+## Unfiled-work alert
+
+[`fm-unfiled-work-check.sh`](../bin/fm-unfiled-work-check.sh) runs at the Claude primary's `Stop` hook under the same primary-home and session-owner gates as the watcher-gap alert.
+The check considers top-level directories, including empty directories, and Markdown files in `data/` whose paths are valid UTF-8.
+An entry counts as filed when a task row in the active backlog or either archive has its exact ID or references its path in the title or body.
+The directory name or standalone Markdown filename stem supplies the ID.
+A reference beneath a directory also files that directory.
+The check strips trailing slashes from path references and archive settings before resolving them, including when they name regular files.
+The exclusions are hidden entries, symlinks, registered secondmates and secondmate charters, the backlog and its archives, `note-archive.md`, `charter.md`, `captain.md`, `captain-shared.md`, `learnings.md`, `memory-archive.md`, `projects.md`, `secondmates.md`, `system-state.md`, dated `status-report-YYYY-MM-DD.md` files, and the `extensions/`, `handoff/`, `remote-secondmates/`, and `session-handoffs/` directories.
+A top-level directory in `data/` can trigger an unfiled-work alert even if it holds only a nested configured archive.
+
+The check supports Markdown backlogs and reads the full active backlog and both optional archives, the default Done archive and the archive selected by the project's `.tasks.toml` or the user-level `~/.tasks-axi/config.toml` fallback.
+An unsupported backend, a missing active backlog, or an unresolved or unreadable Markdown source skips the scan and attempts to log one diagnostic for that Stop.
+
+The 30-minute grace period starts when the first eligible Stop confirms and records that an entry is unfiled.
+The alert comes at a later Stop, so the wait from absorption can exceed 30 minutes.
+Once the grace period has elapsed, a Stop that still finds the entry unfiled appends one `unfiled-work:` line to `turn-gap.log` in the effective home-local state directory.
+The `FM_TURN_GAP_LOG` override applies only to watcher-gap notices.
+The check is silent and leaves overdue alerts pending if it cannot append to the local log.
+An existing log must be a regular file with a single hard link and no group or other Unix mode permissions, and the check refuses symlinks.
+Filing or removing the entry retires its record, and edits to the entry leave the original first-seen time and logged status intact.
+
+The [unfiled-work regression](../tests/fm-unfiled-work-check.test.sh) covers timing, filing evidence, log handling, and session ownership.
+
 ## Recorded endpoint loss
 
 On Herdr and Zellij, the watcher checks recorded endpoints per task, even when multiple task records share one pane target.

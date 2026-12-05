@@ -126,7 +126,8 @@ state/               runtime records and signals; gitignored
   .cursor-park-owner .cursor-park-owner.lock .turnend-cursor-blocks   Cursor stop-hook owner record, publication and commit lock, and bounded repair-nag budget; never touch
   .hash-* .count-* .stale-* .stale-since-* .churn-since-* .paused-* .wedge-escalations-* .writing-* .seen-* .hb-surfaced-* .last-* .heartbeat-streak   watcher internals; never touch
   .watch-triage.log  watcher's absorbed-wake debug log (size-capped); never relied on, safe to delete
-  turn-gap.log      Claude watcher-gap stop log (see docs/watcher-continuity.md)
+  turn-gap.log      Claude watcher-gap and unfiled-work stop log (see docs/watcher-continuity.md)
+  .unfiled-work-seen  private first-seen and logged record owned by bin/fm-unfiled-work-check.sh (see docs/watcher-continuity.md)
   .last-watcher-beat watcher liveness beacon (see docs/watcher-continuity.md)
   .subsuper-* .supervise-daemon.*   sub-supervisor internals; never touch
 .no-mistakes/        local validation state and evidence; gitignored

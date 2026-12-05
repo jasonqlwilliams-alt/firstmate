@@ -76,8 +76,8 @@ Every other direct `FM_GUARD_GRACE` reader (`bin/fm-guard.sh`, the strict-watche
 
 ## Harness integrations
 
-- Claude registers three `Stop` hooks in `.claude/settings.json` through `CLAUDE_PROJECT_DIR`.
-  `bin/fm-turnend-guard.sh --claude` checks continuity, `bin/fm-claude-stop-autoarm.sh` runs with `asyncRewake: true` and `timeout: 28800`, and `bin/fm-turn-gap-check.sh --stop` runs the [watcher-gap check](watcher-continuity.md#claude-watcher-gap-alert).
+- Claude registers four `Stop` hooks in `.claude/settings.json` through `CLAUDE_PROJECT_DIR`.
+  `bin/fm-turnend-guard.sh --claude` checks continuity, `bin/fm-claude-stop-autoarm.sh` runs with `asyncRewake: true` and `timeout: 28800`, `bin/fm-turn-gap-check.sh --stop` runs the [watcher-gap check](watcher-continuity.md#claude-watcher-gap-alert), and `bin/fm-unfiled-work-check.sh` runs the [unfiled-work check](watcher-continuity.md#unfiled-work-alert).
   The arm has a six-hour lease and requests one short maintenance turn while supervision demand remains, before the native deadline kills the hook tree.
   Idle and AFK homes do not renew; [watcher continuity](watcher-continuity.md) owns the lease and acknowledgement contract.
 - Codex registers a `Stop` hook in `.codex/hooks.json`, anchors the executable to the hook process working directory, verifies a Firstmate-shaped hook-bearing root, and passes the original payload to the shared guard.
