@@ -174,12 +174,12 @@ test_markdown_sources_and_exclusions() {
     archived-body-path held-only archive-edge active-title active-hold-first active-hold-last \
     active-edge-first active-edge-last done-checklist archive-default-open _audit _flying _archived \
     -dash underscore-edge emphasized-default emphasized-configured "literal*" unmatched-emphasis unicode-archive-dir \
-    adjacent-configured; do
+    adjacent-configured emphasis-dir; do
     mkdir "$data/$id"
   done
   for name in captain captain-shared learnings memory-archive note-archive projects system-state charter \
     status-report-2026-12-04 standalone file-id helm-mate bold-reference italic_reference \
-    unicode-prefix unicode-punctuation unicode-configured adjacent-bold; do
+    unicode-prefix unicode-punctuation unicode-configured adjacent-bold vendor-literal vendor-configured; do
     printf 'content\n' > "$data/$name.md"
   done
   ln -s "$data/indented" "$data/symlink"
@@ -211,6 +211,7 @@ test_markdown_sources_and_exclusions() {
 - [ ] unicode-boundary - compare 旧data/unicode-prefix.md with the actual file —data/unicode-punctuation.md.
 - [ ] emphasized-references - see **data/bold-reference.md** and **data/literal\*/report.md**
   参照**data/adjacent-bold.md**。
+  A vendor path is literal: `vendor/**data/vendor-literal.md**`.
   Supporting record _data/italic_reference.md_ and unpaired marker data/unmatched-emphasis__.
 ## In flight
 - **_flying** - in flight
@@ -220,12 +221,14 @@ MD
     '- [x] _archived - archived work' \
     '- [x] archived-annotation - past work blocked-by: rollout - see data/archive-edge/report.md' \
     '  An unrelated path is 旧data/unicode-archive-dir/report.md.' \
+    '  Also see vendor/*data/emphasis-dir/report.md*.' \
     '## Notes' '- [x] archived-example - example' \
     >> "$data/done-archive.md"
   printf '[ markdown ]\narchive = ""\narchive = "data/Done #1.md " # historical rows\n' > "$dir/home/.tasks.toml"
   printf '%s\n' '## Archived 2026-12-01' '*  [X]  cfg-archive  -  filed earlier' \
     '  Archive body references to data/custom-body and __data/emphasized-configured/archive.txt__' \
-    '  An unrelated path is édata/unicode-configured.md. 参照***data/adjacent-configured/report.md***。' '## Notes' \
+    '  An unrelated path is édata/unicode-configured.md. 参照***data/adjacent-configured/report.md***。' \
+    '  The separate vendor path is vendor/***data/vendor-configured.md***.' '## Notes' \
     '- [x] configured-example - example' > "$data/Done #1.md "
   cat > "$dir/home/prunable.md" <<'MD'
 ## In flight
@@ -242,11 +245,12 @@ MD
   ) || fail "tasks-axi must produce both archive row types"
   stop_silently "$dir" "$NOW"
   stop_silently "$dir" "$DUE"
-  assert_alerts "$dir" 23 data/indented data/invalid data/suffix data/prefix \
+  assert_alerts "$dir" 26 data/indented data/invalid data/suffix data/prefix \
     data/preamble-example.md data/review.md data/review data/notes-example \
     data/done-open data/done-checklist data/archived-example data/configured-example data/held-only data/archive-edge \
     data/active-hold-first data/active-hold-last data/active-edge-first data/active-edge-last data/underscore-edge \
-    data/unmatched-emphasis data/unicode-prefix.md data/unicode-archive-dir data/unicode-configured.md
+    data/unmatched-emphasis data/unicode-prefix.md data/unicode-archive-dir data/unicode-configured.md \
+    data/vendor-literal.md data/emphasis-dir data/vendor-configured.md
   pass "Markdown lookup respects the row grammar in the active backlog and both archives"
 }
 
@@ -770,15 +774,15 @@ COPY
 }
 
 test_eleusis_packets_hide_private_artifact_names() {
-  local dir inbox data packet name long_name
+  local dir inbox data packet name long_name configured_home
   dir=$(make_case packet-private-artifacts)
   inbox="$dir/inbox/new"
   data="$dir/home/data"
   long_name=$(printf 'p%064d' 0)
   local -a private_dirs=('private directory' "$long_name" acquisition-target)
   local -a private_files=(private-report.md private-é.md private-è.md)
-  mv "$dir/home" "$dir/packet-home"
-  ln -s packet-home "$dir/home"
+  configured_home="$dir/packet-link"
+  ln -s home "$configured_home"
   mkdir -p "$inbox" "$dir/home/config"
   for name in "${private_dirs[@]}"; do
     mkdir "$data/$name"
@@ -787,12 +791,12 @@ test_eleusis_packets_hide_private_artifact_names() {
   for name in "${private_files[@]}"; do
     touch "$data/$name"
   done
-  stop_silently "$dir" "$NOW"
-  stop_silently "$dir" "$DUE"
+  stop_silently "$dir" "$NOW" FM_HOME="$configured_home"
+  stop_silently "$dir" "$DUE" FM_HOME="$configured_home"
   assert_alerts "$dir" 6 data/private-report.md 'data/private directory' "data/$long_name" data/acquisition-target
   assert_equals 6 "$(packet_count "$inbox")" "each private artifact must get a distinct packet"
   for packet in "$inbox"/*; do
-    assert_eleusis_packet "$packet" 30 '' packet-home
+    assert_eleusis_packet "$packet" 30 '' packet-link
     for name in "${private_dirs[@]}" "${private_files[@]}"; do
       if LC_ALL=C grep -Fq -- "$name" "$packet"; then
         fail "a serialized packet includes the private entry name $name"
@@ -803,11 +807,11 @@ test_eleusis_packets_hide_private_artifact_names() {
   mkdir "$inbox"
   mv "$dir/home/state/.unfiled-work-seen" "$dir/first-observations"
   mv "$dir/home/state/turn-gap.log" "$dir/first-stop-log"
-  stop_silently "$dir" "$NOW"
-  stop_silently "$dir" "$DUE"
+  stop_silently "$dir" "$NOW" FM_HOME="$configured_home"
+  stop_silently "$dir" "$DUE" FM_HOME="$configured_home"
   assert_equals 6 "$(packet_count "$inbox")" "a fresh episode must produce a packet for each artifact"
   for packet in "$inbox"/*; do
-    assert_eleusis_packet "$packet" 30 '' packet-home
+    assert_eleusis_packet "$packet" 30 '' packet-link
     assert_absent "$dir/first-packets/${packet##*/}" "identical paths and times must produce fresh event IDs"
   done
   pass "private artifact names stay local and each artifact has its own opaque packet identifier"

@@ -121,7 +121,7 @@ lock="$state/.unfiled-work-seen.lock"
 fm_lock_try_acquire "$lock" 2>/dev/null || exit 0
 trap 'fm_lock_release "$lock" 2>/dev/null' EXIT
 now=$(date +%s) || exit 0
-printf '%s\n' "$secondmates" | FM_HOME="$home" FM_DATA_OVERRIDE="$data" perl "$SCRIPT_DIR/fm-unfiled-work-check.pl" \
-  scan "$state" "$now" "$root" "$backend" "$backlog_bound" \
+printf '%s\n' "$secondmates" | FM_HOME="$FM_HOME" FM_DATA_OVERRIDE="$data" perl "$SCRIPT_DIR/fm-unfiled-work-check.pl" \
+  scan "$state" "$now" "$home" "$root" "$backend" "$backlog_bound" \
   "$owner_pid" "$owner_generation" "$owner_recorded_start" "$owner_start" 2>/dev/null
 exit 0

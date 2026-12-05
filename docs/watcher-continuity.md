@@ -115,6 +115,7 @@ The check is silent and leaves overdue alerts pending if it cannot append to the
 An existing log must be a regular file with a single hard link and no group or other Unix mode permissions, and the check refuses symlinks.
 Filing or removing the entry retires its record, and edits to the entry leave the original first-seen time and logged status intact.
 When a [Packet Router inbox](configuration.md#packet-router-inbox-configpacket-router-inbox) is configured at the local alert, the check also sends Eleusis an advisory ASCII note with the home label, the whole-minute age at that alert, and the generic label `unfiled data note`.
+The home label uses the configured `FM_HOME` basename, including the link name for a symlinked home.
 Entry names stay in the home's private records.
 The check uses `cp -n` to publish a file staged in the home's private state directory.
 A random event ID stays in the pending record and supplies the stable dedupe key and base filename.

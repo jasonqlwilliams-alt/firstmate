@@ -13,9 +13,9 @@ use POSIX qw(strftime tzset);
 use Unicode::Normalize qw(NFC NFD);
 
 my ($mode, $state, $now, @owner) = @ARGV;
-my ($root, $backend, $backlog_bound);
-($root, $backend, $backlog_bound) = splice(@owner, 0, 3) if $mode eq 'scan';
-my ($home, $data) = @ENV{qw(FM_HOME FM_DATA_OVERRIDE)};
+my ($home, $root, $backend, $backlog_bound);
+($home, $root, $backend, $backlog_bound) = splice(@owner, 0, 4) if $mode eq 'scan';
+my $data = $ENV{FM_DATA_OVERRIDE};
 my $log = "$state/turn-gap.log";
 my $ledger = "$state/.unfiled-work-seen";
 my $packet_inbox = $ENV{FM_UNFILED_PACKET_INBOX} // '';
@@ -251,7 +251,7 @@ sub reference_paths {
         | "(?<double>$start[^"\r\n]+)"
         | '(?<single>$start[^'\r\n]+)'
         | (?<external>(?<![\w.+-])(?:[A-Za-z][A-Za-z0-9+.-]*:)?//[^\s\x60<>"']+)
-        | (?:(?=\*)|(?<!(?u:[\w/%.-])))
+        | (?<![/%.-])(?:(?=\*)|(?<!(?u:[\w*])))
           (?:(?<![\\*])(?<emphasis>\*{1,3}|_{1,3}))?
           (?<bare>$start(?:
                 (?(<emphasis>)
@@ -356,7 +356,7 @@ sub prepare_packet {
     my ($attempt, $alert_age) = @$pending;
     my $event = $pending->[3] //= random_packet_event();
     return unless defined($event) && -d $packet_inbox;
-    my $label = ascii_text(basename($home));
+    my $label = ascii_text(basename($ENV{FM_HOME}));
     my $minutes = int($alert_age / 60);
     my $packet_id = "pkt-unfiled-work-$event";
     $packet_id .= "-$attempt" if $attempt;
