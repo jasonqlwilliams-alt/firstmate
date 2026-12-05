@@ -928,6 +928,28 @@ contains 'claimant does not match the recorded Herdr launch'
   || fail 'the refused rival changed the stale predecessor lock'
 pass 'the correct note alone cannot claim the stale predecessor lock from outside the recorded pane'
 
+cp "$FM_PRIMARY_TEST_STATE" "$TMP_ROOT/before-claimant-exit.json"
+sleep 15 &
+exiting_claimant=$!
+jq --argjson old "$successor_pid" --argjson new "$exiting_claimant" '
+  .gets = 0 | .exit_claimant_during_final_read = $new |
+  (.panes[] | select(.process_pid == $old) | .process_pid) = $new
+' "$TMP_ROOT/before-claimant-exit.json" > "$FM_PRIMARY_TEST_STATE"
+RC=0
+FM_PRIMARY_TEST_SUCCESSOR_PID="$exiting_claimant" lock_as "$exiting_claimant" "$note" \
+  > "$TMP_ROOT/claimant-exit.log" 2>&1 &
+exiting_claim=$!
+wait "$exiting_claimant" 2>/dev/null && fail 'the successor survived the final pane read'
+wait "$exiting_claim" || RC=$?
+OUT=$(cat "$TMP_ROOT/claimant-exit.log")
+expect_rc 1
+contains 'new Claude session lifetime ended'
+[ "$(cat "$HOME_FIXTURE/state/.lock")" = "$FM_PRIMARY_TEST_PID" ] \
+  && [ "$(cat "$HOME_FIXTURE/state/.lock.start")" = "$predecessor_start" ] \
+  || fail 'a successor that exited during pane verification consumed the handoff'
+mv "$TMP_ROOT/before-claimant-exit.json" "$FM_PRIMARY_TEST_STATE"
+pass 'a successor that exits during final pane verification leaves the predecessor eligible for handoff'
+
 successor_bin="$TMP_ROOT/successor-bin"
 mkdir "$successor_bin"
 printf '#!/bin/sh\nexit 99\n' > "$successor_bin/herdr"

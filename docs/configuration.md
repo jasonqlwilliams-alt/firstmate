@@ -504,8 +504,6 @@ The flag is off by default and is gitignored.
 Firstmate checks the flag in the home that owns the session lock even when `FM_CONFIG_OVERRIDE` points elsewhere.
 Firstmate ignores a symlink at the flag path.
 When `config/` is a symlink, Firstmate reads the flag only if `config/` resolves to a directory inside the owning home and warns otherwise.
-Notes are stored in the home's private `data/session-handoffs/` directory.
-Copy a note if you need a record elsewhere.
 
 ## Startup memory budget (config/startup-memory-budget)
 

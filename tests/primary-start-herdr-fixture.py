@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import signal
 import sys
 import time
 
@@ -105,6 +106,21 @@ elif command in (["pane", "get"], ["pane", "process-info"], ["agent", "get"],
         state["gets"] = state.get("gets", 0) + 1
         if state.get("change_terminal") and state["gets"] >= 2:
             pane["terminal_id"] = "foreign-terminal"
+        exiting_claimant = state.get("exit_claimant_during_final_read")
+        if (
+            exiting_claimant is not None
+            and state["gets"] == 2
+            and exiting_claimant == pane.get("process_pid")
+        ):
+            os.kill(exiting_claimant, signal.SIGTERM)
+            for _ in range(200):
+                try:
+                    os.kill(exiting_claimant, 0)
+                except ProcessLookupError:
+                    break
+                time.sleep(0.01)
+            else:
+                raise SystemExit("fixture claimant did not exit")
         save()
         emit({"pane": public(pane)})
     elif command == ["pane", "process-info"]:

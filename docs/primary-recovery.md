@@ -81,13 +81,16 @@ Preparation requires a live Claude that owns the lock with a verified process st
 If the current Claude owns a PID-only lock, run `bin/fm-lock.sh` from inside that Claude with the flag disabled, then verify that `state/.lock.start` contains the PID from `state/.lock` and its start token and that `bin/fm-lock.sh status` reports the owner live.
 Follow the [quota watch retirement procedure](backup-helm.md#arm) before enabling the [local flag](configuration.md#fresh-claude-session-per-brief-configfresh-session-per-brief).
 
-1. Within the current lock-owning Claude, save a JSON checkpoint in the home's private `data/` directory.
+1. Within the current lock-owning Claude, save a JSON checkpoint that resolves inside the home's private `data/` directory.
    Include the brief's goal, completed work (use "none yet" when applicable), current state, evidence paths, exact next action, fences, and any dated decisions.
    Supply at least one evidence path or a single `none - <reason>` entry when no evidence exists.
    The `prepare-fresh` help describes the fields.
+   If the home uses a [backlog adapter](configuration.md#backlog-backend-taskstoml--configbacklog-backend) such as Beads, verify that its data belongs to this home before preparing.
+   Preparation rejects a symlinked `.tasks.toml` for an adapter, but the adapter resolves its own data path.
    Run `bin/fm-primary-start.sh prepare-fresh --home <absolute-home> --brief <id> --checkpoint <json-file>`.
    If the wake queue mutex disappears during inspection, preparation can refuse, and you can retry after the queue settles.
-   Keep the printed note path and finish the outgoing session normally after preparation succeeds.
+   If writing the snapshot fails, preparation declines to publish a new note or receipt.
+   After preparation succeeds, keep the printed path to the note in `data/session-handoffs/` and finish the outgoing session normally.
 2. From an operator terminal, use the [start command](#start) with the same `--brief <id>`.
    It launches a new Claude session without restoring a transcript.
    The bound lock owner receives the private note's path during full startup, including when startup runs manually.
@@ -95,7 +98,6 @@ Follow the [quota watch retirement procedure](backup-helm.md#arm) before enablin
    If the note becomes unavailable after lock acquisition, follow the durable records in the digest.
    The note captures in-flight work, open holds with their owners, workers and their recorded panes, open decision events and their source paths, and unacknowledged wakes.
    Persistent secondmate routes can appear even when idle, so check pending replies and the startup digest's secondmate inventory to identify active work.
-   The handoff reads the same operator-configured backlog as the home's own backlog tools, including any selected adapter ([backlog configuration](configuration.md#backlog-backend-taskstoml--configbacklog-backend)).
    For non-captain holds, the note uses the recorded category and reason, and the category alone may leave the person responsible unclear.
    Decision headings can be empty, and the open-decision section can reference a status log with no open events.
    The checkpoint supplies the current brief state.
@@ -108,11 +110,10 @@ After a lost launch response, settling a prepared receipt can confirm the lock o
 The outgoing process must exit before the successor can claim the lock.
 The lock continues to name the outgoing PID until the bound successor publishes its own PID and process start token through the home's existing lock writer.
 With the flag enabled, only a verified Claude process in the Herdr terminal recorded for the prepared handoff can take ownership, including after an interrupted publication.
-If the successor exits during final pane verification, the handoff can be marked as claimed and require operator recovery.
+If the final liveness check finds that the successor exited during pane verification, the lock still names the predecessor and the handoff remains pending.
 If publication stops between writing the start token and PID and the predecessor's PID is reused, a retry can temporarily mistake the unrelated harness for the outgoing owner and refuse takeover.
 The recorded Herdr client must remain available for that ownership check.
 The [Claude Stop hooks](turnend-guard.md#harness-integrations) follow the new owner, and the successor uses the usual inbox and wake-drain procedures.
-During the first opt-in handover, a pre-existing recovery record that stores only a PID can match the successor if it reuses that PID.
 
 Wait for any outstanding launch attempt to settle before removing the flag, because a fresh claimant already verifying its recorded pane can still acquire the lock.
 To roll back, exit the fresh session if it owns the lock, remove `config/fresh-session-per-brief`, and run `claude --resume <prior-session-id>` in the home.

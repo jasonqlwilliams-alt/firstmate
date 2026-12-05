@@ -150,6 +150,10 @@ fm_fresh_session_check_claim() {  # <state> <lock-pid> <lock-start> <claimant-pi
     echo "error: claimant does not match the recorded Herdr launch for brief $FM_FRESH_BRIEF" >&2
     return 1
   fi
+  if ! fm_claude_pid_alive "$4" || ! fm_session_owner_liveness "$4" "$5"; then
+    echo "error: the new Claude session lifetime ended during brief handoff verification" >&2
+    return 1
+  fi
 }
 
 fm_fresh_checkpoint_render() {  # <durable checkpoint JSON>
