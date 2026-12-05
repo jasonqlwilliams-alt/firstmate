@@ -99,22 +99,39 @@ fm_control_lock_path() {  # <state-dir> <task-id>
   printf '%s/.control-%s.lock' "$1" "$2"
 }
 
-# Take the same lock as lifecycle control before inspecting or writing a Claude
-# pane. Recheck the route under that lock in case lifecycle control ran since
-# the caller resolved the endpoint. A refused lock or route returns 1.
-fm_control_with_claude_input_lock() (  # <meta> <backend> <target> <command> [args...]
-  local meta=$1 backend=$2 target=$3 task lock
-  shift 3
+# Take the same lock as lifecycle control before inspecting or writing a
+# recorded task's pane, then settle the task's current tool under that lock:
+# the record must still name the backend, target, and harness family the
+# caller resolved, because the caller chose its write path from that harness and a
+# relaunch may have replaced the agent since. A refused lock or a changed route
+# or harness returns 1 without running the command. Without a record there is
+# no tool to settle, so an unrecorded target runs unlocked unless the caller
+# resolved it as Claude, which always requires the record and its lock.
+fm_control_with_input_lock() (  # <meta> <backend> <target> <resolved-harness> <command> [args...]
+  local meta=$1 backend=$2 target=$3 harness=$4 task lock
+  shift 4
+  if [ -z "$meta" ]; then
+    [ "$(fm_control_harness_family "$harness" || true)" != claude ] || return 1
+    "$@"
+    return
+  fi
   task=${meta##*/}
-  [ -n "$meta" ] && [ "$task" != "$meta" ] && [ "${task%.meta}" != "$task" ] || return 1
+  [ "$task" != "$meta" ] && [ "${task%.meta}" != "$task" ] || return 1
   lock=$(fm_control_lock_path "${meta%/*}" "${task%.meta}")
   fm_lock_try_acquire "$lock" || return 1
   trap 'fm_lock_release "$lock" || true' EXIT
   [ -f "$meta" ] && [ "$(fm_backend_of_meta "$meta")" = "$backend" ] \
     && [ "$(fm_backend_target_of_meta "$meta")" = "$target" ] \
-    && [ "$(fm_control_harness_family "$(fm_meta_get "$meta" harness)")" = claude ] || return 1
+    && [ "$(_fm_control_write_family "$(fm_meta_get "$meta" harness)")" = "$(_fm_control_write_family "$harness")" ] \
+    || return 1
   "$@"
 )
+
+# Write paths are chosen per harness family; an unrecognized harness compares
+# by its exact name.
+_fm_control_write_family() {  # <harness>
+  fm_control_harness_family "$1" 2>/dev/null || printf '%s' "$1"
+}
 
 # Which task kinds an adapter is verified to run. muse, gemini, rovo, and agy
 # are crewmate/scout adapters only: none has a primary supervision protocol,

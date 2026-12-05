@@ -76,10 +76,12 @@ If the screen cannot be read in time, the restart may report a timeout without n
 The automatic input guard applies to inbox doorbells and other typed sends that resolve to a task recorded as Claude, including native commands and explicit backend targets matched to that record.
 The same doorbell guard applies to watcher re-rings and on the remote secondmate's host.
 Guarded sends recheck the recorded route under the task's lifecycle lock and hold it through submission.
+Every typed send and doorbell to a recorded task, whatever its harness, takes that lock and refuses when the record no longer names the backend, target, and harness it resolved, so a relaunch onto another harness cannot leave the write on the old harness's path.
+A remote secondmate's doorbell spends at most 15 seconds on its Claude screen reads, so its outcome returns inside the parent's send window; a spent budget leaves the steer queued.
 They require a readable Claude composer frame that classifies as empty across all its input rows before typing.
 Before each Enter, they require the frame to hold the text they typed.
 An unreadable screen or a dialog that obscures the composer blocks the write even when the exact confirmation layout is absent.
-Guarded typed sends refuse text containing control characters, including tabs and newlines.
+Guarded typed sends refuse text containing control characters, including tabs and newlines, and text ending in a space, because the composer read trims trailing spaces and could never prove the typed text.
 If the guard withholds the first Enter after typing, inspect the pane before retrying because the text may still be in the composer.
 The [`fm-send.sh` header](../bin/fm-send.sh) owns the exit status and retry guidance when a typed send is refused or submission remains unconfirmed.
 A composer containing only spaces reads as empty because a screen capture cannot distinguish typed spaces from padding, so a doorbell line can be typed ahead of those spaces.

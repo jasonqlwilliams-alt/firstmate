@@ -3552,8 +3552,12 @@ fm_backend_herdr_send_text_submit() {  # <target> <text> <retries> <enter-sleep>
   fm_composer_submit_check_input "$target" empty || return 0
   fm_backend_herdr_send_literal "$target" "$text" || { printf 'send-failed'; return 0; }
   sleep "$settle"
-  raw_status=$(fm_backend_herdr_agent_status_raw "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE") \
-    || { printf 'unknown'; return 0; }
+  # Guarded Claude input has typed the text but sent no Enter, so a failed
+  # status read leaves a known draft rather than an unknown delivery.
+  if ! raw_status=$(fm_backend_herdr_agent_status_raw "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE"); then
+    if [ -n "${fm_submit_claude_backend:-}" ]; then printf 'enter-withheld'; else printf 'unknown'; fi
+    return 0
+  fi
   baseline=$(fm_backend_herdr_classify_submit_agent_status "$raw_status")
   confirm_sleep=$(fm_backend_herdr_submit_confirm_budget "$sleep_s")
   # Typing never starts a turn, so a footer read taken after the literal send

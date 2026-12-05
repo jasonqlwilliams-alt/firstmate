@@ -532,6 +532,15 @@ fm_send_known_undelivered_cleanup() {
     fm_pending_reply_reset_known_undelivered "$STATE" "$PENDING_REPLY_CORR"
   fi
 }
+# Type once, submit, and print the backend's verdict; a backend that could not
+# run prints send-failed. A Claude harness opts into the guarded input path.
+fm_send_typed_submit() {  # <settle> <retries> <enter-sleep>
+  local mode=$TARGET_MODE verdict
+  [ "$(fm_control_harness_family "$TARGET_HARNESS" || true)" != claude ] || mode=claude
+  verdict=$(fm_backend_send_text_submit "$TARGET_BACKEND" "$T" "$MESSAGE" "$2" "$3" "$1" "$EXPECTED_LABEL" "$mode") \
+    || verdict=send-failed
+  printf '%s' "$verdict"
+}
 if [ -n "$TARGET_SELECTOR" ] && [ -n "$TARGET_META" ] && [ "$(fm_meta_get "$TARGET_META" kind)" = secondmate ]; then
   MARK_FROM_FIRSTMATE=1
   TARGET_TASK_ID=$(fm_send_id_from_meta "$TARGET_META")
@@ -1056,21 +1065,12 @@ else
   # verdict preserves the loud refusal boundary. Only LOCAL targets reach this
   # block: remote text rides the inbox leg above, and remote --key exits
   # earlier.
-  send_rc=0
-  if [ "$(fm_control_harness_family "$TARGET_HARNESS" || true)" = claude ]; then
-    verdict=$(fm_control_with_claude_input_lock "$TARGET_META" "$TARGET_BACKEND" "$T" \
-      fm_backend_send_text_submit "$TARGET_BACKEND" "$T" "$MESSAGE" "$retries" "$sleep_s" "$settle" "$EXPECTED_LABEL" claude) \
-      || verdict='input-refused'
-  else
-    verdict=$(fm_backend_send_text_submit "$TARGET_BACKEND" "$T" "$MESSAGE" "$retries" "$sleep_s" "$settle" "$EXPECTED_LABEL" "$TARGET_MODE") \
-      || send_rc=$?
-  fi
-  if [ "$send_rc" -ne 0 ]; then
-    fm_send_known_undelivered_cleanup || \
-      echo "error: known-undelivered pending-reply state could not be reset for $TARGET_TASK_ID" >&2
-    echo "error: text not sent to $T ($TARGET_BACKEND send failed; tried $RESOLUTION_TRIED)" >&2
-    exit 1
-  fi
+  # The write path follows the harness resolved above, so a recorded task's
+  # current harness is settled under its lifecycle lock before typing
+  # (fm_control_with_input_lock); a refused lock or a changed record types
+  # nothing.
+  verdict=$(fm_control_with_input_lock "$TARGET_META" "$TARGET_BACKEND" "$T" "$TARGET_HARNESS" \
+    fm_send_typed_submit "$settle" "$retries" "$sleep_s") || verdict='input-refused'
   case "$verdict" in
     empty)
       ;;
@@ -1084,7 +1084,7 @@ else
       fm_send_known_undelivered_cleanup || \
         echo "error: known-undelivered pending-reply state could not be reset for $TARGET_TASK_ID" >&2
       if [ "$verdict" = input-refused ]; then
-        echo "error: text not typed to $T (Claude input requires control-free text, an empty composer, and the task's lifecycle lock)" >&2
+        echo "error: text not typed to $T (typed input requires the task's free lifecycle lock and an unchanged record; Claude input also requires control-free text without a trailing space and an empty composer)" >&2
       else
         echo "error: text typed to $T but Enter was withheld (Claude's composer did not prove it holds the text); inspect the pane before retrying" >&2
       fi

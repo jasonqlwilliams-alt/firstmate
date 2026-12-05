@@ -972,8 +972,10 @@ fm_backend_send_text_submit() {  # <backend> <target> <text> <retries> <enter-sl
   shift
   local fm_submit_claude_backend='' fm_submit_label=${6:-} fm_submit_text=$2
   if [ "${7:-}" = claude ]; then
+    # Control characters cannot be typed safely, and the Claude frame read
+    # trims trailing spaces, so neither could be proven before Enter.
     case "$fm_submit_text" in
-      *[[:cntrl:]]*) printf 'input-refused'; return 0 ;;
+      *[[:cntrl:]]*|*' ') printf 'input-refused'; return 0 ;;
     esac
     fm_submit_claude_backend=$backend
   fi

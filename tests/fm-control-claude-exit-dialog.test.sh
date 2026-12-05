@@ -428,6 +428,12 @@ pass 'Claude dialog reads use the exact tmux session and window'
 cat > "$TMP_ROOT/bin/herdr" <<'SH'
 #!/usr/bin/env bash
 set -u
+if [ "$FM_DIALOG_MODE" = submit-relaunching ] && [ ! -e "$FM_DIALOG_CASE/trigger" ]; then
+  # The simulated relaunch finishes once the pane is first touched.
+  : > "$FM_DIALOG_CASE/trigger"
+  i=0
+  while [ ! -e "$FM_DIALOG_CASE/released" ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+fi
 phase=$(cat "$FM_DIALOG_CASE/phase")
 composer() {
   if [ "$FM_DIALOG_MODE" = retry ]; then
@@ -451,6 +457,7 @@ case "$1 $2" in
     case "$phase:$FM_DIALOG_MODE" in
       dialog:dialog-slow-liveness) : > "$FM_DIALOG_CASE/liveness"; sleep 6 ;;
       stopped:slow-liveness-stop|retry:slow-liveness-retry) sleep 1.1 ;;
+      submit-typed:submit-status-timeout) sleep 8 ;;
     esac
     case "$phase" in
       submit-working) printf '%s\n' '{"result":{"agent":{"agent_status":"working"}}}' ;;
@@ -473,7 +480,7 @@ case "$1 $2" in
     ;;
   'pane read')
     if [ "$FM_DIALOG_MODE" = peek ]; then printf '%s\n' "$*" >> "$FM_DIALOG_CASE/reads"; fi
-    case "$FM_DIALOG_MODE" in doorbell-slow|interrupt-slow) sleep 5.5 ;; esac
+    case "$FM_DIALOG_MODE" in doorbell-slow|interrupt-slow|remote-send-slow) sleep 5.5 ;; esac
     if [ "$phase:$FM_DIALOG_MODE" = doorbell-typed:doorbell-stalled ]; then
       : > "$FM_DIALOG_CASE/read-started"
       sleep 9
@@ -722,16 +729,48 @@ for mode in dialog long-dialog picker-history dialog-unreadable dialog-slow-live
 done
 pass 'styled Herdr exit retries only a proven pending command, and exit and doorbell send no key to the dialog'
 
-for mode in submit-native submit-crlf submit-retry-success submit-first-failed; do
+for mode in submit-native submit-crlf submit-retry-success submit-first-failed submit-status-timeout submit-trailing-space submit-relaunching; do
   export FM_DIALOG_MODE="$mode" FM_DIALOG_CASE="$TMP_ROOT/herdr-$mode"
   mkdir -p "$FM_DIALOG_CASE/state"
   cp "$meta" "$FM_DIALOG_CASE/state/exitdialog.meta"
   printf 'composer\n' > "$FM_DIALOG_CASE/phase"
+  message=/help
+  [ "$mode" != submit-trailing-space ] || message='/rename Release '
+  holder=
+  if [ "$mode" = submit-relaunching ]; then
+    # A relaunch onto Claude holds the lifecycle lock while the send resolves
+    # the record's Codex harness, then switches the record and releases.
+    sed -i.bak 's/^harness=claude$/harness=codex/' "$FM_DIALOG_CASE/state/exitdialog.meta"
+    bash -c '. "$1/bin/fm-wake-lib.sh"; lock="$2/state/.control-exitdialog.lock"
+      fm_lock_try_acquire "$lock" || exit 1; : > "$2/held"
+      i=0; while [ ! -e "$2/trigger" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+      sed -i.bak "s/^harness=codex\$/harness=claude/" "$2/state/exitdialog.meta"
+      fm_lock_release "$lock"; : > "$2/released"' _ "$ROOT" "$FM_DIALOG_CASE" &
+    holder=$!
+    i=0
+    while [ ! -e "$FM_DIALOG_CASE/held" ] && [ "$i" -lt 100 ]; do sleep 0.05; i=$((i + 1)); done
+    assert_present "$FM_DIALOG_CASE/held" 'the simulated relaunch never took the lifecycle lock'
+  fi
   rc=0
   out=$(PATH="$TMP_ROOT/bin:$ORIGINAL_PATH" FM_HOME="$TMP_ROOT/home" FM_STATE_OVERRIDE="$FM_DIALOG_CASE/state" \
     FM_ROOT_OVERRIDE="$ROOT" FM_SEND_SETTLE=0 FM_SEND_SLEEP=0 FM_BACKEND_HERDR_SUBMIT_MIN_SLEEP=0 \
-    "$ROOT/bin/fm-send.sh" exitdialog /help 2>&1) || rc=$?
-  input=$(cat "$FM_DIALOG_CASE/input")
+    "$ROOT/bin/fm-send.sh" exitdialog "$message" 2>&1) || rc=$?
+  input=$(cat "$FM_DIALOG_CASE/input" 2>/dev/null || true)
+  if [ -n "$holder" ]; then
+    : > "$FM_DIALOG_CASE/trigger"
+    wait "$holder" || fail 'the simulated relaunch failed'
+    assert_contains "$(cat "$FM_DIALOG_CASE/state/exitdialog.meta")" 'harness=claude' 'the simulated relaunch did not switch the record'
+    expect_code 1 "$rc" "a send that resolved the replaced harness should be refused: $out"
+    assert_contains "$out" 'text not typed' 'the send during a relaunch did not report its refusal'
+    [ -z "$input" ] || fail "the send during a relaunch wrote into the pane: $input"
+    continue
+  fi
+  if [ "$mode" = submit-trailing-space ]; then
+    expect_code 1 "$rc" "a Claude message ending in a space should be refused: $out"
+    assert_contains "$out" 'text not typed' 'a trailing-space message was not refused before typing'
+    [ -z "$input" ] || fail "a trailing-space message reached the composer: $input"
+    continue
+  fi
   corr=$(printf '%s\n' "$input" | sed -nE '1s/.*corr=([a-f0-9]{16}).*/\1/p')
   [ -n "$corr" ] || fail "$mode did not type the correlated request: $out"
   reply="$FM_DIALOG_CASE/state/pending-replies/$corr"
@@ -750,6 +789,12 @@ for mode in submit-native submit-crlf submit-retry-success submit-first-failed; 
     submit-first-failed)
       expect_code 1 "$rc" "a failed first Enter should report delivery failure: $out"
       assert_absent "$reply" 'a failed first Enter retained a known-undelivered reply expectation'
+      ;;
+    submit-status-timeout)
+      expect_code 1 "$rc" "a timed-out pre-Enter status read should fail the send: $out"
+      assert_contains "$out" 'Enter was withheld' 'a timed-out pre-Enter status read did not report the typed draft'
+      ! grep -q '^enter$' "$FM_DIALOG_CASE/input" || fail 'a timed-out pre-Enter status read still sent Enter'
+      assert_absent "$reply" 'a withheld Enter retained a known-undelivered reply expectation'
       ;;
   esac
 done
@@ -827,6 +872,22 @@ done
 assert_present "$remote_state/exitdialog.inbox/001.msg" 'the unreadable remote screen lost the durable record'
 assert_present "$remote_state/exitdialog.inbox/002.msg" 'the held remote lifecycle lock lost the durable record'
 pass 'remote steering preserves delivery while an unreadable screen or host-local lifecycle lock blocks the doorbell'
+
+# Slow Herdr reads around a composer that never shows the typed doorbell. The
+# host-local doorbell must answer well inside the parent's 30-second send window.
+export FM_DIALOG_MODE=remote-send-slow
+printf 'composer\n' > "$FM_DIALOG_CASE/phase"
+started=$SECONDS
+out=$(PATH="$TMP_ROOT/bin:$ORIGINAL_PATH" FM_HOME="$FM_DIALOG_HOME" FM_STATE_OVERRIDE="$FM_DIALOG_HOME/state" \
+  "$ROOT/bin/fm-remote-secondmate-control.sh" send exitdialog 'remote probe slow' 2>&1) \
+  || fail "the slow remote doorbell should still enqueue: $out"
+elapsed=$((SECONDS - started))
+[ "$elapsed" -lt 25 ] || fail "the slow remote doorbell took ${elapsed}s, past the parent's send window"
+assert_contains "$out" 'its Enter was withheld' 'the slow remote doorbell did not report the withheld Enter'
+assert_present "$remote_state/exitdialog.inbox/003.msg" 'the slow remote doorbell lost the durable record'
+[ "$(wc -l < "$FM_DIALOG_CASE/input")" -eq 1 ] || fail "the slow remote doorbell sent more than its text: $(cat "$FM_DIALOG_CASE/input")"
+rm -f "$FM_DIALOG_CASE/input"
+pass 'remote doorbell screen reads fit inside the parent send window'
 
 cat > "$TMP_ROOT/bin/viewport-stub" <<'SH'
 #!/usr/bin/env bash

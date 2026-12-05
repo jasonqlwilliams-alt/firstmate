@@ -59,6 +59,10 @@ CONTROL_STATE="$TARGET_HOME/state/parent-route"
 CONTROL_DATA="$TARGET_HOME/data/.parent-route"
 PARENT_STATE="${FM_STATE_OVERRIDE:-$TARGET_HOME/state}"
 REMOTE_HERDR_SESSION=fm-remote
+# The parent waits FM_SEND_REMOTE_BUDGET (default 30 seconds, bin/fm-send.sh)
+# for a send, so the doorbell's Claude screen reads share half of that and the
+# outcome still returns inside the parent's window.
+REMOTE_DOORBELL_BUDGET_MS=15000
 
 # shellcheck source=bin/fm-backend.sh
 . "$SCRIPT_DIR/fm-backend.sh"
@@ -426,9 +430,9 @@ cmd_send() {
   esac
   FM_BACKEND_HERDR_ENDPOINT_META="$REMOTE_ENDPOINT_META" \
     fm_task_inbox_ring "$REMOTE_ENDPOINT_BACKEND" "$REMOTE_ENDPOINT_TARGET" "$rec" "fm-$id" \
-    "$(fm_meta_get "$REMOTE_ENDPOINT_META" harness)" "$REMOTE_ENDPOINT_META" || ring_rc=$?
+    "$(fm_meta_get "$REMOTE_ENDPOINT_META" harness)" "$REMOTE_ENDPOINT_META" "$REMOTE_DOORBELL_BUDGET_MS" || ring_rc=$?
   case "$ring_rc" in
-    1) printf 'notice: the screen or lifecycle lock for %s prevented typing the doorbell; the steer is durably recorded at %s\n' "$REMOTE_ENDPOINT_TARGET" "$rec" >&2 ;;
+    1) printf 'notice: the screen, lifecycle lock, changed record, or read budget for %s prevented typing the doorbell; the steer is durably recorded at %s\n' "$REMOTE_ENDPOINT_TARGET" "$rec" >&2 ;;
     2) printf 'notice: doorbell did not reach %s; the steer is durably recorded at %s\n' "$REMOTE_ENDPOINT_TARGET" "$rec" >&2 ;;
     3) printf 'notice: doorbell not typed because the agent in %s has exited; the steer is durably recorded at %s for recovery\n' "$REMOTE_ENDPOINT_TARGET" "$rec" >&2 ;;
     4) printf 'notice: no doorbell Enter sent because %s shows the Codex global-update picker; the steer is durably recorded at %s\n' "$REMOTE_ENDPOINT_TARGET" "$rec" >&2 ;;
