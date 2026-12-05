@@ -2569,7 +2569,7 @@ EOF
 #                 here, never toward closing - this is the conservative
 #                 backstop the husk check depends on.
 fm_backend_herdr_pane_agent_state() {  # <session> <pane_id>
-  local session=$1 pane_id=$2 out code presence status= rc=0
+  local session=$1 pane_id=$2 out code presence status='' rc=0
   presence=$(fm_backend_herdr_pane_presence_state "$session" "$pane_id")
   if [ "$presence" != present ]; then
     case "$presence" in
@@ -2819,7 +2819,7 @@ fm_backend_herdr_husk_close_allowed() {  # <session> <pane>
 # case. Bound callers request the terminal identity from the same creation response.
 fm_backend_herdr_create_task() {  # <container> <label> <cwd> <seeded_default_tab_id> [bound]
   local container=$1 label=$2 cwd=$3 seeded_tab_id=${4:-} session wsid list dup_tabs dup binding out tab_id pane_id remaining_dup_tabs
-  local binding_mode=${5:-} terminal_id i check_output verification_context verification_error= operation_errors=
+  local binding_mode=${5:-} terminal_id i check_output verification_context verification_error='' operation_errors=''
   local dup_tab_ids=() dup_bindings=() dup_failures=()
   session=${container%%:*}
   wsid=${container#*:}
@@ -2897,7 +2897,7 @@ EOF
         fi
       done
       printf 'error: %s%s\n' "${operation_errors:+$operation_errors | }" \
-        "${verification_error:-failed to remove preexisting herdr tab(s) ${remaining_dup_tabs//$'\n'/ } for label '$label' in workspace $wsid (session $session)}" >&2
+        "${verification_error:-"failed to remove preexisting herdr tab(s) ${remaining_dup_tabs//$'\n'/ } for label '$label' in workspace $wsid (session $session)"}" >&2
       return 1
     fi
   fi

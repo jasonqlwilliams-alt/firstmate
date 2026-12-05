@@ -1341,7 +1341,7 @@ test_server_ensure_scrubs_home_and_harness_identity() {
 # shell left waiting on it, would make the readers time out the same way the
 # seed readiness gate hung.
 test_server_ensure_releases_caller_capture_pipes() {
-  local dir fb marker stop pidfile launcher r1 r2 wrap_rc r1_rc r2_rc pid= stdout_target= stderr_target=
+  local dir fb marker stop pidfile launcher r1 r2 wrap_rc r1_rc r2_rc pid='' stdout_target='' stderr_target=''
   [ -d /proc/self/fd ] || { echo "skip: /proc/self/fd not found (Linux-only server detach)"; return 0; }
   command -v python3 >/dev/null 2>&1 || fail "python3 is required to wait for capture-pipe EOF"
   dir="$TMP_ROOT/server-detach"; mkdir -p "$dir"
