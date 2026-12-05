@@ -93,7 +93,7 @@ The [watcher-gap regression](../tests/fm-turn-gap-check.test.sh) covers both ale
 ## Recorded endpoint loss
 
 On Herdr and Zellij, the watcher checks recorded endpoints per task, even when multiple task records share one pane target.
-It queues one loss wake per confirmed endpoint incarnation unless a matching [retained-copy park mark](#parking-a-task-with-its-copy-retained) suppresses the report.
+It queues a wake when it confirms the recorded endpoint is gone unless a matching [retained-copy park mark](#parking-a-task-with-its-copy-retained) suppresses the report.
 tmux queues `stale: <window> (the recorded endpoint is gone)`.
 Herdr queues `stale: <window> (the recorded endpoint is gone for task <task>)`.
 Routine polling checks local idle secondmate presence without capturing their screens and skips recorded-endpoint polling for remote mates.
@@ -107,6 +107,14 @@ Physical absence clears the pane's pause tracking.
 A verified replacement leaves the current pane's tracking to its live task.
 On Zellij, the watcher uses the expected tab title to verify idle presence and screen capture for the live task, including after pane ID reuse.
 On the idle polling path, it clears a resumed secondmate's pause tracking only after verifying its tab.
+In attended polling, the watcher reconciles a declared pause reminder by replaying later colon-delimited status events in order.
+Each `paused:` or `captain-held:` event updates which wait is active during replay.
+A `working:`, `resolved:`, `done:`, `failed:`, `needs-decision:`, or `blocked:` event clears the previous reminder when its key matches the wait active at that point.
+Replay accepts `[key=…]` before the colon or at the start of the note and uses the default key when the event omits it.
+Replacing the status file also invalidates the old declared reminder.
+A verified fresh wait then follows its own reminder cadence and any declared clearing time.
+A direct replacement wait can still prompt an immediate recheck.
+A live ordinary worker whose wait is inconclusive can still raise a first-sight stale alert.
 Missing panes and mismatched titles leave endpoint loss unconfirmed because the recorded session may have been renamed or replaced.
 The watcher leaves the old task's loss unreported after Zellij reuses its pane ID.
 Failed screen captures on Zellij, cmux, and Orca stay quiet in recorded-endpoint monitoring.
@@ -123,7 +131,7 @@ If the lookup finds no verified owner, the daemon surfaces `task owner unverifie
 Stale and pause timer rechecks look up the recorded endpoint by the timer's task key, and rechecks on Herdr or Zellij require a capture verified for that task.
 A timed recheck that cannot read the recorded pane drops the timer quietly.
 When reconciling a Herdr or Zellij task record, the daemon verifies ownership before clearing the watcher's pane-keyed markers.
-For these daemon checks on Zellij, a verified scoped tab title takes precedence over a matching legacy title.
+For Zellij title verification, see the [tab title rules](zellij-backend.md#task-shape-and-home-isolation).
 The away daemon skips timer rechecks and periodic pause reconciliation for ambiguous task keys, such as when `worker.old` and `worker_old` share a key.
 If one of two tasks sharing a timer key is retired while a recheck is deferred, the surviving task can inherit the timer.
 See [active limits](#active-limits-and-verification) for races during ownership lookup and other attribution limits.
@@ -271,6 +279,7 @@ Without GNU timeout, the watcher uses the ordinary remote observation path, whos
 
 ## Regression coverage
 
+[`tests/fm-watch-triage.test.sh`](../tests/fm-watch-triage.test.sh) covers pause replay after an unreadable pane, status file replacement, first-sight stale alerts, and Zellij title collisions.
 `tests/fm-pi-watch-extension.test.sh` checks Pi's first-cycle-or-explicit-repair tool metadata and ownership-based redundant-call no-ops, then simulates actionable and empty child closes against the actual Pi and OpenCode close handlers, blocks prompt delivery to prove the successor launches first, verifies single-flight behavior, changes the session lock before close to prove ownership is rechecked, and hangs each successor arm to prove bounded fallback delivery includes the typed restoration failure.
 The same suite covers ordinary same-process session replacement for `/new`, `/resume`, `/fork`, and reload, same-instance shutdown-plus-start, automatic re-arm before any model turn, a fresh extension-module rebind carrying all in-flight actionable closes exactly once, stale prior-generation callbacks, repeated transitions with exactly one live cycle, disappearance of the shutting-down refusal after a valid replacement activates, and terminal quit still refusing late rearm.
 `tests/fm-watch-arm.test.sh` covers durable queue replay, real remote parent-replies ingestion into the authoritative status log, decision-only OPEN DECISIONS recovery, interrupted handling replay, generation-bound acknowledgement, a persistent live successor after recovery, a watcher close inside the handling window that must leave the printed acknowledgement valid, and the self-healing moved-generation acknowledgement that consumes its handled rows and names its remedy.
@@ -288,8 +297,11 @@ Set `FM_CLAUDE_LIVE_E2E_KEEP=1` to retain the isolated transcripts and evidence.
 
 ## Active limits and verification
 
-A bare legacy Zellij tab title can match another task's home-scoped title when both records name the same pane.
-A transient Zellij inventory read failure can let a retired record's legacy title match win ownership.
+A fresh pause can still surface early if replay cannot read the status log on the poll that recovers the pane capture, or if a resume and fresh pause are appended between the recovery capture and reminder decision or across a legacy pane hash upgrade.
+The away daemon can remind about a fresh wait using the previous wait's age if the task resolves one wait and declares the next while the pane is unreadable.
+A repeat loss for the same task and endpoint can queue a second wake while the first is unread, and the drain presents one loss for that task and endpoint.
+Queue-time deduplication remains a follow-up.
+A busy pane can clear a keyed pause reminder before a matching resume, so a direct replacement wait can get the full cadence instead of an immediate recheck.
 If the verified owner relaunches onto another pane while the away daemon is still resolving a stale wake's owner, the wake can be judged against that task's new endpoint.
 A status signal for a task whose metadata was rolled back can match another live task sharing its timer key, which can postpone that task's pause reminder.
 If an idle secondmate takes a Herdr or Zellij pane before an earlier worker's queued stale wake drains, the away daemon can start a stale timer for the secondmate and later report a false wedge.
