@@ -860,8 +860,17 @@ _fm_recovery_marker_publish_locked() {
 }
 
 _fm_recovery_marker_publish() {
-  local lock="$1.lock" rc=0
-  fm_lock_acquire_wait "$lock" || return 1
+  _fm_recovery_marker_publish_with_lock wait "$@"
+}
+
+_fm_recovery_marker_publish_with_lock() {
+  local mode=$1 lock="$2.lock" rc=0
+  shift
+  if [ "$mode" = try ]; then
+    fm_lock_try_acquire "$lock" || return 75
+  else
+    fm_lock_acquire_wait "$lock" || return 1
+  fi
   _fm_recovery_marker_publish_locked "$@" || rc=$?
   fm_lock_release "$lock"
   return "$rc"
@@ -2485,7 +2494,7 @@ fm_wake_append() {
   return "$status"
 }
 
-# fm_wake_append_locked <kind> <key> <payload>
+# fm_wake_append_locked <kind> <key> <payload> [try]
 # Locked core of fm_wake_append: appends the wake row under an already-held
 # FM_WAKE_QUEUE_LOCK. Callers that must commit another durable record atomically
 # with the append (holding this lock excludes the drain's acknowledgement, which
@@ -2509,7 +2518,7 @@ fm_wake_append_locked() {
   recovery_marker="$STATE/.watcher-down"
   status=0
 
-  _fm_recovery_marker_publish "$recovery_marker" downtime || status=$?
+  _fm_recovery_marker_publish_with_lock "${4:-wait}" "$recovery_marker" downtime || status=$?
   if [ "$status" -eq 0 ]; then
     seq=$(cat "$seq_file" 2>/dev/null || echo 0)
     case "$seq" in

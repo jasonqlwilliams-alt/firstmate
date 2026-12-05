@@ -7,8 +7,6 @@
 #   note    Queue an idea for firstmate while firstmate is mid-turn and cannot
 #           answer. Writes a durable record and appends ONE `check` wake, so the
 #           note survives a crash and is presented at firstmate's next drain.
-#           It and `sweep` are the only subcommands that touch firstmate's
-#           wake queue.
 #   say     Same as `note`, but the body comes from spoken audio on stdin.
 #           Speech is an INPUT METHOD here, not an architecture: it transcribes
 #           and then takes exactly the `note` path.
@@ -26,17 +24,6 @@
 #   fm-inbox.sh ask  <question>...
 #   fm-inbox.sh list
 #   fm-inbox.sh drain [--ack <id>...]
-#   fm-inbox.sh sweep
-#
-# `sweep` re-arms stranded notes. A note's one wake can be acknowledged, or its
-# append can fail after the note is saved, while the note itself is still
-# pending; nothing else would ever surface it again. Under the wake-queue lock,
-# sweep appends a `check` wake for every pending note that has no queued
-# `inbox:<id>` row and has not been re-woken by a prior sweep in the last 300
-# seconds. It prints each appended wake line with the note ID alone. A quiet
-# run prints nothing, and handled notes are never swept. bin/fm-watch.sh runs
-# it on every poll cycle while a note is pending. Sweep records re-wake times
-# in inbox/.rewake/ and removes records for notes that have left the inbox.
 #
 # Configuration. A region, a model id and an AWS profile name somebody's account
 # and somebody's choices, so this file carries no default for any of them. Each is
@@ -53,7 +40,7 @@
 # An absent profile means the call uses whatever credentials are already in the
 # environment, which is also what FM_INBOX_PROFILE= (empty) forces.
 #
-# `note`, `status`, `list`, `drain` and `sweep` need NO configuration at all,
+# `note`, `status`, `list` and `drain` need NO configuration at all,
 # because they make no model call. The voice handover depends on `note`, so it
 # keeps working in a home that has configured nothing.
 #
@@ -61,7 +48,7 @@
 #   FM_HOME              operational home whose state/ and data/ are used.
 #
 # PRIVACY: `say` sends your audio and `ask` sends your question to Bedrock.
-# `note`, `status`, `list`, `drain` and `sweep` make no network call at all.
+# `note`, `status`, `list` and `drain` make no network call at all.
 #
 # `note` is also the queueing half of the spoken interface: when the voice agent
 # in bin/fm-voice-relay.py hands real work over to firstmate, it runs this
@@ -127,7 +114,7 @@ ASK_MODEL="${FM_INBOX_ASK_MODEL:-}"
 PROFILE="${FM_INBOX_PROFILE-$(read_setting inbox-profile)}"
 
 # Resolved only by the subcommands that make a model call, so note, status, list,
-# drain and sweep keep working in a home that has configured nothing.
+# and drain keep working in a home that has configured nothing.
 need_region() {
   [ -n "$REGION" ] || REGION=$(require_setting inbox-region FM_INBOX_REGION "AWS region")
 }
@@ -169,16 +156,10 @@ lock_inbox() {
   fi
   # shellcheck source=/dev/null
   FM_ROOT_OVERRIDE="$FM_ROOT" FM_HOME="$FM_HOME" STATE="$STATE" . "$lib" || return 1
+  # shellcheck source=bin/fm-inbox-lib.sh
+  . "$SELF_DIR/fm-inbox-lib.sh" || return 1
   fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK" existing-parent || return 1
   trap 'fm_lock_release "$FM_WAKE_QUEUE_LOCK"' EXIT
-}
-
-wake_key() { printf 'inbox:%s' "$1"; }
-wake_text() { printf 'check: captain inbox note %s' "$1"; }
-
-needs_wake_locked() {
-  local id=$1 queued=$2
-  [ -f "$INBOX/$id.note" ] && ! grep -qxF -- "$(wake_key "$id")" <<< "$queued"
 }
 
 queue_note() (
@@ -199,17 +180,19 @@ queue_note() (
     printf '%s\n' "$body"
   } >"$tmp"
 
-  summary=$(printf '%s' "$body" | tr '\n\t' '  ' | cut -c1-100)
-  lock_inbox || die "could not publish note $id; its contents are saved at $tmp"
   mv "$tmp" "$INBOX/$id.note"
-  if needs_wake_locked "$id" "$(fm_wake_queued_keys_locked check)"; then
-    fm_wake_append_locked check "$(wake_key "$id")" "$(wake_text "$id") - $summary" || woke=0
-  fi
-  fm_lock_release "$FM_WAKE_QUEUE_LOCK"
-  trap - EXIT
-
+  summary=$(printf '%s' "$body" | tr '\n\t' '  ' | cut -c1-100)
   printf 'queued %s\n' "$id"
   printf '  %s\n' "$summary"
+  if lock_inbox; then
+    if fm_inbox_needs_wake_locked "$INBOX" "$id" "$(fm_wake_queued_keys_locked check)"; then
+      fm_inbox_append_wake_locked "$id" || woke=0
+    fi
+    fm_lock_release "$FM_WAKE_QUEUE_LOCK"
+    trap - EXIT
+  else
+    woke=0
+  fi
   if [ "$woke" -eq 1 ]; then
     printf '  firstmate will pick this up at its next check.\n'
   else
@@ -383,54 +366,26 @@ cmd_drain() {
   if [ "${1:-}" = "--ack" ]; then
     shift
     [ "$#" -gt 0 ] || die "usage: fm-inbox.sh drain --ack <id>..."
+    local id ack_status
+    for id in "$@"; do
+      case "$id" in ''|.|..|*/*|*\\*) die "invalid note id: $id" ;; esac
+    done
     mkdir -p "$INBOX/handled"
     lock_inbox || return 1
-    local id
     for id in "$@"; do
       if [ -f "$INBOX/$id.note" ]; then
         mv "$INBOX/$id.note" "$INBOX/handled/$id.note"
-        printf 'acked %s\n' "$id"
+        ack_status=acked
       else
-        printf 'already-acked %s\n' "$id"
+        ack_status=already-acked
       fi
+      rm -f -- "$INBOX/.rewake/$id"
+      printf '%s %s\n' "$ack_status" "$id"
     done
     return 0
   fi
   cmd_list
   printf '\nAck with: fm-inbox.sh drain --ack <id>...\n'
-}
-
-# ---------------------------------------------------------------- sweep
-
-# The header's `sweep` paragraph owns this contract.
-cmd_sweep() {
-  local marks="$INBOX/.rewake" queued f id mark line rc=0
-  [ -d "$INBOX" ] || return 0
-  lock_inbox || return 1
-  queued=$(fm_wake_queued_keys_locked check)
-  for f in "$INBOX"/*.note; do
-    id=${f##*/}
-    id=${id%.note}
-    needs_wake_locked "$id" "$queued" || continue
-    mark="$marks/$id"
-    if [ -f "$mark" ] && [ "$(fm_path_age "$mark")" -lt 300 ]; then
-      continue
-    fi
-    line=$(wake_text "$id")
-    if ! fm_wake_append_locked check "$(wake_key "$id")" "$line"; then
-      printf 'fm-inbox: sweep could not re-wake note %s\n' "$id" >&2
-      rc=1
-      continue
-    fi
-    printf '%s\n' "$(printf '%s' "$line" | fm_wake_clean_field)"
-    { mkdir -p "$marks" && touch "$mark"; } 2>/dev/null \
-      || printf 'fm-inbox: sweep could not record the re-wake time for %s\n' "$id" >&2
-  done
-  for mark in "$marks"/*; do
-    [ -f "$mark" ] || continue
-    [ -f "$INBOX/$(basename "$mark").note" ] || rm -f -- "$mark"
-  done
-  return "$rc"
 }
 
 # ---------------------------------------------------------------- dispatch
@@ -442,7 +397,6 @@ case "${1:-}" in
   ask)    shift; cmd_ask "$@" ;;
   list)   shift; cmd_list ;;
   drain)  shift; cmd_drain "$@" ;;
-  sweep)  shift; cmd_sweep ;;
   ''|-h|--help|help)
     # The whole header block, found rather than counted: everything after the
     # shebang up to the first line that is not a comment. A fixed line range

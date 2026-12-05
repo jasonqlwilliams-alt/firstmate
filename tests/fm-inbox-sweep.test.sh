@@ -15,6 +15,18 @@ DRAIN="$ROOT/bin/fm-wake-drain.sh"
 WATCH="$ROOT/bin/fm-watch.sh"
 
 TMP_ROOT=$(fm_test_tmproot fm-inbox-sweep-tests)
+WATCH_TEST_BIN="$TMP_ROOT/watch-bin"
+mkdir "$WATCH_TEST_BIN" || fail "could not prepare watcher fixture"
+WATCH_TEST_SLEEP=$(command -v sleep)
+cat > "$WATCH_TEST_BIN/sleep" <<'SH'
+#!/usr/bin/env bash
+if [ "$1" = 29 ]; then
+  printf '\n' >> "$FM_HOME/watch-polled"
+  exec "$WATCH_TEST_SLEEP" 0.2
+fi
+exec "$WATCH_TEST_SLEEP" "$@"
+SH
+chmod +x "$WATCH_TEST_BIN/sleep" || fail "could not prepare poll recorder"
 
 assert_eq() {  # <actual> <expected> <msg>
   assert_equals "$2" "$1" "$3"
@@ -60,16 +72,68 @@ inbox_rows() {  # <home> <id>
     "$1/state/.wake-queue" 2>/dev/null
 }
 
+start_watcher() {
+  local home=$1
+  rm -f -- "$home/watch-polled"
+  PATH="$WATCH_TEST_BIN:$PATH" WATCH_TEST_SLEEP="$WATCH_TEST_SLEEP" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" \
+    FM_WATCH_HANDLING_SUCCESSOR=1 FM_POLL=29 FM_GUARD_GRACE=300 FM_WATCHER_STALE_GRACE=300 FM_SIGNAL_GRACE=1 \
+    FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 "$WATCH" > "$home/watch.out" 2> "$home/watch.err" &
+  WATCH_TEST_PID=$!
+}
+
+watcher_exited() {
+  local deadline=$((SECONDS + 12))
+  while kill -0 "$WATCH_TEST_PID" 2>/dev/null; do
+    [ "$SECONDS" -lt "$deadline" ] || return 1
+    sleep 0.05
+  done
+}
+
+stop_watcher() {
+  kill -TERM "$WATCH_TEST_PID" 2>/dev/null || true
+  watcher_exited || kill -KILL "$WATCH_TEST_PID" 2>/dev/null || true
+  wait "$WATCH_TEST_PID" 2>/dev/null || true
+}
+
+wait_for_poll() {
+  local home=$1 polls=${2:-1} deadline=$((SECONDS + 12))
+  until [ -f "$home/watch-polled" ] && [ "$(wc -l < "$home/watch-polled")" -ge "$polls" ]; do
+    if [ "$SECONDS" -ge "$deadline" ] || ! kill -0 "$WATCH_TEST_PID" 2>/dev/null; then
+      return 1
+    fi
+    sleep 0.05
+  done
+}
+
+expect_rewake() {
+  local home=$1
+  watcher_exited || { stop_watcher; fail "watcher did not wake for $home"; }
+  wait "$WATCH_TEST_PID" || fail "watcher failed: $(cat "$home/watch.err")"
+  assert_eq "$(cat "$home/watch.out")" "check: captain inbox notes pending" "watcher delivers one content-free reason"
+}
+
+expect_quiet_poll() {
+  local home=$1
+  start_watcher "$home"
+  wait_for_poll "$home" || { stop_watcher; fail "watcher did not complete a quiet poll for $home"; }
+  stop_watcher
+  assert_eq "$(cat "$home/watch.out")" "" "quiet poll delivers no wake"
+}
+
 test_stranded_note_gets_exactly_one_rewake() {
-  local home id out
+  local home id
   new_home stranded; home=$CASE_HOME; id=$NOTE_ID
   ack_queue "$home"
   [ "$(inbox_rows "$home" "$id")" -eq 0 ] || fail "stranded: setup left the original wake queued"
   [ -f "$home/state/inbox/$id.note" ] || fail "stranded: setup lost the pending note"
 
-  out=$(inbox "$home" sweep) || fail "stranded: sweep failed"
-  assert_eq "$out" "check: captain inbox note $id" \
-    "stranded: sweep prints only the note identifier in the wake line"
+  if inbox "$home" sweep >/dev/null 2>&1; then
+    fail "stranded: the public CLI must not re-wake existing notes"
+  fi
+  assert_eq "$(inbox_rows "$home" "$id")" 0 "stranded: only the watcher may re-wake the note"
+
+  start_watcher "$home"
+  expect_rewake "$home"
   assert_eq "$(inbox_rows "$home" "$id")" 1 "stranded: sweep must append exactly one wake"
   assert_contains "$(cat "$home/state/.wake-queue")" \
     "inbox:$id	check: captain inbox note $id" \
@@ -78,35 +142,36 @@ test_stranded_note_gets_exactly_one_rewake() {
     "stranded: the re-wake must omit the note body"
 
   touch -t 200001010000 "$home/state/inbox/.rewake/$id" || fail "stranded: could not age re-wake"
-  out=$(inbox "$home" sweep) || fail "stranded: second sweep failed"
-  assert_eq "$out" "" "stranded: a queued re-wake must not be duplicated"
+  expect_quiet_poll "$home"
   assert_eq "$(inbox_rows "$home" "$id")" 1 "stranded: still exactly one wake while one is queued"
   pass "a stranded note gets exactly one re-wake and no duplicate while it is queued"
 }
 
 test_original_wake_still_queued_is_not_duplicated() {
-  local home id out
+  local home id
   new_home queued; home=$CASE_HOME; id=$NOTE_ID
-  out=$(inbox "$home" sweep) || fail "queued: sweep failed"
-  assert_eq "$out" "" "queued: the note's own wake is still queued"
+  assert_contains "$(cat "$home/state/.wake-queue")" \
+    "inbox:$id	check: captain inbox note $id" "queued: the initial wake uses the same ID-only format"
+  assert_not_contains "$(cat "$home/state/.wake-queue")" 'fixture note for queued' "queued: note text stays out of the wake"
+  expect_quiet_poll "$home"
   assert_eq "$(inbox_rows "$home" "$id")" 1 "queued: no second row beside the original"
   pass "a note whose original wake is still queued gets no second row"
 }
 
 test_rewake_after_ack_waits_for_a_later_cycle() {
-  local home id out
+  local home id
   new_home cadence; home=$CASE_HOME; id=$NOTE_ID
   ack_queue "$home"
-  inbox "$home" sweep > /dev/null || fail "cadence: first sweep failed"
+  start_watcher "$home"
+  expect_rewake "$home"
   ack_queue "$home"
 
-  out=$(inbox "$home" sweep) || fail "cadence: early sweep failed"
-  assert_eq "$out" "" "cadence: a just-acknowledged re-wake must not repeat inside the cadence"
+  expect_quiet_poll "$home"
   assert_eq "$(inbox_rows "$home" "$id")" 0 "cadence: no row inside the cadence"
 
   touch -t 200001010000 "$home/state/inbox/.rewake/$id" || fail "cadence: could not age re-wake"
-  out=$(inbox "$home" sweep) || fail "cadence: later sweep failed"
-  assert_contains "$out" "captain inbox note $id" "cadence: a still-pending note re-wakes on a later cycle"
+  start_watcher "$home"
+  expect_rewake "$home"
   assert_eq "$(inbox_rows "$home" "$id")" 1 "cadence: exactly one row on the later cycle"
 
   pass "an acknowledged re-wake repeats only on a later cycle while the note is pending"
@@ -122,8 +187,8 @@ test_note_whose_wake_append_failed_is_swept() {
   id=$(printf '%s\n' "$out" | sed -n 's/^queued //p')
   [ -n "$id" ] && [ -f "$home/state/inbox/$id.note" ] || fail "lostwake: note did not survive append failure"
   rmdir "$home/state/.wake-queue" || fail "lostwake: could not restore the queue"
-  out=$(inbox "$home" sweep) || fail "lostwake: sweep failed"
-  assert_contains "$out" "captain inbox note $id" "lostwake: a note with no wake row must be woken"
+  start_watcher "$home"
+  expect_rewake "$home"
   assert_eq "$(inbox_rows "$home" "$id")" 1 "lostwake: exactly one row"
   pass "a note whose original wake was never queued is swept"
 }
@@ -132,15 +197,15 @@ test_handled_notes_are_ignored() {
   local home id out
   new_home handled; home=$CASE_HOME; id=$NOTE_ID
   ack_queue "$home"
-  inbox "$home" sweep > /dev/null || fail "handled: setup sweep failed"
+  start_watcher "$home"
+  expect_rewake "$home"
   ack_queue "$home"
   [ -f "$home/state/inbox/.rewake/$id" ] || fail "handled: setup recorded no re-wake time"
   inbox "$home" drain --ack "$id" > /dev/null || fail "handled: drain --ack failed"
+  [ ! -e "$home/state/inbox/.rewake/$id" ] || fail "handled: acknowledgment left a re-wake marker"
 
-  out=$(inbox "$home" sweep) || fail "handled: sweep failed"
-  assert_eq "$out" "" "handled: an acknowledged note must never be swept"
+  expect_quiet_poll "$home"
   assert_eq "$(inbox_rows "$home" "$id")" 0 "handled: no row for a handled note"
-  [ ! -e "$home/state/inbox/.rewake/$id" ] || fail "handled: the re-wake time outlived its note"
   out=$(drain "$home" 2>/dev/null) || fail "handled: drain failed"
   assert_not_contains "$out" "PENDING CAPTAIN NOTES" "handled: the drain must not list a handled note"
   pass "handled notes are ignored by the sweep and the drain"
@@ -176,7 +241,10 @@ SH
     sleep 0.1
   done
   set -- "$home/state/inbox"/*.note
-  assert_eq "$*" "$home/state/inbox/$id.note" "locked: publication and acknowledgment wait behind the queue lock"
+  assert_eq "$#" 2 "locked: capture publishes the new note while the queue is locked"
+  [ -f "$home/state/inbox/$id.note" ] || fail "locked: acknowledgment moved the old note before acquiring the lock"
+  assert_contains "$(inbox "$home" list)" 'new note' "locked: readers can see the complete note during contention"
+  [ ! -s "$home/state/.wake-queue" ] || fail "locked: publication must not append while the queue is locked"
   [ -f "$home/note.waiting" ] && [ -f "$home/ack.waiting" ] || fail "locked: both operations must wait"
 
   fm_lock_release "$FM_WAKE_QUEUE_LOCK"
@@ -186,7 +254,40 @@ SH
   [ -f "$home/state/inbox/handled/$id.note" ] || fail "locked: old note was not acknowledged"
   assert_eq "$(inbox_rows "$home" "$new_id")" 1 "locked: the new note has exactly one row"
   assert_eq "$(inbox_rows "$home" "$id")" 0 "locked: no row was appended for the handled note"
-  pass "publication and acknowledgment serialize with the queue"
+  pass "capture stays visible while wake append and acknowledgment wait"
+)
+
+test_watcher_retries_busy_locks() (
+  local home id recovery_lock polls
+  new_home busy; home=$CASE_HOME; id=$NOTE_ID
+  ack_queue "$home"
+  mv "$home/state/inbox/$id.note" "$home/stranded.note" || fail "busy: could not stage the stranded note"
+  inbox "$home" note 'a note with a current wake' >/dev/null || fail "busy: could not queue a second note"
+  export FM_HOME="$home" FM_STATE_OVERRIDE="$home/state"
+  # shellcheck source=bin/fm-wake-lib.sh
+  . "$ROOT/bin/fm-wake-lib.sh"
+  recovery_lock="$STATE/.watcher-down.lock"
+  start_watcher "$home"
+  trap 'fm_lock_release "$recovery_lock"; fm_lock_release "$FM_WAKE_QUEUE_LOCK"; stop_watcher' EXIT
+
+  wait_for_poll "$home" || fail "busy: the watcher did not finish starting: $(cat "$home/watch.err")"
+  fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK" || fail "busy: could not hold queue lock"
+  mv "$home/stranded.note" "$home/state/inbox/$id.note" || fail "busy: could not publish the stranded note"
+  polls=$(wc -l < "$home/watch-polled")
+  wait_for_poll "$home" "$((polls + 1))" || fail "busy: the watcher stalled while the queue was locked"
+  assert_eq "$(inbox_rows "$home" "$id")" 0 "busy: the watcher must not append without the lock"
+
+  fm_lock_acquire_wait "$recovery_lock" || fail "busy: could not hold recovery lock"
+  fm_lock_release "$FM_WAKE_QUEUE_LOCK"
+  polls=$(wc -l < "$home/watch-polled")
+  wait_for_poll "$home" "$((polls + 1))" || fail "busy: the watcher stalled while the recovery record was locked"
+  assert_eq "$(inbox_rows "$home" "$id")" 0 "busy: the watcher must not append without updating recovery"
+
+  fm_lock_release "$recovery_lock"
+  expect_rewake "$home"
+  trap - EXIT
+  assert_eq "$(inbox_rows "$home" "$id")" 1 "busy: the next available poll re-wakes the pending note once"
+  pass "the watcher polls through contention and retries on the next cycle"
 )
 
 test_drain_lists_pending_notes_on_an_empty_queue() {
@@ -222,35 +323,17 @@ test_drain_lists_every_pending_note() {
 }
 
 test_watcher_rewakes_a_stranded_note() {
-  local home id second out pid
+  local home id second out
   new_home watcher; home=$CASE_HOME; id=$NOTE_ID
   out=$(inbox "$home" note 'another private note') || fail "watcher: extra note failed"
   second=$(printf '%s\n' "$out" | sed -n 's/^queued //p')
   [ -n "$second" ] || fail "watcher: extra note printed no id"
   ack_queue "$home"
-  out="$home/watch.out"
-  FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_POLL=1 FM_SIGNAL_GRACE=1 \
-    FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 "$WATCH" > "$out" 2>/dev/null &
-  pid=$!
-  wait_for_exit "$pid" 100 || { kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; fail "watcher: never woke for the stranded note"; }
-  assert_eq "$(cat "$out")" "check: captain inbox notes pending" \
-    "watcher: a single content-free reason covers both stranded notes"
+  start_watcher "$home"
+  expect_rewake "$home"
   assert_eq "$(inbox_rows "$home" "$id")" 1 "watcher: exactly one durable row for the first note"
   assert_eq "$(inbox_rows "$home" "$second")" 1 "watcher: exactly one durable row for the second note"
   pass "the watcher re-wakes stranded notes through the durable queue"
-}
-
-wait_for_exit() {  # <pid> <ticks>
-  local pid=$1 limit=$2 i=0
-  while [ "$i" -lt "$limit" ]; do
-    if ! kill -0 "$pid" 2>/dev/null; then
-      wait "$pid" 2>/dev/null
-      return 0
-    fi
-    sleep 0.1
-    i=$((i + 1))
-  done
-  return 1
 }
 
 test_stranded_note_gets_exactly_one_rewake
@@ -259,6 +342,7 @@ test_rewake_after_ack_waits_for_a_later_cycle
 test_note_whose_wake_append_failed_is_swept
 test_handled_notes_are_ignored
 test_note_transitions_serialize_with_the_queue || exit 1
+test_watcher_retries_busy_locks || exit 1
 test_drain_lists_pending_notes_on_an_empty_queue
 test_drain_lists_every_pending_note
 test_watcher_rewakes_a_stranded_note

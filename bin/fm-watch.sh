@@ -170,6 +170,8 @@ mkdir -p "$STATE"
 # (inbox_steer_check below).
 # shellcheck source=bin/fm-task-inbox-lib.sh
 . "$SCRIPT_DIR/fm-task-inbox-lib.sh"
+# shellcheck source=bin/fm-inbox-lib.sh
+. "$SCRIPT_DIR/fm-inbox-lib.sh"
 # The away-posture record (state/.afk-contract) is the posture in both the
 # attended and the afk session; bin/fm-afk-contract.sh owns its schema and this
 # watcher reads only its presence (afk_record_present below).
@@ -1569,7 +1571,7 @@ procevent_surface_after_output() {
 
 procevent_surface_queued() {
   [ -s "$FM_WAKE_QUEUE" ] || return 0
-  fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK" || return 1
+  fm_lock_try_acquire "$FM_WAKE_QUEUE_LOCK" || return 0
   procevent_surface_queued_locked
   fm_lock_release "$FM_WAKE_QUEUE_LOCK"
 }
@@ -2230,6 +2232,39 @@ resurface_after_downtime() {
   wake "check: rearm-resurface"
 }
 
+inbox_rewake_pending() {
+  local inbox="$STATE/inbox" f id mark queued rewoke=1
+  set -- "$inbox"/*.note
+  for f in "$@"; do
+    [ -f "$f" ] && break
+  done
+  [ -f "${f:-}" ] || return 1
+  (
+    fm_lock_try_acquire "$FM_WAKE_QUEUE_LOCK" || exit 1
+    trap 'fm_lock_release "$FM_WAKE_QUEUE_LOCK"' EXIT
+
+    queued=$(fm_wake_queued_keys_locked check)
+    for f in "$@"; do
+      id=${f##*/}
+      id=${id%.note}
+      fm_inbox_needs_wake_locked "$inbox" "$id" "$queued" || continue
+      mark="$inbox/.rewake/$id"
+      if [ -f "$mark" ] && [ "$(fm_path_age "$mark")" -lt 300 ]; then
+        continue
+      fi
+      if fm_inbox_append_wake_locked "$id" try 2>/dev/null; then
+        rewoke=0
+        { mkdir -p "$inbox/.rewake" && touch "$mark"; } 2>/dev/null \
+          || triage_log "captain inbox re-wake time could not be recorded"
+      else
+        [ "$?" -ne 75 ] || break
+        triage_log "captain inbox sweep failed"
+      fi
+    done
+    exit "$rewoke"
+  )
+}
+
 watcher_publish_beat() {
   local beat_tmp
   # A displaced watcher must stand down without refreshing the successor's
@@ -2381,19 +2416,8 @@ while :; do
   # generic recovery reason, so give that owner first refusal.
   resurface_after_downtime
 
-  # A pending captain note gets one wake when it is saved; once that row is
-  # acknowledged or its append failed, nothing else would surface the note.
-  # bin/fm-inbox.sh sweep owns the re-wake contract and its cadence.
-  inbox_sweep_due=0
-  for inbox_note in "$STATE"/inbox/*.note; do
-    [ -f "$inbox_note" ] && { inbox_sweep_due=1; break; }
-  done
-  if [ "$inbox_sweep_due" -eq 1 ]; then
-    if ! inbox_out=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
-      "$SCRIPT_DIR/fm-inbox.sh" sweep 2>/dev/null); then
-      triage_log "captain inbox sweep failed"
-    fi
-    [ -z "$inbox_out" ] || wake "check: captain inbox notes pending"
+  if inbox_rewake_pending; then
+    wake "check: captain inbox notes pending"
   fi
 
   # The existing poll loop also owns the bounded inactive-outcome cadence.
