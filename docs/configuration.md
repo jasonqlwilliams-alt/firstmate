@@ -226,10 +226,14 @@ When host configuration cannot be resolved, set `GH_HOST` explicitly for the int
 Pull-request writes preserve the caller's repository selection, including `GH_REPO`, and refuse an implicit destination the shim cannot verify.
 Guarded repository REST writes require relative endpoints and use the CLI's authenticated account.
 Relative account-scoped REST writes such as `/user/keys` and `/user/repos` are outside the repository-delivery guard.
-Pull-request branch updates require the head repository to match the approved repository and run against the verified pull request number.
+Relative account-scoped REST calls use the selected CLI's own input support.
+Pull-request branch updates require the head repository to match the approved repository.
+Native `gh` updates use the verified pull-request URL, and `gh-axi` updates require a pull-request number and a repository supplied by the caller.
 The shims refuse REST writes when pinning the host would change how GitHub CLI expands repository placeholders.
+Guarded REST writes delegate the verified expanded endpoint and preserve field arguments and `GH_REPO`.
 The shims refuse writes when the selected GitHub host has an alternate `api_host` because allowing that transport would require a captain-approved addition to the repository policy.
 Explicit repository REST writes through `gh-axi api` with `GH_REPO` or a native method flag return native `gh api` output and preserve the repository context used for placeholders.
+Regular-file `--input` through the native fallback requires `GH_REPO`.
 Repository calls through `gh-axi api` with piped `--input -` use native `gh api`, which defaults to POST unless a method is supplied.
 Their guarded `git` shim refuses `send-pack` and `--no-verify` hook bypasses.
 When no-mistakes starts validation with `git push --no-verify`, the shim strips the flag only from an armed checkout with the managed hook pinned and only for a direct push with no leading Git options, optional `-o` push options, the `no-mistakes` remote, and one branch refspec.
