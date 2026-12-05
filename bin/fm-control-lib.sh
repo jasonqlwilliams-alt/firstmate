@@ -99,6 +99,12 @@ fm_control_lock_path() {  # <state-dir> <task-id>
   printf '%s/.control-%s.lock' "$1" "$2"
 }
 
+fm_control_input_route_matches() {  # <meta> <backend> <target>
+  [ -f "$1" ] && [ "$(fm_backend_of_meta "$1")" = "$2" ] \
+    && [ "$(fm_backend_target_of_meta "$1")" = "$3" ] \
+    && [ -z "$(fm_meta_get "$1" remote_host)" ]
+}
+
 # Take the same lock as lifecycle control before inspecting or writing a
 # recorded task's pane, then settle the task's current tool under that lock:
 # the record must still name the backend, target, and harness family the
@@ -120,8 +126,7 @@ fm_control_with_input_lock() (  # <meta> <backend> <target> <resolved-harness> <
   lock=$(fm_control_lock_path "${meta%/*}" "${task%.meta}")
   fm_lock_try_acquire "$lock" || return 1
   trap 'fm_lock_release "$lock" || true' EXIT
-  [ -f "$meta" ] && [ "$(fm_backend_of_meta "$meta")" = "$backend" ] \
-    && [ "$(fm_backend_target_of_meta "$meta")" = "$target" ] \
+  fm_control_input_route_matches "$meta" "$backend" "$target" \
     && [ "$(_fm_control_write_family "$(fm_meta_get "$meta" harness)")" = "$(_fm_control_write_family "$harness")" ] \
     || return 1
   "$@"

@@ -1343,11 +1343,19 @@ inject_msg() {  # <message> [state]
   # them. Then use the canonical typed envelope so downstream consumers retain
   # the exact away-supervisor kind without interpreting this payload's prose.
   msg=$(_collapse_newlines "$msg")
+  submit_mode=explicit
+  if [ "$(fm_control_harness_family "$(fm_daemon_primary_harness)" 2>/dev/null || true)" = claude ]; then
+    submit_mode=claude
+    msg=${msg//[[:cntrl:]]/ }
+  fi
   fm_operational_input_encode away-supervisor "$msg" encoded || return 1
   msg=$encoded
   target="${FM_SUPERVISOR_TARGET:-$FM_SUPERVISOR_TARGET_DEFAULT}"
   backend="${FM_SUPERVISOR_BACKEND:-tmux}"
   fm_backend_target_exists "$backend" "$target" '' explicit || return 1
+  if [ "$submit_mode:$backend" = claude:tmux ]; then
+    target=$(fm_backend_tmux_exact_pane "$target" explicit) || return 1
+  fi
   # (3) Busy-guard: never inject into an in-use supervisor pane.
   if pane_is_busy "$target" "$backend"; then
     log "inject deferred: supervisor pane busy (agent mid-turn)"
@@ -1362,20 +1370,12 @@ inject_msg() {  # <message> [state]
   #      target - typing the escalation into a shell could execute it - so defer
   #      on anything that is not affirmatively 'empty'. A deferred escalation
   #      stays buffered for the next cycle or the catch-up flush.
-  #      A Claude primary uses the guarded Claude reader instead, which also
-  #      refuses the background-tasks exit confirmation, and the Claude submit
-  #      mode below, which proves the composer holds exactly the digest before
-  #      each Enter. The primary pane has no task lifecycle lock to take.
-  submit_mode=explicit
-  if [ "$(fm_control_harness_family "$(fm_daemon_primary_harness)" 2>/dev/null || true)" = claude ]; then
-    submit_mode=claude
-    composer=$(fm_backend_guarded_composer_state "$backend" "$target" '' '' claude '' automatic 2>/dev/null)
-  else
+  if [ "$submit_mode" = explicit ]; then
     composer=$(fm_backend_composer_state "$backend" "$target" '' explicit 2>/dev/null)
-  fi
-  if [ "$composer" != empty ]; then
-    log "inject deferred: supervisor composer not confirmed-empty (state=${composer:-unknown}: pending input, dead-shell prompt, or unreadable pane)"
-    return 1
+    if [ "$composer" != empty ]; then
+      log "inject deferred: supervisor composer not confirmed-empty (state=${composer:-unknown}: pending input, dead-shell prompt, or unreadable pane)"
+      return 1
+    fi
   fi
   # (4) Type the digest ONCE, then submit with Enter (retry Enter only, never
   # retype) via the shared submit primitive. Success = the backend confirms
@@ -1387,10 +1387,12 @@ inject_msg() {  # <message> [state]
   retries=${FM_INJECT_CONFIRM_RETRIES:-$INJECT_CONFIRM_RETRIES_DEFAULT}
   sleep_s=${FM_INJECT_CONFIRM_SLEEP:-$INJECT_CONFIRM_SLEEP_DEFAULT}
   verdict=$(fm_backend_send_text_submit "$backend" "$target" "$msg" "$retries" "$sleep_s" "$sleep_s" '' "$submit_mode")
-  if [ "$verdict" = empty ]; then
-    return 0  # Backend confirmed the submit.
-  fi
-  log "inject failed: submit unconfirmed after $retries retries (verdict=$verdict, text may be in composer)"
+  case "$verdict" in
+    empty) return 0 ;;
+    input-refused) log "inject deferred: supervisor composer not confirmed-empty by Claude's submit guard" ;;
+    enter-withheld) log "inject deferred: Claude's composer did not prove it holds the digest; Enter was withheld" ;;
+    *) log "inject failed: submit unconfirmed after $retries retries (verdict=$verdict, text may be in composer)" ;;
+  esac
   return 1
 }
 

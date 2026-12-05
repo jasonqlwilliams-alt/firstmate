@@ -1138,7 +1138,7 @@ fm_backend_run_timed() (  # <milliseconds> <backend-function> [args...]
 # into the snapshot's capability facts as harness=<name>, so the classifier
 # can apply the harness-scoped rules in bin/fm-composer-lib.sh.
 # [automatic] requires the complete Claude composer frame for automatic input.
-# On an unbounded read, [fit-text] is the line a caller is about to type into an agy pane.
+# [fit-text] is the line a caller is about to type into an agy pane.
 # An `empty` verdict for harness agy reads `unknown` unless that line fits agy's
 # one composer row, so it is never typed into a row it would wrap.
 # Callers include the steering-inbox doorbell, Claude native submission and
@@ -1154,7 +1154,7 @@ fm_backend_guarded_composer_state() {  # <backend> <target> [expected-label] [ex
     _fm_backend_guarded_composer_state "$@"
     return
   fi
-  if screen=$(fm_backend_run_timed "$limit_ms" _fm_backend_guarded_composer_state "${@:1:6}"); then
+  if screen=$(fm_backend_run_timed "$limit_ms" _fm_backend_guarded_composer_state "$@"); then
     printf '%s' "${screen:-unknown}"
   else
     case "$?" in 124) printf 'timeout' ;; *) printf 'unknown' ;; esac
@@ -1166,7 +1166,7 @@ _fm_backend_guarded_composer_state() {  # <backend> <target> [expected-label] [e
   local mode=${6:-} fit=${7:-} capture='' proof='' anchor
   if [ "$harness" = claude ]; then
     capture=visible
-    if [ "$backend" = tmux ]; then
+    if [ "$backend" = tmux ] && ! [[ $target =~ ^%[0-9]+$ ]]; then
       if ! fm_backend_source tmux || ! target=$(fm_backend_tmux_exact_pane "$target"); then
         printf 'unknown'
         return 0

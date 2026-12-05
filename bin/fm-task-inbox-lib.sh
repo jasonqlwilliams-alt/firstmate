@@ -342,64 +342,62 @@ fm_task_inbox_doorbell_line() {  # <record-path> [harness]
 #     (nothing was typed when the picker was seen before typing)
 #   5 typed, but the screen did not allow an Enter (Claude's exit confirmation
 #     appeared, a Claude, Codex, Rovo, or agy composer never proved it
-#     holds the doorbell, or a Claude ring's budget ran out)
+#     holds the doorbell, or the read budget ran out)
+#   6 the endpoint could not be confirmed in its required home
 # No return value is delivery proof; the acknowledgement move is the only
 # delivery signal, and every refusal leaves the durable record for the
 # watcher's ladder, which counts it as an attempt and escalates a record that
 # stays unread as a stuck steer (fm_task_inbox_due_action).
-fm_task_inbox_ring() {  # <backend> <target> <record-path> [expected-label] [harness] [meta] [budget-ms]
-  local harness=${5:-} deadline=''
-  [ "$(fm_control_harness_family "$harness" || true)" != claude ] || harness=claude
-  if [ "$harness" = claude ] && [ -n "${7:-}" ]; then
+fm_task_inbox_ring() {  # <backend> <target> <record-path> [expected-label] [harness] [meta] [deadline-ms] [expected-home]
+  local harness
+  harness=$(_fm_control_write_family "${5:-}")
+  if [ -n "${7:-}" ]; then
     declare -F fm_monotonic_ms >/dev/null || . "$_FM_TASK_INBOX_LIB_DIR/fm-timeout-lib.sh" || return 1
-    deadline=$(fm_monotonic_ms) || return 1
-    deadline=$((deadline + $7))
   fi
   fm_control_with_input_lock "${6:-}" "$1" "$2" "${5:-}" \
-    _fm_task_inbox_ring "$1" "$2" "$3" "${4:-}" "$harness" "$deadline"
+    _fm_task_inbox_ring "$1" "$2" "$3" "${4:-}" "$harness" "${7:-}" "${8:-}"
 }
 
-# The time one Claude read may take: the per-read deadline, capped by what is
-# left of the ring's total budget when the caller set one. Fails once the
-# budget is spent.
-_fm_task_inbox_ring_read_ms() {  # [deadline-ms]
-  local left
-  if [ -z "${1:-}" ]; then
-    printf '%s' "$FM_COMPOSER_CLAUDE_READ_MS"
-    return 0
+_fm_task_inbox_ring_read_ms() {  # <harness> [deadline-ms]
+  local left='' now
+  if [ -n "${2:-}" ]; then
+    now=$(fm_monotonic_ms) || return 1
+    left=$(( $2 - now ))
+    [ "$left" -gt 0 ] || return 1
   fi
-  left=$(fm_monotonic_ms) || return 1
-  left=$(( $1 - left ))
-  [ "$left" -gt 0 ] || return 1
-  [ "$left" -le "$FM_COMPOSER_CLAUDE_READ_MS" ] || left=$FM_COMPOSER_CLAUDE_READ_MS
+  if [ "$1" = claude ] && { [ -z "$left" ] || [ "$left" -gt "$FM_COMPOSER_CLAUDE_READ_MS" ]; }; then
+    left=$FM_COMPOSER_CLAUDE_READ_MS
+  fi
   printf '%s' "$left"
 }
 
 _fm_task_inbox_ring() {
-  local backend=$1 target=$2 rec=$3 label=${4:-} harness=${5:-} deadline=${6:-}
-  local line screen state i=0 strict=0 read_ms=''
+  local backend=$1 target=$2 rec=$3 label=${4:-} harness=${5:-} deadline=${6:-} expected_home=${7:-}
+  local line screen state i=0 strict=0 read_ms
   local -a probe=(fm_backend_agent_state)
   case "$harness" in claude|codex|rovo|agy) strict=1 ;; esac
-  if [ "$harness" = claude ]; then
-    read_ms=$(_fm_task_inbox_ring_read_ms "$deadline") || return 1
+  read_ms=$(_fm_task_inbox_ring_read_ms "$harness" "$deadline") || return 1
+  if [ -n "$read_ms" ]; then
     probe=(fm_backend_run_timed "$read_ms" "${probe[@]}")
   fi
-  state=$("${probe[@]}" "$backend" "$target" 2>/dev/null) || [ "$harness" != claude ] || return 1
+  state=$("${probe[@]}" "$backend" "$target" ${expected_home:+"$expected_home"} 2>/dev/null) \
+    || { [ -z "$read_ms" ] || return 1; }
   case "$state" in
-    dead|missing) return 3 ;;
+    dead) return 3 ;;
+    missing) [ -n "$expected_home" ] && return 6; return 3 ;;
+    alive) ;;
+    *) [ -z "$expected_home" ] || return 6 ;;
   esac
   if ! line=$(fm_task_inbox_doorbell_line "$rec" "$harness"); then
     return 2
   fi
-  if [ "$harness" = claude ]; then
-    read_ms=$(_fm_task_inbox_ring_read_ms "$deadline") || return 1
-  fi
+  read_ms=$(_fm_task_inbox_ring_read_ms "$harness" "$deadline") || return 1
   screen=$(fm_backend_guarded_composer_state "$backend" "$target" "$label" '' "$harness" "$read_ms" automatic "$line" 2>/dev/null) \
     || screen=unknown
   case "$screen" in
     empty) ;;
     update-picker) return 4 ;;
-    exit-confirm|pending) return 1 ;;
+    exit-confirm|pending|timeout) return 1 ;;
     *) [ "$strict" = 0 ] || return 1 ;;
   esac
   # Terminal input and Enter are separate steps. The lifecycle lock excludes
@@ -409,9 +407,7 @@ _fm_task_inbox_ring() {
   # Reread before Enter in case the screen changed during the literal send.
   while :; do
     sleep 0.3
-    if [ "$harness" = claude ]; then
-      read_ms=$(_fm_task_inbox_ring_read_ms "$deadline") || return 5
-    fi
+    read_ms=$(_fm_task_inbox_ring_read_ms "$harness" "$deadline") || return 5
     screen=$(fm_backend_guarded_composer_state "$backend" "$target" "$label" "$line" "$harness" "$read_ms" automatic 2>/dev/null) \
       || screen=unknown
     case "$screen" in

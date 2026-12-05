@@ -125,7 +125,7 @@ test_answer_send_closes_open_decision() {
   dir="$TMP_ROOT/closes"; mkdir -p "$dir"
   fb=$(make_stubs "$dir"); log="$dir/send.log"
   home=$(setup_home closes)
-  fm_write_meta "$home/state/t1.meta" "window=sess:fm-t1" "kind=ship"
+  fm_write_meta "$home/state/t1.meta" "window=sess:fm-t1" "kind=ship" "harness=opencode"
   printf 'needs-decision [key=api-shape]: pick REST or RPC\n' > "$home/state/t1.status"
   printf 'working: kept busy on an unrelated stream\n' >> "$home/state/t1.status"
 
@@ -157,7 +157,7 @@ test_answer_close_is_self_announced() {
   dir="$TMP_ROOT/self-announced"; mkdir -p "$dir"
   fb=$(make_stubs "$dir"); log="$dir/send.log"
   home=$(setup_home self-announced)
-  fm_write_meta "$home/state/t9.meta" "window=sess:fm-t9" "kind=ship"
+  fm_write_meta "$home/state/t9.meta" "window=sess:fm-t9" "kind=ship" "harness=opencode"
   printf 'needs-decision [key=port-choice]: 8080 or 9090\n' > "$home/state/t9.status"
   FM_STATE_OVERRIDE="$home/state" bash -c '
     . "$1"
@@ -193,7 +193,7 @@ test_colon_first_key_position_is_answerable() {
   dir="$TMP_ROOT/colon-first"; mkdir -p "$dir"
   fb=$(make_stubs "$dir"); log="$dir/send.log"
   home=$(setup_home colon-first)
-  fm_write_meta "$home/state/t8.meta" "window=sess:fm-t8" "kind=ship"
+  fm_write_meta "$home/state/t8.meta" "window=sess:fm-t8" "kind=ship" "harness=opencode"
   printf 'needs-decision: [key=seam-max-bound] cap the seam at 4 or 8\n' > "$home/state/t8.status"
 
   out=$(drain_out "$home")
@@ -217,7 +217,7 @@ test_answer_starts_work_never_orphans() {
   dir="$TMP_ROOT/starts-work"; mkdir -p "$dir"
   fb=$(make_stubs "$dir"); log="$dir/send.log"
   home=$(setup_home starts-work)
-  fm_write_meta "$home/state/t2.meta" "window=sess:fm-t2" "kind=ship"
+  fm_write_meta "$home/state/t2.meta" "window=sess:fm-t2" "kind=ship" "harness=opencode"
   printf 'needs-decision [key=rollout]: big-bang or phased\n' > "$home/state/t2.status"
 
   run_send "$fb" "$home" "$log" t2 --resolve-key rollout "phased, gate each region"; rc=$?
@@ -240,7 +240,7 @@ test_routine_steer_never_closes() {
   dir="$TMP_ROOT/routine"; mkdir -p "$dir"
   fb=$(make_stubs "$dir"); log="$dir/send.log"
   home=$(setup_home routine)
-  fm_write_meta "$home/state/t3.meta" "window=sess:fm-t3" "kind=ship"
+  fm_write_meta "$home/state/t3.meta" "window=sess:fm-t3" "kind=ship" "harness=opencode"
   printf 'needs-decision [key=schema]: split or embed\n' > "$home/state/t3.status"
 
   run_send "$fb" "$home" "$log" t3 "unrelated nudge, keep going"; rc=$?
@@ -291,7 +291,7 @@ test_failed_ring_still_closes_at_enqueue() {
   dir="$TMP_ROOT/ring-fail"; mkdir -p "$dir"
   fb=$(make_stubs "$dir"); log="$dir/send.log"
   home=$(setup_home ring-fail)
-  fm_write_meta "$home/state/t5.meta" "window=sess:fm-t5" "kind=ship"
+  fm_write_meta "$home/state/t5.meta" "window=sess:fm-t5" "kind=ship" "harness=opencode"
   printf 'blocked [key=creds]: need the deploy token\n' > "$home/state/t5.status"
 
   : > "$log"
@@ -317,7 +317,7 @@ test_failed_enqueue_does_not_close() {
   dir="$TMP_ROOT/enqueue-fail"; mkdir -p "$dir"
   fb=$(make_stubs "$dir"); log="$dir/send.log"
   home=$(setup_home enqueue-fail)
-  fm_write_meta "$home/state/t5.meta" "window=sess:fm-t5" "kind=ship"
+  fm_write_meta "$home/state/t5.meta" "window=sess:fm-t5" "kind=ship" "harness=opencode"
   printf 'blocked [key=creds]: need the deploy token\n' > "$home/state/t5.status"
   : > "$home/state/t5.inbox"   # a FILE where the inbox dir must go
 
@@ -341,7 +341,7 @@ test_multiple_keys_close_together() {
   dir="$TMP_ROOT/multi"; mkdir -p "$dir"
   fb=$(make_stubs "$dir"); log="$dir/send.log"
   home=$(setup_home multi)
-  fm_write_meta "$home/state/t6.meta" "window=sess:fm-t6" "kind=ship"
+  fm_write_meta "$home/state/t6.meta" "window=sess:fm-t6" "kind=ship" "harness=opencode"
   {
     printf 'needs-decision [key=k1]: first\n'
     printf 'blocked [key=k2]: second\n'
@@ -555,7 +555,7 @@ test_reserved_pending_reply_key_closes_through_resolve_key() {
   home=$(setup_home reserved-close)
   corr=abcdef0123456789
   key="pending-reply-$corr"
-  fm_write_meta "$home/state/mate.meta" "window=sess:fm-mate" "kind=ship"
+  fm_write_meta "$home/state/mate.meta" "window=sess:fm-mate" "kind=ship" "harness=opencode"
   printf 'blocked [key=%s]: pending-reply-missed: task=mate pending-reply-id=%s request=ship it\n' \
     "$key" "$corr" > "$home/state/mate.status"
 
@@ -586,7 +586,7 @@ test_unrelated_writer_cannot_close_or_hijack_reserved_key() {
   home=$(setup_home reserved-guard)
   corr=abcdef0123456789
   key="pending-reply-$corr"
-  fm_write_meta "$home/state/mate.meta" "window=sess:fm-mate" "kind=ship"
+  fm_write_meta "$home/state/mate.meta" "window=sess:fm-mate" "kind=ship" "harness=opencode"
   {
     printf 'blocked [key=%s]: pending-reply-missed: task=mate pending-reply-id=%s request=ship it\n' \
       "$key" "$corr"
@@ -616,7 +616,7 @@ test_unclosable_reserved_key_refuses_before_send() {
   dir="$TMP_ROOT/reserved-refuse"; mkdir -p "$dir"
   fb=$(make_stubs "$dir"); log="$dir/send.log"; err="$dir/send.err"
   home=$(setup_home reserved-refuse)
-  fm_write_meta "$home/state/t1.meta" "window=sess:fm-t1" "kind=ship"
+  fm_write_meta "$home/state/t1.meta" "window=sess:fm-t1" "kind=ship" "harness=opencode"
   printf 'blocked [key=secret-abc]: secret-held: keep this\n' > "$home/state/t1.status"
 
   : > "$log"
@@ -645,7 +645,7 @@ test_long_decision_key_refuses_before_send() {
   fb=$(make_stubs "$dir"); log="$dir/send.log"; err="$dir/send.err"
   home=$(setup_home long-key)
   key=$(printf 'k%.0s' {1..230})
-  fm_write_meta "$home/state/t1.meta" "window=sess:fm-t1" "kind=ship"
+  fm_write_meta "$home/state/t1.meta" "window=sess:fm-t1" "kind=ship" "harness=opencode"
   printf 'needs-decision [key=%s]: choose safely\n' "$key" > "$home/state/t1.status"
 
   : > "$log"
@@ -674,7 +674,7 @@ test_failed_close_recovery_command_is_shell_safe() {
   home=$(setup_home "manual close")
   marker="$dir/injected"
   answer="ok'; touch $marker; echo '"
-  fm_write_meta "$home/state/t1.meta" "window=sess:fm-t1" "kind=ship"
+  fm_write_meta "$home/state/t1.meta" "window=sess:fm-t1" "kind=ship" "harness=opencode"
   printf 'needs-decision [key=quote-safety]: choose safely\n' > "$home/state/t1.status"
   chmod 0400 "$home/state/t1.status"
 
@@ -727,7 +727,7 @@ test_worker_reserved_needs_decision_is_not_open() {
   dir="$TMP_ROOT/worker-reserved"; mkdir -p "$dir"
   fb=$(make_stubs "$dir"); log="$dir/send.log"; err="$dir/send.err"
   home=$(setup_home worker-reserved)
-  fm_write_meta "$home/state/repro.meta" "window=sess:fm-repro" "kind=ship"
+  fm_write_meta "$home/state/repro.meta" "window=sess:fm-repro" "kind=ship" "harness=opencode"
   printf 'needs-decision [key=pending-reply-abc123]: which color should the button be\n' \
     > "$home/state/repro.status"
 

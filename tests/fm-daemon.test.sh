@@ -2234,13 +2234,17 @@ test_afk_absent_daemon_does_not_inject() {
 }
 
 test_busy_guard_defers_when_supervisor_busy() {
-  local dir state fakebin sent capture
+  local dir state fakebin sent capture LOG
   dir=$(make_supercase busy-guard)
   state="$dir/state"
   fakebin="$dir/fakebin"
   sent="$dir/sent.log"; : > "$sent"
   capture="$dir/pane.txt"
-  printf 'esc to interrupt\n' > "$capture"
+  LOG="$dir/daemon.log"
+  printf '┃ \nesc interrupt\n' > "$capture"
+  [ "$(PATH="$fakebin:$PATH" FM_FAKE_TMUX_CAPTURE="$capture" \
+    fm_backend_composer_state tmux "${FM_SUPERVISOR_TARGET:-$FM_SUPERVISOR_TARGET_DEFAULT}" '' explicit)" = empty ] \
+    || fail "busy fixture needs a positively empty composer"
   escalate_add "$state" "done: PR 1"
   afk_enter "$state"
   if PATH="$fakebin:$PATH" FM_FAKE_TMUX_PANE_ALIVE=1 FM_FAKE_TMUX_SENT="$sent" \
@@ -2248,6 +2252,7 @@ test_busy_guard_defers_when_supervisor_busy() {
     fail "escalate_flush should defer when supervisor pane busy"
   fi
   [ -s "$sent" ] && fail "daemon injected into a busy pane"
+  assert_contains "$(cat "$LOG")" 'supervisor pane busy' 'the busy guard did not defer the injection'
   [ -s "$state/.subsuper-escalations" ] || fail "buffer not preserved when deferred"
   pass "busy-guard defers injection when supervisor pane is busy"
 }
@@ -3382,7 +3387,7 @@ test_inject_msg_defers_on_unrecognized_composer_state() {
 # still buffered and no key sent. When the confirmation opens after the digest
 # is typed, the Enter that would confirm it is withheld.
 test_inject_msg_claude_primary_requires_composer_proof() {
-  local dir state socket tmux_bin pane keys out kind
+  local dir state socket tmux_bin pane target keys out kind event
   if ! command -v cc >/dev/null || ! command -v tmux >/dev/null; then echo 'skip: cc or tmux not found'; return 0; fi
   dir="$TMP_ROOT/inject-claude"
   state="$dir/state"
@@ -3437,7 +3442,7 @@ C
       PATH="$dir/bin:$PATH" tmux new-session -d -s "$kind" -x 100 -y 40 \
         "'$dir/claude-stand-in' '$keys' '$ROOT/tests/fixtures/claude-exit/background-tasks.screen'"
     else
-      PATH="$dir/bin:$PATH" tmux new-session -d -s "$kind" -x 100 -y 40 "'$dir/claude-stand-in' '$keys'"
+      PATH="$dir/bin:$PATH" tmux new-session -d -s "$kind" -n supervisor -x 180 -y 40 "'$dir/claude-stand-in' '$keys'"
     fi
     sleep 0.5
     pane=$(PATH="$dir/bin:$PATH" tmux display-message -p -t "$kind:" '#{pane_id}')
@@ -3447,13 +3452,20 @@ C
       : > "$keys"
     fi
     rm -f "$state/.subsuper-escalations"
-    escalate_add "$state" "event $kind: done: PR 1"
+    event="event $kind: done: PR 1"
+    target=$pane
+    if [ "$kind" = empty ]; then
+      target="$kind:0"
+      event=$'done: PR 1\tmerged'
+    fi
+    escalate_add "$state" "$event"
     afk_enter "$state"
     out=$(PATH="$dir/bin:$PATH" FM_DAEMON_PRIMARY_HARNESS=claude FM_SUPERVISOR_BACKEND=tmux \
-      FM_SUPERVISOR_TARGET="$pane" FM_ESCALATE_BATCH_SECS=0 escalate_flush "$state" 2>&1) || true
+      FM_SUPERVISOR_TARGET="$target" FM_ESCALATE_BATCH_SECS=0 escalate_flush "$state" 2>&1) || true
     case "$kind" in
       empty)
         grep -F 'away-supervisor' "$keys" >/dev/null || fail "Claude primary did not receive the digest: $out"
+        assert_contains "$(cat "$keys")" 'done: PR 1 merged' 'the delivered digest did not render the tab as a space'
         [ "$(tr -cd '\r' < "$keys" | wc -c | tr -d ' ')" = 1 ] || fail 'Claude primary digest should submit with exactly one Enter'
         [ ! -s "$state/.subsuper-escalations" ] || fail 'a delivered Claude digest stayed buffered'
         ;;

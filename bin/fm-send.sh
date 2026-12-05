@@ -456,11 +456,12 @@ shift
 # untouched (contract: bin/fm-lease-lib.sh).
 # shellcheck source=bin/fm-lease-lib.sh
 . "$SCRIPT_DIR/fm-lease-lib.sh"
+SEND_CONTROL_LOCK=
 if [ -n "$TARGET_META" ]; then
   LEASE_GUARD_TASK=$(fm_send_id_from_meta "$TARGET_META")
   if [ -n "$LEASE_GUARD_TASK" ]; then
     fm_lease_guard "$LEASE_GUARD_TASK" "steer (fm-send)"
-    trap 'fm_lease_guard_release' EXIT
+    trap '[ -z "$SEND_CONTROL_LOCK" ] || fm_lock_release "$SEND_CONTROL_LOCK"; fm_lease_guard_release' EXIT
   fi
 fi
 
@@ -531,15 +532,6 @@ fm_send_known_undelivered_cleanup() {
   else
     fm_pending_reply_reset_known_undelivered "$STATE" "$PENDING_REPLY_CORR"
   fi
-}
-# Type once, submit, and print the backend's verdict; a backend that could not
-# run prints send-failed. A Claude harness opts into the guarded input path.
-fm_send_typed_submit() {  # <settle> <retries> <enter-sleep>
-  local mode=$TARGET_MODE verdict
-  [ "$(fm_control_harness_family "$TARGET_HARNESS" || true)" != claude ] || mode=claude
-  verdict=$(fm_backend_send_text_submit "$TARGET_BACKEND" "$T" "$MESSAGE" "$2" "$3" "$1" "$EXPECTED_LABEL" "$mode") \
-    || verdict=send-failed
-  printf '%s' "$verdict"
 }
 if [ -n "$TARGET_SELECTOR" ] && [ -n "$TARGET_META" ] && [ "$(fm_meta_get "$TARGET_META" kind)" = secondmate ]; then
   MARK_FROM_FIRSTMATE=1
@@ -706,10 +698,6 @@ fm_send_feed_resolved_holds() {  # <answer-text>
   fi
 }
 
-# Resolve the target's harness from its meta (recorded by fm-spawn), used only to
-# scope the codex `$<skill>` popup-settle below. A task selector carries
-# meta; an explicit backend-target escape hatch has none, so its harness is
-# unknown and treated as non-codex (the safe default that keeps the fast path).
 # The target's BACKEND comes from selector meta, from matching an explicit target
 # back to recorded meta, or from strict explicit-target shape validation.
 # Do not add a separate passive liveness preflight here. Active send paths own
@@ -750,6 +738,19 @@ if [ "${1:-}" = "--key" ]; then
   fm_send_record_interrupt "$semantic_key" || exit 1
 else
   MESSAGE=$*
+  if [ "$TARGET_BACKEND" != remote ] && [ -n "$TARGET_META" ]; then
+    lock=$(fm_control_lock_path "${TARGET_META%/*}" "$(fm_send_id_from_meta "$TARGET_META")")
+    if ! fm_lock_try_acquire "$lock"; then
+      echo "error: text not typed or queued for $T because its lifecycle lock is unavailable" >&2
+      exit 1
+    fi
+    SEND_CONTROL_LOCK=$lock
+    TARGET_HARNESS=$(_fm_control_write_family "$(fm_meta_get "$TARGET_META" harness)")
+    if [ -z "$TARGET_HARNESS" ] || ! fm_control_input_route_matches "$TARGET_META" "$TARGET_BACKEND" "$T"; then
+      echo "error: text not typed or queued for $T because its current endpoint or harness could not be confirmed" >&2
+      exit 1
+    fi
+  fi
   if [ "$TARGET_BACKEND" = remote ]; then
     FM_SEND_REMOTE_BUDGET=${FM_SEND_REMOTE_BUDGET:-30}
     case "$FM_SEND_REMOTE_BUDGET" in
@@ -882,8 +883,7 @@ else
     fi
     remote_rc=0
     remote_completion_unknown=0
-    REMOTE_SEND_ARGS=("$TARGET_REMOTE_ID" "$MESSAGE")
-    [ -z "$FIRE_AND_FORGET_ID" ] || REMOTE_SEND_ARGS+=(fire-and-forget)
+    REMOTE_SEND_ARGS=("$TARGET_REMOTE_ID" "$MESSAGE" "${FIRE_AND_FORGET_ID:+fire-and-forget}" "$FM_SEND_REMOTE_BUDGET")
     # Each transport attempt is bounded by FM_SEND_REMOTE_BUDGET seconds.
     # fm_run_timed's 124 means the attempt was killed at the bound with remote
     # completion unknown - the enqueue may have landed - so it exits through
@@ -965,19 +965,9 @@ else
       echo "error: steer not sent to $INBOX_TASK_ID: its task metadata could not be locked for final delivery validation" >&2
       exit 1
     fi
-    CURRENT_INBOX_TARGET=
-    CURRENT_INBOX_BACKEND=
-    CURRENT_INBOX_SPAWN_GEN=
-    if [ -f "$TARGET_META" ]; then
-      CURRENT_INBOX_TARGET=$(fm_backend_target_of_meta "$TARGET_META")
-      CURRENT_INBOX_BACKEND=$(fm_backend_of_meta "$TARGET_META")
-      CURRENT_INBOX_SPAWN_GEN=$(fm_meta_get "$TARGET_META" spawn_gen)
-    fi
-    if [ "$CURRENT_INBOX_TARGET" != "$T" ] \
-      || [ "$CURRENT_INBOX_BACKEND" != "$TARGET_BACKEND" ] \
+    if ! fm_control_input_route_matches "$TARGET_META" "$TARGET_BACKEND" "$T" \
       || { [ -n "${FM_SEND_EXPECTED_SPAWN_GEN:-}" ] \
-        && [ "$CURRENT_INBOX_SPAWN_GEN" != "$FM_SEND_EXPECTED_SPAWN_GEN" ]; } \
-      || [ -n "$(fm_meta_get "$TARGET_META" remote_host)" ]; then
+        && [ "$(fm_meta_get "$TARGET_META" spawn_gen)" != "$FM_SEND_EXPECTED_SPAWN_GEN" ]; }; then
       fm_lock_release "$INBOX_META_LOCK"
       if [ "$PENDING_REPLY_CREATED" = 1 ] && [ -n "$PENDING_REPLY_CORR" ]; then
         fm_pending_reply_discard_undelivered "$STATE" "$PENDING_REPLY_CORR" || true
@@ -1001,6 +991,8 @@ else
       exit 1
     fi
     fm_lock_release "$INBOX_META_LOCK"
+    fm_lock_release "$SEND_CONTROL_LOCK"
+    SEND_CONTROL_LOCK=
     # Enqueue IS durable delivery to the task's record: mark the pending
     # expectation delivered now, without resolving it - only a correlated
     # parent report acknowledges the request.
@@ -1065,12 +1057,14 @@ else
   # verdict preserves the loud refusal boundary. Only LOCAL targets reach this
   # block: remote text rides the inbox leg above, and remote --key exits
   # earlier.
-  # The write path follows the harness resolved above, so a recorded task's
-  # current harness is settled under its lifecycle lock before typing
-  # (fm_control_with_input_lock); a refused lock or a changed record types
-  # nothing.
-  verdict=$(fm_control_with_input_lock "$TARGET_META" "$TARGET_BACKEND" "$T" "$TARGET_HARNESS" \
-    fm_send_typed_submit "$settle" "$retries" "$sleep_s") || verdict='input-refused'
+  submit_mode=$TARGET_MODE
+  [ "$TARGET_HARNESS" != claude ] || submit_mode=claude
+  verdict=$(fm_backend_send_text_submit "$TARGET_BACKEND" "$T" "$MESSAGE" "$retries" "$sleep_s" "$settle" "$EXPECTED_LABEL" "$submit_mode") \
+    || verdict=send-failed
+  if [ -n "$SEND_CONTROL_LOCK" ]; then
+    fm_lock_release "$SEND_CONTROL_LOCK"
+    SEND_CONTROL_LOCK=
+  fi
   case "$verdict" in
     empty)
       ;;
