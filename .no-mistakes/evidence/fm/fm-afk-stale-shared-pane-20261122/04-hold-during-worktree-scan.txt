@@ -1,0 +1,81 @@
+The real watcher polled an isolated Herdr pane. In the two transition trials a barrier paused the actual find command inside the disposable task tree while the hold was written.
+
+Target 2d2edc04d9864ec9bfcabb376f44a16c0577c1ea. Herdr 0.9.5 and Zellij 0.44.0.
+
+----------------------------------------
+
+CASE: hold-before-herdr
+recorded task held: window=fm-lab-a-1865104:w1:p1; backend=herdr; kind=ship; herdr_terminal_id=term_661d8ecf30a2b1
+status held: captain-held [key=route]: tracked by task-decision-route
+Pi semantic record: v1 gen=g1796434185.1883587.12287 seq=2 state=busy source=pi-ext event=agent-start ts=1796434185
+Observed: the existing hold suppressed the wedge before a scan
+Observed: no fresh wedge or write-deferral wake was queued while away
+Observed: the watcher left no wedge or write-deferral markers
+watcher exit after return: 0
+watcher output: stale: fm-lab-a-1865104:w1:p1 (idle 2s, possible wedge, escalation 1)
+wake queue after return: 1796434191	1	stale	fm-lab-a-1865104:w1:p1	stale: fm-lab-a-1865104:w1:p1 (idle 2s, possible wedge, escalation 1)
+Observed: the same over-age worker triggered a wedge after return
+watcher terminal output: stale: fm-lab-a-1865104:w1:p1 (idle 2s, possible wedge, escalation 1)
+RESULT: PASS
+
+Persisted daemon timers and escalation digest
+(none)
+
+Daemon log
+
+
+Watcher stderr
+
+----------------------------------------
+
+CASE: hold-no-write-herdr
+recorded task held: window=fm-lab-a-1865104:w1:p1; backend=herdr; kind=ship; herdr_terminal_id=term_661d8ecf30a2b1
+status held: working: preparing notes
+Pi semantic record: v1 gen=g1796434191.1890796.23198 seq=2 state=busy source=pi-ext event=agent-start ts=1796434191
+Observed: watcher was live when its worktree scan started
+hold committed while scan was paused: captain-held [key=route]: tracked by task-decision-route
+worktree scan output: (no newer files)
+Observed: controlled scan returned the intended on-disk result
+Observed: no fresh wedge or write-deferral wake was queued while away
+Observed: the watcher left no wedge or write-deferral markers
+watcher exit after return: 0
+watcher output: stale: fm-lab-a-1865104:w1:p1 (idle 1s, possible wedge, escalation 1)
+wake queue after return: 1796434197	1	stale	fm-lab-a-1865104:w1:p1	stale: fm-lab-a-1865104:w1:p1 (idle 1s, possible wedge, escalation 1)
+Observed: the same over-age worker triggered a wedge after return
+watcher terminal output: stale: fm-lab-a-1865104:w1:p1 (idle 1s, possible wedge, escalation 1)
+RESULT: PASS
+
+Persisted daemon timers and escalation digest
+(none)
+
+Daemon log
+
+
+Watcher stderr
+
+----------------------------------------
+
+CASE: hold-write-herdr
+recorded task held: window=fm-lab-a-1865104:w1:p1; backend=herdr; kind=ship; herdr_terminal_id=term_661d8ecf30a2b1
+status held: working: preparing notes
+Pi semantic record: v1 gen=g1796434197.1894642.32335 seq=2 state=busy source=pi-ext event=agent-start ts=1796434197
+Observed: watcher was live when its worktree scan started
+hold committed while scan was paused: captain-held [key=route]: tracked by task-decision-route
+worktree scan output: <worktree>/.phase-live/run-1865104/hold-write-herdr/worker-tree/worker-output
+Observed: controlled scan returned the intended on-disk result
+Observed: no fresh wedge or write-deferral wake was queued while away
+Observed: the watcher left no wedge or write-deferral markers
+watcher exit after return: 0
+watcher output: stale: fm-lab-a-1865104:w1:p1 (idle 2s, possible wedge, escalation 1)
+wake queue after return: 1796434204	1	stale	fm-lab-a-1865104:w1:p1	stale: fm-lab-a-1865104:w1:p1 (idle 2s, possible wedge, escalation 1)
+Observed: the same over-age worker triggered a wedge after return
+watcher terminal output: stale: fm-lab-a-1865104:w1:p1 (idle 2s, possible wedge, escalation 1)
+RESULT: PASS
+
+Persisted daemon timers and escalation digest
+(none)
+
+Daemon log
+
+
+Watcher stderr

@@ -1,0 +1,258 @@
+Firstmate away-mode attribution on disposable Herdr 0.9.5 and Zellij 0.44.0 sessions. Logs include the daemon verdict and persisted state. The synthetic setup assigns competing task records to the same real pane.
+
+----------------------------------------
+
+Herdr on target 2d2edc04d9864ec9bfcabb376f44a16c0577c1ea
+
+CASE: owner-herdr
+recorded task a-retired: window=fm-lab-a-1740753:w1:p1; backend=herdr; kind=ship; herdr_terminal_id=term_661d8e9267cd92
+status a-retired: paused: awaiting old vendor
+recorded task z-live: window=fm-lab-a-1740753:w1:p1; backend=herdr; kind=ship; herdr_terminal_id=term_661d8e92633f71
+status z-live: working: current owner
+recorded loss a-retired: herdr:fm-lab-a-1740753:w1:p1	a-retired
+Herdr pane get: {"id":"cli:pane:get","result":{"pane":{"agent_status":"unknown","cwd":"<worktree>/.phase-live","focused":true,"foreground_cwd":"<worktree>/.phase-live","pane_id":"w1:p1","revision":1,"scroll":{"max_offset_from_bottom":0,"offset_from_bottom":0,"viewport_rows":40},"tab_id":"w1:t1","terminal_id":"term_661d8e92633f71","terminal_title":"<test shell>:<worktree>/.phase-live","terminal_title_stripped":"<test shell>:<worktree>/.phase-live","workspace_id":"w1"},"type":"pane_info"}}
+Herdr live capture: [<test shell> .phase-live]$
+daemon executable: bin/fm-afk-start.sh starts bin/fm-supervise-daemon.sh and the real bin/fm-watch.sh
+Observed: the watcher-generated stale wake armed z-live’s timer
+Observed: the retired record’s mismatched terminal did not get a timer
+Observed: ordinary fresh stale wake did not escalate immediately
+Daemon shutdown exit status: 0
+RESULT: PASS
+
+Persisted daemon timers and escalation digest
+.subsuper-stale-z-live: 1796434122
+
+Daemon log
+[2026-12-04T17:28:34-0800] daemon starting (pid 1744711); target=phase:sink; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=240s; batch=99999s
+[2026-12-04T17:28:41-0800] wake: stale: fm-lab-a-1740753:w1:p1
+[2026-12-04T17:28:42-0800] self-handle: stale: fm-lab-a-1740753:w1:p1 -> transient stale (fm-lab-a-1740753:w1:p1): working: current owner
+[2026-12-04T17:28:42-0800] daemon shutting down
+
+Watcher stderr
+
+----------------------------------------
+
+Zellij on target, including aged pause and resume
+
+CASE: owner-zellij
+recorded task firstmate-945bd220-build: window=remote:1; backend=zellij; kind=ship
+status firstmate-945bd220-build: working: legacy collision record
+recorded task a-retired: window=remote:1; backend=zellij; kind=ship
+status a-retired: working: departed occupant
+queue before daemon drain: 1796434401	1	stale	remote:1	stale: remote:1
+recorded task build: window=remote:1; backend=zellij; kind=ship
+status build: paused: awaiting current Zellij vendor
+Zellij live pane and scoped tab: {"id": 1, "tab_id": 1, "tab_name": "fm-firstmate-945bd220-build", "exited": false, "pane_rows": 38, "pane_columns": 120}
+Zellij real capture: [<test shell> .phase-live]$
+seeded stale timer firstmate-945bd220-build: 1
+Observed: the queued wake followed the current scoped owner’s declared wait
+Observed: the distinct legacy record’s stale timer was dropped
+Observed: the legacy title collision did not report a wedge
+seeded paused timer build: 1796433910
+Observed: the verified Zellij pause recheck reset its timer
+Observed: the retired records could not clear the current owner’s watcher pause markers
+status build: working: current Zellij vendor answered
+Observed: the verified owner’s resume retired its pause timer
+Daemon shutdown exit status: 0
+RESULT: PASS
+
+Persisted daemon timers and escalation digest
+.subsuper-escalations: paused 501s (awaiting external, recheck whether the wait still holds): remote:1
+
+Daemon log
+[2026-12-04T17:33:22-0800] daemon starting (pid 2359696); target=phase:sink; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=240s; batch=99999s
+[2026-12-04T17:33:24-0800] wake: check: rearm-resurface
+[2026-12-04T17:33:25-0800] self-handle (paused): stale: remote:1 -> paused (awaiting external), rechecked on a long cadence: paused: awaiting current Zellij vendor
+[2026-12-04T17:33:37-0800] inject deferred: afk inactive
+[2026-12-04T17:33:38-0800] daemon shutting down
+
+Watcher stderr
+Terminated                 sleep "$remaining"
+
+----------------------------------------
+
+Herdr with mismatched terminal identity
+
+CASE: unverified-herdr
+recorded task a-retired: window=fm-lab-a-1740753:w1:p1; backend=herdr; kind=ship; herdr_terminal_id=term_661d8e9267cd92
+status a-retired: paused: awaiting old vendor
+recorded loss a-retired: herdr:fm-lab-a-1740753:w1:p1	a-retired
+Herdr actually present on the pane: {"id":"cli:pane:get","result":{"pane":{"agent_status":"unknown","cwd":"<worktree>/.phase-live","focused":true,"foreground_cwd":"<worktree>/.phase-live","pane_id":"w1:p1","revision":1,"scroll":{"max_offset_from_bottom":0,"offset_from_bottom":0,"viewport_rows":40},"tab_id":"w1:t1","terminal_id":"term_661d8e92633f71","terminal_title":"<test shell>:<worktree>/.phase-live","terminal_title_stripped":"<test shell>:<worktree>/.phase-live","workspace_id":"w1"},"type":"pane_info"}}
+queue before daemon drain: 1796434129	1	stale	fm-lab-a-1740753:w1:p1	stale: fm-lab-a-1740753:w1:p1
+Observed: unverified wake surfaced exactly once with its explicit diagnostic
+Observed: no stale timer was armed for the unverified record
+Daemon shutdown exit status: 0
+RESULT: PASS
+
+Persisted daemon timers and escalation digest
+.subsuper-escalations: fm-lab-a-1740753:w1:p1 (task owner unverified)
+
+Daemon log
+[2026-12-04T17:28:49-0800] daemon starting (pid 1776096); target=phase:sink; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=240s; batch=99999s
+[2026-12-04T17:28:50-0800] wake: check: rearm-resurface
+[2026-12-04T17:28:51-0800] escalate: stale: fm-lab-a-1740753:w1:p1 -> fm-lab-a-1740753:w1:p1 (task owner unverified)
+[2026-12-04T17:28:52-0800] inject deferred: afk inactive
+[2026-12-04T17:28:52-0800] daemon shutting down
+
+Watcher stderr
+
+----------------------------------------
+
+Zellij with mismatched tab identity
+
+CASE: unverified-zellij
+recorded task a-retired: window=remote:1; backend=zellij; kind=ship
+status a-retired: paused: awaiting old vendor
+Zellij actually present on the pane: {"id": 1, "tab_id": 1, "tab_name": "fm-firstmate-945bd220-build", "exited": false, "pane_rows": 38, "pane_columns": 120}
+queue before daemon drain: 1796434132	1	stale	remote:1	stale: remote:1
+Observed: unverified wake surfaced exactly once with its explicit diagnostic
+Observed: no stale timer was armed for the unverified record
+Daemon shutdown exit status: 0
+RESULT: PASS
+
+Persisted daemon timers and escalation digest
+.subsuper-escalations: remote:1 (task owner unverified)
+.subsuper-paused-a-retired: 1796434132
+
+Daemon log
+[2026-12-04T17:28:52-0800] daemon starting (pid 1782552); target=phase:sink; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=240s; batch=99999s
+[2026-12-04T17:28:53-0800] wake: check: rearm-resurface
+[2026-12-04T17:28:55-0800] escalate: stale: remote:1 -> remote:1 (task owner unverified)
+[2026-12-04T17:28:55-0800] inject deferred: afk inactive
+[2026-12-04T17:28:55-0800] daemon shutting down
+
+Watcher stderr
+
+----------------------------------------
+
+Herdr baseline 765260f50bc23c737947f6381548b1220e32404f, expected assertion failure
+
+CASE: owner-herdr
+recorded task a-retired: window=fm-lab-a-1968154:w1:p1; backend=herdr; kind=ship; herdr_terminal_id=term_661d8f045496c2
+status a-retired: paused: awaiting old vendor
+recorded task z-live: window=fm-lab-a-1968154:w1:p1; backend=herdr; kind=ship; herdr_terminal_id=term_661d8f044e0211
+status z-live: working: current owner
+recorded loss a-retired: herdr:fm-lab-a-1968154:w1:p1	a-retired
+Herdr pane get: {"id":"cli:pane:get","result":{"pane":{"agent_status":"unknown","cwd":"<worktree>/.phase-live","focused":true,"foreground_cwd":"<worktree>/.phase-live","pane_id":"w1:p1","revision":1,"scroll":{"max_offset_from_bottom":0,"offset_from_bottom":0,"viewport_rows":40},"tab_id":"w1:t1","terminal_id":"term_661d8f044e0211","terminal_title":"<test shell>:<worktree>/.phase-live","terminal_title_stripped":"<test shell>:<worktree>/.phase-live","workspace_id":"w1"},"type":"pane_info"}}
+Herdr live capture: [<test shell> .phase-live]$
+daemon executable: bin/fm-afk-start.sh starts bin/fm-supervise-daemon.sh and the real bin/fm-watch.sh
+Daemon shutdown exit status: 0
+RESULT: FAIL AssertionError: daemon did not log 'transient stale (fm-lab-a-1968154:w1:p1): working: current owner'
+
+Persisted daemon timers and escalation digest
+(none)
+
+Daemon log
+[2026-12-04T17:30:34-0800] daemon starting (pid 1976968); target=phase:sink; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=240s; batch=99999s
+[2026-12-04T17:30:43-0800] wake: stale: fm-lab-a-1968154:w1:p1
+[2026-12-04T17:30:44-0800] self-handle (paused): stale: fm-lab-a-1968154:w1:p1 -> paused (awaiting external), rechecked on a long cadence: paused: awaiting old vendor
+[2026-12-04T17:30:57-0800] daemon shutting down
+
+Watcher stderr
+
+----------------------------------------
+
+Zellij baseline, expected assertion failure
+
+CASE: owner-zellij
+recorded task firstmate-d341d338-build: window=remote:1; backend=zellij; kind=ship
+status firstmate-d341d338-build: working: legacy collision record
+recorded task a-retired: window=remote:1; backend=zellij; kind=ship
+status a-retired: working: departed occupant
+queue before daemon drain: 1796434257	1	stale	remote:1	stale: remote:1
+recorded task build: window=remote:1; backend=zellij; kind=ship
+status build: paused: awaiting current Zellij vendor
+Zellij live pane and scoped tab: {"id": 1, "tab_id": 1, "tab_name": "fm-firstmate-d341d338-build", "exited": false, "pane_rows": 38, "pane_columns": 120}
+Zellij real capture: [<test shell> .phase-live]$
+seeded stale timer firstmate-d341d338-build: 1
+Daemon shutdown exit status: 0
+RESULT: FAIL AssertionError: daemon did not log 'paused (awaiting external), rechecked on a long cadence: paused: awaiting current Zellij vendor'
+
+Persisted daemon timers and escalation digest
+.subsuper-paused-build: 1796434257
+.subsuper-stale-a-retired: 1796434260
+
+Daemon log
+[2026-12-04T17:30:57-0800] daemon starting (pid 2037626); target=phase:sink; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=240s; batch=99999s
+[2026-12-04T17:30:59-0800] wake: check: rearm-resurface
+[2026-12-04T17:31:00-0800] self-handle: stale: remote:1 -> transient stale (remote:1): working: departed occupant
+[2026-12-04T17:31:12-0800] wake: stale: remote:1
+[2026-12-04T17:31:14-0800] self-handle: stale: remote:1 -> transient stale (remote:1): working: departed occupant
+[2026-12-04T17:31:20-0800] daemon shutting down
+
+Watcher stderr
+
+----------------------------------------
+
+Original intermittent Zellij result. Inventory replies were not recorded for this attempt.
+
+CASE: owner-zellij
+recorded task firstmate-945bd220-build: window=remote:1; backend=zellij; kind=ship
+status firstmate-945bd220-build: working: legacy collision record
+recorded task a-retired: window=remote:1; backend=zellij; kind=ship
+status a-retired: working: departed occupant
+queue before daemon drain: 1796434288	1	stale	remote:1	stale: remote:1
+recorded task build: window=remote:1; backend=zellij; kind=ship
+status build: paused: awaiting current Zellij vendor
+Zellij live pane and scoped tab: {"id": 1, "tab_id": 1, "tab_name": "fm-firstmate-945bd220-build", "exited": false, "pane_rows": 38, "pane_columns": 120}
+Zellij real capture: [<test shell> .phase-live]$
+seeded stale timer firstmate-945bd220-build: 1
+Daemon shutdown exit status: 0
+RESULT: FAIL AssertionError: daemon did not log 'paused (awaiting external), rechecked on a long cadence: paused: awaiting current Zellij vendor'
+
+Persisted daemon timers and escalation digest
+.subsuper-paused-build: 1796434289
+.subsuper-stale-firstmate-945bd220-build: 1796434294
+
+Daemon log
+[2026-12-04T17:31:29-0800] daemon starting (pid 2115310); target=phase:sink; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=240s; batch=99999s
+[2026-12-04T17:31:32-0800] wake: check: rearm-resurface
+[2026-12-04T17:31:34-0800] self-handle: stale: remote:1 -> transient stale (remote:1): working: legacy collision record
+[2026-12-04T17:31:51-0800] daemon shutting down
+
+Watcher stderr
+Terminated                 sleep "$remaining"
+
+----------------------------------------
+
+Controlled replay of the previously declined Zellij inventory-read failure. The injected failure uses the real CLI against a private empty socket directory.
+
+CASE: zellij-inventory-control
+recorded task firstmate-945bd220-build: window=remote:1; backend=zellij; kind=ship
+status firstmate-945bd220-build: working: legacy collision record
+recorded task a-retired: window=remote:1; backend=zellij; kind=ship
+status a-retired: working: departed occupant
+queue before daemon drain: 1796434550	1	stale	remote:1	stale: remote:1
+recorded task build: window=remote:1; backend=zellij; kind=ship
+status build: paused: awaiting current Zellij vendor
+Zellij live pane and scoped tab: {"id": 1, "tab_id": 1, "tab_name": "fm-firstmate-945bd220-build", "exited": false, "pane_rows": 38, "pane_columns": 120}
+Controlled external fault: Only the daemon’s second list-panes uses a disposable, empty Zellij socket directory. All requests invoke the installed Zellij binary and return its original bytes and status.
+Observed: the control reached the unavailable Zellij inventory
+Observed: the legacy record acquired the stale timer under the pre-declined inventory failure
+Daemon shutdown exit status: 0
+RESULT: PASS
+
+Real Zellij inventory requests
+rc=0 parent=2532159 --session remote action list-panes --json -> [(0, True, 0, 'Tab #1'), (3, True, 0, 'Tab #1'), (0, False, 0, 'Tab #1'), (1, False, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2532073 --session remote action list-panes --json -> [(0, True, 0, 'Tab #1'), (3, True, 0, 'Tab #1'), (0, False, 0, 'Tab #1'), (1, False, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2532417 --session remote action list-panes --json -> [(0, True, 0, 'Tab #1'), (3, True, 0, 'Tab #1'), (0, False, 0, 'Tab #1'), (1, False, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2533879 --session remote action list-tabs --json -> [(None, None, 0, 'Tab #1'), (None, None, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2533873 --session remote action list-tabs --json -> [(None, None, 0, 'Tab #1'), (None, None, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2534024 --session remote action list-tabs --json -> [(None, None, 0, 'Tab #1'), (None, None, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2539721 --session remote action list-panes --json -> [(0, True, 0, 'Tab #1'), (3, True, 0, 'Tab #1'), (0, False, 0, 'Tab #1'), (1, False, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2540960 --session remote action list-tabs --json -> [(None, None, 0, 'Tab #1'), (None, None, 1, 'fm-firstmate-945bd220-build')] 
+rc=1 parent=2541094 --session remote action list-panes --json ->  There is no active session!
+rc=0 parent=2541220 --session remote action list-panes --json -> [(0, True, 0, 'Tab #1'), (3, True, 0, 'Tab #1'), (0, False, 0, 'Tab #1'), (1, False, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2541789 --session remote action list-tabs --json -> [(None, None, 0, 'Tab #1'), (None, None, 1, 'fm-firstmate-945bd220-build')] 
+
+Persisted daemon timers and escalation digest
+.subsuper-paused-build: 1796434551
+.subsuper-stale-firstmate-945bd220-build: 1796434555
+
+Daemon log
+[2026-12-04T17:35:51-0800] daemon starting (pid 2529947); target=phase:sink; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=240s; batch=99999s
+[2026-12-04T17:35:52-0800] wake: check: rearm-resurface
+[2026-12-04T17:35:55-0800] self-handle: stale: remote:1 -> transient stale (remote:1): working: legacy collision record
+[2026-12-04T17:35:55-0800] daemon shutting down
+
+Watcher stderr

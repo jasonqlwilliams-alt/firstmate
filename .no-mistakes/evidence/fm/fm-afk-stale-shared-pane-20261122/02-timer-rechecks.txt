@@ -1,0 +1,110 @@
+Aged persisted timers on real Herdr terminals. The synthetic value 1 makes a timer immediately due. Pi lifecycle events were written through bin/fm-busy-event.sh.
+
+Target 2d2edc04d9864ec9bfcabb376f44a16c0577c1ea. Herdr 0.9.5 and Zellij 0.44.0.
+
+----------------------------------------
+
+CASE: timer-idle-herdr
+recorded task a-retired: window=fm-lab-a-1865104:w1:p1; backend=herdr; kind=ship; herdr_terminal_id=term_661d8ecf345892
+status a-retired: working: retired work
+recorded loss a-retired: herdr:fm-lab-a-1865104:w1:p1	a-retired
+recorded task z-live: window=fm-lab-a-1865104:w1:p1; backend=herdr; kind=ship; herdr_terminal_id=term_661d8ecf30a2b1
+status z-live: working: current owner
+Pi semantic record: v1 gen=g1796434177.1866675.4538 seq=2 state=idle source=pi-ext event=agent-end ts=1796434177
+Herdr live capture: [<test shell> .phase-live]$
+seeded stale timer a-retired: 1
+seeded stale timer z-live: 1
+Observed: exactly the live task’s idle pane recheck produced a wedge
+Observed: the retired task timer did not borrow the live pane
+Daemon shutdown exit status: 0
+RESULT: PASS
+
+Persisted daemon timers and escalation digest
+.subsuper-escalations: stale persisted 1796434177s (possible wedge): fm-lab-a-1865104:w1:p1
+
+Daemon log
+[2026-12-04T17:29:37-0800] daemon starting (pid 1866778); target=phase:sink; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=240s; batch=99999s
+[2026-12-04T17:29:39-0800] inject deferred: afk inactive
+[2026-12-04T17:29:39-0800] daemon shutting down
+
+Watcher stderr
+
+----------------------------------------
+
+CASE: timer-resumed-herdr
+recorded task a-retired: window=fm-lab-a-1865104:w1:p1; backend=herdr; kind=ship; herdr_terminal_id=term_661d8ecf345892
+status a-retired: working: retired work
+recorded loss a-retired: herdr:fm-lab-a-1865104:w1:p1	a-retired
+recorded task z-live: window=fm-lab-a-1865104:w1:p1; backend=herdr; kind=ship; herdr_terminal_id=term_661d8ecf30a2b1
+status z-live: working: current owner
+Pi semantic record: v1 gen=g1796434179.1869410.17295 seq=2 state=busy source=pi-ext event=agent-start ts=1796434179
+Herdr live capture: [<test shell> .phase-live]$
+seeded stale timer a-retired: 1
+seeded stale timer z-live: 1
+Observed: the resumed owner’s busy state cleared its timer quietly
+Observed: the retired task timer did not borrow the live pane
+Daemon shutdown exit status: 0
+RESULT: PASS
+
+Persisted daemon timers and escalation digest
+(none)
+
+Daemon log
+[2026-12-04T17:29:39-0800] daemon starting (pid 1869501); target=phase:sink; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=240s; batch=99999s
+[2026-12-04T17:29:40-0800] daemon shutting down
+
+Watcher stderr
+
+----------------------------------------
+
+CASE: timer-pause-herdr
+recorded task a-retired: window=fm-lab-a-1865104:w1:p1; backend=herdr; kind=ship; herdr_terminal_id=term_661d8ecf345892
+status a-retired: paused: waiting on a retired dependency
+recorded task z-live: window=fm-lab-a-1865104:w1:p1; backend=herdr; kind=ship; herdr_terminal_id=term_661d8ecf30a2b1
+status z-live: paused: waiting on the active dependency
+seeded paused timer a-retired: 1
+seeded paused timer z-live: 1
+Herdr live capture: [<test shell> .phase-live]$
+Observed: only the verified current task’s pause reached the digest
+Observed: the current pause timer reset on the long cadence
+Observed: the retired pause timer did not use the replacement’s pane as proof
+Daemon shutdown exit status: 0
+RESULT: PASS
+
+Persisted daemon timers and escalation digest
+.subsuper-escalations: paused 1796434181s (awaiting external, recheck whether the wait still holds): fm-lab-a-1865104:w1:p1
+.subsuper-paused-z-live: 1796434182
+
+Daemon log
+[2026-12-04T17:29:41-0800] daemon starting (pid 1873665); target=phase:sink; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=240s; batch=99999s
+[2026-12-04T17:29:42-0800] inject deferred: afk inactive
+[2026-12-04T17:29:42-0800] daemon shutting down
+
+Watcher stderr
+
+----------------------------------------
+
+CASE: timer-ambiguous-herdr
+recorded task worker.old: window=fm-lab-a-1865104:w1:p1; backend=herdr; kind=ship; herdr_terminal_id=term_661d8ecf345892
+status worker.old: working: old alias
+recorded loss worker.old: herdr:fm-lab-a-1865104:w1:p1	worker.old
+recorded task worker_old: window=fm-lab-a-1865104:w1:p1; backend=herdr; kind=ship; herdr_terminal_id=term_661d8ecf30a2b1
+status worker_old: paused: still waiting
+seeded stale timer worker_old: 1
+seeded paused timer worker_old: 1
+seeded pause-until-due timer worker_old: 1
+Observed: two records with a colliding timer key left the persisted markers unchanged
+Observed: ambiguous markers did not surface anything
+Daemon shutdown exit status: 0
+RESULT: PASS
+
+Persisted daemon timers and escalation digest
+.subsuper-pause-until-due-worker_old: 1
+.subsuper-paused-worker_old: 1
+.subsuper-stale-worker_old: 1
+
+Daemon log
+[2026-12-04T17:29:43-0800] daemon starting (pid 1878216); target=phase:sink; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=240s; batch=99999s
+[2026-12-04T17:29:45-0800] daemon shutting down
+
+Watcher stderr

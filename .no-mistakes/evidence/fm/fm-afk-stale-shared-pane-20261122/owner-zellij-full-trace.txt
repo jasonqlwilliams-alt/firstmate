@@ -1,0 +1,102 @@
+CASE: owner-zellij
+recorded task firstmate-945bd220-build: window=remote:1; backend=zellij; kind=ship
+status firstmate-945bd220-build: working: legacy collision record
+recorded task a-retired: window=remote:1; backend=zellij; kind=ship
+status a-retired: working: departed occupant
+queue before daemon drain: 1796434346	1	stale	remote:1	stale: remote:1
+recorded task build: window=remote:1; backend=zellij; kind=ship
+status build: paused: awaiting current Zellij vendor
+Zellij live pane and scoped tab: {"id": 1, "tab_id": 1, "tab_name": "fm-firstmate-945bd220-build", "exited": false, "pane_rows": 38, "pane_columns": 120}
+Zellij real capture: [jason@Lights .phase-live]$
+seeded stale timer firstmate-945bd220-build: 1
+Observed: the queued wake followed the current scoped owner’s declared wait
+Observed: the distinct legacy record’s stale timer was dropped
+Observed: the legacy title collision did not report a wedge
+seeded paused timer build: 1796433856
+Observed: the verified Zellij pause recheck reset its timer
+Observed: the retired records could not clear the current owner’s watcher pause markers
+status build: working: current Zellij vendor answered
+Observed: the verified owner’s resume retired its pause timer
+Daemon shutdown exit status: 0
+RESULT: PASS
+
+Real Zellij inventory requests
+1796434347.506512445 to 1796434347.557921983 pid=2249246 parent=2249040 rc=0 command=list-sessions --short --no-formatting data=7 stderr=
+1796434347.515505721 to 1796434347.566790336 pid=2249252 parent=2249004 rc=0 command=list-sessions --short --no-formatting data=7 stderr=
+1796434347.509773757 to 1796434347.572932395 pid=2249266 parent=2249034 rc=0 command=list-sessions --short --no-formatting data=7 stderr=
+1796434347.597601841 to 1796434348.020597202 pid=2249532 parent=2249524 rc=0 command=--session remote action list-panes --json data=[[0,true,0,"Tab #1"],[3,true,0,"Tab #1"],[0,false,0,"Tab #1"],[1,false,1,"fm-firstmate-945bd220-build"]] stderr=
+1796434347.606565678 to 1796434348.071218077 pid=2249527 parent=2249520 rc=0 command=--session remote action list-panes --json data=[[0,true,0,"Tab #1"],[3,true,0,"Tab #1"],[0,false,0,"Tab #1"],[1,false,1,"fm-firstmate-945bd220-build"]] stderr=
+1796434347.599665944 to 1796434348.109703059 pid=2249509 parent=2249506 rc=0 command=--session remote action list-panes --json data=[[0,true,0,"Tab #1"],[3,true,0,"Tab #1"],[0,false,0,"Tab #1"],[1,false,1,"fm-firstmate-945bd220-build"]] stderr=
+1796434348.101125485 to 1796434348.161023925 pid=2250440 parent=2250436 rc=0 command=--session remote action list-tabs --json data=[[0,"Tab #1"],[1,"fm-firstmate-945bd220-build"]] stderr=
+1796434348.157542761 to 1796434348.219401336 pid=2250521 parent=2250520 rc=0 command=--session remote action list-tabs --json data=[[0,"Tab #1"],[1,"fm-firstmate-945bd220-build"]] stderr=
+1796434348.220613224 to 1796434348.269388391 pid=2250613 parent=2250606 rc=0 command=--session remote action list-tabs --json data=[[0,"Tab #1"],[1,"fm-firstmate-945bd220-build"]] stderr=
+1796434348.023352386 to 1796434348.526492331 pid=2250320 parent=2250318 rc=0 command=--session remote action list-panes --json data=[[0,true,0,"Tab #1"],[3,true,0,"Tab #1"],[0,false,0,"Tab #1"],[1,false,1,"fm-firstmate-945bd220-build"]] stderr=
+1796434348.632537242 to 1796434348.674259651 pid=2251517 parent=2251512 rc=0 command=--session remote action list-tabs --json data=[[0,"Tab #1"],[1,"fm-firstmate-945bd220-build"]] stderr=
+1796434348.726978733 to 1796434348.949074582 pid=2251677 parent=2251670 rc=0 command=--session remote action list-panes --json data=[[0,true,0,"Tab #1"],[3,true,0,"Tab #1"],[0,false,0,"Tab #1"],[1,false,1,"fm-firstmate-945bd220-build"]] stderr=
+1796434349.033768894 to 1796434349.091112117 pid=2252318 parent=2252313 rc=0 command=--session remote action list-tabs --json data=[[0,"Tab #1"],[1,"fm-firstmate-945bd220-build"]] stderr=
+1796434349.124315077 to 1796434349.375511567 pid=2252578 parent=2252575 rc=0 command=--session remote action list-panes --json data=[[0,true,0,"Tab #1"],[3,true,0,"Tab #1"],[0,false,0,"Tab #1"],[1,false,1,"fm-firstmate-945bd220-build"]] stderr=
+1796434349.428775435 to 1796434349.464086939 pid=2253440 parent=2253437 rc=0 command=--session remote action list-tabs --json data=[[0,"Tab #1"],[1,"fm-firstmate-945bd220-build"]] stderr=
+1796434351.183121289 to 1796434351.355507787 pid=2257251 parent=2257250 rc=0 command=--session remote action list-panes --json data=[[0,true,0,"Tab #1"],[3,true,0,"Tab #1"],[0,false,0,"Tab #1"],[1,false,1,"fm-firstmate-945bd220-build"]] stderr=
+1796434351.405848183 to 1796434351.441099380 pid=2257516 parent=2257514 rc=0 command=--session remote action list-tabs --json data=[[0,"Tab #1"],[1,"fm-firstmate-945bd220-build"]] stderr=
+1796434351.464149366 to 1796434351.621414020 pid=2257577 parent=2257576 rc=0 command=--session remote action list-panes --json data=[[0,true,0,"Tab #1"],[3,true,0,"Tab #1"],[0,false,0,"Tab #1"],[1,false,1,"fm-firstmate-945bd220-build"]] stderr=
+1796434351.662890585 to 1796434351.692289984 pid=2257896 parent=2257895 rc=0 command=--session remote action list-tabs --json data=[[0,"Tab #1"],[1,"fm-firstmate-945bd220-build"]] stderr=
+1796434351.712048748 to 1796434351.869367196 pid=2257991 parent=2257988 rc=0 command=--session remote action list-panes --json data=[[0,true,0,"Tab #1"],[3,true,0,"Tab #1"],[0,false,0,"Tab #1"],[1,false,1,"fm-firstmate-945bd220-build"]] stderr=
+1796434351.909954604 to 1796434351.932842293 pid=2258291 parent=2258290 rc=0 command=--session remote action list-tabs --json data=[[0,"Tab #1"],[1,"fm-firstmate-945bd220-build"]] stderr=
+1796434353.480784713 to 1796434353.509929160 pid=2262299 parent=2262231 rc=0 command=list-sessions --short --no-formatting data=7 stderr=
+1796434353.526253781 to 1796434353.688239448 pid=2262433 parent=2262432 rc=0 command=--session remote action list-panes --json data=[[0,true,0,"Tab #1"],[3,true,0,"Tab #1"],[0,false,0,"Tab #1"],[1,false,1,"fm-firstmate-945bd220-build"]] stderr=
+1796434353.750119530 to 1796434353.776268839 pid=2262997 parent=2262994 rc=0 command=--session remote action list-tabs --json data=[[0,"Tab #1"],[1,"fm-firstmate-945bd220-build"]] stderr=
+1796434353.857989347 to 1796434353.877327362 pid=2263317 parent=2263248 rc=0 command=list-sessions --short --no-formatting data=7 stderr=
+1796434353.894446991 to 1796434354.065162878 pid=2263392 parent=2263389 rc=0 command=--session remote action list-panes --json data=[[0,true,0,"Tab #1"],[3,true,0,"Tab #1"],[0,false,0,"Tab #1"],[1,false,1,"fm-firstmate-945bd220-build"]] stderr=
+1796434354.112553264 to 1796434354.139697750 pid=2263996 parent=2263992 rc=0 command=--session remote action list-tabs --json data=[[0,"Tab #1"],[1,"fm-firstmate-945bd220-build"]] stderr=
+1796434354.163906174 to 1796434354.192738431 pid=2264140 parent=2264137 rc=0 command=--session remote action dump-screen --pane-id 1 data=28 stderr=
+1796434354.320748256 to 1796434354.341328282 pid=2264608 parent=2264563 rc=0 command=list-sessions --short --no-formatting data=7 stderr=
+1796434354.356286325 to 1796434354.515545195 pid=2264700 parent=2264698 rc=0 command=--session remote action list-panes --json data=[[0,true,0,"Tab #1"],[3,true,0,"Tab #1"],[0,false,0,"Tab #1"],[1,false,1,"fm-firstmate-945bd220-build"]] stderr=
+1796434354.573218095 to 1796434354.608343594 pid=2265333 parent=2265331 rc=0 command=--session remote action list-tabs --json data=[[0,"Tab #1"],[1,"fm-firstmate-945bd220-build"]] stderr=
+1796434354.627990256 to 1796434354.657566735 pid=2265483 parent=2265478 rc=0 command=--session remote action dump-screen --pane-id 1 data=28 stderr=
+1796434356.851520378 to 1796434357.042023542 pid=2271273 parent=2271269 rc=0 command=--session remote action list-panes --json data=[[0,true,0,"Tab #1"],[3,true,0,"Tab #1"],[0,false,0,"Tab #1"],[1,false,1,"fm-firstmate-945bd220-build"]] stderr=
+1796434357.093905805 to 1796434357.127162444 pid=2271894 parent=2271886 rc=0 command=--session remote action list-tabs --json data=[[0,"Tab #1"],[1,"fm-firstmate-945bd220-build"]] stderr=
+1796434357.235532513 to 1796434357.446570996 pid=2272329 parent=2272327 rc=0 command=--session remote action list-panes --json data=[[0,true,0,"Tab #1"],[3,true,0,"Tab #1"],[0,false,0,"Tab #1"],[1,false,1,"fm-firstmate-945bd220-build"]] stderr=
+1796434357.504016949 to 1796434357.538574463 pid=2272981 parent=2272978 rc=0 command=--session remote action list-tabs --json data=[[0,"Tab #1"],[1,"fm-firstmate-945bd220-build"]] stderr=
+1796434357.564269132 to 1796434357.753210949 pid=2273054 parent=2273052 rc=0 command=--session remote action list-panes --json data=[[0,true,0,"Tab #1"],[3,true,0,"Tab #1"],[0,false,0,"Tab #1"],[1,false,1,"fm-firstmate-945bd220-build"]] stderr=
+1796434357.807879354 to 1796434357.843437114 pid=2273565 parent=2273561 rc=0 command=--session remote action list-tabs --json data=[[0,"Tab #1"],[1,"fm-firstmate-945bd220-build"]] stderr=
+1796434357.886872071 to 1796434357.909780927 pid=2273709 parent=2273677 rc=0 command=list-sessions --short --no-formatting data=7 stderr=
+1796434357.929169043 to 1796434358.142655655 pid=2273789 parent=2273787 rc=0 command=--session remote action list-panes --json data=[[0,true,0,"Tab #1"],[3,true,0,"Tab #1"],[0,false,0,"Tab #1"],[1,false,1,"fm-firstmate-945bd220-build"]] stderr=
+1796434358.201330453 to 1796434358.233709080 pid=2274302 parent=2274300 rc=0 command=--session remote action list-tabs --json data=[[0,"Tab #1"],[1,"fm-firstmate-945bd220-build"]] stderr=
+1796434358.344563145 to 1796434358.377578808 pid=2274602 parent=2274599 rc=0 command=--session remote action dump-screen --pane-id 1 data=28 stderr=
+1796434359.548126226 to 1796434359.809595541 pid=2276803 parent=2276796 rc=0 command=--session remote action list-panes --json data=[[0,true,0,"Tab #1"],[3,true,0,"Tab #1"],[0,false,0,"Tab #1"],[1,false,1,"fm-firstmate-945bd220-build"]] stderr=
+1796434359.879416907 to 1796434359.910428344 pid=2277435 parent=2277431 rc=0 command=--session remote action list-tabs --json data=[[0,"Tab #1"],[1,"fm-firstmate-945bd220-build"]] stderr=
+1796434359.933244186 to 1796434360.098249593 pid=2277549 parent=2277547 rc=0 command=--session remote action list-panes --json data=[[0,true,0,"Tab #1"],[3,true,0,"Tab #1"],[0,false,0,"Tab #1"],[1,false,1,"fm-firstmate-945bd220-build"]] stderr=
+1796434360.147053841 to 1796434360.176976719 pid=2277937 parent=2277934 rc=0 command=--session remote action list-tabs --json data=[[0,"Tab #1"],[1,"fm-firstmate-945bd220-build"]] stderr=
+1796434360.195570735 to 1796434360.358306415 pid=2277986 parent=2277984 rc=0 command=--session remote action list-panes --json data=[[0,true,0,"Tab #1"],[3,true,0,"Tab #1"],[0,false,0,"Tab #1"],[1,false,1,"fm-firstmate-945bd220-build"]] stderr=
+1796434360.409958899 to 1796434360.437211600 pid=2278276 parent=2278274 rc=0 command=--session remote action list-tabs --json data=[[0,"Tab #1"],[1,"fm-firstmate-945bd220-build"]] stderr=
+1796434360.669141031 to 1796434360.900206765 pid=2278836 parent=2278832 rc=0 command=--session remote action list-panes --json data=[[0,true,0,"Tab #1"],[3,true,0,"Tab #1"],[0,false,0,"Tab #1"],[1,false,1,"fm-firstmate-945bd220-build"]] stderr=
+1796434360.950875997 to 1796434360.978559594 pid=2279489 parent=2279488 rc=0 command=--session remote action list-tabs --json data=[[0,"Tab #1"],[1,"fm-firstmate-945bd220-build"]] stderr=
+1796434361.006151080 to 1796434361.223173943 pid=2279621 parent=2279617 rc=0 command=--session remote action list-panes --json data=[[0,true,0,"Tab #1"],[3,true,0,"Tab #1"],[0,false,0,"Tab #1"],[1,false,1,"fm-firstmate-945bd220-build"]] stderr=
+1796434361.285362729 to 1796434361.317483968 pid=2280214 parent=2280211 rc=0 command=--session remote action list-tabs --json data=[[0,"Tab #1"],[1,"fm-firstmate-945bd220-build"]] stderr=
+1796434361.344446037 to 1796434361.525458087 pid=2280381 parent=2280380 rc=0 command=--session remote action list-panes --json data=[[0,true,0,"Tab #1"],[3,true,0,"Tab #1"],[0,false,0,"Tab #1"],[1,false,1,"fm-firstmate-945bd220-build"]] stderr=
+1796434361.591186300 to 1796434361.622241793 pid=2280862 parent=2280860 rc=0 command=--session remote action list-tabs --json data=[[0,"Tab #1"],[1,"fm-firstmate-945bd220-build"]] stderr=
+1796434362.799726421 to 1796434363.016828065 pid=2283308 parent=2283304 rc=0 command=--session remote action list-panes --json data=[[0,true,0,"Tab #1"],[3,true,0,"Tab #1"],[0,false,0,"Tab #1"],[1,false,1,"fm-firstmate-945bd220-build"]] stderr=
+1796434363.099560651 to 1796434363.134306076 pid=2284186 parent=2284182 rc=0 command=--session remote action list-tabs --json data=[[0,"Tab #1"],[1,"fm-firstmate-945bd220-build"]] stderr=
+1796434363.231677667 to 1796434363.450746276 pid=2284340 parent=2284327 rc=0 command=--session remote action list-panes --json data=[[0,true,0,"Tab #1"],[3,true,0,"Tab #1"],[0,false,0,"Tab #1"],[1,false,1,"fm-firstmate-945bd220-build"]] stderr=
+1796434363.495349860 to 1796434363.526728967 pid=2285091 parent=2285089 rc=0 command=--session remote action list-tabs --json data=[[0,"Tab #1"],[1,"fm-firstmate-945bd220-build"]] stderr=
+1796434363.547664856 to 1796434363.745791798 pid=2285234 parent=2285231 rc=0 command=--session remote action list-panes --json data=[[0,true,0,"Tab #1"],[3,true,0,"Tab #1"],[0,false,0,"Tab #1"],[1,false,1,"fm-firstmate-945bd220-build"]] stderr=
+1796434363.792316679 to 1796434363.821027762 pid=2285718 parent=2285716 rc=0 command=--session remote action list-tabs --json data=[[0,"Tab #1"],[1,"fm-firstmate-945bd220-build"]] stderr=
+1796434363.917774713 to 1796434364.108087500 pid=2286050 parent=2286048 rc=0 command=--session remote action list-panes --json data=[[0,true,0,"Tab #1"],[3,true,0,"Tab #1"],[0,false,0,"Tab #1"],[1,false,1,"fm-firstmate-945bd220-build"]] stderr=
+1796434364.169402445 to 1796434364.202980845 pid=2286640 parent=2286638 rc=0 command=--session remote action list-tabs --json data=[[0,"Tab #1"],[1,"fm-firstmate-945bd220-build"]] stderr=
+1796434364.228901107 to 1796434364.425673035 pid=2286795 parent=2286778 rc=0 command=--session remote action list-panes --json data=[[0,true,0,"Tab #1"],[3,true,0,"Tab #1"],[0,false,0,"Tab #1"],[1,false,1,"fm-firstmate-945bd220-build"]] stderr=
+1796434364.597139658 to 1796434364.624013030 pid=2287566 parent=2287562 rc=0 command=--session remote action list-tabs --json data=[[0,"Tab #1"],[1,"fm-firstmate-945bd220-build"]] stderr=
+1796434364.652475382 to 1796434364.862281222 pid=2287698 parent=2287694 rc=0 command=--session remote action list-panes --json data=[[0,true,0,"Tab #1"],[3,true,0,"Tab #1"],[0,false,0,"Tab #1"],[1,false,1,"fm-firstmate-945bd220-build"]] stderr=
+1796434364.936854535 to 1796434364.972084790 pid=2288300 parent=2288295 rc=0 command=--session remote action list-tabs --json data=[[0,"Tab #1"],[1,"fm-firstmate-945bd220-build"]] stderr=
+
+Persisted daemon timers and escalation digest
+.subsuper-escalations: paused 500s (awaiting external, recheck whether the wait still holds): remote:1
+
+Daemon log
+[2026-12-04T17:32:26-0800] daemon starting (pid 2246348); target=phase:sink; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=240s; batch=99999s
+[2026-12-04T17:32:29-0800] wake: check: rearm-resurface
+[2026-12-04T17:32:31-0800] self-handle (paused): stale: remote:1 -> paused (awaiting external), rechecked on a long cadence: paused: awaiting current Zellij vendor
+[2026-12-04T17:32:45-0800] inject deferred: afk inactive
+[2026-12-04T17:32:45-0800] daemon shutting down
+
+Watcher stderr
+Terminated                 sleep "$remaining"

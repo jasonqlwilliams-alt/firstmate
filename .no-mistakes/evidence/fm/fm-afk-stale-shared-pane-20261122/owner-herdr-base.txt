@@ -1,0 +1,23 @@
+CASE: owner-herdr
+recorded task a-retired: window=fm-lab-a-1968154:w1:p1; backend=herdr; kind=ship; herdr_terminal_id=term_661d8f045496c2
+status a-retired: paused: awaiting old vendor
+recorded task z-live: window=fm-lab-a-1968154:w1:p1; backend=herdr; kind=ship; herdr_terminal_id=term_661d8f044e0211
+status z-live: working: current owner
+recorded loss a-retired: herdr:fm-lab-a-1968154:w1:p1	a-retired
+Herdr pane get: {"id":"cli:pane:get","result":{"pane":{"agent_status":"unknown","cwd":"{run-worktree}/.phase-live","focused":true,"foreground_cwd":"{run-worktree}/.phase-live","pane_id":"w1:p1","revision":1,"scroll":{"max_offset_from_bottom":0,"offset_from_bottom":0,"viewport_rows":40},"tab_id":"w1:t1","terminal_id":"term_661d8f044e0211","terminal_title":"jason@Lights:{run-worktree}/.phase-live","terminal_title_stripped":"jason@Lights:{run-worktree}/.phase-live","workspace_id":"w1"},"type":"pane_info"}}
+Herdr live capture: [jason@Lights .phase-live]$
+daemon executable: bin/fm-afk-start.sh starts bin/fm-supervise-daemon.sh and the real bin/fm-watch.sh
+Daemon shutdown exit status: 0
+RESULT: FAIL AssertionError: daemon did not log 'transient stale (fm-lab-a-1968154:w1:p1): working: current owner'
+
+Persisted daemon timers and escalation digest
+(none)
+
+Daemon log
+[2026-12-04T17:30:34-0800] daemon starting (pid 1976968); target=phase:sink; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=240s; batch=99999s
+[2026-12-04T17:30:43-0800] wake: stale: fm-lab-a-1968154:w1:p1
+[2026-12-04T17:30:44-0800] self-handle (paused): stale: fm-lab-a-1968154:w1:p1 -> paused (awaiting external), rechecked on a long cadence: paused: awaiting old vendor
+[2026-12-04T17:30:57-0800] daemon shutting down
+
+Watcher stderr
+

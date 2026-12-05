@@ -1,0 +1,28 @@
+CASE: owner-zellij
+recorded task firstmate-d341d338-build: window=remote:1; backend=zellij; kind=ship
+status firstmate-d341d338-build: working: legacy collision record
+recorded task a-retired: window=remote:1; backend=zellij; kind=ship
+status a-retired: working: departed occupant
+queue before daemon drain: 1796434257	1	stale	remote:1	stale: remote:1
+recorded task build: window=remote:1; backend=zellij; kind=ship
+status build: paused: awaiting current Zellij vendor
+Zellij live pane and scoped tab: {"id": 1, "tab_id": 1, "tab_name": "fm-firstmate-d341d338-build", "exited": false, "pane_rows": 38, "pane_columns": 120}
+Zellij real capture: [jason@Lights .phase-live]$
+seeded stale timer firstmate-d341d338-build: 1
+Daemon shutdown exit status: 0
+RESULT: FAIL AssertionError: daemon did not log 'paused (awaiting external), rechecked on a long cadence: paused: awaiting current Zellij vendor'
+
+Persisted daemon timers and escalation digest
+.subsuper-paused-build: 1796434257
+.subsuper-stale-a-retired: 1796434260
+
+Daemon log
+[2026-12-04T17:30:57-0800] daemon starting (pid 2037626); target=phase:sink; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=240s; batch=99999s
+[2026-12-04T17:30:59-0800] wake: check: rearm-resurface
+[2026-12-04T17:31:00-0800] self-handle: stale: remote:1 -> transient stale (remote:1): working: departed occupant
+[2026-12-04T17:31:12-0800] wake: stale: remote:1
+[2026-12-04T17:31:14-0800] self-handle: stale: remote:1 -> transient stale (remote:1): working: departed occupant
+[2026-12-04T17:31:20-0800] daemon shutting down
+
+Watcher stderr
+

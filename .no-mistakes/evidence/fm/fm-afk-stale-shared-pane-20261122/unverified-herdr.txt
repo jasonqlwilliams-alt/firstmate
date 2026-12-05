@@ -1,0 +1,23 @@
+CASE: unverified-herdr
+recorded task a-retired: window=fm-lab-a-1740753:w1:p1; backend=herdr; kind=ship; herdr_terminal_id=term_661d8e9267cd92
+status a-retired: paused: awaiting old vendor
+recorded loss a-retired: herdr:fm-lab-a-1740753:w1:p1	a-retired
+Herdr actually present on the pane: {"id":"cli:pane:get","result":{"pane":{"agent_status":"unknown","cwd":"{run-worktree}/.phase-live","focused":true,"foreground_cwd":"{run-worktree}/.phase-live","pane_id":"w1:p1","revision":1,"scroll":{"max_offset_from_bottom":0,"offset_from_bottom":0,"viewport_rows":40},"tab_id":"w1:t1","terminal_id":"term_661d8e92633f71","terminal_title":"jason@Lights:{run-worktree}/.phase-live","terminal_title_stripped":"jason@Lights:{run-worktree}/.phase-live","workspace_id":"w1"},"type":"pane_info"}}
+queue before daemon drain: 1796434129	1	stale	fm-lab-a-1740753:w1:p1	stale: fm-lab-a-1740753:w1:p1
+Observed: unverified wake surfaced exactly once with its explicit diagnostic
+Observed: no stale timer was armed for the unverified record
+Daemon shutdown exit status: 0
+RESULT: PASS
+
+Persisted daemon timers and escalation digest
+.subsuper-escalations: fm-lab-a-1740753:w1:p1 (task owner unverified)
+
+Daemon log
+[2026-12-04T17:28:49-0800] daemon starting (pid 1776096); target=phase:sink; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=240s; batch=99999s
+[2026-12-04T17:28:50-0800] wake: check: rearm-resurface
+[2026-12-04T17:28:51-0800] escalate: stale: fm-lab-a-1740753:w1:p1 -> fm-lab-a-1740753:w1:p1 (task owner unverified)
+[2026-12-04T17:28:52-0800] inject deferred: afk inactive
+[2026-12-04T17:28:52-0800] daemon shutting down
+
+Watcher stderr
+

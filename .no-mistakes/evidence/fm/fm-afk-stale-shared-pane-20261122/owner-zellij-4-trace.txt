@@ -1,0 +1,92 @@
+CASE: owner-zellij
+recorded task firstmate-945bd220-build: window=remote:1; backend=zellij; kind=ship
+status firstmate-945bd220-build: working: legacy collision record
+recorded task a-retired: window=remote:1; backend=zellij; kind=ship
+status a-retired: working: departed occupant
+queue before daemon drain: 1796434508	1	stale	remote:1	stale: remote:1
+recorded task build: window=remote:1; backend=zellij; kind=ship
+status build: paused: awaiting current Zellij vendor
+Zellij live pane and scoped tab: {"id": 1, "tab_id": 1, "tab_name": "fm-firstmate-945bd220-build", "exited": false, "pane_rows": 38, "pane_columns": 120}
+Zellij real capture: [jason@Lights .phase-live]$
+seeded stale timer firstmate-945bd220-build: 1
+Observed: the queued wake followed the current scoped owner’s declared wait
+Observed: the distinct legacy record’s stale timer was dropped
+Observed: the legacy title collision did not report a wedge
+seeded paused timer build: 1796434018
+Observed: the verified Zellij pause recheck reset its timer
+Observed: the retired records could not clear the current owner’s watcher pause markers
+status build: working: current Zellij vendor answered
+Observed: the verified owner’s resume retired its pause timer
+Daemon shutdown exit status: 0
+RESULT: PASS
+
+Real Zellij inventory requests
+rc=0 parent=2487805 --session remote action list-panes --json -> [(0, True, 0, 'Tab #1'), (3, True, 0, 'Tab #1'), (0, False, 0, 'Tab #1'), (1, False, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2487818 --session remote action list-panes --json -> [(0, True, 0, 'Tab #1'), (3, True, 0, 'Tab #1'), (0, False, 0, 'Tab #1'), (1, False, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2487872 --session remote action list-panes --json -> [(0, True, 0, 'Tab #1'), (3, True, 0, 'Tab #1'), (0, False, 0, 'Tab #1'), (1, False, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2489026 --session remote action list-tabs --json -> [(None, None, 0, 'Tab #1'), (None, None, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2489171 --session remote action list-tabs --json -> [(None, None, 0, 'Tab #1'), (None, None, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2489199 --session remote action list-tabs --json -> [(None, None, 0, 'Tab #1'), (None, None, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2489484 --session remote action list-panes --json -> [(0, True, 0, 'Tab #1'), (3, True, 0, 'Tab #1'), (0, False, 0, 'Tab #1'), (1, False, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2490038 --session remote action list-tabs --json -> [(None, None, 0, 'Tab #1'), (None, None, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2490117 --session remote action list-panes --json -> [(0, True, 0, 'Tab #1'), (3, True, 0, 'Tab #1'), (0, False, 0, 'Tab #1'), (1, False, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2490606 --session remote action list-tabs --json -> [(None, None, 0, 'Tab #1'), (None, None, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2490690 --session remote action list-panes --json -> [(0, True, 0, 'Tab #1'), (3, True, 0, 'Tab #1'), (0, False, 0, 'Tab #1'), (1, False, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2491196 --session remote action list-tabs --json -> [(None, None, 0, 'Tab #1'), (None, None, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2494392 --session remote action list-panes --json -> [(0, True, 0, 'Tab #1'), (3, True, 0, 'Tab #1'), (0, False, 0, 'Tab #1'), (1, False, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2494620 --session remote action list-tabs --json -> [(None, None, 0, 'Tab #1'), (None, None, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2494692 --session remote action list-panes --json -> [(0, True, 0, 'Tab #1'), (3, True, 0, 'Tab #1'), (0, False, 0, 'Tab #1'), (1, False, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2494932 --session remote action list-tabs --json -> [(None, None, 0, 'Tab #1'), (None, None, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2494982 --session remote action list-panes --json -> [(0, True, 0, 'Tab #1'), (3, True, 0, 'Tab #1'), (0, False, 0, 'Tab #1'), (1, False, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2495217 --session remote action list-tabs --json -> [(None, None, 0, 'Tab #1'), (None, None, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2497660 --session remote action list-panes --json -> [(0, True, 0, 'Tab #1'), (3, True, 0, 'Tab #1'), (0, False, 0, 'Tab #1'), (1, False, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2497854 --session remote action list-tabs --json -> [(None, None, 0, 'Tab #1'), (None, None, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2498021 --session remote action list-panes --json -> [(0, True, 0, 'Tab #1'), (3, True, 0, 'Tab #1'), (0, False, 0, 'Tab #1'), (1, False, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2498139 --session remote action list-tabs --json -> [(None, None, 0, 'Tab #1'), (None, None, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2498335 --session remote action list-panes --json -> [(0, True, 0, 'Tab #1'), (3, True, 0, 'Tab #1'), (0, False, 0, 'Tab #1'), (1, False, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2498375 --session remote action list-tabs --json -> [(None, None, 0, 'Tab #1'), (None, None, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2498855 --session remote action list-panes --json -> [(0, True, 0, 'Tab #1'), (3, True, 0, 'Tab #1'), (0, False, 0, 'Tab #1'), (1, False, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2498897 --session remote action list-tabs --json -> [(None, None, 0, 'Tab #1'), (None, None, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2498918 --session remote action list-panes --json -> [(0, True, 0, 'Tab #1'), (3, True, 0, 'Tab #1'), (0, False, 0, 'Tab #1'), (1, False, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2498953 --session remote action list-tabs --json -> [(None, None, 0, 'Tab #1'), (None, None, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2498966 --session remote action list-panes --json -> [(0, True, 0, 'Tab #1'), (3, True, 0, 'Tab #1'), (0, False, 0, 'Tab #1'), (1, False, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2499015 --session remote action list-tabs --json -> [(None, None, 0, 'Tab #1'), (None, None, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2499038 --session remote action list-panes --json -> [(0, True, 0, 'Tab #1'), (3, True, 0, 'Tab #1'), (0, False, 0, 'Tab #1'), (1, False, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2499129 --session remote action list-tabs --json -> [(None, None, 0, 'Tab #1'), (None, None, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2500122 --session remote action list-panes --json -> [(0, True, 0, 'Tab #1'), (3, True, 0, 'Tab #1'), (0, False, 0, 'Tab #1'), (1, False, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2500401 --session remote action list-tabs --json -> [(None, None, 0, 'Tab #1'), (None, None, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2500459 --session remote action list-panes --json -> [(0, True, 0, 'Tab #1'), (3, True, 0, 'Tab #1'), (0, False, 0, 'Tab #1'), (1, False, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2500788 --session remote action list-tabs --json -> [(None, None, 0, 'Tab #1'), (None, None, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2500845 --session remote action list-panes --json -> [(0, True, 0, 'Tab #1'), (3, True, 0, 'Tab #1'), (0, False, 0, 'Tab #1'), (1, False, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2501255 --session remote action list-tabs --json -> [(None, None, 0, 'Tab #1'), (None, None, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2501498 --session remote action list-panes --json -> [(0, True, 0, 'Tab #1'), (3, True, 0, 'Tab #1'), (0, False, 0, 'Tab #1'), (1, False, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2501623 --session remote action list-tabs --json -> [(None, None, 0, 'Tab #1'), (None, None, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2501670 --session remote action list-panes --json -> [(0, True, 0, 'Tab #1'), (3, True, 0, 'Tab #1'), (0, False, 0, 'Tab #1'), (1, False, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2501927 --session remote action list-tabs --json -> [(None, None, 0, 'Tab #1'), (None, None, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2501980 --session remote action list-panes --json -> [(0, True, 0, 'Tab #1'), (3, True, 0, 'Tab #1'), (0, False, 0, 'Tab #1'), (1, False, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2502180 --session remote action list-tabs --json -> [(None, None, 0, 'Tab #1'), (None, None, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2502948 --session remote action list-panes --json -> [(0, True, 0, 'Tab #1'), (3, True, 0, 'Tab #1'), (0, False, 0, 'Tab #1'), (1, False, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2502968 --session remote action list-tabs --json -> [(None, None, 0, 'Tab #1'), (None, None, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2502981 --session remote action list-panes --json -> [(0, True, 0, 'Tab #1'), (3, True, 0, 'Tab #1'), (0, False, 0, 'Tab #1'), (1, False, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2503002 --session remote action list-tabs --json -> [(None, None, 0, 'Tab #1'), (None, None, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2503016 --session remote action list-panes --json -> [(0, True, 0, 'Tab #1'), (3, True, 0, 'Tab #1'), (0, False, 0, 'Tab #1'), (1, False, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2503072 --session remote action list-tabs --json -> [(None, None, 0, 'Tab #1'), (None, None, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2503182 --session remote action list-panes --json -> [(0, True, 0, 'Tab #1'), (3, True, 0, 'Tab #1'), (0, False, 0, 'Tab #1'), (1, False, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2503346 --session remote action list-tabs --json -> [(None, None, 0, 'Tab #1'), (None, None, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2503374 --session remote action list-panes --json -> [(0, True, 0, 'Tab #1'), (3, True, 0, 'Tab #1'), (0, False, 0, 'Tab #1'), (1, False, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2503551 --session remote action list-tabs --json -> [(None, None, 0, 'Tab #1'), (None, None, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2503584 --session remote action list-panes --json -> [(0, True, 0, 'Tab #1'), (3, True, 0, 'Tab #1'), (0, False, 0, 'Tab #1'), (1, False, 1, 'fm-firstmate-945bd220-build')] 
+rc=0 parent=2503759 --session remote action list-tabs --json -> [(None, None, 0, 'Tab #1'), (None, None, 1, 'fm-firstmate-945bd220-build')] 
+
+Persisted daemon timers and escalation digest
+.subsuper-escalations: paused 500s (awaiting external, recheck whether the wait still holds): remote:1
+
+Daemon log
+[2026-12-04T17:35:09-0800] daemon starting (pid 2485873); target=phase:sink; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=240s; batch=99999s
+[2026-12-04T17:35:11-0800] wake: check: rearm-resurface
+[2026-12-04T17:35:13-0800] self-handle (paused): stale: remote:1 -> paused (awaiting external), rechecked on a long cadence: paused: awaiting current Zellij vendor
+[2026-12-04T17:35:25-0800] inject deferred: afk inactive
+[2026-12-04T17:35:25-0800] daemon shutting down
+
+Watcher stderr
+Terminated                 sleep "$remaining"

@@ -1,0 +1,26 @@
+CASE: owner-herdr
+recorded task a-retired: window=fm-lab-a-1740753:w1:p1; backend=herdr; kind=ship; herdr_terminal_id=term_661d8e9267cd92
+status a-retired: paused: awaiting old vendor
+recorded task z-live: window=fm-lab-a-1740753:w1:p1; backend=herdr; kind=ship; herdr_terminal_id=term_661d8e92633f71
+status z-live: working: current owner
+recorded loss a-retired: herdr:fm-lab-a-1740753:w1:p1	a-retired
+Herdr pane get: {"id":"cli:pane:get","result":{"pane":{"agent_status":"unknown","cwd":"{run-worktree}/.phase-live","focused":true,"foreground_cwd":"{run-worktree}/.phase-live","pane_id":"w1:p1","revision":1,"scroll":{"max_offset_from_bottom":0,"offset_from_bottom":0,"viewport_rows":40},"tab_id":"w1:t1","terminal_id":"term_661d8e92633f71","terminal_title":"jason@Lights:{run-worktree}/.phase-live","terminal_title_stripped":"jason@Lights:{run-worktree}/.phase-live","workspace_id":"w1"},"type":"pane_info"}}
+Herdr live capture: [jason@Lights .phase-live]$
+daemon executable: bin/fm-afk-start.sh starts bin/fm-supervise-daemon.sh and the real bin/fm-watch.sh
+Observed: the watcher-generated stale wake armed z-live’s timer
+Observed: the retired record’s mismatched terminal did not get a timer
+Observed: ordinary fresh stale wake did not escalate immediately
+Daemon shutdown exit status: 0
+RESULT: PASS
+
+Persisted daemon timers and escalation digest
+.subsuper-stale-z-live: 1796434122
+
+Daemon log
+[2026-12-04T17:28:34-0800] daemon starting (pid 1744711); target=phase:sink; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=240s; batch=99999s
+[2026-12-04T17:28:41-0800] wake: stale: fm-lab-a-1740753:w1:p1
+[2026-12-04T17:28:42-0800] self-handle: stale: fm-lab-a-1740753:w1:p1 -> transient stale (fm-lab-a-1740753:w1:p1): working: current owner
+[2026-12-04T17:28:42-0800] daemon shutting down
+
+Watcher stderr
+

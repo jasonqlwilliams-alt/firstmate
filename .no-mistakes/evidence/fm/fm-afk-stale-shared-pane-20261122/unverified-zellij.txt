@@ -1,0 +1,23 @@
+CASE: unverified-zellij
+recorded task a-retired: window=remote:1; backend=zellij; kind=ship
+status a-retired: paused: awaiting old vendor
+Zellij actually present on the pane: {"id": 1, "tab_id": 1, "tab_name": "fm-firstmate-945bd220-build", "exited": false, "pane_rows": 38, "pane_columns": 120}
+queue before daemon drain: 1796434132	1	stale	remote:1	stale: remote:1
+Observed: unverified wake surfaced exactly once with its explicit diagnostic
+Observed: no stale timer was armed for the unverified record
+Daemon shutdown exit status: 0
+RESULT: PASS
+
+Persisted daemon timers and escalation digest
+.subsuper-escalations: remote:1 (task owner unverified)
+.subsuper-paused-a-retired: 1796434132
+
+Daemon log
+[2026-12-04T17:28:52-0800] daemon starting (pid 1782552); target=phase:sink; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=240s; batch=99999s
+[2026-12-04T17:28:53-0800] wake: check: rearm-resurface
+[2026-12-04T17:28:55-0800] escalate: stale: remote:1 -> remote:1 (task owner unverified)
+[2026-12-04T17:28:55-0800] inject deferred: afk inactive
+[2026-12-04T17:28:55-0800] daemon shutting down
+
+Watcher stderr
+

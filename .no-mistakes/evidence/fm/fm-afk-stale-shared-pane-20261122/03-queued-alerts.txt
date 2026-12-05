@@ -1,0 +1,162 @@
+Synthetic durable queue rows drained by the running away daemon through its real watcher, against isolated Herdr, Zellij and tmux panes.
+
+Target 2d2edc04d9864ec9bfcabb376f44a16c0577c1ea. Herdr 0.9.5 and Zellij 0.44.0.
+
+----------------------------------------
+
+CASE: alert-wedge-herdr
+recorded task a-retired: window=fm-lab-a-1865104:w1:p1; backend=herdr; kind=ship; herdr_terminal_id=term_661d8ecf345892
+status a-retired: working: the original
+recorded loss a-retired: herdr:fm-lab-a-1865104:w1:p1	a-retired
+recorded task z-live: window=fm-lab-a-1865104:w1:p1; backend=herdr; kind=ship; herdr_terminal_id=term_661d8ecf30a2b1
+status z-live: paused: awaiting the replacement dependency
+queue before daemon drain: 1796434204	1	stale	fm-lab-a-1865104:w1:p1	stale: fm-lab-a-1865104:w1:p1 (idle 501s, possible wedge, escalation 3, demand-deep-inspection: inspect the repeated wedge)
+Observed: the alert retained its original text in the digest despite the replacement’s pause
+Observed: the replacement stayed on its declared-wait timer
+Daemon shutdown exit status: 0
+RESULT: PASS
+
+Persisted daemon timers and escalation digest
+.subsuper-escalations: fm-lab-a-1865104:w1:p1 (idle 501s, possible wedge, escalation 3, demand-deep-inspection: inspect the repeated wedge)
+.subsuper-paused-z-live: 1796434204
+
+Daemon log
+[2026-12-04T17:30:04-0800] daemon starting (pid 1903062); target=phase:sink; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=240s; batch=99999s
+[2026-12-04T17:30:05-0800] wake: check: rearm-resurface
+[2026-12-04T17:30:06-0800] escalate: stale: fm-lab-a-1865104:w1:p1 (idle 501s, possible wedge, escalation 3, demand-deep-inspection: inspect the repeated wedge) -> fm-lab-a-1865104:w1:p1 (idle 501s, possible wedge, escalation 3, demand-deep-inspection: inspect the repeated wedge)
+[2026-12-04T17:30:07-0800] inject deferred: afk inactive
+[2026-12-04T17:30:07-0800] daemon shutting down
+
+Watcher stderr
+
+----------------------------------------
+
+CASE: alert-wedge-zellij
+recorded task a-retired: window=remote:1; backend=zellij; kind=ship
+status a-retired: working: the original
+recorded task 1: window=remote:1; backend=tmux; kind=secondmate; remote_host=synthetic-remote
+recorded task build: window=remote:1; backend=zellij; kind=ship
+status build: paused: awaiting the replacement dependency
+queue before daemon drain: 1796434207	1	stale	remote:1	stale: remote:1 (idle 501s, possible wedge, escalation 3, demand-deep-inspection: inspect the repeated wedge)
+Observed: the alert retained its original text in the digest despite the replacement’s pause
+Observed: the replacement stayed on its declared-wait timer
+Daemon shutdown exit status: 0
+RESULT: PASS
+
+Persisted daemon timers and escalation digest
+.subsuper-escalations: remote:1 (idle 501s, possible wedge, escalation 3, demand-deep-inspection: inspect the repeated wedge)
+.subsuper-paused-build: 1796434207
+
+Daemon log
+[2026-12-04T17:30:07-0800] daemon starting (pid 1907693); target=phase:sink; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=240s; batch=99999s
+[2026-12-04T17:30:08-0800] wake: check: rearm-resurface
+[2026-12-04T17:30:09-0800] escalate: stale: remote:1 (idle 501s, possible wedge, escalation 3, demand-deep-inspection: inspect the repeated wedge) -> remote:1 (idle 501s, possible wedge, escalation 3, demand-deep-inspection: inspect the repeated wedge)
+[2026-12-04T17:30:10-0800] inject deferred: afk inactive
+[2026-12-04T17:30:10-0800] daemon shutting down
+
+Watcher stderr
+
+----------------------------------------
+
+CASE: alert-loss-herdr
+recorded task a-retired: window=fm-lab-a-1865104:w1:p1; backend=herdr; kind=ship; herdr_terminal_id=term_661d8ecf345892
+status a-retired: working: the original
+recorded loss a-retired: herdr:fm-lab-a-1865104:w1:p1	a-retired
+recorded task z-live: window=fm-lab-a-1865104:w1:p1; backend=herdr; kind=ship; herdr_terminal_id=term_661d8ecf30a2b1
+status z-live: paused: awaiting the replacement dependency
+seeded stale timer a-retired: 1
+queue before daemon drain: 1796434212	1	stale	fm-lab-a-1865104:w1:p1	stale: fm-lab-a-1865104:w1:p1 (the recorded endpoint is gone for task a-retired)
+Observed: the alert retained its original text in the digest despite the replacement’s pause
+Observed: the replacement stayed on its declared-wait timer
+Observed: the named loss retired the old task timer
+Daemon shutdown exit status: 0
+RESULT: PASS
+
+Persisted daemon timers and escalation digest
+.subsuper-escalations: fm-lab-a-1865104:w1:p1 (the recorded endpoint is gone for task a-retired)
+.subsuper-paused-z-live: 1796434212
+
+Daemon log
+[2026-12-04T17:30:12-0800] daemon starting (pid 1917517); target=phase:sink; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=240s; batch=99999s
+[2026-12-04T17:30:14-0800] wake: check: rearm-resurface
+[2026-12-04T17:30:15-0800] escalate: stale: fm-lab-a-1865104:w1:p1 (the recorded endpoint is gone for task a-retired) -> fm-lab-a-1865104:w1:p1 (the recorded endpoint is gone for task a-retired)
+[2026-12-04T17:30:15-0800] inject deferred: afk inactive
+[2026-12-04T17:30:15-0800] daemon shutting down
+
+Watcher stderr
+
+----------------------------------------
+
+CASE: alert-blocked-herdr
+recorded task a-retired: window=fm-lab-a-1865104:w1:p1; backend=herdr; kind=ship; herdr_terminal_id=term_661d8ecf345892
+status a-retired: working: the original
+recorded loss a-retired: herdr:fm-lab-a-1865104:w1:p1	a-retired
+recorded task z-live: window=fm-lab-a-1865104:w1:p1; backend=herdr; kind=ship; herdr_terminal_id=term_661d8ecf30a2b1
+status z-live: paused: awaiting the replacement dependency
+queue before daemon drain: 1796434210	1	stale	fm-lab-a-1865104:w1:p1	stale: fm-lab-a-1865104:w1:p1 (herdr: agent blocked - waiting on human, escalated immediately, not via wedge timer)
+Observed: the alert retained its original text in the digest despite the replacement’s pause
+Observed: the replacement stayed on its declared-wait timer
+Daemon shutdown exit status: 0
+RESULT: PASS
+
+Persisted daemon timers and escalation digest
+.subsuper-escalations: fm-lab-a-1865104:w1:p1 (herdr: agent blocked - waiting on human, escalated immediately, not via wedge timer)
+.subsuper-paused-z-live: 1796434210
+
+Daemon log
+[2026-12-04T17:30:10-0800] daemon starting (pid 1913393); target=phase:sink; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=240s; batch=99999s
+[2026-12-04T17:30:11-0800] wake: check: rearm-resurface
+[2026-12-04T17:30:12-0800] escalate: stale: fm-lab-a-1865104:w1:p1 (herdr: agent blocked - waiting on human, escalated immediately, not via wedge timer) -> fm-lab-a-1865104:w1:p1 (herdr: agent blocked - waiting on human, escalated immediately, not via wedge timer)
+[2026-12-04T17:30:12-0800] inject deferred: afk inactive
+[2026-12-04T17:30:12-0800] daemon shutting down
+
+Watcher stderr
+
+----------------------------------------
+
+CASE: alert-inbox-zellij
+recorded task a-retired: window=remote:1; backend=zellij; kind=ship
+status a-retired: working: the original
+recorded task 1: window=remote:1; backend=tmux; kind=secondmate; remote_host=synthetic-remote
+recorded task build: window=remote:1; backend=zellij; kind=ship
+status build: paused: awaiting the replacement dependency
+queue before daemon drain: 1796434216	1	stale	remote:1	stale: remote:1 (unread firstmate instruction: a-retired.inbox/001.msg still unhandled after 3 doorbell delivery attempts with an idle pane; inspect the worker)
+Observed: the alert retained its original text in the digest despite the replacement’s pause
+Observed: the replacement stayed on its declared-wait timer
+Daemon shutdown exit status: 0
+RESULT: PASS
+
+Persisted daemon timers and escalation digest
+.subsuper-escalations: remote:1 (unread firstmate instruction: a-retired.inbox/001.msg still unhandled after 3 doorbell delivery attempts with an idle pane; inspect the worker)
+.subsuper-paused-build: 1796434216
+
+Daemon log
+[2026-12-04T17:30:16-0800] daemon starting (pid 1926130); target=phase:sink; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=240s; batch=99999s
+[2026-12-04T17:30:17-0800] wake: check: rearm-resurface
+[2026-12-04T17:30:19-0800] escalate: stale: remote:1 (unread firstmate instruction: a-retired.inbox/001.msg still unhandled after 3 doorbell delivery attempts with an idle pane; inspect the worker) -> remote:1 (unread firstmate instruction: a-retired.inbox/001.msg still unhandled after 3 doorbell delivery attempts with an idle pane; inspect the worker)
+[2026-12-04T17:30:19-0800] inject deferred: afk inactive
+[2026-12-04T17:30:19-0800] daemon shutting down
+
+Watcher stderr
+
+----------------------------------------
+
+CASE: alert-inbox-tmux
+recorded task paused: window=phase:fm-paused; backend=tmux; kind=ship
+status paused: paused: awaiting the replacement dependency
+queue before daemon drain: 1796434219	1	stale	phase:fm-paused	stale: phase:fm-paused (unread firstmate instruction: a-retired.inbox/001.msg still unhandled after 3 doorbell delivery attempts with an idle pane; inspect the worker)
+Observed: tmux kept the declared wait for the steering-inbox wake
+Observed: the replacement stayed on its declared-wait timer
+Daemon shutdown exit status: 0
+RESULT: PASS
+
+Persisted daemon timers and escalation digest
+.subsuper-paused-paused: 1796434220
+
+Daemon log
+[2026-12-04T17:30:20-0800] daemon starting (pid 1935319); target=phase:sink; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=240s; batch=99999s
+[2026-12-04T17:30:21-0800] wake: check: rearm-resurface
+[2026-12-04T17:30:21-0800] self-handle (paused): stale: phase:fm-paused (unread firstmate instruction: a-retired.inbox/001.msg still unhandled after 3 doorbell delivery attempts with an idle pane; inspect the worker) -> paused (awaiting external), rechecked on a long cadence: paused: awaiting the replacement dependency
+[2026-12-04T17:30:22-0800] daemon shutting down
+
+Watcher stderr
