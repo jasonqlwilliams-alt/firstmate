@@ -3200,6 +3200,11 @@ if [ "${*: -1}" != "$base/private-temp/task/gotmp" ]; then
   exec /bin/mkdir "$@"
 fi
 case "$FM_TEST_TEMP_ABORT_SCENARIO" in
+  concurrent-gotmp)
+    /bin/mkdir "$@" || exit 1
+    printf 'concurrent output\n' > "${*: -1}/artifact"
+    exec /bin/mkdir "$@"
+    ;;
   during-mkdir)
     mv "$base/private-temp" "$base/moved-temp" && ln -s "$base/other-temp" "$base/private-temp" || exit 1
     exec /bin/mkdir "$@"
@@ -3226,6 +3231,14 @@ SH
     FM_TEST_TEMP_ROOT="$case_dir/private-temp/task" PERL5LIB="$perl5lib" PERL5OPT="$perl5opt" \
     run_spawn "$case_dir" "$id" --secondmate --backend "$backend") || rc=$?
   case "$scenario" in
+    concurrent-gotmp)
+      expect_code 0 "$rc" "secondmate recovery should reuse the concurrently created gotmp directory: $out"
+      assert_grep "tasktmp=$case_dir/private-temp/task" "$meta" "recovery replaced the reusable scratch root"
+      assert_present "$case_dir/private-temp/task/gotmp/artifact" "recovery lost the concurrent writer's output"
+      assert_grep "fm-$id" "$case_dir/fakebin/tmux.windows" "recovery left no replacement endpoint"
+      pass "secondmate recovery reuses gotmp created by a concurrent writer"
+      return 0
+      ;;
     missing-during-mkdir)
       assert_present "$case_dir/moved-task/original" "recovery lost the moved scratch"
       assert_absent "$case_dir/private-temp/task" "gotmp preparation recreated the missing root"
@@ -3382,6 +3395,7 @@ test_secondmate_recovery_temp_abort legacy
 test_secondmate_recovery_temp_abort reassigned
 test_secondmate_recovery_temp_abort fresh-allocation
 test_secondmate_recovery_temp_abort during-mkdir
+test_secondmate_recovery_temp_abort concurrent-gotmp
 test_secondmate_recovery_temp_abort missing-during-mkdir
 test_secondmate_recovery_temp_abort intact-root
 test_secondmate_recovery_temp_abort zellij

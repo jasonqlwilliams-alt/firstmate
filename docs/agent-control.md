@@ -142,27 +142,26 @@ Switching harness is therefore one ordinary relaunch rather than a separate mech
 Each fresh task dispatch creates a private temporary root on the agent's host, even when an earlier task or a task in another home has the same ID.
 An explicit task relaunch or recovery of the same recorded secondmate can reuse the root in that task's `tasktmp=` metadata on the agent's host.
 Ownership checks require an absolute recorded path naming an existing directory owned by the current user with no symlink at its final component.
-They compare directory identities across equivalent spellings, including doubled slashes, `.` segments, a trailing slash, `..` segments, or a stable symlinked parent.
+The shared resolver compares directory identities across equivalent spellings, including doubled slashes, `.` segments, a trailing slash, `..` segments, or a stable symlinked parent.
 Reuse, process reaping by temp root, and removal require the recorded spelling to match the physical path.
 Firstmate also accepts its exact generated `/tmp` child paths when the system `/tmp` resolves to another directory.
 A symlinked parent must continue to name the same directory during and between relaunch and teardown commands.
 A concurrent storage move can redirect `gotmp` creation during relaunch or secondmate recovery, or scratch removal during teardown, if it replaces the validated root or one of its parents with another directory or a symlink between validation and the operation.
-If another process creates `gotmp` under a reused root between spawn's directory check and its creation attempt, relaunch or recovery can fail and any newly created endpoint may need manual cleanup.
-For a reused root, Firstmate preserves the recorded spelling in `tasktmp=` and rechecks the prepared directory's identity and physical path before publishing the replacement record and again before sending `GOTMPDIR`.
-If the reused root's identity or physical path cannot be confirmed before publication, Firstmate preserves the prior record and attempts to close any tmux or Herdr endpoint created by that relaunch or recovery, subject to [tmux's abort cleanup guard](tmux-backend.md#aborted-replacement-cleanup) on that backend.
-The launch uses the recorded path for `GOTMPDIR`.
-Firstmate skips reuse and removal for relative paths, a final `..` component, the filesystem root, and physical paths containing a newline.
-Relaunch and recovery skip recorded paths with doubled slashes, dot segments, or a trailing slash before checking the directory, so those spellings lead to fresh allocation.
+If another process creates `gotmp` during relaunch or recovery, Firstmate accepts the directory after rechecking the reused root's identity and physical path.
+For a reused root, Firstmate preserves the recorded spelling in `tasktmp=` and rechecks the prepared root's identity and physical path both before publishing the replacement record and before exporting its `gotmp` subdirectory as `GOTMPDIR`.
+If the resolver reports an identity-read failure for a candidate or a reused root fails revalidation before publication, Firstmate preserves the prior record and attempts to close the endpoint created by that relaunch or recovery, using the [tmux](tmux-backend.md#aborted-replacement-cleanup) or [Herdr](herdr-backend.md#aborted-replacement-cleanup) abort cleanup guards where supported.
+Relaunch, recovery, and teardown skip recorded paths that are relative or contain doubled slashes, `.` or `..` components, a newline, or a trailing slash before looking up the directory.
+The resolver also excludes the filesystem root and physical paths containing a newline.
 Temporary files and any detached processes still using the directory can carry over to the replacement.
-Firstmate allocates a fresh root when the recorded path is missing, fails the reuse checks, or names the old fixed directory `/tmp/fm-<id>` that same-ID tasks may share, however that path is spelled.
+Firstmate allocates a fresh root for missing or ineligible paths, including spellings skipped before lookup and aliases of the old fixed directory `/tmp/fm-<id>` that same-ID tasks may share.
 
-Teardown rechecks the recorded root's device and inode before scanning or removing it.
+Direct teardown rechecks the recorded root's device and inode before scanning or removing it.
 Forced secondmate home teardown resolves each eligible child root immediately before removal.
 Teardown skips a recorded root whose parent symlink already loops on first inspection and refuses cleanup if a previously verified root develops a loop.
 A failure to inspect an eligible recorded root stops teardown before the final task-record removal step.
-If a secondmate's temp root becomes unreadable after its home is retired, the root can remain in place and a local retry may require manual reconciliation, while remote retirement removes the task record stored in that home and leaves the root untracked for manual removal.
+Secondmate teardown checks and removes eligible scratch after endpoint cleanup and before retiring the home, including during forced descendant cleanup.
 If only the legacy alias cannot be inspected, teardown warns once, preserves the scratch, and retires the task record.
-Orca teardown requires a confirmed PTY stop for the recorded terminal before removing the task temp root.
+Orca teardown requires a successful close response confirming that the recorded terminal's PTY stopped before removing the task temp root.
 When Orca cannot confirm shutdown, an initial teardown or a retry can retire the task record while leaving scratch files in place.
 Save the `tasktmp=` path from each relevant task record before teardown so you can locate leftover files for manual removal after the process has stopped.
 Direct ship and scout teardown uses `lsof` to scan for processes with a readable working directory under the checked physical root when its spelling qualifies for reaping.
@@ -221,6 +220,6 @@ The empirical basis for each adapter's value is the `harness-adapters` skill's v
 - `tests/fm-control.test.sh` - the adapter contract for every verified harness, the backend capability matrix, exact-id scoping, the closed verb list, the busy, idle, dead, and idempotent lifecycle cases, Codex picker and uncertain-screen refusals, slow quit and shell redraw, retained picker history, Herdr plain capture fallback, and marker non-regression, all against a stubbed session provider.
 - [Claude automatic-input verification](verification/runtime-backends.md#claude-automatic-input-and-exit-confirmation) - portable coverage and live guard status for captured dialogs, submission, and restart reporting.
 - `tests/fm-control-relaunch.test.sh` - the relaunch transaction, preparation refusals, exited-shell recovery, temporary-root reuse and migration, registered merge-poll continuity, and rollback; [runtime verification](verification/runtime-backends.md) records the reusable evidence.
-- [`tests/fm-kimi-harness.test.sh`](../tests/fm-kimi-harness.test.sh) and [`tests/fm-gotmp.test.sh`](../tests/fm-gotmp.test.sh) - same-ID isolation between homes and preservation of shared legacy roots.
+- [`tests/fm-kimi-harness.test.sh`](../tests/fm-kimi-harness.test.sh) and [`tests/fm-gotmp.test.sh`](../tests/fm-gotmp.test.sh) - same-ID isolation between homes, preservation of shared legacy roots, and teardown scratch-path and identity checks.
 - [`tests/fm-secondmate-liveness.test.sh`](../tests/fm-secondmate-liveness.test.sh) - reporting the retained root after failed secondmate recovery.
 - `tests/fm-control-herdr-smoke.test.sh` - the second state-verified backend against the real herdr binary, on an isolated throwaway lab session.

@@ -193,6 +193,13 @@ Operational compromises:
 `tests/fm-backend-herdr-stale-active-tab-e2e.test.sh` proves a persisted-focused tab still closes when no foreground client is attached.
 `tests/fm-herdr-attached-viewer-live-e2e.test.sh` proves the other half against a real attached viewer, which `bin/fm-herdr-lab.sh viewer start` supplies over a pty sized before the fork; [`verification/runtime-backends.md`](verification/runtime-backends.md#attached-foreground-viewer) owns the active versioned evidence and the re-run trigger.
 
+### Aborted replacement cleanup
+
+When a relaunch or secondmate recovery aborts and attempts to close a pane it created, Firstmate uses bounded Herdr calls under the session lock and rechecks the pane's creation-time terminal identity and location.
+Cleanup refuses when its focus check finds the target on the active tab and requires a sibling-pane check before an explicit close.
+If pane removal is confirmed and its repositioned workspace survives, Firstmate attempts to restore the workspace's original order, with focus restoration handled separately.
+See [active limits](#active-limits) for cases where abort cleanup can leave the presentation changed.
+
 ## Default-tab prune safety
 
 `herdr workspace create` seeds one default tab.

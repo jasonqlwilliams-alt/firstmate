@@ -3670,6 +3670,9 @@ cleanup_firstmate_home_children() {
       [ -n "$child_home" ] || child_home=$child_wt
       if [ -n "$child_home" ] && [ -d "$child_home" ]; then
         cleanup_firstmate_home_children "$child_home" || return $?
+      fi
+      teardown_remove_task_tmp "$(fm_meta_get "$child_meta" tasktmp)" "$child_id" || return 1
+      if [ -n "$child_home" ] && [ -d "$child_home" ]; then
         remove_firstmate_home "$child_home" "child firstmate home" "$child_id" || {
           child_return_rc=$?
           if firstmate_home_has_treehouse_slot "$child_home"; then
@@ -3719,7 +3722,7 @@ cleanup_firstmate_home_children() {
     fi
     retire_busy_state "$sub_state" "$child_id" "$child_busy_gen" || return 1
     status_retire_presentation_task "$sub_state" "$child_id" || return 1
-    if [ "$child_backend" != orca ] || [ "$child_kind" = secondmate ]; then
+    if [ "$child_backend" != orca ] && [ "$child_kind" != secondmate ]; then
       teardown_remove_task_tmp "$(fm_meta_get "$child_meta" tasktmp)" "$child_id" || return 1
     fi
     fm_backlog_atomic_transition remove "$sub_state/$child_id.meta" "task record" "$sub_state" || return 1
@@ -4203,6 +4206,7 @@ if [ "$KIND" != secondmate ]; then
 fi
 if [ "$KIND" = secondmate ]; then
   [ -n "$HOME_PATH" ] || HOME_PATH=$WT
+  teardown_remove_task_tmp "$TASK_TMP_RECORD" "$ID" "$TASK_TMP_IDENTITY" || exit 1
   handoff_wake_retire_stage \
     || { echo "error: receiver wake cleanup could not be staged; preserving the secondmate home and route" >&2; exit 1; }
   if remove_firstmate_home "$HOME_PATH" "secondmate home" "$ID"; then
@@ -4221,7 +4225,7 @@ remove_grok_turnend_auth "$STATE" "$ID" || exit 1
 remove_kimi_turnend_auth "$STATE" "$ID" || exit 1
 fm_backend_clear_transition "$BACKEND" "$STATE" "$T" || true
 # Remove the private task temp root before removing its record below.
-if [ "$BACKEND" != orca ] || [ "$KIND" = secondmate ]; then
+if [ "$BACKEND" != orca ] && [ "$KIND" != secondmate ]; then
   teardown_remove_task_tmp "$TASK_TMP_RECORD" "$ID" "$TASK_TMP_IDENTITY" || exit 1
 fi
 remove_pr_poll_artifacts "$STATE" "$ID" || exit 1

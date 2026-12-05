@@ -4157,7 +4157,10 @@ if [ -z "$TASK_TMP" ]; then
   }
   SPAWN_TASK_TMP_CREATED=1
 fi
-if [ ! -d "$TASK_TMP/gotmp" ] && ! mkdir -- "$TASK_TMP/gotmp"; then
+if [ ! -d "$TASK_TMP/gotmp" ] &&
+   ! task_tmp_mkdir_error=$(mkdir -- "$TASK_TMP/gotmp" 2>&1) &&
+   ! { [ "$SPAWN_TASK_TMP_CREATED" != 1 ] && [ -d "$TASK_TMP/gotmp" ] && spawn_task_tmp_is_current; }; then
+  [ -z "$task_tmp_mkdir_error" ] || printf '%s\n' "$task_tmp_mkdir_error" >&2
   if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" = secondmate ] && ! spawn_task_tmp_is_current; then
     SPAWN_ENDPOINT_ABORT_CLEANUP=1
   fi

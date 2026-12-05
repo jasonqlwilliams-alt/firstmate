@@ -1438,8 +1438,8 @@ fm_backend_herdr_emptying_close_plan() {  # <session> <pane-id> <workspace-id> <
 # <move-record> is the plan's tab-separated
 # "moved<TAB><ws><TAB><original-index><TAB><socket><TAB><focused><TAB><pre-move-order-json>"
 # line, or empty for a no-op when no move was attempted.
-# The rollback is verified against the mover's returned order and
-# warns on any failure, so a lasting reorder is never silent.
+# Verify the mover's returned order in all cases and its focus during ordinary
+# cleanup. Abort cleanup handles focus separately from workspace order.
 fm_backend_herdr_emptying_move_rollback() {  # <move-record> [session] [guard-tab-id]
   local record=$1 session=${2:-} guard_tab=${3:-} marker ws index socket focused order mover response focus
   [ -n "$record" ] || return 0
