@@ -3,7 +3,7 @@ use warnings;
 
 use Encode qw(decode FB_CROAK LEAVE_SRC);
 use Errno qw(ENOENT);
-use Fcntl qw(O_APPEND O_CREAT O_NOFOLLOW O_NONBLOCK O_RDONLY O_RDWR);
+use Fcntl qw(O_APPEND O_CREAT O_NOFOLLOW O_NONBLOCK O_RDONLY O_RDWR SEEK_END);
 use File::Basename qw(basename dirname);
 use File::Temp qw(tempfile);
 use FindBin qw($Bin);
@@ -244,6 +244,13 @@ sub write_log {
     my ($file, $message) = @_;
     my $stamp = strftime('%Y-%m-%dT%H:%M:%S%z', localtime($now));
     my $record = "[$stamp] $message\n";
+    my $end = sysseek($file, 0, SEEK_END);
+    return 0 unless defined $end;
+    if ($end > 0) {
+        return 0 unless defined sysseek($file, -1, SEEK_END);
+        return 0 unless (sysread($file, my $last_byte, 1) // 0) == 1;
+        $record = " [incomplete]\n$record" unless $last_byte eq "\n";
+    }
     return (syswrite($file, $record) // 0) == length($record);
 }
 

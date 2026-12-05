@@ -342,6 +342,8 @@ test_unsupported_backend_does_not_query_or_time_work() {
   local dir log
   dir=$(make_case unsupported)
   log="$dir/home/state/turn-gap.log"
+  printf 'partially written diagnostic' > "$log"
+  chmod 600 "$log"
   printf 'backend = "beads"\n' > "$dir/home/.tasks.toml"
   cat > "$dir/fakebin/tasks-axi" <<'ADAPTER'
 #!/usr/bin/env bash
@@ -355,8 +357,9 @@ ADAPTER
   assert_absent "$dir/home/adapter-calls" "the hook must not query an unsupported backend"
   assert_absent "$dir/home/state/.unfiled-work-seen" "the hook must not time work with an unsupported backend"
   assert_present "$log" "the hook must log why it skipped the unsupported backend"
-  assert_equals 2 "$(wc -l < "$log" | tr -d ' ')" "each skipped Stop must append one diagnostic"
-  assert_equals 2 "$(grep -c 'unsupported backlog backend' "$log")" "each diagnostic must name the unsupported backend"
+  assert_equals 3 "$(wc -l < "$log" | tr -d ' ')" "each skipped Stop must append one diagnostic after the partial line"
+  assert_equals 2 "$(grep -Ec '^\[[^]]+\] unfiled-work check skipped: unsupported backlog backend$' "$log")" \
+    "each diagnostic must have its own complete log line"
   assert_private_log "$log"
   pass "an unsupported backend receives one diagnostic per Stop and no adapter queries"
 }
@@ -374,20 +377,28 @@ test_effective_manual_config() {
 }
 
 test_committed_alert_survives_interrupted_ledger_update() {
-  local dir ledger
+  local dir ledger log alert_record
   dir=$(make_case interrupted)
   ledger="$dir/home/state/.unfiled-work-seen"
+  log="$dir/home/state/turn-gap.log"
+  alert_record='^\[[^]]+\] unfiled-work: path="data/(absorbed|later)" first_seen=[0-9]+ age=[0-9]+s$'
   mkdir "$dir/home/data/absorbed"
   stop_silently "$dir" "$NOW"
   mkdir "$dir/home/data/later"
   stop_silently "$dir" "$((NOW + 1))"
   cp -p "$ledger" "$dir/before-append"
+  printf '[2026-12-04T00:00:00+0000] unfiled-work: path="data/absorbed" first_seen=%s age=1800s' "$NOW" > "$log"
+  chmod 600 "$log"
   stop_silently "$dir" "$DUE"
-  assert_alerts "$dir" 1 data/absorbed
+  assert_equals 1 "$(grep -Ec "$alert_record" "$log")" "retry must write exactly one complete alert after the short append"
   cp -p "$dir/before-append" "$ledger"
   stop_silently "$dir" "$((DUE + 1))"
-  assert_alerts "$dir" 2 data/absorbed data/later
-  pass "a Stop recovers committed alerts and appends newly overdue work exactly once"
+  assert_equals 2 "$(grep -Ec "$alert_record" "$log")" "replay must recover the retried alert and append only newly overdue work"
+  assert_equals 1 "$(grep -Ec '^\[[^]]+\] unfiled-work: path="data/absorbed" .*age=[0-9]+s$' "$log")" \
+    "the partially written alert must not be counted or logged twice"
+  assert_equals 1 "$(grep -Ec '^\[[^]]+\] unfiled-work: path="data/later" .*age=[0-9]+s$' "$log")" \
+    "newly overdue work must appear once"
+  pass "a Stop separates a short append and replays the completed retry exactly once"
 }
 
 test_unavailable_sources_block_alerts() {
