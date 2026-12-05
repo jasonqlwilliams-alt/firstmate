@@ -1225,3 +1225,72 @@ SHSUMMARY
   pass 'fm-startup-network: summary publishes before a slow sweep exhausts its deadline'
 }
 test_summary_publishes_before_a_sweep_exhausts_its_deadline
+
+# A continuing sweep on a launch-bound home is bounded by the acquisition claim
+# holder itself. When the deadline fires, nothing the sweep started may keep
+# mutating after the claim can be reclaimed. A sweep that finishes on its own
+# leaves the servers it started alone.
+test_continuing_sweep_cannot_outlive_its_claim() {
+  local rec home root log daemon
+  rec=$(new_world continuing-sweep-claim)
+  IFS='|' read -r home root log <<< "$rec"
+  mkdir -p "$home/config"
+  printf 'launch-v1\n' > "$home/config/session-lock-owner"
+  printf 'manual\n' > "$home/config/backlog-backend"
+  ln -s "$ROOT/bin/fm-session-owner-publish.mjs" "$root/bin/fm-session-owner-publish.mjs"
+  ln -s "$ROOT/bin/fm-session-owner-darwin.py" "$root/bin/fm-session-owner-darwin.py"
+  ln -s "$ROOT/docs" "$root/docs"
+  unlink "$root/bin/fm-inactive-reconcile.sh"
+  printf '#!/bin/sh\nexit 0\n' > "$root/bin/fm-inactive-reconcile.sh"
+  unlink "$root/bin/fm-home-summary-refresh.sh"
+  cat > "$root/bin/fm-home-summary-refresh.sh" <<'SH'
+#!/bin/sh
+sleep "${FM_FAKE_SUMMARY_SLEEP:-0}"
+SH
+  cat > "$root/bin/fm-bootstrap.sh" <<'SH'
+#!/bin/bash
+# A clone-refresh stand-in that mutates after a pause, recording whether the
+# claim-holding worker was still alive when it did.
+if [ -n "${FM_FAKE_DAEMON:-}" ]; then
+  sleep 30 </dev/null >/dev/null 2>&1 &
+  printf '%s\n' "$!" > "$FM_HOME/daemon-pid"
+fi
+sleep "${FM_FAKE_REFRESH_SLEEP:-0}"
+if kill -0 "${FM_BOOTSTRAP_NETWORK_WORKER_PID:-none}" 2>/dev/null; then
+  echo held >> "$FM_HOME/mutations"
+else
+  echo after-claim >> "$FM_HOME/mutations"
+fi
+SH
+  chmod +x "$root/bin/fm-inactive-reconcile.sh" "$root/bin/fm-home-summary-refresh.sh" "$root/bin/fm-bootstrap.sh"
+  cat > "$home/owner" <<'SH'
+#!/bin/bash
+"$FM_ROOT_OVERRIDE/bin/fm-lock.sh" > /dev/null || exit 1
+"$FM_ROOT_OVERRIDE/bin/fm-startup-network.sh" run --locked 1
+SH
+  chmod +x "$home/owner"
+
+  FM_HOME="$home" FM_ROOT_OVERRIDE="$root" FM_STARTUP_NETWORK_TIMEOUT=2 FM_HOME_SUMMARY_TIMEOUT=1 \
+    FM_FAKE_SUMMARY_SLEEP=4 FM_FAKE_REFRESH_SLEEP=1.5 \
+    fm_test_run_fixture "$root/bin/fm-session-launch.sh" -- "$home/owner" \
+    || fail 'the continuing launch fixture failed'
+  [ "$(sed -n 's/^state=//p' "$home/state/.startup-network.status")" = timeout ] \
+    || fail 'the sweep did not reach its deadline'
+  sleep 2
+  assert_absent "$home/mutations" 'a sweep descendant mutated after its deadline ended the claim holder'
+
+  FM_HOME="$home" FM_ROOT_OVERRIDE="$root" FM_FAKE_DAEMON=1 \
+    fm_test_run_fixture "$root/bin/fm-session-launch.sh" -- "$home/owner" \
+    || fail 'the second continuing launch fixture failed'
+  [ "$(sed -n 's/^state=//p' "$home/state/.startup-network.status")" = 'done' ] \
+    || fail "the bounded sweep did not finish: $(cat "$home/state/.startup-network.report" 2>/dev/null)"
+  assert_equals held "$(cat "$home/mutations")" 'the sweep mutated without its claim'
+  daemon=$(cat "$home/daemon-pid")
+  sleep 0.5
+  kill -0 "$daemon" 2>/dev/null || fail 'a finished continuing sweep reaped a process it started'
+  kill "$daemon"
+  pass 'fm-startup-network: a continuing sweep deadline stops every descendant before its claim ends'
+}
+if command -v node >/dev/null 2>&1; then
+  test_continuing_sweep_cannot_outlive_its_claim
+fi

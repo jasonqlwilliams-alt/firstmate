@@ -141,9 +141,10 @@ Ordinary dead-direct-report recovery is owned by `stuck-crewmate-recovery`, whil
 ## Launch-bound session ownership (config/session-lock-owner)
 
 The gitignored per-home file `config/session-lock-owner` enables launch-bound ownership when it contains `launch-v1`.
-Leave it absent in every primary and secondmate home for this release.
-Before enabling any home, unbound recovery must retain the acquisition claim through its mutations, continuing network sweeps must end before their claim can be reclaimed, and worker delegation must verify the caller as well as the claim holder.
-Once those requirements are met, enable it only on a clean restart after every lock writer and authority reader for the home understands the generation record, including startup and watcher scripts, hook registrations, and loaded extensions.
+Leave it absent in every primary and secondmate home until that home is deliberately enabled as described below.
+Unbound recovery holds the acquisition claim until its command exits, its descendants act within that hold, and a launch waits for it.
+A continuing network sweep enforces its own deadline, so its claim outlives every descendant that deadline stops, and only descendants of the claim-holding worker can use that worker's identity.
+A worker or terminal server started by a bound session never inherits its launch binding.
 Removing the setting alone leaves the published format sealed.
 Retire the versioned owner and its sealed record before downgrading to a build that only reads legacy locks.
 A writable home must stay in one host and PID namespace.
@@ -159,6 +160,16 @@ Use a launch-bound session to handle wakes or supervise the home afterward.
 
 The [session-start adapter guide](sessionstart-nudge.md#source-routing) covers completion and re-emission.
 [`bin/fm-session-lock-record-lib.sh`](../bin/fm-session-lock-record-lib.sh) owns the record format and process liveness proof.
+
+### Enabling a home at a clean restart
+
+Enable one home at a time; each secondmate home has its own setting.
+
+1. Bring the home to a build that contains the guarantees above, then restart its harness sessions so every lock writer and authority reader, including startup and watcher scripts, hook registrations, and loaded extensions, reads the generation record.
+2. Save the session, then stop it while no worker launch, teardown, merge, or startup sweep is under way; `bin/fm-lock.sh status` must report the lock free or stale and `bin/fm-startup-network.sh report` must not report a running stage.
+3. Write `launch-v1` to `config/session-lock-owner`.
+4. Start the primary through its launcher and run session start; the digest must show `lock acquired: launch pid`, and `bin/fm-lock.sh verify` from that session must print a 64-character generation.
+5. If step 4 fails, stop the session and resolve the failure before any other session starts; retiring the sealed record above is the only way back to legacy locks.
 
 ## Repository delivery policy (config/repository-policy.json)
 

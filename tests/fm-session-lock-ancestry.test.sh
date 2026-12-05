@@ -1117,3 +1117,109 @@ JS
 if command -v node >/dev/null 2>&1 && [ "$(uname -s)" = Linux ]; then
   test_daemon_adapter_binds_the_continuing_process
 fi
+
+# Unbound recovery acts only while no owner is live, so a launch that arrives
+# during its action must wait for the hold rather than publish underneath it.
+test_unbound_recovery_holds_the_claim_through_its_action() {
+  local home unbound launcher launch="$ROOT/bin/fm-session-launch.sh"
+  home=$(launch_owner_home unbound-hold)
+  cat > "$home/unbound" <<'SH'
+#!/bin/bash
+. "$FM_BIN/fm-wake-lib.sh"
+fm_session_mutation_allowed fixture || exit 3
+/bin/bash -c '. "$FM_BIN/fm-wake-lib.sh"; fm_session_mutation_allowed fixture-child' || exit 4
+: > "$FM_HOME/authorized"
+for _ in $(seq 1 300); do [ ! -e "$FM_HOME/act" ] || break; sleep 0.05; done
+"$FM_BIN/fm-lock.sh" status > "$FM_HOME/at-action"
+[ -e "$FM_HOME/release" ] || exit 0
+fm_session_mutation_release
+: > "$FM_HOME/released"
+for _ in $(seq 1 300); do [ ! -e "$FM_HOME/exit" ] || break; sleep 0.05; done
+SH
+  chmod +x "$home/unbound"
+  FM_HOME="$home" FM_BIN="$ROOT/bin" "$home/unbound" > "$home/unbound.out" 2>&1 &
+  unbound=$!
+  OWNER_RECORD_PIDS="${OWNER_RECORD_PIDS:-} $unbound"
+  owner_fixture_wait "$home/authorized"
+  FM_HOME="$home" "$launch" -- "$ROOT/bin/fm-lock.sh" > "$home/launch.out" 2>&1 &
+  launcher=$!
+  OWNER_RECORD_PIDS="${OWNER_RECORD_PIDS:-} $launcher"
+  sleep 0.5
+  kill -0 "$launcher" 2>/dev/null || fail "a launch published while unbound recovery was acting: $(cat "$home/launch.out")"
+  : > "$home/act"
+  wait "$unbound" || fail "unbound recovery or its descendant was refused: $(cat "$home/unbound.out")"
+  assert_contains "$(cat "$home/at-action")" "lock: free" "unbound recovery acted under a live owner"
+  wait "$launcher" || fail "the launch did not acquire after the unbound hold ended: $(cat "$home/launch.out")"
+  assert_contains "$(cat "$home/launch.out")" "lock acquired: launch pid" "the waiting launch did not publish"
+
+  for _ in $(seq 1 100); do
+    case "$(FM_HOME="$home" "$ROOT/bin/fm-lock.sh" status)" in 'lock: stale'*) break ;; esac
+    sleep 0.05
+  done
+  rm -f "$home/authorized" "$home/act" "$home/at-action"
+  : > "$home/release"
+  FM_HOME="$home" FM_BIN="$ROOT/bin" "$home/unbound" > "$home/unbound.out" 2>&1 &
+  unbound=$!
+  OWNER_RECORD_PIDS="${OWNER_RECORD_PIDS:-} $unbound"
+  owner_fixture_wait "$home/authorized"
+  : > "$home/act"
+  owner_fixture_wait "$home/released"
+  FM_HOME="$home" "$launch" -- "$ROOT/bin/fm-lock.sh" > "$home/launch.out" 2>&1 \
+    || fail "an explicit release still blocked the launch: $(cat "$home/launch.out")"
+  assert_contains "$(cat "$home/at-action")" "lock: stale" "unbound recovery acted under a live owner"
+  : > "$home/exit"
+  wait "$unbound" || fail "released unbound recovery failed: $(cat "$home/unbound.out")"
+  pass "session lock: unbound recovery holds acquisition through its action and its descendants act within the hold"
+}
+
+# The worker identity is readable state; only the worker's own descendants may
+# use it.
+test_network_worker_identity_requires_worker_ancestry() {
+  local home owner
+  home=$(launch_owner_home network-worker-ancestry)
+  cat > "$home/worker" <<'SH'
+#!/bin/bash
+set -eu
+"$FM_BIN/fm-lock.sh" > /dev/null
+. "$FM_BIN/fm-wake-lib.sh"
+. "$FM_BIN/fm-session-lock-lib.sh"
+fm_lock_try_acquire "$STATE/.lock.acquire" startup-network
+fm_session_lock_read "$STATE/.lock"
+fm_session_owner_clear
+export FM_BOOTSTRAP_NETWORK_LOCK_PID=$FM_SESSION_LOCK_PID FM_BOOTSTRAP_NETWORK_LOCK_GEN=$FM_SESSION_LOCK_GENERATION
+export FM_BOOTSTRAP_NETWORK_WORKER_PID=$$ FM_BOOTSTRAP_NETWORK_WORKER_START
+FM_BOOTSTRAP_NETWORK_WORKER_START=$(cat "$STATE/.lock.acquire/start")
+/bin/bash -c '. "$FM_BIN/fm-wake-lib.sh"; fm_session_mutation_allowed worker-child' > "$FM_HOME/child.out" 2>&1 \
+  || echo "worker child refused" >> "$FM_HOME/child.out"
+: > "$FM_HOME/worker-ready"
+for _ in $(seq 1 300); do [ ! -e "$FM_HOME/worker-exit" ] || break; sleep 0.05; done
+SH
+  cat > "$home/forger" <<'SH'
+#!/bin/bash
+. "$FM_BIN/fm-wake-lib.sh"
+fm_session_lock_read "$STATE/.lock"
+export FM_BOOTSTRAP_NETWORK_LOCK_PID=$FM_SESSION_LOCK_PID FM_BOOTSTRAP_NETWORK_LOCK_GEN=$FM_SESSION_LOCK_GENERATION
+FM_BOOTSTRAP_NETWORK_WORKER_PID=$(cat "$STATE/.lock.acquire/pid")
+FM_BOOTSTRAP_NETWORK_WORKER_START=$(cat "$STATE/.lock.acquire/start")
+export FM_BOOTSTRAP_NETWORK_WORKER_PID FM_BOOTSTRAP_NETWORK_WORKER_START
+fm_session_mutation_allowed forged
+SH
+  chmod +x "$home/worker" "$home/forger"
+  FM_HOME="$home" FM_BIN="$ROOT/bin" "$ROOT/bin/fm-session-launch.sh" -- "$home/worker" > "$home/worker.out" 2>&1 &
+  owner=$!
+  OWNER_RECORD_PIDS="${OWNER_RECORD_PIDS:-} $owner"
+  owner_fixture_wait "$home/worker-ready"
+  if FM_HOME="$home" FM_BIN="$ROOT/bin" "$home/forger" > "$home/forger.out" 2>&1; then
+    fail "a process outside the worker used the worker's readable identity"
+  fi
+  assert_grep 'session launch no longer owns this home' "$home/forger.out" "the forged worker identity was not fenced"
+  : > "$home/worker-exit"
+  wait "$owner" || fail "the worker fixture failed: $(cat "$home/worker.out")"
+  [ ! -s "$home/child.out" ] || fail "the worker's own descendant was refused: $(cat "$home/child.out")"
+  pass "session lock: the network worker identity authorizes only the worker's descendants"
+}
+
+if command -v node >/dev/null 2>&1 && [ "$(uname -s)" = Linux ]; then
+  test_unbound_recovery_holds_the_claim_through_its_action
+  test_network_worker_identity_requires_worker_ancestry
+fi

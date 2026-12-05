@@ -260,6 +260,24 @@ fm_session_lock_matches_generation() { # <state-dir> <pid> <generation>
       || fm_session_owner_liveness "$FM_SESSION_LOCK_PID" "$FM_SESSION_LOCK_START"; }
 }
 
+# True when <pid> is <ancestor> or descends from it, within 64 parent hops.
+# A reparented descendant no longer descends from its original ancestor.
+fm_pid_has_ancestor() {  # <pid> <ancestor>
+  local pid=$1 ancestor=$2 parent depth=0
+  while [ "$depth" -lt 64 ]; do
+    fm_session_owner_pid_valid "$pid" || return 1
+    [ "$pid" != "$ancestor" ] || return 0
+    parent=$(ps -o ppid= -p "$pid" 2>/dev/null) || return 1
+    parent=${parent//[[:space:]]/}
+    [ "$parent" != "$pid" ] || return 1
+    pid=$parent
+    depth=$((depth + 1))
+  done
+  return 1
+}
+
+# The worker's identity is readable state, so the caller must also descend
+# from the live worker that holds the acquisition claim.
 fm_session_network_worker_owns_claim() { # <state-dir>
   local state=$1 claim="$1/.lock.acquire" worker=${FM_BOOTSTRAP_NETWORK_WORKER_PID:-}
   local start=${FM_BOOTSTRAP_NETWORK_WORKER_START:-} generation=${FM_BOOTSTRAP_NETWORK_LOCK_GEN:-}
@@ -267,6 +285,7 @@ fm_session_network_worker_owns_claim() { # <state-dir>
     && [ "$(cat "$claim/pid" 2>/dev/null)" = "$worker" ] \
     && [ "$(cat "$claim/start" 2>/dev/null)" = "$start" ] \
     && fm_session_owner_liveness "$worker" "$start" \
+    && fm_pid_has_ancestor "$$" "$worker" \
     && fm_session_lock_matches_generation "$state" "${FM_BOOTSTRAP_NETWORK_LOCK_PID:-}" "$generation"
 }
 

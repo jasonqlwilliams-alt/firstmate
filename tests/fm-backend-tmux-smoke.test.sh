@@ -169,5 +169,25 @@ state=$(fm_backend_agent_state tmux "$TARGET")
 fm_backend_tmux_kill "$TARGET" || fail "fm_backend_tmux_kill on an already-dead target must stay best-effort (never fail)"
 pass "real tmux: kill removes the window and the readable session inventory authoritatively classifies it missing"
 
+# --- cold start from a bound session outside tmux -----------------------------
+# The server keeps its starting environment for every later pane, so a launch
+# binding must never reach it.
+"$REAL_TMUX" -L "$SOCKET" kill-server >/dev/null 2>&1 || true
+(
+  unset TMUX
+  export FM_SESSION_OWNER_ID=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  export FM_SESSION_OWNER_HOME=/fixture-home FM_SESSION_OWNER_PID=12345
+  export FM_SESSION_OWNER_START=linux:fixture FM_SESSION_OWNER_KIND=launch
+  fm_backend_tmux_container_ensure coldstart >/dev/null
+) || fail "real tmux: container_ensure could not cold-start the server"
+if tmux show-environment -g FM_SESSION_OWNER_ID >/dev/null 2>&1; then
+  fail "real tmux: a cold-started server inherited the launch binding"
+fi
+probe_env=$(tmux show-environment -t "=coldstart" 2>/dev/null || true)
+case "$probe_env" in
+  *FM_SESSION_OWNER*) fail "real tmux: the cold-started session carries the launch binding" ;;
+esac
+pass "real tmux: a bound caller outside tmux cold-starts the server without its launch binding"
+
 cleanup_all
 trap - EXIT

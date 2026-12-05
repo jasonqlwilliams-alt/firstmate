@@ -181,13 +181,25 @@ fm_run_startup_interruptible() {
   return "$rc"
 }
 
-fm_run_startup_deadline() {  # <seconds> <command...>; called as a background job
+# Run the command as its own process session and, when it exits, reap every
+# process group left in that session, including groups that nested bounds
+# created. With --deadline-only, a command that exits on its own leaves its
+# session alone and only the deadline or an interrupt reaps it. A caller holding
+# a mutex across this call therefore outlives every timed-out descendant.
+fm_run_startup_deadline() {  # [--deadline-only] <seconds> <command...>; called as a background job
+  local scope=startup
+  if [ "$1" = --deadline-only ]; then
+    scope=deadline
+    shift
+  fi
   exec node -e '
     const { execFileSync, spawn } = require("node:child_process");
-    const [seconds, command, ...args] = process.argv.slice(1);
+    const [scope, seconds, command, ...args] = process.argv.slice(1);
+    const env = { ...process.env };
+    if (scope === "startup") env.FM_TIMEOUT_STARTUP_SCOPE = "1";
     const child = spawn(command, args, {
       detached: true,
-      env: { ...process.env, FM_TIMEOUT_STARTUP_SCOPE: "1" },
+      env,
       stdio: "inherit",
     });
     function killGroup(group) {
@@ -237,6 +249,10 @@ for row in rows.splitlines():
     });
     child.once("exit", (code, exitSignal) => {
       clearTimeout(deadline);
+      if (scope === "deadline" && interrupted === undefined) {
+        process.exitCode = code ?? (exitSignal === "SIGKILL" ? 137 : 143);
+        return;
+      }
       killGroup(child.pid);
       function reap() {
         const groups = sessionGroups(child.pid);
@@ -249,7 +265,7 @@ for row in rows.splitlines():
       }
       reap();
     });
-  ' -- "$@"
+  ' -- "$scope" "$@"
 }
 
 fm_run_timed() {  # [--kill | --wait-on-term] <seconds> <command...>

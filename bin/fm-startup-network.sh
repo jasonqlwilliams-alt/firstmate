@@ -46,7 +46,9 @@
 #   - The worker takes the acquisition claim a successor needs to publish its
 #     owner record, then rechecks the captured owner under that claim before
 #     running the sweep. On a launch-bound home it passes the generation and
-#     claim holder proof to bootstrap and the inactive-outcome scan.
+#     claim holder proof to bootstrap and the inactive-outcome scan, and it
+#     enforces the sweep deadline itself, so the claim outlives every sweep
+#     descendant the deadline stops.
 #
 # Usage: fm-startup-network.sh start --locked <0|1> --harvest-pid <pid>
 #          Launch the detached worker and return immediately. Single-flight: a
@@ -483,13 +485,24 @@ lock_unchanged() {  # <lock-pid> <owner-generation>
     && [ "$(cat "$STATE/.lock" 2>/dev/null)" = "$expected" ]
 }
 
+# The claim holder bounds the sweep itself, so no deadline can end the holder
+# while a sweep descendant still runs. A startup-only sweep is reaped when it
+# ends; a continuing sweep is reaped only at its deadline or on interruption.
 run_sweeps() {  # <lock-pid> <owner-generation> <sweep-budget>
   local lock_pid=$1 lock_generation=$2 budget=$3 claim="$STATE/.lock.acquire" kind
+  local deadline=$3 reap_mode=() began=$SECONDS
   fm_session_owner_context || return 75
   if [ "$FM_SESSION_OWNER_KIND" = startup ]; then
     fm_lock_try_acquire "$claim" startup-network || return 75
   else
-    fm_lock_acquire_wait "$claim" startup-network || return 1
+    deadline=$((budget + $(summary_budget) + 2))
+    reap_mode=(--deadline-only)
+    until fm_lock_try_acquire "$claim" startup-network; do
+      [ "$((SECONDS - began))" -lt "$deadline" ] || return 124
+      sleep 0.1
+    done
+    deadline=$((deadline - (SECONDS - began)))
+    [ "$deadline" -gt 0 ] || { fm_lock_release "$claim"; return 124; }
   fi
   trap 'fm_lock_release "$STATE/.lock.acquire"' EXIT
   lock_unchanged "$lock_pid" "$lock_generation" && fm_session_owner_context \
@@ -502,13 +515,8 @@ run_sweeps() {  # <lock-pid> <owner-generation> <sweep-budget>
   export FM_BOOTSTRAP_NETWORK_WORKER_PID="$$" FM_BOOTSTRAP_NETWORK_WORKER_START
   FM_BOOTSTRAP_NETWORK_WORKER_START=$(cat "$claim/start" 2>/dev/null) || return 75
   fm_session_network_worker_owns_claim "$STATE" || return 75
-  if [ "$kind" = startup ]; then
-    fm_run_startup_interruptible fm_run_startup_deadline "$budget" \
-      "$SCRIPT_DIR/fm-startup-network.sh" _checks "$lock_pid" "$budget"
-  else
-    run_home_summary
-    run_network_bootstrap "$lock_pid" "$budget"
-  fi
+  fm_run_startup_interruptible fm_run_startup_deadline ${reap_mode[@]+"${reap_mode[@]}"} "$deadline" \
+    "$SCRIPT_DIR/fm-startup-network.sh" _checks "$lock_pid" "$budget"
 }
 
 cmd_run() {  # <locked> <lock-pid> <network-generation> <owner-generation>
@@ -583,12 +591,8 @@ EOF
         downgraded=1
       fi
       fm_lock_release "$STATE/.lock.acquire"
-    elif [ "${FM_SESSION_OWNER_KIND:-}" = startup ]; then
-      fm_run_startup_interruptible "$SCRIPT_DIR/fm-startup-network.sh" _sweep "$lock_pid" "$lock_generation" "$budget" \
-        >>"$out" 2>&1 || rc=$?
     else
-      local claim_budget=$((budget + $(summary_budget) + 2))
-      fm_run_timed "$claim_budget" "$SCRIPT_DIR/fm-startup-network.sh" _sweep "$lock_pid" "$lock_generation" "$budget" \
+      fm_run_startup_interruptible "$SCRIPT_DIR/fm-startup-network.sh" _sweep "$lock_pid" "$lock_generation" "$budget" \
         >>"$out" 2>&1 || rc=$?
     fi
     if [ -n "$lock_generation" ] && [ "$rc" -eq 75 ]; then

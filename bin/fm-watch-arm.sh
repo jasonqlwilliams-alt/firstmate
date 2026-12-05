@@ -439,6 +439,8 @@ fi
 if [ "$mode" = arm ] && healthy_watcher; then
   cycle_mark_predecessor_successor "attached:$HEALTHY_PID"
   cycle_begin "$HEALTHY_PID" attached "$HEALTHY_IDENTITY"
+  # Waiting on a cycle is not this arm's mutation; do not block a launch on it.
+  fm_session_mutation_release
   report_attached
   attach_and_wait "$HEALTHY_PID"
   exit $?
@@ -548,6 +550,7 @@ owned_child_finished() {
 # date(1) exposes whole seconds. Keep the configured confirmation budget from
 # collapsing when startup begins just before the next second boundary.
 deadline=$(( $(date +%s) + CONFIRM_TIMEOUT + 1 ))
+fm_session_mutation_release
 while :; do
   if healthy_watcher; then
     if [ "$HEALTHY_PID" = "$child" ]; then

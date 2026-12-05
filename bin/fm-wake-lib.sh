@@ -38,8 +38,11 @@ _fm_wake_require_timeout() {
 
 # Firstmate fleet mutation entry points reject a stale carried binding. The
 # network stage is the sole bounded exception and holds the acquisition mutex.
+# Unbound recovery acts only while no owner is live, and it holds the
+# acquisition mutex in the calling process until that process exits or calls
+# fm_session_mutation_release. Its descendants act within that hold.
 fm_session_mutation_allowed() { # <action>
-  local action=$1
+  local action=$1 rc=0
   if ! fm_session_owner_mode_active "$STATE" \
     && [ -z "${FM_SESSION_OWNER_ID:-}${FM_SESSION_OWNER_HOME:-}${FM_SESSION_OWNER_PID:-}${FM_SESSION_OWNER_START:-}${FM_SESSION_OWNER_KIND:-}${FM_BOOTSTRAP_NETWORK_LOCK_GEN:-}" ]; then
     return 0
@@ -55,23 +58,47 @@ fm_session_mutation_allowed() { # <action>
           fm_afk_daemon_owns_supervision "$STATE" "$PPID" && exit 0 ;;
       esac
       fm_session_lock_owned_by_self "$STATE" && exit 0
-      if ! fm_session_owner_context_present; then
-        if fm_lock_try_acquire "$STATE/.lock.acquire"; then
-          trap 'fm_lock_release "$STATE/.lock.acquire"' EXIT
-          if [ ! -e "$STATE/.lock" ] && [ ! -L "$STATE/.lock" ]; then
-            exit 0
-          fi
-          if fm_session_lock_read "$STATE/.lock"; then
-            local rc=0
-            fm_session_owner_liveness "$FM_SESSION_LOCK_PID" "$FM_SESSION_LOCK_START" || rc=$?
-            [ "$rc" -ne 2 ] || exit 0
-          fi
-        fi
-      fi
+      fm_session_owner_context_present || exit 3
     fi
-    printf 'error: %s refused because the session launch no longer owns this home\n' "$action" >&2
     exit 1
-  )
+  ) || rc=$?
+  [ "$rc" -ne 3 ] || ! fm_session_unbound_recovery_hold || rc=0
+  [ "$rc" -eq 0 ] && return 0
+  printf 'error: %s refused because the session launch no longer owns this home\n' "$action" >&2
+  return 1
+}
+
+FM_SESSION_UNBOUND_HOLD_PID=
+fm_session_unbound_recovery_hold() {
+  local claim="$STATE/.lock.acquire" self holder start acquired=0 rc=0
+  fm_current_pid self || return 1
+  holder=$(cat "$claim/pid" 2>/dev/null) || holder=
+  start=$(cat "$claim/start" 2>/dev/null) || start=
+  if ! { fm_session_owner_token_valid "$start" && fm_session_owner_liveness "$holder" "$start" \
+    && fm_pid_has_ancestor "$self" "$holder"; }; then
+    fm_lock_try_acquire "$claim" || return 1
+    acquired=1
+  fi
+  if [ -e "$STATE/.lock" ] || [ -L "$STATE/.lock" ]; then
+    if fm_session_lock_read "$STATE/.lock"; then
+      fm_session_owner_liveness "$FM_SESSION_LOCK_PID" "$FM_SESSION_LOCK_START" || rc=$?
+    fi
+    if [ "$rc" -ne 2 ]; then
+      [ "$acquired" -eq 0 ] || fm_lock_release "$claim"
+      return 1
+    fi
+  fi
+  [ "$acquired" -eq 0 ] || FM_SESSION_UNBOUND_HOLD_PID=$self
+}
+
+# End an unbound recovery hold this process took, before it waits on work that
+# is not its own mutation. A hold left in place ends when its process exits.
+fm_session_mutation_release() {
+  local self
+  [ -n "$FM_SESSION_UNBOUND_HOLD_PID" ] && fm_current_pid self \
+    && [ "$self" = "$FM_SESSION_UNBOUND_HOLD_PID" ] || return 0
+  fm_lock_release "$STATE/.lock.acquire"
+  FM_SESSION_UNBOUND_HOLD_PID=
 }
 
 # Pass a variable name to capture this frame's pid without forking it in $().
@@ -95,19 +122,6 @@ fm_pid_alive() {
   kill -0 "$pid" 2>/dev/null
 }
 
-fm_pid_has_ancestor() {
-  local pid=$1 ancestor=$2 parent depth=0
-  while [ "$depth" -lt 64 ]; do
-    fm_session_owner_pid_valid "$pid" || return 1
-    [ "$pid" != "$ancestor" ] || return 0
-    parent=$(ps -o ppid= -p "$pid" 2>/dev/null) || return 1
-    parent=${parent//[[:space:]]/}
-    [ "$parent" != "$pid" ] || return 1
-    pid=$parent
-    depth=$((depth + 1))
-  done
-  return 1
-}
 
 fm_pid_identity() {
   local pid=$1 out proc_root starttime cmdline_hex identity_key
