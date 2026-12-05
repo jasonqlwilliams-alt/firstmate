@@ -255,7 +255,7 @@ test_archive_fallback_and_backlog_relative_paths() {
     "$data/valid-parent" "$data/missing-parent" "$data/symlink-parent" "$dir/link-target"
   ln -s "$dir/link-target" "$data/link"
   touch "$data/encoded file.md" "$data/relative.md" "$data/unfiled.md" "$data/anchor.md" \
-    "$data/query#name.md" "$data/url-only.md" "$data/wrong-alias.md" "$data/absolute.md" \
+    "$data/query#name.md" "$data/url-only.md" "$data/link-title-only.md" "$data/wrong-alias.md" "$data/absolute.md" \
     "$data/results(v2).md" "$data/plain-report(v2).md" "$data/comma,final.md" \
     "$data/report[draft].md" "$data/angle>report.md" "$data/bare[draft].md" "$data/nested([draft]).md"
   printf '[markdown]\npath = "records/wrong.md"\n' > "$dir/home/instance/.tasks.toml"
@@ -265,10 +265,11 @@ test_archive_fallback_and_backlog_relative_paths() {
   printf '## Archived 2026-12-01\n- [x] old-task - archived\n' > "$data/User History #1.md "
   cat > "$data/backlog.md" <<'MD'
 ## Queued
-- [ ] references - files records/relative.md and [the report](records/encoded%20dir/report.md)
+- [ ] references - files [records/relative.md](records/relative.md) and [the report](records/encoded%20dir/report.md)
   Includes [encoded file](records/encoded%20file.md) and records/relative-dir/report.md.
-  See [the findings](records/anchor.md#findings) and [the review](records/query%23name.md?view=full#summary).
+  See [[records/anchor.md]](records/anchor.md#findings "records/link-title-only.md") and [the review](records/query%23name.md?view=full#summary).
   Older path data/wrong-alias.md and remote URL https://tracker.example/?file=records/url-only.md.
+  The remote link [records/url-only.md](https://tracker.example/?file=records/url-only.md) is also unrelated.
   These paths point elsewhere: instance/records/home-relative/report.md,
   "instance/records/home-relative-quoted/report.md", and [report](instance/records/home-relative-link/report.md).
   See [the audit](records/audit(v2)/report.md#findings) and [the nested audit](records/audit((v3))/report.md).
@@ -283,7 +284,7 @@ MD
   printf '  The absolute address is <%s>.\n' "$data/absolute.md" >> "$data/backlog.md"
   stop_silently "$dir" "$NOW" FM_DATA_OVERRIDE="$data"
   stop_silently "$dir" "$DUE" FM_DATA_OVERRIDE="$data"
-  assert_alerts "$dir" 13 instance/records/unfiled.md instance/records/url-only.md \
+  assert_alerts "$dir" 14 instance/records/unfiled.md instance/records/url-only.md instance/records/link-title-only.md \
     instance/records/wrong-alias.md instance/records/audit instance/records/plain \
     instance/records/missing-parent instance/records/symlink-parent instance/records/comma \
     instance/records/report instance/records/unlinked instance/records/home-relative \
