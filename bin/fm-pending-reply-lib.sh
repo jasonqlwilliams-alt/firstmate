@@ -134,6 +134,7 @@ _FM_PENDING_REPLY_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd 2>/dev/n
 
 FM_PENDING_REPLY_SCHEMA='fm-pending-reply.v2'
 FM_PENDING_REPLY_LEGACY_SCHEMA='fm-pending-reply.v1'
+_FM_PENDING_REPLY_REPLY_FORMAT='Reply on the parent status channel as <verb> [corr=<id from this request>]: <answer>. '
 # List ASCII hex digits explicitly because collation can broaden ranges.
 FM_PENDING_REPLY_CORR_RE='corr=[0123456789ABCDEFabcdef]{16}'
 _FM_PENDING_REPLY_METADATA_RE='^\[[[:alpha:]_][[:alnum:]_.-]*='
@@ -280,13 +281,11 @@ _fm_pending_reply_skip_brackets() {  # <text starting with [> <result-var>
 }
 
 _fm_pending_reply_collect_header_corrs() {  # <header> <result-var>
-  local rest=$1 verb token collected=''
+  local rest=$1 verb token slug collected=''
   local tag_re="^\[($FM_PENDING_REPLY_CORR_RE)\]"
   local bare_re="^[[:space:]]+($FM_PENDING_REPLY_CORR_RE)([[:space:]]|\[|$)"
   verb=$(status_line_verb "$rest")
-  case "$verb" in
-    ''|[!A-Za-z]*|*[!A-Za-z0-9_-]*) return 1 ;;
-  esac
+  status_verb_is_known "$verb" || return 1
   rest=${rest#"${rest%%[![:space:]]*}"}
   rest=${rest#"$verb"}
   while [ -n "$rest" ]; do
@@ -303,6 +302,11 @@ _fm_pending_reply_collect_header_corrs() {  # <header> <result-var>
       rest=${rest#"${BASH_REMATCH[0]}"}
     elif [[ "$rest" == '[corr='* ]]; then
       return 1
+    elif [[ "$rest" == '[key='* ]]; then
+      slug=${rest#\[key=}
+      [[ "$slug" == *']'* ]] || return 1
+      _fm_decision_slug_ok "${slug%%\]*}" || return 1
+      rest=${slug#*\]}
     elif [[ "$rest" =~ $_FM_PENDING_REPLY_METADATA_RE ]]; then
       _fm_pending_reply_skip_brackets "$rest" rest || return 1
     else
@@ -369,6 +373,7 @@ fm_pending_reply_line_own_corr() {  # <line> <request-schema>
   status_line_header "$line" header
   [ "$header" != "$line" ] || return 0
   _fm_pending_reply_collect_header_corrs "$header" header_corrs || return 0
+  _fm_decision_key "$line" >/dev/null || return 0
   if [ -n "$header_corrs" ]; then
     own=${header_corrs%% *}
     [[ "${header_corrs//"$own"/}" != *[![:space:]]* ]] || return 0
@@ -415,11 +420,13 @@ fm_pending_reply_line_own_corr() {  # <line> <request-schema>
 
 # Sanitize a short request summary: single line, bounded, no control chars.
 fm_pending_reply_summarize() {  # <text>
-  local text=$1 cleaned existing
+  local text=$1 cleaned existing blanks=$' \t'
   existing=$(fm_pending_reply_extract_corr "$text")
   text=${text#"$FM_FROMFIRST_MARK"}
   if [ -n "$existing" ]; then
     text=${text:21}
+    text=${text#"${text%%[!$blanks]*}"}
+    text=${text#"$_FM_PENDING_REPLY_REPLY_FORMAT"}
   fi
   cleaned=$(printf '%s' "$text" | tr '\t\r\n' '   ' | tr -cd '\11\12\15\40-\176' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
   if [ "${#cleaned}" -gt 120 ]; then
@@ -505,22 +512,30 @@ fm_pending_reply_set() {  # <record-path> <key> <value>
 # Trailing newlines in the request body are preserved: never strip via bare
 # $(...) on the body (command substitution removes trailing newlines).
 fm_pending_reply_embed_corr() {  # <message> <corr_id> <result-var> <request-schema>
-  local message=$1 corr=$2 result_var=$3 schema=$4 body token marked existing reply_format
+  local message=$1 corr=$2 result_var=$3 schema=$4 body token marked existing
+  local legacy_field_re="^$FM_PENDING_REPLY_CORR_RE$"
   local blanks=$' \t'
   [ -n "$result_var" ] || return 2
   token=$(fm_pending_reply_corr_token "$corr")
   fm_message_mark_from_firstmate "$message" marked
   body=${marked#"$FM_FROMFIRST_MARK"}
-  existing=$(fm_pending_reply_extract_corr "$message")
-  if [ -n "$existing" ]; then
-    body=${body:21}
-    body=${body#"${body%%[!$blanks]*}"}
+  if [ "$schema" = "$FM_PENDING_REPLY_LEGACY_SCHEMA" ]; then
+    if [[ "${body:0:21}" =~ $legacy_field_re ]]; then
+      body=${body:21}
+      while [ "${body# }" != "$body" ]; do body=${body# }; done
+      while [ "${body#$'\t'}" != "$body" ]; do body=${body#$'\t'}; done
+    fi
+  else
+    existing=$(fm_pending_reply_extract_corr "$message")
+    if [ -n "$existing" ]; then
+      body=${body:21}
+      body=${body#"${body%%[!$blanks]*}"}
+    fi
   fi
   if [ "$schema" = "$FM_PENDING_REPLY_SCHEMA" ]; then
-    reply_format='Reply on the parent status channel as <verb> [corr=<id from this request>]: <answer>. '
     case "$body" in
-      "$reply_format"*) ;;
-      *) body="$reply_format$body" ;;
+      "$_FM_PENDING_REPLY_REPLY_FORMAT"*) ;;
+      *) body="$_FM_PENDING_REPLY_REPLY_FORMAT$body" ;;
     esac
   fi
   printf -v "$result_var" '%s' "${FM_FROMFIRST_MARK}${token} ${body}"

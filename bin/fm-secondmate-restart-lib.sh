@@ -65,7 +65,7 @@ FM_SECONDMATE_PERSIST_QUIET_SIGNATURE=""
 fm_secondmate_persist_outcome() {  # <state-dir> <corr_id> [quiet-signature] [locked-cursor-path]
   local state=$1 corr=$2 quiet=${3-} cursor_path=${4-} cursor rec status_file signature
   local replies line note verb
-  local save_key_re="(^|[^[:alnum:]_])corr=$corr([^[:alnum:]_]|$)"
+  local save_key_re="(^|[^[:alnum:]])corr=$corr([^[:alnum:]]|$)"
   FM_SECONDMATE_PERSIST_OUTCOME=""
   FM_SECONDMATE_PERSIST_NOTE=""
   FM_SECONDMATE_PERSIST_QUIET_SIGNATURE=""

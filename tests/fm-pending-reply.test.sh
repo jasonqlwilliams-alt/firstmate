@@ -811,6 +811,10 @@ test_mentioned_corr_does_not_settle_another_request() {
     printf 'done [corr=%s] [source=retry: audit complete\n' "$b"
     printf 'done [key=audit] prose: [corr=%s] is still writing\n' "$b"
     printf 'done [corr=%s ]: [corr=%s] is still writing; audit complete\n' "$a" "$b"
+    printf 'Audit: corr=%s is still writing\n' "$b"
+    printf 'done [key=release audit]: [corr=%s] is still writing\n' "$b"
+    printf 'done [corr=%s] [key=audit] [key=invalid slug]: still writing\n' "$b"
+    printf 'done: [key=release audit] [corr=%s] is still writing\n' "$b"
     printf 'resolved [corr=%s ] [key=pending-reply-%s]: pending-reply-resolved: task=hibit pending-reply-id=%s via=operator-resolve-key\n' \
       "$a" "$b" "$b"
   } >> "$state/hibit.status"
@@ -1167,16 +1171,17 @@ test_tick_skips_terminal_and_reuses_target_observation() {
 }
 
 test_correlations_reuse_only_for_matching_open_task() {
-  local dir fb log home state got corr1 corr2 corr3 fresh rec request
+  local dir fb log home state got corr1 corr2 corr3 fresh rec request first_marked
+  local first_request='Audit the generated status reports and verify that the recovery notes identify the web release.'
   dir="$TMP_ROOT/corr-reuse"; mkdir -p "$dir"
   fb=$(make_stubs "$dir"); log="$dir/send.log"
   home=$(setup_parent corr-reuse)
   state="$home/state"
   fm_write_secondmate_meta "$state/domain.meta" "$home/domain" "sess:fm-domain"
   fm_write_secondmate_meta "$state/other.meta" "$home/other" "sess:fm-other"
-  run_send "$fb" "$home" "$log" domain "first request" || fail "first marked send failed"
-  got=$(latest_record_body "$home" domain)
-  corr1=$(fm_pending_reply_extract_corr "$got")
+  run_send "$fb" "$home" "$log" domain "$first_request" || fail "first marked send failed"
+  first_marked=$(latest_record_body "$home" domain)
+  corr1=$(fm_pending_reply_extract_corr "$first_marked")
   for request in "compare with save request corr=$corr1" "corr=$corr1 identifies the save request" \
     "${FM_FROMFIRST_MARK}compare with save request corr=$corr1" "${FM_FROMFIRST_MARK}corr=${corr1}0 is a longer ID"; do
     run_send "$fb" "$home" "$log" domain "$request" || fail "fresh comparison request failed"
@@ -1212,7 +1217,7 @@ test_correlations_reuse_only_for_matching_open_task() {
     || fail "cross-task expectation must belong to the new target"
   printf 'done [corr=%s]: complete\n' "$corr1" > "$state/domain.status"
   fm_pending_reply_try_resolve "$state" "$corr1" || fail "first expectation should resolve"
-  run_send "$fb" "$home" "$log" domain "${FM_FROMFIRST_MARK}corr=${corr1} follow-up" \
+  run_send "$fb" "$home" "$log" domain "$first_marked" \
     || fail "resolved-correlation follow-up failed"
   corr3=$(fm_pending_reply_extract_corr "$(latest_record_body "$home" domain)")
   [ -n "$corr3" ] && [ "$corr3" != "$corr1" ] \
@@ -1220,6 +1225,8 @@ test_correlations_reuse_only_for_matching_open_task() {
   rec=$(fm_pending_reply_path "$state" "$corr3")
   [ "$(fm_pending_reply_get "$rec" task_id)" = domain ] \
     || fail "replacement expectation must belong to the current target"
+  assert_equals "$first_request" "$(fm_pending_reply_get "$rec" request_summary)" \
+    "the recovery summary must identify the work in a formatted resend"
   pass "correlations are reused only for matching open task records"
 }
 
@@ -1902,6 +1909,11 @@ test_late_legacy_records_reconcile_and_escalate() {
     "$replied" >> "$state/mate.status"
   if FM_PENDING_REPLY_DIR_OVERRIDE="$staging" fm_pending_reply_try_resolve "$state" "$replied"; then
     fail "a malformed header must not fall through to legacy reply matching"
+  fi
+  printf 'done: [key=release audit] save request corr=%s is still writing\n' \
+    "$replied" >> "$state/mate.status"
+  if FM_PENDING_REPLY_DIR_OVERRIDE="$staging" fm_pending_reply_try_resolve "$state" "$replied"; then
+    fail "an invalid note-head decision key must not fall through to legacy reply matching"
   fi
   while IFS= read -r ledger; do
     printf '%s\n' "$ledger" >> "$state/mate.status"

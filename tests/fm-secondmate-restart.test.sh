@@ -1628,6 +1628,9 @@ test_negative_or_unclear_reply_vetoes_save_receipt() {
   assert_persist_answer_stops_local blocked 'the audit found corr=<corr> still has an unwritten record' \
     'its answer did not confirm that its open work is saved' 'a correction carrying the save key only in prose' \
     with-receipt 'blocked [corr=ffffffffffffffff]'
+  assert_persist_answer_stops_local blocked 'one record was unwritten for _<corr>_ in the backlog' \
+    'its answer did not confirm that its open work is saved' 'a correction with a Markdown-delimited save key' \
+    with-receipt blocked
   assert_persist_answer_stops_local blocked '[<corr>] one record could not be written (see corr=ffffffffffffffff)' \
     'it answered that its open work is not saved' 'a correction with a bracketed note-head correlation' \
     with-receipt blocked
@@ -1766,7 +1769,7 @@ printf 'done [corr=%s]: Saved all open work.\n' "$corr" \
   >> "$(cat "$FM_FAKE_DIR/answer-status")"
 printf 'blocked [corr=%s]: a different correlation\n' "$(printf '%s' "$corr" | tr 'a-f' 'A-F')" \
   >> "$(cat "$FM_FAKE_DIR/answer-status")"
-printf 'blocked: a different correlation in prose (corr=%s0)\n' "$corr" \
+printf 'blocked: a different correlation in prose (_corr=%s0_)\n' "$corr" \
   >> "$(cat "$FM_FAKE_DIR/answer-status")"
 SH
   chmod +x "$dir/fake/on-doorbell"
@@ -1785,6 +1788,8 @@ SH
     "$dir/home/state/sm1.status" "the reply with a prose mention must reach the parent channel"
   assert_grep 'blocked corr=ffffffffffffffff: [key=audit] corr=abcdef0123456789' \
     "$dir/home/state/sm1.status" "the reply with conflicting bare keys must reach the parent channel"
+  assert_grep '_corr=abcdef01234567890_' "$dir/home/state/sm1.status" \
+    "the reply with a longer Markdown-delimited key must reach the parent channel"
   expect_code 0 "$rc" "earlier unrelated lines and later different correlations must allow the restart"$'\n'"$out"
   assert_contains "$out" 'restarted: sm1' "the pass must report the restart"
   assert_grep '/exit' "$dir/fake/submitted" "the mate must receive the exit command"

@@ -329,6 +329,18 @@ status_line_header() {  # <status-line> <result-var>
   printf -v "$2" '%s' "${1%%:*}"
 }
 
+status_verb_is_known() {  # <verb>
+  case "$1" in
+    working|done|failed|needs-decision|blocked|note|\
+    "$FM_CLASSIFY_PAUSED_VERB_DEFAULT"|"${FM_CLASSIFY_PAUSED_VERB:-$FM_CLASSIFY_PAUSED_VERB_DEFAULT}"|\
+    "$FM_CLASSIFY_RESOLVE_VERB_DEFAULT"|"${FM_CLASSIFY_RESOLVE_VERB:-$FM_CLASSIFY_RESOLVE_VERB_DEFAULT}"|\
+    "$FM_CLASSIFY_CAPTAIN_HELD_VERB_DEFAULT"|"${FM_CLASSIFY_CAPTAIN_HELD_VERB:-$FM_CLASSIFY_CAPTAIN_HELD_VERB_DEFAULT}")
+      return 0
+      ;;
+    *) return 1 ;;
+  esac
+}
+
 status_line_verb() {  # <status-line> -> leading verb word
   local v out='' word
   status_line_header "$1" v

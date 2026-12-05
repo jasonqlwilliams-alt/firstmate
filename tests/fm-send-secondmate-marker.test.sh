@@ -156,6 +156,18 @@ test_exact_secondmate_task_id_is_marked() {
   got=$(record_body "$home/state/domain.inbox/003.msg")
   [ "$got" = "${FM_FROMFIRST_MARK}corr=${corr} already routed" ] \
     || fail "resending an older request changed its wire body"
+  FM_PENDING_REPLY_EXISTING_CORR="$corr" \
+    run_send "$fb" "$home" "$log" domain 'corr=aaaaaaaaaaaaaaaa is the audit reference'; rc=$?
+  expect_code 0 "$rc" "explicit retry of an unmarked older request should succeed"
+  got=$(record_body "$home/state/domain.inbox/004.msg")
+  assert_equals "${FM_FROMFIRST_MARK}corr=$corr is the audit reference" "$got" \
+    "the older retry must reproduce the bytes sent before upgrade"
+  FM_PENDING_REPLY_EXISTING_CORR="$corr" \
+    run_send "$fb" "$home" "$log" domain $'corr=aaaaaaaaaaaaaaaa0\ncheck the audit'; rc=$?
+  expect_code 0 "$rc" "explicit retry with a longer original field should succeed"
+  got=$(record_body "$home/state/domain.inbox/005.msg")
+  assert_equals "${FM_FROMFIRST_MARK}corr=$corr 0"$'\ncheck the audit' "$got" \
+    "the older retry must preserve the pre-upgrade bytes of its remaining body"
   pass "fm-send: marked retries retain the original request format"
 }
 

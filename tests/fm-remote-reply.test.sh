@@ -247,6 +247,8 @@ fm_pending_reply_mark_delivered "$PARENT/state" "$CROSS_STREAM_CORR" \
   printf 'done [key=audit]: [key=save] [corr=%s] is still blocked; audit complete\n' "$MENTIONED_CORR"
   printf '[key=save] blocked corr=%s: still writing\n' "$MENTIONED_CORR"
   printf 'done [corr=%s ]: [corr=%s] is still writing; audit complete\n' "$PENDING_CORR" "$MENTIONED_CORR"
+  printf 'Audit: corr=%s is still writing\n' "$MENTIONED_CORR"
+  printf 'done [key=release audit]: [corr=%s] is still writing\n' "$MENTIONED_CORR"
   printf 'done: earlier audit complete (corr=%s) [source=retry[corr=%s]]\n' "$LEGACY_CORR" "$MENTIONED_CORR"
   printf 'working: Android save request corr=%s is still writing\n' "$CROSS_STREAM_CORR"
 } >> "$REMOTE/state/parent-replies.status"
