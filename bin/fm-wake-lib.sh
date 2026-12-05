@@ -196,17 +196,28 @@ fm_watcher_lock_unheld() {
 
 FM_WATCHER_MATCHED_IDENTITY=
 fm_watcher_lock_matches_pid() {
-  local state=$1 watch_path=$2 pid=$3 home=${4:-$FM_HOME} lockdir lock_home lock_path lock_identity current_identity
+  local state=$1 watch_path=$2 pid=$3 home=${4:-$FM_HOME} mode=${5:-}
+  local lockdir record lock_home lock_path lock_identity current_identity held_pid
   FM_WATCHER_MATCHED_IDENTITY=
   lockdir="$state/.watch.lock"
-  lock_home=$(cat "$lockdir/fm-home" 2>/dev/null || true)
-  lock_path=$(cat "$lockdir/watcher-path" 2>/dev/null || true)
-  lock_identity=$(cat "$lockdir/pid-identity" 2>/dev/null || true)
+  record=$lockdir
+  if [ "$mode" = ready ] && FM_HOME="$home" fm_session_owner_mode_active "$state"; then
+    record=$(fm_lock_link_owner "$lockdir") || return 1
+    held_pid=$(cat "$record/pid" 2>/dev/null) || return 1
+    [ "$held_pid" = "$pid" ] || return 1
+  fi
+  lock_home=$(cat "$record/fm-home" 2>/dev/null || true)
+  lock_path=$(cat "$record/watcher-path" 2>/dev/null || true)
+  lock_identity=$(cat "$record/pid-identity" 2>/dev/null || true)
   [ "$lock_home" = "$home" ] || return 1
   [ "$lock_path" = "$watch_path" ] || return 1
   [ -n "$lock_identity" ] || return 1
   current_identity=$(fm_pid_identity "$pid") || return 1
   [ "$current_identity" = "$lock_identity" ] || return 1
+  if [ "$record" != "$lockdir" ]; then
+    [ ! -e "$record/starting" ] && [ ! -L "$record/starting" ] \
+      && fm_lock_points_to_owner "$lockdir" "$record" || return 1
+  fi
   FM_WATCHER_MATCHED_IDENTITY=$lock_identity
 }
 
@@ -220,11 +231,10 @@ fm_watcher_healthy() {
   beat="$state/.last-watcher-beat"
   pid=$(cat "$lockdir/pid" 2>/dev/null || true)
   fm_pid_alive "$pid" || return 1
-  fm_watcher_lock_matches_pid "$state" "$watch_path" "$pid" "$home" || return 1
-  [ ! -e "$lockdir/starting" ] && [ ! -L "$lockdir/starting" ] || return 1
-  identity=$FM_WATCHER_MATCHED_IDENTITY
   age=$(fm_path_age "$beat")
   [ "$age" -lt "$grace" ] || return 1
+  fm_watcher_lock_matches_pid "$state" "$watch_path" "$pid" "$home" ready || return 1
+  identity=$FM_WATCHER_MATCHED_IDENTITY
   # shellcheck disable=SC2034 # Read by callers after fm_watcher_healthy returns.
   FM_WATCHER_HEALTHY_PID=$pid
   # shellcheck disable=SC2034 # Read by callers after fm_watcher_healthy returns.

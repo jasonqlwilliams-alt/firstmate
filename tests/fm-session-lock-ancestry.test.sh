@@ -1347,11 +1347,60 @@ SH
   state=$(/bin/ps -p "$paused_watcher" -o stat= 2>/dev/null) || state=
   case "$state" in T*) ;; *) fail "the arm resumed a confirmed watcher during cancellation" ;; esac
   kill -0 "$arm" 2>/dev/null || fail "the arm exited before its confirmed watcher"
-  kill -CONT "$paused_watcher" || fail "could not resume the confirmed watcher"
+  kill -TERM "$arm" || fail "could not interrupt the arm's shutdown wait"
   owner_fixture_wait_for_exit "$arm"
-  wait "$arm" || [ "$?" -eq 143 ] || fail "arm did not stop its watcher cleanly"
+  wait "$arm" || [ "$?" -eq 143 ] || fail "arm did not honor the follow-up TERM"
+  kill -CONT "$paused_watcher" || fail "could not resume the confirmed watcher"
+  owner_fixture_wait_for_exit "$paused_watcher"
   OWNER_RECORD_STOPPED_PID=
   pass "session lock: a launch waits for watcher startup and proceeds during the confirmed cycle"
+}
+
+test_failed_watcher_lock_cannot_confirm_old_beacon() {
+  local home record fakebin real_cat watcher consumer rc
+  home=$(launch_owner_home failed-watcher-readiness)
+  record=$(mktemp -d "$home/state/.watch.lock.owner.XXXXXX")
+  fakebin=$(fm_fakebin "$home")
+  real_cat=$(command -v cat)
+  sleep 30 &
+  watcher=$!
+  OWNER_RECORD_PIDS="${OWNER_RECORD_PIDS:-} $watcher"
+  printf '%s\n' "$watcher" > "$record/pid"
+  printf '%s\n' "$home" > "$record/fm-home"
+  printf '%s\n' "$ROOT/bin/fm-watch.sh" > "$record/watcher-path"
+  FM_HOME="$home" bash -ec '. "$1/fm-wake-lib.sh"; fm_pid_identity "$2"' _ "$ROOT/bin" "$watcher" \
+    > "$record/pid-identity" || fail "could not record fixture watcher identity"
+  printf 'predecessor beacon\n' > "$home/state/.last-watcher-beat"
+  printf 'pending:downtime:fixture\n' > "$home/state/.watcher-down"
+  cat > "$fakebin/cat" <<'SH'
+#!/bin/bash
+case "${1:-}" in
+  "$FM_HOME/state/.watch.lock/pid-identity"|"$FM_TEST_WATCH_RECORD/pid-identity")
+    "$FM_TEST_REAL_CAT" "$@" && rm -f "$FM_HOME/state/.watch.lock" "$FM_TEST_WATCH_RECORD/starting"
+    ;;
+  *) exec "$FM_TEST_REAL_CAT" "$@" ;;
+esac
+SH
+  chmod +x "$fakebin/cat"
+  for consumer in health handling; do
+    : > "$record/starting"
+    ln -s "$record" "$home/state/.watch.lock"
+    rc=0
+    PATH="$fakebin:$PATH" FM_HOME="$home" FM_TEST_WATCH_RECORD="$record" FM_TEST_REAL_CAT="$real_cat" \
+      bash -uc '
+        case "$1" in
+          health) . "$2/fm-wake-lib.sh"; fm_watcher_healthy "$STATE" "$2/fm-watch.sh" ;;
+          handling) exec "$2/fm-watch-arm.sh" --handling-delivered fixture --watcher-pid "$3" ;;
+        esac
+      ' _ "$consumer" "$ROOT/bin" "$watcher" || rc=$?
+    [ ! -L "$home/state/.watch.lock" ] || fail "$consumer did not exercise watcher lock removal during confirmation"
+    [ "$rc" -eq 1 ] || fail "$consumer accepted the old beacon after the initializing watcher lost its lock"
+  done
+  assert_equals pending:downtime:fixture "$(cat "$home/state/.watcher-down")" \
+    'the failed watch startup advanced recovery handling'
+  kill "$watcher"
+  wait "$watcher" 2>/dev/null || true
+  pass "session lock: watcher readiness rejects a vanished initializing lock"
 }
 
 test_unbound_watch_restart_waits_for_predecessor() {
@@ -1489,6 +1538,7 @@ if command -v node >/dev/null 2>&1 && [ "$(uname -s)" = Linux ]; then
   test_unbound_watch_arm_holds_claim_until_confirmed timeout
   test_unbound_watch_arm_holds_claim_until_confirmed stopped
   test_unbound_watch_arm_holds_claim_until_confirmed legacy
+  test_failed_watcher_lock_cannot_confirm_old_beacon
   test_unbound_watch_restart_waits_for_predecessor
   test_unbound_watch_restart_waits_for_predecessor stopped
   test_network_worker_identity_requires_worker_ancestry

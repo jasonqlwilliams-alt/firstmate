@@ -404,8 +404,7 @@ esac
 
 if [ "$mode" = handling-delivered ]; then
   fm_pid_alive "$handling_watcher_pid" \
-    && fm_watcher_lock_matches_pid "$STATE" "$WATCH" "$handling_watcher_pid" "$FM_HOME" \
-    && [ ! -e "$WATCH_LOCK/starting" ] && [ ! -L "$WATCH_LOCK/starting" ] \
+    && fm_watcher_lock_matches_pid "$STATE" "$WATCH" "$handling_watcher_pid" "$FM_HOME" ready \
     && fm_recovery_marker_begin_handling "$STATE/.watcher-down" "$handling_generation"
   exit $?
 fi
@@ -498,20 +497,21 @@ unset child
 child_out=
 child_confirmed=0
 stop_child() {
-  local pid=${child-${!:-}} start rc=0
+  local pid=${child-${!:-}} interrupted=${1:-0} start rc=0
   STOP_CHILD_RC=0
-  trap '' HUP TERM INT
-  if [ -n "$pid" ]; then
-    if [ "$child_confirmed" -eq 0 ] && fm_session_owner_mode_active "$STATE"; then
-      start=$(fm_session_owner_token "$pid") || start=invalid
-      fm_pid_has_ancestor "$pid" "$ARM_PID" || start=invalid
-      stop_watcher_bounded "$pid" "$start" || rc=$?
-    else
+  if [ -n "$pid" ] && [ "$child_confirmed" -eq 0 ] && fm_session_owner_mode_active "$STATE"; then
+    [ "$interrupted" -eq 0 ] || trap '' HUP TERM INT
+    start=$(fm_session_owner_token "$pid") || start=invalid
+    fm_pid_has_ancestor "$pid" "$ARM_PID" || start=invalid
+    stop_watcher_bounded "$pid" "$start" || rc=$?
+  else
+    [ "$interrupted" -eq 0 ] || trap - HUP TERM INT
+    if [ -n "$pid" ]; then
       kill -TERM "$pid" 2>/dev/null || true
     fi
-    if [ "$rc" -eq 0 ]; then
-      wait "$pid" 2>/dev/null || STOP_CHILD_RC=$?
-    fi
+  fi
+  if [ -n "$pid" ] && [ "$rc" -eq 0 ]; then
+    wait "$pid" 2>/dev/null || STOP_CHILD_RC=$?
   fi
   [ -z "$child_out" ] || rm -f "$child_out" 2>/dev/null || true
   fm_session_mutation_release
@@ -521,7 +521,7 @@ stop_child() {
 # shellcheck disable=SC2329 # Invoked indirectly by the signal traps below.
 handle_arm_signal() {
   local signal=$1 rc=$2
-  stop_child || true
+  stop_child 1 || true
   cycle_log_append "$rc" "$signal" arm-interrupted none
   exit "$rc"
 }
@@ -610,18 +610,21 @@ while :; do
       echo "watcher: FAILED - established successor could not inspect handling state"
       exit 1
     fi
-    cycle_mark_predecessor_successor "started:$child"
-    fm_session_mutation_release
-    child_confirmed=1
-    if [ -n "$handling_generation" ]; then
-      echo "watcher: started pid=$child (beacon fresh) recovery-generation=$handling_generation"
-    else
-      echo "watcher: started pid=$child (beacon fresh)"
+    if ! fm_session_owner_mode_active "$STATE" \
+      || fm_watcher_lock_matches_pid "$STATE" "$WATCH" "$child" "$FM_HOME" ready; then
+      fm_session_mutation_release
+      child_confirmed=1
+      cycle_mark_predecessor_successor "started:$child"
+      if [ -n "$handling_generation" ]; then
+        echo "watcher: started pid=$child (beacon fresh) recovery-generation=$handling_generation"
+      else
+        echo "watcher: started pid=$child (beacon fresh)"
+      fi
+      wait "$child"
+      rc=$?
+      owned_child_finished "$rc"
+      exit $?
     fi
-    wait "$child"
-    rc=$?
-    owned_child_finished "$rc"
-    exit $?
   fi
   if ! fm_pid_alive "$child"; then
     wait "$child"
@@ -634,6 +637,7 @@ while :; do
   sleep 0.2
 done
 
+fm_session_owner_mode_active "$STATE" || trap - HUP TERM INT
 print_watch_output "$child_out"
 stop_child || { cycle_log_append 1 none confirmation-timeout none; exit 1; }
 rc=$STOP_CHILD_RC

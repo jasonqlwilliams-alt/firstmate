@@ -262,7 +262,13 @@ for row in rows.splitlines():
       }
       killGroup(child.pid);
       function reap() {
-        const groups = sessionGroups(child.pid);
+        let groups;
+        try {
+          groups = sessionGroups(child.pid);
+        } catch {
+          setTimeout(reap, 100);
+          return;
+        }
         if (groups.size) {
           for (const group of groups) killGroup(group);
           setTimeout(reap, 20);

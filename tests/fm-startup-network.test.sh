@@ -1258,6 +1258,7 @@ JS
 # claim can be reclaimed. Recovered terminal servers survive sweep cleanup.
 test_continuing_sweep_cannot_outlive_its_claim() {
   local rec home root log daemon daemon_state deadline summary_sleep summary_limit clone object i budget began elapsed herdr_pid_file
+  local scan_failure
   local cases=(inner outer fleet)
   rec=$(new_world continuing-sweep-claim)
   IFS='|' read -r home root log <<< "$rec"
@@ -1361,6 +1362,20 @@ fi
 "$FM_ROOT_OVERRIDE/bin/fm-startup-network.sh" run --locked 1
 SH
   chmod +x "$home/owner"
+  cat > "$home/fail-scan.cjs" <<'JS'
+const fs = require("node:fs");
+const childProcess = require("node:child_process");
+const execFileSync = childProcess.execFileSync;
+const failure = process.env.FM_TEST_SWEEP_SCAN_FAILED;
+childProcess.execFileSync = (file, args, ...options) => {
+  if (failure && process.argv[1] === "deadline" && !fs.existsSync(failure)
+      && (file === "/bin/ps" || file === "python3")) {
+    fs.writeFileSync(failure, "EAGAIN\n");
+    throw Object.assign(new Error("process scan temporarily unavailable"), { code: "EAGAIN" });
+  }
+  return execFileSync(file, args, ...options);
+};
+JS
 
   if git help --config | grep -Fxi 'gc.recentObjectsHook' >/dev/null; then
     cases+=(maintenance)
@@ -1370,6 +1385,10 @@ SH
     summary_limit=12
     budget=4
     herdr_pid_file=
+    scan_failure=
+    if [ "$deadline" = inner ]; then
+      scan_failure="$home/sweep-scan-failed"
+    fi
     if [ "$deadline" = outer ]; then
       summary_sleep=8
       summary_limit=1
@@ -1405,6 +1424,7 @@ SH
     began=$SECONDS
     FM_HOME="$home" FM_ROOT_OVERRIDE="$root" FM_STARTUP_NETWORK_TIMEOUT="$budget" FM_HOME_SUMMARY_TIMEOUT="$summary_limit" \
       FM_TEST_REPO_ROOT="$ROOT" FM_FAKE_HERDR_PID_FILE="$herdr_pid_file" \
+      NODE_OPTIONS="--require=$home/fail-scan.cjs" FM_TEST_SWEEP_SCAN_FAILED="$scan_failure" \
       FM_FLEET_SYNC_BOOTSTRAP_TIMEOUT=2 \
       FM_FAKE_SUMMARY_SLEEP="$summary_sleep" FM_FAKE_CLONE_REFRESH="$clone" \
       fm_test_run_fixture "$root/bin/fm-session-launch.sh" -- "$home/owner" \
@@ -1421,6 +1441,7 @@ SH
         esac
       ' || fail "the successor could not acquire a clean claim after the $deadline timeout"
     elapsed=$((SECONDS - began))
+    [ -z "$scan_failure" ] || [ -s "$scan_failure" ] || fail 'the deadline did not exercise a failed process scan'
     if [ -n "$herdr_pid_file" ]; then
       daemon=$(cat "$herdr_pid_file") || fail 'the sweep did not start its terminal server'
       daemon_state=$(/bin/ps -p "$daemon" -o stat=) || daemon_state=
