@@ -2551,9 +2551,17 @@ fm_wake_queued_keys() {
 }
 
 fm_wake_queued_keys_locked() {
+  fm_wake_read_queued_keys_locked "$1" 2>/dev/null || true
+}
+
+fm_wake_read_queued_keys_locked() {
   local kind=$1
+  if [ ! -e "$FM_WAKE_QUEUE" ] && [ ! -L "$FM_WAKE_QUEUE" ]; then
+    return 0
+  fi
+  [ -f "$FM_WAKE_QUEUE" ] || return 1
   awk -F '\t' -v kind="$kind" 'NF >= 5 && $3 == kind && !seen[$4]++ { print $4 }' \
-    "$FM_WAKE_QUEUE" 2>/dev/null || true
+    "$FM_WAKE_QUEUE"
 }
 
 fm_wake_secondmate_progress_marker_write() { # <task> <observed-at> <oldest-row-key>

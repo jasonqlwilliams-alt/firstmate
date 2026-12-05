@@ -1,14 +1,19 @@
 #!/usr/bin/env bash
 
-fm_inbox_wake_key() { printf 'inbox:%s' "$1"; }
+fm_inbox_wake_key() { printf -v "$1" 'inbox:%s' "$2"; }
 
 fm_inbox_needs_wake_locked() {
-  local inbox=$1 id=$2 queued=$3
-  [ -f "$inbox/$id.note" ] && ! grep -qxF -- "$(fm_inbox_wake_key "$id")" <<< "$queued"
+  local inbox=$1 id=$2 queued=$3 key
+  [ -f "$inbox/$id.note" ] || return 1
+  fm_inbox_wake_key key "$id"
+  case $'\n'"$queued"$'\n' in
+    *$'\n'"$key"$'\n'*) return 1 ;;
+  esac
 }
 
 fm_inbox_append_wake_locked() {
-  local id=$1
+  local id=$1 key
   shift
-  fm_wake_append_locked check "$(fm_inbox_wake_key "$id")" "check: captain inbox note $id" "$@"
+  fm_inbox_wake_key key "$id"
+  fm_wake_append_locked check "$key" "check: captain inbox note $id" "$@"
 }

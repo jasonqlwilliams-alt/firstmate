@@ -81,7 +81,8 @@ The drain coordinates that fold and its annotations through a locked fleet-wide 
 [`pi-supervision-branch.md`](pi-supervision-branch.md#lost-wake-outcome-backstop) owns the bounded lost-wake backstop that uses the latter offset.
 A queued signal annotation prints every status line still unread at that cursor, while the fleet-wide UNREAD STATUS section prints `note:` lines and reserved-key pending-reply resolutions once even on an empty-queue drain because those verbs never enter the OPEN DECISIONS fold.
 The main drain lists every pending captain note ID under PENDING CAPTAIN NOTES, even when the wake queue is empty.
-The watcher re-queues wakes for pending notes after their wake rows disappear.
+The watcher restores a pending note's missing wake on the first eligible poll, including when the initial append failed.
+After a successful re-wake, the watcher waits at least five minutes before re-waking that same note again.
 The drain derives [reserved-key decision warnings](scripts.md) and informational lines from the same status-span read, keeping their presentation and cursor advancement tied to one successful read.
 A warning alone leaves the annotation cursor in place and can recur until a direct annotation or a fleet-wide informational line advances it across the span.
 A third bounded section, RECORD DIVERGENCE, prints on the same drains for the opposite failure: the status fold went quiet on a key that the durable captain-held task still shows as open, so the status side reads as complete while the two records contradict each other; `bin/fm-captain-hold.sh diverged` decides what counts and closes nothing, and `docs/captain-hold-lifecycle.md` owns the mechanism.

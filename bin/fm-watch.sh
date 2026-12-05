@@ -2243,7 +2243,10 @@ inbox_rewake_pending() {
     fm_lock_try_acquire "$FM_WAKE_QUEUE_LOCK" || exit 1
     trap 'fm_lock_release "$FM_WAKE_QUEUE_LOCK"' EXIT
 
-    queued=$(fm_wake_queued_keys_locked check)
+    if ! queued=$(fm_wake_read_queued_keys_locked check 2>/dev/null); then
+      triage_log "captain inbox sweep could not read the wake queue"
+      exit 1
+    fi
     for f in "$@"; do
       id=${f##*/}
       id=${id%.note}

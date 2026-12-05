@@ -180,17 +180,51 @@ test_rewake_after_ack_waits_for_a_later_cycle() {
 test_note_whose_wake_append_failed_is_swept() {
   local home id out
   home="$TMP_ROOT/lostwake"
-  mkdir -p "$home/state/.wake-queue" || fail "lostwake: could not block the append"
+  mkdir -p "$home/state/.wake-queue.seq" || fail "lostwake: could not block the append"
   if out=$(inbox "$home" note 'note whose first append fails' 2>/dev/null); then
     fail "lostwake: initial append should fail"
   fi
   id=$(printf '%s\n' "$out" | sed -n 's/^queued //p')
   [ -n "$id" ] && [ -f "$home/state/inbox/$id.note" ] || fail "lostwake: note did not survive append failure"
-  rmdir "$home/state/.wake-queue" || fail "lostwake: could not restore the queue"
+  rmdir "$home/state/.wake-queue.seq" || fail "lostwake: could not restore the queue sequence"
   start_watcher "$home"
   expect_rewake "$home"
   assert_eq "$(inbox_rows "$home" "$id")" 1 "lostwake: exactly one row"
   pass "a note whose original wake was never queued is swept"
+}
+
+test_unreadable_queue_defers_inbox_wakes() {
+  local home original id out fakebin real_awk
+  new_home unreadable; home=$CASE_HOME; original=$NOTE_ID
+  fakebin="$home/fakebin"
+  real_awk=$(command -v awk)
+  mkdir "$fakebin" || fail "unreadable: could not prepare fixture"
+  cat > "$fakebin/awk" <<'SH'
+#!/usr/bin/env bash
+if [ "${!#}" = "$FM_STATE_OVERRIDE/.wake-queue" ]; then
+  exit 2
+fi
+exec "$INBOX_TEST_AWK" "$@"
+SH
+  chmod +x "$fakebin/awk" || fail "unreadable: could not prepare queue reader"
+
+  if out=$(PATH="$fakebin:$PATH" INBOX_TEST_AWK="$real_awk" inbox "$home" note 'captured while reads fail' 2> "$home/note.err"); then
+    fail "unreadable: note must report an unreadable queue"
+  fi
+  id=$(printf '%s\n' "$out" | sed -n 's/^queued //p')
+  [ -n "$id" ] && [ -f "$home/state/inbox/$id.note" ] || fail "unreadable: note did not survive read failure"
+  assert_contains "$(cat "$home/note.err")" 'could not read the wake queue' "unreadable: note reports the read failure"
+
+  PATH="$fakebin:$PATH" INBOX_TEST_AWK="$real_awk" expect_quiet_poll "$home"
+  assert_contains "$(cat "$home/state/.watch-triage.log")" 'could not read the wake queue' "unreadable: the watcher reports the read failure"
+  assert_eq "$(inbox_rows "$home" "$original")" 1 "unreadable: the watcher must not duplicate the existing row"
+  assert_eq "$(inbox_rows "$home" "$id")" 0 "unreadable: neither producer may append under uncertainty"
+
+  start_watcher "$home"
+  expect_rewake "$home"
+  assert_eq "$(inbox_rows "$home" "$original")" 1 "unreadable: the original row is still queued"
+  assert_eq "$(inbox_rows "$home" "$id")" 1 "unreadable: normal reads let the watcher restore the missing wake"
+  pass "capture and the watcher defer wakes when the queue cannot be read"
 }
 
 test_handled_notes_are_ignored() {
@@ -340,6 +374,7 @@ test_stranded_note_gets_exactly_one_rewake
 test_original_wake_still_queued_is_not_duplicated
 test_rewake_after_ack_waits_for_a_later_cycle
 test_note_whose_wake_append_failed_is_swept
+test_unreadable_queue_defers_inbox_wakes
 test_handled_notes_are_ignored
 test_note_transitions_serialize_with_the_queue || exit 1
 test_watcher_retries_busy_locks || exit 1

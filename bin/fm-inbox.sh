@@ -167,7 +167,7 @@ queue_note() (
   [ -n "${body//[[:space:]]/}" ] || die "refusing to queue an empty note"
   mkdir -p "$INBOX"
 
-  local tmp id summary staging_name woke=1
+  local tmp id summary staging_name queued woke=1
   tmp=$(mktemp "$INBOX/.staging-XXXXXX")
   staging_name=$(basename "$tmp")
   id="$(date +%s)-${staging_name#.staging-}"
@@ -185,7 +185,10 @@ queue_note() (
   printf 'queued %s\n' "$id"
   printf '  %s\n' "$summary"
   if lock_inbox; then
-    if fm_inbox_needs_wake_locked "$INBOX" "$id" "$(fm_wake_queued_keys_locked check)"; then
+    if ! queued=$(fm_wake_read_queued_keys_locked check 2>/dev/null); then
+      printf 'fm-inbox: could not read the wake queue\n' >&2
+      woke=0
+    elif fm_inbox_needs_wake_locked "$INBOX" "$id" "$queued"; then
       fm_inbox_append_wake_locked "$id" || woke=0
     fi
     fm_lock_release "$FM_WAKE_QUEUE_LOCK"
