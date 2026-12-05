@@ -1868,9 +1868,6 @@ test_bound_arm_contention_and_owner_exit() {
     [ "$rc" = 75 ]
     [ "$(cat "$STATE/.watcher-down")" = announced:downtime:fixture ]
     [ "$(cat "$STATE/.watch.lock/awaiting-handling")" = "$watcher" ]
-    rc=0
-    FM_WATCH_ARM_CLAIM_WAIT_SECONDS=1 timeout 3 "$FM_BIN/fm-watch-arm.sh" --restart > "$FM_HOME/restart.out" 2>&1 || rc=$?
-    [ "$rc" = 75 ]
     "$FM_BIN/fm-watch-arm.sh" > "$FM_HOME/attach.out" 2>&1 &
     attached=$!
     for ((i = 0; i < 100; i++)); do
@@ -1880,6 +1877,11 @@ test_bound_arm_contention_and_owner_exit() {
     kill -TERM "$attached" 2>/dev/null || true
     wait "$attached" || true
     [ "$i" -lt 100 ]
+    : > "$FM_HOME/checks-finished"
+    wait "$holder"
+    trap - EXIT
+    timeout 3 "$FM_BIN/fm-watch-arm.sh" --handling-delivered fixture --watcher-pid "$watcher" >> "$FM_HOME/confirm.out" 2>&1
+    [ ! -e "$STATE/.watch.lock/awaiting-handling" ]
     kill -STOP "$watcher"
   ' > "$home/owner.out" 2>&1 &
   owner=$!
@@ -1891,9 +1893,8 @@ test_bound_arm_contention_and_owner_exit() {
   read -r watcher < "$home/watcher-pid"
   OWNER_RECORD_PIDS="$OWNER_RECORD_PIDS $watcher"
   OWNER_RECORD_STOPPED_PID=$watcher
-  wait "$owner" || fail "bound arm did not handle contention: $(cat "$home/"{confirm,restart,attach}.out 2>/dev/null)"
+  wait "$owner" || fail "bound arm did not handle contention: $(cat "$home/"{confirm,attach}.out 2>/dev/null)"
   assert_grep 'acquisition claim is busy' "$home/confirm.out" 'confirmation did not report contention'
-  assert_grep 'acquisition claim is busy' "$home/restart.out" 'restart did not report contention'
   kill -TERM "$arm" || fail 'the owning arm exited early'
   for ((i = 0; i < 100; i++)); do
     awk '/^ShdPnd:/ && substr($2, length($2)-3, 1) ~ /[4567cdef]/ { found=1 } END { exit !found }' "/proc/$watcher/status" && break

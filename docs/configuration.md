@@ -151,6 +151,8 @@ If the predecessor or an initializing watcher exceeds its shutdown window, the a
 The acquisition claim stays held until the watcher has exited or its process identity has changed.
 If an unrelated process reuses the PID in a pre-enablement watcher record that lacks a start token, restart can keep the acquisition claim held and report that PID as an unproven watcher shutdown.
 After a rejected watcher handoff, the ordinary replacement watcher starts only after pending prompt delivery settles, so a stalled prompt can leave supervision down until the next session event.
+A shortened adapter readiness timeout can retire a watcher arm while it waits for a long startup sweep to release the acquisition claim, leaving the session unwatched until its next arm attempt.
+If removing the acquisition claim fails, a watcher arm can report ready while it still holds the claim, leaving a later sweep or launch waiting until the arm exits.
 Git commands in a claimed network sweep run their automatic maintenance in the foreground.
 A continuing network sweep reaps its process session after a clone-refresh timeout, an inner network timeout, or the outer sweep deadline before it releases its claim.
 If process scans fail or still find live sweep processes when the cleanup window expires, the sweep stops retrying and keeps the acquisition claim held. Check `bin/fm-startup-network.sh report` for this state and its host restart instructions. This state does not produce a wake.

@@ -523,11 +523,7 @@ if [ "$mode" = arm ] && healthy_watcher; then
   exit $?
 fi
 
-claim_wait=${FM_WATCH_ARM_CLAIM_WAIT_SECONDS:-190}
-case "$claim_wait" in *[!0-9]*|????*) claim_wait=190 ;; esac
-claim_wait=$((10#$claim_wait))
-[ "$claim_wait" -le 190 ] || claim_wait=190
-arm_claim "$claim_wait" || exit $?
+arm_claim 190 || exit $?
 if [ "$mode" = restart ] || [ "$arm_owner_mode" -eq 1 ]; then
   # Home-scoped stop: only the watcher pid recorded in THIS home's lock.
   lock_pid=$(cat "$WATCH_LOCK/pid" 2>/dev/null || true)
