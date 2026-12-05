@@ -1253,7 +1253,7 @@ status_ends_pause() {  # <window-key> <task> <last-status-line> [scoped]
     if [[ $cached == "$cache_key"$'\t'* ]]; then return "${cached##*$'\t'}"; fi
     break
   done
-  replay_pause_resume "$statusf" "$scope" || verdict=$?
+  replay_pause_resume "$statusf" "$scope" "$FM_STATUS_NATIVE_IDENT" || verdict=$?
   [ "$verdict" -le 1 ] || return "$verdict"
   if _fm_status_snapshot_facts "$statusf" &&
     [ "$snapshot" = "$FM_STATUS_NATIVE_IDENT:$FM_STATUS_NATIVE_SIZE:$FM_STATUS_NATIVE_MTIME" ]; then
@@ -1265,8 +1265,9 @@ status_ends_pause() {  # <window-key> <task> <last-status-line> [scoped]
 
 # A reminder scope ends with the status signature of the wait it reminded
 # about, whose first field is the log size at that moment.
-replay_pause_resume() {  # <status-file> <reminder-scope>
-  local statusf=$1 scope=$2 hex pair='' size='' line wait='' wait_key event_key verdict=''
+replay_pause_resume() {  # <status-file> <reminder-scope> <status-file-identity>
+  local statusf=$1 scope=$2 ident=$3 hex pair='' size='' encoded_ident='' saved_ident
+  local line wait='' wait_key event_key verdict=''
   local paused=${FM_CLASSIFY_PAUSED_VERB:-$FM_CLASSIFY_PAUSED_VERB_DEFAULT}
   local held=${FM_CLASSIFY_CAPTAIN_HELD_VERB:-$FM_CLASSIFY_CAPTAIN_HELD_VERB_DEFAULT}
   local resolve=${FM_CLASSIFY_RESOLVE_VERB:-$FM_CLASSIFY_RESOLVE_VERB_DEFAULT}
@@ -1282,6 +1283,16 @@ replay_pause_resume() {  # <status-file> <reminder-scope>
     esac
   done
   [ "$pair" = 00 ] && [ -n "$size" ] || return 1
+  while [ "${#hex}" -ge 2 ]; do
+    pair=${hex:0:2}
+    hex=${hex:2}
+    [ "$pair" != 00 ] || break
+    encoded_ident="$encoded_ident\\x$pair"
+  done
+  [ "$pair" = 00 ] && [ -n "$encoded_ident" ] || return 1
+  printf -v saved_ident '%b' "$encoded_ident"
+  [ "$saved_ident" != identity-error ] && [ -n "$ident" ] || return 1
+  [ "$saved_ident" = "$ident" ] || return 0
   verdict=$(
     set -o pipefail
     tail -c "+$((10#$size + 1))" "$statusf" 2>/dev/null | {

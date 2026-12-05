@@ -4290,10 +4290,15 @@ SH
     poll-between)
       printf 'working [key=other]: progress in a separate phase\n' >> "$statusf"
       ;;
+    new-log)
+      printf '%s\n' 'working: restarted' 'paused: new wait' > "$statusf.new"
+      mv "$statusf.new" "$statusf"
+      ;;
   esac
-  if [ "$mode" != poll-between ]; then
-    printf 'paused: waiting for a different release\n' >> "$statusf"
-  fi
+  case "$mode" in
+    poll-between|new-log) ;;
+    *) printf 'paused: waiting for a different release\n' >> "$statusf" ;;
+  esac
   printf '%s' "$(seen_sig "$statusf")" > "$state/.seen-mate_status"
   watch_bg "$state" "$fakebin" "$out"
   pid=$!
@@ -4349,7 +4354,7 @@ SH
   fi
   reap "$pid"
   pid=''
-  pass "$backend: a fresh wait after a resume the watcher could not see keeps its full cadence"
+  pass "$backend: a fresh wait after $mode keeps its full cadence"
 )
 
 # A pre-home-scoping task whose bare label equals a live task's home-scoped tab
@@ -6598,6 +6603,7 @@ test_secondmate_nonpaused_stale_remains_suppressed
 test_secondmate_unpause_clears_pause_tracking
 test_zellij_secondmate_resume_restarts_pause_cadence || exit 1
 test_unobserved_resume_restarts_pause_cadence zellij resolved || exit 1
+test_unobserved_resume_restarts_pause_cadence zellij new-log || exit 1
 test_unobserved_resume_restarts_pause_cadence zellij baseline-read-error || exit 1
 test_unobserved_resume_restarts_pause_cadence zellij suffix-read-error || exit 1
 test_unobserved_resume_restarts_pause_cadence herdr working || exit 1
