@@ -126,7 +126,8 @@ state/               runtime records and signals; gitignored
   .cursor-park-owner .cursor-park-owner.lock .turnend-cursor-blocks   Cursor stop-hook owner record, publication and commit lock, and bounded repair-nag budget; never touch
   .hash-* .count-* .stale-* .stale-since-* .churn-since-* .paused-* .wedge-escalations-* .writing-* .seen-* .hb-surfaced-* .last-* .heartbeat-streak   watcher internals; never touch
   .watch-triage.log  watcher's absorbed-wake debug log (size-capped); never relied on, safe to delete
-  turn-gap.log      Claude watcher-gap stop log (see docs/watcher-continuity.md)
+  turn-gap.log      Claude watcher-gap and unfiled-work stop log (see docs/watcher-continuity.md)
+  .unfiled-work-seen  private observation, logging, and packet-delivery record owned by bin/fm-unfiled-work-check.sh (see docs/watcher-continuity.md)
   .last-watcher-beat watcher liveness beacon (see docs/watcher-continuity.md)
   .subsuper-* .supervise-daemon.*   sub-supervisor internals; never touch
 .no-mistakes/        local validation state and evidence; gitignored
@@ -459,10 +460,13 @@ The optional local, gitignored `config/packet-router-inbox` file is this home's 
 Firstmate writes one URGENT-ALERT packet there when `bin/fm-captain-hold.sh hold --urgent-alert` records a live halt-progress captain call, so Spur can ping the captain.
 Secondmate homes configure their own machine-local path.
 For URGENT-ALERT packets, an absent, empty, or unreadable file or a non-absolute path is a silent no-op.
-`bin/fm-urgent-alert.sh` is the single owner of the read, packet shape, and best-effort write; a configured inbox that is missing or cannot take the packet prints one `actionable:` stderr line, and packet write failure never fails the hold.
+`bin/fm-urgent-alert.sh` is the single owner of the URGENT-ALERT packet shape and best-effort write; a configured inbox that is missing or cannot take the packet prints one `actionable:` stderr line, and packet write failure never fails the hold.
 The first non-comment, non-blank line is the directory path.
 The same inbox path is the Eleusis publish plane for `bin/fm-system-state-card.sh`: when configured, that generator drops a named-C: packet asking Eleusis to write Packet Router `Evidence/SYSTEM_STATE.md`.
-`bin/fm-urgent-alert.sh` remains the owner of URGENT-ALERT packets; the system-state script header owns its own packet shape and no-op when the inbox is absent.
+The system-state script header owns its packet shape and no-op when the inbox is absent.
+The [Claude unfiled-work alert](watcher-continuity.md#unfiled-work-alert) also uses this inbox.
+For the Continuum inbox, use the Firstmate host's path to `C:\Continuum\_PacketRouter\inbox\new`.
+[`bin/fm-packet-router-lib.sh`](../bin/fm-packet-router-lib.sh) supplies the setting to the urgent alert and unfiled-work check.
 Charted Next helper requests use the same Packet Router transport through [Bearings assignment routing](#bearings-assignment-routing).
 
 ## Bearings assignment routing

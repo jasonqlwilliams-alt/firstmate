@@ -76,8 +76,8 @@ Every other direct `FM_GUARD_GRACE` reader (`bin/fm-guard.sh`, the strict-watche
 
 ## Harness integrations
 
-- Claude registers three `Stop` hooks in `.claude/settings.json` through `CLAUDE_PROJECT_DIR`.
-  `bin/fm-turnend-guard.sh --claude` checks continuity, `bin/fm-claude-stop-autoarm.sh` runs with `asyncRewake: true` and `timeout: 28800`, and `bin/fm-turn-gap-check.sh --stop` runs the [watcher-gap check](watcher-continuity.md#claude-watcher-gap-alert).
+- Claude registers four `Stop` hooks in `.claude/settings.json` through `CLAUDE_PROJECT_DIR`.
+  `bin/fm-turnend-guard.sh --claude` checks continuity, `bin/fm-claude-stop-autoarm.sh` runs with `asyncRewake: true` and `timeout: 28800`, `bin/fm-turn-gap-check.sh --stop` runs the [watcher-gap check](watcher-continuity.md#claude-watcher-gap-alert), and `bin/fm-unfiled-work-check.sh` runs the [unfiled-work check](watcher-continuity.md#unfiled-work-alert).
   The arm has a six-hour lease and requests one short maintenance turn while supervision demand remains, before the native deadline kills the hook tree.
   Idle and AFK homes do not renew; [watcher continuity](watcher-continuity.md) owns the lease and acknowledgement contract.
 - Codex registers a `Stop` hook in `.codex/hooks.json`, anchors the executable to the hook process working directory, verifies a Firstmate-shaped hook-bearing root, and passes the original payload to the shared guard.
@@ -85,9 +85,9 @@ Every other direct `FM_GUARD_GRACE` reader (`bin/fm-guard.sh`, the strict-watche
 - Pi listens for `agent_settled` in `.pi/extensions/fm-primary-turnend-guard.ts`, runs once per logical agent run, and calls `pi.sendUserMessage(..., { deliverAs: "followUp" })` once when the guard returns 2.
 - omp answers its blocking `session_stop` hook in `.omp/extensions/fm-primary-turnend-guard.ts`, passing the payload's own `stop_hook_active` to the shared guard and returning `{ continue: true, additionalContext }` when the guard returns 2, so the continuation is compelled rather than requested; the continuation's stop carries `stop_hook_active: true`, which bounds it to one per turn, and omp's own cap of eight consecutive continuations is the second backstop. `session_stop` never fires for an interrupted turn or a task session, so those boundaries are deliberately unguarded.
 - Cursor registers a `stop` hook in `.cursor/hooks.json` and delegates the whole turn boundary to `bin/fm-turnend-guard-cursor.sh`, the park described below.
-  Cursor also loads `<project>/.claude/settings.json`, so the Claude hooks listed below use `bin/fm-hook-host-lib.sh` to stand down on a Cursor-delivered payload.
+  Cursor also loads `<project>/.claude/settings.json`, so the guarded Claude hooks use `bin/fm-hook-host-lib.sh` to stand down on a Cursor-delivered payload.
   That predicate reads the delivered payload's own `cursor_version`, never the environment: Cursor exports `CURSOR_INVOKED_AS`, `CURSOR_PROJECT_DIR`, and `CURSOR_VERSION` into every child process, so an environment guard would also disable the hooks of a Claude session started by hand from a Cursor pane, which is the hazard the `GROK_SESSION_ID` exclusion below records.
-  The guarded set includes `SessionStart`, both `PreToolUse` Bash entries, all three `Stop` entries, and the watcher-gap hook's `UserPromptSubmit` and `PreToolUse` entries.
+  The guarded set includes `SessionStart`, both `PreToolUse` Bash entries, every `Stop` entry listed above, and the watcher-gap hook's `UserPromptSubmit` and `PreToolUse` entries.
   Cursor 2026.08.11-e8db854 does not fire the Claude-shaped `Stop` entry at all, but it is guarded anyway because Cursor has no `asyncRewake`: if a later build did fire it, `bin/fm-claude-stop-autoarm.sh` would run synchronously inside Cursor's stop step and hold that turn open for its declared multi-hour timeout, exactly the wedge grok 1.0.0 produced.
 - Grok registers a `Stop` hook in `.grok/hooks/fm-primary-turnend-guard.json` and delegates capability selection to `bin/fm-turnend-guard-grok.sh`.
   The tracked Claude hooks for session startup, Bash checks, Stop, and the watcher gap are inert when `GROK_AGENT` or `GROK_HOOK_EVENT` is present, so Grok's Claude-compatible settings loading cannot create a second continuation path.

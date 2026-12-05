@@ -90,6 +90,59 @@ A failed or suppressed auto-arm can start an untracked recovery turn without a p
 
 The [watcher-gap regression](../tests/fm-turn-gap-check.test.sh) covers both alert checkpoints and checks that the pending inbox note and wake queue survive them.
 
+## Unfiled-work alert
+
+[`fm-unfiled-work-check.sh`](../bin/fm-unfiled-work-check.sh) runs at the Claude primary's `Stop` hook under the same primary-home and session-owner gates as the watcher-gap alert.
+The check considers top-level directories, including empty directories, and Markdown files in `data/` whose paths are valid UTF-8.
+An entry counts as filed when a task row in the active backlog or either archive has its exact ID or references its path in the title or body.
+The check skips fenced and indented code blocks when reading task rows and their bodies. Fence markers can be indented by up to three columns within their enclosing list item, block quote, or document.
+Without a matching closing marker, the check skips the rest of the enclosing container.
+Extra padding after a task's list marker can make the check treat a two-space-indented fence in that task's body as document-level. If the fence has no matching closer, later rows and references in that backlog or archive can be skipped through the end of the document.
+The reader approximates CommonMark's container rules. When a paragraph continues without its quote marker or list indentation, a following Setext-style underline can make the check skip an indented filing link and raise a false overdue alert.
+A Markdown link split across two task rows can also hide a filing reference and raise a false overdue alert.
+Path references and archive settings use the on-disk spelling when the volume resolves a UTF-8 case alias.
+An absolute reference or archive setting can also use the configured `FM_HOME` path when it resolves to the same home.
+Outside Markdown link destinations, bare, quoted, angle-bracketed, and code-span paths must use the on-disk home prefix's Unicode normalization form to count as filing evidence.
+A different normalization form can raise an unfiled-work alert even on a volume that resolves both spellings.
+The check treats quoted prose as a literal span and skips Markdown links inside it.
+The directory name or standalone Markdown filename stem supplies the ID.
+A reference beneath a directory also files that directory.
+The check strips trailing slashes from path references and archive settings before resolving them, including when they name regular files.
+The exclusions are hidden entries, symlinks, registered secondmates and secondmate charters, the backlog and its archives, `note-archive.md`, `charter.md`, `captain.md`, `captain-shared.md`, `learnings.md`, `memory-archive.md`, `projects.md`, `secondmates.md`, `system-state.md`, dated `status-report-YYYY-MM-DD.md` files, and the `extensions/`, `handoff/`, `remote-secondmates/`, and `session-handoffs/` directories.
+A top-level directory in `data/` can trigger an unfiled-work alert even if it holds only a nested configured archive.
+
+The check supports Markdown backlogs and reads the full active backlog and both optional archives, the default Done archive and the archive selected by the project's `.tasks.toml` or the user-level `~/.tasks-axi/config.toml` fallback.
+The check reads single-line TOML archive settings, decoding escapes in double-quoted paths and preserving single-quoted paths literally.
+An unsupported backend, a missing active backlog, or an unresolved or unreadable Markdown source skips the scan and attempts to log one diagnostic for that Stop.
+
+The 30-minute grace period starts when the first eligible Stop confirms and records that an entry is unfiled.
+The alert comes at a later Stop, so the wait from absorption can exceed 30 minutes.
+Once the grace period has elapsed, a Stop that still finds the entry unfiled appends one `unfiled-work:` line to `turn-gap.log` in the effective home-local state directory.
+The `FM_TURN_GAP_LOG` override applies only to watcher-gap notices.
+The check stays silent if the local append fails and can retry the alert at a later eligible Stop.
+An existing log must be a regular file with a single hard link and no group or other Unix mode permissions, and the check refuses symlinks.
+Filing or removing the entry retires its record, and edits to the entry leave the original first-seen time and logged status intact.
+When a [Packet Router inbox](configuration.md#packet-router-inbox-configpacket-router-inbox) is configured at the local alert, the check queues an advisory ASCII note for Eleusis with the home label, the whole-minute age at that alert, and the generic label `unfiled data note`.
+The check finishes the batch of local log appends and saves pending delivery records for the logged alerts before probing the inbox.
+The home label uses the configured `FM_HOME` basename, including the link name for a symlinked home.
+Entry names stay in the home's private records.
+The check uses `cp -n` to publish a file staged in the home's private state directory.
+A random event ID stays in the pending record and supplies the stable dedupe key and base filename.
+A collision with different bytes advances the filename to the next numbered suffix.
+A new copy uses the publication attempt's creation time.
+A disk-full copy can leave a partial packet in the inbox for Packet Router to reject.
+The check never deletes or overwrites entries in the inbox.
+The check confirms publication by verifying the packet's bytes in the inbox.
+If the router picks up the file before verification, the alert stays pending and a later attempt under the next numbered name can produce a duplicate.
+A later Stop can also copy the packet again if the hook exits before saving confirmation and Packet Router has already taken the packet.
+If a session reopens the home with a different `FM_HOME` basename after the copy and before the check saves completion, the changed home label can cause a retry under the next numbered attempt name.
+A stalled Packet Router mount can hold the Stop hook's session-publication lock and delay session start until the inbox operation returns.
+While the entry remains unfiled and an inbox is configured, later eligible Stops retry pending publication without repeating the local alert, including after an interrupted inbox lookup.
+The check reports packet publication errors as `unfiled-work packet not written:` when the local log is writable.
+Alerts recorded without a configured inbox stay log-only after an inbox is configured.
+
+The [unfiled-work regression](../tests/fm-unfiled-work-check.test.sh) covers timing, filing evidence, log handling, the Eleusis packet write, local batch recovery after an inbox lookup fails, and session ownership.
+
 ## Recorded endpoint loss
 
 On Herdr and Zellij, the watcher checks recorded endpoints per task, even when multiple task records share one pane target.
