@@ -474,8 +474,8 @@ fm_backend_send_literal tmux "$linked_binding" 'linked-session-probe' || fail "c
 [ "$(tmux show-options -qv -t "$fmla_id" @linked-send)" = recorded ] \
   && [ -z "$(tmux show-options -qv -t "$shadow_id" @linked-send)" ] \
   || fail "guarded send did not run only the recorded session hook"
-tmux set-hook -u -t "$fmla_id" after-send-keys && tmux set-hook -u -t "$shadow_id" after-send-keys \
-  || fail "could not clear the test hooks"
+tmux set-hook -u -t "$fmla_id" after-send-keys || fail "could not clear the recorded session hook"
+tmux set-hook -u -t "$shadow_id" after-send-keys || fail "could not clear the alternate session hook"
 tmux send-keys -t "$input_pane" Enter || fail "could not submit the linked pane probe"
 wait_for_marker "$input_pane" 'received: linked-session-probe'
 pass "guarded reads and writes use the recorded session of a linked window"

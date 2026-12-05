@@ -706,8 +706,8 @@ test_snapshot_identity_stays_with_captured_window() (
       prev=$arg
     done
     case "$window" in
-      '$1:@1.%1') [ ! -e "$switched" ] || return 1 ;;
-      '$1:@2.%2') [ -e "$switched" ] || return 1 ;;
+      "\$1:@1.%1") [ ! -e "$switched" ] || return 1 ;;
+      "\$1:@2.%2") [ -e "$switched" ] || return 1 ;;
       *) return 1 ;;
     esac
     case "$1" in
@@ -719,7 +719,7 @@ test_snapshot_identity_stays_with_captured_window() (
             if [ "$fixture_agent" = cursor-agent ]; then printf '/dev/composer-fixture\n'; fi ;;
         esac ;;
       capture-pane)
-        if [ "$window" = '$1:@1.%1' ]; then
+        if [ "$window" = "\$1:@1.%1" ]; then
           printf '%s\n' "$captured"
           if [ "$replace_after_capture" = 1 ] && [[ " $* " = *" -e "* ]]; then : > "$switched"; fi
         else

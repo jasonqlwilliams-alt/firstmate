@@ -705,7 +705,7 @@ fm_fake_tmux_dispatch() {
   case "${1:-}" in
     list-sessions)
       if [ "${2:-} ${3:-}" = "-F #{?#{==:#{session_name},$session},#{pid}:#{start_time}:#{session_id},}" ]; then
-        printf '%s\n' '100:1234567890:$1'
+        printf '%s\n' "100:1234567890:\$1"
       fi
       exit 0
       ;;
@@ -733,7 +733,7 @@ fm_fake_tmux_new_window() {  # <inventory-file> <id> <new-window args...>
     case "$1" in
       -t)
         session=${2%:}; session=${session#=}
-        if [ "$session" = '$1' ]; then session=${FM_FAKE_TMUX_SESSION_NAME:-firstmate}; fi
+        if [ "$session" = "\$1" ]; then session=${FM_FAKE_TMUX_SESSION_NAME:-firstmate}; fi
         shift
         ;;
       -F) format=$2; shift ;;
