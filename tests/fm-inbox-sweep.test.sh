@@ -218,7 +218,13 @@ test_rewake_after_ack_waits_for_a_later_cycle() {
   expect_rewake "$home"
   assert_eq "$(inbox_rows "$home" "$id")" 1 "cadence: exactly one row on the later cycle"
 
-  pass "an acknowledged re-wake repeats only on a later cycle while the note is pending"
+  ack_queue "$home"
+  touch -t 209901010000 "$home/state/inbox/.rewake/$id" || fail "cadence: could not future-date the re-wake"
+  start_watcher "$home"
+  expect_rewake "$home"
+  assert_eq "$(inbox_rows "$home" "$id")" 1 "cadence: a future-dated record must allow one re-wake immediately"
+
+  pass "recent re-wakes delay recovery while expired and future records allow it"
 }
 
 test_cadence_bookkeeping_does_not_block_inbox() {
@@ -289,6 +295,7 @@ SH
   id=$(printf '%s\n' "$out" | sed -n 's/^queued //p')
   [ -n "$id" ] && [ -f "$home/state/inbox/$id.note" ] || fail "unreadable: note did not survive read failure"
   assert_contains "$(cat "$home/note.err")" 'could not read the wake queue' "unreadable: note reports the read failure"
+  assert_contains "$(cat "$home/note.err")" 'Wake delivery could not be confirmed' "unreadable: capture reports uncertainty about delivery"
 
   PATH="$fakebin:$PATH" INBOX_TEST_AWK="$real_awk" expect_quiet_poll "$home"
   assert_contains "$(cat "$home/state/.watch-triage.log")" 'could not read the wake queue' "unreadable: the watcher reports the read failure"
@@ -356,14 +363,14 @@ SH
   wait "$recovery_pid" || recovery_rc=$?
   assert_eq "$note_rc" 1 "deadline: capture fails before the test deadline"
   assert_eq "$ack_rc" 1 "deadline: acknowledgment fails before the test deadline"
-  assert_contains "$(cat "$home/note.err")" 'but firstmate was NOT woken' "deadline: capture reports the missing wake"
+  assert_contains "$(cat "$home/note.err")" 'Wake delivery could not be confirmed' "deadline: capture reports uncertainty about delivery"
   assert_contains "$(cat "$home/ack.err")" 'Pending notes remain' "deadline: acknowledgment reports that the note remains pending"
   new_id=$(sed -n 's/^queued //p' "$home/note.out")
   [ -n "$new_id" ] && [ -f "$home/state/inbox/$new_id.note" ] || fail "deadline: capture was not saved"
   [ -f "$home/state/inbox/$id.note" ] || fail "deadline: acknowledgment moved the note"
   assert_eq "$(inbox_rows "$home" "$new_id")" 0 "deadline: capture could not append without the lock"
   assert_eq "$recovery_rc" 1 "deadline: nested recovery lock failure returns before the test deadline"
-  assert_contains "$(cat "$home/recovery.err")" 'but firstmate was NOT woken' "deadline: nested lock failure reports the missing wake"
+  assert_contains "$(cat "$home/recovery.err")" 'Wake delivery could not be confirmed' "deadline: nested lock failure reports uncertainty about delivery"
   recovery_id=$(sed -n 's/^queued //p' "$home/recovery.out")
   [ -n "$recovery_id" ] && [ -f "$recovery_home/state/inbox/$recovery_id.note" ] \
     || fail "deadline: nested lock failure lost the saved note"

@@ -194,9 +194,9 @@ queue_note() (
       outcome=handled
     elif ! queued=$(fm_wake_read_queued_keys_locked check 2>/dev/null); then
       printf 'fm-inbox: could not read the wake queue\n' >&2
-      outcome=unwoken
+      outcome=unconfirmed
     elif fm_inbox_needs_wake_locked "$INBOX" "$id" "$queued"; then
-      fm_inbox_append_wake_locked "$id" bounded || outcome=unwoken
+      fm_inbox_append_wake_locked "$id" bounded || outcome=unconfirmed
     fi
     fm_lock_release "$FM_WAKE_QUEUE_LOCK"
     trap - EXIT
@@ -204,12 +204,12 @@ queue_note() (
     outcome=handled
   else
     printf 'fm-inbox: could not acquire the wake queue lock\n' >&2
-    outcome=unwoken
+    outcome=unconfirmed
   fi
   case "$outcome" in
     handled) printf '  firstmate already handled this note.\n' ;;
     queued) printf '  firstmate will pick this up at its next check.\n' ;;
-    unwoken) die "note $id is saved at $INBOX/$id.note but firstmate was NOT woken" ;;
+    unconfirmed) die "note $id is saved at $INBOX/$id.note. Wake delivery could not be confirmed" ;;
   esac
 )
 

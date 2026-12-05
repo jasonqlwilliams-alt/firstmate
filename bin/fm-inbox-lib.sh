@@ -3,14 +3,16 @@
 fm_inbox_wake_key() { printf -v "$1" 'inbox:%s' "$2"; }
 
 fm_inbox_needs_wake_locked() {
-  local inbox=$1 id=$2 queued=$3 key mark
+  local inbox=$1 id=$2 queued=$3 key mark age
   [ -f "$inbox/$id.note" ] || return 1
   fm_inbox_wake_key key "$id"
   case $'\n'"$queued"$'\n' in
     *$'\n'"$key"$'\n'*) return 1 ;;
   esac
   mark="$inbox/.rewake/$id"
-  [ ! -f "$mark" ] || [ "$(fm_path_age "$mark")" -ge 300 ]
+  [ -f "$mark" ] || return 0
+  age=$(fm_path_age "$mark")
+  [ "$age" -lt 0 ] || [ "$age" -ge 300 ]
 }
 
 fm_inbox_append_wake_locked() {
