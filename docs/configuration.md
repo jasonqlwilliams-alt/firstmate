@@ -145,9 +145,10 @@ Leave it absent in every primary and secondmate home until that home is delibera
 Unbound recovery holds the acquisition claim through its mutations, and a launch waits for that claim.
 An unbound watcher start holds the claim until startup recovery and the first beacon are complete, or until failed-start cleanup finishes.
 On restart the claim also covers the bounded wait for the predecessor's shutdown.
-If the watcher still cannot stop, the arm reports its PID and process state and releases the claim.
+If the predecessor or an initializing watcher still cannot stop within its shutdown window, the arm reports its PID and process state and releases the claim.
 Git commands in a claimed network sweep run their automatic maintenance in the foreground.
 A continuing network sweep reaps its process session after a clone-refresh timeout, an inner network timeout, or the outer sweep deadline before it releases its claim.
+A clone-refresh timeout leaves a diagnostic in the report and allows the stage to report completion if the other checks finish.
 Only descendants of the claim-holding worker can use that worker's identity.
 Terminal servers started during continuing-sweep recovery run in their own process sessions and survive sweep cleanup.
 A remote secondmate's in-flight fetch or fast-forward can finish after the local sweep deadline releases the claim.

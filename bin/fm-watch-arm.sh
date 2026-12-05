@@ -496,12 +496,13 @@ fi
 # wake exit propagates out so the harness re-notifies firstmate.
 unset child
 child_out=
+child_confirmed=0
 stop_child() {
   local pid=${child-${!:-}} start rc=0
   STOP_CHILD_RC=0
   trap '' HUP TERM INT
   if [ -n "$pid" ]; then
-    if fm_session_owner_mode_active "$STATE"; then
+    if [ "$child_confirmed" -eq 0 ] && fm_session_owner_mode_active "$STATE"; then
       start=$(fm_session_owner_token "$pid") || start=invalid
       fm_pid_has_ancestor "$pid" "$ARM_PID" || start=invalid
       stop_watcher_bounded "$pid" "$start" || rc=$?
@@ -611,6 +612,7 @@ while :; do
     fi
     cycle_mark_predecessor_successor "started:$child"
     fm_session_mutation_release
+    child_confirmed=1
     if [ -n "$handling_generation" ]; then
       echo "watcher: started pid=$child (beacon fresh) recovery-generation=$handling_generation"
     else

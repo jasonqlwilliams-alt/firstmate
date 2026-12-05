@@ -353,6 +353,7 @@ fleet_sync_relay_all_output() {
   done < "$tmp"
 }
 
+FLEET_SYNC_REAP_RC=76
 fleet_sync() (
   [ -x "$FM_ROOT/bin/fm-fleet-sync.sh" ] || return 0
   [ -d "$PROJECTS" ] || return 0
@@ -391,7 +392,7 @@ fleet_sync() (
       fleet_sync_relay_all_output "$tmp"
       echo "FLEET_SYNC: fleet: skipped: bootstrap refresh timed out (timeout=${timeout}s elapsed=${elapsed}s)"
       rm -f "$tmp"
-      [ -z "${FM_BOOTSTRAP_NETWORK_LOCK_GEN:-}" ] || return 124
+      [ -z "${FM_BOOTSTRAP_NETWORK_LOCK_GEN:-}" ] || return "$FLEET_SYNC_REAP_RC"
       return 0
     fi
     sleep 1
@@ -1765,5 +1766,5 @@ if [ "${FM_BOOTSTRAP_DETECT_ONLY:-0}" != 1 ]; then
   fi
 fi
 local_phase && secondmate_handoff_detect
-[ "$fleet_sync_rc" -ne 124 ] || exit 124
+[ "$fleet_sync_rc" -ne "$FLEET_SYNC_REAP_RC" ] || exit "$FLEET_SYNC_REAP_RC"
 exit 0

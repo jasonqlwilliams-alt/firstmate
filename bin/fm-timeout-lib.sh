@@ -163,19 +163,23 @@ fm_timeout_seconds() {  # <milliseconds>
 }
 
 fm_cancel_startup_child() {
+  startup_cancel=${startup_cancel:-$1}
+  [ -n "$startup_child" ] || return 0
   trap '' HUP INT TERM
   kill -TERM "$startup_child" 2>/dev/null || true
   wait "$startup_child" 2>/dev/null || true
-  exit "$1"
+  exit "$startup_cancel"
 }
 
 fm_run_startup_interruptible() {
-  local startup_child rc=0
-  "$@" &
-  startup_child=$!
+  local startup_child= startup_cancel= rc=0
   trap 'fm_cancel_startup_child 129' HUP
   trap 'fm_cancel_startup_child 130' INT
   trap 'fm_cancel_startup_child 143' TERM
+  [ -z "$startup_cancel" ] || exit "$startup_cancel"
+  "$@" &
+  startup_child=$!
+  [ -z "$startup_cancel" ] || fm_cancel_startup_child "$startup_cancel"
   wait "$startup_child" || rc=$?
   trap - HUP INT TERM
   return "$rc"
@@ -197,11 +201,7 @@ fm_run_startup_deadline() {  # [--deadline-only] <seconds> <command...>; called 
     const [scope, seconds, command, ...args] = process.argv.slice(1);
     const env = { ...process.env };
     if (scope === "startup") env.FM_TIMEOUT_STARTUP_SCOPE = "1";
-    const child = spawn(command, args, {
-      detached: true,
-      env,
-      stdio: "inherit",
-    });
+    const cloneRefreshTimedOut = 76;
     function killGroup(group) {
       try {
         process.kill(-group, "SIGKILL");
@@ -233,23 +233,30 @@ for row in rows.splitlines():
         .filter(([group, sid, state]) => Number(group) > 1 && Number(sid) === session && !/^[ZX]/.test(state))
         .map(([group]) => Number(group)));
     }
-    let interrupted;
+    let child, interrupted;
     function stop(status) {
       interrupted ??= status;
-      if (child.pid) killGroup(child.pid);
+      if (child?.pid) killGroup(child.pid);
     }
     process.on("SIGHUP", () => stop(129));
     process.on("SIGINT", () => stop(130));
     process.on("SIGTERM", () => stop(143));
+    child = spawn(command, args, {
+      detached: true,
+      env,
+      stdio: "inherit",
+    });
+    if (interrupted !== undefined) stop(interrupted);
     const deadline = setTimeout(() => stop(124), Number(seconds) * 1000);
     child.once("error", (error) => {
       clearTimeout(deadline);
       console.error(error.message);
-      process.exitCode = 127;
+      process.exitCode = interrupted ?? 127;
     });
     child.once("exit", (code, exitSignal) => {
       clearTimeout(deadline);
-      if (scope === "deadline" && interrupted === undefined && exitSignal === null && code !== 124) {
+      if (scope === "deadline" && interrupted === undefined && exitSignal === null
+          && code !== 124 && code !== cloneRefreshTimedOut) {
         process.exitCode = code;
         return;
       }
@@ -261,7 +268,8 @@ for row in rows.splitlines():
           setTimeout(reap, 20);
           return;
         }
-        process.exitCode = interrupted ?? code ?? (exitSignal === "SIGKILL" ? 137 : 143);
+        process.exitCode = interrupted ?? (code === cloneRefreshTimedOut ? 0 : code)
+          ?? (exitSignal === "SIGKILL" ? 137 : 143);
       }
       reap();
     });

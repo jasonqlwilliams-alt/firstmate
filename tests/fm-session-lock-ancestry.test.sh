@@ -402,6 +402,10 @@ start_live_harness() {  # sets LIVE_HARNESS_PID
 
 cleanup_owner_record() {
   local pid
+  if [ -n "${OWNER_RECORD_STOPPED_PID:-}" ]; then
+    kill -TERM "$OWNER_RECORD_STOPPED_PID" 2>/dev/null || true
+    kill -CONT "$OWNER_RECORD_STOPPED_PID" 2>/dev/null || true
+  fi
   for pid in ${OWNER_RECORD_PIDS:-}; do
     pkill -P "$pid" 2>/dev/null || true
     kill "$pid" 2>/dev/null || true
@@ -683,6 +687,16 @@ owner_fixture_wait() {
     sleep 0.05
   done
   fail "timed out waiting for launch fixture: $file"
+}
+
+owner_fixture_wait_for_exit() {
+  local pid=$1 state i
+  for i in $(seq 1 300); do
+    state=$(/bin/ps -p "$pid" -o stat= 2>/dev/null) || state=
+    case "$state" in ''|Z*|X*) return 0 ;; esac
+    sleep 0.05
+  done
+  fail "launch fixture pid $pid did not exit (state=$state)"
 }
 
 test_launch_binding_survives_exec_and_detachment() {
@@ -1180,7 +1194,7 @@ SH
 
 test_unbound_watch_arm_holds_claim_until_confirmed() {
   local mode=${1:-confirm} confirm_timeout=10 rc=0 expected_rc=1
-  local home fakebin real_ln real_mv real_touch arm launcher paused_watcher i
+  local home fakebin real_ln real_mv real_touch arm launcher paused_watcher i state
   home=$(launch_owner_home "watch-arm-$mode")
   [ "$mode" != timeout ] || confirm_timeout=1
   fakebin=$(fm_fakebin "$home")
@@ -1230,6 +1244,26 @@ SH
   printf 'manual\n' > "$home/config/backlog-backend"
   touch "$home/state/home-summary.json"
   printf 'predecessor beacon\n' > "$home/state/.last-watcher-beat"
+  if [ "$mode" = legacy ]; then
+    rm "$home/config/session-lock-owner"
+    rm "$home/state/.last-watcher-beat"
+    : > "$home/allow-singleton"
+    : > "$home/allow-beacon"
+    : > "$home/fail-periodic-beacon"
+    PATH="$fakebin:$PATH" FM_REAL_LN="$real_ln" FM_REAL_MV="$real_mv" FM_REAL_TOUCH="$real_touch" \
+      FM_HOME="$home" FM_POLL=1 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
+      "$ROOT/bin/fm-watch.sh" > "$home/watcher.out" 2>&1 &
+    paused_watcher=$!
+    OWNER_RECORD_PIDS="${OWNER_RECORD_PIDS:-} $paused_watcher"
+    owner_fixture_wait "$home/failed-periodic-touches"
+    rm "$home/fail-periodic-beacon"
+    owner_fixture_wait "$home/state/.last-watcher-beat"
+    kill -TERM "$paused_watcher" || fail "legacy watcher exited after the first failed beacon"
+    owner_fixture_wait_for_exit "$paused_watcher"
+    wait "$paused_watcher" || [ "$?" -eq 1 ] || fail "legacy watcher failed: $(cat "$home/watcher.out")"
+    pass "session lock: a legacy watcher can publish after its first beacon fails"
+    return
+  fi
   PATH="$fakebin:$PATH" FM_REAL_LN="$real_ln" FM_REAL_MV="$real_mv" FM_REAL_TOUCH="$real_touch" \
     FM_HOME="$home" FM_ARM_CONFIRM_TIMEOUT="$confirm_timeout" \
     FM_POLL=1 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
@@ -1249,6 +1283,7 @@ SH
   if [ "$mode" != confirm ]; then
     if [ "$mode" = stopped ]; then
       paused_watcher=$(cat "$home/initializing-watcher-pid")
+      OWNER_RECORD_STOPPED_PID=$paused_watcher
       kill -STOP "$paused_watcher" || fail "could not suspend the initializing watcher"
     fi
     if [ "$mode" != timeout ]; then
@@ -1260,9 +1295,16 @@ SH
       sleep 0.05
     done
     : > "$home/allow-singleton"
+    owner_fixture_wait "$home/launch-published"
+    owner_fixture_wait_for_exit "$arm"
     wait "$arm" || rc=$?
     [ "$rc" -eq "$expected_rc" ] || fail "unexpected $mode cancellation result: $(cat "$home/arm.out")"
+    owner_fixture_wait_for_exit "$launcher"
     wait "$launcher" || fail "launch acquired before the singleton writer finished after $mode"
+    if [ "$mode" = stopped ]; then
+      owner_fixture_wait_for_exit "$paused_watcher"
+      OWNER_RECORD_STOPPED_PID=
+    fi
     assert_absent "$home/watcher-beacon" "the cancelled watcher reached beacon publication"
     pass "session lock: $mode cancellation retains the claim through the singleton write"
     return
@@ -1284,6 +1326,7 @@ SH
   done
   : > "$home/allow-beacon"
   owner_fixture_wait "$home/launch-published"
+  owner_fixture_wait_for_exit "$launcher"
   wait "$launcher" || fail "launch failed after watcher confirmation: $(cat "$home/launch.out")"
   for i in $(seq 1 100); do
     if grep -q '^watcher: started pid=' "$home/arm.out"; then break; fi
@@ -1296,8 +1339,18 @@ SH
     sleep 0.05
   done
   [ -n "$(sed -n '2p' "$home/failed-periodic-touches")" ] || fail "a failed periodic beacon ended the watcher cycle"
+  paused_watcher=$(cat "$home/state/.watch.lock/pid")
+  OWNER_RECORD_STOPPED_PID=$paused_watcher
+  kill -STOP "$paused_watcher" || fail "could not suspend the confirmed watcher"
   kill -TERM "$arm" || fail "arm exited before the waiting launch acquired"
+  sleep 7
+  state=$(/bin/ps -p "$paused_watcher" -o stat= 2>/dev/null) || state=
+  case "$state" in T*) ;; *) fail "the arm resumed a confirmed watcher during cancellation" ;; esac
+  kill -0 "$arm" 2>/dev/null || fail "the arm exited before its confirmed watcher"
+  kill -CONT "$paused_watcher" || fail "could not resume the confirmed watcher"
+  owner_fixture_wait_for_exit "$arm"
   wait "$arm" || [ "$?" -eq 143 ] || fail "arm did not stop its watcher cleanly"
+  OWNER_RECORD_STOPPED_PID=
   pass "session lock: a launch waits for watcher startup and proceeds during the confirmed cycle"
 }
 
@@ -1333,6 +1386,7 @@ SH
   done
   assert_absent "$home/state/.lock.acquire" "predecessor held its startup claim into the poll cycle"
   if [ "$mode" = stopped ]; then
+    OWNER_RECORD_STOPPED_PID=$predecessor
     kill -STOP "$predecessor" || fail "could not suspend the predecessor"
     assertions=15
   fi
@@ -1355,9 +1409,13 @@ SH
   done
   : > "$home/finish-cleanup"
   owner_fixture_wait "$home/launch-published"
+  owner_fixture_wait_for_exit "$launcher"
   wait "$launcher" || fail "launch failed after the predecessor stopped"
+  owner_fixture_wait_for_exit "$predecessor"
   wait "$predecessor" || [ "$?" -eq 1 ] || fail "predecessor failed to stop: $(cat "$home/predecessor.out")"
+  OWNER_RECORD_STOPPED_PID=
   kill -TERM "$arm" 2>/dev/null || true
+  owner_fixture_wait_for_exit "$arm"
   wait "$arm" || [ "$?" -eq 143 ] || fail "restart failed after the predecessor stopped: $(cat "$home/arm.out")"
   pass "session lock: a launch waits for predecessor cleanup across a $mode watcher restart"
 }
@@ -1430,6 +1488,7 @@ if command -v node >/dev/null 2>&1 && [ "$(uname -s)" = Linux ]; then
   test_unbound_watch_arm_holds_claim_until_confirmed signal
   test_unbound_watch_arm_holds_claim_until_confirmed timeout
   test_unbound_watch_arm_holds_claim_until_confirmed stopped
+  test_unbound_watch_arm_holds_claim_until_confirmed legacy
   test_unbound_watch_restart_waits_for_predecessor
   test_unbound_watch_restart_waits_for_predecessor stopped
   test_network_worker_identity_requires_worker_ancestry

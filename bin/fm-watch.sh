@@ -1963,7 +1963,21 @@ if ! fm_procevent_launch_confirm_seconds >/dev/null; then
   exit 1
 fi
 
-trap watcher_interrupted HUP INT TERM
+watcher_record_identity() {
+  WATCHER_PID=${BASHPID:-$$}
+  printf '%s\n' "$FM_HOME" > "$WATCH_LOCK/fm-home" || true
+  printf '%s\n' "$WATCH_PATH" > "$WATCH_LOCK/watcher-path" || true
+  # shellcheck disable=SC2034 # Consumed by wake() in the separately linted transition owner.
+  FM_WATCH_DELIVERY_PID=$WATCHER_PID
+  FM_WATCH_DELIVERY_IDENTITY=$(fm_pid_identity "$WATCHER_PID" 2>/dev/null || true)
+  printf '%s\n' "$FM_WATCH_DELIVERY_IDENTITY" > "$WATCH_LOCK/pid-identity" 2>/dev/null || true
+}
+
+watcher_launch_bound=0
+if fm_session_owner_mode_active "$STATE"; then
+  watcher_launch_bound=1
+  trap watcher_interrupted HUP INT TERM
+fi
 fm_session_mutation_allowed fm-watch || exit 1
 if ! fm_lock_try_acquire "$WATCH_LOCK"; then
   BEAT="$STATE/.last-watcher-beat"
@@ -1984,14 +1998,10 @@ if ! fm_lock_try_acquire "$WATCH_LOCK"; then
   fi
   exit 0
 fi
-: > "$WATCH_LOCK/starting" || exit 1
-WATCHER_PID=${BASHPID:-$$}
-printf '%s\n' "$FM_HOME" > "$WATCH_LOCK/fm-home" || true
-printf '%s\n' "$WATCH_PATH" > "$WATCH_LOCK/watcher-path" || true
-# shellcheck disable=SC2034 # Consumed by wake() in the separately linted transition owner.
-FM_WATCH_DELIVERY_PID=$WATCHER_PID
-FM_WATCH_DELIVERY_IDENTITY=$(fm_pid_identity "$WATCHER_PID" 2>/dev/null || true)
-printf '%s\n' "$FM_WATCH_DELIVERY_IDENTITY" > "$WATCH_LOCK/pid-identity" 2>/dev/null || true
+if [ "$watcher_launch_bound" -eq 1 ]; then
+  : > "$WATCH_LOCK/starting" || exit 1
+  watcher_record_identity
+fi
 WATCHER_RECOVERY_PENDING=0
 if [ -n "${FM_LOCK_RECOVERED_PID:-}" ]; then
   WATCHER_RECOVERY_PENDING=1
@@ -2106,6 +2116,10 @@ watcher_cleanup() {
   return "$cleanup_status"
 }
 trap watcher_cleanup EXIT
+if [ "$watcher_launch_bound" -eq 0 ]; then
+  trap watcher_interrupted HUP INT TERM
+  watcher_record_identity
+fi
 
 [ -e "$STATE/.last-heartbeat" ] || touch "$STATE/.last-heartbeat"
 
@@ -2167,11 +2181,16 @@ watcher_publish_beat() {
   return 0
 }
 
-watcher_publish_beat startup || exit 1
-rm -f -- "$WATCH_LOCK/starting" || exit 1
-fm_session_mutation_release
-
 while :; do
+  if [ "$watcher_launch_bound" -eq 1 ]; then
+    watcher_publish_beat startup || exit 1
+    rm -f -- "$WATCH_LOCK/starting" || exit 1
+    fm_session_mutation_release
+    watcher_launch_bound=0
+  else
+    watcher_publish_beat || exit 0
+  fi
+
   if [ "$(age_of "$STATE/home-summary.json")" -ge "$HOME_SUMMARY_INTERVAL" ]; then
     home_summary_refresh_detached
   fi
@@ -2805,5 +2824,4 @@ EOF
   watcher_publish_beat || exit 0
   WATCHER_CHECKPOINT_SCANNED=1
   event_wait_or_sleep
-  watcher_publish_beat || exit 0
 done

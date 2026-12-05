@@ -1226,6 +1226,33 @@ SHSUMMARY
 }
 test_summary_publishes_before_a_sweep_exhausts_its_deadline
 
+test_deadline_runner_accepts_cancellation_during_spawn() {
+  local preload="$TMP_ROOT/cancel-during-spawn.cjs" pid_file="$TMP_ROOT/cancelled-runner-pid" rc=0 pid
+  cat > "$preload" <<'JS'
+const fs = require("node:fs");
+const childProcess = require("node:child_process");
+const spawn = childProcess.spawn;
+childProcess.spawn = (...args) => {
+  const child = spawn(...args);
+  fs.writeFileSync(process.env.FM_TEST_CANCELLED_RUNNER_PID, String(child.pid) + "\n");
+  process.emit("SIGTERM");
+  return child;
+};
+JS
+  NODE_OPTIONS="--require=$preload" FM_TEST_CANCELLED_RUNNER_PID="$pid_file" \
+    fm_test_run_fixture bash -uc '
+      . "$1/bin/fm-timeout-lib.sh"
+      fm_run_startup_interruptible fm_run_startup_deadline --deadline-only 3 sleep 10
+    ' _ "$ROOT" || rc=$?
+  [ "$rc" -eq 143 ] || fail "cancellation during spawn returned $rc instead of 143"
+  read -r pid < "$pid_file" || fail 'the deadline runner did not spawn the fixture'
+  if process_is_running "$pid"; then
+    kill "$pid" 2>/dev/null || true
+    fail 'the deadline runner returned before the cancelled child stopped'
+  fi
+  pass 'fm-startup-network: the deadline runner joins a child cancelled during spawn'
+}
+
 # A continuing sweep on a launch-bound home is bounded by the acquisition claim
 # holder itself. When the deadline fires, local refresh work must stop before the
 # claim can be reclaimed. Recovered terminal servers survive sweep cleanup.
@@ -1411,12 +1438,17 @@ SH
         || fail "successor acquired after ${elapsed}s, outside the $deadline network deadline window"
     fi
     run_stage "$home" "$root" wait 15 >/dev/null || fail "the $deadline timeout sweep never settled"
-    [ "$(sed -n 's/^state=//p' "$home/state/.startup-network.status")" = timeout ] \
-      || fail "the sweep did not reach its $deadline timeout"
     if [ "$deadline" = fleet ]; then
+      assert_equals done "$(sed -n 's/^state=//p' "$home/state/.startup-network.status")" \
+        'a clone-only timeout marked the whole stage incomplete'
+      assert_equals 0 "$(sed -n 's/^rc=//p' "$home/state/.startup-network.status")" \
+        'a clone-only timeout published an unsuccessful stage'
       [ "$elapsed" -lt "$budget" ] || fail "the clone-refresh timeout waited for the network deadline"
       assert_grep 'bootstrap refresh timed out (timeout=2s' "$home/state/.startup-network.report" \
         'the real bootstrap clone-refresh timeout did not fire'
+    else
+      assert_equals timeout "$(sed -n 's/^state=//p' "$home/state/.startup-network.status")" \
+        "the sweep did not reach its $deadline timeout"
     fi
   done
 
@@ -1439,5 +1471,6 @@ SH
   pass 'fm-startup-network: deadlines stop local refresh before releasing the claim and preserve the terminal server'
 }
 if command -v node >/dev/null 2>&1; then
+  test_deadline_runner_accepts_cancellation_during_spawn
   test_continuing_sweep_cannot_outlive_its_claim
 fi
