@@ -210,11 +210,12 @@ For requests already tracked under the previous schema, a reply without either s
 That legacy check includes ordinary bracketed prose such as Markdown link labels.
 In that same compatibility path, an unterminated assignment-like bracket hides every later correlation token from the ambiguity check.
 A correlation inside an assignment-like bracket in a Markdown code span can also be treated as metadata by that check.
+A correlation inside a nested assignment-like bracket in a Markdown link label can also be treated as metadata.
 Parent bookkeeping is excluded from reply matching, and an exact operator close can still settle the request named by its decision key.
 Structured key positions use the status grammar's whitespace rules for the active locale.
 Structured reply keys require a colon separating the header and note.
 Competing header keys or ambiguous legacy tokens leave requests pending for recovery and escalation.
-A negative or unclear reply whose header includes the restart's save key alongside a different key makes the save verdict inconclusive and stops the restart.
+After a complete save receipt, any later negative or unclear line from the mate that contains the issued save key stops the restart, including a line whose key appears only in prose or whose header is malformed.
 During a live Firstmate update, a watcher still running the previous code can settle requests by substring until it restarts, affecting recovery and escalation independently of the secondmate restart's save verdict, which uses the new matcher.
 Because a remote reply reaches the primary only through this asynchronous mirror, the primary treats a missing correlated report as a missed report only once the mirror has been read through the end of the remote log after that turn ended.
 A remote mate that did answer is therefore never asked to repost while its answer is still in flight, and a genuinely missing answer still gets exactly one repost once the mirror is known to be current.

@@ -423,8 +423,8 @@ set -u
 command -p grep "$@"
 rc=$?
 case "$rc:${1:-}:${3:-}" in
-  1:-aF:corr=*)
-    corr=${3#corr=}
+  1:-aE:*corr=*)
+    corr=$(printf '%s\n' "$3" | command -p grep -oE '[0-9a-f]{16}') || exit "$rc"
     printf 'done [corr=%s]: Saved all open work. (via-helper)\n' "$corr" \
       >> "${FM_FAKE_DIR%/fake}/home/state/sm1.status"
     ;;
@@ -1622,6 +1622,12 @@ test_negative_or_unclear_reply_vetoes_save_receipt() {
   assert_persist_answer_stops_local blocked 'one record was never written' \
     'it answered that its open work is not saved' 'a correction with brackets inside a source tag' \
     with-receipt 'blocked [<corr>] [source=retry[2]]'
+  assert_persist_answer_stops_local blocked 'one record was never written' \
+    'its answer did not confirm that its open work is saved' 'a correction with a colon inside a source tag' \
+    with-receipt 'blocked [<corr>] [source=retry:2]'
+  assert_persist_answer_stops_local blocked 'the audit found corr=<corr> still has an unwritten record' \
+    'its answer did not confirm that its open work is saved' 'a correction carrying the save key only in prose' \
+    with-receipt 'blocked [corr=ffffffffffffffff]'
   assert_persist_answer_stops_local blocked '[<corr>] one record could not be written (see corr=ffffffffffffffff)' \
     'it answered that its open work is not saved' 'a correction with a bracketed note-head correlation' \
     with-receipt blocked
@@ -1691,7 +1697,7 @@ SH
       cat > "$dir/fakebin/grep" <<'SH'
 #!/usr/bin/env bash
 case "${1:-}:${3:-}" in
-  -aF:corr=*)
+  -aE:*corr=*)
     head -1 "${FM_FAKE_DIR%/fake}/home/state/sm1.status"
     exit 2
     ;;
@@ -1746,8 +1752,6 @@ corr=${FM_PENDING_REPLY_EXISTING_CORR:-}
 [ -n "$corr" ] || exit 0
 printf '[key=save] blocked corr=%s: still writing\n' "$corr" \
   >> "$(cat "$FM_FAKE_DIR/answer-status")"
-printf 'blocked [corr=%s]: a different correlation\n' "$(printf '%s' "$corr" | tr 'a-f' 'A-F')" \
-  >> "$(cat "$FM_FAKE_DIR/answer-status")"
 printf 'blocked [corr=ffffffffffffffff]: [corr=%s] another request is blocked\n' "$corr" \
   >> "$(cat "$FM_FAKE_DIR/answer-status")"
 printf 'blocked [corr=ffffffffffffffff] [source=retry[corr=%s]]: another request is blocked\n' "$corr" \
@@ -1757,6 +1761,12 @@ printf 'blocked: the audit is blocked; the save request is corr=%s\n' "$corr" \
 printf 'blocked corr=ffffffffffffffff: [key=audit] corr=%s is a separate request\n' "$corr" \
   >> "$(cat "$FM_FAKE_DIR/answer-status")"
 printf 'blocked [key=audit]: [key=save] [corr=%s] is a separate request\n' "$corr" \
+  >> "$(cat "$FM_FAKE_DIR/answer-status")"
+printf 'done [corr=%s]: Saved all open work.\n' "$corr" \
+  >> "$(cat "$FM_FAKE_DIR/answer-status")"
+printf 'blocked [corr=%s]: a different correlation\n' "$(printf '%s' "$corr" | tr 'a-f' 'A-F')" \
+  >> "$(cat "$FM_FAKE_DIR/answer-status")"
+printf 'blocked: a different correlation in prose (corr=%s0)\n' "$corr" \
   >> "$(cat "$FM_FAKE_DIR/answer-status")"
 SH
   chmod +x "$dir/fake/on-doorbell"
@@ -1775,10 +1785,10 @@ SH
     "$dir/home/state/sm1.status" "the reply with a prose mention must reach the parent channel"
   assert_grep 'blocked corr=ffffffffffffffff: [key=audit] corr=abcdef0123456789' \
     "$dir/home/state/sm1.status" "the reply with conflicting bare keys must reach the parent channel"
-  expect_code 0 "$rc" "only a reply with the issued correlation and a leading verb can veto the receipt"$'\n'"$out"
+  expect_code 0 "$rc" "earlier unrelated lines and later different correlations must allow the restart"$'\n'"$out"
   assert_contains "$out" 'restarted: sm1' "the pass must report the restart"
   assert_grep '/exit' "$dir/fake/submitted" "the mate must receive the exit command"
-  pass "tag-first and differently correlated replies do not veto a save receipt"
+  pass "earlier unrelated lines and later different correlations leave the save receipt valid"
 }
 
 test_operator_close_does_not_count_as_a_save_reply() {

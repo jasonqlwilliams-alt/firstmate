@@ -318,18 +318,36 @@ fm_pending_reply_line_has_conflicting_header_corr() {  # <line> <corr_id>
 # Bookkeeping can contain quoted request text. Its exact operator close is
 # handled separately by fm_pending_reply_line_closes_decision.
 _fm_pending_reply_line_is_bookkeeping() {  # <header> <raw-note>
-  local header=$1 note=$2
-  local answer_header_re='^resolved \[key=[A-Za-z0-9._-]+\]$'
-  local close_header_re='^resolved \[key=(pending-reply-[0-9a-f]{16}|default)\]$'
-  local escalation_header_re='^blocked( \[key=pending-reply-[0-9a-f]{16}\])?$'
-  case "$note" in
-    'answered: '*) [[ "$header" =~ $answer_header_re ]] ;;
-    'pending-reply-resolved: task='*' pending-reply-id='*' via='*)
-      [[ "$header" =~ $close_header_re ]]
+  local header=$1 note=$2 verb key
+  local keyed_header_re='^([A-Za-z][A-Za-z0-9_-]*) \[key=([A-Za-z0-9._-]+)\]$'
+  local pending_key_re='^pending-reply-[0-9a-f]{16}$'
+  if [ "$header" = blocked ]; then
+    verb=blocked
+    key=''
+  else
+    [[ "$header" =~ $keyed_header_re ]] || return 1
+    verb=${BASH_REMATCH[1]}
+    key=${BASH_REMATCH[2]}
+  fi
+  if [ "$verb" = resolved ] && [[ "$note" == 'answered: '* ]]; then
+    return 0
+  fi
+  case "$verb:$key" in
+    resolved:pending-reply-*|resolved:default)
+      [[ "$note" == 'pending-reply-resolved: task='*' pending-reply-id='*' via='* ]] \
+        && { [ "$key" = default ] || [[ "$key" =~ $pending_key_re ]]; }
       ;;
-    *': task='*' pending-reply-id='*' request='*)
-      [[ "$header" =~ $escalation_header_re ]] && _fm_is_pending_reply_escalation_note "$note"
+    blocked:|blocked:pending-reply-*)
+      [[ "$note" == *': task='*' pending-reply-id='*' request='* ]] \
+        && { [ -z "$key" ] || [[ "$key" =~ $pending_key_re ]]; } \
+        && _fm_is_pending_reply_escalation_note "$note"
       ;;
+    done:child-outcome-*|failed:child-outcome-*) [[ "$note" == 'child '*' '"$verb"': '* ]] ;;
+    done:inactive-outcome-*|failed:inactive-outcome-*) [[ "$note" == 'inactive terminal child='* ]] ;;
+    needs-decision:captain-hold-*|resolved:captain-hold-*) [[ "$note" == 'captain hold '*': '* ]] ;;
+    done:child-pr-*) [[ "$note" == 'child '*' PR ready: '* ]] ;;
+    done:merged-*) [[ "$note" == 'merged '* ]] ;;
+    blocked:remote-reply-document-*) [[ "$note" == 'remote documents did not transfer for '* ]] ;;
     *) return 1 ;;
   esac
 }
@@ -344,7 +362,6 @@ fm_pending_reply_line_own_corr() {  # <line> <request-schema>
   case "$line" in *corr=*) ;; *) return 0 ;; esac
   status_line_header "$line" header
   [ "$header" != "$line" ] || return 0
-  _fm_pending_reply_line_is_bookkeeping "$header" "${line#"$header: "}" && return 0
   _fm_pending_reply_collect_header_corrs "$header" header_corrs || return 0
   if [ -n "$header_corrs" ]; then
     own=${header_corrs%% *}
@@ -359,6 +376,7 @@ fm_pending_reply_line_own_corr() {  # <line> <request-schema>
     return 0
   fi
   [ "$schema" = "$FM_PENDING_REPLY_LEGACY_SCHEMA" ] || return 0
+  _fm_pending_reply_line_is_bookkeeping "$header" "${line#"$header: "}" && return 0
 
   local LC_ALL=C  # Keep the previous schema's prose matching bytewise.
   rest=${line#*:}

@@ -1857,7 +1857,7 @@ test_unavailable_index_preserves_pending_work() {
 }
 
 test_late_legacy_records_reconcile_and_escalate() {
-  local home state dir staging replied escalated
+  local home state dir staging replied escalated ledger
   home=$(setup_parent late-legacy)
   state="$home/state"
   dir="$state/pending-replies"
@@ -1882,6 +1882,17 @@ test_late_legacy_records_reconcile_and_escalate() {
   if FM_PENDING_REPLY_DIR_OVERRIDE="$staging" fm_pending_reply_try_resolve "$state" "$replied"; then
     fail "a malformed header must not fall through to legacy reply matching"
   fi
+  while IFS= read -r ledger; do
+    printf '%s\n' "$ledger" >> "$state/mate.status"
+    if FM_PENDING_REPLY_DIR_OVERRIDE="$staging" fm_pending_reply_try_resolve "$state" "$replied"; then
+      fail "a machine-written status entry must leave the request pending: $ledger"
+    fi
+  done <<EOF
+done [key=child-outcome-audit-done-bb00bb00]: child audit done: save request corr=$replied is still writing
+failed [key=child-outcome-audit-failed-bb00bb00]: child audit failed: save request corr=$replied is still writing
+needs-decision [key=captain-hold-audit-1]: captain hold audit: save request corr=$replied is still writing
+resolved [key=captain-hold-audit-1]: captain hold audit: proceed while save request corr=$replied is still writing
+EOF
 
   escalated=$(FM_PENDING_REPLY_DIR_OVERRIDE="$staging" \
     fm_pending_reply_create "$home" "$state" mate "late missed request")
@@ -1897,7 +1908,7 @@ test_late_legacy_records_reconcile_and_escalate() {
   if FM_PENDING_REPLY_DIR_OVERRIDE="$staging" fm_pending_reply_try_resolve "$state" "$replied"; then
     fail "a Markdown link label opening with a correlation must make the legacy reply ambiguous"
   fi
-  printf 'done: audit complete (corr=%s) [source=retry[corr=%s]]\n' \
+  printf 'resolved [key=audit]: audit complete; answered: recorded (corr=%s) [source=retry[corr=%s]]\n' \
     "$replied" "$escalated" >> "$state/mate.status"
   FM_PENDING_REPLY_DIR_OVERRIDE="$staging" \
     fm_pending_reply_mark_delivered "$state" "$escalated" || fail "late escalation delivery setup failed"
