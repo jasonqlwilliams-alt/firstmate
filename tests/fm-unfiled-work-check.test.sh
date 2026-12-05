@@ -247,12 +247,13 @@ test_archive_fallback_and_backlog_relative_paths() {
   data="$dir/home/instance/records"
   mkdir -p "$data/encoded dir" "$data/relative-dir" "$data/home-relative" "$data/old-task" "$dir/.tasks-axi"
   mkdir "$data/audit" "$data/audit(v2)" "$data/audit((v3))" "$data/plain" "$data/plain(v2)" \
-    "$data/comma" "$data/ready!" \
+    "$data/comma" "$data/ready!" "$data/report" "$data/unlinked" \
     "$data/valid-parent" "$data/missing-parent" "$data/symlink-parent" "$dir/link-target"
   ln -s "$dir/link-target" "$data/link"
   touch "$data/encoded file.md" "$data/relative.md" "$data/unfiled.md" "$data/anchor.md" \
     "$data/query#name.md" "$data/url-only.md" "$data/wrong-alias.md" "$data/absolute.md" \
-    "$data/results(v2).md" "$data/plain-report(v2).md" "$data/comma,final.md"
+    "$data/results(v2).md" "$data/plain-report(v2).md" "$data/comma,final.md" \
+    "$data/report[draft].md" "$data/angle>report.md" "$data/bare[draft].md" "$data/nested([draft]).md"
   printf '[markdown]\npath = "records/wrong.md"\n' > "$dir/home/instance/.tasks.toml"
   printf "[ markdown ]\narchive = 'records/unused.md'\narchive = 'records/relative-dir/../User History #1.md '\n" \
     > "$dir/user-config.toml"
@@ -268,6 +269,8 @@ test_archive_fallback_and_backlog_relative_paths() {
   See [the audit](records/audit(v2)/report.md#findings) and [the nested audit](records/audit((v3))/report.md).
   The [results](records/results\(v2\).md) are available.
   The bare references are records/plain(v2)/report.md and records/plain-report(v2).md.
+  See [report](records/report\[draft\].md), [angle](<records/angle\>report.md>), and [nested](records/nested(\[draft\]).md).
+  See also records/bare\[draft\].md and the missing records/unlinked\].
   See records/relative-dir/../valid-parent/report.md.
   These do not resolve locally: records/missing/../missing-parent/report.md and records/link/../symlink-parent/report.md.
   See records/comma,final.md. Related material lives at records/ready!.
@@ -275,9 +278,10 @@ MD
   printf '  The absolute address is <%s>.\n' "$data/absolute.md" >> "$data/backlog.md"
   stop_silently "$dir" "$NOW" FM_DATA_OVERRIDE="$data"
   stop_silently "$dir" "$DUE" FM_DATA_OVERRIDE="$data"
-  assert_alerts "$dir" 8 instance/records/unfiled.md instance/records/url-only.md \
+  assert_alerts "$dir" 10 instance/records/unfiled.md instance/records/url-only.md \
     instance/records/wrong-alias.md instance/records/audit instance/records/plain \
-    instance/records/missing-parent instance/records/symlink-parent instance/records/comma
+    instance/records/missing-parent instance/records/symlink-parent instance/records/comma \
+    instance/records/report instance/records/unlinked
   pass "symlinked user config selects the archive and complete home-local paths file their work"
 }
 
@@ -351,6 +355,19 @@ test_long_artifact_names_leave_alerts_enabled() {
   stop_silently "$dir" "$DUE"
   assert_alerts "$dir" 3 "data/$long_directory" "data/$long_markdown" data/ordinary.md
   pass "artifacts with filesystem-length names and their siblings all age and alert"
+}
+
+test_non_utf8_artifact_names_leave_alerts_enabled() {
+  local dir data
+  dir=$(make_case non-utf8-artifact-names)
+  data="$dir/home/data"
+  mkdir "$data/"$'directory-\377' || fail "could not create non-UTF-8 directory fixture"
+  touch "$data/"$'report-\377.md' "$data/ordinary.md" || fail "could not create Markdown fixtures"
+  stop_silently "$dir" "$NOW"
+  assert_alerts "$dir" 0
+  stop_silently "$dir" "$DUE"
+  assert_alerts "$dir" 1 data/ordinary.md
+  pass "non-UTF-8 filenames leave ordinary work eligible for alerts"
 }
 
 test_unsupported_backend_does_not_query_or_time_work() {
@@ -632,6 +649,9 @@ test_indeterminate_archive_logs_diagnostic
 test_filing_and_disappearance_retire_seen_record
 test_full_markdown_rows_leave_unrelated_alerts_enabled
 test_long_artifact_names_leave_alerts_enabled
+if [ "$(uname -s)" = Linux ]; then
+  test_non_utf8_artifact_names_leave_alerts_enabled
+fi
 test_unsupported_backend_does_not_query_or_time_work
 test_effective_manual_config
 test_committed_alert_survives_interrupted_ledger_update
