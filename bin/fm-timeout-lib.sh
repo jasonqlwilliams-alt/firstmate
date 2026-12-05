@@ -288,22 +288,28 @@ for row in rows.splitlines():
         process.exitCode = code;
         return;
       }
-      killGroup(child.pid);
-      let scanFailed = false;
+      const session = child.pid;
+      child = undefined;
+      killGroup(session);
+      let scanRetryUntil;
       function reap() {
         let groups;
         try {
-          groups = sessionGroups(child.pid);
+          groups = sessionGroups(session);
         } catch (error) {
-          if (!scanFailed) {
-            scanFailed = true;
-            const message = `NETWORK_CHECKS: process scan failed during startup sweep cleanup (${error.code ?? error.status ?? "error"}). The acquisition claim remains held until a scan confirms cleanup.`;
+          if (scanRetryUntil === undefined) {
+            scanRetryUntil = performance.now() + 5000;
+            const message = `NETWORK_CHECKS: startup cleanup unproven, claim held (process scan: ${error.code ?? error.status ?? "error"}). If the claim persists, restart the host before starting this home again.`;
             if (diagnostic) {
               try { writeFileSync(diagnostic, message + "\n", { flag: "wx" }); } catch {}
             }
             console.error(message);
           }
-          setTimeout(reap, 100);
+          if (performance.now() < scanRetryUntil) {
+            setTimeout(reap, 100);
+          } else {
+            setInterval(() => {}, 2147483647);
+          }
           return;
         }
         if (groups.size) {

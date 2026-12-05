@@ -159,6 +159,11 @@ status_get() {  # <key>
   sed -n "s/^$1=//p" "$STATUS_FILE" 2>/dev/null | tail -1
 }
 
+report_unproven_cleanup() {
+  local reap_error="$STATE/.lock.acquire/reap-error"
+  [ -f "$reap_error" ] && [ -s "$reap_error" ] && [ ! -L "$reap_error" ] && cat "$reap_error" 2>/dev/null
+}
+
 lock_identity_value() {  # <pid>; encode the shared identity for this line record
   local identity
   if fm_session_owner_mode_active "$STATE"; then
@@ -659,11 +664,7 @@ print_finished() {  # <state>
   fi
 }
 
-# Deliberately NOT part of print_state, and so deliberately not part of harvest:
-# harvest composes the digest's NETWORK CHECKS section, and this record is
-# diagnostic detail nobody needs on an ordinary session start. It is printed only
-# by the on-demand `report` command, so the timings cost a reader nothing until
-# a run is actually slow enough to ask about.
+# Timing detail is printed only by the on-demand `report` command.
 print_timings() {
   fm_timing_render "$TIMINGS_FILE"
 }
@@ -682,10 +683,7 @@ print_pending() {
 }
 
 print_state() {
-  local reap_error="$STATE/.lock.acquire/reap-error"
-  if [ -f "$reap_error" ] && [ ! -L "$reap_error" ]; then
-    cat "$reap_error" 2>/dev/null || true
-  fi
+  report_unproven_cleanup && return 0
   case "$(status_get state)" in
     done|timeout|failed) print_finished "$(status_get state)" ;;
     running)
@@ -698,6 +696,7 @@ print_state() {
       ;;
     *) printf 'not started - no deferred network checks have run for this home yet.\n' ;;
   esac
+  if [ "${1:-}" = timings ]; then print_timings; fi
 }
 
 cmd_owner() {
@@ -769,6 +768,7 @@ cmd_wait() {  # <seconds>
   local limit=$1 waited=0
   case "$limit" in ''|*[!0-9]*) limit=120 ;; esac
   while [ "$waited" -lt "$limit" ]; do
+    if report_unproven_cleanup; then return 1; fi
     case "$(status_get state)" in
       done|timeout|failed) return 0 ;;
       running) worker_alive || return 1 ;;
@@ -776,6 +776,7 @@ cmd_wait() {  # <seconds>
     sleep 1
     waited=$((waited + 1))
   done
+  report_unproven_cleanup || true
   return 1
 }
 
@@ -801,6 +802,10 @@ done
 case "$LOCKED" in 0|1) ;; *) LOCKED=0 ;; esac
 
 case "$MODE" in
+  start|run) if report_unproven_cleanup; then exit 1; fi ;;
+esac
+
+case "$MODE" in
   start) cmd_start "$LOCKED" "${HARVEST_PID:-0}" ;;
   run)
     if fm_session_owner_mode_active "$STATE"; then
@@ -822,7 +827,7 @@ case "$MODE" in
     exit $?
     ;;
   harvest) cmd_harvest "${HARVEST_PID:-}" ;;
-  report) print_state; print_timings ;;
+  report) print_state timings ;;
   ready) [ "$#" -eq 1 ] || { usage >&2; exit 2; }; cmd_ready "$1" || exit $? ;;
   owner) [ "$#" -eq 1 ] || { usage >&2; exit 2; }; cmd_owner "$1" || exit $? ;;
   wait) cmd_wait "${1:-120}" || exit $? ;;

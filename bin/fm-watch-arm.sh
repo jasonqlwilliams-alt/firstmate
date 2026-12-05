@@ -615,7 +615,7 @@ while :; do
       exit 1
     fi
     if ! fm_session_owner_mode_active "$STATE" \
-      || fm_watcher_lock_matches_pid "$STATE" "$WATCH" "$child" "$FM_HOME" ready; then
+      || { healthy_watcher && [ "$HEALTHY_PID" = "$child" ]; }; then
       fm_session_mutation_release
       child_confirmed=1
       cycle_mark_predecessor_successor "started:$child"

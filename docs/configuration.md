@@ -148,6 +148,7 @@ On restart the claim also covers the bounded wait for the predecessor's shutdown
 If the predecessor or an initializing watcher still cannot stop within its shutdown window, the arm reports its PID and process state and releases the claim.
 Git commands in a claimed network sweep run their automatic maintenance in the foreground.
 A continuing network sweep reaps its process session after a clone-refresh timeout, an inner network timeout, or the outer sweep deadline before it releases its claim.
+If repeated process scans cannot confirm cleanup, the sweep stops retrying and keeps the acquisition claim held. The network report directs the operator to restart the host if the claim persists.
 A clone-refresh timeout leaves a diagnostic in the report and allows the stage to report completion if the other checks finish.
 Only descendants of the claim-holding worker can use that worker's identity.
 Terminal servers started during continuing-sweep recovery run in their own process sessions and survive sweep cleanup.
@@ -174,15 +175,14 @@ The [session-start adapter guide](sessionstart-nudge.md#source-routing) covers c
 
 Enable one home at a time; each secondmate home has its own setting.
 
-1. Bring the home to a build that contains the guarantees above, then restart its harness sessions so every lock writer and authority reader, including startup and watcher scripts, hook registrations, and loaded extensions, reads the generation record.
-2. Save the session, then stop it while no worker launch, teardown, merge, or startup sweep is under way; `bin/fm-lock.sh status` must report the lock free or stale and `bin/fm-startup-network.sh report` must not report a running stage.
-3. Stop any independently running supervision for the home through its normal owner path and confirm it has exited.
+1. Save the session, then stop it while no worker launch, teardown, merge, or startup sweep is under way. Confirm the old harness processes have exited, `bin/fm-lock.sh status` reports the lock free or stale, and `bin/fm-startup-network.sh report` shows no running stage or held cleanup claim.
+2. Stop any independently running supervision for the home through its normal owner path and confirm it has exited.
    This includes a legacy away daemon started by `bin/fm-afk-start.sh`, which is stopped through `bin/fm-afk-launch.sh stop`.
-4. Write `launch-v1` to `config/session-lock-owner`.
-5. Start the session through its adapter and run session start.
+3. Bring the stopped home to a build that contains the guarantees above, including its startup and watcher scripts, hook registrations, and harness extensions. Write `launch-v1` to `config/session-lock-owner`.
+4. Start the session through its adapter and run session start.
    The digest must show `lock acquired: launch pid` for a launcher-bound session or `lock acquired: native pid` when the adapter binds from the continuing engine.
    Run `bin/fm-lock.sh verify` from that session and confirm it prints a 64-character generation.
-6. If verification fails, stop the session and resolve the failure before any other session starts.
+5. If verification fails, stop the session and resolve the failure before any other session starts.
    Retire the sealed record as described above to return to legacy locks.
 
 ## Repository delivery policy (config/repository-policy.json)

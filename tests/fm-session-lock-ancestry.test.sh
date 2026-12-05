@@ -1194,25 +1194,31 @@ SH
 
 test_unbound_watch_arm_holds_claim_until_confirmed() {
   local mode=${1:-confirm} confirm_timeout=10 rc=0 expected_rc=1
-  local home fakebin real_ln real_mv real_touch arm launcher paused_watcher i state
+  local home fakebin real_ln real_mv real_touch real_stat arm launcher paused_watcher i state
   home=$(launch_owner_home "watch-arm-$mode")
   [ "$mode" != timeout ] || confirm_timeout=1
   fakebin=$(fm_fakebin "$home")
   real_ln=$(command -v ln)
   real_mv=$(command -v mv)
   real_touch=$(command -v touch)
+  real_stat=$(command -v stat)
   cat > "$fakebin/ln" <<'SH'
 #!/bin/bash
 case "${0##*/}:${!#}" in
   ln:"$FM_HOME/state/.watch.lock") phase=singleton ;;
   mv:"$FM_HOME/state/.last-watcher-beat") phase=beacon ;;
   touch:"$FM_HOME/state/.last-watcher-beat") phase=beacon ;;
+  stat:"$FM_HOME/state/home-summary.json")
+    phase=
+    [ ! -e "$FM_HOME/downtime-case" ] || phase=recovery
+    ;;
   *) phase= ;;
 esac
 case "${0##*/}" in
   ln) tool=$FM_REAL_LN ;;
   mv) tool=$FM_REAL_MV ;;
   touch) tool=$FM_REAL_TOUCH ;;
+  stat) tool=$FM_REAL_STAT ;;
 esac
 if [ "$phase" = beacon ] && [ -e "$FM_HOME/fail-periodic-beacon" ]; then
   [ "${0##*/}" != touch ] || printf 'touch\n' >> "$FM_HOME/failed-periodic-touches"
@@ -1241,16 +1247,21 @@ SH
   chmod +x "$fakebin/ln"
   ln -s ln "$fakebin/mv"
   ln -s ln "$fakebin/touch"
+  ln -s ln "$fakebin/stat"
   printf 'manual\n' > "$home/config/backlog-backend"
   touch "$home/state/home-summary.json"
   printf 'predecessor beacon\n' > "$home/state/.last-watcher-beat"
+  if [ "$mode" = downtime ]; then
+    : > "$home/downtime-case"
+    printf 'pending:downtime:fixture\n' > "$home/state/.watcher-down"
+  fi
   if [ "$mode" = legacy ]; then
     rm "$home/config/session-lock-owner"
     rm "$home/state/.last-watcher-beat"
     : > "$home/allow-singleton"
     : > "$home/allow-beacon"
     : > "$home/fail-periodic-beacon"
-    PATH="$fakebin:$PATH" FM_REAL_LN="$real_ln" FM_REAL_MV="$real_mv" FM_REAL_TOUCH="$real_touch" \
+    PATH="$fakebin:$PATH" FM_REAL_LN="$real_ln" FM_REAL_MV="$real_mv" FM_REAL_TOUCH="$real_touch" FM_REAL_STAT="$real_stat" \
       FM_HOME="$home" FM_POLL=1 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
       "$ROOT/bin/fm-watch.sh" > "$home/watcher.out" 2>&1 &
     paused_watcher=$!
@@ -1264,7 +1275,7 @@ SH
     pass "session lock: a legacy watcher can publish after its first beacon fails"
     return
   fi
-  PATH="$fakebin:$PATH" FM_REAL_LN="$real_ln" FM_REAL_MV="$real_mv" FM_REAL_TOUCH="$real_touch" \
+  PATH="$fakebin:$PATH" FM_REAL_LN="$real_ln" FM_REAL_MV="$real_mv" FM_REAL_TOUCH="$real_touch" FM_REAL_STAT="$real_stat" \
     FM_HOME="$home" FM_ARM_CONFIRM_TIMEOUT="$confirm_timeout" \
     FM_POLL=1 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
     "$ROOT/bin/fm-watch-arm.sh" > "$home/arm.out" 2>&1 &
@@ -1275,12 +1286,15 @@ SH
     : > "$FM_HOME/launch-entered"
     "$FM_BIN/fm-lock.sh"
     test -e "$FM_HOME/singleton-write-finished"
+    if [ -e "$FM_HOME/downtime-case" ]; then
+      grep -qF "check: rearm-resurface" "$FM_HOME/state/.watch-deliveries.log"
+    fi
     : > "$FM_HOME/launch-published"
   ' > "$home/launch.out" 2>&1 &
   launcher=$!
   OWNER_RECORD_PIDS="${OWNER_RECORD_PIDS:-} $launcher"
   owner_fixture_wait "$home/launch-entered"
-  if [ "$mode" != confirm ]; then
+  if [ "$mode" != confirm ] && [ "$mode" != downtime ]; then
     if [ "$mode" = stopped ]; then
       paused_watcher=$(cat "$home/initializing-watcher-pid")
       OWNER_RECORD_STOPPED_PID=$paused_watcher
@@ -1325,6 +1339,22 @@ SH
     sleep 0.05
   done
   : > "$home/allow-beacon"
+  if [ "$mode" = downtime ]; then
+    owner_fixture_wait "$home/watcher-recovery"
+    for i in $(seq 1 20); do
+      assert_absent "$home/state/.lock" "a launch published before startup recovery delivery"
+      sleep 0.05
+    done
+    : > "$home/allow-recovery"
+    owner_fixture_wait "$home/launch-published"
+    owner_fixture_wait_for_exit "$arm"
+    wait "$arm" || fail "the watcher failed to deliver startup recovery: $(cat "$home/arm.out")"
+    assert_grep 'check: rearm-resurface' "$home/arm.out" 'the arm lost the startup recovery wake'
+    owner_fixture_wait_for_exit "$launcher"
+    wait "$launcher" || fail 'the launch completed before the recovery delivery was recorded'
+    pass 'session lock: a launch waits for the pending startup recovery wake'
+    return
+  fi
   owner_fixture_wait "$home/launch-published"
   owner_fixture_wait_for_exit "$launcher"
   wait "$launcher" || fail "launch failed after watcher confirmation: $(cat "$home/launch.out")"
@@ -1378,7 +1408,12 @@ test_failed_watcher_lock_cannot_confirm_old_beacon() {
 [ "$FM_TEST_WATCH_CONSUMER" != handling-commit ] || exec "$FM_TEST_REAL_CAT" "$@"
 case "${1:-}" in
   "$FM_HOME/state/.watch.lock/pid-identity"|"$FM_TEST_WATCH_RECORD/pid-identity")
-    "$FM_TEST_REAL_CAT" "$@" && rm -f "$FM_HOME/state/.watch.lock" "$FM_TEST_WATCH_RECORD/starting"
+    "$FM_TEST_REAL_CAT" "$@" || exit $?
+    if [ "$FM_TEST_WATCH_CONSUMER" = expired ]; then
+      touch -t 200001010000 "$FM_HOME/state/.last-watcher-beat"
+    else
+      rm -f "$FM_HOME/state/.watch.lock" "$FM_TEST_WATCH_RECORD/starting"
+    fi
     ;;
   *) exec "$FM_TEST_REAL_CAT" "$@" ;;
 esac
@@ -1391,20 +1426,24 @@ if [ "$FM_TEST_WATCH_CONSUMER" = handling-commit ] && [ "${!#}" = "$FM_HOME/stat
 fi
 SH
   chmod +x "$fakebin/cat" "$fakebin/ln"
-  for consumer in health handling handling-commit; do
-    [ "$consumer" = handling-commit ] || : > "$record/starting"
+  for consumer in health handling handling-commit expired; do
+    case "$consumer" in health|handling) : > "$record/starting" ;; esac
     ln -s "$record" "$home/state/.watch.lock"
     rc=0
     PATH="$fakebin:$PATH" FM_HOME="$home" FM_TEST_WATCH_RECORD="$record" FM_TEST_REAL_CAT="$real_cat" \
       FM_TEST_REAL_LN="$real_ln" FM_TEST_WATCH_CONSUMER="$consumer" \
       bash -uc '
         case "$1" in
-          health) . "$2/fm-wake-lib.sh"; fm_watcher_healthy "$STATE" "$2/fm-watch.sh" ;;
+          health|expired) . "$2/fm-wake-lib.sh"; fm_watcher_healthy "$STATE" "$2/fm-watch.sh" ;;
           handling*) exec "$2/fm-watch-arm.sh" --handling-delivered fixture --watcher-pid "$3" ;;
         esac
       ' _ "$consumer" "$ROOT/bin" "$watcher" || rc=$?
-    [ ! -L "$home/state/.watch.lock" ] || fail "$consumer did not exercise watcher lock removal during confirmation"
-    [ "$rc" -eq 1 ] || fail "$consumer accepted the old beacon after the initializing watcher lost its lock"
+    [ "$rc" -eq 1 ] || fail "$consumer accepted stale watcher readiness"
+    if [ "$consumer" = expired ]; then
+      [ -L "$home/state/.watch.lock" ] || fail "expiry also removed the fixture watcher lock"
+    else
+      [ ! -L "$home/state/.watch.lock" ] || fail "$consumer did not exercise watcher lock removal during confirmation"
+    fi
   done
   assert_equals pending:downtime:fixture "$(cat "$home/state/.watcher-down")" \
     'the failed watch startup advanced recovery handling'
@@ -1414,7 +1453,7 @@ SH
 }
 
 test_unbound_watch_restart_waits_for_predecessor() {
-  local mode=${1:-slow} assertions=70 home fakebin real_mv predecessor arm launcher i
+  local mode=${1:-slow} assertions=70 home fakebin real_mv predecessor arm launcher i poll=1 reader=
   home=$(launch_owner_home "watch-restart-$mode")
   fakebin=$(fm_fakebin "$home")
   real_mv=$(command -v mv)
@@ -1431,9 +1470,31 @@ fi
 exec "$FM_REAL_MV" "$@"
 SH
   chmod +x "$fakebin/mv"
+  if [ "$mode" = herdr ]; then
+    poll=15
+    reader="$fakebin/event-reader"
+    cat > "$fakebin/herdr" <<'SH'
+#!/bin/bash
+case " $* " in
+  *' session list '*) printf '{"sessions":[{"name":"fixture","socket_path":"/unused.sock"}]}\n' ;;
+  *' pane get '*) printf '{"result":{"pane":{"pane_id":"pane","terminal_id":"terminal"}}}\n' ;;
+  *) exit 1 ;;
+esac
+SH
+    cat > "$reader" <<'SH'
+#!/bin/bash
+printf '%s\n' "$$" > "$FM_HOME/event-reader-pid"
+printf '@subscribed\n'
+exec sleep "$2"
+SH
+    chmod +x "$fakebin/herdr" "$reader"
+    printf '%s\n' 'window=fixture:pane' 'backend=herdr' 'kind=ship' 'herdr_terminal_id=terminal' > "$home/state/crew.meta"
+    assertions=10
+  fi
   printf 'manual\n' > "$home/config/backlog-backend"
   touch "$home/state/home-summary.json"
-  PATH="$fakebin:$PATH" FM_REAL_MV="$real_mv" FM_HOME="$home" FM_POLL=1 \
+  PATH="$fakebin:$PATH" FM_REAL_MV="$real_mv" FM_HOME="$home" FM_POLL="$poll" \
+    FM_BACKEND_HERDR_EVENTS_FORCE=1 FM_BACKEND_HERDR_EVENT_READER="$reader" \
     FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
     "$ROOT/bin/fm-watch.sh" > "$home/predecessor.out" 2>&1 &
   predecessor=$!
@@ -1444,6 +1505,12 @@ SH
     sleep 0.05
   done
   assert_absent "$home/state/.lock.acquire" "predecessor held its startup claim into the poll cycle"
+  if [ "$mode" = herdr ]; then
+    owner_fixture_wait "$home/event-reader-pid"
+    reader=$(cat "$home/event-reader-pid")
+    OWNER_RECORD_PIDS="${OWNER_RECORD_PIDS:-} $reader"
+    rm "$home/state/crew.meta"
+  fi
   if [ "$mode" = stopped ]; then
     OWNER_RECORD_STOPPED_PID=$predecessor
     kill -STOP "$predecessor" || fail "could not suspend the predecessor"
@@ -1472,6 +1539,9 @@ SH
   wait "$launcher" || fail "launch failed after the predecessor stopped"
   owner_fixture_wait_for_exit "$predecessor"
   wait "$predecessor" || [ "$?" -eq 1 ] || fail "predecessor failed to stop: $(cat "$home/predecessor.out")"
+  if [ "$mode" = herdr ]; then
+    owner_fixture_wait_for_exit "$reader"
+  fi
   OWNER_RECORD_STOPPED_PID=
   kill -TERM "$arm" 2>/dev/null || true
   owner_fixture_wait_for_exit "$arm"
@@ -1548,8 +1618,12 @@ if command -v node >/dev/null 2>&1 && [ "$(uname -s)" = Linux ]; then
   test_unbound_watch_arm_holds_claim_until_confirmed timeout
   test_unbound_watch_arm_holds_claim_until_confirmed stopped
   test_unbound_watch_arm_holds_claim_until_confirmed legacy
+  test_unbound_watch_arm_holds_claim_until_confirmed downtime
   test_failed_watcher_lock_cannot_confirm_old_beacon
   test_unbound_watch_restart_waits_for_predecessor
   test_unbound_watch_restart_waits_for_predecessor stopped
+  if command -v jq >/dev/null 2>&1; then
+    test_unbound_watch_restart_waits_for_predecessor herdr
+  fi
   test_network_worker_identity_requires_worker_ancestry
 fi

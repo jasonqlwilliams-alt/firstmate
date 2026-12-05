@@ -196,8 +196,8 @@ fm_watcher_lock_unheld() {
 
 FM_WATCHER_MATCHED_IDENTITY=
 fm_watcher_lock_matches_pid() {
-  local state=$1 watch_path=$2 pid=$3 home=${4:-$FM_HOME} mode=${5:-}
-  local lockdir record lock_home lock_path lock_identity current_identity held_pid
+  local state=$1 watch_path=$2 pid=$3 home=${4:-$FM_HOME} mode=${5:-} grace=${6:-}
+  local lockdir record lock_home lock_path lock_identity current_identity held_pid age
   FM_WATCHER_MATCHED_IDENTITY=
   lockdir="$state/.watch.lock"
   record=$lockdir
@@ -214,6 +214,10 @@ fm_watcher_lock_matches_pid() {
   [ -n "$lock_identity" ] || return 1
   current_identity=$(fm_pid_identity "$pid") || return 1
   [ "$current_identity" = "$lock_identity" ] || return 1
+  if [ -n "$grace" ]; then
+    age=$(fm_path_age "$state/.last-watcher-beat")
+    [ "$age" -lt "$grace" ] || return 1
+  fi
   if [ "$record" != "$lockdir" ]; then
     [ ! -e "$record/starting" ] && [ ! -L "$record/starting" ] \
       && fm_lock_points_to_owner "$lockdir" "$record" || return 1
@@ -224,21 +228,16 @@ fm_watcher_lock_matches_pid() {
 FM_WATCHER_HEALTHY_PID=
 FM_WATCHER_HEALTHY_IDENTITY=
 fm_watcher_healthy() {
-  local state=$1 watch_path=$2 grace=${3:-${FM_GUARD_GRACE:-300}} home=${4:-$FM_HOME} lockdir beat pid identity age
+  local state=$1 watch_path=$2 grace=${3:-${FM_GUARD_GRACE:-300}} home=${4:-$FM_HOME} pid
   FM_WATCHER_HEALTHY_PID=
   FM_WATCHER_HEALTHY_IDENTITY=
-  lockdir="$state/.watch.lock"
-  beat="$state/.last-watcher-beat"
-  pid=$(cat "$lockdir/pid" 2>/dev/null || true)
+  pid=$(cat "$state/.watch.lock/pid" 2>/dev/null || true)
   fm_pid_alive "$pid" || return 1
-  age=$(fm_path_age "$beat")
-  [ "$age" -lt "$grace" ] || return 1
-  fm_watcher_lock_matches_pid "$state" "$watch_path" "$pid" "$home" ready || return 1
-  identity=$FM_WATCHER_MATCHED_IDENTITY
+  fm_watcher_lock_matches_pid "$state" "$watch_path" "$pid" "$home" ready "$grace" || return 1
   # shellcheck disable=SC2034 # Read by callers after fm_watcher_healthy returns.
   FM_WATCHER_HEALTHY_PID=$pid
   # shellcheck disable=SC2034 # Read by callers after fm_watcher_healthy returns.
-  FM_WATCHER_HEALTHY_IDENTITY=$identity
+  FM_WATCHER_HEALTHY_IDENTITY=$FM_WATCHER_MATCHED_IDENTITY
   return 0
 }
 

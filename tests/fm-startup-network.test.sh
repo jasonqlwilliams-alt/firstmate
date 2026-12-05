@@ -1282,7 +1282,7 @@ test_unavailable_startup_scanner_prevents_work() {
 # claim can be reclaimed. Recovered terminal servers survive sweep cleanup.
 test_continuing_sweep_cannot_outlive_its_claim() {
   local rec home root log daemon daemon_state deadline summary_sleep summary_limit clone object i budget began elapsed herdr_pid_file
-  local scan_failure
+  local scan_failure claim_owner command output rc attempts contender
   local cases=(inner outer fleet)
   rec=$(new_world continuing-sweep-claim)
   IFS='|' read -r home root log <<< "$rec"
@@ -1394,7 +1394,7 @@ const failure = process.env.FM_TEST_SWEEP_SCAN_FAILED;
 childProcess.execFileSync = (file, args, ...options) => {
   if (failure && process.argv[1] === "deadline" && !fs.existsSync(failure + ".resolved")
       && fs.existsSync(process.env.FM_HOME + "/refresh-pid") && /\/(ps|python3)$/.test(file)) {
-    fs.writeFileSync(failure, "EAGAIN\n");
+    fs.appendFileSync(failure, "EAGAIN\n");
     throw Object.assign(new Error("process scan temporarily unavailable"), { code: "EAGAIN" });
   }
   return execFileSync(file, args, ...options);
@@ -1460,7 +1460,7 @@ JS
       done
       [ -s "$scan_failure" ] || fail 'the deadline did not exercise a failed process scan'
       run_stage "$home" "$root" report > "$log" || fail 'could not read the pending network report'
-      assert_grep 'process scan failed during startup sweep cleanup' "$log" 'the scanner failure was hidden while the claim was held'
+      assert_grep 'startup cleanup unproven, claim held' "$log" 'the scanner failure was hidden while the claim was held'
       : > "$scan_failure.resolved"
     fi
     # shellcheck disable=SC2016
@@ -1523,6 +1523,50 @@ JS
   esac
   kill "$daemon"
   pass 'fm-startup-network: deadlines stop local refresh before releasing the claim and preserve the terminal server'
+
+  rm -f "$home/refresh-pid"
+  scan_failure="$home/persistent-scan-failure"
+  FM_HOME="$home" FM_ROOT_OVERRIDE="$root" FM_STARTUP_NETWORK_TIMEOUT=2 FM_HOME_SUMMARY_TIMEOUT=12 \
+    NODE_OPTIONS="--require=$home/fail-scan.cjs" FM_TEST_SWEEP_SCAN_FAILED="$scan_failure" FM_FAKE_CLONE_REFRESH=group \
+    fm_test_run_fixture "$root/bin/fm-session-launch.sh" -- "$home/owner" \
+    || fail 'the persistent scanner failure fixture did not start its refresh'
+  for i in $(seq 1 150); do
+    [ ! -s "$home/state/.lock.acquire/reap-error" ] || break
+    sleep 0.05
+  done
+  claim_owner=$(readlink "$home/state/.lock.acquire") || fail 'the failed scanner lost the acquisition claim'
+  sleep 6
+  attempts=$(wc -l < "$scan_failure")
+  for command in report harvest start run wait; do
+    rc=0
+    output=$(run_stage "$home" "$root" "$command" 2>&1) || rc=$?
+    case "$command" in
+      report|harvest) [ "$rc" -eq 0 ] || fail "$command failed to report the hold" ;;
+      *) [ "$rc" -eq 1 ] || fail "$command did not refuse the held claim" ;;
+    esac
+    case "$output" in
+      *$'\n'*|'') fail "$command did not report a single cleanup diagnostic: $output" ;;
+    esac
+    assert_contains "$output" 'startup cleanup unproven, claim held' "$command lost the cleanup state"
+    assert_contains "$output" 'restart the host' "$command did not name the manual recovery"
+  done
+  FM_HOME="$home" FM_ROOT_OVERRIDE="$root" fm_test_start_fixture "$root/bin/fm-session-launch.sh" -- bash -ec '
+    : > "$FM_HOME/replacement-entered"
+    "$FM_ROOT_OVERRIDE/bin/fm-lock.sh"
+    : > "$FM_HOME/replacement-published"
+  ' || fail 'could not start a competing launch'
+  contender=$FM_TEST_FIXTURE_PID
+  for i in $(seq 1 100); do
+    [ ! -e "$home/replacement-entered" ] || break
+    sleep 0.05
+  done
+  [ -e "$home/replacement-entered" ] || fail 'the competing launch never entered'
+  sleep 1
+  assert_absent "$home/replacement-published" 'a competing launch acquired without proof of cleanup'
+  assert_equals "$attempts" "$(wc -l < "$scan_failure")" 'cleanup kept retrying after the bound'
+  assert_equals "$claim_owner" "$(readlink "$home/state/.lock.acquire")" 'the stalled cleanup no longer held the same claim'
+  kill -TERM "$contender" "$(cat "$home/refresh-pid")" 2>/dev/null || true
+  pass 'fm-startup-network: persistent scan failure stops retries and refuses replacement work'
 }
 if command -v node >/dev/null 2>&1; then
   test_deadline_runner_accepts_cancellation_during_spawn
