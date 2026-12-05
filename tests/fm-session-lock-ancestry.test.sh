@@ -1208,7 +1208,8 @@ assert_watcher_waits_for_shutdown_proof() {
 test_unbound_watch_arm_holds_claim_until_confirmed() {
   local mode=${1:-confirm} confirm_timeout=10 rc=0 expected_rc=1
   local home fakebin real_ln real_mv real_touch real_stat arm launcher paused_watcher i state predecessor= wake_reason=
-  local request_handoff=0
+  local request_handoff=0 child_arm
+  local -a arm_command
   home=$(launch_owner_home "watch-arm-$mode")
   case "$mode" in timeout|overdue) confirm_timeout=1 ;; esac
   fakebin=$(fm_fakebin "$home")
@@ -1270,7 +1271,7 @@ SH
   touch "$home/state/home-summary.json"
   printf 'predecessor beacon\n' > "$home/state/.last-watcher-beat"
   case "$mode" in
-    handling-queued)
+    handling-queued|handling-abandoned)
       predecessor=$$
       printf 'pending:handling:fixture\n' > "$home/state/.watcher-down"
       wake_reason='check: process-event result captured: procevent:fixture:result'
@@ -1321,13 +1322,26 @@ SH
     pass "session lock: a legacy watcher can publish after its first beacon fails"
     return
   fi
+  arm_command=("$ROOT/bin/fm-watch-arm.sh")
+  if [ "$mode" = handling-abandoned ]; then
+    arm_command=(bash -c '
+      "$1" &
+      printf "%s\n" "$!" > "$FM_HOME/child-arm"
+      wait "$!"
+    ' _ "${arm_command[0]}")
+  fi
   PATH="$fakebin:$PATH" FM_REAL_LN="$real_ln" FM_REAL_MV="$real_mv" FM_REAL_TOUCH="$real_touch" FM_REAL_STAT="$real_stat" \
     FM_HOME="$home" FM_ARM_CONFIRM_TIMEOUT="$confirm_timeout" \
     FM_WATCH_PREDECESSOR_ARM_PID="$predecessor" FM_WATCH_REQUEST_HANDOFF="$request_handoff" \
     FM_POLL=1 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
-    "$ROOT/bin/fm-watch-arm.sh" > "$home/arm.out" 2>&1 &
+    "${arm_command[@]}" > "$home/arm.out" 2>&1 &
   arm=$!
   OWNER_RECORD_PIDS="${OWNER_RECORD_PIDS:-} $arm"
+  if [ "$mode" = handling-abandoned ]; then
+    owner_fixture_wait "$home/child-arm"
+    read -r child_arm < "$home/child-arm"
+    OWNER_RECORD_PIDS="$OWNER_RECORD_PIDS $child_arm"
+  fi
   owner_fixture_wait "$home/watcher-singleton"
   FM_HOME="$home" FM_BIN="$ROOT/bin" "$ROOT/bin/fm-session-launch.sh" -- bash -ec '
     : > "$FM_HOME/launch-entered"
@@ -1335,6 +1349,9 @@ SH
     test -e "$FM_HOME/singleton-write-finished"
     if [ -e "$FM_HOME/downtime-case" ]; then
       grep -qF -f "$FM_HOME/downtime-case" "$FM_HOME/state/.watch-deliveries.log"
+    fi
+    if [ -e "$FM_HOME/state/demo.pr-poll-retirement" ]; then
+      grep -qF "rejected unauthenticated PR poll retirement receipts" "$FM_HOME/state/.wake-queue"
     fi
     : > "$FM_HOME/launch-published"
   ' > "$home/launch.out" 2>&1 &
@@ -1388,7 +1405,7 @@ SH
     assert_absent "$home/state/.lock" "a launch published using the predecessor's beacon"
     sleep 0.05
   done
-  if [ "$mode" = late-queued ] || [ "$mode" = handling-queued ]; then
+  if [ "$mode" = late-queued ] || [ "$mode" = handling-queued ] || [ "$mode" = handling-abandoned ]; then
     FM_HOME="$home" bash -ec '. "$1/fm-wake-lib.sh"; fm_wake_append check procevent:fixture:result "check: fixture result"' _ "$ROOT/bin" \
       || fail 'could not queue a process-event result before readiness'
   fi
@@ -1418,6 +1435,18 @@ SH
     sleep 0.05
   done
   grep -q '^watcher: started pid=' "$home/arm.out" || fail "arm did not confirm its watcher: $(cat "$home/arm.out")"
+  if [ "$mode" = handling-abandoned ]; then
+    read -r paused_watcher < "$home/state/.watch.lock/pid"
+    OWNER_RECORD_PIDS="$OWNER_RECORD_PIDS $paused_watcher"
+    kill -KILL "$arm" || fail 'could not kill the handling caller'
+    wait "$arm" 2>/dev/null || true
+    owner_fixture_wait_for_exit "$paused_watcher"
+    owner_fixture_wait_for_exit "$child_arm"
+    assert_absent "$home/state/.watch-deliveries.log" 'the abandoned watcher delivered without confirmation'
+    assert_grep 'check: fixture result' "$home/state/.wake-queue" 'the abandoned watcher lost the queued result'
+    pass 'session lock: a handling successor exits when the original caller dies'
+    return
+  fi
   if [ -n "$predecessor" ]; then
     if [ "$mode" = handling-empty ]; then
       assert_no_grep 'recovery-generation=' "$home/arm.out" 'the arm requested confirmation for an acknowledged generation'
@@ -1915,6 +1944,7 @@ if command -v node >/dev/null 2>&1 && [ "$(uname -s)" = Linux ]; then
   test_unbound_watch_arm_holds_claim_until_confirmed late-queued
   test_unbound_watch_arm_holds_claim_until_confirmed ordinary-retry
   test_unbound_watch_arm_holds_claim_until_confirmed handling-queued
+  test_unbound_watch_arm_holds_claim_until_confirmed handling-abandoned
   test_unbound_watch_arm_holds_claim_until_confirmed handling-retirement
   test_unbound_watch_arm_holds_claim_until_confirmed handling-empty
   test_away_watcher_holds_claim_across_owner_exit before

@@ -576,14 +576,23 @@ child_out=$(mktemp "$STATE/.watch-arm-output.XXXXXX") || {
 }
 handling_requested=0
 watcher_handling=${FM_WATCH_HANDLING_SUCCESSOR:-0}
+handling_caller_start=
 if fm_session_owner_mode_active "$STATE"; then
   [ "${FM_WATCH_REQUEST_HANDOFF:-0}" != 1 ] || handling_requested=1
   watcher_handling=$handling_requested
+  if [ "$handling_requested" -eq 1 ]; then
+    if ! handling_caller_start=$(fm_session_owner_token "$PPID"); then
+      stop_child
+      echo "watcher: FAILED - handling caller identity could not be verified"
+      exit 1
+    fi
+  fi
 elif [ -n "${FM_WATCH_PREDECESSOR_ARM_PID:-}" ]; then
   handling_requested=1
   watcher_handling=1
 fi
-FM_WATCH_HANDLING_SUCCESSOR="$watcher_handling" "$WATCH" >"$child_out" &
+FM_WATCH_HANDLING_SUCCESSOR="$watcher_handling" FM_WATCH_HANDLING_CALLER_PID="$PPID" \
+  FM_WATCH_HANDLING_CALLER_START="$handling_caller_start" "$WATCH" >"$child_out" &
 child=$!
 cycle_begin "$child" started "$(fm_pid_identity "$child" 2>/dev/null || true)"
 

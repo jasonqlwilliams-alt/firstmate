@@ -373,7 +373,7 @@ fleet_sync() (
   monitor_was_on=0
   case $- in *m*) monitor_was_on=1 ;; esac
   set -m 2>/dev/null || true
-  "$FM_ROOT/bin/fm-fleet-sync.sh" >"$tmp" 2>/dev/null &
+  "$FM_ROOT/bin/fm-fleet-sync.sh" 3>&- >"$tmp" 2>/dev/null &
   pid=$!
   start=$SECONDS
   while if [ -n "${FM_BOOTSTRAP_NETWORK_LOCK_GEN:-}" ]; then
@@ -384,7 +384,9 @@ fleet_sync() (
     elapsed=$((SECONDS - start))
     if [ "$elapsed" -ge "$timeout" ]; then
       if [ -n "${FM_BOOTSTRAP_NETWORK_LOCK_GEN:-}" ]; then
-        kill -CONT "-$pid" 2>/dev/null || true
+        if printf 'clone-timeout %s\n' "$pid" >&3; then
+          IFS= read -r -u 3 _ || true
+        fi
       else
         kill -TERM "-$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true
         wait "$pid" 2>/dev/null || true
@@ -1708,7 +1710,7 @@ detect_home_summary_publication() {
 local_phase && detect_local_tools
 if network_phase; then
   __fm_timing_stamp=$(fm_timing_now_ms)
-  gh auth status >/dev/null 2>&1 || echo "NEEDS_GH_AUTH"
+  gh auth status 3>&- >/dev/null 2>&1 || echo "NEEDS_GH_AUTH"
   fm_timing_record phase gh-auth "$__fm_timing_stamp"
 fi
 local_phase && detect_local_config
@@ -1737,6 +1739,7 @@ if [ "${FM_BOOTSTRAP_DETECT_ONLY:-0}" != 1 ]; then
       fm_timing_record phase fleet-sync "$__fm_timing_stamp"
     fi
   fi
+  [ -z "${FM_BOOTSTRAP_NETWORK_LOCK_GEN:-}" ] || exec 3>&-
   if network_phase; then
     if network_sweep_authorized 'dead-secondmate relaunch'; then
       __fm_timing_stamp=$(fm_timing_now_ms)

@@ -1242,7 +1242,7 @@ JS
   NODE_OPTIONS="--require=$preload" FM_TEST_CANCELLED_RUNNER_PID="$pid_file" \
     fm_test_run_fixture bash -uc '
       . "$1/bin/fm-timeout-lib.sh"
-      fm_run_startup_interruptible fm_run_startup_deadline --deadline-only 3 sleep 10
+      fm_run_startup_interruptible fm_run_startup_deadline --deadline-only --network-budget 3 3 bash -c "echo >&3; exec 3>&-; exec sleep 10"
     ' _ "$ROOT" || rc=$?
   [ "$rc" -eq 143 ] || fail "cancellation during spawn returned $rc instead of 143"
   read -r pid < "$pid_file" || fail 'the deadline runner did not spawn the fixture'
@@ -1266,6 +1266,8 @@ while :; do sleep 1; done
 SH
   cat > "$parent" <<'SH'
 #!/bin/bash
+echo >&3
+exec 3>&-
 set -m
 rollback() {
   (
@@ -1300,7 +1302,7 @@ childProcess.execFileSync = (file, args, ...options) => {
 JS
   FM_TEST_ROLLBACK="$home" FM_TEST_ROLLBACK_MODE="$mode" NODE_OPTIONS="--require=$preload" fm_test_start_fixture bash -uc '
     . "$1/bin/fm-timeout-lib.sh"
-    fm_run_startup_interruptible fm_run_startup_deadline --deadline-only 2 bash "$2" "$3"
+    fm_run_startup_interruptible fm_run_startup_deadline --deadline-only --network-budget 2 3 bash "$2" "$3"
   ' _ "$ROOT" "$parent" "$nested" || fail 'could not start the deadline rollback fixture'
   fixture=$FM_TEST_FIXTURE_PID
   for i in $(seq 1 260); do
@@ -1329,7 +1331,8 @@ test_unavailable_startup_scanner_prevents_work() {
     PATH="$fakebin:$PATH" FM_TEST_STARTUP_UNSCANNED="$ran" fm_test_run_fixture bash -uc '
       . "$1/bin/fm-timeout-lib.sh"
       shift
-      fm_run_startup_interruptible fm_run_startup_deadline "$@" 2 bash -c '\''
+      fm_run_startup_interruptible fm_run_startup_deadline "$@" --network-budget 2 2 bash -c '\''
+        echo >&3
         : > "$FM_TEST_STARTUP_UNSCANNED"
       '\''
     ' _ "$ROOT" ${options[@]+"${options[@]}"} > "$fakebin/output" 2>&1 || rc=$?
@@ -1452,8 +1455,19 @@ case "${FM_TEST_FLEET_MODE:-}" in
 esac
 wait "$!"
 SH
+  cat > "$root/bin/git" <<'SH'
+#!/bin/bash
+if [ "${FM_TEST_FLEET_MODE:-}" = fleet ] && [ "${3:-}" = symbolic-ref ]; then
+  : > "$FM_HOME/secondmate-check-started"
+  for _ in $(seq 1 160); do
+    [ ! -e "$FM_HOME/allow-secondmate-check" ] || break
+    sleep 0.05
+  done
+fi
+exec "$FM_TEST_REAL_GIT" "$@"
+SH
   printf '#!/bin/sh\nexit 0\n' > "$root/bin/gh"
-  chmod +x "$root/bin/fm-fleet-sync.sh" "$root/bin/gh"
+  chmod +x "$root/bin/fm-fleet-sync.sh" "$root/bin/gh" "$root/bin/git"
   if command -v jq >/dev/null 2>&1; then
     cat > "$root/bin/herdr" <<'SH'
 #!/bin/bash
@@ -1604,11 +1618,20 @@ JS
       FM_TEST_REPO_ROOT="$ROOT" FM_FAKE_HERDR_PID_FILE="$herdr_pid_file" \
       NODE_OPTIONS="--require=$home/fail-scan.cjs" FM_TEST_SWEEP_SCAN_FAILED="$scan_failure" \
       FM_TEST_SWEEP_ROLLBACK="$rollback" \
-      FM_TEST_FLEET_MODE="$deadline" \
+      FM_TEST_FLEET_MODE="$deadline" FM_TEST_REAL_GIT="$(type -P git)" \
       FM_FLEET_SYNC_BOOTSTRAP_TIMEOUT=2 \
       FM_FAKE_SUMMARY_SLEEP="$summary_sleep" FM_FAKE_CLONE_REFRESH="$clone" \
       fm_test_run_fixture "$root/bin/fm-session-launch.sh" -- "$home/owner" \
       || fail "the $deadline timeout launch fixture failed"
+    if [ "$deadline" = fleet ]; then
+      for i in $(seq 1 100); do
+        [ ! -e "$home/secondmate-check-started" ] || [ ! -e "$home/refresh-rollback" ] || break
+        sleep 0.05
+      done
+      assert_present "$home/secondmate-check-started" 'the secondmate check did not overlap clone refresh'
+      assert_present "$home/refresh-rollback" 'the clone deadline did not cancel refresh while the secondmate check was blocked'
+      : > "$home/allow-secondmate-check"
+    fi
     if [ "$deadline" = fleet-stopped ]; then
       for i in $(seq 1 50); do
         [ ! -s "$home/stopped-fleet-pid" ] || break

@@ -476,7 +476,7 @@ run_network_bootstrap() {  # <lock-pid> [legacy-sweep-budget]
       . "$1/fm-session-lock-record-lib.sh"
       fm_session_network_worker_owns_claim "$FM_STATE_OVERRIDE" || exit 75
     fi
-    "$1/fm-inactive-reconcile.sh" scan --startup >/dev/null 2>&1 || true
+    "$1/fm-inactive-reconcile.sh" scan --startup 3>&- >/dev/null 2>&1 || true
     exec "$1/fm-bootstrap.sh"
   ' _ "$SCRIPT_DIR"
 }
@@ -826,7 +826,6 @@ case "$MODE" in
     [ "$#" -eq 1 ] && fm_session_network_worker_owns_claim "$STATE" || exit 75
     run_home_summary 3>&-
     printf '\n' >&3 || exit 1
-    exec 3>&-
     run_network_bootstrap "$@"
     exit $?
     ;;

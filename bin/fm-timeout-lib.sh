@@ -200,16 +200,16 @@ fm_run_startup_interruptible() {
 # created. With --deadline-only, a command that exits normally without timing
 # out leaves its session alone. A caller holding a mutex across this call
 # therefore outlives every timed-out descendant.
-fm_run_startup_deadline() {  # [--deadline-only] [--network-budget seconds] <seconds> <command...>
-  local scope=startup scanner python= network_budget=
-  if [ "$1" = --deadline-only ]; then
+fm_run_startup_deadline() {  # [--deadline-only] --network-budget <seconds> <seconds> <command...>
+  local scope=startup scanner python= network_budget
+  if [ "${1:-}" = --deadline-only ]; then
     scope=deadline
     shift
   fi
-  if [ "$1" = --network-budget ]; then
-    network_budget=$2
-    shift 2
-  fi
+  [ "$#" -ge 4 ] && [ "$1" = --network-budget ] || return 2
+  network_budget=$2
+  case "$network_budget" in ''|*[!0-9]*|0) return 2 ;; esac
+  shift 2
   scanner=$(type -P ps) || {
     printf 'NETWORK_CHECKS: startup process scanner ps is unavailable\n' >&2
     return 127
@@ -225,12 +225,15 @@ fm_run_startup_deadline() {  # [--deadline-only] [--network-budget seconds] <sec
   exec node -e '
     const { execFileSync, spawn } = require("node:child_process");
     const { writeFileSync } = require("node:fs");
+    const { createInterface } = require("node:readline");
     const [scope, seconds, networkBudget, graceSeconds, scanner, python, command, ...args] = process.argv.slice(1);
     const diagnostic = process.env.FM_STARTUP_REAP_DIAGNOSTIC;
     const env = { ...process.env };
     delete env.FM_STARTUP_REAP_DIAGNOSTIC;
     if (scope === "startup") env.FM_TIMEOUT_STARTUP_SCOPE = "1";
     const cloneRefreshTimedOut = 76;
+    const grace = Number(graceSeconds) * 1000;
+    const termUntil = new Map();
     function signalGroup(group, signal) {
       try {
         process.kill(-group, signal);
@@ -286,27 +289,42 @@ for row in rows.splitlines():
     child = spawn(command, args, {
       detached: true,
       env,
-      stdio: networkBudget ? ["inherit", "inherit", "inherit", "pipe"] : "inherit",
+      stdio: ["inherit", "inherit", "inherit", "pipe"],
     });
     const expiresAt = performance.now() + Number(seconds) * 1000;
     deadline = setTimeout(() => stop(124), Number(seconds) * 1000);
-    const networkStart = child.stdio[3];
-    networkStart?.on("error", () => stop(1));
-    networkStart?.once("data", () => {
-      networkStart.destroy();
+    const control = child.stdio[3];
+    const frames = createInterface({ input: control });
+    frames.on("error", () => stop(1));
+    frames.once("line", () => {
       if (reaping) return;
       clearTimeout(deadline);
       deadline = setTimeout(() => stop(124),
         Math.min(Number(networkBudget) * 1000, expiresAt - performance.now()));
+      frames.once("line", (line) => {
+        if (reaping) return;
+        const match = /^clone-timeout ([1-9][0-9]*)$/.exec(line);
+        if (!match) return stop(1);
+        const group = Number(match[1]);
+        try {
+          if (sessionGroups(child.pid).has(group)) {
+            stopGroup(group, performance.now());
+            signalGroup(group, "SIGCONT");
+          }
+          control.write("\n");
+        } catch {
+          stop(1);
+        }
+      });
     });
     child.once("error", (error) => {
       clearTimeout(deadline);
-      networkStart?.destroy();
+      control.destroy();
       console.error(error.message);
       process.exitCode = interrupted ?? 127;
     });
     child.once("exit", (code, exitSignal) => {
-      networkStart?.destroy();
+      control.destroy();
       if (scope === "deadline" && interrupted === undefined && exitSignal === null
           && code !== 124 && code !== cloneRefreshTimedOut) {
         clearTimeout(deadline);
@@ -317,13 +335,21 @@ for row in rows.splitlines():
     });
     if (interrupted !== undefined) stop(interrupted);
 
+    function stopGroup(group, now) {
+      const until = termUntil.get(group);
+      if (until === undefined) {
+        signalGroup(group, "SIGTERM");
+        termUntil.set(group, now + grace);
+      } else if (now >= until) {
+        signalGroup(group, "SIGKILL");
+      }
+    }
+
     function reapSession(session) {
       if (reaping) return;
       reaping = true;
       clearTimeout(deadline);
-      networkStart?.destroy();
-      const grace = Number(graceSeconds) * 1000;
-      const termUntil = new Map();
+      control.destroy();
       let firstGraceEnds, holdReason;
       function reportHold(reason) {
         if (holdReason) return;
@@ -331,15 +357,6 @@ for row in rows.splitlines():
         const message = `NETWORK_CHECKS: startup cleanup unproven, claim held (${reason}). If the claim persists, restart the host before starting this home again.`;
         if (diagnostic) {
           try { writeFileSync(diagnostic, message + "\n", { flag: "wx" }); } catch {}
-        }
-      }
-      function stopGroup(group, now) {
-        const until = termUntil.get(group);
-        if (until === undefined) {
-          signalGroup(group, "SIGTERM");
-          termUntil.set(group, now + grace);
-        } else if (now >= until) {
-          signalGroup(group, "SIGKILL");
         }
       }
       function reap(confirmOnly = false) {
