@@ -1,0 +1,23 @@
+FM_TEST_BEGIN 2026-12-05T01:24:23Z tests/fm-backup-helm.test.sh family=standalone expected_gate_skip=none
+ok - condition classifies Claude all_models runway
+ok - probe demands a correct answer and reports why a successor does not answer
+ok - mid-turn Claude is waited out and never interrupted
+ok - a successor that does not answer refuses the handover before any pane send
+ok - handover never defaults a successor
+ok - unsupported backends are refused
+ok - handover requires an explicit FM_HOME
+ok - quota backup refuses fresh-session mode before pane mutation
+ok - quota backup rechecks fresh mode before /stow and again before launch
+ok - idle handover stows, exits, and launches the configured successor
+ok - a cursor successor keeps the proven interactive Cursor primary shape
+ok - already-released lock skips /stow and /exit then launches
+ok - unreadable lock status refuses the handover
+ok - arm refuses an unset, default, ineligible, or malformed successor by name
+ok - arm registers the when-watch and retire cleans it up
+ok - arm refuses a configured successor that does not answer
+ok - armed Herdr handover reaches the live supervisor when a dead worker claimed its pane ID
+FM_TEST_END 2026-12-05T01:24:31Z tests/fm-backup-helm.test.sh exit=0 duration_ms=7871 gate_skip=false
+FM_TEST_SUMMARY total=1 failed=0 skipped_gate=0 duration_ms=7951
+FM_TEST_SUMMARY_FAMILY family=standalone count=1 duration_ms=7871 failed=0
+FM_TEST_SLOWEST rank=1 script=tests/fm-backup-helm.test.sh duration_ms=7871
+runner_exit=0

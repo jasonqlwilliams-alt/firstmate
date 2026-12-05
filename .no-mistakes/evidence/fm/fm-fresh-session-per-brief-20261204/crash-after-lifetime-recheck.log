@@ -1,0 +1,35 @@
+FRESH START AFTER EXIT
+{"pane_id":"w3:p1","terminal_id":"term_661d8d9fe8c574","agent":"claude","agent_status":"unknown"}
+Before final pane response: predecessor lock=292; live successor PID=8843.
+   8843 claude          S
+Successor PID 8843 is gone. Returning the already captured response from real Herdr.
+Lock after interrupted fresh SessionStart: PID=292. Original predecessor was PID=292.
+lock: stale (pid 292 dead, reused, or not a harness)
+292
+start=proc:29122380
+Original launcher exited 2
+primary-start: primary detection timed out; inspect the prepared receipt and pane, do not resend
+result_owner=292 predecessor=292 killed_pid=8843
+true
+exit 0
+initialization_reason=current primary has not completed native session-start
+agent_detected=true
+primary_initialized=false
+recovery_ready=false
+supervision_healthy=false
+home={run-worktree}/.fresh-crash/home
+session=fm-lab-fresh
+workspace=w4
+tab=w4:t1
+pane=w4:p1
+agent_detected=true
+primary_initialized=true
+recovery_ready=true
+supervision_healthy=true
+home={run-worktree}/.fresh-crash/home
+session=fm-lab-fresh
+workspace=w4
+tab=w4:t1
+pane=w4:p1
+Replacement successfully acquired the original handoff. PID=12801, pane=w4:p1.
+Named lab stopped and deleted.

@@ -1,0 +1,81 @@
+FM_TEST_BEGIN 2026-12-05T01:08:09Z tests/fm-primary-start.test.sh family=standalone expected_gate_skip=none
+ok - fresh boot submits one environment-bound interactive Claude launch and distinguishes initialization
+ok - repeated start recognizes the live home primary without sending another prompt
+ok - retry finishes the pending helm name without relaunching or touching another agent
+ok - an unrelated home Claude is preserved while a fresh helm pane is launched
+ok - an unrelated busy Claude is preserved while a fresh helm pane is launched
+ok - a personal workspace at the primary home is not adopted
+ok - a display-renamed helm workspace does not collide or get adopted
+ok - a terminal-bound launch receipt proves the new helm during a foreground tool
+ok - a recycled pane id without the recorded terminal cannot prove primary identity
+ok - a live session lock proves the exact primary pane without a launch receipt
+ok - a lock-proven busy helm remains ready without another launch
+ok - auto mode and the existing cleaned server-start owner are used
+ok - invalid, empty and dangling permission policy refuse before terminal mutation
+ok - a live harness lock without a matching primary refuses and preserves ownership
+ok - malformed session ownership fails closed
+ok - an incompatible server is preserved without restart
+ok - restored home workspace gets a fresh launch tab while its utility shell is preserved
+ok - a matching label without home evidence gets a fresh primary workspace
+ok - a changed terminal between creation and submission prevents command delivery
+ok - a lost create response retains uncertainty and prevents duplicate creation on retry
+ok - a timed-out launch is not resubmitted into its retained shell
+ok - ready never starts a stopped server
+ok - current initialized generation with no mates or supervision demand is ready
+ok - launcher readiness rejects PID-only completion and old start tokens
+ok - recovery readiness and first-Stop supervision health are independent
+ok - unfinished, failed, stale-owner, recycled-pid and probe-only generations do not satisfy the gate
+ok - registered missing mates and unavailable home-binding support keep layout gated
+ok - only the existing home-binding owner can establish a recovered mate endpoint
+ok - unsupported primary harnesses and backends refuse before mutation
+ok - simultaneous starts serialize before workspace creation
+ok - remote readiness requires home-bound liveness and a matching parent endpoint
+ok - ready leaves all durable private-state bytes unchanged
+ok - Claude autoarm accepts a fresh beacon after the watcher exits
+ok - stale and absent Claude autoarm evidence remain unhealthy without blocking recovery
+ok - the public startup-generation readiness probe creates no state even for an absent home
+ok - lock acquisition uses the home flag even with a separate config directory
+ok - fresh mode honors an in-home config link and ignores a foreign config link
+ok - preparation requires the verified owner and a complete local checkpoint
+ok - a write error during decision output leaves no handoff note or receipt
+ok - opted-in lock owner publishes the complete private brief handoff before launch
+ok - non-Markdown handoff retains due captain calls and excludes closed or unrelated work
+ok - fresh start binds the note before submitting a launch whose acknowledgement may be lost
+ok - the correct note alone cannot claim the stale predecessor lock from outside the recorded pane
+ok - the recorded-pane successor wins a concurrent retry after interrupted publication even with a different Herdr on PATH
+ok - preparation preserves the old binding until the previous launch is settled
+ok - live start and next preparation settle a proven interrupted launch without resubmitting
+ok - both Claude Stop hooks protect the new owner from a competing session
+ok - a reused PID gets its own Stop recovery and failure episode
+ok - a Stop hook whose lock owner changed before watcher admission stays silent
+ok - turning off the flag refuses the submitted fresh launch and lets the resumed session acquire
+ok - the refused fresh launch leaves the resumed session Stop budget intact after opt-out
+ok - a consumed receipt cannot report or launch a fresh brief
+ok - the fresh launcher waits for agent registration without resubmitting the pane
+ok - readiness refuses an ambiguous rollback while both panes stay open
+ok - a different brief launches after the previous refused pane closes
+ok - rollback starts a new Stop failure episode after the fresh owner exits
+lock acquired: launch pid 3883229
+initialization_reason=current primary has not completed native session-start
+agent_detected=true
+primary_initialized=false
+recovery_ready=false
+supervision_healthy=false
+home={run-worktree}/.fresh-validation/tmp/fm-primary-start.2FjKFA/home with spaces
+session=fixture
+workspace=w1
+tab=w1:t1
+pane=w1:p1
+lock acquired: launch pid 3884347
+ok - the recorded-pane launch-v1 claimant alone can replace the stale predecessor
+firstmate watcher wake - one supervision event needs a handling turn now.
+signal: launch owner wake
+Run bin/fm-wake-drain.sh first, handle the wake, then run its exact WAKE_ACK_REQUIRED --ack-through command. Until that post-handling acknowledgement, interruption leaves the wake durable for idempotent re-handling. This Stop hook owns watcher continuity: when the handling turn ends, the next needed cycle arms automatically - do NOT run bin/fm-watch-arm.sh after an ordinary wake.
+firstmate watcher auto-arm FAILED - the Stop-owned automatic supervision mechanism is broken after 1 bounded attempts, and no live watcher with a fresh beacon was verified.
+Do not launch a manual background arm from this notice; investigate the automatic Stop hook and watcher startup before ending blind.
+ok - launch-bound Stop blocks before rewake and keeps the session PID only on rewake
+FM_TEST_END 2026-12-05T01:12:16Z tests/fm-primary-start.test.sh exit=0 duration_ms=246218 gate_skip=false
+FM_TEST_SUMMARY total=1 failed=0 skipped_gate=0 duration_ms=246330
+FM_TEST_SUMMARY_FAMILY family=standalone count=1 duration_ms=246218 failed=0
+FM_TEST_SLOWEST rank=1 script=tests/fm-primary-start.test.sh duration_ms=246218
+runner_exit=0

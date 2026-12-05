@@ -1,0 +1,10 @@
+<system-reminder>
+SessionStart:startup hook success: <persisted-output>
+Output too large (11.3KB). Full output saved to: {run-worktree}/.fresh-validation/live-user/claude/projects/-home-jason--no-mistakes-worktrees-e95238b70e4e-01M91QZSWN8TM222PJDE81NC3H--fresh-validation-home/0bc46d46-61b8-4bb6-9b26-2feba30b8e80/tool-results/hook-f999102c-3bf8-4ae1-af6e-7316968ba68e-ea679df35889ad0e94c16d17965603b6-stdout.txt
+
+lock acquired: harness pid 9101
+BRIEF HANDOFF
+Read the handoff for lab-brief-42 at {run-worktree}/.fresh-validation/home/data/session-handoffs/lab-brief-42-H86Sf9.md.
+WAKE QUEUE
+123	4	signal	sample	LAB WAKE 4
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 4 --recovery-generation 8445.1796433456.IjcPDi

@@ -1,0 +1,164 @@
+Network in lab: lo               UNKNOWN        127.0.0.1/8 ::1/128 
+Versions: herdr 0.9.5
+2.1.337 (Claude Code)
+installed claude integration hook to {run-worktree}/.fresh-validation/live-user/claude/hooks/herdr-agent-state.sh
+ensured claude settings at {run-worktree}/.fresh-validation/live-user/claude/settings.json
+{"client":"0.9.5","session":"fm-lab-fresh","running":true,"socket":".xdg/herdr/sessions/fm-lab-fresh/herdr.sock"}
+
+FLAG OFF FIRST START
+exit 2
+primary-start: fresh-session-per-brief is disabled
+primary-start: home pane w2:p1 has ambiguous agent state
+Initial ordinary launcher exit=2
+exit 0
+supervision_reason=stale-beacon
+agent_detected=true
+primary_initialized=true
+recovery_ready=true
+supervision_healthy=false
+home={run-worktree}/.fresh-validation/home
+session=fm-lab-fresh
+workspace=w2
+tab=w2:t1
+pane=w2:p1
+supervision_reason=stale-beacon
+agent_detected=true
+primary_initialized=true
+recovery_ready=true
+supervision_healthy=false
+home={run-worktree}/.fresh-validation/home
+session=fm-lab-fresh
+workspace=w2
+tab=w2:t1
+pane=w2:p1
+Prior Claude session=23822d66-014d-44c0-b624-619a7db04a57, PID=291, pane=w2:p1
+
+PREPARE A SYNTHETIC BRIEF
+missing-work exited 2
+jq: error (at {run-worktree}/.fresh-validation/home/data/missing-work.json:17): checkpoint requires goal, completed_work, current_state, next_step, nonempty evidence_paths (paths or one none - <reason> entry), fences and timestamped decisions
+primary-start: invalid brief checkpoint
+malformed-evidence exited 2
+jq: error (at {run-worktree}/.fresh-validation/home/data/malformed-evidence.json:18): checkpoint requires goal, completed_work, current_state, next_step, nonempty evidence_paths (paths or one none - <reason> entry), fences and timestamped decisions
+primary-start: invalid brief checkpoint
+foreign-checkpoint exited 2
+primary-start: checkpoint resolves outside this home's private data directory
+prepare exited 0
+handoff_note={run-worktree}/.fresh-validation/home/data/session-handoffs/lab-brief-42-Ej10Yl.md
+# Brief handoff: lab-brief-42
+
+Captured at 2026-12-05T01:23:57Z.
+
+## Goal
+
+Coordinate synthetic parcel delivery
+
+## Completed work
+
+Counted 42 parcels
+
+## Current state
+
+Waiting for carrier confirmation
+
+## Evidence paths
+
+- data/sample/report.md
+
+## Next exact step
+
+Reply to the carrier after the captain approves
+
+## Fences
+
+- No shipment or build work in the primary
+
+## Recorded captain decisions (UTC)
+
+- 2026-12-04T01:02:03Z Keep the rollout gated
+
+## Backlog and holds
+
+Source: {run-worktree}/.fresh-validation/home/data/backlog.md
+
+- [ ] sample - Coordinate delivery (blocked-by: approval)
+- [ ] approval - Approve rollout (hold: rollout approval) (hold-kind: captain)
+  Hold owner: captain. Reason: rollout approval
+- [ ] vendor - Await vendor (hold: Vendor team must confirm) (hold-kind: external)
+  Hold owner: external. Reason: Vendor team must confirm
+
+## In-flight workers and recorded panes
+
+### sample
+
+Source: {run-worktree}/.fresh-validation/home/state/sample.meta
+Endpoint: herdr fm-lab-fresh:w2:p2
+Evidence: {run-worktree}/.fresh-validation/home/state/sample.status
+Evidence: {run-worktree}/.fresh-validation/home/data/sample/report.md
+
+## Open decision events
+
+### {run-worktree}/.fresh-validation/home/state/sample.status (wake-event history)
+
+sample-review	needs-decision	review the result
+
+## Unacknowledged wakes
+
+Source: {run-worktree}/.fresh-validation/home/state/.wake-queue
+
+123	4	signal	sample	LAB WAKE 4
+exit 2
+primary-start: the outgoing Claude still holds the lock; exit it normally before starting the brief
+
+QUOTA BACKUP REFUSES FRESH HOME
+exit 1
+error: quota backup is incompatible with config/fresh-session-per-brief
+exit 1
+error: quota backup is incompatible with config/fresh-session-per-brief
+
+FRESH START AFTER EXIT
+Launch gate held before real Herdr submission. Predecessor is dead. Reserved pane=w3:p1, lock PID=291.
+exit 2
+primary-start: another primary launch is in progress
+{"path": "/v1/messages?beta=true", "turn": "turn-11", "message_count": 1, "markers": ["REAL LAB RIVAL", "READ-ONLY SESSION", "WAKE QUEUE", "claimant does not match"]}
+Rival pane=w3:p2 refused with the valid note and did not acquire or drain.
+Interrupted launcher exited 2
+Lab intentionally discarded the response after the real Herdr accepted pane run.
+primary-start: launch outcome is unknown; receipt retained, no retry
+Same recorded pane completed native launch after the response was dropped.
+exit 0
+agent_detected=true
+primary_initialized=true
+recovery_ready=true
+supervision_healthy=true
+home={run-worktree}/.fresh-validation/home
+session=fm-lab-fresh
+workspace=w3
+tab=w3:t1
+pane=w3:p1
+agent_detected=true
+primary_initialized=true
+recovery_ready=true
+supervision_healthy=true
+home={run-worktree}/.fresh-validation/home
+session=fm-lab-fresh
+workspace=w3
+tab=w3:t1
+pane=w3:p1
+Fresh Claude session=76aa43dd-e39e-4430-8433-f305d9f0aca4, PID=8980, pane=w3:p1
+{"path": "/v1/messages?beta=true", "turn": "turn-12", "message_count": 1, "markers": ["LAB WAKE 4", "session-handoffs", "BRIEF HANDOFF", "Read the handoff for", "WAKE QUEUE", "Read the prepared brief handoff", "Take the primary role in this home", "lock acquired"]}
+
+STOP HOOK BELONGS TO THE SUCCESSOR
+Versioned owner record:
+
+epoch=5 owner_pid=15328 outcome=arming updated_at=1796433852 session_generation=2981e332b1e7b87b118d287a1123b86330d8156e9dad2c54949215381e08353a
+Fresh lock PID 8980; Stop ledger:
+epoch=5 owner_pid=15328 outcome=arming updated_at=1796433852 session_generation=2981e332b1e7b87b118d287a1123b86330d8156e9dad2c54949215381e08353a
+
+ROLL BACK TO THE ORIGINAL TRANSCRIPT
+exit 2
+primary-start: fresh-session-per-brief is disabled
+{"path": "/v1/messages?beta=true", "turn": "turn-16", "message_count": 15, "markers": ["REAL LAB PREDECESSOR", "REAL LAB RESUME", "WAKE QUEUE", "FLEET STATE", "Take the primary role in this home", "lock acquired"]}
+grep: {run-worktree}/.fresh-validation/rollback-digest.log: No such file or directory
+Resumed Claude session=23822d66-014d-44c0-b624-619a7db04a57, PID=17649, pane=w4:p1
+lock acquired: launch pid 17649
+Named lab stopped and deleted.

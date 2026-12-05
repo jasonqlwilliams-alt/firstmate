@@ -1,0 +1,37 @@
+FM_TEST_BEGIN 2026-12-05T01:15:54Z tests/fm-session-lock-ancestry.test.sh family=watcher-wake-lock expected_gate_skip=none
+ok - session-lock: a version-named Claude Code session is identified from its install path and argv[0]
+ok - session-lock: ordinary script paths under a harness directory are not harness processes
+ok - session-lock: ownership stops at the first non-harness gap above the contiguous run
+ok - session-lock: a live version-named session holding the lock is not mistaken for a stale owner
+ok - session-lock e2e: a version-named session claims the home and arms supervision
+ok - session-lock e2e: a session parented by a harness-named daemon claims the home and arms supervision
+ok - session-lock e2e: a version-named session under a harness-named daemon keeps its own lock
+ok - session lock: acquisition publishes one PID line and a separate start-time record
+ok - session lock: a reused pid with a different start time no longer holds the lock
+ok - session lock: a live owner whose start time matches keeps its lock
+ok - session lock: a live legacy PID is honored with a missing or unrelated sidecar
+ok - session lock: legacy renewal skips a held sweep and later adds a sidecar without rewriting the PID
+ok - session lock: a reader across publication sees only complete fixture PIDs
+ok - session lock: a failed lookup permits legacy acquisition and renewal during a sweep
+ok - session lock: a failed renewal preserves its existing start record
+ok - session lock: ps start times match across reader timezones
+ok - session lock: malformed or empty owner records are never owned
+ok - session lock: a true detached launch retains one generation across exec and detached tools with denied ps
+error: no valid session launch binding; enter through fm-session-launch.sh or run fm-session-start.sh
+ok - session lock: sibling launches contend, stopped owners stay live and a nested home gets a fresh binding
+ok - session lock: an unreadable live process remains occupied and preserves its lease
+error: another live firstmate session holds the lock (pid 240978)
+error: another live firstmate session holds the lock (pid 240978)
+ok - session lock: a killed publisher at each different-PID commit boundary leaves one recoverable owner
+ok - session lock: same-PID takeover commits at the proof rename and survives an interrupted publisher
+lock acquired: launch pid 246802
+ok - session lock: PID reuse cannot pin the publication mutex
+ok - session lock: a legacy writer paused before cutover cannot replace a versioned owner
+lock acquired: launch pid 249149
+ok - session lock: a reparented executor loses mutation authority on anchor SIGKILL
+ok - session lock: a daemonizing adapter binds the continuing engine on its ready callback
+FM_TEST_END 2026-12-05T01:16:12Z tests/fm-session-lock-ancestry.test.sh exit=0 duration_ms=18362 gate_skip=false
+FM_TEST_SUMMARY total=1 failed=0 skipped_gate=0 duration_ms=18429
+FM_TEST_SUMMARY_FAMILY family=watcher-wake-lock count=1 duration_ms=18362 failed=0
+FM_TEST_SLOWEST rank=1 script=tests/fm-session-lock-ancestry.test.sh duration_ms=18362
+runner_exit=0

@@ -1,0 +1,6 @@
+epoch=6 owner_pid=14628 outcome=arming updated_at=1796433462 session_pid=9101
+start=proc:29083673
+Current lock PID and start:
+9101
+start=proc:29083673
+2026-12-05T01:17:42Z pid=15126

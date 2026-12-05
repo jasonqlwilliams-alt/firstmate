@@ -1,0 +1,40 @@
+FRESH START AFTER EXIT
+{"pane_id":"w3:p1","terminal_id":"term_661d8d25d4d374","agent":"claude","agent_status":"unknown"}
+Before final pane response: predecessor lock=290; live successor PID=7128.
+   7128 claude          S
+Successor PID 7128 is gone. Returning the already captured response from real Herdr.
+Lock after interrupted fresh SessionStart: PID=7128. Original predecessor was PID=290.
+lock: stale (pid 7128 dead, reused, or not a harness)
+7128
+start=proc:29111020
+Lock status on a second request for the same brief:
+retry exited 2
+primary-start: another primary launch is in progress
+original launcher exited 1
+primary-start: primary detection timed out; inspect the prepared receipt and pane, do not resend
+
+Unexpected exit on line 1: bin/fm-primary-start.sh "$1" --home "$FM_HOME" --backend herdr --session "$HERDR_SESSION" --harness claude "${@:2}"
+[{"agent_status":"unknown","cwd":"{run-worktree}/.fresh-crash/live-user","focused":true,"foreground_cwd":"{run-worktree}/.fresh-crash/live-user","pane_id":"w1:p1","revision":1,"scroll":{"max_offset_from_bottom":0,"offset_from_bottom":0,"viewport_rows":41},"tab_id":"w1:t1","terminal_id":"term_661d8d17122491","terminal_title":"@Lights:~","terminal_title_stripped":"@Lights:~","workspace_id":"w1"},{"agent_status":"unknown","cwd":"{run-worktree}/.fresh-crash/foreign","focused":false,"foreground_cwd":"{run-worktree}/.fresh-crash/foreign","pane_id":"w2:p2","revision":1,"scroll":{"max_offset_from_bottom":0,"offset_from_bottom":0,"viewport_rows":41},"tab_id":"w2:t2","terminal_id":"term_661d8d1e630f33","terminal_title":"@Lights:{run-worktree}/.fresh-crash/foreign","terminal_title_stripped":"@Lights:{run-worktree}/.fresh-crash/foreign","workspace_id":"w2"}]
+{"path": "/v1/messages?beta=true", "turn": "turn-1", "message_count": 1, "markers": ["Take the primary role in this home"]}
+{"path": "/v1/messages?beta=true", "turn": "turn-2", "message_count": 1, "markers": ["WAKE QUEUE", "FLEET STATE", "Take the primary role in this home", "lock acquired"]}
+{"path": "/v1/messages?beta=true", "turn": "turn-3", "message_count": 1, "markers": ["REAL LAB PREDECESSOR"]}
+{"path": "/v1/messages?beta=true", "turn": "turn-4", "message_count": 3, "markers": ["REAL LAB PREDECESSOR", "WAKE QUEUE", "FLEET STATE", "Take the primary role in this home", "lock acquired"]}
+{"path": "/v1/messages?beta=true", "turn": "turn-5", "message_count": 5, "markers": ["REAL LAB PREDECESSOR", "WAKE QUEUE", "FLEET STATE", "Take the primary role in this home", "lock acquired"]}
+{"path": "/v1/messages?beta=true", "turn": "turn-6", "message_count": 7, "markers": ["REAL LAB PREDECESSOR", "WAKE QUEUE", "FLEET STATE", "Take the primary role in this home", "lock acquired"]}
+{"path": "/v1/messages?beta=true", "turn": "turn-7", "message_count": 9, "markers": ["REAL LAB PREDECESSOR", "WAKE QUEUE", "FLEET STATE", "Take the primary role in this home", "lock acquired"]}
+{"path": "/v1/messages?beta=true", "turn": "turn-8", "message_count": 11, "markers": ["REAL LAB PREDECESSOR", "WAKE QUEUE", "FLEET STATE", "Take the primary role in this home", "lock acquired"]}
+{"path": "/v1/messages?beta=true", "turn": "turn-9", "message_count": 11, "markers": ["REAL LAB PREDECESSOR", "WAKE QUEUE", "FLEET STATE", "Take the primary role in this home", "lock acquired"]}
+result_owner=7128 predecessor=290 killed_pid=7128
+
+Unexpected exit on line 155: [ "$result_owner" = "$prior_pid" ]
+[{"agent_status":"unknown","cwd":"{run-worktree}/.fresh-crash/live-user","focused":true,"foreground_cwd":"{run-worktree}/.fresh-crash/live-user","pane_id":"w1:p1","revision":1,"scroll":{"max_offset_from_bottom":0,"offset_from_bottom":0,"viewport_rows":41},"tab_id":"w1:t1","terminal_id":"term_661d8d17122491","terminal_title":"@Lights:~","terminal_title_stripped":"@Lights:~","workspace_id":"w1"},{"agent_status":"unknown","cwd":"{run-worktree}/.fresh-crash/foreign","focused":false,"foreground_cwd":"{run-worktree}/.fresh-crash/foreign","pane_id":"w2:p2","revision":1,"scroll":{"max_offset_from_bottom":0,"offset_from_bottom":0,"viewport_rows":41},"tab_id":"w2:t2","terminal_id":"term_661d8d1e630f33","terminal_title":"@Lights:{run-worktree}/.fresh-crash/foreign","terminal_title_stripped":"@Lights:{run-worktree}/.fresh-crash/foreign","workspace_id":"w2"}]
+{"path": "/v1/messages?beta=true", "turn": "turn-1", "message_count": 1, "markers": ["Take the primary role in this home"]}
+{"path": "/v1/messages?beta=true", "turn": "turn-2", "message_count": 1, "markers": ["WAKE QUEUE", "FLEET STATE", "Take the primary role in this home", "lock acquired"]}
+{"path": "/v1/messages?beta=true", "turn": "turn-3", "message_count": 1, "markers": ["REAL LAB PREDECESSOR"]}
+{"path": "/v1/messages?beta=true", "turn": "turn-4", "message_count": 3, "markers": ["REAL LAB PREDECESSOR", "WAKE QUEUE", "FLEET STATE", "Take the primary role in this home", "lock acquired"]}
+{"path": "/v1/messages?beta=true", "turn": "turn-5", "message_count": 5, "markers": ["REAL LAB PREDECESSOR", "WAKE QUEUE", "FLEET STATE", "Take the primary role in this home", "lock acquired"]}
+{"path": "/v1/messages?beta=true", "turn": "turn-6", "message_count": 7, "markers": ["REAL LAB PREDECESSOR", "WAKE QUEUE", "FLEET STATE", "Take the primary role in this home", "lock acquired"]}
+{"path": "/v1/messages?beta=true", "turn": "turn-7", "message_count": 9, "markers": ["REAL LAB PREDECESSOR", "WAKE QUEUE", "FLEET STATE", "Take the primary role in this home", "lock acquired"]}
+{"path": "/v1/messages?beta=true", "turn": "turn-8", "message_count": 11, "markers": ["REAL LAB PREDECESSOR", "WAKE QUEUE", "FLEET STATE", "Take the primary role in this home", "lock acquired"]}
+{"path": "/v1/messages?beta=true", "turn": "turn-9", "message_count": 11, "markers": ["REAL LAB PREDECESSOR", "WAKE QUEUE", "FLEET STATE", "Take the primary role in this home", "lock acquired"]}
+Named lab stopped and deleted.

@@ -1,0 +1,152 @@
+Network in lab: lo               UNKNOWN        127.0.0.1/8 ::1/128 
+Versions: herdr 0.9.5
+2.1.337 (Claude Code)
+installed claude integration hook to {run-worktree}/.fresh-validation/live-user/claude/hooks/herdr-agent-state.sh
+ensured claude settings at {run-worktree}/.fresh-validation/live-user/claude/settings.json
+{"client":"0.9.5","session":"fm-lab-fresh","running":true,"socket":".xdg/herdr/sessions/fm-lab-fresh/herdr.sock"}
+
+FLAG OFF FIRST START
+exit 2
+primary-start: fresh-session-per-brief is disabled
+primary-start: home pane w2:p1 has ambiguous agent state
+Initial ordinary launcher exit=2
+exit 0
+agent_detected=true
+primary_initialized=true
+recovery_ready=true
+supervision_healthy=true
+home={run-worktree}/.fresh-validation/home
+session=fm-lab-fresh
+workspace=w2
+tab=w2:t1
+pane=w2:p1
+agent_detected=true
+primary_initialized=true
+recovery_ready=true
+supervision_healthy=true
+home={run-worktree}/.fresh-validation/home
+session=fm-lab-fresh
+workspace=w2
+tab=w2:t1
+pane=w2:p1
+Prior Claude session=e3049042-7fcf-4ab5-b367-c16dea16bb49, PID=291, pane=w2:p1
+
+PREPARE A SYNTHETIC BRIEF
+missing-work exited 2
+jq: error (at {run-worktree}/.fresh-validation/home/data/missing-work.json:17): checkpoint requires goal, completed_work, current_state, next_step, nonempty evidence_paths (paths or one none - <reason> entry), fences and timestamped decisions
+primary-start: invalid brief checkpoint
+malformed-evidence exited 2
+jq: error (at {run-worktree}/.fresh-validation/home/data/malformed-evidence.json:18): checkpoint requires goal, completed_work, current_state, next_step, nonempty evidence_paths (paths or one none - <reason> entry), fences and timestamped decisions
+primary-start: invalid brief checkpoint
+foreign-checkpoint exited 2
+primary-start: checkpoint resolves outside this home's private data directory
+prepare exited 0
+handoff_note={run-worktree}/.fresh-validation/home/data/session-handoffs/lab-brief-42-H86Sf9.md
+# Brief handoff: lab-brief-42
+
+Captured at 2026-12-05T01:17:35Z.
+
+## Goal
+
+Coordinate synthetic parcel delivery
+
+## Completed work
+
+Counted 42 parcels
+
+## Current state
+
+Waiting for carrier confirmation
+
+## Evidence paths
+
+- data/sample/report.md
+
+## Next exact step
+
+Reply to the carrier after the captain approves
+
+## Fences
+
+- No shipment or build work in the primary
+
+## Recorded captain decisions (UTC)
+
+- 2026-12-04T01:02:03Z Keep the rollout gated
+
+## Backlog and holds
+
+Source: {run-worktree}/.fresh-validation/home/data/backlog.md
+
+- [ ] sample - Coordinate delivery (blocked-by: approval)
+- [ ] approval - Approve rollout (hold: rollout approval) (hold-kind: captain)
+  Hold owner: captain. Reason: rollout approval
+- [ ] vendor - Await vendor (hold: Vendor team must confirm) (hold-kind: external)
+  Hold owner: external. Reason: Vendor team must confirm
+
+## In-flight workers and recorded panes
+
+### sample
+
+Source: {run-worktree}/.fresh-validation/home/state/sample.meta
+Endpoint: herdr fm-lab-fresh:w2:p2
+Evidence: {run-worktree}/.fresh-validation/home/state/sample.status
+Evidence: {run-worktree}/.fresh-validation/home/data/sample/report.md
+
+## Open decision events
+
+### {run-worktree}/.fresh-validation/home/state/sample.status (wake-event history)
+
+sample-review	needs-decision	review the result
+
+## Unacknowledged wakes
+
+Source: {run-worktree}/.fresh-validation/home/state/.wake-queue
+
+123	4	signal	sample	LAB WAKE 4
+exit 2
+primary-start: the outgoing Claude still holds the lock; exit it normally before starting the brief
+
+QUOTA BACKUP REFUSES FRESH HOME
+exit 1
+error: quota backup is incompatible with config/fresh-session-per-brief
+exit 1
+error: quota backup is incompatible with config/fresh-session-per-brief
+
+FRESH START AFTER EXIT
+exit 0
+agent_detected=true
+primary_initialized=true
+recovery_ready=true
+supervision_healthy=true
+home={run-worktree}/.fresh-validation/home
+session=fm-lab-fresh
+workspace=w3
+tab=w3:t1
+pane=w3:p1
+agent_detected=true
+primary_initialized=true
+recovery_ready=true
+supervision_healthy=true
+home={run-worktree}/.fresh-validation/home
+session=fm-lab-fresh
+workspace=w3
+tab=w3:t1
+pane=w3:p1
+Fresh Claude session=0bc46d46-61b8-4bb6-9b26-2feba30b8e80, PID=9101, pane=w3:p1
+   9101 claude          ~/.local/bin/claude --dangerously-skip-permissions --settings {"feedbackDrafts":"off","attribution":{"commit":"","pr":"","sessionUrl":false}} Take the primary role in this home. Read the native session-start digest; run bin/fm-session-start.sh exactly once only if it was not delivered. Defer auxiliary tabs and relabeling. Finish current-generation secondmate recovery through the existing owners, then check bin/fm-primary-start.sh ready with this exact home, backend herdr, harness claude, session and workspace. Only after recovery_ready=true run any private layout with those exact IDs. Follow the emitted Claude supervision protocol; Stop owns watcher arming. Read docs/primary-recovery.md for the recovery sequence. Session=fm-lab-fresh Workspace=w3 Home={run-worktree}/.fresh-validation/home Read the prepared brief handoff at the path reported in the digest.
+{"path": "/v1/messages?beta=true", "turn": "turn-1", "message_count": 1, "markers": ["WAKE QUEUE", "FLEET STATE", "Take the primary role in this home", "lock acquired"]}
+{"path": "/v1/messages?beta=true", "turn": "turn-1", "message_count": 1, "markers": ["Take the primary role in this home"]}
+{"path": "/v1/messages?beta=true", "turn": "turn-3", "message_count": 1, "markers": ["REAL LAB PREDECESSOR"]}
+{"path": "/v1/messages?beta=true", "turn": "turn-4", "message_count": 3, "markers": ["REAL LAB PREDECESSOR", "WAKE QUEUE", "FLEET STATE", "Take the primary role in this home", "lock acquired"]}
+{"path": "/v1/messages?beta=true", "turn": "turn-5", "message_count": 5, "markers": ["REAL LAB PREDECESSOR", "WAKE QUEUE", "FLEET STATE", "Take the primary role in this home", "lock acquired"]}
+{"path": "/v1/messages?beta=true", "turn": "turn-6", "message_count": 7, "markers": ["REAL LAB PREDECESSOR", "WAKE QUEUE", "FLEET STATE", "Take the primary role in this home", "lock acquired"]}
+{"path": "/v1/messages?beta=true", "turn": "turn-7", "message_count": 9, "markers": ["REAL LAB PREDECESSOR", "WAKE QUEUE", "FLEET STATE", "Take the primary role in this home", "lock acquired"]}
+{"path": "/v1/messages?beta=true", "turn": "turn-8", "message_count": 11, "markers": ["REAL LAB PREDECESSOR", "WAKE QUEUE", "FLEET STATE", "Take the primary role in this home", "lock acquired"]}
+{"path": "/v1/messages?beta=true", "turn": "turn-9", "message_count": 13, "markers": ["REAL LAB PREDECESSOR", "WAKE QUEUE", "FLEET STATE", "Take the primary role in this home", "lock acquired"]}
+{"path": "/v1/messages?beta=true", "turn": "turn-10", "message_count": 15, "markers": ["REAL LAB PREDECESSOR", "WAKE QUEUE", "FLEET STATE", "Take the primary role in this home", "lock acquired"]}
+{"path": "/v1/messages?beta=true", "turn": "turn-11", "message_count": 17, "markers": ["REAL LAB PREDECESSOR", "WAKE QUEUE", "FLEET STATE", "Take the primary role in this home", "lock acquired"]}
+{"path": "/v1/messages?beta=true", "turn": "turn-12", "message_count": 1, "markers": ["Read the prepared brief handoff", "Take the primary role in this home"]}
+{"path": "/v1/messages?beta=true", "turn": "turn-13", "message_count": 1, "markers": ["LAB WAKE 4", "session-handoffs", "BRIEF HANDOFF", "Read the handoff for", "WAKE QUEUE", "Read the prepared brief handoff", "Take the primary role in this home", "lock acquired"]}
+{"path": "/v1/messages?beta=true", "turn": "turn-14", "message_count": 3, "markers": ["LAB WAKE 4", "session-handoffs", "BRIEF HANDOFF", "Read the handoff for", "WAKE QUEUE", "Read the prepared brief handoff", "Take the primary role in this home", "lock acquired"]}
+Named lab stopped and deleted.
