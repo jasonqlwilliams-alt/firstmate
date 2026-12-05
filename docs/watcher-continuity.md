@@ -101,6 +101,7 @@ Rows from any archived task state count as filing evidence.
 An unsupported backend or an unresolved or unreadable Markdown source skips the check and records one diagnostic per Stop in the private home-local log.
 The exclusions are hidden entries, symlinks, registered secondmates and secondmate charters, the backlog and its archives, `note-archive.md`, `charter.md`, `captain.md`, `captain-shared.md`, `learnings.md`, `memory-archive.md`, `projects.md`, `secondmates.md`, `system-state.md`, dated `status-report-YYYY-MM-DD.md` files, and the `extensions/`, `handoff/`, `remote-secondmates/`, and `session-handoffs/` directories.
 At the first Stop that confirms an entry is unfiled, the check records its first-seen time in the home's state directory.
+That first observation can be a turn after absorption, so an alert can arrive a turn plus 30 minutes after the work entered `data/`.
 At the first Stop at least 30 minutes later with a complete backlog lookup that still shows no filing, the check appends one `unfiled-work:` line to the private home-local `turn-gap.log`.
 Filing or removing the entry retires its record, and edits to the entry leave the original first-seen time and logged status intact.
 

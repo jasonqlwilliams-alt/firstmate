@@ -1,16 +1,16 @@
 use strict;
 use warnings;
 
-use Cwd qw(realpath);
 use Encode qw(decode FB_CROAK LEAVE_SRC);
 use Errno qw(ENOENT);
 use Fcntl qw(O_APPEND O_CREAT O_NOFOLLOW O_NONBLOCK O_RDONLY O_RDWR);
 use File::Basename qw(basename dirname);
 use File::Temp qw(tempfile);
+use FindBin qw($Bin);
 use JSON::PP ();
 use POSIX qw(strftime);
 
-my ($root, $state, $now, $backend, $backlog_bound, $registry) = @ARGV;
+my ($root, $state, $now, $backend, $backlog_bound, $registry, @owner) = @ARGV;
 my ($home, $data) = @ENV{qw(FM_HOME FM_DATA_OVERRIDE)};
 my $log = "$state/turn-gap.log";
 my $ledger = "$state/.unfiled-work-seen";
@@ -29,9 +29,10 @@ sub utf8_text {
 }
 
 sub read_text {
-    my ($path, $optional) = @_;
-    if (!sysopen(my $file, $path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)) {
-        return '' if $optional && $! == ENOENT;
+    my ($path, $optional, $follow) = @_;
+    my $flags = O_RDONLY | O_NONBLOCK | ($follow ? 0 : O_NOFOLLOW);
+    if (!sysopen(my $file, $path, $flags)) {
+        return '' if $optional && $! == ENOENT && !-l $path;
         die "Cannot open record\n";
     } else {
         die "Record is not a regular file\n" unless -f $file;
@@ -47,25 +48,29 @@ sub read_text {
     }
 }
 
-sub normalized_path {
+sub home_local_path {
     my ($path) = @_;
-    my @parts;
-    for my $part (split m{/+}, $path) {
-        next if $part eq '' || $part eq '.';
-        if ($part eq '..' && @parts && $parts[-1] ne '..') {
-            pop @parts;
-        } elsif ($part ne '..' || $path !~ m{\A/}) {
-            push @parts, $part;
+    return unless index($path, "$home/") == 0;
+    my $resolved = $home;
+    for my $part (split m{/+}, substr($path, length($home) + 1)) {
+        next if $part eq '';
+        return if -e $resolved && !-d $resolved;
+        if ($part eq '..') {
+            return if $resolved eq $home || !-d $resolved;
+            $resolved = dirname($resolved);
+        } elsif ($part ne '.') {
+            $resolved .= "/$part";
+            return if -l $resolved;
         }
     }
-    return ($path =~ m{\A/} ? '/' : '') . join('/', @parts);
+    return $resolved;
 }
 
 sub archive_setting {
-    my ($path) = @_;
+    my ($path, $follow) = @_;
     my $in_markdown = 0;
     my $archive;
-    for my $line (split /\n/, read_text($path, 1)) {
+    for my $line (split /\n/, read_text($path, 1, $follow)) {
         if ($line =~ /\A\s*\[/) {
             $in_markdown = $line =~ /\A\s*\[\s*markdown\s*\]\s*(?:#.*)?\z/;
         } elsif ($in_markdown && $line =~ /\A\s*archive\s*=\s*(.*)\z/) {
@@ -80,16 +85,12 @@ sub archive_setting {
 sub effective_archive {
     my $archive = archive_setting("$root/.tasks.toml");
     if (!defined($archive) && length($ENV{HOME} // '')) {
-        $archive = archive_setting("$ENV{HOME}/.tasks-axi/config.toml");
+        $archive = archive_setting("$ENV{HOME}/.tasks-axi/config.toml", 1);
     }
     return $default_archive unless defined($archive);
     die "Invalid archive path\n" if utf8_text($archive) !~ /\S/ || $archive =~ /[\x00-\x1f\x7f]/;
-    $archive = normalized_path($archive =~ m{\A/} ? $archive : "$root/$archive");
-    die "Archive is outside the home\n" unless index($archive, "$home/") == 0;
-    my $existing = $archive;
-    $existing = dirname($existing) until -e $existing || -l $existing;
-    die "Archive resolves to another path\n" unless (realpath($existing) // '') eq $existing;
-    return $archive;
+    return home_local_path($archive =~ m{\A/} ? $archive : "$root/$archive")
+        // die "Cannot resolve a home-local archive\n";
 }
 
 sub markdown_rows {
@@ -108,17 +109,18 @@ sub markdown_rows {
     for my $line (split /\r?\n/, $text) {
         if ($line =~ /\A##[ \t]+(.*?)[ \t]*\z/) {
             $section = lc($1);
-            $section = 'done' if $section =~ /\Adone/;
+            $section = 'done' if $section =~ /\Adone(?:[ \t]*\(\d{4}\))?\z/;
             $section = 'archived' if $archive && $section =~ /\Aarchived $date\z/;
             $in_row = 0;
             next;
         }
         my ($id, $title);
-        if (($section eq 'in flight' || $section eq 'archived') && $line =~ /\A- \*\*($task_id)\*\* - (.*)\z/) {
+        if (($section eq 'in flight' || $section eq 'archived')
+                && $line =~ /\A[-*][ \t]+\*\*($task_id)\*\*[ \t]+-[ \t]+(.*)\z/) {
             ($id, $title) = ($1, $2);
-        } elsif ($line =~ /\A- \[([ x])\] ($task_id) - (.*)\z/) {
+        } elsif ($line =~ /\A[-*][ \t]+\[([ xX])\][ \t]+($task_id)[ \t]+-[ \t]+(.*)\z/) {
             my ($check, $key, $text) = ($1, $2, $3);
-            if ($section eq 'archived' || ($check eq 'x' ? $section eq 'done'
+            if ($section eq 'archived' || ($check ne ' ' ? $section eq 'done'
                     : $section eq 'queued' || $section eq 'in flight')) {
                 ($id, $title) = ($key, $text);
             }
@@ -164,7 +166,8 @@ sub eligible_entries {
 
 sub reference_paths {
     my ($text) = @_;
-    my $prefix = join('|', map { quotemeta($_) } (substr($data, length($home) + 1), basename($data), $data));
+    my $relative_data = substr($data, length($home) + 1);
+    my $prefix = join('|', map { quotemeta($_) } ($relative_data, basename($data), $data));
     my $start = qr{(?:\./)?(?:$prefix)/};
     my (%references, %parents);
     while ($text =~ m{
@@ -175,7 +178,7 @@ sub reference_paths {
         | "(?<double>$start[^"\r\n]+)"
         | '(?<single>$start[^'\r\n]+)'
         | (?<external>(?<![\w.+-])(?:[A-Za-z][A-Za-z0-9+.-]*:)?//[^\s\x60<>"']+)
-        | (?<bare>(?<![\w/%.-])$start[^\s\x60<>()\[\]"',;!?]+)
+        | (?<bare>(?<![\w/%.-])$start(?:[^\s\x60<>()\[\]"',;!?\\]++|\\[()]|(?&balanced))+)
     }gx) {
         next if defined $+{external};
         my $path = $+{link} // $+{link_angle};
@@ -186,21 +189,34 @@ sub reference_paths {
             $path =~ s/%([0-9A-Fa-f]{2})/chr(hex($1))/ge;
         } else {
             $path = $+{code} // $+{angle} // $+{double} // $+{single} // $+{bare};
-            $path =~ s/\.+\z// if defined $+{bare};
+            if (defined $+{bare}) {
+                $path =~ s/\.+\z//;
+                $path =~ s/\\([()])/$1/g;
+            }
         }
-        $path = normalized_path($path);
+        $path =~ s{\A\./}{};
+        if ($path !~ m{\A/}) {
+            $path = index($path, "$relative_data/") == 0 ? "$home/$path" : "$root/$path";
+        }
+        $path = home_local_path($path);
+        next unless defined($path) && index($path, "$data/") == 0;
         $references{$path} = 1;
         $parents{$path} = 1 while $path =~ s{/[^/]+\z}{};
     }
     return (\%references, \%parents);
 }
 
+sub owner_current {
+    return system('bash', "$Bin/fm-unfiled-work-check.sh", '--owner-current', $state, @owner) == 0;
+}
+
 sub write_log {
     my ($message, $prefix) = @_;
+    return 0 unless owner_current();
     sysopen(my $file, $log, O_RDWR | O_APPEND | O_CREAT | O_NOFOLLOW | O_NONBLOCK, 0600)
         or return 0;
     my @info = stat($file);
-    return 0 unless @info && -f _ && $info[3] == 1 && chmod(0600, $file) == 1;
+    return 0 unless @info && -f _ && $info[3] == 1;
     if (defined $prefix) {
         seek($file, 0, 0) or return 0;
         while (my $line = <$file>) {
@@ -209,6 +225,7 @@ sub write_log {
     }
     my $stamp = strftime('%Y-%m-%dT%H:%M:%S%z', localtime($now));
     my $record = "[$stamp] $message\n";
+    return 0 unless owner_current() && chmod(0600, $file) == 1;
     return (syswrite($file, $record) // 0) == length($record);
 }
 
@@ -246,8 +263,7 @@ sub run {
         my ($path, $id, $directory) = @$entry;
         my $key = substr($path, length($home) + 1);
         my $name = utf8_text($key);
-        my @aliases = ($path, $key, basename($data) . '/' . basename($path));
-        next if $ids{$id} || grep { $references->{$_} || ($directory && $parents->{$_}) } @aliases;
+        next if $ids{$id} || $references->{$path} || ($directory && $parents->{$path});
         my ($first_seen, $logged) = @{$old->{$name} // [$now, JSON::PP::false]};
         if (!$logged && $now - $first_seen >= $grace) {
             my $prefix = 'unfiled-work: path=' . $json->encode($name) . " first_seen=$first_seen age=";
@@ -257,13 +273,16 @@ sub run {
     }
     my $updated = $json->encode(\%new);
     return if $updated eq $json->encode($old);
+    return unless owner_current();
     if (!%new) {
         unlink($ledger);
         return;
     }
     my ($temp, $path) = tempfile('.unfiled-work-seen.XXXXXX', DIR => $state, UNLINK => 1);
     print {$temp} $updated or die "Cannot write observation record\n";
-    close($temp) && rename($path, $ledger) or die "Cannot publish observation record\n";
+    close($temp) or die "Cannot write observation record\n";
+    return unless owner_current();
+    rename($path, $ledger) or die "Cannot publish observation record\n";
 }
 
 eval { run(); };
