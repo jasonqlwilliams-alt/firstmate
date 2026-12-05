@@ -209,7 +209,7 @@ A single distinct top-level header key, written as `corr=<id>` or `[corr=<id>]`,
 When the header has no correlation key, a bare `corr=<id>` or bracketed `[corr=<id>]` at the start of the note identifies the request.
 A leading note decision key is consumed before that check only when the header has no decision key.
 For requests already tracked under the previous schema, a reply without either structured key may use one distinct correlation token outside nested status metadata.
-That legacy check includes ordinary bracketed prose such as Markdown link labels.
+That legacy check includes ordinary bracketed prose such as inline Markdown link labels.
 In that same compatibility path, an unterminated assignment-like bracket hides every later correlation token from the ambiguity check.
 A correlation inside an assignment-like bracket in a Markdown code span can also be treated as metadata by that check.
 A correlation inside a nested assignment-like bracket in a Markdown link label can also be treated as metadata.
@@ -233,6 +233,7 @@ A clear negative reply after a save receipt stops a local or remote restart with
 The first mirror recapture after losing a cursor across an upgrade can append older unindexed events after newer indexed ones, reopening a decision the newer events closed.
 If a reply was mirrored with its original unresolved document pointer before a batch stalled, a retry can leave that pointer in the status log even after the document transfers successfully.
 After fully retiring a remote mate, operators can manually delete its remaining per-line occurrence index at `state/remote-replies/<mate-id>.occurrences/` in the parent home pending an automatic cleanup fix.
+For previous-schema requests, the ambiguity check can skip a reply's own correlation token in a reference-style Markdown link label such as `[corr=<id>; audit complete][audit-report]`, allowing a token mentioned elsewhere in the reply to settle a different request.
 Making every local status writer append each record in a single atomic write is tracked as follow-up work for the torn-write races.
 
 During a live Firstmate update, a watcher still running the previous code can settle requests by substring until it restarts, affecting recovery and escalation independently of the secondmate restart's save verdict, which uses the new matcher.
