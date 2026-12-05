@@ -31,11 +31,13 @@ case "$REAL_HOME" in
 esac
 
 test_fixture_values_are_redacted() (
+  unset HOSTNAME
   local_home=/firstmate-redaction-fixture/fixtureowner
   id() { printf '%s\n' fixtureowner; }
   uname() { printf '%s\n' localhost; }
   out=$(printf 'cwd: %s/projects/x\nfixtureowner@localhost (LOCALHOST)\n' "$local_home" \
-    | HOME="$local_home" USER=fixtureowner LOGNAME=fixtureowner HOSTNAME=localhost fm_evidence_redact)
+    | HOME="$local_home" USER=fixtureowner LOGNAME=fixtureowner fm_evidence_redact) \
+    || fail "redaction failed with HOSTNAME unset"
   [ "$out" = $'cwd: <home>/projects/x\n<user>@<host> (<host>)' ] \
     || fail "home, user, and host must become fixed placeholders"
   pass "fm_evidence_redact: home, user, and host identifiers become fixed placeholders"
@@ -63,10 +65,30 @@ test_ordinary_text_is_untouched() (
   id() { printf '%s\n' fixtureowner; }
   uname() { printf '%s\n' fixturemachine; }
   line=$'ok - plain line /usr/bin fixtureownerx9 x9fixturemachine 0123 <tab>\t end'
-  out=$(printf '%s\n' "$line" | HOME=/ USER=fixtureowner LOGNAME=fixtureowner HOSTNAME=fixturemachine fm_evidence_redact)
+  out=$(printf '%s\n' "$line" | HOME=/firstmate-redaction-fixture USER=fixtureowner LOGNAME=fixtureowner HOSTNAME=fixturemachine fm_evidence_redact)
   [ "$line" = "$out" ] \
     || fail "text with no whole-word user or host and no home path must pass byte-identical"
-  pass "fm_evidence_redact: ordinary text, longer words, and a root HOME pass through unchanged"
+  pass "fm_evidence_redact: ordinary text and longer words pass through unchanged"
+)
+
+test_no_home_pattern_blocks_output() (
+  id() { printf '%s\n' 'firstmate-redaction-fixture!'; }
+  if out=$(printf 'unredacted fixture\n' | HOME=/ fm_evidence_redact); then
+    fail "redaction must fail when there is no home pattern"
+  fi
+  [ -z "$out" ] || fail "redaction must emit nothing when there is no home pattern"
+  pass "fm_evidence_redact: a root HOME supplies no home pattern"
+)
+
+test_failed_pattern_collection_blocks_output() (
+  if out=$(
+    sort() { command sort "$@"; return 1; }
+    printf 'unredacted fixture\n' | HOME=/firstmate-redaction-fixture fm_evidence_redact
+  ); then
+    fail "redaction must fail when pattern collection fails"
+  fi
+  [ -z "$out" ] || fail "redaction must emit nothing when pattern collection fails"
+  pass "fm_evidence_redact: pattern collection failures block output"
 )
 
 test_placeholders_are_not_redacted_again() {
@@ -118,7 +140,7 @@ SH
     ln -s fake-harness "$fakebin/$name" 2>/dev/null || fail "could not install the fake harness alias"
   done
 
-  out=$(cd "$ROOT" && PATH="$fakebin:$PATH" USER=fmredactprobe \
+  out=$(cd "$ROOT" && PATH="$fakebin:$PATH" USER=fmredactprobe TMPDIR="$TMP_ROOT" \
     FM_COMPOSER_MATRIX_LIVE=1 FM_COMPOSER_MATRIX_LIVE_POLLS=1 \
     bash tests/fm-composer-matrix-live-e2e.test.sh 2>&1)
   status=$?
@@ -148,5 +170,7 @@ SH
 test_fixture_values_are_redacted || exit 1
 test_account_home_survives_a_fixture_home
 test_ordinary_text_is_untouched || exit 1
+test_no_home_pattern_blocks_output || exit 1
+test_failed_pattern_collection_blocks_output || exit 1
 test_placeholders_are_not_redacted_again
 test_live_guard_pane_dump_is_redacted

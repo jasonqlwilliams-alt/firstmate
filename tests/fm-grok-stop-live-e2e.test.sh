@@ -28,8 +28,8 @@ LEGACY_VERSION=$($LEGACY_BIN --version)
 
 cleanup_exact_cell() {
   local lab=$1 session=$2 target=$3 pane_expected pid_expected pane_live pid_live windows
-  pane_expected=$(sed -n 's/^target-pane=//p' "$lab/target.identity")
-  pid_expected=$(sed -n 's/^target-pid=//p' "$lab/target.identity")
+  pane_expected=$(sed -n 's/^target-pane=//p' "$lab/target.identity" 2> >(fm_evidence_redact >&2))
+  pid_expected=$(sed -n 's/^target-pid=//p' "$lab/target.identity" 2> >(fm_evidence_redact >&2))
   [ -n "$pane_expected" ] && [ -n "$pid_expected" ] || {
     printf 'blocked: missing recorded target identity; preserving %s\n' "$lab" | fm_evidence_redact >&2
     return 1
@@ -102,19 +102,15 @@ set -eu
 expected='$lab/dedicated.sock'
 [ -z "\${TMUX:-}" ] && [ -z "\${TMUX_PANE:-}" ] || exit 91
 [ "\${FM_E2E_TMUX_SOCKET_ID:-}" = "\$expected" ] || exit 92
-[ "\$(cat '$lab/tmux.socket-identity')" = "\$expected" ] || exit 93
+[ "\$(cat '$lab/tmux.socket-identity' 2>/dev/null)" = "\$expected" ] || exit 93
 for arg in "\$@"; do case "\$arg" in -S|-L) exit 94 ;; esac; done
-printf 'tmux' >> '$capture/tmux-wrapper.log'
-printf ' <%s>' "\$@" >> '$capture/tmux-wrapper.log'
-printf '\n' >> '$capture/tmux-wrapper.log'
+printf 'tmux\n' >> '$capture/tmux-wrapper.log'
 cd '$lab'
 exec '$REAL_TMUX' -S dedicated.sock "\$@"
 EOF
   cat > "$lab/bin/grok" <<'EOF'
 #!/usr/bin/env bash
-printf 'active=%s' "${GROK_TURNEND_GUARD_ACTIVE:-}" >> "${FM_GROK_E2E_ROOT:?}/resume-invocations.log"
-printf ' <%s>' "$@" >> "${FM_GROK_E2E_ROOT:?}/resume-invocations.log"
-printf '\n' >> "${FM_GROK_E2E_ROOT:?}/resume-invocations.log"
+printf 'active=%s\n' "${GROK_TURNEND_GUARD_ACTIVE:-}" >> "${FM_GROK_E2E_ROOT:?}/resume-invocations.log"
 exec "${FM_GROK_E2E_BIN:?}" "$@"
 EOF
   chmod +x "$lab/bin/tmux" "$lab/bin/grok"
@@ -154,7 +150,7 @@ env -u TMUX -u TMUX_PANE HOME='$lab/home' GROK_HOME='$lab/grok-home' GROK_AGENT=
   FM_GROK_E2E_BIN='$binary' FM_E2E_TMUX_SOCKET_ID='$lab/dedicated.sock' PATH='$lab/bin':"\$PATH" \
   '$binary' $([ "$kind" = native ] && printf '%s' '--trust ')--always-approve --reasoning-effort low \
     --output-format json --leader-socket '$lab/leader.sock' -p $(printf '%q' "$prompt") \
-    > '$capture/outer.json' 2> '$capture/outer.err' &
+    2>/dev/null > '$capture/outer.json' &
 child=\$!
 printf 'child_pid=%s\n' "\$child" > '$lab/process.identity'
 pgid=\$(ps -o pgid= -p "\$child" 2>/dev/null | tr -d ' ')
@@ -180,29 +176,36 @@ EOF
     i=$((i + 1))
   done
   [ -f "$lab/done" ] || fail "$kind Grok cell timed out"
-  grep -qx 'rc=0' "$lab/done" || fail "$kind Grok process returned nonzero"
+  grep -qx 'rc=0' "$lab/done" 2> >(fm_evidence_redact >&2) || fail "$kind Grok process returned nonzero"
   [ ! -s "$capture/tmux-wrapper.log" ] || fail "$kind model path invoked tmux unexpectedly"
-  payload_count=$(jq -s 'length' "$capture/payloads.jsonl")
-  unique_sessions=$(jq -s '[.[].sessionId] | unique | length' "$capture/payloads.jsonl")
+  payload_count=$(jq -s 'length' "$capture/payloads.jsonl" 2>/dev/null) \
+    || fail "$kind could not read the Stop payload count"
+  unique_sessions=$(jq -s '[.[].sessionId] | unique | length' "$capture/payloads.jsonl" 2>/dev/null) \
+    || fail "$kind could not read the Stop session count"
   [ "$unique_sessions" -eq 1 ] || fail "$kind Stop payloads changed session identity"
-  child_count=$(grep -c '^active=' "$capture/resume-invocations.log" || true)
-  outer_text=$(jq -r '.text // empty' "$capture/outer.json")
+  child_count=$(grep -c '^active=' "$capture/resume-invocations.log" 2>/dev/null) \
+    || [ "$?" -eq 1 ] || fail "$kind could not read the resume invocation count"
+  outer_text=$(jq -r '.text // empty' "$capture/outer.json" 2>/dev/null) \
+    || fail "$kind could not read the outer reply"
 
   if [ "$kind" = native ]; then
     [ "$payload_count" -eq 2 ] || fail "native path expected two Stop payloads, got $payload_count"
-    stop_values=$(jq -sc '[.[].stopHookActive]' "$capture/payloads.jsonl")
+    stop_values=$(jq -sc '[.[].stopHookActive]' "$capture/payloads.jsonl" 2>/dev/null) \
+      || fail "native path could not read the Stop capability sequence"
     [ "$stop_values" = '[false,true]' ] || fail "native capability sequence was $stop_values"
-    outer_turns=$(jq -r '.num_turns // 0' "$capture/outer.json")
+    outer_turns=$(jq -r '.num_turns // 0' "$capture/outer.json" 2>/dev/null) \
+      || fail "native path could not read the outer turn count"
     [ "$outer_turns" -eq 2 ] || fail "native path expected two model turns, got $outer_turns"
     [ "$child_count" -eq 0 ] || fail "native path started grok --resume"
     case "$outer_text" in *NATIVE_BASE*NATIVE_CONTINUED*) ;; *) fail "native model did not receive guard feedback" ;; esac
     printf 'ok - %s native Stop kept one session across false->true, two model turns, and zero resume processes\n' "$NATIVE_VERSION" | fm_evidence_redact
   else
     [ "$payload_count" -eq 2 ] || fail "legacy path expected two Stop payloads, got $payload_count"
-    jq -se 'all(.[]; (has("stopHookActive") | not) and (has("stop_hook_active") | not))' "$capture/payloads.jsonl" >/dev/null \
+    jq -se 'all(.[]; (has("stopHookActive") | not) and (has("stop_hook_active") | not))' "$capture/payloads.jsonl" >/dev/null 2> >(fm_evidence_redact >&2) \
       || fail "legacy payload unexpectedly exposed native capability"
     [ "$child_count" -eq 1 ] || fail "legacy path expected exactly one grok --resume, got $child_count"
-    grep -q '^active=1 ' "$capture/resume-invocations.log" || fail "legacy resume lacked the recursion guard"
+    grep -Fxq 'active=1' "$capture/resume-invocations.log" 2> >(fm_evidence_redact >&2) \
+      || fail "legacy resume lacked the recursion guard"
     case "$outer_text" in *LEGACY_BASE*) ;; *) fail "legacy outer turn did not finish normally" ;; esac
     printf 'ok - %s legacy Stop omitted capability, resumed exactly once, and stopped normally\n' "$LEGACY_VERSION" | fm_evidence_redact
   fi

@@ -160,6 +160,10 @@ RUN_STARTED_MS=$(now_ms)
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT" || exit 1
+ROOT_PHYSICAL=$(pwd -P)
+
+# shellcheck source=bin/fm-evidence-redact-lib.sh
+. "$ROOT/bin/fm-evidence-redact-lib.sh" || exit 1
 
 MODE=
 LIST_ONLY=0
@@ -224,6 +228,21 @@ die() {
 
 log() {
   printf 'fm-test-run: %s\n' "$*" >&2
+}
+
+display_path() {
+  local path=$1 dir
+  case "$path" in
+    /*) ;;
+    *) path="$ROOT/$path" ;;
+  esac
+  if dir=$(cd -P -- "${path%/*}/" 2>/dev/null && pwd -P); then
+    path="${dir%/}/${path##*/}"
+  fi
+  case "$path" in
+    "$ROOT_PHYSICAL/"*) printf '%s\n' "${path#"$ROOT_PHYSICAL/"}" ;;
+    *) printf '%s\n' "$path" | fm_evidence_redact || printf '<redacted>\n' ;;
+  esac
 }
 
 now_iso() {
@@ -2079,7 +2098,7 @@ if [ "${MODE:-}" = "aggregate" ]; then
   [ -n "$AGGREGATE_OUT" ] || die "--aggregate-json requires an output path"
   [ "${#SCRIPTS[@]}" -gt 0 ] || die "--aggregate-json requires at least one input timing JSON"
   for s in "${SCRIPTS[@]}"; do
-    [ -f "$s" ] || die "aggregate input not found: $s"
+    [ -f "$s" ] || die "aggregate input not found: $(display_path "$s")"
   done
   aggregate_timing_json "$AGGREGATE_OUT" "${SCRIPTS[@]}"
   exit 0
@@ -2202,10 +2221,10 @@ if [ "${#SCRIPTS[@]}" -eq 0 ]; then
     : >"$empty_rec"
     : >"$empty_fam"
     empty_finished_iso=$(now_iso)
-    mkdir -p "$(dirname "$JSON_PATH")"
+    mkdir -p "$(dirname "$JSON_PATH")" 2> >(fm_evidence_redact >&2)
     write_json_artifact "$JSON_PATH" "$RUN_STARTED_ISO" "$empty_finished_iso" \
       "fm-test-run-${RUN_STARTED_MS}-$$" 0 0 0 "$empty_duration" \
-      "$SELECTION_DESC" "$empty_rec" "$empty_fam"
+      "$SELECTION_DESC" "$empty_rec" "$empty_fam" 2> >(fm_evidence_redact >&2)
     rm -f "$empty_rec" "$empty_fam"
   fi
   exit "$empty_rc"
@@ -2213,8 +2232,8 @@ fi
 
 # Verify selected scripts exist before starting.
 for s in "${SCRIPTS[@]}"; do
-  [ -f "$s" ] || die "test script not found: $s"
-  [ -x "$s" ] || [ -r "$s" ] || die "test script not readable: $s"
+  [ -f "$s" ] || die "test script not found: $(display_path "$s")"
+  [ -x "$s" ] || [ -r "$s" ] || die "test script not readable: $(display_path "$s")"
 done
 
 # Plain --changed and a plain list of script paths both use the bounded
@@ -2250,7 +2269,7 @@ fi
 if [ "$JOBS" -gt 1 ] && [ "$AUTO_CONCURRENCY" -eq 0 ]; then
   for s in "${SCRIPTS[@]}"; do
     if ! script_allows_concurrency "$s"; then
-      die "--jobs $JOBS refused: $s is not in the proven-isolated set (see bin/fm-test-isolation-proof.sh --list) and its family has no recorded concurrent proof. Unproven stateful scripts stay serial."
+      die "--jobs $JOBS refused: $(display_path "$s") is not in the proven-isolated set (see bin/fm-test-isolation-proof.sh --list) and its family has no recorded concurrent proof. Unproven stateful scripts stay serial."
     fi
     if ! is_proven_isolated_script "$s"; then
       family=$(family_for_basename "$(basename "$s")")
@@ -2369,13 +2388,14 @@ family_bump() {
 
 record_script_result() {
   local script=$1 rc=$2 duration=$3 out=$4 end_iso=$5
-  local base family expected gate_skip gate_reason fail_delta
+  local base family expected gate_skip gate_reason fail_delta display_script
   base=$(basename "$script")
   family=$(family_for_basename "$base")
   expected=$(expected_gate_skip_for_script "$script" "$family")
+  display_script=$(display_path "$script")
 
   if [ -n "$FAIL_ON_GATE_SKIP" ] && detect_gate_skip_token "$out" "$FAIL_ON_GATE_SKIP"; then
-    log "required gate skip token seen in $script: skip: $FAIL_ON_GATE_SKIP"
+    log "required gate skip token seen in $display_script: skip: $FAIL_ON_GATE_SKIP"
     rc=1
   fi
 
@@ -2387,11 +2407,11 @@ record_script_result() {
     SKIPPED_GATE=$((SKIPPED_GATE + 1))
     # A capability skip is the runner's only record of what this host could not
     # exercise, so name it rather than leaving a silent green.
-    log "gate skip: $script: ${gate_reason:-<no reason given>}"
+    log "gate skip: $display_script: ${gate_reason:-<no reason given>}"
   fi
 
   printf 'FM_TEST_END %s %s exit=%s duration_ms=%s gate_skip=%s\n' \
-    "$end_iso" "$script" "$rc" "$duration" "$gate_skip"
+    "$end_iso" "$display_script" "$rc" "$duration" "$gate_skip"
 
   fail_delta=0
   if [ "$rc" -ne 0 ]; then
@@ -2416,13 +2436,13 @@ run_script_bounded() (  # <script> <out> <stream> <id>
   local owner_pid owner_identity
   owner_pid=${BASHPID:-$(exec sh -c 'printf "%s\n" "$PPID"')}
   owner_identity=$(TZ=UTC0 fm_test_pid_identity "$owner_pid") || {
-    log "could not identify the suite process for $script"
+    log "could not identify the suite process for $(display_path "$script")"
     return 1
   }
   # shellcheck source=tests/git-config-helpers.sh
   . "$ROOT/tests/git-config-helpers.sh" || return
   fm_test_treehouse_setup "$owner_pid" "$owner_identity" || {
-    log "could not create a scratch Treehouse root for $script"
+    log "could not create a scratch Treehouse root for $(display_path "$script")"
     return 1
   }
   local rc cleanup_output
@@ -2448,7 +2468,7 @@ run_script_bounded() (  # <script> <out> <stream> <id>
   fi
   if [ "$PER_SCRIPT_TIMEOUT_SECS" -gt 0 ] && [ "$rc" -eq 124 ]; then
     printf 'not ok - %s exceeded the per-script bound of %ss and was terminated\n' \
-      "$script" "$PER_SCRIPT_TIMEOUT_SECS" >>"$out"
+      "$(display_path "$script")" "$PER_SCRIPT_TIMEOUT_SECS" >>"$out"
     [ "$stream" -eq 1 ] && tail -1 "$out"
   fi
   cleanup_output=$(fm_test_treehouse_remove "$FM_TEST_TREEHOUSE_DIR" 2>&1) || [ "$rc" -ne 0 ] || rc=1
@@ -2470,7 +2490,7 @@ run_one_serial() {
   begin_ms=$(now_ms)
 
   printf 'FM_TEST_BEGIN %s %s family=%s expected_gate_skip=%s\n' \
-    "$begin_iso" "$script" "$family" "$expected"
+    "$begin_iso" "$(display_path "$script")" "$family" "$expected"
 
   set +e
   # Stream live output while retaining a copy for gate-skip detection.
@@ -2534,7 +2554,7 @@ else
       case "$mode" in
         700|0700) ;;
         *)
-          log "isolation failure: worker root mode is $mode, expected 0700 ($work)"
+          log "isolation failure: worker root mode is $mode, expected 0700 ($(display_path "$work"))"
           rc=1
           ;;
       esac
@@ -2581,12 +2601,13 @@ else
     worker_n=$((worker_n + 1))
     work="$RUN_TMP/w$worker_n"
     mkdir -p "$work/tmp"
-    chmod 0700 "$work" "$work/tmp" || die "could not chmod 0700 worker root $work"
+    chmod 0700 "$work" "$work/tmp" 2> >(fm_evidence_redact >&2) \
+      || die "could not chmod 0700 worker root $(display_path "$work")"
     base=$(basename "$script")
     family=$(family_for_basename "$base")
     expected=$(expected_gate_skip_for_script "$script" "$family")
     printf 'FM_TEST_BEGIN %s %s family=%s expected_gate_skip=%s\n' \
-      "$(now_iso)" "$script" "$family" "$expected"
+      "$(now_iso)" "$(display_path "$script")" "$family" "$expected"
     (
       trap - EXIT HUP INT TERM
       set +e
@@ -2648,13 +2669,13 @@ if [ -s "$RECORDS" ]; then
   rank=1
   sort -t$'\t' -k5,5nr "$RECORDS" | head -n 15 | while IFS=$'\t' read -r path _family _expected _rc duration _gate; do
     printf 'FM_TEST_SLOWEST rank=%s script=%s duration_ms=%s\n' \
-      "$rank" "$path" "$duration"
+      "$rank" "$(display_path "$path")" "$duration"
     rank=$((rank + 1))
   done
 fi
 
 if [ -n "$JSON_PATH" ]; then
-  mkdir -p "$(dirname "$JSON_PATH")"
+  mkdir -p "$(dirname "$JSON_PATH")" 2> >(fm_evidence_redact >&2)
   # Families file may be unsorted; write_json reads as-is (deterministic sort in python).
   if [ -s "$FAMILIES_TSV" ]; then
     sort -t$'\t' -k1,1 "$FAMILIES_TSV" -o "$FAMILIES_TSV"
@@ -2665,13 +2686,13 @@ if [ -n "$JSON_PATH" ]; then
   write_json_artifact "$JSON_PATH" \
     "$RUN_STARTED_ISO" "$RUN_FINISHED_ISO" "$RUN_ID" \
     "$TOTAL" "$FAILED" "$SKIPPED_GATE" "$RUN_DURATION" \
-    "$SELECTION_DESC" "$RECORDS" "$FAMILIES_TSV"
+    "$SELECTION_DESC" "$RECORDS" "$FAMILIES_TSV" 2> >(fm_evidence_redact >&2)
   json_rc=$?
   set -e
   if [ "$json_rc" -eq 0 ]; then
-    log "wrote timing artifact: $JSON_PATH"
+    log "wrote timing artifact: $(display_path "$JSON_PATH")"
   else
-    log "timing artifact finalization failed: $JSON_PATH"
+    log "timing artifact finalization failed: $(display_path "$JSON_PATH")"
     AGG_RC=1
   fi
 fi

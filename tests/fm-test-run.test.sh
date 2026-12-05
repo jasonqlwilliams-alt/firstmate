@@ -91,7 +91,7 @@ test_changed_file_selection_is_conservative() {
 init_changed_fixture_repo() {
   local repo=$1 script
   mkdir -p "$repo/bin" "$repo/tests/assets"
-  cp "$RUNNER" "$repo/bin/fm-test-run.sh"
+  cp "$RUNNER" "$ROOT/bin/fm-evidence-redact-lib.sh" "$repo/bin/"
   cp "$ROOT/tests/git-config-helpers.sh" "$ROOT/tests/treehouse-test-helpers.sh" "$repo/tests/"
   cp "$ROOT/bin/fm-wake-lib.sh" "$ROOT/bin/fm-session-lock-record-lib.sh" "$repo/bin/"
   chmod +x "$repo/bin/fm-test-run.sh"
@@ -198,7 +198,7 @@ init_primary_and_linked_worktree() {
   git -C "$repo" worktree add --quiet -b linked-probe "$linked"
   for tree in "$repo" "$linked"; do
     mkdir -p "$tree/bin" "$tree/tests"
-    cp "$RUNNER" "$tree/bin/fm-test-run.sh"
+    cp "$RUNNER" "$ROOT/bin/fm-evidence-redact-lib.sh" "$tree/bin/"
     cp "$ROOT/tests/git-config-helpers.sh" "$ROOT/tests/treehouse-test-helpers.sh" "$tree/tests/"
     cp "$ROOT/bin/fm-wake-lib.sh" "$ROOT/bin/fm-session-lock-record-lib.sh" "$tree/bin/"
     chmod +x "$tree/bin/fm-test-run.sh"
@@ -597,7 +597,7 @@ PY
   timeout_repo="$tmp/timeout-repo"
   timeout_script=tests/fm-calm-pi-extension.test.sh
   mkdir -p "$timeout_repo/bin" "$timeout_repo/tests"
-  cp "$RUNNER" "$timeout_repo/bin/fm-test-run.sh"
+  cp "$RUNNER" "$ROOT/bin/fm-evidence-redact-lib.sh" "$timeout_repo/bin/"
   cp "$ROOT/tests/git-config-helpers.sh" "$ROOT/tests/treehouse-test-helpers.sh" "$timeout_repo/tests/"
   cp "$ROOT/bin/fm-wake-lib.sh" "$ROOT/bin/fm-session-lock-record-lib.sh" "$timeout_repo/bin/"
   cat >"$timeout_repo/bin/fm-timeout-lib.sh" <<'SH'
@@ -750,7 +750,7 @@ test_family_proofs_run_in_separate_concurrent_phases() {
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-family-phases.XXXXXX")
   repo="$tmp/repo"
   mkdir -p "$repo/bin" "$repo/tests"
-  cp "$RUNNER" "$repo/bin/fm-test-run.sh"
+  cp "$RUNNER" "$ROOT/bin/fm-evidence-redact-lib.sh" "$repo/bin/"
   cp "$ROOT/tests/git-config-helpers.sh" "$ROOT/tests/treehouse-test-helpers.sh" "$repo/tests/"
   cp "$ROOT/bin/fm-wake-lib.sh" "$ROOT/bin/fm-session-lock-record-lib.sh" "$repo/bin/"
   cp "$ROOT/bin/fm-timeout-lib.sh" "$repo/bin/fm-timeout-lib.sh"
@@ -904,6 +904,41 @@ assert "family" in doc["scripts"][0]
 ' "$json" || { rm -rf "$tmp"; fail "JSON timing artifact missing required fields"; }
   rm -rf "$tmp"
   pass "timing markers and JSON artifact are valid"
+}
+
+test_runner_display_paths_keep_execution_paths_private() {
+  local tmp repo inside outside marker
+  tmp=$(fm_test_tmproot fm-test-run-display) || fail "could not allocate the display fixture"
+  repo="$tmp/repo"
+  init_changed_fixture_repo "$repo"
+  inside="$repo/tests/fm-brief.test.sh"
+  outside="$tmp/outside.test.sh"
+  printf '#!/usr/bin/env bash\nprintf "skip: display fixture\\n"\n' >"$outside"
+  HOME="$tmp" "$repo/bin/fm-test-run.sh" --jobs 1 --json "$tmp/timing.json" "$inside" "$outside" \
+    >"$tmp/out" 2>"$tmp/err" || fail "runner could not execute both absolute fixture paths"
+  for marker in BEGIN END; do
+    grep -Eq "^FM_TEST_$marker [^ ]+ tests/fm-brief\\.test\\.sh " "$tmp/out" \
+      || fail "$marker must show the repo-relative path"
+    grep -Eq "^FM_TEST_$marker [^ ]+ <home>/outside\\.test\\.sh " "$tmp/out" \
+      || fail "$marker must redact the external path"
+  done
+  grep -Fq 'script=tests/fm-brief.test.sh ' "$tmp/out" \
+    || fail "the slowest list must show the repo-relative path"
+  grep -Fq 'script=<home>/outside.test.sh ' "$tmp/out" \
+    || fail "the slowest list must redact the external path"
+  grep -Fq 'gate skip: <home>/outside.test.sh: display fixture' "$tmp/err" \
+    || fail "a gate skip must show the redacted external path and reason"
+  if grep -Fq -- "$tmp" "$tmp/out" "$tmp/err"; then
+    fail "the runner display exposed an absolute fixture path"
+  fi
+  python3 - "$tmp/timing.json" "$inside" "$outside" <<'PYJSON' \
+    || fail "timing JSON must preserve the original execution paths"
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as file:
+    paths = [entry["path"] for entry in json.load(file)["scripts"]]
+assert paths == sys.argv[2:]
+PYJSON
+  pass "runner markers redact absolute paths and timing JSON preserves execution paths"
 }
 
 test_aggregate_exit_behavior() {
@@ -1104,7 +1139,7 @@ test_list_scheduled_non_lane_selections_use_serial_weights() {
   tmp=$(fm_test_tmproot fm-test-run-non-lane-schedule)
   repo="$tmp/repo"
   mkdir -p "$repo/bin" "$repo/tests"
-  cp "$RUNNER" "$repo/bin/fm-test-run.sh"
+  cp "$RUNNER" "$ROOT/bin/fm-evidence-redact-lib.sh" "$repo/bin/"
   for script in "${scripts[@]}"; do
     printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/$script"
     chmod +x "$repo/$script"
@@ -1379,7 +1414,7 @@ test_unmapped_new_test_never_inherits_family_concurrency() {
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-unmapped.XXXXXX")
   repo="$tmp/repo"
   mkdir -p "$repo/bin" "$repo/tests"
-  cp "$RUNNER" "$repo/bin/fm-test-run.sh"
+  cp "$RUNNER" "$ROOT/bin/fm-evidence-redact-lib.sh" "$repo/bin/"
   cp "$ROOT/tests/git-config-helpers.sh" "$ROOT/tests/treehouse-test-helpers.sh" "$repo/tests/"
   cp "$ROOT/bin/fm-wake-lib.sh" "$ROOT/bin/fm-session-lock-record-lib.sh" "$repo/bin/"
   chmod +x "$repo/bin/fm-test-run.sh"
@@ -1458,7 +1493,7 @@ test_per_script_timeout_bounds_a_hang() {
   runner="$repo/bin/fm-test-run.sh"
   hang=tests/fm-hang-fixture.test.sh
   mkdir -p "$repo/bin" "$repo/tests"
-  cp "$RUNNER" "$runner"
+  cp "$RUNNER" "$ROOT/bin/fm-evidence-redact-lib.sh" "$repo/bin/"
   cp "$ROOT/tests/git-config-helpers.sh" "$ROOT/tests/treehouse-test-helpers.sh" "$repo/tests/"
   cp "$ROOT/bin/fm-wake-lib.sh" "$ROOT/bin/fm-session-lock-record-lib.sh" "$repo/bin/"
   cp "$ROOT/bin/fm-timeout-lib.sh" "$repo/bin/fm-timeout-lib.sh"
@@ -1474,7 +1509,7 @@ SH
   began=$(date +%s)
   set +e
   GRANDCHILD_PID="$grandchild_pid" \
-    "$runner" --per-script-timeout-secs 3 "$hang" >"$tmp/out" 2>"$tmp/err"
+    "$runner" --per-script-timeout-secs 3 "$repo/$hang" >"$tmp/out" 2>"$tmp/err"
   rc=$?
   set -e
   ended=$(date +%s)
@@ -1482,7 +1517,7 @@ SH
   [ "$rc" -ne 0 ] || fail "a terminated script must fail the run: $(cat "$tmp/out")"
   [ "$((ended - began))" -lt 120 ] \
     || fail "the per-script bound did not stop a 600s hang (took $((ended - began))s)"
-  grep -Fq 'exceeded the per-script bound' "$tmp/out" \
+  grep -Fq "not ok - $hang exceeded the per-script bound" "$tmp/out" \
     || fail "the terminated script was not named: $(cat "$tmp/out")"
   grep -Eq 'FM_TEST_END .* exit=124 ' "$tmp/out" \
     || fail "a terminated script must be recorded as exit 124: $(cat "$tmp/out")"
@@ -1523,7 +1558,7 @@ test_max_wall_ms_is_a_result_not_advice() {
   runner="$repo/bin/fm-test-run.sh"
   fast=tests/fm-budget-fixture.test.sh
   mkdir -p "$repo/bin" "$repo/tests"
-  cp "$RUNNER" "$runner"
+  cp "$RUNNER" "$ROOT/bin/fm-evidence-redact-lib.sh" "$repo/bin/"
   cp "$ROOT/tests/git-config-helpers.sh" "$ROOT/tests/treehouse-test-helpers.sh" "$repo/tests/"
   cp "$ROOT/bin/fm-wake-lib.sh" "$ROOT/bin/fm-session-lock-record-lib.sh" "$repo/bin/"
   cat >"$repo/$fast" <<'SH'
@@ -1589,7 +1624,7 @@ test_jobs_parallel_scheduler_and_failure_propagation() {
   c=tests/fm-lint.test.sh
   d=tests/fm-supervision-instructions.test.sh
   mkdir -p "$repo/bin" "$repo/tests" "$evidence" "$fake_bin"
-  cp "$RUNNER" "$runner"
+  cp "$RUNNER" "$ROOT/bin/fm-evidence-redact-lib.sh" "$repo/bin/"
   cp "$ROOT/tests/git-config-helpers.sh" "$ROOT/tests/treehouse-test-helpers.sh" "$repo/tests/"
   cp "$ROOT/bin/fm-wake-lib.sh" "$ROOT/bin/fm-session-lock-record-lib.sh" "$repo/bin/"
   cat >"$fake_bin/stat" <<'SH'
@@ -1804,6 +1839,7 @@ test_script_list_uses_bounded_automatic_concurrency
 test_family_proofs_run_in_separate_concurrent_phases
 test_empty_selection_emits_summary
 test_timing_markers_and_json
+test_runner_display_paths_keep_execution_paths_private
 test_aggregate_exit_behavior
 test_gate_skip_accounting
 test_gate_skip_reason_is_recorded

@@ -25,7 +25,7 @@ test_runner_isolates_treehouse() (
   home="$dir/home"
   tmp="$home/.treehouse/tmp"
   mkdir -p "$dir/bin" "$dir/tests" "$dir/tools" "$tmp"
-  cp "$ROOT/bin/fm-test-run.sh" "$dir/bin/"
+  cp "$ROOT/bin/fm-test-run.sh" "$ROOT/bin/fm-evidence-redact-lib.sh" "$dir/bin/"
   cp "$ROOT/tests/git-config-helpers.sh" "$ROOT/tests/treehouse-test-helpers.sh" "$dir/tests/"
   cp "$ROOT/bin/fm-wake-lib.sh" "$ROOT/bin/fm-session-lock-record-lib.sh" "$dir/bin/"
   cat > "$dir/tools/treehouse" <<'SH'
@@ -128,7 +128,7 @@ test_git_config_isolation() (
   git init -q "$dir/caller"
   git -C "$dir/caller" config commit.gpgsign false
   cd "$dir/caller" || exit 1
-  cp "$ROOT/bin/fm-test-run.sh" "$ROOT/bin/fm-timeout-lib.sh" "$dir/runner/bin/"
+  cp "$ROOT/bin/"{fm-test-run.sh,fm-timeout-lib.sh,fm-evidence-redact-lib.sh} "$dir/runner/bin/"
   cp "$ROOT/tests/git-config-helpers.sh" "$ROOT/tests/treehouse-test-helpers.sh" "$dir/runner/tests/"
   cp "$ROOT/bin/fm-wake-lib.sh" "$ROOT/bin/fm-session-lock-record-lib.sh" "$dir/runner/bin/"
   fakebin=$(fm_fakebin "$dir/standalone")

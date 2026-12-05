@@ -26,15 +26,17 @@
 
 # fm_evidence_redact_table: print "<placeholder>\t<value>" pattern rows,
 # longest value first, one row per distinct case-insensitive value.
-fm_evidence_redact_table() {
-  local user host home real_home candidate phys
+fm_evidence_redact_table() (
+  set -o pipefail
+  local user host env_host home real_home candidate phys
   local -a rows=()
-  user=$(id -un 2>/dev/null) || user=
-  host=$(uname -n 2>/dev/null) || host=
+  user=$(id -un 2>/dev/null) || return 1
+  host=$(uname -n 2>/dev/null) || return 1
+  env_host=${HOSTNAME:-}
   for candidate in "$user" "${USER:-}" "${LOGNAME:-}"; do
     [ -n "$candidate" ] && rows+=("<user>"$'\t'"$candidate")
   done
-  for candidate in "$host" "${host%%.*}" "${HOSTNAME:-}" "${HOSTNAME%%.*}"; do
+  for candidate in "$host" "${host%%.*}" "$env_host" "${env_host%%.*}"; do
     [ -n "$candidate" ] && rows+=("<host>"$'\t'"$candidate")
   done
   real_home=
@@ -54,24 +56,28 @@ fm_evidence_redact_table() {
   printf '%s\n' "${rows[@]}" | LC_ALL=C awk -F '\t' '
     { key = tolower($2); if (!(key in seen)) { seen[key] = 1; printf "%d\t%s\n", length($2), $0 } }
   ' | LC_ALL=C sort -t "$(printf '\t')" -k1,1nr | cut -f2-
-}
+)
 
 # fm_evidence_redact: stdin -> stdout, with every pattern from
 # fm_evidence_redact_table replaced by its placeholder.
 fm_evidence_redact() {
-  FM_EVIDENCE_REDACT_TABLE=$(fm_evidence_redact_table) LC_ALL=C awk '
+  local table
+  table=$(fm_evidence_redact_table) || return 1
+  FM_EVIDENCE_REDACT_TABLE=$table LC_ALL=C awk '
     BEGIN {
       n = split(ENVIRON["FM_EVIDENCE_REDACT_TABLE"], rows, "\n")
       count = 0
       for (r = 1; r <= n; r++) {
         tab = index(rows[r], "\t")
-        if (tab == 0) continue
+        if (tab == 0 || tab == length(rows[r])) continue
         count++
         ph[count] = substr(rows[r], 1, tab - 1)
         val[count] = tolower(substr(rows[r], tab + 1))
         len[count] = length(val[count])
         word[count] = (ph[count] != "<home>")
+        if (!word[count]) have_home = 1
       }
+      if (!have_home) exit 1
     }
     function alnum(c) { return c ~ /^[A-Za-z0-9]$/ }
     {

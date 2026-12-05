@@ -1143,7 +1143,8 @@ RUN
     || fail "native-shaped current green run awaiting merge must not disagree: $out"
   if [ -n "${FM_SNAPSHOT_TEST_EVIDENCE_DIR:-}" ]; then
     jq --arg home "$evidence_home" '.home = $home' <<< "$out" \
-      2> >(fm_evidence_redact >&2) > "$FM_SNAPSHOT_TEST_EVIDENCE_DIR/scripted-native-green-summary.json"
+      2> >(fm_evidence_redact >&2) > "$FM_SNAPSHOT_TEST_EVIDENCE_DIR/scripted-native-green-summary.json" \
+      || fail "could not write the requested native green summary evidence"
   fi
   cp "$home/run.txt" "$home/run-with-pr.txt"
   sed '/^  pr:/d' "$home/run-with-pr.txt" > "$home/run.txt"
@@ -1177,7 +1178,8 @@ RUN
     || fail "no reported CI checks must not exempt a registered PR: $out"
   if [ -n "${FM_SNAPSHOT_TEST_EVIDENCE_DIR:-}" ]; then
     jq --arg home "$evidence_home" '.home = $home' <<< "$out" \
-      2> >(fm_evidence_redact >&2) > "$FM_SNAPSHOT_TEST_EVIDENCE_DIR/scripted-no-checks-summary.json"
+      2> >(fm_evidence_redact >&2) > "$FM_SNAPSHOT_TEST_EVIDENCE_DIR/scripted-no-checks-summary.json" \
+      || fail "could not write the requested no-checks summary evidence"
   fi
   # Coarse run attribution appends monitoring evidence to the same green note.
   printf 'running %s %.7s 2026-07-11 18:00 %s\n' "$branch" "$head" "$pr" > "$home/coarse.txt"
