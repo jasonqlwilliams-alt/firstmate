@@ -281,7 +281,7 @@ _fm_pending_reply_skip_brackets() {  # <text starting with [> <result-var>
 }
 
 _fm_pending_reply_collect_header_corrs() {  # <header> <result-var>
-  local rest=$1 verb token slug collected=''
+  local rest=$1 verb token slug tail collected=''
   local tag_re="^\[($FM_PENDING_REPLY_CORR_RE)\]"
   local bare_re="^[[:space:]]+($FM_PENDING_REPLY_CORR_RE)([[:space:]]|\[|$)"
   verb=$(status_line_verb "$rest")
@@ -301,36 +301,40 @@ _fm_pending_reply_collect_header_corrs() {  # <header> <result-var>
       collected+=" ${BASH_REMATCH[1]}"
       rest=${rest#"${BASH_REMATCH[0]}"}
     elif [[ "$rest" == '[corr='* ]]; then
-      return 1
+      break
     elif [[ "$rest" == '[key='* ]]; then
       slug=${rest#\[key=}
-      [[ "$slug" == *']'* ]] || return 1
-      _fm_decision_slug_ok "${slug%%\]*}" || return 1
+      [[ "$slug" == *']'* ]] || break
+      _fm_decision_slug_ok "${slug%%\]*}" || break
       rest=${slug#*\]}
     elif [[ "$rest" =~ $_FM_PENDING_REPLY_METADATA_RE ]]; then
-      _fm_pending_reply_skip_brackets "$rest" rest || return 1
+      _fm_pending_reply_skip_brackets "$rest" tail || break
+      rest=$tail
     else
-      return 1
+      break
     fi
   done
   printf -v "$2" '%s' "${collected# }"
+  [ -z "$rest" ]
 }
 
-fm_pending_reply_line_has_conflicting_header_corr() {  # <line> <corr_id>
-  local header header_corrs target="corr=$2"
+fm_pending_reply_line_has_uncertain_header_corr() {  # <line> <corr_id>
+  local header header_corrs='' target="corr=$2" malformed=0
   status_line_header "$1" header
   [ "$header" != "$1" ] || return 1
-  _fm_pending_reply_collect_header_corrs "$header" header_corrs || return 1
+  _fm_pending_reply_collect_header_corrs "$header" header_corrs || malformed=1
   case " $header_corrs " in *" $target "*) ;; *) return 1 ;; esac
-  [[ "${header_corrs//"$target"/}" == *[![:space:]]* ]]
+  [ "$malformed" -eq 1 ] || [[ "${header_corrs//"$target"/}" == *[![:space:]]* ]]
 }
 
 # Bookkeeping can contain quoted request text. Its exact operator close is
 # handled separately by fm_pending_reply_line_closes_decision.
-_fm_pending_reply_line_is_bookkeeping() {  # <header> <raw-note>
-  local header=$1 note=$2 verb key
+fm_pending_reply_line_is_bookkeeping() {  # <line>
+  local line=$1 header note verb key
   local keyed_header_re='^([A-Za-z][A-Za-z0-9_-]*) \[key=([A-Za-z0-9._-]+)\]$'
   local pending_key_re='^pending-reply-[0-9a-f]{16}$'
+  status_line_header "$line" header
+  note=${line#"$header: "}
   if [ "$header" = blocked ]; then
     verb=blocked
     key=''
@@ -385,7 +389,7 @@ fm_pending_reply_line_own_corr() {  # <line> <request-schema>
     return 0
   fi
   [ "$schema" = "$FM_PENDING_REPLY_LEGACY_SCHEMA" ] || return 0
-  _fm_pending_reply_line_is_bookkeeping "$header" "${line#"$header: "}" && return 0
+  fm_pending_reply_line_is_bookkeeping "$line" && return 0
 
   local LC_ALL=C  # Keep the previous schema's prose matching bytewise.
   rest=${line#*:}

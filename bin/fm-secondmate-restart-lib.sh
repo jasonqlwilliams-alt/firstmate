@@ -109,6 +109,7 @@ fm_secondmate_persist_outcome() {  # <state-dir> <corr_id> [quiet-signature] [lo
         continue
         ;;
     esac
+    fm_pending_reply_line_is_bookkeeping "$line" && continue
     if fm_pending_reply_line_resolves "$line" "$corr" "$FM_PENDING_REPLY_SCHEMA"; then
       verb=$(status_line_verb "$line")
       case "$verb" in
@@ -116,7 +117,7 @@ fm_secondmate_persist_outcome() {  # <state-dir> <corr_id> [quiet-signature] [lo
         *) FM_SECONDMATE_PERSIST_OUTCOME=unclear ;;
       esac
     elif [ "$FM_SECONDMATE_PERSIST_OUTCOME" = saved ] \
-      || fm_pending_reply_line_has_conflicting_header_corr "$line" "$corr"; then
+      || fm_pending_reply_line_has_uncertain_header_corr "$line" "$corr"; then
       FM_SECONDMATE_PERSIST_OUTCOME=unclear
     else
       continue

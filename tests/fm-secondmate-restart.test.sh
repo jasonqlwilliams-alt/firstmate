@@ -682,10 +682,16 @@ case "${rargs[1]:-}" in
         mirror-ambiguous-*) blocker="${FM_FAKE_SSH_MODE#mirror-ambiguous-} [corr=ffffffffffffffff] [$corr]:" ;;
       esac
       status="$FM_HOME/state/${rargs[2]}.status"
-      printf '%s\n' "$receipt" > "$payload"
       case "$FM_FAKE_SSH_MODE" in
-        mirror-torn-save|mirror-same-size) ;;
-        *) printf '%s one record was never written, see data/save-gap.md\n' "$blocker" >> "$payload" ;;
+        mirror-malformed-first)
+          printf 'blocked [%s] [source=retry:2]: one record was never written\n%s\n' "$corr" "$receipt" > "$payload"
+          ;;
+        mirror-torn-save|mirror-same-size)
+          printf '%s\n' "$receipt" > "$payload"
+          ;;
+        *)
+          printf '%s\n%s one record was never written, see data/save-gap.md\n' "$receipt" "$blocker" > "$payload"
+          ;;
       esac
       case "$FM_FAKE_SSH_MODE" in
         mirror-torn-save) printf '%s' "$receipt" >> "$status" ;;
@@ -1506,6 +1512,27 @@ test_ambiguous_mirrored_replies_veto_save_receipt() {
   pass "negative and unclear mirrored replies with two header keys veto an earlier save receipt"
 }
 
+test_malformed_mirrored_blocker_precedes_receipt() {
+  local dir out rc status
+  dir=$(new_case mirror-malformed-first)
+  setup_remote_case "$dir" sm2 mirror-malformed-first
+  out=$(FM_FAKE_ROOT="$ROOT" FM_TEST_PERSIST_WAIT=0 run_restart "$dir" sm2); rc=$?
+
+  status="$dir/home/state/sm2.status"
+  assert_equals 0 "$(cat "$dir/fake/mirror-done")" "the complete reply batch must commit"
+  assert_contains "$(head -1 "$status")" '[source=retry:2]: one record was never written' \
+    "the malformed blocker must precede the receipt in the committed stream"
+  assert_contains "$(sed -n '2p' "$status")" ']: Saved all open work.' \
+    "the later receipt must also be visible to the restart scan"
+  expect_code 3 "$rc" "an earlier recognizable blocker must stop restart"$'\n'"$out"
+  assert_contains "$out" 'stopped: sm2: its answer did not confirm that its open work is saved' \
+    "the malformed blocker must produce an inconclusive verdict"
+  assert_contains "$out" 'one record was never written' "the stop must report the blocker"
+  assert_no_grep 'fm-remote-secondmate-control.sh relaunch' "$dir/ssh.log" \
+    "the later save receipt must not release the relaunch"
+  pass "a malformed mirrored blocker vetoes a later save receipt"
+}
+
 test_remote_replay_discards_torn_replies() {
   local dir mode out rc
   for mode in mirror-torn-save mirror-torn-blocker; do
@@ -1822,6 +1849,39 @@ SH
   pass "an operator closure leaves the save request unanswered at the restart gate"
 }
 
+test_parent_bookkeeping_does_not_veto_save_receipt() {
+  local dir out rc status
+  dir=$(new_case save-with-parent-bookkeeping)
+  add_local_mate "$dir" sm1
+  status="$dir/home/state/sm1.status"
+  printf 'needs-decision [key=audit]: can the audit proceed?\n' > "$status"
+  cat > "$dir/fake/on-doorbell" <<'SH'
+#!/usr/bin/env bash
+set -eu
+corr=${FM_PENDING_REPLY_EXISTING_CORR:-}
+[ -n "$corr" ] || exit 0
+unset FM_PENDING_REPLY_EXISTING_CORR
+status="$FM_STATE_OVERRIDE/sm1.status"
+printf 'done [corr=%s]: Saved all open work.\n' "$corr" >> "$status"
+"$FM_FAKE_ROOT/bin/fm-send.sh" sm1 --resolve-key audit "Proceed after save request corr=$corr." \
+  > "$FM_FAKE_DIR/audit-send.log" 2>&1
+printf 'blocked [key=pending-reply-ffffffffffffffff]: pending-reply-delivery-unknown: task=sm1 pending-reply-id=ffffffffffffffff request=Check save request corr=%s\n' \
+  "$corr" >> "$status"
+SH
+  chmod +x "$dir/fake/on-doorbell"
+
+  out=$(FM_FAKE_ROOT="$ROOT" run_restart "$dir" sm1); rc=$?
+
+  assert_contains "$(sed -n '2p' "$status")" ']: Saved all open work.' "the mate must have saved first"
+  assert_contains "$(sed -n '3p' "$status")" 'resolved [key=audit]: answered: Proceed after save request corr=' \
+    "fm-send must append the audit answer after the save receipt"
+  assert_contains "$(sed -n '4p' "$status")" 'request=Check save request corr=' \
+    "the parent escalation must also be present after the receipt"
+  expect_code 0 "$rc" "parent bookkeeping must not veto the save receipt"$'\n'"$out"
+  assert_contains "$out" 'restarted: sm1' "the confirmed save must release the restart"
+  pass "parent answers and escalation notices cannot veto a mate's save receipt"
+}
+
 test_usage_includes_all_exit_statuses
 test_persist_gates_and_asks_only_for_open_records
 test_persist_precedes_restart
@@ -1854,6 +1914,7 @@ test_unclear_persist_answer_stops_local_restart
 test_negative_persist_answer_stops_remote_restart
 test_remote_blocker_in_same_delta_as_receipt_stops_restart
 test_ambiguous_mirrored_replies_veto_save_receipt
+test_malformed_mirrored_blocker_precedes_receipt
 test_failed_remote_batch_cannot_release_restart
 test_remote_replay_discards_torn_replies
 test_same_size_remote_reply_releases_next_poll
@@ -1864,5 +1925,6 @@ test_ideographic_space_correction_vetoes_save_receipt
 test_incomplete_save_evidence_stops_restart
 test_unrelated_headers_do_not_veto_save_receipt
 test_operator_close_does_not_count_as_a_save_reply
+test_parent_bookkeeping_does_not_veto_save_receipt
 
 echo "# all fm-secondmate-restart tests passed"
