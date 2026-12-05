@@ -8,7 +8,7 @@ Exact task chronology, branch names, temporary homes, local paths, process ids, 
 
 ## tmux
 
-On 2026-11-27, tmux 3.7c on Linux passed `bin/fm-test-run.sh tests/fm-tmux-exact-target.test.sh` on a private socket.
+On 2026-12-05 UTC, tmux 3.7c on Linux passed `FM_LIVE=0 bin/fm-test-run.sh tests/fm-tmux-exact-target.test.sh` on a private socket.
 The suite verified these outcomes with real panes and includes a restart that reuses the old server's numeric window and pane IDs.
 
 ```text
@@ -20,6 +20,7 @@ ok - reads, writes, and cleanup honor literal ID-shaped session names
 ok - a bound worker becomes unavailable when its recorded session link is removed
 ok - a binding cannot access a pane moved to another window
 ok - a restarted tmux server cannot inherit a stale pane binding
+ok - fresh spawn cleanup rejects a replacement server even when names match
 ```
 
 Foreground-process behavior was verified on 2026-07-07 with tmux 3.6a on macOS.

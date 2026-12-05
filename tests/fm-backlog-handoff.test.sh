@@ -19,10 +19,11 @@ export PATH="$HANDOFF_FAKEBIN:$PATH"
 export FM_FAKE_TMUX_WINDOW='firstmate:fm-design'
 export FM_FAKE_TMUX_LOG="$TMP_ROOT/default-tmux.log"
 export FM_FAKE_TMUX_CAPTURE="$TMP_ROOT/default-fake/pane.txt"
+export FM_FAKE_TMUX_CLAUDE_COMPOSER=1
 export FM_SEND_SETTLE=0 FM_SEND_SLEEP=0 FM_SEND_RETRIES=1
 
 setup_homes() {
-  local home=$1 subhome=$2 id=${3:-design}
+  local home=$1 subhome=$2 id=${3:-design} harness=${4:-claude}
   mkdir -p "$home/data" "$home/state"
   seed_secondmate_home_marker "$subhome" "$id"
   local sub_abs
@@ -32,7 +33,7 @@ setup_homes() {
   cat > "$home/state/$id.meta" <<EOF
 window=firstmate:fm-$id
 kind=secondmate
-harness=claude
+harness=$harness
 backend=tmux
 home=$sub_abs
 worktree=$sub_abs
@@ -619,7 +620,8 @@ EOF
 test_local_teardown_waits_for_handoff_wake() {
   local home="$TMP_ROOT/teardown-race-main" sub="$TMP_ROOT/teardown-race-sub"
   local basebin blockbin="$TMP_ROOT/teardown-race-blockbin" handoff teardown i
-  setup_homes "$home" "$sub"
+  # Use Pi to isolate the handoff lock from Claude input locking.
+  setup_homes "$home" "$sub" design pi
   printf 'project=%s\n' "$ROOT" >> "$home/state/design.meta"
   mkdir -p "$sub/data" "$blockbin"
   printf '## Queued\n\n## Done\n' > "$sub/data/backlog.md"
@@ -641,7 +643,7 @@ esac
 exec "$FM_BASE_TMUX" "$@"
 SH
   chmod +x "$blockbin/tmux"
-  PATH="$blockbin:$basebin:$PATH" FM_HOME="$home" FM_ROOT_OVERRIDE="$ROOT" \
+  PATH="$blockbin:$basebin:$PATH" FM_HOME="$home" FM_ROOT_OVERRIDE="$ROOT" FM_FAKE_TMUX_CLAUDE_COMPOSER=0 \
     FM_BASE_TMUX="$basebin/tmux" FM_BLOCK_WAKE_ENTERED="$TMP_ROOT/teardown-race.entered" \
     FM_BLOCK_WAKE_RELEASE="$TMP_ROOT/teardown-race.release" \
     FM_FAKE_TMUX_WINDOW='firstmate:fm-design' \
