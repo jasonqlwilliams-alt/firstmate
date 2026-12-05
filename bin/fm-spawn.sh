@@ -4160,7 +4160,11 @@ fi
 if [ ! -d "$TASK_TMP/gotmp" ] &&
    ! task_tmp_mkdir_error=$(mkdir -- "$TASK_TMP/gotmp" 2>&1) &&
    ! { [ "$SPAWN_TASK_TMP_CREATED" != 1 ] && [ -d "$TASK_TMP/gotmp" ] && spawn_task_tmp_is_current; }; then
-  printf 'error: %s\n' "${task_tmp_mkdir_error:-could not create task temporary directory $TASK_TMP/gotmp}" >&2
+  if [ "$KIND" = secondmate ]; then
+    printf 'error: %s\n' "${task_tmp_mkdir_error:-could not create task temporary directory $TASK_TMP/gotmp}" >&2
+  elif [ -n "$task_tmp_mkdir_error" ]; then
+    printf '%s\n' "$task_tmp_mkdir_error" >&2
+  fi
   if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" = secondmate ] && ! spawn_task_tmp_is_current; then
     SPAWN_ENDPOINT_ABORT_CLEANUP=1
   fi

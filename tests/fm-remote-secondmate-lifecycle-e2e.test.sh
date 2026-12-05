@@ -837,11 +837,14 @@ assert_contains "$vanished_line" 'respawn failed after remote endpoint missing o
 assert_contains "$vanished_line" "$blocked_task_tmp/gotmp" "startup did not name the vanished temp directory"
 pass "startup keeps the mkdir failure ahead of the missing-pane cleanup diagnostic"
 
+cp "$PARENT/state/ios.meta" "$TMP_ROOT/ios-before-ssh-255.meta" \
+  || fail "could not snapshot the recorded parent route before SSH 255"
 BOOT_UNKNOWN=$(FM_FAKE_SSH_MODE=launch-reply-255 remote_env "$ROOT/bin/fm-bootstrap.sh")
 unknown_line=$(printf '%s\n' "$BOOT_UNKNOWN" | grep '^SECONDMATE_LIVENESS: secondmate ios: respawn failed' || true)
 assert_equals "SECONDMATE_LIVENESS: secondmate ios: respawn failed after remote endpoint missing on its configured host: error: remote secondmate ios is unavailable or launch completion is unknown; preserved route remote-mac:$REMOTE_HOME" \
   "$unknown_line" "a successful route reply must not become a failure diagnostic after SSH exits 255"
-assert_no_grep 'w99:p99' "$PARENT/state/ios.meta" "an SSH 255 allowed the unconfirmed reply to replace the recorded target"
+cmp -s "$TMP_ROOT/ios-before-ssh-255.meta" "$PARENT/state/ios.meta" \
+  || fail "an SSH 255 changed the recorded parent route"
 pass "startup reports unknown launch completion after SSH drops a route reply"
 
 BOOT_RECYCLED=$(remote_env "$ROOT/bin/fm-bootstrap.sh")
