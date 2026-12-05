@@ -1,0 +1,12 @@
+FM_TEST_BEGIN 2026-12-05T09:09:35Z tests/fm-tangle-guard.test.sh family=session-bootstrap expected_gate_skip=none
+ok - fm_primary_tangle_branch: feature branch alarms; default/detached/non-git stay silent
+ok - fm-guard: bordered tangle banner fires only for a feature branch and suppresses repair commands in read-only mode
+ok - fm-bootstrap: TANGLE problem line fires only for a feature branch and suppresses repair commands in detect-only mode
+ok - fm-brief: ship brief asserts worktree isolation before the branch step
+ok - fm-spawn: aborts unless the resolved worktree is a genuine, isolated worktree
+ok - fm-spawn: refuses routes that do not uniquely select the created pane before publishing a task
+ok - fm-spawn: places the pinned window and its lease in the literal ID-shaped session
+FM_TEST_END 2026-12-05T09:09:51Z tests/fm-tangle-guard.test.sh exit=0 duration_ms=15248 gate_skip=false
+FM_TEST_SUMMARY total=1 failed=0 skipped_gate=0 duration_ms=15317
+FM_TEST_SUMMARY_FAMILY family=session-bootstrap count=1 duration_ms=15248 failed=0
+FM_TEST_SLOWEST rank=1 script=tests/fm-tangle-guard.test.sh duration_ms=15248

@@ -1,0 +1,20 @@
+Initial inventory (ID, literal session name, window ID, window name, pane ID)
+$0 firstmate @0 first %0
+$0 firstmate @1 fm-native %1
+$0 firstmate @2 fm-native.0 %2
+
+$ bin/fm-spawn.sh native.0 --relaunch
+warning: {run-worktree}/.tmux-live-check/relaunch/data/native.0/launch-brief.md records no delivery contract line (scaffolded before ship briefs recorded one); launching on the explicit --mode no-mistakes - confirm its definition of done matches
+spawned native.0 harness=claude kind=ship mode=no-mistakes yolo=off window=firstmate:fm-native.0 worktree={run-worktree}/.tmux-live-check/relaunch/wt
+CLAUDE launch executed by a shell after Enter, pane %1, cwd {run-worktree}/.tmux-live-check/relaunch/wt
+window=firstmate:fm-native.0
+
+$ bin/fm-spawn.sh recreate --relaunch
+warning: {run-worktree}/.tmux-live-check/relaunch/data/recreate/launch-brief.md records no delivery contract line (scaffolded before ship briefs recorded one); launching on the explicit --mode no-mistakes - confirm its definition of done matches
+spawned recreate harness=claude kind=ship mode=no-mistakes yolo=off window=firstmate:fm-recreate worktree={run-worktree}/.tmux-live-check/relaunch/wt
+CLAUDE launch executed by a shell after Enter, pane %3, cwd {run-worktree}/.tmux-live-check/relaunch/wt
+$0 firstmate @0 first %0
+$0 firstmate @1 fm-native %1
+$0 firstmate @2 fm-native.0 %2
+$0 firstmate @3 fm-recreate %3
+window=firstmate:fm-recreate

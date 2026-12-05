@@ -1,0 +1,20 @@
+
+$ bin/fm-spawn.sh rovo-replaced {run-worktree}/.tmux-live-check/rovo/project rovo --backend tmux --mode no-mistakes --yolo off
+warning: {run-worktree}/.tmux-live-check/rovo/data/rovo-replaced/launch-brief.md records no delivery contract line (scaffolded before ship briefs recorded one); launching on the explicit --mode no-mistakes - confirm its definition of done matches
+error: rovo did not show a verified ready signal before brief delivery in window firstmate:fm-rovo-replaced; inspect window firstmate:fm-rovo-replaced
+warning: task rovo-replaced's temporary directory remains at /tmp/fm-rovo-replaced+o2tdpT; inspect it after closing endpoint firstmate:fm-rovo-replaced
+Spawn exit 1. Window inventory after readiness failure
+$0 firstmate @0 first %0
+$0 firstmate @1 fm-rovo-replaced %1
+$0 firstmate @2 diagnostics %2
+failed: rovo did not show a verified ready signal before brief delivery in window firstmate:fm-rovo-replaced
+
+$ bin/fm-spawn.sh rovo-unready {run-worktree}/.tmux-live-check/rovo/project rovo --backend tmux --mode no-mistakes --yolo off
+warning: {run-worktree}/.tmux-live-check/rovo/data/rovo-unready/launch-brief.md records no delivery contract line (scaffolded before ship briefs recorded one); launching on the explicit --mode no-mistakes - confirm its definition of done matches
+error: rovo did not show a verified ready signal before brief delivery in window firstmate:fm-rovo-unready; inspect window firstmate:fm-rovo-unready
+warning: task rovo-unready's temporary directory remains at /tmp/fm-rovo-unready+5jJSkV; inspect it after closing endpoint firstmate:fm-rovo-unready
+Spawn exit 1. Window inventory after readiness failure
+$0 firstmate @0 first %0
+$0 firstmate @1 fm-rovo-replaced %1
+$0 firstmate @2 diagnostics %2
+failed: rovo did not show a verified ready signal before brief delivery in window firstmate:fm-rovo-unready

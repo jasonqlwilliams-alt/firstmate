@@ -1,0 +1,3 @@
+ok - fm-spawn --relaunch: shell and Kimi input retain the native dotted selector
+ok - fm-spawn --relaunch: a missing endpoint is recreated into the recorded copy
+ok - fm-spawn closes an unpublished replacement endpoint after temp-root refusal

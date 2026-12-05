@@ -1,0 +1,48 @@
+FM_TEST_BEGIN 2026-12-05T09:09:29Z tests/fm-tmux-exact-target.test.sh family=backend-dispatch expected_gate_skip=none
+ok - explicit tmux pane syntax works for capture and presence
+ok - open worker window reads its own screen
+ok - precondition: raw tmux resolves the closed name to the surviving neighbour
+ok - capture: closed worker window reads as missing, not the neighbour's screen
+ok - liveness: closed worker window reads as missing
+ok - agent state: closed worker window is missing
+ok - composer, busy, and process reads: closed worker window reads nothing
+ok - fm-peek: closed recorded worker reads as missing
+skip: tmux rejects multiline window names
+ok - surviving neighbour still reads its own screen
+ok - repeated links to one window resolve to that window
+ok - duplicate worker names leave the endpoint unresolved
+ok - a qualified percent-prefixed name reads exactly
+ok - inventory preserves non-ASCII names from a C locale
+ok - inventory matches format punctuation in window names literally
+ok - inventory reads a session with a terminal semicolon
+ok - closed recorded session reads as missing despite a prefix-named session
+ok - dotted window name reads exactly beside a live decoy
+ok - literal text and Enter reach the exact dotted worker
+ok - tmux preserves punctuation and indentation in multiline input
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+ok - fm-send uses the recorded dotted name for named keys
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+ok - the inbox doorbell reaches the recorded dotted worker only
+ok - changing the active pane cannot retarget an existing binding
+ok - a pane binding survives changes to window and pane indices
+ok - a missing worker receives no input through its prefix neighbour
+ok - relaunch admission treats a session-ID collision as missing
+ok - reads, writes, and cleanup honor literal ID-shaped session names
+ok - guarded reads and writes use the recorded session of a linked window
+ok - a bound worker becomes unavailable when its recorded session link is removed
+ok - a binding cannot access a pane moved to another window
+ok - fresh abort cleanup leaves both windows open after the bound pane moves
+ok - park refuses a surviving tmux window and marks it once it is gone
+ok - detached spawn creates and reuses the literal firstmate session
+ok - a restarted tmux server cannot inherit a stale pane binding
+ok - fresh spawn refuses a reused session ID and closes only its new window
+ok - fresh spawn rejects a session renamed before window creation
+ok - teardown inventory rejects a session ID reused on a replacement server
+ok - guarded close closes the window the task created
+ok - guarded close leaves a window whose name no longer matches
+ok - guarded close leaves another home's window that reused the id after a restart
+ok - fresh spawn cleanup rejects a replacement server even when names match
+FM_TEST_END 2026-12-05T09:09:35Z tests/fm-tmux-exact-target.test.sh exit=0 duration_ms=6149 gate_skip=false
+FM_TEST_SUMMARY total=1 failed=0 skipped_gate=0 duration_ms=6210
+FM_TEST_SUMMARY_FAMILY family=backend-dispatch count=1 duration_ms=6149 failed=0
+FM_TEST_SLOWEST rank=1 script=tests/fm-tmux-exact-target.test.sh duration_ms=6149

@@ -1,0 +1,23 @@
+Initial inventory (ID, literal session name, window ID, window name, pane ID)
+$1 $0 @1 initial %1
+$0 decoy @0 first %0
+
+Only the ID-collision decoy holds a synthetic credential.
+
+$ bin/fm-spawn.sh muse-missing {run-worktree}/.tmux-live-check/muse/project muse --backend tmux --mode no-mistakes --yolo off
+error: muse has no worker-reachable credential; META_API_KEY cannot be proven present in the tmux worker environment and '{run-worktree}/.tmux-live-check/muse/xdgconfig/muse/auth.json' is absent or empty. Store the fleet credential with 'muse login' or 'muse auth set --api-key-stdin'.
+Spawn exit 1. Window inventory after refusal
+$1 $0 @1 initial %1
+$0 decoy @0 first %0
+
+Only the literal destination holds a synthetic credential.
+
+$ bin/fm-spawn.sh muse-valid {run-worktree}/.tmux-live-check/muse/project muse --backend tmux --mode no-mistakes --yolo off
+warning: {run-worktree}/.tmux-live-check/muse/data/muse-valid/launch-brief.md records no delivery contract line (scaffolded before ship briefs recorded one); launching on the explicit --mode no-mistakes - confirm its definition of done matches
+spawned muse-valid harness=muse kind=ship mode=no-mistakes yolo=off window=$0:fm-muse-valid worktree={run-worktree}/.tmux-live-check/muse/wt
+$1 $0 @1 initial %1
+$1 $0 @2 fm-muse-valid %2
+$0 decoy @0 first %0
+window=$0:fm-muse-valid
+Muse process started in pane %2 with destination key available
+window=$0:fm-muse-valid
