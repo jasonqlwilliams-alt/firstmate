@@ -104,8 +104,10 @@ Physical absence clears the pane's pause tracking.
 A verified replacement leaves the current pane's tracking to its live task.
 On Zellij, the watcher uses the expected tab title to verify idle presence and screen capture for the live task, including after pane ID reuse.
 On the idle polling path, it clears a resumed secondmate's pause tracking only after verifying its tab.
-In attended polling, a verified capture replays status events after the last reminded wait in order.
-A `working:` or `resolved:` event restarts the cadence for a fresh wait when its key matches the wait active at that point.
+In attended polling, the watcher replays status events after the last reminded wait in order when it reconciles that wait.
+A `working:` or `resolved:` event clears the previous reminder when its key matches the wait active at that point.
+Secondmates and ordinary workers whose wait is verified then receive the full cadence for a fresh wait.
+A live ordinary worker whose wait is inconclusive can still raise a first-sight stale alert.
 An event without an explicit key uses the default key.
 Missing panes and mismatched titles leave endpoint loss unconfirmed because the recorded session may have been renamed or replaced.
 The watcher leaves the old task's loss unreported after Zellij reuses its pane ID.
@@ -130,8 +132,8 @@ See [active limits](#active-limits-and-verification) for races during ownership 
 
 An endpoint loss report is keyed to the task record's backend, target, and spawn generation, so a relaunch can report a fresh loss even when it reuses the target.
 A successful capture or a positive presence verdict for that task re-arms its report, and teardown keeps the loss record until it retires the task record.
-If the same task loses the same endpoint again while a matching loss row is still unclaimed, that row covers the repeat.
-A repeat loss gets a new sequence when no matching loss row is unclaimed, so acknowledgement of an earlier loss leaves the repeat queued.
+A pending row covers a repeat loss for the same task and endpoint when the branch does not hold it and its sequence is above every row main has claimed.
+Otherwise, the watcher assigns a new sequence so acknowledgement of an earlier loss leaves the repeat queued.
 The wake keeps its window key for routing.
 During recovery, the drain presents the latest loss row for every named task on a window, along with the latest unnamed loss and the latest other stale row for that window when present.
 If buffering an actionable alert fails and a later ordinary stale wake for the same pane arrives before the retry, the later wake can supersede the alert during the recovery drain.

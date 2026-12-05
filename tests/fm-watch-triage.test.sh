@@ -2535,6 +2535,54 @@ SH
   pass "a Pi handling successor coalesces unclaimed Herdr losses"
 )
 
+test_released_tmux_loss_survives_main_ack() (
+  local dir state fakebin out marker target=test:fm-mate loss pid='' i
+  dir=$(make_case released-tmux-loss)
+  state="$dir/state"; fakebin="$dir/fakebin"; out="$dir/watch.out"
+  marker="$state/mate.missing-endpoint"
+  loss="stale: $target (the recorded endpoint is gone)"
+  trap '[ -z "$pid" ] || reap "$pid"' EXIT
+  fm_write_meta "$state/mate.meta" "window=$target" backend=tmux kind=secondmate spawn_gen=current
+
+  watch_bg "$state" "$fakebin" "$out" env "FM_HOME=$dir" FM_FAKE_TMUX_WINDOW=test:other
+  pid=$!
+  wait_for_exit "$pid" 150 || fail "the first tmux loss did not wake the watcher"
+  pid=''
+  assert_contains "$(cat "$out")" "$loss" "the first tmux loss was not reported"
+  assert_present "$marker" "the first tmux loss did not record a marker"
+  FM_STATE_OVERRIDE="$state" "$ROOT/bin/fm-wake-grant.sh" activate "$$" released-loss \
+    || fail "could not activate the branch grant"
+  FM_STATE_OVERRIDE="$state" "$ROOT/bin/fm-wake-grant.sh" publish released-loss 1 \
+    || fail "could not reserve the first loss for the branch"
+  append_wake "$state" check unrelated 'check: unrelated' || fail "could not queue the main wake"
+  FM_STATE_OVERRIDE="$state" "$DRAIN" > "$dir/main.out" 2> "$dir/main.err" || fail "could not present the main wake"
+  assert_contains "$(cat "$dir/main.out")" "check: unrelated" "main did not present its wake"
+  assert_contains "$(cat "$dir/main.err")" "--ack-through 2 " "the main acknowledgement did not cover sequence 2"
+  if grep -Fq "$loss" "$dir/main.out"; then fail "main presented the branch's loss"; fi
+  FM_STATE_OVERRIDE="$state" "$ROOT/bin/fm-wake-grant.sh" release released-loss \
+    || fail "could not release the branch grant without acknowledging"
+
+  watch_bg "$state" "$fakebin" "$out" env "FM_HOME=$dir" "FM_FAKE_TMUX_WINDOW=$target" FM_WATCH_HANDLING_SUCCESSOR=1
+  pid=$!
+  for i in 1 2 3; do
+    wait_poll_cycle "$state" "$pid" || fail "the recovered tmux mate woke the successor"
+    [ -e "$marker" ] || break
+  done
+  assert_absent "$marker" "the recovered tmux mate did not re-arm loss reporting"
+  reap "$pid"; pid=''
+
+  watch_bg "$state" "$fakebin" "$out" env "FM_HOME=$dir" FM_FAKE_TMUX_WINDOW=test:other FM_WATCH_HANDLING_SUCCESSOR=1
+  pid=$!
+  wait_for_exit "$pid" 150 || fail "the released loss suppressed the fresh tmux wake"
+  pid=''
+  assert_contains "$(cat "$out")" "$loss" "the fresh tmux loss was not reported"
+  ack_drain_err "$state" "$dir/main.err" || fail "could not acknowledge the original main wake"
+  awk -F '\t' -v loss="$loss" 'NR == 1 && $2 == "3" && $3 == "stale" && $5 == loss { found=1 }
+    END { exit !(NR == 1 && found) }' "$state/.wake-queue" \
+    || fail "main acknowledgement consumed the fresh loss or left an older row queued"
+  pass "a released branch loss cannot absorb a fresh loss below main's acknowledgement cutoff"
+)
+
 install_fake_experimental_backends() {  # <fakebin>
   local fakebin=$1
   mkdir -p "$fakebin"
@@ -4123,7 +4171,7 @@ test_secondmate_nonpaused_stale_remains_suppressed() {
 }
 
 test_secondmate_unpause_clears_pause_tracking() {
-  local dir state fakebin out statusf window key pid
+  local dir state fakebin out statusf window key pid i
   dir=$(make_case secondmate-unpause-clears); state="$dir/state"; fakebin="$dir/fakebin"
   out="$dir/watch.out"; statusf="$state/secondmate-resumed.status"; window="test:fm-secondmate-resumed"
   printf 'window=%s\nkind=secondmate\n' "$window" > "$state/secondmate-resumed.meta"
@@ -4140,7 +4188,10 @@ test_secondmate_unpause_clears_pause_tracking() {
   : > "$state/.wedge-escalations-$key"
   watch_bg "$state" "$fakebin" "$out" env FM_FAKE_TMUX_WINDOW="$window"
   pid=$!
-  wait_poll_cycle "$state" "$pid" || fail "watcher exited while reconciling a resumed secondmate: $(cat "$out")"
+  for i in 1 2 3; do
+    wait_poll_cycle "$state" "$pid" || fail "watcher exited while reconciling a resumed secondmate: $(cat "$out")"
+    [ -e "$state/.wedge-escalations-$key" ] || break
+  done
   [ ! -e "$state/.paused-$key" ] || { reap "$pid"; fail "resumed secondmate retained the pause marker"; }
   [ ! -e "$state/.stale-$key" ] || { reap "$pid"; fail "resumed secondmate retained stale tracking"; }
   [ ! -e "$state/.wedge-escalations-$key" ] || { reap "$pid"; fail "resumed secondmate retained wedge tracking"; }
@@ -4149,7 +4200,7 @@ test_secondmate_unpause_clears_pause_tracking() {
 }
 
 test_zellij_secondmate_resume_restarts_pause_cadence() (
-  local dir state fakebin out statusf phase throttle reminder legacy_hash key=test_7 pid=''
+  local dir state fakebin out statusf phase throttle reminder legacy_hash key=test_7 pid='' i
   dir=$(make_case zellij-secondmate-resume)
   state="$dir/state"; fakebin="$dir/fakebin"; out="$dir/watch.out"
   statusf="$state/mate.status"
@@ -4196,7 +4247,10 @@ SH
   printf '2\n' > "$state/.wedge-escalations-$key"
   watch_bg "$state" "$fakebin" "$out"
   pid=$!
-  wait_poll_cycle "$state" "$pid" || fail "upgrading a legacy hash duplicated the current pause reminder: $(cat "$out")"
+  for i in 1 2 3; do
+    wait_poll_cycle "$state" "$pid" || fail "upgrading a legacy hash duplicated the current pause reminder: $(cat "$out")"
+    [ "$(cat "$state/.count-$key")" -ge 99 ] || break
+  done
   [ "$(file_mtime "$throttle")" = "$reminder" ] || fail "hash upgrade changed the current declaration's reminder time"
   [ "$(cat "$state/.count-$key")" -lt 99 ] || fail "hash upgrade kept the unbound count"
   assert_absent "$state/.stale-since-$key" "hash upgrade kept the unbound stale timer"
@@ -4221,7 +4275,10 @@ SH
     printf '%s\n' "$phase" > "$dir/tab"
     watch_bg "$state" "$fakebin" "$out"
     pid=$!
-    wait_poll_cycle "$state" "$pid" || fail "resumed Zellij secondmate woke the watcher: $(cat "$out")"
+    for i in 1 2 3; do
+      wait_poll_cycle "$state" "$pid" || fail "resumed Zellij secondmate woke the watcher: $(cat "$out")"
+      [ -e "$state/mate.missing-endpoint" ] || break
+    done
     case "$phase" in
       foreign)
         assert_present "$state/.paused-resurfaced-$key" "resume cleared tracking on a foreign Zellij tab"
@@ -4277,7 +4334,7 @@ case "$*" in
     printf '%s\n' '[{"tab_id":3,"name":"fm-mate"}]'
     ;;
   '--session test action dump-screen --pane-id 7')
-    [ ! -e "$FM_HOME/unreadable" ] || exit 1
+    [ ! -e "$FM_HOME/unreadable" ] && [ ! -e "$FM_HOME/screen-unreadable" ] || exit 1
     printf '%s\n' 'idle secondmate'
     ;;
   *) exit 1 ;;
@@ -4292,7 +4349,10 @@ SH
 [ ! -e "$FM_HOME/unreadable" ] || exit 1
 case "$*" in
   'pane get w1:p2 --session test') jq -n --arg cwd "$FM_HOME" '{result:{pane:{pane_id:"w1:p2",cwd:$cwd}}}' ;;
-  'pane read w1:p2 --source recent --lines 200 --session test') printf '%s\n' 'idle secondmate' ;;
+  'pane read w1:p2 --source recent --lines 200 --session test')
+    [ ! -e "$FM_HOME/screen-unreadable" ] || exit 1
+    printf '%s\n' 'idle secondmate'
+    ;;
   'agent get w1:p2 --session test') printf '%s\n' '{"result":{"agent":{"agent":"grok","agent_status":"idle"}}}' ;;
   *) exit 1 ;;
 esac
@@ -4324,7 +4384,11 @@ SH
   # shellcheck disable=SC2030,SC2031
   export FM_WATCH_HANDLING_SUCCESSOR=1
 
-  : > "$dir/unreadable"
+  if [ "$mode" = poll-between ]; then
+    : > "$dir/screen-unreadable"
+  else
+    : > "$dir/unreadable"
+  fi
   case "$mode" in
     working) printf 'working: the first release landed\n' >> "$statusf" ;;
     keyed-working) printf 'working [key=release]: the first release landed\n' >> "$statusf" ;;
@@ -4340,20 +4404,32 @@ SH
         'paused [key=intermediate]: waiting for validation' \
         'resolved [key=release]: the superseded wait cleared' >> "$statusf"
       ;;
+    poll-between)
+      printf 'working [key=other]: progress in a separate phase\n' >> "$statusf"
+      ;;
   esac
-  printf 'paused: waiting for a different release\n' >> "$statusf"
+  if [ "$mode" != poll-between ]; then
+    printf 'paused: waiting for a different release\n' >> "$statusf"
+  fi
   printf '%s' "$(seen_sig "$statusf")" > "$state/.seen-mate_status"
   watch_bg "$state" "$fakebin" "$out"
   pid=$!
   wait_poll_cycle "$state" "$pid" || fail "[$backend] an unreadable pane woke the watcher: $(cat "$out")"
+  if [ "$mode" = poll-between ]; then
+    wait_poll_cycle "$state" "$pid" || fail "[$backend] the intermediate status woke the watcher: $(cat "$out")"
+  fi
   reap "$pid"
   pid=''
   assert_present "$throttle" "[$backend] the unreadable pane let the watcher verify the resume"
 
-  rm -f "$dir/unreadable"
+  if [ "$mode" = poll-between ]; then
+    printf 'paused: waiting for a different release\n' >> "$statusf"
+    printf '%s' "$(seen_sig "$statusf")" > "$state/.seen-mate_status"
+  fi
+  rm -f "$dir/unreadable" "$dir/screen-unreadable"
   watch_bg "$state" "$fakebin" "$out"
   pid=$!
-  if [ "$mode" = replacement ]; then
+  if [ "$mode" = replacement ] || [ "$mode" = poll-between ]; then
     wait_for_exit "$pid" 150 || fail "[$backend] status from another phase delayed the direct replacement recheck"
     pid=''
     assert_contains "$(cat "$out")" 'awaiting external' "[$backend] the replacement wake was not a pause recheck"
@@ -6549,6 +6625,7 @@ test_missing_secondmate_endpoint_surfaces_once || exit 1
 test_idle_herdr_secondmate_reuses_identity_read || exit 1
 test_herdr_successor_repeats_endpoint_loss unclaimed || exit 1
 test_herdr_successor_repeats_endpoint_loss presented || exit 1
+test_released_tmux_loss_survives_main_ack || exit 1
 test_experimental_backend_unreadable_endpoints_stay_quiet || exit 1
 test_zellij_endpoint_state_boundary || exit 1
 test_park_mark_refuses_experimental_backends || exit 1
@@ -6577,6 +6654,8 @@ test_unobserved_resume_restarts_pause_cadence herdr working || exit 1
 test_unobserved_resume_restarts_pause_cadence herdr keyed-working || exit 1
 test_unobserved_resume_restarts_pause_cadence zellij resolved-replacement || exit 1
 test_unobserved_resume_restarts_pause_cadence zellij replacement || exit 1
+test_unobserved_resume_restarts_pause_cadence herdr poll-between || exit 1
+test_unobserved_resume_restarts_pause_cadence zellij poll-between || exit 1
 test_zellij_legacy_label_cannot_claim_a_scoped_title || exit 1
 test_nonterminal_stale_pause_transitions_reclassify_unchanged_hash
 test_nonterminal_paused_rechecks_authoritative_state
