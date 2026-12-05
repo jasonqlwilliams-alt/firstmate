@@ -117,8 +117,10 @@ VERSION=$(codex_version) || fail 'Codex --version failed before guard'
   printf '%s\n' '#!/usr/bin/env bash'
   printf 'tmux_bin=%q\nsocket=%q\ninput_attempts=%q\n' "$TMUX_BIN" "$SOCKET" "$TMP_ROOT/input-attempts"
   cat <<'SH'
-read_target='^[$][0-9]+:@[0-9]+\.%[0-9]+$'
-read_guard='^#\{==:#\{pid\}:#\{start_time\}:#\{session_id\}:#\{window_id\}:#\{pane_id\},[0-9]+:[0-9]+:[$][0-9]+:@[0-9]+:%[0-9]+\}$'
+read_target='^[$][0-9]+:@[0-9]+$'
+read_identity='#\{==:#\{pid\}:#\{start_time\}:#\{session_id\}:#\{window_id\},[0-9]+:[0-9]+:[$][0-9]+:@[0-9]+\}'
+read_membership='#\{==:#\{P:#\{\?#\{==:#\{pane_id\},%[0-9]+\},1,\}\},1\}'
+read_guard="^#\{&&:$read_identity,$read_membership\}$"
 read_display="^'display-message' '-t' '%[0-9]+' '-p' '#\{(pane_tty|pane_current_command|cursor_y|pane_id)\}'$"
 read_capture="^'capture-pane' '-t' '%[0-9]+' ('-p' '-S' '-[0-9]+'|'-e' '-p' '-S' '0' '-E' '-')$"
 read_panes="^'list-panes' '-t' '%[0-9]+' '-F' '#\{pane_id\}'$"
