@@ -200,29 +200,35 @@ test_rewake_after_ack_waits_for_a_later_cycle() {
   pass "an acknowledged re-wake repeats only on a later cycle while the note is pending"
 }
 
-test_rewake_requires_a_cadence_record() {
-  local home id mark seq
+test_cadence_bookkeeping_does_not_block_inbox() {
+  local home id mark seq out
   new_home record; home=$CASE_HOME; id=$NOTE_ID
   ack_queue "$home"
   mark="$home/state/inbox/.rewake/$id"
   seq="$home/state/.wake-queue.seq"
-  mkdir -p "$mark" || fail "record: could not block marker creation"
-
-  expect_quiet_poll "$home"
-  assert_eq "$(inbox_rows "$home" "$id")" 0 "record: a re-wake requires a cadence record"
-  rmdir "$mark" || fail "record: could not restore the marker path"
-
   mv "$seq" "$home/saved.seq" && mkdir "$seq" || fail "record: could not block the queue append"
   expect_quiet_poll "$home"
   assert_eq "$(inbox_rows "$home" "$id")" 0 "record: the failed append left no wake"
   [ ! -e "$mark" ] || fail "record: the failed append left a cooldown"
   rmdir "$seq" && mv "$home/saved.seq" "$seq" || fail "record: could not restore the queue sequence"
 
+  mkdir -p "$mark" || fail "record: could not block marker creation"
   start_watcher "$home"
   expect_rewake "$home"
-  [ -f "$mark" ] || fail "record: the successful re-wake left no cadence record"
   assert_eq "$(inbox_rows "$home" "$id")" 1 "record: the first eligible poll published one wake"
-  pass "re-wakes require a cadence record and failed appends leave the note eligible"
+  assert_contains "$(cat "$home/state/.watch-triage.log")" 're-wake time could not be recorded' "record: watcher reports the marker failure"
+  expect_quiet_poll "$home"
+  assert_eq "$(inbox_rows "$home" "$id")" 1 "record: a queued wake prevents a duplicate even without a cadence record"
+
+  ack_queue "$home"
+  out=$(inbox "$home" drain --ack "$id" 2> "$home/note-ack.err") || fail "record: marker cleanup blocked note acknowledgment"
+  assert_eq "$out" "acked $id" "record: the acknowledgment reports the completed move"
+  assert_contains "$(cat "$home/note-ack.err")" 'could not clear re-wake time' "record: acknowledgment reports the cleanup failure"
+  [ -f "$home/state/inbox/handled/$id.note" ] && [ ! -e "$home/state/inbox/$id.note" ] \
+    || fail "record: acknowledgment did not move the note"
+  out=$(inbox "$home" drain --ack "$id" 2> "$home/note-ack.err") || fail "record: cleanup blocked repeat acknowledgment"
+  assert_eq "$out" "already-acked $id" "record: a repeat acknowledgment preserves the handled result"
+  pass "wake delivery and acknowledgment succeed despite cadence bookkeeping failures"
 }
 
 test_note_whose_wake_append_failed_is_swept() {
@@ -471,7 +477,7 @@ test_stranded_note_gets_exactly_one_rewake
 test_original_wake_still_queued_is_not_duplicated
 test_damaged_rows_do_not_hide_pending_notes
 test_rewake_after_ack_waits_for_a_later_cycle
-test_rewake_requires_a_cadence_record
+test_cadence_bookkeeping_does_not_block_inbox
 test_note_whose_wake_append_failed_is_swept
 test_unreadable_queue_defers_inbox_wakes
 test_handled_notes_are_ignored

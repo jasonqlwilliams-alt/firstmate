@@ -385,7 +385,8 @@ cmd_drain() {
       else
         ack_status=already-acked
       fi
-      rm -f -- "$INBOX/.rewake/$id"
+      rm -f -- "$INBOX/.rewake/$id" 2>/dev/null \
+        || printf 'fm-inbox: could not clear re-wake time for note %s\n' "$id" >&2
       printf '%s %s\n' "$ack_status" "$id"
     done
     return 0
