@@ -84,7 +84,6 @@ release_claim_lock() {
     CLAIM_LOCK_HELD=0
   fi
 }
-launch_receipt="$STATE/.primary-start"
 launch_note=${FM_FRESH_SESSION_NOTE:-}
 
 # Validate the prepared handoff under the acquisition mutex, for either lock format.
@@ -93,7 +92,7 @@ verify_fresh_takeover() {
     # shellcheck source=bin/fm-fresh-session-lib.sh
     . "$SCRIPT_DIR/fm-fresh-session-lib.sh"
     fm_fresh_session_check_claim "$STATE" "$FM_SESSION_LOCK_PID" "$FM_SESSION_LOCK_START" "$1" "$2" || exit 1
-  elif fm_fresh_launch_receipt_matches_note "$launch_receipt" "$launch_note"; then
+  elif fm_fresh_launch_identity_matches "$FM_HOME" "$launch_note"; then
     echo "error: fresh-session-per-brief is disabled; this fresh launch cannot take the session lock" >&2
     exit 1
   fi
@@ -178,7 +177,7 @@ if [ -f "$LOCK" ] && [ ! -L "$LOCK" ] && fm_session_lock_read "$LOCK"; then
   old=$FM_SESSION_LOCK_PID
   if [ "$old" = "$me" ]; then
     if [ "$FM_SESSION_LOCK_START" = "$me_start" ] && { [ -n "$me_start" ] || {
-      ! fm_fresh_session_enabled "$FM_HOME" && ! fm_fresh_launch_receipt_matches_note "$launch_receipt" "$launch_note"
+      ! fm_fresh_session_enabled "$FM_HOME" && ! fm_fresh_launch_identity_matches "$FM_HOME" "$launch_note"
     }; }; then
       echo "lock acquired: harness pid $me"
       exit 0
@@ -192,7 +191,7 @@ fi
 
 if ! fm_lock_try_acquire "$CLAIM_LOCK"; then
   if [ "$legacy_self" -eq 1 ] && ! fm_fresh_session_enabled "$FM_HOME" \
-    && ! fm_fresh_launch_receipt_matches_note "$launch_receipt" "$launch_note"; then
+    && ! fm_fresh_launch_identity_matches "$FM_HOME" "$launch_note"; then
     require_legacy_mode || exit 1
     echo "lock acquired: harness pid $me"
     exit 0

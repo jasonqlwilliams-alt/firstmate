@@ -119,10 +119,11 @@ The [Claude Stop hooks](turnend-guard.md#harness-integrations) follow the new ow
 
 Wait for any outstanding launch attempt to settle before removing the flag, because a fresh claimant already verifying its recorded pane can still acquire the lock.
 To roll back, exit the fresh session if it owns the lock, remove `config/fresh-session-per-brief`, and run `claude --resume <prior-session-id>` in the home.
-If a submitted fresh launch arrives after the flag is removed, its recorded handoff binding prevents it from taking the lock.
+A fresh launch that has yet to acquire the lock is refused while the flag is absent, even if its pane stays open and a later `start` replaces the launch receipt.
+The refusal uses the handoff note path carried by the session and still applies if the note has been moved or deleted.
 The resumed Claude takes the lock through the normal startup path.
 Use the [session launcher](configuration.md#launch-bound-session-ownership-configsession-lock-owner) to run the resume command if the home uses launch-bound ownership.
-Exit any read-only fresh Claude left by rollback before preparing or launching another brief, because replacing its receipt can leave the old pane outside the fresh-launch checks.
+Exit any read-only fresh Claude left by rollback before preparing or launching another brief.
 If both the refused and resumed sessions stay open in the same Herdr session, `start` and `ready` can report ambiguous readiness, and a later start can select the previous brief's pane.
 The handoff files require no migration and can stay in place.
 
