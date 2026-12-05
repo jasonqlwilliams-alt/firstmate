@@ -491,6 +491,7 @@ lock_unchanged() {  # <lock-pid> <owner-generation>
 run_sweeps() {  # <lock-pid> <owner-generation> <sweep-budget>
   local lock_pid=$1 lock_generation=$2 budget=$3 claim="$STATE/.lock.acquire"
   local deadline=$3 reap_mode=() began=$SECONDS
+  local claim_owner
   fm_session_owner_context || return 75
   if [ "$FM_SESSION_OWNER_KIND" = startup ]; then
     fm_lock_try_acquire "$claim" startup-network || return 75
@@ -514,8 +515,10 @@ run_sweeps() {  # <lock-pid> <owner-generation> <sweep-budget>
   export FM_BOOTSTRAP_NETWORK_WORKER_PID="$$" FM_BOOTSTRAP_NETWORK_WORKER_START
   FM_BOOTSTRAP_NETWORK_WORKER_START=$(cat "$claim/start" 2>/dev/null) || return 75
   fm_session_network_worker_owns_claim "$STATE" || return 75
-  fm_run_startup_interruptible fm_run_startup_deadline ${reap_mode[@]+"${reap_mode[@]}"} "$deadline" \
-    "$SCRIPT_DIR/fm-startup-network.sh" _checks "$lock_pid" "$budget"
+  claim_owner=$(fm_lock_link_owner "$claim") || return 75
+  FM_STARTUP_REAP_DIAGNOSTIC="$claim_owner/reap-error" \
+    fm_run_startup_interruptible fm_run_startup_deadline ${reap_mode[@]+"${reap_mode[@]}"} "$deadline" \
+      "$SCRIPT_DIR/fm-startup-network.sh" _checks "$lock_pid" "$budget"
 }
 
 cmd_run() {  # <locked> <lock-pid> <network-generation> <owner-generation>
@@ -679,6 +682,10 @@ print_pending() {
 }
 
 print_state() {
+  local reap_error="$STATE/.lock.acquire/reap-error"
+  if [ -f "$reap_error" ] && [ ! -L "$reap_error" ]; then
+    cat "$reap_error" 2>/dev/null || true
+  fi
   case "$(status_get state)" in
     done|timeout|failed) print_finished "$(status_get state)" ;;
     running)

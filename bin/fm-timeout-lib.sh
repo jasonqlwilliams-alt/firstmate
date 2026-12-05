@@ -191,15 +191,30 @@ fm_run_startup_interruptible() {
 # out leaves its session alone. A caller holding a mutex across this call
 # therefore outlives every timed-out descendant.
 fm_run_startup_deadline() {  # [--deadline-only] <seconds> <command...>; called as a background job
-  local scope=startup
+  local scope=startup scanner python=
   if [ "$1" = --deadline-only ]; then
     scope=deadline
     shift
   fi
+  scanner=$(type -P ps) || {
+    printf 'NETWORK_CHECKS: startup process scanner ps is unavailable\n' >&2
+    return 127
+  }
+  case ${OSTYPE:-} in
+    darwin*)
+      python=$(type -P python3) || {
+        printf 'NETWORK_CHECKS: startup process scanner python3 is unavailable\n' >&2
+        return 127
+      }
+      ;;
+  esac
   exec node -e '
     const { execFileSync, spawn } = require("node:child_process");
-    const [scope, seconds, command, ...args] = process.argv.slice(1);
+    const { writeFileSync } = require("node:fs");
+    const [scope, seconds, scanner, python, command, ...args] = process.argv.slice(1);
+    const diagnostic = process.env.FM_STARTUP_REAP_DIAGNOSTIC;
     const env = { ...process.env };
+    delete env.FM_STARTUP_REAP_DIAGNOSTIC;
     if (scope === "startup") env.FM_TIMEOUT_STARTUP_SCOPE = "1";
     const cloneRefreshTimedOut = 76;
     function killGroup(group) {
@@ -210,12 +225,14 @@ fm_run_startup_deadline() {  # [--deadline-only] <seconds> <command...>; called 
       }
     }
     function sessionGroups(session) {
-      const options = { encoding: "utf8" };
+      const options = { encoding: "utf8", timeout: 5000, killSignal: "SIGKILL" };
       if (process.platform === "darwin") {
-        const groups = execFileSync("python3", ["-c", `
+        const groups = execFileSync(python, ["-c", `
 import os, subprocess, sys
 session = int(sys.argv[1])
-rows = subprocess.check_output(["/bin/ps", "-ax", "-o", "pid=", "-o", "pgid=", "-o", "stat="], text=True)
+rows = subprocess.check_output([sys.argv[2], "-ax", "-o", "pid=", "-o", "pgid=", "-o", "stat="], text=True, timeout=4)
+if not rows.strip():
+    raise RuntimeError("empty process snapshot")
 for row in rows.splitlines():
     pid, group, state = row.split()
     if int(group) <= 1 or state[0] in "ZX":
@@ -225,13 +242,18 @@ for row in rows.splitlines():
             print(group)
     except ProcessLookupError:
         continue
-`, String(session)], options);
+`, String(session), scanner], options);
         return new Set(groups.trim().split(/\s+/).filter(Boolean).map(Number));
       }
-      const rows = execFileSync("/bin/ps", ["-ax", "-o", "pgid=", "-o", "sid=", "-o", "stat="], options);
-      return new Set(rows.trim().split("\n").map((row) => row.trim().split(/\s+/))
-        .filter(([group, sid, state]) => Number(group) > 1 && Number(sid) === session && !/^[ZX]/.test(state))
-        .map(([group]) => Number(group)));
+      const rows = execFileSync(scanner, ["-ax", "-o", "pgid=", "-o", "sid=", "-o", "stat="], options);
+      const groups = new Set();
+      for (const row of rows.trim().split("\n")) {
+        const fields = row.match(/^\s*(\d+)\s+(\d+)\s+(\S+)\s*$/);
+        if (!fields) throw new Error("invalid process snapshot");
+        const [, group, sid, state] = fields;
+        if (Number(group) > 1 && Number(sid) === session && !/^[ZX]/.test(state)) groups.add(Number(group));
+      }
+      return groups;
     }
     let child, interrupted;
     function stop(status) {
@@ -241,6 +263,12 @@ for row in rows.splitlines():
     process.on("SIGHUP", () => stop(129));
     process.on("SIGINT", () => stop(130));
     process.on("SIGTERM", () => stop(143));
+    try {
+      sessionGroups(process.pid);
+    } catch (error) {
+      console.error(`NETWORK_CHECKS: startup process scanner is unavailable (${error.code ?? error.status ?? "error"})`);
+      process.exit(127);
+    }
     child = spawn(command, args, {
       detached: true,
       env,
@@ -261,11 +289,20 @@ for row in rows.splitlines():
         return;
       }
       killGroup(child.pid);
+      let scanFailed = false;
       function reap() {
         let groups;
         try {
           groups = sessionGroups(child.pid);
-        } catch {
+        } catch (error) {
+          if (!scanFailed) {
+            scanFailed = true;
+            const message = `NETWORK_CHECKS: process scan failed during startup sweep cleanup (${error.code ?? error.status ?? "error"}). The acquisition claim remains held until a scan confirms cleanup.`;
+            if (diagnostic) {
+              try { writeFileSync(diagnostic, message + "\n", { flag: "wx" }); } catch {}
+            }
+            console.error(message);
+          }
           setTimeout(reap, 100);
           return;
         }
@@ -279,7 +316,7 @@ for row in rows.splitlines():
       }
       reap();
     });
-  ' -- "$scope" "$@"
+  ' -- "$scope" "$1" "$scanner" "$python" "${@:2}"
 }
 
 fm_run_timed() {  # [--kill | --wait-on-term] <seconds> <command...>

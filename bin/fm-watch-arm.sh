@@ -403,9 +403,13 @@ case "${1:-}" in
 esac
 
 if [ "$mode" = handling-delivered ]; then
-  fm_pid_alive "$handling_watcher_pid" \
-    && fm_watcher_lock_matches_pid "$STATE" "$WATCH" "$handling_watcher_pid" "$FM_HOME" ready \
-    && fm_recovery_marker_begin_handling "$STATE/.watcher-down" "$handling_generation"
+  if fm_session_owner_mode_active "$STATE"; then
+    fm_recovery_marker_begin_handling "$STATE/.watcher-down" "$handling_generation" "$handling_watcher_pid" "$WATCH"
+  else
+    fm_pid_alive "$handling_watcher_pid" \
+      && fm_watcher_lock_matches_pid "$STATE" "$WATCH" "$handling_watcher_pid" "$FM_HOME" \
+      && fm_recovery_marker_begin_handling "$STATE/.watcher-down" "$handling_generation"
+  fi
   exit $?
 fi
 
@@ -626,7 +630,8 @@ while :; do
       exit $?
     fi
   fi
-  if ! fm_pid_alive "$child"; then
+  if { [ -n "$HEALTHY_PID" ] && [ "$HEALTHY_PID" != "$child" ] \
+    && ! fm_session_owner_mode_active "$STATE"; } || ! fm_pid_alive "$child"; then
     wait "$child"
     rc=$?
     fm_session_mutation_release

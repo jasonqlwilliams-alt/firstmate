@@ -1253,6 +1253,30 @@ JS
   pass 'fm-startup-network: the deadline runner joins a child cancelled during spawn'
 }
 
+test_unavailable_startup_scanner_prevents_work() {
+  local fakebin ran="$TMP_ROOT/unscanned-startup" scope rc
+  local -a options
+  fakebin=$(fm_fakebin "$TMP_ROOT/unavailable-startup-scanner")
+  printf '#!/bin/sh\nexit 127\n' > "$fakebin/ps"
+  chmod +x "$fakebin/ps"
+  for scope in startup deadline; do
+    options=()
+    [ "$scope" != deadline ] || options=(--deadline-only)
+    rc=0
+    PATH="$fakebin:$PATH" FM_TEST_STARTUP_UNSCANNED="$ran" fm_test_run_fixture bash -uc '
+      . "$1/bin/fm-timeout-lib.sh"
+      shift
+      fm_run_startup_interruptible fm_run_startup_deadline "$@" 2 bash -c '\''
+        : > "$FM_TEST_STARTUP_UNSCANNED"
+      '\''
+    ' _ "$ROOT" ${options[@]+"${options[@]}"} > "$fakebin/output" 2>&1 || rc=$?
+    [ "$rc" -eq 127 ] || fail "$scope did not fail promptly when the scanner was unavailable"
+    assert_absent "$ran" "$scope started work without a functioning process scanner"
+    assert_grep 'startup process scanner is unavailable' "$fakebin/output" 'the scanner failure was not reported'
+  done
+  pass 'fm-startup-network: unavailable process scanning prevents both startup sweep modes'
+}
+
 # A continuing sweep on a launch-bound home is bounded by the acquisition claim
 # holder itself. When the deadline fires, local refresh work must stop before the
 # claim can be reclaimed. Recovered terminal servers survive sweep cleanup.
@@ -1368,8 +1392,8 @@ const childProcess = require("node:child_process");
 const execFileSync = childProcess.execFileSync;
 const failure = process.env.FM_TEST_SWEEP_SCAN_FAILED;
 childProcess.execFileSync = (file, args, ...options) => {
-  if (failure && process.argv[1] === "deadline" && !fs.existsSync(failure)
-      && (file === "/bin/ps" || file === "python3")) {
+  if (failure && process.argv[1] === "deadline" && !fs.existsSync(failure + ".resolved")
+      && fs.existsSync(process.env.FM_HOME + "/refresh-pid") && /\/(ps|python3)$/.test(file)) {
     fs.writeFileSync(failure, "EAGAIN\n");
     throw Object.assign(new Error("process scan temporarily unavailable"), { code: "EAGAIN" });
   }
@@ -1429,6 +1453,16 @@ JS
       FM_FAKE_SUMMARY_SLEEP="$summary_sleep" FM_FAKE_CLONE_REFRESH="$clone" \
       fm_test_run_fixture "$root/bin/fm-session-launch.sh" -- "$home/owner" \
       || fail "the $deadline timeout launch fixture failed"
+    if [ -n "$scan_failure" ]; then
+      for i in $(seq 1 150); do
+        [ ! -s "$home/state/.lock.acquire/reap-error" ] || break
+        sleep 0.05
+      done
+      [ -s "$scan_failure" ] || fail 'the deadline did not exercise a failed process scan'
+      run_stage "$home" "$root" report > "$log" || fail 'could not read the pending network report'
+      assert_grep 'process scan failed during startup sweep cleanup' "$log" 'the scanner failure was hidden while the claim was held'
+      : > "$scan_failure.resolved"
+    fi
     # shellcheck disable=SC2016
     FM_HOME="$home" FM_ROOT_OVERRIDE="$root" \
       fm_test_run_fixture "$root/bin/fm-session-launch.sh" -- bash -ec '
@@ -1441,7 +1475,6 @@ JS
         esac
       ' || fail "the successor could not acquire a clean claim after the $deadline timeout"
     elapsed=$((SECONDS - began))
-    [ -z "$scan_failure" ] || [ -s "$scan_failure" ] || fail 'the deadline did not exercise a failed process scan'
     if [ -n "$herdr_pid_file" ]; then
       daemon=$(cat "$herdr_pid_file") || fail 'the sweep did not start its terminal server'
       daemon_state=$(/bin/ps -p "$daemon" -o stat=) || daemon_state=
@@ -1493,5 +1526,6 @@ JS
 }
 if command -v node >/dev/null 2>&1; then
   test_deadline_runner_accepts_cancellation_during_spawn
+  test_unavailable_startup_scanner_prevents_work
   test_continuing_sweep_cannot_outlive_its_claim
 fi

@@ -1357,11 +1357,12 @@ SH
 }
 
 test_failed_watcher_lock_cannot_confirm_old_beacon() {
-  local home record fakebin real_cat watcher consumer rc
+  local home record fakebin real_cat real_ln watcher consumer rc
   home=$(launch_owner_home failed-watcher-readiness)
   record=$(mktemp -d "$home/state/.watch.lock.owner.XXXXXX")
   fakebin=$(fm_fakebin "$home")
   real_cat=$(command -v cat)
+  real_ln=$(command -v ln)
   sleep 30 &
   watcher=$!
   OWNER_RECORD_PIDS="${OWNER_RECORD_PIDS:-} $watcher"
@@ -1374,6 +1375,7 @@ test_failed_watcher_lock_cannot_confirm_old_beacon() {
   printf 'pending:downtime:fixture\n' > "$home/state/.watcher-down"
   cat > "$fakebin/cat" <<'SH'
 #!/bin/bash
+[ "$FM_TEST_WATCH_CONSUMER" != handling-commit ] || exec "$FM_TEST_REAL_CAT" "$@"
 case "${1:-}" in
   "$FM_HOME/state/.watch.lock/pid-identity"|"$FM_TEST_WATCH_RECORD/pid-identity")
     "$FM_TEST_REAL_CAT" "$@" && rm -f "$FM_HOME/state/.watch.lock" "$FM_TEST_WATCH_RECORD/starting"
@@ -1381,16 +1383,24 @@ case "${1:-}" in
   *) exec "$FM_TEST_REAL_CAT" "$@" ;;
 esac
 SH
-  chmod +x "$fakebin/cat"
-  for consumer in health handling; do
-    : > "$record/starting"
+  cat > "$fakebin/ln" <<'SH'
+#!/bin/bash
+"$FM_TEST_REAL_LN" "$@" || exit $?
+if [ "$FM_TEST_WATCH_CONSUMER" = handling-commit ] && [ "${!#}" = "$FM_HOME/state/.watcher-down.lock" ]; then
+  rm -f "$FM_HOME/state/.watch.lock"
+fi
+SH
+  chmod +x "$fakebin/cat" "$fakebin/ln"
+  for consumer in health handling handling-commit; do
+    [ "$consumer" = handling-commit ] || : > "$record/starting"
     ln -s "$record" "$home/state/.watch.lock"
     rc=0
     PATH="$fakebin:$PATH" FM_HOME="$home" FM_TEST_WATCH_RECORD="$record" FM_TEST_REAL_CAT="$real_cat" \
+      FM_TEST_REAL_LN="$real_ln" FM_TEST_WATCH_CONSUMER="$consumer" \
       bash -uc '
         case "$1" in
           health) . "$2/fm-wake-lib.sh"; fm_watcher_healthy "$STATE" "$2/fm-watch.sh" ;;
-          handling) exec "$2/fm-watch-arm.sh" --handling-delivered fixture --watcher-pid "$3" ;;
+          handling*) exec "$2/fm-watch-arm.sh" --handling-delivered fixture --watcher-pid "$3" ;;
         esac
       ' _ "$consumer" "$ROOT/bin" "$watcher" || rc=$?
     [ ! -L "$home/state/.watch.lock" ] || fail "$consumer did not exercise watcher lock removal during confirmation"

@@ -514,6 +514,7 @@ fm_lock_clean_known_files() {
     "$lockdir/pid-identity" \
     "$lockdir/role" \
     "$lockdir/starting" \
+    "$lockdir/reap-error" \
     "$lockdir/watcher-path" \
     2>/dev/null || true
 }
@@ -773,17 +774,13 @@ _fm_recovery_marker_write_locked() {
 # already-announced generation announced so it cannot be re-presented until a
 # new down stretch mints a new generation.
 # docs/watcher-continuity.md owns the recovery contract and sequence-safety rationale.
-_fm_recovery_marker_publish() {
-  local marker=$1 kind=${2:-downtime} lock saved_token generation='' status=pending
+_fm_recovery_marker_publish_locked() {
+  local marker=$1 kind=${2:-downtime} saved_token generation='' status=pending
   case "$kind" in handling|downtime) ;; *) return 1 ;; esac
-  lock="${marker}.lock"
-  fm_lock_acquire_wait "$lock" || return 1
   if [ "$#" -ge 3 ] && ! fm_autoarm_session_current "${marker%/*}" "${@:3}"; then
-    fm_lock_release "$lock"
     return 1
   fi
   if [ -d "$marker" ] && [ ! -L "$marker" ]; then
-    fm_lock_release "$lock"
     return 1
   fi
   if [ "$kind" = downtime ]; then
@@ -805,15 +802,19 @@ _fm_recovery_marker_publish() {
     fi
     FM_RECOVERY_MARKER_TOKEN=$saved_token
   fi
-  if ! _fm_recovery_marker_write_locked "$marker" "$kind" "$generation" "$status"; then
-    fm_lock_release "$lock"
-    return 1
-  fi
+  _fm_recovery_marker_write_locked "$marker" "$kind" "$generation" "$status"
+}
+
+_fm_recovery_marker_publish() {
+  local lock="$1.lock" rc=0
+  fm_lock_acquire_wait "$lock" || return 1
+  _fm_recovery_marker_publish_locked "$@" || rc=$?
   fm_lock_release "$lock"
+  return "$rc"
 }
 
 _fm_recovery_marker_begin_handling() {
-  local marker=$1 expected_generation=${2:-} lock line generation
+  local marker=$1 expected_generation=${2:-} watcher=${3:-} watch_path=${4:-} lock line generation
   lock="${marker}.lock"
   fm_lock_acquire_wait "$lock" || return 1
   if ! fm_recovery_marker_read "$marker"; then
@@ -825,6 +826,11 @@ _fm_recovery_marker_begin_handling() {
   if [ -n "$expected_generation" ] && [ "$generation" != "$expected_generation" ]; then
     fm_lock_release "$lock"
     return 3
+  fi
+  if [ -n "$watcher" ] && ! { fm_pid_alive "$watcher" \
+    && fm_watcher_lock_matches_pid "${marker%/*}" "$watch_path" "$watcher" "$FM_HOME" ready; }; then
+    fm_lock_release "$lock"
+    return 1
   fi
   case "$line" in
     pending:handling:*|announced:handling:*) ;;
@@ -995,21 +1001,23 @@ fm_recovery_transition() {
     reopen-announced)
       _fm_recovery_marker_reopen_announced "$marker"
       ;;
-    release-lock)
+    release-lock|release-lock-existing)
       [ -n "$target" ] || return 1
-      _fm_recovery_marker_publish "$marker" "${value:-downtime}" "${@:5}" || return 1
-      fm_lock_release "$target"
-      ;;
-    release-lock-existing)
-      [ -n "$target" ] || return 1
-      local lock="${marker}.lock"
-      fm_lock_acquire_wait "$lock" || return 1
-      if ! fm_recovery_marker_read "$marker"; then
-        fm_lock_release "$lock"
-        return 1
+      if [ "$action" = release-lock ] && ! fm_session_owner_mode_active "${marker%/*}"; then
+        _fm_recovery_marker_publish "$marker" "${value:-downtime}" "${@:5}" || return 1
+        fm_lock_release "$target"
+        return
       fi
-      fm_lock_release "$target"
+      local lock="${marker}.lock" rc=0
+      fm_lock_acquire_wait "$lock" || return 1
+      if [ "$action" = release-lock ]; then
+        _fm_recovery_marker_publish_locked "$marker" "${value:-downtime}" "${@:5}" || rc=$?
+      else
+        fm_recovery_marker_read "$marker" || rc=$?
+      fi
+      [ "$rc" -ne 0 ] || fm_lock_release "$target" || rc=$?
       fm_lock_release "$lock"
+      return "$rc"
       ;;
     clear-stale-lock)
       [ -n "$target" ] || return 1
@@ -1029,7 +1037,7 @@ fm_recovery_marker_ack() {
 }
 
 fm_recovery_marker_begin_handling() {
-  _fm_recovery_marker_begin_handling "$1" "${2:-}"
+  _fm_recovery_marker_begin_handling "$@"
 }
 
 fm_recovery_marker_arm_check() {
