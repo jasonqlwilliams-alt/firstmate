@@ -674,18 +674,6 @@ signal_turnend_panes_churned() {  # <file> ...
   return 0
 }
 
-recorded_endpoints() {
-  local meta w task
-  for meta in "$STATE"/*.meta; do
-    [ -e "$meta" ] || continue
-    [ -z "$(fm_meta_get "$meta" remote_host)" ] || continue
-    w=$(fm_backend_target_of_meta "$meta")
-    [ -n "$w" ] || continue
-    task=${meta##*/}
-    printf '%s\t%s\t%s\n' "$w" "${task%.meta}" "$(fm_backend_of_meta "$meta")"
-  done
-}
-
 # Refresh the exact task ids tasks-axi currently classifies as captain-held. The
 # list is rebuilt once per watcher poll, so this backlog-derived decision follows
 # unhold and hold-expiry changes on the next cycle before existing status and pane
@@ -943,6 +931,14 @@ clear_write_tracking() {  # <window-key>
   rm -f "$STATE/.writing-since-$key" "$STATE/.writing-resurfaced-$key"
 }
 
+suppress_held_wedge() {  # <window> <since-file> <escalation-count-file> <task>
+  local win=$1 since_file=$2 escalation_file=$3 task=$4
+  captain_held_silenced "$(last_status_line "$STATE/$task.status")" || return 1
+  rm -f "$since_file" "$escalation_file"
+  clear_write_tracking "$(window_key "$win")"
+  return 0
+}
+
 # Repeat-poll wedge-timer bookkeeping for an already-classified stale hash
 # absorbed as provably-working - repairs a missing/corrupt timer (self-heals a
 # watcher restart between recording the hash and recording the timer), or
@@ -955,7 +951,8 @@ clear_write_tracking() {  # <window-key>
 # about to escalate: at most one bounded walk per window per STALE_ESCALATE_SECS,
 # never per poll.
 wedge_timer_check() {  # <window> <since-file> <triage-label> <escalation-count-file> <task>
-  local win=$1 since_file=$2 label=$3 escalation_file=$4 task=$5 since age n reason
+  local win=$1 since_file=$2 label=$3 escalation_file=$4 task=$5 since age n reason written
+  suppress_held_wedge "$win" "$since_file" "$escalation_file" "$task" && return 0
   since=$(cat "$since_file" 2>/dev/null || true)
   case "$since" in
     ''|*[!0-9]*)
@@ -968,7 +965,10 @@ wedge_timer_check() {  # <window> <since-file> <triage-label> <escalation-count-
     *)
       age=$(( $(date +%s) - since ))
       if [ "$age" -ge "$STALE_ESCALATE_SECS" ]; then
-        if crew_worktree_written_since "$task" "$STATE" "$since_file"; then
+        written=0
+        crew_worktree_written_since "$task" "$STATE" "$since_file" && written=1
+        suppress_held_wedge "$win" "$since_file" "$escalation_file" "$task" && return 0
+        if [ "$written" -eq 1 ]; then
           wedge_defer_writing "$win" "$since_file" "$label" "$age"
           return 0
         fi
@@ -1085,12 +1085,10 @@ handle_paused_stale() {  # <window> <task> <hash>
 # A busy pane past BUSY_TURN_MAX_SECS is normally a wedge suspect because a hung
 # foreground call can hide behind a busy signature. A `paused:` declaration
 # instead identifies that live foreground call as the expected external wait.
-# An active captain backlog hold takes the same cadence only when the recorded
-# endpoint is positively agent-less. A live worker retains the wedge path even
-# with a captain-held status: queue ownership is not evidence of agent health. handle_paused_stale keeps either exception bounded by re-surfacing
-# it once per PAUSE_RESURFACE_SECS. Away mode receives a paused declaration as an
-# undecorated wake identity for daemon classification, which is why that
-# declaration is read before the afk branch rather than after it.
+# A backlog hold alone qualifies only when the recorded endpoint is positively
+# agent-less. The wedge timer separately checks a live worker's captain-held
+# declaration while the away-posture record exists. The watcher hands external
+# waits to the daemon as plain stale wakes under the legacy daemon flag.
 busy_turn_bound_check() {  # <window> <task> <hash> <since-file> <escalation-file>
   local win=$1 task=$2 h=$3 since_file=$4 escalation_file=$5 key statusf declared last
   statusf="$STATE/$task.status"
@@ -1101,13 +1099,8 @@ busy_turn_bound_check() {  # <window> <task> <hash> <since-file> <escalation-fil
   fi
   if status_is_paused "$last"; then
     if afk_present; then
-      # Away mode is daemon-owned, so this bound hands off the PLAIN wake identity
-      # and lets the daemon classify the declaration itself - the undecorated
-      # identity the rest of this function's contract promises. Running the wedge
-      # timer here instead would decorate the wake as a possible wedge, and that
-      # decoration overrides the daemon's own pause verdict for the pane: the
-      # ladder then climbs on every re-arm, escalating a crew that declared the
-      # wait itself once per FM_STALE_ESCALATE_SECS for as long as the wait lasts.
+      # The plain wake requests wait triage. The daemon may surface an enriched
+      # wedge despite a current pause (docs/watcher-continuity.md#recorded-endpoint-loss).
       # The one-shot is keyed on the DECLARATION (the status log's signature),
       # never on the pane hash: a busy pane's harness footer ticks on every
       # capture, so a hash-keyed one-shot would re-fire on every poll and the
@@ -1899,7 +1892,7 @@ event_wait_or_sleep() {
     case "$seen" in *"|$w|"*) continue ;; esac
     seen="$seen|$w|"
     windows+=("$w")
-  done < <(recorded_endpoints)
+  done < <(fm_backend_recorded_local_endpoints "$STATE")
 
   if [ "${#windows[@]}" -eq 0 ]; then
     watcher_wait "$POLL"
@@ -2765,7 +2758,7 @@ EOF
         clear_pause_tracking "$key"
       fi
     fi
-  done < <(recorded_endpoints)
+  done < <(fm_backend_recorded_local_endpoints "$STATE")
 
   # Heartbeat: the watcher runs a cheap fleet-scan at a regular cadence no matter
   # what. Time-based via .last-heartbeat mtime; interval doubles per consecutive

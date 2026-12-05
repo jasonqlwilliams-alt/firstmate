@@ -453,6 +453,17 @@ fm_backend_target_of_meta() {  # <meta-file>
   [ -n "$window" ] && printf '%s' "$window"
 }
 
+fm_backend_recorded_local_endpoints() {  # <state-dir>
+  local state=$1 meta target task
+  for meta in "$state"/*.meta; do
+    [ -e "$meta" ] || continue
+    [ -z "$(fm_meta_get "$meta" remote_host)" ] || continue
+    target=$(fm_backend_target_of_meta "$meta") || continue
+    task=${meta##*/}
+    printf '%s\t%s\t%s\n' "$target" "${task%.meta}" "$(fm_backend_of_meta "$meta")"
+  done
+}
+
 fm_backend_endpoint_incarnation() {
   local meta=$1 generation backend target
   [ -f "$meta" ] || return 1
