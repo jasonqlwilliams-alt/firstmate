@@ -305,6 +305,22 @@ test_changed_runner_surfaces_select_their_family() {
   pass "runner and its documentation surfaces select their curated family, not just their contract owners"
 }
 
+test_changed_treehouse_helper_selects_gate_skip_regressions() {
+  local tmp repo listed suite
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-treehouse-helper.XXXXXX")
+  repo="$tmp/repo"
+  init_changed_fixture_repo "$repo"
+  printf '\n' >>"$repo/tests/treehouse-test-helpers.sh"
+  listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD) \
+    || fail "could not select tests for the changed Treehouse helper"
+  for suite in tests/fm-test-run.test.sh tests/fm-test-isolation-proof.test.sh; do
+    grep -Fxq "$suite" <<<"$listed" \
+      || fail "Treehouse helper change did not select $suite: $listed"
+  done
+  rm -rf "$tmp"
+  pass "a Treehouse helper change selects both gate-skip regressions"
+}
+
 test_shell_line_ending_policy_selects_runner_contract() {
   local tmp repo listed
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-attributes.XXXXXX")
@@ -1835,6 +1851,7 @@ test_single_script_selection
 test_changed_file_selection_is_conservative
 test_task_marker_refuses_the_primary_checkout
 test_changed_runner_surfaces_select_their_family
+test_changed_treehouse_helper_selects_gate_skip_regressions
 test_shell_line_ending_policy_selects_runner_contract
 test_changed_dependency_selection_and_unmapped_failure
 test_changed_fresh_handover_inputs_select_regressions

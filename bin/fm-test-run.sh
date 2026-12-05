@@ -1353,7 +1353,8 @@ families_for_changed_path() {
     tests/treehouse-test-helpers.sh)
       printf '%s\n' "__script__:fm-test-fixtures.test.sh" \
         "__script__:fm-test-fixture-cleanup.test.sh" "__script__:fm-treehouse-lease-safety.test.sh" \
-        "__script__:fm-backend-autodetect-smoke.test.sh"
+        "__script__:fm-backend-autodetect-smoke.test.sh" \
+        "__script__:fm-test-run.test.sh" "__script__:fm-test-isolation-proof.test.sh"
       ;;
     bin/fm-test-isolation-proof.sh)
       # Same reason as the runner above: the proof drives every

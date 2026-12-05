@@ -145,7 +145,7 @@ if ! checkout=$(treehouse get --lease) || [ -z "$checkout" ]; then
   exit 1
 fi
 cd -- "$checkout"
-bash --norc -i </dev/tty
+HISTFILE= bash --norc -i </dev/tty
 BASH
 ```
 
