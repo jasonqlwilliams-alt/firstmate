@@ -27,6 +27,8 @@ Launch-time wiring is not derivable from a file diff, so an unchanged tracked su
 A skipped home or a runtime that cannot prove a restart can leave a live mate on its old wiring.
 An eligible mate must confirm that it saved its open work before its agent can be restarted.
 
+After updating to the release that removes the Bearings helper picker, apply the [one-time open-board refresh](../../../docs/configuration.md#bearings-assignment-routing).
+
 The update is **fast-forward only** - the same sanctioned self-write as the fleet sync firstmate already runs.
 For a remote route, it updates the configured Firstmate code root on that host from its own origin, then guardedly fast-forwards the persistent home to that code-root commit.
 It never forces, never creates a merge commit, never stashes, and advances a target only on a clean fast-forward; anything dirty, diverged, offline, or on the wrong branch is skipped and reported.

@@ -127,12 +127,6 @@ Apply the same ranking judgment as the chat digest and follow these board rules:
   Read due dates, the hold kind and any recorded hold-until, and reverse blockers from the current authoritative records.
   Use the filed date and latest recorded substantive activity for currency, such as a progress update or a changed prerequisite, excluding snapshot refreshes and board views.
   Unknown inputs contribute no signal, and warnings receive no tier.
-- Set `assignment_eligible: true` only when the authoritative backlog for the snapshot gate's owner confirms the task is still queued with a specific unmet start condition.
-  Leave it false or omit it when the state or condition is unknown, including for ready work, active work with a deferred hold, and repair notices.
-- Resolve this home's `config/packet-router-inbox` setting to its canonical existing `inbox/new` directory.
-  Read `registry/SEATS.md` directly under the root that contains that `inbox`.
-  Populate `continuum_agents` with eligible recipient ids from the role column alone.
-  Leave the roster absent or empty if the inbox, its registry, or eligible routes cannot be verified.
 - For the companion detail page and optional canvas export, every Charted Next row also copies `waits_since`, `owner`, `pr_url`, `report`, and `report_remote` from its snapshot `gates` entry, plus `blockers` as the `{id, title}` entries from `gate_blockers` matching that gate's `id` and `owner`.
   Every Recently Landed row likewise copies `filed`, `landed_on`, `pr_url`, `report`, and `report_remote` from its snapshot `landed` entry.
   Omit or pass null for any of those fields when the snapshot has no recorded value, and never invent or scrape them from prose.
@@ -145,11 +139,13 @@ Its serve-first sequence publishes the board, establishes and verifies its Lavis
 Never bind or arm the board before its session is listed open.
 The supervised runner owns the blocking `lavish-axi poll` command for the board.
 While the session is live, the build and the watcher's ordinary reconcile can repair a missing listener.
+When updating to the release that removes the helper picker, apply the [one-time open-board refresh](../../../docs/configuration.md#bearings-assignment-routing) before relying on listener repair alone.
 
 ### Handling a board wake
 
 A board answer arrives as an ordinary `procevent lavish <source-id> <sequence>` check wake.
 Identify it by comparing the wake source id with `bin/fm-procevent-lavish.sh source-id "$(bin/fm-bearings-board.sh path)"`, regardless of which answer kinds the result contains.
+If the board path changes while a mixed capture is pending, its other actions go through generic Lavish wake handling.
 Load `process-event-sources` for the result read, adapter classification, and handled acknowledgement.
 Run `bin/fm-procevent-lavish.sh assignments <result-file>` on the same captured result before deciding whether to acknowledge the wake.
 Handle every decoded helper request, even when the ordinary read shows only a choice label.
@@ -168,28 +164,14 @@ Route the remaining board actions yourself:
 
 #### Charted Next helper requests
 
-For each helper request, resolve the captured task id and owner to the authoritative backlog record, verify it is still queued with an unmet start condition, and verify the selected role against the current eligible roster for the canonical configured inbox as described above.
-If the task, owner, role, inbox, or unmet condition cannot be confirmed, report what prevented routing.
-Treat the board submission as a request to seek authorization.
-Preview the advisory note in trusted chat with the exact task, owner, recipient role, and prerequisite information to be shared, including any open blocker.
-Ask whether to send that note and end the turn with the wake pending.
-Wait for a separate explicit confirmation from the captain in trusted chat before publishing.
-Keep any drafts or pending confirmation state private and outside the delivery inbox.
-After receiving that confirmation in the trusted chat, check the task again in the owner's authoritative backlog immediately before sending.
-Send only if the task is still queued with a specific unmet start condition, the task, owner, role, and information to share still match the confirmation, and the role is still eligible at the same canonical configured inbox.
-If any check fails, report what prevented routing and skip the send.
-Firstmate sends the confirmed advisory note through that verified inbox with the confirmed id as `role_target`, asking the role to help with the confirmed prerequisites and return evidence or recommendations.
-Include the source id, sequence, and request's position in the `assignments` output with the task identity in its provenance.
-Check that provenance before resending an individual request from a replayed capture.
-The helper's response is input for Firstmate to verify against the task's existing gates.
-The assignment and the response carry no authority to close or release a hold, change prerequisites, or dispatch the task.
+Charted Next omits the helper picker while assignment routing is unavailable on every chat surface and backlog owner.
+Leave retained helper requests and captures whose classification is uncertain pending for explicit resolution, and report the reason.
+See [Bearings assignment routing](../../../docs/configuration.md#bearings-assignment-routing) for the trusted host and owner requirements.
 
 #### Acknowledge the board wake
 
-Keep the wake pending while any decoded helper request awaits confirmation.
-After every helper request and all other captured actions have been handled, acknowledge the wake with `bin/fm-procevent.sh handled <source-id> <sequence> --assignments-resolved` if the capture contained decoded helper requests.
-For a capture without decoded helper requests, use the ordinary `handled` command in `process-event-sources` after handling all captured actions.
-Report acknowledgement only after the command succeeds with `handled:` or `already-handled:`.
+Handle the other captured actions before invoking the ordinary `handled` command in `process-event-sources`.
+A helper capture stays pending until the protected publisher has an outcome for each request and the complete capture can be acknowledged.
 Leave the supervised listener in place for later submissions while the session is live.
 
 After handling, rebuild the board from a fresh snapshot with plain `build <data.json>` so acted-on items leave Captain's Call.

@@ -305,14 +305,6 @@ button.bb-morechip:focus-visible { outline: none; box-shadow: var(--focus-ring);
 }
 .bb-charted-select:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .bb-row__tier { margin-top: 7px; white-space: normal; }
-.bb-assign { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; font-size: var(--fs-xs); }
-.bb-assign__queue {
-  padding: 5px 8px; border: 1px solid var(--ink-500); background: var(--surface-card);
-  color: var(--text-strong); white-space: normal; max-width: 100%;
-}
-.bb-assign__queue:hover { background: var(--paper-100); }
-.bb-assign__status { flex-basis: 100%; color: var(--text-strong); }
-.bb-assign__status:empty { position: absolute; }
 .bb-charted-queue + .bb-row { border-top: 1px solid var(--border-soft); }
 
 /* margin:0 kills the UA default checkbox margin so picker rows and spacer rows
@@ -517,7 +509,6 @@ __FM_BEARINGS_BOARD_DATA__
   }
   var chartedMoreQueued = data.charted_more || 0;
   var chartedMoreWarnings = data.charted_warning_more || 0;
-  var continuumAgents = data.continuum_agents || [];
   function utf8ByteLength(text) { return new TextEncoder().encode(text).length; }
   var CHECK_SVG = '<svg class="fm-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>';
 
@@ -900,46 +891,6 @@ __FM_BEARINGS_BOARD_DATA__
   }
 
   var TIER_LABELS = ["", "Tier 1 · Urgent", "Tier 2 · Time-sensitive", "Tier 3 · Current", "Tier 4 · Backlog"];
-  function assignmentForm(t) {
-    var form = el("form", "bb-assign");
-    var select = el("select", "bb-charted-select bb-assign__agent");
-    select.required = true;
-    select.setAttribute("aria-label", "Continuum agent for " + t.title);
-    var placeholder = el("option", null, "Choose Continuum agent");
-    placeholder.value = "";
-    select.appendChild(placeholder);
-    continuumAgents.forEach(function (role) {
-      var option = el("option", null, role);
-      option.value = role;
-      select.appendChild(option);
-    });
-    form.appendChild(select);
-
-    var button = el("button", "fm-btn bb-assign__queue", "Queue assignment");
-    button.type = "submit";
-    form.appendChild(button);
-    var status = el("span", "bb-assign__status");
-    status.setAttribute("role", "status");
-    form.appendChild(status);
-
-    form.addEventListener("submit", function (ev) {
-      ev.preventDefault();
-      var role = select.value;
-      if (!continuumAgents.includes(role)) return;
-      if (!window.lavish || typeof window.lavish.queuePrompt !== "function") {
-        status.textContent = "Open this board in Lavish to queue an assignment.";
-        return;
-      }
-      window.lavish.queuePrompt(
-        "Request help meeting this item's start conditions.",
-        { tag: "choice", text: t.title + " → " + role, element: form,
-          queueKey: JSON.stringify(["assign-continuum-agent", t.id, t.owner]),
-          data: { schema: "fm-bearings-assignment.v1", question: t.id, owner: t.owner, agent: role } }
-      );
-    });
-    return form;
-  }
-
   var whySeq = 0;
   function chartedRow(t) {
     var x = explainCharted(t);
@@ -971,7 +922,6 @@ __FM_BEARINGS_BOARD_DATA__
       tier.classList.add("bb-row__tier");
       main.appendChild(tier);
     }
-    if (t.assignment_eligible && continuumAgents.length) main.appendChild(assignmentForm(t));
     row.appendChild(main);
 
     var panelId = "bb-why-" + (++whySeq);

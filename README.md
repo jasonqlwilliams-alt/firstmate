@@ -205,10 +205,8 @@ Bearings invocation examples:
 - `/bearings lavish` builds the interactive fleet board and its linked detail page for Charted Next and Recently Landed, showing each row's owner, waits, blockers, filed date, and recorded report and PR links.
   Charted Next assigns work items one of four color-coded tiers based on recency and urgency and sorts them by priority by default.
   Choose **Newest filed** to sort by filing date.
-  To request help on a queued task with an unmet start condition, choose a Continuum helper role, select **Queue assignment**, and send the request through Lavish.
-  Firstmate asks you to confirm in chat before it asks the helper for evidence or recommendations about the task's start conditions.
-  The task stays subject to its existing start conditions.
-  See [Packet Router setup](docs/configuration.md#packet-router-inbox-configpacket-router-inbox) to make helper roles available.
+  Charted Next omits the helper picker while assignment routing is unavailable.
+  See [Bearings assignment routing](docs/configuration.md#bearings-assignment-routing).
   Reports held on remote secondmate hosts show their paths without local links.
   See [configuration](docs/configuration.md#bearings-detail-canvas-export-configbearings-canvas-dir) to enable the optional Cursor Canvas export.
 

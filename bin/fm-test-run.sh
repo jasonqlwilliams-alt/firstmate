@@ -379,7 +379,7 @@ family_for_basename() {
     fm-afk-contract.test.sh|fm-afk-inject-e2e.test.sh|fm-afk-return.test.sh)
       printf '%s\n' afk
       ;;
-    fm-bearings-board-render.test.sh|fm-bearings-snapshot.test.sh|\
+    fm-bearings-assignment.test.sh|fm-bearings-board-render.test.sh|fm-bearings-snapshot.test.sh|\
     fm-fleet-snapshot-view.test.sh|fm-home-summary-refresh.test.sh)
       printf '%s\n' snapshot-bearings
       ;;
@@ -1286,7 +1286,13 @@ bin_consumers_of() {
   local needle=$1 b
   for b in bin/*.sh bin/backends/*.sh; do
     [ -f "$b" ] || continue
-    [ "$(basename "$b")" = "$needle" ] || ! grep -Fq "$needle" "$b" || printf '%s\n' "$b"
+    [ "$(basename "$b")" != "$needle" ] || continue
+    if [ "$b" = bin/fm-test-run.sh ]; then
+      sed '/^families_for_changed_path() {/,/^}/d' "$b" | grep -F -- "$needle" >/dev/null || continue
+    else
+      grep -Fq -- "$needle" "$b" || continue
+    fi
+    printf '%s\n' "$b"
   done
 }
 
@@ -1487,6 +1493,15 @@ families_for_changed_path() {
       printf '%s\n' __script__:fm-procevent.test.sh
       printf '%s\n' __script__:fm-procevent-when.test.sh
       printf '%s\n' __script__:fm-remote-reply.test.sh
+      if [ "$path" != bin/fm-procevent-extension-capture.pl ]; then
+        printf '%s\n' __script__:fm-bearings-assignment.test.sh
+        printf '%s\n' __script__:fm-bearings-board-render.test.sh
+      fi
+      ;;
+    bin/fm-procevent-lavish.sh|bin/fm-procevent-lavish-decode.mjs|bin/fm-procevent-lavish-codec.mjs)
+      printf '%s\n' __script__:fm-bearings-assignment.test.sh
+      printf '%s\n' __script__:fm-bearings-board-render.test.sh
+      families_for_unmapped_bin bin/fm-procevent-lavish.sh || true
       ;;
     bin/fm-timeout-lib.sh)
       # The shared hard bound: session start's runtime bound, the fleet/bearings
@@ -1546,6 +1561,16 @@ families_for_changed_path() {
       printf '%s\n' watcher-wake-lock
       printf '%s\n' live-harness-optin
       ;;
+    bin/fm-bearings-assignment.py|bin/fm_bearings_assignment.py)
+      printf '%s\n' __script__:fm-bearings-assignment.test.sh
+      printf '%s\n' __script__:fm-bearings-board-render.test.sh
+      ;;
+    tests/fm-bearings-assignment-fixtures.py)
+      printf '%s\n' __script__:fm-bearings-assignment.test.sh
+      ;;
+    tests/assets/board-render-harness.mjs)
+      printf '%s\n' __script__:fm-bearings-board-render.test.sh
+      ;;
     bin/fm-bearings-snapshot.sh|bin/fm-fleet-snapshot.sh|bin/fm-fleet-view.sh|\
     bin/fm-home-summary-refresh.sh)
       printf '%s\n' snapshot-bearings
@@ -1556,11 +1581,20 @@ families_for_changed_path() {
       # lane's contract coverage re-runs.
       printf '%s\n' real-herdr-gated
       ;;
+    bin/fm-tasks-axi.sh)
+      printf '%s\n' __script__:fm-bearings-assignment.test.sh
+      families_for_unmapped_bin "$path" || true
+      ;;
+    bin/fm-tasks-axi-lib.sh)
+      printf '%s\n' pure-contract-unit
+      printf '%s\n' __script__:fm-bearings-assignment.test.sh
+      printf '%s\n' __script__:fm-remote-backlog-handoff.test.sh
+      ;;
     bin/fm-lint.sh|bin/fm-lint-workflows.sh|bin/fm-install-shellcheck.sh|\
     bin/fm-install-actionlint.sh|\
     bin/fm-brief.sh|bin/fm-ensure-agents-md.sh|bin/fm-crew-state.sh|\
     bin/fm-captain-hold.sh|bin/fm-decision-hold.sh|bin/fm-supervision*|bin/fm-transition-lib.sh|\
-    bin/fm-tmux-lib.sh|bin/fm-marker-lib.sh|bin/fm-operational-input.sh|bin/fm-tasks-axi-lib.sh|\
+    bin/fm-tmux-lib.sh|bin/fm-marker-lib.sh|bin/fm-operational-input.sh|\
     bin/fm-vendor-auth-probe.sh|\
     bin/fm-primary-scope-lib.sh|bin/fm-project-mode.sh|bin/fm-promote.sh|\
     bin/fm-ff-lib.sh|bin/fm-gotmp*|bin/*pretool*)

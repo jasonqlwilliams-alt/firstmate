@@ -65,7 +65,8 @@ class Node {
     const out = [];
     const walk = (n) => {
       for (const c of n.children) {
-        if (c.className.split(/\s+/).includes(want) && (!checkedOnly || c.checked)) out.push(c);
+        const matches = sel.startsWith(".") ? c.className.split(/\s+/).includes(want) : c.tagName === want;
+        if (matches && (!checkedOnly || c.checked)) out.push(c);
         walk(c);
       }
     };
@@ -150,13 +151,12 @@ const rowsOf = (container) =>
   rowNodes(container).map(({ row, detail, collapsed }) => {
     const main = row.children.find((c) => c.className.includes("bb-row__main"));
     const tier = main?.children.find((c) => hasClass(c, "bb-row__tier"));
-    const agents = main?.querySelectorAll(".bb-assign__agent")[0];
     return {
       title: main?.children.find((c) => c.className.includes("bb-row__title"))?.textContent ?? "",
       sub: main?.children.find((c) => c.className.includes("bb-row__sub"))?.textContent ?? "",
       badges: badgesOf(row),
       tier: tier ? badgesOf(main).find((b) => b.text === tier.textContent) : null,
-      agents: agents ? agents.children.filter((o) => o.value).map((o) => ({ id: o.value, label: o.textContent })) : [],
+      forms: main?.querySelectorAll("form").length ?? 0,
       pickable: row.children.some((c) => c.className.includes("bb-pick") && !c.className.includes("spacer")),
       collapsed,
       detail: detail ? textOf(detail) : "",
@@ -195,21 +195,6 @@ if (sort && !sort.hidden) {
   sorter.trigger("change");
   sorted = { selected, byFiled, byTier: rowsOf(ch) };
 }
-const assignment = ch.querySelectorAll(".bb-assign")[0];
-let assignmentStatus = null;
-if (assignment) {
-  const agents = assignment.querySelectorAll(".bb-assign__agent")[0];
-  const status = assignment.querySelectorAll(".bb-assign__status")[0];
-  assignment.trigger("submit");
-  agents.value = "not-on-the-roster";
-  assignment.trigger("submit");
-  agents.value = agents.children.at(-1).value;
-  assignment.trigger("submit");
-  const queued = status.textContent;
-  delete window.lavish;
-  assignment.trigger("submit");
-  assignmentStatus = { queued, unavailable: status.textContent };
-}
 // A fail-closed render replaces the page body instead of the board sections, so
 // surface it rather than reporting an empty board as a successful render.
 const errorText = [...byId.entries()]
@@ -222,4 +207,4 @@ const more = ch.children
   .map((c) => c.textContent);
 
 process.stdout.write(
-  JSON.stringify({ stats, underway, charted, revealed, reveal, sort: sorted, requests, assignmentStatus, empty, more, error: errorText }) + "\n");
+  JSON.stringify({ stats, underway, charted, revealed, reveal, sort: sorted, requests, empty, more, error: errorText }) + "\n");

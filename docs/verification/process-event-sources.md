@@ -176,6 +176,26 @@ FM_BEARINGS_LAVISH_LIVE=1 bin/fm-test-run.sh tests/fm-bearings-board-lavish-live
 bin/fm-doc-audience-check.sh
 ```
 
+## Protected Bearings assignment fixtures
+
+The [publisher suite](../../tests/fm-bearings-assignment.test.sh) uses the real tasks-axi wrapper against a disposable backlog to check write-barrier ordering, exact request binding, packet recovery, and protected marker writes, including acknowledgement after a verified hold expiry when the owner goes offline.
+Its fixture supplies decisions through the host interface.
+On a host with mapped user namespaces, it also uses separate kernel principals to exercise the supervisor socket and check that the caller cannot write the fixture inbox, routing parent, or ledger.
+The [board-render corpus](../../tests/fm-bearings-board-render.test.sh) exercises public `fm-procevent.sh handled` on current and legacy feedback, including tabular and expanded rows, footerless and clipped captures, empty closes, poll errors, and mixed feedback with helper requests.
+It also covers automatic acknowledgement and how pending history treats retained markers.
+
+The following output was recorded on 2026-11-27 UTC on Linux 6.18.58.1 WSL2 with Python 3.14.7, tasks-axi 0.2.5, and Lavish 0.1.46's codec.
+
+```text
+$ bin/fm-test-run.sh --jobs 1 tests/fm-bearings-assignment.test.sh tests/fm-bearings-board-render.test.sh tests/fm-test-run.test.sh
+Ran 20 tests
+OK
+ok - separate principals prevent copied decisions and direct writes while the owner can publish
+```
+
+Live authentication and successful end-to-end acknowledgement through a runnable trusted chat host are separate deployment checks.
+See [Bearings assignment routing](../configuration.md#bearings-assignment-routing).
+
 ## Harness and session-provider review
 
 The external host runs in the home that owns the process-event source and publishes the same bounded `check` record as every built-in adapter.
