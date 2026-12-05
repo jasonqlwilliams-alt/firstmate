@@ -556,11 +556,11 @@ packet_count() {  # <inbox>
   find "$1" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' '
 }
 
-assert_eleusis_packet() {  # <packet file> <entry label> <age in minutes>
+assert_eleusis_packet() {  # <packet file> <entry label> <age in minutes> [<created Pacific time>]
   perl -MFile::Basename=basename -MJSON::PP - "$@" <<'PERL' || fail "invalid Eleusis packet: $1"
 use strict;
 use warnings;
-my ($path, $entry, $age) = @ARGV;
+my ($path, $entry, $age, $created) = @ARGV;
 open(my $file, '<:raw', $path) or die "Cannot read packet: $!\n";
 my $packet = do { local $/; <$file> };
 die "Expected ASCII packet bytes\n" if $packet =~ /[^\x20-\x7e\n]/;
@@ -580,6 +580,7 @@ for my $key (keys %expected) {
     die "Wrong $key in front matter\n" unless ($fields{$key} // '') eq $expected{$key};
 }
 die "The note must inherit the router expiry\n" if exists $fields{ttl_hours};
+die "Wrong packet creation time\n" if defined($created) && decode_json($fields{created_at_pt}) ne $created;
 my ($event) = ($fields{id} // '') =~ /\Apkt-unfiled-work-([a-f0-9]{24})(?:-[1-9][0-9]*)?\z/;
 die "Expected an opaque packet ID and filename\n" unless defined($event) && basename($path) eq "$fields{id}.md";
 die "Expected an opaque dedupe key\n" unless decode_json($fields{dedupe_key}) eq "fm:unfiled-work:$event";
@@ -599,7 +600,7 @@ PERL
 }
 
 test_overdue_alert_drops_one_eleusis_packet() {
-  local dir data inbox packet ledger partial_dir partial TEST_STOP_CP
+  local dir data inbox packet ledger partial_dir partial retry_epoch retry_stamp TEST_STOP_CP
   TEST_STOP_CP=$(command -v cp) || fail "test host must provide cp"
   export TEST_STOP_CP
   dir=$(make_case packet)
@@ -618,6 +619,7 @@ inbox=$(cd -P -- "$(dirname -- "$4")" && pwd -P)
 staging=$(cd -P -- "$(dirname -- "$3")" && pwd -P)
 [ "$staging" = "$(dirname -- "$inbox")" ]
 printf 'copy\n' >> "$FM_HOME/packet-copies"
+"$TEST_STOP_CP" -p "$FM_HOME/state/.unfiled-work-seen" "$FM_HOME/before-packet-copy"
 if [ "${TEST_STOP_PARTIAL_COPY:-}" = 1 ]; then
   set -C
   head -c 32 < "$3" > "$4"
@@ -685,21 +687,33 @@ COPY
 
   dir=$(make_case packet-missing-inbox)
   inbox="$dir/inbox/new"
+  ledger="$dir/home/state/.unfiled-work-seen"
   mkdir -p "$dir/home/config" "$dir/home/data/absorbed-scout"
   printf '%s\n' "$inbox" > "$dir/home/config/packet-router-inbox"
   printf 'report\n' > "$dir/home/data/absorbed-scout/report.md"
+  cp "$partial_dir/fakebin/cp" "$dir/fakebin/cp"
   stop_silently "$dir" "$NOW"
   stop_silently "$dir" "$DUE"
   assert_alerts "$dir" 1 data/absorbed-scout
   grep -Fq 'unfiled-work packet not written: inbox directory is missing' "$dir/home/state/turn-gap.log" \
     || fail "a missing inbox must be reported in the Stop log"
   mkdir -p "$inbox"
-  stop_silently "$dir" "$((DUE + 119))"
-  stop_silently "$dir" "$((DUE + 120))"
+  retry_epoch=$((DUE + 119))
+  retry_stamp=$(TZ=America/Los_Angeles "$REAL_DATE" -d "@$retry_epoch" +%Y-%m-%dT%H:%M:%S 2>/dev/null) \
+    || retry_stamp=$(TZ=America/Los_Angeles "$REAL_DATE" -r "$retry_epoch" +%Y-%m-%dT%H:%M:%S) \
+    || fail "could not format the expected retry time"
+  stop_silently "$dir" "$retry_epoch"
   assert_alerts "$dir" 1 data/absorbed-scout
   assert_equals 1 "$(packet_count "$inbox")" "restoring the inbox must deliver exactly one pending packet"
   packet=$(find "$inbox" -mindepth 1 -maxdepth 1 -type f)
-  assert_eleusis_packet "$packet" absorbed-scout 30
+  assert_eleusis_packet "$packet" absorbed-scout 30 "$retry_stamp"
+  cp -p "$dir/home/before-packet-copy" "$ledger"
+  stop_silently "$dir" "$((retry_epoch + 1))"
+  assert_equals 1 "$(packet_count "$inbox")" "recovery must recognize the exact packet created at retry time"
+  rm -- "$packet"
+  stop_silently "$dir" "$((retry_epoch + 2))"
+  assert_equals 0 "$(packet_count "$inbox")" "recovering a retry must commit delivery"
+  assert_alerts "$dir" 1 data/absorbed-scout
   pass "Eleusis receives one advisory note by no-clobber copy, including after inbox recovery"
 }
 

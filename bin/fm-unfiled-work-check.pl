@@ -283,20 +283,24 @@ sub ascii_text {
     return $text;
 }
 
-sub write_packet {
+sub prepare_packet {
     my ($name, $task, $first_seen, $pending) = @_;
     my ($attempt, $alert_age) = @$pending;
-    return 'inbox directory is missing' unless -d $packet_inbox;
+    return unless -d $packet_inbox;
     my $label = ascii_text($ENV{FM_UNFILED_HOME_LABEL} // 'home');
     my $entry = $task // 'unfiled data note';
     my $minutes = int($alert_age / 60);
     my $event = substr(sha256_hex(join("\0", $home, $json->encode($name), $first_seen)), 0, 24);
     my $packet_id = "pkt-unfiled-work-$event";
     $packet_id .= "-$attempt" if $attempt;
+    my $dest = "$packet_inbox/$packet_id.md";
+    my $occupied = lstat($dest);
+    $pending->[2] = 0 + $now unless $occupied;
+    my $created_at = $pending->[2] // ($first_seen + $alert_age);
     my $created = do {
         local $ENV{TZ} = 'America/Los_Angeles';
         tzset();
-        my $stamp = strftime('%Y-%m-%dT%H:%M:%S', localtime($first_seen + $alert_age));
+        my $stamp = strftime('%Y-%m-%dT%H:%M:%S', localtime($created_at));
         $stamp;
     };
     tzset();
@@ -327,9 +331,29 @@ sub write_packet {
         "- entry: $entry",
         "- age_minutes: $minutes",
         '');
-    my $dest = "$packet_inbox/$packet_id.md";
+    return ($dest, $packet, $occupied);
+}
+
+sub packet_matches {
+    my ($path, $packet) = @_;
+    return unless sysopen(my $file, $path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW);
+    return unless -f $file;
+    my $limit = length($packet) + 1;
+    my $bytes = '';
+    while (length($bytes) < $limit) {
+        my $offset = length($bytes);
+        my $count = sysread($file, $bytes, $limit - $offset, $offset);
+        return unless defined $count;
+        last unless $count;
+    }
+    return $bytes eq $packet;
+}
+
+sub write_packet {
+    my ($pending, $dest, $packet, $occupied) = @_;
+    return 'inbox directory is missing' unless defined $dest;
     my $error = 'packet name already exists';
-    if (!lstat($dest)) {
+    if (!$occupied && !lstat($dest)) {
         my ($temp, $temp_path) = eval { tempfile('.fm-unfiled-work.XXXXXX', DIR => "$packet_inbox/..", UNLINK => 0) };
         return 'could not create a temp file' unless $temp;
         if (!((print {$temp} $packet) && close($temp))) {
@@ -340,8 +364,9 @@ sub write_packet {
         unlink($temp_path);
     }
     return $error unless lstat($dest);
-    return if (eval { read_text($dest, 0) } // '') eq $packet;
+    return if packet_matches($dest, $packet);
     ++$pending->[0];
+    splice(@$pending, 2);
     return $error // 'packet name already exists';
 }
 
@@ -379,6 +404,21 @@ sub scan {
     submit_results({unfiled => \@unfiled});
 }
 
+sub save_observations {
+    my ($records, $saved) = @_;
+    my $updated = $json->encode($records);
+    return if $updated eq $$saved;
+    if (%$records) {
+        my ($temp, $path) = tempfile('.unfiled-work-seen.XXXXXX', DIR => $state, UNLINK => 1);
+        print {$temp} $updated or die "Cannot write observation record\n";
+        close($temp) or die "Cannot write observation record\n";
+        rename($path, $ledger) or die "Cannot publish observation record\n";
+    } else {
+        unlink($ledger);
+    }
+    $$saved = $updated;
+}
+
 sub publish {
     my ($result) = @_;
     if (defined($result->{diagnostic})) {
@@ -388,8 +428,10 @@ sub publish {
     }
     my $previous = read_text($ledger, 1);
     my $old = length($previous) ? $json->decode(utf8_text($previous)) : {};
+    my $saved = $json->encode($old);
     my $packet_configured = $packet_inbox =~ m{\A/};
     my (%new, $log_file, $committed);
+    my @deliveries;
     for my $entry (@{$result->{unfiled}}) {
         my ($name, $task) = @$entry;
         my ($first_seen, $logged, $pending) = @{$old->{$name} // [$now, JSON::PP::false]};
@@ -413,27 +455,23 @@ sub publish {
                 $pending = [0, $age] if $packet_configured;
             }
         }
-        if ($pending && $packet_configured) {
-            my $error = write_packet($name, $task, $first_seen, $pending);
-            if (defined $error) {
-                $log_file //= open_private_log();
-                write_log($log_file, "unfiled-work packet not written: $error") if $log_file;
-            } else {
-                $pending = undef;
-            }
-        }
         $new{$name} = [$first_seen, $logged, $pending];
+        if ($pending && $packet_configured) {
+            push @deliveries, [$name, prepare_packet($name, $task, $first_seen, $pending)];
+        }
     }
-    my $updated = $json->encode(\%new);
-    return if $updated eq $json->encode($old);
-    if (!%new) {
-        unlink($ledger);
-        return;
+    save_observations(\%new, \$saved) if @deliveries;
+    for my $delivery (@deliveries) {
+        my ($name, @packet) = @$delivery;
+        my $error = write_packet($new{$name}[2], @packet);
+        if (defined $error) {
+            $log_file //= open_private_log();
+            write_log($log_file, "unfiled-work packet not written: $error") if $log_file;
+        } else {
+            $new{$name}[2] = undef;
+        }
     }
-    my ($temp, $path) = tempfile('.unfiled-work-seen.XXXXXX', DIR => $state, UNLINK => 1);
-    print {$temp} $updated or die "Cannot write observation record\n";
-    close($temp) or die "Cannot write observation record\n";
-    rename($path, $ledger) or die "Cannot publish observation record\n";
+    save_observations(\%new, \$saved);
 }
 
 if ($mode eq '--publish') {
