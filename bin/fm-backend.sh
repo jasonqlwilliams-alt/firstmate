@@ -370,7 +370,7 @@ fm_meta_get() {  # <meta-file> <key>
 # is recognised by device and inode however it is spelled, including through
 # `..` segments or a symlinked parent. A relative value is refused because it
 # depends on the reader's working directory, as is a final `..` component.
-fm_task_tmp_private_root() {  # <recorded-tasktmp> <task-id>
+fm_task_tmp_private_root() {  # <recorded-tasktmp> <task-id> [previous-identity]
   local status=0
   perl -MCwd=getcwd -MErrno=ENOENT,ENOTDIR,ELOOP -MFcntl=S_ISDIR -e '
     my $legacy_lookup_failed;
@@ -389,12 +389,12 @@ fm_task_tmp_private_root() {  # <recorded-tasktmp> <task-id>
       return @entry && $entry[0] == $root->[0] && $entry[1] == $root->[1];
     }
 
-    my ($recorded, $legacy) = @ARGV;
+    my ($recorded, $legacy, $previous_identity) = @ARGV;
     exit 1 unless $recorded =~ m{^/} && $recorded !~ /\n/;
     my @parts = grep { length && $_ ne "." } split m{/}, $recorded;
     exit 1 unless @parts && $parts[-1] ne "..";
     my $normalized = "/" . join "/", @parts;
-    my @entry = read_entry($normalized, 0);
+    my @entry = read_entry($normalized, 0, $previous_identity eq "");
     exit 1 unless @entry && S_ISDIR($entry[2]) && $entry[4] == $>;
     exit 1 if same_root(\@entry, read_entry($legacy, 1, 1, 1));
 
@@ -411,10 +411,18 @@ fm_task_tmp_private_root() {  # <recorded-tasktmp> <task-id>
     exit 1 if same_root(\@root, read_entry($legacy, 1, 1, 1));
     exit 4 if $legacy_lookup_failed;
     print "$root[0]:$root[1]\n$physical\n";
-  ' -- "$1" "/tmp/fm-$2" || status=$?
+  ' -- "$1" "/tmp/fm-$2" "${3:-}" || status=$?
   case "$status" in
     0|1|2|3|4) return "$status" ;;
     *) return 2 ;;
+  esac
+}
+
+fm_task_tmp_spelling_eligible() {
+  case "$1" in
+    "/tmp/fm-$2"|*/|*//*|*/./*|*/.|*/../*|*/..|*$'\n'*) return 1 ;;
+    /*) return 0 ;;
+    *) return 1 ;;
   esac
 }
 

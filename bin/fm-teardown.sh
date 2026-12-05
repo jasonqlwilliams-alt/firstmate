@@ -1156,11 +1156,7 @@ PR_URL=$(grep '^pr=' "$META" | tail -1 | cut -d= -f2- || true)
 
 teardown_resolve_task_tmp() {
   local status=0
-  case "$1" in
-    "/tmp/fm-$2"|*/|*//*|*/./*|*/.|*/../*|*/..|*$'\n'*) return 1 ;;
-    /*) ;;
-    *) return 1 ;;
-  esac
+  fm_task_tmp_spelling_eligible "$1" "$2" || return 1
   fm_task_tmp_private_root "$@" || status=$?
   case "$status" in
     2|3)
@@ -2411,7 +2407,7 @@ require_treehouse_return_caller_outside() {  # <copy>
 teardown_task_tmp_root() {
   local recorded=$1 id=$2 resolution physical
   [ "$#" -lt 3 ] || [ -n "$3" ] || return 1
-  resolution=$(teardown_resolve_task_tmp "$recorded" "$id") || return "$?"
+  resolution=$(teardown_resolve_task_tmp "$@") || return "$?"
   [ "$#" -lt 3 ] || [ "${resolution%%$'\n'*}" = "$3" ] || return 1
   physical=${resolution#*$'\n'}
   fm_task_tmp_has_canonical_spelling "$recorded" "$physical" "$id" || return 1

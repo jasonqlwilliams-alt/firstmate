@@ -138,6 +138,37 @@ test_teardown_removes_tasktmp_dir() {
   pass "fm-teardown removes the private tasktmp (${1:-ordinary})"
 }
 
+test_teardown_handles_tasktmp_parent_loop() {
+  local phase=$1 id parent task_tmp fake rc=0
+  id="td-parent-loop-$phase"
+  parent="$TMP_ROOT/$id-parent"
+  task_tmp="$parent/private"
+  mkdir -p "$task_tmp"
+  printf 'build output\n' > "$task_tmp/artifact"
+  fake=$(make_fake_root "$id" "$task_tmp")
+  cp "$fake/state/$id.meta" "$fake/meta.before"
+  if [ "$phase" = initial ]; then
+    mv "$parent" "$parent-saved" && ln -s "$parent" "$parent" || fail "could not create the parent loop"
+  else
+    cat > "$fake/bin/fm-remote-job-reap-orphans.sh" <<'SH'
+#!/usr/bin/env bash
+mv "$LOOP_PARENT" "$LOOP_PARENT-saved" && ln -s "$LOOP_PARENT" "$LOOP_PARENT"
+SH
+    chmod +x "$fake/bin/fm-remote-job-reap-orphans.sh"
+  fi
+  FM_HOME="$fake" LOOP_PARENT="$parent" bash "$fake/bin/fm-teardown.sh" "$id" > "$fake/teardown.log" 2>&1 || rc=$?
+  [ "$(readlink "$parent")" = "$parent" ] || fail "the fixture did not create a parent loop"
+  assert_present "$parent-saved/private/artifact" "teardown removed the original scratch"
+  if [ "$phase" = initial ]; then
+    expect_code 0 "$rc" "teardown should skip an initial parent loop: $(cat "$fake/teardown.log")"
+    assert_absent "$fake/state/$id.meta" "teardown did not retire the task after skipping the loop"
+  else
+    expect_code 1 "$rc" "teardown should refuse a loop after capture: $(cat "$fake/teardown.log")"
+    cmp -s "$fake/meta.before" "$fake/state/$id.meta" || fail "teardown changed or retired the task record"
+  fi
+  pass "fm-teardown handles a recorded temp parent loop ($phase)"
+}
+
 test_generated_tasktmp_accepts_system_tmp_alias() (
   local target="$TMP_ROOT/system-target" alias="$TMP_ROOT/system-tmp" leaf=fm-td-short+Ab12Cd
   mkdir -p "$target/$leaf" "$target/nested/$leaf"
@@ -605,6 +636,8 @@ test_teardown_skips_gracefully_when_dir_missing() {
 
 test_teardown_removes_tasktmp_dir
 test_teardown_removes_tasktmp_dir legacy-loop
+test_teardown_handles_tasktmp_parent_loop initial
+test_teardown_handles_tasktmp_parent_loop removal
 test_generated_tasktmp_accepts_system_tmp_alias
 for variant in doubled-slash trailing-slash trailing-dot dotdot-segment linked-parent; do
   test_teardown_checks_but_preserves_noncanonical_tasktmp "$variant"

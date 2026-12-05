@@ -3013,6 +3013,10 @@ assert_projection_close_failed_removal_rolls_back_the_reposition() {
   make_death_lab "$dir" "$bgpid"
   printf '%s\n' '{"id":"fm-workspace-move","result":{"type":"workspace_list","workspaces":[{"workspace_id":"w2","focused":true},{"workspace_id":"w3","focused":false},{"workspace_id":"w1","focused":false}]}}' > "$dir/mover-response"
   printf '%s\n' '{"id":"fm-workspace-move","result":{"type":"workspace_list","workspaces":[{"workspace_id":"w1","focused":false},{"workspace_id":"w2","focused":true},{"workspace_id":"w3","focused":false}]}}' > "$dir/mover-response-2"
+  if [ "$mode" = wrong-focus ]; then
+    jq '.result.workspaces |= map(.focused = (.workspace_id == "w3"))' \
+      "$dir/mover-response-2" > "$dir/shifted-focus" && mv "$dir/shifted-focus" "$dir/mover-response-2"
+  fi
   fb=$(make_herdr_fakebin "$dir")
   out=$(PATH="$fb:$PATH" FM_HERDR_LOG="$log" FM_HERDR_RESPONSES="$resp" FM_HERDR_SCRIPT_STATUS=1 \
     FM_HERDR_PS_BIN="$dir/ps" FM_BACKEND_HERDR_WORKSPACE_MOVER="$dir/mover" \
@@ -3030,12 +3034,20 @@ assert_projection_close_failed_removal_rolls_back_the_reposition() {
   [ "$(sed -n '2p' "$dir/mover.log")" = "$(cd /tmp && pwd -P)/fmtest.sock"$'\t'"w1"$'\t'"0" ] \
     || fail "the rollback did not restore the doomed workspace to its exact original position: $(sed -n '2p' "$dir/mover.log")"
   assert_not_contains "$(cat "$log")" $'tab\x1ffocus' "a failed rolled-back removal moved focus"
+  if [ "$mode" = wrong-focus ]; then
+    assert_contains "$out" "could not restore the original workspace order after a failed removal" \
+      "ordinary cleanup accepted a rollback receipt with a different workspace focused"
+  else
+    assert_not_contains "$out" "could not restore the original workspace order after a failed removal" \
+      "ordinary cleanup warned after a rollback verified both order and focus"
+  fi
 }
 
 test_projection_close_failed_removal_rolls_back_the_reposition() {
   assert_projection_close_failed_removal_rolls_back_the_reposition command-fails
   assert_projection_close_failed_removal_rolls_back_the_reposition command-succeeds-pane-present
   assert_projection_close_failed_removal_rolls_back_the_reposition pane-gone-workspace-present
+  assert_projection_close_failed_removal_rolls_back_the_reposition wrong-focus
   pass "herdr presentation cleanup: every unconfirmed removal restores the exact original workspace order and reports failure"
 }
 

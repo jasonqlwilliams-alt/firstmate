@@ -470,9 +470,12 @@ test_relaunch_replaces_stale_task_temp_roots() {
 
 test_relaunch_reuses_only_canonically_recorded_task_temp() {
   local dir id=rl-recorded-tmp variant parent recorded task_tmp gotmpdir expected_gotmpdir out rc
-  for variant in canonical trailing-slash linked-parent newline-parent; do
+  local perl5lib perl5opt
+  for variant in canonical trailing-slash racing-trailing-dot linked-parent newline-parent; do
     dir=$(new_case "$variant" "$id")
     add_ship_task "$dir" "$id" claude
+    perl5lib=${PERL5LIB:-}
+    perl5opt=${PERL5OPT:-}
     parent="$dir/scratch space"
     if [ "$variant" = newline-parent ]; then
       mkdir "$parent"
@@ -482,13 +485,29 @@ test_relaunch_reuses_only_canonically_recorded_task_temp() {
     recorded="$parent/task-root"
     case "$variant" in
       trailing-slash) recorded="$recorded/" ;;
+      racing-trailing-dot)
+        recorded="$recorded/."
+        cat > "$dir/MoveExcludedTaskTmp.pm" <<'PL'
+*CORE::GLOBAL::chdir = sub {
+  my ($path) = @_;
+  if (defined $path && $path eq $ENV{EXCLUDED_TASK_TMP}) {
+    rename $path, "$path-moved" or die "could not move the fixture directory: $!";
+  }
+  return CORE::chdir($path);
+};
+1;
+PL
+        perl5lib=$dir
+        perl5opt=-MMoveExcludedTaskTmp
+        ;;
       linked-parent|newline-parent)
         ln -s "$parent" "$dir/tmp-link"
         recorded="$dir/tmp-link/task-root"
         ;;
     esac
     printf 'tasktmp=%s\n' "$recorded" >> "$dir/home/state/$id.meta"
-    out=$(run_control "$dir" "$id" relaunch --note "continue after temp root recovery"); rc=$?
+    out=$(PERL5LIB="$perl5lib" PERL5OPT="$perl5opt" EXCLUDED_TASK_TMP="$parent/task-root" \
+      run_control "$dir" "$id" relaunch --note "continue after temp root recovery"); rc=$?
     expect_code 0 "$rc" "relaunch with a $variant temp root should succeed: $out"
     task_tmp=$(meta_field "$dir" "$id" tasktmp)
     if [ "$variant" = canonical ]; then
@@ -504,6 +523,9 @@ test_relaunch_reuses_only_canonically_recorded_task_temp() {
       assert_present "$expected_gotmpdir" "relaunch did not create the fresh Go temp directory"
       assert_absent "$parent/task-root/gotmp" "relaunch reused a root recorded with the $variant spelling"
       assert_absent "$dir/scratch space/gotmp" "relaunch used the unrelated prefix of the physical path"
+    fi
+    if [ "$variant" = racing-trailing-dot ]; then
+      assert_present "$parent/task-root" "relaunch entered a directory with a spelling ineligible for reuse"
     fi
     gotmpdir=$(cat "$dir/fake/gotmpdir")
     [ "$gotmpdir" -ef "$expected_gotmpdir" ] \

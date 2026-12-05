@@ -152,12 +152,13 @@ For a reused root, Firstmate preserves the recorded spelling in `tasktmp=` and r
 If the reused root's identity or physical path cannot be confirmed before publication, Firstmate preserves the prior record and attempts to close any tmux or Herdr endpoint created by that relaunch or recovery, subject to [tmux's abort cleanup guard](tmux-backend.md#aborted-replacement-cleanup) on that backend.
 The launch uses the recorded path for `GOTMPDIR`.
 Firstmate skips reuse and removal for relative paths, a final `..` component, the filesystem root, and physical paths containing a newline.
-Relaunch and recovery resolve recorded paths with doubled slashes, dot segments, or a trailing slash even though those spellings are ineligible for reuse, so a concurrent move can make spawn refuse before it reaches fresh allocation.
+Relaunch and recovery skip recorded paths with doubled slashes, dot segments, or a trailing slash before checking the directory, so those spellings lead to fresh allocation.
 Temporary files and any detached processes still using the directory can carry over to the replacement.
 Firstmate allocates a fresh root when the recorded path is missing, fails the reuse checks, or names the old fixed directory `/tmp/fm-<id>` that same-ID tasks may share, however that path is spelled.
 
 Teardown rechecks the recorded root's device and inode before scanning or removing it.
 Forced secondmate home teardown resolves each eligible child root immediately before removal.
+Teardown skips a recorded root whose parent symlink already loops on first inspection and refuses cleanup if a previously verified root develops a loop.
 A failure to inspect an eligible recorded root stops teardown before the final task-record removal step.
 If a secondmate's temp root becomes unreadable after its home is retired, the root can remain in place and a local retry may require manual reconciliation, while remote retirement removes the task record stored in that home and leaves the root untracked for manual removal.
 If only the legacy alias cannot be inspected, teardown warns once, preserves the scratch, and retires the task record.

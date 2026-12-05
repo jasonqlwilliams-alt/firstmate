@@ -428,7 +428,7 @@ Tests use thin compatibility wrappers in `tests/herdr-test-safety.sh` and never 
 
 - Presentation ordering needs protocol 16 and Python and is best-effort only.
 - After `SIGHUP` or `SIGKILL` during Herdr abort cleanup, Firstmate may restore the tab that was active before the last signal even if the viewer switched tabs while waiting, whether the pane closes or survives.
-- Ordinary Herdr projection cleanup and task teardown can accept a restored workspace order without an order warning while a different workspace is focused, because the rollback response verifies order alone and focus restoration runs separately.
+- If a pane close during Herdr abort cleanup takes effect but its response times out, cleanup may leave a surviving workspace in its temporary position.
 - Mutable labels can collide; they are never placement or destructive authority.
 - A Firstmate outside Herdr cannot resolve a launcher workspace, so a colliding home label refuses new spawns until the collision is cleared.
 - Ghost and placeholder recognition uses ANSI de-emphasis when available; an unstyled glyph row carrying trailing non-idle text fails safely to `unknown`.

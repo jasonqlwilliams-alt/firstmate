@@ -4137,7 +4137,8 @@ if [ "$RELAUNCH" -eq 1 ] || {
     && [ -z "$(fm_meta_get "$task_tmp_meta" remote_host)" ]
 }; then
   recorded_task_tmp=$(fm_meta_get "$task_tmp_meta" tasktmp)
-  if TASK_TMP_RESOLUTION=$(fm_task_tmp_private_root "$recorded_task_tmp" "$ID"); then
+  if fm_task_tmp_spelling_eligible "$recorded_task_tmp" "$ID" &&
+     TASK_TMP_RESOLUTION=$(fm_task_tmp_private_root "$recorded_task_tmp" "$ID"); then
     if fm_task_tmp_has_canonical_spelling "$recorded_task_tmp" "${TASK_TMP_RESOLUTION#*$'\n'}" "$ID"; then
       TASK_TMP=$recorded_task_tmp
     fi
