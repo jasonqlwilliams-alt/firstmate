@@ -110,7 +110,7 @@ for (const letter of "abcdefghijklmnopqrstuvwxyz") {
 key("C-u");
 await sleep(300);
 if (expect && capture().includes(expect)) {
-  console.log(`ERROR the pane already showed ${JSON.stringify(expect)} before the trigger`);
+  console.error(`ERROR the pane already showed ${JSON.stringify(expect)} before the trigger`);
   process.exit(1);
 }
 send(trigger);
@@ -131,7 +131,7 @@ for (const marker of markers.slice(0, MARKER_CAP)) {
   }
   const delayMs = Number(process.hrtime.bigint() - typedAt) / 1e6;
   if (!echoed) {
-    console.log(`ERROR marker ${marker} never echoed`);
+    console.error(`ERROR marker ${marker} never echoed`);
     process.exit(1);
   }
   delays.push(delayMs);
@@ -144,7 +144,7 @@ for (const marker of markers.slice(0, MARKER_CAP)) {
 }
 key("C-u");
 if (!seenExpected) {
-  console.log(`ERROR the pane never showed ${JSON.stringify(expect)}, so nothing was measured`);
+  console.error(`ERROR the pane never showed ${JSON.stringify(expect)}, so nothing was measured`);
   process.exit(1);
 }
 delays.sort((a, b) => b - a);
@@ -164,18 +164,6 @@ wait_for_pane_text() {
     i=$((i + 1))
   done
   return 1
-}
-
-print_probe_evidence() {
-  local line
-  local measurement='^(SAMPLES=[0-9]+|(WORST_MS|MEDIAN_MS)=[0-9]+\.[0-9]|ALL_MS=[0-9]+(,[0-9]+)*)$'
-  printf '%s\n' "$@" | while IFS= read -r line; do
-    if [[ $line =~ $measurement ]]; then
-      printf '%s\n' "$line"
-    else
-      printf '%s\n' "$line" | fm_evidence_redact
-    fi
-  done
 }
 
 # One arm: launch Pi, let it settle, optionally seed outcomes that the
@@ -208,13 +196,13 @@ run_arm() {
     done
   fi
 
-  out=$(node "$LAB/probe.mjs" "$TMUX" "$SOCKET" "$SESSION" "/new" "$expect" 2>&1) \
-    || { print_probe_evidence "$out" >&2; "$TMUX" -L "$SOCKET" capture-pane -p -J -t "$SESSION" -S -200 2>&1 | fm_evidence_redact >&2; fail "the keystroke probe failed in the $label arm against Pi $PI_VERSION"; }
+  out=$(node "$LAB/probe.mjs" "$TMUX" "$SOCKET" "$SESSION" "/new" "$expect" 2> >(fm_evidence_redact >&2)) \
+    || { "$TMUX" -L "$SOCKET" capture-pane -p -J -t "$SESSION" -S -200 2>&1 | fm_evidence_redact >&2; fail "the keystroke probe failed in the $label arm against Pi $PI_VERSION"; }
   printf '%s\n' "$out"
 }
 
 arm_value() {
-  awk -F= -v key="$1" 'NF == 2 && $1 == key && $2 ~ /^[0-9]+(\.[0-9]+)?$/ { print $2 }' <<< "$2"
+  printf '%s\n' "$2" | sed -n "s/^$1=//p"
 }
 
 DELIVERED_MARK="synthetic responsiveness outcome 2"
@@ -247,7 +235,7 @@ for arm in "idle:$IDLE_WORST" "delivering:$DELIVERY_WORST"; do
   worst=${arm#*:}
   node -e 'process.exit(Number(process.argv[1]) <= Number(process.argv[2]) ? 0 : 1);' "$worst" "$BUDGET" \
     || {
-      print_probe_evidence "$IDLE_OUT" "$DELIVERY_OUT" >&2
+      printf '%s\n' "$IDLE_OUT" "$DELIVERY_OUT" >&2
       printf 'not ok - Pi %s froze for %s ms while %s with the supervision extension loaded (budget %s ms from a %s ms unloaded floor): the delivery path is blocking the TUI again\n' \
         "$VERSION_EVIDENCE" "$worst" "$label" "$BUDGET" "$FLOOR_WORST" >&2
       exit 1

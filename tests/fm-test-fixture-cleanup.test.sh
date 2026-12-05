@@ -99,7 +99,15 @@ test_codex_refusal_keeps_diagnostics_without_scratch() {
   cp "$ROOT/bin/"{fm-wake-lib.sh,fm-session-lock-record-lib.sh,fm-evidence-redact-lib.sh} "$repo/bin/"
   printf '%s\n' 'fm_backend_codex_agent_pid() { return 1; }' \
     'fm_backend_agent_state() { printf "%s\n" unknown; }' > "$repo/bin/fm-backend.sh"
-  printf '%s\n' 'fm_composer_codex_signin_screen() { return 0; }' > "$repo/bin/fm-composer-lib.sh"
+  cat > "$repo/bin/fm-composer-lib.sh" <<'SH'
+fm_composer_codex_signin_screen() {
+  case "$1" in
+    "chooser $HOME/project") printf 'chooser\n' >> "$FM_TEST_CLEANUP_LAB/classified-frames" ;;
+    'repainted screen') printf 'repainted\n' >> "$FM_TEST_CLEANUP_LAB/classified-frames"; return 1 ;;
+    *) printf 'unexpected\n' >> "$FM_TEST_CLEANUP_LAB/classified-frames"; return 1 ;;
+  esac
+}
+SH
   fm_fake_exit0 "$lab/tools" sleep
   cat > "$lab/tools/tmux" <<'SH'
 #!/usr/bin/env bash
@@ -122,12 +130,19 @@ SH
 printf '%s\n' "$FM_TEST_TREEHOUSE_DIR" > "$FM_TEST_CLEANUP_LAB/scratch"
 printf '%s\n' 'codex fixture'
 SH
-  chmod +x "$lab/tools/tmux" "$lab/tools/codex"
+  printf '#!/usr/bin/env bash\nif [ "$#" -eq 1 ] && [ "$1" = -un ]; then\n  echo fixture-user\n  exit 0\nfi\nexec %q "$@"\n' \
+    "$(command -v id)" > "$lab/tools/id"
+  printf '#!/usr/bin/env bash\nif [ "$#" -eq 1 ] && [ "$1" = -n ]; then\n  echo fixture-host\n  exit 0\nfi\nexec %q "$@"\n' \
+    "$(command -v uname)" > "$lab/tools/uname"
+  chmod +x "$lab/tools/"{tmux,codex,id,uname}
   output=$(env -u FM_TEST_TREEHOUSE_DIR HOME="$lab/home" TMPDIR="$lab" PATH="$lab/tools:$PATH" \
+    USER=fixture-user LOGNAME=fixture-user HOSTNAME=fixture-host \
     FM_TEST_CLEANUP_LAB="$lab" FM_CODEX_SIGNIN_LIVE=1 FM_CODEX_SIGNIN_CAPTURE="$lab/chooser.txt" \
     bash "$repo/tests/fm-codex-signin-live-e2e.test.sh" 2>&1) && rc=0 || rc=$?
   expect_code 1 "$rc" "unknown Codex endpoint must fail"
   assert_contains "$output" 'endpoint identity is unknown; private endpoint retained' "cleanup reached the endpoint refusal"
+  [ "$(cat "$lab/classified-frames" 2>/dev/null)" = chooser ] \
+    || fail "the Codex matcher must receive the chooser frame"
   [ "$(cat "$lab/chooser.txt" 2>/dev/null)" = 'chooser <home>/project' ] \
     || fail "Codex evidence did not redact the frame used by the sign-in check"
   root=$(cat "$lab/scratch") || fail "the guard did not report its scratch directory"
