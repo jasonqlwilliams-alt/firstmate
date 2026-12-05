@@ -631,9 +631,10 @@ lock_as() {
   FM_HOME="$HOME_FIXTURE" FM_PRIMARY_TEST_LOCK_CLAIMANT="$1" FM_FRESH_SESSION_NOTE="${2:-}" \
     "$CODE/bin/fm-lock.sh"
 }
+checkpoint="$HOME_FIXTURE/data/checkpoints/brief.json"
 prepare() {
   TASKS_AXI_BACKEND="${2:-markdown}" FM_PRIMARY_TEST_LOCK_CLAIMANT="$1" "$BIN" prepare-fresh --home "$HOME_FIXTURE" \
-    --brief sample --checkpoint "$HOME_FIXTURE/checkpoint.json"
+    --brief sample --checkpoint "${3:-$checkpoint}"
 }
 : > "$HOME_FIXTURE/config/fresh-session-per-brief"
 world running=false
@@ -681,9 +682,11 @@ rm "$HOME_FIXTURE/config" "$HOME_FIXTURE/local-config/fresh-session-per-brief" "
 mv "$HOME_FIXTURE/local-config" "$HOME_FIXTURE/config"
 pass 'fresh mode honors an in-home config link and ignores a foreign config link'
 
-cat > "$HOME_FIXTURE/checkpoint.json" <<'EOF'
+mkdir -p "${checkpoint%/*}"
+cat > "$checkpoint" <<'EOF'
 {
   "goal": "Coordinate delivery",
+  "completed_work": "Collected the worker's report",
   "current_state": "Review received",
   "next_step": "Read the reply before steering the worker",
   "evidence_paths": ["data/sample/report.md"],
@@ -714,10 +717,33 @@ expect_rc 2
 contains 'fresh-session-per-brief is disabled'
 [ ! -e "$HOME_FIXTURE/data/session-handoffs" ] || fail 'disabled preparation created a handoff directory'
 : > "$HOME_FIXTURE/config/fresh-session-per-brief"
+incomplete_checkpoint="$HOME_FIXTURE/data/incomplete-checkpoint.json"
+jq 'del(.completed_work)' "$checkpoint" > "$incomplete_checkpoint"
 RC=0
-OUT=$(prepare "$successor_pid" 2>&1) || RC=$?
+OUT=$(prepare "$successor_pid" markdown "$incomplete_checkpoint" 2>&1) || RC=$?
 expect_rc 2
 contains 'requires the current verified Claude lock owner'
+RC=0
+OUT=$(prepare "$FM_PRIMARY_TEST_PID" markdown "$incomplete_checkpoint" 2>&1) || RC=$?
+expect_rc 2
+contains 'checkpoint requires goal, completed_work'
+
+foreign_data="$TMP_ROOT/other-home/data"
+mkdir -p "$foreign_data"
+cp "$checkpoint" "$foreign_data/checkpoint.json"
+ln -s "$foreign_data/checkpoint.json" "$HOME_FIXTURE/data/foreign-checkpoint.json"
+ln -s "$foreign_data" "$HOME_FIXTURE/data/foreign-data"
+for candidate in "$foreign_data/checkpoint.json" "$HOME_FIXTURE/data/foreign-checkpoint.json" \
+    "$HOME_FIXTURE/data/foreign-data/checkpoint.json"; do
+  RC=0
+  OUT=$(prepare "$FM_PRIMARY_TEST_PID" markdown "$candidate" 2>&1) || RC=$?
+  expect_rc 2
+  contains "checkpoint resolves outside this home's private data directory"
+done
+[ ! -e "$HOME_FIXTURE/state/.fresh-session" ] && [ ! -e "$HOME_FIXTURE/data/session-handoffs" ] \
+  || fail 'a refused checkpoint published handoff state'
+pass 'preparation requires the verified owner and a complete local checkpoint'
+
 mv "$HOME_FIXTURE/data/backlog.md" "$HOME_FIXTURE/foreign-backlog.md"
 ln -s ../foreign-backlog.md "$HOME_FIXTURE/data/backlog.md"
 RC=0
@@ -760,13 +786,16 @@ contains 'cannot snapshot the wake queue within 1s'
 [ ! -e "$HOME_FIXTURE/state/.fresh-session" ] || fail 'a contended wake queue authorized a handoff'
 rm -r "$HOME_FIXTURE/state/.wake-queue.lock"
 
+ln -s checkpoints/brief.json "$HOME_FIXTURE/data/local-checkpoint.json"
 OUT=$(FM_WAKE_QUEUE="$foreign_wakes" FM_WAKE_QUEUE_LOCK="$foreign_wake_lock" \
-  FM_STATUS_PRESENTATION_LOCK_TIMEOUT=1 prepare "$FM_PRIMARY_TEST_PID") || fail 'owner could not prepare with foreign wake overrides'
+  FM_STATUS_PRESENTATION_LOCK_TIMEOUT=1 prepare "$FM_PRIMARY_TEST_PID" markdown "$HOME_FIXTURE/data/local-checkpoint.json") \
+  || fail 'owner could not prepare with a local checkpoint link and foreign wake overrides'
 note=${OUT#handoff_note=}
 [ -f "$note" ] || fail 'prepare did not publish the note'
 case "$note" in "$HOME_FIXTURE/data/session-handoffs/"*) ;; *) fail 'prepare did not use the private handoff directory' ;; esac
 [ "$(cat "$HOME_FIXTURE/state/.wake-queue")" = "$wakes" ] || fail 'prepare changed the unacknowledged wake queue'
-for content in 'Brief handoff: sample' 'Coordinate delivery' 'Review received' 'data/sample/report.md' \
+for content in 'Brief handoff: sample' 'Coordinate delivery' '## Completed work' "Collected the worker's report" \
+    'Review received' 'data/sample/report.md' \
     'Read the reply before steering the worker' 'Wait for approval before merging' \
     '2026-12-04T01:02:03Z Keep the rollout gated' 'approval - Approve rollout (hold: rollout approval) (hold-kind: captain)' 'fixture:w2:p3' \
     'Hold owner: captain. Reason: rollout approval' 'Hold owner: external. Reason: Vendor team must confirm' \
@@ -1164,7 +1193,7 @@ FM_PRIMARY_TEST_RIVAL_PID=''
 world "panes=[$resumed_pane]"
 : > "$HOME_FIXTURE/config/fresh-session-per-brief"
 OUT=$(TASKS_AXI_BACKEND=markdown FM_PRIMARY_TEST_LOCK_CLAIMANT="$successor_pid" "$BIN" prepare-fresh \
-  --home "$HOME_FIXTURE" --brief after-rollback --checkpoint "$HOME_FIXTURE/checkpoint.json") \
+  --home "$HOME_FIXTURE" --brief after-rollback --checkpoint "$checkpoint") \
   || fail 'the resumed owner could not prepare a different brief'
 next_note=${OUT#handoff_note=}
 kill "$successor_pid"

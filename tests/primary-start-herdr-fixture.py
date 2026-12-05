@@ -142,8 +142,6 @@ elif command in (["pane", "get"], ["pane", "process-info"], ["agent", "get"],
             state["rename_fail_once"] = False
             save()
             error("simulated_rename_failure")
-        if any(other is not pane and other.get("agent_name") == args[3] for other in state["panes"]):
-            error("agent_name_taken")
         pane["agent_name"] = args[3]
         save()
         emit({"type": "renamed"})

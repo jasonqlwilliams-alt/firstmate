@@ -160,13 +160,14 @@ fm_fresh_checkpoint_render() {  # <durable checkpoint JSON>
       . as $at | type == "string" and (try ((fromdateiso8601 | todateiso8601) == $at) catch false);
     if length != 1 then error("expected one checkpoint object") else .[0] end
     | if type != "object" or
-         (all(.goal, .current_state, .next_step; text) | not) or
+         (all(.goal, .completed_work, .current_state, .next_step; text) | not) or
          (all(.evidence_paths, .fences; text_list) | not) or
          (.decisions | type != "array" or
            (all(.[]; type == "object" and (.at | timestamp) and (.decision | text)) | not))
-      then error("checkpoint requires goal, current_state, next_step, evidence_paths, fences and timestamped decisions")
+      then error("checkpoint requires goal, completed_work, current_state, next_step, evidence_paths, fences and timestamped decisions")
       else
         "## Goal\n\n\(.goal)\n",
+        "## Completed work\n\n\(.completed_work)\n",
         "## Current state\n\n\(.current_state)\n",
         "## Evidence paths\n", (.evidence_paths[] | "- " + .),
         "\n## Next exact step\n\n\(.next_step)\n",

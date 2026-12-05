@@ -26,7 +26,8 @@
 #
 # With config/fresh-session-per-brief present, prepare-fresh runs in the current
 # lock-owning Claude. It publishes the private handoff note and reserves the
-# next lock claim. --checkpoint supplies goal, current_state, next_step,
+# next lock claim. --checkpoint must resolve inside the home's private data/
+# directory and supplies goal, completed_work, current_state, next_step,
 # evidence_paths[], fences[] and decisions[{at,decision}] (at: YYYY-MM-DDTHH:MM:SSZ).
 # The note is published under the home's private data/session-handoffs directory.
 # Exit Claude normally, then run start --brief with the same id. The successor

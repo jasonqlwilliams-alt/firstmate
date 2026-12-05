@@ -81,7 +81,8 @@ Preparation requires a live Claude that owns the lock with a verified process st
 If the current Claude owns a PID-only lock, run `bin/fm-lock.sh` from inside that Claude with the flag disabled, then verify that `state/.lock.start` contains the PID from `state/.lock` and its start token and that `bin/fm-lock.sh status` reports the owner live.
 Follow the [quota watch retirement procedure](backup-helm.md#arm) before enabling the [local flag](configuration.md#fresh-claude-session-per-brief-configfresh-session-per-brief).
 
-1. Within the current lock-owning Claude, persist a JSON checkpoint with the brief's goal, current state, evidence paths, exact next action, fences, and any dated decisions.
+1. Within the current lock-owning Claude, save a JSON checkpoint in the home's private `data/` directory.
+   Include the brief's goal, completed work (use "none yet" when applicable), current state, evidence paths, exact next action, fences, and any dated decisions.
    The `prepare-fresh` help describes the fields.
    Run `bin/fm-primary-start.sh prepare-fresh --home <absolute-home> --brief <id> --checkpoint <json-file>`.
    If the wake queue mutex disappears during inspection, preparation can refuse, and you can retry after the queue settles.

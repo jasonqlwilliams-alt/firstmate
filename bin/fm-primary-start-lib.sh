@@ -358,13 +358,29 @@ primary_settle_prepared_launch() {
 }
 
 primary_prepare_fresh() {
-  local checkpoint dir note tmp created backlog_backend=markdown receipt="$STATE/.fresh-session"
+  local checkpoint_path checkpoint dir note tmp created backlog_backend=markdown receipt="$STATE/.fresh-session"
+  local data="$FM_HOME/data"
   local launch_receipt="$STATE/.primary-start" backend_config="$FM_HOME/config/backlog-backend"
   fm_fresh_session_enabled "$FM_HOME" || primary_die "fresh-session-per-brief is disabled"
   fm_fresh_brief_id_valid "$PRIMARY_BRIEF" || primary_die "prepare-fresh requires a valid --brief id"
-  [ -n "$PRIMARY_CHECKPOINT" ] && [ -f "$PRIMARY_CHECKPOINT" ] \
+  [ -n "$PRIMARY_CHECKPOINT" ] || primary_die "prepare-fresh requires a checkpoint JSON file"
+  fm_lock_try_acquire "$STATE/.primary-start.lock" || primary_die "another primary launch is in progress"
+  trap 'fm_lock_release "$STATE/.primary-start.lock"' EXIT
+  fm_lock_try_acquire "$STATE/.lock.acquire" \
+    || primary_die "session lock acquisition or startup sweep is in progress; retry preparation after it finishes"
+  trap 'fm_lock_release "$STATE/.lock.acquire"; fm_lock_release "$STATE/.primary-start.lock"' EXIT
+  fm_fresh_session_owned_by_self "$STATE" || primary_die "prepare-fresh requires the current verified Claude lock owner"
+
+  checkpoint_path=$(fm_backlog_canonical_existing "$PRIMARY_CHECKPOINT" && printf '.') \
     || primary_die "prepare-fresh requires a checkpoint JSON file"
-  checkpoint=$(fm_fresh_checkpoint_render "$PRIMARY_CHECKPOINT") || primary_die "invalid brief checkpoint"
+  checkpoint_path=${checkpoint_path%.}
+  case "$checkpoint_path" in
+    "$data"/*) ;;
+    *) primary_die "checkpoint resolves outside this home's private data directory" ;;
+  esac
+  [ -f "$checkpoint_path" ] || primary_die "prepare-fresh requires a checkpoint JSON file"
+  checkpoint=$(fm_fresh_checkpoint_render "$checkpoint_path") || primary_die "invalid brief checkpoint"
+
   if [ -e "$backend_config" ] || [ -L "$backend_config" ]; then
     fm_backlog_record_present "$backend_config" "backlog backend selection" "$FM_HOME" \
       || primary_die "$FM_BACKLOG_TRANSITION_ERROR"
@@ -373,12 +389,6 @@ primary_prepare_fresh() {
     fm_fresh_backlog_config_safe "$FM_HOME" || primary_die "cannot use the home's backlog configuration"
     backlog_backend=$(fm_tasks_axi_backend_resolve "$FM_HOME") || primary_die "cannot resolve the backlog backend"
   fi
-  fm_lock_try_acquire "$STATE/.primary-start.lock" || primary_die "another primary launch is in progress"
-  trap 'fm_lock_release "$STATE/.primary-start.lock"' EXIT
-  fm_lock_try_acquire "$STATE/.lock.acquire" \
-    || primary_die "session lock acquisition or startup sweep is in progress; retry preparation after it finishes"
-  trap 'fm_lock_release "$STATE/.lock.acquire"; fm_lock_release "$STATE/.primary-start.lock"' EXIT
-  fm_fresh_session_owned_by_self "$STATE" || primary_die "prepare-fresh requires the current verified Claude lock owner"
   if [ -e "$receipt" ] || [ -L "$receipt" ]; then
     [ -f "$receipt" ] && [ ! -L "$receipt" ] || primary_die "brief handoff receipt is unsafe"
   fi
@@ -392,15 +402,15 @@ primary_prepare_fresh() {
   fi
 
   umask 077
-  dir="$FM_HOME/data/session-handoffs"
-  [ ! -L "$FM_HOME/data" ] && [ ! -L "$dir" ] || primary_die "handoff directory is unsafe"
+  dir="$data/session-handoffs"
+  [ ! -L "$data" ] && [ ! -L "$dir" ] || primary_die "handoff directory is unsafe"
   mkdir -p -- "$dir" || primary_die "cannot create the handoff directory"
   created=$(date -u +%Y-%m-%dT%H:%M:%SZ) || primary_die "cannot timestamp the handoff"
   tmp=$(mktemp "$dir/.brief-handoff.XXXXXX") || primary_die "cannot stage the handoff note"
   note="$dir/$PRIMARY_BRIEF-${tmp##*.}.md"
   if ! {
     printf '# Brief handoff: %s\n\nCaptured at %s.\n\n%s\n' "$PRIMARY_BRIEF" "$created" "$checkpoint" \
-      && fm_fresh_handoff_snapshot "$STATE" "$FM_HOME/data" "$backlog_backend"
+      && fm_fresh_handoff_snapshot "$STATE" "$data" "$backlog_backend"
   } > "$tmp" || ! ln -- "$tmp" "$note"; then
     rm -f -- "$tmp"
     primary_die "cannot publish the handoff note"
