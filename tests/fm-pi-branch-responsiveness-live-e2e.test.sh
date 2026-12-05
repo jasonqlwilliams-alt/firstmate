@@ -185,7 +185,7 @@ run_arm() {
   # The lab project path in Pi's own status line is the readiness signal: it
   # appears only once the TUI has drawn, unlike any prompt character.
   wait_for_pane_text "$PROJECT" 240 \
-    || { "$TMUX" -L "$SOCKET" capture-pane -p -J -t "$SESSION" 2>&1 | fm_evidence_redact >&2; fail "Pi $PI_VERSION never drew its TUI in the $label arm"; }
+    || { "$TMUX" -L "$SOCKET" capture-pane -p -t "$SESSION" 2>&1 | fm_evidence_redact >&2; fail "Pi $PI_VERSION never drew its TUI in the $label arm"; }
   sleep 2
 
   if [ "$seed_rows" -gt 0 ]; then
@@ -197,7 +197,7 @@ run_arm() {
   fi
 
   out=$(node "$LAB/probe.mjs" "$TMUX" "$SOCKET" "$SESSION" "/new" "$expect" 2>&1) \
-    || { printf '%s\n' "$out" | fm_evidence_redact >&2; "$TMUX" -L "$SOCKET" capture-pane -p -J -t "$SESSION" -S -200 2>&1 | fm_evidence_redact >&2; fail "the keystroke probe failed in the $label arm against Pi $PI_VERSION"; }
+    || { printf '%s\n' "$out" | fm_evidence_redact >&2; "$TMUX" -L "$SOCKET" capture-pane -p -t "$SESSION" -S -200 2>&1 | fm_evidence_redact >&2; fail "the keystroke probe failed in the $label arm against Pi $PI_VERSION"; }
   printf '%s\n' "$out"
 }
 

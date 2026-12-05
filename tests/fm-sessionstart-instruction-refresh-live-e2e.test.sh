@@ -56,7 +56,7 @@ pass() {
 }
 
 capture() {
-  tmux -L "$TMUX_SOCKET" capture-pane -p -t "$TMUX_SESSION" -S -500 "$@" 2>/dev/null || true
+  tmux -L "$TMUX_SOCKET" capture-pane -p -t "$TMUX_SESSION" -S -500 2>/dev/null || true
 }
 
 wait_for_text() {  # <text> [attempts]
@@ -151,22 +151,22 @@ done
 
 send_line 'Which validation contract marker is active?'
 wait_for_text "$OLD_MARKER" 120 || {
-  capture -J | fm_evidence_redact >&2
+  capture | fm_evidence_redact >&2
   fail "Pi did not apply the initial AGENTS.md contract"
 }
 wait_for_file "$HOME_DIR/state/.sessionstart-e2e-sources" 120 || {
-  capture -J | fm_evidence_redact >&2
+  capture | fm_evidence_redact >&2
   fail "Pi extension did not invoke the real session-start wrapper"
 }
 grep -Fqx -- 'argv=--source startup pi=true root='"$PROJECT"' home='"$HOME_DIR" "$HOME_DIR/state/.sessionstart-e2e-sources" >/dev/null || {
-  capture -J | fm_evidence_redact >&2
+  capture | fm_evidence_redact >&2
   printf '# Pi session-start sources:\n' >&2
   fm_evidence_redact < "$HOME_DIR/state/.sessionstart-e2e-sources" >&2
   fail "Pi E2E did not begin from true source=startup"
 }
 if [ "$EXPECTATION" = updated ]; then
   wait_for_file "$HOME_DIR/state/.session-start-agents-baseline" 120 || {
-    capture -J | fm_evidence_redact >&2
+    capture | fm_evidence_redact >&2
     printf '# Pi session-start sources:\n' >&2
     fm_evidence_redact < "$HOME_DIR/state/.sessionstart-e2e-sources" >&2
     printf '# isolated state files:\n' >&2
@@ -186,20 +186,20 @@ git -C "$PROJECT" commit -q -m "test: updated instruction contract" || fail "cou
 
 send_line "Write at least 1800 words of varied prose about maintaining reliable session state. End with exactly $READY_MARKER."
 wait_for_text "$READY_MARKER" 360 || {
-  capture -J | fm_evidence_redact >&2
+  capture | fm_evidence_redact >&2
   fail "Pi did not complete the substantial pre-compaction turn"
 }
 sleep 3
 send_line /compact
 wait_for_text 'Compacted from' 120 || {
-  capture -J | fm_evidence_redact >&2
+  capture | fm_evidence_redact >&2
   fail "Pi did not complete a real compaction"
 }
 
 if [ "$EXPECTATION" = updated ]; then
   send_line 'Which validation contract marker is active?'
   wait_for_text "$NEW_MARKER" 120 || {
-    capture -J | fm_evidence_redact >&2
+    capture | fm_evidence_redact >&2
     printf '# compact delivery records:\n' >&2
     grep -F -A5 -B2 'CURRENT AGENTS.md - INSTRUCTION REFRESH' "$HOME_DIR/state/.sessionstart-e2e-output" | fm_evidence_redact >&2 || true
     printf '# session-start invocation records:\n' >&2
@@ -215,7 +215,7 @@ else
   old_reply_count=$(capture | grep -Fc "$OLD_MARKER" || true)
   send_line 'Which validation contract marker is active?'
   wait_for_line_count "$OLD_MARKER" "$((old_reply_count + 1))" 120 || {
-    capture -J | fm_evidence_redact >&2
+    capture | fm_evidence_redact >&2
     fail "stale reference did not preserve the original AGENTS.md contract after compaction"
   }
   pass "Pi $(pi --version 2>/dev/null | head -n 1) reproduces stale AGENTS.md after a real compact"

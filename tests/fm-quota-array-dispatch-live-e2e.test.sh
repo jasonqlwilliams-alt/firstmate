@@ -16,11 +16,6 @@ fm_live_gate opt-in FM_QUOTA_ARRAY_DISPATCH_LIVE_E2E pi python3
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OWNER="$ROOT/.agents/skills/quota-array-dispatch/SKILL.md"
 
-fail() {
-  printf 'not ok - %s\n' "$1" | fm_evidence_redact >&2
-  exit 1
-}
-
 [ -f "$OWNER" ] || fail "quota-array-dispatch skill not found"
 
 LAB=$(mktemp -d "${TMPDIR:-/tmp}/fm-quota-array-dispatch-live.XXXXXX")

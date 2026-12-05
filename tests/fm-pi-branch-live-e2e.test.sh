@@ -34,10 +34,6 @@ set -u
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 fm_live_gate opt-in FM_PI_BRANCH_LIVE_E2E npm jq node
-fail() {
-  printf 'not ok - %s\n' "$1" | fm_evidence_redact >&2
-  exit 1
-}
 export NODE_NO_WARNINGS=1
 
 PI_PACKAGE_DIR=${FM_PI_PACKAGE_DIR:-"$(npm root -g)/@earendil-works/pi-coding-agent"}

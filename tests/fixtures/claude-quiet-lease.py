@@ -4,7 +4,7 @@
 Only the fixture hook deadline and lease are accelerated. The real arm,
 watcher, inbox and acknowledgement commands run in an isolated plain checkout.
 One initial stream-input user message is sent; subsequent turns must be native
-asyncRewake deliveries. Artifacts survive when the caller preserves its lab.
+asyncRewake deliveries.
 """
 import json
 import os
@@ -15,7 +15,7 @@ import subprocess
 import sys
 import time
 
-root, lab = map(Path, sys.argv[1:])
+root, lab, capture_dir = map(Path, sys.argv[1:])
 project = lab / 'quiet-project'
 project.mkdir()
 subprocess.run(['git', 'init', '-q', str(project)], check=True)
@@ -61,16 +61,16 @@ backlog. Lease renewal is only this short drain/ack turn.'''
 cmd = ['claude', '-p', '--input-format', 'stream-json', '--output-format',
        'stream-json', '--verbose', '--dangerously-skip-permissions',
        '--setting-sources', 'project', '--strict-mcp-config', '--mcp-config',
-       '{"mcpServers":{}}', '--effort', 'low', '--debug-file', str(lab / 'quiet-debug.log'),
+       '{"mcpServers":{}}', '--effort', 'low', '--debug-file', str(capture_dir / 'quiet-debug.log'),
        '--system-prompt', 'You are an isolated lifecycle test agent. Follow the test exactly.']
 ledger = state / '.claude-autoarm-epoch'
-evidence = {'native_deadline_seconds': 60, 'lease_seconds': 40, 'owners': {}}
+seen_epochs = set()
 
 
 def sample():
     if ledger.exists():
         fields = dict(re.findall(r'(\w+)=([^\s]+)', ledger.read_text()))
-        evidence['owners'][fields['epoch']] = fields
+        seen_epochs.add(fields['epoch'])
     # Count only this lab's actual watcher executables, never shared sessions.
     watchers = {}
     needle = str(project / 'bin/fm-watch.sh')
@@ -99,10 +99,9 @@ def wait_for(predicate, seconds, description):
     raise AssertionError('timed out: ' + description)
 
 
-with (lab / 'quiet-transcript.jsonl').open('w') as output:
+with (capture_dir / 'quiet-transcript.jsonl').open('w') as output:
     proc = subprocess.Popen(cmd, cwd=project, env=env, stdin=subprocess.PIPE,
                             stdout=output, stderr=subprocess.STDOUT, text=True)
-    evidence['harness_pid'] = proc.pid
     try:
         proc.stdin.write(json.dumps({'type': 'user', 'message': {
             'role': 'user', 'content': prompt}}) + '\n')
@@ -110,16 +109,14 @@ with (lab / 'quiet-transcript.jsonl').open('w') as output:
         wait_for(lambda: bool(sample()) and ledger.exists(), 90, 'first parked watcher')
         first = ledger.read_text()
         first_started = int(dict(re.findall(r'(\w+)=([^\s]+)', first))['updated_at'])
-        evidence['initial_ledger'] = first
         # An event before the original native deadline cannot prove renewal.
         wait_for(lambda: time.time() > first_started + 65, 75, 'original deadline')
-        assert len(evidence['owners']) == 2, 'expected exactly one renewal, with no extra recovery turn'
+        assert len(seen_epochs) == 2, 'expected exactly one renewal, with no extra recovery turn'
         wait_for(lambda: bool(sample()), 30, 'parked successor after native deadline')
         subprocess.run(['bash', '-c',
                         '. "$1/bin/fm-wake-lib.sh"; fm_watcher_healthy "$1/state" "$1/bin/fm-watch.sh" 10 "$1"',
                         '_', str(project)], env=env, check=True)
-        evidence['post_deadline_watcher'] = sample()
-        evidence['note_at'] = time.time()
+        sample()
         subprocess.run([str(project / 'bin/fm-inbox.sh'), 'note',
                         'QUIET_EXPIRY_EXACTLY_ONCE'], cwd=project, env=env, check=True)
         notes = list((state / 'inbox').glob('*.note'))
@@ -139,8 +136,8 @@ with (lab / 'quiet-transcript.jsonl').open('w') as output:
             sample()
             assert ledger.read_text() == stable, 'idle held work renewed a lease'
             time.sleep(.5)
-        transcript = (lab / 'quiet-transcript.jsonl').read_text()
-        debug = (lab / 'quiet-debug.log').read_text()
+        transcript = (capture_dir / 'quiet-transcript.jsonl').read_text()
+        debug = (capture_dir / 'quiet-debug.log').read_text()
         assert debug.count('check: claude-lease-renewal') == 1, 'expected one maintenance hook delivery'
         calls = []
         for line in transcript.splitlines():
@@ -155,22 +152,13 @@ with (lab / 'quiet-transcript.jsonl').open('w') as output:
         assert not any('fm-watch-arm.sh' in call for call in calls), 'model armed watcher'
         note_id = note.removesuffix('.note')
         acks = [call for call in calls if 'fm-inbox.sh drain --ack ' in call and note_id in call]
-        assert len(acks) == 1, f'expected one exact note acknowledgement, got {acks}'
-        evidence.update(note=note, final_ledger=stable, exact_ack_calls=acks,
-                        idle_observation_seconds=45, result='PASS')
+        assert len(acks) == 1, f'expected one exact note acknowledgement, got {len(acks)}'
         print('ok - real Claude quiet lease: native 60s deadline passed; successor handled '
               'one inbox note with no human turn, one watcher, exact ack, and no held-work renewal', flush=True)
     finally:
+        proc.stdin.close()
         try:
-            proc.stdin.close()
-            try:
-                proc.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                proc.terminate()
-                proc.wait(timeout=10)
-        finally:
-            filtered = subprocess.run(
-                ['bash', '-c', '. "$1/bin/fm-evidence-redact-lib.sh" && fm_evidence_redact',
-                 '_', str(root)], input=json.dumps(evidence, ensure_ascii=False, indent=2),
-                stdout=subprocess.PIPE, encoding='utf-8', check=True)
-            (lab / 'quiet-evidence.json').write_text(filtered.stdout, encoding='utf-8')
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.terminate()
+            proc.wait(timeout=10)

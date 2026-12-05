@@ -105,7 +105,14 @@ test_codex_refusal_keeps_diagnostics_without_scratch() {
 #!/usr/bin/env bash
 case "$3" in
   display-message) echo 12345 ;;
-  capture-pane) echo chooser ;;
+  capture-pane)
+    if [ -e "$FM_TEST_CLEANUP_LAB/frame-read" ]; then
+      printf 'repainted screen\n'
+    else
+      : > "$FM_TEST_CLEANUP_LAB/frame-read"
+      printf 'chooser %s/project\n' "$HOME"
+    fi
+    ;;
   kill-server) touch "$FM_TEST_CLEANUP_LAB/killed" ;;
 esac
 printf '%s\n' "${2%/*}" > "$FM_TEST_CLEANUP_LAB/diagnostics"
@@ -117,10 +124,12 @@ printf '%s\n' 'codex fixture'
 SH
   chmod +x "$lab/tools/tmux" "$lab/tools/codex"
   output=$(env -u FM_TEST_TREEHOUSE_DIR HOME="$lab/home" TMPDIR="$lab" PATH="$lab/tools:$PATH" \
-    FM_TEST_CLEANUP_LAB="$lab" FM_CODEX_SIGNIN_LIVE=1 FM_CODEX_SIGNIN_CAPTURE= \
+    FM_TEST_CLEANUP_LAB="$lab" FM_CODEX_SIGNIN_LIVE=1 FM_CODEX_SIGNIN_CAPTURE="$lab/chooser.txt" \
     bash "$repo/tests/fm-codex-signin-live-e2e.test.sh" 2>&1) && rc=0 || rc=$?
   expect_code 1 "$rc" "unknown Codex endpoint must fail"
   assert_contains "$output" 'endpoint identity is unknown; private endpoint retained' "cleanup reached the endpoint refusal"
+  [ "$(cat "$lab/chooser.txt" 2>/dev/null)" = 'chooser <home>/project' ] \
+    || fail "Codex evidence did not redact the frame used by the sign-in check"
   root=$(cat "$lab/scratch") || fail "the guard did not report its scratch directory"
   diagnostics=$(cat "$lab/diagnostics") || fail "the guard did not report its diagnostic directory"
   assert_absent "$root" "Codex refusal leaked scratch"

@@ -29,7 +29,7 @@ REAL_GIT=$(command -v git) || fail "git is required"
 REAL_MKTEMP=$(command -v mktemp) || fail "mktemp is required"
 fm_git_identity fmtest fmtest@example.invalid
 
-[ -z "${FM_TEST_EVIDENCE_FILE:-}" ] || : > "$FM_TEST_EVIDENCE_FILE"
+[ -z "${FM_TEST_EVIDENCE_FILE:-}" ] || : 2> >(fm_evidence_redact >&2) > "$FM_TEST_EVIDENCE_FILE"
 
 write_remote_registry_line() { # <file> <id> <host> <root> <home>
   printf -- '- %s - %s delivery (host: %s; root: %s; home: %s; scope: test work; projects: alpha; added 2026-08-02)\n' \
@@ -318,7 +318,7 @@ EOF
       printf '=== %s bootstrap network output ===\n%s\n' "$mode" "$out"
       printf '=== %s remote operation timeline ===\n' "$mode"
       cat "$log"
-    } | fm_evidence_redact >> "$FM_TEST_EVIDENCE_FILE"
+    } | fm_evidence_redact 2> >(fm_evidence_redact >&2) >> "$FM_TEST_EVIDENCE_FILE"
   fi
 
   pass "bootstrap network ($mode): per-mate output stays intact, fail-closed, and correctly sequenced"

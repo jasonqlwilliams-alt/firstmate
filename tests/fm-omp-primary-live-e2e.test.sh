@@ -29,10 +29,17 @@ fail() {
   if [ -f "${RPC_LOG:-}" ]; then
     printf '# rpc frame types seen:\n' >&2
     grep -o '"type":"[a-z_]*"' "$RPC_LOG" 2>/dev/null | sort | uniq -c | sort -rn | head -30 | fm_evidence_redact >&2
-    printf '# guard spy log:\n' >&2
-    tail -12 "${GUARD_SPY_LOG:-/dev/null}" 2>/dev/null | fm_evidence_redact >&2
+    printf '# guard exit codes seen:\n' >&2
+    grep -o '^rc=[0-9]*' "$GUARD_SPY_LOG" 2>/dev/null | sort | uniq -c | fm_evidence_redact >&2
     printf '# last stderr lines:\n' >&2
     tail -5 "${RPC_ERR:-/dev/null}" 2>/dev/null | fm_evidence_redact >&2
+    if [ "${FM_OMP_LIVE_KEEP:-0}" = 1 ]; then
+      printf '# lab kept at %s\n' "$LAB" | fm_evidence_redact >&2
+      trap - EXIT
+      { exec 3>&-; } 2>/dev/null || true
+      [ -z "$OMP_PID" ] || kill -TERM "$OMP_PID" 2>/dev/null || true
+      fm_test_cleanup_exit 1 fm_test_cleanup
+    fi
   fi
   exit 1
 }
@@ -47,11 +54,13 @@ MODEL=${FM_OMP_LIVE_MODEL:-openai-codex/gpt-6-astra}
 # it: a killed watcher closes its arm child and the extension re-arms within
 # milliseconds, which would keep the guard from ever firing.
 GUARD_GRACE=20
+CAPTURE_DIR=$(fm_test_tmproot fm-omp-live-capture) || fail "could not create private assertion scratch"
 LAB="$ROOT/.omp-live-e2e.$$"
 PROJECT="$LAB/project"
 RPC_IN="$LAB/rpc.in"
-RPC_LOG="$LAB/rpc.log"
-RPC_ERR="$LAB/rpc.err"
+RPC_LOG="$CAPTURE_DIR/rpc.log"
+RPC_ERR="$CAPTURE_DIR/rpc.err"
+GUARD_SPY_LOG="$CAPTURE_DIR/guard-spy.log"
 OMP_PID=
 
 lab_pid_is_safe() {
@@ -80,23 +89,16 @@ reap_lab() {
 }
 
 cleanup() {
-  exec 3>&- 2>/dev/null || true
+  { exec 3>&-; } 2>/dev/null || true
   if [ -n "$OMP_PID" ]; then
     kill -TERM "$OMP_PID" 2>/dev/null || true
   fi
   reap_lab
-  if [ "$1" -ne 0 ] && [ -f "$RPC_LOG" ] && [ "${FM_OMP_LIVE_KEEP:-0}" = 1 ]; then
-    if fm_test_redact_retained_captures "$RPC_LOG" "$RPC_ERR" "$GUARD_SPY_LOG" \
-      2> >(fm_evidence_redact >&2); then
-      printf '# lab kept at %s\n' "$LAB" | fm_evidence_redact >&2
-      return
-    fi
-  fi
   rm -rf "$LAB"
 }
 # --- lab checkout: the tracked tree plus this working tree's pending edits ----
 mkdir -m 700 "$LAB" 2>/dev/null || fail "could not create the lab"
-trap 'fm_test_cleanup_exit "$?" fm_test_cleanup_after cleanup "$?"' EXIT
+trap 'fm_test_cleanup_exit "$?" fm_test_cleanup_after cleanup' EXIT
 clone_output=$(git clone -q "$ROOT" "$PROJECT" 2>&1) \
   || fail "could not clone the repository into the lab: $clone_output"
 while IFS= read -r path; do
@@ -113,7 +115,6 @@ mkdir -p "$PROJECT/state" "$PROJECT/config" "$PROJECT/data"
 # proves the compelled continuation (a payload with stop_hook_active true can
 # only come from a stop omp raised for the continuation itself) independently of
 # whether the rpc stream echoes additionalContext.
-GUARD_SPY_LOG="$LAB/guard-spy.log"
 mv "$PROJECT/bin/fm-turnend-guard.sh" "$PROJECT/bin/fm-turnend-guard.real.sh"
 cat > "$PROJECT/bin/fm-turnend-guard.sh" <<SH
 #!/usr/bin/env bash
@@ -210,7 +211,7 @@ wait_for_agent_ends 1 360 || fail "omp did not finish the first turn"
 first=$(assistant_text_since 1)
 case "$first" in
   *"SESSION START - $PROJECT"*) ;;
-  *) fail "the session-start digest did not reach model context before the first turn; reply was: $first" ;;
+  *) fail "the session-start digest did not reach model context before the first turn" ;;
 esac
 lock_pid=$(sed -n '1p' "$PROJECT/state/.lock" 2>/dev/null || true)
 omp_real_pid=$(pgrep -P "$OMP_PID" -x omp 2>/dev/null | head -1 || true)

@@ -34,7 +34,7 @@ QUOTED_CURRENT="Captain quote: $CURRENT_WATCHER"
 ASCII_ONLY='FIRSTMATE_OP: v1 watcher: captain-authored text'
 
 capture() {
-  "$TMUX" -L "$SOCKET" capture-pane -p -t "$SESSION" -S -800 "$@" 2>/dev/null || true
+  "$TMUX" -L "$SOCKET" capture-pane -p -t "$SESSION" -S -800 2>/dev/null || true
 }
 
 wait_for_text() {
@@ -44,7 +44,7 @@ wait_for_text() {
     sleep 0.5
     i=$((i + 1))
   done
-  capture -J | fm_evidence_redact >&2
+  capture | fm_evidence_redact >&2
   return 1
 }
 
@@ -55,7 +55,7 @@ wait_for_absent() {
     sleep 0.5
     i=$((i + 1))
   done
-  capture -J | fm_evidence_redact >&2
+  capture | fm_evidence_redact >&2
   return 1
 }
 
@@ -75,7 +75,7 @@ wait_for_handled() {
     sleep 0.5
     i=$((i + 1))
   done
-  capture -J | fm_evidence_redact >&2
+  capture | fm_evidence_redact >&2
   return 1
 }
 

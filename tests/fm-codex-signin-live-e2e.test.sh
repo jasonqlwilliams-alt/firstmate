@@ -164,9 +164,7 @@ while [ "$i" -lt 100 ]; do
   sleep 0.2; i=$((i+1))
 done
 if [ -n "${FM_CODEX_SIGNIN_CAPTURE:-}" ]; then
-  evidence_screen=$("$TMUX_BIN" -S "$SOCKET" capture-pane -p -J -t "$TARGET" 2>/dev/null) \
-    || fail "$VERSION: evidence capture failed"
-  printf '%s\n' "$evidence_screen" | fm_evidence_redact > "$FM_CODEX_SIGNIN_CAPTURE" \
+  printf '%s\n' "$screen" | fm_evidence_redact 2> >(fm_evidence_redact >&2) > "$FM_CODEX_SIGNIN_CAPTURE" \
     || fail "$VERSION: private capture write failed"
 fi
 NATIVE_PID=$(fm_backend_codex_agent_pid tmux "$TARGET") || fail "$VERSION: exact native PID could not be verified"

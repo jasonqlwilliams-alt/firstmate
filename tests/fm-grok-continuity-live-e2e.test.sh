@@ -19,7 +19,7 @@ HOME_DIR="$LAB/fmhome"
 GROK_VERSION=$(grok --version)
 
 capture() {
-  "$TMUX" -L "$SOCKET" capture-pane -p -t "$SESSION" -S -900 "$@" 2>/dev/null || true
+  "$TMUX" -L "$SOCKET" capture-pane -p -t "$SESSION" -S -900 2>/dev/null || true
 }
 
 wait_for_text() {
@@ -29,7 +29,7 @@ wait_for_text() {
     sleep 0.5
     i=$((i + 1))
   done
-  capture -J | fm_evidence_redact >&2
+  capture | fm_evidence_redact >&2
   return 1
 }
 

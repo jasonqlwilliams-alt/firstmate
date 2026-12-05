@@ -74,15 +74,6 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=bin/fm-evidence-redact-lib.sh
 . "$ROOT/bin/fm-evidence-redact-lib.sh"
 
-fm_test_redact_retained_captures() {
-  local path filtered
-  for path in "$@"; do
-    [ -s "$path" ] || continue
-    filtered=$(fm_evidence_redact < "$path") || return 1
-    printf '%s\n' "$filtered" > "$path" || return 1
-  done
-}
-
 # --- reporters --------------------------------------------------------------
 
 fail() {

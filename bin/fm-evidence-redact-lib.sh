@@ -21,6 +21,7 @@
 # escape sequence's final letter glued to a name hides that word boundary.
 # Empty values and a home of "/" are never patterns.
 # Each line is read once, so a placeholder is never redacted a second time.
+# Identifiers split across terminal rows may remain visible.
 # The filter always ends its output with a newline.
 
 # fm_evidence_redact_table: print "<placeholder>\t<value>" pattern rows,
@@ -67,21 +68,10 @@ fm_evidence_redact() {
         if (tab == 0) continue
         count++
         ph[count] = substr(rows[r], 1, tab - 1)
-        pattern[count] = identifier_pattern(tolower(substr(rows[r], tab + 1)))
+        val[count] = tolower(substr(rows[r], tab + 1))
+        len[count] = length(val[count])
         word[count] = (ph[count] != "<home>")
       }
-    }
-    function identifier_pattern(value,    slash, raw, json, c, literal, i) {
-      slash = "\\\\"
-      for (i = 1; i <= length(value); i++) {
-        c = substr(value, i, 1)
-        literal = index("\\.^$[]()|*+?{}", c) ? "\\" c : c
-        raw = raw literal
-        if (c == "/") json = json slash "?/"
-        else if (c == "\\" || c == "\"") json = json slash literal
-        else json = json literal
-      }
-      return raw == json ? raw : "(" raw "|" json ")"
     }
     function alnum(c) { return c ~ /^[A-Za-z0-9]$/ }
     {
@@ -94,19 +84,19 @@ fm_evidence_redact() {
         rest = substr(low, pos)
         first = 0
         for (k = 1; k <= count; k++) {
-          if (match(rest, pattern[k]) && (first == 0 || RSTART < first)) first = RSTART
+          at = index(rest, val[k])
+          if (at > 0 && (first == 0 || at < first)) first = at
         }
         if (first == 0) { out = out substr(line, pos); break }
         hit = pos + first - 1
         out = out substr(line, pos, first - 1)
-        rest = substr(low, hit)
         done = 0
         for (k = 1; k <= count; k++) {
-          if (!match(rest, "^" pattern[k])) continue
+          if (substr(low, hit, len[k]) != val[k]) continue
           if (word[k] && hit > 1 && alnum(substr(line, hit - 1, 1))) continue
-          if (word[k] && alnum(substr(line, hit + RLENGTH, 1))) continue
+          if (word[k] && alnum(substr(line, hit + len[k], 1))) continue
           out = out ph[k]
-          pos = hit + RLENGTH
+          pos = hit + len[k]
           done = 1
           break
         }
