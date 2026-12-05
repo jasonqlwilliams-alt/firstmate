@@ -290,13 +290,34 @@ fm_backend_orca_send_key() {  # <terminal-id> <key>
 fm_backend_orca_send_text_submit() {  # <terminal-id> <text> <retries> <enter-sleep> <settle>
   local terminal=$1 text=$2 retries=$3 sleep_s=$4 settle=$5
   fm_backend_orca_tool_check || { printf 'send-failed'; return 0; }
+  fm_composer_submit_check_input "$terminal" empty || return 0
   fm_backend_orca_send_literal "$terminal" "$text" || { printf 'send-failed'; return 0; }
   sleep "$settle"
   fm_composer_submit_retry_core fm_backend_orca_send_key fm_backend_orca_composer_state \
     "$terminal" "$retries" "$sleep_s"
 }
 
+fm_backend_orca_close() {
+  fm_backend_orca_tool_check || return 1
+  orca terminal close --terminal "$1" --json 2>/dev/null
+}
+
+fm_backend_orca_close_confirmed() {
+  local terminal=$1 out
+  out=$(fm_backend_orca_close "$terminal") || return 1
+  printf '%s' "$out" | node -e '
+const fs = require("fs");
+try {
+  const response = JSON.parse(fs.readFileSync(0, "utf8"));
+  const close = response?.result?.close;
+  const stopped = close?.handle === process.argv[1] && close.ptyKilled === true;
+  process.exit(response?.ok === true && stopped ? 0 : 1);
+} catch {
+  process.exit(1);
+}
+' -- "$terminal"
+}
+
 fm_backend_orca_kill() {  # <terminal-id>
-  fm_backend_orca_tool_check || return 0
-  orca terminal close --terminal "$1" --json >/dev/null 2>&1 || true
+  fm_backend_orca_close "$1" >/dev/null || true
 }

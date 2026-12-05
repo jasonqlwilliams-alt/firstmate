@@ -63,7 +63,7 @@ An explicit raw `session:pane` target remains a pane-existence-only operator esc
 Zellij's CLI action commands return exit 0 even for missing sessions or panes.
 The adapter therefore verifies session, terminal pane, and expected title before an operation and validates JSON or integer response shapes afterward.
 A pane can still disappear between verification and the operation, so submit and worktree discovery validate their results.
-The [watcher guide](watcher-continuity.md#recorded-endpoint-loss) covers inconclusive presence checks and failed captures during supervision.
+See the [watcher guide](watcher-continuity.md#recorded-endpoint-loss) for pane reuse, presence checks, and endpoint-loss reporting limits.
 
 Every pane operation passes an explicit `--pane-id` because a new session can focus its release-notes plugin pane, whose numeric plugin id is in a separate namespace from terminal pane ids.
 
@@ -77,7 +77,7 @@ There is a narrow visible race between those calls that no current Zellij flag c
 
 An ordinary metadata-routed `fm-send.sh` text steer becomes a durable steering-inbox record, and only its best-effort constant doorbell reaches Zellij, through its literal-send and Enter primitives and only behind the ring's screen gate (`bin/fm-task-inbox-lib.sh`).
 On the typed plane, literal send uses bracketed paste followed by a separate explicit Enter.
-Before sending Enter, the adapter proves that the selected composer's normalized content changed by exactly the pasted text; an unreadable composer, a paste that lands elsewhere, or unrelated pane output fails without submitting.
+Typed sends outside the [automatic Claude input guard](agent-control.md#claude-background-tasks-exit-confirmation) require the selected composer's new content to match its previous content plus the pasted text, after whitespace normalization, before sending Enter.
 The adapter supports `Enter`, `Esc`, and the one-argument key expression `Ctrl c` through the shared key vocabulary.
 Zellij exposes no cursor-row or native agent-state signal, but `dump-screen --ansi` (verified at 0.44.0) preserves styling, so the composer is read through the same fleet-wide classifier as tmux and herdr (`bin/fm-composer-lib.sh`), with ghost and placeholder text stripped before the verdict.
 Submit acknowledgement requires a positively classified empty composer.

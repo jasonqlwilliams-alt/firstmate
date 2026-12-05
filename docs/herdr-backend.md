@@ -29,8 +29,9 @@ An auto-detected Herdr spawn prints an opt-out notice.
 Spawn stops before creating a Herdr container or acquiring a task worktree when `herdr`, `jq`, or the protocol floor is unavailable.
 No separate first-run provisioning is required.
 
-The required CI lane uses the pinned installers in `bin/fm-install-herdr.sh` and `bin/fm-install-treehouse.sh`.
+The required CI lane uses the pinned installers in [`bin/fm-install-herdr.sh`](../bin/fm-install-herdr.sh) and [`bin/fm-install-treehouse.sh`](../bin/fm-install-treehouse.sh).
 Those script headers own release assets, checksums, download bounds, and post-install gates.
+The lane includes the [detached-pane lease regression](../tests/fm-treehouse-lease-safety.test.sh), which uses a simulated terminal and requires real Treehouse with `--root` and lease repair support.
 Real harness credential tests remain opt-in rather than part of default CI.
 
 ## Client selection
@@ -192,6 +193,13 @@ Operational compromises:
 `tests/fm-backend-herdr-stale-active-tab-e2e.test.sh` proves a persisted-focused tab still closes when no foreground client is attached.
 `tests/fm-herdr-attached-viewer-live-e2e.test.sh` proves the other half against a real attached viewer, which `bin/fm-herdr-lab.sh viewer start` supplies over a pty sized before the fork; [`verification/runtime-backends.md`](verification/runtime-backends.md#attached-foreground-viewer) owns the active versioned evidence and the re-run trigger.
 
+### Aborted replacement cleanup
+
+When a relaunch or secondmate recovery aborts and attempts to close a pane it created, Firstmate uses bounded Herdr calls under the session lock and rechecks the pane's creation-time terminal identity and location.
+Cleanup refuses when its focus check finds the target on the active tab and requires a sibling-pane check before an explicit close.
+If pane removal is confirmed and its repositioned workspace survives, Firstmate attempts to restore the workspace's original order, with focus restoration handled separately.
+See [active limits](#active-limits) for cases where abort cleanup can leave the presentation changed.
+
 ## Default-tab prune safety
 
 `herdr workspace create` seeds one default tab.
@@ -282,7 +290,8 @@ On an idle or done native baseline, submit confirmation first waits for `working
 If native status stays idle, the shared composer verdict is the next positive signal: a cleared composer is delivery, and proven pending text retries Enter.
 After the retry budget, `fm_composer_queued_enter_verdict` treats proven pending text plus a generating busy signal as a queued delivered Enter, and keeps an idle pending composer as a genuine swallow.
 On an already active or unreadable baseline, the adapter falls back to conservative composer clearance, with a pre-Enter rendered-footer transition when that baseline is unavailable.
-A fully unreadable target stops retrying and reports unknown.
+An unreadable submit readback stops Enter retries when the adapter has no positive acknowledgement.
+See [automatic Claude input](agent-control.md#claude-background-tasks-exit-confirmation) for the proof needed before writing to a Claude task.
 blocked is not treated as a queued-Enter busy signal, so a Cursor pane that reports blocked in every state does not receive that conversion.
 
 Some harnesses never present a legibly idle native baseline at all, so the composer fallback is their only path.
@@ -357,7 +366,8 @@ The generic Herdr agent-liveness probe reuses that pane classifier and also chec
 A structurally gone pane, a session positively reported as having no running server, or a confirmed foreign terminal is `missing`.
 A matching or unbound pane is `dead` when agent-less or holding a stale registration over a shell-only pane, and `alive` when its registration is backed by a live process.
 An inconclusive probe or binding is `unreadable`.
-The session-start digest reports a foreign pane as dead for the recorded task and an unreadable binding as unknown.
+The regular Herdr endpoint check in the session-start digest reports a foreign pane as `dead` for the recorded task and an unreadable binding as `unknown`.
+See [parking a task with its copy retained](watcher-continuity.md#parking-a-task-with-its-copy-retained) for when the digest shows the parked verdict.
 Neither the stopped-server exception nor the stale-registration verdict widens husk detection or any close authority; those paths still refuse an unreadable pane, and a `stale-agent` pane is reused by recovery, never closed as a husk, because the shell it holds may be a nested worktree shell.
 Native registration still identifies Pi by name where tmux would see a generic interpreter; the process-level proof only decides whether that registration is backed by a running process.
 `tests/fm-backend-herdr-agent-exit-shell-e2e.test.sh` pins the live-Pi versus leftover-shell distinction; [`verification/runtime-backends.md`](verification/runtime-backends.md#agent-lifecycle-control) owns the versioned evidence.
@@ -425,6 +435,8 @@ Tests use thin compatibility wrappers in `tests/herdr-test-safety.sh` and never 
 ## Active limits
 
 - Presentation ordering needs protocol 16 and Python and is best-effort only.
+- After `SIGHUP` or `SIGKILL` during Herdr abort cleanup, Firstmate may restore the tab that was active before the last signal even if the viewer switched tabs while waiting, whether the pane closes or survives.
+- If a pane close during Herdr abort cleanup takes effect but its response times out, cleanup may leave a surviving workspace in its temporary position.
 - Mutable labels can collide; they are never placement or destructive authority.
 - A Firstmate outside Herdr cannot resolve a launcher workspace, so a colliding home label refuses new spawns until the collision is cleared.
 - Ghost and placeholder recognition uses ANSI de-emphasis when available; an unstyled glyph row carrying trailing non-idle text fails safely to `unknown`.

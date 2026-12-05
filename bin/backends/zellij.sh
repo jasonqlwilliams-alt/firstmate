@@ -123,6 +123,8 @@ FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 # owner; this adapter contributes only capture and capability facts).
 # shellcheck source=bin/fm-composer-lib.sh
 . "$FM_BACKEND_ZELLIJ_ROOT/bin/fm-composer-lib.sh"
+# shellcheck source=bin/fm-session-lock-lib.sh
+. "$FM_BACKEND_ZELLIJ_ROOT/bin/fm-session-lock-lib.sh"
 
 # Verified minimum: report.md recommends "likely Zellij 0.44 or newer" for
 # returned pane/tab IDs and dump-screen --pane-id; empirically verified
@@ -236,7 +238,10 @@ fm_backend_zellij_session_exists() {  # <session>
 fm_backend_zellij_server_ensure() {  # <session>
   local session=$1 i
   fm_backend_zellij_session_exists "$session" && return 0
-  ( nohup zellij attach -b "$session" </dev/null >/dev/null 2>&1 & ) || return 1
+  (
+    fm_session_owner_clear || exit 1
+    nohup zellij attach -b "$session" </dev/null >/dev/null 2>&1 &
+  ) || return 1
   for i in $(seq 1 20); do
     fm_backend_zellij_session_exists "$session" && return 0
     sleep 0.5
@@ -294,8 +299,8 @@ fm_backend_zellij_pane_exists() {  # <session> <pane_id>
     | jq -e --argjson p "$pane_id" '[.[]? | select(.id == $p and .is_plugin == false)] | length > 0' >/dev/null 2>&1
 }
 
-# fm_backend_zellij_tab_matches_label: does <tab_id> in <session> carry the
-# tab name firstmate expects for the caller-facing task label <label>?
+# fm_backend_zellij_tab_label_match: report whether <tab_id> in <session>
+# matches the caller-facing task label via its scoped or legacy title.
 # Checks the home-scoped, tagged title first (fm_backend_zellij_scoped_title
 # - what every NEW tab is created with), then falls back to the legacy
 # untagged bare title (the plain <label>, e.g. "fm-<id>") for a tab created
@@ -309,18 +314,23 @@ fm_backend_zellij_pane_exists() {  # <session> <pane_id>
 # scoped check, the bare check, and the ambiguity count all read the SAME
 # already-fetched JSON), so a caller whose fake-CLI fixture supplies exactly
 # one list-tabs response keeps working unchanged.
-fm_backend_zellij_tab_matches_label() {  # <session> <tab_id> <label>
+fm_backend_zellij_tab_label_match() {  # <session> <tab_id> <label>
   local session=$1 tab_id=$2 label=$3 scoped tabs
   scoped=$(fm_backend_zellij_scoped_title "$label")
   tabs=$(fm_backend_zellij_cli "$session" action list-tabs --json 2>/dev/null) || return 1
-  printf '%s' "$tabs" | jq -es --argjson tab "$tab_id" --arg label "$label" --arg scoped "$scoped" '
+  printf '%s' "$tabs" | jq -ers --argjson tab "$tab_id" --arg label "$label" --arg scoped "$scoped" '
     select(length == 1) | .[0]
     | select(type == "array" and all(.[];
         (.tab_id | type == "number" and . >= 0 and floor == .) and (.name | type == "string")))
     | map(select(.tab_id == $tab)) as $matches | select($matches | length == 1)
-    | $matches[0].name == $scoped
-        or ($matches[0].name == $label and (map(select(.name == $label)) | length) == 1)
-  ' >/dev/null 2>&1
+    | if $matches[0].name == $scoped then "scoped"
+      elif $matches[0].name == $label and (map(select(.name == $label)) | length) == 1 then "legacy"
+      else empty end
+  ' 2>/dev/null
+}
+
+fm_backend_zellij_tab_matches_label() {  # <session> <tab_id> <label>
+  fm_backend_zellij_tab_label_match "$@" >/dev/null
 }
 
 # fm_backend_zellij_create_task: create the task's tab (one terminal pane) in
@@ -351,7 +361,10 @@ fm_backend_zellij_create_task() {  # <session> <label> <cwd>
     return 1
   fi
   prev_active=$(printf '%s' "$tabs" | jq -r '.[]? | select(.active == true) | .tab_id' 2>/dev/null | head -1)
-  tab_id=$(fm_backend_zellij_cli "$session" action new-tab --cwd "$cwd" --name "$title" 2>/dev/null | tr -d '[:space:]')
+  tab_id=$(
+    fm_session_owner_clear &&
+      fm_backend_zellij_cli "$session" action new-tab --cwd "$cwd" --name "$title" 2>/dev/null | tr -d '[:space:]'
+  )
   case "$tab_id" in
     ''|*[!0-9]*)
       echo "error: zellij new-tab did not return a numeric tab id for '$title' (got '$tab_id'; session '$session' may not exist)" >&2
@@ -395,14 +408,17 @@ fm_backend_zellij_target_ready() {  # <target> [expected-label]
   fm_backend_zellij_pane_exists "$FM_BACKEND_ZELLIJ_SESSION" "$FM_BACKEND_ZELLIJ_PANE"
 }
 
+fm_backend_zellij_endpoint_label_match() {  # <target> <expected-label>
+  local expected_label=${2:-} tab_id
+  [ -n "$expected_label" ] || return 1
+  fm_backend_zellij_parse_target "$1" || return 1
+  tab_id=$(fm_backend_zellij_tab_for_pane "$FM_BACKEND_ZELLIJ_SESSION" "$FM_BACKEND_ZELLIJ_PANE") || return 1
+  fm_backend_zellij_tab_label_match "$FM_BACKEND_ZELLIJ_SESSION" "$tab_id" "$expected_label"
+}
+
 # See bin/fm-backend.sh's fm_backend_endpoint_state contract.
 fm_backend_zellij_endpoint_state() {  # <target> <expected-label>
-  local expected_label=${2:-} tab_id
-  [ -n "$expected_label" ] || { printf 'unreadable'; return 0; }
-  fm_backend_zellij_parse_target "$1" || { printf 'unreadable'; return 0; }
-  tab_id=$(fm_backend_zellij_tab_for_pane "$FM_BACKEND_ZELLIJ_SESSION" "$FM_BACKEND_ZELLIJ_PANE") \
-    || { printf 'unreadable'; return 0; }
-  if fm_backend_zellij_tab_matches_label "$FM_BACKEND_ZELLIJ_SESSION" "$tab_id" "$expected_label"; then
+  if fm_backend_zellij_endpoint_label_match "$@" >/dev/null; then
     printf 'present'
   else
     printf 'unreadable'
@@ -604,19 +620,22 @@ fm_backend_zellij_composer_observed_append() {  # <target> <before> <text> [expe
 
 # fm_backend_zellij_send_text_submit: type <text> into <target> once (raw,
 # unsubmitted, via send_literal), then drive the shared verify-and-retry-Enter
-# loop (bin/fm-composer-lib.sh: fm_composer_submit_retry_core) against the
-# real composer verdict above. Echoes empty|pending|unknown|send-failed, a
-# subset of the proof-carrying submit vocabulary. Only a positively classified
-# empty composer confirms delivery - a pane that merely CHANGED does not, so
-# the old heuristic's false "delivery confirmed" cannot recur.
+# loop (bin/fm-composer-lib.sh: fm_composer_submit_retry_core). The automatic
+# Claude guard supplies its own pre-write proof in place of the generic paste
+# check. Only a positively classified empty composer confirms delivery.
 fm_backend_zellij_send_text_submit() {  # <target> <text> <retries> <enter-sleep> <settle> [expected-label]
   local target=$1 text=$2 retries=$3 sleep_s=$4 settle=$5 expected_label=${6:-} before
-  before=$(fm_backend_zellij_composer_content "$target" "$expected_label") \
-    || { printf 'send-failed'; return 0; }
+  if [ -z "${fm_submit_claude_backend:-}" ]; then
+    before=$(fm_backend_zellij_composer_content "$target" "$expected_label") \
+      || { printf 'send-failed'; return 0; }
+  fi
+  fm_composer_submit_check_input "$target" empty || return 0
   fm_backend_zellij_send_literal "$target" "$text" "$expected_label" || { printf 'send-failed'; return 0; }
   sleep "$settle"
-  fm_backend_zellij_composer_observed_append "$target" "$before" "$text" "$expected_label" \
-    || { printf 'send-failed'; return 0; }
+  if [ -z "${fm_submit_claude_backend:-}" ]; then
+    fm_backend_zellij_composer_observed_append "$target" "$before" "$text" "$expected_label" \
+      || { printf 'send-failed'; return 0; }
+  fi
   fm_composer_submit_retry_core fm_backend_zellij_send_key fm_backend_zellij_composer_state \
     "$target" "$retries" "$sleep_s" "$expected_label"
 }

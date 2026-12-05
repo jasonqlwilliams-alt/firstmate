@@ -68,6 +68,7 @@ FM_BACKEND_CONFIG_DIR="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 # codex-app remains deliberately absent; see docs/codex-app-backend.md.
 FM_BACKEND_KNOWN="tmux herdr zellij orca cmux"
 FM_BACKEND_SPAWN="tmux herdr zellij orca cmux"
+FM_COMPOSER_CLAUDE_READ_MS=7000
 
 # fm_backend_list_contains: whitespace-delimited membership without relying on
 # shell word splitting. fm-backend.sh is normally sourced by bash scripts, but
@@ -360,6 +361,80 @@ fm_meta_get() {  # <meta-file> <key>
   printf '%s' "$value"
 }
 
+# fm_task_tmp_private_root: the single ownership check for a task's recorded
+# private temp root (meta tasktmp=). Prints its device:inode and physical path
+# on separate lines for an owned, non-legacy directory.
+# Returns 1 when ineligible, 2 on root lookup failure, 3 on identity-read
+# failure, or 4 when only the legacy lookup failed.
+# Doubled slashes, `.` segments and a trailing slash are dropped before the final
+# component is checked for a symlink, and the legacy shared root /tmp/fm-<id>
+# is recognised by device and inode however it is spelled, including through
+# `..` segments or a symlinked parent. A relative value is refused because it
+# depends on the reader's working directory, as is a final `..` component.
+fm_task_tmp_private_root() {  # <recorded-tasktmp> <task-id> [previous-identity]
+  local status=0
+  perl -MCwd=getcwd -MErrno=ENOENT,ENOTDIR,ELOOP -MFcntl=S_ISDIR -e '
+    my $legacy_lookup_failed;
+    sub read_entry {
+      my ($path, $follow_link, $loop_is_missing, $legacy_lookup) = @_;
+      my @entry = $follow_link ? stat($path) : lstat($path);
+      return @entry if @entry || $! == ENOENT || $! == ENOTDIR || ($loop_is_missing && $! == ELOOP);
+      if ($legacy_lookup) {
+        $legacy_lookup_failed = 1;
+        return ();
+      }
+      exit 2;
+    }
+    sub same_root {
+      my ($root, @entry) = @_;
+      return @entry && $entry[0] == $root->[0] && $entry[1] == $root->[1];
+    }
+
+    my ($recorded, $legacy, $previous_identity) = @ARGV;
+    exit 1 unless $recorded =~ m{^/} && $recorded !~ /\n/;
+    my @parts = grep { length && $_ ne "." } split m{/}, $recorded;
+    exit 1 unless @parts && $parts[-1] ne "..";
+    my $normalized = "/" . join "/", @parts;
+    my @entry = read_entry($normalized, 0, $previous_identity eq "");
+    exit 1 unless @entry && S_ISDIR($entry[2]) && $entry[4] == $>;
+    exit 1 if same_root(\@entry, read_entry($legacy, 1, 1, 1));
+
+    chdir $normalized or exit(($! == ENOENT || $! == ENOTDIR || $! == ELOOP) ? 3 : 2);
+    my @root = stat ".";
+    exit 3 unless same_root(\@entry, @root);
+    exit 1 unless $root[4] == $>;
+    my $physical = getcwd();
+    exit 3 unless same_root(\@root, read_entry($normalized, 0, 1))
+               && same_root(\@root, read_entry($recorded, 1, 1));
+    exit 2 unless defined $physical && length $physical;
+    exit 3 unless same_root(\@root, read_entry($physical, 0, 1));
+    exit 1 if $physical eq "/" || $physical =~ /\n/;
+    exit 1 if same_root(\@root, read_entry($legacy, 1, 1, 1));
+    exit 4 if $legacy_lookup_failed;
+    print "$root[0]:$root[1]\n$physical\n";
+  ' -- "$1" "/tmp/fm-$2" "${3:-}" || status=$?
+  case "$status" in
+    0|1|2|3|4) return "$status" ;;
+    *) return 2 ;;
+  esac
+}
+
+fm_task_tmp_spelling_eligible() {
+  case "$1" in
+    "/tmp/fm-$2"|*/|*//*|*/./*|*/.|*/../*|*/..|*$'\n'*) return 1 ;;
+    /*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+fm_task_tmp_has_canonical_spelling() {
+  local recorded=$1 physical=$2 id=$3
+  [ "$recorded" = "$physical" ] ||
+    { [[ "$recorded" =~ ^"/tmp/fm-$id+"[A-Za-z0-9]{6}$ ]] &&
+      [ "${recorded##*/}" = "${physical##*/}" ] &&
+      test /tmp -ef "${physical%/*}"; }
+}
+
 # fm_backend_of_meta: the backend recorded in <meta-file>, defaulting to
 # `tmux` when the field is absent - the P1 compatibility contract.
 fm_backend_of_meta() {  # <meta-file>
@@ -377,6 +452,17 @@ fm_backend_target_of_meta() {  # <meta-file>
   fi
   window=$(fm_meta_get "$meta" window)
   [ -n "$window" ] && printf '%s' "$window"
+}
+
+fm_backend_recorded_local_endpoints() {  # <state-dir>
+  local state=$1 meta target task
+  for meta in "$state"/*.meta; do
+    [ -e "$meta" ] || continue
+    [ -z "$(fm_meta_get "$meta" remote_host)" ] || continue
+    target=$(fm_backend_target_of_meta "$meta") || continue
+    task=${meta##*/}
+    printf '%s\t%s\t%s\n' "$target" "${task%.meta}" "$(fm_backend_of_meta "$meta")"
+  done
 }
 
 fm_backend_endpoint_incarnation() {
@@ -398,12 +484,18 @@ fm_backend_endpoint_park_identity() {  # <meta-file>
 }
 
 # The header of bin/fm-park-retained.sh owns the park mark contract.
-fm_backend_endpoint_parked_retained() {  # <meta-file>
-  local meta=$1 mark incarnation recorded
+# Readers that selected an endpoint earlier can require that same identity.
+fm_backend_endpoint_parked_retained() {  # <meta-file> [<state-dir> [<selected-endpoint>]]
+  local meta=$1 state=${2:-} mark incarnation recorded
   case "$meta" in *.meta) ;; *) return 1 ;; esac
-  mark="${meta%.meta}.parked-retained"
+  mark=$meta
+  [ -z "$state" ] || mark="${state%/}/${meta##*/}"
+  mark="${mark%.meta}.parked-retained"
   [ -f "$mark" ] && [ ! -L "$mark" ] || return 1
   incarnation=$(fm_backend_endpoint_park_identity "$meta") || return 1
+  if [ "$#" -ge 3 ] && [ "$incarnation" != "$3" ]; then
+    return 1
+  fi
   recorded=$(cat "$mark" 2>/dev/null) || return 1
   [ "$recorded" = "$incarnation" ]
 }
@@ -874,9 +966,18 @@ fm_backend_send_literal() {  # <backend> <target> <text> [expected-label]
 # fm_backend_send_text_submit: type text once, then submit and verify,
 # retrying only the submission (never retyping). Echoes the backend's
 # proof-carrying verdict; callers require exact empty for confirmed delivery.
-fm_backend_send_text_submit() {  # <backend> <target> <text> <retries> <enter-sleep> <settle> [expected-label] [explicit]
+# A caller holding the Claude lifecycle lock may opt into the automatic input
+# guard. Its context is scoped to this call and consumed by the submit cores.
+fm_backend_send_text_submit() {  # <backend> <target> <text> <retries> <enter-sleep> <settle> [expected-label] [claude|explicit]
   local backend=$1
   shift
+  local fm_submit_claude_backend='' fm_submit_label=${6:-} fm_submit_text=$2
+  if [ "${7:-}" = claude ]; then
+    case "$fm_submit_text" in
+      *[[:cntrl:]]*) printf 'input-refused'; return 0 ;;
+    esac
+    fm_submit_claude_backend=$backend
+  fi
   fm_backend_source "$backend" || return 1
   case "$backend" in
     tmux) fm_backend_tmux_send_text_submit "$1" "$2" "$3" "$4" "$5" "${7:-}" ;;
@@ -1009,31 +1110,34 @@ fm_backend_run_timed() (  # <milliseconds> <backend-function> [args...]
   # shellcheck disable=SC2016  # Expansion is deliberately deferred to the child shell.
   FM_HOME="$FM_HOME" FM_ROOT="$FM_ROOT" FM_BACKEND_HERDR_ENDPOINT_META="${FM_BACKEND_HERDR_ENDPOINT_META:-}" \
     fm_run_timed --kill "$(fm_timeout_seconds "$limit_ms")" \
-    bash -uc '
+    bash -uc 'unset fm_submit_claude_backend
       . "$1" || exit 1
-      if [ "$2" = 1 ]; then
+      if [ -n "$2" ]; then
+        fm_backend_source "$2" || exit 1
+      fi
+      if [ "$3" = 1 ]; then
         fm_backend_source tmux || exit 1
         fm_tmux_use_relaunch_routing
       fi
-      shift 2
+      shift 3
       "$@"
-    ' _ "$FM_BACKEND_LIB_DIR/fm-backend.sh" "${FM_TMUX_RELAUNCH_ROUTING:-0}" "$@" </dev/null 2>/dev/null
+    ' _ "$FM_BACKEND_LIB_DIR/fm-backend.sh" "${fm_submit_claude_backend:-}" "${FM_TMUX_RELAUNCH_ROUTING:-0}" "$@" </dev/null 2>/dev/null
 )
 
 # fm_backend_guarded_composer_state: the composer verdict a caller must have
 # before it types into a pane or presses a confirming Enter there. It reads ONE
 # capture, refuses Claude's active exit confirmation or Codex's global-update picker
 # (fm_composer_update_picker_scan in bin/fm-composer-lib.sh; its confirming
-# Enter runs a global `npm install` of Codex), and only then trusts the
-# backend's own composer verdict for that same capture, so a picker that
-# appears between two reads can never borrow an earlier read's verdict.
+# Enter runs a global `npm install` of Codex), and classifies the composer
+# from the same capture so a later picker cannot borrow an earlier verdict.
 # Prints update-picker, or the composer verdict otherwise:
 # empty|pending|pending-unproven|unknown, or sign-in for an explicitly recorded
 # Codex authentication screen (a stop-only verdict), or exit-confirm for an
 # explicitly recorded Claude pane showing the background-tasks exit
 # confirmation (fm_composer_claude_exit_confirm_screen in bin/fm-composer-lib.sh;
 # a stop-only verdict). An unreadable capture is unknown, and a read that
-# exceeds an explicitly supplied deadline returns timeout.
+# exceeds its deadline returns timeout. Automatic Claude reads use
+# FM_COMPOSER_CLAUDE_READ_MS unless the caller supplies a deadline.
 # <expected-pending> is the exact text the caller just typed: on a
 # plain (styled=0) capture, where a glyph row with trailing text reads unknown,
 # a composer holding exactly that text reads pending, and on a cursorless
@@ -1041,33 +1145,33 @@ fm_backend_run_timed() (  # <milliseconds> <backend-function> [args...]
 # [harness] is the pane's recorded harness; when it is a plain token it rides
 # into the snapshot's capability facts as harness=<name>, so the classifier
 # can apply the harness-scoped rules in bin/fm-composer-lib.sh.
-# [remaining-ms] bounds the read; past it the verdict is timeout.
+# [automatic] requires the complete Claude composer frame for automatic input.
 # On an unbounded read, [fit-text] is the line a caller is about to type into an agy pane.
 # An `empty` verdict for harness agy reads `unknown` unless that line fits agy's
 # one composer row, so it is never typed into a row it would wrap.
-# Callers include the steering-inbox doorbell, Codex and Claude exit, and
-# the second-mate restart's local and remote screen observations.
-fm_backend_guarded_composer_state() {  # <backend> <target> [expected-label] [expected-pending] [harness] [remaining-ms] [fit-text]
-  local limit_ms=${6:-} fit=${7:-} screen rc
+# Callers include the steering-inbox doorbell, Claude native submission and
+# standalone interrupt, Codex and Claude exit, and the second-mate restart's
+# local and remote screen observations.
+fm_backend_guarded_composer_state() {  # <backend> <target> [expected-label] [expected-pending] [harness] [remaining-ms] [automatic] [fit-text]
+  local limit_ms=${6:-} screen
+  if [ -z "$limit_ms" ] && [ "${5:-}:${7:-}" = claude:automatic ]; then
+    limit_ms=$FM_COMPOSER_CLAUDE_READ_MS
+  fi
+  set -- "$1" "$2" "${3:-}" "${4:-}" "${5:-}" "${7:-}" "${8:-}"
   if [ -z "$limit_ms" ]; then
-    _fm_backend_guarded_composer_state "${@:1:5}" "$fit"
+    _fm_backend_guarded_composer_state "$@"
     return
   fi
-  if screen=$(fm_backend_run_timed "$limit_ms" _fm_backend_guarded_composer_state "${@:1:5}"); then
+  if screen=$(fm_backend_run_timed "$limit_ms" _fm_backend_guarded_composer_state "${@:1:6}"); then
     printf '%s' "${screen:-unknown}"
   else
-    rc=$?
-    if [ "$rc" -eq 124 ]; then
-      printf 'timeout'
-    else
-      printf 'unknown'
-    fi
+    case "$?" in 124) printf 'timeout' ;; *) printf 'unknown' ;; esac
   fi
 }
 
-_fm_backend_guarded_composer_state() {  # <backend> <target> [expected-label] [expected-pending] [harness] [fit-text]
-  local backend=$1 target=$2 label=${3:-} expected=${4:-} harness=${5:-} fit=${6:-} picker verdict kv styled=0
-  local capture=
+_fm_backend_guarded_composer_state() {  # <backend> <target> [expected-label] [expected-pending] [harness] [automatic] [fit-text]
+  local backend=$1 target=$2 label=${3:-} expected=${4:-} harness=${5:-} picker verdict styled=0
+  local mode=${6:-} fit=${7:-} capture='' proof='' anchor
   if [ "$harness" = claude ]; then
     capture=visible
     if [ "$backend" = tmux ] && [ "${FM_TMUX_RELAUNCH_ROUTING:-0}" = 1 ]; then
@@ -1089,29 +1193,37 @@ _fm_backend_guarded_composer_state() {  # <backend> <target> [expected-label] [e
     ''|*[!a-z0-9-]*) ;;
     *) FM_COMPOSER_SNAPSHOT_CAPS="$FM_COMPOSER_SNAPSHOT_CAPS"$'\n'"harness=$harness" ;;
   esac
-  picker=$(fm_composer_update_picker_scan "$FM_COMPOSER_SNAPSHOT_CAPS" \
-    "$FM_COMPOSER_SNAPSHOT_SCREEN" "$FM_COMPOSER_SNAPSHOT_CURSOR" "$expected")
+  anchor=$FM_COMPOSER_SNAPSHOT_CURSOR
+  if [ "$harness:$mode" = claude:automatic ] && fm_composer_is_claude_frame "$FM_COMPOSER_SNAPSHOT_SCREEN" "$anchor"; then
+    proof=claude-frame
+    anchor=$FM_COMPOSER_SELECTED_FIRST
+  fi
+  picker=$(fm_composer_update_picker_scan "$FM_COMPOSER_SNAPSHOT_SCREEN" "$anchor" "$expected")
   [ "$picker" != active ] || { printf 'update-picker'; return 0; }
   if [ "$harness" = codex ] && [ "$picker" != below ] \
      && fm_composer_codex_signin_screen "$FM_COMPOSER_SNAPSHOT_SCREEN"; then
     printf 'sign-in'
     return 0
   fi
-  verdict=$(fm_backend_composer_classify_snapshot "$backend" "$target" "$fit")
-  if [ "$verdict" = unknown ] && [ -n "$expected" ]; then
-    while IFS= read -r kv; do
-      [ "$kv" != styled=1 ] || styled=1
-    done <<EOF
-$FM_COMPOSER_SNAPSHOT_CAPS
-EOF
-    if [ "$styled" = 0 ] \
-       && fm_composer_holds_text "$FM_COMPOSER_SNAPSHOT_CAPS" "$FM_COMPOSER_SNAPSHOT_SCREEN" "$expected"; then
-      verdict=pending
+  if [ "$harness:$mode" = claude:automatic ]; then
+    if [ -z "$proof" ]; then
+      if [ "$picker" = none ]; then printf 'unknown'; else printf 'update-picker'; fi
+      return 0
     fi
+    # The frame already locates the composer. Classify its full contents,
+    # including rows below the cursor that a cursor-anchored read would miss.
+    verdict=$(fm_composer_classify_screen "$FM_COMPOSER_SNAPSHOT_CAPS" \
+      "$FM_COMPOSER_SNAPSHOT_SCREEN" '' '' '' "$proof")
+  else
+    verdict=$(fm_backend_composer_classify_snapshot "$backend" "$target" "$fit")
   fi
-  if [ "$verdict" = pending ] && [ -n "$expected" ] \
-     && ! fm_composer_holds_text "$FM_COMPOSER_SNAPSHOT_CAPS" "$FM_COMPOSER_SNAPSHOT_SCREEN" "$expected"; then
-    verdict=unknown
+  case $'\n'"$FM_COMPOSER_SNAPSHOT_CAPS"$'\n' in *$'\nstyled=1\n'*) styled=1 ;; esac
+  if [ -n "$expected" ] && { [ "$verdict" = pending ] || { [ "$verdict" = unknown ] && [ "$styled" = 0 ]; }; }; then
+    if fm_composer_holds_text "$FM_COMPOSER_SNAPSHOT_CAPS" "$FM_COMPOSER_SNAPSHOT_SCREEN" "$expected" "$proof"; then
+      verdict=pending
+    else
+      verdict=unknown
+    fi
   fi
   case "$verdict" in
     empty|pending|pending-unproven) printf '%s' "$verdict" ;;
@@ -1271,7 +1383,8 @@ fm_backend_agent_alive() {  # <backend> <target>
 }
 
 # fm_backend_endpoint_state: recorded-endpoint presence for loss reporting.
-# Prints present, missing, or unreadable. Recovery uses fm_backend_agent_state.
+# Prints present, missing, replaced, or unreadable. A verified replacement
+# leaves the live pane's tracking intact. Recovery uses fm_backend_agent_state.
 fm_backend_endpoint_state() {  # <backend> <target> <expected-label>
   local backend=$1 target=$2 expected_label=${3:-}
   fm_backend_source "$backend" || { printf 'unreadable'; return 0; }
@@ -1281,7 +1394,8 @@ fm_backend_endpoint_state() {  # <backend> <target> <expected-label>
       fm_backend_herdr_parse_target "$target" || { printf 'unreadable'; return 0; }
       case "$(fm_backend_herdr_task_identity_state "$target")" in
         match) printf 'present' ;;
-        missing|mismatch) printf 'missing' ;;
+        missing) printf 'missing' ;;
+        mismatch) printf 'replaced' ;;
         *)
           if [ "$(fm_backend_herdr_server_running_state "$FM_BACKEND_HERDR_SESSION")" = stopped ]; then
             printf 'missing'

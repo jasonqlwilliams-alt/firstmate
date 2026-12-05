@@ -97,6 +97,7 @@ case "${1:-}" in
           fi
           ;;
         'export GOTMPDIR='*)
+          ( eval "$payload" && printf '%s\n' "$GOTMPDIR" ) > "$D/gotmpdir" || exit 1
           if [ -n "${FM_FAKE_TRACE_PREPARE:-}" ]; then
             : > "$FM_FAKE_TRACE_PREPARE"
             while [ ! -e "$FM_FAKE_TRACE_RELEASE" ]; do /bin/sleep 0.01; done
@@ -143,6 +144,25 @@ case "${1:-}" in
     esac
     exit 0 ;;
   has-session|new-session|set-window-option) exit 0 ;;
+  if-shell)
+    # The guarded close (fm_backend_tmux_kill_created): window ids here are
+    # "@<row>" in a single session, so translate rows into id-qualified
+    # inventory lines for the shared fake.
+    session=fmses
+    [ ! -f "$D/session" ] || session=$(cat "$D/session")
+    awk -v session="$session" '{ print "@" NR " " session ":" $0 }' "$D/windows" > "$D/windows.qualified"
+    cp "$D/windows.qualified" "$D/windows.before-guard"
+    fm_fake_tmux_if_shell_kill "$D/windows.qualified" "$@" || exit 1
+    if ! cmp -s "$D/windows.qualified" "$D/windows.before-guard"; then
+      awk -v session="$session" '{ sub("^@[0-9]+ " session ":", ""); print }' "$D/windows.qualified" > "$D/windows"
+    fi
+    exit 0 ;;
+  kill-window)
+    target=${*: -1}
+    window=${target##*:=}
+    awk -v target="$target" -v window="$window" '"@" NR != target && $0 != window' "$D/windows" > "$D/windows.remaining" || exit 1
+    mv "$D/windows.remaining" "$D/windows"
+    exit $? ;;
   new-window)
     name=
     cwd=
@@ -464,6 +484,201 @@ test_relaunch_replaces_stale_task_temp_roots() {
       "the replacement pane did not receive the new Go temp directory"
   done
   pass "fm-control relaunch: a missing or symlinked temp root gets a fresh allocation"
+}
+
+test_relaunch_reuses_only_canonically_recorded_task_temp() {
+  local dir id=rl-recorded-tmp variant parent recorded task_tmp gotmpdir expected_gotmpdir out rc
+  local perl5lib perl5opt
+  for variant in canonical trailing-slash racing-trailing-dot linked-parent newline-parent; do
+    dir=$(new_case "$variant" "$id")
+    add_ship_task "$dir" "$id" claude
+    perl5lib=${PERL5LIB:-}
+    perl5opt=${PERL5OPT:-}
+    parent="$dir/scratch space"
+    if [ "$variant" = newline-parent ]; then
+      mkdir "$parent"
+      parent+=$'\narchive'
+    fi
+    mkdir -p "$parent/task-root"
+    recorded="$parent/task-root"
+    case "$variant" in
+      trailing-slash) recorded="$recorded/" ;;
+      racing-trailing-dot)
+        recorded="$recorded/."
+        cat > "$dir/MoveExcludedTaskTmp.pm" <<'PL'
+*CORE::GLOBAL::chdir = sub {
+  my ($path) = @_;
+  if (defined $path && $path eq $ENV{EXCLUDED_TASK_TMP}) {
+    rename $path, "$path-moved" or die "could not move the fixture directory: $!";
+  }
+  return CORE::chdir($path);
+};
+1;
+PL
+        perl5lib=$dir
+        perl5opt=-MMoveExcludedTaskTmp
+        ;;
+      linked-parent|newline-parent)
+        ln -s "$parent" "$dir/tmp-link"
+        recorded="$dir/tmp-link/task-root"
+        ;;
+    esac
+    printf 'tasktmp=%s\n' "$recorded" >> "$dir/home/state/$id.meta"
+    out=$(PERL5LIB="$perl5lib" PERL5OPT="$perl5opt" EXCLUDED_TASK_TMP="$parent/task-root" \
+      run_control "$dir" "$id" relaunch --note "continue after temp root recovery"); rc=$?
+    expect_code 0 "$rc" "relaunch with a $variant temp root should succeed: $out"
+    task_tmp=$(meta_field "$dir" "$id" tasktmp)
+    if [ "$variant" = canonical ]; then
+      [ "$task_tmp" = "$recorded" ] || fail "relaunch rewrote the recorded spelling of the temp root"
+      expected_gotmpdir="$parent/task-root/gotmp"
+      assert_present "$expected_gotmpdir" "relaunch did not reuse the canonical private root"
+    else
+      case "$task_tmp" in
+        /tmp/fm-"$id"+*) ;;
+        *) fail "relaunch must record a fresh root for the $variant spelling: $task_tmp" ;;
+      esac
+      expected_gotmpdir="$task_tmp/gotmp"
+      assert_present "$expected_gotmpdir" "relaunch did not create the fresh Go temp directory"
+      assert_absent "$parent/task-root/gotmp" "relaunch reused a root recorded with the $variant spelling"
+      assert_absent "$dir/scratch space/gotmp" "relaunch used the unrelated prefix of the physical path"
+    fi
+    if [ "$variant" = racing-trailing-dot ]; then
+      assert_present "$parent/task-root" "relaunch entered a directory with a spelling ineligible for reuse"
+    fi
+    gotmpdir=$(cat "$dir/fake/gotmpdir")
+    [ "$gotmpdir" -ef "$expected_gotmpdir" ] \
+      || fail "the replacement pane did not receive the checked Go temp directory: $gotmpdir"
+  done
+  pass "fm-control relaunch: only canonically recorded private roots are reused"
+}
+
+test_relaunch_refuses_repointed_task_temp_alias() {
+  local dir id legacy recorded out rc
+  legacy=$(mktemp -d /tmp/fm-rl-swap-XXXXXX) || fail "could not allocate a shared legacy root"
+  FM_TEST_CLEANUP_DIRS+=("$legacy")
+  id=${legacy#/tmp/fm-}
+  dir=$(new_case repointed-temp "$id")
+  add_ship_task "$dir" "$id" claude
+  mkdir -p "$dir/scratch/fm-$id"
+  recorded="$dir/scratch/fm-$id"
+  printf 'tasktmp=%s\n' "$recorded" >> "$dir/home/state/$id.meta"
+  cp "$dir/home/state/$id.meta" "$dir/meta.before"
+  cat > "$dir/fake/before-exit" <<'SH'
+#!/usr/bin/env bash
+parent="$FM_FAKE_DIR/../scratch"
+mv "$parent" "$parent-moved" && ln -s /tmp "$parent"
+SH
+  chmod +x "$dir/fake/before-exit"
+  out=$(run_control "$dir" "$id" relaunch --note "continue after temp root recovery"); rc=$?
+  expect_code 1 "$rc" "relaunch should refuse a temp alias changed during stop: $out"
+  assert_contains "$out" "temporary directory changed before metadata publication" "relaunch should identify the changed temp root"
+  [ "$recorded" -ef "$legacy" ] || fail "the handoff fixture did not repoint the alias"
+  cmp -s "$dir/meta.before" "$dir/home/state/$id.meta" || fail "relaunch published replacement metadata after the alias changed"
+  assert_absent "$dir/fake/gotmpdir" "relaunch exported a Go temp directory after the alias changed"
+  assert_absent "$legacy/gotmp" "relaunch touched the shared legacy directory"
+  pass "fm-control relaunch: a repointed task temp alias blocks metadata publication and launch"
+}
+
+test_relaunch_replaces_nested_tmp_alias() {
+  local dir id legacy parent_link recorded task_tmp gotmpdir out rc
+  legacy=$(mktemp -d /tmp/fm-rl-nested-XXXXXX) || fail "could not reserve a unique task ID"
+  FM_TEST_CLEANUP_DIRS+=("$legacy")
+  id=${legacy#/tmp/fm-}
+  dir=$(new_case nested-tmp-alias "$id")
+  add_ship_task "$dir" "$id" claude
+  mkdir -p "$dir/private/cde"
+  parent_link="$legacy+ab"
+  ln -s "$dir/private" "$parent_link" || fail "could not create the parent alias"
+  FM_TEST_CLEANUP_DIRS+=("$parent_link")
+  recorded="$parent_link/cde"
+  printf 'tasktmp=%s\n' "$recorded" >> "$dir/home/state/$id.meta"
+  out=$(run_control "$dir" "$id" relaunch --note "continue with the existing temp root"); rc=$?
+  expect_code 0 "$rc" "relaunch should replace the nested temp alias: $out"
+  task_tmp=$(meta_field "$dir" "$id" tasktmp)
+  assert_absent "$dir/private/cde/gotmp" "relaunch wrote under the nested alias"
+  gotmpdir=$(cat "$dir/fake/gotmpdir")
+  [ -n "$task_tmp" ] && [ "$gotmpdir" -ef "$task_tmp/gotmp" ] || fail "the pane did not receive the replacement Go temp directory"
+  pass "fm-control relaunch: a nested /tmp alias gets a fresh root"
+}
+
+test_relaunch_does_not_touch_legacy_root_repointed_during_lookup() {
+  local dir id legacy recorded out rc task_tmp
+  legacy=$(mktemp -d /tmp/fm-rl-lookup-XXXXXX) || fail "could not allocate a shared legacy root"
+  FM_TEST_CLEANUP_DIRS+=("$legacy")
+  id=${legacy#/tmp/fm-}
+  dir=$(new_case repointed-during-lookup "$id")
+  add_ship_task "$dir" "$id" claude
+  mkdir -p "$dir/scratch/fm-$id"
+  recorded="$dir/scratch/fm-$id"
+  if ! mv "$legacy" "$dir/prior-legacy" || ! ln -s "$dir/prior-legacy" "$legacy"; then
+    fail "could not set up the legacy symlink"
+  fi
+  [ "$legacy" -ef "$dir/prior-legacy" ] && [ ! "$legacy" -ef "$recorded" ] \
+    || fail "the legacy name must initially identify a different directory"
+  printf 'tasktmp=%s\n' "$recorded" >> "$dir/home/state/$id.meta"
+  cat > "$dir/RepointTaskTmp.pm" <<'PL'
+*CORE::GLOBAL::chdir = sub {
+  my ($path) = @_;
+  if (defined $path && $path eq $ENV{REPOINT_TASK_TMP}) {
+    my $legacy = $ENV{REPOINT_LEGACY_TMP};
+    unless (readlink($legacy) eq $path) {
+      unlink $legacy or die "cannot remove legacy symlink: $!";
+      symlink $path, $legacy or die "cannot repoint legacy symlink: $!";
+    }
+  }
+  return CORE::chdir($path);
+};
+1;
+PL
+  out=$(PERL5LIB="$dir" PERL5OPT=-MRepointTaskTmp REPOINT_TASK_TMP="$recorded" REPOINT_LEGACY_TMP="$legacy" \
+    run_control "$dir" "$id" relaunch --note "continue after temp root recovery"); rc=$?
+  [ "$recorded" -ef "$legacy" ] || fail "the lookup fixture did not repoint the alias"
+  [ "$recorded" = "$(cd -P -- "$recorded" && pwd -P)" ] || fail "the lookup fixture changed the recorded spelling"
+  assert_absent "$legacy/gotmp" "relaunch wrote beneath the shared legacy root during lookup"
+  expect_code 0 "$rc" "relaunch should allocate a fresh root after resolving a shared root: $out"
+  task_tmp=$(meta_field "$dir" "$id" tasktmp)
+  [ -n "$task_tmp" ] && [ "$task_tmp/gotmp" -ef "$(cat "$dir/fake/gotmpdir")" ] \
+    || fail "the replacement pane did not receive the new Go temp directory"
+  pass "fm-control relaunch: a lookup-time alias change leaves the shared root untouched"
+}
+
+test_relaunch_does_not_reuse_legacy_root_by_another_spelling() {
+  local dir id legacy variant recorded out rc task_tmp
+  for variant in doubled-slash dot-segment trailing-dot linked-parent relative canonical-target; do
+    legacy=$(mktemp -d /tmp/fm-rlsp-XXXXXX) || fail "could not allocate the legacy temp root"
+    FM_TEST_CLEANUP_DIRS+=("$legacy")
+    id=${legacy#/tmp/fm-}
+    dir=$(new_case "legacy-$variant" "$id")
+    add_ship_task "$dir" "$id" claude
+    case "$variant" in
+      doubled-slash) recorded="//tmp//fm-$id" ;;
+      dot-segment) recorded="/tmp/./fm-$id" ;;
+      trailing-dot) recorded="/tmp/fm-$id/." ;;
+      linked-parent) ln -s /tmp "$dir/tmp-link"; recorded="$dir/tmp-link/fm-$id" ;;
+      relative) recorded="fm-$id" ;;
+      canonical-target)
+        recorded="$dir/shared-target"
+        if ! mv "$legacy" "$recorded" || ! ln -s "$recorded" "$legacy"; then
+          fail "could not link the legacy name to the canonical target"
+        fi
+        [ "$recorded" = "$(cd -P -- "$recorded" && pwd -P)" ] && [ "$recorded" -ef "$legacy" ] \
+          || fail "the recorded target is not the canonical directory behind the legacy name"
+        ;;
+    esac
+    printf 'tasktmp=%s\n' "$recorded" >> "$dir/home/state/$id.meta"
+    out=$( cd /tmp && run_control "$dir" "$id" relaunch --note "continue after legacy temp root" ); rc=$?
+    expect_code 0 "$rc" "relaunch with a $variant legacy root should succeed: $out"
+    task_tmp=$(meta_field "$dir" "$id" tasktmp)
+    if [ -z "$task_tmp" ] || [ ! -d "$task_tmp/gotmp" ] || [ "$task_tmp" -ef "$legacy" ]; then
+      fail "relaunch reused the shared legacy root through its $variant spelling ($task_tmp)"
+    fi
+    case "$task_tmp" in
+      /tmp/fm-"$id"+*) ;;
+      *) fail "relaunch recorded a non-canonical replacement root for $variant: $task_tmp" ;;
+    esac
+    assert_absent "$legacy/gotmp" "relaunch wrote beneath the shared legacy root through its $variant spelling"
+  done
+  pass "fm-control relaunch: another spelling of the shared legacy root still gets a fresh allocation"
 }
 
 test_relaunch_from_linked_home_preserves_recorded_worktree() {
@@ -1972,6 +2187,35 @@ test_spawn_relaunch_preserves_native_tmux_input() {
   pass "fm-spawn --relaunch: shell and Kimi input retain the native dotted selector"
 }
 
+test_spawn_relaunch_closes_recreated_endpoint_on_temp_refusal() {
+  local dir id=rl-missing-temp meta out rc
+  dir=$(new_case missing-temp "$id")
+  add_ship_task "$dir" "$id" claude
+  : > "$dir/fake/windows"
+  printf 'zsh' > "$dir/fake/command"
+  mkdir "$dir/private-temp"
+  meta="$dir/home/state/$id.meta"
+  printf 'tasktmp=%s\n' "$dir/private-temp" >> "$meta"
+  cp "$meta" "$dir/meta.before"
+  cat > "$dir/fakebin/mkdir" <<'SH'
+#!/usr/bin/env bash
+base=${FM_FAKE_DIR%/*}
+/bin/mkdir "$@" || exit
+if [ "${*: -1}" = "$base/private-temp/gotmp" ]; then
+  [ -s "$FM_FAKE_DIR/windows" ] || exit 1
+  mv "$base/private-temp" "$base/moved-temp"
+fi
+SH
+  chmod +x "$dir/fakebin/mkdir"
+  out=$(TMUX='' run_spawn "$dir" "$id" --relaunch --harness claude); rc=$?
+  expect_code 1 "$rc" "recreated endpoint relaunch should refuse the changed temp root: $out"
+  assert_contains "$out" "temporary directory changed before metadata publication" \
+    "relaunch did not reach the temp publication check"
+  cmp -s "$dir/meta.before" "$meta" || fail "the refusal did not preserve the prior task record"
+  [ ! -s "$dir/fake/windows" ] || fail "the refusal leaked the recreated window"
+  pass "fm-spawn closes an unpublished replacement endpoint after temp-root refusal"
+}
+
 test_control_relaunch_recreates_a_missing_endpoint() {
   local dir out rc window_after
   dir=$(new_case missing-control rl-missctl)
@@ -2000,9 +2244,14 @@ test_control_relaunch_recreates_a_missing_endpoint() {
 }
 
 test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher() {
-  local dir out rc
-  dir=$(new_case missing-herdr rl-hmiss)
+  local scenario=${1:-normal} dir out rc task_tmp=/tmp/fm-rl-hmiss meta shell_pid='' shell_survived=0 ps_bin=ps
+  dir=$(new_case "missing-herdr-$scenario" rl-hmiss)
   add_ship_task "$dir" rl-hmiss claude
+  meta="$dir/home/state/rl-hmiss.meta"
+  if [ "$scenario" != normal ]; then
+    task_tmp="$dir/private-temp"
+    mkdir "$task_tmp"
+  fi
   {
     echo "window=fmses:w1:p2"
     echo "endpoint_task_id=rl-hmiss"
@@ -2012,7 +2261,7 @@ test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for
     echo "kind=ship"
     echo "mode=no-mistakes"
     echo "yolo=off"
-    echo "tasktmp=/tmp/fm-rl-hmiss"
+    echo "tasktmp=$task_tmp"
     echo "model=default"
     echo "effort=default"
     echo "backend=herdr"
@@ -2021,16 +2270,79 @@ test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for
     echo "herdr_tab_id=w1:t2"
     echo "herdr_pane_id=w1:p2"
     echo "herdr_terminal_id=term-old"
-  } > "$dir/home/state/rl-hmiss.meta"
+  } > "$meta"
   cat > "$dir/fakebin/herdr" <<'SH'
 #!/usr/bin/env bash
 set -u
 D=$FM_FAKE_DIR
 WT_DIR=${D%/fake}/wt
 cmd="${1:-} ${2:-}"
+scenario=${FM_HERDR_ABORT_CASE:-}
+if [ "$cmd" = 'pane get' ] && [ "${3:-}" = w2:p3 ] && [ -e "$D/signaled" ]; then
+  if [ ! -e "$D/poll-started" ]; then
+    : > "$D/poll-started"
+    case "$scenario" in
+      signal-timeout)
+        jq 'map(.focused = (.workspace_id == "w4"))' "$D/workspaces" > "$D/focus" &&
+          mv "$D/focus" "$D/workspaces" || exit 1
+        /bin/sleep 12
+        ;;
+      unsafe-kill|escalated-focus)
+        jq 'map(.focused = (.workspace_id == "w3"))' "$D/workspaces" > "$D/focus" &&
+          mv "$D/focus" "$D/workspaces" || exit 1
+        ;;
+    esac
+  fi
+  case "$scenario" in
+    escalated-focus|workspace-timeout|workspace-survives)
+      if [ -e "$D/herdr-created" ] && ! kill -0 "$FM_FIXTURE_SHELL_PID" 2>/dev/null; then
+        jq --arg scenario "$scenario" '
+          if $scenario == "workspace-survives" then (.[] | select(.workspace_id == "w2")).active_tab_id = "w2:t4"
+          else map(select(.workspace_id != "w2")) end
+        ' "$D/workspaces" > "$D/focus" &&
+          mv "$D/focus" "$D/workspaces" && unlink "$D/herdr-created" || exit 1
+      fi
+      ;;
+  esac
+fi
+if [ -e "$D/workspaces" ] && [ ! -e "$D/read-started" ] && [ ! -e "$D/read-failed" ]; then
+  stall=
+  case "${FM_HERDR_ABORT_CASE:-}:$cmd" in
+    failed-workspace-read:workspace\ list|failed-tab-read:tab\ list)
+      printf '%s\n' "$cmd" > "$D/read-failed"
+      exit 1
+      ;;
+    hung-workspace-read:workspace\ list|hung-tab-read:tab\ list) stall=1 ;;
+    workspace-timeout:workspace\ list)
+      [ -e "$D/herdr-created" ] || stall=1 ;;
+    confirmed-after-timeout:tab\ list)
+      [ "${4:-}" != w2 ] || stall=1 ;;
+    hung-target-read:pane\ get)
+      [ "${3:-}" != w2:p3 ] || [ ! -e "$D/focus-tab-listed" ] || stall=1 ;;
+    failed-target-read:pane\ get)
+      if [ "${3:-}" = w2:p3 ] && [ -e "$D/focus-tab-listed" ]; then
+        printf '%s\n' "$cmd" > "$D/read-failed"
+        exit 1
+      fi
+      ;;
+  esac
+  if [ -n "$stall" ]; then
+    printf '%s\n' "$cmd" > "$D/read-started"
+    /bin/sleep 12
+    : > "$D/read-returned"
+  fi
+fi
 case "$cmd" in
   "status --json")
+    if [ -e "$D/workspaces" ]; then
+      printf '{"client":{"version":"0.7.5","protocol":16},"server":{"running":true}}\n'
+      exit 0
+    fi
     printf '{"client":{"version":"0.7.1","protocol":14},"server":{"running":true}}\n'
+    exit 0 ;;
+  "api schema")
+    # shellcheck disable=SC2016
+    printf '%s\n' '{"schemas":{"request":{"oneOf":[{"properties":{"method":{"const":"workspace.move"}}}],"$defs":{"WorkspaceMoveParams":{"required":["workspace_id","insert_index"],"properties":{"insert_index":{"type":"integer"}}}}}}}'
     exit 0 ;;
   "session list")
     printf '{"sessions":[{"name":"fmses","running":true,"socket_path":"%s/herdr.sock"}]}\n' "$D"
@@ -2057,6 +2369,10 @@ case "$cmd" in
       exit 0
     fi
     if [ "$pane" = "w2:p3" ] && [ -e "$D/herdr-created" ]; then
+      if [ -e "$D/pane-relocated" ]; then
+        printf '{"result":{"pane":{"pane_id":"w2:p3","tab_id":"w1:t1","workspace_id":"w1","terminal_id":"term-new"}}}\n'
+        exit 0
+      fi
       printf '{"result":{"pane":{"pane_id":"w2:p3","tab_id":"w2:t3","workspace_id":"w2","terminal_id":"term-new","foreground_cwd":"%s"}}}\n' "$WT_DIR"
       exit 0
     fi
@@ -2064,6 +2380,14 @@ case "$cmd" in
     exit 1 ;;
   "tab get")
     tab=${3:-}
+    if [ "$tab" = "w3:t1" ] && [ -e "$D/workspaces" ]; then
+      printf '{"result":{"tab":{"tab_id":"w3:t1","workspace_id":"w3"}}}\n'
+      exit 0
+    fi
+    if [ "$tab" = "w1:t1" ] && [ -e "$D/workspaces" ]; then
+      printf '{"result":{"tab":{"tab_id":"w1:t1","workspace_id":"w1"}}}\n'
+      exit 0
+    fi
     if [ "$tab" = "w2:t1" ]; then
       printf '{"result":{"tab":{"tab_id":"w2:t1","workspace_id":"w2"}}}\n'
       exit 0
@@ -2075,6 +2399,21 @@ case "$cmd" in
     printf '{"error":{"code":"tab_not_found","message":"tab target %s not found"}}\n' "$tab"
     exit 1 ;;
   "pane process-info")
+    if [ -n "${FM_FIXTURE_SHELL_PID:-}" ] && [ -e "$D/workspaces" ]; then
+      case "$scenario" in
+        signal-timeout|unsafe-hup)
+          jq 'map(.focused = (.workspace_id == "w3"))' "$D/workspaces" > "$D/focus" &&
+            mv "$D/focus" "$D/workspaces" || exit 1
+          ;;
+      esac
+      printf '{"result":{"type":"pane_process_info","process_info":{"pane_id":"w2:p3","shell_pid":%s,"foreground_process_group_id":%s,"foreground_processes":[{"pid":%s,"name":"bash","argv":["bash"]}]}}}\n' \
+        "$FM_FIXTURE_SHELL_PID" "$FM_FIXTURE_SHELL_PID" "$FM_FIXTURE_SHELL_PID"
+      exit 0
+    fi
+    if [ "${FM_HERDR_ABORT_CASE:-}" = slow-proof ] && [ -e "$D/workspaces" ]; then
+      /bin/sleep 0.8
+      printf '%s\n' sample >> "$D/proof-replies"
+    fi
     if [ -e "$D/herdr-launched" ]; then
       printf '{"result":{"type":"pane_process_info","process_info":{"pane_id":"w2:p3","shell_pid":2,"foreground_processes":[{"pid":123,"name":"claude","argv":["claude"],"cmdline":"claude"}]}}}\n'
     else
@@ -2082,9 +2421,19 @@ case "$cmd" in
     fi
     exit 0 ;;
   "workspace list")
+    if [ -e "$D/workspaces" ]; then
+      jq '{result: {workspaces: .}}' "$D/workspaces"
+      exit $?
+    fi
     printf '{"result":{"workspaces":[{"workspace_id":"w2","label":"firstmate"}]}}\n'
     exit 0 ;;
   "tab list")
+    if [ -e "$D/workspaces" ]; then
+      [ "$4" != w1 ] || : > "$D/focus-tab-listed"
+      jq --arg workspace "$4" '{result: {tabs: [.[] | select(.workspace_id == $workspace) |
+        {tab_id: .active_tab_id, workspace_id, focused}]}}' "$D/workspaces"
+      exit $?
+    fi
     printf '{"result":{"tabs":[{"tab_id":"w2:t1","label":"super","workspace_id":"w2","pane_id":"w2:p1"}]}}\n'
     exit 0 ;;
   "tab create")
@@ -2092,8 +2441,50 @@ case "$cmd" in
     printf '{"result":{"tab":{"tab_id":"w2:t3"},"root_pane":{"pane_id":"w2:p3","terminal_id":"term-new"}}}\n'
     exit 0 ;;
   "pane list")
+    if [ -e "$D/workspaces" ]; then
+      [ "$scenario" != stale-membership ] || : > "$D/pane-relocated"
+      case "$scenario" in
+        stale-membership|hung-close|close-confirmed|confirmed-after-timeout|close-rejected|restore-rejected)
+          printf '{"result":{"panes":[{"pane_id":"w2:p3","tab_id":"w2:t3"},{"pane_id":"w2:p4","tab_id":"w2:t3"}]}}\n' ;;
+        workspace-survives)
+          if [ -e "$D/herdr-created" ]; then
+            printf '{"result":{"panes":[{"pane_id":"w2:p3","tab_id":"w2:t3"}]}}\n'
+          else
+            printf '{"result":{"panes":[{"pane_id":"w2:p4","tab_id":"w2:t4"}]}}\n'
+          fi ;;
+        *) printf '{"result":{"panes":[{"pane_id":"w2:p3","tab_id":"w2:t3"}]}}\n' ;;
+      esac
+      exit 0
+    fi
     printf '{"result":{"panes":[{"pane_id":"w2:p1","tab_id":"w2:t1"},{"pane_id":"w2:p3","tab_id":"w2:t3"}]}}\n'
     exit 0 ;;
+  "pane close")
+    [ "${3:-}" = w2:p3 ] && [ -e "$D/workspaces" ] || exit 1
+    cp "$D/workspaces" "$D/close-started"
+    case "$scenario" in
+      close-confirmed|confirmed-after-timeout)
+        unlink "$D/herdr-created"
+        exit $? ;;
+      close-rejected)
+        : > "$D/close-returned"
+        exit 1 ;;
+      singleton|slow-proof|hung-move|hung-rollback)
+        jq 'map(select(.workspace_id != "w2") | .focused = (.workspace_id == "w3"))' \
+          "$D/workspaces" > "$D/focus" && mv "$D/focus" "$D/workspaces" && unlink "$D/herdr-created"
+        exit $? ;;
+    esac
+    jq 'map(.focused = (.workspace_id == "w3"))' "$D/workspaces" > "$D/focus" &&
+      mv "$D/focus" "$D/workspaces" || exit 1
+    if [ "${FM_HERDR_ABORT_CASE:-}" = hung-close ]; then
+      /bin/sleep 12
+    fi
+    : > "$D/close-returned"
+    exit 1 ;;
+  "tab focus")
+    [ "${FM_HERDR_ABORT_CASE:-}" != restore-rejected ] || exit 1
+    jq --arg tab "$3" 'map(.focused = (.active_tab_id == $tab))' "$D/workspaces" > "$D/focus" &&
+      mv "$D/focus" "$D/workspaces"
+    exit $? ;;
   "pane send-text"|"pane run")
     payload=${4:-}
     printf '%s\n' "$payload" >> "$D/literal"
@@ -2111,6 +2502,226 @@ esac
 exit 0
 SH
   chmod +x "$dir/fakebin/herdr"
+
+  if [ "$scenario" != normal ]; then
+    cp "$meta" "$dir/meta.before"
+    printf '%s\n' '[{"workspace_id":"w2","active_tab_id":"w2:t3","focused":false},{"workspace_id":"w1","active_tab_id":"w1:t1","focused":true},{"workspace_id":"w3","active_tab_id":"w3:t1","focused":false}]' > "$dir/fake/original-workspaces"
+    if [ "$scenario" = active-target ]; then
+      jq 'map(.focused = (.workspace_id == "w2"))' "$dir/fake/original-workspaces" > "$dir/active-workspaces"
+      mv "$dir/active-workspaces" "$dir/fake/original-workspaces"
+    fi
+    case "$scenario" in
+      signal-timeout|unsafe-hup|unsafe-kill|escalated-focus|workspace-timeout|workspace-survives)
+        if [ "$scenario" != workspace-timeout ] && [ "$scenario" != workspace-survives ]; then
+          jq --arg scenario "$scenario" '
+            (sort_by(.workspace_id) + [{"workspace_id":"w4","active_tab_id":"w4:t1","focused":false}])
+            | if $scenario == "signal-timeout" or $scenario == "escalated-focus"
+              then [.[0], .[2], .[3], .[1]] else . end
+          ' "$dir/fake/original-workspaces" > "$dir/signal-workspaces"
+          mv "$dir/signal-workspaces" "$dir/fake/original-workspaces"
+        fi
+        /bin/bash -c 'trap '"'"': > "$1/signaled"; case "$2" in unsafe-kill|escalated-focus) ;; *) exit 0 ;; esac'"'"' HUP
+          : > "$1/shell-ready"
+          for ((i=0; i<750; i++)); do /bin/sleep 0.02; done' _ "$dir/fake" "$scenario" >/dev/null 2>&1 &
+        shell_pid=$!
+        local attempt
+        for ((attempt=0; attempt<100; attempt++)); do
+          [ ! -e "$dir/fake/shell-ready" ] || break
+          /bin/sleep 0.01
+        done
+        assert_present "$dir/fake/shell-ready" "the signal fixture did not start"
+        ps_bin="$dir/fakebin/herdr-ps"
+        cat > "$ps_bin" <<'SH'
+#!/bin/sh
+case "$*" in
+  "-axo pid=,ppid=") printf '%s 1\n' "$FM_FIXTURE_SHELL_PID" ;;
+  "-p $FM_FIXTURE_SHELL_PID -o stat=") printf 'S\n' ;;
+  "-p $FM_FIXTURE_SHELL_PID -o comm=") printf 'bash\n' ;;
+  *) exit 1 ;;
+esac
+SH
+        chmod +x "$ps_bin"
+        ;;
+    esac
+    cat > "$dir/fakebin/mkdir" <<'SH'
+#!/usr/bin/env bash
+base=${FM_FAKE_DIR%/*}
+/bin/mkdir "$@" || exit
+if [ "${*: -1}" = "$base/private-temp/gotmp" ]; then
+  mv "$base/private-temp" "$base/moved-temp" &&
+    cp "$FM_FAKE_DIR/original-workspaces" "$FM_FAKE_DIR/workspaces"
+fi
+SH
+    cat > "$dir/fakebin/workspace-move" <<'SH'
+#!/usr/bin/env bash
+set -e
+workspaces="$FM_FAKE_DIR/workspaces"
+jq --arg id "$2" --argjson at "$3" '
+  (.[] | select(.workspace_id == $id)) as $target |
+  map(select(.workspace_id != $id)) |
+  .[:$at] + [$target] + .[$at:]
+' "$workspaces" > "$workspaces.moved"
+mv "$workspaces.moved" "$workspaces"
+: > "$FM_FAKE_DIR/move-$3-started"
+case "$FM_HERDR_ABORT_CASE:$3" in
+  hung-move:3|hung-rollback:0) /bin/sleep 12 ;;
+esac
+: > "$FM_FAKE_DIR/move-$3-returned"
+jq '{result: {type: "workspace_list", workspaces: .}}' "$workspaces"
+SH
+    chmod +x "$dir/fakebin/mkdir" "$dir/fakebin/workspace-move"
+    out=$(unset HERDR_PANE_ID HERDR_SOCKET_PATH
+      HERDR_SESSION=fmses FM_BACKEND_HERDR_IDLE_SHELL_PROOF_POLLS=10 FM_BACKEND_HERDR_DEATH_CLOSE_POLLS=5 FM_HERDR_ABORT_CASE="$scenario" \
+        FM_HERDR_PS_BIN="$ps_bin" FM_FIXTURE_SHELL_PID="$shell_pid" \
+        FM_BACKEND_HERDR_WORKSPACE_MOVER="$dir/fakebin/workspace-move" \
+        run_spawn "$dir" rl-hmiss --relaunch --harness claude); rc=$?
+    if [ -n "$shell_pid" ]; then
+      if kill -0 "$shell_pid" 2>/dev/null; then
+        shell_survived=1
+        kill "$shell_pid" 2>/dev/null || true
+      fi
+      wait "$shell_pid" 2>/dev/null || true
+    fi
+    expect_code 1 "$rc" "Herdr relaunch should refuse the changed temp root: $out"
+    assert_contains "$out" "temporary directory changed before metadata publication" "relaunch did not reach scratch refusal"
+    case "$scenario" in
+      hung-move|hung-rollback|slow-proof|singleton)
+        assert_absent "$dir/fake/close-started" "relaunch explicitly closed the last pane in a workspace"
+        assert_present "$dir/fake/herdr-created" "relaunch did not retain the workspace's last pane"
+        ;;
+    esac
+    case "$scenario" in
+      hung-*-read|failed-*-read|active-target|stale-membership)
+        assert_absent "$dir/fake/close-started" "relaunch attempted an unsafe close ($scenario)"
+        assert_present "$dir/fake/herdr-created" "relaunch did not retain the replacement pane"
+        if [ "$scenario" = stale-membership ]; then
+          assert_present "$dir/fake/pane-relocated" "the fixture did not move the replacement into the active tab"
+          assert_absent "$dir/fake/move-3-started" "relaunch moved a workspace after the replacement pane left it"
+        fi
+        ;;
+      close-rejected)
+        assert_present "$dir/fake/close-returned" "the fixture did not reject the close"
+        assert_present "$dir/fake/herdr-created" "relaunch did not leave the rejected pane open"
+        ;;
+      signal-timeout)
+        assert_present "$dir/fake/signaled" "relaunch did not signal the verified idle shell"
+        assert_present "$dir/fake/poll-started" "the fixture did not stall the post-signal confirmation"
+        assert_absent "$dir/fake/close-started" "relaunch attempted an unsafe close after the signal"
+        ;;
+      unsafe-hup|unsafe-kill|escalated-focus|workspace-timeout|workspace-survives)
+        assert_absent "$dir/fake/close-started" "relaunch explicitly closed the last pane in a workspace"
+        case "$scenario" in
+          unsafe-hup)
+            assert_absent "$dir/fake/signaled" "relaunch sent SIGHUP after the layout became unsafe"
+            assert_present "$dir/fake/herdr-created" "relaunch did not retain the replacement pane"
+            ;;
+          unsafe-kill)
+            assert_present "$dir/fake/poll-started" "the fixture did not switch workspaces after SIGHUP"
+            expect_code 1 "$shell_survived" "relaunch sent SIGKILL after the layout became unsafe"
+            ;;
+          escalated-focus|workspace-timeout|workspace-survives)
+            assert_present "$dir/fake/signaled" "relaunch did not signal the verified idle shell"
+            assert_absent "$dir/fake/herdr-created" "the replacement pane did not close"
+            assert_not_contains "$out" "warning: Herdr abort cleanup" "a confirmed close produced an abort warning"
+            if [ "$scenario" = workspace-timeout ]; then
+              assert_present "$dir/fake/move-3-returned" "the fixture did not reposition the workspace before removal"
+              assert_present "$dir/fake/read-started" "the fixture did not stall workspace verification"
+              assert_absent "$dir/fake/read-returned" "relaunch waited for stalled workspace verification"
+              assert_absent "$dir/fake/move-0-started" "relaunch tried to move a workspace after confirming its last pane gone"
+              assert_contains "$out" "did not confirm removal of the repositioned workspace" "relaunch hid the workspace warning"
+            elif [ "$scenario" = workspace-survives ]; then
+              assert_present "$dir/fake/move-3-returned" "the fixture did not reposition the workspace before pane removal"
+              assert_not_contains "$out" "did not confirm removal of the repositioned workspace" "relaunch misreported the surviving workspace"
+            fi
+            ;;
+        esac
+        ;;
+      close-confirmed|confirmed-after-timeout)
+        assert_present "$dir/fake/close-started" "relaunch did not close its unpublished pane"
+        assert_absent "$dir/fake/herdr-created" "the replacement pane is still open"
+        if [ "$scenario" = confirmed-after-timeout ]; then
+          assert_present "$dir/fake/read-started" "the fixture did not stall a planning read"
+          assert_absent "$dir/fake/read-returned" "relaunch did not time out the planning read"
+        fi
+        ;;
+      hung-move|hung-rollback)
+        assert_present "$dir/fake/move-3-started" "the fixture did not move the workspace"
+        assert_present "$dir/fake/move-0-started" "relaunch did not attempt to roll back the workspace move"
+        if [ "$scenario" = hung-move ]; then
+          assert_absent "$dir/fake/move-3-returned" "relaunch waited for stalled workspace repositioning"
+          assert_present "$dir/fake/move-0-returned" "rollback did not have its own deadline"
+        else
+          assert_absent "$dir/fake/move-0-returned" "relaunch waited for stalled workspace rollback"
+          assert_contains "$out" "could not restore the original workspace order after a failed removal" \
+            "relaunch hid the workspace rollback warning"
+        fi
+        ;;
+      hung-close)
+        assert_present "$dir/fake/close-started" "relaunch did not attempt to close its unpublished pane"
+        assert_absent "$dir/fake/close-returned" "relaunch waited for the stalled Herdr close"
+        ;;
+      slow-proof|singleton)
+        assert_present "$dir/fake/move-0-returned" "relaunch did not roll back the preparatory move"
+        if [ "$scenario" = slow-proof ]; then
+          assert_present "$dir/fake/proof-replies" "the fixture did not return a slow proof sample"
+          [ "$(grep -c '^sample$' "$dir/fake/proof-replies")" -le 5 ] || fail "slow proof samples exhausted the retry count"
+        fi
+        ;;
+    esac
+    case "$scenario" in
+      hung-*-read)
+        assert_present "$dir/fake/read-started" "the fixture did not stall a Herdr read"
+        assert_absent "$dir/fake/read-returned" "relaunch waited for the stalled Herdr read"
+        ;;
+      failed-*-read)
+        assert_present "$dir/fake/read-failed" "the fixture did not fail a Herdr read"
+        ;;
+    esac
+    if [ "$scenario" != hung-rollback ]; then
+      assert_not_contains "$out" "could not restore the original workspace order after a failed removal" \
+        "relaunch reported an order failure without a failed order rollback"
+    fi
+    if [ "$scenario" = close-confirmed ] || [ "$scenario" = confirmed-after-timeout ]; then
+      jq -e --slurpfile original "$dir/fake/original-workspaces" '. == $original[0]' \
+        "$dir/fake/workspaces" >/dev/null || fail "closing the replacement pane disturbed focus or the remaining order"
+      assert_not_contains "$out" "warning: Herdr abort cleanup" "a confirmed close produced a warning"
+    elif [ "$scenario" = signal-timeout ] || [ "$scenario" = unsafe-hup ] || [ "$scenario" = escalated-focus ]; then
+      jq -e 'map(select(.focused).active_tab_id) == ["w3:t1"]' "$dir/fake/workspaces" >/dev/null \
+        || fail "relaunch did not preserve focus on the tab selected during cleanup"
+    elif [ "$scenario" = workspace-timeout ]; then
+      jq -e --slurpfile original "$dir/fake/original-workspaces" '. == ($original[0] | map(select(.workspace_id != "w2")))' \
+        "$dir/fake/workspaces" >/dev/null || fail "pane removal disturbed focus or the remaining workspace order"
+    elif [ "$scenario" = workspace-survives ]; then
+      jq -e --slurpfile original "$dir/fake/original-workspaces" '
+        . == ($original[0] | (.[] | select(.workspace_id == "w2")).active_tab_id = "w2:t4")
+      ' "$dir/fake/workspaces" >/dev/null || fail "relaunch did not restore workspace order while preserving the added tab and focus"
+    elif [ "$scenario" = restore-rejected ]; then
+      jq -e 'map(select(.focused).active_tab_id) == ["w3:t1"]' "$dir/fake/workspaces" >/dev/null \
+        || fail "the fixture did not leave focus on the neighboring tab"
+      assert_contains "$out" "exact-tab restoration failed" "relaunch hid the rejected focus restoration"
+      assert_not_contains "$out" "Herdr abort cleanup timed out" "a rejected focus restore was reported as a timeout"
+    else
+      jq -e --slurpfile original "$dir/fake/original-workspaces" '. == $original[0]' "$dir/fake/workspaces" >/dev/null \
+        || fail "relaunch did not restore workspace order and the exact focused tab"
+    fi
+    case "$scenario" in
+      failed-*-read|active-target|stale-membership|singleton|close-rejected|restore-rejected|unsafe-hup|unsafe-kill)
+        expect_code 1 "$(printf '%s\n' "$out" | grep -Fc 'warning: Herdr abort cleanup could not confirm pane fmses:w2:p3 closed for rl-hmiss.')" \
+          "relaunch should warn once that the pane close was unconfirmed"
+        assert_not_contains "$out" "Herdr abort cleanup timed out" "an unconfirmed close was reported as a timeout"
+        ;;
+      close-confirmed|confirmed-after-timeout|escalated-focus|workspace-timeout|workspace-survives) ;;
+      *)
+        expect_code 1 "$(printf '%s\n' "$out" | grep -Fc 'warning: Herdr abort cleanup timed out for rl-hmiss at fmses:w2:p3.')" \
+          "relaunch should warn once about the timed-out Herdr cleanup"
+        assert_not_contains "$out" "Herdr abort cleanup could not confirm" "relaunch warned twice about the timeout"
+        ;;
+    esac
+    cmp -s "$dir/meta.before" "$meta" || fail "the refusal did not preserve the prior Herdr record"
+    assert_absent "${meta%/*}/.meta-rl-hmiss.lock" "relaunch retained the metadata lock after the Herdr request timed out"
+    pass "fm-spawn protects Herdr presentation during abort cleanup ($scenario)"
+    return 0
+  fi
 
   # 1. Stale launcher pane refuses without mutating metadata.
   out=$(HERDR_SESSION=fmses HERDR_PANE_ID=w99:p99 HERDR_SOCKET_PATH="$dir/fake/herdr.sock" \
@@ -3344,6 +3955,11 @@ test_relaunch_from_guarded_path
 
 test_same_harness_relaunch_keeps_identity_and_reuses_the_endpoint
 test_relaunch_replaces_stale_task_temp_roots
+test_relaunch_reuses_only_canonically_recorded_task_temp
+test_relaunch_refuses_repointed_task_temp_alias
+test_relaunch_does_not_touch_legacy_root_repointed_during_lookup
+test_relaunch_replaces_nested_tmp_alias
+test_relaunch_does_not_reuse_legacy_root_by_another_spelling
 test_relaunch_from_linked_home_preserves_recorded_worktree
 test_relaunch_preserves_registered_merge_poll
 test_relaunch_and_pr_replacement_during_closure
@@ -3396,6 +4012,30 @@ test_spawn_relaunch_refuses_non_gemini_agy_models
 test_spawn_relaunch_refuses_a_live_agent
 test_spawn_relaunch_preserves_native_tmux_input
 test_spawn_relaunch_recreates_a_missing_endpoint
+test_spawn_relaunch_closes_recreated_endpoint_on_temp_refusal
+test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher hung-close
+test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher hung-workspace-read
+test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher hung-tab-read
+test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher failed-workspace-read
+test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher failed-tab-read
+test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher hung-target-read
+test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher failed-target-read
+test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher active-target
+test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher close-rejected
+test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher close-confirmed
+test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher confirmed-after-timeout
+test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher stale-membership
+test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher singleton
+test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher signal-timeout
+test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher unsafe-hup
+test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher unsafe-kill
+test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher escalated-focus
+test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher workspace-timeout
+test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher workspace-survives
+test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher slow-proof
+test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher hung-move
+test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher hung-rollback
+test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher restore-rejected
 test_control_relaunch_recreates_a_missing_endpoint
 test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher
 test_spawn_relaunch_refuses_a_symlinked_task_record_before_inspection

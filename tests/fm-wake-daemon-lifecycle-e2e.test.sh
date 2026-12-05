@@ -120,7 +120,7 @@ test_routine_then_terminal_after_restart() {
 
 # --- Phase 2: stale working-pane transient -> persistent -> resumed ----------
 test_stale_pane_transient_persistent_resume() {
-  local dir state fakebin win key resumed_gen
+  local dir state fakebin win key resumed_gen aged
   dir=$(make_supercase wd-stale)
   state="$dir/state"
   fakebin="$dir/fakebin"
@@ -129,11 +129,9 @@ test_stale_pane_transient_persistent_resume() {
   printf 'working: compiling\n' > "$state/stale-w2.status"
 
   # Transient: first stale observation self-handles and records a marker.
-  stale_marker_record "$win" "$state"
-  case "$(FM_STATE_OVERRIDE="$state" classify_stale "$win" "$state")" in
-    self\|*) : ;;
-    *) fail "transient stale did not self-handle" ;;
-  esac
+  FM_STATE_OVERRIDE="$state" handle_wake "stale: $win" "$state" \
+    || fail "transient stale could not be handled"
+  [ ! -s "$state/.subsuper-escalations" ] || fail "transient stale did not self-handle"
   [ -e "$state/.subsuper-stale-$key" ] || fail "transient stale did not record a persistence marker"
 
   # Persistent: the marker ages past the threshold and the pane is still idle, so
@@ -148,24 +146,126 @@ test_stale_pane_transient_persistent_resume() {
     || fail "missing task metadata leaked a raw read error: $(cat "$dir/housekeeping.err")"
   [ -s "$state/.subsuper-escalations" ] || fail "persistent stale did not escalate"
   [ ! -e "$state/.subsuper-stale-$key" ] || fail "stale marker not cleared after escalation"
+  : > "$state/.subsuper-escalations"
 
   # Resumed: a fresh transient marker but the crew is provably working again ->
   # housekeeping clears the marker without escalating. The proof is the crew's
   # own semantic busy-state record (bin/fm-busy-lib.sh), not rendered pane text.
-  stale_marker_record "$win" "$state"
-  echo $(( $(date +%s) - 500 )) > "$state/.subsuper-stale-$key"
-  printf 'Working...\n' > "$dir/pane.txt"
+  FM_STATE_OVERRIDE="$state" handle_wake "stale: $win" "$state" \
+    || fail "resumed stale could not be handled"
+  [ -s "$state/.subsuper-stale-$key" ] || fail "resumed stale did not record a fresh persistence marker"
+  [ ! -s "$state/.subsuper-escalations" ] || fail "resumed stale escalated before its persistence recheck"
   fm_write_meta "$state/stale-w2.meta" "window=$win" "worktree=$dir/wt" "kind=ship" "harness=pi"
+  aged=$(( $(date +%s) - 500 ))
+  printf '%s\n' "$aged" > "$state/.subsuper-stale-$key"
+  PATH="$fakebin:$PATH" FM_FAKE_TMUX_WINDOW="$win" FM_FAKE_TMUX_CAPTURE="$dir/pane.txt" \
+    FM_STATE_OVERRIDE="$state" FM_STALE_ESCALATE_SECS=240 housekeeping "$state"
+  assert_contains "$(cat "$state/.subsuper-escalations")" "possible wedge" "the control pane did not escalate without the busy event"
+  assert_absent "$state/.subsuper-stale-$key" "the control escalation kept its timer"
+  : > "$state/.subsuper-escalations"
+  FM_STATE_OVERRIDE="$state" handle_wake "stale: $win" "$state" \
+    || fail "resumed stale could not restart the timer after the control"
+  [ -s "$state/.subsuper-stale-$key" ] || fail "resumed stale did not restart the persistence timer"
+  [ ! -s "$state/.subsuper-escalations" ] || fail "the restarted timer escalated before its recheck"
+  printf '%s\n' "$aged" > "$state/.subsuper-stale-$key"
   resumed_gen=$("$ROOT/bin/fm-busy-event.sh" arm "$state" stale-w2)
   "$ROOT/bin/fm-busy-event.sh" apply "$state" stale-w2 busy --gen "$resumed_gen" \
-    --source pi-ext --event agent-start
-  : > "$state/.subsuper-escalations"
+    --source pi-ext --event agent-start || fail "could not publish the resumed busy event"
   PATH="$fakebin:$PATH" FM_FAKE_TMUX_WINDOW="$win" FM_FAKE_TMUX_CAPTURE="$dir/pane.txt" \
     FM_STATE_OVERRIDE="$state" FM_STALE_ESCALATE_SECS=240 housekeeping "$state"
   [ ! -e "$state/.subsuper-stale-$key" ] || fail "resumed stale marker was not cleared"
   [ ! -s "$state/.subsuper-escalations" ] || fail "resumed (busy) stale was escalated"
   pass "lifecycle: stale pane transient self-handles, persistent escalates once and clears, resumed clears quietly"
 }
+
+test_busy_held_herdr_worker_does_not_queue_wedges_while_away() (
+  local scenario=$1 dir state fakebin out reads gen i find_bin pid='' win=shared:w1:p2 min_captures=3 marker
+  local hold='captain-held [key=route]: tracked by task-decision-route'
+  dir=$(make_supercase "held-herdr-wedge-$scenario")
+  state="$dir/state"; fakebin="$dir/fakebin"; out="$dir/watcher.out"; reads="$dir/captures"
+  trap ': > "$dir/scan-release"; if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi' EXIT
+  cat > "$fakebin/herdr" <<'SH'
+#!/usr/bin/env bash
+case "$*" in
+  'pane get w1:p2 --session shared')
+    printf '%s\n' '{"result":{"pane":{"pane_id":"w1:p2","terminal_id":"held-worker"}}}' ;;
+  'pane read w1:p2 --source recent --lines 200 --session shared')
+    printf '%s\n' captured >> "$FM_TEST_CAPTURE_LOG"
+    printf '%s\n' 'pane awaiting the captain' ;;
+  *) exit 1 ;;
+esac
+SH
+  chmod +x "$fakebin/herdr"
+  if [ "$scenario" != held-before-scan ]; then
+    find_bin=$(command -v find) || fail "could not locate find for the scan fixture"
+    cat > "$fakebin/find" <<'SH'
+#!/usr/bin/env bash
+[ "$1" = "$FM_TEST_SCAN_DIR/worktree" ] || exec "$FM_TEST_FIND_BIN" "$@"
+[ ! -e "$FM_TEST_SCAN_DIR/scan-release" ] || exit 0
+: > "$FM_TEST_SCAN_DIR/scan-started"
+while [ ! -e "$FM_TEST_SCAN_DIR/scan-release" ]; do sleep 0.1; done
+if [ "$FM_TEST_SCAN_RESULT" = with-write ]; then
+  printf '%s\n' "$1/changed"
+fi
+SH
+    chmod +x "$fakebin/find"
+    export FM_TEST_SCAN_DIR="$dir" FM_TEST_SCAN_RESULT="$scenario" FM_TEST_FIND_BIN="$find_bin"
+  fi
+  : > "$reads"
+  mkdir "$dir/worktree"
+  fm_write_meta "$state/held.meta" "window=$win" "worktree=$dir/worktree" backend=herdr kind=ship harness=pi \
+    herdr_terminal_id=held-worker spawn_gen=first
+  if [ "$scenario" = held-before-scan ]; then
+    printf '%s\n' "$hold" > "$state/held.status"
+  else
+    printf 'working: preparing notes\n' > "$state/held.status"
+  fi
+  export FM_HOME="$dir" FM_STATE_OVERRIDE="$state"
+  . "$ROOT/bin/fm-wake-lib.sh"
+  fm_wake_status_mark_current "$state" "$state/held.status" || fail "could not prime the reported status"
+  gen=$("$ROOT/bin/fm-busy-event.sh" arm "$state" held)
+  "$ROOT/bin/fm-busy-event.sh" apply "$state" held busy --gen "$gen" \
+    --source pi-ext --event agent-start || fail "could not publish the held worker's busy state"
+  "$ROOT/bin/fm-afk-contract.sh" propose >/dev/null || fail "could not propose the away posture"
+  "$ROOT/bin/fm-afk-contract.sh" confirm >/dev/null || fail "could not enter the away posture"
+  afk_enter "$state"
+  PATH="$fakebin:$PATH" FM_TEST_CAPTURE_LOG="$reads" FM_WORKTREE_WRITE_TIMEOUT=20 FM_PAUSE_RESURFACE_SECS=1 \
+    FM_BACKEND_HERDR_EVENTS_FORCE=0 FM_BUSY_TURN_MAX_SECS=0 FM_STALE_ESCALATE_SECS=0 \
+    FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 "$WATCH" > "$out" & pid=$!
+
+  if [ "$scenario" != held-before-scan ]; then
+    for ((i=0; i<150; i++)); do
+      is_live_non_zombie "$pid" || fail "the watcher exited before reaching the worktree scan: $(cat "$out")"
+      [ -e "$dir/scan-started" ] && break
+      sleep 0.1
+    done
+    [ "$i" -lt 150 ] || fail "the watcher never reached the worktree scan"
+    printf '2\n' > "$state/.wedge-escalations-shared_w1_p2"
+    touch -t 200001010000 "$state/.writing-since-shared_w1_p2" "$state/.writing-resurfaced-shared_w1_p2"
+    fm_wake_status_append_self_announced "$state" "$state/held.status" "$hold" \
+      || fail "could not record the hold during the worktree scan"
+    min_captures=$(( $(wc -l < "$reads") + 1 ))
+    : > "$dir/scan-release"
+  fi
+  for ((i=0; i<150; i++)); do
+    is_live_non_zombie "$pid" || fail "the watcher woke for the held worker while away: $(cat "$out")"
+    [ "$(wc -l < "$reads")" -ge "$min_captures" ] && break
+    sleep 0.1
+  done
+  [ "$i" -lt 150 ] || fail "the watcher did not repeatedly capture the held worker"
+  [ ! -s "$out" ] && [ ! -s "$state/.wake-queue" ] || fail "the held worker produced a wake while away"
+  for marker in stale-since wedge-escalations writing-since writing-resurfaced; do
+    assert_absent "$state/.$marker-shared_w1_p2" "the held worker kept $marker tracking while away"
+  done
+
+  "$ROOT/bin/fm-afk-contract.sh" archive >/dev/null \
+    || fail "could not archive the away posture"
+  wait_for_exit "$pid" 150 || fail "the same busy worker did not wedge-escalate after return"
+  pid=''
+  assert_contains "$(cat "$out")" "stale: $win" "the post-return wedge did not name the held worker's pane"
+  assert_contains "$(cat "$state/.wake-queue")" "possible wedge" "the same busy worker did not queue a wedge after return"
+  pass "the watcher defers fresh wedges for a busy captain-held Herdr worker until return ($scenario)"
+)
 
 test_away_daemon_reports_closed_paused_window_once() (
   local tmux_bin socket dir state win marker buffer tick current i pid=''
@@ -191,7 +291,9 @@ test_away_daemon_reports_closed_paused_window_once() (
     FM_SUPERVISOR_BACKEND=tmux FM_SUPERVISOR_TARGET=away:supervisor FM_INJECT_SKIP=heartbeat \
     FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
     FM_HOUSEKEEPING_TICK=1 FM_PAUSE_RESURFACE_SECS=999999 FM_HEARTBEAT_SCAN_SECS=999999 \
-    FM_ESCALATE_BATCH_SECS=999999 FM_MAX_DEFER_SECS=0 "$DAEMON" > "$dir/daemon.out" 2>&1 & pid=$!
+    FM_ESCALATE_BATCH_SECS=999999 FM_MAX_DEFER_SECS=0 "$DAEMON" > "$dir/daemon.out" 2>&1 &
+  # shellcheck disable=SC2031 # This subshell launched the daemon immediately above.
+  pid=$!
 
   for ((i=0; i<150; i++)); do
     [ -e "$marker" ] && [ -e "$state/.subsuper-last-housekeep" ] && [ ! -s "$state/.wake-queue" ] && break
@@ -221,4 +323,7 @@ test_away_daemon_reports_closed_paused_window_once() (
 
 test_routine_then_terminal_after_restart
 test_stale_pane_transient_persistent_resume
+test_busy_held_herdr_worker_does_not_queue_wedges_while_away held-before-scan || exit 1
+test_busy_held_herdr_worker_does_not_queue_wedges_while_away no-write || exit 1
+test_busy_held_herdr_worker_does_not_queue_wedges_while_away with-write || exit 1
 test_away_daemon_reports_closed_paused_window_once || exit 1

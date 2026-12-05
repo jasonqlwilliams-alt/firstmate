@@ -100,7 +100,23 @@ case "${1:-}" in
     if [[ "$*" = *window_id* ]] && [ -f "$0.windows" ]; then
       fm_fake_tmux_window_ids "$@" < "$0.windows"
     fi ;;
+  kill-window)
+    target=${*: -1}
+    target=${target#=}
+    target=${target/:=/:}
+    awk -v target="$target" '$1 != target && $2 != target' "$0.windows" > "$0.remaining" || exit 1
+    mv "$0.remaining" "$0.windows"
+    exit $? ;;
   new-window) fm_fake_tmux_new_window "$0.windows" @1 "$@"; exit 0 ;;
+  if-shell)
+    if [ "${FM_TEST_TEMP_ABORT_SCENARIO:-}" = hung-close ] && [[ "${*: -1}" = "kill-window -t "* ]]; then
+      : > "$0.close-started"
+      sleep 8
+      : > "$0.close-returned"
+    fi
+    fm_fake_tmux_if_shell_kill "$0.windows" "$@"
+    exit $?
+    ;;
 esac
 exit 0
 SH
@@ -1383,6 +1399,65 @@ test_dispatch_reports_an_incomplete_record_rollback() {
     || fail "failed rollback changed the backlog row"
   pass "dispatch reports when failed-transition rollback cannot remove its record"
 }
+
+test_dispatch_reports_an_unreadable_record_during_rollback() {
+  local case_dir id meta probe real out rc=0
+  id=atomic-dispatch-unreadable-meta-b5
+  case_dir=$(make_home dispatch-unreadable-meta "$id")
+  probe="$case_dir/read-probe"
+  touch "$probe"
+  chmod 000 "$probe"
+  if [ -r "$probe" ]; then
+    pass "skipped unreadable rollback record (runner can bypass file permissions)"
+    return
+  fi
+  add_item "$case_dir" "$id"
+  meta="$(home_of "$case_dir")/state/$id.meta"
+  real=$(command -v tasks-axi)
+  cat > "$case_dir/fakebin/tasks-axi" <<SH
+#!/usr/bin/env bash
+if [ "\${1:-}" = start ]; then
+  chmod 000 "$meta"
+  exit 1
+fi
+exec "$real" "\$@"
+SH
+  chmod +x "$case_dir/fakebin/tasks-axi"
+
+  out=$(run_ship_spawn "$case_dir" "$id") || rc=$?
+  [ "$rc" -ne 0 ] || fail "spawn reported success though the backlog transition failed"
+  assert_present "$meta" "rollback removed the unreadable task record"
+  [ ! -r "$meta" ] || fail "the failed transition left the task record readable"
+  assert_contains "$out" "failed-dispatch cleanup did not remove both task and busy records for $id" \
+    "rollback reported success without reading the record generation"
+  assert_absent "$(home_of "$case_dir")/state/$id.busy-state" \
+    "the unreadable record prevented busy-state rollback"
+  assert_absent "$(home_of "$case_dir")/state/$id.busy-gen" \
+    "the unreadable record prevented busy-generation rollback"
+  [ "$(row_state "$case_dir" "$id")" = queued ] \
+    || fail "failed rollback changed the backlog row"
+  pass "dispatch preserves an unreadable record and reports incomplete rollback"
+}
+
+test_rollback_reports_an_unsearchable_record_parent() (
+  local FM_HOME="$TMP_ROOT/rollback-unsearchable-parent" id=atomic-rollback-parent rc=0
+  local state="$FM_HOME/state" meta="$FM_HOME/state/$id.meta"
+  . "$ROOT/bin/fm-backlog-transition-lib.sh"
+  mkdir -p "$state"
+  printf 'spawn_gen=attempt\n' > "$meta"
+  chmod 600 "$state"
+  if [ -x "$state" ]; then
+    chmod 700 "$state"
+    pass "skipped unsearchable rollback parent (runner can bypass directory permissions)"
+    return
+  fi
+
+  fm_backlog_atomic_transition rollback "$meta" "$ROOT/bin/fm-busy-event.sh" "$state" "$id" attempt "" || rc=$?
+  chmod 700 "$state"
+  expect_code 1 "$rc" "rollback reported that the record was absent under an unsearchable parent"
+  [ "$(cat "$meta")" = spawn_gen=attempt ] || fail "rollback changed the task record"
+  pass "rollback reports an unsearchable record parent without an armed busy generation"
+)
 
 test_dispatch_reports_an_incomplete_busy_rollback() {
   local case_dir id out rc=0
@@ -3030,6 +3105,190 @@ test_a_persistent_secondmate_is_never_a_backlog_item() {
   pass "dispatching a persistent secondmate needs no backlog item"
 }
 
+test_secondmate_recovery_temp_abort() {
+  local scenario=$1 case_dir id=atomic-mate-temp meta mate diagnostic out rc=0 backend=tmux
+  local perl5lib=${PERL5LIB:-} perl5opt=${PERL5OPT:-}
+  case_dir=$(make_home "mate-temp-$scenario")
+  mate="$case_dir/mate-home"
+  meta="$(home_of "$case_dir")/state/$id.meta"
+  mkdir -p "$mate/bin" "$mate/data" "$case_dir/private-temp/task" "$case_dir/other-temp/task"
+  printf '# Firstmate\n' > "$mate/AGENTS.md"
+  printf '%s\n' "$id" > "$mate/.fm-secondmate-home"
+  printf 'charter for %s\n' "$id" > "$mate/data/charter.md"
+  out=$(run_spawn "$case_dir" "$id" "$mate" --secondmate) || fail "secondmate spawn failed: $out"
+  rm -f "$case_dir/fakebin/tmux.windows"
+  case "$scenario" in
+    legacy) sed -e '/^tasktmp=/d' -e '/^spawn_gen=/d' "$meta" ;;
+    *) sed '/^tasktmp=/d' "$meta" ;;
+  esac > "$case_dir/prior.meta"
+  if [ "$scenario" = fresh-allocation ]; then
+    diagnostic="could not create a private task temp root"
+    mv "$case_dir/fakebin/mktemp" "$case_dir/fakebin/mktemp.real"
+    cat > "$case_dir/fakebin/mktemp" <<'SH'
+#!/usr/bin/env bash
+if [ "$#" -eq 2 ] && [ "$1" = -d ] && [ "$2" = /tmp/fm-atomic-mate-temp+XXXXXX ]; then
+  exit 1
+fi
+exec "$0.real" "$@"
+SH
+    chmod +x "$case_dir/fakebin/mktemp"
+  else
+    diagnostic="temporary directory changed before metadata publication"
+    printf 'tasktmp=%s\n' "$case_dir/private-temp/task" >> "$case_dir/prior.meta"
+    case "$scenario" in
+      reassigned) touch "$case_dir/reassign-window" ;;
+      before-entry|after-entry-newline|after-entry-loop)
+        diagnostic="cannot confirm identity of task temporary directory $case_dir/private-temp/task"
+        printf 'original scratch\n' > "$case_dir/private-temp/task/original"
+        cat > "$case_dir/MoveTaskTmp.pm" <<'PL'
+*CORE::GLOBAL::chdir = sub {
+  my ($path) = @_;
+  return CORE::chdir($path) unless $path eq $ENV{FM_TEST_TEMP_ROOT};
+  my $scenario = $ENV{FM_TEST_TEMP_ABORT_SCENARIO};
+  my $before_entry = $scenario eq "before-entry";
+  return 0 if !$before_entry && !CORE::chdir($path);
+  my $source = $path;
+  $source =~ s{/[^/]+$}{} unless $before_entry;
+  my $destination = "$source-moved";
+  $destination .= "\n" if $scenario eq "after-entry-newline";
+  rename $source, $destination or die "could not move the fixture directory: $!";
+  if ($scenario eq "after-entry-loop") {
+    symlink $source, $source or die "could not leave a fixture symlink loop: $!";
+  }
+  return $before_entry ? CORE::chdir($path) : 1;
+};
+1;
+PL
+        perl5lib=$case_dir
+        perl5opt=-MMoveTaskTmp
+        ;;
+      during-mkdir)
+        diagnostic="$case_dir/private-temp/task/gotmp"
+        touch "$case_dir/other-temp/task/gotmp"
+        ;;
+      missing-during-mkdir)
+        diagnostic="$case_dir/private-temp/task/gotmp"
+        printf 'original scratch\n' > "$case_dir/private-temp/task/original"
+        ;;
+      intact-root)
+        diagnostic="$case_dir/private-temp/task/gotmp"
+        touch "$case_dir/private-temp/task/gotmp"
+        ;;
+      zellij)
+        backend=zellij
+        cat > "$case_dir/fakebin/zellij" <<'SH'
+#!/usr/bin/env bash
+base=${0%/fakebin/zellij}
+case "${1:-}:${4:-}" in
+  --version:) printf 'zellij 0.44.0\n' ;;
+  list-sessions:) printf '%s\n' "$FM_ZELLIJ_SESSION" ;;
+  --session:list-tabs)
+    if [ -d "$base/moved-temp" ]; then
+      printf '[{"tab_id":3,"name":"fm-atomic-mate-temp"}]\n'
+    else
+      printf '[]\n'
+    fi
+    ;;
+  --session:new-tab) touch "$base/zellij-tab-created"; printf '3\n' ;;
+  --session:list-panes) printf '[{"tab_id":3,"id":7,"is_plugin":false}]\n' ;;
+  --session:close-tab-by-id|--session:close-pane) printf '%s\n' "$*" >> "$base/zellij-close" ;;
+esac
+SH
+        chmod +x "$case_dir/fakebin/zellij"
+        ;;
+    esac
+    cat > "$case_dir/fakebin/mkdir" <<'SH'
+#!/usr/bin/env bash
+base=${0%/fakebin/mkdir}
+if [ "${*: -1}" != "$base/private-temp/task/gotmp" ]; then
+  exec /bin/mkdir "$@"
+fi
+case "$FM_TEST_TEMP_ABORT_SCENARIO" in
+  concurrent-gotmp)
+    /bin/mkdir "$@" || exit 1
+    printf 'concurrent output\n' > "${*: -1}/artifact"
+    exec /bin/mkdir "$@"
+    ;;
+  during-mkdir)
+    mv "$base/private-temp" "$base/moved-temp" && ln -s "$base/other-temp" "$base/private-temp" || exit 1
+    exec /bin/mkdir "$@"
+    ;;
+  missing-during-mkdir)
+    mv "$base/private-temp/task" "$base/moved-task" || exit 1
+    exec /bin/mkdir "$@"
+    ;;
+esac
+/bin/mkdir "$@" || exit
+inventory="$base/fakebin/tmux.windows"
+[ -s "$inventory" ] || [ -e "$base/zellij-tab-created" ] || exit 1
+if [ -e "$base/reassign-window" ]; then
+  sed 's/^@1 /@2 /' "$inventory" > "$base/other-window"
+  cp "$base/other-window" "$inventory"
+fi
+mv "$base/private-temp" "$base/moved-temp" && ln -s "$base/other-temp" "$base/private-temp"
+SH
+    chmod +x "$case_dir/fakebin/mkdir"
+  fi
+  cp "$case_dir/prior.meta" "$meta"
+
+  out=$(FM_TEST_TEMP_ABORT_SCENARIO="$scenario" FM_ZELLIJ_SESSION=fixture-session \
+    FM_TEST_TEMP_ROOT="$case_dir/private-temp/task" PERL5LIB="$perl5lib" PERL5OPT="$perl5opt" \
+    run_spawn "$case_dir" "$id" --secondmate --backend "$backend") || rc=$?
+  case "$scenario" in
+    concurrent-gotmp)
+      expect_code 0 "$rc" "secondmate recovery should reuse the concurrently created gotmp directory: $out"
+      assert_grep "tasktmp=$case_dir/private-temp/task" "$meta" "recovery replaced the reusable scratch root"
+      assert_present "$case_dir/private-temp/task/gotmp/artifact" "recovery lost the concurrent writer's output"
+      assert_grep "fm-$id" "$case_dir/fakebin/tmux.windows" "recovery left no replacement endpoint"
+      pass "secondmate recovery reuses gotmp created by a concurrent writer"
+      return 0
+      ;;
+    missing-during-mkdir)
+      assert_present "$case_dir/moved-task/original" "recovery lost the moved scratch"
+      assert_absent "$case_dir/private-temp/task" "gotmp preparation recreated the missing root"
+      ;;
+    before-entry) assert_present "$case_dir/private-temp/task-moved/original" "recovery lost the moved scratch" ;;
+    after-entry-newline)
+      assert_present "$case_dir/private-temp-moved"$'\n'"/task/original" "recovery lost scratch moved beneath a newline path"
+      ;;
+    after-entry-loop)
+      [ -L "$case_dir/private-temp" ] || fail "the fixture did not leave a symlink loop"
+      assert_present "$case_dir/private-temp-moved/task/original" "recovery lost scratch moved away from the loop"
+      ;;
+  esac
+  expect_code 1 "$rc" "secondmate recovery should refuse in the $scenario case: $out"
+  assert_contains "$out" "$diagnostic" "recovery did not reach the expected failure"
+  assert_not_contains "$out" "failed-dispatch cleanup" "rollback misreported cleanup of the preserved prior record"
+  case "$scenario" in
+    fresh-allocation|intact-root|missing-during-mkdir) ;;
+    before-entry|after-entry-newline|after-entry-loop)
+      assert_absent "$case_dir/private-temp/task" "the fixture did not move the recorded directory"
+      ;;
+    *) [ "$case_dir/private-temp" -ef "$case_dir/other-temp" ] || fail "the recovery fixture did not replace the recorded parent" ;;
+  esac
+  cmp -s "$case_dir/prior.meta" "$meta" || fail "refused recovery changed or removed the previous task record"
+  case "$scenario" in
+    owned|during-mkdir|missing-during-mkdir|legacy|before-entry|after-entry-newline|after-entry-loop)
+      [ ! -s "$case_dir/fakebin/tmux.windows" ] || fail "refused recovery left its replacement window open"
+      ;;
+    reassigned)
+      assert_grep '@2 ' "$case_dir/other-window" "the fixture did not replace the created window ID"
+      cmp -s "$case_dir/other-window" "$case_dir/fakebin/tmux.windows" || fail "refused recovery closed another home's window" ;;
+    hung-close)
+      assert_present "$case_dir/fakebin/tmux.close-started" "recovery did not attempt the guarded close"
+      assert_absent "$case_dir/fakebin/tmux.close-returned" "recovery waited for the blocked endpoint close"
+      assert_absent "${meta%/*}/.meta-$id.lock" "recovery retained the metadata lock after the close timed out"
+      assert_absent "${meta%/*}/.task-set.lock" "recovery retained the home task-set lock after the close timed out"
+      ;;
+    fresh-allocation|intact-root)
+      assert_grep "fm-$id" "$case_dir/fakebin/tmux.windows" "unrelated temp preparation failure closed the recovery window" ;;
+    zellij)
+      assert_present "$case_dir/zellij-tab-created" "manual Zellij recovery did not create a tab"
+      assert_absent "$case_dir/zellij-close" "refused Zellij recovery issued a tab or pane close" ;;
+  esac
+  pass "secondmate recovery preserves its prior record and handles the $scenario window"
+}
+
 test_backend_resolution_preserves_config_errors
 test_backend_resolution_preserves_precedence_and_defaults
 test_backlog_callers_refuse_unreadable_backend_config
@@ -3057,6 +3316,8 @@ test_dispatch_refuses_a_closed_item
 test_dispatch_refuses_to_commit_without_a_published_record
 test_dispatch_leaves_no_record_when_the_transition_fails
 test_dispatch_reports_an_incomplete_record_rollback
+test_dispatch_reports_an_unreadable_record_during_rollback
+test_rollback_reports_an_unsearchable_record_parent
 test_dispatch_reports_an_incomplete_busy_rollback
 test_dispatch_rolls_back_before_a_failed_launch_delivery
 test_dispatch_defers_interruption_across_backlog_commit
@@ -3129,3 +3390,16 @@ test_environment_selected_adapter_is_not_forced_to_markdown
 test_manual_backend_home_dispatches_and_completes_without_touching_the_backlog
 test_a_secondmate_home_keeps_its_own_books
 test_a_persistent_secondmate_is_never_a_backlog_item
+test_secondmate_recovery_temp_abort owned
+test_secondmate_recovery_temp_abort hung-close
+test_secondmate_recovery_temp_abort before-entry
+test_secondmate_recovery_temp_abort after-entry-newline
+test_secondmate_recovery_temp_abort after-entry-loop
+test_secondmate_recovery_temp_abort legacy
+test_secondmate_recovery_temp_abort reassigned
+test_secondmate_recovery_temp_abort fresh-allocation
+test_secondmate_recovery_temp_abort during-mkdir
+test_secondmate_recovery_temp_abort concurrent-gotmp
+test_secondmate_recovery_temp_abort missing-during-mkdir
+test_secondmate_recovery_temp_abort intact-root
+test_secondmate_recovery_temp_abort zellij

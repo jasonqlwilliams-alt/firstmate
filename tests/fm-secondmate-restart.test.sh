@@ -6,8 +6,10 @@
 # transaction) against a lifecycle-modelling session-provider stub:
 #
 #   1. The persist request is a GATE. Nothing is stopped until that mate's own
-#      correlated answer lands on the parent channel, and a mate that never
-#      answers keeps its agent and gets the re-read message instead.
+#      correlated save receipt lands on the parent channel, a mate that
+#      never answers keeps its agent and gets the re-read message instead, and a
+#      mate whose answer is negative or unclear (local or remote) keeps its
+#      agent untouched and is reported as stopped.
 #   2. The order is persist THEN restart, observable in what reaches the pane.
 #   3. The persist request is the task-subset of /stow: it asks for open records
 #      and task status, and explicitly not for the memory, learnings, or
@@ -33,7 +35,6 @@ fm_git_identity fmtest fmtest@example.com
 TMP_ROOT=$(fm_test_tmproot fm-secondmate-restart)
 mkdir -p "$TMP_ROOT"
 TMP_ROOT=$(cd "$TMP_ROOT" && pwd -P)
-trap 'rm -rf -- "$TMP_ROOT"' EXIT
 
 # A session-provider stub that models the two things this pass depends on: the
 # harness exit command stops the agent, a launch brief starts the replacement,
@@ -49,6 +50,12 @@ make_stub() {  # <case-dir>
 set -u
 fm_fake_tmux_dispatch "$@"
 D=$FM_FAKE_DIR
+target=
+prev=
+for a in "$@"; do
+  if [ "$prev" = -t ]; then target=$a; break; fi
+  prev=$a
+done
 fixture_target() {
   local target=$1 name file
   case "$target" in
@@ -66,10 +73,9 @@ case "${1:-}" in
   send-keys)
     shift
     literal=0
-    target=
     while [ $# -gt 0 ]; do
       case "$1" in
-        -t) target=$2; shift 2 ;;
+        -t) shift 2 ;;
         -l) literal=1; shift ;;
         *) break ;;
       esac
@@ -106,7 +112,10 @@ case "${1:-}" in
           corr=$(cat "$inbox"/*.msg 2>/dev/null \
             | grep -oE 'corr=[0-9a-f]{16}' | head -1)
           if [ -n "$corr" ]; then
-            printf 'done [%s]: open records written down\n' "$corr" \
+            header=${FM_FAKE_ANSWER_HEADER:-${FM_FAKE_ANSWER_VERB:-done} [$corr]}
+            note=${FM_FAKE_ANSWER_NOTE:-Saved all open work.}
+            printf '%s: %s\n' "${header//<corr>/$corr}" \
+              "${note//<corr>/$corr}" \
               >> "$(cat "$D/answer-status")"
           fi
         fi
@@ -114,10 +123,7 @@ case "${1:-}" in
     esac
     exit 0 ;;
   display-message)
-    target=
-    prev=
     for a in "$@"; do
-      if [ "$prev" = -t ]; then target=$a; fi
       case "$a" in
         *cursor_y*) printf '1\n'; exit 0 ;;
         '#{pane_id}') printf '%%%s\n' "${target#@}"; exit 0 ;;
@@ -127,15 +133,22 @@ case "${1:-}" in
           printf '\n'; exit 0 ;;
         *pane_current_path*) cat "$D/cwd"; printf '\n'; exit 0 ;;
       esac
-      prev=$a
     done
     printf 'fakepane\n'; exit 0 ;;
   capture-pane)
+    target=$(fixture_target "$target")
     if [ -n "${FM_FAKE_LOCAL_EXIT_DIALOG:-}" ] && mkdir "$D/delayed-dialog" 2>/dev/null; then
       /bin/sleep 8
       cat "$FM_FAKE_LOCAL_EXIT_DIALOG"
     else
-      printf '> \n'
+      command=$(cat "$D/command.$target" 2>/dev/null || cat "$D/command")
+      if [ "$command" = claude ]; then
+        text=
+        if [ -f "$D/composer.$target" ]; then text=$(cat "$D/composer.$target"); fi
+        printf '────────────────────────\n❯ %s\n────────────────────────\n' "$text"
+      else
+        printf '> \n'
+      fi
     fi
     exit 0 ;;
   list-windows)
@@ -270,7 +283,7 @@ add_repo_backed_mate() {  # <case-dir> <id> [harness] [backend]
 run_update_in_case() {
   local dir=$1
   env PATH="$dir/fakebin:$PATH" FM_FAKE_DIR="$dir/fake" \
-    FM_ROOT_OVERRIDE="$dir/fmrepo" FM_HOME="$dir/home" \
+    FM_ROOT_OVERRIDE="$dir/fmrepo" FM_HOME="$dir/home" FM_STATE_OVERRIDE="$dir/home/state" \
     FM_SSH_BIN="${FM_TEST_SSH_BIN:-ssh}" \
     "$ROOT/bin/fm-update.sh" 2>/dev/null
 }
@@ -289,8 +302,8 @@ run_restart() {  # <case-dir> <args...>
   env PATH="$dir/fakebin:$PATH" /bin/sleep 120 >/dev/null 2>&1 &
   pane_pid=$!
   env FM_FAKE_PANE_PID="$pane_pid" \
-    PATH="$dir/fakebin:$PATH" FM_HOME="$dir/home" FM_FAKE_DIR="$dir/fake" \
-    FM_SPAWN_NO_GUARD=1 FM_SECONDMATE_PERSIST_POLL=1 \
+    PATH="$dir/fakebin:$PATH" FM_HOME="$dir/home" FM_STATE_OVERRIDE="$dir/home/state" FM_FAKE_DIR="$dir/fake" \
+    FM_SPAWN_NO_GUARD=1 FM_SECONDMATE_PERSIST_POLL="${FM_TEST_PERSIST_POLL:-1}" \
     FM_SECONDMATE_PERSIST_WAIT="${FM_TEST_PERSIST_WAIT:-30}" \
     FM_CONTROL_POLL=0.01 FM_CONTROL_EXIT_WAIT=2 FM_CONTROL_LAUNCH_WAIT=0.05 \
     FM_SSH_BIN="${FM_TEST_SSH_BIN:-ssh}" \
@@ -301,9 +314,21 @@ run_restart() {  # <case-dir> <args...>
   return "$rc"
 }
 
+test_usage_includes_all_exit_statuses() {
+  local help invalid rc
+  help=$("$RESTART" --help); rc=$?
+  expect_code 0 "$rc" "help must succeed without a mate argument"
+  assert_contains "$help" 'itself is unusable; 2 invalid use.' \
+    "help must include the complete exit status description"
+  invalid=$("$RESTART" 2>&1); rc=$?
+  expect_code 2 "$rc" "missing mate arguments must be reported as invalid use"
+  [ "$invalid" = "$help" ] || fail "missing mate arguments must print the same full usage"
+  pass "help and invalid invocation show all exit statuses"
+}
+
 # --- T1: the persist request is the task subset of /stow, and it gates --------
 test_persist_gates_and_asks_only_for_open_records() {
-  local dir out rc request
+  local dir out rc request corr rec recovery
   dir=$(new_case gate)
   add_local_mate "$dir" sm1 pi
   printf 'pi' > "$dir/fake/command"
@@ -320,11 +345,13 @@ test_persist_gates_and_asks_only_for_open_records() {
     || fail "the agent was stopped without a confirmed persist"
   assert_absent "$dir/home/state/sm1.control-relaunch" \
     "a restart transaction was opened without a confirmed persist"
-  grep -h '^phase=' "$dir/home/state/pending-replies"/* | grep -q '^phase=awaiting_report$' \
+  request=$(cat "$dir/home/state/sm1.inbox/001.msg")
+  corr=$(printf '%s\n' "$request" | grep -oE 'corr=[0-9a-f]{16}' | head -1)
+  rec="$dir/home/state/pending-replies/${corr#corr=}"
+  grep -qx 'phase=awaiting_report' "$rec" \
     || fail "the timed-out persist expectation was closed instead of left to recovery"
 
   # The request the mate actually received is the open-record half of /stow only.
-  request=$(cat "$dir/home/state/sm1.inbox"/*.msg)
   assert_contains "$request" "Open-record persistence" "the request must reuse stow's open-record contract"
   assert_contains "$request" "file a task for each open record" "the request must ask for the unfiled open records"
   assert_contains "$request" "correct any task whose status" "the request must ask for stale task status"
@@ -332,6 +359,14 @@ test_persist_gates_and_asks_only_for_open_records() {
     "the request must flush an unregistered captain call"
   assert_contains "$request" "Do NOT run the memory, learnings, or captain-preference sweeps" \
     "the request must exclude the memory curation half of stow"
+  assert_contains "$request" 'done [corr=<request id>]: Saved all open work.' \
+    "the delivered request must tell the mate which receipt releases the gate"
+  recovery=$(
+    . "$ROOT/bin/fm-pending-reply-lib.sh"
+    fm_pending_reply_recovery_message "$rec"
+  )
+  assert_contains "$recovery" 'done [corr=<request id>]: Saved all open work.' \
+    "the emitted recovery prompt must preserve the required receipt"
   assert_not_contains "$request" "stop every background shell task" \
     "the running Pi mate must keep its background tasks when the replacement is Claude"
   pass "T1 persist is a gate, and asks for open records and task status only"
@@ -383,28 +418,23 @@ test_answer_between_resolution_and_timeout_wins() {
   dir=$(new_case answer-at-timeout-decision)
   add_local_mate "$dir" sm1
 
-  # Delay the modelled answer until the first resolution attempt has completed
-  # its unsuccessful status scan. The real pending-reply machinery publishes
-  # that scan signature with mv; this wrapper appends the correlated answer only
-  # after that publication, reproducing the boundary race deterministically.
-  cat > "$dir/fakebin/mv" <<'SH'
+  : > "$dir/home/state/sm1.status"
+  # Delay the modelled answer until the first status scan has already missed it.
+  cat > "$dir/fakebin/grep" <<'SH'
 #!/usr/bin/env bash
 set -u
-/bin/mv "$@" || exit $?
-target=${!#}
-case "$target" in
-  "${FM_FAKE_DIR%/fake}"/home/state/pending-replies/*)
-    if [ ! -e "$FM_FAKE_DIR/answer-after-scan" ] \
-      && grep -q '^parent_status_scan_signature=.' "$target"; then
-      : > "$FM_FAKE_DIR/answer-after-scan"
-      corr=${target##*/}
-      status=$(sed -n 's/^parent_status=//p' "$target")
-      printf 'done [corr=%s]: open records written down\n' "$corr" >> "$status"
-    fi
+command -p grep "$@"
+rc=$?
+case "$rc:${1:-}:${3:-}" in
+  1:-aF:corr=*)
+    corr=${3#corr=}
+    printf 'done [corr=%s]: Saved all open work. (via-helper)\n' "$corr" \
+      >> "${FM_FAKE_DIR%/fake}/home/state/sm1.status"
     ;;
 esac
+exit "$rc"
 SH
-  chmod +x "$dir/fakebin/mv"
+  chmod +x "$dir/fakebin/grep"
 
   out=$(FM_TEST_PERSIST_WAIT=0 run_restart "$dir" sm1); rc=$?
 
@@ -412,6 +442,96 @@ SH
   assert_contains "$out" "restarted: sm1" "the reply that raced the timeout was ignored"
   assert_not_contains "$out" "nudged: sm1" "a confirmed mate must not take the timeout fallback"
   pass "T2c a reply between the preliminary scan and timeout decision wins"
+}
+
+install_poll_clock() {
+  local dir=$1
+  date +%s > "$dir/fake/started"
+  printf '0\n' > "$dir/fake/elapsed"
+  cat > "$dir/fakebin/date" <<'SH'
+#!/usr/bin/env bash
+if [ "$#" -eq 1 ] && [ "$1" = +%s ]; then
+  read -r started < "$FM_FAKE_DIR/started"
+  read -r elapsed < "$FM_FAKE_DIR/elapsed"
+  printf '%s\n' "$((started + elapsed))"
+else
+  exec /bin/date "$@"
+fi
+SH
+  mv "$dir/fakebin/sleep" "$dir/fakebin/fixture-sleep"
+  cat > "$dir/fakebin/sleep" <<'SH'
+#!/usr/bin/env bash
+[ "${1:-}" = 7 ] || exec "${0%/*}/fixture-sleep" "$@"
+read -r elapsed < "$FM_FAKE_DIR/elapsed"
+printf '%s\n' "$((elapsed + 7))" > "$FM_FAKE_DIR/elapsed"
+exec "$FM_FAKE_DIR/on-poll-sleep" "$elapsed"
+SH
+  chmod +x "$dir/fakebin/date" "$dir/fakebin/sleep" "$dir/fake/on-poll-sleep"
+}
+
+install_status_read_observer() {
+  local dir=$1
+  command -v python3 >/dev/null || fail 'python3 is required to observe status reads'
+  cat > "$dir/fakebin/observe-status" <<'PY'
+#!/usr/bin/env python3
+import ctypes
+import os
+import struct
+import subprocess
+import sys
+from pathlib import Path
+
+IN_ACCESS, IN_CLOSE_WRITE, IN_OPEN = 0x01, 0x08, 0x20
+fixture = Path(os.environ['FM_FAKE_DIR'])
+status = Path(os.environ['FM_STATE_OVERRIDE']) / f'{sys.argv[1]}.status'
+libc = ctypes.CDLL(None, use_errno=True)
+fd = libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)
+status_watch = libc.inotify_add_watch(fd, os.fsencode(status), IN_OPEN | IN_ACCESS)
+clock_watch = libc.inotify_add_watch(fd, os.fsencode(fixture / 'elapsed'), IN_OPEN | IN_CLOSE_WRITE)
+if min(fd, status_watch, clock_watch) < 0:
+    raise OSError(os.strerror(ctypes.get_errno()))
+
+result = subprocess.run([os.environ['FM_FAKE_RESTART'], *sys.argv[1:]])
+reads_by_poll = [0]
+for watch, mask, _, _ in struct.iter_unpack('iIII', os.read(fd, 65536)):
+    if watch == status_watch and mask == IN_ACCESS:
+        reads_by_poll[-1] += 1
+    elif watch == clock_watch and mask == IN_CLOSE_WRITE:
+        reads_by_poll.append(0)
+(fixture / 'status-reads').write_text(' '.join(map(str, reads_by_poll)) + '\n')
+sys.exit(result.returncode)
+PY
+  chmod +x "$dir/fakebin/observe-status"
+}
+
+# --- T2d: a silent mate's unchanged status log is scanned once per change ----
+test_silent_unchanged_log_is_not_rescanned() {
+  local dir out rc status real_restart="$RESTART"
+  if [ "$(uname -s)" != Linux ]; then
+    echo '# skipping T2d (requires Linux inotify)'
+    return 0
+  fi
+  dir=$(new_case silent-unchanged-log)
+  add_local_mate "$dir" sm1
+  status="$dir/home/state/sm1.status"
+  printf 'working: unrelated\n' > "$status"
+  cat > "$dir/fake/on-poll-sleep" <<'SH'
+#!/usr/bin/env bash
+if [ "$1" -eq 7 ]; then
+  printf 'working: still unrelated\n' >> "$FM_STATE_OVERRIDE/sm1.status"
+fi
+SH
+  install_poll_clock "$dir"
+  install_status_read_observer "$dir"
+
+  out=$(FM_TEST_PERSIST_WAIT=28 FM_TEST_PERSIST_POLL=7 FM_FAKE_RESTART="$real_restart" \
+    RESTART="$dir/fakebin/observe-status" run_restart "$dir" sm1); rc=$?
+
+  expect_code 3 "$rc" "a silent mate must fall back at the deadline"$'\n'"$out"
+  assert_contains "$out" "nudged: sm1" "a silent mate must take the timeout fallback"
+  assert_equals '1 0 1 0 1' "$(cat "$dir/fake/status-reads")" \
+    "expected one status read at the first poll, after the change, and at the deadline"
+  pass "T2d an unchanged silent log is scanned once per change and again at the deadline"
 }
 
 # --- T3: a runtime that cannot prove a restart never gets one ----------------
@@ -519,10 +639,33 @@ decode() { printf '%s' "$1" | base64 --decode 2>/dev/null || printf '%s' "$1" | 
 rargs=()
 while IFS= read -r -d '' a; do rargs+=("$a"); done < <(decode "$argv_b64")
 printf '%s\n' "${rargs[*]}" >> "$FM_FAKE_SSH_LOG"
+sum() {
+  local digest
+  if command -v shasum >/dev/null 2>&1; then
+    digest=$(shasum -a 256 "$1") || return 1
+  else
+    digest=$(sha256sum "$1") || return 1
+  fi
+  printf '%s\n' "${digest%% *}"
+}
 case "${FM_FAKE_SSH_MODE:-ok}" in
   unreachable) exit 255 ;;
 esac
 case "${rargs[1]:-}" in
+  get)
+    case "${FM_FAKE_SSH_MODE:-ok}" in
+      mirror-failure) exit 255 ;;
+      mirror-race)
+        : > "$FM_FAKE_DIR/mirror-fetching"
+        deadline=$((SECONDS + 35))
+        until [ -e "$FM_FAKE_DIR/mirror-release" ]; do
+          [ "$SECONDS" -lt "$deadline" ] || exit 255
+          /bin/sleep 0.05
+        done
+        ;;
+    esac
+    printf '# gap\n'
+    ;;
   observe)
     if [ "${FM_FAKE_SSH_MODE:-ok}" = slow-exit-dialog ] && [ "${rargs[3]:-}" = --exit-dialog ]; then
       /bin/sleep 8
@@ -532,9 +675,73 @@ case "${rargs[1]:-}" in
   send)
     # Model the live remote mate: act on the instruction and report back on the
     # parent channel, carrying the correlation token the request embedded.
+    if [[ "${FM_FAKE_SSH_MODE:-ok}" == mirror-* && "${rargs[3]:-}" == *'Open-record persistence'* ]]; then
+      corr=$(printf '%s' "${rargs[3]:-}" | grep -oE 'corr=[0-9a-f]{16}' | head -1)
+      [ -n "$corr" ] || exit 1
+      payload="$FM_FAKE_DIR/mirror-payload"
+      receipt="done [$corr]: Saved all open work."
+      blocker="blocked [$corr]:"
+      status="$FM_HOME/state/${rargs[2]}.status"
+      printf '%s\n' "$receipt" > "$payload"
+      case "$FM_FAKE_SSH_MODE" in
+        mirror-torn-save|mirror-same-size) ;;
+        *) printf '%s one record was never written, see data/save-gap.md\n' "$blocker" >> "$payload" ;;
+      esac
+      case "$FM_FAKE_SSH_MODE" in
+        mirror-torn-save) printf '%s' "$receipt" >> "$status" ;;
+        mirror-torn-blocker) printf '%s\n%s' "$receipt" "$blocker" >> "$status" ;;
+      esac
+      : > "$FM_FAKE_DIR/empty"
+      from=0
+      from_hash=$(sum "$FM_FAKE_DIR/empty") || exit 1
+      payload_hash=$(sum "$payload") || exit 1
+      to_hash=$payload_hash
+      bytes=$(wc -c < "$payload" | tr -d ' ')
+      if [ "$FM_FAKE_SSH_MODE" = mirror-same-size ]; then
+        prefix='working: '
+        printf '%s%*s' "$prefix" "$((bytes - ${#prefix}))" '' > "$status"
+        from=1
+        printf '\n' > "$FM_FAKE_DIR/remote-prefix"
+        from_hash=$(sum "$FM_FAKE_DIR/remote-prefix") || exit 1
+        cat "$FM_FAKE_DIR/remote-prefix" "$payload" > "$FM_FAKE_DIR/remote-log"
+        to_hash=$(sum "$FM_FAKE_DIR/remote-log") || exit 1
+        mkdir -p "$FM_STATE_OVERRIDE/remote-replies"
+        printf 'schema=fm-remote-reply-cursor.v1\noffset=%s\nprefix_sha256=%s\n' "$from" "$from_hash" \
+          > "$FM_STATE_OVERRIDE/remote-replies/${rargs[2]}.cursor"
+      fi
+      {
+        printf 'schema=fm-remote-delta.v1\nstatus=delta\npath=state/parent-replies.status\n'
+        printf 'from_offset=%s\nto_offset=%s\n' "$from" "$((from + bytes))"
+        printf 'from_prefix_sha256=%s\nto_prefix_sha256=%s\n' "$from_hash" "$to_hash"
+        printf 'payload_sha256=%s\npayload_bytes=%s\nreason=\n\n' "$payload_hash" "$bytes"
+        cat "$payload"
+      } > "$FM_FAKE_DIR/mirror-result"
+      [ "$FM_FAKE_SSH_MODE" != mirror-same-size ] || exit 0
+      ( "$FM_FAKE_ROOT/bin/fm-procevent-remote-reply.sh" ingest "${rargs[2]}" "$FM_FAKE_DIR/mirror-result" \
+          > "$FM_FAKE_DIR/mirror.log" 2>&1
+        printf '%s\n' "$?" > "$FM_FAKE_DIR/mirror-done" ) < /dev/null > /dev/null 2>&1 &
+      ready=mirror-done
+      [ "$FM_FAKE_SSH_MODE" != mirror-race ] || ready=mirror-fetching
+      deadline=$((SECONDS + 15))
+      until [ -e "$FM_FAKE_DIR/$ready" ]; do
+        [ "$SECONDS" -lt "$deadline" ] || exit 1
+        /bin/sleep 0.05
+      done
+      if [ "${FM_FAKE_RETIRE_AFTER_INGEST:-0}" = 1 ]; then
+        inbox="$FM_HOME/state/procevent-inbox"
+        capture="$inbox/remote-reply-${rargs[2]}.1"
+        mkdir -p "$inbox" || exit 1
+        cp "$FM_FAKE_DIR/mirror-result" "$capture.result" || exit 1
+        printf 'remote-reply\n' > "$capture.adapter" || exit 1
+        "$FM_FAKE_ROOT/bin/fm-procevent-remote-reply.sh" retire "${rargs[2]}" --force \
+          > "$FM_FAKE_DIR/mirror-retire.out" 2>&1 || exit 1
+      fi
+      exit 0
+    fi
     if [ -n "${FM_FAKE_ANSWER_STATUS:-}" ]; then
       corr=$(printf '%s' "${rargs[3]:-}" | grep -oE 'corr=[0-9a-f]{16}' | head -1)
-      [ -z "$corr" ] || printf 'done [%s]: open records written down\n' "$corr" \
+      [ -z "$corr" ] || printf '%s [%s]: %s\n' "${FM_FAKE_ANSWER_VERB:-done}" "$corr" \
+        "${FM_FAKE_ANSWER_NOTE:-Saved all open work.}" \
         >> "$FM_FAKE_ANSWER_STATUS"
     fi
     ;;
@@ -749,7 +956,8 @@ test_native_ultra_restart_keeps_local_and_remote_profiles() {
 }
 
 # --- T9: an unrelated concurrent reply cannot release the persist gate -------
-test_concurrent_reply_cannot_release_persist_gate() {
+assert_concurrent_reply_does_not_change_persist_outcome() {
+  local note=$1 expected=$2 expected_code=$3 verb=${4:-} save_note=${5:-}
   local dir out rc state corr rec
   dir=$(new_case correlation)
   add_local_mate "$dir" sm1
@@ -769,21 +977,44 @@ delivered_epoch=1
 resolved_epoch=
 resolved_via=
 EOF
-printf 'done [corr=$corr]: unrelated request answered\n' >> "$state/sm1.status"
+printf 'done [corr=$corr]: %s\n' "$note" >> "$state/sm1.status"
 SH
   chmod +x "$dir/fake/on-doorbell"
+  if [ -n "$verb" ]; then
+    arm_answer "$dir" sm1
+  fi
 
-  out=$(FM_TEST_PERSIST_WAIT=0 run_restart "$dir" sm1); rc=$?
+  out=$(FM_TEST_PERSIST_WAIT=0 FM_FAKE_ANSWER_VERB="$verb" FM_FAKE_ANSWER_NOTE="$save_note" \
+    run_restart "$dir" sm1); rc=$?
 
-  assert_grep "done [corr=$corr]: unrelated request answered" "$state/sm1.status" \
+  assert_grep "done [corr=$corr]:" "$state/sm1.status" \
     "the submitted persist request must have elicited the unrelated answer"
-  expect_code 3 "$rc" "an unrelated concurrent answer must not release the persist gate"$'\n'"$out"
-  assert_contains "$out" "nudged: sm1: it did not confirm within 0s" \
-    "the unrelated answer must leave the persist request unanswered at the deadline"
-  assert_not_contains "$out" "restarted: sm1" "the unrelated answer authorized a restart"
-  ! grep -Fxq -e /exit -e /quit "$dir/fake/literal" \
-    || fail "the unrelated answer authorized an exit command"
-  pass "T9 the persist gate retains its explicitly allocated correlation"
+  expect_code "$expected_code" "$rc" "the save request's own reply must determine the result"$'\n'"$out"
+  assert_contains "$out" "$expected" "the pass must report the save request's actual outcome"
+  assert_not_contains "$out" "audit complete" "the unrelated answer must not be reported as the save reply"
+  if [ -n "$verb" ]; then
+    assert_not_contains "$out" "nudged: sm1" "an actual save reply must settle the gate before timeout"
+  fi
+  if [ "$expected_code" -eq 0 ]; then
+    assert_grep '/exit' "$dir/fake/submitted" "a save receipt must release the restart"
+  else
+    ! grep -Fxq -e /exit -e /quit "$dir/fake/literal" \
+      || fail "a mate without a save receipt received an exit command"
+  fi
+}
+
+test_concurrent_reply_does_not_change_persist_outcome() {
+  local cross_reference="audit complete; save request corr=\$FM_PENDING_REPLY_EXISTING_CORR is blocked"
+  assert_concurrent_reply_does_not_change_persist_outcome 'unrelated request answered' \
+    'nudged: sm1: it did not confirm within 0s' 3
+  assert_concurrent_reply_does_not_change_persist_outcome "$cross_reference" \
+    'nudged: sm1: it did not confirm within 0s' 3
+  assert_concurrent_reply_does_not_change_persist_outcome "$cross_reference" \
+    'restarted: sm1 (claude)' 0 'done' 'Saved all open work.'
+  assert_concurrent_reply_does_not_change_persist_outcome "$cross_reference" \
+    'stopped: sm1: it answered that its open work is not saved: task store refused the write' \
+    3 blocked 'task store refused the write'
+  pass "T9 an unrelated reply cannot release or mask the save request's own outcome"
 }
 
 # --- T10: one unanswered mate does not hold a confirmed mate behind it -------
@@ -1040,7 +1271,7 @@ test_remote_secondmate_control_relaunch_updates_parent_record() {
   assert_contains "$(cat "$meta")" "effort=default" "setup should start with default effort"
 
   out=$(PATH="$dir/fakebin:$PATH" FM_SSH_BIN="${FM_TEST_SSH_BIN:-ssh}" \
-    FM_HOME="$dir/home" "$ROOT/bin/fm-remote-secondmate-control.sh" \
+    FM_HOME="$dir/home" FM_STATE_OVERRIDE="$dir/home/state" "$ROOT/bin/fm-remote-secondmate-control.sh" \
     relaunch sm2 codex gpt-6-astra high 2>&1); rc=$?
 
   expect_code 0 "$rc" "direct remote relaunch should succeed"$'\n'"$out"
@@ -1056,7 +1287,7 @@ test_remote_secondmate_control_relaunch_updates_parent_record() {
 
   export FM_FAKE_SSH_MODE=fail-relaunch
   out=$(PATH="$dir/fakebin:$PATH" FM_SSH_BIN="${FM_TEST_SSH_BIN:-ssh}" \
-    FM_HOME="$dir/home" "$ROOT/bin/fm-remote-secondmate-control.sh" \
+    FM_HOME="$dir/home" FM_STATE_OVERRIDE="$dir/home/state" "$ROOT/bin/fm-remote-secondmate-control.sh" \
     relaunch sm2 cursor cursor-grok-4.6-high high 2>&1); rc=$?
   unset FM_FAKE_SSH_MODE
 
@@ -1073,10 +1304,444 @@ test_remote_secondmate_control_relaunch_updates_parent_record() {
   pass "T17 direct remote secondmate control relaunch updates parent record and preserves on failure"
 }
 
+# --- T18: only an explicit positive persist answer releases the restart -------
+# A mate that answers that it could not write its open records down, or answers
+# without the requested save receipt, keeps its agent and its conversation:
+# nothing is stopped, no re-read message is sent on top of its answer, and the
+# pass reports the stop in its output and exit status.
+assert_persist_answer_stops_local() {  # <verb> <note> <expected-fragment> <label> [with-receipt] [header]
+  local verb=$1 note=$2 fragment=$3 label=$4 initial=${5:-} header=${6:-} dir out rc
+  dir=$(new_case "stop-$verb")
+  add_local_mate "$dir" sm1
+  arm_answer "$dir" sm1
+  if [ "$initial" = with-receipt ]; then
+    cat > "$dir/fake/on-doorbell" <<'SH'
+#!/usr/bin/env bash
+printf 'done [corr=%s]: Saved all open work.\n' "$FM_PENDING_REPLY_EXISTING_CORR" \
+  >> "$(cat "$FM_FAKE_DIR/answer-status")"
+SH
+    chmod +x "$dir/fake/on-doorbell"
+  fi
+
+  out=$(FM_FAKE_ANSWER_VERB="$verb" FM_FAKE_ANSWER_NOTE="$note" FM_FAKE_ANSWER_HEADER="$header" \
+    run_restart "$dir" fm-sm1); rc=$?
+
+  if [ "$initial" = with-receipt ]; then
+    assert_contains "$(head -1 "$dir/home/state/sm1.status")" ']: Saved all open work.' \
+      "the mate must have sent the receipt before the correction"
+  fi
+  expect_code 3 "$rc" "$label must not count as a clean restart"$'\n'"$out"
+  assert_contains "$out" "stopped: sm1: $fragment" "$label must stop the restart and say why"
+  case "$note" in
+    *'<corr>'*)
+      note=${note#*'<corr>'}
+      note=${note#']'}
+      ;;
+  esac
+  assert_contains "$out" "$note" "$label must carry the mate's own words"
+  assert_not_contains "$out" "restarted: sm1" "$label must not restart the mate"
+  assert_not_contains "$out" "nudged: sm1" "$label must leave the mate untouched, without a re-read message"
+  assert_contains "$out" "summary: 0 of 1 restarted, 0 nudged, 0 unreached, 1 stopped" \
+    "$label must be counted as stopped"
+  ! grep -Eq '^/(exit|quit)$' "$dir/fake/literal" \
+    || fail "$label still stopped the agent"
+  assert_absent "$dir/home/state/sm1.control-relaunch" \
+    "$label still opened a restart transaction"
+  [ "$(grep -c '^: Firstmate instruction waiting: ' "$dir/fake/submitted")" -eq 1 ] \
+    || fail "$label must leave the mate with only the persist request"$'\n'"$(cat "$dir/fake/submitted")"
+}
+
+test_negative_persist_answer_stops_local_restart() {
+  assert_persist_answer_stops_local blocked "could not write the open records" \
+    "it answered that its open work is not saved" "a blocked answer"
+  assert_persist_answer_stops_local failed "task store refused the write" \
+    "it answered that its open work is not saved" "a failed answer"
+  assert_persist_answer_stops_local needs-decision "which records to keep" \
+    "it answered that its open work is not saved" "a needs-decision answer"
+  pass "T18 a negative persist answer stops the local restart and reports it"
+}
+
+test_unclear_persist_answer_stops_local_restart() {
+  assert_persist_answer_stops_local working "looking at it" \
+    "its answer did not confirm that its open work is saved" "a working answer"
+  assert_persist_answer_stops_local note "will get to it" \
+    "its answer did not confirm that its open work is saved" "a note answer"
+  assert_persist_answer_stops_local 'done' "saved one record; the other write failed" \
+    "its answer did not confirm that its open work is saved" "a partial save"
+  assert_persist_answer_stops_local 'done' "Saved all open work. One write failed." \
+    "its answer did not confirm that its open work is saved" "a contradicted receipt"
+  pass "T19 an unclear persist answer stops the local restart and reports it"
+}
+
+test_negative_persist_answer_stops_remote_restart() {
+  local dir out rc
+  dir=$(new_case remote-stop)
+  setup_remote_case "$dir" sm2 ok
+  export FM_FAKE_ANSWER_STATUS="$dir/home/state/sm2.status"
+  out=$(FM_FAKE_ANSWER_VERB=failed FM_FAKE_ANSWER_NOTE="could not write the open records" \
+    run_restart "$dir" fm-sm2); rc=$?
+  unset FM_FAKE_ANSWER_STATUS
+
+  expect_code 3 "$rc" "a remote negative answer must not count as a clean restart"$'\n'"$out"
+  assert_contains "$out" "stopped: sm2: it answered that its open work is not saved" \
+    "a remote negative answer must stop the restart and say why"
+  assert_not_contains "$out" "restarted: sm2" "a remote negative answer must not restart the mate"
+  ! grep -q '^fm-remote-secondmate-control.sh relaunch' "$dir/ssh.log" \
+    || fail "a remote negative answer still crossed the hop to relaunch"$'\n'"$(cat "$dir/ssh.log")"
+  [ "$(grep -c '^fm-remote-secondmate-control.sh send' "$dir/ssh.log")" -eq 1 ] \
+    || fail "a remote negative answer must leave the mate with only the persist request"$'\n'"$(cat "$dir/ssh.log")"
+  pass "T20 a negative persist answer stops the remote restart and reports it"
+}
+
+# A remote mate's receipt and its blocker arrive in one captured delta. The
+# mirror appends them line by line and fetches the blocker's document between
+# them, so the gate must not decide on the half-applied delta.
+test_remote_blocker_in_same_delta_as_receipt_stops_restart() {
+  local dir out rc restart_pid deadline local_exit=0
+  dir=$(new_case remote-mirror-race)
+  setup_remote_case "$dir" sm2 mirror-race
+  add_local_mate "$dir" sm1
+  printf -- '- sm1 - local domain (home: %s; scope: things; projects: p; added 2026-09-03)\n' \
+    "$dir/sm1-home" >> "$dir/home/data/secondmates.md"
+  arm_answer "$dir" sm1
+  FM_FAKE_ROOT="$ROOT" FM_TEST_PERSIST_POLL=16 FM_TEST_PERSIST_WAIT=16 \
+    run_restart "$dir" sm2 sm1 > "$dir/restart.out" &
+  restart_pid=$!
+  deadline=$((SECONDS + 15))
+  until [ -e "$dir/fake/mirror-fetching" ] || [ "$SECONDS" -ge "$deadline" ]; do /bin/sleep 0.05; done
+  assert_present "$dir/fake/mirror-fetching" "the mirror did not fetch the blocker's document"
+  assert_grep 'Saved all open work.' "$dir/home/state/sm2.status" "the receipt must already be visible"
+  assert_no_grep 'blocked [corr=' "$dir/home/state/sm2.status" "the blocker must still be withheld"
+  deadline=$((SECONDS + 12))
+  until [ "$SECONDS" -ge "$deadline" ]; do
+    if grep -Fxq /exit "$dir/fake/submitted"; then
+      local_exit=1
+      break
+    fi
+    /bin/sleep 0.05
+  done
+  : > "$dir/fake/mirror-release"
+  wait "$restart_pid"; rc=$?
+  out=$(cat "$dir/restart.out")
+  assert_equals 1 "$local_exit" "the confirmed local mate did not exit while the remote mirror was busy"$'\n'"$out"
+  assert_equals 0 "$(cat "$dir/fake/mirror-done")" "the held mirror did not finish successfully"
+  assert_grep 'blocked [corr=' "$dir/home/state/sm2.status" \
+    "the mirror must have applied the captured blocker"$'\n'"$(cat "$dir/fake/mirror.log")"
+  expect_code 3 "$rc" "a blocker captured with the receipt must stop the remote restart"$'\n'"$out"
+  assert_contains "$out" "stopped: sm2: it answered that its open work is not saved" \
+    "a blocker captured with the receipt must be reported"
+  assert_contains "$out" "restarted: sm1" "the confirmed local mate must restart"
+  ! grep -q '^fm-remote-secondmate-control.sh relaunch' "$dir/ssh.log" \
+    || fail "the remote mate was relaunched on a half-mirrored reply"$'\n'"$(cat "$dir/ssh.log")"
+  pass "a remote blocker captured with the save receipt stops the restart"
+}
+
+test_failed_remote_batch_cannot_release_restart() {
+  local dir out rc
+  dir=$(new_case remote-mirror-failure)
+  setup_remote_case "$dir" sm2 mirror-failure
+  FM_HOME="$dir/home" FM_PROCEVENT_CLAIM_ROOT="$dir/claims" \
+    "$ROOT/bin/fm-procevent-remote-reply.sh" arm sm2 >/dev/null \
+    || fail "could not arm the remote reply source"
+  out=$(FM_FAKE_ROOT="$ROOT" FM_PROCEVENT_CLAIM_ROOT="$dir/claims" \
+    FM_FAKE_RETIRE_AFTER_INGEST=1 FM_TEST_PERSIST_WAIT=0 run_restart "$dir" sm2); rc=$?
+
+  assert_grep 'remote transport was unavailable' "$dir/fake/mirror.log" \
+    "the batch must fail while fetching the blocker's document"
+  assert_grep 'Saved all open work.' "$dir/home/state/sm2.status" "the failed batch must have exposed its receipt"
+  assert_no_grep 'blocked [corr=' "$dir/home/state/sm2.status" "the failed batch must have withheld its blocker"
+  assert_grep 'retired: remote-reply-sm2' "$dir/fake/mirror-retire.out" "the reply source must be forcibly retired before the gate runs"
+  assert_absent "$dir/home/state/procevent-inbox/remote-reply-sm2.1.result" "forced source retirement did not discard the capture"
+  expect_code 3 "$rc" "a receipt in an uncommitted remote batch must not release the restart"$'\n'"$out"
+  assert_contains "$out" 'nudged: sm2: it did not confirm within 0s' "the unfinished batch must stay undecided through the deadline"
+  assert_no_grep 'fm-remote-secondmate-control.sh relaunch' "$dir/ssh.log" \
+    "the failed batch sent a relaunch command"
+
+  cat > "$dir/fakebin/tail" <<'SH'
+#!/usr/bin/env bash
+command -p tail "$@" || exit "$?"
+case "${*: -1}" in */fake/mirror-result) exit 1 ;; esac
+SH
+  chmod +x "$dir/fakebin/tail"
+  if PATH="$dir/fakebin:$PATH" FM_HOME="$dir/home" FM_FAKE_DIR="$dir/fake" \
+    FM_FAKE_SSH_MODE=ok FM_SSH_BIN="$FM_TEST_SSH_BIN" \
+    "$ROOT/bin/fm-procevent-remote-reply.sh" ingest sm2 "$dir/fake/mirror-result" \
+    > "$dir/read-error.out" 2>&1; then
+    fail "replay committed after a failed payload read"
+  fi
+  assert_grep 'cannot read remote reply payload' "$dir/read-error.out" "replay did not report the payload read failure"
+  assert_absent "$dir/home/state/remote-replies/sm2.cursor" "a failed payload read advanced the cursor"
+  assert_no_grep 'blocked [corr=' "$dir/home/state/sm2.status" "a failed payload read published the blocker"
+
+  printf 'blocked ' >> "$dir/home/state/sm2.status"
+  FM_HOME="$dir/home" FM_FAKE_DIR="$dir/fake" FM_FAKE_SSH_MODE=ok FM_SSH_BIN="$FM_TEST_SSH_BIN" \
+    "$ROOT/bin/fm-procevent-remote-reply.sh" ingest sm2 "$dir/fake/mirror-result" \
+    > "$dir/retry.out" 2>&1 || fail "the failed batch could not be replayed"$'\n'"$(cat "$dir/retry.out")"
+  assert_contains "$(cat "$dir/retry.out")" 'ingested: sm2 appended=1' "replay must apply just the missing blocker"
+  grep -Eq '^blocked \[corr=[0-9a-f]{16}\]: one record was never written, see data/remote-secondmates/sm2/data/save-gap\.md$' \
+    "$dir/home/state/sm2.status" || fail "replay must publish the blocker as a complete status record"
+  pass "an interrupted remote batch cannot authorize restart and can be replayed"
+}
+
+test_remote_replay_discards_torn_replies() {
+  local dir mode out rc
+  for mode in mirror-torn-save mirror-torn-blocker; do
+    dir=$(new_case "$mode")
+    setup_remote_case "$dir" sm2 "$mode"
+    out=$(FM_FAKE_ROOT="$ROOT" FM_TEST_PERSIST_WAIT=0 run_restart "$dir" sm2); rc=$?
+
+    assert_equals 0 "$(cat "$dir/fake/mirror-done")" "the torn reply batch must commit on replay"
+    if [ "$mode" = mirror-torn-save ]; then
+      expect_code 0 "$rc" "replaying the complete save receipt must release restart"$'\n'"$out"
+      assert_contains "$out" 'restarted: sm2' "the torn receipt must not overshadow the complete receipt"
+    else
+      expect_code 3 "$rc" "the replayed blocker must stop restart"$'\n'"$out"
+      assert_contains "$out" 'it answered that its open work is not saved: one record was never written' \
+        "the torn blocker must not obscure the mate's complete reason"
+      assert_no_grep 'fm-remote-secondmate-control.sh relaunch' "$dir/ssh.log" "the replayed blocker still released restart"
+    fi
+  done
+  pass "remote replay uses the complete save receipt or blocker after a torn append"
+}
+
+test_same_size_remote_reply_releases_next_poll() {
+  local dir out rc first_reads quiet_reads real_restart="$RESTART"
+  if [ "$(uname -s)" != Linux ]; then
+    echo '# skipping same-size remote replay (requires the GNU stat fixture)'
+    return 0
+  fi
+  dir=$(new_case remote-same-size-replay)
+  setup_remote_case "$dir" sm2 mirror-same-size
+  : > "$dir/home/state/sm2.status"
+  cat > "$dir/fakebin/stat" <<'SH'
+#!/usr/bin/env bash
+if [ "${*: -1}" = "$FM_STATE_OVERRIDE/sm2.status" ]; then
+  snapshot="$FM_FAKE_DIR/status-stat"
+  if [ ! -f "$snapshot" ]; then
+    command -p stat "$@" > "$snapshot" || exit "$?"
+  fi
+  cat "$snapshot"
+else
+  command -p stat "$@"
+fi
+SH
+  cat > "$dir/fake/on-poll-sleep" <<'SH'
+#!/usr/bin/env bash
+set -eu
+status="$FM_STATE_OVERRIDE/sm2.status"
+case "$1" in
+  7)
+    wc -c < "$status" > "$FM_FAKE_DIR/before-size"
+    "$FM_FAKE_ROOT/bin/fm-procevent-remote-reply.sh" ingest sm2 "$FM_FAKE_DIR/mirror-result" \
+      > "$FM_FAKE_DIR/mirror.log" 2>&1
+    cp "$status" "$FM_FAKE_DIR/mirrored-status"
+    ;;
+  14) : > "$status" ;;
+esac
+SH
+  chmod +x "$dir/fakebin/stat"
+  install_poll_clock "$dir"
+  install_status_read_observer "$dir"
+
+  out=$(FM_FAKE_ROOT="$ROOT" FM_TEST_PERSIST_WAIT=28 FM_TEST_PERSIST_POLL=7 FM_FAKE_RESTART="$real_restart" \
+    RESTART="$dir/fakebin/observe-status" run_restart "$dir" sm2); rc=$?
+
+  assert_present "$dir/fake/status-stat" "the initial poll must have sampled the coarse metadata"
+  assert_grep 'ingested: sm2 appended=1' "$dir/fake/mirror.log" "ingest must commit the save receipt"
+  grep -Fxq "offset=$(wc -c < "$dir/fake/remote-log")" "$dir/home/state/remote-replies/sm2.cursor" \
+    || fail 'ingest must advance the committed cursor over the save receipt'
+  cmp -s "$dir/fake/mirror-payload" "$dir/fake/mirrored-status" \
+    || fail 'the complete save receipt must replace the unrelated torn line'
+  assert_equals "$(cat "$dir/fake/before-size")" "$(wc -c < "$dir/fake/mirrored-status")" \
+    'the committed replacement must keep the same byte count'
+  expect_code 0 "$rc" "the save receipt must release restart on the next poll"$'\n'"$out"
+  assert_contains "$out" 'restarted: sm2' 'the reply available for only one poll must release restart'
+  read -r first_reads quiet_reads _ < "$dir/fake/status-reads" || fail 'could not read remote poll counts'
+  assert_equals '1 0' "$first_reads $quiet_reads" 'only the first remote poll should read before ingest'
+  pass 'an unchanged remote log is skipped and a committed reply releases the next poll'
+}
+
+test_save_reason_is_terminal_safe() {
+  local dir out rc
+  dir=$(new_case display-safe)
+  add_local_mate "$dir" sm1
+  arm_answer "$dir" sm1
+  out=$(FM_FAKE_ANSWER_VERB=blocked FM_FAKE_ANSWER_NOTE=$'diagnostic \033[2Krow\rend\177' run_restart "$dir" sm1); rc=$?
+
+  expect_code 3 "$rc" "the terminal-formatted blocker must still stop restart"
+  assert_contains "$out" 'stopped: sm1: it answered that its open work is not saved: diagnostic ?[2Krow?end?' \
+    "the stop should report printable diagnostic text"
+  assert_not_contains "$out" $'\033' "the report must not emit terminal escapes"
+  pass "the restart stop reason is safe to print in a terminal"
+}
+
+test_negative_or_unclear_reply_vetoes_save_receipt() {
+  assert_persist_answer_stops_local blocked 'one record was never written' \
+    'it answered that its open work is not saved' 'a blocked correction' with-receipt
+  assert_persist_answer_stops_local blocked 'one record was never written' \
+    'it answered that its open work is not saved' 'a recovery correction with repeated correlation' \
+    with-receipt 'blocked <corr> <corr> [key=save]'
+  assert_persist_answer_stops_local blocked 'one record was never written' \
+    'it answered that its open work is not saved' 'a correction with intervening tags' \
+    with-receipt 'blocked [key=save] [source=recovery] [<corr>]'
+  assert_persist_answer_stops_local blocked 'one record was never written' \
+    'it answered that its open work is not saved' 'a correction with brackets inside a source tag' \
+    with-receipt 'blocked [<corr>] [source=retry[2]]'
+  assert_persist_answer_stops_local blocked '[<corr>] one record could not be written' \
+    'it answered that its open work is not saved' 'a correction with a bracketed note-head correlation' \
+    with-receipt blocked
+  assert_persist_answer_stops_local blocked '<corr> one record could not be written' \
+    'it answered that its open work is not saved' 'a correction with a bare note-head correlation' \
+    with-receipt blocked
+  assert_persist_answer_stops_local blocked '[key=save] [<corr>] one record was never written' \
+    'it answered that its open work is not saved' 'a bracketed correlation after a note-head key' \
+    with-receipt blocked
+  assert_persist_answer_stops_local blocked '[key=save] <corr> one record was never written' \
+    'it answered that its open work is not saved' 'a bare correlation after a note-head key' \
+    with-receipt blocked
+  assert_persist_answer_stops_local note 'I may have missed a record' \
+    'its answer did not confirm that its open work is saved' 'an unclear correction' with-receipt
+  pass "a negative or unclear correction vetoes an earlier save receipt"
+}
+
+test_non_utf8_correction_vetoes_save_receipt() {
+  local utf8_locale
+  utf8_locale=$(locale -a | awk 'tolower($0) ~ /utf-?8$/ { print; exit }')
+  LC_ALL="${utf8_locale:-C}" assert_persist_answer_stops_local blocked \
+    $'one record was never written: caf\351' \
+    'it answered that its open work is not saved' 'a non-UTF-8 correction' with-receipt
+  pass "a non-UTF-8 correction vetoes an earlier save receipt"
+}
+
+test_incomplete_save_evidence_stops_restart() {
+  local mode dir out rc expected
+  for mode in unterminated scan-error; do
+    dir=$(new_case "$mode")
+    add_local_mate "$dir" sm1
+    cat > "$dir/fake/on-doorbell" <<'SH'
+#!/usr/bin/env bash
+corr=${FM_PENDING_REPLY_EXISTING_CORR:-}
+[ -n "$corr" ] || exit 0
+status="${FM_FAKE_DIR%/fake}/home/state/sm1.status"
+printf 'done [corr=%s]: Saved all open work.' "$corr" >> "$status"
+if [ "$FM_FAKE_SAVE_MODE" = scan-error ]; then
+  printf '\nblocked [corr=%s]: one record was never written\n' "$corr" >> "$status"
+fi
+SH
+    chmod +x "$dir/fake/on-doorbell"
+
+    if [ "$mode" = scan-error ]; then
+      cat > "$dir/fakebin/grep" <<'SH'
+#!/usr/bin/env bash
+case "${1:-}:${3:-}" in
+  -aF:corr=*)
+    head -1 "${FM_FAKE_DIR%/fake}/home/state/sm1.status"
+    exit 2
+    ;;
+esac
+command -p grep "$@"
+SH
+      chmod +x "$dir/fakebin/grep"
+      expected='the parent status scan failed'
+    else
+      expected='unterminated status line'
+    fi
+
+    out=$(FM_FAKE_SAVE_MODE="$mode" FM_TEST_PERSIST_WAIT=0 run_restart "$dir" sm1); rc=$?
+
+    if [ "$mode" = scan-error ]; then
+      assert_grep 'one record was never written' "$dir/home/state/sm1.status" \
+        "the status file must contain the correction hidden by the scan error"
+    else
+      [ "$(tail -c 1 "$dir/home/state/sm1.status")" = . ] \
+        || fail "the partial receipt fixture must end before a newline"
+    fi
+    expect_code 3 "$rc" "$mode save evidence must not release the restart"$'\n'"$out"
+    if [ "$mode" = scan-error ]; then
+      assert_contains "$out" 'stopped: sm1: Firstmate could not read the evidence of whether its open work is saved' \
+        "a failed status scan must be reported as unreadable evidence, not as the mate's answer"
+      assert_not_contains "$out" 'its answer did not confirm' \
+        "a failed status scan must not claim an answer was observed"
+    else
+      assert_contains "$out" 'stopped: sm1: its answer did not confirm that its open work is saved' \
+        "$mode save evidence must be reported as unclear"
+    fi
+    assert_contains "$out" "$expected" "the pass must report why $mode save evidence was inconclusive"
+    ! grep -Eq '^/(exit|quit)$' "$dir/fake/literal" \
+      || fail "$mode save evidence sent an exit command"
+  done
+  pass "a partial line or failed status scan cannot release the restart"
+}
+
+test_unrelated_headers_do_not_veto_save_receipt() {
+  local dir out rc
+  dir=$(new_case tag-first)
+  add_local_mate "$dir" sm1
+  arm_answer "$dir" sm1
+  cat > "$dir/fakebin/openssl" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' abcdef0123456789
+SH
+  chmod +x "$dir/fakebin/openssl"
+  cat > "$dir/fake/on-doorbell" <<'SH'
+#!/usr/bin/env bash
+corr=${FM_PENDING_REPLY_EXISTING_CORR:-}
+[ -n "$corr" ] || exit 0
+printf '[key=save] blocked corr=%s: still writing\n' "$corr" \
+  >> "$(cat "$FM_FAKE_DIR/answer-status")"
+printf 'blocked [corr=%s]: a different correlation\n' "$(printf '%s' "$corr" | tr 'a-f' 'A-F')" \
+  >> "$(cat "$FM_FAKE_DIR/answer-status")"
+printf 'blocked [corr=ffffffffffffffff]: [corr=%s] another request is blocked\n' "$corr" \
+  >> "$(cat "$FM_FAKE_DIR/answer-status")"
+SH
+  chmod +x "$dir/fake/on-doorbell"
+
+  out=$(run_restart "$dir" sm1); rc=$?
+
+  assert_grep '[key=save] blocked corr=' "$dir/home/state/sm1.status" \
+    "the tag-first status must be present on the parent channel"
+  assert_grep 'blocked [corr=ABCDEF0123456789]' "$dir/home/state/sm1.status" \
+    "the case-changed reply must be present on the parent channel"
+  assert_grep 'blocked [corr=ffffffffffffffff]: [corr=abcdef0123456789]' "$dir/home/state/sm1.status" \
+    "the reply with conflicting header and note correlations must be present on the parent channel"
+  expect_code 0 "$rc" "only a reply with the issued correlation and a leading verb can veto the receipt"$'\n'"$out"
+  assert_contains "$out" 'restarted: sm1' "the pass must report the restart"
+  assert_grep '/exit' "$dir/fake/submitted" "the mate must receive the exit command"
+  pass "tag-first and differently correlated replies do not veto a save receipt"
+}
+
+test_operator_close_does_not_count_as_a_save_reply() {
+  local dir out rc
+  dir=$(new_case operator-close)
+  add_local_mate "$dir" sm1
+  cat > "$dir/fake/on-doorbell" <<'SH'
+#!/usr/bin/env bash
+corr=${FM_PENDING_REPLY_EXISTING_CORR:-}
+[ -n "$corr" ] || exit 0
+printf 'resolved [key=pending-reply-%s]: pending-reply-resolved: task=sm1 pending-reply-id=%s via=operator-resolve-key\n' \
+  "$corr" "$corr" >> "${FM_FAKE_DIR%/fake}/home/state/sm1.status"
+SH
+  chmod +x "$dir/fake/on-doorbell"
+
+  out=$(FM_TEST_PERSIST_WAIT=0 run_restart "$dir" sm1); rc=$?
+
+  assert_grep 'via=operator-resolve-key' "$dir/home/state/sm1.status" \
+    "the operator close must be present on the parent channel"
+  expect_code 3 "$rc" "an operator close does not confirm a save"$'\n'"$out"
+  assert_contains "$out" 'nudged: sm1: it did not confirm within 0s' \
+    "an operator close without a mate reply follows the timeout path"
+  assert_not_contains "$out" 'stopped: sm1' "an operator close is not a mate reply"
+  ! grep -Eq '^/(exit|quit)$' "$dir/fake/literal" \
+    || fail "an operator close released the restart"
+  pass "an operator closure leaves the save request unanswered at the restart gate"
+}
+
+test_usage_includes_all_exit_statuses
 test_persist_gates_and_asks_only_for_open_records
 test_persist_precedes_restart
 test_arrived_answer_precedes_deadline_check
 test_answer_between_resolution_and_timeout_wins
+test_silent_unchanged_log_is_not_rescanned
 test_unprovable_runtime_falls_back
 test_unknown_mate_is_accounted_for
 test_refused_restart_falls_back_without_claiming_a_reload
@@ -1088,7 +1753,7 @@ test_remote_exit_timeout_keeps_first_diagnostic
 test_unreachable_host_is_reported_unknown
 test_slow_exit_dialog_observation_does_not_block_restart
 test_slow_local_exit_dialog_observation_does_not_block_restart
-test_concurrent_reply_cannot_release_persist_gate
+test_concurrent_reply_does_not_change_persist_outcome
 test_persist_waits_are_polled_together
 test_post_stop_failure_is_reported_unreached
 test_lost_lifecycle_enter_cannot_complete_restart
@@ -1098,5 +1763,18 @@ test_result_published_while_reaping_is_honored
 test_already_current_mate_restarts_end_to_end
 test_already_current_unprovable_mate_stays_on_the_nudge_path
 test_remote_secondmate_control_relaunch_updates_parent_record
+test_negative_persist_answer_stops_local_restart
+test_unclear_persist_answer_stops_local_restart
+test_negative_persist_answer_stops_remote_restart
+test_remote_blocker_in_same_delta_as_receipt_stops_restart
+test_failed_remote_batch_cannot_release_restart
+test_remote_replay_discards_torn_replies
+test_same_size_remote_reply_releases_next_poll
+test_save_reason_is_terminal_safe
+test_negative_or_unclear_reply_vetoes_save_receipt
+test_non_utf8_correction_vetoes_save_receipt
+test_incomplete_save_evidence_stops_restart
+test_unrelated_headers_do_not_veto_save_receipt
+test_operator_close_does_not_count_as_a_save_reply
 
 echo "# all fm-secondmate-restart tests passed"

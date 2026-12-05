@@ -106,7 +106,9 @@ fm_backend_tmux_container_ensure() {  # [session]
     session=$(fm_backend_tmux_launch_session) || return 1
   fi
   if [ -z "${TMUX:-}" ]; then
-    tmux has-session -t "=$session" 2>/dev/null || tmux new-session -d -s "$session" || return 1
+    tmux has-session -t "=$session" 2>/dev/null || (
+      fm_session_owner_clear && tmux new-session -d -s "$session"
+    ) || return 1
   fi
   printf '%s\n' "$session"
 }
@@ -118,7 +120,9 @@ fm_backend_tmux_create_task() {  # <session> <window-name> <proj-abs>
     echo "error: window $ses:$wname already exists" >&2
     return 1
   fi
-  target=$(tmux new-window -dP -F "$format" -t "=$ses:" -n "$wname" -c "$proj_abs") || return 1
+  target=$(
+    fm_session_owner_clear && tmux new-window -dP -F "$format" -t "=$ses:" -n "$wname" -c "$proj_abs"
+  ) || return 1
   if [ "$format" = "$FM_TMUX_PANE_FORMAT" ]; then
     [[ $target =~ $FM_TMUX_PANE_PATTERN ]] || return 1
   fi
@@ -162,6 +166,99 @@ fm_backend_tmux_kill() {  # <recorded-or-bound-target>
   else
     [ "$?" -eq 1 ]
   fi
+}
+
+# Close an aborted spawn's created window only while its identity and
+# recorded names still match. Relaunch retains its native window-ID guard.
+# A zero status does not prove the window closed.
+fm_backend_tmux_kill_created() (  # <session:window> <creation-binding-or-window-id>
+  local target=${1:-} id=${2:-} session window condition context identity=''
+  case "$target" in
+    :*|*:|*:*:*) return 1 ;;
+    *:*) session=${target%%:*}; window=${target#*:} ;;
+    *) return 1 ;;
+  esac
+  if [[ "$id" =~ $FM_TMUX_PANE_PATTERN ]]; then
+    context="${BASH_REMATCH[3]}:${BASH_REMATCH[4]}"
+    identity="${BASH_REMATCH[1]}:${BASH_REMATCH[2]}:$context"
+  elif [[ "$id" =~ ^@[0-9]+$ ]]; then
+    context=$id
+  else
+    return 1
+  fi
+  condition="#{&&:#{==:#{session_name},$(fm_tmux_format_literal "$session")},#{==:#{window_name},$(fm_tmux_format_literal "$window")}}"
+  # shellcheck source=bin/fm-timeout-lib.sh
+  . "$FM_BACKEND_LIB_DIR/fm-timeout-lib.sh" || return 1
+  if [ -n "$identity" ]; then
+    condition="#{&&:#{==:#{pid}:#{start_time}:#{session_id}:#{window_id},$identity},$condition}"
+    fm_run_timed --kill 5 tmux if-shell -F -t "$context" "$condition" "kill-window -t '$context'" 2>/dev/null
+  else
+    condition="#{&&:#{==:#{window_id},$id},$condition}"
+    fm_run_timed --kill 5 tmux if-shell -F -t "$context" "$condition" "kill-window -t $id" 2>/dev/null
+  fi
+)
+
+# Teardown snapshots the exact window and every pane PID before checking
+# caller ancestry. The server compares that snapshot again before closing.
+FM_TMUX_CLOSE_SNAPSHOT_FORMAT='#{window_id}:#{pid}:#{session_id}:#{window_name}:#{P:#{pane_pid}:#{pane_id}:#{pane_tty}:}'
+FM_TMUX_CLOSE_SNAPSHOT_PATTERN='^@[0-9]+:[1-9][0-9]*:\$[0-9]+:[a-zA-Z0-9._-]+:([1-9][0-9]*:%[0-9]+:/dev/[[:alnum:]][[:alnum:]/._-]*:)+$'
+fm_backend_tmux_close_session_match() {
+  local session=$1 prefix literal=
+  while [[ "$session" == *['#,}']* ]]; do
+    prefix=${session%%['#,}']*}
+    session=${session#"$prefix"}
+    literal+="$prefix#{=-1;l:#${session:0:1}}"
+    session=${session:1}
+  done
+  printf '#{==:#{session_name},%s%s}' "$literal" "$session"
+}
+
+fm_backend_tmux_close_snapshot() {  # <session:window>
+  local target=$1 window=${1#*:} session_match inventory row window_count rows=0 snapshot=
+  case "$target" in
+    *:*:*|:*|*:) return 1 ;;
+    *:*) ;;
+    *) return 1 ;;
+  esac
+  # Keep the literal task window name safe to interpolate into a tmux format.
+  [[ "$window" =~ ^[a-zA-Z0-9._-]+$ ]] || return 1
+  session_match=$(fm_backend_tmux_close_session_match "${target%%:*}")
+  inventory=$(tmux list-windows -t "=${target%%:*}:" \
+    -F "#{?#{&&:$session_match,#{==:#{window_name},$window}},$FM_TMUX_CLOSE_SNAPSHOT_FORMAT,-}|#{E:session_windows}" 2>/dev/null) || return 1
+  window_count=${inventory%%$'\n'*}
+  window_count=${window_count##*|}
+  [[ "$window_count" =~ ^[1-9][0-9]*$ ]] || return 1
+  while IFS= read -r row; do
+    [[ "$row" == *"|$window_count" ]] || return 1
+    rows=$((rows + 1))
+    row=${row%|*}
+    [ "$row" = - ] && continue
+    [[ -z "$snapshot" && "$row" =~ $FM_TMUX_CLOSE_SNAPSHOT_PATTERN ]] || return 1
+    snapshot=$row
+  done <<< "$inventory"
+  [[ "$rows" = "$window_count" && -n "$snapshot" ]] || return 1
+  printf '%s\n' "$snapshot"
+}
+
+fm_backend_tmux_close_if_unchanged() {  # <session:window> <verified-close-snapshot> [bound-pane]
+  local target=$1 snapshot=$2 binding=${3:-} window_id server_pid session_id window_name scoped_target result
+  local session_match snapshot_match matching_windows
+  [[ "$snapshot" =~ $FM_TMUX_CLOSE_SNAPSHOT_PATTERN ]] || return 1
+  IFS=: read -r window_id server_pid session_id window_name _ <<< "$snapshot"
+  scoped_target="$session_id:$window_id"
+  session_match=$(fm_backend_tmux_close_session_match "${target%%:*}")
+  snapshot_match="#{&&:$session_match,#{==:$FM_TMUX_CLOSE_SNAPSHOT_FORMAT,$snapshot}}"
+  if [ -n "$binding" ]; then
+    [[ "$binding" =~ $FM_TMUX_PANE_PATTERN ]] || return 1
+    [ "${BASH_REMATCH[1]}:${BASH_REMATCH[3]}:${BASH_REMATCH[4]}" = "$server_pid:$scoped_target" ] &&
+      [[ "$snapshot" == *":${BASH_REMATCH[5]}:"* ]] || return 1
+    snapshot_match="#{&&:#{==:#{start_time},${BASH_REMATCH[2]}},$snapshot_match}"
+  fi
+  matching_windows="#{W:#{?#{==:#{window_name},$window_name},#{window_id},}}"
+  result=$(tmux if-shell -F -t "$scoped_target" \
+    "#{?#{&&:$snapshot_match,#{==:$matching_windows,$window_id}},1,0}" \
+    "kill-window -t '$scoped_target'" 'display-message -p changed' 2>/dev/null) || return 1
+  [ -z "$result" ]
 }
 
 # fm_backend_tmux_current_command: <target>'s live foreground process name -

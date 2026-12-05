@@ -1,8 +1,8 @@
 # shellcheck shell=bash
 
-fm_workset_scan_due() {  # <store-directory> <workset-directory>
+fm_workset_scan_due() {  # <store-directory> <workset-directory> [checkpoint-name]
   local store=$1 workset=$2 checked stamp
-  checked="$workset/.legacy-checked"
+  checked="$workset/${3:-.legacy-checked}"
   [ ! -L "$workset" ] && [ ! -L "$workset/.ready-v1" ] \
     && [ ! -L "$checked" ] || return 2
   (umask 077; mkdir -p "$workset") || return 2
@@ -23,10 +23,10 @@ fm_workset_scan_due() {  # <store-directory> <workset-directory>
   return 0
 }
 
-fm_workset_scan_complete() {  # <workset-directory>
+fm_workset_scan_complete() {  # <workset-directory> [checkpoint-name]
   local stamp=${FM_WORKSET_SCAN_STAMP:-}
   [ -n "$stamp" ] && [ -f "$stamp" ] || return 1
-  mv -f -- "$stamp" "$1/.legacy-checked" || return 1
+  mv -f -- "$stamp" "$1/${2:-.legacy-checked}" || return 1
   FM_WORKSET_SCAN_STAMP=
 }
 
