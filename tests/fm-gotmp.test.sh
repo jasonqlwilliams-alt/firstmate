@@ -120,7 +120,9 @@ test_teardown_removes_tasktmp_dir() {
   if [ "${1:-}" = legacy-loop ]; then
     legacy=$(mktemp -d /tmp/fm-legacy-loop-XXXXXX) || fail "could not allocate legacy loop fixture"
     FM_TEST_CLEANUP_DIRS+=("$legacy")
-    rmdir "$legacy" && ln -s "$legacy" "$legacy" || fail "could not create the legacy symlink loop"
+    if ! rmdir "$legacy" || ! ln -s "$legacy" "$legacy"; then
+      fail "could not create the legacy symlink loop"
+    fi
     id=${legacy#/tmp/fm-}
   fi
   local task_tmp="$TMP_ROOT/fm-$id"
@@ -148,7 +150,9 @@ test_teardown_handles_tasktmp_parent_loop() {
   fake=$(make_fake_root "$id" "$task_tmp")
   cp "$fake/state/$id.meta" "$fake/meta.before"
   if [ "$phase" = initial ]; then
-    mv "$parent" "$parent-saved" && ln -s "$parent" "$parent" || fail "could not create the parent loop"
+    if ! mv "$parent" "$parent-saved" || ! ln -s "$parent" "$parent"; then
+      fail "could not create the parent loop"
+    fi
   else
     cat > "$fake/bin/fm-remote-job-reap-orphans.sh" <<'SH'
 #!/usr/bin/env bash
@@ -417,7 +421,9 @@ test_teardown_preserves_tasktmp_when_legacy_alias_is_uninspectable() {
   restricted="$TMP_ROOT/$id-archive"
   task_tmp="$TMP_ROOT/$id-private"
   mkdir -p "$restricted/legacy" "$task_tmp/gotmp"
-  rmdir "$legacy" && ln -s "$restricted/legacy" "$legacy" || fail "could not link the legacy alias"
+  if ! rmdir "$legacy" || ! ln -s "$restricted/legacy" "$legacy"; then
+    fail "could not link the legacy alias"
+  fi
   printf 'build output\n' > "$task_tmp/gotmp/artifact"
   chmod 600 "$restricted"
   if (cd "$legacy") 2>/dev/null; then
@@ -507,8 +513,9 @@ test_teardown_preserves_shared_tasktmp() {
       ;;
     canonical-target)
       task_tmp="$TMP_ROOT/shared-target"
-      mv "$legacy_task_tmp" "$task_tmp" &&
-        ln -s "$task_tmp" "$legacy_task_tmp" || fail "could not link the legacy name to the canonical target"
+      if ! mv "$legacy_task_tmp" "$task_tmp" || ! ln -s "$task_tmp" "$legacy_task_tmp"; then
+        fail "could not link the legacy name to the canonical target"
+      fi
       [ "$task_tmp" = "$(cd -P -- "$task_tmp" && pwd -P)" ] || fail "the recorded target is not canonical"
       ;;
     relative)

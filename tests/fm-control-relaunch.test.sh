@@ -592,8 +592,9 @@ test_relaunch_does_not_touch_legacy_root_repointed_during_lookup() {
   add_ship_task "$dir" "$id" claude
   mkdir -p "$dir/scratch/fm-$id"
   recorded="$dir/scratch/fm-$id"
-  mv "$legacy" "$dir/prior-legacy" && ln -s "$dir/prior-legacy" "$legacy" \
-    || fail "could not set up the legacy symlink"
+  if ! mv "$legacy" "$dir/prior-legacy" || ! ln -s "$dir/prior-legacy" "$legacy"; then
+    fail "could not set up the legacy symlink"
+  fi
   [ "$legacy" -ef "$dir/prior-legacy" ] && [ ! "$legacy" -ef "$recorded" ] \
     || fail "the legacy name must initially identify a different directory"
   printf 'tasktmp=%s\n' "$recorded" >> "$dir/home/state/$id.meta"
@@ -639,7 +640,9 @@ test_relaunch_does_not_reuse_legacy_root_by_another_spelling() {
       relative) recorded="fm-$id" ;;
       canonical-target)
         recorded="$dir/shared-target"
-        mv "$legacy" "$recorded" && ln -s "$recorded" "$legacy" || fail "could not link the legacy name to the canonical target"
+        if ! mv "$legacy" "$recorded" || ! ln -s "$recorded" "$legacy"; then
+          fail "could not link the legacy name to the canonical target"
+        fi
         [ "$recorded" = "$(cd -P -- "$recorded" && pwd -P)" ] && [ "$recorded" -ef "$legacy" ] \
           || fail "the recorded target is not the canonical directory behind the legacy name"
         ;;
@@ -2200,7 +2203,7 @@ test_control_relaunch_recreates_a_missing_endpoint() {
 }
 
 test_herdr_relaunch_recreates_missing_endpoint_without_confusing_worker_pane_for_launcher() {
-  local scenario=${1:-normal} dir out rc task_tmp=/tmp/fm-rl-hmiss meta shell_pid= shell_survived=0 ps_bin=ps
+  local scenario=${1:-normal} dir out rc task_tmp=/tmp/fm-rl-hmiss meta shell_pid='' shell_survived=0 ps_bin=ps
   dir=$(new_case "missing-herdr-$scenario" rl-hmiss)
   add_ship_task "$dir" rl-hmiss claude
   meta="$dir/home/state/rl-hmiss.meta"

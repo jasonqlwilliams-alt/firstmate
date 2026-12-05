@@ -2432,7 +2432,7 @@ teardown_orca_close_and_remove_task_tmp() {
 
 task_pids_under_roots() {  # <scanner> <worktree>
   TASK_PIDS=
-  local scanner=$1 worktree=$2 resolved pids ancestry_scan task_tmp= current_task_tmp
+  local scanner=$1 worktree=$2 resolved pids ancestry_scan task_tmp='' current_task_tmp
   local status=0 inventory
   local -a roots=()
   if [ -n "$worktree" ] && [ -d "$worktree" ]; then
