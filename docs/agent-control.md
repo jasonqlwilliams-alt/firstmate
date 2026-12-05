@@ -80,7 +80,7 @@ The same doorbell guard applies to watcher re-rings and on the remote secondmate
 Recorded local typed and key sends recheck the route and read the current harness under the task's lifecycle lock, then hold it through submission or the key and any harness-specific follow-up.
 A local `$`-prefixed task send reads the current harness under that same lock before choosing the inbox or typed route.
 Prose and fire-and-forget steers to task selectors can enqueue under the task metadata lock while lifecycle control is busy.
-Doorbells verify the recorded backend and target under that lock and use the current recorded harness to choose the composer guard.
+Doorbells verify the recorded backend and target under the lifecycle lock and use the current recorded harness to choose the composer guard.
 Local doorbells allow up to seven seconds for the liveness probe and up to seven seconds for each composer read.
 A timeout stops the ring and leaves the steer queued.
 A remote host that accepts the doorbell budget shares up to 15 seconds across the home-bound liveness probe and all screen reads after enqueue, with a lower limit for shorter parent transport windows.
