@@ -921,7 +921,7 @@ test_pi_stale_trigger_uses_its_task() {
       trigger='stale: fm-a (routine reminder)'
       queue=$(printf '1\t1\tsignal\ttask-a.status\tneeds-decision: task-a.status\n2\t2\tstale\tfm-a\t%s\n' "$trigger")
       ;;
-    named-loss|second-loss|shared-stale|moved-stale)
+    named-loss|vanished-marker|second-loss|shared-stale|moved-stale)
       live=z-live
       lost=a-lost
       lost_window=shared:w1:p2
@@ -942,6 +942,9 @@ test_pi_stale_trigger_uses_its_task() {
       trigger=$loss
       case "$scenario" in shared-stale|moved-stale) trigger='stale: shared:w1:p2' ;; esac
       queue=$(printf '1\t1\tstale\tshared:w1:p2\tstale: shared:w1:p2\n2\t2\tstale\tshared:w1:p2\t%s\n3\t3\tstale\tshared:w1:p3\tstale: shared:w1:p3\n' "$loss")
+      # A later successful presence check removes the marker while the loss wake
+      # is still unread; the named row must still stay on main.
+      [ "$scenario" != vanished-marker ] || rm -f "$home/state/$lost.missing-endpoint"
       if [ "$scenario" = second-loss ]; then
         printf 'project=%s/projects/lost\nbackend=herdr\nwindow=shared:w1:p2\nspawn_gen=new\n' "$home" > "$home/state/$lost.meta"
         queue+=$(printf '\n4\t4\tstale\tshared:w1:p2\t%s\n' "$loss")
@@ -4065,6 +4068,7 @@ test_pi_main_only_check_classes_stay_on_main
 test_pi_captain_held_signal_stays_on_main
 test_pi_stale_trigger_uses_its_task pending-reply
 test_pi_stale_trigger_uses_its_task named-loss
+test_pi_stale_trigger_uses_its_task vanished-marker
 test_pi_stale_trigger_uses_its_task second-loss
 test_pi_stale_trigger_uses_its_task shared-stale
 test_pi_stale_trigger_uses_its_task moved-stale

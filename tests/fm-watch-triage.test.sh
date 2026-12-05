@@ -4317,6 +4317,8 @@ SH
     done
     for i in $(seq 1 300); do
       grep -q 'absorbed stale (paused' "$state/.watch-triage.log" 2>/dev/null && break
+      kill -0 "$pid" 2>/dev/null \
+        || fail "[$mode] the old record's title match cleared and repeated the live pause reminder: $(cat "$out")"
       sleep 0.1
     done
     grep -q 'absorbed stale (paused' "$state/.watch-triage.log" 2>/dev/null \
