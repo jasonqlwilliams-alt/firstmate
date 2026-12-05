@@ -4077,7 +4077,7 @@ esac
 SH
   chmod +x "$fakebin/zellij"
   # This fixture sets its own home and pause interval before launching the watcher.
-  # shellcheck disable=SC2031
+  # shellcheck disable=SC2030,SC2031
   export FM_HOME="$dir" FM_PAUSE_RESURFACE_SECS=240
   fm_write_meta "$state/mate.meta" window=test:7 backend=zellij kind=secondmate spawn_gen=current
   printf '%s\n' mate > "$dir/tab"
@@ -4093,7 +4093,7 @@ SH
   assert_present "$throttle" "the first pause did not record a recheck"
   ack_stopped_cycle "$state" || fail "could not acknowledge the first Zellij pause"
   # This assignment applies to the watcher launches after acknowledgement.
-  # shellcheck disable=SC2031
+  # shellcheck disable=SC2030,SC2031
   export FM_WATCH_HANDLING_SUCCESSOR=1
 
   reminder=$(file_mtime "$throttle")
@@ -4211,7 +4211,7 @@ SH
   esac
   chmod +x "$fakebin/$backend"
   # This fixture sets its own home and pause interval before launching the watcher.
-  # shellcheck disable=SC2031
+  # shellcheck disable=SC2030,SC2031
   export FM_HOME="$dir" FM_PAUSE_RESURFACE_SECS=240
   throttle="$state/.paused-resurfaced-$key"
   printf 'paused: waiting for the first release\n' > "$statusf"
@@ -4225,7 +4225,7 @@ SH
   assert_present "$throttle" "[$backend] the first pause did not record a recheck"
   ack_stopped_cycle "$state" || fail "[$backend] could not acknowledge the first pause"
   # This assignment applies to the watcher launches after acknowledgement.
-  # shellcheck disable=SC2031
+  # shellcheck disable=SC2030,SC2031
   export FM_WATCH_HANDLING_SUCCESSOR=1
 
   # The mate resumes and then declares a fresh wait while its pane is unreadable.
@@ -4303,7 +4303,7 @@ SH
     # shellcheck disable=SC2031
     export FM_WATCH_HANDLING_SUCCESSOR=1
     case "$mode" in
-      distinct) old=old-a ;;
+      distinct) old='old-a' ;;
       overlap) old="$tag-a" ;;
     esac
     fm_write_meta "$state/$old.meta" window=test:7 backend=zellij kind=secondmate spawn_gen=old
