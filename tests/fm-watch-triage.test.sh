@@ -2536,8 +2536,8 @@ SH
 )
 
 test_released_tmux_loss_survives_main_ack() (
-  local dir state fakebin out marker target=test:fm-mate loss pid='' i
-  dir=$(make_case released-tmux-loss)
+  local mode=$1 dir state fakebin out marker target=test:fm-mate loss pid='' i
+  dir=$(make_case "released-tmux-loss-$mode")
   state="$dir/state"; fakebin="$dir/fakebin"; out="$dir/watch.out"
   marker="$state/mate.missing-endpoint"
   loss="stale: $target (the recorded endpoint is gone)"
@@ -2554,11 +2554,25 @@ test_released_tmux_loss_survives_main_ack() (
     || fail "could not activate the branch grant"
   FM_STATE_OVERRIDE="$state" "$ROOT/bin/fm-wake-grant.sh" publish released-loss 1 \
     || fail "could not reserve the first loss for the branch"
+  if [ "$mode" = presented ]; then
+    FM_STATE_OVERRIDE="$state" FM_SUPERVISION_ACTOR=branch "$DRAIN" > "$dir/branch.out" 2> "$dir/branch.err" \
+      || fail "could not present the first tmux loss to the branch"
+    assert_contains "$(cat "$dir/branch.out")" "$loss" "the branch did not present the loss"
+    assert_contains "$(cat "$dir/branch.err")" "--ack-through 1 " "the branch did not offer to acknowledge the first loss"
+  fi
   append_wake "$state" check unrelated 'check: unrelated' || fail "could not queue the main wake"
   FM_STATE_OVERRIDE="$state" "$DRAIN" > "$dir/main.out" 2> "$dir/main.err" || fail "could not present the main wake"
   assert_contains "$(cat "$dir/main.out")" "check: unrelated" "main did not present its wake"
   assert_contains "$(cat "$dir/main.err")" "--ack-through 2 " "the main acknowledgement did not cover sequence 2"
   if grep -Fq "$loss" "$dir/main.out"; then fail "main presented the branch's loss"; fi
+  if [ "$mode" = presented ]; then
+    ack_drain_err "$state" "$dir/main.err" || fail "could not acknowledge main's wake while the branch still held the loss"
+  else
+    FM_SUPERVISION_ACTOR=branch ack_drain_err "$state" "$dir/main.err" \
+      || fail "the branch did not safely handle an acknowledgement before presentation"
+    assert_present "$state/.branch-eligible-rows" "the acknowledgement before presentation released the branch grant"
+  fi
+  assert_contains "$(cat "$state/.wake-queue")" "$loss" "an acknowledgement consumed a loss its actor had never presented"
   FM_STATE_OVERRIDE="$state" "$ROOT/bin/fm-wake-grant.sh" release released-loss \
     || fail "could not release the branch grant without acknowledging"
 
@@ -2577,10 +2591,16 @@ test_released_tmux_loss_survives_main_ack() (
   pid=''
   assert_contains "$(cat "$out")" "$loss" "the fresh tmux loss was not reported"
   ack_drain_err "$state" "$dir/main.err" || fail "could not acknowledge the original main wake"
-  awk -F '\t' -v loss="$loss" 'NR == 1 && $2 == "3" && $3 == "stale" && $5 == loss { found=1 }
-    END { exit !(NR == 1 && found) }' "$state/.wake-queue" \
-    || fail "main acknowledgement consumed the fresh loss or left an older row queued"
-  pass "a released branch loss cannot absorb a fresh loss below main's acknowledgement cutoff"
+  awk -F '\t' -v loss="$loss" '$3 == "stale" && $5 == loss { seq[$2]=1 }
+    END { exit !(NR == 2 && seq[1] && seq[3]) }' "$state/.wake-queue" \
+    || fail "the old main acknowledgement did not leave both endpoint losses queued"
+  FM_STATE_OVERRIDE="$state" "$DRAIN" > "$dir/replay.out" 2> "$dir/replay.err" || fail "main could not drain the released losses"
+  assert_contains "$(cat "$dir/replay.out")" "$loss" "main did not present the pending loss"
+  assert_contains "$(cat "$dir/replay.err")" "--ack-through 3 " "main did not present the fresh loss"
+  ack_drain_err "$state" "$dir/replay.err" || fail "main could not acknowledge the presented losses"
+  [ ! -s "$state/.wake-queue" ] || fail "presented losses remained queued after acknowledgement"
+  assert_absent "$state/.branch-presented-rows" "acknowledging the loss did not retire its branch presentation record"
+  pass "a released $mode branch loss and its repeat survive an older main acknowledgement"
 )
 
 install_fake_experimental_backends() {  # <fakebin>
@@ -6625,7 +6645,8 @@ test_missing_secondmate_endpoint_surfaces_once || exit 1
 test_idle_herdr_secondmate_reuses_identity_read || exit 1
 test_herdr_successor_repeats_endpoint_loss unclaimed || exit 1
 test_herdr_successor_repeats_endpoint_loss presented || exit 1
-test_released_tmux_loss_survives_main_ack || exit 1
+test_released_tmux_loss_survives_main_ack reserved || exit 1
+test_released_tmux_loss_survives_main_ack presented || exit 1
 test_experimental_backend_unreadable_endpoints_stay_quiet || exit 1
 test_zellij_endpoint_state_boundary || exit 1
 test_park_mark_refuses_experimental_backends || exit 1

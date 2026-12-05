@@ -132,7 +132,7 @@ See [active limits](#active-limits-and-verification) for races during ownership 
 
 An endpoint loss report is keyed to the task record's backend, target, and spawn generation, so a relaunch can report a fresh loss even when it reuses the target.
 A successful capture or a positive presence verdict for that task re-arms its report, and teardown keeps the loss record until it retires the task record.
-A pending row covers a repeat loss for the same task and endpoint when the branch does not hold it and its sequence is above every row main has claimed.
+A pending row covers a repeat loss for the same task and endpoint when the branch has neither reserved nor presented it and its sequence is above every row main has claimed.
 Otherwise, the watcher assigns a new sequence so acknowledgement of an earlier loss leaves the repeat queued.
 The wake keeps its window key for routing.
 During recovery, the drain presents the latest loss row for every named task on a window, along with the latest unnamed loss and the latest other stale row for that window when present.
@@ -221,11 +221,12 @@ An ordinary presentation drain bounds both its initial queue-lock acquire and it
 A live initial queue-lock holder produces one PID-naming advisory and skips the whole drain before any claim or mutation, while a live status-presentation-lock holder produces one such advisory after raw wake presentation and leaves status annotations, sections, and cursors retriable on the next drain.
 Acknowledgement invocations and every other mutation-critical queue-lock acquire retain blocking semantics, so acknowledgement atomicity is unchanged.
 Main records its presented set in `state/.main-eligible-rows`.
+A branch drain records the rows covered by its presentation in `state/.branch-presented-rows` under the same lock, before printing the wakes.
+A branch presentation record survives grant release and is removed when its queued row is retired.
 A branch grant is published through `bin/fm-wake-grant.sh` under that same lock in `state/.branch-eligible-rows`, bound to the live branch process and extension generation recorded in `state/.branch-eligible-owner`, and publication is refused if main already claimed any requested row.
 On a launch-bound home, the owner record also ties the grant to the current session-lock generation.
 A main drain validates that owner evidence under the queue lock and reclaims the grant when the check fails.
 A main drain claims every currently unclaimed row and excludes an active branch grant from both presentation and acknowledgement.
-A main acknowledgement can claim additional rows through its cutoff and preserves existing claims above that cutoff.
 Because that exclusion makes those rows invisible to main, `bin/fm-guard.sh`'s queued-wake warning counts only the rows the calling actor can itself present or retire, so an actor is never sent to a drain that provably has nothing for it.
 `bin/fm-wake-lib.sh` owns that per-actor count (`fm_wake_actor_pending_count`) alongside the grant row-list and owner-record reads that the drain and `bin/fm-wake-grant.sh` share.
 A row a live grant reserves is therefore never counted as drainable for main; rather than going silent about a visibly non-empty queue, the guard prints a distinct advisory naming the live supervision branch as the holder and saying not to drain those rows from here.
@@ -233,9 +234,10 @@ The branch actor's queued-wake output stays suppressed in every case.
 A main drain with nothing of its own left, and a live grant still holding the queue, says so in one bounded line instead of exiting silently.
 A row that lost the five appended fields or its numeric sequence can never be claimed, presented, or named by an `--ack-through` cutoff, so a main drain retires it under the queue lock and reports how many it removed together with those rows verbatim, bounded to the first 20 and a count of the rest, because the queue was their only durable record; a branch drain never does, because a grant can only name sequences that were structurally valid when it was published.
 A retirement that cannot be read or written is reported and never fails the drain: the rows that remain usable are still presented with their acknowledgement command, the unusable ones stay queued for a later drain to retire, and failing the whole drain would strand the usable rows too.
-Its `--ack-through <SEQ>` deletes only claimed main rows at or below the cutoff, while a branch acknowledgement deletes only claimed branch rows at or below its cutoff.
+`--ack-through <SEQ>` deletes rows at or below the cutoff only when the acknowledging actor has presented them, including rows covered by presentation deduplication.
+A branch acknowledgement also requires a current grant for each row it consumes.
 Every settled branch prompt releases any residual grant, so an omitted or failed acknowledgement leaves the durable row available to a later main drain; a successful acknowledgement has already removed it.
-An acknowledgement whose cutoff removes none of the actor's rows while a presented row above the cutoff still waits is reported as having acknowledged nothing, together with the exact `--ack-through` and `--recovery-generation` command for that presented row; the presented set is read before any re-claim, so a row that arrived after presentation is never named for unseen acknowledgement.
+An acknowledgement whose cutoff removes none of the actor's rows while a presented row above the cutoff still waits is reported as having acknowledged nothing, together with the exact `--ack-through` and `--recovery-generation` command for that presented row.
 If a branch offer loses the claim race to main, it rejects its settlement so the watcher retains the actionable close until Pi accepts its main follow-up.
 [`pi-supervision-branch.md`](pi-supervision-branch.md#components-and-their-owners) owns branch eligibility, mixed-queue dispatch, the pre-drain recheck, and heartbeat's all-or-nothing rule.
 A check-kind row is main-owned in every mode, including a heartbeat review, so it is never part of a branch claim and never defers one; main is woken for it on that check's own triggering close.
@@ -293,6 +295,7 @@ Set `FM_CLAUDE_LIVE_E2E_KEEP=1` to retain the isolated transcripts and evidence.
 
 ## Active limits and verification
 
+A resume and fresh pause appended between the recovery capture and reminder decision, or across a legacy pane hash upgrade, can still surface the fresh pause early.
 The away daemon can remind about a fresh wait using the previous wait's age if the task resolves one wait and declares the next while the pane is unreadable.
 A transient Zellij inventory read failure can let a retired record's legacy title match win ownership.
 If the verified owner relaunches onto another pane while the away daemon is still resolving a stale wake's owner, the wake can be judged against that task's new endpoint.

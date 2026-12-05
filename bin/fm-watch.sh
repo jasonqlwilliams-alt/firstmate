@@ -1219,10 +1219,12 @@ check_recorded_endpoint() {  # <backend> <window> <task> <window-key>
         BEGIN {
           main = ENVIRON["FM_LOSS_STATE"] "/.main-eligible-rows"
           branch = ENVIRON["FM_LOSS_STATE"] "/.branch-eligible-rows"
+          presented = ENVIRON["FM_LOSS_STATE"] "/.branch-presented-rows"
           while ((getline line < main) > 0) {
             if (line ~ /^[0-9]+$/ && line + 0 > main_cutoff) main_cutoff = line + 0
           }
           while ((getline line < branch) > 0) reserved[line] = 1
+          while ((getline line < presented) > 0) reserved[line] = 1
         }
         NF >= 5 && $2 ~ /^[0-9]+$/ && $2 + 0 > main_cutoff && !($2 in reserved) && $3 == "stale" &&
           $4 == ENVIRON["FM_LOSS_KEY"] && $5 == ENVIRON["FM_LOSS_PAYLOAD"] { print 1; exit }
