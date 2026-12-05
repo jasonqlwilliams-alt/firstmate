@@ -189,6 +189,7 @@ sub markdown_rows {
     my $date = qr/\d{4}-\d{2}-\d{2}/;
     my $dependency = qr/blocked-by:[ \t]+$task_id/;
     my $list_marker = qr/[-+*]|[0-9]{1,9}[.)]/;
+    my $thematic_break = qr/\A {0,3}(?:(?:\* *){3,}|(?:- *){3,}|(?:_ *){3,})\z/;
     my $metadata = qr/
           (?:repo|kind|hold):\ [^()]+
         | priority:\ [0-4]
@@ -206,7 +207,8 @@ sub markdown_rows {
             last unless $matched;
             ++$depth;
         }
-        if ($depth < @containers) {
+        my $container_continues = $depth == @containers;
+        if (!$container_continues) {
             splice @containers, $depth;
             undef $fence;
         }
@@ -214,7 +216,13 @@ sub markdown_rows {
             undef $fence if $block_line =~ /\A {0,3}(`{3,}+|~{3,}+)[ \t]*\z/ && index($1, $fence) == 0;
             next;
         }
+        my $ends_block;
         while (1) {
+            $ends_block = $block_line =~ /\A *\z|\A {0,3}#{1,6}(?: |\z)/
+                || $block_line =~ $thematic_break
+                || (!$at_block_start && $container_continues && $depth == @containers
+                    && $block_line =~ /\A {0,3}(?:=+|-+) *\z/);
+            last if $ends_block;
             if ($block_line =~ s/\A {0,3}> ?//) {
                 push @containers, undef;
             } elsif ($block_line =~ s/\A( {0,3}(?:$list_marker))( {1,4}(?! )| |\z)//) {
@@ -223,14 +231,11 @@ sub markdown_rows {
                 last;
             }
         }
-        if ($block_line =~ /\A *\z/) {
-            $at_block_start = 1;
-        } elsif ($block_line =~ /\A {4}/ && ($at_block_start || $depth < @containers)) {
+        if (!$ends_block && $block_line =~ /\A {4}/ && ($at_block_start || $depth < @containers)) {
             $at_block_start = 1;
             next;
-        } else {
-            $at_block_start = 0;
         }
+        $at_block_start = $ends_block;
         if ($block_line =~ /\A {0,3}(?:(`{3,}+)[^`]*|(~{3,}+).*)\z/) {
             $fence = $1 // $2;
             $at_block_start = 1;

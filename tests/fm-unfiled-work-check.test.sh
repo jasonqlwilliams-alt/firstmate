@@ -478,7 +478,9 @@ test_code_examples_leave_alerts_enabled() {
     "$data/body-example.md" "$data/after-body.md" "$data/after-default.md" "$data/after-configured.md" \
     "$data/backlog-quoted.md" "$data/default-quoted.md" "$data/configured-quoted.md" \
     "$data/backlog-indented.md" "$data/default-indented.md" "$data/configured-indented.md" \
-    "$data/deep-prose.md" "$data/after-indented-code.md"
+    "$data/deep-prose.md" "$data/after-indented-code.md" "$data/lazy-quote.md" \
+    "$data/after-heading-code.md" "$data/after-break-code.md" "$data/after-setext-code.md" \
+    "$data/after-quote-code.md" "$data/after-fence-code.md"
   cat >> "$data/backlog.md" <<'MD'
 ## Queued
 
@@ -500,6 +502,7 @@ test_code_examples_leave_alerts_enabled() {
   > ~~~
   See [the example](data/body-example.md).
   ~~~
+      cat data/after-fence-code.md
   - An example from a list
       > > ~~~markdown
       > > > ~~~
@@ -515,6 +518,8 @@ test_code_examples_leave_alerts_enabled() {
 
       cat data/indented-folder/report.md
   See [a filed report](data/after-indented-code.md).
+  ### Shell example
+      cat data/after-heading-code.md
 MD
   cat >> "$data/done-archive.md" <<'MD'
  ~~~markdown
@@ -528,6 +533,8 @@ MD
   > Shell example:
   >
   >     cat data/default-indented.md
+  > * * *
+  >     cat data/after-break-code.md
 MD
   printf '[markdown]\narchive = "data/history.md"\n' > "$dir/home/.tasks.toml"
   cat > "$data/history.md" <<'MD'
@@ -536,6 +543,12 @@ MD
   > + ~~~
   >   See `data/configured-quoted.md`.
   > See [a filed report](data/after-configured.md).
+      The quoted paragraph continues with [a filed report](data/lazy-quote.md).
+  > ### Shell example
+      cat data/after-quote-code.md
+  Another shell example
+  =====================
+      cat data/after-setext-code.md
 
 		cat data/configured-indented.md
 ```
@@ -543,10 +556,12 @@ MD
 MD
   stop_silently "$dir" "$NOW"
   stop_silently "$dir" "$DUE"
-  assert_alerts "$dir" 14 data/backlog-example data/backlog-path.md data/body-example.md \
+  assert_alerts "$dir" 19 data/backlog-example data/backlog-path.md data/body-example.md \
     data/default-example data/default-path.md data/configured-example data/configured-path.md \
     data/backlog-quoted.md data/default-quoted.md data/configured-quoted.md \
-    data/backlog-indented.md data/indented-folder data/default-indented.md data/configured-indented.md
+    data/backlog-indented.md data/indented-folder data/default-indented.md data/configured-indented.md \
+    data/after-heading-code.md data/after-break-code.md data/after-setext-code.md \
+    data/after-quote-code.md data/after-fence-code.md
   pass "fenced and indented code in the backlog and archives cannot file work"
 }
 
