@@ -1,0 +1,29 @@
+Real Claude Code --print with the repository Stop registration and real Firstmate lock and check
+Disposable plain checkout, synthetic Markdown records, injected clock, localhost synthetic model response
+Only the changed Stop command and Firstmate lock acquisition were enabled in this fixture.
+
+Claude turn at +0s, process exit 0
+SessionStart hook exit 0 (lock acquired: harness pid 1740645)
+Firstmate observation ledger: {"data/absorbed-scout":[1796342400,false],"data/routing audit.md":[1796342400,false]}
+turn-gap.log absent
+
+Claude turn at +1799s, process exit 0
+SessionStart hook exit 0 (lock acquired: harness pid 1741586)
+Firstmate observation ledger: {"data/absorbed-scout":[1796342400,false],"data/routing audit.md":[1796342400,false]}
+turn-gap.log absent
+
+Claude turn at +1800s, process exit 0
+SessionStart hook exit 0 (lock acquired: harness pid 1742394)
+Firstmate observation ledger: {"data/absorbed-scout":[1796342400,true],"data/routing audit.md":[1796342400,true]}
+turn-gap.log (mode 0600)
+[2026-12-03T16:30:00-0800] unfiled-work: path="data/absorbed-scout" first_seen=1796342400 age=1800s
+[2026-12-03T16:30:00-0800] unfiled-work: path="data/routing audit.md" first_seen=1796342400 age=1800s
+
+Claude turn at +1801s, process exit 0
+SessionStart hook exit 0 (lock acquired: harness pid 1744391)
+Firstmate observation ledger: {"data/absorbed-scout":[1796342400,true],"data/routing audit.md":[1796342400,true]}
+turn-gap.log (mode 0600)
+[2026-12-03T16:30:00-0800] unfiled-work: path="data/absorbed-scout" first_seen=1796342400 age=1800s
+[2026-12-03T16:30:00-0800] unfiled-work: path="data/routing audit.md" first_seen=1796342400 age=1800s
+
+Claude model requests received at loopback: /v1/messages?beta=true, /v1/messages?beta=true, /v1/messages?beta=true, /v1/messages?beta=true

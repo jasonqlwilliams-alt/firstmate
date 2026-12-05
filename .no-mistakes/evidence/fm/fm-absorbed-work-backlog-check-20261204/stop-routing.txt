@@ -1,0 +1,11 @@
+Real Firstmate lock and tracked Stop command in a disposable plain checkout with synthetic data.
+The same owner and injected Stop timestamp were used for each routing attempt.
+
+lock acquired: harness pid 1793343
+First eligible Stop ledger: {"data/must-log.md":[1796342400,false]}
+Stop with GROK_AGENT: exit 0, no stop log, observation ledger byte-for-byte unchanged
+Stop with GROK_HOOK_EVENT: exit 0, no stop log, observation ledger byte-for-byte unchanged
+Stop with Cursor payload: exit 0, no stop log, observation ledger byte-for-byte unchanged
+Stop in a linked task worktree: exit 0, no stop log, observation ledger byte-for-byte unchanged
+[2026-12-04T00:30:00+0000] unfiled-work: path="data/must-log.md" first_seen=1796342400 age=1800s
+Eligible owner Stop at the same instant produced the above single log record.

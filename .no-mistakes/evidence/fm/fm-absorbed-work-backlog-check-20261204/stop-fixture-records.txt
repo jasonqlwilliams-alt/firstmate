@@ -1,0 +1,109 @@
+Firstmate Stop-hook output from disposable homes in tests/fm-unfiled-work-check.test.sh
+Read from persisted log and ledger files immediately before test cleanup.
+
+Grace period and repeat Stops
+turn-gap.log (mode 0600)
+[2026-12-05T00:15:20-0800] unfiled-work: path="data/absorbed-scout" first_seen=1796456720 age=1800s
+[2026-12-05T00:15:20-0800] unfiled-work: path="data/routing audit.md" first_seen=1796456720 age=1800s
+Final observation ledger: {"data/absorbed-scout":[1796456720,true],"data/routing audit.md":[1796456720,true]}
+
+Active backlog, archives, and scope exclusions
+turn-gap.log (mode 0600)
+[2026-12-05T00:15:20-0800] unfiled-work: path="data/active-edge-first" first_seen=1796456720 age=1800s
+[2026-12-05T00:15:20-0800] unfiled-work: path="data/active-edge-last" first_seen=1796456720 age=1800s
+[2026-12-05T00:15:20-0800] unfiled-work: path="data/active-hold-first" first_seen=1796456720 age=1800s
+[2026-12-05T00:15:20-0800] unfiled-work: path="data/active-hold-last" first_seen=1796456720 age=1800s
+[2026-12-05T00:15:20-0800] unfiled-work: path="data/archive-edge" first_seen=1796456720 age=1800s
+[2026-12-05T00:15:20-0800] unfiled-work: path="data/archived-example" first_seen=1796456720 age=1800s
+[2026-12-05T00:15:20-0800] unfiled-work: path="data/configured-example" first_seen=1796456720 age=1800s
+[2026-12-05T00:15:20-0800] unfiled-work: path="data/done-checklist" first_seen=1796456720 age=1800s
+[2026-12-05T00:15:20-0800] unfiled-work: path="data/done-open" first_seen=1796456720 age=1800s
+[2026-12-05T00:15:20-0800] unfiled-work: path="data/held-only" first_seen=1796456720 age=1800s
+[2026-12-05T00:15:20-0800] unfiled-work: path="data/indented" first_seen=1796456720 age=1800s
+[2026-12-05T00:15:20-0800] unfiled-work: path="data/invalid" first_seen=1796456720 age=1800s
+[2026-12-05T00:15:20-0800] unfiled-work: path="data/notes-example" first_seen=1796456720 age=1800s
+[2026-12-05T00:15:20-0800] unfiled-work: path="data/preamble-example.md" first_seen=1796456720 age=1800s
+[2026-12-05T00:15:20-0800] unfiled-work: path="data/prefix" first_seen=1796456720 age=1800s
+[2026-12-05T00:15:20-0800] unfiled-work: path="data/review" first_seen=1796456720 age=1800s
+[2026-12-05T00:15:20-0800] unfiled-work: path="data/review.md" first_seen=1796456720 age=1800s
+[2026-12-05T00:15:20-0800] unfiled-work: path="data/suffix" first_seen=1796456720 age=1800s
+[2026-12-05T00:15:20-0800] unfiled-work: path="data/underscore-edge" first_seen=1796456720 age=1800s
+[2026-12-05T00:15:20-0800] unfiled-work: path="data/unmatched-emphasis" first_seen=1796456720 age=1800s
+Final observation ledger: {"data/active-edge-first":[1796456720,true],"data/active-edge-last":[1796456720,true],"data/active-hold-first":[1796456720,true],"data/active-hold-last":[1796456720,true],"data/archive-edge":[1796456720,true],"data/archived-example":[1796456720,true],"data/configured-example":[1796456720,true],"data/done-checklist":[1796456720,true],"data/done-open":[1796456720,true],"data/held-only":[1796456720,true],"data/indented":[1796456720,true],"data/invalid":[1796456720,true],"data/notes-example":[1796456720,true],"data/preamble-example.md":[1796456720,true],"data/prefix":[1796456720,true],"data/review":[1796456720,true],"data/review.md":[1796456720,true],"data/suffix":[1796456720,true],"data/underscore-edge":[1796456720,true],"data/unmatched-emphasis":[1796456720,true]}
+
+Relocated backlog and user archive fallback
+turn-gap.log (mode 0600)
+[2026-12-05T00:15:20-0800] unfiled-work: path="instance/records/audit" first_seen=1796456720 age=1800s
+[2026-12-05T00:15:20-0800] unfiled-work: path="instance/records/comma" first_seen=1796456720 age=1800s
+[2026-12-05T00:15:20-0800] unfiled-work: path="instance/records/home-relative" first_seen=1796456720 age=1800s
+[2026-12-05T00:15:20-0800] unfiled-work: path="instance/records/home-relative-link" first_seen=1796456720 age=1800s
+[2026-12-05T00:15:20-0800] unfiled-work: path="instance/records/home-relative-quoted" first_seen=1796456720 age=1800s
+[2026-12-05T00:15:20-0800] unfiled-work: path="instance/records/link-title-only.md" first_seen=1796456720 age=1800s
+[2026-12-05T00:15:20-0800] unfiled-work: path="instance/records/missing-parent" first_seen=1796456720 age=1800s
+[2026-12-05T00:15:20-0800] unfiled-work: path="instance/records/plain" first_seen=1796456720 age=1800s
+[2026-12-05T00:15:20-0800] unfiled-work: path="instance/records/report" first_seen=1796456720 age=1800s
+[2026-12-05T00:15:20-0800] unfiled-work: path="instance/records/symlink-parent" first_seen=1796456720 age=1800s
+[2026-12-05T00:15:20-0800] unfiled-work: path="instance/records/unfiled.md" first_seen=1796456720 age=1800s
+[2026-12-05T00:15:20-0800] unfiled-work: path="instance/records/unlinked" first_seen=1796456720 age=1800s
+[2026-12-05T00:15:20-0800] unfiled-work: path="instance/records/url-only.md" first_seen=1796456720 age=1800s
+[2026-12-05T00:15:20-0800] unfiled-work: path="instance/records/wrong-alias.md" first_seen=1796456720 age=1800s
+Final observation ledger: {"instance/records/audit":[1796456720,true],"instance/records/comma":[1796456720,true],"instance/records/home-relative":[1796456720,true],"instance/records/home-relative-link":[1796456720,true],"instance/records/home-relative-quoted":[1796456720,true],"instance/records/link-title-only.md":[1796456720,true],"instance/records/missing-parent":[1796456720,true],"instance/records/plain":[1796456720,true],"instance/records/report":[1796456720,true],"instance/records/symlink-parent":[1796456720,true],"instance/records/unfiled.md":[1796456720,true],"instance/records/unlinked":[1796456720,true],"instance/records/url-only.md":[1796456720,true],"instance/records/wrong-alias.md":[1796456720,true]}
+
+Filing and removal followed by reappearance
+turn-gap.log (mode 0600)
+[2026-12-05T00:15:20-0800] unfiled-work: path="data/later-filed" first_seen=1796456720 age=1800s
+[2026-12-05T00:15:20-0800] unfiled-work: path="data/removed" first_seen=1796456720 age=1800s
+[2026-12-05T00:45:22-0800] unfiled-work: path="data/later-filed" first_seen=1796458522 age=1800s
+[2026-12-05T00:45:22-0800] unfiled-work: path="data/removed" first_seen=1796458522 age=1800s
+Final observation ledger: {"data/later-filed":[1796458522,true],"data/removed":[1796458522,true]}
+
+Unsupported backlog backend
+turn-gap.log (mode 0600)
+partially written diagnostic [incomplete]
+[2026-12-04T23:45:20-0800] unfiled-work check skipped: unsupported backlog backend
+[2026-12-05T00:15:20-0800] unfiled-work check skipped: unsupported backlog backend
+
+Unavailable sources followed by recovery
+turn-gap.log (mode 0600)
+[2026-12-05T00:15:20-0800] unfiled-work check skipped: cannot resolve the home-local Markdown backlog
+[2026-12-05T00:15:20-0800] unfiled-work check skipped: cannot resolve the home-local Markdown backlog
+[2026-12-05T00:15:20-0800] unfiled-work check skipped: cannot resolve the home-local Markdown backlog
+[2026-12-05T00:15:20-0800] unfiled-work check skipped: cannot resolve the home-local Markdown backlog
+[2026-12-05T00:15:20-0800] unfiled-work check skipped: cannot resolve the Markdown archive
+[2026-12-05T00:15:20-0800] unfiled-work check skipped: cannot resolve the Markdown archive
+[2026-12-05T00:15:20-0800] unfiled-work check skipped: cannot resolve the Markdown archive
+[2026-12-05T00:15:20-0800] unfiled-work check skipped: cannot read the home-local Markdown backlog or archive
+[2026-12-05T00:15:20-0800] unfiled-work check skipped: cannot read the home-local Markdown backlog or archive
+[2026-12-05T00:15:20-0800] unfiled-work: path="data/orphan" first_seen=1796456720 age=1800s
+Final observation ledger: {"data/orphan":[1796456720,true]}
+
+Interrupted append followed by retry and replay
+turn-gap.log (mode 0600)
+[2026-12-04T00:00:00+0000] unfiled-work: path="data/absorbed" first_seen=1796456720 age=1800s [incomplete]
+[2026-12-05T00:15:20-0800] unfiled-work: path="data/absorbed" first_seen=1796456720 age=1800s
+[2026-12-05T00:15:21-0800] unfiled-work: path="data/later" first_seen=1796456721 age=1800s
+Final observation ledger: {"data/absorbed":[1796456720,true],"data/later":[1796456721,true]}
+
+Retry after replacing unsafe log destinations
+turn-gap.log (mode 0600)
+[2026-12-05T00:15:22-0800] unfiled-work: path="data/absorbed" first_seen=1796456720 age=1802s
+Final observation ledger: {"data/absorbed":[1796456720,true]}
+Symlink target: external log
+Original operator-readable log: operator entry
+
+Unrelated session calls Stop
+turn-gap.log absent
+Final observation ledger: {"data/orphan":[1796456720,false]}
+
+Unrelated session directly attempts publication
+turn-gap.log absent
+Final observation ledger: {"data/orphan":[1796456720,false]}
+
+Admitted owner replaced during Stop
+turn-gap.log absent
+Final observation ledger: {"data/orphan":[1796456720,false]}
+
+Retry after session-lock publication contention
+turn-gap.log (mode 0600)
+[2026-12-05T00:15:20-0800] unfiled-work: path="data/overdue" first_seen=1796456720 age=1800s
+Final observation ledger: {"data/overdue":[1796456720,true]}
