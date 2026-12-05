@@ -1,0 +1,7 @@
+Target commit, before repair
+SECONDMATE_LIVENESS: secondmate remote: respawn failed after remote endpoint missing on its configured host: error: remote host-local secondmate launch failed
+
+Focused regression against the original spawn code, expected exit 1
+not ok - the directory failure needs an error line so a remote launch wrapper cannot hide it (missing: 'error: could not resolve brief directory for <fixture>/baseline-tmp/fm-secondmate-liveness.hq8YmZ/sweep-vanished-brief/sm1/data/charter.md:')
+--- output ---
+SECONDMATE_LIVENESS: secondmate sm1: respawn failed after recorded endpoint confidently missing: <fixture>/check/bin/fm-spawn.sh: line 2996: cd: <fixture>/baseline-tmp/fm-secondmate-liveness.hq8YmZ/sweep-vanished-brief/sm1/data: No such file or directory

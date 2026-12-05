@@ -1,0 +1,52 @@
+$ bin/fm-bootstrap.sh
+BOOTSTRAP_INFO: secondmate local relaunched after recorded endpoint confidently missing (backend=herdr)
+The first workspace inventory request received a connection failure
+{"running":true,"session":"lab"}
+{"pane_id":"w1:p2","cwd":"<fixture>/local"}
+Detached stdout /dev/null, stderr /dev/null
+{"error":{"code":"workspace_not_found","message":"workspace w2 not found"},"id":"cli:tab:create"}
+NEEDS_GH_AUTH
+SECONDMATE_LIVENESS: secondmate local: respawn failed after recorded endpoint confidently missing: error: herdr tab create for 'fm-local' in workspace w2 (session lab) failed: workspace_not_found: workspace w2 not found
+SECONDMATE_SYNC: secondmate local: skipped: dirty working tree
+$ bin/fm-bootstrap.sh (Herdr status fails during cold-start readiness)
+SECONDMATE_LIVENESS: secondmate local: respawn failed after recorded endpoint confidently missing: error: herdr server for session 'lab' did not report running within 10s (status: Error: Custom { kind: InvalidInput, error: "local socket name length exceeds capacity of sun_path of sockaddr_un" })
+$ bin/fm-on.sh remote fm-remote-doctor.sh
+check remote-job-probe=ok: the remote job worker completed the required-tool probe
+check herdr-server=ok: session fm-remote is running
+ok: remote second-mate readiness confirmed on this host
+$ bin/fm-bootstrap.sh (remote-tab)
+SECONDMATE_LIVENESS: secondmate remote: respawn failed after remote endpoint missing on its configured host: error: herdr tab create for 'fm-remote' in workspace w1 (session fm-remote) failed: workspace_not_found: workspace w1 not found (error: remote host-local secondmate launch failed)
+{"error":{"code":"workspace_not_found","message":"workspace w1 not found"},"id":"cli:tab:create"}
+Parent route preserved byte-for-byte
+$ bin/fm-bootstrap.sh (remote-gotmp)
+SECONDMATE_LIVENESS: secondmate remote: respawn failed after remote endpoint missing on its configured host: error: mkdir: cannot create directory '<fixture>/tmp/fm-remote+yVwu0d/gotmp': No such file or directory (error: remote host-local secondmate launch failed)
+[{"label":"1","tab_id":"w2:t1"}]
+Parent route preserved byte-for-byte
+$ bin/fm-bootstrap.sh (remote-brief)
+SECONDMATE_LIVENESS: secondmate remote: respawn failed after remote endpoint missing on its configured host: error: could not resolve brief directory for <fixture>/remote/data/charter.md: <fixture>/code/bin/fm-spawn.sh: line 3013: cd: <fixture>/remote/data: No such file or directory (error: remote host-local secondmate launch failed)
+The brief directory was removed immediately before spawn resolved it
+Parent route preserved byte-for-byte
+$ bin/fm-bootstrap.sh (state-replaced)
+SECONDMATE_LIVENESS: secondmate remote: respawn failed after remote endpoint missing on its configured host: error: could not create secondmate state directory <fixture>/remote/state/parent-route: mkdir: cannot create directory '<fixture>/remote/state/parent-route': File exists (error: remote host-local secondmate launch failed)
+Parent route preserved byte-for-byte
+$ bin/fm-bootstrap.sh (state-vanished)
+SECONDMATE_LIVENESS: secondmate remote: respawn failed after remote endpoint missing on its configured host: error: could not resolve secondmate state directory <fixture>/remote/state/parent-route: <fixture>/code/bin/fm-spawn.sh: line 3013: cd: <fixture>/remote/state/parent-route: No such file or directory (error: remote host-local secondmate launch failed)
+Parent route preserved byte-for-byte
+$ bin/fm-bootstrap.sh (husk-disconnected)
+SECONDMATE_LIVENESS: secondmate remote: respawn failed after remote endpoint missing on its configured host: error: herdr tab close for w5:t2 in workspace w5 (session fm-remote) failed: tab_not_found: tab w5:t2 not found | could not verify herdr husk removal for tab 'fm-remote' in workspace w5 (session fm-remote): server_not_running: no herdr server is running at offline/herdr/sessions/fm-remote/herdr.sock; run `herdr session attach fm-remote` to start or attach it (error: remote host-local secondmate launch failed)
+{"error":{"code":"tab_not_found","message":"tab w5:t2 not found"},"id":"cli:tab:close"}
+Parent route preserved byte-for-byte
+$ bin/fm-bootstrap.sh (husk-malformed)
+SECONDMATE_LIVENESS: secondmate remote: respawn failed after remote endpoint missing on its configured host: error: herdr tab close for w6:t2 in workspace w6 (session fm-remote) failed: tab_not_found: tab w6:t2 not found | could not verify herdr husk removal for tab 'fm-remote' in workspace w6 (session fm-remote): could not parse herdr tab list output (error: remote host-local secondmate launch failed)
+{"error":{"code":"tab_not_found","message":"tab w6:t2 not found"},"id":"cli:tab:close"}
+Parent route preserved byte-for-byte
+$ bin/fm-bootstrap.sh (remote-255)
+SECONDMATE_LIVENESS: secondmate remote: respawn failed after remote endpoint missing on its configured host: error: remote secondmate remote is unavailable or launch completion is unknown; preserved route fixture:<fixture>/remote
+Parent route preserved byte-for-byte
+$ bin/fm-spawn.sh remote --secondmate
+spawned remote harness=codex kind=secondmate mode=secondmate yolo=off window=remote:remote worktree=<fixture>/remote remote=fixture backend=herdr
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+warning: remote secondmate remote sync skipped before launch: error: remote secondmate home sync skipped: dirty working tree
+Spawn exit 0
+[{"label":"1","tab_id":"w7:t1"},{"label":"fm-remote","tab_id":"w7:t3"}]
+remote_target=fm-remote:w7:p3
