@@ -148,7 +148,8 @@ test_markdown_sources_and_exclusions() {
     directory-ref helm-mate draft-mate meta-mate extensions handoff remote-secondmates \
     session-handoffs .hidden indented invalid suffix prefix review "review notes" notes-example \
     done-open archived-example configured-example archived-open archived-flying archived-title-path \
-    archived-body-path held-only; do
+    archived-body-path held-only archive-edge active-title active-hold-first active-hold-last \
+    active-edge-first active-edge-last; do
     mkdir "$data/$id"
   done
   for name in captain captain-shared learnings memory-archive note-archive projects system-state charter \
@@ -173,13 +174,18 @@ test_markdown_sources_and_exclusions() {
 - [ ] done-open - an open example under Done
 ## Notes
 - [ ] notes-example - checkbox in an unrelated section
+## Queued
+- [ ] annotated-before - actual title data/active-title/report.md (hold: data/active-hold-first/report.md) (hold-kind: captain) blocked-by: rollout - see data/active-edge-last/report.md
+- [ ] annotated-after - another title blocked-by: rollout - see data/active-edge-first/report.md (hold: data/active-hold-last/report.md) (hold-kind: captain)
 MD
-  printf '  Archived body reference to data/default-body/archive.txt\n## Notes\n- [x] archived-example - example\n' \
+  printf '%s\n' '  Archived body reference to data/default-body/archive.txt' \
+    '- [x] archived-annotation - past work blocked-by: rollout - see data/archive-edge/report.md' \
+    '## Notes' '- [x] archived-example - example' \
     >> "$data/done-archive.md"
-  printf '[ markdown ]\narchive = ""\narchive = "data/Done #1.md" # historical rows\n' > "$dir/home/.tasks.toml"
+  printf '[ markdown ]\narchive = ""\narchive = "data/Done #1.md " # historical rows\n' > "$dir/home/.tasks.toml"
   printf '%s\n' '## Archived 2026-12-01' '- [x] cfg-archive - filed earlier' \
     '  Archive body reference to data/custom-body' '## Notes' \
-    '- [x] configured-example - example' > "$data/Done #1.md"
+    '- [x] configured-example - example' > "$data/Done #1.md "
   cat > "$dir/home/prunable.md" <<'MD'
 ## In flight
 - **archived-flying** - In flight work
@@ -195,9 +201,10 @@ MD
   ) || fail "tasks-axi must produce both archive row types"
   stop_silently "$dir" "$NOW"
   stop_silently "$dir" "$DUE"
-  assert_alerts "$dir" 12 data/indented data/invalid data/suffix data/prefix \
+  assert_alerts "$dir" 17 data/indented data/invalid data/suffix data/prefix \
     data/preamble-example.md data/review.md data/review data/notes-example \
-    data/done-open data/archived-example data/configured-example data/held-only
+    data/done-open data/archived-example data/configured-example data/held-only data/archive-edge \
+    data/active-hold-first data/active-hold-last data/active-edge-first data/active-edge-last
   pass "Markdown lookup respects the row grammar in the active backlog and both archives"
 }
 
@@ -206,12 +213,13 @@ test_archive_fallback_and_backlog_relative_paths() {
   dir=$(make_case relocated)
   data="$dir/home/instance/records"
   mkdir -p "$data/encoded dir" "$data/relative-dir" "$data/home-relative" "$data/old-task" "$dir/.tasks-axi"
+  mkdir "$data/audit" "$data/audit(v2)" "$data/audit((v3))"
   touch "$data/encoded file.md" "$data/relative.md" "$data/unfiled.md" "$data/anchor.md" \
-    "$data/query#name.md" "$data/url-only.md" "$data/wrong-alias.md" "$data/absolute.md"
+    "$data/query#name.md" "$data/url-only.md" "$data/wrong-alias.md" "$data/absolute.md" "$data/results(v2).md"
   printf '[markdown]\npath = "records/wrong.md"\n' > "$dir/home/instance/.tasks.toml"
-  printf "[ markdown ]\narchive = 'records/unused.md'\narchive = 'records/User History #1.md'\n" \
+  printf "[ markdown ]\narchive = 'records/unused.md'\narchive = 'records/User History #1.md '\n" \
     > "$dir/.tasks-axi/config.toml"
-  printf '## Archived 2026-12-01\n- [x] old-task - archived\n' > "$data/User History #1.md"
+  printf '## Archived 2026-12-01\n- [x] old-task - archived\n' > "$data/User History #1.md "
   cat > "$data/backlog.md" <<'MD'
 ## Queued
 - [ ] references - files records/relative.md and [the report](records/encoded%20dir/report.md)
@@ -219,11 +227,14 @@ test_archive_fallback_and_backlog_relative_paths() {
   See [the findings](records/anchor.md#findings) and [the review](records/query%23name.md?view=full#summary).
   Older path data/wrong-alias.md and remote URL https://tracker.example/?file=records/url-only.md.
   Also see instance/records/home-relative/report.md.
+  See [the audit](records/audit(v2)/report.md#findings) and [the nested audit](records/audit((v3))/report.md).
+  The [results](records/results\(v2\).md) are available.
 MD
   printf '  The absolute address is <%s>.\n' "$data/absolute.md" >> "$data/backlog.md"
   stop_silently "$dir" "$NOW" FM_DATA_OVERRIDE="$data"
   stop_silently "$dir" "$DUE" FM_DATA_OVERRIDE="$data"
-  assert_alerts "$dir" 3 instance/records/unfiled.md instance/records/url-only.md instance/records/wrong-alias.md
+  assert_alerts "$dir" 4 instance/records/unfiled.md instance/records/url-only.md \
+    instance/records/wrong-alias.md instance/records/audit
   pass "the user archive fallback and backlog-relative link destinations file their work"
 }
 
@@ -271,81 +282,40 @@ test_filing_and_disappearance_retire_seen_record() {
   pass "after filing or removal, a reappearance starts a new grace period"
 }
 
-test_adapter_confirms_first_observation() {
-  local dir data truncated
-  dir=$(make_case adapter)
+test_full_markdown_rows_leave_unrelated_alerts_enabled() {
+  local dir data
+  dir=$(make_case long-markdown)
   data="$dir/home/data"
-  rm "$data/backlog.md" "$data/done-archive.md"
-  printf 'backend = "beads"\n' > "$dir/home/.tasks.toml"
-  cat > "$dir/fakebin/tasks-axi" <<'ADAPTER'
-#!/usr/bin/env bash
-printf 'called\n' >> "$FM_HOME/adapter-calls"
-[ "$PWD" = "$FM_HOME" ] && [ -z "${TASKS_AXI_FILE+x}" ] || exit 2
-[ "$#" -eq 3 ] && [ "$1" = list ] && [ "$2" = --fields ] && [ "$3" = body,links ] || exit 2
-if [ ! -f "$FM_HOME/rows" ]; then
-  printf 'count: 1 of 2 total\n'
-  exit 0
-fi
-count=$(wc -l < "$FM_HOME/rows" | tr -d ' ')
-printf 'count: %s\ntasks[%s]{id,state,kind,repo,title,body,links}:\n' "$count" "$count"
-cat "$FM_HOME/rows"
-ADAPTER
-  chmod +x "$dir/fakebin/tasks-axi"
+  touch "$data/by-long-title.md" "$data/by-long-body.md" "$data/unrelated.md"
+  printf '\n## Queued\n- [ ] long-text - %090d data/by-long-title.md\n  %0520d data/by-long-body.md\n' \
+    0 0 >> "$data/backlog.md"
   stop_silently "$dir" "$NOW"
-  assert_absent "$dir/home/adapter-calls" "an empty scan must skip the adapter"
-  mkdir "$data/closed-bead" "$data/by-link"
-  touch "$data/loose-bead.md" "$data/by-body.md" "$data/by-body.md notes.md" \
-    "$data/by-long-title.md" "$data/by-long-body.md"
-  stop_silently "$dir" "$NOW" TASKS_AXI_FILE="$dir/other-home.md"
-  assert_absent "$dir/home/state/.unfiled-work-seen" "a partial listing must never start the clock"
-  cat > "$dir/home/rows" <<'ROWS'
-  closed-bead,done,task,"-",closed,"",none
-  linked-notes,queued,task,"-","a title, with commas","a note\n`data/by-body.md notes.md`",none
-  record,queued,task,"-",body,"","report:data/by-link/report.md"
-ROWS
-  truncated='\n... (truncated, %s chars total - use show long-text --full to see complete text)'
-  {
-    printf '  long-text,queued,task,"-","%080d' 0
-    printf '%s' "${truncated//%s/107}"
-    printf '","%0500d' 0
-    printf '%s",none\n' "${truncated//%s/526}"
-  } >> "$dir/home/rows"
-  stop_silently "$dir" "$NOW" TASKS_AXI_FILE="$dir/other-home.md"
-  assert_absent "$dir/home/state/.unfiled-work-seen" "truncated data must never establish absence"
-  assert_equals 2 "$(wc -l < "$dir/home/adapter-calls" | tr -d ' ')" "each eligible Stop must list only once"
-  sed -i.bak '/long-text/d' "$dir/home/rows"
-  printf '%s\n' '  complete-text,queued,task,"-",data/by-long-title.md,data/by-long-body.md,none' >> "$dir/home/rows"
-  stop_silently "$dir" "$((NOW + 1))" TASKS_AXI_FILE="$dir/other-home.md"
-  sed -i.bak '/closed-bead/d' "$dir/home/rows"
-  stop_silently "$dir" "$DUE" TASKS_AXI_FILE="$dir/other-home.md"
-  assert_alerts "$dir" 0
-  stop_silently "$dir" "$((DUE + 1))" TASKS_AXI_FILE="$dir/other-home.md"
-  assert_alerts "$dir" 2 data/loose-bead.md data/by-body.md
-  stop_silently "$dir" "$((DUE + 1800))" TASKS_AXI_FILE="$dir/other-home.md"
-  assert_alerts "$dir" 3 data/closed-bead
-  pass "one uncapped home-bound listing establishes absence only from complete evidence"
+  stop_silently "$dir" "$DUE"
+  assert_alerts "$dir" 1 data/unrelated.md
+  pass "the full Markdown title and body file their references while unrelated work ages"
 }
 
-test_adapter_timeout_logs_diagnostic() {
+test_unsupported_backend_does_not_query_or_time_work() {
   local dir log
-  dir=$(make_case adapter-timeout)
+  dir=$(make_case unsupported)
   log="$dir/home/state/turn-gap.log"
   printf 'backend = "beads"\n' > "$dir/home/.tasks.toml"
-  mkdir "$dir/home/data/unfiled"
   cat > "$dir/fakebin/tasks-axi" <<'ADAPTER'
 #!/usr/bin/env bash
 printf 'called\n' >> "$FM_HOME/adapter-calls"
-exec sleep 30
+exit 2
 ADAPTER
   chmod +x "$dir/fakebin/tasks-axi"
   stop_silently "$dir" "$NOW"
-  assert_absent "$dir/home/state/.unfiled-work-seen" "a timed out Stop must skip the observation update"
-  assert_equals 1 "$(wc -l < "$dir/home/adapter-calls" | tr -d ' ')" "a timed out Stop must attempt one list"
-  assert_present "$log" "the stop log must record the timeout"
-  assert_equals 1 "$(wc -l < "$log" | tr -d ' ')" "a timed out Stop must append one diagnostic"
-  assert_grep 'backlog list timed out' "$log" "the diagnostic must name the timed out lookup"
+  mkdir "$dir/home/data/unfiled"
+  stop_silently "$dir" "$DUE"
+  assert_absent "$dir/home/adapter-calls" "the hook must not query an unsupported backend"
+  assert_absent "$dir/home/state/.unfiled-work-seen" "the hook must not time work with an unsupported backend"
+  assert_present "$log" "the hook must log why it skipped the unsupported backend"
+  assert_equals 2 "$(wc -l < "$log" | tr -d ' ')" "each skipped Stop must append one diagnostic"
+  assert_equals 2 "$(grep -c 'unsupported backlog backend' "$log")" "each diagnostic must name the unsupported backend"
   assert_private_log "$log"
-  pass "the adapter deadline skips the Stop with one private diagnostic"
+  pass "an unsupported backend receives one diagnostic per Stop and no adapter queries"
 }
 
 test_effective_manual_config() {
@@ -376,27 +346,34 @@ test_committed_alert_survives_interrupted_ledger_update() {
 }
 
 test_unavailable_sources_block_alerts() {
-  local dir data
+  local dir data ledger log
   dir=$(make_case unavailable)
   data="$dir/home/data"
+  ledger="$dir/home/state/.unfiled-work-seen"
+  log="$dir/home/state/turn-gap.log"
   mkdir "$data/orphan" "$dir/outside"
   stop_silently "$dir" "$NOW"
+  cp "$ledger" "$dir/before-unavailable"
+  stop_silently "$dir" "$DUE" FM_DATA_OVERRIDE="$dir/outside"
+  stop_silently "$dir" "$DUE" FM_DATA_OVERRIDE="$dir/missing-data"
   mv "$data/backlog.md" "$dir/outside/backlog.md"
   stop_silently "$dir" "$DUE"
-  assert_alerts "$dir" 0
   ln -s "$dir/outside/backlog.md" "$data/backlog.md"
   stop_silently "$dir" "$DUE"
-  assert_alerts "$dir" 0
   rm "$data/backlog.md"
   mv "$dir/outside/backlog.md" "$data/backlog.md"
+  ln -s "$dir/outside" "$dir/home/archive-dir"
+  printf '[markdown]\narchive = "archive-dir/not-created.md"\n' > "$dir/home/.tasks.toml"
+  stop_silently "$dir" "$DUE"
   printf '[markdown]\narchive = "data/configured.md"\n' > "$dir/home/.tasks.toml"
   mkdir "$data/configured.md"
   stop_silently "$dir" "$DUE"
-  assert_alerts "$dir" 0
   rmdir "$data/configured.md"
   printf '\377\n' >> "$data/done-archive.md"
   stop_silently "$dir" "$DUE"
-  assert_alerts "$dir" 0
+  assert_equals 7 "$(grep -c 'unfiled-work check skipped:' "$log")" "each unavailable source must produce one diagnostic"
+  assert_equals 7 "$(wc -l < "$log" | tr -d ' ')" "an unavailable source must not produce an alert"
+  cmp "$ledger" "$dir/before-unavailable" || fail "an unavailable source changed the observation ledger"
   rm "$data/done-archive.md"
   stop_silently "$dir" "$DUE"
   assert_alerts "$dir" 1 data/orphan
@@ -445,8 +422,8 @@ test_markdown_sources_and_exclusions
 test_archive_fallback_and_backlog_relative_paths
 test_indeterminate_archive_logs_diagnostic
 test_filing_and_disappearance_retire_seen_record
-test_adapter_confirms_first_observation
-test_adapter_timeout_logs_diagnostic
+test_full_markdown_rows_leave_unrelated_alerts_enabled
+test_unsupported_backend_does_not_query_or_time_work
 test_effective_manual_config
 test_committed_alert_survives_interrupted_ledger_update
 test_unavailable_sources_block_alerts
