@@ -7,6 +7,14 @@
 
 fm_github_guard_upper() { LC_ALL=C tr '[:lower:]' '[:upper:]'; }
 
+fm_github_guard_pr_help_value() {
+  case "$1" in
+    1|t|T|true|TRUE|True) FM_GITHUB_PR_HELP=1 ;;
+    0|f|F|false|FALSE|False) FM_GITHUB_PR_HELP=0 ;;
+    *) return 1 ;;
+  esac
+}
+
 fm_github_guard_pr_options() {  # <argv...>; resolve the caller's selectors
   local arg flag short suffix value url_kind=pull options=1 action=$2 help_ambiguous=0
   shift 2
@@ -32,9 +40,12 @@ fm_github_guard_pr_options() {  # <argv...>; resolve the caller's selectors
     fi
     if [ "$action" = update-branch ] && [ "$options" = 1 ]; then
       case "$arg" in
-        --rebase|--rebase=*|-h|--help|--help=*)
+        --rebase|--rebase=*)
           FM_GITHUB_PR_UPDATE_OPTIONS+=("$arg")
           continue ;;
+        -h|--help|--help=*)
+          if [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ]; then continue; fi ;;
+        -h=*) [ "$FM_GITHUB_GUARD_TOOL" = gh ] || return 1 ;;
         --repo|--repo=*|-R*|--hostname|--hostname=*|--) ;;
         -*) return 1 ;;
       esac
@@ -62,6 +73,12 @@ fm_github_guard_pr_options() {  # <argv...>; resolve the caller's selectors
         flag=${arg%%=*}
         suffix=${arg#"$flag"}
         case "$action:$flag" in
+          *:--help)
+            if [ "$FM_GITHUB_GUARD_TOOL" = gh ]; then
+              value=${suffix:-=true}
+              fm_github_guard_pr_help_value "${value#=}" || return 1
+            fi
+            continue ;;
           *:--repo|*:--hostname|*:--body|*:--body-file|create:--head|merge:--subject) ;;
           *)
             if [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ]; then
@@ -77,7 +94,11 @@ fm_github_guard_pr_options() {  # <argv...>; resolve the caller's selectors
             case "$action:$flag" in
               close:--comment|reopen:--comment|lock:--reason|create:--attach|edit:--attach|comment:--attach) ;;
               *:--author-email|*:--base|*:--assignee|*:--add-assignee|*:--remove-assignee|*:--label|*:--add-label|*:--remove-label|*:--milestone|*:--project|*:--add-project|*:--remove-project|*:--reviewer|*:--add-reviewer|*:--remove-reviewer|*:--title|*:--match-head-commit|*:--template) ;;
-              *) continue ;;
+              create:--draft|create:--fill|create:--fill-first|create:--fill-verbose|create:--dry-run|create:--web) continue ;;
+              merge:--admin|merge:--auto|merge:--delete-branch|merge:--disable-auto|merge:--merge|merge:--rebase|merge:--squash) continue ;;
+              comment:--editor|comment:--web|comment:--edit-last|comment:--delete-last|comment:--yes|comment:--create-if-none) continue ;;
+              review:--approve|review:--comment|review:--request-changes|close:--delete-branch|ready:--undo|revert:--draft) continue ;;
+              *) [ -n "$suffix" ] || help_ambiguous=1; continue ;;
             esac
             ;;
         esac
@@ -86,18 +107,26 @@ fm_github_guard_pr_options() {  # <argv...>; resolve the caller's selectors
         short=${arg#-}
         if [ "$FM_GITHUB_GUARD_TOOL" = gh ]; then
           while [ -n "$short" ]; do
-            case "$action:${short:0:1}" in
-              *:[hdewsf]|merge:[mr]|review:[acr])
-                short=${short:1}
-                [[ "$short" != =* ]] || short=''
+            case "$short" in
+              h=*) fm_github_guard_pr_help_value "${short#h=}" || return 1; short='' ;;
+              h*) FM_GITHUB_PR_HELP=1; short=${short:1} ;;
+              *)
+                case "$action:${short:0:1}" in
+                  *:[dewsf]|merge:[mr]|review:[acr])
+                    short=${short:1}
+                    [[ "$short" != =* ]] || short='' ;;
+                  *) break ;;
+                esac
                 ;;
-              *) break ;;
             esac
           done
           case "$action:${short:0:1}" in
             *:[AbBFHlptTR]|create:[arm]|edit:m|close:c|reopen:c|lock:r) ;;
             *:) continue ;;
-            *) [ "${#short}" = 1 ] && continue; return 1 ;;
+            *)
+              [ "${#short}" = 1 ] || return 1
+              help_ambiguous=1
+              continue ;;
           esac
         else
           case "$short" in
@@ -155,6 +184,9 @@ fm_github_guard_pr_options() {  # <argv...>; resolve the caller's selectors
       --attach) FM_GITHUB_PR_ATTACH=1 ;;
     esac
   done
+  if [ "$FM_GITHUB_GUARD_TOOL" = gh ] && [ "$help_ambiguous" = 1 ]; then
+    FM_GITHUB_PR_HELP=0
+  fi
   if [ "$FM_GITHUB_PR_HELP" = 1 ]; then
     return 0
   fi
@@ -290,6 +322,11 @@ fm_github_guard_pr_mutation() {  # <argv...>
         [ "$#" -gt 1 ] || return 2
         parent_options+=("$1" "$2")
         shift 2
+        ;;
+      -h=*)
+        [ "$FM_GITHUB_GUARD_TOOL" = gh ] || return 2
+        parent_options+=("$1")
+        shift
         ;;
       -R?*|--repo=*|--hostname=*|-h|--help|--help=*)
         parent_options+=("$1")
@@ -743,9 +780,12 @@ fm_github_guard_delegate() {
 }
 
 fm_github_guard_check_pr_body() {  # <repo> <action>
-  local repo=$1 body_file=$FM_GITHUB_PR_BODY_FILE captured dir
+  local repo=$1 body_file=$FM_GITHUB_PR_BODY_FILE captured dir scan=1
   case "$2" in
-    create|edit|merge|comment|review|revert) ;;
+    create|edit|merge) ;;
+    comment|review|revert)
+      [ -n "$body_file" ] && { [ "$body_file" = - ] || [ ! -f "$body_file" ]; } || return 0
+      scan=0 ;;
     *) return 0 ;;
   esac
   if [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ] && [ "$body_file" = - ] && [ -t 0 ]; then
@@ -753,11 +793,11 @@ fm_github_guard_check_pr_body() {  # <repo> <action>
     return 1
   fi
 
-  if [ -n "$FM_GITHUB_PR_SUBJECT" ]; then
+  if [ "$scan" = 1 ] && [ -n "$FM_GITHUB_PR_SUBJECT" ]; then
     printf '%s' "$FM_GITHUB_PR_SUBJECT" | "$FM_DELIVERY_GUARD_ROOT/bin/fm-delivery-guard.sh" check-pr-body "$repo" - || return $?
   fi
 
-  if [ "$FM_GITHUB_PR_BODY_SET" = 1 ]; then
+  if [ "$scan" = 1 ] && [ "$FM_GITHUB_PR_BODY_SET" = 1 ]; then
     printf '%s' "$FM_GITHUB_PR_BODY" | "$FM_DELIVERY_GUARD_ROOT/bin/fm-delivery-guard.sh" check-pr-body "$repo" - || return $?
   fi
 
@@ -776,7 +816,9 @@ fm_github_guard_check_pr_body() {  # <repo> <action>
     if [ "$body_file" != - ]; then
       FM_GITHUB_DELEGATE_ARGS[FM_GITHUB_PR_BODY_FILE_ARG]=$FM_GITHUB_PR_BODY_FILE_PREFIX$captured
     fi
-    "$FM_DELIVERY_GUARD_ROOT/bin/fm-delivery-guard.sh" check-pr-body "$repo" "$captured" || return $?
+    if [ "$scan" = 1 ]; then
+      "$FM_DELIVERY_GUARD_ROOT/bin/fm-delivery-guard.sh" check-pr-body "$repo" "$captured" || return $?
+    fi
   fi
 }
 

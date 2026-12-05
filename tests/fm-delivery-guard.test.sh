@@ -267,21 +267,35 @@ if [ "${1:-}" = api ]; then
   printf 'api_response:\n  body: %s\n  truncated: false\n' "${FAKE_GH_ACCOUNT:-captain}"
   exit 0
 fi
+case "$*" in
+  'pr update-branch --help'|'pr create -h'|'pr new -h=true'|'pr merge -sdh'|'pr create --help=false -h')
+    printf 'Usage: gh pr %s\n' "$2"
+    exit 0 ;;
+esac
 printf '%s\n' "$*" >> "${GH_LOG:-$GH_AXI_LOG}"
-if [ -n "${CAPTURE_STDIN:-}" ]; then
-  cat >> "${GH_LOG:-$GH_AXI_LOG}"
-fi
-if [ -n "${FAKE_GH_READ_PR_FILE:-}" ]; then
+if [ -n "${CAPTURE_STDIN:-}${FAKE_GH_READ_PR_FILE:-}" ]; then
   body_file=''
+  action=$2
   shift 2
   while [ "$#" -gt 0 ]; do
-    case "$1" in
-      --body-file|-F) body_file=$2; break ;;
-      -F=*|--body-file=*) body_file=${1#*=}; break ;;
+    arg=$1
+    if [ "$action" = merge ] && [[ "$arg" = -[sdmr]* ]]; then
+      short=${arg#-}
+      while [[ "$short" = [sdmr]* ]]; do short=${short:1}; done
+      arg=-$short
+    fi
+    case "$arg" in
+      --) break ;;
+      --body-file|-F) shift; body_file=${1:-} ;;
+      --body-file=*|-F=*) body_file=${arg#*=} ;;
+      -F?*) body_file=${arg#-F} ;;
+      --title|--body|--subject|--repo|-t|-b|-R) shift ;;
     esac
     shift
   done
-  if [ -n "$body_file" ]; then
+  if [ "$body_file" = - ] && [ -n "${CAPTURE_STDIN:-}" ]; then
+    cat >> "${GH_LOG:-$GH_AXI_LOG}" || exit 1
+  elif [ -n "$body_file" ] && [ "$body_file" != - ] && [ -n "${FAKE_GH_READ_PR_FILE:-}" ]; then
     cat -- "$body_file" >> "${GH_LOG:-$GH_AXI_LOG}" || exit 1
     if [ -f "$(dirname -- "$body_file")/preview.png" ]; then
       printf 'resolved-preview\n' >> "${GH_LOG:-$GH_AXI_LOG}"
@@ -886,9 +900,10 @@ SH
   export FAKE_GH_REAL_CAT="$real_cat"
   local -a stream_args
   for shim in "$GH_SHIM" "$GH_AXI_SHIM"; do
-    for source in pr json field; do
+    for source in pr comment json field; do
       case "$source" in
         pr) stream_args=(pr create --title safe --body-file -) ;;
+        comment) stream_args=(pr comment 7 --body-file -) ;;
         json) stream_args=(api -XPOST /repos/captain/widgets/pulls --input -) ;;
         field) stream_args=(api -XPOST /repos/captain/widgets/pulls --field 'body=@-') ;;
       esac
@@ -2765,6 +2780,26 @@ EOF
   : > "$log_gh"
   FM_HOME="$home" GH_AXI_LOG="$log_axi" PATH="$fakebin:$PATH" "$GUARD" arm widgets "$repo" >/dev/null
 
+  local help_case accounts="$home/native-help-accounts"
+  local -a help_args
+  for help_case in 'update-branch --help' 'create -h' 'new -h=true' 'merge -sdh' 'create --help=false -h'; do
+    read -r -a help_args <<< "$help_case"
+    out=$(cd "$repo" && FM_HOME="$home" GH_REPO=upstream/widgets GH_LOG="$log_gh" GH_ACCOUNT_LOG="$accounts" \
+      FM_DELIVERY_GUARD_ROOT="$ROOT" PATH="$fakebin:$PATH" "$GH_SHIM" pr "${help_args[@]}" 2>&1); rc=$?
+    expect_code 0 "$rc" "native PR help should reach gh for $help_case: $out"
+    assert_contains "$out" "Usage: gh pr ${help_args[0]}" "the guard intercepted native PR help"
+  done
+  [ ! -e "$accounts" ] || fail "native PR help reached account lookup"
+  [ ! -s "$log_gh" ] || fail "native PR help reached a head lookup or mutation"
+  for help_case in '--help=false' '--help -h=false' '--title --help' '-t -h' '-btext:help=1' '-- --help'; do
+    read -r -a help_args <<< "$help_case"
+    out=$(cd "$repo" && FM_HOME="$home" GH_REPO=upstream/widgets GH_LOG="$log_gh" \
+      FM_DELIVERY_GUARD_ROOT="$ROOT" PATH="$fakebin:$PATH" "$GH_SHIM" pr create "${help_args[@]}" 2>&1); rc=$?
+    expect_code 1 "$rc" "help-shaped PR arguments must still require authorization for $help_case: $out"
+    assert_contains "$out" 'pull-request would write to github.com/upstream/widgets' "help-shaped arguments skipped the repository check"
+    [ ! -s "$log_gh" ] || fail "help-shaped arguments reached the delegate"
+  done
+
   # gh-axi pr create: safe body passes to real executable
   out=$(cd "$repo" && FM_HOME="$home" GH_REPO=captain/widgets GH_AXI_LOG="$log_axi" \
     FM_DELIVERY_GUARD_ROOT="$ROOT" FM_REAL_GH_AXI="$fakebin/gh-axi" PATH="$fakebin:$PATH" \
@@ -2775,20 +2810,26 @@ EOF
     || fail "safe gh-axi PR did not reach the real executable"
 
   : > "$log_axi"
-  out=$(printf 'Piped comment body\n' | (cd "$repo" && FM_HOME="$home" GH_REPO=captain/widgets GH_AXI_LOG="$log_axi" \
+  out=$(printf 'Piped comment body corr=fixture\n' | (cd "$repo" && FM_HOME="$home" GH_REPO=captain/widgets GH_AXI_LOG="$log_axi" \
     CAPTURE_STDIN=1 FM_DELIVERY_GUARD_ROOT="$ROOT" FM_REAL_GH_AXI="$fakebin/gh-axi" PATH="$fakebin:$PATH" \
     "$GH_AXI_SHIM" pr comment 7 --body-file - 2>&1)); rc=$?
   expect_code 0 "$rc" "the wrapper should accept a piped PR comment: $out"
-  grep -Fqx 'Piped comment body' "$log_axi" || fail "the wrapper lost the captured comment body"
+  grep -Fqx 'Piped comment body corr=fixture' "$log_axi" || fail "the wrapper lost the captured comment body"
 
   local review_body="$home/review-body"
-  printf 'Redirected review body\n' > "$review_body"
+  printf 'Redirected review body corr=fixture\n' > "$review_body"
   : > "$log_axi"
   out=$(cd "$repo" && FM_HOME="$home" GH_REPO=captain/widgets GH_AXI_LOG="$log_axi" \
     CAPTURE_STDIN=1 FM_DELIVERY_GUARD_ROOT="$ROOT" FM_REAL_GH_AXI="$fakebin/gh-axi" PATH="$fakebin:$PATH" \
     "$GH_AXI_SHIM" pr review 7 --comment --body-file=- < "$review_body" 2>&1); rc=$?
   expect_code 0 "$rc" "the wrapper should accept a redirected PR review: $out"
-  grep -Fqx 'Redirected review body' "$log_axi" || fail "the wrapper lost the captured review body"
+  grep -Fqx 'Redirected review body corr=fixture' "$log_axi" || fail "the wrapper lost the captured review body"
+
+  out=$(cd "$repo" && FM_HOME="$home" GH_REPO=captain/widgets GH_LOG="$log_gh" \
+    FM_DELIVERY_GUARD_ROOT="$ROOT" PATH="$fakebin:$PATH" \
+    "$GH_SHIM" pr revert 7 --body 'Revert body corr=fixture' 2>&1); rc=$?
+  expect_code 0 "$rc" "the guard should authorize the repository for a native revert: $out"
+  assert_grep 'Revert body corr=fixture' "$log_gh" "the guard changed the revert body"
 
   # gh-axi pr create: leaked body with all three is refused and blocked before real executable
   : > "$log_axi"
@@ -2853,12 +2894,17 @@ EOF
   expect_code 0 "$rc" "nested native shorthand and an equals body file should reach gh: $out"
   assert_contains "$(cat "$log_gh")" 'Safe regular file body' "the delegate did not receive the selected file"
 
-  : > "$log_gh"
-  out=$(printf 'Safe stdin file body\n' | (cd "$repo" && FM_HOME="$home" GH_REPO=captain/widgets \
-    GH_LOG="$log_gh" CAPTURE_STDIN=1 FM_DELIVERY_GUARD_ROOT="$ROOT" PATH="$fakebin:$PATH" \
-    "$GH_SHIM" pr merge 1 -sdF=- 2>&1)); rc=$?
-  expect_code 0 "$rc" "a bundled equals stdin argument should reach gh: $out"
-  assert_contains "$(cat "$log_gh")" 'Safe stdin file body' "the bundled shorthand did not preserve stdin"
+  local body_selector
+  local -a body_args
+  for body_selector in '-sd -F -' '-sdF=-'; do
+    read -r -a body_args <<< "$body_selector"
+    : > "$log_gh"
+    out=$(printf 'Safe stdin file body\n' | (cd "$repo" && FM_HOME="$home" GH_REPO=captain/widgets \
+      GH_LOG="$log_gh" CAPTURE_STDIN=1 FM_DELIVERY_GUARD_ROOT="$ROOT" PATH="$fakebin:$PATH" \
+      "$GH_SHIM" pr merge 1 "${body_args[@]}" 2>&1)); rc=$?
+    expect_code 0 "$rc" "the native merge should accept stdin selected by $body_selector: $out"
+    grep -Fqx 'Safe stdin file body' "$log_gh" || fail "the delegate lost stdin selected by $body_selector"
+  done
 
   : > "$log_gh"
   out=$(cd "$repo" && FM_HOME="$home" GH_REPO=captain/widgets GH_LOG="$log_gh" FAKE_GH_READ_PR_FILE=1 \
