@@ -13,7 +13,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 unset NO_MISTAKES_GATE
 
 fail() {
-  printf 'not ok - %s\n' "$1" >&2
+  printf 'not ok - %s\n' "$1" | fm_evidence_redact >&2
   exit 1
 }
 
@@ -39,7 +39,7 @@ QUOTED_CURRENT="Captain quote: $CURRENT_WATCHER"
 ASCII_ONLY='FIRSTMATE_OP: v1 watcher: captain-authored text'
 
 capture() {
-  "$TMUX" -L "$SOCKET" capture-pane -p -t "$SESSION" -S -600 2>/dev/null || true
+  "$TMUX" -L "$SOCKET" capture-pane -p -t "$SESSION" -S "${1:--600}" "${@:2}" 2>/dev/null || true
 }
 
 wait_for_text() {
@@ -51,7 +51,7 @@ wait_for_text() {
     sleep 0.5
     i=$((i + 1))
   done
-  capture | fm_evidence_redact >&2
+  capture - -J | tail -600 | fm_evidence_redact >&2
   return 1
 }
 
@@ -64,7 +64,7 @@ wait_for_exact_line() {
     sleep 0.5
     i=$((i + 1))
   done
-  capture | fm_evidence_redact >&2
+  capture - -J | tail -600 | fm_evidence_redact >&2
   return 1
 }
 
@@ -342,4 +342,4 @@ wait_for_text "PI_EXIT=0" 60 || fail "Pi did not exit cleanly"
 wait_pid_dead "$watcher_pid" || fail "watcher child survived clean Pi exit"
 wait_pid_dead "$arm_pid" || fail "arm child survived clean Pi exit"
 
-printf 'ok - Pi %s live E2E covered the Calm working ship, Ahoy first/later messages, legacy transcripts, near misses, and watcher continuity\n' "$PI_VERSION"
+printf 'ok - Pi %s live E2E covered the Calm working ship, Ahoy first/later messages, legacy transcripts, near misses, and watcher continuity\n' "$PI_VERSION" | fm_evidence_redact

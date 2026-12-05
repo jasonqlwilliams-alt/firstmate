@@ -30,8 +30,8 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 fm_live_gate default-on FM_BEARINGS_LAVISH_LIVE lavish-axi jq curl
 
-pass() { printf 'ok - %s\n' "$1"; }
-note() { printf '# %s\n' "$1"; }
+pass() { printf 'ok - %s\n' "$1" | fm_evidence_redact; }
+note() { printf '# %s\n' "$1" | fm_evidence_redact; }
 
 LAB=''
 cleanup() {
@@ -41,7 +41,7 @@ cleanup() {
     rm -rf "$LAB"
   }
 }
-fail() { printf 'not ok - %s\n' "$1" >&2; cleanup; exit 1; }
+fail() { printf 'not ok - %s\n' "$1" | fm_evidence_redact >&2; cleanup; exit 1; }
 trap 'fm_test_cleanup_exit "$?" fm_test_cleanup_after cleanup' EXIT
 
 VERSION=$(lavish-axi --version 2>/dev/null | tr -d '[:space:]')

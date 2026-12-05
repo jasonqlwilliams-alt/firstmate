@@ -11,6 +11,11 @@ set -u
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 fm_live_gate opt-in FM_CODEX_SIGNIN_LIVE codex tmux python3 git
 
+fail() {
+  printf 'not ok - %s\n' "$1" | fm_evidence_redact >&2
+  exit 1
+}
+
 GLOBAL_USER_HOME=$HOME
 TMUX_BIN=$(command -v tmux)
 CODEX_BIN=$(command -v codex)
@@ -64,12 +69,12 @@ cleanup() {
   trap - EXIT
   if [ -n "$NATIVE_PID" ]; then
     signal_verified_native || {
-      printf 'not ok - %s: native process identity changed; refusing cleanup signal\n' "$VERSION" >&2
+      printf 'not ok - %s: native process identity changed; refusing cleanup signal\n' "$VERSION" | fm_evidence_redact >&2
       cleanup_refused
     }
     while kill -0 "$NATIVE_PID" 2>/dev/null && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i+1)); done
     if kill -0 "$NATIVE_PID" 2>/dev/null; then
-      printf 'not ok - %s: native process remains; private endpoint retained\n' "$VERSION" >&2
+      printf 'not ok - %s: native process remains; private endpoint retained\n' "$VERSION" | fm_evidence_redact >&2
       cleanup_refused
     fi
   fi
@@ -82,28 +87,28 @@ cleanup() {
     done
     case "$endpoint_state" in
       dead|missing) ;;
-      *) printf 'not ok - %s: endpoint identity is %s; private endpoint retained for inspection\n' "$VERSION" "$endpoint_state" >&2; cleanup_refused ;;
+      *) printf 'not ok - %s: endpoint identity is %s; private endpoint retained for inspection\n' "$VERSION" "$endpoint_state" | fm_evidence_redact >&2; cleanup_refused ;;
     esac
   fi
   "$TMUX_BIN" -S "$SOCKET" kill-server 2>/dev/null || true
   i=0
   while [ -n "$SERVER_PID" ] && kill -0 "$SERVER_PID" 2>/dev/null && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i+1)); done
   if [ -n "$SERVER_PID" ] && kill -0 "$SERVER_PID" 2>/dev/null; then
-    printf 'not ok - %s: private tmux server remains\n' "$VERSION" >&2
+    printf 'not ok - %s: private tmux server remains\n' "$VERSION" | fm_evidence_redact >&2
     rc=1
   fi
   if [ -s "$TMP_ROOT/input-attempts" ]; then
-    printf 'not ok - %s: lifecycle attempted pane input (blocked)\n' "$VERSION" >&2
+    printf 'not ok - %s: lifecycle attempted pane input (blocked)\n' "$VERSION" | fm_evidence_redact >&2
     rc=1
   fi
   codex_version > "$TMP_ROOT/version-after" || rc=1
   global_mtimes > "$TMP_ROOT/mtimes-after" || rc=1
   if ! cmp -s "$TMP_ROOT/mtimes-before" "$TMP_ROOT/mtimes-after"; then
-    printf 'not ok - %s: global Codex config/auth mtimes changed during guard\n' "$VERSION" >&2
+    printf 'not ok - %s: global Codex config/auth mtimes changed during guard\n' "$VERSION" | fm_evidence_redact >&2
     rc=1
   fi
   if [ "$rc" -eq 0 ]; then
-    printf 'ok - %s sign-in stopped without input; private processes gone and global mtimes unchanged\n' "$VERSION"
+    printf 'ok - %s sign-in stopped without input; private processes gone and global mtimes unchanged\n' "$VERSION" | fm_evidence_redact
   fi
   fm_test_cleanup_exit "$rc" fm_test_cleanup
 }
@@ -164,13 +169,22 @@ while [ "$i" -lt 100 ]; do
   sleep 0.2; i=$((i+1))
 done
 if [ -n "${FM_CODEX_SIGNIN_CAPTURE:-}" ]; then
-  printf '%s\n' "$screen" | fm_evidence_redact > "$FM_CODEX_SIGNIN_CAPTURE" || fail "$VERSION: private capture write failed"
+  evidence_screen=$("$TMUX_BIN" -S "$SOCKET" capture-pane -p -J -S - -t "$TARGET" 2>/dev/null) \
+    || fail "$VERSION: evidence capture failed"
+  printf '%s\n' "$evidence_screen" | tail -40 | fm_evidence_redact > "$FM_CODEX_SIGNIN_CAPTURE" \
+    || fail "$VERSION: private capture write failed"
 fi
 NATIVE_PID=$(fm_backend_codex_agent_pid tmux "$TARGET") || fail "$VERSION: exact native PID could not be verified"
 NATIVE_IDENTITY=$(LC_ALL=C ps -p "$NATIVE_PID" -o lstart= -o comm=) || fail "$VERSION: native birth identity unavailable"
 fm_composer_codex_signin_screen "$screen" \
   || fail "$VERSION: first screen is not a recognized sign-in chooser; no input sent"
 FM_CONTROL_POLL=0.1 FM_CONTROL_EXIT_WAIT=5 "$ROOT/bin/fm-control.sh" signin-live exit \
-  > "$TMP_ROOT/control.out" 2>&1 || fail "$VERSION: sign-in exit refused: $(cat "$TMP_ROOT/control.out")"
-assert_contains "$(cat "$TMP_ROOT/control.out")" 'stopped-sign-in' "$VERSION: sign-in stop unconfirmed"
+  > "$TMP_ROOT/control.out" 2>&1 || {
+    fm_evidence_redact < "$TMP_ROOT/control.out" >&2
+    fail "$VERSION: sign-in exit refused"
+  }
+grep -Fq 'stopped-sign-in' "$TMP_ROOT/control.out" || {
+  fm_evidence_redact < "$TMP_ROOT/control.out" >&2
+  fail "$VERSION: sign-in stop unconfirmed"
+}
 ! kill -0 "$NATIVE_PID" 2>/dev/null || fail "$VERSION: native process survived successful exit"

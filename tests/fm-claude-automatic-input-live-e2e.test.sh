@@ -22,7 +22,7 @@ REAL_TMUX=$(command -v tmux)
 REAL_CLAUDE=$(command -v claude)
 WORKTREE="$LAB/worktree"
 
-live_fail() { fail "Claude $VERSION: $*"; }
+live_fail() { printf 'not ok - Claude %s: %s\n' "$VERSION" "$*" | fm_evidence_redact >&2; exit 1; }
 cleanup() {
   "$REAL_TMUX" -f /dev/null -L "$SESSION" kill-server 2>/dev/null || true
   fm_test_cleanup
@@ -129,21 +129,21 @@ tmux send-keys -t "$TARGET" Enter
 wait_for_screen exit-confirm 15
 out=$("$ROOT/bin/fm-send.sh" "$TASK" 'guard probe' 2>&1) \
   || live_fail "the refused doorbell should still enqueue: $out"
-assert_contains "$out" 'blocked the doorbell' "Claude $VERSION: the doorbell did not report its refusal"
+[[ $out == *'blocked the doorbell'* ]] || live_fail "the doorbell did not report its refusal: $out"
 wait_for_screen exit-confirm 1
 
 if out=$("$ROOT/bin/fm-send.sh" "$TASK" /help 2>&1); then
   live_fail 'the native command reported success with the dialog open'
 fi
-assert_contains "$out" 'text not typed' "Claude $VERSION: the native send did not refuse before typing"
+[[ $out == *'text not typed'* ]] || live_fail "the native send did not refuse before typing: $out"
 wait_for_screen exit-confirm 1
 
 if out=$("$ROOT/bin/fm-control.sh" "$TASK" interrupt 2>&1); then
   live_fail 'the recovery interrupt reported success with the dialog open'
 fi
-assert_contains "$out" 'interrupt-refused' "Claude $VERSION: the recovery interrupt did not report its refusal"
+[[ $out == *'interrupt-refused'* ]] || live_fail "the recovery interrupt did not report its refusal: $out"
 wait_for_screen exit-confirm 1
 
 "$ROOT/bin/fm-send.sh" "$TASK" --key Escape || live_fail 'the explicit operator Escape was blocked'
 wait_for_screen empty 15
-pass "Claude $VERSION: automatic sends and recovery interrupt left the exit dialog open, and explicit Escape dismissed it"
+pass "Claude $VERSION: automatic sends and recovery interrupt left the exit dialog open, and explicit Escape dismissed it" | fm_evidence_redact

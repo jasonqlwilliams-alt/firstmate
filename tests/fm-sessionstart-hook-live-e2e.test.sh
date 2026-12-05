@@ -49,11 +49,11 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 unset NO_MISTAKES_GATE
 
 fail() {
-  printf 'not ok - %s\n' "$1" >&2
+  printf 'not ok - %s\n' "$1" | fm_evidence_redact >&2
   exit 1
 }
-pass() { printf 'ok - %s\n' "$1"; }
-note() { printf '# %s\n' "$1"; }
+pass() { printf 'ok - %s\n' "$1" | fm_evidence_redact; }
+note() { printf '# %s\n' "$1" | fm_evidence_redact; }
 
 # Outside the repo on purpose: each lab is its own git repo, and nesting one
 # inside the checkout would show up as an embedded repository in a working tree
@@ -70,7 +70,7 @@ cleanup() {
 trap cleanup INT TERM
 trap 'fm_test_cleanup_exit "$?" fm_test_cleanup_after cleanup' EXIT
 
-capture() { tmux -L "$SOCKET" capture-pane -p -t "$1" -S -400 2>/dev/null || true; }
+capture() { tmux -L "$SOCKET" capture-pane -p -t "$1" -S "${2:--400}" "${@:3}" 2>/dev/null || true; }
 
 wait_for_text() {  # <session> <text> [attempts]
   local session=$1 expected=$2 attempts=${3:-90} i=0
@@ -272,26 +272,26 @@ probe_context_reset() {  # <harness> <version> <lab> <clear-command> <launch-arg
     n=$((n + 1))
   done
   grep -q . "$record" 2>/dev/null \
-    || { capture "$session" | fm_evidence_redact >&2; fail "$harness $version: the interactive session fired no session-open hook"; }
+    || { capture "$session" - -J | tail -400 | fm_evidence_redact >&2; fail "$harness $version: the interactive session fired no session-open hook"; }
   sleep 10
 
   send_line "$session" "$ASK"
   wait_for_text "$session" "FMHOOKTOKEN-$(head -n 1 "$record")-1-$LIVE_NONCE" \
-    || { capture "$session" | fm_evidence_redact >&2; fail "$harness $version: hook stdout did not reach interactive model context"; }
+    || { capture "$session" - -J | tail -400 | fm_evidence_redact >&2; fail "$harness $version: hook stdout did not reach interactive model context"; }
 
   send_line "$session" "$clear_cmd"
   n=0
   while [ "$n" -lt 20 ] && [ -z "$(sed -n '2p' "$record")" ]; do sleep 2; n=$((n + 1)); done
   reset=$(sed -n '2p' "$record")
   [ -n "$reset" ] \
-    || { capture "$session" | fm_evidence_redact >&2; fail "$harness $version: '$clear_cmd' fired no session-open event, so a context reset leaves the session blind"; }
+    || { capture "$session" - -J | tail -400 | fm_evidence_redact >&2; fail "$harness $version: '$clear_cmd' fired no session-open event, so a context reset leaves the session blind"; }
   case "$reset" in
     clear|compact|new) : ;;
     *) fail "$harness $version: '$clear_cmd' reported source '$reset', which the run tier would treat as a cold startup" ;;
   esac
   send_line "$session" "$ASK"
   wait_for_text "$session" "FMHOOKTOKEN-$reset-2-$LIVE_NONCE" \
-    || { capture "$session" | fm_evidence_redact >&2; fail "$harness $version: hook stdout did not reach model context after '$clear_cmd'"; }
+    || { capture "$session" - -J | tail -400 | fm_evidence_redact >&2; fail "$harness $version: hook stdout did not reach model context after '$clear_cmd'"; }
   pass "$harness $version: '$clear_cmd' reports source '$reset' and re-injects hook stdout into model context"
 
   if [ "$harness" = pi ]; then
@@ -300,7 +300,7 @@ probe_context_reset() {  # <harness> <version> <lab> <clear-command> <launch-arg
     printf '%s\n' "$compact_seed" > "$lab/compact-seed.txt"
     send_line "$session" "Read compact-seed.txt, then write at least 1800 words of substantial varied prose. End the final assistant response with FMCOMPACTDONE- immediately followed by the seed, with no space."
     wait_for_text "$session" "$compact_reply" 300 \
-      || { capture "$session" | fm_evidence_redact >&2; fail "$harness $version: the substantial pre-compaction assistant turn did not complete"; }
+      || { capture "$session" - -J | tail -400 | fm_evidence_redact >&2; fail "$harness $version: the substantial pre-compaction assistant turn did not complete"; }
     sleep 5
   else
     for n in 1 2 3 4 5; do
@@ -314,10 +314,10 @@ probe_context_reset() {  # <harness> <version> <lab> <clear-command> <launch-arg
   if grep -qx compact "$record"; then
     send_line "$session" "$ASK"
     wait_for_text "$session" "FMHOOKTOKEN-compact-$(grep -c . "$record" | tr -d ' ')-$LIVE_NONCE" \
-      || { capture "$session" | fm_evidence_redact >&2; fail "$harness $version: hook stdout did not reach model context after a compaction"; }
+      || { capture "$session" - -J | tail -400 | fm_evidence_redact >&2; fail "$harness $version: hook stdout did not reach model context after a compaction"; }
     pass "$harness $version: a compaction reports source 'compact' and re-injects hook stdout into model context"
   elif [ "$harness" = pi ]; then
-    capture "$session" | fm_evidence_redact >&2
+    capture "$session" - -J | tail -400 | fm_evidence_redact >&2
     fail "$harness $version: /compact did not raise session_compact after a completed substantial turn with keepRecentTokens=200"
   else
     note "$harness $version: compaction was NOT reached in this lab (recorded: $(tr '\n' ' ' < "$record")); its compact evidence was not refreshed"
@@ -515,14 +515,14 @@ TS
     i=$((i + 1))
   done
   printf '%s\n' "$pane" | grep -Fq 'deterministic' \
-    || { printf '%s\n' "$pane" | fm_evidence_redact >&2; fail "Pi $version: offline local provider did not reach the ready composer"; }
+    || { capture "$session" - -J | tail -400 | fm_evidence_redact >&2; fail "Pi $version: offline local provider did not reach the ready composer"; }
 
   tmux -L "$SOCKET" send-keys -t "$session" -l /new
   tmux -L "$SOCKET" send-keys -t "$session" Enter
   i=0
   while [ "$i" -lt 500 ] && [ ! -f "$home/state/native-started-1" ]; do sleep 0.01; i=$((i + 1)); done
   [ -f "$home/state/native-started-1" ] \
-    || { capture "$session" | fm_evidence_redact >&2; fail "Pi $version: immediate /new native generation never started"; }
+    || { capture "$session" - -J | tail -400 | fm_evidence_redact >&2; fail "Pi $version: immediate /new native generation never started"; }
   tmux -L "$SOCKET" send-keys -t "$session" -l IMMEDIATE_RACE_PROMPT
   tmux -L "$SOCKET" send-keys -t "$session" Enter
   sleep 0.5
@@ -537,7 +537,7 @@ TS
     i=$((i + 1))
   done
   grep -Fqx 'prompt=immediate native_count=1 manual=false' "$home/state/provider-calls" \
-    || { capture "$session" | fm_evidence_redact >&2; fail "Pi $version: immediate first payload lacked exactly one native startup context"; }
+    || { capture "$session" - -J | tail -400 | fm_evidence_redact >&2; fail "Pi $version: immediate first payload lacked exactly one native startup context"; }
   wait_for_text "$session" 'RACE_RESULT prompt=immediate native_count=1 manual=false' 60 \
     || fail "Pi $version: immediate local-provider turn did not settle"
   session_file=$(find "$sessions" -type f -name '*.jsonl' -exec grep -l IMMEDIATE_RACE_PROMPT {} + 2>/dev/null | head -1 || true)
@@ -554,7 +554,7 @@ TS
   i=0
   while [ "$i" -lt 500 ] && [ ! -f "$home/state/native-started-2" ]; do sleep 0.01; i=$((i + 1)); done
   [ -f "$home/state/native-started-2" ] \
-    || { capture "$session" | fm_evidence_redact >&2; fail "Pi $version: proven /new native generation never started"; }
+    || { capture "$session" - -J | tail -400 | fm_evidence_redact >&2; fail "Pi $version: proven /new native generation never started"; }
   : > "$home/state/release-native-2"
   i=0
   while [ "$i" -lt 500 ] && [ ! -f "$home/state/native-completed-2" ]; do sleep 0.01; i=$((i + 1)); done

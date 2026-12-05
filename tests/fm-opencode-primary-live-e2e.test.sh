@@ -12,7 +12,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 unset NO_MISTAKES_GATE
 
 fail() {
-  printf 'not ok - %s\n' "$1" >&2
+  printf 'not ok - %s\n' "$1" | fm_evidence_redact >&2
   exit 1
 }
 
@@ -39,7 +39,7 @@ QUOTED_CURRENT="Captain quote: $CURRENT_WATCHER"
 ASCII_ONLY='FIRSTMATE_OP: v1 watcher: captain-authored text'
 
 capture() {
-  "$TMUX" -L "$SOCKET" capture-pane -p -t "$SESSION" -S -800 2>/dev/null || true
+  "$TMUX" -L "$SOCKET" capture-pane -p -t "$SESSION" -S "${1:--800}" "${@:2}" 2>/dev/null || true
 }
 
 wait_for_text() {
@@ -49,7 +49,7 @@ wait_for_text() {
     sleep 0.5
     i=$((i + 1))
   done
-  capture | fm_evidence_redact >&2
+  capture - -J | tail -800 | fm_evidence_redact >&2
   return 1
 }
 
@@ -60,7 +60,7 @@ wait_for_absent() {
     sleep 0.5
     i=$((i + 1))
   done
-  capture | fm_evidence_redact >&2
+  capture - -J | tail -800 | fm_evidence_redact >&2
   return 1
 }
 
@@ -80,7 +80,7 @@ wait_for_handled() {
     sleep 0.5
     i=$((i + 1))
   done
-  capture | fm_evidence_redact >&2
+  capture - -J | tail -800 | fm_evidence_redact >&2
   return 1
 }
 
@@ -351,4 +351,4 @@ if printf '%s\n' "$pane" | grep -Fq '$ bin/fm-watch-arm.sh'; then
   fail "OpenCode model attempted to re-arm instead of leaving continuity to the plugin"
 fi
 
-printf 'ok - OpenCode %s live E2E covered native Ahoy first/later messages, near misses, and watcher continuity\n' "$OPENCODE_VERSION"
+printf 'ok - OpenCode %s live E2E covered native Ahoy first/later messages, near misses, and watcher continuity\n' "$OPENCODE_VERSION" | fm_evidence_redact

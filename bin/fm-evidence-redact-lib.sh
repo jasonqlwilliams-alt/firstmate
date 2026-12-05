@@ -19,7 +19,7 @@
 # alphanumeric run, so a short name does not shred ordinary words; capture
 # evidence without terminal styling (tmux capture-pane without -e), because an
 # escape sequence's final letter glued to a name hides that word boundary.
-# Empty values, a home of "/", and the host "localhost" are never patterns.
+# Empty values and a home of "/" are never patterns.
 # Each line is read once, so a placeholder is never redacted a second time.
 # The filter always ends its output with a newline.
 
@@ -34,8 +34,7 @@ fm_evidence_redact_table() {
     [ -n "$candidate" ] && rows+=("<user>"$'\t'"$candidate")
   done
   for candidate in "$host" "${host%%.*}" "${HOSTNAME:-}" "${HOSTNAME%%.*}"; do
-    case "$candidate" in '' | localhost) continue ;; esac
-    rows+=("<host>"$'\t'"$candidate")
+    [ -n "$candidate" ] && rows+=("<host>"$'\t'"$candidate")
   done
   real_home=
   case "$user" in

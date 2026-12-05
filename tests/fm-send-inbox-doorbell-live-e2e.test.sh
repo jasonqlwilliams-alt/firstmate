@@ -45,8 +45,8 @@ TIMEOUT=${FM_SEND_INBOX_LIVE_TIMEOUT:-240}
 CHECKED=0
 FAILED=0
 
-pass() { printf 'ok - %s\n' "$1"; }
-note() { printf '# %s\n' "$1"; }
+pass() { printf 'ok - %s\n' "$1" | fm_evidence_redact; }
+note() { printf '# %s\n' "$1" | fm_evidence_redact; }
 
 cleanup() {
   tmux -L "$SOCKET" kill-server 2>/dev/null || true
@@ -136,12 +136,12 @@ check_harness_doorbell() {  # <name>
   acted="$LAB/acted-$name"
   tmux -L "$SOCKET" new-window -d -t "$SESSION:" -n "$win" -c "$ROOT" \
     -- bash -lc "$cmd" \
-    || { FAILED=1; printf 'not ok - %s (%s): could not launch in the isolated tmux server\n' "$name" "$version" >&2; return 0; }
+    || { FAILED=1; printf 'not ok - %s (%s): could not launch in the isolated tmux server\n' "$name" "$version" | fm_evidence_redact >&2; return 0; }
   wait_ready "$win" "$name"; ready_rc=$?
   if [ "$ready_rc" -eq 1 ]; then
     FAILED=1
-    printf 'not ok - %s (%s): composer stayed visibly pending; the pane is not steerable\n' "$name" "$version" >&2
-    tmux -L "$SOCKET" capture-pane -p -t "$SESSION:$win" 2>/dev/null | grep '[^[:space:]]' | tail -6 | fm_evidence_redact | sed 's/^/#   /' >&2
+    printf 'not ok - %s (%s): composer stayed visibly pending; the pane is not steerable\n' "$name" "$version" | fm_evidence_redact >&2
+    tmux -L "$SOCKET" capture-pane -p -J -S - -t "$SESSION:$win" 2>/dev/null | grep '[^[:space:]]' | tail -6 | fm_evidence_redact | sed 's/^/#   /' >&2
     tmux -L "$SOCKET" kill-window -t "$SESSION:$win" 2>/dev/null || true
     return 0
   fi
@@ -149,8 +149,8 @@ check_harness_doorbell() {  # <name>
     note "$name ($version): idle composer never classified empty; proceeding as production does for this harness"
   elif [ "$ready_rc" -ne 0 ]; then
     FAILED=1
-    printf 'not ok - %s (%s): idle composer never classified empty, so the ring refuses its doorbell and every steer escalates as stuck\n' "$name" "$version" >&2
-    tmux -L "$SOCKET" capture-pane -p -t "$SESSION:$win" 2>/dev/null | grep '[^[:space:]]' | tail -6 | fm_evidence_redact | sed 's/^/#   /' >&2
+    printf 'not ok - %s (%s): idle composer never classified empty, so the ring refuses its doorbell and every steer escalates as stuck\n' "$name" "$version" | fm_evidence_redact >&2
+    tmux -L "$SOCKET" capture-pane -p -J -S - -t "$SESSION:$win" 2>/dev/null | grep '[^[:space:]]' | tail -6 | fm_evidence_redact | sed 's/^/#   /' >&2
     tmux -L "$SOCKET" kill-window -t "$SESSION:$win" 2>/dev/null || true
     return 0
   fi
@@ -159,7 +159,7 @@ check_harness_doorbell() {  # <name>
     "Firstmate live check: run exactly this shell command now: touch $acted - then follow the mv instruction you were given for this message. Reply with one short line." \
     >/dev/null 2>&1; then
     FAILED=1
-    printf 'not ok - %s (%s): fm-send refused the live steer\n' "$name" "$version" >&2
+    printf 'not ok - %s (%s): fm-send refused the live steer\n' "$name" "$version" | fm_evidence_redact >&2
     tmux -L "$SOCKET" kill-window -t "$SESSION:$win" 2>/dev/null || true
     return 0
   fi
@@ -167,7 +167,7 @@ check_harness_doorbell() {  # <name>
   handled="$home/state/$task.inbox/handled/001.msg"
   [ -f "$rec" ] || {
     FAILED=1
-    printf 'not ok - %s (%s): fm-send left no durable inbox record\n' "$name" "$version" >&2
+    printf 'not ok - %s (%s): fm-send left no durable inbox record\n' "$name" "$version" | fm_evidence_redact >&2
     tmux -L "$SOCKET" kill-window -t "$SESSION:$win" 2>/dev/null || true
     return 0
   }
@@ -191,8 +191,8 @@ check_harness_doorbell() {  # <name>
     FAILED=1
     printf 'not ok - %s (%s): doorbell not honored within %ss (acted=%s acked=%s)\n' \
       "$name" "$version" "$TIMEOUT" "$([ -e "$acted" ] && echo yes || echo no)" \
-      "$([ -f "$handled" ] && echo yes || echo no)" >&2
-    tmux -L "$SOCKET" capture-pane -p -t "$SESSION:$win" 2>/dev/null | grep '[^[:space:]]' | tail -10 | fm_evidence_redact | sed 's/^/#   /' >&2
+      "$([ -f "$handled" ] && echo yes || echo no)" | fm_evidence_redact >&2
+    tmux -L "$SOCKET" capture-pane -p -J -S - -t "$SESSION:$win" 2>/dev/null | grep '[^[:space:]]' | tail -10 | fm_evidence_redact | sed 's/^/#   /' >&2
   fi
   tmux -L "$SOCKET" kill-window -t "$SESSION:$win" 2>/dev/null || true
 }

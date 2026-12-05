@@ -20,7 +20,7 @@ fm_live_gate opt-in FM_CLAUDE_LIVE_E2E claude
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 fail() {
-  printf 'not ok - %s\n' "$1" >&2
+  printf 'not ok - %s\n' "$1" | fm_evidence_redact >&2
   exit 1
 }
 
@@ -33,17 +33,23 @@ CLAUDE_VERSION=$(claude --version)
 
 cleanup() {
   if [ "${FM_CLAUDE_LIVE_E2E_KEEP:-0}" = 1 ]; then
-    printf "Live lifecycle artifacts: %s\n" "$LAB"
-  else
-    rm -rf "$LAB"
+    {
+      if fm_test_keep_evidence "$LAB.evidence" "$TRANSCRIPT" "$HOME_DIR/state/tool-calls.log" \
+        "$LAB/live-owner.out" "$LAB/live-owner.err" "$LAB/quiet-transcript.jsonl" \
+        "$LAB/quiet-debug.log" "$LAB/quiet-evidence.json"; then
+        printf 'Live lifecycle artifacts: %s\n' "$LAB.evidence"
+      else
+        printf 'Could not keep live lifecycle artifacts at %s\n' "$LAB.evidence"
+      fi
+    } 2>&1 | fm_evidence_redact
   fi
+  rm -rf "$LAB"
 }
+mkdir -m 700 "$LAB" 2>/dev/null || fail "could not create the lab"
 trap 'fm_test_cleanup_exit "$?" fm_test_cleanup_after cleanup' EXIT
-
-mkdir -p "$LAB"
 # git clone of this worktree carries only committed state, so copy the
 # working-tree surfaces under test (same pattern as the continuity live E2E).
-git clone -q "$ROOT" "$PROJECT"
+git clone -q "$ROOT" "$PROJECT" 2>&1 | fm_evidence_redact >&2
 cp -R "$ROOT/bin/." "$PROJECT/bin/"
 cp "$ROOT/.claude/settings.json" "$PROJECT/.claude/settings.json"
 # The lab keeps the real tracked .claude/settings.json SessionStart nudge,
@@ -176,7 +182,8 @@ assert_absent "$LIVE_OWNER_HOME/state/.lock.start" "competing Stop hook created 
 [ ! -s "$LAB/live-owner.out" ] && [ ! -s "$LAB/live-owner.err" ] || fail "competing Stop hook produced a rewake while another live session owned the home"
 wait "$LIVE_OWNER_PID"
 
-printf 'ok - Claude %s live E2E reclaimed a stale session lock through session start, completed two Stop-owned fixture rewake cycles, and preserved the competing-live-owner boundary\n' "$CLAUDE_VERSION"
+printf 'ok - Claude %s live E2E reclaimed a stale session lock through session start, completed two Stop-owned fixture rewake cycles, and preserved the competing-live-owner boundary\n' "$CLAUDE_VERSION" | fm_evidence_redact
 
 # Real parked watcher across the native deadline; no immediate-action fixture.
-python3 "$ROOT/tests/fixtures/claude-quiet-lease.py" "$ROOT" "$LAB" || fail "real quiet-lease lifecycle (see $LAB/quiet-debug.log)"
+python3 "$ROOT/tests/fixtures/claude-quiet-lease.py" "$ROOT" "$LAB" 2>&1 | fm_evidence_redact
+[ "${PIPESTATUS[0]}" -eq 0 ] || fail "real quiet-lease lifecycle"

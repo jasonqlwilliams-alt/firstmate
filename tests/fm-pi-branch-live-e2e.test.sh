@@ -34,6 +34,10 @@ set -u
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 fm_live_gate opt-in FM_PI_BRANCH_LIVE_E2E npm jq node
+fail() {
+  printf 'not ok - %s\n' "$1" | fm_evidence_redact >&2
+  exit 1
+}
 export NODE_NO_WARNINGS=1
 
 PI_PACKAGE_DIR=${FM_PI_PACKAGE_DIR:-"$(npm root -g)/@earendil-works/pi-coding-agent"}
@@ -260,7 +264,7 @@ out=$(cat "$TMP_ROOT/node-output")
 if [ "$status" -ne 0 ] || [ "$out" != "LIVE_OK" ]; then
   fail "real-SDK Pi branch guard failed against pi-coding-agent $PI_VERSION: $out"
 fi
-pass "real Pi SDK $PI_VERSION accepts the branch session construction and preserves an unpromptable wake"
+pass "real Pi SDK $PI_VERSION accepts the branch session construction and preserves an unpromptable wake" | fm_evidence_redact
 
 # Real-SDK Mode 2 guard: a constructed AgentSession receives the c1 429 shape
 # from Pi's real OpenAI-compatible adapter. Fetch is intercepted in-process,
@@ -430,7 +434,7 @@ out=$(cat "$TMP_ROOT/error-output")
 if [ "$status" -ne 0 ] || [ "$out" != "ERROR_FALLBACK_OK" ]; then
   fail "real-SDK Pi settled-provider-error guard failed against pi-coding-agent $PI_VERSION: $out"
 fi
-pass "real Pi SDK $PI_VERSION rejects a post-construction 429 to watcher-owned main delivery without losing its durable row"
+pass "real Pi SDK $PI_VERSION rejects a post-construction 429 to watcher-owned main delivery without losing its durable row" | fm_evidence_redact
 
 # Third probe: the vendor contract the supervision-branch model pin rests on.
 # An explicit model must beat the model a reopened session recorded, or a pin
@@ -517,7 +521,7 @@ out=$(cat "$TMP_ROOT/model-output")
 if [ "$status" -ne 0 ] || [ "$out" != "MODEL_OK" ]; then
   fail "real-SDK model-pin precedence guard failed against pi-coding-agent $PI_VERSION: $out"
 fi
-pass "real Pi SDK $PI_VERSION applies an explicit branch model on create and over a reopened session's recorded model"
+pass "real Pi SDK $PI_VERSION applies an explicit branch model on create and over a reopened session's recorded model" | fm_evidence_redact
 
 # Fourth probe: the vendor contract the supervision-branch EFFORT pin rests on.
 # Same never-contacted local provider, now declaring models with different
@@ -684,7 +688,7 @@ out=$(cat "$TMP_ROOT/effort-output")
 if [ "$status" -ne 0 ] || [ "$out" != "EFFORT_OK" ]; then
   fail "real-SDK effort-pin guard failed against pi-coding-agent $PI_VERSION: $out"
 fi
-pass "real Pi SDK $PI_VERSION reports its own supported effort levels and applies an explicit branch effort over a reopened session's recorded level"
+pass "real Pi SDK $PI_VERSION reports its own supported effort levels and applies an explicit branch effort over a reopened session's recorded level" | fm_evidence_redact
 
 # Fifth probe: the real SDK contract deterministic captain delivery rests on.
 # ExtensionAPI.appendEntry must synchronously insert the registered custom entry
@@ -789,7 +793,7 @@ out=$(cat "$TMP_ROOT/delivery-output")
 if [ "$status" -ne 0 ] || [ "$out" != "DELIVERY_OK" ]; then
   fail "real-SDK visible outcome delivery guard failed against pi-coding-agent $PI_VERSION: $out"
 fi
-pass "real Pi SDK $PI_VERSION immediately renders appendEntry in the active transcript, persists it across reopen, and excludes it from model context"
+pass "real Pi SDK $PI_VERSION immediately renders appendEntry in the active transcript, persists it across reopen, and excludes it from model context" | fm_evidence_redact
 
 # Sixth probe: the vendor event contract watcher continuity rests on, against
 # the real AgentSession and ExtensionRunner with the tracked watcher extension
@@ -991,4 +995,4 @@ out=$(cat "$TMP_ROOT/stream-output")
 if [ "$status" -ne 0 ] || [ "$out" != "STREAM_OK" ]; then
   fail "real-SDK streaming-time watcher delivery guard failed against pi-coding-agent $PI_VERSION: $out"
 fi
-pass "real Pi SDK $PI_VERSION queues a streaming-time watcher wake without before_agent_start, keeps the successor chain, and surfaces consumption of both follow-ups"
+pass "real Pi SDK $PI_VERSION queues a streaming-time watcher wake without before_agent_start, keeps the successor chain, and surfaces consumption of both follow-ups" | fm_evidence_redact

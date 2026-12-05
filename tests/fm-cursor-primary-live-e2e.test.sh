@@ -35,11 +35,12 @@ CURSOR_BIN=${FM_CURSOR_BIN:-$(command -v cursor-agent || true)}
   || fail "cursor-agent not found; install it or set FM_CURSOR_BIN. This guard refuses to pass without checking the real harness."
 CURSOR_VERSION=$("$CURSOR_BIN" --version 2>/dev/null | head -1)
 [ -n "$CURSOR_VERSION" ] || fail "cursor-agent did not report a version; refusing to claim a verified result"
-printf 'harness: cursor-agent %s\n' "$CURSOR_VERSION"
+printf 'harness: cursor-agent %s\n' "$CURSOR_VERSION" | fm_evidence_redact
 
 HARNESS_LABEL="cursor-agent $CURSOR_VERSION"
 harness_fail() {  # <message>
-  fail "$1 [harness: $HARNESS_LABEL]"
+  printf 'not ok - %s [harness: %s]\n' "$1" "$HARNESS_LABEL" | fm_evidence_redact >&2
+  exit 1
 }
 
 SOCKET="fm-cursor-primary-$$"
@@ -88,7 +89,7 @@ printf 'blocked: fixture needs a decision\n' > "$HOME_DIR/state/probe.status"
   || harness_fail "could not start the private tmux server"
 
 pane_text() {
-  "$REAL_TMUX" -L "$SOCKET" capture-pane -p -t primary 2>/dev/null
+  "$REAL_TMUX" -L "$SOCKET" capture-pane -p "$@" -t primary 2>/dev/null
 }
 
 wait_for_file() {  # <path> <seconds> <what>
@@ -108,7 +109,7 @@ wait_for_pane() {  # <needle> <seconds> <what>
     sleep 0.5
     i=$((i + 1))
   done
-  { printf 'pane at failure:\n'; pane_text; } | fm_evidence_redact >&2
+  { printf 'pane at failure:\n'; pane_text -J -S - | tail -60; } | fm_evidence_redact >&2
   harness_fail "$what did not appear within ${limit}s"
 }
 

@@ -74,6 +74,16 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=bin/fm-evidence-redact-lib.sh
 . "$ROOT/bin/fm-evidence-redact-lib.sh"
 
+fm_test_keep_evidence() {
+  local dest=$1 source
+  shift
+  mkdir -m 700 -- "$dest" || return 1
+  for source in "$@"; do
+    [ -f "$source" ] || continue
+    fm_evidence_redact < "$source" > "$dest/${source##*/}" || return 1
+  done
+}
+
 # --- reporters --------------------------------------------------------------
 
 fail() {
