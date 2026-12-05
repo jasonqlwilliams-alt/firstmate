@@ -354,14 +354,10 @@ fleet_sync_relay_all_output() {
 }
 
 FLEET_SYNC_REAP_RC=76
-fleet_sync_group_quiet() {
-  local group=$1 snapshot
-  snapshot=$(ps -ax -o pgid= -o stat= 2>/dev/null) || return 1
-  [ -n "$snapshot" ] || return 1
-  awk -v group="$group" '
-    NF != 2 || $1 !~ /^[0-9]+$/ { exit 1 }
-    $1 == group && $2 !~ /^[ZXx]/ { exit 1 }
-  ' <<< "$snapshot"
+fleet_sync_request_cleanup() {
+  local response
+  printf 'clone-cleanup %s\n' "$1" >&3 \
+    && IFS= read -r -u 3 response && [ "$response" = clean ]
 }
 
 fleet_sync() (
@@ -384,9 +380,7 @@ fleet_sync() (
     elapsed=$((SECONDS - start))
     if [ "$elapsed" -ge "$timeout" ]; then
       if [ -n "${FM_BOOTSTRAP_NETWORK_LOCK_GEN:-}" ]; then
-        if printf 'clone-timeout %s\n' "$pid" >&3; then
-          IFS= read -r -u 3 _ || true
-        fi
+        fleet_sync_request_cleanup "$pid" || true
       else
         kill -TERM "-$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true
         wait "$pid" 2>/dev/null || true
@@ -405,7 +399,7 @@ fleet_sync() (
 
   fleet_sync_relay_filtered_output "$tmp"
   rm -f "$tmp"
-  if [ -n "${FM_BOOTSTRAP_NETWORK_LOCK_GEN:-}" ] && ! fleet_sync_group_quiet "$pid"; then
+  if [ -n "${FM_BOOTSTRAP_NETWORK_LOCK_GEN:-}" ] && ! fleet_sync_request_cleanup "$pid"; then
     return "$FLEET_SYNC_REAP_RC"
   fi
 )

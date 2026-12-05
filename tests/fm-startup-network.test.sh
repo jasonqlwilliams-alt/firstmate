@@ -1397,7 +1397,7 @@ test_startup_only_group_timeout_preserves_claim() {
 test_continuing_sweep_cannot_outlive_its_claim() {
   local rec home root log daemon daemon_state deadline summary_sleep summary_limit clone object i budget began elapsed herdr_pid_file
   local scan_failure claim_owner command output rc attempts contender failure base_home attempts_file reason survivor rollback
-  local cases=(inner outer fleet fleet-tight fleet-stopped fleet-orphan)
+  local cases=(inner outer fleet fleet-tight fleet-stopped fleet-stubborn fleet-orphan)
   rec=$(new_world continuing-sweep-claim)
   IFS='|' read -r home root log <<< "$rec"
   mkdir -p "$home/config"
@@ -1422,6 +1422,13 @@ SH
   cat > "$home/hold-maintenance" <<'SH'
 #!/bin/sh
 [ -z "${FM_TEST_SWEEP_SURVIVOR:-}" ] || trap '' TERM
+case "${FM_TEST_FLEET_MODE:-}" in
+  fleet-stubborn|fleet-orphan)
+    trap ': > "$FM_HOME/refresh-term"' TERM
+    printf '%s\n' "$$" > "$FM_HOME/refresh-pid"
+    while :; do sleep 1; done
+    ;;
+esac
 if [ "${FM_TEST_SWEEP_ROLLBACK:-0}" = 1 ]; then
   delay=0.2
   [ "${FM_TEST_FLEET_MODE:-}" != fleet-tight ] || delay=1.5
@@ -1457,13 +1464,15 @@ wait "$!"
 SH
   cat > "$root/bin/git" <<'SH'
 #!/bin/bash
-if [ "${FM_TEST_FLEET_MODE:-}" = fleet ] && [ "${3:-}" = symbolic-ref ]; then
-  : > "$FM_HOME/secondmate-check-started"
-  for _ in $(seq 1 160); do
-    [ ! -e "$FM_HOME/allow-secondmate-check" ] || break
-    sleep 0.05
-  done
-fi
+case "${FM_TEST_FLEET_MODE:-}:${3:-}" in
+  fleet:symbolic-ref|fleet-stubborn:symbolic-ref|fleet-orphan:symbolic-ref)
+    : > "$FM_HOME/secondmate-check-started"
+    for _ in $(seq 1 160); do
+      [ ! -e "$FM_HOME/allow-secondmate-check" ] || break
+      sleep 0.05
+    done
+    ;;
+esac
 exec "$FM_TEST_REAL_GIT" "$@"
 SH
   printf '#!/bin/sh\nexit 0\n' > "$root/bin/gh"
@@ -1590,7 +1599,7 @@ JS
       budget=12
       [ "$deadline" != fleet-tight ] || budget=3
       rollback=1
-      rm -f "$home/refresh-rollback"
+      rm -f "$home/refresh-rollback" "$home/refresh-term" "$home/secondmate-check-started" "$home/allow-secondmate-check"
     fi
     if [ "$deadline" = maintenance ]; then
       clone="$home/clone"
@@ -1623,15 +1632,25 @@ JS
       FM_FAKE_SUMMARY_SLEEP="$summary_sleep" FM_FAKE_CLONE_REFRESH="$clone" \
       fm_test_run_fixture "$root/bin/fm-session-launch.sh" -- "$home/owner" \
       || fail "the $deadline timeout launch fixture failed"
-    if [ "$deadline" = fleet ]; then
-      for i in $(seq 1 100); do
-        [ ! -e "$home/secondmate-check-started" ] || [ ! -e "$home/refresh-rollback" ] || break
-        sleep 0.05
-      done
-      assert_present "$home/secondmate-check-started" 'the secondmate check did not overlap clone refresh'
-      assert_present "$home/refresh-rollback" 'the clone deadline did not cancel refresh while the secondmate check was blocked'
-      : > "$home/allow-secondmate-check"
-    fi
+    case "$deadline" in
+      fleet|fleet-stubborn|fleet-orphan)
+        for i in $(seq 1 120); do
+          if [ -e "$home/secondmate-check-started" ] && ! process_is_running "$(cat "$home/refresh-pid")"; then
+            break
+          fi
+          sleep 0.05
+        done
+        assert_present "$home/secondmate-check-started" 'the secondmate check did not overlap clone refresh'
+        if [ "$deadline" = fleet ]; then
+          assert_present "$home/refresh-rollback" 'the clone deadline did not cancel refresh while the secondmate check was blocked'
+        else
+          assert_present "$home/refresh-term" 'the reaper did not send TERM before escalation'
+        fi
+        ! process_is_running "$(cat "$home/refresh-pid")" \
+          || fail "the $deadline refresh survived while the secondmate check was blocked"
+        : > "$home/allow-secondmate-check"
+        ;;
+    esac
     if [ "$deadline" = fleet-stopped ]; then
       for i in $(seq 1 50); do
         [ ! -s "$home/stopped-fleet-pid" ] || break
@@ -1689,7 +1708,10 @@ JS
       done
     fi
     if [[ "$deadline" = fleet* ]]; then
-      assert_present "$home/refresh-rollback" "the $deadline cleanup cut off a refresh after TERM"
+      case "$deadline" in
+        fleet-stubborn|fleet-orphan) ;;
+        *) assert_present "$home/refresh-rollback" "the $deadline cleanup cut off a refresh after TERM" ;;
+      esac
       assert_equals done "$(sed -n 's/^state=//p' "$home/state/.startup-network.status")" \
         'a clone-only timeout marked the whole stage incomplete'
       assert_equals 0 "$(sed -n 's/^rc=//p' "$home/state/.startup-network.status")" \

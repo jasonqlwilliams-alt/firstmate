@@ -666,6 +666,13 @@ while :; do
     fi
     if ! fm_session_owner_mode_active "$STATE" \
       || { healthy_watcher && [ "$HEALTHY_PID" = "$child" ]; }; then
+      if [ -z "$handling_generation" ] && [ "$handling_requested" -eq 1 ] \
+        && fm_session_owner_mode_active "$STATE" \
+        && ! fm_watcher_release_handling_wait "$STATE" "$child"; then
+        stop_child || true
+        echo "watcher: FAILED - could not release the handling successor"
+        exit 1
+      fi
       fm_session_mutation_release
       child_confirmed=1
       cycle_mark_predecessor_successor "started:$child"
@@ -673,12 +680,6 @@ while :; do
         echo "watcher: started pid=$child (beacon fresh) recovery-generation=$handling_generation"
       else
         echo "watcher: started pid=$child (beacon fresh)"
-        if [ "$handling_requested" -eq 1 ] && fm_session_owner_mode_active "$STATE" \
-          && ! fm_watcher_release_handling_wait "$STATE" "$child"; then
-          stop_child || true
-          echo "watcher: FAILED - could not release the handling successor"
-          exit 1
-        fi
       fi
       wait "$child"
       rc=$?

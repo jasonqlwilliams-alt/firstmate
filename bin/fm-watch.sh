@@ -2266,6 +2266,14 @@ watcher_handling_authorized() {
     && { ! fm_session_owner_context_present || fm_session_lock_owned_by_self "$STATE"; }
 }
 
+if [ "$watcher_launch_bound" -eq 1 ] && [ "${FM_WATCH_HANDLING_SUCCESSOR:-0}" = 1 ]; then
+  # shellcheck source=bin/fm-session-lock-lib.sh
+  . "$SCRIPT_DIR/fm-session-lock-lib.sh"
+  handling_arm_pid=$PPID
+  handling_arm_start=$(fm_session_owner_token "$handling_arm_pid") || exit 1
+  watcher_handling_authorized || exit 1
+fi
+
 # A merged poll may have queued its terminal wake and then lost the process
 # between receipt publication and fixed-path removal.
 # Finish only identity-bound retirement receipts before any check can run.
@@ -2277,10 +2285,6 @@ if ! fm_pr_poll_retirement_recover_all "$STATE" "$SCRIPT_DIR/fm-pr-poll.sh"; the
 fi
 
 if [ "$watcher_launch_bound" -eq 1 ] && [ "${FM_WATCH_HANDLING_SUCCESSOR:-0}" = 1 ]; then
-  # shellcheck source=bin/fm-session-lock-lib.sh
-  . "$SCRIPT_DIR/fm-session-lock-lib.sh"
-  handling_arm_pid=$PPID
-  handling_arm_start=$(fm_session_owner_token "$handling_arm_pid") || exit 1
   watcher_handling_authorized || exit 1
   watcher_publish_beat startup || exit 1
   watcher_complete_startup || exit 1
@@ -2291,6 +2295,7 @@ if [ "$watcher_launch_bound" -eq 1 ] && [ "${FM_WATCH_HANDLING_SUCCESSOR:-0}" = 
     watcher_handling_authorized || exit 1
     watcher_publish_beat || exit 0
   done
+  watcher_handling_authorized || exit 1
 fi
 [ -z "$retirement_wake" ] || wake "$retirement_wake"
 

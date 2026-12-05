@@ -185,7 +185,6 @@ Enable one home at a time; each secondmate home has its own setting.
    The digest must show `lock acquired: launch pid` for a launcher-bound session or `lock acquired: native pid` when the adapter binds from the continuing engine.
    Run `bin/fm-lock.sh verify` from that session and confirm it prints a 64-character generation.
 5. If verification fails, stop the session and resolve the failure before any other session starts.
-   Retire the sealed record as described above to return to legacy locks.
 
 ## Repository delivery policy (config/repository-policy.json)
 

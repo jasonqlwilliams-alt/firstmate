@@ -272,7 +272,7 @@ for row in rows.splitlines():
       }
       return groups;
     }
-    let child, interrupted, deadline, reaping = false;
+    let child, interrupted, deadline, holdReason, reaping = false;
     function stop(status) {
       interrupted ??= status;
       if (child?.pid) reapSession(child.pid);
@@ -303,15 +303,15 @@ for row in rows.splitlines():
         Math.min(Number(networkBudget) * 1000, expiresAt - performance.now()));
       frames.once("line", (line) => {
         if (reaping) return;
-        const match = /^clone-timeout ([1-9][0-9]*)$/.exec(line);
+        const match = /^clone-cleanup ([1-9][0-9]*)$/.exec(line);
         if (!match) return stop(1);
         const group = Number(match[1]);
         try {
-          if (sessionGroups(child.pid).has(group)) {
-            stopGroup(group, performance.now());
-            signalGroup(group, "SIGCONT");
-          }
-          control.write("\n");
+          if (!sessionGroups(child.pid).has(group)) return control.write("clean\n");
+          stopGroup(group, performance.now());
+          signalGroup(group, "SIGCONT");
+          setTimeout(() => reapProcesses(child.pid, group), grace).unref();
+          control.write("reaping\n");
         } catch {
           stop(1);
         }
@@ -350,26 +350,43 @@ for row in rows.splitlines():
       reaping = true;
       clearTimeout(deadline);
       control.destroy();
-      let firstGraceEnds, holdReason;
-      function reportHold(reason) {
-        if (holdReason) return;
-        holdReason = reason;
-        const message = `NETWORK_CHECKS: startup cleanup unproven, claim held (${reason}). If the claim persists, restart the host before starting this home again.`;
-        if (diagnostic) {
-          try { writeFileSync(diagnostic, message + "\n", { flag: "wx" }); } catch {}
-        }
+      reapProcesses(session);
+    }
+
+    function reportHold(reason) {
+      if (holdReason) return;
+      holdReason = reason;
+      const message = `NETWORK_CHECKS: startup cleanup unproven, claim held (${reason}). If the claim persists, restart the host before starting this home again.`;
+      if (diagnostic) {
+        try { writeFileSync(diagnostic, message + "\n", { flag: "wx" }); } catch {}
+      }
+    }
+
+    function reapProcesses(session, targetGroup) {
+      const targeted = targetGroup !== undefined;
+      let firstGraceEnds = termUntil.get(targetGroup);
+      function scheduleScan(callback, delay) {
+        const timer = setTimeout(callback, delay);
+        if (targeted) timer.unref();
       }
       function reap(confirmOnly = false) {
+        if (targeted && reaping) return;
         let groups;
         try {
           groups = sessionGroups(session);
+          if (targeted) groups = groups.has(targetGroup) ? [targetGroup] : [];
+          else groups = [...groups];
         } catch (error) {
           reportHold(`process scan: ${error.code ?? error.status ?? "error"}`);
-          if (!confirmOnly && child.exitCode === null && child.signalCode === null) {
+          if (!targeted && !confirmOnly && child.exitCode === null && child.signalCode === null) {
             stopGroup(session, performance.now());
           }
         }
-        if (groups?.size === 0) {
+        if (groups?.length === 0) {
+          if (targeted) {
+            termUntil.delete(targetGroup);
+            return;
+          }
           if (holdReason) {
             console.error(`NETWORK_CHECKS: startup cleanup confirmed after a temporary scan failure (${holdReason}).`);
           }
@@ -380,7 +397,7 @@ for row in rows.splitlines():
         }
         if (confirmOnly) {
           reportHold("process groups still running");
-          setInterval(() => {}, 2147483647);
+          if (!targeted) setInterval(() => {}, 2147483647);
           return;
         }
         const now = performance.now();
@@ -390,10 +407,10 @@ for row in rows.splitlines():
         firstGraceEnds ??= now + grace;
         const scanDelay = groups ? 20 : 100;
         if (now < firstGraceEnds + 3000) {
-          setTimeout(reap, scanDelay);
+          scheduleScan(reap, scanDelay);
         } else {
-          const lastGraceEnds = Math.max(now, ...termUntil.values());
-          setTimeout(() => reap(true), lastGraceEnds - now + scanDelay);
+          const lastGraceEnds = targeted ? now : Math.max(now, ...termUntil.values());
+          scheduleScan(() => reap(true), lastGraceEnds - now + scanDelay);
         }
       }
       reap();

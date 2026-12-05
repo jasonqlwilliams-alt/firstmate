@@ -1207,7 +1207,7 @@ assert_watcher_waits_for_shutdown_proof() {
 
 test_unbound_watch_arm_holds_claim_until_confirmed() {
   local mode=${1:-confirm} confirm_timeout=10 rc=0 expected_rc=1
-  local home fakebin real_ln real_mv real_touch real_stat arm launcher paused_watcher i state predecessor= wake_reason=
+  local home fakebin real_ln real_mv real_touch real_stat real_rm arm launcher paused_watcher i state predecessor= wake_reason=
   local request_handoff=0 child_arm
   local -a arm_command
   home=$(launch_owner_home "watch-arm-$mode")
@@ -1217,6 +1217,7 @@ test_unbound_watch_arm_holds_claim_until_confirmed() {
   real_mv=$(command -v mv)
   real_touch=$(command -v touch)
   real_stat=$(command -v stat)
+  real_rm=$(command -v rm)
   cat > "$fakebin/ln" <<'SH'
 #!/bin/bash
 case "${0##*/}:${!#}" in
@@ -1231,6 +1232,10 @@ case "${0##*/}:${!#}" in
     [ ! -e "$FM_HOME/downtime-case" ] || : > "$FM_HOME/periodic-polling"
     phase=
     ;;
+  rm:*/awaiting-handling)
+    phase=
+    [ ! -e "$FM_HOME/empty-handoff" ] || phase=handoff
+    ;;
   *) phase= ;;
 esac
 case "${0##*/}" in
@@ -1238,6 +1243,7 @@ case "${0##*/}" in
   mv) tool=$FM_REAL_MV ;;
   touch) tool=$FM_REAL_TOUCH ;;
   stat) tool=$FM_REAL_STAT ;;
+  rm) tool=$FM_REAL_RM ;;
 esac
 if [ "$phase" = beacon ] && [ -e "$FM_HOME/fail-periodic-beacon" ]; then
   [ "${0##*/}" != touch ] || printf 'touch\n' >> "$FM_HOME/failed-periodic-touches"
@@ -1267,11 +1273,12 @@ SH
   ln -s ln "$fakebin/mv"
   ln -s ln "$fakebin/touch"
   ln -s ln "$fakebin/stat"
+  ln -s ln "$fakebin/rm"
   printf 'manual\n' > "$home/config/backlog-backend"
   touch "$home/state/home-summary.json"
   printf 'predecessor beacon\n' > "$home/state/.last-watcher-beat"
   case "$mode" in
-    handling-queued|handling-abandoned)
+    handling-queued|handling-abandoned*)
       predecessor=$$
       printf 'pending:handling:fixture\n' > "$home/state/.watcher-down"
       wake_reason='check: process-event result captured: procevent:fixture:result'
@@ -1284,6 +1291,7 @@ SH
       ;;
     handling-empty)
       predecessor=$$
+      : > "$home/empty-handoff"
       printf 'acked:downtime:fixture\n' > "$home/state/.watcher-down"
       wake_reason='check: process-event result captured: procevent:fixture:result'
       ;;
@@ -1308,7 +1316,7 @@ SH
     : > "$home/allow-singleton"
     : > "$home/allow-beacon"
     : > "$home/fail-periodic-beacon"
-    PATH="$fakebin:$PATH" FM_REAL_LN="$real_ln" FM_REAL_MV="$real_mv" FM_REAL_TOUCH="$real_touch" FM_REAL_STAT="$real_stat" \
+    PATH="$fakebin:$PATH" FM_REAL_LN="$real_ln" FM_REAL_MV="$real_mv" FM_REAL_TOUCH="$real_touch" FM_REAL_STAT="$real_stat" FM_REAL_RM="$real_rm" \
       FM_HOME="$home" FM_POLL=1 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
       "$ROOT/bin/fm-watch.sh" > "$home/watcher.out" 2>&1 &
     paused_watcher=$!
@@ -1323,21 +1331,21 @@ SH
     return
   fi
   arm_command=("$ROOT/bin/fm-watch-arm.sh")
-  if [ "$mode" = handling-abandoned ]; then
+  if [[ "$mode" = handling-abandoned* ]]; then
     arm_command=(bash -c '
       "$1" &
       printf "%s\n" "$!" > "$FM_HOME/child-arm"
       wait "$!"
     ' _ "${arm_command[0]}")
   fi
-  PATH="$fakebin:$PATH" FM_REAL_LN="$real_ln" FM_REAL_MV="$real_mv" FM_REAL_TOUCH="$real_touch" FM_REAL_STAT="$real_stat" \
+  PATH="$fakebin:$PATH" FM_REAL_LN="$real_ln" FM_REAL_MV="$real_mv" FM_REAL_TOUCH="$real_touch" FM_REAL_STAT="$real_stat" FM_REAL_RM="$real_rm" \
     FM_HOME="$home" FM_ARM_CONFIRM_TIMEOUT="$confirm_timeout" \
     FM_WATCH_PREDECESSOR_ARM_PID="$predecessor" FM_WATCH_REQUEST_HANDOFF="$request_handoff" \
     FM_POLL=1 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
     "${arm_command[@]}" > "$home/arm.out" 2>&1 &
   arm=$!
   OWNER_RECORD_PIDS="${OWNER_RECORD_PIDS:-} $arm"
-  if [ "$mode" = handling-abandoned ]; then
+  if [[ "$mode" = handling-abandoned* ]]; then
     owner_fixture_wait "$home/child-arm"
     read -r child_arm < "$home/child-arm"
     OWNER_RECORD_PIDS="$OWNER_RECORD_PIDS $child_arm"
@@ -1352,6 +1360,9 @@ SH
     fi
     if [ -e "$FM_HOME/state/demo.pr-poll-retirement" ]; then
       grep -qF "rejected unauthenticated PR poll retirement receipts" "$FM_HOME/state/.wake-queue"
+    fi
+    if [ -e "$FM_HOME/empty-handoff" ]; then
+      test ! -e "$FM_HOME/state/.watch.lock/awaiting-handling"
     fi
     : > "$FM_HOME/launch-published"
   ' > "$home/launch.out" 2>&1 &
@@ -1405,11 +1416,19 @@ SH
     assert_absent "$home/state/.lock" "a launch published using the predecessor's beacon"
     sleep 0.05
   done
-  if [ "$mode" = late-queued ] || [ "$mode" = handling-queued ] || [ "$mode" = handling-abandoned ]; then
+  if [[ "$mode" = late-queued || "$mode" = handling-queued || "$mode" = handling-abandoned* ]]; then
     FM_HOME="$home" bash -ec '. "$1/fm-wake-lib.sh"; fm_wake_append check procevent:fixture:result "check: fixture result"' _ "$ROOT/bin" \
       || fail 'could not queue a process-event result before readiness'
   fi
   : > "$home/allow-beacon"
+  if [ "$mode" = handling-empty ]; then
+    owner_fixture_wait "$home/watcher-handoff"
+    for i in $(seq 1 20); do
+      assert_absent "$home/state/.lock" 'a replacement published while handoff removal was blocked'
+      sleep 0.05
+    done
+    : > "$home/allow-handoff"
+  fi
   if [ -e "$home/downtime-case" ]; then
     owner_fixture_wait "$home/watcher-recovery"
     assert_absent "$home/periodic-polling" "periodic polling ran before startup recovery delivery"
@@ -1435,11 +1454,20 @@ SH
     sleep 0.05
   done
   grep -q '^watcher: started pid=' "$home/arm.out" || fail "arm did not confirm its watcher: $(cat "$home/arm.out")"
-  if [ "$mode" = handling-abandoned ]; then
+  if [[ "$mode" = handling-abandoned* ]]; then
     read -r paused_watcher < "$home/state/.watch.lock/pid"
     OWNER_RECORD_PIDS="$OWNER_RECORD_PIDS $paused_watcher"
+    if [ "$mode" = handling-abandoned-at-release ]; then
+      OWNER_RECORD_STOPPED_PID=$paused_watcher
+      kill -STOP "$paused_watcher" || fail 'could not suspend the waiting successor'
+    fi
     kill -KILL "$arm" || fail 'could not kill the handling caller'
     wait "$arm" 2>/dev/null || true
+    if [ "$mode" = handling-abandoned-at-release ]; then
+      rm "$home/state/.watch.lock/awaiting-handling"
+      kill -CONT "$paused_watcher" || fail 'could not resume the waiting successor'
+      OWNER_RECORD_STOPPED_PID=
+    fi
     owner_fixture_wait_for_exit "$paused_watcher"
     owner_fixture_wait_for_exit "$child_arm"
     assert_absent "$home/state/.watch-deliveries.log" 'the abandoned watcher delivered without confirmation'
@@ -1945,6 +1973,7 @@ if command -v node >/dev/null 2>&1 && [ "$(uname -s)" = Linux ]; then
   test_unbound_watch_arm_holds_claim_until_confirmed ordinary-retry
   test_unbound_watch_arm_holds_claim_until_confirmed handling-queued
   test_unbound_watch_arm_holds_claim_until_confirmed handling-abandoned
+  test_unbound_watch_arm_holds_claim_until_confirmed handling-abandoned-at-release
   test_unbound_watch_arm_holds_claim_until_confirmed handling-retirement
   test_unbound_watch_arm_holds_claim_until_confirmed handling-empty
   test_away_watcher_holds_claim_across_owner_exit before
