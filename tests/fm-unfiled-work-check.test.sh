@@ -784,7 +784,7 @@ PERL
 }
 
 test_overdue_alert_drops_one_eleusis_packet() {
-  local dir data inbox packet ledger partial_dir partial retry_epoch retry_stamp TEST_STOP_CP
+  local dir data inbox packet ledger partial_dir partial picked_up retry_epoch retry_stamp TEST_STOP_CP
   TEST_STOP_CP=$(command -v cp) || fail "test host must provide cp"
   export TEST_STOP_CP
   dir=$(make_case packet)
@@ -807,6 +807,15 @@ if [ "${TEST_STOP_PARTIAL_COPY:-}" = 1 ]; then
   set -C
   head -c 32 < "$3" > "$4"
   exit 1
+fi
+if [ "${TEST_STOP_EARLY_PICKUP:-}" = 1 ]; then
+  set -C
+  exec 3> "$4"
+  head -c 32 < "$3" >&3
+  mv -- "$4" "$FM_HOME/router-pickup/"
+  "$TEST_STOP_CP" "$FM_HOME/router-pickup/${4##*/}" "$FM_HOME/router-read"
+  tail -c +33 < "$3" >&3
+  exit 0
 fi
 exec "$TEST_STOP_CP" "$@"
 COPY
@@ -850,6 +859,23 @@ COPY
   assert_equals 2 "$(packet_count "$inbox")" "retry must leave the partial packet and add exactly one complete packet"
   cmp "$partial" "$partial_dir/before-retry" || fail "retry changed the partial packet"
   assert_eleusis_packet "${partial%.md}-1.md" 31
+
+  dir=$(make_case packet-early-pickup)
+  inbox="$dir/inbox/new"
+  mkdir -p "$inbox" "$dir/home/config" "$dir/home/data/absorbed-scout" "$dir/home/router-pickup"
+  printf '%s\n' "$inbox" > "$dir/home/config/packet-router-inbox"
+  cp "$partial_dir/fakebin/cp" "$dir/fakebin/cp"
+  stop_silently "$dir" "$NOW"
+  stop_silently "$dir" "$DUE" TEST_STOP_EARLY_PICKUP=1
+  assert_equals 32 "$(wc -c < "$dir/home/router-read" | tr -d ' ')" "the router must see a truncated packet"
+  assert_equals 0 "$(packet_count "$inbox")" "the router must take the packet before the copy returns"
+  picked_up=$(find "$dir/home/router-pickup" -mindepth 1 -maxdepth 1 -type f)
+  assert_eleusis_packet "$picked_up" 30
+  stop_silently "$dir" "$((DUE + 60))"
+  stop_silently "$dir" "$((DUE + 120))"
+  assert_alerts "$dir" 1 data/absorbed-scout
+  assert_equals 1 "$(packet_count "$inbox")" "the unverified copy must be retried exactly once"
+  assert_eleusis_packet "$inbox/$(basename "${picked_up%.md}")-1.md" 30
 
   dir=$(make_case packet-unconfigured)
   inbox="$dir/inbox/new"

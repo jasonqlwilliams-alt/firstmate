@@ -96,7 +96,7 @@ The [watcher-gap regression](../tests/fm-turn-gap-check.test.sh) covers both ale
 The check considers top-level directories, including empty directories, and Markdown files in `data/` whose paths are valid UTF-8.
 An entry counts as filed when a task row in the active backlog or either archive has its exact ID or references its path in the title or body.
 The check skips fenced code blocks when reading task rows and their bodies.
-When a fenced example inside a list item ends by dedenting alone, the check can keep skipping filing evidence after the list item until a matching closing fence or the end of the document.
+An unclosed fence opener can hide subsequent filing evidence until a matching closing fence or the end of the document. This can happen when an indented literal looks like a fence opener or when a list item's fence ends by dedenting alone.
 Path references and archive settings use the on-disk spelling when the volume resolves a UTF-8 case alias.
 An absolute reference or archive setting can also use the configured `FM_HOME` path when it resolves to the same home.
 Outside Markdown link destinations, bare, quoted, angle-bracketed, and code-span paths must use the on-disk home prefix's Unicode normalization form to count as filing evidence.
@@ -128,8 +128,8 @@ A collision with different bytes advances the filename to the next numbered suff
 A new copy uses the publication attempt's creation time.
 A disk-full copy can leave a partial packet in the inbox for Packet Router to reject.
 The check never deletes or overwrites entries in the inbox.
-Delivery is at least once because a later Stop can copy the packet again if Packet Router takes it before the check saves completion.
-If Packet Router takes a packet during copy verification, the check can log it as unwritten and copy it again under the next numbered attempt name.
+Delivery is at least once. The check confirms a packet by verifying its bytes in the inbox. If the packet is already gone when the check tries to verify it, the alert stays pending for a later Stop to retry under the next numbered attempt name. An early pickup can therefore result in a duplicate.
+A later Stop can also copy the packet again if the hook exits before saving confirmation and Packet Router has already taken the packet.
 If a session reopens the home with a different `FM_HOME` basename after the copy and before the check saves completion, the changed home label can cause a retry under the next numbered attempt name.
 A stalled Packet Router mount can hold the Stop hook's session-publication lock and delay session start until the inbox operation returns.
 While the entry remains unfiled, later Stops retry a failed packet copy without repeating the local alert.

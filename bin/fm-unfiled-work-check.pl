@@ -488,15 +488,15 @@ sub write_packet {
         if (!((print {$temp} $packet) && close($temp))) {
             $error = 'could not write the packet';
         } else {
-            $error = system('cp', '-n', '--', $temp_path, $dest) == 0 ? undef : 'could not copy the packet into place';
+            $error = system('cp', '-n', '--', $temp_path, $dest) == 0
+                ? 'could not verify the copied packet' : 'could not copy the packet into place';
         }
         unlink($temp_path);
     }
-    return $error unless lstat($dest);
     return if defined($packet) && packet_matches($dest, $packet);
     ++$pending->[0];
     $pending->[2] = undef;
-    return $error // 'packet name already exists';
+    return $error;
 }
 
 sub scan {
