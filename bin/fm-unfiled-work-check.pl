@@ -176,36 +176,42 @@ sub reference_paths {
     my $relative_data = substr($data, length($home) + 1);
     my $prefix = join('|', map { quotemeta($_) } ($relative_data, basename($data), $data));
     my $start = qr{(?:\./)?(?:$prefix)/};
+    my $escape = qr/\\([[:punct:]])/a;
+    my $backslash = qr/(?>$escape|\\)/;
     my (%references, %parents);
     while ($text =~ m{
-        (?(DEFINE)(?<balanced>\((?:[^\s()<>\\]++|\\[()]|(?&balanced))*\)))
-          \]\([ \t]*(?:<(?<link_angle>[^<>\r\n]+)>|(?<link>(?:[^\s()<>\\]++|\\[()]|(?&balanced))+))(?=[ \t)])
+        (?(DEFINE)(?<balanced>\((?:[^\s()<>\\]++|$backslash|(?&balanced))*\)))
+          \]\([ \t]*(?:<(?<link_angle>(?:[^<>\\\r\n]++|$backslash)+)>
+                    | (?<link>(?:[^\s()<>\\]++|$backslash|(?&balanced))+))(?=[ \t)])
         | (?<!\x60)(?<ticks>\x60+)(?<code>$start[^\r\n]*?)\k<ticks>(?!\x60)
         | <(?<angle>$start[^<>\r\n]+)>
         | "(?<double>$start[^"\r\n]+)"
         | '(?<single>$start[^'\r\n]+)'
         | (?<external>(?<![\w.+-])(?:[A-Za-z][A-Za-z0-9+.-]*:)?//[^\s\x60<>"']+)
-        | (?<bare>(?<![\w/%.-])$start(?:[^\s\x60<>()"\\]++|\\[()]|(?&balanced))+)
+        | (?<bare>(?<![\w/%.-])$start(?:[^\s\x60<>()"\\]++|$backslash|(?&balanced))+)
     }gx) {
         next if defined $+{external};
         my $bare = defined $+{bare};
         my $path = $+{link} // $+{link_angle};
         if (defined $path) {
+            $path =~ s/$escape/$1/g;
             next if $path =~ m{\A(?:[A-Za-z][A-Za-z0-9+.-]*:|//)};
-            $path =~ s/\\([()])/$1/g;
             $path =~ s/[?#].*\z//;
             $path =~ s/%([0-9A-Fa-f]{2})/chr(hex($1))/ge;
         } else {
             $path = $+{code} // $+{angle} // $+{double} // $+{single} // $+{bare};
-            $path =~ s/\\([()])/$1/g if $bare;
         }
-        $path =~ s{\A\./}{};
-        if ($path !~ m{\A/}) {
-            $path = index($path, "$relative_data/") == 0 ? "$home/$path" : "$root/$path";
-        }
-        my $resolved = home_local_path($path);
-        while ($bare && defined($resolved) && !-e $resolved && $path =~ s/[.,;:!?\]']\z//) {
-            $resolved = home_local_path($path);
+        my $resolved;
+        while (1) {
+            my $candidate = $path;
+            $candidate =~ s/$escape/$1/g if $bare;
+            $candidate =~ s{\A\./}{};
+            if ($candidate !~ m{\A/}) {
+                $candidate = index($candidate, "$relative_data/") == 0 ? "$home/$candidate" : "$root/$candidate";
+            }
+            $resolved = home_local_path($candidate);
+            last unless $bare && defined($resolved) && !-e $resolved
+                && $path =~ s/(?<!\\)(?:\\\\)*\K[.,;:!?\]']\z//;
         }
         next unless defined($resolved) && index($resolved, "$data/") == 0;
         $references{$resolved} = 1;
@@ -285,7 +291,8 @@ sub scan {
     for my $entry (eligible_entries($archive)) {
         my ($path, $id, $directory) = @$entry;
         next if $ids{$id} || $references->{$path} || ($directory && $parents->{$path});
-        push @unfiled, utf8_text(substr($path, length($home) + 1));
+        my $name = eval { utf8_text(substr($path, length($home) + 1)) };
+        push @unfiled, $name if defined $name;
     }
     submit_results({unfiled => \@unfiled});
 }
