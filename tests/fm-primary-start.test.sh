@@ -1162,7 +1162,31 @@ contains 'this fresh launch cannot take the session lock'
 sleep 240 &
 successor_pid=$!
 export FM_PRIMARY_TEST_SUCCESSOR_PID="$successor_pid"
-lock_as "$successor_pid" >/dev/null || fail 'flag-off acquisition did not ignore the retained handoff'
+# Herdr replaced the launch terminal when the queued command started. Leave
+# the refused Claude open as an ordinary start advances to the naming step.
+jq '(.panes[0].terminal_id) = "refused-fresh-terminal"' "$FM_PRIMARY_TEST_STATE" > "$TMP_ROOT/rollback-world.json"
+mv "$TMP_ROOT/rollback-world.json" "$FM_PRIMARY_TEST_STATE"
+world stall=false lost_run_response=false rename_fail_once=true "launch_pid=$successor_pid"
+capture start
+expect_rc 2
+contains 'naming failed'
+grep -Fxq 'phase=detecting' "$HOME_FIXTURE/state/.primary-start" || fail 'the ordinary start did not replace the launch receipt'
+if grep -q '^handoff_note=' "$HOME_FIXTURE/state/.primary-start"; then fail 'ordinary receipt still binds the fresh handoff'; fi
+jq -e --argjson refused "$FM_PRIMARY_TEST_RIVAL_PID" \
+  'any(.panes[]; .active and .process_pid == $refused)' "$FM_PRIMARY_TEST_STATE" >/dev/null \
+  || fail 'the refused fresh pane went away before retry'
+RC=0
+OUT=$(lock_as "$FM_PRIMARY_TEST_RIVAL_PID" "$rollback_note" 2>&1) || RC=$?
+expect_rc 1
+contains 'this fresh launch cannot take the session lock'
+[ "$(cat "$HOME_FIXTURE/state/.lock")" = "$predecessor_pid" ] \
+  && [ "$(cat "$HOME_FIXTURE/state/.lock.start")" = "$predecessor_start" ] || fail 'the retry changed the stale lock'
+pass 'a failed ordinary start does not let the still-open fresh launch retry its refused lock claim'
+
+mkdir -p "$TMP_ROOT/other-home/data/session-handoffs"
+foreign_note="$TMP_ROOT/other-home/data/session-handoffs/sample-foreign.md"
+: > "$foreign_note"
+lock_as "$successor_pid" "$foreign_note" >/dev/null || fail 'an inherited note from another home refused a flag-off claim'
 [ "$(cat "$HOME_FIXTURE/state/.lock")" = "$successor_pid" ] || fail 'normal startup did not restore lock ownership'
 [ -f "$HOME_FIXTURE/state/.fresh-session" ] || fail 'flag-off acquisition deleted the handoff receipt'
 pass 'turning off the flag refuses the submitted fresh launch and lets the resumed session acquire'
