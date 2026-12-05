@@ -664,8 +664,10 @@ When the full text cannot be confirmed after typing, an unsubmitted draft may re
 muse is verified for crewmate and scout launches ONLY, and `fm-spawn.sh` refuses it for a secondmate, because muse ships no usable hook surface for a primary session's turn-end supervision; [`docs/verification/muse.md`](verification/muse.md) owns that evidence.
 Muse requires a worker-reachable credential before launch and refuses a fresh spawn without one before creating a worker endpoint.
 The portable credential is `<config>/muse/auth.json` from `muse login`, which preflight requires on backends other than tmux.
-For a new or recreated tmux window, preflight accepts `META_API_KEY` from the exact destination session, since a key set only in the caller's environment does not reach the worker.
-For an in-place tmux relaunch, it checks the invoking tmux session or uses tmux's `firstmate` session lookup when invoked outside tmux.
+A key set only in the caller's environment does not reach the worker.
+For fresh spawns, see [tmux session targeting](tmux-backend.md#recorded-pane-targeting) for `META_API_KEY` lookup.
+A tmux relaunch that recreates the window uses tmux's native selector for the destination session to check `META_API_KEY`.
+An in-place tmux relaunch checks the invoking tmux session or uses tmux's `firstmate` session lookup when invoked outside tmux.
 gemini is likewise refused for secondmates because it has no primary supervision protocol; [its adapter reference](../.agents/skills/harness-adapters/references/harness/gemini.md) owns the credential precondition, canonical-launch wiring, and raw-launch limitations.
 rovo is likewise verified for crewmate and scout launches ONLY, refused for a secondmate for the same reason - no turn-end hook and no primary supervision protocol; [`docs/verification/rovo.md`](verification/rovo.md) owns that evidence, including the OAuth token's silent background refresh from a stored refresh token and both tmux and herdr pane liveness (herdr placement is verified live, with a Herdr-side agent-detection gap left open for recovery classification).
 agy (Antigravity CLI) is likewise verified for crewmate and scout launches ONLY and refused for a secondmate: it has no primary supervision protocol, and the captain's standing rule keeps Antigravity out of owning coding, refs, merges, and deploys.

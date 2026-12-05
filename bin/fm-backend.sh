@@ -1334,7 +1334,8 @@ fm_backend_target_exists() {  # <backend> <target> [expected-label] [explicit]
 # pane-presence read and prints exactly one of:
 #   alive      - a verified harness agent is running.
 #   dead       - the endpoint exists but confidently has no agent.
-#   missing    - the recorded endpoint is absent or the pane is foreign.
+#   missing    - the recorded endpoint is absent, the pane is foreign, or
+#                a tmux pane binding no longer resolves.
 #   ambiguous  - the endpoint exists but its process cannot be attributed.
 #   unreadable - a target or inventory read failed or contradicted itself.
 #   unverified - this backend has no recovery classifier.

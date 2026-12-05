@@ -67,9 +67,10 @@ At the start of a guarded operation on a recorded `session:window` target, First
 If the recorded `fm-mate` window closes while `fm-mate2` remains open, `fm-peek` reports the recorded window missing.
 An inconclusive inventory or matches to multiple distinct windows leave the endpoint unreadable.
 On a tmux server with `exit-empty off`, a server with no remaining sessions may leave a closed endpoint unreadable until the server has a session again or stops.
-The watcher's window-loss check uses the literal window inventory, so moving an active split does not mark the recorded window missing.
+Endpoint-loss reporting and retained-copy parking use the literal window inventory, so a split can disappear or move while the recorded window still counts as present.
 Within a guarded operation, liveness checks, capture, and input use the same pane binding even if the active split or a window or pane index changes.
 Each guarded tmux command checks the server, session, and window identities and verifies that the bound pane still belongs to that window.
+Guarded commands run in the recorded session's context, so a send uses that session's hooks even when the window is linked into another session.
 A guarded command refuses if the bound pane moves to another window, the recorded session loses its window link, or tmux restarts on the same socket.
 Once the target is verified, tmux applies its configured input behavior, including any pane synchronization.
 If the recorded tmux target is ambiguous or its inventory is inconclusive, a due doorbell attempt counts toward the watcher's retry limit without sending input, and the instruction stays queued for recovery.
@@ -77,7 +78,8 @@ Explicit pane selectors such as `session:0.1` use native tmux syntax when they d
 Fresh tmux startup uses the binding returned at pane creation for worktree discovery, input, and cleanup.
 Fresh window placement and duplicate detection use the literal destination session's ID and server lifetime.
 If an existing window name contains a newline, a line of that name can match the requested name and cause fresh spawn to refuse it as a duplicate.
-Muse uses that same binding when authenticating from the session environment, while stored credentials defer session discovery to window placement.
+For a fresh Muse spawn that needs `META_API_KEY` from tmux, preflight reads it from the literal destination session and carries that session binding forward to window placement.
+A stored Muse credential defers session discovery until placement.
 If tmux restarts between duplicate detection and window creation, a window can briefly run the replacement session's default command and creation hooks before read-back detects server reuse and guarded cleanup runs.
 The creation receipt must agree with the resolved server, session ID, and literal session name.
 After pinning the new window name, Firstmate checks that the literal route identifies exactly one window and selects the pane just created.
@@ -101,9 +103,8 @@ The [private-server regression](../tests/fm-tmux-exact-target.test.sh) covers a 
 
 A target-existence check proves only that the pane exists.
 After [resolving the recorded window](#recorded-pane-targeting), the deeper tmux agent-liveness probe reads process names to distinguish a running harness from a bare idle shell.
-It classifies recognized Claude, Codex, OpenCode, Pi, pi-signed, Grok, Kimi, Cursor, Muse, and Rovo process identities as `alive`, common shells as `dead`, an absent recorded window or lost pane binding as `missing`, unreadable state as `unreadable`, and every other process as `ambiguous`.
+[`fm_backend_agent_state`](../bin/fm-backend.sh) defines the liveness verdicts and their recovery implications.
 The process-name vocabulary behind those verdicts is owned by `bin/fm-agent-process-lib.sh` and shared with the Herdr adapter, which proves a registered agent against the same names ([herdr-backend.md](herdr-backend.md) "Restart and liveness behavior").
-Only `dead` and `missing` authorize recovery because a false dead result could launch a duplicate agent.
 Secondmate startup recovery and teardown checks that require an agent-free endpoint treat `missing` after a successful pane binding as `unreadable`.
 
 For positive attribution, the probe combines two independent name sources rather than making either one load-bearing.
