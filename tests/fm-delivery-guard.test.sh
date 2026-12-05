@@ -51,27 +51,30 @@ fi
 if [ "${1:-}" = api ]; then
   if [ "${2:-}" = --help ]; then
     printf 'usage: gh-axi api [<method>] <path>\n'
-    if [ "${FAKE_GH_MODERN:-}" = 1 ]; then
+    if [ "${FAKE_GH_MODERN:-}" = 1 ] || [ "${FAKE_GH_STDIN:-}" = 1 ]; then
       printf '%s\n' '--input <file> (use "-" for stdin)'
     fi
     exit 0
   fi
   if [ -n "${FAKE_GH_FILTER_LOG:-}" ]; then
     shift
+    method=GET
     case "$1" in
-      GET|-X=GET) shift ;;
-      -X) [ "$2" = GET ] || exit 2; shift 2 ;;
-      *) exit 2 ;;
+      GET|HEAD) method=$1; shift ;;
+      -X=*) method=${1#*=}; shift ;;
+      -X) method=$2; shift 2 ;;
     esac
     path=$1
     shift
     selector=''
     filter=''
+    template=''
     input=''
     while [ "$#" -gt 0 ]; do
       case "$1" in
         --full) ;;
         --jq) filter=$2; shift ;;
+        --template) template=$2; shift ;;
         --input) input=$2; shift ;;
         --input=-) input=- ;;
         --repo|-R) selector=$2; shift ;;
@@ -80,10 +83,14 @@ if [ "${1:-}" = api ]; then
       esac
       shift
     done
-    gh_args=(api "$path" --method GET --jq "$filter")
+    gh_args=(api "$path" --method "$method")
+    [ -z "$filter" ] || gh_args+=(--jq "$filter")
+    [ -z "$template" ] || gh_args+=(--template "$template")
     if [ "$input" = - ]; then
+      [ "${FAKE_GH_MODERN:-}" = 1 ] || [ "${FAKE_GH_STDIN:-}" = 1 ] || exit 2
       gh_args+=(--input -)
     fi
+    selector=${selector:-${GH_REPO:-}}
     if [ -n "$selector" ]; then
       if [ "${FAKE_GH_MODERN:-}" = 1 ]; then
         export GH_REPO=$selector
@@ -670,12 +677,16 @@ if [ "${1:-}:${2:-}:${3:-}" = config:list:--host ]; then
 fi
 if [ -n "${FAKE_GH_FILTER_LOG:-}" ] && [ "${1:-}" = api ]; then
   shift
-  path='' method='' filter='' input='' selector='' request_host=$host
+  path='' method='' filter='' template='' input='' selector='' request_host=$host
   while [ "$#" -gt 0 ]; do
     case "$1" in
-      --method) method=$2; shift ;;
+      --method|-X) method=$2; shift ;;
+      --method=*|-X=*) method=${1#*=} ;;
+      -X?*) method=${1#-X} ;;
       --jq) filter=$2; shift ;;
+      --template) template=$2; shift ;;
       --input) input=$2; shift ;;
+      --input=*) input=${1#*=} ;;
       --repo) selector=$2; shift ;;
       --hostname) request_host=$2; shift ;;
       --hostname=*) request_host=${1#*=} ;;
@@ -684,7 +695,8 @@ if [ -n "${FAKE_GH_FILTER_LOG:-}" ] && [ "${1:-}" = api ]; then
     esac
     shift
   done
-  [ "$method" = GET ] && [ -n "$filter" ] || exit 2
+  case "$method" in GET|HEAD) ;; *) exit 2 ;; esac
+  [ -n "$filter$template" ] || exit 2
   printf '%s %s\n' "$method" "$path" >> "$FAKE_GH_FILTER_LOG"
   if [ -n "$selector" ]; then
     printf 'unknown flag: --repo\n' >&2
@@ -694,6 +706,14 @@ if [ -n "${FAKE_GH_FILTER_LOG:-}" ] && [ "${1:-}" = api ]; then
     [ "$input" = - ] && cmp -s "$FAKE_GH_FILTER_INPUT" - || exit 2
   elif [ -n "$input" ]; then
     [ "$input" = - ] && [ "$(cat)" = 'filtered read input' ] || exit 2
+  fi
+  if [ "$method" = HEAD ]; then
+    [ "$path:${GH_REPO:-}" = '/repos/{owner}/{repo}/issues:captain/widgets' ]
+    exit $?
+  fi
+  if [ -n "$template" ]; then
+    [ "$template" = '{{range .}}{{.body}}{{end}}' ] || exit 2
+    filter='.[].body'
   fi
   case "$path:${GH_REPO:-}" in
     '/repos/{owner}/{repo}/issues:captain/widgets')
@@ -1139,6 +1159,36 @@ SH
   [ "$(cat "$filter_log")" = 'GET /repos/upstream/widgets/issues/7/comments' ] \
     || fail "native gh did not receive an explicit GET for legacy stdin"
   [ ! -e "$GH_ACCOUNT_LOG" ] || fail "a methodless piped read reached write authorization"
+  local projection
+  local -a projection_args
+  for method in '' GET -XgEt -XhEaD; do
+    read -r -a method_args <<< "$method"
+    for projection in jq template; do
+      case "$projection" in
+        jq) projection_args=(--jq '.[].body') ;;
+        template) projection_args=(--template '{{range .}}{{.body}}{{end}}') ;;
+      esac
+      : > "$filter_log"
+      out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_VERSION=0.1.40 FAKE_GH_STDIN=1 \
+        FAKE_GH_FILTER_LOG="$filter_log" FAKE_GH_FILTER_INPUT="$legacy_input" "$GH_AXI_SHIM" api \
+        ${method_args[@]+"${method_args[@]}"} '/repos/{owner}/{repo}/issues' --input=- "${projection_args[@]}" \
+        < "$legacy_input" 2>&1); rc=$?
+      expect_code 0 "$rc" "piped legacy $method with $projection must preserve caller-owned GH_REPO: $out"
+      if [ "$method" = -XhEaD ]; then
+        [ -z "$out" ] || fail "HEAD returned a response body: $out"
+        expected=HEAD
+      else
+        [ "$out" = 'captain issue body' ] || fail "the legacy read selected another repository or lost its filter: $out"
+        expected=GET
+      fi
+      [ "$(cat "$filter_log")" = "$expected /repos/{owner}/{repo}/issues" ] || fail "the delegate did not receive one $expected"
+      [ ! -e "$GH_ACCOUNT_LOG" ] || fail "a piped legacy read reached write authorization"
+    done
+  done
+  out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_VERSION=0.1.40 FAKE_GH_STDIN=1 \
+    FAKE_GH_FILTER_LOG="$filter_log" "$GH_AXI_SHIM" api GET '/repos/{owner}/{repo}/issues' --jq '.[].body' 2>&1); rc=$?
+  expect_code 1 "$rc" "a non-piped legacy read should retain the wrapper's repository-flag refusal: $out"
+  assert_contains "$out" 'unknown flag: --repo' "a non-piped legacy read changed delegates"
   out=$(printf 'read input\n' | PATH="$fixture_path" "$GH_AXI_SHIM" api GET \
     /repos/upstream/widgets --input - 2>&1); rc=$?
   expect_code 0 "$rc" "an explicit GET should preserve its piped input: $out"
@@ -1500,6 +1550,38 @@ SH
 
   local json_file="$home/body.json"
   printf '%s\n' '{"body":"from \/home\/fixture; \u0063orr=trace; \u005bfm-from-firstmate]"}' > "$json_file"
+  local decoder_bin="$home/decoder-failure" real_jq
+  real_jq=$(command -v jq) || fail "jq is required for the fixture"
+  mkdir -p "$decoder_bin"
+  cat > "$decoder_bin/jq" <<'SH'
+#!/usr/bin/env bash
+if [ "${1:-}:${2:-}:${3:-}" = -r:--arg:merge ]; then
+  exit 137
+fi
+exec "$FIXTURE_REAL_JQ" "$@"
+SH
+  chmod +x "$decoder_bin/jq"
+  for shim in "$GH_SHIM" "$GH_AXI_SHIM"; do
+    for source in "$json_file" -; do
+      for endpoint in pulls pulls/7/reviews issues/7/comments pulls/7/merge; do
+        method=POST
+        [ "$endpoint" != pulls/7/merge ] || method=PUT
+        out=$(PATH="$decoder_bin:$fixture_path" FIXTURE_REAL_JQ="$real_jq" GH_HOST=github.com FAKE_GH_MODERN=1 \
+          "$shim" api -X "$method" "/repos/captain/widgets/$endpoint" --input "$source" < "$json_file" 2>&1); rc=$?
+        expect_code 1 "$rc" "decoder failure must refuse captured input for $endpoint: $out"
+        assert_contains "$out" 'could not decode the GitHub API publication payload' "the decoder failure did not stop the write"
+        assert_not_contains "$out" 'delegated to' "an uninspected payload reached native gh"
+        assert_not_contains "$out" 'wrapper API:' "an uninspected payload reached the wrapper"
+      done
+    done
+  done
+  local asset_file="$home/release-asset"
+  printf '%s\n' 'opaque asset bytes' > "$asset_file"
+  out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_READ_PAYLOAD=1 "$GH_SHIM" api -XPOST \
+    '/repos/captain/widgets/releases/7/assets?name=fixture.bin' --header 'Content-Type: application/octet-stream' \
+    --input "$asset_file" 2>&1); rc=$?
+  expect_code 0 "$rc" "a non-JSON payload outside publication text routes should delegate: $out"
+  assert_contains "$out" 'opaque asset bytes' "the delegate lost the non-JSON payload"
   for shim in "$GH_SHIM" "$GH_AXI_SHIM"; do
     for source in "$json_file" -; do
       out=$(PATH="$fixture_path" GH_HOST=github.com "$shim" api -XPOST /repos/captain/widgets/pulls \

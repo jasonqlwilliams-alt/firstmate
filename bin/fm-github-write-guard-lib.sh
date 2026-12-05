@@ -511,6 +511,9 @@ fm_github_guard_parse_api() {  # <arguments after api>
       --method|-X)
         method=$value
         method_set=$((method_set + 1))
+        if [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ]; then
+          FM_GITHUB_API_ARGS[native_index]=$prefix$(printf '%s' "$value" | fm_github_guard_upper)
+        fi
         if [[ "$arg" = -X?* && "$arg" != -X=* ]]; then
           attached_method_arg=$index
         fi
@@ -558,13 +561,11 @@ fm_github_guard_parse_api() {  # <arguments after api>
     [[ "$help" != *--input* ]]; then
     FM_GITHUB_API_LEGACY_PIPE=1
   fi
-  if [ "$method_set" = 0 ] && [ -z "$method" ]; then
-    if [ "$FM_GITHUB_API_LEGACY_PIPE" = 1 ]; then
-      FM_GITHUB_API_ARGS=(api --method GET "${FM_GITHUB_API_ARGS[@]:1}")
-    elif [ "$FM_GITHUB_GUARD_TOOL" = gh ] && { [ -n "$FM_GITHUB_API_INPUT" ] || [ "$native_fields" = 1 ]; }; then
-      method=POST
-    fi
+  if [ "$FM_GITHUB_GUARD_TOOL" = gh ] && [ "$method_set" = 0 ] &&
+    { [ -n "$FM_GITHUB_API_INPUT" ] || [ "$native_fields" = 1 ]; }; then
+    method=POST
   fi
+  FM_GITHUB_API_METHOD=$method
   case "$method" in
     ''|GET|HEAD|OPTIONS) ;;
     *) [ "$FM_GITHUB_API_CALLER_REPO" = 0 ] || return 1; FM_GITHUB_API_WRITE=1 ;;
@@ -769,6 +770,7 @@ fm_github_guard_capture_api_body() {
 
 fm_github_guard_check_api_body() {  # <repo> <route>; after capture
   local repo=$1 route=$2 flag field body input=$FM_GITHUB_API_INPUT decoded merge=0 pr_metadata=''
+  local tail=${2#repos/*/*/}
   [[ ! "$route" =~ ^repos/[^/]+/[^/]+/pulls/[0-9]+/merge(-async)?/?$ ]] || merge=1
   if [[ "$route" =~ ^repos/[^/]+/[^/]+/pulls/?$ ]]; then
     pr_metadata=create
@@ -806,6 +808,10 @@ fm_github_guard_check_api_body() {  # <repo> <route>; after capture
       (if $merge == "1" then .commit_title, .commit_message else empty end)) | strings
   ' < "$input" 2>/dev/null); then
     printf '%s' "$decoded" | "$FM_DELIVERY_GUARD_ROOT/bin/fm-delivery-guard.sh" check-pr-body "$repo" - || return $?
+  elif [[ "$tail" =~ ^(pulls|issues)(/|$) || "$tail" =~ ^releases(/[0-9]+)?/?$ ||
+    "$tail" =~ ^(comments/[0-9]+|commits/[^/]+/comments)/?$ ]]; then
+    printf 'REFUSED: %s could not decode the GitHub API publication payload for privacy inspection.\n' "$FM_GITHUB_GUARD_TOOL" >&2
+    return 1
   fi
 }
 
@@ -920,14 +926,18 @@ fm_github_guard_check() {  # <argv...>
     fi
     if [ "$FM_GITHUB_API_LEGACY_PIPE" = 1 ]; then
       native_api=1
-    elif [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ] && [ "$FM_GITHUB_API_WRITE" = 1 ] && [ -n "${GH_REPO:-}" ]; then
-      if ! wrapper_version=$(unset GH_REPO; GH_FORCE_TTY= NO_COLOR=1 CLICOLOR_FORCE=0 "$FM_REAL_GH_AXI" --version </dev/null 2>/dev/null) ||
-        [[ ! "$wrapper_version" =~ ^0\.1\.(0|[1-9][0-9]{0,2})$ ]]; then
+    elif [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ] && [ -n "${GH_REPO:-}" ] &&
+      { [ "$FM_GITHUB_API_WRITE" = 1 ] ||
+        { [ "$FM_GITHUB_API_INPUT" = - ] && [ "$FM_GITHUB_API_CALLER_REPO" = 0 ] &&
+          [ -z "${GH_BIN:-}" ] && [[ "$FM_GITHUB_API_METHOD" =~ ^(GET|HEAD)?$ ]]; }; }; then
+      if wrapper_version=$(unset GH_REPO; GH_FORCE_TTY= NO_COLOR=1 CLICOLOR_FORCE=0 "$FM_REAL_GH_AXI" --version </dev/null 2>/dev/null) &&
+        [[ "$wrapper_version" =~ ^0\.1\.(0|[1-9][0-9]{0,2})$ ]]; then
+        if [ "${BASH_REMATCH[1]}" -lt 41 ]; then
+          native_api=1
+        fi
+      elif [ "$FM_GITHUB_API_WRITE" = 1 ]; then
         printf 'REFUSED: %s could not verify how the wrapper passes GH_REPO to GitHub API writes.\n' "$FM_GITHUB_GUARD_TOOL" >&2
         return 1
-      fi
-      if [ "${BASH_REMATCH[1]}" -lt 41 ]; then
-        native_api=1
       fi
     fi
     if [ "$native_api" = 1 ] && [ "$FM_GITHUB_API_INVALID_SINGLETON" = 1 ]; then
@@ -1022,6 +1032,9 @@ fm_github_guard_check() {  # <argv...>
         ! fm_github_guard_pin_host "$FM_GITHUB_API_HOST"; then
         printf 'REFUSED: gh-axi could not preserve the GitHub API read host.\n' >&2
         return 1
+      fi
+      if [ -z "$FM_GITHUB_API_METHOD" ]; then
+        FM_GITHUB_API_ARGS=(api --method GET "${FM_GITHUB_API_ARGS[@]:1}")
       fi
       # gh-axi would append --repo, which gh api rejects. Keep GH_REPO for
       # gh's placeholders and pass native API options and stdin through.
