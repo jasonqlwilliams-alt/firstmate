@@ -170,18 +170,49 @@ fm_github_guard_browse_target() {
 }
 
 fm_github_guard_rest_host() {
-  local host=${FM_GITHUB_API_HOST:-${GH_HOST:-}} diagnostic probe=firstmate/host-probe
-  if [ -z "$host" ]; then
-    fm_github_guard_real_gh || return 1
-    if diagnostic=$(LC_ALL=C GH_FORCE_TTY= NO_COLOR=1 CLICOLOR_FORCE=0 \
-      "$FM_REAL_GH" auth token --user "$probe" </dev/null 2>&1 >/dev/null); then
-      return 1
-    fi
-    diagnostic=${diagnostic#gh: }
-    [[ "$diagnostic" =~ ^no\ oauth\ token\ found\ for\ ([a-z0-9.-]+)\ account\ $probe$ ]] || return 1
-    host=${BASH_REMATCH[1]}
+  local host=${FM_GITHUB_API_HOST:-${GH_HOST:-}} config_dir file
+  local files=()
+  if [ -n "$host" ]; then
+    printf '%s\n' "$host"
+    return
   fi
-  printf '%s\n' "$host"
+  if [ -n "${GH_CONFIG_DIR:-}" ]; then
+    config_dir=$GH_CONFIG_DIR
+  elif [ -n "${XDG_CONFIG_HOME:-}" ]; then
+    config_dir=$XDG_CONFIG_HOME/gh
+  else
+    [ -n "${HOME:-}" ] || return 1
+    config_dir=$HOME/.config/gh
+  fi
+  case "$config_dir" in /*) ;; *) config_dir=./$config_dir ;; esac
+  for file in "$config_dir/config.yml" "$config_dir/hosts.yml"; do
+    if [ -e "$file" ] || [ -L "$file" ]; then
+      [ -f "$file" ] && [ -r "$file" ] || return 1
+      files+=("$file")
+    fi
+  done
+  LC_ALL=C awk '
+    FNR == 1 { have_key = 0 }
+    { sub(/\r$/, "") }
+    /^[[:blank:]]*($|#)/ { next }
+    /^ / && have_key { next }
+    {
+      if (!match($0, /^([a-zA-Z0-9_.-]+|"[a-zA-Z0-9_.-]+"|\047[a-zA-Z0-9_.-]+\047) *:([[:blank:]]|$)/))
+        exit 1
+      key = substr($0, 1, RLENGTH)
+      gsub(/["\047]/, "", key)
+      sub(/ *:.*/, "", key)
+      have_key = 1
+      if (FILENAME ~ /\/config\.yml$/) {
+        if (key == "hosts") exit 1
+      } else {
+        if (key !~ /^[a-z0-9.-]+$/ || seen[key]++) exit 1
+        host = key
+        count++
+      }
+    }
+    END { print (count == 1 ? host : "github.com") }
+  ' ${files[@]+"${files[@]}"} </dev/null
 }
 
 fm_github_guard_pin_host() {  # <effective-host>
@@ -231,6 +262,25 @@ fm_github_guard_pr_mutation() {  # <argv...>
     *) return 1 ;;
   esac
   FM_GITHUB_PR_ARGS=(pr "$action" ${parent_options[@]+"${parent_options[@]}"} "${@:2}")
+}
+
+fm_github_guard_native_command_index() {
+  FM_GITHUB_NATIVE_COMMAND_INDEX=0
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --) return 1 ;;
+      --help|--version|-h|--*=*|-[!-]?*|''|-) ;;
+      --*|-?)
+        [ "$#" -gt 1 ] || return 1
+        shift
+        FM_GITHUB_NATIVE_COMMAND_INDEX=$((FM_GITHUB_NATIVE_COMMAND_INDEX + 1))
+        ;;
+      *) return 0 ;;
+    esac
+    shift
+    FM_GITHUB_NATIVE_COMMAND_INDEX=$((FM_GITHUB_NATIVE_COMMAND_INDEX + 1))
+  done
+  return 1
 }
 
 fm_github_guard_check_transport() {
@@ -320,6 +370,7 @@ fm_github_guard_api_repo_placeholders() {
 fm_github_guard_parse_api() {  # <arguments after api>
   local arg flag value suffix short method='' positional_method='' options=1
   local method_set=0 attached_method_arg='' native_fields=0 prefix index native_index help
+  local singleton singletons=' '
   FM_GITHUB_API_ARGS=(api)
   FM_GITHUB_API_FIELDS=()
   FM_GITHUB_API_INPUT=''
@@ -332,6 +383,7 @@ fm_github_guard_parse_api() {  # <arguments after api>
   FM_GITHUB_API_FIELD_BRANCH=0
   FM_GITHUB_API_CALLER_REPO=0
   FM_GITHUB_API_LEGACY_PIPE=0
+  FM_GITHUB_API_INVALID_SINGLETON=0
   while [ "$#" -gt 0 ]; do
     arg=$1
     shift
@@ -374,20 +426,18 @@ fm_github_guard_parse_api() {  # <arguments after api>
         ;;
       *)
         short=${arg#-}
-        while [[ "$short" = [ih]* && "${short:1}" != =* ]]; do
-          short=${short:1}
-        done
+        if [ "$FM_GITHUB_GUARD_TOOL" = gh ]; then
+          while [[ "$short" = [ih]* && "${short:1}" != =* ]]; do
+            short=${short:1}
+          done
+        fi
         case "$short" in
-          ''|[ih]=*) continue ;;
+          ''|[ih]|[ih]=*) continue ;;
           R|R=*)
-            [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ] && [ "$short" = "${arg#-}" ] || return 1
+            [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ] || return 1
             flag=-R; suffix=${short:1}
             ;;
-          X*)
-            [ "$FM_GITHUB_GUARD_TOOL" = gh ] || [ "$short" = "${arg#-}" ] || return 1
-            flag=-X; suffix=${short:1}
-            ;;
-          [fFHpqt]*) flag=-${short:0:1}; suffix=${short:1} ;;
+          [XfFHpqt]*) flag=-${short:0:1}; suffix=${short:1} ;;
           *) return 1 ;;
         esac
         ;;
@@ -408,6 +458,19 @@ fm_github_guard_parse_api() {  # <arguments after api>
         prefix=${arg%"$value"}
         ;;
     esac
+    singleton=''
+    case "$flag" in
+      --method|-X) singleton=method ;;
+      --input) singleton=input ;;
+      --jq|-q) singleton=jq ;;
+      --template|-t) singleton=template ;;
+    esac
+    if [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ] && [ -n "$singleton" ]; then
+      if [[ "$singletons" = *" $singleton "* || ! "$value" =~ [^[:space:]] ]]; then
+        FM_GITHUB_API_INVALID_SINGLETON=1
+      fi
+      singletons+="$singleton "
+    fi
     index=$(( ${#FM_GITHUB_DELEGATE_ARGS[@]} - $# - 1 ))
     native_index=$(( ${#FM_GITHUB_API_ARGS[@]} - 1 ))
     case "$flag" in
@@ -722,7 +785,7 @@ fm_github_guard_check_api_body() {  # <repo> <route>; after capture
 
 fm_github_guard_check() {  # <argv...>
   local repo target path endpoint selector host context_host original_repo placeholder_repo='' native_api=0 require_default=0
-  local literal_repository=0 placeholder_branch='' wrapper_version
+  local literal_repository=0 placeholder_branch='' wrapper_version command_index leading_options=0 leading=()
   FM_GITHUB_DELEGATE_ARGS=("$@")
   FM_GITHUB_DELEGATE_GH=0
   FM_SAVED_STDIN_FILE=''
@@ -732,7 +795,27 @@ fm_github_guard_check() {  # <argv...>
     printf 'REFUSED: %s GitHub write ran outside an armed Git repository.\n' "$FM_GITHUB_GUARD_TOOL" >&2
     return 1
   }
+  if [ "$FM_GITHUB_GUARD_TOOL" = gh ] && fm_github_guard_native_command_index "$@" &&
+    [ "$FM_GITHUB_NATIVE_COMMAND_INDEX" -gt 0 ]; then
+    command_index=$FM_GITHUB_NATIVE_COMMAND_INDEX
+    leading=("${@:1:command_index}")
+    shift "$command_index"
+    case "$1" in
+      api) set -- api "${leading[@]}" "${@:2}"; leading_options=1 ;;
+      pr)
+        set -- "${leading[@]}" "${@:2}"
+        fm_github_guard_native_command_index "$@" || return 0
+        command_index=$FM_GITHUB_NATIVE_COMMAND_INDEX
+        set -- pr "${@:$((command_index + 1)):1}" "${@:1:command_index}" "${@:$((command_index + 2))}"
+        leading_options=1
+        ;;
+      *) return 0 ;;
+    esac
+  fi
   if fm_github_guard_pr_mutation "$@"; then
+    if [ "$leading_options" = 1 ]; then
+      FM_GITHUB_DELEGATE_ARGS=("$@")
+    fi
     fm_github_guard_check_profile || return $?
     if ! fm_github_guard_pr_options "${FM_GITHUB_PR_ARGS[@]}"; then
       printf 'REFUSED: %s could not resolve the pull-request selectors before writing.\n' "$FM_GITHUB_GUARD_TOOL" >&2
@@ -818,7 +901,14 @@ fm_github_guard_check() {  # <argv...>
         native_api=1
       fi
     fi
+    if [ "$native_api" = 1 ] && [ "$FM_GITHUB_API_INVALID_SINGLETON" = 1 ]; then
+      printf 'REFUSED: gh-axi requires a single nonempty value for each API method, input, jq, and template option.\n' >&2
+      return 1
+    fi
     if [ "$FM_GITHUB_API_WRITE" = 1 ]; then
+      if [ "$leading_options" = 1 ]; then
+        FM_GITHUB_DELEGATE_ARGS=(api "$@")
+      fi
       endpoint=$FM_GITHUB_API_PATH
       if [[ "$path" = repos/*/* ]]; then
         literal_repository=1
@@ -829,7 +919,7 @@ fm_github_guard_check() {  # <argv...>
         context_host=${FM_GITHUB_API_HOST:-$context_host}
       fi
       if ! host=$(fm_github_guard_rest_host); then
-        printf 'REFUSED: %s could not resolve the GitHub API repository before writing.\n' "$FM_GITHUB_GUARD_TOOL" >&2
+        printf 'REFUSED: %s could not prove the default GitHub API host. Set GH_HOST or use --hostname.\n' "$FM_GITHUB_GUARD_TOOL" >&2
         return 1
       fi
       if [ "$FM_GITHUB_API_REPO_PLACEHOLDERS" = 1 ]; then

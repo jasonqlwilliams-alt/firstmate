@@ -189,10 +189,7 @@ printf 'https://github.com/captain/widgets/pull/1\n'
 SH
 cat > "$fakebin/gh" <<'SH'
 #!/usr/bin/env bash
-if [ "${1:-}:${2:-}:${3:-}" = auth:token:--user ]; then
-  printf 'no oauth token found for %s account %s\n' "${GH_HOST:-github.com}" "$4" >&2
-  exit 1
-fi
+if [ "${1:-}:${2:-}" = auth:token ]; then exit 97; fi
 if [ "$*" = browse ] || [ "$*" = 'repo set-default --view' ]; then
   if [ -n "${GH_REPO:-}" ]; then
     case "$GH_REPO" in
@@ -638,10 +635,7 @@ if [ -n "${FAKE_GH_PROFILE_LOG:-}" ]; then
 fi
 host=${GH_HOST:-$(sed -n 's/^"\([a-z.]*\)":.*$/\1/p' "$GH_CONFIG_DIR/hosts.yml")}
 case "$host" in *$'\n'*) host=github.com ;; esac
-if [ "${1:-}:${2:-}:${3:-}" = auth:token:--user ]; then
-  printf 'no oauth token found for %s account %s\n' "$host" "$4" >&2
-  exit 1
-fi
+if [ "${1:-}:${2:-}" = auth:token ]; then exit 97; fi
 if [ "$*" = browse ]; then
   case "${GH_REPO:-}" in
     */*/*)
@@ -888,6 +882,35 @@ SH
   expect_code 0 "$rc" "an approved lock with a reason should delegate: $out"
   assert_contains "$out" 'arg=https://github.com/captain/widgets/pull/7' "the authorized lock URL was not forwarded"
 
+  out=$(PATH="$fixture_path" GH_HOST=github.com "$GH_SHIM" --repo upstream/widgets \
+    pr comment 7 --body safe 2>&1); rc=$?
+  expect_code 1 "$rc" "a leading repository selector must go through PR authorization: $out"
+  assert_contains "$out" 'pull-request would write to github.com/upstream/widgets' "the leading selector skipped PR policy"
+  assert_not_contains "$out" 'delegated to' "the unapproved PR reached the delegate"
+  out=$(PATH="$fixture_path" GH_HOST=github.com "$GH_SHIM" -Rcaptain/widgets --body safe \
+    pr comment 7 2>&1); rc=$?
+  expect_code 0 "$rc" "an approved leading PR selector and body should delegate: $out"
+  assert_contains "$out" 'repository=github.com/captain/widgets account=captain' "the leading selector missed PR authorization"
+  assert_contains "$out" 'arg=-Rcaptain/widgets' "the caller's repository selector was lost"
+  assert_contains "$out" 'arg=safe' "the leading body was lost"
+  out=$(PATH="$fixture_path" GH_HOST=github.com "$GH_SHIM" -X POST api /repos/upstream/widgets/pulls 2>&1); rc=$?
+  expect_code 1 "$rc" "a leading method must go through REST authorization: $out"
+  assert_contains "$out" 'pull-request would write to github.com/upstream/widgets' "the leading method skipped REST policy"
+  assert_not_contains "$out" 'delegated to' "the unapproved REST call reached the delegate"
+  out=$(PATH="$fixture_path" GH_HOST=github.com "$GH_SHIM" -X=POST api /repos/captain/widgets/pulls 2>&1); rc=$?
+  expect_code 0 "$rc" "an approved leading REST method should delegate: $out"
+  assert_contains "$out" 'repository=github.com/captain/widgets account=captain' "the leading method missed REST authorization"
+  assert_contains "$out" 'arg=-X=POST' "the delegate lost the caller's method"
+  out=$(PATH="$fixture_path" GH_HOST=github.com "$GH_SHIM" -XPOST api -iXGET /repos/captain/widgets/pulls 2>&1); rc=$?
+  expect_code 0 "$rc" "native gh uses the last method option: $out"
+  assert_not_contains "$out" 'repository=github.com/captain/widgets account=captain' "the leading write method overrode a later read"
+  expected=$(printf 'arg=-XPOST\narg=api\narg=-iXGET')
+  assert_contains "$out" "$expected" "the native read's original arguments changed"
+  out=$(PATH="$fixture_path" GH_HOST=github.com "$GH_SHIM" --json number pr view 7 2>&1); rc=$?
+  expect_code 0 "$rc" "a leading read option should reach native gh: $out"
+  expected=$(printf 'arg=--json\narg=number\narg=pr\narg=view')
+  assert_contains "$out" "$expected" "the PR read's original arguments changed"
+
   for method in -XPOST -X=POST '-X POST'; do
     read -r -a method_args <<< "$method"
     out=$(PATH="$fixture_path" GH_HOST=github.com "$GH_AXI_SHIM" api "${method_args[@]}" '/repos/{owner}/{repo}/pulls' \
@@ -918,6 +941,13 @@ SH
   expect_code 1 "$rc" "the legacy stdin fallback must refuse bundled methods: $out"
   assert_contains "$out" 'could not resolve the GitHub API request' "the bundle reached the stdin fallback"
   assert_not_contains "$out" 'delegated to' "the wrapper forwarded the native read bundle"
+  for header in '-iFtitle=safe' '-iHAccept:application/json' '-iq.name' '-it={{.name}}'; do
+    out=$(printf '%s\n' '{"body":"safe stdin"}' | PATH="$fixture_path" GH_HOST=github.com \
+      "$GH_AXI_SHIM" api -XPOST /repos/captain/widgets/pulls --input - "$header" 2>&1); rc=$?
+    expect_code 1 "$rc" "the wrapper must refuse the native group $header: $out"
+    assert_contains "$out" 'could not resolve the GitHub API request' "a native group reached wrapper fallback"
+    assert_not_contains "$out" 'delegated to' "the wrapper forwarded the native group"
+  done
 
   for endpoint in '/repos/:owner/:repo/pulls' '/repos/{owner}/:repo/pulls'; do
     out=$(PATH="$fixture_path" GH_HOST=github.com "$GH_AXI_SHIM" api -XPOST "$endpoint" 2>&1); rc=$?
@@ -1024,7 +1054,11 @@ SH
       read -r -a header_args <<< "$header"
       out=$(PATH="$fixture_path" GH_HOST=github.com "$shim" api -XPOST /repos/captain/widgets/pulls "${header_args[@]}" 2>&1); rc=$?
       [ "$rc" -ne 0 ] || fail "custom write credentials should be refused: $out"
-      assert_contains "$out" 'cannot use custom credentials' "a header form bypassed the credential check"
+      if [ "$shim:$header" = "$GH_AXI_SHIM:-iHAuthorization:fixture" ]; then
+        assert_contains "$out" 'could not resolve the GitHub API request' "the wrapper accepted a grouped header"
+      else
+        assert_contains "$out" 'cannot use custom credentials' "a header form bypassed the credential check"
+      fi
       assert_not_contains "$out" 'fixture' "credential override refusal disclosed the caller's header"
     done
   done
@@ -1144,6 +1178,35 @@ SH
     "$GH_AXI_SHIM" api -X=PATCH /repos/captain/widgets/pulls/7 --field 'title={owner}/{repo}' 2>&1); rc=$?
   expect_code 0 "$rc" "the last release without repository forwarding should use native gh: $out"
   assert_contains "$out" 'arg=title=captain/widgets' "the legacy fallback lost repository context"
+  local singleton_case
+  local -a singleton_args
+  for singleton_case in '-X=GET -X=PATCH' '-X= -X=PATCH' '--jq .name -q=.id' '--jq=' \
+    '--template {{.name}} -t={{.id}}' '--template='; do
+    read -r -a singleton_args <<< "$singleton_case"
+    if [[ "$singleton_case" != -X* ]]; then singleton_args=(-X PATCH "${singleton_args[@]}"); fi
+    out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_VERSION=0.1.40 "$GH_AXI_SHIM" \
+      api /repos/captain/widgets/pulls/7 "${singleton_args[@]}" 2>&1); rc=$?
+    expect_code 1 "$rc" "legacy repository fallback must reject $singleton_case: $out"
+    assert_contains "$out" 'requires a single nonempty value' "the legacy repository fallback skipped option validation"
+    assert_not_contains "$out" 'delegated to' "invalid singleton options reached native gh"
+    out=$(printf '%s\n' '{}' | PATH="$fixture_path" GH_HOST=github.com env -u GH_REPO "$GH_AXI_SHIM" \
+      api /repos/captain/widgets/pulls/7 "${singleton_args[@]}" --input - 2>&1); rc=$?
+    expect_code 1 "$rc" "legacy stdin fallback must reject $singleton_case: $out"
+    assert_contains "$out" 'requires a single nonempty value' "the legacy stdin fallback skipped option validation"
+    assert_not_contains "$out" 'delegated to' "invalid stdin options reached native gh"
+  done
+  for singleton_case in "--input=$legacy_input" '--input='; do
+    out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_VERSION=0.1.40 "$GH_AXI_SHIM" api -X PATCH \
+      /repos/captain/widgets/pulls/7 "$singleton_case" --input "$legacy_input" 2>&1); rc=$?
+    expect_code 1 "$rc" "legacy repository fallback must reject invalid input options: $out"
+    assert_contains "$out" 'requires a single nonempty value' "the repository fallback skipped input validation"
+    assert_not_contains "$out" 'delegated to' "invalid file input options reached native gh"
+    out=$(PATH="$fixture_path" GH_HOST=github.com env -u GH_REPO "$GH_AXI_SHIM" api -X GET \
+      /repos/captain/widgets/pulls/7 "$singleton_case" --input - < "$legacy_input" 2>&1); rc=$?
+    expect_code 1 "$rc" "legacy stdin fallback must reject invalid input options: $out"
+    assert_contains "$out" 'requires a single nonempty value' "the stdin fallback skipped input validation"
+    assert_not_contains "$out" 'delegated to' "invalid piped input options reached native gh"
+  done
   out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_MODERN=1 FAKE_GH_USER_RESPONSE='{"id":42}' \
     FAKE_GH_ACCOUNT_DIAGNOSTIC='login: captain' env -u GH_REPO \
     "$GH_AXI_SHIM" api -X=PATCH /repos/captain/widgets/pulls/7 --raw-field title=safe 2>&1); rc=$?
@@ -1534,14 +1597,29 @@ PY_PTY
   jq '.repositories.widgets.forkPushUrl = "https://enterprise.example/captain/widgets.git"' \
     "$home/config/repository-policy.json" > "$home/new-policy" || fail "could not prepare the enterprise policy"
   mv "$home/new-policy" "$home/config/repository-policy.json"
-  : > "$GH_ACCOUNT_LOG"
-  out=$(PATH="$fixture_path" FAKE_GH_ACCOUNT_HOST=enterprise.example "$GH_SHIM" api /repos/captain/widgets/pulls -f title=safe 2>&1); rc=$?
-  expect_code 0 "$rc" "the configured enterprise destination should be checked and allowed: $out"
-  [ "$(cat "$GH_ACCOUNT_LOG")" = enterprise.example ] || fail "the account lookup used a different host"
-  assert_contains "$out" 'repository=enterprise.example/captain/widgets account=captain' \
-    "the Enterprise write did not announce the checked identity"
-  assert_contains "$out" 'GH_HOST=enterprise.example' "the delegate did not receive the verified host in its environment"
+  for shim in "$GH_SHIM" "$GH_AXI_SHIM"; do
+    : > "$GH_ACCOUNT_LOG"
+    out=$(PATH="$fixture_path" FAKE_GH_ACCOUNT_HOST=enterprise.example "$shim" api -XPOST \
+      /repos/captain/widgets/pulls -f title=safe 2>&1); rc=$?
+    expect_code 0 "$rc" "the configured enterprise destination should be checked and allowed: $out"
+    [ "$(cat "$GH_ACCOUNT_LOG")" = enterprise.example ] || fail "the account lookup used a different host"
+    assert_contains "$out" 'repository=enterprise.example/captain/widgets account=captain' \
+      "the Enterprise write did not announce the checked identity"
+    assert_contains "$out" 'GH_HOST=enterprise.example' "the delegate did not receive the verified host in its environment"
+  done
   rm -f "$GH_ACCOUNT_LOG"
+  printf '%s\n' '{"enterprise.example": {"user": "fixture"}}' > "$GH_CONFIG_DIR/hosts.yml"
+  for shim in "$GH_SHIM" "$GH_AXI_SHIM"; do
+    out=$(PATH="$fixture_path" "$shim" api -XPOST /repos/captain/widgets/pulls 2>&1); rc=$?
+    expect_code 1 "$rc" "a host outside the supported configuration form must be explicit: $out"
+    assert_contains "$out" 'Set GH_HOST or use --hostname' "implicit host discovery did not fail closed"
+    [ ! -e "$GH_ACCOUNT_LOG" ] || fail "an unproven host reached account authorization"
+    out=$(PATH="$fixture_path" FAKE_GH_ACCOUNT_HOST=enterprise.example "$shim" api -XPOST \
+      --hostname enterprise.example /repos/captain/widgets/pulls 2>&1); rc=$?
+    expect_code 0 "$rc" "an explicit hostname should bypass default discovery: $out"
+    assert_contains "$out" 'GH_HOST=enterprise.example' "the delegate lost the explicit hostname"
+    rm -f "$GH_ACCOUNT_LOG"
+  done
   printf '"www.enterprise.example":\n    user: fixture\n' > "$GH_CONFIG_DIR/hosts.yml"
   out=$(PATH="$fixture_path" "$GH_SHIM" api -XPOST /repos/captain/widgets/pulls 2>&1); rc=$?
   expect_code 1 "$rc" "the literal REST host is outside the canonical Enterprise policy: $out"

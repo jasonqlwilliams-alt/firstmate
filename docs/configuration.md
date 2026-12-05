@@ -230,6 +230,8 @@ Pull-request creation with an implicit repository requires an explicit `--head` 
 For guarded `gh-axi` pull-request writes, set `GH_REPO` to `OWNER/REPO` and establish the host separately.
 Interactive implicit operations can require a configured default repository or an explicit selector even when prompting is disabled through configuration or an empty `GH_PROMPT_DISABLED`.
 Guarded repository REST writes require relative endpoints and use the CLI's authenticated account.
+REST host discovery uses the top-level host names in GitHub CLI configuration without querying credentials.
+Set `GH_HOST` or pass `--hostname` for guarded REST writes when the default host cannot be determined from the configuration.
 Guarded GitHub writes refuse `GH_BIN` overrides because the executable and profile used for authorization can differ from the delegate's.
 The shims check the API transport before and after looking up the active account.
 The account and transport checks are separate.
