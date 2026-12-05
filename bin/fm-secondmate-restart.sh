@@ -47,9 +47,8 @@
 #      Repair of a reply written to a local mate's own status file copies
 #      only the first matching reply to the parent channel, so the gate
 #      cannot see a later correction left in the mate's file.
-#      If a local mate's save receipt is missing only its trailing newline,
-#      the watcher can republish it as a complete receipt that counts as a
-#      saved reply.
+#      See docs/remote-secondmates.md for the limits of save confirmation
+#      when a status write is interrupted.
 #
 # A missing persist answer or an unsupported restart can fall back to the
 # ordinary re-read nudge. For an unconfirmed remote send, the pass reports

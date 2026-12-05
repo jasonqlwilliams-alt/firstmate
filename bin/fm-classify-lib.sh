@@ -254,8 +254,8 @@ status_paused_until() {  # <status-line> -> epoch on stdout
 #
 # Decision key grammar (backward-compatible with the existing "<verb>: <note>"
 # format): an OPTIONAL "[key=<slug>]" token names the decision. Its documented
-# position sits between the verb and the colon, and a complete token at the
-# head of the note is accepted as an EQUIVALENT position, because that
+# position is a top-level tag between the verb and the colon. A complete token
+# at the head of the note is accepted as an EQUIVALENT position, because that
 # misplaced-colon shape is common real worker output whose stated key must
 # never silently collapse into the shared "default" bucket (issue #2109):
 #   needs-decision [key=api-shape]: <summary>
@@ -274,15 +274,12 @@ status_paused_until() {  # <status-line> -> epoch on stdout
 # number of "[name=value]" tags before the colon, in any order, so verb parsing
 # ends at the first tag rather than special-casing "[key=...]".
 #
-# Correlation tokens. That bracket rule already covers every BRACKETED tag,
-# including the "[corr=<16 hex>]" form bin/fm-secondmate-report.sh writes. It
-# does not cover the UNBRACKETED token that bin/fm-pending-reply-lib.sh writes
-# (fm_pending_reply_corr_token), which a secondmate answering a marked request
-# echoes on its parent status line ahead of the key tag (bin/fm-brief.sh), so a
-# real transition routinely arrives as
+# Correlation tokens. That bracket rule covers the "[corr=<16 hex>]" form
+# bin/fm-secondmate-report.sh writes. Older status logs can also contain the
+# bare token from a marked request before the decision key:
 #   needs-decision corr=<16 hex> [key=texte-du-mur]: <summary>
 #   resolved       corr=<16 hex> [key=texte-du-mur]: <how it was decided>
-# and a recovery turn can leave two such tokens on one line. All of those must
+# Recovery output can contain two such tokens on one line. All of those must
 # read as the bare verb, in BOTH directions: a verb parse that keeps the token
 # glued on matches no arm of _fm_decision_fold_line, so the opener never opens
 # and the closer never closes, and a captain decision goes silently missing.
@@ -763,9 +760,8 @@ _fm_open_decisions_cursor_path() {  # <status-file>
 # and closes.
 # 5: status_line_verb now also reads through an UNBRACKETED correlation token,
 # so lines that previously folded as ordinary status become opens and closes.
-# Version 4 was already spent on the bracketed-tag parser change above, and a
-# cursor persisted under that reading predates this one, so it must still be
-# discarded and rebuilt from byte 0 under the new reading.
+# 6: rebuild older cursors from byte 0 because a key nested inside another
+# header tag no longer selects the decision to open or close.
 FM_OPEN_DECISIONS_FOLD_VERSION=6
 
 # Portable device:inode identity for the rotation/recreation check below.

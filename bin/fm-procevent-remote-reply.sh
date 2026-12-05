@@ -29,9 +29,9 @@
 # stream, whose ordinary signal-scan announcement is durable, so a fully
 # autohandled capture needs - and gets - no `check` wake of its own. One remote
 # note therefore produces exactly one firstmate wake, through the same signal
-# classification a local secondmate's own status append gets, and a replayed
-# capture whose every line is already mirrored (the at-most-once append) adds
-# no bytes and stays completely quiet. Only a capture autohandle could NOT
+# classification a local secondmate's own status append gets. A replay whose
+# source occurrences are all still recorded in the mirror adds no bytes and
+# stays quiet. Only a capture autohandle could NOT
 # fully apply is published as a `check` wake for the manual handler, and
 # running `handle` on that wake is idempotent.
 #
@@ -40,19 +40,19 @@
 # state/<id>.status, and every parent consumer - the open-decision fold, wake
 # classification, crew-state reconciliation, and pending-reply resolution - reads
 # that one stream. A remote secondmate must present the same model, so ingest
-# mirrors every content-bearing line at most once, omits blank separators, and
-# leaves every semantic judgement to those same shared consumers. Correlation is
-# a per-line property that fm-pending-reply-lib.sh consumes; it is never a gate
-# on the stream. Gating on it here made a remote mate's own progress lines and
-# newly raised decisions - which carry no corr= by contract - unrepresentable,
-# and rejecting one of those lines prevented the cursor from advancing.
+# keeps the order of content-bearing source occurrences, omits blank separators,
+# and leaves every semantic judgement to those same shared consumers.
+# The mirror carries uncorrelated progress and decisions alongside replies.
+# Correlation is evaluated per line by fm-pending-reply-lib.sh. Requiring a
+# key at ingest would block the cursor on ordinary progress and decisions.
 #
 # What remains here is only what crossing a machine boundary genuinely adds:
 #   - cursor continuity and identity (offset plus prefix digest)
 #   - data/*.md pointers fetched through the path-confined remote file reader and
 #     rewritten to their local copies, because the parent cannot read the remote
 #     filesystem
-#   - at-most-once append, because a captured generation can be replayed
+#   - source-occurrence deduplication on replay, so the mirror preserves a
+#     repeated correction after a save receipt
 #   - control-byte normalization, so content-bearing bytes from another machine
 #     cannot make the parent's status file unsafe to read
 #   - the caught-up watermark this channel publishes for
@@ -80,8 +80,8 @@
 # This can acknowledge an old batch after a longer tail replacement commits.
 #
 # Replay repairs a partial record by truncating the parent's live status log in
-# place, so readers already past the fragment can miss the replayed record and a
-# concurrent parent append can be lost.
+# place, so readers already past the fragment can miss the replayed record and
+# a concurrent writer that bypasses the shared append lock can lose its write.
 # If ingestion fails while fetching a document, a startup or spawn re-arm from
 # the uncommitted cursor can capture an overlapping batch that ingestion
 # rejects, and its wake can remain unacknowledged after the cursor advances

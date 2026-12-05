@@ -192,8 +192,9 @@ The remote host runs no doorbell re-ring ladder of its own; a swallowed doorbell
 Host-side capture, key delivery, pending-reply observation, and inbox doorbells use the shared Herdr check against the host's validated `state/parent-route` record for the selected home.
 An unreachable or unreadable remote read is unknown, not evidence that the endpoint is dead.
 
-Marked requests keep the existing correlation contract.
-The remote charter appends replies to `state/parent-replies.status` in the remote home.
+### Reply delivery and settlement
+
+A remote secondmate appends replies to `state/parent-replies.status` in its own home.
 The remote home's own outcome publishers append there too, through the channel contract in `bin/fm-parent-channel-lib.sh` ([secondmate-parent-channel.md](secondmate-parent-channel.md)).
 A process-event source performs a non-destructive, cursor-anchored delta read and fetches only referenced `data/*.md` documents through the confined reader.
 The mirror normally preserves the order of content-bearing source occurrences, including identical lines at different positions, and omits blank separators.
@@ -203,10 +204,12 @@ Transport normalization rewrites NUL, every other C0 control except tab and newl
 If the confined remote reader permanently refuses a referenced document, the mate's line is mirrored with its original pointer and the adapter appends one keyed escalation naming the gap instead of stalling the stream.
 An SSH exit status of 255 while fetching a referenced document leaves the delta uncommitted for the process-event runner's normal retry because remote completion is unknown.
 The process-event runner applies each captured delta through this adapter as soon as it is captured, so a mirrored reply reaches the primary status channel without depending on the wake handler running the adapter itself.
-New marked requests and recovery reposts include the reply format `<verb> [corr=<id>]: <answer>`.
-A mirrored reply settles its own request and closes that request's open escalation decision.
-A single distinct top-level header key, written as `corr=<id>` or `[corr=<id>]`, identifies the request when the header contains a leading status verb followed only by status metadata.
-When the header has no correlation key, a bare `corr=<id>` or bracketed `[corr=<id>]` at the start of the note identifies the request.
+New reply-bearing marked requests and recovery reposts tell both local and remote secondmates to reply as `<verb> [corr=<id>]: <answer>`.
+Use the ID of the request being answered in the header and keep references to other requests in the answer text.
+For private report text, pass the note through standard input to [`fm-secondmate-report.sh`](../bin/fm-secondmate-report.sh), which selects the parent channel for the mate's route.
+The request settles and its escalation closes when a matching reply reaches its assigned parent status stream, including through mirror ingestion or local reply repair.
+A single distinct top-level header key, written as `corr=<id>` or `[corr=<id>]`, identifies the request when the header contains a recognized status verb followed only by status metadata.
+When the header has no correlation key, a bare `corr=<id>` or bracketed `[corr=<id>]` at the start of the note can identify the request if answer text follows.
 A leading note decision key is consumed before that check only when the header has no decision key.
 For requests already tracked under the previous schema, a reply without either structured key may use one distinct correlation token outside nested status metadata.
 That legacy check includes ordinary bracketed prose such as inline Markdown link labels.
@@ -214,16 +217,21 @@ In that same compatibility path, an unterminated assignment-like bracket hides e
 A correlation inside an assignment-like bracket in a Markdown code span can also be treated as metadata by that check.
 A correlation inside a nested assignment-like bracket in a Markdown link label can also be treated as metadata.
 The legacy check can omit a token in Markdown emphasis such as `_corr=<id>_` or in a malformed padded note-head tag such as `[corr=<id> ]`, allowing a later mention to settle the request it references.
-Parent bookkeeping is excluded from reply matching, and an exact operator close can still settle the request named by its decision key.
+Recognized bookkeeping entries are excluded from the legacy prose check.
+An exact operator close in the assigned stream can settle the request named by its decision key.
 Structured key positions use the status grammar's whitespace rules for the active locale.
 Structured reply keys require a colon separating the header and note.
 Settlement, wrong-home sightings, and reply repair require a newline-terminated status record.
-Ordinary status writers preserve an unterminated tail and add a separator newline before appending the next record.
-A note-head correlation key without an answer is insufficient for settlement.
+Ordinary appends through the guarded writer preserve an unterminated tail and add a separator newline before the next record.
 Older persisted charters that append with a raw `echo` can still join an unfinished record to the next report until the charter is regenerated.
 Competing header keys or ambiguous legacy tokens leave requests pending for recovery and escalation.
-After a complete save receipt, any later line from the mate containing the issued save key stops the restart unless it repeats the exact receipt. This includes a success for another request that mentions the save key.
-Before a receipt, a negative or unclear line that carries the issued save key in its header or at the start of its note stops the restart even if the answer is empty.
+
+Local and remote restarts require the exact save receipt specified in the request, with a terminating newline and the optional suffix added by the report helper.
+The restart check skips recognized bookkeeping entries, including operator closes, which supply no save confirmation.
+After a complete receipt, any later mate status line containing the issued save key as a delimited token stops the restart unless it repeats the exact receipt.
+This includes a success for another request that mentions the save token.
+Before a receipt, a negative or unclear reply that identifies the save request stops the restart even if the answer is empty or a receipt follows it.
+Competing header keys that include the issued save key can stop the restart as unclear.
 Restart also stops on a colonless status verb followed by well-formed structured tags carrying the save key, and can recognize a complete save tag inside an unclosed header group when the line has a colon delimiter.
 
 **Known limits.** If a status write is interrupted and another writer completes, separates, or reorders the fragment before the restart scan, a torn receipt can look complete or a torn blocker can be skipped.
@@ -231,7 +239,6 @@ For example, an unrelated append can supply the missing newline on an otherwise 
 A colonless blocker torn inside a later metadata tag can be skipped even if it already contains a complete save tag, either at the top level or inside an unclosed group.
 A save blocker with unclosed header metadata and a `]` in its note used to stop the restart, but the parser can now treat that bracket as the end of the header tag, miss the save key, and accept a later receipt.
 Mates should close every header tag in a save blocker until the parser fix tracked as follow-up work lands.
-A clear negative reply after a save receipt stops a local or remote restart with a message that the answer did not confirm the save.
 The first mirror recapture after losing a cursor across an upgrade can append older unindexed events after newer indexed ones, reopening a decision the newer events closed.
 Even with the cursor intact, retrying a mirror batch that stalled before an upgrade can append an already-mirrored uncorrelated decision again and reopen it once.
 If a reply was mirrored with its original unresolved document pointer before a batch stalled, a retry can leave that pointer in the status log even after the document transfers successfully.
