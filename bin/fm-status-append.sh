@@ -10,11 +10,14 @@
 # must have no embedded newline.
 #
 # Usage: fm-status-append.sh <status-file> <line>
+#        fm-status-append.sh --stdin <status-file>
 set -eu
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=bin/fm-classify-lib.sh
 . "$SCRIPT_DIR/fm-classify-lib.sh"
+# shellcheck source=bin/fm-status-append-lib.sh
+. "$SCRIPT_DIR/fm-status-append-lib.sh"
 
 usage() {
   awk '
@@ -29,8 +32,13 @@ case "${1:-}" in
 esac
 
 [ "$#" -eq 2 ] || { usage >&2; exit 2; }
-file=$1
-line=$2
+if [ "$1" = --stdin ]; then
+  file=$2
+  fm_status_read_stdin line || exit 1
+else
+  file=$1
+  line=$2
+fi
 case "$line" in
   *$'\n'*) echo "error: status append requires one line without embedded newlines" >&2; exit 1 ;;
 esac
@@ -45,6 +53,4 @@ if key=$(_fm_decision_key "$line" '') && [ -n "$key" ] && prefix=$(fm_classify_r
   exit 1
 fi
 
-# shellcheck source=bin/fm-status-append-lib.sh
-. "$SCRIPT_DIR/fm-status-append-lib.sh"
 fm_status_append_record "$file" "$line"

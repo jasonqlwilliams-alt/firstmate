@@ -860,6 +860,35 @@ test_mentioned_corr_does_not_settle_another_request() {
   pass "a mentioned correlation never settles another request, and its own reply still does"
 }
 
+test_nested_decision_keys_do_not_hide_reply_keys() {
+  local home state sm_home header_corr note_corr rec
+  home=$(setup_parent nested-decision-keys)
+  state="$home/state"
+  sm_home=$(bind_local_mate "$home" hibit)
+
+  header_corr=$(fm_pending_reply_create "$home" "$state" hibit "check the audit")
+  fm_pending_reply_mark_delivered "$state" "$header_corr" || fail "could not mark the audit delivered"
+  printf 'done [corr=%s] [source=retry[key=release audit]]: audit complete\n' \
+    "$header_corr" > "$state/hibit.status"
+  fm_pending_reply_try_resolve "$state" "$header_corr" \
+    || fail "an invalid nested decision slug must not invalidate the reply"
+  assert_equals resolved "$(phase_of "$state" "$header_corr")" "the header key must settle the audit"
+
+  note_corr=$(fm_pending_reply_create "$home" "$state" hibit "check the report")
+  fm_pending_reply_mark_delivered "$state" "$note_corr" || fail "could not mark the report delivered"
+  printf 'done [source=retry[key=old]]: [key=audit] [corr=%s] audit complete\n' \
+    "$note_corr" > "$sm_home/state/hibit.status"
+  fm_pending_reply_detect_wrong_home "$state" "$note_corr" "$sm_home" || fail "wrong-home scan failed"
+  rec=$(fm_pending_reply_path "$state" "$note_corr")
+  [ -n "$(fm_pending_reply_get "$rec" wrong_home_first_sighting)" ] \
+    || fail "a nested decision key must not hide the note-head reply"
+  fm_pending_reply_restatement_copy_same_basename "$state" "$note_corr" "$sm_home" \
+    || fail "repair must copy the reply with its note-head correlation"
+  fm_pending_reply_try_resolve "$state" "$note_corr" || fail "the copied note-head reply must settle"
+  assert_equals resolved "$(phase_of "$state" "$note_corr")" "the note-head key must settle the report"
+  pass "only top-level decision keys affect correlated status replies"
+}
+
 test_torn_status_does_not_settle_or_copy() {
   local home state sm_home corr rec parent_status stranded audit_corr audit_reply
   home=$(setup_parent torn-status)
@@ -1584,7 +1613,7 @@ test_child_status_wrong_home_is_not_copied() {
 }
 
 test_mechanical_helper_writes_parent_channel() {
-  local home state sm_home corr empty_corr rc
+  local home state sm_home corr empty_corr stdin_corr rc
   home=$(setup_parent mechanical-helper)
   state="$home/state"
   sm_home=$(bind_local_mate "$home" mate)
@@ -1609,6 +1638,19 @@ test_mechanical_helper_writes_parent_channel() {
   if fm_pending_reply_try_resolve "$state" "$empty_corr"; then
     fail "an empty helper report must not resolve an expectation"
   fi
+  stdin_corr=$(fm_pending_reply_create "$home" "$state" mate "report the audit in private")
+  fm_pending_reply_mark_delivered "$state" "$stdin_corr"
+  if printf 'audit reply\nanother report\n' | FM_HOME="$sm_home" "$REPORT" --stdin done "$stdin_corr" 2>/dev/null; then
+    fail "a private report must not accept multiple status lines"
+  fi
+  if fm_pending_reply_try_resolve "$state" "$stdin_corr"; then
+    fail "a refused multiline report must not settle the request"
+  fi
+  printf '%s\n' 'audit clean \ confidential' | FM_HOME="$sm_home" "$REPORT" --stdin done "$stdin_corr" \
+    || fail "the report helper must accept a note on standard input"
+  assert_grep "done [corr=$stdin_corr]: audit clean \ confidential (via-helper)" "$state/mate.status" \
+    "piped text must reach the parent channel intact"
+  fm_pending_reply_try_resolve "$state" "$stdin_corr" || fail "the piped report must settle its own request"
   rc=0
   env -u FM_HOME "$REPORT" "done" "$empty_corr" "must require FM_HOME" \
     2>/dev/null || rc=$?
@@ -2084,6 +2126,7 @@ test_delivery_confirmation_fallback_reconciles
 test_delivery_confirmation_serializes_with_reconciliation
 test_unrelated_and_stale_corr_cannot_resolve
 test_mentioned_corr_does_not_settle_another_request
+test_nested_decision_keys_do_not_hide_reply_keys
 test_torn_status_does_not_settle_or_copy
 test_old_scan_signatures_do_not_hide_replies
 test_restart_preserves_expectation_and_parent_destination

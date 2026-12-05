@@ -221,9 +221,8 @@ A note-head correlation key without an answer is insufficient for settlement.
 Once separated, a fragment that already looks like a complete status record can be interpreted as one.
 Older persisted charters that append with a raw `echo` can still join an unfinished record to the next report until the charter is regenerated.
 Competing header keys or ambiguous legacy tokens leave requests pending for recovery and escalation.
-After a complete save receipt, any later negative or unclear line from the mate that contains the issued save key stops the restart, including a line whose key appears only in prose or whose header is malformed.
-A well-formed, newline-terminated `done` reply with its own key for a different request leaves the save receipt valid even if its note mentions the save key.
-A mate's blocker with the issued save key in its header can also stop the restart before a receipt, even if the line contains malformed metadata such as an unclosed header group around a complete save tag.
+After a complete save receipt, any later line from the mate containing the issued save key stops the restart unless it repeats the exact receipt. This includes a success for another request that mentions the save key.
+Before a receipt, a negative or unclear line that carries the issued save key in its header or at the start of its note stops the restart even if the answer is empty. A blocker can also stop the restart if an unclosed header group surrounds a complete save tag.
 During a live Firstmate update, a watcher still running the previous code can settle requests by substring until it restarts, affecting recovery and escalation independently of the secondmate restart's save verdict, which uses the new matcher.
 Because a remote reply reaches the primary only through this asynchronous mirror, the primary treats a missing correlated report as a missed report only once the mirror has been read through the end of the remote log after that turn ended.
 A remote mate that did answer is therefore never asked to repost while its answer is still in flight, and a genuinely missing answer still gets exactly one repost once the mirror is known to be current.

@@ -1,5 +1,14 @@
 #!/usr/bin/env bash
 
+fm_status_read_stdin() {  # <result-var>
+  local stdin_record
+  if IFS= read -r -d '' stdin_record || [[ "${stdin_record%$'\n'}" == *$'\n'* ]]; then
+    printf '%s\n' "error: status input requires one line without NUL or embedded newlines" >&2
+    return 1
+  fi
+  printf -v "$1" '%s' "${stdin_record%$'\n'}"
+}
+
 fm_status_append_record() {  # <status-file> <line> [once|replay]
   local rc=0
   printf '%s\n' "$2" | perl -MFcntl=:DEFAULT,:seek,:flock -e '

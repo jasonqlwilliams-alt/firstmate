@@ -256,30 +256,6 @@ fm_pending_reply_extract_corr() {  # <message>
   fi
 }
 
-_fm_pending_reply_skip_brackets() {  # <text starting with [> <result-var>
-  local bracket_tail=${1:1} depth=1 bracket_text_re='^[^][]+'
-  local LC_ALL=C  # Scan bracket contents bytewise, including invalid UTF-8.
-  while [ -n "$bracket_tail" ]; do
-    case "$bracket_tail" in
-      \[*) depth=$((depth + 1)); bracket_tail=${bracket_tail:1} ;;
-      \]*)
-        depth=$((depth - 1))
-        bracket_tail=${bracket_tail:1}
-        if [ "$depth" -eq 0 ]; then
-          printf -v "$2" '%s' "$bracket_tail"
-          return 0
-        fi
-        ;;
-      *)
-        [[ "$bracket_tail" =~ $bracket_text_re ]]
-        bracket_tail=${bracket_tail#"${BASH_REMATCH[0]}"}
-        ;;
-    esac
-  done
-  printf -v "$2" '%s' ''
-  return 1
-}
-
 _fm_pending_reply_collect_header_corrs() {  # <header> <result-var>
   local rest=$1 verb token slug tail collected='' malformed=0
   local tag_re="^\[($FM_PENDING_REPLY_CORR_RE)\]"
@@ -302,7 +278,7 @@ _fm_pending_reply_collect_header_corrs() {  # <header> <result-var>
       collected+=" ${BASH_REMATCH[1]}"
       rest=${rest#"${BASH_REMATCH[0]}"}
     elif [[ "$rest" == \[* ]]; then
-      _fm_pending_reply_skip_brackets "$rest" tail || { malformed=1; break; }
+      _fm_status_skip_brackets "$rest" tail || { malformed=1; break; }
       if [[ "$rest" == '[key='* ]]; then
         slug=${rest#\[key=}
         _fm_decision_slug_ok "${slug%%\]*}" || malformed=1
@@ -334,7 +310,7 @@ fm_pending_reply_line_has_uncertain_header_corr() {  # <line> <corr_id>
     case "$rest" in
       :*) break ;;
       \[*)
-        if _fm_pending_reply_skip_brackets "$rest" tail; then
+        if _fm_status_skip_brackets "$rest" tail; then
           header+=${rest%"$tail"}
           rest=$tail
         else
@@ -392,7 +368,7 @@ fm_pending_reply_line_is_bookkeeping() {  # <line>
 }
 
 # Print the line's own id as written, or nothing.
-fm_pending_reply_line_own_corr() {  # <line> <request-schema>
+fm_pending_reply_line_own_corr() {  # <line> <request-schema> [allow-empty-note]
   local line=$1 schema=$2 header header_corrs rest part note token own=''
   local legacy_text='' after_brackets
   local tag_re="^\[($FM_PENDING_REPLY_CORR_RE)\]"
@@ -411,7 +387,8 @@ fm_pending_reply_line_own_corr() {  # <line> <request-schema>
   fi
   note=$(status_line_note "$line")
   if [[ "$note" =~ $note_re ]]; then
-    [[ "${note#"${BASH_REMATCH[1]}"}" == *[![:space:]:]* ]] || return 0
+    [ "${3-}" = allow-empty-note ] \
+      || [[ "${note#"${BASH_REMATCH[1]}"}" == *[![:space:]:]* ]] || return 0
     token="${BASH_REMATCH[2]}${BASH_REMATCH[3]}"
     printf '%s\n' "${token#corr=}"
     return 0
@@ -426,7 +403,7 @@ fm_pending_reply_line_own_corr() {  # <line> <request-schema>
     legacy_text+=$part
     rest=${rest#"$part"}
     if [[ "$rest" =~ $_FM_PENDING_REPLY_METADATA_RE ]] && ! [[ "$rest" =~ $tag_re ]]; then
-      _fm_pending_reply_skip_brackets "$rest" after_brackets || { rest=''; break; }
+      _fm_status_skip_brackets "$rest" after_brackets || { rest=''; break; }
       case "$after_brackets" in
         \(*\)*) legacy_text+=${rest%"$after_brackets"} ;; # Inline Markdown link label.
         *) legacy_text+=' ' ;;

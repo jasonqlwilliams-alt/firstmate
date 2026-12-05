@@ -64,7 +64,7 @@ FM_SECONDMATE_PERSIST_NOTE=""
 FM_SECONDMATE_PERSIST_QUIET_SIGNATURE=""
 fm_secondmate_persist_outcome() {  # <state-dir> <corr_id> [quiet-signature] [locked-cursor-path]
   local state=$1 corr=$2 quiet=${3-} cursor_path=${4-} cursor rec status_file signature
-  local replies line note verb reply_corr
+  local replies line note verb
   local unterminated=' [unterminated status line]'
   local save_key_re="(^|[^[:alnum:]])corr=$corr([^[:alnum:]]|$)"
   FM_SECONDMATE_PERSIST_OUTCOME=""
@@ -104,6 +104,7 @@ fm_secondmate_persist_outcome() {  # <state-dir> <corr_id> [quiet-signature] [lo
     return 0
   fi
   while IFS= read -r line; do
+    fm_pending_reply_line_is_bookkeeping "$line" && continue
     case "$line" in
       "done [corr=$corr]: $_FM_SECONDMATE_SAVED_RECEIPT"|"done [corr=$corr]: $_FM_SECONDMATE_SAVED_RECEIPT (via-helper)")
         FM_SECONDMATE_PERSIST_OUTCOME=saved
@@ -111,18 +112,15 @@ fm_secondmate_persist_outcome() {  # <state-dir> <corr_id> [quiet-signature] [lo
         ;;
       *"$unterminated") FM_SECONDMATE_PERSIST_OUTCOME=unclear ;;
       *)
-        fm_pending_reply_line_is_bookkeeping "$line" && continue
-        reply_corr=$(fm_pending_reply_line_own_corr "$line" "$FM_PENDING_REPLY_SCHEMA")
-        verb=$(status_line_verb "$line")
-        if [ "$reply_corr" = "$corr" ]; then
+        if [ "$FM_SECONDMATE_PERSIST_OUTCOME" = saved ]; then
+          FM_SECONDMATE_PERSIST_OUTCOME=unclear
+        elif [ "$(fm_pending_reply_line_own_corr "$line" "$FM_PENDING_REPLY_SCHEMA" allow-empty-note)" = "$corr" ]; then
+          verb=$(status_line_verb "$line")
           case "$verb" in
             blocked|failed|needs-decision) FM_SECONDMATE_PERSIST_OUTCOME=not-saved ;;
             *) FM_SECONDMATE_PERSIST_OUTCOME=unclear ;;
           esac
-        elif [ "$verb" = done ] && [ -n "$reply_corr" ]; then
-          continue
-        elif [ "$FM_SECONDMATE_PERSIST_OUTCOME" = saved ] \
-          || fm_pending_reply_line_has_uncertain_header_corr "$line" "$corr"; then
+        elif fm_pending_reply_line_has_uncertain_header_corr "$line" "$corr"; then
           FM_SECONDMATE_PERSIST_OUTCOME=unclear
         else
           continue

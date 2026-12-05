@@ -643,9 +643,9 @@ test_secondmate_marked_request_reporting_contract() {
   assert_grep 'Put that exact token at the head of your parent status reply or document pointer as `<verb> [corr=<id>]: <answer>`.' "$brief" \
     "secondmate charter lost correlated parent results"
   # shellcheck disable=SC2016
-  assert_grep '"${FM_HOME:?}/bin/fm-secondmate-report.sh" <verb> <corr_id> <note>' "$brief" \
+  assert_grep '"${FM_HOME:?}/bin/fm-secondmate-report.sh" --stdin <verb> <corr_id>' "$brief" \
     "secondmate charter lost the mechanical helper invocation"
-  assert_grep 'do not pass a status path' "$brief" \
+  assert_grep 'The helper resolves the status path from your home.' "$brief" \
     "secondmate charter still tells the mate to pass a hand path to the helper"
   assert_grep 'For a terse result, a status line is the whole answer.' "$brief" \
     "secondmate charter lost terse result reporting"
@@ -729,10 +729,10 @@ test_secondmate_directory_paths_are_absolute_and_output_is_stable() {
     brief="$brief_dir/$id/brief.md"
     status="$status_dir/$id.status"
     # shellcheck disable=SC2016
-    command=$(sed -n 's/^   `\(.*\) "{state}: {one short line}"`$/\1/p' "$brief")
+    command=$(sed -n 's/^   `\(.*\)"{state}: {one short line}"\(.*\)`$/\1"$1"\2/p' "$brief")
     [ -n "$command" ] || fail "the $id charter has no runnable status command"
     printf '%s' 'done: unfinished report' > "$status"
-    (cd "$root" && FM_HOME="$home" bash -c "$command"' "$1"' _ 'blocked: needs review') \
+    (cd "$root" && FM_HOME="$home" bash -c "$command" _ 'blocked: needs review') \
       || fail "the $id charter status command failed"
     cmp -s "$status" <(printf 'done: unfinished report\nblocked: needs review\n') \
       || fail "the $id charter did not write a complete report at $status"
@@ -949,11 +949,11 @@ test_status_protocol_uses_guarded_writer() {
     assert_grep "HERDR_LAB_HELPER='./bin/fm-herdr-lab.sh'" "$brief" \
       "the $id Herdr instructions did not retain the relative root"
     # shellcheck disable=SC2016 # Match literal Markdown backticks.
-    command=$(sed -n 's/^   `\(.*\) "{state}: {one short line}"`$/\1/p' "$brief")
+    command=$(sed -n 's/^   `\(.*\)"{state}: {one short line}"\(.*\)`$/\1"$1"\2/p' "$brief")
     [ -n "$command" ] || fail "status protocol has no runnable command in $brief"
-    (cd "$home" && FM_CLASSIFY_RESERVED_KEY_PREFIXES='pending-reply- def' bash -c "$command"' "$1"' _ 'done: report delivered') \
+    (cd "$home" && FM_CLASSIFY_RESERVED_KEY_PREFIXES='pending-reply- def' bash -c "$command" _ 'done: report delivered') \
       || fail "the $id status command could not append an ordinary report"
-    if (cd "$home" && bash -c "$command"' "$1"' _ 'needs-decision [key=pending-reply-color]: choose blue or green') 2>"$home/append.err"; then
+    if (cd "$home" && bash -c "$command" _ 'needs-decision [key=pending-reply-color]: choose blue or green') 2>"$home/append.err"; then
       fail "the $id status command accepted a reserved key"
     fi
     assert_grep 'reserved prefix' "$home/append.err" "the $id status command refused the report for the wrong reason"

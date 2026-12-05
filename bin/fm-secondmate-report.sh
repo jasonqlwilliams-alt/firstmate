@@ -15,6 +15,7 @@
 # Usage:
 #   fm-secondmate-report.sh <verb> <corr_id> <note...>
 #   fm-secondmate-report.sh --doc <verb> <corr_id> <doc-path> <note...>
+#   fm-secondmate-report.sh --stdin [--doc] <verb> <corr_id> [<doc-path>]
 #
 # Examples:
 #   fm-secondmate-report.sh done abcdef0123456789 "audit clean"
@@ -27,16 +28,24 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/fm-pending-reply-lib.sh"
 # shellcheck source=bin/fm-parent-channel-lib.sh
 . "$SCRIPT_DIR/fm-parent-channel-lib.sh"
+# shellcheck source=bin/fm-status-append-lib.sh
+. "$SCRIPT_DIR/fm-status-append-lib.sh"
 
 usage() {
   cat <<'EOF' >&2
 Usage:
   fm-secondmate-report.sh <verb> <corr_id> <note...>
   fm-secondmate-report.sh --doc <verb> <corr_id> <doc-path> <note...>
+  fm-secondmate-report.sh --stdin [--doc] <verb> <corr_id> [<doc-path>]
 EOF
   exit 2
 }
 
+STDIN_MODE=0
+if [ "${1:-}" = "--stdin" ]; then
+  STDIN_MODE=1
+  shift
+fi
 DOC_MODE=0
 if [ "${1:-}" = "--doc" ]; then
   DOC_MODE=1
@@ -49,9 +58,16 @@ CORR=$2
 shift 2
 if [ "$DOC_MODE" = 1 ]; then
   [ $# -ge 1 ] && [ -n "$1" ] || usage
-else
-  [ $# -ge 1 ] && [ -n "$*" ] || usage
+  DOC_PATH=$1
+  shift
 fi
+if [ "$STDIN_MODE" = 1 ]; then
+  [ "$#" -eq 0 ] || usage
+  fm_status_read_stdin note || exit 1
+else
+  note=$*
+fi
+[ "$DOC_MODE" = 1 ] || [ -n "$note" ] || usage
 
 case "$CORR" in
   corr=*) CORR=${CORR#corr=} ;;
@@ -88,14 +104,12 @@ fi
 
 token=$(fm_pending_reply_corr_token "$CORR")
 if [ "$DOC_MODE" = 1 ]; then
-  DOC_PATH=$1
-  shift
-  if [ -n "$*" ]; then
-    report="$* ($DOC_PATH via-helper)"
+  if [ -n "$note" ]; then
+    report="$note ($DOC_PATH via-helper)"
   else
     report="$DOC_PATH (via-helper)"
   fi
 else
-  report="$* (via-helper)"
+  report="$note (via-helper)"
 fi
-exec "$SCRIPT_DIR/fm-status-append.sh" "$DESTINATION" "$VERB [$token]: $report"
+printf '%s\n' "$VERB [$token]: $report" | "$SCRIPT_DIR/fm-status-append.sh" --stdin "$DESTINATION"

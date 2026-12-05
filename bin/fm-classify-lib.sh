@@ -369,15 +369,49 @@ status_line_verb() {  # <status-line> -> leading verb word
   done
   printf '%s' "$out"
 }
-# 0 when a complete "[key=...]" token sits in the documented position before
-# the line's first colon (or anywhere on a line that has no colon at all).
-_fm_key_before_colon() {  # <status-line>
-  local header
+_fm_status_skip_brackets() {  # <text starting with [> <result-var>
+  local bracket_tail=${1:1} depth=1 bracket_text_re='^[^][]+'
+  local LC_ALL=C  # Scan bracket contents bytewise, including invalid UTF-8.
+  while [ -n "$bracket_tail" ]; do
+    case "$bracket_tail" in
+      \[*) depth=$((depth + 1)); bracket_tail=${bracket_tail:1} ;;
+      \]*)
+        depth=$((depth - 1))
+        bracket_tail=${bracket_tail:1}
+        if [ "$depth" -eq 0 ]; then
+          printf -v "$2" '%s' "$bracket_tail"
+          return 0
+        fi
+        ;;
+      *)
+        [[ "$bracket_tail" =~ $bracket_text_re ]]
+        bracket_tail=${bracket_tail#"${BASH_REMATCH[0]}"}
+        ;;
+    esac
+  done
+  printf -v "$2" '%s' ''
+  return 1
+}
+
+_fm_key_before_colon() {  # <status-line> <result-var>
+  local header tail tag
   status_line_header "$1" header
-  case "$header" in
-    *\[key=*\]*) return 0 ;;
-    *) return 1 ;;
-  esac
+  while [[ "$header" == *'[key='* ]]; do
+    header="[${header#*\[}"
+    if ! _fm_status_skip_brackets "$header" tail; then
+      [[ "$header" == '[key='* ]] || return 1
+      printf -v "$2" '%s' ''
+      return 0
+    fi
+    if [[ "$header" == '[key='* ]]; then
+      tag=${header%"$tail"}
+      tag=${tag#\[key=}
+      printf -v "$2" '%s' "${tag%\]}"
+      return 0
+    fi
+    header=$tail
+  done
+  return 1
 }
 # Raw slug of a complete "[key=<slug>]" token at the head of the note (the
 # first thing after the line's first colon, ignoring whitespace). Fails when
@@ -412,7 +446,7 @@ status_line_note() {  # <status-line> -> text after the first colon, trimmed
   # A note-head token that states this line's key (no before-colon token, valid
   # slug) is key metadata, not note text: strip it so both stated-key positions
   # yield the same note.
-  if ! _fm_key_before_colon "$1" && k=$(_fm_key_at_note_head "$1") \
+  if ! _fm_key_before_colon "$1" k && k=$(_fm_key_at_note_head "$1") \
     && _fm_decision_slug_ok "$k"; then
     n=${n#"[key=$k]"}
     n=${n#"${n%%[![:space:]]*}"}
@@ -421,11 +455,7 @@ status_line_note() {  # <status-line> -> text after the first colon, trimmed
 }
 _fm_decision_key() {  # <status-line> [<missing-key-value>] -> key slug or missing value (default: "default")
   local k
-  if _fm_key_before_colon "$1"; then
-    status_line_header "$1" k
-    k=${k#*\[key=}
-    k=${k%%\]*}
-  else
+  if ! _fm_key_before_colon "$1" k; then
     k=$(_fm_key_at_note_head "$1") || { printf '%s' "${2-default}"; return 0; }
   fi
   _fm_decision_slug_ok "$k" || return 1
@@ -736,7 +766,7 @@ _fm_open_decisions_cursor_path() {  # <status-file>
 # Version 4 was already spent on the bracketed-tag parser change above, and a
 # cursor persisted under that reading predates this one, so it must still be
 # discarded and rebuilt from byte 0 under the new reading.
-FM_OPEN_DECISIONS_FOLD_VERSION=5
+FM_OPEN_DECISIONS_FOLD_VERSION=6
 
 # Portable device:inode identity for the rotation/recreation check below.
 # One native stat supplies coherent identity, size and mtime facts. Identity's
