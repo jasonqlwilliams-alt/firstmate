@@ -143,6 +143,7 @@ for placement in same-home secondmate; do
   assert_contains "$out" 'treehouse lease 1 --lease-holder first' 'refusal did not print the lease repair command'
   assert_contains "$out" 'needs Treehouse 3.0.0 or newer; upgrade an older Treehouse first' \
     'refusal did not name the minimum Treehouse version for lease repair'
+  repair=$(sed -n 's/^.*state-only command: treehouse lease //p' <<< "$out")
   [ "$(wc -l < "$FM_TEST_TREEHOUSE_CALLS")" = "$calls" ] || fail 'refusal happened after calling Treehouse'
   assert_present "$SLOT/preserved.txt" 'allocation erased uncommitted work before refusing'
   [ "$(git -C "$SLOT" rev-parse HEAD)" = "$before" ] || fail 'allocation reset the recorded copy before refusing'
@@ -155,8 +156,7 @@ out=$(run_spawn missing-state); rc=$?
 mv "$TMP_ROOT/pool-state-saved" "$POOL_STATE"
 # The repair command the refusal printed changes state only, then normal
 # allocation can resume.
-repair=$(sed -n 's/^.*state-only command: treehouse lease //p' <<< "$out")
-[ "$repair" = '1 --lease-holder first' ] || fail "refusal printed an unexpected repair command: $out"
+[ "$repair" = '1 --lease-holder first' ] || fail "refusal printed an unexpected repair command: $repair"
 # shellcheck disable=SC2086 # the printed arguments are space-separated words
 (cd "$PROJECT" && HOME="$TMP_ROOT/user" "$TREEHOUSE_BIN" lease $repair) >/dev/null || fail 'the printed state-only repair failed'
 out=$(run_spawn repaired); rc=$?
