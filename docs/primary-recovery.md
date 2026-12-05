@@ -83,6 +83,7 @@ Follow the [quota watch retirement procedure](backup-helm.md#arm) before enablin
 
 1. Within the current lock-owning Claude, save a JSON checkpoint in the home's private `data/` directory.
    Include the brief's goal, completed work (use "none yet" when applicable), current state, evidence paths, exact next action, fences, and any dated decisions.
+   Supply at least one evidence path or a single `none - <reason>` entry when no evidence exists.
    The `prepare-fresh` help describes the fields.
    Run `bin/fm-primary-start.sh prepare-fresh --home <absolute-home> --brief <id> --checkpoint <json-file>`.
    If the wake queue mutex disappears during inspection, preparation can refuse, and you can retry after the queue settles.
@@ -107,6 +108,7 @@ After a lost launch response, settling a prepared receipt can confirm the lock o
 The outgoing process must exit before the successor can claim the lock.
 The lock continues to name the outgoing PID until the bound successor publishes its own PID and process start token through the home's existing lock writer.
 With the flag enabled, only a verified Claude process in the Herdr terminal recorded for the prepared handoff can take ownership, including after an interrupted publication.
+If the successor exits during final pane verification, the handoff can be marked as claimed and require operator recovery.
 If publication stops between writing the start token and PID and the predecessor's PID is reused, a retry can temporarily mistake the unrelated harness for the outgoing owner and refuse takeover.
 The recorded Herdr client must remain available for that ownership check.
 The [Claude Stop hooks](turnend-guard.md#harness-integrations) follow the new owner, and the successor uses the usual inbox and wake-drain procedures.

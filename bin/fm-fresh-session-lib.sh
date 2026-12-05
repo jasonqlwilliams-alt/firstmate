@@ -161,10 +161,11 @@ fm_fresh_checkpoint_render() {  # <durable checkpoint JSON>
     if length != 1 then error("expected one checkpoint object") else .[0] end
     | if type != "object" or
          (all(.goal, .completed_work, .current_state, .next_step; text) | not) or
-         (all(.evidence_paths, .fences; text_list) | not) or
+         (.evidence_paths | (text_list and (length > 0)) | not) or
+         (.fences | text_list | not) or
          (.decisions | type != "array" or
            (all(.[]; type == "object" and (.at | timestamp) and (.decision | text)) | not))
-      then error("checkpoint requires goal, completed_work, current_state, next_step, evidence_paths, fences and timestamped decisions")
+      then error("checkpoint requires goal, completed_work, current_state, next_step, nonempty evidence_paths, fences and timestamped decisions")
       else
         "## Goal\n\n\(.goal)\n",
         "## Completed work\n\n\(.completed_work)\n",

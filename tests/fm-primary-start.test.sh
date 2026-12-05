@@ -727,6 +727,12 @@ RC=0
 OUT=$(prepare "$FM_PRIMARY_TEST_PID" markdown "$incomplete_checkpoint" 2>&1) || RC=$?
 expect_rc 2
 contains 'checkpoint requires goal, completed_work'
+empty_evidence_checkpoint="$HOME_FIXTURE/data/empty-evidence.json"
+jq '.evidence_paths = []' "$checkpoint" > "$empty_evidence_checkpoint"
+RC=0
+OUT=$(prepare "$FM_PRIMARY_TEST_PID" markdown "$empty_evidence_checkpoint" 2>&1) || RC=$?
+expect_rc 2
+contains 'nonempty evidence_paths'
 
 foreign_data="$TMP_ROOT/other-home/data"
 mkdir -p "$foreign_data"
@@ -838,8 +844,11 @@ expect_rc 2
 contains 'handoff backlog configuration is a symlink'
 [ "$(tail -1 "$HOME_FIXTURE/state/.fresh-session")" = "$note" ] || fail 'linked adapter config replaced the prepared handoff'
 rm "$HOME_FIXTURE/.tasks.toml"
-OUT=$(prepare "$FM_PRIMARY_TEST_PID" beads) || fail 'owner could not snapshot the non-Markdown backlog'
+no_evidence_checkpoint="$HOME_FIXTURE/data/no-evidence.json"
+jq '.evidence_paths = ["none - review has no saved artifact"]' "$checkpoint" > "$no_evidence_checkpoint"
+OUT=$(prepare "$FM_PRIMARY_TEST_PID" beads "$no_evidence_checkpoint") || fail 'owner could not snapshot the non-Markdown backlog'
 beads_note=${OUT#handoff_note=}
+grep -Fxq -- '- none - review has no saved artifact' "$beads_note" || fail 'handoff omitted the reason no evidence exists'
 grep -Fq 'Build the brief' "$beads_note" || fail 'non-Markdown handoff omitted in-flight work'
 grep -Fq 'Due call,none,"Approve delivery, then hand off",2000-01-01,no,captain' "$beads_note" \
   || fail 'non-Markdown handoff omitted a due captain call or its owner'
@@ -1274,3 +1283,42 @@ contains 'watcher auto-arm FAILED'
   || fail 'the resumed session inherited the departed session alarm or budget'
 assert_stop_alarm_as "$FM_PRIMARY_TEST_RIVAL_PID"
 pass 'rollback starts a new Stop failure episode after the fresh owner exits'
+
+reset_world
+printf 'launch-v1\n' > "$HOME_FIXTURE/config/session-lock-owner"
+: > "$state/launch-owner-work.meta"
+cat > "$CODE/bin/fm-watch-arm.sh" <<'SH'
+#!/usr/bin/env bash
+cp "$FM_HOME/state/.claude-autoarm-epoch" "$FM_HOME/data/arming-epoch"
+printf 'pending:downtime:fixture-launch-owner\n' > "$FM_HOME/state/.watcher-down"
+touch "$FM_HOME/state/.last-watcher-beat"
+printf 'signal: launch owner wake\n'
+SH
+FM_HOME="$HOME_FIXTURE" FM_ROOT_OVERRIDE="$HOME_FIXTURE" "$CODE/bin/fm-session-launch.sh" \
+  -- bash -eu -s "$CODE/bin" <<'SH'
+bin=$1
+export FM_PRIMARY_TEST_PID=$$ FM_PRIMARY_TEST_LOCK_CLAIMANT=$$
+"$bin/fm-lock.sh"
+generation=$("$bin/fm-lock.sh" verify-hook)
+[ "$generation" != legacy ]
+: > "$FM_HOME/config/fresh-session-per-brief"
+
+rc=0
+"$bin/fm-claude-stop-autoarm.sh" <<< '{}' || rc=$?
+[ "$rc" = 2 ]
+arming="$FM_HOME/data/arming-epoch"
+rewake="$FM_HOME/state/.claude-autoarm-epoch"
+grep -Fq 'outcome=arming ' "$arming"
+grep -Fq 'outcome=rewake ' "$rewake"
+for record in "$arming" "$rewake"; do
+  grep -Fq "session_generation=$generation" "$record"
+  if grep -q '^start=' "$record"; then
+    echo "launch-bound ledger carried a duplicate start token: $record" >&2
+    exit 1
+  fi
+done
+grep -Fq "session_pid=$$ " "$rewake"
+FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=0 "$bin/fm-turnend-guard.sh" --claude \
+  <<< '{"session_id":"launch-owner","stop_hook_active":false}'
+SH
+pass 'launch-bound Stop claims and rewakes use the verified generation without a second start token'

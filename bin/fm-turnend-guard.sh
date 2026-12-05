@@ -166,8 +166,10 @@ if [ "$CLAUDE_MODE" -eq 1 ] && { fm_fresh_session_enabled "$FM_HOME" \
   . "$SCRIPT_DIR/fm-session-lock-lib.sh"
   fm_fresh_session_owned_by_self "$STATE" || exit 0
   STOP_OWNER_PID=$FM_SESSION_LOCK_PID
-  STOP_OWNER_START=$FM_SESSION_LOCK_START
   SESSION_OWNER_GENERATION=$FM_SESSION_LOCK_GENERATION
+  if [ -z "$SESSION_OWNER_GENERATION" ]; then
+    STOP_OWNER_START=$FM_SESSION_LOCK_START
+  fi
 elif fm_session_owner_mode_active "$STATE"; then
   # shellcheck source=bin/fm-session-lock-lib.sh
   . "$SCRIPT_DIR/fm-session-lock-lib.sh"

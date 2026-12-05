@@ -140,7 +140,9 @@ if fm_fresh_session_enabled "$FM_HOME" \
   || fm_fresh_launch_receipt_matches_note "$STATE/.primary-start" "${FM_FRESH_SESSION_NOTE:-}"; then
   fm_fresh_session_owned_by_self "$STATE" || exit 0
   STOP_OWNER_PID=$FM_SESSION_LOCK_PID
-  STOP_OWNER_START=$FM_SESSION_LOCK_START
+  if [ -z "$FM_SESSION_LOCK_GENERATION" ]; then
+    STOP_OWNER_START=$FM_SESSION_LOCK_START
+  fi
 elif ! fm_session_hook_owns_lock "$STATE"; then
   case "$FM_SESSION_LOCK_PID" in
     ''|*[!0-9]*) exit 0 ;;

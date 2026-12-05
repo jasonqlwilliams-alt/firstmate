@@ -1901,7 +1901,7 @@ fm_failure_episode_reset() {
 # generation. This is an optimistic, generation-based single-flight design:
 #
 #   - The CURRENT claim is the ledger's latest entry: line 1 begins with the
-#     "epoch=N owner_pid=P outcome=O updated_at=T" record. A session-bound claim
+#     "epoch=N owner_pid=P outcome=O updated_at=T" record. A legacy session-bound claim
 #     also records "session_pid=S" there and "start=<session-start-token>" on
 #     line 3. A "rewake" outcome records "session_pid=S recovery_generation=G"
 #     on line 1 to identify its session and watcher recovery episode.
@@ -2011,7 +2011,6 @@ fm_autoarm_ledger_read() {  # <state-dir>
     IFS= read -r FM_AUTOARM_IDENTITY || true
     IFS= read -r start_record || true
   } 2>/dev/null < "$epoch" || return 1
-  case "$start_record" in start=?*) FM_AUTOARM_SESSION_START=${start_record#start=} ;; esac
   for token in ${fields[@]+"${fields[@]}"}; do
     case "$token" in
       epoch=?*) FM_AUTOARM_GEN=${FM_AUTOARM_GEN:-${token#*=}} ;;
@@ -2026,6 +2025,9 @@ fm_autoarm_ledger_read() {  # <state-dir>
       recovery_generation=?*) FM_AUTOARM_RECOVERY=${FM_AUTOARM_RECOVERY:-${token#*=}} ;;
     esac
   done
+  if [ -z "$FM_AUTOARM_SESSION_GENERATION" ]; then
+    case "$start_record" in start=?*) FM_AUTOARM_SESSION_START=${start_record#start=} ;; esac
+  fi
   case "$FM_AUTOARM_GEN" in
     ''|*[!0-9]*) return 1 ;;
   esac
@@ -2040,7 +2042,7 @@ fm_autoarm_session_current() {  # <state-dir> <session-generation> [session-pid 
   fi
   fm_session_lock_read "$state/.lock" && [ "$FM_SESSION_LOCK_GENERATION" = "$generation" ] \
     && [ "$FM_SESSION_LOCK_KIND" != startup ] \
-    && { [ -z "$start" ] || { [ "$FM_SESSION_LOCK_PID" = "$session" ] && [ "$FM_SESSION_LOCK_START" = "$start" ]; }; } \
+    && { [ -n "$generation" ] || { [ "$FM_SESSION_LOCK_PID" = "$session" ] && [ "$FM_SESSION_LOCK_START" = "$start" ]; }; } \
     && fm_session_owner_liveness "$FM_SESSION_LOCK_PID" "$FM_SESSION_LOCK_START"
 }
 
@@ -2148,7 +2150,7 @@ fm_autoarm_claim_next() {  # <state-dir> [grace] [session-generation] [session-p
   [ -n "$identity" ] || return 1
   fm_lock_try_acquire "$lock" || return 1
   if ! fm_autoarm_session_current "$state" "$session_generation" "$session" "$start" \
-    || { [ -z "$start" ] && fm_fresh_session_enabled "$FM_HOME"; } \
+    || { [ -z "$session_generation$start" ] && fm_fresh_session_enabled "$FM_HOME"; } \
     || fm_autoarm_claim_open "$state" "$grace"; then
     fm_lock_release "$lock"
     return 2
@@ -2172,7 +2174,7 @@ fm_autoarm_claim_next() {  # <state-dir> [grace] [session-generation] [session-p
     [ -z "$session" ] || printf ' session_pid=%s' "$session"
     [ -z "$session_generation" ] || printf ' session_generation=%s' "$session_generation"
     printf '\n%s\n' "$identity"
-    [ -z "$start" ] || printf 'start=%s\n' "$start"
+    [ -n "$session_generation" ] || [ -z "$start" ] || printf 'start=%s\n' "$start"
   } > "$tmp" 2>/dev/null \
     || ! mv -f "$tmp" "$epoch" 2>/dev/null; then
     rm -f "$tmp" 2>/dev/null || true

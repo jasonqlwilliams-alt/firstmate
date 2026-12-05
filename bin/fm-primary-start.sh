@@ -28,7 +28,8 @@
 # lock-owning Claude. It publishes the private handoff note and reserves the
 # next lock claim. --checkpoint must resolve inside the home's private data/
 # directory and supplies goal, completed_work, current_state, next_step,
-# evidence_paths[], fences[] and decisions[{at,decision}] (at: YYYY-MM-DDTHH:MM:SSZ).
+# nonempty evidence_paths[], fences[] and decisions[{at,decision}] (at: YYYY-MM-DDTHH:MM:SSZ).
+# If there are no evidence paths, use a single "none - <reason>" entry.
 # The note is published under the home's private data/session-handoffs directory.
 # Exit Claude normally, then run start --brief with the same id. The successor
 # launches without --resume and uses native SessionStart to replace the stale
