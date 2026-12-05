@@ -1173,7 +1173,8 @@ check_recorded_endpoint() {  # <backend> <window> <task> <window-key>
   case "$state" in
     missing|replaced) ;;
     present)
-      [ -e "$marker" ] || { [ "$backend" = zellij ] && [ -e "$STATE/.paused-$key" ]; } || return 0
+      [ -e "$marker" ] || { [ "$backend" = zellij ] &&
+        { [ -e "$STATE/.paused-$key" ] || [ -e "$STATE/.paused-resurfaced-$key" ]; }; } || return 0
       ;;
     *) return 0 ;;
   esac
@@ -1186,7 +1187,7 @@ check_recorded_endpoint() {  # <backend> <window> <task> <window-key>
   if [ "$state" = present ]; then
     # An idle Zellij mate reaches this check without capturing its screen.
     # Only a matching tab can clear the pause tracking for its pane.
-    if [ "$backend" = zellij ] && [ -e "$STATE/.paused-$key" ]; then
+    if [ "$backend" = zellij ]; then
       reconcile_pause_status "$key" "$win" "$task" "$(last_status_line "$STATE/$task.status")"
     fi
     rm -f "$marker"
@@ -1218,28 +1219,56 @@ check_recorded_endpoint() {  # <backend> <window> <task> <window-key>
 }
 
 reconcile_pause_status() {  # <window-key> <window> <task> <last-status-line>
-  local key=$1 win=$2 task=$3 last=$4
-  if [ -e "$STATE/.paused-$key" ] && status_ends_pause "$key" "$task" "$last" \
-    && ! task_hold_has_no_agent "$win" "$task"; then
+  local key=$1 win=$2 task=$3 last=$4 mode=''
+  if [ ! -e "$STATE/.paused-$key" ]; then
+    [ -e "$STATE/.paused-resurfaced-$key" ] || return 0
+    mode=scoped
+  fi
+  if status_ends_pause "$key" "$task" "$last" "$mode" && ! task_hold_has_no_agent "$win" "$task"; then
     clear_pause_tracking "$key"
   fi
 }
 
-# A reminder scope ends with the status signature of the wait it reminded
-# about, whose first field is the log size at that moment.
-status_ends_pause() {  # <window-key> <task> <last-status-line>
-  local last=$3 throttle="$STATE/.paused-resurfaced-$1" statusf="$STATE/$2.status"
-  local scope='' hex pair='' size='' line wait='' wait_key event_key
-  local paused=${FM_CLASSIFY_PAUSED_VERB:-$FM_CLASSIFY_PAUSED_VERB_DEFAULT}
-  local held=${FM_CLASSIFY_CAPTAIN_HELD_VERB:-$FM_CLASSIFY_CAPTAIN_HELD_VERB_DEFAULT}
-  local resolve=${FM_CLASSIFY_RESOLVE_VERB:-$FM_CLASSIFY_RESOLVE_VERB_DEFAULT}
+PAUSE_REPLAY_CACHE=()
+PAUSE_REPLAY_CACHE_COUNT=0
+
+status_ends_pause() {  # <window-key> <task> <last-status-line> [scoped]
+  local task=$2 last=$3 throttle="$STATE/.paused-resurfaced-$1" statusf="$STATE/$2.status"
+  local scope='' snapshot cache_key cached index verdict=0
+  local FM_STATUS_NATIVE_IDENT FM_STATUS_NATIVE_SIZE FM_STATUS_NATIVE_MTIME
   if [ -e "$throttle" ]; then
     scope=$(cat "$throttle" 2>/dev/null) || return 1
   fi
   if [[ $scope != declared:r1:* ]]; then
-    ! status_is_paused_or_captain_held "$last"
+    [ "${4:-}" != scoped ] && ! status_is_paused_or_captain_held "$last"
     return
   fi
+  [ -f "$statusf" ] && [ -r "$statusf" ] && [ ! -L "$statusf" ] || return 1
+  _fm_status_snapshot_facts "$statusf" || return 1
+  snapshot="$FM_STATUS_NATIVE_IDENT:$FM_STATUS_NATIVE_SIZE:$FM_STATUS_NATIVE_MTIME"
+  cache_key="$task"$'\t'"$scope"$'\t'"$snapshot"
+  for ((index=0; index<PAUSE_REPLAY_CACHE_COUNT; index++)); do
+    cached=${PAUSE_REPLAY_CACHE[index]}
+    [[ $cached == "$task"$'\t'* ]] || continue
+    if [[ $cached == "$cache_key"$'\t'* ]]; then return "${cached##*$'\t'}"; fi
+    break
+  done
+  replay_pause_resume "$statusf" "$scope" || verdict=$?
+  if _fm_status_snapshot_facts "$statusf" &&
+    [ "$snapshot" = "$FM_STATUS_NATIVE_IDENT:$FM_STATUS_NATIVE_SIZE:$FM_STATUS_NATIVE_MTIME" ]; then
+    PAUSE_REPLAY_CACHE[index]="$cache_key"$'\t'"$verdict"
+    if [ "$index" -eq "$PAUSE_REPLAY_CACHE_COUNT" ]; then PAUSE_REPLAY_CACHE_COUNT=$((index + 1)); fi
+  fi
+  return "$verdict"
+}
+
+# A reminder scope ends with the status signature of the wait it reminded
+# about, whose first field is the log size at that moment.
+replay_pause_resume() {  # <status-file> <reminder-scope>
+  local statusf=$1 scope=$2 hex pair='' size='' line wait='' wait_key event_key
+  local paused=${FM_CLASSIFY_PAUSED_VERB:-$FM_CLASSIFY_PAUSED_VERB_DEFAULT}
+  local held=${FM_CLASSIFY_CAPTAIN_HELD_VERB:-$FM_CLASSIFY_CAPTAIN_HELD_VERB_DEFAULT}
+  local resolve=${FM_CLASSIFY_RESOLVE_VERB:-$FM_CLASSIFY_RESOLVE_VERB_DEFAULT}
   [[ $scope =~ ^declared:r1:([0-9a-f]+)(:due)?$ ]] || return 1
   hex=${BASH_REMATCH[1]}
   while [ "${#hex}" -ge 2 ]; do
@@ -1252,7 +1281,6 @@ status_ends_pause() {  # <window-key> <task> <last-status-line>
     esac
   done
   [ "$pair" = 00 ] && [ -n "$size" ] || return 1
-  [ -f "$statusf" ] && [ ! -L "$statusf" ] || return 1
   while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in *:*) ;; *) continue ;; esac
     case "$(status_line_verb "$line")" in
@@ -2542,7 +2570,8 @@ EOF
     key=$(window_key "$w")
     last=$(last_status_line "$STATE/$task.status")
     missing_marker="$STATE/$task.missing-endpoint"
-    if [ -e "$STATE/.paused-$key" ] && ! status_is_paused_or_captain_held "$last"; then
+    if { [ -e "$STATE/.paused-$key" ] || [ -e "$STATE/.paused-resurfaced-$key" ]; } &&
+      ! status_is_paused_or_captain_held "$last"; then
       case "$backend" in
         herdr) [ "$herdr_meta" != "$meta" ] || reconcile_pause_status "$key" "$w" "$task" "$last" ;;
         zellij) ;; # Verify the tab in the presence or capture check before clearing tracking.
@@ -2583,14 +2612,18 @@ EOF
     [ ! -e "$missing_marker" ] || rm -f "$missing_marker"
     case "$seen" in *"|$w|"*) continue ;; esac
     seen="$seen|$w|"
+    pf="$STATE/.paused-$key"   # flag: this key's stale is using the bounded pause cadence
     reconcile_pause_status "$key" "$w" "$task" "$last"
+    if [ -e "$pf" ] && ! status_is_paused_or_captain_held "$last" && ! task_hold_has_no_agent "$w" "$task"; then
+      clear_pause_flags "$key"
+      clear_stale_hash_tracking "$key"
+    fi
     h=$(printf '%s' "$tail40" | hash_pane)
     hf="$STATE/.hash-$key"
     cf="$STATE/.count-$key"
     sf="$STATE/.stale-$key"
     ssf="$STATE/.stale-since-$key"
     ewf="$STATE/.wedge-escalations-$key"
-    pf="$STATE/.paused-$key"   # flag: this key's stale is using the bounded pause cadence
     prev=$(cat "$hf" 2>/dev/null || true)
     case "$prev" in
       "$hash_prefix"*) prev=${prev#"$hash_prefix"} ;;

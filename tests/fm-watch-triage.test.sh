@@ -4175,7 +4175,7 @@ SH
 # verified again. Otherwise the fresh wait looks like a direct replacement of the
 # wait it already reminded about and re-surfaces at once.
 test_unobserved_resume_restarts_pause_cadence() (
-  local backend=$1 mode=$2 dir state fakebin out statusf throttle key pid='' i
+  local backend=$1 mode=$2 dir state fakebin out statusf throttle key pid='' i real_tail
   command -v jq >/dev/null 2>&1 || { echo "skip: jq is required by the $backend adapter"; return 0; }
   dir=$(make_case "unobserved-resume-$backend-$mode")
   state="$dir/state"; fakebin="$dir/fakebin"; out="$dir/watch.out"
@@ -4191,6 +4191,7 @@ case "$*" in
   '--session test action list-panes --json') printf '%s\n' '[{"id":7,"tab_id":3,"is_plugin":false}]' ;;
   '--session test action list-tabs --json')
     [ ! -e "$FM_HOME/unreadable" ] || exit 1
+    if [ -e "$FM_HOME/screen-unreadable" ]; then printf 'verified\n' >> "$FM_HOME/tab-reads"; fi
     printf '%s\n' '[{"tab_id":3,"name":"fm-mate"}]'
     ;;
   '--session test action dump-screen --pane-id 7')
@@ -4222,6 +4223,19 @@ SH
       ;;
   esac
   chmod +x "$fakebin/$backend"
+  if [ "$backend:$mode" = zellij:poll-between ]; then
+    real_tail=$(type -P tail) || fail "tail is required to trace status replay"
+    {
+      printf '#!/usr/bin/env bash\n'
+      cat <<'SH'
+if [ "${1:-}" = -c ] && [ "${3:-}" = "$FM_HOME/state/mate.status" ]; then
+  printf 'read\n' >> "$FM_HOME/replayed-status"
+fi
+SH
+      printf 'exec %q "$@"\n' "$real_tail"
+    } > "$fakebin/tail"
+    chmod +x "$fakebin/tail"
+  fi
   # This fixture sets its own home and pause interval before launching the watcher.
   # shellcheck disable=SC2030,SC2031
   export FM_HOME="$dir" FM_PAUSE_RESURFACE_SECS=240
@@ -4277,6 +4291,16 @@ SH
   wait_poll_cycle "$state" "$pid" || fail "[$backend] an unreadable pane woke the watcher: $(cat "$out")"
   if [ "$mode" = poll-between ]; then
     wait_poll_cycle "$state" "$pid" || fail "[$backend] the intermediate status woke the watcher: $(cat "$out")"
+  fi
+  if [ "$backend:$mode" = zellij:poll-between ]; then
+    for i in $(seq 1 150); do
+      if [ -f "$dir/tab-reads" ] && [ "$(wc -l < "$dir/tab-reads")" -ge 4 ]; then break; fi
+      kill -0 "$pid" 2>/dev/null || fail "the idle Zellij mate woke the watcher while checking replay reuse"
+      sleep 0.1
+    done
+    [ -f "$dir/tab-reads" ] && [ "$(wc -l < "$dir/tab-reads")" -ge 4 ] || fail "the watcher did not verify the idle tab repeatedly"
+    [ -f "$dir/replayed-status" ] && [ "$(wc -l < "$dir/replayed-status")" -eq 1 ] ||
+      fail "the watcher did not reuse its verdict for an unchanged status log"
   fi
   reap "$pid"
   pid=''
@@ -4359,8 +4383,13 @@ SH
       overlap) old="$tag-a" ;;
     esac
     fm_write_meta "$state/$old.meta" window=test:7 backend=zellij kind=secondmate spawn_gen=old
-    printf 'working: idle\n' > "$state/$old.status"
+    cat "$statusf" > "$state/$old.status"
+    printf 'working: idle\n' >> "$state/$old.status"
     printf '%s' "$(seen_sig "$state/$old.status")" > "$state/.seen-$(printf '%s.status' "$old" | tr '.' '_')"
+    if [ "$mode" = overlap ] &&
+      PATH="$fakebin:$PATH" FM_STATE_OVERRIDE="$state" "$ROOT/bin/fm-peek.sh" "$old" >/dev/null 2>&1; then
+      fail "the legacy selector $old read this home's scoped Zellij tab"
+    fi
     : > "$state/.watch-triage.log"
     watch_bg "$state" "$fakebin" "$out"
     pid=$!
@@ -4452,6 +4481,51 @@ test_nonterminal_stale_pause_transitions_reclassify_unchanged_hash() {
   unset FM_FAKE_CREW_STATE
   pass "unchanged stale hashes reclassify when a crew enters or leaves pause"
 }
+
+test_inconclusive_worker_does_not_inherit_pause_hash() (
+  local dir state fakebin out statusf window=test:fm-worker key=test_fm-worker pid='' reminder i
+  local -a watch_env
+  dir=$(make_case inconclusive-worker-pause-hash)
+  state="$dir/state"; fakebin="$dir/fakebin"; out="$dir/watch.out"
+  statusf="$state/worker.status"
+  trap '[ -z "$pid" ] || reap "$pid"' EXIT
+  fm_write_meta "$state/worker.meta" "window=$window" backend=tmux kind=ship harness=grok
+  printf 'idle awaiting external\n' > "$dir/pane"
+  printf 'paused [key=release]: waiting for an external release\n' > "$statusf"
+  printf '%s' "$(seen_sig "$statusf")" > "$state/.seen-worker_status"
+  printf '%s' "$(hash_text 'idle awaiting external')" > "$state/.hash-$key"
+  printf '1\n' > "$state/.count-$key"
+  watch_env=(env "FM_HOME=$dir" "FM_FAKE_TMUX_WINDOW=$window" "FM_FAKE_TMUX_CAPTURE=$dir/pane"
+    FM_FAKE_TMUX_CURRENT_COMMAND=grok FM_WATCH_HANDLING_SUCCESSOR=1 FM_PAUSE_RESURFACE_SECS=240)
+
+  watch_bg "$state" "$fakebin" "$out" "${watch_env[@]}"
+  pid=$!
+  wait_for_exit "$pid" 150 || fail "the declared wait did not produce its first-sight alert"
+  pid=''
+  reminder=$(cat "$state/.paused-resurfaced-$key") || fail "the first alert did not record a reminder"
+  ack_stopped_cycle "$state" || fail "could not acknowledge the original pause"
+
+  printf 'working [key=other]: progress in a separate phase\n' >> "$statusf"
+  printf '%s' "$(seen_sig "$statusf")" > "$state/.seen-worker_status"
+  watch_bg "$state" "$fakebin" "$out" "${watch_env[@]}" FM_FAKE_TMUX_CAPTURE_FAIL_AFTER=0 \
+    "FM_FAKE_TMUX_CAPTURE_COUNT_FILE=$dir/capture-count"
+  pid=$!
+  for i in 1 2 3; do
+    wait_poll_cycle "$state" "$pid" || fail "the unreadable pane produced a wake: $(cat "$out")"
+    [ ! -s "$dir/capture-count" ] || break
+  done
+  reap "$pid"; pid=''
+  [ -s "$dir/capture-count" ] || fail "the watcher did not try to read the unavailable pane"
+
+  watch_bg "$state" "$fakebin" "$out" "${watch_env[@]}"
+  pid=$!
+  wait_for_exit "$pid" 150 || fail "the inherited pause hash suppressed the inconclusive first-sight alert"
+  pid=''
+  grep -Fxq "stale: $window" "$out" || fail "recovery of the inconclusive pane produced the wrong wake: $(cat "$out")"
+  assert_absent "$state/.stale-since-$key" "the inconclusive pane started a wedge timer"
+  [ "$(cat "$state/.paused-resurfaced-$key")" = "$reminder" ] || fail "first-sight triage discarded the reminder needed for replay"
+  pass "an inherited pause hash cannot suppress an inconclusive worker's first-sight alert"
+)
 
 test_nonterminal_paused_rechecks_authoritative_state() {
   local dir state fakebin out capture_file window key pane_hash sig pid
@@ -6515,6 +6589,7 @@ test_unobserved_resume_restarts_pause_cadence herdr poll-between || exit 1
 test_unobserved_resume_restarts_pause_cadence zellij poll-between || exit 1
 test_zellij_legacy_label_cannot_claim_a_scoped_title || exit 1
 test_nonterminal_stale_pause_transitions_reclassify_unchanged_hash
+test_inconclusive_worker_does_not_inherit_pause_hash || exit 1
 test_nonterminal_paused_rechecks_authoritative_state
 test_paused_authoritative_working_preserves_wedge_timer
 test_nonterminal_stale_repairs_missing_or_corrupt_timer
