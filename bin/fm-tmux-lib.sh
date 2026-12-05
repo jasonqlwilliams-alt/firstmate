@@ -140,6 +140,24 @@ fm_tmux_exact_target() {  # <target> [explicit]
   printf '%s' "$resolved"
 }
 
+fm_tmux_pane_binding() {  # <target>
+  local target=$1 binding
+  if ! binding=$(tmux display-message -p -t "$target" '#{pane_id}:#{pid}:#{start_time}' 2>&1); then
+    fm_tmux_read_failure_status "$binding"
+    return $?
+  fi
+  [[ $binding =~ ^%[0-9]+:[1-9][0-9]*:[1-9][0-9]*$ ]] || return 2
+  if [[ $target =~ ^%[0-9]+$ ]] && [ "${binding%%:*}" != "$target" ]; then return 1; fi
+  printf '%s\n' "$binding"
+}
+
+fm_tmux_pane_binding_matches() {  # <pane-id> <binding>
+  local actual
+  [ -n "$2" ] || return 1
+  actual=$(fm_tmux_pane_binding "$1") || return $?
+  [ "$actual" = "$2" ]
+}
+
 # --- tmux composer capture and capability primitives ------------------------
 
 # fm_tmux_composer_caps: the tmux capability descriptor - static data, not
@@ -351,6 +369,10 @@ fm_tmux_submit_enter_core() {  # <target> <retries> <enter-sleep> [baseline-idle
   local target=$1 retries=$2 sleep_s=$3 baseline_idle=${4:-} mode=${5:-} i=0 j state enter_sent=0
   while :; do
     fm_composer_submit_check_input "$target" pending "$enter_sent" || return 0
+    if [ -n "${fm_submit_tmux_pane_binding:-}" ] && ! fm_tmux_pane_binding_matches "$target" "$fm_submit_tmux_pane_binding"; then
+      if [ "$enter_sent" -eq 0 ]; then printf 'enter-withheld'; else printf 'unconfirmed:unknown'; fi
+      return 0
+    fi
     if tmux send-keys -t "$target" Enter 2>/dev/null; then enter_sent=1; fi
     sleep "$sleep_s"
     state=$(fm_composer_submit_state "$target" fm_tmux_composer_state "$mode")
@@ -393,6 +415,10 @@ fm_tmux_submit_core() {  # <target> <text> <retries> <enter-sleep> <settle> [exp
   baseline_state=$(fm_tmux_submit_busy_state "$target" "$mode")
   [ "$baseline_state" = idle ] && baseline_idle=1
   fm_composer_submit_check_input "$target" empty || return 0
+  if [ -n "${fm_submit_tmux_pane_binding:-}" ] && ! fm_tmux_pane_binding_matches "$target" "$fm_submit_tmux_pane_binding"; then
+    printf 'send-failed'
+    return 0
+  fi
   tmux send-keys -t "$target" -l "$text" 2>/dev/null || { printf 'send-failed'; return 0; }
   sleep "$settle"
   fm_tmux_submit_enter_core "$target" "$retries" "$sleep_s" "$baseline_idle" "$mode"

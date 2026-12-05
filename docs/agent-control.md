@@ -85,6 +85,7 @@ Doorbells recheck the backend, target, and harness under the same lock before ri
 A remote host that accepts the doorbell budget shares up to 15 seconds across the home-bound liveness probe and all screen reads after enqueue, with a lower limit for shorter parent transport windows.
 If that budget runs out, the send returns with the steer still queued, and reply-tracked requests remain eligible for the parent's pending-reply recovery.
 If the parent transport expires before it receives the enqueue result, it reports delivery as unconfirmed even when the steer is already queued.
+Herdr checks terminal identity again when writing text or Enter. Those write-time reads can outlast the doorbell read budget, with the same unconfirmed transport result for an already queued steer.
 The compatibility retry on an older remote host uses that host's unbudgeted doorbell, so a slow screen read can leave the steer durably queued while the parent reports delivery as unconfirmed.
 The exact resend printed for a reply-tracked request reuses its correlation ID, and a fire-and-forget retry must reuse its delivery ID.
 They require a readable Claude composer frame that classifies as empty across all its input rows before typing.

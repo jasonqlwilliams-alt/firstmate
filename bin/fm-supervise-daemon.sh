@@ -742,6 +742,19 @@ fm_daemon_target_harness() {  # <target> <backend>
   "$FM_DAEMON_DIR/fm-harness.sh" foreground <<< "$pids"
 }
 
+fm_daemon_supervisor_present() {  # <backend> <target>
+  case "$1" in
+    tmux)
+      fm_backend_source tmux && fm_tmux_pane_binding_matches "$2" "${FM_SUPERVISOR_BINDING:-}"
+      ;;
+    herdr)
+      [ -n "${FM_SUPERVISOR_BINDING:-}" ] || return 1
+      FM_BACKEND_HERDR_SPAWN_TARGET="$2" FM_BACKEND_HERDR_SPAWN_TERMINAL="$FM_SUPERVISOR_BINDING" \
+        fm_backend_target_exists herdr "$2" '' explicit
+      ;;
+  esac
+}
+
 pane_is_busy() {  # <target> <backend> <harness>
   local target=$1 backend=$2 harness=$3 native tail40
   native=$(fm_backend_busy_state "$backend" "$target" 2>/dev/null)
@@ -1129,7 +1142,7 @@ inject_wedge_alarm() {  # <state> <age-seconds>
   # with no herdr equivalent; the log line + durable marker above are already
   # the primary, backend-independent signal, so a non-tmux backend just skips
   # this cosmetic extra rather than attempting an unsupported call.
-  if [ "$backend" = tmux ]; then
+  if [ "$backend" = tmux ] && fm_daemon_supervisor_present "$backend" "$target"; then
     tmux display-message -t "$target" "fm: away-mode escalations WEDGED ${age}s — see $marker" 2>/dev/null || true
   fi
   # Backend-independent active alert. Unlike the tmux flash above (skipped on
@@ -1398,11 +1411,16 @@ inject_msg() {  # <message> [state]
   afk_active "$state" || { log "inject deferred: afk inactive"; return 1; }
   target=${FM_SUPERVISOR_TARGET:-}
   backend=${FM_SUPERVISOR_BACKEND:-}
+  local FM_BACKEND_HERDR_SPAWN_TARGET='' FM_BACKEND_HERDR_SPAWN_TERMINAL='' fm_submit_tmux_pane_binding=''
   case "$backend" in
-    tmux) [[ $target =~ ^%[0-9]+$ ]] || return 1 ;;
+    tmux)
+      [[ $target =~ ^%[0-9]+$ ]] && fm_daemon_supervisor_present tmux "$target" || return 1
+      fm_submit_tmux_pane_binding=$FM_SUPERVISOR_BINDING
+      ;;
     herdr)
-      [ "$target" = "${FM_BACKEND_HERDR_SPAWN_TARGET:-}" ] &&
-        [ -n "${FM_BACKEND_HERDR_SPAWN_TERMINAL:-}" ] || return 1
+      [ -n "${FM_SUPERVISOR_BINDING:-}" ] || return 1
+      FM_BACKEND_HERDR_SPAWN_TARGET=$target
+      FM_BACKEND_HERDR_SPAWN_TERMINAL=$FM_SUPERVISOR_BINDING
       ;;
     *) return 1 ;;
   esac
@@ -1453,7 +1471,7 @@ inject_msg() {  # <message> [state]
   sleep_s=${FM_INJECT_CONFIRM_SLEEP:-$INJECT_CONFIRM_SLEEP_DEFAULT}
   verdict=$(fm_backend_send_text_submit "$backend" "$target" "$msg" "$retries" "$sleep_s" "$sleep_s" '' "$submit_mode")
   case "$submit_mode:$verdict" in
-    claude:unconfirmed:*|claude:pending)
+    *:unconfirmed:*|claude:pending)
       log "inject delivery unconfirmed after Enter (verdict=$verdict)"
       return 2 ;;
   esac
@@ -1762,7 +1780,10 @@ fm_super_main() {
     fi
     exit 1
   fi
-  echo "$$" > "$PIDFILE"
+  if ! rm -f "$PIDFILE"; then
+    fm_lock_release "$LOCK" 2>/dev/null || true
+    exit 1
+  fi
   # The recorded identity is what proves this daemon still owns supervision after
   # its watcher child exits (fm_afk_daemon_owns_supervision, read by the turn-end
   # guard). Startup continues without it - a supervising daemon must not refuse to
@@ -1805,7 +1826,6 @@ fm_super_main() {
     echo "error: away-mode daemon does not support supervisor backend '$BACKEND' yet (supported: $FM_SUPERVISOR_SUPPORTED_BACKENDS); set FM_SUPERVISOR_BACKEND=tmux|herdr and FM_SUPERVISOR_TARGET to run firstmate's own pane under a supported backend" >&2
     log "startup failed: unsupported supervisor backend '$BACKEND' (source=$backend_source)"
     fm_lock_release "$LOCK" 2>/dev/null || true
-    rm -f "$PIDFILE" 2>/dev/null || true
     exit 1
   fi
 
@@ -1834,25 +1854,19 @@ fm_super_main() {
   local TARGET="$discovered"
 
   # --- validate supervisor target at startup (a missing target is a typo) ---
-  local FM_BACKEND_HERDR_SPAWN_TARGET='' FM_BACKEND_HERDR_SPAWN_TERMINAL='' target_rc=0
-  if [ "$BACKEND" = herdr ]; then
-    FM_BACKEND_HERDR_SPAWN_TARGET=$TARGET
-    if [ "${FM_SUPERVISOR_HERDR_TERMINAL+x}" = x ]; then
-      FM_BACKEND_HERDR_SPAWN_TERMINAL=$FM_SUPERVISOR_HERDR_TERMINAL
-      [ -n "$FM_BACKEND_HERDR_SPAWN_TERMINAL" ] &&
-        fm_backend_target_exists herdr "$TARGET" '' explicit || target_rc=$?
-    else
-      fm_backend_source herdr && FM_BACKEND_HERDR_SPAWN_TERMINAL=$(fm_backend_herdr_live_terminal "$TARGET") || target_rc=$?
-    fi
+  local expected_binding=${FM_SUPERVISOR_BINDING-} binding_supplied=${FM_SUPERVISOR_BINDING+x}
+  local FM_SUPERVISOR_BINDING='' target_rc=0
+  if fm_backend_source "$BACKEND"; then
+    case "$BACKEND" in
+      tmux) FM_SUPERVISOR_BINDING=$(fm_tmux_pane_binding "$TARGET") || target_rc=$? ;;
+      herdr) FM_SUPERVISOR_BINDING=$(fm_backend_herdr_live_terminal "$TARGET") || target_rc=$? ;;
+    esac
   else
-    if ! [[ $TARGET =~ ^%[0-9]+$ ]]; then
-      fm_backend_source tmux && TARGET=$(fm_backend_tmux_exact_pane "$discovered" explicit) || target_rc=$?
-    fi
-    if [ "$target_rc" -eq 0 ]; then
-      fm_backend_target_exists "$BACKEND" "$TARGET" '' explicit || target_rc=$?
-    else
-      TARGET=$discovered
-    fi
+    target_rc=$?
+  fi
+  if [ "$target_rc" -eq 0 ] && [ "$binding_supplied" = x ] && [ "$FM_SUPERVISOR_BINDING" != "$expected_binding" ]; then
+    echo "error: supervisor target '$TARGET' no longer matches its $BACKEND binding" >&2
+    target_rc=1
   fi
   if [ "$target_rc" -ne 0 ]; then
     if [ "$target_rc" -eq 2 ] && [ "$BACKEND" = tmux ]; then
@@ -1863,14 +1877,13 @@ fm_super_main() {
       log "startup failed: target '$TARGET' not found (backend=$BACKEND)"
     fi
     fm_lock_release "$LOCK" 2>/dev/null || true
-    rm -f "$PIDFILE" 2>/dev/null || true
     exit 1
   fi
+  if [ "$BACKEND" = tmux ]; then TARGET=${FM_SUPERVISOR_BINDING%%:*}; fi
   FM_SUPERVISOR_TARGET=$TARGET
 
   local afk_status="off"
   afk_active "$STATE" && afk_status="on"
-  log "daemon starting (pid $$); target=$TARGET; target_source=$target_source; backend=$BACKEND; backend_source=$backend_source; afk=$afk_status; inject_skip='${FM_INJECT_SKIP:-$INJECT_SKIP_DEFAULT}'; stale_escalate=${FM_STALE_ESCALATE_SECS:-$STALE_ESCALATE_SECS_DEFAULT}s; batch=${FM_ESCALATE_BATCH_SECS:-$ESCALATE_BATCH_SECS_DEFAULT}s"
   migrate_watcher_pause_markers "$STATE"
 
   # --- shutdown: flush buffered escalations, reap child, release lock -------
@@ -1892,13 +1905,19 @@ fm_super_main() {
     if [ -n "${CUR_TMP:-}" ]; then
       rm -f "$CUR_TMP" 2>/dev/null || true
     fi
-    fm_lock_release "$LOCK" 2>/dev/null || true
     rm -f "$PIDFILE" 2>/dev/null || true
+    fm_lock_release "$LOCK" 2>/dev/null || true
     log "daemon shutting down"
     exit 0
   }
   trap cleanup TERM INT
   escalate_install_prepared "$STATE" || true
+  if ! printf '%s\n' "${BASHPID:-$$}" > "$PIDFILE"; then
+    trap - TERM INT
+    fm_lock_release "$LOCK" 2>/dev/null || true
+    exit 1
+  fi
+  log "daemon starting (pid $$); target=$TARGET; target_source=$target_source; backend=$BACKEND; backend_source=$backend_source; afk=$afk_status; inject_skip='${FM_INJECT_SKIP:-$INJECT_SKIP_DEFAULT}'; stale_escalate=${FM_STALE_ESCALATE_SECS:-$STALE_ESCALATE_SECS_DEFAULT}s; batch=${FM_ESCALATE_BATCH_SECS:-$ESCALATE_BATCH_SECS_DEFAULT}s"
 
   # --- crash-loop guard -----------------------------------------------------
   local crash_times=() backoff_secs=$CRASH_NORMAL_SLEEP
@@ -1935,7 +1954,7 @@ fm_super_main() {
     # has nowhere to go, and firstmate itself is the consumer of escalations.
     # Catch-up signals persist in state/*.status and flow on the next run, so
     # this delays rather than loses work.
-    fm_backend_target_exists "$BACKEND" "$TARGET" '' explicit || {
+    fm_daemon_supervisor_present "$BACKEND" "$TARGET" || {
       if [ "$?" -eq 2 ] && [ "$BACKEND" = tmux ]; then
         log "warn: supervisor target '$TARGET' unavailable; backing off ${INJECT_FAIL_SLEEP}s, will retry"
       else

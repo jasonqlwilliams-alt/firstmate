@@ -70,8 +70,7 @@
 # non-visible-launch primitive here yet and refuse loudly.
 #
 # Test seam: FM_AFK_LAUNCH_ENTRY overrides the command run in the created
-# terminal (default bin/fm-afk-start.sh), so a topology test can run a harmless
-# placeholder instead of a real daemon. FM_SUPERVISOR_TARGET/FM_SUPERVISOR_BACKEND
+# terminal (default bin/fm-afk-start.sh). FM_SUPERVISOR_TARGET/FM_SUPERVISOR_BACKEND
 # override the captured captain pane/backend (an isolated lab pane in tests).
 set -u
 
@@ -190,8 +189,9 @@ fm_afk_launch_primary_harness() {
 
 # The away daemon is no longer launched on Pi: the posture record is the whole
 # entry there and the ordinary supervision session runs in both postures.
-fm_afk_launch_daemon_allowed() {  # <harness>
-  local harness=$1
+fm_afk_launch_daemon_allowed() {
+  local harness
+  harness=$(fm_afk_launch_primary_harness)
   case "$harness" in
     pi|pi-signed)
       fm_afk_launch_log "the away daemon is no longer launched on $harness; the away-posture record is the posture there (run bin/fm-afk-launch.sh confirm and stop)"
@@ -233,9 +233,9 @@ fm_afk_launch_confirm() {
 
 # The command run inside the created terminal. Real launch runs the shared
 # daemon entry; a test overrides it with a harmless placeholder.
-fm_afk_launch_entry_cmd() {  # <captain-target> <captain-backend> [herdr-terminal]
-  printf 'exec env FM_HOME=%q FM_STATE_OVERRIDE=%q FM_AFK_STATE_PREPARED=1 FM_SUPERVISOR_TARGET=%q FM_SUPERVISOR_BACKEND=%q FM_SUPERVISOR_HERDR_TERMINAL=%q %q' \
-    "$FM_HOME" "$FM_AFK_LAUNCH_STATE" "$1" "$2" "${3:-}" "${FM_AFK_LAUNCH_ENTRY:-$FM_ROOT/bin/fm-afk-start.sh}"
+fm_afk_launch_entry_cmd() {  # <captain-target> <captain-backend> <captain-binding>
+  printf 'exec env FM_HOME=%q FM_STATE_OVERRIDE=%q FM_AFK_STATE_PREPARED=1 FM_SUPERVISOR_TARGET=%q FM_SUPERVISOR_BACKEND=%q FM_SUPERVISOR_BINDING=%q %q' \
+    "$FM_HOME" "$FM_AFK_LAUNCH_STATE" "$1" "$2" "$3" "${FM_AFK_LAUNCH_ENTRY:-$FM_ROOT/bin/fm-afk-start.sh}"
 }
 
 fm_afk_launch_record_write() {  # <backend> <target> <extra>
@@ -362,13 +362,9 @@ fm_afk_launch_terminal_alive() {  # <backend> <target>
 
 fm_afk_launch_wait_ready() {  # <backend> <target>
   local backend=$1 target=$2 attempt=0
-  if [ -n "${FM_AFK_LAUNCH_ENTRY:-}" ]; then
-    fm_afk_launch_terminal_alive "$backend" "$target"
-    return
-  fi
   while [ "$attempt" -lt 100 ]; do
     attempt=$((attempt + 1))
-    daemon_lock_held_by_live_daemon && return 0
+    daemon_is_ready && return 0
     fm_afk_launch_terminal_alive "$backend" "$target" || return 1
     sleep 0.05
   done
@@ -514,12 +510,12 @@ fm_afk_launch_create_herdr() {  # <captain-target> <captain-terminal>
 # Launch the daemon in a detached tmux session (never a split-window in the
 # captain's window). tmux pane ids are server-global, so the daemon reaches the
 # captain pane by its %id from this separate session.
-fm_afk_launch_create_tmux() {  # <captain-target>
-  local captain_target=$1 session cmd hash nonce
+fm_afk_launch_create_tmux() {  # <captain-target> <captain-binding>
+  local captain_target=$1 captain_binding=$2 session cmd hash nonce
   hash=$(printf '%s' "$FM_HOME" | cksum | cut -d' ' -f1)
   nonce="$$-${RANDOM:-0}-$(date '+%s')"
   session="fm-afk-daemon-$hash-$nonce"
-  cmd=$(fm_afk_launch_entry_cmd "$captain_target" tmux)
+  cmd=$(fm_afk_launch_entry_cmd "$captain_target" tmux "$captain_binding")
   if ! fm_afk_launch_record_write tmux "$session" ""; then
     fm_afk_launch_log "failed to persist planned tmux daemon session '$session'"
     return 1
@@ -536,9 +532,9 @@ fm_afk_launch_create_tmux() {  # <captain-target>
 }
 
 fm_afk_launch_start() {
-  local captain_target captain_backend captain_pane captain_terminal backup artifact had_afk=0 result=0
+  local captain_target captain_backend captain_binding backup artifact had_afk=0 result=0
   fm_afk_launch_catchup_pending && return 1
-  fm_afk_launch_daemon_allowed "$(fm_afk_launch_primary_harness)" || return 1
+  fm_afk_launch_daemon_allowed || return 1
   fm_afk_launch_record_require || return 1
   # Capture the captain pane FIRST, before creating anything.
   captain_target=$(discover_supervisor_target) || {
@@ -552,6 +548,7 @@ fm_afk_launch_start() {
 
   if daemon_lock_held_by_live_daemon; then
     fm_afk_launch_record_validate_if_present || return 1
+    daemon_is_ready || { fm_afk_launch_log "daemon is still checking its supervisor target"; return 1; }
     if ! fm_afk_launch_flag_write; then
       fm_afk_launch_log "failed to refresh away-mode flag"
       return 1
@@ -562,14 +559,14 @@ fm_afk_launch_start() {
 
   case "$captain_backend" in
     tmux)
-      if ! fm_backend_source tmux || ! captain_pane=$(fm_backend_tmux_exact_pane "$captain_target" explicit); then
+      if ! fm_backend_source tmux || ! captain_binding=$(fm_tmux_pane_binding "$captain_target"); then
         fm_afk_launch_log "could not bind tmux supervisor target '$captain_target'; check FM_SUPERVISOR_TARGET"
         return 1
       fi
-      captain_target=$captain_pane
+      captain_target=${captain_binding%%:*}
       ;;
     herdr)
-      if ! fm_backend_source herdr || ! captain_terminal=$(fm_backend_herdr_live_terminal "$captain_target"); then
+      if ! fm_backend_source herdr || ! captain_binding=$(fm_backend_herdr_live_terminal "$captain_target"); then
         fm_afk_launch_log "could not bind Herdr supervisor target '$captain_target'; check FM_SUPERVISOR_TARGET"
         return 1
       fi
@@ -605,8 +602,8 @@ fm_afk_launch_start() {
 
   if [ "$result" -eq 0 ]; then
     case "$captain_backend" in
-      herdr) fm_afk_launch_create_herdr "$captain_target" "$captain_terminal"; result=$? ;;
-      tmux)  fm_afk_launch_create_tmux "$captain_target"; result=$? ;;
+      herdr) fm_afk_launch_create_herdr "$captain_target" "$captain_binding"; result=$? ;;
+      tmux)  fm_afk_launch_create_tmux "$captain_target" "$captain_binding"; result=$? ;;
     esac
   fi
   if [ "$result" -ne 0 ]; then
@@ -621,10 +618,11 @@ fm_afk_launch_start_native() {
   local backup artifact had_afk=0 result=0
   mkdir -p "$FM_AFK_LAUNCH_STATE" || return 1
   fm_afk_launch_catchup_pending && return 1
-  fm_afk_launch_daemon_allowed "$(fm_afk_launch_primary_harness)" || return 1
+  fm_afk_launch_daemon_allowed || return 1
   fm_afk_launch_record_require || return 1
   if daemon_lock_held_by_live_daemon; then
     fm_afk_launch_record_validate_if_present || return 1
+    daemon_is_ready || { fm_afk_launch_log "daemon is still checking its supervisor target"; return 1; }
     fm_afk_launch_flag_write || return 1
     fm_afk_launch_log "daemon already running; refreshed away-mode flag"
     return 0

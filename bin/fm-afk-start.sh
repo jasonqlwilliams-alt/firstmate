@@ -106,11 +106,18 @@ daemon_lock_pid() {
 }
 
 daemon_lock_held_by_live_daemon() {
-  local owner pid
+  local owner pid expected_pid=${1:-}
   owner=$(daemon_lock_owner) || return 1
   pid=$(cat "$owner/pid" 2>/dev/null || true)
+  [ -z "$expected_pid" ] || [ "$pid" = "$expected_pid" ] || return 1
   fm_pid_alive "$pid" || return 1
   daemon_pid_matches "$pid" "$owner"
+}
+
+daemon_is_ready() {
+  local pid
+  pid=$(cat "$FM_AFK_STATE/.supervise-daemon.pid" 2>/dev/null) || return 1
+  [ -n "$pid" ] && daemon_lock_held_by_live_daemon "$pid"
 }
 
 fm_afk_flag_write() {  # <state-dir>

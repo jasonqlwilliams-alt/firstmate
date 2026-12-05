@@ -188,6 +188,7 @@ case "${1:-}" in
       case "$_a" in
         *cursor_y*) printf '%s\n' "${FM_FAKE_TMUX_CURSOR_Y:-0}"; exit 0 ;;
         '#{pane_id}') printf '%%1\n'; exit 0 ;;
+        '#{pane_id}:#{pid}:#{start_time}') printf '%%1:123:456\n'; exit 0 ;;
       esac
       [ "$_a" = "-p" ] && _print=1
     done
@@ -287,6 +288,7 @@ case "${1:-}" in
       case "$a" in
         *cursor_y*) printf '1\n'; exit 0 ;;
         '#{pane_id}') printf '%%1\n'; exit 0 ;;
+        '#{pane_id}:#{pid}:#{start_time}') printf '%%1:123:456\n'; exit 0 ;;
       esac
     done
     for a in "$@"; do [ "$a" = "-p" ] && print=1; done
