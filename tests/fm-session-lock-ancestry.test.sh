@@ -1349,7 +1349,7 @@ SH
 # The worker identity is readable state; only the worker's own descendants may
 # use it.
 test_network_worker_identity_requires_worker_ancestry() {
-  local home owner
+  local home owner rc=0
   home=$(launch_owner_home network-worker-ancestry)
   cat > "$home/worker" <<'SH'
 #!/bin/bash
@@ -1376,6 +1376,10 @@ export FM_BOOTSTRAP_NETWORK_LOCK_PID=$FM_SESSION_LOCK_PID FM_BOOTSTRAP_NETWORK_L
 FM_BOOTSTRAP_NETWORK_WORKER_PID=$(cat "$STATE/.lock.acquire/pid")
 FM_BOOTSTRAP_NETWORK_WORKER_START=$(cat "$STATE/.lock.acquire/start")
 export FM_BOOTSTRAP_NETWORK_WORKER_PID FM_BOOTSTRAP_NETWORK_WORKER_START
+if [ "${1:-}" = git ]; then
+  fm_session_sweep_git init -q "$FM_HOME/unauthorized-git"
+  exit $?
+fi
 fm_session_mutation_allowed forged
 SH
   chmod +x "$home/worker" "$home/forger"
@@ -1387,10 +1391,21 @@ SH
     fail "a process outside the worker used the worker's readable identity"
   fi
   assert_grep 'session launch no longer owns this home' "$home/forger.out" "the forged worker identity was not fenced"
+  FM_HOME="$home" FM_BIN="$ROOT/bin" "$home/forger" git || rc=$?
+  [ "$rc" -eq 75 ] || fail "a Git writer with invalid sweep ancestry did not refuse"
+  assert_absent "$home/unauthorized-git" "invalid sweep authority fell back to ordinary Git"
   : > "$home/worker-exit"
   wait "$owner" || fail "the worker fixture failed: $(cat "$home/worker.out")"
   [ ! -s "$home/child.out" ] || fail "the worker's own descendant was refused: $(cat "$home/child.out")"
-  pass "session lock: the network worker identity authorizes only the worker's descendants"
+  FM_HOME="$home" FM_BIN="$ROOT/bin" /bin/bash -ec '
+    . "$FM_BIN/fm-wake-lib.sh"
+    fm_session_mutation_allowed fixture-recovery
+    if "$FM_HOME/forger" > "$FM_HOME/recovery-child.out" 2>&1; then exit 1; fi
+    fm_session_sweep_git init -q "$FM_HOME/ordinary-git"
+  ' || fail "unbound recovery was not fenced from sweep authority or ordinary Git failed"
+  assert_grep 'session launch no longer owns this home' "$home/recovery-child.out" "ordinary recovery claim was accepted as a network worker"
+  git -C "$home/ordinary-git" rev-parse --git-dir >/dev/null || fail "ordinary Git did not create its repository"
+  pass "session lock: only descendants of a startup-network claimant can use sweep authority"
 }
 
 if command -v node >/dev/null 2>&1 && [ "$(uname -s)" = Linux ]; then

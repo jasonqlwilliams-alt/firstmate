@@ -1227,11 +1227,10 @@ SHSUMMARY
 test_summary_publishes_before_a_sweep_exhausts_its_deadline
 
 # A continuing sweep on a launch-bound home is bounded by the acquisition claim
-# holder itself. When the deadline fires, nothing the sweep started may keep
-# mutating after the claim can be reclaimed. A sweep that finishes on its own
-# leaves the servers it started alone.
+# holder itself. When the deadline fires, local refresh work must stop before the
+# claim can be reclaimed. Recovered terminal servers survive sweep cleanup.
 test_continuing_sweep_cannot_outlive_its_claim() {
-  local rec home root log daemon daemon_state deadline summary_sleep clone object i budget began elapsed
+  local rec home root log daemon daemon_state deadline summary_sleep summary_limit clone object i budget began elapsed herdr_pid_file
   local cases=(inner outer)
   rec=$(new_world continuing-sweep-claim)
   IFS='|' read -r home root log <<< "$rec"
@@ -1260,8 +1259,32 @@ printf '%s\n' "$$" > "$FM_HOME/refresh-pid"
 exec sleep 30
 SH
   chmod +x "$home/hold-maintenance"
+  if command -v jq >/dev/null 2>&1; then
+    cat > "$root/bin/herdr" <<'SH'
+#!/bin/bash
+case "$1" in
+  status)
+    running=false
+    if read -r pid < "$FM_FAKE_HERDR_PID_FILE" 2>/dev/null && kill -0 "$pid" 2>/dev/null; then
+      running=true
+    fi
+    printf '{"server":{"running":%s}}\n' "$running"
+    ;;
+  server)
+    printf '%s\n' "$$" > "$FM_FAKE_HERDR_PID_FILE"
+    exec sleep 30
+    ;;
+esac
+SH
+    chmod +x "$root/bin/herdr"
+  fi
   cat > "$root/bin/fm-bootstrap.sh" <<'SH'
 #!/bin/bash
+if [ -n "${FM_FAKE_HERDR_PID_FILE:-}" ]; then
+  . "$FM_TEST_REPO_ROOT/bin/fm-backend.sh"
+  fm_backend_source herdr &&
+    FM_HOME="$FM_HOME/secondmate" PATH="${0%/*}:$PATH" fm_backend_herdr_server_ensure sweep-fixture || exit 1
+fi
 if [ -n "${FM_FAKE_CLONE_REFRESH:-}" ]; then
   set -m
   if [ "$FM_FAKE_CLONE_REFRESH" = group ]; then
@@ -1289,7 +1312,7 @@ SH
 "$FM_ROOT_OVERRIDE/bin/fm-lock.sh" > /dev/null || exit 1
 if [ -n "${FM_FAKE_CLONE_REFRESH:-}" ]; then
   "$FM_ROOT_OVERRIDE/bin/fm-startup-network.sh" run --locked 1 &
-  for _ in $(seq 1 200); do
+  for _ in $(seq 1 400); do
     [ ! -s "$FM_HOME/refresh-pid" ] || exit 0
     sleep 0.05
   done
@@ -1304,10 +1327,14 @@ SH
   fi
   for deadline in "${cases[@]}"; do
     summary_sleep=0
+    summary_limit=12
     budget=4
+    herdr_pid_file=
     if [ "$deadline" = outer ]; then
       summary_sleep=8
+      summary_limit=1
       budget=10
+      [ ! -x "$root/bin/herdr" ] || herdr_pid_file="$home/herdr-pid"
     fi
     clone=group
     if [ "$deadline" = maintenance ]; then
@@ -1332,7 +1359,8 @@ SH
     fi
     rm -f "$home/refresh-pid"
     began=$SECONDS
-    FM_HOME="$home" FM_ROOT_OVERRIDE="$root" FM_STARTUP_NETWORK_TIMEOUT="$budget" FM_HOME_SUMMARY_TIMEOUT=1 \
+    FM_HOME="$home" FM_ROOT_OVERRIDE="$root" FM_STARTUP_NETWORK_TIMEOUT="$budget" FM_HOME_SUMMARY_TIMEOUT="$summary_limit" \
+      FM_TEST_REPO_ROOT="$ROOT" FM_FAKE_HERDR_PID_FILE="$herdr_pid_file" \
       FM_FAKE_SUMMARY_SLEEP="$summary_sleep" FM_FAKE_CLONE_REFRESH="$clone" \
       fm_test_run_fixture "$root/bin/fm-session-launch.sh" -- "$home/owner" \
       || fail "the $deadline timeout launch fixture failed"
@@ -1347,11 +1375,22 @@ SH
           *) kill "$refresh_pid"; exit 1 ;;
         esac
       ' || fail "the successor could not acquire a clean claim after the $deadline timeout"
+    elapsed=$((SECONDS - began))
+    if [ -n "$herdr_pid_file" ]; then
+      daemon=$(cat "$herdr_pid_file") || fail 'the sweep did not start its terminal server'
+      daemon_state=$(/bin/ps -p "$daemon" -o stat=) || daemon_state=
+      case "$daemon_state" in
+        ""|Z*|X*) fail 'the continuing sweep killed its recovered terminal server' ;;
+      esac
+      kill "$daemon"
+    fi
     if [ "$deadline" = outer ]; then
-      elapsed=$((SECONDS - began))
       [ "$elapsed" -ge "$((budget + 1))" ] &&
         [ "$elapsed" -lt "$((summary_sleep + budget))" ] \
         || fail "successor acquired after ${elapsed}s, outside the aggregate deadline window"
+    else
+      [ "$elapsed" -ge "$budget" ] && [ "$elapsed" -le "$((budget + 5))" ] \
+        || fail "successor acquired after ${elapsed}s, outside the $deadline network deadline window"
     fi
     run_stage "$home" "$root" wait 15 >/dev/null || fail "the $deadline timeout sweep never settled"
     [ "$(sed -n 's/^state=//p' "$home/state/.startup-network.status")" = timeout ] \
@@ -1374,7 +1413,7 @@ SH
     ""|Z*|X*) fail 'a finished continuing sweep reaped a process it started' ;;
   esac
   kill "$daemon"
-  pass 'fm-startup-network: a continuing sweep deadline stops every descendant before its claim ends'
+  pass 'fm-startup-network: deadlines stop local refresh before releasing the claim and preserve the terminal server'
 }
 if command -v node >/dev/null 2>&1; then
   test_continuing_sweep_cannot_outlive_its_claim

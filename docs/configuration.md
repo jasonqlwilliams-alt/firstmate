@@ -147,6 +147,7 @@ An unbound watcher start holds the claim until startup recovery and the first be
 On restart the claim also covers the predecessor's shutdown.
 Git commands in a claimed network sweep run their automatic maintenance in the foreground.
 A continuing network sweep reaps its process session after either the inner network timeout or the outer sweep deadline before it releases its claim, and only descendants of the claim-holding worker can use that worker's identity.
+Terminal servers started during continuing-sweep recovery run in their own process sessions and survive sweep cleanup.
 A remote secondmate's in-flight fetch or fast-forward can finish after the local sweep deadline releases the claim.
 The remote worker checks for cancellation on its next poll and stops the job if it is still running.
 A worker or terminal server started by a bound session never inherits its launch binding.

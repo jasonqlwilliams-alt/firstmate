@@ -282,6 +282,7 @@ fm_session_network_worker_owns_claim() { # <state-dir>
   local state=$1 claim="$1/.lock.acquire" worker=${FM_BOOTSTRAP_NETWORK_WORKER_PID:-}
   local start=${FM_BOOTSTRAP_NETWORK_WORKER_START:-} generation=${FM_BOOTSTRAP_NETWORK_LOCK_GEN:-}
   [ -n "$generation" ] && fm_session_owner_token_valid "$start" \
+    && [ "$(cat "$claim/role" 2>/dev/null)" = startup-network ] \
     && [ "$(cat "$claim/pid" 2>/dev/null)" = "$worker" ] \
     && [ "$(cat "$claim/start" 2>/dev/null)" = "$start" ] \
     && fm_session_owner_liveness "$worker" "$start" \
@@ -290,8 +291,8 @@ fm_session_network_worker_owns_claim() { # <state-dir>
 }
 
 fm_session_sweep_git() {
-  if [ -n "${FM_BOOTSTRAP_NETWORK_LOCK_GEN:-}" ] &&
-    fm_session_network_worker_owns_claim "${FM_STATE_OVERRIDE:-$FM_HOME/state}"; then
+  if [ -n "${FM_BOOTSTRAP_NETWORK_LOCK_GEN:-}" ]; then
+    fm_session_network_worker_owns_claim "${FM_STATE_OVERRIDE:-$FM_HOME/state}" || return 75
     git -c maintenance.autoDetach=false -c gc.autoDetach=false "$@"
   else
     git "$@"
