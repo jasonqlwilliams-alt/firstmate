@@ -356,8 +356,6 @@ _fm_pending_reply_line_is_bookkeeping() {  # <header> <raw-note>
     done:inactive-outcome-*|failed:inactive-outcome-*) [[ "$note" == 'inactive terminal child='* ]] ;;
     needs-decision:captain-hold-*|resolved:captain-hold-*) [[ "$note" == 'captain hold '*': '* ]] ;;
     done:child-pr-*) [[ "$note" == 'child '*' PR ready: '* ]] ;;
-    done:merged-*) [[ "$note" == 'merged '* ]] ;;
-    blocked:remote-reply-document-*) [[ "$note" == 'remote documents did not transfer for '* ]] ;;
     *) return 1 ;;
   esac
 }

@@ -211,6 +211,7 @@ That legacy check includes ordinary bracketed prose such as Markdown link labels
 In that same compatibility path, an unterminated assignment-like bracket hides every later correlation token from the ambiguity check.
 A correlation inside an assignment-like bracket in a Markdown code span can also be treated as metadata by that check.
 A correlation inside a nested assignment-like bracket in a Markdown link label can also be treated as metadata.
+The legacy check can omit a token in Markdown emphasis such as `_corr=<id>_` or in a malformed padded note-head tag such as `[corr=<id> ]`, allowing a later mention to settle the request it references.
 Parent bookkeeping is excluded from reply matching, and an exact operator close can still settle the request named by its decision key.
 Structured key positions use the status grammar's whitespace rules for the active locale.
 Structured reply keys require a colon separating the header and note.
