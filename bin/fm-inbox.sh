@@ -5,9 +5,9 @@
 # are not the same problem:
 #
 #   note    Queue an idea for firstmate while firstmate is mid-turn and cannot
-#           answer. Writes a durable record and appends ONE `check` wake, so the
-#           note survives a crash and is presented at firstmate's next drain.
-#           This is the only subcommand that touches firstmate's wake queue.
+#           answer. Saves the note and prints `queued <id>` before checking the
+#           wake queue. If wake delivery cannot be confirmed, exits nonzero with
+#           the note still saved. See docs/scripts.md#captain-inbox.
 #   say     Same as `note`, but the body comes from spoken audio on stdin.
 #           Speech is an INPUT METHOD here, not an architecture: it transcribes
 #           and then takes exactly the `note` path.
@@ -41,9 +41,9 @@
 # An absent profile means the call uses whatever credentials are already in the
 # environment, which is also what FM_INBOX_PROFILE= (empty) forces.
 #
-# `note`, `status`, `list` and `drain` need NO configuration at all, because they
-# make no model call. The voice handover depends on `note`, so it keeps working in
-# a home that has configured nothing.
+# `note`, `status`, `list` and `drain` need NO configuration at all,
+# because they make no model call. The voice handover depends on `note`, so it
+# keeps working in a home that has configured nothing.
 #
 # Environment:
 #   FM_HOME              operational home whose state/ and data/ are used.
@@ -114,7 +114,7 @@ ASK_MODEL="${FM_INBOX_ASK_MODEL:-}"
 # Unset falls through to config; explicitly empty means "use ambient credentials".
 PROFILE="${FM_INBOX_PROFILE-$(read_setting inbox-profile)}"
 
-# Resolved only by the subcommands that make a model call, so note, status, list
+# Resolved only by the subcommands that make a model call, so note, status, list,
 # and drain keep working in a home that has configured nothing.
 need_region() {
   [ -n "$REGION" ] || REGION=$(require_setting inbox-region FM_INBOX_REGION "AWS region")
@@ -149,26 +149,31 @@ aws_call() {
 
 # ---------------------------------------------------------------- note
 
-# Append exactly one wake so firstmate picks the note up at its next drain.
-# Failure to wake is NOT allowed to lose the note: the record is already on
-# disk, so we report the wake failure and still exit non-zero loudly.
-wake_for() {
-  local id=$1 summary=$2 lib="$FM_ROOT/bin/fm-wake-lib.sh"
+lock_inbox() {
+  local lib="$FM_ROOT/bin/fm-wake-lib.sh"
   if [ ! -r "$lib" ]; then
-    printf 'fm-inbox: note saved but NOT announced (missing %s)\n' "$lib" >&2
+    printf 'fm-inbox: cannot reach the wake queue (missing %s)\n' "$lib" >&2
     return 1
   fi
   # shellcheck source=/dev/null
-  FM_ROOT_OVERRIDE="$FM_ROOT" FM_HOME="$FM_HOME" STATE="$STATE" . "$lib"
-  fm_wake_append check "inbox:$id" "check: captain inbox note $id - $summary"
+  FM_ROOT_OVERRIDE="$FM_ROOT" FM_HOME="$FM_HOME" STATE="$STATE" . "$lib" || return 1
+  # shellcheck source=bin/fm-inbox-lib.sh
+  . "$SELF_DIR/fm-inbox-lib.sh" || return 1
+  fm_lock_acquire_wait_bounded "$FM_WAKE_QUEUE_LOCK" 10 || return 1
+  trap 'fm_lock_release "$FM_WAKE_QUEUE_LOCK"' EXIT
 }
 
-queue_note() {
+inbox_note_is_handled() {
+  local id=$1
+  [ ! -f "$INBOX/$id.note" ] && [ -f "$INBOX/handled/$id.note" ]
+}
+
+queue_note() (
   local source=$1 body=$2 extra=${3:-}
   [ -n "${body//[[:space:]]/}" ] || die "refusing to queue an empty note"
   mkdir -p "$INBOX"
 
-  local tmp id summary staging_name
+  local tmp id summary staging_name queued outcome=queued
   tmp=$(mktemp "$INBOX/.staging-XXXXXX")
   staging_name=$(basename "$tmp")
   id="$(date +%s)-${staging_name#.staging-}"
@@ -181,19 +186,33 @@ queue_note() {
     printf '%s\n' "$body"
   } >"$tmp"
 
-  # Publish the completed note atomically.
   mv "$tmp" "$INBOX/$id.note"
-
-  # One-line summary for the wake payload; the full body stays in the file.
   summary=$(printf '%s' "$body" | tr '\n\t' '  ' | cut -c1-100)
   printf 'queued %s\n' "$id"
   printf '  %s\n' "$summary"
-  if wake_for "$id" "$summary"; then
-    printf '  firstmate will pick this up at its next check.\n'
+  if lock_inbox; then
+    if inbox_note_is_handled "$id"; then
+      outcome=handled
+    elif ! queued=$(fm_wake_read_queued_keys_locked check 2>/dev/null); then
+      printf 'fm-inbox: could not read the wake queue\n' >&2
+      outcome=unconfirmed
+    elif fm_inbox_needs_wake_locked "$INBOX" "$id" "$queued"; then
+      fm_inbox_append_wake_locked "$id" bounded || outcome=unconfirmed
+    fi
+    fm_lock_release "$FM_WAKE_QUEUE_LOCK"
+    trap - EXIT
+  elif inbox_note_is_handled "$id"; then
+    outcome=handled
   else
-    die "note $id is saved at $INBOX/$id.note but firstmate was NOT woken"
+    printf 'fm-inbox: could not acquire the wake queue lock\n' >&2
+    outcome=unconfirmed
   fi
-}
+  case "$outcome" in
+    handled) printf '  firstmate already handled this note.\n' ;;
+    queued) printf '  firstmate will pick this up at its next check.\n' ;;
+    unconfirmed) die "note $id is saved at $INBOX/$id.note. Wake delivery could not be confirmed" ;;
+  esac
+)
 
 cmd_note() {
   local body
@@ -361,15 +380,22 @@ cmd_drain() {
   if [ "${1:-}" = "--ack" ]; then
     shift
     [ "$#" -gt 0 ] || die "usage: fm-inbox.sh drain --ack <id>..."
+    local id ack_status
+    for id in "$@"; do
+      case "$id" in ''|.|..|*/*|*\\*) die "invalid note id: $id" ;; esac
+    done
     mkdir -p "$INBOX/handled"
-    local id
+    lock_inbox || die "could not acquire the wake queue lock to acknowledge notes. Pending notes remain in $INBOX"
     for id in "$@"; do
       if [ -f "$INBOX/$id.note" ]; then
         mv "$INBOX/$id.note" "$INBOX/handled/$id.note"
-        printf 'acked %s\n' "$id"
+        ack_status=acked
       else
-        printf 'already-acked %s\n' "$id"
+        ack_status=already-acked
       fi
+      rm -f -- "$INBOX/.rewake/$id" 2>/dev/null \
+        || printf 'fm-inbox: could not clear re-wake time for note %s\n' "$id" >&2
+      printf '%s %s\n' "$ack_status" "$id"
     done
     return 0
   fi

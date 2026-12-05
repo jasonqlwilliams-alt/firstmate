@@ -30,9 +30,10 @@ The two ends share one bidirectional byte stream over an SSH exec channel, so
 audio and control travel together and need framing. `bin/fm_voice_frame.py` is
 the owner of that format and is the only file both machines run.
 
-The relay reads records and queues work. It never changes a project, and the
-queueing half is `bin/fm-inbox.sh note`, the same surface the captain's own
-out-of-band capture already uses, rather than a second queue.
+The relay reads records and queues work.
+It never changes a project.
+A successful spoken handover confirms that Firstmate received the request and leaves the timing open.
+The relay queues work through the [captain inbox](scripts.md#captain-inbox).
 
 ## What it costs in time
 

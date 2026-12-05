@@ -860,8 +860,17 @@ _fm_recovery_marker_publish_locked() {
 }
 
 _fm_recovery_marker_publish() {
-  local lock="$1.lock" rc=0
-  fm_lock_acquire_wait "$lock" || return 1
+  _fm_recovery_marker_publish_with_lock wait "$@"
+}
+
+_fm_recovery_marker_publish_with_lock() {
+  local mode=$1 lock="$2.lock" rc=0
+  shift
+  case "$mode" in
+    try) fm_lock_try_acquire "$lock" || return 75 ;;
+    bounded) fm_lock_acquire_wait_bounded "$lock" 10 || return ;;
+    *) fm_lock_acquire_wait "$lock" || return 1 ;;
+  esac
   _fm_recovery_marker_publish_locked "$@" || rc=$?
   fm_lock_release "$lock"
   return "$rc"
@@ -2485,7 +2494,7 @@ fm_wake_append() {
   return "$status"
 }
 
-# fm_wake_append_locked <kind> <key> <payload>
+# fm_wake_append_locked <kind> <key> <payload> [wait|bounded|try] [newline]
 # Locked core of fm_wake_append: appends the wake row under an already-held
 # FM_WAKE_QUEUE_LOCK. Callers that must commit another durable record atomically
 # with the append (holding this lock excludes the drain's acknowledgement, which
@@ -2493,7 +2502,7 @@ fm_wake_append() {
 # their own write, then release.
 fm_wake_append_locked() {
   local kind=$1 key=$2 payload=$3 clean_key clean_payload epoch seq seq_file status
-  local recovery_marker
+  local recovery_marker separator=
   if [ -n "${FM_BOOTSTRAP_NETWORK_LOCK_GEN:-}" ]; then
     fm_session_network_worker_owns_claim "$STATE" || return 1
   fi
@@ -2509,7 +2518,7 @@ fm_wake_append_locked() {
   recovery_marker="$STATE/.watcher-down"
   status=0
 
-  _fm_recovery_marker_publish "$recovery_marker" downtime || status=$?
+  _fm_recovery_marker_publish_with_lock "${4:-wait}" "$recovery_marker" downtime || status=$?
   if [ "$status" -eq 0 ]; then
     seq=$(cat "$seq_file" 2>/dev/null || echo 0)
     case "$seq" in
@@ -2519,7 +2528,8 @@ fm_wake_append_locked() {
     printf '%s\n' "$seq" > "$seq_file" || status=$?
   fi
   if [ "$status" -eq 0 ]; then
-    printf '%s\t%s\t%s\t%s\t%s\n' "$epoch" "$seq" "$kind" "$clean_key" "$clean_payload" >> "$FM_WAKE_QUEUE" || status=$?
+    [ "${5:-}" != newline ] || separator=$'\n'
+    printf '%s%s\t%s\t%s\t%s\t%s\n' "$separator" "$epoch" "$seq" "$kind" "$clean_key" "$clean_payload" >> "$FM_WAKE_QUEUE" || status=$?
   fi
   return "$status"
 }
@@ -2542,9 +2552,18 @@ fm_wake_queued_keys() {
 }
 
 fm_wake_queued_keys_locked() {
-  local kind=$1
-  awk -F '\t' -v kind="$kind" 'NF >= 5 && $3 == kind && !seen[$4]++ { print $4 }' \
-    "$FM_WAKE_QUEUE" 2>/dev/null || true
+  fm_wake_read_queued_keys_locked "$1" all 2>/dev/null || true
+}
+
+fm_wake_read_queued_keys_locked() {
+  local kind=$1 rows=${2:-drainable}
+  if [ ! -e "$FM_WAKE_QUEUE" ] && [ ! -L "$FM_WAKE_QUEUE" ]; then
+    return 0
+  fi
+  [ -f "$FM_WAKE_QUEUE" ] || return 1
+  awk -F '\t' -v kind="$kind" -v rows="$rows" \
+    'NF >= 5 && (rows == "all" || $2 ~ /^[0-9]+$/) && $3 == kind && !seen[$4]++ { print $4 }' \
+    "$FM_WAKE_QUEUE"
 }
 
 fm_wake_secondmate_progress_marker_write() { # <task> <observed-at> <oldest-row-key>

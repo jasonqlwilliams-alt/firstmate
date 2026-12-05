@@ -138,8 +138,8 @@ SYSTEM_PROMPT = (
     "open a pull request, investigate a bug, or start a job, you do not do it "
     "and you do not pretend to. Say out loud that you are handing it to the "
     "first mate, then call hand_over_to_firstmate with the captain's request in "
-    "their own words. Then confirm it is queued. Never say you have done, "
-    "started, fixed or built anything yourself.\n"
+    "their own words. Then confirm the first mate received the request. Never "
+    "say you have done, started, fixed or built anything yourself.\n"
     "\n"
     "Speak in one or two short sentences. You are being listened to, not read."
 )
@@ -157,9 +157,9 @@ TOOLS = {"tools": [
     {"toolSpec": {
         "name": "hand_over_to_firstmate",
         "description": (
-            "Hand a request for real work to the first mate, which will pick it "
-            "up at its next check. Use this for anything you cannot answer from "
-            "the records. It queues the request and does not do the work."),
+            "Hand a request for real work to the first mate. Use this for "
+            "anything you cannot answer from the records. It queues the "
+            "request and does not do the work."),
         "inputSchema": {"json": json.dumps({
             "type": "object",
             "properties": {"request": {
