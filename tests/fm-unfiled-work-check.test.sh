@@ -60,6 +60,10 @@ make_case() {
   cat > "$dir/fakebin/date" <<'CLOCK'
 #!/usr/bin/env bash
 if [ "$*" = +%s ]; then
+  if [ "${TEST_STOP_REPLACE_OWNER:-}" = 1 ]; then
+    printf '%s\n' "$PPID" > "$FM_HOME/state/.replacement-owner"
+    mv "$FM_HOME/state/.replacement-owner" "$FM_HOME/state/.lock"
+  fi
   printf '%s\n' "$TEST_STOP_NOW"
 else
   exec "$TEST_STOP_REAL_DATE" "$@"
@@ -70,12 +74,12 @@ CLOCK
 # Backlog
 
 ## In flight
-- **live-task** - running (since 2026-12-04)
+*   **live-task**   -   running (since 2026-12-04)
 - [ ] flight-checkbox - running (since 2026-12-04)
 ## Queued
 - [ ] queued-task - waiting (since 2026-12-04)
 ## Done(2026)
-- [x] done-task - finished (done 2026-12-04)
+*  [X]   done-task   -  finished (done 2026-12-04)
 MD
   printf '## Archived 2026-12-01\n- [x] archived-task - old (done 2026-12-01)\n' > "$dir/home/data/done-archive.md"
   printf '%s\n' "$dir"
@@ -149,7 +153,7 @@ test_markdown_sources_and_exclusions() {
     session-handoffs .hidden indented invalid suffix prefix review "review notes" notes-example \
     done-open archived-example configured-example archived-open archived-flying archived-title-path \
     archived-body-path held-only archive-edge active-title active-hold-first active-hold-last \
-    active-edge-first active-edge-last; do
+    active-edge-first active-edge-last done-checklist archive-default-open; do
     mkdir "$data/$id"
   done
   for name in captain captain-shared learnings memory-archive note-archive projects system-state charter \
@@ -172,6 +176,8 @@ test_markdown_sources_and_exclusions() {
 - [x] file-id - records the standalone file by ID
 - [x] longer-references - files only `data/review.md notes.md` and [the report](<data/review notes/report.md>)
 - [ ] done-open - an open example under Done
+## Done checklist
+* [X] done-checklist - checked example in an unrelated section
 ## Notes
 - [ ] notes-example - checkbox in an unrelated section
 ## Queued
@@ -179,11 +185,12 @@ test_markdown_sources_and_exclusions() {
 - [ ] annotated-after - another title blocked-by: rollout - see data/active-edge-first/report.md (hold: data/active-hold-last/report.md) (hold-kind: captain)
 MD
   printf '%s\n' '  Archived body reference to data/default-body/archive.txt' \
+    '*  [ ]  archive-default-open  -  archived queued work' \
     '- [x] archived-annotation - past work blocked-by: rollout - see data/archive-edge/report.md' \
     '## Notes' '- [x] archived-example - example' \
     >> "$data/done-archive.md"
   printf '[ markdown ]\narchive = ""\narchive = "data/Done #1.md " # historical rows\n' > "$dir/home/.tasks.toml"
-  printf '%s\n' '## Archived 2026-12-01' '- [x] cfg-archive - filed earlier' \
+  printf '%s\n' '## Archived 2026-12-01' '*  [X]  cfg-archive  -  filed earlier' \
     '  Archive body reference to data/custom-body' '## Notes' \
     '- [x] configured-example - example' > "$data/Done #1.md "
   cat > "$dir/home/prunable.md" <<'MD'
@@ -201,9 +208,9 @@ MD
   ) || fail "tasks-axi must produce both archive row types"
   stop_silently "$dir" "$NOW"
   stop_silently "$dir" "$DUE"
-  assert_alerts "$dir" 17 data/indented data/invalid data/suffix data/prefix \
+  assert_alerts "$dir" 18 data/indented data/invalid data/suffix data/prefix \
     data/preamble-example.md data/review.md data/review data/notes-example \
-    data/done-open data/archived-example data/configured-example data/held-only data/archive-edge \
+    data/done-open data/done-checklist data/archived-example data/configured-example data/held-only data/archive-edge \
     data/active-hold-first data/active-hold-last data/active-edge-first data/active-edge-last
   pass "Markdown lookup respects the row grammar in the active backlog and both archives"
 }
@@ -213,12 +220,16 @@ test_archive_fallback_and_backlog_relative_paths() {
   dir=$(make_case relocated)
   data="$dir/home/instance/records"
   mkdir -p "$data/encoded dir" "$data/relative-dir" "$data/home-relative" "$data/old-task" "$dir/.tasks-axi"
-  mkdir "$data/audit" "$data/audit(v2)" "$data/audit((v3))"
+  mkdir "$data/audit" "$data/audit(v2)" "$data/audit((v3))" "$data/plain" "$data/plain(v2)" \
+    "$data/valid-parent" "$data/missing-parent" "$data/symlink-parent" "$dir/link-target"
+  ln -s "$dir/link-target" "$data/link"
   touch "$data/encoded file.md" "$data/relative.md" "$data/unfiled.md" "$data/anchor.md" \
-    "$data/query#name.md" "$data/url-only.md" "$data/wrong-alias.md" "$data/absolute.md" "$data/results(v2).md"
+    "$data/query#name.md" "$data/url-only.md" "$data/wrong-alias.md" "$data/absolute.md" \
+    "$data/results(v2).md" "$data/plain-report(v2).md"
   printf '[markdown]\npath = "records/wrong.md"\n' > "$dir/home/instance/.tasks.toml"
-  printf "[ markdown ]\narchive = 'records/unused.md'\narchive = 'records/User History #1.md '\n" \
-    > "$dir/.tasks-axi/config.toml"
+  printf "[ markdown ]\narchive = 'records/unused.md'\narchive = 'records/relative-dir/../User History #1.md '\n" \
+    > "$dir/user-config.toml"
+  ln -s "$dir/user-config.toml" "$dir/.tasks-axi/config.toml"
   printf '## Archived 2026-12-01\n- [x] old-task - archived\n' > "$data/User History #1.md "
   cat > "$data/backlog.md" <<'MD'
 ## Queued
@@ -229,13 +240,17 @@ test_archive_fallback_and_backlog_relative_paths() {
   Also see instance/records/home-relative/report.md.
   See [the audit](records/audit(v2)/report.md#findings) and [the nested audit](records/audit((v3))/report.md).
   The [results](records/results\(v2\).md) are available.
+  The bare references are records/plain(v2)/report.md and records/plain-report(v2).md.
+  See records/relative-dir/../valid-parent/report.md.
+  These do not resolve locally: records/missing/../missing-parent/report.md and records/link/../symlink-parent/report.md.
 MD
   printf '  The absolute address is <%s>.\n' "$data/absolute.md" >> "$data/backlog.md"
   stop_silently "$dir" "$NOW" FM_DATA_OVERRIDE="$data"
   stop_silently "$dir" "$DUE" FM_DATA_OVERRIDE="$data"
-  assert_alerts "$dir" 4 instance/records/unfiled.md instance/records/url-only.md \
-    instance/records/wrong-alias.md instance/records/audit
-  pass "the user archive fallback and backlog-relative link destinations file their work"
+  assert_alerts "$dir" 7 instance/records/unfiled.md instance/records/url-only.md \
+    instance/records/wrong-alias.md instance/records/audit instance/records/plain \
+    instance/records/missing-parent instance/records/symlink-parent
+  pass "symlinked user config selects the archive and complete home-local paths file their work"
 }
 
 test_indeterminate_archive_logs_diagnostic() {
@@ -365,14 +380,20 @@ test_unavailable_sources_block_alerts() {
   ln -s "$dir/outside" "$dir/home/archive-dir"
   printf '[markdown]\narchive = "archive-dir/not-created.md"\n' > "$dir/home/.tasks.toml"
   stop_silently "$dir" "$DUE"
+  printf '## Archived 2026-12-04\n- [x] orphan - archive reached only after erasing a path component\n' > "$data/history.md"
+  printf '[markdown]\narchive = "data/absent/../history.md"\n' > "$dir/home/.tasks.toml"
+  stop_silently "$dir" "$DUE"
+  printf '[markdown]\narchive = "archive-dir/../data/history.md"\n' > "$dir/home/.tasks.toml"
+  stop_silently "$dir" "$DUE"
+  rm "$data/history.md"
   printf '[markdown]\narchive = "data/configured.md"\n' > "$dir/home/.tasks.toml"
   mkdir "$data/configured.md"
   stop_silently "$dir" "$DUE"
   rmdir "$data/configured.md"
   printf '\377\n' >> "$data/done-archive.md"
   stop_silently "$dir" "$DUE"
-  assert_equals 7 "$(grep -c 'unfiled-work check skipped:' "$log")" "each unavailable source must produce one diagnostic"
-  assert_equals 7 "$(wc -l < "$log" | tr -d ' ')" "an unavailable source must not produce an alert"
+  assert_equals 9 "$(grep -c 'unfiled-work check skipped:' "$log")" "each unavailable source must produce one diagnostic"
+  assert_equals 9 "$(wc -l < "$log" | tr -d ' ')" "an unavailable source must not produce an alert"
   cmp "$ledger" "$dir/before-unavailable" || fail "an unavailable source changed the observation ledger"
   rm "$data/done-archive.md"
   stop_silently "$dir" "$DUE"
@@ -415,6 +436,32 @@ test_nonowner_is_inert() {
   pass "only the lock-owning session may log overdue work"
 }
 
+test_replaced_owner_cannot_publish_stop_results() {
+  local dir ledger
+  dir=$(make_case replaced-owner)
+  ledger="$dir/home/state/.unfiled-work-seen"
+  mkdir "$dir/home/data/orphan"
+  stop_silently "$dir" "$NOW"
+  cp "$ledger" "$dir/before-replacement"
+
+  mkdir "$dir/home/data/incoming"
+  stop_silently "$dir" "$DUE" TEST_STOP_REPLACE_OWNER=1
+  [ "$(cat "$dir/home/state/.lock")" != "$$" ] || fail "the test must replace the admitted owner"
+  assert_alerts "$dir" 0
+  cmp "$ledger" "$dir/before-replacement" || fail "a replaced owner published updated observation state"
+
+  printf '%s\n' "$$" > "$dir/home/state/.lock"
+  rmdir "$dir/home/data/orphan" "$dir/home/data/incoming"
+  stop_silently "$dir" "$DUE" TEST_STOP_REPLACE_OWNER=1
+  cmp "$ledger" "$dir/before-replacement" || fail "a replaced owner retired observation state"
+
+  printf '%s\n' "$$" > "$dir/home/state/.lock"
+  printf 'backend = "beads"\n' > "$dir/home/.tasks.toml"
+  stop_silently "$dir" "$DUE" TEST_STOP_REPLACE_OWNER=1
+  assert_alerts "$dir" 0
+  pass "owner replacement prevents alert, diagnostic, and observation writes"
+}
+
 command -v jq >/dev/null 2>&1 || fail "test host must provide jq"
 command -v perl >/dev/null 2>&1 || fail "test host must provide perl"
 test_clock_and_once_only
@@ -429,3 +476,4 @@ test_committed_alert_survives_interrupted_ledger_update
 test_unavailable_sources_block_alerts
 test_stop_log_is_local_and_private
 test_nonowner_is_inert
+test_replaced_owner_cannot_publish_stop_results
