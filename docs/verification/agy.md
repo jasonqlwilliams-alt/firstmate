@@ -193,6 +193,7 @@ not ok - agy (1.5.18): idle composer never classified empty (last verdict: pendi
 
 The [redacted screen](agy-composer/tmux-first-use-1.5.18.ansi) has its [cursor](agy-composer/tmux-first-use-1.5.18.cursor) at column 2, row 27.
 The wrapped-input capture is deferred until the agy classifier recognizes the tmux palette mode hint and the guard can confirm an idle, empty composer before typing.
+In offline Gemini API mode on agy 1.5.24, typing removes `? for shortcuts`, so the guard classifies the visible draft as `unknown` and the doorbell withholds Enter.
 The current guard exercises the doorbell's classifier on live drafts and keeps the probe text in the composer.
 Run it with both opt-ins.
 
@@ -206,8 +207,8 @@ On normal exit or a handled signal such as TERM, the guard attempts to unlink th
 SIGKILL can interrupt cleanup, so the next enabled run checks for abandoned guard profiles under the same `TMPDIR` (default `/tmp`) before creating a new profile.
 The guard owns the profile marker, so the shared fixture sweep leaves it in place.
 Cleanup preserves active runs and only stops a tmux server in the same socket directory when its session workspace matches the profile.
-It removes the profile and marker after a successful stop or after establishing that the socket has no server for that profile.
-An inconclusive lookup or failed stop leaves the marker for a later enabled run to retry.
+After confirming tmux has stopped for that profile, cleanup uses `flock` to wait up to five seconds for the isolated process to release its profile lock before removing the files.
+An inconclusive lookup, failed stop, or profile that cannot be removed leaves the marker for a later enabled run to retry.
 Set `FM_AGY_COMPOSER_LIVE_CAPTURE_DIR` to save each wrapped screen and its cursor geometry together in a new subdirectory.
 The export uses the frame checked for wrapping and blanks the rows above the opening composer rule while preserving cursor coordinates.
 [`tests/fm-composer-lib.test.sh`](../../tests/fm-composer-lib.test.sh) uses the recorded rows and truecolor values to check the classifier's verdicts, including refusal on plain-text and multirow captures.

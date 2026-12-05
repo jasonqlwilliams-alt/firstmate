@@ -43,7 +43,7 @@ if [ "${FM_AGY_COMPOSER_LIVE_OAUTH:-}" != 1 ]; then
   printf '%s\n' 'skip: live: set FM_AGY_COMPOSER_LIVE_OAUTH=1 to authorize an isolated copy of the agy sign-in token'
   exit 0
 fi
-fm_live_gate opt-in FM_AGY_COMPOSER_LIVE tmux agy unshare ip jq install
+fm_live_gate opt-in FM_AGY_COMPOSER_LIVE tmux agy unshare flock ip jq install
 
 REAL_TMUX=$(command -v tmux)
 SOCKET="fm-agy-live-$$"
@@ -73,12 +73,16 @@ remove_guard_profile() {  # <profile> <socket>
     fm_tmux_read_failure_status "$workspace" || lookup_status=$?
     [ "$lookup_status" -eq 1 ] || return 1
   fi
-  # Keep the owner record available if deleting any fixture contents fails.
-  for entry in "$profile"/* "$profile"/.[!.]* "$profile"/..?*; do
-    [ "$entry" = "$profile/.fm-agy-owner" ] && continue
-    rm -rf -- "$entry" 2>/dev/null || return 1
-  done
-  rm -rf -- "$profile" 2>/dev/null
+  # Stopping tmux can return before agy finishes writing its profile.
+  (
+    flock -x -w 5 9 || exit 1
+    # Keep the owner record available if deleting any fixture contents fails.
+    for entry in "$profile"/* "$profile"/.[!.]* "$profile"/..?*; do
+      [ "$entry" = "$profile/.fm-agy-owner" ] && continue
+      rm -rf -- "$entry" || exit 1
+    done
+    rm -rf -- "$profile"
+  ) 9<"$profile" 2>/dev/null
 }
 
 reap_abandoned_runs() {
@@ -284,7 +288,7 @@ verdict_is() {  # <want> <expected-pending> [fit-text]
   -e FM_AGY_OAUTH_SOURCE="$AGY_SRC/antigravity-oauth-token" \
   -e FM_AGY_OAUTH_COPY="$TOKEN_COPY" \
   -e FM_AGY_VERSION_FILE="$WORK/version" -e FM_AGY_EGRESS_FILE="$WORK/egress" \
-  -- unshare -rn "$WORK/launch.sh" 2>/dev/null \
+  -- flock --no-fork --shared "$WORK" unshare -rn "$WORK/launch.sh" 2>/dev/null \
   || fail "could not start the isolated tmux server"
 
 wait_for 20 test -s "$WORK/egress" || fail "isolated launcher did not complete egress checks and OAuth setup"
