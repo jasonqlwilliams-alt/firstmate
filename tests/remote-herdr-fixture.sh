@@ -25,6 +25,8 @@
 # Every invocation is appended verbatim to <log-file>, so a test reads back what
 # the remote pane received. Creating <send-fail-flag> makes every pane write
 # fail, which is how a test simulates an endpoint that cannot be reached.
+# Writing an error code to "<state-file>.tab-create-refused" makes tab create
+# refuse with that code, written to stderr in Herdr's own JSON error shape.
 
 install_remote_herdr_fixture() { # <remote-root> <state> <log> <send-fail> <socket>
   local remote_root=$1 state=$2 log=$3 send_fail=$4 socket=$5 script="$1/bin/herdr"
@@ -69,6 +71,10 @@ case "${1:-} ${2:-}" in
     ;;
   "tab list") jq_state --arg w "$ws" '{result:{tabs:[.tabs[]|select(.workspace_id==$w)]}}' ;;
   "tab create")
+    if [ -f "$STATE.tab-create-refused" ]; then
+      printf '{"id":"cli:tab:create","error":{"code":"%s","message":"fixture refused tab create"}}\n' "$(cat "$STATE.tab-create-refused")" >&2
+      exit 1
+    fi
     n=$(jq_state -r '.next'); tabid="$ws:t$n"; paneid="$ws:p$n"
     jq_state --arg w "$ws" --arg wlabel "$label" --arg cwd "$cwd" --arg tabid "$tabid" --arg paneid "$paneid" --arg terminal "term-$n" \
       '.tabs += [{tab_id:$tabid, label:$wlabel, workspace_id:$w, pane_id:$paneid, terminal_id:$terminal, cwd:$cwd}]

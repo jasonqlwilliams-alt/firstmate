@@ -571,10 +571,81 @@ test_sweep_reports_task_temp_creation_failure() {
   out=$(LC_ALL=C run_bootstrap "$tmuxfb:$fb" "$w/home" missing "$log")
   line=$(printf '%s\n' "$out" | grep '^SECONDMATE_LIVENESS: secondmate sm1: respawn failed' || true)
 
-  assert_contains "$line" 'respawn failed after recorded endpoint confidently missing: mkdir:' \
+  assert_contains "$line" 'respawn failed after recorded endpoint confidently missing: error: mkdir:' \
     "recovery failure should name the mkdir error"
   assert_contains "$line" "$task_tmp/gotmp" "recovery failure should name the blocked directory"
   pass "sweep: a blocked Go temp directory reports the mkdir error"
+}
+
+test_sweep_reports_vanished_brief_directory() {
+  local w fb tmuxfb log out line
+  w=$(new_world sweep-vanished-brief)
+  add_sm_home "$w" sm1 firstmate:fm-sm1
+  fb=$(make_toolchain "$w"); tmuxfb=$(make_liveness_tmux "$w")
+  log="$w/calls.log"; : > "$log"
+  cat > "$fb/dirname" <<'SH'
+#!/usr/bin/env bash
+set -eu
+if [ "${1:-}" = "$FM_TEST_VANISH_BRIEF/charter.md" ]; then
+  mv "$FM_TEST_VANISH_BRIEF" "$FM_TEST_VANISH_BRIEF.old"
+fi
+exec /usr/bin/dirname "$@"
+SH
+  chmod +x "$fb/dirname"
+
+  out=$(LC_ALL=C run_bootstrap "$tmuxfb:$fb" "$w/home" missing "$log" FM_TEST_VANISH_BRIEF="$w/sm1/data")
+  line=$(printf '%s\n' "$out" | grep '^SECONDMATE_LIVENESS: secondmate sm1: respawn failed' || true)
+
+  assert_present "$w/sm1/data.old/charter.md" "the brief directory was not moved before spawn entered it"
+  assert_contains "$line" "error: could not resolve brief directory for $w/sm1/data/charter.md:" \
+    "the directory failure needs an error line so a remote launch wrapper cannot hide it"
+  assert_contains "$line" "cd: $w/sm1/data: No such file or directory" "the liveness line lost the shell's error"
+  [ ! -s "$log" ] || fail "recovery created an endpoint despite the missing brief directory"
+  pass "sweep: a brief directory that vanishes during launch reports the underlying directory error"
+}
+
+test_sweep_reports_state_directory_failure() {
+  local mode w fb tmuxfb log state out line
+  for mode in replaced vanished; do
+    w=$(new_world "sweep-state-$mode")
+    add_sm_home "$w" sm1 firstmate:fm-sm1
+    fb=$(make_toolchain "$w"); tmuxfb=$(make_liveness_tmux "$w")
+    log="$w/calls.log"; : > "$log"
+    state="$w/home/state"
+    cat > "$fb/mkdir" <<'SH'
+#!/usr/bin/env bash
+set -eu
+if [ "$#" -eq 2 ] && [ "$1" = -p ] && [ "$2" = "$FM_TEST_STATE" ] &&
+  [ -d "$FM_TEST_STATE" ] && grep -q '^new-window ' "$FM_TMUX_CALL_LOG"; then
+  mv "$FM_TEST_STATE" "$FM_TEST_STATE.old"
+  case "$FM_TEST_STATE_FAILURE" in
+    replaced) : > "$FM_TEST_STATE" ;;
+    vanished) exit 0 ;;
+  esac
+fi
+exec /usr/bin/mkdir "$@"
+SH
+    chmod +x "$fb/mkdir"
+
+    out=$(LC_ALL=C run_bootstrap "$tmuxfb:$fb" "$w/home" missing "$log" \
+      FM_TEST_STATE="$state" FM_TEST_STATE_FAILURE="$mode")
+    line=$(printf '%s\n' "$out" | grep '^SECONDMATE_LIVENESS: secondmate sm1: respawn failed' || true)
+
+    assert_present "$state.old/sm1.meta" "the original state directory was not moved during launch"
+    case "$mode" in
+      replaced)
+        assert_contains "$line" "error: could not create secondmate state directory $state: mkdir:" \
+          "the state creation failure needs an error line so a remote launch wrapper cannot hide it"
+        assert_contains "$line" "File exists" "the liveness line lost the mkdir error"
+        ;;
+      vanished)
+        assert_contains "$line" "error: could not resolve secondmate state directory $state:" \
+          "the state directory resolution failure needs an error line so a remote launch wrapper cannot hide it"
+        assert_contains "$line" "cd: $state: No such file or directory" "the liveness line lost the shell's error"
+        ;;
+    esac
+  done
+  pass "sweep: a state directory lost during launch reports the underlying mkdir or cd error"
 }
 
 test_sweep_reports_retained_temp_root_after_failed_recovery() {
@@ -623,6 +694,48 @@ test_sweep_names_spawn_error_over_earlier_advisory() {
     *) fail "fixture drift: expected a sync advisory before the missing-brief refusal: $raw" ;;
   esac
   pass "sweep: failed relaunch names spawn's error over an earlier advisory"
+}
+
+# make_refusing_herdr <world>: a herdr stub whose recorded pane is confidently
+# gone and whose tab create refuses with Herdr's own JSON error on stderr
+# (the shape herdr 0.9.5 writes), so a Herdr relaunch fails inside the adapter.
+make_refusing_herdr() {
+  local fb="$1/herdr-fakebin"
+  mkdir -p "$fb"
+  cat > "$fb/herdr" <<'SH'
+#!/usr/bin/env bash
+case "${1:-} ${2:-}" in
+  "status --json") printf '{"client":{"version":"0.7.1","protocol":14},"server":{"running":true}}\n' ;;
+  "workspace list") printf '{"result":{"workspaces":[{"workspace_id":"w1","label":"2ndmate-sm1"}]}}\n' ;;
+  "tab list") printf '{"result":{"tabs":[]}}\n' ;;
+  "pane get") printf '{"error":{"code":"pane_not_found","message":"pane not found"}}\n'; exit 1 ;;
+  "tab create")
+    printf '{"id":"cli:tab:create","error":{"code":"workspace_not_found","message":"fixture refused tab create"}}\n' >&2
+    exit 1 ;;
+  *) printf 'unexpected herdr call: %s\n' "$*" >&2; exit 1 ;;
+esac
+SH
+  chmod +x "$fb/herdr"
+  printf '%s\n' "$fb"
+}
+
+test_sweep_names_herdr_tab_create_refusal_over_earlier_advisory() {
+  local w fb herdrfb jq_bin out line
+  jq_bin=$(type -P jq) || fail "jq is required for the Herdr liveness fixture"
+  case "$jq_bin" in /*) ;; *) jq_bin="$PWD/$jq_bin" ;; esac
+  w=$(new_world 'sweep herdr-refusal')
+  add_sm_home "$w" sm1 fmtest:w1:p9
+  printf 'backend=herdr\n' >> "$w/home/state/sm1.meta"
+  fb=$(make_toolchain "$w"); herdrfb=$(make_refusing_herdr "$w")
+  ln -s "$jq_bin" "$herdrfb/jq" || fail "could not expose jq to the Herdr liveness fixture"
+
+  out=$(PATH="$herdrfb:$fb:$BASE_PATH" TMUX='' HERDR_ENV='' HERDR_PANE_ID='' HERDR_SESSION=fmtest \
+    FM_BACKEND=herdr FM_HOME="$w/home" "$ROOT/bin/fm-bootstrap.sh" 2>&1)
+  line=$(printf '%s\n' "$out" | grep '^SECONDMATE_LIVENESS: secondmate sm1: respawn failed' || true)
+
+  assert_equals "SECONDMATE_LIVENESS: secondmate sm1: respawn failed after recorded endpoint confidently missing: error: herdr tab create for 'fm-sm1' in workspace w1 (session fmtest) failed: workspace_not_found: fixture refused tab create" \
+    "$line" "the liveness line should name Herdr's tab-create refusal"
+  pass "sweep: failed Herdr relaunch names Herdr's own tab-create diagnostic over an earlier advisory"
 }
 
 test_sweep_never_acts_on_unverified_harness_dead_reading() {
@@ -757,8 +870,11 @@ test_sweep_reports_missing_endpoint_relaunch_failure
 test_sweep_reports_exit_status_without_output
 test_sweep_reports_home_traversal_failure
 test_sweep_reports_task_temp_creation_failure
+test_sweep_reports_vanished_brief_directory
+test_sweep_reports_state_directory_failure
 test_sweep_reports_retained_temp_root_after_failed_recovery
 test_sweep_names_spawn_error_over_earlier_advisory
+test_sweep_names_herdr_tab_create_refusal_over_earlier_advisory
 test_sweep_never_acts_on_unverified_harness_dead_reading
 test_sweep_converges_no_retouch_once_alive
 test_sweep_skipped_under_detect_only

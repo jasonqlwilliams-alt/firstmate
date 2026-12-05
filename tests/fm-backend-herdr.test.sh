@@ -39,7 +39,8 @@ export FM_BACKEND_HERDR_SUBMIT_MIN_SLEEP=0
 # unit-separated args, to $FM_HERDR_LOG) and returns the canned response for
 # that call read from $FM_HERDR_RESPONSES/<n>.out, consumed IN ORDER (call 1
 # reads 1.out, call 2 reads 2.out, ...) so a test can script a short sequence
-# of calls precisely. A missing response file means "succeed with empty
+# of calls precisely. An optional <n>.err is written to stderr first, and an
+# optional <n>.exit makes that call exit with its status. A missing response file means "succeed with empty
 # stdout" (mirrors send-text/send-keys/pane close/tab close, which are silent
 # on success in the real CLI - verified in herdr-verification-p2.md).
 make_herdr_fakebin() {  # <dir> -> echoes fakebin dir
@@ -60,10 +61,26 @@ next=$(( $(cat "$COUNT_FILE" 2>/dev/null || echo 0) + 1 ))
 if [ "${FM_HERDR_STATEFUL_BOOT:-0}" = 1 ]; then
   case "${1:-}" in
     status)
+      if [ "${3:-}" = --session ] && [ -f "$RESP/server.exit" ]; then
+        if [ ! -f "$RESP/.attempted" ]; then
+          cat "$RESP/status-initial.err" >&2
+        elif [ ! -f "$RESP/.polled" ]; then
+          cat "$RESP/status-poll.err" >&2
+          touch "$RESP/.polled"
+        fi
+        exit 1
+      fi
       running=false; [ ! -f "$RESP/.running" ] || running=true
       printf '{"client":{"version":"0.7.1","protocol":14},"server":{"running":%s}}\n' "$running"
       exit 0 ;;
-    server) touch "$RESP/.running"; exit 0 ;;
+    server)
+      [ ! -f "$RESP/server.err" ] || cat "$RESP/server.err" >&2
+      if [ -f "$RESP/server.exit" ]; then
+        touch "$RESP/.attempted"
+        exit "$(cat "$RESP/server.exit")"
+      fi
+      touch "$RESP/.running"
+      exit 0 ;;
   esac
 fi
 if [ "${1:-}" = status ] && [ "${2:-}" = --json ] && [ "${FM_HERDR_SCRIPT_STATUS:-0}" != 1 ]; then
@@ -77,6 +94,7 @@ if [ "${1:-}" = terminal ] && [ "${2:-}" = title ] && [ "${3:-}" = clear ]; then
 fi
 n=$next
 echo "$n" > "$COUNT_FILE"
+[ ! -f "$RESP/$n.err" ] || cat "$RESP/$n.err" >&2
 if [ -f "$RESP/$n.exit" ]; then
   exit "$(cat "$RESP/$n.exit")"
 fi
@@ -1248,14 +1266,50 @@ test_container_ensure_starts_server_and_workspace() {
   # 2: workspace create -> w1, seeding default tab w1:t9 (real herdr returns
   # the seeded tab/pane ids in the SAME response - verified empirically).
   printf '{"result":{"workspace":{"workspace_id":"w1","label":"firstmate"},"tab":{"tab_id":"w1:t9"},"root_pane":{"pane_id":"w1:p9"}}}\n' > "$resp/2.out"
+  printf 'herdr: fixture startup advisory\n' > "$resp/server.err"
   fb=$(make_herdr_fakebin "$dir")
   out=$( PATH="$fb:$PATH" FM_HERDR_LOG="$log" FM_HERDR_RESPONSES="$resp" FM_HERDR_STATEFUL_BOOT=1 HERDR_SESSION=fmtest \
-    bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_container_ensure /tmp' "$ROOT" )
+    bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_container_ensure /tmp' "$ROOT" 2>&1 )
   [ "$out" = $'fmtest:w1\tw1:t9' ] || fail "container_ensure should echo '<session>:<workspace_id>\\t<seeded_default_tab_id>', got '$out'"
   assert_contains "$(cat "$log")" "HERDR_SESSION=fmtest"$'\x1f''server' "container_ensure did not start the herdr server"
   assert_contains "$(cat "$log")" $'\x1f''workspace'$'\x1f''create'$'\x1f''--cwd'$'\x1f''/tmp'$'\x1f''--label'$'\x1f''firstmate' \
     "container_ensure did not create the firstmate workspace with the given cwd"
   pass "fm_backend_herdr_container_ensure: version-gates, starts the server, ensures the firstmate workspace, echoes session:workspace_id + the seeded default tab id"
+}
+
+test_container_ensure_reports_setup_diagnostics() {
+  local dir log resp fb out
+  dir="$TMP_ROOT/container-setup-failure"; mkdir -p "$dir/responses"; log="$dir/log"; resp="$dir/responses"; : > "$log"
+  fb=$(make_herdr_fakebin "$dir")
+  printf '{"error":{"code":"status_unavailable","message":"cannot read client settings"}}\n' > "$resp/1.err"
+  printf '1\n' > "$resp/1.exit"
+  if out=$(PATH="$fb:$PATH" FM_HERDR_LOG="$log" FM_HERDR_RESPONSES="$resp" FM_HERDR_SCRIPT_STATUS=1 HERDR_SESSION=fmtest \
+    bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_container_ensure /tmp' "$ROOT" 2>&1); then
+    fail "container_ensure accepted a failed Herdr client preflight"
+  fi
+  assert_contains "$out" 'status_unavailable: cannot read client settings' "container_ensure lost the preflight refusal"
+
+  printf '0\n' > "$resp/.count"
+  printf '0\n' > "$resp/1.exit"
+  if out=$(PATH="$fb:$PATH" FM_HERDR_LOG="$log" FM_HERDR_RESPONSES="$resp" FM_HERDR_SCRIPT_STATUS=1 HERDR_SESSION=fmtest \
+    bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_container_ensure /tmp' "$ROOT" 2>&1); then
+    fail "container_ensure accepted a preflight with no client protocol"
+  fi
+  assert_contains "$out" 'status_unavailable: cannot read client settings' "invalid preflight output hid Herdr stderr"
+
+  printf '%s\n' 'herdr: starting fixture server' '{"error":{"code":"bind_failed","message":"socket permission denied"}}' > "$resp/server.err"
+  printf '1\n' > "$resp/server.exit"
+  printf 'herdr: initial status unavailable\n' > "$resp/status-initial.err"
+  printf 'herdr: final status cannot connect\n' > "$resp/status-poll.err"
+  if out=$(PATH="$fb:$PATH" FM_HERDR_LOG="$log" FM_HERDR_RESPONSES="$resp" FM_HERDR_STATEFUL_BOOT=1 HERDR_SESSION=fmtest \
+    bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_container_ensure /tmp' "$ROOT" 2>&1); then
+    fail "container_ensure succeeded after the Herdr server refused to bind"
+  fi
+  assert_contains "$out" 'did not report running within 10s' "container_ensure omitted the failed readiness outcome"
+  assert_not_contains "$out" 'bind_failed' "container_ensure captured detached server stderr"
+  assert_contains "$out" 'herdr: final status cannot connect' "silent polls displaced the last readable status refusal"
+  assert_not_contains "$out" 'herdr: initial status unavailable' "container_ensure reported an outdated status refusal"
+  pass "fm_backend_herdr_container_ensure: reports client and readiness diagnostics"
 }
 
 test_server_ensure_scrubs_home_and_harness_identity() {
@@ -1287,7 +1341,7 @@ test_server_ensure_scrubs_home_and_harness_identity() {
 # shell left waiting on it, would make the readers time out the same way the
 # seed readiness gate hung.
 test_server_ensure_releases_caller_capture_pipes() {
-  local dir fb marker stop pidfile launcher r1 r2 wrap_rc r1_rc r2_rc pid
+  local dir fb marker stop pidfile launcher r1 r2 wrap_rc r1_rc r2_rc pid='' stdout_target='' stderr_target=''
   [ -d /proc/self/fd ] || { echo "skip: /proc/self/fd not found (Linux-only server detach)"; return 0; }
   command -v python3 >/dev/null 2>&1 || fail "python3 is required to wait for capture-pipe EOF"
   dir="$TMP_ROOT/server-detach"; mkdir -p "$dir"
@@ -1320,16 +1374,20 @@ PY
   sleep 0.1
   PATH="$fb:$PATH" FM_HERDR_SERVER_MARKER="$marker" FM_HERDR_SERVER_STOP="$stop" \
     FM_HERDR_SERVER_PID="$pidfile" \
-    bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; exec 7>&1 8>&2; fm_backend_herdr_server_ensure fmtest >/dev/null 2>&1; rc=$?; printf "%s\n" "$!" > "$1"; printf "ENSURE_RETURNED\n"; exit "$rc"' "$ROOT" "$launcher" \
+    bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; exec 7>&1 8>&2; fm_backend_herdr_server_ensure fmtest diagnosed >/dev/null 2>&1; rc=$?; printf "%s\n" "$!" > "$1"; printf "ENSURE_RETURNED\n"; exit "$rc"' "$ROOT" "$launcher" \
     > "$dir/stdout.pipe" 2> "$dir/stderr.pipe"
   wrap_rc=$?
   wait "$r1"
   r1_rc=$?
   wait "$r2"
   r2_rc=$?
-  : > "$stop"
   if [ -f "$pidfile" ]; then
     pid=$(cat "$pidfile")
+    stdout_target=$(readlink "/proc/$pid/fd/1") || stdout_target=
+    stderr_target=$(readlink "/proc/$pid/fd/2") || stderr_target=
+  fi
+  : > "$stop"
+  if [ -n "$pid" ]; then
     kill "$pid" 2>/dev/null || true
     wait "$pid" 2>/dev/null || true
   fi
@@ -1338,6 +1396,8 @@ PY
   [ "$r2_rc" -eq 0 ] || fail "stderr capture pipe did not see EOF after server_ensure returned (rc=$r2_rc)"
   [ -n "${pid:-}" ] && [ "$pid" = "$(cat "$launcher")" ] \
     || fail "the backgrounded launcher should become the server with no waiting shell (server=${pid:-none} launcher=$(cat "$launcher" 2>/dev/null))"
+  assert_equals /dev/null "$stdout_target" "the detached server retained a stdout capture descriptor"
+  assert_equals /dev/null "$stderr_target" "the detached server retained a stderr capture descriptor"
   pass "fm_backend_herdr_server_ensure: a pipe-capturing caller gets EOF after Linux --fix starts the server"
 }
 
@@ -1393,6 +1453,7 @@ test_create_task_refuses_duplicate_label_when_agent_live() {
   printf '{"result":{"pane":{"pane_id":"w1:p2"}}}\n' > "$resp/3.out"
   # 4: agent get -> a genuinely registered, live agent (idle, not just working)
   printf '{"result":{"agent":{"agent_status":"idle"}}}\n' > "$resp/4.out"
+  printf 'herdr: advisory accompanying the agent response\n' > "$resp/4.err"
   # 5: pane process-info -> a live Pi process backs that registration (#4115)
   printf '%s\n' '{"result":{"type":"pane_process_info","process_info":{"pane_id":"w1:p2","shell_pid":4242,"foreground_process_group_id":4243,"foreground_processes":[{"pid":4243,"name":"node","argv0":"pi"}]}}}' > "$resp/5.out"
   fb=$(make_herdr_fakebin "$dir")
@@ -1401,6 +1462,7 @@ test_create_task_refuses_duplicate_label_when_agent_live() {
   status=$?
   [ "$status" -ne 0 ] || fail "create_task should still refuse when the duplicate's pane hosts a live (even idle) registered agent"
   assert_contains "$out" "already exists" "create_task did not report the duplicate label for a live agent"
+  assert_contains "$(cat "$log")" $'pane\x1fprocess-info' "the advisory prevented checking the process behind the agent registration"
   assert_not_contains "$(cat "$log")" $'\x1f''tab'$'\x1f''create' "create_task must not create a replacement tab when the duplicate is live"
   assert_not_contains "$(cat "$log")" $'\x1f''pane'$'\x1f''close' "create_task must not close a live agent's pane"
   pass "fm_backend_herdr_create_task: a same-labeled tab with a live (even idle) registered agent still refuses exactly as before"
@@ -1464,12 +1526,16 @@ test_create_task_closes_and_replaces_no_agent_husk() {
   printf '{"result":{"panes":[{"pane_id":"w1:p2","tab_id":"w1:t2","terminal_id":"term-2"}]}}\n' > "$resp/2.out"
   # 3: pane get -> the pane is alive (a session-restore restarts the shell)
   printf '{"result":{"pane":{"pane_id":"w1:p2"}}}\n' > "$resp/3.out"
+  printf 'herdr: advisory accompanying the pane response\n' > "$resp/3.err"
   # 4: agent get -> agent_not_found: nothing registered - a restored plain shell
-  printf '{"error":{"code":"agent_not_found","message":"agent target w1:p2 not found"}}\n' > "$resp/4.out"
+  printf '{"error":{"code":"agent_not_found","message":"agent target w1:p2 not found"}}\n' > "$resp/4.err"
+  printf '1\n' > "$resp/4.exit"
   # 5: tab create -> the replacement tab (created BEFORE the husk is closed)
   printf '{"result":{"tab":{"tab_id":"w1:t3"},"root_pane":{"pane_id":"w1:p3"}}}\n' > "$resp/5.out"
   cp "$resp/3.out" "$resp/6.out"
-  cp "$resp/4.out" "$resp/7.out"
+  cp "$resp/3.err" "$resp/6.err"
+  cp "$resp/4.err" "$resp/7.err"
+  cp "$resp/4.exit" "$resp/7.exit"
   cp "$resp/2.out" "$resp/8.out"
   printf '{"result":{"tabs":[{"tab_id":"w1:t3","label":"fm-husk2","workspace_id":"w1"}]}}\n' > "$resp/10.out"
   fb=$(make_herdr_fakebin "$dir")
@@ -1529,9 +1595,10 @@ EOF
 }
 
 test_create_task_refuses_when_preexisting_husk_tab_remains() {
-  local dir log resp fb out status
+  local dir log resp fb out status verification_failure expected
   dir="$TMP_ROOT/husk-close-fails"; mkdir -p "$dir/responses"; log="$dir/log"; resp="$dir/responses"; : > "$log"
-  printf '{"result":{"tabs":[{"tab_id":"w1:t2","label":"fm-stale-husk","workspace_id":"w1"}]}}\n' > "$resp/1.out"
+  printf '%s\n' '{"result":{"tabs":[]}}' \
+    '{"result":{"tabs":[{"tab_id":"w1:t2","label":"fm-stale-husk","workspace_id":"w1"}]}}' > "$resp/1.out"
   printf '{"result":{"panes":[{"pane_id":"w1:p2","tab_id":"w1:t2","terminal_id":"term-2"}]}}\n' > "$resp/2.out"
   printf '{"result":{"pane":{"pane_id":"w1:p2"}}}\n' > "$resp/3.out"
   printf '{"error":{"code":"agent_not_found","message":"agent target w1:p2 not found"}}\n' > "$resp/4.out"
@@ -1539,6 +1606,7 @@ test_create_task_refuses_when_preexisting_husk_tab_remains() {
   cp "$resp/3.out" "$resp/6.out"
   cp "$resp/4.out" "$resp/7.out"
   cp "$resp/2.out" "$resp/8.out"
+  printf '{"error":{"code":"tab_busy","message":"fixture refused to close the husk"}}\n' > "$resp/9.err"
   printf '1\n' > "$resp/9.exit"
   printf '{"result":{"tabs":[{"tab_id":"w1:t2","label":"fm-stale-husk","workspace_id":"w1"},{"tab_id":"w1:t3","label":"fm-stale-husk","workspace_id":"w1"}]}}\n' > "$resp/10.out"
   fb=$(make_herdr_fakebin "$dir")
@@ -1546,10 +1614,51 @@ test_create_task_refuses_when_preexisting_husk_tab_remains() {
     bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_create_task fmtest:w1 fm-stale-husk /tmp/proj' "$ROOT" 2>&1 )
   status=$?
   [ "$status" -ne 0 ] || fail "create_task must fail when a preexisting same-labeled husk remains after close-and-replace"
+  assert_contains "${out%%$'\n'*}" "tab close for w1:t2" "create_task did not attribute the refusal to the husk tab"
+  assert_contains "${out%%$'\n'*}" 'tab_busy: fixture refused to close the husk' "create_task discarded Herdr's tab-close refusal"
   assert_contains "$out" "failed to remove preexisting herdr tab" "create_task did not report the stale preexisting husk tab"
   assert_contains "$(cat "$log")" $'\x1f''tab'$'\x1f''close'$'\x1f''w1:t2' "create_task did not close the stale husk by tab id"
   assert_not_contains "$(cat "$log")" $'\x1f''pane'$'\x1f''close'$'\x1f''w1:p2' "create_task should not rely on pane close for a preexisting husk"
   pass "fm_backend_herdr_create_task: refuses success when a preexisting husk tab remains after replacement"
+
+  printf '0\n' > "$resp/.count"
+  printf '%s\n' '{"result":{"tabs":[]}}' \
+    '{"result":{"tabs":[{"tab_id":"w1:t3","label":"fm-stale-husk"}]}}' > "$resp/10.out"
+  out=$(PATH="$fb:$PATH" FM_HERDR_LOG="$log" FM_HERDR_RESPONSES="$resp" \
+    bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_create_task fmtest:w1 fm-stale-husk /tmp/proj' "$ROOT" 2>&1) \
+    || fail "a close refusal should not fail creation when verification proves the husk is gone"
+  assert_equals 'w1:t3 w1:p3' "$out" "a gone husk's refusal leaked into the successful launch response"
+
+  for verification_failure in malformed disconnected; do
+    printf '0\n' > "$resp/.count"
+    if [ "$verification_failure" = malformed ]; then
+      printf 'invalid tab inventory\n' > "$resp/10.out"
+      expected='could not parse herdr tab list output'
+    else
+      printf 'herdr: lost connection before verifying husk removal\n' > "$resp/10.err"
+      printf '1\n' > "$resp/10.exit"
+      expected='herdr: lost connection before verifying husk removal'
+    fi
+    if out=$(PATH="$fb:$PATH" FM_HERDR_LOG="$log" FM_HERDR_RESPONSES="$resp" \
+      bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_create_task fmtest:w1 fm-stale-husk /tmp/proj' "$ROOT" 2>&1); then
+      fail "create_task accepted unconfirmed husk removal after $verification_failure verification"
+    fi
+    assert_contains "${out%%$'\n'*}" 'tab_busy: fixture refused to close the husk' "verification hid the earlier close refusal"
+    assert_contains "${out%%$'\n'*}" 'could not verify herdr husk removal' "the launch diagnostic did not say removal was unconfirmed"
+    assert_contains "${out%%$'\n'*}" "$expected" "the launch diagnostic omitted the verification failure"
+    assert_equals "${out%%$'\n'*}" "$out" "wrapping the diagnostic could hide the unconfirmed removal outcome"
+    assert_not_contains "$out" 'failed to remove preexisting herdr tab' "unreadable verification claimed a tab remained"
+  done
+
+  printf '0\n' > "$resp/.count"
+  printf 'herdr: lost agent connection after creation\n' > "$resp/7.err"
+  printf '1\n' > "$resp/7.exit"
+  printf '{"result":{"tabs":[{"tab_id":"w1:t2","label":"fm-stale-husk"},{"tab_id":"w1:t3","label":"fm-stale-husk"}]}}\n' > "$resp/8.out"
+  if out=$(PATH="$fb:$PATH" FM_HERDR_LOG="$log" FM_HERDR_RESPONSES="$resp" \
+    bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_create_task fmtest:w1 fm-stale-husk /tmp/proj' "$ROOT" 2>&1); then
+    fail "create_task accepted a remaining husk after its agent could no longer be inspected"
+  fi
+  assert_contains "${out%%$'\n'*}" 'herdr: lost agent connection after creation' "the late agent refusal was lost"
 }
 
 test_create_task_leaves_a_husk_that_splits_during_creation() {
@@ -1572,6 +1681,15 @@ test_create_task_leaves_a_husk_that_splits_during_creation() {
   assert_contains "$out" "failed to remove preexisting herdr tab" "the occupied tab should be reported"
   assert_not_contains "$(cat "$log")" $'tab\x1fclose' "create_task tried to close the split tab"
   pass "fm_backend_herdr_create_task: a late split is preserved at the close boundary"
+
+  printf '0\n' > "$resp/.count"
+  printf 'herdr: lost pane list connection after creation\n' > "$resp/8.err"
+  printf '1\n' > "$resp/8.exit"
+  if out=$(PATH="$fb:$PATH" FM_HERDR_LOG="$log" FM_HERDR_RESPONSES="$resp" \
+    bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_create_task fmtest:w1 fm-husk /tmp/proj' "$ROOT" 2>&1); then
+    fail "create_task accepted a remaining husk after its panes could no longer be inspected"
+  fi
+  assert_contains "${out%%$'\n'*}" 'herdr: lost pane list connection after creation' "the close-time pane-list refusal was lost"
 }
 
 test_create_task_refuses_when_agent_state_ambiguous() {
@@ -1590,10 +1708,22 @@ test_create_task_refuses_when_agent_state_ambiguous() {
     bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_create_task fmtest:w1 fm-ambig1 /tmp/proj' "$ROOT" 2>&1 )
   status=$?
   [ "$status" -ne 0 ] || fail "create_task must refuse (fail-safe) when the agent state cannot be classified confidently, not treat it as a husk"
+  assert_contains "${out%%$'\n'*}" 'internal_error: transient failure' "create_task lost Herdr's initial agent refusal"
   assert_contains "$out" "already exists" "create_task did not report the duplicate label for an ambiguous state"
   assert_not_contains "$(cat "$log")" $'\x1f''tab'$'\x1f''create' "create_task must not create a replacement tab on an ambiguous read"
   assert_not_contains "$(cat "$log")" $'\x1f''pane'$'\x1f''close' "create_task must not close a pane whose state is ambiguous"
   pass "fm_backend_herdr_create_task: refuses (fail-safe) rather than guessing when the duplicate's agent state cannot be classified confidently"
+
+  mkdir "$dir/state"
+  printf '%s\n' 'window=fmtest:w1:p2' 'backend=herdr' 'kind=ship' 'herdr_terminal_id=term-2' > "$dir/state/owner.meta"
+  printf '0\n' > "$resp/.count"
+  printf 'herdr: could not inspect the recorded terminal\n' > "$resp/3.err"
+  printf '1\n' > "$resp/3.exit"
+  if out=$(PATH="$fb:$PATH" FM_HERDR_LOG="$log" FM_HERDR_RESPONSES="$resp" FM_STATE_OVERRIDE="$dir/state" \
+    bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_create_task fmtest:w1 fm-ambig1 /tmp/proj' "$ROOT" 2>&1); then
+    fail "create_task accepted a duplicate after its recorded identity could no longer be inspected"
+  fi
+  assert_contains "${out%%$'\n'*}" 'herdr: could not inspect the recorded terminal' "the identity refusal was lost"
 }
 
 test_create_task_husk_replacement_creates_before_closing() {
@@ -1623,6 +1753,28 @@ test_create_task_husk_replacement_creates_before_closing() {
   [ -n "$close_line" ] || fail "expected a 'tab close' call in the log"
   [ "$create_line" -lt "$close_line" ] || fail "REGRESSION: the husk tab was closed (line $close_line) before (or at the same time as) the replacement tab was created (line $create_line) - risks deleting the whole workspace if the husk was its only tab"
   pass "fm_backend_herdr_create_task: creates the replacement tab BEFORE closing the husk tab, never the reverse"
+
+  printf '0\n' > "$resp/.count"
+  printf 'herdr: connection lost during verification\n' > "$resp/8.err"
+  printf '1\n' > "$resp/8.exit"
+  if out=$(PATH="$fb:$PATH" FM_HERDR_LOG="$log" FM_HERDR_RESPONSES="$resp" \
+    bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_create_task fmtest:w1 fm-order1 /tmp/proj' "$ROOT" 2>&1); then
+    fail "create_task accepted an unverified husk removal"
+  fi
+  assert_equals "error: could not verify herdr husk removal for tab 'fm-order1' in workspace w1 (session fmtest): herdr: connection lost during verification" \
+    "$out" "create_task lost the reason husk removal could not be verified"
+  pass "fm_backend_herdr_create_task: failed verification reports Herdr's diagnostic"
+
+  printf '0\n' > "$resp/.count"
+  printf 'herdr: connection lost while inspecting a duplicate\n' > "$resp/2.err"
+  printf '1\n' > "$resp/2.exit"
+  if out=$(PATH="$fb:$PATH" FM_HERDR_LOG="$log" FM_HERDR_RESPONSES="$resp" \
+    bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_create_task fmtest:w1 fm-order1 /tmp/proj' "$ROOT" 2>&1); then
+    fail "create_task accepted a duplicate whose panes could not be listed"
+  fi
+  assert_contains "${out%%$'\n'*}" "herdr: connection lost while inspecting a duplicate" \
+    "create_task lost the reason the duplicate could not be inspected"
+  pass "fm_backend_herdr_create_task: failed duplicate inspection reports Herdr's diagnostic"
 }
 
 test_create_task_creates_and_parses_ids() {
@@ -1630,9 +1782,10 @@ test_create_task_creates_and_parses_ids() {
   dir="$TMP_ROOT/create-task"; mkdir -p "$dir/responses"; log="$dir/log"; resp="$dir/responses"; : > "$log"
   printf '{"result":{"tabs":[]}}\n' > "$resp/1.out"
   printf '{"result":{"tab":{"tab_id":"w1:t2"},"root_pane":{"pane_id":"w1:p2"}}}\n' > "$resp/2.out"
+  printf 'herdr: successful create advisory\n' > "$resp/2.err"
   fb=$(make_herdr_fakebin "$dir")
   out=$( PATH="$fb:$PATH" FM_HERDR_LOG="$log" FM_HERDR_RESPONSES="$resp" \
-    bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_create_task fmtest:w1 fm-newtask /tmp/proj' "$ROOT" )
+    bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_create_task fmtest:w1 fm-newtask /tmp/proj' "$ROOT" 2>&1 )
   [ "$out" = "w1:t2 w1:p2" ] || fail "create_task should echo '<tab_id> <pane_id>', got '$out'"
   assert_contains "$(cat "$log")" $'\x1f''tab'$'\x1f''create'$'\x1f''--workspace'$'\x1f''w1'$'\x1f''--cwd'$'\x1f''/tmp/proj'$'\x1f''--label'$'\x1f''fm-newtask' \
     "create_task did not call tab create with workspace/cwd/label"
@@ -1688,6 +1841,101 @@ test_create_task_creates_with_no_focus_flag() {
   assert_contains "$(cat "$log")" $'\x1f''tab'$'\x1f''create'$'\x1f''--workspace'$'\x1f''w1'$'\x1f''--cwd'$'\x1f''/tmp/proj'$'\x1f''--label'$'\x1f''fm-newtask'$'\x1f''--no-focus' \
     "create_task's tab create did not pass --no-focus"
   pass "fm_backend_herdr_create_task: tab create passes --no-focus"
+}
+
+# Herdr writes a refusal as a JSON error object on stderr (verified: herdr
+# 0.9.5, `tab create` against a session with no server). A creation failure
+# must forward that diagnostic inside the adapter's own error: line, so the
+# startup liveness sweep names it instead of an earlier advisory.
+test_create_task_forwards_herdr_tab_create_diagnostic() {
+  local dir resp fb out status
+  dir="$TMP_ROOT/create-task-diag"; mkdir -p "$dir/responses"; resp="$dir/responses"; : > "$dir/log"
+  printf '{"result":{"tabs":[]}}\n' > "$resp/1.out"
+  printf '%s\n' '{"id":"cli:tab:create","error":{"code":"server_not_running","message":"no herdr server is running\nPermission denied opening the socket"}}' > "$resp/2.err"
+  printf '1\n' > "$resp/2.exit"
+  fb=$(make_herdr_fakebin "$dir")
+  out=$( PATH="$fb:$PATH" FM_HERDR_LOG="$dir/log" FM_HERDR_RESPONSES="$resp" \
+    bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_create_task fmtest:w1 fm-newtask /tmp/proj' "$ROOT" 2>&1 )
+  status=$?
+  [ "$status" -ne 0 ] || fail "create_task should fail when herdr refuses tab create"
+  assert_equals "error: herdr tab create for 'fm-newtask' in workspace w1 (session fmtest) failed: server_not_running: no herdr server is running Permission denied opening the socket" \
+    "$out" "create_task did not forward herdr's tab-create diagnostic as one error line"
+
+  dir="$TMP_ROOT/create-task-diag-text"; mkdir -p "$dir/responses"; resp="$dir/responses"; : > "$dir/log"
+  printf '{"result":{"tabs":[]}}\n' > "$resp/1.out"
+  printf '\nherdr: socket closed\nsecond line\n' > "$resp/2.err"
+  printf '1\n' > "$resp/2.exit"
+  : > "$dir/unusable-tmpdir"
+  fb=$(make_herdr_fakebin "$dir")
+  if out=$(PATH="$fb:$PATH" FM_HERDR_LOG="$dir/log" FM_HERDR_RESPONSES="$resp" TMPDIR="$dir/unusable-tmpdir" \
+    bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_create_task fmtest:w1 fm-newtask /tmp/proj' "$ROOT" 2>&1); then
+    fail "create_task succeeded after a tab-create refusal with an unusable TMPDIR"
+  fi
+  assert_equals "error: herdr tab create for 'fm-newtask' in workspace w1 (session fmtest) failed: herdr: socket closed" \
+    "$out" "create_task lost the first nonblank plain-text diagnostic with an unusable TMPDIR"
+
+  dir="$TMP_ROOT/create-task-diag-silent"; mkdir -p "$dir/responses"; resp="$dir/responses"; : > "$dir/log"
+  printf '{"result":{"tabs":[]}}\n' > "$resp/1.out"
+  printf '3\n' > "$resp/2.exit"
+  fb=$(make_herdr_fakebin "$dir")
+  out=$( PATH="$fb:$PATH" FM_HERDR_LOG="$dir/log" FM_HERDR_RESPONSES="$resp" \
+    bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_create_task fmtest:w1 fm-newtask /tmp/proj' "$ROOT" 2>&1 )
+  assert_equals "error: herdr tab create for 'fm-newtask' in workspace w1 (session fmtest) failed: no diagnostic (herdr exit status 3)" \
+    "$out" "create_task did not name the exit status of a silent herdr failure"
+  pass "fm_backend_herdr_create_task: a failed tab create forwards herdr's own diagnostic"
+}
+
+test_create_task_forwards_herdr_tab_list_diagnostic() {
+  local dir resp fb out
+  dir="$TMP_ROOT/tab-list-diag"; mkdir -p "$dir/responses"; resp="$dir/responses"; : > "$dir/log"
+  printf '{"error":{"code":"server_not_running","message":"no herdr server is running"}}\n' > "$resp/1.err"
+  printf '1\n' > "$resp/1.exit"
+  fb=$(make_herdr_fakebin "$dir")
+  if out=$(PATH="$fb:$PATH" FM_HERDR_LOG="$dir/log" FM_HERDR_RESPONSES="$resp" \
+    bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_create_task fmtest:w1 fm-newtask /tmp/proj' "$ROOT" 2>&1); then
+    fail "create_task should fail when Herdr stops before the initial tab list"
+  fi
+  assert_equals "error: herdr tab list for 'fm-newtask' in workspace w1 (session fmtest) failed: server_not_running: no herdr server is running" \
+    "$out" "create_task did not forward the reason it could not list tabs"
+  assert_not_contains "$(cat "$dir/log")" $'tab\x1fcreate' "create_task operated after the initial tab list failed"
+  pass "fm_backend_herdr_create_task: a failed initial tab list reports Herdr's diagnostic"
+}
+
+test_container_ensure_forwards_herdr_workspace_create_diagnostic() {
+  local dir resp fb out status
+  dir="$TMP_ROOT/container-diag"; mkdir -p "$dir/responses"; resp="$dir/responses"; : > "$dir/log"
+  # status --json is answered by the fakebin itself; 1: workspace list (empty)
+  printf '%s\n' '{"result":{"workspaces":[]}}' '{"result":{"workspaces":[]}}' > "$resp/1.out"
+  printf '{"id":"cli:workspace:create","error":{"code":"invalid_cwd","message":"cwd does not exist"}}\n' > "$resp/2.err"
+  printf '1\n' > "$resp/2.exit"
+  fb=$(make_herdr_fakebin "$dir")
+  out=$( PATH="$fb:$PATH" FM_HERDR_LOG="$dir/log" FM_HERDR_RESPONSES="$resp" HERDR_SESSION=fmtest \
+    bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_container_ensure /tmp/proj other-home' "$ROOT" 2>&1 )
+  status=$?
+  [ "$status" -ne 0 ] || fail "container_ensure should fail when herdr refuses workspace create"
+  assert_contains "$(printf '%s\n' "$out" | head -n 1)" \
+    "error: herdr workspace create for 'firstmate' in session 'fmtest' failed: invalid_cwd: cwd does not exist" \
+    "container_ensure did not lead with herdr's workspace-create diagnostic"
+  pass "fm_backend_herdr_container_ensure: a failed workspace create forwards herdr's own diagnostic"
+
+  : > "$dir/log"
+  printf '0\n' > "$resp/.count"
+  printf 'herdr: workspace inventory unavailable\n' > "$resp/1.err"
+  printf '1\n' > "$resp/1.exit"
+  if out=$(PATH="$fb:$PATH" FM_HERDR_LOG="$dir/log" FM_HERDR_RESPONSES="$resp" HERDR_SESSION=fmtest \
+    bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_container_ensure /tmp/proj other-home' "$ROOT" 2>&1); then
+    fail "container_ensure succeeded after both workspace calls failed"
+  fi
+  assert_contains "${out%%$'\n'*}" 'invalid_cwd: cwd does not exist' "container_ensure did not report the create refusal"
+  assert_contains "${out%%$'\n'*}" 'herdr: workspace inventory unavailable' "container_ensure lost the workspace list refusal"
+
+  printf '0\n' > "$resp/.count"
+  rm -f "$resp/2.err" "$resp/2.exit"
+  printf '{"result":{"workspace":{"workspace_id":"w3"},"tab":{"tab_id":"w3:t1"}}}\n' > "$resp/2.out"
+  out=$(PATH="$fb:$PATH" FM_HERDR_LOG="$dir/log" FM_HERDR_RESPONSES="$resp" HERDR_SESSION=fmtest \
+    bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_container_ensure /tmp/proj other-home' "$ROOT" 2>&1) \
+    || fail "an unavailable workspace inventory prevented a successful create"
+  assert_equals $'fmtest:w3\tw3:t1' "$out" "inventory diagnostics leaked into successful workspace creation"
 }
 
 # --- default-on disposable presentation projection --------------------------
@@ -4948,6 +5196,7 @@ case "$1 $2" in
       identity=term-foreign
     fi
     printf '{"result":{"pane":{"pane_id":"w1:p2","terminal_id":"%s","foreground_cwd":"/unrelated"}}}\n' "$identity"
+    if [ "${FM_TEST_PANE_ADVISORY:-0}" = 1 ]; then printf 'herdr: advisory accompanying the pane identity\n' >&2; fi
     ;;
   'agent get')
     state=idle
@@ -4979,7 +5228,7 @@ SH
     . "$ROOT/bin/fm-backend.sh"
     fm_backend_source herdr || fail "could not load the Herdr adapter"
     local target=fmtest:w1:p2
-    [ "$(FM_BACKEND_HERDR_ENDPOINT_META="$state/worker.meta" fm_backend_agent_state herdr "$target")" = alive ] ||
+    [ "$(FM_TEST_PANE_ADVISORY=1 FM_BACKEND_HERDR_ENDPOINT_META="$state/worker.meta" fm_backend_agent_state herdr "$target")" = alive ] ||
       fail "matching worker should be alive"
     out=$("$ROOT/bin/fm-peek.sh" "$target" 5 2>/dev/null)
     [ "$out" = 'captured worker' ] || fail "explicit metadata-matched target did not capture: $out"
@@ -5635,6 +5884,7 @@ test_session_ignores_a_lab_owned_by_an_unrelated_process
 test_container_ensure_never_reaches_the_live_session_from_a_lab
 test_container_ensure_refuses_an_ambiguous_home_label
 test_container_ensure_starts_server_and_workspace
+test_container_ensure_reports_setup_diagnostics
 test_server_ensure_scrubs_home_and_harness_identity
 test_server_ensure_releases_caller_capture_pipes
 test_container_ensure_reuses_existing_workspace
@@ -5657,6 +5907,9 @@ test_create_task_refuses_when_agent_state_ambiguous
 test_create_task_husk_replacement_creates_before_closing
 test_create_task_creates_and_parses_ids
 test_create_task_creates_with_no_focus_flag
+test_create_task_forwards_herdr_tab_create_diagnostic
+test_create_task_forwards_herdr_tab_list_diagnostic
+test_container_ensure_forwards_herdr_workspace_create_diagnostic
 test_presentation_defaults_on_at_or_above_the_floor
 test_presentation_default_falls_back_below_the_floor
 test_presentation_unreadable_release_falls_back
