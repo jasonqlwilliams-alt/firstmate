@@ -90,6 +90,19 @@ A failed or suppressed auto-arm can start an untracked recovery turn without a p
 
 The [watcher-gap regression](../tests/fm-turn-gap-check.test.sh) covers both alert checkpoints and checks that the pending inbox note and wake queue survive them.
 
+## Unfiled-work alert
+
+[`fm-unfiled-work-check.sh`](../bin/fm-unfiled-work-check.sh) runs at the Claude primary's `Stop` hook under the same primary-home and session-owner gates as the watcher-gap alert.
+It flags work absorbed into a home's `data/` that never reached the backlog: a `data/<id>/` directory holding a top-level `brief.md`, `launch-brief.md`, `report.md`, `note.md`, or `notes.md` whose id has no backlog row in any state.
+Rows count from the markdown backlog and its Done archive, including an archive configured in the home's `.tasks.toml`, or from `tasks-axi list` for another adapter.
+Registered secondmates, hidden or symlinked directories, and directories without one of those files are never flagged.
+A directory is flagged once its oldest such file is older than the grace period (`FM_UNFILED_WORK_GRACE`, 30 minutes by default).
+Each flagged directory gets one `unfiled-work:` entry in the [stop log](#claude-watcher-gap-alert), and the hook returns one nonblocking `Firstmate notice:` naming them.
+A directory is flagged once per change: adding, removing, or rewriting one of its top-level files re-arms it, and filing it retires the record.
+If the stop-log append fails, the notice says so and the directory stays armed for the next `Stop`.
+The check never creates, edits, or moves backlog rows or data files, and stays inert in a home with no readable backlog.
+Because it runs only at `Stop`, a directory that crosses the grace period is reported at the next turn end.
+
 ## Recorded endpoint loss
 
 On Herdr and Zellij, the watcher checks recorded endpoints per task, even when multiple task records share one pane target.
