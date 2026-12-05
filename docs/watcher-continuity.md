@@ -96,11 +96,9 @@ The [watcher-gap regression](../tests/fm-turn-gap-check.test.sh) covers both ale
 The check considers top-level directories and Markdown files in `data/`.
 A backlog item in any state files the entry by its exact ID, using the filename stem for a standalone Markdown file, or by a path reference in the item's title, body, or artifact links.
 For a directory, a reference to a file beneath it also counts.
-The Markdown lookup includes the default Done archive and the archive selected by the project's `.tasks.toml` or the user-level `~/.tasks-axi/config.toml` fallback, including preserved rows from any archived task state.
-If the configured archive cannot be resolved, the hook records the reason for skipping the scan in the home-local stop log.
-Other backends supply their items and artifact links in one home-bound `tasks-axi list` when the scan finds eligible entries.
-If the listing truncates any titles or bodies, the check preserves the state of unmatched entries until a complete lookup can establish whether they are filed.
-If the list exceeds its deadline, the hook records one diagnostic in the home-local stop log and skips the scan.
+The check supports Markdown backlogs and reads the full text of the active backlog, the default Done archive, and the archive selected by the project's `.tasks.toml` or the user-level `~/.tasks-axi/config.toml` fallback.
+Rows from any archived task state count as filing evidence.
+An unsupported backend or an unresolved or unreadable Markdown source skips the check and records one diagnostic per Stop in the private home-local log.
 The exclusions are hidden entries, symlinks, registered secondmates and secondmate charters, the backlog and its archives, `note-archive.md`, `charter.md`, `captain.md`, `captain-shared.md`, `learnings.md`, `memory-archive.md`, `projects.md`, `secondmates.md`, `system-state.md`, dated `status-report-YYYY-MM-DD.md` files, and the `extensions/`, `handoff/`, `remote-secondmates/`, and `session-handoffs/` directories.
 At the first Stop that confirms an entry is unfiled, the check records its first-seen time in the home's state directory.
 At the first Stop at least 30 minutes later with a complete backlog lookup that still shows no filing, the check appends one `unfiled-work:` line to the private home-local `turn-gap.log`.

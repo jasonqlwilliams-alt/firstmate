@@ -17,7 +17,7 @@ fm_primary_scope_matches "$FM_ROOT" "$STATE" || exit 0
 # shellcheck source=bin/fm-hook-host-lib.sh
 . "$SCRIPT_DIR/fm-hook-host-lib.sh"
 fm_hook_payload_is_foreign_host "$PAYLOAD" && exit 0
-[ -d "$DATA" ] && [ ! -L "${DATA%/}" ] && [ ! -L "${STATE%/}" ] || exit 0
+[ ! -L "${STATE%/}" ] || exit 0
 # shellcheck source=bin/fm-wake-lib.sh
 FM_WAKE_NO_MKDIR=1 . "$SCRIPT_DIR/fm-wake-lib.sh"
 # shellcheck source=bin/fm-session-lock-lib.sh
@@ -32,25 +32,28 @@ fm_session_hook_owns_lock "$STATE" || exit 0
 
 home=$(fm_backlog_canonical_existing "$FM_HOME") || exit 0
 state=$(fm_backlog_canonical_existing "$STATE") || exit 0
-data=$(fm_backlog_data_absolute "$DATA" 2>/dev/null) || exit 0
 case "$state" in "$home"/*) ;; *) exit 0 ;; esac
-case "$data" in "$home"/*) ;; *) exit 0 ;; esac
-root=$(fm_backlog_root "$data") || exit 0
+data=
+if [ ! -L "${DATA%/}" ]; then
+  data=$(fm_backlog_data_absolute "$DATA" 2>/dev/null) || data=
+  case "$data" in "$home"/*) ;; *) data= ;; esac
+fi
+root=
 backend=
-if fm_backlog_config_present "$root" "$home"; then
+if [ -n "$data" ] && root=$(fm_backlog_root "$data") && fm_backlog_config_present "$root" "$home"; then
   if fm_backlog_backend_manual "${FM_CONFIG_OVERRIDE:-$home/config}"; then
     export TASKS_AXI_BACKEND=markdown
   fi
   backend=$(fm_tasks_axi_backend "$root" 2>/dev/null) || backend=
 fi
 backlog_bound=0
-if [ -n "$backend" ] && fm_backlog_source_present "$data" "$data" "$root" "$home"; then
+if [ "$backend" = markdown ] && fm_backlog_source_present "$data" "$data" "$root" "$home"; then
   backlog_bound=1
 fi
 
 secondmates=
 registry="$data/secondmates.md"
-if [ -e "$registry" ] || [ -L "$registry" ]; then
+if [ "$backlog_bound" = 1 ] && { [ -e "$registry" ] || [ -L "$registry" ]; }; then
   [ -f "$registry" ] && [ ! -L "$registry" ] && [ -r "$registry" ] || exit 0
   secondmates=$(
     while IFS= read -r line || [ -n "$line" ]; do
