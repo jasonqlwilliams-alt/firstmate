@@ -54,8 +54,17 @@ fm_session_mutation_allowed() { # <action>
       fm_session_network_worker_owns_claim "$STATE" && exit 0
     else
       case "$action" in
-        fm-wake-drain|fm-branch-outcome-index|fm-watch)
+        fm-wake-drain|fm-branch-outcome-index)
           fm_afk_daemon_owns_supervision "$STATE" "$PPID" && exit 0 ;;
+        fm-watch)
+          if fm_afk_daemon_owns_supervision "$STATE" "$PPID"; then
+            if fm_session_lock_read "$STATE/.lock"; then
+              case "$FM_SESSION_LOCK_KIND" in
+                launch|native) fm_session_owner_liveness "$FM_SESSION_LOCK_PID" "$FM_SESSION_LOCK_START" && exit 0 ;;
+              esac
+            fi
+            exit 3
+          fi ;;
       esac
       fm_session_lock_owned_by_self "$STATE" && exit 0
       fm_session_owner_context_present || exit 3

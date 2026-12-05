@@ -229,7 +229,7 @@ fm_run_startup_deadline() {  # [--deadline-only] <seconds> <command...>; called 
       try {
         process.kill(-group, "SIGKILL");
       } catch (error) {
-        if (error.code !== "ESRCH") throw error;
+        if (error.code !== "ESRCH" && error.code !== "EPERM") throw error;
       }
     }
     function sessionGroups(session) {
@@ -299,34 +299,38 @@ for row in rows.splitlines():
       const session = child.pid;
       child = undefined;
       killGroup(session);
-      let scanRetryUntil;
+      const reapUntil = performance.now() + 5000;
+      let holdReported = false;
+      function reportHold(reason) {
+        if (holdReported) return;
+        holdReported = true;
+        const message = `NETWORK_CHECKS: startup cleanup unproven, claim held (${reason}). If the claim persists, restart the host before starting this home again.`;
+        if (diagnostic) {
+          try { writeFileSync(diagnostic, message + "\n", { flag: "wx" }); } catch {}
+        }
+        console.error(message);
+      }
       function reap() {
         let groups;
         try {
           groups = sessionGroups(session);
         } catch (error) {
-          if (scanRetryUntil === undefined) {
-            scanRetryUntil = performance.now() + 5000;
-            const message = `NETWORK_CHECKS: startup cleanup unproven, claim held (process scan: ${error.code ?? error.status ?? "error"}). If the claim persists, restart the host before starting this home again.`;
-            if (diagnostic) {
-              try { writeFileSync(diagnostic, message + "\n", { flag: "wx" }); } catch {}
-            }
-            console.error(message);
-          }
-          if (performance.now() < scanRetryUntil) {
-            setTimeout(reap, 100);
-          } else {
-            setInterval(() => {}, 2147483647);
-          }
+          reportHold(`process scan: ${error.code ?? error.status ?? "error"}`);
+        }
+        if (groups?.size === 0) {
+          process.exitCode = interrupted ?? (code === cloneRefreshTimedOut ? 0 : code)
+            ?? (exitSignal === "SIGKILL" ? 137 : 143);
           return;
         }
-        if (groups.size) {
+        if (groups) {
           for (const group of groups) killGroup(group);
-          setTimeout(reap, 20);
-          return;
         }
-        process.exitCode = interrupted ?? (code === cloneRefreshTimedOut ? 0 : code)
-          ?? (exitSignal === "SIGKILL" ? 137 : 143);
+        if (performance.now() < reapUntil) {
+          setTimeout(reap, groups ? 20 : 100);
+        } else {
+          reportHold("process groups still running");
+          setInterval(() => {}, 2147483647);
+        }
       }
       reap();
     });

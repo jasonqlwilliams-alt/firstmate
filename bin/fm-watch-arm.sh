@@ -421,29 +421,38 @@ watcher_shutdown_liveness() {
   fi
 }
 
-stop_watcher() {
-  local pid=$1 relation=$2 start signal status=0 stop_deadline state
-  start=$(fm_session_owner_token "$pid") || status=$?
-  [ "$status" -ne 2 ] || return 0
-  if [ "$status" -ne 0 ]; then
-    start=
-  elif [ "$relation" = predecessor ]; then
-    fm_watcher_lock_matches_pid "$STATE" "$WATCH" "$pid" "$FM_HOME" || start=
+watcher_shutdown_token() {
+  local pid=$1 relation=$2 start
+  start=$(fm_session_owner_token "$pid") || return $?
+  if [ "$relation" = predecessor ]; then
+    fm_watcher_lock_matches_pid "$STATE" "$WATCH" "$pid" "$FM_HOME" || return 1
   else
-    fm_pid_has_ancestor "$pid" "$ARM_PID" || start=
+    fm_pid_has_ancestor "$pid" "$ARM_PID" || return 1
   fi
+  printf '%s\n' "$start"
+}
+
+stop_watcher() {
+  local pid=$1 relation=$2 start= signal status stop_deadline state sent term_sent=0
   for signal in TERM CONT; do
-    status=0
-    watcher_shutdown_liveness "$pid" "$start" || status=$?
-    [ "$status" -ne 2 ] || return 0
-    if [ "$status" -eq 0 ] && [ -n "$start" ]; then
-      kill -s "$signal" "$pid" 2>/dev/null || true
-    fi
+    sent=0
     stop_deadline=$((SECONDS + 6))
     while [ "$SECONDS" -lt "$stop_deadline" ]; do
       status=0
-      watcher_shutdown_liveness "$pid" "$start" || status=$?
+      if [ -z "$start" ]; then
+        start=$(watcher_shutdown_token "$pid" "$relation") || status=$?
+      else
+        watcher_shutdown_liveness "$pid" "$start" || status=$?
+      fi
       [ "$status" -ne 2 ] || return 0
+      if [ "$status" -eq 0 ] && [ "$sent" -eq 0 ]; then
+        if [ "$signal" = CONT ] && [ "$term_sent" -eq 0 ]; then
+          kill -TERM "$pid" 2>/dev/null || true
+        fi
+        kill -s "$signal" "$pid" 2>/dev/null || true
+        term_sent=1
+        sent=1
+      fi
       sleep 0.1
     done
   done

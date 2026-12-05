@@ -1948,10 +1948,17 @@ event_wait_or_sleep() {
   fi
 
   if fm_session_owner_mode_active "$STATE"; then
-    watcher_start_capture --scratch-dir watcher_event_read "$first_backend" "$first_session" "$POLL" "$STATE" "${windows[@]}" < /dev/null \
-      && watcher_finish_capture || exit 1
-    rc=$FM_CAPTURE_RC
-    rec=$FM_CHECK_RESULT
+    rc=0
+    watcher_start_capture --scratch-dir watcher_event_read "$first_backend" "$first_session" "$POLL" "$STATE" "${windows[@]}" < /dev/null || rc=$?
+    case "$rc" in
+      0)
+        watcher_finish_capture || exit 1
+        rc=$FM_CAPTURE_RC
+        rec=$FM_CHECK_RESULT
+        ;;
+      1) rc=2 ;;
+      *) exit 1 ;;
+    esac
   else
     rec=$(FM_BACKEND_EVENTS_CAPABILITY_CONFIRMED=1 fm_backend_wait_transition "$first_backend" "$first_session" "$POLL" "$STATE" "${windows[@]}")
     rc=$?

@@ -1481,6 +1481,77 @@ SH
   pass "session lock: watcher readiness rejects a vanished initializing lock"
 }
 
+test_away_watcher_holds_claim_after_owner_exits() {
+  local home fakebin real_mv daemon old_pid launcher i
+  home=$(launch_owner_home away-watcher-claim)
+  fakebin=$(fm_fakebin "$home")
+  real_mv=$(command -v mv)
+  printf 'manual\n' > "$home/config/backlog-backend"
+  touch "$home/state/home-summary.json" "$home/state/.afk"
+  printf 'pending:downtime:fixture\n' > "$home/state/.watcher-down"
+  cat > "$fakebin/mv" <<'SH'
+#!/bin/bash
+if [ "${!#}" = "$FM_HOME/state/.watcher-down" ]; then
+  : > "$FM_HOME/recovery-entered"
+  for _ in $(seq 1 300); do
+    [ ! -e "$FM_HOME/allow-recovery" ] || exec "$FM_TEST_REAL_MV" "$@"
+    sleep 0.05
+  done
+  exit 1
+fi
+exec "$FM_TEST_REAL_MV" "$@"
+SH
+  cat > "$home/daemon" <<'SH'
+#!/bin/bash
+set -eu
+. "$FM_BIN/fm-wake-lib.sh"
+lock="$STATE/.supervise-daemon.lock"
+fm_lock_try_acquire "$lock"
+trap 'fm_lock_release "$lock"' EXIT
+fm_pid_identity "$$" > "$lock/pid-identity"
+printf '%s\n' "$$" > "$FM_HOME/daemon-ready"
+for _ in $(seq 1 300); do
+  [ ! -e "$FM_HOME/owner-exited" ] || break
+  sleep 0.05
+done
+[ -e "$FM_HOME/owner-exited" ] || exit 1
+"$FM_BIN/fm-watch.sh"
+SH
+  chmod +x "$fakebin/mv" "$home/daemon"
+  PATH="$fakebin:$PATH" FM_TEST_REAL_MV="$real_mv" FM_HOME="$home" FM_BIN="$ROOT/bin" \
+    "$ROOT/bin/fm-session-launch.sh" -- /bin/bash -ec '
+      "$FM_BIN/fm-lock.sh"
+      "$FM_HOME/daemon" > "$FM_HOME/daemon.out" 2>&1 &
+      for _ in $(seq 1 100); do
+        [ ! -s "$FM_HOME/daemon-ready" ] || exit 0
+        sleep 0.05
+      done
+      exit 1
+    ' || fail 'the old session did not start away supervision'
+  read -r daemon < "$home/daemon-ready"
+  OWNER_RECORD_PIDS="${OWNER_RECORD_PIDS:-} $daemon"
+  read -r old_pid < "$home/state/.lock"
+  : > "$home/owner-exited"
+  owner_fixture_wait "$home/recovery-entered"
+  FM_HOME="$home" FM_BIN="$ROOT/bin" "$ROOT/bin/fm-session-launch.sh" -- /bin/bash -ec '
+    : > "$FM_HOME/replacement-entered"
+    "$FM_BIN/fm-lock.sh"
+    grep -qF "check: rearm-resurface" "$FM_HOME/state/.watch-deliveries.log"
+  ' > "$home/replacement.out" 2>&1 &
+  launcher=$!
+  OWNER_RECORD_PIDS="${OWNER_RECORD_PIDS:-} $launcher"
+  owner_fixture_wait "$home/replacement-entered"
+  for i in $(seq 1 20); do
+    assert_equals "$old_pid" "$(cat "$home/state/.lock")" 'a replacement published during away watcher recovery'
+    sleep 0.05
+  done
+  : > "$home/allow-recovery"
+  owner_fixture_wait_for_exit "$launcher"
+  wait "$launcher" || fail "replacement failed after away watcher recovery: $(cat "$home/replacement.out")"
+  assert_grep 'check: rearm-resurface' "$home/daemon.out" 'the away watcher lost the pending recovery wake'
+  pass 'session lock: away watcher recovery fences a replacement after the original owner exits'
+}
+
 test_unbound_watch_restart_waits_for_predecessor() {
   local mode=${1:-slow} assertions=70 home fakebin real_mv real_mktemp real_sleep predecessor arm launcher i poll=1 reader=
   home=$(launch_owner_home "watch-restart-$mode")
@@ -1501,7 +1572,7 @@ fi
 exec "$FM_REAL_MV" "$@"
 SH
   chmod +x "$fakebin/mv"
-  if [ "$mode" = herdr ]; then
+  if [ "$mode" = herdr ] || [ "$mode" = herdr-fallback ]; then
     poll=15
     reader="$fakebin/event-reader"
     cat > "$fakebin/herdr" <<'SH'
@@ -1521,12 +1592,15 @@ SH
     chmod +x "$fakebin/herdr" "$reader"
     printf '%s\n' 'window=fixture:pane' 'backend=herdr' 'kind=ship' 'herdr_terminal_id=terminal' > "$home/state/crew.meta"
     assertions=10
-  elif [ "$mode" = sleep ]; then
+  fi
+  if [ "$mode" = sleep ] || [ "$mode" = herdr-fallback ]; then
     poll=15
     assertions=10
     cat > "$fakebin/mktemp" <<'SH'
 #!/bin/bash
-case "${!#}" in */.fm-check-output.*) exit 1 ;; esac
+case "${!#}" in
+  */.fm-check-output.*) : > "$FM_HOME/capture-refused"; exit 1 ;;
+esac
 exec "$FM_REAL_MKTEMP" "$@"
 SH
     cat > "$fakebin/sleep" <<'SH'
@@ -1561,6 +1635,13 @@ SH
     owner_fixture_wait "$home/plain-sleep-pid"
     reader=$(cat "$home/plain-sleep-pid")
     OWNER_RECORD_PIDS="${OWNER_RECORD_PIDS:-} $reader"
+  elif [ "$mode" = herdr-fallback ]; then
+    owner_fixture_wait "$home/plain-sleep-pid"
+    [ -e "$home/capture-refused" ] || fail 'Herdr polling did not exercise the scratch setup failure'
+    assert_absent "$home/event-reader-pid" 'a Herdr reader started despite failed scratch setup'
+    reader=$(cat "$home/plain-sleep-pid")
+    OWNER_RECORD_PIDS="${OWNER_RECORD_PIDS:-} $reader"
+    rm "$home/state/crew.meta"
   fi
   if [ "$mode" = stopped ]; then
     OWNER_RECORD_STOPPED_PID=$predecessor
@@ -1637,15 +1718,19 @@ test_unbound_watch_restart_accepts_exited_zombie() {
 if [ "${1:-}" = "/proc/$FM_TEST_WATCHER_PID/stat" ]; then
   if [ ! -e "$FM_HOME/watcher-identity-read" ]; then
     : > "$FM_HOME/watcher-identity-read"
-  elif [ ! -e "$FM_HOME/zombie-ready" ]; then
+  elif [ ! -e "$FM_HOME/token-probe-exercised" ]; then
+    if [ "$FM_TEST_ZOMBIE_MODE" = transient ]; then
+      : > "$FM_HOME/token-probe-exercised"
+      exit 1
+    fi
     kill -KILL "$FM_TEST_WATCHER_PID" || exit 1
     for _ in $(seq 1 100); do
       case "$(/bin/ps -p "$FM_TEST_WATCHER_PID" -o stat=)" in
-        Z*) : > "$FM_HOME/zombie-ready"; break ;;
+        Z*) : > "$FM_HOME/token-probe-exercised"; break ;;
       esac
       sleep 0.02
     done
-    [ -e "$FM_HOME/zombie-ready" ] || exit 1
+    [ -e "$FM_HOME/token-probe-exercised" ] || exit 1
     [ "$FM_TEST_ZOMBIE_MODE" != unavailable ] || exit 1
   fi
 fi
@@ -1657,7 +1742,7 @@ SH
     "$ROOT/bin/fm-watch-arm.sh" --restart > "$home/arm.out" 2>&1 &
   arm=$!
   OWNER_RECORD_PIDS="${OWNER_RECORD_PIDS:-} $arm"
-  owner_fixture_wait "$home/zombie-ready"
+  owner_fixture_wait "$home/token-probe-exercised"
   owner_fixture_wait_for_exit "$arm"
   wait "$arm" || fail "restart did not recognize the exited predecessor: $(cat "$home/arm.out")"
   assert_grep 'check: rearm-resurface' "$home/arm.out" 'restart did not reclaim the exited watcher'
@@ -1666,7 +1751,7 @@ SH
     || fail 'the zombie still prevented publication of a new owner'
   kill -TERM "$parent"
   wait "$parent" 2>/dev/null || true
-  pass "session lock: restart recognizes a zombie with a $mode initial token read"
+  pass "session lock: restart handles a $mode start-token read"
 }
 
 # The worker identity is readable state; only the worker's own descendants may
@@ -1741,6 +1826,7 @@ if command -v node >/dev/null 2>&1 && [ "$(uname -s)" = Linux ]; then
   test_unbound_watch_arm_holds_claim_until_confirmed legacy
   test_unbound_watch_arm_holds_claim_until_confirmed downtime
   test_unbound_watch_arm_holds_claim_until_confirmed queued
+  test_away_watcher_holds_claim_after_owner_exits
   test_failed_watcher_lock_cannot_confirm_old_beacon
   test_unbound_watch_restart_waits_for_predecessor
   test_unbound_watch_restart_waits_for_predecessor stopped
@@ -1748,8 +1834,10 @@ if command -v node >/dev/null 2>&1 && [ "$(uname -s)" = Linux ]; then
   test_unbound_watch_restart_waits_for_predecessor sleep
   test_unbound_watch_restart_accepts_exited_zombie exited
   test_unbound_watch_restart_accepts_exited_zombie unavailable
+  test_unbound_watch_restart_accepts_exited_zombie transient
   if command -v jq >/dev/null 2>&1; then
     test_unbound_watch_restart_waits_for_predecessor herdr
+    test_unbound_watch_restart_waits_for_predecessor herdr-fallback
   fi
   test_network_worker_identity_requires_worker_ancestry
 fi
