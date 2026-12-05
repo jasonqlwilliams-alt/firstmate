@@ -1231,7 +1231,7 @@ test_summary_publishes_before_a_sweep_exhausts_its_deadline
 # mutating after the claim can be reclaimed. A sweep that finishes on its own
 # leaves the servers it started alone.
 test_continuing_sweep_cannot_outlive_its_claim() {
-  local rec home root log daemon daemon_state deadline summary_sleep clone object i
+  local rec home root log daemon daemon_state deadline summary_sleep clone object i budget began elapsed
   local cases=(inner outer)
   rec=$(new_world continuing-sweep-claim)
   IFS='|' read -r home root log <<< "$rec"
@@ -1304,7 +1304,11 @@ SH
   fi
   for deadline in "${cases[@]}"; do
     summary_sleep=0
-    [ "$deadline" != outer ] || summary_sleep=4.5
+    budget=4
+    if [ "$deadline" = outer ]; then
+      summary_sleep=8
+      budget=10
+    fi
     clone=group
     if [ "$deadline" = maintenance ]; then
       clone="$home/clone"
@@ -1327,7 +1331,8 @@ SH
         || fail 'could not age the unreachable fixture objects'
     fi
     rm -f "$home/refresh-pid"
-    FM_HOME="$home" FM_ROOT_OVERRIDE="$root" FM_STARTUP_NETWORK_TIMEOUT=4 FM_HOME_SUMMARY_TIMEOUT=1 \
+    began=$SECONDS
+    FM_HOME="$home" FM_ROOT_OVERRIDE="$root" FM_STARTUP_NETWORK_TIMEOUT="$budget" FM_HOME_SUMMARY_TIMEOUT=1 \
       FM_FAKE_SUMMARY_SLEEP="$summary_sleep" FM_FAKE_CLONE_REFRESH="$clone" \
       fm_test_run_fixture "$root/bin/fm-session-launch.sh" -- "$home/owner" \
       || fail "the $deadline timeout launch fixture failed"
@@ -1342,6 +1347,12 @@ SH
           *) kill "$refresh_pid"; exit 1 ;;
         esac
       ' || fail "the successor could not acquire a clean claim after the $deadline timeout"
+    if [ "$deadline" = outer ]; then
+      elapsed=$((SECONDS - began))
+      [ "$elapsed" -ge "$((budget + 1))" ] &&
+        [ "$elapsed" -lt "$((summary_sleep + budget))" ] \
+        || fail "successor acquired after ${elapsed}s, outside the aggregate deadline window"
+    fi
     run_stage "$home" "$root" wait 15 >/dev/null || fail "the $deadline timeout sweep never settled"
     [ "$(sed -n 's/^state=//p' "$home/state/.startup-network.status")" = timeout ] \
       || fail "the sweep did not reach its $deadline timeout"

@@ -475,27 +475,24 @@ fi
 # stays our child for its whole life: we wait on it, so killing this arm (the
 # harness-tracked task) tears the watcher down too, and the watcher's eventual
 # wake exit propagates out so the harness re-notifies firstmate.
-child=
+unset child
 child_out=
-cleanup_child() {
-  if [ -n "$child" ] && fm_pid_alive "$child"; then
-    kill -TERM "$child" 2>/dev/null || true
+stop_child() {
+  local pid=${child-${!:-}} rc=0
+  trap '' HUP TERM INT
+  if [ -n "$pid" ]; then
+    kill -TERM "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || rc=$?
   fi
-  if [ -n "$child_out" ]; then
-    rm -f "$child_out" 2>/dev/null || true
-  fi
+  [ -z "$child_out" ] || rm -f "$child_out" 2>/dev/null || true
+  return "$rc"
 }
 
 # shellcheck disable=SC2329 # Invoked indirectly by the signal traps below.
 handle_arm_signal() {
   local signal=$1 rc=$2
-  trap '' HUP TERM INT
-  if [ -n "$child" ] && fm_pid_alive "$child"; then
-    kill -TERM "$child" 2>/dev/null || true
-    wait "$child" 2>/dev/null || true
-  fi
+  stop_child || true
   cycle_log_append "$rc" "$signal" arm-interrupted none
-  cleanup_child
   exit "$rc"
 }
 
@@ -578,8 +575,7 @@ while :; do
   if healthy_watcher && [ "$HEALTHY_PID" = "$child" ]; then
     cycle_refresh_lock_before
     if ! handling_generation=$(handling_successor_generation); then
-      cleanup_child
-      wait "$child" 2>/dev/null || true
+      stop_child || true
       cycle_log_append 1 none handling-handoff-failed none
       echo "watcher: FAILED - established successor could not inspect handling state"
       exit 1
@@ -608,9 +604,8 @@ while :; do
 done
 
 print_watch_output "$child_out"
-cleanup_child
-wait "$child" 2>/dev/null
-rc=$?
+rc=0
+stop_child || rc=$?
 cycle_log_append "$rc" "$(cycle_signal_name "$rc")" confirmation-timeout none
 echo "watcher: FAILED - no live watcher with a fresh beacon"
 exit 1

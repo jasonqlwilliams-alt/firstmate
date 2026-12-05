@@ -147,6 +147,8 @@ An unbound watcher start holds the claim until startup recovery and the first be
 On restart the claim also covers the predecessor's shutdown.
 Git commands in a claimed network sweep run their automatic maintenance in the foreground.
 A continuing network sweep reaps its process session after either the inner network timeout or the outer sweep deadline before it releases its claim, and only descendants of the claim-holding worker can use that worker's identity.
+A remote secondmate's in-flight fetch or fast-forward can finish after the local sweep deadline releases the claim.
+The remote worker checks for cancellation on its next poll and stops the job if it is still running.
 A worker or terminal server started by a bound session never inherits its launch binding.
 Removing the setting alone leaves the published format sealed.
 Retire the versioned owner and its sealed record before downgrading to a build that only reads legacy locks.
@@ -170,11 +172,14 @@ Enable one home at a time; each secondmate home has its own setting.
 
 1. Bring the home to a build that contains the guarantees above, then restart its harness sessions so every lock writer and authority reader, including startup and watcher scripts, hook registrations, and loaded extensions, reads the generation record.
 2. Save the session, then stop it while no worker launch, teardown, merge, or startup sweep is under way; `bin/fm-lock.sh status` must report the lock free or stale and `bin/fm-startup-network.sh report` must not report a running stage.
-3. Write `launch-v1` to `config/session-lock-owner`.
-4. Start the session through its adapter and run session start.
+3. Stop any independently running supervision for the home through its normal owner path and confirm it has exited.
+   This includes a legacy away daemon started by `bin/fm-afk-start.sh`, which is stopped through `bin/fm-afk-launch.sh stop`.
+4. Write `launch-v1` to `config/session-lock-owner`.
+5. Start the session through its adapter and run session start.
    The digest must show `lock acquired: launch pid` for a launcher-bound session or `lock acquired: native pid` when the adapter binds from the continuing engine.
    Run `bin/fm-lock.sh verify` from that session and confirm it prints a 64-character generation.
-5. If step 4 fails, stop the session and resolve the failure before any other session starts; retiring the sealed record above is the only way back to legacy locks.
+6. If verification fails, stop the session and resolve the failure before any other session starts.
+   Retire the sealed record as described above to return to legacy locks.
 
 ## Repository delivery policy (config/repository-policy.json)
 

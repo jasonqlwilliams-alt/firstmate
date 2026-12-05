@@ -1179,8 +1179,10 @@ SH
 }
 
 test_unbound_watch_arm_holds_claim_until_confirmed() {
+  local mode=${1:-confirm} confirm_timeout=10 rc=0 expected_rc=1
   local home fakebin real_ln real_mv real_touch arm launcher i
-  home=$(launch_owner_home watch-arm-hold)
+  home=$(launch_owner_home "watch-arm-$mode")
+  [ "$mode" != timeout ] || confirm_timeout=1
   fakebin=$(fm_fakebin "$home")
   real_ln=$(command -v ln)
   real_mv=$(command -v mv)
@@ -1206,6 +1208,11 @@ if [ -n "$phase" ]; then
   : > "$FM_HOME/watcher-$phase"
   for _ in $(seq 1 200); do
     if [ -e "$FM_HOME/allow-$phase" ]; then
+      if [ "$phase" = singleton ]; then
+        "$tool" "$@" || exit $?
+        : > "$FM_HOME/singleton-write-finished"
+        exit 0
+      fi
       exec "$tool" "$@"
     fi
     sleep 0.05
@@ -1221,7 +1228,7 @@ SH
   touch "$home/state/home-summary.json"
   printf 'predecessor beacon\n' > "$home/state/.last-watcher-beat"
   PATH="$fakebin:$PATH" FM_REAL_LN="$real_ln" FM_REAL_MV="$real_mv" FM_REAL_TOUCH="$real_touch" \
-    FM_HOME="$home" FM_ARM_CONFIRM_TIMEOUT=10 \
+    FM_HOME="$home" FM_ARM_CONFIRM_TIMEOUT="$confirm_timeout" \
     FM_POLL=1 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
     "$ROOT/bin/fm-watch-arm.sh" > "$home/arm.out" 2>&1 &
   arm=$!
@@ -1230,11 +1237,29 @@ SH
   FM_HOME="$home" FM_BIN="$ROOT/bin" "$ROOT/bin/fm-session-launch.sh" -- bash -ec '
     : > "$FM_HOME/launch-entered"
     "$FM_BIN/fm-lock.sh"
+    test -e "$FM_HOME/singleton-write-finished"
     : > "$FM_HOME/launch-published"
   ' > "$home/launch.out" 2>&1 &
   launcher=$!
   OWNER_RECORD_PIDS="${OWNER_RECORD_PIDS:-} $launcher"
   owner_fixture_wait "$home/launch-entered"
+  if [ "$mode" != confirm ]; then
+    if [ "$mode" = signal ]; then
+      expected_rc=143
+      kill -TERM "$arm" || fail "could not cancel the initializing arm"
+    fi
+    for i in $(seq 1 60); do
+      assert_absent "$home/state/.lock" "a launch published during a $mode startup cancellation"
+      sleep 0.05
+    done
+    : > "$home/allow-singleton"
+    wait "$arm" || rc=$?
+    [ "$rc" -eq "$expected_rc" ] || fail "unexpected $mode cancellation result: $(cat "$home/arm.out")"
+    wait "$launcher" || fail "launch acquired before the singleton writer finished after $mode"
+    assert_absent "$home/watcher-beacon" "the cancelled watcher reached beacon publication"
+    pass "session lock: $mode cancellation retains the claim through the singleton write"
+    return
+  fi
   for i in $(seq 1 20); do
     assert_absent "$home/state/.lock" "a launch published while the watcher was initializing"
     sleep 0.05
@@ -1371,6 +1396,8 @@ SH
 if command -v node >/dev/null 2>&1 && [ "$(uname -s)" = Linux ]; then
   test_unbound_recovery_holds_the_claim_through_its_action
   test_unbound_watch_arm_holds_claim_until_confirmed
+  test_unbound_watch_arm_holds_claim_until_confirmed signal
+  test_unbound_watch_arm_holds_claim_until_confirmed timeout
   test_unbound_watch_restart_waits_for_predecessor
   test_network_worker_identity_requires_worker_ancestry
 fi
