@@ -23,6 +23,7 @@
 # Each line is read once, so a placeholder is never redacted a second time.
 # Herdr and other captures without soft-wrap information can leave wrapped identifiers visible.
 # The runner streams test output as emitted, including unfiltered output from tests with TMPDIR inside the home directory.
+# Repository-relative paths are shown as-is.
 # The filter always ends its output with a newline.
 
 # fm_evidence_redact_table: print "<placeholder>\t<value>" pattern rows,

@@ -1816,18 +1816,19 @@ JSON
   cat >"$tmp/b.json" <<'JSON'
 {
   "run_id": "b",
-  "selection": "changed:base=/firstmate-redaction-fixture/base",
+  "selection": "changed:base=<home>/base",
   "started_at": "2026-07-22T00:00:00Z",
   "finished_at": "2026-07-22T00:02:00Z",
   "summary": {"total": 2, "failed": 1, "skipped_gate": 1, "duration_ms": 2000},
   "scripts": [
-    {"path": "/firstmate-redaction-fixture/b.test.sh", "family": "afk", "duration_ms": 1500, "exit": 1, "gate_skip": false},
+    {"path": "<home>/b.test.sh", "family": "afk", "duration_ms": 1500, "exit": 1, "gate_skip": false},
     {"path": "tests/c.test.sh", "family": "afk", "duration_ms": 500, "exit": 0, "gate_skip": true,
-     "gate_skip_reason": "missing /firstmate-redaction-fixture/tool"}
+     "gate_skip_reason": "missing <home>/tool"}
   ]
 }
 JSON
-  out=$(HOME=/firstmate-redaction-fixture "$RUNNER" --aggregate-json "$tmp/out.json" "$tmp/a.json" "$tmp/b.json")
+  out=$(HOME="$tmp" USER=home "$RUNNER" --aggregate-json "$tmp/out.json" "$tmp/a.json" "$tmp/b.json") \
+    || fail "runner could not aggregate lane timing artifacts"
   assert_contains "$out" "FM_TEST_AGGREGATE lanes=2 total=3 failed=1" "aggregate summary line"
   python3 -c '
 import json,sys
@@ -1844,6 +1845,7 @@ assert doc["scripts"][0]["lane_selection"] == "changed:base=<home>/base"
 assert doc["slowest"][0] == doc["scripts"][0]
 assert doc["summary"]["skipped_gate"] == 1
 assert doc["scripts"][2]["gate_skip_reason"] == "missing <home>/tool"
+assert doc["slowest"][2] == doc["scripts"][2]
 ' "$tmp/out.json" || { rm -rf "$tmp"; fail "aggregate JSON shape wrong"; }
   rm -rf "$tmp"
   pass "aggregate-json merges lane timing artifacts"

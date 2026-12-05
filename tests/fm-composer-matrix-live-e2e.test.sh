@@ -104,7 +104,7 @@ check_harness_idle_empty() {  # <name> <launch-cmd...>
     sleep 1
   done
   if [ "$verdict" != empty ]; then
-    printf '# %s pane tail at failure:\n' "$name" | fm_evidence_redact >&2
+    printf '# %s pane tail at failure:\n' "$name" >&2
     tmux -L "$SOCKET" capture-pane -p -J -t "$SESSION:$win" 2>/dev/null \
       | grep '[^[:space:]]' | tail -8 | fm_evidence_redact | sed 's/^/#   /' >&2
     FAILED=1

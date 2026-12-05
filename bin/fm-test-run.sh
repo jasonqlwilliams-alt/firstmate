@@ -1149,39 +1149,32 @@ run_coverage_guard() {
   return 0
 }
 
-aggregate_timing_json() (
-  local out=$1
+aggregate_timing_json() {
+  local out=$1 path
+  local -a inputs=()
   shift
   [ "$#" -gt 0 ] || die "--aggregate-json requires at least one input timing JSON"
   command -v python3 >/dev/null 2>&1 || die "--aggregate-json requires python3"
-  export ROOT ROOT_PHYSICAL
-  export -f display_path redact_evidence_text fm_evidence_redact fm_evidence_redact_table
-  python3 - "$BASH" "$out" "$@" <<'PY'
-import json, subprocess, sys
+  for path in "$@"; do
+    inputs+=("$path" "$(display_path "$path")")
+  done
+  python3 - "$out" "${inputs[@]}" <<'PY'
+import json, sys
 from pathlib import Path
 
-bash, out, *inputs = sys.argv[1:]
-out = Path(out)
-
-def evidence_field(function, value):
-    if not isinstance(value, str) or not value:
-        return value
-    return subprocess.check_output(
-        [bash, "-c", '"$1" "$2"', "timing-evidence", function, value], text=True
-    )[:-1]
-
+out = Path(sys.argv[1])
 lanes = []
 all_scripts = []
 failed = 0
 skipped = 0
 total = 0
 wall_ms = 0
-for path in inputs:
+for path, display_path in zip(sys.argv[2::2], sys.argv[3::2]):
     doc = json.loads(Path(path).read_text(encoding="utf-8"))
     summary = doc.get("summary") or {}
-    selection = evidence_field("redact_evidence_text", doc.get("selection"))
+    selection = doc.get("selection")
     lane = {
-        "path": evidence_field("display_path", path),
+        "path": display_path,
         "run_id": doc.get("run_id"),
         "selection": selection,
         "started_at": doc.get("started_at"),
@@ -1195,10 +1188,6 @@ for path in inputs:
     wall_ms = max(wall_ms, int(summary.get("duration_ms") or 0))
     for s in doc.get("scripts") or []:
         row = dict(s)
-        if (row.get("path") or "").startswith("/"):
-            row["path"] = evidence_field("display_path", row["path"])
-        if "gate_skip_reason" in row:
-            row["gate_skip_reason"] = evidence_field("redact_evidence_text", row["gate_skip_reason"])
         row["lane_selection"] = selection
         row["lane_run_id"] = doc.get("run_id")
         all_scripts.append(row)
@@ -1221,7 +1210,7 @@ out.parent.mkdir(parents=True, exist_ok=True)
 out.write_text(json.dumps(agg, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 print(f"FM_TEST_AGGREGATE lanes={len(lanes)} total={total} failed={failed} skipped_gate={skipped} critical_path_duration_ms={wall_ms}")
 PY
-)
+}
 
 all_repo_tests() {
   # Deterministic lexical order (same as bash glob expansion under LC_ALL=C).
