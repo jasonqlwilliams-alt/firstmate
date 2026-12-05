@@ -966,6 +966,49 @@ COPY
   pass "Eleusis receives one advisory note by no-clobber copy, including after inbox recovery"
 }
 
+test_stop_saves_local_batch_before_inbox_lookup() {
+  local dir inbox ledger packet
+  dir=$(make_case packet-local-batch)
+  inbox="$dir/inbox/new"
+  ledger="$dir/home/state/.unfiled-work-seen"
+  mkdir -p "$inbox" "$dir/home/config" "$dir/home/data/first-report" "$dir/home/data/second-report"
+  printf '%s\n' "$inbox" > "$dir/home/config/packet-router-inbox"
+  cat > "$dir/fakebin/InterruptInboxLookup.pm" <<'PERL'
+use strict;
+use warnings;
+
+BEGIN {
+    *CORE::GLOBAL::lstat = sub ($) {
+        my ($path) = @_;
+        if (index($path, "$ENV{TEST_STOP_INBOX}/") == 0) {
+            open my $marker, '>', $ENV{TEST_STOP_INBOX_FAILURE} or die "Cannot record the lookup\n";
+            close $marker or die "Cannot close the lookup record\n";
+            die "Simulated inbox lookup failure\n";
+        }
+        return CORE::lstat($path);
+    };
+}
+
+1;
+PERL
+  stop_silently "$dir" "$NOW"
+  stop_silently "$dir" "$DUE" PERL5LIB="$dir/fakebin" PERL5OPT=-MInterruptInboxLookup \
+    TEST_STOP_INBOX="$inbox" TEST_STOP_INBOX_FAILURE="$dir/first-inbox-lookup"
+  assert_present "$dir/first-inbox-lookup" "the first inbox lookup must have failed"
+  assert_alerts "$dir" 2 data/first-report data/second-report
+  jq -e '[.["data/first-report"], .["data/second-report"]] |
+    all(.[1] == true and (.[2] | type == "array"))' "$ledger" >/dev/null \
+    || fail "both alerts must be logged and pending when inbox preparation fails"
+  assert_equals 0 "$(packet_count "$inbox")" "a failed lookup must leave the inbox empty"
+  stop_silently "$dir" "$((DUE + 60))"
+  assert_alerts "$dir" 2 data/first-report data/second-report
+  assert_equals 2 "$(packet_count "$inbox")" "both pending alerts must reach the inbox on the next Stop"
+  for packet in "$inbox/"*.md; do
+    assert_eleusis_packet "$packet" 30
+  done
+  pass "the complete local alert batch survives a failed first inbox lookup"
+}
+
 test_eleusis_packets_hide_private_artifact_names() {
   local dir inbox data packet name long_name configured_home
   dir=$(make_case packet-private-artifacts)
@@ -1113,6 +1156,7 @@ command -v jq >/dev/null 2>&1 || fail "test host must provide jq"
 command -v perl >/dev/null 2>&1 || fail "test host must provide perl"
 test_clock_and_once_only
 test_overdue_alert_drops_one_eleusis_packet
+test_stop_saves_local_batch_before_inbox_lookup
 test_eleusis_packets_hide_private_artifact_names
 test_markdown_sources_and_exclusions
 test_archive_fallback_and_backlog_relative_paths

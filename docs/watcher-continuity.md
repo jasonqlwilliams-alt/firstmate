@@ -99,6 +99,7 @@ The check skips fenced and indented code blocks when reading task rows and their
 Without a matching closing marker, the check skips the rest of the enclosing container.
 Extra padding after a task's list marker can make the check treat a two-space-indented fence in that task's body as document-level. If the fence has no matching closer, later rows and references in that backlog or archive can be skipped through the end of the document.
 The reader approximates CommonMark's container rules. When a paragraph continues without its quote marker or list indentation, a following Setext-style underline can make the check skip an indented filing link and raise a false overdue alert.
+A Markdown link split across two task rows can also hide a filing reference and raise a false overdue alert.
 Path references and archive settings use the on-disk spelling when the volume resolves a UTF-8 case alias.
 An absolute reference or archive setting can also use the configured `FM_HOME` path when it resolves to the same home.
 Outside Markdown link destinations, bare, quoted, angle-bracketed, and code-span paths must use the on-disk home prefix's Unicode normalization form to count as filing evidence.
@@ -122,6 +123,7 @@ The check is silent and leaves overdue alerts pending if it cannot append to the
 An existing log must be a regular file with a single hard link and no group or other Unix mode permissions, and the check refuses symlinks.
 Filing or removing the entry retires its record, and edits to the entry leave the original first-seen time and logged status intact.
 When a [Packet Router inbox](configuration.md#packet-router-inbox-configpacket-router-inbox) is configured at the local alert, the check also sends Eleusis an advisory ASCII note with the home label, the whole-minute age at that alert, and the generic label `unfiled data note`.
+The check logs the full batch of overdue entries and saves their pending delivery records before accessing the inbox.
 The home label uses the configured `FM_HOME` basename, including the link name for a symlinked home.
 Entry names stay in the home's private records.
 The check uses `cp -n` to publish a file staged in the home's private state directory.

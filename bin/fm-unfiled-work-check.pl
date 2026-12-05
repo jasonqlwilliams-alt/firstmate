@@ -592,7 +592,7 @@ sub publish {
     my $saved = $json->encode($old);
     my $packet_configured = $packet_inbox =~ m{\A/};
     my (%new, $log_file, $committed);
-    my @deliveries;
+    my @pending_names;
     for my $name (@{$result->{unfiled}}) {
         my ($first_seen, $logged, $pending) = @{$old->{$name} // [$now, JSON::PP::false]};
         $pending = undef unless ref($pending) eq 'ARRAY';
@@ -616,11 +616,12 @@ sub publish {
             }
         }
         $new{$name} = [$first_seen, $logged, $pending];
-        if ($pending && $packet_configured) {
-            push @deliveries, [$name, prepare_packet($pending)];
-        }
+        push @pending_names, $name if $pending && $packet_configured;
     }
-    save_observations(\%new, \$saved) if @deliveries;
+    save_observations(\%new, \$saved);
+    return unless @pending_names;
+    my @deliveries = map { [$_, prepare_packet($new{$_}[2])] } @pending_names;
+    save_observations(\%new, \$saved);
     for my $delivery (@deliveries) {
         my ($name, @packet) = @$delivery;
         my $error = write_packet($new{$name}[2], @packet);
