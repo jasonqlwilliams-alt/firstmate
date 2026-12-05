@@ -41,13 +41,13 @@ _fm_wake_require_timeout() {
 # Unbound recovery acts only while no owner is live, and it holds the
 # acquisition mutex in the calling process until that process exits or calls
 # fm_session_mutation_release. Its descendants act within that hold.
-fm_session_mutation_allowed() { # <action>
-  local action=$1 rc=0
+fm_session_mutation_allowed() { # <action> [binding-var]
+  local action=$1 binding_var=${2:-} rc=0 verified_binding
   if ! fm_session_owner_mode_active "$STATE" \
     && [ -z "${FM_SESSION_OWNER_ID:-}${FM_SESSION_OWNER_HOME:-}${FM_SESSION_OWNER_PID:-}${FM_SESSION_OWNER_START:-}${FM_SESSION_OWNER_KIND:-}${FM_BOOTSTRAP_NETWORK_LOCK_GEN:-}" ]; then
     return 0
   fi
-  (
+  verified_binding=$(
     # shellcheck source=bin/fm-session-lock-lib.sh
     . "$FM_WAKE_LIB_DIR/fm-session-lock-lib.sh"
     if [ -n "${FM_BOOTSTRAP_NETWORK_LOCK_GEN:-}" ]; then
@@ -59,16 +59,24 @@ fm_session_mutation_allowed() { # <action>
         fm-watch)
           fm_afk_daemon_owns_supervision "$STATE" "$PPID" && exit 4 ;;
       esac
-      fm_session_lock_owned_by_self "$STATE" && exit 0
+      if fm_session_lock_owned_by_self "$STATE"; then
+        if [ -n "$binding_var" ] && [ -n "$FM_SESSION_LOCK_GENERATION" ]; then
+          printf 'bound:%s\n' "$FM_SESSION_LOCK_GENERATION"
+        fi
+        exit 0
+      fi
       fm_session_owner_context_present || exit 3
     fi
     exit 1
   ) || rc=$?
   case "$rc" in
-    3) if fm_session_recovery_hold; then return 0; fi ;;
-    4) if fm_session_recovery_hold away; then return 0; fi ;;
+    3) if fm_session_recovery_hold; then rc=0; fi ;;
+    4) if fm_session_recovery_hold away; then rc=0; fi ;;
   esac
-  [ "$rc" -eq 0 ] && return 0
+  if [ "$rc" -eq 0 ]; then
+    [ -z "$binding_var" ] || printf -v "$binding_var" '%s' "$verified_binding"
+    return 0
+  fi
   printf 'error: %s refused because the session launch no longer owns this home\n' "$action" >&2
   return 1
 }
@@ -214,8 +222,16 @@ fm_watcher_owner_generation() {
 }
 
 fm_watcher_owner_matches() {
-  local current
-  current=$(fm_watcher_owner_generation "$1") && [ "$current" = "$2" ]
+  local state=$1 expected=$2 current
+  case "$expected" in
+    bound:*) (
+      fm_session_lock_read "$state/.lock" \
+        && [ -n "$FM_SESSION_LOCK_GENERATION" ] \
+        && [ "$FM_SESSION_LOCK_GENERATION" = "${expected#bound:}" ] \
+        && fm_session_owner_liveness "$FM_SESSION_LOCK_PID" "$FM_SESSION_LOCK_START"
+    ) ;;
+    *) current=$(fm_watcher_owner_generation "$state") && [ "$current" = "$expected" ] ;;
+  esac
 }
 
 FM_WATCHER_MATCHED_IDENTITY=

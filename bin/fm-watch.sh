@@ -2041,8 +2041,8 @@ if fm_session_owner_mode_active "$STATE"; then
   watcher_launch_bound=1
   trap watcher_interrupted HUP INT TERM
 fi
-fm_session_mutation_allowed fm-watch || exit 1
-if [ "$watcher_launch_bound" -eq 1 ]; then
+fm_session_mutation_allowed fm-watch watcher_owner_generation || exit 1
+if [ "$watcher_launch_bound" -eq 1 ] && [ -z "$watcher_owner_generation" ]; then
   watcher_owner_generation=$(fm_watcher_owner_generation "$STATE") || exit 1
 fi
 if ! fm_lock_try_acquire "$WATCH_LOCK"; then
@@ -2065,6 +2065,10 @@ if ! fm_lock_try_acquire "$WATCH_LOCK"; then
   exit 0
 fi
 if [ "$watcher_launch_bound" -eq 1 ]; then
+  if ! watcher_owner_current; then
+    fm_lock_release "$WATCH_LOCK"
+    exit 0
+  fi
   if ! { : > "$WATCH_LOCK/starting" \
     && printf '%s\n' "$watcher_owner_generation" > "$WATCH_LOCK/owner-generation"; }; then
     fm_lock_release "$WATCH_LOCK"

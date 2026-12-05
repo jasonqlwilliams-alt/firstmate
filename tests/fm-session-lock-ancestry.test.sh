@@ -1597,6 +1597,94 @@ SH
   pass "session lock: watcher readiness rejects a vanished initializing lock"
 }
 
+test_bound_watcher_keeps_verified_owner() {
+  local mode=$1 home fakebin owner watcher replacement
+  home=$(launch_owner_home "bound-watcher-$mode")
+  fakebin=$(fm_fakebin "$home")
+  printf 'manual\n' > "$home/config/backlog-backend"
+  touch "$home/state/home-summary.json"
+  cat > "$fakebin/cat" <<'SH'
+#!/bin/bash
+case "$1" in
+  "/proc/$FM_SESSION_OWNER_PID/stat") : > "$FM_HOME/owner-token-read" ;;
+  "$FM_HOME/state/.lock")
+    if [ -e "$FM_HOME/owner-token-read" ] && [ ! -e "$FM_HOME/resume-watcher" ]; then
+      : > "$FM_HOME/watcher-paused"
+      for ((i = 0; i < 300; i++)); do
+        [ ! -e "$FM_HOME/resume-watcher" ] || exec "$FM_TEST_REAL_CAT" "$@"
+        sleep 0.05
+      done
+      exit 1
+    fi ;;
+esac
+exec "$FM_TEST_REAL_CAT" "$@"
+SH
+  chmod +x "$fakebin/cat"
+  FM_HOME="$home" FM_BIN="$ROOT/bin" FM_TEST_FAKEBIN="$fakebin" FM_TEST_REAL_CAT="$(command -v cat)" \
+    "$ROOT/bin/fm-session-launch.sh" -- /bin/bash -ec '
+      "$FM_BIN/fm-lock.sh"
+      PATH="$FM_TEST_FAKEBIN:$PATH" FM_POLL=1 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
+        "$FM_BIN/fm-watch.sh" > "$FM_HOME/watcher.out" 2>&1 &
+      printf "%s\n" "$!" > "$FM_HOME/watcher-pid"
+      for ((i = 0; i < 300; i++)); do
+        [ ! -e "$FM_HOME/owner-exit" ] || exit 0
+        sleep 0.05
+      done
+      exit 1
+    ' > "$home/owner.out" 2>&1 &
+  owner=$!
+  OWNER_RECORD_PIDS="${OWNER_RECORD_PIDS:-} $owner"
+  owner_fixture_wait "$home/watcher-pid"
+  read -r watcher < "$home/watcher-pid"
+  OWNER_RECORD_PIDS="$OWNER_RECORD_PIDS $watcher"
+  owner_fixture_wait "$home/watcher-paused"
+  if [ "$mode" != live ]; then
+    : > "$home/owner-exit"
+    wait "$owner" || fail 'the original launch did not exit cleanly'
+  fi
+  if [ "$mode" = replaced ]; then
+    FM_HOME="$home" FM_BIN="$ROOT/bin" "$ROOT/bin/fm-session-launch.sh" -- /bin/bash -ec '
+      "$FM_BIN/fm-lock.sh"
+      : > "$FM_HOME/replacement-ready"
+      for ((i = 0; i < 300; i++)); do
+        [ ! -e "$FM_HOME/replacement-exit" ] || exit 0
+        sleep 0.05
+      done
+      exit 1
+    ' > "$home/replacement.out" 2>&1 &
+    replacement=$!
+    OWNER_RECORD_PIDS="$OWNER_RECORD_PIDS $replacement"
+    owner_fixture_wait "$home/replacement-ready"
+  fi
+  : > "$home/resume-watcher"
+  if [ "$mode" = live ]; then
+    FM_HOME="$home" FM_BIN="$ROOT/bin" bash -ec '
+      . "$FM_BIN/fm-wake-lib.sh"
+      for ((i = 0; i < 200; i++)); do
+        if fm_watcher_healthy "$STATE" "$FM_BIN/fm-watch.sh"; then
+          [ "$FM_WATCHER_HEALTHY_PID" = "$1" ]
+          exit $?
+        fi
+        sleep 0.05
+      done
+      exit 1
+    ' _ "$watcher" || fail 'the watcher was not healthy under its verified live owner'
+    kill -TERM "$watcher" || fail 'the healthy watcher exited early'
+    owner_fixture_wait_for_exit "$watcher"
+    : > "$home/owner-exit"
+    wait "$owner" || fail 'the live launch did not exit cleanly'
+  else
+    owner_fixture_wait_for_exit "$watcher"
+    assert_absent "$home/state/.last-watcher-beat" 'the watcher published under a dead or replaced launch'
+    assert_absent "$home/state/.watch.lock" 'the watcher retained its singleton after losing its launch'
+  fi
+  if [ "$mode" = replaced ]; then
+    : > "$home/replacement-exit"
+    wait "$replacement" || fail 'the replacement launch did not exit cleanly'
+  fi
+  pass "session lock: a bound watcher checks its verified owner ($mode)"
+}
+
 test_away_watcher_holds_claim_across_owner_exit() {
   local mode=$1 home fakebin real_mv daemon owner old_pid launcher i
   home=$(launch_owner_home "away-watcher-claim-$mode")
@@ -1986,6 +2074,9 @@ if command -v node >/dev/null 2>&1 && [ "$(uname -s)" = Linux ]; then
   test_unbound_watch_arm_holds_claim_until_confirmed handling-abandoned-at-release
   test_unbound_watch_arm_holds_claim_until_confirmed handling-retirement
   test_unbound_watch_arm_holds_claim_until_confirmed handling-empty
+  test_bound_watcher_keeps_verified_owner live
+  test_bound_watcher_keeps_verified_owner dead
+  test_bound_watcher_keeps_verified_owner replaced
   test_away_watcher_holds_claim_across_owner_exit before
   test_away_watcher_holds_claim_across_owner_exit during
   test_failed_watcher_lock_cannot_confirm_old_beacon

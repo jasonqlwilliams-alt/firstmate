@@ -145,7 +145,7 @@ Leave it absent in every primary and secondmate home until that home is delibera
 Unbound recovery holds the acquisition claim through its mutations, and a launch waits for that claim.
 An unbound watcher start holds the claim until startup recovery and the first beacon are complete, or until failed-start cleanup finishes.
 A watcher checks for a change of owner before its next poll or push event, and a replacement session rejects a watcher started under a different owner.
-An ownership change during a poll can leave that poll's actions in flight until the next check.
+If an unbound watcher passes the owner check before a replacement session publishes, an in-flight action such as a pane doorbell, a push-handling write, or shutdown recovery publication can still complete, and the watcher exits at its next cycle if it is still running.
 On restart the claim also covers the bounded wait for the predecessor's shutdown.
 If the predecessor or an initializing watcher exceeds its shutdown window, the arm refuses the restart or stop and reports its PID and process state for manual shutdown.
 The acquisition claim stays held until the watcher has exited or its process identity has changed.
