@@ -228,7 +228,9 @@ Pull-request writes preserve the caller's repository selection, including `GH_RE
 The shims refuse a default repository change detected before final authorization and bind implicit pull-request writes to the verified repository.
 Pull-request creation with an implicit repository requires an explicit `--head` so the shim can preserve the source branch when it binds the repository.
 Interactive native PR creation with an implicit repository refuses template selection that can depend on the checkout. Supply the body with `--body` or `--body-file`, or select a browser template with `--web --template`.
+The guard can also refuse an explicit template combined with fill flags or editor prompting when the repository is implicit. Supply the body or select the repository explicitly.
 When an implicit PR create has a configured default, the shim verifies the repository and its host from the GitHub CLI's default view and the remote that records the default.
+If only the remote's push URL resolves to GitHub, select the repository explicitly so the guard can verify the destination.
 For guarded `gh-axi` pull-request writes, set `GH_REPO` to `OWNER/REPO` and establish the host separately.
 Interactive implicit operations can require a configured default repository or an explicit selector even when prompting is disabled through configuration or an empty `GH_PROMPT_DISABLED`.
 Guarded repository REST writes require relative endpoints and use the CLI's authenticated account.

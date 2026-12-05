@@ -1783,6 +1783,34 @@ SH
   assert_contains "$out" '{"body":"safe"}' "native delegation lost the captured input bytes"
   assert_not_contains "$out" 'replacement corr=' "the delegate reopened the original request file"
 
+  local option_file
+  rm -f "$GH_ACCOUNT_LOG"
+  for option_file in --full --jq=.body; do
+    printf '%s\n' '{"body":"safe"}' > "$option_file"
+    for source in 0 1; do
+      local version=0.1.40
+      [ "$source" = 0 ] || version=0.1.53
+      out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_VERSION="$version" FAKE_GH_MODERN="$source" \
+        "$GH_AXI_SHIM" api -X PATCH /repos/captain/widgets/pulls/7 --input "$option_file" 2>&1); rc=$?
+      expect_code 1 "$rc" "gh-axi $version must reject a missing input value before $option_file: $out"
+      assert_contains "$out" '--input requires a value' "capture masked a missing input value"
+      assert_not_contains "$out" 'delegated to' "an invalid input reached native gh"
+      assert_not_contains "$out" 'wrapper API:' "an invalid input reached gh-axi"
+    done
+  done
+  [ ! -e "$GH_ACCOUNT_LOG" ] || fail "a missing input value reached account lookup"
+  local -a input_args
+  for source in equals relative; do
+    case "$source" in
+      equals) input_args=(--input=--full) ;;
+      relative) input_args=(--input ./--full) ;;
+    esac
+    out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_VERSION=0.1.40 FAKE_GH_READ_PAYLOAD=1 \
+      "$GH_AXI_SHIM" api -X PATCH /repos/captain/widgets/pulls/7 "${input_args[@]}" 2>&1); rc=$?
+    expect_code 0 "$rc" "an explicitly named input file should still be accepted: $out"
+    assert_contains "$out" '{"body":"safe"}' "the delegate did not read the explicitly named file"
+  done
+
   local typed_input="$home/typed-input"
   printf '%s\n' 'Original typed field' > "$typed_input"
   out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_READ_PAYLOAD=1 FAKE_GH_REPLACE_INPUT="$typed_input" \

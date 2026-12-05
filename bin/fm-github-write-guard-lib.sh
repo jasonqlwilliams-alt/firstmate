@@ -478,13 +478,25 @@ fm_github_guard_api_repo_placeholders() {
   [[ "$1" =~ \{(owner|repo)\}|:(owner|repo)([^a-zA-Z0-9_]|$) ]]
 }
 
+fm_github_guard_wrapper_api_flag_patch() {
+  case "${1%%=*}" in
+    -X|--field|--header|--jq|--template|--paginate) printf '0\n' ;;
+    --full) printf '31\n' ;;
+    --input) printf '33\n' ;;
+    --raw-field) printf '36\n' ;;
+    --allow-escape-sequences) printf '50\n' ;;
+    *) return 1 ;;
+  esac
+}
+
 fm_github_guard_parse_api() {  # <arguments after api>
   local arg flag value suffix short method='' positional_method='' options=1
   local method_set=0 attached_method_arg='' native_fields=0 prefix index native_index help
-  local singleton singletons=' '
+  local singleton singletons=' ' option_patch
   FM_GITHUB_API_ARGS=(api)
   FM_GITHUB_API_FIELDS=()
   FM_GITHUB_API_INPUT=''
+  FM_GITHUB_API_INPUT_PREFIX=''
   FM_GITHUB_API_STDIN_FIELD=0
   FM_GITHUB_API_PATH=''
   FM_GITHUB_API_HOST=''
@@ -523,7 +535,10 @@ fm_github_guard_parse_api() {  # <arguments after api>
     fi
 
     if [ "$arg" = --full ] && [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ]; then
-      if [ "$FM_GITHUB_API_MIN_WRAPPER_PATCH" -lt 31 ]; then FM_GITHUB_API_MIN_WRAPPER_PATCH=31; fi
+      option_patch=$(fm_github_guard_wrapper_api_flag_patch "$arg")
+      if [ "$FM_GITHUB_API_MIN_WRAPPER_PATCH" -lt "$option_patch" ]; then
+        FM_GITHUB_API_MIN_WRAPPER_PATCH=$option_patch
+      fi
       continue
     fi
     FM_GITHUB_API_ARGS+=("$arg")
@@ -651,7 +666,9 @@ fm_github_guard_parse_api() {  # <arguments after api>
         ;;
       --field|--raw-field|-f|-F)
         native_fields=1
-        if [ "$flag" = --raw-field ]; then FM_GITHUB_API_MIN_WRAPPER_PATCH=36; fi
+        if [ "$flag" = --raw-field ]; then
+          FM_GITHUB_API_MIN_WRAPPER_PATCH=$(fm_github_guard_wrapper_api_flag_patch "$flag")
+        fi
         if { [ "$flag" = --field ] || [ "$flag" = -F ]; } &&
           [[ "$value" = *=* && "${value#*=}" != @* ]]; then
           if fm_github_guard_api_repo_placeholders "${value#*=}"; then
@@ -670,7 +687,12 @@ fm_github_guard_parse_api() {  # <arguments after api>
         ;;
       --input)
         FM_GITHUB_API_INPUT=$value
-        if [ "$value" != - ] && [ "$FM_GITHUB_API_MIN_WRAPPER_PATCH" -lt 33 ]; then FM_GITHUB_API_MIN_WRAPPER_PATCH=33; fi
+        if [ "$value" != - ]; then
+          option_patch=$(fm_github_guard_wrapper_api_flag_patch "$flag")
+          if [ "$FM_GITHUB_API_MIN_WRAPPER_PATCH" -lt "$option_patch" ]; then
+            FM_GITHUB_API_MIN_WRAPPER_PATCH=$option_patch
+          fi
+        fi
         FM_GITHUB_API_INPUT_PREFIX=$prefix
         FM_GITHUB_API_INPUT_ARG=$index
         FM_GITHUB_API_NATIVE_INPUT_ARG=$native_index
@@ -867,7 +889,18 @@ fm_github_guard_capture_api_file() {
 }
 
 fm_github_guard_capture_api_body() {
+  local wrapper_patch=$1 option_patch
   local flag field value prefix index native_index captured offset=-5
+  if [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ] && [ -z "$FM_GITHUB_API_INPUT_PREFIX" ] &&
+    [[ "$FM_GITHUB_API_INPUT" = -?* ]] &&
+    option_patch=$(fm_github_guard_wrapper_api_flag_patch "$FM_GITHUB_API_INPUT"); then
+    if [ "$option_patch" = 0 ] ||
+      { [ -z "$wrapper_patch" ] && ! wrapper_patch=$(fm_github_guard_wrapper_patch_version); } ||
+      [ "$wrapper_patch" -ge "$option_patch" ]; then
+      printf 'REFUSED: gh-axi --input requires a value before the next API option.\n' >&2
+      return 1
+    fi
+  fi
   if [ "$FM_GITHUB_API_INPUT" = - ] || [ "$FM_GITHUB_API_STDIN_FIELD" = 1 ]; then
     fm_github_guard_capture_file - stdin || return $?
   fi
@@ -1119,7 +1152,7 @@ fm_github_guard_check() {  # <argv...>
       endpoint=$FM_GITHUB_API_PATH
       if [[ "$path" = repos/*/* ]]; then
         literal_repository=1
-        fm_github_guard_capture_api_body || return $?
+        fm_github_guard_capture_api_body "$wrapper_patch" || return $?
       fi
       context_host=${GH_HOST:-}
       if [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ] && [ "$native_api" = 0 ]; then
@@ -1174,7 +1207,7 @@ fm_github_guard_check() {  # <argv...>
           printf 'REFUSED: %s needs a literal repos/ endpoint prefix for a repository API write from standard input.\n' "$FM_GITHUB_GUARD_TOOL" >&2
           return 1
         fi
-        fm_github_guard_capture_api_body || return $?
+        fm_github_guard_capture_api_body "$wrapper_patch" || return $?
       fi
       if [ "$FM_GITHUB_API_CREDENTIAL_HEADER" = 1 ]; then
         printf 'REFUSED: %s cannot use custom credentials for a guarded GitHub API write.\n' "$FM_GITHUB_GUARD_TOOL" >&2
