@@ -963,7 +963,9 @@ SH
           [ "$shim" = "$GH_SHIM" ] || continue
           stream_args=(pr revert 7 --body-file -) ;;
         json) stream_args=(api -XPOST /repos/captain/widgets/pulls --input -) ;;
-        field) stream_args=(api -XPOST /repos/captain/widgets/pulls --field 'body=@-') ;;
+        field)
+          [ "$shim" = "$GH_SHIM" ] || continue
+          stream_args=(api -XPOST /repos/captain/widgets/pulls --field 'body=@-') ;;
       esac
       rm -f "$stream_alias"
       out=$(printf '%s\n' '{"body":"safe stdin"}' | PATH="$fixture_path" GH_HOST=github.com \
@@ -1602,6 +1604,7 @@ SH
       assert_not_contains "$out" 'delegated to' "an inline review field reached the delegate"
     done
     for source in "$inline_body" -; do
+      if [ "$shim" = "$GH_AXI_SHIM" ] && [ "$source" = - ]; then continue; fi
       out=$(PATH="$fixture_path" GH_HOST=github.com "$shim" api -XPOST /repos/captain/widgets/pulls/7/reviews \
         --field "comments[][body]=@$source" < "$inline_body" 2>&1); rc=$?
       expect_code 1 "$rc" "a typed inline review body must be inspected: $out"
@@ -1745,6 +1748,7 @@ SH
       done
     done
     for source in "$merge_message" -; do
+      if [ "$shim" = "$GH_AXI_SHIM" ] && [ "$source" = - ]; then continue; fi
       out=$(PATH="$fixture_path" GH_HOST=github.com "$shim" api -XPUT /repos/captain/widgets/pulls/7/merge-async \
         --field "commit_title=@$source" < "$merge_message" 2>&1); rc=$?
       expect_code 1 "$rc" "a merge commit title file must pass body inspection: $out"
@@ -1819,13 +1823,24 @@ SH
   assert_contains "$out" 'Original typed field' "native delegation lost the captured typed field bytes"
   assert_not_contains "$out" 'replacement corr=' "the delegate reopened the original typed field file"
 
-  for shim in "$GH_SHIM" "$GH_AXI_SHIM"; do
-    out=$(printf '%s\n' '/home/runner/work/widgets' | PATH="$fixture_path" GH_HOST=github.com FAKE_GH_READ_PAYLOAD=1 \
-      "$shim" api -XPOST /repos/captain/widgets/actions/workflows/build.yml/dispatches \
-      '--field=inputs[artifact_path]=@-' 2>&1); rc=$?
-    expect_code 0 "$rc" "a typed workflow input must keep its contents: $out"
-    assert_contains "$out" '/home/runner/work/widgets' "native delegation lost the workflow input stream"
+  local workflow_route=/repos/captain/widgets/actions/workflows/build.yml/dispatches
+  out=$(printf '%s\n' '/home/runner/work/widgets' | PATH="$fixture_path" GH_HOST=github.com FAKE_GH_READ_PAYLOAD=1 \
+    "$GH_SHIM" api -XPOST "$workflow_route" '--field=inputs[artifact_path]=@-' 2>&1); rc=$?
+  expect_code 0 "$rc" "a native typed workflow input must keep its contents: $out"
+  assert_contains "$out" '/home/runner/work/widgets' "native delegation lost the workflow input stream"
+  rm -f "$GH_ACCOUNT_LOG" "$stream_alias"
+  for typed_stdin in '--field inputs[artifact_path]=@-' '--field=inputs[artifact_path]=@-'; do
+    read -r -a stream_args <<< "$typed_stdin"
+    out=$(printf '%s\n' '/home/runner/work/widgets' | PATH="$fixture_path" GH_HOST=github.com FAKE_GH_VERSION=0.1.40 \
+      FAKE_GH_READ_PAYLOAD=1 FAKE_GH_STREAM_ALIAS="$stream_alias" \
+      "$GH_AXI_SHIM" api -XPOST "$workflow_route" "${stream_args[@]}" 2>&1); rc=$?
+    expect_code 1 "$rc" "legacy wrapper fallback must refuse typed workflow stdin: $out"
+    assert_contains "$out" 'requires --input -' "legacy fallback accepted an unsupported stdin source"
+    assert_not_contains "$out" 'delegated to' "typed workflow stdin reached native gh through the wrapper"
+    assert_not_contains "$out" 'wrapper API:' "typed workflow stdin reached the wrapper"
   done
+  [ ! -e "$GH_ACCOUNT_LOG" ] || fail "legacy typed workflow stdin reached account lookup"
+  [ ! -e "$stream_alias" ] || fail "legacy typed workflow stdin was read before refusal"
 
   local json_file="$home/body.json"
   printf '%s\n' '{"body":"from \/home\/fixture; \u0063orr=trace; \u005bfm-from-firstmate]"}' > "$json_file"

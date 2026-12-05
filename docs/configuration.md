@@ -268,7 +268,9 @@ Absolute reads retain the selected CLI's input support. The shims refuse absolut
 Reads with a `GH_BIN` override stay with the wrapper and use its own input support.
 Current `gh-axi` versions support piped `--input -` and default to GET for methodless requests.
 For wrapper help, use command-level forms such as `gh-axi api --help` or `gh-axi pr create --help` when arguments are incomplete or an option value contains a help token.
-API requests delegated to the wrapper use `--input -` for standard input. Typed fields with `@-` require native GitHub CLI handling.
+If the guard cannot determine the PR action, place read filters after the subcommand, as in `gh pr list --json number --jq '.[].number'`.
+Use `--input -` for standard input on guarded `gh-axi` API writes, including writes that fall back to native `gh`.
+To stream a typed field with `@-`, invoke `gh api` directly.
 Streamed repository writes require a literal `repos/` endpoint prefix so the guard can identify repository input before resolving the destination.
 Their guarded `git` shim refuses `send-pack` and `--no-verify` hook bypasses.
 When no-mistakes starts validation with `git push --no-verify`, the shim strips the flag only from an armed checkout with the managed hook pinned and only for a direct push with no leading Git options, optional `-o` push options, the `no-mistakes` remote, and one branch refspec.

@@ -1142,7 +1142,8 @@ fm_github_guard_check() {  # <argv...>
           printf 'REFUSED: gh-axi API methods are GET, HEAD, POST, PUT, PATCH, or DELETE.\n' >&2
           return 1 ;;
       esac
-    else
+    fi
+    if [ "$native_api" = 0 ] || [ "$FM_GITHUB_API_WRITE" = 1 ]; then
       fm_github_guard_check_wrapper_api_stdin || return $?
     fi
     if [ "$FM_GITHUB_API_WRITE" = 1 ]; then
