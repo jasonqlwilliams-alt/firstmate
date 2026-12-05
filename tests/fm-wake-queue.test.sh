@@ -257,7 +257,7 @@ test_drain_preserves_each_named_endpoint_loss() {
 }
 
 test_drain_keeps_actionable_stale_alerts_apart_from_ordinary_staleness() {
-  local dir state out err window ordinary blocked unread bookkeeping wedge queued presented
+  local dir state out err window ordinary blocked unread bookkeeping wedge idle queued presented
   dir=$(make_case actionable-stale-dedupe)
   state="$dir/state"
   out="$dir/drain.out"
@@ -268,18 +268,20 @@ test_drain_keeps_actionable_stale_alerts_apart_from_ordinary_staleness() {
   unread="$ordinary (unread firstmate instruction: $state/task.inbox/001.msg still unhandled after 3 doorbell delivery attempts with an idle pane; inspect the worker)"
   bookkeeping="$ordinary (steering-inbox ladder bookkeeping unwritable: $state/task.inbox/.ring-state cannot be written while $state/task.inbox/001.msg stays unhandled; the doorbell cannot advance toward escalation - inspect the inbox directory)"
   wedge="$ordinary (idle 400s, possible wedge, escalation 1)"
+  idle="$ordinary (herdr: agent idle - waiting on human, escalated immediately, not via wedge timer)"
   append_wake "$state" stale "$window" "$blocked" || fail "native blocked alert append failed"
   append_wake "$state" stale "$window" "$unread" || fail "unread-instruction alert append failed"
   append_wake "$state" stale "$window" "$bookkeeping" || fail "bookkeeping alert append failed"
   append_wake "$state" stale "$window" "$wedge" || fail "wedge stale append failed"
   append_wake "$state" stale "$window" "$blocked" || fail "repeated native blocked alert append failed"
+  append_wake "$state" stale "$window" "$idle" || fail "non-blocked Herdr stale append failed"
   append_wake "$state" stale "$window" "$ordinary" || fail "later ordinary stale append failed"
   queued=$(cat "$state/.wake-queue")
 
   FM_STATE_OVERRIDE="$state" "$DRAIN" > "$out" 2> "$err" || fail "actionable-stale drain failed: $(cat "$err")"
   assert_equals "$queued" "$(cat "$state/.wake-queue")" "presentation must leave wakes queued until acknowledgement"
   presented=$(awk -F '\t' -v w="$window" '$3 == "stale" && $4 == w { print $2 "\t" $5 }' "$out")
-  assert_equals "5"$'\t'"$blocked"$'\n'"2"$'\t'"$unread"$'\n'"3"$'\t'"$bookkeeping"$'\n'"6"$'\t'"$ordinary" "$presented" \
+  assert_equals "5"$'\t'"$blocked"$'\n'"2"$'\t'"$unread"$'\n'"3"$'\t'"$bookkeeping"$'\n'"7"$'\t'"$ordinary" "$presented" \
     "a later ordinary stale wake must not supersede queued actionable alerts, while ordinary staleness keeps only its newest row"
   ack_drain_err "$state" "$err" || fail "could not acknowledge the presented wakes"
   [ ! -s "$state/.wake-queue" ] || fail "acknowledged wakes remained queued"

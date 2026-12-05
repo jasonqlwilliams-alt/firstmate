@@ -2666,8 +2666,7 @@ fm_wake_print_deduped() {
           dedupe = dedupe SUBSEP $5
         } else if (index(detail, "unread firstmate instruction: ") == 1 \
           || index(detail, "steering-inbox ladder bookkeeping unwritable: ") == 1 \
-          || (index(detail, "herdr: agent ") == 1 \
-            && detail ~ / - waiting on human, escalated immediately, not via wedge timer\)$/)) {
+          || detail == "herdr: agent blocked - waiting on human, escalated immediately, not via wedge timer)") {
           dedupe = dedupe SUBSEP $5
         }
       }
