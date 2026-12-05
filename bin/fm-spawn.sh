@@ -712,7 +712,7 @@ fi
 spawn_remote_secondmate() {
   local id=$1 remote host root home harness positional model effort backend out rc meta tmp
   local remote_backend remote_target remote_harness remote_herdr_session registry_lock remote_lock remote_generation
-  local remote_traceparent remote_recorded_traceparent sm_primary_head sync_out sync_rc
+  local remote_traceparent remote_recorded_traceparent sm_primary_head sync_out sync_rc launch_err
   local -a launch_args
   id=${POS[0]:-}
   fm_task_id_creation_valid "$id" || { echo "error: invalid task id" >&2; return 2; }
@@ -889,13 +889,18 @@ spawn_remote_secondmate() {
   fi
   launch_args=("$id" "$harness" "$model" "$effort" "$backend")
   [ -z "$remote_traceparent" ] || launch_args+=("$remote_traceparent")
-  if out=$("$SCRIPT_DIR/fm-on.sh" "$id" fm-remote-secondmate-control.sh launch \
-    "${launch_args[@]}" < /dev/null); then
+  {
+    IFS= read -r -d '' out
+    IFS= read -r -d '' launch_err
+    IFS= read -r rc
+  } < <(
     rc=0
-  else
-    rc=$?
-  fi
+    { launch_err=$("$SCRIPT_DIR/fm-on.sh" "$id" fm-remote-secondmate-control.sh launch \
+      "${launch_args[@]}" < /dev/null 2>&1 1>&3 3>&-) || rc=$?; } 3>&1
+    printf '\0%s\0%s\n' "$launch_err" "$rc"
+  )
   if [ "$rc" -ne 0 ]; then
+    [ -z "$launch_err" ] || printf '%s\n' "$launch_err" >&2
     fm_lock_release "$remote_lock" || true
     fm_lock_release "$registry_lock" || true
     fm_lock_release "$SPAWN_TASK_LOCK" || true
@@ -4164,7 +4169,7 @@ fi
 if [ ! -d "$TASK_TMP/gotmp" ] &&
    ! task_tmp_mkdir_error=$(mkdir -- "$TASK_TMP/gotmp" 2>&1) &&
    ! { [ "$SPAWN_TASK_TMP_CREATED" != 1 ] && [ -d "$TASK_TMP/gotmp" ] && spawn_task_tmp_is_current; }; then
-  [ -z "$task_tmp_mkdir_error" ] || printf '%s\n' "$task_tmp_mkdir_error" >&2
+  printf 'error: %s\n' "${task_tmp_mkdir_error:-could not create task temporary directory $TASK_TMP/gotmp}" >&2
   if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" = secondmate ] && ! spawn_task_tmp_is_current; then
     SPAWN_ENDPOINT_ABORT_CLEANUP=1
   fi

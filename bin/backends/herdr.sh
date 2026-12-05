@@ -1914,10 +1914,8 @@ fm_backend_herdr_workspace_find_all() {  # <session>
   # compile error that `2>/dev/null` would silently swallow, making this find
   # ALWAYS return empty and every spawn mint a fresh "firstmate" workspace
   # (the workspace leak).
-  printf '%s' "$FM_BACKEND_HERDR_CLI_OUT" | jq -sr --arg want "$label" '
-    if length == 1 and (.[0].result.workspaces | type) == "array" then
-      .[0].result.workspaces[] | select(.label == $want) | .workspace_id
-    else error("missing result.workspaces") end' 2>/dev/null || {
+  printf '%s' "$FM_BACKEND_HERDR_CLI_OUT" | jq -r --arg want "$label" \
+    '.result.workspaces[]? | select(.label == $want) | .workspace_id' 2>/dev/null || {
     echo "error: could not parse herdr workspace list output for session '$session'" >&2
     return 1
   }
@@ -2748,7 +2746,7 @@ fm_backend_herdr_husk_close_allowed() {  # <session> <pane>
 # case. Bound callers request the terminal identity from the same creation response.
 fm_backend_herdr_create_task() {  # <container> <label> <cwd> <seeded_default_tab_id> [bound]
   local container=$1 label=$2 cwd=$3 seeded_tab_id=${4:-} session wsid list dup_tabs dup binding out tab_id pane_id remaining_dup_tabs
-  local binding_mode=${5:-} terminal_id i check_output
+  local binding_mode=${5:-} terminal_id i check_output verification_error=
   local dup_tab_ids=() dup_bindings=() dup_failures=()
   session=${container%%:*}
   wsid=${container#*:}
@@ -2757,9 +2755,9 @@ fm_backend_herdr_create_task() {  # <container> <label> <cwd> <seeded_default_ta
     return 1
   fi
   list=$FM_BACKEND_HERDR_CLI_OUT
-  dup_tabs=$(printf '%s' "$list" | jq -sr --arg want "$label" '
-    if length == 1 and (.[0].result.tabs | type) == "array" then
-      .[0].result.tabs[] | select(.label == $want) | .tab_id
+  dup_tabs=$(printf '%s' "$list" | jq -r --arg want "$label" '
+    if (.result.tabs | type) == "array" then
+      .result.tabs[] | select(.label == $want) | .tab_id
     else error("missing result.tabs") end' 2>/dev/null) || {
     echo "error: could not parse herdr tab list output for workspace $wsid (session $session)" >&2
     return 1
@@ -2808,24 +2806,22 @@ EOF
         dup_failures[i]="error: herdr tab close for $dup in workspace $wsid (session $session) failed: $FM_BACKEND_HERDR_CLI_REASON"
       fi
     done
+    remaining_dup_tabs=
     if ! fm_backend_herdr_cli_diagnosed "$session" tab list --workspace "$wsid"; then
-      echo "error: could not verify herdr husk removal for tab '$label' in workspace $wsid (session $session): $FM_BACKEND_HERDR_CLI_REASON" >&2
-      return 1
+      verification_error="could not verify herdr husk removal for tab '$label' in workspace $wsid (session $session): $FM_BACKEND_HERDR_CLI_REASON"
+    elif ! printf '%s' "$FM_BACKEND_HERDR_CLI_OUT" | jq -e '(.result.tabs | type) == "array"' >/dev/null 2>&1 ||
+      ! remaining_dup_tabs=$(printf '%s' "$FM_BACKEND_HERDR_CLI_OUT" | jq -r --arg want "$label" --arg replacement "$tab_id" \
+        '.result.tabs[]? | select(.label == $want and .tab_id != $replacement) | .tab_id' 2>/dev/null); then
+      verification_error="could not parse herdr tab list output for workspace $wsid (session $session)"
     fi
-    if ! remaining_dup_tabs=$(printf '%s' "$FM_BACKEND_HERDR_CLI_OUT" | jq -sr --arg want "$label" --arg replacement "$tab_id" '
-      if length == 1 and (.[0].result.tabs | type) == "array" then
-        .[0].result.tabs[] | select(.label == $want and .tab_id != $replacement) | .tab_id
-      else error("missing result.tabs") end' 2>/dev/null); then
-      echo "error: could not parse herdr tab list output for workspace $wsid (session $session)" >&2
-      return 1
-    fi
-    if [ -n "$remaining_dup_tabs" ]; then
+    if [ -n "$verification_error" ] || [ -n "$remaining_dup_tabs" ]; then
       for ((i = 0; i < ${#dup_tab_ids[@]}; i++)); do
-        if [ -n "${dup_failures[i]:-}" ] && [[ $'\n'$remaining_dup_tabs$'\n' == *$'\n'"${dup_tab_ids[i]}"$'\n'* ]]; then
+        if [ -n "${dup_failures[i]:-}" ] &&
+          { [ -n "$verification_error" ] || [[ $'\n'$remaining_dup_tabs$'\n' == *$'\n'"${dup_tab_ids[i]}"$'\n'* ]]; }; then
           printf '%s\n' "${dup_failures[i]}" >&2
         fi
       done
-      echo "error: failed to remove preexisting herdr tab(s) ${remaining_dup_tabs//$'\n'/ } for label '$label' in workspace $wsid (session $session)" >&2
+      printf 'error: %s\n' "${verification_error:-failed to remove preexisting herdr tab(s) ${remaining_dup_tabs//$'\n'/ } for label '$label' in workspace $wsid (session $session)}" >&2
       return 1
     fi
   fi

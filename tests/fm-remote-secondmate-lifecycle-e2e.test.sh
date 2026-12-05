@@ -247,6 +247,11 @@ case "${FM_FAKE_SSH_MODE:-normal}:$command_name:$command_rel" in
       exit 255
     fi
     ;;
+  launch-ssh-banner:fm-remote-secondmate-control.sh:*)
+    if [ "$_command_action" = launch ]; then
+      printf '%s\n' 'fixture SSH banner before a successful launch' >&2
+    fi
+    ;;
   provision-block-fail:fm-remote-home-provision.sh:*)
     touch "$FM_FAKE_SEED_ENTERED"
     while [ ! -f "$FM_FAKE_SEED_RELEASE" ]; do sleep 0.02; done
@@ -740,8 +745,10 @@ launches_after_inherit=0
 [ "$launches_before_inherit" -eq "$launches_after_inherit" ] \
   || fail "remote spawn reached launch after ambiguous partial inheritance"
 assert_absent "$PARENT/state/ios.meta" "failed remote inheritance published launch metadata"
-out=$(remote_env "$ROOT/bin/fm-spawn.sh" ios --secondmate)
+out=$(FM_FAKE_SSH_MODE=launch-ssh-banner remote_env "$ROOT/bin/fm-spawn.sh" ios --secondmate 2>"$TMP_ROOT/spawn-success.err") \
+  || fail "the SSH banner prevented remote spawn"
 assert_contains "$out" 'remote=remote-mac backend=herdr' "remote spawn did not report separate host and backend dimensions"
+assert_no_grep 'fixture SSH banner' "$TMP_ROOT/spawn-success.err" "successful remote spawn leaked SSH stderr"
 assert_grep 'remote_host=remote-mac' "$PARENT/state/ios.meta" "parent metadata omitted the remote host"
 assert_grep 'remote_backend=herdr' "$PARENT/state/ios.meta" "parent metadata omitted the remote-local backend"
 assert_grep 'remote_herdr_session=fm-remote' "$PARENT/state/ios.meta" "parent metadata omitted the pinned remote Herdr session"
@@ -801,14 +808,21 @@ mkdir -p "$blocked_task_tmp"
 sed '/^tasktmp=/d' "$remote_route_meta" > "$TMP_ROOT/ios-blocked.meta"
 printf 'tasktmp=%s\n' "$blocked_task_tmp" >> "$TMP_ROOT/ios-blocked.meta"
 mv "$TMP_ROOT/ios-blocked.meta" "$remote_route_meta"
+printf '%s\n' 'divergent preferences before failed launch' > "$TMP_ROOT/divergent-shared.md"
+mv "$TMP_ROOT/divergent-shared.md" "$REMOTE_HOME/data/captain-shared.md"
 BOOT_BLOCKED=$(LC_ALL=C remote_env "$ROOT/bin/fm-bootstrap.sh")
 rm -f "$blocked_task_tmp/gotmp"
+quarantine_files=("$REMOTE_HOME"/data/captain-shared.md.remote-quarantine-*)
+[ "${#quarantine_files[@]}" -eq 1 ] && [ -f "${quarantine_files[0]}" ] \
+  || fail "remote inheritance did not quarantine the divergent preferences before launch"
+assert_equals 'divergent preferences before failed launch' "$(cat "${quarantine_files[0]}")" \
+  "the quarantined file was not the preferences preceding the failed launch"
 blocked_line=$(printf '%s\n' "$BOOT_BLOCKED" | grep '^SECONDMATE_LIVENESS: secondmate ios: respawn failed' || true)
-assert_contains "$blocked_line" 'respawn failed after remote endpoint missing on its configured host: mkdir:' \
+assert_contains "$blocked_line" 'respawn failed after remote endpoint missing on its configured host: error: mkdir:' \
   "startup did not lead with the unprefixed remote launch refusal"
 assert_contains "$blocked_line" "$blocked_task_tmp/gotmp" "startup did not name the blocked directory"
 assert_contains "$blocked_line" '(error: remote host-local secondmate launch failed)' "startup omitted the remote launch context"
-pass "startup preserves the raw mkdir error before the remote launch wrapper"
+pass "startup preserves the mkdir error after inheritance quarantines divergent preferences"
 
 printf '%s\n' "$blocked_task_tmp" > "$TMP_ROOT/vanish-tasktmp"
 BOOT_VANISHED=$(LC_ALL=C remote_env "$ROOT/bin/fm-bootstrap.sh")
@@ -818,7 +832,7 @@ vanished_pane=$(cat "$TMP_ROOT/vanish-tasktmp.pane")
 assert_contains "$(cat "$HERDR_LOG")" "pane get $vanished_pane --session fm-remote" \
   "the cleanup identity guard did not inspect the vanished pane"
 vanished_line=$(printf '%s\n' "$BOOT_VANISHED" | grep '^SECONDMATE_LIVENESS: secondmate ios: respawn failed' || true)
-assert_contains "$vanished_line" 'respawn failed after remote endpoint missing on its configured host: mkdir:' \
+assert_contains "$vanished_line" 'respawn failed after remote endpoint missing on its configured host: error: mkdir:' \
   "the cleanup identity error replaced the vanished temp directory as the launch cause"
 assert_contains "$vanished_line" "$blocked_task_tmp/gotmp" "startup did not name the vanished temp directory"
 pass "startup keeps the mkdir failure ahead of the missing-pane cleanup diagnostic"

@@ -1531,9 +1531,10 @@ EOF
 }
 
 test_create_task_refuses_when_preexisting_husk_tab_remains() {
-  local dir log resp fb out status
+  local dir log resp fb out status verification_failure expected
   dir="$TMP_ROOT/husk-close-fails"; mkdir -p "$dir/responses"; log="$dir/log"; resp="$dir/responses"; : > "$log"
-  printf '{"result":{"tabs":[{"tab_id":"w1:t2","label":"fm-stale-husk","workspace_id":"w1"}]}}\n' > "$resp/1.out"
+  printf '%s\n' '{"result":{"tabs":[]}}' \
+    '{"result":{"tabs":[{"tab_id":"w1:t2","label":"fm-stale-husk","workspace_id":"w1"}]}}' > "$resp/1.out"
   printf '{"result":{"panes":[{"pane_id":"w1:p2","tab_id":"w1:t2","terminal_id":"term-2"}]}}\n' > "$resp/2.out"
   printf '{"result":{"pane":{"pane_id":"w1:p2"}}}\n' > "$resp/3.out"
   printf '{"error":{"code":"agent_not_found","message":"agent target w1:p2 not found"}}\n' > "$resp/4.out"
@@ -1557,11 +1558,31 @@ test_create_task_refuses_when_preexisting_husk_tab_remains() {
   pass "fm_backend_herdr_create_task: refuses success when a preexisting husk tab remains after replacement"
 
   printf '0\n' > "$resp/.count"
-  printf '{"result":{"tabs":[{"tab_id":"w1:t3","label":"fm-stale-husk"}]}}\n' > "$resp/10.out"
+  printf '%s\n' '{"result":{"tabs":[]}}' \
+    '{"result":{"tabs":[{"tab_id":"w1:t3","label":"fm-stale-husk"}]}}' > "$resp/10.out"
   out=$(PATH="$fb:$PATH" FM_HERDR_LOG="$log" FM_HERDR_RESPONSES="$resp" \
     bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_create_task fmtest:w1 fm-stale-husk /tmp/proj' "$ROOT" 2>&1) \
     || fail "a close refusal should not fail creation when verification proves the husk is gone"
   assert_equals 'w1:t3 w1:p3' "$out" "a gone husk's refusal leaked into the successful launch response"
+
+  for verification_failure in malformed disconnected; do
+    printf '0\n' > "$resp/.count"
+    if [ "$verification_failure" = malformed ]; then
+      printf 'invalid tab inventory\n' > "$resp/10.out"
+      expected='could not parse herdr tab list output'
+    else
+      printf 'herdr: lost connection before verifying husk removal\n' > "$resp/10.err"
+      printf '1\n' > "$resp/10.exit"
+      expected='herdr: lost connection before verifying husk removal'
+    fi
+    if out=$(PATH="$fb:$PATH" FM_HERDR_LOG="$log" FM_HERDR_RESPONSES="$resp" \
+      bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_create_task fmtest:w1 fm-stale-husk /tmp/proj' "$ROOT" 2>&1); then
+      fail "create_task accepted unconfirmed husk removal after $verification_failure verification"
+    fi
+    assert_contains "${out%%$'\n'*}" 'tab_busy: fixture refused to close the husk' "verification hid the earlier close refusal"
+    assert_contains "${out##*$'\n'}" "$expected" "the last diagnostic did not explain the verification failure"
+    assert_not_contains "$out" 'failed to remove preexisting herdr tab' "unreadable verification claimed a tab remained"
+  done
 
   printf '0\n' > "$resp/.count"
   printf 'herdr: lost agent connection after creation\n' > "$resp/7.err"
@@ -1818,7 +1839,7 @@ test_container_ensure_forwards_herdr_workspace_create_diagnostic() {
   local dir resp fb out status
   dir="$TMP_ROOT/container-diag"; mkdir -p "$dir/responses"; resp="$dir/responses"; : > "$dir/log"
   # status --json is answered by the fakebin itself; 1: workspace list (empty)
-  printf '{"result":{"workspaces":[]}}\n' > "$resp/1.out"
+  printf '%s\n' '{"result":{"workspaces":[]}}' '{"result":{"workspaces":[]}}' > "$resp/1.out"
   printf '{"id":"cli:workspace:create","error":{"code":"invalid_cwd","message":"cwd does not exist"}}\n' > "$resp/2.err"
   printf '1\n' > "$resp/2.exit"
   fb=$(make_herdr_fakebin "$dir")

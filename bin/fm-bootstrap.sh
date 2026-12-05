@@ -791,15 +791,8 @@ report_secondmate_respawn_failure() {
   retained_prefix="warning: task $id's temporary directory remains at "
   reason=$(awk -v prefix="$retained_prefix" '
     index($0, prefix) == 1 { next }
-    /^error: (remote host-local secondmate launch failed$|remote secondmate [^ ]+ (is unavailable or launch completion is unknown;|inheritance (failed;|completion is unknown;))|cannot roll back task |failed-dispatch cleanup )/ ||
-    /^warning: Herdr abort cleanup[ :]/ {
-      if (!first && unprefixed) first = unprefixed
-    }
     /^error:/ && !first { first = $0 }
-    /[^[:space:]]/ {
-      last = $0
-      if (!unprefixed && tolower($0) !~ /^((error|warning|notice|secondmate_sync|config_reread):|●)/) unprefixed = $0
-    }
+    /[^[:space:]]/ { last = $0 }
     END {
       if (first && first != last) printf "%s (%s)\n", first, last
       else print last

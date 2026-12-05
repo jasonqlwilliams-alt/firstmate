@@ -571,7 +571,7 @@ test_sweep_reports_task_temp_creation_failure() {
   out=$(LC_ALL=C run_bootstrap "$tmuxfb:$fb" "$w/home" missing "$log")
   line=$(printf '%s\n' "$out" | grep '^SECONDMATE_LIVENESS: secondmate sm1: respawn failed' || true)
 
-  assert_contains "$line" 'respawn failed after recorded endpoint confidently missing: mkdir:' \
+  assert_contains "$line" 'respawn failed after recorded endpoint confidently missing: error: mkdir:' \
     "recovery failure should name the mkdir error"
   assert_contains "$line" "$task_tmp/gotmp" "recovery failure should name the blocked directory"
   pass "sweep: a blocked Go temp directory reports the mkdir error"
