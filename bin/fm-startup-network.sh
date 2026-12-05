@@ -489,7 +489,7 @@ lock_unchanged() {  # <lock-pid> <owner-generation>
 # while a sweep descendant still runs. A startup-only sweep is reaped when it
 # ends; a continuing sweep is reaped on timeout or interruption.
 run_sweeps() {  # <lock-pid> <owner-generation> <sweep-budget>
-  local lock_pid=$1 lock_generation=$2 budget=$3 claim="$STATE/.lock.acquire" kind
+  local lock_pid=$1 lock_generation=$2 budget=$3 claim="$STATE/.lock.acquire"
   local deadline=$3 reap_mode=() began=$SECONDS
   fm_session_owner_context || return 75
   if [ "$FM_SESSION_OWNER_KIND" = startup ]; then
@@ -507,7 +507,6 @@ run_sweeps() {  # <lock-pid> <owner-generation> <sweep-budget>
   trap 'fm_lock_release "$STATE/.lock.acquire"' EXIT
   lock_unchanged "$lock_pid" "$lock_generation" && fm_session_owner_context \
     && fm_session_owner_matches_context || return 75
-  kind=$FM_SESSION_LOCK_KIND
   fm_session_owner_clear
 
   export FM_HOME FM_STATE_OVERRIDE="$STATE"
@@ -811,6 +810,7 @@ case "$MODE" in
     ;;
   _checks)
     [ "$#" -eq 2 ] && fm_session_network_worker_owns_claim "$STATE" || exit 75
+    export GIT_CONFIG_PARAMETERS="${GIT_CONFIG_PARAMETERS:+$GIT_CONFIG_PARAMETERS }'maintenance.autoDetach'='false' 'gc.autoDetach'='false'"
     run_home_summary
     run_network_bootstrap "$@"
     exit $?

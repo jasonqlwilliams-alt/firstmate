@@ -142,7 +142,9 @@ Ordinary dead-direct-report recovery is owned by `stuck-crewmate-recovery`, whil
 
 The gitignored per-home file `config/session-lock-owner` enables launch-bound ownership when it contains `launch-v1`.
 Leave it absent in every primary and secondmate home until that home is deliberately enabled as described below.
-Unbound recovery holds the acquisition claim through its mutations, including watcher startup through confirmation or failed-start cleanup, and a launch waits for that claim.
+Unbound recovery holds the acquisition claim through its mutations, and a launch waits for that claim.
+An unbound watcher arm holds the claim until its watcher completes startup recovery and publishes its first beacon, or until failed-start cleanup finishes.
+A claimed network sweep keeps Git automatic maintenance in the foreground.
 A continuing network sweep reaps its process session after either the inner network timeout or the outer sweep deadline before it releases its claim, and only descendants of the claim-holding worker can use that worker's identity.
 A worker or terminal server started by a bound session never inherits its launch binding.
 Removing the setting alone leaves the published format sealed.
@@ -168,7 +170,9 @@ Enable one home at a time; each secondmate home has its own setting.
 1. Bring the home to a build that contains the guarantees above, then restart its harness sessions so every lock writer and authority reader, including startup and watcher scripts, hook registrations, and loaded extensions, reads the generation record.
 2. Save the session, then stop it while no worker launch, teardown, merge, or startup sweep is under way; `bin/fm-lock.sh status` must report the lock free or stale and `bin/fm-startup-network.sh report` must not report a running stage.
 3. Write `launch-v1` to `config/session-lock-owner`.
-4. Start the primary through its launcher and run session start; the digest must show `lock acquired: launch pid`, and `bin/fm-lock.sh verify` from that session must print a 64-character generation.
+4. Start the session through its adapter and run session start.
+   The digest must show `lock acquired: launch pid` for a launcher-bound session or `lock acquired: native pid` when the adapter binds from the continuing engine.
+   Run `bin/fm-lock.sh verify` from that session and confirm it prints a 64-character generation.
 5. If step 4 fails, stop the session and resolve the failure before any other session starts; retiring the sealed record above is the only way back to legacy locks.
 
 ## Repository delivery policy (config/repository-policy.json)

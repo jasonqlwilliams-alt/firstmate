@@ -2106,7 +2106,6 @@ printf '%s\n' "$WATCH_PATH" > "$WATCH_LOCK/watcher-path" || true
 # shellcheck disable=SC2034 # Consumed by wake() in the separately linted transition owner.
 FM_WATCH_DELIVERY_PID=$WATCHER_PID
 FM_WATCH_DELIVERY_IDENTITY=$(fm_pid_identity "$WATCHER_PID" 2>/dev/null || true)
-printf '%s\n' "$FM_WATCH_DELIVERY_IDENTITY" > "$WATCH_LOCK/pid-identity" 2>/dev/null || true
 
 [ -e "$STATE/.last-heartbeat" ] || touch "$STATE/.last-heartbeat"
 
@@ -2163,14 +2162,15 @@ watcher_publish_beat() {
     || ! printf '%s pid=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$WATCHER_PID" > "$beat_tmp" \
     || ! mv -f -- "$beat_tmp" "$STATE/.last-watcher-beat"; then
     [ -z "$beat_tmp" ] || rm -f -- "$beat_tmp"
-    touch "$STATE/.last-watcher-beat"
+    touch "$STATE/.last-watcher-beat" || return 1
   fi
   return 0
 }
 
-while :; do
-  watcher_publish_beat || exit 0
+watcher_publish_beat || exit 0
+printf '%s\n' "$FM_WATCH_DELIVERY_IDENTITY" > "$WATCH_LOCK/pid-identity" 2>/dev/null || true
 
+while :; do
   if [ "$(age_of "$STATE/home-summary.json")" -ge "$HOME_SUMMARY_INTERVAL" ]; then
     home_summary_refresh_detached
   fi
@@ -2804,4 +2804,5 @@ EOF
   watcher_publish_beat || exit 0
   WATCHER_CHECKPOINT_SCANNED=1
   event_wait_or_sleep
+  watcher_publish_beat || exit 0
 done

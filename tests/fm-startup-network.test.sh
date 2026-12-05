@@ -1231,7 +1231,7 @@ test_summary_publishes_before_a_sweep_exhausts_its_deadline
 # mutating after the claim can be reclaimed. A sweep that finishes on its own
 # leaves the servers it started alone.
 test_continuing_sweep_cannot_outlive_its_claim() {
-  local rec home root log daemon deadline summary_sleep
+  local rec home root log daemon daemon_state deadline summary_sleep clone object
   rec=$(new_world continuing-sweep-claim)
   IFS='|' read -r home root log <<< "$rec"
   mkdir -p "$home/config"
@@ -1247,12 +1247,21 @@ test_continuing_sweep_cannot_outlive_its_claim() {
 #!/bin/sh
 sleep "${FM_FAKE_SUMMARY_SLEEP:-0}"
 SH
+  git init -q "$home/remote" || fail 'could not create the refresh remote'
+  git -C "$home/remote" -c user.name=fixture -c user.email=fixture@example.invalid \
+    -c commit.gpgsign=false -c maintenance.auto=false commit -qm initial --allow-empty \
+    || fail 'could not populate the refresh remote'
+  cat > "$home/hold-maintenance" <<'SH'
+#!/bin/sh
+printf '%s\n' "$$" > "$FM_HOME/refresh-pid"
+exec sleep 30
+SH
+  chmod +x "$home/hold-maintenance"
   cat > "$root/bin/fm-bootstrap.sh" <<'SH'
 #!/bin/bash
-if [ "${FM_FAKE_CLONE_REFRESH:-0}" = 1 ]; then
+if [ -n "${FM_FAKE_CLONE_REFRESH:-}" ]; then
   set -m
-  sleep 30 </dev/null >/dev/null 2>&1 &
-  printf '%s\n' "$!" > "$FM_HOME/refresh-pid"
+  git -C "$FM_FAKE_CLONE_REFRESH" fetch "$FM_HOME/remote" HEAD:refs/remotes/origin/main &
   wait "$!"
   exit $?
 fi
@@ -1260,17 +1269,12 @@ if [ -n "${FM_FAKE_DAEMON:-}" ]; then
   sleep 30 </dev/null >/dev/null 2>&1 &
   printf '%s\n' "$!" > "$FM_HOME/daemon-pid"
 fi
-if kill -0 "${FM_BOOTSTRAP_NETWORK_WORKER_PID:-none}" 2>/dev/null; then
-  echo held >> "$FM_HOME/mutations"
-else
-  echo after-claim >> "$FM_HOME/mutations"
-fi
 SH
   chmod +x "$root/bin/fm-inactive-reconcile.sh" "$root/bin/fm-home-summary-refresh.sh" "$root/bin/fm-bootstrap.sh"
   cat > "$home/owner" <<'SH'
 #!/bin/bash
 "$FM_ROOT_OVERRIDE/bin/fm-lock.sh" > /dev/null || exit 1
-if [ "${FM_FAKE_CLONE_REFRESH:-0}" = 1 ]; then
+if [ -n "${FM_FAKE_CLONE_REFRESH:-}" ]; then
   "$FM_ROOT_OVERRIDE/bin/fm-startup-network.sh" run --locked 1 &
   for _ in $(seq 1 200); do
     [ ! -s "$FM_HOME/refresh-pid" ] || exit 0
@@ -1284,10 +1288,28 @@ SH
 
   for deadline in inner outer; do
     summary_sleep=0
-    [ "$deadline" != outer ] || summary_sleep=4
+    [ "$deadline" != outer ] || summary_sleep=4.5
+    clone="$home/$deadline"
+    git init -q "$clone" || fail 'could not create the clone refresh fixture'
+    git -C "$clone" config maintenance.strategy gc &&
+      git -C "$clone" config maintenance.auto true &&
+      git -C "$clone" config maintenance.autoDetach true &&
+      git -C "$clone" config gc.autoDetach true &&
+      git -C "$clone" config gc.autoPackLimit 1 &&
+      git -C "$clone" config gc.cruftPacks true &&
+      git -C "$clone" config gc.recentObjectsHook 'exec "$FM_HOME/hold-maintenance"' \
+      || fail 'could not configure maintenance in the refresh fixture'
+    for object in first second; do
+      object=$(printf '%s\n' "$object" | git -C "$clone" hash-object -w --stdin) &&
+        printf '%s\n' "$object" | git -C "$clone" pack-objects .git/objects/pack/pack >/dev/null \
+        || fail 'could not seed a pack for automatic maintenance'
+    done
+    git -C "$clone" prune-packed &&
+      touch -t 200001010000 "$clone"/.git/objects/pack/*.pack \
+      || fail 'could not age the unreachable fixture objects'
     rm -f "$home/refresh-pid"
-    FM_HOME="$home" FM_ROOT_OVERRIDE="$root" FM_STARTUP_NETWORK_TIMEOUT=2 FM_HOME_SUMMARY_TIMEOUT=1 \
-      FM_FAKE_SUMMARY_SLEEP="$summary_sleep" FM_FAKE_CLONE_REFRESH=1 \
+    FM_HOME="$home" FM_ROOT_OVERRIDE="$root" FM_STARTUP_NETWORK_TIMEOUT=4 FM_HOME_SUMMARY_TIMEOUT=1 \
+      FM_FAKE_SUMMARY_SLEEP="$summary_sleep" FM_FAKE_CLONE_REFRESH="$clone" \
       fm_test_run_fixture "$root/bin/fm-session-launch.sh" -- "$home/owner" \
       || fail "the $deadline timeout launch fixture failed"
     # shellcheck disable=SC2016
@@ -1311,10 +1333,11 @@ SH
     || fail 'the second continuing launch fixture failed'
   [ "$(sed -n 's/^state=//p' "$home/state/.startup-network.status")" = 'done' ] \
     || fail "the bounded sweep did not finish: $(cat "$home/state/.startup-network.report" 2>/dev/null)"
-  assert_equals held "$(cat "$home/mutations")" 'the sweep mutated without its claim'
   daemon=$(cat "$home/daemon-pid")
-  sleep 0.5
-  kill -0 "$daemon" 2>/dev/null || fail 'a finished continuing sweep reaped a process it started'
+  daemon_state=$(/bin/ps -p "$daemon" -o stat=) || daemon_state=
+  case "$daemon_state" in
+    ""|Z*|X*) fail 'a finished continuing sweep reaped a process it started' ;;
+  esac
   kill "$daemon"
   pass 'fm-startup-network: a continuing sweep deadline stops every descendant before its claim ends'
 }

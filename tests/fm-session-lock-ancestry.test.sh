@@ -1173,33 +1173,42 @@ SH
 }
 
 test_unbound_watch_arm_holds_claim_until_confirmed() {
-  local home fakebin real_ln arm launcher i
+  local home fakebin real_ln real_mv arm launcher i
   home=$(launch_owner_home watch-arm-hold)
   fakebin=$(fm_fakebin "$home")
   real_ln=$(command -v ln)
+  real_mv=$(command -v mv)
   cat > "$fakebin/ln" <<'SH'
 #!/bin/bash
-if [ "${3:-}" = "$FM_HOME/state/.watch.lock" ]; then
-  : > "$FM_HOME/watcher-initializing"
+case "${0##*/}:${!#}" in
+  ln:"$FM_HOME/state/.watch.lock") phase=singleton ;;
+  mv:"$FM_HOME/state/.last-watcher-beat") phase=beacon ;;
+  *) phase= ;;
+esac
+case "${0##*/}" in ln) tool=$FM_REAL_LN ;; mv) tool=$FM_REAL_MV ;; esac
+if [ -n "$phase" ]; then
+  : > "$FM_HOME/watcher-$phase"
   for _ in $(seq 1 200); do
-    if [ -e "$FM_HOME/allow-watcher" ]; then
-      exec "$FM_REAL_LN" "$@"
+    if [ -e "$FM_HOME/allow-$phase" ]; then
+      exec "$tool" "$@"
     fi
     sleep 0.05
   done
   exit 1
 fi
-exec "$FM_REAL_LN" "$@"
+exec "$tool" "$@"
 SH
   chmod +x "$fakebin/ln"
+  ln -s ln "$fakebin/mv"
   printf 'manual\n' > "$home/config/backlog-backend"
   touch "$home/state/home-summary.json"
-  PATH="$fakebin:$PATH" FM_REAL_LN="$real_ln" FM_HOME="$home" FM_ARM_CONFIRM_TIMEOUT=10 \
+  printf 'predecessor beacon\n' > "$home/state/.last-watcher-beat"
+  PATH="$fakebin:$PATH" FM_REAL_LN="$real_ln" FM_REAL_MV="$real_mv" FM_HOME="$home" FM_ARM_CONFIRM_TIMEOUT=10 \
     FM_POLL=1 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
     "$ROOT/bin/fm-watch-arm.sh" > "$home/arm.out" 2>&1 &
   arm=$!
   OWNER_RECORD_PIDS="${OWNER_RECORD_PIDS:-} $arm"
-  owner_fixture_wait "$home/watcher-initializing"
+  owner_fixture_wait "$home/watcher-singleton"
   FM_HOME="$home" FM_BIN="$ROOT/bin" "$ROOT/bin/fm-session-launch.sh" -- bash -ec '
     : > "$FM_HOME/launch-entered"
     "$FM_BIN/fm-lock.sh"
@@ -1212,7 +1221,13 @@ SH
     assert_absent "$home/state/.lock" "a launch published while the watcher was initializing"
     sleep 0.05
   done
-  : > "$home/allow-watcher"
+  : > "$home/allow-singleton"
+  owner_fixture_wait "$home/watcher-beacon"
+  for i in $(seq 1 20); do
+    assert_absent "$home/state/.lock" "a launch published using the predecessor's beacon"
+    sleep 0.05
+  done
+  : > "$home/allow-beacon"
   owner_fixture_wait "$home/launch-published"
   wait "$launcher" || fail "launch failed after watcher confirmation: $(cat "$home/launch.out")"
   for i in $(seq 1 100); do
