@@ -286,6 +286,8 @@ Spawn-time fixed commands may use Herdr's atomic run primitive.
 Enter, Escape, and Ctrl-C are supported.
 Typed-plane slash input, and dollar-prefixed skill input for Codex, uses the shared harness-aware settle before the first Enter so a completion popup cannot consume it.
 Typed-plane text is typed once; only Enter is retried.
+Herdr allows up to seven seconds for the agent status read after typing and before the first Enter.
+If that read fails or times out, Herdr withholds Enter and the typed text can remain in the composer for inspection before a retry.
 
 On an idle or done native baseline, submit confirmation first waits for `working` or `blocked` across a bounded polling window.
 If native status stays idle, the shared composer verdict is the next positive signal: a cleared composer is delivery, and proven pending text retries Enter.
@@ -400,6 +402,8 @@ The away daemon supports tmux and Herdr supervisor panes only.
 It refuses Zellij, Orca, and cmux as supervisor backends rather than applying the wrong transport.
 For Herdr, target existence, native state, capture, composer state, and verified submit all route through the shared backend dispatcher and the explicit named-session CLI owner.
 The away daemon and backup helm address the supervisor pane directly, so both can reach it even when a stale worker record names the same pane id.
+At startup the daemon verifies the Herdr terminal ID or the tmux pane and server identity before publishing readiness.
+Detached launch and launcher refresh require that readiness, and delivery defers when the binding no longer matches or the daemon cannot identify the live foreground harness.
 The [runtime backend verification](verification/runtime-backends.md#worker-terminal-identity) links to the regressions for direct supervisor access, task-selected access, and secondmate launch at a recycled pane id.
 The pane-independent max-defer alert is configured in [`wedge-alarm.md`](wedge-alarm.md).
 
@@ -410,7 +414,13 @@ It never splits the captain's active tab and never uses shell `&`.
 Recovery reconciles only the recorded exact id.
 
 On stop, the daemon receives termination while `state/.afk` still exists so its final flush can run, the recorded terminal is closed, and the AFK flag is removed last.
-A fresh entry clears stale transient escalation caches, while durable queue and task records remain authoritative.
+A fresh entry clears stale transient escalation caches, and a refresh preserves the current away session's buffer.
+An escalation tied to a durable wake stays buffered while its wake sequence is still queued, including during shutdown.
+The daemon defers while the supervisor is busy or a pre-typing or pre-Enter check refuses delivery.
+For Claude, it uses the [automatic Claude input proof](agent-control.md#claude-background-tasks-exit-confirmation) without a task lifecycle lock because the supervisor pane has no task record to lock.
+Some outcomes after Enter retire the batch even when delivery remains unconfirmed, so the daemon avoids replaying it and carries a delivery note into the next digest or return catch-up.
+Return catch-up reports any remaining buffered escalations, using the prepared remainder once a submit outcome has been recorded.
+The [AFK reliability notes](../.agents/skills/afk/SKILL.md#reliability-properties) cover remaining startup, delivery, and recovery limits.
 
 ## Destructive lab safety
 

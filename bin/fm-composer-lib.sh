@@ -1514,7 +1514,8 @@ fm_composer_claude_frame_rows() {  # <screen> <styled>
 }
 
 # fm_composer_holds_text: 0 when the selected composer's extracted content is
-# exactly <text>, allowing one optional space where displayed rows meet.
+# a match for <text>, allowing one optional space where displayed rows meet.
+# For the Claude-frame proof's display limits, see docs/agent-control.md.
 # This is how a caller that just typed <text> proves the composer holds it on
 # a plain (styled=0) capture, where a glyph row with trailing text otherwise
 # reads unknown because ghost text cannot be told apart from typed text.

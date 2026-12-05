@@ -390,8 +390,9 @@ It spends a small number of real tokens per covered and installed harness, repor
 
 [`tests/fm-send-inbox.test.sh`](../../tests/fm-send-inbox.test.sh) exercises the production local send, watcher re-ring, and standalone interrupt paths against recorded screens and synthetic composer states, including lock contention and explicit key delivery.
 [`tests/fm-control-claude-exit-dialog.test.sh`](../../tests/fm-control-claude-exit-dialog.test.sh) uses a stand-in process on tmux and backend stubs to cover exit and restart reporting, remote enqueue when the doorbell is refused, and Herdr submit acknowledgement and retries.
+It covers draft preservation on exit, refusal before typing a Claude command with trailing spaces, Herdr withholding Enter on a status timeout, and local and remote doorbell read timeouts.
 Its cmux, Zellij, and Orca cases cover refusal to ring at the exit confirmation.
-[`tests/fm-send-remote-delivery.test.sh`](../../tests/fm-send-remote-delivery.test.sh) covers wrapped native input and the local secondmate reply expectation when submit confirmation is unavailable.
+[`tests/fm-send-remote-delivery.test.sh`](../../tests/fm-send-remote-delivery.test.sh) covers wrapped native input, the local secondmate reply expectation when submit confirmation is unavailable, and compatibility with a remote host that predates the doorbell budget.
 Run the affected portable regressions through the test runner without launching a real harness.
 
 ```sh
@@ -1393,7 +1394,10 @@ evidence: herdr=herdr 0.9.0 pi=0.82.0 target=fm-lab-fm-afk-pi-return-37189-7133:
 Observed guarantees: `fm-afk-launch.sh start` refused on the Pi primary and `confirm` recorded the posture with no daemon pid, flag, or terminal; a pending real Pi draft was left untouched with nothing submitted into the captain pane; the unmarked return request was recognized as the return, rendered the brief health first, and opened the catch-up gate on the live blocker; resolving the blocker cleared the gate, and a clean re-entry and return left exactly one archived record per away window.
 The current catch-up reporting boundary is pinned by `tests/fm-afk-return.test.sh` and the same live entry point: Bearings continues through a pending return catch-up, projects its posture as an action-free warning outside Captain's Call, and drops that warning after the gate clears, while an active away window still refuses.
 The fixture captures submitted input through Pi's `input` extension hook, so the lab agent directory needs no provider credentials.
-The daemon injection transport into a live composer keeps its coverage in `tests/fm-afk-inject-herdr-e2e.test.sh` for the harnesses that still run the daemon, and the dedicated Herdr daemon workspace topology is covered by `tests/fm-afk-launch.test.sh` and preserves the captain tab's pane count.
+The daemon injection transport into a live composer keeps its coverage in `tests/fm-afk-inject-herdr-e2e.test.sh` for the harnesses that still run the daemon.
+[`tests/fm-afk-launch.test.sh`](../../tests/fm-afk-launch.test.sh) covers detached readiness, rollback, and the dedicated Herdr workspace that preserves the supervisor tab's pane count.
+[`tests/fm-daemon.test.sh`](../../tests/fm-daemon.test.sh) covers acknowledgement before digest delivery, pane binding, and the Claude composer proof with a stand-in TUI on tmux.
+The Claude regression omits U+2063 from the capture, checks that the typed digest retains it, and exercises refusal when a visible edit or exit confirmation appears before Enter.
 
 ## Zellij
 

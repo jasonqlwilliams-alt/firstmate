@@ -1,7 +1,9 @@
 # Away-mode injection wedge alarm
 
 The away-mode sub-supervisor (`bin/fm-supervise-daemon.sh`) buffers escalations and injects them into Firstmate's own pane.
-When injection cannot confirm a submit past `FM_MAX_DEFER_SECS`, `inject_wedge_alarm` raises a loud, rate-limited alarm so the stall never stays invisible.
+When the daemon's max-defer flush leaves escalations buffered past `FM_MAX_DEFER_SECS`, `inject_wedge_alarm` raises a rate-limited alarm.
+The alarm check can be delayed by a supervisor binding mismatch or a failed buffer replacement after an observed submit outcome.
+See [away-mode supervisor support](herdr-backend.md#away-mode-supervisor-support) for how the daemon handles unconfirmed submissions and when delivery can defer.
 The active alert is pane-independent because a tmux status-line flash has no cross-backend equivalent and cannot reach an unattended captain reliably.
 The durable marker and tmux flash remain as additional signals.
 

@@ -103,6 +103,7 @@ When the watch fires, the action is `bin/fm-backup-helm.sh handover` with the fr
 
 If the lock is already free or stale when the action starts, `/stow` and `/exit` are skipped and only the successor launch runs.
 Any other lock verdict blocks handover, including a live startup-only owner or an unreadable or uncertain lock.
+If handover reports that it withheld Enter after typing `/stow` or `/exit`, inspect the frozen pane before retrying.
 
 ## After it fires
 
