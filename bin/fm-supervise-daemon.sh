@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # fm-supervise-daemon.sh — presence-gated sub-supervisor (closes #27's P2).
 #
-# Wraps bin/fm-watch.sh: runs it as a child, presents and classifies every
-# durable wake after an actionable close, acknowledges only after routing, and
+# Wraps bin/fm-watch.sh: runs it as a child, classifies the wakes presented by
+# the durable drain after an actionable close, acknowledges after routing, and
 # either SELF-HANDLES the routine majority in bash (no firstmate turn) or
 # ESCALATES a batched, distilled digest to the supervisor pane on
 # captain-relevant events plus bounded declared-wait rechecks. This is the
@@ -33,12 +33,10 @@
 # /afk.
 #
 # Reliability model (see the /afk skill):
-#   - Nothing is lost in away mode: while state/.afk exists, the watcher reverts
-#     to daemon-owned one-shot behavior and enqueues every wake to
-#     state/.wake-queue BEFORE advancing its suppression markers, so a
-#     crash/restart/missed injection is recovered on the next fm-wake-drain.sh.
-#     After a watcher cycle, the daemon handles every durable row through that
-#     drain and acknowledges it only after routing completes.
+#   - While state/.afk exists, the watcher enqueues wakes to state/.wake-queue
+#     before advancing its suppression markers, so they survive a restart.
+#     See docs/watcher-continuity.md#recorded-endpoint-loss for stale and loss
+#     row selection during recovery.
 #   - Fail-safe-to-escalate: any wake the classifier cannot confidently mark
 #     routine is escalated.
 #   - Housekeeping rechecks ordinary stale wakes at STALE_ESCALATE_SECS and

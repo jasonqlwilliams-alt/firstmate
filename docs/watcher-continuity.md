@@ -113,14 +113,16 @@ On Herdr and Zellij, the watcher ties each saved pane hash to the task record an
 A capture for a different task or incarnation starts a fresh stale check even when the screen contents are identical.
 On upgrade, an older hash without that identity also starts a fresh check and can repeat a reminder once if the watcher cannot tie the saved reminder to the currently verified task.
 
-The away daemon judges ordinary Herdr or Zellij stale wakes by the verified owner at drain time, even if only one task record names the pane or the pane was reused after the wake was queued.
-The daemon surfaces the wake with `task owner unverified` if it cannot confirm ownership.
-Stale and pause timer rechecks use the timer's own task record, and rechecks on Herdr or Zellij require a capture verified for that task.
+For an ordinary Herdr or Zellij stale wake, the away daemon checks local task records against the live pane's Herdr worker binding or Zellij tab title, even when only one record names the pane.
+It uses the status log of the task it finds at drain time and attributes any resulting stale or pause timer to that task, including after pane reuse.
+If the lookup finds no verified owner, the daemon surfaces `task owner unverified` without consulting a task's status or updating its timers.
+Stale and pause timer rechecks look up the recorded endpoint by the timer's task key, and rechecks on Herdr or Zellij require a capture verified for that task.
 A timed recheck that cannot read the recorded pane drops the timer quietly.
-Pause reconciliation also verifies ownership before clearing pane-keyed Herdr or Zellij watcher markers.
+When reconciling a Herdr or Zellij task record, the daemon verifies ownership before clearing the watcher's pane-keyed markers.
 For these daemon checks on Zellij, a verified scoped tab title takes precedence over a matching legacy title.
 The away daemon skips timer rechecks and periodic pause reconciliation for ambiguous task keys, such as when `worker.old` and `worker_old` share a key.
 If one of two tasks sharing a timer key is retired while a recheck is deferred, the surviving task can inherit the timer.
+See [active limits](#active-limits-and-verification) for races during ownership lookup and other attribution limits.
 
 An endpoint loss report is keyed to the task record's backend, target, and spawn generation, so a relaunch can report a fresh loss even when it reuses the target.
 A successful capture or a positive presence verdict for that task re-arms its report, and teardown keeps the loss record until it retires the task record.
