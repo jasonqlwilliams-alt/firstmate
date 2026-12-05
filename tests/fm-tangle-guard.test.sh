@@ -242,7 +242,7 @@ run_spawn_record() {
 test_spawn_tmux_window_construction() (
   local home proj fakebin rec wt out status client server diagnostic
   local real_tmux socket launcher pane launch_env session_id session_name
-  local change task window_name hook initial_windows expected_windows decoy_window
+  local change task window_name hook rename_created initial_windows expected_windows decoy_window
   home="$TMP_ROOT/spawn-rec-home"
   mkdir -p "$home/data"
   proj=$(make_repo "$TMP_ROOT/spawn-rec-proj")
@@ -300,16 +300,20 @@ SH
   fm_fake_exit0 "$fakebin" codex
 
   initial_windows=$("$real_tmux" -S "$socket" list-windows -t "$session_id:" -F '#{window_id} #{window_name}')
-  for change in rename duplicate; do
+  for change in rename duplicate replacement; do
     task="rec-route-$change"
     window_name="fm-$task"
     expected_windows=$initial_windows
+    rename_created="rename-window -t '$session_id:=$window_name' scratch"
     if [ "$change" = rename ]; then
-      hook="rename-window -t '$session_id:=$window_name' scratch"
+      hook=$rename_created
     else
       decoy_window=$("$real_tmux" -S "$socket" new-window -dP -F '#{window_id}' \
         -t "$session_id:" -n standby -c "$proj" sleep 300) || fail "could not create the standby window"
       hook="rename-window -t '$decoy_window' '$window_name'"
+      if [ "$change" = replacement ]; then
+        hook="$rename_created ; $hook"
+      fi
       expected_windows+=$'\n'"$decoy_window $window_name"
     fi
     "$real_tmux" -S "$socket" set-hook -t "$session_id" after-new-window "$hook" || fail "could not install the $change hook"
@@ -323,11 +327,11 @@ SH
     [ ! -s "$rec" ] || fail "spawn sent worktree input despite the invalid route"
     [ "$("$real_tmux" -S "$socket" list-windows -t "$session_id:" -F '#{window_id} #{window_name}')" = "$expected_windows" ] \
       || fail "route refusal did not close only the created window after $change"
-    if [ "$change" = duplicate ]; then
+    if [ "$change" != rename ]; then
       "$real_tmux" -S "$socket" kill-window -t "$decoy_window" || fail "could not close the standby window"
     fi
   done
-  pass "fm-spawn: refuses renamed or duplicate window routes before publishing a task"
+  pass "fm-spawn: refuses missing, duplicate, or replaced window routes before publishing a task"
 
   : > "$rec"
   out=$(TMUX="$launch_env,${session_id#\$}" TMUX_PANE="$launcher" \

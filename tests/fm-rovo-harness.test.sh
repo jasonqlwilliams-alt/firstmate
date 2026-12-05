@@ -29,6 +29,11 @@ make_rovo_fakebin() {
   cat > "$fakebin/tmux" <<'SH'
 #!/usr/bin/env bash
 set -u
+if [ "$1" = if-shell ] && [[ ${6:-} = 'kill-window -t '* ]]; then
+  fm_fake_tmux_if_shell_kill "$0.windows" "$@" || exit $?
+  if [ ! -s "$0.windows" ]; then printf 'closed\n' > "$FM_FAKE_ROVO_STATE"; fi
+  exit 0
+fi
 fm_fake_tmux_dispatch "$@"
 printf '%s\n' "$*" >> "$FM_FAKE_TMUX_CALL_LOG"
 state=$(cat "$FM_FAKE_ROVO_STATE" 2>/dev/null || true)
@@ -64,15 +69,15 @@ case "${1:-}" in
   -V) printf 'tmux 3.2\n'; exit 0 ;;
   display-message) printf 'firstmate\n'; exit 0 ;;
   list-windows)
-    case "$*" in
-      *window_id*)
-        sed -n 's/^new-window .*-n \([^ ]*\).*/\1/p' "$FM_FAKE_TMUX_CALL_LOG" | awk '{ print "@" NR " firstmate:" $0 }' | fm_fake_tmux_window_ids "$@" ;;
-    esac
+    if [[ "$*" = *window_id* ]] && [ -f "$0.windows" ]; then
+      fm_fake_tmux_window_ids "$@" < "$0.windows"
+    fi
     exit 0 ;;
-  new-window) fm_fake_tmux_pane_row @1 firstmate; exit 0 ;;
+  new-window) fm_fake_tmux_new_window "$0.windows" @1 "$@"; exit $? ;;
   has-session|new-session) exit 0 ;;
   kill-window)
     [ "${3:-}" = %1 ] || exit 1
+    : > "$0.windows"
     printf 'closed\n' > "$FM_FAKE_ROVO_STATE"
     exit 0 ;;
   send-keys)
@@ -99,6 +104,9 @@ case "${1:-}" in
       *' Enter '*)
         case "$state" in
           launched)
+            if [ "${FM_FAKE_ROVO_RENAME_ON_LAUNCH:-no}" = yes ]; then
+              printf '@1 firstmate:diagnostics\n' > "$0.windows"
+            fi
             if [ "${FM_FAKE_ROVO_READY:-yes}" = yes ]; then
               printf 'ready\n' > "$FM_FAKE_ROVO_STATE"
             fi
@@ -322,6 +330,21 @@ test_rovo_readiness_gate_precedes_pointer() {
   pass "fm-spawn: rovo never sends the brief pointer before an observable ready signal, and tears down the created endpoint on failure"
 }
 
+test_rovo_readiness_failure_leaves_renamed_window_open() {
+  local id rec out rc=0
+  id="rovo-renamed-z8-$$"
+  rec=$(make_spawn_case renamed "$id")
+  read_spawn_record "$rec"
+  out=$(FM_FAKE_ROVO_READY=no FM_FAKE_ROVO_RENAME_ON_LAUNCH=yes run_spawn \
+    "$CASE_DIR" "$HOME_DIR" "$PROJ_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$id") || rc=$?
+  expect_code 1 "$rc" "rovo spawn should fail after readiness times out: $out"
+  assert_contains "$out" "rovo did not show a verified ready signal" "rovo did not reach the readiness gate"
+  assert_absent "$HOME_DIR/state/$id.meta" "failed rovo spawn retained its task record"
+  [ "$(cat "$FAKEBIN_DIR/tmux.windows")" = '@1 firstmate:diagnostics' ] \
+    || fail "failed rovo spawn did not leave the renamed window open"
+  pass "fm-spawn: a failed rovo readiness gate leaves a renamed window open"
+}
+
 test_rovo_unconfirmed_delivery_fails_loudly() {
   local id rec out rc pointer
   id="rovo-drop-z7-$$"
@@ -485,6 +508,7 @@ test_rovo_launch_then_send_is_verified
 test_rovo_effort_xhigh_is_recorded_but_omitted
 test_rovo_effort_high_sets_config_override
 test_rovo_readiness_gate_precedes_pointer
+test_rovo_readiness_failure_leaves_renamed_window_open
 test_rovo_unconfirmed_delivery_fails_loudly
 test_rovo_missing_binary_refuses_before_pane_creation
 test_rovo_secondmate_is_refused
