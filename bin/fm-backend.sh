@@ -1119,6 +1119,8 @@ fm_backend_run_timed() (  # <milliseconds> <backend-function> [args...]
   . "$FM_BACKEND_LIB_DIR/fm-timeout-lib.sh" || return 1
   # shellcheck disable=SC2016  # Expansion is deliberately deferred to the child shell.
   FM_HOME="$FM_HOME" FM_ROOT="$FM_ROOT" FM_BACKEND_HERDR_ENDPOINT_META="${FM_BACKEND_HERDR_ENDPOINT_META:-}" \
+    FM_BACKEND_HERDR_SPAWN_TARGET="${FM_BACKEND_HERDR_SPAWN_TARGET:-}" \
+    FM_BACKEND_HERDR_SPAWN_TERMINAL="${FM_BACKEND_HERDR_SPAWN_TERMINAL:-}" \
     fm_run_timed --kill "$(fm_timeout_seconds "$limit_ms")" \
     bash -uc 'unset fm_submit_claude_backend
       . "$1" && { [ -z "$2" ] || fm_backend_source "$2"; } && shift 2 && "$@"' \

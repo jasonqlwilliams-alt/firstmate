@@ -276,7 +276,7 @@ fm_send_clear_after_interrupt() {  # <key>
   local key=$1 clear
   [ "$key" = Escape ] || return 0
   [ "$TARGET_BACKEND" != remote ] || return 0
-  clear=$(fm_control_interrupt_clear_key "$TARGET_HARNESS") || return 0
+  clear=$(fm_control_interrupt_clear_key "$(_fm_control_write_family "$TARGET_HARNESS")") || return 0
   [ -n "$clear" ] || return 0
   if ! fm_backend_send_key "$TARGET_BACKEND" "$T" "$clear" "$EXPECTED_LABEL" "$TARGET_MODE"; then
     echo "error: Escape reached $T, but the $TARGET_HARNESS composer could not be cleared; it still holds the restored prompt. Clear it before sending the next message." >&2
@@ -294,7 +294,7 @@ fm_send_normalize_key() {  # <key>
 fm_send_record_interrupt() {  # <key>
   local key=$1 id gen
   [ "$key" = Escape ] || return 0
-  [ "$TARGET_HARNESS" = claude ] || return 0
+  [ "$(_fm_control_write_family "$TARGET_HARNESS")" = claude ] || return 0
   [ -n "$TARGET_META" ] || return 0
   id=$(fm_send_id_from_meta "$TARGET_META")
   [ -f "$STATE/$id.busy-gen" ] || return 0
@@ -350,7 +350,7 @@ fm_send_resolve_target() {  # <raw-target>
       RESOLVED_TARGET="remote:$id"
       TARGET_BACKEND=remote
       TARGET_META=$meta
-      TARGET_HARNESS=$(_fm_control_write_family "$(fm_meta_get "$meta" harness)")
+      TARGET_HARNESS=$(fm_meta_get "$meta" harness)
       EXPECTED_LABEL="fm-$id"
       TARGET_SELECTOR=1
       TARGET_REMOTE_ID=$id
@@ -728,7 +728,7 @@ if [ "$TARGET_BACKEND" != remote ] && [ -n "$TARGET_META" ]; then
     exit 1
   fi
   SEND_CONTROL_LOCK=$lock
-  TARGET_HARNESS=$(_fm_control_write_family "$(fm_meta_get "$TARGET_META" harness)")
+  TARGET_HARNESS=$(fm_meta_get "$TARGET_META" harness)
   if ! fm_control_input_route_matches "$TARGET_META" "$TARGET_BACKEND" "$T" \
     || { [ "${1:-}" != --key ] && [ -z "$TARGET_HARNESS" ]; }; then
     echo "error: $send_refusal because its current endpoint or harness could not be confirmed" >&2
@@ -1085,7 +1085,7 @@ else
   # block: remote text rides the inbox leg above, and remote --key exits
   # earlier.
   submit_mode=$TARGET_MODE
-  [ "$TARGET_HARNESS" != claude ] || submit_mode=claude
+  [ "$(_fm_control_write_family "$TARGET_HARNESS")" != claude ] || submit_mode=claude
   verdict=$(fm_backend_send_text_submit "$TARGET_BACKEND" "$T" "$MESSAGE" "$retries" "$sleep_s" "$settle" "$EXPECTED_LABEL" "$submit_mode") \
     || verdict=send-failed
   if [ -n "$SEND_CONTROL_LOCK" ]; then

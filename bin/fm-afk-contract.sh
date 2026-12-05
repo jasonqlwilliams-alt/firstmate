@@ -146,6 +146,10 @@ fm_afk_contract_present() {  # [state-dir]
   [ -f "$(fm_afk_contract_path "${1:-$FM_AFK_CONTRACT_STATE}")" ]
 }
 
+fm_afk_escalation_text() {
+  sed -E $'s/^@wake:[0-9]+\t//'
+}
+
 fm_afk_contract_log() { printf 'fm-afk-contract: %s\n' "$*" >&2; }
 
 fm_afk_contract_usage() {

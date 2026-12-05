@@ -838,7 +838,7 @@ bash -c '. "$1/bin/fm-wake-lib.sh"; lock="$2/state/.control-exitdialog.lock"
     [ ! -e "$2/trigger" ] || break
     sleep 0.05
   done
-  sed -i.bak "s/^harness=opencode\$/harness=codex-latest/" "$2/state/exitdialog.meta"
+  sed -i.bak "s/^harness=opencode\$/harness=codex/" "$2/state/exitdialog.meta"
   fm_lock_release "$lock"; : > "$2/released"' _ "$ROOT" "$FM_DIALOG_CASE" &
 holder=$!
 for ((i=0; i<100; i++)); do

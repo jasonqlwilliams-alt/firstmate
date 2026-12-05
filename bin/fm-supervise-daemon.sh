@@ -781,25 +781,39 @@ stale_window_is_busy() {  # <window> <state> <task>
   [ "${verdict%% *}" = busy ]
 }
 
-escalate_add() {  # <state> <distilled-item>
-  local state=$1 item=$2 buf
+escalate_add() {  # <state> <distilled-item> [wake-sequence]
+  local state=$1 item=$2 sequence=${3:-} buf prefix=''
   buf="$state/.subsuper-escalations"
+  if [ -n "$sequence" ]; then
+    prefix="@wake:$sequence"$'\t'
+    if [ -s "$buf" ] && grep -q "^$prefix" "$buf"; then return 0; fi
+  fi
   [ -s "$buf" ] || _now > "${buf}.since"
-  printf '%s\n' "$item" >> "$buf"
+  printf '%s%s\n' "$prefix" "$item" >> "$buf"
 }
 
 # Flush the escalation buffer as ONE batched, single-line digest to the
 # supervisor pane. Returns 0 for confirmed delivery or an empty buffer,
 # 2 for an unconfirmed batch consumed after Enter, or 1 to leave it buffered.
 escalate_flush() {  # <state>
-  local state=$1 buf n msg rc=0 flush_in_progress=0
+  local state=$1 buf queue retained items n msg rc=0 flush_in_progress=0
   buf="$state/.subsuper-escalations"
   [ -s "$buf" ] || return 0
-  [ "${wake_ack_pending:-0}" -eq 0 ] || return 1
+  queue="${FM_WAKE_QUEUE:-$state/.wake-queue}"
+  [ -e "$queue" ] || queue=/dev/null
+  retained=$(mktemp "$buf.XXXXXX") || return 1
+  if ! items=$(awk -F '\t' -v retained="$retained" '
+    FILENAME == ARGV[1] { queued["@wake:" $2] = 1; next }
+    $1 ~ /^@wake:[0-9]+$/ && $1 in queued { print > retained; next }
+    { print }
+  ' "$queue" "$buf") || [ -z "$items" ]; then
+    rm -f "$retained"
+    return 1
+  fi
   flush_in_progress=1
-  n=$(wc -l < "$buf" 2>/dev/null || echo 0)
+  n=$(printf '%s\n' "$items" | awk 'END {print NR}')
   # Join buffered items with the literal " | " separator into one digest line.
-  msg=$(awk 'NR>1{printf " | "} {printf "%s",$0} END{print ""}' "$buf" 2>/dev/null)
+  msg=$(fm_afk_escalation_text <<< "$items" | awk 'NR>1{printf " | "} {printf "%s",$0} END{print ""}')
   # Single-line wrapper: no embedded newlines (inject_msg also collapses as a
   # safety net, but keeping the source single-line makes the intent explicit).
   msg=$(printf 'Supervisor escalate (%s event(s)): %s (pre-read; re-arm not needed — watcher daemon-managed)' "$n" "$msg")
@@ -809,14 +823,17 @@ escalate_flush() {  # <state>
   inject_msg "$msg" "$state" || rc=$?
   case "$rc" in
     0|2)
-      : > "$buf"
-      rm -f "${buf}.since" "$state/.subsuper-inject-wedged"
+      mv -f "$retained" "$buf"
+      if [ ! -s "$buf" ]; then
+        rm -f "${buf}.since" "$state/.subsuper-inject-wedged"
+      fi
       if [ "$rc" -eq 2 ]; then
         : > "${buf}.unconfirmed"
       else
         rm -f "${buf}.unconfirmed"
       fi ;;
   esac
+  rm -f "$retained"
   flush_in_progress=0
   if [ "${shutdown_pending:-0}" -eq 1 ]; then cleanup; fi
   return "$rc"
@@ -1073,12 +1090,12 @@ inject_wedge_alarm() {  # <state> <age-seconds>
     notify=0
   else
     WEDGE_ALARM_LAST_EPOCH=$now
-    log "ERROR: away-mode escalation undelivered ${age}s; inject could not confirm a submit (supervisor pane busy or wedged). Buffer + wake-queue preserved; alarm marker written."
+    log "ERROR: away-mode escalation undelivered ${age}s; check wake acknowledgement and supervisor pane readiness. Buffer + wake-queue preserved; alarm marker written."
   fi
   {
     printf 'fm away-mode inject WEDGED: %ss undelivered as of %s\n' "$age" "$(date '+%Y-%m-%dT%H:%M:%S%z')"
-    printf 'The supervisor pane could not accept an escalation. Buffered items:\n'
-    cat "$state/.subsuper-escalations" 2>/dev/null
+    printf 'Away escalations still buffered:\n'
+    fm_afk_escalation_text < "$state/.subsuper-escalations" 2>/dev/null
   } 2>/dev/null > "$marker" || true
   target="${FM_SUPERVISOR_TARGET:-$FM_SUPERVISOR_TARGET_DEFAULT}"
   backend="${FM_SUPERVISOR_BACKEND:-$FM_SUPERVISOR_BACKEND_DEFAULT}"
@@ -1144,7 +1161,7 @@ housekeeping() {  # <state>
   # retry the normal delivery path. If the batch stays buffered, raise a loud
   # wedge alarm while preserving the buffer.
   max_defer=${FM_MAX_DEFER_SECS:-$MAX_DEFER_SECS_DEFAULT}
-  if [ "${wake_ack_pending:-0}" -eq 0 ] && afk_active "$state" \
+  if afk_active "$state" \
     && [ "$max_defer" -gt 0 ] && [ -s "$state/.subsuper-escalations" ]; then
     oldest=$(_oldest_line_age "$state/.subsuper-escalations")
     # Throttle the alarm to once per max-defer window (the wedge marker doubles
@@ -1154,11 +1171,11 @@ housekeeping() {  # <state>
        && [ "$(_file_age "$state/.subsuper-inject-wedged")" -ge "$max_defer" ]; then
       flush_rc=0
       escalate_flush "$state" || flush_rc=$?
-      case "$flush_rc" in
-        0) log "inject recovered: max-defer flush succeeded after ${oldest}s undelivered" ;;
-        2) ;;
-        *) inject_wedge_alarm "$state" "$oldest" ;;
-      esac
+      if [ -s "$state/.subsuper-escalations" ]; then
+        inject_wedge_alarm "$state" "$oldest"
+      elif [ "$flush_rc" -eq 0 ]; then
+        log "inject recovered: max-defer flush succeeded after ${oldest}s undelivered"
+      fi
     fi
   fi
 
@@ -1341,6 +1358,8 @@ legacy_tmux_window_for_task() {  # <task-key> <state>
 #     would merge with the human's text.
 inject_msg() {  # <message> [state]
   local msg=$1 state target backend harness retries sleep_s verdict composer encoded submit_mode
+  local FM_BACKEND_HERDR_SPAWN_TARGET="${FM_BACKEND_HERDR_SPAWN_TARGET:-}"
+  local FM_BACKEND_HERDR_SPAWN_TERMINAL="${FM_BACKEND_HERDR_SPAWN_TERMINAL:-}"
   state="${2:-$(_state_root)}"
   # (1) Presence-gate: inject ONLY when afk is active. When afk is off, the
   # daemon self-handles and stays quiet; firstmate drives the normal always-on
@@ -1351,8 +1370,10 @@ inject_msg() {  # <message> [state]
   if [ "$backend" = tmux ]; then
     fm_backend_source tmux || return 1
     target=$(fm_backend_tmux_exact_pane "$target" explicit) || return 1
-  else
-    fm_backend_target_exists "$backend" "$target" '' explicit || return 1
+  elif [ "$backend" = herdr ] && [ "$target" != "$FM_BACKEND_HERDR_SPAWN_TARGET" ]; then
+    fm_backend_source herdr || return 1
+    FM_BACKEND_HERDR_SPAWN_TERMINAL=$(fm_backend_herdr_live_terminal "$target") || return 1
+    FM_BACKEND_HERDR_SPAWN_TARGET=$target
   fi
   if ! harness=$(fm_daemon_target_harness "$target" "$backend" 2>/dev/null) \
     || ! harness=$(fm_control_harness_family "$harness"); then
@@ -1448,7 +1469,7 @@ is_wake_reason() {  # <reason>
 # signal:<files> (bin/fm-watch.sh). Classify it as a signal so the capture file
 # is populated, suppression markers commit, and the digest names the decision
 # instead of "unknown wake:".
-handle_wake() {  # <reason> <state>
+handle_wake() {  # <reason> <state> [wake-sequence]
   local reason=$1 state=$2 decision='' action distilled owner task backend last stale_detail target
   local capture="$state/.subsuper-classified-end.$$" span_record='' span_rc='' endpoint ident rest sig marker
   local kind="" arg="" classification_failed=0 span_failure_repeat=0
@@ -1559,7 +1580,7 @@ handle_wake() {  # <reason> <state>
   case "$action" in
     escalate)
       log "escalate: $reason -> $distilled"
-      if escalate_add "$state" "$distilled"; then
+      if escalate_add "$state" "$distilled" "${3:-}"; then
         # A terminal-stale escalate must not leave a persistence marker behind, or
         # housekeeping re-escalates the same pane as a false wedge later.
         [ "$kind" = "stale" ] && [ -n "$task" ] && stale_marker_remove "$task" "$state"
@@ -1633,14 +1654,14 @@ handle_durable_wakes() {  # <watcher-reason> <state>
     case "$epoch" in ''|*[!0-9]*) continue ;; esac
     case "$sequence" in ''|*[!0-9]*) continue ;; esac
     case "$kind" in signal|stale|check|heartbeat) ;; *) continue ;; esac
-    handle_wake "$payload" "$state" || failed=1
+    handle_wake "$payload" "$state" "$sequence" || failed=1
     handled=$((handled + 1))
   done < "$out"
   ack_through=$(sed -n 's/^WAKE_ACK_REQUIRED:.*--ack-through \([0-9][0-9]*\) --recovery-generation [A-Za-z0-9._-][A-Za-z0-9._-]*$/\1/p' "$err" | tail -1)
   ack_generation=$(sed -n 's/^WAKE_ACK_REQUIRED:.*--ack-through [0-9][0-9]* --recovery-generation \([A-Za-z0-9._-][A-Za-z0-9._-]*\)$/\1/p' "$err" | tail -1)
   grep -v '^WAKE_ACK_REQUIRED:' "$err" >&2 || true
   rm -f "$out" "$err"
-  if [ "$handled" -eq 0 ] && [ ! -s "$state/.wake-queue" ]; then
+  if [ "$handled" -eq 0 ] && [ ! -s "${FM_WAKE_QUEUE:-$state/.wake-queue}" ]; then
     handle_wake "$fallback_reason" "$state" || failed=1
     if [ -z "$ack_through" ] && [ -z "$ack_generation" ]; then
       [ "$failed" -eq 0 ]
@@ -1783,8 +1804,15 @@ fm_super_main() {
   local TARGET="$FM_SUPERVISOR_TARGET"
 
   # --- validate supervisor target at startup (a missing target is a typo) ---
-  fm_backend_target_exists "$BACKEND" "$TARGET" '' explicit || {
-    if [ "$?" -eq 2 ] && [ "$BACKEND" = tmux ]; then
+  local FM_BACKEND_HERDR_SPAWN_TARGET='' FM_BACKEND_HERDR_SPAWN_TERMINAL='' target_rc=0
+  if [ "$BACKEND" = herdr ]; then
+    fm_backend_source herdr && FM_BACKEND_HERDR_SPAWN_TERMINAL=$(fm_backend_herdr_live_terminal "$TARGET") || target_rc=$?
+    FM_BACKEND_HERDR_SPAWN_TARGET=$TARGET
+  else
+    fm_backend_target_exists "$BACKEND" "$TARGET" '' explicit || target_rc=$?
+  fi
+  if [ "$target_rc" -ne 0 ]; then
+    if [ "$target_rc" -eq 2 ] && [ "$BACKEND" = tmux ]; then
       echo "error: could not verify supervisor target '$TARGET' as a $BACKEND pane; check FM_SUPERVISOR_TARGET" >&2
       log "startup failed: could not verify target '$TARGET' (backend=$BACKEND)"
     else
@@ -1794,7 +1822,7 @@ fm_super_main() {
     fm_lock_release "$LOCK" 2>/dev/null || true
     rm -f "$PIDFILE" 2>/dev/null || true
     exit 1
-  }
+  fi
 
   local afk_status="off"
   afk_active "$STATE" && afk_status="on"
@@ -1802,9 +1830,9 @@ fm_super_main() {
   migrate_watcher_pause_markers "$STATE"
 
   # --- shutdown: flush buffered escalations, reap child, release lock -------
-  local WATCHER_PID="" CUR_TMP="" shutdown_pending=0 wake_ack_pending=0
+  local WATCHER_PID="" CUR_TMP="" shutdown_pending=0 handling_wake=0
   cleanup() {
-    if [ "${flush_in_progress:-0}" -eq 1 ] || [ "$wake_ack_pending" -eq 1 ]; then
+    if [ "${flush_in_progress:-0}" -eq 1 ] || [ "$handling_wake" -eq 1 ]; then
       shutdown_pending=1
       return
     fi
@@ -1903,13 +1931,11 @@ fm_super_main() {
           continue
         fi
         log "wake: $reason"
-        wake_ack_pending=1
-        if handle_durable_wakes "$reason" "$STATE"; then
-          wake_ack_pending=0
-        else
-          wake_ack_pending=2
+        handling_wake=1
+        if ! handle_durable_wakes "$reason" "$STATE"; then
           log "durable wake handling was not acknowledged; restarting for recovery"
         fi
+        handling_wake=0
         if [ "$shutdown_pending" -eq 1 ]; then cleanup; fi
         if [ "${FM_ESCALATE_BATCH_SECS:-$ESCALATE_BATCH_SECS_DEFAULT}" -le 0 ]; then
           escalate_flush "$STATE" || true

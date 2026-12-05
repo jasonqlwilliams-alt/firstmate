@@ -408,6 +408,51 @@ EOF
   pass "classification failure retains the complete durable wake batch"
 }
 
+test_ack_failure_does_not_replay_or_block_escalations() (
+  local dir state fakebin queue
+  dir=$(make_supercase durable-ack-failure)
+  state="$dir/state"
+  fakebin="$dir/daemon-bin"
+  queue="$state/.wake-queue"
+  mkdir -p "$fakebin"
+  cat > "$fakebin/fm-wake-drain.sh" <<EOF
+#!/usr/bin/env bash
+if [ "\${1:-}" = --ack-through ]; then
+  [ ! -e "$dir/fail-ack" ] || exit 1
+  : > "$queue"
+  exit
+fi
+cat "$queue"
+cut -f2 "$queue" | tail -1 | while read -r seq; do
+  printf 'WAKE_ACK_REQUIRED: retry --ack-through %s --recovery-generation gen\n' "\$seq" >&2
+done
+EOF
+  chmod +x "$fakebin/fm-wake-drain.sh"
+  inject_msg() { printf '%s\n' "$1" >> "$dir/submitted"; }
+  FM_DAEMON_DIR=$fakebin FM_WAKE_QUEUE=$queue
+  afk_enter "$state"
+  printf '1\t1\tcheck\tolder\tcheck: older acknowledged event\n' > "$queue"
+  handle_durable_wakes fallback "$state" || fail 'older wake was not acknowledged'
+  printf '2\t2\tcheck\tretry\tcheck: event with failed acknowledgement\n' > "$queue"
+  touch "$dir/fail-ack"
+  if handle_durable_wakes fallback "$state"; then
+    fail 'the first acknowledgement unexpectedly succeeded'
+  fi
+  printf '%s\n' "$(( $(_now) - 60 ))" > "$state/.subsuper-escalations.since"
+  FM_ESCALATE_BATCH_SECS=999 FM_MAX_DEFER_SECS=1 FM_WEDGE_ALARM_CHANNEL=off \
+    FM_SUPERVISOR_BACKEND=herdr housekeeping "$state"
+  assert_contains "$(cat "$dir/submitted")" 'older acknowledged event' 'failed ack blocked an older event'
+  assert_not_contains "$(cat "$dir/submitted")" 'event with failed acknowledgement' 'queued event was submitted before ack'
+  [ -s "$state/.subsuper-inject-wedged" ] || fail 'failed acknowledgement suppressed the max-defer alarm'
+  rm "$dir/fail-ack"
+  handle_durable_wakes fallback "$state" || fail 'retry did not acknowledge the wake'
+  escalate_flush "$state" || fail 'acknowledged retry did not flush'
+  assert_contains "$(tail -1 "$dir/submitted")" 'Supervisor escalate (1 event(s)): check: event with failed acknowledgement' \
+    'acknowledgement retry submitted a duplicate'
+  [ ! -s "$queue" ] && [ ! -s "$state/.subsuper-escalations" ] || fail 'completed wake remains replayable'
+  pass 'a failed wake acknowledgement leaves other escalations and the max-defer alarm active'
+)
+
 test_missing_status_stale_is_acknowledged_without_diagnostic() {
   local dir state fakebin
   dir=$(make_supercase durable-no-status); state="$dir/state"; fakebin="$dir/daemon-bin"
@@ -438,8 +483,10 @@ test_transient_unreadable_signal_recovers_without_advancing() {
   cat > "$fakebin/fm-wake-drain.sh" <<EOF
 #!/usr/bin/env bash
 if [ "\${1:-}" = --ack-through ]; then printf '%s\n' ack >> "$dir/acked"; exit 0; fi
-printf '1\t1\tsignal\tunreadable-r7.status\tsignal: $state/unreadable-r7.status\n'
-printf 'WAKE_ACK_REQUIRED: retry --ack-through 1 --recovery-generation gen\n' >&2
+seq=1
+[ ! -e "$dir/acked" ] || seq=2
+printf '1\t%s\tsignal\tunreadable-r7.status\tsignal: $state/unreadable-r7.status\n' "\$seq"
+printf 'WAKE_ACK_REQUIRED: retry --ack-through %s --recovery-generation gen\n' "\$seq" >&2
 EOF
   chmod +x "$fakebin/fm-wake-drain.sh"
   (
@@ -515,8 +562,10 @@ test_permanent_classification_failure_is_reported_and_acknowledged() {
   cat > "$fakebin/fm-wake-drain.sh" <<EOF
 #!/usr/bin/env bash
 if [ "\${1:-}" = --ack-through ]; then printf '%s\n' ack >> "$dir/acked"; exit 0; fi
-printf '1\t1\tsignal\tsymlink-r9.status\tsignal: $state/symlink-r9.status\n'
-printf 'WAKE_ACK_REQUIRED: bounded --ack-through 1 --recovery-generation gen\n' >&2
+seq=1
+[ ! -e "$dir/acked" ] || seq=\$((1 + \$(wc -l < "$dir/acked")))
+printf '1\t%s\tsignal\tsymlink-r9.status\tsignal: $state/symlink-r9.status\n' "\$seq"
+printf 'WAKE_ACK_REQUIRED: bounded --ack-through %s --recovery-generation gen\n' "\$seq" >&2
 EOF
   chmod +x "$fakebin/fm-wake-drain.sh"
 
@@ -1024,7 +1073,7 @@ test_queued_stale_surfaces_after_owner_relaunches_elsewhere() {
       handle_durable_wakes fallback "$state" || fail "$backend: could not drain the stale wake"
       handle_wake "stale: $new_win" "$state" || fail "$backend: could not handle the new pane's wake"
     ) || fail "$backend: stale wake handling failed"
-    digest=$(cat "$state/.subsuper-escalations" 2>/dev/null || true)
+    digest=$(fm_afk_escalation_text < "$state/.subsuper-escalations")
     [ "$digest" = "$old_win (task owner unverified)" ] || fail "$backend: expected only the retired pane to surface, got '$digest'"
     assert_absent "$state/.subsuper-paused-a-retired" "$backend: the retired record suppressed the stale wake"
     assert_present "$state/.subsuper-stale-z-worker" "$backend: the new pane did not track its verified owner"
@@ -1187,7 +1236,7 @@ SH
     append_wake "$state" stale "$win" "stale: $reason" || fail "could not queue the Zellij inbox alert"
     FM_HOME="$dir" FM_STATE_OVERRIDE="$state" PATH="$dir/fakebin:$PATH" FM_ESCALATE_BATCH_SECS=999 \
       handle_durable_wakes fallback "$state" || fail "could not drain the Zellij inbox alert"
-    [ "$(cat "$buffer")" = "$reason" ] || fail "the remote route hid or changed the Zellij inbox alert"
+    [ "$(fm_afk_escalation_text < "$buffer")" = "$reason" ] || fail "the remote route hid or changed the Zellij inbox alert"
     [ ! -s "$state/.wake-queue" ] || fail "the surfaced Zellij inbox alert was not acknowledged"
     assert_absent "$state/.subsuper-paused-z-replacement" "the inbox alert was classified using the replacement's pause"
   done
@@ -1234,7 +1283,7 @@ test_queued_herdr_blocked_alert_surfaces_after_pane_reuse() {
   printf 'paused: awaiting a vendor release\n' > "$state/z-replacement.status"
   stub_herdr_live_terminal
   handle_durable_wakes fallback "$state" || fail "could not drain the native blocked alert"
-  [ "$(cat "$state/.subsuper-escalations" 2>/dev/null)" = "$alert" ] || fail "the replacement's pause suppressed or changed the native blocked alert"
+  [ "$(fm_afk_escalation_text < "$state/.subsuper-escalations")" = "$alert" ] || fail "the replacement's pause suppressed or changed the native blocked alert"
   [ ! -s "$state/.wake-queue" ] || fail "the escalated native blocked alert was not acknowledged"
   assert_absent "$state/.subsuper-paused-z-replacement" "the blocked alert started the replacement's pause timer"
   assert_absent "$state/.subsuper-stale-z-replacement" "the blocked alert started the replacement's stale timer"
@@ -1276,7 +1325,7 @@ test_queued_wedge_survives_replacement_pause() {
         fm_backend_zellij_tab_label_match() { [ "$2" = 7 ] && [ "$3" = fm-z-replacement ] && printf 'legacy'; }
       fi
       handle_durable_wakes fallback "$state" || fail "$backend: could not drain the wedge"
-      [ "$(cat "$buffer" 2>/dev/null)" = "$wedge" ] || fail "$backend: the replacement's pause hid the queued wedge"
+      [ "$(fm_afk_escalation_text < "$buffer")" = "$wedge" ] || fail "$backend: the replacement's pause hid the queued wedge"
       [ ! -s "$state/.wake-queue" ] || fail "$backend: the surfaced wedge was not acknowledged"
       [ "$(cat "$state/.subsuper-paused-z-replacement")" = 17 ] || fail "$backend: the wedge altered the replacement's pause timer"
 
@@ -3286,7 +3335,8 @@ test_inject_msg_herdr_busy_guard_defers() {
   state="$dir/state"
   afk_enter "$state"
   (
-    fm_backend_target_exists() { [ "$1" = herdr ] && [ "$2" = "default:w1:p2" ] || fail "unexpected target_exists args: $1 $2"; return 0; }
+    fm_backend_source herdr
+    fm_backend_herdr_live_terminal() { [ "$1" = "default:w1:p2" ] || fail "unexpected target: $1"; printf 'term-fixture'; }
     pane_is_busy() { return 0; }
     fm_backend_composer_state() { fail "composer_state should not be consulted once the busy-guard already deferred"; }
     fm_backend_send_text_submit() { fail "send_text_submit should not run when the busy-guard defers"; }
@@ -3303,7 +3353,8 @@ test_inject_msg_herdr_composer_guard_defers() {
   state="$dir/state"
   afk_enter "$state"
   (
-    fm_backend_target_exists() { return 0; }
+    fm_backend_source herdr
+    fm_backend_herdr_live_terminal() { printf 'term-fixture'; }
     pane_is_busy() { return 1; }
     fm_backend_composer_state() { [ "$1" = herdr ] && [ "$2" = "default:w1:p2" ] || fail "unexpected composer_state args: $1 $2"; printf 'pending'; }
     fm_backend_send_text_submit() { fail "send_text_submit should not run when the composer-guard defers"; }
@@ -3320,7 +3371,8 @@ test_inject_msg_herdr_pane_gone_defers() {
   state="$dir/state"
   afk_enter "$state"
   (
-    fm_backend_target_exists() { return 1; }
+    fm_backend_source herdr
+    fm_backend_herdr_live_terminal() { return 1; }
     pane_is_busy() { fail "busy guard should not be consulted once the pane-exists check already failed"; }
     fm_backend_send_text_submit() { fail "send_text_submit should not run when the pane does not exist"; }
     if FM_SUPERVISOR_BACKEND=herdr FM_SUPERVISOR_TARGET="default:w1:gone" inject_msg "hello" "$state"; then
@@ -3336,7 +3388,8 @@ test_inject_msg_herdr_submits_through_backend_dispatch() {
   state="$dir/state"
   afk_enter "$state"
   (
-    fm_backend_target_exists() { return 0; }
+    fm_backend_source herdr
+    fm_backend_herdr_live_terminal() { printf 'term-fixture'; }
     pane_is_busy() { return 1; }
     fm_backend_composer_state() { printf 'empty'; }
     fm_backend_send_text_submit() {
@@ -3361,7 +3414,8 @@ test_inject_msg_defers_on_dead_shell_unknown() {
   state="$dir/state"
   afk_enter "$state"
   (
-    fm_backend_target_exists() { return 0; }
+    fm_backend_source herdr
+    fm_backend_herdr_live_terminal() { printf 'term-fixture'; }
     pane_is_busy() { return 1; }
     fm_backend_composer_state() { printf 'unknown'; }
     fm_backend_send_text_submit() { fail "send_text_submit must NOT run when the composer is a dead shell (unknown)"; }
@@ -3378,7 +3432,8 @@ test_inject_msg_defers_on_unrecognized_composer_state() {
   state="$dir/state"
   afk_enter "$state"
   (
-    fm_backend_target_exists() { return 0; }
+    fm_backend_source herdr
+    fm_backend_herdr_live_terminal() { printf 'term-fixture'; }
     pane_is_busy() { return 1; }
     fm_backend_composer_state() { printf 'future-state'; }
     fm_backend_send_text_submit() { fail "send_text_submit must not run for an unrecognized composer state"; }
@@ -3570,9 +3625,13 @@ set -eu
 fixture=$FM_TEST_HERDR_FIXTURE
 case "$1 $2" in
   'status --json') printf '%s\n' '{"server":{"running":true}}' ;;
-  'pane get') printf '%s\n' '{"result":{"pane":{"pane_id":"p1","terminal_id":"term-p1"}}}' ;;
+  'pane get')
+    terminal=term-p1
+    [ ! -e "$fixture/replacement" ] || terminal=term-replacement
+    printf '{"result":{"pane":{"pane_id":"p1","terminal_id":"%s"}}}\n' "$terminal" ;;
   'pane process-info')
     [ "$3:$4" = --pane:p1 ] || exit 1
+    if [ "${FM_TEST_HERDR_REPLACE:-}" = foreground ]; then : > "$fixture/replacement"; fi
     printf '{"result":{"type":"pane_process_info","process_info":{"pane_id":"p1","foreground_processes":[{"pid":%s}]}}}\n' \
       "$FM_TEST_HERDR_AGENT_PID" ;;
   'pane read')
@@ -3597,6 +3656,8 @@ case "$1 $2" in
       status=working
     elif [ -s "$fixture/draft" ] && [ "${FM_TEST_HERDR_READBACK:-}" = before ]; then
       sleep 8
+    elif [ -s "$fixture/draft" ] && [ "${FM_TEST_HERDR_REPLACE:-}" = before-enter ]; then
+      : > "$fixture/replacement"
     fi
     printf '{"result":{"agent":{"agent":"claude","agent_status":"%s"}}}\n' "$status" ;;
   *) exit 1 ;;
@@ -3604,6 +3665,23 @@ esac
 SH
   chmod +x "$dir/fakebin/herdr"
   afk_enter "$state"
+  escalate_add "$state" 'done: private digest'
+  if PATH="$dir/fakebin:$PATH" FM_TEST_HERDR_REPLACE=foreground escalate_flush "$state"; then
+    fail 'foreground detection authorized writing to a replacement terminal'
+  fi
+  assert_absent "$dir/keys" 'digest was typed into a replacement terminal'
+  rm "$dir/replacement"
+  if PATH="$dir/fakebin:$PATH" FM_TEST_HERDR_REPLACE=before-enter escalate_flush "$state"; then
+    fail 'a replacement terminal confirmed delivery'
+  fi
+  assert_contains "$(cat "$dir/keys")" 'private digest' 'pane replacement did not occur after typing'
+  [ -z "$(tr -cd '\r' < "$dir/keys")" ] || fail 'replacement terminal received Enter'
+  assert_contains "$(cat "$LOG")" 'Enter was withheld' 'timed native read did not report the terminal change'
+  rm "$dir/replacement" "$dir/draft" "$dir/keys"
+  PATH="$dir/fakebin:$PATH" escalate_flush "$state" || fail 'the original terminal could not receive the buffered digest'
+  : > "$dir/keys"
+  pass 'Herdr guards foreground detection and pre-Enter readback against terminal replacement'
+
   escalate_add "$state" "done: withheld event"
   if PATH="$dir/fakebin:$PATH" FM_TEST_HERDR_READBACK=before escalate_flush "$state"; then
     fail 'Herdr status failure before Enter should defer'
@@ -3621,6 +3699,19 @@ SH
   assert_contains "$(cat "$LOG")" 'inject delivery unconfirmed after Enter' 'uncertain delivery was not logged'
   check_unconfirmed_digest "$dir/fakebin" "$state" "$dir/keys" 'uncertain Herdr event'
   pass 'Herdr keeps a pre-Enter deferral and never repeats an unconfirmed submission'
+
+  : > "$dir/keys"
+  escalate_add "$state" 'done: ambiguous Herdr readback'
+  (
+    fm_backend_herdr_wait_for_working() { printf 'idle'; }
+    fm_composer_submit_state() { printf 'pending-unproven'; }
+    rc=0
+    PATH="$dir/fakebin:$PATH" escalate_flush "$state" || rc=$?
+    expect_code 2 "$rc" 'Herdr exhausted its retries after Enter without confirmation'
+  ) || exit 1
+  rm -f "$dir/entered"
+  check_unconfirmed_digest "$dir/fakebin" "$state" "$dir/keys" 'ambiguous Herdr readback'
+  pass 'Herdr retry exhaustion consumes an ambiguous post-Enter digest'
 
   queue_check() {
     FM_HOME="$dir" FM_STATE_OVERRIDE="$state" bash -c '. "$1"; fm_wake_append check "$2" "check: $2"' \
@@ -3749,6 +3840,7 @@ test_catchall_advances_routine_then_surfaces_append
 test_escalation_buffer_failure_retains_wake_and_position
 test_catchall_buffer_failure_preserves_position
 test_durable_wake_failure_retains_entire_batch
+test_ack_failure_does_not_replay_or_block_escalations || exit 1
 test_missing_status_stale_is_acknowledged_without_diagnostic
 test_transient_unreadable_signal_recovers_without_advancing
 test_permission_recovery_reclassifies_catchall_status

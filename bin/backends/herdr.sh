@@ -2307,9 +2307,12 @@ fm_backend_herdr_pane_process_state() {  # <session> <pane_id>
 }
 
 fm_backend_herdr_foreground_pids() {  # <target>
-  local info
+  local info binding
   fm_backend_herdr_parse_target "$1" || return 1
+  binding=$(fm_backend_herdr_task_identity_state "$1" binding)
+  fm_backend_herdr_require_task_identity "$1" "${binding%%:*}" || return 1
   info=$(fm_backend_herdr_cli "$FM_BACKEND_HERDR_SESSION" pane process-info --pane "$FM_BACKEND_HERDR_PANE") || return 1
+  fm_backend_herdr_recheck_read_binding "$1" "$binding" || return 1
   printf '%s\n' "$info" | jq -er --arg pane "$FM_BACKEND_HERDR_PANE" '
     .result | select(.type == "pane_process_info") | .process_info
     | select(.pane_id == $pane) | .foreground_processes[]
@@ -2520,7 +2523,7 @@ fm_backend_herdr_server_running_state() {  # <session>
 # creation, independent of the shell's cwd, the agent process, and labels.
 # Secondmates launch directly in their home, so use canonical creation cwd.
 # A missing or malformed identity never confirms ownership or absence.
-fm_backend_herdr_pane_identity_state() {  # <session> <pane> <terminal_id|cwd> <expected> [binding]
+fm_backend_herdr_pane_identity_state() {  # <session> <pane> <terminal_id|cwd> <expected> [binding|observe]
   local session=$1 pane=$2 field=$3 expected=$4 detail=${5:-} info actual rc=0
   info=$(fm_backend_herdr_cli "$session" pane get "$pane" 2>&1) || rc=$?
   actual=$(printf '%s' "$info" | jq -esr --arg pane "$pane" --arg field "$field" --argjson rc "$rc" '
@@ -2543,6 +2546,10 @@ fm_backend_herdr_pane_identity_state() {  # <session> <pane> <terminal_id|cwd> <
       actual=$(cd -- "$actual" 2>/dev/null && pwd -P) || { printf 'unreadable'; return 0; }
       ;;
     terminal_id)
+      if [ "$detail" = observe ]; then
+        fm_backend_herdr_terminal_id_valid "$actual" && printf 'terminal:%s' "$actual"
+        return
+      fi
       if ! fm_backend_herdr_terminal_id_valid "$expected" || ! fm_backend_herdr_terminal_id_valid "$actual"; then
         printf 'unreadable'
         return 0
@@ -2560,6 +2567,16 @@ fm_backend_herdr_pane_identity_state() {  # <session> <pane> <terminal_id|cwd> <
 
 fm_backend_herdr_terminal_id_valid() {
   case "${1:-}" in ''|*[!A-Za-z0-9._-]*) return 1 ;; esac
+}
+
+fm_backend_herdr_live_terminal() {  # <target>
+  local observation
+  fm_backend_herdr_parse_target "$1" || return 1
+  observation=$(fm_backend_herdr_pane_identity_state "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE" terminal_id '' observe) || return 1
+  case "$observation" in
+    terminal:*) printf '%s' "${observation#terminal:}" ;;
+    *) return 1 ;;
+  esac
 }
 
 # Preserve the secondmate recovery classifier's existing vocabulary.
@@ -3625,8 +3642,9 @@ fm_backend_herdr_send_text_submit() {  # <target> <text> <retries> <enter-sleep>
       if [ "$enter_sent" -eq 0 ]; then
         printf 'send-failed'
       else
-        fm_composer_queued_enter_verdict "$verdict" \
-          "$(fm_backend_herdr_queued_enter_busy "$target" "$allow_rendered")"
+        verdict=$(fm_composer_queued_enter_verdict "$verdict" \
+          "$(fm_backend_herdr_queued_enter_busy "$target" "$allow_rendered")")
+        fm_composer_submit_result "$verdict" "$enter_sent"
       fi
       return 0
     fi
