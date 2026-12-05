@@ -196,11 +196,15 @@ if [ "\${FM_DIALOG_DROP_ENTER:-0}" = 1 ]; then
     if-shell) [[ "\${6:-}" != "'send-keys' "*" 'Enter'" ]] || exit 0 ;;
   esac
 fi
+if [ -n "\${FM_DIALOG_SWITCH_PANE:-}" ] && [ "\$1" = list-windows ]; then
+  "$TMUX_BIN" -f /dev/null -L "$SOCKET" "\$@" || exit \$?
+  exec "$TMUX_BIN" -f /dev/null -L "$SOCKET" select-pane -t "\$FM_DIALOG_SWITCH_PANE"
+fi
 exec "$TMUX_BIN" -f /dev/null -L "$SOCKET" "\$@"
 EOF
 chmod +x "$TMP_ROOT/bin/tmux"
-stub_command() {  # <mode> [state-dir]
-  local mode=$1 screen=$FIXTURE state=${2:-"$TMP_ROOT/home/state"}
+stub_command() {  # <mode> [state-dir] [receipt-dir]
+  local mode=$1 screen=$FIXTURE state=${2:-"$TMP_ROOT/home/state"} receipts=${3:-"$TMP_ROOT"}
   case "$mode" in
     picker-history) screen="$TMP_ROOT/picker-history.screen" ;;
     restart-live-open) mode=initial-dialog; screen="$LIVE_FIXTURE" ;;
@@ -213,7 +217,7 @@ stub_command() {  # <mode> [state-dir]
     exit-clipped) screen="$TMP_ROOT/long.screen" ;;
   esac
   printf '%q %q %q %q %q %q %q %q; exec /bin/bash --noprofile --norc' \
-    "$TMP_ROOT/bin/claude" "$TMP_ROOT/pid" "$TMP_ROOT/keys" "$mode" "$screen" \
+    "$TMP_ROOT/bin/claude" "$receipts/pid" "$receipts/keys" "$mode" "$screen" \
     "$TMP_ROOT/ack-doorbell.sh" "$ROOT" "$state"
 }
 for session in fixture short narrow; do
@@ -370,6 +374,49 @@ for mode in restart-live-open restart-initial restart-clipped restart-narrow ini
   rm -f "$TMP_ROOT/pid" "$TMP_ROOT/keys" "$state/exitdialog.meta" "$state/exitdialog.busy-state" "$state/exitdialog.busy-gen"
 done
 pass 'tmux exit and restart leave the exact dialog untouched and report it; near misses stay unrecognized'
+
+target=fixture:fm-exitdialog
+state="$TMP_ROOT/home/state"
+mkdir -p "$TMP_ROOT/idle"
+dialog_pane=$("$TMUX_BIN" -f /dev/null -L "$SOCKET" new-window -dP -F '#{pane_id}' \
+  -t fixture -n fm-exitdialog -c "$TMP_ROOT/worktree" \
+  /bin/bash --noprofile --norc -c "$(stub_command initial-dialog)") || fail 'could not start the dialog pane'
+idle_pane=$("$TMUX_BIN" -f /dev/null -L "$SOCKET" split-window -hdP -F '#{pane_id}' \
+  -t "$dialog_pane" -c "$TMP_ROOT/worktree" \
+  /bin/bash --noprofile --norc -c "$(stub_command plain "$state" "$TMP_ROOT/idle")") \
+  || fail 'could not start the idle split'
+i=0
+while { [ ! -s "$TMP_ROOT/pid" ] || [ ! -s "$TMP_ROOT/idle/pid" ]; } && [ "$i" -lt 100 ]; do
+  sleep 0.1
+  i=$((i + 1))
+done
+[ -s "$TMP_ROOT/pid" ] && [ -s "$TMP_ROOT/idle/pid" ] || fail 'the split stand-ins did not render'
+"$TMUX_BIN" -f /dev/null -L "$SOCKET" select-pane -t "$idle_pane" || fail 'could not select the idle split'
+verdict=$(PATH="$TMP_ROOT/bin:$ORIGINAL_PATH" bash -c \
+  '. "$1"; fm_backend_guarded_composer_state tmux "$2" "" "" claude "" automatic' \
+  _ "$ROOT/bin/fm-backend.sh" "$target")
+[ "$verdict" = empty ] || fail "the idle split must prove an empty Claude composer, got $verdict"
+"$TMUX_BIN" -f /dev/null -L "$SOCKET" select-pane -t "$dialog_pane" || fail 'could not select the dialog pane'
+fm_write_meta "$state/exitdialog.meta" 'backend=tmux' "window=$target" \
+  'endpoint_task_id=exitdialog' 'harness=claude' 'kind=secondmate' \
+  "worktree=$TMP_ROOT/worktree" "project=$TMP_ROOT/project"
+rc=0
+out=$(FM_DIALOG_SWITCH_PANE="$idle_pane" run_fixture fm-control.sh exitdialog interrupt 2>&1) || rc=$?
+expect_code 1 "$rc" "interrupt must refuse on the original dialog pane: $out"
+assert_contains "$out" 'background-tasks exit confirmation' 'interrupt did not report the bound dialog'
+[ "$("$TMUX_BIN" -f /dev/null -L "$SOCKET" display-message -p -t "$target" '#{pane_id}')" = "$idle_pane" ] \
+  || fail 'the idle split did not become active after binding'
+[ ! -s "$TMP_ROOT/keys" ] && [ ! -s "$TMP_ROOT/idle/keys" ] || fail 'interrupt reached a split despite refusal'
+out=$(run_fixture fm-control.sh exitdialog interrupt 2>&1) || fail "the active idle split should accept interrupt: $out"
+i=0
+while [ ! -s "$TMP_ROOT/idle/keys" ] && [ "$i" -lt 100 ]; do sleep 0.05; i=$((i + 1)); done
+printf '\033' | cmp -s - "$TMP_ROOT/idle/keys" || fail 'the idle split did not receive exactly one Escape'
+[ ! -s "$TMP_ROOT/keys" ] || fail 'interrupt reached the original dialog instead of the idle split'
+"$TMUX_BIN" -f /dev/null -L "$SOCKET" capture-pane -p -t "$dialog_pane" | grep -Fq '1. Exit and stop tasks' \
+  || fail 'the original Claude dialog did not stay open'
+"$TMUX_BIN" -f /dev/null -L "$SOCKET" kill-window -t "$target" || fail 'could not close the split fixture window'
+rm -f "$TMP_ROOT/pid" "$TMP_ROOT/keys" "$state/exitdialog.meta"
+pass 'Claude interrupt keeps its composer guard on the bound pane when an idle split becomes active'
 
 neighbor=fixture:fm-exitdialog-west
 "$TMUX_BIN" -f /dev/null -L "$SOCKET" new-window -d -t fixture -n fm-exitdialog-west \

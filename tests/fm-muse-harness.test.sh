@@ -94,9 +94,7 @@ case "${1:-}" in
     ;;
   show-environment)
     case "$3" in
-      '$1') ;;
-      "=\$0:"|\$0) exit 1 ;;
-      "=$session:"|"$session"|firstmate) ;;
+      '$1'|"=$session:"|"$session"|firstmate) ;;
       *) exit 1 ;;
     esac
     [ "${FM_FAKE_WORKER_META_KEY:-}" = present ] || exit 1
@@ -408,10 +406,54 @@ EOF
 detached-neighbor||firstmate-lab|1
 detached-exact||firstmate|0
 attached-session|fake,1,0|firstmate-lab|0
-id-shaped-session|fake,1,0|$0|0
 ROWS
   pass "Muse fresh spawn checks credentials in the session that receives the worker"
 }
+
+test_spawn_places_worker_in_an_id_shaped_session() (
+  local rec case_dir home proj wt fakebin id real_tmux socket decoy_id launcher session_id launch_env out status
+  real_tmux=$(command -v tmux) || { printf 'skip: tmux not found for Muse session placement\n'; return 0; }
+  rec=$(make_spawn_case id-shaped-session)
+  IFS='|' read -r case_dir home proj wt fakebin id <<EOF
+$rec
+EOF
+  socket="$TMP_ROOT/muse-placement.sock"
+  unset TMUX TMUX_PANE META_API_KEY
+  trap '"$real_tmux" -S "$socket" kill-server 2>/dev/null || true' EXIT
+  decoy_id=$(HOME="$home" "$real_tmux" -S "$socket" -f /dev/null new-session -dP -F '#{session_id}' \
+    -s decoy -n decoy -c "$proj" /bin/bash --noprofile --norc) || fail 'could not create the decoy session'
+  "$real_tmux" -S "$socket" set-option -g default-shell "$BASH" || fail 'could not set the fixture shell'
+  "$real_tmux" -S "$socket" set-option -g default-command 'exec bash --noprofile --norc' || fail 'could not set the fixture command'
+  launcher=$("$real_tmux" -S "$socket" new-session -dP -F '#{pane_id}' -s "$decoy_id" -n initial -c "$proj") \
+    || fail 'could not create a session named for the decoy ID'
+  session_id=$("$real_tmux" -S "$socket" display-message -p -t "$launcher" '#{session_id}')
+  launch_env=$("$real_tmux" -S "$socket" display-message -p -t "$launcher" '#{socket_path},#{pid}')
+  [ "$("$real_tmux" -S "$socket" list-windows -t "=$decoy_id:" -F '#{window_name}')" = decoy ] \
+    || fail 'native placement must resolve the ID-shaped name to the decoy session'
+  "$real_tmux" -S "$socket" set-environment -t "$session_id" META_API_KEY fixture-key \
+    || fail 'could not set the credential in the literal destination'
+  "$real_tmux" -S "$socket" set-environment -g PATH "$fakebin:$PATH" || fail 'could not set the worker PATH'
+  "$real_tmux" -S "$socket" set-environment -g FM_TREEHOUSE_TEST_SLOT "$wt" || fail 'could not set the fixture slot'
+  cat > "$fakebin/tmux" <<SH
+#!/usr/bin/env bash
+exec "$real_tmux" -S "$socket" "\$@"
+SH
+  cat > "$fakebin/treehouse" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$FM_TREEHOUSE_TEST_SLOT"
+SH
+  out=$(FM_TEST_MUSE_KEY='' FM_TEST_MUSE_TMUX="$launch_env,${session_id#\$}" TMUX_PANE="$launcher" \
+    run_muse_spawn "$home" "$proj" "$wt" "$fakebin" "$id" --backend tmux --mode no-mistakes --yolo off)
+  status=$?
+  expect_code 0 "$status" "Muse spawn must use the session with the credential: $out"
+  [ "$("$real_tmux" -S "$socket" list-windows -t "$session_id:" -F '#{window_name}')" = "initial"$'\n'"fm-$id" ] \
+    || fail 'the literal session did not receive the Muse worker'
+  [ "$("$real_tmux" -S "$socket" list-windows -t "$decoy_id:" -F '#{window_name}')" = decoy ] \
+    || fail 'the decoy session received a Muse worker'
+  grep -Fxq "window=$decoy_id:fm-$id" "$home/state/$id.meta" \
+    || fail 'the task record did not name the literal session'
+  pass 'Muse checks the credential and creates its worker in the literal ID-shaped session'
+)
 
 test_spawn_resolves_relative_xdg_roots() {
   local rec case_dir home proj wt fakebin id caller resolved_caller launch binding out status
@@ -1013,6 +1055,7 @@ test_spawn_refuses_without_credential
 test_spawn_refuses_caller_only_environment_credential
 test_spawn_accepts_stored_credential
 test_spawn_checks_credentials_in_its_destination_session
+test_spawn_places_worker_in_an_id_shaped_session || exit $?
 test_spawn_resolves_relative_xdg_roots
 test_spawn_refuses_secondmate
 test_spawn_writes_busy_binding_and_teardown_removes_it
