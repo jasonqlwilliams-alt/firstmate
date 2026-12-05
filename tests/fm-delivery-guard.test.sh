@@ -299,6 +299,7 @@ fi
 printf '%s\n' "$*" >> "${GH_LOG:-$GH_AXI_LOG}"
 if [ -n "${CAPTURE_STDIN:-}${FAKE_GH_READ_PR_FILE:-}" ]; then
   body_file=''
+  attachment_specs=()
   action=$2
   shift 2
   while [ "$#" -gt 0 ]; do
@@ -315,9 +316,13 @@ if [ -n "${CAPTURE_STDIN:-}${FAKE_GH_READ_PR_FILE:-}" ]; then
       -F?*) body_file=${arg#-F} ;;
       --attach)
         shift
+        attachment_specs+=("$1")
         printf 'attachment arg=%s\n' "$arg" "$1" >> "${GH_LOG:-$GH_AXI_LOG}"
         ;;
-      --attach=*) printf 'attachment arg=%s\n' "$arg" >> "${GH_LOG:-$GH_AXI_LOG}" ;;
+      --attach=*)
+        attachment_specs+=("${arg#*=}")
+        printf 'attachment arg=%s\n' "$arg" >> "${GH_LOG:-$GH_AXI_LOG}"
+        ;;
       --title|--body|--subject|--repo|-t|-b|-R) shift ;;
     esac
     shift
@@ -326,6 +331,22 @@ if [ -n "${CAPTURE_STDIN:-}${FAKE_GH_READ_PR_FILE:-}" ]; then
     cat >> "${GH_LOG:-$GH_AXI_LOG}" || exit 1
   elif [ -n "$body_file" ] && [ "$body_file" != - ] && [ -n "${FAKE_GH_READ_PR_FILE:-}" ]; then
     cat -- "$body_file" >> "${GH_LOG:-$GH_AXI_LOG}" || exit 1
+    if [ -n "${FAKE_GH_RENDER_PR_ATTACHMENTS:-}" ]; then
+      body_dir=$(dirname -- "$body_file") || exit 1
+      while IFS= read -r line; do
+        reference=${line##*\(}
+        reference=${reference%\)}
+        for spec in "${attachment_specs[@]}"; do
+          asset=${spec%%#*}
+          if [ "$body_dir/$reference" -ef "$asset" ] || [ "$reference" -ef "$asset" ]; then
+            asset_url=https://example.invalid/assets/${asset##*/}
+            line=${line/"$reference"/"$asset_url"}
+            break
+          fi
+        done
+        printf '%s\n' "$line"
+      done < "$body_file" > "$FAKE_GH_RENDER_PR_ATTACHMENTS"
+    fi
   fi
 fi
 printf 'https://github.com/captain/widgets/pull/1\n'
@@ -916,6 +937,7 @@ SH
   cat > "$override" <<'SH'
 #!/usr/bin/env bash
 printf 'override %s\n' "$1" >> "$FAKE_GH_PROFILE_LOG"
+case "$*" in 'config list --host '*|'config get http_unix_socket') exit 0 ;; esac
 printf 'override read result\n'
 SH
   chmod +x "$override"
@@ -933,6 +955,19 @@ SH
     "$GH_AXI_SHIM" api POST /repos/captain/widgets/pulls 2>&1); rc=$?
   expect_code 1 "$rc" "a wrapper-delegated write must refuse a separate CLI profile: $out"
   assert_contains "$out" 'with GH_BIN set' "the wrapper write did not reject the profile override"
+  local authorization
+  local -a authorization_args
+  for authorization in check-pr pr-target check-push; do
+    case "$authorization" in
+      check-pr) authorization_args=(check-pr "$repo" github.com/captain/widgets) ;;
+      pr-target) authorization_args=(pr-target "$repo") ;;
+      check-push) authorization_args=(check-push "$repo" fork https://github.com/captain/widgets.git) ;;
+    esac
+    out=$(PATH="$fixture_path" GH_BIN="$override" FAKE_GH_PROFILE_LOG="$profile_log" FAKE_GH_ALIAS_FOR=github.com \
+      "$GUARD" "${authorization_args[@]}" 2>&1); rc=$?
+    expect_code 1 "$rc" "shared repository authorization must refuse an override for $authorization: $out"
+    assert_contains "$out" 'repository authorization with GH_BIN set' "repository authorization missed the CLI profile override"
+  done
   [ ! -e "$profile_log" ] || fail "a write with GH_BIN set reached a probe or delegate"
   out=$(PATH="$fixture_path" GH_BIN="$override" FAKE_GH_PROFILE_LOG="$profile_log" \
     FAKE_GH_FILTER_LOG="$home/profile-read" env -u GH_REPO "$GH_AXI_SHIM" api GET \
@@ -3092,6 +3127,29 @@ EOF
   grep -Fxq -- 'attachment arg=--attach' "$log_gh" || fail "the delegate lost the separate attachment flag"
   grep -Fxq -- 'attachment arg=docs/preview.png#Before state' "$log_gh" || fail "the separate attachment argument changed"
   grep -Fxq -- 'attachment arg=--attach=docs/after.png#After state' "$log_gh" || fail "the equals attachment argument changed"
+
+  local attachment_action rendered_markdown="$home/rendered-attachments.md"
+  local -a attachment_body_args
+  printf '%s\n' 'Review the preview.' '![Preview](./preview.png)' '![After](./after.png)' > "$repo/docs/pr.md"
+  for attachment_action in create edit; do
+    case "$attachment_action" in
+      create) attachment_body_args=(create --title safe --body-file=docs/pr.md) ;;
+      edit) attachment_body_args=(edit 7 -F "$repo/docs/pr.md") ;;
+    esac
+    : > "$log_gh"
+    rm -f "$rendered_markdown"
+    out=$(cd "$repo" && FM_HOME="$home" GH_REPO=captain/widgets GH_LOG="$log_gh" FAKE_GH_READ_PR_FILE=1 \
+      FAKE_GH_RENDER_PR_ATTACHMENTS="$rendered_markdown" FM_DELIVERY_GUARD_ROOT="$ROOT" PATH="$fakebin:$PATH" \
+      "$GH_SHIM" pr "${attachment_body_args[@]}" \
+      --attach 'docs/preview.png#Before state' '--attach=docs/after.png#After state' 2>&1); rc=$?
+    expect_code 0 "$rc" "native PR $attachment_action should accept a regular body file with attachments: $out"
+    tail -n 3 "$log_gh" | cmp -s "$repo/docs/pr.md" - || fail "the native $attachment_action delegate lost the Markdown bytes"
+    grep -Fxq -- 'attachment arg=docs/preview.png#Before state' "$log_gh" || fail "the separate attachment argument changed"
+    grep -Fxq -- 'attachment arg=--attach=docs/after.png#After state' "$log_gh" || fail "the equals attachment argument changed"
+    printf '%s\n' 'Review the preview.' '![Preview](https://example.invalid/assets/preview.png)' \
+      '![After](https://example.invalid/assets/after.png)' | cmp -s "$rendered_markdown" - \
+      || fail "native PR $attachment_action did not replace the inline references"
+  done
 
   # gh api: leaked body field is refused
   : > "$log_gh"

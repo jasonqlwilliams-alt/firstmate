@@ -241,11 +241,15 @@ fm_repository_check_github_transport() {
 
 fm_repository_authenticated_account() {  # <github-host>
   local host=$1 output account
+  if [ -n "${GH_BIN:-}" ]; then
+    printf 'REFUSED: cannot verify the GitHub CLI profile for repository authorization with GH_BIN set.\n' >&2
+    return 1
+  fi
   if ! command -v gh-axi >/dev/null 2>&1; then
     printf 'REFUSED: gh-axi is required to resolve the authenticated GitHub account for %s.\n' "$host" >&2
     return 1
   fi
-  fm_repository_check_github_transport "${GH_BIN:-gh}" "$host" || return 1
+  fm_repository_check_github_transport gh "$host" || return 1
   # gh-axi selects a host through GH_HOST; unlike gh it deliberately does not
   # expose a --hostname flag on its api surface.  The account is not
   # repository-scoped, and gh-axi forwards an exported GH_REPO to gh api as an

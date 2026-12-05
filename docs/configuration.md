@@ -236,7 +236,7 @@ Interactive implicit operations can require a configured default repository or a
 Guarded repository REST writes require relative endpoints and use the CLI's authenticated account.
 REST host discovery uses the top-level host names in GitHub CLI configuration without querying credentials.
 Set `GH_HOST` or pass `--hostname` for guarded REST writes when the default host cannot be determined from the configuration.
-Guarded GitHub writes refuse `GH_BIN` overrides because the executable and profile used for authorization can differ from the delegate's.
+Guarded GitHub writes and shared repository authorization refuse `GH_BIN` overrides because the executable and profile used for authorization can differ from the delegate's.
 The shims check the API transport before and after looking up the active account.
 The account and transport checks are separate.
 Either setting can change after its own last check, including while the other check runs or before the delegated command starts.
@@ -251,6 +251,7 @@ The shims refuse a typed REST field expansion that the CLI would reinterpret as 
 Guarded `gh-axi` REST writes accept caller-owned `GH_REPO` but refuse `--repo` and `-R` flags.
 The shims capture file-backed REST writes and body files for PR create, edit, and merge before final authorization and send the captured bytes.
 For PR comment, PR review, and native `gh pr revert`, the shims capture standard input and other body streams before authorization, and the delegate opens regular body files itself.
+Native PR create and edit with attachments require a writable source directory when reading a regular body file so GitHub CLI can resolve Markdown links relative to that directory.
 Delivery authorization refuses an alternate `api_host` on the selected GitHub host or a global `http_unix_socket` before account lookup, and the shims also check before head lookups and delegated writes.
 For guarded repository writes with `GH_REPO`, `gh-axi` 0.1.41 and later 0.1 releases delegate with their own output formatting and validation.
 Earlier 0.1 releases use native `gh api` to preserve `GH_REPO` for placeholders.

@@ -29,6 +29,7 @@ fm_github_guard_pr_options() {  # <argv...>; resolve the caller's selectors
   FM_GITHUB_PR_BODY_SET=0
   FM_GITHUB_PR_BODY_FILE=''
   FM_GITHUB_PR_HEAD=''
+  FM_GITHUB_PR_ATTACH=0
   FM_GITHUB_PR_CREATE_BODY_FIXED=0
   FM_GITHUB_HELP=0
   case "$action" in lock|unlock) url_kind='(pull|issues)' ;; esac
@@ -203,6 +204,9 @@ fm_github_guard_pr_options() {  # <argv...>; resolve the caller's selectors
       -H|--head) [ "$action" != create ] || FM_GITHUB_PR_HEAD=$value ;;
       -T|--template) template=$value ;;
       --recover) recover=$value ;;
+      --attach)
+        case "$FM_GITHUB_GUARD_TOOL:$action" in gh:create|gh:edit) FM_GITHUB_PR_ATTACH=1 ;; esac
+        ;;
     esac
   done
   if [ "$FM_GITHUB_GUARD_TOOL" = gh ] && [ "$help_ambiguous" = 1 ]; then
@@ -817,6 +821,9 @@ fm_github_guard_cleanup_input() {
   if [ -n "$FM_GITHUB_INPUT_DIR" ]; then
     rm -rf -- "$FM_GITHUB_INPUT_DIR"
   fi
+  if [ -n "$FM_GITHUB_PR_CAPTURED_FILE" ]; then
+    rm -f -- "$FM_GITHUB_PR_CAPTURED_FILE"
+  fi
 }
 
 fm_github_guard_delegate() {
@@ -824,7 +831,7 @@ fm_github_guard_delegate() {
   if [ -n "$FM_SAVED_STDIN_FILE" ]; then
     exec 0< "$FM_SAVED_STDIN_FILE" || return $?
   fi
-  if [ -n "$FM_GITHUB_INPUT_DIR" ]; then
+  if [ -n "$FM_GITHUB_INPUT_DIR$FM_GITHUB_PR_CAPTURED_FILE" ]; then
     "$executable" ${FM_GITHUB_DELEGATE_ARGS[@]+"${FM_GITHUB_DELEGATE_ARGS[@]}"}
   else
     exec "$executable" ${FM_GITHUB_DELEGATE_ARGS[@]+"${FM_GITHUB_DELEGATE_ARGS[@]}"}
@@ -832,7 +839,7 @@ fm_github_guard_delegate() {
 }
 
 fm_github_guard_check_pr_body() {  # <repo> <action>
-  local repo=$1 body_file=$FM_GITHUB_PR_BODY_FILE captured scan=1
+  local repo=$1 body_file=$FM_GITHUB_PR_BODY_FILE captured dir scan=1
   case "$FM_GITHUB_GUARD_TOOL:$2" in
     *:create|*:edit|*:merge) ;;
     *:comment|*:review|gh:revert)
@@ -850,8 +857,20 @@ fm_github_guard_check_pr_body() {  # <repo> <action>
   fi
 
   if [ -n "$body_file" ]; then
-    fm_github_guard_capture_file "$body_file" pr-body || return $?
-    captured=$FM_GITHUB_INPUT_DIR/pr-body
+    if [ "$FM_GITHUB_PR_ATTACH" = 1 ] && [ "$body_file" != - ] && [ -f "$body_file" ]; then
+      dir=$(dirname -- "$body_file") || return $?
+      case "$dir" in /*) ;; *) dir=./$dir ;; esac
+      trap fm_github_guard_cleanup_input EXIT
+      if ! FM_GITHUB_PR_CAPTURED_FILE=$(mktemp "$dir/.fm-delivery-pr.XXXXXX") ||
+        ! cat -- "$body_file" > "$FM_GITHUB_PR_CAPTURED_FILE"; then
+        printf 'REFUSED: could not capture the GitHub PR body beside its source for attachment resolution.\n' >&2
+        return 1
+      fi
+      captured=$FM_GITHUB_PR_CAPTURED_FILE
+    else
+      fm_github_guard_capture_file "$body_file" pr-body || return $?
+      captured=$FM_GITHUB_INPUT_DIR/pr-body
+    fi
     if [ "$body_file" != - ]; then
       FM_GITHUB_DELEGATE_ARGS[FM_GITHUB_PR_BODY_FILE_ARG]=$FM_GITHUB_PR_BODY_FILE_PREFIX$captured
     fi
@@ -966,6 +985,7 @@ fm_github_guard_check() {  # <argv...>
   FM_GITHUB_DELEGATE_GH=0
   FM_SAVED_STDIN_FILE=''
   FM_GITHUB_INPUT_DIR=''
+  FM_GITHUB_PR_CAPTURED_FILE=''
   repo=$(git rev-parse --show-toplevel 2>/dev/null) || {
     printf 'REFUSED: %s GitHub write ran outside an armed Git repository.\n' "$FM_GITHUB_GUARD_TOOL" >&2
     return 1
