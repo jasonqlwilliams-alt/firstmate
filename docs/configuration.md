@@ -231,7 +231,8 @@ For guarded `gh-axi` pull-request writes, set `GH_REPO` to `OWNER/REPO` and esta
 Interactive implicit operations can require a configured default repository or an explicit selector even when prompting is disabled through configuration or an empty `GH_PROMPT_DISABLED`.
 Guarded repository REST writes require relative endpoints and use the CLI's authenticated account.
 Guarded GitHub writes refuse `GH_BIN` overrides because the executable and profile used for authorization can differ from the delegate's.
-The active account can still change between the final check and the start of the delegated command, for example through a concurrent `gh auth switch`.
+The shims check the API transport before and after looking up the active account.
+Account and transport changes between the final checks and the start of the delegated command remain outside the guard's guarantee.
 Relative account-scoped REST writes such as `/user/keys` and `/user/repos` are outside the repository-delivery guard.
 Relative account-scoped REST calls use the selected CLI's own input support.
 Pull-request branch updates require the head repository to match the approved repository.
@@ -244,9 +245,10 @@ Guarded `gh-axi` REST writes accept caller-owned `GH_REPO` but refuse `--repo` a
 The shims capture file-backed payloads before final authorization and send those captured bytes.
 Pull-request body capture with attachments can require a writable source directory to preserve relative references.
 The shims refuse writes when the selected GitHub host has an alternate `api_host` because allowing that transport would require a captain-approved addition to the repository policy.
-Explicit repository REST writes through `gh-axi api` with `GH_REPO` or a native method flag return native `gh api` output and preserve the repository context used for placeholders.
+Explicit repository REST writes through `gh-axi api` with `GH_REPO` return native `gh api` output and preserve the repository context used for placeholders.
 Regular-file `--input` through the native fallback requires `GH_REPO`.
-For legacy `gh-axi` versions without `--input`, the guarded native fallback for piped repository calls defaults to POST unless a method is supplied.
+For legacy `gh-axi` versions without `--input`, the guarded native fallback for piped repository calls sends GET unless a method is supplied.
+Reads with a `GH_BIN` override stay with the wrapper and use its own input support.
 Current `gh-axi` versions support piped `--input -` and default to GET for methodless requests.
 Streamed repository writes require a literal `repos/` endpoint prefix so the guard can identify repository input before resolving the destination.
 Their guarded `git` shim refuses `send-pack` and `--no-verify` hook bypasses.

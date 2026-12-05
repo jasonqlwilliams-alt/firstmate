@@ -19,8 +19,10 @@ cat > "$fakebin/gh-axi" <<'SH'
 case " $* " in *" --hostname "*) exit 4 ;; esac
 case " $* " in
   *" /user "*)
-    [[ "${4:-}" = '{login: .login}'* ]] || exit 2
-    printf 'login: %s\n' "${FAKE_GH_ACCOUNT:-captain}"
+    [ "${3:-}" = --jq ] || exit 2
+    response=$(jq -nc --arg login "${FAKE_GH_ACCOUNT:-captain}" '{login: $login, id: 42}') || exit $?
+    projected=$(jq -c "$4" <<< "$response") || exit $?
+    jq -r 'if type == "object" then to_entries[] | "\(.key): \(.value)" else . end' <<< "$projected"
     ;;
   *" /repos/upstream/widgets/releases?per_page=100 "*)
     json=$(printf '%s\n' "${FAKE_RELEASE_TAGS:-}" | jq -Rsc '

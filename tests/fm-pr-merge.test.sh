@@ -102,9 +102,10 @@ add_gh_mocks() {
 #!/usr/bin/env bash
 if [ "${1:-}" = api ]; then
   [ "${GH_HOST:-}" = github.com ] || exit 3
-  [[ "${4:-}" = '{login: .login}'* ]] || exit 2
-  printf 'login: captain\n'
-  exit 0
+  [ "${3:-}" = --jq ] || exit 2
+  projected=$(jq -c "$4" <<< '{"login":"captain","id":42}') || exit $?
+  jq -r 'if type == "object" then to_entries[] | "\(.key): \(.value)" else . end' <<< "$projected"
+  exit $?
 fi
 printf '%s\n' "$*" >> "$FM_TEST_GH_AXI_LOG"
 case "${1:-} ${2:-}" in

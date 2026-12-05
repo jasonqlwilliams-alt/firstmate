@@ -88,6 +88,22 @@ if [ "${1:-}" = api ]; then
     exec "${GH_BIN:-$FM_REAL_GH}" "${gh_args[@]}"
   fi
   if [ "${FAKE_GH_MODERN:-}" = 1 ] && [ "${2:-}" != /user ]; then
+    method_seen=0
+    for arg in "$@"; do
+      case "$arg" in
+        -X|-X=*)
+          if [ "$method_seen" = 1 ]; then
+            printf '%s\n' '-X may only be given once' >&2
+            exit 1
+          fi
+          method_seen=1
+          ;;
+        -X*|-iX*|--method|--method=*)
+          printf 'unknown flag %s for gh-axi api\n' "${arg%%=*}" >&2
+          exit 1
+          ;;
+      esac
+    done
     printf 'wrapper API: %s\n' "$*"
     case " $* " in *' --input - '*|*' --input=- '*) cat ;; esac
     exit 0
@@ -120,18 +136,22 @@ if [ "${1:-}" = api ]; then
   if [ -n "${FAKE_GH_ORIGIN_AFTER_CHECK:-}" ]; then
     git remote set-url origin "$FAKE_GH_ORIGIN_AFTER_CHECK" || exit 1
   fi
-  if [[ "${4:-}" = '{login: .login}'* ]]; then
-    account=${FAKE_GH_ACCOUNT:-captain}
-    if [ -f "${FAKE_GH_SWITCH_ACCOUNT:-}" ]; then
-      account=intruder
-    fi
-    printf 'login: %s\n' "$account"
-  elif [ "${FAKE_GH_MODERN:-}" = 1 ]; then
-    printf '%s\n' "${FAKE_GH_ACCOUNT:-captain}"
-  else
-    printf 'api_response:\n  body: %s\n  truncated: false\n' "${FAKE_GH_ACCOUNT:-captain}"
+  if [ -n "${FAKE_GH_TRANSPORT_ON_ACCOUNT:-}" ]; then
+    touch "$FAKE_GH_TRANSPORT_ON_ACCOUNT" || exit 1
   fi
-  exit 0
+  [ "${AXI_DEBUG:-}" != 1 ] || printf '[axi-debug] gh api /user --jq\n' >&2
+  if [ -n "${FAKE_GH_ACCOUNT_DIAGNOSTIC:-}" ]; then
+    printf '%s\n' "$FAKE_GH_ACCOUNT_DIAGNOSTIC" >&2
+  fi
+  account=${FAKE_GH_ACCOUNT:-captain}
+  if [ -f "${FAKE_GH_SWITCH_ACCOUNT:-}" ]; then
+    account=intruder
+  fi
+  response=${FAKE_GH_USER_RESPONSE:-$(jq -nc --arg login "$account" '{login: $login, id: 42}')}
+  [ "${3:-}" = --jq ] || exit 2
+  projected=$(jq -c "$4" <<< "$response") || exit $?
+  jq -r 'if type == "object" then to_entries[] | "\(.key): \(.value)" else . end' <<< "$projected"
+  exit $?
 fi
 printf -v args '%q ' "$@"
 printf '%s\n' "${args% }" >> "${GH_AXI_LOG:?}"
@@ -622,7 +642,7 @@ fi
 if [ "${1:-}:${2:-}:${3:-}" = config:list:--host ]; then
   api_host=''
   if [ "$4" = "${FAKE_GH_ALIAS_FOR:-}" ] || [ -f "${FAKE_GH_STREAM_ALIAS:-}" ] ||
-    [ -f "${FAKE_GH_SWITCH_TRANSPORT:-}" ]; then
+    [ -f "${FAKE_GH_SWITCH_TRANSPORT:-}" ] || [ -f "${FAKE_GH_TRANSPORT_ON_ACCOUNT:-}" ]; then
     api_host=api-alias.example
   fi
   if [ -n "${FAKE_GH_REPLACE_INPUT:-}" ]; then
@@ -730,6 +750,15 @@ SH
     /repos/captain/widgets/issues --jq '.[].body' 2>&1); rc=$?
   expect_code 0 "$rc" "a wrapper read should retain its profile override: $out"
   [ "$out" = 'override read result' ] || fail "the wrapper read lost its CLI profile"
+  : > "$profile_log"
+  out=$(printf '%s\n' 'read input' | PATH="$fixture_path" GH_BIN="$override" FAKE_GH_PROFILE_LOG="$profile_log" \
+    env -u GH_REPO "$GH_AXI_SHIM" api GET /repos/captain/widgets/issues --input - 2>&1); rc=$?
+  expect_code 1 "$rc" "legacy wrapper should report unsupported input without changing profiles: $out"
+  assert_contains "$out" 'unknown flag --input' "the legacy wrapper did not retain its input validation"
+  [ "$(cat "$profile_log")" = 'gh-axi api' ] || fail "the legacy read switched away from the wrapper"
+  out=$(PATH="$fixture_path" GH_BIN="$FM_REAL_GH" "$GH_SHIM" pr comment 7 --body safe 2>&1); rc=$?
+  expect_code 1 "$rc" "a guarded write must refuse even a matching GH_BIN override: $out"
+  assert_contains "$out" 'with GH_BIN set' "the write accepted a matching override"
   [ ! -e "$GH_ACCOUNT_LOG" ] || fail "the wrapper read reached write authorization"
 
   local stream_alias="$home/stream-alias" real_cat
@@ -989,15 +1018,13 @@ SH
   assert_contains "$out" 'wrapper API: api PATCH /user --full' "the guard changed the wrapper account write"
   [ ! -e "$GH_ACCOUNT_LOG" ] || fail "a wrapper read or account-scoped write reached write authorization"
 
-  # gh-axi 0.1.30's api --help omits --input; native gh uses POST for
-  # input unless a method was supplied (https://cli.github.com/manual/gh_api).
   out=$(printf '{"body":"safe stdin"}\n' | PATH="$fixture_path" GH_HOST=github.com "$GH_AXI_SHIM" api \
-    /repos/captain/widgets/pulls --input - 2>&1); rc=$?
-  expect_code 0 "$rc" "piped input should use native gh's implicit POST: $out"
-  assert_contains "$out" 'repository=github.com/captain/widgets account=captain' "implicit POST skipped authorization"
-  assert_contains "$out" '{"body":"safe stdin"}' "implicit POST lost its piped input"
-  [ "$(cat "$GH_ACCOUNT_LOG")" = github.com ] || fail "implicit POST did not check the pinned account"
-  rm -f "$GH_ACCOUNT_LOG"
+    /repos/upstream/widgets/issues/7/comments --input - --jq '.[].body' 2>&1); rc=$?
+  expect_code 0 "$rc" "the legacy fallback should preserve a methodless filtered read: $out"
+  expected=$(printf 'arg=--method\narg=GET')
+  assert_contains "$out" "$expected" "native gh did not receive an explicit GET for legacy stdin"
+  assert_contains "$out" '{"body":"safe stdin"}' "the fallback lost the piped input"
+  [ ! -e "$GH_ACCOUNT_LOG" ] || fail "a methodless piped read reached write authorization"
   out=$(printf 'read input\n' | PATH="$fixture_path" "$GH_AXI_SHIM" api GET \
     /repos/upstream/widgets --input - 2>&1); rc=$?
   expect_code 0 "$rc" "an explicit GET should preserve its piped input: $out"
@@ -1005,10 +1032,42 @@ SH
   assert_contains "$out" "$expected" "an explicit GET changed methods"
   assert_contains "$out" 'read input' "the native GET lost its piped input"
   [ ! -e "$GH_ACCOUNT_LOG" ] || fail "piped GET reached write authorization"
-  out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_MODERN=1 "$GH_AXI_SHIM" api -XPOST \
-    /repos/captain/widgets/pulls --raw-field title=safe 2>&1); rc=$?
+  out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_MODERN=1 AXI_DEBUG=1 env -u GH_REPO \
+    "$GH_AXI_SHIM" api -X PATCH /repos/captain/widgets/pulls/7 --raw-field title=safe 2>&1); rc=$?
   expect_code 0 "$rc" "the current wrapper should authorize a repository write: $out"
   assert_contains "$out" 'repository=github.com/captain/widgets account=captain' "the structured login did not reach policy authorization"
+  assert_contains "$out" '[axi-debug] gh api /user --jq' "the fixture did not emit diagnostics separately"
+  assert_contains "$out" 'wrapper API: api -X PATCH /repos/captain/widgets/pulls/7' "the write lost its wrapper output"
+  out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_MODERN=1 FAKE_GH_USER_RESPONSE='{"id":42}' \
+    FAKE_GH_ACCOUNT_DIAGNOSTIC='login: captain' env -u GH_REPO \
+    "$GH_AXI_SHIM" api -X=PATCH /repos/captain/widgets/pulls/7 --raw-field title=safe 2>&1); rc=$?
+  expect_code 1 "$rc" "a diagnostic must not stand in for a missing login: $out"
+  assert_contains "$out" 'returned no authenticated GitHub account' "the guard did not reject a missing login"
+  assert_not_contains "$out" 'wrapper API:' "the missing login reached the write delegate"
+  out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_MODERN=1 env -u GH_REPO \
+    "$GH_AXI_SHIM" api -X PATCH -X=PATCH /repos/captain/widgets/pulls/7 2>&1); rc=$?
+  expect_code 1 "$rc" "duplicate wrapper method flags should retain wrapper validation: $out"
+  assert_contains "$out" '-X may only be given once' "duplicate flags bypassed wrapper validation"
+  rm -f "$GH_ACCOUNT_LOG"
+
+  local account_transport="$home/account-transport"
+  local -a transport_args
+  for shim in "$GH_SHIM" "$GH_AXI_SHIM"; do
+    for source in pr rest; do
+      case "$source" in
+        pr) transport_args=(pr comment 7 --body safe) ;;
+        rest) transport_args=(api -XPOST /repos/captain/widgets/pulls) ;;
+      esac
+      rm -f "$account_transport"
+      out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_TRANSPORT_ON_ACCOUNT="$account_transport" \
+        "$shim" "${transport_args[@]}" 2>&1); rc=$?
+      expect_code 1 "$rc" "a transport change during the $source account lookup must refuse the write: $out"
+      assert_contains "$out" 'cannot write using an alternate GitHub API host' "the transport check missed an account-lookup change"
+      [ -f "$account_transport" ] || fail "the fixture did not change transport during account lookup"
+      assert_not_contains "$out" 'delegated to' "the changed transport reached the delegate"
+      [ ! -e "$GH_AXI_LOG" ] || fail "the changed transport reached the wrapper delegate"
+    done
+  done
   rm -f "$GH_ACCOUNT_LOG"
 
   local fifo="$home/body-stream"

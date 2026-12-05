@@ -250,7 +250,8 @@ fm_github_guard_check_transport() {
 
 fm_github_guard_check_write_target() {  # <repo> <target>; after pinning GH_HOST
   fm_github_guard_check_transport || return $?
-  "$FM_DELIVERY_GUARD_ROOT/bin/fm-delivery-guard.sh" check-pr "$1" "$2"
+  "$FM_DELIVERY_GUARD_ROOT/bin/fm-delivery-guard.sh" check-pr "$1" "$2" || return $?
+  fm_github_guard_check_transport
 }
 
 fm_github_guard_can_prompt() {
@@ -322,7 +323,6 @@ fm_github_guard_parse_api() {  # <arguments after api>
   FM_GITHUB_API_STDIN_FIELD=0
   FM_GITHUB_API_PATH=''
   FM_GITHUB_API_HOST=''
-  FM_GITHUB_API_NATIVE=0
   FM_GITHUB_API_WRITE=0
   FM_GITHUB_API_CREDENTIAL_HEADER=0
   FM_GITHUB_API_REPO_PLACEHOLDERS=0
@@ -415,7 +415,6 @@ fm_github_guard_parse_api() {  # <arguments after api>
       --method|-X)
         method=$value
         method_set=1
-        FM_GITHUB_API_NATIVE=1
         ;;
       --header|-H)
         case "$(printf '%s' "${value%%:*}" | fm_github_guard_upper)" in
@@ -452,15 +451,17 @@ fm_github_guard_parse_api() {  # <arguments after api>
   [ "$method_set" = 0 ] || [ -z "$positional_method" ] || return 1
   method=$(printf '%s' "${method:-$positional_method}" | fm_github_guard_upper)
   if [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ] && [ "$FM_GITHUB_API_INPUT" = - ] &&
-    [ "$FM_GITHUB_API_CALLER_REPO" = 0 ] &&
-    { [ -z "${GH_BIN:-}" ] || [[ "$method" = GET || "$method" = HEAD || "$method" = OPTIONS ]]; } &&
+    [ "$FM_GITHUB_API_CALLER_REPO" = 0 ] && [ -z "${GH_BIN:-}" ] &&
     help=$(unset GH_REPO; "$FM_REAL_GH_AXI" api --help </dev/null 2>/dev/null) &&
     [[ "$help" != *--input* ]]; then
     FM_GITHUB_API_LEGACY_PIPE=1
   fi
-  if [ "$method_set" = 0 ] && [ -z "$method" ] && { [ "$FM_GITHUB_API_LEGACY_PIPE" = 1 ] ||
-    { [ "$FM_GITHUB_GUARD_TOOL" = gh ] && { [ -n "$FM_GITHUB_API_INPUT" ] || [ "$native_fields" = 1 ]; }; }; }; then
-    method=POST
+  if [ "$method_set" = 0 ] && [ -z "$method" ]; then
+    if [ "$FM_GITHUB_API_LEGACY_PIPE" = 1 ]; then
+      FM_GITHUB_API_ARGS=(api --method GET "${FM_GITHUB_API_ARGS[@]:1}")
+    elif [ "$FM_GITHUB_GUARD_TOOL" = gh ] && { [ -n "$FM_GITHUB_API_INPUT" ] || [ "$native_fields" = 1 ]; }; then
+      method=POST
+    fi
   fi
   case "$method" in
     ''|GET|HEAD|OPTIONS) ;;
@@ -768,9 +769,7 @@ fm_github_guard_check() {  # <argv...>
     fi
     if [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ] &&
       { [ "$FM_GITHUB_API_LEGACY_PIPE" = 1 ] ||
-        { [ "$FM_GITHUB_API_WRITE" = 1 ] &&
-          { [ -n "${GH_REPO:-}" ] ||
-            { [ "$FM_GITHUB_API_NATIVE" = 1 ] && [[ "$FM_GITHUB_API_INPUT" = - || -z "$FM_GITHUB_API_INPUT" ]]; }; }; }; }; then
+        { [ "$FM_GITHUB_API_WRITE" = 1 ] && [ -n "${GH_REPO:-}" ]; }; }; then
       native_api=1
     fi
     if [ "$FM_GITHUB_API_WRITE" = 1 ]; then
