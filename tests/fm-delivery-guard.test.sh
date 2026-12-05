@@ -40,6 +40,11 @@ make_fake_tools() {  # <dir>
 cat > "$fakebin/gh-axi" <<'SH'
 #!/usr/bin/env bash
 if [ "${1:-}" = api ]; then
+  if [[ "${2:-}" = /repos/* ]]; then
+    case " $* " in
+      *" --raw-field "*|*" --input "*) printf 'wrapper method: GET\n'; exit 0 ;;
+    esac
+  fi
   if [ -n "${GH_REPO:-}" ]; then
     printf 'Error: "unknown flag: --repo"\ncode: UNKNOWN\n'
     exit 1
@@ -72,20 +77,37 @@ printf 'https://github.com/captain/widgets/pull/1\n'
 SH
 cat > "$fakebin/gh" <<'SH'
 #!/usr/bin/env bash
-if [ "$*" = browse ]; then
-  target=${GH_REPO:-${FAKE_GH_DEFAULT_REPO:-}}
-  if [ -z "$target" ]; then
-    target=$(git remote get-url origin) || exit 1
-    target=${target#git@github.com:}
-    target=${target%.git}
+if [ "$*" = browse ] || [ "$*" = 'repo set-default --view' ]; then
+  if [ -n "${GH_REPO:-}" ]; then
+    printf 'https://%s/%s\n' "${GH_HOST:-github.com}" "$GH_REPO"
+    exit 0
   fi
-  printf 'https://%s/%s\n' "${GH_HOST:-github.com}" "$target"
+  preferred=''
+  default=''
+  for remote in upstream github origin fork enterprise; do
+    url=$(git remote get-url "$remote" 2>/dev/null) || continue
+    case "$url" in
+      git@*) url=${url#git@}; url=${url/:/\/} ;;
+      https://*) url=${url#https://} ;;
+      *) continue ;;
+    esac
+    url=${url%.git}
+    [ -z "${GH_HOST:-}" ] || [ "${url%%/*}" = "$GH_HOST" ] || continue
+    preferred=${preferred:-$url}
+    if [ "$(git config --get "remote.$remote.gh-resolved")" = base ]; then
+      default=$url
+      break
+    fi
+  done
+  if [ "$*" = browse ]; then
+    printf 'https://%s\n' "${default:-$preferred}"
+  elif [ -n "$default" ]; then
+    printf '%s\n' "${default#*/}"
+  fi
   exit 0
 fi
-if [ "$*" = 'repo set-default --view' ]; then
-  if [ -n "${FAKE_GH_DEFAULT_REPO:-}" ]; then
-    printf '%s\n' "$FAKE_GH_DEFAULT_REPO"
-  fi
+if [ "${1:-}:${2:-}:${3:-}" = config:list:--host ]; then
+  printf 'git_protocol=ssh\napi_host=\n'
   exit 0
 fi
 if [ "${1:-}" = api ]; then
@@ -324,21 +346,26 @@ EOF
   [ "$(cat "$log")" = "$expected" ] \
     || fail "gh-axi PR did not forward the original arguments with GH_REPO unset"
   : > "$log"
-  out=$(cd "$repo" && FM_HOME="$home" GH_AXI_LOG="$log" FAKE_GH_DEFAULT_REPO=upstream/widgets \
-    FM_DELIVERY_GUARD_ROOT="$ROOT" FM_REAL_GH_AXI="$fakebin/gh-axi" PATH="$fakebin:$PATH" \
-    env -u GH_REPO "$GH_AXI_SHIM" pr create --title safe --body safe 2>&1)
-  rc=$?
-  [ "$rc" -ne 0 ] || fail "gh-axi must refuse a different configured default repository"
-  [ ! -s "$log" ] || fail "the shim delegated a PR with an unapproved default repository"
-
   git -C "$repo" remote add upstream git@github.com:upstream/widgets.git \
     || fail "could not configure the higher-priority PR remote"
   for shim in "$GH_SHIM" "$GH_AXI_SHIM"; do
-    out=$(cd "$repo" && FM_HOME="$home" GH_AXI_LOG="$log" FAKE_GH_DEFAULT_REPO=captain/widgets \
+    out=$(cd "$repo" && FM_HOME="$home" GH_AXI_LOG="$log" \
       FM_DELIVERY_GUARD_ROOT="$ROOT" FM_REAL_GH_AXI="$fakebin/gh-axi" PATH="$fakebin:$PATH" \
       "$shim" pr comment 1 --body safe 2>&1); rc=$?
-    [ "$rc" -ne 0 ] || fail "an implicit comment must refuse when upstream precedes the approved default: $out"
+    [ "$rc" -ne 0 ] || fail "an implicit comment must refuse the unapproved first remote: $out"
+    assert_contains "$out" 'pull-request would write to github.com/upstream/widgets' "the guard ignored remote precedence"
     [ ! -s "$log" ] || fail "the implicit comment reached the delegate"
+  done
+
+  git -C "$repo" config remote.fork.gh-resolved base || fail "could not configure the approved PR default"
+  for shim in "$GH_SHIM" "$GH_AXI_SHIM"; do
+    out=$(cd "$repo" && FM_HOME="$home" GH_AXI_LOG="$log" \
+      FM_DELIVERY_GUARD_ROOT="$ROOT" FM_REAL_GH_AXI="$fakebin/gh-axi" PATH="$fakebin:$PATH" \
+      "$shim" pr comment 1 --body safe 2>&1); rc=$?
+    expect_code 0 "$rc" "a configured default should outrank upstream for a numeric PR: $out"
+    assert_contains "$out" 'repository=github.com/captain/widgets account=captain' "the guard ignored the configured default"
+    assert_contains "$(cat "$log")" 'pr comment 1 --body safe' "the shim changed the implicit PR invocation"
+    : > "$log"
   done
 
   out=$(cd "$repo" && FM_HOME="$home" GH_AXI_LOG="$log" \
@@ -349,13 +376,73 @@ EOF
     "the explicit PR URL did not reach the delegate"
   : > "$log"
 
+  local selector
+  local -a selector_args
+  for selector in '-R upstream/widgets' '-R=upstream/widgets' '-Rupstream/widgets' \
+    '--repo upstream/widgets' '--repo=upstream/widgets'; do
+    read -r -a selector_args <<< "$selector"
+    out=$(cd "$repo" && FM_HOME="$home" GH_AXI_LOG="$log" \
+      FM_DELIVERY_GUARD_ROOT="$ROOT" PATH="$fakebin:$PATH" \
+      "$GH_SHIM" pr "${selector_args[@]}" comment 1 --body safe 2>&1); rc=$?
+    [ "$rc" -ne 0 ] || fail "an unapproved parent repository selector must be refused: $out"
+    assert_contains "$out" 'pull-request would write to github.com/upstream/widgets' "the parent selector skipped authorization"
+    [ ! -s "$log" ] || fail "the unapproved parent selector reached the delegate"
+  done
+  out=$(cd "$repo" && FM_HOME="$home" GH_AXI_LOG="$log" \
+    FM_DELIVERY_GUARD_ROOT="$ROOT" PATH="$fakebin:$PATH" \
+    "$GH_SHIM" pr --repo=captain/widgets edit 1 --body 'private corr=fixture' 2>&1); rc=$?
+  [ "$rc" -ne 0 ] || fail "a parent selector must still require body inspection: $out"
+  assert_contains "$out" 'correlation token' "the parent selector skipped body inspection"
+
   git -C "$repo" remote set-url origin git@github.com:upstream/widgets.git \
     || fail "could not configure the unapproved origin for PR creation"
-  out=$(cd "$repo" && FM_HOME="$home" GH_AXI_LOG="$log" FAKE_GH_DEFAULT_REPO=captain/widgets \
+  out=$(cd "$repo" && FM_HOME="$home" GH_AXI_LOG="$log" \
     FM_DELIVERY_GUARD_ROOT="$ROOT" FM_REAL_GH_AXI="$fakebin/gh-axi" PATH="$fakebin:$PATH" \
     "$GH_AXI_SHIM" pr create --title safe --body safe 2>&1); rc=$?
   expect_code 0 "$rc" "PR creation should use the configured fork even when origin points elsewhere: $out"
   [ "$(cat "$log")" = "$expected" ] || fail "the shim changed the caller's implicit PR selector"
+  : > "$log"
+
+  git -C "$repo" config --unset remote.fork.gh-resolved || fail "could not clear the default repository"
+  git -C "$repo" config remote.upstream.url git@github.com:captain/widgets.git \
+    || fail "could not configure the approved first remote"
+  if command -v python3 >/dev/null 2>&1; then
+    out=$(cd "$repo" && FM_HOME="$home" GH_AXI_LOG="$log" GH_FORCE_TTY= GH_PROMPT_DISABLED= \
+      FM_DELIVERY_GUARD_ROOT="$ROOT" PATH="$fakebin:$PATH" python3 - "$GH_SHIM" <<'PY_PTY'
+import os
+import pty
+import subprocess
+import sys
+
+master, terminal = pty.openpty()
+try:
+    result = subprocess.run(
+        [sys.argv[1], "pr", "create", "--title", "safe", "--body", "safe"],
+        stdin=terminal, stdout=terminal, stderr=subprocess.PIPE, timeout=10,
+    )
+    sys.stdout.buffer.write(result.stderr)
+    sys.exit(result.returncode)
+finally:
+    os.close(terminal)
+    os.close(master)
+PY_PTY
+    ); rc=$?
+    [ "$rc" -ne 0 ] || fail "an interactive PR without a configured default must refuse an unproven destination"
+    assert_contains "$out" 'could not preserve the implicit pull-request repository' "the guard lost the caller terminal state"
+    [ ! -s "$log" ] || fail "the interactive implicit create reached the delegate"
+  fi
+
+  git -C "$repo" remote add enterprise https://enterprise.example/upstream/widgets.git \
+    || fail "could not configure the second host"
+  git -C "$repo" config remote.enterprise.gh-resolved base || fail "could not set the Enterprise PR default"
+  for shim in "$GH_SHIM" "$GH_AXI_SHIM"; do
+    out=$(cd "$repo" && FM_HOME="$home" GH_AXI_LOG="$log" \
+      FM_DELIVERY_GUARD_ROOT="$ROOT" FM_REAL_GH_AXI="$fakebin/gh-axi" PATH="$fakebin:$PATH" \
+      "$shim" pr create --title safe --body safe 2>&1); rc=$?
+    [ "$rc" -ne 0 ] || fail "pinning must preserve the original unapproved Enterprise default: $out"
+    assert_contains "$out" 'pull-request would write to enterprise.example/upstream/widgets' "the pin filtered out the configured default"
+    [ ! -s "$log" ] || fail "the unapproved Enterprise default reached the delegate"
+  done
   pass "delivery guard: gh-axi PR writes are refused or allowed by the same durable target"
 }
 
@@ -379,6 +466,14 @@ EOF
 host=${GH_HOST:-$(sed -n 's/^"\([a-z.]*\)":$/\1/p' "$GH_CONFIG_DIR/hosts.yml")}
 if [ "$*" = browse ]; then
   printf 'https://%s/%s\n' "$host" "${GH_REPO:?}"
+  exit 0
+fi
+if [ "${1:-}:${2:-}:${3:-}" = config:list:--host ]; then
+  api_host=''
+  if [ "$4" = "${FAKE_GH_ALIAS_FOR:-}" ]; then
+    api_host=api-alias.example
+  fi
+  printf 'git_protocol=ssh\napi_host=%s\n' "$api_host"
   exit 0
 fi
 printf 'delegated to %s\n' "$host"
@@ -461,6 +556,39 @@ SH
   [ "$rc" -ne 0 ] || fail "a wrapper REST write must use the checked account"
   assert_contains "$out" 'cannot use custom credentials' "ordinary wrapper writes bypassed the credential check"
   [ ! -e "$GH_ACCOUNT_LOG" ] || fail "a refused request reached the account lookup"
+
+  out=$(PATH="$fixture_path" "$GH_AXI_SHIM" api /repos/captain/widgets/pulls --raw-field title=safe 2>&1); rc=$?
+  expect_code 0 "$rc" "a wrapper field call with no method must keep its GET default: $out"
+  assert_contains "$out" 'wrapper method: GET' "the shim changed a wrapper field read into a write"
+
+  out=$(printf '{"body":"safe stdin"}\n' | PATH="$fixture_path" "$GH_AXI_SHIM" api \
+    /repos/captain/widgets/pulls --input - 2>&1); rc=$?
+  expect_code 0 "$rc" "wrapper input with no method must keep its GET default: $out"
+  assert_contains "$out" 'wrapper method: GET' "the shim changed wrapper input into a write"
+
+  local fifo="$home/body-stream"
+  mkfifo "$fifo" || fail "could not create the request body pipe"
+  for shim in "$GH_SHIM" "$GH_AXI_SHIM"; do
+    out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_ALIAS_FOR=github.com \
+      "$shim" api -XPOST /repos/captain/widgets/pulls 2>&1); rc=$?
+    [ "$rc" -ne 0 ] || fail "an alternate transport host must refuse the REST write: $out"
+    assert_contains "$out" 'cannot write using an alternate GitHub API host' "the alias escaped authorization"
+    assert_not_contains "$out" 'delegated to' "the alternate transport reached the delegate"
+
+    out=$(PATH="$fixture_path" GH_HOST=github.com "$shim" api -XPOST /repos/captain/widgets/pulls \
+      --field "body=@$fifo" 2>&1); rc=$?
+    [ "$rc" -ne 0 ] || fail "an uninspectable body field must be refused: $out"
+    assert_contains "$out" 'must be a readable regular file or standard input' "the request body field skipped inspection"
+    assert_not_contains "$out" 'delegated to' "the body field pipe reached the delegate"
+
+    out=$(PATH="$fixture_path" GH_HOST=github.com "$shim" api -XPOST /repos/captain/widgets/pulls \
+      --input "$fifo" 2>&1); rc=$?
+    [ "$rc" -ne 0 ] || fail "an uninspectable input file must be refused: $out"
+    assert_contains "$out" 'must be a readable regular file or standard input' "the request input skipped inspection"
+    assert_not_contains "$out" 'delegated to' "the input file pipe reached the delegate"
+  done
+  [ "$(cat "$GH_ACCOUNT_LOG")" = "$(printf 'github.com\ngithub.com\ngithub.com\ngithub.com')" ] \
+    || fail "a wrapper read or alternate transport reached the write account lookup"
 
   out=$(PATH="$fixture_path" GH_HOST=github.com env -u GH_REPO "$GH_AXI_SHIM" api \
     /repos/captain/widgets/pulls -f title=safe 2>&1); rc=$?

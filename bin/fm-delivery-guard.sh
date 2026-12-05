@@ -273,18 +273,18 @@ cmd_check_pr_body() {  # [<repo>] <body-file>
     tmp=$(mktemp "${TMPDIR:-/tmp}/fm-check-pr-body.XXXXXX") || die "cannot create temporary file for PR body check"
     cat > "$tmp"
     body_file=$tmp
-  elif [ ! -f "$body_file" ]; then
-    return 0
+  elif [ ! -f "$body_file" ] || [ ! -r "$body_file" ]; then
+    die "pull-request body source must be a readable regular file or standard input"
   fi
 
   local reasons=()
-  if grep -F -q '[fm-from-firstmate]' "$body_file"; then
+  if grep -F -q -- '[fm-from-firstmate]' "$body_file"; then
     reasons+=("routing marker [fm-from-firstmate]")
   fi
-  if grep -E -q 'corr=[A-Fa-f0-9]{16}|corr=' "$body_file"; then
+  if grep -E -q -- 'corr=[A-Fa-f0-9]{16}|corr=' "$body_file"; then
     reasons+=("correlation token (corr=...)")
   fi
-  if grep -E -q '(/home/|/Users/|\.treehouse)' "$body_file"; then
+  if grep -E -q -- '(/home/|/Users/|\.treehouse)' "$body_file"; then
     reasons+=("local absolute path")
   fi
 

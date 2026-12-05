@@ -92,9 +92,13 @@ fm_github_guard_pr_options() {  # <argv...>; resolve the caller's selectors
   fi
 }
 
-fm_github_guard_browse_target() {
+fm_github_guard_real_gh() {
   [ -n "${FM_REAL_GH:-}" ] && [ -x "$FM_REAL_GH" ] &&
-    [ ! "$FM_REAL_GH" -ef "$FM_DELIVERY_GUARD_ROOT/bin/fm-delivery-shims/gh" ] || return 1
+    [ ! "$FM_REAL_GH" -ef "$FM_DELIVERY_GUARD_ROOT/bin/fm-delivery-shims/gh" ]
+}
+
+fm_github_guard_browse_target() {
+  fm_github_guard_real_gh || return 1
   local url
   url=$(GH_BROWSER=echo GH_FORCE_TTY= "$FM_REAL_GH" browse </dev/null 2>/dev/null) || return 1
   [[ "$url" = https://* || "$url" = http://* ]] || return 1
@@ -114,54 +118,58 @@ fm_github_guard_pin_host() {  # [<explicit-host>]
   export GH_HOST=$host
 }
 
-fm_github_guard_effective_target() {  # <action> <selector>; after pinning GH_HOST
-  local action=$1 target=$2 identity remote remotes url rank best_rank=-1 first='' ambiguous=0
-  if [ -n "$target" ]; then
-    case "$target" in
-      */*/*) printf '%s\n' "$target" ;;
-      */*) printf '%s/%s\n' "$GH_HOST" "$target" ;;
-      *) return 1 ;;
-    esac
-    return 0
-  fi
+fm_github_guard_implicit_pr_target() {  # <require-configured-default>
+  local identity configured
   identity=$(fm_github_guard_browse_target) || return 1
-  [ "${identity%%/*}" = "$GH_HOST" ] || return 1
-  if [ "$FM_GITHUB_GUARD_TOOL" = gh ] && [ "${GH_PROMPT_DISABLED:-}" != 1 ] &&
-    { [ -n "${GH_FORCE_TTY:-}" ] || { [ -t 0 ] && [ -t 1 ]; }; }; then
-    target=$("$FM_REAL_GH" repo set-default --view 2>/dev/null) || return 1
-    [ "$GH_HOST/$target" = "$identity" ] || return 1
-  fi
-  if [ "$action" != create ]; then
-    remotes=$(git remote 2>/dev/null) || return 1
-    while IFS= read -r remote; do
-      url=$(git remote get-url "$remote" 2>/dev/null) || return 1
-      url=$(fm_repository_url_identity "$url") || return 1
-      [ "${url%%/*}" = "$GH_HOST" ] || return 1
-      case "$(printf '%s' "$remote" | fm_github_guard_upper)" in
-        UPSTREAM) rank=3 ;;
-        GITHUB) rank=2 ;;
-        ORIGIN) rank=1 ;;
-        *) rank=0 ;;
-      esac
-      if [ "$rank" -gt "$best_rank" ]; then
-        best_rank=$rank
-        first=$url
-        ambiguous=0
-      elif [ "$rank" -eq "$best_rank" ] && [ "$url" != "$first" ]; then
-        ambiguous=1
-      fi
-    done <<< "$remotes"
-    [ "$ambiguous" = 0 ] && [ "$first" = "$identity" ] || return 1
+  if [ "$1" = 1 ]; then
+    configured=$("$FM_REAL_GH" repo set-default --view </dev/null 2>/dev/null) || return 1
+    [ "$(printf '%s' "$configured" | fm_github_guard_upper)" = "$(printf '%s' "${identity#*/}" | fm_github_guard_upper)" ] || return 1
   fi
   printf '%s\n' "$identity"
 }
 
 fm_github_guard_pr_mutation() {  # <argv...>
   [ "${1:-}" = pr ] || return 1
-  case "${2:-}" in
-    create|edit|close|merge|review|ready|reopen|comment|update-branch|revert) return 0 ;;
+  shift
+  local parent_options=()
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      -R|--repo|--hostname)
+        [ "$#" -gt 1 ] || return 2
+        parent_options+=("$1" "$2")
+        shift 2
+        ;;
+      -R?*|--repo=*|--hostname=*|-h|--help|--help=*)
+        parent_options+=("$1")
+        shift
+        ;;
+      -*) return 2 ;;
+      *) break ;;
+    esac
+  done
+  case "${1:-}" in
+    create|edit|close|merge|review|ready|reopen|comment|update-branch|revert)
+      FM_GITHUB_PR_ARGS=(pr "$1" ${parent_options[@]+"${parent_options[@]}"} "${@:2}")
+      return 0 ;;
   esac
   return 1
+}
+
+fm_github_guard_check_write_target() {  # <repo> <target>; after pinning GH_HOST
+  local config setting
+  if ! fm_github_guard_real_gh ||
+    ! config=$("$FM_REAL_GH" config list --host "$GH_HOST" </dev/null 2>/dev/null); then
+    printf 'REFUSED: %s could not verify the API host for %s.\n' "$FM_GITHUB_GUARD_TOOL" "$GH_HOST" >&2
+    return 1
+  fi
+  while IFS= read -r setting; do
+    case "$setting" in
+      api_host=?*)
+        printf 'REFUSED: %s cannot write using an alternate GitHub API host.\n' "$FM_GITHUB_GUARD_TOOL" >&2
+        return 1 ;;
+    esac
+  done <<< "$config"
+  "$FM_DELIVERY_GUARD_ROOT/bin/fm-delivery-guard.sh" check-pr "$1" "$2"
 }
 
 fm_github_guard_parse_api() {  # <arguments after api>
@@ -248,9 +256,7 @@ fm_github_guard_parse_api() {  # <arguments after api>
         esac
         ;;
       --field|--raw-field|-f|-F)
-        if [ "$FM_GITHUB_GUARD_TOOL" = gh ] || { [ "$flag" != --field ] && [ -n "${GH_REPO:-}" ]; }; then
-          native_fields=1
-        fi
+        native_fields=1
         if [[ "$value" = body=* ]]; then
           value=${value#body=}
           if { [ "$flag" = --field ] || [ "$flag" = -F ]; } && [[ "$value" = @* ]]; then
@@ -271,7 +277,7 @@ fm_github_guard_parse_api() {  # <arguments after api>
   [ "$method_set" = 0 ] || [ -z "$positional_method" ] || return 1
   if [ "$method_set" = 0 ]; then
     method=$positional_method
-    if [ -z "$method" ] && { [ -n "$FM_GITHUB_API_INPUT" ] || [ "$native_fields" = 1 ]; }; then
+    if [ "$FM_GITHUB_GUARD_TOOL" = gh ] && { [ -n "$FM_GITHUB_API_INPUT" ] || [ "$native_fields" = 1 ]; }; then
       method=POST
     fi
   fi
@@ -398,7 +404,7 @@ fm_github_guard_check_api_body() {  # <repo>; after parsing
 }
 
 fm_github_guard_check() {  # <argv...>
-  local repo target path
+  local repo target path require_default=0
   FM_GITHUB_DELEGATE_ARGS=("$@")
   FM_GITHUB_DELEGATE_GH=0
   repo=$(git rev-parse --show-toplevel 2>/dev/null) || {
@@ -406,17 +412,38 @@ fm_github_guard_check() {  # <argv...>
     return 1
   }
   if fm_github_guard_pr_mutation "$@"; then
-    if ! fm_github_guard_pr_options "$@" || ! fm_github_guard_pin_host "$FM_GITHUB_PR_HOST"; then
-      printf 'REFUSED: %s could not resolve the pull-request host before writing.\n' "$FM_GITHUB_GUARD_TOOL" >&2
+    if ! fm_github_guard_pr_options "${FM_GITHUB_PR_ARGS[@]}"; then
+      printf 'REFUSED: %s could not resolve the pull-request selectors before writing.\n' "$FM_GITHUB_GUARD_TOOL" >&2
       return 1
     fi
-    target=$(fm_github_guard_effective_target "$2" "${FM_GITHUB_PR_URL:-$FM_GITHUB_PR_REPO}") || {
-      printf 'REFUSED: %s could not resolve the pull-request repository before writing.\n' "$FM_GITHUB_GUARD_TOOL" >&2
-      return 1
-    }
-    "$FM_DELIVERY_GUARD_ROOT/bin/fm-delivery-guard.sh" check-pr "$repo" "$target" || return $?
-    fm_github_guard_check_pr_body "$repo" "$@" || return $?
+    target=${FM_GITHUB_PR_URL:-$FM_GITHUB_PR_REPO}
+    if [ -z "$target" ]; then
+      if [ "$FM_GITHUB_GUARD_TOOL" = gh ] && [ "${GH_PROMPT_DISABLED:-}" != 1 ] &&
+        [ -t 0 ] && { [ -t 1 ] || [ -n "${GH_FORCE_TTY:-}" ]; }; then
+        require_default=1
+      fi
+      target=$(fm_github_guard_implicit_pr_target "$require_default") &&
+        fm_github_guard_pin_host "${target%%/*}" &&
+        [ "$(fm_github_guard_implicit_pr_target "$require_default")" = "$target" ] || {
+          printf 'REFUSED: %s could not preserve the implicit pull-request repository before writing.\n' "$FM_GITHUB_GUARD_TOOL" >&2
+          return 1
+        }
+    else
+      fm_github_guard_pin_host "$FM_GITHUB_PR_HOST" || {
+        printf 'REFUSED: %s could not resolve the pull-request host before writing.\n' "$FM_GITHUB_GUARD_TOOL" >&2
+        return 1
+      }
+      case "$target" in
+        */*/*) ;;
+        *) target=$GH_HOST/$target ;;
+      esac
+    fi
+    fm_github_guard_check_write_target "$repo" "$target" || return $?
+    fm_github_guard_check_pr_body "$repo" "${FM_GITHUB_PR_ARGS[@]}" || return $?
     return 0
+  elif [ "$?" = 2 ]; then
+    printf 'REFUSED: %s could not resolve the pull-request command before writing.\n' "$FM_GITHUB_GUARD_TOOL" >&2
+    return 1
   fi
   if [ "${1:-}" = api ]; then
     shift
@@ -445,7 +472,7 @@ fm_github_guard_check() {  # <argv...>
         printf 'REFUSED: %s could not resolve the GitHub API repository before writing.\n' "$FM_GITHUB_GUARD_TOOL" >&2
         return 1
       fi
-      "$FM_DELIVERY_GUARD_ROOT/bin/fm-delivery-guard.sh" check-pr "$repo" "$target" || return $?
+      fm_github_guard_check_write_target "$repo" "$target" || return $?
       fm_github_guard_check_api_body "$repo" || return $?
       if [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ] && { [ "$FM_GITHUB_API_NATIVE" = 1 ] || [ -n "${GH_REPO:-}" ]; }; then
         # gh-axi would append --repo, which gh api rejects. Keep GH_REPO for
