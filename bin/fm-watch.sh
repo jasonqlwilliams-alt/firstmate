@@ -674,18 +674,6 @@ signal_turnend_panes_churned() {  # <file> ...
   return 0
 }
 
-recorded_endpoints() {
-  local meta w task
-  for meta in "$STATE"/*.meta; do
-    [ -e "$meta" ] || continue
-    [ -z "$(fm_meta_get "$meta" remote_host)" ] || continue
-    w=$(fm_backend_target_of_meta "$meta")
-    [ -n "$w" ] || continue
-    task=${meta##*/}
-    printf '%s\t%s\t%s\n' "$w" "${task%.meta}" "$(fm_backend_of_meta "$meta")"
-  done
-}
-
 # Refresh the exact task ids tasks-axi currently classifies as captain-held. The
 # list is rebuilt once per watcher poll, so this backlog-derived decision follows
 # unhold and hold-expiry changes on the next cycle before existing status and pane
@@ -1904,7 +1892,7 @@ event_wait_or_sleep() {
     case "$seen" in *"|$w|"*) continue ;; esac
     seen="$seen|$w|"
     windows+=("$w")
-  done < <(recorded_endpoints)
+  done < <(fm_backend_recorded_local_endpoints "$STATE")
 
   if [ "${#windows[@]}" -eq 0 ]; then
     watcher_wait "$POLL"
@@ -2770,7 +2758,7 @@ EOF
         clear_pause_tracking "$key"
       fi
     fi
-  done < <(recorded_endpoints)
+  done < <(fm_backend_recorded_local_endpoints "$STATE")
 
   # Heartbeat: the watcher runs a cheap fleet-scan at a regular cadence no matter
   # what. Time-based via .last-heartbeat mtime; interval doubles per consecutive

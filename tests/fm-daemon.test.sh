@@ -1150,6 +1150,48 @@ test_inbox_alerts_keep_the_original_task_after_pane_reuse() {
   pass "all steering-inbox alerts preserve the original task after Herdr pane reuse"
 }
 
+test_remote_route_does_not_shadow_zellij_inbox_alerts() {
+  local dir state win=remote:2 inbox rec detail reason buffer
+  dir=$(make_supercase zellij-inbox-remote-collision)
+  state="$dir/state"
+  inbox="$state/a-retired.inbox"
+  rec="$inbox/001.msg"
+  buffer="$state/.subsuper-escalations"
+  fm_write_meta "$state/2.meta" "window=$win" kind=secondmate remote_host=another-host
+  fm_write_meta "$state/a-retired.meta" "window=$win" backend=zellij kind=ship
+  fm_write_meta "$state/z-replacement.meta" "window=$win" backend=zellij kind=ship
+  printf 'paused: waiting on the vendor\n' > "$state/z-replacement.status"
+  cat > "$dir/fakebin/zellij" <<'SH'
+#!/usr/bin/env bash
+case "$*" in
+  '--session remote action list-panes --json') printf '[{"id":2,"tab_id":7,"is_plugin":false}]' ;;
+  '--session remote action list-tabs --json') printf '[{"tab_id":7,"name":"fm-z-replacement"}]' ;;
+  *) exit 1 ;;
+esac
+SH
+  chmod +x "$dir/fakebin/zellij"
+
+  for detail in \
+    "unread firstmate instruction: $rec still unhandled after 3 doorbell delivery attempts with an idle pane; inspect the worker" \
+    "steering-inbox ladder bookkeeping unwritable: $inbox/.ring-state cannot be written while $rec stays unhandled; the doorbell cannot advance toward escalation - inspect the inbox directory"; do
+    reason="$win ($detail)"
+    : > "$buffer"
+    append_wake "$state" stale "$win" "stale: $reason" || fail "could not queue the Zellij inbox alert"
+    FM_HOME="$dir" FM_STATE_OVERRIDE="$state" PATH="$dir/fakebin:$PATH" FM_ESCALATE_BATCH_SECS=999 \
+      handle_durable_wakes fallback "$state" || fail "could not drain the Zellij inbox alert"
+    [ "$(cat "$buffer")" = "$reason" ] || fail "the remote route hid or changed the Zellij inbox alert"
+    [ ! -s "$state/.wake-queue" ] || fail "the surfaced Zellij inbox alert was not acknowledged"
+    assert_absent "$state/.subsuper-paused-z-replacement" "the inbox alert was classified using the replacement's pause"
+  done
+
+  : > "$buffer"
+  FM_HOME="$dir" PATH="$dir/fakebin:$PATH" FM_ESCALATE_BATCH_SECS=999 \
+    handle_wake "stale: $win" "$state" || fail "could not classify ordinary Zellij staleness"
+  [ ! -s "$buffer" ] || fail "ordinary Zellij staleness bypassed the replacement's pause"
+  assert_present "$state/.subsuper-paused-z-replacement" "ordinary Zellij staleness did not track the verified owner's pause"
+  pass "a matching remote route cannot hide the original Zellij inbox alert"
+}
+
 test_tmux_inbox_alerts_follow_declared_wait() {
   local dir state win=sess:fm-paused-worker inbox rec detail
   dir=$(make_supercase tmux-inbox-alert-pause)
@@ -3350,6 +3392,7 @@ test_named_endpoint_loss_preserves_the_live_tasks_tracking
 (test_shared_pane_cleanup_preserves_live_owners_watcher_markers) || exit 1
 (test_zellij_scoped_owner_wins_over_colliding_legacy_title) || exit 1
 (test_inbox_alerts_keep_the_original_task_after_pane_reuse) || exit 1
+(test_remote_route_does_not_shadow_zellij_inbox_alerts) || exit 1
 (test_tmux_inbox_alerts_follow_declared_wait) || exit 1
 (test_queued_herdr_blocked_alert_surfaces_after_pane_reuse) || exit 1
 (test_queued_wedge_survives_replacement_pause) || exit 1

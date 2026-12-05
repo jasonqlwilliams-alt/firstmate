@@ -276,6 +276,7 @@ Set `FM_CLAUDE_LIVE_E2E_KEEP=1` to retain the isolated transcripts and evidence.
 
 A bare legacy Zellij tab title can match another task's home-scoped title when both records name the same pane.
 A transient Zellij inventory read failure can let a retired record's legacy title match win ownership.
+If the verified owner relaunches onto another pane while the away daemon is still resolving a stale wake's owner, the wake can be judged against that task's new endpoint.
 If one of two tasks sharing a timer key is retired while a recheck is deferred, the surviving task can inherit the timer.
 A status signal for a task whose metadata was rolled back can match another live task sharing its timer key, which can postpone that task's pause reminder.
 If an idle secondmate takes a Herdr or Zellij pane before an earlier worker's queued stale wake drains, the away daemon can start a stale timer for the secondmate and later report a false wedge.

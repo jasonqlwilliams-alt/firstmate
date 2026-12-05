@@ -483,17 +483,14 @@ stale_herdr_endpoint_is_present() {  # <window> <task> <meta>
 # owns the pane. A scoped Zellij title takes precedence over a bare legacy
 # label that happens to spell the same title.
 stale_owner_task() {  # <window> <state>
-  local win=$1 state=$2 meta task backend recorded='' owner='' needs_verification=0
+  local win=$1 state=$2 target task backend recorded='' owner='' needs_verification=0
   local match legacy_owner='' legacy_ambiguous=0
-  for meta in "$state"/*.meta; do
-    [ -f "$meta" ] || continue
-    [ "$(fm_backend_target_of_meta "$meta")" = "$win" ] || continue
-    task=${meta##*/}; task=${task%.meta}
-    backend=$(fm_backend_of_meta "$meta")
+  while IFS=$'\t' read -r target task backend; do
+    [ "$target" = "$win" ] || continue
     case "$backend" in
       herdr)
         needs_verification=1
-        stale_herdr_endpoint_is_present "$win" "$task" "$meta" || continue
+        stale_herdr_endpoint_is_present "$win" "$task" "$state/$task.meta" || continue
         [ -z "$owner" ] || return 1
         owner="$task"$'\t'"$backend"
         ;;
@@ -514,7 +511,7 @@ stale_owner_task() {  # <window> <state>
         ;;
       *) [ -n "$recorded" ] || recorded="$task"$'\t'"$backend" ;;
     esac
-  done
+  done < <(fm_backend_recorded_local_endpoints "$state")
   if [ "$needs_verification" -eq 1 ]; then
     if [ -n "$owner" ]; then
       printf '%s' "$owner"
@@ -1421,7 +1418,7 @@ is_wake_reason() {  # <reason>
 # is populated, suppression markers commit, and the digest names the decision
 # instead of "unknown wake:".
 handle_wake() {  # <reason> <state>
-  local reason=$1 state=$2 decision='' action distilled owner task backend last stale_detail meta
+  local reason=$1 state=$2 decision='' action distilled owner task backend last stale_detail target
   local capture="$state/.subsuper-classified-end.$$" span_record='' span_rc='' endpoint ident rest sig marker
   local kind="" arg="" classification_failed=0 span_failure_repeat=0
   : > "$capture" || return 1
@@ -1463,11 +1460,13 @@ handle_wake() {  # <reason> <state>
               case "$arg" in *" ("*) stale_detail="${arg#*" ("}"; arg="${arg%% \(*}" ;; esac
               case "$stale_detail" in
                 "unread firstmate instruction: "*")"|"steering-inbox ladder bookkeeping unwritable: "*")")
-                  if meta=$(fm_backend_meta_for_window "$arg" "$state"); then
-                    case "$(fm_backend_of_meta "$meta")" in
+                  while IFS=$'\t' read -r target _ backend; do
+                    [ "$target" = "$arg" ] || continue
+                    case "$backend" in
                       herdr|zellij) decision="escalate|${reason#stale: }" ;;
                     esac
-                  fi
+                    break
+                  done < <(fm_backend_recorded_local_endpoints "$state")
                   ;;
               esac
               if [ -z "$decision" ]; then
