@@ -1,0 +1,38 @@
+Firstmate rollback on Herdr 0.9.5 and Claude Code 2.1.337
+Synthetic primary home and checkpoint, isolated Herdr session r, real Claude panes.
+A disposable SessionStart driver ran the named Firstmate commands under each live Claude process.
+The initial ordinary start returned exit 2 while the new pane was registering.
+A second ordinary start returned exit 2 on naming. Both attempts left the ordinary receipt in place.
+Base comparison uses 7b89380d01c2df782908261930d18d793aabb302 with the same state and Claude process.
+
+$ fm-primary-start.sh start --brief sample
+agent_detected=true
+workspace=w2
+pane=w2:p1
+$ fm-lock.sh from the fresh pane after removing the flag, before replacing the receipt
+error: fresh-session-per-brief is disabled; this fresh launch cannot take the session lock
+[exit 1]
+$ fm-primary-start.sh start (ordinary, while the first Claude pane stays open)
+Fault input: Herdr reports the first pane as a terminal, and the rename call is sent to a missing agent.
+primary-start: home pane w2:p2 has ambiguous agent state
+{"error":{"code":"agent_not_found","message":"agent target w999999:p999999 not found"},"id":"cli:agent:rename"}
+primary-start: primary was detected but naming failed; retry start to finish naming
+phase=detecting
+pane=w2:p2
+terminal=term_661da68bfd0633
+Ordinary receipt has no handoff_note.
+[{"pane_id":"w2:p1","terminal_id":"term_661da66dadd082","agent":"terminal","agent_status":"blocked"},{"pane_id":"w2:p2","terminal_id":"term_661da68bfd0633","agent":"claude","agent_status":"working"}]
+lock: stale (pid 1769407 dead, reused, or not a harness)
+$ fm-lock.sh from the original fresh Claude with its note directory archived and the selected home symlinked
+error: fresh-session-per-brief is disabled; this fresh launch cannot take the session lock
+[exit 1]
+lock: stale (pid 1769407 dead, reused, or not a harness)
+$ fm-lock.sh from the same fresh Claude with a free lock
+error: fresh-session-per-brief is disabled; this fresh launch cannot take the session lock
+[exit 1]
+lock: free
+$ fm-lock.sh at the base commit from the same open Claude and same replacement receipt
+lock acquired: harness pid 2040129
+[exit 0]
+lock: held by live harness pid 2040129
+The fixed CLI preserved the stale record and left the free lock free. The base CLI acquired the stale lock.

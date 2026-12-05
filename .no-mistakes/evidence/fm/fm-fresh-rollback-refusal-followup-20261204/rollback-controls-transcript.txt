@@ -1,0 +1,66 @@
+Firstmate ownership and Stop hook controls on Herdr 0.9.5 and Claude Code 2.1.337
+Real Firstmate hooks ran under the two live Claude processes with synthetic Claude Stop JSON on stdin.
+The ordinary process was launched by fm-primary-start.sh and carried no handoff note.
+
+$ fm-claude-stop-autoarm.sh from the refused fresh Claude with a stale lock and a work item
+[exit 0]
+lock: stale (pid 1769407 dead, reused, or not a harness)
+No watcher epoch or failure notice was created.
+$ fm-lock.sh from the ordinary fresh-start Claude with no note and the ordinary launch receipt
+lock acquired: harness pid 2134742
+[exit 0]
+lock: held by live harness pid 2134742
+$ fm-turnend-guard.sh --claude from the ordinary owner with unfinished work
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  TURN WOULD END BLIND - SUPERVISION IS OFF
+●  1 task(s) in flight, but no live watcher holds this home lock (last beat: never).
+●  The Stop-owned auto-arm did not claim this home either, so recovery is NOT already under way.
+●  watcher supervision needs Stop-owned automatic recovery; inspect the hook registration and startup status before ending the turn.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+[exit 2]
+session=synthetic-resumed
+count=1
+epoch=
+$ fm-turnend-guard.sh --claude from the refused fresh Claude while the ordinary owner has a Stop budget
+[exit 0]
+The refused pane left the ordinary owner Stop budget byte-for-byte intact.
+$ fm-turnend-guard.sh --claude at the base commit from the same refused fresh Claude
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  TURN WOULD END BLIND - SUPERVISION IS OFF
+●  1 task(s) in flight, but no live watcher holds this home lock (last beat: never).
+●  The Stop-owned auto-arm did not claim this home either, so recovery is NOT already under way.
+●  watcher supervision needs Stop-owned automatic recovery; inspect the hook registration and startup status before ending the turn.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+[exit 2]
+session=synthetic-refused
+count=1
+epoch=
+$ fm-lock.sh from the ordinary Claude with each of three synthetic inherited notes
+Input 1: primary/data/session-handoffs/nested/note.md
+lock acquired: harness pid 2134742
+[exit 0]
+Input 2: note-link/sample-lRerHQ.md
+lock acquired: harness pid 2134742
+[exit 0]
+Input 3: other/data/session-handoffs/note.md
+lock acquired: harness pid 2134742
+[exit 0]
+The foreign note was also in the latest receipt.
+$ fm-lock.sh with a note-free startup and the ordinary receipt restored
+lock acquired: harness pid 2134742
+[exit 0]
+lock: held by live harness pid 2134742
+$ fm-lock.sh after re-enabling fresh mode, with the ordinary receipt still present
+error: claimant does not match the recorded Herdr launch for brief sample
+[exit 1]
+$ fm-lock.sh with the authentic fresh receipt restored, from the wrong Claude pane carrying the exact note
+error: claimant does not match the recorded Herdr launch for brief sample
+[exit 1]
+$ fm-lock.sh from the exact recorded live Herdr pane
+lock acquired: harness pid 2040129
+[exit 0]
+lock: held by live harness pid 2040129
+$ fm-primary-start.sh disable-fresh --home <disposable home with an external config symlink>
+primary-start: expected start, ready, or prepare-fresh; see --help
+synthetic foreign flag
+Checked exit 2 and verified the contents of the external flag.
