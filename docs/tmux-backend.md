@@ -78,7 +78,7 @@ Fresh tmux startup uses the binding returned at pane creation for worktree disco
 Fresh window placement and duplicate detection use the literal destination session's ID and server lifetime.
 If an existing window name contains a newline, a line of that name can match the requested name and cause fresh spawn to refuse it as a duplicate.
 Muse uses that same binding when authenticating from the session environment, while stored credentials defer session discovery to window placement.
-If tmux restarts between duplicate detection and window creation, it can briefly create a window in the replacement session.
+If tmux restarts between duplicate detection and window creation, a window can briefly run the replacement session's default command and creation hooks before read-back detects server reuse and guarded cleanup runs.
 The creation receipt must agree with the resolved server, session ID, and literal session name.
 After pinning the new window name, Firstmate checks that the literal route identifies exactly one window and that it is the window just created.
 A mismatch triggers guarded cleanup of the new window and aborts the spawn.

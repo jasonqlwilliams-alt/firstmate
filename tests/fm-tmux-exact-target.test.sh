@@ -461,6 +461,24 @@ linked_index=$(tmux display-message -p -t "$input_pane" '#{window_index}')
 tmux link-window -s "$fmla_id:$linked_index" -t "$shadow_id:99" || fail "could not link worker into another session"
 linked_binding=$(fm_tmux_exact_target fmla:fm-input.0) || fail "could not bind the recorded linked pane"
 fm_backend_target_exists tmux "$linked_binding" || fail "linked pane should be present before unlink"
+tmux select-window -t "$shadow_id:99" || fail "could not select the alternate link"
+[ "$(tmux display-message -p -t "$input_pane" '#{session_id}')" = "$shadow_id" ] \
+  || fail "precondition: the bare pane ID must resolve through the alternate session"
+tmux set-hook -t "$fmla_id" after-send-keys "set-option -t '$fmla_id' @linked-send recorded" \
+  || fail "could not install the recorded session hook"
+tmux set-hook -t "$shadow_id" after-send-keys "set-option -t '$shadow_id' @linked-send alternate" \
+  || fail "could not install the alternate session hook"
+[ "$(fm_tmux_pane_command "$linked_binding" display-message -p '#{session_id}')" = "$fmla_id" ] \
+  || fail "guarded read used the alternate session context"
+fm_backend_send_literal tmux "$linked_binding" 'linked-session-probe' || fail "could not send to the linked pane"
+[ "$(tmux show-options -qv -t "$fmla_id" @linked-send)" = recorded ] \
+  && [ -z "$(tmux show-options -qv -t "$shadow_id" @linked-send)" ] \
+  || fail "guarded send did not run only the recorded session hook"
+tmux set-hook -u -t "$fmla_id" after-send-keys && tmux set-hook -u -t "$shadow_id" after-send-keys \
+  || fail "could not clear the test hooks"
+tmux send-keys -t "$input_pane" Enter || fail "could not submit the linked pane probe"
+wait_for_marker "$input_pane" 'received: linked-session-probe'
+pass "guarded reads and writes use the recorded session of a linked window"
 tmux unlink-window -t "$fmla_id:$linked_index" || fail "could not unlink worker from its recorded session"
 wait_for_marker "$input_pane" 'received: pane-index-changed'
 fm_backend_target_exists tmux "$linked_binding" && fail "the old link still proved presence"

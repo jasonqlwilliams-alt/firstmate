@@ -699,7 +699,7 @@ fm_fake_tmux_send_args() {
 export -f fm_fake_tmux_send_args
 
 fm_fake_tmux_dispatch() {
-  local arg
+  local arg pane_target='^\$[0-9]+:@[0-9]+\.(%[0-9]+)$'
   local session=${FM_FAKE_TMUX_SESSION_NAME:-firstmate}
   local -a FM_FAKE_TMUX_ARGS=() args=()
   case "${1:-}" in
@@ -713,6 +713,9 @@ fm_fake_tmux_dispatch() {
       # Let the fixture's window-close handler interpret its own guard.
       [[ $6 = \'* ]] || return 0
       fm_fake_tmux_decode_guard "$6" || exit 1
+      if [ "${FM_FAKE_TMUX_ARGS[1]:-}" = -t ] && [[ ${FM_FAKE_TMUX_ARGS[2]:-} =~ $pane_target ]]; then
+        FM_FAKE_TMUX_ARGS[2]=${BASH_REMATCH[1]}
+      fi
       for arg in "${FM_FAKE_TMUX_ARGS[@]}"; do
         # Older fixtures consume the already parsed send-keys arguments.
         [ "$arg" != -- ] && args+=("$arg")

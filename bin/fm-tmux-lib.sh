@@ -182,7 +182,7 @@ fm_tmux_pane_command() {  # <bound-or-native-target> <command> [args...]
     # tmux can resolve a pane ID independently of the requested window.
     # Check membership in the window's pane list before targeting that ID.
     fm_tmux_guarded_command "$context" "$(fm_tmux_pane_binding_matches "$identity" "$pane")" \
-      "$verb" -t "$pane" "$@"
+      "$verb" -t "$context.$pane" "$@"
   else
     tmux "$verb" -t "$target" "$@"
   fi
