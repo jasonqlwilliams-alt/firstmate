@@ -315,31 +315,17 @@ fm_backend_zellij_pane_exists() {  # <session> <pane_id>
 # already-fetched JSON), so a caller whose fake-CLI fixture supplies exactly
 # one list-tabs response keeps working unchanged.
 fm_backend_zellij_tab_label_match() {  # <session> <tab_id> <label>
-  local identity
-  identity=$(fm_backend_zellij_tab_identity "$1" "$2") || return 1
-  fm_backend_zellij_tab_identity_label_match "$identity" "$3"
-}
-
-fm_backend_zellij_tab_identity() {  # <session> <tab_id> -> JSON [name, is_unique]
-  local tabs
-  tabs=$(fm_backend_zellij_cli "$1" action list-tabs --json 2>/dev/null) || return 1
-  printf '%s' "$tabs" | jq -ecs --argjson tab "$2" '
+  local session=$1 tab_id=$2 label=$3 scoped tabs
+  scoped=$(fm_backend_zellij_scoped_title "$label")
+  tabs=$(fm_backend_zellij_cli "$session" action list-tabs --json 2>/dev/null) || return 1
+  printf '%s' "$tabs" | jq -ers --argjson tab "$tab_id" --arg label "$label" --arg scoped "$scoped" '
     select(length == 1) | .[0]
     | select(type == "array" and all(.[];
         (.tab_id | type == "number" and . >= 0 and floor == .) and (.name | type == "string")))
     | map(select(.tab_id == $tab)) as $matches | select($matches | length == 1)
-    | $matches[0].name as $name
-    | [$name, (map(select(.name == $name)) | length == 1)]
-  ' 2>/dev/null
-}
-
-fm_backend_zellij_tab_identity_label_match() {  # <tab-identity-json> <label>
-  local scoped
-  scoped=$(fm_backend_zellij_scoped_title "$2")
-  printf '%s' "$1" | jq -er --arg label "$2" --arg scoped "$scoped" '
-    if .[0] == $scoped then "scoped"
-    elif .[0] == $label and .[1] then "legacy"
-    else empty end
+    | if $matches[0].name == $scoped then "scoped"
+      elif $matches[0].name == $label and (map(select(.name == $label)) | length) == 1 then "legacy"
+      else empty end
   ' 2>/dev/null
 }
 
@@ -422,18 +408,12 @@ fm_backend_zellij_target_ready() {  # <target> [expected-label]
   fm_backend_zellij_pane_exists "$FM_BACKEND_ZELLIJ_SESSION" "$FM_BACKEND_ZELLIJ_PANE"
 }
 
-fm_backend_zellij_endpoint_tab_identity() {  # <target>
-  local tab_id
+fm_backend_zellij_endpoint_label_match() {  # <target> <expected-label>
+  local expected_label=${2:-} tab_id
+  [ -n "$expected_label" ] || return 1
   fm_backend_zellij_parse_target "$1" || return 1
   tab_id=$(fm_backend_zellij_tab_for_pane "$FM_BACKEND_ZELLIJ_SESSION" "$FM_BACKEND_ZELLIJ_PANE") || return 1
-  fm_backend_zellij_tab_identity "$FM_BACKEND_ZELLIJ_SESSION" "$tab_id"
-}
-
-fm_backend_zellij_endpoint_label_match() {  # <target> <expected-label>
-  local expected_label=${2:-} identity
-  [ -n "$expected_label" ] || return 1
-  identity=$(fm_backend_zellij_endpoint_tab_identity "$1") || return 1
-  fm_backend_zellij_tab_identity_label_match "$identity" "$expected_label"
+  fm_backend_zellij_tab_label_match "$FM_BACKEND_ZELLIJ_SESSION" "$tab_id" "$expected_label"
 }
 
 # See bin/fm-backend.sh's fm_backend_endpoint_state contract.
