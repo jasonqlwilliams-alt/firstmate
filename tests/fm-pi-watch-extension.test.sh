@@ -2152,7 +2152,7 @@ test_pi_session_replacement_carries_inflight_actionable_close() {
   mkdir -p "$repo/bin" "$home/state" "$home/config" "$marker_root"
   install_pi_watch_extension_fixture "$repo"
   plugin="$repo/.pi/extensions/fm-primary-pi-watch.ts"
-  if [ "$mode" = settled ]; then
+  if [ "$mode" != carried ]; then
     printf 'launch-v1\n' > "$home/config/session-lock-owner"
     cat > "$repo/bin/fm-lock.sh" <<'SH'
 #!/usr/bin/env bash
@@ -2166,6 +2166,10 @@ SH
   cat > "$repo/bin/fm-watch-arm.sh" <<'SH'
 #!/usr/bin/env bash
 if [ "${1:-}" = --handling-delivered ]; then
+  if [ "$FM_TEST_HANDOFF_MODE" != carried ] \
+    && grep -Fqx "confirmed generation=$2 watcher=$4" "$FM_ARM_LOG"; then
+    exit 3
+  fi
   rm -f "$FM_HOME/state/.watch.lock/awaiting-handling"
   printf 'confirmed generation=%s watcher=%s\n' "$2" "$4" >> "${FM_ARM_LOG:?}"
   exit 0
@@ -2176,13 +2180,13 @@ trap cleanup EXIT
 trap 'exit 0' TERM INT
 printf 'arm pid=%s marker=%s\n' "$$" "$marker" >> "${FM_ARM_LOG:?}"
 if [ "$FM_TEST_HANDOFF_MODE" = carried ] || [ "${FM_WATCH_REQUEST_HANDOFF:-0}" = 1 ]; then
-  if [ "$FM_TEST_HANDOFF_MODE" = settled ]; then
+  if [ "$FM_TEST_HANDOFF_MODE" != carried ]; then
     mkdir -p "$FM_HOME/state/.watch.lock"
     printf '%s\n' "$$" > "$FM_HOME/state/.watch.lock/awaiting-handling"
   fi
   printf 'watcher: started pid=%s (beacon fresh) recovery-generation=replacement-fixture\n' "$$"
   until grep -Fqx "confirmed generation=replacement-fixture watcher=$$" "$FM_ARM_LOG"; do
-    [ "$FM_TEST_HANDOFF_MODE" = settled ] || break
+    [ "$FM_TEST_HANDOFF_MODE" != carried ] || break
     sleep 0.02
   done
 else
@@ -2295,7 +2299,8 @@ if (previous.prompts.length !== 0) {
   throw new Error(`accepted old-session branch wake reached main: ${previous.prompts.join(" | ")}`);
 }
 await waitFor(() => liveArms().length === 1 && armRows().length >= 2, "old-session successor");
-const carried = process.env.FM_TEST_HANDOFF_MODE === "carried";
+const mode = process.env.FM_TEST_HANDOFF_MODE;
+const carried = mode !== "settled";
 if (carried) {
   writeFileSync(process.env.FM_TRIGGER_FILE, "replacement-successor actionable outcome\n");
   await waitFor(() => liveArms().length === 0, "mid-delivery successor actionable close");
@@ -2317,7 +2322,7 @@ await waitFor(() => liveArms().length === 1 && armRows().length >= 3, "replaceme
 if (replacement.prompts.some((message) => message.includes("signal: replacement-race actionable outcome"))) {
   throw new Error(`replacement raced the accepted old-session delivery: ${replacement.prompts.join(" | ")}`);
 }
-if (carried) {
+if (mode === "carried") {
   writeFileSync(
     `${process.env.FM_HOME}/state/extensions/pi-primary-watch/session-replacement-actionable.json`,
     "{malformed handoff\n",
@@ -2338,7 +2343,10 @@ if (replacement.prompts.some((message) => message.includes("signal: replacement-
 if (replacement.prompts.filter((message) => message.includes("signal: replacement-successor actionable outcome")).length !== 1) {
   throw new Error(`replacement session did not receive exactly one carried successor outcome: ${replacement.prompts.join(" | ")}`);
 }
-if (carried) {
+if (mode === "settled-carried" && replacement.prompts.some((message) => message.includes("handling delivery confirmation was rejected"))) {
+  throw new Error(`the second carried wake reconfirmed the retired handoff: ${replacement.prompts.join(" | ")}`);
+}
+if (mode === "carried") {
   if (!replacement.prompts.some((message) => message.includes("could not clear a delivered replacement-session actionable wake"))) {
     throw new Error(`handoff cleanup failure was not surfaced: ${replacement.prompts.join(" | ")}`);
   }
@@ -4161,6 +4169,7 @@ test_pi_arm_distinguishes_session_lock_ownership
 test_pi_session_transition_generation_owner
 test_pi_session_replacement_carries_inflight_actionable_close
 test_pi_session_replacement_carries_inflight_actionable_close settled
+test_pi_session_replacement_carries_inflight_actionable_close settled-carried
 test_pi_streaming_followup_is_replayed_after_replacement
 test_pi_streaming_time_delivery_keeps_the_successor_chain
 test_pi_successor_failure_during_delivery_is_retried_after_delivery

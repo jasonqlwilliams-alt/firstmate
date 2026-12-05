@@ -609,17 +609,16 @@ export default function (pi: ExtensionAPI) {
     owner: SessionGeneration,
     recovery: { generation: string; watcherPid: string },
   ): Promise<string> {
-    const snapshot = (): { generation: string; watcherPid: string } => {
-      const current = owner.child ? armRecovery.get(owner.child) : undefined;
-      return current ?? recovery;
-    };
-    const first = confirmHandlingDelivery(snapshot());
-    if (first.ok) return "";
-    const confirmed = confirmHandlingDelivery(snapshot());
-    if (confirmed.ok) return "";
     const arm = owner.child;
-    const armWatcherPid = arm ? armRecovery.get(arm)?.watcherPid : undefined;
-    if (!pidAlive(recovery.watcherPid) || (armWatcherPid && watcherAwaitingHandling(armWatcherPid))) {
+    const current = arm ? armRecovery.get(arm) : undefined;
+    const handoff = current ?? recovery;
+    const first = confirmHandlingDelivery(handoff);
+    const confirmed = first.ok ? first : confirmHandlingDelivery(handoff);
+    if (confirmed.ok) {
+      if (arm && current && usesLaunchOwners(ownerPaths)) armRecovery.delete(arm);
+      return "";
+    }
+    if (!pidAlive(recovery.watcherPid) || (current && watcherAwaitingHandling(current.watcherPid))) {
       await retireArm(arm);
     }
     return confirmed.detail;
@@ -1035,11 +1034,14 @@ export default function (pi: ExtensionAPI) {
       resolveReadiness(ready);
     };
     const observeEstablishedArm = (): void => {
-      const combined = `${stdout}\n${stderr}`;
-      const recovery = combined.match(/^watcher: started pid=([0-9]+).* recovery-generation=([A-Za-z0-9._-]+)$/m);
-      if (recovery) armRecovery.set(armChild, { watcherPid: recovery[1], generation: recovery[2] });
-      if (/^watcher: (?:started|attached)\b/m.test(combined)) {
-        settleReadiness(true);
+      if (!readinessSettled) {
+        const ready = /^watcher: (?:started|attached)\b[^\n]*\n/m;
+        const line = ready.exec(stdout)?.[0] ?? ready.exec(stderr)?.[0];
+        if (line) {
+          const recovery = /^watcher: started pid=([0-9]+).* recovery-generation=([A-Za-z0-9._-]+)$/m.exec(line);
+          if (recovery) armRecovery.set(armChild, { watcherPid: recovery[1], generation: recovery[2] });
+          settleReadiness(true);
+        }
       }
       const reason = completedActionableLine(stdout) || completedActionableLine(stderr);
       if (reason && !armPendingActionable.has(armChild)) {

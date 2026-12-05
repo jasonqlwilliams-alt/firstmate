@@ -1397,7 +1397,7 @@ test_startup_only_group_timeout_preserves_claim() {
 test_continuing_sweep_cannot_outlive_its_claim() {
   local rec home root log daemon daemon_state deadline summary_sleep summary_limit clone object i budget began elapsed herdr_pid_file
   local scan_failure claim_owner command output rc attempts contender failure base_home attempts_file reason survivor rollback
-  local cases=(inner outer fleet fleet-tight fleet-stopped fleet-stubborn fleet-orphan)
+  local cases=(inner outer fleet fleet-tight fleet-stopped fleet-stubborn fleet-orphan fleet-clean-scan)
   rec=$(new_world continuing-sweep-claim)
   IFS='|' read -r home root log <<< "$rec"
   mkdir -p "$home/config"
@@ -1423,6 +1423,10 @@ SH
 #!/bin/sh
 [ -z "${FM_TEST_SWEEP_SURVIVOR:-}" ] || trap '' TERM
 case "${FM_TEST_FLEET_MODE:-}" in
+  fleet-clean-scan)
+    printf '%s\n' "$$" > "$FM_HOME/refresh-pid"
+    exit 0
+    ;;
   fleet-stubborn|fleet-orphan)
     trap ': > "$FM_HOME/refresh-term"' TERM
     printf '%s\n' "$$" > "$FM_HOME/refresh-pid"
@@ -1465,12 +1469,13 @@ SH
   cat > "$root/bin/git" <<'SH'
 #!/bin/bash
 case "${FM_TEST_FLEET_MODE:-}:${3:-}" in
-  fleet:symbolic-ref|fleet-stubborn:symbolic-ref|fleet-orphan:symbolic-ref)
+  fleet:symbolic-ref|fleet-stubborn:symbolic-ref|fleet-orphan:symbolic-ref|fleet-clean-scan:symbolic-ref)
     : > "$FM_HOME/secondmate-check-started"
     for _ in $(seq 1 160); do
       [ ! -e "$FM_HOME/allow-secondmate-check" ] || break
       sleep 0.05
     done
+    : > "$FM_HOME/secondmate-check-finished"
     ;;
 esac
 exec "$FM_TEST_REAL_GIT" "$@"
@@ -1551,6 +1556,7 @@ const childProcess = require("node:child_process");
 const execFileSync = childProcess.execFileSync;
 const failure = process.env.FM_TEST_SWEEP_SCAN_FAILED;
 const survivor = process.env.FM_TEST_SWEEP_SURVIVOR;
+const fleetMode = process.env.FM_TEST_FLEET_MODE;
 if (survivor) {
   const kill = process.kill.bind(process);
   process.kill = (pid, signal) => {
@@ -1564,6 +1570,14 @@ if (survivor) {
   };
 }
 childProcess.execFileSync = (file, args, ...options) => {
+  const home = process.env.FM_HOME;
+  const cloneScanTrigger = fleetMode === "fleet-clean-scan" ? "refresh-pid"
+    : fleetMode === "fleet-stubborn" ? "refresh-term" : null;
+  if (cloneScanTrigger && /\/(ps|python3)$/.test(file) && fs.existsSync(home + "/" + cloneScanTrigger)
+      && !fs.existsSync(home + "/clone-scan-failed")) {
+    fs.writeFileSync(home + "/clone-scan-failed", "");
+    throw Object.assign(new Error("clone process scan temporarily unavailable"), { code: "EAGAIN" });
+  }
   if (failure && !fs.existsSync(failure + ".resolved")
       && fs.existsSync(process.env.FM_HOME + "/refresh-pid") && /\/(ps|python3)$/.test(file)) {
     fs.appendFileSync(failure, "EAGAIN\n");
@@ -1600,6 +1614,7 @@ JS
       [ "$deadline" != fleet-tight ] || budget=3
       rollback=1
       rm -f "$home/refresh-rollback" "$home/refresh-term" "$home/secondmate-check-started" "$home/allow-secondmate-check"
+      rm -f "$home/clone-scan-failed" "$home/secondmate-check-finished"
     fi
     if [ "$deadline" = maintenance ]; then
       clone="$home/clone"
@@ -1633,21 +1648,27 @@ JS
       fm_test_run_fixture "$root/bin/fm-session-launch.sh" -- "$home/owner" \
       || fail "the $deadline timeout launch fixture failed"
     case "$deadline" in
-      fleet|fleet-stubborn|fleet-orphan)
+      fleet|fleet-stubborn|fleet-orphan|fleet-clean-scan)
         for i in $(seq 1 120); do
           if [ -e "$home/secondmate-check-started" ] && ! process_is_running "$(cat "$home/refresh-pid")"; then
-            break
+            [ "$deadline" = fleet-clean-scan ] && [ ! -e "$home/clone-scan-failed" ] || break
           fi
           sleep 0.05
         done
         assert_present "$home/secondmate-check-started" 'the secondmate check did not overlap clone refresh'
-        if [ "$deadline" = fleet ]; then
-          assert_present "$home/refresh-rollback" 'the clone deadline did not cancel refresh while the secondmate check was blocked'
-        else
-          assert_present "$home/refresh-term" 'the reaper did not send TERM before escalation'
-        fi
+        case "$deadline" in
+          fleet) assert_present "$home/refresh-rollback" 'the clone deadline did not cancel refresh while the secondmate check was blocked' ;;
+          fleet-stubborn|fleet-orphan) assert_present "$home/refresh-term" 'the reaper did not send TERM before escalation' ;;
+        esac
         ! process_is_running "$(cat "$home/refresh-pid")" \
           || fail "the $deadline refresh survived while the secondmate check was blocked"
+        case "$deadline" in
+          fleet-stubborn|fleet-clean-scan)
+            assert_present "$home/clone-scan-failed" 'the clone scan did not exercise a transient failure'
+            output=$(run_stage "$home" "$root" report) || fail 'could not report pending checks'
+            assert_not_contains "$output" 'claim held' 'clone-only reaping published a whole-sweep hold'
+            ;;
+        esac
         : > "$home/allow-secondmate-check"
         ;;
     esac
@@ -1709,7 +1730,9 @@ JS
     fi
     if [[ "$deadline" = fleet* ]]; then
       case "$deadline" in
-        fleet-stubborn|fleet-orphan) ;;
+        fleet-stubborn|fleet-orphan|fleet-clean-scan)
+          assert_present "$home/secondmate-check-finished" 'clone cleanup cut off the secondmate check'
+          ;;
         *) assert_present "$home/refresh-rollback" "the $deadline cleanup cut off a refresh after TERM" ;;
       esac
       assert_equals done "$(sed -n 's/^state=//p' "$home/state/.startup-network.status")" \
@@ -1718,7 +1741,7 @@ JS
         'a clone-only timeout published an unsuccessful stage'
       [ "$deadline" = fleet-tight ] || [ "$elapsed" -lt "$budget" ] \
         || fail "the clone-refresh timeout waited for the network deadline"
-      if [ "$deadline" = fleet-orphan ]; then
+      if [[ "$deadline" = fleet-orphan || "$deadline" = fleet-clean-scan ]]; then
         assert_no_grep 'bootstrap refresh timed out' "$home/state/.startup-network.report" \
           'the reaper falsely reported a clone timeout after successful shell exit'
       else

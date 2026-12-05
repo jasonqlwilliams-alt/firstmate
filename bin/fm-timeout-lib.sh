@@ -306,8 +306,15 @@ for row in rows.splitlines():
         const match = /^clone-cleanup ([1-9][0-9]*)$/.exec(line);
         if (!match) return stop(1);
         const group = Number(match[1]);
+        let groups;
         try {
-          if (!sessionGroups(child.pid).has(group)) return control.write("clean\n");
+          groups = sessionGroups(child.pid);
+        } catch {
+          control.write("reaping\n");
+          return;
+        }
+        if (!groups.has(group)) return control.write("clean\n");
+        try {
           stopGroup(group, performance.now());
           signalGroup(group, "SIGCONT");
           setTimeout(() => reapProcesses(child.pid, group), grace).unref();
@@ -377,9 +384,11 @@ for row in rows.splitlines():
           if (targeted) groups = groups.has(targetGroup) ? [targetGroup] : [];
           else groups = [...groups];
         } catch (error) {
-          reportHold(`process scan: ${error.code ?? error.status ?? "error"}`);
-          if (!targeted && !confirmOnly && child.exitCode === null && child.signalCode === null) {
-            stopGroup(session, performance.now());
+          if (!targeted) {
+            reportHold(`process scan: ${error.code ?? error.status ?? "error"}`);
+            if (!confirmOnly && child.exitCode === null && child.signalCode === null) {
+              stopGroup(session, performance.now());
+            }
           }
         }
         if (groups?.length === 0) {
@@ -396,8 +405,10 @@ for row in rows.splitlines():
           return;
         }
         if (confirmOnly) {
-          reportHold("process groups still running");
-          if (!targeted) setInterval(() => {}, 2147483647);
+          if (!targeted) {
+            reportHold("process groups still running");
+            setInterval(() => {}, 2147483647);
+          }
           return;
         }
         const now = performance.now();
