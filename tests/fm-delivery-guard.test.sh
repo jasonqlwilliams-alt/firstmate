@@ -179,6 +179,13 @@ if [ "${1:-}" = api ]; then
   jq -r 'if type == "object" then to_entries[] | "\(.key): \(.value)" else . end' <<< "$projected"
   exit $?
 fi
+if [ "${1:-}:${2:-}" = pr:revert ]; then
+  for arg in "${@:3}"; do
+    case "$arg" in
+      --body|--body=*|--body-file|--body-file=*) printf 'unknown flag %s for gh-axi pr revert\n' "${arg%%=*}" >&2; exit 1 ;;
+    esac
+  done
+fi
 printf -v args '%q ' "$@"
 printf '%s\n' "${args% }" >> "${GH_AXI_LOG:?}"
 if [ "${1:-}" = pr ] && [ -n "${CAPTURE_STDIN:-}" ]; then
@@ -270,7 +277,7 @@ if [ "${FAKE_GH_NATIVE_HELP:-}" = 1 ]; then
     while [ "$#" -gt 0 ]; do
       case "$1" in
         --) break ;;
-        --title|--body-file|--jq|-t) shift ;;
+        --title|--body-file|--attach|--jq|-t) shift ;;
         --help|--help=true) help=1 ;;
         --help=false) help=0 ;;
         -h*|-sdh*|-ih*) exit 0 ;;
@@ -474,6 +481,26 @@ EOF
   pass "delivery guard: no-mistakes must use the captain fork for both push and PR"
 }
 
+run_with_fixture_terminal() {
+  python3 - "$@" <<'PY_PTY'
+import os
+import pty
+import subprocess
+import sys
+
+master, terminal = pty.openpty()
+try:
+    result = subprocess.run(
+        sys.argv[1:], stdin=terminal, stdout=terminal, stderr=subprocess.PIPE, timeout=10,
+    )
+    sys.stdout.buffer.write(result.stderr)
+    sys.exit(result.returncode)
+finally:
+    os.close(terminal)
+    os.close(master)
+PY_PTY
+}
+
 test_gh_axi_pr_write_shim_refuses_and_allows() {
   local rec repo home fakebin upstream fork gate out rc log fork_repo expected shim
   local FM_REAL_GH
@@ -643,28 +670,39 @@ EOF
   git -C "$repo" config --unset remote.origin.gh-resolved || fail "could not clear the unapproved PR default"
   if command -v python3 >/dev/null 2>&1; then
     out=$(cd "$repo" && FM_HOME="$home" GH_AXI_LOG="$log" GH_FORCE_TTY= GH_PROMPT_DISABLED= \
-      FM_DELIVERY_GUARD_ROOT="$ROOT" PATH="$fakebin:$PATH" python3 - "$GH_SHIM" <<'PY_PTY'
-import os
-import pty
-import subprocess
-import sys
-
-master, terminal = pty.openpty()
-try:
-    result = subprocess.run(
-        [sys.argv[1], "pr", "create", "--title", "safe", "--body", "safe"],
-        stdin=terminal, stdout=terminal, stderr=subprocess.PIPE, timeout=10,
-    )
-    sys.stdout.buffer.write(result.stderr)
-    sys.exit(result.returncode)
-finally:
-    os.close(terminal)
-    os.close(master)
-PY_PTY
-    ); rc=$?
+      FM_DELIVERY_GUARD_ROOT="$ROOT" PATH="$fakebin:$PATH" \
+      run_with_fixture_terminal "$GH_SHIM" pr create --title safe --body safe); rc=$?
     [ "$rc" -ne 0 ] || fail "an interactive PR without a configured default must refuse an unproven destination"
     assert_contains "$out" 'could not preserve the pull-request repository' "the guard lost the caller terminal state"
     [ ! -s "$log" ] || fail "the interactive implicit create reached the delegate"
+    git -C "$repo" config remote.upstream.gh-resolved base || fail "could not configure the approved PR default"
+    mkdir -p "$repo/.github"
+    printf 'Checkout-specific body\n' > "$repo/.github/PULL_REQUEST_TEMPLATE.md"
+    local body_options
+    local -a body_args
+    for action in create new; do
+      for body_options in '' '-T=local.md' '--fill --fill=false'; do
+        read -r -a body_args <<< "$body_options"
+        out=$(cd "$repo" && FM_HOME="$home" GH_AXI_LOG="$log" GH_ACCOUNT_LOG="$accounts" GH_FORCE_TTY= GH_PROMPT_DISABLED= \
+          FM_DELIVERY_GUARD_ROOT="$ROOT" PATH="$fakebin:$PATH" \
+          run_with_fixture_terminal "$GH_SHIM" pr "$action" --head topic --title safe \
+          ${body_args[@]+"${body_args[@]}"}); rc=$?
+        expect_code 1 "$rc" "implicit native $action must refuse unresolved local template selection: $out"
+        assert_contains "$out" 'cannot preserve checkout-local template selection' "the guard silently replaced local template selection"
+        [ ! -e "$accounts" ] || fail "unresolved template selection reached account lookup"
+        [ ! -s "$log" ] || fail "unresolved template selection reached the delegate"
+      done
+    done
+    for body_options in '--body safe' '-f' '--web --template local.md'; do
+      read -r -a body_args <<< "$body_options"
+      out=$(cd "$repo" && FM_HOME="$home" GH_AXI_LOG="$log" GH_FORCE_TTY= GH_PROMPT_DISABLED= \
+        FM_DELIVERY_GUARD_ROOT="$ROOT" PATH="$fakebin:$PATH" \
+        run_with_fixture_terminal "$GH_SHIM" pr create --head topic --title safe "${body_args[@]}"); rc=$?
+      expect_code 0 "$rc" "caller-selected create body or template behavior should still delegate: $out"
+      assert_contains "$(cat "$log")" "pr create --head topic --title safe $body_options" "the delegate lost the selected body behavior"
+      : > "$log"
+    done
+    git -C "$repo" config --unset remote.upstream.gh-resolved || fail "could not clear the approved PR default"
   fi
 
   git -C "$repo" remote add enterprise https://enterprise.example/upstream/widgets.git \
@@ -917,10 +955,13 @@ SH
   export FAKE_GH_REAL_CAT="$real_cat"
   local -a stream_args
   for shim in "$GH_SHIM" "$GH_AXI_SHIM"; do
-    for source in pr comment json field; do
+    for source in pr comment revert json field; do
       case "$source" in
         pr) stream_args=(pr create --title safe --body-file -) ;;
         comment) stream_args=(pr comment 7 --body-file -) ;;
+        revert)
+          [ "$shim" = "$GH_SHIM" ] || continue
+          stream_args=(pr revert 7 --body-file -) ;;
         json) stream_args=(api -XPOST /repos/captain/widgets/pulls --input -) ;;
         field) stream_args=(api -XPOST /repos/captain/widgets/pulls --field 'body=@-') ;;
       esac
@@ -1930,12 +1971,13 @@ PY_PTY
     done
     local terminal_pr_log="$home/pr-terminal-delegate"
     local -a pr_stdin_args
-    for action in comment review native_body_alias native_file_alias; do
+    for action in comment review native_body_alias native_file_alias revert; do
       case "$action" in
         comment) pr_stdin_args=(comment 7 --body-file -) ;;
         review) pr_stdin_args=(review 7 --comment --body-file=-) ;;
         native_body_alias) pr_stdin_args=(comment 7 -b safe) ;;
         native_file_alias) pr_stdin_args=(review 7 --comment -F -) ;;
+        revert) pr_stdin_args=(revert 7 --body-file -) ;;
       esac
       out=$(PATH="$fixture_path" GH_HOST=github.com GH_AXI_LOG="$terminal_pr_log" \
         python3 - "$GH_AXI_SHIM" "${pr_stdin_args[@]}" <<'PY_PR_TTY'
@@ -1959,7 +2001,10 @@ finally:
 PY_PR_TTY
       ); rc=$?
       expect_code 1 "$rc" "the wrapper PR $action must refuse terminal input without reading it: $out"
-      if [[ "$action" = native_* ]]; then
+      if [ "$action" = revert ]; then
+        assert_contains "$out" 'unknown flag --body-file for gh-axi pr revert' "the wrapper did not get to refuse its unsupported flag"
+        rm -f "$GH_ACCOUNT_LOG"
+      elif [[ "$action" = native_* ]]; then
         assert_contains "$out" 'could not resolve the pull-request selectors' "the wrapper accepted a native body alias"
       else
         assert_contains "$out" '--body-file - requires piped or redirected stdin' "PR terminal validation was lost"
@@ -2815,7 +2860,8 @@ EOF
   local -a help_args
   for help_case in 'update-branch --help' 'create -h' 'new -h=false' 'merge -sdh' \
     'create --help=false -h' 'create -h --help=false' 'create --editor --help' \
-    'create --no-maintainer-edit --help=true' 'create --body-file nonexistent --help'; do
+    'create --no-maintainer-edit --help=true' 'create --body-file nonexistent --help' \
+    'edit 7 --remove-milestone --help' 'review 7 --attach screenshot.png -h'; do
     read -r -a help_args <<< "$help_case"
     out=$(cd "$repo" && FM_HOME="$home" GH_REPO=upstream/widgets GH_LOG="$log_gh" GH_ACCOUNT_LOG="$accounts" \
       FAKE_GH_NATIVE_HELP=1 FM_DELIVERY_GUARD_ROOT="$ROOT" PATH="$fakebin:$PATH" "$GH_SHIM" pr "${help_args[@]}" 2>&1); rc=$?
@@ -2824,6 +2870,10 @@ EOF
   done
   [ ! -e "$accounts" ] || fail "native PR help reached account lookup"
   [ ! -s "$log_gh" ] || fail "native PR help reached a head lookup or mutation"
+  out=$(cd "$repo" && FM_HOME="$home" GH_REPO=upstream/widgets GH_LOG="$log_gh" FAKE_GH_NATIVE_HELP=1 \
+    FM_DELIVERY_GUARD_ROOT="$ROOT" PATH="$fakebin:$PATH" "$GH_SHIM" pr review 7 --attach --help 2>&1); rc=$?
+  expect_code 1 "$rc" "a help-shaped attachment value must not bypass authorization: $out"
+  assert_contains "$out" 'pull-request would write to github.com/upstream/widgets' "the attachment flag value was treated as help"
   for help_case in '--help=false' '--help --help=false' '--title --help' '-t -h' '-btext:help=1' '-- --help'; do
     read -r -a help_args <<< "$help_case"
     out=$(cd "$repo" && FM_HOME="$home" GH_REPO=upstream/widgets GH_LOG="$log_gh" \

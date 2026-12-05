@@ -227,6 +227,7 @@ Approved REST writes can require lowercase host spelling.
 Pull-request writes preserve the caller's repository selection, including `GH_REPO`, and refuse an implicit destination the shim cannot verify.
 The shims refuse a default repository change detected before final authorization and bind implicit pull-request writes to the verified repository.
 Pull-request creation with an implicit repository requires an explicit `--head` so the shim can preserve the source branch when it binds the repository.
+Interactive native PR creation with an implicit repository refuses template selection that can depend on the checkout. Supply the body with `--body` or `--body-file`, or select a browser template with `--web --template`.
 When an implicit PR create has a configured default, the shim verifies the repository and its host from the GitHub CLI's default view and the remote that records the default.
 For guarded `gh-axi` pull-request writes, set `GH_REPO` to `OWNER/REPO` and establish the host separately.
 Interactive implicit operations can require a configured default repository or an explicit selector even when prompting is disabled through configuration or an empty `GH_PROMPT_DISABLED`.
@@ -248,7 +249,7 @@ Guarded REST writes bind the expanded endpoint and typed field values before aut
 The shims refuse a typed REST field expansion that the CLI would reinterpret as a number, Boolean, null, or file reference.
 Guarded `gh-axi` REST writes accept caller-owned `GH_REPO` but refuse `--repo` and `-R` flags.
 The shims capture file-backed REST writes and body files for PR create, edit, and merge before final authorization and send the captured bytes.
-For PR comment, review, and revert, the shims capture standard input and other body streams before authorization, and the delegate opens regular body files itself.
+For PR comment, PR review, and native `gh pr revert`, the shims capture standard input and other body streams before authorization, and the delegate opens regular body files itself.
 Pull-request body capture with attachments can require a writable source directory to preserve relative references.
 Delivery authorization refuses an alternate `api_host` on the selected GitHub host or a global `http_unix_socket` before account lookup, and the shims also check before head lookups and delegated writes.
 For guarded repository writes with `GH_REPO`, `gh-axi` 0.1.41 and later 0.1 releases delegate with their own output formatting and validation.

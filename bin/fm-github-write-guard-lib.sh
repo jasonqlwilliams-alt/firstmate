@@ -7,17 +7,18 @@
 
 fm_github_guard_upper() { LC_ALL=C tr '[:lower:]' '[:upper:]'; }
 
-fm_github_guard_native_help_value() {
-  local value=${1:-=true}
+fm_github_guard_native_bool() {
+  local value=${2:-=true}
   case "${value#=}" in
-    1|t|T|true|TRUE|True) FM_GITHUB_HELP=1 ;;
-    0|f|F|false|FALSE|False) FM_GITHUB_HELP=0 ;;
+    1|t|T|true|TRUE|True) printf -v "$1" '%s' 1 ;;
+    0|f|F|false|FALSE|False) printf -v "$1" '%s' 0 ;;
     *) return 1 ;;
   esac
 }
 
 fm_github_guard_pr_options() {  # <argv...>; resolve the caller's selectors
   local arg flag short suffix value url_kind=pull options=1 action=$2 help_ambiguous=0
+  local web=0 editor=0 fill=0 fill_first=0 fill_verbose=0 recover='' template='' mode
   shift 2
   FM_GITHUB_PR_REPO=''
   FM_GITHUB_PR_HOST=''
@@ -30,6 +31,7 @@ fm_github_guard_pr_options() {  # <argv...>; resolve the caller's selectors
   FM_GITHUB_PR_SUBJECT=''
   FM_GITHUB_PR_HEAD=''
   FM_GITHUB_PR_ATTACH=0
+  FM_GITHUB_PR_CREATE_BODY_FIXED=0
   FM_GITHUB_HELP=0
   case "$action" in lock|unlock) url_kind='(pull|issues)' ;; esac
   while [ "$#" -gt 0 ]; do
@@ -76,7 +78,7 @@ fm_github_guard_pr_options() {  # <argv...>; resolve the caller's selectors
         case "$action:$flag" in
           *:--help)
             if [ "$FM_GITHUB_GUARD_TOOL" = gh ]; then
-              fm_github_guard_native_help_value "$suffix" || return 1
+              fm_github_guard_native_bool FM_GITHUB_HELP "$suffix" || return 1
             fi
             continue ;;
           *:--repo|*:--hostname|*:--body|*:--body-file|create:--head|merge:--subject) ;;
@@ -92,10 +94,14 @@ fm_github_guard_pr_options() {  # <argv...>; resolve the caller's selectors
               continue
             fi
             case "$action:$flag" in
-              close:--comment|reopen:--comment|lock:--reason|create:--attach|edit:--attach|comment:--attach) ;;
+              close:--comment|reopen:--comment|lock:--reason|create:--attach|edit:--attach|comment:--attach|review:--attach) ;;
               *:--author-email|*:--base|*:--assignee|*:--add-assignee|*:--remove-assignee|*:--label|*:--add-label|*:--remove-label|*:--milestone|*:--project|*:--add-project|*:--remove-project|*:--reviewer|*:--add-reviewer|*:--remove-reviewer|*:--title|*:--match-head-commit|*:--template) ;;
               create:--recover) ;;
-              create:--draft|create:--fill|create:--fill-first|create:--fill-verbose|create:--dry-run|create:--web|create:--editor|create:--no-maintainer-edit) continue ;;
+              create:--web|create:--editor|create:--fill|create:--fill-first|create:--fill-verbose)
+                mode=${flag#--}
+                fm_github_guard_native_bool "${mode//-/_}" "$suffix" || return 1
+                continue ;;
+              create:--draft|create:--dry-run|create:--no-maintainer-edit|edit:--remove-milestone) continue ;;
               merge:--admin|merge:--auto|merge:--delete-branch|merge:--disable-auto|merge:--merge|merge:--rebase|merge:--squash) continue ;;
               comment:--editor|comment:--web|comment:--edit-last|comment:--delete-last|comment:--yes|comment:--create-if-none) continue ;;
               review:--approve|review:--comment|review:--request-changes|close:--delete-branch|ready:--undo|revert:--draft) continue ;;
@@ -115,6 +121,15 @@ fm_github_guard_pr_options() {  # <argv...>; resolve the caller's selectors
                 return 0 ;;
               *)
                 case "$action:${short:0:1}" in
+                  create:w|create:e|create:f)
+                    case "${short:0:1}" in w) mode=web ;; e) mode=editor ;; f) mode=fill ;; esac
+                    short=${short:1}
+                    if [[ "$short" = =* ]]; then
+                      fm_github_guard_native_bool "$mode" "$short" || return 1
+                      short=''
+                    else
+                      fm_github_guard_native_bool "$mode" ''
+                    fi ;;
                   *:[dewsf]|merge:[mr]|review:[acr])
                     short=${short:1}
                     [[ "$short" != =* ]] || short='' ;;
@@ -184,7 +199,9 @@ fm_github_guard_pr_options() {  # <argv...>; resolve the caller's selectors
         ;;
       -t|--subject) [ "$action" != merge ] || FM_GITHUB_PR_SUBJECT=$value ;;
       -H|--head) [ "$action" != create ] || FM_GITHUB_PR_HEAD=$value ;;
-      --attach) FM_GITHUB_PR_ATTACH=1 ;;
+      -T|--template) template=$value ;;
+      --recover) recover=$value ;;
+      --attach) [ "$action" = review ] || FM_GITHUB_PR_ATTACH=1 ;;
     esac
   done
   if [ "$FM_GITHUB_GUARD_TOOL" = gh ] && [ "$help_ambiguous" = 1 ]; then
@@ -192,6 +209,13 @@ fm_github_guard_pr_options() {  # <argv...>; resolve the caller's selectors
   fi
   if [ "$FM_GITHUB_HELP" = 1 ]; then
     return 0
+  fi
+  if [ "$FM_GITHUB_GUARD_TOOL:$action" = gh:create ] && {
+    [ "$web" = 1 ] || { [ -z "$template" ] &&
+      { [ "$FM_GITHUB_PR_BODY_SET" = 1 ] || [ -n "$FM_GITHUB_PR_BODY_FILE$recover" ] ||
+        [ "$editor$fill$fill_first$fill_verbose" != 0000 ]; }; };
+  }; then
+    FM_GITHUB_PR_CREATE_BODY_FIXED=1
   fi
   if [ "$action" = update-branch ] && [ -z "$FM_GITHUB_PR_ARGUMENT" ] &&
     { [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ] || [ -n "$FM_GITHUB_PR_REPO" ]; }; then
@@ -514,7 +538,7 @@ fm_github_guard_parse_api() {  # <arguments after api>
         case "$flag" in
           --help)
             if [ "$FM_GITHUB_GUARD_TOOL" = gh ]; then
-              fm_github_guard_native_help_value "$suffix" || return 1
+              fm_github_guard_native_bool FM_GITHUB_HELP "$suffix" || return 1
             elif [ -z "$suffix" ]; then
               FM_GITHUB_HELP=1
             else
@@ -792,9 +816,9 @@ fm_github_guard_delegate() {
 
 fm_github_guard_check_pr_body() {  # <repo> <action>
   local repo=$1 body_file=$FM_GITHUB_PR_BODY_FILE captured dir scan=1
-  case "$2" in
-    create|edit|merge) ;;
-    comment|review|revert)
+  case "$FM_GITHUB_GUARD_TOOL:$2" in
+    *:create|*:edit|*:merge) ;;
+    *:comment|*:review|gh:revert)
       [ -n "$body_file" ] && { [ "$body_file" = - ] || [ ! -f "$body_file" ]; } || return 0
       scan=0 ;;
     *) return 0 ;;
@@ -994,6 +1018,12 @@ fm_github_guard_check() {  # <argv...>
       fi
       if [ "${FM_GITHUB_PR_ARGS[1]}" = create ] && [ -z "$FM_GITHUB_PR_HEAD" ]; then
         printf 'REFUSED: %s needs an explicit pull-request head or repository to bind creation.\n' "$FM_GITHUB_GUARD_TOOL" >&2
+        return 1
+      fi
+      if [ "${FM_GITHUB_PR_ARGS[1]}" = create ] && [ "$require_default" = 1 ] &&
+        [ "$FM_GITHUB_PR_CREATE_BODY_FIXED" = 0 ]; then
+        printf 'REFUSED: %s cannot preserve checkout-local template selection for an implicit pull request. Supply the body explicitly.\n' \
+          "$FM_GITHUB_GUARD_TOOL" >&2
         return 1
       fi
       if [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ] || [ "${FM_GITHUB_PR_ARGS[1]}" != update-branch ]; then
