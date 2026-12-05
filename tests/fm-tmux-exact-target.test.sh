@@ -443,7 +443,14 @@ if ! fm_backend_send_literal tmux "$shadow_name:fm-session-id" 'session-write' |
 fi
 wait_for_marker "$shadow_pane" 'received: session-write'
 probe_input "$id_decoy" session-decoy-probe
-fm_backend_kill tmux "$shadow_name:fm-session-id" || fail "could not close the recorded literal-session worker"
+shadow_target="$shadow_name:fm-session-id"
+shadow_binding=$(fm_tmux_exact_target "$shadow_target") || fail "could not bind the literal-session worker"
+shadow_snapshot=$(fm_backend_tmux_close_snapshot "$shadow_target" "$shadow_binding") \
+  || fail "could not take a close inventory from the bound literal session"
+[ "$(fm_backend_tmux_close_snapshot "$shadow_target")" = "$shadow_snapshot" ] \
+  || fail "closing without a prior pane binding must inventory the same literal window"
+fm_backend_tmux_close_if_unchanged "$shadow_target" "$shadow_snapshot" "$shadow_binding" \
+  || fail "could not close the recorded literal-session worker"
 if tmux display-message -p -t "$shadow_id:fm-session-id" '#{pane_id}' | grep -Fxq "$shadow_pane"; then
   fail "recorded cleanup left the worker in the literal session running"
 fi
@@ -471,7 +478,18 @@ wait_for_marker "$move_destination" MOVE-DESTINATION
 move_binding=$(fm_tmux_exact_target fmla:fm-move-source) || fail "could not bind move source"
 tmux split-window -d -t "$move_source" -- sh -c "$input_loop" sh MOVE-SIBLING ||
   fail "could not create a sibling in the source window"
-tmux join-pane -d -s "$move_source" -t "$move_destination" || fail "could not move the bound pane"
+tmux select-pane -t "$move_source" || fail "could not make the moving pane active"
+(
+  tmux() {
+    command tmux "$@" || return "$?"
+    if [ "$1" = list-windows ]; then
+      command tmux join-pane -d -s "$move_source" -t "$move_destination"
+    fi
+  }
+  [ "$(fm_backend_endpoint_state tmux fmla:fm-move-source fm-move-source)" = present ]
+) || fail "watcher must report a recorded window present when only its active split moves"
+[ "$(tmux display-message -p -t "$move_source" '#{window_name}')" = fm-move-destination ] \
+  || fail "the formerly active pane did not move to the destination window"
 fm_backend_capture tmux "$move_binding" 40 2>/dev/null && fail "stale binding read the moved pane"
 fm_backend_send_literal tmux "$move_binding" 'moved-pane-write' 2>/dev/null &&
   fail "stale binding accepted input on the moved pane"

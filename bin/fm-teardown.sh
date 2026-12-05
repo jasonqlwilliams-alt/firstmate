@@ -2359,7 +2359,7 @@ task_pid_list_contains() {  # <pid-list> <pid>
 teardown_close_tmux_window() {  # <session:window> [bound-pane]
   local target=$1 binding=${2:-} snapshot protected server_pid server_sid pid pane_id pane_tty i
   local -a panes
-  if ! fm_backend_source tmux || ! snapshot=$(fm_backend_tmux_close_snapshot "$target"); then
+  if ! fm_backend_source tmux || ! snapshot=$(fm_backend_tmux_close_snapshot "$target" "$binding"); then
     echo "warning: leaving tmux window $target open: cannot verify the exact window and its pane inventory" >&2
     return 1
   fi

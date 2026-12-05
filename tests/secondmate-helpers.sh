@@ -56,7 +56,7 @@ case "${1:-}" in
     exit 0
     ;;
   list-windows)
-    if [ -r "$0.close-windows" ] && [ "$#" = 5 ] && [ "$2 $3 $4" = '-t =firstmate: -F' ]; then
+    if [ -r "$0.close-windows" ] && [ "$#" = 5 ] && [ "$2 $3 $4" = '-t $1: -F' ]; then
       count=$(awk 'END { print NR }' "$0.close-windows")
       while read -r name number; do
         if [[ "$5" == *"$name"* ]]; then

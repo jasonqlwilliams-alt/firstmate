@@ -700,8 +700,15 @@ export -f fm_fake_tmux_send_args
 
 fm_fake_tmux_dispatch() {
   local arg
+  local session=${FM_FAKE_TMUX_SESSION_NAME:-firstmate}
   local -a FM_FAKE_TMUX_ARGS=() args=()
   case "${1:-}" in
+    list-sessions)
+      if [ "${2:-} ${3:-}" = "-F #{?#{==:#{session_name},$session},#{session_id},}" ]; then
+        printf '%s\n' '$1'
+      fi
+      exit 0
+      ;;
     if-shell)
       # Let the fixture's window-close handler interpret its own guard.
       [[ $6 = \'* ]] || return 0
@@ -723,6 +730,7 @@ fm_fake_tmux_new_window() {  # <inventory-file> <id> <new-window args...>
     case "$1" in
       -t)
         session=${2%:}; session=${session#=}
+        if [ "$session" = '$1' ]; then session=${FM_FAKE_TMUX_SESSION_NAME:-firstmate}; fi
         shift
         ;;
       -F) format=$2; shift ;;

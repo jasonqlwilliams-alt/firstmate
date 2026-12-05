@@ -381,6 +381,7 @@ case "${1:-}" in
     exit 0
     ;;
   -V) printf '%s\n' 'tmux 3.2'; exit 0 ;;
+  list-sessions) fm_fake_tmux_dispatch "$@" ;;
   has-session) exit 0 ;;
   kill-window)
     [ "${3:-}" = %1 ] || exit 1

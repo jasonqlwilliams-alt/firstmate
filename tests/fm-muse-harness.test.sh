@@ -74,6 +74,7 @@ make_spawn_fakebin() {
 #!/usr/bin/env bash
 set -u
 session=${FM_FAKE_MUSE_SESSION:-firstmate}
+FM_FAKE_TMUX_SESSION_NAME=$session
 fm_fake_tmux_dispatch "$@"
 case "$*" in
   *"#{pane_current_path}"*) printf '%s\n' "${FM_FAKE_PANE_PATH:-}"; exit 0 ;;
@@ -88,6 +89,8 @@ case "${1:-}" in
     ;;
   show-environment)
     case "$3" in
+      '$1') ;;
+      "=\$0:"|\$0) exit 1 ;;
       "=$session:"|"$session"|firstmate) ;;
       *) exit 1 ;;
     esac
@@ -387,6 +390,8 @@ EOF
     if [ "$expected" -eq 0 ]; then
       grep -Fxq "window=$session:fm-$id" "$home/state/$id.meta" \
         || fail "Muse did not launch in the session that holds its key"
+      grep -Fxq "@1 $session:fm-$id" "$fakebin/tmux.windows" \
+        || fail "the allocated window and task record name different sessions"
     else
       assert_contains "$out" "no worker-reachable credential" "a neighbour's key must not satisfy preflight"
       assert_absent "$fakebin/tmux.windows" "Muse allocated a worker without a destination credential"
@@ -395,6 +400,7 @@ EOF
 detached-neighbor||firstmate-lab|1
 detached-exact||firstmate|0
 attached-session|fake,1,0|firstmate-lab|0
+id-shaped-session|fake,1,0|$0|0
 ROWS
   pass "Muse fresh spawn checks credentials in the session that receives the worker"
 }

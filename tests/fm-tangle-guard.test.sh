@@ -241,7 +241,7 @@ run_spawn_record() {
 
 test_spawn_tmux_window_construction() (
   local home proj fakebin rec wt out status client server diagnostic
-  local real_tmux socket launcher pane launch_env session_id
+  local real_tmux socket launcher pane launch_env session_id session_name
   home="$TMP_ROOT/spawn-rec-home"
   mkdir -p "$home/data"
   proj=$(make_repo "$TMP_ROOT/spawn-rec-proj")
@@ -271,15 +271,16 @@ ROWS
   unset TMUX TMUX_PANE
   trap '"$real_tmux" -S "$socket" kill-server 2>/dev/null || true' EXIT
   mkdir -p "$home/user-home"
-  HOME="$home/user-home" "$real_tmux" -S "$socket" -f /dev/null new-session -d -s decoy -n initial -c "$proj" sleep 300 \
-    || fail "could not start the private tmux server"
+  session_name=$(HOME="$home/user-home" "$real_tmux" -S "$socket" -f /dev/null \
+    new-session -dP -F '#{session_id}' -s decoy -n fm-rec-win-gg7 -c "$proj" sleep 300) \
+    || fail "could not start the private tmux server with a decoy worker"
   "$real_tmux" -S "$socket" set-option -g base-index 1 || fail "could not set base-index"
   "$real_tmux" -S "$socket" set-option -g default-shell "$BASH" || fail "could not set the fixture shell"
   "$real_tmux" -S "$socket" set-option -g default-command 'exec bash --noprofile --norc' \
     || fail "could not set the fixture shell command"
   "$real_tmux" -S "$socket" set-window-option -g automatic-rename on || fail "could not enable automatic-rename"
   "$real_tmux" -S "$socket" set-window-option -g allow-rename on || fail "could not enable allow-rename"
-  launcher=$("$real_tmux" -S "$socket" new-session -dP -F '#{pane_id}' -s workers -n initial -c "$proj") \
+  launcher=$("$real_tmux" -S "$socket" new-session -dP -F '#{pane_id}' -s "$session_name" -n initial -c "$proj") \
     || fail "could not create the worker session"
   session_id=$("$real_tmux" -S "$socket" display-message -p -t "$launcher" '#{session_id}')
   launch_env=$("$real_tmux" -S "$socket" display-message -p -t "$launcher" '#{socket_path},#{pid}')
@@ -304,9 +305,11 @@ SH
   assert_contains "$out" "spawned rec-win-gg7" "spawn did not report success"
   grep -Fxq "worktree=$wt" "$home/state/rec-win-gg7.meta" \
     || fail "spawn must record the worktree the worker entered"
+  grep -Fxq "window=$session_name:fm-rec-win-gg7" "$home/state/rec-win-gg7.meta" \
+    || fail "spawn must record the literal launch session name"
   [ "$("$real_tmux" -S "$socket" list-windows -t "$session_id:" -F '#{window_index} #{window_name}')" = \
     $'1 initial\n2 fm-rec-win-gg7' ] || fail "spawn must append its pinned window to the worker session"
-  [ "$("$real_tmux" -S "$socket" list-windows -t decoy: -F '#{window_name}')" = initial ] \
+  [ "$("$real_tmux" -S "$socket" list-windows -t decoy: -F '#{window_name}')" = fm-rec-win-gg7 ] \
     || fail "spawn changed the other session"
   pane=$("$real_tmux" -S "$socket" display-message -p -t "$session_id:2" '#{pane_id}')
   if [ "$("$real_tmux" -S "$socket" show-window-options -v -t "$pane" automatic-rename)" != off ] ||
@@ -315,7 +318,7 @@ SH
   fi
   [ "$(cat "$rec")" = "$pane"$'\n''get --lease --lease-holder rec-win-gg7' ] \
     || fail "the new worker pane did not run the durable Treehouse lease command"
-  pass "fm-spawn: appends a pinned window and acquires its lease in the worker pane"
+  pass "fm-spawn: places the pinned window and its lease in the literal ID-shaped session"
 
 
 )

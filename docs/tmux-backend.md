@@ -67,6 +67,7 @@ At the start of a guarded operation on a recorded `session:window` target, First
 If the recorded `fm-mate` window closes while `fm-mate2` remains open, `fm-peek` reports the recorded window missing.
 An inconclusive inventory or matches to multiple distinct windows leave the endpoint unreadable.
 On a tmux server with `exit-empty off`, a server with no remaining sessions may leave a closed endpoint unreadable until the server has a session again or stops.
+The watcher's window-loss check uses the literal window inventory, so moving an active split does not mark the recorded window missing.
 Within a guarded operation, liveness checks, capture, and input use the same pane binding even if the active split or a window or pane index changes.
 Each guarded tmux command checks the server, session, and window identities and verifies that the bound pane still belongs to that window.
 A guarded command refuses if the bound pane moves to another window, the recorded session loses its window link, or tmux restarts on the same socket.
@@ -74,7 +75,7 @@ Once the target is verified, tmux applies its configured input behavior, includi
 If the recorded tmux target is ambiguous or its inventory is inconclusive, a due doorbell attempt counts toward the watcher's retry limit without sending input, and the instruction stays queued for recovery.
 Explicit pane selectors such as `session:0.1` use native tmux syntax when they do not resolve to task metadata.
 Fresh tmux startup uses the binding returned at pane creation for worktree discovery, input, and cleanup.
-Window placement and Muse's session-environment credential probe use native tmux session selectors.
+Fresh window placement, duplicate detection, and Muse's session-environment credential probe use the ID of the literal destination session, whose name remains in task metadata.
 Standalone `interrupt` and `exit` use recorded pane bindings.
 During `relaunch`, both the stop and launch steps use session-scoped window lookup for liveness and native tmux selectors for input.
 That liveness lookup can report an ID-shaped session name missing if it collides with a live session ID.

@@ -989,6 +989,7 @@ spawn_remote_secondmate() {
 
 BACKEND=
 SES=
+TMUX_LAUNCH_SESSION_ID=
 ORCA_ABORT_CLEANUP=0
 ORCA_WORKTREE_ID=
 ORCA_TERMINAL=
@@ -2450,7 +2451,7 @@ resolve_rovo_binary() {
 # on an OAuth device-code prompt ("Sign in at this page ... Waiting for
 # approval...") waiting for a human who is not there, which would look to
 # supervision like a wedged worker rather than a missing credential.
-muse_worker_meta_api_key_present() {  # [destination-session]
+muse_worker_meta_api_key_present() {  # [session-id (fresh) or session-name (relaunch)]
   local destination=${1:-} session worker_env
   if [ "$LAUNCH_ENV_ENABLED" = 1 ]; then
     case $'\n'"$LAUNCH_ENV_NAMES"$'\n' in
@@ -2459,7 +2460,10 @@ muse_worker_meta_api_key_present() {  # [destination-session]
     esac
   fi
   [ "$BACKEND" = tmux ] || return 1
-  if [ -n "$destination" ]; then
+  if [ "$RELAUNCH" -eq 0 ]; then
+    [ -n "$destination" ] || return 1
+    session=$destination
+  elif [ -n "$destination" ]; then
     session="=$destination:"
   elif [ -n "${TMUX:-}" ]; then
     session=$(tmux display-message -p '#S' 2>/dev/null) || return 1
@@ -2620,8 +2624,9 @@ resolve_additional_launch_executables() {  # [destination-session]
 if [ "$RELAUNCH" -eq 0 ]; then
   if [ "$BACKEND" = tmux ] && [ "$HARNESS" = muse ]; then
     SES=$(fm_backend_tmux_launch_session) || exit 1
+    TMUX_LAUNCH_SESSION_ID=$(fm_backend_tmux_session_id "$SES") || true
   fi
-  resolve_additional_launch_executables "$SES"
+  resolve_additional_launch_executables "$TMUX_LAUNCH_SESSION_ID"
 fi
 
 json_escape() {
@@ -3409,7 +3414,7 @@ case "$BACKEND" in
     T="$SES:$W"
     # The adapter pins the window name and returns the new pane binding for
     # worktree discovery and fresh startup input. Metadata keeps the name.
-    WID=$(fm_backend_tmux_create_task "$SES" "$W" "$PROJ_ABS") || exit 1
+    WID=$(fm_backend_tmux_create_task "$SES" "$W" "$PROJ_ABS" "$TMUX_LAUNCH_SESSION_ID") || exit 1
     WT_TARGET=$WID
     ;;
   herdr)

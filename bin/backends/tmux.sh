@@ -86,6 +86,22 @@ fm_backend_tmux_launch_session() {
   printf '%s\n' "$session"
 }
 
+fm_backend_tmux_session_id() {  # <literal-session-name>
+  local literal inventory row id=
+  literal=$(fm_tmux_format_literal "$1")
+  if ! inventory=$(tmux list-sessions -F "#{?#{==:#{session_name},$literal},#{session_id},}" 2>&1); then
+    fm_tmux_read_failure_status "$inventory"
+    return $?
+  fi
+  while IFS= read -r row; do
+    [ -n "$row" ] || continue
+    [[ -z "$id" && "$row" =~ ^\$[0-9]+$ ]] || return 2
+    id=$row
+  done <<< "$inventory"
+  [ -n "$id" ] || return 1
+  printf '%s\n' "$id"
+}
+
 # fm_backend_tmux_container_ensure: reuse the current tmux session when
 # firstmate itself runs inside tmux, else ensure a dedicated detached
 # "firstmate" session exists. Mirrors fm-spawn.sh's container-ensure block;
@@ -111,15 +127,32 @@ fm_backend_tmux_container_ensure() {  # [session]
   printf '%s\n' "$session"
 }
 
-fm_backend_tmux_create_task() {  # <session> <window-name> <proj-abs>
-  local ses=$1 wname=$2 proj_abs=$3 format=$FM_TMUX_PANE_FORMAT target
-  [ "$FM_TMUX_RELAUNCH_ROUTING" = 0 ] || format='#{window_id}'
-  if tmux list-windows -t "=$ses:" -F '#{window_name}' | grep -qx "$wname"; then
+fm_backend_tmux_create_task() {  # <session-name> <window-name> <proj-abs> [session-id]
+  local ses=$1 wname=$2 proj_abs=$3 session_id=${4:-} selector="=$1:" format target inventory
+  local -a match=(-qx)
+  if [ "$FM_TMUX_RELAUNCH_ROUTING" = 0 ]; then
+    if [ -z "$session_id" ]; then
+      session_id=$(fm_backend_tmux_session_id "$ses") || {
+        echo "error: cannot resolve literal tmux session $ses" >&2
+        return 1
+      }
+    fi
+    [[ "$session_id" =~ ^\$[0-9]+$ ]] || return 1
+    selector="$session_id:"
+    format=$FM_TMUX_PANE_FORMAT
+    match=(-Fxq)
+  else
+    format='#{window_id}'
+  fi
+  if ! inventory=$(tmux list-windows -t "$selector" -F '#{window_name}'); then
+    [ "$FM_TMUX_RELAUNCH_ROUTING" = 1 ] || return 1
+  fi
+  if grep "${match[@]}" -- "$wname" <<< "$inventory"; then
     echo "error: window $ses:$wname already exists" >&2
     return 1
   fi
   target=$(
-    fm_session_owner_clear && tmux new-window -dP -F "$format" -t "=$ses:" -n "$wname" -c "$proj_abs"
+    fm_session_owner_clear && tmux new-window -dP -F "$format" -t "$selector" -n "$wname" -c "$proj_abs"
   ) || return 1
   if [ "$format" = "$FM_TMUX_PANE_FORMAT" ]; then
     [[ $target =~ $FM_TMUX_PANE_PATTERN ]] || return 1
@@ -211,8 +244,8 @@ fm_backend_tmux_close_session_match() {
   printf '#{==:#{session_name},%s%s}' "$literal" "$session"
 }
 
-fm_backend_tmux_close_snapshot() {  # <session:window>
-  local target=$1 window=${1#*:} session_match inventory row window_count rows=0 snapshot=
+fm_backend_tmux_close_snapshot() {  # <session:window> [bound-pane]
+  local target=$1 window=${1#*:} binding=${2:-} session_id session_match inventory row window_count rows=0 snapshot=
   case "$target" in
     *:*:*|:*|*:) return 1 ;;
     *:*) ;;
@@ -220,8 +253,14 @@ fm_backend_tmux_close_snapshot() {  # <session:window>
   esac
   # Keep the literal task window name safe to interpolate into a tmux format.
   [[ "$window" =~ ^[a-zA-Z0-9._-]+$ ]] || return 1
+  if [ -n "$binding" ]; then
+    [[ "$binding" =~ $FM_TMUX_PANE_PATTERN ]] || return 1
+    session_id=${BASH_REMATCH[3]}
+  else
+    session_id=$(fm_backend_tmux_session_id "${target%%:*}") || return 1
+  fi
   session_match=$(fm_backend_tmux_close_session_match "${target%%:*}")
-  inventory=$(tmux list-windows -t "=${target%%:*}:" \
+  inventory=$(tmux list-windows -t "$session_id:" \
     -F "#{?#{&&:$session_match,#{==:#{window_name},$window}},$FM_TMUX_CLOSE_SNAPSHOT_FORMAT,-}|#{E:session_windows}" 2>/dev/null) || return 1
   window_count=${inventory%%$'\n'*}
   window_count=${window_count##*|}
@@ -392,7 +431,7 @@ fm_backend_tmux_foreground_argv0s() {  # <target>
 fm_backend_tmux_endpoint_state() {  # <target>
   local target=$1 resolve_status
   [[ $target = *:* ]] || { printf 'unreadable'; return 0; }
-  if fm_backend_tmux_target_exists "$target"; then
+  if fm_tmux_exact_target "$target" >/dev/null; then
     resolve_status=0
   else
     resolve_status=$?

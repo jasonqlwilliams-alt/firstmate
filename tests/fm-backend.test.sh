@@ -1023,7 +1023,7 @@ fm_fake_tmux_dispatch "$@"
 snapshot='@42:1:$1:fm-teardownconform1:2147483647:%42:/dev/ttys042:'
 case "${1:-}" in
   list-windows)
-    [ "$#" = 5 ] && [ "$2 $3 $4" = '-t =firstmate: -F' ] && [[ "$5" == *fm-teardownconform1* ]] || exit 1
+    [ "$#" = 5 ] && [ "$2 $3 $4" = '-t $1: -F' ] && [[ "$5" == *fm-teardownconform1* ]] || exit 1
     printf '%s|1\n' "$snapshot"
     ;;
   if-shell)
