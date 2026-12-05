@@ -1163,7 +1163,7 @@ clear_pause_tracking() {  # <window-key>
 }
 
 check_recorded_endpoint() {  # <backend> <window> <task> <window-key>
-  local backend=$1 win=$2 task=$3 key=$4 state incarnation lock reason status=0 pending=''
+  local backend=$1 win=$2 task=$3 key=$4 state incarnation lock reason status=0
   local meta="$STATE/$task.meta" marker="$STATE/$task.missing-endpoint"
   [ -z "$(fm_meta_get "$meta" remote_host)" ] || return 0
   incarnation=$(fm_backend_endpoint_incarnation "$meta") || return 0
@@ -1211,33 +1211,9 @@ check_recorded_endpoint() {  # <backend> <window> <task> <window-key>
   else
     reason="stale: $win ($FM_RECORDED_ENDPOINT_GONE)"
   fi
-  fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK"
-  if [ -f "$FM_WAKE_QUEUE" ]; then
-    pending=$(FM_LOSS_KEY="$(printf '%s' "$win" | fm_wake_clean_field)" \
-      FM_LOSS_PAYLOAD="$(printf '%s' "$reason" | fm_wake_clean_field)" \
-      FM_LOSS_STATE="$STATE" awk -F '\t' '
-        BEGIN {
-          main = ENVIRON["FM_LOSS_STATE"] "/.main-eligible-rows"
-          branch = ENVIRON["FM_LOSS_STATE"] "/.branch-eligible-rows"
-          presented = ENVIRON["FM_LOSS_STATE"] "/.branch-presented-rows"
-          while ((getline line < main) > 0) {
-            if (line ~ /^[0-9]+$/ && line + 0 > main_cutoff) main_cutoff = line + 0
-          }
-          while ((getline line < branch) > 0) reserved[line] = 1
-          while ((getline line < presented) > 0) reserved[line] = 1
-        }
-        NF >= 5 && $2 ~ /^[0-9]+$/ && $2 + 0 > main_cutoff && !($2 in reserved) && $3 == "stale" &&
-          $4 == ENVIRON["FM_LOSS_KEY"] && $5 == ENVIRON["FM_LOSS_PAYLOAD"] { print 1; exit }
-      ' "$FM_WAKE_QUEUE") || status=1
-  fi
-  if [ "$status" -eq 0 ]; then
-    { [ -n "$pending" ] || fm_wake_append_locked stale "$win" "$reason"; } &&
-      printf '%s\n' "$incarnation" > "$marker" || status=1
-  fi
-  fm_lock_release "$FM_WAKE_QUEUE_LOCK"
+  { fm_wake_append stale "$win" "$reason" && printf '%s\n' "$incarnation" > "$marker"; } || status=1
   fm_lock_release "$lock"
   [ "$status" -eq 0 ] || exit 1
-  [ -z "$pending" ] || return 0
   wake "$reason"
 }
 

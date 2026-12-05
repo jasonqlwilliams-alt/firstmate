@@ -67,7 +67,6 @@ case "$PRESENTATION_LOCK_TIMEOUT" in ''|*[!0-9]*|0) PRESENTATION_LOCK_TIMEOUT=10
 ACTOR=$(fm_lease_actor) || exit 2
 ELIGIBLE_ROWS_FILE="$STATE/.branch-eligible-rows"
 ELIGIBLE_OWNER_FILE="$STATE/.branch-eligible-owner"
-BRANCH_PRESENTED_ROWS_FILE="$STATE/.branch-presented-rows"
 MAIN_ROWS_FILE="$STATE/.main-eligible-rows"
 
 rows_file_valid() { fm_wake_grant_rows_valid "$1"; }
@@ -109,7 +108,6 @@ retire_unconsumable_rows_locked() {
     fi
     if _fm_atomic_replace "$DRAIN_TMP" "$FM_WAKE_QUEUE"; then
       DRAIN_TMP=
-      retain_queued_sequences_locked "$BRANCH_PRESENTED_ROWS_FILE" || return 1
       printf 'wake drain: retired %s unusable queue row(s) that carried no sequence to present or acknowledge:\n%s\n' \
         "$retired" "$unusable" >&2
       return 0
@@ -159,19 +157,13 @@ claim_main_rows_locked() {
   DRAIN_TMP=
 }
 
-retain_queued_sequences_locked() { # <rows-file> [<presented-queue-view>]
-  local rows=$1 view=${2:-}
-  if [ ! -e "$rows" ] && [ ! -L "$rows" ] && [ -z "$view" ]; then
+consume_actor_rows_locked() { # <rows-file> <cutoff>
+  local rows=$1 cutoff=$2
+  if [ ! -e "$rows" ] && [ ! -L "$rows" ]; then
     return 0
   fi
   DRAIN_TMP=$(mktemp "$STATE/.wake-rows.consume.XXXXXX") || return 1
-  awk -F '\t' -v rows="$rows" -v view="$view" '
-    BEGIN {
-      while ((getline line < rows) > 0) tracked[line]=1
-      if (view != "") while ((getline < view) > 0) tracked[$2]=1
-    }
-    NF >= 5 && $2 ~ /^[0-9]+$/ && ($2 in tracked) && !kept[$2]++ { print $2 }
-  ' "$FM_WAKE_QUEUE" > "$DRAIN_TMP" || return 1
+  awk -v cutoff="$cutoff" '$1 ~ /^[0-9]+$/ && $1 > cutoff { print $1 }' "$rows" > "$DRAIN_TMP" || return 1
   write_rows_file_locked "$rows" "$DRAIN_TMP" || return 1
   DRAIN_TMP=
 }
@@ -189,14 +181,14 @@ require_branch_eligible_rows() {
   }
 }
 
-# The highest presented sequence this actor can acknowledge.
-presented_max_row() { # <presented-rows-file> [<grant-rows-file>]
+# The highest sequence this actor has already been presented: the branch's
+# grant is exactly its current prompt's rows, and main's claim file is what its
+# last drain printed. Read BEFORE an ack re-claims, so a row that arrived since
+# presentation is never named as "the current wake" the caller may acknowledge
+# unseen. 0 when nothing is on record.
+presented_max_row() { # <rows-file>
   if rows_file_valid "$1" 2>/dev/null; then
-    awk -v grant="${2:-}" '
-      BEGIN { if (grant != "") while ((getline line < grant) > 0) granted[line]=1 }
-      $1 ~ /^[0-9]+$/ && $1 > max && (grant == "" || $1 in granted) { max=$1 }
-      END { print max + 0 }
-    ' "$1"
+    awk '$1 ~ /^[0-9]+$/ && $1 > max { max=$1 } END { print max + 0 }' "$1"
   else
     printf '0\n'
   fi
@@ -679,9 +671,18 @@ reclaim_stale_branch_grant_locked || exit 1
 
 if [ -n "$ACK_THROUGH" ]; then
   if [ "$ACTOR" = branch ]; then
-    PRESENTED_MAX=$(presented_max_row "$BRANCH_PRESENTED_ROWS_FILE" "$ELIGIBLE_ROWS_FILE") || exit 1
+    PRESENTED_MAX=$(presented_max_row "$ELIGIBLE_ROWS_FILE") || exit 1
   else
     PRESENTED_MAX=$(presented_max_row "$MAIN_ROWS_FILE") || exit 1
+  fi
+  if [ "$ACTOR" = main ]; then
+    # Preserve main's original whole-cutoff acknowledgement contract: rows may
+    # arrive after presentation but before the printed ack runs, and a direct
+    # or replayed main ack still owns every unreserved row through its cutoff.
+    # Claim again under the queue lock so those rows cannot be stranded merely
+    # because they were not present during the earlier drain. A live branch
+    # grant remains excluded by claim_main_rows_locked.
+    claim_main_rows_locked || exit 1
   fi
   if [ "$ACTOR" = branch ]; then
     # check-kind rows (inactive-outcome receipts, secondmate stall markers)
@@ -713,12 +714,12 @@ if [ -n "$ACK_THROUGH" ]; then
   chmod 0600 "$DRAIN_TMP" || exit 1
   if [ "$ACTOR" = branch ]; then
     require_branch_eligible_rows || exit 1
-    awk -F '\t' -v cutoff="$ACK_THROUGH" -v grant="$ELIGIBLE_ROWS_FILE" -v rows="$BRANCH_PRESENTED_ROWS_FILE" '
-      BEGIN {
-        while ((getline line < grant) > 0) granted[line]=1
-        while ((getline line < rows) > 0) presented[line]=1
-      }
-      NF < 5 || $2 !~ /^[0-9]+$/ || $2 > cutoff || !($2 in granted) || !($2 in presented) { print }
+    # Delete a row only when its sequence is <= cutoff AND it is named in the
+    # extension's eligible snapshot; every other row - including one whose
+    # sequence is below cutoff but not in the snapshot - is kept untouched.
+    awk -F '\t' -v cutoff="$ACK_THROUGH" -v seqs="$ELIGIBLE_ROWS_FILE" '
+      BEGIN { while ((getline line < seqs) > 0) if (line ~ /^[0-9]+$/) keep[line] = 1 }
+      NF < 5 || $2 !~ /^[0-9]+$/ || $2 > cutoff || !($2 in keep) { print }
     ' "$FM_WAKE_QUEUE" > "$DRAIN_TMP" || exit 1
   else
     awk -F '\t' -v cutoff="$ACK_THROUGH" -v seqs="$MAIN_ROWS_FILE" '
@@ -755,11 +756,10 @@ if [ -n "$ACK_THROUGH" ]; then
   fi
   DRAIN_TMP=
   if [ "$ACTOR" = branch ]; then
-    retain_queued_sequences_locked "$ELIGIBLE_ROWS_FILE" || exit 1
+    consume_actor_rows_locked "$ELIGIBLE_ROWS_FILE" "$ACK_THROUGH" || exit 1
   else
-    retain_queued_sequences_locked "$MAIN_ROWS_FILE" || exit 1
+    consume_actor_rows_locked "$MAIN_ROWS_FILE" "$ACK_THROUGH" || exit 1
   fi
-  retain_queued_sequences_locked "$BRANCH_PRESENTED_ROWS_FILE" || exit 1
   fm_lock_release "$FM_WAKE_QUEUE_LOCK"
   DRAIN_LOCK_HELD=false
   if [ "$ACK_REMOVED" -eq 0 ] && [ "$PRESENTED_MAX" -gt "$ACK_THROUGH" ]; then
@@ -865,6 +865,8 @@ awk -F '\t' -v seqs="$ACTOR_ROWS_FILE" '
   NF >= 5 && ($2 in keep)
 ' "$FM_WAKE_QUEUE" > "$DRAIN_VIEW_TMP" || exit 1
 RAW_ROWS=$(fm_wake_print_deduped "$DRAIN_VIEW_TMP") || exit "$?"
+rm -f -- "$DRAIN_VIEW_TMP" || exit 1
+DRAIN_VIEW_TMP=
 ACK_THROUGH=$(printf '%s\n' "$RAW_ROWS" | awk -F '\t' '$2 ~ /^[0-9]+$/ && $2 > max { max=$2 } END { print max + 0 }') || exit 1
 case "${FM_WAKE_DRAIN_TEST_DELAY_BEFORE_COMMIT:-0}" in
   0) ;;
@@ -872,13 +874,8 @@ case "${FM_WAKE_DRAIN_TEST_DELAY_BEFORE_COMMIT:-0}" in
   *) sleep "$FM_WAKE_DRAIN_TEST_DELAY_BEFORE_COMMIT" ;;
 esac
 if [ -n "$RAW_ROWS" ]; then
-  if [ "$ACTOR" = branch ]; then
-    retain_queued_sequences_locked "$BRANCH_PRESENTED_ROWS_FILE" "$DRAIN_VIEW_TMP" || exit 1
-  fi
   printf '%s\n' "$RAW_ROWS" || exit "$?"
 fi
-rm -f -- "$DRAIN_VIEW_TMP" || exit 1
-DRAIN_VIEW_TMP=
 fm_recovery_marker_snapshot "$RECOVERY_MARKER" || exit 1
 RECOVERY_MARKER_TOKEN=$FM_RECOVERY_MARKER_TOKEN
 case "$RECOVERY_MARKER_TOKEN" in
