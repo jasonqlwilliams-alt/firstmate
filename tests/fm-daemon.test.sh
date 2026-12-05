@@ -903,11 +903,17 @@ test_named_endpoint_loss_preserves_the_live_tasks_tracking() {
   pass "named endpoint loss escalates the lost record without clearing the replacement's tracking"
 }
 
+export_stale_fixture_env() {
+  local fixture_root=$1 fixture_state=$2
+  export PATH="$fixture_root/fakebin:$PATH" FM_HOME="$fixture_root" \
+    FM_STATE_OVERRIDE="$fixture_state" FM_ESCALATE_BATCH_SECS=999
+}
+
 test_queued_stale_uses_verified_owner_at_drain_time() {
   local dir state win=shared:w1:p2
   dir=$(make_supercase queued-stale-pane-reuse)
   state="$dir/state"
-  export PATH="$dir/fakebin:$PATH" FM_HOME="$dir" FM_STATE_OVERRIDE="$state" FM_ESCALATE_BATCH_SECS=999
+  export_stale_fixture_env "$dir" "$state"
   fm_write_meta "$state/a-original.meta" "window=$win" backend=herdr kind=ship herdr_terminal_id=original
   append_wake "$state" stale "$win" "stale: $win" || fail "could not queue the original worker's stale wake"
 
@@ -1002,8 +1008,7 @@ test_queued_stale_surfaces_after_owner_relaunches_elsewhere() {
     append_wake "$state" stale "$old_win" "stale: $old_win" || fail "$backend: could not queue the stale wake"
     fm_write_meta "$state/z-worker.meta" "window=$new_win" "backend=$backend" herdr_terminal_id=after
     (
-      # shellcheck disable=SC2030 # Scope this backend's fixture environment to the subshell.
-      export PATH="$dir/fakebin:$PATH" FM_HOME="$dir" FM_STATE_OVERRIDE="$state" FM_ESCALATE_BATCH_SECS=999
+      export_stale_fixture_env "$dir" "$state"
       fm_backend_source "$backend" || fail "could not load the $backend backend"
       fm_backend_herdr_task_identity_state() {
         if [ "$1" = "$old_win" ]; then printf 'mismatch'; else printf 'match'; fi
@@ -1083,8 +1088,7 @@ test_zellij_scoped_owner_wins_over_colliding_legacy_title() {
   local dir state digest win=shared:2 retired=firstmate-12ab34cd-build
   dir=$(make_supercase zellij-scoped-owner)
   state="$dir/state"; digest="$state/.subsuper-escalations"
-  # shellcheck disable=SC2031 # This fixture starts in its own subshell and sets its own environment.
-  export PATH="$dir/fakebin:$PATH" FM_HOME="$dir" FM_STATE_OVERRIDE="$state" FM_ESCALATE_BATCH_SECS=999
+  export_stale_fixture_env "$dir" "$state"
   fm_write_meta "$state/build.meta" "window=$win" backend=zellij kind=ship harness=claude
   fm_write_meta "$state/$retired.meta" "window=$win" backend=zellij kind=ship harness=claude
   printf 'paused: awaiting a vendor release\n' > "$state/build.status"
@@ -1217,7 +1221,7 @@ test_queued_herdr_blocked_alert_surfaces_after_pane_reuse() {
   local dir state win=shared:w1:p2 alert
   dir=$(make_supercase queued-herdr-blocked)
   state="$dir/state"
-  export PATH="$dir/fakebin:$PATH" FM_HOME="$dir" FM_STATE_OVERRIDE="$state" FM_ESCALATE_BATCH_SECS=999
+  export_stale_fixture_env "$dir" "$state"
   fm_write_meta "$state/a-blocked.meta" "window=$win" backend=herdr kind=ship herdr_terminal_id=old
   alert="$win (herdr: agent blocked - waiting on human, escalated immediately, not via wedge timer)"
   append_wake "$state" stale "$win" "stale: $alert" || fail "could not queue the native blocked alert"
@@ -1259,8 +1263,7 @@ test_queued_wedge_survives_replacement_pause() {
     printf 'paused: awaiting a vendor release\n' > "$state/z-replacement.status"
     printf '17\n' > "$state/.subsuper-paused-z-replacement"
     (
-      # shellcheck disable=SC2030 # Scope this backend's fixture environment to the subshell.
-      export PATH="$dir/fakebin:$PATH" FM_HOME="$dir" FM_STATE_OVERRIDE="$state" FM_ESCALATE_BATCH_SECS=999
+      export_stale_fixture_env "$dir" "$state"
       if [ "$backend" = herdr ]; then
         stub_herdr_live_terminal
       else
