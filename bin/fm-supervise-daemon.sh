@@ -1421,7 +1421,7 @@ is_wake_reason() {  # <reason>
 # is populated, suppression markers commit, and the digest names the decision
 # instead of "unknown wake:".
 handle_wake() {  # <reason> <state>
-  local reason=$1 state=$2 decision action distilled owner task backend last stale_detail
+  local reason=$1 state=$2 decision='' action distilled owner task backend last stale_detail meta
   local capture="$state/.subsuper-classified-end.$$" span_record='' span_rc='' endpoint ident rest sig marker
   local kind="" arg="" classification_failed=0 span_failure_repeat=0
   : > "$capture" || return 1
@@ -1457,54 +1457,64 @@ handle_wake() {  # <reason> <state>
                 clear_task_pause_tracking "$task" "$state"
               fi
               decision="escalate|$arg" ;;
-    stale:\ *" (unread firstmate instruction: "*")"|\
-    stale:\ *" (steering-inbox ladder bookkeeping unwritable: "*")"|\
     stale:\ *" (herdr: agent blocked - waiting on human, escalated immediately, not via wedge timer)")
               decision="escalate|${reason#stale: }" ;;
-    stale:*)  kind=stale; arg="${reason#stale: }"; stale_detail="${arg#"$arg"}"
+    stale:*)  arg="${reason#stale: }"; stale_detail="${arg#"$arg"}"
               case "$arg" in *" ("*) stale_detail="${arg#*" ("}"; arg="${arg%% \(*}" ;; esac
-              owner=$(stale_owner_task "$arg" "$state") || owner=''
-              task=${owner%%$'\t'*}; backend=${owner#*$'\t'}
-              if [ -n "$task" ]; then
-                span_record=$(status_span_first_actionable_record "$state/$task.status" \
-                  "$(status_seen_offset "$state" "$task")")
-                span_rc=$?
-                case "$span_rc" in
-                  0|1)
-                    if [ -n "$span_record" ]; then endpoint=${span_record%%$'\t'*}; rest=${span_record#*$'\t'}; ident=${rest%%$'\t'*}; printf '%s\t%s\t%s\n' "$task" "$endpoint" "$ident" > "$capture"; fi
-                    ;;
-                  *)
-                    sig=$(status_observed_signature "$state/$task.status")
-                    marker=$(_seen_status_path "$state" "$task")
-                    if status_presentation_marker_reported_matches "$marker" "$sig"; then
-                      span_failure_repeat=1
-                    else
-                      printf 'ERROR\t%s\t%s\n' "$task" "$sig" > "$capture"
+              case "$stale_detail" in
+                "unread firstmate instruction: "*")"|"steering-inbox ladder bookkeeping unwritable: "*")")
+                  if meta=$(fm_backend_meta_for_window "$arg" "$state"); then
+                    case "$(fm_backend_of_meta "$meta")" in
+                      herdr|zellij) decision="escalate|${reason#stale: }" ;;
+                    esac
+                  fi
+                  ;;
+              esac
+              if [ -z "$decision" ]; then
+                kind=stale
+                owner=$(stale_owner_task "$arg" "$state") || owner=''
+                task=${owner%%$'\t'*}; backend=${owner#*$'\t'}
+                if [ -n "$task" ]; then
+                  span_record=$(status_span_first_actionable_record "$state/$task.status" \
+                    "$(status_seen_offset "$state" "$task")")
+                  span_rc=$?
+                  case "$span_rc" in
+                    0|1)
+                      if [ -n "$span_record" ]; then endpoint=${span_record%%$'\t'*}; rest=${span_record#*$'\t'}; ident=${rest%%$'\t'*}; printf '%s\t%s\t%s\n' "$task" "$endpoint" "$ident" > "$capture"; fi
+                      ;;
+                    *)
+                      sig=$(status_observed_signature "$state/$task.status")
+                      marker=$(_seen_status_path "$state" "$task")
+                      if status_presentation_marker_reported_matches "$marker" "$sig"; then
+                        span_failure_repeat=1
+                      else
+                        printf 'ERROR\t%s\t%s\n' "$task" "$sig" > "$capture"
+                      fi
+                      ;;
+                  esac
+                fi
+                if [ -z "$task" ]; then
+                  decision="escalate|${reason#stale: } (task owner unverified)"
+                elif [ "$span_failure_repeat" -eq 1 ]; then
+                  decision="self|unreadable status span already reported for $task"
+                else
+                  decision=$(classify_stale "$arg" "$state" "$task" "$span_record" "$span_rc")
+                fi
+                case "$stale_detail" in
+                  idle\ *s,\ possible\ wedge,\ escalation\ *)
+                    if [ -n "$task" ]; then
+                      if [ "$backend" = herdr ] || [ "$backend" = zellij ] \
+                        || { [ "${decision%%|*}" != pause ] \
+                          && ! status_is_paused_or_captain_held "$(last_status_line "$state/$task.status")"; }; then
+                        case "$decision" in
+                          escalate\|*) decision="escalate|${reason#stale: }; ${decision#*|}" ;;
+                          *) decision="escalate|${reason#stale: }" ;;
+                        esac
+                      fi
                     fi
                     ;;
                 esac
-              fi
-              if [ -z "$task" ]; then
-                decision="escalate|${reason#stale: } (task owner unverified)"
-              elif [ "$span_failure_repeat" -eq 1 ]; then
-                decision="self|unreadable status span already reported for $task"
-              else
-                decision=$(classify_stale "$arg" "$state" "$task" "$span_record" "$span_rc")
-              fi
-              case "$stale_detail" in
-                idle\ *s,\ possible\ wedge,\ escalation\ *)
-                  if [ -n "$task" ]; then
-                    if [ "$backend" = herdr ] || [ "$backend" = zellij ] \
-                      || { [ "${decision%%|*}" != pause ] \
-                        && ! status_is_paused_or_captain_held "$(last_status_line "$state/$task.status")"; }; then
-                      case "$decision" in
-                        escalate\|*) decision="escalate|${reason#stale: }; ${decision#*|}" ;;
-                        *) decision="escalate|${reason#stale: }" ;;
-                      esac
-                    fi
-                  fi
-                  ;;
-              esac ;;
+              fi ;;
     check:*)  decision=$(classify_check "$reason") ;;
     heartbeat|heartbeat:*) decision=$(classify_heartbeat) ;;
     *)        decision=$(classify_unknown "$reason") ;;

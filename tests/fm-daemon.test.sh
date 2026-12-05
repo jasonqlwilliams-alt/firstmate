@@ -1150,6 +1150,27 @@ test_inbox_alerts_keep_the_original_task_after_pane_reuse() {
   pass "all steering-inbox alerts preserve the original task after Herdr pane reuse"
 }
 
+test_tmux_inbox_alerts_follow_declared_wait() {
+  local dir state win=sess:fm-paused-worker inbox rec detail
+  dir=$(make_supercase tmux-inbox-alert-pause)
+  state="$dir/state"
+  inbox="$state/paused-worker.inbox"
+  rec="$inbox/001.msg"
+  fm_write_meta "$state/paused-worker.meta" "window=$win" backend=tmux
+  printf 'paused: waiting on the vendor\n' > "$state/paused-worker.status"
+  for detail in \
+    "unread firstmate instruction: $rec is unhandled and the worker's agent has exited or its endpoint is missing, so the doorbell was not typed; recover the worker" \
+    "steering-inbox ladder bookkeeping unwritable: $inbox/.ring-state cannot be written while $rec stays unhandled; the doorbell cannot advance toward escalation - inspect the inbox directory" \
+    "unread firstmate instruction: $rec still unhandled after 3 doorbell delivery attempts with an idle pane; inspect the worker"; do
+    printf '1\n' > "$state/.subsuper-stale-paused-worker"
+    FM_ESCALATE_BATCH_SECS=999 handle_wake "stale: $win ($detail)" "$state" || fail "could not handle tmux inbox alert"
+    assert_absent "$state/.subsuper-escalations" "the tmux inbox alert bypassed the declared wait"
+    assert_present "$state/.subsuper-paused-paused-worker" "the tmux inbox alert skipped pause tracking"
+    assert_absent "$state/.subsuper-stale-paused-worker" "the tmux inbox alert kept wedge tracking for a declared wait"
+  done
+  pass "tmux steering-inbox alerts follow the declared-wait cadence"
+}
+
 test_queued_herdr_blocked_alert_surfaces_after_pane_reuse() {
   local dir state win=shared:w1:p2 alert
   dir=$(make_supercase queued-herdr-blocked)
@@ -3329,6 +3350,7 @@ test_named_endpoint_loss_preserves_the_live_tasks_tracking
 (test_shared_pane_cleanup_preserves_live_owners_watcher_markers) || exit 1
 (test_zellij_scoped_owner_wins_over_colliding_legacy_title) || exit 1
 (test_inbox_alerts_keep_the_original_task_after_pane_reuse) || exit 1
+(test_tmux_inbox_alerts_follow_declared_wait) || exit 1
 (test_queued_herdr_blocked_alert_surfaces_after_pane_reuse) || exit 1
 (test_queued_wedge_survives_replacement_pause) || exit 1
 (test_enriched_wedge_keeps_the_verified_owners_blocker) || exit 1

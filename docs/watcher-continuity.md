@@ -126,7 +126,7 @@ A successful capture or a positive presence verdict for that task re-arms its re
 The wake keeps its window key for routing.
 During recovery, the drain presents the latest loss row for every named task on a window, along with the latest unnamed loss and the latest other stale row for that window when present.
 Handle the presented wakes before running the drain's [printed acknowledgement](#recovery-episode-acknowledgement).
-The away daemon routes endpoint losses, steering-inbox alerts, and native Herdr blocked alerts directly to the escalation digest.
+The away daemon routes endpoint losses, Herdr and Zellij steering-inbox alerts, and native Herdr blocked alerts directly to the escalation digest.
 When the drain presents a Herdr or Zellij wedge alert, the away daemon includes it in the digest even if the pane's current owner declares a wait.
 The digest preserves the actionable status event selected during wedge triage or its first unreadable-status notice before the daemon records the corresponding status position or error receipt.
 For a tmux task with a declared wait, the daemon follows the pause cadence and surfaces any actionable status or first unreadable-status notice on its own.
@@ -277,6 +277,8 @@ Set `FM_CLAUDE_LIVE_E2E_KEEP=1` to retain the isolated transcripts and evidence.
 A bare legacy Zellij tab title can match another task's home-scoped title when both records name the same pane.
 A transient Zellij inventory read failure can let a retired record's legacy title match win ownership.
 If one of two tasks sharing a timer key is retired while a recheck is deferred, the surviving task can inherit the timer.
+A status signal for a task whose metadata was rolled back can match another live task sharing its timer key, which can postpone that task's pause reminder.
+If an idle secondmate takes a Herdr or Zellij pane before an earlier worker's queued stale wake drains, the away daemon can start a stale timer for the secondmate and later report a false wedge.
 If buffering an actionable alert fails and a later ordinary stale wake for the same pane arrives before the retry, the later wake can supersede the alert during the recovery drain.
 
 The goal is continuity without a Pi, omp, or OpenCode model-memory re-arm step.
