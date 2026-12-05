@@ -1383,11 +1383,15 @@ EOF
   make_fake_ps_claude "$fakebin"
   cat > "$fakebin/tmux" <<'SH'
 #!/usr/bin/env bash
-case "$*" in
-  'list-windows -t =fm-sess -F #{window_name}') printf 'fm-mate2\n' ;;
-  'display-message -p -t fm-sess:fm-mate #{pane_id}'|'display-message -p -t fm-sess:fm-mate2 #{pane_id}')
-    printf '%%1\n'
+case "${1:-}" in
+  -V) printf 'tmux 3.2\n'; exit 0 ;;
+  list-windows)
+    [ "${2:-}" = -a ] || printf '%s\n' '@2 fm-sess:fm-mate2' | fm_fake_tmux_window_ids "$@"
+    exit 0
     ;;
+esac
+case "$*" in
+  'list-panes -t @2 '*|'display-message -p -t @2 #{pane_id}') printf '%%1\n' ;;
   *) exit 1 ;;
 esac
 SH
@@ -1422,12 +1426,16 @@ SH
   # worker's process details.
   cat > "$fakebin/tmux" <<'SH'
 #!/usr/bin/env bash
-case "$*" in
-  'list-windows -t =fm-sess -F #{window_name}') printf 'fm-mate\nfm-mate2\n' ;;
-  'display-message -p -t fm-sess:fm-mate #{pane_id}'|'display-message -p -t fm-sess:fm-mate2 #{pane_id}')
-    printf '%%1\n'
+case "${1:-}" in
+  -V) printf 'tmux 3.2\n'; exit 0 ;;
+  list-windows)
+    [ "${2:-}" = -a ] || printf '%s\n' '@1 fm-sess:fm-mate' '@2 fm-sess:fm-mate2' | fm_fake_tmux_window_ids "$@"
+    exit 0
     ;;
-  *' -t fm-sess:fm-mate '*)
+esac
+case "$*" in
+  'list-panes -t @2 '*|'display-message -p -t @2 #{pane_id}') printf '%%1\n' ;;
+  *' -t fm-sess:fm-mate '*|*' -t @1 '*|*' -t @1')
     printf '%s\n' "$*" >> "$FM_TEST_TMUX_PROBE_LOG"
     case "$*" in
       *'#{pane_current_command}'*) printf 'claude\n' ;;
@@ -1454,10 +1462,10 @@ SH
   out=$(run_session_start "$home" "$root" "$fakebin:$base_without_tmux")
   assert_contains "$out" "endpoint: parked, copy retained (backend=tmux window=fm-sess:fm-mate)" \
     "the current park mark disappeared when tmux was unavailable"
-  assert_contains "$out" "endpoint: dead (backend=tmux window=fm-sess:stale-window)" \
+  assert_contains "$out" "endpoint: unknown (unreadable identity, backend=tmux window=fm-sess:stale-window)" \
     "the unavailable tmux executable made a stale park mark effective"
-  assert_contains "$out" "endpoint: dead (backend=tmux window=fm-sess:dead-window)" \
-    "the unmarked endpoint lost its dead verdict when tmux was unavailable"
+  assert_contains "$out" "endpoint: unknown (unreadable identity, backend=tmux window=fm-sess:dead-window)" \
+    "the unmarked endpoint did not keep the ordinary unreadable verdict when tmux was unavailable"
 
   pass "the current park mark remains visible when tmux is unavailable"
 }
