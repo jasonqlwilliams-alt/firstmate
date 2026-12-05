@@ -344,24 +344,33 @@ MD
 }
 
 test_configured_home_alias_resolves_filing_evidence() {
-  local dir data configured_home
+  local dir data configured_home case_variant separate_link=
   dir=$(make_case configured-home-alias)
   data="$dir/home/data"
   configured_home="$dir/packet-link"
   ln -s home "$configured_home"
+  case_variant="$dir/Packet-Link"
+  if [ ! -L "$case_variant" ]; then
+    ln -P "$configured_home" "$case_variant" || fail "could not create a second spelling of the same symlink"
+    separate_link="$dir/PACKET-LINK"
+    ln -s home "$separate_link"
+  fi
   mkdir "$data/archive-filed" "$data/symlink-target" "$dir/.tasks-axi"
   ln -s symlink-target "$data/linked-dir"
   touch "$data/bare.md" "$data/code.md" "$data/double.md" "$data/single.md" \
     "$data/angle.md" "$data/link.md" "$data/unfiled.md"
   {
-    printf '\n## Queued\n- [ ] alias-paths - See %s/data/bare.md and `%s/data/code.md`.\n' "$configured_home" "$configured_home"
+    printf '\n## Queued\n- [ ] alias-paths - See %s/data/bare.md and `%s/data/code.md`.\n' "$case_variant" "$case_variant"
     printf '  Also see "%s/data/double.md", \047%s/data/single.md\047, and <%s/data/angle.md>.\n' \
-      "$configured_home" "$configured_home" "$configured_home"
+      "$case_variant" "$case_variant" "$case_variant"
     printf '  See [the link](%s/data/link.md) and [the symlink](%s/data/linked-dir/report.md).\n' \
-      "$configured_home" "$configured_home"
-    printf '  This reference steps outside the home: [outside](%s/../home/data/unfiled.md).\n' "$configured_home"
+      "$case_variant" "$case_variant"
+    printf '  This reference steps outside the home: [outside](%s/../home/data/unfiled.md).\n' "$case_variant"
+    if [ -n "$separate_link" ]; then
+      printf '  This link uses a separate symlink: [other](%s/data/unfiled.md).\n' "$separate_link"
+    fi
   } >> "$data/backlog.md"
-  printf '[markdown]\narchive = "%s/data/history.md"\n' "$configured_home" > "$dir/home/.tasks.toml"
+  printf '[markdown]\narchive = "%s/data/history.md"\n' "$case_variant" > "$dir/home/.tasks.toml"
   printf '## Archived 2026-12-01\n- [x] archive-filed - archived\n' > "$data/history.md"
   stop_silently "$dir" "$NOW" FM_HOME="$configured_home"
   assert_alerts "$dir" 0

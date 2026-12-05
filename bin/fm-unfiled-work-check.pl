@@ -87,31 +87,33 @@ sub on_disk_component {
     return;
 }
 
+sub home_path_suffix {
+    my ($path, $prefix) = @_;
+    return unless defined $prefix;
+    return substr($path, length($prefix) + 1) if index($path, "$prefix/") == 0;
+    my @parts = split m{/}, substr($prefix, 1);
+    my ($leading, @aliases) = split m{/}, $path, @parts + 2;
+    return unless defined($leading) && $leading eq '' && @aliases == @parts + 1;
+    my $suffix = pop @aliases;
+    my $parent = '';
+    for my $part (@parts) {
+        my $alias = shift @aliases;
+        if ($alias ne $part) {
+            return unless path_case_key($alias) eq path_case_key($part);
+            my @requested = lstat("$parent/$alias");
+            return unless @requested && ($prefix ne $home || -d _);
+            my @actual = lstat("$parent/$part");
+            return unless @actual && $actual[0] == $requested[0] && $actual[1] == $requested[1];
+        }
+        $parent .= "/$part";
+    }
+    return $suffix;
+}
+
 sub home_local_path {
     my ($path) = @_;
-    my $suffix;
-    if (index($path, "$home/") == 0) {
-        $suffix = substr($path, length($home) + 1);
-    } elsif (defined($home_alias) && index($path, "$home_alias/") == 0) {
-        $suffix = substr($path, length($home_alias) + 1);
-    } else {
-        my @home_parts = split m{/}, substr($home, 1);
-        my ($leading, @aliases) = split m{/}, $path, @home_parts + 2;
-        return unless defined($leading) && $leading eq '' && @aliases == @home_parts + 1;
-        $suffix = pop @aliases;
-        my $parent = '';
-        for my $part (@home_parts) {
-            my $alias = shift @aliases;
-            if ($alias ne $part) {
-                return unless path_case_key($alias) eq path_case_key($part);
-                my @requested = lstat("$parent/$alias");
-                return unless @requested && -d _;
-                my @actual = lstat("$parent/$part");
-                return unless @actual && $actual[0] == $requested[0] && $actual[1] == $requested[1];
-            }
-            $parent .= "/$part";
-        }
-    }
+    my $suffix = home_path_suffix($path, $home) // home_path_suffix($path, $home_alias);
+    return unless defined $suffix;
     my $resolved = $home;
     for my $part (split m{/+}, $suffix) {
         next if $part eq '';

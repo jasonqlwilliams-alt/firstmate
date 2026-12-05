@@ -99,6 +99,7 @@ Path references and archive settings use the on-disk spelling when the volume re
 An absolute reference or archive setting can also use the configured `FM_HOME` path when it resolves to the same home.
 Outside Markdown link destinations, bare, quoted, angle-bracketed, and code-span paths must use the on-disk home prefix's Unicode normalization form to count as filing evidence.
 A different normalization form can raise an unfiled-work alert even on a volume that resolves both spellings.
+The check treats quoted prose as a literal span and skips Markdown links inside it.
 The directory name or standalone Markdown filename stem supplies the ID.
 A reference beneath a directory also files that directory.
 The check strips trailing slashes from path references and archive settings before resolving them, including when they name regular files.
