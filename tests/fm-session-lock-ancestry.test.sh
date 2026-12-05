@@ -1208,6 +1208,7 @@ assert_watcher_waits_for_shutdown_proof() {
 test_unbound_watch_arm_holds_claim_until_confirmed() {
   local mode=${1:-confirm} confirm_timeout=10 rc=0 expected_rc=1
   local home fakebin real_ln real_mv real_touch real_stat arm launcher paused_watcher i state predecessor= wake_reason=
+  local request_handoff=0
   home=$(launch_owner_home "watch-arm-$mode")
   case "$mode" in timeout|overdue) confirm_timeout=1 ;; esac
   fakebin=$(fm_fakebin "$home")
@@ -1285,19 +1286,21 @@ SH
       printf 'acked:downtime:fixture\n' > "$home/state/.watcher-down"
       wake_reason='check: process-event result captured: procevent:fixture:result'
       ;;
-    downtime|queued|late-queued)
+    downtime|queued|late-queued|ordinary-retry)
+      [ "$mode" != ordinary-retry ] || predecessor=$$
       [ "$mode" = late-queued ] || printf 'pending:downtime:fixture\n' > "$home/state/.watcher-down"
       if [ "$mode" = queued ]; then
         FM_HOME="$home" bash -ec '. "$1/fm-wake-lib.sh"; fm_wake_append check procevent:fixture:result "check: fixture result"' _ "$ROOT/bin" \
           || fail 'could not queue a process-event result'
       fi
-      if [ "$mode" != downtime ]; then
+      if [ "$mode" = queued ] || [ "$mode" = late-queued ]; then
         printf 'check: process-event result captured: procevent:fixture:result\n' > "$home/downtime-case"
       else
         printf 'check: rearm-resurface\n' > "$home/downtime-case"
       fi
       ;;
   esac
+  case "$mode" in handling-*) request_handoff=1 ;; esac
   if [ "$mode" = legacy ]; then
     rm "$home/config/session-lock-owner"
     rm "$home/state/.last-watcher-beat"
@@ -1320,7 +1323,7 @@ SH
   fi
   PATH="$fakebin:$PATH" FM_REAL_LN="$real_ln" FM_REAL_MV="$real_mv" FM_REAL_TOUCH="$real_touch" FM_REAL_STAT="$real_stat" \
     FM_HOME="$home" FM_ARM_CONFIRM_TIMEOUT="$confirm_timeout" \
-    FM_WATCH_PREDECESSOR_ARM_PID="$predecessor" \
+    FM_WATCH_PREDECESSOR_ARM_PID="$predecessor" FM_WATCH_REQUEST_HANDOFF="$request_handoff" \
     FM_POLL=1 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
     "$ROOT/bin/fm-watch-arm.sh" > "$home/arm.out" 2>&1 &
   arm=$!
@@ -1910,6 +1913,7 @@ if command -v node >/dev/null 2>&1 && [ "$(uname -s)" = Linux ]; then
   test_unbound_watch_arm_holds_claim_until_confirmed downtime
   test_unbound_watch_arm_holds_claim_until_confirmed queued
   test_unbound_watch_arm_holds_claim_until_confirmed late-queued
+  test_unbound_watch_arm_holds_claim_until_confirmed ordinary-retry
   test_unbound_watch_arm_holds_claim_until_confirmed handling-queued
   test_unbound_watch_arm_holds_claim_until_confirmed handling-retirement
   test_unbound_watch_arm_holds_claim_until_confirmed handling-empty

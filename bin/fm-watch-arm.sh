@@ -375,7 +375,7 @@ print_watch_output() {
 }
 
 handling_successor_generation() {
-  [ -n "${FM_WATCH_PREDECESSOR_ARM_PID:-}" ] || return 0
+  [ "$handling_requested" -eq 1 ] || return 0
   fm_recovery_marker_snapshot "$STATE/.watcher-down" || return 1
   case "$FM_RECOVERY_MARKER_TOKEN" in
     pending:downtime:*|pending:handling:*|announced:downtime:*|announced:handling:*) printf '%s' "${FM_RECOVERY_MARKER_TOKEN##*:}" ;;
@@ -574,11 +574,16 @@ child_out=$(mktemp "$STATE/.watch-arm-output.XXXXXX") || {
   echo "watcher: FAILED - no live watcher with a fresh beacon"
   exit 1
 }
-if [ -n "${FM_WATCH_PREDECESSOR_ARM_PID:-}" ]; then
-  FM_WATCH_HANDLING_SUCCESSOR=1 "$WATCH" >"$child_out" &
-else
-  "$WATCH" >"$child_out" &
+handling_requested=0
+watcher_handling=${FM_WATCH_HANDLING_SUCCESSOR:-0}
+if fm_session_owner_mode_active "$STATE"; then
+  [ "${FM_WATCH_REQUEST_HANDOFF:-0}" != 1 ] || handling_requested=1
+  watcher_handling=$handling_requested
+elif [ -n "${FM_WATCH_PREDECESSOR_ARM_PID:-}" ]; then
+  handling_requested=1
+  watcher_handling=1
 fi
+FM_WATCH_HANDLING_SUCCESSOR="$watcher_handling" "$WATCH" >"$child_out" &
 child=$!
 cycle_begin "$child" started "$(fm_pid_identity "$child" 2>/dev/null || true)"
 
@@ -659,7 +664,7 @@ while :; do
         echo "watcher: started pid=$child (beacon fresh) recovery-generation=$handling_generation"
       else
         echo "watcher: started pid=$child (beacon fresh)"
-        if [ -n "${FM_WATCH_PREDECESSOR_ARM_PID:-}" ] && fm_session_owner_mode_active "$STATE" \
+        if [ "$handling_requested" -eq 1 ] && fm_session_owner_mode_active "$STATE" \
           && ! fm_watcher_release_handling_wait "$STATE" "$child"; then
           stop_child || true
           echo "watcher: FAILED - could not release the handling successor"

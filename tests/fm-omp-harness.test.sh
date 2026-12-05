@@ -537,6 +537,7 @@ if [ ! -e "${FM_HOME:?}/state/.e2e-fired" ]; then
   printf 'signal: omp-e2e done\n'
   exit 0
 fi
+[ "${FM_WATCH_REQUEST_HANDOFF:-0}" = 1 ] || exit 2
 if [ "$FM_TEST_HANDOFF" = waiting ]; then
   mkdir "$FM_HOME/state/.watch.lock"
   printf '%s\n' "$$" > "$FM_HOME/state/.watch.lock/awaiting-handling"

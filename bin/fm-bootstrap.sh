@@ -354,6 +354,16 @@ fleet_sync_relay_all_output() {
 }
 
 FLEET_SYNC_REAP_RC=76
+fleet_sync_group_quiet() {
+  local group=$1 snapshot
+  snapshot=$(ps -ax -o pgid= -o stat= 2>/dev/null) || return 1
+  [ -n "$snapshot" ] || return 1
+  awk -v group="$group" '
+    NF != 2 || $1 !~ /^[0-9]+$/ { exit 1 }
+    $1 == group && $2 !~ /^[ZXx]/ { exit 1 }
+  ' <<< "$snapshot"
+}
+
 fleet_sync() (
   [ -x "$FM_ROOT/bin/fm-fleet-sync.sh" ] || return 0
   [ -d "$PROJECTS" ] || return 0
@@ -375,7 +385,11 @@ fleet_sync() (
     if [ "$elapsed" -ge "$timeout" ]; then
       kill -TERM "-$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true
       if [ -n "${FM_BOOTSTRAP_NETWORK_LOCK_GEN:-}" ]; then
-        sleep "$FM_SWEEP_TERM_GRACE_SECONDS"
+        grace_checks=$((FM_SWEEP_TERM_GRACE_SECONDS * 10))
+        while [ "$grace_checks" -gt 0 ] && ! fleet_sync_group_quiet "$pid"; do
+          sleep 0.1
+          grace_checks=$((grace_checks - 1))
+        done
       else
         wait "$pid" 2>/dev/null || true
       fi
@@ -393,7 +407,7 @@ fleet_sync() (
 
   fleet_sync_relay_filtered_output "$tmp"
   rm -f "$tmp"
-  if [ -n "${FM_BOOTSTRAP_NETWORK_LOCK_GEN:-}" ] && kill -0 -- "-$pid" 2>/dev/null; then
+  if [ -n "${FM_BOOTSTRAP_NETWORK_LOCK_GEN:-}" ] && ! fleet_sync_group_quiet "$pid"; then
     return "$FLEET_SYNC_REAP_RC"
   fi
 )

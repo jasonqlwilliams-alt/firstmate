@@ -1386,6 +1386,7 @@ if [ "$count" -eq 1 ]; then
   printf 'signal: synthetic actionable close\n'
   exit 0
 fi
+[ "${FM_WATCH_REQUEST_HANDOFF:-0}" = 1 ] || exit 2
 if [ "$FM_TEST_HANDOFF" = waiting ]; then
   mkdir "$FM_HOME/state/.watch.lock"
   printf '%s\n' "$$" > "$FM_HOME/state/.watch.lock/awaiting-handling"
@@ -1757,7 +1758,7 @@ test_pi_established_empty_close_honors_retry_limit() {
   plugin="$repo/.pi/extensions/fm-primary-pi-watch.ts"
   cat > "$repo/bin/fm-watch-arm.sh" <<'SH'
 #!/usr/bin/env bash
-printf 'arm=%s\n' "$$" >> "${FM_ARM_LOG:?}"
+printf 'arm=%s predecessor=%s handoff=%s\n' "$$" "${FM_WATCH_PREDECESSOR_ARM_PID:-none}" "${FM_WATCH_REQUEST_HANDOFF:-0}" >> "${FM_ARM_LOG:?}"
 printf 'watcher: started pid=%s (beacon fresh)\n' "$$"
 exit 0
 SH
@@ -1789,6 +1790,12 @@ const rows = existsSync(process.env.FM_ARM_LOG)
   ? readFileSync(process.env.FM_ARM_LOG, "utf8").trim().split("\n")
   : [];
 if (rows.length !== 3) throw new Error(`retry limit launched ${rows.length} arm cycles: ${rows.join(" | ")}`);
+for (let i = 1; i < rows.length; i += 1) {
+  const previous = rows[i - 1].match(/^arm=(\d+) /)?.[1];
+  if (!previous || !rows[i].endsWith(`predecessor=${previous} handoff=0`)) {
+    throw new Error(`ordinary retry did not preserve its predecessor without requesting handoff: ${rows[i]}`);
+  }
+}
 if (!prompt.includes("after 2 retries")) throw new Error(`retry exhaustion was not surfaced: ${prompt}`);
 EOF
 )
@@ -3346,6 +3353,7 @@ if [ "$count" -eq 1 ]; then
   printf 'signal: synthetic wake\n'
   exit 0
 fi
+[ "${FM_WATCH_REQUEST_HANDOFF:-0}" = 1 ] || exit 2
 if [ "$FM_TEST_HANDOFF" = waiting ]; then
   mkdir "$FM_HOME/state/.watch.lock"
   printf '%s\n' "$$" > "$FM_HOME/state/.watch.lock/awaiting-handling"
@@ -3825,7 +3833,7 @@ test_opencode_established_empty_close_honors_retry_limit() {
   : > "$home/state/task.meta"
   cat > "$repo/bin/fm-watch-arm.sh" <<'SH'
 #!/usr/bin/env bash
-printf 'arm=%s\n' "$$" >> "${FM_ARM_LOG:?}"
+printf 'arm=%s predecessor=%s handoff=%s\n' "$$" "${FM_WATCH_PREDECESSOR_ARM_PID:-none}" "${FM_WATCH_REQUEST_HANDOFF:-0}" >> "${FM_ARM_LOG:?}"
 printf 'watcher: started pid=%s (beacon fresh)\n' "$$"
 exit 0
 SH
@@ -3857,6 +3865,12 @@ const rows = existsSync(process.env.FM_ARM_LOG)
   ? readFileSync(process.env.FM_ARM_LOG, "utf8").trim().split("\n")
   : [];
 if (rows.length !== 3) throw new Error(`retry limit launched ${rows.length} arm cycles: ${rows.join(" | ")}`);
+for (let i = 1; i < rows.length; i += 1) {
+  const previous = rows[i - 1].match(/^arm=(\d+) /)?.[1];
+  if (!previous || !rows[i].endsWith(`predecessor=${previous} handoff=0`)) {
+    throw new Error(`ordinary retry did not preserve its predecessor without requesting handoff: ${rows[i]}`);
+  }
+}
 if (!prompt.includes("after 2 retries")) throw new Error(`retry exhaustion was not surfaced: ${prompt}`);
 EOF
 )

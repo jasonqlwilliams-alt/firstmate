@@ -1394,7 +1394,7 @@ test_startup_only_group_timeout_preserves_claim() {
 test_continuing_sweep_cannot_outlive_its_claim() {
   local rec home root log daemon daemon_state deadline summary_sleep summary_limit clone object i budget began elapsed herdr_pid_file
   local scan_failure claim_owner command output rc attempts contender failure base_home attempts_file reason survivor rollback
-  local cases=(inner outer fleet fleet-stopped fleet-orphan)
+  local cases=(inner outer fleet fleet-tight fleet-stopped fleet-orphan)
   rec=$(new_world continuing-sweep-claim)
   IFS='|' read -r home root log <<< "$rec"
   mkdir -p "$home/config"
@@ -1572,6 +1572,7 @@ JS
     if [[ "$deadline" = fleet* ]]; then
       clone=fleet
       budget=12
+      [ "$deadline" != fleet-tight ] || budget=3
       rollback=1
       rm -f "$home/refresh-rollback"
     fi
@@ -1668,7 +1669,8 @@ JS
         'a clone-only timeout marked the whole stage incomplete'
       assert_equals 0 "$(sed -n 's/^rc=//p' "$home/state/.startup-network.status")" \
         'a clone-only timeout published an unsuccessful stage'
-      [ "$elapsed" -lt "$budget" ] || fail "the clone-refresh timeout waited for the network deadline"
+      [ "$deadline" = fleet-tight ] || [ "$elapsed" -lt "$budget" ] \
+        || fail "the clone-refresh timeout waited for the network deadline"
       if [ "$deadline" = fleet-orphan ]; then
         assert_no_grep 'bootstrap refresh timed out' "$home/state/.startup-network.report" \
           'the reaper falsely reported a clone timeout after successful shell exit'
