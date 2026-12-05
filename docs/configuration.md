@@ -141,9 +141,30 @@ Ordinary dead-direct-report recovery is owned by `stuck-crewmate-recovery`, whil
 ## Launch-bound session ownership (config/session-lock-owner)
 
 The gitignored per-home file `config/session-lock-owner` enables launch-bound ownership when it contains `launch-v1`.
-Leave it absent in every primary and secondmate home for this release.
-Before enabling any home, unbound recovery must retain the acquisition claim through its mutations, continuing network sweeps must end before their claim can be reclaimed, and worker delegation must verify the caller as well as the claim holder.
-Once those requirements are met, enable it only on a clean restart after every lock writer and authority reader for the home understands the generation record, including startup and watcher scripts, hook registrations, and loaded extensions.
+Leave it absent in every primary and secondmate home until that home is deliberately enabled as described below.
+When no session owner is live, unbound recovery holds the acquisition claim through its recovery command, and a launch waits for that claim.
+An unbound watcher start holds the claim until startup recovery and the first beacon are complete, or until failed-start cleanup finishes.
+A watcher checks for a change of owner before its next poll or push event, and a replacement session rejects a watcher started under a different owner.
+If an unbound watcher passes the owner check before a replacement session publishes, an in-flight action such as a pane doorbell, a push-handling write, or shutdown recovery publication can still complete, and the watcher exits at its next cycle if it is still running.
+On restart the claim also covers the bounded wait for the predecessor's shutdown.
+If the predecessor or an initializing watcher exceeds its shutdown window, the arm refuses the restart or stop and reports its PID and process state for manual shutdown.
+The acquisition claim stays held until the watcher has exited or its process identity has changed.
+If an unrelated process reuses the PID in a pre-enablement watcher record that lacks a start token, restart can keep the acquisition claim held and report that PID as an unproven watcher shutdown.
+See [watcher continuity](watcher-continuity.md#actionable-wake-ordering) for the handling handoff and retry behavior.
+If removing the acquisition claim fails, a watcher arm can report ready while it still holds the claim, leaving a later sweep or launch waiting until the arm exits.
+Local Git fetches and fast-forwards in a claimed network sweep run their automatic maintenance in the foreground.
+A continuing network sweep holds its claim through cleanup of the local clone-refresh group on a clone timeout or of the whole local sweep process session on a network or whole-sweep timeout.
+If the final scan cannot prove that whole-sweep cleanup succeeded, the sweep stops retrying and keeps the acquisition claim held.
+Check `bin/fm-startup-network.sh report` for the cleanup diagnostic and its host restart instructions, as a sweep held in cleanup produces no wake.
+A process group first discovered after the cleanup window keeps the claim held until manual recovery if the final scan still finds it running.
+When the whole-sweep deadline fires while a clone refresh is stopped, cleanup can kill the refresh without resuming it for rollback, leaving a Git lock that the next refresh may need to recover.
+A clone-refresh timeout leaves a diagnostic in the report and allows the stage to report completion if the other checks finish.
+A slow cleanup scan after clone refresh can push the startup network stage past its deadline and leave it reported as incomplete, with the acquisition claim held until cleanup proves the clone group has stopped.
+The verifier checks the current session generation and live claim holder, and accepts only that worker and its current descendants.
+The [Herdr server launch](herdr-backend.md#current-transport-behavior) covers server lifetime during continuing-sweep recovery.
+A remote secondmate's in-flight fetch or fast-forward can finish after the local sweep deadline releases the claim.
+The remote worker checks for cancellation on its next poll and stops the job if it is still running.
+The tmux worker-container launch clears the launch binding before starting a tmux server or opening a worker window.
 Removing the setting alone leaves the published format sealed.
 Retire the versioned owner and its sealed record before downgrading to a build that only reads legacy locks.
 A writable home must stay in one host and PID namespace.
@@ -159,6 +180,19 @@ Use a launch-bound session to handle wakes or supervise the home afterward.
 
 The [session-start adapter guide](sessionstart-nudge.md#source-routing) covers completion and re-emission.
 [`bin/fm-session-lock-record-lib.sh`](../bin/fm-session-lock-record-lib.sh) owns the record format and process liveness proof.
+
+### Enabling a home at a clean restart
+
+Enable one home at a time; each secondmate home has its own setting.
+
+1. Save the session, then stop it while no worker launch, teardown, merge, or startup sweep is under way. Confirm the old harness processes have exited, `bin/fm-lock.sh status` reports the lock free or stale, and `bin/fm-startup-network.sh report` shows no running stage or held cleanup claim.
+2. Stop any independently running supervision for the home through its normal owner path and confirm it has exited.
+   This includes a legacy away daemon started by `bin/fm-afk-start.sh`, which is stopped through `bin/fm-afk-launch.sh stop`.
+3. Bring the stopped home to a build that contains the guarantees above, including its startup and watcher scripts, hook registrations, and harness extensions. Write `launch-v1` to `config/session-lock-owner`.
+4. Start the session through its adapter and confirm the startup digest is present. Run `bin/fm-session-start.sh` from that session only if the adapter did not produce the digest.
+   The digest must show `lock acquired: launch pid` for a launcher-bound session or `lock acquired: native pid` when the adapter binds from the continuing engine.
+   Run `bin/fm-lock.sh verify` from that session and confirm it prints a 64-character generation.
+5. If verification fails, stop the session and resolve the failure before any other session starts.
 
 ## Repository delivery policy (config/repository-policy.json)
 
@@ -1470,8 +1504,13 @@ FM_TURN_GAP_LOG=        # Claude watcher-gap stop log path; defaults to turn-gap
 FM_CLAUDE_TURNEND_BLOCK_BUDGET=3   # consecutive --claude guard re-blocks before the verified one-time attended fail-open; safely below Claude Code's 8-block override
 FM_ARM_CONFIRM_TIMEOUT=10   # seconds fm-watch-arm waits to confirm a fresh watcher before reporting FAILED; default 30 on Git Bash/MSYS
 FM_ARM_ATTACH_POLL=0.5  # seconds between checks while fm-watch-arm is attached to an existing healthy watcher cycle
-FM_OPENCODE_ARM_READY_TIMEOUT_MS=12000   # milliseconds the OpenCode primary watcher plugin waits for an arm attempt to report started, healthy, wake, or failure; default 35000 on Windows to stay above the MSYS confirm budget
-FM_PI_ARM_READY_TIMEOUT_MS=12000   # milliseconds the Pi watcher extension waits for a successor arm to report started or attached; default 35000 on Windows to stay above the MSYS confirm budget
+# The readiness timeout defaults to 12,000 ms, or 35,000 ms on Windows, in homes without launch-bound ownership.
+# In launch-bound homes, it defaults to 202,000 ms, or 225,000 ms on Windows.
+# The extra time on Windows lets a slow Git Bash/MSYS watcher finish confirmation before the adapter retires its arm.
+# Copying the shorter legacy values into a launch-bound home's environment overrides the longer defaults and can retire an arm while it waits for a startup sweep.
+# FM_OPENCODE_ARM_READY_TIMEOUT_MS=   # OpenCode waits for an arm attempt to report started, healthy, wake, or failure.
+# FM_PI_ARM_READY_TIMEOUT_MS=         # Pi waits for a successor arm to report started or attached.
+# FM_OMP_ARM_READY_TIMEOUT_MS=        # omp waits for a successor arm to report started or attached.
 FM_WATCH_ARM_RETIRE_TIMEOUT_MS=1000   # milliseconds Pi/OpenCode wait for an unready successor arm to exit before abandoning retries
 FM_WATCH_REARM_RETRY_BASE_MS=250   # Pi/OpenCode adapter base delay for continuity restoration retries
 FM_WATCH_REARM_RETRY_MAX_MS=4000   # Pi/OpenCode adapter cap for exponential continuity retry delay
