@@ -39,13 +39,11 @@ fm_backend_tmux_exact_pane() {  # <session:window>
   printf '%s\n' "$pane"
 }
 
-# fm_backend_tmux_capture: bounded plain-text pane capture of exactly the
-# recorded window (fm_tmux_exact_target, bin/fm-tmux-lib.sh), so a closed
-# window reads as missing even when a prefix-named neighbour survives.
+# Bounded plain-text capture of the recorded worker pane.
 fm_backend_tmux_capture() {  # <target> <lines> [explicit]
   local target
   if target=$(fm_tmux_exact_target "$1" "${3:-}"); then
-    tmux capture-pane -p -t "$target" -S -"$2"
+    fm_tmux_pane_command "$target" capture-pane -p -S -"$2"
   else
     case $? in
       1) echo "error: tmux window $1 not found" >&2 ;;
@@ -59,23 +57,22 @@ fm_backend_tmux_target_exists() {  # <target> [explicit]
   local target diagnostic
   target=$(fm_tmux_exact_target "$@") || return $?
   if [ "${2:-}" = explicit ]; then
-    diagnostic=$(tmux capture-pane -p -t "$target" -S 0 -E 0 2>&1 >/dev/null) && return 0
+    diagnostic=$(fm_tmux_pane_command "$target" capture-pane -p -S 0 -E 0 2>&1 >/dev/null) && return 0
   else
-    diagnostic=$(tmux list-panes -t "$target" -F '#{pane_id}' 2>&1 >/dev/null) && return 0
+    diagnostic=$(fm_tmux_pane_command "$target" list-panes -F '#{pane_id}' 2>&1 >/dev/null) && return 0
   fi
   fm_tmux_read_failure_status "$diagnostic"
 }
 
-# fm_backend_tmux_send_key: one named key.
 fm_backend_tmux_send_key() {  # <target> <key> [explicit]
-  fm_backend_tmux_target_exists "$1" "${3:-}" || return $?
-  tmux send-keys -t "$1" "$2"
+  local target=$1 mode=${3:-}
+  if [ "$FM_TMUX_RELAUNCH_ROUTING" = 0 ]; then
+    target=$(fm_tmux_exact_target "$target" "$mode") || return $?
+  fi
+  fm_backend_tmux_target_exists "$target" "$mode" || return $?
+  fm_tmux_pane_command "$target" send-keys "$2"
 }
 
-# fm_backend_tmux_send_text_submit: type <text> into <target> once, then
-# submit with Enter, retried (Enter only, never retyped) until the composer
-# clears. Re-exports fm_tmux_submit_core (bin/fm-tmux-lib.sh) verbatim; see
-# that file for the composer-verification contract and echoed verdicts.
 fm_backend_tmux_send_text_submit() {  # <target> <text> <retries> <enter-sleep> <settle> [explicit]
   fm_tmux_submit_core "$@"
 }
@@ -87,6 +84,40 @@ fm_backend_tmux_launch_session() {
     [ -n "$session" ] || return 1
   fi
   printf '%s\n' "$session"
+}
+
+FM_TMUX_SESSION_FORMAT='#{pid}:#{start_time}:#{session_id}'
+FM_TMUX_SESSION_PATTERN='^[0-9]+:[0-9]+:(\$[0-9]+)$'
+
+fm_backend_tmux_session_name_match() {
+  local session=$1 prefix literal=
+  while [[ "$session" == *['#,}']* ]]; do
+    prefix=${session%%['#,}']*}
+    session=${session#"$prefix"}
+    literal+="$prefix#{=-1;l:#${session:0:1}}"
+    session=${session:1}
+  done
+  printf '#{==:#{session_name},%s%s}' "$literal" "$session"
+}
+
+fm_backend_tmux_session_binding() {  # <literal-session-name>
+  local session_match inventory row binding=
+  session_match=$(fm_backend_tmux_session_name_match "$1")
+  if ! inventory=$(tmux list-sessions -F "#{?$session_match,$FM_TMUX_SESSION_FORMAT,}" 2>&1); then
+    fm_tmux_read_failure_status "$inventory"
+    return $?
+  fi
+  while IFS= read -r row; do
+    [ -n "$row" ] || continue
+    [[ -z "$binding" && "$row" =~ $FM_TMUX_SESSION_PATTERN ]] || return 2
+    binding=$row
+  done <<< "$inventory"
+  [ -n "$binding" ] || return 1
+  printf '%s\n' "$binding"
+}
+
+fm_backend_tmux_session_match() {  # <literal-session-name> <session-binding>
+  printf '#{&&:#{==:%s,%s},%s}' "$FM_TMUX_SESSION_FORMAT" "$2" "$(fm_backend_tmux_session_name_match "$1")"
 }
 
 # fm_backend_tmux_container_ensure: reuse the current tmux session when
@@ -114,33 +145,53 @@ fm_backend_tmux_container_ensure() {  # [session]
   printf '%s\n' "$session"
 }
 
-# fm_backend_tmux_create_task: create the task's window in <proj-abs>,
-# refusing an existing <window-name> in <session>. Mirrors fm-spawn.sh's
-# duplicate-check-then-new-window sequence, including the exact error text
-# (session:window, matching how fm-spawn.sh composed its own $T). Prints the
-# created window's stable window id on stdout for the caller to target.
-#
-# Robustness (fm-spawn tmux window handling under a non-default captain config):
-#   - Capture a STABLE window id with -P -F '#{window_id}', and let tmux append
-#     at the next free index by targeting the session with a trailing colon
-#     ("=$ses:"), so a non-default base-index (e.g. base-index 1) cannot collide.
-#   - PIN the window name by disabling automatic-rename and allow-rename on the
-#     new window: the captain's tmux may rename the window away from fm-<id> once
-#     treehouse cd's into the worktree, which would break name-based targeting.
-# The returned window id lets callers target the window even if its name is ever
-# lost, so worktree discovery cannot fall back to the active client's window.
-fm_backend_tmux_create_task() {  # <session> <window-name> <proj-abs> -> prints window id
-  local ses=$1 wname=$2 proj_abs=$3 wid
-  if tmux list-windows -t "=$ses:" -F '#{window_name}' | grep -qx "$wname"; then
+fm_backend_tmux_create_task() {  # <session-name> <window-name> <proj-abs> [session-binding]
+  local ses=$1 wname=$2 proj_abs=$3 binding=${4:-} selector="=$1:" format target inventory receipt resolved
+  local -a match=(-qx)
+  if [ "$FM_TMUX_RELAUNCH_ROUTING" = 0 ]; then
+    if [ -z "$binding" ]; then
+      binding=$(fm_backend_tmux_session_binding "$ses") || {
+        echo "error: cannot resolve literal tmux session $ses" >&2
+        return 1
+      }
+    fi
+    [[ "$binding" =~ $FM_TMUX_SESSION_PATTERN ]] || return 1
+    selector="${BASH_REMATCH[1]}:"
+    format="$FM_TMUX_PANE_FORMAT:#{session_name}"
+    inventory=$(fm_tmux_guarded_command "$selector" "$(fm_backend_tmux_session_match "$ses" "$binding")" \
+      list-windows -t "$selector" -F '#{window_name}') || return 1
+    match=(-Fxq)
+  else
+    format='#{window_id}'
+    inventory=$(tmux list-windows -t "$selector" -F '#{window_name}') || true
+  fi
+  if grep "${match[@]}" -- "$wname" <<< "$inventory"; then
     echo "error: window $ses:$wname already exists" >&2
     return 1
   fi
-  wid=$(
-    fm_session_owner_clear && tmux new-window -dP -F '#{window_id}' -t "=$ses:" -n "$wname" -c "$proj_abs"
+  receipt=$(
+    fm_session_owner_clear && tmux new-window -dP -F "$format" -t "$selector" -n "$wname" -c "$proj_abs"
   ) || return 1
-  tmux set-window-option -t "$wid" automatic-rename off 2>/dev/null || true
-  tmux set-window-option -t "$wid" allow-rename off 2>/dev/null || true
-  printf '%s\n' "$wid"
+  target=$receipt
+  if [ "$FM_TMUX_RELAUNCH_ROUTING" = 0 ]; then
+    target=${receipt%:*}
+    [[ $target =~ $FM_TMUX_PANE_PATTERN ]] || return 1
+    if [ "${BASH_REMATCH[1]}:${BASH_REMATCH[2]}:${BASH_REMATCH[3]}" != "$binding" ] \
+       || [ "${receipt##*:}" != "$ses" ]; then
+      fm_tmux_pane_command "$target" kill-window 2>/dev/null || true
+      echo "error: tmux session changed while creating window $ses:$wname" >&2
+      return 1
+    fi
+  fi
+  fm_tmux_pane_command "$target" set-window-option automatic-rename off 2>/dev/null || true
+  fm_tmux_pane_command "$target" set-window-option allow-rename off 2>/dev/null || true
+  if [ "$FM_TMUX_RELAUNCH_ROUTING" = 0 ] &&
+     { ! resolved=$(fm_tmux_exact_target "$ses:$wname") || [ "$resolved" != "$target" ]; }; then
+    fm_tmux_pane_command "$target" kill-window 2>/dev/null || true
+    echo "error: tmux route $ses:$wname does not uniquely identify the created pane" >&2
+    return 1
+  fi
+  printf '%s\n' "$target"
 }
 
 # fm_backend_tmux_current_path: used by spawn to discover the worktree from
@@ -148,83 +199,77 @@ fm_backend_tmux_create_task() {  # <session> <window-name> <proj-abs> -> prints 
 fm_backend_tmux_current_path() {  # <target>
   local target
   target=$(fm_tmux_exact_target "$1") || return 1
-  tmux display-message -p -t "$target" '#{pane_current_path}' 2>/dev/null
+  fm_tmux_pane_command "$target" display-message -p '#{pane_current_path}' 2>/dev/null
 }
 
-# fm_backend_tmux_send_text_line: send one line of TEXT then Enter, with no
-# composer verification - used for the fixed spawn-time commands
-# (`treehouse get`, the GOTMPDIR export) that already ran this exact sequence
-# inline in fm-spawn.sh. Mirrors `tmux send-keys -t "$T" "<text>" Enter`.
+# Send a fixed spawn command and one named Enter in the same tmux command.
 fm_backend_tmux_send_text_line() {  # <target> <text>
-  tmux send-keys -t "$1" "$2" Enter
+  fm_tmux_pane_command "$1" send-keys "$2" Enter
 }
 
-# fm_backend_tmux_send_literal: send TEXT as literal bytes with no
-# submission - the caller sends Enter separately (fm-spawn.sh's launch-command
-# send pauses between the literal send and Enter for the harness to settle).
-# Mirrors `tmux send-keys -t "$T" -l "<text>"`.
-fm_backend_tmux_send_literal() {  # <target> <text>
-  tmux send-keys -t "$1" -l "$2"
+fm_backend_tmux_send_literal() {  # <target> <text> [explicit]
+  local target=$1
+  if [ "$FM_TMUX_RELAUNCH_ROUTING" = 0 ]; then
+    target=$(fm_tmux_exact_target "$target" "${3:-}") || return $?
+  fi
+  fm_tmux_pane_command "$target" send-keys -l "$2"
 }
 
-# fm_backend_tmux_kill: remove one explicitly named task window, best-effort.
+# fm_backend_tmux_kill: remove one recorded or bound task window, best-effort.
 # Empty, omitted, and malformed targets return nonzero before invoking tmux so
 # tmux can never interpret an empty target as the caller's current window.
-fm_backend_tmux_kill() {  # <target>
-  local target=${1:-} session window
-  case "$target" in
-    *:*)
-      session=${target%%:*}
-      window=${target#*:}
-      ;;
-    *) return 1 ;;
-  esac
-  case "$session:$window" in
-    :*|*:|*:*:*) return 1 ;;
-  esac
-  tmux kill-window -t "=$session:=$window" 2>/dev/null || true
+fm_backend_tmux_kill() {  # <recorded-or-bound-target>
+  local target=${1:-}
+  case "$target" in *:*) ;; *) return 1 ;; esac
+  if [ "$FM_TMUX_RELAUNCH_ROUTING" = 1 ]; then
+    case "$target" in :*|*:|*:*:*) return 1 ;; esac
+    tmux kill-window -t "=${target%%:*}:=${target#*:}" 2>/dev/null || true
+  elif target=$(fm_tmux_exact_target "$target"); then
+    fm_tmux_pane_command "$target" kill-window 2>/dev/null || true
+  else
+    [ "$?" -eq 1 ]
+  fi
 }
 
-# fm_backend_tmux_kill_created: close the window an aborted spawn created,
-# identified by the `@<id>` its creation returned, only while that same window
-# still carries the recorded session and window name. Window ids are unique
-# only within one tmux server lifetime, so after a server restart the same id
-# can name another home's window. The id, session name and window name are
-# compared and the window closed inside one tmux command, so nothing can
-# change between the check and the close; any mismatch, malformed argument or
-# missing window leaves every window open. Status: nonzero when the guarded
-# command could not run; a zero status does not prove the window closed.
-fm_backend_tmux_kill_created() (  # <session:window> <@window-id>
-  local target=${1:-} id=${2:-} session window condition
+# Close an aborted spawn's created window only while its identity and
+# recorded names still match. Relaunch retains its native window-ID guard.
+# A zero status does not prove the window closed.
+fm_backend_tmux_kill_created() (  # <session:window> <creation-binding-or-window-id>
+  local target=${1:-} id=${2:-} session window condition context pane identity=''
   case "$target" in
     :*|*:|*:*:*) return 1 ;;
     *:*) session=${target%%:*}; window=${target#*:} ;;
     *) return 1 ;;
   esac
-  [[ "$id" =~ ^@[0-9]+$ ]] || return 1
-  condition="#{&&:#{==:#{window_id},$id},#{&&:#{==:#{session_name},$(fm_tmux_format_literal "$session")},#{==:#{window_name},$(fm_tmux_format_literal "$window")}}}"
+  if [[ "$id" =~ $FM_TMUX_PANE_PATTERN ]]; then
+    context="${BASH_REMATCH[3]}:${BASH_REMATCH[4]}"
+    identity="${BASH_REMATCH[1]}:${BASH_REMATCH[2]}:$context"
+    pane=${BASH_REMATCH[5]}
+  elif [[ "$id" =~ ^@[0-9]+$ ]]; then
+    context=$id
+  else
+    return 1
+  fi
+  condition="#{&&:$(fm_backend_tmux_session_name_match "$session"),#{==:#{window_name},$(fm_tmux_format_literal "$window")}}"
   # shellcheck source=bin/fm-timeout-lib.sh
   . "$FM_BACKEND_LIB_DIR/fm-timeout-lib.sh" || return 1
-  fm_run_timed --kill 5 tmux if-shell -F -t "$id" "$condition" "kill-window -t $id" 2>/dev/null
+  if [ -n "$identity" ]; then
+    condition="#{&&:$(fm_tmux_pane_binding_matches "$identity" "$pane"),$condition}"
+    fm_run_timed --kill 5 tmux if-shell -F -t "$context" "$condition" "kill-window -t '$context'" 2>/dev/null
+  else
+    condition="#{&&:#{==:#{window_id},$id},$condition}"
+    fm_run_timed --kill 5 tmux if-shell -F -t "$context" "$condition" "kill-window -t $id" 2>/dev/null
+  fi
 )
 
 # Teardown snapshots the exact window and every pane PID before checking
 # caller ancestry. The server compares that snapshot again before closing.
 FM_TMUX_CLOSE_SNAPSHOT_FORMAT='#{window_id}:#{pid}:#{session_id}:#{window_name}:#{P:#{pane_pid}:#{pane_id}:#{pane_tty}:}'
 FM_TMUX_CLOSE_SNAPSHOT_PATTERN='^@[0-9]+:[1-9][0-9]*:\$[0-9]+:[a-zA-Z0-9._-]+:([1-9][0-9]*:%[0-9]+:/dev/[[:alnum:]][[:alnum:]/._-]*:)+$'
-fm_backend_tmux_close_session_match() {
-  local session=$1 prefix literal=
-  while [[ "$session" == *['#,}']* ]]; do
-    prefix=${session%%['#,}']*}
-    session=${session#"$prefix"}
-    literal+="$prefix#{=-1;l:#${session:0:1}}"
-    session=${session:1}
-  done
-  printf '#{==:#{session_name},%s%s}' "$literal" "$session"
-}
 
-fm_backend_tmux_close_snapshot() {  # <session:window>
-  local target=$1 window=${1#*:} session_match inventory row window_count rows=0 snapshot=
+fm_backend_tmux_close_snapshot() {  # <session:window> [bound-pane]
+  local target=$1 window=${1#*:} binding=${2:-} session_binding session_id session_match
+  local inventory row window_count rows=0 snapshot=
   case "$target" in
     *:*:*|:*|*:) return 1 ;;
     *:*) ;;
@@ -232,8 +277,15 @@ fm_backend_tmux_close_snapshot() {  # <session:window>
   esac
   # Keep the literal task window name safe to interpolate into a tmux format.
   [[ "$window" =~ ^[a-zA-Z0-9._-]+$ ]] || return 1
-  session_match=$(fm_backend_tmux_close_session_match "${target%%:*}")
-  inventory=$(tmux list-windows -t "=${target%%:*}:" \
+  if [ -n "$binding" ]; then
+    [[ "$binding" =~ $FM_TMUX_PANE_PATTERN ]] || return 1
+    session_binding="${BASH_REMATCH[1]}:${BASH_REMATCH[2]}:${BASH_REMATCH[3]}"
+  else
+    session_binding=$(fm_backend_tmux_session_binding "${target%%:*}") || return 1
+  fi
+  session_id=${session_binding##*:}
+  session_match=$(fm_backend_tmux_session_match "${target%%:*}" "$session_binding")
+  inventory=$(tmux list-windows -t "$session_id:" \
     -F "#{?#{&&:$session_match,#{==:#{window_name},$window}},$FM_TMUX_CLOSE_SNAPSHOT_FORMAT,-}|#{E:session_windows}" 2>/dev/null) || return 1
   window_count=${inventory%%$'\n'*}
   window_count=${window_count##*|}
@@ -250,14 +302,20 @@ fm_backend_tmux_close_snapshot() {  # <session:window>
   printf '%s\n' "$snapshot"
 }
 
-fm_backend_tmux_close_if_unchanged() {  # <session:window> <verified-close-snapshot>
-  local target=$1 snapshot=$2 window_id session_id window_name scoped_target result
+fm_backend_tmux_close_if_unchanged() {  # <session:window> <verified-close-snapshot> [bound-pane]
+  local target=$1 snapshot=$2 binding=${3:-} window_id server_pid session_id window_name scoped_target result
   local session_match snapshot_match matching_windows
   [[ "$snapshot" =~ $FM_TMUX_CLOSE_SNAPSHOT_PATTERN ]] || return 1
-  IFS=: read -r window_id _ session_id window_name _ <<< "$snapshot"
+  IFS=: read -r window_id server_pid session_id window_name _ <<< "$snapshot"
   scoped_target="$session_id:$window_id"
-  session_match=$(fm_backend_tmux_close_session_match "${target%%:*}")
+  session_match=$(fm_backend_tmux_session_name_match "${target%%:*}")
   snapshot_match="#{&&:$session_match,#{==:$FM_TMUX_CLOSE_SNAPSHOT_FORMAT,$snapshot}}"
+  if [ -n "$binding" ]; then
+    [[ "$binding" =~ $FM_TMUX_PANE_PATTERN ]] || return 1
+    [ "${BASH_REMATCH[1]}:${BASH_REMATCH[3]}:${BASH_REMATCH[4]}" = "$server_pid:$scoped_target" ] &&
+      [[ "$snapshot" == *":${BASH_REMATCH[5]}:"* ]] || return 1
+    snapshot_match="#{&&:#{==:#{start_time},${BASH_REMATCH[2]}},$snapshot_match}"
+  fi
   matching_windows="#{W:#{?#{==:#{window_name},$window_name},#{window_id},}}"
   result=$(tmux if-shell -F -t "$scoped_target" \
     "#{?#{&&:$snapshot_match,#{==:$matching_windows,$window_id}},1,0}" \
@@ -277,7 +335,7 @@ fm_backend_tmux_close_if_unchanged() {  # <session:window> <verified-close-snaps
 fm_backend_tmux_current_command() {  # <target>
   local target
   target=$(fm_tmux_exact_target "$1") || return 1
-  tmux display-message -p -t "$target" '#{pane_current_command}' 2>/dev/null
+  fm_tmux_pane_command "$target" display-message -p '#{pane_current_command}' 2>/dev/null
 }
 
 # The process-name classifier every liveness signal below feeds
@@ -313,7 +371,7 @@ fm_backend_tmux_current_command() {  # <target>
 fm_backend_tmux_foreground_comms() {  # <target>
   local target tty pid pgid tpgid comm
   target=$(fm_tmux_exact_target "$1") || return 0
-  tty=$(tmux display-message -p -t "$target" '#{pane_tty}' 2>/dev/null) || return 0
+  tty=$(fm_tmux_pane_command "$target" display-message -p '#{pane_tty}' 2>/dev/null) || return 0
   [ -n "$tty" ] || return 0
   LC_ALL=C ps -t "${tty#/dev/}" -o pid=,pgid=,tpgid=,comm= 2>/dev/null \
     | while read -r pid pgid tpgid comm; do
@@ -329,7 +387,7 @@ fm_backend_tmux_foreground_comms() {  # <target>
 fm_backend_tmux_foreground_args() {  # <target>
   local target tty pid pgid tpgid comm args
   target=$(fm_tmux_exact_target "$1") || return 0
-  tty=$(tmux display-message -p -t "$target" '#{pane_tty}' 2>/dev/null) || return 0
+  tty=$(fm_tmux_pane_command "$target" display-message -p '#{pane_tty}' 2>/dev/null) || return 0
   [ -n "$tty" ] || return 0
   LC_ALL=C ps -t "${tty#/dev/}" -o pid=,pgid=,tpgid=,comm= 2>/dev/null \
     | while read -r pid pgid tpgid comm; do
@@ -343,7 +401,7 @@ fm_backend_tmux_foreground_args() {  # <target>
 fm_backend_tmux_foreground_pids() {  # <target>
   local target tty pid pgid tpgid comm
   target=$(fm_tmux_exact_target "$1") || return 0
-  tty=$(tmux display-message -p -t "$target" '#{pane_tty}' 2>/dev/null) || return 0
+  tty=$(fm_tmux_pane_command "$target" display-message -p '#{pane_tty}' 2>/dev/null) || return 0
   [ -n "$tty" ] || return 0
   LC_ALL=C ps -t "${tty#/dev/}" -o pid=,pgid=,tpgid=,comm= 2>/dev/null \
     | while read -r pid pgid tpgid comm; do
@@ -359,7 +417,7 @@ fm_backend_tmux_foreground_pids() {  # <target>
 fm_backend_tmux_foreground_leader_pid() {  # <target>
   local target tty pid pgid tpgid comm
   target=$(fm_tmux_exact_target "$1") || return 1
-  tty=$(tmux display-message -p -t "$target" '#{pane_tty}' 2>/dev/null) || return 1
+  tty=$(fm_tmux_pane_command "$target" display-message -p '#{pane_tty}' 2>/dev/null) || return 1
   [ -n "$tty" ] || return 1
   while read -r pid pgid tpgid comm; do
     [ -n "$comm" ] || continue
@@ -376,7 +434,7 @@ EOF
 fm_backend_tmux_foreground_argv0s() {  # <target>
   local target tty pid pgid tpgid comm args argv0
   target=$(fm_tmux_exact_target "$1") || return 0
-  tty=$(tmux display-message -p -t "$target" '#{pane_tty}' 2>/dev/null) || return 0
+  tty=$(fm_tmux_pane_command "$target" display-message -p '#{pane_tty}' 2>/dev/null) || return 0
   [ -n "$tty" ] || return 0
   LC_ALL=C ps -t "${tty#/dev/}" -o pid=,pgid=,tpgid=,comm= 2>/dev/null \
     | while read -r pid pgid tpgid comm; do
@@ -486,10 +544,17 @@ EOF
 $(fm_backend_tmux_foreground_args "$target")
 EOF
 
-  comm=$(fm_backend_tmux_current_command "$target") || {
-    printf 'unreadable'
+  if ! comm=$(fm_tmux_pane_command "$target" display-message -p '#{pane_current_command}' 2>&1); then
+    if [[ $target =~ $FM_TMUX_PANE_PATTERN ]]; then
+      fm_tmux_read_failure_status "$comm" || resolve_status=$?
+    fi
+    if [ "$resolve_status" -eq 1 ]; then
+      printf 'missing'
+    else
+      printf 'unreadable'
+    fi
     return 0
-  }
+  fi
   if [ "$(fm_agent_process_classify_name "$comm")" = agent ]; then
     printf 'alive'
     return 0

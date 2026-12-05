@@ -48,6 +48,7 @@
 FM_BACKEND_SCRIPT=${BASH_SOURCE[0]:-$0}
 FM_BACKEND_LIB_DIR="$(cd "$(dirname "$FM_BACKEND_SCRIPT")" && pwd)"
 unset FM_BACKEND_SCRIPT
+FM_TMUX_RELAUNCH_ROUTING=0
 FM_BACKEND_DEFAULT_ROOT="$(cd "$FM_BACKEND_LIB_DIR/.." && pwd)"
 FM_ROOT="${FM_ROOT_OVERRIDE:-${FM_ROOT:-$FM_BACKEND_DEFAULT_ROOT}}"
 FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
@@ -953,7 +954,7 @@ fm_backend_send_literal() {  # <backend> <target> <text> [expected-label]
   shift
   fm_backend_source "$backend" || return 1
   case "$backend" in
-    tmux) fm_backend_tmux_send_literal "$@" ;;
+    tmux) fm_backend_tmux_send_literal "$1" "$2" ;;
     herdr) fm_backend_herdr_send_literal "$@" ;;
     zellij) fm_backend_zellij_send_literal "$@" ;;
     orca) fm_backend_orca_send_literal "$@" ;;
@@ -1110,8 +1111,17 @@ fm_backend_run_timed() (  # <milliseconds> <backend-function> [args...]
   FM_HOME="$FM_HOME" FM_ROOT="$FM_ROOT" FM_BACKEND_HERDR_ENDPOINT_META="${FM_BACKEND_HERDR_ENDPOINT_META:-}" \
     fm_run_timed --kill "$(fm_timeout_seconds "$limit_ms")" \
     bash -uc 'unset fm_submit_claude_backend
-      . "$1" && { [ -z "$2" ] || fm_backend_source "$2"; } && shift 2 && "$@"' \
-    _ "$FM_BACKEND_LIB_DIR/fm-backend.sh" "${fm_submit_claude_backend:-}" "$@" </dev/null 2>/dev/null
+      . "$1" || exit 1
+      if [ -n "$2" ]; then
+        fm_backend_source "$2" || exit 1
+      fi
+      if [ "$3" = 1 ]; then
+        fm_backend_source tmux || exit 1
+        fm_tmux_use_relaunch_routing
+      fi
+      shift 3
+      "$@"
+    ' _ "$FM_BACKEND_LIB_DIR/fm-backend.sh" "${fm_submit_claude_backend:-}" "${FM_TMUX_RELAUNCH_ROUTING:-0}" "$@" </dev/null 2>/dev/null
 )
 
 # fm_backend_guarded_composer_state: the composer verdict a caller must have
@@ -1164,11 +1174,8 @@ _fm_backend_guarded_composer_state() {  # <backend> <target> [expected-label] [e
   local mode=${6:-} fit=${7:-} capture='' proof='' anchor
   if [ "$harness" = claude ]; then
     capture=visible
-    if [ "$backend" = tmux ]; then
-      if ! fm_backend_source tmux || ! target=$(fm_backend_tmux_exact_pane "$target"); then
-        printf 'unknown'
-        return 0
-      fi
+    if [ "$backend" = tmux ] && [ "${FM_TMUX_RELAUNCH_ROUTING:-0}" = 1 ]; then
+      target=$(fm_backend_tmux_exact_pane "$target") || { printf 'unknown'; return 0; }
     fi
   fi
   fm_backend_composer_snapshot "$backend" "$target" "$label" "$capture" || { printf 'unknown'; return 0; }
@@ -1327,7 +1334,8 @@ fm_backend_target_exists() {  # <backend> <target> [expected-label] [explicit]
 # pane-presence read and prints exactly one of:
 #   alive      - a verified harness agent is running.
 #   dead       - the endpoint exists but confidently has no agent.
-#   missing    - the recorded endpoint is absent or the pane is foreign.
+#   missing    - the recorded endpoint is absent, the pane is foreign, or
+#                a tmux pane binding no longer resolves.
 #   ambiguous  - the endpoint exists but its process cannot be attributed.
 #   unreadable - a target or inventory read failed or contradicted itself.
 #   unverified - this backend has no recovery classifier.

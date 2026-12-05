@@ -989,6 +989,7 @@ spawn_remote_secondmate() {
 
 BACKEND=
 SES=
+TMUX_LAUNCH_SESSION_BINDING=
 ORCA_ABORT_CLEANUP=0
 ORCA_WORKTREE_ID=
 ORCA_TERMINAL=
@@ -1553,6 +1554,7 @@ if [ "$RELAUNCH" -eq 1 ]; then
   RELAUNCH_TARGET=$FM_BACKEND_VALIDATED_TARGET
   fm_backend_validate_spawn "$BACKEND" || exit 1
   fm_backend_source "$BACKEND" || exit 1
+  [ "$BACKEND" != tmux ] || fm_tmux_use_relaunch_routing
   # A relaunch must PROVE the previous agent is gone before it launches another
   # one into the same endpoint, and only tmux and herdr have a recovery-grade
   # classifier that can (bin/fm-control-lib.sh owns that capability table).
@@ -2440,7 +2442,7 @@ resolve_rovo_binary() {
   return 1
 }
 
-# muse_credential_present: 0 when a launched muse pane can reach its provider
+# Muse credential preflight checks that a launched pane can reach its provider
 # without an interactive login. muse offers exactly two credential paths
 # (verified, muse 0.1.0-R708.1): the META_API_KEY environment variable, which
 # always takes priority, and a stored credential written by `muse auth set` or
@@ -2449,7 +2451,7 @@ resolve_rovo_binary() {
 # on an OAuth device-code prompt ("Sign in at this page ... Waiting for
 # approval...") waiting for a human who is not there, which would look to
 # supervision like a wedged worker rather than a missing credential.
-muse_worker_meta_api_key_present() {  # [destination-session]
+muse_worker_meta_api_key_present() {  # [destination-session for relaunch]
   local destination=${1:-} session worker_env
   if [ "$LAUNCH_ENV_ENABLED" = 1 ]; then
     case $'\n'"$LAUNCH_ENV_NAMES"$'\n' in
@@ -2458,23 +2460,28 @@ muse_worker_meta_api_key_present() {  # [destination-session]
     esac
   fi
   [ "$BACKEND" = tmux ] || return 1
-  if [ -n "$destination" ]; then
-    session="=$destination:"
-  elif [ -n "${TMUX:-}" ]; then
-    session=$(tmux display-message -p '#S' 2>/dev/null) || return 1
+  if [ "$RELAUNCH" -eq 0 ]; then
+    SES=$(fm_backend_tmux_launch_session) || return 1
+    TMUX_LAUNCH_SESSION_BINDING=$(fm_backend_tmux_session_binding "$SES") || return 1
+    session=${TMUX_LAUNCH_SESSION_BINDING##*:}
+    worker_env=$(fm_tmux_guarded_command "$session:" \
+      "$(fm_backend_tmux_session_match "$SES" "$TMUX_LAUNCH_SESSION_BINDING")" \
+      show-environment -t "$session" META_API_KEY 2>/dev/null) || return 1
   else
-    tmux has-session -t firstmate 2>/dev/null || return 1
-    session=firstmate
+    if [ -n "$destination" ]; then
+      session="=$destination:"
+    elif [ -n "${TMUX:-}" ]; then
+      session=$(tmux display-message -p '#S' 2>/dev/null) || return 1
+    else
+      tmux has-session -t firstmate 2>/dev/null || return 1
+      session=firstmate
+    fi
+    worker_env=$(tmux show-environment -t "$session" META_API_KEY 2>/dev/null) || return 1
   fi
-  worker_env=$(tmux show-environment -t "$session" META_API_KEY 2>/dev/null) || return 1
   case "$worker_env" in
     META_API_KEY=?*) return 0 ;;
   esac
   return 1
-}
-
-muse_credential_present() {  # <auth-file> [destination-session]
-  [ -s "$1" ] || muse_worker_meta_api_key_present "${2:-}"
 }
 
 model_flag_for_harness() {
@@ -2582,7 +2589,7 @@ resolve_additional_launch_executables() {  # [destination-session]
       MUSE_CONFIG_HOME=$(resolve_directory_input XDG_CONFIG_HOME "${XDG_CONFIG_HOME:-${HOME:-}/.config}") || exit 1
       MUSE_DATA_HOME=$(resolve_directory_input XDG_DATA_HOME "${XDG_DATA_HOME:-${HOME:-}/.local/share}") || exit 1
       MUSE_AUTH_FILE="$MUSE_CONFIG_HOME/muse/auth.json"
-      if ! muse_credential_present "$MUSE_AUTH_FILE" "${1:-}"; then
+      if [ ! -s "$MUSE_AUTH_FILE" ] && ! muse_worker_meta_api_key_present "${1:-}"; then
         if [ -n "${META_API_KEY:-}" ]; then
           echo "error: muse has no worker-reachable credential; META_API_KEY is set for fm-spawn but cannot be proven present in the $BACKEND worker environment. Store the fleet credential at '$MUSE_AUTH_FILE' with 'muse login' or 'muse auth set --api-key-stdin'. The secret will not be copied into the launch command." >&2
         else
@@ -2617,10 +2624,7 @@ resolve_additional_launch_executables() {  # [destination-session]
   esac
 }
 if [ "$RELAUNCH" -eq 0 ]; then
-  if [ "$BACKEND" = tmux ] && [ "$HARNESS" = muse ]; then
-    SES=$(fm_backend_tmux_launch_session) || exit 1
-  fi
-  resolve_additional_launch_executables "$SES"
+  resolve_additional_launch_executables
 fi
 
 json_escape() {
@@ -3406,14 +3410,10 @@ case "$BACKEND" in
   tmux)
     SES=$(fm_backend_tmux_container_ensure "$SES") || exit 1
     T="$SES:$W"
-    # #134 robustness (tmux): fm_backend_tmux_create_task captures a stable window
-    # id and pins the window name (automatic-rename/allow-rename off) so a captain's
-    # non-default tmux config cannot rename the window away from fm-<id> once
-    # treehouse cd's into the worktree. WT_TARGET carries that stable id for the
-    # rename-critical worktree-detection steps below; the persisted window= handle
-    # stays $T (the name form), which is safe now that rename is disabled.
-    WID=$(fm_backend_tmux_create_task "$SES" "$W" "$PROJ_ABS") || exit 1
-    WT_TARGET="$WID"
+    # The adapter pins the window name and returns the new pane binding for
+    # worktree discovery and fresh startup input. Metadata keeps the name.
+    WID=$(fm_backend_tmux_create_task "$SES" "$W" "$PROJ_ABS" "$TMUX_LAUNCH_SESSION_BINDING") || exit 1
+    WT_TARGET=$WID
     ;;
   herdr)
     # fm_backend_herdr_workspace_label resolves the target workspace from
@@ -3654,12 +3654,11 @@ if [ "$KIND" = secondmate ] && [ "$RELAUNCH" -eq 0 ]; then
     propagate_inheritable_config "$CONFIG" "$PROJ_ABS/config" \
     || echo "warning: secondmate $ID trace-context inheritance failed for $PROJ_ABS" >&2
 fi
-# #134 robustness: only tmux needs a worktree-detection target distinct from $T -
-# its rename-safe stable window id, set as WT_TARGET=$WID in the tmux branch above.
-# Every other backend addresses its pane/surface by the id already in $T, so default
-# WT_TARGET to $T for them (and for any future backend) - the shared treehouse-get +
-# worktree-detection steps below must never reference an unbound WT_TARGET under set -u.
+# Non-tmux backends already address the runtime endpoint by its recorded ID.
 : "${WT_TARGET:=$T}"
+# Keep fresh startup reads, input, and cleanup tied to the pane just created.
+STARTUP_TARGET=$T
+[ "$RELAUNCH" -ne 0 ] || STARTUP_TARGET=$WT_TARGET
 spawn_send_text_line() {  # <target> <text>
   case "$BACKEND" in
     tmux) fm_backend_tmux_send_text_line "$1" "$2" ;;
@@ -3697,7 +3696,7 @@ spawn_send_key() {  # <target> <key>
 }
 
 kimi_capture() {
-  fm_backend_capture "$BACKEND" "$T" 120 "$W" 2>/dev/null || true
+  fm_backend_capture "$BACKEND" "$STARTUP_TARGET" 120 "$W" 2>/dev/null || true
 }
 
 # Kimi launch-readiness and delivery route their composer-emptiness half
@@ -3709,7 +3708,7 @@ kimi_capture() {
 # claude's did. The banner and brief-echo greps below are launch-progress
 # signals, not composer shapes, so they stay here.
 kimi_composer_is_empty() {
-  [ "$(fm_backend_composer_state "$BACKEND" "$T" "$W" 2>/dev/null)" = empty ]
+  [ "$(fm_backend_composer_state "$BACKEND" "$STARTUP_TARGET" "$W" 2>/dev/null)" = empty ]
 }
 
 kimi_wait_for_ready() {
@@ -3761,11 +3760,11 @@ kimi_spawn_fail() {  # <detail>
 # like kimi. The banner and context-usage greps are launch-progress signals, not
 # composer shapes.
 rovo_capture() {
-  fm_backend_capture "$BACKEND" "$T" 120 "$W" 2>/dev/null || true
+  fm_backend_capture "$BACKEND" "$STARTUP_TARGET" 120 "$W" 2>/dev/null || true
 }
 
 rovo_composer_is_empty() {
-  [ "$(fm_backend_composer_state "$BACKEND" "$T" "$W" 2>/dev/null)" = empty ]
+  [ "$(fm_backend_composer_state "$BACKEND" "$STARTUP_TARGET" "$W" 2>/dev/null)" = empty ]
 }
 
 rovo_wait_for_ready() {
@@ -3823,17 +3822,15 @@ rovo_spawn_fail() {  # <detail>
   rovo_endpoint_cleanup
 }
 
-# No task record is ever published on this failure path, so nothing else
-# (teardown, the watcher) will ever learn this endpoint exists to close it:
-# without this, the already-launched --yolo rovo process keeps running as an
-# orphaned autonomous agent outside task control. Mirrors fm-teardown.sh's own
-# generic non-orca kill call; orca's worktree+terminal are owned by the
-# separate ORCA_ABORT_CLEANUP trap path and are out of scope here.
 rovo_endpoint_cleanup() {
+  if [ "$BACKEND" = tmux ] && [ "$RELAUNCH" -eq 0 ]; then
+    SPAWN_ENDPOINT_ABORT_CLEANUP=1
+    return 0
+  fi
   [ "$BACKEND" = orca ] && return 0
   local tab_id=
   [ "$BACKEND" = zellij ] && tab_id=$ZELLIJ_TAB_ID
-  fm_backend_kill "$BACKEND" "$T" "$tab_id" "fm-$ID" 2>/dev/null || true
+  fm_backend_kill "$BACKEND" "$STARTUP_TARGET" "$tab_id" "fm-$ID" 2>/dev/null || true
 }
 
 # Only send shell commands after the recovery-grade classifier proves that
@@ -3985,10 +3982,9 @@ elif [ "$KIND" != secondmate ] && [ "$BACKEND" != orca ]; then
   spawn_send_text_line "$WT_TARGET" "fm_acquired_slot=\$(treehouse get --lease --lease-holder $(printf '%q' "$ID")) && fm_acquired_base=\$(git -C \"\$fm_acquired_slot\" rev-parse --verify HEAD) && printf '%s\n%s\n' \"\$fm_acquired_slot\" \"\$fm_acquired_base\" > $(printf '%q' "$SPAWN_SLOT_ACQUIRE_FILE") && cd -- \"\$fm_acquired_slot\""
 
   # Wait for the acquired path: the pane's cwd moves from project to worktree.
-  # Target the stable window id, not the name: if the name is ever lost (e.g. an
-  # automatic-rename slips through), display-message -t <bad-name> falls back to the
-  # active client's window, which would misread firstmate's OWN pane path as the
-  # worktree and tangle a hook into the primary checkout. The window id never lies.
+  # The tmux binding from window creation keeps an active-split change or a
+  # reused ID on a replacement server from supplying the wrong cwd, which
+  # could tangle a hook into the primary checkout.
   # The project comparison is physical: spawn_worktree_isolated screens each
   # read against PROJ_ABS_REAL, not PROJ_ABS, because a symlinked project prefix
   # would otherwise make the pane's OS-level cwd read differ from PROJ_ABS on
@@ -5146,25 +5142,25 @@ if ! spawn_task_tmp_is_current; then
   exit 1
 fi
 SPAWN_TASK_TMP_HANDED_OFF=1
-spawn_send_text_line "$T" "export GOTMPDIR=$(printf '%q' "$TASK_TMP/gotmp")"
+spawn_send_text_line "$STARTUP_TARGET" "export GOTMPDIR=$(printf '%q' "$TASK_TMP/gotmp")"
 # Mark the pane as a task worker so bin/fm-test-run.sh can refuse to run the
 # suite in the repository's primary checkout. Ship and scout workers are the
 # ones assigned an isolated worktree; a secondmate runs its own home instead.
 # The id reached a validated bare-slug charset above, so it carries no shell
 # syntax of its own.
 if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
-  spawn_send_text_line "$T" "export FM_TASK_ID=$ID"
+  spawn_send_text_line "$STARTUP_TARGET" "export FM_TASK_ID=$ID"
 fi
 # The repository delivery guard is inert while this home configures no policy,
 # so an unconfigured home keeps its unguarded PATH exactly as before.
 if [ "$KIND" != secondmate ] && [ "$DELIVERY_POLICY_PRESENT" -eq 1 ]; then
-  spawn_send_text_line "$T" "export FM_DELIVERY_GUARD_ROOT=$sq_delivery_root FM_REAL_GH_AXI=$sq_real_gh_axi FM_REAL_GH=$sq_real_gh FM_REAL_GIT=$sq_real_git PATH=$sq_delivery_shims:\$PATH"
+  spawn_send_text_line "$STARTUP_TARGET" "export FM_DELIVERY_GUARD_ROOT=$sq_delivery_root FM_REAL_GH_AXI=$sq_real_gh_axi FM_REAL_GH=$sq_real_gh FM_REAL_GIT=$sq_real_git PATH=$sq_delivery_shims:\$PATH"
 fi
 # Send through the exact channel that already ships GOTMPDIR, so every backend
 # and harness - ship, scout, and secondmate - gets it before launch. Skipped
 # entirely when trace context is off.
 if [ -n "$SPAWN_TRACEPARENT" ]; then
-  if spawn_send_text_line "$T" "export TRACEPARENT=$SPAWN_TRACEPARENT"; then
+  if spawn_send_text_line "$STARTUP_TARGET" "export TRACEPARENT=$SPAWN_TRACEPARENT"; then
     if ! spawn_record_traceparent; then
       LAUNCH="unset TRACEPARENT; $LAUNCH"
     fi
@@ -5198,13 +5194,13 @@ if [ "$LAUNCH_ENV_ENABLED" = 1 ]; then
   LAUNCH="$LAUNCH_ENV_PREFIX /bin/sh -c $(shell_quote "$LAUNCH")"
 fi
 sleep 0.3
-spawn_send_literal "$T" "$LAUNCH"
+spawn_send_literal "$STARTUP_TARGET" "$LAUNCH"
 sleep 0.3
 if [ "${HERDR_PROJECTED:-0}" -eq 1 ]; then
   HERDR_PROJECTION_ABORT_CLEANUP=0
   spawn_herdr_presentation_order_lock_release
 fi
-spawn_send_key "$T" Enter
+spawn_send_key "$STARTUP_TARGET" Enter
 if [ "$HARNESS" = kimi ]; then
   if ! kimi_wait_for_ready; then
     kimi_spawn_fail "kimi did not show a verified ready signal before brief delivery"
@@ -5215,7 +5211,7 @@ if [ "$HARNESS" = kimi ]; then
   KIMI_SUBMIT_SLEEP=${FM_KIMI_SUBMIT_SLEEP:-${FM_KIMI_POLL_INTERVAL:-0.5}}
   KIMI_SUBMIT_SETTLE=${FM_KIMI_SUBMIT_SETTLE:-0}
   if ! KIMI_SUBMIT_VERDICT=$(fm_backend_send_text_submit \
-      "$BACKEND" "$T" "$KIMI_POINTER" "$KIMI_SUBMIT_RETRIES" \
+      "$BACKEND" "$STARTUP_TARGET" "$KIMI_POINTER" "$KIMI_SUBMIT_RETRIES" \
       "$KIMI_SUBMIT_SLEEP" "$KIMI_SUBMIT_SETTLE" "$W"); then
     kimi_spawn_fail "kimi brief pointer could not be submitted"
     exit 1
@@ -5239,7 +5235,7 @@ if [ "$HARNESS" = rovo ]; then
   ROVO_SUBMIT_SLEEP=${FM_ROVO_SUBMIT_SLEEP:-${FM_ROVO_POLL_INTERVAL:-0.5}}
   ROVO_SUBMIT_SETTLE=${FM_ROVO_SUBMIT_SETTLE:-0}
   if ! ROVO_SUBMIT_VERDICT=$(fm_backend_send_text_submit \
-      "$BACKEND" "$T" "$ROVO_POINTER" "$ROVO_SUBMIT_RETRIES" \
+      "$BACKEND" "$STARTUP_TARGET" "$ROVO_POINTER" "$ROVO_SUBMIT_RETRIES" \
       "$ROVO_SUBMIT_SLEEP" "$ROVO_SUBMIT_SETTLE" "$W"); then
     rovo_spawn_fail "rovo brief pointer could not be submitted into window $T"
     exit 1

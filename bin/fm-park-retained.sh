@@ -129,8 +129,12 @@ fi
   || { echo "error: task $ID records no endpoint to park" >&2; exit 1; }
 BACKEND=$(fm_backend_of_meta "$META")
 TARGET=$(fm_backend_target_of_meta "$META")
-if ! ENDPOINT_STATE=$(FM_BACKEND_HERDR_ENDPOINT_META="$META" \
-    fm_backend_agent_state "$BACKEND" "$TARGET" 2>/dev/null) || [ "$ENDPOINT_STATE" != missing ]; then
+if ! ENDPOINT_STATE=$(
+  case "$BACKEND" in
+    tmux) fm_backend_endpoint_state "$BACKEND" "$TARGET" ;;
+    *) FM_BACKEND_HERDR_ENDPOINT_META="$META" fm_backend_agent_state "$BACKEND" "$TARGET" ;;
+  esac 2>/dev/null
+) || [ "$ENDPOINT_STATE" != missing ]; then
   case "$BACKEND:$ENDPOINT_STATE" in
     zellij:unverified|orca:unverified|cmux:unverified)
       echo "error: park mark refused for task $ID on $BACKEND because the backend cannot confirm endpoint loss" >&2

@@ -1660,11 +1660,17 @@ test_terminal_creation_drops_launch_binding() (
 #!/bin/bash
 case "$1" in
   -V) printf 'tmux 3.2\n' ;;
-  list-windows|set-window-option) exit 0 ;;
+  list-sessions|if-shell) fm_fake_tmux_dispatch "$@" ;;
+  list-windows)
+    if [[ "$*" = *window_id* ]] && [ -f "$0.windows" ]; then
+      fm_fake_tmux_window_ids "$@" < "$0.windows"
+    fi
+    ;;
+  set-window-option) exit 0 ;;
   has-session) exit 1 ;;
   new-session|new-window)
     env > "$FM_TEST_TERMINAL_ENV/tmux-$1"
-    if [ "$1" = new-window ]; then printf '@1\n'; fi
+    if [ "$1" = new-window ]; then fm_fake_tmux_new_window "$0.windows" @1 "$@"; fi
     ;;
   *) exit 1 ;;
 esac
@@ -1696,7 +1702,7 @@ SH
   . "$ROOT/bin/fm-backend.sh"
   fm_backend_source tmux || fail 'could not load tmux adapter'
   [ "$(fm_backend_tmux_container_ensure)" = firstmate ] || fail 'could not start the fake tmux server'
-  [ "$(fm_backend_tmux_create_task firstmate fm-fixture "$FM_HOME")" = @1 ] || fail 'could not create a fake tmux window'
+  fm_backend_tmux_create_task firstmate fm-fixture "$FM_HOME" >/dev/null || fail 'could not create a fake tmux window'
   fm_backend_source zellij || fail 'could not load Zellij adapter'
   [ "$(fm_backend_zellij_container_ensure)" = firstmate ] || fail 'could not start the fake Zellij server'
   [ "$(fm_backend_zellij_create_task firstmate fm-fixture "$FM_HOME")" = '3 7' ] || fail 'could not create a fake Zellij tab'

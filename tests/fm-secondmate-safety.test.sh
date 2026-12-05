@@ -1524,8 +1524,7 @@ test_fm_send_refuses_bare_window_without_home_meta() {
   fi
   grep -F "no metadata for fm-missing in $home/state" "$err" >/dev/null \
     || fail "fm-send did not explain missing home metadata"
-  grep -F 'send-keys -t other-session:fm-missing' "$log" >/dev/null \
-    && fail "fm-send fell back to a foreign same-name window"
+  grep -qs '^send-keys ' "$log" && fail "fm-send delivered input without this home's metadata"
   pass "fm-send refuses a bare firstmate window with no metadata in this home"
 }
 
@@ -1963,6 +1962,7 @@ EOF
     fail "teardown allowed a secondmate with in-flight child work"
   fi
   TMUX_PANE='' PATH="$fakebin:$PATH" FM_HOME="$home" FM_FAKE_TMUX_LOG="$log" FM_FAKE_TMUX_CAPTURE="$TMP_ROOT/force-teardown-fake/pane.txt" \
+    FM_FAKE_TMUX_WINDOW=$'firstmate:fm-child\nfirstmate:fm-domain' \
     "$ROOT/bin/fm-teardown.sh" domain --force >/dev/null 2>/dev/null \
     || fail "force teardown failed to discard child work"
   [ ! -d "$subhome" ] || fail "force teardown did not remove the retired secondmate home"
@@ -2144,6 +2144,7 @@ EOF
     enable_teardown_window_close "$fakebin" 'fm-domain 72'
     log="$TMP_ROOT/symlink-inside-teardown-fake-$opdir/tmux.log"
     TMUX_PANE='' PATH="$fakebin:$PATH" FM_HOME="$home" FM_FAKE_TMUX_LOG="$log" FM_FAKE_TMUX_CAPTURE="$TMP_ROOT/symlink-inside-teardown-fake-$opdir/pane.txt" \
+      FM_FAKE_TMUX_WINDOW=firstmate:fm-domain \
       "$ROOT/bin/fm-teardown.sh" domain --force >/dev/null 2>"$err" \
       || fail "force teardown refused $opdir symlinked inside the secondmate home"
     [ ! -e "$subhome" ] || fail "force teardown did not remove subhome with inside $opdir symlink"

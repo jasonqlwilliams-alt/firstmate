@@ -32,7 +32,7 @@ If the primary harness runs outside tmux, Firstmate creates or reuses a detached
 tmux attach -t firstmate
 ```
 
-Each task window is named `fm-<id>`.
+Firstmate creates task windows with the name `fm-<id>`.
 
 ```sh
 tmux list-windows -t <session-name>
@@ -54,36 +54,58 @@ It also leaves the window open and warns if a pane's PID matches teardown or an 
 On Linux, teardown also requires a verified launch process session and leaves the window open if a target tmux server in its launch ancestry shares that session or has an unreadable process session.
 Before closing the window by ID, tmux rechecks that the recorded session and window name still identify exactly the verified window and that its pane inventory is unchanged.
 A moved or renamed window, a second exact-name match in the recorded session, a newly split pane, or an unreadable recheck stops the close and produces a warning.
+If teardown already checked that the endpoint was agent-free, the close guard also requires the earlier pane binding and skips the close if that check found the endpoint missing.
 
 Outside Linux, a job launched by the target tmux server can evade caller detection.
 A wrapper that exits early after clearing the tmux environment can also hide the caller when no controlling terminal is available.
 Teardown may close the window in those cases if the other checks find no caller evidence.
 A skipped or unconfirmed tmux close allows the rest of teardown to proceed, including task record removal, so an operator can close a retained window manually when it is safe.
 
-### Exact window reads
+### Recorded pane targeting
 
-For a recorded `session:window` target, Firstmate filters tmux's inventory by literal session and window names and reads by window ID when the matches identify one distinct window.
+At the start of a guarded operation on a recorded `session:window` target, Firstmate matches both names literally in tmux's inventory and binds the active pane of the one matching window.
 If the recorded `fm-mate` window closes while `fm-mate2` remains open, `fm-peek` reports the recorded window missing.
-Presence checks report a confirmed absent session or window as missing.
-An inconclusive inventory or matches to multiple window IDs leave the endpoint unreadable.
-With tmux `exit-empty off`, an empty server can leave a closed worker's endpoint unreadable until the server has a session again or stops.
-If the tmux server restarts on the same socket between the inventory lookup and the read, the new server can reuse the resolved window ID.
+An inconclusive inventory or matches to multiple distinct windows leave the endpoint unreadable.
+On a tmux server with `exit-empty off`, a server with no remaining sessions may leave a closed endpoint unreadable until the server has a session again or stops.
+Endpoint-loss reporting and retained-copy parking use the literal window inventory, so a split can disappear or move while the recorded window still counts as present.
+Within a guarded operation, liveness checks, capture, and input use the same pane binding even if the active split or a window or pane index changes.
+Each guarded tmux command checks the server, session, and window identities and verifies that the bound pane still belongs to that window.
+Guarded commands run in the recorded session's context, so a send uses that session's hooks even when the window is linked into another session.
+A guarded command refuses if the bound pane moves to another window, the recorded session loses its window link, or tmux restarts on the same socket.
+Once the target is verified, tmux applies its configured input behavior, including any pane synchronization.
+If the recorded tmux target is ambiguous or its inventory is inconclusive, a due doorbell attempt counts toward the watcher's retry limit without sending input, and the instruction stays queued for recovery.
 Explicit pane selectors such as `session:0.1` use native tmux syntax when they do not resolve to task metadata.
-[`fm_tmux_exact_target`](../bin/fm-tmux-lib.sh) implements the lookup, and [`fm-tmux-exact-target.test.sh`](../tests/fm-tmux-exact-target.test.sh) exercises it with a private tmux server.
+Fresh tmux startup uses the binding returned at pane creation for worktree discovery, input, and cleanup.
+Fresh window placement and duplicate detection use the literal destination session's ID and server lifetime.
+If an existing window name contains a newline, a line of that name can match the requested name and cause fresh spawn to refuse it as a duplicate.
+For a fresh Muse spawn that needs `META_API_KEY` from tmux, preflight reads it from the literal destination session and carries that session binding forward to window placement.
+A stored Muse credential defers session discovery until placement.
+If tmux restarts between duplicate detection and window creation, a window can briefly run the replacement session's default command and creation hooks before read-back detects server reuse and guarded cleanup runs.
+The creation receipt must agree with the resolved server, session ID, and literal session name.
+After pinning the new window name, Firstmate checks that the literal route identifies exactly one window and selects the pane just created.
+A mismatch triggers guarded cleanup of the new window and aborts the spawn.
+A session or window rename after this read-back can leave the recorded route stale, and a duplicate window name can make it ambiguous.
+A Rovo startup error can still name the original route after a late rename or duplicate.
+Standalone `interrupt` and `exit` use recorded pane bindings.
+During `relaunch`, both the stop and launch steps use session-scoped window lookup for liveness and native tmux selectors for input.
+That liveness lookup can report an ID-shaped session name missing if it collides with a live session ID.
+When relaunch recreates a missing endpoint, it uses the new window ID for worktree discovery.
+[`fm-tmux-lib.sh`](../bin/fm-tmux-lib.sh) owns the binding, and [`fm-tmux-exact-target.test.sh`](../tests/fm-tmux-exact-target.test.sh) exercises it with a private tmux server.
 
 ### Aborted replacement cleanup
 
-When an aborted relaunch or secondmate recovery attempts to close a window it created, tmux checks the creation-time window ID, session name, and window name in the same command that closes the window.
+When abort cleanup closes a window from fresh startup, tmux checks its creation-time server, session, and window identities, the recorded names, and the bound pane's membership in the window in the same command that closes it.
+An aborted relaunch uses the native window ID and the recorded session and window names in its close guard.
 A mismatch leaves the window open.
-The [private-server regression](../tests/fm-tmux-exact-target.test.sh) covers a renamed window and reuse of the window ID under a different session and name after a server restart.
+The [private-server regression](../tests/fm-tmux-exact-target.test.sh) covers a moved pane, a renamed window, and ID reuse after a server restart.
 
 ### Agent liveness probe
 
 A target-existence check proves only that the pane exists.
-After [resolving the recorded window](#exact-window-reads), the deeper tmux agent-liveness probe reads process names to distinguish a running harness from a bare idle shell.
-It classifies recognized Claude, Codex, OpenCode, Pi, pi-signed, Grok, Kimi, Cursor, Muse, and Rovo process identities as `alive`, common shells as `dead`, an authoritatively absent window as `missing`, unreadable state as `unreadable`, and every other process as `ambiguous`.
+After [resolving the recorded window](#recorded-pane-targeting), the deeper tmux agent-liveness probe reads process names to distinguish a running harness from a bare idle shell.
+[`fm_backend_agent_state`](../bin/fm-backend.sh) defines the liveness verdicts and their recovery implications.
 The process-name vocabulary behind those verdicts is owned by `bin/fm-agent-process-lib.sh` and shared with the Herdr adapter, which proves a registered agent against the same names ([herdr-backend.md](herdr-backend.md) "Restart and liveness behavior").
-Only `dead` and `missing` authorize recovery because a false dead result could launch a duplicate agent.
+Secondmate startup recovery and teardown checks that require an agent-free endpoint treat `missing` after a successful pane binding as `unreadable`.
 
 For positive attribution, the probe combines two independent name sources rather than making either one load-bearing.
 `#{pane_current_command}` and the pane tty foreground process group's kernel `comm` values expose different name fields, and which one retains executable identity is platform-dependent.
@@ -104,7 +126,7 @@ Run the real-harness guard after any harness upgrade and before trusting refresh
 
 Agent liveness and composer safety are separate checks.
 The tmux reader is a thin adapter over the fleet-wide classifier in `bin/fm-composer-lib.sh`: it contributes one styled full-pane capture, the `#{cursor_y}` cursor row, and foreground-process identity probes, and the shape containing the cursor - a complete bordered box (titled bottom borders tolerated), a bare agent-glyph row with its wrapped input, opencode's left bar, or Pi's identity-corroborated separator pair - normally decides the verdict.
-For a recorded task, the cursor, screen, and any follow-up identity probe use the window ID resolved for that snapshot.
+In a guarded snapshot, the cursor, screen, and any follow-up identity probe use the [same pane binding](#recorded-pane-targeting).
 Real text in an identified shape is pending, while only positively proven emptiness reads empty.
 A blank or otherwise unidentified cursor row reads `unknown` in the generic classifier, so the away-mode injector defers.
 A foreground process proven to be Cursor is re-read cursorlessly because Cursor parks its terminal cursor below its footer.
@@ -118,14 +140,18 @@ The one remaining rendered-tail reader is Grok's isolated fallback inside that c
 The submit acknowledgement and away-mode supervisor-pane busy guard below still consult rendered output, but only to decide whether input can be delivered, never to decide recorded task state.
 The supervisor guard selects only the detected primary harness's signature rather than a global union of vendor patterns.
 
-Named key sends require a successful target-presence check.
-tmux receives the caller's target for key and text delivery, and [recorded-window lookup](#exact-window-reads) applies to the composer and busy readbacks.
-`bin/fm-tmux-lib.sh` owns the type-and-submit mechanics, including the Enter retry loop.
+[Recorded pane targeting](#recorded-pane-targeting) also applies to inbox doorbells, named keys, and verified submits.
+Named key sends require a successful presence check against their operation target.
+`bin/fm-tmux-lib.sh` owns type-and-submit verification.
+It types a message once and retries Enter within the attempt budget while the composer reads `pending` or `pending-unproven`.
+If sending Enter fails outside relaunch, the submit reports `unknown` immediately.
+During relaunch, the submit still reads the composer after a failed Enter and applies the same pending-text retry rule.
 See [Automatic Claude input](agent-control.md#claude-background-tasks-exit-confirmation) for when a typed send can write to a Claude task.
 A proven empty composer confirms delivery, as can the busy-state signals described below.
 Text left in established structure remains `pending`, text in ambiguous structure remains unproven, and unreadable or unsafe state remains unknown.
 An ordinary local `fm-send.sh` text steer and every remote text steer no longer ride this verified submit at all: they become durable steering-inbox records plus best-effort constant doorbell lines (`bin/fm-task-inbox-lib.sh`).
-The verdicts above are delivery-critical only for the local typed plane - harness-native invocations and explicit backend targets - where `fm-send.sh` still never retypes or assumes a confirmed submit for an unconfirmed verdict; its header owns the distinct delivered-unconfirmed exit status and operator response.
+`fm-send.sh` uses these verdicts for local harness-native invocations and explicit backend targets.
+Its header owns the delivered-unconfirmed exit status and operator response.
 
 OpenCode 1.18.4 has one busy-queue exception.
 While OpenCode is mid-turn, Enter queues the message but leaves its text visible until the turn completes.
@@ -152,5 +178,5 @@ tests/fm-tmux-submit-busy.test.sh
 tests/fm-bootstrap.test.sh
 ```
 
-[`verification/runtime-backends.md`](verification/runtime-backends.md#tmux) records the active foreground-process and submit evidence.
+[`verification/runtime-backends.md`](verification/runtime-backends.md#tmux) records the pane-targeting, foreground-process, and submit evidence.
 See [cleanup endpoint identity](verification/runtime-backends.md#cleanup-endpoint-identity) for the window cleanup regression and its verification record.

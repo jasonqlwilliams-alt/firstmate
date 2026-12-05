@@ -146,7 +146,7 @@ The [away daemon regressions](../tests/fm-daemon.test.sh) cover shared-pane attr
 ### Parking a task with its copy retained
 
 On tmux or Herdr, use the `mark` action in [`fm-park-retained.sh`](../bin/fm-park-retained.sh) after deliberately closing a local ordinary task's worker window and retaining its isolated copy.
-Marking requires a recovery-grade `missing` verdict for the recorded endpoint.
+Marking requires a confirmed `missing` verdict from the [tmux window presence check](tmux-backend.md#recorded-pane-targeting) or Herdr's recovery-grade agent probe.
 On Zellij, Orca, and cmux, the command refuses to set the mark and explains that the backend cannot confirm endpoint loss.
 Both park actions leave the copy and its work intact.
 When a current mark matches the worker incarnation selected for the row, the session-start fleet digest shows `endpoint: parked, copy retained` without probing the recorded endpoint, even when another worker now reuses that target.

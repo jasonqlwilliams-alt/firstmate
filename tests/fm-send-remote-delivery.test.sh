@@ -63,6 +63,7 @@ make_stubs() {  # <dir> -> echoes fakebin dir
   cat > "$fb/tmux" <<'SH'
 #!/usr/bin/env bash
 set -u
+fm_fake_tmux_dispatch "$@"
 claude_submit=${FM_FAKE_CLAUDE_SUBMIT:-}
 case "${1:-}" in
   send-keys)
@@ -77,7 +78,7 @@ case "${1:-}" in
       esac
     done
     if [ -n "$claude_submit" ]; then
-      case "$target" in sess:fm-lsm|%1) ;; *) exit 1 ;; esac
+      case "$target" in sess:fm-lsm|%3) ;; *) exit 1 ;; esac
     fi
     if [ "$literal" = 1 ]; then
       printf '%s' "${1:-}" >> "$FM_SEND_LOG"
@@ -94,7 +95,7 @@ case "${1:-}" in
   capture-pane)
     if [ -n "$claude_submit" ]; then
       case " $* " in
-        *' -t %1 '*|*' -t @3 '*|*' -t sess:fm-lsm '*) ;;
+        *' -t %3 '*|*' -t @3 '*|*' -t sess:fm-lsm '*) ;;
         *) exit 1 ;;
       esac
       composer=$(cat "$FM_SEND_LOG")
