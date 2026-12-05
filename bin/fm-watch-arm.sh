@@ -414,15 +414,40 @@ if [ "$mode" = restart ]; then
   lock_pid=$(cat "$WATCH_LOCK/pid" 2>/dev/null || true)
   if fm_pid_alive "$lock_pid"; then
     if fm_watcher_lock_matches_pid "$STATE" "$WATCH" "$lock_pid" "$FM_HOME"; then
-      kill -TERM "$lock_pid" 2>/dev/null || true
       # Wait for it to actually exit before relaunching, so the fresh watcher
       # either takes a released lock or reclaims a now-dead-pid stale lock instead
       # of seeing the dying one as a live holder and no-opping.
-      i=0
-      while [ "$i" -lt 50 ] && fm_pid_alive "$lock_pid"; do
-        sleep 0.1
-        i=$((i + 1))
-      done
+      if fm_session_owner_mode_active "$STATE" &&
+        [ -z "${FM_SESSION_OWNER_ID:-}${FM_BOOTSTRAP_NETWORK_LOCK_GEN:-}" ]; then
+        predecessor_start=$(fm_session_owner_token "$lock_pid") || {
+          echo "watcher: FAILED - could not verify predecessor lifetime" >&2
+          exit 1
+        }
+        restart_rc=0
+        trap 'restart_rc=129' HUP
+        trap 'restart_rc=143' TERM
+        trap 'restart_rc=130' INT
+        if fm_watcher_lock_matches_pid "$STATE" "$WATCH" "$lock_pid" "$FM_HOME" &&
+          kill -TERM "$lock_pid" 2>/dev/null; then
+          while :; do
+            predecessor_status=0
+            fm_session_owner_liveness "$lock_pid" "$predecessor_start" || predecessor_status=$?
+            [ "$predecessor_status" -ne 2 ] || break
+            sleep 0.1
+          done
+        fi
+        trap 'handle_attached_signal HUP 129' HUP
+        trap 'handle_attached_signal TERM 143' TERM
+        trap 'handle_attached_signal INT 130' INT
+        [ "$restart_rc" -eq 0 ] || exit "$restart_rc"
+      else
+        kill -TERM "$lock_pid" 2>/dev/null || true
+        i=0
+        while [ "$i" -lt 50 ] && fm_pid_alive "$lock_pid"; do
+          sleep 0.1
+          i=$((i + 1))
+        done
+      fi
     else
       if ! clear_stale_recorded_watcher_lock; then
         echo "watcher: FAILED - stale watcher recovery state could not be persisted" >&2

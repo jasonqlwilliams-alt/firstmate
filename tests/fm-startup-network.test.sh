@@ -1231,7 +1231,8 @@ test_summary_publishes_before_a_sweep_exhausts_its_deadline
 # mutating after the claim can be reclaimed. A sweep that finishes on its own
 # leaves the servers it started alone.
 test_continuing_sweep_cannot_outlive_its_claim() {
-  local rec home root log daemon daemon_state deadline summary_sleep clone object
+  local rec home root log daemon daemon_state deadline summary_sleep clone object i
+  local cases=(inner outer)
   rec=$(new_world continuing-sweep-claim)
   IFS='|' read -r home root log <<< "$rec"
   mkdir -p "$home/config"
@@ -1248,6 +1249,8 @@ test_continuing_sweep_cannot_outlive_its_claim() {
 sleep "${FM_FAKE_SUMMARY_SLEEP:-0}"
 SH
   git init -q "$home/remote" || fail 'could not create the refresh remote'
+  git -C "$home/remote" config maintenance.autoDetach true &&
+    git -C "$home/remote" config gc.autoDetach true || fail 'could not set ordinary Git defaults'
   git -C "$home/remote" -c user.name=fixture -c user.email=fixture@example.invalid \
     -c commit.gpgsign=false -c maintenance.auto=false commit -qm initial --allow-empty \
     || fail 'could not populate the refresh remote'
@@ -1261,12 +1264,22 @@ SH
 #!/bin/bash
 if [ -n "${FM_FAKE_CLONE_REFRESH:-}" ]; then
   set -m
-  git -C "$FM_FAKE_CLONE_REFRESH" fetch "$FM_HOME/remote" HEAD:refs/remotes/origin/main &
+  if [ "$FM_FAKE_CLONE_REFRESH" = group ]; then
+    "$FM_HOME/hold-maintenance" &
+  else
+    . "${0%/*}/fm-session-lock-record-lib.sh"
+    fm_session_sweep_git -C "$FM_FAKE_CLONE_REFRESH" fetch "$FM_HOME/remote" HEAD:refs/remotes/origin/main &
+  fi
   wait "$!"
   exit $?
 fi
 if [ -n "${FM_FAKE_DAEMON:-}" ]; then
-  sleep 30 </dev/null >/dev/null 2>&1 &
+  bash -ec '
+    maintenance=$(git -C "$FM_HOME/remote" config --bool --get maintenance.autoDetach)
+    gc=$(git -C "$FM_HOME/remote" config --bool --get gc.autoDetach)
+    printf "%s %s\n" "$maintenance" "$gc" > "$FM_HOME/daemon-git-settings"
+    exec sleep 30
+  ' </dev/null >/dev/null 2>&1 &
   printf '%s\n' "$!" > "$FM_HOME/daemon-pid"
 fi
 SH
@@ -1286,27 +1299,33 @@ fi
 SH
   chmod +x "$home/owner"
 
-  for deadline in inner outer; do
+  if git help --config | grep -Fxi 'gc.recentObjectsHook' >/dev/null; then
+    cases+=(maintenance)
+  fi
+  for deadline in "${cases[@]}"; do
     summary_sleep=0
     [ "$deadline" != outer ] || summary_sleep=4.5
-    clone="$home/$deadline"
-    git init -q "$clone" || fail 'could not create the clone refresh fixture'
-    git -C "$clone" config maintenance.strategy gc &&
-      git -C "$clone" config maintenance.auto true &&
-      git -C "$clone" config maintenance.autoDetach true &&
-      git -C "$clone" config gc.autoDetach true &&
-      git -C "$clone" config gc.autoPackLimit 1 &&
-      git -C "$clone" config gc.cruftPacks true &&
-      git -C "$clone" config gc.recentObjectsHook 'exec "$FM_HOME/hold-maintenance"' \
-      || fail 'could not configure maintenance in the refresh fixture'
-    for object in first second; do
-      object=$(printf '%s\n' "$object" | git -C "$clone" hash-object -w --stdin) &&
-        printf '%s\n' "$object" | git -C "$clone" pack-objects .git/objects/pack/pack >/dev/null \
-        || fail 'could not seed a pack for automatic maintenance'
-    done
-    git -C "$clone" prune-packed &&
-      touch -t 200001010000 "$clone"/.git/objects/pack/*.pack \
-      || fail 'could not age the unreachable fixture objects'
+    clone=group
+    if [ "$deadline" = maintenance ]; then
+      clone="$home/clone"
+      git init -q "$clone" || fail 'could not create the clone refresh fixture'
+      git -C "$clone" config maintenance.strategy gc &&
+        git -C "$clone" config maintenance.auto true &&
+        git -C "$clone" config maintenance.autoDetach true &&
+        git -C "$clone" config gc.autoDetach true &&
+        git -C "$clone" config gc.autoPackLimit 1 &&
+        git -C "$clone" config gc.cruftPacks true &&
+        git -C "$clone" config gc.recentObjectsHook 'exec "$FM_HOME/hold-maintenance"' \
+        || fail 'could not configure maintenance in the refresh fixture'
+      for object in first second; do
+        object=$(printf '%s\n' "$object" | git -C "$clone" hash-object -w --stdin) &&
+          printf '%s\n' "$object" | git -C "$clone" pack-objects .git/objects/pack/pack >/dev/null \
+          || fail 'could not seed a pack for automatic maintenance'
+      done
+      git -C "$clone" prune-packed &&
+        touch -t 200001010000 "$clone"/.git/objects/pack/*.pack \
+        || fail 'could not age the unreachable fixture objects'
+    fi
     rm -f "$home/refresh-pid"
     FM_HOME="$home" FM_ROOT_OVERRIDE="$root" FM_STARTUP_NETWORK_TIMEOUT=4 FM_HOME_SUMMARY_TIMEOUT=1 \
       FM_FAKE_SUMMARY_SLEEP="$summary_sleep" FM_FAKE_CLONE_REFRESH="$clone" \
@@ -1333,6 +1352,11 @@ SH
     || fail 'the second continuing launch fixture failed'
   [ "$(sed -n 's/^state=//p' "$home/state/.startup-network.status")" = 'done' ] \
     || fail "the bounded sweep did not finish: $(cat "$home/state/.startup-network.report" 2>/dev/null)"
+  for i in $(seq 1 100); do
+    [ ! -s "$home/daemon-git-settings" ] || break
+    sleep 0.05
+  done
+  assert_equals 'true true' "$(cat "$home/daemon-git-settings")" 'the launched service inherited sweep-only Git settings'
   daemon=$(cat "$home/daemon-pid")
   daemon_state=$(/bin/ps -p "$daemon" -o stat=) || daemon_state=
   case "$daemon_state" in

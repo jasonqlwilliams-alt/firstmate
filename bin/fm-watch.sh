@@ -1963,6 +1963,7 @@ if ! fm_procevent_launch_confirm_seconds >/dev/null; then
   exit 1
 fi
 
+fm_session_mutation_allowed fm-watch || exit 1
 if ! fm_lock_try_acquire "$WATCH_LOCK"; then
   BEAT="$STATE/.last-watcher-beat"
   if [ -n "${FM_LOCK_HELD_PID:-}" ]; then
@@ -2162,13 +2163,14 @@ watcher_publish_beat() {
     || ! printf '%s pid=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$WATCHER_PID" > "$beat_tmp" \
     || ! mv -f -- "$beat_tmp" "$STATE/.last-watcher-beat"; then
     [ -z "$beat_tmp" ] || rm -f -- "$beat_tmp"
-    touch "$STATE/.last-watcher-beat" || return 1
+    touch "$STATE/.last-watcher-beat" || [ "${1:-}" != startup ] || return 1
   fi
   return 0
 }
 
-watcher_publish_beat || exit 0
+watcher_publish_beat startup || exit 1
 printf '%s\n' "$FM_WATCH_DELIVERY_IDENTITY" > "$WATCH_LOCK/pid-identity" 2>/dev/null || true
+fm_session_mutation_release
 
 while :; do
   if [ "$(age_of "$STATE/home-summary.json")" -ge "$HOME_SUMMARY_INTERVAL" ]; then

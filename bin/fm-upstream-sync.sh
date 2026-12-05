@@ -141,7 +141,7 @@ fetch_upstream() {  # <cache>
   local cache=$1 output
   authorize_fetch "$cache" upstream-fetch "$FM_REPOSITORY_POLICY_UPSTREAM_URL" \
     "$FM_REPOSITORY_POLICY_UPSTREAM_ID" || return 1
-  output=$(git --git-dir "$cache" fetch --quiet --force "$EFFECTIVE_FETCH_URL" \
+  output=$(fm_session_sweep_git --git-dir "$cache" fetch --quiet --force "$EFFECTIVE_FETCH_URL" \
     "+refs/heads/$FM_REPOSITORY_POLICY_DEFAULT_BRANCH:refs/fm/upstream/heads/$FM_REPOSITORY_POLICY_DEFAULT_BRANCH" \
     '+refs/tags/*:refs/fm/upstream/tags/*' 2>&1) || {
       printf 'UPSTREAM_SYNC: %s: upstream fetch failed for %s: %s\n' \
@@ -155,7 +155,7 @@ fetch_fork() {  # <cache>
   local cache=$1 output
   authorize_fetch "$cache" fork-fetch "$FM_REPOSITORY_POLICY_FORK_URL" \
     "$FM_REPOSITORY_POLICY_FORK_ID" || return 1
-  output=$(git --git-dir "$cache" fetch --quiet --force "$EFFECTIVE_FETCH_URL" \
+  output=$(fm_session_sweep_git --git-dir "$cache" fetch --quiet --force "$EFFECTIVE_FETCH_URL" \
     "+refs/heads/$FM_REPOSITORY_POLICY_DEFAULT_BRANCH:refs/fm/fork/heads/$FM_REPOSITORY_POLICY_DEFAULT_BRANCH" \
     2>&1) || {
       printf 'REFUSED: project %s fork %s is missing or its default branch cannot be fetched: %s\n' \

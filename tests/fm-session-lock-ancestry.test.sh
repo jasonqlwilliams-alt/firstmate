@@ -1043,9 +1043,14 @@ test_dead_launch_cannot_authorize_its_detached_child() {
 set -eu
 : > "$FM_HOME/executor-present"
 for _ in $(seq 1 300); do [ ! -e "$FM_HOME/run-executor" ] || break; sleep 0.05; done
-rc=0
-"$FM_BIN/fm-watch-arm.sh" > "$FM_HOME/tool-output" 2>&1 || rc=$?
-printf '%s\n' "$rc" > "$FM_HOME/tool-status"
+for tool in fm-watch-arm.sh fm-watch-checkpoint.sh; do
+  args=()
+  [ "$tool" != fm-watch-checkpoint.sh ] || args=(--seconds 1)
+  rc=0
+  "$FM_BIN/$tool" ${args[@]+"${args[@]}"} > "$FM_HOME/$tool.out" 2>&1 || rc=$?
+  [ "$rc" -ne 0 ] || exit 1
+done
+: > "$FM_HOME/tools-finished"
 SH
   chmod +x "$home/executor"
   FM_HOME="$home" FM_BIN="$ROOT/bin" "$ROOT/bin/fm-session-launch.sh" -- /bin/bash -ec '
@@ -1060,9 +1065,10 @@ SH
   wait "$owner" 2>/dev/null || true
   FM_HOME="$home" "$ROOT/bin/fm-session-launch.sh" -- "$ROOT/bin/fm-lock.sh" || fail "SIGKILL did not release the dead launch"
   : > "$home/run-executor"
-  owner_fixture_wait "$home/tool-status"
-  [ "$(cat "$home/tool-status")" -ne 0 ] || fail "detached child mutated after losing its launch anchor"
-  assert_grep "session launch no longer owns this home" "$home/tool-output" "detached child did not hit the ownership fence"
+  owner_fixture_wait "$home/tools-finished"
+  assert_grep "session launch no longer owns this home" "$home/fm-watch-arm.sh.out" "detached arm did not hit the ownership fence"
+  assert_grep "session launch no longer owns this home" "$home/fm-watch-checkpoint.sh.out" "detached checkpoint did not hit the ownership fence"
+  assert_absent "$home/state/.last-watcher-beat" "detached watcher published a beacon after losing its launch anchor"
   pass "session lock: a reparented executor loses mutation authority on anchor SIGKILL"
 }
 
@@ -1173,19 +1179,29 @@ SH
 }
 
 test_unbound_watch_arm_holds_claim_until_confirmed() {
-  local home fakebin real_ln real_mv arm launcher i
+  local home fakebin real_ln real_mv real_touch arm launcher i
   home=$(launch_owner_home watch-arm-hold)
   fakebin=$(fm_fakebin "$home")
   real_ln=$(command -v ln)
   real_mv=$(command -v mv)
+  real_touch=$(command -v touch)
   cat > "$fakebin/ln" <<'SH'
 #!/bin/bash
 case "${0##*/}:${!#}" in
   ln:"$FM_HOME/state/.watch.lock") phase=singleton ;;
   mv:"$FM_HOME/state/.last-watcher-beat") phase=beacon ;;
+  touch:"$FM_HOME/state/.last-watcher-beat") phase=beacon ;;
   *) phase= ;;
 esac
-case "${0##*/}" in ln) tool=$FM_REAL_LN ;; mv) tool=$FM_REAL_MV ;; esac
+case "${0##*/}" in
+  ln) tool=$FM_REAL_LN ;;
+  mv) tool=$FM_REAL_MV ;;
+  touch) tool=$FM_REAL_TOUCH ;;
+esac
+if [ "$phase" = beacon ] && [ -e "$FM_HOME/fail-periodic-beacon" ]; then
+  [ "${0##*/}" != touch ] || printf 'touch\n' >> "$FM_HOME/failed-periodic-touches"
+  exit 1
+fi
 if [ -n "$phase" ]; then
   : > "$FM_HOME/watcher-$phase"
   for _ in $(seq 1 200); do
@@ -1200,10 +1216,12 @@ exec "$tool" "$@"
 SH
   chmod +x "$fakebin/ln"
   ln -s ln "$fakebin/mv"
+  ln -s ln "$fakebin/touch"
   printf 'manual\n' > "$home/config/backlog-backend"
   touch "$home/state/home-summary.json"
   printf 'predecessor beacon\n' > "$home/state/.last-watcher-beat"
-  PATH="$fakebin:$PATH" FM_REAL_LN="$real_ln" FM_REAL_MV="$real_mv" FM_HOME="$home" FM_ARM_CONFIRM_TIMEOUT=10 \
+  PATH="$fakebin:$PATH" FM_REAL_LN="$real_ln" FM_REAL_MV="$real_mv" FM_REAL_TOUCH="$real_touch" \
+    FM_HOME="$home" FM_ARM_CONFIRM_TIMEOUT=10 \
     FM_POLL=1 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
     "$ROOT/bin/fm-watch-arm.sh" > "$home/arm.out" 2>&1 &
   arm=$!
@@ -1235,9 +1253,72 @@ SH
     sleep 0.05
   done
   grep -q '^watcher: started pid=' "$home/arm.out" || fail "arm did not confirm its watcher: $(cat "$home/arm.out")"
+  : > "$home/fail-periodic-beacon"
+  for i in $(seq 1 100); do
+    if [ -f "$home/failed-periodic-touches" ] && [ "$(wc -l < "$home/failed-periodic-touches")" -ge 2 ]; then break; fi
+    sleep 0.05
+  done
+  [ -n "$(sed -n '2p' "$home/failed-periodic-touches")" ] || fail "a failed periodic beacon ended the watcher cycle"
   kill -TERM "$arm" || fail "arm exited before the waiting launch acquired"
   wait "$arm" || [ "$?" -eq 143 ] || fail "arm did not stop its watcher cleanly"
   pass "session lock: a launch waits for watcher startup and proceeds during the confirmed cycle"
+}
+
+test_unbound_watch_restart_waits_for_predecessor() {
+  local home fakebin real_mv predecessor arm launcher i
+  home=$(launch_owner_home watch-restart-hold)
+  fakebin=$(fm_fakebin "$home")
+  real_mv=$(command -v mv)
+  cat > "$fakebin/mv" <<'SH'
+#!/bin/bash
+if [ "${!#}" = "$FM_HOME/state/.watcher-down" ]; then
+  : > "$FM_HOME/predecessor-cleaning"
+  for _ in $(seq 1 400); do
+    [ ! -e "$FM_HOME/finish-cleanup" ] || exec "$FM_REAL_MV" "$@"
+    sleep 0.05
+  done
+  exit 1
+fi
+exec "$FM_REAL_MV" "$@"
+SH
+  chmod +x "$fakebin/mv"
+  printf 'manual\n' > "$home/config/backlog-backend"
+  touch "$home/state/home-summary.json"
+  PATH="$fakebin:$PATH" FM_REAL_MV="$real_mv" FM_HOME="$home" FM_POLL=1 \
+    FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
+    "$ROOT/bin/fm-watch.sh" > "$home/predecessor.out" 2>&1 &
+  predecessor=$!
+  OWNER_RECORD_PIDS="${OWNER_RECORD_PIDS:-} $predecessor"
+  owner_fixture_wait "$home/state/.watch.lock/pid-identity"
+  for i in $(seq 1 100); do
+    [ -e "$home/state/.lock.acquire" ] || break
+    sleep 0.05
+  done
+  assert_absent "$home/state/.lock.acquire" "predecessor held its startup claim into the poll cycle"
+  FM_HOME="$home" FM_POLL=1 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
+    "$ROOT/bin/fm-watch-arm.sh" --restart > "$home/arm.out" 2>&1 &
+  arm=$!
+  OWNER_RECORD_PIDS="${OWNER_RECORD_PIDS:-} $arm"
+  owner_fixture_wait "$home/predecessor-cleaning"
+  FM_HOME="$home" FM_BIN="$ROOT/bin" "$ROOT/bin/fm-session-launch.sh" -- bash -ec '
+    : > "$FM_HOME/launch-entered"
+    "$FM_BIN/fm-lock.sh"
+    : > "$FM_HOME/launch-published"
+  ' > "$home/launch.out" 2>&1 &
+  launcher=$!
+  OWNER_RECORD_PIDS="${OWNER_RECORD_PIDS:-} $launcher"
+  owner_fixture_wait "$home/launch-entered"
+  for i in $(seq 1 70); do
+    assert_absent "$home/state/.lock" "a launch published before the signaled predecessor finished cleanup"
+    sleep 0.1
+  done
+  : > "$home/finish-cleanup"
+  owner_fixture_wait "$home/launch-published"
+  wait "$launcher" || fail "launch failed after the predecessor stopped"
+  wait "$predecessor" || [ "$?" -eq 1 ] || fail "predecessor failed to stop: $(cat "$home/predecessor.out")"
+  kill -TERM "$arm" 2>/dev/null || true
+  wait "$arm" || [ "$?" -eq 143 ] || fail "restart failed after the predecessor stopped: $(cat "$home/arm.out")"
+  pass "session lock: a launch waits for predecessor cleanup across a slow watcher restart"
 }
 
 # The worker identity is readable state; only the worker's own descendants may
@@ -1290,5 +1371,6 @@ SH
 if command -v node >/dev/null 2>&1 && [ "$(uname -s)" = Linux ]; then
   test_unbound_recovery_holds_the_claim_through_its_action
   test_unbound_watch_arm_holds_claim_until_confirmed
+  test_unbound_watch_restart_waits_for_predecessor
   test_network_worker_identity_requires_worker_ancestry
 fi

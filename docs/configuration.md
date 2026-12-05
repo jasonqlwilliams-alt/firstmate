@@ -143,8 +143,9 @@ Ordinary dead-direct-report recovery is owned by `stuck-crewmate-recovery`, whil
 The gitignored per-home file `config/session-lock-owner` enables launch-bound ownership when it contains `launch-v1`.
 Leave it absent in every primary and secondmate home until that home is deliberately enabled as described below.
 Unbound recovery holds the acquisition claim through its mutations, and a launch waits for that claim.
-An unbound watcher arm holds the claim until its watcher completes startup recovery and publishes its first beacon, or until failed-start cleanup finishes.
-A claimed network sweep keeps Git automatic maintenance in the foreground.
+An unbound watcher start holds the claim until startup recovery and the first beacon are complete, or until failed-start cleanup finishes.
+On restart the claim also covers the predecessor's shutdown.
+Git commands in a claimed network sweep run their automatic maintenance in the foreground.
 A continuing network sweep reaps its process session after either the inner network timeout or the outer sweep deadline before it releases its claim, and only descendants of the claim-holding worker can use that worker's identity.
 A worker or terminal server started by a bound session never inherits its launch binding.
 Removing the setting alone leaves the published format sealed.

@@ -289,6 +289,15 @@ fm_session_network_worker_owns_claim() { # <state-dir>
     && fm_session_lock_matches_generation "$state" "${FM_BOOTSTRAP_NETWORK_LOCK_PID:-}" "$generation"
 }
 
+fm_session_sweep_git() {
+  if [ -n "${FM_BOOTSTRAP_NETWORK_LOCK_GEN:-}" ] &&
+    fm_session_network_worker_owns_claim "${FM_STATE_OVERRIDE:-$FM_HOME/state}"; then
+    git -c maintenance.autoDetach=false -c gc.autoDetach=false "$@"
+  else
+    git "$@"
+  fi
+}
+
 # Exec the publisher in the process that took .lock.acquire. In particular,
 # no orphaned child can rename a record after that mutex becomes reclaimable.
 fm_session_owner_publish() { # <lock> <claim-owner-dir>

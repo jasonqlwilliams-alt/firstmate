@@ -810,7 +810,6 @@ case "$MODE" in
     ;;
   _checks)
     [ "$#" -eq 2 ] && fm_session_network_worker_owns_claim "$STATE" || exit 75
-    export GIT_CONFIG_PARAMETERS="${GIT_CONFIG_PARAMETERS:+$GIT_CONFIG_PARAMETERS }'maintenance.autoDetach'='false' 'gc.autoDetach'='false'"
     run_home_summary
     run_network_bootstrap "$@"
     exit $?
