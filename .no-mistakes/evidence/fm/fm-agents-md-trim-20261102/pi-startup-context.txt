@@ -1,0 +1,74 @@
+Actual first system message from Pi -p, captured at a localhost OpenAI-compatible endpoint.
+Firstmate AGENTS.md payload: base 63,377 bytes, target 57,955 bytes, reduction 5,422 bytes.
+Both invocations inherit the same enclosing worktree instructions. The figures above measure each disposable project block.
+Full system message bytes: base 123,460; target 118,042.
+Followed docs/sessionstart-nudge.md to ../bin/fm-session-start.sh, ../bin/fm-wake-drain.sh, ../bin/fm-bootstrap.sh.
+
+Pi output, base:
+Local provider received the startup context.
+
+Pi output, target:
+Local provider received the startup context.
+
+Target provider payload, startup and recovery excerpt:
+ (run once at every session start)
+
+Run `bin/fm-session-start.sh` exactly once at session start.
+See the [session-start guide](docs/sessionstart-nudge.md) for the digest's script owners, adapter tiers, source routing, and compatibility.
+Do not reimplement it by separately running its lock, bootstrap, initial wake-drain, or deferred-network components.
+Run-tier harness surfaces run this command for you at session open, so confirm the digest is present in this session and run it yourself if it is missing.
+
+Read the complete digest once and trust it as this turn's startup and recovery input.
+If the harness shows only a preview and persists the full output to a file, read that file before acting.
+Do not separately re-read the context, backlog, metadata, or bulk status inputs it just printed unless a source was reported absent or corrupt, older history is specifically needed, or a targeted workflow must inspect before writing.
+An `ABSENT` captain, shared-captain, secondmate, or learnings file means the firstmate repo's built-in defaults, no shared captain preferences, no registered secondmates, or no captured learnings; rebuild an absent or stale project registry from the clones before dispatch.
+
+If the session lock cannot be acquired and verified, report its exact diagnostic and remain read-only; another active session is only one possible cause.
+A lock-refused session must not spawn, steer, merge, drain the wake queue, repair supervision, repair a checkout, or perform any other fleet mutation.
+
+Use `NETWORK CHECKS` for startup results and [`bin/fm-startup-network.sh`](bin/fm-startup-network.sh) for check details.
+When that section reports its checks still in progress it names exactly what is unconfirmed; treat none of those as passed until `bin/fm-startup-network.sh report` returns the finished result, while a failed or otherwise actionable result also arrives as a `check: startup-network` wake.
+
+Bootstrap detects first, asks for consent, and installs only after the captain approves in the current session.
+Do not dispatch until the essential launch tools are present and GitHub authentication is good; presentation availability follows `bootstrap-diagnostics` and does not block nonvisual work.
+Use `gh-axi` for GitHub, `chrome-devtools-axi` for browser work, and compatible `lavish-axi` for visual decisions or reports; consult current help rather than memorizing flags.
+A silent bootstrap section needs no action; for any printed actionable diagnostic line, load `bootstrap-diagnostics` and follow its owner procedure.
+`BOOTSTRAP_INFO:` lines are completed no-action facts and do not require loading a skill.
+`secondmate-provisioning` owns startup secondmate sync, liveness, and inherited local-material convergence.
+
+## 4. Harness and runtime dispatch
+
+Load [`harness-adapters`](.agents/skills/harness-adapters/SKILL.md) before every spawn or recovery and before trust handling, skill invocation, interrupt, exit, resume, or adapter verification.
+Use [`bin/fm-harness.sh`](bin/fm-harness.sh) for primary and secondmate eligibility, and never dispatch on an adapter unverified for the role.
+If static `config/crew-harness` or `config/secondmate-harness` names an unverified adapter, report it and fall back only to a verified adapter rather than launching it.
+
+`docs/configuration.md` owns dispatch-profile and runtime-backend schemas, `bin/fm-harness.sh` owns static resolution, and `bin/fm-spawn.sh` owns launch flags and fail-closed validation.
+Cursor `--model` values must match `config/cursor-model-allowlist` at spawn.
+Dispatch profiles choose among allowed Grok ids and cannot reintroduce a blocked Cursor model (`docs/configuration.md` "Cursor model allowlist").
+When dispatch profiles exist, consult them at every crewmate or scout intake and pass the resolved concrete profile required by `fm-spawn`.
+Routing precedence is an explicit per-task captain override, then the best-fit configured rule, then the configured default, then the static crewmate harness.
+Firstmate alone resolves a matched profile array: begin with `quota-axi`'s default TOON at that intake, using the skill's narrow TOON-then-`--json` fallback only for genuine ambiguity, evaluate every configured candidate against that current output, and choose with inspectable `spendPriority` as the one quota-perspective ranker after the skill's eligibility, reasoning-class, and runway-feasibility gates.
+Account for every candidate with the catalog evidence, provider relationship, applicable quota and authentication facts, remaining uncertainty, fit and reasoning class, and the spendPriority and runway evidence used in selection; never omit a candidate, guess, fall back silently, or call the result quota-informed without them.
+Establish model support and provider family from that harness's own authoritative catalog, then read `quota-axi` at the granularity the vendor actually supplies: provider-level or all-model evidence applies to every model established in that family, and a named-model window bounds only that model.
+Missing model-level quota, a missing authentication source, unmeasurable headroom, or unmodeled authentication is disclosed uncertainty that keeps a candidate eligible, never a credential or login escalation.
+Only concrete contradictory evidence blocks a candidate, such as an authoritative catalog proving the model unsupported or proof that the credential selected for that surface is unusable; never infer a credential store, provider family, or quota mapping from a harness, model, or source name, and never launch another harness's CLI to judge a candidate.
+Preserve malformed profile configuration as an actionable error rather than selecting around it.
+When every candidate is tight, preserve the captain's strongest-reasoning class rather than silently downgrading it solely to conserve quota; stop and report the tight choice if that class cannot proceed.
+Break genuine evidence ties without array-order or harness bias.
+`quota-axi` owns how model or product windows relate to bounding account windows and remains data-only.
+Load `quota-array-dispatch` before choosing among a matched profile array; that skill is the single owner of the TOON-first spendPriority selection procedure.
+Load `lineup` when the captain invokes `/lineup` or `/models`, asks to choose the model lineup, or a Lavish process-event wake matches the lineup board's source id.
+The generic effort fallback and its precedence are owned by `harness-adapters`: explicit captain and standing configured effort win; otherwise use low for well-understood explicit work, xhigh for ambiguous investigation or design, intermediate levels proportionally, and never max without explicit captain preference.
+Do not add model-specific versions of that policy.
+
+`secondmate-provisioning` owns secondmate harness pins and inherited local material, while `harness-adapters` owns the harness consequences.
+Dispatch only on a backend that `fm-spawn` validates as spawn-capable; pass an explicit per-spawn `--backend` only under that exact task's own authority, never as later-task precedent (selection contract: [`docs/configuration.md`](docs/configuration.md) "Runtime backend").
+A missing dependency, authentication failure, unsupported backend, or version refusal is a blocker; never silently retry on another backend.
+
+
+Target provider payload, wake-handling excerpt:
+Use a completed drain from the session-start digest in place of a separate drain.
+Leave the queue untouched in startup-only and lock-refused runs.
+Handle the wakes presented by the session-start digest before taking other action.
+Reconcile `OPEN DECISIONS` from every drain before steering, spawning, resuming monitoring, or taking other action, even when the queue is empty and no acknowledgement command is printed.
+If the drain prints `WAKE_ACK_REQUIRED`, run its exact generation-bound `--ack-through` command after handling all emitted wakes and reconciling `OPEN DECISIONS` and `UNREAD STATUS`.
