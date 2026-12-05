@@ -2233,7 +2233,7 @@ resurface_after_downtime() {
 }
 
 inbox_rewake_pending() {
-  local inbox="$STATE/inbox" f id mark queued rewoke=1
+  local inbox="$STATE/inbox" f id mark queued append_rc rewoke=1
   set -- "$inbox"/*.note
   for f in "$@"; do
     [ -f "$f" ] && break
@@ -2252,12 +2252,16 @@ inbox_rewake_pending() {
       id=${id%.note}
       fm_inbox_needs_wake_locked "$inbox" "$id" "$queued" || continue
       mark="$inbox/.rewake/$id"
+      if ! { mkdir -p "$inbox/.rewake" && rm -f -- "$mark" && : > "$mark"; } 2>/dev/null; then
+        triage_log "captain inbox re-wake time could not be recorded"
+        continue
+      fi
       if fm_inbox_append_wake_locked "$id" try 2>/dev/null; then
         rewoke=0
-        { mkdir -p "$inbox/.rewake" && touch "$mark"; } 2>/dev/null \
-          || triage_log "captain inbox re-wake time could not be recorded"
       else
-        [ "$?" -ne 75 ] || break
+        append_rc=$?
+        rm -f -- "$mark" 2>/dev/null || triage_log "captain inbox re-wake time could not be cleared"
+        [ "$append_rc" -ne 75 ] || break
         triage_log "captain inbox sweep failed"
       fi
     done

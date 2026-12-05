@@ -200,6 +200,31 @@ test_rewake_after_ack_waits_for_a_later_cycle() {
   pass "an acknowledged re-wake repeats only on a later cycle while the note is pending"
 }
 
+test_rewake_requires_a_cadence_record() {
+  local home id mark seq
+  new_home record; home=$CASE_HOME; id=$NOTE_ID
+  ack_queue "$home"
+  mark="$home/state/inbox/.rewake/$id"
+  seq="$home/state/.wake-queue.seq"
+  mkdir -p "$mark" || fail "record: could not block marker creation"
+
+  expect_quiet_poll "$home"
+  assert_eq "$(inbox_rows "$home" "$id")" 0 "record: a re-wake requires a cadence record"
+  rmdir "$mark" || fail "record: could not restore the marker path"
+
+  mv "$seq" "$home/saved.seq" && mkdir "$seq" || fail "record: could not block the queue append"
+  expect_quiet_poll "$home"
+  assert_eq "$(inbox_rows "$home" "$id")" 0 "record: the failed append left no wake"
+  [ ! -e "$mark" ] || fail "record: the failed append left a cooldown"
+  rmdir "$seq" && mv "$home/saved.seq" "$seq" || fail "record: could not restore the queue sequence"
+
+  start_watcher "$home"
+  expect_rewake "$home"
+  [ -f "$mark" ] || fail "record: the successful re-wake left no cadence record"
+  assert_eq "$(inbox_rows "$home" "$id")" 1 "record: the first eligible poll published one wake"
+  pass "re-wakes require a cadence record and failed appends leave the note eligible"
+}
+
 test_note_whose_wake_append_failed_is_swept() {
   local home id out
   home="$TMP_ROOT/lostwake"
@@ -267,6 +292,43 @@ test_handled_notes_are_ignored() {
   assert_not_contains "$out" "PENDING CAPTAIN NOTES" "handled: the drain must not list a handled note"
   pass "handled notes are ignored by the sweep and the drain"
 }
+
+test_queue_lock_creation_failure_keeps_notes_pending() (
+  local home id new_id fakebin real_mktemp note_pid ack_pid note_rc=0 ack_rc=0
+  new_home deadline; home=$CASE_HOME; id=$NOTE_ID
+  fakebin="$home/fakebin"
+  real_mktemp=$(command -v mktemp)
+  mkdir "$fakebin" || fail "deadline: could not prepare fixture"
+  cat > "$fakebin/mktemp" <<'SH'
+#!/usr/bin/env bash
+case "${!#}" in
+  */.wake-queue.lock.owner.*) exit 1 ;;
+esac
+exec "$INBOX_TEST_MKTEMP" "$@"
+SH
+  chmod +x "$fakebin/mktemp" || fail "deadline: could not prepare lock creation failure"
+  # shellcheck source=bin/fm-timeout-lib.sh
+  . "$ROOT/bin/fm-timeout-lib.sh"
+
+  export FM_HOME="$home" FM_STATE_OVERRIDE="$home/state"
+  PATH="$fakebin:$PATH" INBOX_TEST_MKTEMP="$real_mktemp" \
+    fm_run_timed 16 "$INBOX_BIN" note 'captured without a lock' > "$home/note.out" 2> "$home/note.err" &
+  note_pid=$!
+  PATH="$fakebin:$PATH" INBOX_TEST_MKTEMP="$real_mktemp" \
+    fm_run_timed 16 "$INBOX_BIN" drain --ack "$id" > "$home/ack.out" 2> "$home/ack.err" &
+  ack_pid=$!
+  wait "$note_pid" || note_rc=$?
+  wait "$ack_pid" || ack_rc=$?
+  assert_eq "$note_rc" 1 "deadline: capture fails before the test deadline"
+  assert_eq "$ack_rc" 1 "deadline: acknowledgment fails before the test deadline"
+  assert_contains "$(cat "$home/note.err")" 'but firstmate was NOT woken' "deadline: capture reports the missing wake"
+  assert_contains "$(cat "$home/ack.err")" 'Pending notes remain' "deadline: acknowledgment reports that the note remains pending"
+  new_id=$(sed -n 's/^queued //p' "$home/note.out")
+  [ -n "$new_id" ] && [ -f "$home/state/inbox/$new_id.note" ] || fail "deadline: capture was not saved"
+  [ -f "$home/state/inbox/$id.note" ] || fail "deadline: acknowledgment moved the note"
+  assert_eq "$(inbox_rows "$home" "$new_id")" 0 "deadline: capture could not append without the lock"
+  pass "capture and acknowledgment leave notes pending after the lock deadline"
+)
 
 test_note_transitions_serialize_with_the_queue() (
   local home id fakebin note_pid ack_pid attempt new_id
@@ -409,9 +471,11 @@ test_stranded_note_gets_exactly_one_rewake
 test_original_wake_still_queued_is_not_duplicated
 test_damaged_rows_do_not_hide_pending_notes
 test_rewake_after_ack_waits_for_a_later_cycle
+test_rewake_requires_a_cadence_record
 test_note_whose_wake_append_failed_is_swept
 test_unreadable_queue_defers_inbox_wakes
 test_handled_notes_are_ignored
+test_queue_lock_creation_failure_keeps_notes_pending || exit 1
 test_note_transitions_serialize_with_the_queue || exit 1
 test_watcher_retries_busy_locks || exit 1
 test_drain_lists_pending_notes_on_an_empty_queue

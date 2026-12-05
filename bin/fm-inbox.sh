@@ -158,7 +158,10 @@ lock_inbox() {
   FM_ROOT_OVERRIDE="$FM_ROOT" FM_HOME="$FM_HOME" STATE="$STATE" . "$lib" || return 1
   # shellcheck source=bin/fm-inbox-lib.sh
   . "$SELF_DIR/fm-inbox-lib.sh" || return 1
-  fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK" existing-parent || return 1
+  if ! fm_lock_acquire_wait_bounded "$FM_WAKE_QUEUE_LOCK" 10; then
+    printf 'fm-inbox: could not acquire the wake queue lock\n' >&2
+    return 1
+  fi
   trap 'fm_lock_release "$FM_WAKE_QUEUE_LOCK"' EXIT
 }
 
@@ -374,7 +377,7 @@ cmd_drain() {
       case "$id" in ''|.|..|*/*|*\\*) die "invalid note id: $id" ;; esac
     done
     mkdir -p "$INBOX/handled"
-    lock_inbox || return 1
+    lock_inbox || die "could not acknowledge notes. Pending notes remain in $INBOX"
     for id in "$@"; do
       if [ -f "$INBOX/$id.note" ]; then
         mv "$INBOX/$id.note" "$INBOX/handled/$id.note"
