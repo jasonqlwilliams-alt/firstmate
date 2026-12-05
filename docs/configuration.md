@@ -1504,8 +1504,12 @@ FM_TURN_GAP_LOG=        # Claude watcher-gap stop log path; defaults to turn-gap
 FM_CLAUDE_TURNEND_BLOCK_BUDGET=3   # consecutive --claude guard re-blocks before the verified one-time attended fail-open; safely below Claude Code's 8-block override
 FM_ARM_CONFIRM_TIMEOUT=10   # seconds fm-watch-arm waits to confirm a fresh watcher before reporting FAILED; default 30 on Git Bash/MSYS
 FM_ARM_ATTACH_POLL=0.5  # seconds between checks while fm-watch-arm is attached to an existing healthy watcher cycle
-FM_OPENCODE_ARM_READY_TIMEOUT_MS=12000   # milliseconds the OpenCode primary watcher plugin waits for an arm attempt to report started, healthy, wake, or failure; default 35000 on Windows to stay above the MSYS confirm budget
-FM_PI_ARM_READY_TIMEOUT_MS=12000   # milliseconds the Pi watcher extension waits for a successor arm to report started or attached; default 35000 on Windows to stay above the MSYS confirm budget
+# The readiness timeout defaults to 12,000 ms, or 35,000 ms on Windows, in homes without launch-bound ownership.
+# In launch-bound homes, it defaults to 202,000 ms, or 225,000 ms on Windows.
+# Copying the shorter legacy values into a launch-bound home's environment overrides the longer defaults and can retire an arm while it waits for a startup sweep.
+# FM_OPENCODE_ARM_READY_TIMEOUT_MS=   # OpenCode waits for an arm attempt to report started, healthy, wake, or failure.
+# FM_PI_ARM_READY_TIMEOUT_MS=         # Pi waits for a successor arm to report started or attached.
+# FM_OMP_ARM_READY_TIMEOUT_MS=        # omp waits for a successor arm to report started or attached.
 FM_WATCH_ARM_RETIRE_TIMEOUT_MS=1000   # milliseconds Pi/OpenCode wait for an unready successor arm to exit before abandoning retries
 FM_WATCH_REARM_RETRY_BASE_MS=250   # Pi/OpenCode adapter base delay for continuity restoration retries
 FM_WATCH_REARM_RETRY_MAX_MS=4000   # Pi/OpenCode adapter cap for exponential continuity retry delay
