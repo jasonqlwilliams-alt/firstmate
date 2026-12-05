@@ -1,0 +1,33 @@
+Commit a2a029c0571de76313c37278a53c84feafa48813
+claude 2.1.337 (Claude Code)
+tmux tmux 3.7c
+herdr herdr 0.9.5
+Claude model requests route to a loopback Messages emulator. Test text, responses, and timer are synthetic.
+
+=== remote ===
+Real Herdr pane: {"agent": "claude", "agent_status": "idle", "cwd": "{run-worktree}/.guard-validation/rludwu1m5/mate", "focused": false, "foreground_cwd": "{run-worktree}/.guard-validation/rludwu1m5/mate", "pane_id": "w2:p1", "revision": 2, "scroll": {"max_offset_from_bottom": 0, "offset_from_bottom": 0, "viewport_rows": 43}, "tab_id": "w2:t1", "terminal_id": "term_661e97a6b91a12", "terminal_title": "\u2733 Claude Code", "terminal_title_stripped": "Claude Code", "workspace_id": "w2"}
+$ bin/fm-remote-secondmate-control.sh send mate 'Synthetic remote steer remote-before' '' 6
+exit=0, 4.17s
+notice: the screen, lifecycle lock, changed record, or read budget for fm-remote:w2:p1 prevented typing the doorbell; the steer is durably recorded at {run-worktree}/.guard-validation/rludwu1m5/mate/state/parent-route/mate.inbox/001.msg
+
+Firstmate herdr input calls: []
+Durable inbox record(s): ['schema=fm-task-inbox.v1\nat=2026-12-05T21:14:33Z\n--\nSynthetic remote steer remote-before']
+remote-before delayed 12s pane read w2:p1 --source visible --format ansi --session fm-remote
+
+Captured terminal frame: Herdr Claude composer after remote-before read exhaustion
+Real Herdr pane: {"agent": "claude", "agent_status": "idle", "cwd": "{run-worktree}/.guard-validation/rludwu1m5/mate", "focused": false, "foreground_cwd": "{run-worktree}/.guard-validation/rludwu1m5/mate", "pane_id": "w3:p1", "revision": 2, "scroll": {"max_offset_from_bottom": 0, "offset_from_bottom": 0, "viewport_rows": 43}, "tab_id": "w3:t1", "terminal_id": "term_661e97ae8af983", "terminal_title": "\u2733 Claude Code", "terminal_title_stripped": "Claude Code", "workspace_id": "w3"}
+$ bin/fm-remote-secondmate-control.sh send mate 'Synthetic remote steer remote-after' '' 8
+exit=0, 6.17s
+notice: doorbell typed into fm-remote:w3:p1 but its Enter was withheld because the composer did not prove it holds the doorbell; the steer is durably recorded at {run-worktree}/.guard-validation/rludwu1m5/mate/state/parent-route/mate.inbox/002.msg
+
+Firstmate herdr input calls: [['pane', 'send-text', 'w3:p1', ": Firstmate instruction waiting: list '{run-worktree}/.guard-validation/rludwu1m5/mate/state/parent-route/mate.inbox'/*.msg and, in numeric order, read and act on each, then mv each handled file to '{run-worktree}/.guard-validation/rludwu1m5/mate/state/parent-route/mate.inbox'/handled/.", '--session', 'fm-remote']]
+Durable inbox record(s): ['schema=fm-task-inbox.v1\nat=2026-12-05T21:14:41Z\n--\nSynthetic remote steer remote-after']
+remote-before delayed 12s pane read w2:p1 --source visible --format ansi --session fm-remote
+remote-after delayed 2s pane read w3:p1 --source visible --format ansi --session fm-remote
+remote-after delayed 12s pane read w3:p1 --source visible --format ansi --session fm-remote
+
+Captured terminal frame: Herdr Claude composer after remote-after read exhaustion
+Private Herdr stop status 0: 
+Lab child reaped: 3191314 exit=1
+PASS remote
+Results: [('remote', 'PASS')]

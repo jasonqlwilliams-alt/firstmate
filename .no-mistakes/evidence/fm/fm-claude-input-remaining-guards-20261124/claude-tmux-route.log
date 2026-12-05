@@ -1,0 +1,16 @@
+2.1.337 (Claude Code) in private tmux, local Messages emulator
+
+=== route ===
+Traceback (most recent call last):
+  File "{run-worktree}/.gate-live/tmux_live.py", line 151, in report
+    try: fn()
+         ~~^^
+  File "{run-worktree}/.gate-live/tmux_live.py", line 296, in route
+    wait_for(lambda:"codex" in mux("display-message","-p","-t",target,"#{pane_current_command}").lower(),
+    ~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+             20,"Codex did not become the foreground command")
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.gate-live/tmux_live.py", line 95, in wait_for
+    raise AssertionError(detail)
+AssertionError: Codex did not become the foreground command
+Scenario results: [('route', 'FAIL')]

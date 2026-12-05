@@ -1,0 +1,36 @@
+Target a2a029c0571de76313c37278a53c84feafa48813 2.1.337 (Claude Code)
+
+=== lifecycle ===
+$ bin/fm-control.sh task exit
+exit=1 elapsed=1.09s
+error: exit-refused task interrupt=not-needed exit-command=not-sent exit=unconfirmed; Claude's composer holds unsent text, which was left untouched; inspect it with bin/fm-peek.sh task, then submit or clear that text in the pane before retrying
+
+$ bin/fm-control.sh task exit
+exit=1 elapsed=3.14s
+error: exit-typed task interrupt=not-needed exit-command=typed exit=unconfirmed; Claude's composer did not prove it holds exactly /exit (screen=unknown), so Enter was withheld; inspect it with bin/fm-peek.sh task, then clear the typed text in the pane before retrying
+
+$ bin/fm-control.sh task exit
+exit=0 elapsed=5.02s
+stopped task harness=claude backend=tmux endpoint=lab:fm-task worktree={run-worktree}/.claude-guard-lab/exit-mdk_vn9k/project
+
+Actual tmux writes: [['send-keys', '-t', 'lab:fm-task', '-l', '/exit'], ['send-keys', '-t', 'lab:fm-task', '-l', '/exit'], ['send-keys', '-t', 'lab:fm-task', 'Enter']]
+PASS lifecycle
+
+=== dialog ===
+$ bin/fm-control.sh task exit
+exit=0 elapsed=4.22s
+stopped task harness=claude backend=tmux endpoint=lab:fm-task worktree={run-worktree}/.claude-guard-lab/dialog-bqw5hmlk/project
+
+Traceback (most recent call last):
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 455, in record
+    fn()
+    ~~^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 258, in dialog
+    l.cli('fm-control.sh','task','exit',wanted=1)
+    ~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 204, in cli
+    assert last.returncode==wanted,last.stdout
+           ^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: stopped task harness=claude backend=tmux endpoint=lab:fm-task worktree={run-worktree}/.claude-guard-lab/dialog-bqw5hmlk/project
+
+Summary: [('lifecycle', 'PASS'), ('dialog', 'FAIL')]

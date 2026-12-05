@@ -1,0 +1,718 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Firstmate Claude input guards</title>
+<style>body{font:16px system-ui,sans-serif;background:#111820;color:#edf4fc;margin:0}main{max-width:113rem;margin:auto;padding:1.5rem}section{margin-block:2.2rem}h1{font-size:2rem;line-height:1.2}h2{font-size:1.3rem;border-top:1px solid #334657;padding-top:.8rem}h3{font-size:1rem;color:#c3daf4}pre{font:13px/1.3 monospace;background:#080d13;color:#e5f0ff;padding:1rem;overflow:auto;max-width:100%;box-sizing:border-box;border:1px solid #334657;border-radius:8px}p{color:#adbfd2}</style>
+</head><body><main><h1>Firstmate Claude input guards</h1>
+<p>Live terminal frames from Claude Code 2.1.337 in disposable tmux and Herdr sessions. Model responses came from a loopback Messages endpoint.</p>
+<section><h2>Trailing spaces</h2>
+<h3>Empty composer before the trailing-space command</h3><pre>
+ ▐█▜██▛█   Claude Code v2.1.337
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   {run-worktree}/.guard-validation/ttv32ui6h/project
+
+▎ Auto mode is now Claude Code&#x27;s default permission mode.
+▎ Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for risky actions and prompt injection before executing, runs the ones it assesses as lower-risk, and blocks the
+▎ rest.
+▎ https://code.claude.com/docs/en/permission-modes
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                                                          ◐ medium · /effort
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents</pre>
+<h3>Composer after the trailing-space refusal</h3><pre>
+   ▛██▌    Claude Code v2.1.337
+   ███▌    Haiku 5.5 · API Usage Billing
+   ▘  ▘    {run-worktree}/.guard-validation/ttv32ui6h/project
+
+▎ Auto mode is now Claude Code&#x27;s default permission mode.
+▎ Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for risky actions and prompt injection before executing, runs the ones it assesses as lower-risk, and blocks the
+▎ rest.
+▎ https://code.claude.com/docs/en/permission-modes
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                                                          ◐ medium · /effort
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents</pre>
+</section>
+<section><h2>Lifecycle exit</h2>
+<h3>Lifecycle exit preserved an existing human draft</h3><pre>
+ ▐▛███▛█   Claude Code v2.1.337
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   {run-worktree}/.guard-validation/lf698vss6/project
+
+▎ Auto mode is now Claude Code&#x27;s default permission mode.
+▎ Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for risky actions and prompt injection before executing, runs the ones it assesses as lower-risk, and blocks the
+▎ rest.
+▎ https://code.claude.com/docs/en/permission-modes
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                                                          ◐ medium · /effort
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ HUMAN_EXIT_DRAFT
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)</pre>
+<h3>A human append to /exit was left unsent</h3><pre>
+ ▐▛███▛█   Claude Code v2.1.337
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   {run-worktree}/.guard-validation/lf698vss6/project
+
+▎ Auto mode is now Claude Code&#x27;s default permission mode.
+▎ Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for risky actions and prompt injection before executing, runs the ones it assesses as lower-risk, and blocks the
+▎ rest.
+▎ https://code.claude.com/docs/en/permission-modes
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                                                ctrl+y to paste deleted text
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ /exit HUMAN_APPEND
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)</pre>
+<h3>Claude exited and its pane was retained</h3><pre>bash-5.3$</pre>
+</section>
+<section><h2>Background-task confirmation</h2>
+<h3>Real Claude confirmation after Firstmate requested /exit</h3><pre>
+ ▐▛███▛█   Claude Code v2.1.337
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   {run-worktree}/.guard-validation/d8n2vjrhg/project
+
+▎ Auto mode is now Claude Code&#x27;s default permission mode.
+▎ Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for risky actions and prompt injection before executing, runs the ones it assesses as lower-risk, and blocks the
+▎ rest.
+▎ https://code.claude.com/docs/en/permission-modes
+
+❯ SYNTHETIC_LOCAL_BACKGROUND
+
+  Ran 1 shell command
+
+● LOCAL_ACK
+
+✻ Baked for 0s · done 1:14 PM · 1 shell still running
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Background work is running
+  The following will stop when you exit:
+
+  shell · Disposable timer
+
+  ❯ 1. Exit and stop tasks
+    2. Move to background and exit
+    3. Stay
+
+  Enter to confirm · Esc to cancel</pre>
+<h3>Exit dialog remains open after all automatic input attempts</h3><pre>
+ ▐▛███▛█   Claude Code v2.1.337
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   {run-worktree}/.guard-validation/d8n2vjrhg/project
+
+▎ Auto mode is now Claude Code&#x27;s default permission mode.
+▎ Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for risky actions and prompt injection before executing, runs the ones it assesses as lower-risk, and blocks the
+▎ rest.
+▎ https://code.claude.com/docs/en/permission-modes
+
+❯ SYNTHETIC_LOCAL_BACKGROUND
+
+  Ran 1 shell command
+
+● LOCAL_ACK
+
+✻ Baked for 0s · done 1:14 PM · 1 shell still running
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Background work is running
+  The following will stop when you exit:
+
+  shell · Disposable timer
+
+  ❯ 1. Exit and stop tasks
+    2. Move to background and exit
+    3. Stay
+
+  Enter to confirm · Esc to cancel</pre>
+<h3>Explicit Escape dismissed the modal and left the timer running</h3><pre>
+ ▐▛███▛█   Claude Code v2.1.337
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   {run-worktree}/.guard-validation/d8n2vjrhg/project
+
+▎ Auto mode is now Claude Code&#x27;s default permission mode.
+▎ Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for risky actions and prompt injection before executing, runs the ones it assesses as lower-risk, and blocks the
+▎ rest.
+▎ https://code.claude.com/docs/en/permission-modes
+
+❯ SYNTHETIC_LOCAL_BACKGROUND
+
+  Ran 1 shell command
+
+● LOCAL_ACK
+
+✻ Baked for 0s · done 1:14 PM
+
+❯ /exit
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                        tmux focus-events off · add &#x27;set -g focus-events on&#x27; to ~/.tmux.conf and reattach for focus tracking
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on · 1 shell · ← for agents · ↓ to manage</pre>
+</section>
+<section><h2>Same-pane harness change</h2>
+<h3>Same-pane race starts with Codex before the record changes</h3><pre>
+
+                         ⢀⣀⣠⣤⣤⣤⣤⣤⣤⣀⣀
+                     ⢀⣤⣶⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣶⣤⡀
+                  ⢀⣠⣾⣿⣿⣿⣿⡿⠟⠛⠋⠉⠉⠙⠛⠛⠿⣿⣿⣿⣿⣿⣶⡄
+                 ⣠⣾⣿⣿⣿⠿⠋            ⠉⠛⣿⣿⣿⣿⣷⡀
+                ⣰⣿⣿⣿⡟⠁                 ⠹⣿⣿⣿⣿⡄
+               ⣼⣿⣿⣿⠟   ⣀⣤⡀              ⠈⢿⣿⣿⣷⡀
+              ⢠⣿⣿⣿⡟    ⣿⣿⣿⣆              ⠘⣿⣿⣿⣧
+              ⢸⣿⣿⣿⠁    ⠙⣿⣿⣿⣆              ⢿⣿⣿⣿
+              ⢾⣿⣿⣿      ⢸⣿⣿⣿⠆             ⢸⣿⣿⣿⠆
+              ⢾⣿⣿⣿     ⣠⣿⣿⣿⠏  ⢀⣀⣀⣀⣀⣀⣀⡀    ⢸⣿⣿⣿
+              ⠸⣿⣿⣿⡆   ⢰⣿⣿⣿⠃   ⣿⣿⣿⣿⣿⣿⣿⣿⡆  ⢀⣿⣿⣿⡟
+               ⢻⣿⣿⣿⣄   ⠉⠛⠁    ⠙⠛⠛⠛⠛⠛⠛⠋  ⢀⣼⣿⣿⣿⠃
+               ⠈⢻⣿⣿⣿⣦⡀                 ⣠⣾⣿⣿⣿⠇
+                 ⠻⣿⣿⣿⣿⣤⣀            ⢀⣠⣾⣿⣿⣿⡿⠃
+                  ⠈⠻⣿⣿⣿⣿⣷⣶⣤⣄⣀⣀⣀⢀⣀⣠⣤⣴⣿⣿⣿⣿⣿⠛
+                     ⠙⠻⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⠿⠋
+                        ⠉⠙⠛⠿⠿⠿⠿⠿⠿⠿⠛⠋⠁
+
+
+
+  Welcome to Codex, OpenAI&#x27;s command-line coding agent
+
+  Choose how you want to use Codex.
+
+&gt; 1. Sign in with ChatGPT
+     Usage included with Plus, Pro, Business, and Enterprise plans
+
+  2. Sign in with Device Code
+     Sign in from another device with a one-time code
+
+  3. Sign in another way
+     Use an API key or another provider
+
+  Press enter to continue</pre>
+<h3>The same pane holds only the replacement Claude human draft</h3><pre>
+ ▐▛███▛█   Claude Code v2.1.337
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   {run-worktree}/.guard-validation/rt5dmrpus/project
+
+▎ Auto mode is now Claude Code&#x27;s default permission mode.
+▎ Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for risky actions and prompt injection before executing, runs the ones it assesses as lower-risk, and blocks the
+▎ rest.
+▎ https://code.claude.com/docs/en/permission-modes
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                                                          ◐ medium · /effort
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ HUMAN_ROUTE_DRAFT
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)</pre>
+</section>
+<section><h2>Local Herdr status timeout</h2>
+<h3>Claude’s live Herdr pane after the pre-Enter status timeout</h3><pre>
+ ▐▛███▛█   Claude Code v2.1.337
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   {run-worktree}/.guard-validation/sni3u_b4i/mate
+
+▎ Auto mode is now Claude Code&#x27;s default permission mode.
+▎ Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for risky actions and prompt injection before
+▎ executing, runs the ones it assesses as lower-risk, and blocks the rest.
+▎ https://code.claude.com/docs/en/permission-modes
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ❯ /clear                      Start a new session with empty context; loops carry over, and the old one stays in /resume
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ /clear
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)</pre>
+</section>
+<section><h2>Remote host read budgets</h2>
+<h3>Herdr Claude composer after remote-before read exhaustion</h3><pre>
+ ▐▛███▛█   Claude Code v2.1.337
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   {run-worktree}/.guard-validation/rludwu1m5/mate
+
+▎ Auto mode is now Claude Code&#x27;s default permission mode.
+▎ Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for risky actions and prompt injection before
+▎ executing, runs the ones it assesses as lower-risk, and blocks the rest.
+▎ https://code.claude.com/docs/en/permission-modes
+
+❯ SYNTHETIC_HERDR_WARMUP
+
+● LOCAL_ACK
+
+✻ Brewed for 0s · done 1:14 PM
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                           ◐ medium · /effort
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents</pre>
+<h3>Herdr Claude composer after remote-after read exhaustion</h3><pre>
+ ▐▛███▛█   Claude Code v2.1.337
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   {run-worktree}/.guard-validation/rludwu1m5/mate
+
+
+❯ SYNTHETIC_HERDR_WARMUP
+
+● LOCAL_ACK
+
+✻ Sautéed for 0s · done 1:14 PM
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                           ◐ medium · /effort
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ : Firstmate instruction waiting: list &#x27;{run-worktree}/.guard-validation/rludwu1
+  m5/mate/state/parent-route/mate.inbox&#x27;/*.msg and, in numeric order, read and act on each, then mv each handled file to &#x27;~/.no-mis
+  takes/worktrees/e95238b70e4e/01M93GV9VWHYRBDFMKDGHQFJCE/.guard-validation/rludwu1m5/mate/state/parent-route/mate.inbox&#x27;/handled/.
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)</pre>
+</section>
+<section><h2>Target away digest</h2>
+<h3>Away supervisor preserves the human draft while buffering</h3><pre>
+ ▐▛███▛█   Claude Code v2.1.337
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   {run-worktree}/.guard-validation/avr7fa86w/project
+
+▎ Auto mode is now Claude Code&#x27;s default permission mode.
+▎ Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for risky actions and prompt injection before executing, runs the ones it assesses as lower-risk, and blocks the
+▎ rest.
+▎ https://code.claude.com/docs/en/permission-modes
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                                                          ◐ medium · /effort
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ HUMAN_AWAY_DRAFT
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)</pre>
+<h3>Away digest composer after the operator cleared their draft</h3><pre>
+ ▐▛███▛█   Claude Code v2.1.337
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   {run-worktree}/.guard-validation/avr7fa86w/project
+
+▎ Auto mode is now Claude Code&#x27;s default permission mode.
+▎ Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for risky actions and prompt injection before executing, runs the ones it assesses as lower-risk, and blocks the
+▎ rest.
+▎ https://code.claude.com/docs/en/permission-modes
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                                                ctrl+y to paste deleted text
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ FIRSTMATE_OP: v1 away-supervisor: Supervisor escalate (1 event(s)): crew.status: done: SYNTHETIC_AWAY_EVENT (catch-all scan) (pre-read; re-arm not needed — watcher daemon-managed)
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)</pre>
+</section>
+<section><h2>Base away digest comparison</h2>
+<h3>Away supervisor preserves the human draft while buffering</h3><pre>
+ ▐▛███▛█   Claude Code v2.1.337
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   {run-worktree}/.guard-validation/a0zg1y_k1/project
+
+▎ Auto mode is now Claude Code&#x27;s default permission mode.
+▎ Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for risky actions and prompt injection before executing, runs the ones it assesses as lower-risk, and blocks the
+▎ rest.
+▎ https://code.claude.com/docs/en/permission-modes
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                                                          ◐ medium · /effort
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ HUMAN_AWAY_DRAFT
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)</pre>
+<h3>Claude transcript shows the submitted digest and loopback reply</h3><pre>
+ ▐▛███▛█   Claude Code v2.1.337
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   {run-worktree}/.guard-validation/a0zg1y_k1/project
+
+▎ Auto mode is now Claude Code&#x27;s default permission mode.
+▎ Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for risky actions and prompt injection before executing, runs the ones it assesses as lower-risk, and blocks the
+▎ rest.
+▎ https://code.claude.com/docs/en/permission-modes
+
+❯ FIRSTMATE_OP: v1 away-supervisor: Supervisor escalate (1 event(s)): crew.status: done: SYNTHETIC_AWAY_EVENT (catch-all scan) (pre-read; re-arm not needed — watcher daemon-managed)
+
+● LOCAL_ACK
+
+✻ Baked for 0s · done 1:15 PM
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                              Removed 1 invisible character from your prompt
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents</pre>
+</section>
+</main></body></html>

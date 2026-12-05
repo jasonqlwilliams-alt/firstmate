@@ -1,0 +1,101 @@
+Firstmate target e3c85a05d10c81ac46000eeded1cf196252e25e4
+2.1.337 (Claude Code)
+tmux 3.7c
+herdr 0.9.5
+codex-cli 0.172.0
+
+=== trailing ===
+Terminal capture: Empty composer before attempting a command with trailing whitespace
+❯
+$ bin/fm-send.sh task '/rename Synthetic Release '
+exit=1, elapsed=0.86s
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the requested message WILL still be sent.
+●  watcher supervision needs Stop-owned automatic recovery; inspect the hook registration and startup status before ending the turn.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+error: text not typed to lab:fm-task (typed input requires the task's free lifecycle lock and an unchanged record; Claude input also requires control-free text without a trailing space and an empty composer)
+Terminal capture: The trailing-space command leaves the composer empty
+❯
+$ bin/fm-send.sh task /clear
+exit=0, elapsed=3.41s
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+Terminal capture: A normal /clear completes with one Enter
+❯ /clear
+❯
+Firstmate tmux input: [['send-keys', '-t', 'lab:fm-task', '-l', '/clear'], ['send-keys', '-t', 'lab:fm-task', 'Enter']]
+trailing PASS
+
+=== lifecycle ===
+$ bin/fm-control.sh task exit
+exit=1, elapsed=0.83s
+error: exit-refused task interrupt=not-needed exit-command=not-sent exit=unconfirmed; Claude's composer holds unsent text, which was left untouched; inspect it with bin/fm-peek.sh task, then submit or clear that text in the pane before retrying
+Terminal capture: Lifecycle exit preserves a draft before typing
+❯ HUMAN_UNSENT_EXIT_DRAFT
+$ bin/fm-control.sh task exit
+exit=1, elapsed=2.42s
+error: exit-typed task interrupt=not-needed exit-command=typed exit=unconfirmed; Claude's composer did not prove it holds exactly /exit (screen=unknown), so Enter was withheld; inspect it with bin/fm-peek.sh task, then clear the typed text in the pane before retrying
+Terminal capture: A visible operator edit after /exit was typed blocks Enter
+❯ /exit HUMAN_APPEND
+$ bin/fm-control.sh task exit
+exit=0, elapsed=3.34s
+stopped task harness=claude backend=tmux endpoint=lab:fm-task worktree={run-worktree}/.guardlab/exit-7683ri6d/project
+Terminal capture: The clean retry exits Claude and leaves the pane available
+bash-5.3$
+Firstmate tmux input: [['send-keys', '-t', 'lab:fm-task', '-l', '/exit'], ['send-keys', '-t', 'lab:fm-task', '-l', '/exit'], ['send-keys', '-t', 'lab:fm-task', 'Enter']]
+lifecycle PASS
+
+=== modal ===
+Loopback timer request tools: [] prior Bash: False
+Loopback timer request tools: ['DeferredToolPlaceholder', 'Bash'] prior Bash: False
+Loopback timer request tools: ['DeferredToolPlaceholder', 'Bash'] prior Bash: True
+$ bin/fm-control.sh task exit
+exit=1, elapsed=3.74s
+error: exit-delivered task interrupt=not-needed exit-command=delivered agent-state=alive exit=unconfirmed; Claude is showing its background-tasks exit confirmation because the session still runs background tasks, and no key was sent to it
+Terminal capture: Claude opens the actual background-task exit confirmation
+❯ LOCAL_BACKGROUND_TIMER
+● LOCAL_SYNTHETIC_ACK
+  ❯ 1. Exit and stop tasks
+$ bin/fm-control.sh task exit
+exit=1, elapsed=0.55s
+error: exit-refused task interrupt=not-needed exit-command=not-sent exit=unconfirmed; Claude is showing its background-tasks exit confirmation because the session still runs background tasks, and no key was sent to it
+$ bin/fm-control.sh task interrupt
+exit=1, elapsed=0.63s
+error: interrupt-refused task: Claude is showing its background-tasks exit confirmation
+$ bin/fm-send.sh task /help
+exit=1, elapsed=1.05s
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the requested message WILL still be sent.
+●  watcher supervision needs Stop-owned automatic recovery; inspect the hook registration and startup status before ending the turn.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+error: text not typed to lab:fm-task (typed input requires the task's free lifecycle lock and an unchanged record; Claude input also requires control-free text without a trailing space and an empty composer)
+$ bin/fm-send.sh task 'Synthetic modal inbox record'
+exit=0, elapsed=0.92s
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+fm-send: doorbell not typed because the screen or lifecycle lock for lab:fm-task blocked the doorbell; the steer is durably recorded at {run-worktree}/.guardlab/modal-cdy9mqt7/fm/state/task.inbox/001.msg and the watcher will retry, then escalate it as a stuck steer
+Durable inbox record:
+schema=fm-task-inbox.v1
+at=2026-12-05T21:49:08Z
+--
+Synthetic modal inbox record
+Terminal capture: Automatic input leaves the confirmation open
+❯ LOCAL_BACKGROUND_TIMER
+● LOCAL_SYNTHETIC_ACK
+  ❯ 1. Exit and stop tasks
+$ bin/fm-send.sh task --key Escape
+exit=0, elapsed=0.53s
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+Terminal capture: Explicit Escape returns to the composer
+❯ LOCAL_BACKGROUND_TIMER
+● LOCAL_SYNTHETIC_ACK
+❯ /exit
+❯
+Explicit operator confirmation closed the disposable Claude and its timer
+modal PASS
+Terminal captures: ~/.no-mistakes/evidence/01M93GV9VWHYRBDFMKDGHQFJCE/current-claude-lifecycle.html
+Results: {"trailing": "PASS", "lifecycle": "PASS", "modal": "PASS"}

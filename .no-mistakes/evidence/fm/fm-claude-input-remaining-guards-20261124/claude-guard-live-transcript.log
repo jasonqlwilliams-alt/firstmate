@@ -1,0 +1,316 @@
+Trailing-space rejection
+========================
+Target a2a029c0571de76313c37278a53c84feafa48813 2.1.337 (Claude Code)
+
+=== trailing ===
+$ bin/fm-send.sh task '/rename Synthetic Release '
+exit=1 elapsed=0.83s
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the requested message WILL still be sent.
+●  watcher supervision needs Stop-owned automatic recovery; inspect the hook registration and startup status before ending the turn.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+error: text not typed to lab:fm-task (typed input requires the task's free lifecycle lock and an unchanged record; Claude input also requires control-free text without a trailing space and an empty composer)
+
+$ bin/fm-send.sh task /clear
+exit=0 elapsed=3.80s
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+
+Actual tmux writes: [['send-keys', '-t', 'lab:fm-task', '-l', '/clear'], ['send-keys', '-t', 'lab:fm-task', 'Enter']]
+PASS trailing
+Summary: [('trailing', 'PASS')]
+
+Lifecycle exit
+==============
+Target a2a029c0571de76313c37278a53c84feafa48813 2.1.337 (Claude Code)
+
+=== lifecycle ===
+$ bin/fm-control.sh task exit
+exit=1 elapsed=1.09s
+error: exit-refused task interrupt=not-needed exit-command=not-sent exit=unconfirmed; Claude's composer holds unsent text, which was left untouched; inspect it with bin/fm-peek.sh task, then submit or clear that text in the pane before retrying
+
+$ bin/fm-control.sh task exit
+exit=1 elapsed=3.14s
+error: exit-typed task interrupt=not-needed exit-command=typed exit=unconfirmed; Claude's composer did not prove it holds exactly /exit (screen=unknown), so Enter was withheld; inspect it with bin/fm-peek.sh task, then clear the typed text in the pane before retrying
+
+$ bin/fm-control.sh task exit
+exit=0 elapsed=5.02s
+stopped task harness=claude backend=tmux endpoint=lab:fm-task worktree={run-worktree}/.claude-guard-lab/exit-mdk_vn9k/project
+
+Actual tmux writes: [['send-keys', '-t', 'lab:fm-task', '-l', '/exit'], ['send-keys', '-t', 'lab:fm-task', '-l', '/exit'], ['send-keys', '-t', 'lab:fm-task', 'Enter']]
+PASS lifecycle
+
+Background-task exit confirmation
+=================================
+Commit a2a029c0571de76313c37278a53c84feafa48813 2.1.337 (Claude Code)
+
+=== dialog ===
+Local Messages main turn requests a real Claude Bash timer.
+Actual Claude background-task screen:
+
+▗▟▛███▛█▄  Claude Code v2.1.337
+ ▜██████▘  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   {run-worktree}/.claude-guard-lab/dialog-_h18jo51/project
+
+
+❯ SYNTHETIC_LOCAL_BACKGROUND                                                                                                                                                                                      
+
+  Ran 1 shell command   
+
+● LOCAL_ACK
+
+✻ Cogitated for 0s · done 1:02 PM · 1 shell still running
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                                                              ◐ medium · /effort
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯                            
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · 1 shell · ← for agents · ↓ to manage                   
+
+$ bin/fm-control.sh task exit
+exit=1 elapsed=3.99s
+error: exit-delivered task interrupt=not-needed exit-command=delivered agent-state=alive exit=unconfirmed; Claude is showing its background-tasks exit confirmation because the session still runs background tasks, and no key was sent to it
+
+$ bin/fm-control.sh task exit
+exit=1 elapsed=0.78s
+error: exit-refused task interrupt=not-needed exit-command=not-sent exit=unconfirmed; Claude is showing its background-tasks exit confirmation because the session still runs background tasks, and no key was sent to it
+
+$ bin/fm-control.sh task interrupt
+exit=1 elapsed=0.69s
+error: interrupt-refused task: Claude is showing its background-tasks exit confirmation
+
+$ bin/fm-send.sh task /help
+exit=1 elapsed=1.25s
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the requested message WILL still be sent.
+●  watcher supervision needs Stop-owned automatic recovery; inspect the hook registration and startup status before ending the turn.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+error: text not typed to lab:fm-task (typed input requires the task's free lifecycle lock and an unchanged record; Claude input also requires control-free text without a trailing space and an empty composer)
+
+$ bin/fm-send.sh task 'Leave the synthetic inbox record pending'
+exit=0 elapsed=1.16s
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+fm-send: doorbell not typed because the screen or lifecycle lock for lab:fm-task blocked the doorbell; the steer is durably recorded at {run-worktree}/.claude-guard-lab/dialog-_h18jo51/fm/state/task.inbox/001.msg and the watcher will retry, then escalate it as a stuck steer
+
+Durable record: schema=fm-task-inbox.v1
+at=2026-12-05T21:03:06Z
+--
+Leave the synthetic inbox record pending
+$ bin/fm-send.sh task --key Escape
+exit=0 elapsed=0.62s
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+
+PASS dialog
+Summary: [('dialog', 'PASS')]
+
+Same-pane harness switch
+========================
+Commit a2a029c0571de76313c37278a53c84feafa48813 2.1.337 (Claude Code)
+
+=== route ===
+$ bin/fm-send.sh task /clear
+exit=1 elapsed=1.07s
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the requested message WILL still be sent.
+●  watcher supervision needs Stop-owned automatic recovery; inspect the hook registration and startup status before ending the turn.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+error: text not typed or queued for lab:fm-task because its lifecycle lock is unavailable
+
+$ bin/fm-send.sh task '$synthetic-skill-race' (paused while entering the lifecycle lock)
+Replaced Codex with live Claude in %0 while the lifecycle lock was held
+exit=0
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+fm-send: doorbell not typed because the screen or lifecycle lock for lab:fm-task blocked the doorbell; the steer is durably recorded at {run-worktree}/.claude-guard-lab/route-_5afn3z4/fm/state/task.inbox/001.msg and the watcher will retry, then escalate it as a stuck steer
+
+Durable route: schema=fm-task-inbox.v1
+at=2026-12-05T21:01:48Z
+--
+$synthetic-skill-race
+Actual Firstmate tmux writes: []
+PASS route
+Summary: [('route', 'PASS')]
+
+Herdr status timeout and remote doorbell read budgets
+=====================================================
+Commit a2a029c0571de76313c37278a53c84feafa48813 2.1.337 (Claude Code)
+Real herdr 0.9.5 using an empty private Herdr runtime
+Real pane: {"id":"cli:pane:get","result":{"pane":{"agent":"claude","agent_status":"idle","cwd":"{run-worktree}/.claude-guard-lab/herdr-5nijd90k/mate","focused":false,"foreground_cwd":"{run-worktree}/.claude-guard-lab/herdr-5nijd90k/mate","pane_id":"w2:p1","revision":2,"scroll":{"max_offset_from_bottom":0,"offset_from_bottom":0,"viewport_rows":44},"tab_id":"w2:t1","terminal_id":"term_661e94c46c2c72","terminal_title":"✳ Claude Code","terminal_title_stripped":"Claude Code","workspace_id":"w2"},"type":"pane_info"}}
+
+
+=== status-timeout ===
+$ bin/fm-send.sh fm-remote:w2:p1 /clear
+exit=1 elapsed=9.22s
+error: text typed to fm-remote:w2:p1 but Enter was withheld after the pre-submit check failed. Inspect the pane before retrying.
+
+Actual Herdr writes: [['pane', 'send-text', 'w2:p1', '/clear', '--session', 'fm-remote']]
+PASS status-timeout
+
+=== remote-budget ===
+$ bin/fm-remote-secondmate-control.sh send mate 'Synthetic remote remote-before' '' 6
+exit=0 elapsed=4.43s
+notice: the screen, lifecycle lock, changed record, or read budget for fm-remote:w2:p1 prevented typing the doorbell; the steer is durably recorded at {run-worktree}/.claude-guard-lab/herdr-5nijd90k/mate/state/parent-route/mate.inbox/001.msg
+
+Durable record: schema=fm-task-inbox.v1
+at=2026-12-05T21:01:50Z
+--
+Synthetic remote remote-before
+Actual Herdr writes: []
+Injected read delays: status-after 16 agent get w2:p1 --session fm-remote
+remote-before 12 pane read w2:p1 --source visible --format ansi --session fm-remote
+
+$ bin/fm-remote-secondmate-control.sh send mate 'Synthetic remote remote-after' '' 8
+exit=0 elapsed=6.26s
+notice: doorbell typed into fm-remote:w2:p1 but its Enter was withheld because the composer did not prove it holds the doorbell; the steer is durably recorded at {run-worktree}/.claude-guard-lab/herdr-5nijd90k/mate/state/parent-route/mate.inbox/002.msg
+
+Durable record: schema=fm-task-inbox.v1
+at=2026-12-05T21:01:54Z
+--
+Synthetic remote remote-after
+Actual Herdr writes: [['pane', 'send-text', 'w2:p1', ": Firstmate instruction waiting: list '{run-worktree}/.claude-guard-lab/herdr-5nijd90k/mate/state/parent-route/mate.inbox'/*.msg and, in numeric order, read and act on each, then mv each handled file to '{run-worktree}/.claude-guard-lab/herdr-5nijd90k/mate/state/parent-route/mate.inbox'/handled/.", '--session', 'fm-remote']]
+Injected read delays: status-after 16 agent get w2:p1 --session fm-remote
+remote-before 12 pane read w2:p1 --source visible --format ansi --session fm-remote
+remote-after 2 pane read w2:p1 --source visible --format ansi --session fm-remote
+remote-after 12 pane read w2:p1 --source visible --format ansi --session fm-remote
+
+PASS remote-budget
+Summary: [('status-timeout', 'PASS'), ('remote-budget', 'PASS')]
+
+Away digest on the target
+=========================
+Target a2a029c0571de76313c37278a53c84feafa48813 2.1.337 (Claude Code)
+
+=== away ===
+$ bin/fm-afk-launch.sh propose --words 'Away for the disposable guard check'
+exit=0 elapsed=0.55s
+Away posture read-back (proposed, not yet confirmed):
+  entered: 2026-12-05T21:00:28Z
+  expected return: not given
+  spend cap: 4 concurrent workers
+  merge when green (task ids): (none)
+  reach: hold-for-return only. No phone channel is configured; anything that needs you waits for your return.
+  your words (verbatim):
+    Away for the disposable guard check
+  accepted clauses:
+    (none)
+  refused clauses:
+    (none)
+  everything else waits for your return: no red merge without its named check, no discard without a named object and condition, never credentials, legal, financial, or attended prompts, nothing by analogy, and every clause expires at return.
+  hard rule: forbidden, destructive, irreversible, and security-sensitive actions are never pre-authorizable regardless of clause text; no recorded clause is authority by itself.
+  recorded clauses are held for the return brief and are not executed by this release.
+Say go to confirm; restate any refused clause first if you want it recorded.
+
+$ bin/fm-afk-launch.sh confirm
+exit=0 elapsed=0.69s
+Away posture confirmed at 2026-12-05T21:00:28Z: hold-for-return only. No phone channel is configured; anything that needs you waits for your return. No mandate clauses recorded. Forbidden, destructive, irreversible, and security-sensitive actions are never pre-authorizable regardless of clause text, and no recorded clause is authority by itself. Expected return: not given. Spend cap: 4 concurrent workers.
+
+$ bin/fm-afk-launch.sh start
+exit=0 elapsed=1.45s
+fm-afk-launch: daemon launched in detached tmux session 'fm-afk-daemon-916326184-1695386-23254-1796504429', supervising %0
+
+$ bin/fm-status-append.sh {run-worktree}/.claude-guard-lab/away-e9a68q_5/fm/state/crew.status 'done: SYNTHETIC_AWAY_EVENT'
+exit=0 elapsed=0.03s
+
+Durable buffered digest during the human draft: crew.status: done: SYNTHETIC_AWAY_EVENT (catch-all scan)
+
+Actual Firstmate tmux writes: [['send-keys', '-t', '%0', '-l', '\u2063FIRSTMATE_OP: v1 away-supervisor: Supervisor escalate (1 event(s)): crew.status: done: SYNTHETIC_AWAY_EVENT (catch-all scan) (pre-read; re-arm not needed — watcher daemon-managed)']]
+Composer:
+❯ FIRSTMATE_OP: v1 away-supervisor: Supervisor escalate (1 event(s)): crew.status: done: SYNTHETIC_AWAY_EVENT (catch-all scan) (pre-read; re-arm not needed — watcher daemon-managed) 
+Local Messages calls containing the digest: 0
+[2026-12-05T13:00:30-0800] daemon starting (pid 1696176); target=%0; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=999999s; batch=0s
+[2026-12-05T13:00:35-0800] inject deferred: digest typed but Enter was withheld because the pre-submit check did not pass
+[2026-12-05T13:00:35-0800] wake: signal: {run-worktree}/.claude-guard-lab/away-e9a68q_5/fm/state/crew.status
+[2026-12-05T13:00:36-0800] self-handle: signal: {run-worktree}/.claude-guard-lab/away-e9a68q_5/fm/state/crew.status -> signal already escalated (catch-all scan): crew.status: done: SYNTHETIC_AWAY_EVENT
+
+$ bin/fm-afk-launch.sh stop
+exit=0 elapsed=2.34s
+fm-afk-launch: terminal close command failed, but exact absence was confirmed
+fm-afk-launch: away-posture record archived at {run-worktree}/.claude-guard-lab/away-e9a68q_5/fm/state/afk-contracts/1796504428.afk-contract
+fm-afk-launch: away mode stopped; daemon terminal torn down, .afk cleared, and the posture record archived
+
+FAIL away · only the literal was sent. Claude still held the digest in its composer after the operator cleared the draft.
+
+Away digest on the base
+=======================
+Commit 12d28783c01746fdcb2b7f081759aa7689f771ea 2.1.337 (Claude Code)
+
+=== away ===
+$ bin/fm-afk-launch.sh propose --words 'Away for the disposable guard check'
+exit=0 elapsed=0.22s
+Away posture read-back (proposed, not yet confirmed):
+  entered: 2026-12-05T21:02:32Z
+  expected return: not given
+  spend cap: 4 concurrent workers
+  merge when green (task ids): (none)
+  reach: hold-for-return only. No phone channel is configured; anything that needs you waits for your return.
+  your words (verbatim):
+    Away for the disposable guard check
+  accepted clauses:
+    (none)
+  refused clauses:
+    (none)
+  everything else waits for your return: no red merge without its named check, no discard without a named object and condition, never credentials, legal, financial, or attended prompts, nothing by analogy, and every clause expires at return.
+  hard rule: forbidden, destructive, irreversible, and security-sensitive actions are never pre-authorizable regardless of clause text; no recorded clause is authority by itself.
+  recorded clauses are held for the return brief and are not executed by this release.
+Say go to confirm; restate any refused clause first if you want it recorded.
+
+$ bin/fm-afk-launch.sh confirm
+exit=0 elapsed=0.43s
+Away posture confirmed at 2026-12-05T21:02:32Z: hold-for-return only. No phone channel is configured; anything that needs you waits for your return. No mandate clauses recorded. Forbidden, destructive, irreversible, and security-sensitive actions are never pre-authorizable regardless of clause text, and no recorded clause is authority by itself. Expected return: not given. Spend cap: 4 concurrent workers.
+
+$ bin/fm-afk-launch.sh start
+exit=0 elapsed=0.93s
+fm-afk-launch: daemon launched in detached tmux session 'fm-afk-daemon-3713063789-1886457-2366-1796504553', supervising %0
+
+$ bin/fm-status-append.sh {run-worktree}/.claude-guard-lab/away-edva_y2u/fm/state/crew.status 'done: SYNTHETIC_AWAY_EVENT'
+exit=0 elapsed=0.04s
+
+Durable buffered digest during the human draft: crew.status: done: SYNTHETIC_AWAY_EVENT (catch-all scan)
+
+Actual Firstmate tmux writes: [['send-keys', '-t', '%0', '-l', '\u2063FIRSTMATE_OP: v1 away-supervisor: Supervisor escalate (1 event(s)): crew.status: done: SYNTHETIC_AWAY_EVENT (catch-all scan) (pre-read; re-arm not needed — watcher daemon-managed)'], ['send-keys', '-t', '%0', 'Enter']]
+Composer:
+❯ FIRSTMATE_OP: v1 away-supervisor: Supervisor escalate (1 event(s)): crew.status: done: SYNTHETIC_AWAY_EVENT (catch-all scan) (pre-read; re-arm not needed — watcher daemon-managed)                             
+Local Messages calls containing the digest: 2
+[2026-12-05T13:02:33-0800] daemon starting (pid 1887344); target=%0; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=999999s; batch=0s
+[2026-12-05T13:02:39-0800] wake: signal: {run-worktree}/.claude-guard-lab/away-edva_y2u/fm/state/crew.status
+[2026-12-05T13:02:41-0800] self-handle: signal: {run-worktree}/.claude-guard-lab/away-edva_y2u/fm/state/crew.status -> signal already escalated (catch-all scan): crew.status: done: SYNTHETIC_AWAY_EVENT
+
+$ bin/fm-afk-launch.sh stop
+exit=0 elapsed=0.98s
+fm-afk-launch: terminal close command failed, but exact absence was confirmed
+fm-afk-launch: away-posture record archived at {run-worktree}/.claude-guard-lab/away-edva_y2u/fm/state/afk-contracts/1796504552.afk-contract
+fm-afk-launch: away mode stopped; daemon terminal torn down, .afk cleared, and the posture record archived
+
+PASS away
+Summary: [('away', 'PASS')]

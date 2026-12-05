@@ -1,0 +1,36 @@
+Commit a2a029c0571de76313c37278a53c84feafa48813
+claude 2.1.337 (Claude Code)
+tmux tmux 3.7c
+herdr herdr 0.9.5
+Claude model requests route to a loopback Messages emulator. Test text, responses, and timer are synthetic.
+
+=== status ===
+Traceback (most recent call last):
+  File "{run-worktree}/.guard-validation/drive.py", line 560, in main
+    cases[name](lab)
+    ~~~~~~~~~~~^^^^^
+  File "{run-worktree}/.guard-validation/drive.py", line 509, in status
+    lab.start_herdr()
+    ~~~~~~~~~~~~~~~^^
+  File "{run-worktree}/.guard-validation/drive.py", line 299, in start_herdr
+    wait_for(lambda: self.h('workspace','list',check=False).returncode==0,
+    ~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+             'isolated Herdr server', 15)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.guard-validation/drive.py", line 46, in wait_for
+    raise RuntimeError(f'Timed out waiting for {label}')
+RuntimeError: Timed out waiting for isolated Herdr server
+Herdr viewer tail: b'herdr: server did not become ready within 15s (socket: {run-worktree}/.guard-validation/swnaqblzj/config/herdr/sessions/fm-remote/herdr-client.sock). The background server may still be starting; try `herdr` again, or check {run-worktree}/.guard-validation/swnaqblzj/config/herdr/sessions/fm-remote/herdr-server.log\r\n'
+Private Herdr stop status 1: server is not running or cannot be reached at {run-worktree}/.guard-validation/swnaqblzj/config/herdr/sessions/fm-remote/herdr.sock: local socket name length exceeds capacity of sun_path of sockaddr_un
+Traceback (most recent call last):
+  File "{run-worktree}/.guard-validation/drive.py", line 583, in <module>
+    code=main()
+  File "{run-worktree}/.guard-validation/drive.py", line 571, in main
+    lab.close()
+    ~~~~~~~~~^^
+  File "{run-worktree}/.guard-validation/drive.py", line 344, in close
+    require(outcome.returncode == 0, 'private Herdr server did not stop')
+    ~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.guard-validation/drive.py", line 50, in require
+    raise AssertionError(detail)
+AssertionError: private Herdr server did not stop

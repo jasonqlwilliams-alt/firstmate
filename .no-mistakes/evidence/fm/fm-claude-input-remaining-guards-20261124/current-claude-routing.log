@@ -1,0 +1,36 @@
+Firstmate target e3c85a05d10c81ac46000eeded1cf196252e25e4
+2.1.337 (Claude Code)
+tmux 3.7c
+herdr 0.9.5
+codex-cli 0.172.0
+
+=== route ===
+Terminal capture: Original Codex CLI at the endpoint
+  >_ OpenAI Codex (v0.172.0)
+› Ask Codex to do anything
+$ bin/fm-send.sh task /clear
+exit=1, elapsed=0.80s
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the requested message WILL still be sent.
+●  watcher supervision needs Stop-owned automatic recovery; inspect the hook registration and startup status before ending the turn.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+error: text not typed or queued for lab:fm-task because its lifecycle lock is unavailable
+$ bin/fm-send.sh task '$synthetic-skill-race'
+Harness switched Codex → Claude in the same tmux pane under the lifecycle lock.
+exit= 0 
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+fm-send: doorbell not typed because the screen or lifecycle lock for lab:fm-task blocked the doorbell; the steer is durably recorded at {run-worktree}/.guardlab/route-szxmor65/fm/state/task.inbox/001.msg and the watcher will retry, then escalate it as a stuck steer
+
+Durable inbox record:
+schema=fm-task-inbox.v1
+at=2026-12-05T21:48:39Z
+--
+$synthetic-skill-race
+Terminal capture: Replacement Claude pane keeps only its own draft
+❯ HUMAN_DRAFT_IN_REPLACEMENT_CLAUDE
+route PASS
+Terminal captures: ~/.no-mistakes/evidence/01M93GV9VWHYRBDFMKDGHQFJCE/current-claude-routing.html
+Results: {"route": "PASS"}

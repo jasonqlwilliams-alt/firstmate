@@ -1,0 +1,48 @@
+Target a2a029c0571de76313c37278a53c84feafa48813
+Base comparison 12d28783c01746fdcb2b7f081759aa7689f771ea
+Loopback Messages API, private tmux and Herdr sessions, synthetic data only.
+tmux 3.7c
+2.1.337 (Claude Code)
+codex-cli 0.172.0
+herdr 0.9.5
+
+=== status ===
+
+Error: Custom { kind: InvalidInput, error: "local socket name length exceeds capacity of sun_path of sockaddr_un" }
+
+Private Herdr stop: 1 viewer exit: 1
+Traceback (most recent call last):
+  File "{run-worktree}/.phase-lab/drive.py", line 638, in <module>
+    globals()[name]()
+    ~~~~~~~~~~~~~~~^^
+  File "{run-worktree}/.phase-lab/drive.py", line 517, in status
+    l.herdr_start()
+    ~~~~~~~~~~~~~^^
+  File "{run-worktree}/.phase-lab/drive.py", line 310, in herdr_start
+    wait_for(lambda:self.herdr('workspace','list',quiet=False).returncode==0,12,'private Herdr server')
+    ~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.phase-lab/drive.py", line 45, in wait_for
+    raise AssertionError(f'Timed out waiting for {label}')
+AssertionError: Timed out waiting for private Herdr server
+('status', 'FAIL')
+
+=== remote ===
+
+Error: Custom { kind: InvalidInput, error: "local socket name length exceeds capacity of sun_path of sockaddr_un" }
+
+Private Herdr stop: 1 viewer exit: 1
+Traceback (most recent call last):
+  File "{run-worktree}/.phase-lab/drive.py", line 638, in <module>
+    globals()[name]()
+    ~~~~~~~~~~~~~~~^^
+  File "{run-worktree}/.phase-lab/drive.py", line 533, in remote
+    l.herdr_start()
+    ~~~~~~~~~~~~~^^
+  File "{run-worktree}/.phase-lab/drive.py", line 310, in herdr_start
+    wait_for(lambda:self.herdr('workspace','list',quiet=False).returncode==0,12,'private Herdr server')
+    ~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.phase-lab/drive.py", line 45, in wait_for
+    raise AssertionError(f'Timed out waiting for {label}')
+AssertionError: Timed out waiting for private Herdr server
+('remote', 'FAIL')
+Scenario results: [('status', 'FAIL'), ('remote', 'FAIL')]

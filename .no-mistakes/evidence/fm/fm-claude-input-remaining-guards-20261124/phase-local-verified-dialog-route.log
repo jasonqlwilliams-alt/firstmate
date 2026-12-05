@@ -1,0 +1,82 @@
+Target a2a029c0571de76313c37278a53c84feafa48813
+Base comparison 12d28783c01746fdcb2b7f081759aa7689f771ea
+Loopback Messages API, private tmux and Herdr sessions, synthetic data only.
+tmux 3.7c
+2.1.337 (Claude Code)
+codex-cli 0.172.0
+herdr 0.9.5
+
+=== dialog ===
+Loopback timer request exposed tool names: []
+Loopback timer request exposed tool names: ['DeferredToolPlaceholder', 'Bash']
+$ bin/fm-control.sh task exit
+exit=1, elapsed=3.53s
+error: exit-delivered task interrupt=not-needed exit-command=delivered agent-state=alive exit=unconfirmed; Claude is showing its background-tasks exit confirmation because the session still runs background tasks, and no key was sent to it
+❯ LOCAL_BACKGROUND_TIMER
+● LOCAL_SYNTHETIC_ACK
+  ❯ 1. Exit and stop tasks
+Captured: Real Claude exit confirmation after Firstmate requested /exit
+$ bin/fm-control.sh task exit
+exit=1, elapsed=0.71s
+error: exit-refused task interrupt=not-needed exit-command=not-sent exit=unconfirmed; Claude is showing its background-tasks exit confirmation because the session still runs background tasks, and no key was sent to it
+$ bin/fm-control.sh task interrupt
+exit=1, elapsed=0.65s
+error: interrupt-refused task: Claude is showing its background-tasks exit confirmation
+$ bin/fm-send.sh task /help
+exit=1, elapsed=1.59s
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the requested message WILL still be sent.
+●  repair missing watcher supervision with a foreground checkpoint: bin/fm-watch-checkpoint.sh --seconds 180.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+error: text not typed to lab:fm-task (typed input requires the task's free lifecycle lock and an unchanged record; Claude input also requires control-free text without a trailing space and an empty composer)
+$ bin/fm-send.sh task 'Synthetic modal inbox record'
+exit=0, elapsed=1.72s
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+fm-send: doorbell not typed because the screen or lifecycle lock for lab:fm-task blocked the doorbell; the steer is durably recorded at {run-worktree}/.phase-lab/dialog-9p1ob6g8/fm/state/task.inbox/001.msg and the watcher will retry, then escalate it as a stuck steer
+Durable inbox record:
+schema=fm-task-inbox.v1
+at=2026-12-05T21:31:19Z
+--
+Synthetic modal inbox record
+Traceback (most recent call last):
+  File "{run-worktree}/.phase-lab/drive.py", line 673, in <module>
+    globals()[name]()
+    ~~~~~~~~~~~~~~~^^
+  File "{run-worktree}/.phase-lab/drive.py", line 470, in dialog
+    check(record.read_text().endswith('Synthetic modal inbox record\n') and not l.snapshot_writes(),
+    ~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+          'Guarded modal actions wrote input or lost the queued steer')
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.phase-lab/drive.py", line 49, in check
+    raise AssertionError(detail)
+AssertionError: Guarded modal actions wrote input or lost the queued steer
+('dialog', 'FAIL')
+
+=== route ===
+Captured: Original Codex terminal at the reused pane ID
+$ bin/fm-send.sh task /clear
+exit=1, elapsed=1.04s
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the requested message WILL still be sent.
+●  repair missing watcher supervision with a foreground checkpoint: bin/fm-watch-checkpoint.sh --seconds 180.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+error: text not typed or queued for lab:fm-task because its lifecycle lock is unavailable
+$ bin/fm-send.sh task '$synthetic-skill-race'
+Traceback (most recent call last):
+  File "{run-worktree}/.phase-lab/drive.py", line 673, in <module>
+    globals()[name]()
+    ~~~~~~~~~~~~~~~^^
+  File "{run-worktree}/.phase-lab/drive.py", line 518, in route
+    wait_for((l.lab/'at-lock').exists,6,'send reached lifecycle lock acquisition')
+    ~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.phase-lab/drive.py", line 45, in wait_for
+    raise AssertionError(f'Timed out waiting for {label}')
+AssertionError: Timed out waiting for send reached lifecycle lock acquisition
+('route', 'FAIL')
+Scenario results: [('dialog', 'FAIL'), ('route', 'FAIL')]

@@ -1,0 +1,19 @@
+Target a2a029c0571de76313c37278a53c84feafa48813 2.1.337 (Claude Code)
+Real herdr 0.9.5 using an empty private Herdr runtime
+Pane list: Error: Custom { kind: InvalidInput, error: "local socket name length exceeds capacity of sun_path of sockaddr_un" }
+
+Session status: Error: Custom { kind: InvalidInput, error: "local socket name length exceeds capacity of sun_path of sockaddr_un" }
+
+Herdr TUI startup: b''
+Direct child result: None
+Traceback (most recent call last):
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 446, in <module>
+    try: herdr_scenarios(selected)
+         ~~~~~~~~~~~~~~~^^^^^^^^^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 358, in herdr_scenarios
+    try: wait_until(started,'private Herdr did not register',12)
+         ~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 67, in wait_until
+    raise AssertionError(label)
+AssertionError: private Herdr did not register
+Summary: []

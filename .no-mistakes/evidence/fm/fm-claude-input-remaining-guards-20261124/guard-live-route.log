@@ -1,0 +1,27 @@
+Commit a2a029c0571de76313c37278a53c84feafa48813 2.1.337 (Claude Code)
+
+=== route ===
+$ bin/fm-send.sh task /clear
+exit=1 elapsed=1.07s
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the requested message WILL still be sent.
+●  watcher supervision needs Stop-owned automatic recovery; inspect the hook registration and startup status before ending the turn.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+error: text not typed or queued for lab:fm-task because its lifecycle lock is unavailable
+
+$ bin/fm-send.sh task '$synthetic-skill-race' (paused while entering the lifecycle lock)
+Replaced Codex with live Claude in %0 while the lifecycle lock was held
+exit=0
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+fm-send: doorbell not typed because the screen or lifecycle lock for lab:fm-task blocked the doorbell; the steer is durably recorded at {run-worktree}/.claude-guard-lab/route-_5afn3z4/fm/state/task.inbox/001.msg and the watcher will retry, then escalate it as a stuck steer
+
+Durable route: schema=fm-task-inbox.v1
+at=2026-12-05T21:01:48Z
+--
+$synthetic-skill-race
+Actual Firstmate tmux writes: []
+PASS route
+Summary: [('route', 'PASS')]

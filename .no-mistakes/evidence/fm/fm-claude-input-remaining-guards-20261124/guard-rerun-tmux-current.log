@@ -1,0 +1,282 @@
+Target a2a029c0571de76313c37278a53c84feafa48813 2.1.337 (Claude Code)
+
+=== trailing ===
+Traceback (most recent call last):
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 163, in have
+    try: return wait_until(lambda: self.screen() if marker in self.screen() else '',f'no {marker!r}',seconds)
+                ~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 67, in wait_until
+    raise AssertionError(label)
+AssertionError: no 'for shortcuts'
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 432, in record
+    fn()
+    ~~^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 208, in trailing
+    l.start_tmux()
+    ~~~~~~~~~~~~^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 159, in start_tmux
+    if first is None: self.have('bypass',3) if False else self.have('for shortcuts')
+                                                          ~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 164, in have
+    except AssertionError as err: raise AssertionError(f'{err}\n{self.screen()}') from err
+                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: no 'for shortcuts'
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Allow external CLAUDE.md file imports?
+
+  This project's CLAUDE.md or .claude/rules imports files outside the current working directory. Never allow this for third-party repositories.
+
+  External imports:
+    {run-worktree}/AGENTS.md
+
+  Important: Only use Claude Code with files you trust. Accessing untrusted files may pose security risks https://code.claude.com/docs/en/security
+
+  ❯ No, disable external imports
+    Yes, allow external imports
+
+  Enter to confirm · Esc to disable
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+=== lifecycle ===
+Traceback (most recent call last):
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 163, in have
+    try: return wait_until(lambda: self.screen() if marker in self.screen() else '',f'no {marker!r}',seconds)
+                ~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 67, in wait_until
+    raise AssertionError(label)
+AssertionError: no 'for shortcuts'
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 432, in record
+    fn()
+    ~~^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 218, in lifecycle
+    l.start_tmux()
+    ~~~~~~~~~~~~^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 159, in start_tmux
+    if first is None: self.have('bypass',3) if False else self.have('for shortcuts')
+                                                          ~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 164, in have
+    except AssertionError as err: raise AssertionError(f'{err}\n{self.screen()}') from err
+                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: no 'for shortcuts'
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Allow external CLAUDE.md file imports?
+
+  This project's CLAUDE.md or .claude/rules imports files outside the current working directory. Never allow this for third-party repositories.
+
+  External imports:
+    {run-worktree}/AGENTS.md
+
+  Important: Only use Claude Code with files you trust. Accessing untrusted files may pose security risks https://code.claude.com/docs/en/security
+
+  ❯ No, disable external imports
+    Yes, allow external imports
+
+  Enter to confirm · Esc to disable
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+=== dialog ===
+Traceback (most recent call last):
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 163, in have
+    self.mux('send-keys','-t',self.target,'Escape')
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 67, in wait_until
+    raise AssertionError(label)
+AssertionError: no 'for shortcuts'
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 432, in record
+    count=1 if fault=='remote-after' else 0
+    
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 234, in dialog
+    out,_=l.cli('fm-control.sh','task','exit')
+    ^^^^^^^^^^^^^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 159, in start_tmux
+    if first is None: self.ready()
+    
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 164, in have
+    wait_until(lambda:re.search(r'^❯\s*$',self.screen(),re.M),'Claude composer did not become empty')
+                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: no 'for shortcuts'
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Allow external CLAUDE.md file imports?
+
+  This project's CLAUDE.md or .claude/rules imports files outside the current working directory. Never allow this for third-party repositories.
+
+  External imports:
+    {run-worktree}/AGENTS.md
+
+  Important: Only use Claude Code with files you trust. Accessing untrusted files may pose security risks https://code.claude.com/docs/en/security
+
+  ❯ No, disable external imports
+    Yes, allow external imports
+
+  Enter to confirm · Esc to disable
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+=== away ===
+Traceback (most recent call last):
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 163, in have
+    self.mux('send-keys','-t',self.target,'Escape')
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 67, in wait_until
+    raise AssertionError(label)
+AssertionError: no 'for shortcuts'
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 432, in record
+    count=1 if fault=='remote-after' else 0
+    
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 257, in away
+    assert l.writes()==start
+    ^^^^^^^^^^^^^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 159, in start_tmux
+    if first is None: self.ready()
+    
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 164, in have
+    wait_until(lambda:re.search(r'^❯\s*$',self.screen(),re.M),'Claude composer did not become empty')
+                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: no 'for shortcuts'
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Allow external CLAUDE.md file imports?
+
+  This project's CLAUDE.md or .claude/rules imports files outside the current working directory. Never allow this for third-party repositories.
+
+  External imports:
+    {run-worktree}/AGENTS.md
+
+  Important: Only use Claude Code with files you trust. Accessing untrusted files may pose security risks https://code.claude.com/docs/en/security
+
+  ❯ No, disable external imports
+    Yes, allow external imports
+
+  Enter to confirm · Esc to disable
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Summary: [('trailing', 'FAIL'), ('lifecycle', 'FAIL'), ('dialog', 'FAIL'), ('away', 'FAIL')]

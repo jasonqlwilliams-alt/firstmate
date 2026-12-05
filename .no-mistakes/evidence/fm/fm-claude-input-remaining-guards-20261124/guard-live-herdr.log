@@ -1,0 +1,26 @@
+Target a2a029c0571de76313c37278a53c84feafa48813 2.1.337 (Claude Code)
+Real herdr 0.9.5 using an empty private Herdr runtime
+Traceback (most recent call last):
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 455, in <module>
+    try: herdr_scenarios(selected)
+         ~~~~~~~~~~~~~~~^^^^^^^^^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 389, in herdr_scenarios
+    wait_until(lambda:'❯' in view(),'Claude composer did not appear in Herdr',25)
+    ~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 64, in wait_until
+    value=fn()
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 389, in <lambda>
+    wait_until(lambda:'❯' in view(),'Claude composer did not appear in Herdr',25)
+                             ~~~~^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 387, in view
+    response=json.loads(h('pane','read',pane,'--source','visible'))
+  File "/usr/lib/python3.14/json/__init__.py", line 352, in loads
+    return _default_decoder.decode(s)
+           ~~~~~~~~~~~~~~~~~~~~~~~^^^
+  File "/usr/lib/python3.14/json/decoder.py", line 345, in decode
+    obj, end = self.raw_decode(s, idx=_w(s, 0).end())
+               ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.14/json/decoder.py", line 363, in raw_decode
+    raise JSONDecodeError("Expecting value", s, err.value) from None
+json.decoder.JSONDecodeError: Expecting value: line 1 column 2 (char 1)
+Summary: []

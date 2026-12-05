@@ -1,0 +1,110 @@
+Commit a2a029c0571de76313c37278a53c84feafa48813 2.1.337 (Claude Code)
+
+=== dialog ===
+Native shell command in Claude composer:
+
+           Claude Code v2.1.337
+ ▐▛███▛█   Haiku 5.5 · API Usage Billing
+·▜██████·  {run-worktree}/.claude-guard-lab/dialog-_yglaw97/project
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                                                              ◐ medium · /effort
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+! sleep 75 
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ! for shell mode                                 
+
+Actual Claude background-task screen:
+
+ ▐▛███▛█   Claude Code v2.1.337
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   {run-worktree}/.claude-guard-lab/dialog-_yglaw97/project
+
+
+! sleep 75                                                                                                                                                                                                        
+  ⎿  Running… (1s)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                                                              ◐ medium · /effort
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯          
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · esc to interrupt · ← for agents
+
+$ bin/fm-control.sh task exit
+exit=1 elapsed=33.71s
+error: exit-delivered task interrupt=not-needed exit-command=delivered agent-state=alive exit=unconfirmed; the agent did not stop within 30s
+
+$ bin/fm-control.sh task exit
+exit=1 elapsed=1.14s
+error: exit-refused task interrupt=not-needed exit-command=not-sent exit=unconfirmed; Claude's composer could not be proven empty (screen=unknown), so nothing was typed; inspect it with bin/fm-peek.sh task before retrying
+
+Traceback (most recent call last):
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 468, in record
+    fn()
+    ~~^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 273, in dialog
+    assert 'background-tasks exit confirmation' in out
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError
+Summary: [('dialog', 'FAIL')]

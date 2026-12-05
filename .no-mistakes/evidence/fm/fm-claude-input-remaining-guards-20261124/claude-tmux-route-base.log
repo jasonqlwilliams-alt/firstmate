@@ -1,0 +1,17 @@
+2.1.337 (Claude Code) in private tmux, local Messages emulator
+
+=== route ===
+Traceback (most recent call last):
+  File "{run-worktree}/.gate-live/tmux_live.py", line 151, in report
+    try: fn()
+         ~~^^
+  File "{run-worktree}/.gate-live/tmux_live.py", line 294, in route
+    wait_visible("Codex",seconds=12)
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.gate-live/tmux_live.py", line 106, in wait_visible
+    return wait_for(lambda:text in screen(target),seconds,f"{text!r} missing from {target}:\n{screen(target)}")
+  File "{run-worktree}/.gate-live/tmux_live.py", line 95, in wait_for
+    raise AssertionError(detail)
+AssertionError: 'Codex' missing from lab:fm-task:
+
+Scenario results: [('route', 'FAIL')]

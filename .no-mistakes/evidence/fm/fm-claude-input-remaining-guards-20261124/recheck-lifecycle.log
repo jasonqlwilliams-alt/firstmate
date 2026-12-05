@@ -1,0 +1,25 @@
+Commit a2a029c0571de76313c37278a53c84feafa48813
+claude 2.1.337 (Claude Code)
+tmux tmux 3.7c
+herdr herdr 0.9.5
+Claude model requests route to a loopback Messages emulator. Test text, responses, and timer are synthetic.
+
+=== lifecycle ===
+$ bin/fm-control.sh task exit
+exit=1, 0.60s
+error: exit-refused task interrupt=not-needed exit-command=not-sent exit=unconfirmed; Claude's composer holds unsent text, which was left untouched; inspect it with bin/fm-peek.sh task, then submit or clear that text in the pane before retrying
+
+Captured terminal frame: Lifecycle exit preserved an existing human draft
+$ bin/fm-control.sh task exit
+exit=1, 2.16s
+error: exit-typed task interrupt=not-needed exit-command=typed exit=unconfirmed; Claude's composer did not prove it holds exactly /exit (screen=unknown), so Enter was withheld; inspect it with bin/fm-peek.sh task, then clear the typed text in the pane before retrying
+
+Captured terminal frame: A human append to /exit was left unsent
+$ bin/fm-control.sh task exit
+exit=0, 3.54s
+stopped task harness=claude backend=tmux endpoint=lab:fm-task worktree={run-worktree}/.guard-validation/lf698vss6/project
+
+Firstmate tmux input calls: [['send-keys', '-t', 'lab:fm-task', '-l', '/exit'], ['send-keys', '-t', 'lab:fm-task', '-l', '/exit'], ['send-keys', '-t', 'lab:fm-task', 'Enter']]
+Captured terminal frame: Claude exited and its pane was retained
+PASS lifecycle
+Results: [('lifecycle', 'PASS')]

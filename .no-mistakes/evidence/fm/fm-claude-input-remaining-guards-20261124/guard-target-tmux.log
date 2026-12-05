@@ -1,0 +1,349 @@
+Target a2a029c0571de76313c37278a53c84feafa48813 2.1.337 (Claude Code)
+
+=== trailing ===
+Traceback (most recent call last):
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 80, in ready_claude
+    try: wait_until(ready,'Claude composer did not become empty',18)
+         ~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 67, in wait_until
+    raise AssertionError(label)
+AssertionError: Claude composer did not become empty
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 452, in record
+    fn()
+    ~~^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 225, in trailing
+    l.start_tmux()
+    ~~~~~~~~~~~~^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 174, in start_tmux
+    if first is None: self.ready()
+                      ~~~~~~~~~~^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 176, in ready
+    ready_claude(self.screen,lambda *keys:self.mux('send-keys','-t',self.target,*keys))
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 81, in ready_claude
+    except AssertionError as err: raise AssertionError(f'{err}\n{capture()}') from err
+                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Claude composer did not become empty
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Allow external CLAUDE.md file imports?
+
+  This project's CLAUDE.md or .claude/rules imports files outside the current working directory. Never allow this for third-party repositories.
+
+  External imports:
+    {run-worktree}/AGENTS.md
+
+  Important: Only use Claude Code with files you trust. Accessing untrusted files may pose security risks https://code.claude.com/docs/en/security
+
+  ❯ No, disable external imports
+    Yes, allow external imports
+
+  Enter to confirm · Esc to disable
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+=== lifecycle ===
+Traceback (most recent call last):
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 80, in ready_claude
+    try: wait_until(ready,'Claude composer did not become empty',18)
+         ~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 67, in wait_until
+    raise AssertionError(label)
+AssertionError: Claude composer did not become empty
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 452, in record
+    fn()
+    ~~^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 235, in lifecycle
+    l.start_tmux()
+    ~~~~~~~~~~~~^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 174, in start_tmux
+    if first is None: self.ready()
+                      ~~~~~~~~~~^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 176, in ready
+    ready_claude(self.screen,lambda *keys:self.mux('send-keys','-t',self.target,*keys))
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 81, in ready_claude
+    except AssertionError as err: raise AssertionError(f'{err}\n{capture()}') from err
+                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Claude composer did not become empty
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Allow external CLAUDE.md file imports?
+
+  This project's CLAUDE.md or .claude/rules imports files outside the current working directory. Never allow this for third-party repositories.
+
+  External imports:
+    {run-worktree}/AGENTS.md
+
+  Important: Only use Claude Code with files you trust. Accessing untrusted files may pose security risks https://code.claude.com/docs/en/security
+
+  ❯ No, disable external imports
+    Yes, allow external imports
+
+  Enter to confirm · Esc to disable
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+=== dialog ===
+Traceback (most recent call last):
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 80, in ready_claude
+    elif '❯ Yes' in screen: key('Enter')
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 67, in wait_until
+    raise AssertionError(label)
+AssertionError: Claude composer did not become empty
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 452, in record
+    def record(label, fn):
+            ^^^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 251, in dialog
+    assert 'bash' in l.mux('display-message','-p','-t',l.target,'#{pane_current_command}')
+    ^^^^^^^^^^^^^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 174, in start_tmux
+    self.mux('new-session','-d','-s','lab','-n','fm-task','-x','210','-y','43','-c',str(self.project),
+                      ^^^^^^^^^^^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 176, in ready
+    self.meta()
+    ~~~~~~~~~^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 81, in ready_claude
+    last_action=time.monotonic()
+                              ^^
+AssertionError: Claude composer did not become empty
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Allow external CLAUDE.md file imports?
+
+  This project's CLAUDE.md or .claude/rules imports files outside the current working directory. Never allow this for third-party repositories.
+
+  External imports:
+    {run-worktree}/AGENTS.md
+
+  Important: Only use Claude Code with files you trust. Accessing untrusted files may pose security risks https://code.claude.com/docs/en/security
+
+  ❯ No, disable external imports
+    Yes, allow external imports
+
+  Enter to confirm · Esc to disable
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+=== away ===
+Traceback (most recent call last):
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 80, in ready_claude
+    elif '❯ Yes' in screen: key('Enter')
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 67, in wait_until
+    raise AssertionError(label)
+AssertionError: Claude composer did not become empty
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 452, in record
+    def record(label, fn):
+            ^^^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 274, in away
+    wait_until(lambda: 'Exit and stop tasks' not in l.screen(),'explicit Escape did not close dialog')
+    ^^^^^^^^^^^^^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 174, in start_tmux
+    self.mux('new-session','-d','-s','lab','-n','fm-task','-x','210','-y','43','-c',str(self.project),
+                      ^^^^^^^^^^^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 176, in ready
+    self.meta()
+    ~~~~~~~~~^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 81, in ready_claude
+    last_action=time.monotonic()
+                              ^^
+AssertionError: Claude composer did not become empty
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Allow external CLAUDE.md file imports?
+
+  This project's CLAUDE.md or .claude/rules imports files outside the current working directory. Never allow this for third-party repositories.
+
+  External imports:
+    {run-worktree}/AGENTS.md
+
+  Important: Only use Claude Code with files you trust. Accessing untrusted files may pose security risks https://code.claude.com/docs/en/security
+
+  ❯ No, disable external imports
+    Yes, allow external imports
+
+  Enter to confirm · Esc to disable
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+=== route ===
+Traceback (most recent call last):
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 452, in record
+    def record(label, fn):
+            ^^^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 310, in route
+    cenv=f'CODEX_HOME={shlex.quote(str(l.cfg/"codex"))}'
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    l.start_tmux(f'env {cenv} {shlex.quote(codex)} --sandbox read-only')
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 67, in wait_until
+    raise AssertionError(label)
+AssertionError: Codex did not become foreground: 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Summary: [('trailing', 'FAIL'), ('lifecycle', 'FAIL'), ('dialog', 'FAIL'), ('away', 'FAIL'), ('route', 'FAIL')]

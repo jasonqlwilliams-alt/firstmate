@@ -1,0 +1,304 @@
+Target a2a029c0571de76313c37278a53c84feafa48813 2.1.337 (Claude Code)
+
+=== trailing ===
+$ bin/fm-send.sh task '/rename Synthetic Release '
+exit=1 elapsed=0.83s
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the requested message WILL still be sent.
+●  watcher supervision needs Stop-owned automatic recovery; inspect the hook registration and startup status before ending the turn.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+error: text not typed to lab:fm-task (typed input requires the task's free lifecycle lock and an unchanged record; Claude input also requires control-free text without a trailing space and an empty composer)
+
+$ bin/fm-send.sh task /clear
+exit=1 elapsed=1.15s
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+error: text not typed to lab:fm-task (typed input requires the task's free lifecycle lock and an unchanged record; Claude input also requires control-free text without a trailing space and an empty composer)
+
+Traceback (most recent call last):
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 422, in record
+    fn()
+    ~~^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 209, in trailing
+    l.cli('fm-send.sh','task','/clear')
+    ~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 182, in cli
+    assert last.returncode==wanted,last.stdout
+           ^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+error: text not typed to lab:fm-task (typed input requires the task's free lifecycle lock and an unchanged record; Claude input also requires control-free text without a trailing space and an empty composer)
+
+
+=== lifecycle ===
+Traceback (most recent call last):
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 161, in have
+    try: return wait_until(lambda: self.screen() if marker in self.screen() else '',f'no {marker!r}',seconds)
+                ~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 67, in wait_until
+    raise AssertionError(label)
+AssertionError: no 'DRAFT_BEFORE_EXIT'
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 422, in record
+    fn()
+    ~~^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 216, in lifecycle
+    l.edit('DRAFT_BEFORE_EXIT')
+    ~~~~~~^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 167, in edit
+    self.have(text)
+    ~~~~~~~~~^^^^^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 162, in have
+    except AssertionError as err: raise AssertionError(f'{err}\n{self.screen()}') from err
+                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: no 'DRAFT_BEFORE_EXIT'
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Allow external CLAUDE.md file imports?
+
+  This project's CLAUDE.md or .claude/rules imports files outside the current working directory. Never allow this for third-party repositories.
+
+  External imports:
+    {run-worktree}/AGENTS.md
+
+  Important: Only use Claude Code with files you trust. Accessing untrusted files may pose security risks https://code.claude.com/docs/en/security
+
+  ❯ No, disable external imports
+    Yes, allow external imports
+
+  Enter to confirm · Esc to disable
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+=== dialog ===
+Traceback (most recent call last):
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 161, in have
+    try: return wait_until(lambda: self.screen() if marker in self.screen() else '',f'no {marker!r}',seconds)
+                ~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 67, in wait_until
+    raise AssertionError(label)
+AssertionError: no 'SYNTHETIC_LOCAL_BACKGROUND'
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 422, in record
+    fn()
+    ~~^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 232, in dialog
+    l.edit('SYNTHETIC_LOCAL_BACKGROUND')
+    ~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 167, in edit
+    self.have(text)
+    ~~~~~~~~~^^^^^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 162, in have
+    except AssertionError as err: raise AssertionError(f'{err}\n{self.screen()}') from err
+                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: no 'SYNTHETIC_LOCAL_BACKGROUND'
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Allow external CLAUDE.md file imports?
+
+  This project's CLAUDE.md or .claude/rules imports files outside the current working directory. Never allow this for third-party repositories.
+
+  External imports:
+    {run-worktree}/AGENTS.md
+
+  Important: Only use Claude Code with files you trust. Accessing untrusted files may pose security risks https://code.claude.com/docs/en/security
+
+  ❯ No, disable external imports
+    Yes, allow external imports
+
+  Enter to confirm · Esc to disable
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+=== away ===
+$ bin/fm-afk-launch.sh stop
+exit=0 elapsed=0.10s
+fm-afk-launch: away mode stopped; daemon terminal torn down, .afk cleared, and the posture record archived
+
+Traceback (most recent call last):
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 161, in have
+    return self.mux('capture-pane','-p','-J','-t',self.target,check=False)
+                ~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 67, in wait_until
+    raise AssertionError(label)
+AssertionError: no 'OPERATOR_AWAY_DRAFT'
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 422, in record
+    assert expected in out and elapsed<budget,out
+    
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 263, in away
+    for k,v in l.away_env.items(): l.mux('set-environment','-g',k,v)
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 167, in edit
+    def edit(self,text):
+        ~~~~^^^^^^^^^^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 162, in have
+    def have(self, marker, seconds=18):
+                                      ^
+AssertionError: no 'OPERATOR_AWAY_DRAFT'
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Allow external CLAUDE.md file imports?
+
+  This project's CLAUDE.md or .claude/rules imports files outside the current working directory. Never allow this for third-party repositories.
+
+  External imports:
+    {run-worktree}/AGENTS.md
+
+  Important: Only use Claude Code with files you trust. Accessing untrusted files may pose security risks https://code.claude.com/docs/en/security
+
+  ❯ No, disable external imports
+    Yes, allow external imports
+
+  Enter to confirm · Esc to disable
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+=== route ===
+Traceback (most recent call last):
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 422, in record
+    assert expected in out and elapsed<budget,out
+    
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 289, in route
+    cenv=f'CODEX_HOME={shlex.quote(str(l.cfg/"codex"))}'
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    l.start_tmux(f'env {cenv} {shlex.quote(codex)} --sandbox read-only')
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 67, in wait_until
+    raise AssertionError(label)
+AssertionError: Codex did not become foreground: 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Summary: [('trailing', 'FAIL'), ('lifecycle', 'FAIL'), ('dialog', 'FAIL'), ('away', 'FAIL'), ('route', 'FAIL')]

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Firstmate Claude input verification</title>
+<style>
+body{margin:2rem auto;padding:0 1.25rem;max-width:100rem;background:#10151b;color:#eceff5;font:16px/1.45 system-ui,sans-serif}
+section{margin:2rem 0}h2{font-size:1.05rem}
+pre{background:#1a242f;border:1px solid #5a6d80;border-radius:8px;max-width:100%;overflow:auto;padding:1.1rem;color:#eef5ff;font:12px/1.35 ui-monospace,monospace}
+</style></head><body><h1>Firstmate Claude input verification</h1>
+<p>Terminal frames captured from real local Claude Code, tmux, and Herdr with synthetic task data and a loopback model endpoint.</p><section><h2>Original Codex CLI at the endpoint</h2><pre aria-label="Terminal screen">
+  &gt;_ OpenAI Codex (v0.172.0)
+     {run-worktree}/.guardlab/route-szxmor65/project
+
+
+› Ask Codex to do anything
+
+  ? for shortcuts</pre></section><section><h2>Replacement Claude pane keeps only its own draft</h2><pre aria-label="Terminal screen">
+ ▐▛███▛█   Claude Code v2.1.337
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   {run-worktree}/.guardlab/route-szxmor65/project
+
+▎ Auto mode is now Claude Code&#x27;s default permission mode.
+▎ Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for risky actions and prompt injection before executing, runs the ones it assesses as lower-risk, and blocks the rest.
+▎ https://code.claude.com/docs/en/permission-modes
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                                                                                                      ◐ medium · /effort
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ HUMAN_DRAFT_IN_REPLACEMENT_CLAUDE
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)</pre></section></body></html>

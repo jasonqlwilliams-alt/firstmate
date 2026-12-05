@@ -1,0 +1,41 @@
+Target a2a029c0571de76313c37278a53c84feafa48813 2.1.337 (Claude Code)
+Real herdr 0.9.5 using an empty private Herdr runtime
+Traceback (most recent call last):
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 80, in ready_claude
+    try: wait_until(ready,'Claude composer did not become empty',18)
+         ~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 67, in wait_until
+    raise AssertionError(label)
+AssertionError: Claude composer did not become empty
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 466, in <module>
+    try: herdr_scenarios(selected)
+         ~~~~~~~~~~~~~~~^^^^^^^^^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 402, in herdr_scenarios
+    ready_claude(view,lambda *keys:h('pane','send-keys',pane,*keys))
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 81, in ready_claude
+    except AssertionError as err: raise AssertionError(f'{err}\n{capture()}') from err
+                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Claude composer did not become empty
+[jason@Lights mate]$ env CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false ~/.local/bin/claude --model haiku --settings '{"permissions": {"allow": ["Bash(sleep 75)"]}, "feedbackDra
+fts": "off", "autoUpdates": false}' --tools Bash
+
+[0m[38;2;255;193;7m───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+  [0m[1m[38;2;255;193;7mAllow external CLAUDE.md file imports?[0m
+
+  This project's CLAUDE.md or .claude/rules imports files outside the current working directory. Never allow this for third-party repositories.
+
+  [0m[38;2;153;153;153mExternal imports:[0m
+  [0m[38;2;153;153;153m  {run-worktree}/AGENTS.md[0m
+
+  [0m[38;2;153;153;153mImportant: Only use Claude Code with files you trust. Accessing untrusted files may pose security risks https://code.claude.com/docs/en/security[0m
+
+  [0m[38;2;177;185;249m❯ No, disable external imports[0m
+    Yes, allow external imports
+
+  [0m[38;2;153;153;153mEnter to confirm · Esc to disable[0m
+Summary: []

@@ -1,0 +1,129 @@
+Target a2a029c0571de76313c37278a53c84feafa48813 2.1.337 (Claude Code)
+
+=== trailing ===
+Traceback (most recent call last):
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 441, in record
+    fn()
+    ~~^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 214, in trailing
+    l.start_tmux()
+    ~~~~~~~~~~~~^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 159, in start_tmux
+    if first is None: self.ready()
+                      ~~~~~~~~~~^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 164, in ready
+    wait_until(lambda:re.search(r'^❯\s*$',self.screen(),re.M),'Claude composer did not become empty')
+    ~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 67, in wait_until
+    raise AssertionError(label)
+AssertionError: Claude composer did not become empty
+
+=== lifecycle ===
+Traceback (most recent call last):
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 441, in record
+    fn()
+    ~~^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 224, in lifecycle
+    l.start_tmux()
+    ~~~~~~~~~~~~^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 159, in start_tmux
+    if first is None: self.ready()
+                      ~~~~~~~~~~^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 164, in ready
+    wait_until(lambda:re.search(r'^❯\s*$',self.screen(),re.M),'Claude composer did not become empty')
+    ~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 67, in wait_until
+    raise AssertionError(label)
+AssertionError: Claude composer did not become empty
+
+=== dialog ===
+Traceback (most recent call last):
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 441, in record
+    print('Injected read delays:',(l.path/'delay.log').read_text())
+    
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 240, in dialog
+    l.clear()
+    ~~~~~~~^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 159, in start_tmux
+    (self.cpath/'.claude.json').write_text(json.dumps({'hasCompletedOnboarding':True,'projects':{str(p):{'hasTrustDialogAccepted':True,'hasCompletedProjectOnboarding':True}}}))
+                      ^^^^^^^^^^^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 164, in ready
+    'worktree':str(self.project),'project':str(self.project), **extra}
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 67, in wait_until
+    raise AssertionError(label)
+AssertionError: Claude composer did not become empty
+
+=== away ===
+Traceback (most recent call last):
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 441, in record
+    print('Injected read delays:',(l.path/'delay.log').read_text())
+    
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 263, in away
+    out,_=l.cli('fm-send.sh','task','/help',wanted=1)
+    ^^^^^^^^^^^^^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 159, in start_tmux
+    (self.cpath/'.claude.json').write_text(json.dumps({'hasCompletedOnboarding':True,'projects':{str(p):{'hasTrustDialogAccepted':True,'hasCompletedProjectOnboarding':True}}}))
+                      ^^^^^^^^^^^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 164, in ready
+    'worktree':str(self.project),'project':str(self.project), **extra}
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 67, in wait_until
+    raise AssertionError(label)
+AssertionError: Claude composer did not become empty
+
+=== route ===
+Traceback (most recent call last):
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 441, in record
+    print('Injected read delays:',(l.path/'delay.log').read_text())
+    
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 299, in route
+    print('Actual Firstmate tmux writes:',writes)
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    print('Composer:',*[x for x in l.screen().splitlines() if 'SYNTHETIC_AWAY_EVENT' in x],sep='\n')
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 67, in wait_until
+    raise AssertionError(label)
+AssertionError: Codex did not become foreground: 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Summary: [('trailing', 'FAIL'), ('lifecycle', 'FAIL'), ('dialog', 'FAIL'), ('away', 'FAIL'), ('route', 'FAIL')]

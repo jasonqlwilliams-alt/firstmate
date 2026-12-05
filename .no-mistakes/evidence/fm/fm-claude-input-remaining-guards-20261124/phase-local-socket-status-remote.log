@@ -1,0 +1,73 @@
+Target a2a029c0571de76313c37278a53c84feafa48813
+Base comparison 12d28783c01746fdcb2b7f081759aa7689f771ea
+Loopback Messages API, private tmux and Herdr sessions, synthetic data only.
+tmux 3.7c
+2.1.337 (Claude Code)
+codex-cli 0.172.0
+herdr 0.9.5
+
+=== status ===
+Herdr private session inventory: {"sessions":[{"default":true,"name":"default","running":false,"session_dir":"/proc/720221/fd/5/config/herdr","socket_path":"/proc/720221/fd/5/config/herdr/herdr.sock"}]}
+ 
+Herdr workspace created: {'root_pane': {'agent_status': 'unknown', 'cwd': '{run-worktree}/.phase-lab/status-7lrlphey/project', 'focused': False, 'foreground_cwd': '{run-worktree}/.phase-lab/status-7lrlphey/project', 'pane_id': 'w2:p1', 'revision': 0, 'scroll': {'max_offset_from_bottom': 0, 'offset_from_bottom': 0, 'viewport_rows': 40}, 'tab_id': 'w2:t1', 'terminal_id': 'term_661e9af6b7c522', 'workspace_id': 'w2'}, 'tab': {'agent_status': 'unknown', 'focused': False, 'label': '1', 'number': 1, 'pane_count': 1, 'tab_id': 'w2:t1', 'workspace_id': 'w2'}, 'type': 'workspace_created', 'workspace': {'active_tab_id': 'w2:t1', 'agent_status': 'unknown', 'focused': False, 'label': 'guard-lab', 'number': 2, 'pane_count': 1, 'tab_count': 1, 'workspace_id': 'w2'}}
+Real Herdr pane: {'agent': 'claude', 'agent_status': 'idle', 'cwd': '{run-worktree}/.phase-lab/status-7lrlphey/project', 'focused': False, 'foreground_cwd': '{run-worktree}/.phase-lab/status-7lrlphey/project', 'pane_id': 'w2:p1', 'revision': 2, 'scroll': {'max_offset_from_bottom': 0, 'offset_from_bottom': 0, 'viewport_rows': 44}, 'tab_id': 'w2:t1', 'terminal_id': 'term_661e9af6b7c522', 'terminal_title': '✳ Claude Code', 'terminal_title_stripped': 'Claude Code', 'workspace_id': 'w2'}
+$ bin/fm-send.sh fm-remote:w2:p1 /clear
+exit=1, elapsed=9.42s
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the requested message WILL still be sent.
+●  repair missing watcher supervision with a foreground checkpoint: bin/fm-watch-checkpoint.sh --seconds 180.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+error: text typed to fm-remote:w2:p1 but Enter was withheld after the pre-submit check failed. Inspect the pane before retrying.
+Firstmate Herdr input calls: [['herdr', 'pane', 'send-text', 'w2:p1', '/clear', '--session', 'fm-remote']]
+Delayed adapter call: ["status-after", 15, "agent", "get", "w2:p1", "--session", "fm-remote"]
+
+  ❯ /clear                      Start a new session with empty context; loops carry over, and the old one stays in /resume
+❯ /clear
+Captured: Claude on Herdr with /clear typed and Enter withheld
+Private Herdr stop: 0 viewer exit: 1
+('status', 'PASS')
+
+=== remote ===
+Herdr private session inventory: {"sessions":[{"default":true,"name":"default","running":false,"session_dir":"/proc/720221/fd/5/config/herdr","socket_path":"/proc/720221/fd/5/config/herdr/herdr.sock"}]}
+ 
+Herdr workspace created: {'root_pane': {'agent_status': 'unknown', 'cwd': '{run-worktree}/.phase-lab/remote-ppqxittr/mate', 'focused': False, 'foreground_cwd': '{run-worktree}/.phase-lab/remote-ppqxittr/mate', 'pane_id': 'w2:p1', 'revision': 0, 'scroll': {'max_offset_from_bottom': 0, 'offset_from_bottom': 0, 'viewport_rows': 40}, 'tab_id': 'w2:t1', 'terminal_id': 'term_661e9b0864d2b2', 'workspace_id': 'w2'}, 'tab': {'agent_status': 'unknown', 'focused': False, 'label': '1', 'number': 1, 'pane_count': 1, 'tab_id': 'w2:t1', 'workspace_id': 'w2'}, 'type': 'workspace_created', 'workspace': {'active_tab_id': 'w2:t1', 'agent_status': 'unknown', 'focused': False, 'label': 'guard-lab', 'number': 2, 'pane_count': 1, 'tab_count': 1, 'workspace_id': 'w2'}}
+Real Herdr pane: {'agent': 'claude', 'agent_status': 'unknown', 'cwd': '{run-worktree}/.phase-lab/remote-ppqxittr/mate', 'focused': False, 'foreground_cwd': '{run-worktree}/.phase-lab/remote-ppqxittr/mate', 'pane_id': 'w2:p1', 'revision': 2, 'scroll': {'max_offset_from_bottom': 0, 'offset_from_bottom': 0, 'viewport_rows': 44}, 'tab_id': 'w2:t1', 'terminal_id': 'term_661e9b0864d2b2', 'terminal_title': 'Claude Code', 'terminal_title_stripped': 'Claude Code', 'workspace_id': 'w2'}
+$ bin/fm-remote-secondmate-control.sh send mate 'Synthetic host-local steer remote-before' '' 6
+exit=0, elapsed=4.30s
+notice: the screen, lifecycle lock, changed record, or read budget for fm-remote:w2:p1 prevented typing the doorbell; the steer is durably recorded at {run-worktree}/.phase-lab/remote-ppqxittr/mate/state/parent-route/mate.inbox/001.msg
+Firstmate Herdr input calls: []
+Delay requested for Herdr reads: ["remote-before", 12, "pane", "read", "w2:p1", "--source", "visible", "--format", "ansi", "--session", "fm-remote"]
+
+Durable record:
+schema=fm-task-inbox.v1
+at=2026-12-05T21:29:41Z
+--
+Synthetic host-local steer remote-before
+❯
+Captured: Host-local remote doorbell: remote-before
+Herdr workspace created: {'root_pane': {'agent_status': 'unknown', 'cwd': '{run-worktree}/.phase-lab/remote-ppqxittr/mate', 'focused': False, 'foreground_cwd': '{run-worktree}/.phase-lab/remote-ppqxittr/mate', 'pane_id': 'w3:p1', 'revision': 0, 'scroll': {'max_offset_from_bottom': 0, 'offset_from_bottom': 0, 'viewport_rows': 44}, 'tab_id': 'w3:t1', 'terminal_id': 'term_661e9b107a1db3', 'workspace_id': 'w3'}, 'tab': {'agent_status': 'unknown', 'focused': False, 'label': '1', 'number': 1, 'pane_count': 1, 'tab_id': 'w3:t1', 'workspace_id': 'w3'}, 'type': 'workspace_created', 'workspace': {'active_tab_id': 'w3:t1', 'agent_status': 'unknown', 'focused': False, 'label': 'guard-lab', 'number': 3, 'pane_count': 1, 'tab_count': 1, 'workspace_id': 'w3'}}
+Real Herdr pane: {'agent': 'claude', 'agent_status': 'unknown', 'cwd': '{run-worktree}/.phase-lab/remote-ppqxittr/mate', 'focused': False, 'foreground_cwd': '{run-worktree}/.phase-lab/remote-ppqxittr/mate', 'pane_id': 'w3:p1', 'revision': 2, 'scroll': {'max_offset_from_bottom': 0, 'offset_from_bottom': 0, 'viewport_rows': 44}, 'tab_id': 'w3:t1', 'terminal_id': 'term_661e9b107a1db3', 'terminal_title': 'Claude Code', 'terminal_title_stripped': 'Claude Code', 'workspace_id': 'w3'}
+$ bin/fm-remote-secondmate-control.sh send mate 'Synthetic host-local steer remote-after' '' 8
+exit=0, elapsed=1.28s
+notice: doorbell not typed because fm-remote:w3:p1 is not confirmed in its recorded home; the steer is durably recorded at {run-worktree}/.phase-lab/remote-ppqxittr/mate/state/parent-route/mate.inbox/002.msg for recovery
+Firstmate Herdr input calls: []
+Private Herdr stop: 0 viewer exit: 1
+Traceback (most recent call last):
+  File "{run-worktree}/.phase-lab/drive.py", line 656, in <module>
+    globals()[name]()
+    ~~~~~~~~~~~~~~~^^
+  File "{run-worktree}/.phase-lab/drive.py", line 570, in remote
+    log('Delay requested for Herdr reads:',(l.lab/'faults').read_text())
+                                           ~~~~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "/usr/lib/python3.14/pathlib/__init__.py", line 787, in read_text
+    with self.open(mode='r', encoding=encoding, errors=errors, newline=newline) as f:
+         ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.14/pathlib/__init__.py", line 771, in open
+    return io.open(self, mode, buffering, encoding, errors, newline)
+           ~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: '{run-worktree}/.phase-lab/remote-ppqxittr/faults'
+('remote', 'FAIL')
+Scenario results: [('status', 'PASS'), ('remote', 'FAIL')]

@@ -1,0 +1,131 @@
+Target a2a029c0571de76313c37278a53c84feafa48813
+Base comparison 12d28783c01746fdcb2b7f081759aa7689f771ea
+Loopback Messages API, private tmux and Herdr sessions, synthetic data only.
+tmux 3.7c
+2.1.337 (Claude Code)
+codex-cli 0.172.0
+herdr 0.9.5
+
+=== away ===
+$ bin/fm-afk-launch.sh propose --words 'Away for isolated guard validation'
+exit=0, elapsed=0.39s
+Away posture read-back (proposed, not yet confirmed):
+  entered: 2026-12-05T21:29:00Z
+  expected return: not given
+  spend cap: 4 concurrent workers
+  merge when green (task ids): (none)
+  reach: hold-for-return only. No phone channel is configured; anything that needs you waits for your return.
+  your words (verbatim):
+    Away for isolated guard validation
+  accepted clauses:
+    (none)
+  refused clauses:
+    (none)
+  everything else waits for your return: no red merge without its named check, no discard without a named object and condition, never credentials, legal, financial, or attended prompts, nothing by analogy, and every clause expires at return.
+  hard rule: forbidden, destructive, irreversible, and security-sensitive actions are never pre-authorizable regardless of clause text; no recorded clause is authority by itself.
+  recorded clauses are held for the return brief and are not executed by this release.
+Say go to confirm; restate any refused clause first if you want it recorded.
+$ bin/fm-afk-launch.sh confirm
+exit=0, elapsed=0.46s
+Away posture confirmed at 2026-12-05T21:29:01Z: hold-for-return only. No phone channel is configured; anything that needs you waits for your return. No mandate clauses recorded. Forbidden, destructive, irreversible, and security-sensitive actions are never pre-authorizable regardless of clause text, and no recorded clause is authority by itself. Expected return: not given. Spend cap: 4 concurrent workers.
+$ bin/fm-afk-launch.sh start
+exit=0, elapsed=1.33s
+fm-afk-launch: daemon launched in detached tmux session 'fm-afk-daemon-1841265926-693815-16940-1796506142', supervising %0
+$ bin/fm-status-append.sh {run-worktree}/.phase-lab/away-q7engl1w/fm/state/crew.status 'done: SYNTHETIC_AWAY_EVENT_TARGET'
+exit=0, elapsed=0.02s
+Buffered during the draft: crew.status: done: SYNTHETIC_AWAY_EVENT_TARGET (catch-all scan)
+❯ HUMAN_DRAFT_WHILE_AWAY
+Captured: Away supervisor left the human draft unchanged and buffered the wake
+❯ FIRSTMATE_OP: v1 away-supervisor: Supervisor escalate (1 event(s)): crew.status: done: SYNTHETIC_AWAY_EVENT_TARGET (catch-all scan) (pre-read; re-arm not needed — watcher daemon-managed)
+Captured: Away digest after the operator cleared the draft
+Firstmate tmux input calls: [['tmux', 'send-keys', '-t', '%0', '-l', '\u2063FIRSTMATE_OP: v1 away-supervisor: Supervisor escalate (1 event(s)): crew.status: done: SYNTHETIC_AWAY_EVENT_TARGET (catch-all scan) (pre-read; re-arm not needed — watcher daemon-managed)']]
+Loopback Messages requests carrying this digest: 0
+Buffer after clearing: crew.status: done: SYNTHETIC_AWAY_EVENT_TARGET (catch-all scan)
+.supervise-daemon.log
+[2026-12-05T13:29:02-0800] daemon starting (pid 695018); target=%0; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=999999s; batch=0s
+[2026-12-05T13:29:19-0800] inject deferred: digest typed but Enter was withheld because the pre-submit check did not pass
+
+$ bin/fm-afk-launch.sh stop
+exit=1, elapsed=10.27s
+fm-afk-launch: away-mode daemon did not exit after SIGTERM; preserving lifecycle state
+Traceback (most recent call last):
+  File "{run-worktree}/.phase-lab/drive.py", line 623, in away
+    for logfile in l.state.glob('*daemon*log'):
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Firstmate typed the U+2063-prefixed digest, Claude rendered the line without U+2063, and the digest remained unsent and buffered
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "{run-worktree}/.phase-lab/drive.py", line 650, in <module>
+    first=len(frames)
+            ~^^^^^^^^
+  File "{run-worktree}/.phase-lab/drive.py", line 625, in away
+    if not (hits>=1 and 'LOCAL_SYNTHETIC_ACK' in screen and sum(x[-1]=='Enter' for x in writes)==1):
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.phase-lab/drive.py", line 226, in product
+    if want is not None:
+        ^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.phase-lab/drive.py", line 49, in check
+    raise AssertionError(detail)
+AssertionError: fm-afk-launch exit 1, expected 0
+('away', 'FAIL')
+
+=== away-base ===
+$ bin/fm-afk-launch.sh propose --words 'Away for isolated guard validation'
+exit=0, elapsed=0.33s
+Away posture read-back (proposed, not yet confirmed):
+  entered: 2026-12-05T21:29:32Z
+  expected return: not given
+  spend cap: 4 concurrent workers
+  merge when green (task ids): (none)
+  reach: hold-for-return only. No phone channel is configured; anything that needs you waits for your return.
+  your words (verbatim):
+    Away for isolated guard validation
+  accepted clauses:
+    (none)
+  refused clauses:
+    (none)
+  everything else waits for your return: no red merge without its named check, no discard without a named object and condition, never credentials, legal, financial, or attended prompts, nothing by analogy, and every clause expires at return.
+  hard rule: forbidden, destructive, irreversible, and security-sensitive actions are never pre-authorizable regardless of clause text; no recorded clause is authority by itself.
+  recorded clauses are held for the return brief and are not executed by this release.
+Say go to confirm; restate any refused clause first if you want it recorded.
+$ bin/fm-afk-launch.sh confirm
+exit=0, elapsed=0.37s
+Away posture confirmed at 2026-12-05T21:29:32Z: hold-for-return only. No phone channel is configured; anything that needs you waits for your return. No mandate clauses recorded. Forbidden, destructive, irreversible, and security-sensitive actions are never pre-authorizable regardless of clause text, and no recorded clause is authority by itself. Expected return: not given. Spend cap: 4 concurrent workers.
+$ bin/fm-afk-launch.sh start
+exit=0, elapsed=0.82s
+fm-afk-launch: daemon launched in detached tmux session 'fm-afk-daemon-2588900878-739013-2045-1796506172', supervising %0
+$ bin/fm-status-append.sh {run-worktree}/.phase-lab/away-9erx0_6m/fm/state/crew.status 'done: SYNTHETIC_AWAY_EVENT_BASE'
+exit=0, elapsed=0.02s
+Buffered during the draft: crew.status: done: SYNTHETIC_AWAY_EVENT_BASE (catch-all scan)
+❯ HUMAN_DRAFT_WHILE_AWAY
+Captured: Away supervisor left the human draft unchanged and buffered the wake
+❯ FIRSTMATE_OP: v1 away-supervisor: Supervisor escalate (1 event(s)): crew.status: done: SYNTHETIC_AWAY_EVENT_BASE (catch-all scan) (pre-read; re-arm not needed — watcher daemon-managed)
+● LOCAL_SYNTHETIC_ACK
+❯
+Captured: Away digest after the operator cleared the draft
+Firstmate tmux input calls: [['tmux', 'send-keys', '-t', '%0', '-l', '\u2063FIRSTMATE_OP: v1 away-supervisor: Supervisor escalate (1 event(s)): crew.status: done: SYNTHETIC_AWAY_EVENT_BASE (catch-all scan) (pre-read; re-arm not needed — watcher daemon-managed)'], ['tmux', 'send-keys', '-t', '%0', 'Enter']]
+Loopback Messages requests carrying this digest: 1
+Buffer after clearing: crew.status: done: SYNTHETIC_AWAY_EVENT_BASE (catch-all scan)
+.supervise-daemon.log
+[2026-12-05T13:29:33-0800] daemon starting (pid 739768); target=%0; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=999999s; batch=0s
+
+$ bin/fm-afk-launch.sh stop
+exit=1, elapsed=10.38s
+fm-afk-launch: away-mode daemon did not exit after SIGTERM; preserving lifecycle state
+Traceback (most recent call last):
+  File "{run-worktree}/.phase-lab/drive.py", line 648, in <module>
+    web=threading.Thread(target=server.serve_forever)
+                        ^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.phase-lab/drive.py", line 625, in away
+    hits=sum(matches_token(x) for x in requests)
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.phase-lab/drive.py", line 226, in product
+    if want is not None:
+        ^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.phase-lab/drive.py", line 49, in check
+    raise AssertionError(detail)
+AssertionError: fm-afk-launch exit 1, expected 0
+('away-base', 'FAIL')
+Scenario results: [('away', 'FAIL'), ('away-base', 'FAIL')]

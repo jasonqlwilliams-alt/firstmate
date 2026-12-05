@@ -1,0 +1,52 @@
+2.1.337 (Claude Code) in private tmux, local Messages emulator
+
+=== away ===
+$ bin/fm-afk-launch.sh propose --words 'Away for the local input guard exercise'
+exit=0
+Away posture read-back (proposed, not yet confirmed):
+  entered: 2026-12-05T20:43:54Z
+  expected return: not given
+  spend cap: 4 concurrent workers
+  merge when green (task ids): (none)
+  reach: hold-for-return only. No phone channel is configured; anything that needs you waits for your return.
+  your words (verbatim):
+    Away for the local input guard exercise
+  accepted clauses:
+    (none)
+  refused clauses:
+    (none)
+  everything else waits for your return: no red merge without its named check, no discard without a named object and condition, never credentials, legal, financial, or attended prompts, nothing by analogy, and every clause expires at return.
+  hard rule: forbidden, destructive, irreversible, and security-sensitive actions are never pre-authorizable regardless of clause text; no recorded clause is authority by itself.
+  recorded clauses are held for the return brief and are not executed by this release.
+Say go to confirm; restate any refused clause first if you want it recorded.
+
+$ bin/fm-afk-launch.sh confirm
+exit=0
+Away posture confirmed at 2026-12-05T20:43:54Z: hold-for-return only. No phone channel is configured; anything that needs you waits for your return. No mandate clauses recorded. Forbidden, destructive, irreversible, and security-sensitive actions are never pre-authorizable regardless of clause text, and no recorded clause is authority by itself. Expected return: not given. Spend cap: 4 concurrent workers.
+
+$ bin/fm-afk-launch.sh start
+exit=0
+fm-afk-launch: daemon launched in detached tmux session 'fm-afk-daemon-718169793-4152725-28872-1796503434', supervising %0
+
+$ bin/fm-status-append.sh {run-worktree}/.gate-live/t0sxu657_/home/state/crew.status 'done: AFK_DIGEST_EVENT'
+exit=0
+
+Buffered after watcher delivered status while operator draft was pending.
+crew.status: done: AFK_DIGEST_EVENT (catch-all scan)
+
+Observed Messages calls with matching last user context: ["<session>\nFIRSTMATE_OP: v1 away-supervisor: Supervisor escalate (1 event(s)): crew.status: done: AFK_DIGEST_EVENT (catch-all scan) (pre-read; re-arm not needed \u2014 watcher daemon-managed)\n</session>\n\nWrite the title in the predominant language of the session \u2014 a stray word or code token in another language doesn't change it, and neither does the English of these instructions.", 'FIRSTMATE_OP: v1 away-supervisor: Supervisor escalate (1 event(s)): crew.status: done: AFK_DIGEST_EVENT (catch-all scan) (pre-read; re-arm not needed \u2014 watcher daemon-managed)']
+U+2063 delivered to the Claude Messages request: False
+Local Messages endpoint received one standalone Claude turn:
+<session>
+FIRSTMATE_OP: v1 away-supervisor: Supervisor escalate (1 event(s)): crew.status: done: AFK_DIGEST_EVENT (catch-all scan) (pre-read; re-arm not needed — watcher daemon-managed)
+</session>
+
+Write the title in the predominant language of the session — a stray word or code token in another language doesn't change it, and neither does the English of these instructions.
+$ bin/fm-afk-launch.sh stop
+exit=0
+fm-afk-launch: terminal close command failed, but exact absence was confirmed
+fm-afk-launch: away-posture record archived at {run-worktree}/.gate-live/t0sxu657_/home/state/afk-contracts/1796503434.afk-contract
+fm-afk-launch: away mode stopped; daemon terminal torn down, .afk cleared, and the posture record archived
+
+PASS away
+Scenario results: [('away', 'PASS')]

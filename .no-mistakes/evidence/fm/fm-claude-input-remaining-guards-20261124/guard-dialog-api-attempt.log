@@ -1,0 +1,73 @@
+Commit a2a029c0571de76313c37278a53c84feafa48813 2.1.337 (Claude Code)
+
+=== dialog ===
+API /v1/messages?beta=true stream True tools ['DeferredToolPlaceholder', 'Bash'] tail end untrusted values with `--form-string`, not `-F`.\n\nYou are powered by the model named Haiku 5.5. The exact model ID is claude-haiku-5-5. Assistant knowledge cutoff is June 2026.\n\n<total_tokens>15000000 tokens left</total_tokens>\n\nToday's date is 2026-12-05.", "cache_control": {"type": "ephemeral"}}], "output_config": {"effort": "medium"}}]
+API /v1/messages?beta=true stream True tools [] tail [{"role": "user", "content": [{"type": "text", "text": "<session>\nSYNTHETIC_LOCAL_BACKGROUND\n</session>\n\nWrite the title in the predominant language of the session \u2014 a stray word or code token in another language doesn't change it, and neither does the English of these instructions."}]}]
+Local Messages request for background timer; tools: []
+Traceback (most recent call last):
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 188, in have
+    def have(self, marker, seconds=18):
+                    ^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 72, in wait_until
+    time.sleep(.15)
+    ~~~~~~~~~~^^^^^
+AssertionError: no 'still running'
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 467, in record
+    try:
+    
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 262, in dialog
+    l.mux('send-keys','-t',l.target,'Enter')
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 189, in have
+    try: return wait_until(lambda: self.screen() if marker in self.screen() else '',f'no {marker!r}',seconds)
+                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: no 'still running'
+
+ ▐▛███▛█   Claude Code v2.1.337
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   {run-worktree}/.claude-guard-lab/dialog-wm2xcu7q/project
+
+
+❯ SYNTHETIC_LOCAL_BACKGROUND                                                                                                                                                                                      
+
+● LOCAL_ACK
+
+✻ Churned for 0s · done 1:02 PM
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                                                                                
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯                            
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts               
+
+Summary: [('dialog', 'FAIL')]

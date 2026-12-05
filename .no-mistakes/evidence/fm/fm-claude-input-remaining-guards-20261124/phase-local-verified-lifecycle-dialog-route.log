@@ -1,0 +1,70 @@
+Target a2a029c0571de76313c37278a53c84feafa48813
+Base comparison 12d28783c01746fdcb2b7f081759aa7689f771ea
+Loopback Messages API, private tmux and Herdr sessions, synthetic data only.
+tmux 3.7c
+2.1.337 (Claude Code)
+codex-cli 0.172.0
+herdr 0.9.5
+
+=== lifecycle ===
+$ bin/fm-control.sh task exit
+exit=1, elapsed=0.96s
+error: exit-refused task interrupt=not-needed exit-command=not-sent exit=unconfirmed; Claude's composer holds unsent text, which was left untouched; inspect it with bin/fm-peek.sh task, then submit or clear that text in the pane before retrying
+❯ HUMAN_UNSENT_EXIT_DRAFT
+Captured: Firstmate refused exit with the human draft intact
+$ bin/fm-control.sh task exit
+exit=1, elapsed=2.57s
+error: exit-typed task interrupt=not-needed exit-command=typed exit=unconfirmed; Claude's composer did not prove it holds exactly /exit (screen=unknown), so Enter was withheld; inspect it with bin/fm-peek.sh task, then clear the typed text in the pane before retrying
+❯ /exit HUMAN_APPEND
+Captured: Claude still shows /exit with the appended human text
+$ bin/fm-control.sh task exit
+exit=1, elapsed=10.63s
+error: exit-delivered task interrupt=not-needed exit-command=delivered agent-state=alive exit=unconfirmed; the agent did not stop within 8s
+Traceback (most recent call last):
+  File "{run-worktree}/.phase-lab/drive.py", line 650, in <module>
+    globals()[name]()
+    ~~~~~~~~~~~~~~~^^
+  File "{run-worktree}/.phase-lab/drive.py", line 429, in lifecycle
+    l.product('fm-control','task','exit',want=0)
+    ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.phase-lab/drive.py", line 226, in product
+    check(p.returncode==want,f'{cmd} exit {p.returncode}, expected {want}')
+    ~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.phase-lab/drive.py", line 49, in check
+    raise AssertionError(detail)
+AssertionError: fm-control exit 1, expected 0
+('lifecycle', 'FAIL')
+
+=== dialog ===
+Traceback (most recent call last):
+  File "{run-worktree}/.phase-lab/drive.py", line 650, in <module>
+    first=len(frames)
+            ~^^^^^^^^
+  File "{run-worktree}/.phase-lab/drive.py", line 441, in dialog
+    with lab('dialog') as l:
+        ^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.phase-lab/drive.py", line 45, in wait_for
+    raise AssertionError(f'Timed out waiting for {label}')
+AssertionError: Timed out waiting for Claude background timer
+('dialog', 'FAIL')
+
+=== route ===
+Captured: Original Codex terminal at the reused pane ID
+$ bin/fm-send.sh task /clear
+exit=3, elapsed=0.02s
+error: refusing fleet lifecycle from inside a no-mistakes gate worktree (~/.no-mistakes/repos/e95238b70e4e.git)
+Traceback (most recent call last):
+  File "{run-worktree}/.phase-lab/drive.py", line 650, in <module>
+    first=len(frames)
+            ~^^^^^^^^
+  File "{run-worktree}/.phase-lab/drive.py", line 493, in route
+    cwd=l.project,env=l.env,start_new_session=True)
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.phase-lab/drive.py", line 226, in product
+    if want is not None:
+        ^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.phase-lab/drive.py", line 49, in check
+    raise AssertionError(detail)
+AssertionError: fm-send exit 3, expected 1
+('route', 'FAIL')
+Scenario results: [('lifecycle', 'FAIL'), ('dialog', 'FAIL'), ('route', 'FAIL')]

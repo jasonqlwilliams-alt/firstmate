@@ -1,0 +1,130 @@
+Target a2a029c0571de76313c37278a53c84feafa48813
+Base comparison 12d28783c01746fdcb2b7f081759aa7689f771ea
+Loopback Messages API, private tmux and Herdr sessions, synthetic data only.
+tmux 3.7c
+2.1.337 (Claude Code)
+codex-cli 0.172.0
+herdr 0.9.5
+
+=== trailing ===
+❯
+Captured: Empty Claude composer before the trailing-space command
+$ bin/fm-send.sh task '/rename Synthetic Release '
+exit=1, elapsed=0.82s
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the requested message WILL still be sent.
+●  repair missing watcher supervision with a foreground checkpoint: bin/fm-watch-checkpoint.sh --seconds 180.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+error: text not typed to lab:fm-task (typed input requires the task's free lifecycle lock and an unchanged record; Claude input also requires control-free text without a trailing space and an empty composer)
+❯
+Captured: Trailing-space refusal leaves the composer empty
+$ bin/fm-send.sh task /clear
+exit=0, elapsed=3.62s
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+Firstmate tmux input calls: [['tmux', 'send-keys', '-t', 'lab:fm-task', '-l', '/clear'], ['tmux', 'send-keys', '-t', 'lab:fm-task', 'Enter']]
+('trailing', 'PASS')
+
+=== lifecycle ===
+$ bin/fm-control.sh task exit
+exit=1, elapsed=0.90s
+error: exit-refused task interrupt=not-needed exit-command=not-sent exit=unconfirmed; Claude's composer holds unsent text, which was left untouched; inspect it with bin/fm-peek.sh task, then submit or clear that text in the pane before retrying
+❯ HUMAN_UNSENT_EXIT_DRAFT
+Captured: Firstmate refused exit with the human draft intact
+$ bin/fm-control.sh task exit
+exit=1, elapsed=2.63s
+error: exit-typed task interrupt=not-needed exit-command=typed exit=unconfirmed; Claude's composer did not prove it holds exactly /exit (screen=unknown), so Enter was withheld; inspect it with bin/fm-peek.sh task, then clear the typed text in the pane before retrying
+❯ /exit HUMAN_APPEND
+Captured: Claude still shows /exit with the appended human text
+$ bin/fm-control.sh task exit
+exit=0, elapsed=4.78s
+stopped task harness=claude backend=tmux endpoint=lab:fm-task worktree={run-worktree}/.phase-lab/exit-l1jm7m3_/project
+Firstmate tmux input calls: [['tmux', 'send-keys', '-t', 'lab:fm-task', '-l', '/exit'], ['tmux', 'send-keys', '-t', 'lab:fm-task', '-l', '/exit'], ['tmux', 'send-keys', '-t', 'lab:fm-task', 'Enter']]
+Captured: Claude exited after /exit was proved and submitted
+('lifecycle', 'PASS')
+
+=== dialog ===
+
+ ▐▛███▛█   Claude Code v2.1.337
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   {run-worktree}/.phase-lab/dialog-ux93h4_4/project
+
+▎ Debug mode enabled · logging to {run-worktree}/.phase-lab/dialog-ux93h4_4/claude-debug.log
+
+❯ LOCAL_BACKGROUND_TIMER
+
+● LOCAL_SYNTHETIC_ACK
+
+✻ Baked for 0s · done 1:30 PM
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts
+
+Loopback synthetic user turns: 1
+Traceback (most recent call last):
+  File "{run-worktree}/.phase-lab/drive.py", line 668, in <module>
+    try:
+    
+  File "{run-worktree}/.phase-lab/drive.py", line 448, in dialog
+    wait_for(lambda:'1 shell' in l.screen() and 'LOCAL_SYNTHETIC_ACK' in l.screen(),20,'Claude background timer')
+    ~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.phase-lab/drive.py", line 45, in wait_for
+    raise AssertionError(f'Timed out waiting for {label}')
+AssertionError: Timed out waiting for Claude background timer
+('dialog', 'FAIL')
+
+=== route ===
+Captured: Original Codex terminal at the reused pane ID
+$ bin/fm-send.sh task /clear
+exit=3, elapsed=0.02s
+error: refusing fleet lifecycle from inside a no-mistakes gate worktree (~/.no-mistakes/repos/e95238b70e4e.git)
+Traceback (most recent call last):
+  File "{run-worktree}/.phase-lab/drive.py", line 668, in <module>
+    try:
+    
+  File "{run-worktree}/.phase-lab/drive.py", line 504, in route
+    try:
+    
+  File "{run-worktree}/.phase-lab/drive.py", line 227, in product
+    check(p.returncode==want,f'{cmd} exit {p.returncode}, expected {want}')
+    ~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.phase-lab/drive.py", line 49, in check
+    raise AssertionError(detail)
+AssertionError: fm-send exit 3, expected 1
+('route', 'FAIL')
+Scenario results: [('trailing', 'PASS'), ('lifecycle', 'PASS'), ('dialog', 'FAIL'), ('route', 'FAIL')]

@@ -1,0 +1,151 @@
+2.1.337 (Claude Code) in private tmux, local Messages emulator
+
+=== trailing ===
+$ bin/fm-send.sh task '/rename Synthetic Release '
+exit=1
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the requested message WILL still be sent.
+●  use the foreground fallback bin/fm-watch-checkpoint.sh --seconds 180; drain, handle, acknowledge, and repeat after each return. This harness has no verified exit callback; the owning model must continue the loop.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+error: text not typed to lab:fm-task (typed input requires the task's free lifecycle lock and an unchanged record; Claude input also requires control-free text without a trailing space and an empty composer)
+
+$ bin/fm-send.sh task /clear
+exit=0
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+
+PASS trailing
+
+=== lifecycle ===
+$ bin/fm-control.sh task exit
+exit=1
+error: exit-refused task interrupt=not-needed exit-command=not-sent exit=unconfirmed; Claude's composer holds unsent text, which was left untouched; inspect it with bin/fm-peek.sh task, then submit or clear that text in the pane before retrying
+
+$ bin/fm-control.sh task exit
+exit=0
+stopped task harness=claude backend=tmux endpoint=lab:fm-task worktree={run-worktree}/.gate-live/tr84y2fdf/project
+
+PASS lifecycle
+
+=== dialog ===
+$ bin/fm-control.sh task exit
+exit=1
+error: exit-delivered task interrupt=not-needed exit-command=delivered agent-state=alive exit=unconfirmed; Claude is showing its background-tasks exit confirmation because the session still runs background tasks, and no key was sent to it
+
+$ bin/fm-control.sh task exit
+exit=1
+error: exit-refused task interrupt=not-needed exit-command=not-sent exit=unconfirmed; Claude is showing its background-tasks exit confirmation because the session still runs background tasks, and no key was sent to it
+
+$ bin/fm-control.sh task interrupt
+exit=1
+error: interrupt-refused task: Claude is showing its background-tasks exit confirmation
+
+$ bin/fm-send.sh task 'leave this in the synthetic inbox'
+exit=0
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+fm-send: doorbell not typed because the screen or lifecycle lock for lab:fm-task blocked the doorbell; the steer is durably recorded at {run-worktree}/.gate-live/tr84y2fdf/home/state/task.inbox/001.msg and the watcher will retry, then escalate it as a stuck steer
+
+$ bin/fm-send.sh task --key Escape
+exit=0
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+
+PASS dialog
+
+=== away ===
+$ bin/fm-afk-launch.sh propose --words 'Away for the local input guard exercise'
+exit=0
+Away posture read-back (proposed, not yet confirmed):
+  entered: 2026-12-05T20:43:17Z
+  expected return: not given
+  spend cap: 4 concurrent workers
+  merge when green (task ids): (none)
+  reach: hold-for-return only. No phone channel is configured; anything that needs you waits for your return.
+  your words (verbatim):
+    Away for the local input guard exercise
+  accepted clauses:
+    (none)
+  refused clauses:
+    (none)
+  everything else waits for your return: no red merge without its named check, no discard without a named object and condition, never credentials, legal, financial, or attended prompts, nothing by analogy, and every clause expires at return.
+  hard rule: forbidden, destructive, irreversible, and security-sensitive actions are never pre-authorizable regardless of clause text; no recorded clause is authority by itself.
+  recorded clauses are held for the return brief and are not executed by this release.
+Say go to confirm; restate any refused clause first if you want it recorded.
+
+$ bin/fm-afk-launch.sh confirm
+exit=0
+Away posture confirmed at 2026-12-05T20:43:18Z: hold-for-return only. No phone channel is configured; anything that needs you waits for your return. No mandate clauses recorded. Forbidden, destructive, irreversible, and security-sensitive actions are never pre-authorizable regardless of clause text, and no recorded clause is authority by itself. Expected return: not given. Spend cap: 4 concurrent workers.
+
+$ bin/fm-afk-launch.sh start
+exit=0
+fm-afk-launch: daemon launched in detached tmux session 'fm-afk-daemon-3365139417-4100836-6405-1796503398', supervising %0
+
+$ bin/fm-status-append.sh {run-worktree}/.gate-live/tr84y2fdf/home/state/crew.status 'done: AFK_DIGEST_EVENT'
+exit=0
+
+Buffered after watcher delivered status while operator draft was pending.
+crew.status: done: AFK_DIGEST_EVENT (catch-all scan)
+
+Wire literal(s): ['\u2063FIRSTMATE_OP: v1 away-supervisor: Supervisor escalate (1 event(s)): crew.status: done: AFK_DIGEST_EVENT (catch-all scan) (pre-read; re-arm not needed \u2014 watcher daemon-managed)']
+Composer row(s): ['\u276f\xa0FIRSTMATE_OP: v1 away-supervisor: Supervisor escalate (1 event(s)): crew.status: done: AFK_DIGEST_EVENT (catch-all scan) (pre-read; re-arm not needed \u2014 watcher daemon-managed)']
+U+2063 marker occurrences on wire and in captured composer: 1 0
+Daemon log:
+[2026-12-05T12:43:18-0800] daemon starting (pid 4101367); target=%0; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=999999s; batch=0s
+[2026-12-05T12:43:22-0800] inject deferred: digest typed but Enter was withheld because the pre-submit check did not pass
+[2026-12-05T12:43:22-0800] wake: signal: {run-worktree}/.gate-live/tr84y2fdf/home/state/crew.status
+[2026-12-05T12:43:23-0800] self-handle: signal: {run-worktree}/.gate-live/tr84y2fdf/home/state/crew.status -> signal already escalated (catch-all scan): crew.status: done: AFK_DIGEST_EVENT
+[2026-12-05T12:43:23-0800] inject deferred: supervisor composer not confirmed-empty by Claude's submit guard
+[2026-12-05T12:43:25-0800] inject deferred: supervisor composer not confirmed-empty by Claude's submit guard
+[2026-12-05T12:43:26-0800] inject deferred: supervisor composer not confirmed-empty by Claude's submit guard
+[2026-12-05T12:43:28-0800] inject deferred: supervisor composer not confirmed-empty by Claude's submit guard
+[2026-12-05T12:43:28-0800] wake: stale: lab:fm-crew
+[2026-12-05T12:43:29-0800] self-handle: stale: lab:fm-crew -> stale + terminal (already escalated by signal): done: AFK_DIGEST_EVENT
+[2026-12-05T12:43:30-0800] inject deferred: supervisor composer not confirmed-empty by Claude's submit guard
+[2026-12-05T12:43:31-0800] inject deferred: supervisor composer not confirmed-empty by Claude's submit guard
+
+$ bin/fm-afk-launch.sh stop
+exit=0
+fm-afk-launch: terminal close command failed, but exact absence was confirmed
+fm-afk-launch: away-posture record archived at {run-worktree}/.gate-live/tr84y2fdf/home/state/afk-contracts/1796503398.afk-contract
+fm-afk-launch: away mode stopped; daemon terminal torn down, .afk cleared, and the posture record archived
+
+Traceback (most recent call last):
+  File "{run-worktree}/.gate-live/tmux_live.py", line 145, in report
+    try: fn()
+         ~~^^
+  File "{run-worktree}/.gate-live/tmux_live.py", line 234, in away
+    wait_for(lambda:any(needle=="AFK_DIGEST_EVENT" for needle,_ in events),12,"no digest reached real Claude")
+    ~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.gate-live/tmux_live.py", line 93, in wait_for
+    raise AssertionError(detail)
+AssertionError: no digest reached real Claude
+
+=== route ===
+$ bin/fm-send.sh task /clear
+exit=1
+WARNING: watcher still down (same stale episode; last beat: 13s ago, grace 300s) - full banner already printed this episode.
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+error: text not typed or queued for lab:fm-task because its lifecycle lock is unavailable
+
+Switched live Codex → Claude in pane %0 and published the replacement record under the lifecycle lock.
+$ bin/fm-send.sh task '$synthetic-skill'
+exit=0
+WARNING: watcher still down (same stale episode; last beat: 13s ago, grace 300s) - full banner already printed this episode.
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+fm-send: doorbell not typed because the screen or lifecycle lock for lab:fm-task blocked the doorbell; the steer is durably recorded at {run-worktree}/.gate-live/tr84y2fdf/home/state/task.inbox/002.msg and the watcher will retry, then escalate it as a stuck steer
+
+Traceback (most recent call last):
+  File "{run-worktree}/.gate-live/tmux_live.py", line 145, in report
+    mux("new-session","-d","-s","lab","-n","fm-task","-x","220","-y","46","-c",str(project),shell_wrap(claude_launch()))
+         ^^^^
+  File "{run-worktree}/.gate-live/tmux_live.py", line 305, in route
+    lock_proc=None
+        ^^^^^^^^^^
+    try:
+    ^^^^
+  File "{run-worktree}/.gate-live/tmux_live.py", line 116, in affirm
+    return p.read_text().splitlines() if p.exists() else []
+                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: send did not select the replacement Claude inbox route
+Scenario results: [('trailing', 'PASS'), ('lifecycle', 'PASS'), ('dialog', 'PASS'), ('away', 'FAIL'), ('route', 'FAIL')]

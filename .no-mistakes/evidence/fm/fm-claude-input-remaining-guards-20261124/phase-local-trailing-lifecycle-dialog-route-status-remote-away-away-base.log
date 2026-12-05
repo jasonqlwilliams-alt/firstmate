@@ -1,0 +1,139 @@
+Target a2a029c0571de76313c37278a53c84feafa48813
+Base comparison 12d28783c01746fdcb2b7f081759aa7689f771ea
+Loopback Messages API, private tmux and Herdr sessions, synthetic data only.
+tmux 3.7c
+2.1.337 (Claude Code)
+codex-cli 0.172.0
+herdr 0.9.5
+
+=== trailing ===
+Traceback (most recent call last):
+  File "{run-worktree}/.phase-lab/drive.py", line 603, in <module>
+    globals()[name]()
+    ~~~~~~~~~~~~~~~^^
+  File "{run-worktree}/.phase-lab/drive.py", line 353, in trailing
+    l.launch_tmux(l.claude())
+                  ~~~~~~~~^^
+  File "{run-worktree}/.phase-lab/drive.py", line 245, in claude
+    self.invoke([self.root/'bin/fm-claude-trust.sh',cwd,cwd],quiet=True)
+    ~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.phase-lab/drive.py", line 212, in invoke
+    raise RuntimeError(f'{shlex.join(map(str,args))} -> {p.returncode}: {p.stdout}{p.stderr}')
+RuntimeError: {run-worktree}/bin/fm-claude-trust.sh {run-worktree}/.phase-lab/trailing-f2nr51b_/project {run-worktree}/.phase-lab/trailing-f2nr51b_/project -> 1: error: refusing to pre-register Claude trust: '{run-worktree}/.phase-lab/trailing-f2nr51b_/project' is not a worktree root (its root is '{run-worktree}')
+('trailing', 'FAIL')
+
+=== lifecycle ===
+Traceback (most recent call last):
+  File "{run-worktree}/.phase-lab/drive.py", line 603, in <module>
+    globals()[name]()
+    ~~~~~~~~~~~~~~~^^
+  File "{run-worktree}/.phase-lab/drive.py", line 368, in lifecycle
+    l.launch_tmux(l.claude())
+                  ~~~~~~~~^^
+  File "{run-worktree}/.phase-lab/drive.py", line 245, in claude
+    self.invoke([self.root/'bin/fm-claude-trust.sh',cwd,cwd],quiet=True)
+    ~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.phase-lab/drive.py", line 212, in invoke
+    raise RuntimeError(f'{shlex.join(map(str,args))} -> {p.returncode}: {p.stdout}{p.stderr}')
+RuntimeError: {run-worktree}/bin/fm-claude-trust.sh {run-worktree}/.phase-lab/exit-3zf_981p/project {run-worktree}/.phase-lab/exit-3zf_981p/project -> 1: error: refusing to pre-register Claude trust: '{run-worktree}/.phase-lab/exit-3zf_981p/project' is not a worktree root (its root is '{run-worktree}')
+('lifecycle', 'FAIL')
+
+=== dialog ===
+Traceback (most recent call last):
+  File "{run-worktree}/.phase-lab/drive.py", line 603, in <module>
+    globals()[name]()
+    ~~~~~~~~~~~~~~~^^
+  File "{run-worktree}/.phase-lab/drive.py", line 393, in dialog
+    l.launch_tmux(l.claude(tools=True))
+                  ~~~~~~~~^^^^^^^^^^^^
+  File "{run-worktree}/.phase-lab/drive.py", line 245, in claude
+    self.invoke([self.root/'bin/fm-claude-trust.sh',cwd,cwd],quiet=True)
+    ~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.phase-lab/drive.py", line 212, in invoke
+    raise RuntimeError(f'{shlex.join(map(str,args))} -> {p.returncode}: {p.stdout}{p.stderr}')
+RuntimeError: {run-worktree}/bin/fm-claude-trust.sh {run-worktree}/.phase-lab/dialog-h8gwo88v/project {run-worktree}/.phase-lab/dialog-h8gwo88v/project -> 1: error: refusing to pre-register Claude trust: '{run-worktree}/.phase-lab/dialog-h8gwo88v/project' is not a worktree root (its root is '{run-worktree}')
+('dialog', 'FAIL')
+
+=== route ===
+Traceback (most recent call last):
+  File "{run-worktree}/.phase-lab/drive.py", line 603, in <module>
+    try:
+    
+  File "{run-worktree}/.phase-lab/drive.py", line 427, in route
+  File "{run-worktree}/.phase-lab/drive.py", line 45, in wait_for
+    raise AssertionError(f'Timed out waiting for {label}')
+AssertionError: Timed out waiting for real isolated Codex before harness change
+('route', 'FAIL')
+
+=== status ===
+
+Error: Custom { kind: InvalidInput, error: "local socket name length exceeds capacity of sun_path of sockaddr_un" }
+
+Private Herdr stop: 1 viewer exit: 1
+Traceback (most recent call last):
+  File "{run-worktree}/.phase-lab/drive.py", line 603, in <module>
+    try:
+    
+  File "{run-worktree}/.phase-lab/drive.py", line 482, in status
+    l.frame('Replacement Claude pane holds only the human draft')
+    ^^^^^^^^^^^^^^^
+  File "{run-worktree}/.phase-lab/drive.py", line 291, in herdr_start
+    thread=threading.Thread(target=drain)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.phase-lab/drive.py", line 45, in wait_for
+    raise AssertionError(f'Timed out waiting for {label}')
+AssertionError: Timed out waiting for private Herdr server
+('status', 'FAIL')
+
+=== remote ===
+
+Error: Custom { kind: InvalidInput, error: "local socket name length exceeds capacity of sun_path of sockaddr_un" }
+
+Private Herdr stop: 1 viewer exit: 1
+Traceback (most recent call last):
+  File "{run-worktree}/.phase-lab/drive.py", line 603, in <module>
+    try:
+    
+  File "{run-worktree}/.phase-lab/drive.py", line 498, in remote
+    l.frame('Claude on Herdr with /clear typed and Enter withheld',screen)
+    ^^^^^^^^^^^^^^^
+  File "{run-worktree}/.phase-lab/drive.py", line 291, in herdr_start
+    thread=threading.Thread(target=drain)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.phase-lab/drive.py", line 45, in wait_for
+    raise AssertionError(f'Timed out waiting for {label}')
+AssertionError: Timed out waiting for private Herdr server
+('remote', 'FAIL')
+
+=== away ===
+Traceback (most recent call last):
+  File "{run-worktree}/.phase-lab/drive.py", line 603, in <module>
+    try:
+    
+  File "{run-worktree}/.phase-lab/drive.py", line 533, in away
+    l.frame('Host-local remote doorbell: '+mode,screen)
+                   ^^^^^^^^^^
+  File "{run-worktree}/.phase-lab/drive.py", line 245, in claude
+    self.invoke(['git','init','-q',cwd],quiet=True)
+    ~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.phase-lab/drive.py", line 212, in invoke
+    raise RuntimeError(f'{shlex.join(map(str,args))} -> {p.returncode}: {p.stdout}{p.stderr}')
+RuntimeError: {run-worktree}/bin/fm-claude-trust.sh {run-worktree}/.phase-lab/away-273_jomm/project {run-worktree}/.phase-lab/away-273_jomm/project -> 1: error: refusing to pre-register Claude trust: '{run-worktree}/.phase-lab/away-273_jomm/project' is not a worktree root (its root is '{run-worktree}')
+('away', 'FAIL')
+
+=== away-base ===
+Traceback (most recent call last):
+  File "{run-worktree}/.phase-lab/drive.py", line 601, in <module>
+    first=len(frames)
+            ~^^^^^^^^
+  File "{run-worktree}/.phase-lab/drive.py", line 533, in away
+    l.frame('Host-local remote doorbell: '+mode,screen)
+                   ^^^^^^^^^^
+  File "{run-worktree}/.phase-lab/drive.py", line 245, in claude
+    self.invoke(['git','init','-q',cwd],quiet=True)
+    ~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.phase-lab/drive.py", line 212, in invoke
+    raise RuntimeError(f'{shlex.join(map(str,args))} -> {p.returncode}: {p.stdout}{p.stderr}')
+RuntimeError: {run-worktree}/.phase-lab/base/bin/fm-claude-trust.sh {run-worktree}/.phase-lab/away-871j0qyb/project {run-worktree}/.phase-lab/away-871j0qyb/project -> 1: error: refusing to pre-register Claude trust: '{run-worktree}/.phase-lab/away-871j0qyb/project' is not a worktree root (its root is '{run-worktree}')
+('away-base', 'FAIL')
+Scenario results: [('trailing', 'FAIL'), ('lifecycle', 'FAIL'), ('dialog', 'FAIL'), ('route', 'FAIL'), ('status', 'FAIL'), ('remote', 'FAIL'), ('away', 'FAIL'), ('away-base', 'FAIL')]

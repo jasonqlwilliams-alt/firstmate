@@ -1,0 +1,17 @@
+2.1.337 (Claude Code) in private tmux, local Messages emulator
+
+=== lifecycle ===
+$ bin/fm-control.sh task exit
+exit=1
+error: exit-refused task interrupt=not-needed exit-command=not-sent exit=unconfirmed; Claude's composer holds unsent text, which was left untouched; inspect it with bin/fm-peek.sh task, then submit or clear that text in the pane before retrying
+
+$ bin/fm-control.sh task exit
+exit=1
+error: exit-typed task interrupt=not-needed exit-command=typed exit=unconfirmed; Claude's composer did not prove it holds exactly /exit (screen=unknown), so Enter was withheld; inspect it with bin/fm-peek.sh task, then clear the typed text in the pane before retrying
+
+$ bin/fm-control.sh task exit
+exit=0
+stopped task harness=claude backend=tmux endpoint=lab:fm-task worktree={run-worktree}/.gate-live/tacn718_f/project
+
+PASS lifecycle
+Scenario results: [('lifecycle', 'PASS')]

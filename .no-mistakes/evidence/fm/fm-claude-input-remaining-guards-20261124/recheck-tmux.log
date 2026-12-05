@@ -1,0 +1,49 @@
+Commit a2a029c0571de76313c37278a53c84feafa48813
+claude 2.1.337 (Claude Code)
+tmux tmux 3.7c
+herdr herdr 0.9.5
+Claude model requests route to a loopback Messages emulator. Test text, responses, and timer are synthetic.
+
+=== trailing ===
+Traceback (most recent call last):
+  File "{run-worktree}/.guard-validation/drive.py", line 560, in main
+    cases[name](lab)
+    ~~~~~~~~~~~^^^^^
+  File "{run-worktree}/.guard-validation/drive.py", line 358, in trailing
+    lab.tmux()
+    ~~~~~~~~^^
+  File "{run-worktree}/.guard-validation/drive.py", line 262, in tmux
+    self.wait_for_prompt()
+    ~~~~~~~~~~~~~~~~~~~~^^
+  File "{run-worktree}/.guard-validation/drive.py", line 248, in wait_for_prompt
+    wait_for(lambda: any(re.match(r'^❯\s*$', row) for row in self.view().splitlines()),
+    ~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+             'live empty Claude composer', 30)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.guard-validation/drive.py", line 46, in wait_for
+    raise RuntimeError(f'Timed out waiting for {label}')
+RuntimeError: Timed out waiting for live empty Claude composer
+Captured terminal frame: Last tmux screen for trailing
+FAIL trailing
+
+=== lifecycle ===
+Traceback (most recent call last):
+  File "{run-worktree}/.guard-validation/drive.py", line 583, in <module>
+    results.append((name,result))
+    ^^^
+  File "{run-worktree}/.guard-validation/drive.py", line 560, in main
+    worker.start()
+        ~~~~~~~~^^
+  File "{run-worktree}/.guard-validation/drive.py", line 370, in lifecycle
+    writes = lab.show_writes()
+    ^^^^^^^^^^
+  File "{run-worktree}/.guard-validation/drive.py", line 262, in tmux
+    self.tmux_started = True
+        ^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.guard-validation/drive.py", line 248, in wait_for_prompt
+    return self.t('capture-pane','-p','-t',self.target,check=False)
+    
+  File "{run-worktree}/.guard-validation/drive.py", line 45, in wait_for
+    time.sleep(.2)
+    ~~~~~~~~~~^^^^
+KeyboardInterrupt

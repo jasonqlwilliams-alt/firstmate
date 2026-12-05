@@ -1,0 +1,51 @@
+Commit 12d28783c01746fdcb2b7f081759aa7689f771ea 2.1.337 (Claude Code)
+
+=== away ===
+$ bin/fm-afk-launch.sh propose --words 'Away for the disposable guard check'
+exit=0 elapsed=0.22s
+Away posture read-back (proposed, not yet confirmed):
+  entered: 2026-12-05T21:02:32Z
+  expected return: not given
+  spend cap: 4 concurrent workers
+  merge when green (task ids): (none)
+  reach: hold-for-return only. No phone channel is configured; anything that needs you waits for your return.
+  your words (verbatim):
+    Away for the disposable guard check
+  accepted clauses:
+    (none)
+  refused clauses:
+    (none)
+  everything else waits for your return: no red merge without its named check, no discard without a named object and condition, never credentials, legal, financial, or attended prompts, nothing by analogy, and every clause expires at return.
+  hard rule: forbidden, destructive, irreversible, and security-sensitive actions are never pre-authorizable regardless of clause text; no recorded clause is authority by itself.
+  recorded clauses are held for the return brief and are not executed by this release.
+Say go to confirm; restate any refused clause first if you want it recorded.
+
+$ bin/fm-afk-launch.sh confirm
+exit=0 elapsed=0.43s
+Away posture confirmed at 2026-12-05T21:02:32Z: hold-for-return only. No phone channel is configured; anything that needs you waits for your return. No mandate clauses recorded. Forbidden, destructive, irreversible, and security-sensitive actions are never pre-authorizable regardless of clause text, and no recorded clause is authority by itself. Expected return: not given. Spend cap: 4 concurrent workers.
+
+$ bin/fm-afk-launch.sh start
+exit=0 elapsed=0.93s
+fm-afk-launch: daemon launched in detached tmux session 'fm-afk-daemon-3713063789-1886457-2366-1796504553', supervising %0
+
+$ bin/fm-status-append.sh {run-worktree}/.claude-guard-lab/away-edva_y2u/fm/state/crew.status 'done: SYNTHETIC_AWAY_EVENT'
+exit=0 elapsed=0.04s
+
+Durable buffered digest during the human draft: crew.status: done: SYNTHETIC_AWAY_EVENT (catch-all scan)
+
+Actual Firstmate tmux writes: [['send-keys', '-t', '%0', '-l', '\u2063FIRSTMATE_OP: v1 away-supervisor: Supervisor escalate (1 event(s)): crew.status: done: SYNTHETIC_AWAY_EVENT (catch-all scan) (pre-read; re-arm not needed — watcher daemon-managed)'], ['send-keys', '-t', '%0', 'Enter']]
+Composer:
+❯ FIRSTMATE_OP: v1 away-supervisor: Supervisor escalate (1 event(s)): crew.status: done: SYNTHETIC_AWAY_EVENT (catch-all scan) (pre-read; re-arm not needed — watcher daemon-managed)                             
+Local Messages calls containing the digest: 2
+[2026-12-05T13:02:33-0800] daemon starting (pid 1887344); target=%0; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=999999s; batch=0s
+[2026-12-05T13:02:39-0800] wake: signal: {run-worktree}/.claude-guard-lab/away-edva_y2u/fm/state/crew.status
+[2026-12-05T13:02:41-0800] self-handle: signal: {run-worktree}/.claude-guard-lab/away-edva_y2u/fm/state/crew.status -> signal already escalated (catch-all scan): crew.status: done: SYNTHETIC_AWAY_EVENT
+
+$ bin/fm-afk-launch.sh stop
+exit=0 elapsed=0.98s
+fm-afk-launch: terminal close command failed, but exact absence was confirmed
+fm-afk-launch: away-posture record archived at {run-worktree}/.claude-guard-lab/away-edva_y2u/fm/state/afk-contracts/1796504552.afk-contract
+fm-afk-launch: away mode stopped; daemon terminal torn down, .afk cleared, and the posture record archived
+
+PASS away
+Summary: [('away', 'PASS')]

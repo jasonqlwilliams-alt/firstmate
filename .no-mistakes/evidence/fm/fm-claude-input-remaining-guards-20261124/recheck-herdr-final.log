@@ -1,0 +1,60 @@
+Commit a2a029c0571de76313c37278a53c84feafa48813
+claude 2.1.337 (Claude Code)
+tmux tmux 3.7c
+herdr herdr 0.9.5
+Claude model requests route to a loopback Messages emulator. Test text, responses, and timer are synthetic.
+
+=== status ===
+Real Herdr pane: {"agent": "claude", "agent_status": "unknown", "cwd": "{run-worktree}/.guard-validation/sni3u_b4i/mate", "focused": false, "foreground_cwd": "{run-worktree}/.guard-validation/sni3u_b4i/mate", "pane_id": "w2:p1", "revision": 2, "scroll": {"max_offset_from_bottom": 0, "offset_from_bottom": 0, "viewport_rows": 43}, "tab_id": "w2:t1", "terminal_id": "term_661e9762b72522", "terminal_title": "\u2733 Claude Code", "terminal_title_stripped": "Claude Code", "workspace_id": "w2"}
+$ bin/fm-send.sh fm-remote:w2:p1 /clear
+exit=1, 9.10s
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the requested message WILL still be sent.
+●  use the foreground fallback bin/fm-watch-checkpoint.sh --seconds 180; drain, handle, acknowledge, and repeat after each return. This harness has no verified exit callback; the owning model must continue the loop.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+error: text typed to fm-remote:w2:p1 but Enter was withheld after the pre-submit check failed. Inspect the pane before retrying.
+
+Firstmate herdr input calls: [['pane', 'send-text', 'w2:p1', '/clear', '--session', 'fm-remote']]
+status-after delayed 16s agent get w2:p1 --session fm-remote
+
+Captured terminal frame: Claude’s live Herdr pane after the pre-Enter status timeout
+Private Herdr stop status 0: 
+Lab child reaped: 3077680 exit=1
+PASS status
+
+=== remote ===
+Real Herdr pane: {"agent": "claude", "agent_status": "unknown", "cwd": "{run-worktree}/.guard-validation/r9e7xyrrr/mate", "focused": false, "foreground_cwd": "{run-worktree}/.guard-validation/r9e7xyrrr/mate", "pane_id": "w2:p1", "revision": 2, "scroll": {"max_offset_from_bottom": 0, "offset_from_bottom": 0, "viewport_rows": 43}, "tab_id": "w2:t1", "terminal_id": "term_661e976e313bd2", "terminal_title": "\u2733 Claude Code", "terminal_title_stripped": "Claude Code", "workspace_id": "w2"}
+$ bin/fm-remote-secondmate-control.sh send mate 'Synthetic remote steer remote-before' '' 6
+exit=0, 1.46s
+notice: doorbell not typed because fm-remote:w2:p1 is not confirmed in its recorded home; the steer is durably recorded at {run-worktree}/.guard-validation/r9e7xyrrr/mate/state/parent-route/mate.inbox/001.msg for recovery
+
+Firstmate herdr input calls: []
+Durable inbox record(s): ['schema=fm-task-inbox.v1\nat=2026-12-05T21:13:33Z\n--\nSynthetic remote steer remote-before']
+
+Captured terminal frame: Herdr Claude composer after remote-before read exhaustion
+Traceback (most recent call last):
+  File "{run-worktree}/.guard-validation/drive.py", line 578, in main
+    cases[name](lab)
+    ~~~~~~~~~~~^^^^^
+  File "{run-worktree}/.guard-validation/drive.py", line 554, in remote
+    require(rc==0 and marker in out and len(found)==1 and elapsed<budget and
+    ~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+            ((not writes) if fault=='remote-before'
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+             else (len(writes)==1 and writes[0][:2]==['pane','send-text'])) and
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+            fault+' delayed 12s pane read' in faults,
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+            f'{fault} did not preserve enqueue and withhold further terminal input')
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.guard-validation/drive.py", line 50, in require
+    raise AssertionError(detail)
+AssertionError: remote-before did not preserve enqueue and withhold further terminal input
+Herdr viewer tail: b'                                                                                                                         \x1b[44;1H                        \x1b[0;2;38;2;108;112;134;49m\xc2\xab\x1b[44;26H\x1b[0;2;38;2;30;30;46;49m\xe2\x94\x82\x1b[44;27H\x1b[0;2;39;49m                                                                                                                                                \x1b[0m\x1b[44;170H\x1b[?25l\x1b[?2026l\x1b[44;170H\x1b[?25l\x1b[?2026h\x1b[?25l\x1b]8;;\x1b\\\x1b[26;2H\x1b[0;2;38;2;108;112;134;49m\xc2\xb7\x1b[26;3H \x1b[0;1;2;38;2;166;173;200;49mfm-mate\x1b[27;4H\x1b[0;2;38;2;108;112;134;49mclaude\x1b[0m\x1b[44;170H\x1b[?25l\x1b[?2026l\x1b[44;170H\x1b[?25l'
+Private Herdr stop status 0: 
+Lab child reaped: 3097115 exit=1
+FAIL remote
+Results: [('status', 'PASS'), ('remote', 'FAIL')]

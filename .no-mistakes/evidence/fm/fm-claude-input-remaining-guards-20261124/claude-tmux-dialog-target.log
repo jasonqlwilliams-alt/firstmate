@@ -1,0 +1,14 @@
+Scenario results: []
+Traceback (most recent call last):
+  File "{run-worktree}/.gate-live/tmux_live.py", line 350, in <module>
+    start()
+    ~~~~~^^
+  File "{run-worktree}/.gate-live/tmux_live.py", line 146, in start
+    composer(seconds=30)
+    ~~~~~~~~^^^^^^^^^^^^
+  File "{run-worktree}/.gate-live/tmux_live.py", line 113, in composer
+    return wait_for(match,seconds,f"Composer {want!r} missing from {target}:\n{screen(target)}")
+  File "{run-worktree}/.gate-live/tmux_live.py", line 95, in wait_for
+    raise AssertionError(detail)
+AssertionError: Composer '❯ ' missing from lab:fm-task:
+

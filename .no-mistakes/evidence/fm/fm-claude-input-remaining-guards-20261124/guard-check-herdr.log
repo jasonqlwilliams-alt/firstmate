@@ -1,0 +1,47 @@
+Target a2a029c0571de76313c37278a53c84feafa48813 2.1.337 (Claude Code)
+Real herdr 0.9.5 using an empty private Herdr runtime
+Real pane: {"id":"cli:pane:get","result":{"pane":{"agent":"claude","agent_status":"unknown","cwd":"{run-worktree}/.claude-guard-lab/herdr-3dtg4cl2/mate","focused":false,"foreground_cwd":"{run-worktree}/.claude-guard-lab/herdr-3dtg4cl2/mate","pane_id":"w2:p1","revision":2,"scroll":{"max_offset_from_bottom":0,"offset_from_bottom":0,"viewport_rows":44},"tab_id":"w2:t1","terminal_id":"term_661e9435490732","terminal_title":"✳ Claude Code","terminal_title_stripped":"Claude Code","workspace_id":"w2"},"type":"pane_info"}}
+
+
+=== status-timeout ===
+$ bin/fm-send.sh fm-remote:w2:p1 /clear
+exit=1 elapsed=9.04s
+error: text typed to fm-remote:w2:p1 but Enter was withheld after the pre-submit check failed. Inspect the pane before retrying.
+
+Actual Herdr writes: [['pane', 'send-text', 'w2:p1', '/clear', '--session', 'fm-remote']]
+Traceback (most recent call last):
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 455, in record
+    fn()
+    ~~^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 431, in status_timeout
+    h('pane','send-keys',pane,'Ctrl-u')
+    ~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 355, in h
+    return run([herdr,'--session','fm-remote',*args],env=env,check=check).stdout
+           ~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 59, in run
+    raise RuntimeError(f'{shlex.join(map(str,args))}: rc={cmd.returncode}\n{cmd.stdout}')
+RuntimeError: ~/.local/bin/herdr --session fm-remote pane send-keys w2:p1 Ctrl-u: rc=1
+{"error":{"code":"invalid_key","message":"unsupported key Ctrl-u"},"id":"cli:request"}
+
+
+=== remote-budget ===
+$ bin/fm-remote-secondmate-control.sh send mate 'Synthetic remote remote-before' '' 6
+exit=1 elapsed=0.24s
+error: remote secondmate mate endpoint metadata is invalid; refusing access until it is explicitly migrated
+
+Traceback (most recent call last):
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 455, in record
+    fn()
+    ~~^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 437, in remote_budget
+    out,elapsed=l.cli('fm-remote-secondmate-control.sh','send','mate',text,'',str(budget),
+                ~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        env={'FAULT':fault,'HERDR_SESSION':'fm-remote','FM_HOME':str(remote),'FM_STATE_OVERRIDE':str(remote/'state')})
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.claude-guard-lab/drive.py", line 204, in cli
+    assert last.returncode==wanted,last.stdout
+           ^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: error: remote secondmate mate endpoint metadata is invalid; refusing access until it is explicitly migrated
+
+Summary: [('status-timeout', 'FAIL'), ('remote-budget', 'FAIL')]

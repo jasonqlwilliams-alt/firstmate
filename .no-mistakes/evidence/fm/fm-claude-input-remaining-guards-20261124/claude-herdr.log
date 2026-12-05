@@ -1,0 +1,44 @@
+Herdr herdr 0.9.5; all session paths under disposable config
+Created disposable Herdr workspace: {'root_pane': {'agent_status': 'unknown', 'cwd': '{run-worktree}/.gate-live/h4/homes/remote-mate', 'focused': False, 'foreground_cwd': '{run-worktree}/.gate-live/h4/homes/remote-mate', 'pane_id': 'w2:p1', 'revision': 0, 'scroll': {'max_offset_from_bottom': 0, 'offset_from_bottom': 0, 'viewport_rows': 45}, 'tab_id': 'w2:t1', 'terminal_id': 'term_661e90ab252d22', 'workspace_id': 'w2'}, 'tab': {'agent_status': 'unknown', 'focused': False, 'label': '1', 'number': 1, 'pane_count': 1, 'tab_id': 'w2:t1', 'workspace_id': 'w2'}, 'type': 'workspace_created', 'workspace': {'active_tab_id': 'w2:t1', 'agent_status': 'unknown', 'focused': False, 'label': 'gate-remote-home', 'number': 2, 'pane_count': 1, 'tab_count': 1, 'workspace_id': 'w2'}}
+{"id":"cli:pane:get","result":{"pane":{"agent":"claude","agent_status":"unknown","cwd":"{run-worktree}/.gate-live/h4/homes/remote-mate","focused":false,"foreground_cwd":"{run-worktree}/.gate-live/h4/homes/remote-mate","pane_id":"w2:p1","revision":2,"scroll":{"max_offset_from_bottom":0,"offset_from_bottom":0,"viewport_rows":45},"tab_id":"w2:t1","terminal_id":"term_661e90ab252d22","terminal_title":"Claude Code","terminal_title_stripped":"Claude Code","workspace_id":"w2"},"type":"pane_info"}}
+
+Confirmed real Claude pane and cwd in the isolated Herdr workspace.
+
+=== herdr status timeout ===
+$ bin/fm-send.sh fm-remote:w2:p1 /clear
+exit=1 elapsed=9.33s
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the requested message WILL still be sent.
+●  use the foreground fallback bin/fm-watch-checkpoint.sh --seconds 180; drain, handle, acknowledge, and repeat after each return. This harness has no verified exit callback; the owning model must continue the loop.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+error: text typed to fm-remote:w2:p1 but Enter was withheld after the pre-submit check failed. Inspect the pane before retrying.
+
+Real Herdr write trace: [['pane', 'send-text', 'w2:p1', '/clear']]
+PASS herdr status timeout
+
+=== remote read budget ===
+$ bin/fm-remote-secondmate-control.sh send mate 'synthetic remote preflight' '' 6
+exit=0 elapsed=4.15s
+notice: the screen, lifecycle lock, changed record, or read budget for fm-remote:w2:p1 prevented typing the doorbell; the steer is durably recorded at {run-worktree}/.gate-live/h4/homes/remote-mate/state/parent-route/mate.inbox/001.msg
+
+Durable record:
+schema=fm-task-inbox.v1
+at=2026-12-05T20:43:26Z
+--
+synthetic remote preflight
+Real Herdr writes: []
+$ bin/fm-remote-secondmate-control.sh send mate 'synthetic remote shared deadline' '' 8
+exit=0 elapsed=6.13s
+notice: doorbell typed into fm-remote:w2:p1 but its Enter was withheld because the composer did not prove it holds the doorbell; the steer is durably recorded at {run-worktree}/.gate-live/h4/homes/remote-mate/state/parent-route/mate.inbox/002.msg
+
+Durable record:
+schema=fm-task-inbox.v1
+at=2026-12-05T20:43:30Z
+--
+synthetic remote shared deadline
+Real Herdr writes: [['pane', 'send-text', 'w2:p1', ": Firstmate instruction waiting: list '{run-worktree}/.gate-live/h4/homes/remote-mate/state/parent-route/mate.inbox'/*.msg and, in numeric order, read and act on each, then mv each handled file to '{run-worktree}/.gate-live/h4/homes/remote-mate/state/parent-route/mate.inbox'/handled/."]]
+PASS remote read budget
+Scenario results: [('herdr status timeout', 'PASS'), ('remote read budget', 'PASS')]

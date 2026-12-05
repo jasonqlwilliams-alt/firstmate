@@ -1,0 +1,245 @@
+Target a2a029c0571de76313c37278a53c84feafa48813
+Base comparison 12d28783c01746fdcb2b7f081759aa7689f771ea
+Loopback Messages API, private tmux and Herdr sessions, synthetic data only.
+tmux 3.7c
+2.1.337 (Claude Code)
+codex-cli 0.172.0
+herdr 0.9.5
+
+=== trailing ===
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Traceback (most recent call last):
+  File "{run-worktree}/.phase-lab/drive.py", line 638, in <module>
+    globals()[name]()
+    ~~~~~~~~~~~~~~~^^
+  File "{run-worktree}/.phase-lab/drive.py", line 385, in trailing
+    l.wait_claude()
+    ~~~~~~~~~~~~~^^
+  File "{run-worktree}/.phase-lab/drive.py", line 269, in wait_claude
+    wait_for(ready,20,'real Claude composer')
+    ~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.phase-lab/drive.py", line 45, in wait_for
+    raise AssertionError(f'Timed out waiting for {label}')
+AssertionError: Timed out waiting for real Claude composer
+('trailing', 'FAIL')
+
+=== lifecycle ===
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Traceback (most recent call last):
+  File "{run-worktree}/.phase-lab/drive.py", line 638, in <module>
+    globals()[name]()
+    ~~~~~~~~~~~~~~~^^
+  File "{run-worktree}/.phase-lab/drive.py", line 400, in lifecycle
+    l.wait_claude()
+    ~~~~~~~~~~~~~^^
+  File "{run-worktree}/.phase-lab/drive.py", line 269, in wait_claude
+    wait_for(ready,20,'real Claude composer')
+    ~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.phase-lab/drive.py", line 45, in wait_for
+    raise AssertionError(f'Timed out waiting for {label}')
+AssertionError: Timed out waiting for real Claude composer
+('lifecycle', 'FAIL')
+
+=== dialog ===
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Traceback (most recent call last):
+  File "{run-worktree}/.phase-lab/drive.py", line 638, in <module>
+    globals()[name]()
+    ~~~~~~~~~~~~~~~^^
+  File "{run-worktree}/.phase-lab/drive.py", line 425, in dialog
+    l.wait_claude()
+    ~~~~~~~~~~~~~^^
+  File "{run-worktree}/.phase-lab/drive.py", line 269, in wait_claude
+    wait_for(ready,20,'real Claude composer')
+    ~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.phase-lab/drive.py", line 45, in wait_for
+    raise AssertionError(f'Timed out waiting for {label}')
+AssertionError: Timed out waiting for real Claude composer
+('dialog', 'FAIL')
+
+=== route ===
+Captured: Original Codex terminal at the reused pane ID
+Traceback (most recent call last):
+  File "{run-worktree}/.phase-lab/drive.py", line 638, in <module>
+    globals()[name]()
+    ~~~~~~~~~~~~~~~^^
+  File "{run-worktree}/.phase-lab/drive.py", line 479, in route
+    locker, release=with_lock('busy')
+                    ~~~~~~~~~^^^^^^^^
+  File "{run-worktree}/.phase-lab/drive.py", line 477, in with_lock
+    wait_for(ready.exists,5,'held lifecycle lock')
+    ~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.phase-lab/drive.py", line 45, in wait_for
+    raise AssertionError(f'Timed out waiting for {label}')
+AssertionError: Timed out waiting for held lifecycle lock
+('route', 'FAIL')
+Scenario results: [('trailing', 'FAIL'), ('lifecycle', 'FAIL'), ('dialog', 'FAIL'), ('route', 'FAIL')]
+ line 402, in dialog
+    l.tmux('send-keys','-t','lab:fm-task','-l','HUMAN_UNSENT_EXIT_DRAFT')
+    ~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.phase-lab/drive.py", line 45, in wait_for
+    raise AssertionError(f'Timed out waiting for {label}')
+AssertionError: Timed out waiting for Claude background timer
+('dialog', 'FAIL')
+
+=== route ===
+Captured: Original Codex terminal at the reused pane ID
+Traceback (most recent call last):
+  File "{run-worktree}/.phase-lab/drive.py", line 607, in <module>
+    if not (hits>=1 and 'LOCAL_SYNTHETIC_ACK' in screen and sum(x[-1]=='Enter' for x in writes)==1):
+                ^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.phase-lab/drive.py", line 448, in route
+    after=l.screen()
+    
+  File "{run-worktree}/.phase-lab/drive.py", line 446, in with_lock
+    check(record.read_text().endswith('Synthetic modal inbox record\n') and not l.snapshot_writes(),
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.phase-lab/drive.py", line 45, in wait_for
+    raise AssertionError(f'Timed out waiting for {label}')
+AssertionError: Timed out waiting for held lifecycle lock
+('route', 'FAIL')
+Scenario results: [('trailing', 'FAIL'), ('lifecycle', 'FAIL'), ('dialog', 'FAIL'), ('route', 'FAIL')]

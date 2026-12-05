@@ -1,0 +1,29 @@
+Target a2a029c0571de76313c37278a53c84feafa48813
+Base comparison 12d28783c01746fdcb2b7f081759aa7689f771ea
+Loopback Messages API, private tmux and Herdr sessions, synthetic data only.
+tmux 3.7c
+2.1.337 (Claude Code)
+codex-cli 0.172.0
+herdr 0.9.5
+
+=== trailing ===
+❯
+Captured: Empty Claude composer before the trailing-space command
+$ bin/fm-send.sh task '/rename Synthetic Release '
+exit=1, elapsed=1.05s
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the requested message WILL still be sent.
+●  repair missing watcher supervision with a foreground checkpoint: bin/fm-watch-checkpoint.sh --seconds 180.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+error: text not typed to lab:fm-task (typed input requires the task's free lifecycle lock and an unchanged record; Claude input also requires control-free text without a trailing space and an empty composer)
+❯
+Captured: Trailing-space refusal leaves the composer empty
+$ bin/fm-send.sh task /clear
+exit=0, elapsed=3.40s
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+Firstmate tmux input calls: [['tmux', 'send-keys', '-t', 'lab:fm-task', '-l', '/clear'], ['tmux', 'send-keys', '-t', 'lab:fm-task', 'Enter']]
+('trailing', 'PASS')
+Scenario results: [('trailing', 'PASS')]

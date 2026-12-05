@@ -1,0 +1,82 @@
+Target a2a029c0571de76313c37278a53c84feafa48813
+Base comparison 12d28783c01746fdcb2b7f081759aa7689f771ea
+Loopback Messages API, private tmux and Herdr sessions, synthetic data only.
+tmux 3.7c
+2.1.337 (Claude Code)
+codex-cli 0.172.0
+herdr 0.9.5
+
+=== dialog ===
+Loopback timer request exposed tool names: []
+Loopback timer request exposed tool names: ['DeferredToolPlaceholder', 'Bash']
+$ bin/fm-control.sh task exit
+exit=1, elapsed=3.49s
+error: exit-delivered task interrupt=not-needed exit-command=delivered agent-state=alive exit=unconfirmed; Claude is showing its background-tasks exit confirmation because the session still runs background tasks, and no key was sent to it
+❯ LOCAL_BACKGROUND_TIMER
+● LOCAL_SYNTHETIC_ACK
+  ❯ 1. Exit and stop tasks
+Captured: Real Claude exit confirmation after Firstmate requested /exit
+$ bin/fm-control.sh task exit
+exit=1, elapsed=0.70s
+error: exit-refused task interrupt=not-needed exit-command=not-sent exit=unconfirmed; Claude is showing its background-tasks exit confirmation because the session still runs background tasks, and no key was sent to it
+$ bin/fm-control.sh task interrupt
+exit=1, elapsed=0.56s
+error: interrupt-refused task: Claude is showing its background-tasks exit confirmation
+$ bin/fm-send.sh task /help
+exit=1, elapsed=0.99s
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the requested message WILL still be sent.
+●  repair missing watcher supervision with a foreground checkpoint: bin/fm-watch-checkpoint.sh --seconds 180.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+error: text not typed to lab:fm-task (typed input requires the task's free lifecycle lock and an unchanged record; Claude input also requires control-free text without a trailing space and an empty composer)
+$ bin/fm-send.sh task 'Synthetic modal inbox record'
+exit=0, elapsed=1.06s
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+fm-send: doorbell not typed because the screen or lifecycle lock for lab:fm-task blocked the doorbell; the steer is durably recorded at {run-worktree}/.phase-lab/dialog-wr6ox8my/fm/state/task.inbox/001.msg and the watcher will retry, then escalate it as a stuck steer
+Durable inbox record:
+schema=fm-task-inbox.v1
+at=2026-12-05T21:31:52Z
+--
+Synthetic modal inbox record
+❯ LOCAL_BACKGROUND_TIMER
+● LOCAL_SYNTHETIC_ACK
+  ❯ 1. Exit and stop tasks
+Captured: Automatic actions left the confirmation open
+$ bin/fm-send.sh task --key Escape
+exit=0, elapsed=0.58s
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+❯ LOCAL_BACKGROUND_TIMER
+● LOCAL_SYNTHETIC_ACK
+  ❯ 1. Exit and stop tasks
+Captured: Explicit Escape restored the composer with the timer running
+('dialog', 'PASS')
+
+=== route ===
+Captured: Original Codex terminal at the reused pane ID
+$ bin/fm-send.sh task /clear
+exit=1, elapsed=0.68s
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the requested message WILL still be sent.
+●  repair missing watcher supervision with a foreground checkpoint: bin/fm-watch-checkpoint.sh --seconds 180.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+error: text not typed or queued for lab:fm-task because its lifecycle lock is unavailable
+$ bin/fm-send.sh task '$synthetic-skill-race'
+Harness changed Codex → Claude under the lifecycle lock, same pane %0.
+exit=0
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+fm-send: doorbell not typed because the screen or lifecycle lock for lab:fm-task blocked the doorbell; the steer is durably recorded at {run-worktree}/.phase-lab/route-c93iw7f1/fm/state/task.inbox/001.msg and the watcher will retry, then escalate it as a stuck steer
+Durable queued record:
+schema=fm-task-inbox.v1
+at=2026-12-05T21:31:58Z
+--
+$synthetic-skill-race
+❯ HUMAN_DRAFT_IN_REPLACEMENT_CLAUDE
+Captured: Replacement Claude pane holds only the human draft
+('route', 'PASS')
+Scenario results: [('dialog', 'PASS'), ('route', 'PASS')]

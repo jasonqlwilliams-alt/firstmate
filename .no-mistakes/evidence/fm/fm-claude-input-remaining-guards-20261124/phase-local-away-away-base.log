@@ -1,0 +1,138 @@
+Target a2a029c0571de76313c37278a53c84feafa48813
+Base comparison 12d28783c01746fdcb2b7f081759aa7689f771ea
+Loopback Messages API, private tmux and Herdr sessions, synthetic data only.
+tmux 3.7c
+2.1.337 (Claude Code)
+codex-cli 0.172.0
+herdr 0.9.5
+
+=== away ===
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Traceback (most recent call last):
+  File "{run-worktree}/.phase-lab/drive.py", line 638, in <module>
+    globals()[name]()
+    ~~~~~~~~~~~~~~~^^
+  File "{run-worktree}/.phase-lab/drive.py", line 569, in away
+    l.wait_claude()
+    ~~~~~~~~~~~~~^^
+  File "{run-worktree}/.phase-lab/drive.py", line 269, in wait_claude
+    wait_for(ready,20,'real Claude composer')
+    ~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.phase-lab/drive.py", line 45, in wait_for
+    raise AssertionError(f'Timed out waiting for {label}')
+AssertionError: Timed out waiting for real Claude composer
+('away', 'FAIL')
+
+=== away-base ===
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Traceback (most recent call last):
+  File "{run-worktree}/.phase-lab/drive.py", line 636, in <module>
+    away(LAB/'base')
+    ~~~~^^^^^^^^^^^^
+  File "{run-worktree}/.phase-lab/drive.py", line 569, in away
+    l.wait_claude()
+    ~~~~~~~~~~~~~^^
+  File "{run-worktree}/.phase-lab/drive.py", line 269, in wait_claude
+    wait_for(ready,20,'real Claude composer')
+    ~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.phase-lab/drive.py", line 45, in wait_for
+    raise AssertionError(f'Timed out waiting for {label}')
+AssertionError: Timed out waiting for real Claude composer
+('away-base', 'FAIL')
+Scenario results: [('away', 'FAIL'), ('away-base', 'FAIL')]

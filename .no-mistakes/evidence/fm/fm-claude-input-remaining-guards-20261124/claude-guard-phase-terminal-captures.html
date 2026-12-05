@@ -1,0 +1,779 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Firstmate terminal captures</title>
+<style>body{font:16px/1.5 system-ui;background:#16191f;color:#eceef1;margin:2rem auto;padding:0 1.25rem;max-width:108rem}a{color:#acccff}pre{color:#e8ebef;background:#0d1117;overflow:auto;padding:1rem;border:1px solid #4a5160;border-radius:.4rem;font:13px/1.35 monospace}.prompt{color:#a9ddba}h2{margin-top:3rem}h3{font-size:1rem;margin-bottom:.45rem}section{margin-bottom:1.6rem}</style>
+<h1>Firstmate terminal captures</h1><p>Captured from private tmux and Herdr sessions using synthetic task records and a loopback Messages endpoint.</p>
+<nav aria-label="Scenarios"><ul><li><a href="#trailing">Trailing-space command</a></li><li><a href="#lifecycle">Lifecycle exit proof</a></li><li><a href="#dialog">Background-task exit confirmation</a></li><li><a href="#route">Harness replacement in the same pane</a></li><li><a href="#status">Herdr status timeout</a></li><li><a href="#remote">Remote-host read budget</a></li><li><a href="#away">Away digest on target</a></li><li><a href="#away-base">Away digest on base</a></li></ul></nav>
+<article id="trailing"><h2>Trailing-space command</h2>
+<section><h3>Empty Claude composer before the trailing-space command</h3><pre>
+ ▐▛███▛█   Claude Code v2.1.337
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   {run-worktree}/.phase-lab/trailing-6raic__b/project
+
+▎ Debug mode enabled · logging to {run-worktree}/.phase-lab/trailing-6raic__b/claude-debug.log
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                                                    ◐ medium · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+<span class="prompt">❯</span>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts · ← for agents</pre></section>
+<section><h3>Trailing-space refusal leaves the composer empty</h3><pre>
+   ███▌    Claude Code v2.1.337
+   ███▌    Haiku 5.5 · API Usage Billing
+   ▘  ▘    {run-worktree}/.phase-lab/trailing-6raic__b/project
+
+▎ Debug mode enabled · logging to {run-worktree}/.phase-lab/trailing-6raic__b/claude-debug.log
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                                                    ◐ medium · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+<span class="prompt">❯</span>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts · ← for agents</pre></section>
+</article>
+<article id="lifecycle"><h2>Lifecycle exit proof</h2>
+<section><h3>Firstmate refused exit with the human draft intact</h3><pre>
+ ▐▛███▛█   Claude Code v2.1.337
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   {run-worktree}/.phase-lab/exit-l1jm7m3_/project
+
+▎ Debug mode enabled · logging to {run-worktree}/.phase-lab/exit-l1jm7m3_/claude-debug.log
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                                                    ◐ medium · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+<span class="prompt">❯ HUMAN_UNSENT_EXIT_DRAFT</span>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on</pre></section>
+<section><h3>Claude still shows /exit with the appended human text</h3><pre>
+ ▐▛███▛█   Claude Code v2.1.337
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   {run-worktree}/.phase-lab/exit-l1jm7m3_/project
+
+▎ Debug mode enabled · logging to {run-worktree}/.phase-lab/exit-l1jm7m3_/claude-debug.log
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                                          ctrl+y to paste deleted text
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+<span class="prompt">❯ /exit HUMAN_APPEND</span>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on</pre></section>
+<section><h3>Claude exited after /exit was proved and submitted</h3><pre>bash-5.3$</pre></section>
+</article>
+<article id="dialog"><h2>Background-task exit confirmation</h2>
+<section><h3>Real Claude exit confirmation after Firstmate requested /exit</h3><pre>
+ ▐▛███▛█   Claude Code v2.1.337
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   {run-worktree}/.phase-lab/dialog-xfa8vxy6/project
+
+▎ Debug mode enabled · logging to {run-worktree}/.phase-lab/dialog-xfa8vxy6/claude-debug.log
+
+<span class="prompt">❯ LOCAL_BACKGROUND_TIMER</span>
+
+  Ran 1 shell command
+
+● LOCAL_SYNTHETIC_ACK
+
+✻ Cooked for 0s · done 1:32 PM · 1 shell still running
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Background work is running
+  The following will stop when you exit:
+
+  shell · Run a disposable timer
+
+<span class="prompt">  ❯ 1. Exit and stop tasks</span>
+    2. Move to background and exit
+    3. Stay
+
+  Enter to confirm · Esc to cancel</pre></section>
+<section><h3>Automatic actions left the confirmation open</h3><pre>
+ ▐▛███▛█   Claude Code v2.1.337
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   {run-worktree}/.phase-lab/dialog-xfa8vxy6/project
+
+▎ Debug mode enabled · logging to {run-worktree}/.phase-lab/dialog-xfa8vxy6/claude-debug.log
+
+<span class="prompt">❯ LOCAL_BACKGROUND_TIMER</span>
+
+  Ran 1 shell command
+
+● LOCAL_SYNTHETIC_ACK
+
+✻ Cooked for 0s · done 1:32 PM · 1 shell still running
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Background work is running
+  The following will stop when you exit:
+
+  shell · Run a disposable timer
+
+<span class="prompt">  ❯ 1. Exit and stop tasks</span>
+    2. Move to background and exit
+    3. Stay
+
+  Enter to confirm · Esc to cancel</pre></section>
+<section><h3>Explicit Escape restored the composer with the timer running</h3><pre>
+ ▐▛███▛█   Claude Code v2.1.337
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   {run-worktree}/.phase-lab/dialog-xfa8vxy6/project
+
+▎ Debug mode enabled · logging to {run-worktree}/.phase-lab/dialog-xfa8vxy6/claude-debug.log
+
+<span class="prompt">❯ LOCAL_BACKGROUND_TIMER</span>
+
+  Ran 1 shell command
+
+● LOCAL_SYNTHETIC_ACK
+
+✻ Cooked for 0s · done 1:32 PM
+
+<span class="prompt">❯ /exit</span>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                  tmux focus-events off · add &#x27;set -g focus-events on&#x27; to ~/.tmux.conf and reattach for focus tracking
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+<span class="prompt">❯</span>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · 1 shell · ← for agents · ↓ to manage</pre></section>
+</article>
+<article id="route"><h2>Harness replacement in the same pane</h2>
+<section><h3>Original Codex terminal at the reused pane ID</h3><pre>
+  &gt;_ OpenAI Codex (v0.172.0)
+     {run-worktree}/.phase-lab/route-c93iw7f1/project
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                               ⣀⣤⣤⣤⣀⣀
+                                                                                            ⣠⣶⣿⣿⣿⣿⣿⣿⣿⣿⣦⣤⣤⣤⣤⣤⣤⡀
+                                                                                          ⢀⣾⣿⣿⠿⠋⠉⠉⢉⣭⣿⣿⣿⣿⣿⠿⣿⣿⣿⣿⣷⣄
+                                                                                         ⣀⣾⣿⣿⠃ ⣀⣴⣾⣿⣿⡿⠟⠋ ⣀⡀ ⠈⠙⢿⣿⣿⣧
+                                                                                      ⣀⣶⣿⣿⣿⣿⡇ ⢸⣿⣿⡿⠛⠉⢀⣠⣴⣿⣿⣿⣷⣦⣀⠈⢻⣿⣿⡇
+                                                                                     ⣰⣿⣿⡿⢿⣿⣿⡇ ⢸⣿⣿⢀⣤⣶⣿⣿⣿⠟⠛⠻⣿⣿⣿⣿⣮⣿⣿⡷
+                                                                                    ⢰⣿⣿⡟⠁⢸⣿⣿⡇ ⢸⣿⣿⣿⣿⠿⠿⣿⣿⣿⣦⣄⡀⠈⠛⠿⣿⣿⣿⣧⡀
+                                                                                    ⣾⣿⣿⠃ ⢸⣿⣿⡇ ⢸⣿⣿⠋⠁  ⠈⠙⢻⣿⣿⣿⣶⣤⡀ ⠹⢿⣿⣷⡄
+                                                                                    ⢸⣿⣿⣇ ⠸⣿⣿⣷⣦⣼⣿⣿      ⢸⣿⣿⠻⢿⣿⣿⡇ ⠘⣿⣿⣿
+                                                                                    ⠈⢿⣿⣿⣦⡀⠈⠛⠿⣿⣿⣿⣿⣄⡀  ⢀⣠⣼⣿⣿  ⣿⣿⡇  ⣿⣿⣿⠇
+                                                                                      ⢻⣿⣿⣿⣷⣦⣀⠈⠙⠻⣿⣿⣿⣶⣶⣿⣿⣿⣿⣿  ⣿⣿⡇ ⣠⣿⣿⣿
+                                                                                      ⢸⣿⣿⡿⢿⣿⣿⣿⣦⣠⣴⣿⣿⣿⡿⠟⠋⢸⣿⣿  ⣿⣿⣷⣴⣿⣿⣿⠃
+                                                                                      ⠘⣿⣿⣷ ⠈⠛⢿⣿⣿⣿⠿⠋⠉ ⣠⣴⣿⣿⣿  ⣿⣿⣿⣿⣿⠟⠁
+                                                                                       ⠻⣿⣿⣿⣤⣀ ⠈⠉ ⢀⣤⣶⣿⣿⣿⠿⠟⠁ ⣰⣿⣿⡟⠋⠁
+                                                                                        ⠈⠿⣿⣿⣿⣿⣶⣾⣿⣿⣿⣿⠟⠋⠁  ⣠⣼⣿⣿⡟
+                                                                                           ⠙⠛⠛⠛⠻⠛⢿⣿⣿⣿⣿⣷⣾⣿⣿⣿⡿⠏
+                                                                                                  ⠈⠙⠛⠿⠿⠿⠿⠛⠉
+
+
+
+
+
+
+
+
+
+
+
+
+
+› Ask Codex to do anything
+
+  ? for shortcuts</pre></section>
+<section><h3>Replacement Claude pane holds only the human draft</h3><pre>
+ ▐▛███▛█   Claude Code v2.1.337
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   {run-worktree}/.phase-lab/route-c93iw7f1/project
+
+▎ Debug mode enabled · logging to {run-worktree}/.phase-lab/route-c93iw7f1/claude-debug.log
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                                                    ◐ medium · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+<span class="prompt">❯ HUMAN_DRAFT_IN_REPLACEMENT_CLAUDE</span>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on</pre></section>
+</article>
+<article id="status"><h2>Herdr status timeout</h2>
+<section><h3>Claude on Herdr with /clear typed and Enter withheld</h3><pre>
+ ▐▛███▛█   Claude Code v2.1.337
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   {run-worktree}/.phase-lab/status-f31vcurz/project
+
+▎ Debug mode enabled · logging to {run-worktree}/.phase-lab/status-f31vcurz/claude-debug.log
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<span class="prompt">  ❯ /clear                      Start a new session with empty context; loops carry over, and the old one stays in /resume</span>
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+<span class="prompt">❯ /clear</span>
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on</pre></section>
+</article>
+<article id="remote"><h2>Remote-host read budget</h2>
+<section><h3>Host-local remote doorbell: remote-before</h3><pre>
+ ▐▛███▛█   Claude Code v2.1.337
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   {run-worktree}/.phase-lab/remote-a7gak3_p/mate
+
+▎ Debug mode enabled · logging to {run-worktree}/.phase-lab/remote-a7gak3_p/claude-debug.log
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                         ◐ medium · /effort
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+<span class="prompt">❯</span>
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts · ← for agents</pre></section>
+<section><h3>Host-local remote doorbell: remote-after</h3><pre>
+ ▐▛███▛█   Claude Code v2.1.337
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   {run-worktree}/.phase-lab/remote-a7gak3_p/mate
+
+▎ Debug mode enabled · logging to {run-worktree}/.phase-lab/remote-a7gak3_p/claude-debug.log
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                         ◐ medium · /effort
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+<span class="prompt">❯ : Firstmate instruction waiting: list</span>
+  &#x27;{run-worktree}/.phase-lab/remote-a7gak3_p/mate/state/parent-route/mate.inbox&#x27;/*.msg and, in numeric order,
+  read and act on each, then mv each handled file to
+  &#x27;{run-worktree}/.phase-lab/remote-a7gak3_p/mate/state/parent-route/mate.inbox&#x27;/handled/.
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on</pre></section>
+</article>
+<article id="away"><h2>Away digest on target</h2>
+<section><h3>Away supervisor left the human draft unchanged and buffered the wake</h3><pre>
+ ▐▛███▛█   Claude Code v2.1.337
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   {run-worktree}/.phase-lab/away-hya_90p1/project
+
+▎ Debug mode enabled · logging to {run-worktree}/.phase-lab/away-hya_90p1/claude-debug.log
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                                                    ◐ medium · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+<span class="prompt">❯ HUMAN_DRAFT_WHILE_AWAY</span>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on</pre></section>
+<section><h3>Away digest after the operator cleared the draft</h3><pre>
+ ▐▛███▛█   Claude Code v2.1.337
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   {run-worktree}/.phase-lab/away-hya_90p1/project
+
+▎ Debug mode enabled · logging to {run-worktree}/.phase-lab/away-hya_90p1/claude-debug.log
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                  tmux focus-events off · add &#x27;set -g focus-events on&#x27; to ~/.tmux.conf and reattach for focus tracking
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+<span class="prompt">❯ FIRSTMATE_OP: v1 away-supervisor: Supervisor escalate (1 event(s)): crew.status: done: SYNTHETIC_AWAY_EVENT_TARGET (catch-all scan) (pre-read; re-arm not needed — watcher daemon-managed)</span>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on</pre></section>
+</article>
+<article id="away-base"><h2>Away digest on base</h2>
+<section><h3>Away supervisor left the human draft unchanged and buffered the wake</h3><pre>
+ ▐▛███▛█   Claude Code v2.1.337
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   {run-worktree}/.phase-lab/away-qmirzil1/project
+
+▎ Debug mode enabled · logging to {run-worktree}/.phase-lab/away-qmirzil1/claude-debug.log
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                                                    ◐ medium · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+<span class="prompt">❯ HUMAN_DRAFT_WHILE_AWAY</span>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on</pre></section>
+<section><h3>Away digest after the operator cleared the draft</h3><pre>
+ ▐▛███▛█   Claude Code v2.1.337
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   {run-worktree}/.phase-lab/away-qmirzil1/project
+
+▎ Debug mode enabled · logging to {run-worktree}/.phase-lab/away-qmirzil1/claude-debug.log
+
+<span class="prompt">❯ FIRSTMATE_OP: v1 away-supervisor: Supervisor escalate (1 event(s)): crew.status: done: SYNTHETIC_AWAY_EVENT_BASE (catch-all scan) (pre-read; re-arm not needed — watcher daemon-managed)</span>
+
+● LOCAL_SYNTHETIC_ACK
+
+✻ Sautéed for 0s · done 1:31 PM
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                        Removed 1 invisible character from your prompt
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+<span class="prompt">❯</span>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts</pre></section>
+</article>
+</html>

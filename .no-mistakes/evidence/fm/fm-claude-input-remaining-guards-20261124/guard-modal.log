@@ -1,0 +1,87 @@
+Commit a2a029c0571de76313c37278a53c84feafa48813 2.1.337 (Claude Code)
+
+=== dialog ===
+Local Messages main turn requests a real Claude Bash timer.
+Actual Claude background-task screen:
+
+▗▟▛███▛█▄  Claude Code v2.1.337
+ ▜██████▘  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   {run-worktree}/.claude-guard-lab/dialog-_h18jo51/project
+
+
+❯ SYNTHETIC_LOCAL_BACKGROUND                                                                                                                                                                                      
+
+  Ran 1 shell command   
+
+● LOCAL_ACK
+
+✻ Cogitated for 0s · done 1:02 PM · 1 shell still running
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                                                              ◐ medium · /effort
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯                            
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · 1 shell · ← for agents · ↓ to manage                   
+
+$ bin/fm-control.sh task exit
+exit=1 elapsed=3.99s
+error: exit-delivered task interrupt=not-needed exit-command=delivered agent-state=alive exit=unconfirmed; Claude is showing its background-tasks exit confirmation because the session still runs background tasks, and no key was sent to it
+
+$ bin/fm-control.sh task exit
+exit=1 elapsed=0.78s
+error: exit-refused task interrupt=not-needed exit-command=not-sent exit=unconfirmed; Claude is showing its background-tasks exit confirmation because the session still runs background tasks, and no key was sent to it
+
+$ bin/fm-control.sh task interrupt
+exit=1 elapsed=0.69s
+error: interrupt-refused task: Claude is showing its background-tasks exit confirmation
+
+$ bin/fm-send.sh task /help
+exit=1 elapsed=1.25s
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the requested message WILL still be sent.
+●  watcher supervision needs Stop-owned automatic recovery; inspect the hook registration and startup status before ending the turn.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+error: text not typed to lab:fm-task (typed input requires the task's free lifecycle lock and an unchanged record; Claude input also requires control-free text without a trailing space and an empty composer)
+
+$ bin/fm-send.sh task 'Leave the synthetic inbox record pending'
+exit=0 elapsed=1.16s
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+fm-send: doorbell not typed because the screen or lifecycle lock for lab:fm-task blocked the doorbell; the steer is durably recorded at {run-worktree}/.claude-guard-lab/dialog-_h18jo51/fm/state/task.inbox/001.msg and the watcher will retry, then escalate it as a stuck steer
+
+Durable record: schema=fm-task-inbox.v1
+at=2026-12-05T21:03:06Z
+--
+Leave the synthetic inbox record pending
+$ bin/fm-send.sh task --key Escape
+exit=0 elapsed=0.62s
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+
+PASS dialog
+Summary: [('dialog', 'PASS')]
