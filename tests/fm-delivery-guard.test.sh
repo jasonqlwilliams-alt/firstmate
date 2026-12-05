@@ -479,7 +479,7 @@ EOF
   fixture_path="$fakebin:$PATH"
   export FM_DELIVERY_GUARD_ROOT="$ROOT"
   export FM_REAL_GH="$fakebin/gh" FM_REAL_GH_AXI="$fakebin/gh-axi"
-  export GH_ACCOUNT_LOG="$home/accounts"
+  export GH_ACCOUNT_LOG="$home/accounts" GH_AXI_LOG="$home/wrapper-writes"
   mkdir -p "$GH_CONFIG_DIR"
   cat > "$fakebin/gh" <<'SH'
 #!/usr/bin/env bash
@@ -499,7 +499,8 @@ if [ "$*" = browse ]; then
       printf 'https://%s/%s\n' "${host#www.}" "$GH_REPO"
       ;;
     *)
-      if [ -z "${GH_HOST:-}" ] || [ "$GH_HOST" = enterprise.example ]; then
+      if [ "${GH_HOST:-}" = enterprise.example ] ||
+        { [ -z "${GH_HOST:-}" ] && [ "$(git config --get remote.enterprise.gh-resolved)" = base ]; }; then
         git remote get-url enterprise
       else
         git remote get-url origin
@@ -514,6 +515,21 @@ if [ "${1:-}:${2:-}:${3:-}" = config:list:--host ]; then
     api_host=api-alias.example
   fi
   printf 'git_protocol=ssh\napi_host=%s\n' "$api_host"
+  exit 0
+fi
+if [ "$*" = 'repo set-default --view' ]; then
+  if [ "$(git config --get remote.enterprise.gh-resolved)" = base ]; then
+    printf 'configured/enterprise-widgets\n'
+  fi
+  exit 0
+fi
+if [ "${1:-}:${2:-}" = pr:view ]; then
+  jq -nc --arg head "${FAKE_GH_HEAD_REPO:-}" \
+    '{url:"https://github.com/captain/widgets/pull/7",headRepository:{nameWithOwner:$head}}'
+  exit 0
+fi
+if [ "${1:-}:${2:-}:${3:-}:${4:-}" = api:--method:GET:repos/captain/widgets/pulls/7 ]; then
+  printf '%s\n' "${FAKE_GH_HEAD_REPO:-}"
   exit 0
 fi
 printf 'delegated to %s\n' "$host"
@@ -562,19 +578,30 @@ SH
   assert_contains "$(cat "$GH_ACCOUNT_LOG")" github.com "account lookup ignored the pinned host"
 
   rm -f "$GH_ACCOUNT_LOG"
-  out=$(PATH="$fixture_path" "$GH_SHIM" api /repos/upstream/widgets/pulls -iq POST 2>&1); rc=$?
+  out=$(PATH="$fixture_path" "$GH_SHIM" api /repos/upstream/widgets/pulls -it POST 2>&1); rc=$?
   expect_code 0 "$rc" "filtered read should keep its native delegate: $out"
   assert_contains "$out" 'delegated to enterprise.example' "filtered read should retain its original host resolution"
+  expected=$(printf 'arg=-it\narg=POST')
+  assert_contains "$out" "$expected" "the native delegate did not receive the literal template unchanged"
   [ ! -e "$GH_ACCOUNT_LOG" ] || fail "a filtered read reached the write account check"
 
   for shim in "$GH_SHIM" "$GH_AXI_SHIM"; do
     for endpoint in 'https://api.github.com/repos/captain/widgets/pulls' \
-      'https://enterprise.example/api/v3/repos/upstream/widgets/pulls' /user; do
+      'https://enterprise.example/api/v3/repos/upstream/widgets/pulls' 'https://api.github.com/user'; do
       out=$(PATH="$fixture_path" GH_HOST=github.com "$shim" api -iX POST "$endpoint" 2>&1); rc=$?
       [ "$rc" -ne 0 ] || fail "the unprovable repository request should be refused: $out"
       assert_contains "$out" 'could not resolve the GitHub API repository' "write bypassed repository authorization"
       assert_not_contains "$out" 'delegated to' "the unprovable write reached native gh"
     done
+    if [ "$shim" = "$GH_AXI_SHIM" ]; then
+      out=$(PATH="$fixture_path" env -u GH_REPO "$shim" api PATCH /user 2>&1); rc=$?
+      assert_contains "$out" 'wrapper API: api PATCH /user' "the relative account write changed delegates"
+    else
+      out=$(PATH="$fixture_path" "$shim" api --method PATCH /user 2>&1); rc=$?
+      assert_contains "$out" 'delegated to enterprise.example' "the relative account write did not reach native gh"
+    fi
+    expect_code 0 "$rc" "a relative account write should retain main's behavior: $out"
+    [ ! -e "$GH_ACCOUNT_LOG" ] || fail "a relative account write reached repository authorization"
     for endpoint in 'graphql' '/graphql?query=fixture' 'https://api.github.com/graphql/' \
       'https://enterprise.example/api/graphql'; do
       out=$(PATH="$fixture_path" "$shim" api "$endpoint" 2>&1); rc=$?
@@ -601,15 +628,27 @@ SH
   expect_code 1 "$rc" "the wrapper must reject a raw field call without an explicit method: $out"
   assert_contains "$out" 'unknown flag --raw-field for gh-axi api' "the guard promoted an unsupported field into a write"
 
-  out=$(printf '{"body":"safe stdin"}\n' | PATH="$fixture_path" "$GH_AXI_SHIM" api \
-    /repos/captain/widgets/pulls --input - 2>&1); rc=$?
-  expect_code 1 "$rc" "the wrapper must reject an input flag without an explicit method: $out"
-  assert_contains "$out" 'unknown flag --input for gh-axi api' "the guard promoted unsupported input into a write"
-
   out=$(PATH="$fixture_path" env -u GH_REPO "$GH_AXI_SHIM" api /repos/captain/widgets/pulls --field state=open 2>&1); rc=$?
   expect_code 0 "$rc" "the wrapper supports a default GET with a typed field: $out"
   assert_contains "$out" 'wrapper method: GET' "a supported field read changed delegates or method"
   [ ! -e "$GH_ACCOUNT_LOG" ] || fail "a wrapper read reached write authorization"
+
+  # gh-axi 0.1.30's api --help omits --input; native gh uses POST for
+  # input unless a method was supplied (https://cli.github.com/manual/gh_api).
+  out=$(printf '{"body":"safe stdin"}\n' | PATH="$fixture_path" GH_HOST=github.com "$GH_AXI_SHIM" api \
+    /repos/captain/widgets/pulls --input - 2>&1); rc=$?
+  expect_code 0 "$rc" "piped input should use native gh's implicit POST: $out"
+  assert_contains "$out" 'repository=github.com/captain/widgets account=captain' "implicit POST skipped authorization"
+  assert_contains "$out" '{"body":"safe stdin"}' "implicit POST lost its piped input"
+  [ "$(cat "$GH_ACCOUNT_LOG")" = github.com ] || fail "implicit POST did not check the pinned account"
+  rm -f "$GH_ACCOUNT_LOG"
+  out=$(printf 'read input\n' | PATH="$fixture_path" "$GH_AXI_SHIM" api GET \
+    /repos/upstream/widgets --input - 2>&1); rc=$?
+  expect_code 0 "$rc" "an explicit GET should preserve its piped input: $out"
+  expected=$(printf 'arg=--method\narg=GET')
+  assert_contains "$out" "$expected" "an explicit GET changed methods"
+  assert_contains "$out" 'read input' "the native GET lost its piped input"
+  [ ! -e "$GH_ACCOUNT_LOG" ] || fail "piped GET reached write authorization"
 
   local fifo="$home/body-stream"
   mkfifo "$fifo" || fail "could not create the request body pipe"
@@ -634,6 +673,48 @@ SH
   done
   [ "$(cat "$GH_ACCOUNT_LOG")" = "$(printf 'github.com\ngithub.com\ngithub.com\ngithub.com')" ] \
     || fail "a wrapper read or alternate transport reached the write account lookup"
+
+  local inline_body="$home/inline-review"
+  printf 'private corr=inline-review\n' > "$inline_body"
+  for shim in "$GH_SHIM" "$GH_AXI_SHIM"; do
+    for field in --field --raw-field; do
+      out=$(PATH="$fixture_path" GH_HOST=github.com "$shim" api -XPOST /repos/captain/widgets/pulls/7/reviews \
+        "$field" 'comments[][body]=private corr=inline-review' 2>&1); rc=$?
+      expect_code 1 "$rc" "an inline review field must be inspected: $out"
+      assert_contains "$out" 'correlation token' "a bracketed review body bypassed inspection"
+      assert_not_contains "$out" 'delegated to' "an inline review field reached the delegate"
+    done
+    for source in "$inline_body" -; do
+      out=$(PATH="$fixture_path" GH_HOST=github.com "$shim" api -XPOST /repos/captain/widgets/pulls/7/reviews \
+        -F "comments[][body]=@$source" < "$inline_body" 2>&1); rc=$?
+      expect_code 1 "$rc" "a typed inline review body must be inspected: $out"
+      assert_contains "$out" 'correlation token' "a typed review body source bypassed inspection"
+      assert_not_contains "$out" 'delegated to' "a typed review body source reached the delegate"
+    done
+  done
+
+  out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_HEAD_REPO=upstream/widgets "$GH_SHIM" \
+    pr update-branch https://github.com/captain/widgets/pull/7 2>&1); rc=$?
+  expect_code 1 "$rc" "an approved PR URL must not authorize an unapproved head: $out"
+  assert_contains "$out" 'without an approved head repository' "the guard checked only the PR base"
+  out=$(PATH="$fixture_path" GH_HOST=github.com "$GH_AXI_SHIM" pr update-branch 7 2>&1); rc=$?
+  expect_code 1 "$rc" "a wrapper update must refuse an unresolved head: $out"
+  assert_contains "$out" 'without an approved head repository' "the wrapper updated an unverified head"
+  [ ! -e "$GH_AXI_LOG" ] || fail "the wrapper delegated an unverified branch update"
+  for shim in "$GH_SHIM" "$GH_AXI_SHIM"; do
+    out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_HEAD_REPO=upstream/widgets "$shim" \
+      api -XPUT /repos/captain/widgets/pulls/7/update%2Dbranch 2>&1); rc=$?
+    expect_code 1 "$rc" "an encoded REST update must still check the head: $out"
+    assert_contains "$out" 'without an approved head repository' "the REST update checked only the base"
+    assert_not_contains "$out" 'delegated to' "an unapproved REST branch update reached the delegate"
+    out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_HEAD_REPO=captain/widgets "$shim" \
+      api -XPUT /repos/captain/widgets/pulls/7/update-branch 2>&1); rc=$?
+    expect_code 0 "$rc" "an authorized REST update should reach the delegate: $out"
+    assert_contains "$out" 'arg=/repos/captain/widgets/pulls/7/update-branch' "the approved REST update was not delegated"
+  done
+  out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_HEAD_REPO=captain/widgets "$GH_AXI_SHIM" pr update-branch 7 2>&1); rc=$?
+  expect_code 0 "$rc" "a wrapper branch update with an approved head should succeed: $out"
+  assert_contains "$(cat "$GH_AXI_LOG")" 'pr update-branch 7' "the approved wrapper update was not delegated"
 
   local json_file="$home/body.json"
   printf '%s\n' '{"body":"from \/home\/fixture; \u0063orr=trace; \u005bfm-from-firstmate]"}' > "$json_file"
@@ -668,6 +749,36 @@ SH
   expect_code 1 "$rc" "a positional wrapper write must preserve the original repository context: $out"
   assert_contains "$out" 'could not preserve the GitHub API placeholder repository' "the wrapper changed repository context"
   [ ! -e "$GH_ACCOUNT_LOG" ] || fail "a placeholder write whose context changed reached the account lookup"
+
+  git config --unset remote.enterprise.gh-resolved || fail "could not clear the Enterprise default"
+  out=$(PATH="$fixture_path" env -u GH_REPO "$GH_SHIM" api -XPOST /repos/captain/widgets/pulls \
+    --field 'title={owner}/{repo}' 2>&1); rc=$?
+  expect_code 0 "$rc" "matching noninteractive placeholder resolutions should pass: $out"
+  rm -f "$GH_ACCOUNT_LOG"
+  if command -v python3 >/dev/null 2>&1; then
+    out=$(PATH="$fixture_path" GH_FORCE_TTY= GH_PROMPT_DISABLED= env -u GH_REPO python3 - "$GH_SHIM" <<'PY_PTY'
+import os
+import pty
+import subprocess
+import sys
+
+master, terminal = pty.openpty()
+try:
+    result = subprocess.run(
+        [sys.argv[1], "api", "-XPOST", "/repos/captain/widgets/pulls", "--field", "title={owner}/{repo}"],
+        stdin=terminal, stdout=terminal, stderr=subprocess.PIPE, timeout=10,
+    )
+    sys.stdout.buffer.write(result.stderr)
+    sys.exit(result.returncode)
+finally:
+    os.close(terminal)
+    os.close(master)
+PY_PTY
+    ); rc=$?
+    expect_code 1 "$rc" "interactive placeholder resolution requires a verifiable default: $out"
+    assert_contains "$out" 'could not preserve the GitHub API placeholder repository' "the REST probe ignored the original terminal context"
+    [ ! -e "$GH_ACCOUNT_LOG" ] || fail "an interactive write with an unproven placeholder reached the account lookup"
+  fi
 
   printf '"enterprise.example":\n    user: fixture\n' > "$GH_CONFIG_DIR/hosts.yml"
   out=$(PATH="$fixture_path" GH_HOST=github.com env -u GH_REPO "$GH_AXI_SHIM" api \
