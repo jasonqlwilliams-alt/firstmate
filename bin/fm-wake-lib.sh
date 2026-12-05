@@ -2641,11 +2641,7 @@ fm_wake_restore_queue() {
 
 # Presentation generally keeps the newest row per kind and key and groups all
 # heartbeats together. See docs/watcher-continuity.md#recorded-endpoint-loss for
-# the stale-wake exceptions: endpoint losses and the actionable alerts named in
-# bin/fm-watch.sh's reason list (native Herdr blocked, unread firstmate
-# instruction, unwritable steering-inbox bookkeeping) dedupe only against an
-# identical row, never into ordinary staleness. Deduplication leaves the durable
-# queue unchanged.
+# the stale-wake exceptions. Deduplication leaves the durable queue unchanged.
 fm_wake_print_deduped() {
   local file=$1
   _fm_wake_require_classify
