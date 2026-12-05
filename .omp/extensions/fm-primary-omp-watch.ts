@@ -138,7 +138,7 @@ const retryLimit = positiveInteger("FM_WATCH_REARM_RETRY_LIMIT", 5);
 // SIGTERMed mid-confirmation. Conditioned on win32 so other platforms keep 12s.
 const armReadyTimeoutMs = positiveInteger(
   "FM_OMP_ARM_READY_TIMEOUT_MS",
-  process.platform === "win32" ? 35000 : 12000,
+  (process.platform === "win32" ? 35000 : 12000) + (usesLaunchOwners(ownerPaths) ? 190_000 : 0),
 );
 const armRetireTimeoutMs = positiveInteger("FM_WATCH_ARM_RETIRE_TIMEOUT_MS", 1000);
 const repairOnlyHint = "call fm_watch_arm_omp again only after a later notification says the cycle is missing, failed, or unhealthy";

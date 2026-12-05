@@ -77,12 +77,17 @@ arm_owner_current() {
 }
 
 arm_claim() {
+  local deadline=$((SECONDS + ${1:-0}))
   [ "$arm_owner_mode" -eq 1 ] || return 0
   arm_owner_current || return 1
-  if ! fm_session_mutation_claim; then
-    printf 'watcher: FAILED - session acquisition claim is busy\n' >&2
-    return 75
-  fi
+  until fm_session_mutation_claim; do
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      printf 'watcher: FAILED - session acquisition claim is busy\n' >&2
+      return 75
+    fi
+    sleep 0.1
+    arm_owner_current || return 1
+  done
   if ! arm_owner_current; then
     fm_session_mutation_release
     return 1
@@ -518,7 +523,11 @@ if [ "$mode" = arm ] && healthy_watcher; then
   exit $?
 fi
 
-arm_claim || exit $?
+claim_wait=${FM_WATCH_ARM_CLAIM_WAIT_SECONDS:-190}
+case "$claim_wait" in *[!0-9]*|????*) claim_wait=190 ;; esac
+claim_wait=$((10#$claim_wait))
+[ "$claim_wait" -le 190 ] || claim_wait=190
+arm_claim "$claim_wait" || exit $?
 if [ "$mode" = restart ] || [ "$arm_owner_mode" -eq 1 ]; then
   # Home-scoped stop: only the watcher pid recorded in THIS home's lock.
   lock_pid=$(cat "$WATCH_LOCK/pid" 2>/dev/null || true)
@@ -721,12 +730,16 @@ while :; do
         exit 1
       fi
       child_confirmed=1
+      fm_session_mutation_release
+      if ! arm_owner_current; then
+        stop_child || true
+        exit 1
+      fi
       if [ -n "$handling_generation" ]; then
         echo "watcher: started pid=$child (beacon fresh) recovery-generation=$handling_generation"
       else
         echo "watcher: started pid=$child (beacon fresh)"
       fi
-      fm_session_mutation_release
       wait "$child"
       rc=$?
       owned_child_finished "$rc"

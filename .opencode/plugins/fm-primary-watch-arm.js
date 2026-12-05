@@ -8,7 +8,6 @@ const COORDINATOR_KEY = "__firstmateOpenCodeWatchArm";
 // bin/fm-watch-arm.sh): a slow but successful Git Bash cold start must not be
 // SIGTERMed mid-confirmation. Conditioned on win32 so other platforms keep 12s.
 const ARM_READY_TIMEOUT_DEFAULT_MS = process.platform === "win32" ? 35000 : 12000;
-const ARM_READY_TIMEOUT_MS = positiveInteger("FM_OPENCODE_ARM_READY_TIMEOUT_MS", ARM_READY_TIMEOUT_DEFAULT_MS);
 const ARM_RETIRE_TIMEOUT_MS = positiveInteger("FM_WATCH_ARM_RETIRE_TIMEOUT_MS", 1000);
 const REARM_RETRY_BASE_MS = positiveInteger("FM_WATCH_REARM_RETRY_BASE_MS", 250);
 const REARM_RETRY_MAX_MS = positiveInteger("FM_WATCH_REARM_RETRY_MAX_MS", 4000);
@@ -34,11 +33,15 @@ function setArmStatus(status) {
   armStatus = status;
 }
 
-function waitForArmReady(armChild) {
+function waitForArmReady(paths, armChild) {
   const readiness = armReadiness.get(armChild);
   if (!readiness) return Promise.resolve("failed");
+  const readyTimeoutMs = positiveInteger(
+    "FM_OPENCODE_ARM_READY_TIMEOUT_MS",
+    ARM_READY_TIMEOUT_DEFAULT_MS + (usesLaunchOwners(paths) ? 190_000 : 0),
+  );
   return new Promise((resolve) => {
-    const timer = setTimeout(() => resolve("timeout"), ARM_READY_TIMEOUT_MS);
+    const timer = setTimeout(() => resolve("timeout"), readyTimeoutMs);
     timer.unref();
     void readiness.then((status) => {
       clearTimeout(timer);
@@ -516,7 +519,7 @@ async function ensureArm(paths, sessionID, client, predecessorArmPid = "", { inc
   if (!armChild) {
     return armAttempt(launchResult.status, null, includeArmChild);
   }
-  return armAttempt(await waitForArmReady(armChild), armChild, includeArmChild);
+  return armAttempt(await waitForArmReady(paths, armChild), armChild, includeArmChild);
 }
 
 export const FmPrimaryWatchArm = async ({ client, directory, worktree }) => {

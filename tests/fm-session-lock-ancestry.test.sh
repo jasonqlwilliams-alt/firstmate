@@ -1758,6 +1758,79 @@ SH
   pass 'session lock: a stale restart cannot stop the replacement watcher'
 }
 
+test_bound_arm_waits_then_releases_before_readiness() {
+  local home fakebin owner i
+  home=$(launch_owner_home bound-arm-waits)
+  fakebin=$(fm_fakebin "$home")
+  printf 'manual\n' > "$home/config/backlog-backend"
+  touch "$home/state/home-summary.json"
+  cat > "$fakebin/sleep" <<'SH'
+#!/bin/bash
+if [ "$1" = 0.1 ] && [ ! -e "$FM_HOME/release-sweep" ]; then
+  : > "$FM_HOME/arm-waiting"
+fi
+exec "$FM_REAL_SLEEP" "$@"
+SH
+  cat > "$fakebin/rm" <<'SH'
+#!/bin/bash
+if [ "${!#}" = "$FM_HOME/state/.lock.acquire" ]; then
+  : > "$FM_HOME/arm-releasing"
+  for ((i = 0; i < 100; i++)); do
+    [ ! -e "$FM_HOME/release-arm" ] || break
+    "$FM_REAL_SLEEP" 0.05
+  done
+fi
+exec "$FM_REAL_RM" "$@"
+SH
+  chmod +x "$fakebin/sleep" "$fakebin/rm"
+  FM_HOME="$home" FM_BIN="$ROOT/bin" FM_FAKEBIN="$fakebin" FM_REAL_RM="$(command -v rm)" FM_REAL_SLEEP="$(command -v sleep)" \
+    "$ROOT/bin/fm-session-launch.sh" -- bash -ec '
+      "$FM_BIN/fm-lock.sh"
+      . "$FM_BIN/fm-wake-lib.sh"
+      (
+        fm_lock_try_acquire "$STATE/.lock.acquire"
+        trap '\''fm_lock_release "$STATE/.lock.acquire"'\'' EXIT
+        : > "$FM_HOME/sweep-holding"
+        for ((i = 0; i < 300; i++)); do
+          [ ! -e "$FM_HOME/release-sweep" ] || exit 0
+          sleep 0.05
+        done
+        exit 1
+      ) &
+      for ((i = 0; i < 100; i++)); do
+        [ ! -e "$FM_HOME/sweep-holding" ] || break
+        sleep 0.05
+      done
+      [ -e "$FM_HOME/sweep-holding" ]
+      PATH="$FM_FAKEBIN:$PATH" FM_POLL=1 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
+        "$FM_BIN/fm-watch-arm.sh" --restart > "$FM_HOME/arm.out" 2>&1 &
+      arm=$!
+      trap '\''kill -TERM "$arm" 2>/dev/null || true; wait "$arm" 2>/dev/null || true'\'' EXIT
+      for ((i = 0; i < 300; i++)); do
+        [ ! -e "$FM_HOME/owner-exit" ] || exit 0
+        sleep 0.05
+      done
+      exit 1
+    ' > "$home/owner.out" 2>&1 &
+  owner=$!
+  OWNER_RECORD_PIDS="${OWNER_RECORD_PIDS:-} $owner"
+  owner_fixture_wait "$home/arm-waiting"
+  assert_absent "$home/state/.watch.lock" 'the arm started a watcher while the sweep held the claim'
+  : > "$home/release-sweep"
+  owner_fixture_wait "$home/arm-releasing"
+  assert_no_grep 'watcher: started pid=' "$home/arm.out" 'the arm reported readiness before releasing its claim'
+  : > "$home/release-arm"
+  for ((i = 0; i < 100; i++)); do
+    grep -qs '^watcher: started pid=' "$home/arm.out" && break
+    sleep 0.05
+  done
+  assert_grep 'watcher: started pid=' "$home/arm.out" 'the original arm did not recover after the sweep released its claim'
+  assert_absent "$home/state/.lock.acquire" 'the ready arm still held the acquisition claim'
+  : > "$home/owner-exit"
+  wait "$owner" || fail 'the waiting arm fixture did not exit cleanly'
+  pass 'session lock: a tracked arm waits out contention and releases the claim before readiness'
+}
+
 test_bound_arm_contention_and_owner_exit() {
   local home owner arm watcher i
   home=$(launch_owner_home bound-arm-contention)
@@ -1767,7 +1840,8 @@ test_bound_arm_contention_and_owner_exit() {
     "$FM_BIN/fm-lock.sh"
     . "$FM_BIN/fm-wake-lib.sh"
     export FM_POLL=1 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999
-    "$FM_BIN/fm-watch-arm.sh" > "$FM_HOME/arm.out" 2>&1 &
+    printf "pending:downtime:fixture\n" > "$STATE/.watcher-down"
+    FM_WATCH_REQUEST_HANDOFF=1 "$FM_BIN/fm-watch-arm.sh" > "$FM_HOME/arm.out" 2>&1 &
     printf "%s\n" "$!" > "$FM_HOME/arm-pid"
     for ((i = 0; i < 200; i++)); do
       if grep -qs "^watcher: started pid=" "$FM_HOME/arm.out" && [ ! -L "$STATE/.lock.acquire" ]; then break; fi
@@ -1789,13 +1863,13 @@ test_bound_arm_contention_and_owner_exit() {
       sleep 0.05
     done
     [ -e "$FM_HOME/claim-held" ]
-    printf "pending:downtime:fixture\n" > "$STATE/.watcher-down"
     rc=0
     timeout 3 "$FM_BIN/fm-watch-arm.sh" --handling-delivered fixture --watcher-pid "$watcher" > "$FM_HOME/confirm.out" 2>&1 || rc=$?
     [ "$rc" = 75 ]
-    [ "$(cat "$STATE/.watcher-down")" = pending:downtime:fixture ]
+    [ "$(cat "$STATE/.watcher-down")" = announced:downtime:fixture ]
+    [ "$(cat "$STATE/.watch.lock/awaiting-handling")" = "$watcher" ]
     rc=0
-    timeout 3 "$FM_BIN/fm-watch-arm.sh" --restart > "$FM_HOME/restart.out" 2>&1 || rc=$?
+    FM_WATCH_ARM_CLAIM_WAIT_SECONDS=1 timeout 3 "$FM_BIN/fm-watch-arm.sh" --restart > "$FM_HOME/restart.out" 2>&1 || rc=$?
     [ "$rc" = 75 ]
     "$FM_BIN/fm-watch-arm.sh" > "$FM_HOME/attach.out" 2>&1 &
     attached=$!
@@ -2277,6 +2351,7 @@ if command -v node >/dev/null 2>&1 && [ "$(uname -s)" = Linux ]; then
   test_bound_watcher_keeps_verified_owner dead
   test_bound_watcher_keeps_verified_owner replaced
   test_stale_bound_arm_preserves_replacement_watcher
+  test_bound_arm_waits_then_releases_before_readiness
   test_bound_arm_contention_and_owner_exit
   test_bound_restart_finishes_after_owner_exit
   test_away_watcher_holds_claim_across_owner_exit before
