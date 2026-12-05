@@ -2494,7 +2494,7 @@ fm_wake_append() {
   return "$status"
 }
 
-# fm_wake_append_locked <kind> <key> <payload> [try]
+# fm_wake_append_locked <kind> <key> <payload> [wait|try] [row-prefix]
 # Locked core of fm_wake_append: appends the wake row under an already-held
 # FM_WAKE_QUEUE_LOCK. Callers that must commit another durable record atomically
 # with the append (holding this lock excludes the drain's acknowledgement, which
@@ -2502,7 +2502,7 @@ fm_wake_append() {
 # their own write, then release.
 fm_wake_append_locked() {
   local kind=$1 key=$2 payload=$3 clean_key clean_payload epoch seq seq_file status
-  local recovery_marker last_byte separator=
+  local recovery_marker
   if [ -n "${FM_BOOTSTRAP_NETWORK_LOCK_GEN:-}" ]; then
     fm_session_network_worker_owns_claim "$STATE" || return 1
   fi
@@ -2510,12 +2510,6 @@ fm_wake_append_locked() {
     signal|stale|check|heartbeat) ;;
     *) printf 'fm_wake_append: invalid wake kind: %s\n' "$kind" >&2; return 2 ;;
   esac
-
-  if [ -s "$FM_WAKE_QUEUE" ]; then
-    last_byte=$(set -o pipefail; tail -c 1 -- "$FM_WAKE_QUEUE" | LC_ALL=C od -An -tu1) || return 1
-    [ -n "$last_byte" ] || return 1
-    [ "$last_byte" -eq 10 ] || separator=$'\n'
-  fi
 
   clean_key=$(printf '%s' "$key" | fm_wake_clean_field)
   clean_payload=$(printf '%s' "$payload" | fm_wake_clean_field)
@@ -2534,7 +2528,7 @@ fm_wake_append_locked() {
     printf '%s\n' "$seq" > "$seq_file" || status=$?
   fi
   if [ "$status" -eq 0 ]; then
-    printf '%s%s\t%s\t%s\t%s\t%s\n' "$separator" "$epoch" "$seq" "$kind" "$clean_key" "$clean_payload" >> "$FM_WAKE_QUEUE" || status=$?
+    printf '%s%s\t%s\t%s\t%s\t%s\n' "${5:-}" "$epoch" "$seq" "$kind" "$clean_key" "$clean_payload" >> "$FM_WAKE_QUEUE" || status=$?
   fi
   return "$status"
 }

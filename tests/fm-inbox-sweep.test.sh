@@ -158,6 +158,27 @@ test_original_wake_still_queued_is_not_duplicated() {
   pass "a note whose original wake is still queued gets no second row"
 }
 
+test_other_wake_append_does_not_need_to_read_the_tail() {
+  local home fakebin real_tail out
+  new_home append-only; home=$CASE_HOME
+  fakebin="$home/fakebin"
+  real_tail=$(command -v tail)
+  mkdir "$fakebin" || fail "append-only: could not prepare fixture"
+  cat > "$fakebin/tail" <<'SH'
+#!/usr/bin/env bash
+[ "${!#}" != "$FM_STATE_OVERRIDE/.wake-queue" ] || exit 1
+exec "$INBOX_TEST_TAIL" "$@"
+SH
+  chmod +x "$fakebin/tail" || fail "append-only: could not prepare queue tail failure"
+
+  PATH="$fakebin:$PATH" INBOX_TEST_TAIL="$real_tail" \
+    append_wake "$home/state" check other-check 'external check completed' || fail "append-only: generic wake append failed"
+  out=$(drain "$home" 2>/dev/null) || fail "append-only: drain failed"
+  assert_eq "$(printf '%s\n' "$out" | awk -F '\t' '$3 == "check" && $4 == "other-check" { print $5 }')" \
+    'external check completed' "append-only: drain presents the unrelated wake"
+  pass "unrelated wakes append even when reading the queue tail fails"
+}
+
 test_damaged_rows_do_not_hide_pending_notes() {
   local home invalid truncated out
   new_home damaged; home=$CASE_HOME; invalid=$NOTE_ID
@@ -342,47 +363,55 @@ test_note_transitions_serialize_with_the_queue() (
   ack_queue "$home"
   fakebin="$home/fakebin"
   mkdir "$fakebin" || fail "locked: could not prepare fixture"
-  export REAL_SLEEP
+  export REAL_SLEEP REAL_MV
   REAL_SLEEP=$(command -v sleep)
+  REAL_MV=$(command -v mv)
   cat > "$fakebin/sleep" <<'SH'
 #!/usr/bin/env bash
 : > "$LOCK_WAITING"
-if [ -n "${RELEASE_NOTE:-}" ]; then
-  while [ ! -e "$RELEASE_NOTE" ]; do
-    "$REAL_SLEEP" 0.05
-  done
-fi
 exec "$REAL_SLEEP" "$@"
 SH
-  chmod +x "$fakebin/sleep" || fail "locked: could not prepare wait recorder"
+  cat > "$fakebin/mv" <<'SH'
+#!/usr/bin/env bash
+"$REAL_MV" "$@" || exit $?
+case "$1" in
+  */inbox/.staging-*)
+    : > "$FM_HOME/note.published"
+    until [ -e "$FM_HOME/note.resume" ]; do
+      "$REAL_SLEEP" 0.05
+    done
+    ;;
+esac
+SH
+  chmod +x "$fakebin/sleep" "$fakebin/mv" || fail "locked: could not prepare synchronization commands"
 
   export FM_HOME="$home" FM_STATE_OVERRIDE="$home/state"
   # shellcheck source=bin/fm-wake-lib.sh
   . "$ROOT/bin/fm-wake-lib.sh"
   fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK" || fail "locked: could not hold queue lock"
 
-  PATH="$fakebin:$PATH" LOCK_WAITING="$home/note.waiting" RELEASE_NOTE="$home/note.resume" \
-    "$INBOX_BIN" note 'new note' > "$home/note.out" &
+  PATH="$fakebin:$PATH" "$INBOX_BIN" note 'new note' > "$home/note.out" &
   note_pid=$!
   PATH="$fakebin:$PATH" LOCK_WAITING="$home/ack.waiting" "$INBOX_BIN" drain --ack "$id" > "$home/ack.out" &
   ack_pid=$!
   trap 'fm_lock_release "$FM_WAKE_QUEUE_LOCK"; : > "$home/note.resume"; wait "$note_pid" "$ack_pid" 2>/dev/null || true' EXIT
   for ((attempt = 0; attempt < 50; attempt++)); do
-    [ ! -f "$home/note.waiting" ] || [ ! -f "$home/ack.waiting" ] || break
+    [ ! -f "$home/note.published" ] || [ ! -f "$home/ack.waiting" ] || break
     sleep 0.1
   done
   set -- "$home/state/inbox"/*.note
   assert_eq "$#" 2 "locked: capture publishes the new note while the queue is locked"
   [ -f "$home/state/inbox/$id.note" ] || fail "locked: acknowledgment moved the old note before acquiring the lock"
-  assert_contains "$(inbox "$home" list)" 'new note' "locked: readers can see the complete note during contention"
   [ ! -s "$home/state/.wake-queue" ] || fail "locked: publication must not append while the queue is locked"
-  [ -f "$home/note.waiting" ] && [ -f "$home/ack.waiting" ] || fail "locked: both operations must wait"
+  [ -f "$home/note.published" ] && [ -f "$home/ack.waiting" ] || fail "locked: both operations must reach the fixture barriers"
 
   fm_lock_release "$FM_WAKE_QUEUE_LOCK"
   wait "$ack_pid" || fail "locked: acknowledgment failed"
-  new_id=$(sed -n 's/^queued //p' "$home/note.out")
-  [ -n "$new_id" ] || fail "locked: new note printed no id"
-  [ -f "$home/state/inbox/$new_id.note" ] || fail "locked: new note was not published"
+  set -- "$home/state/inbox"/*.note
+  [ "$#" -eq 1 ] && [ -f "$1" ] || fail "locked: expected exactly one pending new note"
+  new_id=${1##*/}
+  new_id=${new_id%.note}
+  assert_contains "$(inbox "$home" list)" 'new note' "locked: readers can see the complete note while capture is paused"
   [ -f "$home/state/inbox/handled/$id.note" ] || fail "locked: old note was not acknowledged"
   start_watcher "$home"
   expect_rewake "$home"
@@ -475,6 +504,7 @@ test_watcher_rewakes_a_stranded_note() {
 
 test_stranded_note_gets_exactly_one_rewake
 test_original_wake_still_queued_is_not_duplicated
+test_other_wake_append_does_not_need_to_read_the_tail
 test_damaged_rows_do_not_hide_pending_notes
 test_rewake_after_ack_waits_for_a_later_cycle
 test_cadence_bookkeeping_does_not_block_inbox
