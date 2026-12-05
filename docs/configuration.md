@@ -227,6 +227,7 @@ Approved REST writes can require lowercase host spelling.
 Pull-request writes preserve the caller's repository selection, including `GH_REPO`, and refuse an implicit destination the shim cannot verify.
 The shims refuse a default repository change detected before final authorization and bind implicit pull-request writes to the verified repository.
 Pull-request creation with an implicit repository requires an explicit `--head` so the shim can preserve the source branch when it binds the repository.
+When an implicit PR create has a configured default, the shim verifies the repository and its host from the GitHub CLI's default view and the remote that records the default.
 For guarded `gh-axi` pull-request writes, set `GH_REPO` to `OWNER/REPO` and establish the host separately.
 Interactive implicit operations can require a configured default repository or an explicit selector even when prompting is disabled through configuration or an empty `GH_PROMPT_DISABLED`.
 Guarded repository REST writes require relative endpoints and use the CLI's authenticated account.
@@ -251,6 +252,7 @@ Pull-request body capture with attachments can require a writable source directo
 Delivery authorization refuses an alternate `api_host` on the selected GitHub host or a global `http_unix_socket` before account lookup, and the shims also check before head lookups and delegated writes.
 For guarded repository writes with `GH_REPO`, `gh-axi` 0.1.41 and later 0.1 releases delegate with their own output formatting and validation.
 Earlier 0.1 releases use native `gh api` to preserve `GH_REPO` for placeholders.
+Native fallback accepts the wrapper's API `--full` flag from verified 0.1.31 and later 0.1 releases.
 The guard refuses a write with `GH_REPO` when it cannot verify the wrapper's repository forwarding and no legacy stdin fallback applies.
 Regular-file `--input` through the native fallback requires `GH_REPO`.
 For legacy `gh-axi` versions without `--input`, the guarded native fallback supports piped input on supported relative repository routes and sends GET unless a method is supplied.

@@ -256,6 +256,30 @@ fm_github_guard_pr_target() {  # <selector> <require-configured-default>
   printf '%s\n' "$identity"
 }
 
+fm_github_guard_pr_create_target() {
+  local configured resolutions remote resolution url host pinned_default
+  fm_github_guard_real_gh || return 1
+  configured=$(GH_FORCE_TTY= NO_COLOR=1 CLICOLOR_FORCE=0 "$FM_REAL_GH" repo set-default --view </dev/null 2>/dev/null) ||
+    return 1
+  if [ -z "$configured" ]; then
+    [ "$2" = 0 ] || return 1
+    fm_github_guard_pr_target '' 0
+    return $?
+  fi
+  [[ "$configured" =~ ^[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+$ ]] || return 1
+  resolutions=$(git config --get-regexp '^remote\..*\.gh-resolved$' 2>/dev/null) || return 1
+  [[ "$resolutions" =~ ^remote\.([^[:space:]]+)\.gh-resolved[\ ]([^[:space:]]+)$ ]] || return 1
+  remote=${BASH_REMATCH[1]}
+  resolution=${BASH_REMATCH[2]}
+  case "$resolution" in base|"$configured") ;; *) return 1 ;; esac
+  url=$(git remote get-url -- "$remote" 2>/dev/null) && url=$(fm_repository_url_identity "$url") || return 1
+  host=${url%%/*}
+  pinned_default=$(GH_HOST="$host" GH_FORCE_TTY= NO_COLOR=1 CLICOLOR_FORCE=0 \
+    "$FM_REAL_GH" repo set-default --view </dev/null 2>/dev/null) || return 1
+  [ "$configured" = "$pinned_default" ] || return 1
+  fm_repository_url_identity "$host/$configured"
+}
+
 fm_github_guard_pr_mutation() {  # <argv...>
   [ "${1:-}" = pr ] || return 1
   shift
@@ -407,6 +431,7 @@ fm_github_guard_parse_api() {  # <arguments after api>
   FM_GITHUB_API_REPO_PLACEHOLDERS=0
   FM_GITHUB_API_FIELD_BRANCH=0
   FM_GITHUB_API_CALLER_REPO=0
+  FM_GITHUB_API_FULL=0
   FM_GITHUB_API_LEGACY_PIPE=0
   FM_GITHUB_API_INVALID_SINGLETON=0
   FM_GITHUB_API_UNSUPPORTED_LEGACY_OPTION=0
@@ -435,6 +460,7 @@ fm_github_guard_parse_api() {  # <arguments after api>
     fi
 
     if [ "$arg" = --full ] && [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ]; then
+      FM_GITHUB_API_FULL=1
       continue
     fi
     FM_GITHUB_API_ARGS+=("$arg")
@@ -837,9 +863,17 @@ fm_github_guard_check_wrapper_api_stdin() {
   fi
 }
 
+fm_github_guard_wrapper_patch_version() {
+  local version
+  version=$(unset GH_REPO; GH_FORCE_TTY= NO_COLOR=1 CLICOLOR_FORCE=0 "$FM_REAL_GH_AXI" --version </dev/null 2>/dev/null) &&
+    [[ "$version" =~ ^0\.1\.(0|[1-9][0-9]{0,2})$ ]] || return 1
+  printf '%s\n' "${BASH_REMATCH[1]}"
+}
+
 fm_github_guard_check() {  # <argv...>
   local repo target path endpoint selector host context_host original_repo placeholder_repo='' native_api=0 require_default=0
-  local literal_repository=0 placeholder_branch='' wrapper_version command_index leading_options=0 leading=()
+  local literal_repository=0 placeholder_branch='' wrapper_patch='' command_index leading_options=0 leading=()
+  local pr_target=fm_github_guard_pr_target
   FM_GITHUB_DELEGATE_ARGS=("$@")
   FM_GITHUB_DELEGATE_GH=0
   FM_SAVED_STDIN_FILE=''
@@ -877,13 +911,16 @@ fm_github_guard_check() {  # <argv...>
     [ "$FM_GITHUB_PR_HELP" = 0 ] || return 0
     fm_github_guard_check_profile || return $?
     selector=${FM_GITHUB_PR_URL:-$FM_GITHUB_PR_REPO}
+    if [ -z "$selector" ] && [ "${FM_GITHUB_PR_ARGS[1]}" = create ]; then
+      pr_target=fm_github_guard_pr_create_target
+    fi
     if [ "$FM_GITHUB_GUARD_TOOL" = gh ] && fm_github_guard_can_prompt; then
       require_default=1
     fi
     fm_github_guard_check_pr_body "$repo" "${FM_GITHUB_PR_ARGS[1]}" || return $?
-    target=$(GH_HOST="${FM_GITHUB_PR_HOST:-${GH_HOST:-}}" fm_github_guard_pr_target "$selector" "$require_default") &&
+    target=$(GH_HOST="${FM_GITHUB_PR_HOST:-${GH_HOST:-}}" "$pr_target" "$selector" "$require_default") &&
       fm_github_guard_pin_host "${target%%/*}" &&
-      [ "$(fm_github_guard_pr_target "$selector" "$require_default")" = "$target" ] || {
+      [ "$("$pr_target" "$selector" "$require_default")" = "$target" ] || {
         printf 'REFUSED: %s could not preserve the pull-request repository before writing.\n' \
           "$FM_GITHUB_GUARD_TOOL" >&2
         return 1
@@ -899,7 +936,7 @@ fm_github_guard_check() {  # <argv...>
       fm_github_guard_bind_pr_update "$repo" "$target" || return $?
     fi
     if [ -z "$selector" ]; then
-      if [ "$(fm_github_guard_pr_target '' "$require_default")" != "$target" ]; then
+      if [ "$("$pr_target" '' "$require_default")" != "$target" ]; then
         printf 'REFUSED: %s pull-request repository changed during authorization.\n' "$FM_GITHUB_GUARD_TOOL" >&2
         return 1
       fi
@@ -958,9 +995,8 @@ fm_github_guard_check() {  # <argv...>
       { [ "$FM_GITHUB_API_WRITE" = 1 ] ||
         { [ "$FM_GITHUB_API_INPUT" = - ] && [ "$FM_GITHUB_API_CALLER_REPO" = 0 ] &&
           [ -z "${GH_BIN:-}" ] && [[ "$FM_GITHUB_API_METHOD" =~ ^(GET|HEAD)?$ ]]; }; }; then
-      if wrapper_version=$(unset GH_REPO; GH_FORCE_TTY= NO_COLOR=1 CLICOLOR_FORCE=0 "$FM_REAL_GH_AXI" --version </dev/null 2>/dev/null) &&
-        [[ "$wrapper_version" =~ ^0\.1\.(0|[1-9][0-9]{0,2})$ ]]; then
-        if [ "${BASH_REMATCH[1]}" -lt 41 ]; then
+      if wrapper_patch=$(fm_github_guard_wrapper_patch_version); then
+        if [ "$wrapper_patch" -lt 41 ]; then
           native_api=1
         fi
       elif [ "$FM_GITHUB_API_WRITE" = 1 ]; then
@@ -969,6 +1005,13 @@ fm_github_guard_check() {  # <argv...>
       fi
     fi
     if [ "$native_api" = 1 ]; then
+      if [ "$FM_GITHUB_API_FULL" = 1 ]; then
+        if { [ -z "$wrapper_patch" ] && ! wrapper_patch=$(fm_github_guard_wrapper_patch_version); } ||
+          [ "$wrapper_patch" -lt 31 ]; then
+          printf 'REFUSED: could not verify API --full support for the legacy gh-axi fallback.\n' >&2
+          return 1
+        fi
+      fi
       if [ "$FM_GITHUB_API_INVALID_SINGLETON" = 1 ]; then
         printf 'REFUSED: gh-axi requires a single nonempty value for each API method, input, jq, and template option.\n' >&2
         return 1

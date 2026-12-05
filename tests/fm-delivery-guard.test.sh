@@ -231,7 +231,11 @@ if [ "$*" = browse ] || [ "$*" = 'repo set-default --view' ]; then
     fi
   done
   if [ "$*" = browse ]; then
-    printf 'https://%s\n' "${default:-$preferred}"
+    if [ "${FAKE_GH_BROWSE_FIRST:-}" = 1 ]; then
+      printf 'https://%s\n' "$preferred"
+    else
+      printf 'https://%s\n' "${default:-$preferred}"
+    fi
     if [ -n "${GH_HOST:-}" ]; then
       if [ -n "${FAKE_GH_DEFAULT_AFTER_PIN:-}" ]; then
         git config remote."$FAKE_GH_DEFAULT_AFTER_PIN".gh-resolved base || exit 1
@@ -581,16 +585,31 @@ EOF
 
   git -C "$repo" remote set-url origin git@github.com:upstream/widgets.git \
     || fail "could not configure the unapproved origin for PR creation"
-  out=$(cd "$repo" && FM_HOME="$home" GH_AXI_LOG="$log" \
+  out=$(cd "$repo" && FM_HOME="$home" GH_AXI_LOG="$log" FAKE_GH_BROWSE_FIRST=1 \
     FM_DELIVERY_GUARD_ROOT="$ROOT" FM_REAL_GH_AXI="$fakebin/gh-axi" PATH="$fakebin:$PATH" \
-    "$GH_AXI_SHIM" pr create --head topic --title safe --body safe 2>&1); rc=$?
-  expect_code 0 "$rc" "PR creation should use the configured fork even when origin points elsewhere: $out"
+    env -u GH_REPO "$GH_AXI_SHIM" pr create --head topic --title safe --body safe 2>&1); rc=$?
+  expect_code 0 "$rc" "PR creation should use the configured fork even when browse selects upstream: $out"
   [ "$(cat "$log")" = "$expected" ] || fail "the shim changed the caller's implicit PR selector"
   : > "$log"
 
   git -C "$repo" config --unset remote.fork.gh-resolved || fail "could not clear the default repository"
   git -C "$repo" config remote.upstream.url git@github.com:captain/widgets.git \
     || fail "could not configure the approved first remote"
+  git -C "$repo" config remote.origin.gh-resolved base || fail "could not configure the unapproved PR default"
+  local action accounts="$home/create-accounts"
+  for shim in "$GH_SHIM" "$GH_AXI_SHIM"; do
+    for action in create new; do
+      if [ "$shim" = "$GH_AXI_SHIM" ] && [ "$action" = new ]; then continue; fi
+      out=$(cd "$repo" && FM_HOME="$home" GH_AXI_LOG="$log" GH_ACCOUNT_LOG="$accounts" FAKE_GH_BROWSE_FIRST=1 \
+        FM_DELIVERY_GUARD_ROOT="$ROOT" FM_REAL_GH_AXI="$fakebin/gh-axi" PATH="$fakebin:$PATH" \
+        env -u GH_HOST -u GH_REPO "$shim" pr "$action" --head topic --title safe --body safe 2>&1); rc=$?
+      expect_code 1 "$rc" "PR $action should refuse the configured default when browse selects the approved repository: $out"
+      assert_contains "$out" 'pull-request would write to github.com/upstream/widgets' "the guard missed the configured create default"
+      [ ! -e "$accounts" ] || fail "creation reached account lookup for an unapproved default"
+      [ ! -s "$log" ] || fail "creation reached the delegate for an unapproved default"
+    done
+  done
+  git -C "$repo" config --unset remote.origin.gh-resolved || fail "could not clear the unapproved PR default"
   if command -v python3 >/dev/null 2>&1; then
     out=$(cd "$repo" && FM_HOME="$home" GH_AXI_LOG="$log" GH_FORCE_TTY= GH_PROMPT_DISABLED= \
       FM_DELIVERY_GUARD_ROOT="$ROOT" PATH="$fakebin:$PATH" python3 - "$GH_SHIM" <<'PY_PTY'
@@ -621,7 +640,7 @@ PY_PTY
     || fail "could not configure the second host"
   git -C "$repo" config remote.enterprise.gh-resolved base || fail "could not set the Enterprise PR default"
   for shim in "$GH_SHIM" "$GH_AXI_SHIM"; do
-    out=$(cd "$repo" && FM_HOME="$home" GH_AXI_LOG="$log" \
+    out=$(cd "$repo" && FM_HOME="$home" GH_AXI_LOG="$log" FAKE_GH_BROWSE_FIRST=1 \
       FM_DELIVERY_GUARD_ROOT="$ROOT" FM_REAL_GH_AXI="$fakebin/gh-axi" PATH="$fakebin:$PATH" \
       "$shim" pr create --head topic --title safe --body safe 2>&1); rc=$?
     [ "$rc" -ne 0 ] || fail "pinning must preserve the original unapproved Enterprise default: $out"
@@ -1066,11 +1085,31 @@ SH
   expect_code 0 "$rc" "filtered wrapper reads should accept the documented --full option: $out"
   [ "$out" = 'upstream issue body' ] || fail "the wrapper did not return the native filtered result: $out"
   assert_contains "$(cat "$filter_log")" 'GET /repos/upstream/widgets/issues' "the wrapper did not call native gh"
-  out=$(printf '%s\n' 'read input' | PATH="$fixture_path" env -u GH_REPO "$GH_AXI_SHIM" api GET \
-    /repos/upstream/widgets/issues --input - --full 2>&1); rc=$?
-  expect_code 0 "$rc" "the existing native read fallback should accept --full: $out"
-  assert_contains "$out" 'read input' "native fallback lost the read input"
-  assert_not_contains "$out" 'arg=--full' "a wrapper-only flag reached native gh"
+  local version
+  for version in 0.1.30 0.1.31; do
+    out=$(printf '%s\n' 'read input' | PATH="$fixture_path" FAKE_GH_VERSION="$version" env -u GH_REPO "$GH_AXI_SHIM" api GET \
+      /repos/upstream/widgets/issues --input - --full 2>&1); rc=$?
+    if [ "$version" = 0.1.30 ]; then
+      expect_code 1 "$rc" "legacy stdin fallback must refuse unsupported --full: $out"
+      assert_not_contains "$out" 'delegated to' "unsupported --full reached native gh"
+    else
+      expect_code 0 "$rc" "legacy stdin fallback should adapt supported --full: $out"
+      assert_contains "$out" 'read input' "native fallback lost the read input"
+      assert_not_contains "$out" 'arg=--full' "a wrapper-only flag reached native gh"
+    fi
+    out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_VERSION="$version" "$GH_AXI_SHIM" api PATCH \
+      /repos/captain/widgets/pulls/7 --full 2>&1); rc=$?
+    if [ "$version" = 0.1.30 ]; then
+      expect_code 1 "$rc" "legacy GH_REPO fallback must refuse unsupported --full: $out"
+      assert_not_contains "$out" 'delegated to' "unsupported --full reached native gh"
+      [ ! -e "$GH_ACCOUNT_LOG" ] || fail "unsupported --full reached write account lookup"
+    else
+      expect_code 0 "$rc" "legacy GH_REPO fallback should adapt supported --full: $out"
+      assert_contains "$out" 'arg=PATCH' "native fallback lost the write method"
+      assert_not_contains "$out" 'arg=--full' "a wrapper-only flag reached native gh"
+      rm -f "$GH_ACCOUNT_LOG"
+    fi
+  done
   [ ! -e "$GH_ACCOUNT_LOG" ] || fail "a filtered wrapper read reached the write account check"
 
   for shim in "$GH_SHIM" "$GH_AXI_SHIM"; do
