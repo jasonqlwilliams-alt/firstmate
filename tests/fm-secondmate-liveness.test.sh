@@ -649,11 +649,14 @@ SH
 }
 
 test_sweep_names_herdr_tab_create_refusal_over_earlier_advisory() {
-  local w fb herdrfb out line
+  local w fb herdrfb jq_bin out line
+  jq_bin=$(type -P jq) || fail "jq is required for the Herdr liveness fixture"
+  case "$jq_bin" in /*) ;; *) jq_bin="$PWD/$jq_bin" ;; esac
   w=$(new_world 'sweep herdr-refusal')
   add_sm_home "$w" sm1 fmtest:w1:p9
   printf 'backend=herdr\n' >> "$w/home/state/sm1.meta"
   fb=$(make_toolchain "$w"); herdrfb=$(make_refusing_herdr "$w")
+  ln -s "$jq_bin" "$herdrfb/jq" || fail "could not expose jq to the Herdr liveness fixture"
 
   out=$(PATH="$herdrfb:$fb:$BASE_PATH" TMUX='' HERDR_ENV='' HERDR_PANE_ID='' HERDR_SESSION=fmtest \
     FM_BACKEND=herdr FM_HOME="$w/home" "$ROOT/bin/fm-bootstrap.sh" 2>&1)

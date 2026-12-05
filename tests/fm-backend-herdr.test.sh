@@ -1625,6 +1625,28 @@ test_create_task_husk_replacement_creates_before_closing() {
   [ -n "$close_line" ] || fail "expected a 'tab close' call in the log"
   [ "$create_line" -lt "$close_line" ] || fail "REGRESSION: the husk tab was closed (line $close_line) before (or at the same time as) the replacement tab was created (line $create_line) - risks deleting the whole workspace if the husk was its only tab"
   pass "fm_backend_herdr_create_task: creates the replacement tab BEFORE closing the husk tab, never the reverse"
+
+  printf '0\n' > "$resp/.count"
+  printf 'herdr: connection lost during verification\n' > "$resp/8.err"
+  printf '1\n' > "$resp/8.exit"
+  if out=$(PATH="$fb:$PATH" FM_HERDR_LOG="$log" FM_HERDR_RESPONSES="$resp" \
+    bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_create_task fmtest:w1 fm-order1 /tmp/proj' "$ROOT" 2>&1); then
+    fail "create_task accepted an unverified husk removal"
+  fi
+  assert_equals "error: could not verify herdr husk removal for tab 'fm-order1' in workspace w1 (session fmtest): herdr: connection lost during verification" \
+    "$out" "create_task lost the reason husk removal could not be verified"
+  pass "fm_backend_herdr_create_task: failed verification reports Herdr's diagnostic"
+
+  printf '0\n' > "$resp/.count"
+  printf 'herdr: connection lost while inspecting a duplicate\n' > "$resp/2.err"
+  printf '1\n' > "$resp/2.exit"
+  if out=$(PATH="$fb:$PATH" FM_HERDR_LOG="$log" FM_HERDR_RESPONSES="$resp" \
+    bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_create_task fmtest:w1 fm-order1 /tmp/proj' "$ROOT" 2>&1); then
+    fail "create_task accepted a duplicate whose panes could not be listed"
+  fi
+  assert_contains "${out%%$'\n'*}" "herdr: connection lost while inspecting a duplicate" \
+    "create_task lost the reason the duplicate could not be inspected"
+  pass "fm_backend_herdr_create_task: failed duplicate inspection reports Herdr's diagnostic"
 }
 
 test_create_task_creates_and_parses_ids() {
@@ -1632,9 +1654,10 @@ test_create_task_creates_and_parses_ids() {
   dir="$TMP_ROOT/create-task"; mkdir -p "$dir/responses"; log="$dir/log"; resp="$dir/responses"; : > "$log"
   printf '{"result":{"tabs":[]}}\n' > "$resp/1.out"
   printf '{"result":{"tab":{"tab_id":"w1:t2"},"root_pane":{"pane_id":"w1:p2"}}}\n' > "$resp/2.out"
+  printf 'herdr: successful create advisory\n' > "$resp/2.err"
   fb=$(make_herdr_fakebin "$dir")
   out=$( PATH="$fb:$PATH" FM_HERDR_LOG="$log" FM_HERDR_RESPONSES="$resp" \
-    bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_create_task fmtest:w1 fm-newtask /tmp/proj' "$ROOT" )
+    bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_create_task fmtest:w1 fm-newtask /tmp/proj' "$ROOT" 2>&1 )
   [ "$out" = "w1:t2 w1:p2" ] || fail "create_task should echo '<tab_id> <pane_id>', got '$out'"
   assert_contains "$(cat "$log")" $'\x1f''tab'$'\x1f''create'$'\x1f''--workspace'$'\x1f''w1'$'\x1f''--cwd'$'\x1f''/tmp/proj'$'\x1f''--label'$'\x1f''fm-newtask' \
     "create_task did not call tab create with workspace/cwd/label"
@@ -1714,11 +1737,14 @@ test_create_task_forwards_herdr_tab_create_diagnostic() {
   printf '{"result":{"tabs":[]}}\n' > "$resp/1.out"
   printf '\nherdr: socket closed\nsecond line\n' > "$resp/2.err"
   printf '1\n' > "$resp/2.exit"
+  : > "$dir/unusable-tmpdir"
   fb=$(make_herdr_fakebin "$dir")
-  out=$( PATH="$fb:$PATH" FM_HERDR_LOG="$dir/log" FM_HERDR_RESPONSES="$resp" \
-    bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_create_task fmtest:w1 fm-newtask /tmp/proj' "$ROOT" 2>&1 )
+  if out=$(PATH="$fb:$PATH" FM_HERDR_LOG="$dir/log" FM_HERDR_RESPONSES="$resp" TMPDIR="$dir/unusable-tmpdir" \
+    bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_create_task fmtest:w1 fm-newtask /tmp/proj' "$ROOT" 2>&1); then
+    fail "create_task succeeded after a tab-create refusal with an unusable TMPDIR"
+  fi
   assert_equals "error: herdr tab create for 'fm-newtask' in workspace w1 (session fmtest) failed: herdr: socket closed" \
-    "$out" "create_task did not forward the first nonblank plain-text diagnostic"
+    "$out" "create_task lost the first nonblank plain-text diagnostic with an unusable TMPDIR"
 
   dir="$TMP_ROOT/create-task-diag-silent"; mkdir -p "$dir/responses"; resp="$dir/responses"; : > "$dir/log"
   printf '{"result":{"tabs":[]}}\n' > "$resp/1.out"
@@ -1729,6 +1755,22 @@ test_create_task_forwards_herdr_tab_create_diagnostic() {
   assert_equals "error: herdr tab create for 'fm-newtask' in workspace w1 (session fmtest) failed: no diagnostic (herdr exit status 3)" \
     "$out" "create_task did not name the exit status of a silent herdr failure"
   pass "fm_backend_herdr_create_task: a failed tab create forwards herdr's own diagnostic"
+}
+
+test_create_task_forwards_herdr_tab_list_diagnostic() {
+  local dir resp fb out
+  dir="$TMP_ROOT/tab-list-diag"; mkdir -p "$dir/responses"; resp="$dir/responses"; : > "$dir/log"
+  printf '{"error":{"code":"server_not_running","message":"no herdr server is running"}}\n' > "$resp/1.err"
+  printf '1\n' > "$resp/1.exit"
+  fb=$(make_herdr_fakebin "$dir")
+  if out=$(PATH="$fb:$PATH" FM_HERDR_LOG="$dir/log" FM_HERDR_RESPONSES="$resp" \
+    bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_create_task fmtest:w1 fm-newtask /tmp/proj' "$ROOT" 2>&1); then
+    fail "create_task should fail when Herdr stops before the initial tab list"
+  fi
+  assert_equals "error: herdr tab list for 'fm-newtask' in workspace w1 (session fmtest) failed: server_not_running: no herdr server is running" \
+    "$out" "create_task did not forward the reason it could not list tabs"
+  assert_not_contains "$(cat "$dir/log")" $'tab\x1fcreate' "create_task operated after the initial tab list failed"
+  pass "fm_backend_herdr_create_task: a failed initial tab list reports Herdr's diagnostic"
 }
 
 test_container_ensure_forwards_herdr_workspace_create_diagnostic() {
@@ -5717,6 +5759,7 @@ test_create_task_husk_replacement_creates_before_closing
 test_create_task_creates_and_parses_ids
 test_create_task_creates_with_no_focus_flag
 test_create_task_forwards_herdr_tab_create_diagnostic
+test_create_task_forwards_herdr_tab_list_diagnostic
 test_container_ensure_forwards_herdr_workspace_create_diagnostic
 test_presentation_defaults_on_at_or_above_the_floor
 test_presentation_default_falls_back_below_the_floor

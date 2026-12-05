@@ -772,6 +772,22 @@ assert_contains "$refused_line" "respawn failed after remote endpoint missing on
 assert_contains "$refused_line" 'failed: workspace_not_found: fixture refused tab create' \
   "startup did not name Herdr's own tab-create diagnostic"
 pass "startup names a remote Herdr tab-create refusal rather than surrounding context"
+
+blocked_task_tmp="$TMP_ROOT/ios-tasktmp"
+mkdir -p "$blocked_task_tmp"
+: > "$blocked_task_tmp/gotmp"
+sed '/^tasktmp=/d' "$remote_route_meta" > "$TMP_ROOT/ios-blocked.meta"
+printf 'tasktmp=%s\n' "$blocked_task_tmp" >> "$TMP_ROOT/ios-blocked.meta"
+mv "$TMP_ROOT/ios-blocked.meta" "$remote_route_meta"
+BOOT_BLOCKED=$(LC_ALL=C remote_env "$ROOT/bin/fm-bootstrap.sh")
+rm -f "$blocked_task_tmp/gotmp"
+blocked_line=$(printf '%s\n' "$BOOT_BLOCKED" | grep '^SECONDMATE_LIVENESS: secondmate ios: respawn failed' || true)
+assert_contains "$blocked_line" 'respawn failed after remote endpoint missing on its configured host: mkdir:' \
+  "startup did not lead with the unprefixed remote launch refusal"
+assert_contains "$blocked_line" "$blocked_task_tmp/gotmp" "startup did not name the blocked directory"
+assert_contains "$blocked_line" '(error: remote host-local secondmate launch failed)' "startup omitted the remote launch context"
+pass "startup preserves the raw mkdir error before the remote launch wrapper"
+
 BOOT_RECYCLED=$(remote_env "$ROOT/bin/fm-bootstrap.sh")
 assert_not_contains "$BOOT_RECYCLED" 'SECONDMATE_LIVENESS: secondmate ios: respawn failed' \
   "startup failed to replace the recycled remote endpoint"
