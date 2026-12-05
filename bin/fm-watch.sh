@@ -1297,7 +1297,7 @@ replay_pause_resume() {  # <status-file> <reminder-scope> <status-file-identity>
     tail -c "+$((10#$size + 1))" "$statusf" 2>/dev/null | {
       while IFS= read -r line || [ -n "$line" ]; do
         [ -z "$verdict" ] || continue
-        case "$line" in *[![:space:]]*) ;; *) continue ;; esac
+        case "$line" in *:*) ;; *) continue ;; esac
         verb=$(status_line_verb "$line")
         case "$verb" in
           "$paused"|"$held") wait=$line; continue ;;

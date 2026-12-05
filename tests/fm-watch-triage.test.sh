@@ -4250,7 +4250,7 @@ SH
   export FM_HOME="$dir" FM_PAUSE_RESURFACE_SECS=240
   throttle="$state/.paused-resurfaced-$key"
   case "$mode" in
-    working) printf 'paused: waiting for the first release\n' ;;
+    working|colonless-done|colonless-working) printf 'paused: waiting for the first release\n' ;;
     resolved|*-read-error) printf 'paused [key=release]: waiting for the first release\n \t\n' ;;
     *) printf 'paused [key=release]: waiting for the first release\n' ;;
   esac > "$statusf"
@@ -4275,6 +4275,10 @@ SH
   case "$mode" in
     working) printf 'working: the first release landed\n' >> "$statusf" ;;
     keyed-working) printf 'working [key=release]: the first release landed\n' >> "$statusf" ;;
+    colonless-done|colonless-working) printf '%s\n' "${mode#colonless-}" >> "$statusf" ;;
+    colonless-paused)
+      printf '%s\n' paused 'done [key=release]: the first release landed' >> "$statusf"
+      ;;
     done)
       printf '%s\n' 'done [key=release]: the first release landed' \
         'paused [key=next]: waiting for a different release' >> "$statusf"
@@ -4335,13 +4339,15 @@ SH
   fi
   watch_bg "$state" "$fakebin" "$out"
   pid=$!
-  if [ "$mode" = replacement ] || [ "$mode" = poll-between ]; then
-    wait_for_exit "$pid" 150 || fail "[$backend] status from another phase delayed the direct replacement recheck"
-    pid=''
-    assert_contains "$(cat "$out")" 'awaiting external' "[$backend] the replacement wake was not a pause recheck"
-    pass "$backend: status from another phase preserves the immediate direct replacement recheck"
-    return 0
-  fi
+  case "$mode" in
+    replacement|poll-between|colonless-done|colonless-working)
+      wait_for_exit "$pid" 150 || fail "[$backend] $mode delayed the direct replacement recheck"
+      pid=''
+      assert_contains "$(cat "$out")" 'awaiting external' "[$backend] the replacement wake was not a pause recheck"
+      pass "$backend: $mode preserves the immediate direct replacement recheck"
+      return 0
+      ;;
+  esac
   for i in $(seq 1 300); do
     grep -q 'absorbed stale (paused' "$state/.watch-triage.log" 2>/dev/null && break
     kill -0 "$pid" 2>/dev/null \
@@ -6608,6 +6614,9 @@ test_secondmate_unpause_clears_pause_tracking
 test_zellij_secondmate_resume_restarts_pause_cadence || exit 1
 test_unobserved_resume_restarts_pause_cadence zellij resolved || exit 1
 test_unobserved_resume_restarts_pause_cadence zellij done || exit 1
+test_unobserved_resume_restarts_pause_cadence zellij colonless-done || exit 1
+test_unobserved_resume_restarts_pause_cadence zellij colonless-working || exit 1
+test_unobserved_resume_restarts_pause_cadence zellij colonless-paused || exit 1
 test_unobserved_resume_restarts_pause_cadence zellij new-log || exit 1
 test_unobserved_resume_restarts_pause_cadence zellij baseline-read-error || exit 1
 test_unobserved_resume_restarts_pause_cadence zellij suffix-read-error || exit 1
