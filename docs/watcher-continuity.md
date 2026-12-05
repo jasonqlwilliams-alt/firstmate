@@ -119,11 +119,11 @@ The 30-minute grace period starts when the first eligible Stop confirms and reco
 The alert comes at a later Stop, so the wait from absorption can exceed 30 minutes.
 Once the grace period has elapsed, a Stop that still finds the entry unfiled appends one `unfiled-work:` line to `turn-gap.log` in the effective home-local state directory.
 The `FM_TURN_GAP_LOG` override applies only to watcher-gap notices.
-The check is silent and leaves overdue alerts pending if it cannot append to the local log.
+The check stays silent if the local append fails and can retry the alert at a later eligible Stop.
 An existing log must be a regular file with a single hard link and no group or other Unix mode permissions, and the check refuses symlinks.
 Filing or removing the entry retires its record, and edits to the entry leave the original first-seen time and logged status intact.
-When a [Packet Router inbox](configuration.md#packet-router-inbox-configpacket-router-inbox) is configured at the local alert, the check also sends Eleusis an advisory ASCII note with the home label, the whole-minute age at that alert, and the generic label `unfiled data note`.
-The check logs the full batch of overdue entries and saves their pending delivery records before accessing the inbox.
+When a [Packet Router inbox](configuration.md#packet-router-inbox-configpacket-router-inbox) is configured at the local alert, the check queues an advisory ASCII note for Eleusis with the home label, the whole-minute age at that alert, and the generic label `unfiled data note`.
+The check finishes the batch of local log appends and saves pending delivery records for the logged alerts before probing the inbox.
 The home label uses the configured `FM_HOME` basename, including the link name for a symlinked home.
 Entry names stay in the home's private records.
 The check uses `cp -n` to publish a file staged in the home's private state directory.
@@ -132,15 +132,16 @@ A collision with different bytes advances the filename to the next numbered suff
 A new copy uses the publication attempt's creation time.
 A disk-full copy can leave a partial packet in the inbox for Packet Router to reject.
 The check never deletes or overwrites entries in the inbox.
-Delivery is at least once. The check confirms a packet by verifying its bytes in the inbox. If the packet is already gone when the check tries to verify it, the alert stays pending for a later Stop to retry under the next numbered attempt name. An early pickup can therefore result in a duplicate.
+The check confirms publication by verifying the packet's bytes in the inbox.
+If the router picks up the file before verification, the alert stays pending and a later attempt under the next numbered name can produce a duplicate.
 A later Stop can also copy the packet again if the hook exits before saving confirmation and Packet Router has already taken the packet.
 If a session reopens the home with a different `FM_HOME` basename after the copy and before the check saves completion, the changed home label can cause a retry under the next numbered attempt name.
 A stalled Packet Router mount can hold the Stop hook's session-publication lock and delay session start until the inbox operation returns.
-While the entry remains unfiled, later Stops retry a failed packet copy without repeating the local alert.
-Each failed attempt logs `unfiled-work packet not written:` when the local log is writable.
+While the entry remains unfiled and an inbox is configured, later eligible Stops retry pending publication without repeating the local alert, including after an interrupted inbox lookup.
+The check reports packet publication errors as `unfiled-work packet not written:` when the local log is writable.
 Alerts recorded without a configured inbox stay log-only after an inbox is configured.
 
-The [unfiled-work regression](../tests/fm-unfiled-work-check.test.sh) covers timing, filing evidence, log handling, Eleusis delivery and recovery, and session ownership.
+The [unfiled-work regression](../tests/fm-unfiled-work-check.test.sh) covers timing, filing evidence, log handling, the Eleusis packet write, local batch recovery after an inbox lookup fails, and session ownership.
 
 ## Recorded endpoint loss
 

@@ -463,9 +463,10 @@ For URGENT-ALERT packets, an absent, empty, or unreadable file or a non-absolute
 `bin/fm-urgent-alert.sh` is the single owner of the URGENT-ALERT packet shape and best-effort write; a configured inbox that is missing or cannot take the packet prints one `actionable:` stderr line, and packet write failure never fails the hold.
 The first non-comment, non-blank line is the directory path.
 The same inbox path is the Eleusis publish plane for `bin/fm-system-state-card.sh`: when configured, that generator drops a named-C: packet asking Eleusis to write Packet Router `Evidence/SYSTEM_STATE.md`.
-`bin/fm-urgent-alert.sh` remains the owner of URGENT-ALERT packets; the system-state script header owns its own packet shape and no-op when the inbox is absent.
-The Claude unfiled-work Stop check drops one Eleusis note packet there per overdue alert; [watcher continuity](watcher-continuity.md#unfiled-work-alert) owns that behavior, and an unconfigured home stays log-only.
-[`bin/fm-packet-router-lib.sh`](../bin/fm-packet-router-lib.sh) owns the shared read of this setting for both writers.
+The system-state script header owns its packet shape and no-op when the inbox is absent.
+The [Claude unfiled-work alert](watcher-continuity.md#unfiled-work-alert) also uses this inbox.
+For the Continuum inbox, use the Firstmate host's path to `C:\Continuum\_PacketRouter\inbox\new`.
+[`bin/fm-packet-router-lib.sh`](../bin/fm-packet-router-lib.sh) supplies the setting to the urgent alert and unfiled-work check.
 Charted Next helper requests use the same Packet Router transport through [Bearings assignment routing](#bearings-assignment-routing).
 
 ## Bearings assignment routing
