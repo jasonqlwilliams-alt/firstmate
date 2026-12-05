@@ -775,8 +775,58 @@ test_return_reports_pending_and_unconfirmed_delivery() {
   pass "catch-up reports unsent notifications and final unconfirmed delivery"
 }
 
+test_return_retains_escalations_until_published() {
+  local dir buffer gate out rc
+  dir="$TMP_ROOT/delivery-evidence-retry"
+  install_runner "$dir"
+  buffer="$dir/home/state/.subsuper-escalations"
+  gate="$dir/home/state/.afk-return-catchup"
+  printf '%s\n' 'superseded digest after submission' > "$buffer"
+  mkdir "$buffer.prepared"
+
+  rc=0
+  out=$(run_return "$dir" begin) || rc=$?
+  [ "$rc" -eq 3 ] && [ -f "$gate" ] || fail "unreadable remainder should gate catch-up: $out"
+  [ -d "$buffer.prepared" ] && [ -s "$buffer" ] || fail "unreadable remainder lost delivery records"
+  assert_contains "$out" 'could not read escalation buffer' 'return did not report the unreadable remainder'
+
+  rmdir "$buffer.prepared"
+  printf '%s\n' 'first pending wake' 'second pending wake' > "$buffer.prepared"
+  : > "$buffer.unconfirmed"
+  cat > "$dir/fail-evidence" <<'SH'
+printf() {
+  case "$FM_TEST_RETURN_FAILURE:$1" in
+    'append:%s\n')
+      [ "${2:-}" != $'evidence\tescalation\tfirst pending wake' ] || return 1 ;;
+    'publish:catch-up %s: %s\n')
+      [ "$2:$3" != 'escalation:first pending wake' ] || return 1 ;;
+  esac
+  builtin printf "$@"
+}
+SH
+  rc=0
+  out=$(FM_TEST_RETURN_FAILURE=append BASH_ENV="$dir/fail-evidence" run_return "$dir" check) || rc=$?
+  [ "$rc" -eq 3 ] && [ -f "$gate" ] || fail "failed evidence append should gate catch-up: $out"
+  [ -s "$buffer.prepared" ] && [ -s "$buffer" ] || fail "failed append lost delivery records"
+  assert_contains "$out" 'could not record escalation evidence' 'return did not report the failed append'
+
+  rc=0
+  out=$(FM_TEST_RETURN_FAILURE=publish BASH_ENV="$dir/fail-evidence" run_return "$dir" check) || rc=$?
+  [ "$rc" -eq 3 ] && [ -f "$gate" ] || fail "partial publication should gate catch-up: $out"
+  [ -s "$buffer.prepared" ] && [ -s "$buffer" ] && [ -e "$buffer.unconfirmed" ] || fail "partial publication lost delivery records"
+
+  out=$(run_return "$dir" check) || fail "return did not recover the prepared remainder: $out"
+  assert_contains "$out" 'catch-up escalation: first pending wake' 'retry lost the first pending wake'
+  assert_contains "$out" 'catch-up escalation: second pending wake' 'retry lost the second pending wake'
+  assert_contains "$out" 'catch-up escalation: Delivery of the previous digest was unconfirmed.' 'retry lost the unconfirmed delivery note'
+  assert_not_contains "$out" 'superseded digest after submission' 'retry published the old buffer over the prepared remainder'
+  [ ! -e "$buffer.prepared" ] && [ ! -e "$buffer" ] && [ ! -e "$gate" ] || fail "published evidence left delivery records or the gate behind"
+  pass 'return keeps catch-up gated until the prepared escalations can be published'
+}
+
 test_return_gate_owns_remediation_and_reports_catchup_to_bearings
 test_return_reports_pending_and_unconfirmed_delivery
+test_return_retains_escalations_until_published
 test_explicit_reclassification_requires_durable_reason
 test_captain_decision_does_not_masquerade_as_firstmate_blocker
 test_evidence_publication_failure_preserves_wake_for_redrain

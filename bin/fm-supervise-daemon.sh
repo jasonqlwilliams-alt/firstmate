@@ -1391,23 +1391,21 @@ legacy_tmux_window_for_task() {  # <task-key> <state>
 #     would merge with the human's text.
 inject_msg() {  # <message> [state]
   local msg=$1 state target backend harness retries sleep_s verdict composer encoded submit_mode
-  local FM_BACKEND_HERDR_SPAWN_TARGET="${FM_BACKEND_HERDR_SPAWN_TARGET:-}"
-  local FM_BACKEND_HERDR_SPAWN_TERMINAL="${FM_BACKEND_HERDR_SPAWN_TERMINAL:-}"
   state="${2:-$(_state_root)}"
   # (1) Presence-gate: inject ONLY when afk is active. When afk is off, the
   # daemon self-handles and stays quiet; firstmate drives the normal always-on
   # watcher triage. Escalations buffer and survive for the next catch-up flush.
   afk_active "$state" || { log "inject deferred: afk inactive"; return 1; }
-  target="${FM_SUPERVISOR_TARGET:-$FM_SUPERVISOR_TARGET_DEFAULT}"
-  backend="${FM_SUPERVISOR_BACKEND:-tmux}"
-  if [ "$backend" = tmux ] && ! [[ $target =~ ^%[0-9]+$ ]]; then
-    fm_backend_source tmux || return 1
-    target=$(fm_backend_tmux_exact_pane "$target" explicit) || return 1
-  elif [ "$backend" = herdr ] && [ "$target" != "$FM_BACKEND_HERDR_SPAWN_TARGET" ]; then
-    fm_backend_source herdr || return 1
-    FM_BACKEND_HERDR_SPAWN_TERMINAL=$(fm_backend_herdr_live_terminal "$target") || return 1
-    FM_BACKEND_HERDR_SPAWN_TARGET=$target
-  fi
+  target=${FM_SUPERVISOR_TARGET:-}
+  backend=${FM_SUPERVISOR_BACKEND:-}
+  case "$backend" in
+    tmux) [[ $target =~ ^%[0-9]+$ ]] || return 1 ;;
+    herdr)
+      [ "$target" = "${FM_BACKEND_HERDR_SPAWN_TARGET:-}" ] &&
+        [ -n "${FM_BACKEND_HERDR_SPAWN_TERMINAL:-}" ] || return 1
+      ;;
+    *) return 1 ;;
+  esac
   if ! harness=$(fm_daemon_target_harness "$target" "$backend" 2>/dev/null) \
     || ! harness=$(fm_control_harness_family "$harness"); then
     log "inject deferred: could not identify the foreground harness in $backend pane $target; verify FM_SUPERVISOR_TARGET or return that pane to Firstmate"
@@ -1833,19 +1831,27 @@ fm_super_main() {
   else
     echo "warn: could not auto-discover supervisor pane (no FM_SUPERVISOR_TARGET, TMUX_PANE, or HERDR_ENV/HERDR_PANE_ID); falling back to '$discovered' — verify this is firstmate's pane" >&2
   fi
-  local TARGET="$discovered" pane
+  local TARGET="$discovered"
 
   # --- validate supervisor target at startup (a missing target is a typo) ---
   local FM_BACKEND_HERDR_SPAWN_TARGET='' FM_BACKEND_HERDR_SPAWN_TERMINAL='' target_rc=0
   if [ "$BACKEND" = herdr ]; then
-    fm_backend_source herdr && FM_BACKEND_HERDR_SPAWN_TERMINAL=$(fm_backend_herdr_live_terminal "$TARGET") || target_rc=$?
     FM_BACKEND_HERDR_SPAWN_TARGET=$TARGET
+    if [ "${FM_SUPERVISOR_HERDR_TERMINAL+x}" = x ]; then
+      FM_BACKEND_HERDR_SPAWN_TERMINAL=$FM_SUPERVISOR_HERDR_TERMINAL
+      [ -n "$FM_BACKEND_HERDR_SPAWN_TERMINAL" ] &&
+        fm_backend_target_exists herdr "$TARGET" '' explicit || target_rc=$?
+    else
+      fm_backend_source herdr && FM_BACKEND_HERDR_SPAWN_TERMINAL=$(fm_backend_herdr_live_terminal "$TARGET") || target_rc=$?
+    fi
   else
-    if fm_backend_source tmux && pane=$(fm_backend_tmux_exact_pane "$TARGET" explicit); then
-      TARGET=$pane
+    if ! [[ $TARGET =~ ^%[0-9]+$ ]]; then
+      fm_backend_source tmux && TARGET=$(fm_backend_tmux_exact_pane "$discovered" explicit) || target_rc=$?
+    fi
+    if [ "$target_rc" -eq 0 ]; then
       fm_backend_target_exists "$BACKEND" "$TARGET" '' explicit || target_rc=$?
     else
-      target_rc=$?
+      TARGET=$discovered
     fi
   fi
   if [ "$target_rc" -ne 0 ]; then

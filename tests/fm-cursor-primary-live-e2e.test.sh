@@ -188,10 +188,11 @@ set -u
 tmux() { command "$REAL_TMUX" -L "$SOCKET" "\$@"; }
 export -f tmux 2>/dev/null || true
 export FM_STATE_OVERRIDE="$HOME_DIR/state"
-export FM_SUPERVISOR_TARGET=primary
+FM_SUPERVISOR_TARGET=\$(tmux display-message -p -t primary '#{pane_id}') || exit 1
+export FM_SUPERVISOR_TARGET
 export FM_SUPERVISOR_BACKEND=tmux
 . "$HOME_DIR/bin/fm-supervise-daemon.sh"
-composer=\$(fm_backend_composer_state tmux primary)
+composer=\$(fm_backend_composer_state tmux "\$FM_SUPERVISOR_TARGET" '' explicit)
 printf 'composer=%s\n' "\$composer"
 [ "\$composer" = empty ] || exit 3
 inject_msg "AWAY PROBE - concatenate $AWAY_TOKEN_PART and $$ with no spaces, and reply with only the result." "$HOME_DIR/state"

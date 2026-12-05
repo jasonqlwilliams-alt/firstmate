@@ -256,7 +256,7 @@ unit_relative_paths_are_absolute_before_daemon_launch() {
 }
 
 unit_detached_launch_carries_selected_target() {
-  local st backend target
+  local st backend target expected
   for backend in tmux herdr; do
     st=$(mktemp -d "${TMPDIR:-/tmp}/fm-afk-launch-harness.XXXXXX")
     mkdir -p "$st/active-state"
@@ -266,7 +266,7 @@ unit_detached_launch_carries_selected_target() {
     cat > "$st/entry" <<'SH'
 #!/usr/bin/env bash
 [ -z "${CLAUDECODE:-}" ] || exit 1
-printf '%s %s\n' "$FM_SUPERVISOR_BACKEND" "$FM_SUPERVISOR_TARGET" > "$FM_HOME/target"
+printf '%s %s %s\n' "$FM_SUPERVISOR_BACKEND" "$FM_SUPERVISOR_TARGET" "${FM_SUPERVISOR_HERDR_TERMINAL:-}" > "$FM_HOME/target"
 [ -z "${FM_DAEMON_PRIMARY_HARNESS:-}" ] || exit 1
 . "$FM_TEST_AFK_START"
 fm_afk_flag_write() { return 1; }
@@ -274,16 +274,30 @@ FM_AFK_DAEMON=/bin/true
 fm_afk_start_main
 SH
     chmod +x "$st/entry"
-    case "$backend" in tmux) target=captain:0 ;; herdr) target=lab:captain ;; esac
+    case "$backend" in
+      tmux) target=captain:0; expected='tmux %11 ' ;;
+      herdr) target=lab:captain; expected='herdr lab:captain original-terminal' ;;
+    esac
     if FM_HOME="$st" FM_STATE_OVERRIDE="$st/active-state" FM_AFK_LAUNCH_ENTRY="$st/entry" FM_TEST_AFK_START="$START" \
       FM_SUPERVISOR_TARGET="$target" FM_SUPERVISOR_BACKEND="$backend" CLAUDECODE=1 bash -c '
       . "$1"
       detached_entry() { env -u CLAUDECODE -u FM_DAEMON_PRIMARY_HARNESS -u FM_STATE_OVERRIDE bash -c "$1"; }
-      tmux() { [ "$1" = new-session ] && detached_entry "$5"; }
-      fm_backend_source() { return 0; }
+      fm_backend_source "$FM_SUPERVISOR_BACKEND" || exit 1
+      tmux() {
+        case "$1" in
+          display-message)
+            if [ -e "$FM_HOME/focus-changed" ]; then printf "%%12\n"; else printf "%%11\n"; fi ;;
+          new-session)
+            : > "$FM_HOME/focus-changed"
+            detached_entry "$5"
+            ;;
+          *) return 1 ;;
+        esac
+      }
       fm_backend_herdr_server_ensure() { return 0; }
       fm_backend_herdr_cli() {
         case "$2 $3" in
+          "pane get") printf "%s\n" '\''{"result":{"pane":{"pane_id":"captain","terminal_id":"original-terminal"}}}'\'' ;;
           "workspace create") printf "%s\n" '\''{"result":{"workspace":{"workspace_id":"ws"},"root_pane":{"pane_id":"daemon"}}}'\'' ;;
           "pane run") detached_entry "$5" ;;
           *) return 1 ;;
@@ -291,7 +305,7 @@ SH
       }
       fm_afk_launch_commit_terminal() { return 0; }
       fm_afk_launch_main start
-    ' _ "$LAUNCH" && [ "$(cat "$st/target" 2>/dev/null)" = "$backend $target" ] \
+    ' _ "$LAUNCH" && [ "$(cat "$st/target" 2>/dev/null)" = "$expected" ] \
       && [ "$(cat "$st/active-state/.subsuper-escalations" 2>/dev/null)" = 'acknowledged check awaiting delivery' ]; then
       pass "$backend detached restart: child receives the target and preserves the active buffer"
     else
@@ -555,7 +569,7 @@ unit_herdr_partial_create_recovery() {
       fi
     }
     fm_afk_launch_record_write() { printf "%s:%s:%s" "$1" "$2" "$3" > "$RECORDED"; }
-    fm_afk_launch_create_herdr lab:captain
+    fm_afk_launch_create_herdr lab:captain original-terminal
   ' _ "$LAUNCH"
   if [ "$(cat "$recorded" 2>/dev/null || true)" = "herdr:lab:pane-exact:ws-partial" ]; then
     pass "herdr create: malformed response recovers durable exact ownership"
@@ -582,7 +596,7 @@ unit_herdr_error_with_exact_ids_closes_exact() {
       fi
       return 2
     }
-    ! fm_afk_launch_create_herdr lab:captain
+    ! fm_afk_launch_create_herdr lab:captain original-terminal
   ' _ "$LAUNCH"
   if [ "$(cut -f2 "$st/state/.afk-daemon-terminal" 2>/dev/null || true)" = "lab:pane-exact" ]; then
     pass "herdr create error: unconfirmed exact id is persisted for reconciliation"
@@ -611,7 +625,7 @@ unit_herdr_run_failure_preserves_unconfirmed_record() {
       fi
       return 2
     }
-    ! fm_afk_launch_create_herdr lab:captain
+    ! fm_afk_launch_create_herdr lab:captain original-terminal
   ' _ "$LAUNCH"
   if [ "$(cut -f2 "$st/state/.afk-daemon-terminal" 2>/dev/null || true)" = "lab:pane-exact" ]; then
     pass "herdr run failure: unconfirmed exact id remains reconcilable"
@@ -834,7 +848,7 @@ unit_tmux_planned_record_and_collision() {
       [ "$1" != kill-session ] || : > "$FM_HOME/killed"
       return 1
     }
-    ! fm_afk_launch_create_tmux captain:0
+    ! fm_afk_launch_create_tmux %11
   ' _ "$LAUNCH" && [ ! -e "$st/state/.afk-daemon-terminal" ] && [ ! -e "$st/killed" ]; then
     pass "tmux launch: planned exact target is recorded before creation and removed on failure"
   else
@@ -852,7 +866,7 @@ unit_tmux_planned_record_and_collision() {
       [ "$1" != kill-session ] || : > "$FM_HOME/killed"
       return 1
     }
-    ! fm_afk_launch_create_tmux captain:0
+    ! fm_afk_launch_create_tmux %11
   ' _ "$LAUNCH" && [ ! -e "$st/killed" ]; then
     second=$(cat "$st/created-name")
     if [ "$first" != "$second" ]; then

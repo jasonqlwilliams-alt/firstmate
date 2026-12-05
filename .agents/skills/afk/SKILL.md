@@ -256,6 +256,7 @@ These properties must hold:
 
 - The daemon leaves every presented wake durable until routing completes and post-handling acknowledgement succeeds, so interruption replays the same work to the daemon or its successor.
   If acknowledgement fails and the retried wake surfaces a newer status with identical text, the daemon can coalesce those occurrences into one digest item.
+- If the daemon observes submission but cannot rename the staged remainder into place before shutdown, restart can submit the original batch again and return catch-up can report it as pending.
 - Wedge detection is bounded-latency, not lossy.
 - Declared external waits are rechecked on a separate, bounded, condition-aware cadence rather than being mislabeled as wedges; items held for the captain are not rechecked while the posture record exists.
 - The catch-all scan backs up the keyword classifier.

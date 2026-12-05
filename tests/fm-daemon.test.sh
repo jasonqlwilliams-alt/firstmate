@@ -28,6 +28,8 @@ TMP_ROOT=$(fm_test_tmproot fm-daemon-tests)
 # primary. Claude injection runs against a real stand-in below, and cases
 # that need another primary set it themselves.
 FM_TEST_DAEMON_HARNESS=opencode
+FM_SUPERVISOR_BACKEND=tmux
+FM_SUPERVISOR_TARGET=%1
 fm_daemon_target_harness() { printf '%s' "$FM_TEST_DAEMON_HARNESS"; }
 
 test_afk_start_refuses_when_flag_cannot_be_written() {
@@ -3416,7 +3418,7 @@ test_inject_msg_herdr_busy_guard_defers() {
   afk_enter "$state"
   (
     fm_backend_source herdr
-    fm_backend_herdr_live_terminal() { [ "$1" = "default:w1:p2" ] || fail "unexpected target: $1"; printf 'term-fixture'; }
+    FM_BACKEND_HERDR_SPAWN_TARGET=default:w1:p2 FM_BACKEND_HERDR_SPAWN_TERMINAL=term-fixture
     pane_is_busy() { return 0; }
     fm_backend_composer_state() { fail "composer_state should not be consulted once the busy-guard already deferred"; }
     fm_backend_send_text_submit() { fail "send_text_submit should not run when the busy-guard defers"; }
@@ -3434,7 +3436,7 @@ test_inject_msg_herdr_composer_guard_defers() {
   afk_enter "$state"
   (
     fm_backend_source herdr
-    fm_backend_herdr_live_terminal() { printf 'term-fixture'; }
+    FM_BACKEND_HERDR_SPAWN_TARGET=default:w1:p2 FM_BACKEND_HERDR_SPAWN_TERMINAL=term-fixture
     pane_is_busy() { return 1; }
     fm_backend_composer_state() { [ "$1" = herdr ] && [ "$2" = "default:w1:p2" ] || fail "unexpected composer_state args: $1 $2"; printf 'pending'; }
     fm_backend_send_text_submit() { fail "send_text_submit should not run when the composer-guard defers"; }
@@ -3452,8 +3454,9 @@ test_inject_msg_herdr_pane_gone_defers() {
   afk_enter "$state"
   (
     fm_backend_source herdr
-    fm_backend_herdr_live_terminal() { return 1; }
-    pane_is_busy() { fail "busy guard should not be consulted once the pane-exists check already failed"; }
+    FM_BACKEND_HERDR_SPAWN_TARGET=default:w1:gone FM_BACKEND_HERDR_SPAWN_TERMINAL=term-gone
+    fm_daemon_target_harness() { return 1; }
+    pane_is_busy() { fail "busy guard should not be consulted once foreground detection failed"; }
     fm_backend_send_text_submit() { fail "send_text_submit should not run when the pane does not exist"; }
     if FM_SUPERVISOR_BACKEND=herdr FM_SUPERVISOR_TARGET="default:w1:gone" inject_msg "hello" "$state"; then
       fail "inject_msg should defer when the herdr target does not exist"
@@ -3469,7 +3472,7 @@ test_inject_msg_herdr_submits_through_backend_dispatch() {
   afk_enter "$state"
   (
     fm_backend_source herdr
-    fm_backend_herdr_live_terminal() { printf 'term-fixture'; }
+    FM_BACKEND_HERDR_SPAWN_TARGET=default:w1:p2 FM_BACKEND_HERDR_SPAWN_TERMINAL=term-fixture
     pane_is_busy() { return 1; }
     fm_backend_composer_state() { printf 'empty'; }
     fm_backend_send_text_submit() {
@@ -3495,7 +3498,7 @@ test_inject_msg_defers_on_dead_shell_unknown() {
   afk_enter "$state"
   (
     fm_backend_source herdr
-    fm_backend_herdr_live_terminal() { printf 'term-fixture'; }
+    FM_BACKEND_HERDR_SPAWN_TARGET=default:w1:p2 FM_BACKEND_HERDR_SPAWN_TERMINAL=term-fixture
     pane_is_busy() { return 1; }
     fm_backend_composer_state() { printf 'unknown'; }
     fm_backend_send_text_submit() { fail "send_text_submit must NOT run when the composer is a dead shell (unknown)"; }
@@ -3513,7 +3516,7 @@ test_inject_msg_defers_on_unrecognized_composer_state() {
   afk_enter "$state"
   (
     fm_backend_source herdr
-    fm_backend_herdr_live_terminal() { printf 'term-fixture'; }
+    FM_BACKEND_HERDR_SPAWN_TARGET=default:w1:p2 FM_BACKEND_HERDR_SPAWN_TERMINAL=term-fixture
     pane_is_busy() { return 1; }
     fm_backend_composer_state() { printf 'future-state'; }
     fm_backend_send_text_submit() { fail "send_text_submit must not run for an unrecognized composer state"; }
@@ -3610,7 +3613,7 @@ SH
   chmod +x "$dir/bin/tmux"
   trap 'if [ -n "$daemon_pid" ]; then kill "$daemon_pid" 2>/dev/null || true; wait_for_exit "$daemon_pid" 100 || true; fi
     PATH="$dir/bin:$PATH" tmux kill-server 2>/dev/null || true' EXIT
-  for kind in missing-window empty window-id dialog draft dialog-after-typing unidentified unconfirmed; do
+  for kind in missing-pane empty dialog draft dialog-after-typing unidentified unconfirmed; do
     keys="$dir/$kind.keys"
     : > "$keys"
     if [ "$kind" = dialog ]; then
@@ -3635,12 +3638,9 @@ SH
     event="event $kind: done: PR 1"
     target=$pane
     if [ "$kind" = empty ]; then
-      target="$kind:0"
       event=$'done: PR 1\tmerged'
-    elif [ "$kind" = window-id ]; then
-      target=$(PATH="$dir/bin:$PATH" tmux display-message -p -t "$pane" '#{window_id}')
-    elif [ "$kind" = missing-window ]; then
-      target=@99999
+    elif [ "$kind" = missing-pane ]; then
+      target=%99999
     fi
     escalate_add "$state" "$event"
     afk_enter "$state"
@@ -3659,11 +3659,9 @@ SH
     out=$(PATH="$dir/bin:$PATH" FM_DAEMON_PRIMARY_HARNESS=opencode CLAUDECODE=1 FM_SUPERVISOR_BACKEND=tmux \
       FM_SUPERVISOR_TARGET="$target" FM_ESCALATE_BATCH_SECS=0 escalate_flush "$state" 2>&1) || true
     case "$kind" in
-      empty|window-id)
+      empty)
         grep -F 'away-supervisor' "$keys" >/dev/null || fail "Claude primary did not receive the digest: $out"
-        if [ "$kind" = empty ]; then
-          assert_contains "$(cat "$keys")" 'done: PR 1 merged' 'the delivered digest did not render the tab as a space'
-        fi
+        assert_contains "$(cat "$keys")" 'done: PR 1 merged' 'the delivered digest did not render the tab as a space'
         [ "$(tr -cd '\r' < "$keys" | wc -c | tr -d ' ')" = 1 ] || fail 'Claude primary digest should submit with exactly one Enter'
         [ ! -s "$state/.subsuper-escalations" ] || fail 'a delivered Claude digest stayed buffered'
         ;;
@@ -3690,10 +3688,11 @@ SH
   : > "$dir/other.keys"
   PATH="$dir/bin:$PATH" tmux new-session -d -s pinned -n supervisor -x 260 -y 40 \
     "'$dir/claude' '$keys'" || fail 'could not create the supervisor fixture'
+  target=$(PATH="$dir/bin:$PATH" tmux display-message -p -t pinned:supervisor '#{window_id}')
   rm -f "$state/.subsuper-escalations"
   escalate_add "$state" 'first digest for the supervisor'
   PATH="$dir/bin:$PATH" FM_HOME="$dir" FM_STATE_OVERRIDE="$state" FM_SUPERVISOR_BACKEND=tmux \
-    FM_SUPERVISOR_TARGET=pinned:supervisor FM_ESCALATE_BATCH_SECS=0 FM_HOUSEKEEPING_TICK=0 \
+    FM_SUPERVISOR_TARGET="$target" FM_ESCALATE_BATCH_SECS=0 FM_HOUSEKEEPING_TICK=0 \
     FM_POLL=1 FM_HEARTBEAT=999999 FM_CHECK_INTERVAL=999999 "$DAEMON" > "$dir/pinned.out" 2>&1 &
   daemon_pid=$!
   for ((i=0; i<120; i++)); do
@@ -3718,6 +3717,7 @@ SH
 test_herdr_claude_flush_retains_only_pre_enter_deferrals() (
   # shellcheck source=bin/fm-supervise-daemon.sh
   . "$DAEMON"
+  fm_backend_source herdr || fail 'could not load the Herdr fixture adapter'
   local dir state LOG rc=0 daemon_pid='' i
   dir=$(make_supercase herdr-claude-flush)
   state="$dir/state"
@@ -3728,6 +3728,7 @@ test_herdr_claude_flush_retains_only_pre_enter_deferrals() (
   trap 'if [ -n "$daemon_pid" ]; then kill "$daemon_pid" 2>/dev/null || true; wait_for_exit "$daemon_pid" 100 || true; fi
     kill "$FM_TEST_HERDR_AGENT_PID" 2>/dev/null || true' EXIT
   export FM_TEST_HERDR_FIXTURE="$dir" FM_SUPERVISOR_BACKEND=herdr FM_SUPERVISOR_TARGET=away-fixture:p1
+  local FM_BACKEND_HERDR_SPAWN_TARGET=$FM_SUPERVISOR_TARGET FM_BACKEND_HERDR_SPAWN_TERMINAL=term-p1
   export FM_INJECT_CONFIRM_RETRIES=1 FM_INJECT_CONFIRM_SLEEP=0 FM_BACKEND_HERDR_SUBMIT_MIN_SLEEP=0
   cat > "$dir/fakebin/herdr" <<'SH'
 #!/usr/bin/env bash
@@ -3834,6 +3835,19 @@ SH
     daemon_pid=$!
   }
   : > "$dir/keys"
+  escalate_add "$state" 'digest bound before the detached child starts'
+  : > "$dir/replacement"
+  export FM_SUPERVISOR_HERDR_TERMINAL=term-p1
+  start_herdr_daemon
+  rc=0
+  wait_for_exit "$daemon_pid" || rc=$?
+  daemon_pid=''
+  expect_code 1 "$rc" 'detached Herdr startup with a reused pane ID'
+  [ ! -s "$dir/keys" ] || fail 'a replacement Herdr terminal received the digest'
+  assert_contains "$(cat "$state/.subsuper-escalations")" 'digest bound before the detached child starts' 'failed startup lost the digest'
+  rm -f "$dir/replacement" "$state/.subsuper-escalations" "$state/.subsuper-escalations.since"
+  pass 'detached Herdr startup verifies its original terminal identity'
+
   rm -f "$dir/readback-pending"
   queue_check term-during-readback || fail 'could not queue the shutdown fixture wake'
   start_herdr_daemon after
@@ -3845,6 +3859,7 @@ SH
   kill -TERM "$daemon_pid" || fail 'could not stop the daemon during readback'
   wait_for_exit "$daemon_pid" 140 || fail 'the daemon did not finish its shutdown'
   daemon_pid=''
+  unset FM_SUPERVISOR_HERDR_TERMINAL
   [ ! -s "$state/.wake-queue" ] || fail 'the submitted check wake was left replayable at shutdown'
   [ ! -s "$state/.subsuper-escalations" ] || fail 'shutdown left the uncertain batch buffered'
 

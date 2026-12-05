@@ -76,9 +76,9 @@ append_evidence() {  # <kind> <text> <file>
   [ -n "$text" ] || return 0
   while IFS= read -r line || [ -n "$line" ]; do
     [ -n "$line" ] || continue
-    clean=$(printf '%s' "$line" | clean_field)
-    record=$(printf 'evidence\t%s\t%s' "$kind" "$clean")
-    grep -Fqx "$record" "$file" 2>/dev/null || printf '%s\n' "$record" >> "$file"
+    clean=$(printf '%s' "$line" | clean_field) || return 1
+    record=$(printf 'evidence\t%s\t%s' "$kind" "$clean") || return 1
+    grep -Fqx "$record" "$file" 2>/dev/null || printf '%s\n' "$record" >> "$file" || return 1
   done <<EOF
 $text
 EOF
@@ -231,7 +231,7 @@ print_evidence() {  # <file>
   local file=$1 kind text
   while IFS="$(printf '\t')" read -r tag kind text; do
     [ "$tag" = evidence ] || continue
-    printf 'catch-up %s: %s\n' "$kind" "$text"
+    printf 'catch-up %s: %s\n' "$kind" "$text" || return 1
   done < "$file"
 }
 
@@ -648,10 +648,17 @@ EOF
   if [ -e "$escalation_buffer.unconfirmed" ]; then
     append_evidence escalation "$FM_AFK_UNCONFIRMED_DELIVERY_NOTE" "$evidence" || lifecycle_ok=0
   fi
-  if [ -e "$escalation_buffer.prepared" ]; then escalation_buffer+=.prepared; fi
-  if [ -s "$escalation_buffer" ]; then
-    escalations=$(fm_afk_escalation_text < "$escalation_buffer" 2>/dev/null || true)
-    append_evidence escalation "$escalations" "$evidence"
+  if [ -e "$escalation_buffer.prepared" ] || [ -L "$escalation_buffer.prepared" ]; then
+    escalation_buffer+=.prepared
+  fi
+  if [ -e "$escalation_buffer" ] || [ -L "$escalation_buffer" ]; then
+    if [ ! -f "$escalation_buffer" ] || ! escalations=$(fm_afk_escalation_text < "$escalation_buffer"); then
+      printf 'fm-afk-return: could not read escalation buffer %s\n' "$escalation_buffer" >&2
+      lifecycle_ok=0
+    elif ! append_evidence escalation "$escalations" "$evidence"; then
+      printf 'fm-afk-return: could not record escalation evidence from %s\n' "$escalation_buffer" >&2
+      lifecycle_ok=0
+    fi
   fi
 
   if store_rows_load "$since"; then
