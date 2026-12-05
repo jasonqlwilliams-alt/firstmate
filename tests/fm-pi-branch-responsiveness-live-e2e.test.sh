@@ -166,6 +166,18 @@ wait_for_pane_text() {
   return 1
 }
 
+print_probe_evidence() {
+  local line
+  local measurement='^(SAMPLES=[0-9]+|(WORST_MS|MEDIAN_MS)=[0-9]+\.[0-9]|ALL_MS=[0-9]+(,[0-9]+)*)$'
+  printf '%s\n' "$@" | while IFS= read -r line; do
+    if [[ $line =~ $measurement ]]; then
+      printf '%s\n' "$line"
+    else
+      printf '%s\n' "$line" | fm_evidence_redact
+    fi
+  done
+}
+
 # One arm: launch Pi, let it settle, optionally seed outcomes that the
 # trigger will deliver, then measure. Prints the probe's own key=value lines.
 run_arm() {
@@ -197,12 +209,12 @@ run_arm() {
   fi
 
   out=$(node "$LAB/probe.mjs" "$TMUX" "$SOCKET" "$SESSION" "/new" "$expect" 2>&1) \
-    || { printf '%s\n' "$out" | fm_evidence_redact >&2; "$TMUX" -L "$SOCKET" capture-pane -p -J -t "$SESSION" -S -200 2>&1 | fm_evidence_redact >&2; fail "the keystroke probe failed in the $label arm against Pi $PI_VERSION"; }
+    || { print_probe_evidence "$out" >&2; "$TMUX" -L "$SOCKET" capture-pane -p -J -t "$SESSION" -S -200 2>&1 | fm_evidence_redact >&2; fail "the keystroke probe failed in the $label arm against Pi $PI_VERSION"; }
   printf '%s\n' "$out"
 }
 
 arm_value() {
-  printf '%s\n' "$2" | sed -n "s/^$1=//p"
+  awk -F= -v key="$1" 'NF == 2 && $1 == key && $2 ~ /^[0-9]+(\.[0-9]+)?$/ { print $2 }' <<< "$2"
 }
 
 DELIVERED_MARK="synthetic responsiveness outcome 2"
@@ -221,8 +233,10 @@ DELIVERY_SAMPLES=$(arm_value SAMPLES "$DELIVERY_OUT")
 [ "${FLOOR_SAMPLES:-0}" -ge 20 ] && [ "${DELIVERY_SAMPLES:-0}" -ge 20 ] \
   || fail "the responsiveness probe measured too few keystrokes against Pi $PI_VERSION to mean anything"
 
+VERSION_EVIDENCE=$(printf '%s\n' "$PI_VERSION" | fm_evidence_redact) \
+  || fail "could not redact the Pi version"
 printf 'pi %s keystroke echo, worst observed: floor %s ms, extension idle %s ms, extension delivering %s ms\n' \
-  "$PI_VERSION" "$FLOOR_WORST" "$IDLE_WORST" "$DELIVERY_WORST" | fm_evidence_redact
+  "$VERSION_EVIDENCE" "$FLOOR_WORST" "$IDLE_WORST" "$DELIVERY_WORST"
 
 # Budget is derived from this machine's own floor, so a slow host raises it
 # with everything else. The margin is wide on purpose: the regression it
@@ -232,7 +246,12 @@ for arm in "idle:$IDLE_WORST" "delivering:$DELIVERY_WORST"; do
   label=${arm%%:*}
   worst=${arm#*:}
   node -e 'process.exit(Number(process.argv[1]) <= Number(process.argv[2]) ? 0 : 1);' "$worst" "$BUDGET" \
-    || { printf '%s\n' "$IDLE_OUT" "$DELIVERY_OUT" | fm_evidence_redact >&2; fail "Pi $PI_VERSION froze for ${worst} ms while $label with the supervision extension loaded (budget ${BUDGET} ms from a ${FLOOR_WORST} ms unloaded floor): the delivery path is blocking the TUI again"; }
+    || {
+      print_probe_evidence "$IDLE_OUT" "$DELIVERY_OUT" >&2
+      printf 'not ok - Pi %s froze for %s ms while %s with the supervision extension loaded (budget %s ms from a %s ms unloaded floor): the delivery path is blocking the TUI again\n' \
+        "$VERSION_EVIDENCE" "$worst" "$label" "$BUDGET" "$FLOOR_WORST" >&2
+      exit 1
+    }
 done
 
-pass "supervision outcome delivery keeps the real Pi $PI_VERSION TUI echoing keystrokes at its unloaded floor" | fm_evidence_redact
+pass "supervision outcome delivery keeps the real Pi $VERSION_EVIDENCE TUI echoing keystrokes at its unloaded floor"

@@ -157,11 +157,15 @@ EOF
   if [ -n "$lock_pid" ]; then
     kill -TERM "$lock_pid" 2>/dev/null || true
   fi
-  if [ "${FM_TEST_EVIDENCE:-0}" = 1 ]; then
-    printf '%s\n' "$out" | fm_evidence_redact || fail "could not write requested evidence"
-  fi
   expect_code 0 "$status" "an unacknowledged recovery must be announced at most once per generation: $out"
   [ "$messages" = 1 ] || fail "T1 did not report a single recovery follow-up: $out"
+  if [ "${FM_TEST_EVIDENCE:-0}" = 1 ]; then
+    local marker
+    marker=$(sed -n 's/^T1_MARKER=//p' <<< "$out" | fm_evidence_redact) \
+      || fail "could not write requested evidence"
+    printf 'T1_MESSAGES=%s\nT1_LOCK_PID=%s\nT1_MARKER=%s\n' "$messages" "$lock_pid" "$marker" \
+      || fail "could not write requested evidence"
+  fi
   pass "unacknowledged recovery is announced at most once per generation and the successor stays alive"
 }
 
@@ -217,10 +221,12 @@ test_handling_successor_does_not_go_blind() {
   kill -TERM "$child" 2>/dev/null || true
   wait "$child" 2>/dev/null || true
   if [ "${FM_TEST_EVIDENCE:-0}" = 1 ]; then
-    {
-      printf 'T2_WATCH_OUTPUT=%s\n' "$(tr '\n' ' ' < "$out")"
-      printf 'T2_QUEUE_ROW=%s\n' "$(grep "$(printf '\tsignal\tcrew.status\t')" "$state/.wake-queue" | tail -1)"
-    } | fm_evidence_redact || fail "could not write requested evidence"
+    local watch_output queue_row
+    watch_output=$(tr '\n' ' ' < "$out" | fm_evidence_redact) || fail "could not write requested evidence"
+    queue_row=$(grep "$(printf '\tsignal\tcrew.status\t')" "$state/.wake-queue" | tail -1 | fm_evidence_redact) \
+      || fail "could not write requested evidence"
+    printf 'T2_WATCH_OUTPUT=%s\nT2_QUEUE_ROW=%s\n' "$watch_output" "$queue_row" \
+      || fail "could not write requested evidence"
   fi
   pass "a resurfacing handling successor stays alive and supervises instead of going blind"
 }
