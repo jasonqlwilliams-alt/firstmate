@@ -7,7 +7,8 @@
 #   note    Queue an idea for firstmate while firstmate is mid-turn and cannot
 #           answer. Writes a durable record and appends ONE `check` wake, so the
 #           note survives a crash and is presented at firstmate's next drain.
-#           This is the only subcommand that touches firstmate's wake queue.
+#           It and `sweep` are the only subcommands that touch firstmate's
+#           wake queue.
 #   say     Same as `note`, but the body comes from spoken audio on stdin.
 #           Speech is an INPUT METHOD here, not an architecture: it transcribes
 #           and then takes exactly the `note` path.
@@ -25,6 +26,19 @@
 #   fm-inbox.sh ask  <question>...
 #   fm-inbox.sh list
 #   fm-inbox.sh drain [--ack <id>...]
+#   fm-inbox.sh sweep
+#
+# `sweep` re-arms stranded notes. A note's one wake can be acknowledged, or its
+# append can fail after the note is saved, while the note itself is still
+# pending; nothing else would ever surface it again. Under the wake-queue lock,
+# sweep appends the same `check` wake `note` appends for every pending note that
+# has no queued `inbox:<id>` row and whose last wake is at least
+# FM_INBOX_REWAKE_SECS old (default 300; the note's own save time counts as its
+# first wake). It prints each appended wake line and nothing else, so a quiet run
+# prints nothing. A note with a queued row is never given a second one, and an
+# acknowledged note in handled/ is never swept. bin/fm-watch.sh runs it on every
+# poll cycle while a note is pending; per-note last-wake times live in
+# inbox/.rewake/ and are removed once their note leaves the inbox.
 #
 # Configuration. A region, a model id and an AWS profile name somebody's account
 # and somebody's choices, so this file carries no default for any of them. Each is
@@ -149,18 +163,30 @@ aws_call() {
 
 # ---------------------------------------------------------------- note
 
-# Append exactly one wake so firstmate picks the note up at its next drain.
-# Failure to wake is NOT allowed to lose the note: the record is already on
-# disk, so we report the wake failure and still exit non-zero loudly.
-wake_for() {
-  local id=$1 summary=$2 lib="$FM_ROOT/bin/fm-wake-lib.sh"
+load_wake_lib() {
+  local lib="$FM_ROOT/bin/fm-wake-lib.sh"
   if [ ! -r "$lib" ]; then
-    printf 'fm-inbox: note saved but NOT announced (missing %s)\n' "$lib" >&2
+    printf 'fm-inbox: cannot reach the wake queue (missing %s)\n' "$lib" >&2
     return 1
   fi
   # shellcheck source=/dev/null
   FM_ROOT_OVERRIDE="$FM_ROOT" FM_HOME="$FM_HOME" STATE="$STATE" . "$lib"
-  fm_wake_append check "inbox:$id" "check: captain inbox note $id - $summary"
+}
+
+# The one wake key and line a captain note ever gets, from `note` or `sweep`.
+wake_key() { printf 'inbox:%s' "$1"; }
+wake_text() { printf 'check: captain inbox note %s - %s' "$1" "$2"; }
+
+# One-line summary for the wake payload; the full body stays in the file.
+summarize() { tr '\n\t' '  ' | cut -c1-100; }
+
+# Append exactly one wake so firstmate picks the note up at its next drain.
+# Failure to wake is NOT allowed to lose the note: the record is already on
+# disk, so we report the wake failure and still exit non-zero loudly.
+wake_for() {
+  local id=$1 summary=$2
+  load_wake_lib || return 1
+  fm_wake_append check "$(wake_key "$id")" "$(wake_text "$id" "$summary")"
 }
 
 queue_note() {
@@ -184,8 +210,7 @@ queue_note() {
   # Publish the completed note atomically.
   mv "$tmp" "$INBOX/$id.note"
 
-  # One-line summary for the wake payload; the full body stays in the file.
-  summary=$(printf '%s' "$body" | tr '\n\t' '  ' | cut -c1-100)
+  summary=$(printf '%s' "$body" | summarize)
   printf 'queued %s\n' "$id"
   printf '  %s\n' "$summary"
   if wake_for "$id" "$summary"; then
@@ -377,6 +402,46 @@ cmd_drain() {
   printf '\nAck with: fm-inbox.sh drain --ack <id>...\n'
 }
 
+# ---------------------------------------------------------------- sweep
+
+# The header's `sweep` paragraph owns this contract.
+cmd_sweep() {
+  local rewake=${FM_INBOX_REWAKE_SECS:-300} marks="$INBOX/.rewake" queued f id mark last summary line rc=0
+  case "$rewake" in ''|*[!0-9]*) die "FM_INBOX_REWAKE_SECS must be a whole number of seconds" ;; esac
+  [ -d "$INBOX" ] || return 0
+  load_wake_lib || return 1
+  fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK" || return 1
+  queued=$(fm_wake_queued_keys_locked check)
+  for f in "$INBOX"/*.note; do
+    [ -f "$f" ] || continue
+    id=$(basename "$f" .note)
+    if printf '%s\n' "$queued" | grep -qxF "$(wake_key "$id")"; then
+      continue
+    fi
+    mark="$marks/$id"
+    last=$f
+    [ -f "$mark" ] && last=$mark
+    [ "$(fm_path_age "$last")" -ge "$rewake" ] || continue
+    summary=$(sed -n '/^--$/,$p' "$f" | tail -n +2)
+    summary=$(printf '%s' "$summary" | summarize)
+    line=$(wake_text "$id" "$summary")
+    if ! fm_wake_append_locked check "$(wake_key "$id")" "$line"; then
+      printf 'fm-inbox: sweep could not re-wake note %s\n' "$id" >&2
+      rc=1
+      continue
+    fi
+    printf '%s\n' "$(printf '%s' "$line" | fm_wake_clean_field)"
+    { mkdir -p "$marks" && touch "$mark"; } 2>/dev/null \
+      || printf 'fm-inbox: sweep could not record the re-wake time for %s\n' "$id" >&2
+  done
+  for mark in "$marks"/*; do
+    [ -f "$mark" ] || continue
+    [ -f "$INBOX/$(basename "$mark").note" ] || rm -f -- "$mark"
+  done
+  fm_lock_release "$FM_WAKE_QUEUE_LOCK"
+  return "$rc"
+}
+
 # ---------------------------------------------------------------- dispatch
 
 case "${1:-}" in
@@ -386,6 +451,7 @@ case "${1:-}" in
   ask)    shift; cmd_ask "$@" ;;
   list)   shift; cmd_list ;;
   drain)  shift; cmd_drain "$@" ;;
+  sweep)  shift; cmd_sweep ;;
   ''|-h|--help|help)
     # The whole header block, found rather than counted: everything after the
     # shebang up to the first line that is not a comment. A fixed line range
