@@ -2502,7 +2502,7 @@ fm_wake_append() {
 # their own write, then release.
 fm_wake_append_locked() {
   local kind=$1 key=$2 payload=$3 clean_key clean_payload epoch seq seq_file status
-  local recovery_marker
+  local recovery_marker last_byte separator=
   if [ -n "${FM_BOOTSTRAP_NETWORK_LOCK_GEN:-}" ]; then
     fm_session_network_worker_owns_claim "$STATE" || return 1
   fi
@@ -2510,6 +2510,12 @@ fm_wake_append_locked() {
     signal|stale|check|heartbeat) ;;
     *) printf 'fm_wake_append: invalid wake kind: %s\n' "$kind" >&2; return 2 ;;
   esac
+
+  if [ -s "$FM_WAKE_QUEUE" ]; then
+    last_byte=$(set -o pipefail; tail -c 1 -- "$FM_WAKE_QUEUE" | LC_ALL=C od -An -tu1) || return 1
+    [ -n "$last_byte" ] || return 1
+    [ "$last_byte" -eq 10 ] || separator=$'\n'
+  fi
 
   clean_key=$(printf '%s' "$key" | fm_wake_clean_field)
   clean_payload=$(printf '%s' "$payload" | fm_wake_clean_field)
@@ -2528,7 +2534,7 @@ fm_wake_append_locked() {
     printf '%s\n' "$seq" > "$seq_file" || status=$?
   fi
   if [ "$status" -eq 0 ]; then
-    printf '%s\t%s\t%s\t%s\t%s\n' "$epoch" "$seq" "$kind" "$clean_key" "$clean_payload" >> "$FM_WAKE_QUEUE" || status=$?
+    printf '%s%s\t%s\t%s\t%s\t%s\n' "$separator" "$epoch" "$seq" "$kind" "$clean_key" "$clean_payload" >> "$FM_WAKE_QUEUE" || status=$?
   fi
   return "$status"
 }
@@ -2551,16 +2557,17 @@ fm_wake_queued_keys() {
 }
 
 fm_wake_queued_keys_locked() {
-  fm_wake_read_queued_keys_locked "$1" 2>/dev/null || true
+  fm_wake_read_queued_keys_locked "$1" all 2>/dev/null || true
 }
 
 fm_wake_read_queued_keys_locked() {
-  local kind=$1
+  local kind=$1 rows=${2:-drainable}
   if [ ! -e "$FM_WAKE_QUEUE" ] && [ ! -L "$FM_WAKE_QUEUE" ]; then
     return 0
   fi
   [ -f "$FM_WAKE_QUEUE" ] || return 1
-  awk -F '\t' -v kind="$kind" 'NF >= 5 && $3 == kind && !seen[$4]++ { print $4 }' \
+  awk -F '\t' -v kind="$kind" -v rows="$rows" \
+    'NF >= 5 && (rows == "all" || $2 ~ /^[0-9]+$/) && $3 == kind && !seen[$4]++ { print $4 }' \
     "$FM_WAKE_QUEUE"
 }
 

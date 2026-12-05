@@ -158,6 +158,29 @@ test_original_wake_still_queued_is_not_duplicated() {
   pass "a note whose original wake is still queued gets no second row"
 }
 
+test_damaged_rows_do_not_hide_pending_notes() {
+  local home invalid truncated out
+  new_home damaged; home=$CASE_HOME; invalid=$NOTE_ID
+  out=$(inbox "$home" note 'note with a truncated wake') || fail "damaged: second note failed"
+  truncated=$(printf '%s\n' "$out" | sed -n 's/^queued //p')
+  [ -n "$truncated" ] || fail "damaged: second note printed no id"
+  ack_queue "$home"
+  printf '1\tinvalid\tcheck\tinbox:%s\tinvalid sequence\n1\t2\tcheck\tinbox:%s' \
+    "$invalid" "$truncated" > "$home/state/.wake-queue"
+
+  start_watcher "$home"
+  expect_rewake "$home"
+  out=$(drain "$home" 2>/dev/null) || fail "damaged: drain failed"
+  assert_eq "$(printf '%s\n' "$out" | awk -F '\t' -v key="inbox:$invalid" '$3 == "check" && $4 == key { print $5 }')" \
+    "check: captain inbox note $invalid" "damaged: an invalid sequence must not suppress a wake"
+  assert_eq "$(printf '%s\n' "$out" | awk -F '\t' -v key="inbox:$truncated" '$3 == "check" && $4 == key { print $5 }')" \
+    "check: captain inbox note $truncated" "damaged: the new wake must be separate from the fragment"
+  ack_queue "$home"
+  assert_eq "$(inbox_rows "$home" "$invalid")" 0 "damaged: the replacement for the invalid row was acknowledged"
+  assert_eq "$(inbox_rows "$home" "$truncated")" 0 "damaged: the replacement for the fragment was acknowledged"
+  pass "the drain presents and acknowledges replacements for damaged wakes"
+}
+
 test_rewake_after_ack_waits_for_a_later_cycle() {
   local home id
   new_home cadence; home=$CASE_HOME; id=$NOTE_ID
@@ -256,6 +279,11 @@ test_note_transitions_serialize_with_the_queue() (
   cat > "$fakebin/sleep" <<'SH'
 #!/usr/bin/env bash
 : > "$LOCK_WAITING"
+if [ -n "${RELEASE_NOTE:-}" ]; then
+  while [ ! -e "$RELEASE_NOTE" ]; do
+    "$REAL_SLEEP" 0.05
+  done
+fi
 exec "$REAL_SLEEP" "$@"
 SH
   chmod +x "$fakebin/sleep" || fail "locked: could not prepare wait recorder"
@@ -264,12 +292,13 @@ SH
   # shellcheck source=bin/fm-wake-lib.sh
   . "$ROOT/bin/fm-wake-lib.sh"
   fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK" || fail "locked: could not hold queue lock"
-  trap 'fm_lock_release "$FM_WAKE_QUEUE_LOCK"' EXIT
 
-  PATH="$fakebin:$PATH" LOCK_WAITING="$home/note.waiting" "$INBOX_BIN" note 'new note' > "$home/note.out" &
+  PATH="$fakebin:$PATH" LOCK_WAITING="$home/note.waiting" RELEASE_NOTE="$home/note.resume" \
+    "$INBOX_BIN" note 'new note' > "$home/note.out" &
   note_pid=$!
   PATH="$fakebin:$PATH" LOCK_WAITING="$home/ack.waiting" "$INBOX_BIN" drain --ack "$id" > "$home/ack.out" &
   ack_pid=$!
+  trap 'fm_lock_release "$FM_WAKE_QUEUE_LOCK"; : > "$home/note.resume"; wait "$note_pid" "$ack_pid" 2>/dev/null || true' EXIT
   for ((attempt = 0; attempt < 50; attempt++)); do
     [ ! -f "$home/note.waiting" ] || [ ! -f "$home/ack.waiting" ] || break
     sleep 0.1
@@ -282,13 +311,20 @@ SH
   [ -f "$home/note.waiting" ] && [ -f "$home/ack.waiting" ] || fail "locked: both operations must wait"
 
   fm_lock_release "$FM_WAKE_QUEUE_LOCK"
-  wait "$note_pid" && wait "$ack_pid" || fail "locked: a note transition failed"
+  wait "$ack_pid" || fail "locked: acknowledgment failed"
   new_id=$(sed -n 's/^queued //p' "$home/note.out")
+  [ -n "$new_id" ] || fail "locked: new note printed no id"
   [ -f "$home/state/inbox/$new_id.note" ] || fail "locked: new note was not published"
   [ -f "$home/state/inbox/handled/$id.note" ] || fail "locked: old note was not acknowledged"
-  assert_eq "$(inbox_rows "$home" "$new_id")" 1 "locked: the new note has exactly one row"
+  start_watcher "$home"
+  expect_rewake "$home"
+  assert_eq "$(inbox_rows "$home" "$new_id")" 1 "locked: the watcher re-woke the newly published note"
+  ack_queue "$home"
+  : > "$home/note.resume"
+  wait "$note_pid" || fail "locked: capture failed after the watcher delivered its wake"
+  assert_eq "$(inbox_rows "$home" "$new_id")" 0 "locked: delayed capture must honor the recent re-wake"
   assert_eq "$(inbox_rows "$home" "$id")" 0 "locked: no row was appended for the handled note"
-  pass "capture stays visible while wake append and acknowledgment wait"
+  pass "delayed capture honors the wake already delivered by the watcher"
 )
 
 test_watcher_retries_busy_locks() (
@@ -296,7 +332,6 @@ test_watcher_retries_busy_locks() (
   new_home busy; home=$CASE_HOME; id=$NOTE_ID
   ack_queue "$home"
   mv "$home/state/inbox/$id.note" "$home/stranded.note" || fail "busy: could not stage the stranded note"
-  inbox "$home" note 'a note with a current wake' >/dev/null || fail "busy: could not queue a second note"
   export FM_HOME="$home" FM_STATE_OVERRIDE="$home/state"
   # shellcheck source=bin/fm-wake-lib.sh
   . "$ROOT/bin/fm-wake-lib.sh"
@@ -372,6 +407,7 @@ test_watcher_rewakes_a_stranded_note() {
 
 test_stranded_note_gets_exactly_one_rewake
 test_original_wake_still_queued_is_not_duplicated
+test_damaged_rows_do_not_hide_pending_notes
 test_rewake_after_ack_waits_for_a_later_cycle
 test_note_whose_wake_append_failed_is_swept
 test_unreadable_queue_defers_inbox_wakes

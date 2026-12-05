@@ -1571,7 +1571,7 @@ procevent_surface_after_output() {
 
 procevent_surface_queued() {
   [ -s "$FM_WAKE_QUEUE" ] || return 0
-  fm_lock_try_acquire "$FM_WAKE_QUEUE_LOCK" || return 0
+  fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK" || return 1
   procevent_surface_queued_locked
   fm_lock_release "$FM_WAKE_QUEUE_LOCK"
 }
@@ -2252,9 +2252,6 @@ inbox_rewake_pending() {
       id=${id%.note}
       fm_inbox_needs_wake_locked "$inbox" "$id" "$queued" || continue
       mark="$inbox/.rewake/$id"
-      if [ -f "$mark" ] && [ "$(fm_path_age "$mark")" -lt 300 ]; then
-        continue
-      fi
       if fm_inbox_append_wake_locked "$id" try 2>/dev/null; then
         rewoke=0
         { mkdir -p "$inbox/.rewake" && touch "$mark"; } 2>/dev/null \
