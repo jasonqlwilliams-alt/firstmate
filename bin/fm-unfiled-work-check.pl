@@ -112,7 +112,10 @@ sub home_path_suffix {
 
 sub home_local_path {
     my ($path) = @_;
-    my $suffix = home_path_suffix($path, $home) // home_path_suffix($path, $home_alias);
+    my $suffix = home_path_suffix($path, $home);
+    my $alias_suffix = home_path_suffix($path, $home_alias);
+    $suffix = $alias_suffix if defined($alias_suffix)
+        && (!defined($suffix) || length($alias_suffix) < length($suffix));
     return unless defined $suffix;
     my $resolved = $home;
     for my $part (split m{/+}, $suffix) {

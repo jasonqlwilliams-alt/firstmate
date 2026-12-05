@@ -344,16 +344,20 @@ MD
 }
 
 test_configured_home_alias_resolves_filing_evidence() {
-  local dir data configured_home case_variant separate_link=
-  dir=$(make_case configured-home-alias)
+  local layout=$1 dir data alias_parent configured_home case_variant separate_link=
+  dir=$(make_case "configured-home-alias-$layout")
   data="$dir/home/data"
-  configured_home="$dir/packet-link"
-  ln -s home "$configured_home"
-  case_variant="$dir/Packet-Link"
+  alias_parent="$dir"
+  if [ "$layout" = nested ]; then
+    alias_parent="$dir/home"
+  fi
+  configured_home="$alias_parent/packet-link"
+  ln -s "$dir/home" "$configured_home"
+  case_variant="$alias_parent/Packet-Link"
   if [ ! -L "$case_variant" ]; then
     ln -P "$configured_home" "$case_variant" || fail "could not create a second spelling of the same symlink"
-    separate_link="$dir/PACKET-LINK"
-    ln -s home "$separate_link"
+    separate_link="$alias_parent/PACKET-LINK"
+    ln -s "$dir/home" "$separate_link"
   fi
   mkdir "$data/archive-filed" "$data/symlink-target" "$dir/.tasks-axi"
   ln -s symlink-target "$data/linked-dir"
@@ -377,7 +381,7 @@ test_configured_home_alias_resolves_filing_evidence() {
   mv "$dir/home/.tasks.toml" "$dir/.tasks-axi/config.toml"
   stop_silently "$dir" "$DUE" FM_HOME="$configured_home"
   assert_alerts "$dir" 2 data/unfiled.md data/symlink-target
-  pass "configured home aliases resolve filing references and both archive settings"
+  pass "$layout home aliases resolve filing references and both archive settings"
 }
 
 test_indeterminate_archive_logs_diagnostic() {
@@ -963,7 +967,8 @@ test_eleusis_packets_hide_private_artifact_names
 test_markdown_sources_and_exclusions
 test_archive_fallback_and_backlog_relative_paths
 test_path_matching_follows_volume_case_rules
-test_configured_home_alias_resolves_filing_evidence
+test_configured_home_alias_resolves_filing_evidence sibling
+test_configured_home_alias_resolves_filing_evidence nested
 test_indeterminate_archive_logs_diagnostic
 test_filing_and_disappearance_retire_seen_record
 test_full_markdown_rows_leave_unrelated_alerts_enabled
