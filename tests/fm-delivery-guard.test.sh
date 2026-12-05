@@ -261,17 +261,34 @@ if [ "$*" = 'config get http_unix_socket' ]; then
   [ -z "${FAKE_GH_SOCKET:-}" ] || printf '%s\n' "$FAKE_GH_SOCKET"
   exit 0
 fi
+if [ "${FAKE_GH_NATIVE_HELP:-}" = 1 ]; then
+  (
+    command=$1
+    shift
+    if [ "$command" = pr ]; then shift; fi
+    help=0
+    while [ "$#" -gt 0 ]; do
+      case "$1" in
+        --) break ;;
+        --title|--body-file|--jq|-t) shift ;;
+        --help|--help=true) help=1 ;;
+        --help=false) help=0 ;;
+        -h*|-sdh*|-ih*) exit 0 ;;
+      esac
+      shift
+    done
+    [ "$help" = 1 ]
+  ) && {
+    if [ "$1" = pr ]; then printf 'Usage: gh pr %s\n' "$2"; else printf 'Usage: gh api\n'; fi
+    exit 0
+  }
+fi
 if [ "${1:-}" = api ]; then
   [ "${GH_HOST:-}" = github.com ] || exit 3
   case " $* " in *" --hostname "*) exit 4 ;; esac
   printf 'api_response:\n  body: %s\n  truncated: false\n' "${FAKE_GH_ACCOUNT:-captain}"
   exit 0
 fi
-case "$*" in
-  'pr update-branch --help'|'pr create -h'|'pr new -h=true'|'pr merge -sdh'|'pr create --help=false -h')
-    printf 'Usage: gh pr %s\n' "$2"
-    exit 0 ;;
-esac
 printf '%s\n' "$*" >> "${GH_LOG:-$GH_AXI_LOG}"
 if [ -n "${CAPTURE_STDIN:-}${FAKE_GH_READ_PR_FILE:-}" ]; then
   body_file=''
@@ -1525,8 +1542,8 @@ SH
     assert_contains "$out" 'must be a readable regular file or standard input' "the request body field skipped inspection"
     assert_not_contains "$out" 'delegated to' "the body field pipe reached the delegate"
 
-    out=$(PATH="$fixture_path" GH_HOST=github.com "$shim" api -XPOST /repos/captain/widgets/pulls \
-      --input "$fifo" 2>&1); rc=$?
+    out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_VERSION=0.1.33 "$shim" api -XPOST \
+      /repos/captain/widgets/pulls --input "$fifo" 2>&1); rc=$?
     [ "$rc" -ne 0 ] || fail "an uninspectable input file must be refused: $out"
     assert_contains "$out" 'must be a readable regular file or standard input' "the request input skipped inspection"
     assert_not_contains "$out" 'delegated to' "the input file pipe reached the delegate"
@@ -1537,7 +1554,7 @@ SH
   printf 'private corr=inline-review\n' > "$inline_body"
   for shim in "$GH_SHIM" "$GH_AXI_SHIM"; do
     for field in --field --raw-field; do
-      out=$(PATH="$fixture_path" GH_HOST=github.com "$shim" api -XPOST /repos/captain/widgets/pulls/7/reviews \
+      out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_VERSION=0.1.36 "$shim" api -XPOST /repos/captain/widgets/pulls/7/reviews \
         "$field" 'comments[][body]=private corr=inline-review' 2>&1); rc=$?
       expect_code 1 "$rc" "an inline review field must be inspected: $out"
       assert_contains "$out" 'correlation token' "a bracketed review body bypassed inspection"
@@ -1671,7 +1688,7 @@ SH
     expect_code 1 "$rc" "a merge subject must pass body inspection: $out"
     assert_contains "$out" 'correlation token' "a merge subject escaped inspection"
     for field in --field --raw-field; do
-      out=$(PATH="$fixture_path" GH_HOST=github.com GH_REPO=captain/merge "$shim" api -XPUT \
+      out=$(PATH="$fixture_path" GH_HOST=github.com GH_REPO=captain/merge FAKE_GH_VERSION=0.1.36 "$shim" api -XPUT \
         '/repos/captain/widgets/pulls/7/:repo' "$field" 'commit_message=private corr=commit-message' 2>&1); rc=$?
       expect_code 1 "$rc" "a merge commit message must pass body inspection: $out"
       assert_contains "$out" 'correlation token' "an inline merge commit message escaped inspection"
@@ -1680,7 +1697,7 @@ SH
     local commit_field
     for endpoint in merge merge-async; do
       for commit_field in commit_title commit_message; do
-        out=$(PATH="$fixture_path" GH_HOST=github.com "$shim" api -XPUT "/repos/captain/widgets/pulls/7/$endpoint" \
+        out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_VERSION=0.1.36 "$shim" api -XPUT "/repos/captain/widgets/pulls/7/$endpoint" \
           --raw-field "$commit_field=private corr=commit-text" 2>&1); rc=$?
         expect_code 1 "$rc" "a $commit_field on $endpoint must pass body inspection: $out"
         assert_contains "$out" 'correlation token' "raw merge commit text escaped inspection"
@@ -1697,6 +1714,20 @@ SH
 
   local safe_input="$home/safe.json"
   printf '%s\n' '{"body":"safe"}' > "$safe_input"
+  rm -f "$GH_ACCOUNT_LOG"
+  out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_VERSION=0.1.32 "$GH_AXI_SHIM" api -XPOST \
+    /repos/captain/widgets/pulls --input "$safe_input" 2>&1); rc=$?
+  expect_code 1 "$rc" "legacy fallback must refuse file input on 0.1.32: $out"
+  assert_contains "$out" 'verified gh-axi 0.1.33' "the file input version boundary was missed"
+  out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_VERSION=0.1.35 "$GH_AXI_SHIM" api -XPATCH \
+    /repos/captain/widgets/pulls/7 --raw-field=title=safe 2>&1); rc=$?
+  expect_code 1 "$rc" "legacy fallback must refuse a raw field on 0.1.35: $out"
+  assert_contains "$out" 'verified gh-axi 0.1.36' "the raw field version boundary was missed"
+  [ ! -e "$GH_ACCOUNT_LOG" ] || fail "unsupported fallback options reached account lookup"
+  out=$(printf '{}\n' | PATH="$fixture_path" GH_HOST=github.com FAKE_GH_VERSION=0.1.30 env -u GH_REPO \
+    "$GH_AXI_SHIM" api -XGET /repos/captain/widgets/issues --input - --raw-field title=safe 2>&1); rc=$?
+  expect_code 1 "$rc" "legacy stdin fallback must also refuse an unsupported raw field: $out"
+  assert_contains "$out" 'verified gh-axi 0.1.36' "the stdin fallback skipped the raw field version boundary"
   out=$(PATH="$fixture_path" GH_HOST=github.com env -u GH_REPO "$GH_AXI_SHIM" api POST \
     /repos/captain/widgets/pulls --input "$safe_input" 2>&1); rc=$?
   expect_code 1 "$rc" "a positional wrapper write should not get a native regular-file fallback: $out"
@@ -1705,7 +1736,7 @@ SH
     /repos/captain/widgets/pulls --input "$safe_input" 2>&1); rc=$?
   expect_code 1 "$rc" "a native method alone should not enable regular-file fallback: $out"
   assert_contains "$out" 'unknown flag -X for gh-axi api' "a native method unexpectedly enabled regular-file input"
-  out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_READ_PAYLOAD=1 FAKE_GH_REPLACE_INPUT="$safe_input" \
+  out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_VERSION=0.1.33 FAKE_GH_READ_PAYLOAD=1 FAKE_GH_REPLACE_INPUT="$safe_input" \
     "$GH_AXI_SHIM" api -XPOST /repos/captain/widgets/pulls "--input=$safe_input" 2>&1); rc=$?
   expect_code 0 "$rc" "exported GH_REPO should preserve regular input: $out"
   assert_contains "$out" '{"body":"safe"}' "native delegation lost the captured input bytes"
@@ -1763,7 +1794,7 @@ SH
   assert_contains "$out" 'opaque asset bytes' "the delegate lost the non-JSON payload"
   for shim in "$GH_SHIM" "$GH_AXI_SHIM"; do
     for source in "$json_file" -; do
-      out=$(PATH="$fixture_path" GH_HOST=github.com "$shim" api -XPOST /repos/captain/widgets/pulls \
+      out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_VERSION=0.1.33 "$shim" api -XPOST /repos/captain/widgets/pulls \
         --input "$source" < "$json_file" 2>&1); rc=$?
       expect_code 1 "$rc" "decoded private text in REST input should be refused: $out"
       assert_contains "$out" 'local absolute path' "JSON slash escapes bypassed the body check"
@@ -1958,7 +1989,7 @@ PY_PR_TTY
   mv "$home/new-policy" "$home/config/repository-policy.json"
   for shim in "$GH_SHIM" "$GH_AXI_SHIM"; do
     : > "$GH_ACCOUNT_LOG"
-    out=$(PATH="$fixture_path" FAKE_GH_ACCOUNT_HOST=enterprise.example "$shim" api -XPOST \
+    out=$(PATH="$fixture_path" FAKE_GH_VERSION=0.1.36 FAKE_GH_ACCOUNT_HOST=enterprise.example "$shim" api -XPOST \
       /repos/captain/widgets/pulls --raw-field title=safe 2>&1); rc=$?
     expect_code 0 "$rc" "the configured enterprise destination should be checked and allowed: $out"
     [ "$(cat "$GH_ACCOUNT_LOG")" = enterprise.example ] || fail "the account lookup used a different host"
@@ -2782,22 +2813,41 @@ EOF
 
   local help_case accounts="$home/native-help-accounts"
   local -a help_args
-  for help_case in 'update-branch --help' 'create -h' 'new -h=true' 'merge -sdh' 'create --help=false -h'; do
+  for help_case in 'update-branch --help' 'create -h' 'new -h=false' 'merge -sdh' \
+    'create --help=false -h' 'create -h --help=false' 'create --editor --help' \
+    'create --no-maintainer-edit --help=true' 'create --body-file nonexistent --help'; do
     read -r -a help_args <<< "$help_case"
     out=$(cd "$repo" && FM_HOME="$home" GH_REPO=upstream/widgets GH_LOG="$log_gh" GH_ACCOUNT_LOG="$accounts" \
-      FM_DELIVERY_GUARD_ROOT="$ROOT" PATH="$fakebin:$PATH" "$GH_SHIM" pr "${help_args[@]}" 2>&1); rc=$?
+      FAKE_GH_NATIVE_HELP=1 FM_DELIVERY_GUARD_ROOT="$ROOT" PATH="$fakebin:$PATH" "$GH_SHIM" pr "${help_args[@]}" 2>&1); rc=$?
     expect_code 0 "$rc" "native PR help should reach gh for $help_case: $out"
     assert_contains "$out" "Usage: gh pr ${help_args[0]}" "the guard intercepted native PR help"
   done
   [ ! -e "$accounts" ] || fail "native PR help reached account lookup"
   [ ! -s "$log_gh" ] || fail "native PR help reached a head lookup or mutation"
-  for help_case in '--help=false' '--help -h=false' '--title --help' '-t -h' '-btext:help=1' '-- --help'; do
+  for help_case in '--help=false' '--help --help=false' '--title --help' '-t -h' '-btext:help=1' '-- --help'; do
     read -r -a help_args <<< "$help_case"
     out=$(cd "$repo" && FM_HOME="$home" GH_REPO=upstream/widgets GH_LOG="$log_gh" \
-      FM_DELIVERY_GUARD_ROOT="$ROOT" PATH="$fakebin:$PATH" "$GH_SHIM" pr create "${help_args[@]}" 2>&1); rc=$?
+      FAKE_GH_NATIVE_HELP=1 FM_DELIVERY_GUARD_ROOT="$ROOT" PATH="$fakebin:$PATH" "$GH_SHIM" pr create "${help_args[@]}" 2>&1); rc=$?
     expect_code 1 "$rc" "help-shaped PR arguments must still require authorization for $help_case: $out"
     assert_contains "$out" 'pull-request would write to github.com/upstream/widgets' "help-shaped arguments skipped the repository check"
     [ ! -s "$log_gh" ] || fail "help-shaped arguments reached the delegate"
+  done
+  for help_case in '--help' '--help=true' '-ih=false --help=false'; do
+    read -r -a help_args <<< "$help_case"
+    out=$(cd "$repo" && FM_HOME="$home" GH_LOG="$log_gh" GH_ACCOUNT_LOG="$accounts" FAKE_GH_NATIVE_HELP=1 \
+      FM_DELIVERY_GUARD_ROOT="$ROOT" PATH="$fakebin:$PATH" "$GH_SHIM" \
+      api -XPOST /repos/upstream/widgets/pulls "${help_args[@]}" 2>&1); rc=$?
+    expect_code 0 "$rc" "native API help should reach gh for $help_case: $out"
+    assert_contains "$out" 'Usage: gh api' "the guard intercepted native API help"
+  done
+  [ ! -e "$accounts" ] || fail "native API help reached account lookup"
+  for help_case in '--help=false' '--help --help=false' '--jq --help'; do
+    read -r -a help_args <<< "$help_case"
+    out=$(cd "$repo" && FM_HOME="$home" GH_LOG="$log_gh" FAKE_GH_NATIVE_HELP=1 \
+      FM_DELIVERY_GUARD_ROOT="$ROOT" PATH="$fakebin:$PATH" "$GH_SHIM" \
+      api -XPOST /repos/upstream/widgets/pulls "${help_args[@]}" 2>&1); rc=$?
+    expect_code 1 "$rc" "help-shaped API arguments must still require authorization for $help_case: $out"
+    assert_contains "$out" 'pull-request would write to github.com/upstream/widgets' "the API option bypassed authorization"
   done
 
   # gh-axi pr create: safe body passes to real executable

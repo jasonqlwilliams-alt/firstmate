@@ -7,10 +7,11 @@
 
 fm_github_guard_upper() { LC_ALL=C tr '[:lower:]' '[:upper:]'; }
 
-fm_github_guard_pr_help_value() {
-  case "$1" in
-    1|t|T|true|TRUE|True) FM_GITHUB_PR_HELP=1 ;;
-    0|f|F|false|FALSE|False) FM_GITHUB_PR_HELP=0 ;;
+fm_github_guard_native_help_value() {
+  local value=${1:-=true}
+  case "${value#=}" in
+    1|t|T|true|TRUE|True) FM_GITHUB_HELP=1 ;;
+    0|f|F|false|FALSE|False) FM_GITHUB_HELP=0 ;;
     *) return 1 ;;
   esac
 }
@@ -29,13 +30,13 @@ fm_github_guard_pr_options() {  # <argv...>; resolve the caller's selectors
   FM_GITHUB_PR_SUBJECT=''
   FM_GITHUB_PR_HEAD=''
   FM_GITHUB_PR_ATTACH=0
-  FM_GITHUB_PR_HELP=0
+  FM_GITHUB_HELP=0
   case "$action" in lock|unlock) url_kind='(pull|issues)' ;; esac
   while [ "$#" -gt 0 ]; do
     arg=$1
     shift
     if [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ] && [ "$arg" = --help ] && [ "$help_ambiguous" = 0 ]; then
-      FM_GITHUB_PR_HELP=1
+      FM_GITHUB_HELP=1
       continue
     fi
     if [ "$action" = update-branch ] && [ "$options" = 1 ]; then
@@ -45,7 +46,7 @@ fm_github_guard_pr_options() {  # <argv...>; resolve the caller's selectors
           continue ;;
         -h|--help|--help=*)
           if [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ]; then continue; fi ;;
-        -h=*) [ "$FM_GITHUB_GUARD_TOOL" = gh ] || return 1 ;;
+        -h?*) [ "$FM_GITHUB_GUARD_TOOL" = gh ] || return 1 ;;
         --repo|--repo=*|-R*|--hostname|--hostname=*|--) ;;
         -*) return 1 ;;
       esac
@@ -75,8 +76,7 @@ fm_github_guard_pr_options() {  # <argv...>; resolve the caller's selectors
         case "$action:$flag" in
           *:--help)
             if [ "$FM_GITHUB_GUARD_TOOL" = gh ]; then
-              value=${suffix:-=true}
-              fm_github_guard_pr_help_value "${value#=}" || return 1
+              fm_github_guard_native_help_value "$suffix" || return 1
             fi
             continue ;;
           *:--repo|*:--hostname|*:--body|*:--body-file|create:--head|merge:--subject) ;;
@@ -94,7 +94,8 @@ fm_github_guard_pr_options() {  # <argv...>; resolve the caller's selectors
             case "$action:$flag" in
               close:--comment|reopen:--comment|lock:--reason|create:--attach|edit:--attach|comment:--attach) ;;
               *:--author-email|*:--base|*:--assignee|*:--add-assignee|*:--remove-assignee|*:--label|*:--add-label|*:--remove-label|*:--milestone|*:--project|*:--add-project|*:--remove-project|*:--reviewer|*:--add-reviewer|*:--remove-reviewer|*:--title|*:--match-head-commit|*:--template) ;;
-              create:--draft|create:--fill|create:--fill-first|create:--fill-verbose|create:--dry-run|create:--web) continue ;;
+              create:--recover) ;;
+              create:--draft|create:--fill|create:--fill-first|create:--fill-verbose|create:--dry-run|create:--web|create:--editor|create:--no-maintainer-edit) continue ;;
               merge:--admin|merge:--auto|merge:--delete-branch|merge:--disable-auto|merge:--merge|merge:--rebase|merge:--squash) continue ;;
               comment:--editor|comment:--web|comment:--edit-last|comment:--delete-last|comment:--yes|comment:--create-if-none) continue ;;
               review:--approve|review:--comment|review:--request-changes|close:--delete-branch|ready:--undo|revert:--draft) continue ;;
@@ -108,8 +109,10 @@ fm_github_guard_pr_options() {  # <argv...>; resolve the caller's selectors
         if [ "$FM_GITHUB_GUARD_TOOL" = gh ]; then
           while [ -n "$short" ]; do
             case "$short" in
-              h=*) fm_github_guard_pr_help_value "${short#h=}" || return 1; short='' ;;
-              h*) FM_GITHUB_PR_HELP=1; short=${short:1} ;;
+              h*)
+                [ "$help_ambiguous" = 0 ] || return 1
+                FM_GITHUB_HELP=1
+                return 0 ;;
               *)
                 case "$action:${short:0:1}" in
                   *:[dewsf]|merge:[mr]|review:[acr])
@@ -185,9 +188,9 @@ fm_github_guard_pr_options() {  # <argv...>; resolve the caller's selectors
     esac
   done
   if [ "$FM_GITHUB_GUARD_TOOL" = gh ] && [ "$help_ambiguous" = 1 ]; then
-    FM_GITHUB_PR_HELP=0
+    FM_GITHUB_HELP=0
   fi
-  if [ "$FM_GITHUB_PR_HELP" = 1 ]; then
+  if [ "$FM_GITHUB_HELP" = 1 ]; then
     return 0
   fi
   if [ "$action" = update-branch ] && [ -z "$FM_GITHUB_PR_ARGUMENT" ] &&
@@ -323,7 +326,7 @@ fm_github_guard_pr_mutation() {  # <argv...>
         parent_options+=("$1" "$2")
         shift 2
         ;;
-      -h=*)
+      -h?*)
         [ "$FM_GITHUB_GUARD_TOOL" = gh ] || return 2
         parent_options+=("$1")
         shift
@@ -462,12 +465,12 @@ fm_github_guard_parse_api() {  # <arguments after api>
   FM_GITHUB_API_PATH=''
   FM_GITHUB_API_HOST=''
   FM_GITHUB_API_WRITE=0
-  FM_GITHUB_API_HELP=0
+  FM_GITHUB_HELP=0
   FM_GITHUB_API_CREDENTIAL_HEADER=0
   FM_GITHUB_API_REPO_PLACEHOLDERS=0
   FM_GITHUB_API_FIELD_BRANCH=0
   FM_GITHUB_API_CALLER_REPO=0
-  FM_GITHUB_API_FULL=0
+  FM_GITHUB_API_MIN_WRAPPER_PATCH=0
   FM_GITHUB_API_LEGACY_PIPE=0
   FM_GITHUB_API_INVALID_SINGLETON=0
   FM_GITHUB_API_UNSUPPORTED_LEGACY_OPTION=0
@@ -496,7 +499,7 @@ fm_github_guard_parse_api() {  # <arguments after api>
     fi
 
     if [ "$arg" = --full ] && [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ]; then
-      FM_GITHUB_API_FULL=1
+      if [ "$FM_GITHUB_API_MIN_WRAPPER_PATCH" -lt 31 ]; then FM_GITHUB_API_MIN_WRAPPER_PATCH=31; fi
       continue
     fi
     FM_GITHUB_API_ARGS+=("$arg")
@@ -510,8 +513,10 @@ fm_github_guard_parse_api() {  # <arguments after api>
         suffix=${arg#"$flag"}
         case "$flag" in
           --help)
-            if [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ] && [ -z "$suffix" ]; then
-              FM_GITHUB_API_HELP=1
+            if [ "$FM_GITHUB_GUARD_TOOL" = gh ]; then
+              fm_github_guard_native_help_value "$suffix" || return 1
+            elif [ -z "$suffix" ]; then
+              FM_GITHUB_HELP=1
             else
               FM_GITHUB_API_UNSUPPORTED_LEGACY_OPTION=1
             fi
@@ -533,9 +538,13 @@ fm_github_guard_parse_api() {  # <arguments after api>
       *)
         short=${arg#-}
         if [ "$FM_GITHUB_GUARD_TOOL" = gh ]; then
-          while [[ "$short" = [ih]* && "${short:1}" != =* ]]; do
+          while [[ "$short" = i* && "${short:1}" != =* ]]; do
             short=${short:1}
           done
+          if [[ "$short" = h* ]]; then
+            FM_GITHUB_HELP=1
+            return 0
+          fi
         fi
         case "$short" in
           '') continue ;;
@@ -618,6 +627,7 @@ fm_github_guard_parse_api() {  # <arguments after api>
         ;;
       --field|--raw-field|-f|-F)
         native_fields=1
+        if [ "$flag" = --raw-field ]; then FM_GITHUB_API_MIN_WRAPPER_PATCH=36; fi
         if { [ "$flag" = --field ] || [ "$flag" = -F ]; } &&
           [[ "$value" = *=* && "${value#*=}" != @* ]]; then
           if fm_github_guard_api_repo_placeholders "${value#*=}"; then
@@ -636,6 +646,7 @@ fm_github_guard_parse_api() {  # <arguments after api>
         ;;
       --input)
         FM_GITHUB_API_INPUT=$value
+        if [ "$value" != - ] && [ "$FM_GITHUB_API_MIN_WRAPPER_PATCH" -lt 33 ]; then FM_GITHUB_API_MIN_WRAPPER_PATCH=33; fi
         FM_GITHUB_API_INPUT_PREFIX=$prefix
         FM_GITHUB_API_INPUT_ARG=$index
         FM_GITHUB_API_NATIVE_INPUT_ARG=$native_index
@@ -644,7 +655,7 @@ fm_github_guard_parse_api() {  # <arguments after api>
   done
 
   [ "$method_set" = 0 ] || [ -z "$positional_method" ] || return 1
-  if [ "$FM_GITHUB_API_HELP" = 1 ]; then
+  if [ "$FM_GITHUB_HELP" = 1 ]; then
     return 0
   fi
   if [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ] && [ "$method_set" = 1 ] && [ -n "$attached_method_arg" ]; then
@@ -942,14 +953,14 @@ fm_github_guard_check() {  # <argv...>
     esac
   fi
   if fm_github_guard_pr_mutation "$@"; then
-    if [ "$leading_options" = 1 ]; then
-      FM_GITHUB_DELEGATE_ARGS=("$@")
-    fi
     if ! fm_github_guard_pr_options "${FM_GITHUB_PR_ARGS[@]}"; then
       printf 'REFUSED: %s could not resolve the pull-request selectors before writing.\n' "$FM_GITHUB_GUARD_TOOL" >&2
       return 1
     fi
-    [ "$FM_GITHUB_PR_HELP" = 0 ] || return 0
+    [ "$FM_GITHUB_HELP" = 0 ] || return 0
+    if [ "$leading_options" = 1 ]; then
+      FM_GITHUB_DELEGATE_ARGS=("$@")
+    fi
     fm_github_guard_check_profile || return $?
     selector=${FM_GITHUB_PR_URL:-$FM_GITHUB_PR_REPO}
     if [ -z "$selector" ] && [ "${FM_GITHUB_PR_ARGS[1]}" = create ]; then
@@ -1001,7 +1012,7 @@ fm_github_guard_check() {  # <argv...>
       printf 'REFUSED: %s could not resolve the GitHub API request.\n' "$FM_GITHUB_GUARD_TOOL" >&2
       return 1
     fi
-    [ "$FM_GITHUB_API_HELP" = 0 ] || return 0
+    [ "$FM_GITHUB_HELP" = 0 ] || return 0
     if [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ] && [ "$FM_GITHUB_API_INPUT" = - ] && [ -t 0 ]; then
       printf 'REFUSED: gh-axi --input - requires piped or redirected stdin.\n' >&2
       return 1
@@ -1046,13 +1057,6 @@ fm_github_guard_check() {  # <argv...>
       fi
     fi
     if [ "$native_api" = 1 ]; then
-      if [ "$FM_GITHUB_API_FULL" = 1 ]; then
-        if { [ -z "$wrapper_patch" ] && ! wrapper_patch=$(fm_github_guard_wrapper_patch_version); } ||
-          [ "$wrapper_patch" -lt 31 ]; then
-          printf 'REFUSED: could not verify API --full support for the legacy gh-axi fallback.\n' >&2
-          return 1
-        fi
-      fi
       if [ "$FM_GITHUB_API_INVALID_SINGLETON" = 1 ]; then
         printf 'REFUSED: gh-axi requires a single nonempty value for each API method, input, jq, and template option.\n' >&2
         return 1
@@ -1060,6 +1064,14 @@ fm_github_guard_check() {  # <argv...>
       if [ "$FM_GITHUB_API_UNSUPPORTED_LEGACY_OPTION" = 1 ]; then
         printf 'REFUSED: unsupported API option for legacy gh-axi fallback.\n' >&2
         return 1
+      fi
+      if [ "$FM_GITHUB_API_MIN_WRAPPER_PATCH" -gt 0 ]; then
+        if { [ -z "$wrapper_patch" ] && ! wrapper_patch=$(fm_github_guard_wrapper_patch_version); } ||
+          [ "$wrapper_patch" -lt "$FM_GITHUB_API_MIN_WRAPPER_PATCH" ]; then
+          printf 'REFUSED: these API options require verified gh-axi 0.1.%s or later in the 0.1 series.\n' \
+            "$FM_GITHUB_API_MIN_WRAPPER_PATCH" >&2
+          return 1
+        fi
       fi
       case "$FM_GITHUB_API_METHOD" in
         ''|GET|HEAD|POST|PUT|PATCH|DELETE) ;;
