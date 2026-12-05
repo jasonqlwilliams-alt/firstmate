@@ -118,19 +118,16 @@ When ownership cannot be verified, the daemon surfaces the wake with `task owner
 Stale and pause timer rechecks use the timer's own task record, and rechecks on Herdr or Zellij require a capture verified for that task.
 A timed recheck that cannot read the recorded pane drops the timer quietly.
 Pause reconciliation also verifies ownership before clearing pane-keyed Herdr or Zellij watcher markers.
-For these daemon checks on Zellij, a scoped tab title takes precedence over a matching legacy title.
-Daemon timer keys distinguish task IDs such as `worker.old` and `worker_old`.
-On upgrade, the daemon discards legacy timers whose keys may name either a dotted or underscored task ID, even if only one record remains.
-Housekeeping can start a fresh pause interval from a current wait declaration after discarding a legacy timer.
+For these daemon checks on Zellij, a verified scoped tab title takes precedence over a matching legacy title.
+The away daemon skips timer rechecks and periodic pause reconciliation for ambiguous task keys, such as when `worker.old` and `worker_old` share a key.
 
 An endpoint loss report is keyed to the task record's backend, target, and spawn generation, so a relaunch can report a fresh loss even when it reuses the target.
 A successful capture or a positive presence verdict for that task re-arms its report, and teardown keeps the loss record until it retires the task record.
 The wake keeps its window key for routing.
-During recovery, the drain presents the latest loss row for every named task on a window, along with the latest unnamed loss and ordinary stale rows for that window when present.
-It also presents each distinct steering-inbox or native Herdr blocked alert and the latest wedge alert for that window, even when a later ordinary stale wake is queued.
+During recovery, the drain presents the latest loss row for every named task on a window, along with the latest unnamed loss and the latest other stale row for that window when present.
 Handle the presented wakes before running the drain's [printed acknowledgement](#recovery-episode-acknowledgement).
 The away daemon routes endpoint losses, steering-inbox alerts, and native Herdr blocked alerts directly to the escalation digest.
-An already-queued Herdr or Zellij wedge alert reaches that digest even if the pane's current owner declares a wait.
+When the drain presents a Herdr or Zellij wedge alert, the away daemon includes it in the digest even if the pane's current owner declares a wait.
 The digest preserves the actionable status event selected during wedge triage or its first unreadable-status notice before the daemon records the corresponding status position or error receipt.
 For a tmux task with a declared wait, the daemon follows the pause cadence and surfaces any actionable status or first unreadable-status notice on its own.
 For a named loss, it clears the named task's daemon pause and stale markers if the loss record still matches the task's current endpoint incarnation, leaving shared pane tracking to the watcher.
@@ -139,7 +136,7 @@ Pause reconciliation keeps that task's timers cleared while the loss record stil
 
 The [backend verification record](verification/runtime-backends.md#recorded-endpoint-loss) covers tmux and Herdr.
 The [watcher triage regressions](../tests/fm-watch-triage.test.sh) cover wake ordering, park marks, idle secondmate polling, Zellij presence verdicts, and quiet capture failures on the experimental backends.
-The [away daemon regressions](../tests/fm-daemon.test.sh) cover shared-pane attribution, timer isolation, and recovery of queued alerts.
+The [away daemon regressions](../tests/fm-daemon.test.sh) cover shared-pane attribution, timer rechecks, and delivery of presented alerts.
 
 ### Parking a task with its copy retained
 
@@ -276,6 +273,11 @@ Set `FM_CLAUDE_LIVE_E2E_KEEP=1` to retain the isolated transcripts and evidence.
 `tests/fm-turnend-guard.test.sh` covers the cooperative `--claude` guard, including monotonic failed-epoch progression, the integrated bounded fail-open, post-alarm continuation suppression, and positive recovery reset; [`turnend-guard.md`](turnend-guard.md#regression-coverage) lists that suite's full generation and legacy claim coverage.
 
 ## Active limits and verification
+
+A bare legacy Zellij tab title can match another task's home-scoped title when both records name the same pane.
+A transient Zellij inventory read failure can let a retired record's legacy title match win ownership.
+If one of two tasks sharing a timer key is retired while a recheck is deferred, the surviving task can inherit the timer.
+If buffering an actionable alert fails and a later ordinary stale wake for the same pane arrives before the retry, the later wake can supersede the alert during the recovery drain.
 
 The goal is continuity without a Pi, omp, or OpenCode model-memory re-arm step.
 No zero-latency guarantee is claimed because lock verification, watcher startup, and bounded retry delays remain deliberate safety work.

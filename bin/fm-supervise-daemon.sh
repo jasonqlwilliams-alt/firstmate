@@ -537,40 +537,41 @@ stale_zellij_owner_matches() {  # <window> <state> <task>
   [ "$(stale_owner_task "$1" "$2")" = "$3"$'\t'zellij ]
 }
 
-# Keep simple task keys on upgrade. A separate namespace for IDs containing
-# dots or underscores keeps exact IDs distinct from old lossy keys.
-task_timer_key() {  # <task>
-  case "$1" in
-    ''|*[!a-zA-Z0-9._-]*) return 1 ;;
-    *[._]*) printf '@%s' "$1" ;;
-    *) printf '%s' "$1" ;;
-  esac
+stale_marker_task() {  # <key> <state>
+  local key=$1 state=$2 meta task owner=''
+  for meta in "$state"/*.meta; do
+    [ -e "$meta" ] || continue
+    task=${meta##*/}; task=${task%.meta}
+    [ "$(_stale_key "$task")" = "$key" ] || continue
+    [ -z "$owner" ] || return 1
+    owner=$task
+  done
+  printf '%s' "$owner"
 }
 
 # stale_marker_owner: "<task>\t<target>" for a task-derived marker key.
 stale_marker_owner() {  # <key> <state>
-  local key=$1 state=$2 task=${1#@} win
-  # A legacy underscore key might belong to an already retired dotted ID.
-  [ "$(task_timer_key "$task")" = "$key" ] || return 0
-  if win=$(fm_backend_target_of_meta "$state/$task.meta"); then
+  local key=$1 state=$2 task win
+  task=$(stale_marker_task "$key" "$state") || return 1
+  if [ -n "$task" ] && win=$(fm_backend_target_of_meta "$state/$task.meta"); then
     printf '%s\t%s' "$task" "$win"
     return
   fi
-  # A tmux task without metadata can still be identified by its window label.
-  win=$(legacy_tmux_window_for_task "$task" "$state") || return 0
-  printf '%s\t%s' "$task" "$win"
+  # Legacy markers that predate metadata lookup resolve through the live tmux list.
+  win=$(legacy_tmux_window_for_task "$key" "$state") || return 0
+  printf '%s\t%s' "$(window_to_task "$win" "$state")" "$win"
 }
 
 stale_marker_record() {  # <task> <state> - create if absent
   local task=$1 state=$2 key marker
-  key=$(task_timer_key "$task") || return 1
+  key=$(_stale_key "$task")
   marker="$state/.subsuper-stale-$key"
   [ -e "$marker" ] || _now > "$marker"
 }
 
 stale_marker_remove() {  # <task> <state>
   local task=$1 state=$2 key
-  key=$(task_timer_key "$task") || return 1
+  key=$(_stale_key "$task")
   rm -f "$state/.subsuper-stale-$key"
 }
 
@@ -579,20 +580,20 @@ stale_marker_remove() {  # <task> <state>
 # create-if-absent so pane redraws cannot reset the recheck interval.
 pause_marker_record() {  # <task> <state> - create if absent
   local task=$1 state=$2 key marker
-  key=$(task_timer_key "$task") || return 1
+  key=$(_stale_key "$task")
   marker="$state/.subsuper-paused-$key"
   [ -e "$marker" ] || _now > "$marker"
 }
 
 pause_marker_remove() {  # <task> <state>
   local task=$1 state=$2 key
-  key=$(task_timer_key "$task") || return 1
+  key=$(_stale_key "$task")
   rm -f "$state/.subsuper-paused-$key" "$state/.subsuper-pause-until-due-$key"
 }
 
 clear_task_pause_tracking() {  # <task> <state>
   local task=$1 state=$2 key
-  key=$(task_timer_key "$task") || return 1
+  key=$(_stale_key "$task")
   rm -f "$state/.subsuper-paused-$key" "$state/.subsuper-pause-until-due-$key" "$state/.subsuper-stale-$key"
 }
 
@@ -628,7 +629,7 @@ task_has_current_endpoint_loss() {  # <task> <state>
 
 reconcile_pause_tracking() {  # <window> <state> <last-status-line> <task>
   local win=$1 state=$2 last=$3 task=$4 key marker watcher_key
-  key=$(task_timer_key "$task") || return 1
+  key=$(_stale_key "$task")
   marker="$state/.subsuper-paused-$key"
   watcher_key=$(_stale_key "$win")
   if task_has_current_endpoint_loss "$task" "$state"; then
@@ -651,10 +652,11 @@ migrate_watcher_pause_markers() {  # <state>
     win=$(fm_backend_target_of_meta "$meta")
     [ -n "$win" ] || continue
     task=$(basename "$meta"); task=${task%.meta}
-    key=$(task_timer_key "$task") || continue
+    key=$(_stale_key "$task")
     watcher_key=$(_stale_key "$win")
     last=$(last_status_line "$state/$task.status")
     if status_is_paused_or_captain_held "$last" || [ -e "$state/.subsuper-paused-$key" ] || [ -e "$state/.paused-$watcher_key" ]; then
+      stale_marker_task "$key" "$state" >/dev/null || continue
       reconcile_pause_tracking "$win" "$state" "$last" "$task"
     fi
   done
@@ -670,7 +672,7 @@ sync_pause_markers_from_signal() {  # <state> <signal files>
     last=$(last_status_line "$f")
     task=$(basename "$f"); task=${task%.status}
     win=$(fm_backend_target_of_meta "$state/$task.meta") \
-      || win=$(legacy_tmux_window_for_task "$task" "$state") \
+      || win=$(legacy_tmux_window_for_task "$(_stale_key "$task")" "$state") \
       || continue
     reconcile_pause_tracking "$win" "$state" "$last" "$task"
   done
@@ -1153,12 +1155,12 @@ housekeeping() {  # <state>
   # (2) stale persistence recheck
   for marker in "$state"/.subsuper-stale-*; do
     [ -e "$marker" ] || continue
-    key="${marker#"$state/.subsuper-stale-"}"
+    key="${marker##*.subsuper-stale-}"
     # The marker key names its task record, so a pane shared by several records
     # is judged by the record that owns this marker.
-    owner=$(stale_marker_owner "$key" "$state")
+    owner=$(stale_marker_owner "$key" "$state") || continue
     if [ -z "$owner" ]; then
-      # No attributable window remains for this timer.
+      # Window gone (task torn down): drop the marker, nothing to escalate.
       rm -f "$marker"; continue
     fi
     task=${owner%%$'\t'*}; win=${owner#*$'\t'}
@@ -1197,11 +1199,10 @@ housekeeping() {  # <state>
   pause_secs=${FM_PAUSE_RESURFACE_SECS:-$FM_PAUSE_RESURFACE_SECS_DEFAULT}
   for marker in "$state"/.subsuper-paused-*; do
     [ -e "$marker" ] || continue
-    key="${marker#"$state/.subsuper-paused-"}"
-    due="$state/.subsuper-pause-until-due-$key"
-    owner=$(stale_marker_owner "$key" "$state")
+    key="${marker##*.subsuper-paused-}"
+    owner=$(stale_marker_owner "$key" "$state") || continue
     if [ -z "$owner" ]; then
-      rm -f "$marker" "$due"; continue
+      rm -f "$marker"; continue
     fi
     task=${owner%%$'\t'*}; win=${owner#*$'\t'}
     last=$(last_status_line "$state/$task.status")
@@ -1212,6 +1213,7 @@ housekeeping() {  # <state>
     marker_epoch=$(cat "$marker" 2>/dev/null || echo "$now")
     case "$marker_epoch" in ''|*[!0-9]*) marker_epoch=$now ;; esac
     age=$(( now - marker_epoch ))
+    due="$state/.subsuper-pause-until-due-$key"
     until=
     bounded_until=0
     if status_is_captain_held "$last" && fm_afk_contract_present "$state"; then
@@ -1301,12 +1303,12 @@ housekeeping() {  # <state>
   fi
 }
 
-# Find a live tmux window for the exact task id when metadata is absent.
-legacy_tmux_window_for_task() {  # <task> <state>
-  local task=$1 state=$2 w t
+# Find a recorded or live window target whose task id matches the marker key.
+legacy_tmux_window_for_task() {  # <task-key> <state>
+  local key=$1 state=$2 w t
   for w in $(tmux list-windows -a -F '#{session_name}:#{window_name}' 2>/dev/null | grep ':fm-' || true); do
     t=$(window_to_task "$w" "$state")
-    [ "$t" = "$task" ] && { printf '%s' "$w"; return 0; }
+    [ "$(_stale_key "$t")" = "$key" ] && { printf '%s' "$w"; return 0; }
   done
   return 1
 }
