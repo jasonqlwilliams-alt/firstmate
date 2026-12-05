@@ -10,7 +10,7 @@ use FindBin qw($Bin);
 use JSON::PP ();
 use POSIX qw(strftime);
 
-my ($root, $state, $now, $backend, $backlog_bound, $registry, @owner) = @ARGV;
+my ($mode, $state, $now, $root, $backend, $backlog_bound, $registry, @owner) = @ARGV;
 my ($home, $data) = @ENV{qw(FM_HOME FM_DATA_OVERRIDE)};
 my $log = "$state/turn-gap.log";
 my $ledger = "$state/.unfiled-work-seen";
@@ -178,9 +178,10 @@ sub reference_paths {
         | "(?<double>$start[^"\r\n]+)"
         | '(?<single>$start[^'\r\n]+)'
         | (?<external>(?<![\w.+-])(?:[A-Za-z][A-Za-z0-9+.-]*:)?//[^\s\x60<>"']+)
-        | (?<bare>(?<![\w/%.-])$start(?:[^\s\x60<>()\[\]"',;!?\\]++|\\[()]|(?&balanced))+)
+        | (?<bare>(?<![\w/%.-])$start(?:[^\s\x60<>()"\\]++|\\[()]|(?&balanced))+)
     }gx) {
         next if defined $+{external};
+        my $bare = defined $+{bare};
         my $path = $+{link} // $+{link_angle};
         if (defined $path) {
             next if $path =~ m{\A(?:[A-Za-z][A-Za-z0-9+.-]*:|//)};
@@ -189,59 +190,71 @@ sub reference_paths {
             $path =~ s/%([0-9A-Fa-f]{2})/chr(hex($1))/ge;
         } else {
             $path = $+{code} // $+{angle} // $+{double} // $+{single} // $+{bare};
-            if (defined $+{bare}) {
-                $path =~ s/\.+\z//;
-                $path =~ s/\\([()])/$1/g;
-            }
+            $path =~ s/\\([()])/$1/g if $bare;
         }
         $path =~ s{\A\./}{};
         if ($path !~ m{\A/}) {
             $path = index($path, "$relative_data/") == 0 ? "$home/$path" : "$root/$path";
         }
-        $path = home_local_path($path);
-        next unless defined($path) && index($path, "$data/") == 0;
-        $references{$path} = 1;
-        $parents{$path} = 1 while $path =~ s{/[^/]+\z}{};
+        my $resolved = home_local_path($path);
+        while ($bare && defined($resolved) && !-e $resolved && $path =~ s/[.,;:!?\]']\z//) {
+            $resolved = home_local_path($path);
+        }
+        next unless defined($resolved) && index($resolved, "$data/") == 0;
+        $references{$resolved} = 1;
+        $parents{$resolved} = 1 while $resolved =~ s{/[^/]+\z}{};
     }
     return (\%references, \%parents);
 }
 
-sub owner_current {
-    return system('bash', "$Bin/fm-unfiled-work-check.sh", '--owner-current', $state, @owner) == 0;
+sub submit_results {
+    my ($result) = @_;
+    local $SIG{PIPE} = 'IGNORE';
+    open(my $publisher, '|-', 'bash', "$Bin/fm-unfiled-work-check.sh", '--publish', $state, $now, @owner)
+        or return;
+    print {$publisher} $json->encode($result);
+    close($publisher);
+}
+
+sub open_private_log {
+    sysopen(my $file, $log, O_RDWR | O_APPEND | O_CREAT | O_NOFOLLOW | O_NONBLOCK, 0600)
+        or return;
+    my @info = stat($file);
+    return unless @info && -f _ && $info[3] == 1 && ($info[2] & 0077) == 0;
+    return $file;
+}
+
+sub committed_alerts {
+    my ($file) = @_;
+    seek($file, 0, 0) or return;
+    my %committed;
+    local $! = 0;
+    while (my $line = <$file>) {
+        if ($line =~ /\A\[[^\]]+\] (unfiled-work: path="(?:[^"\\]|\\.)*" first_seen=\d+ age=)\d+s\n\z/) {
+            $committed{$1} = 1;
+        }
+    }
+    return if $!;
+    return \%committed;
 }
 
 sub write_log {
-    my ($message, $prefix) = @_;
-    return 0 unless owner_current();
-    sysopen(my $file, $log, O_RDWR | O_APPEND | O_CREAT | O_NOFOLLOW | O_NONBLOCK, 0600)
-        or return 0;
-    my @info = stat($file);
-    return 0 unless @info && -f _ && $info[3] == 1;
-    if (defined $prefix) {
-        seek($file, 0, 0) or return 0;
-        while (my $line = <$file>) {
-            return 1 if $line =~ /\A\[[^\]]+\] \Q$prefix\E\d+s\n\z/;
-        }
-    }
+    my ($file, $message) = @_;
     my $stamp = strftime('%Y-%m-%dT%H:%M:%S%z', localtime($now));
     my $record = "[$stamp] $message\n";
-    return 0 unless owner_current() && chmod(0600, $file) == 1;
     return (syswrite($file, $record) // 0) == length($record);
 }
 
-sub run {
+sub scan {
     if ($backend ne '' && $backend ne 'markdown') {
-        write_log('unfiled-work check skipped: unsupported backlog backend');
-        return;
+        return submit_results({diagnostic => 'unfiled-work check skipped: unsupported backlog backend'});
     }
     if (!$backlog_bound) {
-        write_log('unfiled-work check skipped: cannot resolve the home-local Markdown backlog');
-        return;
+        return submit_results({diagnostic => 'unfiled-work check skipped: cannot resolve the home-local Markdown backlog'});
     }
     my $archive = eval { effective_archive() };
     if (!defined($archive)) {
-        write_log('unfiled-work check skipped: cannot resolve the Markdown archive');
-        return;
+        return submit_results({diagnostic => 'unfiled-work check skipped: cannot resolve the Markdown archive'});
     }
     my @rows;
     if (!eval {
@@ -250,30 +263,50 @@ sub run {
         push @rows, markdown_rows(read_text($archive, 1), 1) if $archive ne $default_archive;
         1;
     }) {
-        write_log('unfiled-work check skipped: cannot read the home-local Markdown backlog or archive');
-        return;
+        return submit_results({diagnostic => 'unfiled-work check skipped: cannot read the home-local Markdown backlog or archive'});
     }
-    my @entries = eligible_entries($archive);
-    my $previous = read_text($ledger, 1);
-    my $old = length($previous) ? $json->decode(utf8_text($previous)) : {};
-    my %new;
     my %ids = map { $_->[0] => 1 } @rows;
     my ($references, $parents) = reference_paths(join("\n", map { $_->[1] } @rows));
-    for my $entry (@entries) {
+    my @unfiled;
+    for my $entry (eligible_entries($archive)) {
         my ($path, $id, $directory) = @$entry;
-        my $key = substr($path, length($home) + 1);
-        my $name = utf8_text($key);
         next if $ids{$id} || $references->{$path} || ($directory && $parents->{$path});
+        push @unfiled, utf8_text(substr($path, length($home) + 1));
+    }
+    submit_results({unfiled => \@unfiled});
+}
+
+sub publish {
+    my ($result) = @_;
+    if (defined($result->{diagnostic})) {
+        my $file = open_private_log();
+        write_log($file, $result->{diagnostic}) if $file;
+        return;
+    }
+    my $previous = read_text($ledger, 1);
+    my $old = length($previous) ? $json->decode(utf8_text($previous)) : {};
+    my (%new, $log_file, $committed);
+    for my $name (@{$result->{unfiled}}) {
         my ($first_seen, $logged) = @{$old->{$name} // [$now, JSON::PP::false]};
         if (!$logged && $now - $first_seen >= $grace) {
+            if (!defined($committed)) {
+                $log_file = open_private_log();
+                $committed = committed_alerts($log_file) if $log_file;
+                if (!defined($committed)) {
+                    undef $log_file;
+                    $committed = {};
+                }
+            }
             my $prefix = 'unfiled-work: path=' . $json->encode($name) . " first_seen=$first_seen age=";
-            $logged = write_log($prefix . ($now - $first_seen) . 's', $prefix) ? JSON::PP::true : JSON::PP::false;
+            if ($committed->{$prefix} || ($log_file && write_log($log_file, $prefix . ($now - $first_seen) . 's'))) {
+                $committed->{$prefix} = 1;
+                $logged = JSON::PP::true;
+            }
         }
         $new{$name} = [$first_seen, $logged];
     }
     my $updated = $json->encode(\%new);
     return if $updated eq $json->encode($old);
-    return unless owner_current();
     if (!%new) {
         unlink($ledger);
         return;
@@ -281,8 +314,16 @@ sub run {
     my ($temp, $path) = tempfile('.unfiled-work-seen.XXXXXX', DIR => $state, UNLINK => 1);
     print {$temp} $updated or die "Cannot write observation record\n";
     close($temp) or die "Cannot write observation record\n";
-    return unless owner_current();
     rename($path, $ledger) or die "Cannot publish observation record\n";
 }
 
-eval { run(); };
+if ($mode eq '--publish') {
+    eval {
+        my $claim_pid = read_text("$state/.lock.acquire/pid", 0);
+        die "Publication mutex is not held\n" unless $claim_pid eq "$$\n";
+        my $payload = do { local $/; <STDIN> };
+        publish($json->decode(utf8_text($payload)));
+    };
+    exec 'bash', "$Bin/fm-unfiled-work-check.sh", '--release-publication', $state;
+}
+eval { scan(); };
