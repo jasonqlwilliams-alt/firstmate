@@ -61,10 +61,22 @@ next=$(( $(cat "$COUNT_FILE" 2>/dev/null || echo 0) + 1 ))
 if [ "${FM_HERDR_STATEFUL_BOOT:-0}" = 1 ]; then
   case "${1:-}" in
     status)
+      if [ "${3:-}" = --session ] && [ -f "$RESP/server.exit" ]; then
+        if [ -f "$RESP/.attempted" ]; then cat "$RESP/status-poll.err" >&2
+        else cat "$RESP/status-initial.err" >&2; fi
+        exit 1
+      fi
       running=false; [ ! -f "$RESP/.running" ] || running=true
       printf '{"client":{"version":"0.7.1","protocol":14},"server":{"running":%s}}\n' "$running"
       exit 0 ;;
-    server) touch "$RESP/.running"; exit 0 ;;
+    server)
+      [ ! -f "$RESP/server.err" ] || cat "$RESP/server.err" >&2
+      if [ -f "$RESP/server.exit" ]; then
+        touch "$RESP/.attempted"
+        exit "$(cat "$RESP/server.exit")"
+      fi
+      touch "$RESP/.running"
+      exit 0 ;;
   esac
 fi
 if [ "${1:-}" = status ] && [ "${2:-}" = --json ] && [ "${FM_HERDR_SCRIPT_STATUS:-0}" != 1 ]; then
@@ -1250,14 +1262,50 @@ test_container_ensure_starts_server_and_workspace() {
   # 2: workspace create -> w1, seeding default tab w1:t9 (real herdr returns
   # the seeded tab/pane ids in the SAME response - verified empirically).
   printf '{"result":{"workspace":{"workspace_id":"w1","label":"firstmate"},"tab":{"tab_id":"w1:t9"},"root_pane":{"pane_id":"w1:p9"}}}\n' > "$resp/2.out"
+  printf 'herdr: fixture startup advisory\n' > "$resp/server.err"
   fb=$(make_herdr_fakebin "$dir")
   out=$( PATH="$fb:$PATH" FM_HERDR_LOG="$log" FM_HERDR_RESPONSES="$resp" FM_HERDR_STATEFUL_BOOT=1 HERDR_SESSION=fmtest \
-    bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_container_ensure /tmp' "$ROOT" )
+    bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_container_ensure /tmp' "$ROOT" 2>&1 )
   [ "$out" = $'fmtest:w1\tw1:t9' ] || fail "container_ensure should echo '<session>:<workspace_id>\\t<seeded_default_tab_id>', got '$out'"
   assert_contains "$(cat "$log")" "HERDR_SESSION=fmtest"$'\x1f''server' "container_ensure did not start the herdr server"
   assert_contains "$(cat "$log")" $'\x1f''workspace'$'\x1f''create'$'\x1f''--cwd'$'\x1f''/tmp'$'\x1f''--label'$'\x1f''firstmate' \
     "container_ensure did not create the firstmate workspace with the given cwd"
   pass "fm_backend_herdr_container_ensure: version-gates, starts the server, ensures the firstmate workspace, echoes session:workspace_id + the seeded default tab id"
+}
+
+test_container_ensure_reports_setup_diagnostics() {
+  local dir log resp fb out
+  dir="$TMP_ROOT/container-setup-failure"; mkdir -p "$dir/responses"; log="$dir/log"; resp="$dir/responses"; : > "$log"
+  fb=$(make_herdr_fakebin "$dir")
+  printf '{"error":{"code":"status_unavailable","message":"cannot read client settings"}}\n' > "$resp/1.err"
+  printf '1\n' > "$resp/1.exit"
+  if out=$(PATH="$fb:$PATH" FM_HERDR_LOG="$log" FM_HERDR_RESPONSES="$resp" FM_HERDR_SCRIPT_STATUS=1 HERDR_SESSION=fmtest \
+    bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_container_ensure /tmp' "$ROOT" 2>&1); then
+    fail "container_ensure accepted a failed Herdr client preflight"
+  fi
+  assert_contains "$out" 'status_unavailable: cannot read client settings' "container_ensure lost the preflight refusal"
+
+  printf '0\n' > "$resp/.count"
+  printf '0\n' > "$resp/1.exit"
+  if out=$(PATH="$fb:$PATH" FM_HERDR_LOG="$log" FM_HERDR_RESPONSES="$resp" FM_HERDR_SCRIPT_STATUS=1 HERDR_SESSION=fmtest \
+    bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_container_ensure /tmp' "$ROOT" 2>&1); then
+    fail "container_ensure accepted a preflight with no client protocol"
+  fi
+  assert_contains "$out" 'status_unavailable: cannot read client settings' "invalid preflight output hid Herdr stderr"
+
+  printf '%s\n' 'herdr: starting fixture server' '{"error":{"code":"bind_failed","message":"socket permission denied"}}' > "$resp/server.err"
+  printf '1\n' > "$resp/server.exit"
+  printf 'herdr: initial status unavailable\n' > "$resp/status-initial.err"
+  printf 'herdr: final status cannot connect\n' > "$resp/status-poll.err"
+  if out=$(PATH="$fb:$PATH" FM_HERDR_LOG="$log" FM_HERDR_RESPONSES="$resp" FM_HERDR_STATEFUL_BOOT=1 HERDR_SESSION=fmtest \
+    bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_container_ensure /tmp' "$ROOT" 2>&1); then
+    fail "container_ensure succeeded after the Herdr server refused to bind"
+  fi
+  assert_contains "$out" 'did not report running within 10s' "container_ensure omitted the failed readiness outcome"
+  assert_contains "$out" 'bind_failed: socket permission denied' "container_ensure lost the server launch refusal"
+  assert_contains "$out" 'herdr: final status cannot connect' "container_ensure lost the last status refusal"
+  assert_not_contains "$out" 'herdr: initial status unavailable' "container_ensure reported an outdated status refusal"
+  pass "fm_backend_herdr_container_ensure: reports client, server launch, and readiness diagnostics"
 }
 
 test_server_ensure_scrubs_home_and_harness_identity() {
@@ -1322,7 +1370,7 @@ PY
   sleep 0.1
   PATH="$fb:$PATH" FM_HERDR_SERVER_MARKER="$marker" FM_HERDR_SERVER_STOP="$stop" \
     FM_HERDR_SERVER_PID="$pidfile" \
-    bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; exec 7>&1 8>&2; fm_backend_herdr_server_ensure fmtest >/dev/null 2>&1; rc=$?; printf "%s\n" "$!" > "$1"; printf "ENSURE_RETURNED\n"; exit "$rc"' "$ROOT" "$launcher" \
+    bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; exec 7>&1 8>&2; fm_backend_herdr_server_ensure fmtest diagnosed >/dev/null 2>&1; rc=$?; printf "%s\n" "$!" > "$1"; printf "ENSURE_RETURNED\n"; exit "$rc"' "$ROOT" "$launcher" \
     > "$dir/stdout.pipe" 2> "$dir/stderr.pipe"
   wrap_rc=$?
   wait "$r1"
@@ -1580,7 +1628,8 @@ test_create_task_refuses_when_preexisting_husk_tab_remains() {
       fail "create_task accepted unconfirmed husk removal after $verification_failure verification"
     fi
     assert_contains "${out%%$'\n'*}" 'tab_busy: fixture refused to close the husk' "verification hid the earlier close refusal"
-    assert_contains "${out##*$'\n'}" "$expected" "the last diagnostic did not explain the verification failure"
+    assert_contains "${out%%$'\n'*}" "$expected" "the launch diagnostic omitted the verification failure"
+    assert_equals "${out%%$'\n'*}" "$out" "wrapping the diagnostic could hide the unconfirmed removal outcome"
     assert_not_contains "$out" 'failed to remove preexisting herdr tab' "unreadable verification claimed a tab remained"
   done
 
@@ -1858,10 +1907,18 @@ test_container_ensure_forwards_herdr_workspace_create_diagnostic() {
   printf '1\n' > "$resp/1.exit"
   if out=$(PATH="$fb:$PATH" FM_HERDR_LOG="$dir/log" FM_HERDR_RESPONSES="$resp" HERDR_SESSION=fmtest \
     bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_container_ensure /tmp/proj other-home' "$ROOT" 2>&1); then
-    fail "container_ensure succeeded without a readable workspace inventory"
+    fail "container_ensure succeeded after both workspace calls failed"
   fi
+  assert_contains "${out%%$'\n'*}" 'invalid_cwd: cwd does not exist' "container_ensure did not report the create refusal"
   assert_contains "${out%%$'\n'*}" 'herdr: workspace inventory unavailable' "container_ensure lost the workspace list refusal"
-  assert_not_contains "$(cat "$dir/log")" $'workspace\x1fcreate' "container_ensure treated a failed workspace list as empty"
+
+  printf '0\n' > "$resp/.count"
+  rm -f "$resp/2.err" "$resp/2.exit"
+  printf '{"result":{"workspace":{"workspace_id":"w3"},"tab":{"tab_id":"w3:t1"}}}\n' > "$resp/2.out"
+  out=$(PATH="$fb:$PATH" FM_HERDR_LOG="$dir/log" FM_HERDR_RESPONSES="$resp" HERDR_SESSION=fmtest \
+    bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_container_ensure /tmp/proj other-home' "$ROOT" 2>&1) \
+    || fail "an unavailable workspace inventory prevented a successful create"
+  assert_equals $'fmtest:w3\tw3:t1' "$out" "inventory diagnostics leaked into successful workspace creation"
 }
 
 # --- default-on disposable presentation projection --------------------------
@@ -5809,6 +5866,7 @@ test_session_ignores_a_lab_owned_by_an_unrelated_process
 test_container_ensure_never_reaches_the_live_session_from_a_lab
 test_container_ensure_refuses_an_ambiguous_home_label
 test_container_ensure_starts_server_and_workspace
+test_container_ensure_reports_setup_diagnostics
 test_server_ensure_scrubs_home_and_harness_identity
 test_server_ensure_releases_caller_capture_pipes
 test_container_ensure_reuses_existing_workspace
