@@ -120,7 +120,7 @@ A failed reclaim re-blocks to protect supervision during a mid-session upgrade.
 In [fresh-session mode](primary-recovery.md#fresh-session-per-brief), both Claude Stop hooks require the verified Claude session-lock owner and scope auto-arm claims, outcomes, and failure state to the launch generation or to the legacy owner's exact PID and process start token.
 An older recovery record that carries only a session PID can match a successor that reuses that PID.
 Session-bound entries must still match the current lock owner after rollback, so the resumed session's next claim can clear the departed owner's failure episode and budget.
-A fresh launch refused after opt-out remains ineligible to change the resumed owner's Stop state.
+Both hooks apply the same ownership check to fresh launches after [rollback](primary-recovery.md#fresh-session-per-brief), keeping a refused launch from changing the resumed owner's Stop state.
 An in-flight Stop hook left by a crashed predecessor may still write its budget or failure marker once after the successor takes the lock.
 
 Fresh `failed` and `failed-suppressed` outcomes enter or advance the failure progression instead of acting as unconditional recovery proof.
