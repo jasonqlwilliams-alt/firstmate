@@ -229,7 +229,10 @@ Restart also stops on a colonless status verb followed by well-formed structured
 **Known limits.** If a status write is interrupted and another writer completes, separates, or reorders the fragment before the restart scan, a torn receipt can look complete or a torn blocker can be skipped.
 For example, an unrelated append can supply the missing newline on an otherwise exact save receipt, allowing it to settle the request and authorize a restart.
 A colonless blocker torn inside a later metadata tag can be skipped even if it already contains a complete save tag, either at the top level or inside an unclosed group.
+A clear negative reply after a save receipt stops a local or remote restart with a message that the answer did not confirm the save.
 The first mirror recapture after losing a cursor across an upgrade can append older unindexed events after newer indexed ones, reopening a decision the newer events closed.
+If a reply was mirrored with its original unresolved document pointer before a batch stalled, a retry can leave that pointer in the status log even after the document transfers successfully.
+After fully retiring a remote mate, operators can manually delete its remaining per-line occurrence index at `state/remote-replies/<mate-id>.occurrences/` in the parent home pending an automatic cleanup fix.
 Making every local status writer append each record in a single atomic write is tracked as follow-up work for the torn-write races.
 
 During a live Firstmate update, a watcher still running the previous code can settle requests by substring until it restarts, affecting recovery and escalation independently of the secondmate restart's save verdict, which uses the new matcher.
