@@ -14,6 +14,8 @@
 #   4. with the successor watcher frozen until its beacon passes the lab grace,
 #      the next turn end is genuinely unsupervised, so session_stop must compel
 #      the turn-end guard continuation and the model reaches for the tool.
+# FM_OMP_LIVE_KEEP=1 keeps the lab checkout and state after an RPC-stage
+# failure. The RPC stream, stderr, and spy log are removed with the scratch.
 set -u
 
 # shellcheck source=tests/lib.sh

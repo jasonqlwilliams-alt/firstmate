@@ -1677,6 +1677,9 @@ families_for_changed_path() {
         || [ "$path" = tests/lib.sh ] \
         || printf '%s\n' "__unmapped__:$path"
       ;;
+    tests/fixtures/claude-quiet-lease.py)
+      printf '%s\n' "__script__:fm-claude-stop-autoarm-live-e2e.test.sh"
+      ;;
     tests/fixtures/*/*)
       # A fixture belongs to whichever suite reads its directory, found by the
       # same reference scan used for shared helpers. Keyed on the directory

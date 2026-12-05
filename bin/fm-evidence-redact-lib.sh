@@ -21,7 +21,8 @@
 # escape sequence's final letter glued to a name hides that word boundary.
 # Empty values and a home of "/" are never patterns.
 # Each line is read once, so a placeholder is never redacted a second time.
-# Identifiers split across terminal rows may remain visible.
+# Herdr and other captures without soft-wrap information can leave wrapped identifiers visible.
+# The runner streams test output as emitted, including unfiltered output from tests with TMPDIR inside the home directory.
 # The filter always ends its output with a newline.
 
 # fm_evidence_redact_table: print "<placeholder>\t<value>" pattern rows,

@@ -9,6 +9,8 @@
 # forced continuation while the hook's launch is healthy.
 # The project and FM_HOME are isolated; Claude keeps using its existing managed
 # authentication. No live fleet home, worktree, or session is touched.
+# FM_CLAUDE_LIVE_E2E_KEEP=1 keeps the lab checkout and state. Transcript and
+# tool-call captures are removed with the private assertion scratch.
 # shellcheck disable=SC2016 # the model, not this test shell, reads the prompt text
 set -u
 

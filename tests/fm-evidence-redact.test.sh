@@ -4,7 +4,8 @@
 #
 # The filter cases pin the replacement rules against synthetic identifiers and
 # the account's real home. The end-to-end case drives the composer-matrix
-# guard with fake harnesses whose idle frame prints the real values, so its
+# guard with fake harnesses whose idle frame prints the real values and a
+# synthetic home path that spans two rows in a narrow tmux pane, so its
 # failure pane dump - the capture an outside validation tool records as
 # evidence - must arrive redacted, including identifiers in the guard's report
 # lines. Every verified harness name is shadowed by a fake, so no real
@@ -100,6 +101,7 @@ test_placeholders_are_not_redacted_again() {
 
 test_live_guard_pane_dump_is_redacted() {
   local fakebin name out status tail_lines tmux_bin
+  local wrapped_home=/firstmate-redaction-fixture/wrapped-home
   command -v tmux >/dev/null 2>&1 || {
     printf '# tmux absent: the live guard pane dump case was not exercised\n'
     return 0
@@ -107,15 +109,18 @@ test_live_guard_pane_dump_is_redacted() {
   fakebin="$TMP_ROOT/fakebin"
   mkdir -p "$fakebin" 2>/dev/null || fail "could not create the fake harness directory"
   {
-    printf '#!/usr/bin/env bash\nfixture_home=%q\nfixture_user=%q\nfixture_host=%q\n' "$REAL_HOME" "$REAL_USER" "$REAL_HOST"
+    printf '#!/usr/bin/env bash\nfixture_home=%q\nfixture_user=%q\nfixture_host=%q\nwrapped_home=%q\n' \
+      "$REAL_HOME" "$REAL_USER" "$REAL_HOST" "$wrapped_home"
     cat <<'SH'
 if [ "${1:-}" = --version ]; then
   printf 'fake-harness 0.0 [fmredactprobe]\n'
   exit 0
 fi
 read -r _ cols < <(stty size)
-printf 'fmredactolderrow\n'
-printf 'fmredactrow:%*sfmredactcontinuation\n' "$((cols - 12))" ''
+[ "$cols" = 80 ] || exit 1
+stty -echo
+printf 'fmredactolderrow\nfmredactrow\n'
+printf 'fmredactwrap:%*s%s/90\n' "$((cols - 20))" '' "$wrapped_home"
 printf 'fmredactpath: %s/78\n' "$fixture_home"
 printf 'fmredactuser: %s\n' "$fixture_user"
 printf 'fmredacthost: %s\n' "$fixture_host"
@@ -125,8 +130,19 @@ exec sleep 20
 SH
   } 2>/dev/null > "$fakebin/fake-harness" || fail "could not write the fake harness"
   tmux_bin=$(command -v tmux)
-  printf '#!/usr/bin/env bash\nexec %q -f /dev/null "$@"\n' "$tmux_bin" \
-    2>/dev/null > "$fakebin/tmux" || fail "could not write the tmux fixture"
+  {
+    printf '#!/usr/bin/env bash\ntmux_bin=%q\n' "$tmux_bin"
+    cat <<'SH'
+args=("$@")
+for ((i=0; i+1<${#args[@]}; i++)); do
+  if [ "${args[i]}" = -x ]; then
+    args[i+1]=80
+    break
+  fi
+done
+exec "$tmux_bin" -f /dev/null "${args[@]}"
+SH
+  } 2>/dev/null > "$fakebin/tmux" || fail "could not write the tmux fixture"
   # The zellij stand-in answers its version and refuses everything else at
   # once, so the guard's zellij section stops quickly instead of waiting.
   cat 2>/dev/null > "$fakebin/zellij" <<'SH' || fail "could not write the fake zellij"
@@ -140,17 +156,19 @@ SH
     ln -s fake-harness "$fakebin/$name" 2>/dev/null || fail "could not install the fake harness alias"
   done
 
-  out=$(cd "$ROOT" && PATH="$fakebin:$PATH" USER=fmredactprobe TMPDIR="$TMP_ROOT" \
+  out=$(cd "$ROOT" && PATH="$fakebin:$PATH" HOME="$wrapped_home" USER=fmredactprobe TMPDIR="$TMP_ROOT" \
     FM_COMPOSER_MATRIX_LIVE=1 FM_COMPOSER_MATRIX_LIVE_POLLS=1 \
     bash tests/fm-composer-matrix-live-e2e.test.sh 2>&1)
   status=$?
   [ "$status" -ne 0 ] || fail "the guard passed against fake harnesses, so no failure dump was produced"
 
   tail_lines=$(printf '%s\n' "$out" | grep '^#   ' || true)
-  [[ $tail_lines != *'fmredactolderrow'* ]] || fail "the pane dump must keep the last eight nonblank screen rows"
+  grep -Eq '^#   fmredactrow[[:space:]]*$' <<< "$tail_lines" && [[ $tail_lines != *'fmredactolderrow'* ]] \
+    || fail "the pane dump must keep the last eight nonblank joined lines"
   [[ $tail_lines == *'fmredactpath: <home>/78'* ]] || fail "the pane dump must redact the home path"
-  grep -Eq '^#   fmredactcontinuation[[:space:]]*$' <<< "$tail_lines" \
-    || fail "the pane dump must preserve the wrapped continuation row"
+  grep -Eq '^#   fmredactwrap: +<home>/90[[:space:]]*$' <<< "$tail_lines" \
+    || fail "the pane dump must redact a home path that spans two tmux rows"
+  [[ $out != *"$wrapped_home"* ]] || fail "no guard output may carry the synthetic home path"
   grep -Eq 'fmredactuser: <(user|host)>[[:space:]]*$' <<< "$tail_lines" \
     || fail "the pane dump must redact the account name"
   grep -Eq 'fmredacthost: <(user|host)>[[:space:]]*$' <<< "$tail_lines" \

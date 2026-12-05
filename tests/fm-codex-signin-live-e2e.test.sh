@@ -154,9 +154,13 @@ STARTED=1
 "$TMUX_BIN" -S "$SOCKET" new-window -d -t signin -n fm-signin-live \
   -c "$TMP_ROOT/work" /bin/bash --noprofile --norc "$TMP_ROOT/launch" \
   || fail "$VERSION: private Codex window failed"
+capture_flags=(-p)
+if [ -n "${FM_CODEX_SIGNIN_CAPTURE:-}" ]; then
+  capture_flags+=(-J)
+fi
 i=0; screen=''
 while [ "$i" -lt 100 ]; do
-  screen=$("$TMUX_BIN" -S "$SOCKET" capture-pane -p -t "$TARGET") || fail "$VERSION: capture failed"
+  screen=$("$TMUX_BIN" -S "$SOCKET" capture-pane "${capture_flags[@]}" -t "$TARGET") || fail "$VERSION: capture failed"
   # Startup diagnostics can hold the same pane content for several frames
   # before Codex paints the chooser. Wait for the screen we need to exercise,
   # without sending any terminal input to advance an unexpected screen.
@@ -172,12 +176,6 @@ NATIVE_IDENTITY=$(LC_ALL=C ps -p "$NATIVE_PID" -o lstart= -o comm=) || fail "$VE
 fm_composer_codex_signin_screen "$screen" \
   || fail "$VERSION: first screen is not a recognized sign-in chooser; no input sent"
 FM_CONTROL_POLL=0.1 FM_CONTROL_EXIT_WAIT=5 "$ROOT/bin/fm-control.sh" signin-live exit \
-  > "$TMP_ROOT/control.out" 2>&1 || {
-    fm_evidence_redact < "$TMP_ROOT/control.out" >&2
-    fail "$VERSION: sign-in exit refused"
-  }
-grep -Fq 'stopped-sign-in' "$TMP_ROOT/control.out" || {
-  fm_evidence_redact < "$TMP_ROOT/control.out" >&2
-  fail "$VERSION: sign-in stop unconfirmed"
-}
+  > "$TMP_ROOT/control.out" 2>&1 || fail "$VERSION: sign-in exit refused: $(cat "$TMP_ROOT/control.out")"
+assert_contains "$(cat "$TMP_ROOT/control.out")" 'stopped-sign-in' "$VERSION: sign-in stop unconfirmed"
 ! kill -0 "$NATIVE_PID" 2>/dev/null || fail "$VERSION: native process survived successful exit"

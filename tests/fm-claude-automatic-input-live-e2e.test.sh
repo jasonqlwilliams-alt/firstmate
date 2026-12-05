@@ -129,19 +129,19 @@ tmux send-keys -t "$TARGET" Enter
 wait_for_screen exit-confirm 15
 out=$("$ROOT/bin/fm-send.sh" "$TASK" 'guard probe' 2>&1) \
   || live_fail "the refused doorbell should still enqueue: $out"
-[[ $out == *'blocked the doorbell'* ]] || live_fail "the doorbell did not report its refusal: $out"
+assert_contains "$out" 'blocked the doorbell' "Claude $VERSION: the doorbell did not report its refusal"
 wait_for_screen exit-confirm 1
 
 if out=$("$ROOT/bin/fm-send.sh" "$TASK" /help 2>&1); then
   live_fail 'the native command reported success with the dialog open'
 fi
-[[ $out == *'text not typed'* ]] || live_fail "the native send did not refuse before typing: $out"
+assert_contains "$out" 'text not typed' "Claude $VERSION: the native send did not refuse before typing"
 wait_for_screen exit-confirm 1
 
 if out=$("$ROOT/bin/fm-control.sh" "$TASK" interrupt 2>&1); then
   live_fail 'the recovery interrupt reported success with the dialog open'
 fi
-[[ $out == *'interrupt-refused'* ]] || live_fail "the recovery interrupt did not report its refusal: $out"
+assert_contains "$out" 'interrupt-refused' "Claude $VERSION: the recovery interrupt did not report its refusal"
 wait_for_screen exit-confirm 1
 
 "$ROOT/bin/fm-send.sh" "$TASK" --key Escape 2> >(fm_evidence_redact >&2) \
