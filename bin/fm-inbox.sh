@@ -158,11 +158,13 @@ lock_inbox() {
   FM_ROOT_OVERRIDE="$FM_ROOT" FM_HOME="$FM_HOME" STATE="$STATE" . "$lib" || return 1
   # shellcheck source=bin/fm-inbox-lib.sh
   . "$SELF_DIR/fm-inbox-lib.sh" || return 1
-  if ! fm_lock_acquire_wait_bounded "$FM_WAKE_QUEUE_LOCK" 10; then
-    printf 'fm-inbox: could not acquire the wake queue lock\n' >&2
-    return 1
-  fi
+  fm_lock_acquire_wait_bounded "$FM_WAKE_QUEUE_LOCK" 10 || return 1
   trap 'fm_lock_release "$FM_WAKE_QUEUE_LOCK"' EXIT
+}
+
+inbox_note_is_handled() {
+  local id=$1
+  [ ! -f "$INBOX/$id.note" ] && [ -f "$INBOX/handled/$id.note" ]
 }
 
 queue_note() (
@@ -170,7 +172,7 @@ queue_note() (
   [ -n "${body//[[:space:]]/}" ] || die "refusing to queue an empty note"
   mkdir -p "$INBOX"
 
-  local tmp id summary staging_name queued woke=1 confirmation='firstmate will pick this up at its next check.'
+  local tmp id summary staging_name queued outcome=queued
   tmp=$(mktemp "$INBOX/.staging-XXXXXX")
   staging_name=$(basename "$tmp")
   id="$(date +%s)-${staging_name#.staging-}"
@@ -188,24 +190,27 @@ queue_note() (
   printf 'queued %s\n' "$id"
   printf '  %s\n' "$summary"
   if lock_inbox; then
-    if [ ! -f "$INBOX/$id.note" ] && [ -f "$INBOX/handled/$id.note" ]; then
-      confirmation='firstmate already handled this note.'
+    if inbox_note_is_handled "$id"; then
+      outcome=handled
     elif ! queued=$(fm_wake_read_queued_keys_locked check 2>/dev/null); then
       printf 'fm-inbox: could not read the wake queue\n' >&2
-      woke=0
+      outcome=unwoken
     elif fm_inbox_needs_wake_locked "$INBOX" "$id" "$queued"; then
-      fm_inbox_append_wake_locked "$id" bounded || woke=0
+      fm_inbox_append_wake_locked "$id" bounded || outcome=unwoken
     fi
     fm_lock_release "$FM_WAKE_QUEUE_LOCK"
     trap - EXIT
+  elif inbox_note_is_handled "$id"; then
+    outcome=handled
   else
-    woke=0
+    printf 'fm-inbox: could not acquire the wake queue lock\n' >&2
+    outcome=unwoken
   fi
-  if [ "$woke" -eq 1 ]; then
-    printf '  %s\n' "$confirmation"
-  else
-    die "note $id is saved at $INBOX/$id.note but firstmate was NOT woken"
-  fi
+  case "$outcome" in
+    handled) printf '  firstmate already handled this note.\n' ;;
+    queued) printf '  firstmate will pick this up at its next check.\n' ;;
+    unwoken) die "note $id is saved at $INBOX/$id.note but firstmate was NOT woken" ;;
+  esac
 )
 
 cmd_note() {
@@ -379,7 +384,7 @@ cmd_drain() {
       case "$id" in ''|.|..|*/*|*\\*) die "invalid note id: $id" ;; esac
     done
     mkdir -p "$INBOX/handled"
-    lock_inbox || die "could not acknowledge notes. Pending notes remain in $INBOX"
+    lock_inbox || die "could not acquire the wake queue lock to acknowledge notes. Pending notes remain in $INBOX"
     for id in "$@"; do
       if [ -f "$INBOX/$id.note" ]; then
         mv "$INBOX/$id.note" "$INBOX/handled/$id.note"

@@ -385,7 +385,9 @@ test_note_transitions_serialize_with_the_queue() (
   REAL_AWK=$(command -v awk)
   cat > "$fakebin/sleep" <<'SH'
 #!/usr/bin/env bash
-: > "$LOCK_WAITING"
+if [ -n "${LOCK_WAITING:-}" ]; then
+  : > "$LOCK_WAITING"
+fi
 exec "$REAL_SLEEP" "$@"
 SH
   cat > "$fakebin/mv" <<'SH'
@@ -414,7 +416,7 @@ SH
   . "$ROOT/bin/fm-wake-lib.sh"
   fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK" || fail "locked: could not hold queue lock"
 
-  PATH="$fakebin:$PATH" "$INBOX_BIN" note 'new note' > "$home/note.out" &
+  PATH="$fakebin:$PATH" "$INBOX_BIN" note 'new note' > "$home/note.out" 2> "$home/note.err" &
   note_pid=$!
   PATH="$fakebin:$PATH" LOCK_WAITING="$home/ack.waiting" "$INBOX_BIN" drain --ack "$id" > "$home/ack.out" &
   ack_pid=$!
@@ -441,18 +443,23 @@ SH
   expect_rewake "$home"
   assert_eq "$(inbox_rows "$home" "$new_id")" 1 "locked: the watcher re-woke the newly published note"
   ack_queue "$home"
-  if [ "$disposition" = handled ]; then
+  if [ "$disposition" != pending ]; then
     inbox "$home" drain --ack "$new_id" >/dev/null || fail "locked: new note could not be handled"
+  fi
+  if [ "$disposition" = handled ]; then
     : > "$home/refuse-queue-read"
+  elif [ "$disposition" = handled-timeout ]; then
+    fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK" || fail "locked: could not hold the queue lock through capture's deadline"
   fi
   : > "$home/note.resume"
   wait "$note_pid" || fail "locked: capture failed after the watcher delivered its wake"
   assert_eq "$(sed -n 's/^queued //p' "$home/note.out")" "$new_id" "locked: delayed capture preserves the queued receipt"
   assert_eq "$(inbox_rows "$home" "$new_id")" 0 "locked: delayed capture must not add another wake"
   assert_eq "$(inbox_rows "$home" "$id")" 0 "locked: no row was appended for the handled note"
-  if [ "$disposition" = handled ]; then
+  if [ "$disposition" != pending ]; then
     assert_contains "$(cat "$home/note.out")" 'firstmate already handled this note.' "locked: capture reports the handled note"
-    pass "delayed capture reports handled notes even when the queue cannot be read"
+    [ ! -s "$home/note.err" ] || fail "locked: capture reported a failure for the handled note"
+    pass "delayed capture reports the handled note with the $disposition fixture"
   else
     pass "delayed capture honors the wake already delivered by the watcher"
   fi
@@ -548,6 +555,7 @@ test_handled_notes_are_ignored
 test_queue_lock_creation_failure_keeps_notes_pending || exit 1
 test_note_transitions_serialize_with_the_queue pending || exit 1
 test_note_transitions_serialize_with_the_queue handled || exit 1
+test_note_transitions_serialize_with_the_queue handled-timeout || exit 1
 test_watcher_retries_busy_locks || exit 1
 test_drain_lists_pending_notes_on_an_empty_queue
 test_drain_lists_every_pending_note
