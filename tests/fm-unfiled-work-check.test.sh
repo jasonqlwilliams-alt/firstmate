@@ -556,11 +556,11 @@ packet_count() {  # <inbox>
   find "$1" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' '
 }
 
-assert_eleusis_packet() {  # <packet file> <entry label> <age in minutes> [<created Pacific time>]
+assert_eleusis_packet() {  # <packet file> <age in minutes> [<created Pacific time>]
   perl -MFile::Basename=basename -MJSON::PP - "$@" <<'PERL' || fail "invalid Eleusis packet: $1"
 use strict;
 use warnings;
-my ($path, $entry, $age, $created) = @ARGV;
+my ($path, $age, $created) = @ARGV;
 open(my $file, '<:raw', $path) or die "Cannot read packet: $!\n";
 my $packet = do { local $/; <$file> };
 die "Expected ASCII packet bytes\n" if $packet =~ /[^\x20-\x7e\n]/;
@@ -593,7 +593,7 @@ Work absorbed into a FirstMate home data directory has no backlog row after 30 m
 # Evidence
 
 - home: home
-- entry: $entry
+- entry: unfiled data note
 - age_minutes: $age
 BODY
 PERL
@@ -615,9 +615,8 @@ test_overdue_alert_drops_one_eleusis_packet() {
 #!/usr/bin/env bash
 set -eu
 [ "$#" -eq 4 ] && [ "$1" = -n ] && [ "$2" = -- ] && [ -s "$3" ] || exit 1
-inbox=$(cd -P -- "$(dirname -- "$4")" && pwd -P)
 staging=$(cd -P -- "$(dirname -- "$3")" && pwd -P)
-[ "$staging" = "$(dirname -- "$inbox")" ]
+[ "$staging" = "$(cd -P -- "$FM_HOME/state" && pwd -P)" ]
 printf 'copy\n' >> "$FM_HOME/packet-copies"
 "$TEST_STOP_CP" -p "$FM_HOME/state/.unfiled-work-seen" "$FM_HOME/before-packet-copy"
 if [ "${TEST_STOP_PARTIAL_COPY:-}" = 1 ]; then
@@ -635,14 +634,14 @@ COPY
   assert_alerts "$dir" 1 data/absorbed-scout
   assert_equals 1 "$(packet_count "$inbox")" "one overdue entry must drop exactly one packet"
   packet=$(find "$inbox" -mindepth 1 -maxdepth 1 -type f)
-  assert_eleusis_packet "$packet" absorbed-scout 30
+  assert_eleusis_packet "$packet" 30
   assert_equals copy "$(cat "$dir/home/packet-copies")" "the packet must be published using cp -n"
-  assert_equals "" "$(find "$dir/inbox" -maxdepth 1 -type f)" "the staging file must be removed"
+  assert_equals "" "$(find "$dir/home/state" -maxdepth 1 -name '.fm-unfiled-work.*')" "the staging file must be removed"
 
   cp -p "$dir/before-publication" "$ledger"
   stop_silently "$dir" "$((DUE + 60))"
   assert_equals 1 "$(packet_count "$inbox")" "a replay must recognize the existing packet"
-  assert_eleusis_packet "$packet" absorbed-scout 30
+  assert_eleusis_packet "$packet" 30
   assert_equals copy "$(cat "$dir/home/packet-copies")" "a replay must not copy again"
   rm -- "$packet"
   stop_silently "$dir" "$((DUE + 120))"
@@ -665,7 +664,7 @@ COPY
   assert_alerts "$partial_dir" 1 data/absorbed-scout
   assert_equals 2 "$(packet_count "$inbox")" "retry must leave the partial packet and add exactly one complete packet"
   cmp "$partial" "$partial_dir/before-retry" || fail "retry changed the partial packet"
-  assert_eleusis_packet "${partial%.md}-1.md" absorbed-scout 31
+  assert_eleusis_packet "${partial%.md}-1.md" 31
 
   dir=$(make_case packet-unconfigured)
   inbox="$dir/inbox/new"
@@ -706,7 +705,7 @@ COPY
   assert_alerts "$dir" 1 data/absorbed-scout
   assert_equals 1 "$(packet_count "$inbox")" "restoring the inbox must deliver exactly one pending packet"
   packet=$(find "$inbox" -mindepth 1 -maxdepth 1 -type f)
-  assert_eleusis_packet "$packet" absorbed-scout 30 "$retry_stamp"
+  assert_eleusis_packet "$packet" 30 "$retry_stamp"
   cp -p "$dir/home/before-packet-copy" "$ledger"
   stop_silently "$dir" "$((retry_epoch + 1))"
   assert_equals 1 "$(packet_count "$inbox")" "recovery must recognize the exact packet created at retry time"
@@ -723,15 +722,15 @@ test_eleusis_packets_hide_private_artifact_names() {
   inbox="$dir/inbox/new"
   data="$dir/home/data"
   long_name=$(printf 'p%064d' 0)
-  mkdir -p "$inbox" "$dir/home/config" "$data/private directory" "$data/$long_name"
+  mkdir -p "$inbox" "$dir/home/config" "$data/private directory" "$data/$long_name" "$data/acquisition-target"
   printf '%s\n' "$inbox" > "$dir/home/config/packet-router-inbox"
   touch "$data/private-report.md" "$data/private-é.md" "$data/private-è.md"
   stop_silently "$dir" "$NOW"
   stop_silently "$dir" "$DUE"
-  assert_alerts "$dir" 5 data/private-report.md 'data/private directory' "data/$long_name"
-  assert_equals 5 "$(packet_count "$inbox")" "each private artifact must get a distinct packet"
+  assert_alerts "$dir" 6 data/private-report.md 'data/private directory' "data/$long_name" data/acquisition-target
+  assert_equals 6 "$(packet_count "$inbox")" "each private artifact must get a distinct packet"
   for packet in "$inbox"/*; do
-    assert_eleusis_packet "$packet" 'unfiled data note' 30
+    assert_eleusis_packet "$packet" 30
   done
   pass "private artifact names stay local and each artifact has its own opaque packet identifier"
 }

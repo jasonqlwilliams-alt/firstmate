@@ -284,11 +284,10 @@ sub ascii_text {
 }
 
 sub prepare_packet {
-    my ($name, $task, $first_seen, $pending) = @_;
+    my ($name, $first_seen, $pending) = @_;
     my ($attempt, $alert_age) = @$pending;
     return unless -d $packet_inbox;
     my $label = ascii_text($ENV{FM_UNFILED_HOME_LABEL} // 'home');
-    my $entry = $task // 'unfiled data note';
     my $minutes = int($alert_age / 60);
     my $event = substr(sha256_hex(join("\0", $home, $json->encode($name), $first_seen)), 0, 24);
     my $packet_id = "pkt-unfiled-work-$event";
@@ -328,7 +327,7 @@ sub prepare_packet {
         '# Evidence',
         '',
         "- home: $label",
-        "- entry: $entry",
+        '- entry: unfiled data note',
         "- age_minutes: $minutes",
         '');
     return ($dest, $packet, $occupied);
@@ -354,7 +353,7 @@ sub write_packet {
     return 'inbox directory is missing' unless defined $dest;
     my $error = 'packet name already exists';
     if (!$occupied && !lstat($dest)) {
-        my ($temp, $temp_path) = eval { tempfile('.fm-unfiled-work.XXXXXX', DIR => "$packet_inbox/..", UNLINK => 0) };
+        my ($temp, $temp_path) = eval { tempfile('.fm-unfiled-work.XXXXXX', DIR => $state, UNLINK => 0) };
         return 'could not create a temp file' unless $temp;
         if (!((print {$temp} $packet) && close($temp))) {
             $error = 'could not write the packet';
@@ -397,9 +396,7 @@ sub scan {
         my ($path, $id, $directory) = @$entry;
         next if $ids{$id} || $references->{$path} || ($directory && $parents->{$path});
         my $name = eval { utf8_text(substr($path, length($home) + 1)) };
-        next unless defined $name;
-        my $task = $directory && length($id) <= 64 && $id =~ /\A$task_id\z/ ? $id : undef;
-        push @unfiled, [$name, $task];
+        push @unfiled, $name if defined $name;
     }
     submit_results({unfiled => \@unfiled});
 }
@@ -432,8 +429,7 @@ sub publish {
     my $packet_configured = $packet_inbox =~ m{\A/};
     my (%new, $log_file, $committed);
     my @deliveries;
-    for my $entry (@{$result->{unfiled}}) {
-        my ($name, $task) = @$entry;
+    for my $name (@{$result->{unfiled}}) {
         my ($first_seen, $logged, $pending) = @{$old->{$name} // [$now, JSON::PP::false]};
         $pending = undef unless ref($pending) eq 'ARRAY';
         my $age = $now - $first_seen;
@@ -457,7 +453,7 @@ sub publish {
         }
         $new{$name} = [$first_seen, $logged, $pending];
         if ($pending && $packet_configured) {
-            push @deliveries, [$name, prepare_packet($name, $task, $first_seen, $pending)];
+            push @deliveries, [$name, prepare_packet($name, $first_seen, $pending)];
         }
     }
     save_observations(\%new, \$saved) if @deliveries;
