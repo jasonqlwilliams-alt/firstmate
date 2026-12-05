@@ -45,4 +45,6 @@ if key=$(_fm_decision_key "$line" '') && [ -n "$key" ] && prefix=$(fm_classify_r
   exit 1
 fi
 
-printf '%s\n' "$line" >> "$file"
+# shellcheck source=bin/fm-status-append-lib.sh
+. "$SCRIPT_DIR/fm-status-append-lib.sh"
+fm_status_append_record "$file" "$line"

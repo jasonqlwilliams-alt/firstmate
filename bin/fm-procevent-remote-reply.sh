@@ -118,6 +118,8 @@ DOCUMENT_LOCAL_FAILURE=2
 . "$SCRIPT_DIR/fm-secondmate-registry-lib.sh"
 # shellcheck source=bin/fm-pending-reply-lib.sh
 . "$SCRIPT_DIR/fm-pending-reply-lib.sh"
+# shellcheck source=bin/fm-status-append-lib.sh
+. "$SCRIPT_DIR/fm-status-append-lib.sh"
 CURSOR_DIR=$(secondmate_reply_path "$STATE")
 
 die() { printf 'error: %s\n' "$1" >&2; exit 1; }
@@ -341,56 +343,6 @@ normalize_payload() { # <source>
   LC_ALL=C tr '\000-\010\013-\037\177' '?' < "$1"
 }
 
-discard_torn_status_tail() {
-  perl -MFcntl=:DEFAULT,:seek -e '
-    sysopen(my $status, $ARGV[0], O_RDWR | O_NOFOLLOW) or exit 1;
-    -f $status or exit 1;
-    my $end = sysseek($status, 0, SEEK_END);
-    defined($end) or exit 1;
-    my $offset = $end;
-    while ($offset > 0) {
-      my $length = $offset > 4096 ? 4096 : $offset;
-      $offset -= $length;
-      defined(sysseek($status, $offset, SEEK_SET)) or exit 1;
-      my $read = sysread($status, my $bytes, $length);
-      defined($read) && $read == $length or exit 1;
-      my $newline = rindex($bytes, "\n");
-      next if $newline < 0;
-      $offset += $newline + 1;
-      last;
-    }
-    exit 0 if $offset == $end;
-    my @current = stat($status);
-    @current && $current[7] == $end && truncate($status, $offset) && close($status) or exit 1;
-  ' -- "$1"
-}
-
-# The one place a line enters the parent status stream. A captured generation can
-# be replayed, so every append - a mirrored line or an escalation this adapter
-# raises itself - is at most once on exact bytes.
-# Returns 0 appended, 1 already present, 2 the append could not be completed.
-append_status_once() { # <status-file> <line>
-  local file=$1 line=$2 last_byte grep_rc=0
-  if [ -e "$file" ] || [ -L "$file" ]; then
-    [ -f "$file" ] && [ ! -L "$file" ] || return 2
-    if [ -s "$file" ]; then
-      last_byte=$(set -o pipefail; tail -c 1 -- "$file" | LC_ALL=C od -An -tu1) || return 2
-      [ -n "$last_byte" ] || return 2
-      if [ "$last_byte" -ne 10 ]; then
-        discard_torn_status_tail "$file" || return 2
-      fi
-    fi
-    LC_ALL=C grep -aFqx -- "$line" "$file" || grep_rc=$?
-    case "$grep_rc" in
-      0) return 1 ;;
-      1) ;;
-      *) return 2 ;;
-    esac
-  fi
-  printf '%s\n' "$line" >> "$file" || return 2
-  return 0
-}
-
 ingest_cursor_at() { # <offset> <hash>
   [ "$CURSOR_OFFSET" -eq "$1" ] && [ "$CURSOR_HASH" = "$2" ]
 }
@@ -455,7 +407,7 @@ cmd_ingest() (
   if [ "$class" = continuity-broken ]; then
     line="blocked [key=remote-reply-continuity-$id]: remote reply continuity broke for $id ($reason)"
     append_rc=0
-    append_status_once "$status_file" "$line" || append_rc=$?
+    fm_status_append_record "$status_file" "$line" once || append_rc=$?
     [ "$append_rc" -ne 2 ] || die "cannot append continuity escalation"
     printf 'continuity-broken: %s (%s)\n' "$id" "$reason"
     return 3
@@ -493,7 +445,7 @@ cmd_ingest() (
       rewritten=${rewritten//"$doc"/"$local_doc"}
     done < <(printf '%s\n' "$line" | grep -Eo 'data/[A-Za-z0-9._/-]+\.md' | awk '!seen[$0]++')
     append_rc=0
-    append_status_once "$status_file" "$rewritten" || append_rc=$?
+    fm_status_append_record "$status_file" "$rewritten" once || append_rc=$?
     [ "$append_rc" -ne 2 ] || die "cannot append remote reply"
     [ "$append_rc" -ne 0 ] || appended=$((appended + 1))
   done <<< "$normalized_payload"
@@ -501,7 +453,7 @@ cmd_ingest() (
   if [ -n "$undelivered" ]; then
     line="blocked [key=remote-reply-document-$id]: remote documents did not transfer for $id ($undelivered)"
     append_rc=0
-    append_status_once "$status_file" "$line" || append_rc=$?
+    fm_status_append_record "$status_file" "$line" once || append_rc=$?
     [ "$append_rc" -ne 2 ] || die "cannot append document escalation"
     [ "$append_rc" -ne 0 ] || appended=$((appended + 1))
   fi

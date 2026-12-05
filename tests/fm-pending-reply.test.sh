@@ -861,7 +861,7 @@ test_mentioned_corr_does_not_settle_another_request() {
 }
 
 test_torn_status_does_not_settle_or_copy() {
-  local home state sm_home corr rec parent_status stranded
+  local home state sm_home corr rec parent_status stranded audit_corr audit_reply
   home=$(setup_parent torn-status)
   state="$home/state"
   sm_home=$(bind_local_mate "$home" hibit)
@@ -889,9 +889,25 @@ test_torn_status_does_not_settle_or_copy() {
   if fm_pending_reply_try_resolve "$state" "$corr"; then
     fail "the complete Markdown link label still only mentions the request"
   fi
+
+  audit_corr=$(fm_pending_reply_create "$home" "$state" hibit "finish the audit")
+  fm_pending_reply_mark_delivered "$state" "$audit_corr" || fail "could not mark the audit delivered"
+  audit_reply="done [corr=$audit_corr]: Audit complete."
+  "$ROOT/bin/fm-status-append.sh" "$stranded" "$audit_reply" || fail "could not write the audit reply"
+  assert_equals "$audit_reply" "$(cat "$stranded")" "the audit report must replace the torn tail"
+  printf 'done: [corr=%s] ' "$corr" >> "$parent_status"
+  fm_pending_reply_restatement_copy_same_basename "$state" "$audit_corr" "$sm_home" \
+    || fail "the independent audit reply must be copied"
+  assert_grep 'was referenced by the audit.' "$parent_status" "the repair must leave complete records in place"
+  fm_pending_reply_try_resolve "$state" "$audit_corr" || fail "the copied audit reply must settle the audit"
+  if fm_pending_reply_try_resolve "$state" "$corr"; then
+    fail "the independent append must not turn the torn tail into a save reply"
+  fi
+  assert_equals awaiting_report "$(phase_of "$state" "$corr")" "the save request must stay eligible for recovery"
+
   printf 'done [corr=%s]: Saved all open work.\n' "$corr" >> "$parent_status"
   fm_pending_reply_try_resolve "$state" "$corr" || fail "the complete save reply must settle its own request"
-  pass "a torn status record cannot settle a request or be copied"
+  pass "torn status tails cannot settle a request before or after another append"
 }
 
 test_old_scan_signatures_do_not_hide_replies() {

@@ -665,6 +665,7 @@ test_secondmate_marked_request_reporting_contract() {
 
 test_secondmate_directory_paths_are_absolute_and_output_is_stable() {
   local root home data_override state_override brief baseline err status
+  local id brief_dir status_dir command
   root="$TMP_ROOT/relative-directory-inputs"
   mkdir -p "$root"
   root=$(cd "$root" && pwd -P)
@@ -688,8 +689,6 @@ test_secondmate_directory_paths_are_absolute_and_output_is_stable() {
   )
   cmp -s "$baseline" "$brief" \
     || fail "relative FM_HOME changed charter bytes compared with the same absolute home"
-  assert_grep ">> '$home/state/relative-home.status'" "$brief" \
-    "relative FM_HOME did not render an absolute secondmate status path"
 
   brief="$home/data/relative-state/brief.md"
   FM_HOME="$home" FM_STATE_OVERRIDE="$state_override" FM_SECONDMATE_CHARTER=x \
@@ -704,8 +703,6 @@ test_secondmate_directory_paths_are_absolute_and_output_is_stable() {
   )
   cmp -s "$baseline" "$brief" \
     || fail "relative FM_STATE_OVERRIDE changed charter bytes compared with the same absolute state directory"
-  assert_grep ">> '$state_override/relative-state.status'" "$brief" \
-    "relative FM_STATE_OVERRIDE did not render an absolute secondmate status path"
 
   brief="$data_override/relative-data/brief.md"
   FM_HOME="$home" FM_DATA_OVERRIDE="$data_override" FM_SECONDMATE_CHARTER=x \
@@ -720,8 +717,24 @@ test_secondmate_directory_paths_are_absolute_and_output_is_stable() {
   )
   cmp -s "$baseline" "$brief" \
     || fail "relative FM_DATA_OVERRIDE changed charter bytes compared with the same absolute data directory"
-  assert_grep ">> '$home/state/relative-data.status'" "$brief" \
-    "relative FM_DATA_OVERRIDE changed the absolute default status path"
+  for id in relative-home relative-state relative-data; do
+    brief_dir="$home/data"
+    status_dir="$home/state"
+    case "$id" in
+      relative-state) status_dir=$state_override ;;
+      relative-data) brief_dir=$data_override ;;
+    esac
+    brief="$brief_dir/$id/brief.md"
+    status="$status_dir/$id.status"
+    # shellcheck disable=SC2016
+    command=$(sed -n 's/^   `\(.*\) "{state}: {one short line}"`$/\1/p' "$brief")
+    [ -n "$command" ] || fail "the $id charter has no runnable status command"
+    printf '%s' 'done: unfinished report' > "$status"
+    (cd "$ROOT" && bash -c "$command"' "$1"' _ 'blocked: needs review') \
+      || fail "the $id charter status command failed"
+    cmp -s "$status" <(printf 'blocked: needs review\n') \
+      || fail "the $id charter did not write a complete report at $status"
+  done
 
   err="$root/unresolved.err"
   (

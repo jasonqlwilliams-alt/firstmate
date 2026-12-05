@@ -2766,7 +2766,9 @@ fm_wake_status_append_self_announced() {  # <state> <status-file> <line>
     pre_size=$(_fm_status_file_size "$file") || pre_size=''
     pre_ident=$(_fm_open_decisions_file_ident "$file") || pre_ident=''
   fi
-  printf '%s\n' "$line" >> "$file" || return 2
+  # shellcheck source=bin/fm-status-append-lib.sh
+  . "$FM_WAKE_LIB_DIR/fm-status-append-lib.sh" || return 2
+  fm_status_append_record "$file" "$line" || return 2
   [ -n "$pre_sig" ] || return 1
   status_presentation_marker_reported_matches "$marker" "$pre_sig" || return 1
   [ "$(status_presentation_marker_offset "$marker" "$file")" = "$pre_size" ] || return 1

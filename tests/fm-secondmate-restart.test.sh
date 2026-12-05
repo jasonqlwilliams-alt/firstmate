@@ -1835,6 +1835,8 @@ printf 'blocked corr=ffffffffffffffff: [key=audit] corr=%s is a separate request
   >> "$(cat "$FM_FAKE_DIR/answer-status")"
 printf 'blocked [key=audit]: [key=save] [corr=%s] is a separate request\n' "$corr" \
   >> "$(cat "$FM_FAKE_DIR/answer-status")"
+printf 'blocked [source=retry [corr=ffffffffffffffff]: audit stalled while save [corr=%s] runs separately\n' "$corr" \
+  >> "$(cat "$FM_FAKE_DIR/answer-status")"
 printf 'done [corr=%s]: Saved all open work.\n' "$corr" \
   >> "$(cat "$FM_FAKE_DIR/answer-status")"
 printf 'done [corr=ffffffffffffffff]: Audit complete. Save receipt corr=%s is on record.\n' "$corr" \
@@ -1860,6 +1862,8 @@ SH
     "$dir/home/state/sm1.status" "the reply with a prose mention must reach the parent channel"
   assert_grep 'blocked corr=ffffffffffffffff: [key=audit] corr=abcdef0123456789' \
     "$dir/home/state/sm1.status" "the reply with conflicting bare keys must reach the parent channel"
+  assert_grep 'audit stalled while save [corr=abcdef0123456789] runs separately' \
+    "$dir/home/state/sm1.status" "an unclosed audit header must leave the save mention in the note"
   assert_grep '_corr=abcdef01234567890_' "$dir/home/state/sm1.status" \
     "the reply with a longer Markdown-delimited key must reach the parent channel"
   assert_grep 'Audit complete. Save receipt corr=abcdef0123456789 is on record.' "$dir/home/state/sm1.status" \

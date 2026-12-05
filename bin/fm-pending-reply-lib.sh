@@ -338,10 +338,11 @@ fm_pending_reply_line_has_uncertain_header_corr() {  # <line> <corr_id>
           header+=${rest%"$tail"}
           rest=$tail
         else
-          if [[ "$rest" == *"[$target]"* ]] && status_verb_is_known "$(status_line_verb "$1")"; then
+          prefix=${rest%%:*}
+          if [[ "$prefix" == *"[$target]"* ]] && status_verb_is_known "$(status_line_verb "$1")"; then
             return 0
           fi
-          header+=${rest%%:*}
+          header+=$prefix
           break
         fi
         ;;
@@ -1567,11 +1568,10 @@ _fm_pending_reply_maybe_escalate_locked() {  # <state-dir> <corr_id>
     fi
   fi
   [ -n "$parent_status" ] || return 1
-  mkdir -p "$(dirname "$parent_status")" 2>/dev/null || return 1
   line="blocked [key=$(fm_pending_reply_escalation_key "$corr")]: $payload"
-  if ! grep -Fqx "$line" "$parent_status" 2>/dev/null; then
-    printf '%s\n' "$line" >> "$parent_status" 2>/dev/null || return 1
-  fi
+  # shellcheck source=bin/fm-parent-channel-lib.sh
+  . "$_FM_PENDING_REPLY_LIB_DIR/fm-parent-channel-lib.sh" || return 1
+  fm_parent_channel_append_once "$parent_status" "$line" 2>/dev/null || return 1
   now=$(fm_pending_reply_now)
   fm_pending_reply_set "$rec" escalated_epoch "$now" || return 1
   fm_pending_reply_set "$rec" phase escalated || return 1
