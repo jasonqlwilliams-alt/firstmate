@@ -134,7 +134,7 @@ fm_utc_iso_to_epoch() {  # <timestamp>
 FM_CLASSIFY_RESOLVE_VERB_DEFAULT='resolved'
 FM_CLASSIFY_CAPTAIN_HELD_VERB_DEFAULT='captain-held'
 
-# Return the last non-blank line of a status file (empty if missing/blank).
+# Return the last non-blank line from a status file or stdin (`-`).
 last_status_line() {
   local f=$1
   [ "$f" = - ] || [ -e "$f" ] || return 0

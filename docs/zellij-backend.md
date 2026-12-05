@@ -42,8 +42,9 @@ Zellij does not enforce tab-name uniqueness, so the adapter performs its own dup
 Create, recover, list, and cleanup paths all use the same scoped title owner in `bin/fm-backend-hometag-lib.sh`.
 Moving a Firstmate installation changes its path hash and leaves old titles unmatched, consistent with worktree paths also becoming stale after a move.
 
-A pre-home-tag task remains reachable through its recorded metadata only when exactly one live tab has the old unscoped title.
-Multiple old tabs with the same title cause a refusal rather than a guess.
+A pre-home-tag task remains reachable through its recorded metadata only if exactly one live tab has the old title and that title falls outside the scoped namespace.
+The adapter reserves titles with the scoped form for exact scoped matches, including titles for homes with dot-prefixed secondmate IDs.
+A legacy title ending in the home prefix and separator can still match because the scoped form requires a task suffix.
 Bulk recovery never adopts unscoped legacy tabs because it has no safe home identity for them.
 
 ```text
@@ -55,9 +56,7 @@ zellij_pane_id=<pane-id>
 ```
 
 Recorded pane ids are numeric and are never trusted alone after a session recreation.
-Metadata-routed pane reads and input require a single matching terminal pane in the inventory and verify its owning tab's expected scoped or unambiguous legacy title.
-A title that can name a valid task in any home's scoped namespace is reserved for that scoped match, including titles for dot-prefixed secondmate IDs.
-An otherwise unambiguous legacy title can still match when it ends at the home prefix with an empty task suffix.
+Metadata-routed pane reads and input require a single matching terminal pane in the inventory and verify its owning tab's title.
 An explicit raw `session:pane` target remains a pane-existence-only operator escape hatch.
 
 ## Current operation and safety
