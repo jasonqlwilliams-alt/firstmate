@@ -179,9 +179,14 @@ sub reference_paths {
     my $backslash = qr/(?>$escape|\\)/;
     my (%references, %parents);
     while ($text =~ m{
-        (?(DEFINE)(?<balanced>\((?:[^\s()<>\\]++|$backslash|(?&balanced))*\)))
-          \]\([ \t]*(?:<(?<link_angle>(?:[^<>\\\r\n]++|$backslash)+)>
-                    | (?<link>(?:[^\s()<>\\]++|$backslash|(?&balanced))+))(?=[ \t)])
+        (?(DEFINE)
+            (?<balanced>\((?:[^\s()<>\\]++|$backslash|(?&balanced))*\))
+            (?<label>\[(?:[^\[\]\\]++|$backslash|(?&label))*\])
+        )
+          (?&label)\([ \t]*(?:<(?<link_angle>(?:[^<>\\\r\n]++|$backslash)*)>
+                            | (?<link>(?:[^\s()<>\\]++|$backslash|(?&balanced))*))
+          (?:[ \t]+(?:"(?:[^"\\\r\n]++|$backslash)*"|'(?:[^'\\\r\n]++|$backslash)*'
+                    | \((?:[^()\\\r\n]++|$backslash)*\)))?[ \t]*\)
         | (?<!\x60)(?<ticks>\x60+)(?<code>$start[^\r\n]*?)\k<ticks>(?!\x60)
         | <(?<angle>$start[^<>\r\n]+)>
         | "(?<double>$start[^"\r\n]+)"
