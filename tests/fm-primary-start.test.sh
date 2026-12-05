@@ -1208,6 +1208,11 @@ for inherited_note in "$nested_note" "$aliased_note" "$foreign_note"; do
   [ "$(cat "$HOME_FIXTURE/state/.lock")" = "$successor_pid" ] || fail 'normal startup did not restore lock ownership'
 done
 mv "$TMP_ROOT/ordinary-launch-receipt" "$launch_receipt"
+printf '%s\n' "$predecessor_pid" > "$HOME_FIXTURE/state/.lock"
+printf '%s\n' "$predecessor_start" > "$HOME_FIXTURE/state/.lock.start"
+env -u FM_FRESH_SESSION_NOTE FM_HOME="$HOME_FIXTURE" FM_PRIMARY_TEST_LOCK_CLAIMANT="$successor_pid" \
+  "$CODE/bin/fm-lock.sh" >/dev/null || fail 'the note-free resumed session did not acquire the lock'
+[ "$(cat "$HOME_FIXTURE/state/.lock")" = "$successor_pid" ] || fail 'the note-free resume did not restore lock ownership'
 [ -f "$HOME_FIXTURE/state/.fresh-session" ] || fail 'flag-off acquisition deleted the handoff receipt'
 pass 'turning off the flag refuses the submitted fresh launch and lets the resumed session acquire'
 
