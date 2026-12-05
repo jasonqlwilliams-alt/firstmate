@@ -416,10 +416,11 @@ test_effective_manual_config() {
 }
 
 test_committed_alert_survives_interrupted_ledger_update() {
-  local dir ledger log alert_record
+  local dir ledger log alert_record inbox
   dir=$(make_case interrupted)
   ledger="$dir/home/state/.unfiled-work-seen"
   log="$dir/home/state/turn-gap.log"
+  inbox="$dir/inbox/new"
   alert_record='^\[[^]]+\] unfiled-work: path="data/(absorbed|later)" first_seen=[0-9]+ age=[0-9]+s$'
   mkdir "$dir/home/data/absorbed"
   stop_silently "$dir" "$NOW"
@@ -430,6 +431,8 @@ test_committed_alert_survives_interrupted_ledger_update() {
   chmod 600 "$log"
   stop_silently "$dir" "$DUE"
   assert_equals 1 "$(grep -Ec "$alert_record" "$log")" "retry must write exactly one complete alert after the short append"
+  mkdir -p "$inbox" "$dir/home/config"
+  printf '%s\n' "$inbox" > "$dir/home/config/packet-router-inbox"
   cp -p "$dir/before-append" "$ledger"
   stop_silently "$dir" "$((DUE + 1))"
   assert_equals 2 "$(grep -Ec "$alert_record" "$log")" "replay must recover the retried alert and append only newly overdue work"
@@ -437,6 +440,7 @@ test_committed_alert_survives_interrupted_ledger_update() {
     "the partially written alert must not be counted or logged twice"
   assert_equals 1 "$(grep -Ec '^\[[^]]+\] unfiled-work: path="data/later" .*age=[0-9]+s$' "$log")" \
     "newly overdue work must appear once"
+  assert_equals 2 "$(packet_count "$inbox")" "replayed and newly appended alerts must both reach Eleusis"
   pass "a Stop separates a short append and replays the completed retry exactly once"
 }
 
@@ -549,36 +553,94 @@ test_nonowner_cannot_invoke_publication() {
 }
 
 packet_count() {  # <inbox>
-  find "$1" -maxdepth 1 -type f -name 'pkt-unfiled-work-*.md' | wc -l | tr -d ' '
+  find "$1" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' '
+}
+
+assert_eleusis_packet() {  # <packet file> <entry label> <age in minutes>
+  perl -MFile::Basename=basename -MJSON::PP - "$@" <<'PERL' || fail "invalid Eleusis packet: $1"
+use strict;
+use warnings;
+my ($path, $entry, $age) = @ARGV;
+open(my $file, '<:raw', $path) or die "Cannot read packet: $!\n";
+my $packet = do { local $/; <$file> };
+die "Expected ASCII packet bytes\n" if $packet =~ /[^\x20-\x7e\n]/;
+my ($front, $body) = $packet =~ /\A---\n(.*?)\n---\n(.*)\z/s;
+die "Missing packet front matter\n" unless defined $front;
+my %fields;
+for my $line (split /\n/, $front) {
+    my ($key, $value) = $line =~ /\A([a-z_]+): (.+)\z/;
+    die "Malformed or duplicate packet field\n" if !defined($key) || exists($fields{$key});
+    $fields{$key} = $value;
+}
+my %expected = (
+    type => 'continuum-packet', schema => 'packet-router/v1', kind => 'note',
+    role_target => 'eleusis', ask_of => 'eleusis', from => 'firstmate', read_only => 'true',
+);
+for my $key (keys %expected) {
+    die "Wrong $key in front matter\n" unless ($fields{$key} // '') eq $expected{$key};
+}
+die "The note must inherit the router expiry\n" if exists $fields{ttl_hours};
+my ($event) = ($fields{id} // '') =~ /\Apkt-unfiled-work-([a-f0-9]{24})\z/;
+die "Expected an opaque packet ID and filename\n" unless defined($event) && basename($path) eq "$fields{id}.md";
+die "Expected an opaque dedupe key\n" unless decode_json($fields{dedupe_key}) eq "fm:unfiled-work:$event";
+die "Unexpected advisory body\n" unless $body eq <<"BODY";
+
+# Intent
+
+Work absorbed into a FirstMate home data directory has no backlog row after 30 minutes.
+
+# Evidence
+
+- home: home
+- entry: $entry
+- age_minutes: $age
+BODY
+PERL
 }
 
 test_overdue_alert_drops_one_eleusis_packet() {
-  local dir data inbox packet
+  local dir data inbox packet ledger TEST_STOP_CP
+  TEST_STOP_CP=$(command -v cp) || fail "test host must provide cp"
+  export TEST_STOP_CP
   dir=$(make_case packet)
   data="$dir/home/data"
-  inbox="$TMP_ROOT/packet-inbox/new"
+  ledger="$dir/home/state/.unfiled-work-seen"
+  inbox="$dir/inbox/new"
   mkdir -p "$inbox" "$dir/home/config" "$data/absorbed-scout" "$data/queued-task"
   printf '# local\n%s\n' "$inbox" > "$dir/home/config/packet-router-inbox"
   printf 'report\n' > "$data/absorbed-scout/report.md"
   printf 'brief\n' > "$data/queued-task/brief.md"
+  cat > "$dir/fakebin/cp" <<'COPY'
+#!/usr/bin/env bash
+set -eu
+[ "$#" -eq 4 ] && [ "$1" = -n ] && [ "$2" = -- ] && [ -s "$3" ] || exit 1
+inbox=$(cd -P -- "$(dirname -- "$4")" && pwd -P)
+staging=$(cd -P -- "$(dirname -- "$3")" && pwd -P)
+[ "$staging" = "$(dirname -- "$inbox")" ]
+printf 'copy\n' >> "$FM_HOME/packet-copies"
+exec "$TEST_STOP_CP" "$@"
+COPY
+  chmod +x "$dir/fakebin/cp"
   stop_silently "$dir" "$NOW"
   assert_equals 0 "$(packet_count "$inbox")" "a first observation must not drop a packet"
+  jq 'map_values(.[0:2])' "$ledger" > "$dir/before-publication" || fail "could not prepare a legacy observation ledger"
   stop_silently "$dir" "$DUE"
   assert_alerts "$dir" 1 data/absorbed-scout
   assert_equals 1 "$(packet_count "$inbox")" "one overdue entry must drop exactly one packet"
-  packet=$(find "$inbox" -maxdepth 1 -type f -name 'pkt-unfiled-work-*.md')
-  LC_ALL=C grep -q '[^ -~]' "$packet" && fail "the packet must be ASCII only"
-  for line in 'type: continuum-packet' 'schema: packet-router/v1' 'role_target: eleusis' 'ask_of: eleusis' \
-    'from: firstmate' '- home: home' '- entry: absorbed-scout' '- age_seconds: 1800' \
-    '- File absorbed-scout on the home backlog, or record why it stays off.'; do
-    grep -Fxq -- "$line" "$packet" || fail "the packet is missing: $line"
-  done
-  grep -Fq "$TMP_ROOT" "$packet" && fail "the packet must not carry local paths"
-  grep -Fq 'queued-task' "$packet" && fail "a filed entry must not appear in a packet"
-  assert_equals "" "$(find "$inbox" -maxdepth 1 -name '.fm-unfiled-work.*')" "the temp file must be removed"
+  packet=$(find "$inbox" -mindepth 1 -maxdepth 1 -type f)
+  assert_eleusis_packet "$packet" absorbed-scout 30
+  assert_equals copy "$(cat "$dir/home/packet-copies")" "the packet must be published using cp -n"
+  assert_equals "" "$(find "$dir/inbox" -maxdepth 1 -type f)" "the staging file must be removed"
 
+  cp -p "$dir/before-publication" "$ledger"
   stop_silently "$dir" "$((DUE + 60))"
-  assert_equals 1 "$(packet_count "$inbox")" "a repeat Stop must not drop another packet"
+  assert_equals 1 "$(packet_count "$inbox")" "a replay must recognize the existing packet"
+  assert_eleusis_packet "$packet" absorbed-scout 30
+  assert_equals copy "$(cat "$dir/home/packet-copies")" "a replay must not copy again"
+  rm -- "$packet"
+  stop_silently "$dir" "$((DUE + 120))"
+  assert_equals 0 "$(packet_count "$inbox")" "a repeat Stop must respect delivery after the router takes the packet"
+  assert_alerts "$dir" 1 data/absorbed-scout
 
   dir=$(make_case packet-unconfigured)
   mkdir -p "$dir/home/data/absorbed-scout"
@@ -586,18 +648,44 @@ test_overdue_alert_drops_one_eleusis_packet() {
   stop_silently "$dir" "$NOW"
   stop_silently "$dir" "$DUE"
   assert_alerts "$dir" 1 data/absorbed-scout
-  assert_equals 1 "$(packet_count "$inbox")" "an unconfigured home must stay log-only"
+  assert_equals 0 "$(packet_count "$inbox")" "an unconfigured home must stay log-only"
 
   dir=$(make_case packet-missing-inbox)
+  inbox="$dir/inbox/new"
   mkdir -p "$dir/home/config" "$dir/home/data/absorbed-scout"
-  printf '%s\n' "$TMP_ROOT/absent-inbox/new" > "$dir/home/config/packet-router-inbox"
+  printf '%s\n' "$inbox" > "$dir/home/config/packet-router-inbox"
   printf 'report\n' > "$dir/home/data/absorbed-scout/report.md"
   stop_silently "$dir" "$NOW"
   stop_silently "$dir" "$DUE"
   assert_alerts "$dir" 1 data/absorbed-scout
   grep -Fq 'unfiled-work packet not written: inbox directory is missing' "$dir/home/state/turn-gap.log" \
-    || fail "an unwritable inbox must be reported in the stop log"
-  pass "an overdue alert drops one Eleusis packet; filed, repeat, and unconfigured Stops drop none"
+    || fail "a missing inbox must be reported in the Stop log"
+  mkdir -p "$inbox"
+  stop_silently "$dir" "$((DUE + 119))"
+  stop_silently "$dir" "$((DUE + 120))"
+  assert_alerts "$dir" 1 data/absorbed-scout
+  assert_equals 1 "$(packet_count "$inbox")" "restoring the inbox must deliver exactly one pending packet"
+  packet=$(find "$inbox" -mindepth 1 -maxdepth 1 -type f)
+  assert_eleusis_packet "$packet" absorbed-scout 31
+  pass "Eleusis receives one advisory note by no-clobber copy, including after inbox recovery"
+}
+
+test_eleusis_packets_hide_private_artifact_names() {
+  local dir inbox data packet
+  dir=$(make_case packet-private-artifacts)
+  inbox="$dir/inbox/new"
+  data="$dir/home/data"
+  mkdir -p "$inbox" "$dir/home/config" "$data/private directory"
+  printf '%s\n' "$inbox" > "$dir/home/config/packet-router-inbox"
+  touch "$data/private-report.md" "$data/private-é.md" "$data/private-è.md"
+  stop_silently "$dir" "$NOW"
+  stop_silently "$dir" "$DUE"
+  assert_alerts "$dir" 4 data/private-report.md 'data/private directory'
+  assert_equals 4 "$(packet_count "$inbox")" "each private artifact must get a distinct packet"
+  for packet in "$inbox"/*; do
+    assert_eleusis_packet "$packet" 'unfiled data note' 30
+  done
+  pass "private artifact names stay local and each artifact has its own opaque packet identifier"
 }
 
 test_registry_ids_stay_off_the_process_arguments() {
@@ -703,6 +791,7 @@ command -v jq >/dev/null 2>&1 || fail "test host must provide jq"
 command -v perl >/dev/null 2>&1 || fail "test host must provide perl"
 test_clock_and_once_only
 test_overdue_alert_drops_one_eleusis_packet
+test_eleusis_packets_hide_private_artifact_names
 test_markdown_sources_and_exclusions
 test_archive_fallback_and_backlog_relative_paths
 test_indeterminate_archive_logs_diagnostic

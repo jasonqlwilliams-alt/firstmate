@@ -1,8 +1,9 @@
 use strict;
 use warnings;
 
+use Digest::SHA qw(sha256_hex);
 use Encode qw(decode FB_CROAK LEAVE_SRC);
-use Errno qw(EEXIST ENOENT);
+use Errno qw(ENOENT);
 use Fcntl qw(O_APPEND O_CREAT O_NOFOLLOW O_NONBLOCK O_RDONLY O_RDWR SEEK_END);
 use File::Basename qw(basename dirname);
 use File::Temp qw(tempfile);
@@ -16,6 +17,7 @@ my ($root, $backend, $backlog_bound);
 my ($home, $data) = @ENV{qw(FM_HOME FM_DATA_OVERRIDE)};
 my $log = "$state/turn-gap.log";
 my $ledger = "$state/.unfiled-work-seen";
+my $packet_inbox = $ENV{FM_UNFILED_PACKET_INBOX} // '';
 my $default_archive = $mode eq 'scan' ? "$data/done-archive.md" : undef;
 my $grace = 30 * 60;
 my $json = JSON::PP->new->ascii->canonical->allow_nonref;
@@ -281,23 +283,14 @@ sub ascii_text {
     return $text;
 }
 
-# Drop one Packet Router note for Eleusis about a newly logged overdue entry.
-# The hook resolves the inbox through bin/fm-packet-router-lib.sh; an empty
-# value means no inbox is configured and nothing is written. Publication never
-# overwrites an existing packet. Returns an error string, or nothing.
 sub write_packet {
-    my ($name, $age, $first_seen) = @_;
-    my $inbox = $ENV{FM_UNFILED_PACKET_INBOX} // '';
-    return unless $inbox =~ m{\A/};
-    return 'inbox directory is missing' unless -d $inbox;
+    my ($name, $task, $age, $first_seen) = @_;
+    return 'inbox directory is missing' unless -d $packet_inbox;
     my $label = ascii_text($ENV{FM_UNFILED_HOME_LABEL} // 'home');
-    my $entry = ascii_text($name);
-    $entry =~ s{\Adata/}{};
-    my $slug = lc($entry);
-    $slug =~ s/[^a-z0-9]+/-/g;
-    $slug =~ s/\A-+|-+\z//g;
-    $slug = substr($slug, 0, 40) || 'entry';
-    my $packet_id = 'pkt-unfiled-work-' . strftime('%Y%m%dT%H%M%S', gmtime($now)) . "-$slug-$$-" . int(rand(1e6));
+    my $entry = $task // 'unfiled data note';
+    my $minutes = int($age / 60);
+    my $event = substr(sha256_hex(join("\0", $home, $json->encode($name), $first_seen)), 0, 24);
+    my $packet_id = "pkt-unfiled-work-$event";
     my $created = do {
         local $ENV{TZ} = 'America/Los_Angeles';
         tzset();
@@ -305,8 +298,7 @@ sub write_packet {
         $stamp;
     };
     tzset();
-    my $first_seen_utc = strftime('%Y-%m-%dT%H:%M:%SZ', gmtime($first_seen));
-    my $dedupe = $json->encode("fm:unfiled-work:$label:$entry:$first_seen");
+    my $dedupe = $json->encode("fm:unfiled-work:$event");
     my $packet = join("\n",
         '---',
         'type: continuum-packet',
@@ -317,7 +309,6 @@ sub write_packet {
         'role_target: eleusis',
         'priority: normal',
         'created_at_pt: ' . $json->encode($created),
-        'ttl_hours: 24',
         "dedupe_key: $dedupe",
         'status: new',
         'ask_of: eleusis',
@@ -332,26 +323,22 @@ sub write_packet {
         '',
         "- home: $label",
         "- entry: $entry",
-        "- age_seconds: $age",
-        "- first_seen_utc: $first_seen_utc",
-        '',
-        '# Ask',
-        '',
-        "- File $entry on the $label backlog, or record why it stays off.",
+        "- age_minutes: $minutes",
         '');
-    my $dest = "$inbox/$packet_id.md";
-    my ($temp, $temp_path) = eval { tempfile('.fm-unfiled-work.XXXXXX', DIR => $inbox, UNLINK => 0) };
+    my $dest = "$packet_inbox/$packet_id.md";
+    if (-e $dest || -l $dest) {
+        my $existing = eval { read_text($dest, 0) } // '';
+        $existing =~ s/^created_at_pt: "[0-9T:-]+"$/created_at_pt: "$created"/m;
+        $existing =~ s/^- age_minutes: [0-9]+$/- age_minutes: $minutes/m;
+        return $existing eq $packet ? undef : 'packet name already exists';
+    }
+    my ($temp, $temp_path) = eval { tempfile('.fm-unfiled-work.XXXXXX', DIR => "$packet_inbox/..", UNLINK => 0) };
     return 'could not create a temp file' unless $temp;
-    my $written = (print {$temp} $packet) && close($temp);
     my $error;
-    if (!$written) {
+    if (!((print {$temp} $packet) && close($temp))) {
         $error = 'could not write the packet';
-    } elsif (!link($temp_path, $dest)) {
-        if ($! == EEXIST) {
-            $error = 'packet name already exists';
-        } elsif (system('cp', '-n', '--', $temp_path, $dest) != 0 || !-f $dest || -s $dest != length($packet)) {
-            $error = 'could not move the packet into place';
-        }
+    } elsif (system('cp', '-n', '--', $temp_path, $dest) != 0) {
+        $error = 'could not copy the packet into place';
     }
     unlink($temp_path);
     return $error;
@@ -384,7 +371,9 @@ sub scan {
         my ($path, $id, $directory) = @$entry;
         next if $ids{$id} || $references->{$path} || ($directory && $parents->{$path});
         my $name = eval { utf8_text(substr($path, length($home) + 1)) };
-        push @unfiled, $name if defined $name;
+        next unless defined $name;
+        my $task = $directory && $id =~ /\A$task_id\z/ ? $id : undef;
+        push @unfiled, [$name, $task];
     }
     submit_results({unfiled => \@unfiled});
 }
@@ -399,9 +388,12 @@ sub publish {
     my $previous = read_text($ledger, 1);
     my $old = length($previous) ? $json->decode(utf8_text($previous)) : {};
     my (%new, $log_file, $committed);
-    for my $name (@{$result->{unfiled}}) {
-        my ($first_seen, $logged) = @{$old->{$name} // [$now, JSON::PP::false]};
-        if (!$logged && $now - $first_seen >= $grace) {
+    for my $entry (@{$result->{unfiled}}) {
+        my ($name, $task) = @$entry;
+        my ($first_seen, $logged, $delivered) = @{$old->{$name} // [$now, JSON::PP::false]};
+        $delivered //= JSON::PP::false;
+        my $age = $now - $first_seen;
+        if (!$logged && $age >= $grace) {
             if (!defined($committed)) {
                 $log_file = open_private_log();
                 $committed = committed_alerts($log_file) if $log_file;
@@ -413,14 +405,21 @@ sub publish {
             my $prefix = 'unfiled-work: path=' . $json->encode($name) . " first_seen=$first_seen age=";
             if ($committed->{$prefix}) {
                 $logged = JSON::PP::true;
-            } elsif ($log_file && write_log($log_file, $prefix . ($now - $first_seen) . 's')) {
+            } elsif ($log_file && write_log($log_file, $prefix . $age . 's')) {
                 $committed->{$prefix} = 1;
                 $logged = JSON::PP::true;
-                my $error = write_packet($name, $now - $first_seen, $first_seen);
-                write_log($log_file, "unfiled-work packet not written: $error") if defined $error;
             }
         }
-        $new{$name} = [$first_seen, $logged];
+        if ($logged && !$delivered && $age >= $grace && $packet_inbox =~ m{\A/}) {
+            my $error = write_packet($name, $task, $age, $first_seen);
+            if (defined $error) {
+                $log_file //= open_private_log();
+                write_log($log_file, "unfiled-work packet not written: $error") if $log_file;
+            } else {
+                $delivered = JSON::PP::true;
+            }
+        }
+        $new{$name} = [$first_seen, $logged, $delivered];
     }
     my $updated = $json->encode(\%new);
     return if $updated eq $json->encode($old);
