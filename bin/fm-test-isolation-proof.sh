@@ -46,12 +46,12 @@
 #   FM_ISOLATION_CANDIDATE_END <iso8601> <script> exit=<code> duration_ms=<n> worker=<i>
 #   FM_ISOLATION_SUMMARY total=<n> failed=<n> concurrency=<n> duration_ms=<n>
 #
-# Exit status is the aggregate of candidate exits: non-zero if any candidate
-# fails, gate-skips (first meaningful line matching ^skip:), if isolation checks
-# fail, or if the candidate set is empty. A gate skip names the pool, candidate,
-# and missing prerequisite and cannot admit concurrency. A script that fails
-# only under concurrency must be removed from the candidate set and investigated;
-# this harness never retries a failure into green.
+# Exit status is non-zero if any candidate fails or gate-skips, if isolation
+# checks fail, or if the candidate set is empty. See bin/fm-test-run.sh --help
+# for the shared gate-skip detection rule. The proof reports the pool, candidate,
+# and skip reason for each gate skip. A skipped candidate cannot prove concurrency.
+# A script that fails only under concurrency must be removed from the candidate
+# set and investigated. This harness never retries a failure into green.
 set -eu
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

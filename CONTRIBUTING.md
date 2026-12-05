@@ -128,7 +128,7 @@ Discover tests by listing `tests/*.test.sh`: each is a self-contained bash scrip
 Shared test helpers live in `tests/lib.sh` (reporters, temp roots, git fixtures), `tests/fixtures.sh` (fake toolchain and spawn-world builders), `tests/wake-helpers.sh`, `tests/secondmate-helpers.sh`, and `tests/git-config-helpers.sh` (fixture Git isolation from the host's global and system configuration, already sourced by `tests/lib.sh` and `tests/herdr-test-safety.sh`; a suite that sources neither must source it itself before its first Git operation so a direct invocation stays isolated).
 Source those instead of copying a fake toolchain into a new suite.
 See the [test runner header](bin/fm-test-run.sh) for Treehouse test isolation.
-Use the test helper from a Firstmate checkout to reproduce an issue in a disposable clone with a Treehouse build that supports `--root`.
+Run this example from a terminal in a Firstmate checkout with a Treehouse build that supports `--root`.
 
 ```bash
 bash -e <<'BASH'
@@ -149,7 +149,8 @@ HISTFILE= bash --norc -i </dev/tty
 BASH
 ```
 
-Reproduce inside the interactive shell this opens in the leased checkout; exiting it removes the scratch pool and that checkout.
+Reproduce inside the interactive shell this opens in the leased checkout.
+Exiting that shell removes the disposable clone, scratch pool, and leased checkout.
 Start any terminal server used for the reproduction inside that shell so it inherits the test PATH.
 Opt-in live tests against an already-running terminal app use that app's pane environment and are outside scratch Treehouse isolation.
 A fixture may shorten a production timeout to keep a failure path prompt, but never below what the real work inside that window costs on a loaded machine: a fork, an exec, a lock acquisition, a beacon publication, or a first-poll check.
