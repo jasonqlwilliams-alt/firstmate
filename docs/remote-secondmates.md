@@ -196,8 +196,8 @@ Marked requests keep the existing correlation contract.
 The remote charter appends replies to `state/parent-replies.status` in the remote home.
 The remote home's own outcome publishers append there too, through the channel contract in `bin/fm-parent-channel-lib.sh` ([secondmate-parent-channel.md](secondmate-parent-channel.md)).
 A process-event source performs a non-destructive, cursor-anchored delta read and fetches only referenced `data/*.md` documents through the confined reader.
-The mirror preserves the order of content-bearing source occurrences, including identical lines at different positions, and omits blank separators.
-Occurrence records make retries and cursor recapture idempotent for indexed ranges. If the cursor is lost, recapturing history mirrored before occurrence records were introduced can append that history again.
+The mirror normally preserves the order of content-bearing source occurrences, including identical lines at different positions, and omits blank separators.
+Occurrence records make retries and cursor recapture idempotent for indexed ranges.
 The channel carries the mate's status and decision model: an uncorrelated progress line and a newly raised `needs-decision` travel the same path as a correlated answer, and reach the parent's open-decision fold identically.
 Transport normalization rewrites NUL, every other C0 control except tab and newline, and DEL to `?`, while printable ASCII and all high bytes, including UTF-8, pass through unchanged.
 If the confined remote reader permanently refuses a referenced document, the mate's line is mirrored with its original pointer and the adapter appends one keyed escalation naming the gap instead of stalling the stream.
@@ -220,11 +220,18 @@ Structured reply keys require a colon separating the header and note.
 Settlement, wrong-home sightings, and reply repair require a newline-terminated status record.
 Ordinary status writers preserve an unterminated tail and add a separator newline before appending the next record.
 A note-head correlation key without an answer is insufficient for settlement.
-Once separated, a fragment that already looks like a complete status record can be interpreted as one.
 Older persisted charters that append with a raw `echo` can still join an unfinished record to the next report until the charter is regenerated.
 Competing header keys or ambiguous legacy tokens leave requests pending for recovery and escalation.
 After a complete save receipt, any later line from the mate containing the issued save key stops the restart unless it repeats the exact receipt. This includes a success for another request that mentions the save key.
-Before a receipt, a negative or unclear line that carries the issued save key in its header or at the start of its note stops the restart even if the answer is empty. Restart also stops on a colonless status verb followed by structured tags carrying the save key, or when an unclosed header group surrounds a complete save tag.
+Before a receipt, a negative or unclear line that carries the issued save key in its header or at the start of its note stops the restart even if the answer is empty.
+Restart also stops on a colonless status verb followed by well-formed structured tags carrying the save key, and can recognize a complete save tag inside an unclosed header group when the line has a colon delimiter.
+
+**Known limits.** If a status write is interrupted and another writer completes, separates, or reorders the fragment before the restart scan, a torn receipt can look complete or a torn blocker can be skipped.
+For example, an unrelated append can supply the missing newline on an otherwise exact save receipt, allowing it to settle the request and authorize a restart.
+A colonless blocker torn inside a later metadata tag can be skipped even if it already contains a complete save tag, either at the top level or inside an unclosed group.
+The first mirror recapture after losing a cursor across an upgrade can append older unindexed events after newer indexed ones, reopening a decision the newer events closed.
+Making every local status writer append each record in a single atomic write is tracked as follow-up work for the torn-write races.
+
 During a live Firstmate update, a watcher still running the previous code can settle requests by substring until it restarts, affecting recovery and escalation independently of the secondmate restart's save verdict, which uses the new matcher.
 Because a remote reply reaches the primary only through this asynchronous mirror, the primary treats a missing correlated report as a missed report only once the mirror has been read through the end of the remote log after that turn ended.
 A remote mate that did answer is therefore never asked to repost while its answer is still in flight, and a genuinely missing answer still gets exactly one repost once the mirror is known to be current.
