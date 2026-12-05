@@ -1758,6 +1758,132 @@ SH
   pass 'session lock: a stale restart cannot stop the replacement watcher'
 }
 
+test_bound_arm_contention_and_owner_exit() {
+  local home owner arm watcher i
+  home=$(launch_owner_home bound-arm-contention)
+  printf 'manual\n' > "$home/config/backlog-backend"
+  touch "$home/state/home-summary.json"
+  FM_HOME="$home" FM_BIN="$ROOT/bin" "$ROOT/bin/fm-session-launch.sh" -- bash -ec '
+    "$FM_BIN/fm-lock.sh"
+    . "$FM_BIN/fm-wake-lib.sh"
+    export FM_POLL=1 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999
+    "$FM_BIN/fm-watch-arm.sh" > "$FM_HOME/arm.out" 2>&1 &
+    printf "%s\n" "$!" > "$FM_HOME/arm-pid"
+    for ((i = 0; i < 200; i++)); do
+      if grep -qs "^watcher: started pid=" "$FM_HOME/arm.out" && [ ! -L "$STATE/.lock.acquire" ]; then break; fi
+      sleep 0.05
+    done
+    [ "$i" -lt 200 ]
+    read -r watcher < "$STATE/.watch.lock/pid"
+    printf "%s\n" "$watcher" > "$FM_HOME/watcher-pid"
+    (
+      fm_lock_try_acquire "$STATE/.lock.acquire"
+      trap '\''fm_lock_release "$STATE/.lock.acquire"'\'' EXIT
+      : > "$FM_HOME/claim-held"
+      while [ ! -e "$FM_HOME/checks-finished" ]; do sleep 0.05; done
+    ) &
+    holder=$!
+    trap '\''touch "$FM_HOME/checks-finished"; wait "$holder"'\'' EXIT
+    for ((i = 0; i < 100; i++)); do
+      [ ! -e "$FM_HOME/claim-held" ] || break
+      sleep 0.05
+    done
+    [ -e "$FM_HOME/claim-held" ]
+    printf "pending:downtime:fixture\n" > "$STATE/.watcher-down"
+    rc=0
+    timeout 3 "$FM_BIN/fm-watch-arm.sh" --handling-delivered fixture --watcher-pid "$watcher" > "$FM_HOME/confirm.out" 2>&1 || rc=$?
+    [ "$rc" = 75 ]
+    [ "$(cat "$STATE/.watcher-down")" = pending:downtime:fixture ]
+    rc=0
+    timeout 3 "$FM_BIN/fm-watch-arm.sh" --restart > "$FM_HOME/restart.out" 2>&1 || rc=$?
+    [ "$rc" = 75 ]
+    "$FM_BIN/fm-watch-arm.sh" > "$FM_HOME/attach.out" 2>&1 &
+    attached=$!
+    for ((i = 0; i < 100; i++)); do
+      grep -qs "^watcher: attached pid=$watcher " "$FM_HOME/attach.out" && break
+      sleep 0.05
+    done
+    kill -TERM "$attached" 2>/dev/null || true
+    wait "$attached" || true
+    [ "$i" -lt 100 ]
+    kill -STOP "$watcher"
+  ' > "$home/owner.out" 2>&1 &
+  owner=$!
+  OWNER_RECORD_PIDS="${OWNER_RECORD_PIDS:-} $owner"
+  owner_fixture_wait "$home/arm-pid"
+  read -r arm < "$home/arm-pid"
+  OWNER_RECORD_PIDS="$OWNER_RECORD_PIDS $arm"
+  owner_fixture_wait "$home/watcher-pid"
+  read -r watcher < "$home/watcher-pid"
+  OWNER_RECORD_PIDS="$OWNER_RECORD_PIDS $watcher"
+  OWNER_RECORD_STOPPED_PID=$watcher
+  wait "$owner" || fail "bound arm did not handle contention: $(cat "$home/"{confirm,restart,attach}.out 2>/dev/null)"
+  assert_grep 'acquisition claim is busy' "$home/confirm.out" 'confirmation did not report contention'
+  assert_grep 'acquisition claim is busy' "$home/restart.out" 'restart did not report contention'
+  kill -TERM "$arm" || fail 'the owning arm exited early'
+  for ((i = 0; i < 100; i++)); do
+    awk '/^ShdPnd:/ && substr($2, length($2)-3, 1) ~ /[4567cdef]/ { found=1 } END { exit !found }' "/proc/$watcher/status" && break
+    sleep 0.05
+  done
+  [ "$i" -lt 100 ] || fail 'the arm did not forward TERM to its child after the owner exited'
+  kill -CONT "$watcher"
+  OWNER_RECORD_STOPPED_PID=
+  owner_fixture_wait_for_exit "$watcher"
+  owner_fixture_wait_for_exit "$arm"
+  awk -F '\t' -v arm="arm_pid=$arm" '$1 == arm && $8 == "reason=arm-interrupted" { found=1 } END { exit !found }' \
+    "$home/state/.watch-cycle-exits.log" || fail 'the ledger dropped the arm exit after owner loss'
+  pass 'session lock: contention permits attachment and owner exit preserves child cleanup and its ledger row'
+}
+
+test_bound_restart_finishes_after_owner_exit() {
+  local home owner watcher arm i
+  home=$(launch_owner_home bound-arm-shutdown)
+  printf 'manual\n' > "$home/config/backlog-backend"
+  touch "$home/state/home-summary.json"
+  FM_HOME="$home" FM_BIN="$ROOT/bin" "$ROOT/bin/fm-session-launch.sh" -- bash -ec '
+    "$FM_BIN/fm-lock.sh"
+    FM_POLL=1 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 "$FM_BIN/fm-watch.sh" > "$FM_HOME/watcher.out" 2>&1 &
+    printf "%s\n" "$!" > "$FM_HOME/watcher-pid"
+    for ((i = 0; i < 300; i++)); do
+      [ ! -e "$FM_HOME/restart" ] || break
+      sleep 0.05
+    done
+    [ -e "$FM_HOME/restart" ]
+    "$FM_BIN/fm-watch-arm.sh" --restart > "$FM_HOME/arm.out" 2>&1 &
+    printf "%s\n" "$!" > "$FM_HOME/arm-pid"
+    for ((i = 0; i < 300; i++)); do
+      [ ! -e "$FM_HOME/owner-exit" ] || exit 0
+      sleep 0.05
+    done
+    exit 1
+  ' > "$home/owner.out" 2>&1 &
+  owner=$!
+  OWNER_RECORD_PIDS="${OWNER_RECORD_PIDS:-} $owner"
+  owner_fixture_wait "$home/watcher-pid"
+  read -r watcher < "$home/watcher-pid"
+  OWNER_RECORD_PIDS="$OWNER_RECORD_PIDS $watcher"
+  owner_fixture_wait "$home/state/.last-watcher-beat"
+  kill -STOP "$watcher"
+  OWNER_RECORD_STOPPED_PID=$watcher
+  : > "$home/restart"
+  owner_fixture_wait "$home/arm-pid"
+  read -r arm < "$home/arm-pid"
+  OWNER_RECORD_PIDS="$OWNER_RECORD_PIDS $arm"
+  for ((i = 0; i < 80; i++)); do
+    awk '/^ShdPnd:/ && substr($2, length($2)-3, 1) ~ /[4567cdef]/ { found=1 } END { exit !found }' "/proc/$watcher/status" && break
+    sleep 0.05
+  done
+  [ "$i" -lt 80 ] || fail 'the restart did not send TERM before the owner exited'
+  : > "$home/owner-exit"
+  wait "$owner" || fail 'the original launch did not exit cleanly'
+  owner_fixture_wait_for_exit "$watcher"
+  OWNER_RECORD_STOPPED_PID=
+  owner_fixture_wait_for_exit "$arm"
+  FM_HOME="$home" timeout 3 "$ROOT/bin/fm-session-launch.sh" -- "$ROOT/bin/fm-lock.sh" \
+    || fail 'the finished shutdown left the claim held'
+  pass 'session lock: an authorized predecessor stop completes after owner exit'
+}
+
 test_away_watcher_holds_claim_across_owner_exit() {
   local mode=$1 home fakebin real_mv daemon owner old_pid launcher i
   home=$(launch_owner_home "away-watcher-claim-$mode")
@@ -2151,6 +2277,8 @@ if command -v node >/dev/null 2>&1 && [ "$(uname -s)" = Linux ]; then
   test_bound_watcher_keeps_verified_owner dead
   test_bound_watcher_keeps_verified_owner replaced
   test_stale_bound_arm_preserves_replacement_watcher
+  test_bound_arm_contention_and_owner_exit
+  test_bound_restart_finishes_after_owner_exit
   test_away_watcher_holds_claim_across_owner_exit before
   test_away_watcher_holds_claim_across_owner_exit during
   test_failed_watcher_lock_cannot_confirm_old_beacon

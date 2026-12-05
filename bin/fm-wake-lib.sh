@@ -83,17 +83,13 @@ fm_session_mutation_allowed() { # <action> [binding-var]
 
 FM_SESSION_MUTATION_HOLD_PID=
 fm_session_mutation_claim() {
-  local mode=${1:-} claim="$STATE/.lock.acquire" self holder start
+  local claim="$STATE/.lock.acquire" self holder start
   fm_current_pid self || return 1
   holder=$(cat "$claim/pid" 2>/dev/null) || holder=
   start=$(cat "$claim/start" 2>/dev/null) || start=
   if ! { fm_session_owner_token_valid "$start" && fm_session_owner_liveness "$holder" "$start" \
     && fm_pid_has_ancestor "$self" "$holder"; }; then
-    if [ "$mode" = wait ]; then
-      fm_lock_acquire_wait "$claim" || return 1
-    else
-      fm_lock_try_acquire "$claim" || return 1
-    fi
+    fm_lock_try_acquire "$claim" || return 1
     FM_SESSION_MUTATION_HOLD_PID=$self
   fi
 }
@@ -874,7 +870,14 @@ _fm_recovery_marker_publish() {
 _fm_recovery_marker_begin_handling() {
   local marker=$1 expected_generation=${2:-} watcher=${3:-} watch_path=${4:-} lock line generation rc=0
   lock="${marker}.lock"
-  fm_lock_acquire_wait "$lock" || return 1
+  if [ "$#" -ge 5 ]; then
+    if ! fm_lock_try_acquire "$lock"; then
+      printf 'watcher: FAILED - recovery marker lock is busy\n' >&2
+      return 75
+    fi
+  else
+    fm_lock_acquire_wait "$lock" || return 1
+  fi
   if ! fm_recovery_marker_read "$marker"; then
     fm_lock_release "$lock"
     return 1
