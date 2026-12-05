@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 # Spawn-only gh-axi shim: guard pull-request and REST repository writes.
-# Repository API calls with piped input and writes using native flags or GH_REPO delegate to gh api.
 set -u
 
 ROOT=${FM_DELIVERY_GUARD_ROOT:-}

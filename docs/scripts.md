@@ -82,7 +82,7 @@ Ask the worker to reissue the question with an unreserved key so it can enter `O
 | `fm-config-push.sh`      | Push declared inherited local material to live local or remote secondmates and send the placement-specific config reread when changed |
 | `fm-delivery-guard.sh`   | Arm the shared pre-push hook and enforce configured branch, pull-request destinations, and PR body content |
 | `fm-repository-policy-lib.sh` | Parse explicit upstream/fork policy, resolve GitHub repository identity from the origin remote, and authenticate GitHub write authority |
-| `fm-github-write-guard-lib.sh` | Resolve pull-request mutation targets and inspect PR body content for the spawned gh and gh-axi shims |
+| `fm-github-write-guard-lib.sh` | Shared [GitHub write guard](configuration.md#repository-delivery-policy-configrepository-policyjson) for the spawned `gh` and `gh-axi` shims |
 | `fm-upstream-sync.sh`    | Check explicit upstreams now or when daily-due, validate, and fast-forward or stage isolated review branches |
 | `fm-project-mode.sh`     | Resolve a project's registered delivery posture from `data/projects.md` for fleet sync and home seeding |
 | `fm-merge-local.sh`      | Fast-forward a `local-only` project's local default branch after approval            |
