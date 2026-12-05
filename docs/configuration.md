@@ -127,7 +127,7 @@ state/               runtime records and signals; gitignored
   .hash-* .count-* .stale-* .stale-since-* .churn-since-* .paused-* .wedge-escalations-* .writing-* .seen-* .hb-surfaced-* .last-* .heartbeat-streak   watcher internals; never touch
   .watch-triage.log  watcher's absorbed-wake debug log (size-capped); never relied on, safe to delete
   turn-gap.log      Claude watcher-gap and unfiled-work stop log (see docs/watcher-continuity.md)
-  .unfiled-work-seen  private first-seen and logged record owned by bin/fm-unfiled-work-check.sh (see docs/watcher-continuity.md)
+  .unfiled-work-seen  private observation, logging, and packet-delivery record owned by bin/fm-unfiled-work-check.sh (see docs/watcher-continuity.md)
   .last-watcher-beat watcher liveness beacon (see docs/watcher-continuity.md)
   .subsuper-* .supervise-daemon.*   sub-supervisor internals; never touch
 .no-mistakes/        local validation state and evidence; gitignored

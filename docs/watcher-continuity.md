@@ -111,11 +111,12 @@ The `FM_TURN_GAP_LOG` override applies only to watcher-gap notices.
 The check is silent and leaves overdue alerts pending if it cannot append to the local log.
 An existing log must be a regular file with a single hard link and no group or other Unix mode permissions, and the check refuses symlinks.
 Filing or removing the entry retires its record, and edits to the entry leave the original first-seen time and logged status intact.
-When the home configures a [Packet Router inbox](configuration.md#packet-router-inbox-configpacket-router-inbox), each overdue alert also sends Eleusis an advisory ASCII note with the home label, whole-minute age, and either a valid task-directory ID or the label `unfiled data note`.
-The check uses `cp -n` to publish a file staged beside the inbox, and uses a stable opaque identifier for the packet filename and dedupe key.
+When a [Packet Router inbox](configuration.md#packet-router-inbox-configpacket-router-inbox) is configured at the local alert, the check also sends Eleusis an advisory ASCII note with the home label, the whole-minute age at that alert, and either a valid task-directory ID of at most 64 characters or the label `unfiled data note`.
+The check uses `cp -n` to publish a file staged beside the inbox, with a stable opaque dedupe key and a filename that advances to a numbered suffix after a collision with different bytes.
+A disk-full copy can leave a partial packet in the inbox for Packet Router to reject.
 While the entry remains unfiled, later Stops retry a failed packet copy without repeating the local alert.
 Each failed attempt logs `unfiled-work packet not written:` when the local log is writable.
-Without a configured inbox the check stays log-only.
+Alerts recorded without a configured inbox stay log-only after an inbox is configured.
 
 The [unfiled-work regression](../tests/fm-unfiled-work-check.test.sh) covers timing, filing evidence, log handling, Eleusis delivery and recovery, and session ownership.
 
