@@ -436,7 +436,7 @@ fm_pending_reply_summarize() {  # <text>
   text=${text#"$FM_FROMFIRST_MARK"}
   if [ -n "$existing" ]; then
     text=${text:21}
-    text=${text#"${text%%[!$blanks]*}"}
+    text=${text#"${text%%[!"$blanks"]*}"}
     text=${text#"$_FM_PENDING_REPLY_REPLY_FORMAT"}
   fi
   cleaned=$(printf '%s' "$text" | tr '\t\r\n' '   ' | tr -cd '\11\12\15\40-\176' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
@@ -540,7 +540,7 @@ fm_pending_reply_embed_corr() {  # <message> <corr_id> <result-var> <request-sch
     existing=$(fm_pending_reply_extract_corr "$message")
     if [ -n "$existing" ]; then
       body=${body:21}
-      body=${body#"${body%%[!$blanks]*}"}
+      body=${body#"${body%%[!"$blanks"]*}"}
     fi
   fi
   if [ "$schema" = "$FM_PENDING_REPLY_SCHEMA" ]; then

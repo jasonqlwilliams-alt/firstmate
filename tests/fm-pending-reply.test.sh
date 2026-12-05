@@ -1640,13 +1640,13 @@ test_mechanical_helper_writes_parent_channel() {
   fi
   stdin_corr=$(fm_pending_reply_create "$home" "$state" mate "report the audit in private")
   fm_pending_reply_mark_delivered "$state" "$stdin_corr"
-  if printf 'audit reply\nanother report\n' | FM_HOME="$sm_home" "$REPORT" --stdin done "$stdin_corr" 2>/dev/null; then
+  if printf 'audit reply\nanother report\n' | FM_HOME="$sm_home" "$REPORT" --stdin 'done' "$stdin_corr" 2>/dev/null; then
     fail "a private report must not accept multiple status lines"
   fi
   if fm_pending_reply_try_resolve "$state" "$stdin_corr"; then
     fail "a refused multiline report must not settle the request"
   fi
-  printf '%s\n' 'audit clean \ confidential' | FM_HOME="$sm_home" "$REPORT" --stdin done "$stdin_corr" \
+  printf '%s\n' 'audit clean \ confidential' | FM_HOME="$sm_home" "$REPORT" --stdin 'done' "$stdin_corr" \
     || fail "the report helper must accept a note on standard input"
   assert_grep "done [corr=$stdin_corr]: audit clean \ confidential (via-helper)" "$state/mate.status" \
     "piped text must reach the parent channel intact"

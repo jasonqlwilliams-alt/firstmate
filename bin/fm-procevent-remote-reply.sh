@@ -424,8 +424,9 @@ cmd_ingest() (
     normalized_payload=$payload_end
   else
     occurrences="$CURSOR_DIR/$id.occurrences"
-    [ ! -L "$occurrences" ] && (umask 077; mkdir -p "$occurrences") \
-      || die "cannot prepare remote reply occurrence records for $id"
+    if [ -L "$occurrences" ] || ! (umask 077; mkdir -p "$occurrences"); then
+      die "cannot prepare remote reply occurrence records for $id"
+    fi
   fi
   while IFS= read -r line; do
     if [ "$line" = "$payload_end" ]; then
