@@ -1062,8 +1062,9 @@ test_queued_stale_surfaces_when_owner_relaunches_during_lookup() {
   fm_write_meta "$state/a-live.meta" "window=$old_win" backend=herdr spawn_gen=before herdr_terminal_id=before
   fm_write_meta "$state/z-retired.meta" "window=$old_win" backend=herdr spawn_gen=retired herdr_terminal_id=retired
   printf 'working: implementing\n' > "$state/a-live.status"
+  # shellcheck disable=SC2031 # Start from the inherited environment for this fixture.
+  local -x PATH="$dir/fakebin:$PATH" FM_HOME="$dir" FM_STATE_OVERRIDE="$state" FM_ESCALATE_BATCH_SECS=999
   (
-    export PATH="$dir/fakebin:$PATH" FM_HOME="$dir" FM_STATE_OVERRIDE="$state" FM_ESCALATE_BATCH_SECS=999
     fm_backend_source herdr || fail "could not load the Herdr backend"
     fm_backend_herdr_task_identity_state() {
       local lock
@@ -1493,9 +1494,10 @@ test_failed_launch_signal_does_not_reconcile_another_task() {
   printf 'paused: waiting for vendor signoff\n' > "$state/worker_old.status"
   printf 'failed: launch rolled back\n' > "$state/worker.old.status"
   printf '2\n' > "$marker"
+  # shellcheck disable=SC2031 # Start from the inherited environment for this fixture.
+  local -x PATH="$dir/fakebin:$PATH" FM_HOME="$dir" FM_STATE_OVERRIDE="$state" FM_ESCALATE_BATCH_SECS=999
+  local -x FM_FAKE_TMUX_WINDOW="$win"
   (
-    export PATH="$dir/fakebin:$PATH" FM_HOME="$dir" FM_STATE_OVERRIDE="$state" FM_ESCALATE_BATCH_SECS=999
-    export FM_FAKE_TMUX_WINDOW="$win"
     append_wake "$state" signal worker.old.status "signal: $state/worker.old.status" || fail "could not queue the failed launch signal"
     handle_durable_wakes fallback "$state" || fail "could not drain the failed launch signal"
     assert_present "$marker" "the failed launch cleared the other task's pause timer"
