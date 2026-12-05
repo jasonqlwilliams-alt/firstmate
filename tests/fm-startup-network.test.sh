@@ -1394,7 +1394,7 @@ test_startup_only_group_timeout_preserves_claim() {
 test_continuing_sweep_cannot_outlive_its_claim() {
   local rec home root log daemon daemon_state deadline summary_sleep summary_limit clone object i budget began elapsed herdr_pid_file
   local scan_failure claim_owner command output rc attempts contender failure base_home attempts_file reason survivor rollback
-  local cases=(inner outer fleet)
+  local cases=(inner outer fleet fleet-stopped fleet-orphan)
   rec=$(new_world continuing-sweep-claim)
   IFS='|' read -r home root log <<< "$rec"
   mkdir -p "$home/config"
@@ -1434,6 +1434,20 @@ SH
 #!/bin/bash
 trap 'exit 0' TERM
 "$FM_HOME/hold-maintenance" &
+case "${FM_TEST_FLEET_MODE:-}" in
+  fleet-stopped|fleet-orphan)
+    for _ in $(seq 1 100); do
+      [ ! -s "$FM_HOME/refresh-pid" ] || break
+      sleep 0.02
+    done
+    [ -s "$FM_HOME/refresh-pid" ] || exit 1
+    if [ "$FM_TEST_FLEET_MODE" = fleet-orphan ]; then
+      exit 0
+    fi
+    printf '%s\n' "$$" > "$FM_HOME/stopped-fleet-pid"
+    kill -STOP "$$"
+    ;;
+esac
 wait "$!"
 SH
   printf '#!/bin/sh\nexit 0\n' > "$root/bin/gh"
@@ -1555,7 +1569,7 @@ JS
       [ ! -x "$root/bin/herdr" ] || herdr_pid_file="$home/herdr-pid"
     fi
     clone=group
-    if [ "$deadline" = fleet ]; then
+    if [[ "$deadline" = fleet* ]]; then
       clone=fleet
       budget=12
       rollback=1
@@ -1587,10 +1601,18 @@ JS
       FM_TEST_REPO_ROOT="$ROOT" FM_FAKE_HERDR_PID_FILE="$herdr_pid_file" \
       NODE_OPTIONS="--require=$home/fail-scan.cjs" FM_TEST_SWEEP_SCAN_FAILED="$scan_failure" \
       FM_TEST_SWEEP_ROLLBACK="$rollback" \
+      FM_TEST_FLEET_MODE="$deadline" \
       FM_FLEET_SYNC_BOOTSTRAP_TIMEOUT=2 \
       FM_FAKE_SUMMARY_SLEEP="$summary_sleep" FM_FAKE_CLONE_REFRESH="$clone" \
       fm_test_run_fixture "$root/bin/fm-session-launch.sh" -- "$home/owner" \
       || fail "the $deadline timeout launch fixture failed"
+    if [ "$deadline" = fleet-stopped ]; then
+      for i in $(seq 1 50); do
+        [ ! -s "$home/stopped-fleet-pid" ] || break
+        sleep 0.02
+      done
+      assert_present "$home/stopped-fleet-pid" 'the clone refresh did not exercise a stopped shell'
+    fi
     if [ -n "$scan_failure" ]; then
       for i in $(seq 1 150); do
         [ ! -s "$home/state/.lock.acquire/reap-error" ] || break
@@ -1625,7 +1647,7 @@ JS
       [ "$elapsed" -ge "$((budget + 1))" ] &&
         [ "$elapsed" -lt "$((summary_sleep + budget))" ] \
         || fail "successor acquired after ${elapsed}s, outside the aggregate deadline window"
-    elif [ "$deadline" != fleet ]; then
+    elif [[ "$deadline" != fleet* ]]; then
       [ "$elapsed" -ge "$budget" ] && [ "$elapsed" -le "$((budget + 5))" ] \
         || fail "successor acquired after ${elapsed}s, outside the $deadline network deadline window"
     fi
@@ -1640,15 +1662,20 @@ JS
         assert_not_contains "$output" 'restart the host' "$command still advised a host restart after cleanup"
       done
     fi
-    if [ "$deadline" = fleet ]; then
+    if [[ "$deadline" = fleet* ]]; then
       assert_present "$home/refresh-rollback" 'the clone-only timeout cut off a refresh after TERM'
       assert_equals done "$(sed -n 's/^state=//p' "$home/state/.startup-network.status")" \
         'a clone-only timeout marked the whole stage incomplete'
       assert_equals 0 "$(sed -n 's/^rc=//p' "$home/state/.startup-network.status")" \
         'a clone-only timeout published an unsuccessful stage'
       [ "$elapsed" -lt "$budget" ] || fail "the clone-refresh timeout waited for the network deadline"
-      assert_grep 'bootstrap refresh timed out (timeout=2s' "$home/state/.startup-network.report" \
-        'the real bootstrap clone-refresh timeout did not fire'
+      if [ "$deadline" = fleet-orphan ]; then
+        assert_no_grep 'bootstrap refresh timed out' "$home/state/.startup-network.report" \
+          'the reaper falsely reported a clone timeout after successful shell exit'
+      else
+        assert_grep 'bootstrap refresh timed out (timeout=2s' "$home/state/.startup-network.report" \
+          'the real bootstrap clone-refresh timeout did not fire'
+      fi
     else
       assert_equals timeout "$(sed -n 's/^state=//p' "$home/state/.startup-network.status")" \
         "the sweep did not reach its $deadline timeout"

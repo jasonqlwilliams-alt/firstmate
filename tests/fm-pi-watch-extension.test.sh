@@ -1365,11 +1365,11 @@ EOF
 }
 
 test_pi_handling_delivery_failure_is_typed_once() {
-  local repo home plugin log stop out status
-  repo="$TMP_ROOT/pi-handling-fail-root"
-  home="$TMP_ROOT/pi-handling-fail-home"
-  log="$TMP_ROOT/pi-handling-fail.log"
-  stop="$TMP_ROOT/pi-handling-fail.stop"
+  local mode=${1:-legacy} repo home plugin log stop out status
+  repo="$TMP_ROOT/pi-handling-fail-$mode-root"
+  home="$TMP_ROOT/pi-handling-fail-$mode-home"
+  log="$TMP_ROOT/pi-handling-fail-$mode.log"
+  stop="$TMP_ROOT/pi-handling-fail-$mode.stop"
   mkdir -p "$repo/bin" "$home/state" "$home/config"
   install_pi_watch_extension_fixture "$repo"
   plugin="$repo/.pi/extensions/fm-primary-pi-watch.ts"
@@ -1386,12 +1386,17 @@ if [ "$count" -eq 1 ]; then
   printf 'signal: synthetic actionable close\n'
   exit 0
 fi
+if [ "$FM_TEST_HANDOFF" = waiting ]; then
+  mkdir "$FM_HOME/state/.watch.lock"
+  printf '%s\n' "$$" > "$FM_HOME/state/.watch.lock/awaiting-handling"
+fi
+trap 'printf "retired=%s\n" "$$" >> "$FM_ARM_LOG"; exit 0' TERM INT
 printf 'watcher: started pid=%s (beacon fresh) recovery-generation=fixture-generation\n' "$$"
-trap 'exit 0' TERM INT
 while [ ! -e "$FM_STOP_FILE" ]; do sleep 0.02; done
 SH
   chmod +x "$repo/bin/fm-watch-arm.sh"
-  out=$(PLUGIN="$plugin" FM_HOME="$home" FM_ROOT_OVERRIDE="$repo" FM_ARM_LOG="$log" FM_STOP_FILE="$stop" node --input-type=module 2>&1 <<'EOF'
+  out=$(PLUGIN="$plugin" FM_HOME="$home" FM_ROOT_OVERRIDE="$repo" FM_ARM_LOG="$log" \
+    FM_STOP_FILE="$stop" FM_TEST_HANDOFF="$mode" node --input-type=module 2>&1 <<'EOF'
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
@@ -1415,6 +1420,7 @@ for (let i = 0; i < 250 && !prompt.includes("handling delivery confirmation was 
   await new Promise((resolve) => setTimeout(resolve, 20));
 }
 if (!prompt.includes("FIRSTMATE WATCHER WAKE")) throw new Error(`missing follow-up: ${prompt}`);
+if (!prompt.includes("signal: synthetic actionable close")) throw new Error(`lost original wake: ${prompt}`);
 if (!prompt.includes("handling delivery confirmation was rejected")) {
   throw new Error(`failed handshake was swallowed: ${prompt}`);
 }
@@ -1428,13 +1434,18 @@ if (rows.filter((row) => row.startsWith("refused ")).length < 1) {
   throw new Error(`handling-delivered was never attempted: ${rows.join(" | ")}`);
 }
 writeFileSync(process.env.FM_STOP_FILE, "stop\n");
+const successor = rows.filter((row) => row.startsWith("arm="))[1]?.match(/^arm=(\d+) /)?.[1];
+const retired = rows.includes(`retired=${successor}`);
+if (!successor || retired !== (process.env.FM_TEST_HANDOFF === "waiting")) {
+  throw new Error(`wrong retirement after rejected handoff: ${rows.join(" | ")}`);
+}
 process.exit(0);
 EOF
 )
   status=$?
   expect_code 0 "$status" "Pi must surface a refused handling handshake as one typed failure"
   [ -z "$out" ] || fail "Pi handling-delivery failure test printed output: $out"
-  pass "Pi refused handling handshake is classified and not swallowed"
+  pass "Pi preserves the original wake after a rejected $mode handoff"
 }
 
 test_pi_hung_successor_falls_back_to_typed_wake() {
@@ -3308,12 +3319,12 @@ EOF
 }
 
 test_opencode_primary_watch_plugin_rearms_after_wake() {
-  local plugin repo home log stop out status
+  local mode=${1:-confirmed} plugin repo home log stop out status
   plugin="$ROOT/.opencode/plugins/fm-primary-watch-arm.js"
-  repo="$TMP_ROOT/opencode-rearm-root"
-  home="$TMP_ROOT/opencode-rearm-home"
-  log="$TMP_ROOT/opencode-rearm.log"
-  stop="$TMP_ROOT/opencode-rearm.stop"
+  repo="$TMP_ROOT/opencode-rearm-$mode-root"
+  home="$TMP_ROOT/opencode-rearm-$mode-home"
+  log="$TMP_ROOT/opencode-rearm-$mode.log"
+  stop="$TMP_ROOT/opencode-rearm-$mode.stop"
   mkdir -p "$repo/bin" "$home/state" "$home/config"
   git init -q "$repo"
   : > "$repo/AGENTS.md"
@@ -3321,6 +3332,10 @@ test_opencode_primary_watch_plugin_rearms_after_wake() {
   cat > "$repo/bin/fm-watch-arm.sh" <<'SH'
 #!/usr/bin/env bash
 if [ "${1:-}" = --handling-delivered ]; then
+  if [ "$FM_TEST_HANDOFF" = waiting ]; then
+    printf 'refused generation=%s watcher=%s\n' "$2" "$4" >> "${FM_ARM_LOG:?}"
+    exit 3
+  fi
   printf 'confirmed generation=%s watcher=%s\n' "$2" "$4" >> "${FM_ARM_LOG:?}"
   exit 0
 fi
@@ -3331,17 +3346,23 @@ if [ "$count" -eq 1 ]; then
   printf 'signal: synthetic wake\n'
   exit 0
 fi
+if [ "$FM_TEST_HANDOFF" = waiting ]; then
+  mkdir "$FM_HOME/state/.watch.lock"
+  printf '%s\n' "$$" > "$FM_HOME/state/.watch.lock/awaiting-handling"
+fi
+trap 'printf "retired=%s\n" "$$" >> "$FM_ARM_LOG"; exit 0' TERM INT
 printf 'watcher: started pid=%s (beacon fresh) recovery-generation=fixture-generation\n' "$$"
-trap 'exit 0' TERM INT
 while [ ! -e "$FM_STOP_FILE" ]; do sleep 0.02; done
 SH
   chmod +x "$repo/bin/fm-watch-arm.sh"
-  out=$(PLUGIN="$plugin" WORKTREE="$repo" FM_HOME="$home" FM_ARM_LOG="$log" FM_STOP_FILE="$stop" node 2>&1 <<'EOF'
+  out=$(PLUGIN="$plugin" WORKTREE="$repo" FM_HOME="$home" FM_ARM_LOG="$log" \
+    FM_STOP_FILE="$stop" FM_TEST_HANDOFF="$mode" node 2>&1 <<'EOF'
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 const mod = await import(pathToFileURL(process.env.PLUGIN).href);
 let prompts = 0;
+let promptText = "";
 let rowsAtPrompt = 0;
 let releasePrompt = () => {};
 const promptBlocked = new Promise((resolve) => {
@@ -3349,7 +3370,8 @@ const promptBlocked = new Promise((resolve) => {
 });
 const client = {
   session: {
-    promptAsync: async () => {
+    promptAsync: async (request) => {
+      promptText = request.body.parts[0].text;
       rowsAtPrompt = existsSync(process.env.FM_ARM_LOG)
         ? readFileSync(process.env.FM_ARM_LOG, "utf8").trim().split("\n").filter((row) => row.startsWith("arm=")).length
         : 0;
@@ -3379,7 +3401,13 @@ if (armRows.length !== 2) throw new Error(`expected one successor arm, got ${arm
 if (prompts !== 1) throw new Error(`expected one blocked wake prompt, got ${prompts}`);
 if (rowsAtPrompt !== 2) throw new Error(`wake prompt began before successor establishment (${rowsAtPrompt} arm rows)`);
 if (!/predecessor=[0-9]+/.test(armRows[1])) throw new Error(`successor did not receive predecessor identity: ${armRows[1]}`);
-if (!rows.some((row) => row.startsWith("confirmed generation=fixture-generation"))) {
+if (!promptText.includes("signal: synthetic wake")) throw new Error(`lost original wake: ${promptText}`);
+const successor = armRows[1].match(/^arm=(\d+) /)?.[1];
+if (process.env.FM_TEST_HANDOFF === "waiting") {
+  if (!rows.includes(`retired=${successor}`) || !promptText.includes("handling delivery confirmation was rejected")) {
+    throw new Error(`the rejected waiting successor was not retired: ${rows.join(" | ")}`);
+  }
+} else if (!rows.some((row) => row.startsWith("confirmed generation=fixture-generation"))) {
   throw new Error(`handling delivery was not confirmed before the follow-up: ${rows.join(" | ")}`);
 }
 await new Promise((resolve) => setTimeout(resolve, 100));
@@ -3387,7 +3415,7 @@ const stableRows = readFileSync(process.env.FM_ARM_LOG, "utf8").trim().split("\n
 if (stableRows.filter((row) => row.startsWith("arm=")).length !== 2) {
   throw new Error(`blocked follow-up started extra arm work: ${stableRows.join(" | ")}`);
 }
-if (stableRows.filter((row) => row.startsWith("confirmed ")).length !== 1) {
+if (process.env.FM_TEST_HANDOFF === "confirmed" && stableRows.filter((row) => row.startsWith("confirmed ")).length !== 1) {
   throw new Error(`successful prompt delivery was not confirmed exactly once: ${stableRows.join(" | ")}`);
 }
 releasePrompt();
@@ -3397,7 +3425,7 @@ EOF
   status=$?
   [ "$status" -eq 0 ] || fail "OpenCode watch plugin must start one successor before wake prompt delivery settles: $out"
   [ -z "$out" ] || fail "OpenCode rearm test printed output: $out"
-  pass "OpenCode watcher plugin starts one successor before wake prompt delivery settles"
+  pass "OpenCode watcher plugin preserves wake delivery after a $mode handoff"
 }
 
 test_opencode_pre_ready_actionable_close_preserves_its_successor() {
@@ -4073,6 +4101,7 @@ test_pi_heartbeat_is_not_ridden_into_main_by_a_co_present_needs_decision
 test_pi_heartbeat_restoration_failure_stays_on_main
 test_pi_watcher_failure_never_offered_to_branch
 test_pi_handling_delivery_failure_is_typed_once
+test_pi_handling_delivery_failure_is_typed_once waiting
 test_pi_hung_successor_falls_back_to_typed_wake
 test_pi_unretired_successor_falls_back_without_retry
 test_pi_late_unretired_close_resumes_supervision
@@ -4097,6 +4126,7 @@ test_opencode_primary_watch_plugin_sources_effective_config
 test_opencode_primary_watch_plugin_requires_session_lock
 test_opencode_watch_arm_coordinator_respects_primary_scope
 test_opencode_primary_watch_plugin_rearms_after_wake
+test_opencode_primary_watch_plugin_rearms_after_wake waiting
 test_opencode_pre_ready_actionable_close_preserves_its_successor
 test_opencode_hung_successor_falls_back_to_typed_wake
 test_opencode_unretired_successor_falls_back_without_retry

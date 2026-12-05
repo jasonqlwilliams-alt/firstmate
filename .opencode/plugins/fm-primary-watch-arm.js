@@ -245,16 +245,28 @@ function confirmHandlingDeliveryWithRetry(paths, recovery) {
   return confirmHandlingDelivery(paths, snapshot());
 }
 
+function shouldRetireRejectedHandoff(paths, watcherPid, armWatcherPid) {
+  try {
+    process.kill(Number(watcherPid), 0);
+  } catch {
+    return true;
+  }
+  if (!armWatcherPid) return false;
+  try {
+    return readFileSync(`${paths.state}/.watch.lock/awaiting-handling`, "utf8").trim() === armWatcherPid;
+  } catch {
+    return false;
+  }
+}
+
 async function deliverActionableWake(paths, client, sessionID, message, recovery) {
   if (recovery) {
     const confirmed = confirmHandlingDeliveryWithRetry(paths, recovery);
     if (!confirmed.ok) {
-      if (recovery.watcherPid) {
-        try {
-          process.kill(Number(recovery.watcherPid), 0);
-        } catch {
-          await retireArm(child);
-        }
+      const arm = child;
+      const armWatcherPid = arm ? armRecovery.get(arm)?.watcherPid : undefined;
+      if (recovery.watcherPid && shouldRetireRejectedHandoff(paths, recovery.watcherPid, armWatcherPid)) {
+        await retireArm(arm);
       }
       await sendPrompt(paths, client, sessionID, wakePrompt(`${message}\n\n${confirmed.detail}`));
       return;

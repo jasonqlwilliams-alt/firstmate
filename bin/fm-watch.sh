@@ -2236,7 +2236,7 @@ watcher_complete_startup() {
       rc=1
     else
       if [ "${FM_WATCH_HANDLING_SUCCESSOR:-0}" = 1 ]; then
-        : > "$WATCH_LOCK/awaiting-handling" || rc=$?
+        printf '%s\n' "$WATCHER_PID" > "$WATCH_LOCK/awaiting-handling" || rc=$?
       else
         if [ "$FM_RECOVERY_MARKER_ACTION" = recover ]; then
           WATCHER_RECOVERY_PENDING=1

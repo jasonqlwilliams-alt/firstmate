@@ -150,6 +150,7 @@ The acquisition claim stays held until the watcher has exited or its process ide
 Git commands in a claimed network sweep run their automatic maintenance in the foreground.
 A continuing network sweep reaps its process session after a clone-refresh timeout, an inner network timeout, or the outer sweep deadline before it releases its claim.
 If process scans fail or still find live sweep processes when the cleanup window expires, the sweep stops retrying and keeps the acquisition claim held. Check `bin/fm-startup-network.sh report` for this state and its host restart instructions. This state does not produce a wake.
+A process group first discovered after the cleanup window keeps the claim held until manual recovery if the final scan still finds it running.
 A clone-refresh timeout leaves a diagnostic in the report and allows the stage to report completion if the other checks finish.
 Only descendants of the claim-holding worker can use that worker's identity.
 Terminal servers started during continuing-sweep recovery run in their own process sessions and survive sweep cleanup.

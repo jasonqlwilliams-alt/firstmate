@@ -360,25 +360,17 @@ fleet_sync() (
 
   tmp=$(mktemp "${TMPDIR:-/tmp}/fm-fleet-sync.XXXXXX" 2>/dev/null) || return 0
   timeout=$(fleet_sync_bootstrap_timeout)
-  if [ "${FM_TIMEOUT_STARTUP_SCOPE:-0}" = 1 ] && [ -z "${FM_BOOTSTRAP_NETWORK_LOCK_GEN:-}" ]; then
-    local rc=0
-    fm_run_timed "$timeout" "$FM_ROOT/bin/fm-fleet-sync.sh" >"$tmp" 2>/dev/null || rc=$?
-    if [ "$rc" -eq 124 ]; then
-      fleet_sync_relay_all_output "$tmp"
-      echo "FLEET_SYNC: fleet: skipped: bootstrap refresh timed out (timeout=${timeout}s elapsed=${timeout}s)"
-    else
-      fleet_sync_relay_filtered_output "$tmp"
-    fi
-    rm -f "$tmp"
-    return 0
-  fi
   monitor_was_on=0
   case $- in *m*) monitor_was_on=1 ;; esac
   set -m 2>/dev/null || true
   "$FM_ROOT/bin/fm-fleet-sync.sh" >"$tmp" 2>/dev/null &
   pid=$!
   start=$SECONDS
-  while jobs -r -p | grep -qx "$pid"; do
+  while if [ -n "${FM_BOOTSTRAP_NETWORK_LOCK_GEN:-}" ]; then
+    jobs -p | grep -qx "$pid" && kill -0 "$pid" 2>/dev/null
+  else
+    jobs -r -p | grep -qx "$pid"
+  fi; do
     elapsed=$((SECONDS - start))
     if [ "$elapsed" -ge "$timeout" ]; then
       kill -TERM "-$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true
@@ -401,6 +393,9 @@ fleet_sync() (
 
   fleet_sync_relay_filtered_output "$tmp"
   rm -f "$tmp"
+  if [ -n "${FM_BOOTSTRAP_NETWORK_LOCK_GEN:-}" ] && kill -0 -- "-$pid" 2>/dev/null; then
+    return "$FLEET_SYNC_REAP_RC"
+  fi
 )
 
 secondmate_sync() {

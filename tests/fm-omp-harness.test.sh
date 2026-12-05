@@ -518,25 +518,36 @@ EOF
 }
 
 test_watch_extension_arms_and_delivers() {
-  local repo home out status
-  repo="$TMP_ROOT/watch/repo"; home="$TMP_ROOT/watch/home"
+  local mode=${1:-confirmed} repo home out status
+  repo="$TMP_ROOT/watch-$mode/repo"; home="$TMP_ROOT/watch-$mode/home"
   install_omp_extension_fixture "$repo"
   mkdir -p "$home/state"
   # The first arm child closes with one actionable reason; every successor
   # stays up, so exactly one wake exists to consume.
   cat > "$repo/bin/fm-watch-arm.sh" <<'SH'
 #!/usr/bin/env bash
-printf 'watcher: started pid=%s (beacon 0s) recovery-generation=gen-1\n' "$$"
+if [ "${1:-}" = --handling-delivered ]; then
+  [ "$FM_TEST_HANDOFF" = confirmed ] && exit 0
+  exit 3
+fi
 if [ ! -e "${FM_HOME:?}/state/.e2e-fired" ]; then
   : > "$FM_HOME/state/.e2e-fired"
+  printf 'watcher: started pid=%s (beacon 0s)\n' "$$"
   sleep 1
   printf 'signal: omp-e2e done\n'
   exit 0
 fi
-sleep 30
+if [ "$FM_TEST_HANDOFF" = waiting ]; then
+  mkdir "$FM_HOME/state/.watch.lock"
+  printf '%s\n' "$$" > "$FM_HOME/state/.watch.lock/awaiting-handling"
+fi
+trap ': > "$FM_HOME/state/successor-retired"; exit 0' TERM
+printf 'watcher: started pid=%s (beacon 0s) recovery-generation=gen-1\n' "$$"
+while :; do sleep 0.05; done
 SH
   chmod +x "$repo/bin/fm-watch-arm.sh"
-  out=$(FM_HOME="$home" FM_ROOT_OVERRIDE="$repo" FM_OMP_ARM_READY_TIMEOUT_MS=3000 FM_WATCH_REARM_RETRY_LIMIT=1 FM_WATCH_REARM_RETRY_BASE_MS=5 FM_WATCH_REARM_RETRY_MAX_MS=10 \
+  out=$(FM_HOME="$home" FM_ROOT_OVERRIDE="$repo" FM_TEST_HANDOFF="$mode" \
+    FM_OMP_ARM_READY_TIMEOUT_MS=3000 FM_WATCH_REARM_RETRY_LIMIT=1 FM_WATCH_REARM_RETRY_BASE_MS=5 FM_WATCH_REARM_RETRY_MAX_MS=10 \
     EXT="$repo/.omp/extensions/fm-primary-omp-watch.ts" node --input-type=module 2>&1 <<'EOF'
 import { pathToFileURL } from "node:url";
 import { writeFileSync, existsSync, readFileSync } from "node:fs";
@@ -564,6 +575,11 @@ await new Promise((r) => setTimeout(r, 2500));
 if (sent.length !== 1) throw new Error(`expected one follow-up wake, saw ${sent.length}: ${JSON.stringify(sent)}`);
 if (!sent[0].m.startsWith("⁣FIRSTMATE_OP: v1 watcher: FIRSTMATE WATCHER WAKE: signal: omp-e2e done")) throw new Error(`unexpected wake text: ${sent[0].m}`);
 if (sent[0].o?.deliverAs !== "followUp") throw new Error("wake must be delivered as a follow-up");
+const rejected = process.env.FM_TEST_HANDOFF === "waiting";
+if (sent[0].m.includes("handling delivery confirmation was rejected") !== rejected ||
+    existsSync(`${process.env.FM_HOME}/state/successor-retired`) !== rejected) {
+  throw new Error(`wrong retirement after the handling verdict: ${sent[0].m}`);
+}
 // The wake is consumed when omp starts the next run with that exact prompt.
 await handlers.get("before_agent_start")({ type: "before_agent_start", prompt: sent[0].m }, {});
 await handlers.get("session_shutdown")({}, {});
@@ -574,7 +590,7 @@ EOF
   status=$?
   expect_code 0 "$status" "omp watch extension contract: $out"
   [ -z "$out" ] || fail "omp watch extension test printed output: $out"
-  pass ".omp watch extension: fm_watch_arm_omp arms once, repeats as a no-op, and delivers an actionable close as one follow-up"
+  pass "omp watch extension delivers one follow-up after a $mode handoff"
 }
 
 test_detection_anchored_name_and_marker_precedence
@@ -588,6 +604,7 @@ test_control_composer_and_model_tables
 test_ownership_proof_is_omp_keyed
 test_turnend_guard_extension_compels_one_continuation
 test_watch_extension_arms_and_delivers
+test_watch_extension_arms_and_delivers waiting
 
 if command -v node >/dev/null 2>&1 && [ "$(uname -s)" = Linux ]; then
   # shellcheck source=tests/fixtures/session-owner-native.sh

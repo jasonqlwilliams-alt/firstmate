@@ -568,6 +568,14 @@ export default function (pi: ExtensionAPI) {
     }
   }
 
+  function watcherAwaitingHandling(watcherPid: string): boolean {
+    try {
+      return readFileSync(`${state}/.watch.lock/awaiting-handling`, "utf8").trim() === watcherPid;
+    } catch {
+      return false;
+    }
+  }
+
   function confirmHandlingDelivery(recovery: { generation: string; watcherPid: string }): {
     ok: boolean;
     detail: string;
@@ -659,9 +667,10 @@ export default function (pi: ExtensionAPI) {
     if (recovery) {
       const confirmed = confirmHandlingDeliveryWithRetry(owner, recovery);
       if (!confirmed.ok) {
-        const watcherPid = recovery.watcherPid;
-        if (!pidAlive(watcherPid)) {
-          await retireArm(owner.child);
+        const arm = owner.child;
+        const armWatcherPid = arm ? armRecovery.get(arm)?.watcherPid : undefined;
+        if (!pidAlive(recovery.watcherPid) || (armWatcherPid && watcherAwaitingHandling(armWatcherPid))) {
+          await retireArm(arm);
         }
         return await sendWake(owner, `${message}\n\n${confirmed.detail}`, pending);
       }
