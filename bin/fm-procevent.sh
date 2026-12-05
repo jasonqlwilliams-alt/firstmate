@@ -9,7 +9,7 @@
 #   fm-procevent.sh start <source-id>
 #   fm-procevent.sh reconcile
 #   fm-procevent.sh classify <result-file>
-#   fm-procevent.sh handled <source-id> <sequence> [--assignments-resolved]
+#   fm-procevent.sh handled <source-id> <sequence>
 #   fm-procevent.sh retire <source-id> [--if-absent|--if-matches <adapter> -- <argv>...|--if-owner <registration-token>]
 #   fm-procevent.sh sweep-home [--preflight]
 #   fm-procevent.sh binding-retirement-preflight <binding-digest>
@@ -78,9 +78,8 @@
 #            twice. Until this is called, the result stays eligible for
 #            bounded re-announcement on every reconcile. Marking a result
 #            handled does not retire its source registration or claim.
-#            Bearings results with decoded helper requests require
-#            --assignments-resolved after the supervisor resolves every
-#            request under the Bearings skill's trusted-chat procedure.
+#            Lavish captures with helper requests require protected outcomes
+#            for all requests.
 # retire     Drop a registration, stop a runner this home owns, release the claim.
 #            Idempotent, and still the supported explicit path after a source has
 #            already retired itself on its adapter's terminal verdict. Existing
@@ -588,7 +587,7 @@ publish_result() {  # <result-file>
   [ -n "$adapter" ] || return 1
   line=$(fm_procevent_event_line "$adapter" "$id" "$seq") || return 1
   fm_procevent_source_lock_acquire "$id" || return 1
-  if ! fm_procevent_is_handled "$STATE" "$id" "$seq"; then
+  if ! fm_procevent_is_handled "$STATE" "$id" "$seq" "$result"; then
     # A result its own adapter declares a routine no-op is recorded as handled
     # and never announced, so it neither wakes a handler now nor comes back on
     # a later reconcile's re-announcement. Recording it is what makes that
@@ -1004,7 +1003,8 @@ EOF
   if [ "$extension_owner" -eq 1 ]; then
     :
   else
-    durable=$(FM_PROCEVENT_CAPTURE_TAIL="$capture_tail" fm_procevent_capture "$STATE" "$id" "$adapter" "$out") \
+    durable=$(FM_PROCEVENT_CAPTURE_TAIL="$capture_tail" \
+      fm_procevent_capture "$STATE" "$id" "$adapter" "$out") \
       || { rm -f -- "$out"; die "cannot durably capture the result"; }
   fi
   [ "$extension_owner" -eq 1 ] || rm -f -- "$out"
@@ -1638,35 +1638,21 @@ cmd_classify() {
   "$script" classify "$result"
 }
 
-check_handled_assignments() {  # <source-id> <sequence>
-  local id=$1 seq=$2 result board board_id assignments
-  local adapter="$SCRIPT_DIR/fm-procevent-lavish.sh"
-  result="$(fm_procevent_inbox_dir "$STATE")/$id.$seq.result"
-  [ "$(fm_procevent_result_adapter "$result")" = lavish ] || return 0
-  board=$(FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-bearings-board.sh" path) || return 1
-  board_id=$("$adapter" source-id "$board" 2>/dev/null) || return 0
-  [ "$id" = "$board_id" ] || return 0
-  assignments=$("$adapter" assignments "$result") || return 1
-  [ -n "$assignments" ] || return 0
-  printf '%s\n' "$assignments" >&2
-  printf 'error: Bearings helper requests are pending. Follow the Bearings skill and seek confirmation for eligible requests in trusted chat before acknowledging this wake.\n' >&2
-  return 1
-}
-
 cmd_handled() {
-  local id=${1-} seq=${2-} status
-  if [ "$#" -ne 2 ] && { [ "$#" -ne 3 ] || [ "$3" != --assignments-resolved ]; }; then
-    usage
-  fi
+  local id=${1-} seq=${2-} result protected status
+  [ "$#" -eq 2 ] || usage
   fm_procevent_source_id_valid "$id" || die "source id must be path-safe: $id"
   case "$seq" in ''|*[!0-9]*) die "sequence must be a nonnegative integer: $seq" ;; esac
   owner_lease_refresh
-  fm_procevent_source_lock_acquire "$id" || die "cannot lock source: $id"
-  if [ "$#" -eq 2 ] && ! fm_procevent_is_handled "$STATE" "$id" "$seq" &&
-      ! check_handled_assignments "$id" "$seq"; then
-    fm_procevent_source_lock_release "$id"
-    return 1
+  result="$(fm_procevent_inbox_dir "$STATE")/$id.$seq.result"
+  # For assignments, the protected publisher acquires the source lock and
+  # commits the exact marker itself. Do not hold it during this request.
+  protected=$(fm_procevent_assignment_handled_proof "$result" "$id" "$seq" handled) || return 1
+  if [ -n "$protected" ]; then
+    printf '%s: %s %s\n' "$protected" "$id" "$seq"
+    return 0
   fi
+  fm_procevent_source_lock_acquire "$id" || die "cannot lock source: $id"
   fm_procevent_mark_handled "$STATE" "$id" "$seq"
   status=$?
   fm_procevent_source_lock_release "$id"
@@ -1866,7 +1852,7 @@ sweep_retire_source() {  # <source-id>
 }
 
 cmd_sweep_home() {
-  local preflight_only=${1-} path id owner attempted=0 failed=0
+  local preflight_only=${1-} path id attempted=0 failed=0
   [ -z "$preflight_only" ] || [ "$preflight_only" = --preflight ] || usage
   SWEEP_IDS=$'\n'
   for path in "$REG"/*.source; do
@@ -1943,12 +1929,13 @@ cmd_sweep_home() {
 }
 
 cmd_list() {
-  local rec id adapter owner pending claim_state
+  local rec id adapter owner pending claim_state pending_results
   owner_lease_refresh
   if ! fm_procevent_any_registered "$STATE"; then
     printf 'no sources registered\n'
     return 0
   fi
+  pending_results=$(fm_procevent_pending "$STATE")
   printf '%-28s %-12s %-10s %s\n' SOURCE ADAPTER OWNER PENDING
   for rec in "$REG"/*.source; do
     [ -e "$rec" ] || continue
@@ -1974,7 +1961,7 @@ cmd_list() {
       *) owner=uncertain ;;
     esac
     fm_procevent_source_lock_release "$id"
-    pending=$(fm_procevent_pending "$STATE" | grep -c "/$id\." || true)
+    pending=$(grep -c "/$id\." <<< "$pending_results" || true)
     printf '%-28s %-12s %-10s %s\n' "$id" "$adapter" "$owner" "$pending"
   done
 }

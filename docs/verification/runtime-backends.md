@@ -215,20 +215,35 @@ tests/fm-backend-orca.test.sh
 tests/fm-backend-cmux.test.sh
 ```
 
-Bounded output from the incident regression:
+Bounded output from the metadata and process identity checks:
 
 ```text
 ok - fm-teardown: missing, empty, malformed, ambiguous, and task-mismatched endpoints refuse before every mutation or runtime call
 ok - cleanup identity: valid tmux, Herdr, Zellij, Orca, and cmux records validate while every empty backend target refuses
 ok - tmux backend: direct empty target returns nonzero without invoking tmux
 ok - process cleanup: creation-time PID identity removes only the exact child and preserves the control child
-ok - fm-teardown: dedicated-socket invalid cleanup preserves target/control and valid cleanup removes only the exact target
 ```
 
-The dedicated tmux cell removed ambient tmux variables, required a socket-bound wrapper, kept one target and one independent control window, and proved the wrapper was not called for invalid metadata or a direct empty target.
-Valid cleanup removed only the exact task-bound target and left the control window live.
+The dedicated tmux cell removed ambient tmux variables, used a socket-bound wrapper and an independent control window, and proved the wrapper was never called for invalid metadata or a direct empty target.
 The metadata-only validation covers tmux, Herdr, Zellij, Orca, and cmux before backend dispatch.
 Claude, Codex, OpenCode, Pi, pi-signed, Grok, Kimi, Cursor, and Muse share that backend cleanup boundary; their harness-specific hook files, tokens, transcript bindings, and session-log sidecars are cleaned only after it, so no harness needs a separate endpoint parser.
+
+The 2026-11-26 verification of [tmux caller protection](../tmux-backend.md#task-window-cleanup) used tmux 3.7c on Linux x86_64 with a private socket and disposable processes.
+
+```sh
+TMPDIR="$PWD" bin/fm-test-run.sh tests/fm-teardown-endpoint-safety.test.sh
+```
+
+```text
+ok - fm-teardown: missing exact windows and unreadable pane PIDs prevent the tmux close
+ok - fm-teardown: unreadable caller ancestry prevents the tmux close
+ok - fm-teardown: a background caller in the inactive tmux pane survives and cleanup finishes
+ok - fm-teardown: tmux refuses a close when the verified pane inventory changes
+ok - fm-teardown: exact tmux cleanup preserves invalid and prefix-matched neighbors while removing only the recorded target
+```
+
+The current [endpoint safety regression](../../tests/fm-teardown-endpoint-safety.test.sh) also covers unreadable rows among same-named windows, window and session changes, Linux foreground-server jobs, and a late pane split during forced secondmate cleanup.
+It checks that linking a second exact-name window into the recorded session before the close preserves both windows, and that valid cleanup preserves a same-named window in another session.
 
 ## Claude workspace trust
 
@@ -367,10 +382,38 @@ An OpenCode vendor update modal swallowed the first doorbell, and the watcher's 
 The Grok 1.0.5 worker acknowledged the doorbell despite the absence of an `empty` verdict during startup.
 The live run above predates the [current per-harness gate](../../bin/fm-task-inbox-lib.sh), which is covered by the stub-pane regressions in [`tests/fm-task-inbox.test.sh`](../../tests/fm-task-inbox.test.sh).
 The [agy verification record](agy.md#composer-classification) owns the separate composer captures and fixture coverage for agy.
-The live guard now fails Codex when its idle composer never classifies `empty`, and still proceeds with a note for the other harnesses it currently covers.
+The live guard requires an `empty` idle verdict for Claude and Codex and proceeds with a note for the other harnesses it covers.
 Kimi was not installed on the verification machine; its receive path is the same one-line-plus-shell contract, and the portable ladder and enqueue regressions in `tests/fm-task-inbox.test.sh` and `tests/fm-send-inbox.test.sh` cover every harness-independent half.
 Use this guard after upgrading a harness it covers.
 It spends a small number of real tokens per covered and installed harness, reports an absent harness explicitly, and refuses a run that verified nothing.
+
+### Claude automatic input and exit confirmation
+
+[`tests/fm-send-inbox.test.sh`](../../tests/fm-send-inbox.test.sh) exercises the production local send, watcher re-ring, and standalone interrupt paths against recorded screens and synthetic composer states, including lock contention and explicit key delivery.
+[`tests/fm-control-claude-exit-dialog.test.sh`](../../tests/fm-control-claude-exit-dialog.test.sh) uses a stand-in process on tmux and backend stubs to cover exit and restart reporting, remote enqueue when the doorbell is refused, and Herdr submit acknowledgement and retries.
+Its cmux, Zellij, and Orca cases cover refusal to ring at the exit confirmation.
+[`tests/fm-send-remote-delivery.test.sh`](../../tests/fm-send-remote-delivery.test.sh) covers wrapped native input and the local secondmate reply expectation when submit confirmation is unavailable.
+Run the affected portable regressions through the test runner without launching a real harness.
+
+```sh
+bin/fm-test-run.sh \
+  tests/fm-backend-orca.test.sh tests/fm-composer-lib.test.sh \
+  tests/fm-control-claude-exit-dialog.test.sh tests/fm-control.test.sh \
+  tests/fm-secondmate-restart.test.sh tests/fm-send-inbox.test.sh \
+  tests/fm-send-popup-settle.test.sh tests/fm-send-remote-delivery.test.sh \
+  tests/fm-task-inbox.test.sh
+```
+
+The opt-in refresh command below runs Claude in a private named tmux session and submits a prompt to start a background task before opening the real exit confirmation.
+It uses a transcript marker to verify that `/clear` submitted and an inbox acknowledgement to verify the doorbell reached the worker.
+It then checks refusals at the confirmation and verifies that explicit Escape dismisses it.
+Supply a lab Anthropic API key through `FM_CLAUDE_AUTOMATIC_INPUT_API_KEY` before running the command.
+The guard skips when that variable is absent and creates its own Claude configuration.
+The live guard has yet to be run.
+
+```sh
+FM_CLAUDE_AUTOMATIC_INPUT_LIVE=1 bin/fm-test-run.sh tests/fm-claude-automatic-input-live-e2e.test.sh
+```
 
 ## Gemini
 
@@ -1151,11 +1194,15 @@ Polling remained active and is covered as the fallback for capability, connect, 
 ### Recorded endpoint loss
 
 On 2026-11-21 on Linux x86_64, `bin/fm-test-run.sh tests/fm-watch-triage.test.sh` with tmux 3.7c verified a single stale wake per recorded incarnation for unmarked ordinary and captain-held windows, and cleared the held window's pause tracking on closure.
-The same poll path was verified in an isolated Herdr 0.9.5 lab with a task record bound to a shell pane.
-After `bin/fm-herdr-lab.sh run "$session" pane close "$pane"`, `bin/fm-watch.sh` printed `stale: <window> (the recorded endpoint is gone)` and queued one stale wake.
-After `bin/fm-wake-drain.sh` and the printed acknowledgement command, the re-armed watcher stayed quiet on later polls.
+On 2026-11-22, `bin/fm-herdr-lab.sh teardown "$session"` and `bin/fm-herdr-lab.sh provision "$session"` recycled a Herdr 0.9.5 pane id with a distinct terminal id.
+With both task records present, `bin/fm-watch.sh` printed `stale: <window> (the recorded endpoint is gone for task <lost-task>)` in both record orders.
+After `bin/fm-wake-drain.sh` and its printed acknowledgement command, the re-armed watcher printed `stale: <window>` for the idle replacement.
 Guarded Herdr teardown verified the unchanged default-session tripwire.
-[`tests/fm-wake-daemon-lifecycle-e2e.test.sh`](../../tests/fm-wake-daemon-lifecycle-e2e.test.sh) covers the away-daemon escalation and later pause reconciliation.
+[`tests/fm-watch-triage.test.sh`](../../tests/fm-watch-triage.test.sh) exercises quiet Zellij capture failures and idle presence checks using CLI fixtures.
+Its `test_shared_pane_keeps_task_loss_and_stale_checks_independent` regression checks both record orders on Herdr and Zellij, including a fresh stale wake for the replacement and quiet polls after that wake is acknowledged and the watcher re-arms on the unchanged screen.
+[`tests/fm-wake-queue.test.sh`](../../tests/fm-wake-queue.test.sh) exercises recovery with two distinct named losses, a repeated loss, and an ordinary stale wake on a single window before acknowledgement.
+[`tests/fm-wake-daemon-lifecycle-e2e.test.sh`](../../tests/fm-wake-daemon-lifecycle-e2e.test.sh) covers away-daemon escalation and later pause reconciliation for a closed tmux window.
+[`tests/fm-daemon.test.sh`](../../tests/fm-daemon.test.sh) exercises named Herdr loss escalation, tracking for the live task sharing the pane, and a loss delivered after the named task relaunches.
 [`tests/fm-teardown.test.sh`](../../tests/fm-teardown.test.sh) covers retaining the loss record after failed task retirement and removing it on a successful retry.
 
 ### Agent lifecycle control

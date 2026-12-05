@@ -534,6 +534,7 @@ fi
 . "$SCRIPT_DIR/fm-ff-lib.sh"
 # shellcheck source=bin/fm-wake-lib.sh
 . "$SCRIPT_DIR/fm-wake-lib.sh"
+fm_session_mutation_allowed "fm-spawn" || exit 1
 fm_backlog_directory_present "$STATE" "state directory" || {
   echo "error: spawn refused: $FM_BACKLOG_TRANSITION_ERROR" >&2
   exit 1
@@ -820,9 +821,8 @@ spawn_remote_secondmate() {
   if [ "$rc" -ne 0 ]; then
     fm_lock_release "$registry_lock" || true
     fm_lock_release "$SPAWN_TASK_LOCK" || true
-    # Summary first, then the doctor's own text: a caller that reports only the
-    # first line, such as the startup liveness sweep, must still say something
-    # actionable.
+    # Lead with the route-specific refusal, then forward the doctor's output
+    # for repair details.
     if [ "$rc" -eq 255 ]; then
       echo "error: remote secondmate $id readiness could not be confirmed; preserved route $host:$home" >&2
     else
@@ -1016,7 +1016,9 @@ SPAWN_META_TMP=
 SPAWN_META_LOCK=
 SPAWN_META_LOCK_HELD=0
 SPAWN_META_PUBLISH_STARTED=0
+SPAWN_ENDPOINT_ABORT_CLEANUP=0
 TASK_TMP=
+TASK_TMP_RESOLUTION=
 SPAWN_TASK_TMP_CREATED=0
 SPAWN_TASK_TMP_HANDED_OFF=0
 SPAWN_FRESH_COMMIT_PENDING=0
@@ -1038,8 +1040,12 @@ CONFIG_INHERIT_LOCK=
 CONFIG_INHERIT_LOCK_HELD=0
 
 spawn_fresh_commit_rollback() {
+  if [ "$SPAWN_META_LOCK_HELD" != 1 ]; then
+    echo "error: cannot roll back task $ID without its metadata lock" >&2
+    return 1
+  fi
   if fm_backlog_atomic_transition rollback "$STATE/$ID.meta" \
-      "$FM_ROOT/bin/fm-busy-event.sh" "$STATE" "$ID" "${BUSY_GEN:-}"; then
+      "$FM_ROOT/bin/fm-busy-event.sh" "$STATE" "$ID" "$SPAWN_GEN" "${BUSY_GEN:-}"; then
     SPAWN_FRESH_COMMIT_PENDING=0
     return 0
   fi
@@ -1095,6 +1101,27 @@ spawn_abort_return_untouched_slot() {
     .worktrees | map(select(.path == $slot))
     | length == 1 and .[0].leased != true
   ' "$slot_state" >/dev/null 2>&1
+}
+
+spawn_task_tmp_is_current() {
+  if [ "$SPAWN_TASK_TMP_CREATED" = 1 ]; then
+    return 0
+  fi
+  [ "$(fm_task_tmp_private_root "$TASK_TMP" "$ID")" = "$TASK_TMP_RESOLUTION" ]
+}
+
+spawn_publish_task_meta() {
+  if ! spawn_task_tmp_is_current; then
+    if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" = secondmate ]; then
+      SPAWN_ENDPOINT_ABORT_CLEANUP=1
+    fi
+    FM_BACKLOG_TRANSITION_ERROR="temporary directory changed before metadata publication"
+    return 1
+  fi
+  if [ "$RELAUNCH" -eq 1 ]; then
+    SPAWN_META_PUBLISH_STARTED=1
+  fi
+  fm_backlog_atomic_transition publish "$SPAWN_META_TMP" "$STATE/$ID.meta" "task record" "$STATE"
 }
 
 spawn_abort_cleanup() {
@@ -1175,7 +1202,7 @@ spawn_abort_cleanup() {
             echo "kind=$KIND"
             [ -z "${MODE:-}" ] || echo "mode=$MODE"
             [ -z "${YOLO:-}" ] || echo "yolo=$YOLO"
-            echo "tasktmp=${TASK_TMP:-}"
+            printf 'tasktmp=%s\n' "$TASK_TMP"
             echo "model=${MODEL:-default}"
             echo "effort=${EFFORT:-default}"
             echo "backend=orca"
@@ -1187,6 +1214,26 @@ spawn_abort_cleanup() {
         fi
       fi
     fi
+  fi
+  if [ "$status" -ne 0 ] \
+     && [ "$SPAWN_ENDPOINT_ABORT_CLEANUP" = 1 ] \
+     && [ "$SPAWN_META_PUBLISH_STARTED" != 1 ]; then
+    case "$BACKEND" in
+      tmux)
+        # The guarded close leaves the window open unless the created id still
+        # names this task's exact session and window (bin/backends/tmux.sh).
+        { fm_backend_source tmux && fm_backend_tmux_kill_created "$T" "${WID:-}"; } 2>/dev/null || true
+        ;;
+      herdr)
+        if fm_backend_source herdr && fm_backend_herdr_abort_kill "$T"; then
+          :
+        elif [ "$?" -eq 124 ]; then
+          printf 'warning: Herdr abort cleanup timed out for %s at %s.\n' "$ID" "$T" >&2
+        else
+          printf 'warning: Herdr abort cleanup could not confirm pane %s closed for %s. Inspect it for manual cleanup.\n' "$T" "$ID" >&2
+        fi
+        ;;
+    esac
   fi
   if [ "$SPAWN_TASK_LOCK_HELD" = 1 ]; then
     SPAWN_TASK_LOCK_HELD=0
@@ -1243,12 +1290,6 @@ spawn_abort_cleanup() {
     fm_lock_release "$SPAWN_CONTROL_LOCK" || true
   fi
   [ -z "$SPAWN_META_TMP" ] || rm -f "$SPAWN_META_TMP" 2>/dev/null || true
-  if [ "$status" -ne 0 ] \
-     && [ "$RELAUNCH_RECREATE" = 1 ] \
-     && [ "${SPAWN_META_PUBLISH_STARTED:-0}" != 1 ] \
-     && [ -n "${T:-}" ] && [ -n "${BACKEND:-}" ]; then
-    fm_backend_kill "$BACKEND" "$T" 2>/dev/null || true
-  fi
   if [ "$CONFIG_INHERIT_LOCK_HELD" = 1 ]; then
     CONFIG_INHERIT_LOCK_HELD=0
     fm_lock_release "$CONFIG_INHERIT_LOCK" || true
@@ -1602,6 +1643,23 @@ else
   ARG3=${POS[2]:-}
 fi
 [ -z "$HARNESS_ARG" ] || ARG3=$HARNESS_ARG
+
+SECONDMATE_OWNER_WRAPPER=0
+if [ "$KIND" = secondmate ]; then
+  if [ -z "$FIRSTMATE_HOME" ] && { [ -e "$STATE/$ID.meta" ] || [ -L "$STATE/$ID.meta" ]; }; then
+    fm_backlog_record_present "$STATE/$ID.meta" "task record" "$STATE" || {
+      echo "error: secondmate task record is unsafe: $FM_BACKLOG_TRANSITION_ERROR" >&2
+      exit 1
+    }
+    FIRSTMATE_HOME=$(grep '^home=' "$STATE/$ID.meta" | cut -d= -f2- || true)
+  fi
+  if [ -z "$FIRSTMATE_HOME" ]; then
+    FIRSTMATE_HOME=$(secondmate_registry_field "$DATA/secondmates.md" "$ID" home || true)
+  fi
+  if [ -n "$FIRSTMATE_HOME" ] && FM_HOME="$FIRSTMATE_HOME" fm_session_owner_enabled; then
+    SECONDMATE_OWNER_WRAPPER=1
+  fi
+fi
 
 shell_quote() {
   printf "'"
@@ -2051,12 +2109,15 @@ case "$ARG3" in
     RAW_LAUNCH=1
     LAUNCH=$ARG3
     RAW_EXECUTABLE=$(perl -MText::ParseWords=shellwords -e '
-      for my $word (shellwords($ARGV[0])) {
-        next if $word =~ /^[A-Za-z_][A-Za-z0-9_]*=/;
-        print $word; exit 0;
+      my @words = shellwords($ARGV[0]);
+      shift @words while @words && $words[0] =~ /^[A-Za-z_][A-Za-z0-9_]*=/;
+      if ($ARGV[1] eq "1" && @words && $words[0] eq "exec") {
+        shift @words;
+        shift @words if @words && $words[0] eq "--";
       }
-      exit 1;
-    ' -- "$LAUNCH") || { echo "error: raw launch has no executable" >&2; exit 1; }
+      exit 1 unless @words;
+      print $words[0];
+    ' -- "$LAUNCH" "$SECONDMATE_OWNER_WRAPPER") || { echo "error: raw launch has no executable" >&2; exit 1; }
     HARNESS=$(basename -- "$RAW_EXECUTABLE")
     ;;
   '')
@@ -2708,19 +2769,6 @@ validate_firstmate_operational_dirs() {
     fi
   done
 }
-
-if [ "$KIND" = secondmate ]; then
-  if [ -z "$FIRSTMATE_HOME" ] && { [ -e "$STATE/$ID.meta" ] || [ -L "$STATE/$ID.meta" ]; }; then
-    fm_backlog_record_present "$STATE/$ID.meta" "task record" "$STATE" || {
-      echo "error: secondmate task record is unsafe: $FM_BACKLOG_TRANSITION_ERROR" >&2
-      exit 1
-    }
-    FIRSTMATE_HOME=$(grep '^home=' "$STATE/$ID.meta" | cut -d= -f2- || true)
-  fi
-  if [ -z "$FIRSTMATE_HOME" ]; then
-    FIRSTMATE_HOME=$(secondmate_registry_value "$ID" home || true)
-  fi
-fi
 
 if [ "$KIND" = secondmate ]; then
   [ -n "$FIRSTMATE_HOME" ] || { echo "error: no firstmate home supplied or registered for $ID" >&2; exit 1; }
@@ -3588,6 +3636,9 @@ EOF
     ;;
 esac
 fi
+if [ "$RELAUNCH_RECREATE" = 1 ]; then
+  SPAWN_ENDPOINT_ABORT_CLEANUP=1
+fi
 if [ "$BACKEND" = herdr ] && { [ "$RELAUNCH" -eq 0 ] || [ "$RELAUNCH_RECREATE" -eq 1 ]; }; then
   fm_backend_herdr_terminal_id_valid "${HERDR_TERMINAL_ID:-}" || {
     echo "error: Herdr task $ID has no readable terminal identity; refusing launch" >&2
@@ -4085,12 +4136,18 @@ if [ "$RELAUNCH" -eq 1 ] || {
     && [ "$(fm_meta_get "$task_tmp_meta" home)" = "$PROJ_ABS" ] \
     && [ -z "$(fm_meta_get "$task_tmp_meta" remote_host)" ]
 }; then
-  TASK_TMP=$(fm_meta_get "$task_tmp_meta" tasktmp)
-  case "$TASK_TMP" in
-    "/tmp/fm-$ID") TASK_TMP= ;;
-  esac
-  if [ ! -d "$TASK_TMP" ] || [ -L "$TASK_TMP" ] || [ ! -O "$TASK_TMP" ]; then
-    TASK_TMP=
+  recorded_task_tmp=$(fm_meta_get "$task_tmp_meta" tasktmp)
+  if fm_task_tmp_spelling_eligible "$recorded_task_tmp" "$ID" &&
+     TASK_TMP_RESOLUTION=$(fm_task_tmp_private_root "$recorded_task_tmp" "$ID"); then
+    if fm_task_tmp_has_canonical_spelling "$recorded_task_tmp" "${TASK_TMP_RESOLUTION#*$'\n'}" "$ID"; then
+      TASK_TMP=$recorded_task_tmp
+    fi
+  elif [ "$?" -eq 3 ]; then
+    printf 'error: cannot confirm identity of task temporary directory %s for %s\n' "$recorded_task_tmp" "$ID" >&2
+    if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" = secondmate ]; then
+      SPAWN_ENDPOINT_ABORT_CLEANUP=1
+    fi
+    exit 1
   fi
 fi
 if [ -z "$TASK_TMP" ]; then
@@ -4100,7 +4157,15 @@ if [ -z "$TASK_TMP" ]; then
   }
   SPAWN_TASK_TMP_CREATED=1
 fi
-mkdir -p "$TASK_TMP/gotmp"
+if [ ! -d "$TASK_TMP/gotmp" ] &&
+   ! task_tmp_mkdir_error=$(mkdir -- "$TASK_TMP/gotmp" 2>&1) &&
+   ! { [ "$SPAWN_TASK_TMP_CREATED" != 1 ] && [ -d "$TASK_TMP/gotmp" ] && spawn_task_tmp_is_current; }; then
+  [ -z "$task_tmp_mkdir_error" ] || printf '%s\n' "$task_tmp_mkdir_error" >&2
+  if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" = secondmate ] && ! spawn_task_tmp_is_current; then
+    SPAWN_ENDPOINT_ABORT_CLEANUP=1
+  fi
+  exit 1
+fi
 
 # Per-harness turn-end hook where enabled: a file that touches
 # state/<id>.turn-ended when the agent finishes a turn. Worktree-resident hooks
@@ -4787,7 +4852,7 @@ preserve_relaunch_meta() {
   echo "kind=$KIND"
   [ -z "$MODE" ] || echo "mode=$MODE"
   [ -z "$YOLO" ] || echo "yolo=$YOLO"
-  echo "tasktmp=$TASK_TMP"
+  printf 'tasktmp=%s\n' "$TASK_TMP"
   echo "model=${MODEL:-default}"
   echo "effort=${EFFORT:-default}"
   [ -z "$PI_POSTURE" ] || echo "pi_posture=$PI_POSTURE"
@@ -4833,7 +4898,7 @@ preserve_relaunch_meta() {
   exit 1
 }
 if [ "$RELAUNCH" -eq 0 ]; then
-  if ! fm_backlog_atomic_transition publish "$SPAWN_META_TMP" "$STATE/$ID.meta" "task record" "$STATE"; then
+  if ! spawn_publish_task_meta; then
     echo "error: task record for $ID could not be published ($FM_BACKLOG_TRANSITION_ERROR)" >&2
     exit 1
   fi
@@ -4889,8 +4954,7 @@ spawn_report_preserved_state() {
 }
 
 if [ "$RELAUNCH" -eq 1 ]; then
-  SPAWN_META_PUBLISH_STARTED=1
-  if ! fm_backlog_atomic_transition publish "$SPAWN_META_TMP" "$STATE/$ID.meta" "task record" "$STATE"; then
+  if ! spawn_publish_task_meta; then
     echo "error: replacement task record for $ID could not be published ($FM_BACKLOG_TRANSITION_ERROR)" >&2
     exit 1
   fi
@@ -4991,9 +5055,14 @@ case "$HARNESS" in
     ;;
 esac
 LAUNCH=${LAUNCH//__WORKTREE__/$sq_worktree}
+raw_harness_unset=
 case "$HARNESS" in
   claude|codex|opencode|pi|pi-signed|grok|kimi|gemini|muse|rovo|agy)
-    LAUNCH="env -u CURSOR_AGENT -u CURSOR_INVOKED_AS -u GEMINI_CLI $LAUNCH"
+    if [ "$SECONDMATE_OWNER_WRAPPER" -eq 1 ] && [ "$RAW_LAUNCH" -eq 1 ]; then
+      raw_harness_unset=' CURSOR_AGENT CURSOR_INVOKED_AS GEMINI_CLI'
+    else
+      LAUNCH="env -u CURSOR_AGENT -u CURSOR_INVOKED_AS -u GEMINI_CLI $LAUNCH"
+    fi
     ;;
 esac
 # Crewmate panes are created by a long-lived tmux/herdr daemon that does not
@@ -5030,11 +5099,15 @@ if [ "$KIND" = secondmate ]; then
   # not enable them across the launch boundary (bin/fm-trace-context-lib.sh header).
   # Reuse the single frozen decision from the carrier resolution above so the
   # injected carrier and this on/off snapshot are guaranteed to agree.
+  if [ "$SECONDMATE_OWNER_WRAPPER" -eq 1 ]; then
+    if [ "$RAW_LAUNCH" -eq 0 ]; then LAUNCH="exec env $LAUNCH"; fi
+    LAUNCH="$(shell_quote "$PROJ_ABS/bin/fm-session-launch.sh") -- /bin/bash -c $(shell_quote "$LAUNCH")"
+  fi
   LAUNCH="FM_ROOT_OVERRIDE= FM_STATE_OVERRIDE= FM_DATA_OVERRIDE= FM_PROJECTS_OVERRIDE= FM_CONFIG_OVERRIDE= FM_PUBLIC_FOLLOWUP_PRIMARY_HOME=$sq_primary_home FM_HOME=$sq_home FM_TRACE_CONTEXT=$SPAWN_TRACE_EFFECTIVE FM_SUPERVISION_MODEL=$supervision_model $LAUNCH"
 fi
 _fm_wake_require_classify || exit 1
 reserved_key_prefixes=${FM_CLASSIFY_RESERVED_KEY_PREFIXES:-$FM_CLASSIFY_RESERVED_KEY_PREFIXES_DEFAULT}
-LAUNCH="export FM_CLASSIFY_RESERVED_KEY_PREFIXES=$(shell_quote "$reserved_key_prefixes"); $LAUNCH"
+LAUNCH="unset FM_SESSION_OWNER_ID FM_SESSION_OWNER_HOME FM_SESSION_OWNER_PID FM_SESSION_OWNER_START FM_SESSION_OWNER_KIND FM_BOOTSTRAP_NETWORK_LOCK_PID FM_BOOTSTRAP_NETWORK_LOCK_GEN FM_BOOTSTRAP_NETWORK_WORKER_PID FM_BOOTSTRAP_NETWORK_WORKER_START FM_TIMEOUT_STARTUP_SCOPE$raw_harness_unset; export FM_CLASSIFY_RESERVED_KEY_PREFIXES=$(shell_quote "$reserved_key_prefixes"); $LAUNCH"
 if [ -z "$SPAWN_TRACEPARENT" ] && [ "$RELAUNCH" -eq 1 ]; then
   LAUNCH="unset TRACEPARENT; $LAUNCH"
 fi
@@ -5068,6 +5141,10 @@ spawn_record_traceparent() {
 # Export GOTMPDIR into the crewmate's pane shell so the agent and every child
 # process (go build, go test, ...) inherit it. Sent before the launch command so
 # the env is set when the agent starts; the brief sleep lets the export land.
+if ! spawn_task_tmp_is_current; then
+  echo "error: task $ID's temporary directory changed before launch delivery" >&2
+  exit 1
+fi
 SPAWN_TASK_TMP_HANDED_OFF=1
 spawn_send_text_line "$T" "export GOTMPDIR=$(printf '%q' "$TASK_TMP/gotmp")"
 # Mark the pane as a task worker so bin/fm-test-run.sh can refuse to run the
@@ -5220,10 +5297,10 @@ else
 fi
 if [ "$SPAWN_BACKLOG_COMMIT_STATUS" -ne 0 ]; then
   if [ "$RELAUNCH" -eq 0 ]; then
-    if spawn_fresh_commit_rollback; then
+    if spawn_fresh_commit_rollback && [ ! -e "$STATE/$ID.meta" ] && [ ! -L "$STATE/$ID.meta" ]; then
       echo "error: task $ID's backlog item could not be moved to In flight ($FM_BACKLOG_TRANSITION_ERROR); its record was removed - close out endpoint $T and local copy $WT by hand, then re-run the spawn" >&2
     else
-      echo "error: task $ID's backlog item could not be moved to In flight ($FM_BACKLOG_TRANSITION_ERROR), and failed-dispatch cleanup is incomplete; the provisional record may remain at $STATE/$ID.meta - close out endpoint $T and local copy $WT by hand, then remove the record and busy state before retrying" >&2
+      echo "error: task $ID's backlog item could not be moved to In flight ($FM_BACKLOG_TRANSITION_ERROR), and failed-dispatch cleanup is incomplete; inspect $STATE/$ID.meta, the busy state, endpoint $T, and local copy $WT before retrying" >&2
     fi
   else
     echo "error: task $ID was republished but its backlog item could not be moved to In flight ($FM_BACKLOG_TRANSITION_ERROR); fix the backlog and re-run the relaunch" >&2

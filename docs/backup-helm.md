@@ -54,6 +54,12 @@ That watch treats any exhausted Claude window as exhausted, so a Fable window at
 
 ## Arm
 
+Both arming and handover refuse while [fresh sessions per brief](configuration.md#fresh-claude-session-per-brief-configfresh-session-per-brief) are enabled in the home.
+An already-armed handover also checks the flag before sending `/stow` or `/exit` and before launching the successor.
+Before opting in, let any in-progress quota handover finish and retire the watch in that home with `FM_HOME=/path/to/home bin/fm-procevent-when.sh retire backup-helm-claude-runway`.
+If retirement reports a missing outcome, verify the handover has settled before enabling fresh sessions.
+A handover that has already passed the flag check can still submit `/exit`.
+
 Run this from the live Claude helm pane, with `FM_HOME` pointing at that operational home:
 
 ```sh
@@ -79,7 +85,7 @@ When the watch fires, the action is `bin/fm-backup-helm.sh handover` with the fr
 1. Probe the successor again.
    Fail closed before touching Claude if it does not answer or its executable cannot be resolved.
 2. Confirm the frozen pane still exists.
-3. If the session lock is held by a live harness, wait until the Claude pane is idle.
+3. If the session lock is held by a live continuing session, wait until the Claude pane is idle.
    A mid-turn Claude is waited out.
    The action does not send Escape, does not interrupt, and does not `/exit` through a busy turn.
    If the idle bound expires, the action fails, Claude keeps the helm, and the lock file is left untouched.
@@ -96,7 +102,7 @@ When the watch fires, the action is `bin/fm-backup-helm.sh handover` with the fr
    tmux and Herdr send into the existing pane; any other backend is refused.
 
 If the lock is already free or stale when the action starts, `/stow` and `/exit` are skipped and only the successor launch runs.
-If the lock is neither held by a live harness nor free or stale, the action fails closed and does not launch.
+Any other lock verdict blocks handover, including a live startup-only owner or an unreadable or uncertain lock.
 
 ## After it fires
 
@@ -105,8 +111,8 @@ Firstmate on the new helm drains an ordinary `when` wake, classifies it, acknowl
 Do not run handover again from that wake.
 
 A `fired` outcome means the successor was launched.
-`action-failed` means Claude was left in place.
-Read the captured output, then re-arm only after the blocker is gone.
+An `action-failed` outcome requires checking the captured output and current lock owner because handover can fail after Claude exits.
+Re-arm only after the blocker is gone.
 
 ## Switching back
 

@@ -90,9 +90,10 @@ test_changed_file_selection_is_conservative() {
 
 init_changed_fixture_repo() {
   local repo=$1 script
-  mkdir -p "$repo/bin" "$repo/tests"
+  mkdir -p "$repo/bin" "$repo/tests/assets"
   cp "$RUNNER" "$repo/bin/fm-test-run.sh"
-  cp "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"
+  cp "$ROOT/tests/git-config-helpers.sh" "$ROOT/tests/treehouse-test-helpers.sh" "$repo/tests/"
+  cp "$ROOT/bin/fm-wake-lib.sh" "$ROOT/bin/fm-session-lock-record-lib.sh" "$repo/bin/"
   chmod +x "$repo/bin/fm-test-run.sh"
   for script in \
     fm-brief.test.sh \
@@ -108,6 +109,8 @@ init_changed_fixture_repo() {
     fm-backend-herdr-smoke.test.sh \
     fm-secondmate-safety.test.sh \
     fm-session-start.test.sh \
+    fm-primary-start.test.sh \
+    fm-claude-stop-autoarm.test.sh \
     fm-afk-pi-herdr-return-e2e.test.sh \
     fm-backend.test.sh \
     fm-pr-merge.test.sh \
@@ -116,7 +119,15 @@ init_changed_fixture_repo() {
     fm-pi-watch-extension.test.sh \
     fm-pi-windows-shell-invocation.test.sh \
     fm-afk-return.test.sh \
+    fm-bearings-assignment.test.sh \
+    fm-bearings-board-render.test.sh \
     fm-bearings-snapshot.test.sh \
+    fm-remote-backlog-handoff.test.sh \
+    fm-tasks-axi.test.sh \
+    fm-extension-binding.test.sh \
+    fm-procevent.test.sh \
+    fm-procevent-when.test.sh \
+    fm-remote-reply.test.sh \
     fm-backend-cmux.test.sh \
     fm-backend-zellij.test.sh \
     fm-control-claude-exit-dialog.test.sh \
@@ -127,10 +138,21 @@ init_changed_fixture_repo() {
   done
   : >"$repo/tests/lib.sh"
   : >"$repo/tests/fm-backend-herdr-eventwait.test.py"
+  : >"$repo/tests/fm-bearings-assignment-fixtures.py"
+  : >"$repo/tests/assets/board-render-harness.mjs"
+  : >"$repo/bin/fm-tasks-axi.sh"
+  : >"$repo/bin/fm-tasks-axi-lib.sh"
+  printf '# fm-tasks-axi.sh\n' >>"$repo/tests/fm-tasks-axi.test.sh"
   : >"$repo/bin/fm-supervisor-target-lib.sh"
   : >"$repo/bin/fm-control-lib.sh"
   : >"$repo/bin/fm-timeout-lib.sh"
   : >"$repo/bin/fm-procevent-quota.sh"
+  : >"$repo/bin/fm-procevent.sh"
+  : >"$repo/bin/fm-procevent-lib.sh"
+  : >"$repo/bin/fm-procevent-lavish.sh"
+  : >"$repo/bin/fm-procevent-lavish-decode.mjs"
+  : >"$repo/bin/fm-procevent-lavish-codec.mjs"
+  printf '# fm-procevent-lavish.sh\n' >>"$repo/tests/fm-procevent.test.sh"
   : >"$repo/bin/fm-quota-axi-lib.sh"
   : >"$repo/bin/fm-quota-choose.sh"
   : >"$repo/bin/unmapped-source.sh"
@@ -177,7 +199,8 @@ init_primary_and_linked_worktree() {
   for tree in "$repo" "$linked"; do
     mkdir -p "$tree/bin" "$tree/tests"
     cp "$RUNNER" "$tree/bin/fm-test-run.sh"
-    cp "$ROOT/tests/git-config-helpers.sh" "$tree/tests/"
+    cp "$ROOT/tests/git-config-helpers.sh" "$ROOT/tests/treehouse-test-helpers.sh" "$tree/tests/"
+    cp "$ROOT/bin/fm-wake-lib.sh" "$ROOT/bin/fm-session-lock-record-lib.sh" "$tree/bin/"
     chmod +x "$tree/bin/fm-test-run.sh"
     cat >"$tree/tests/probe.test.sh" <<PROBE
 #!/usr/bin/env bash
@@ -296,7 +319,7 @@ test_shell_line_ending_policy_selects_runner_contract() {
 }
 
 test_changed_dependency_selection_and_unmapped_failure() {
-  local tmp repo listed rc
+  local tmp repo listed rc source
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-changed.XXXXXX")
   repo="$tmp/repo"
   init_changed_fixture_repo "$repo"
@@ -323,6 +346,51 @@ test_changed_dependency_selection_and_unmapped_failure() {
   assert_contains "$listed" "tests/fm-backend.test.sh" "eventwait test selects backend coverage"
   git -C "$repo" add tests/fm-backend-herdr-eventwait.test.py
   git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm eventwait-change
+
+  printf '\n' >>"$repo/tests/fm-bearings-assignment-fixtures.py"
+  listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD)
+  assert_equals "tests/fm-bearings-assignment.test.sh" "$listed" "Bearings fixture selects its executable test"
+  git -C "$repo" add tests/fm-bearings-assignment-fixtures.py
+  git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm bearings-fixture-change
+
+  printf '\n' >>"$repo/tests/assets/board-render-harness.mjs"
+  listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD) || fail "could not select tests for the board renderer harness"
+  assert_equals "tests/fm-bearings-board-render.test.sh" "$listed" "the renderer harness selects its executable test"
+  git -C "$repo" add tests/assets/board-render-harness.mjs
+  git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm bearings-render-harness-change
+
+  for source in bin/fm-procevent.sh bin/fm-procevent-lib.sh bin/fm-procevent-lavish.sh \
+    bin/fm-procevent-lavish-decode.mjs bin/fm-procevent-lavish-codec.mjs; do
+    printf '\n' >>"$repo/$source"
+    listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD)
+    assert_contains "$listed" "tests/fm-bearings-board-render.test.sh" "$source selects board acknowledgement tests"
+    assert_contains "$listed" "tests/fm-bearings-assignment.test.sh" "$source selects publisher capture tests"
+    case "$source" in
+      bin/fm-procevent-lavish*)
+        assert_not_contains "$listed" "tests/fm-brief.test.sh" "$source must not select unrelated pure contract tests"
+        ;;
+    esac
+    assert_contains "$listed" "tests/fm-procevent.test.sh" "$source keeps process-event coverage"
+    git -C "$repo" add "$source"
+    git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm bearings-entrypoint-change
+  done
+
+  for source in bin/fm-tasks-axi.sh bin/fm-tasks-axi-lib.sh; do
+    printf '\n' >>"$repo/$source"
+    listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD)
+    assert_contains "$listed" "tests/fm-bearings-assignment.test.sh" "$source selects the publisher barrier tests"
+    case "$source" in
+      bin/fm-tasks-axi.sh)
+        assert_contains "$listed" "tests/fm-tasks-axi.test.sh" "$source keeps direct consumer coverage"
+        ;;
+      bin/fm-tasks-axi-lib.sh)
+        assert_contains "$listed" "tests/fm-remote-backlog-handoff.test.sh" "$source selects receiver lock recovery tests"
+        assert_contains "$listed" "tests/fm-brief.test.sh" "$source keeps pure contract coverage"
+        ;;
+    esac
+    git -C "$repo" add "$source"
+    git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm backlog-writer-change
+  done
 
   printf '\n' >>"$repo/bin/fm-supervisor-target-lib.sh"
   listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD)
@@ -420,6 +488,32 @@ test_changed_dependency_selection_and_unmapped_failure() {
   pass "changed selection covers dependents, fails closed for live unmapped source, and accepts retired unconsumed source"
 }
 
+test_changed_fresh_handover_inputs_select_regressions() {
+  local tmp repo listed path family_test
+  tmp=$(fm_test_tmproot fm-test-run-fresh-handover)
+  repo="$tmp/repo"
+  init_changed_fixture_repo "$repo"
+
+  for path in tests/primary-start-herdr-fixture.py bin/fm-lock.sh bin/fm-wake-lib.sh bin/fm-turnend-guard.sh; do
+    : >"$repo/$path"
+    listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD) || fail "selection failed for $path"
+    assert_contains "$listed" "tests/fm-primary-start.test.sh" "$path must select primary handover coverage"
+    case "$path" in
+      tests/*|bin/fm-lock.sh) family_test=tests/fm-session-start.test.sh ;;
+      *) family_test=tests/fm-daemon.test.sh ;;
+    esac
+    assert_contains "$listed" "$family_test" "$path must also select $family_test"
+    case "$path" in
+      bin/fm-lock.sh|bin/fm-wake-lib.sh)
+        assert_contains "$listed" "tests/fm-claude-stop-autoarm.test.sh" "$path must select async Stop coverage"
+        ;;
+    esac
+    rm "$repo/$path"
+  done
+  rm -rf "$tmp"
+  pass "each changed fresh handover input selects primary and existing dependent coverage"
+}
+
 # A direct test reference is per-script evidence. Widening it to the referencing
 # test's whole family is what turned a one-line change to a shared helper into
 # every real-Herdr E2E, including scripts with no dependency on it at all.
@@ -504,7 +598,8 @@ PY
   timeout_script=tests/fm-calm-pi-extension.test.sh
   mkdir -p "$timeout_repo/bin" "$timeout_repo/tests"
   cp "$RUNNER" "$timeout_repo/bin/fm-test-run.sh"
-  cp "$ROOT/tests/git-config-helpers.sh" "$timeout_repo/tests/"
+  cp "$ROOT/tests/git-config-helpers.sh" "$ROOT/tests/treehouse-test-helpers.sh" "$timeout_repo/tests/"
+  cp "$ROOT/bin/fm-wake-lib.sh" "$ROOT/bin/fm-session-lock-record-lib.sh" "$timeout_repo/bin/"
   cat >"$timeout_repo/bin/fm-timeout-lib.sh" <<'SH'
 fm_run_timed() {
   [ "$1" -eq 900 ] || return 99
@@ -656,7 +751,8 @@ test_family_proofs_run_in_separate_concurrent_phases() {
   repo="$tmp/repo"
   mkdir -p "$repo/bin" "$repo/tests"
   cp "$RUNNER" "$repo/bin/fm-test-run.sh"
-  cp "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"
+  cp "$ROOT/tests/git-config-helpers.sh" "$ROOT/tests/treehouse-test-helpers.sh" "$repo/tests/"
+  cp "$ROOT/bin/fm-wake-lib.sh" "$ROOT/bin/fm-session-lock-record-lib.sh" "$repo/bin/"
   cp "$ROOT/bin/fm-timeout-lib.sh" "$repo/bin/fm-timeout-lib.sh"
   chmod +x "$repo/bin/fm-test-run.sh"
   for script in \
@@ -1284,7 +1380,8 @@ test_unmapped_new_test_never_inherits_family_concurrency() {
   repo="$tmp/repo"
   mkdir -p "$repo/bin" "$repo/tests"
   cp "$RUNNER" "$repo/bin/fm-test-run.sh"
-  cp "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"
+  cp "$ROOT/tests/git-config-helpers.sh" "$ROOT/tests/treehouse-test-helpers.sh" "$repo/tests/"
+  cp "$ROOT/bin/fm-wake-lib.sh" "$ROOT/bin/fm-session-lock-record-lib.sh" "$repo/bin/"
   chmod +x "$repo/bin/fm-test-run.sh"
   # Two members of the proven residual family, plus a test basename the family
   # map has never seen - the shape of any test added tomorrow.
@@ -1362,7 +1459,8 @@ test_per_script_timeout_bounds_a_hang() {
   hang=tests/fm-hang-fixture.test.sh
   mkdir -p "$repo/bin" "$repo/tests"
   cp "$RUNNER" "$runner"
-  cp "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"
+  cp "$ROOT/tests/git-config-helpers.sh" "$ROOT/tests/treehouse-test-helpers.sh" "$repo/tests/"
+  cp "$ROOT/bin/fm-wake-lib.sh" "$ROOT/bin/fm-session-lock-record-lib.sh" "$repo/bin/"
   cp "$ROOT/bin/fm-timeout-lib.sh" "$repo/bin/fm-timeout-lib.sh"
   grandchild_pid="$tmp/grandchild.pid"
   cat >"$repo/$hang" <<'SH'
@@ -1426,7 +1524,8 @@ test_max_wall_ms_is_a_result_not_advice() {
   fast=tests/fm-budget-fixture.test.sh
   mkdir -p "$repo/bin" "$repo/tests"
   cp "$RUNNER" "$runner"
-  cp "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"
+  cp "$ROOT/tests/git-config-helpers.sh" "$ROOT/tests/treehouse-test-helpers.sh" "$repo/tests/"
+  cp "$ROOT/bin/fm-wake-lib.sh" "$ROOT/bin/fm-session-lock-record-lib.sh" "$repo/bin/"
   cat >"$repo/$fast" <<'SH'
 #!/usr/bin/env bash
 sleep 1
@@ -1491,7 +1590,8 @@ test_jobs_parallel_scheduler_and_failure_propagation() {
   d=tests/fm-supervision-instructions.test.sh
   mkdir -p "$repo/bin" "$repo/tests" "$evidence" "$fake_bin"
   cp "$RUNNER" "$runner"
-  cp "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"
+  cp "$ROOT/tests/git-config-helpers.sh" "$ROOT/tests/treehouse-test-helpers.sh" "$repo/tests/"
+  cp "$ROOT/bin/fm-wake-lib.sh" "$ROOT/bin/fm-session-lock-record-lib.sh" "$repo/bin/"
   cat >"$fake_bin/stat" <<'SH'
 #!/usr/bin/env bash
 if [ "$1" = "-c" ] && [ "$2" = "%a" ]; then
@@ -1696,6 +1796,7 @@ test_task_marker_refuses_the_primary_checkout
 test_changed_runner_surfaces_select_their_family
 test_shell_line_ending_policy_selects_runner_contract
 test_changed_dependency_selection_and_unmapped_failure
+test_changed_fresh_handover_inputs_select_regressions
 test_changed_bin_reference_selects_per_script_not_per_family
 test_changed_uses_bounded_automatic_concurrency
 test_windows_posix_mode_emulation_does_not_fail_parallel_runs

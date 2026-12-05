@@ -10,17 +10,13 @@
 # `tasks-axi mv` transaction under tasks-axi's own locks. On an ambiguous caller
 # retry, destination-present classification makes this operation idempotent.
 #
-# If tasks-axi reports a lock failure, this host may remove and retry once only
-# for its own backlog or delivered lock whose pid is dead and whose mtime is at
-# least 30 seconds old. No live or uncertain lock is touched. On confirmed
-# receipt the delivered scratch file is removed; no other path is deletable.
+# On confirmed receipt the delivered scratch file is removed.
 set -eu
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 DEST="$FM_HOME/data/backlog.md"
-LOCK_STALE_SECS=30
 
 # shellcheck source=bin/fm-tasks-axi-lib.sh
 . "$SCRIPT_DIR/fm-tasks-axi-lib.sh"
@@ -28,7 +24,7 @@ LOCK_STALE_SECS=30
 . "$SCRIPT_DIR/fm-wake-lib.sh"
 
 die() { printf 'error: %s\n' "$1" >&2; exit 1; }
-usage() { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { awk 'NR > 1 && !/^#/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "$0"; exit 2; }
 sha256_file() {
   if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | awk '{print $1}'; else sha256sum "$1" | awk '{print $1}'; fi
 }
@@ -54,32 +50,27 @@ list_keys() { # <file>
   ' "$1"
 }
 
-lock_age() {
-  local modified now
-  if [ "$(uname 2>/dev/null)" = Darwin ]; then
-    modified=$(/usr/bin/stat -f '%m' "$1" 2>/dev/null) || return 1
-  else
-    modified=$(stat -c '%Y' "$1" 2>/dev/null) || return 1
-  fi
-  now=$(date +%s) || return 1
-  case "$modified$now" in *[!0-9]*) return 1 ;; esac
-  printf '%s\n' "$((now - modified))"
-}
-
-remove_dead_stale_lock() { # <lock-path>
-  local lock=$1 token pid age
-  [ -f "$lock" ] && [ ! -L "$lock" ] || return 1
-  IFS= read -r token < "$lock" || return 1
-  pid=${token%%:*}
-  case "$pid" in ''|*[!0-9]*) return 1 ;; esac
-  kill -0 "$pid" 2>/dev/null && return 1
-  age=$(lock_age "$lock") || return 1
-  [ "$age" -ge "$LOCK_STALE_SECS" ] || return 1
-  rm -f -- "$lock"
-}
-
-run_move() { # <keys...>
-  tasks-axi mv "$@" --file "$DELIVERED" --to "$DEST"
+recover_stale_lock() {
+  perl -MErrno=ESRCH -MFcntl=O_CREAT,O_RDONLY,O_NOFOLLOW,O_NONBLOCK,S_ISREG,LOCK_EX,LOCK_NB -e '
+    my ($path, $guard_path) = @ARGV;
+    my $guard;
+    if (defined $guard_path) {
+      sysopen($guard, $guard_path, O_CREAT | O_RDONLY | O_NOFOLLOW | O_NONBLOCK, 0666) or exit 1;
+      my @info = stat($guard);
+      exit 1 unless @info && S_ISREG($info[2]) && flock($guard, LOCK_EX | LOCK_NB);
+    }
+    sysopen(my $lock, $path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK) or exit 1;
+    my @held = stat($lock);
+    exit 1 unless @held && S_ISREG($held[2]) && $held[4] == $> && time() - $held[9] >= 30;
+    my $length = sysread($lock, my $token, 257);
+    exit 1 unless $length && $length <= 256
+      && $token =~ /\A([1-9][0-9]{0,9}):(?!fm-bearings-)\S+\n?\z/;
+    my $pid = $1;
+    exit 1 if $pid > 2147483647 || kill(0, $pid) || $! != ESRCH;
+    my @named = lstat($path);
+    exit 1 unless @named && $held[0] == $named[0] && $held[1] == $named[1];
+    exit(unlink($path) == 1 ? 0 : 1);
+  ' "$@"
 }
 
 [ "$#" -eq 4 ] || usage
@@ -147,10 +138,9 @@ for key in "${KEYS[@]}"; do
 done
 
 mkdir -p "$FM_HOME/data"
-DEST_CREATED=0
 if [ ! -f "$DEST" ]; then
-  printf '## In flight\n\n## Queued\n\n## Done\n' > "$DEST"
-  DEST_CREATED=1
+  (set -C; printf '## In flight\n\n## Queued\n\n## Done\n' > "$DEST") 2>/dev/null ||
+    { [ -f "$DEST" ] && [ ! -L "$DEST" ]; } || die "cannot initialize destination backlog"
 fi
 TO_MOVE=()
 ALREADY=()
@@ -164,13 +154,11 @@ done
 
 if [ "${#TO_MOVE[@]}" -gt 0 ]; then
   fm_tasks_axi_compatible || die "a compatible tasks-axi is required for atomic backlog receipt; run bin/fm-bootstrap.sh for the required version"
-  if ! MOVE_OUT=$(run_move "${TO_MOVE[@]}" 2>&1); then
+  if ! MOVE_OUT=$(tasks-axi mv "${TO_MOVE[@]}" --file "$DELIVERED" --to "$DEST" 2>&1); then
     recovered=0
-    for lock in "$DELIVERED.lock" "$DEST.lock"; do
-      if remove_dead_stale_lock "$lock"; then recovered=1; fi
-    done
-    if [ "$recovered" -ne 1 ] || ! MOVE_OUT=$(run_move "${TO_MOVE[@]}" 2>&1); then
-      [ "$DEST_CREATED" -eq 0 ] || rm -f -- "$DEST"
+    recover_stale_lock "$DELIVERED.lock" && recovered=1
+    recover_stale_lock "$DEST.lock" "$DEST.lock-recovery" && recovered=1
+    if [ "$recovered" -eq 0 ] || ! MOVE_OUT=$(tasks-axi mv "${TO_MOVE[@]}" --file "$DELIVERED" --to "$DEST" 2>&1); then
       [ -z "$MOVE_OUT" ] || printf '%s\n' "$MOVE_OUT" >&2
       die "atomic backlog receipt failed; delivered outbox is preserved for retry"
     fi

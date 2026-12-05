@@ -46,6 +46,20 @@ Verify setup by spawning a small task and confirming its `fm-<id>` window appear
 
 ## Current behavior and safety
 
+### Task window cleanup
+
+In ordinary teardown and forced secondmate child cleanup, closing a tmux window requires a complete window list for the exact recorded session, exactly one window with the recorded name, and a readable pane ID, PID, and terminal for each pane in that window.
+Teardown leaves the window open and warns if it cannot verify that information or read caller ancestry.
+It also leaves the window open and warns if a pane's PID matches teardown or an ancestor, or if a pane matches the launch pane ID or controlling terminal.
+On Linux, teardown also requires a verified launch process session and leaves the window open if a target tmux server in its launch ancestry shares that session or has an unreadable process session.
+Before closing the window by ID, tmux rechecks that the recorded session and window name still identify exactly the verified window and that its pane inventory is unchanged.
+A moved or renamed window, a second exact-name match in the recorded session, a newly split pane, or an unreadable recheck stops the close and produces a warning.
+
+Outside Linux, a job launched by the target tmux server can evade caller detection.
+A wrapper that exits early after clearing the tmux environment can also hide the caller when no controlling terminal is available.
+Teardown may close the window in those cases if the other checks find no caller evidence.
+A skipped or unconfirmed tmux close allows the rest of teardown to proceed, including task record removal, so an operator can close a retained window manually when it is safe.
+
 ### Exact window reads
 
 For a recorded `session:window` target, Firstmate filters tmux's inventory by literal session and window names and reads by window ID when the matches identify one distinct window.
@@ -56,6 +70,12 @@ With tmux `exit-empty off`, an empty server can leave a closed worker's endpoint
 If the tmux server restarts on the same socket between the inventory lookup and the read, the new server can reuse the resolved window ID.
 Explicit pane selectors such as `session:0.1` use native tmux syntax when they do not resolve to task metadata.
 [`fm_tmux_exact_target`](../bin/fm-tmux-lib.sh) implements the lookup, and [`fm-tmux-exact-target.test.sh`](../tests/fm-tmux-exact-target.test.sh) exercises it with a private tmux server.
+
+### Aborted replacement cleanup
+
+When an aborted relaunch or secondmate recovery attempts to close a window it created, tmux checks the creation-time window ID, session name, and window name in the same command that closes the window.
+A mismatch leaves the window open.
+The [private-server regression](../tests/fm-tmux-exact-target.test.sh) covers a renamed window and reuse of the window ID under a different session and name after a server restart.
 
 ### Agent liveness probe
 
@@ -86,7 +106,8 @@ Agent liveness and composer safety are separate checks.
 The tmux reader is a thin adapter over the fleet-wide classifier in `bin/fm-composer-lib.sh`: it contributes one styled full-pane capture, the `#{cursor_y}` cursor row, and foreground-process identity probes, and the shape containing the cursor - a complete bordered box (titled bottom borders tolerated), a bare agent-glyph row with its wrapped input, opencode's left bar, or Pi's identity-corroborated separator pair - normally decides the verdict.
 For a recorded task, the cursor, screen, and any follow-up identity probe use the window ID resolved for that snapshot.
 Real text in an identified shape is pending, while only positively proven emptiness reads empty.
-A blank or otherwise unidentified cursor row is `unknown` and every consumer defers, except that a foreground process proven to be Cursor is re-read cursorlessly because Cursor parks its terminal cursor below its footer.
+A blank or otherwise unidentified cursor row reads `unknown` in the generic classifier, so the away-mode injector defers.
+A foreground process proven to be Cursor is re-read cursorlessly because Cursor parks its terminal cursor below its footer.
 That identity-gated exception preserves the strict container-proof rule for every other pane, so a modal dialog, a dead shell between stale rules, or a mid-redraw pane is never an injection target.
 The shared classifier accepts a shell glyph as an empty agent composer only inside a bordered container.
 A bare shell prompt is `unknown`, so away-mode escalation is never injected into a dead shell.
@@ -99,9 +120,9 @@ The supervisor guard selects only the detected primary harness's signature rathe
 
 Named key sends require a successful target-presence check.
 tmux receives the caller's target for key and text delivery, and [recorded-window lookup](#exact-window-reads) applies to the composer and busy readbacks.
-`bin/fm-tmux-lib.sh` owns type-and-submit verification.
-It types a message once and retries Enter only until the composer clears.
-Only a proven empty composer is a positive delivery acknowledgement.
+`bin/fm-tmux-lib.sh` owns the type-and-submit mechanics, including the Enter retry loop.
+See [Automatic Claude input](agent-control.md#claude-background-tasks-exit-confirmation) for when a typed send can write to a Claude task.
+A proven empty composer confirms delivery, as can the busy-state signals described below.
 Text left in established structure remains `pending`, text in ambiguous structure remains unproven, and unreadable or unsafe state remains unknown.
 An ordinary local `fm-send.sh` text steer and every remote text steer no longer ride this verified submit at all: they become durable steering-inbox records plus best-effort constant doorbell lines (`bin/fm-task-inbox-lib.sh`).
 The verdicts above are delivery-critical only for the local typed plane - harness-native invocations and explicit backend targets - where `fm-send.sh` still never retypes or assumes a confirmed submit for an unconfirmed verdict; its header owns the distinct delivered-unconfirmed exit status and operator response.
@@ -111,7 +132,7 @@ While OpenCode is mid-turn, Enter queues the message but leaves its text visible
 After the normal retry budget, only structurally proven pending text in a provably busy pane is accepted as queued, while an idle pane remains `pending` as a genuine swallowed Enter.
 Ambiguous pending text never receives the busy-queue conversion.
 A second, baseline-gated conversion covers harnesses whose mid-turn screen the classifier cannot identify (Pi replaces its separated composer while working): when and only when the pane was idle before the text was typed, an idle-to-busy transition across the submit's own Enter confirms delivery, the same turn-started signal Herdr reads natively.
-Without that baseline, an `unknown` verdict is preserved untouched, so a busy-looking pane can never convert an unread composer into a confirmation.
+Without that baseline, a busy-looking pane supplies no delivery acknowledgement for an `unknown` readback.
 `tests/fm-tmux-submit-busy.test.sh` covers busy and idle panes with proven, ambiguous, and cleared composers.
 
 ## Limits and regression entry points
@@ -132,3 +153,4 @@ tests/fm-bootstrap.test.sh
 ```
 
 [`verification/runtime-backends.md`](verification/runtime-backends.md#tmux) records the active foreground-process and submit evidence.
+See [cleanup endpoint identity](verification/runtime-backends.md#cleanup-endpoint-identity) for the window cleanup regression and its verification record.

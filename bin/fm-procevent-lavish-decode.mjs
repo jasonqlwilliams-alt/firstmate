@@ -2,6 +2,11 @@ import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { resolveInstalledToon } from './fm-procevent-lavish-codec.mjs';
 
+function unescapeLegacyProse(value) {
+  const escapes = { n: '\n', t: '\t', r: '\r' };
+  return value.replace(/\\(.)/g, (_, escaped) => escapes[escaped] ?? escaped);
+}
+
 function recoverLegacyProse(line, fields, encode) {
   if (!/^  \S/.test(line)) return line;
   const tokens = [];
@@ -24,12 +29,11 @@ function recoverLegacyProse(line, fields, encode) {
     if (parts.some(part => part.startsWith('"'))) return line;
     tokens.splice(index, parts.length, parts.join(','));
   }
-  const escapes = { n: '\n', t: '\t', r: '\r' };
   for (const [field, value] of tokens.entries()) {
     if (!['text', 'prompt'].includes(fields[field]) || value.startsWith('"')) continue;
     if ((overflow > 0 && field === index) || value.includes('\\') ||
         (fields.length === 1 && value.includes(':'))) {
-      tokens[field] = encode(value.replace(/\\(.)/g, (_, escaped) => escapes[escaped] ?? escaped));
+      tokens[field] = encode(unescapeLegacyProse(value));
     }
   }
   return `  ${tokens.join(',')}`;
@@ -70,44 +74,108 @@ function hasEndFrame(decode, lines, lifecycle) {
   }
 }
 
-function capturePrompts(toon, raw, tail, lifecycle, projection, result) {
+function isPollError(decode, lines) {
+  if (!lines[0]?.startsWith('error: ') || !/^code: [A-Z_]+$/.test(lines[1] ?? '')) return false;
+  if (lines.length > 2 && !/^help\[\d+\]:/.test(lines[2])) return false;
+  try {
+    const response = decode(lines.join('\n'), { strict: true });
+    const { error, code, help, ...extra } = response;
+    return typeof error === 'string' && error.trim().length > 0 && typeof code === 'string' &&
+      !Object.keys(extra).length && (lines.length === 2 ||
+        (Array.isArray(help) && help.every(item => typeof item === 'string')));
+  } catch {
+    return false;
+  }
+}
+
+function isLegacyEmptyClose(decode, lines) {
+  if (lines.length !== 4 || lines[0] !== 'session:' || !lines[1].startsWith('  file: ') ||
+      lines[2] !== '  status: ended' || lines[3] !== '  ended_by: user') return false;
+  try {
+    return typeof decode(lines.join('\n'), { strict: true }).session.file === 'string';
+  } catch {
+    return false;
+  }
+}
+
+function capturePrompts(toon, text, tail, projection, lifecycle, result) {
+  const forHandled = projection === 'assignments-for-handled';
+  const forRead = projection === 'read';
+  const inspectRows = forRead || forHandled || projection === 'assignments';
   if (tail.startsWith('n')) {
-    raw += '\n';
+    text += '\n';
     tail = tail.slice(1);
   }
-  const lines = raw.split(/\r?\n/);
+  const lines = text.split(/\r?\n/);
   let partial = lines.pop();
-  const framed = !result.truncated && partial === '' && hasEndFrame(toon.decode, lines, lifecycle);
-  if (!result.truncated && /^prompts(?:\[0\]:|: \[\]) *$/.test(partial)) {
+  if (forHandled && !result.truncated) {
+    const envelope = partial === '' ? lines : [...lines, partial];
+    if (isPollError(toon.decode, envelope) || isLegacyEmptyClose(toon.decode, envelope)) {
+      result.declared = 0;
+      result.complete = true;
+      return;
+    }
+  }
+  const framed = !result.truncated && partial === '' &&
+    (!forHandled || lifecycle !== 'missing') && hasEndFrame(toon.decode, lines, lifecycle);
+  const header = /^(?:(prompts|feedback)\[(\d+)\](\{[^}]+\})?:|prompts: \[\]) *$/;
+  const finalHeader = header.exec(partial);
+  if (!result.truncated && finalHeader && (finalHeader[2] === '0' || finalHeader[1] === undefined) &&
+      (forHandled || (finalHeader[1] !== 'feedback' && !finalHeader[3]))) {
     lines.push(partial);
     partial = '';
   }
+  const lineEof = !result.truncated && partial === '';
+  const lastContentLine = lineEof ? lines.findLastIndex(line => !/^ *$/.test(line)) : -1;
 
-  const header = /^(?:(prompts|feedback)\[(\d+)\](\{[^}]+\})?:|prompts: \[\]) *$/;
+  const contentHeader = /^(?:prompts|feedback)(?:\[|:)/;
+  if (forHandled && [...lines, partial].filter(line => contentHeader.test(line)).length > 1) {
+    return;
+  }
   const topLevelField = /^[A-Za-z_][\w.-]*(?:\[\d+\](?:\{[^}]+\})?)?:/;
+  const closedQuotes = /^(?:[^"\\]|\\.|"(?:[^"\\]|\\.)*")*\\?$/;
+  const unquotedProse = /^(?:[^"\\]|\\.)*\\?$/;
   let seen = 0;
   let terminated = false;
   for (const [index, line] of lines.entries()) {
     const match = header.exec(line);
     if (match && (match[1] !== 'feedback' || match[3])) {
+      if (forHandled && match[1] === 'feedback' && match[3] !== '{text}') {
+        return;
+      }
       const count = Number(match[2] ?? 0);
       if (!Number.isSafeInteger(count)) break;
+      if (forHandled && count === 0 && match[3] && !/^\{[\w.-]+(?:,[\w.-]+)*\}$/.test(match[3])) {
+        return;
+      }
       result.kind = match[1] ?? 'prompts';
       result.declared = count;
       const fields = match[3]?.slice(1, -1).split(',');
+      const textOnly = match[3] === '{text}';
       const single = `prompts[1]${match[3] ?? ''}:`;
       let item = [];
-      const record = () => {
+      const record = (atEof = false) => {
         if (!item.length) return;
-        const withinCount = ++seen <= count;
-        const row = withinCount ? decodePrompt(toon.decode, single, item) : null;
-        if (!row) result.malformed++;
-        let displayed = row;
-        if (withinCount && fields && projection === 'read') {
+        const legacyMessage = inspectRows && match[3] === '{uid,prompt,selector,tag,text}' &&
+          /^  "",([^"].*),"",message,Freeform message$/.exec(item[0]);
+        const recoverLegacyRow = inspectRows && (textOnly || (legacyMessage && unquotedProse.test(legacyMessage[1])));
+        const checkQuotes = inspectRows && (atEof || textOnly);
+        const canDecode = ++seen <= count &&
+          (!legacyMessage || recoverLegacyRow || forRead) &&
+          (!checkQuotes || item.every(line => closedQuotes.test(line)));
+        const row = canDecode ? decodePrompt(toon.decode, single, item) : null;
+        let recoveredRow;
+        if (canDecode && (recoverLegacyRow || (forRead && fields))) {
           const recovered = recoverLegacyProse(item[0], fields, toon.encode);
-          if (recovered !== item[0]) displayed = decodePrompt(toon.decode, single, [recovered]) ?? row;
+          if (recovered !== item[0]) recoveredRow = decodePrompt(toon.decode, single, [recovered]);
         }
-        if (displayed) result.rows.push(displayed);
+        if (canDecode && recoverLegacyRow && textOnly && !row && !recoveredRow && /^  \S/.test(item[0])) {
+          recoveredRow = { text: unescapeLegacyProse(item[0].slice(2)) };
+        }
+        if (!forRead && recoveredRow?.tag === 'choice') recoveredRow = null;
+        if (!row && !(forHandled && recoveredRow)) result.malformed++;
+        const decoded = recoveredRow ?? row;
+        if (decoded) result.rows.push(decoded);
         item = [];
       };
 
@@ -123,15 +191,24 @@ function capturePrompts(toon, raw, tail, lifecycle, projection, result) {
         }
         if (!fields && /^  -(?: |$)/.test(body)) record();
         item.push(body);
-        if (fields) record();
+        const atEof = i === lastContentLine;
+        if (fields || atEof) record(atEof);
       }
       if (outerBoundary) break;
-      terminated = /^\S/.test(partial) || (partial === '' && tail.startsWith('x'));
+      terminated = (forHandled && lineEof) || /^\S/.test(partial) || (partial === '' && tail.startsWith('x'));
+      const finalRow = inspectRows && !result.truncated && /^ +\S/.test(partial);
       if (fields) {
-        if (!result.truncated && /(?:^  |,)"(?:[^"\\]|\\.)*"$/.test(partial)) {
+        if (!result.truncated && (/(?:^  |,)"(?:[^"\\]|\\.)*"$/.test(partial) ||
+            (finalRow && /^  \S/.test(partial)))) {
           item = [partial];
-          record();
+          record(true);
+          if (forHandled) terminated = true;
         }
+      } else if (finalRow) {
+        if (/^  -(?: |$)/.test(partial)) record();
+        item.push(partial);
+        record(true);
+        if (forHandled) terminated = true;
       } else {
         const spaces = /^ */.exec(partial)[0].length;
         const boundary = 's'.repeat(Math.min(spaces, 3)) + (partial.length > spaces ? 'x' : tail);
@@ -146,19 +223,90 @@ function capturePrompts(toon, raw, tail, lifecycle, projection, result) {
       ![...lines, partial].some(line => /^(?:prompts|feedback)/.test(line))) result.declared = 0;
   const rowsComplete = seen === result.declared && !result.malformed;
   result.prompts_complete = result.kind !== null && terminated && rowsComplete;
-  result.complete = framed && (result.kind === null ? rowsComplete : result.prompts_complete);
+  const ordinaryFrameAtEof = result.kind === null && result.declared === 0 && !result.truncated &&
+    /^(?:next_step|dom_snapshot): "(?:[^"\\]|\\.)*" *$/.test(partial) &&
+    hasEndFrame(toon.decode, [...lines, partial], lifecycle);
+  result.complete = (framed || ordinaryFrameAtEof) &&
+    (result.kind === null ? rowsComplete : result.prompts_complete);
 }
 
-const [lavish, path, tail, lifecycle, projection] = process.argv.slice(2);
-const result = { kind: null, declared: null, rows: [], malformed: 0, complete: false, truncated: !!tail };
+function decodeCapture(path, tail, projection, lifecycle) {
+  const result = { kind: null, declared: null, rows: [], malformed: 0, complete: false,
+    truncated: !!tail && tail !== 'n' };
+  if (!toon) result.error = 'cannot resolve @toon-format/toon from lavish-axi on PATH';
+  else capturePrompts(toon, readFileSync(path, 'utf8'), tail, projection, lifecycle, result);
+  return result;
+}
+
+function assignmentsIn(capture) {
+  const assignments = [];
+  if (capture.kind !== 'prompts') return assignments;
+  const slug = value => typeof value === 'string' && /^[A-Za-z0-9._-]{1,128}$/.test(value);
+  for (const { tag, prompt } of capture.rows) {
+    if (tag !== 'choice' || prompt === undefined) continue;
+    const context = /^Context data:\p{White_Space}*(\{.*\})\p{White_Space}*$/su
+      .exec(prompt.slice(prompt.lastIndexOf('\nContext data:') + 1));
+    if (!context) continue;
+    let data;
+    try {
+      data = JSON.parse(context[1]);
+    } catch {
+      continue;
+    }
+    const { schema, question, owner, agent } = data;
+    if (schema === 'fm-bearings-assignment.v1' && slug(question) && slug(agent) &&
+        typeof owner === 'string' && /[^\p{White_Space}]/u.test(owner)) {
+      assignments.push({ question, owner, agent });
+    }
+  }
+  return assignments;
+}
+
+function projectAssignments(path, capture, forHandled, batch = false) {
+  if (capture.error) {
+    if (!batch) process.stderr.write(`unreadable and incomplete Lavish prompt capture: ${path} (${capture.error})\n`);
+    return 4;
+  }
+  const assignments = assignmentsIn(capture);
+  if (!capture.complete && (!forHandled || assignments.length || !capture.prompts_complete)) {
+    const detail = !forHandled && capture.prompts_complete ? ' (prompt block complete)' : '';
+    if (!batch) process.stderr.write(`incomplete Lavish prompt capture: ${path}${detail}\n`);
+    if (forHandled) return 3;
+  }
+  if (batch) return assignments.length ? 1 : 0;
+  for (const assignment of assignments) process.stdout.write(`${JSON.stringify(assignment)}\n`);
+  return 0;
+}
+
+const [lavish, projection, path, tail, lifecycle] = process.argv.slice(2);
 let toon;
 try {
   const modulePath = resolveInstalledToon(lavish);
   const codec = await import(pathToFileURL(modulePath).href);
   if (typeof codec.decode !== 'function' || typeof codec.encode !== 'function') throw new Error('Missing TOON codec');
   toon = codec;
-} catch {
-  result.error = 'cannot resolve @toon-format/toon from lavish-axi on PATH';
+} catch {}
+
+if (projection === 'pending-batch') {
+  const records = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(0)).split('\0');
+  if (!toon) process.exit(4);
+  if (records.length % 3 !== 1 || records.at(-1) !== '') process.exit(1);
+  for (let index = 0; index < records.length - 1; index += 3) {
+    const [result, resultTail, resultLifecycle] = records.slice(index, index + 3);
+    let verdict = 'pending';
+    try {
+      const capture = decodeCapture(result, resultTail, 'assignments-for-handled', resultLifecycle);
+      const status = projectAssignments(result, capture, true, true);
+      if (status === 0) verdict = 'ordinary';
+      if (status === 1) verdict = 'assignment';
+    } catch {}
+    process.stdout.write(`${result}\0${verdict}\0`);
+  }
+} else {
+  const capture = decodeCapture(path, tail, projection, lifecycle);
+  if (projection === 'assignments-for-handled' || projection === 'assignments') {
+    process.exitCode = projectAssignments(path, capture, projection !== 'assignments');
+  } else {
+    process.stdout.write(JSON.stringify(capture));
+  }
 }
-if (toon) capturePrompts(toon, readFileSync(path, 'utf8'), tail, lifecycle, projection, result);
-process.stdout.write(JSON.stringify(result));

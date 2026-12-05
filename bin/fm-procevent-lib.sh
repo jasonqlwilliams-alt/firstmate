@@ -451,7 +451,7 @@ fm_procevent_extension_registration_publish_locked() {  # <state> <adapter> <sou
 # extension owner. Sets FM_PROCEVENT_EXTENSION_* on success.
 fm_procevent_extension_registration_load_locked() {  # <state> <source-id>
   local state=$1 id=$2 file adapter_line owner_line schema_line id_line version_line capability_line
-  local package_line binding_line config_line token_line argc_line argv_line extra
+  local package_line binding_line config_line token_line argc_line argv_line _extra
   file="$(fm_procevent_registry_dir "$state")/$id.source"
   [ -f "$file" ] && [ ! -L "$file" ] || return 2
   owner_line=$(sed -n '2p' "$file") || return 2
@@ -471,7 +471,7 @@ fm_procevent_extension_registration_load_locked() {  # <state> <source-id>
       && IFS= read -r token_line \
       && IFS= read -r argc_line \
       && IFS= read -r argv_line \
-      && ! IFS= read -r extra
+      && ! IFS= read -r _extra
   } < "$file" || return 2
   [ "$owner_line" = owner=extension ] || return 2
   [ "$schema_line" = extension_schema=fm-procevent-extension-owner.v1 ] || return 2
@@ -530,7 +530,7 @@ fm_procevent_registration_matches_locked() {  # <state> <adapter> <source-id> <a
 }
 
 fm_procevent_claim_load_locked() {  # <source-id>
-  local claim home pid token identity reg_dir reg_identity terminal state_root state_device state_inode state_owner state_mode extra
+  local claim home pid token identity reg_dir reg_identity terminal state_root state_device state_inode state_owner state_mode _extra
   claim=$(fm_procevent_claim_path "$1")
   [ -f "$claim" ] && [ ! -L "$claim" ] || return 1
   {
@@ -546,7 +546,7 @@ fm_procevent_claim_load_locked() {  # <source-id>
         && IFS= read -r state_inode \
         && IFS= read -r state_owner \
         && IFS= read -r state_mode \
-        && ! IFS= read -r extra
+        && ! IFS= read -r _extra
     else
       state_root=
       state_device=
@@ -1146,28 +1146,41 @@ fm_procevent_pending_remove() {  # <inbox> <id.sequence>
   rm -f -- "$1/.pending/$2"
 }
 
-fm_procevent_pending_prepare() {  # <inbox>
-  local inbox=$1 result base rc
-  if fm_workset_scan_due "$inbox" "$inbox/.pending"; then
-    :
-  else
-    rc=$?
-    [ "$rc" -eq 1 ] && return 0
-    return 1
+fm_procevent_legacy_results() {
+  perl -MTime::HiRes=stat,lstat -MFcntl=S_ISREG -e '
+    my ($inbox, $checked, $indexed) = @ARGV;
+    my $cutoff = $checked eq "" ? undef : (stat($checked))[9];
+    opendir my $dir, $inbox or die "cannot open $inbox: $!";
+    while (defined(my $name = readdir $dir)) {
+      next unless $name =~ /\A(.+)\.result\z/s;
+      my $base = "$inbox/$1";
+      if ($indexed) {
+        my @pending = lstat("$inbox/.pending/$1");
+        next if @pending && S_ISREG($pending[2]);
+      }
+      my @result = lstat("$base.result");
+      next unless @result && S_ISREG($result[2]);
+      if (defined($cutoff) && $result[10] < $cutoff) {
+        my @marker = lstat("$base.handled");
+        my @adapter = lstat("$base.adapter");
+        next if @marker && S_ISREG($marker[2]) && $marker[10] < $cutoff
+             && @adapter && S_ISREG($adapter[2]) && $adapter[10] < $cutoff;
+      }
+      print "$base.result\0";
+    }
+  ' "$1" "$2" "$3"
+}
+
+fm_procevent_pending_emit() {
+  local result=$1 inbox=$2 indexed=$3 base=${1##*/} seq status=0
+  base=${base%.result}
+  seq=${base##*.}
+  case "$seq" in ''|*[!0-9]*) return 0 ;; esac
+  if [ "$indexed" -eq 1 ] && { [ ! -f "$inbox/.pending/$base" ] || [ -L "$inbox/.pending/$base" ]; }; then
+    fm_procevent_pending_add "$inbox" "$base" || status=1
   fi
-  for result in "$inbox"/*.result; do
-    [ -f "$result" ] && [ ! -L "$result" ] || continue
-    [ -e "${result%.result}.handled" ] && continue
-    base=${result##*/}
-    fm_procevent_pending_add "$inbox" "${base%.result}" \
-      || { fm_workset_scan_abort; return 1; }
-  done
-  if [ ! -f "$inbox/.pending/.ready-v1" ]; then
-    (umask 077; set -C; : > "$inbox/.pending/.ready-v1") 2>/dev/null \
-      || { [ -f "$inbox/.pending/.ready-v1" ] && [ ! -L "$inbox/.pending/.ready-v1" ]; } \
-      || { fm_workset_scan_abort; return 1; }
-  fi
-  fm_workset_scan_complete "$inbox/.pending"
+  printf '%s\t%s\n' "$seq" "$result"
+  return "$status"
 }
 
 # fm_procevent_pending <state>
@@ -1178,31 +1191,89 @@ fm_procevent_pending_prepare() {  # <inbox>
 # it; this is what makes a restart between publication and handling recover
 # instead of silently losing the result.
 fm_procevent_pending() {
-  local state=$1 inbox result base seq candidate scan_dir indexed=1
+  local state=$1 inbox
   inbox=$(fm_procevent_inbox_dir "$state")
   [ -d "$inbox" ] || return 0
-  scan_dir="$inbox/.pending"
-  if ! fm_procevent_pending_prepare "$inbox"; then
-    scan_dir=$inbox
-    indexed=0
-  fi
-  for candidate in "$scan_dir"/*; do
-    [ -f "$candidate" ] && [ ! -L "$candidate" ] || continue
-    if [ "$indexed" = 1 ]; then
-      result="$inbox/${candidate##*/}.result"
-    else
-      case "$candidate" in *.result) result=$candidate ;; *) continue ;; esac
+  (
+    set -o pipefail
+    local FM_WORKSET_SCAN_STAMP=''
+    local index="$inbox/.pending" checkpoint=.legacy-checked-assignments checked='' scan=0 indexed=1 rc=0
+    local candidate result base marker id seq verdict failed tools=${BASH_SOURCE[0]%/*}
+    fm_workset_scan_due "$inbox" "$index" "$checkpoint" || rc=$?
+    case "$rc" in
+      0)
+        scan=1
+        if [ -f "$index/.ready-v1" ] && [ -f "$index/$checkpoint" ]; then checked="$index/$checkpoint"; fi
+        ;;
+      1) ;;
+      *) indexed=0 ;;
+    esac
+    if {
+      {
+        if [ "$indexed" -eq 1 ]; then
+          for candidate in "$index"/*; do
+            [ -f "$candidate" ] && [ ! -L "$candidate" ] || continue
+            printf '%s\0' "$inbox/${candidate##*/}.result"
+          done
+        fi
+        if [ "$scan" -eq 1 ] || [ "$indexed" -eq 0 ]; then
+          fm_procevent_legacy_results "$inbox" "$checked" "$indexed"
+        fi
+      } | {
+        failed=0
+        while IFS= read -r -d '' result; do
+          [ -f "$result" ] && [ ! -L "$result" ] || continue
+          base=${result%.result}
+          marker="$base.handled"
+          if [ -f "$marker" ] && [ ! -L "$marker" ] && fm_procevent_result_owner_load "$result"; then
+            if [ "$FM_PROCEVENT_RESULT_ADAPTER" = lavish ]; then
+              printf '%s\0%s\0' "$result" "$FM_PROCEVENT_RESULT_CAPTURE_TAIL"
+            elif [ "$indexed" -eq 1 ] && [ -f "$index/${base##*/}" ]; then
+              fm_procevent_pending_remove "$inbox" "${base##*/}" || failed=1
+            fi
+          else
+            fm_procevent_pending_emit "$result" "$inbox" "$indexed" >&3 || failed=1
+          fi
+        done
+        exit "$failed"
+      } | "$tools/fm-procevent-lavish.sh" pending-batch |
+      {
+        failed=0
+        while IFS= read -r -d '' result && IFS= read -r -d '' verdict; do
+          base=${result##*/}
+          base=${base%.result}
+          id=${base%.*}
+          seq=${base##*.}
+          case "$verdict" in
+            ordinary) ;;
+            assignment)
+              if ! fm_procevent_protected_handled_proof "$result" "$id" "$seq" is-handled 2>/dev/null; then
+                fm_procevent_pending_emit "$result" "$inbox" "$indexed" || failed=1
+                continue
+              fi
+              ;;
+            pending)
+              fm_procevent_pending_emit "$result" "$inbox" "$indexed" || failed=1
+              continue
+              ;;
+            *) failed=1; continue ;;
+          esac
+          if [ "$indexed" -eq 1 ] && [ -f "$index/$base" ]; then
+            fm_procevent_pending_remove "$inbox" "$base" || failed=1
+          fi
+        done
+        exit "$failed"
+      }
+    } 3>&1; then
+      [ "$scan" -eq 1 ] || exit 0
+      # shellcheck disable=SC2317 # Successful pipeline stages can reach checkpoint creation.
+      if [ -f "$index/.ready-v1" ] || (umask 077; set -C; : > "$index/.ready-v1") 2>/dev/null; then
+        fm_workset_scan_complete "$index" "$checkpoint" && exit 0
+      fi
     fi
-    [ -f "$result" ] && [ ! -L "$result" ] || continue
-    if [ -e "${result%.result}.handled" ]; then
-      [ "$indexed" != 1 ] || fm_procevent_pending_remove "$inbox" "${candidate##*/}" || true
-      continue
-    fi
-    base=${result%.result}
-    seq=${base##*.}
-    case "$seq" in ''|*[!0-9]*) continue ;; esac
-    printf '%s\t%s\n' "$seq" "$result"
-  done | sort -n -k1,1 -k2,2 | cut -f2-
+    # shellcheck disable=SC2317 # A failed pipeline or checkpoint write reaches this cleanup.
+    fm_workset_scan_abort
+  ) | sort -n -k1,1 -k2,2 | cut -f2-
 }
 
 # fm_procevent_event_line <adapter> <source-id> <sequence>
@@ -1226,10 +1297,46 @@ fm_procevent_handled_marker() {
   printf '%s/%s.%s.handled\n' "$(fm_procevent_inbox_dir "$1")" "$2" "$3"
 }
 
-# fm_procevent_is_handled <state> <source-id> <sequence>
+fm_procevent_assignment_handled_proof() {  # <result> <id> <seq> [is-handled|handled]
+  local result=$1 id=$2 seq=$3 tools assignments mode=${4:-is-handled}
+  [ -f "$result" ] && [ ! -L "$result" ] || return 0
+  fm_procevent_result_owner_load "$result" || {
+    printf 'error: cannot verify the capture adapter: %s\n' "$id" >&2
+    return 1
+  }
+  [ "$FM_PROCEVENT_RESULT_ADAPTER" = lavish ] || return 0
+  tools=${BASH_SOURCE[0]%/*}
+  assignments=$("$tools/fm-procevent-lavish.sh" assignments-for-handled "$result") || return 1
+  [ -n "$assignments" ] || return 0
+  if fm_procevent_protected_handled_proof "$result" "$id" "$seq" "$mode"; then
+    return 0
+  fi
+  printf '%s\n' "$assignments" >&2
+  printf 'error: Bearings helper requests require protected outcomes from trusted chat before acknowledgement.\n' >&2
+  return 1
+}
+
+fm_procevent_protected_handled_proof() {
+  local result=$1 id=$2 seq=$3 mode=$4 digest tools=${BASH_SOURCE[0]%/*}
+  digest=$(
+    { cat "${result%.result}.adapter" && printf '\0' && cat "$result"; } \
+      | perl -MDigest::SHA -e 'print Digest::SHA->new(256)->addfile(*STDIN)->hexdigest'
+  ) || return 1
+  FM_HOME="${FM_HOME:-$tools/..}" "$tools/fm-bearings-assignment.py" \
+    "$mode" "$id" "$seq" "$digest" "$(dirname -- "$result")"
+}
+
+# fm_procevent_is_handled <state> <source-id> <sequence> [result-path]
 fm_procevent_is_handled() {
-  local marker; marker=$(fm_procevent_handled_marker "$1" "$2" "$3")
-  [ -f "$marker" ] && [ ! -L "$marker" ]
+  local marker result=${4-}
+  if [ -n "$result" ]; then
+    marker=${result%.result}.handled
+  else
+    marker=$(fm_procevent_handled_marker "$1" "$2" "$3")
+    result=${marker%.handled}.result
+  fi
+  [ -f "$marker" ] && [ ! -L "$marker" ] || return 1
+  fm_procevent_assignment_handled_proof "$result" "$2" "$3" 2>/dev/null
 }
 
 # fm_procevent_mark_handled <state> <source-id> <sequence>
@@ -1244,7 +1351,7 @@ fm_procevent_is_handled() {
 # a paired effect that has not yet run), 1 = already recorded (repeat call; do
 # not repeat a paired effect), 2 = error.
 fm_procevent_mark_handled() {
-  local state=$1 id=$2 seq=$3 inbox result adapter_file marker tmp
+  local state=$1 id=$2 seq=$3 inbox result adapter_file marker tmp status=2
   fm_procevent_source_id_valid "$id" || return 2
   case "$seq" in ''|*[!0-9]*) return 2 ;; esac
   if [ "${FM_PROCEVENT_CAPTURE_PINNED_INBOX:-}" = 1 ]; then
@@ -1256,6 +1363,7 @@ fm_procevent_mark_handled() {
   adapter_file="$inbox/$id.$seq.adapter"
   [ -f "$result" ] && [ ! -L "$result" ] || return 2
   [ -f "$adapter_file" ] && [ ! -L "$adapter_file" ] || return 2
+  fm_procevent_assignment_handled_proof "$result" "$id" "$seq" || return 2
   marker=$(fm_procevent_handled_marker "$state" "$id" "$seq")
   [ ! -L "$marker" ] || return 2
   tmp=$(umask 077; mktemp "$inbox/.handled.XXXXXX") || return 2
@@ -1264,16 +1372,15 @@ fm_procevent_mark_handled() {
     return 2
   fi
   if ln "$tmp" "$marker" 2>/dev/null; then
-    rm -f -- "$tmp"
-    fm_procevent_pending_remove "$inbox" "$id.$seq" || true
-    return 0
+    status=0
+  elif [ -f "$marker" ] && [ ! -L "$marker" ]; then
+    status=1
   fi
   rm -f -- "$tmp"
-  if [ -f "$marker" ] && [ ! -L "$marker" ]; then
+  if [ "$status" -ne 2 ]; then
     fm_procevent_pending_remove "$inbox" "$id.$seq" || true
-    return 1
   fi
-  return 2
+  return "$status"
 }
 
 # fm_procevent_result_source_id <result-path>
@@ -1289,28 +1396,34 @@ fm_procevent_result_sequence() {
   printf '%s\n' "${base##*.}"
 }
 
-fm_procevent_result_owner_field() {  # <result-path> <adapter|capture-tail>
-  local result=$1 field=$2 adapter_file="${1%.result}.adapter" adapter tail='' extra=''
+fm_procevent_result_owner_load() {  # <result-path>
+  local result=$1 adapter_file="${1%.result}.adapter" adapter capability='' tail='' record=''
   [ -f "$result" ] && [ ! -L "$result" ] || return 1
   [ -f "$adapter_file" ] && [ ! -L "$adapter_file" ] || return 1
   {
     IFS= read -r adapter || return 1
-    if IFS= read -r tail; then
-      [ "$adapter" = lavish ] && [[ "$tail" =~ ^capture-tail=[nsx]{1,4}$ ]] || return 1
-      ! IFS= read -r extra && [ -z "$extra" ] || return 1
-    else
-      [ -z "$tail" ] || return 1
-    fi
+    while IFS= read -r record; do
+      [ "$adapter" = lavish ] || return 1
+      case "$record" in
+        assignments=v1|assignments=ordinary|assignments=unknown)
+          [ -z "$capability$tail" ] || return 1
+          capability=${record#assignments=}
+          ;;
+        capture-tail=*)
+          [ -z "$tail" ] && [[ "$record" =~ ^capture-tail=[nsx]{1,4}$ ]] || return 1
+          tail=${record#capture-tail=} ;;
+        *) return 1 ;;
+      esac
+    done
+    [ -z "$record" ] || return 1
   } < "$adapter_file" || return 1
   fm_procevent_adapter_valid "$adapter" || return 1
-  case "$field" in
-    adapter) printf '%s\n' "$adapter" ;;
-    capture-tail) printf '%s\n' "${tail#capture-tail=}" ;;
-  esac
+  FM_PROCEVENT_RESULT_ADAPTER=$adapter
+  FM_PROCEVENT_RESULT_CAPTURE_TAIL=$tail
 }
 
 fm_procevent_result_adapter() {
-  fm_procevent_result_owner_field "$1" adapter
+  fm_procevent_result_owner_load "$1" && printf '%s\n' "$FM_PROCEVENT_RESULT_ADAPTER"
 }
 
 # Load immutable extension identity for one captured result.
@@ -1318,7 +1431,7 @@ fm_procevent_result_adapter() {
 # 2 = malformed or unsafe extension sidecar.
 fm_procevent_result_extension_load() {  # <result-path>
   local result=$1 file="${1%.result}.extension" schema_line id_line version_line capability_line
-  local package_line binding_line extra
+  local package_line binding_line _extra
   [ -e "$file" ] || return 1
   [ -f "$file" ] && [ ! -L "$file" ] || return 2
   [ "$(fm_pr_file_mode "$file")" = 600 ] \
@@ -1330,7 +1443,7 @@ fm_procevent_result_extension_load() {  # <result-path>
       && IFS= read -r capability_line \
       && IFS= read -r package_line \
       && IFS= read -r binding_line \
-      && ! IFS= read -r extra
+      && ! IFS= read -r _extra
   } < "$file" || return 2
   [ "$schema_line" = schema=fm-procevent-extension-owner.v1 ] || return 2
   [ "$capability_line" = capability_version=1 ] || return 2

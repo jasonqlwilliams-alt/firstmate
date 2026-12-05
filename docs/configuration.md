@@ -8,7 +8,8 @@ The shared orchestrator behavior lives in [`AGENTS.md`](../AGENTS.md) - edit it 
 
 ## Operational home layout and state
 
-This section is the single owner of the top-level operational-home layout; producer script headers and their help own exact child-file fields and mutation contracts.
+This section owns the operational-home layout and per-path listing.
+Producer script headers and their help own exact file fields and mutation contracts.
 The tracked code root contains the shared instruction, skill, documentation, workflow, and `bin/` surfaces, while each effective `FM_HOME` contains private operational directories.
 `data/` holds durable private fleet records such as the project and secondmate registries, captain preferences, optional shared captain preferences, learnings, backlog, briefs, scout reports, and explicitly installed content-addressed extension packages under `data/extensions/packages/`.
 `state/` holds runtime records such as task metadata, append-only status events, endpoint signals, watcher and wake-queue coordination, inactive terminal-outcome receipts under `state/terminal-outcomes/`, enabled extension working namespaces under `state/extensions/`, away-mode state, generated Relay artifacts, parent-side remote ledger copies under `state/secondmate-summary-cache/`, one-shot Bearings reconcile requests under `state/reconcile-notify/`, private secondmate config-reread generations with their retry and quarantine state, per-task steering-inbox records under `state/<id>.inbox/` (`bin/fm-task-inbox-lib.sh`), and parent-owned secondmate pending-reply records under `state/pending-replies/` (`bin/fm-pending-reply-lib.sh`).
@@ -20,13 +21,144 @@ Untracked files and directories whose names begin with `scratchpad` are also git
 
 `bin/fm-spawn.sh` owns the base task-metadata fields it emits, while the runtime-backend section below owns backend-specific fields and selector interpretation.
 The producing PR and Relay helpers own the fields they append, `bin/fm-classify-lib.sh` owns status-event vocabulary, and `bin/fm-crew-state.sh` owns current-state reconciliation.
-Wake, watcher, away-mode, and Relay-specific state mechanics remain with their named scripts and reference sections rather than being duplicated into one exhaustive state tree here.
+Wake, watcher, away-mode, and Relay-specific state mechanics remain with their named scripts and reference sections; the per-path listing below names each path's purpose and owner without restating those mechanics.
+
+### Per-path listing
+
+See [Layout and state in `AGENTS.md`](../AGENTS.md#2-layout-and-state) for the always-loaded handling rules.
+Entries marked "never touch" are written only by their owning scripts; do not edit, delete, or recreate them by hand.
+
+```
+AGENTS.md            always-loaded supervisor contract (CLAUDE.md is a real @AGENTS.md pointer to it)
+CONTRIBUTING.md      contributor workflow and repo conventions
+README.md            public overview and development notes
+.github/workflows/   shared CI and PR enforcement, committed
+.tasks.toml          tracked tasks-axi configuration (see "Backlog backend" below)
+.agents/skills/      firstmate-loaded internal skills, committed; each carries metadata.internal=true for installers
+.claude/skills       symlink to .agents/skills for claude compatibility
+skills/              standalone public installer-facing skills, committed; not loaded by firstmate
+bin/                 tracked helper scripts (see AGENTS.md section 2 for the first-use rule)
+.env                 optional Relay pairing token and mail-plane credentials (see "Relay" and "Mail plane" below); LOCAL, gitignored
+config/crew-harness  static crewmate harness override (see "Harness support" below)
+config/claude-permission-mode  Claude worker permission posture (see "Claude permission mode" below)
+config/crew-dispatch.json  firstmate-maintained, human-editable dispatch rules (see "Crew dispatch profiles" below)
+config/cursor-model-allowlist  spawn-time Cursor model lock (see "Cursor model allowlist" below)
+config/secondmate-harness  primary's secondmate launch profile (see "Harness support" below)
+config/backup-helm-successor  successor primary for the Claude-runway backup helm (see docs/backup-helm.md "Successor")
+config/backlog-backend  routine backlog backend override (see "Backlog backend" below)
+config/backend  runtime session-provider backend override (see "Runtime backend" below)
+config/calm     Pi Calm presentation preference (see "Pi Calm preference" below)
+config/supervision-branch-model config/supervision-branch-effort  Pi supervision branch pins (see "Pi supervision branch model and effort" below)
+config/startup-memory-budget  startup prompt-memory allowance (see "Startup memory budget" below)
+config/stow-pass-horizon  /stow pass-count decay flag (see "Stow pass horizon" below)
+config/herdr-presentation-spaces  Herdr task projection preference (see docs/herdr-backend.md "Presentation spaces" and "Runtime backend" below)
+config/trace-context  native W3C trace-context opt-in (see "Trace context propagation" below)
+config/turnend-churn-absorb  pane-churn wake absorption opt-in (see "Turn-end pane-churn absorb" below)
+config/repository-policy.json  repository delivery guard opt-in (see "Repository delivery policy" below)
+config/cmux-socket-password  optional cmux control-socket password (see docs/cmux-backend.md "Setup")
+config/wedge-alarm  away-mode active-alert directives (see docs/wedge-alarm.md "Channels")
+config/packet-router-inbox  home-local Packet Router destination (see "Packet Router inbox" below)
+config/bearings-canvas-dir  optional local Bearings Canvas export destination; see "Bearings detail canvas export" below
+config/watched-tools.json  firstmate-maintained, human-editable tool list (see "Watched tool updates" below)
+config/x-mode.env    generated Relay watcher cadence (see "Relay" below)
+data/                personal fleet records; LOCAL, gitignored as a whole
+  backlog.md         task queue, dependencies, history
+  captain.md         canonical domain-local captain preferences (see "Captain Preferences" below)
+  captain-shared.md  shared captain preferences (see "Captain Preferences" below)
+  learnings.md       fleet-local operational knowledge (see "Operational learnings" below)
+  projects.md        thin fleet navigation registry recording each project's standing delivery posture; firstmate-private, parsed for mechanical sync and seeding by fm-project-mode.sh (AGENTS.md section 6)
+  secondmates.md      local and remote secondmate routing table; firstmate-private, maintained by the secondmate seed helpers (AGENTS.md section 6)
+  system-state.md    generated live-facts overlay (see "Generated system-state card" below)
+  <id>/brief.md      per-task crewmate brief, or per-secondmate charter brief when kind=secondmate
+  <id>/report.md     scout task deliverable, written by the crewmate; survives teardown
+projects/            gitignored project clones (see AGENTS.md section 1, hard rule 1, for write authority)
+state/               runtime records and signals; gitignored
+  upstream-sync/      bare upstream/fork caches, per-project check state and locks, validation logs, and review packets; owned by bin/fm-upstream-sync.sh
+  <id>.status        append-only task wake-event log (see AGENTS.md section 2 and bin/fm-classify-lib.sh)
+  <id>.turn-ended    touched by turn-end hooks
+  <id>.progress      touched for observed native-harness activity inside one Pi turn; bin/fm-busy-event.sh owns its generation binding and bin/fm-watch.sh reads it beside turn-ended for the busy-age bound only, never as a completed turn
+  <id>.grok-turnend-token   firstmate-owned grok hook registry token for the task; removed by teardown
+  <id>.kimi-turnend-token   firstmate-owned Kimi hook registry token for the task; removed by teardown
+  <id>.gemini-settings.json  firstmate-owned per-task Gemini settings carrying the busy-state and turn-end hooks, reached through GEMINI_CLI_SYSTEM_SETTINGS_PATH so nothing is written into the project's own .gemini/; removed by teardown
+  <id>.muse-session  muse busy-source binding (sessions root plus task worktree) written by fm-spawn; removed by teardown
+  <id>.cursor-session  cursor busy-source binding (projects root, task worktree, prior conversations) written by fm-spawn; removed by teardown
+  <id>.reconcile-nudged  epoch second of the last inventory-reconcile nudge sent to this secondmate; bin/fm-secondmate-reconcile.sh owns its per-home cooldown window
+  <id>.backlog-close  the exact backlog transition a teardown recorded before removing the task's record, so an interrupted cleanup can still be finished at the next session start; bin/fm-backlog-transition-lib.sh owns its format and replay, and a landed transition removes it
+  <id>.inbox/          durable steering inbox: sequenced firstmate instruction records the worker acknowledges by moving them into its handled/ subdirectory; written by fm-send, with ordinary records re-rung and escalated by the watcher while explicit fire-and-forget records are excluded from that ladder, and removed by teardown (bin/fm-task-inbox-lib.sh)
+  <id>.meta          task metadata; each producer script's header owns its exact fields and mutation contract, with this document routing operator-facing backend and trace-context details
+  <id>.herdr-presentation  quarantinable attempt and restart-binding journal for Herdr's optional visual projection; never task or endpoint authority; see docs/herdr-backend.md "Presentation spaces"
+  <id>.check.sh      authenticated slow poll; the watcher dispatches validated PR data and the byte-identified Relay shim through trusted repository scripts, runs registered custom checks from hash-validated private snapshots, and rejects every other state check without execution
+  <id>.check-trust   private content binding created by fm-check-register.sh for an intentional custom check
+  <id>.pr-poll       private validated data sidecar for the byte-static PR merge poll
+  <id>.pr-poll-registration  private transactional provenance record binding the task, canonical metadata identity, sidecar, and static poll publication
+  <id>.pr-poll-retirement  private identity-bound crash-recovery receipt for one exact validated merged result; removed after its poll artifacts retire
+  <id>.pr-poll-merge-notified  canonical PR identity of the last merge outcome delivered for this task; bin/fm-pr-lib.sh owns the marker format and identity mechanics, while bin/fm-merge-outcome-lib.sh owns locked publication, duplicate suppression, and replacement
+  branch-outcomes.jsonl .branch-outcomes-cursor .branch-outcomes-processed .<task>.branch-outcome-index .branch-outcome-index-ready  Pi supervision-branch durable outcome store, its read cursor, main's processed marker, bounded latest per-task status-coverage caches, and their recovery marker; bin/fm-branch-outcome.sh owns the formats
+  branch-session/ .branch-session .branch-mirror-cursor  the branch's per-main-session conversations, the pointer to the current one, and the dialog-mirror cursor; extension-owned (docs/pi-supervision-branch.md)
+  .branch-eligible-rows .branch-eligible-owner .main-eligible-rows  per-actor wake-row claims and branch-owner evidence; docs/watcher-continuity.md owns the acknowledgement contract
+  .lease-<task>        per-task supervision lease naming which actor (main or branch) may change that task; bin/fm-lease-lib.sh owns the contract the guarded scripts enforce
+  x-watch.check.sh   generated Relay poll shim (see "Relay" below)
+  tool-updates.check.sh  generated watched-tool poll shim (see "Watched tool updates" below for its trust binding and .tool-updates record)
+  mail.check.sh      generated received-mail poll shim and its .check-trust binding; present only after bin/fm-mail-check.sh arm; report record .mail-check (mail schema: "Mail plane" below)
+  .mail-seen .mail-woken .mail-retry .mail-retry-pos .mail-turn .mail-seen.lock  mail-plane poll cursor, emission journal, transient-fetch retry set, retry-scan position, contended-slot turn flag, and overlapping-poll lock; written only by bin/fm-mail.sh (mail schema: "Mail plane" below)
+  pending-replies/   parent-owned secondmate pending-reply records (see bin/fm-pending-reply-lib.sh)
+  procevent/         registered process-to-event sources, one private record per canonical source id; written only by bin/fm-procevent.sh, and their presence alone keeps supervision required (AGENTS.md section 13)
+  procevent-inbox/   private captured results and their durable handled-acknowledgement markers; source output lives here and never in an event line
+  decision-bindings/ private records marking a captured-answer source as feeding the keyed-answer intake, with a legacy origin on pre-collapse records; written only by bin/fm-captain-hold.sh bind, dropped by unbind and by source retirement (AGENTS.md section 13; docs/captain-hold-lifecycle.md)
+  reconcile-requests/ private open obligations to re-check a captain call whose board selection was `reconcile`; written only by bin/fm-captain-hold.sh, retired by its verify-then-decide outcomes or a normal answer that settles the call (AGENTS.md section 13; docs/captain-hold-lifecycle.md)
+  when/              private condition->action watch specs, their trust bindings, and single-fire markers; written only by bin/fm-procevent-when.sh (AGENTS.md section 13's process-event-sources trigger)
+  inbox/             captain notes captured out of band by bin/fm-inbox.sh, including the voice handover's queued requests; each note appends one `check` wake and stays pending until acknowledged with `bin/fm-inbox.sh drain --ack <id>`, which moves it to inbox/handled/ (docs/voice-relay.md)
+  x-inbox/           generated Relay pending mention payloads; fmx-respond drains it (AGENTS.md section 14)
+  x-context/         generated Relay durable per-request reply context and one-wake offer markers, keyed by request_id; survives inbox cleanup and expires within seven days (AGENTS.md section 14; bin/fm-x-lib.sh)
+  x-outbox/          generated Relay dry-run reply and dismiss previews; inspect it when FMX_DRY_RUN is set (AGENTS.md section 14)
+  public-followup/   generated private transport for promised public replies: retained open-loop registrations, typed terminal-result inbox, results staged for an owning home on another machine, accepted/rejected ledgers, and retirement receipts (AGENTS.md section 14; bin/fm-public-followup.sh)
+  x-poll.error x-poll.claim-error  generated Relay and offer-claim diagnostic dedupe markers
+  .startup-network.*  status, report, per-step elapsed timings, inline-print claim, and lock for the deferred startup stage, including home-summary publication; bin/fm-startup-network.sh
+  .wake-queue        durable queued wakes (see bin/fm-wake-lib.sh for row format and docs/watcher-continuity.md for acknowledgement)
+  .watcher-down      private generation-bound recovery state coupling watcher downtime, durable wake presentation, and post-handling acknowledgement; never touch
+  .<id>.open-decisions-cursor  per-task byte cursor and folded open-decision set bounding the OPEN DECISIONS scan's cost to new status-log appends; written only by fm-classify-lib.sh's status_open_decisions_incremental, removed by teardown, safe to delete (forces one full re-fold)
+  .status-presentation-cursor .status-presentation-lock  fleet-wide per-task status identity plus independent annotation and outcome-backstop byte offsets, with a serialization lock preventing already-presented lines from replaying while preserving delayed signal annotations; owned by fm-classify-lib.sh, with each task's row retired by teardown
+  .afk-contract      the away-posture record: the captain's verbatim away words, expected return, reach profile, spend cap, and structured mandate clauses; written only by bin/fm-afk-contract.sh after the captain confirms the read-back, archived under afk-contracts/ at return; its presence IS the away posture in every harness
+  afk-contracts/     archived away-posture records: one final record per away window keyed by entry time, plus any superseded mandates from that window
+  .afk               durable away-mode daemon flag on the harnesses that still launch the daemon (never on Pi); present = sub-supervisor may inject escalations (set by the daemon entry, cleared on user return)
+  .watch.lock .wake-queue.lock watcher singleton and queue serialization locks
+  .claude-autoarm.lock .claude-autoarm-epoch .claude-autoarm-failure-notified .claude-autoarm-failure-alarmed .turnend-claude-blocks .turnend-claude-blocks.lock   Claude Stop auto-arm single-flight, epoch, failure-episode, attended-alarm, guard-budget, and budget-lock records; never touch
+  .cursor-park-owner .cursor-park-owner.lock .turnend-cursor-blocks   Cursor stop-hook owner record, publication and commit lock, and bounded repair-nag budget; never touch
+  .hash-* .count-* .stale-* .stale-since-* .churn-since-* .paused-* .wedge-escalations-* .writing-* .seen-* .hb-surfaced-* .last-* .heartbeat-streak   watcher internals; never touch
+  .watch-triage.log  watcher's absorbed-wake debug log (size-capped); never relied on, safe to delete
+  turn-gap.log      Claude watcher-gap stop log (see docs/watcher-continuity.md)
+  .last-watcher-beat watcher liveness beacon (see docs/watcher-continuity.md)
+  .subsuper-* .supervise-daemon.*   sub-supervisor internals; never touch
+.no-mistakes/        local validation state and evidence; gitignored
+```
 
 `bin/fm-session-start.sh`'s header is the single owner of session-start ordering, composed commands, digest contents, and the digest's startup mechanism.
-`bin/fm-startup-network.sh`'s header owns the deferred startup stage that keeps every external-network call, the potentially slow inactive-outcome scan, and locked-start home-summary publication off that digest's blocking path, including its state files and the safety argument for running them later.
+`bin/fm-startup-network.sh`'s header owns the network stage and its state files, including the deferred mode that keeps slow checks off the continuing session's blocking path.
 `docs/sessionstart-nudge.md` owns the native session-open adapter tiers that run or nudge the digest command, and the source routing between them.
 `AGENTS.md` retains the run-once and read-once operator rules, lock-refusal safety, installation consent, and direct-report recovery boundaries because those facts apply at every session start.
 Ordinary dead-direct-report recovery is owned by `stuck-crewmate-recovery`, while persistent-secondmate recovery is owned by `secondmate-provisioning`.
+
+## Launch-bound session ownership (config/session-lock-owner)
+
+The gitignored per-home file `config/session-lock-owner` enables launch-bound ownership when it contains `launch-v1`.
+Leave it absent in every primary and secondmate home for this release.
+Before enabling any home, unbound recovery must retain the acquisition claim through its mutations, continuing network sweeps must end before their claim can be reclaimed, and worker delegation must verify the caller as well as the claim holder.
+Once those requirements are met, enable it only on a clean restart after every lock writer and authority reader for the home understands the generation record, including startup and watcher scripts, hook registrations, and loaded extensions.
+Removing the setting alone leaves the published format sealed.
+Retire the versioned owner and its sealed record before downgrading to a build that only reads legacy locks.
+A writable home must stay in one host and PID namespace.
+Publishing an owner requires Node.js and process start evidence from Linux procfs or macOS libproc through `python3`.
+
+On an enabled home, start a foreground harness with `bin/fm-session-launch.sh -- <command> [args...]` from the home.
+Primary recovery, backup helm, and secondmate spawn and relaunch select the launcher using the target home's setting.
+Pi and omp can bind directly from their native engine process.
+An adapter whose launcher exits before the session ends must bind from the continuing process and carry that binding to its trusted tools and hooks.
+On an enabled home, an unbound `bin/fm-session-start.sh` that acquires the lock reports `STARTUP-ONLY` and holds authority only for that invocation.
+It leaves queued wakes pending and attempts the network stage in the foreground if time remains after local startup.
+Use a launch-bound session to handle wakes or supervise the home afterward.
+
+The [session-start adapter guide](sessionstart-nudge.md#source-routing) covers completion and re-emission.
+[`bin/fm-session-lock-record-lib.sh`](../bin/fm-session-lock-record-lib.sh) owns the record format and process liveness proof.
 
 ## Repository delivery policy (config/repository-policy.json)
 
@@ -67,7 +199,9 @@ The current schema is:
 ```
 
 `approvedOwners` is the durable allowlist for destination repository owners.
-`approvedAccounts` is the durable allowlist for the GitHub account returned immediately before a write by `gh-axi api /user`; when omitted it defaults to `approvedOwners`.
+`approvedAccounts` is the durable allowlist for the GitHub account returned immediately before a write by `gh-axi api /user` on the destination host.
+It defaults to `approvedOwners` when omitted.
+The account lookup works with `GH_REPO` exported because it omits the variable from the lookup process.
 Every remotely delivered project needs an explicit `upstreamFetchUrl` and `forkPushUrl`, even when both URLs intentionally name the same captain-owned repository.
 Repository keys use letters, digits, dot, underscore, or dash and match registered project names; the firstmate code repository itself uses `firstmate`.
 GitHub URL transport spellings are normalized to one host/owner/repository identity for comparison, but no remote is added, renamed, removed, or rewritten.
@@ -82,16 +216,18 @@ These commands are checks only: policy never grants authority to deploy, restart
 `arm-refuse` installs that hook before policy validation, and `arm-all` covers every present configured clone at a locked session boundary, so within an armed home a missing or malformed policy refuses rather than leaving an unguarded checkout.
 When a policy file is present, `bin/fm-spawn.sh` calls that arming command before creating an endpoint and refuses the spawn if the policy is malformed or if a PR-based ship names a project the policy does not cover.
 When no policy file is present it arms nothing and refuses nothing.
-The hook checks Git's effective push URL rather than assuming a remote name.
+The hook checks Git's effective push URL regardless of the remote name or the value of `GH_REPO`.
 For a `no-mistakes` proxy push, the hook requires the effective destination to resolve to this checkout's registered gate under `${NM_HOME:-$HOME/.no-mistakes}/repos`.
 It then requires both the reported fork branch destination and upstream PR destination to match `forkPushUrl` before the local gate receives objects.
 Spawned workers in an armed home receive guarded `gh` and `gh-axi` command shims that apply the same repository and account check to pull-request and REST repository writes and refuse GraphQL calls whose mutation destination cannot be proven.
+For `gh-axi pr create` without an explicit repository selector, the shim checks a nonempty `GH_REPO` against the policy and passes it through on approval.
+Raw REST writes through `gh-axi api` require `GH_REPO` to be unset because `gh api` rejects the `--repo` flag that `gh-axi` adds when the variable is set.
 Their guarded `git` shim refuses `send-pack` and `--no-verify` hook bypasses.
 When no-mistakes starts validation with `git push --no-verify`, the shim strips the flag only from an armed checkout with the managed hook pinned and only for a direct push with no leading Git options, optional `-o` push options, the `no-mistakes` remote, and one branch refspec.
 Git must report a single effective push URL as an absolute filesystem path to the registered gate, which Git must open directly as a bare repository.
 This launch requires the remote configuration to use only `remote.no-mistakes.url`, `remote.no-mistakes.pushurl`, and `remote.no-mistakes.fetch`, with no `remotes.no-mistakes` group.
 The managed hook still authorizes both forge destinations, and ordinary proxy pushes can also identify the gate with a `file:///` URL.
-The [delivery guard regression tests](../tests/fm-delivery-guard.test.sh) cover the validator launch and the managed hook's refusals.
+The [delivery guard regression tests](../tests/fm-delivery-guard.test.sh) cover the validator launch, the managed hook's refusals, and guarded pushes and pull-request creation with `GH_REPO` exported.
 The `git` shim also checks `core.hooksPath` without regard to key capitalization in separate `-c` arguments, both `--config-env` forms, and `GIT_CONFIG_*` environment overrides.
 In an armed repository it also asks Git for the hooks directory each push actually resolves, including included files, rewritten repository config, and leading options in push aliases; it refuses unless that is the managed hooks directory and pins that directory for the push so a later config edit cannot redirect it.
 A worker that deletes every arming marker or rewrites the managed hook itself is beyond what a command shim can enforce.
@@ -133,7 +269,7 @@ A genuinely no-op heartbeat is absorbed in bash and never reaches Pi, and every 
 A legacy `state/.afk` daemon flag still declines every wake offer, the away-posture record alone does not, and a broken branch still falls back to today's wake-to-main path.
 The branch's role stays bounded exactly as the captain-approved architecture set it: it cannot merge a PR, land local work, or freshly spawn, and every existing captain gate remains unchanged.
 Homes on any other primary harness never load this feature and are entirely unaffected.
-`AGENTS.md`'s `state/` inventory routes the branch's runtime files to their format and lifecycle owners.
+The [per-path listing](#per-path-listing) routes the branch's runtime files to their format and lifecycle owners.
 A captain-facing (verdict `captain`) branch outcome persists as one exact, sequence-keyed visible transcript entry and then opens one sequence-keyed processing turn on main, which stays open until main acknowledges that sequence through its `fm_branch_processed` tool.
 The branch prompt's "Verdict: routine or captain" section owns the distinction between captain-facing, unsolicited routine, and unchanged-review outcomes.
 The generated [Pi supervision protocol](supervision-protocols/pi.md) owns main's event ownership, acknowledgement duty, and conversational treatment for merged outcomes, while the persisted entry itself owns captain visibility.
@@ -206,6 +342,7 @@ Bootstrap requires compatible `tasks-axi` on every profile; see "Toolchain" belo
 Set the local, gitignored `config/backlog-backend` file to `manual` to force manual backlog editing and suppress the verbose `BOOTSTRAP_INFO: tasks-axi available` fact, not missing-tool reporting.
 A `manual` home owns its backlog file outright: the lifecycle transitions above are skipped there, dispatch and completion never fail over the file's contents, and a completed teardown prints the hand edit that is owed instead.
 Absent or `tasks-axi` selects the tasks-axi path.
+The primary's setting propagates to secondmate homes through the [declared inheritance contract](../bin/fm-config-inherit-lib.sh).
 On the default markdown adapter, tasks-axi and manual edits produce the same `## In flight`, `## Queued`, and `## Done` sections.
 
 The tracked `.tasks.toml` paths resolve against the directory tasks-axi runs in, not `FM_HOME`, so a bare `tasks-axi` run from the code root addresses the code root's `data/` whenever the home lives elsewhere.
@@ -292,8 +429,76 @@ For URGENT-ALERT packets, an absent, empty, or unreadable file or a non-absolute
 The first non-comment, non-blank line is the directory path.
 The same inbox path is the Eleusis publish plane for `bin/fm-system-state-card.sh`: when configured, that generator drops a named-C: packet asking Eleusis to write Packet Router `Evidence/SYSTEM_STATE.md`.
 `bin/fm-urgent-alert.sh` remains the owner of URGENT-ALERT packets; the system-state script header owns its own packet shape and no-op when the inbox is absent.
-To make Continuum helper roles available on Charted Next, configure an existing `inbox/new` directory with eligible recipient roles listed in `registry/SEATS.md` under the same Packet Router root.
-See [Bearings usage](../README.md#built-in-skills).
+Charted Next helper requests use the same Packet Router transport through [Bearings assignment routing](#bearings-assignment-routing).
+
+## Bearings assignment routing
+
+Routing is unavailable on every chat surface and backlog owner in this release.
+The Bearings board omits the helper picker while routing is unavailable.
+
+**One-time upgrade note.** After updating to this release, refresh each already-open Bearings board with plain `bin/fm-bearings-board.sh build <data.json>` using a fresh board payload, then reload any tab still showing the old board. [Bearings board build procedure](../.agents/skills/bearings/SKILL.md#lavish-board-mode)
+Any assignment request submitted from an old tab stays pending until the supervisor resolves it through the protected path.
+
+Firstmate ships the protected publisher interface and acknowledgement checks in this release.
+The `bearings-first-trusted-surface-20261127` follow-up owns the first runnable trusted chat host, per-surface picker enablement, capture capability stamps, re-arm and registration lifecycle, board-directory refresh, and retained-origin wake routing.
+An enabled surface and owner need a separately deployed protected publisher with a root-owned endpoint record bound to the originating home.
+The publisher's enablement record binds the surface, originating home, and owner to their respective verification evidence for authenticated confirmation, exact request binding, the owner write barrier, publication, and acknowledgement.
+The supervisor client uses locally authenticated Unix socket peer credentials to identify the protected publisher and supports only preview, publish, and capture acknowledgement operations.
+Each enabled chat surface requires its own protected supervisor principal.
+Surfaces that share a Unix account must be prevented from reaching one another's publisher endpoints, since a Unix UID alone cannot distinguish those surfaces.
+
+The chat host presents the draft stored by the publisher and records a separate authenticated human confirmation or decline through host-owned ingress.
+The decision binds the exact capture and request position, task generation, owner, recipient role, destination inbox, prerequisites, and advisory note shown in the preview.
+The supervisor's preview response contains only the request ID and outcome.
+Prove that the model cannot invoke that ingress through browser control, pane input, synthetic user messages, ordinary hold intake, or transcript text.
+Prove that the model cannot write the publisher ledger, canonical Packet Router inbox, or parent routing storage through any alias or alternate mount.
+The deployment must preserve URGENT-ALERT and system-state publishing through narrowly typed operations with fixed packet kinds and destinations.
+Under the owning backlog's writer barrier, the publisher verifies that the same task generation is still queued with the confirmed unmet prerequisites and that the role remains eligible at the same inbox.
+The owner holds that barrier from the final eligibility read through packet installation.
+Cache-only, uncoordinated, and unavailable owners are ineligible for enablement.
+For remote owners the protected operation must run on the owner side with both the barrier and verified destination available for the entire commit.
+Before enabling the first surface, ensure that restoring a previously replaced valid enablement record cannot revive its previews or confirmations.
+Before that rollout, ensure a dated prerequisite remains active through the durable decision commit and the atomic packet install, including the interval after the final deadline check.
+
+The protected host interface is provided by `bin/fm_bearings_assignment.py`.
+Its enablement store reads versioned, scope-bound records and verifies the actual content of each referenced evidence file.
+The host supplies capture reads with their canonical inbox path, the same source lock used by the process-event runner, the protected marker commit, and verification evidence owned independently of the model.
+Protected preview and acknowledgement require the caller's capture inbox to match the host's inbox.
+It must preserve the immutability of each durable capture generation.
+The runner's capture digest covers the adapter sidecar bytes, one NUL byte, and the result bytes, in that order.
+`FM_PROCEVENT_MAX_OUTPUT_BYTES` limits newly captured output and does not change how the protected publisher reads retained captures.
+It also supplies the owner-local backlog and routing adapter holding verified roster and destination state stable across commit.
+When the Markdown adapter is used, all writers must honor the canonical tasks-axi writer lock, including routine commands, lifecycle transitions, handoff, dependencies, and any stale-lock recovery.
+Remote backlog receipt recovers stale delivered scratch locks under the transfer lock and stale ordinary canonical locks under the backlog's `.lock-recovery` guard.
+It preserves protected publisher locks even after their recorded process exits.
+The publisher takes the same guard when acquiring the canonical writer lock.
+Keep the recovery guard at a stable path accessible to both principals, and use it for any owner-side stale canonical lock recovery.
+Use owner-local permission controls for unmanaged writers and manual editing.
+The Markdown fixture adapter uses the backing file revision, so any write to that backlog invalidates a preview.
+A task deleted and recreated on the same day can have identical Markdown and identical `tasks-axi show --full` output.
+Markdown owner rollout requires a durable task generation that detects that recreation without invalidating previews after unrelated writes.
+The publisher takes its own publication serialization before the backlog writer barrier and takes no task control or metadata locks while the barrier is held.
+Acknowledgement takes the source lock before the protected ledger transaction.
+
+The publisher reserves one stable packet ID per request and installs the packet atomically without overwriting an existing packet.
+The trusted chat host reports **Published to Packet Router** after the publisher commits a receipt linking the request, packet ID and digest, and destination in `inbox/new`.
+The helper note asks for evidence or recommendations and leaves the task's existing start conditions in force.
+Delivery outcomes that cannot be established after a possible installation remain pending.
+
+The publisher accepts an explicit acknowledgement of a complete assignment capture once every request has a publication receipt, an explicit decline, or a verified stale or ineligible outcome.
+It can acknowledge a settled capture while the backlog owner is offline, provided it can verify the exact capture and commit the handled marker.
+The chat host reports **Board feedback acknowledged** after the protected acknowledgement succeeds.
+The runner applies the capture classifier to explicit acknowledgement, automatic marker writes, and historical marker checks.
+Ordinary acknowledgement accepts complete prompt blocks with zero assignments, including supported footerless captures, and supported empty-close and poll-error envelopes.
+Captures whose content cannot establish the assignment classification stay pending for explicit supervisor resolution, including captures with historical capability stamps or handled markers.
+Resolve the handled-marker upgrade path before enabling any surface, because an unreadable legacy handled marker can leave a settled capture pending when the protected publisher runs under a separate Unix UID.
+Resolve the lack of chat-surface binding for acknowledgement before enabling any surface, because a replacement surface can currently acknowledge another surface's settled capture.
+A legacy Lavish Send & End message with unescaped double quotes in the unquoted `prompt` field of a `uid,prompt,selector,tag,text` row stays pending until the supervisor resolves it manually.
+Explicit `fm-procevent.sh handled` can decode ordinary Lavish feedback twice because the durable marker write verifies the capture again under the source lock.
+History discovery and pending-workset recovery batch their Lavish marker checks.
+If the decoder is unavailable, those markers stay unresolved until it returns.
+Protected preview and publication require a complete capture with assignments.
+See the [assignment and acknowledgement fixtures](verification/process-event-sources.md#protected-bearings-assignment-fixtures) for the verification entry points.
 
 ## Bearings detail canvas export (config/bearings-canvas-dir)
 
@@ -359,6 +564,14 @@ Shared captain preferences that apply across secondmate domains live only in the
 Fleet-local operational facts and gotchas live locally in `data/learnings.md`; it is gitignored and printed after the captain-preference files in the session-start context digest.
 The file is created lazily on first learning and follows the internal [`stow` skill's](../.agents/skills/stow/SKILL.md) aging-tier and cold-archive contract: inspect the current file first and curate it instead of appending forever.
 There is no shared learnings file by captain decision.
+
+## Fresh Claude session per brief (config/fresh-session-per-brief)
+
+To opt in to coordinated Claude primary handoffs through the Herdr launcher, create an empty regular file at `config/fresh-session-per-brief` in the primary home after checking the prerequisites in [primary recovery](primary-recovery.md#fresh-session-per-brief).
+The flag is off by default and is gitignored.
+Firstmate checks the flag in the home that owns the session lock even when `FM_CONFIG_OVERRIDE` points elsewhere.
+Firstmate ignores a symlink at the flag path.
+When `config/` is a symlink, Firstmate reads the flag only if `config/` resolves to a directory inside the owning home and warns otherwise.
 
 ## Startup memory budget (config/startup-memory-budget)
 
@@ -437,10 +650,11 @@ A cursor secondmate or primary runs the tracked project-scope `.cursor/hooks.jso
 Cursor typed-submit confirmation is verified on tmux and Herdr only.
 On Zellij, cmux, and Orca a typed-plane Cursor send (a harness-native invocation or an explicit backend target; ordinary text steers ride the durable inbox and exit 0 at enqueue) lands, but `fm-send` reports delivery unconfirmed and exits non-zero because their shared submit core does not consult the busy footer; [runtime backend verification](verification/runtime-backends.md#cursor-agent-cli) owns the evidence and transcript-state boundary.
 An ordinary text steer remains durably enqueued when its doorbell is withheld, and the watcher retries and escalates an unacknowledged local record.
-The gate refuses the Codex update picker on every harness and requires a proven-empty composer before typing to a Codex, Rovo, or agy worker, then proof that the composer holds the full doorbell before Enter.
+The gate refuses the Codex update picker on every harness.
+For Codex, Rovo, and agy workers, the gate requires a proven-empty composer before typing and proof that the composer holds the full doorbell before Enter.
 The agy gate requires a styled capture, so cmux and Orca always leave agy steers queued without ringing.
 The [agy tmux first-use hint capture](verification/agy.md#composer-classification) shows another screen that prevents the doorbell from ringing.
-See [Claude background-tasks exit confirmation](agent-control.md#claude-background-tasks-exit-confirmation) for the Claude refusal and [`fm-task-inbox-lib.sh`](../bin/fm-task-inbox-lib.sh) for the exact gate and retry ladder.
+See [Automatic Claude input](agent-control.md#claude-background-tasks-exit-confirmation) for Claude doorbells and typed sends, and [`fm-task-inbox-lib.sh`](../bin/fm-task-inbox-lib.sh) for the exact doorbell gate and retry ladder.
 An agy pane uses the short notice `: Firstmate message waiting: read your inbox, act, mv to handled/.` when the path in the scaffolded Firstmate instruction inbox section points to the same inbox directory as the queued record.
 The doorbell checks the launch brief when present and uses the original task brief when there is no launch brief.
 Equivalent paths, including symlink aliases, qualify for the short notice, and the inbox path may contain UTF-8 characters.
@@ -563,7 +777,7 @@ Ask Firstmate for `/lineup` or its `/models` alias to open a Lavish board showin
 The suggestions come from Firstmate's quota-aware judgment; models without matching public evidence appear as `no public score`.
 You can override any offered pick, request ordered fallback arrays for dispatch, and enter written instructions that take precedence over the dropdowns.
 Applying saves the resolved dispatch profiles, secondmate pin, and backup successor in this home's gitignored `config/`, propagates inherited settings to second mates, and reports the changes; invalid picks are refused before publication.
-Restarting running second mates is optional and off by default.
+Restarting running second mates is optional and off by default, and an authorized restart goes through the [shared save gate](../bin/fm-secondmate-restart.sh).
 The helm pick is reported as a handover instruction and does not switch the running helm.
 Changing the backup successor does not change an already armed Claude-runway watch; [backup helm](backup-helm.md#arm) owns its re-arm procedure.
 [`fm-lineup-board.sh --help`](../bin/fm-lineup-board.sh) owns the exact board payload, private benchmark cache, validation, and apply contract.
@@ -680,7 +894,7 @@ Local routes use direct guarded filesystem operations, while remote routes deleg
 It emits `SECONDMATE_SYNC:` only when a home was skipped for an actionable sync reason, inheritance failed, or a divergent shared captain-preference copy was quarantined.
 When a running home advances and its loaded instruction surface (`AGENTS.md`, `bin/`, or `.agents/skills/`) changed, bootstrap sends the re-read nudge itself through the stable `fm-<id>` selector and reports the exact completed send as `BOOTSTRAP_INFO:`.
 If that send fails, bootstrap keeps an idempotent retry marker and emits `NUDGE_SECONDMATES:` with the failure reason.
-The same bootstrap run uses `SECONDMATE_LIVENESS:` for skipped registered secondmates and failed recovery attempts.
+The same bootstrap run uses `SECONDMATE_LIVENESS:` for skipped registered secondmates and includes the [spawn failure reason](../bin/fm-bootstrap.sh) when a local or remote relaunch fails.
 See [task temporary directories](agent-control.md#task-temporary-directories) for the retained-directory diagnostic after a failed secondmate recovery.
 For a mid-session inherited local-material edit where tracked-file sync is not needed, run `bin/fm-config-push.sh`.
 It uses the same live secondmate discovery and propagation helper as bootstrap; its [help](../bin/fm-config-push.sh) owns reporting and exit semantics, and [`fm_config_inherit_items`](../bin/fm-config-inherit-lib.sh) declares the inherited items.
@@ -1032,7 +1246,7 @@ Leaving that to a handler means it can silently not happen, so immediately after
 That call runs strictly after terminal retirement, because a handling adapter re-arms its own next source and retiring afterwards would drop that fresh registration and leave the source silently dead.
 Exit 0 means the adapter fully applied and acknowledged the result; a missing command, an error, or any other exit is not a capture failure but leaves the result unacknowledged and therefore still eligible for re-announcement, so a handler receives it exactly as before and an adapter with no such command needs no change.
 Announcement ordering is adapter-declared through `bin/fm-procevent-<adapter>.sh self-announcing`: an adapter that answers exit 0 declares that every result its autohandle fully applies is announced through a durable downstream channel of its own, so the runner applies first and publishes a `check` wake only for what remains unhandled afterwards; every other adapter keeps the strict publish-before-apply order, and its autohandle runs only when this capture's own wake was successfully appended to the durable queue.
-The remote-secondmate reply adapter declares itself self-announcing: a captured reply reaches its local status mirror and settles its correlated pending-reply expectation without any handler step, the mirrored status bytes are the single wake for one remote note through the same signal classification a local secondmate's append gets, a byte-identical replayed capture adds no bytes and stays quiet, and only a capture the adapter could not fully apply is published as a `check` wake, whose adapter handling remains idempotent.
+The [remote-secondmate reply adapter](../bin/fm-procevent-remote-reply.sh) uses this mode and owns the mirror's batch commit and replay rules.
 
 Keyed captain answers from built-in adapters use one more seam of the same kind, and the runner still decides nothing about them.
 Some built-in sources carry the captain's answer to a captain-held task, and what such an answer means is owned once by `bin/fm-captain-hold.sh`'s keyed-answer intake rather than by any channel.
@@ -1133,7 +1347,7 @@ The runner stores the bounded result at mode `0600` before any event references 
 Across any number of drains and restarts, only a durable handled acknowledgement stops bounded re-announcement of a captured result.
 The `bin/fm-procevent.sh handled` acknowledgement is generation-keyed, private, path-safe, and idempotent.
 It atomically deduplicates by the exact source and sequence, so a paired effect gated on its first-time-vs-repeat report is never authorized twice.
-For captures with Charted Next helper requests, follow the [Bearings board-wake acknowledgement procedure](../.agents/skills/bearings/SKILL.md#acknowledge-the-board-wake).
+For the acknowledgement requirements on Lavish captures with helper requests or uncertain classification, see [Bearings assignment routing](#bearings-assignment-routing).
 Default and fallback `check` publication is still best-effort, so the same source and sequence can repeat even before any restart; handlers deduplicate that identity rather than assuming a wake is unique.
 The runner proves nothing about the source side, and the handled acknowledgement proves nothing about a paired external effect performed before it: a crash between that effect and the acknowledgement call can still repeat the effect on replay, so this is never a generic exactly-once guarantee.
 The published `lavish-axi poll` clears feedback destructively before returning it, so a result lost between that clearing and the runner reading process output is unrecoverable.
@@ -1188,13 +1402,13 @@ FM_SESSION_START_STATUS_TAIL=5   # state/*.status lines printed per task in the 
 FM_SESSION_START_QUEUED_LIMIT=20   # plain queued backlog rows in the session-start digest; in-flight, held, and blocked rows are never bounded and done rows are never listed
 FM_BOOTSTRAP_DETECT_ONLY=0   # internal/read-only session-start mode: skip bootstrap's mutating sweeps and print advisory TANGLE wording
 FM_BOOTSTRAP_NETWORK=all   # internal session-start phase split: all, skip (local steps only), or only (network steps only); see bin/fm-bootstrap.sh
-FM_STARTUP_NETWORK_TIMEOUT=120   # seconds bounding the deferred inactive-outcome scan plus network checks; hitting it prints an actionable NETWORK_CHECKS line
+FM_STARTUP_NETWORK_TIMEOUT=120   # seconds bounding the inactive-outcome scan and network checks; startup-only also caps the stage by the startup time remaining
 FM_TASKS_AXI_COMPATIBLE=   # internal one-hop handoff of an already-computed tasks-axi compatibility verdict (0 or 1); consumed when bin/fm-tasks-axi-lib.sh is sourced
 FM_GUARD_READ_ONLY=0    # internal/read-only guard mode: keep alarms but suppress drain, supervision repair, and checkout repair commands
 FM_GUARD_CONTINUE_LINE='This is a supervision warning only; the guarded operation WILL still run.'   # banner continuation line; fm-send.sh overrides it to name the requested message specifically
 FM_POLL=15              # seconds between watcher poll cycles
 FM_HOME_SUMMARY_INTERVAL=300   # seconds before a live watcher refreshes this home's state/home-summary.json even without a status signal; invalid or zero values use 300
-FM_HOME_SUMMARY_TIMEOUT=60     # seconds bounding each home-summary refresh, including startup's independent deferred attempt, lock acquisition, validation, and atomic publication; invalid or zero values use 60
+FM_HOME_SUMMARY_TIMEOUT=60     # seconds bounding each home-summary refresh, including lock acquisition, validation, and atomic publication; invalid or zero values use 60
 FM_HOME_SUMMARY_ERROR_LOG_MAX_BYTES=65536   # approximate size cap for state/.home-summary-refresh.log before it is trimmed to the newest 200 lines; invalid or zero values use 65536
 FM_HOME_SUMMARY_FAILURE_REPORT=2   # recorded publication failures since the ledger's own last publication before session start reports a HOME_SUMMARY line; invalid or zero values use 2
 FM_SNAPSHOT_CREW_STATE_TIMEOUT=10   # seconds bounding each local per-task current-state read inside bin/fm-fleet-snapshot.sh; remote endpoint liveness is not probed on the snapshot path
@@ -1252,6 +1466,8 @@ FM_GUARD_GRACE=300      # beacon freshness and Codex checkpoint receipt age thre
 FM_CLAUDE_AUTOARM_ATTEMPTS=2   # bounded Stop-owned arm attempts per Claude auto-arm cycle; accepted values are 1, 2, or 3
 FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=800   # milliseconds the --claude turn-end guard waits for watcher health, an open Stop auto-arm generation claim, or a fresh epoch before deciding recovery ownership or failure progression
 FM_CLAUDE_AUTOARM_EPOCH_FRESH=15   # seconds a recorded auto-arm outcome remains eligible for the current event epoch's recovery or failure decision
+FM_TURN_GAP_GRACE=600   # Claude watcher-gap threshold in seconds; positive decimal value of up to nine digits, otherwise defaults to 600
+FM_TURN_GAP_LOG=        # Claude watcher-gap stop log path; defaults to turn-gap.log in the effective state directory; may point to an external operator log
 FM_CLAUDE_TURNEND_BLOCK_BUDGET=3   # consecutive --claude guard re-blocks before the verified one-time attended fail-open; safely below Claude Code's 8-block override
 FM_ARM_CONFIRM_TIMEOUT=10   # seconds fm-watch-arm waits to confirm a fresh watcher before reporting FAILED; default 30 on Git Bash/MSYS
 FM_ARM_ATTACH_POLL=0.5  # seconds between checks while fm-watch-arm is attached to an existing healthy watcher cycle
@@ -1269,7 +1485,7 @@ FM_TURNEND_CHURN_ABSORB_SECS=900   # longest one endpoint's bare turn-ends may b
 FM_CAPTAIN_RE='done:|needs-decision:|blocked:|failed:|PR ready|checks green|ready in branch|merged'   # captain-relevant status regex; nonterminal progress verbs remain excluded even when their prose matches
 FM_CLASSIFY_PAUSED_VERB=paused     # leading status verb for a declared external wait; excluded from FM_CAPTAIN_RE and distinct from blocked
 FM_STALE_ESCALATE_SECS=240         # idle seconds before a provably-working stale pane escalates; stale panes whose crew is not provably working surface immediately unless admitted directly to the declared-wait cadence, while a live idle declared wait still surfaces once before that cadence bounds repeats; an active captain backlog hold with a positively agent-less endpoint is also admitted directly
-FM_BUSY_TURN_MAX_SECS=3600         # maximum age without a completed turn or explicit native-harness progress (bin/fm-watch.sh owns marker selection), before the same wedge escalation used for a provably-working non-busy stale takes over; inspection-only, never an automatic interrupt or restart; a declared external wait takes the FM_PAUSE_RESURFACE_SECS recheck below instead; a captain hold requires a positively agent-less recorded endpoint
+FM_BUSY_TURN_MAX_SECS=3600         # maximum age without a completed turn or explicit native-harness progress before inspection-only wedge detection applies (bin/fm-watch.sh owns marker selection); see docs/architecture.md#event-driven-supervision for declared waits and captain holds
 FM_PAUSE_RESURFACE_SECS=14400      # four hours between bounded rechecks of a declared external wait or verified captain-held transfer, and between repeated new-hash stale alarms for an ordinary crew task with an open backlog captain call; a structured until time can make an external-wait recheck occur sooner but cannot extend this bound; this includes a live idle pane after its first inconclusive stale wake and an externally paused busy pane past FM_BUSY_TURN_MAX_SECS, while the away-mode daemon uses the same setting and ages its window against the crew's own latest status line rather than pane busy state; a captain-held transfer is never rechecked while the away-posture record exists; active captain backlog holds paired with positively agent-less endpoints use this cadence while attended, with the pair refreshed every poll
 FM_SECONDMATE_WAKE_STALL_SECS=180  # minimum interval with no change of the oldest actionable foreign wake-queue row (it advances as the mate drains, and a queue reprovisioned under the same task id starts a fresh interval at whatever sequence it restarts) before an endpoint-recorded local secondmate produces one durable parent wake-loop-stall notification for that no-progress episode; a mate that is provably inside an active turn (an exact busy verdict, bounded by the same FM_BUSY_TURN_MAX_SECS above) never escalates whatever this interval says, declared external-wait pause rows are excluded, and zero or invalid values use 180
 FM_WEDGE_DEMAND_INSPECT_COUNT=3    # consecutive provably-working stale escalations on the same unchanged pane before demand-deep-inspection is added

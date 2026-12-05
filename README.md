@@ -190,7 +190,7 @@ Claude and grok use the slash form shown here; codex uses the same names with `$
 | `/ahoy`            | Recap visible session events since the prior real captain message plus visibly unanswered captain decisions, then guide the captain through any open decisions one at a time in agent-judged impact order; fall back to Bearings when invoked as the session's first real captain message |
 | `/bearings`        | Generate a concise four-section chat digest from bounded fleet state, including registered remote-home ledgers; use `/bearings file` for a dated report or `/bearings lavish` for an interactive fleet board with linked item details, and add `include PRs` for live GitHub enrichment |
 | `/lineup`, `/models` | Open the interactive model lineup board to choose harness, model, and effort for Firstmate roles and crew-dispatch tasks; see [configuration](docs/configuration.md#interactive-model-lineup) for what Apply changes |
-| `/updatefirstmate` | Fast-forward the running firstmate and its secondmates, then persist and restart every live mate successfully left on the target commit - including already-current homes - with an honest re-read nudge only when restart cannot be proven |
+| [`/updatefirstmate`](.agents/skills/updatefirstmate/SKILL.md#what-it-does) | Fast-forward Firstmate and its second mates, then restart eligible live mates only after they confirm saving their open work |
 | `/stow`            | Sweep the session for uncaptured durable knowledge, persist the open work records this session knows are unfiled or now wrong, curate tiered startup memory with decay and cold archival, enforce each home's budget or surface the required decision, cascade to registered second mates, and report what is safe to reset |
 
 A board you end in Lavish stays closed during routine refreshes.
@@ -205,10 +205,8 @@ Bearings invocation examples:
 - `/bearings lavish` builds the interactive fleet board and its linked detail page for Charted Next and Recently Landed, showing each row's owner, waits, blockers, filed date, and recorded report and PR links.
   Charted Next assigns work items one of four color-coded tiers based on recency and urgency and sorts them by priority by default.
   Choose **Newest filed** to sort by filing date.
-  To request help on a queued task with an unmet start condition, choose a Continuum helper role, select **Queue assignment**, and send the request through Lavish.
-  Firstmate asks you to confirm in chat before it asks the helper for evidence or recommendations about the task's start conditions.
-  The task stays subject to its existing start conditions.
-  See [Packet Router setup](docs/configuration.md#packet-router-inbox-configpacket-router-inbox) to make helper roles available.
+  Charted Next omits the helper picker while assignment routing is unavailable.
+  See [Bearings assignment routing](docs/configuration.md#bearings-assignment-routing).
   Reports held on remote secondmate hosts show their paths without local links.
   See [configuration](docs/configuration.md#bearings-detail-canvas-export-configbearings-canvas-dir) to enable the optional Cursor Canvas export.
 
