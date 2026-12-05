@@ -412,6 +412,8 @@ cmd_sweep() {
   [ -d "$INBOX" ] || return 0
   load_wake_lib || return 1
   fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK" || return 1
+  # shellcheck disable=SC2064 # Bind this lock path now.
+  trap "fm_lock_release '$FM_WAKE_QUEUE_LOCK'" EXIT
   queued=$(fm_wake_queued_keys_locked check)
   for f in "$INBOX"/*.note; do
     [ -f "$f" ] || continue
@@ -423,7 +425,9 @@ cmd_sweep() {
     last=$f
     [ -f "$mark" ] && last=$mark
     [ "$(fm_path_age "$last")" -ge "$rewake" ] || continue
-    summary=$(sed -n '/^--$/,$p' "$f" | tail -n +2)
+    # A note acknowledged mid-sweep leaves no body to read and gets no wake.
+    summary=$(sed -n '/^--$/,$p' "$f" 2>/dev/null | tail -n +2) || continue
+    [ -f "$f" ] || continue
     summary=$(printf '%s' "$summary" | summarize)
     line=$(wake_text "$id" "$summary")
     if ! fm_wake_append_locked check "$(wake_key "$id")" "$line"; then
@@ -440,6 +444,7 @@ cmd_sweep() {
     [ -f "$INBOX/$(basename "$mark").note" ] || rm -f -- "$mark"
   done
   fm_lock_release "$FM_WAKE_QUEUE_LOCK"
+  trap - EXIT
   return "$rc"
 }
 
