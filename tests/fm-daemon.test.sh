@@ -3338,6 +3338,7 @@ SH
     chmod +x "$dir/fakebin/herdr"
     export FM_HOME="$dir" FM_STATE_OVERRIDE="$state"
     export FM_TEST_SUPERVISOR_SENT="$dir/sent" FM_BACKEND_HERDR_CLIENT_SESSION=
+    # shellcheck disable=SC2030 # The endpoint is scoped to this fixture subshell.
     export FM_SUPERVISOR_BACKEND=herdr FM_SUPERVISOR_TARGET="$target"
     unset FM_SUPERVISOR_BINDING
     FM_HOME="$dir" FM_STATE_OVERRIDE="$state" bash -c '. "$1"; fm_wake_append stale "$2" "stale: $2"' \
@@ -3624,6 +3625,7 @@ if [ "${1:-}" = capture-pane ] && [ -n "${FM_TEST_BLIND_KEYS:-}" ] \
   exit 1
 fi
 SH
+    # shellcheck disable=SC2016 # The generated tmux stub expands these variables.
     printf 'exec %q -f /dev/null -L "${FM_TEST_TMUX_SERVER:-%s}" "$@"\n' "$tmux_bin" "$socket"
   } > "$dir/bin/tmux"
   chmod +x "$dir/bin/tmux"
@@ -3667,6 +3669,7 @@ SH
     escalate_add "$state" "$event"
     afk_enter "$state"
     if [ "$kind" = unconfirmed ]; then
+      # shellcheck disable=SC2030,SC2031 # This subshell sets its own endpoint.
       export FM_TEST_BLIND_KEYS="$keys" FM_SUPERVISOR_BACKEND=tmux FM_SUPERVISOR_TARGET="$target"
       printf '%s\n' "$(( $(_now) - 60 ))" > "$state/.subsuper-escalations.since"
       PATH="$dir/bin:$PATH" FM_INJECT_CONFIRM_RETRIES=1 FM_ESCALATE_BATCH_SECS=99999 \
@@ -3777,6 +3780,7 @@ test_herdr_claude_flush_retains_only_pre_enter_deferrals() (
   export FM_TEST_HERDR_AGENT_PID=$!
   trap 'if [ -n "$daemon_pid" ]; then kill "$daemon_pid" 2>/dev/null || true; wait_for_exit "$daemon_pid" 100 || true; fi
     kill "$FM_TEST_HERDR_AGENT_PID" 2>/dev/null || true' EXIT
+  # shellcheck disable=SC2031 # This subshell sets its own endpoint.
   export FM_TEST_HERDR_FIXTURE="$dir" FM_SUPERVISOR_BACKEND=herdr FM_SUPERVISOR_TARGET=away-fixture:p1
   local FM_SUPERVISOR_BINDING=term-p1
   export FM_INJECT_CONFIRM_RETRIES=1 FM_INJECT_CONFIRM_SLEEP=0 FM_BACKEND_HERDR_SUBMIT_MIN_SLEEP=0

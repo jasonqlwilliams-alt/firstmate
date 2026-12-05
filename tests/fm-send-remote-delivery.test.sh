@@ -832,7 +832,7 @@ test_local_inbox_enqueues_with_lifecycle_lock_held() (
     || fail 'lifecycle lock blocked a fire-and-forget enqueue'
   assert_contains "$(cat "$home/state/lsm.inbox/001.msg")" 'retain this prose steer' 'prose was not enqueued'
   assert_contains "$(cat "$home/state/lsm.inbox/002.msg")" '/queued without a reply' 'fire-and-forget was not enqueued'
-  for invocation in '/audit' '$review'; do
+  for invocation in '/audit' "\$review"; do
     if out=$(send_local lsm "$invocation" 2>&1); then fail "lifecycle lock did not protect $invocation"; fi
     assert_contains "$out" 'lifecycle lock is unavailable' "missing refusal for $invocation"
   done

@@ -201,13 +201,13 @@ stub_command() {  # <mode> [state-dir]
   local mode=$1 screen=$FIXTURE state=${2:-"$TMP_ROOT/home/state"}
   case "$mode" in
     picker-history) screen="$TMP_ROOT/picker-history.screen" ;;
-    restart-live-open) mode=initial-dialog; screen="$LIVE_FIXTURE" ;;
+    restart-live-open) mode='initial-dialog'; screen="$LIVE_FIXTURE" ;;
     restart|history-plain|extra-choice) screen="$LIVE_FIXTURE" ;;
     restart-initial|restart-clipped|initial-clipped|doorbell-clipped)
-      mode=initial-dialog
+      mode='initial-dialog'
       screen="$TMP_ROOT/long.screen"
       ;;
-    restart-narrow|initial-narrow|initial-busy|doorbell-narrow|doorbell-normal) mode=initial-dialog ;;
+    restart-narrow|initial-narrow|initial-busy|doorbell-narrow|doorbell-normal) mode='initial-dialog' ;;
     exit-clipped) screen="$TMP_ROOT/long.screen" ;;
   esac
   printf '%q %q %q %q %q %q %q %q; exec /bin/bash --noprofile --norc' \
@@ -856,7 +856,7 @@ for transition in skill slash doorbell-empty doorbell-unreadable; do
   send_options=()
   case "$transition" in
     skill)
-      initial=opencode; final=codex; phase=composer; message='$review'
+      initial=opencode; final=codex; phase=composer; message="\$review"
       mode=submit-skill-relaunch; kind=ship ;;
     slash)
       initial=codex; final=claude; phase=captain-draft; message=/help
