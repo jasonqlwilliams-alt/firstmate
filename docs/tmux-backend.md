@@ -79,9 +79,10 @@ Fresh window placement and duplicate detection use the literal destination sessi
 If an existing window name contains a newline, a line of that name can match the requested name and cause fresh spawn to refuse it as a duplicate.
 Muse uses that same binding when authenticating from the session environment, while stored credentials defer session discovery to window placement.
 If tmux restarts between duplicate detection and window creation, it can briefly create a window in the replacement session.
-The creation result must agree with the resolved server, session ID, and literal name before Firstmate publishes the task record.
+The creation receipt must agree with the resolved server, session ID, and literal session name.
+After pinning the new window name, Firstmate checks that the literal route identifies exactly one window and that it is the window just created.
 A mismatch triggers guarded cleanup of the new window and aborts the spawn.
-A session rename after tmux reports the new window can leave the recorded name stale.
+A session or window rename after this read-back can leave the recorded route stale, and a duplicate window name can make it ambiguous.
 Standalone `interrupt` and `exit` use recorded pane bindings.
 During `relaunch`, both the stop and launch steps use session-scoped window lookup for liveness and native tmux selectors for input.
 That liveness lookup can report an ID-shaped session name missing if it collides with a live session ID.

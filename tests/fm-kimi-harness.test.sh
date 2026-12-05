@@ -78,10 +78,10 @@ case "${1:-}" in
   list-windows)
     case "$*" in
       *window_id*)
-        sed -n 's/^new-window .*-n \([^ ]*\).*/\1/p' "$FM_FAKE_TMUX_CALL_LOG" | awk '{ print "@" NR " firstmate:" $0 }' | fm_fake_tmux_window_ids "$@" ;;
+        if [ -f "$0.window" ]; then fm_fake_tmux_window_ids "$@" < "$0.window"; fi ;;
     esac
     exit 0 ;;
-  new-window) fm_fake_tmux_pane_row @1 firstmate; exit 0 ;;
+  new-window) rm -f "$0.window"; fm_fake_tmux_new_window "$0.window" @1 "$@"; exit $? ;;
   has-session|new-session|kill-window) exit 0 ;;
   send-keys)
     prev=

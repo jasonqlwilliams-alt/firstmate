@@ -146,7 +146,7 @@ fm_backend_tmux_container_ensure() {  # [session]
 }
 
 fm_backend_tmux_create_task() {  # <session-name> <window-name> <proj-abs> [session-binding]
-  local ses=$1 wname=$2 proj_abs=$3 binding=${4:-} selector="=$1:" format target inventory receipt
+  local ses=$1 wname=$2 proj_abs=$3 binding=${4:-} selector="=$1:" format target inventory receipt resolved
   local -a match=(-qx)
   if [ "$FM_TMUX_RELAUNCH_ROUTING" = 0 ]; then
     if [ -z "$binding" ]; then
@@ -185,6 +185,12 @@ fm_backend_tmux_create_task() {  # <session-name> <window-name> <proj-abs> [sess
   fi
   fm_tmux_pane_command "$target" set-window-option automatic-rename off 2>/dev/null || true
   fm_tmux_pane_command "$target" set-window-option allow-rename off 2>/dev/null || true
+  if [ "$FM_TMUX_RELAUNCH_ROUTING" = 0 ] &&
+     { ! resolved=$(fm_tmux_exact_target "$ses:$wname") || [ "${resolved%:*}" != "${target%:*}" ]; }; then
+    fm_tmux_pane_command "$target" kill-window 2>/dev/null || true
+    echo "error: tmux route $ses:$wname does not uniquely identify the created window" >&2
+    return 1
+  fi
   printf '%s\n' "$target"
 }
 

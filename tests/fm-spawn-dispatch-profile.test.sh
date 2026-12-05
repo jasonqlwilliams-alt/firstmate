@@ -1661,11 +1661,16 @@ test_terminal_creation_drops_launch_binding() (
 case "$1" in
   -V) printf 'tmux 3.2\n' ;;
   list-sessions|if-shell) fm_fake_tmux_dispatch "$@" ;;
-  list-windows|set-window-option) exit 0 ;;
+  list-windows)
+    if [[ "$*" = *window_id* ]] && [ -f "$0.windows" ]; then
+      fm_fake_tmux_window_ids "$@" < "$0.windows"
+    fi
+    ;;
+  set-window-option) exit 0 ;;
   has-session) exit 1 ;;
   new-session|new-window)
     env > "$FM_TEST_TERMINAL_ENV/tmux-$1"
-    if [ "$1" = new-window ]; then fm_fake_tmux_pane_row @1 firstmate; fi
+    if [ "$1" = new-window ]; then fm_fake_tmux_new_window "$0.windows" @1 "$@"; fi
     ;;
   *) exit 1 ;;
 esac
