@@ -1602,6 +1602,9 @@ test_negative_or_unclear_reply_vetoes_save_receipt() {
   local verb
   assert_persist_answer_stops_local blocked 'one record was never written' \
     'it answered that its open work is not saved' 'a blocked correction' with-receipt
+  assert_persist_answer_stops_local blocked 'pending-reply-delivery-unknown: one record was unwritten' \
+    'it answered that its open work is not saved: pending-reply-delivery-unknown: one record was unwritten' \
+    'a correlated blocker with ledger vocabulary in its note' with-receipt
   assert_persist_answer_stops_local blocked 'one record was never written' \
     'it answered that its open work is not saved' 'a recovery correction with repeated correlation' \
     with-receipt 'blocked <corr> <corr> [key=save]'

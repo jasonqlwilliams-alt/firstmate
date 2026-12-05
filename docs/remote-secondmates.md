@@ -203,12 +203,13 @@ An SSH exit status of 255 while fetching a referenced document leaves the delta 
 The process-event runner applies each captured delta through this adapter as soon as it is captured, so a mirrored reply reaches the primary status channel without depending on the wake handler running the adapter itself.
 New marked requests and recovery reposts include the reply format `<verb> [corr=<id>]: <answer>`.
 A mirrored reply settles its own request and closes that request's open escalation decision.
-A single distinct top-level header key, written as `corr=<id>` or `[corr=<id>]`, identifies the request.
+A single distinct top-level header key, written as `corr=<id>` or `[corr=<id>]`, identifies the request when the header contains a leading status verb followed only by status metadata.
 When the header has no correlation key, a bare `corr=<id>` or bracketed `[corr=<id>]` at the start of the note identifies the request.
 A leading note decision key is consumed before that check only when the header has no decision key.
 For requests already tracked under the previous schema, a reply without either structured key may use one distinct correlation token outside nested status metadata.
 That legacy check includes ordinary bracketed prose such as Markdown link labels.
 In that same compatibility path, an unterminated assignment-like bracket hides every later correlation token from the ambiguity check.
+A correlation inside an assignment-like bracket in a Markdown code span can also be treated as metadata by that check.
 Parent bookkeeping is excluded from reply matching, and an exact operator close can still settle the request named by its decision key.
 Structured key positions use the status grammar's whitespace rules for the active locale.
 Structured reply keys require a colon separating the header and note.

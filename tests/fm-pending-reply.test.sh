@@ -805,6 +805,11 @@ test_mentioned_corr_does_not_settle_another_request() {
     printf 'working: corr=%s queued behind corr=%s\n' "$a" "$b"
     printf 'done [key=audit]: see corr=%s and [corr=%s]\n' "$a" "$b"
     printf 'Audit complete, save request corr=%s is still writing\n' "$b"
+    printf '[key=save] blocked corr=%s: still writing\n' "$b"
+    printf 'done [key=audit] while discussing [corr=%s]: audit complete\n' "$b"
+    printf 'done [quoted prose] [corr=%s]: audit complete\n' "$b"
+    printf 'done [corr=%s] [source=retry: audit complete\n' "$b"
+    printf 'done [key=audit] prose: [corr=%s] is still writing\n' "$b"
   } >> "$state/hibit.status"
   if fm_pending_reply_try_resolve "$state" "$b"; then
     fail "a reply to another request that mentions B must not settle B"
@@ -819,6 +824,8 @@ test_mentioned_corr_does_not_settle_another_request() {
       "$b"
     printf 'done [key=audit]: [key=save] [corr=%s] is still blocked; stranded audit complete\n' \
       "$b"
+    printf '[key=save] blocked corr=%s: still writing\n' "$b"
+    printf 'done [key=audit] while discussing [corr=%s]: stranded audit complete\n' "$b"
   } > "$sm_home/state/hibit.status"
   printf 'Audit complete, save request corr=%s is still writing\n' \
     "$b" >> "$sm_home/state/hibit.status"
@@ -1691,6 +1698,12 @@ test_operator_resolve_key_close_retires_escalated_record() {
   if grep -F "corr=$corr" "$state/hibit.status" >/dev/null; then
     fail "precondition: nothing but the operator close may name the request:"$'\n'"$(cat "$state/hibit.status")"
   fi
+  printf 'needs-decision [key=release]: can the release proceed?\n' >> "$state/hibit.status"
+  run_send "$fb" "$home" "$log" hibit --resolve-key release \
+    "Proceed with the release. Save request corr=$other is still writing."; rc=$?
+  expect_code 0 "$rc" "the ordinary decision answer should succeed"
+  assert_grep "resolved [key=release]: answered: Proceed with the release. Save request corr=$other" \
+    "$state/hibit.status" "the ordinary decision ledger must quote the other correlation"
 
   lines_before=$(grep -c '' "$state/hibit.status")
   watcher_scan "$fb" "$state" || fail "watcher scan failed"
@@ -1701,7 +1714,7 @@ test_operator_resolve_key_close_retires_escalated_record() {
   [ -n "$(fm_pending_reply_get "$rec" escalation_closed_epoch)" ] \
     || fail "the already-closed escalation should be recorded as closed"
   [ "$(phase_of "$state" "$other")" = escalated ] \
-    || fail "a close for another request must not retire this one, got $(phase_of "$state" "$other")"
+    || fail "a ledger close that mentions this request must not retire it, got $(phase_of "$state" "$other")"
   [ -z "$(fm_pending_reply_get "$other_rec" resolved_epoch)" ] \
     || fail "the unrelated escalated record must stay unresolved"
   [ "$(grep -c '' "$state/hibit.status")" = "$lines_before" ] \
@@ -1863,6 +1876,11 @@ test_late_legacy_records_reconcile_and_escalate() {
     "$replied" > "$state/mate.status"
   if FM_PENDING_REPLY_DIR_OVERRIDE="$staging" fm_pending_reply_try_resolve "$state" "$replied"; then
     fail "a nested correlation must not settle a previous-schema request"
+  fi
+  printf 'done [key=audit] prose: save request corr=%s is still writing\n' \
+    "$replied" >> "$state/mate.status"
+  if FM_PENDING_REPLY_DIR_OVERRIDE="$staging" fm_pending_reply_try_resolve "$state" "$replied"; then
+    fail "a malformed header must not fall through to legacy reply matching"
   fi
 
   escalated=$(FM_PENDING_REPLY_DIR_OVERRIDE="$staging" \

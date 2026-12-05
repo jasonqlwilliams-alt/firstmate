@@ -136,6 +136,7 @@ FM_PENDING_REPLY_SCHEMA='fm-pending-reply.v2'
 FM_PENDING_REPLY_LEGACY_SCHEMA='fm-pending-reply.v1'
 # List ASCII hex digits explicitly because collation can broaden ranges.
 FM_PENDING_REPLY_CORR_RE='corr=[0123456789ABCDEFabcdef]{16}'
+_FM_PENDING_REPLY_METADATA_RE='^\[[[:alpha:]_][[:alnum:]_.-]*='
 FM_PENDING_REPLY_GRACE_DEFAULT=120
 # Version of the matching rules included in the parent scan signature.
 FM_PENDING_REPLY_SETTLE_RULES=2
@@ -275,85 +276,97 @@ _fm_pending_reply_skip_brackets() {  # <text starting with [> <result-var>
 }
 
 _fm_pending_reply_collect_header_corrs() {  # <header> <result-var>
-  local rest=" $1" part collected='' rc=0
+  local rest=$1 verb token collected=''
   local tag_re="^\[($FM_PENDING_REPLY_CORR_RE)\]"
-  local bare_re="[[:space:]]($FM_PENDING_REPLY_CORR_RE)([[:space:]]|$)"
+  local bare_re="^[[:space:]]+($FM_PENDING_REPLY_CORR_RE)([[:space:]]|\[|$)"
+  verb=$(status_line_verb "$rest")
+  case "$verb" in
+    ''|[!A-Za-z]*|*[!A-Za-z0-9_-]*) return 1 ;;
+  esac
+  rest=${rest#"${rest%%[![:space:]]*}"}
+  rest=${rest#"$verb"}
   while [ -n "$rest" ]; do
-    part=${rest%%\[*}
-    rest=${rest#"$part"}
-    while [[ "$part" =~ $bare_re ]]; do
-      collected+=" ${BASH_REMATCH[1]}"
-      part="${BASH_REMATCH[2]}${part#*"${BASH_REMATCH[0]}"}"
-    done
+    if [[ "$rest" =~ $bare_re ]]; then
+      token=${BASH_REMATCH[1]}
+      collected+=" $token"
+      rest=${rest#*"$token"}
+      continue
+    fi
+    rest=${rest#"${rest%%[![:space:]]*}"}
     [ -n "$rest" ] || break
     if [[ "$rest" =~ $tag_re ]]; then
       collected+=" ${BASH_REMATCH[1]}"
       rest=${rest#"${BASH_REMATCH[0]}"}
-    elif ! _fm_pending_reply_skip_brackets "$rest" rest; then
-      rc=1
-      break
+    elif [[ "$rest" =~ $_FM_PENDING_REPLY_METADATA_RE ]]; then
+      _fm_pending_reply_skip_brackets "$rest" rest || return 1
+    else
+      return 1
     fi
   done
   printf -v "$2" '%s' "${collected# }"
-  return "$rc"
 }
 
 fm_pending_reply_line_has_conflicting_header_corr() {  # <line> <corr_id>
   local header header_corrs target="corr=$2"
   status_line_header "$1" header
-  _fm_pending_reply_collect_header_corrs "$header" header_corrs || true
+  [ "$header" != "$1" ] || return 1
+  _fm_pending_reply_collect_header_corrs "$header" header_corrs || return 1
   case " $header_corrs " in *" $target "*) ;; *) return 1 ;; esac
   [[ "${header_corrs//"$target"/}" == *[![:space:]]* ]]
 }
 
 # Bookkeeping can contain quoted request text. Its exact operator close is
 # handled separately by fm_pending_reply_line_closes_decision.
-_fm_pending_reply_line_is_bookkeeping() {  # <line>
-  case "$1" in *pending-reply-*:*) ;; *) return 1 ;; esac
-  case "$(status_line_verb "$1")" in
-    resolved) [[ "$(status_line_note "$1")" == pending-reply-resolved:* ]] ;;
-    blocked) _fm_is_pending_reply_escalation_note "$(status_line_note "$1")" ;;
+_fm_pending_reply_line_is_bookkeeping() {  # <header> <raw-note>
+  local header=$1 note=$2
+  local answer_header_re='^resolved \[key=[A-Za-z0-9._-]+\]$'
+  local close_header_re='^resolved \[key=(pending-reply-[0-9a-f]{16}|default)\]$'
+  local escalation_header_re='^blocked( \[key=pending-reply-[0-9a-f]{16}\])?$'
+  case "$note" in
+    'answered: '*) [[ "$header" =~ $answer_header_re ]] ;;
+    'pending-reply-resolved: task='*' pending-reply-id='*' via='*)
+      [[ "$header" =~ $close_header_re ]]
+      ;;
+    *': task='*' pending-reply-id='*' request='*)
+      [[ "$header" =~ $escalation_header_re ]] && _fm_is_pending_reply_escalation_note "$note"
+      ;;
     *) return 1 ;;
   esac
 }
 
 # Print the line's own id as written, or nothing.
 fm_pending_reply_line_own_corr() {  # <line> <request-schema>
-  local line=$1 schema=$2 header header_corrs rest part note token own='' complete_header=1
+  local line=$1 schema=$2 header header_corrs rest part note token own=''
   local legacy_text='' after_brackets
   local tag_re="^\[($FM_PENDING_REPLY_CORR_RE)\]"
   local note_re="^(\[($FM_PENDING_REPLY_CORR_RE)\]|($FM_PENDING_REPLY_CORR_RE))([[:space:]]|:|$)"
-  local metadata_re='^\[[[:alpha:]_][[:alnum:]_.-]*='
   local legacy_re="(^|[^[:alnum:]_])($FM_PENDING_REPLY_CORR_RE)([^[:alnum:]_]|$)"
   case "$line" in *corr=*) ;; *) return 0 ;; esac
-  _fm_pending_reply_line_is_bookkeeping "$line" && return 0
   status_line_header "$line" header
-  if [ "$header" != "$line" ]; then
-    _fm_pending_reply_collect_header_corrs "$header" header_corrs || complete_header=0
-    if [ -n "$header_corrs" ]; then
-      own=${header_corrs%% *}
-      [[ "${header_corrs//"$own"/}" != *[![:space:]]* ]] || return 0
-      printf '%s\n' "${own#corr=}"
-      return 0
-    fi
-    if [ "$complete_header" -eq 1 ]; then
-      note=$(status_line_note "$line")
-      if [[ "$note" =~ $note_re ]]; then
-        token="${BASH_REMATCH[2]}${BASH_REMATCH[3]}"
-        printf '%s\n' "${token#corr=}"
-        return 0
-      fi
-    fi
+  [ "$header" != "$line" ] || return 0
+  _fm_pending_reply_line_is_bookkeeping "$header" "${line#"$header: "}" && return 0
+  _fm_pending_reply_collect_header_corrs "$header" header_corrs || return 0
+  if [ -n "$header_corrs" ]; then
+    own=${header_corrs%% *}
+    [[ "${header_corrs//"$own"/}" != *[![:space:]]* ]] || return 0
+    printf '%s\n' "${own#corr=}"
+    return 0
+  fi
+  note=$(status_line_note "$line")
+  if [[ "$note" =~ $note_re ]]; then
+    token="${BASH_REMATCH[2]}${BASH_REMATCH[3]}"
+    printf '%s\n' "${token#corr=}"
+    return 0
   fi
   [ "$schema" = "$FM_PENDING_REPLY_LEGACY_SCHEMA" ] || return 0
 
   local LC_ALL=C  # Keep the previous schema's prose matching bytewise.
-  rest=$line
+  rest=${line#*:}
   while [[ "$rest" == *\[* ]]; do
     part=${rest%%\[*}
     legacy_text+=$part
     rest=${rest#"$part"}
-    if [[ "$rest" =~ $metadata_re ]] && ! [[ "$rest" =~ $tag_re ]]; then
+    if [[ "$rest" =~ $_FM_PENDING_REPLY_METADATA_RE ]] && ! [[ "$rest" =~ $tag_re ]]; then
       _fm_pending_reply_skip_brackets "$rest" after_brackets || { rest=''; break; }
       case "$after_brackets" in
         \(*\)*) legacy_text+=${rest%"$after_brackets"} ;; # Inline Markdown link label.
