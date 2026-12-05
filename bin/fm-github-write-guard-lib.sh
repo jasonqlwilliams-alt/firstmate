@@ -321,7 +321,7 @@ fm_github_guard_pr_target() {  # <selector> <require-configured-default>
 }
 
 fm_github_guard_pr_create_target() {
-  local configured resolutions remote resolution url host pinned_default
+  local configured resolutions remote resolution url host pinned_default identity
   fm_github_guard_real_gh || return 1
   configured=$(GH_FORCE_TTY= NO_COLOR=1 CLICOLOR_FORCE=0 "$FM_REAL_GH" repo set-default --view </dev/null 2>/dev/null) ||
     return 1
@@ -341,7 +341,8 @@ fm_github_guard_pr_create_target() {
   pinned_default=$(GH_HOST="$host" GH_FORCE_TTY= NO_COLOR=1 CLICOLOR_FORCE=0 \
     "$FM_REAL_GH" repo set-default --view </dev/null 2>/dev/null) || return 1
   [ "$configured" = "$pinned_default" ] || return 1
-  fm_repository_url_identity "$host/$configured"
+  identity=$(fm_repository_url_identity "$host/$configured") || return 1
+  printf 'configured %s\n' "$identity"
 }
 
 fm_github_guard_pr_mutation() {  # <argv...>
@@ -997,7 +998,7 @@ fm_github_guard_wrapper_patch_version() {
 fm_github_guard_check() {  # <argv...>
   local repo target path endpoint selector host context_host placeholder_repo='' native_api=0 require_default=0
   local literal_repository=0 placeholder_branch='' wrapper_patch='' command_index leading_options=0 leading=()
-  local pr_target=fm_github_guard_pr_target
+  local pr_target=fm_github_guard_pr_target pr_resolution
   FM_GITHUB_DELEGATE_ARGS=("$@")
   FM_GITHUB_DELEGATE_GH=0
   FM_SAVED_STDIN_FILE=''
@@ -1042,9 +1043,10 @@ fm_github_guard_check() {  # <argv...>
       require_default=1
     fi
     fm_github_guard_check_pr_body "$repo" "${FM_GITHUB_PR_ARGS[1]}" || return $?
-    target=$(GH_HOST="${FM_GITHUB_PR_HOST:-${GH_HOST:-}}" "$pr_target" "$selector" "$require_default") &&
+    pr_resolution=$(GH_HOST="${FM_GITHUB_PR_HOST:-${GH_HOST:-}}" "$pr_target" "$selector" "$require_default") &&
+      target=${pr_resolution#configured } &&
       fm_github_guard_pin_host "${target%%/*}" &&
-      [ "$("$pr_target" "$selector" "$require_default")" = "$target" ] || {
+      [ "$("$pr_target" "$selector" "$require_default")" = "$pr_resolution" ] || {
         printf 'REFUSED: %s could not preserve the pull-request repository before writing.\n' \
           "$FM_GITHUB_GUARD_TOOL" >&2
         return 1
@@ -1060,7 +1062,7 @@ fm_github_guard_check() {  # <argv...>
       fm_github_guard_bind_pr_update "$repo" "$target" || return $?
     fi
     if [ -z "$selector" ]; then
-      if [ "$("$pr_target" '' "$require_default")" != "$target" ]; then
+      if [ "$("$pr_target" '' "$require_default")" != "$pr_resolution" ]; then
         printf 'REFUSED: %s pull-request repository changed during authorization.\n' "$FM_GITHUB_GUARD_TOOL" >&2
         return 1
       fi
@@ -1074,12 +1076,19 @@ fm_github_guard_check() {  # <argv...>
           "$FM_GITHUB_GUARD_TOOL" >&2
         return 1
       fi
-      if [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ] || [ "${FM_GITHUB_PR_ARGS[1]}" != update-branch ]; then
+      if [ "$pr_resolution" = "$target" ] &&
+        { [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ] || [ "${FM_GITHUB_PR_ARGS[1]}" != update-branch ]; }; then
         export GH_REPO=$FM_GITHUB_PR_REPO
       fi
     fi
-    fm_github_guard_check_write_target "$repo" "$target"
-    return $?
+    fm_github_guard_check_write_target "$repo" "$target" || return $?
+    # Keep the CLI's configured default implicit. Verify it again after account lookup.
+    if [ "$pr_resolution" != "$target" ] &&
+      [ "$("$pr_target" '' "$require_default")" != "$pr_resolution" ]; then
+      printf 'REFUSED: %s pull-request repository changed during authorization.\n' "$FM_GITHUB_GUARD_TOOL" >&2
+      return 1
+    fi
+    return 0
   elif [ "$?" = 2 ]; then
     printf 'REFUSED: %s could not resolve the pull-request command before writing.\n' "$FM_GITHUB_GUARD_TOOL" >&2
     return 1
