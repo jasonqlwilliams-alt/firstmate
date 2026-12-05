@@ -441,6 +441,50 @@ test_full_markdown_rows_leave_unrelated_alerts_enabled() {
   pass "the full Markdown title and body file their references while unrelated work ages"
 }
 
+test_fenced_examples_leave_alerts_enabled() {
+  local dir data
+  dir=$(make_case fenced-markdown)
+  data="$dir/home/data"
+  mkdir "$data/backlog-example" "$data/default-example" "$data/configured-example" \
+    "$data/queued-after-fence" "$data/archived-after-fence" "$data/configured-filed"
+  touch "$data/backlog-path.md" "$data/default-path.md" "$data/configured-path.md" \
+    "$data/body-example.md" "$data/after-body.md"
+  cat >> "$data/backlog.md" <<'MD'
+## Queued
+````markdown
+```
+~~~
+```` still an example
+- [ ] backlog-example - See [the example](data/backlog-path.md).
+## Notes
+`````
+- [ ] queued-after-fence - An actual task after a fenced example
+- [ ] body - An actual task with a fenced example in its body
+  ~~~markdown
+  See [the example](data/body-example.md).
+  ~~~
+  See [a filed report](data/after-body.md).
+MD
+  cat >> "$data/done-archive.md" <<'MD'
+ ~~~markdown
+- [x] default-example - See data/default-path.md.
+ ~~~
+- [x] archived-after-fence - An actual archived task
+MD
+  printf '[markdown]\narchive = "data/history.md"\n' > "$dir/home/.tasks.toml"
+  cat > "$data/history.md" <<'MD'
+## Archived 2026-12-01
+- [x] configured-filed - An actual archived task before an unclosed fence
+```
+- [x] configured-example - See `data/configured-path.md`.
+MD
+  stop_silently "$dir" "$NOW"
+  stop_silently "$dir" "$DUE"
+  assert_alerts "$dir" 7 data/backlog-example data/backlog-path.md data/body-example.md \
+    data/default-example data/default-path.md data/configured-example data/configured-path.md
+  pass "fenced examples in the backlog and archives cannot file work"
+}
+
 test_long_artifact_names_leave_alerts_enabled() {
   local dir data long_directory long_markdown
   dir=$(make_case long-artifact-names)
@@ -972,6 +1016,7 @@ test_configured_home_alias_resolves_filing_evidence nested
 test_indeterminate_archive_logs_diagnostic
 test_filing_and_disappearance_retire_seen_record
 test_full_markdown_rows_leave_unrelated_alerts_enabled
+test_fenced_examples_leave_alerts_enabled
 test_long_artifact_names_leave_alerts_enabled
 if [ "$(uname -s)" = Linux ]; then
   test_non_utf8_artifact_names_leave_alerts_enabled
