@@ -1703,6 +1703,7 @@ families_for_changed_path() {
     bin/fm-evidence-redact-lib.sh)
       families_for_unmapped_bin "$path" || true
       scripts_for_test_reference fm_evidence_redact || true
+      printf '%s\n' "__script__:fm-control-codex-signin.test.sh"
       ;;
     bin/*)
       # A deleted script has no consuming suite left to select, the same rule
@@ -2165,7 +2166,11 @@ case "${MODE:-}" in
     ;;
   changed)
     select_changed "$BASE_REF"
-    SELECTION_DESC="changed:base=$(redact_evidence_text "$BASE_REF")"
+    if [ "$BASE_REF" = HEAD ]; then
+      SELECTION_DESC="changed:base=HEAD"
+    else
+      SELECTION_DESC="changed:base=$(redact_evidence_text "$BASE_REF")"
+    fi
     ;;
   scripts)
     # Normalize and re-add through add_script for consistent paths.

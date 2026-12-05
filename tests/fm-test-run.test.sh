@@ -324,7 +324,8 @@ test_changed_dependency_selection_and_unmapped_failure() {
   repo="$tmp/repo"
   init_changed_fixture_repo "$repo"
   printf '#!/usr/bin/env bash\n. tests/lib.sh\nfm_evidence_redact\n' >"$repo/tests/fm-codex-signin-live-e2e.test.sh"
-  git -C "$repo" add tests/fm-codex-signin-live-e2e.test.sh
+  printf '#!/usr/bin/env bash\n. tests/lib.sh\n' >"$repo/tests/fm-control-codex-signin.test.sh"
+  git -C "$repo" add tests/fm-codex-signin-live-e2e.test.sh tests/fm-control-codex-signin.test.sh
   git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm codex-capture-fixture
 
   printf '\n' >>"$repo/tests/lib.sh"
@@ -340,6 +341,8 @@ test_changed_dependency_selection_and_unmapped_failure() {
     || fail "could not select tests for the evidence redactor"
   assert_contains "$listed" "tests/fm-codex-signin-live-e2e.test.sh" \
     "the evidence redactor selects Codex capture coverage through the shared test helper"
+  assert_contains "$listed" "tests/fm-control-codex-signin.test.sh" \
+    "the evidence redactor selects the executable Codex capture suite"
   assert_contains "$listed" "tests/fm-test-fixtures.test.sh" \
     "the evidence redactor selects the runner's fixture regression"
   case "$listed" in
@@ -822,7 +825,7 @@ test_empty_selection_emits_summary() {
   repo="$tmp/repo"
   init_changed_fixture_repo "$repo"
   printf 'documentation only\n' >"$repo/README.md"
-  out=$(cd "$repo" && bin/fm-test-run.sh --changed --base HEAD --json "$tmp/artifacts/timing.json" 2>"$tmp/err") \
+  out=$(cd "$repo" && HOSTNAME=head bin/fm-test-run.sh --changed --base HEAD --json "$tmp/artifacts/timing.json" 2>"$tmp/err") \
     || fail "empty valid changed selection must pass"
   printf '%s\n' "$out" | grep -Eq \
     '^FM_TEST_SUMMARY total=0 failed=0 skipped_gate=0 duration_ms=[0-9]+$' \
@@ -831,6 +834,7 @@ test_empty_selection_emits_summary() {
   python3 -c '
 import json, sys
 doc = json.load(open(sys.argv[1]))
+assert doc["selection"] == "changed:base=HEAD"
 assert doc["summary"]["total"] == 0
 assert doc["summary"]["failed"] == 0
 assert doc["summary"]["skipped_gate"] == 0
@@ -851,7 +855,7 @@ exec "$REAL_GIT" "$@"
 SH
   chmod +x "$fake_bin/git"
   set +e
-  (cd "$repo" && PATH="$fake_bin:$PATH" REAL_GIT="$real_git" SLOW_GIT_MARKER="$tmp/slow-git" \
+  (cd "$repo" && PATH="$fake_bin:$PATH" REAL_GIT="$real_git" SLOW_GIT_MARKER="$tmp/slow-git" HOSTNAME=head \
     bin/fm-test-run.sh --changed --base HEAD --max-wall-ms 100) \
     >"$tmp/slow-selection.out" 2>"$tmp/slow-selection.err"
   rc=$?
@@ -861,6 +865,8 @@ SH
     || fail "over-budget empty selection omitted its summary"
   grep -Eq '^FM_TEST_BUDGET max_wall_ms=100 duration_ms=[0-9]+$' "$tmp/slow-selection.out" \
     || fail "over-budget empty selection omitted its budget result"
+  grep -Fq 'for changed:base=HEAD' "$tmp/slow-selection.err" \
+    || fail "over-budget empty selection rewrote the HEAD revision"
   [ -e "$tmp/slow-git" ] || fail "the slow selection fixture did not run"
   set +e
   (cd "$repo" && bin/fm-test-run.sh --changed --base HEAD --max-wall-ms nope) \
