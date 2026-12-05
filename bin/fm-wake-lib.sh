@@ -221,6 +221,7 @@ fm_watcher_healthy() {
   pid=$(cat "$lockdir/pid" 2>/dev/null || true)
   fm_pid_alive "$pid" || return 1
   fm_watcher_lock_matches_pid "$state" "$watch_path" "$pid" "$home" || return 1
+  [ ! -e "$lockdir/starting" ] && [ ! -L "$lockdir/starting" ] || return 1
   identity=$FM_WATCHER_MATCHED_IDENTITY
   age=$(fm_path_age "$beat")
   [ "$age" -lt "$grace" ] || return 1
@@ -502,6 +503,7 @@ fm_lock_clean_known_files() {
     "$lockdir/fm-home" \
     "$lockdir/pid-identity" \
     "$lockdir/role" \
+    "$lockdir/starting" \
     "$lockdir/watcher-path" \
     2>/dev/null || true
 }

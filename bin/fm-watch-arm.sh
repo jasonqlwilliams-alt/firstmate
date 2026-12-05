@@ -405,9 +405,34 @@ esac
 if [ "$mode" = handling-delivered ]; then
   fm_pid_alive "$handling_watcher_pid" \
     && fm_watcher_lock_matches_pid "$STATE" "$WATCH" "$handling_watcher_pid" "$FM_HOME" \
+    && [ ! -e "$WATCH_LOCK/starting" ] && [ ! -L "$WATCH_LOCK/starting" ] \
     && fm_recovery_marker_begin_handling "$STATE/.watcher-down" "$handling_generation"
   exit $?
 fi
+
+stop_watcher_bounded() {
+  local pid=$1 start=$2 signal status stop_deadline state
+  for signal in TERM CONT; do
+    status=0
+    fm_session_owner_liveness "$pid" "$start" || status=$?
+    [ "$status" -ne 2 ] || return 0
+    if [ "$status" -eq 0 ]; then
+      kill -s "$signal" "$pid" 2>/dev/null || true
+    fi
+    stop_deadline=$((SECONDS + 6))
+    while [ "$SECONDS" -lt "$stop_deadline" ] && fm_pid_alive "$pid"; do
+      status=0
+      fm_session_owner_liveness "$pid" "$start" || status=$?
+      [ "$status" -ne 2 ] || return 0
+      sleep 0.1
+    done
+    fm_pid_alive "$pid" || return 0
+  done
+  state=$(ps -p "$pid" -o stat= 2>/dev/null) || state=
+  state=${state//[[:space:]]/}
+  printf 'watcher: FAILED - pid %s did not stop within the shutdown window (state=%s)\n' "$pid" "${state:-unknown}" >&2
+  return 1
+}
 
 if [ "$mode" = restart ]; then
   # Home-scoped stop: only the watcher pid recorded in THIS home's lock.
@@ -417,29 +442,23 @@ if [ "$mode" = restart ]; then
       # Wait for it to actually exit before relaunching, so the fresh watcher
       # either takes a released lock or reclaims a now-dead-pid stale lock instead
       # of seeing the dying one as a live holder and no-opping.
-      if fm_session_owner_mode_active "$STATE" &&
-        [ -z "${FM_SESSION_OWNER_ID:-}${FM_BOOTSTRAP_NETWORK_LOCK_GEN:-}" ]; then
-        predecessor_start=$(fm_session_owner_token "$lock_pid") || {
-          echo "watcher: FAILED - could not verify predecessor lifetime" >&2
-          exit 1
-        }
+      if fm_session_owner_mode_active "$STATE"; then
+        predecessor_start=$(fm_session_owner_token "$lock_pid") || predecessor_start=invalid
+        fm_watcher_lock_matches_pid "$STATE" "$WATCH" "$lock_pid" "$FM_HOME" || predecessor_start=invalid
         restart_rc=0
+        stop_rc=0
         trap 'restart_rc=129' HUP
         trap 'restart_rc=143' TERM
         trap 'restart_rc=130' INT
-        if fm_watcher_lock_matches_pid "$STATE" "$WATCH" "$lock_pid" "$FM_HOME" &&
-          kill -TERM "$lock_pid" 2>/dev/null; then
-          while :; do
-            predecessor_status=0
-            fm_session_owner_liveness "$lock_pid" "$predecessor_start" || predecessor_status=$?
-            [ "$predecessor_status" -ne 2 ] || break
-            sleep 0.1
-          done
-        fi
+        stop_watcher_bounded "$lock_pid" "$predecessor_start" || stop_rc=$?
         trap 'handle_attached_signal HUP 129' HUP
         trap 'handle_attached_signal TERM 143' TERM
         trap 'handle_attached_signal INT 130' INT
-        [ "$restart_rc" -eq 0 ] || exit "$restart_rc"
+        [ "$restart_rc" -ne 0 ] || restart_rc=$stop_rc
+        if [ "$restart_rc" -ne 0 ]; then
+          fm_session_mutation_release
+          exit "$restart_rc"
+        fi
       else
         kill -TERM "$lock_pid" 2>/dev/null || true
         i=0
@@ -478,13 +497,23 @@ fi
 unset child
 child_out=
 stop_child() {
-  local pid=${child-${!:-}} rc=0
+  local pid=${child-${!:-}} start rc=0
+  STOP_CHILD_RC=0
   trap '' HUP TERM INT
   if [ -n "$pid" ]; then
-    kill -TERM "$pid" 2>/dev/null || true
-    wait "$pid" 2>/dev/null || rc=$?
+    if fm_session_owner_mode_active "$STATE"; then
+      start=$(fm_session_owner_token "$pid") || start=invalid
+      fm_pid_has_ancestor "$pid" "$ARM_PID" || start=invalid
+      stop_watcher_bounded "$pid" "$start" || rc=$?
+    else
+      kill -TERM "$pid" 2>/dev/null || true
+    fi
+    if [ "$rc" -eq 0 ]; then
+      wait "$pid" 2>/dev/null || STOP_CHILD_RC=$?
+    fi
   fi
   [ -z "$child_out" ] || rm -f "$child_out" 2>/dev/null || true
+  fm_session_mutation_release
   return "$rc"
 }
 
@@ -575,7 +604,7 @@ while :; do
   if healthy_watcher && [ "$HEALTHY_PID" = "$child" ]; then
     cycle_refresh_lock_before
     if ! handling_generation=$(handling_successor_generation); then
-      stop_child || true
+      stop_child || { cycle_log_append 1 none handling-handoff-failed none; exit 1; }
       cycle_log_append 1 none handling-handoff-failed none
       echo "watcher: FAILED - established successor could not inspect handling state"
       exit 1
@@ -604,8 +633,8 @@ while :; do
 done
 
 print_watch_output "$child_out"
-rc=0
-stop_child || rc=$?
+stop_child || { cycle_log_append 1 none confirmation-timeout none; exit 1; }
+rc=$STOP_CHILD_RC
 cycle_log_append "$rc" "$(cycle_signal_name "$rc")" confirmation-timeout none
 echo "watcher: FAILED - no live watcher with a fresh beacon"
 exit 1

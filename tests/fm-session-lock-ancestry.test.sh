@@ -1180,7 +1180,7 @@ SH
 
 test_unbound_watch_arm_holds_claim_until_confirmed() {
   local mode=${1:-confirm} confirm_timeout=10 rc=0 expected_rc=1
-  local home fakebin real_ln real_mv real_touch arm launcher i
+  local home fakebin real_ln real_mv real_touch arm launcher paused_watcher i
   home=$(launch_owner_home "watch-arm-$mode")
   [ "$mode" != timeout ] || confirm_timeout=1
   fakebin=$(fm_fakebin "$home")
@@ -1205,6 +1205,9 @@ if [ "$phase" = beacon ] && [ -e "$FM_HOME/fail-periodic-beacon" ]; then
   exit 1
 fi
 if [ -n "$phase" ]; then
+  if [ "$phase" = singleton ]; then
+    printf '%s\n' "$PPID" > "$FM_HOME/initializing-watcher-pid"
+  fi
   : > "$FM_HOME/watcher-$phase"
   for _ in $(seq 1 200); do
     if [ -e "$FM_HOME/allow-$phase" ]; then
@@ -1244,7 +1247,11 @@ SH
   OWNER_RECORD_PIDS="${OWNER_RECORD_PIDS:-} $launcher"
   owner_fixture_wait "$home/launch-entered"
   if [ "$mode" != confirm ]; then
-    if [ "$mode" = signal ]; then
+    if [ "$mode" = stopped ]; then
+      paused_watcher=$(cat "$home/initializing-watcher-pid")
+      kill -STOP "$paused_watcher" || fail "could not suspend the initializing watcher"
+    fi
+    if [ "$mode" != timeout ]; then
       expected_rc=143
       kill -TERM "$arm" || fail "could not cancel the initializing arm"
     fi
@@ -1266,6 +1273,11 @@ SH
   done
   : > "$home/allow-singleton"
   owner_fixture_wait "$home/watcher-beacon"
+  FM_HOME="$home" FM_BIN="$ROOT/bin" bash -ec '
+    . "$FM_BIN/fm-wake-lib.sh"
+    pid=$(cat "$STATE/.watch.lock/pid")
+    fm_watcher_lock_matches_pid "$STATE" "$FM_BIN/fm-watch.sh" "$pid"
+  ' || fail "the initializing watcher cannot be authenticated for restart"
   for i in $(seq 1 20); do
     assert_absent "$home/state/.lock" "a launch published using the predecessor's beacon"
     sleep 0.05
@@ -1290,8 +1302,8 @@ SH
 }
 
 test_unbound_watch_restart_waits_for_predecessor() {
-  local home fakebin real_mv predecessor arm launcher i
-  home=$(launch_owner_home watch-restart-hold)
+  local mode=${1:-slow} assertions=70 home fakebin real_mv predecessor arm launcher i
+  home=$(launch_owner_home "watch-restart-$mode")
   fakebin=$(fm_fakebin "$home")
   real_mv=$(command -v mv)
   cat > "$fakebin/mv" <<'SH'
@@ -1320,6 +1332,10 @@ SH
     sleep 0.05
   done
   assert_absent "$home/state/.lock.acquire" "predecessor held its startup claim into the poll cycle"
+  if [ "$mode" = stopped ]; then
+    kill -STOP "$predecessor" || fail "could not suspend the predecessor"
+    assertions=15
+  fi
   FM_HOME="$home" FM_POLL=1 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
     "$ROOT/bin/fm-watch-arm.sh" --restart > "$home/arm.out" 2>&1 &
   arm=$!
@@ -1333,7 +1349,7 @@ SH
   launcher=$!
   OWNER_RECORD_PIDS="${OWNER_RECORD_PIDS:-} $launcher"
   owner_fixture_wait "$home/launch-entered"
-  for i in $(seq 1 70); do
+  for i in $(seq 1 "$assertions"); do
     assert_absent "$home/state/.lock" "a launch published before the signaled predecessor finished cleanup"
     sleep 0.1
   done
@@ -1343,7 +1359,7 @@ SH
   wait "$predecessor" || [ "$?" -eq 1 ] || fail "predecessor failed to stop: $(cat "$home/predecessor.out")"
   kill -TERM "$arm" 2>/dev/null || true
   wait "$arm" || [ "$?" -eq 143 ] || fail "restart failed after the predecessor stopped: $(cat "$home/arm.out")"
-  pass "session lock: a launch waits for predecessor cleanup across a slow watcher restart"
+  pass "session lock: a launch waits for predecessor cleanup across a $mode watcher restart"
 }
 
 # The worker identity is readable state; only the worker's own descendants may
@@ -1413,6 +1429,8 @@ if command -v node >/dev/null 2>&1 && [ "$(uname -s)" = Linux ]; then
   test_unbound_watch_arm_holds_claim_until_confirmed
   test_unbound_watch_arm_holds_claim_until_confirmed signal
   test_unbound_watch_arm_holds_claim_until_confirmed timeout
+  test_unbound_watch_arm_holds_claim_until_confirmed stopped
   test_unbound_watch_restart_waits_for_predecessor
+  test_unbound_watch_restart_waits_for_predecessor stopped
   test_network_worker_identity_requires_worker_ancestry
 fi

@@ -391,6 +391,7 @@ fleet_sync() (
       fleet_sync_relay_all_output "$tmp"
       echo "FLEET_SYNC: fleet: skipped: bootstrap refresh timed out (timeout=${timeout}s elapsed=${elapsed}s)"
       rm -f "$tmp"
+      [ -z "${FM_BOOTSTRAP_NETWORK_LOCK_GEN:-}" ] || return 124
       return 0
     fi
     sleep 1
@@ -1708,6 +1709,7 @@ if network_phase; then
 fi
 local_phase && detect_local_config
 
+fleet_sync_rc=0
 if [ "${FM_BOOTSTRAP_DETECT_ONLY:-0}" != 1 ]; then
   # secondmate_sync consumes SECONDMATE_RESPAWNED_IDS from the liveness sweep, so
   # those two always run together in the same phase. Clone refresh does not
@@ -1720,13 +1722,14 @@ if [ "${FM_BOOTSTRAP_DETECT_ONLY:-0}" != 1 ]; then
       (
         if fm_session_owner_mode_active "$STATE"; then network_mutation_authorized || exit 0; fi
         __fm_timing_stamp=$(fm_timing_now_ms)
-        fleet_sync
+        fleet_sync || fleet_sync_rc=$?
         fm_timing_record phase fleet-sync "$__fm_timing_stamp"
+        exit "$fleet_sync_rc"
       ) >"$fleet_sync_out" 2>&1 &
       fleet_sync_pid=$!
     else
       __fm_timing_stamp=$(fm_timing_now_ms)
-      fleet_sync
+      fleet_sync || fleet_sync_rc=$?
       fm_timing_record phase fleet-sync "$__fm_timing_stamp"
     fi
   fi
@@ -1750,7 +1753,7 @@ if [ "${FM_BOOTSTRAP_DETECT_ONLY:-0}" != 1 ]; then
   # x_mode_setup writes local Relay artifacts only and never leaves the machine.
   local_phase && x_mode_setup
   if [ -n "$fleet_sync_pid" ]; then
-    wait "$fleet_sync_pid" || true
+    wait "$fleet_sync_pid" || fleet_sync_rc=$?
     cat "$fleet_sync_out"
     rm -f "$fleet_sync_out"
   fi
@@ -1762,4 +1765,5 @@ if [ "${FM_BOOTSTRAP_DETECT_ONLY:-0}" != 1 ]; then
   fi
 fi
 local_phase && secondmate_handoff_detect
+[ "$fleet_sync_rc" -ne 124 ] || exit 124
 exit 0

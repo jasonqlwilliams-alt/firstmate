@@ -1231,7 +1231,7 @@ test_summary_publishes_before_a_sweep_exhausts_its_deadline
 # claim can be reclaimed. Recovered terminal servers survive sweep cleanup.
 test_continuing_sweep_cannot_outlive_its_claim() {
   local rec home root log daemon daemon_state deadline summary_sleep summary_limit clone object i budget began elapsed herdr_pid_file
-  local cases=(inner outer)
+  local cases=(inner outer fleet)
   rec=$(new_world continuing-sweep-claim)
   IFS='|' read -r home root log <<< "$rec"
   mkdir -p "$home/config"
@@ -1259,6 +1259,16 @@ printf '%s\n' "$$" > "$FM_HOME/refresh-pid"
 exec sleep 30
 SH
   chmod +x "$home/hold-maintenance"
+  mkdir -p "$home/projects"
+  unlink "$root/bin/fm-fleet-sync.sh"
+  cat > "$root/bin/fm-fleet-sync.sh" <<'SH'
+#!/bin/bash
+set -m
+"$FM_HOME/hold-maintenance" &
+wait "$!"
+SH
+  printf '#!/bin/sh\nexit 0\n' > "$root/bin/gh"
+  chmod +x "$root/bin/fm-fleet-sync.sh" "$root/bin/gh"
   if command -v jq >/dev/null 2>&1; then
     cat > "$root/bin/herdr" <<'SH'
 #!/bin/bash
@@ -1280,6 +1290,9 @@ SH
   fi
   cat > "$root/bin/fm-bootstrap.sh" <<'SH'
 #!/bin/bash
+if [ "${FM_FAKE_CLONE_REFRESH:-}" = fleet ]; then
+  PATH="${0%/*}:$PATH" exec "$FM_TEST_REPO_ROOT/bin/fm-bootstrap.sh"
+fi
 if [ -n "${FM_FAKE_HERDR_PID_FILE:-}" ]; then
   . "$FM_TEST_REPO_ROOT/bin/fm-backend.sh"
   fm_backend_source herdr &&
@@ -1337,6 +1350,10 @@ SH
       [ ! -x "$root/bin/herdr" ] || herdr_pid_file="$home/herdr-pid"
     fi
     clone=group
+    if [ "$deadline" = fleet ]; then
+      clone=fleet
+      budget=12
+    fi
     if [ "$deadline" = maintenance ]; then
       clone="$home/clone"
       git init -q "$clone" || fail 'could not create the clone refresh fixture'
@@ -1361,6 +1378,7 @@ SH
     began=$SECONDS
     FM_HOME="$home" FM_ROOT_OVERRIDE="$root" FM_STARTUP_NETWORK_TIMEOUT="$budget" FM_HOME_SUMMARY_TIMEOUT="$summary_limit" \
       FM_TEST_REPO_ROOT="$ROOT" FM_FAKE_HERDR_PID_FILE="$herdr_pid_file" \
+      FM_FLEET_SYNC_BOOTSTRAP_TIMEOUT=2 \
       FM_FAKE_SUMMARY_SLEEP="$summary_sleep" FM_FAKE_CLONE_REFRESH="$clone" \
       fm_test_run_fixture "$root/bin/fm-session-launch.sh" -- "$home/owner" \
       || fail "the $deadline timeout launch fixture failed"
@@ -1388,13 +1406,18 @@ SH
       [ "$elapsed" -ge "$((budget + 1))" ] &&
         [ "$elapsed" -lt "$((summary_sleep + budget))" ] \
         || fail "successor acquired after ${elapsed}s, outside the aggregate deadline window"
-    else
+    elif [ "$deadline" != fleet ]; then
       [ "$elapsed" -ge "$budget" ] && [ "$elapsed" -le "$((budget + 5))" ] \
         || fail "successor acquired after ${elapsed}s, outside the $deadline network deadline window"
     fi
     run_stage "$home" "$root" wait 15 >/dev/null || fail "the $deadline timeout sweep never settled"
     [ "$(sed -n 's/^state=//p' "$home/state/.startup-network.status")" = timeout ] \
       || fail "the sweep did not reach its $deadline timeout"
+    if [ "$deadline" = fleet ]; then
+      [ "$elapsed" -lt "$budget" ] || fail "the clone-refresh timeout waited for the network deadline"
+      assert_grep 'bootstrap refresh timed out (timeout=2s' "$home/state/.startup-network.report" \
+        'the real bootstrap clone-refresh timeout did not fire'
+    fi
   done
 
   FM_HOME="$home" FM_ROOT_OVERRIDE="$root" FM_FAKE_DAEMON=1 \
