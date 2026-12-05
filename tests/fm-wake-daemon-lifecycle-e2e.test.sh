@@ -58,7 +58,8 @@ ack_handled_wakes() {  # <state> <drain-stderr>
 }
 
 # --- Phase 1: routine self-handled, queued; terminal caught after restart ---
-test_routine_then_terminal_after_restart() {
+test_routine_then_terminal_after_restart() (
+  fm_daemon_target_harness() { printf 'opencode'; }
   local dir state fakebin out drain_out drain_err status_file
   dir=$(make_supercase wd-lifecycle)
   state="$dir/state"
@@ -116,7 +117,7 @@ test_routine_then_terminal_after_restart() {
   [ "$(grep -c '\[ENTER\]' "$sent")" -eq 1 ] || fail "buffered digest was not submitted exactly once"
   [ ! -s "$state/.subsuper-escalations" ] || fail "buffer not cleared after a successful flush"
   pass "lifecycle: routine self-handles, terminal survives a watcher restart, buffers once, no dup, injects once"
-}
+)
 
 # --- Phase 2: stale working-pane transient -> persistent -> resumed ----------
 test_stale_pane_transient_persistent_resume() {

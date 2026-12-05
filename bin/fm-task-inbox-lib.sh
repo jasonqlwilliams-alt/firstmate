@@ -351,9 +351,6 @@ fm_task_inbox_doorbell_line() {  # <record-path> [harness]
 fm_task_inbox_ring() {  # <backend> <target> <record-path> [expected-label] [harness] [meta] [deadline-ms] [expected-home]
   local harness
   harness=$(_fm_control_write_family "${5:-}")
-  if [ -n "${7:-}" ]; then
-    declare -F fm_monotonic_ms >/dev/null || . "$_FM_TASK_INBOX_LIB_DIR/fm-timeout-lib.sh" || return 1
-  fi
   fm_control_with_input_lock "${6:-}" "$1" "$2" "${5:-}" \
     _fm_task_inbox_ring "$1" "$2" "$3" "${4:-}" "$harness" "${7:-}" "${8:-}"
 }

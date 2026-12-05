@@ -1103,6 +1103,15 @@ fm_backend_composer_classify_snapshot() {  # <backend> <target> [fit-text]
   esac
 }
 
+fm_backend_pane_foreground_pids() {  # <backend> <target>
+  fm_backend_source "$1" || return 1
+  case "$1" in
+    tmux) fm_backend_tmux_foreground_pids "$2" ;;
+    herdr) fm_backend_herdr_foreground_pids "$2" ;;
+    *) return 1 ;;
+  esac
+}
+
 fm_backend_run_timed() (  # <milliseconds> <backend-function> [args...]
   local limit_ms=$1
   shift

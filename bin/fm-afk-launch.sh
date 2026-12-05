@@ -233,9 +233,9 @@ fm_afk_launch_confirm() {
 
 # The command run inside the created terminal. Real launch runs the shared
 # daemon entry; a test overrides it with a harmless placeholder.
-fm_afk_launch_entry_cmd() {  # <captain-target> <captain-backend> <captain-harness>
-  printf 'exec env FM_HOME=%q FM_SUPERVISOR_TARGET=%q FM_SUPERVISOR_BACKEND=%q FM_DAEMON_PRIMARY_HARNESS=%q %q' \
-    "$FM_HOME" "$1" "$2" "$3" "${FM_AFK_LAUNCH_ENTRY:-$FM_ROOT/bin/fm-afk-start.sh}"
+fm_afk_launch_entry_cmd() {  # <captain-target> <captain-backend>
+  printf 'exec env FM_HOME=%q FM_SUPERVISOR_TARGET=%q FM_SUPERVISOR_BACKEND=%q %q' \
+    "$FM_HOME" "$1" "$2" "${FM_AFK_LAUNCH_ENTRY:-$FM_ROOT/bin/fm-afk-start.sh}"
 }
 
 fm_afk_launch_record_write() {  # <backend> <target> <extra>
@@ -464,8 +464,8 @@ fm_afk_launch_restore_backup() {  # <backup> <had-afk>
 # (so the daemon can inject into the captain pane, which lives there). A
 # dedicated background workspace (--no-focus) holds exactly one tab/pane; it
 # never touches the captain's active tab. Prints the record line on success.
-fm_afk_launch_create_herdr() {  # <captain-target> <captain-harness>
-  local captain_target=$1 captain_harness=$2 session out wsid pane cmd label recovered create_result
+fm_afk_launch_create_herdr() {  # <captain-target>
+  local captain_target=$1 session out wsid pane cmd label recovered create_result
   session=${captain_target%%:*}
   if [ -z "$session" ] || [ "$session" = "$captain_target" ]; then
     fm_afk_launch_log "cannot derive herdr session from captain target '$captain_target'"
@@ -496,7 +496,7 @@ fm_afk_launch_create_herdr() {  # <captain-target> <captain-harness>
     }
     IFS=$'\t' read -r wsid pane <<< "$recovered"
   fi
-  cmd=$(fm_afk_launch_entry_cmd "$captain_target" herdr "$captain_harness")
+  cmd=$(fm_afk_launch_entry_cmd "$captain_target" herdr)
   if ! fm_afk_launch_record_write herdr "$session:$pane" "$wsid"; then
     fm_afk_launch_log "failed to persist herdr daemon terminal record; closing $session:$pane"
     fm_afk_launch_close_terminal herdr "$session:$pane"
@@ -516,12 +516,12 @@ fm_afk_launch_create_herdr() {  # <captain-target> <captain-harness>
 # Launch the daemon in a detached tmux session (never a split-window in the
 # captain's window). tmux pane ids are server-global, so the daemon reaches the
 # captain pane by its %id from this separate session.
-fm_afk_launch_create_tmux() {  # <captain-target> <captain-harness>
-  local captain_target=$1 captain_harness=$2 session cmd hash nonce
+fm_afk_launch_create_tmux() {  # <captain-target>
+  local captain_target=$1 session cmd hash nonce
   hash=$(printf '%s' "$FM_HOME" | cksum | cut -d' ' -f1)
   nonce="$$-${RANDOM:-0}-$(date '+%s')"
   session="fm-afk-daemon-$hash-$nonce"
-  cmd=$(fm_afk_launch_entry_cmd "$captain_target" tmux "$captain_harness")
+  cmd=$(fm_afk_launch_entry_cmd "$captain_target" tmux)
   if ! fm_afk_launch_record_write tmux "$session" ""; then
     fm_afk_launch_log "failed to persist planned tmux daemon session '$session'"
     return 1
@@ -538,10 +538,9 @@ fm_afk_launch_create_tmux() {  # <captain-target> <captain-harness>
 }
 
 fm_afk_launch_start() {
-  local captain_target captain_backend captain_harness backup artifact had_afk=0 result
+  local captain_target captain_backend backup artifact had_afk=0 result
   fm_afk_launch_catchup_pending && return 1
-  captain_harness=$(fm_afk_launch_primary_harness)
-  fm_afk_launch_daemon_allowed "$captain_harness" || return 1
+  fm_afk_launch_daemon_allowed "$(fm_afk_launch_primary_harness)" || return 1
   fm_afk_launch_record_require || return 1
   # Capture the captain pane FIRST, before creating anything.
   captain_target=$(discover_supervisor_target) || {
@@ -592,8 +591,8 @@ fm_afk_launch_start() {
 
   if [ "$result" -eq 0 ]; then
     case "$captain_backend" in
-      herdr) fm_afk_launch_create_herdr "$captain_target" "$captain_harness"; result=$? ;;
-      tmux)  fm_afk_launch_create_tmux "$captain_target" "$captain_harness"; result=$? ;;
+      herdr) fm_afk_launch_create_herdr "$captain_target"; result=$? ;;
+      tmux)  fm_afk_launch_create_tmux "$captain_target"; result=$? ;;
       *)
         fm_afk_launch_log "no non-visible daemon-launch primitive for backend '$captain_backend' yet (supported: herdr, tmux)"
         result=1

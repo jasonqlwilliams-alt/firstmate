@@ -2306,6 +2306,16 @@ fm_backend_herdr_pane_process_state() {  # <session> <pane_id>
   printf '%s' "$verdict"
 }
 
+fm_backend_herdr_foreground_pids() {  # <target>
+  local info
+  fm_backend_herdr_parse_target "$1" || return 1
+  info=$(fm_backend_herdr_cli "$FM_BACKEND_HERDR_SESSION" pane process-info --pane "$FM_BACKEND_HERDR_PANE") || return 1
+  printf '%s\n' "$info" | jq -er --arg pane "$FM_BACKEND_HERDR_PANE" '
+    .result | select(.type == "pane_process_info") | .process_info
+    | select(.pane_id == $pane) | .foreground_processes[]
+    | .pid | select(type == "number" and . > 1 and floor == .)'
+}
+
 # fm_backend_herdr_pane_process_state_sample: one instantaneous observation
 # for fm_backend_herdr_pane_process_state, which owns the verdict contract and
 # the settle retry.

@@ -889,7 +889,6 @@ else
       exit 1
     fi
     remote_completion_unknown=0
-    remote_usage_refused=0
     REMOTE_SEND_ARGS=("$TARGET_REMOTE_ID" "$MESSAGE" "${FIRE_AND_FORGET_ID:+fire-and-forget}" "$FM_SEND_REMOTE_BUDGET")
     # Each transport attempt is bounded by FM_SEND_REMOTE_BUDGET seconds.
     # fm_run_timed's 124 means the attempt was killed at the bound with remote
@@ -900,6 +899,7 @@ else
     # stays safe because the remote enqueue deduplicates.)
     while :; do
       remote_rc=0
+      remote_usage_refused=0
       remote_output=$(fm_run_timed "$FM_SEND_REMOTE_BUDGET" "$SCRIPT_DIR/fm-on.sh" "$TARGET_REMOTE_ID" \
         fm-remote-secondmate-control.sh send "${REMOTE_SEND_ARGS[@]}" < /dev/null) || remote_rc=$?
       if [ "$remote_rc" -eq 2 ]; then

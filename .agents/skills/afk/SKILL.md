@@ -109,6 +109,7 @@ injection, dispatched through `bin/fm-backend.sh` for the supervisor's own
 backend (tmux or herdr; see "Auto-discovered supervisor pane" below):
 
 - **Primary-pane busy guard** - `pane_is_busy` trusts Herdr native `busy` when available, otherwise matches rendered output against only the detected primary harness's signature.
+  The daemon resolves the harness from the selected pane's foreground processes and defers if it cannot identify the harness.
   This narrow delivery guard never classifies a recorded worker task and never uses a global union of vendor patterns.
 - **Composer-state guard** - `inject_msg` reads the full `empty`/`pending`/`pending-unproven`/`unknown` verdict from `fm_backend_composer_state` and injects only when it is affirmatively `empty`.
   Every other or future verdict defers, including an unreadable pane, ambiguous geometry, a blank unidentified row, and a bare shell prompt left after the agent exits.
@@ -118,7 +119,8 @@ backend (tmux or herdr; see "Auto-discovered supervisor pane" below):
 - **Claude primary** - when the detected primary harness is Claude, the composer read is the guarded Claude reader (`fm_backend_guarded_composer_state` with automatic input) and the submit uses the Claude mode, so the injection needs a complete empty Claude composer frame before typing and a frame holding exactly the digest before each Enter, and it refuses Claude's background-tasks exit confirmation.
   The primary pane has no task lifecycle lock, so none is taken; a refusal keeps the digest buffered like any other deferral.
 
-A busy primary pane, or any composer verdict other than `empty`, defers the injection; the buffered escalation survives in `state/.subsuper-escalations` and is retried on the next housekeeping tick.
+A busy primary pane or a refused pre-Enter proof keeps the escalation buffered in `state/.subsuper-escalations` for retry.
+If Enter reaches Claude and delivery is unconfirmed, the daemon logs the outcome, consumes the batch, and begins the next digest with a delivery note.
 In afk mode the composer guard is belt-and-suspenders (no human is typing), but it protects against the race window between the captain returning and their message landing, a dead shell, and the daemon's own previous injection sitting unsent.
 
 **Max-defer escape (the daemon must never silently wedge).**

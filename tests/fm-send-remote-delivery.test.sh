@@ -314,11 +314,14 @@ test_remote_steer_lands_in_remote_inbox() {
 test_remote_send_uses_legacy_wire_after_usage_refusal() {
   local mode dir fb home rhome ssh_log rc out recs pend corr
   local -a args
-  for mode in reply after-loss refusing; do
+  for mode in reply after-loss refusing unwritable; do
     dir="$TMP_ROOT/remote-legacy-$mode"; mkdir -p "$dir"
     fb=$(make_stubs "$dir"); ssh_log="$dir/ssh.log"
     rhome=$(setup_remote_secondmate_home "legacy-$mode")
     home=$(setup_remote_parent_home "legacy-$mode" "$rhome")
+    if [ "$mode" = unwritable ]; then
+      : > "$rhome/state/parent-route/rsm.inbox"
+    fi
     args=(rsm)
     [ "$mode" != after-loss ] || args+=(--fire-and-forget 0123456789abcdef)
     rc=0
@@ -326,6 +329,13 @@ test_remote_send_uses_legacy_wire_after_usage_refusal() {
       "$SEND" "${args[@]}" 'steer during upgrade' 2>&1) || rc=$?
     recs=$(remote_inbox_records "$rhome")
     pend=$(pending_record "$home")
+    if [ "$mode" = unwritable ]; then
+      expect_code 1 "$rc" "a legacy retry with an unwritable inbox must fail: $out"
+      assert_contains "$out" 'steering-inbox record could not be written' 'the legacy retry did not attempt enqueue'
+      [ "$(cat "$ssh_log.count")" = 2 ] || fail 'a rejected enqueue retried after the legacy attempt'
+      [ -z "$pend" ] || fail 'the rejected enqueue retained a pending reply'
+      continue
+    fi
     if [ "$mode" = refusing ]; then
       expect_code 1 "$rc" "a second usage refusal must stay a failure: $out"
       [ "$(cat "$ssh_log.count")" = 2 ] || fail 'a second usage refusal must stop the compatibility retry'

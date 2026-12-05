@@ -250,7 +250,7 @@ unit_relative_paths_are_absolute_before_daemon_launch() {
   rm -rf "$root"
 }
 
-unit_detached_launch_carries_captain_harness() {
+unit_detached_launch_carries_selected_target() {
   local st backend target
   for backend in tmux herdr; do
     st=$(mktemp -d "${TMPDIR:-/tmp}/fm-afk-launch-harness.XXXXXX")
@@ -259,7 +259,8 @@ unit_detached_launch_carries_captain_harness() {
     cat > "$st/entry" <<'SH'
 #!/usr/bin/env bash
 [ -z "${CLAUDECODE:-}" ] || exit 1
-printf '%s\n' "${FM_DAEMON_PRIMARY_HARNESS:-missing}" > "$FM_HOME/harness"
+printf '%s %s\n' "$FM_SUPERVISOR_BACKEND" "$FM_SUPERVISOR_TARGET" > "$FM_HOME/target"
+[ -z "${FM_DAEMON_PRIMARY_HARNESS:-}" ]
 SH
     chmod +x "$st/entry"
     case "$backend" in tmux) target=captain:0 ;; herdr) target=lab:captain ;; esac
@@ -279,10 +280,10 @@ SH
       }
       fm_afk_launch_commit_terminal() { return 0; }
       fm_afk_launch_main start
-    ' _ "$LAUNCH" && [ "$(cat "$st/harness" 2>/dev/null)" = claude ]; then
-      pass "$backend detached launch: child receives the launching Claude identity"
+    ' _ "$LAUNCH" && [ "$(cat "$st/target" 2>/dev/null)" = "$backend $target" ]; then
+      pass "$backend detached launch: child receives the selected supervisor target"
     else
-      fail "$backend detached launch: child did not receive the launching Claude identity"
+      fail "$backend detached launch: child did not receive the selected supervisor target"
     fi
     rm -rf "$st"
   done
@@ -527,7 +528,7 @@ unit_herdr_partial_create_recovery() {
       fi
     }
     fm_afk_launch_record_write() { printf "%s:%s:%s" "$1" "$2" "$3" > "$RECORDED"; }
-    fm_afk_launch_create_herdr lab:captain claude
+    fm_afk_launch_create_herdr lab:captain
   ' _ "$LAUNCH"
   if [ "$(cat "$recorded" 2>/dev/null || true)" = "herdr:lab:pane-exact:ws-partial" ]; then
     pass "herdr create: malformed response recovers durable exact ownership"
@@ -554,7 +555,7 @@ unit_herdr_error_with_exact_ids_closes_exact() {
       fi
       return 2
     }
-    ! fm_afk_launch_create_herdr lab:captain claude
+    ! fm_afk_launch_create_herdr lab:captain
   ' _ "$LAUNCH"
   if [ "$(cut -f2 "$st/state/.afk-daemon-terminal" 2>/dev/null || true)" = "lab:pane-exact" ]; then
     pass "herdr create error: unconfirmed exact id is persisted for reconciliation"
@@ -583,7 +584,7 @@ unit_herdr_run_failure_preserves_unconfirmed_record() {
       fi
       return 2
     }
-    ! fm_afk_launch_create_herdr lab:captain claude
+    ! fm_afk_launch_create_herdr lab:captain
   ' _ "$LAUNCH"
   if [ "$(cut -f2 "$st/state/.afk-daemon-terminal" 2>/dev/null || true)" = "lab:pane-exact" ]; then
     pass "herdr run failure: unconfirmed exact id remains reconcilable"
@@ -797,7 +798,7 @@ unit_tmux_planned_record_and_collision() {
       [ "$1" != kill-session ] || : > "$FM_HOME/killed"
       return 1
     }
-    ! fm_afk_launch_create_tmux captain:0 claude
+    ! fm_afk_launch_create_tmux captain:0
   ' _ "$LAUNCH" && [ ! -e "$st/state/.afk-daemon-terminal" ] && [ ! -e "$st/killed" ]; then
     pass "tmux launch: planned exact target is recorded before creation and removed on failure"
   else
@@ -815,7 +816,7 @@ unit_tmux_planned_record_and_collision() {
       [ "$1" != kill-session ] || : > "$FM_HOME/killed"
       return 1
     }
-    ! fm_afk_launch_create_tmux captain:0 claude
+    ! fm_afk_launch_create_tmux captain:0
   ' _ "$LAUNCH" && [ ! -e "$st/killed" ]; then
     second=$(cat "$st/created-name")
     if [ "$first" != "$second" ]; then
@@ -1171,7 +1172,7 @@ unit_daemon_entry_requires_confirmation
 unit_failed_daemon_launch_preserves_confirmed_record
 unit_stop_archives_the_record_last
 unit_relative_paths_are_absolute_before_daemon_launch
-unit_detached_launch_carries_captain_harness
+unit_detached_launch_carries_selected_target
 unit_fresh_vs_refresh
 unit_stop_ordering
 unit_stop_rejects_reused_pid

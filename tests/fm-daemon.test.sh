@@ -27,8 +27,8 @@ TMP_ROOT=$(fm_test_tmproot fm-daemon-tests)
 # primary's guarded injection requires, so generic cases use a non-Claude
 # primary. Claude injection runs against a real stand-in below, and cases
 # that need another primary set it themselves.
-FM_DAEMON_PRIMARY_HARNESS=opencode
-export FM_DAEMON_PRIMARY_HARNESS
+FM_TEST_DAEMON_HARNESS=opencode
+fm_daemon_target_harness() { printf '%s' "$FM_TEST_DAEMON_HARNESS"; }
 
 test_afk_start_refuses_when_flag_cannot_be_written() {
   local dir state out status
@@ -3170,12 +3170,20 @@ test_daemon_herdr_reused_supervisor_pane() {
     fm_write_meta "$state/old-worker.meta" "window=$target" "backend=herdr" "herdr_terminal_id=term-old-worker"
     afk_enter "$state"
     printf 'fixture escalation\n' > "$state/.subsuper-escalations"
+    ln -s "$(command -v sleep)" "$dir/opencode"
+    "$dir/opencode" 60 &
+    export FM_TEST_SUPERVISOR_PROCESS=$!
     cat > "$dir/fakebin/herdr" <<'SH'
 #!/usr/bin/env bash
 set -eu
 [ "${@: -2:1}" = --session ] && [ "${@: -1}" = supervisor-fixture ] || exit 42
 case "$1 $2" in
   'status --json') printf '%s\n' '{"server":{"running":true}}'; exit 0 ;;
+  'pane process-info')
+    [ "$3:$4" = --pane:w1:p2 ] || exit 42
+    printf '{"result":{"type":"pane_process_info","process_info":{"pane_id":"w1:p2","foreground_processes":[{"pid":%s}]}}}\n' \
+      "$FM_TEST_SUPERVISOR_PROCESS"
+    exit 0 ;;
 esac
 [ "$3" = w1:p2 ] || exit 42
 case "$1 $2" in
@@ -3199,7 +3207,7 @@ SH
       FM_INJECT_CONFIRM_RETRIES=1 FM_INJECT_CONFIRM_SLEEP=0 \
       FM_BACKEND_HERDR_SUBMIT_MIN_SLEEP=0 "$DAEMON" > "$dir/daemon.out" 2>&1 &
     daemon_pid=$!
-    trap 'kill "$daemon_pid" 2>/dev/null || true; wait_for_exit "$daemon_pid" 100 || true' EXIT
+    trap 'kill "$daemon_pid" "$FM_TEST_SUPERVISOR_PROCESS" 2>/dev/null || true; wait_for_exit "$daemon_pid" 100 || true' EXIT
     for ((sample = 0; sample < 150; sample++)); do
       [ -f "$FM_TEST_SUPERVISOR_SENT.enter" ] && [ ! -s "$state/.subsuper-escalations" ] && break
       is_live_non_zombie "$daemon_pid" || break
@@ -3224,7 +3232,7 @@ test_pane_is_busy_herdr_native_busy_state() {
   (
     fm_backend_busy_state() { [ "$1" = herdr ] && [ "$2" = "default:w1:p2" ] || fail "unexpected busy_state args: $1 $2"; printf 'busy'; }
     fm_backend_capture() { fail "capture should not be consulted when busy_state is conclusive"; }
-    FM_STATE_OVERRIDE="$dir/state" FM_DAEMON_PRIMARY_HARNESS=claude pane_is_busy "default:w1:p2" herdr \
+    FM_STATE_OVERRIDE="$dir/state" FM_TEST_DAEMON_HARNESS=claude pane_is_busy "default:w1:p2" herdr \
       || fail "pane_is_busy should report busy from herdr's native busy_state"
   ) || fail "herdr native-busy pane_is_busy subshell failed"
   pass "pane_is_busy: herdr native busy_state='busy' short-circuits without a capture fallback"
@@ -3234,10 +3242,10 @@ test_primary_busy_guard_is_harness_scoped() {
   (
     fm_backend_busy_state() { printf 'unknown'; }
     fm_backend_capture() { printf 'esc interrupt\n'; }
-    if FM_DAEMON_PRIMARY_HARNESS=claude pane_is_busy "default:w1:p2" herdr; then
+    if FM_TEST_DAEMON_HARNESS=claude pane_is_busy "default:w1:p2" herdr; then
       fail "OpenCode's rendered signature must not classify a Claude primary busy"
     fi
-    FM_DAEMON_PRIMARY_HARNESS=opencode pane_is_busy "default:w1:p2" herdr \
+    FM_TEST_DAEMON_HARNESS=opencode pane_is_busy "default:w1:p2" herdr \
       || fail "OpenCode's rendered signature should classify an OpenCode primary busy"
   ) || fail "harness-scoped primary busy guard subshell failed"
   pass "primary busy guard isolates rendered signatures by detected harness"
@@ -3248,7 +3256,7 @@ test_pane_is_busy_defaults_to_tmux_when_backend_omitted() {
   dir=$(make_supercase busy-default-backend)
   fakebin="$dir/fakebin"; capture="$dir/pane.txt"
   printf 'Ctrl+c:cancel\n' > "$capture"
-  PATH="$fakebin:$PATH" FM_FAKE_TMUX_CAPTURE="$capture" FM_STATE_OVERRIDE="$dir/state" FM_DAEMON_PRIMARY_HARNESS=grok pane_is_busy "fakepane" \
+  PATH="$fakebin:$PATH" FM_FAKE_TMUX_CAPTURE="$capture" FM_STATE_OVERRIDE="$dir/state" FM_TEST_DAEMON_HARNESS=grok pane_is_busy "fakepane" \
     || fail "pane_is_busy with no backend arg should still default to tmux"
   pass "pane_is_busy: omitted backend defaults to tmux for Grok's isolated fallback"
 }
@@ -3386,11 +3394,34 @@ test_inject_msg_defers_on_unrecognized_composer_state() {
 # background-tasks exit confirmation or an unsent draft defers with the digest
 # still buffered and no key sent. When the confirmation opens after the digest
 # is typed, the Enter that would confirm it is withheld.
-test_inject_msg_claude_primary_requires_composer_proof() {
-  local dir state socket tmux_bin pane target keys out kind event
+check_unconfirmed_digest() {
+  local fakebin=$1 state=$2 keys=$3 first_event=$4 original rendered
+  [ ! -s "$state/.subsuper-escalations" ] || fail 'the unconfirmed batch stayed buffered'
+  original=$(cat "$keys")
+  PATH="$fakebin:$PATH" escalate_flush "$state" || fail 'flush of the consumed batch failed'
+  [ "$(cat "$keys")" = "$original" ] || fail 'the unconfirmed batch was sent again'
+  escalate_add "$state" "done: following event"
+  PATH="$fakebin:$PATH" escalate_flush "$state" || fail 'the next digest did not submit'
+  escalate_add "$state" "done: third event"
+  PATH="$fakebin:$PATH" escalate_flush "$state" || fail 'the third digest did not submit'
+  rendered=$(tr '\r' '\n' < "$keys")
+  [ "$(printf '%s\n' "$rendered" | grep -Fc "$first_event")" -eq 1 ] \
+    || fail 'the prior event was dropped or replayed'
+  assert_contains "$(printf '%s\n' "$rendered" | sed -n '2p')" \
+    'Delivery of the previous digest was unconfirmed. Supervisor escalate' 'the next digest did not begin with the delivery note'
+  [ "$(printf '%s\n' "$rendered" | grep -Fc 'Delivery of the previous digest was unconfirmed.')" -eq 1 ] \
+    || fail 'the delivery note appeared in multiple digests'
+  [ "$(tr -cd '\r' < "$keys" | wc -c | tr -d ' ')" -eq 3 ] || fail 'expected one Enter for each distinct digest'
+}
+
+test_inject_msg_claude_primary_requires_composer_proof() (
+  # shellcheck source=bin/fm-supervise-daemon.sh
+  . "$DAEMON"
+  local dir state socket tmux_bin pane target keys out kind event LOG
   if ! command -v cc >/dev/null || ! command -v tmux >/dev/null; then echo 'skip: cc or tmux not found'; return 0; fi
   dir="$TMP_ROOT/inject-claude"
   state="$dir/state"
+  LOG="$dir/daemon.log"
   mkdir -p "$state" "$dir/bin"
   tmux_bin=$(command -v tmux)
   socket="fm-daemon-claude-$$"
@@ -3416,9 +3447,9 @@ static void dialog(const char *path) {
 }
 int main(int argc, char **argv) {
   struct termios t; FILE *f; char b[4096] = ""; size_t n = 0; char c;
-  if (argc != 2 && argc != 3) return 2;
+  if (argc < 2 || argc > 4) return 2;
   if (tcgetattr(0, &t) == 0) { t.c_lflag &= ~(ICANON | ECHO); t.c_iflag &= ~ICRNL; tcsetattr(0, TCSANOW, &t); }
-  composer(b);
+  if (argc == 4) dialog(argv[2]); else composer(b);
   while (read(0, &c, 1) == 1) {
     f = fopen(argv[1], "a"); if (!f) return 2; fputc(c, f); fclose(f);
     if (argc == 3) { dialog(argv[2]); continue; }
@@ -3429,20 +3460,33 @@ int main(int argc, char **argv) {
   return 0;
 }
 C
-  cc -o "$dir/claude-stand-in" "$dir/stub.c" || fail 'could not compile the Claude stand-in'
-  printf '#!/usr/bin/env bash\nexec %q -f /dev/null -L %q "$@"\n' "$tmux_bin" "$socket" > "$dir/bin/tmux"
+  cc -o "$dir/claude" "$dir/stub.c" || fail 'could not compile the Claude stand-in'
+  cp "$dir/claude" "$dir/unidentified"
+  {
+    printf '#!/usr/bin/env bash\n'
+    cat <<'SH'
+if [ "${1:-}" = capture-pane ] && [ -n "${FM_TEST_BLIND_KEYS:-}" ] \
+  && [ "$(tr -cd '\r' < "$FM_TEST_BLIND_KEYS")" = $'\r' ]; then
+  exit 1
+fi
+SH
+    printf 'exec %q -f /dev/null -L %q "$@"\n' "$tmux_bin" "$socket"
+  } > "$dir/bin/tmux"
   chmod +x "$dir/bin/tmux"
-  for kind in missing-window empty window-id dialog draft dialog-after-typing; do
+  trap 'PATH="$dir/bin:$PATH" tmux kill-server 2>/dev/null || true' EXIT
+  for kind in missing-window empty window-id dialog draft dialog-after-typing unidentified unconfirmed; do
     keys="$dir/$kind.keys"
     : > "$keys"
     if [ "$kind" = dialog ]; then
       PATH="$dir/bin:$PATH" tmux new-session -d -s "$kind" -x 100 -y 40 \
-        "stty raw -echo; cat '$ROOT/tests/fixtures/claude-exit/background-tasks.screen'; cat > '$keys'"
+        "'$dir/claude' '$keys' '$ROOT/tests/fixtures/claude-exit/background-tasks.screen' initial"
     elif [ "$kind" = dialog-after-typing ]; then
       PATH="$dir/bin:$PATH" tmux new-session -d -s "$kind" -x 100 -y 40 \
-        "'$dir/claude-stand-in' '$keys' '$ROOT/tests/fixtures/claude-exit/background-tasks.screen'"
+        "'$dir/claude' '$keys' '$ROOT/tests/fixtures/claude-exit/background-tasks.screen'"
+    elif [ "$kind" = unidentified ]; then
+      PATH="$dir/bin:$PATH" tmux new-session -d -s "$kind" -x 180 -y 40 "'$dir/unidentified' '$keys'"
     else
-      PATH="$dir/bin:$PATH" tmux new-session -d -s "$kind" -n supervisor -x 180 -y 40 "'$dir/claude-stand-in' '$keys'"
+      PATH="$dir/bin:$PATH" tmux new-session -d -s "$kind" -n supervisor -x 260 -y 40 "'$dir/claude' '$keys'"
     fi
     sleep 0.5
     pane=$(PATH="$dir/bin:$PATH" tmux display-message -p -t "$kind:" '#{pane_id}')
@@ -3464,7 +3508,15 @@ C
     fi
     escalate_add "$state" "$event"
     afk_enter "$state"
-    out=$(PATH="$dir/bin:$PATH" FM_DAEMON_PRIMARY_HARNESS=claude FM_SUPERVISOR_BACKEND=tmux \
+    if [ "$kind" = unconfirmed ]; then
+      export FM_TEST_BLIND_KEYS="$keys" FM_SUPERVISOR_BACKEND=tmux FM_SUPERVISOR_TARGET="$target"
+      PATH="$dir/bin:$PATH" FM_INJECT_CONFIRM_RETRIES=1 escalate_flush "$state" \
+        || fail 'an unconfirmed tmux Enter must consume the batch'
+      unset FM_TEST_BLIND_KEYS
+      check_unconfirmed_digest "$dir/bin" "$state" "$keys" "$event"
+      continue
+    fi
+    out=$(PATH="$dir/bin:$PATH" FM_DAEMON_PRIMARY_HARNESS=opencode CLAUDECODE=1 FM_SUPERVISOR_BACKEND=tmux \
       FM_SUPERVISOR_TARGET="$target" FM_ESCALATE_BATCH_SECS=0 escalate_flush "$state" 2>&1) || true
     case "$kind" in
       empty|window-id)
@@ -3480,15 +3532,88 @@ C
         [ "$(tr -cd '\r' < "$keys" | wc -c | tr -d ' ')" = 0 ] || fail 'an Enter reached the exit confirmation opened after typing'
         [ -s "$state/.subsuper-escalations" ] || fail 'the withheld digest was not kept buffered'
         ;;
+      unidentified)
+        [ ! -s "$keys" ] || fail 'an unidentified supervisor received input'
+        [ -s "$state/.subsuper-escalations" ] || fail 'the unidentified supervisor lost the digest'
+        assert_contains "$(cat "$LOG")" 'verify FM_SUPERVISOR_TARGET' 'the harness refusal had no actionable log'
+        ;;
       *)
         [ ! -s "$keys" ] || fail "Claude primary $kind received input: $(cat "$keys")"
         [ -s "$state/.subsuper-escalations" ] || fail "Claude primary $kind lost the buffered digest"
         ;;
     esac
   done
-  PATH="$dir/bin:$PATH" tmux kill-server 2>/dev/null || true
   pass "inject_msg: a Claude primary needs a proven-empty composer frame and defers on its exit dialog or a draft"
-}
+)
+
+test_herdr_claude_flush_retains_only_pre_enter_deferrals() (
+  # shellcheck source=bin/fm-supervise-daemon.sh
+  . "$DAEMON"
+  local dir state LOG
+  dir=$(make_supercase herdr-claude-flush)
+  state="$dir/state"
+  LOG="$dir/daemon.log"
+  ln -s "$(command -v sleep)" "$dir/claude"
+  "$dir/claude" 60 &
+  export FM_TEST_HERDR_AGENT_PID=$!
+  trap 'kill "$FM_TEST_HERDR_AGENT_PID" 2>/dev/null || true' EXIT
+  export FM_TEST_HERDR_FIXTURE="$dir" FM_SUPERVISOR_BACKEND=herdr FM_SUPERVISOR_TARGET=away-fixture:p1
+  export FM_INJECT_CONFIRM_RETRIES=1 FM_INJECT_CONFIRM_SLEEP=0 FM_BACKEND_HERDR_SUBMIT_MIN_SLEEP=0
+  cat > "$dir/fakebin/herdr" <<'SH'
+#!/usr/bin/env bash
+set -eu
+fixture=$FM_TEST_HERDR_FIXTURE
+case "$1 $2" in
+  'status --json') printf '%s\n' '{"server":{"running":true}}' ;;
+  'pane get') printf '%s\n' '{"result":{"pane":{"pane_id":"p1","terminal_id":"term-p1"}}}' ;;
+  'pane process-info')
+    [ "$3:$4" = --pane:p1 ] || exit 1
+    printf '{"result":{"type":"pane_process_info","process_info":{"pane_id":"p1","foreground_processes":[{"pid":%s}]}}}\n' \
+      "$FM_TEST_HERDR_AGENT_PID" ;;
+  'pane read')
+    text=$(cat "$fixture/draft" 2>/dev/null || true)
+    printf '────────────────────────\n❯ %s\n────────────────────────\n' "$text" ;;
+  'pane send-text')
+    printf '%s' "$4" > "$fixture/draft"
+    printf '%s' "$4" >> "$fixture/keys" ;;
+  'pane send-keys')
+    [ "$4" = enter ] || exit 1
+    printf '\r' >> "$fixture/keys"
+    : > "$fixture/draft"
+    : > "$fixture/entered" ;;
+  'agent get')
+    status=idle
+    if [ -f "$fixture/entered" ]; then
+      rm -f "$fixture/entered"
+      [ "${FM_TEST_HERDR_READBACK:-}" != after ] || sleep 8
+      status=working
+    elif [ -s "$fixture/draft" ] && [ "${FM_TEST_HERDR_READBACK:-}" = before ]; then
+      sleep 8
+    fi
+    printf '{"result":{"agent":{"agent":"claude","agent_status":"%s"}}}\n' "$status" ;;
+  *) exit 1 ;;
+esac
+SH
+  chmod +x "$dir/fakebin/herdr"
+  afk_enter "$state"
+  escalate_add "$state" "done: withheld event"
+  if PATH="$dir/fakebin:$PATH" FM_TEST_HERDR_READBACK=before escalate_flush "$state"; then
+    fail 'Herdr status failure before Enter should defer'
+  fi
+  assert_contains "$(cat "$dir/keys")" 'withheld event' 'the pre-Enter fixture never typed the digest'
+  [ -z "$(tr -cd '\r' < "$dir/keys")" ] || fail 'Herdr received Enter after the pre-Enter status failure'
+  assert_contains "$(cat "$state/.subsuper-escalations")" 'withheld event' 'the pre-Enter deferral lost the batch'
+  : > "$dir/draft"
+  : > "$dir/keys"
+  PATH="$dir/fakebin:$PATH" escalate_flush "$state" || fail 'the deferred Herdr digest did not retry'
+  : > "$dir/keys"
+  escalate_add "$state" "done: uncertain Herdr event"
+  PATH="$dir/fakebin:$PATH" FM_TEST_HERDR_READBACK=after escalate_flush "$state" \
+    || fail 'an unconfirmed Herdr Enter should consume the batch'
+  assert_contains "$(cat "$LOG")" 'inject delivery unconfirmed after Enter' 'uncertain delivery was not logged'
+  check_unconfirmed_digest "$dir/fakebin" "$state" "$dir/keys" 'uncertain Herdr event'
+  pass 'Herdr keeps a pre-Enter deferral and never repeats an unconfirmed submission'
+)
 
 test_afk_start_refuses_when_flag_cannot_be_written
 test_afk_start_ignores_stale_pidfile_without_lock
@@ -3634,3 +3759,4 @@ test_inject_msg_herdr_submits_through_backend_dispatch
 test_inject_msg_defers_on_dead_shell_unknown
 test_inject_msg_defers_on_unrecognized_composer_state
 test_inject_msg_claude_primary_requires_composer_proof
+test_herdr_claude_flush_retains_only_pre_enter_deferrals

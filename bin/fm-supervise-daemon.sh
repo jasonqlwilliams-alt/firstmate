@@ -737,24 +737,19 @@ mark_escalated_seen() {  # <state> <captured-endpoint-file>
 # harness selects exactly one signature, so output from another harness cannot
 # make the primary read busy.
 #
-# Resolved lazily and memoized: harness detection walks process ancestry, which
-# is too heavy to pay on every source of this library (the unit tests and the
-# launcher source it purely for its pure functions).
-fm_daemon_primary_harness() {
-  if [ -z "${FM_DAEMON_PRIMARY_HARNESS:-}" ]; then
-    FM_DAEMON_PRIMARY_HARNESS=$("$FM_DAEMON_DIR/fm-harness.sh" 2>/dev/null || printf 'unknown')
-    [ -n "$FM_DAEMON_PRIMARY_HARNESS" ] || FM_DAEMON_PRIMARY_HARNESS=unknown
-  fi
-  printf '%s' "$FM_DAEMON_PRIMARY_HARNESS"
+fm_daemon_target_harness() {  # <target> <backend>
+  local pids
+  pids=$(fm_backend_run_timed "$FM_COMPOSER_CLAUDE_READ_MS" fm_backend_pane_foreground_pids "$2" "$1") || return 1
+  "$FM_DAEMON_DIR/fm-harness.sh" foreground <<< "$pids"
 }
 
-pane_is_busy() {  # <target> [backend]
-  local target=$1 backend=${2:-tmux} native tail40 harness
-  harness=$(fm_daemon_primary_harness)
+pane_is_busy() {  # <target> [backend] [harness]
+  local target=$1 backend=${2:-tmux} native tail40 harness=${3:-}
   native=$(fm_backend_busy_state "$backend" "$target" 2>/dev/null)
   case "$native" in
     busy) return 0 ;;
   esac
+  [ -n "$harness" ] || harness=$(fm_daemon_target_harness "$target" "$backend") || return 1
   tail40=$(fm_backend_capture "$backend" "$target" 40 '' explicit 2>/dev/null) || return 1
   printf '%s' "$tail40" | grep -v '^[[:space:]]*$' | tail -12 \
     | fm_busy_lines_match "$harness"
@@ -799,17 +794,34 @@ escalate_add() {  # <state> <distilled-item>
 # supervisor pane. Returns 0 on successful inject (or empty buffer), non-zero on
 # inject failure (buffer preserved for retry / catch-up).
 escalate_flush() {  # <state>
-  local state=$1 buf item n msg
+  local state=$1 buf n msg rc=0 flush_in_progress=0
   buf="$state/.subsuper-escalations"
   [ -s "$buf" ] || return 0
+  flush_in_progress=1
   n=$(wc -l < "$buf" 2>/dev/null || echo 0)
   # Join buffered items with the literal " | " separator into one digest line.
   msg=$(awk 'NR>1{printf " | "} {printf "%s",$0} END{print ""}' "$buf" 2>/dev/null)
   # Single-line wrapper: no embedded newlines (inject_msg also collapses as a
   # safety net, but keeping the source single-line makes the intent explicit).
   msg=$(printf 'Supervisor escalate (%s event(s)): %s (pre-read; re-arm not needed — watcher daemon-managed)' "$n" "$msg")
-  if inject_msg "$msg" "$state"; then : > "$buf"; rm -f "${buf}.since" "$state/.subsuper-inject-wedged"; return 0; fi
-  return 1
+  if [ -e "${buf}.unconfirmed" ]; then
+    msg="Delivery of the previous digest was unconfirmed. $msg"
+  fi
+  inject_msg "$msg" "$state" || rc=$?
+  case "$rc" in
+    0|2)
+      : > "$buf"
+      rm -f "${buf}.since" "$state/.subsuper-inject-wedged"
+      if [ "$rc" -eq 2 ]; then
+        : > "${buf}.unconfirmed"
+      else
+        rm -f "${buf}.unconfirmed"
+      fi
+      rc=0 ;;
+  esac
+  flush_in_progress=0
+  if [ "${shutdown_pending:-0}" -eq 1 ]; then cleanup; fi
+  return "$rc"
 }
 
 # --- backend-independent active wedge alert ---------------------------------
@@ -1313,10 +1325,8 @@ legacy_tmux_window_for_task() {  # <task-key> <state>
 
 # --- injection --------------------------------------------------------------
 # inject_msg: send one escalation digest to the supervisor pane.
-# Returns 0 on successful inject (or empty buffer), non-zero if the pane is
-# gone, the supervisor is busy, afk is inactive, or the verified submit cannot
-# be confirmed after bounded retries. On non-zero the caller preserves
-# the buffer so the escalation survives for the next cycle or the catch-up flush.
+# Returns 0 for confirmed delivery, 2 for uncertain Claude delivery after
+# Enter, or 1 to defer the digest.
 #
 # Submit model:
 #   - TYPE ONCE, then submit with Enter. Never retype the digest: a swallowed
@@ -1325,41 +1335,44 @@ legacy_tmux_window_for_task() {  # <task-key> <state>
 #   - SUBMIT ACK = the backend submit primitive reports `empty` after Enter.
 #     For tmux that means a cleared composer; for herdr's normal idle-baseline
 #     path it means native agent-state observed a real turn start.
-#     Pending means Enter was swallowed; unknown is treated as undelivered by
-#     this strict daemon path.
 #   - COMPOSER GUARD before typing: if the cursor line already has real content
 #     after dim/faint ghost text and borders are ignored (a human's half-typed
 #     line, or a previous injection's unsent text), defer entirely - injecting
 #     would merge with the human's text.
 inject_msg() {  # <message> [state]
-  local msg=$1 state target backend retries sleep_s verdict composer encoded submit_mode
+  local msg=$1 state target backend harness retries sleep_s verdict composer encoded submit_mode
   state="${2:-$(_state_root)}"
   # (1) Presence-gate: inject ONLY when afk is active. When afk is off, the
   # daemon self-handles and stays quiet; firstmate drives the normal always-on
   # watcher triage. Escalations buffer and survive for the next catch-up flush.
   afk_active "$state" || { log "inject deferred: afk inactive"; return 1; }
+  target="${FM_SUPERVISOR_TARGET:-$FM_SUPERVISOR_TARGET_DEFAULT}"
+  backend="${FM_SUPERVISOR_BACKEND:-tmux}"
+  if [ "$backend" = tmux ]; then
+    fm_backend_source tmux || return 1
+    target=$(fm_backend_tmux_exact_pane "$target" explicit) || return 1
+  else
+    fm_backend_target_exists "$backend" "$target" '' explicit || return 1
+  fi
+  if ! harness=$(fm_daemon_target_harness "$target" "$backend" 2>/dev/null) \
+    || ! harness=$(fm_control_harness_family "$harness"); then
+    log "inject deferred: could not identify the foreground harness in $backend pane $target; verify FM_SUPERVISOR_TARGET or return that pane to Firstmate"
+    return 1
+  fi
   # (2) Single-line digest: collapse any embedded newlines so submission via
   # send-keys + Enter is unambiguous regardless of how the TUI composer treats
   # them. Then use the canonical typed envelope so downstream consumers retain
   # the exact away-supervisor kind without interpreting this payload's prose.
   msg=$(_collapse_newlines "$msg")
   submit_mode=explicit
-  if [ "$(fm_control_harness_family "$(fm_daemon_primary_harness)" 2>/dev/null || true)" = claude ]; then
+  if [ "$harness" = claude ]; then
     submit_mode=claude
     msg=${msg//[[:cntrl:]]/ }
   fi
   fm_operational_input_encode away-supervisor "$msg" encoded || return 1
   msg=$encoded
-  target="${FM_SUPERVISOR_TARGET:-$FM_SUPERVISOR_TARGET_DEFAULT}"
-  backend="${FM_SUPERVISOR_BACKEND:-tmux}"
-  if [ "$submit_mode:$backend" = claude:tmux ]; then
-    fm_backend_source tmux || return 1
-    target=$(fm_backend_tmux_exact_pane "$target" explicit) || return 1
-  else
-    fm_backend_target_exists "$backend" "$target" '' explicit || return 1
-  fi
   # (3) Busy-guard: never inject into an in-use supervisor pane.
-  if pane_is_busy "$target" "$backend"; then
+  if pane_is_busy "$target" "$backend" "$harness"; then
     log "inject deferred: supervisor pane busy (agent mid-turn)"
     return 1
   fi
@@ -1380,15 +1393,18 @@ inject_msg() {  # <message> [state]
     fi
   fi
   # (4) Type the digest ONCE, then submit with Enter (retry Enter only, never
-  # retype) via the shared submit primitive. Success = the backend confirms
-  # submit. An unconfirmed/unknown pane does NOT count as delivered, so the
-  # buffer is preserved (strict) rather than cleared.
+  # retype) via the shared submit primitive.
   # Dispatches through fm_backend_send_text_submit (bin/fm-backend.sh): for
   # backend=tmux this calls fm_backend_tmux_send_text_submit, a verbatim
   # re-export of fm_tmux_submit_core - byte-identical to calling it directly.
   retries=${FM_INJECT_CONFIRM_RETRIES:-$INJECT_CONFIRM_RETRIES_DEFAULT}
   sleep_s=${FM_INJECT_CONFIRM_SLEEP:-$INJECT_CONFIRM_SLEEP_DEFAULT}
   verdict=$(fm_backend_send_text_submit "$backend" "$target" "$msg" "$retries" "$sleep_s" "$sleep_s" '' "$submit_mode")
+  case "$submit_mode:$verdict" in
+    claude:unconfirmed:*|claude:pending)
+      log "inject delivery unconfirmed after Enter (verdict=$verdict)"
+      return 2 ;;
+  esac
   case "$verdict" in
     empty) return 0 ;;
     input-refused) log "inject deferred: supervisor composer not confirmed-empty by Claude's submit guard" ;;
@@ -1782,9 +1798,14 @@ fm_super_main() {
   migrate_watcher_pause_markers "$STATE"
 
   # --- shutdown: flush buffered escalations, reap child, release lock -------
-  local WATCHER_PID="" CUR_TMP=""
+  local WATCHER_PID="" CUR_TMP="" shutdown_pending=0
   cleanup() {
+    if [ "${flush_in_progress:-0}" -eq 1 ]; then
+      shutdown_pending=1
+      return
+    fi
     trap - TERM INT
+    shutdown_pending=0
     wedge_alarm_stop_active_notifier
     escalate_flush "$STATE" 2>/dev/null || true
     if [ -n "${WATCHER_PID:-}" ]; then
