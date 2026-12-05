@@ -24,7 +24,7 @@ run_stop() {
     | if length != 1 then error("expected one unfiled-work Stop command") else .[0] end
   ' "$ROOT/.claude/settings.json") || return 1
   printf '%s\n' '{"hook_event_name":"Stop","session_id":"unfiled-work-test"}' \
-    | env -u FM_STATE_OVERRIDE -u FM_DATA_OVERRIDE -u FM_TURN_GAP_LOG -u TASKS_AXI_BACKEND \
+    | env -u FM_STATE_OVERRIDE -u FM_DATA_OVERRIDE -u FM_CONFIG_OVERRIDE -u FM_TURN_GAP_LOG -u TASKS_AXI_BACKEND \
       -u TASKS_AXI_FILE -u GROK_AGENT -u GROK_HOOK_EVENT \
       HOME="$dir" CLAUDE_PROJECT_DIR="$ROOT" PATH="$dir/fakebin:$PATH" \
       FM_ROOT_OVERRIDE="$dir/root" FM_HOME="$dir/home" \
@@ -137,7 +137,7 @@ test_markdown_sources_and_exclusions() {
   data="$dir/home/data"
   for id in live-task queued-task done-task archived-task cfg-archive default-body custom-body \
     directory-ref helm-mate draft-mate meta-mate extensions handoff remote-secondmates \
-    session-handoffs stow-receipts .hidden indented invalid suffix prefix; do
+    session-handoffs .hidden indented invalid suffix prefix review "review notes"; do
     mkdir "$data/$id"
   done
   for name in captain captain-shared learnings memory-archive projects system-state charter \
@@ -148,6 +148,8 @@ test_markdown_sources_and_exclusions() {
   printf '%s\n' '- helm-mate - charter (home: /x; scope: helm; projects: none; added 2026-12-01)' > "$data/secondmates.md"
   printf 'You are a persistent second mate managed by the main firstmate. Work on your own; do not wait for a human.\n' \
     > "$data/draft-mate/brief.md"
+  cp "$data/draft-mate/brief.md" "$data/preamble-example.md"
+  touch "$data/review.md" "$data/review.md notes.md"
   printf 'kind=secondmate\n' > "$dir/home/state/meta-mate.meta"
   cat >> "$data/backlog.md" <<'MD'
 - [x] finished - inspect data/directory-ref/output.txt and data/standalone.md.
@@ -156,15 +158,19 @@ test_markdown_sources_and_exclusions() {
 - [ ] suffix: - an invalid ID
 - [ ] prefix-other - references data/prefix-more/file.md
 - [x] file-id - records the standalone file by ID
+- [x] longer-references - files only `data/review.md notes.md` and [the report](<data/review notes/report.md>)
 MD
   printf '  Archived body reference to data/default-body/archive.txt\n' >> "$data/done-archive.md"
   printf '[markdown]\narchive = "data/Done #1.md" # historical rows\n' > "$dir/home/.tasks.toml"
   printf '%s\n' '## Archived 2026-12-01' '- [x] cfg-archive - filed earlier' \
     '  Archive body reference to data/custom-body' > "$data/Done #1.md"
-  stop_silently "$dir" "$NOW"
-  stop_silently "$dir" "$DUE"
-  assert_alerts "$dir" 4 data/indented data/invalid data/suffix data/prefix
-  pass "Markdown lookup uses exact IDs and references from active and archived rows"
+  mkdir "$dir/no-tomllib"
+  printf 'raise ImportError("tomllib is unavailable")\n' > "$dir/no-tomllib/tomllib.py"
+  stop_silently "$dir" "$NOW" PYTHONPATH="$dir/no-tomllib"
+  stop_silently "$dir" "$DUE" PYTHONPATH="$dir/no-tomllib"
+  assert_alerts "$dir" 7 data/indented data/invalid data/suffix data/prefix \
+    data/preamble-example.md data/review.md data/review
+  pass "Markdown lookup uses exact IDs and complete references, including configured archives without tomllib"
 }
 
 test_filing_and_disappearance_retire_seen_record() {
@@ -189,7 +195,7 @@ test_filing_and_disappearance_retire_seen_record() {
   pass "after filing or removal, a reappearance starts a new grace period"
 }
 
-test_adapter_is_home_bound_and_deferred() {
+test_adapter_confirms_first_observation() {
   local dir data
   dir=$(make_case adapter)
   data="$dir/home/data"
@@ -199,31 +205,62 @@ test_adapter_is_home_bound_and_deferred() {
 #!/usr/bin/env bash
 printf 'called\n' >> "$FM_HOME/adapter-calls"
 [ "$1" = list ] && [ "$PWD" = "$FM_HOME" ] && [ -z "${TASKS_AXI_FILE+x}" ] || exit 2
-if [ ! -f "$FM_HOME/complete-list" ]; then
+if [ ! -f "$FM_HOME/rows" ]; then
   printf 'count: 1 of 2 total\n'
   exit 0
 fi
-cat <<'ROWS'
-count: 2
-tasks[2]{id,state,kind,repo,title,body,links}:
-  closed-bead,done,task,"-","a title, with commas","a note\ndata/by-body.md",none
-  record,queued,task,"-",body,"","report:data/by-link/report.md"
-ROWS
+count=$(wc -l < "$FM_HOME/rows" | tr -d ' ')
+printf 'count: %s\ntasks[%s]{id,state,kind,repo,title,body,links}:\n' "$count" "$count"
+cat "$FM_HOME/rows"
 ADAPTER
   chmod +x "$dir/fakebin/tasks-axi"
   stop_silently "$dir" "$NOW"
+  assert_absent "$dir/home/adapter-calls" "an empty scan must skip the adapter"
   mkdir "$data/closed-bead" "$data/by-link"
-  touch "$data/loose-bead.md" "$data/by-body.md"
-  stop_silently "$dir" "$NOW"
-  assert_absent "$dir/home/adapter-calls" "empty and fresh scans must skip the adapter"
+  touch "$data/loose-bead.md" "$data/by-body.md" "$data/by-body.md notes.md"
+  stop_silently "$dir" "$NOW" TASKS_AXI_FILE="$dir/other-home.md"
+  assert_absent "$dir/home/state/.unfiled-work-seen" "a partial listing must never start the clock"
+  cat > "$dir/home/rows" <<'ROWS'
+  closed-bead,done,task,"-",closed,"",none
+  linked-notes,queued,task,"-","a title, with commas","a note\n`data/by-body.md notes.md`",none
+  record,queued,task,"-",body,"","report:data/by-link/report.md"
+ROWS
+  stop_silently "$dir" "$((NOW + 1))" TASKS_AXI_FILE="$dir/other-home.md"
+  sed -i.bak '/closed-bead/d' "$dir/home/rows"
   stop_silently "$dir" "$DUE" TASKS_AXI_FILE="$dir/other-home.md"
   assert_alerts "$dir" 0
-
-  touch "$dir/home/complete-list"
   stop_silently "$dir" "$((DUE + 1))" TASKS_AXI_FILE="$dir/other-home.md"
-  assert_equals 2 "$(wc -l < "$dir/home/adapter-calls" | tr -d ' ')" "wrong number of adapter queries"
-  assert_alerts "$dir" 1 data/loose-bead.md
-  pass "an overdue entry queries the owning adapter and a partial listing cannot trigger alerts"
+  assert_alerts "$dir" 2 data/loose-bead.md data/by-body.md
+  stop_silently "$dir" "$((DUE + 1800))" TASKS_AXI_FILE="$dir/other-home.md"
+  assert_alerts "$dir" 3 data/closed-bead
+  pass "only a complete home-bound listing starts the clock for confirmed unfiled entries"
+}
+
+test_effective_manual_config() {
+  local dir
+  dir=$(make_case effective-config)
+  mkdir "$dir/config-override" "$dir/home/data/archived-task" "$dir/home/data/unfiled"
+  printf 'backend = "beads"\n' > "$dir/home/.tasks.toml"
+  printf 'manual\n' > "$dir/config-override/backlog-backend"
+  stop_silently "$dir" "$NOW" FM_CONFIG_OVERRIDE="$dir/config-override"
+  stop_silently "$dir" "$DUE" FM_CONFIG_OVERRIDE="$dir/config-override"
+  assert_alerts "$dir" 1 data/unfiled
+  pass "manual Markdown selection follows the effective config directory"
+}
+
+test_committed_alert_survives_interrupted_ledger_update() {
+  local dir ledger
+  dir=$(make_case interrupted)
+  ledger="$dir/home/state/.unfiled-work-seen"
+  mkdir "$dir/home/data/absorbed"
+  stop_silently "$dir" "$NOW"
+  cp -p "$ledger" "$dir/before-append"
+  stop_silently "$dir" "$DUE"
+  assert_alerts "$dir" 1 data/absorbed
+  cp -p "$dir/before-append" "$ledger"
+  stop_silently "$dir" "$((DUE + 1))"
+  assert_alerts "$dir" 1 data/absorbed
+  pass "an append committed before ledger publication still counts exactly once"
 }
 
 test_unavailable_sources_block_alerts() {
@@ -295,7 +332,9 @@ command -v python3 >/dev/null 2>&1 || fail "test host must provide python3"
 test_clock_and_once_only
 test_markdown_sources_and_exclusions
 test_filing_and_disappearance_retire_seen_record
-test_adapter_is_home_bound_and_deferred
+test_adapter_confirms_first_observation
+test_effective_manual_config
+test_committed_alert_survives_interrupted_ledger_update
 test_unavailable_sources_block_alerts
 test_stop_log_is_local_and_private
 test_nonowner_is_inert

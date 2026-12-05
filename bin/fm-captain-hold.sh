@@ -371,10 +371,24 @@ require_tasks_axi() {
 # closed stops resolving through `tasks-axi show`. Reading the archived record
 # back keeps such a hold verifiable instead of failing as absent, which is what
 # a late answer, an exact retry, and durability verification all depend on.
+# The archive path is the addressing root's `.tasks.toml` `archive` value, with
+# tasks-axi's own default when that file configures none.
+archived_backlog_file() {  # <resolved-data-dir>
+  local data=$1 root configured
+  root=$(fm_backlog_root "$data") || return 1
+  configured=$(sed -n 's/^[[:space:]]*archive[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' \
+    "$root/.tasks.toml" 2>/dev/null | head -1)
+  [ -n "$configured" ] || configured=data/done-archive.md
+  case "$configured" in
+    /*) printf '%s\n' "$configured" ;;
+    *) printf '%s/%s\n' "$root" "$configured" ;;
+  esac
+}
+
 archived_task_show() {  # <resolved-data-dir> <id>
   local data=$1 id=$2 file block header body_lines line
   local title state held kind hold_kind body_escaped
-  file=$(fm_backlog_markdown_archive_file "$data" 2>/dev/null) || return 1
+  file=$(archived_backlog_file "$data") || return 1
   [ -f "$file" ] && [ ! -L "$file" ] || return 1
   block=$(awk -v id="$id" '
     BEGIN { found = 0; done_needle = "- [x] " id " -"; open_needle = "- [ ] " id " -" }
