@@ -1,0 +1,28 @@
+Target 1afda254 — restart veto with a real disposable Pi terminal
+
+Disposable Pi TUI before guard checks: %0 PID=3809769 dead=0 grid=120x32
+ ▀▀█  v1.5.0
+ █▀ █ escape interrupt · ctrl+c/ctrl+d clear/exit · / commands · ! bash · ctrl+o more
+ Press ctrl+o to show full startup help and loaded resources.
+ Pi can explain its own features and look up its docs. Ask it how to use or extend Pi.
+ This project is not trusted. Project .pi resources and packages are ignored. Use /trust to save a trust decision, then
+ restart pi.
+ Warning: No models available. Use /login to log into a provider via OAuth or API key. See:
+> fm-secondmate-restart.sh audit
+Issued persist correlation 10960d76a34b1345
+done [corr=0123456789abcdef]: Separate audit complete; save request corr=10960d76a34b1345 is still writing. (via-helper)
+Restart command exit 3
+nudged: audit: it did not confirm within 6s that its open work is written down, so its conversation was not spent
+summary: 0 of 1 restarted, 1 nudged, 0 unreached, 0 stopped
+Pi TUI after guard check: %0 PID=3809769 dead=0 grid=120x32
+nudged: audit: it did not confirm within 6s that its open work is written down, so its conversation was not spent
+phase=awaiting_report
+> fm-secondmate-restart.sh audit
+Issued persist correlation 253988138c02e1d8
+done [corr=253988138c02e1d8]: Saved all open work.
+needs-decision [corr=253988138c02e1d8] [corr=0123456789abcdef]: one record is still unwritten
+Restart command exit 3
+stopped: audit: its answer did not confirm that its open work is saved: one record is still unwritten, so its agent was left running untouched
+summary: 0 of 1 restarted, 0 nudged, 0 unreached, 1 stopped
+Pi TUI after guard check: %0 PID=3809769 dead=0 grid=120x32
+stopped: audit: its answer did not confirm that its open work is saved: one record is still unwritten, so its agent was left running untouched

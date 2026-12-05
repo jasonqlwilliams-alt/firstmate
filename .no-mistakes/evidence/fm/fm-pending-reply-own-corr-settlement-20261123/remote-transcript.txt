@@ -1,0 +1,41 @@
+Target 1afda254 — immediate settlement and generation replay over loopback SSH
+
+Transport: OpenSSH client to key-authenticated loopback SSH server dispatching the real Firstmate entrypoint.
+> fm-procevent-remote-reply.sh arm ios
+registered: remote-reply-ios (remote-reply)
+armed: remote-reply-ios offset=0
+> fm-procevent.sh start remote-reply-ios (parent watcher absent)
+autohandled: remote-reply-ios
+cannot retire terminal source; it remains registered: remote-reply-ios
+captured: <disposable-test-root>/ssh-trial/parent/state/procevent-inbox/remote-reply-ios.1.result
+Audit the iOS build (b5d57a246b1407d5): resolved
+Save iOS work (93e8b8a9299776cc): awaiting_report
+Save Android work (8c32052120ebd2bd): escalated
+done [corr=b5d57a246b1407d5]: Release verified for café; save request corr=93e8b8a9299776cc is still writing. (via-helper)
+working: Android save request corr=8c32052120ebd2bd is still writing
+Audit complete, save request corr=93e8b8a9299776cc is still writing
+done [corr=b5d57a246b1407d5] corr=93e8b8a9299776cc: competing header keys
+done [key=audit]: [key=save] [corr=93e8b8a9299776cc] is still blocked; audit complete
+pending-reply-8c32052120ebd2bd	blocked	pending-reply-missed: task=android pending-reply-id=8c32052120ebd2bd request=Save Android work
+Committed cursor after first batch (source bytes 422):
+schema=fm-remote-reply-cursor.v1
+offset=422
+prefix_sha256=8ccde2399e9647607083ef6c0c8a03513ac8dea1f2583144fa6c3bc763dbf275
+offset=422
+> fm-procevent.sh start remote-reply-ios (new source occurrences)
+autohandled: remote-reply-ios
+cannot retire terminal source; it remains registered: remote-reply-ios
+captured: <disposable-test-root>/ssh-trial/parent/state/procevent-inbox/remote-reply-ios.2.result
+Save iOS work (93e8b8a9299776cc): resolved
+Save Android work (8c32052120ebd2bd): escalated
+Last three parent status records in source order:
+blocked [key=save-review] [corr=93e8b8a9299776cc]: one record was never written
+done [corr=93e8b8a9299776cc]: Saved all open work. (via-helper)
+blocked [key=save-review] [corr=93e8b8a9299776cc]: one record was never written
+> fm-procevent-remote-reply.sh handle ios 2 <captured-result> (same generation replay)
+ingested: ios appended=0 offset=647
+registered: remote-reply-ios (remote-reply)
+armed: remote-reply-ios offset=647
+already-handled: remote-reply-ios 2
+offset=647
+Replay preserved precisely two correction occurrences and the final cursor.

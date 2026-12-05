@@ -1,0 +1,24 @@
+Target 1afda254 — local watcher recovery and escalation
+
+> fm-send.sh audit Audit the release
+fm-send: doorbell not typed because the agent in replytest:fm-audit has exited; the steer is durably recorded at <disposable-home>/parent/state/audit.inbox/001.msg for recovery (stuck-crewmate-recovery), and the watcher will not re-ring a dead pane
+> fm-send.sh audit Save open work
+fm-send: doorbell not typed because the agent in replytest:fm-audit has exited; the steer is durably recorded at <disposable-home>/parent/state/audit.inbox/002.msg for recovery (stuck-crewmate-recovery), and the watcher will not re-ring a dead pane
+> fm-secondmate-report.sh --stdin 4d171313a551e5db Audit complete; save request corr=eea9d9bd03b1d7fa is still writing.
+> fm-watch-checkpoint.sh --seconds 4 [exit 0]
+signal: <disposable-home>/parent/state/audit.status
+Audit the release (4d171313a551e5db): resolved
+> fm-watch-checkpoint.sh --seconds 4 [exit 0]
+check: rearm-resurface
+Save open work (eea9d9bd03b1d7fa): escalated
+pending-reply-eea9d9bd03b1d7fa
+Durable recovery envelope:
+[fm-from-firstmate]⁣corr=eea9d9bd03b1d7fa Reply on the parent status channel as <verb> [corr=<id from this request>]: <answer>. REPOST REQUIRED: previous marked request had no correlated parent report. Original request: Save open work
+> fm-secondmate-report.sh --stdin eea9d9bd03b1d7fa Saved all open work.
+> fm-watch-checkpoint.sh --seconds 4 [exit 0]
+check: rearm-resurface
+Save open work (eea9d9bd03b1d7fa): resolved
+done [corr=4d171313a551e5db]: Audit complete; save request corr=eea9d9bd03b1d7fa is still writing. (via-helper)
+blocked [key=pending-reply-eea9d9bd03b1d7fa]: pending-reply-missed: task=audit pending-reply-id=eea9d9bd03b1d7fa request=Save open work
+done [corr=eea9d9bd03b1d7fa]: Saved all open work. (via-helper)
+resolved [key=pending-reply-eea9d9bd03b1d7fa]: pending-reply-resolved: task=audit pending-reply-id=eea9d9bd03b1d7fa via=helper

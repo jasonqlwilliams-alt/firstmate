@@ -1,0 +1,22 @@
+Target 1afda254 — wrong-home sightings and restatement
+
+> fm-send.sh audit Audit misplaced release
+fm-send: doorbell not typed because the agent in replytest:fm-audit has exited; the steer is durably recorded at <disposable-home>/parent/state/audit.inbox/001.msg for recovery (stuck-crewmate-recovery), and the watcher will not re-ring a dead pane
+> fm-send.sh audit Save work awaiting repair
+fm-send: doorbell not typed because the agent in replytest:fm-audit has exited; the steer is durably recorded at <disposable-home>/parent/state/audit.inbox/002.msg for recovery (stuck-crewmate-recovery), and the watcher will not re-ring a dead pane
+> fm-watch-checkpoint.sh --seconds 4 [exit 0]
+signal: <disposable-home>/parent/state/audit.status
+Audit misplaced release (623acf34845dfe12): resolved
+Save work awaiting repair (1d8299981e2245dc): awaiting_report
+Wrong-home sightings for audit=1 and save=0 (zero means no hit)
+done [corr=623acf34845dfe12] [source=retry[corr=1d8299981e2245dc]]: Audit complete; save request corr=1d8299981e2245dc is still writing.
+Wrote a save receipt fragment without a terminating newline.
+> fm-watch-checkpoint.sh --seconds 4 [exit 0]
+check: rearm-resurface
+Save work awaiting repair (1d8299981e2245dc): awaiting_report
+Completed the same save receipt by writing its newline.
+> fm-watch-checkpoint.sh --seconds 4 [exit 0]
+check: rearm-resurface
+Save work awaiting repair (1d8299981e2245dc): resolved
+done [corr=623acf34845dfe12] [source=retry[corr=1d8299981e2245dc]]: Audit complete; save request corr=1d8299981e2245dc is still writing.
+done [corr=1d8299981e2245dc]: Saved all open work.

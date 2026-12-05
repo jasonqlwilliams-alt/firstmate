@@ -1,0 +1,40 @@
+Target 1afda254 — legacy request compatibility and exact operator close
+
+> fm-send.sh audit Audit older release
+fm-send: doorbell not typed because the agent in replytest:fm-audit has exited; the steer is durably recorded at <disposable-home>/parent/state/audit.inbox/001.msg for recovery (stuck-crewmate-recovery), and the watcher will not re-ring a dead pane
+> fm-send.sh audit Save older work
+fm-send: doorbell not typed because the agent in replytest:fm-audit has exited; the steer is durably recorded at <disposable-home>/parent/state/audit.inbox/002.msg for recovery (stuck-crewmate-recovery), and the watcher will not re-ring a dead pane
+schema=fm-pending-reply.v1
+schema=fm-pending-reply.v1
+Parent status input: done: [corr=9e60d2c1a91dcdb6; audit complete](data/reply/audit.md). Save request corr=2e2f790645be6c35 is still writing.
+> fm-watch-checkpoint.sh --seconds 4 [exit 124]
+checkpoint: no actionable wake within 4s
+> fm-watch-checkpoint.sh --seconds 4 [exit 0]
+check: rearm-resurface
+Audit older release (9e60d2c1a91dcdb6): escalated
+Save older work (2e2f790645be6c35): escalated
+Open keys before operator close:
+pending-reply-2e2f790645be6c35
+pending-reply-9e60d2c1a91dcdb6
+pending-reply-9e60d2c1a91dcdb6
+pending-reply-2e2f790645be6c35
+> fm-send.sh audit --resolve-key pending-reply-9e60d2c1a91dcdb6 Operator closed the audit. Save request corr=2e2f790645be6c35 is still writing.
+fm-send: doorbell not typed because the agent in replytest:fm-audit has exited; the steer is durably recorded at <disposable-home>/parent/state/audit.inbox/005.msg for recovery (stuck-crewmate-recovery), and the watcher will not re-ring a dead pane
+> fm-watch-checkpoint.sh --seconds 4 [exit 0]
+check: rearm-resurface
+Audit older release (9e60d2c1a91dcdb6): resolved
+Save older work (2e2f790645be6c35): escalated
+Open keys after operator close:
+pending-reply-2e2f790645be6c35
+pending-reply-2e2f790645be6c35
+Parent status input: done: Open work saved (corr=2e2f790645be6c35) [source=recovery[corr=9e60d2c1a91dcdb6]]
+> fm-watch-checkpoint.sh --seconds 4 [exit 0]
+check: rearm-resurface
+Save older work (2e2f790645be6c35): resolved
+done: [corr=9e60d2c1a91dcdb6; audit complete](data/reply/audit.md). Save request corr=2e2f790645be6c35 is still writing.
+blocked [key=pending-reply-2e2f790645be6c35]: pending-reply-missed: task=audit pending-reply-id=2e2f790645be6c35 request=Save older work
+blocked [key=pending-reply-9e60d2c1a91dcdb6]: pending-reply-missed: task=audit pending-reply-id=9e60d2c1a91dcdb6 request=Audit older release
+resolved [key=pending-reply-9e60d2c1a91dcdb6]: pending-reply-resolved: task=audit pending-reply-id=9e60d2c1a91dcdb6 via=operator-resolve-key Operator closed the audit. Save request corr=2e2f790645be6c35 is still writing.
+done: Open work saved (corr=2e2f790645be6c35) [source=recovery[corr=9e60d2c1a91dcdb6]]
+blocked [key=pending-reply-2bc385772e433742]: pending-reply-missed: task=audit pending-reply-id=2bc385772e433742 request=Operator closed the audit. Save request corr=2e2f790645be6c35 is still writing.
+resolved [key=pending-reply-2e2f790645be6c35]: pending-reply-resolved: task=audit pending-reply-id=2e2f790645be6c35 via=status

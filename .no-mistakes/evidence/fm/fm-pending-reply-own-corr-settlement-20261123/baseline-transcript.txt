@@ -1,0 +1,13 @@
+Base commit d105eba5 — regression reproduced in the local watcher
+
+> fm-send.sh audit Audit the release
+fm-send: doorbell not typed because the agent in replytest:fm-audit has exited; the steer is durably recorded at <disposable-home>/parent/state/audit.inbox/001.msg for recovery (stuck-crewmate-recovery), and the watcher will not re-ring a dead pane
+> fm-send.sh audit Save open work
+fm-send: doorbell not typed because the agent in replytest:fm-audit has exited; the steer is durably recorded at <disposable-home>/parent/state/audit.inbox/002.msg for recovery (stuck-crewmate-recovery), and the watcher will not re-ring a dead pane
+> fm-secondmate-report.sh argv 52413082ff323dcc Audit complete; save request corr=5639aa5ce35c2627 is still writing.
+> fm-watch-checkpoint.sh --seconds 4 [exit 124]
+checkpoint: no actionable wake within 4s
+Audit the release (52413082ff323dcc): resolved
+Save open work (5639aa5ce35c2627): resolved
+Base reproduction: the watcher retired Save open work from the audit answer above.
+done [corr=52413082ff323dcc]: Audit complete; save request corr=5639aa5ce35c2627 is still writing. (via-helper)
