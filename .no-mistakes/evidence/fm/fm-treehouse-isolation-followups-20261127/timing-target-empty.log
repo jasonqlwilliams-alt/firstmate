@@ -1,0 +1,12 @@
+$ bin/fm-test-run.sh --json timing.json --fail-on-gate-skip '' tests/fm-backend-herdr-presentation-e2e.test.sh
+warning: could not remove orphaned fixture /tmp/fm-test-treehouse.blocked: rm: cannot remove '/tmp/fm-test-treehouse.blocked/.fm-test-fixture': Read-only file system
+FM_TEST_BEGIN 2026-12-05T14:05:04Z tests/fm-backend-herdr-presentation-e2e.test.sh family=real-herdr-gated expected_gate_skip=herdr,treehouse
+warning: could not remove orphaned fixture /tmp/fm-test-treehouse.blocked: rm: cannot remove '/tmp/fm-test-treehouse.blocked/.fm-test-fixture': Read-only file system
+skip: treehouse not found
+fm-test-run: gate skip: tests/fm-backend-herdr-presentation-e2e.test.sh: treehouse not found
+FM_TEST_END 2026-12-05T14:05:04Z tests/fm-backend-herdr-presentation-e2e.test.sh exit=0 duration_ms=97 gate_skip=true
+FM_TEST_SUMMARY total=1 failed=0 skipped_gate=1 duration_ms=175
+FM_TEST_SUMMARY_FAMILY family=real-herdr-gated count=1 duration_ms=97 failed=0
+FM_TEST_SLOWEST rank=1 script=tests/fm-backend-herdr-presentation-e2e.test.sh duration_ms=97
+fm-test-run: wrote timing artifact: ~/.no-mistakes/evidence/01M937KBDFKHH6BKKXWHJ20AQR/timing-target-empty.json
+Runner exit=0

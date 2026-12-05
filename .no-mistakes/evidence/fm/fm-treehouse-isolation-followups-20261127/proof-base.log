@@ -1,0 +1,7 @@
+$ bin/fm-test-isolation-proof.sh --pool real-herdr-gated --jobs 2 --json proof.json
+FM_ISOLATION_BEGIN 2026-12-05T14:05:04Z concurrency=2 candidates=1
+FM_ISOLATION_CANDIDATE_BEGIN 2026-12-05T14:05:04Z tests/fm-backend-herdr-presentation-e2e.test.sh worker=1
+FM_ISOLATION_CANDIDATE_END 2026-12-05T14:05:04Z tests/fm-backend-herdr-presentation-e2e.test.sh exit=0 duration_ms=69 worker=1
+FM_ISOLATION_SUMMARY total=1 failed=0 concurrency=2 duration_ms=136
+fm-test-isolation-proof: wrote isolation proof artifact: ~/.no-mistakes/evidence/01M937KBDFKHH6BKKXWHJ20AQR/proof-base.json
+Proof exit=0

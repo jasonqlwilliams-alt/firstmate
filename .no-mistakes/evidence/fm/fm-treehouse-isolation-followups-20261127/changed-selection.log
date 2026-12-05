@@ -1,0 +1,10 @@
+=== Base ===
+ M tests/treehouse-test-helpers.sh
+$ bin/fm-test-run.sh --list --changed --base HEAD
+fm-test-run: no tests selected for changes vs HEAD (map is conservative; use --all for the complete suite)
+
+=== Target ===
+ M tests/treehouse-test-helpers.sh
+$ bin/fm-test-run.sh --list --changed --base HEAD
+tests/fm-test-run.test.sh
+tests/fm-test-isolation-proof.test.sh

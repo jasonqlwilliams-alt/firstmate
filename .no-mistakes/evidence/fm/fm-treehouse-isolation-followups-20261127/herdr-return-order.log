@@ -1,0 +1,50 @@
+{
+  "name": "default",
+  "running": true,
+  "socket_path": "/tmp/h/config/herdr/herdr.sock"
+}
+Base and target use identical Firstmate spawn, teardown, Herdr adapter, and presentation test files.
+herdr 0.9.5
+v3.1.8
+viewer attached to fm-lab-focus-return-83-3753 (pid 235)
+{"pane_id":"w2:p2","foreground_cwd":"/tmp/fm-test-treehouse.rCxz28/pool/.treehouse/project-710040/1/project"}
+{"pane_id":"w3:p2","foreground_cwd":"/tmp/fm-test-treehouse.rCxz28/pool/.treehouse/project-710040/2/project"}
+Focus before concurrent teardown: {"workspace_id":"w2","label":"firstmate","active_tab_id":"w2:t2"}
+teardown-a started 1796479612.136679873
+teardown-b started 1796479612.137676855
+Concurrent teardown exit codes: teardown-a=0 teardown-b=1
+
+=== teardown-a output ===
+🌳 Worktree returned to pool.
+/tmp/focus-order/project: already current
+teardown teardown-a complete (window fm-lab-focus-return-83-3753:w2:p2, worktree /tmp/fm-test-treehouse.rCxz28/pool/.treehouse/project-710040/1/project)
+Backlog: teardown-a just finished (this home keeps no markdown backlog at /tmp/focus-order/fm-home/data/backlog.md). Update /tmp/focus-order/fm-home/data/backlog.md - move teardown-a to Done, keep Done to the 10 most recent, then re-scan Queued and dispatch only work whose blockers are gone and date is due.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  2 task(s) in flight, but no live watcher process holds this home lock (last beat: 12s ago).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  use the foreground fallback bin/fm-watch-checkpoint.sh --seconds 180; drain, handle, acknowledge, and repeat after each return. This harness has no verified exit callback; the owning model must continue the loop.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+teardown: reaping leaked worktree process(es) for teardown-a: 797 1649 1653
+teardown: force-killing leaked worktree process(es) for teardown-a: 797
+WARNING: watcher still down (same stale episode; last beat: 15s ago, grace 300s) - full banner already printed this episode.
+
+=== teardown-b output ===
+REFUSED: another Treehouse slot allocation or return is in progress for /tmp/focus-order/project; nothing was changed
+Treehouse return entry at 1796479614.936781227 for /tmp/fm-test-treehouse.rCxz28/pool/.treehouse/project-710040/1/project
+{"path":"/tmp/fm-test-treehouse.rCxz28/pool/.treehouse/project-710040/1/project","status":"leased"}
+Focus at Treehouse return entry (lease still active): {"workspace_id":"w3","label":"└ teardown-b · p:VsxjW4MCJPmCypN1pVjJ4Q","active_tab_id":"w3:t2"}
+{"workspace_id":"w1","label":"Survivor","focused":false}
+teardown-b started 1796479616.303243910
+The active pane disappeared before the Treehouse lease was returned.
+{
+  "sessions": [
+    {
+      "name": "default",
+      "running": true,
+      "socket_path": "/tmp/h/config/herdr/herdr.sock"
+    }
+  ]
+}
+Presentation suite exit=0

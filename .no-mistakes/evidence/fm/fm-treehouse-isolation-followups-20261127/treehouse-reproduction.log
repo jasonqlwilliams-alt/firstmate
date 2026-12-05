@@ -1,0 +1,48 @@
+
+=== original-reproduction (base CONTRIBUTING.md) ===
+Cloning into '/tmp/fm-test-treehouse.zI7fmu/repo'...
+[Kremote: Enumerating objects: 3, done.
+[Kremote: Counting objects:  33% (1/3)[Kremote: Counting objects:  66% (2/3)[Kremote: Counting objects: 100% (3/3)[Kremote: Counting objects: 100% (3/3), done.
+[Kremote: Total 3 (delta 0), reused 0 (delta 0), pack-reused 0 (from 0)
+Receiving objects:  33% (1/3)Receiving objects:  66% (2/3)Receiving objects: 100% (3/3)Receiving objects: 100% (3/3), done.
+🌳 Setting up worktree...
+🌳 Leased worktree at /tmp/fm-test-treehouse.zI7fmu/pool/.treehouse/repo-69e433/1/repo. Run 'treehouse return /tmp/fm-test-treehouse.zI7fmu/pool/.treehouse/repo-69e433/1/repo' to release it.
+/tmp/fm-test-treehouse.zI7fmu/pool/.treehouse/repo-69e433/1/repo
+Bash exit=0, scratch removed, 1,500 seeded history entries unchanged
+Base acquired a checkout and deleted it before opening a reproduction shell.
+
+=== usable-lease (target CONTRIBUTING.md) ===
+Cloning into '/tmp/fm-test-treehouse.gLeite/repo'...
+[Kremote: Enumerating objects: 3, done.
+[Kremote: Counting objects:  33% (1/3)[Kremote: Counting objects:  66% (2/3)[Kremote: Counting objects: 100% (3/3)[Kremote: Counting objects: 100% (3/3), done.
+[Kremote: Total 3 (delta 0), reused 0 (delta 0), pack-reused 0 (from 0)
+Receiving objects:  33% (1/3)Receiving objects:  66% (2/3)Receiving objects: 100% (3/3)Receiving objects: 100% (3/3), done.
+🌳 Setting up worktree...
+🌳 Leased worktree at /tmp/fm-test-treehouse.gLeite/pool/.treehouse/repo-69e433/1/repo. Run 'treehouse return /tmp/fm-test-treehouse.gLeite/pool/.treehouse/repo-69e433/1/repo' to release it.
+DOC-SHELL-READY
+[?2004hbash-5.3# printf "CHECKOUT=%s\nPOOL=%s\n" "$PWD" "$TREEHOUSE_ROOT"; cat message.txt; git rev-parse --is-inside-work-tree; printf "EDIT-AND-READ\n" > local-edit; cat local-edit; printf "HISTFILE=<%s>\n" "${HISTFILE-unset}"; treehouse status --json; printf "COMMANDS_FINISHED\n"
+[?2004lCHECKOUT=/tmp/fm-test-treehouse.gLeite/pool/.treehouse/repo-69e433/1/repo
+POOL=/tmp/fm-test-treehouse.gLeite/pool
+fixture checkout is usable
+true
+EDIT-AND-READ
+HISTFILE=<>
+[{"name":"1","path":"/tmp/fm-test-treehouse.gLeite/pool/.treehouse/repo-69e433/1/repo","status":"leased","branch":"","detached":true,"flavor":"git","lease_id":"679a324f6f49b8acd4378b5b422fb606","lease_holder":"","leased_at":"2026-12-05T06:03:41.95258273-08:00","processes":[]}]
+COMMANDS_FINISHED
+DOC-SHELL-READY
+[?2004hbash-5.3# Lease and edited checkout exist while interactive shell is open: /tmp/fm-test-treehouse.gLeite/pool/.treehouse/repo-69e433/1/repo
+exit
+[?2004lexit
+Bash exit=0, scratch removed, 1,500 seeded history entries unchanged
+
+=== missing-base (target CONTRIBUTING.md) ===
+Cloning into '/tmp/fm-test-treehouse.S0jitJ/repo'...
+[Kremote: Enumerating objects: 4, done.
+[Kremote: Counting objects:  25% (1/4)[Kremote: Counting objects:  50% (2/4)[Kremote: Counting objects:  75% (3/4)[Kremote: Counting objects: 100% (4/4)[Kremote: Counting objects: 100% (4/4), done.
+[Kremote: Compressing objects:  50% (1/2)[Kremote: Compressing objects: 100% (2/2)[Kremote: Compressing objects: 100% (2/2), done.
+[Kremote: Total 4 (delta 0), reused 0 (delta 0), pack-reused 0 (from 0)
+Receiving objects:  25% (1/4)Receiving objects:  50% (2/4)Receiving objects:  75% (3/4)Receiving objects: 100% (4/4)Receiving objects: 100% (4/4), done.
+🌳 Setting up worktree...
+base branch "missing-reproduction-base" does not exist: no local branch missing-reproduction-base and no remote-tracking branch origin/missing-reproduction-base (fetch first, or fix base_branch/--base)
+Treehouse did not return a leased checkout.
+Bash exit=1, scratch removed, 1,500 seeded history entries unchanged
