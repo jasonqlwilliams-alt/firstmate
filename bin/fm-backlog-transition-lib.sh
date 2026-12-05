@@ -157,6 +157,31 @@ fm_backlog_root() {  # <data-dir>
   printf '%s\n' "$parent"
 }
 
+fm_backlog_markdown_archive_file() {  # <resolved-data-dir>
+  local data=$1 root config
+  root=$(fm_backlog_root "$data") || return 1
+  config="$root/.tasks.toml"
+  if [ ! -e "$config" ] && [ ! -L "$config" ]; then
+    printf '%s/done-archive.md\n' "$data"
+    return 0
+  fi
+  [ -f "$config" ] && [ ! -L "$config" ] || return 1
+  python3 - "$config" "$data" <<'PY'
+import os
+from pathlib import Path
+import sys
+import tomllib
+
+config, data = map(Path, sys.argv[1:])
+with config.open("rb") as stream:
+    archive = tomllib.load(stream).get("markdown", {}).get("archive", "")
+if not isinstance(archive, str) or any(ord(char) < 32 or ord(char) == 127 for char in archive):
+    sys.exit(1)
+path = config.parent / archive if archive else data / "done-archive.md"
+print(os.path.abspath(path))
+PY
+}
+
 fm_backlog_data_relative() {  # <data-dir>
   local data root
   data=$(fm_backlog_data_absolute "$1") || {
