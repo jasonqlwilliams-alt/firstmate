@@ -1485,7 +1485,7 @@ SH
 
 test_ambiguous_mirrored_replies_veto_save_receipt() {
   local dir out rc status verb mode
-  for verb in blocked failed needs-decision working done; do
+  for verb in blocked failed needs-decision working 'done'; do
     mode="mirror-ambiguous-$verb"
     dir=$(new_case "$mode")
     setup_remote_case "$dir" sm2 "$mode"
@@ -1605,7 +1605,7 @@ test_negative_or_unclear_reply_vetoes_save_receipt() {
   assert_persist_answer_stops_local blocked 'one record was never written' \
     'it answered that its open work is not saved' 'a recovery correction with repeated correlation' \
     with-receipt 'blocked <corr> <corr> [key=save]'
-  for verb in blocked failed needs-decision working done; do
+  for verb in blocked failed needs-decision working 'done'; do
     assert_persist_answer_stops_local "$verb" 'one record was never written' \
       'its answer did not confirm that its open work is saved' "a $verb correction with conflicting header keys" \
       with-receipt "$verb corr=ffffffffffffffff <corr> [key=save]"
@@ -1644,13 +1644,13 @@ test_ideographic_space_correction_vetoes_save_receipt() {
   while IFS= read -r utf8_locale; do
     if (export LC_ALL="$utf8_locale"; [[ "$space" == [[:space:]] ]]); then
       LC_ALL="$utf8_locale" assert_persist_answer_stops_local blocked \
-        "$space[<corr>] one record was never written" \
+        "${space}[<corr>] one record was never written" \
         'it answered that its open work is not saved' 'a correction after an ideographic space' \
         with-receipt blocked
       LC_ALL="$utf8_locale" assert_persist_answer_stops_local blocked \
         'one record was never written' \
         'it answered that its open work is not saved' 'a bare header key surrounded by ideographic spaces' \
-        with-receipt "blocked$space<corr>$space[key=save]"
+        with-receipt "blocked$space<corr>${space}[key=save]"
       pass "ideographic spaces separate correlation keys in the status grammar"
       return 0
     fi

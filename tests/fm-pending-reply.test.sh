@@ -812,12 +812,14 @@ test_mentioned_corr_does_not_settle_another_request() {
   [ "$(phase_of "$state" "$b")" = awaiting_report ] || fail "B must stay awaiting its own reply"
 
   sm_home=$(bind_local_mate "$home" hibit)
-  printf 'done [source=retry[corr=%s]] [corr=%s]: stranded answer mentions corr=%s\n' \
-    "$b" "$a" "$b" > "$sm_home/state/hibit.status"
-  printf 'done [key=audit]: stranded audit complete; save request corr=%s is still writing\n' \
-    "$b" >> "$sm_home/state/hibit.status"
-  printf 'done [key=audit]: [key=save] [corr=%s] is still blocked; stranded audit complete\n' \
-    "$b" >> "$sm_home/state/hibit.status"
+  {
+    printf 'done [source=retry[corr=%s]] [corr=%s]: stranded answer mentions corr=%s\n' \
+      "$b" "$a" "$b"
+    printf 'done [key=audit]: stranded audit complete; save request corr=%s is still writing\n' \
+      "$b"
+    printf 'done [key=audit]: [key=save] [corr=%s] is still blocked; stranded audit complete\n' \
+      "$b"
+  } > "$sm_home/state/hibit.status"
   printf 'Audit complete, save request corr=%s is still writing\n' \
     "$b" >> "$sm_home/state/hibit.status"
   fm_pending_reply_detect_wrong_home "$state" "$b" "$sm_home" || fail "wrong-home scan failed"

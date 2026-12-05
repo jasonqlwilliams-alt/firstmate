@@ -230,6 +230,7 @@ CROSS_STREAM_CORR=$(FM_PENDING_REPLY_GRACE_SECS=0 \
 [ -n "$CROSS_STREAM_CORR" ] || fail "could not create the other mate's request"
 fm_pending_reply_set "$PARENT/state/pending-replies/$CROSS_STREAM_CORR" schema fm-pending-reply.v1 \
   || fail "could not set the other mate's request schema"
+# shellcheck disable=SC2015 # Any failed setup step must fail the test.
 fm_pending_reply_mark_delivered "$PARENT/state" "$CROSS_STREAM_CORR" \
   && fm_pending_reply_mark_turn_completed "$PARENT/state" "$CROSS_STREAM_CORR" request \
   && FM_PENDING_REPLY_SEND_HOOK=true fm_pending_reply_send_recovery "$PARENT/state" "$CROSS_STREAM_CORR" \
