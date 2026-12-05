@@ -186,9 +186,9 @@ fm_backend_tmux_create_task() {  # <session-name> <window-name> <proj-abs> [sess
   fm_tmux_pane_command "$target" set-window-option automatic-rename off 2>/dev/null || true
   fm_tmux_pane_command "$target" set-window-option allow-rename off 2>/dev/null || true
   if [ "$FM_TMUX_RELAUNCH_ROUTING" = 0 ] &&
-     { ! resolved=$(fm_tmux_exact_target "$ses:$wname") || [ "${resolved%:*}" != "${target%:*}" ]; }; then
+     { ! resolved=$(fm_tmux_exact_target "$ses:$wname") || [ "$resolved" != "$target" ]; }; then
     fm_tmux_pane_command "$target" kill-window 2>/dev/null || true
-    echo "error: tmux route $ses:$wname does not uniquely identify the created window" >&2
+    echo "error: tmux route $ses:$wname does not uniquely identify the created pane" >&2
     return 1
   fi
   printf '%s\n' "$target"

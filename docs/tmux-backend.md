@@ -80,7 +80,7 @@ If an existing window name contains a newline, a line of that name can match the
 Muse uses that same binding when authenticating from the session environment, while stored credentials defer session discovery to window placement.
 If tmux restarts between duplicate detection and window creation, a window can briefly run the replacement session's default command and creation hooks before read-back detects server reuse and guarded cleanup runs.
 The creation receipt must agree with the resolved server, session ID, and literal session name.
-After pinning the new window name, Firstmate checks that the literal route identifies exactly one window and that it is the window just created.
+After pinning the new window name, Firstmate checks that the literal route identifies exactly one window and selects the pane just created.
 A mismatch triggers guarded cleanup of the new window and aborts the spawn.
 A session or window rename after this read-back can leave the recorded route stale, and a duplicate window name can make it ambiguous.
 A Rovo startup error can still name the original route after a late rename or duplicate.

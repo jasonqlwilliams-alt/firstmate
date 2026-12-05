@@ -300,38 +300,41 @@ SH
   fm_fake_exit0 "$fakebin" codex
 
   initial_windows=$("$real_tmux" -S "$socket" list-windows -t "$session_id:" -F '#{window_id} #{window_name}')
-  for change in rename duplicate replacement; do
+  for change in rename duplicate replacement split; do
     task="rec-route-$change"
     window_name="fm-$task"
     expected_windows=$initial_windows
+    decoy_window=
     rename_created="rename-window -t '$session_id:=$window_name' scratch"
-    if [ "$change" = rename ]; then
-      hook=$rename_created
-    else
-      decoy_window=$("$real_tmux" -S "$socket" new-window -dP -F '#{window_id}' \
-        -t "$session_id:" -n standby -c "$proj" sleep 300) || fail "could not create the standby window"
-      hook="rename-window -t '$decoy_window' '$window_name'"
-      if [ "$change" = replacement ]; then
-        hook="$rename_created ; $hook"
-      fi
-      expected_windows+=$'\n'"$decoy_window $window_name"
-    fi
+    case "$change" in
+      rename) hook=$rename_created ;;
+      split) hook="split-window -t '$session_id:=$window_name' sleep 300" ;;
+      duplicate|replacement)
+        decoy_window=$("$real_tmux" -S "$socket" new-window -dP -F '#{window_id}' \
+          -t "$session_id:" -n standby -c "$proj" sleep 300) || fail "could not create the standby window"
+        hook="rename-window -t '$decoy_window' '$window_name'"
+        if [ "$change" = replacement ]; then
+          hook="$rename_created ; $hook"
+        fi
+        expected_windows+=$'\n'"$decoy_window $window_name"
+        ;;
+    esac
     "$real_tmux" -S "$socket" set-hook -t "$session_id" after-new-window "$hook" || fail "could not install the $change hook"
     : > "$rec"
     out=$(TMUX="$launch_env,${session_id#\$}" TMUX_PANE="$launcher" \
       run_spawn "$home" "$task" "$proj" "$wt" "$fakebin"); status=$?
     "$real_tmux" -S "$socket" set-hook -u -t "$session_id" after-new-window || fail "could not clear the $change hook"
     expect_code 1 "$status" "spawn must refuse a route broken by an after-new-window $change: $out"
-    assert_contains "$out" "does not uniquely identify the created window" "spawn did not report the invalid route"
+    assert_contains "$out" "does not uniquely identify the created pane" "spawn did not report the invalid route"
     assert_absent "$home/state/$task.meta" "spawn published metadata for the invalid route"
     [ ! -s "$rec" ] || fail "spawn sent worktree input despite the invalid route"
     [ "$("$real_tmux" -S "$socket" list-windows -t "$session_id:" -F '#{window_id} #{window_name}')" = "$expected_windows" ] \
       || fail "route refusal did not close only the created window after $change"
-    if [ "$change" != rename ]; then
+    if [ -n "$decoy_window" ]; then
       "$real_tmux" -S "$socket" kill-window -t "$decoy_window" || fail "could not close the standby window"
     fi
   done
-  pass "fm-spawn: refuses missing, duplicate, or replaced window routes before publishing a task"
+  pass "fm-spawn: refuses routes that do not uniquely select the created pane before publishing a task"
 
   : > "$rec"
   out=$(TMUX="$launch_env,${session_id#\$}" TMUX_PANE="$launcher" \
