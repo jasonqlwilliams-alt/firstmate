@@ -233,11 +233,13 @@ test_cadence_bookkeeping_does_not_block_inbox() {
   ack_queue "$home"
   mark="$home/state/inbox/.rewake/$id"
   seq="$home/state/.wake-queue.seq"
-  mv "$seq" "$home/saved.seq" && mkdir "$seq" || fail "record: could not block the queue append"
+  mv "$seq" "$home/saved.seq" || fail "record: could not save the queue sequence"
+  mkdir "$seq" || fail "record: could not block the queue append"
   expect_quiet_poll "$home"
   assert_eq "$(inbox_rows "$home" "$id")" 0 "record: the failed append left no wake"
   [ ! -e "$mark" ] || fail "record: the failed append left a cooldown"
-  rmdir "$seq" && mv "$home/saved.seq" "$seq" || fail "record: could not restore the queue sequence"
+  rmdir "$seq" || fail "record: could not remove the queue sequence blocker"
+  mv "$home/saved.seq" "$seq" || fail "record: could not restore the queue sequence"
 
   mkdir -p "$mark" || fail "record: could not block marker creation"
   start_watcher "$home"
@@ -345,6 +347,7 @@ SH
   # shellcheck source=bin/fm-timeout-lib.sh
   . "$ROOT/bin/fm-timeout-lib.sh"
 
+  # shellcheck disable=SC2030,SC2031 # Each test subshell exports its own fixture home.
   export FM_HOME="$home" FM_STATE_OVERRIDE="$home/state"
   PATH="$fakebin:$PATH" INBOX_TEST_MKTEMP="$real_mktemp" INBOX_TEST_LOCK=wake-queue \
     fm_run_timed 16 "$INBOX_BIN" note 'captured without a lock' > "$home/note.out" 2> "$home/note.err" &
@@ -418,6 +421,7 @@ exec "$REAL_AWK" "$@"
 SH
   chmod +x "$fakebin/sleep" "$fakebin/mv" "$fakebin/awk" || fail "locked: could not prepare fixture commands"
 
+  # shellcheck disable=SC2030,SC2031 # Each test subshell exports its own fixture home.
   export FM_HOME="$home" FM_STATE_OVERRIDE="$home/state"
   # shellcheck source=bin/fm-wake-lib.sh
   . "$ROOT/bin/fm-wake-lib.sh"
@@ -477,6 +481,7 @@ test_watcher_retries_busy_locks() (
   new_home busy; home=$CASE_HOME; id=$NOTE_ID
   ack_queue "$home"
   mv "$home/state/inbox/$id.note" "$home/stranded.note" || fail "busy: could not stage the stranded note"
+  # shellcheck disable=SC2030,SC2031 # Each test subshell exports its own fixture home.
   export FM_HOME="$home" FM_STATE_OVERRIDE="$home/state"
   # shellcheck source=bin/fm-wake-lib.sh
   . "$ROOT/bin/fm-wake-lib.sh"
