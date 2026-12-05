@@ -919,6 +919,34 @@ test_queued_stale_uses_verified_owner_at_drain_time() {
   pass "a queued stale wake follows the verified owner at drain time after Herdr pane reuse"
 }
 
+# shellcheck disable=SC2329 # Housekeeping calls the capture stub indirectly.
+test_queued_ordinary_stale_does_not_age_idle_secondmate() {
+  local dir state win=shared:w1:p2 timer
+  dir=$(make_supercase queued-stale-idle-secondmate)
+  state="$dir/state"; timer="$state/.subsuper-stale-z-secondmate"
+  export PATH="$dir/fakebin:$PATH" FM_HOME="$dir" FM_STATE_OVERRIDE="$state" FM_ESCALATE_BATCH_SECS=999
+  fm_write_meta "$state/a-worker.meta" "window=$win" backend=herdr kind=ship herdr_terminal_id=old
+  append_wake "$state" stale "$win" "stale: $win" || fail "could not queue the worker's stale wake"
+
+  fm_write_meta "$state/z-secondmate.meta" "window=$win" backend=herdr kind=secondmate herdr_terminal_id=live
+  printf 'working: available for coordination\n' > "$state/z-secondmate.status"
+  stub_herdr_live_terminal
+  handle_durable_wakes fallback "$state" || fail "could not drain the worker's stale wake"
+  assert_absent "$timer" "the worker's stale wake started a timer for the idle secondmate"
+
+  # An idle secondmate also cannot inherit a timer already on disk.
+  printf '1\n' > "$timer"
+  fm_backend_capture() { printf 'idle prompt\n'; }
+  FM_STALE_ESCALATE_SECS=0 housekeeping "$state"
+  assert_absent "$timer" "the idle secondmate retained a stale timer"
+  [ ! -s "$state/.subsuper-escalations" ] || fail "the idle secondmate produced a wedge digest"
+
+  printf 'paused: awaiting a vendor release\n' >> "$state/z-secondmate.status"
+  handle_wake "stale: $win" "$state" || fail "could not handle the secondmate's declared wait"
+  assert_present "$state/.subsuper-paused-z-secondmate" "the secondmate's declared wait was not tracked"
+  pass "a Herdr secondmate participates in pane staleness only with a declared wait"
+}
+
 # Two task records name one Herdr pane: the earlier record's terminal is gone
 # and a later worker owns the pane now. Only the recorded terminal identity
 # says which record the live pane belongs to. The stub matches a record whose
@@ -1011,7 +1039,10 @@ test_queued_stale_surfaces_after_owner_relaunches_elsewhere() {
       fm_backend_zellij_tab_for_pane() {
         [ "$2" = 3 ] && printf '7'
       }
-      fm_backend_zellij_tab_label_match() { [ "$2" = 7 ] && [ "$3" = fm-z-worker ] && printf 'legacy'; }
+      fm_backend_zellij_cli() {
+        [ "$*" = 'shared action list-tabs --json' ] || return 1
+        printf '[{"tab_id":7,"name":"fm-z-worker"}]'
+      }
       handle_durable_wakes fallback "$state" || fail "$backend: could not drain the stale wake"
       handle_wake "stale: $new_win" "$state" || fail "$backend: could not handle the new pane's wake"
     ) || fail "$backend: stale wake handling failed"
@@ -1055,7 +1086,10 @@ test_shared_pane_cleanup_preserves_live_owners_watcher_markers() {
       else
         fm_backend_source zellij || fail "could not load the Zellij backend"
         fm_backend_zellij_tab_for_pane() { [ "$2" = 2 ] && printf '7'; }
-        fm_backend_zellij_tab_label_match() { [ "$2" = 7 ] && [ "$3" = fm-z-live ] && printf 'legacy'; }
+        fm_backend_zellij_cli() {
+          [ "$*" = 'shared action list-tabs --json' ] || return 1
+          printf '[{"tab_id":7,"name":"fm-z-live"}]'
+        }
       fi
       FM_STATE_OVERRIDE="$state" handle_wake "signal: $state/a-retired.status" "$state"
       assert_absent "$state/.subsuper-paused-a-retired" "$backend: old task retained its own pause timer"
@@ -1097,11 +1131,24 @@ test_zellij_scoped_owner_wins_over_colliding_legacy_title() {
   fm_backend_zellij_cli() {
     case "$*" in
       'shared action list-panes --json') printf '[{"id":2,"tab_id":7,"is_plugin":false}]' ;;
-      'shared action list-tabs --json') printf '[{"tab_id":7,"name":"fm-firstmate-12ab34cd-build"}]' ;;
+      'shared action list-tabs --json')
+        if [ -e "$dir/fail-next-tabs" ]; then
+          rm -f "$dir/fail-next-tabs"
+          return 1
+        fi
+        printf '[{"tab_id":7,"name":"fm-firstmate-12ab34cd-build"}]' ;;
       'shared action dump-screen --pane-id 2') printf 'idle prompt\n' ;;
       *) return 1 ;;
     esac
   }
+
+  : > "$dir/fail-next-tabs"
+  append_wake "$state" stale "$win" "stale: $win" || fail "could not queue the Zellij stale wake"
+  handle_durable_wakes fallback "$state" || fail "could not drain the wake after a tab inventory error"
+  assert_equals "$win (task owner unverified)" "$(cat "$digest" 2>/dev/null || true)" \
+    "a failed tab inventory must leave ownership unverified for that wake"
+  assert_absent "$state/.subsuper-stale-$retired" "the inventory error assigned the wake to the retired task"
+  : > "$digest"
 
   append_wake "$state" stale "$win" "stale: $win" || fail "could not queue the Zellij stale wake"
   handle_durable_wakes fallback "$state" || fail "could not drain the Zellij stale wake"
@@ -1266,7 +1313,10 @@ test_queued_wedge_survives_replacement_pause() {
       else
         fm_backend_source zellij || fail "could not load the Zellij backend"
         fm_backend_zellij_tab_for_pane() { [ "$2" = 2 ] && printf '7'; }
-        fm_backend_zellij_tab_label_match() { [ "$2" = 7 ] && [ "$3" = fm-z-replacement ] && printf 'legacy'; }
+        fm_backend_zellij_cli() {
+          [ "$*" = 'shared action list-tabs --json' ] || return 1
+          printf '[{"tab_id":7,"name":"fm-z-replacement"}]'
+        }
       fi
       handle_durable_wakes fallback "$state" || fail "$backend: could not drain the wedge"
       [ "$(cat "$buffer" 2>/dev/null)" = "$wedge" ] || fail "$backend: the replacement's pause hid the queued wedge"
@@ -3387,6 +3437,7 @@ test_handle_wake_paused_records_pause_marker
 test_named_endpoint_loss_preserves_the_live_tasks_tracking
 (test_unnamed_endpoint_loss_leaves_replacement_tracking) || exit 1
 (test_queued_stale_uses_verified_owner_at_drain_time) || exit 1
+(test_queued_ordinary_stale_does_not_age_idle_secondmate) || exit 1
 (test_away_stale_wake_surfaces_when_shared_owner_is_unreadable) || exit 1
 (test_queued_stale_surfaces_after_owner_relaunches_elsewhere) || exit 1
 (test_shared_pane_cleanup_preserves_live_owners_watcher_markers) || exit 1

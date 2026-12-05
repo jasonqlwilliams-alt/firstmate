@@ -476,6 +476,12 @@ stale_herdr_endpoint_is_present() {  # <window> <task> <meta>
     fm_backend_endpoint_state herdr "$win" "fm-$task" 2>/dev/null)" = present ]
 }
 
+# Match the watcher's pane-stale eligibility for secondmates on shared endpoints.
+shared_pane_secondmate_without_wait() {  # <backend> <meta> <last-status-line>
+  case "$1" in herdr|zellij) ;; *) return 1 ;; esac
+  [ "$(fm_meta_get "$2" kind)" = secondmate ] && ! status_is_paused_or_captain_held "$3"
+}
+
 # stale_owner_task: the task record and backend a window-keyed stale wake judges.
 # A Herdr or Zellij target can stay named by several task records after pane
 # reuse. Among those, the one record whose recorded terminal identity matches
@@ -484,7 +490,7 @@ stale_herdr_endpoint_is_present() {  # <window> <task> <meta>
 # label that happens to spell the same title.
 stale_owner_task() {  # <window> <state>
   local win=$1 state=$2 target task backend recorded='' owner='' needs_verification=0
-  local match legacy_owner='' legacy_ambiguous=0
+  local match legacy_owner='' legacy_ambiguous=0 zellij_identity=''
   while IFS=$'\t' read -r target task backend; do
     [ "$target" = "$win" ] || continue
     case "$backend" in
@@ -496,8 +502,12 @@ stale_owner_task() {  # <window> <state>
         ;;
       zellij)
         needs_verification=1
-        fm_backend_source zellij || continue
-        match=$(fm_backend_zellij_endpoint_label_match "$win" "fm-$task") || continue
+        if [ -z "$zellij_identity" ]; then
+          # Every candidate must see the same inventory before a legacy match can win.
+          fm_backend_source zellij || return 1
+          zellij_identity=$(fm_backend_zellij_endpoint_tab_identity "$win") || return 1
+        fi
+        match=$(fm_backend_zellij_tab_identity_label_match "$zellij_identity" "fm-$task") || continue
         case "$match" in
           scoped)
             [ -z "$owner" ] || return 1
@@ -1166,6 +1176,10 @@ housekeeping() {  # <state>
       reconcile_pause_tracking "$win" "$state" "$last" "$task"
       continue
     fi
+    if shared_pane_secondmate_without_wait "$(fm_backend_of_meta "$state/$task.meta")" "$state/$task.meta" "$last"; then
+      rm -f "$marker"
+      continue
+    fi
     age=$(( now - $(cat "$marker" 2>/dev/null || echo "$now") ))
     [ "$age" -ge "${FM_STALE_ESCALATE_SECS:-$STALE_ESCALATE_SECS_DEFAULT}" ] || continue
     stale_window_is_busy "$win" "$state" "$task"
@@ -1572,6 +1586,8 @@ handle_wake() {  # <reason> <state>
         fi
         if [ "$_clear_wedge" = 1 ]; then
           stale_marker_remove "$task" "$state"
+        elif shared_pane_secondmate_without_wait "$backend" "$state/$task.meta" "$last"; then
+          clear_task_pause_tracking "$task" "$state"
         else
           pause_marker_remove "$task" "$state"
           stale_marker_record "$task" "$state"
