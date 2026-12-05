@@ -19,6 +19,7 @@ TMP_ROOT=$(fm_test_tmproot fm-secondmate-reconcile)
 command -v jq >/dev/null 2>&1 || { echo "skip: jq not found"; exit 0; }
 
 export FM_SEND_SETTLE=0 FM_SEND_SLEEP=0 FM_SEND_RETRIES=1
+export FM_FAKE_TMUX_COMPOSER=claude
 
 # A main home with one registered, live, local secondmate reachable through the
 # fake tmux backend, so fm-send's real inbox plane is exercised end to end.

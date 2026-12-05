@@ -669,6 +669,7 @@ test_spawn_cursor_secondmate_launches_with_its_primary_contract() {
   fakebin=$(make_launch_capturing_tmux "$w/tmux")
   cat > "$fakebin/timeout" <<'SH'
 #!/usr/bin/env bash
+while [ "${1:-}" = -k ] || [ "${1:-}" = -s ]; do shift 2; done
 shift
 exec "$@"
 SH
@@ -687,9 +688,9 @@ SH
     FM_STATE_OVERRIDE="$w/home/state" FM_DATA_OVERRIDE="$w/home/data" \
     FM_PROJECTS_OVERRIDE="$w/home/projects" FM_CONFIG_OVERRIDE="$w/home/config" \
     FM_SPAWN_NO_GUARD=1 FM_FAKE_LAUNCH_LOG="$launchlog" FM_FAKE_PANE_PATH="$sm" \
-    "$ROOT/bin/fm-spawn.sh" sm "$sm" --secondmate >/dev/null 2>&1 || rc=$?
+    "$ROOT/bin/fm-spawn.sh" sm "$sm" --secondmate >"$w/spawn.log" 2>&1 || rc=$?
 
-  [ "$rc" -eq 0 ] || fail "cursor secondmate spawn with an allowlisted model should succeed"
+  [ "$rc" -eq 0 ] || fail "cursor secondmate spawn with an allowlisted model should succeed: $(cat "$w/spawn.log")"
   meta="$w/home/state/sm.meta"
   [ "$(meta_field "$meta" harness)" = cursor ] || fail "a cursor secondmate must record its own harness"
   [ "$(meta_field "$meta" kind)" = secondmate ] || fail "a cursor secondmate must record kind=secondmate"

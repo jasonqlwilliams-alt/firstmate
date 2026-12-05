@@ -19,7 +19,7 @@ export PATH="$HANDOFF_FAKEBIN:$PATH"
 export FM_FAKE_TMUX_WINDOW='firstmate:fm-design'
 export FM_FAKE_TMUX_LOG="$TMP_ROOT/default-tmux.log"
 export FM_FAKE_TMUX_CAPTURE="$TMP_ROOT/default-fake/pane.txt"
-export FM_FAKE_TMUX_CLAUDE_COMPOSER=1
+export FM_FAKE_TMUX_COMPOSER=claude
 export FM_SEND_SETTLE=0 FM_SEND_SLEEP=0 FM_SEND_RETRIES=1
 
 setup_homes() {
@@ -643,7 +643,7 @@ esac
 exec "$FM_BASE_TMUX" "$@"
 SH
   chmod +x "$blockbin/tmux"
-  PATH="$blockbin:$basebin:$PATH" FM_HOME="$home" FM_ROOT_OVERRIDE="$ROOT" FM_FAKE_TMUX_CLAUDE_COMPOSER=0 \
+  PATH="$blockbin:$basebin:$PATH" FM_HOME="$home" FM_ROOT_OVERRIDE="$ROOT" FM_FAKE_TMUX_COMPOSER='' \
     FM_BASE_TMUX="$basebin/tmux" FM_BLOCK_WAKE_ENTERED="$TMP_ROOT/teardown-race.entered" \
     FM_BLOCK_WAKE_RELEASE="$TMP_ROOT/teardown-race.release" \
     FM_FAKE_TMUX_WINDOW='firstmate:fm-design' \

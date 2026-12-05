@@ -35,7 +35,7 @@ case "${1:-}" in
       new-window) fm_fake_tmux_new_window "$0.windows" @100 "$@" ;;
       kill-window) rm -f "$0.windows" ;;
       send-keys)
-        if [ "${FM_FAKE_TMUX_CLAUDE_COMPOSER:-0}" = 1 ]; then
+        if [ -n "${FM_FAKE_TMUX_COMPOSER:-}" ]; then
           case "${4:-}" in
             -l) printf '%s\n' "$5" > "$0.pending" ;;
             Enter) rm -f "$0.pending" ;;
@@ -114,9 +114,11 @@ case "${1:-}" in
     ;;
   display-message)
     case "$*" in
-      *'#{cursor_y}'*) printf '%s\n' "${FM_FAKE_TMUX_CLAUDE_COMPOSER:-0}" ;;
+      *'#{cursor_y}'*)
+        if [ -n "${FM_FAKE_TMUX_COMPOSER:-}" ]; then printf '1\n'; else printf '0\n'; fi
+        ;;
       *'#{pane_current_command}'*)
-        if [ "${FM_FAKE_TMUX_CLAUDE_COMPOSER:-0}" = 1 ]; then printf 'claude\n'; else printf 'firstmate\n'; fi
+        printf '%s\n' "${FM_FAKE_TMUX_COMPOSER:-firstmate}"
         ;;
       *) printf 'firstmate\n' ;;
     esac
@@ -124,7 +126,7 @@ case "${1:-}" in
     ;;
   capture-pane)
     printf '%s\n' "$*" >> "$FM_FAKE_TMUX_LOG"
-    if [ "${FM_FAKE_TMUX_CLAUDE_COMPOSER:-0}" = 1 ]; then
+    if [ -n "${FM_FAKE_TMUX_COMPOSER:-}" ]; then
       composer=
       [ ! -f "$0.pending" ] || composer=$(cat "$0.pending")
       printf '────────────────────────\n❯ %s\n────────────────────────\n' "$composer"

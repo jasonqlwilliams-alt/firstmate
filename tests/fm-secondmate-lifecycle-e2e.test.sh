@@ -28,7 +28,7 @@ set -u
 . "$(dirname "${BASH_SOURCE[0]}")/secondmate-helpers.sh"
 
 TMP_ROOT=$(fm_test_tmproot fm-secondmate-lifecycle)
-export FM_BACKEND=tmux
+export FM_BACKEND=tmux FM_FAKE_TMUX_COMPOSER=codex
 
 HOME_DIR="$TMP_ROOT/main home"
 SUB="$TMP_ROOT/design-home"
@@ -135,7 +135,8 @@ phase_spawn() {
 
 phase_send() {
   : > "$LOG"
-  printf '❯\n' > "$PANE"
+  # Replace the spawn fixture's inventory with the two panes used in this phase.
+  rm -f "$FAKEBIN/tmux.windows"
   # The meta window (firstmate:fm-design) must win over a foreign same-named
   # window returned by list-windows. Include the recorded endpoint in the fake
   # inventory so the recovery-grade liveness check can verify it exists.
@@ -152,7 +153,7 @@ other-session:fm-design" \
   body=$(bash -c '. "$1"; fm_task_inbox_body "$2"' _ "$ROOT/bin/fm-task-inbox-lib.sh" "$record")
   assert_contains "$body" '[fm-from-firstmate]' "the inbox request was not marked as from-firstmate"
   assert_contains "$body" 'route this work' "the original request text did not survive the marker"
-  assert_grep 'send-keys -t %1 -l : Firstmate instruction waiting:' "$LOG" "send did not ring this home's fixture pane"
+  assert_grep 'send-keys -t %1 -l : Firstmate instruction waiting:' "$LOG" "send did not ring this home's fixture pane: $(cat "$LOG")"
   grep -Fxq 'send-keys -t %1 Enter' "$LOG" || fail "send did not submit the doorbell in this home's fixture pane"
   assert_no_grep 'route this work' "$LOG" "send typed the payload instead of only the doorbell"
   assert_no_grep 'send-keys -t %2 ' "$LOG" "send targeted the foreign fixture pane"
