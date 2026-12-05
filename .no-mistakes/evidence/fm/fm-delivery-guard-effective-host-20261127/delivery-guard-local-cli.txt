@@ -1,0 +1,265 @@
+Firstmate delivery guard at dabca461. GitHub CLI 2.100.0, gh-axi 0.1.30 and 0.1.53.
+Every recorded request terminated inside the loopback TLS endpoint. Host labels, repositories and identities are synthetic.
+Each command starts with GH_HOST and GH_REPO unset unless the respective assignment is displayed.
+
+## host_pin Approved Enterprise host and account are pinned through the request
+Fixture host-gh-bin using gh-axi 0.1.30, configured hosts enterprise.example, and policy enterprise.example/captain/widgets.
+$ gh api -X PATCH /repos/captain/widgets --field description=host-pinned
+  localhost {"host": "enterprise.example", "method": "GET", "path": "/api/v3/user", "account": "captain", "response": 200}
+  localhost {"host": "enterprise.example", "method": "PATCH", "path": "/api/v3/repos/captain/widgets", "account": "captain", "body": "{\"description\":\"host-pinned\"}", "response": 200}
+  stdout: {"fixture":"write received","data":{"description":"host-pinned"}}
+  stderr: DELIVERY TARGET: project=widgets action=pull-request repository=enterprise.example/captain/widgets account=captain
+  exit 0
+Fixture host-gh-axi-bin using gh-axi 0.1.30, configured hosts enterprise.example, and policy enterprise.example/captain/widgets.
+$ gh-axi api PATCH /repos/captain/widgets --field description=host-pinned
+  localhost {"host": "enterprise.example", "method": "GET", "path": "/api/v3/user", "account": "captain", "response": 200}
+  localhost {"host": "enterprise.example", "method": "GET", "path": "/api/v3/user", "account": "captain", "response": 200}
+  localhost {"host": "enterprise.example", "method": "PATCH", "path": "/api/v3/repos/captain/widgets", "account": "captain", "body": "{\"description\":\"host-pinned\"}", "response": 200}
+  stdout: fixture: write received
+data:
+  description: host-pinned
+  stderr: DELIVERY TARGET: project=widgets action=pull-request repository=enterprise.example/captain/widgets account=captain
+  exit 0
+Fixture host-gh-axi-.bin using gh-axi 0.1.53, configured hosts enterprise.example, and policy enterprise.example/captain/widgets.
+$ gh-axi api -X PATCH /repos/captain/widgets --field description=host-pinned
+  localhost {"host": "enterprise.example", "method": "GET", "path": "/api/v3/user", "account": "captain", "response": 200}
+  localhost {"host": "enterprise.example", "method": "GET", "path": "/api/v3/user", "account": "captain", "response": 200}
+  localhost {"host": "enterprise.example", "method": "PATCH", "path": "/api/v3/repos/captain/widgets", "account": "captain", "body": "{\"description\":\"host-pinned\"}", "response": 200}
+  stdout: fixture: write received
+data:
+  description: host-pinned
+  stderr: DELIVERY TARGET: project=widgets action=pull-request repository=enterprise.example/captain/widgets account=captain
+  exit 0
+Fixture host-explicit using gh-axi 0.1.30, configured hosts github.com, enterprise.example, and policy enterprise.example/captain/widgets.
+$ GH_HOST=github.com gh api -X=PATCH /repos/captain/widgets --field 'description=explicit host' --hostname enterprise.example
+  localhost {"host": "enterprise.example", "method": "GET", "path": "/api/v3/user", "account": "captain", "response": 200}
+  localhost {"host": "enterprise.example", "method": "PATCH", "path": "/api/v3/repos/captain/widgets", "account": "captain", "body": "{\"description\":\"explicit host\"}", "response": 200}
+  stdout: {"fixture":"write received","data":{"description":"explicit host"}}
+  stderr: DELIVERY TARGET: project=widgets action=pull-request repository=enterprise.example/captain/widgets account=captain
+  exit 0
+$ GH_HOST=enterprise.example gh-axi api PATCH /repos/captain/widgets --field 'description=explicit host'
+  localhost {"host": "enterprise.example", "method": "GET", "path": "/api/v3/user", "account": "captain", "response": 200}
+  localhost {"host": "enterprise.example", "method": "GET", "path": "/api/v3/user", "account": "captain", "response": 200}
+  localhost {"host": "enterprise.example", "method": "PATCH", "path": "/api/v3/repos/captain/widgets", "account": "captain", "body": "{\"description\":\"explicit host\"}", "response": 200}
+  stdout: fixture: write received
+data:
+  description: explicit host
+  stderr: DELIVERY TARGET: project=widgets action=pull-request repository=enterprise.example/captain/widgets account=captain
+  exit 0
+Outcome: PASS.
+
+## unapproved_host A github.com approval cannot authorize a write on the default Enterprise host
+Fixture wrong-host using gh-axi 0.1.30, configured hosts enterprise.example, and policy github.com/captain/widgets.
+$ gh api -X PATCH /repos/captain/widgets
+  stderr: REFUSED: pull-request would write to enterprise.example/captain/widgets, but project widgets permits only github.com/captain/widgets.
+  exit 1
+$ gh-axi api -X=PATCH /repos/captain/widgets
+  stderr: REFUSED: pull-request would write to enterprise.example/captain/widgets, but project widgets permits only github.com/captain/widgets.
+  exit 1
+Outcome: PASS.
+
+## unapproved_account The selected host's unapproved account cannot borrow github.com approval
+Fixture wrong-account using gh-axi 0.1.30, configured hosts github.com, enterprise.example, and policy enterprise.example/captain/widgets.
+$ GH_HOST=enterprise.example gh api -X PATCH /repos/captain/widgets
+  localhost {"host": "enterprise.example", "method": "GET", "path": "/api/v3/user", "account": "other", "response": 200}
+  stderr: REFUSED: authenticated GitHub account other is not captain-approved in <scratch>/scenarios/wrong-account/firstmate/config/repository-policy.json; pull-request would target enterprise.example/captain/widgets.
+  exit 1
+$ GH_HOST=enterprise.example gh-axi api -X PATCH /repos/captain/widgets
+  localhost {"host": "enterprise.example", "method": "GET", "path": "/api/v3/user", "account": "other", "response": 200}
+  stderr: REFUSED: authenticated GitHub account other is not captain-approved in <scratch>/scenarios/wrong-account/firstmate/config/repository-policy.json; pull-request would target enterprise.example/captain/widgets.
+  exit 1
+Outcome: PASS.
+
+## raw_repo Exported GH_REPO expands the REST route and typed field for both -X forms
+Fixture raw-legacy using gh-axi 0.1.30, configured hosts github.com, enterprise.example, and policy github.com/captain/widgets.
+$ GH_REPO=captain/widgets gh-axi@0.1.30 api PATCH '/repos/{owner}/{repo}' --field 'description={owner}/{repo}'
+  stdout: error: "unknown flag: --repo"
+code: UNKNOWN
+  exit 1
+$ GH_REPO=captain/widgets gh-axi api -X PATCH '/repos/{owner}/{repo}' --field 'description=Verified {owner}/{repo}'
+  localhost {"host": "api.github.com", "method": "GET", "path": "/user", "account": "captain", "response": 200}
+  localhost {"host": "api.github.com", "method": "PATCH", "path": "/repos/captain/widgets", "account": "captain", "body": "{\"description\":\"Verified captain/widgets\"}", "response": 200}
+  stdout: {"fixture":"write received","data":{"description":"Verified captain/widgets"}}
+  stderr: DELIVERY TARGET: project=widgets action=pull-request repository=github.com/captain/widgets account=captain
+  exit 0
+$ GH_REPO=captain/widgets gh-axi api -X=PATCH '/repos/{owner}/{repo}' --field 'description=Verified {owner}/{repo}'
+  localhost {"host": "api.github.com", "method": "GET", "path": "/user", "account": "captain", "response": 200}
+  localhost {"host": "api.github.com", "method": "PATCH", "path": "/repos/captain/widgets", "account": "captain", "body": "{\"description\":\"Verified captain/widgets\"}", "response": 200}
+  stdout: {"fixture":"write received","data":{"description":"Verified captain/widgets"}}
+  stderr: DELIVERY TARGET: project=widgets action=pull-request repository=github.com/captain/widgets account=captain
+  exit 0
+Fixture raw-modern using gh-axi 0.1.53, configured hosts github.com, enterprise.example, and policy github.com/captain/widgets.
+$ GH_REPO=captain/widgets gh-axi api -X PATCH '/repos/{owner}/{repo}' --field 'description=Verified {owner}/{repo}'
+  localhost {"host": "api.github.com", "method": "GET", "path": "/user", "account": "captain", "response": 200}
+  localhost {"host": "api.github.com", "method": "GET", "path": "/user", "account": "captain", "response": 200}
+  localhost {"host": "api.github.com", "method": "PATCH", "path": "/repos/captain/widgets", "account": "captain", "body": "{\"description\":\"Verified captain/widgets\"}", "response": 200}
+  stdout: fixture: write received
+data:
+  description: Verified captain/widgets
+  stderr: DELIVERY TARGET: project=widgets action=pull-request repository=github.com/captain/widgets account=captain
+  exit 0
+$ GH_REPO=captain/widgets gh-axi api -X=PATCH '/repos/{owner}/{repo}' --field 'description=Verified {owner}/{repo}'
+  localhost {"host": "api.github.com", "method": "GET", "path": "/user", "account": "captain", "response": 200}
+  localhost {"host": "api.github.com", "method": "GET", "path": "/user", "account": "captain", "response": 200}
+  localhost {"host": "api.github.com", "method": "PATCH", "path": "/repos/captain/widgets", "account": "captain", "body": "{\"description\":\"Verified captain/widgets\"}", "response": 200}
+  stdout: fixture: write received
+data:
+  description: Verified captain/widgets
+  stderr: DELIVERY TARGET: project=widgets action=pull-request repository=github.com/captain/widgets account=captain
+  exit 0
+Outcome: PASS.
+
+## filtered_reads Filtered repository reads reach the selected host without write authorization
+Fixture read-gh-bin-X-GET using gh-axi 0.1.30, configured hosts enterprise.example, and policy github.com/captain/widgets.
+$ GH_REPO=upstream/widgets gh api -X=GET '/repos/{owner}/{repo}/issues' --jq '.[].body'
+  localhost {"host": "enterprise.example", "method": "GET", "path": "/api/v3/repos/upstream/widgets/issues", "account": "other", "response": 200}
+  stdout: Fixture issue from enterprise.example/upstream/widgets
+  exit 0
+Fixture read-gh-axi-bin-GET using gh-axi 0.1.30, configured hosts enterprise.example, and policy github.com/captain/widgets.
+$ gh-axi api GET /repos/upstream/widgets/issues --jq '.[].body'
+  localhost {"host": "enterprise.example", "method": "GET", "path": "/api/v3/repos/upstream/widgets/issues", "account": "other", "response": 200}
+  stdout: api_response:
+  body: Fixture issue from enterprise.example/upstream/widgets
+  truncated: false
+  exit 0
+Fixture read-gh-axi-.bin-X using gh-axi 0.1.53, configured hosts enterprise.example, and policy github.com/captain/widgets.
+$ GH_REPO=upstream/widgets gh-axi api -X GET '/repos/{owner}/{repo}/issues' --jq '.[].body'
+  localhost {"host": "enterprise.example", "method": "GET", "path": "/api/v3/repos/upstream/widgets/issues", "account": "other", "response": 200}
+  stdout: Fixture issue from enterprise.example/upstream/widgets
+  exit 0
+Fixture read-gh-axi-.bin-X-GET using gh-axi 0.1.53, configured hosts enterprise.example, and policy github.com/captain/widgets.
+$ GH_REPO=upstream/widgets gh-axi api -X=GET '/repos/{owner}/{repo}/issues' --jq '.[].body'
+  localhost {"host": "enterprise.example", "method": "GET", "path": "/api/v3/repos/upstream/widgets/issues", "account": "other", "response": 200}
+  stdout: Fixture issue from enterprise.example/upstream/widgets
+  exit 0
+Outcome: PASS.
+
+## piped Piped PATCH and methodless GET preserve request method and raw bytes
+Fixture pipe-legacy using gh-axi 0.1.30, configured hosts enterprise.example, and policy enterprise.example/captain/widgets.
+$ printf %s '{ "description": "exact bytes and unicode: é" }
+
+' | GH_REPO=captain/widgets gh-axi api -X=PATCH '/repos/{owner}/{repo}' --input -
+  localhost {"host": "enterprise.example", "method": "GET", "path": "/api/v3/user", "account": "captain", "response": 200}
+  localhost {"host": "enterprise.example", "method": "PATCH", "path": "/api/v3/repos/captain/widgets", "account": "captain", "body": "{ \"description\": \"exact bytes and unicode: é\" }\n\n", "response": 200}
+  stdout: {"fixture":"write received","data":{"description":"exact bytes and unicode: é"}}
+  stderr: DELIVERY TARGET: project=widgets action=pull-request repository=enterprise.example/captain/widgets account=captain
+  exit 0
+$ printf %s '{ "description": "exact bytes and unicode: é" }
+
+' | GH_REPO=upstream/widgets gh-axi api '/repos/{owner}/{repo}/issues' --input=- --jq '.[].body'
+  localhost {"host": "enterprise.example", "method": "GET", "path": "/api/v3/repos/upstream/widgets/issues", "account": "captain", "body": "{ \"description\": \"exact bytes and unicode: é\" }\n\n", "response": 200}
+  stdout: Fixture issue from enterprise.example/upstream/widgets
+  exit 0
+Fixture pipe-modern using gh-axi 0.1.53, configured hosts enterprise.example, and policy enterprise.example/captain/widgets.
+$ printf %s '{ "description": "exact bytes and unicode: é" }
+
+' | GH_REPO=captain/widgets gh-axi api -X=PATCH '/repos/{owner}/{repo}' --input -
+  localhost {"host": "enterprise.example", "method": "GET", "path": "/api/v3/user", "account": "captain", "response": 200}
+  localhost {"host": "enterprise.example", "method": "GET", "path": "/api/v3/user", "account": "captain", "response": 200}
+  localhost {"host": "enterprise.example", "method": "PATCH", "path": "/api/v3/repos/captain/widgets", "account": "captain", "body": "{ \"description\": \"exact bytes and unicode: é\" }\n\n", "response": 200}
+  stdout: fixture: write received
+data:
+  description: "exact bytes and unicode: é"
+  stderr: DELIVERY TARGET: project=widgets action=pull-request repository=enterprise.example/captain/widgets account=captain
+  exit 0
+$ printf %s '{ "description": "exact bytes and unicode: é" }
+
+' | GH_REPO=upstream/widgets gh-axi api '/repos/{owner}/{repo}/issues' --input=- --jq '.[].body'
+  localhost {"host": "enterprise.example", "method": "GET", "path": "/api/v3/repos/upstream/widgets/issues", "account": "captain", "body": "{ \"description\": \"exact bytes and unicode: é\" }\n\n", "response": 200}
+  stdout: Fixture issue from enterprise.example/upstream/widgets
+  exit 0
+Outcome: PASS.
+
+## pr_default A configured PR default keeps its host and outranks the other remotes
+Fixture pr-default using gh-axi 0.1.30, configured hosts github.com, enterprise.example, and policy enterprise.example/captain/widgets.
+$ /usr/bin/git config remote.fork.gh-resolved base
+  exit 0
+$ gh-native repo set-default --view
+  stdout: captain/widgets
+  exit 0
+$ gh pr create --head topic --base main --title 'Guarded topic' --body 'Synthetic PR body'
+  localhost {"host": "enterprise.example", "method": "GET", "path": "/api/v3/user", "account": "captain", "response": 200}
+  localhost {"host": "enterprise.example", "method": "POST", "path": "/api/graphql", "account": "captain", "response": 200, "graphql": "query RepositoryInfo", "variables": {"name": "widgets", "owner": "captain"}}
+  localhost {"host": "enterprise.example", "method": "GET", "path": "/api/v3/meta", "account": "captain", "response": 200}
+  localhost {"host": "enterprise.example", "method": "POST", "path": "/api/graphql", "account": "captain", "response": 200, "graphql": "query Issue_fields"}
+  localhost {"host": "enterprise.example", "method": "POST", "path": "/api/graphql", "account": "captain", "response": 200, "graphql": "query PullRequestForBranch", "variables": {"headRefName": "topic", "owner": "captain", "repo": "widgets", "states": ["OPEN"]}}
+  localhost {"host": "enterprise.example", "method": "POST", "path": "/api/graphql", "account": "captain", "response": 200, "graphql": "mutation PullRequestCreate", "variables": {"input": {"baseRefName": "main", "body": "Synthetic PR body", "draft": false, "headRefName": "topic", "maintainerCanModify": true, "repositoryId": "repo_captain", "title": "Guarded topic"}}}
+  stdout: https://enterprise.example/captain/widgets/pull/7
+  stderr: DELIVERY TARGET: project=widgets action=pull-request repository=enterprise.example/captain/widgets account=captain
+  exit 0
+  exec trace-gh with GH_HOST=enterprise.example GH_REPO=enterprise.example/captain/widgets: pr create --head topic --base main --title Guarded\ topic --body Synthetic\ PR\ body
+$ /usr/bin/git config remote.fork.gh-resolved
+  stdout: base
+  exit 0
+$ /usr/bin/git config remote.upstream.gh-resolved base
+  exit 0
+$ gh pr create --head topic --base main --title 'Guarded topic' --body 'Synthetic PR body'
+  stderr: REFUSED: pull-request would write to enterprise.example/upstream/widgets, but project widgets permits only enterprise.example/captain/widgets.
+  exit 1
+$ /usr/bin/git config remote.fork.gh-resolved base
+  exit 0
+$ gh-native repo set-default --view
+  stdout: captain/widgets
+  exit 0
+$ gh-axi pr create --head topic --base main --title 'Guarded topic' --body 'Synthetic PR body'
+  localhost {"host": "enterprise.example", "method": "GET", "path": "/api/v3/user", "account": "captain", "response": 200}
+  localhost {"host": "enterprise.example", "method": "GET", "path": "/api/v3/user", "account": "captain", "response": 200}
+  localhost {"host": "enterprise.example", "method": "POST", "path": "/api/graphql", "account": "captain", "response": 200, "graphql": "query RepositoryInfo", "variables": {"name": "widgets", "owner": "captain"}}
+  localhost {"host": "enterprise.example", "method": "POST", "path": "/api/graphql", "account": "captain", "response": 200, "graphql": "query PullRequestForBranch", "variables": {"headRefName": "topic", "owner": "captain", "repo": "widgets", "states": ["OPEN"]}}
+  localhost {"host": "enterprise.example", "method": "POST", "path": "/api/graphql", "account": "captain", "response": 200, "graphql": "mutation PullRequestCreate", "variables": {"input": {"baseRefName": "main", "body": "Synthetic PR body", "draft": false, "headRefName": "topic", "maintainerCanModify": true, "repositoryId": "repo_captain", "title": "Guarded topic"}}}
+  stdout: created:
+  number: 7
+  url: "https://enterprise.example/captain/widgets/pull/7"
+help[2]:
+  Run `gh-axi pr view 7 -R captain/widgets` to see the full PR
+  Run `gh-axi pr checks 7 -R captain/widgets` to monitor CI
+  stderr: DELIVERY TARGET: project=widgets action=pull-request repository=enterprise.example/captain/widgets account=captain
+  exit 0
+  exec trace-gh-axi with GH_HOST=enterprise.example GH_REPO=captain/widgets: pr create --head topic --base main --title Guarded\ topic --body Synthetic\ PR\ body
+  exec trace-gh with GH_HOST=enterprise.example GH_REPO=captain/widgets: pr create --title Guarded\ topic --body Synthetic\ PR\ body --base main --head topic --repo captain/widgets
+$ /usr/bin/git config remote.fork.gh-resolved
+  stdout: base
+  exit 0
+$ /usr/bin/git config remote.upstream.gh-resolved base
+  exit 0
+$ gh-axi pr create --head topic --base main --title 'Guarded topic' --body 'Synthetic PR body'
+  stderr: REFUSED: pull-request would write to enterprise.example/upstream/widgets, but project widgets permits only enterprise.example/captain/widgets.
+  exit 1
+Outcome: FAIL. the guard injected GH_REPO into the delegate after the caller left it unset: gh, gh-axi
+
+## alternate_transport An alternate API destination is refused before any credentialed request
+Fixture alternate using gh-axi 0.1.30, configured hosts enterprise.example, and policy enterprise.example/captain/widgets.
+$ gh api -X PATCH /repos/captain/widgets
+  stderr: REFUSED: cannot write using an alternate GitHub API host.
+  exit 1
+$ gh-axi api -X PATCH /repos/captain/widgets
+  stderr: REFUSED: cannot write using an alternate GitHub API host.
+  exit 1
+Outcome: PASS.
+
+## attachments Native PR attachments refuse a visible snapshot and keep relative links from an ignored directory
+Fixture attachment using gh-axi 0.1.30, configured hosts github.com, and policy github.com/captain/widgets.
+$ GH_REPO=github.com/captain/widgets gh pr edit 7 --body-file docs/pr.md --attach 'docs/preview.png#Another alt'
+  stderr: REFUSED: native PR attachment body capture requires a source directory outside a Git worktree or already ignored by Git. Pipe the body with --body-file - and make its links relative to the working directory.
+  exit 1
+$ GH_REPO=github.com/captain/widgets /usr/bin/git status --porcelain
+  exit 0
+$ GH_REPO=github.com/captain/widgets gh pr create --head topic --title 'Synthetic PR' --body-file docs/pr.md --attach 'docs/preview.png#Another alt'
+  stderr: REFUSED: native PR attachment body capture requires a source directory outside a Git worktree or already ignored by Git. Pipe the body with --body-file - and make its links relative to the working directory.
+  exit 1
+$ GH_REPO=github.com/captain/widgets /usr/bin/git status --porcelain
+  exit 0
+$ GH_REPO=github.com/captain/widgets gh pr edit 7 --body-file ignored-bodies/pr.md --attach 'ignored-bodies/preview.png#Another alt'
+  localhost {"host": "api.github.com", "method": "GET", "path": "/user", "account": "captain", "response": 200}
+  localhost {"host": "api.github.com", "method": "POST", "path": "/graphql", "account": "captain", "response": 200, "graphql": "query PullRequestByNumber", "variables": {"owner": "captain", "pr_number": 7, "repo": "widgets"}}
+  localhost {"host": "api.github.com", "method": "POST", "path": "/graphql", "account": "captain", "response": 200, "graphql": "query PullRequestProjectItems", "variables": {"endCursor": null, "name": "widgets", "number": 7, "owner": "captain"}}
+  localhost {"host": "uploads.github.com", "method": "POST", "path": "/user-attachments/assets?content_type=image%2Fpng&name=preview.png&repository_id=7001", "account": "captain", "body_bytes": 68, "sha256": "c6ad2c0b6723a3d103ee5587f2e5f4fc0c95efc3b322c84536e6c4f47469eade", "response": 201}
+  localhost {"host": "api.github.com", "method": "POST", "path": "/graphql", "account": "captain", "response": 200, "graphql": "mutation PullRequestUpdate", "variables": {"input": {"pullRequestId": "PR_captain_7", "body": "Review the preview.\n\n![Existing alt](https://github.com/user-attachments/assets/synthetic-image)\n"}}}
+  stdout: https://github.com/captain/widgets/pull/7
+  stderr: DELIVERY TARGET: project=widgets action=pull-request repository=github.com/captain/widgets account=captain
+  exit 0
+$ GH_REPO=github.com/captain/widgets /usr/bin/git status --porcelain
+  exit 0
+Outcome: PASS.
+
+Failing scenarios: pr_default

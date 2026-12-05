@@ -1,0 +1,264 @@
+Network namespace with loopback only. GitHub CLI and gh-axi exec unchanged after argument tracing.
+The TLS proxy terminates every request locally. All repositories, accounts, credentials, and payloads are synthetic.
+The assertions check the delivery policy, wire requests, and persisted emulator writes.
+Git target: aac3f77873484577c1ccc687167e12d0f4f53559
+gh version 2.100.0 (2026-09-04)
+https://github.com/cli/cli/releases/tag/v2.100.0
+0.1.30
+armed: project=widgets repository={run-worktree}/.delivery-live._ebxh0_f/repo push=enterprise.example/captain/widgets upstream=enterprise.example/upstream/widgets
+origin=upstream/widgets configured_default=captain/widgets
+
+## Refuse the CLI's single Enterprise host when policy approves only GitHub.com
+$ base GH_HOST=<unset> GH_REPO=<unset> gh api -X PATCH /repos/captain/widgets
+{"number": 7}DELIVERY TARGET: project=widgets action=pull-request repository=github.com/captain/widgets account=captain
+Exit: 0
+API request: {"host": "github.com", "method": "GET", "path": "/user", "synthetic_credential_matches_host": true, "login_returned": "captain", "status": 200}
+API request: {"host": "enterprise.example", "method": "PATCH", "path": "/api/v3/repos/captain/widgets", "synthetic_credential_matches_host": true, "status": 200}
+Delegate: {"tool": "gh", "argv": ["api", "-X", "PATCH", "/repos/captain/widgets"], "GH_HOST": null, "GH_REPO": null}
+Persisted emulator write: ["enterprise.example", "PATCH", "captain/widgets", null]
+$ GH_HOST=<unset> GH_REPO=<unset> gh api -X PATCH /repos/captain/widgets
+REFUSED: pull-request would write to enterprise.example/captain/widgets, but project widgets permits only github.com/captain/widgets.
+Exit: 1
+API requests: none
+$ GH_HOST=<unset> GH_REPO=captain/widgets gh pr create --head topic --title 'Synthetic PR' --body 'Synthetic body'
+REFUSED: pull-request would write to enterprise.example/captain/widgets, but project widgets permits only github.com/captain/widgets.
+Exit: 1
+API requests: none
+$ GH_HOST=<unset> GH_REPO=<unset> gh-axi api -XPATCH /repos/captain/widgets
+REFUSED: pull-request would write to enterprise.example/captain/widgets, but project widgets permits only github.com/captain/widgets.
+Exit: 1
+API requests: none
+$ GH_HOST=<unset> GH_REPO=captain/widgets gh-axi pr create --head topic --title 'Synthetic PR' --body 'Synthetic body'
+REFUSED: pull-request would write to enterprise.example/captain/widgets, but project widgets permits only github.com/captain/widgets.
+Exit: 1
+API requests: none
+PASS
+
+## Pin the host for approved REST writes, including an explicit host override
+$ GH_HOST=<unset> GH_REPO=<unset> gh api -XPATCH /repos/captain/widgets
+{"number": 7}DELIVERY TARGET: project=widgets action=pull-request repository=enterprise.example/captain/widgets account=captain
+Exit: 0
+API request: {"host": "enterprise.example", "method": "GET", "path": "/api/v3/user", "synthetic_credential_matches_host": true, "login_returned": "captain", "status": 200}
+API request: {"host": "enterprise.example", "method": "PATCH", "path": "/api/v3/repos/captain/widgets", "synthetic_credential_matches_host": true, "status": 200}
+Delegate: {"tool": "gh", "argv": ["api", "-XPATCH", "/repos/captain/widgets"], "GH_HOST": "enterprise.example", "GH_REPO": null}
+Persisted emulator write: ["enterprise.example", "PATCH", "captain/widgets", null]
+$ GH_HOST=<unset> GH_REPO=<unset> gh-axi api PATCH /repos/captain/widgets
+number: 7
+DELIVERY TARGET: project=widgets action=pull-request repository=enterprise.example/captain/widgets account=captain
+Exit: 0
+API request: {"host": "enterprise.example", "method": "GET", "path": "/api/v3/user", "synthetic_credential_matches_host": true, "login_returned": "captain", "status": 200}
+API request: {"host": "enterprise.example", "method": "GET", "path": "/api/v3/user", "synthetic_credential_matches_host": true, "login_returned": "captain", "status": 200}
+API request: {"host": "enterprise.example", "method": "PATCH", "path": "/api/v3/repos/captain/widgets", "synthetic_credential_matches_host": true, "status": 200}
+Delegate: {"tool": "gh-axi", "argv": ["api", "PATCH", "/repos/captain/widgets"], "GH_HOST": "enterprise.example", "GH_REPO": null}
+Delegate: {"tool": "gh", "argv": ["api", "/repos/captain/widgets", "--method", "PATCH"], "GH_HOST": "enterprise.example", "GH_REPO": null}
+Persisted emulator write: ["enterprise.example", "PATCH", "captain/widgets", null]
+$ GH_HOST=enterprise.example GH_REPO=<unset> gh api -X PATCH /repos/captain/widgets --hostname github.com
+{"number": 7}DELIVERY TARGET: project=widgets action=pull-request repository=github.com/captain/widgets account=captain
+Exit: 0
+API request: {"host": "github.com", "method": "GET", "path": "/user", "synthetic_credential_matches_host": true, "login_returned": "captain", "status": 200}
+API request: {"host": "github.com", "method": "PATCH", "path": "/repos/captain/widgets", "synthetic_credential_matches_host": true, "status": 200}
+Delegate: {"tool": "gh", "argv": ["api", "-X", "PATCH", "/repos/captain/widgets", "--hostname", "github.com"], "GH_HOST": "github.com", "GH_REPO": null}
+Persisted emulator write: ["github.com", "PATCH", "captain/widgets", null]
+PASS
+
+## Refuse a wrong account or alternate API transport before a repository write
+$ GH_HOST=<unset> GH_REPO=<unset> gh api -X PATCH /repos/captain/widgets
+REFUSED: authenticated GitHub account different-account is not captain-approved in {run-worktree}/.delivery-live._ebxh0_f/fm/config/repository-policy.json; pull-request would target enterprise.example/captain/widgets.
+Exit: 1
+API request: {"host": "enterprise.example", "method": "GET", "path": "/api/v3/user", "synthetic_credential_matches_host": true, "login_returned": "different-account", "status": 200}
+$ GH_HOST=<unset> GH_REPO=<unset> gh-axi api -X PATCH /repos/captain/widgets
+REFUSED: authenticated GitHub account different-account is not captain-approved in {run-worktree}/.delivery-live._ebxh0_f/fm/config/repository-policy.json; pull-request would target enterprise.example/captain/widgets.
+Exit: 1
+API request: {"host": "enterprise.example", "method": "GET", "path": "/api/v3/user", "synthetic_credential_matches_host": true, "login_returned": "different-account", "status": 200}
+$ GH_HOST=<unset> GH_REPO=<unset> gh api -X PATCH /repos/captain/widgets
+REFUSED: cannot write using an alternate GitHub API host.
+Exit: 1
+API requests: none
+$ GH_HOST=<unset> GH_REPO=<unset> gh-axi api -X PATCH /repos/captain/widgets
+REFUSED: cannot write using an alternate GitHub API host.
+Exit: 1
+API requests: none
+PASS
+
+## Create a PR with its configured default and leave the repository selector unset
+$ GH_HOST=<unset> GH_REPO=<unset> gh pr create --head topic --title 'Synthetic PR' --body 'Synthetic body'
+https://enterprise.example/captain/widgets/pull/7
+DELIVERY TARGET: project=widgets action=pull-request repository=enterprise.example/captain/widgets account=captain
+Exit: 0
+API request: {"host": "enterprise.example", "method": "GET", "path": "/api/v3/user", "synthetic_credential_matches_host": true, "login_returned": "captain", "status": 200}
+API request: {"host": "enterprise.example", "method": "POST", "path": "/api/graphql", "synthetic_credential_matches_host": true, "graphql_operation": "fragment repo on Repository {", "variables": {"name": "widgets", "owner": "captain"}, "status": 200}
+API request: {"host": "enterprise.example", "method": "GET", "path": "/api/v3/meta", "synthetic_credential_matches_host": true, "status": 200}
+API request: {"host": "enterprise.example", "method": "POST", "path": "/api/graphql", "synthetic_credential_matches_host": true, "graphql_operation": "query Issue_fields{Issue: __type(name: \"Issue\"){fields(includeDeprecated: true){name}}}", "variables": {}, "status": 200}
+API request: {"host": "enterprise.example", "method": "POST", "path": "/api/graphql", "synthetic_credential_matches_host": true, "graphql_operation": "query PullRequestForBranch($owner: String!, $repo: String!, $headRefName: String!, $states: [PullRequestState!]) {", "variables": {"headRefName": "topic", "owner": "captain", "repo": "widgets", "states": ["OPEN"]}, "status": 200}
+API request: {"host": "enterprise.example", "method": "POST", "path": "/api/graphql", "synthetic_credential_matches_host": true, "graphql_operation": "mutation PullRequestCreate($input: CreatePullRequestInput!) {", "variables": {"input": {"baseRefName": "main", "body": "Synthetic body", "draft": false, "headRefName": "topic", "maintainerCanModify": true, "repositoryId": "SYNTHETIC_CAPTAIN_REPO", "title": "Synthetic PR"}}, "status": 200}
+Delegate: {"tool": "gh", "argv": ["pr", "create", "--head", "topic", "--title", "Synthetic PR", "--body", "Synthetic body"], "GH_HOST": "enterprise.example", "GH_REPO": null}
+Persisted emulator write: ["enterprise.example", "create PR", "captain/widgets", {"baseRefName": "main", "body": "Synthetic body", "draft": false, "headRefName": "topic", "maintainerCanModify": true, "repositoryId": "SYNTHETIC_CAPTAIN_REPO", "title": "Synthetic PR"}]
+$ GH_HOST=<unset> GH_REPO=<unset> gh-axi pr create --head topic --title 'Synthetic PR' --body 'Synthetic body'
+created:
+  number: 7
+  url: "https://enterprise.example/captain/widgets/pull/7"
+help[2]:
+  Run `gh-axi pr view 7` to see the full PR
+  Run `gh-axi pr checks 7` to monitor CI
+DELIVERY TARGET: project=widgets action=pull-request repository=enterprise.example/captain/widgets account=captain
+Exit: 0
+API request: {"host": "enterprise.example", "method": "GET", "path": "/api/v3/user", "synthetic_credential_matches_host": true, "login_returned": "captain", "status": 200}
+API request: {"host": "enterprise.example", "method": "GET", "path": "/api/v3/user", "synthetic_credential_matches_host": true, "login_returned": "captain", "status": 200}
+API request: {"host": "enterprise.example", "method": "POST", "path": "/api/graphql", "synthetic_credential_matches_host": true, "graphql_operation": "fragment repo on Repository {", "variables": {"name": "widgets", "owner": "captain"}, "status": 200}
+API request: {"host": "enterprise.example", "method": "POST", "path": "/api/graphql", "synthetic_credential_matches_host": true, "graphql_operation": "query PullRequestForBranch($owner: String!, $repo: String!, $headRefName: String!, $states: [PullRequestState!]) {", "variables": {"headRefName": "topic", "owner": "captain", "repo": "widgets", "states": ["OPEN"]}, "status": 200}
+API request: {"host": "enterprise.example", "method": "POST", "path": "/api/graphql", "synthetic_credential_matches_host": true, "graphql_operation": "mutation PullRequestCreate($input: CreatePullRequestInput!) {", "variables": {"input": {"baseRefName": "main", "body": "Synthetic body", "draft": false, "headRefName": "topic", "maintainerCanModify": true, "repositoryId": "SYNTHETIC_CAPTAIN_REPO", "title": "Synthetic PR"}}, "status": 200}
+Delegate: {"tool": "gh-axi", "argv": ["pr", "create", "--head", "topic", "--title", "Synthetic PR", "--body", "Synthetic body"], "GH_HOST": "enterprise.example", "GH_REPO": null}
+Delegate: {"tool": "gh", "argv": ["pr", "create", "--title", "Synthetic PR", "--body", "Synthetic body", "--head", "topic"], "GH_HOST": "enterprise.example", "GH_REPO": null}
+Persisted emulator write: ["enterprise.example", "create PR", "captain/widgets", {"baseRefName": "main", "body": "Synthetic body", "draft": false, "headRefName": "topic", "maintainerCanModify": true, "repositoryId": "SYNTHETIC_CAPTAIN_REPO", "title": "Synthetic PR"}]
+$ GH_HOST=<unset> GH_REPO=<unset> gh pr create --head topic --title 'Synthetic PR' --body 'Synthetic body'
+DELIVERY TARGET: project=widgets action=pull-request repository=enterprise.example/captain/widgets account=captain
+REFUSED: gh pull-request repository changed during authorization.
+Exit: 1
+API request: {"host": "enterprise.example", "method": "GET", "path": "/api/v3/user", "synthetic_credential_matches_host": true, "login_returned": "captain", "status": 200}
+$ GH_HOST=<unset> GH_REPO=<unset> gh-axi pr create --head topic --title 'Synthetic PR' --body 'Synthetic body'
+DELIVERY TARGET: project=widgets action=pull-request repository=enterprise.example/captain/widgets account=captain
+REFUSED: gh-axi pull-request repository changed during authorization.
+Exit: 1
+API request: {"host": "enterprise.example", "method": "GET", "path": "/api/v3/user", "synthetic_credential_matches_host": true, "login_returned": "captain", "status": 200}
+PASS
+
+## Refuse implicit creation without a configured default and accept an explicit repository
+$ GH_HOST=<unset> GH_REPO=<unset> gh pr create --head topic --title 'Synthetic PR' --body 'Synthetic body'
+REFUSED: gh could not preserve the pull-request repository before writing.
+Exit: 1
+API requests: none
+$ GH_HOST=<unset> GH_REPO=captain/widgets gh pr create --head topic --title 'Synthetic PR' --body 'Synthetic body'
+https://enterprise.example/captain/widgets/pull/7
+DELIVERY TARGET: project=widgets action=pull-request repository=enterprise.example/captain/widgets account=captain
+Exit: 0
+API request: {"host": "enterprise.example", "method": "GET", "path": "/api/v3/user", "synthetic_credential_matches_host": true, "login_returned": "captain", "status": 200}
+API request: {"host": "enterprise.example", "method": "POST", "path": "/api/graphql", "synthetic_credential_matches_host": true, "graphql_operation": "fragment repo on Repository {", "variables": {"name": "widgets", "owner": "captain"}, "status": 200}
+API request: {"host": "enterprise.example", "method": "POST", "path": "/api/graphql", "synthetic_credential_matches_host": true, "graphql_operation": "query PullRequestForBranch($owner: String!, $repo: String!, $headRefName: String!, $states: [PullRequestState!]) {", "variables": {"headRefName": "topic", "owner": "captain", "repo": "widgets", "states": ["OPEN"]}, "status": 200}
+API request: {"host": "enterprise.example", "method": "POST", "path": "/api/graphql", "synthetic_credential_matches_host": true, "graphql_operation": "mutation PullRequestCreate($input: CreatePullRequestInput!) {", "variables": {"input": {"baseRefName": "main", "body": "Synthetic body", "draft": false, "headRefName": "topic", "maintainerCanModify": true, "repositoryId": "SYNTHETIC_CAPTAIN_REPO", "title": "Synthetic PR"}}, "status": 200}
+Delegate: {"tool": "gh", "argv": ["pr", "create", "--head", "topic", "--title", "Synthetic PR", "--body", "Synthetic body"], "GH_HOST": "enterprise.example", "GH_REPO": "captain/widgets"}
+Persisted emulator write: ["enterprise.example", "create PR", "captain/widgets", {"baseRefName": "main", "body": "Synthetic body", "draft": false, "headRefName": "topic", "maintainerCanModify": true, "repositoryId": "SYNTHETIC_CAPTAIN_REPO", "title": "Synthetic PR"}]
+$ GH_HOST=<unset> GH_REPO=<unset> gh-axi pr create --head topic --title 'Synthetic PR' --body 'Synthetic body'
+REFUSED: gh-axi could not preserve the pull-request repository before writing.
+Exit: 1
+API requests: none
+$ GH_HOST=<unset> GH_REPO=captain/widgets gh-axi pr create --head topic --title 'Synthetic PR' --body 'Synthetic body'
+created:
+  number: 7
+  url: "https://enterprise.example/captain/widgets/pull/7"
+help[2]:
+  Run `gh-axi pr view 7 -R captain/widgets` to see the full PR
+  Run `gh-axi pr checks 7 -R captain/widgets` to monitor CI
+DELIVERY TARGET: project=widgets action=pull-request repository=enterprise.example/captain/widgets account=captain
+Exit: 0
+API request: {"host": "enterprise.example", "method": "GET", "path": "/api/v3/user", "synthetic_credential_matches_host": true, "login_returned": "captain", "status": 200}
+API request: {"host": "enterprise.example", "method": "GET", "path": "/api/v3/user", "synthetic_credential_matches_host": true, "login_returned": "captain", "status": 200}
+API request: {"host": "enterprise.example", "method": "POST", "path": "/api/graphql", "synthetic_credential_matches_host": true, "graphql_operation": "fragment repo on Repository {", "variables": {"name": "widgets", "owner": "captain"}, "status": 200}
+API request: {"host": "enterprise.example", "method": "POST", "path": "/api/graphql", "synthetic_credential_matches_host": true, "graphql_operation": "query PullRequestForBranch($owner: String!, $repo: String!, $headRefName: String!, $states: [PullRequestState!]) {", "variables": {"headRefName": "topic", "owner": "captain", "repo": "widgets", "states": ["OPEN"]}, "status": 200}
+API request: {"host": "enterprise.example", "method": "POST", "path": "/api/graphql", "synthetic_credential_matches_host": true, "graphql_operation": "mutation PullRequestCreate($input: CreatePullRequestInput!) {", "variables": {"input": {"baseRefName": "main", "body": "Synthetic body", "draft": false, "headRefName": "topic", "maintainerCanModify": true, "repositoryId": "SYNTHETIC_CAPTAIN_REPO", "title": "Synthetic PR"}}, "status": 200}
+Delegate: {"tool": "gh-axi", "argv": ["pr", "create", "--head", "topic", "--title", "Synthetic PR", "--body", "Synthetic body"], "GH_HOST": "enterprise.example", "GH_REPO": "captain/widgets"}
+Delegate: {"tool": "gh", "argv": ["pr", "create", "--title", "Synthetic PR", "--body", "Synthetic body", "--head", "topic", "--repo", "captain/widgets"], "GH_HOST": "enterprise.example", "GH_REPO": "captain/widgets"}
+Persisted emulator write: ["enterprise.example", "create PR", "captain/widgets", {"baseRefName": "main", "body": "Synthetic body", "draft": false, "headRefName": "topic", "maintainerCanModify": true, "repositoryId": "SYNTHETIC_CAPTAIN_REPO", "title": "Synthetic PR"}]
+PASS
+
+## Write through both shims with GH_REPO and expand repository placeholders in the route and field
+$ unguarded GH_HOST=<unset> GH_REPO=captain/widgets gh-axi api PATCH '/repos/{owner}/{repo}' --field 'description=Owned by {owner}, project {repo}'
+error: "unknown flag: --repo"
+code: UNKNOWN
+Exit: 1
+API requests: none
+Delegate: {"tool": "gh-axi", "argv": ["api", "PATCH", "/repos/{owner}/{repo}", "--field", "description=Owned by {owner}, project {repo}"], "GH_HOST": null, "GH_REPO": "captain/widgets"}
+Delegate: {"tool": "gh", "argv": ["api", "/repos/{owner}/{repo}", "--method", "PATCH", "--field", "description=Owned by {owner}, project {repo}", "--repo", "captain/widgets"], "GH_HOST": null, "GH_REPO": "captain/widgets"}
+$ GH_HOST=<unset> GH_REPO=captain/widgets gh api -X PATCH '/repos/{owner}/{repo}' --field 'description=Owned by {owner}, project {repo}'
+{"number": 7, "description": "Owned by captain, project widgets"}DELIVERY TARGET: project=widgets action=pull-request repository=enterprise.example/captain/widgets account=captain
+Exit: 0
+API request: {"host": "enterprise.example", "method": "GET", "path": "/api/v3/user", "synthetic_credential_matches_host": true, "login_returned": "captain", "status": 200}
+API request: {"host": "enterprise.example", "method": "PATCH", "path": "/api/v3/repos/captain/widgets", "synthetic_credential_matches_host": true, "body_bytes": "{\"description\":\"Owned by captain, project widgets\"}", "status": 200}
+Delegate: {"tool": "gh", "argv": ["api", "-X", "PATCH", "/repos/captain/widgets", "--field", "description=Owned by captain, project widgets"], "GH_HOST": "enterprise.example", "GH_REPO": "captain/widgets"}
+Persisted emulator write: ["enterprise.example", "PATCH", "captain/widgets", {"description": "Owned by captain, project widgets"}]
+$ GH_HOST=<unset> GH_REPO=captain/widgets gh api -XPATCH '/repos/{owner}/{repo}' --field 'description=Owned by {owner}, project {repo}'
+{"number": 7, "description": "Owned by captain, project widgets"}DELIVERY TARGET: project=widgets action=pull-request repository=enterprise.example/captain/widgets account=captain
+Exit: 0
+API request: {"host": "enterprise.example", "method": "GET", "path": "/api/v3/user", "synthetic_credential_matches_host": true, "login_returned": "captain", "status": 200}
+API request: {"host": "enterprise.example", "method": "PATCH", "path": "/api/v3/repos/captain/widgets", "synthetic_credential_matches_host": true, "body_bytes": "{\"description\":\"Owned by captain, project widgets\"}", "status": 200}
+Delegate: {"tool": "gh", "argv": ["api", "-XPATCH", "/repos/captain/widgets", "--field", "description=Owned by captain, project widgets"], "GH_HOST": "enterprise.example", "GH_REPO": "captain/widgets"}
+Persisted emulator write: ["enterprise.example", "PATCH", "captain/widgets", {"description": "Owned by captain, project widgets"}]
+$ GH_HOST=<unset> GH_REPO=captain/widgets gh-axi api -X PATCH '/repos/{owner}/{repo}' --field 'description=Owned by {owner}, project {repo}'
+{"number": 7, "description": "Owned by captain, project widgets"}DELIVERY TARGET: project=widgets action=pull-request repository=enterprise.example/captain/widgets account=captain
+Exit: 0
+API request: {"host": "enterprise.example", "method": "GET", "path": "/api/v3/user", "synthetic_credential_matches_host": true, "login_returned": "captain", "status": 200}
+API request: {"host": "enterprise.example", "method": "PATCH", "path": "/api/v3/repos/captain/widgets", "synthetic_credential_matches_host": true, "body_bytes": "{\"description\":\"Owned by captain, project widgets\"}", "status": 200}
+Delegate: {"tool": "gh", "argv": ["api", "-X", "PATCH", "/repos/captain/widgets", "--field", "description=Owned by captain, project widgets"], "GH_HOST": "enterprise.example", "GH_REPO": "captain/widgets"}
+Persisted emulator write: ["enterprise.example", "PATCH", "captain/widgets", {"description": "Owned by captain, project widgets"}]
+$ GH_HOST=<unset> GH_REPO=captain/widgets gh-axi api -XPATCH '/repos/{owner}/{repo}' --field 'description=Owned by {owner}, project {repo}'
+{"number": 7, "description": "Owned by captain, project widgets"}DELIVERY TARGET: project=widgets action=pull-request repository=enterprise.example/captain/widgets account=captain
+Exit: 0
+API request: {"host": "enterprise.example", "method": "GET", "path": "/api/v3/user", "synthetic_credential_matches_host": true, "login_returned": "captain", "status": 200}
+API request: {"host": "enterprise.example", "method": "PATCH", "path": "/api/v3/repos/captain/widgets", "synthetic_credential_matches_host": true, "body_bytes": "{\"description\":\"Owned by captain, project widgets\"}", "status": 200}
+Delegate: {"tool": "gh", "argv": ["api", "-XPATCH", "/repos/captain/widgets", "--field", "description=Owned by captain, project widgets"], "GH_HOST": "enterprise.example", "GH_REPO": "captain/widgets"}
+Persisted emulator write: ["enterprise.example", "PATCH", "captain/widgets", {"description": "Owned by captain, project widgets"}]
+PASS
+
+## Pipe a REST write body through each shim and preserve the original request bytes
+$ GH_HOST=<unset> GH_REPO=captain/widgets gh api -XPOST '/repos/{owner}/{repo}/issues' --input -
+stdin bytes: b'{ "title": "Synthetic issue", "body": "Synthetic piped body" }\n'
+{"number": 7, "title": "Synthetic issue", "body": "Synthetic piped body"}DELIVERY TARGET: project=widgets action=pull-request repository=enterprise.example/captain/widgets account=captain
+Exit: 0
+API request: {"host": "enterprise.example", "method": "GET", "path": "/api/v3/user", "synthetic_credential_matches_host": true, "login_returned": "captain", "status": 200}
+API request: {"host": "enterprise.example", "method": "POST", "path": "/api/v3/repos/captain/widgets/issues", "synthetic_credential_matches_host": true, "body_bytes": "{ \"title\": \"Synthetic issue\", \"body\": \"Synthetic piped body\" }\n", "status": 201}
+Delegate: {"tool": "gh", "argv": ["api", "-XPOST", "/repos/captain/widgets/issues", "--input", "-"], "GH_HOST": "enterprise.example", "GH_REPO": "captain/widgets"}
+Persisted emulator write: ["enterprise.example", "POST", "captain/widgets", {"title": "Synthetic issue", "body": "Synthetic piped body"}]
+$ GH_HOST=<unset> GH_REPO=captain/widgets gh-axi api -X POST '/repos/{owner}/{repo}/issues' --input -
+stdin bytes: b'{ "title": "Synthetic issue", "body": "Synthetic piped body" }\n'
+{"number": 7, "title": "Synthetic issue", "body": "Synthetic piped body"}DELIVERY TARGET: project=widgets action=pull-request repository=enterprise.example/captain/widgets account=captain
+Exit: 0
+API request: {"host": "enterprise.example", "method": "GET", "path": "/api/v3/user", "synthetic_credential_matches_host": true, "login_returned": "captain", "status": 200}
+API request: {"host": "enterprise.example", "method": "POST", "path": "/api/v3/repos/captain/widgets/issues", "synthetic_credential_matches_host": true, "body_bytes": "{ \"title\": \"Synthetic issue\", \"body\": \"Synthetic piped body\" }\n", "status": 201}
+Delegate: {"tool": "gh", "argv": ["api", "-X", "POST", "/repos/captain/widgets/issues", "--input", "-"], "GH_HOST": "enterprise.example", "GH_REPO": "captain/widgets"}
+Persisted emulator write: ["enterprise.example", "POST", "captain/widgets", {"title": "Synthetic issue", "body": "Synthetic piped body"}]
+PASS
+
+## Read a repository outside write policy with output filtering, including a methodless pipe
+$ GH_HOST=<unset> GH_REPO=<unset> gh api -XGET /repos/upstream/widgets/issues --jq '.[].title'
+Filtered synthetic title
+Exit: 0
+API request: {"host": "enterprise.example", "method": "GET", "path": "/api/v3/repos/upstream/widgets/issues", "synthetic_credential_matches_host": true, "status": 200}
+Delegate: {"tool": "gh", "argv": ["api", "-XGET", "/repos/upstream/widgets/issues", "--jq", ".[].title"], "GH_HOST": null, "GH_REPO": null}
+$ GH_HOST=<unset> GH_REPO=<unset> gh-axi api GET /repos/upstream/widgets/issues --jq '.[].title'
+api_response:
+  body: Filtered synthetic title
+  truncated: false
+Exit: 0
+API request: {"host": "enterprise.example", "method": "GET", "path": "/api/v3/repos/upstream/widgets/issues", "synthetic_credential_matches_host": true, "status": 200}
+Delegate: {"tool": "gh-axi", "argv": ["api", "GET", "/repos/upstream/widgets/issues", "--jq", ".[].title"], "GH_HOST": null, "GH_REPO": null}
+Delegate: {"tool": "gh", "argv": ["api", "/repos/upstream/widgets/issues", "--method", "GET", "--jq", ".[].title"], "GH_HOST": null, "GH_REPO": null}
+$ GH_HOST=<unset> GH_REPO=upstream/widgets gh-axi api '/repos/{owner}/{repo}/issues' --input - --jq '.[].title'
+stdin bytes: b'{ "title": "Synthetic issue", "body": "Synthetic piped body" }\n'
+Filtered synthetic title
+Exit: 0
+API request: {"host": "enterprise.example", "method": "GET", "path": "/api/v3/repos/upstream/widgets/issues", "synthetic_credential_matches_host": true, "body_bytes": "{ \"title\": \"Synthetic issue\", \"body\": \"Synthetic piped body\" }\n", "status": 200}
+Delegate: {"tool": "gh", "argv": ["api", "--method", "GET", "/repos/{owner}/{repo}/issues", "--input", "-", "--jq", ".[].title"], "GH_HOST": null, "GH_REPO": "upstream/widgets"}
+PASS
+
+## Refuse to publish a piped payload with a synthetic private marker
+$ GH_HOST=<unset> GH_REPO=captain/widgets gh api -X POST /repos/captain/widgets/issues --input -
+stdin bytes: b'{"body":"synthetic corr=private-fixture"}\n'
+REFUSED: pull-request body contains private fleet internals or local paths (correlation token (corr=...))
+Exit: 1
+API requests: none
+$ GH_HOST=<unset> GH_REPO=captain/widgets gh-axi api -X POST /repos/captain/widgets/issues --input -
+stdin bytes: b'{"body":"synthetic corr=private-fixture"}\n'
+REFUSED: pull-request body contains private fleet internals or local paths (correlation token (corr=...))
+Exit: 1
+API requests: none
+PASS
+
+## Results
+PASS Refuse the CLI's single Enterprise host when policy approves only GitHub.com
+PASS Pin the host for approved REST writes, including an explicit host override
+PASS Refuse a wrong account or alternate API transport before a repository write
+PASS Create a PR with its configured default and leave the repository selector unset
+PASS Refuse implicit creation without a configured default and accept an explicit repository
+PASS Write through both shims with GH_REPO and expand repository placeholders in the route and field
+PASS Pipe a REST write body through each shim and preserve the original request bytes
+PASS Read a repository outside write policy with output filtering, including a methodless pipe
+PASS Refuse to publish a piped payload with a synthetic private marker

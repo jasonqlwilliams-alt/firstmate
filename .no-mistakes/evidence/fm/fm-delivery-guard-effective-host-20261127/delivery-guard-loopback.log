@@ -1,0 +1,217 @@
+armed: project=widgets repository={run-worktree}/.delivery-guard-live/runtime.r6ual5iq/repo push=enterprise.example/captain/widgets upstream=enterprise.example/upstream/widgets
+gh version 2.100.0 (2026-09-04)
+0.1.30
+Clients and the TLS emulator run inside an isolated network namespace with only loopback.
+The API emulator records accepted mutations. The delegate tracer execs the installed CLI unchanged.
+The alternate checkout remote is upstream/widgets and the configured default is captain/widgets.
+
+## Refuse a single configured Enterprise host when policy approves only GitHub.com
+$ GH_HOST=<unset> GH_REPO=<unset> gh api -X PATCH /repos/captain/widgets
+REFUSED: pull-request would write to enterprise.example/captain/widgets, but project widgets permits only github.com/captain/widgets.
+Exit: 1
+Loopback requests: none
+$ GH_HOST=<unset> GH_REPO=captain/widgets gh pr create --head topic --title Denied --body 'Synthetic body'
+REFUSED: pull-request would write to enterprise.example/captain/widgets, but project widgets permits only github.com/captain/widgets.
+Exit: 1
+Loopback requests: none
+$ GH_HOST=<unset> GH_REPO=<unset> gh-axi api -XPATCH /repos/captain/widgets
+REFUSED: pull-request would write to enterprise.example/captain/widgets, but project widgets permits only github.com/captain/widgets.
+Exit: 1
+Loopback requests: none
+$ GH_HOST=<unset> GH_REPO=captain/widgets gh-axi pr create --head topic --title Denied --body 'Synthetic body'
+REFUSED: pull-request would write to enterprise.example/captain/widgets, but project widgets permits only github.com/captain/widgets.
+Exit: 1
+Loopback requests: none
+PASS
+
+## Authorize REST writes on the effective host and honor an explicit host override
+$ GH_HOST=<unset> GH_REPO=<unset> gh api -XPATCH /repos/captain/widgets --field 'description=Synthetic description'
+{"number": 7, "body": null, "description": "Synthetic description"}DELIVERY TARGET: project=widgets action=pull-request repository=enterprise.example/captain/widgets account=captain
+Exit: 0
+Loopback request: {"credential_host_match": true, "host": "enterprise.example", "method": "GET", "path": "/api/v3/user", "payload": null, "response_profile": "captain", "status": 200}
+Loopback request: {"host": "enterprise.example", "method": "PATCH", "path": "/api/v3/repos/captain/widgets", "payload": {"description": "Synthetic description"}, "status": 200}
+Delegate: {"GH_HOST": "enterprise.example", "GH_REPO": null, "argv": ["api", "-XPATCH", "/repos/captain/widgets", "--field", "description=Synthetic description"], "tool": "gh"}
+Persisted loopback mutation: ["enterprise.example", "PATCH", "captain/widgets", {"description": "Synthetic description"}]
+$ GH_HOST=<unset> GH_REPO=<unset> gh-axi api PATCH /repos/captain/widgets --field 'description=Synthetic description'
+number: 7
+body: null
+description: Synthetic description
+DELIVERY TARGET: project=widgets action=pull-request repository=enterprise.example/captain/widgets account=captain
+Exit: 0
+Loopback request: {"credential_host_match": true, "host": "enterprise.example", "method": "GET", "path": "/api/v3/user", "payload": null, "response_profile": "captain", "status": 200}
+Loopback request: {"credential_host_match": true, "host": "enterprise.example", "method": "GET", "path": "/api/v3/user", "payload": null, "response_profile": "captain", "status": 200}
+Loopback request: {"host": "enterprise.example", "method": "PATCH", "path": "/api/v3/repos/captain/widgets", "payload": {"description": "Synthetic description"}, "status": 200}
+Delegate: {"GH_HOST": "enterprise.example", "GH_REPO": null, "argv": ["api", "PATCH", "/repos/captain/widgets", "--field", "description=Synthetic description"], "tool": "gh-axi"}
+Delegate: {"GH_HOST": "enterprise.example", "GH_REPO": null, "argv": ["api", "/repos/captain/widgets", "--method", "PATCH", "--field", "description=Synthetic description"], "tool": "gh"}
+Persisted loopback mutation: ["enterprise.example", "PATCH", "captain/widgets", {"description": "Synthetic description"}]
+$ GH_HOST=enterprise.example GH_REPO=<unset> gh api -X PATCH /repos/captain/widgets --hostname github.com
+{"number": 7, "body": null, "description": null}DELIVERY TARGET: project=widgets action=pull-request repository=github.com/captain/widgets account=captain
+Exit: 0
+Loopback request: {"credential_host_match": true, "host": "api.github.com", "method": "GET", "path": "/user", "payload": null, "response_profile": "captain", "status": 200}
+Loopback request: {"host": "api.github.com", "method": "PATCH", "path": "/repos/captain/widgets", "payload": null, "status": 200}
+Delegate: {"GH_HOST": "github.com", "GH_REPO": null, "argv": ["api", "-X", "PATCH", "/repos/captain/widgets", "--hostname", "github.com"], "tool": "gh"}
+Persisted loopback mutation: ["api.github.com", "PATCH", "captain/widgets", null]
+PASS
+
+## Refuse a wrong account or alternate API transport before any repository write
+$ GH_HOST=<unset> GH_REPO=<unset> gh api -X PATCH /repos/captain/widgets
+REFUSED: authenticated GitHub account different-account is not captain-approved in {run-worktree}/.delivery-guard-live/runtime.r6ual5iq/fm/config/repository-policy.json; pull-request would target enterprise.example/captain/widgets.
+Exit: 1
+Loopback request: {"credential_host_match": true, "host": "enterprise.example", "method": "GET", "path": "/api/v3/user", "payload": null, "response_profile": "different-account", "status": 200}
+$ GH_HOST=<unset> GH_REPO=<unset> gh-axi api -X PATCH /repos/captain/widgets
+REFUSED: authenticated GitHub account different-account is not captain-approved in {run-worktree}/.delivery-guard-live/runtime.r6ual5iq/fm/config/repository-policy.json; pull-request would target enterprise.example/captain/widgets.
+Exit: 1
+Loopback request: {"credential_host_match": true, "host": "enterprise.example", "method": "GET", "path": "/api/v3/user", "payload": null, "response_profile": "different-account", "status": 200}
+$ GH_HOST=<unset> GH_REPO=<unset> gh api -X PATCH /repos/captain/widgets
+REFUSED: cannot write using an alternate GitHub API host.
+Exit: 1
+Loopback requests: none
+$ GH_HOST=<unset> GH_REPO=<unset> gh-axi api -X PATCH /repos/captain/widgets
+REFUSED: cannot write using an alternate GitHub API host.
+Exit: 1
+Loopback requests: none
+PASS
+
+## Create a PR through each shim using the configured default without injecting a repository selector
+$ GH_HOST=<unset> GH_REPO=<unset> gh pr create --head topic --title 'Synthetic PR' --body 'Synthetic body'
+https://enterprise.example/captain/widgets/pull/7
+DELIVERY TARGET: project=widgets action=pull-request repository=enterprise.example/captain/widgets account=captain
+Exit: 0
+Loopback request: {"credential_host_match": true, "host": "enterprise.example", "method": "GET", "path": "/api/v3/user", "payload": null, "response_profile": "captain", "status": 200}
+Loopback request: {"host": "enterprise.example", "method": "POST", "path": "/api/graphql", "payload": {"operation": "fragment repo on Repository", "variables": {"name": "widgets", "owner": "captain"}}, "status": 200}
+Loopback request: {"host": "enterprise.example", "method": "GET", "path": "/api/v3/meta", "payload": null, "status": 200}
+Loopback request: {"host": "enterprise.example", "method": "POST", "path": "/api/graphql", "payload": {"operation": "query Issue_fields", "variables": {}}, "status": 200}
+Loopback request: {"host": "enterprise.example", "method": "POST", "path": "/api/graphql", "payload": {"operation": "query PullRequestForBranch($owner: String!, $repo: String!, $headRefName: String!, $states: [PullRequestState!])", "variables": {"headRefName": "topic", "owner": "captain", "repo": "widgets", "states": ["OPEN"]}}, "status": 200}
+Loopback request: {"host": "enterprise.example", "method": "POST", "path": "/api/graphql", "payload": {"operation": "mutation PullRequestCreate($input: CreatePullRequestInput!)", "variables": {"input": {"baseRefName": "main", "body": "Synthetic body", "draft": false, "headRefName": "topic", "maintainerCanModify": true, "repositoryId": "LOCAL_APPROVED_REPOSITORY", "title": "Synthetic PR"}}}, "status": 200}
+Delegate: {"GH_HOST": "enterprise.example", "GH_REPO": null, "argv": ["pr", "create", "--head", "topic", "--title", "Synthetic PR", "--body", "Synthetic body"], "tool": "gh"}
+Persisted loopback mutation: ["enterprise.example", "create PR", "captain/widgets", {"baseRefName": "main", "body": "Synthetic body", "draft": false, "headRefName": "topic", "maintainerCanModify": true, "repositoryId": "LOCAL_APPROVED_REPOSITORY", "title": "Synthetic PR"}]
+$ GH_HOST=<unset> GH_REPO=<unset> gh-axi pr create --head topic --title 'Synthetic PR' --body 'Synthetic body'
+created:
+  number: 7
+  url: "https://enterprise.example/captain/widgets/pull/7"
+help[2]:
+  Run `gh-axi pr view 7` to see the full PR
+  Run `gh-axi pr checks 7` to monitor CI
+DELIVERY TARGET: project=widgets action=pull-request repository=enterprise.example/captain/widgets account=captain
+Exit: 0
+Loopback request: {"credential_host_match": true, "host": "enterprise.example", "method": "GET", "path": "/api/v3/user", "payload": null, "response_profile": "captain", "status": 200}
+Loopback request: {"credential_host_match": true, "host": "enterprise.example", "method": "GET", "path": "/api/v3/user", "payload": null, "response_profile": "captain", "status": 200}
+Loopback request: {"host": "enterprise.example", "method": "POST", "path": "/api/graphql", "payload": {"operation": "fragment repo on Repository", "variables": {"name": "widgets", "owner": "captain"}}, "status": 200}
+Loopback request: {"host": "enterprise.example", "method": "POST", "path": "/api/graphql", "payload": {"operation": "query PullRequestForBranch($owner: String!, $repo: String!, $headRefName: String!, $states: [PullRequestState!])", "variables": {"headRefName": "topic", "owner": "captain", "repo": "widgets", "states": ["OPEN"]}}, "status": 200}
+Loopback request: {"host": "enterprise.example", "method": "POST", "path": "/api/graphql", "payload": {"operation": "mutation PullRequestCreate($input: CreatePullRequestInput!)", "variables": {"input": {"baseRefName": "main", "body": "Synthetic body", "draft": false, "headRefName": "topic", "maintainerCanModify": true, "repositoryId": "LOCAL_APPROVED_REPOSITORY", "title": "Synthetic PR"}}}, "status": 200}
+Delegate: {"GH_HOST": "enterprise.example", "GH_REPO": null, "argv": ["pr", "create", "--head", "topic", "--title", "Synthetic PR", "--body", "Synthetic body"], "tool": "gh-axi"}
+Delegate: {"GH_HOST": "enterprise.example", "GH_REPO": null, "argv": ["pr", "create", "--title", "Synthetic PR", "--body", "Synthetic body", "--head", "topic"], "tool": "gh"}
+Persisted loopback mutation: ["enterprise.example", "create PR", "captain/widgets", {"baseRefName": "main", "body": "Synthetic body", "draft": false, "headRefName": "topic", "maintainerCanModify": true, "repositoryId": "LOCAL_APPROVED_REPOSITORY", "title": "Synthetic PR"}]
+PASS
+
+## With no configured PR default, keep the repository selector unset or decline creation
+$ GH_HOST=<unset> GH_REPO=<unset> gh pr create --head topic --title 'Synthetic PR' --body 'Synthetic body'
+https://enterprise.example/captain/widgets/pull/7
+DELIVERY TARGET: project=widgets action=pull-request repository=enterprise.example/captain/widgets account=captain
+Exit: 0
+Loopback request: {"credential_host_match": true, "host": "enterprise.example", "method": "GET", "path": "/api/v3/user", "payload": null, "response_profile": "captain", "status": 200}
+Loopback request: {"host": "enterprise.example", "method": "POST", "path": "/api/graphql", "payload": {"operation": "fragment repo on Repository", "variables": {"name": "widgets", "owner": "captain"}}, "status": 200}
+Loopback request: {"host": "enterprise.example", "method": "POST", "path": "/api/graphql", "payload": {"operation": "query PullRequestForBranch($owner: String!, $repo: String!, $headRefName: String!, $states: [PullRequestState!])", "variables": {"headRefName": "topic", "owner": "captain", "repo": "widgets", "states": ["OPEN"]}}, "status": 200}
+Loopback request: {"host": "enterprise.example", "method": "POST", "path": "/api/graphql", "payload": {"operation": "mutation PullRequestCreate($input: CreatePullRequestInput!)", "variables": {"input": {"baseRefName": "main", "body": "Synthetic body", "draft": false, "headRefName": "topic", "maintainerCanModify": true, "repositoryId": "LOCAL_APPROVED_REPOSITORY", "title": "Synthetic PR"}}}, "status": 200}
+Delegate: {"GH_HOST": "enterprise.example", "GH_REPO": "enterprise.example/captain/widgets", "argv": ["pr", "create", "--head", "topic", "--title", "Synthetic PR", "--body", "Synthetic body"], "tool": "gh"}
+Persisted loopback mutation: ["enterprise.example", "create PR", "captain/widgets", {"baseRefName": "main", "body": "Synthetic body", "draft": false, "headRefName": "topic", "maintainerCanModify": true, "repositoryId": "LOCAL_APPROVED_REPOSITORY", "title": "Synthetic PR"}]
+$ GH_HOST=<unset> GH_REPO=<unset> gh-axi pr create --head topic --title 'Synthetic PR' --body 'Synthetic body'
+created:
+  number: 7
+  url: "https://enterprise.example/captain/widgets/pull/7"
+help[2]:
+  Run `gh-axi pr view 7 -R captain/widgets` to see the full PR
+  Run `gh-axi pr checks 7 -R captain/widgets` to monitor CI
+DELIVERY TARGET: project=widgets action=pull-request repository=enterprise.example/captain/widgets account=captain
+Exit: 0
+Loopback request: {"credential_host_match": true, "host": "enterprise.example", "method": "GET", "path": "/api/v3/user", "payload": null, "response_profile": "captain", "status": 200}
+Loopback request: {"credential_host_match": true, "host": "enterprise.example", "method": "GET", "path": "/api/v3/user", "payload": null, "response_profile": "captain", "status": 200}
+Loopback request: {"host": "enterprise.example", "method": "POST", "path": "/api/graphql", "payload": {"operation": "fragment repo on Repository", "variables": {"name": "widgets", "owner": "captain"}}, "status": 200}
+Loopback request: {"host": "enterprise.example", "method": "POST", "path": "/api/graphql", "payload": {"operation": "query PullRequestForBranch($owner: String!, $repo: String!, $headRefName: String!, $states: [PullRequestState!])", "variables": {"headRefName": "topic", "owner": "captain", "repo": "widgets", "states": ["OPEN"]}}, "status": 200}
+Loopback request: {"host": "enterprise.example", "method": "POST", "path": "/api/graphql", "payload": {"operation": "mutation PullRequestCreate($input: CreatePullRequestInput!)", "variables": {"input": {"baseRefName": "main", "body": "Synthetic body", "draft": false, "headRefName": "topic", "maintainerCanModify": true, "repositoryId": "LOCAL_APPROVED_REPOSITORY", "title": "Synthetic PR"}}}, "status": 200}
+Delegate: {"GH_HOST": "enterprise.example", "GH_REPO": "captain/widgets", "argv": ["pr", "create", "--head", "topic", "--title", "Synthetic PR", "--body", "Synthetic body"], "tool": "gh-axi"}
+Delegate: {"GH_HOST": "enterprise.example", "GH_REPO": "captain/widgets", "argv": ["pr", "create", "--title", "Synthetic PR", "--body", "Synthetic body", "--head", "topic", "--repo", "captain/widgets"], "tool": "gh"}
+Persisted loopback mutation: ["enterprise.example", "create PR", "captain/widgets", {"baseRefName": "main", "body": "Synthetic body", "draft": false, "headRefName": "topic", "maintainerCanModify": true, "repositoryId": "LOCAL_APPROVED_REPOSITORY", "title": "Synthetic PR"}]
+FAIL: An unset repository selector became set in gh, gh-axi
+
+## Write expanded REST endpoints and fields with GH_REPO through both shims
+$ GH_HOST=<unset> GH_REPO=captain/widgets gh-axi api -XPATCH '/repos/{owner}/{repo}' --field 'description=Owned by {owner}, project {repo}'
+{"number": 7, "body": null, "description": "Owned by captain, project widgets"}DELIVERY TARGET: project=widgets action=pull-request repository=enterprise.example/captain/widgets account=captain
+Exit: 0
+Loopback request: {"credential_host_match": true, "host": "enterprise.example", "method": "GET", "path": "/api/v3/user", "payload": null, "response_profile": "captain", "status": 200}
+Loopback request: {"host": "enterprise.example", "method": "PATCH", "path": "/api/v3/repos/captain/widgets", "payload": {"description": "Owned by captain, project widgets"}, "status": 200}
+Delegate: {"GH_HOST": "enterprise.example", "GH_REPO": "captain/widgets", "argv": ["api", "-XPATCH", "/repos/captain/widgets", "--field", "description=Owned by captain, project widgets"], "tool": "gh"}
+Persisted loopback mutation: ["enterprise.example", "PATCH", "captain/widgets", {"description": "Owned by captain, project widgets"}]
+$ GH_HOST=<unset> GH_REPO=captain/widgets gh api -X PATCH '/repos/{owner}/{repo}' --field 'description=Owned by {owner}, project {repo}'
+{"number": 7, "body": null, "description": "Owned by captain, project widgets"}DELIVERY TARGET: project=widgets action=pull-request repository=enterprise.example/captain/widgets account=captain
+Exit: 0
+Loopback request: {"credential_host_match": true, "host": "enterprise.example", "method": "GET", "path": "/api/v3/user", "payload": null, "response_profile": "captain", "status": 200}
+Loopback request: {"host": "enterprise.example", "method": "PATCH", "path": "/api/v3/repos/captain/widgets", "payload": {"description": "Owned by captain, project widgets"}, "status": 200}
+Delegate: {"GH_HOST": "enterprise.example", "GH_REPO": "captain/widgets", "argv": ["api", "-X", "PATCH", "/repos/captain/widgets", "--field", "description=Owned by captain, project widgets"], "tool": "gh"}
+Persisted loopback mutation: ["enterprise.example", "PATCH", "captain/widgets", {"description": "Owned by captain, project widgets"}]
+PASS
+
+## Pipe a REST request body through both shims and preserve the exact transmitted bytes
+$ GH_HOST=<unset> GH_REPO=captain/widgets gh-axi api -X POST '/repos/{owner}/{repo}/issues' --input -
+stdin: b'{ "body": "Synthetic stdin body", "title": "Synthetic stdin issue" }\n'
+{"number": 7, "body": "Synthetic stdin body", "description": null}DELIVERY TARGET: project=widgets action=pull-request repository=enterprise.example/captain/widgets account=captain
+Exit: 0
+Loopback request: {"credential_host_match": true, "host": "enterprise.example", "method": "GET", "path": "/api/v3/user", "payload": null, "response_profile": "captain", "status": 200}
+Loopback request: {"body_bytes": "{ \"body\": \"Synthetic stdin body\", \"title\": \"Synthetic stdin issue\" }\n", "host": "enterprise.example", "method": "POST", "path": "/api/v3/repos/captain/widgets/issues", "payload": {"body": "Synthetic stdin body", "title": "Synthetic stdin issue"}, "status": 201}
+Delegate: {"GH_HOST": "enterprise.example", "GH_REPO": "captain/widgets", "argv": ["api", "-X", "POST", "/repos/captain/widgets/issues", "--input", "-"], "tool": "gh"}
+Persisted loopback mutation: ["enterprise.example", "POST", "captain/widgets", {"body": "Synthetic stdin body", "title": "Synthetic stdin issue"}]
+$ GH_HOST=<unset> GH_REPO=captain/widgets gh api -XPOST '/repos/{owner}/{repo}/issues' --input -
+stdin: b'{ "body": "Synthetic stdin body", "title": "Synthetic stdin issue" }\n'
+{"number": 7, "body": "Synthetic stdin body", "description": null}DELIVERY TARGET: project=widgets action=pull-request repository=enterprise.example/captain/widgets account=captain
+Exit: 0
+Loopback request: {"credential_host_match": true, "host": "enterprise.example", "method": "GET", "path": "/api/v3/user", "payload": null, "response_profile": "captain", "status": 200}
+Loopback request: {"body_bytes": "{ \"body\": \"Synthetic stdin body\", \"title\": \"Synthetic stdin issue\" }\n", "host": "enterprise.example", "method": "POST", "path": "/api/v3/repos/captain/widgets/issues", "payload": {"body": "Synthetic stdin body", "title": "Synthetic stdin issue"}, "status": 201}
+Delegate: {"GH_HOST": "enterprise.example", "GH_REPO": "captain/widgets", "argv": ["api", "-XPOST", "/repos/captain/widgets/issues", "--input", "-"], "tool": "gh"}
+Persisted loopback mutation: ["enterprise.example", "POST", "captain/widgets", {"body": "Synthetic stdin body", "title": "Synthetic stdin issue"}]
+PASS
+
+## Run filtered reads outside write policy and keep a methodless piped wrapper read as GET
+$ GH_HOST=<unset> GH_REPO=<unset> gh api -X GET /repos/upstream/widgets/issues --jq '.[].title'
+Synthetic filtered read
+Exit: 0
+Loopback request: {"host": "enterprise.example", "method": "GET", "path": "/api/v3/repos/upstream/widgets/issues", "payload": null, "status": 200}
+Delegate: {"GH_HOST": null, "GH_REPO": null, "argv": ["api", "-X", "GET", "/repos/upstream/widgets/issues", "--jq", ".[].title"], "tool": "gh"}
+$ GH_HOST=<unset> GH_REPO=<unset> gh-axi api GET /repos/upstream/widgets/issues --jq '.[].title'
+api_response:
+  body: Synthetic filtered read
+  truncated: false
+Exit: 0
+Loopback request: {"host": "enterprise.example", "method": "GET", "path": "/api/v3/repos/upstream/widgets/issues", "payload": null, "status": 200}
+Delegate: {"GH_HOST": null, "GH_REPO": null, "argv": ["api", "GET", "/repos/upstream/widgets/issues", "--jq", ".[].title"], "tool": "gh-axi"}
+Delegate: {"GH_HOST": null, "GH_REPO": null, "argv": ["api", "/repos/upstream/widgets/issues", "--method", "GET", "--jq", ".[].title"], "tool": "gh"}
+$ GH_HOST=<unset> GH_REPO=upstream/widgets gh-axi api '/repos/{owner}/{repo}/issues' --input - --jq '.[].title'
+stdin: b'{ "body": "Synthetic stdin body", "title": "Synthetic stdin issue" }\n'
+Synthetic filtered read
+Exit: 0
+Loopback request: {"host": "enterprise.example", "method": "GET", "path": "/api/v3/repos/upstream/widgets/issues", "payload": {"body": "Synthetic stdin body", "title": "Synthetic stdin issue"}, "status": 200}
+Delegate: {"GH_HOST": null, "GH_REPO": "upstream/widgets", "argv": ["api", "--method", "GET", "/repos/{owner}/{repo}/issues", "--input", "-", "--jq", ".[].title"], "tool": "gh"}
+PASS
+
+## Refuse a piped publication with a synthetic private marker before contacting the API
+$ GH_HOST=<unset> GH_REPO=captain/widgets gh api -X POST /repos/captain/widgets/issues --input -
+stdin: b'{"body":"synthetic corr=private-fixture"}\n'
+REFUSED: pull-request body contains private fleet internals or local paths (correlation token (corr=...))
+Exit: 1
+Loopback requests: none
+$ GH_HOST=<unset> GH_REPO=captain/widgets gh-axi api -X POST /repos/captain/widgets/issues --input -
+stdin: b'{"body":"synthetic corr=private-fixture"}\n'
+REFUSED: pull-request body contains private fleet internals or local paths (correlation token (corr=...))
+Exit: 1
+Loopback requests: none
+PASS
+
+## Results
+PASS Refuse a single configured Enterprise host when policy approves only GitHub.com
+PASS Authorize REST writes on the effective host and honor an explicit host override
+PASS Refuse a wrong account or alternate API transport before any repository write
+PASS Create a PR through each shim using the configured default without injecting a repository selector
+FAIL With no configured PR default, keep the repository selector unset or decline creation
+PASS Write expanded REST endpoints and fields with GH_REPO through both shims
+PASS Pipe a REST request body through both shims and preserve the exact transmitted bytes
+PASS Run filtered reads outside write policy and keep a methodless piped wrapper read as GET
+PASS Refuse a piped publication with a synthetic private marker before contacting the API
