@@ -329,6 +329,7 @@ fm_github_guard_parse_api() {  # <arguments after api>
   FM_GITHUB_API_FIELD_BRANCH=0
   FM_GITHUB_API_CALLER_REPO=0
   FM_GITHUB_API_LEGACY_PIPE=0
+  FM_GITHUB_API_ATTACHED_METHOD_ARG=''
   while [ "$#" -gt 0 ]; do
     arg=$1
     shift
@@ -414,7 +415,10 @@ fm_github_guard_parse_api() {  # <arguments after api>
         ;;
       --method|-X)
         method=$value
-        method_set=1
+        method_set=$((method_set + 1))
+        if [[ "$arg" = -X?* && "$arg" != -X=* ]]; then
+          FM_GITHUB_API_ATTACHED_METHOD_ARG=$index
+        fi
         ;;
       --header|-H)
         case "$(printf '%s' "${value%%:*}" | fm_github_guard_upper)" in
@@ -449,6 +453,9 @@ fm_github_guard_parse_api() {  # <arguments after api>
   done
 
   [ "$method_set" = 0 ] || [ -z "$positional_method" ] || return 1
+  if [ "$method_set" -gt 1 ]; then
+    FM_GITHUB_API_ATTACHED_METHOD_ARG=''
+  fi
   method=$(printf '%s' "${method:-$positional_method}" | fm_github_guard_upper)
   if [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ] && [ "$FM_GITHUB_API_INPUT" = - ] &&
     [ "$FM_GITHUB_API_CALLER_REPO" = 0 ] && [ -z "${GH_BIN:-}" ] &&
@@ -651,8 +658,9 @@ fm_github_guard_capture_api_body() {
 }
 
 fm_github_guard_check_api_body() {  # <repo> <route>; after capture
-  local repo=$1 route=$2 flag field body input=$FM_GITHUB_API_INPUT decoded merge=0 pr_title=0
+  local repo=$1 route=$2 flag field body input=$FM_GITHUB_API_INPUT decoded merge=0 pr_metadata=0
   [[ ! "$route" =~ ^repos/[^/]+/[^/]+/pulls/[0-9]+/merge(-async)?/?$ ]] || merge=1
+  [[ ! "$route" =~ ^repos/[^/]+/[^/]+/pulls(/[0-9]+)?/?$ ]] || pr_metadata=1
   set -- ${FM_GITHUB_API_FIELDS[@]+"${FM_GITHUB_API_FIELDS[@]}"}
   while [ "$#" -gt 0 ]; do
     flag=$1
@@ -660,6 +668,7 @@ fm_github_guard_check_api_body() {  # <repo> <route>; after capture
     shift 5
     case "${field%%=*}" in
       body|comments'['*'][body]') ;;
+      title|head|base) [ "$pr_metadata" = 1 ] || continue ;;
       commit_title|commit_message) [ "$merge" = 1 ] || continue ;;
       *) continue ;;
     esac
@@ -675,12 +684,9 @@ fm_github_guard_check_api_body() {  # <repo> <route>; after capture
   [ "$input" != - ] || input=$FM_SAVED_STDIN_FILE
   [ -n "$input" ] || return 0
   "$FM_DELIVERY_GUARD_ROOT/bin/fm-delivery-guard.sh" check-pr-body "$repo" "$input" || return $?
-  if [[ "$route" =~ ^repos/[^/]+/[^/]+/pulls(/[0-9]+)?/?$ ]]; then
-    pr_title=1
-  fi
-  if decoded=$(jq -r --arg merge "$merge" --arg pr_title "$pr_title" '
+  if decoded=$(jq -r --arg merge "$merge" --arg pr_metadata "$pr_metadata" '
     objects | (.body, (.comments[]? | objects | .body),
-      (if $pr_title == "1" then .title else empty end),
+      (if $pr_metadata == "1" then .title, .head, .base else empty end),
       (if $merge == "1" then .commit_title, .commit_message else empty end)) | strings
   ' < "$input" 2>/dev/null); then
     printf '%s' "$decoded" | "$FM_DELIVERY_GUARD_ROOT/bin/fm-delivery-guard.sh" check-pr-body "$repo" - || return $?
@@ -783,6 +789,8 @@ fm_github_guard_check() {  # <argv...>
       fi
       if [ "${BASH_REMATCH[1]}" -lt 41 ]; then
         native_api=1
+      elif [ -n "$FM_GITHUB_API_ATTACHED_METHOD_ARG" ]; then
+        FM_GITHUB_DELEGATE_ARGS[FM_GITHUB_API_ATTACHED_METHOD_ARG]=-X=${FM_GITHUB_DELEGATE_ARGS[FM_GITHUB_API_ATTACHED_METHOD_ARG]#-X}
       fi
     fi
     if [ "$FM_GITHUB_API_WRITE" = 1 ]; then

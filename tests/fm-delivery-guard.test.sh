@@ -1066,12 +1066,25 @@ SH
   assert_contains "$out" 'repository=github.com/captain/widgets account=captain' "the structured login did not reach policy authorization"
   assert_contains "$out" '[axi-debug] gh api /user --jq' "the fixture did not emit diagnostics separately"
   assert_contains "$out" 'wrapper API: api -X PATCH /repos/captain/widgets/pulls/7' "the write lost its wrapper output"
-  out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_MODERN=1 FAKE_GH_VERSION=0.1.41 \
-    "$GH_AXI_SHIM" api -X=PATCH /repos/captain/widgets/pulls/7 --field 'title={owner}/{repo}' 2>&1); rc=$?
-  expect_code 0 "$rc" "the first release with repository forwarding should authorize the wrapper write: $out"
-  assert_contains "$out" 'wrapper API: api -X=PATCH /repos/captain/widgets/pulls/7 --field title=captain/widgets' \
-    "a supported wrapper lost its output or verified repository context"
-  assert_contains "$out" 'wrapper GH_REPO=captain/widgets' "the supported wrapper lost the caller's repository context"
+  local -a modern_args
+  for method in '-X PATCH' -X=PATCH -XPATCH; do
+    read -r -a method_args <<< "$method"
+    expected=$method
+    [ "$method" != -XPATCH ] || expected=-X=PATCH
+    for source in fields stdin; do
+      modern_args=(api "${method_args[@]}" /repos/captain/widgets/pulls/7 --field 'title={owner}/{repo}')
+      [ "$source" != stdin ] || modern_args+=(--input -)
+      out=$(printf '%s\n' '{"body":"modern input"}' | PATH="$fixture_path" GH_HOST=github.com \
+        FAKE_GH_MODERN=1 FAKE_GH_VERSION=0.1.41 "$GH_AXI_SHIM" "${modern_args[@]}" 2>&1); rc=$?
+      expect_code 0 "$rc" "the supported wrapper should authorize $method with $source: $out"
+      assert_contains "$out" "wrapper API: api $expected /repos/captain/widgets/pulls/7 --field title=captain/widgets" \
+        "the supported wrapper lost its method, output, or verified field value"
+      assert_contains "$out" 'wrapper GH_REPO=captain/widgets' "the supported wrapper lost the caller's repository context"
+      if [ "$source" = stdin ]; then
+        assert_contains "$out" '{"body":"modern input"}' "the supported wrapper lost its input"
+      fi
+    done
+  done
   out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_VERSION=0.1.40 \
     "$GH_AXI_SHIM" api -X=PATCH /repos/captain/widgets/pulls/7 --field 'title={owner}/{repo}' 2>&1); rc=$?
   expect_code 0 "$rc" "the last release without repository forwarding should use native gh: $out"
@@ -1086,6 +1099,10 @@ SH
     "$GH_AXI_SHIM" api -X PATCH -X=PATCH /repos/captain/widgets/pulls/7 2>&1); rc=$?
   expect_code 1 "$rc" "duplicate wrapper method flags should retain wrapper validation: $out"
   assert_contains "$out" '-X may only be given once' "duplicate flags bypassed wrapper validation"
+  out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_MODERN=1 \
+    "$GH_AXI_SHIM" api -XPATCH -X=PATCH /repos/captain/widgets/pulls/7 2>&1); rc=$?
+  expect_code 1 "$rc" "an attached method must not make a duplicate method acceptable: $out"
+  assert_not_contains "$out" 'wrapper API:' "the wrapper accepted duplicate methods after translation"
   rm -f "$GH_ACCOUNT_LOG"
   out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_VERSION=unknown \
     "$GH_AXI_SHIM" api -X=PATCH /repos/captain/widgets/pulls/7 2>&1); rc=$?
@@ -1341,6 +1358,43 @@ SH
       done
     done
   done
+
+  local metadata metadata_file="$home/pr-metadata" form
+  local -a metadata_args field_args
+  printf '%s\n' 'private corr=metadata' > "$metadata_file"
+  for method in POST PATCH; do
+    case "$method" in
+      POST) endpoint=/repos/captain/widgets/pulls ;;
+      PATCH) endpoint=/repos/captain/widgets/pulls/7 ;;
+    esac
+    for metadata in title head base; do
+      printf '{"%s":"private \\u0063orr=metadata"}\n' "$metadata" > "$json_file"
+      metadata_args=(api -X "$method" "$endpoint")
+      for source in "$json_file" -; do
+        out=$(PATH="$fixture_path" GH_HOST=github.com "$GH_SHIM" "${metadata_args[@]}" --input "$source" < "$json_file" 2>&1); rc=$?
+        expect_code 1 "$rc" "encoded $metadata must be inspected on $method: $out"
+        assert_contains "$out" 'correlation token' "decoded inspection missed $metadata"
+        assert_not_contains "$out" 'delegated to' "private JSON $metadata reached native gh"
+      done
+      for form in raw typed file stdin; do
+        case "$form" in
+          raw) field_args=(--raw-field "$metadata=private corr=metadata") ;;
+          typed) field_args=(--field "$metadata=private corr=metadata") ;;
+          file) field_args=(--field "$metadata=@$metadata_file") ;;
+          stdin) field_args=(--field "$metadata=@-") ;;
+        esac
+        out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_MODERN=1 "$GH_AXI_SHIM" \
+          "${metadata_args[@]}" "${field_args[@]}" < "$metadata_file" 2>&1); rc=$?
+        expect_code 1 "$rc" "$form $metadata must be inspected on $method: $out"
+        assert_contains "$out" 'correlation token' "field inspection missed $form $metadata"
+        assert_not_contains "$out" 'wrapper API:' "private $form $metadata reached the wrapper"
+      done
+    done
+  done
+  out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_MODERN=1 "$GH_AXI_SHIM" api -X POST \
+    /repos/captain/widgets/issues --raw-field 'title=corr=fixture' 2>&1); rc=$?
+  expect_code 0 "$rc" "the PR metadata check should leave unrelated title fields alone: $out"
+  assert_contains "$out" 'wrapper API:' "the unrelated field did not reach the delegate"
 
   rm -f "$GH_ACCOUNT_LOG"
   printf '"github.com": {}\n"enterprise.example": {}\n' > "$GH_CONFIG_DIR/hosts.yml"
