@@ -1,0 +1,56 @@
+Firstmate wake drain with synthetic durable queue records
+
+Queue writer and baseline drain: 12d28783c01746fdcb2b7f081759aa7689f771ea
+Target drain: 76fe0b8a42495695dcb856afe946e12778d362cf
+Both versions ran from fresh homes and received copies of the same queue bytes.
+Queue columns: timestamp, sequence, kind, pane, payload (tab separated).
+
+Prior-version queue contents
+1796506720	1	stale	fixture:w1:p7	stale: fixture:w1:p7 (herdr: agent blocked - waiting on human, escalated immediately, not via wedge timer)
+1796506720	2	stale	fixture:w1:p7	stale: fixture:w1:p7 (unread firstmate instruction: /synthetic/state/worker-a.inbox/001.msg still unhandled after 3 doorbell delivery attempts with an idle pane; inspect the worker)
+1796506720	3	stale	fixture:w1:p7	stale: fixture:w1:p7 (steering-inbox ladder bookkeeping unwritable: /synthetic/state/worker-b.inbox/.ring-state cannot be written while /synthetic/state/worker-b.inbox/001.msg stays unhandled; the doorbell cannot advance toward escalation - inspect the inbox directory)
+1796506720	4	stale	fixture:w1:p7	stale: fixture:w1:p7 (idle 400s, possible wedge, escalation 1)
+1796506720	5	stale	fixture:w1:p7	stale: fixture:w1:p7 (herdr: agent blocked - waiting on human, escalated immediately, not via wedge timer)
+1796506720	6	stale	fixture:w1:p7	stale: fixture:w1:p7 (herdr: agent idle - waiting on human, escalated immediately, not via wedge timer)
+1796506720	7	stale	fixture:w1:p7	stale: fixture:w1:p7 (unread firstmate instruction: /synthetic/state/worker-b.inbox/001.msg still unhandled after 3 doorbell delivery attempts with an idle pane; inspect the worker)
+1796506720	8	stale	fixture:w1:p7	stale: fixture:w1:p7 (the recorded endpoint is gone for task worker.a)
+1796506720	9	stale	fixture:w1:p7	stale: fixture:w1:p7 (the recorded endpoint is gone for task worker_b)
+1796506720	10	stale	fixture:w1:p7	stale: fixture:w1:p7 (the recorded endpoint is gone for task worker.a)
+1796506720	11	stale	fixture:w1:p7	stale: fixture:w1:p7 (the recorded endpoint is gone)
+1796506720	12	stale	fixture:w1:p7	stale: fixture:w1:p7
+
+base $ bin/fm-wake-drain.sh
+1796506720	12	stale	fixture:w1:p7	stale: fixture:w1:p7
+1796506720	10	stale	fixture:w1:p7	stale: fixture:w1:p7 (the recorded endpoint is gone for task worker.a)
+1796506720	9	stale	fixture:w1:p7	stale: fixture:w1:p7 (the recorded endpoint is gone for task worker_b)
+1796506720	11	stale	fixture:w1:p7	stale: fixture:w1:p7 (the recorded endpoint is gone)
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 12 --recovery-generation 1766517.1796506720.qvN00q
+Durable queue byte-for-byte unchanged after presentation: True
+
+target $ bin/fm-wake-drain.sh
+1796506720	5	stale	fixture:w1:p7	stale: fixture:w1:p7 (herdr: agent blocked - waiting on human, escalated immediately, not via wedge timer)
+1796506720	2	stale	fixture:w1:p7	stale: fixture:w1:p7 (unread firstmate instruction: /synthetic/state/worker-a.inbox/001.msg still unhandled after 3 doorbell delivery attempts with an idle pane; inspect the worker)
+1796506720	3	stale	fixture:w1:p7	stale: fixture:w1:p7 (steering-inbox ladder bookkeeping unwritable: /synthetic/state/worker-b.inbox/.ring-state cannot be written while /synthetic/state/worker-b.inbox/001.msg stays unhandled; the doorbell cannot advance toward escalation - inspect the inbox directory)
+1796506720	12	stale	fixture:w1:p7	stale: fixture:w1:p7
+1796506720	7	stale	fixture:w1:p7	stale: fixture:w1:p7 (unread firstmate instruction: /synthetic/state/worker-b.inbox/001.msg still unhandled after 3 doorbell delivery attempts with an idle pane; inspect the worker)
+1796506720	10	stale	fixture:w1:p7	stale: fixture:w1:p7 (the recorded endpoint is gone for task worker.a)
+1796506720	9	stale	fixture:w1:p7	stale: fixture:w1:p7 (the recorded endpoint is gone for task worker_b)
+1796506720	11	stale	fixture:w1:p7	stale: fixture:w1:p7 (the recorded endpoint is gone)
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 12 --recovery-generation 1766517.1796506720.qvN00q
+Durable queue byte-for-byte unchanged after presentation: True
+
+target $ bin/fm-wake-drain.sh
+1796506720	5	stale	fixture:w1:p7	stale: fixture:w1:p7 (herdr: agent blocked - waiting on human, escalated immediately, not via wedge timer)
+1796506720	2	stale	fixture:w1:p7	stale: fixture:w1:p7 (unread firstmate instruction: /synthetic/state/worker-a.inbox/001.msg still unhandled after 3 doorbell delivery attempts with an idle pane; inspect the worker)
+1796506720	3	stale	fixture:w1:p7	stale: fixture:w1:p7 (steering-inbox ladder bookkeeping unwritable: /synthetic/state/worker-b.inbox/.ring-state cannot be written while /synthetic/state/worker-b.inbox/001.msg stays unhandled; the doorbell cannot advance toward escalation - inspect the inbox directory)
+1796506720	12	stale	fixture:w1:p7	stale: fixture:w1:p7
+1796506720	7	stale	fixture:w1:p7	stale: fixture:w1:p7 (unread firstmate instruction: /synthetic/state/worker-b.inbox/001.msg still unhandled after 3 doorbell delivery attempts with an idle pane; inspect the worker)
+1796506720	10	stale	fixture:w1:p7	stale: fixture:w1:p7 (the recorded endpoint is gone for task worker.a)
+1796506720	9	stale	fixture:w1:p7	stale: fixture:w1:p7 (the recorded endpoint is gone for task worker_b)
+1796506720	11	stale	fixture:w1:p7	stale: fixture:w1:p7 (the recorded endpoint is gone)
+
+target $ bin/fm-wake-drain.sh --ack-through 12 --recovery-generation 1766517.1796506720.qvN00q
+Exit status: 0; remaining queue size: 0 bytes
+
+target $ bin/fm-wake-drain.sh
+Exit status: 0; stdout: (empty); no acknowledgement requested
