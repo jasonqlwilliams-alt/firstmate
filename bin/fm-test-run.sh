@@ -49,8 +49,9 @@
 #   --fail-on-gate-skip <token>
 #                   after each script, fail the run if any output line contains
 #                   "skip: <token>" (e.g. --fail-on-gate-skip 'herdr not found').
-#                   The required Herdr CI lane uses this so a missing pin cannot
-#                   silently pass as a gate skip.
+#                   Repeatable; any listed token fails the run. The required
+#                   Herdr CI lane uses this so a missing or unsupported Herdr or
+#                   Treehouse pin cannot silently pass as a gate skip.
 #   --jobs N        run the selected scripts with up to N concurrent workers.
 #                   Plain --changed and a plain list of script paths use
 #                   min(4, cpus) workers when multiple selected scripts are
@@ -108,8 +109,9 @@
 # --fail-on-gate-skip token appears, the measured duration exceeds
 # --max-wall-ms, timing-artifact finalization fails, or a concurrent worker
 # violates its isolation check. Other gate skips (first meaningful line
-# matching ^skip:) remain successful and are counted as skipped_gate; each one
-# is logged with its reason and recorded in the timing artifact.
+# matching ^skip:, after any leading stale-fixture sweep warnings) remain
+# successful and are counted as skipped_gate; each one is logged with its
+# reason and recorded in the timing artifact.
 #
 # expected_gate_skip classes identify a suite's expected capability gates: herdr,
 # treehouse, herdr,treehouse (either prerequisite), optional-binary (an optional
@@ -175,7 +177,7 @@ BASE_REF=origin/main
 JSON_PATH=
 SCRIPTS=()
 EXCLUDE_FAMILIES=()
-FAIL_ON_GATE_SKIP=
+FAIL_ON_GATE_SKIP=()
 JOBS=1
 JOBS_EXPLICIT=0
 JOBS_MAX=8
@@ -1759,10 +1761,18 @@ select_changed() {
   fi
 }
 
+# Echo a suite's first meaningful output line: the first non-empty line that is
+# not a stale-fixture sweep warning, since every suite that sources the test
+# helpers may print those before its own gate line.
+first_gate_line() {
+  awk -v prefix="$FM_TEST_ORPHAN_WARNING_PREFIX" \
+    'NF && index($0, prefix) != 1 { print; exit }' "$1" 2>/dev/null || true
+}
+
 detect_gate_skip() {
-  # True when the first non-empty output line is a skip: gate message.
+  # True when the first meaningful output line is a skip: gate message.
   local file=$1 first
-  first=$(awk 'NF { print; exit }' "$file" 2>/dev/null || true)
+  first=$(first_gate_line "$file")
   case "$first" in
     skip:*) return 0 ;;
     *) return 1 ;;
@@ -1775,7 +1785,7 @@ detect_gate_skip() {
 # from. Callers only use this once detect_gate_skip has already said yes.
 gate_skip_reason() {
   local file=$1 first
-  first=$(awk 'NF { print; exit }' "$file" 2>/dev/null || true)
+  first=$(first_gate_line "$file")
   first=${first#skip:}
   printf '%s\n' "$first" | tr '\t' ' ' | sed -e 's/^ *//' -e 's/ *$//'
 }
@@ -2020,11 +2030,13 @@ while [ "$#" -gt 0 ]; do
       ;;
     --fail-on-gate-skip)
       [ "$#" -gt 1 ] || die "--fail-on-gate-skip requires a token (e.g. 'herdr not found')"
-      FAIL_ON_GATE_SKIP=$2
+      [ -n "$2" ] || die "--fail-on-gate-skip requires a non-empty token"
+      FAIL_ON_GATE_SKIP+=("$2")
       shift 2
       ;;
     --fail-on-gate-skip=*)
-      FAIL_ON_GATE_SKIP=${1#--fail-on-gate-skip=}
+      [ -n "${1#--fail-on-gate-skip=}" ] || die "--fail-on-gate-skip requires a non-empty token"
+      FAIL_ON_GATE_SKIP+=("${1#--fail-on-gate-skip=}")
       shift
       ;;
     -h|--help)
@@ -2151,9 +2163,9 @@ apply_exclude_families
 if [ "${#EXCLUDE_FAMILIES[@]}" -gt 0 ]; then
   SELECTION_DESC="${SELECTION_DESC};exclude-family=$(IFS=,; printf '%s' "${EXCLUDE_FAMILIES[*]}")"
 fi
-if [ -n "$FAIL_ON_GATE_SKIP" ]; then
-  SELECTION_DESC="${SELECTION_DESC};fail-on-gate-skip=$FAIL_ON_GATE_SKIP"
-fi
+for token in "${FAIL_ON_GATE_SKIP[@]+"${FAIL_ON_GATE_SKIP[@]}"}"; do
+  SELECTION_DESC="${SELECTION_DESC};fail-on-gate-skip=$token"
+done
 if [ "$LIST_ONLY" -eq 1 ] || [ "$LIST_SCHEDULED" -eq 1 ]; then
   if [ "$LIST_SCHEDULED" -eq 1 ]; then
     for s in "${SCRIPTS[@]+"${SCRIPTS[@]}"}"; do
@@ -2369,15 +2381,17 @@ family_bump() {
 
 record_script_result() {
   local script=$1 rc=$2 duration=$3 out=$4 end_iso=$5
-  local base family expected gate_skip gate_reason fail_delta
+  local base family expected gate_skip gate_reason fail_delta token
   base=$(basename "$script")
   family=$(family_for_basename "$base")
   expected=$(expected_gate_skip_for_script "$script" "$family")
 
-  if [ -n "$FAIL_ON_GATE_SKIP" ] && detect_gate_skip_token "$out" "$FAIL_ON_GATE_SKIP"; then
-    log "required gate skip token seen in $script: skip: $FAIL_ON_GATE_SKIP"
-    rc=1
-  fi
+  for token in "${FAIL_ON_GATE_SKIP[@]+"${FAIL_ON_GATE_SKIP[@]}"}"; do
+    if detect_gate_skip_token "$out" "$token"; then
+      log "required gate skip token seen in $script: skip: $token"
+      rc=1
+    fi
+  done
 
   gate_skip=false
   gate_reason=
