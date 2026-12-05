@@ -155,7 +155,7 @@ detect_own() {
 }
 
 detect_process() {
-  local pid=$1 comm args argv0
+  local pid=$1 mode=${2:-} comm args argv0
   comm=$(ps -o comm= -p "$pid" 2>/dev/null) || return 1
   argv0=$(fm_cursor_argv0_for_pid "$pid" "$comm" 2>/dev/null || true)
   if fm_cursor_process_matches "$comm" '' "$argv0"; then
@@ -184,7 +184,8 @@ detect_process() {
     *codex*) echo codex; return ;;
     *opencode*) echo opencode; return ;;
     *grok*) echo grok; return ;;
-    kimi|kimi-code) echo kimi; return ;;
+    kimi) echo kimi; return ;;
+    kimi-code) if [ "$mode" = foreground ]; then echo kimi; return; fi ;;
     rovo) echo rovo; return ;;
     # muse's installed launcher ~/.local/bin/muse execs ~/.local/bin/muse-bin-<version>
     # (verified in the published launcher, muse 0.1.0-R708.1), so the live process
@@ -232,7 +233,7 @@ detect_foreground() {
   local detected='' pid found argv0
   while IFS= read -r pid; do
     case "$pid" in ''|*[!0-9]*|0|1) return 1 ;; esac
-    if ! found=$(detect_process "$pid"); then
+    if ! found=$(detect_process "$pid" foreground); then
       argv0=$(fm_cursor_argv0_for_pid "$pid") || continue
       found=$(fm_harness_path_name "$argv0") || continue
     fi

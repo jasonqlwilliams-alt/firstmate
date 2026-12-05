@@ -811,6 +811,36 @@ test_remote_send_budget_bounds_busy_lane() {
   pass "fm-send remote: the remote leg is budget-bounded and stays idempotent across the bound"
 }
 
+test_local_inbox_enqueues_with_lifecycle_lock_held() (
+  local dir fb home log lock out invocation
+  dir="$TMP_ROOT/local-inbox-held"
+  fb=$(make_stubs "$dir")
+  home=$(setup_home local-inbox-held)
+  log="$dir/keys"
+  lock="$home/state/.control-lsm.lock"
+  fm_write_meta "$home/state/lsm.meta" \
+    "window=sess:fm-lsm" "harness=claude" "kind=secondmate" "mode=secondmate" "home=$home/sm"
+  fm_lock_try_acquire "$lock" || fail 'could not hold the lifecycle lock'
+  trap 'fm_lock_release "$lock"' EXIT
+  send_local() {
+    env PATH="$fb:$PATH" FM_ROOT_OVERRIDE="$home" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" \
+      FM_SEND_LOG="$log" FM_FAKE_CLAUDE_SUBMIT=cleared "$SEND" "$@"
+  }
+  out=$(send_local lsm 'retain this prose steer' 2>&1) || fail "locked prose steer failed: $out"
+  assert_contains "$out" 'durably recorded' 'the blocked doorbell hid successful delivery'
+  send_local lsm --fire-and-forget 0123456789abcdef '/queued without a reply' >/dev/null 2>&1 \
+    || fail 'lifecycle lock blocked a fire-and-forget enqueue'
+  assert_contains "$(cat "$home/state/lsm.inbox/001.msg")" 'retain this prose steer' 'prose was not enqueued'
+  assert_contains "$(cat "$home/state/lsm.inbox/002.msg")" '/queued without a reply' 'fire-and-forget was not enqueued'
+  for invocation in '/audit' '$review'; do
+    if out=$(send_local lsm "$invocation" 2>&1); then fail "lifecycle lock did not protect $invocation"; fi
+    assert_contains "$out" 'lifecycle lock is unavailable' "missing refusal for $invocation"
+  done
+  [ ! -s "$log" ] && [ ! -s "$log.keys" ] || fail 'a send typed into the locked pane'
+  [ ! -e "$home/state/lsm.inbox/003.msg" ] || fail 'a conditional route enqueued despite the lock'
+  pass 'unconditional local enqueues survive a held lifecycle lock while typed routes defer'
+)
+
 test_local_secondmate_submit() {
   local mode=$1 dir fb log home rc rec corr retries=3 command='/audit the ledger'
   dir="$TMP_ROOT/local-claude-$mode"; mkdir -p "$dir"
@@ -934,6 +964,7 @@ test_remote_transport_loss_preserves_expectation
 test_remote_send_budget_bounds_busy_lane
 test_local_pending_reports_delivered_unconfirmed
 test_local_pending_does_not_close_resolve_key
+test_local_inbox_enqueues_with_lifecycle_lock_held || exit 1
 test_local_secondmate_submit pending
 test_local_secondmate_submit cleared
 test_local_secondmate_submit crlf

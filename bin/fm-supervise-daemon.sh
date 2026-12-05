@@ -1400,7 +1400,7 @@ inject_msg() {  # <message> [state]
   afk_active "$state" || { log "inject deferred: afk inactive"; return 1; }
   target="${FM_SUPERVISOR_TARGET:-$FM_SUPERVISOR_TARGET_DEFAULT}"
   backend="${FM_SUPERVISOR_BACKEND:-tmux}"
-  if [ "$backend" = tmux ]; then
+  if [ "$backend" = tmux ] && ! [[ $target =~ ^%[0-9]+$ ]]; then
     fm_backend_source tmux || return 1
     target=$(fm_backend_tmux_exact_pane "$target" explicit) || return 1
   elif [ "$backend" = herdr ] && [ "$target" != "$FM_BACKEND_HERDR_SPAWN_TARGET" ]; then
@@ -1833,8 +1833,7 @@ fm_super_main() {
   else
     echo "warn: could not auto-discover supervisor pane (no FM_SUPERVISOR_TARGET, TMUX_PANE, or HERDR_ENV/HERDR_PANE_ID); falling back to '$discovered' — verify this is firstmate's pane" >&2
   fi
-  FM_SUPERVISOR_TARGET="$discovered"
-  local TARGET="$FM_SUPERVISOR_TARGET"
+  local TARGET="$discovered" pane
 
   # --- validate supervisor target at startup (a missing target is a typo) ---
   local FM_BACKEND_HERDR_SPAWN_TARGET='' FM_BACKEND_HERDR_SPAWN_TERMINAL='' target_rc=0
@@ -1842,7 +1841,12 @@ fm_super_main() {
     fm_backend_source herdr && FM_BACKEND_HERDR_SPAWN_TERMINAL=$(fm_backend_herdr_live_terminal "$TARGET") || target_rc=$?
     FM_BACKEND_HERDR_SPAWN_TARGET=$TARGET
   else
-    fm_backend_target_exists "$BACKEND" "$TARGET" '' explicit || target_rc=$?
+    if fm_backend_source tmux && pane=$(fm_backend_tmux_exact_pane "$TARGET" explicit); then
+      TARGET=$pane
+      fm_backend_target_exists "$BACKEND" "$TARGET" '' explicit || target_rc=$?
+    else
+      target_rc=$?
+    fi
   fi
   if [ "$target_rc" -ne 0 ]; then
     if [ "$target_rc" -eq 2 ] && [ "$BACKEND" = tmux ]; then
@@ -1856,6 +1860,7 @@ fm_super_main() {
     rm -f "$PIDFILE" 2>/dev/null || true
     exit 1
   fi
+  FM_SUPERVISOR_TARGET=$TARGET
 
   local afk_status="off"
   afk_active "$STATE" && afk_status="on"

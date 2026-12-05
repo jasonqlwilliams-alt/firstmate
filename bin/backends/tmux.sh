@@ -36,8 +36,11 @@ fm_backend_tmux_exact_pane() {  # <target> [explicit]
   local window pane
   [[ ${2:-} = explicit || $1 = *:* ]] || return 1
   window=$(fm_tmux_exact_target "$@") || return 1
-  pane=$(tmux display-message -p -t "$window" '#{pane_id}' 2>/dev/null) || return 1
-  [[ $pane =~ ^%[0-9]+$ ]] || return 1
+  if ! pane=$(tmux display-message -p -t "$window" '#{pane_id}' 2>&1); then
+    fm_tmux_read_failure_status "$pane"
+    return $?
+  fi
+  [[ $pane =~ ^%[0-9]+$ ]] || return 2
   printf '%s\n' "$pane"
 }
 

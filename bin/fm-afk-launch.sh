@@ -234,8 +234,8 @@ fm_afk_launch_confirm() {
 # The command run inside the created terminal. Real launch runs the shared
 # daemon entry; a test overrides it with a harmless placeholder.
 fm_afk_launch_entry_cmd() {  # <captain-target> <captain-backend>
-  printf 'exec env FM_HOME=%q FM_SUPERVISOR_TARGET=%q FM_SUPERVISOR_BACKEND=%q %q' \
-    "$FM_HOME" "$1" "$2" "${FM_AFK_LAUNCH_ENTRY:-$FM_ROOT/bin/fm-afk-start.sh}"
+  printf 'exec env FM_HOME=%q FM_STATE_OVERRIDE=%q FM_AFK_STATE_PREPARED=1 FM_SUPERVISOR_TARGET=%q FM_SUPERVISOR_BACKEND=%q %q' \
+    "$FM_HOME" "$FM_AFK_LAUNCH_STATE" "$1" "$2" "${FM_AFK_LAUNCH_ENTRY:-$FM_ROOT/bin/fm-afk-start.sh}"
 }
 
 fm_afk_launch_record_write() {  # <backend> <target> <extra>
@@ -440,21 +440,17 @@ fm_afk_launch_reconcile() {
 
 fm_afk_launch_restore_backup() {  # <backup> <had-afk>
   local backup=$1 had_afk=$2 artifact result=0
-  rm -f "$FM_AFK_LAUNCH_STATE/.afk" \
-    "$FM_AFK_LAUNCH_STATE/.subsuper-escalations" \
-    "$FM_AFK_LAUNCH_STATE/.subsuper-escalations.staged" \
-    "$FM_AFK_LAUNCH_STATE/.subsuper-escalations.prepared" \
-    "$FM_AFK_LAUNCH_STATE/.subsuper-escalations.since" \
-    "$FM_AFK_LAUNCH_STATE/.subsuper-escalations.unconfirmed" \
-    "$FM_AFK_LAUNCH_STATE/.subsuper-inject-wedged" || result=1
   if [ "$had_afk" -eq 1 ]; then
     cp "$backup/.afk" "$FM_AFK_LAUNCH_STATE/.afk" || result=1
+  else
+    rm -f "$FM_AFK_LAUNCH_STATE/.afk" || result=1
+    fm_afk_clear_stale_artifacts "$FM_AFK_LAUNCH_STATE" || result=1
+    for artifact in .subsuper-escalations .subsuper-escalations.staged .subsuper-escalations.prepared .subsuper-escalations.since .subsuper-escalations.unconfirmed .subsuper-inject-wedged; do
+      if [ -e "$backup/$artifact" ]; then
+        cp -p "$backup/$artifact" "$FM_AFK_LAUNCH_STATE/$artifact" || result=1
+      fi
+    done
   fi
-  for artifact in .subsuper-escalations .subsuper-escalations.staged .subsuper-escalations.prepared .subsuper-escalations.since .subsuper-escalations.unconfirmed .subsuper-inject-wedged; do
-    if [ -e "$backup/$artifact" ]; then
-      cp -p "$backup/$artifact" "$FM_AFK_LAUNCH_STATE/$artifact" || result=1
-    fi
-  done
   if [ "$result" -eq 0 ]; then
     rm -rf "$backup" || return 1
   else
@@ -541,7 +537,7 @@ fm_afk_launch_create_tmux() {  # <captain-target>
 }
 
 fm_afk_launch_start() {
-  local captain_target captain_backend backup artifact had_afk=0 result
+  local captain_target captain_backend backup artifact had_afk=0 result=0
   fm_afk_launch_catchup_pending && return 1
   fm_afk_launch_daemon_allowed "$(fm_afk_launch_primary_harness)" || return 1
   fm_afk_launch_record_require || return 1
@@ -569,21 +565,17 @@ fm_afk_launch_start() {
   if [ -f "$FM_AFK_LAUNCH_STATE/.afk" ]; then
     had_afk=1
     cp "$FM_AFK_LAUNCH_STATE/.afk" "$backup/.afk" || { rm -rf "$backup"; return 1; }
-  fi
-  for artifact in .subsuper-escalations .subsuper-escalations.staged .subsuper-escalations.prepared .subsuper-escalations.since .subsuper-escalations.unconfirmed .subsuper-inject-wedged; do
-    if [ -e "$FM_AFK_LAUNCH_STATE/$artifact" ]; then
-      cp -p "$FM_AFK_LAUNCH_STATE/$artifact" "$backup/$artifact" || { rm -rf "$backup"; return 1; }
-    fi
-  done
-  if ! fm_afk_launch_reconcile; then
-    result=1
   else
-    if fm_afk_clear_stale_artifacts "$FM_AFK_LAUNCH_STATE"; then
-      result=0
-    else
-      fm_afk_launch_log "failed to clear stale away-mode artifacts"
-      result=1
-    fi
+    for artifact in .subsuper-escalations .subsuper-escalations.staged .subsuper-escalations.prepared .subsuper-escalations.since .subsuper-escalations.unconfirmed .subsuper-inject-wedged; do
+      if [ -e "$FM_AFK_LAUNCH_STATE/$artifact" ]; then
+        cp -p "$FM_AFK_LAUNCH_STATE/$artifact" "$backup/$artifact" || { rm -rf "$backup"; return 1; }
+      fi
+    done
+  fi
+  fm_afk_launch_reconcile || result=1
+  if [ "$result" -eq 0 ] && [ "$had_afk" -eq 0 ] && ! fm_afk_clear_stale_artifacts "$FM_AFK_LAUNCH_STATE"; then
+    fm_afk_launch_log "failed to clear stale away-mode artifacts"
+    result=1
   fi
   if [ "$result" -eq 0 ]; then
     if ! fm_afk_launch_flag_write; then
@@ -626,15 +618,16 @@ fm_afk_launch_start_native() {
   if [ -f "$FM_AFK_LAUNCH_STATE/.afk" ]; then
     had_afk=1
     cp "$FM_AFK_LAUNCH_STATE/.afk" "$backup/.afk" || { rm -rf "$backup"; return 1; }
+  else
+    for artifact in .subsuper-escalations .subsuper-escalations.staged .subsuper-escalations.prepared .subsuper-escalations.since .subsuper-escalations.unconfirmed .subsuper-inject-wedged; do
+      if [ -e "$FM_AFK_LAUNCH_STATE/$artifact" ]; then
+        cp -p "$FM_AFK_LAUNCH_STATE/$artifact" "$backup/$artifact" || { rm -rf "$backup"; return 1; }
+      fi
+    done
   fi
-  for artifact in .subsuper-escalations .subsuper-escalations.staged .subsuper-escalations.prepared .subsuper-escalations.since .subsuper-escalations.unconfirmed .subsuper-inject-wedged; do
-    if [ -e "$FM_AFK_LAUNCH_STATE/$artifact" ]; then
-      cp -p "$FM_AFK_LAUNCH_STATE/$artifact" "$backup/$artifact" || { rm -rf "$backup"; return 1; }
-    fi
-  done
   fm_afk_launch_reconcile || result=1
   if [ "$result" -eq 0 ]; then
-    if ! fm_afk_clear_stale_artifacts "$FM_AFK_LAUNCH_STATE"; then
+    if [ "$had_afk" -eq 0 ] && ! fm_afk_clear_stale_artifacts "$FM_AFK_LAUNCH_STATE"; then
       fm_afk_launch_log "failed to clear stale away-mode artifacts"
       result=1
     elif ! fm_afk_launch_flag_write; then

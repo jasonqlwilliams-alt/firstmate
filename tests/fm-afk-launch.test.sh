@@ -45,9 +45,10 @@ GLOBAL_CLEANUP() {
 }
 trap GLOBAL_CLEANUP EXIT
 
-confirm_posture() {  # <home>
-  FM_HOME="$1" FM_STATE_OVERRIDE="$1/state" "$CONTRACT" propose >/dev/null 2>&1 \
-    && FM_HOME="$1" FM_STATE_OVERRIDE="$1/state" "$CONTRACT" confirm >/dev/null 2>&1
+confirm_posture() {  # <home> [state]
+  local state=${2:-"$1/state"}
+  FM_HOME="$1" FM_STATE_OVERRIDE="$state" "$CONTRACT" propose >/dev/null 2>&1 \
+    && FM_HOME="$1" FM_STATE_OVERRIDE="$state" "$CONTRACT" confirm >/dev/null 2>&1
 }
 
 # ---------------------------------------------------------------------------
@@ -258,20 +259,26 @@ unit_detached_launch_carries_selected_target() {
   local st backend target
   for backend in tmux herdr; do
     st=$(mktemp -d "${TMPDIR:-/tmp}/fm-afk-launch-harness.XXXXXX")
-    mkdir -p "$st/state"
-    confirm_posture "$st" || fail "$backend: could not confirm fixture posture"
+    mkdir -p "$st/active-state"
+    confirm_posture "$st" "$st/active-state" || fail "$backend: could not confirm fixture posture"
+    date +%s > "$st/active-state/.afk"
+    printf '%s\n' 'acknowledged check awaiting delivery' > "$st/active-state/.subsuper-escalations"
     cat > "$st/entry" <<'SH'
 #!/usr/bin/env bash
 [ -z "${CLAUDECODE:-}" ] || exit 1
 printf '%s %s\n' "$FM_SUPERVISOR_BACKEND" "$FM_SUPERVISOR_TARGET" > "$FM_HOME/target"
-[ -z "${FM_DAEMON_PRIMARY_HARNESS:-}" ]
+[ -z "${FM_DAEMON_PRIMARY_HARNESS:-}" ] || exit 1
+. "$FM_TEST_AFK_START"
+fm_afk_flag_write() { return 1; }
+FM_AFK_DAEMON=/bin/true
+fm_afk_start_main
 SH
     chmod +x "$st/entry"
     case "$backend" in tmux) target=captain:0 ;; herdr) target=lab:captain ;; esac
-    if FM_HOME="$st" FM_STATE_OVERRIDE="$st/state" FM_AFK_LAUNCH_ENTRY="$st/entry" \
+    if FM_HOME="$st" FM_STATE_OVERRIDE="$st/active-state" FM_AFK_LAUNCH_ENTRY="$st/entry" FM_TEST_AFK_START="$START" \
       FM_SUPERVISOR_TARGET="$target" FM_SUPERVISOR_BACKEND="$backend" CLAUDECODE=1 bash -c '
       . "$1"
-      detached_entry() { env -u CLAUDECODE -u FM_DAEMON_PRIMARY_HARNESS bash -c "$1"; }
+      detached_entry() { env -u CLAUDECODE -u FM_DAEMON_PRIMARY_HARNESS -u FM_STATE_OVERRIDE bash -c "$1"; }
       tmux() { [ "$1" = new-session ] && detached_entry "$5"; }
       fm_backend_source() { return 0; }
       fm_backend_herdr_server_ensure() { return 0; }
@@ -284,10 +291,11 @@ SH
       }
       fm_afk_launch_commit_terminal() { return 0; }
       fm_afk_launch_main start
-    ' _ "$LAUNCH" && [ "$(cat "$st/target" 2>/dev/null)" = "$backend $target" ]; then
-      pass "$backend detached launch: child receives the selected supervisor target"
+    ' _ "$LAUNCH" && [ "$(cat "$st/target" 2>/dev/null)" = "$backend $target" ] \
+      && [ "$(cat "$st/active-state/.subsuper-escalations" 2>/dev/null)" = 'acknowledged check awaiting delivery' ]; then
+      pass "$backend detached restart: child receives the target and preserves the active buffer"
     else
-      fail "$backend detached launch: child did not receive the selected supervisor target"
+      fail "$backend detached restart: lost the supervisor target or the active buffer"
     fi
     rm -rf "$st"
   done
@@ -701,6 +709,13 @@ unit_native_lifecycle() {
     pass "native lifecycle: launcher owns state with no terminal"
   else
     fail "native lifecycle: state preparation or no-terminal record failed"
+  fi
+  printf '%s\n' 'acknowledged check awaiting delivery' > "$st/state/.subsuper-escalations"
+  if FM_HOME="$st" FM_STATE_OVERRIDE="$st/state" "$LAUNCH" start-native >/dev/null 2>&1 \
+    && [ "$(cat "$st/state/.subsuper-escalations" 2>/dev/null)" = 'acknowledged check awaiting delivery' ]; then
+    pass "native restart: an active session preserves the acknowledged check"
+  else
+    fail "native restart: cleared the active session's buffer"
   fi
   FM_HOME="$st" FM_STATE_OVERRIDE="$st/state" "$LAUNCH" stop >/dev/null 2>&1
   if [ ! -e "$st/state/.afk" ] && [ ! -e "$st/state/.afk-daemon-terminal" ]; then

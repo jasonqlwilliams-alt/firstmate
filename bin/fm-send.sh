@@ -703,6 +703,7 @@ fm_send_feed_resolved_holds() {  # <answer-text>
 # send implementation. A failed backend send is still surfaced below as a hard
 # error with the attempted resolution attached.
 
+INBOX_PLANE=0
 if [ "${1:-}" = "--key" ]; then
   [ -z "$FIRE_AND_FORGET_ID" ] \
     || { echo "error: --fire-and-forget cannot accompany --key" >&2; exit 1; }
@@ -714,9 +715,19 @@ if [ "${1:-}" = "--key" ]; then
   esac
   key=$2
   semantic_key=$(fm_send_normalize_key "$key")
+elif [ -n "$TARGET_SELECTOR" ]; then
+  if [ -n "$FIRE_AND_FORGET_ID" ] || [ "$TARGET_BACKEND" = remote ]; then
+    INBOX_PLANE=1
+  else
+    case "$*" in
+      /*) ;;
+      \$*) INBOX_PLANE=harness ;;
+      *) INBOX_PLANE=1 ;;
+    esac
+  fi
 fi
 
-if [ "$TARGET_BACKEND" != remote ] && [ -n "$TARGET_META" ]; then
+if [ "$INBOX_PLANE" != 1 ] && [ "$TARGET_BACKEND" != remote ] && [ -n "$TARGET_META" ]; then
   if [ "${1:-}" = --key ]; then
     send_refusal="key '$key' not sent to $T"
   else
@@ -734,6 +745,11 @@ if [ "$TARGET_BACKEND" != remote ] && [ -n "$TARGET_META" ]; then
     echo "error: $send_refusal because its current endpoint or harness could not be confirmed" >&2
     exit 1
   fi
+fi
+
+if [ "$INBOX_PLANE" = harness ]; then
+  INBOX_PLANE=0
+  [ "$TARGET_HARNESS" = codex ] || INBOX_PLANE=1
 fi
 
 if [ "${1:-}" = --key ]; then
@@ -819,32 +835,6 @@ else
         || fm_pending_reply_discard_undelivered "$STATE" "$PENDING_REPLY_CORR" || true
       echo "error: failed to durably prepare pending-reply delivery for $TARGET_TASK_ID" >&2
       exit 1
-    fi
-  fi
-  # Data-plane selection (see the header): text addressed to a task selector
-  # resolved through this home's metadata rides the inbox plane, unless it is
-  # a LOCAL harness-native invocation that must reach the harness's own parser
-  # - a leading "/" (slash command), or a leading "$" to a codex target (skill
-  # invocation). A remote secondmate selector always rides the inbox: its
-  # requests are marked, and a marked request reaches the harness as
-  # marker-prefixed chat rather than a parser command anyway, so no remote
-  # text has a typed plane to lose. An explicit backend target stays typed
-  # even when it happens to match local metadata: it names an endpoint, not a
-  # task, the same boundary that keeps it unmarked and outside --resolve-key.
-  # Classification reads the pre-marker text so a marked secondmate request
-  # and a plain crewmate steer classify identically. It deliberately does NOT
-  # promise that a marked parser-native secondmate request executes as a parser
-  # command: the pre-existing marker-first wire bytes are retained in stage 1.
-  INBOX_PLANE=0
-  if [ -n "$TARGET_SELECTOR" ]; then
-    if [ -n "$FIRE_AND_FORGET_ID" ] || [ "$TARGET_BACKEND" = remote ]; then
-      INBOX_PLANE=1
-    else
-      case "$RESOLVE_ANSWER_TEXT" in
-        /*) ;;
-        \$*) [ "$TARGET_HARNESS" = codex ] || INBOX_PLANE=1 ;;
-        *) INBOX_PLANE=1 ;;
-      esac
     fi
   fi
   if [ "$INBOX_PLANE" = 1 ] && [ "$TARGET_BACKEND" = remote ]; then
@@ -992,6 +982,9 @@ else
       echo "error: steer not sent to $INBOX_TASK_ID: the task retired or changed endpoint during target resolution" >&2
       exit 1
     fi
+    if [ -z "$SEND_CONTROL_LOCK" ]; then
+      TARGET_HARNESS=$(fm_meta_get "$TARGET_META" harness)
+    fi
     if [ "${FM_SEND_IDEMPOTENT:-0}" = 1 ]; then
       INBOX_RECORD=$(fm_task_inbox_write_idempotent "$STATE" "$INBOX_TASK_ID" "$MESSAGE" \
         "${FIRE_AND_FORGET_ID:+fire-and-forget}") || inbox_write_rc=$?
@@ -1008,8 +1001,10 @@ else
       exit 1
     fi
     fm_lock_release "$INBOX_META_LOCK"
-    fm_lock_release "$SEND_CONTROL_LOCK"
-    SEND_CONTROL_LOCK=
+    if [ -n "$SEND_CONTROL_LOCK" ]; then
+      fm_lock_release "$SEND_CONTROL_LOCK"
+      SEND_CONTROL_LOCK=
+    fi
     # Enqueue IS durable delivery to the task's record: mark the pending
     # expectation delivered now, without resolving it - only a correlated
     # parent report acknowledges the request.

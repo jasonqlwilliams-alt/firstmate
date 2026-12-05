@@ -3552,7 +3552,7 @@ check_unconfirmed_digest() {
 test_inject_msg_claude_primary_requires_composer_proof() (
   # shellcheck source=bin/fm-supervise-daemon.sh
   . "$DAEMON"
-  local dir state socket tmux_bin pane target keys out kind event LOG
+  local dir state socket tmux_bin pane target keys out kind event LOG daemon_pid='' other_pane i
   if ! command -v cc >/dev/null || ! command -v tmux >/dev/null; then echo 'skip: cc or tmux not found'; return 0; fi
   dir="$TMP_ROOT/inject-claude"
   state="$dir/state"
@@ -3608,7 +3608,8 @@ SH
     printf 'exec %q -f /dev/null -L %q "$@"\n' "$tmux_bin" "$socket"
   } > "$dir/bin/tmux"
   chmod +x "$dir/bin/tmux"
-  trap 'PATH="$dir/bin:$PATH" tmux kill-server 2>/dev/null || true' EXIT
+  trap 'if [ -n "$daemon_pid" ]; then kill "$daemon_pid" 2>/dev/null || true; wait_for_exit "$daemon_pid" 100 || true; fi
+    PATH="$dir/bin:$PATH" tmux kill-server 2>/dev/null || true' EXIT
   for kind in missing-window empty window-id dialog draft dialog-after-typing unidentified unconfirmed; do
     keys="$dir/$kind.keys"
     : > "$keys"
@@ -3683,6 +3684,35 @@ SH
     esac
   done
   pass "inject_msg: a Claude primary needs a proven-empty composer frame and defers on its exit dialog or a draft"
+
+  keys="$dir/pinned.keys"
+  : > "$keys"
+  : > "$dir/other.keys"
+  PATH="$dir/bin:$PATH" tmux new-session -d -s pinned -n supervisor -x 260 -y 40 \
+    "'$dir/claude' '$keys'" || fail 'could not create the supervisor fixture'
+  rm -f "$state/.subsuper-escalations"
+  escalate_add "$state" 'first digest for the supervisor'
+  PATH="$dir/bin:$PATH" FM_HOME="$dir" FM_STATE_OVERRIDE="$state" FM_SUPERVISOR_BACKEND=tmux \
+    FM_SUPERVISOR_TARGET=pinned:supervisor FM_ESCALATE_BATCH_SECS=0 FM_HOUSEKEEPING_TICK=0 \
+    FM_POLL=1 FM_HEARTBEAT=999999 FM_CHECK_INTERVAL=999999 "$DAEMON" > "$dir/pinned.out" 2>&1 &
+  daemon_pid=$!
+  for ((i=0; i<120; i++)); do
+    [ -s "$keys" ] && [ ! -s "$state/.subsuper-escalations" ] && break
+    sleep 0.1
+  done
+  [ "$i" -lt 120 ] || fail "the daemon did not deliver the first digest: $(cat "$dir/pinned.out")"
+  other_pane=$(PATH="$dir/bin:$PATH" tmux split-window -dP -F '#{pane_id}' -t pinned:supervisor \
+    "'$dir/claude' '$dir/other.keys'") || fail 'could not create a second supervisor-window pane'
+  PATH="$dir/bin:$PATH" tmux select-pane -t "$other_pane" || fail 'could not move focus to the second pane'
+  escalate_add "$state" 'second digest after switching focus'
+  for ((i=0; i<120; i++)); do
+    [ ! -s "$state/.subsuper-escalations" ] && break
+    sleep 0.1
+  done
+  [ "$i" -lt 120 ] || fail "the daemon did not deliver the second digest: $(cat "$dir/pinned.out")"
+  assert_contains "$(cat "$keys")" 'second digest after switching focus' 'the digest left the startup pane'
+  [ ! -s "$dir/other.keys" ] || fail 'the newly focused pane received a supervisor digest'
+  pass 'tmux supervisor digests stay on the startup pane across focus changes'
 )
 
 test_herdr_claude_flush_retains_only_pre_enter_deferrals() (

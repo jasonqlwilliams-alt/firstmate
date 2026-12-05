@@ -78,7 +78,8 @@ If the screen cannot be read in time, the restart may report a timeout without n
 The automatic input guard applies to inbox doorbells and other typed sends that resolve to a task recorded as Claude, including native commands and explicit backend targets matched to that record.
 The same doorbell guard applies to watcher re-rings and on the remote secondmate's host.
 Guarded sends recheck the recorded route under the task's lifecycle lock and hold it through submission.
-Local text sends read the current harness under that lock before choosing between the inbox and typed routes.
+Local sends whose route depends on the harness read the current harness under that lock before choosing between the inbox and typed routes.
+Prose and fire-and-forget steers to task selectors can enqueue under the task metadata lock while lifecycle control is busy.
 Recorded local key sends hold the same lock through the key and any harness-specific follow-up.
 Doorbells recheck the backend, target, and harness under the same lock before ringing.
 A remote host that accepts the doorbell budget shares up to 15 seconds across the home-bound liveness probe and all screen reads after enqueue, with a lower limit for shorter parent transport windows.

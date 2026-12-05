@@ -639,7 +639,7 @@ for arg in "$@"; do
   prev=$arg
 done
 case "$field:$pid" in
-  comm=:4242) printf '/opt/kimi/bin/kimi\n' ;;
+  comm=:4242) printf '/opt/kimi/bin/%s\n' "${FM_TEST_KIMI_COMM:-kimi}" ;;
   comm=:*) printf '/bin/bash\n' ;;
   ppid=:4242) printf '1\n' ;;
   ppid=:*) printf '4242\n' ;;
@@ -652,6 +652,13 @@ SH
     -u CURSOR_AGENT -u CURSOR_INVOKED_AS -u GEMINI_CLI \
     PATH="$fakebin:$BASE_PATH" FM_CONFIG_OVERRIDE="$cfg" "$ROOT/bin/fm-harness.sh")
   [ "$out" = kimi ] || fail "kimi ancestry detection returned '$out'"
+  out=$(env -u CLAUDECODE -u PI_CODING_AGENT -u FM_PI_HARNESS -u GROK_AGENT \
+    -u CURSOR_AGENT -u CURSOR_INVOKED_AS -u GEMINI_CLI \
+    FM_TEST_KIMI_COMM=kimi-code PATH="$fakebin:$BASE_PATH" FM_CONFIG_OVERRIDE="$cfg" "$ROOT/bin/fm-harness.sh")
+  [ "$out" = unknown ] || fail "a kimi-code ancestor claimed Kimi caller identity: $out"
+  out=$(FM_TEST_KIMI_COMM=kimi-code PATH="$fakebin:$BASE_PATH" \
+    "$ROOT/bin/fm-harness.sh" foreground <<< 4242)
+  [ "$out" = kimi ] || fail "foreground kimi-code process was not identified as Kimi: $out"
   out=$(env -u CURSOR_AGENT -u CURSOR_INVOKED_AS -u GEMINI_CLI \
     CLAUDECODE=1 PATH="$fakebin:$BASE_PATH" FM_CONFIG_OVERRIDE="$cfg" "$ROOT/bin/fm-harness.sh")
   [ "$out" = claude ] || fail "verified env-marker precedence changed, got '$out'"
