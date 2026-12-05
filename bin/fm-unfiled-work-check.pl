@@ -11,6 +11,7 @@ use File::Temp qw(tempfile);
 use FindBin qw($Bin);
 use JSON::PP ();
 use POSIX qw(strftime tzset);
+use Text::Tabs qw(expand);
 use Unicode::Normalize qw(NFC NFD);
 
 my ($mode, $state, $now, @owner) = @ARGV;
@@ -181,11 +182,12 @@ sub effective_archive {
 
 sub markdown_rows {
     my ($text, $archive) = @_;
-    my (@rows, $in_row, $fence, $fence_in_body, $fence_quote_depth);
+    my (@rows, @containers, $in_row, $fence);
+    local $Text::Tabs::tabstop = 4;
     my $section = '';
     my $date = qr/\d{4}-\d{2}-\d{2}/;
     my $dependency = qr/blocked-by:[ \t]+$task_id/;
-    my $list_marker = qr/(?:[-+*]|[0-9]{1,9}[.)])(?=[ \t])/;
+    my $list_marker = qr/[-+*]|[0-9]{1,9}[.)]/;
     my $metadata = qr/
           (?:repo|kind|hold):\ [^()]+
         | priority:\ [0-4]
@@ -195,31 +197,34 @@ sub markdown_rows {
     /x;
     for my $line (split /\r?\n/, $text) {
         my $body_line = $in_row && $line =~ /\A  (.*)\z/ ? $1 : undef;
-        my $block_line = $body_line // $line;
-        my $quote_depth = 0;
-        my $list_prefix = 0;
-        while ($block_line =~ s/\A[ \t]*(>|$list_marker)//) {
-            if ($1 eq '>') {
-                ++$quote_depth;
-            } else {
-                $list_prefix = 1;
-            }
+        my ($block_line) = expand($line);
+        my $depth = 0;
+        for my $indent (@containers) {
+            my $matched = defined($indent) ? ($block_line =~ s/\A {$indent}// || $block_line =~ /\A *\z/)
+                : $block_line =~ s/\A {0,3}> ?//;
+            last unless $matched;
+            ++$depth;
         }
-        $block_line =~ s/\A[ \t]+//;
-        if (defined($fence) && ($quote_depth < $fence_quote_depth
-                || ($fence_in_body && !defined($body_line) && $line =~ /\S/))) {
+        if ($depth < @containers) {
+            splice @containers, $depth;
             undef $fence;
         }
         if (defined $fence) {
-            undef $fence if $quote_depth == $fence_quote_depth && !$list_prefix
-                && $block_line =~ /\A(`{3,}+|~{3,}+)[ \t]*\z/ && index($1, $fence) == 0;
+            undef $fence if $block_line =~ /\A {0,3}(`{3,}+|~{3,}+)[ \t]*\z/ && index($1, $fence) == 0;
             next;
         }
-        if ($block_line =~ /\A(?:(`{3,}+)[^`]*|(~{3,}+).*)\z/) {
+        while (1) {
+            if ($block_line =~ s/\A {0,3}> ?//) {
+                push @containers, undef;
+            } elsif ($block_line =~ s/\A( {0,3}(?:$list_marker))( {1,4}(?! )| |\z)//) {
+                push @containers, length($1) + (length($2) || 1);
+            } else {
+                last;
+            }
+        }
+        if ($block_line =~ /\A {0,3}(?:(`{3,}+)[^`]*|(~{3,}+).*)\z/) {
             $fence = $1 // $2;
-            $fence_in_body = defined $body_line;
-            $fence_quote_depth = $quote_depth;
-            $in_row = 0 unless $fence_in_body;
+            $in_row = 0 unless defined $body_line;
             next;
         }
         if ($line =~ /\A##[ \t]+(.*?)[ \t]*\z/) {

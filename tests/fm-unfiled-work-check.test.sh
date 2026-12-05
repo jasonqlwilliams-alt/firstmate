@@ -475,17 +475,23 @@ test_fenced_examples_leave_alerts_enabled() {
   mkdir "$data/backlog-example" "$data/default-example" "$data/configured-example" \
     "$data/queued-after-fence" "$data/archived-after-fence" "$data/configured-filed"
   touch "$data/backlog-path.md" "$data/default-path.md" "$data/configured-path.md" \
-    "$data/body-example.md" "$data/after-body.md" "$data/after-default.md" \
+    "$data/body-example.md" "$data/after-body.md" "$data/after-default.md" "$data/after-configured.md" \
     "$data/backlog-quoted.md" "$data/default-quoted.md" "$data/configured-quoted.md"
   cat >> "$data/backlog.md" <<'MD'
 ## Queued
+
+    ```markdown
+
 ````markdown
 ```
 ~~~
 ```` still an example
+    ````
 - [ ] backlog-example - See [the example](data/backlog-path.md).
 ## Notes
 `````
+- ```sh
+  echo "A list fence without an explicit closer"
 - [ ] queued-after-fence - An actual task after a fenced example
 - [ ] body - An actual task with a fenced example in its body
   ~~~markdown
@@ -495,12 +501,14 @@ test_fenced_examples_leave_alerts_enabled() {
   - An example from a list
       > > ~~~markdown
       > > > ~~~
+      > >     ~~~
       > > See [the quoted example](data/backlog-quoted.md).
       > > ~~~
   See [a filed report](data/after-body.md).
 MD
   cat >> "$data/done-archive.md" <<'MD'
  ~~~markdown
+	~~~
 - [x] default-example - See data/default-path.md.
  ~~~
 - [x] archived-after-fence - An actual archived task
@@ -514,7 +522,7 @@ MD
 - [x] configured-filed - An actual archived task before an unclosed fence
   > + ~~~
   >   See `data/configured-quoted.md`.
-  >   ~~~
+  > See [a filed report](data/after-configured.md).
 ```
 - [x] configured-example - See `data/configured-path.md`.
 MD

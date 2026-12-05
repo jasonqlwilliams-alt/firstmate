@@ -95,8 +95,8 @@ The [watcher-gap regression](../tests/fm-turn-gap-check.test.sh) covers both ale
 [`fm-unfiled-work-check.sh`](../bin/fm-unfiled-work-check.sh) runs at the Claude primary's `Stop` hook under the same primary-home and session-owner gates as the watcher-gap alert.
 The check considers top-level directories, including empty directories, and Markdown files in `data/` whose paths are valid UTF-8.
 An entry counts as filed when a task row in the active backlog or either archive has its exact ID or references its path in the title or body.
-The check skips fenced code blocks when reading task rows and their bodies.
-An unclosed fence opener can hide subsequent filing evidence until a matching closing fence or the end of the document. This can happen when an indented literal looks like a fence opener or when a list item's fence ends by dedenting alone.
+The check skips fenced code blocks when reading task rows and their bodies. Fence markers can be indented by up to three columns within their enclosing list item, block quote, or document.
+Without a matching closing marker, the check skips the rest of the enclosing container.
 Path references and archive settings use the on-disk spelling when the volume resolves a UTF-8 case alias.
 An absolute reference or archive setting can also use the configured `FM_HOME` path when it resolves to the same home.
 Outside Markdown link destinations, bare, quoted, angle-bracketed, and code-span paths must use the on-disk home prefix's Unicode normalization form to count as filing evidence.
