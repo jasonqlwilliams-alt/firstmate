@@ -223,20 +223,23 @@ Spawned workers in an armed home receive guarded `gh` and `gh-axi` command shims
 The shims ask GitHub CLI to resolve the destination of pull-request writes before pinning its host, then verify that the pin preserves that repository.
 For other guarded writes, the shims use an explicit host selector, `GH_HOST`, or GitHub CLI's configured default before checking the repository and account.
 When host configuration cannot be resolved, set `GH_HOST` explicitly for the intended destination.
+Approved REST writes can require lowercase host spelling.
 Pull-request writes preserve the caller's repository selection, including `GH_REPO`, and refuse an implicit destination the shim cannot verify.
 The shims bind implicit pull-request writes to the verified repository and refuse if the default changes during authorization.
 Pull-request creation with an implicit repository requires an explicit `--head` so the shim can preserve the source branch when it binds the repository.
 For guarded `gh-axi` pull-request writes, set `GH_REPO` to `OWNER/REPO` and establish the host separately.
 Interactive implicit operations can require a configured default repository or an explicit selector even when prompting is disabled through configuration or an empty `GH_PROMPT_DISABLED`.
 Guarded repository REST writes require relative endpoints and use the CLI's authenticated account.
+The active account can still change between the final check and the start of the delegated command, for example through a concurrent `gh auth switch`.
 Relative account-scoped REST writes such as `/user/keys` and `/user/repos` are outside the repository-delivery guard.
 Relative account-scoped REST calls use the selected CLI's own input support.
 Pull-request branch updates require the head repository to match the approved repository.
 Native `gh` updates use the verified pull-request URL, and `gh-axi` updates require a pull-request number and use the verified repository.
 The shims refuse REST writes when pinning the host would change how GitHub CLI expands repository placeholders.
 A `gh-axi` write using native fallback can be refused when it combines an explicit host with an implicit repository placeholder context.
-Guarded REST writes delegate the verified expanded endpoint and preserve field values and `GH_REPO`.
+Guarded REST writes bind the expanded endpoint and typed field values before authorization and preserve `GH_REPO`.
 The shims capture file-backed payloads before final authorization and send those captured bytes.
+Pull-request body capture with attachments can require a writable source directory to preserve relative references.
 The shims refuse writes when the selected GitHub host has an alternate `api_host` because allowing that transport would require a captain-approved addition to the repository policy.
 Explicit repository REST writes through `gh-axi api` with `GH_REPO` or a native method flag return native `gh api` output and preserve the repository context used for placeholders.
 Regular-file `--input` through the native fallback requires `GH_REPO`.

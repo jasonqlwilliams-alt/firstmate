@@ -47,6 +47,32 @@ if [ "${1:-}" = api ]; then
     fi
     exit 0
   fi
+  if [ -n "${FAKE_GH_FILTER_LOG:-}" ]; then
+    [ "${2:-}" = GET ] || exit 2
+    path=$3
+    shift 3
+    selector=''
+    filter=''
+    while [ "$#" -gt 0 ]; do
+      case "$1" in
+        --full) ;;
+        --jq) filter=$2; shift ;;
+        --repo|-R) selector=$2; shift ;;
+        --repo=*|-R=*) selector=${1#*=} ;;
+        *) exit 2 ;;
+      esac
+      shift
+    done
+    gh_args=(api "$path" --method GET --jq "$filter")
+    if [ -n "$selector" ]; then
+      if [ "${FAKE_GH_MODERN:-}" = 1 ]; then
+        export GH_REPO=$selector
+      else
+        gh_args+=(--repo "$selector")
+      fi
+    fi
+    exec "$FM_REAL_GH" "${gh_args[@]}"
+  fi
   if [ "${FAKE_GH_MODERN:-}" = 1 ] && [ "${2:-}" != /user ]; then
     printf 'wrapper API: %s\n' "$*"
     case " $* " in *' --input - '*|*' --input=- '*) cat ;; esac
@@ -84,7 +110,11 @@ if [ "${1:-}" = api ]; then
     git config remote."$FAKE_GH_DEFAULT_AFTER_CHECK".gh-resolved base || exit 1
   fi
   if [[ "${4:-}" = '{login: .login}'* ]]; then
-    printf 'login: %s\n' "${FAKE_GH_ACCOUNT:-captain}"
+    account=${FAKE_GH_ACCOUNT:-captain}
+    if [ -f "${FAKE_GH_SWITCH_ACCOUNT:-}" ]; then
+      account=intruder
+    fi
+    printf 'login: %s\n' "$account"
   elif [ "${FAKE_GH_MODERN:-}" = 1 ]; then
     printf '%s\n' "${FAKE_GH_ACCOUNT:-captain}"
   else
@@ -557,7 +587,8 @@ if [ "$*" = browse ]; then
 fi
 if [ "${1:-}:${2:-}:${3:-}" = config:list:--host ]; then
   api_host=''
-  if [ "$4" = "${FAKE_GH_ALIAS_FOR:-}" ] || [ -f "${FAKE_GH_STREAM_ALIAS:-}" ]; then
+  if [ "$4" = "${FAKE_GH_ALIAS_FOR:-}" ] || [ -f "${FAKE_GH_STREAM_ALIAS:-}" ] ||
+    [ -f "${FAKE_GH_SWITCH_TRANSPORT:-}" ]; then
     api_host=api-alias.example
   fi
   if [ -n "${FAKE_GH_REPLACE_INPUT:-}" ]; then
@@ -566,6 +597,22 @@ if [ "${1:-}:${2:-}:${3:-}" = config:list:--host ]; then
   printf 'git_protocol=ssh\napi_host=%s\n' "$api_host"
   exit 0
 fi
+if [ -n "${FAKE_GH_FILTER_LOG:-}" ] && [ "${1:-}" = api ]; then
+  [ "${3:-}:${4:-}:${5:-}" = --method:GET:--jq ] || exit 2
+  printf 'GET %s\n' "$2" >> "$FAKE_GH_FILTER_LOG"
+  if [ "${7:-}" = --repo ]; then
+    printf 'unknown flag: --repo\n' >&2
+    exit 1
+  fi
+  case "$2:${GH_REPO:-}" in
+    '/repos/{owner}/{repo}/issues:captain/widgets')
+      printf '%s\n' '[{"title":"not selected","body":"captain issue body"}]' ;;
+    '/repos/upstream/widgets/issues:')
+      printf '%s\n' '[{"title":"not selected","body":"upstream issue body"}]' ;;
+    *) exit 2 ;;
+  esac | jq -r "$6"
+  exit $?
+fi
 if [ "$*" = 'repo set-default --view' ]; then
   if [ "$(git config --get remote.enterprise.gh-resolved)" = base ]; then
     printf 'configured/enterprise-widgets\n'
@@ -573,6 +620,8 @@ if [ "$*" = 'repo set-default --view' ]; then
   exit 0
 fi
 if [ "${1:-}:${2:-}" = pr:view ]; then
+  [ -z "${FAKE_GH_SWITCH_ACCOUNT:-}" ] || touch "$FAKE_GH_SWITCH_ACCOUNT"
+  [ -z "${FAKE_GH_SWITCH_TRANSPORT:-}" ] || touch "$FAKE_GH_SWITCH_TRANSPORT"
   number=7
   head=${FAKE_GH_HEAD_REPO:-}
   if [ -n "${FAKE_GH_PR_LOOKUPS:-}" ]; then
@@ -594,6 +643,8 @@ if [ "${1:-}:${2:-}" = pr:update-branch ] && [ -n "${FAKE_GH_PR_LOOKUPS:-}" ]; t
   fi
 fi
 if [ "${1:-}:${2:-}:${3:-}:${4:-}" = api:--method:GET:repos/captain/widgets/pulls/7 ]; then
+  [ -z "${FAKE_GH_SWITCH_ACCOUNT:-}" ] || touch "$FAKE_GH_SWITCH_ACCOUNT"
+  [ -z "${FAKE_GH_SWITCH_TRANSPORT:-}" ] || touch "$FAKE_GH_SWITCH_TRANSPORT"
   printf '%s\n' "${FAKE_GH_HEAD_REPO:-}"
   exit 0
 fi
@@ -708,7 +759,7 @@ SH
     assert_contains "$out" 'delegated to github.com' "the explicit environment host was not pinned"
     assert_contains "$out" 'GH_REPO=captain/widgets' "raw REST lost its placeholder context"
     assert_contains "$out" 'arg=/repos/captain/widgets/pulls' "raw REST did not bind the expanded native endpoint"
-    assert_contains "$out" 'arg=title={owner}/{repo}' "raw REST changed the native field"
+    assert_contains "$out" 'arg=title=captain/widgets' "raw REST did not bind the native field"
     case "$out" in *'arg=--repo'*) fail "raw REST unexpectedly injected a repository flag" ;; esac
   done
 
@@ -731,19 +782,26 @@ SH
     git remote set-url origin "$approved_origin" || fail "could not select the approved placeholder context"
     if [ "$shim" = "$GH_SHIM" ]; then
       out=$(printf '{"body":"safe stdin"}\n' | PATH="$fixture_path" GH_HOST=github.com FAKE_GH_ORIGIN_AFTER_CHECK="$new_origin" \
-        env -u GH_REPO "$shim" api --method POST '/repos/{owner}/{repo}/pulls?owner=:owner' --input - 2>&1); rc=$?
+        env -u GH_REPO "$shim" api --method POST '/repos/{owner}/{repo}/pulls?owner=:owner' \
+        '-Ftitle={owner}/{repo}' --input - 2>&1); rc=$?
       assert_contains "$out" 'arg=/repos/captain/widgets/pulls?owner=captain' "the native request could re-expand against the changed origin"
+      assert_contains "$out" 'arg=-Ftitle=captain/widgets' "the native field could re-expand against the changed origin"
       assert_contains "$out" '{"body":"safe stdin"}' "binding the route lost the piped input"
     else
       out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_ORIGIN_AFTER_CHECK="$new_origin" env -u GH_REPO \
-        "$shim" api POST --field title=safe '/repos/{owner}/{repo}/pulls?owner=:owner' 2>&1); rc=$?
-      assert_contains "$out" 'wrapper API: api POST --field title=safe /repos/captain/widgets/pulls?owner=captain' \
+        "$shim" api POST '--field=title=:owner/:repo' '/repos/{owner}/{repo}/pulls?owner=:owner' 2>&1); rc=$?
+      assert_contains "$out" 'wrapper API: api POST --field=title=captain/widgets /repos/captain/widgets/pulls?owner=captain' \
         "the wrapper request could re-expand against the changed origin"
     fi
     expect_code 0 "$rc" "the approved endpoint should survive a repository change after authorization: $out"
     [ "$(git remote get-url origin)" = "$new_origin" ] || fail "the fixture did not change origin after the endpoint lookup"
   done
   git remote set-url origin "$original_origin" || fail "could not restore the fixture origin"
+
+  out=$(PATH="$fixture_path" GH_HOST=github.com GH_REPO=captain/null "$GH_SHIM" api -XPOST \
+    /repos/captain/widgets/pulls --field 'title={repo}' 2>&1); rc=$?
+  expect_code 1 "$rc" "an expanded string must not be sent as JSON null: $out"
+  assert_contains "$out" 'could not preserve the string type' "a bound typed field changed its meaning"
 
   out=$(printf '{"body":"safe stdin"}\n' | PATH="$fixture_path" GH_HOST=github.com "$GH_AXI_SHIM" api POST \
     /repos/captain/widgets/pulls --input - 2>&1); rc=$?
@@ -760,11 +818,13 @@ SH
   expected=$(printf 'arg=-it\narg=POST')
   assert_contains "$out" "$expected" "the native delegate did not receive the literal template unchanged"
   [ ! -e "$GH_ACCOUNT_LOG" ] || fail "a filtered read reached the write account check"
-  out=$(PATH="$fixture_path" env -u GH_REPO "$GH_AXI_SHIM" api GET /repos/upstream/widgets/issues \
+  local filter_log="$home/filter-native"
+  out=$(PATH="$fixture_path" FAKE_GH_MODERN=1 FAKE_GH_FILTER_LOG="$filter_log" env -u GH_REPO \
+    "$GH_AXI_SHIM" api GET /repos/upstream/widgets/issues \
     --jq '.[].body' --full 2>&1); rc=$?
   expect_code 0 "$rc" "filtered wrapper reads should accept the documented --full option: $out"
-  assert_contains "$out" 'wrapper API: api GET /repos/upstream/widgets/issues --jq .[].body --full' \
-    "the wrapper lost its full-output flag or filter"
+  [ "$out" = 'upstream issue body' ] || fail "the wrapper did not return the native filtered result: $out"
+  assert_contains "$(cat "$filter_log")" 'GET /repos/upstream/widgets/issues' "the wrapper did not call native gh"
   out=$(printf '%s\n' 'read input' | PATH="$fixture_path" env -u GH_REPO "$GH_AXI_SHIM" api GET \
     /repos/upstream/widgets/issues --input - --full 2>&1); rc=$?
   expect_code 0 "$rc" "the existing native read fallback should accept --full: $out"
@@ -835,10 +895,18 @@ SH
   local -a read_selector_args
   for selector in '--repo captain/widgets' '--repo=captain/widgets' '-R captain/widgets' '-R=captain/widgets'; do
     read -r -a read_selector_args <<< "$selector"
-    out=$(PATH="$fixture_path" FAKE_GH_MODERN=1 env -u GH_REPO "$GH_AXI_SHIM" api GET \
+    : > "$filter_log"
+    out=$(PATH="$fixture_path" FAKE_GH_MODERN=1 FAKE_GH_FILTER_LOG="$filter_log" env -u GH_REPO "$GH_AXI_SHIM" api GET \
       '/repos/{owner}/{repo}/issues' --jq '.[].body' "${read_selector_args[@]}" 2>&1); rc=$?
     expect_code 0 "$rc" "filtered wrapper read should accept $selector: $out"
-    assert_contains "$out" "$selector" "the wrapper read lost its repository selector"
+    [ "$out" = 'captain issue body' ] || fail "the wrapper read lost its repository context or filter: $out"
+    [ "$(cat "$filter_log")" = 'GET /repos/{owner}/{repo}/issues' ] || fail "the wrapper did not send one native GET"
+    : > "$filter_log"
+    out=$(PATH="$fixture_path" FAKE_GH_FILTER_LOG="$filter_log" env -u GH_REPO "$GH_AXI_SHIM" api GET \
+      '/repos/{owner}/{repo}/issues' --jq '.[].body' "${read_selector_args[@]}" 2>&1); rc=$?
+    expect_code 1 "$rc" "a legacy wrapper should preserve native gh's repository-flag refusal: $out"
+    assert_contains "$out" 'unknown flag: --repo' "the legacy child refusal was lost"
+    [ "$(cat "$filter_log")" = 'GET /repos/{owner}/{repo}/issues' ] || fail "the legacy wrapper did not invoke its native delegate"
   done
   out=$(PATH="$fixture_path" FAKE_GH_MODERN=1 env -u GH_REPO "$GH_AXI_SHIM" api PATCH /user --full 2>&1); rc=$?
   expect_code 0 "$rc" "an account-scoped wrapper write should accept --full: $out"
@@ -917,6 +985,30 @@ SH
   expect_code 1 "$rc" "a wrapper update must refuse an unresolved head: $out"
   assert_contains "$out" 'without an approved head repository' "the wrapper updated an unverified head"
   [ ! -e "$GH_AXI_LOG" ] || fail "the wrapper delegated an unverified branch update"
+  local switch_marker="$home/head-lookup-switch"
+  local -a branch_args
+  for shim in "$GH_SHIM" "$GH_AXI_SHIM"; do
+    for endpoint in pr rest; do
+      case "$endpoint" in
+        pr) branch_args=(pr update-branch 7) ;;
+        rest) branch_args=(api -XPUT /repos/captain/widgets/pulls/7/update-branch) ;;
+      esac
+      rm -f "$switch_marker"
+      out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_HEAD_REPO=captain/widgets \
+        FAKE_GH_SWITCH_ACCOUNT="$switch_marker" "$shim" "${branch_args[@]}" 2>&1); rc=$?
+      expect_code 1 "$rc" "an account change during the $endpoint lookup should refuse the write: $out"
+      assert_contains "$out" 'account intruder is not captain-approved' "the account check ran before the $endpoint head lookup"
+      assert_not_contains "$out" 'delegated to' "the delegate reached a changed account"
+      [ ! -e "$GH_AXI_LOG" ] || fail "the wrapper reached a changed account"
+      rm -f "$switch_marker"
+      out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_HEAD_REPO=captain/widgets \
+        FAKE_GH_SWITCH_TRANSPORT="$switch_marker" "$shim" "${branch_args[@]}" 2>&1); rc=$?
+      expect_code 1 "$rc" "a transport change during the $endpoint lookup should refuse the write: $out"
+      assert_contains "$out" 'alternate GitHub API host' "the transport check ran before the $endpoint head lookup"
+      assert_not_contains "$out" 'delegated to' "the delegate reached a changed transport"
+      [ ! -e "$GH_AXI_LOG" ] || fail "the wrapper reached a changed transport"
+    done
+  done
   for shim in "$GH_SHIM" "$GH_AXI_SHIM"; do
     out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_HEAD_REPO=upstream/widgets "$shim" \
       api -XPUT /repos/captain/widgets/pulls/7/update%2Dbranch 2>&1); rc=$?
@@ -1078,6 +1170,7 @@ SH
   out=$(PATH="$fixture_path" env -u GH_REPO "$GH_SHIM" api -XPOST /repos/captain/widgets/pulls \
     --field 'title={owner}/{repo}' 2>&1); rc=$?
   expect_code 0 "$rc" "matching noninteractive placeholder resolutions should pass: $out"
+  assert_contains "$out" 'arg=title=captain/widgets' "a literal endpoint lost its typed field's repository context"
   rm -f "$GH_ACCOUNT_LOG"
   if command -v python3 >/dev/null 2>&1; then
     out=$(PATH="$fixture_path" GH_FORCE_TTY= GH_PROMPT_DISABLED= env -u GH_REPO python3 - "$GH_SHIM" <<'PY_PTY'

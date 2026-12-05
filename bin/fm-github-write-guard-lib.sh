@@ -224,7 +224,7 @@ fm_github_guard_pr_mutation() {  # <argv...>
   FM_GITHUB_PR_ARGS=(pr "$action" ${parent_options[@]+"${parent_options[@]}"} "${@:2}")
 }
 
-fm_github_guard_check_write_target() {  # <repo> <target>; after pinning GH_HOST
+fm_github_guard_check_transport() {
   local config setting
   if ! fm_github_guard_real_gh ||
     ! config=$("$FM_REAL_GH" config list --host "$GH_HOST" </dev/null 2>/dev/null); then
@@ -238,6 +238,10 @@ fm_github_guard_check_write_target() {  # <repo> <target>; after pinning GH_HOST
         return 1 ;;
     esac
   done <<< "$config"
+}
+
+fm_github_guard_check_write_target() {  # <repo> <target>; after pinning GH_HOST
+  fm_github_guard_check_transport || return $?
   "$FM_DELIVERY_GUARD_ROOT/bin/fm-delivery-guard.sh" check-pr "$1" "$2"
 }
 
@@ -289,6 +293,7 @@ fm_github_guard_check_api_update_head() {  # <route> <authorized-base>
   tail=${tail#*/}
   if [[ "$tail" =~ ^pulls/([0-9]+)/update-branch/?$ ]]; then
     number=${BASH_REMATCH[1]}
+    fm_github_guard_check_transport || return $?
     head=$("$FM_REAL_GH" api --method GET "repos/${base#*/}/pulls/$number" --jq '.head.repo.full_name // empty' </dev/null 2>/dev/null) || head=''
   elif [[ "$tail" != pulls/*/update-branch && "$tail" != pulls/*/update-branch/* ]]; then
     return 0
@@ -313,6 +318,7 @@ fm_github_guard_parse_api() {  # <arguments after api>
   FM_GITHUB_API_WRITE=0
   FM_GITHUB_API_CREDENTIAL_HEADER=0
   FM_GITHUB_API_REPO_PLACEHOLDERS=0
+  FM_GITHUB_API_FIELD_BRANCH=0
   FM_GITHUB_API_CALLER_REPO=0
   FM_GITHUB_API_LEGACY_PIPE=0
   while [ "$#" -gt 0 ]; do
@@ -411,8 +417,13 @@ fm_github_guard_parse_api() {  # <arguments after api>
       --field|--raw-field|-f|-F)
         native_fields=1
         if { [ "$flag" = --field ] || [ "$flag" = -F ]; } &&
-          [[ "$value" = *=* && "${value#*=}" != @* ]] && fm_github_guard_api_repo_placeholders "${value#*=}"; then
-          FM_GITHUB_API_REPO_PLACEHOLDERS=1
+          [[ "$value" = *=* && "${value#*=}" != @* ]]; then
+          if fm_github_guard_api_repo_placeholders "${value#*=}"; then
+            FM_GITHUB_API_REPO_PLACEHOLDERS=1
+          fi
+          if fm_github_guard_api_branch_placeholder "${value#*=}"; then
+            FM_GITHUB_API_FIELD_BRANCH=1
+          fi
         fi
         if [[ "$value" = *=* ]]; then
           case "$flag:${value#*=}" in
@@ -454,18 +465,53 @@ fm_github_guard_api_branch_placeholder() {
   [[ "$1" =~ \{branch\}|:branch([^a-zA-Z0-9_]|$) ]]
 }
 
-fm_github_guard_api_expand_route() {  # <route> <placeholder-repository>
-  local path=$1 base=${2#*/} branch=''
-  if fm_github_guard_api_branch_placeholder "$path"; then
-    [ -z "${GH_REPO:-}" ] || return 1
-    branch=$(git symbolic-ref --quiet HEAD 2>/dev/null) || return 1
-    [[ "$branch" = refs/heads/* ]] || return 1
-    branch=${branch#refs/heads/}
+fm_github_guard_api_current_branch() {
+  local branch
+  if [ -n "${GH_REPO:-}" ] ||
+    ! branch=$(git symbolic-ref --quiet HEAD 2>/dev/null) || [[ "$branch" != refs/heads/* ]]; then
+    printf 'REFUSED: %s could not resolve the GitHub API branch placeholder.\n' "$FM_GITHUB_GUARD_TOOL" >&2
+    return 1
   fi
-  printf '%s' "$path" | LC_ALL=C perl -pe '
+  printf '%s\n' "${branch#refs/heads/}"
+}
+
+fm_github_guard_api_expand_placeholders() {
+  local value=$1 base=${2#*/} branch=$3
+  printf '%s' "$value" | LC_ALL=C perl -pe '
     BEGIN { %value = (owner => shift, repo => shift, branch => shift) }
     s/\{(owner|repo|branch)\}|:(owner|repo|branch)\b/$value{$1 \/\/ $2}/ge;
   ' -- "${base%%/*}" "${base#*/}" "$branch"
+}
+
+fm_github_guard_api_expand_fields() {
+  local repo=$1 branch=$2 flag field value expanded prefix index native_index offset=-5
+  set -- ${FM_GITHUB_API_FIELDS[@]+"${FM_GITHUB_API_FIELDS[@]}"}
+  while [ "$#" -gt 0 ]; do
+    flag=$1 field=$2 prefix=$3 index=$4 native_index=$5
+    shift 5
+    offset=$((offset + 5))
+    value=${field#*=}
+    case "$flag" in --field|-F) ;; *) continue ;; esac
+    [[ "$value" != @* ]] || continue
+    if ! fm_github_guard_api_repo_placeholders "$value" && ! fm_github_guard_api_branch_placeholder "$value"; then
+      continue
+    fi
+    if ! expanded=$(fm_github_guard_api_expand_placeholders "$value" "$repo" "$branch" && printf '.') ||
+      fm_github_guard_api_repo_placeholders "${expanded%.}" || fm_github_guard_api_branch_placeholder "${expanded%.}"; then
+      printf 'REFUSED: %s could not bind a GitHub API field placeholder.\n' "$FM_GITHUB_GUARD_TOOL" >&2
+      return 1
+    fi
+    expanded=${expanded%.}
+    if [[ "$expanded" = @* || "$expanded" = true || "$expanded" = false || "$expanded" = null ||
+      "$expanded" =~ ^[+-]?[0-9]+$ ]]; then
+      printf 'REFUSED: %s could not preserve the string type of an expanded GitHub API field.\n' "$FM_GITHUB_GUARD_TOOL" >&2
+      return 1
+    fi
+    field=${field%%=*}=$expanded
+    FM_GITHUB_API_FIELDS[offset+1]=$field
+    FM_GITHUB_DELEGATE_ARGS[index]=$prefix$field
+    FM_GITHUB_API_ARGS[native_index]=$prefix$field
+  done
 }
 
 fm_github_guard_api_routing_path() {  # <expanded-repository-route>
@@ -629,7 +675,7 @@ fm_github_guard_check_api_body() {  # <repo> <route>; after capture
 
 fm_github_guard_check() {  # <argv...>
   local repo target path endpoint selector host context_host original_repo placeholder_repo='' native_api=0 require_default=0
-  local literal_repository=0
+  local literal_repository=0 placeholder_branch=''
   FM_GITHUB_DELEGATE_ARGS=("$@")
   FM_GITHUB_DELEGATE_GH=0
   FM_SAVED_STDIN_FILE=''
@@ -656,6 +702,17 @@ fm_github_guard_check() {  # <argv...>
           "$FM_GITHUB_GUARD_TOOL" >&2
         return 1
       }
+    if [ -z "$selector" ]; then
+      if [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ]; then
+        FM_GITHUB_PR_REPO=${target#*/}
+      else
+        FM_GITHUB_PR_REPO=$target
+      fi
+    fi
+    if [ "${FM_GITHUB_PR_ARGS[1]}" = update-branch ]; then
+      fm_github_guard_check_transport || return $?
+      fm_github_guard_bind_pr_update "$target" || return $?
+    fi
     fm_github_guard_check_write_target "$repo" "$target" || return $?
     if [ -z "$selector" ]; then
       if [ "$(fm_github_guard_pr_target '' "$require_default")" != "$target" ]; then
@@ -666,18 +723,9 @@ fm_github_guard_check() {  # <argv...>
         printf 'REFUSED: %s needs an explicit pull-request head or repository to bind creation.\n' "$FM_GITHUB_GUARD_TOOL" >&2
         return 1
       fi
-      if [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ]; then
-        FM_GITHUB_PR_REPO=${target#*/}
+      if [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ] || [ "${FM_GITHUB_PR_ARGS[1]}" != update-branch ]; then
         export GH_REPO=$FM_GITHUB_PR_REPO
-      else
-        FM_GITHUB_PR_REPO=$target
-        if [ "${FM_GITHUB_PR_ARGS[1]}" != update-branch ]; then
-          export GH_REPO=$FM_GITHUB_PR_REPO
-        fi
       fi
-    fi
-    if [ "${FM_GITHUB_PR_ARGS[1]}" = update-branch ]; then
-      fm_github_guard_bind_pr_update "$target" || return $?
     fi
     return 0
   elif [ "$?" = 2 ]; then
@@ -740,16 +788,19 @@ fm_github_guard_check() {  # <argv...>
           fi
           placeholder_repo=$original_repo
         fi
-        if [ -z "$placeholder_repo" ] && fm_github_guard_api_repo_placeholders "$endpoint"; then
+        if [ -z "$placeholder_repo" ]; then
           placeholder_repo=$(GH_HOST="$context_host" fm_github_guard_pr_target "${GH_REPO:-}" "$require_default") || {
             printf 'REFUSED: %s could not resolve the GitHub API placeholder repository.\n' "$FM_GITHUB_GUARD_TOOL" >&2
             return 1
           }
         fi
       fi
+      if fm_github_guard_api_branch_placeholder "$endpoint"; then
+        placeholder_branch=$(fm_github_guard_api_current_branch) || return $?
+      fi
       if fm_github_guard_api_repo_placeholders "$endpoint" || fm_github_guard_api_branch_placeholder "$endpoint"; then
         if [[ "$endpoint" = *[$'\r\n']* ]] ||
-          ! endpoint=$(fm_github_guard_api_expand_route "$endpoint" "$placeholder_repo") ||
+          ! endpoint=$(fm_github_guard_api_expand_placeholders "$endpoint" "$placeholder_repo" "$placeholder_branch") ||
           [[ "$endpoint" = *://* ]] || fm_github_guard_api_repo_placeholders "$endpoint" ||
           fm_github_guard_api_branch_placeholder "$endpoint"; then
           printf 'REFUSED: %s could not bind the expanded GitHub API endpoint.\n' "$FM_GITHUB_GUARD_TOOL" >&2
@@ -778,8 +829,11 @@ fm_github_guard_check() {  # <argv...>
         return 1
       fi
       target=$GH_HOST/$(printf '%s\n' "${path#repos/}" | cut -d / -f 1-2)
+      if [ "$FM_GITHUB_API_FIELD_BRANCH" = 1 ] && [ -z "$placeholder_branch" ]; then
+        placeholder_branch=$(fm_github_guard_api_current_branch) || return $?
+      fi
+      fm_github_guard_api_expand_fields "$placeholder_repo" "$placeholder_branch" || return $?
       fm_github_guard_check_api_body "$repo" "$path" || return $?
-      fm_github_guard_check_write_target "$repo" "$target" || return $?
       fm_github_guard_check_api_update_head "$path" "$target" || return $?
       FM_GITHUB_DELEGATE_ARGS[FM_GITHUB_API_PATH_ARG]=$endpoint
       FM_GITHUB_API_ARGS[FM_GITHUB_API_NATIVE_PATH_ARG]=$endpoint
@@ -791,6 +845,9 @@ fm_github_guard_check() {  # <argv...>
       FM_GITHUB_DELEGATE_ARGS=("${FM_GITHUB_API_ARGS[@]}")
       # shellcheck disable=SC2034 # Delegate selector consumed by the gh-axi shim.
       FM_GITHUB_DELEGATE_GH=1
+    fi
+    if [ "$FM_GITHUB_API_WRITE" = 1 ]; then
+      fm_github_guard_check_write_target "$repo" "$target" || return $?
     fi
   fi
   return 0
