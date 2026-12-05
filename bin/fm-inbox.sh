@@ -55,15 +55,16 @@
 # An absent profile means the call uses whatever credentials are already in the
 # environment, which is also what FM_INBOX_PROFILE= (empty) forces.
 #
-# `note`, `status`, `list` and `drain` need NO configuration at all, because they
-# make no model call. The voice handover depends on `note`, so it keeps working in
-# a home that has configured nothing.
+# `note`, `status`, `list`, `drain` and `sweep` need NO configuration at all,
+# because they make no model call. The voice handover depends on `note`, so it
+# keeps working in a home that has configured nothing.
 #
 # Environment:
 #   FM_HOME              operational home whose state/ and data/ are used.
+#   FM_INBOX_REWAKE_SECS minimum seconds between wakes for one pending note (sweep).
 #
 # PRIVACY: `say` sends your audio and `ask` sends your question to Bedrock.
-# `note`, `status`, `list` and `drain` make no network call at all.
+# `note`, `status`, `list`, `drain` and `sweep` make no network call at all.
 #
 # `note` is also the queueing half of the spoken interface: when the voice agent
 # in bin/fm-voice-relay.py hands real work over to firstmate, it runs this
@@ -128,8 +129,8 @@ ASK_MODEL="${FM_INBOX_ASK_MODEL:-}"
 # Unset falls through to config; explicitly empty means "use ambient credentials".
 PROFILE="${FM_INBOX_PROFILE-$(read_setting inbox-profile)}"
 
-# Resolved only by the subcommands that make a model call, so note, status, list
-# and drain keep working in a home that has configured nothing.
+# Resolved only by the subcommands that make a model call, so note, status, list,
+# drain and sweep keep working in a home that has configured nothing.
 need_region() {
   [ -n "$REGION" ] || REGION=$(require_setting inbox-region FM_INBOX_REGION "AWS region")
 }
