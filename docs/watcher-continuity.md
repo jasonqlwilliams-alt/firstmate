@@ -96,6 +96,7 @@ The [watcher-gap regression](../tests/fm-turn-gap-check.test.sh) covers both ale
 The check considers top-level directories, including empty directories, and Markdown files in `data/` whose paths are valid UTF-8.
 An entry counts as filed when a task row in the active backlog or either archive has its exact ID or references its path in the title or body.
 The check skips fenced code blocks when reading task rows and their bodies.
+When a fenced example inside a list item ends by dedenting alone, the check can keep skipping filing evidence after the list item until a matching closing fence or the end of the document.
 Path references and archive settings use the on-disk spelling when the volume resolves a UTF-8 case alias.
 An absolute reference or archive setting can also use the configured `FM_HOME` path when it resolves to the same home.
 Outside Markdown link destinations, bare, quoted, angle-bracketed, and code-span paths must use the on-disk home prefix's Unicode normalization form to count as filing evidence.
