@@ -31,9 +31,28 @@ run_stop() {
       TEST_STOP_NOW="$epoch" TEST_STOP_REAL_DATE="$REAL_DATE" "$@" bash -c "$command"
 }
 
+run_guest_publish() {
+  local dir=$1 epoch=$2 mode=$3 owner_pid=$4 owner_start=$5
+  export FM_HOME="$dir/home" FM_STATE_OVERRIDE="$dir/home/state"
+  if [ "$mode" = shell ]; then
+    "$ROOT/bin/fm-unfiled-work-check.sh" --publish "$FM_STATE_OVERRIDE" "$epoch" "$owner_pid" "" "" "$owner_start"
+    return $?
+  fi
+  (
+    # shellcheck source=bin/fm-wake-lib.sh
+    FM_WAKE_NO_MKDIR=1 . "$ROOT/bin/fm-wake-lib.sh"
+    fm_lock_try_acquire "$FM_STATE_OVERRIDE/.lock.acquire" || exit 1
+    exec perl "$ROOT/bin/fm-unfiled-work-check.pl" --publish "$FM_STATE_OVERRIDE" "$epoch" "$owner_pid" "" "" "$owner_start"
+  )
+}
+
 case "${1:-}" in
   --guest)
     run_stop "$3" "$4"
+    exit $?
+    ;;
+  --guest-publish)
+    run_guest_publish "$2" "$3" "$4" "$5" "$6"
     exit $?
     ;;
   --owner) TMP_ROOT=$2 ;;
@@ -153,7 +172,8 @@ test_markdown_sources_and_exclusions() {
     session-handoffs .hidden indented invalid suffix prefix review "review notes" notes-example \
     done-open archived-example configured-example archived-open archived-flying archived-title-path \
     archived-body-path held-only archive-edge active-title active-hold-first active-hold-last \
-    active-edge-first active-edge-last done-checklist archive-default-open; do
+    active-edge-first active-edge-last done-checklist archive-default-open _audit _flying _archived \
+    -dash underscore-edge; do
     mkdir "$data/$id"
   done
   for name in captain captain-shared learnings memory-archive note-archive projects system-state charter \
@@ -183,9 +203,15 @@ test_markdown_sources_and_exclusions() {
 ## Queued
 - [ ] annotated-before - actual title data/active-title/report.md (hold: data/active-hold-first/report.md) (hold-kind: captain) blocked-by: rollout - see data/active-edge-last/report.md
 - [ ] annotated-after - another title blocked-by: rollout - see data/active-edge-first/report.md (hold: data/active-hold-last/report.md) (hold-kind: captain)
+- [ ] _audit - filed by its exact ID
+- [ ] -dash - another valid task ID
+- [ ] dependency-example - deployment prep blocked-by: _prep - see data/underscore-edge/report.md
+## In flight
+- **_flying** - in flight
 MD
   printf '%s\n' '  Archived body reference to data/default-body/archive.txt' \
     '*  [ ]  archive-default-open  -  archived queued work' \
+    '- [x] _archived - archived work' \
     '- [x] archived-annotation - past work blocked-by: rollout - see data/archive-edge/report.md' \
     '## Notes' '- [x] archived-example - example' \
     >> "$data/done-archive.md"
@@ -208,10 +234,10 @@ MD
   ) || fail "tasks-axi must produce both archive row types"
   stop_silently "$dir" "$NOW"
   stop_silently "$dir" "$DUE"
-  assert_alerts "$dir" 18 data/indented data/invalid data/suffix data/prefix \
+  assert_alerts "$dir" 19 data/indented data/invalid data/suffix data/prefix \
     data/preamble-example.md data/review.md data/review data/notes-example \
     data/done-open data/done-checklist data/archived-example data/configured-example data/held-only data/archive-edge \
-    data/active-hold-first data/active-hold-last data/active-edge-first data/active-edge-last
+    data/active-hold-first data/active-hold-last data/active-edge-first data/active-edge-last data/underscore-edge
   pass "Markdown lookup respects the row grammar in the active backlog and both archives"
 }
 
@@ -445,6 +471,61 @@ test_nonowner_is_inert() {
   pass "only the lock-owning session may log overdue work"
 }
 
+test_nonowner_cannot_invoke_publication() {
+  local dir ledger owner_start mode payload out
+  dir=$(make_case guest-publication)
+  ledger="$dir/home/state/.unfiled-work-seen"
+  mkdir "$dir/home/data/orphan"
+  stop_silently "$dir" "$NOW"
+  cp "$ledger" "$dir/before-guest"
+  owner_start=$(
+    # shellcheck source=bin/fm-session-lock-record-lib.sh
+    . "$ROOT/bin/fm-session-lock-record-lib.sh"
+    fm_pid_start_time "$$"
+  ) || fail "the fixture must obtain the live owner's start identity"
+
+  for mode in shell perl; do
+    for payload in '{"diagnostic":"nonowner fixture"}' '{"unfiled":[]}'; do
+      out=$(printf '%s\n' "$payload" | bash -c '"$@"; rc=$?; exit "$rc"' _ \
+        "$TMP_ROOT/claude" "$0" --guest-publish "$dir" "$DUE" "$mode" "$$" "$owner_start") \
+        || fail "the nonowner $mode publisher must exit without writing"
+      assert_equals "" "$out" "the nonowner $mode publisher must stay silent"
+      assert_alerts "$dir" 0
+      cmp "$ledger" "$dir/before-guest" || fail "the nonowner $mode publisher changed the ledger"
+      assert_absent "$dir/home/state/.lock.acquire" "the publication mutex must be released"
+    done
+  done
+  pass "the live owner's record and a publication mutex cannot authorize another session"
+}
+
+test_registry_ids_stay_off_the_process_arguments() {
+  local dir private_id=registered-visibility-fixture
+  dir=$(make_case registry-visibility)
+  mkdir "$dir/home/data/$private_id" "$dir/home/data/unfiled"
+  printf -- '- %s - charter (home: /x; scope: helm; projects: none; added 2026-12-01)\n' "$private_id" \
+    > "$dir/home/data/secondmates.md"
+  cat > "$dir/fakebin/perl" <<'PERL_SHIM'
+#!/usr/bin/env bash
+if [ "${2:-}" = scan ]; then
+  printf '%s\n' "$@" > "$FM_HOME/scan-args"
+  if [ "${secondmates+x}" = x ]; then
+    printf '%s\n' "$secondmates" > "$FM_HOME/scan-inherited-registry"
+  fi
+fi
+exec "$TEST_STOP_PERL" "$@"
+PERL_SHIM
+  chmod +x "$dir/fakebin/perl"
+  stop_silently "$dir" "$NOW" secondmates=ambient TEST_STOP_PERL="$(command -v perl)"
+  stop_silently "$dir" "$DUE" secondmates=ambient TEST_STOP_PERL="$(command -v perl)"
+  assert_present "$dir/home/scan-args" "the fixture must observe the launched scanner"
+  if grep -Fq -- "$private_id" "$dir/home/scan-args"; then
+    fail "the scanner exposed the private registry ID in its arguments"
+  fi
+  assert_absent "$dir/home/scan-inherited-registry" "the scanner must not inherit the registry IDs in its environment"
+  assert_alerts "$dir" 1 data/unfiled
+  pass "registered secondmates stay excluded with no registry IDs in scanner arguments or environment"
+}
+
 test_replaced_owner_cannot_publish_stop_results() {
   local dir ledger
   dir=$(make_case replaced-owner)
@@ -530,5 +611,7 @@ test_committed_alert_survives_interrupted_ledger_update
 test_unavailable_sources_block_alerts
 test_stop_log_is_local_and_private
 test_nonowner_is_inert
+test_nonowner_cannot_invoke_publication
+test_registry_ids_stay_off_the_process_arguments
 test_replaced_owner_cannot_publish_stop_results
 test_stop_shares_the_session_publication_mutex

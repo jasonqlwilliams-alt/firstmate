@@ -12,7 +12,25 @@ DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
 
 # shellcheck source=bin/fm-session-lock-lib.sh
 . "$SCRIPT_DIR/fm-session-lock-lib.sh"
+
+publication_owner_matches() {
+  local state=$1 home
+  home=$(fm_session_owner_home) || return 1
+  case "$state" in "$home"/*) ;; *) return 1 ;; esac
+  [ "$(cd -P -- "$state" 2>/dev/null && pwd -P)" = "$state" ] || return 1
+  fm_session_hook_owns_lock "$state" \
+    && [ "$FM_SESSION_LOCK_PID" = "$2" ] \
+    && [ "$FM_SESSION_LOCK_GENERATION" = "$3" ] \
+    && [ "$FM_SESSION_LOCK_START" = "$4" ] \
+    && fm_session_lock_start_matches "$2" "$5"
+}
+
 case "${1:-}" in
+  --verify-publication)
+    [ "$#" -eq 6 ] || exit 1
+    publication_owner_matches "$2" "$3" "$4" "$5" "$6"
+    exit $?
+    ;;
   --publish|--release-publication)
     [ "$#" -ge 2 ] || exit 1
     FM_STATE_OVERRIDE=$2
@@ -24,14 +42,9 @@ case "${1:-}" in
       exit $?
     fi
     [ "$#" -eq 7 ] || exit 1
+    publication_owner_matches "$STATE" "$4" "$5" "$6" "$7" || exit 0
     fm_lock_try_acquire "$claim" || exit 0
-    if ! { fm_session_lock_matches_generation "$STATE" "$4" "$5" \
-        && [ "$FM_SESSION_LOCK_START" = "$6" ] \
-        && fm_session_lock_start_matches "$4" "$7"; }; then
-      fm_lock_release "$claim"
-      exit 0
-    fi
-    exec perl "$SCRIPT_DIR/fm-unfiled-work-check.pl" --publish "$STATE" "$3"
+    exec perl "$SCRIPT_DIR/fm-unfiled-work-check.pl" --publish "$STATE" "$3" "$4" "$5" "$6" "$7"
     ;;
 esac
 
@@ -93,13 +106,14 @@ if [ "$backlog_bound" = 1 ] && { [ -e "$registry" ] || [ -L "$registry" ]; }; th
     done < "$registry"
   ) || exit 0
 fi
+export -n secondmates
 
 umask 077
 lock="$state/.unfiled-work-seen.lock"
 fm_lock_try_acquire "$lock" 2>/dev/null || exit 0
 trap 'fm_lock_release "$lock" 2>/dev/null' EXIT
 now=$(date +%s) || exit 0
-FM_HOME="$home" FM_DATA_OVERRIDE="$data" perl "$SCRIPT_DIR/fm-unfiled-work-check.pl" \
-  scan "$state" "$now" "$root" "$backend" "$backlog_bound" "$secondmates" \
+printf '%s\n' "$secondmates" | FM_HOME="$home" FM_DATA_OVERRIDE="$data" perl "$SCRIPT_DIR/fm-unfiled-work-check.pl" \
+  scan "$state" "$now" "$root" "$backend" "$backlog_bound" \
   "$owner_pid" "$owner_generation" "$owner_recorded_start" "$owner_start" 2>/dev/null
 exit 0
