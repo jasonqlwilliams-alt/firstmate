@@ -290,7 +290,7 @@ Set `FM_CLAUDE_LIVE_E2E_KEEP=1` to retain the isolated transcripts and evidence.
 
 ## Active limits and verification
 
-A resume and fresh pause appended between the recovery capture and reminder decision, or across a legacy pane hash upgrade, can still surface the fresh pause early.
+A fresh pause can still surface early if replay cannot read the status log on the poll that recovers the pane capture, or if a resume and fresh pause are appended between the recovery capture and reminder decision or across a legacy pane hash upgrade.
 The away daemon can remind about a fresh wait using the previous wait's age if the task resolves one wait and declares the next while the pane is unreadable.
 A repeat loss for the same task and endpoint can queue a second wake while the first is unread, and the drain presents one loss for that task and endpoint.
 Queue-time deduplication remains a follow-up.
