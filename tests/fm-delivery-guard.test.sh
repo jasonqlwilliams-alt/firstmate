@@ -185,8 +185,20 @@ if [ "${1:-}" = api ]; then
 fi
 printf -v args '%q ' "$@"
 printf '%s\n' "${args% }" >> "${GH_AXI_LOG:?}"
-if [ -n "${CAPTURE_STDIN:-}" ]; then
-  cat >> "${GH_AXI_LOG:?}"
+if [ "${1:-}" = pr ] && [ -n "${CAPTURE_STDIN:-}" ]; then
+  (
+    shift 2
+    body_file=''
+    while [ "$#" -gt 0 ]; do
+      case "$1" in
+        --body-file|-F) shift; body_file=${1:-}; break ;;
+        --body-file=*|-F=*) body_file=${1#*=}; break ;;
+        --) break ;;
+      esac
+      shift
+    done
+    if [ "$body_file" = - ]; then cat >> "${GH_AXI_LOG:?}"; fi
+  ) || exit $?
 fi
 if [ "${1:-}:${2:-}" = pr:create ]; then
   printf 'GH_REPO=%s\n' "${GH_REPO-<unset>}" >> "$GH_AXI_LOG"
@@ -469,7 +481,7 @@ EOF
     "positional POST API refusal did not identify the unsafe repository"
   out=$(cd "$repo" && FM_HOME="$home" GH_AXI_LOG="$log" \
     FM_DELIVERY_GUARD_ROOT="$ROOT" FM_REAL_GH_AXI="$fakebin/gh-axi" PATH="$fakebin:$PATH" \
-    "$GH_AXI_SHIM" api --method=post /repos/upstream/widgets/pulls 2>&1)
+    "$GH_AXI_SHIM" api -X=post /repos/upstream/widgets/pulls 2>&1)
   rc=$?
   [ "$rc" -ne 0 ] || fail "lower-case API methods should be destination-guarded"
   assert_contains "$out" "pull-request would write to github.com/upstream/widgets" \
@@ -787,7 +799,8 @@ if [ -n "${FAKE_GH_READ_PAYLOAD:-}" ]; then
     case "$1" in
       --input|--body-file) cat -- "$2"; shift ;;
       --input=*|--body-file=*) cat -- "${1#*=}" ;;
-      -F*=@*) cat -- "${1#*=@}" ;;
+      --field) case "$2" in *=@*) cat -- "${2#*=@}" ;; esac; shift ;;
+      -F*=@*|--field=*=@*) cat -- "${1#*=@}" ;;
     esac
     shift
   done
@@ -852,7 +865,7 @@ SH
       case "$source" in
         pr) stream_args=(pr create --title safe --body-file -) ;;
         json) stream_args=(api -XPOST /repos/captain/widgets/pulls --input -) ;;
-        field) stream_args=(api -XPOST /repos/captain/widgets/pulls -F 'body=@-') ;;
+        field) stream_args=(api -XPOST /repos/captain/widgets/pulls --field 'body=@-') ;;
       esac
       rm -f "$stream_alias"
       out=$(printf '%s\n' '{"body":"safe stdin"}' | PATH="$fixture_path" GH_HOST=github.com \
@@ -1090,11 +1103,11 @@ SH
       read -r -a header_args <<< "$header"
       out=$(PATH="$fixture_path" GH_HOST=github.com "$shim" api -XPOST /repos/captain/widgets/pulls "${header_args[@]}" 2>&1); rc=$?
       [ "$rc" -ne 0 ] || fail "custom write credentials should be refused: $out"
-      if [ "$shim:$header" = "$GH_AXI_SHIM:-iHAuthorization:fixture" ]; then
-        assert_contains "$out" 'could not resolve the GitHub API request' "the wrapper accepted a grouped header"
-      else
-        assert_contains "$out" 'cannot use custom credentials' "a header form bypassed the credential check"
-      fi
+      case "$shim:$header" in
+        "$GH_AXI_SHIM":-iH*) assert_contains "$out" 'could not resolve the GitHub API request' "the wrapper accepted a grouped header" ;;
+        "$GH_AXI_SHIM":-H*) assert_contains "$out" 'unsupported API option for legacy gh-axi fallback' "the wrapper accepted a native header alias" ;;
+        *) assert_contains "$out" 'cannot use custom credentials' "a header form bypassed the credential check" ;;
+      esac
       assert_not_contains "$out" 'fixture' "credential override refusal disclosed the caller's header"
     done
   done
@@ -1294,15 +1307,22 @@ SH
     assert_not_contains "$out" 'delegated to' "invalid stdin options reached native gh"
   done
   local native_only
-  local -a native_only_args
+  local -a native_only_args write_method_args read_method_args
   for native_only in --silent --verbose --include -i --slurp '--preview fixture' '-pfixture' \
-    '--cache=30s' '-q .name' '-t={{.name}}' --allow-escape-sequences --paginate=false; do
+    '--cache=30s' '-q .name' '-t={{.name}}' --allow-escape-sequences --paginate=false \
+    '--method PATCH' --method=PATCH '-f title=safe' '-Ftitle=safe' '-H Accept:application/json'; do
     read -r -a native_only_args <<< "$native_only"
+    write_method_args=(-XPATCH)
+    read_method_args=(-XGET)
+    if [[ "$native_only" = --method* ]]; then
+      write_method_args=()
+      read_method_args=()
+    fi
     out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_VERSION=0.1.40 "$GH_AXI_SHIM" \
-      api -XPATCH /repos/captain/widgets/pulls/7 "${native_only_args[@]}" 2>&1); rc=$?
+      api ${write_method_args[@]+"${write_method_args[@]}"} /repos/captain/widgets/pulls/7 "${native_only_args[@]}" 2>&1); rc=$?
     expect_code 1 "$rc" "legacy repository fallback must reject $native_only: $out"
     assert_not_contains "$out" 'delegated to' "a native-only option reached the repository fallback"
-    out=$(PATH="$fixture_path" GH_HOST=github.com env -u GH_REPO "$GH_AXI_SHIM" api -XGET \
+    out=$(PATH="$fixture_path" GH_HOST=github.com env -u GH_REPO "$GH_AXI_SHIM" api ${read_method_args[@]+"${read_method_args[@]}"} \
       /repos/captain/widgets/pulls/7 --input - "${native_only_args[@]}" < "$legacy_input" 2>&1); rc=$?
     expect_code 1 "$rc" "legacy stdin fallback must reject $native_only: $out"
     assert_not_contains "$out" 'delegated to' "a native-only option reached the stdin fallback"
@@ -1405,7 +1425,7 @@ SH
     done
     for source in "$inline_body" -; do
       out=$(PATH="$fixture_path" GH_HOST=github.com "$shim" api -XPOST /repos/captain/widgets/pulls/7/reviews \
-        -F "comments[][body]=@$source" < "$inline_body" 2>&1); rc=$?
+        --field "comments[][body]=@$source" < "$inline_body" 2>&1); rc=$?
       expect_code 1 "$rc" "a typed inline review body must be inspected: $out"
       assert_contains "$out" 'correlation token' "a typed review body source bypassed inspection"
       assert_not_contains "$out" 'delegated to' "a typed review body source reached the delegate"
@@ -1542,7 +1562,7 @@ SH
     done
     for source in "$merge_message" -; do
       out=$(PATH="$fixture_path" GH_HOST=github.com "$shim" api -XPUT /repos/captain/widgets/pulls/7/merge-async \
-        -F "commit_title=@$source" < "$merge_message" 2>&1); rc=$?
+        --field "commit_title=@$source" < "$merge_message" 2>&1); rc=$?
       expect_code 1 "$rc" "a merge commit title file must pass body inspection: $out"
       assert_contains "$out" 'correlation token' "a typed merge commit title source escaped inspection"
       assert_not_contains "$out" 'delegated to' "a private merge commit title source reached the delegate"
@@ -1576,7 +1596,7 @@ SH
   for shim in "$GH_SHIM" "$GH_AXI_SHIM"; do
     out=$(printf '%s\n' '/home/runner/work/widgets' | PATH="$fixture_path" GH_HOST=github.com FAKE_GH_READ_PAYLOAD=1 \
       "$shim" api -XPOST /repos/captain/widgets/actions/workflows/build.yml/dispatches \
-      '-Finputs[artifact_path]=@-' 2>&1); rc=$?
+      '--field=inputs[artifact_path]=@-' 2>&1); rc=$?
     expect_code 0 "$rc" "a typed workflow input must keep its contents: $out"
     assert_contains "$out" '/home/runner/work/widgets' "native delegation lost the workflow input stream"
   done
@@ -1849,7 +1869,7 @@ PY_PR_TTY
   for shim in "$GH_SHIM" "$GH_AXI_SHIM"; do
     : > "$GH_ACCOUNT_LOG"
     out=$(PATH="$fixture_path" FAKE_GH_ACCOUNT_HOST=enterprise.example "$shim" api -XPOST \
-      /repos/captain/widgets/pulls -f title=safe 2>&1); rc=$?
+      /repos/captain/widgets/pulls --raw-field title=safe 2>&1); rc=$?
     expect_code 0 "$rc" "the configured enterprise destination should be checked and allowed: $out"
     [ "$(cat "$GH_ACCOUNT_LOG")" = enterprise.example ] || fail "the account lookup used a different host"
     assert_contains "$out" 'repository=enterprise.example/captain/widgets account=captain' \

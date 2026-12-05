@@ -393,7 +393,7 @@ fm_github_guard_parse_api() {  # <arguments after api>
   FM_GITHUB_API_CALLER_REPO=0
   FM_GITHUB_API_LEGACY_PIPE=0
   FM_GITHUB_API_INVALID_SINGLETON=0
-  FM_GITHUB_API_LEGACY_BOOLEAN=0
+  FM_GITHUB_API_UNSUPPORTED_LEGACY_OPTION=0
   while [ "$#" -gt 0 ]; do
     arg=$1
     shift
@@ -434,7 +434,7 @@ fm_github_guard_parse_api() {  # <arguments after api>
           --help) continue ;;
           --paginate|--allow-escape-sequences)
             if [ "$flag" = --allow-escape-sequences ] || [ -n "$suffix" ]; then
-              FM_GITHUB_API_LEGACY_BOOLEAN=1
+              FM_GITHUB_API_UNSUPPORTED_LEGACY_OPTION=1
             fi
             continue ;;
           --slurp|--silent|--verbose|--include)
@@ -470,6 +470,9 @@ fm_github_guard_parse_api() {  # <arguments after api>
           *) return 1 ;;
         esac
         ;;
+    esac
+    case "$flag" in
+      --method|-f|-F|-H) FM_GITHUB_API_UNSUPPORTED_LEGACY_OPTION=1 ;;
     esac
     case "$suffix" in
       '')
@@ -952,8 +955,8 @@ fm_github_guard_check() {  # <argv...>
         printf 'REFUSED: gh-axi requires a single nonempty value for each API method, input, jq, and template option.\n' >&2
         return 1
       fi
-      if [ "$FM_GITHUB_API_LEGACY_BOOLEAN" = 1 ]; then
-        printf 'REFUSED: legacy gh-axi accepts only bare --paginate for API Boolean options.\n' >&2
+      if [ "$FM_GITHUB_API_UNSUPPORTED_LEGACY_OPTION" = 1 ]; then
+        printf 'REFUSED: unsupported API option for legacy gh-axi fallback.\n' >&2
         return 1
       fi
       case "$FM_GITHUB_API_METHOD" in
