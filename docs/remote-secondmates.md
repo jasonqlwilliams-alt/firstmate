@@ -229,15 +229,19 @@ Restart also stops on a colonless status verb followed by well-formed structured
 **Known limits.** If a status write is interrupted and another writer completes, separates, or reorders the fragment before the restart scan, a torn receipt can look complete or a torn blocker can be skipped.
 For example, an unrelated append can supply the missing newline on an otherwise exact save receipt, allowing it to settle the request and authorize a restart.
 A colonless blocker torn inside a later metadata tag can be skipped even if it already contains a complete save tag, either at the top level or inside an unclosed group.
-Until the parser fix tracked as follow-up work lands, mates should close every header tag in a save blocker, since a `]` in the note can appear to close an open header tag, hide the save key, and let a later save receipt authorize the restart.
+A save blocker with unclosed header metadata and a `]` in its note used to stop the restart, but the parser can now treat that bracket as the end of the header tag, miss the save key, and accept a later receipt.
+Mates should close every header tag in a save blocker until the parser fix tracked as follow-up work lands.
 A clear negative reply after a save receipt stops a local or remote restart with a message that the answer did not confirm the save.
 The first mirror recapture after losing a cursor across an upgrade can append older unindexed events after newer indexed ones, reopening a decision the newer events closed.
 Even with the cursor intact, retrying a mirror batch that stalled before an upgrade can append an already-mirrored uncorrelated decision again and reopen it once.
 If a reply was mirrored with its original unresolved document pointer before a batch stalled, a retry can leave that pointer in the status log even after the document transfers successfully.
+While a fix is tracked as follow-up work, the shared writer's callers can mistake a refused status write for a duplicate, such as when the log is temporarily immutable, skipping a mirrored reply or escalation without retry even after write access returns.
+Large remote mirror catch-up batches are slower because the mirror launches an extra process to count bytes for each source line, including blank separators, and removing that overhead is tracked as follow-up work.
 After fully retiring a remote mate, operators can manually delete its remaining per-line occurrence index at `state/remote-replies/<mate-id>.occurrences/` in the parent home pending an automatic cleanup fix.
 For previous-schema requests, the ambiguity check can skip a reply's own correlation token in a reference-style Markdown link label such as `[corr=<id>; audit complete][audit-report]`, allowing a token mentioned elsewhere in the reply to settle a different request.
 For previous-schema requests, the ambiguity check can also skip a reply's own token in escaped Markdown brackets such as `\[corr=<id>, report delivered\]`, allowing a mention of another request's token to settle that request.
 When a reply's header omits a correlation token, a bare `corr=<id>` at the start of its note can settle the request it names even if the reply's own different token appears later in the note.
+When the header omits a correlation token and the note starts with two different bracketed correlation tags, the matcher uses the first tag and can settle that request.
 After an upgrade, a wrong-home sighting saved under the previous matching rules can survive a rescan, so a later escalation may point to a reply that no longer matches.
 If a skipped sync leaves a local or remote mate on a checkout without `--stdin` support, sync its home before relaunching because both routine and correlated reports in a newly generated charter require that option to reach the parent channel.
 Making every local status writer append each record in a single atomic write is tracked as follow-up work for the torn-write races.
