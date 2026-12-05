@@ -251,7 +251,6 @@ The shims refuse a typed REST field expansion that the CLI would reinterpret as 
 Guarded `gh-axi` REST writes accept caller-owned `GH_REPO` but refuse `--repo` and `-R` flags.
 The shims capture file-backed REST writes and body files for PR create, edit, and merge before final authorization and send the captured bytes.
 For PR comment, PR review, and native `gh pr revert`, the shims capture standard input and other body streams before authorization, and the delegate opens regular body files itself.
-Pull-request body capture with attachments can require a writable source directory to preserve relative references.
 Delivery authorization refuses an alternate `api_host` on the selected GitHub host or a global `http_unix_socket` before account lookup, and the shims also check before head lookups and delegated writes.
 For guarded repository writes with `GH_REPO`, `gh-axi` 0.1.41 and later 0.1 releases delegate with their own output formatting and validation.
 Earlier 0.1 releases use native `gh api` to preserve `GH_REPO` for placeholders.

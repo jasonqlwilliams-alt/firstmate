@@ -313,6 +313,11 @@ if [ -n "${CAPTURE_STDIN:-}${FAKE_GH_READ_PR_FILE:-}" ]; then
       --body-file|-F) shift; body_file=${1:-} ;;
       --body-file=*|-F=*) body_file=${arg#*=} ;;
       -F?*) body_file=${arg#-F} ;;
+      --attach)
+        shift
+        printf 'attachment arg=%s\n' "$arg" "$1" >> "${GH_LOG:-$GH_AXI_LOG}"
+        ;;
+      --attach=*) printf 'attachment arg=%s\n' "$arg" >> "${GH_LOG:-$GH_AXI_LOG}" ;;
       --title|--body|--subject|--repo|-t|-b|-R) shift ;;
     esac
     shift
@@ -321,9 +326,6 @@ if [ -n "${CAPTURE_STDIN:-}${FAKE_GH_READ_PR_FILE:-}" ]; then
     cat >> "${GH_LOG:-$GH_AXI_LOG}" || exit 1
   elif [ -n "$body_file" ] && [ "$body_file" != - ] && [ -n "${FAKE_GH_READ_PR_FILE:-}" ]; then
     cat -- "$body_file" >> "${GH_LOG:-$GH_AXI_LOG}" || exit 1
-    if [ -f "$(dirname -- "$body_file")/preview.png" ]; then
-      printf 'resolved-preview\n' >> "${GH_LOG:-$GH_AXI_LOG}"
-    fi
   fi
 fi
 printf 'https://github.com/captain/widgets/pull/1\n'
@@ -3078,15 +3080,18 @@ EOF
   assert_contains "$(cat "$log_gh")" 'Rendered PR body' "the delegate lost the PR body stream"
 
   mkdir -p "$repo/docs"
-  printf '%s\n' '![Preview](./preview.png)' > "$repo/docs/pr.md"
-  touch "$repo/docs/preview.png"
+  printf '%s\n' 'Review the preview.' '![Preview](./docs/preview.png)' > "$repo/docs/pr.md"
+  touch "$repo/docs/preview.png" "$repo/docs/after.png"
   : > "$log_gh"
   out=$(cd "$repo" && FM_HOME="$home" GH_REPO=captain/widgets GH_LOG="$log_gh" FAKE_GH_READ_PR_FILE=1 \
     FM_DELIVERY_GUARD_ROOT="$ROOT" PATH="$fakebin:$PATH" \
-    "$GH_SHIM" pr create --title safe --body-file=docs/pr.md --attach docs/preview.png 2>&1); rc=$?
-  expect_code 0 "$rc" "native PR attachment should retain its Markdown directory: $out"
-  assert_contains "$(cat "$log_gh")" '![Preview](./preview.png)' "the delegate lost the captured Markdown"
-  assert_contains "$(cat "$log_gh")" 'resolved-preview' "the attachment disappeared from the delegate's body-file directory"
+    "$GH_SHIM" pr create --title safe --body-file <(cat docs/pr.md) \
+    --attach 'docs/preview.png#Before state' '--attach=docs/after.png#After state' 2>&1); rc=$?
+  expect_code 0 "$rc" "native PR attachments should accept a streamed body file: $out"
+  tail -n 2 "$log_gh" | cmp -s "$repo/docs/pr.md" - || fail "the delegate lost the captured Markdown bytes"
+  grep -Fxq -- 'attachment arg=--attach' "$log_gh" || fail "the delegate lost the separate attachment flag"
+  grep -Fxq -- 'attachment arg=docs/preview.png#Before state' "$log_gh" || fail "the separate attachment argument changed"
+  grep -Fxq -- 'attachment arg=--attach=docs/after.png#After state' "$log_gh" || fail "the equals attachment argument changed"
 
   # gh api: leaked body field is refused
   : > "$log_gh"
