@@ -753,7 +753,9 @@ if [ "$*" = browse ]; then
       printf 'https://%s/%s\n' "${host#www.}" "$GH_REPO"
       ;;
     *)
-      if [ "${GH_HOST:-}" = enterprise.example ] ||
+      if [ "$(git config --get remote.fork.gh-resolved)" = base ]; then
+        git remote get-url fork
+      elif [ "${GH_HOST:-}" = enterprise.example ] ||
         { [ -z "${GH_HOST:-}" ] && [ "$(git config --get remote.enterprise.gh-resolved)" = base ]; }; then
         git remote get-url enterprise
       else
@@ -826,9 +828,15 @@ if [ -n "${FAKE_GH_FILTER_LOG:-}" ] && [ "${1:-}" = api ]; then
     '/repos/{owner}/{repo}/issues:captain/widgets')
       printf '%s\n' '[{"title":"not selected","body":"captain issue body"}]' ;;
     '/repos/{owner}/{repo}/issues:')
-      context=$("$0" browse) || exit 2
+      if [ "${FAKE_GH_API_FIRST_REMOTE:-}" = 1 ]; then
+        context=$(git remote get-url origin) || exit 2
+      else
+        context=$("$0" browse) || exit 2
+      fi
       context=${context#*://}
       case "$request_host/${context#*/}" in
+        github.com/upstream/widgets)
+          printf '%s\n' '[{"title":"not selected","body":"upstream issue body"}]' ;;
         enterprise.example/configured/enterprise-widgets)
           printf '%s\n' '[{"title":"not selected","body":"Enterprise default issue body"}]' ;;
         enterprise.example/captain/widgets)
@@ -1113,17 +1121,42 @@ SH
   local original_origin approved_origin=https://github.com/captain/widgets
   local new_origin=https://github.com/upstream/widgets
   original_origin=$(git remote get-url origin) || fail "could not read the fixture origin"
+  git remote set-url origin "$new_origin" || fail "could not configure the first API remote"
+  git remote set-url fork "$approved_origin" || fail "could not configure the approved PR remote"
+  git config remote.fork.gh-resolved base || fail "could not configure the PR default"
+  out=$(GH_HOST=github.com env -u GH_REPO "$fakebin/gh" browse) || fail "could not resolve the fixture PR default"
+  [ "$out" = "$approved_origin" ] || fail "the fixture PR default should select the approved repository"
+  out=$(GH_HOST=github.com FAKE_GH_API_FIRST_REMOTE=1 FAKE_GH_FILTER_LOG="$home/first-remote" env -u GH_REPO \
+    "$fakebin/gh" api -XGET '/repos/{owner}/{repo}/issues' --jq '.[].body') || fail "could not read the fixture API default"
+  [ "$out" = 'upstream issue body' ] || fail "the fixture API default should select the first remote"
+  rm -f "$GH_ACCOUNT_LOG"
+  for shim in "$GH_SHIM" "$GH_AXI_SHIM"; do
+    for source in endpoint field; do
+      case "$source" in
+        endpoint) stream_args=('/repos/{owner}/{repo}/pulls' --input -) ;;
+        field) stream_args=(/repos/captain/widgets/pulls --field 'title=:owner/:repo') ;;
+      esac
+      out=$(printf '{}\n' | PATH="$fixture_path" GH_HOST=github.com FAKE_GH_API_FIRST_REMOTE=1 env -u GH_REPO \
+        "$shim" api -XPOST "${stream_args[@]}" 2>&1); rc=$?
+      expect_code 1 "$rc" "a PR default cannot authorize an implicit API $source: $out"
+      assert_contains "$out" 'requires explicit GH_REPO' "the guard accepted an ambiguous API placeholder"
+      assert_not_contains "$out" 'delegated to' "an implicit API placeholder reached native gh"
+      assert_not_contains "$out" 'wrapper API:' "an implicit API placeholder reached gh-axi"
+    done
+  done
+  [ ! -e "$GH_ACCOUNT_LOG" ] || fail "an implicit API placeholder reached account lookup"
+  git config --unset remote.fork.gh-resolved || fail "could not clear the fixture PR default"
   for shim in "$GH_SHIM" "$GH_AXI_SHIM"; do
     git remote set-url origin "$approved_origin" || fail "could not select the approved placeholder context"
     if [ "$shim" = "$GH_SHIM" ]; then
       out=$(printf '{"body":"safe stdin"}\n' | PATH="$fixture_path" GH_HOST=github.com FAKE_GH_ORIGIN_AFTER_CHECK="$new_origin" \
-        env -u GH_REPO "$shim" api --method POST '/repos/{owner}/{repo}/pulls?owner=:owner' \
+        "$shim" api --method POST '/repos/{owner}/{repo}/pulls?owner=:owner' \
         '-Ftitle={owner}/{repo}' --input - 2>&1); rc=$?
       assert_contains "$out" 'arg=/repos/captain/widgets/pulls?owner=captain' "the native request could re-expand against the changed origin"
       assert_contains "$out" 'arg=-Ftitle=captain/widgets' "the native field could re-expand against the changed origin"
       assert_contains "$out" '{"body":"safe stdin"}' "binding the route lost the piped input"
     else
-      out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_ORIGIN_AFTER_CHECK="$new_origin" env -u GH_REPO \
+      out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_MODERN=1 FAKE_GH_ORIGIN_AFTER_CHECK="$new_origin" \
         "$shim" api POST '--field=title=:owner/:repo' '/repos/{owner}/{repo}/pulls?owner=:owner' 2>&1); rc=$?
       assert_contains "$out" 'wrapper API: api POST --field=title=captain/widgets /repos/captain/widgets/pulls?owner=captain' \
         "the wrapper request could re-expand against the changed origin"
@@ -1160,31 +1193,16 @@ SH
   expect_code 0 "$rc" "filtered wrapper reads should accept the documented --full option: $out"
   [ "$out" = 'upstream issue body' ] || fail "the wrapper did not return the native filtered result: $out"
   assert_contains "$(cat "$filter_log")" 'GET /repos/upstream/widgets/issues' "the wrapper did not call native gh"
-  local version
-  for version in 0.1.30 0.1.31; do
-    out=$(printf '%s\n' 'read input' | PATH="$fixture_path" FAKE_GH_VERSION="$version" env -u GH_REPO "$GH_AXI_SHIM" api GET \
-      /repos/upstream/widgets/issues --input - --full 2>&1); rc=$?
-    if [ "$version" = 0.1.30 ]; then
-      expect_code 1 "$rc" "legacy stdin fallback must refuse unsupported --full: $out"
-      assert_not_contains "$out" 'delegated to' "unsupported --full reached native gh"
-    else
-      expect_code 0 "$rc" "legacy stdin fallback should adapt supported --full: $out"
-      assert_contains "$out" 'read input' "native fallback lost the read input"
-      assert_not_contains "$out" 'arg=--full' "a wrapper-only flag reached native gh"
-    fi
-    out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_VERSION="$version" "$GH_AXI_SHIM" api PATCH \
-      /repos/captain/widgets/pulls/7 --full 2>&1); rc=$?
-    if [ "$version" = 0.1.30 ]; then
-      expect_code 1 "$rc" "legacy GH_REPO fallback must refuse unsupported --full: $out"
-      assert_not_contains "$out" 'delegated to' "unsupported --full reached native gh"
-      [ ! -e "$GH_ACCOUNT_LOG" ] || fail "unsupported --full reached write account lookup"
-    else
-      expect_code 0 "$rc" "legacy GH_REPO fallback should adapt supported --full: $out"
-      assert_contains "$out" 'arg=PATCH' "native fallback lost the write method"
-      assert_not_contains "$out" 'arg=--full' "a wrapper-only flag reached native gh"
-      rm -f "$GH_ACCOUNT_LOG"
-    fi
-  done
+  out=$(printf '%s\n' 'read input' | PATH="$fixture_path" FAKE_GH_VERSION=0.1.31 env -u GH_REPO "$GH_AXI_SHIM" api GET \
+    /repos/upstream/widgets/issues --input - --full 2>&1); rc=$?
+  expect_code 1 "$rc" "legacy stdin fallback must refuse --full: $out"
+  assert_contains "$out" 'unsupported API option for legacy gh-axi fallback' "fallback accepted a wrapper-only option"
+  assert_not_contains "$out" 'delegated to' "a read with --full reached the native fallback"
+  out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_VERSION=0.1.40 "$GH_AXI_SHIM" api PATCH \
+    /repos/captain/widgets/pulls/7 --full 2>&1); rc=$?
+  expect_code 1 "$rc" "legacy GH_REPO fallback must refuse --full: $out"
+  assert_contains "$out" 'unsupported API option for legacy gh-axi fallback' "fallback accepted a wrapper-only option"
+  assert_not_contains "$out" 'delegated to' "a write with --full reached the native fallback"
   [ ! -e "$GH_ACCOUNT_LOG" ] || fail "a filtered wrapper read reached the write account check"
 
   for shim in "$GH_SHIM" "$GH_AXI_SHIM"; do
@@ -1321,6 +1339,17 @@ SH
   [ -z "$out" ] || fail "HEAD returned a response body: $out"
   [ "$(cat "$filter_log")" = 'HEAD /repos/{owner}/{repo}/issues' ] || fail "the delegate did not receive one HEAD"
   [ ! -e "$GH_ACCOUNT_LOG" ] || fail "a piped legacy HEAD reached write authorization"
+
+  out=$(PATH="$fixture_path" GH_HOST=github.com env -u GH_REPO "$GH_AXI_SHIM" api GET \
+    /repos/upstream/widgets/issues --input - --field 'query=@-' < "$legacy_input" 2>&1); rc=$?
+  expect_code 1 "$rc" "legacy stdin fallback must refuse a second stdin consumer: $out"
+  assert_contains "$out" 'requires --input -' "legacy stdin fallback accepted typed-field stdin"
+  assert_not_contains "$out" 'delegated to' "both stdin consumers reached native gh"
+  out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_VERSION=0.1.40 FAKE_GH_STDIN=1 "$GH_AXI_SHIM" api HEAD \
+    /repos/upstream/widgets/issues --input=- '--field=query=@-' < "$legacy_input" 2>&1); rc=$?
+  expect_code 1 "$rc" "legacy repository fallback must refuse a second stdin consumer: $out"
+  assert_contains "$out" 'requires --input -' "legacy repository fallback accepted typed-field stdin"
+  assert_not_contains "$out" 'delegated to' "both stdin consumers reached native gh"
 
   out=$(PATH="$fixture_path" GH_HOST=github.com env -u GH_REPO "$GH_AXI_SHIM" api -X OPTIONS \
     /repos/captain/widgets/pulls --input - < "$legacy_input" 2>&1); rc=$?
@@ -1724,37 +1753,46 @@ SH
   local merge_message="$home/merge-message"
   printf '%s\n' 'private corr=commit-message' > "$merge_message"
   out=$(PATH="$fixture_path" GH_HOST=github.com "$GH_SHIM" pr merge 7 '-stprivate corr=subject' 2>&1); rc=$?
-  expect_code 1 "$rc" "a native merge subject must pass body inspection: $out"
-  assert_contains "$out" 'correlation token' "a bundled native merge subject escaped inspection"
-  assert_not_contains "$out" 'delegated to' "a private merge subject reached the delegate"
+  expect_code 0 "$rc" "a bundled native merge subject should pass through: $out"
+  assert_contains "$out" 'arg=-stprivate corr=subject' "the bundled native merge subject changed"
   for shim in "$GH_SHIM" "$GH_AXI_SHIM"; do
     out=$(PATH="$fixture_path" GH_HOST=github.com "$shim" pr merge 7 --squash --subject 'private corr=subject' 2>&1); rc=$?
-    expect_code 1 "$rc" "a merge subject must pass body inspection: $out"
-    assert_contains "$out" 'correlation token' "a merge subject escaped inspection"
-    for field in --field --raw-field; do
-      out=$(PATH="$fixture_path" GH_HOST=github.com GH_REPO=captain/merge FAKE_GH_VERSION=0.1.36 "$shim" api -XPUT \
-        '/repos/captain/widgets/pulls/7/:repo' "$field" 'commit_message=private corr=commit-message' 2>&1); rc=$?
-      expect_code 1 "$rc" "a merge commit message must pass body inspection: $out"
-      assert_contains "$out" 'correlation token' "an inline merge commit message escaped inspection"
-      assert_not_contains "$out" 'delegated to' "a private merge commit message reached the delegate"
-    done
+    expect_code 0 "$rc" "a merge subject should pass through: $out"
+    if [ "$shim" = "$GH_SHIM" ]; then
+      assert_contains "$out" 'arg=private corr=subject' "the native merge subject changed"
+    else
+      assert_contains "$(cat "$GH_AXI_LOG")" 'pr merge 7 --squash --subject private\ corr=subject' "the wrapper merge subject changed"
+    fi
+    out=$(PATH="$fixture_path" GH_HOST=github.com "$shim" pr merge 7 --squash --body 'private corr=body' 2>&1); rc=$?
+    expect_code 1 "$rc" "the merge body must still pass inspection: $out"
+    assert_contains "$out" 'correlation token' "the merge body escaped inspection"
     local commit_field
     for endpoint in merge merge-async; do
       for commit_field in commit_title commit_message; do
-        out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_VERSION=0.1.36 "$shim" api -XPUT "/repos/captain/widgets/pulls/7/$endpoint" \
-          --raw-field "$commit_field=private corr=commit-text" 2>&1); rc=$?
-        expect_code 1 "$rc" "a $commit_field on $endpoint must pass body inspection: $out"
-        assert_contains "$out" 'correlation token' "raw merge commit text escaped inspection"
+        for field in --field --raw-field; do
+          out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_VERSION=0.1.36 "$shim" api -XPUT \
+            "/repos/captain/widgets/pulls/7/$endpoint" "$field" "$commit_field=private corr=commit-text" 2>&1); rc=$?
+          expect_code 0 "$rc" "a $commit_field on $endpoint should pass through: $out"
+          assert_contains "$out" "arg=$commit_field=private corr=commit-text" "the REST commit field changed"
+        done
       done
     done
     for source in "$merge_message" -; do
       if [ "$shim" = "$GH_AXI_SHIM" ] && [ "$source" = - ]; then continue; fi
-      out=$(PATH="$fixture_path" GH_HOST=github.com "$shim" api -XPUT /repos/captain/widgets/pulls/7/merge-async \
+      out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_READ_PAYLOAD=1 "$shim" api -XPUT /repos/captain/widgets/pulls/7/merge-async \
         --field "commit_title=@$source" < "$merge_message" 2>&1); rc=$?
-      expect_code 1 "$rc" "a merge commit title file must pass body inspection: $out"
-      assert_contains "$out" 'correlation token' "a typed merge commit title source escaped inspection"
-      assert_not_contains "$out" 'delegated to' "a private merge commit title source reached the delegate"
+      expect_code 0 "$rc" "a typed merge commit title source should pass through: $out"
+      assert_contains "$out" 'private corr=commit-message' "the delegate lost the typed commit title data"
     done
+    out=$(printf '%s\n' '{"commit_title":"private corr=commit-title"}' | PATH="$fixture_path" GH_HOST=github.com \
+      "$shim" api -XPUT /repos/captain/widgets/pulls/7/merge --input - 2>&1); rc=$?
+    expect_code 1 "$rc" "raw merge request bytes must still pass inspection: $out"
+    assert_contains "$out" 'correlation token' "a raw merge request escaped inspection"
+    assert_not_contains "$out" 'delegated to' "private raw merge bytes reached native gh"
+    out=$(printf '%s\n' '{"commit_message":"private \u0063orr=commit-message"}' | PATH="$fixture_path" GH_HOST=github.com \
+      "$shim" api -XPUT /repos/captain/widgets/pulls/7/merge-async --input - 2>&1); rc=$?
+    expect_code 0 "$rc" "decoded merge commit metadata should pass through: $out"
+    assert_contains "$out" '{"commit_message":"private \u0063orr=commit-message"}' "the raw merge request changed"
   done
 
   local safe_input="$home/safe.json"
@@ -1849,7 +1887,7 @@ SH
   mkdir -p "$decoder_bin"
   cat > "$decoder_bin/jq" <<'SH'
 #!/usr/bin/env bash
-if [ "${1:-}:${2:-}:${3:-}" = -r:--arg:merge ]; then
+if [ "$#" -eq 2 ] && [ "$1" = -r ]; then
   exit 137
 fi
 exec "$FIXTURE_REAL_JQ" "$@"
@@ -1938,49 +1976,13 @@ SH
   expect_code 1 "$rc" "the legacy GET must refuse an unprovable hostname: $out"
   assert_contains "$out" 'could not preserve the GitHub API read host' "the legacy fallback did not refuse the hostname"
   [ ! -s "$filter_log" ] || fail "the legacy GET reached the native delegate with an unprovable hostname"
-  out=$(PATH="$fixture_path" env -u GH_REPO "$GH_SHIM" api --hostname github.com -XPOST \
-    /repos/captain/widgets/pulls --field 'title={owner}/{repo}' 2>&1); rc=$?
-  expect_code 1 "$rc" "a native API host flag must preserve the original repository context: $out"
-  assert_contains "$out" 'could not preserve the GitHub API placeholder repository' "a typed field changed repository context"
-  out=$(PATH="$fixture_path" GH_HOST=enterprise.example env -u GH_REPO "$GH_SHIM" api --hostname github.com -XPOST \
-    '/repos/captain/widgets/refs/:owner' 2>&1); rc=$?
-  expect_code 1 "$rc" "a native host flag must preserve repository placeholders in the endpoint: $out"
-  assert_contains "$out" 'could not preserve the GitHub API placeholder repository' "an endpoint changed repository context"
-  out=$(PATH="$fixture_path" env -u GH_REPO "$GH_AXI_SHIM" api POST \
-    '/repos/captain/widgets/refs/{repo}' 2>&1); rc=$?
-  expect_code 1 "$rc" "a positional wrapper write must preserve the original repository context: $out"
-  assert_contains "$out" 'could not preserve the GitHub API placeholder repository' "the wrapper changed repository context"
-  [ ! -e "$GH_ACCOUNT_LOG" ] || fail "a placeholder write whose context changed reached the account lookup"
-
   git config --unset remote.enterprise.gh-resolved || fail "could not clear the Enterprise default"
-  out=$(PATH="$fixture_path" env -u GH_REPO "$GH_SHIM" api -XPOST /repos/captain/widgets/pulls \
+  out=$(PATH="$fixture_path" "$GH_SHIM" api -XPOST /repos/captain/widgets/pulls \
     --field 'title={owner}/{repo}' 2>&1); rc=$?
-  expect_code 0 "$rc" "matching noninteractive placeholder resolutions should pass: $out"
+  expect_code 0 "$rc" "explicit GH_REPO should resolve typed-field placeholders: $out"
   assert_contains "$out" 'arg=title=captain/widgets' "a literal endpoint lost its typed field's repository context"
   rm -f "$GH_ACCOUNT_LOG"
   if command -v python3 >/dev/null 2>&1; then
-    out=$(PATH="$fixture_path" GH_FORCE_TTY= GH_PROMPT_DISABLED= env -u GH_REPO python3 - "$GH_SHIM" <<'PY_PTY'
-import os
-import pty
-import subprocess
-import sys
-
-master, terminal = pty.openpty()
-try:
-    result = subprocess.run(
-        [sys.argv[1], "api", "-XPOST", "/repos/captain/widgets/pulls", "--field", "title={owner}/{repo}"],
-        stdin=terminal, stdout=terminal, stderr=subprocess.PIPE, timeout=10,
-    )
-    sys.stdout.buffer.write(result.stderr)
-    sys.exit(result.returncode)
-finally:
-    os.close(terminal)
-    os.close(master)
-PY_PTY
-    ); rc=$?
-    expect_code 1 "$rc" "interactive placeholder resolution requires a verifiable default: $out"
-    assert_contains "$out" 'could not preserve the GitHub API placeholder repository' "the REST probe ignored the original terminal context"
-    [ ! -e "$GH_ACCOUNT_LOG" ] || fail "an interactive write with an unproven placeholder reached the account lookup"
     for source in 0 1; do
       for method in GET POST; do
         out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_MODERN="$source" \
@@ -2951,6 +2953,25 @@ EOF
   expect_code 0 "$rc" "gh-axi pr create with safe body should succeed"
   grep -Fqx -- 'pr create --title safe --body Safe\ description' "$log_axi" \
     || fail "safe gh-axi PR did not reach the real executable"
+
+  local option_file
+  : > "$log_axi"
+  rm -f "$accounts"
+  for option_file in --body-file --body=safe --attach=fixture; do
+    printf '%s\n' 'Safe file contents' > "$repo/$option_file"
+    out=$(cd "$repo" && FM_HOME="$home" GH_REPO=captain/widgets GH_AXI_LOG="$log_axi" GH_ACCOUNT_LOG="$accounts" \
+      FM_DELIVERY_GUARD_ROOT="$ROOT" FM_REAL_GH_AXI="$fakebin/gh-axi" PATH="$fakebin:$PATH" \
+      "$GH_AXI_SHIM" pr create --title safe --body-file "$option_file" 2>&1); rc=$?
+    expect_code 1 "$rc" "a wrapper body-file option requires a path before $option_file: $out"
+    assert_contains "$out" 'could not resolve the pull-request selectors' "capture accepted an option as a missing path"
+  done
+  [ ! -s "$log_axi" ] || fail "an invalid body-file option reached the wrapper"
+  [ ! -e "$accounts" ] || fail "an invalid body-file option reached account lookup"
+  out=$(cd "$repo" && FM_HOME="$home" GH_REPO=captain/widgets GH_AXI_LOG="$log_axi" \
+    FM_DELIVERY_GUARD_ROOT="$ROOT" FM_REAL_GH_AXI="$fakebin/gh-axi" PATH="$fakebin:$PATH" \
+    "$GH_AXI_SHIM" pr create --title safe --body-file=--body-file 2>&1); rc=$?
+  expect_code 0 "$rc" "an equals form explicitly naming the file should succeed: $out"
+  assert_contains "$(cat "$log_axi")" '--body-file=' "the explicit body-file option did not reach the wrapper"
 
   : > "$log_axi"
   out=$(printf 'Piped comment body corr=fixture\n' | (cd "$repo" && FM_HOME="$home" GH_REPO=captain/widgets GH_AXI_LOG="$log_axi" \

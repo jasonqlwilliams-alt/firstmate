@@ -245,8 +245,7 @@ Relative account-scoped REST calls use the selected CLI's own input support.
 Pull-request branch updates require the head repository to match the approved repository.
 Native `gh` updates use the verified pull-request URL.
 Guarded `gh-axi pr update-branch` uses the verified repository and requires a pull-request number in decimal without leading zeroes.
-The shims refuse REST writes when pinning the host would change how GitHub CLI expands repository placeholders.
-A `gh-axi` write using native fallback can be refused when it combines an explicit host with an implicit repository placeholder context.
+Guarded repository REST writes with owner or repository placeholders in an endpoint or typed field require an explicit `GH_REPO` because the API and PR commands can resolve different checkout defaults.
 Guarded REST writes bind the expanded endpoint and typed field values before authorization and preserve `GH_REPO`.
 The shims refuse a typed REST field expansion that the CLI would reinterpret as a number, Boolean, null, or file reference.
 Guarded `gh-axi` REST writes accept caller-owned `GH_REPO` but refuse `--repo` and `-R` flags.
@@ -256,7 +255,7 @@ Pull-request body capture with attachments can require a writable source directo
 Delivery authorization refuses an alternate `api_host` on the selected GitHub host or a global `http_unix_socket` before account lookup, and the shims also check before head lookups and delegated writes.
 For guarded repository writes with `GH_REPO`, `gh-axi` 0.1.41 and later 0.1 releases delegate with their own output formatting and validation.
 Earlier 0.1 releases use native `gh api` to preserve `GH_REPO` for placeholders.
-Native fallback accepts the wrapper's API `--full` flag from verified 0.1.31 and later 0.1 releases.
+The API `--full` option requires wrapper delegation.
 The guard refuses a write with `GH_REPO` when it cannot verify the wrapper's repository forwarding and no legacy stdin fallback applies.
 Regular-file `--input` through the native fallback requires `GH_REPO` and verified wrapper support from 0.1.33 onward.
 Native fallback accepts `--raw-field` from verified 0.1.36 and later 0.1 releases.
@@ -269,7 +268,7 @@ Reads with a `GH_BIN` override stay with the wrapper and use its own input suppo
 Current `gh-axi` versions support piped `--input -` and default to GET for methodless requests.
 For wrapper help, use command-level forms such as `gh-axi api --help` or `gh-axi pr create --help` when arguments are incomplete or an option value contains a help token.
 If the guard cannot determine the PR action, place read filters after the subcommand, as in `gh pr list --json number --jq '.[].number'`.
-Use `--input -` for standard input on guarded `gh-axi` API writes, including writes that fall back to native `gh`.
+Use `--input -` for standard input through the guarded `gh-axi` API, including native fallback reads and writes.
 To stream a typed field with `@-`, invoke `gh api` directly.
 Streamed repository writes require a literal `repos/` endpoint prefix so the guard can identify repository input before resolving the destination.
 Their guarded `git` shim refuses `send-pack` and `--no-verify` hook bypasses.

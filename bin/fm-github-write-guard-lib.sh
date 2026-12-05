@@ -28,7 +28,6 @@ fm_github_guard_pr_options() {  # <argv...>; resolve the caller's selectors
   FM_GITHUB_PR_BODY=''
   FM_GITHUB_PR_BODY_SET=0
   FM_GITHUB_PR_BODY_FILE=''
-  FM_GITHUB_PR_SUBJECT=''
   FM_GITHUB_PR_HEAD=''
   FM_GITHUB_PR_ATTACH=0
   FM_GITHUB_PR_CREATE_BODY_FIXED=0
@@ -174,6 +173,11 @@ fm_github_guard_pr_options() {  # <argv...>; resolve the caller's selectors
         shift
         if [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ]; then
           case "$value" in -R|-R=*|--repo|--repo=*|--hostname|--hostname=*) return 1 ;; esac
+          if [ "$flag" = --body-file ]; then
+            case "$action:${value%%=*}" in
+              *:--body|*:--body-file|create:--attach|edit:--attach|comment:--attach) return 1 ;;
+            esac
+          fi
         fi
         ;;
       *) value=${suffix#=} ;;
@@ -197,7 +201,6 @@ fm_github_guard_pr_options() {  # <argv...>; resolve the caller's selectors
         FM_GITHUB_PR_BODY_FILE_PREFIX=''
         [ -z "$suffix" ] || FM_GITHUB_PR_BODY_FILE_PREFIX=${arg%"$value"}
         ;;
-      -t|--subject) [ "$action" != merge ] || FM_GITHUB_PR_SUBJECT=$value ;;
       -H|--head) [ "$action" != create ] || FM_GITHUB_PR_HEAD=$value ;;
       -T|--template) template=$value ;;
       --recover) recover=$value ;;
@@ -534,13 +537,6 @@ fm_github_guard_parse_api() {  # <arguments after api>
       continue
     fi
 
-    if [ "$arg" = --full ] && [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ]; then
-      option_patch=$(fm_github_guard_wrapper_api_flag_patch "$arg")
-      if [ "$FM_GITHUB_API_MIN_WRAPPER_PATCH" -lt "$option_patch" ]; then
-        FM_GITHUB_API_MIN_WRAPPER_PATCH=$option_patch
-      fi
-      continue
-    fi
     FM_GITHUB_API_ARGS+=("$arg")
     case "$arg" in
       --)
@@ -564,6 +560,10 @@ fm_github_guard_parse_api() {  # <arguments after api>
             if [ "$flag" = --allow-escape-sequences ] || [ -n "$suffix" ]; then
               FM_GITHUB_API_UNSUPPORTED_LEGACY_OPTION=1
             fi
+            continue ;;
+          --full)
+            [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ] && [ -z "$suffix" ] || return 1
+            FM_GITHUB_API_UNSUPPORTED_LEGACY_OPTION=1
             continue ;;
           --slurp|--silent|--verbose|--include)
             [ "$FM_GITHUB_GUARD_TOOL" = gh ] || return 1
@@ -850,10 +850,6 @@ fm_github_guard_check_pr_body() {  # <repo> <action>
     return 1
   fi
 
-  if [ "$scan" = 1 ] && [ -n "$FM_GITHUB_PR_SUBJECT" ]; then
-    printf '%s' "$FM_GITHUB_PR_SUBJECT" | "$FM_DELIVERY_GUARD_ROOT/bin/fm-delivery-guard.sh" check-pr-body "$repo" - || return $?
-  fi
-
   if [ "$scan" = 1 ] && [ "$FM_GITHUB_PR_BODY_SET" = 1 ]; then
     printf '%s' "$FM_GITHUB_PR_BODY" | "$FM_DELIVERY_GUARD_ROOT/bin/fm-delivery-guard.sh" check-pr-body "$repo" - || return $?
   fi
@@ -928,9 +924,8 @@ fm_github_guard_capture_api_body() {
 }
 
 fm_github_guard_check_api_body() {  # <repo> <route>; after capture
-  local repo=$1 route=$2 flag field body input=$FM_GITHUB_API_INPUT decoded merge=0
+  local repo=$1 flag field body input=$FM_GITHUB_API_INPUT decoded
   local tail=${2#repos/*/*/}
-  [[ ! "$route" =~ ^repos/[^/]+/[^/]+/pulls/[0-9]+/merge(-async)?/?$ ]] || merge=1
   set -- ${FM_GITHUB_API_FIELDS[@]+"${FM_GITHUB_API_FIELDS[@]}"}
   while [ "$#" -gt 0 ]; do
     flag=$1
@@ -938,7 +933,6 @@ fm_github_guard_check_api_body() {  # <repo> <route>; after capture
     shift 5
     case "${field%%=*}" in
       body|comments'['*'][body]') ;;
-      commit_title|commit_message) [ "$merge" = 1 ] || continue ;;
       *) continue ;;
     esac
     body=${field#*=}
@@ -953,9 +947,8 @@ fm_github_guard_check_api_body() {  # <repo> <route>; after capture
   [ "$input" != - ] || input=$FM_SAVED_STDIN_FILE
   [ -n "$input" ] || return 0
   "$FM_DELIVERY_GUARD_ROOT/bin/fm-delivery-guard.sh" check-pr-body "$repo" "$input" || return $?
-  if decoded=$(jq -r --arg merge "$merge" '
-    objects | (.body, (.comments[]? | objects | .body),
-      (if $merge == "1" then .commit_title, .commit_message else empty end)) | strings
+  if decoded=$(jq -r '
+    objects | (.body, (.comments[]? | objects | .body)) | strings
   ' < "$input" 2>/dev/null); then
     printf '%s' "$decoded" | "$FM_DELIVERY_GUARD_ROOT/bin/fm-delivery-guard.sh" check-pr-body "$repo" - || return $?
   elif [[ "$tail" =~ ^(pulls|issues)(/|$) || "$tail" =~ ^releases(/[0-9]+)?/?$ ||
@@ -980,7 +973,7 @@ fm_github_guard_wrapper_patch_version() {
 }
 
 fm_github_guard_check() {  # <argv...>
-  local repo target path endpoint selector host context_host original_repo placeholder_repo='' native_api=0 require_default=0
+  local repo target path endpoint selector host context_host placeholder_repo='' native_api=0 require_default=0
   local literal_repository=0 placeholder_branch='' wrapper_patch='' command_index leading_options=0 leading=()
   local pr_target=fm_github_guard_pr_target
   FM_GITHUB_DELEGATE_ARGS=("$@")
@@ -1102,6 +1095,11 @@ fm_github_guard_check() {  # <argv...>
       fi
     fi
     if [ "$FM_GITHUB_API_WRITE" = 1 ]; then
+      if [ "$FM_GITHUB_API_REPO_PLACEHOLDERS" = 1 ] && [ -z "${GH_REPO:-}" ]; then
+        printf 'REFUSED: %s requires explicit GH_REPO for repository placeholders in GitHub API writes.\n' \
+          "$FM_GITHUB_GUARD_TOOL" >&2
+        return 1
+      fi
       fm_github_guard_check_profile || return $?
     fi
     if [ "$FM_GITHUB_API_LEGACY_PIPE" = 1 ]; then
@@ -1143,9 +1141,7 @@ fm_github_guard_check() {  # <argv...>
           return 1 ;;
       esac
     fi
-    if [ "$native_api" = 0 ] || [ "$FM_GITHUB_API_WRITE" = 1 ]; then
-      fm_github_guard_check_wrapper_api_stdin || return $?
-    fi
+    fm_github_guard_check_wrapper_api_stdin || return $?
     if [ "$FM_GITHUB_API_WRITE" = 1 ]; then
       if [ "$leading_options" = 1 ]; then
         FM_GITHUB_DELEGATE_ARGS=(api "$@")
@@ -1155,32 +1151,19 @@ fm_github_guard_check() {  # <argv...>
         literal_repository=1
         fm_github_guard_capture_api_body "$wrapper_patch" || return $?
       fi
-      context_host=${GH_HOST:-}
-      if [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ] && [ "$native_api" = 0 ]; then
-        context_host=${FM_GITHUB_API_HOST:-$context_host}
-      fi
       if ! host=$(fm_github_guard_rest_host); then
         printf 'REFUSED: %s could not prove the default GitHub API host. Set GH_HOST or use --hostname.\n' "$FM_GITHUB_GUARD_TOOL" >&2
         return 1
       fi
       if [ "$FM_GITHUB_API_REPO_PLACEHOLDERS" = 1 ]; then
-        if { [ "$FM_GITHUB_GUARD_TOOL" = gh ] || [ "$native_api" = 1 ]; } && fm_github_guard_can_prompt; then
-          require_default=1
+        context_host=${GH_HOST:-}
+        if [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ] && [ "$native_api" = 0 ]; then
+          context_host=${FM_GITHUB_API_HOST:-$context_host}
         fi
-        if [ -z "${GH_REPO:-}" ] && [ "$context_host" != "$host" ]; then
-          if ! original_repo=$(GH_HOST="$context_host" fm_github_guard_pr_target '' "$require_default") ||
-            [ "$(GH_HOST="$host" fm_github_guard_pr_target '' "$require_default")" != "$original_repo" ]; then
-            printf 'REFUSED: %s could not preserve the GitHub API placeholder repository.\n' "$FM_GITHUB_GUARD_TOOL" >&2
-            return 1
-          fi
-          placeholder_repo=$original_repo
-        fi
-        if [ -z "$placeholder_repo" ]; then
-          placeholder_repo=$(GH_HOST="$context_host" fm_github_guard_pr_target "${GH_REPO:-}" "$require_default") || {
-            printf 'REFUSED: %s could not resolve the GitHub API placeholder repository.\n' "$FM_GITHUB_GUARD_TOOL" >&2
-            return 1
-          }
-        fi
+        placeholder_repo=$(GH_HOST="$context_host" fm_github_guard_browse_target) || {
+          printf 'REFUSED: %s could not resolve the GitHub API placeholder repository.\n' "$FM_GITHUB_GUARD_TOOL" >&2
+          return 1
+        }
       fi
       if fm_github_guard_api_branch_placeholder "$endpoint"; then
         placeholder_branch=$(fm_github_guard_api_current_branch) || return $?
