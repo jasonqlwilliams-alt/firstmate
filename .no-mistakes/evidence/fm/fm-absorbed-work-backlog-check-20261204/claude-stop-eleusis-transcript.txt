@@ -1,0 +1,19 @@
+Product entry point: the tracked Firstmate Stop command invoked by 2.1.337 (Claude Code) in headless print mode.
+Five actual Claude completions via a localhost model emulator. The model response, test artifacts, clock, home, and Packet Router inbox are synthetic.
+The SessionStart hook called Firstmate's lock executable. Each Stop used the shipped scanner and the system cp.
+The fixture included one task filed by exact ID, one via an active backlog link, and one via an archived path. All three stayed absent from the seen ledger and alert outputs.
+
+Elapsed    0 s | Claude exit 0 | local alerts 0 | inbox packets 0
+Elapsed 1799 s | Claude exit 0 | local alerts 0 | inbox packets 0
+Elapsed 1800 s | Claude exit 0 | local alerts 2 | inbox packets 2
+Elapsed 1860 s | Claude exit 0 | local alerts 2 | inbox packets 2
+Simulated router pickup by removing both confirmed files from the disposable inbox.
+Elapsed 1920 s | Claude exit 0 | local alerts 2 | inbox packets 0
+
+Final turn-gap.log (mode 0600)
+[2026-12-05T18:39:23+0000] unfiled-work: path="data/synthetic-acquisition-plan.md" first_seen=1796494163 age=1800s packet=pending
+[2026-12-05T18:39:23+0000] unfiled-work: path="data/synthetic-customer-\u03a9" first_seen=1796494163 age=1800s packet=pending
+
+Packets emitted at the deadline (original filenames)
+pkt-unfiled-work-bdf8b57b0c988957978d6412.md
+pkt-unfiled-work-f4f99a580a6238cf8b4c30c3.md
