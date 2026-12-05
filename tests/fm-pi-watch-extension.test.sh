@@ -1373,6 +1373,17 @@ test_pi_handling_delivery_failure_is_typed_once() {
   mkdir -p "$repo/bin" "$home/state" "$home/config"
   install_pi_watch_extension_fixture "$repo"
   plugin="$repo/.pi/extensions/fm-primary-pi-watch.ts"
+  if [ "$mode" = waiting ]; then
+    printf 'launch-v1\n' > "$home/config/session-lock-owner"
+    cat > "$repo/bin/fm-lock.sh" <<'SH'
+#!/usr/bin/env bash
+case "${1:-}" in
+  bind-engine) printf '%s\n' "$FM_HOME" "$2" start fixture engine ;;
+  verify) printf 'fixture\n' ;;
+esac
+SH
+    chmod +x "$repo/bin/fm-lock.sh"
+  fi
   cat > "$repo/bin/fm-watch-arm.sh" <<'SH'
 #!/usr/bin/env bash
 if [ "${1:-}" = --handling-delivered ]; then
@@ -1386,6 +1397,13 @@ if [ "$count" -eq 1 ]; then
   printf 'signal: synthetic actionable close\n'
   exit 0
 fi
+if [ "$count" -gt 2 ]; then
+  [ "${FM_WATCH_REQUEST_HANDOFF:-0}" = 0 ] || exit 2
+  printf 'ordinary successor=%s\n' "$$" >> "$FM_ARM_LOG"
+  printf 'watcher: started pid=%s (beacon fresh)\n' "$$"
+  while [ ! -e "$FM_STOP_FILE" ]; do sleep 0.02; done
+  exit 0
+fi
 [ "${FM_WATCH_REQUEST_HANDOFF:-0}" = 1 ] || exit 2
 if [ "$FM_TEST_HANDOFF" = waiting ]; then
   mkdir "$FM_HOME/state/.watch.lock"
@@ -1397,7 +1415,7 @@ while [ ! -e "$FM_STOP_FILE" ]; do sleep 0.02; done
 SH
   chmod +x "$repo/bin/fm-watch-arm.sh"
   out=$(PLUGIN="$plugin" FM_HOME="$home" FM_ROOT_OVERRIDE="$repo" FM_ARM_LOG="$log" \
-    FM_STOP_FILE="$stop" FM_TEST_HANDOFF="$mode" node --input-type=module 2>&1 <<'EOF'
+    FM_STOP_FILE="$stop" FM_TEST_HANDOFF="$mode" FM_WATCH_REARM_RETRY_BASE_MS=20 node --input-type=module 2>&1 <<'EOF'
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
@@ -1434,12 +1452,20 @@ const rows = existsSync(process.env.FM_ARM_LOG)
 if (rows.filter((row) => row.startsWith("refused ")).length < 1) {
   throw new Error(`handling-delivered was never attempted: ${rows.join(" | ")}`);
 }
-writeFileSync(process.env.FM_STOP_FILE, "stop\n");
 const successor = rows.filter((row) => row.startsWith("arm="))[1]?.match(/^arm=(\d+) /)?.[1];
 const retired = rows.includes(`retired=${successor}`);
 if (!successor || retired !== (process.env.FM_TEST_HANDOFF === "waiting")) {
   throw new Error(`wrong retirement after rejected handoff: ${rows.join(" | ")}`);
 }
+if (retired) {
+  for (let i = 0; i < 250 && !readFileSync(process.env.FM_ARM_LOG, "utf8").includes("ordinary successor="); i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  if (!readFileSync(process.env.FM_ARM_LOG, "utf8").includes("ordinary successor=")) {
+    throw new Error("Pi did not restore ordinary supervision after retirement");
+  }
+}
+writeFileSync(process.env.FM_STOP_FILE, "stop\n");
 process.exit(0);
 EOF
 )
@@ -3379,6 +3405,11 @@ test_opencode_primary_watch_plugin_rearms_after_wake() {
   git init -q "$repo"
   : > "$repo/AGENTS.md"
   : > "$home/state/task.meta"
+  if [ "$mode" = waiting ]; then
+    printf 'launch-v1\n' > "$home/config/session-lock-owner"
+    printf '#!/bin/sh\n[ "$1" = verify-hook ]\n' > "$repo/bin/fm-lock.sh"
+    chmod +x "$repo/bin/fm-lock.sh"
+  fi
   cat > "$repo/bin/fm-watch-arm.sh" <<'SH'
 #!/usr/bin/env bash
 if [ "${1:-}" = --handling-delivered ]; then
@@ -3396,18 +3427,27 @@ if [ "$count" -eq 1 ]; then
   printf 'signal: synthetic wake\n'
   exit 0
 fi
+if [ "$count" -gt 2 ]; then
+  [ "${FM_WATCH_REQUEST_HANDOFF:-0}" = 0 ] || exit 2
+  printf 'ordinary successor=%s\n' "$$" >> "$FM_ARM_LOG"
+  printf 'watcher: started pid=%s (beacon fresh)\n' "$$"
+  while [ ! -e "$FM_STOP_FILE" ]; do sleep 0.02; done
+  exit 0
+fi
 [ "${FM_WATCH_REQUEST_HANDOFF:-0}" = 1 ] || exit 2
 if [ "$FM_TEST_HANDOFF" = waiting ]; then
   mkdir "$FM_HOME/state/.watch.lock"
   printf '%s\n' "$$" > "$FM_HOME/state/.watch.lock/awaiting-handling"
 fi
 trap 'printf "retired=%s\n" "$$" >> "$FM_ARM_LOG"; exit 0' TERM INT
-printf 'watcher: started pid=%s (beacon fresh) recovery-generation=fixture-generation\n' "$$"
+printf 'watcher: started pid=%s (beacon fresh)' "$$"
+if [ "$FM_TEST_HANDOFF" = split ]; then sleep 0.2; fi
+printf ' recovery-generation=fixture-generation\n'
 while [ ! -e "$FM_STOP_FILE" ]; do sleep 0.02; done
 SH
   chmod +x "$repo/bin/fm-watch-arm.sh"
   out=$(PLUGIN="$plugin" WORKTREE="$repo" FM_HOME="$home" FM_ARM_LOG="$log" \
-    FM_STOP_FILE="$stop" FM_TEST_HANDOFF="$mode" node 2>&1 <<'EOF'
+    FM_STOP_FILE="$stop" FM_TEST_HANDOFF="$mode" FM_WATCH_REARM_RETRY_BASE_MS=20 node 2>&1 <<'EOF'
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
@@ -3470,6 +3510,14 @@ if (process.env.FM_TEST_HANDOFF === "confirmed" && stableRows.filter((row) => ro
   throw new Error(`successful prompt delivery was not confirmed exactly once: ${stableRows.join(" | ")}`);
 }
 releasePrompt();
+if (process.env.FM_TEST_HANDOFF === "waiting") {
+  for (let i = 0; i < 250 && !readFileSync(process.env.FM_ARM_LOG, "utf8").includes("ordinary successor="); i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  if (!readFileSync(process.env.FM_ARM_LOG, "utf8").includes("ordinary successor=")) {
+    throw new Error("OpenCode did not restore ordinary supervision after retirement");
+  }
+}
 writeFileSync(process.env.FM_STOP_FILE, "stop\n");
 EOF
   )
@@ -4186,6 +4234,7 @@ test_opencode_primary_watch_plugin_requires_session_lock
 test_opencode_watch_arm_coordinator_respects_primary_scope
 test_opencode_primary_watch_plugin_rearms_after_wake
 test_opencode_primary_watch_plugin_rearms_after_wake waiting
+test_opencode_primary_watch_plugin_rearms_after_wake split
 test_opencode_pre_ready_actionable_close_preserves_its_successor
 test_opencode_hung_successor_falls_back_to_typed_wake
 test_opencode_unretired_successor_falls_back_without_retry

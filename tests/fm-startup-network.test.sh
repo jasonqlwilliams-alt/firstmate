@@ -1397,7 +1397,7 @@ test_startup_only_group_timeout_preserves_claim() {
 test_continuing_sweep_cannot_outlive_its_claim() {
   local rec home root log daemon daemon_state deadline summary_sleep summary_limit clone object i budget began elapsed herdr_pid_file
   local scan_failure claim_owner command output rc attempts contender failure base_home attempts_file reason survivor rollback
-  local cases=(inner outer fleet fleet-tight fleet-stopped fleet-stubborn fleet-orphan fleet-clean-scan)
+  local cases=(inner outer fleet fleet-tight fleet-stopped fleet-stubborn fleet-orphan fleet-clean-scan fleet-initial-scan)
   rec=$(new_world continuing-sweep-claim)
   IFS='|' read -r home root log <<< "$rec"
   mkdir -p "$home/config"
@@ -1469,7 +1469,7 @@ SH
   cat > "$root/bin/git" <<'SH'
 #!/bin/bash
 case "${FM_TEST_FLEET_MODE:-}:${3:-}" in
-  fleet:symbolic-ref|fleet-stubborn:symbolic-ref|fleet-orphan:symbolic-ref|fleet-clean-scan:symbolic-ref)
+  fleet:symbolic-ref|fleet-stubborn:symbolic-ref|fleet-orphan:symbolic-ref|fleet-clean-scan:symbolic-ref|fleet-initial-scan:symbolic-ref)
     : > "$FM_HOME/secondmate-check-started"
     for _ in $(seq 1 160); do
       [ ! -e "$FM_HOME/allow-secondmate-check" ] || break
@@ -1571,8 +1571,8 @@ if (survivor) {
 }
 childProcess.execFileSync = (file, args, ...options) => {
   const home = process.env.FM_HOME;
-  const cloneScanTrigger = fleetMode === "fleet-clean-scan" ? "refresh-pid"
-    : fleetMode === "fleet-stubborn" ? "refresh-term" : null;
+  const cloneScanTrigger = ["fleet-clean-scan", "fleet-initial-scan", "fleet-orphan"].includes(fleetMode)
+    ? "refresh-pid" : fleetMode === "fleet-stubborn" ? "refresh-term" : null;
   if (cloneScanTrigger && /\/(ps|python3)$/.test(file) && fs.existsSync(home + "/" + cloneScanTrigger)
       && !fs.existsSync(home + "/clone-scan-failed")) {
     fs.writeFileSync(home + "/clone-scan-failed", "");
@@ -1648,7 +1648,7 @@ JS
       fm_test_run_fixture "$root/bin/fm-session-launch.sh" -- "$home/owner" \
       || fail "the $deadline timeout launch fixture failed"
     case "$deadline" in
-      fleet|fleet-stubborn|fleet-orphan|fleet-clean-scan)
+      fleet|fleet-stubborn|fleet-orphan|fleet-clean-scan|fleet-initial-scan)
         for i in $(seq 1 120); do
           if [ -e "$home/secondmate-check-started" ] && ! process_is_running "$(cat "$home/refresh-pid")"; then
             [ "$deadline" = fleet-clean-scan ] && [ ! -e "$home/clone-scan-failed" ] || break
@@ -1657,13 +1657,13 @@ JS
         done
         assert_present "$home/secondmate-check-started" 'the secondmate check did not overlap clone refresh'
         case "$deadline" in
-          fleet) assert_present "$home/refresh-rollback" 'the clone deadline did not cancel refresh while the secondmate check was blocked' ;;
+          fleet|fleet-initial-scan) assert_present "$home/refresh-rollback" 'the clone deadline did not cancel refresh while the secondmate check was blocked' ;;
           fleet-stubborn|fleet-orphan) assert_present "$home/refresh-term" 'the reaper did not send TERM before escalation' ;;
         esac
         ! process_is_running "$(cat "$home/refresh-pid")" \
           || fail "the $deadline refresh survived while the secondmate check was blocked"
         case "$deadline" in
-          fleet-stubborn|fleet-clean-scan)
+          fleet-stubborn|fleet-clean-scan|fleet-initial-scan|fleet-orphan)
             assert_present "$home/clone-scan-failed" 'the clone scan did not exercise a transient failure'
             output=$(run_stage "$home" "$root" report) || fail 'could not report pending checks'
             assert_not_contains "$output" 'claim held' 'clone-only reaping published a whole-sweep hold'

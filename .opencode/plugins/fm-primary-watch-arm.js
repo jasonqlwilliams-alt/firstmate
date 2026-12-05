@@ -111,7 +111,7 @@ function shouldArm(paths) {
   }
 }
 
-async function sessionOwnsLock(paths) {
+function usesLaunchOwners(paths) {
   let launchOwners = false;
   try {
     lstatSync(`${paths.state}/.lock.owner-format`);
@@ -125,7 +125,11 @@ async function sessionOwnsLock(paths) {
       launchOwners = lstatSync(gate).isFile() && readFileSync(gate, "utf8").replace(/\n+$/, "") === "launch-v1";
     } catch {}
   }
-  if (launchOwners) {
+  return launchOwners;
+}
+
+async function sessionOwnsLock(paths) {
+  if (usesLaunchOwners(paths)) {
     const result = await runProcess(`${paths.root}/bin/fm-lock.sh`, ["verify-hook"], {
       env: { ...process.env, FM_HOME: paths.home, FM_STATE_OVERRIDE: paths.state },
     });
@@ -180,14 +184,18 @@ function classifyArmClose(stdout, stderr, code, signal) {
   };
 }
 
-function observeArmOutput(stdout, stderr, settleReadiness) {
+function observeArmOutput(armChild, stdout, stderr, settleReadiness) {
+  const ready = /^watcher: (?:started|attached)\b[^\n]*\n/m;
+  const line = ready.exec(stdout)?.[0] ?? ready.exec(stderr)?.[0];
+  const recovery = line && /^watcher: started pid=([0-9]+).* recovery-generation=([A-Za-z0-9._-]+)$/m.exec(line);
+  if (recovery) armRecovery.set(armChild, { watcherPid: recovery[1], generation: recovery[2] });
   const combined = `${stdout}\n${stderr}`;
   if (combined.split(/\r?\n/).some((line) => /^(signal:|stale:|check:|heartbeat($|:))/.test(line))) {
     setArmStatus("wake");
     settleReadiness("wake");
     return;
   }
-  if (combined.split(/\r?\n/).some((line) => /^watcher: (?:started|attached)\b/.test(line))) {
+  if (line) {
     setArmStatus("armed");
     settleReadiness("armed");
     return;
@@ -265,10 +273,15 @@ async function deliverActionableWake(paths, client, sessionID, message, recovery
     if (!confirmed.ok) {
       const arm = child;
       const armWatcherPid = arm ? armRecovery.get(arm)?.watcherPid : undefined;
-      if (recovery.watcherPid && shouldRetireRejectedHandoff(paths, recovery.watcherPid, armWatcherPid)) {
-        await retireArm(arm);
+      const retired = arm && shouldRetireRejectedHandoff(paths, recovery.watcherPid, armWatcherPid)
+        && await retireArm(arm);
+      try {
+        await sendPrompt(paths, client, sessionID, wakePrompt(`${message}\n\n${confirmed.detail}`));
+      } finally {
+        if (retired && usesLaunchOwners(paths)) {
+          void scheduleRetry(paths, sessionID, client, confirmed.detail, String(arm.pid ?? ""));
+        }
       }
-      await sendPrompt(paths, client, sessionID, wakePrompt(`${message}\n\n${confirmed.detail}`));
       return;
     }
   }
@@ -405,19 +418,13 @@ function spawnArm(paths, sessionID, client, predecessorArmPid, requestHandoff) {
   const releaseChild = () => {
     if (child === armChild) child = null;
   };
-  const observeRecovery = () => {
-    const recovery = `${stdout}\n${stderr}`.match(/^watcher: started pid=([0-9]+).* recovery-generation=([A-Za-z0-9._-]+)$/m);
-    if (recovery) armRecovery.set(armChild, { watcherPid: recovery[1], generation: recovery[2] });
-  };
   armChild.stdout.on("data", (chunk) => {
     stdout += chunk.toString();
-    observeRecovery();
-    observeArmOutput(stdout, stderr, settleReadiness);
+    observeArmOutput(armChild, stdout, stderr, settleReadiness);
   });
   armChild.stderr.on("data", (chunk) => {
     stderr += chunk.toString();
-    observeRecovery();
-    observeArmOutput(stdout, stderr, settleReadiness);
+    observeArmOutput(armChild, stdout, stderr, settleReadiness);
   });
   armChild.on("close", (code, signal) => {
     if (settled) return;

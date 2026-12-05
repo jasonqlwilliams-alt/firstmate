@@ -310,13 +310,13 @@ for row in rows.splitlines():
         try {
           groups = sessionGroups(child.pid);
         } catch {
+          setTimeout(() => reapProcesses(child.pid, group), 100).unref();
           control.write("reaping\n");
           return;
         }
         if (!groups.has(group)) return control.write("clean\n");
         try {
-          stopGroup(group, performance.now());
-          signalGroup(group, "SIGCONT");
+          stopGroup(group, performance.now(), true);
           setTimeout(() => reapProcesses(child.pid, group), grace).unref();
           control.write("reaping\n");
         } catch {
@@ -342,10 +342,11 @@ for row in rows.splitlines():
     });
     if (interrupted !== undefined) stop(interrupted);
 
-    function stopGroup(group, now) {
+    function stopGroup(group, now, resume = false) {
       const until = termUntil.get(group);
       if (until === undefined) {
         signalGroup(group, "SIGTERM");
+        if (resume) signalGroup(group, "SIGCONT");
         termUntil.set(group, now + grace);
       } else if (now >= until) {
         signalGroup(group, "SIGKILL");
@@ -413,7 +414,7 @@ for row in rows.splitlines():
         }
         const now = performance.now();
         for (const group of groups ?? []) {
-          if (firstGraceEnds === undefined || now >= firstGraceEnds) stopGroup(group, now);
+          if (targeted || firstGraceEnds === undefined || now >= firstGraceEnds) stopGroup(group, now, targeted);
         }
         firstGraceEnds ??= now + grace;
         const scanDelay = groups ? 20 : 100;

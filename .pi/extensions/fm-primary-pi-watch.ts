@@ -618,8 +618,10 @@ export default function (pi: ExtensionAPI) {
       if (arm && current && usesLaunchOwners(ownerPaths)) armRecovery.delete(arm);
       return "";
     }
-    if (!pidAlive(recovery.watcherPid) || (current && watcherAwaitingHandling(current.watcherPid))) {
-      await retireArm(arm);
+    if (arm && (!pidAlive(recovery.watcherPid) || (current && watcherAwaitingHandling(current.watcherPid)))) {
+      if (await retireArm(arm) && usesLaunchOwners(ownerPaths)) {
+        owner.deferredClose = { message: confirmed.detail, predecessorArmPid: String(arm.pid ?? "") };
+      }
     }
     return confirmed.detail;
   }
@@ -778,10 +780,7 @@ export default function (pi: ExtensionAPI) {
                 surfaceFailure(owner, restoration.failure);
               } else if (restoration.recovery && watcherAwaitingHandling(restoration.recovery.watcherPid)) {
                 const failure = await settleHandlingSuccessor(owner, restoration.recovery);
-                if (failure) {
-                  surfaceFailure(owner, failure);
-                  scheduleRetry(owner, failure, pending.predecessorArmPid);
-                }
+                if (failure) surfaceFailure(owner, failure);
               }
             }
             continue;

@@ -522,6 +522,18 @@ test_watch_extension_arms_and_delivers() {
   repo="$TMP_ROOT/watch-$mode/repo"; home="$TMP_ROOT/watch-$mode/home"
   install_omp_extension_fixture "$repo"
   mkdir -p "$home/state"
+  if [ "$mode" = waiting ]; then
+    mkdir -p "$home/config"
+    printf 'launch-v1\n' > "$home/config/session-lock-owner"
+    cat > "$repo/bin/fm-lock.sh" <<'SH'
+#!/usr/bin/env bash
+case "${1:-}" in
+  bind-engine) printf '%s\n' "$FM_HOME" "$2" start fixture engine ;;
+  verify) printf 'fixture\n' ;;
+esac
+SH
+    chmod +x "$repo/bin/fm-lock.sh"
+  fi
   # The first arm child closes with one actionable reason; every successor
   # stays up, so exactly one wake exists to consume.
   cat > "$repo/bin/fm-watch-arm.sh" <<'SH'
@@ -540,6 +552,12 @@ if [ ! -e "${FM_HOME:?}/state/.e2e-fired" ]; then
   sleep 1
   printf 'signal: omp-e2e done\n'
   exit 0
+fi
+if [ "$FM_TEST_HANDOFF" = waiting ] && [ -e "$FM_HOME/state/successor-retired" ]; then
+  [ "${FM_WATCH_REQUEST_HANDOFF:-0}" = 0 ] || exit 2
+  : > "$FM_HOME/state/ordinary-successor"
+  printf 'watcher: started pid=%s (beacon 0s)\n' "$$"
+  while :; do sleep 0.05; done
 fi
 [ "${FM_WATCH_REQUEST_HANDOFF:-0}" = 1 ] || exit 2
 if [ "$FM_TEST_HANDOFF" = waiting ]; then
@@ -595,6 +613,9 @@ const rejected = process.env.FM_TEST_HANDOFF === "waiting";
 if (sent[0].m.includes("handling delivery confirmation was rejected") !== rejected ||
     existsSync(`${process.env.FM_HOME}/state/successor-retired`) !== rejected) {
   throw new Error(`wrong retirement after the handling verdict: ${sent[0].m}`);
+}
+if (rejected && !existsSync(`${process.env.FM_HOME}/state/ordinary-successor`)) {
+  throw new Error("omp did not restore ordinary supervision after retirement");
 }
 // The wake is consumed when omp starts the next run with that exact prompt.
 await handlers.get("before_agent_start")({ type: "before_agent_start", prompt: sent[0].m }, {});
