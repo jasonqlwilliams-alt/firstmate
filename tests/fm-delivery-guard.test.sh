@@ -519,6 +519,9 @@ if [ "${1:-}:${2:-}:${3:-}" = config:list:--host ]; then
   if [ "$4" = "${FAKE_GH_ALIAS_FOR:-}" ] || [ -f "${FAKE_GH_STREAM_ALIAS:-}" ]; then
     api_host=api-alias.example
   fi
+  if [ -n "${FAKE_GH_REPLACE_INPUT:-}" ]; then
+    printf '%s\n' '{"body":"replacement corr=after-inspection"}' > "$FAKE_GH_REPLACE_INPUT"
+  fi
   printf 'git_protocol=ssh\napi_host=%s\n' "$api_host"
   exit 0
 fi
@@ -558,6 +561,16 @@ printf 'GH_HOST=%s\n' "${GH_HOST-<unset>}"
 printf 'GH_REPO=%s\n' "${GH_REPO-<unset>}"
 printf 'arg=%s\n' "$@"
 case " $* " in *' --input - '*) cat ;; esac
+if [ -n "${FAKE_GH_READ_PAYLOAD:-}" ]; then
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --input|--body-file) cat -- "$2"; shift ;;
+      --input=*|--body-file=*) cat -- "${1#*=}" ;;
+      -F*=@*) cat -- "${1#*=@}" ;;
+    esac
+    shift
+  done
+fi
 SH
   PATH="$fixture_path" "$GUARD" arm widgets "$repo" >/dev/null || fail "could not arm the host fixture"
 
@@ -565,8 +578,10 @@ SH
   real_cat=$(command -v cat)
   cat > "$fakebin/cat" <<'SH'
 #!/usr/bin/env bash
-if [ "$#" -eq 0 ] && [ -n "${FAKE_GH_STREAM_ALIAS:-}" ]; then
-  touch "$FAKE_GH_STREAM_ALIAS"
+if [ -n "${FAKE_GH_STREAM_ALIAS:-}" ]; then
+  if [ "$#" -eq 0 ] || [[ "${2:-}" = /dev/fd/* ]]; then
+    touch "$FAKE_GH_STREAM_ALIAS"
+  fi
 fi
 exec "$FAKE_GH_REAL_CAT" "$@"
 SH
@@ -589,6 +604,13 @@ SH
       [ ! -e "$GH_AXI_LOG" ] || fail "a write with a changed transport reached gh-axi"
     done
   done
+
+  rm -f "$stream_alias"
+  out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_READ_PAYLOAD=1 FAKE_GH_STREAM_ALIAS="$stream_alias" \
+    "$GH_SHIM" pr create --title safe --body-file <(printf '%s\n' 'Rendered body') 2>&1); rc=$?
+  expect_code 1 "$rc" "a transport change while capturing a PR body file should refuse the write: $out"
+  assert_contains "$out" 'alternate GitHub API host' "the transport check ran before opening the PR body stream"
+  assert_not_contains "$out" 'delegated to' "the delegate reached a changed transport after opening a PR body file"
 
   out=$(PATH="$fixture_path" GH_HOST=github.com GH_REPO=captain/user "$GH_SHIM" api -XPOST '/{repo}/keys' 2>&1); rc=$?
   expect_code 0 "$rc" "an account endpoint should keep native delegation: $out"
@@ -697,6 +719,17 @@ SH
   expected=$(printf 'arg=-it\narg=POST')
   assert_contains "$out" "$expected" "the native delegate did not receive the literal template unchanged"
   [ ! -e "$GH_ACCOUNT_LOG" ] || fail "a filtered read reached the write account check"
+  out=$(PATH="$fixture_path" env -u GH_REPO "$GH_AXI_SHIM" api GET /repos/upstream/widgets/issues \
+    --jq '.[].body' --full 2>&1); rc=$?
+  expect_code 0 "$rc" "filtered wrapper reads should accept the documented --full option: $out"
+  assert_contains "$out" 'wrapper API: api GET /repos/upstream/widgets/issues --jq .[].body --full' \
+    "the wrapper lost its full-output flag or filter"
+  out=$(printf '%s\n' 'read input' | PATH="$fixture_path" env -u GH_REPO "$GH_AXI_SHIM" api GET \
+    /repos/upstream/widgets/issues --input - --full 2>&1); rc=$?
+  expect_code 0 "$rc" "the existing native read fallback should accept --full: $out"
+  assert_contains "$out" 'read input' "native fallback lost the read input"
+  assert_not_contains "$out" 'arg=--full' "a wrapper-only flag reached native gh"
+  [ ! -e "$GH_ACCOUNT_LOG" ] || fail "a filtered wrapper read reached the write account check"
 
   for shim in "$GH_SHIM" "$GH_AXI_SHIM"; do
     for endpoint in 'https://api.github.com/repos/captain/widgets/pulls' \
@@ -791,8 +824,7 @@ SH
     assert_contains "$out" 'must be a readable regular file or standard input' "the request input skipped inspection"
     assert_not_contains "$out" 'delegated to' "the input file pipe reached the delegate"
   done
-  [ "$(cat "$GH_ACCOUNT_LOG")" = "$(printf 'github.com\ngithub.com\ngithub.com\ngithub.com')" ] \
-    || fail "a wrapper read or alternate transport reached the write account lookup"
+  [ ! -e "$GH_ACCOUNT_LOG" ] || fail "a read, alternate transport, or uninspectable input reached account lookup"
 
   local inline_body="$home/inline-review"
   printf 'private corr=inline-review\n' > "$inline_body"
@@ -923,10 +955,27 @@ SH
     /repos/captain/widgets/pulls --input "$safe_input" 2>&1); rc=$?
   expect_code 1 "$rc" "a native method alone should not enable regular-file fallback: $out"
   assert_contains "$out" 'unknown flag -XPOST for gh-axi api' "a native method unexpectedly enabled regular-file input"
-  out=$(PATH="$fixture_path" GH_HOST=github.com "$GH_AXI_SHIM" api -XPOST \
-    /repos/captain/widgets/pulls --input "$safe_input" 2>&1); rc=$?
+  out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_READ_PAYLOAD=1 FAKE_GH_REPLACE_INPUT="$safe_input" \
+    "$GH_AXI_SHIM" api -XPOST /repos/captain/widgets/pulls "--input=$safe_input" 2>&1); rc=$?
   expect_code 0 "$rc" "exported GH_REPO should preserve regular input: $out"
-  assert_contains "$out" "arg=$safe_input" "native delegation lost the approved input file"
+  assert_contains "$out" '{"body":"safe"}' "native delegation lost the captured input bytes"
+  assert_not_contains "$out" 'replacement corr=' "the delegate reopened the original request file"
+
+  local typed_input="$home/typed-input"
+  printf '%s\n' 'Original typed field' > "$typed_input"
+  out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_READ_PAYLOAD=1 FAKE_GH_REPLACE_INPUT="$typed_input" \
+    "$GH_SHIM" api -XPOST /repos/captain/widgets/pulls "-Fbody=@$typed_input" 2>&1); rc=$?
+  expect_code 0 "$rc" "a captured typed field should reach native gh: $out"
+  assert_contains "$out" 'Original typed field' "native delegation lost the captured typed field bytes"
+  assert_not_contains "$out" 'replacement corr=' "the delegate reopened the original typed field file"
+
+  for shim in "$GH_SHIM" "$GH_AXI_SHIM"; do
+    out=$(printf '%s\n' '/home/runner/work/widgets' | PATH="$fixture_path" GH_HOST=github.com FAKE_GH_READ_PAYLOAD=1 \
+      "$shim" api -XPOST /repos/captain/widgets/actions/workflows/build.yml/dispatches \
+      '-Finputs[artifact_path]=@-' 2>&1); rc=$?
+    expect_code 0 "$rc" "a typed workflow input must keep its contents: $out"
+    assert_contains "$out" '/home/runner/work/widgets' "native delegation lost the workflow input stream"
+  done
 
   local json_file="$home/body.json"
   printf '%s\n' '{"body":"from \/home\/fixture; \u0063orr=trace; \u005bfm-from-firstmate]"}' > "$json_file"

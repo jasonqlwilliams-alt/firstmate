@@ -25,10 +25,6 @@ export FM_GITHUB_GUARD_TOOL FM_DELIVERY_GUARD_ROOT
 # shellcheck source=bin/fm-github-write-guard-lib.sh
 . "$ROOT/bin/fm-github-write-guard-lib.sh"
 fm_github_guard_check "$@" || exit $?
-if [ -n "${FM_SAVED_STDIN_FILE:-}" ] && [ -f "$FM_SAVED_STDIN_FILE" ]; then
-  exec 0< "$FM_SAVED_STDIN_FILE"
-  rm -f "$FM_SAVED_STDIN_FILE"
-fi
 if [ "${FM_GITHUB_DELEGATE_GH:-0}" = 1 ]; then
   if [ -z "${FM_REAL_GH:-}" ] || [ ! -x "$FM_REAL_GH" ] || [ "$FM_REAL_GH" -ef "$ROOT/bin/fm-delivery-shims/gh" ]; then
     echo "REFUSED: the real gh executable is required for a raw REST write." >&2
@@ -36,4 +32,4 @@ if [ "${FM_GITHUB_DELEGATE_GH:-0}" = 1 ]; then
   fi
   REAL=$FM_REAL_GH
 fi
-exec "$REAL" ${FM_GITHUB_DELEGATE_ARGS[@]+"${FM_GITHUB_DELEGATE_ARGS[@]}"}
+fm_github_guard_delegate "$REAL"
