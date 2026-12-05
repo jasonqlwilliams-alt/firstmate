@@ -147,10 +147,13 @@ An unbound watcher start holds the claim until startup recovery and the first be
 On restart the claim also covers the bounded wait for the predecessor's shutdown.
 If the predecessor or an initializing watcher exceeds its shutdown window, the arm refuses the restart or stop and reports its PID and process state for manual shutdown.
 The acquisition claim stays held until the watcher has exited or its process identity has changed.
+If a restart keeps the acquisition claim held and asks you to stop an unrelated process that reused a pre-enablement watcher's PID, stop the session and clear the stale watcher record manually.
+After a rejected watcher handoff, the ordinary replacement watcher starts only after pending prompt delivery settles, so a stalled prompt can leave supervision down until the next session event.
 Git commands in a claimed network sweep run their automatic maintenance in the foreground.
 A continuing network sweep reaps its process session after a clone-refresh timeout, an inner network timeout, or the outer sweep deadline before it releases its claim.
 If process scans fail or still find live sweep processes when the cleanup window expires, the sweep stops retrying and keeps the acquisition claim held. Check `bin/fm-startup-network.sh report` for this state and its host restart instructions. This state does not produce a wake.
 A process group first discovered after the cleanup window keeps the claim held until manual recovery if the final scan still finds it running.
+When the whole-sweep deadline fires while a clone refresh is stopped, cleanup can kill the refresh without resuming it for rollback, leaving a Git lock that the next refresh may need to recover.
 A clone-refresh timeout leaves a diagnostic in the report and allows the stage to report completion if the other checks finish.
 Only descendants of the claim-holding worker can use that worker's identity.
 Terminal servers started during continuing-sweep recovery run in their own process sessions and survive sweep cleanup.
