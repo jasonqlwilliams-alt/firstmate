@@ -191,8 +191,8 @@ if [ "${1:-}" = pr ] && [ -n "${CAPTURE_STDIN:-}" ]; then
     body_file=''
     while [ "$#" -gt 0 ]; do
       case "$1" in
-        --body-file|-F) shift; body_file=${1:-}; break ;;
-        --body-file=*|-F=*) body_file=${1#*=}; break ;;
+        --body-file) shift; body_file=${1:-}; break ;;
+        --body-file=*) body_file=${1#*=}; break ;;
         --) break ;;
       esac
       shift
@@ -1307,26 +1307,30 @@ SH
     assert_not_contains "$out" 'delegated to' "invalid stdin options reached native gh"
   done
   local native_only
-  local -a native_only_args write_method_args read_method_args
+  local -a write_option_args read_option_args
   for native_only in --silent --verbose --include -i --slurp '--preview fixture' '-pfixture' \
     '--cache=30s' '-q .name' '-t={{.name}}' --allow-escape-sequences --paginate=false \
-    '--method PATCH' --method=PATCH '-f title=safe' '-Ftitle=safe' '-H Accept:application/json'; do
-    read -r -a native_only_args <<< "$native_only"
-    write_method_args=(-XPATCH)
-    read_method_args=(-XGET)
+    --help --help=false -h -h=false '--method PATCH' --method=PATCH \
+    '-f title=safe' '-Ftitle=safe' '-H Accept:application/json'; do
     if [[ "$native_only" = --method* ]]; then
-      write_method_args=()
-      read_method_args=()
+      read -r -a write_option_args <<< "$native_only"
+      read -r -a read_option_args <<< "${native_only/PATCH/GET}"
+    else
+      read -r -a write_option_args <<< "-XPATCH $native_only"
+      read -r -a read_option_args <<< "-XGET $native_only"
     fi
     out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_VERSION=0.1.40 "$GH_AXI_SHIM" \
-      api ${write_method_args[@]+"${write_method_args[@]}"} /repos/captain/widgets/pulls/7 "${native_only_args[@]}" 2>&1); rc=$?
+      api /repos/captain/widgets/pulls/7 "${write_option_args[@]}" 2>&1); rc=$?
     expect_code 1 "$rc" "legacy repository fallback must reject $native_only: $out"
     assert_not_contains "$out" 'delegated to' "a native-only option reached the repository fallback"
-    out=$(PATH="$fixture_path" GH_HOST=github.com env -u GH_REPO "$GH_AXI_SHIM" api ${read_method_args[@]+"${read_method_args[@]}"} \
-      /repos/captain/widgets/pulls/7 --input - "${native_only_args[@]}" < "$legacy_input" 2>&1); rc=$?
+    out=$(PATH="$fixture_path" GH_HOST=github.com env -u GH_REPO "$GH_AXI_SHIM" api \
+      /repos/captain/widgets/pulls/7 --input - "${read_option_args[@]}" < "$legacy_input" 2>&1); rc=$?
     expect_code 1 "$rc" "legacy stdin fallback must reject $native_only: $out"
     assert_not_contains "$out" 'delegated to' "a native-only option reached the stdin fallback"
   done
+  out=$(PATH="$fixture_path" GH_HOST=github.com "$GH_AXI_SHIM" api --help 2>&1); rc=$?
+  expect_code 0 "$rc" "bare API help should reach the selected wrapper: $out"
+  assert_contains "$out" 'usage: gh-axi api' "the wrapper did not provide API help"
   out=$(PATH="$fixture_path" GH_HOST=github.com "$GH_SHIM" api -XGET /repos/captain/widgets/pulls \
     --paginate=false --allow-escape-sequences 2>&1); rc=$?
   expect_code 0 "$rc" "native Boolean options should remain available: $out"
@@ -1815,10 +1819,12 @@ PY_PTY
     done
     local terminal_pr_log="$home/pr-terminal-delegate"
     local -a pr_stdin_args
-    for action in comment review; do
+    for action in comment review native_body_alias native_file_alias; do
       case "$action" in
         comment) pr_stdin_args=(comment 7 --body-file -) ;;
         review) pr_stdin_args=(review 7 --comment --body-file=-) ;;
+        native_body_alias) pr_stdin_args=(comment 7 -b safe) ;;
+        native_file_alias) pr_stdin_args=(review 7 --comment -F -) ;;
       esac
       out=$(PATH="$fixture_path" GH_HOST=github.com GH_AXI_LOG="$terminal_pr_log" \
         python3 - "$GH_AXI_SHIM" "${pr_stdin_args[@]}" <<'PY_PR_TTY'
@@ -1842,7 +1848,11 @@ finally:
 PY_PR_TTY
       ); rc=$?
       expect_code 1 "$rc" "the wrapper PR $action must refuse terminal input without reading it: $out"
-      assert_contains "$out" '--body-file - requires piped or redirected stdin' "PR terminal validation was lost"
+      if [[ "$action" = native_* ]]; then
+        assert_contains "$out" 'could not resolve the pull-request selectors' "the wrapper accepted a native body alias"
+      else
+        assert_contains "$out" '--body-file - requires piped or redirected stdin' "PR terminal validation was lost"
+      fi
       [ ! -e "$terminal_pr_log" ] || fail "the terminal PR body reached the delegate"
       [ ! -e "$GH_ACCOUNT_LOG" ] || fail "the terminal PR body reached write authorization"
     done

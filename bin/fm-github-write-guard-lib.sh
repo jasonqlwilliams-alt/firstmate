@@ -88,7 +88,11 @@ fm_github_guard_pr_options() {  # <argv...>; resolve the caller's selectors
             *) [ "${#short}" = 1 ] && continue; return 1 ;;
           esac
         else
-          case "$short" in R|R=*|b|b=*|F|F=*) ;; *) continue ;; esac
+          case "$short" in
+            R|R=*) ;;
+            [bF]*) return 1 ;;
+            *) continue ;;
+          esac
         fi
         flag=-${short:0:1}
         suffix=${short:1}
@@ -431,7 +435,9 @@ fm_github_guard_parse_api() {  # <arguments after api>
         flag=${arg%%=*}
         suffix=${arg#"$flag"}
         case "$flag" in
-          --help) continue ;;
+          --help)
+            FM_GITHUB_API_UNSUPPORTED_LEGACY_OPTION=1
+            continue ;;
           --paginate|--allow-escape-sequences)
             if [ "$flag" = --allow-escape-sequences ] || [ -n "$suffix" ]; then
               FM_GITHUB_API_UNSUPPORTED_LEGACY_OPTION=1
@@ -454,7 +460,10 @@ fm_github_guard_parse_api() {  # <arguments after api>
           done
         fi
         case "$short" in
-          ''|h|h=*) continue ;;
+          '') continue ;;
+          h|h=*)
+            FM_GITHUB_API_UNSUPPORTED_LEGACY_OPTION=1
+            continue ;;
           i|i=*)
             [ "$FM_GITHUB_GUARD_TOOL" = gh ] || return 1
             continue ;;
