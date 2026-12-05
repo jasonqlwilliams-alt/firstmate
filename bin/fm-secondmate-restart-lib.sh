@@ -54,8 +54,7 @@ fm_secondmate_persist_request() {  # <running-harness>
 # An unavailable signature never matches. Pass an empty signature to bypass
 # the cache.
 # A saved verdict requires a newline-terminated done with the requested save
-# receipt and a successful status scan. A contrary reply recognized by this
-# scan for the same request vetoes the receipt.
+# receipt and a successful status scan.
 # blocked, failed, and needs-decision are the status vocabulary's negative
 # verbs. Other matched replies are unclear and also stop the restart.
 # A failed status scan leaves the save evidence unreadable and stops the restart.
@@ -65,10 +64,9 @@ FM_SECONDMATE_PERSIST_NOTE=""
 FM_SECONDMATE_PERSIST_QUIET_SIGNATURE=""
 fm_secondmate_persist_outcome() {  # <state-dir> <corr_id> [quiet-signature] [locked-cursor-path]
   local state=$1 corr=$2 quiet=${3-} cursor_path=${4-} cursor rec status_file signature
-  local replies line header note verb reply_token header_corr note_token
-  reply_token="\[corr=$corr\]|(^|[[:space:]])corr=$corr([[:space:]]|\[|$)"
-  header_corr="\[$FM_PENDING_REPLY_CORR_RE\]|(^|[[:space:]])$FM_PENDING_REPLY_CORR_RE([[:space:]]|\[|$)"
-  note_token="^[[:space:]]*(\[corr=$corr\]|corr=$corr)([[:space:]]|$)"
+  local replies line note verb
+  local unterminated=' [unterminated status line]'
+  local save_key_re="(^|[^[:alnum:]])corr=$corr([^[:alnum:]]|$)"
   FM_SECONDMATE_PERSIST_OUTCOME=""
   FM_SECONDMATE_PERSIST_NOTE=""
   FM_SECONDMATE_PERSIST_QUIET_SIGNATURE=""
@@ -97,8 +95,8 @@ fm_secondmate_persist_outcome() {  # <state-dir> <corr_id> [quiet-signature] [lo
   # save receipt.
   if ! replies=$(
     set -o pipefail
-    { cat "$status_file" && printf ' [unterminated status line]\n'; } |
-      { grep -aF -e "corr=$corr" || [ "$?" -eq 1 ]; } |
+    { cat "$status_file" && printf '%s\n' "$unterminated"; } |
+      { LC_ALL=C grep -aE -e "$save_key_re" || [ "$?" -eq 1 ]; } |
       LC_ALL=C tr '\000' '?'
   ); then
     FM_SECONDMATE_PERSIST_OUTCOME=unreadable
@@ -106,28 +104,31 @@ fm_secondmate_persist_outcome() {  # <state-dir> <corr_id> [quiet-signature] [lo
     return 0
   fi
   while IFS= read -r line; do
+    fm_pending_reply_line_is_bookkeeping "$line" && continue
     case "$line" in
       "done [corr=$corr]: $_FM_SECONDMATE_SAVED_RECEIPT"|"done [corr=$corr]: $_FM_SECONDMATE_SAVED_RECEIPT (via-helper)")
         FM_SECONDMATE_PERSIST_OUTCOME=saved
         continue
         ;;
-      *:*) ;;
-      *) continue ;;
+      *"$unterminated") FM_SECONDMATE_PERSIST_OUTCOME=unclear ;;
+      *)
+        if [ "$FM_SECONDMATE_PERSIST_OUTCOME" = saved ]; then
+          FM_SECONDMATE_PERSIST_OUTCOME=unclear
+        elif [ "$(fm_pending_reply_line_own_corr "$line" "$FM_PENDING_REPLY_SCHEMA" allow-empty-note)" = "$corr" ]; then
+          verb=$(status_line_verb "$line")
+          case "$verb" in
+            blocked|failed|needs-decision) FM_SECONDMATE_PERSIST_OUTCOME=not-saved ;;
+            *) FM_SECONDMATE_PERSIST_OUTCOME=unclear ;;
+          esac
+        elif fm_pending_reply_line_has_uncertain_header_corr "$line" "$corr"; then
+          FM_SECONDMATE_PERSIST_OUTCOME=unclear
+        else
+          continue
+        fi
+        ;;
     esac
-    verb=$(status_line_verb "$line")
-    case "$verb" in
-      ''|[!A-Za-z]*|*[!A-Za-z0-9_-]*) continue ;;
-    esac
-    header=${line%%:*}
     note=$(status_line_note "$line")
-    if ! [[ "$header" =~ $reply_token ]]; then
-      [[ ! "$header" =~ $header_corr && "$note" =~ $note_token ]] || continue
-    fi
     FM_SECONDMATE_PERSIST_NOTE=$(printf '%s' "$note" | LC_ALL=C tr '\000-\010\013-\037\177' '?' | LC_ALL=C tr -s '[:space:]' ' ')
-    case "$verb" in
-      blocked|failed|needs-decision) FM_SECONDMATE_PERSIST_OUTCOME=not-saved ;;
-      *) FM_SECONDMATE_PERSIST_OUTCOME=unclear ;;
-    esac
     return 0
   done <<< "$replies"
   [ "$FM_SECONDMATE_PERSIST_OUTCOME" = saved ] && return 0

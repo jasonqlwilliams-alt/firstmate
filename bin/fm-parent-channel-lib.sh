@@ -130,16 +130,14 @@ fm_parent_channel_clean_note() {  # <text>
 
 # Append <line> to <path> unless that exact line is already there.
 fm_parent_channel_append_once() {  # <path> <line>
-  local path=$1 line=$2
-  if [ -e "$path" ] || [ -L "$path" ]; then
-    [ -f "$path" ] && [ ! -L "$path" ] || return 1
-  else
+  local path=$1 line=$2 rc=0
+  if [ ! -e "$path" ]; then
     mkdir -p "$(dirname "$path")" || return 1
   fi
-  if grep -Fqx -- "$line" "$path" 2>/dev/null; then
-    return 0
-  fi
-  printf '%s\n' "$line" >> "$path"
+  # shellcheck source=bin/fm-status-append-lib.sh
+  . "$_FM_PARENT_CHANNEL_LIB_DIR/fm-status-append-lib.sh" || return 1
+  fm_status_append_record "$path" "$line" once || rc=$?
+  [ "$rc" -ne 2 ]
 }
 
 # Publish one parent-facing line from <home>. See the return codes above.

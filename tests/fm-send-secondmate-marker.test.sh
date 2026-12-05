@@ -59,7 +59,7 @@ case "${1:-}" in
     for a in "$@"; do case "$a" in *cursor_y*) printf '1\n'; exit 0 ;; esac; done
     printf 'fakepane\n'; exit 0 ;;
   capture-pane) printf '╭────╮\n│    │\n╰────╯\n'; exit 0 ;;
-  list-windows) case "$*" in *window_id*) printf '@1 sess:fm-build\n@2 sess:win\n@3 sess:window\n' | fm_fake_tmux_window_ids "$@" ;; esac; exit 0 ;;
+  list-windows) case "$*" in *window_id*) printf '@1 sess:fm-build\n@2 other:win\n@3 outside:window\n@4 sess:fm-domain\n' | fm_fake_tmux_window_ids "$@" ;; esac; exit 0 ;;
 esac
 exit 0
 SH
@@ -144,16 +144,31 @@ test_exact_secondmate_task_id_is_marked() {
   # shellcheck source=/dev/null
   . "$ROOT/bin/fm-pending-reply-lib.sh"
   corr=$(fm_pending_reply_extract_corr "$got")
-  # Resend with the same corr already present: embed is idempotent for that corr.
-  already_marked="${FM_FROMFIRST_MARK}corr=${corr} already routed"
+  already_marked=$got
   run_send "$fb" "$home" "$log" "domain" "$already_marked"; rc=$?
   expect_code 0 "$rc" "send of already-marked exact-id content should succeed"
   got=$(record_body "$home/state/domain.inbox/002.msg")
-  case "$got" in
-    "${FM_FROMFIRST_MARK}corr=${corr} already routed") : ;;
-    *) fail "exact secondmate send altered already-correlated content"$'\n'"--- bytes ---"$'\n'"$(printf '%s' "$got" | od -An -tx1)" ;;
-  esac
-  pass "fm-send: an exact kind=secondmate task id is marked with corr exactly once"
+  [ "$got" = "$already_marked" ] || fail "sending a formatted request again changed its body"
+  fm_pending_reply_set "$(fm_pending_reply_path "$home/state" "$corr")" schema fm-pending-reply.v1 \
+    || fail "could not set up a pending request from the earlier release"
+  run_send "$fb" "$home" "$log" "domain" "${FM_FROMFIRST_MARK}corr=${corr} already routed"; rc=$?
+  expect_code 0 "$rc" "resend of an older request should succeed"
+  got=$(record_body "$home/state/domain.inbox/003.msg")
+  [ "$got" = "${FM_FROMFIRST_MARK}corr=${corr} already routed" ] \
+    || fail "resending an older request changed its wire body"
+  FM_PENDING_REPLY_EXISTING_CORR="$corr" \
+    run_send "$fb" "$home" "$log" domain 'corr=aaaaaaaaaaaaaaaa is the audit reference'; rc=$?
+  expect_code 0 "$rc" "explicit retry of an unmarked older request should succeed"
+  got=$(record_body "$home/state/domain.inbox/004.msg")
+  assert_equals "${FM_FROMFIRST_MARK}corr=$corr is the audit reference" "$got" \
+    "the older retry must reproduce the bytes sent before upgrade"
+  FM_PENDING_REPLY_EXISTING_CORR="$corr" \
+    run_send "$fb" "$home" "$log" domain $'corr=aaaaaaaaaaaaaaaa0\ncheck the audit'; rc=$?
+  expect_code 0 "$rc" "explicit retry with a longer original field should succeed"
+  got=$(record_body "$home/state/domain.inbox/005.msg")
+  assert_equals "${FM_FROMFIRST_MARK}corr=$corr 0"$'\ncheck the audit' "$got" \
+    "the older retry must preserve the pre-upgrade bytes of its remaining body"
+  pass "fm-send: marked retries retain the original request format"
 }
 
 test_crewmate_target_is_not_marked() {
@@ -246,7 +261,7 @@ test_marker_transformation_is_idempotent() {
 }
 
 test_marked_send_preserves_trailing_newlines() {
-  local dir fb log home rc payload corr expected actual expected_message
+  local dir fb log home rc payload corr expected actual
   dir="$TMP_ROOT/sm-trailing-newlines"; mkdir -p "$dir"
   fb=$(make_stubs "$dir"); log="$dir/send.log"
   home=$(setup_home sm-trailing-newlines)
@@ -258,14 +273,14 @@ test_marked_send_preserves_trailing_newlines() {
   . "$ROOT/bin/fm-pending-reply-lib.sh"
   corr=$(fm_pending_reply_extract_corr "$(record_body "$home/state/domain.inbox/001.msg")")
   [ -n "$corr" ] || fail "marked send should embed a corr id"
-  fm_pending_reply_embed_corr "$payload" "$corr" expected_message
   expected="$dir/expected.body"
   actual="$dir/actual.body"
-  printf '%s' "$expected_message" > "$expected"
+  printf '%s%s %s %s' "$FM_FROMFIRST_MARK" "corr=$corr" \
+    'Reply on the parent status channel as <verb> [corr=<id from this request>]: <answer>.' "$payload" > "$expected"
   record_body "$home/state/domain.inbox/001.msg" > "$actual"
   cmp -s "$expected" "$actual" \
-    || fail "the marked record did not preserve trailing newline bytes exactly"
-  pass "fm-send: marked secondmate payload preserves trailing newline bytes in its record"
+    || fail "the marked record missed the reply template or altered the request body"
+  pass "fm-send: marked secondmate payload carries a reply template and preserves trailing newlines"
 }
 
 test_secondmate_target_is_marked

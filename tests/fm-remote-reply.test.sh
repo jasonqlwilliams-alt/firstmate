@@ -213,10 +213,43 @@ PENDING_CORR=$(fm_pending_reply_create "$PARENT" "$PARENT/state" ios 'audit the 
 [ -n "$PENDING_CORR" ] || fail "could not create the parent pending-reply record"
 fm_pending_reply_mark_delivered "$PARENT/state" "$PENDING_CORR" \
   || fail "could not mark the pending-reply request delivered"
+# A second request whose token the answer above only mentions: mirroring that
+# answer must not settle it.
+MENTIONED_CORR=$(fm_pending_reply_create "$PARENT" "$PARENT/state" ios 'save open work')
+[ -n "$MENTIONED_CORR" ] || fail "could not create the mentioned pending-reply record"
+fm_pending_reply_mark_delivered "$PARENT/state" "$MENTIONED_CORR" \
+  || fail "could not mark the mentioned request delivered"
+LEGACY_CORR=$(fm_pending_reply_create "$PARENT" "$PARENT/state" ios 'finish the earlier audit')
+[ -n "$LEGACY_CORR" ] || fail "could not create the previous-schema request"
+fm_pending_reply_set "$PARENT/state/pending-replies/$LEGACY_CORR" schema fm-pending-reply.v1 \
+  || fail "could not set the previous request schema"
+fm_pending_reply_mark_delivered "$PARENT/state" "$LEGACY_CORR" \
+  || fail "could not mark the previous-schema request delivered"
+CROSS_STREAM_CORR=$(FM_PENDING_REPLY_GRACE_SECS=0 \
+  fm_pending_reply_create "$PARENT" "$PARENT/state" android 'save open work')
+[ -n "$CROSS_STREAM_CORR" ] || fail "could not create the other mate's request"
+fm_pending_reply_set "$PARENT/state/pending-replies/$CROSS_STREAM_CORR" schema fm-pending-reply.v1 \
+  || fail "could not set the other mate's request schema"
+# shellcheck disable=SC2015 # Any failed setup step must fail the test.
+fm_pending_reply_mark_delivered "$PARENT/state" "$CROSS_STREAM_CORR" \
+  && fm_pending_reply_mark_turn_completed "$PARENT/state" "$CROSS_STREAM_CORR" request \
+  && FM_PENDING_REPLY_SEND_HOOK=true fm_pending_reply_send_recovery "$PARENT/state" "$CROSS_STREAM_CORR" \
+  && fm_pending_reply_mark_turn_completed "$PARENT/state" "$CROSS_STREAM_CORR" recovery \
+  && fm_pending_reply_maybe_escalate "$PARENT/state" "$CROSS_STREAM_CORR" \
+  || fail "could not escalate the other mate's missed request"
 {
   printf 'working [key=version-audit]: family --version audit complete (data/reply/report.md)\n'
   printf 'needs-decision [key=rough-cut-version]: implement --version or retire the tool\n'
-  printf 'done [corr=%s]: release chain audited\n' "$PENDING_CORR"
+  printf 'done [corr=%s] [source=retry[corr=%s]]: release chain audited; save request corr=%s still writing\n' \
+    "$PENDING_CORR" "$MENTIONED_CORR" "$MENTIONED_CORR"
+  printf 'done [key=audit]: audit complete; save request corr=%s still writing\n' "$MENTIONED_CORR"
+  printf 'done [key=audit]: [key=save] [corr=%s] is still blocked; audit complete\n' "$MENTIONED_CORR"
+  printf '[key=save] blocked corr=%s: still writing\n' "$MENTIONED_CORR"
+  printf 'done [corr=%s ]: [corr=%s] is still writing; audit complete\n' "$PENDING_CORR" "$MENTIONED_CORR"
+  printf 'Audit: corr=%s is still writing\n' "$MENTIONED_CORR"
+  printf 'done [key=release audit]: [corr=%s] is still writing\n' "$MENTIONED_CORR"
+  printf 'done: earlier audit complete (corr=%s) [source=retry[corr=%s]]\n' "$LEGACY_CORR" "$MENTIONED_CORR"
+  printf 'working: Android save request corr=%s is still writing\n' "$CROSS_STREAM_CORR"
 } >> "$REMOTE/state/parent-replies.status"
 remote_env "$ROOT/bin/fm-procevent.sh" start "$SID" >/dev/null \
   || fail "the mirrored status stream was not captured"
@@ -239,7 +272,17 @@ OPEN=$(status_open_decisions "$PARENT/state/ios.status")
 printf '%s' "$OPEN" | grep -q '^rough-cut-version	needs-decision	' \
   || fail "the remote mate's new decision did not surface as open to the parent: $OPEN"
 [ "$(fm_pending_reply_get "$PARENT/state/pending-replies/$PENDING_CORR" phase)" = resolved ] \
-  || fail "the correlated answer in the same delta did not settle its pending-reply record"
+  || fail "the top-level key of the mirrored answer did not settle its record despite the nested key"
+[ "$(fm_pending_reply_get "$PARENT/state/pending-replies/$MENTIONED_CORR" phase)" = awaiting_report ] \
+  || fail "a mirrored answer to another request settled the request it only mentions"
+[ "$(fm_pending_reply_get "$PARENT/state/pending-replies/$LEGACY_CORR" phase)" = resolved ] \
+  || fail "a mirrored legacy reply must settle the previous-schema request it names"
+assert_grep "Android save request corr=$CROSS_STREAM_CORR" "$PARENT/state/ios.status" \
+  "the cross-stream mention must still be mirrored"
+[ "$(fm_pending_reply_get "$PARENT/state/pending-replies/$CROSS_STREAM_CORR" phase)" = escalated ] \
+  || fail "a mirrored reply settled a request assigned to the other mate"
+assert_contains "$(status_open_decisions "$PARENT/state/android.status")" \
+  "pending-reply-id=$CROSS_STREAM_CORR" "a mirrored reply closed the other mate's escalation"
 pass "a remote mate's new decision folds open exactly as a local mate's does"
 
 # Ingesting the same generation again is idempotent: no duplicated lines and no
@@ -299,8 +342,10 @@ assert_grep "offset=$nul_offset" "$PARENT/state/remote-replies/ios.cursor" \
 pass "NUL bytes are normalized in place before shell line processing"
 
 printf '# Retryable remote answer\n' > "$REMOTE/data/reply/retry.md"
-printf 'done [key=retry-document]: retry local storage (data/reply/retry.md)\n' \
-  >> "$REMOTE/state/parent-replies.status"
+{
+  printf 'working [key=retry-document]: preparing the report\n'
+  printf 'done [key=retry-document]: retry local storage (data/reply/retry.md)\n'
+} >> "$REMOTE/state/parent-replies.status"
 # Obstruct local document storage BEFORE the capture, so the runner's own
 # automatic application fails for real. That is the documented fallback: a
 # capture whose application does not complete stays unacknowledged and
@@ -314,6 +359,8 @@ remote_env "$ROOT/bin/fm-procevent.sh" start "$SID" >/dev/null 2>&1 \
 RESULT_EIGHT="$PARENT/state/procevent-inbox/$SID.8.result"
 assert_absent "$PARENT/state/procevent-inbox/$SID.8.handled" \
   "a capture whose automatic application failed was acknowledged anyway"
+assert_grep 'working [key=retry-document]: preparing the report' "$PARENT/state/ios.status" \
+  "the first occurrence must already be visible before the document failure"
 # The self-announcing declaration never silences a capture the adapter could
 # NOT fully apply: this one must still publish its check wake for the handler.
 assert_grep "procevent remote-reply $SID 8" "$PARENT/state/.wake-queue" \
@@ -378,6 +425,8 @@ assert_grep 'data/remote-secondmates/ios/data/reply/retry.md' "$PARENT/state/ios
   "the retried document pointer was not rewritten locally"
 cmp -s "$REMOTE/data/reply/retry.md" "$retry_destination" \
   || fail "the retried remote document was not copied byte-identically"
+[ "$(grep -Fxc 'working [key=retry-document]: preparing the report' "$PARENT/state/ios.status")" -eq 1 ] \
+  || fail "retrying a partially applied range must not repeat the first occurrence"
 pass "local document storage failures remain retryable until delivery succeeds"
 
 # A remote mate cannot squat the decision keys this parent's pending-reply

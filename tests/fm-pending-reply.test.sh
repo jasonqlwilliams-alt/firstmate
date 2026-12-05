@@ -34,6 +34,8 @@
 #      earlier release, while a close for another request never does
 #  18. Settled history adds no per-record helper processes or locks to a tick,
 #      while an unfinished escalation close is still retried
+#  19. A reply settles using its own header correlation or an unambiguous
+#      legacy correlation
 set -u
 
 # shellcheck source=tests/lib.sh
@@ -482,7 +484,7 @@ test_foreign_blocker_is_not_selected_as_escalation() {
   fm_pending_reply_mark_turn_completed "$state" "$corr" recovery
   fm_pending_reply_maybe_escalate "$state" "$corr" || fail "genuine escalation failed"
   rec=$(fm_pending_reply_path "$state" "$corr")
-  printf 'blocked [key=release]: foreign decision pending-reply-id=%s corr=%s\n' \
+  printf 'blocked [key=release] [corr=%s]: foreign decision pending-reply-id=%s\n' \
     "$corr" "$corr" >> "$state/hibit.status"
 
   fm_pending_reply_try_resolve "$state" "$corr" || fail "correlated foreign blocker should resolve the record"
@@ -779,6 +781,197 @@ test_unrelated_and_stale_corr_cannot_resolve() {
   pass "unrelated events and stale correlation ids cannot resolve"
 }
 
+test_mentioned_corr_does_not_settle_another_request() {
+  local home state a b sm_home rec
+  home=$(setup_parent mentioned-corr)
+  state="$home/state"
+  # shellcheck disable=SC2031
+  export FM_PENDING_REPLY_NOW=6100
+  a=$(fm_pending_reply_create "$home" "$state" "hibit" "answer the audit")
+  b=$(fm_pending_reply_create "$home" "$state" "hibit" "save open work")
+  fm_pending_reply_mark_delivered "$state" "$a"
+  fm_pending_reply_mark_delivered "$state" "$b"
+  printf 'blocked corr=%s [corr=%s]: conflicting header\n' "$a" "$b" > "$state/hibit.status"
+  if fm_pending_reply_try_resolve "$state" "$a" || fm_pending_reply_try_resolve "$state" "$b"; then
+    fail "a reply with conflicting top-level keys must settle neither"
+  fi
+  printf 'done [corr=%s] [source=retry[corr=%s]] [corr=%s]: audit answered; save request corr=%s is still writing\n' \
+    "$a" "$b" "$a" "$b" >> "$state/hibit.status"
+  fm_pending_reply_try_resolve "$state" "$a" || fail "A's top-level keys must settle A despite the nested key"
+  if fm_pending_reply_try_resolve "$state" "$b"; then
+    fail "the nested key and prose mention must leave B pending"
+  fi
+  {
+    printf 'done [key=audit]: audit complete; save request corr=%s is still writing\n' "$b"
+    printf 'done [key=audit]: [key=save] [corr=%s] is still blocked; audit complete\n' "$b"
+    printf 'working: corr=%s queued behind corr=%s\n' "$a" "$b"
+    printf 'done [key=audit]: see corr=%s and [corr=%s]\n' "$a" "$b"
+    printf 'Audit complete, save request corr=%s is still writing\n' "$b"
+    printf '[key=save] blocked corr=%s: still writing\n' "$b"
+    printf 'done [key=audit] while discussing [corr=%s]: audit complete\n' "$b"
+    printf 'done [quoted prose] [corr=%s]: audit complete\n' "$b"
+    printf 'done [corr=%s] [source=retry: audit complete\n' "$b"
+    printf 'done [key=audit] prose: [corr=%s] is still writing\n' "$b"
+    printf 'done [corr=%s ]: [corr=%s] is still writing; audit complete\n' "$a" "$b"
+    printf 'Audit: corr=%s is still writing\n' "$b"
+    printf 'done [key=release audit]: [corr=%s] is still writing\n' "$b"
+    printf 'done [corr=%s] [key=audit] [key=invalid slug]: still writing\n' "$b"
+    printf 'done: [key=release audit] [corr=%s] is still writing\n' "$b"
+    printf 'resolved [corr=%s ] [key=pending-reply-%s]: pending-reply-resolved: task=hibit pending-reply-id=%s via=operator-resolve-key\n' \
+      "$a" "$b" "$b"
+  } >> "$state/hibit.status"
+  if fm_pending_reply_try_resolve "$state" "$b"; then
+    fail "a reply to another request that mentions B must not settle B"
+  fi
+  [ "$(phase_of "$state" "$b")" = awaiting_report ] || fail "B must stay awaiting its own reply"
+
+  sm_home=$(bind_local_mate "$home" hibit)
+  {
+    printf 'done [source=retry[corr=%s]] [corr=%s]: stranded answer mentions corr=%s\n' \
+      "$b" "$a" "$b"
+    printf 'done [key=audit]: stranded audit complete; save request corr=%s is still writing\n' \
+      "$b"
+    printf 'done [key=audit]: [key=save] [corr=%s] is still blocked; stranded audit complete\n' \
+      "$b"
+    printf '[key=save] blocked corr=%s: still writing\n' "$b"
+    printf 'done [key=audit] while discussing [corr=%s]: stranded audit complete\n' "$b"
+    printf 'done [corr=%s ]: [corr=%s] is still writing; stranded audit complete\n' "$a" "$b"
+  } > "$sm_home/state/hibit.status"
+  printf 'Audit complete, save request corr=%s is still writing\n' \
+    "$b" >> "$sm_home/state/hibit.status"
+  fm_pending_reply_detect_wrong_home "$state" "$b" "$sm_home" || fail "wrong-home scan failed"
+  rec=$(fm_pending_reply_path "$state" "$b")
+  [ "$(fm_pending_reply_get "$rec" wrong_home_hits)" = 0 ] \
+    || [ -z "$(fm_pending_reply_get "$rec" wrong_home_hits)" ] \
+    || fail "a mention of B in A's stranded reply counted as B's wrong-home report"
+  if fm_pending_reply_restatement_copy_same_basename "$state" "$b" "$sm_home"; then
+    fail "wrong-home repair copied a reply that only mentions B"
+  fi
+
+  printf 'blocked: [key=save] [corr=%s]: still writing the backlog (see corr=%s)\n' \
+    "$b" "$a" >> "$sm_home/state/hibit.status"
+  fm_pending_reply_detect_wrong_home "$state" "$b" "$sm_home" || fail "wrong-home rescan failed"
+  [ "$(fm_pending_reply_get "$rec" wrong_home_hits)" = 1 ] \
+    || fail "B's own note-leading reply must count as a wrong-home sighting"
+  fm_pending_reply_restatement_copy_same_basename "$state" "$b" "$sm_home" \
+    || fail "wrong-home repair did not copy B's own reply"
+  fm_pending_reply_try_resolve "$state" "$b" || fail "B's own note-leading reply must settle B"
+  [ "$(phase_of "$state" "$b")" = resolved ] || fail "B must resolve from its own reply"
+  pass "a mentioned correlation never settles another request, and its own reply still does"
+}
+
+test_nested_decision_keys_do_not_hide_reply_keys() {
+  local home state sm_home header_corr note_corr rec
+  home=$(setup_parent nested-decision-keys)
+  state="$home/state"
+  sm_home=$(bind_local_mate "$home" hibit)
+
+  header_corr=$(fm_pending_reply_create "$home" "$state" hibit "check the audit")
+  fm_pending_reply_mark_delivered "$state" "$header_corr" || fail "could not mark the audit delivered"
+  printf 'done [corr=%s] [source=retry[key=release audit]]: audit complete\n' \
+    "$header_corr" > "$state/hibit.status"
+  fm_pending_reply_try_resolve "$state" "$header_corr" \
+    || fail "an invalid nested decision slug must not invalidate the reply"
+  assert_equals resolved "$(phase_of "$state" "$header_corr")" "the header key must settle the audit"
+
+  note_corr=$(fm_pending_reply_create "$home" "$state" hibit "check the report")
+  fm_pending_reply_mark_delivered "$state" "$note_corr" || fail "could not mark the report delivered"
+  printf 'done [source=retry[key=old]]: [key=audit] [corr=%s] audit complete\n' \
+    "$note_corr" > "$sm_home/state/hibit.status"
+  fm_pending_reply_detect_wrong_home "$state" "$note_corr" "$sm_home" || fail "wrong-home scan failed"
+  rec=$(fm_pending_reply_path "$state" "$note_corr")
+  [ -n "$(fm_pending_reply_get "$rec" wrong_home_first_sighting)" ] \
+    || fail "a nested decision key must not hide the note-head reply"
+  fm_pending_reply_restatement_copy_same_basename "$state" "$note_corr" "$sm_home" \
+    || fail "repair must copy the reply with its note-head correlation"
+  fm_pending_reply_try_resolve "$state" "$note_corr" || fail "the copied note-head reply must settle"
+  assert_equals resolved "$(phase_of "$state" "$note_corr")" "the note-head key must settle the report"
+  pass "only top-level decision keys affect correlated status replies"
+}
+
+test_torn_status_does_not_settle_or_copy() {
+  local home state sm_home corr rec parent_status stranded audit_corr audit_reply
+  home=$(setup_parent torn-status)
+  state="$home/state"
+  sm_home=$(bind_local_mate "$home" hibit)
+  parent_status="$state/hibit.status"
+  stranded="$sm_home/state/hibit.status"
+  corr=$(fm_pending_reply_create "$home" "$state" hibit "save open work")
+  rec=$(fm_pending_reply_path "$state" "$corr")
+  fm_pending_reply_mark_delivered "$state" "$corr" || fail "could not mark the request delivered"
+
+  printf 'done: [corr=%s]' "$corr" > "$parent_status"
+  if fm_pending_reply_try_resolve "$state" "$corr" \
+    || fm_pending_reply_try_resolve "$state" "$corr" "$parent_status"; then
+    fail "a torn Markdown link label must not settle the request in either parent scan"
+  fi
+  cp "$parent_status" "$stranded"
+  fm_pending_reply_detect_wrong_home "$state" "$corr" "$sm_home" || fail "wrong-home scan failed"
+  [ -z "$(fm_pending_reply_get "$rec" wrong_home_first_sighting)" ] \
+    || fail "the torn link label must not count as a wrong-home sighting"
+  if fm_pending_reply_restatement_copy_same_basename "$state" "$corr" "$sm_home"; then
+    fail "same-basename repair must not copy the torn link label"
+  fi
+  assert_equals awaiting_report "$(phase_of "$state" "$corr")" "the request must stay eligible for recovery"
+
+  printf '(data/save-trace.md) was referenced by the audit.\n' >> "$parent_status"
+  if fm_pending_reply_try_resolve "$state" "$corr"; then
+    fail "the complete Markdown link label still only mentions the request"
+  fi
+
+  audit_corr=$(fm_pending_reply_create "$home" "$state" hibit "finish the audit")
+  fm_pending_reply_mark_delivered "$state" "$audit_corr" || fail "could not mark the audit delivered"
+  audit_reply="done [corr=$audit_corr]: Audit complete."
+  "$ROOT/bin/fm-status-append.sh" "$stranded" "$audit_reply" || fail "could not write the audit reply"
+  cmp -s "$stranded" <(printf 'done: [corr=%s]\n%s\n' "$corr" "$audit_reply") \
+    || fail "the audit reply must follow the preserved fragment on its own line"
+  fm_pending_reply_detect_wrong_home "$state" "$corr" "$sm_home" || fail "wrong-home rescan failed"
+  [ -z "$(fm_pending_reply_get "$rec" wrong_home_first_sighting)" ] \
+    || fail "the separated key without an answer must not count as a sighting"
+  printf 'done: [corr=%s] ' "$corr" >> "$parent_status"
+  fm_pending_reply_restatement_copy_same_basename "$state" "$audit_corr" "$sm_home" \
+    || fail "the independent audit reply must be copied"
+  assert_grep 'was referenced by the audit.' "$parent_status" "the repair must leave complete records in place"
+  assert_grep "done: [corr=$corr] " "$parent_status" "the repair must preserve the torn fragment"
+  fm_pending_reply_try_resolve "$state" "$audit_corr" || fail "the copied audit reply must settle the audit"
+  if fm_pending_reply_try_resolve "$state" "$corr"; then
+    fail "the independent append must not turn the torn tail into a save reply"
+  fi
+  assert_equals awaiting_report "$(phase_of "$state" "$corr")" "the save request must stay eligible for recovery"
+
+  printf 'done [corr=%s]: Saved all open work.\n' "$corr" >> "$parent_status"
+  fm_pending_reply_try_resolve "$state" "$corr" || fail "the complete save reply must settle its own request"
+  pass "torn status tails cannot settle a request before or after another append"
+}
+
+test_old_scan_signatures_do_not_hide_replies() {
+  local home state sm_home parent_corr stranded_corr rec
+  home=$(setup_parent old-scan-signatures)
+  state="$home/state"
+  sm_home=$(bind_local_mate "$home" hibit)
+  parent_corr=$(fm_pending_reply_create "$home" "$state" hibit "fix the missed reply diagnostic")
+  rec=$(fm_pending_reply_path "$state" "$parent_corr")
+  fm_pending_reply_set "$rec" schema fm-pending-reply.v1 || fail "could not set the previous schema"
+  fm_pending_reply_mark_delivered "$state" "$parent_corr" || fail "could not mark the request delivered"
+  printf 'done [corr=%s]: Fixed the pending-reply-missed diagnostic.\n' "$parent_corr" > "$state/hibit.status"
+  fm_pending_reply_set "$rec" parent_status_scan_signature \
+    "rules2:$(fm_pending_reply_file_signature "$state/hibit.status")" || fail "could not record the old miss"
+  fm_pending_reply_try_resolve "$state" "$parent_corr" || fail "the old parent miss hid a valid reply"
+  assert_equals resolved "$(phase_of "$state" "$parent_corr")" "the parent reply must settle its record"
+
+  stranded_corr=$(fm_pending_reply_create "$home" "$state" hibit "check the same diagnostic locally")
+  rec=$(fm_pending_reply_path "$state" "$stranded_corr")
+  fm_pending_reply_set "$rec" schema fm-pending-reply.v1 || fail "could not set the previous schema"
+  fm_pending_reply_mark_delivered "$state" "$stranded_corr" || fail "could not mark the request delivered"
+  printf 'done [corr=%s]: Fixed the pending-reply-missed diagnostic.\n' "$stranded_corr" > "$sm_home/state/hibit.status"
+  fm_pending_reply_set "$rec" wrong_home_scan_signature \
+    "$(fm_pending_reply_status_set_signature "$sm_home/state")" || fail "could not record the old sightings miss"
+  fm_pending_reply_detect_wrong_home "$state" "$stranded_corr" "$sm_home" || fail "the wrong-home scan failed"
+  assert_equals 1 "$(fm_pending_reply_get "$rec" wrong_home_hits)" "the old sightings miss must be rescanned"
+  assert_equals awaiting_report "$(phase_of "$state" "$stranded_corr")" "a sighting alone must leave the request pending"
+  pass "old parent and wrong-home scan misses are invalidated"
+}
+
 test_restart_preserves_expectation_and_parent_destination() {
   local home state corr rec parent_status parent_home
   home=$(setup_parent restart)
@@ -1059,11 +1252,11 @@ test_tick_skips_terminal_and_reuses_target_observation() {
     fm_backend_capture() { fail "native busy observations should not capture"; }
     # shellcheck disable=SC2329
     fm_pending_reply_find_resolve_line() {
-      local status_file=$1 corr=$2 line
+      local status_file=$1 corr=$2 schema=$3 line
       printf '%s\t%s\n' "$status_file" "$corr" >> "$scan_log"
       [ -f "$status_file" ] || return 0
       while IFS= read -r line || [ -n "$line" ]; do
-        fm_pending_reply_line_resolves "$line" "$corr" || continue
+        fm_pending_reply_line_resolves "$line" "$corr" "$schema" || continue
         printf '%s' "$line"
         return 0
       done < "$status_file"
@@ -1092,16 +1285,34 @@ test_tick_skips_terminal_and_reuses_target_observation() {
 }
 
 test_correlations_reuse_only_for_matching_open_task() {
-  local dir fb log home state got corr1 corr2 corr3 rec
+  local dir fb log home state got corr1 corr2 corr3 fresh rec request first_marked
+  local first_request='Audit the generated status reports and verify that the recovery notes identify the web release.'
   dir="$TMP_ROOT/corr-reuse"; mkdir -p "$dir"
   fb=$(make_stubs "$dir"); log="$dir/send.log"
   home=$(setup_parent corr-reuse)
   state="$home/state"
   fm_write_secondmate_meta "$state/domain.meta" "$home/domain" "sess:fm-domain"
   fm_write_secondmate_meta "$state/other.meta" "$home/other" "sess:fm-other"
-  run_send "$fb" "$home" "$log" domain "first request" || fail "first marked send failed"
-  got=$(latest_record_body "$home" domain)
-  corr1=$(fm_pending_reply_extract_corr "$got")
+  run_send "$fb" "$home" "$log" domain "$first_request" || fail "first marked send failed"
+  first_marked=$(latest_record_body "$home" domain)
+  corr1=$(fm_pending_reply_extract_corr "$first_marked")
+  for request in "compare with save request corr=$corr1" "corr=$corr1 identifies the save request" \
+    "${FM_FROMFIRST_MARK}compare with save request corr=$corr1" "${FM_FROMFIRST_MARK}corr=${corr1}0 is a longer ID"; do
+    run_send "$fb" "$home" "$log" domain "$request" || fail "fresh comparison request failed"
+    got=$(latest_record_body "$home" domain)
+    [ "${got#"$FM_FROMFIRST_MARK"}" != "$got" ] || fail "comparison request lost its marker"
+    fresh=${got#"$FM_FROMFIRST_MARK"corr=}
+    fresh=${fresh%% *}
+    [[ "$fresh" =~ ^[0-9a-f]{16}$ ]] && [ "$fresh" != "$corr1" ] \
+      || fail "a reference to a pending request must receive a fresh correlation: $got"
+    assert_contains "$got" "${request#"$FM_FROMFIRST_MARK"}" "the fresh request must preserve its body"
+    rec=$(fm_pending_reply_path "$state" "$fresh")
+    assert_equals "${request#"$FM_FROMFIRST_MARK"}" "$(fm_pending_reply_get "$rec" request_summary)" \
+      "the recovery summary must preserve the comparison text"
+    printf 'done [corr=%s]: comparison complete\n' "$fresh" >> "$state/domain.status"
+    fm_pending_reply_try_resolve "$state" "$fresh" || fail "the comparison should settle its own record"
+    [ "$(phase_of "$state" "$corr1")" = awaiting_report ] || fail "the referenced save must stay pending"
+  done
   export FM_PENDING_REPLY_EXISTING_CORR=$corr1
   if run_send "$fb" "$home" "$log" other "forwarded request"; then
     fail "an explicit cross-task correlation must be refused"
@@ -1120,7 +1331,7 @@ test_correlations_reuse_only_for_matching_open_task() {
     || fail "cross-task expectation must belong to the new target"
   printf 'done [corr=%s]: complete\n' "$corr1" > "$state/domain.status"
   fm_pending_reply_try_resolve "$state" "$corr1" || fail "first expectation should resolve"
-  run_send "$fb" "$home" "$log" domain "${FM_FROMFIRST_MARK}corr=${corr1} follow-up" \
+  run_send "$fb" "$home" "$log" domain "$first_marked" \
     || fail "resolved-correlation follow-up failed"
   corr3=$(fm_pending_reply_extract_corr "$(latest_record_body "$home" domain)")
   [ -n "$corr3" ] && [ "$corr3" != "$corr1" ] \
@@ -1128,6 +1339,8 @@ test_correlations_reuse_only_for_matching_open_task() {
   rec=$(fm_pending_reply_path "$state" "$corr3")
   [ "$(fm_pending_reply_get "$rec" task_id)" = domain ] \
     || fail "replacement expectation must belong to the current target"
+  assert_equals "$first_request" "$(fm_pending_reply_get "$rec" request_summary)" \
+    "the recovery summary must identify the work in a formatted resend"
   pass "correlations are reused only for matching open task records"
 }
 
@@ -1400,7 +1613,7 @@ test_child_status_wrong_home_is_not_copied() {
 }
 
 test_mechanical_helper_writes_parent_channel() {
-  local home state sm_home corr empty_corr rc
+  local home state sm_home corr empty_corr stdin_corr rc
   home=$(setup_parent mechanical-helper)
   state="$home/state"
   sm_home=$(bind_local_mate "$home" mate)
@@ -1425,6 +1638,19 @@ test_mechanical_helper_writes_parent_channel() {
   if fm_pending_reply_try_resolve "$state" "$empty_corr"; then
     fail "an empty helper report must not resolve an expectation"
   fi
+  stdin_corr=$(fm_pending_reply_create "$home" "$state" mate "report the audit in private")
+  fm_pending_reply_mark_delivered "$state" "$stdin_corr"
+  if printf 'audit reply\nanother report\n' | FM_HOME="$sm_home" "$REPORT" --stdin 'done' "$stdin_corr" 2>/dev/null; then
+    fail "a private report must not accept multiple status lines"
+  fi
+  if fm_pending_reply_try_resolve "$state" "$stdin_corr"; then
+    fail "a refused multiline report must not settle the request"
+  fi
+  printf '%s\n' 'audit clean \ confidential' | FM_HOME="$sm_home" "$REPORT" --stdin 'done' "$stdin_corr" \
+    || fail "the report helper must accept a note on standard input"
+  assert_grep "done [corr=$stdin_corr]: audit clean \ confidential (via-helper)" "$state/mate.status" \
+    "piped text must reach the parent channel intact"
+  fm_pending_reply_try_resolve "$state" "$stdin_corr" || fail "the piped report must settle its own request"
   rc=0
   env -u FM_HOME "$REPORT" "done" "$empty_corr" "must require FM_HOME" \
     2>/dev/null || rc=$?
@@ -1611,11 +1837,15 @@ test_operator_resolve_key_close_retires_escalated_record() {
     || fail "precondition: the second missed request should escalate"
   rec=$(fm_pending_reply_path "$state" "$corr")
   other_rec=$(fm_pending_reply_path "$state" "$other")
+  fm_pending_reply_set "$rec" schema fm-pending-reply.v1 \
+    || fail "precondition: the operator-closed request must use the previous schema"
+  fm_pending_reply_set "$other_rec" schema fm-pending-reply.v1 \
+    || fail "precondition: the unanswered request must use the previous schema"
   unset FM_PENDING_REPLY_NOW
 
-  # The live shape: one escalation line, then firstmate's own operator close.
+  # The operator closes one escalation while mentioning the other request.
   run_send "$fb" "$home" "$log" hibit --resolve-key "pending-reply-$corr" \
-    "Resolved by firstmate: nothing further is needed"; rc=$?
+    "Closed the audit. Save request corr=$other is still writing."; rc=$?
   expect_code 0 "$rc" "the operator close should succeed"
   grep -F "resolved [key=pending-reply-$corr]: pending-reply-resolved: task=hibit pending-reply-id=$corr via=operator-resolve-key" \
     "$state/hibit.status" >/dev/null \
@@ -1623,21 +1853,27 @@ test_operator_resolve_key_close_retires_escalated_record() {
   if grep -F "corr=$corr" "$state/hibit.status" >/dev/null; then
     fail "precondition: nothing but the operator close may name the request:"$'\n'"$(cat "$state/hibit.status")"
   fi
+  printf 'needs-decision [key=release]: can the release proceed?\n' >> "$state/hibit.status"
+  run_send "$fb" "$home" "$log" hibit --resolve-key release \
+    "Proceed with the release. Save request corr=$other is still writing."; rc=$?
+  expect_code 0 "$rc" "the ordinary decision answer should succeed"
+  assert_grep "resolved [key=release]: answered: Proceed with the release. Save request corr=$other" \
+    "$state/hibit.status" "the ordinary decision ledger must quote the other correlation"
 
   lines_before=$(grep -c '' "$state/hibit.status")
-  watcher_scan "$fb" "$state"
+  watcher_scan "$fb" "$state" || fail "watcher scan failed"
   [ "$(phase_of "$state" "$corr")" = resolved ] \
     || fail "the operator close should retire its escalated record, got $(phase_of "$state" "$corr")"
   [ "$(fm_pending_reply_get "$rec" resolved_via)" = operator ] \
     || fail "resolved_via should record the operator close, got '$(fm_pending_reply_get "$rec" resolved_via)'"
   [ -n "$(fm_pending_reply_get "$rec" escalation_closed_epoch)" ] \
     || fail "the already-closed escalation should be recorded as closed"
-  [ "$(grep -c '' "$state/hibit.status")" = "$lines_before" ] \
-    || fail "retiring an operator-closed record must not append a second close:"$'\n'"$(cat "$state/hibit.status")"
   [ "$(phase_of "$state" "$other")" = escalated ] \
-    || fail "a close for another request must not retire this one, got $(phase_of "$state" "$other")"
+    || fail "a ledger close that mentions this request must not retire it, got $(phase_of "$state" "$other")"
   [ -z "$(fm_pending_reply_get "$other_rec" resolved_epoch)" ] \
     || fail "the unrelated escalated record must stay unresolved"
+  [ "$(grep -c '' "$state/hibit.status")" = "$lines_before" ] \
+    || fail "retiring an operator-closed record must not append a second close:"$'\n'"$(cat "$state/hibit.status")"
   # The operator's answer is itself a reply-bearing request with its own record,
   # so only these two requests' decisions are asserted here.
   open=$(status_open_decisions "$state/hibit.status" | cut -f1)
@@ -1776,7 +2012,7 @@ test_unavailable_index_preserves_pending_work() {
 }
 
 test_late_legacy_records_reconcile_and_escalate() {
-  local home state dir staging replied escalated
+  local home state dir staging replied escalated ledger
   home=$(setup_parent late-legacy)
   state="$home/state"
   dir="$state/pending-replies"
@@ -1788,11 +2024,57 @@ test_late_legacy_records_reconcile_and_escalate() {
   replied=$(FM_PENDING_REPLY_DIR_OVERRIDE="$staging" \
     fm_pending_reply_create "$home" "$state" mate "late correlated reply")
   FM_PENDING_REPLY_DIR_OVERRIDE="$staging" \
-    fm_pending_reply_mark_delivered "$state" "$replied" || fail "late reply delivery setup failed"
-  printf 'done [corr=%s]: reply after upgrade\n' "$replied" > "$state/mate.status"
+  fm_pending_reply_mark_delivered "$state" "$replied" || fail "late reply delivery setup failed"
+  fm_pending_reply_set "$staging/$replied" schema fm-pending-reply.v1 \
+    || fail "late reply must use a previous-schema request"
+  printf 'done [source=retry: [corr=%s] still writing]: unrelated audit complete\n' \
+    "$replied" > "$state/mate.status"
+  if FM_PENDING_REPLY_DIR_OVERRIDE="$staging" fm_pending_reply_try_resolve "$state" "$replied"; then
+    fail "a nested correlation must not settle a previous-schema request"
+  fi
+  printf 'done [key=audit] prose: save request corr=%s is still writing\n' \
+    "$replied" >> "$state/mate.status"
+  if FM_PENDING_REPLY_DIR_OVERRIDE="$staging" fm_pending_reply_try_resolve "$state" "$replied"; then
+    fail "a malformed header must not fall through to legacy reply matching"
+  fi
+  printf 'done: [key=release audit] save request corr=%s is still writing\n' \
+    "$replied" >> "$state/mate.status"
+  if FM_PENDING_REPLY_DIR_OVERRIDE="$staging" fm_pending_reply_try_resolve "$state" "$replied"; then
+    fail "an invalid note-head decision key must not fall through to legacy reply matching"
+  fi
+  while IFS= read -r ledger; do
+    printf '%s\n' "$ledger" >> "$state/mate.status"
+    if FM_PENDING_REPLY_DIR_OVERRIDE="$staging" fm_pending_reply_try_resolve "$state" "$replied"; then
+      fail "a machine-written status entry must leave the request pending: $ledger"
+    fi
+  done <<EOF
+done [key=child-outcome-audit-done-bb00bb00]: child audit done: save request corr=$replied is still writing
+failed [key=child-outcome-audit-failed-bb00bb00]: child audit failed: save request corr=$replied is still writing
+needs-decision [key=captain-hold-audit-1]: captain hold audit: save request corr=$replied is still writing
+resolved [key=captain-hold-audit-1]: captain hold audit: proceed while save request corr=$replied is still writing
+EOF
 
   escalated=$(FM_PENDING_REPLY_DIR_OVERRIDE="$staging" \
     fm_pending_reply_create "$home" "$state" mate "late missed request")
+  fm_pending_reply_set "$staging/$escalated" schema fm-pending-reply.v1 \
+    || fail "late escalation must use a previous-schema request"
+  printf 'done [corr=%s ]: audit complete; save request corr=%s is still writing\n' \
+    "$escalated" "$replied" >> "$state/mate.status"
+  if FM_PENDING_REPLY_DIR_OVERRIDE="$staging" fm_pending_reply_try_resolve "$state" "$replied"; then
+    fail "a malformed correlation tag must not fall through to legacy matching"
+  fi
+  printf 'working: [audit complete (corr=%s)](data/reply/report.md); save request corr=%s is still writing\n' \
+    "$escalated" "$replied" >> "$state/mate.status"
+  if FM_PENDING_REPLY_DIR_OVERRIDE="$staging" fm_pending_reply_try_resolve "$state" "$replied"; then
+    fail "a correlation in a Markdown link label must make the legacy reply ambiguous"
+  fi
+  printf 'done: [corr=%s; audit complete](data/reply/report.md). Save request corr=%s is still writing\n' \
+    "$escalated" "$replied" >> "$state/mate.status"
+  if FM_PENDING_REPLY_DIR_OVERRIDE="$staging" fm_pending_reply_try_resolve "$state" "$replied"; then
+    fail "a Markdown link label opening with a correlation must make the legacy reply ambiguous"
+  fi
+  printf 'resolved [key=audit]: audit complete; answered: recorded (corr=%s) [source=retry[corr=%s]]\n' \
+    "$replied" "$escalated" >> "$state/mate.status"
   FM_PENDING_REPLY_DIR_OVERRIDE="$staging" \
     fm_pending_reply_mark_delivered "$state" "$escalated" || fail "late escalation delivery setup failed"
   FM_PENDING_REPLY_DIR_OVERRIDE="$staging" \
@@ -1843,6 +2125,10 @@ test_undelivered_records_are_scan_immutable
 test_delivery_confirmation_fallback_reconciles
 test_delivery_confirmation_serializes_with_reconciliation
 test_unrelated_and_stale_corr_cannot_resolve
+test_mentioned_corr_does_not_settle_another_request
+test_nested_decision_keys_do_not_hide_reply_keys
+test_torn_status_does_not_settle_or_copy
+test_old_scan_signatures_do_not_hide_replies
 test_restart_preserves_expectation_and_parent_destination
 test_wrong_home_detected_not_acknowledged
 test_unmarked_captain_input_creates_no_expectation

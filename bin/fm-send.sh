@@ -662,7 +662,10 @@ fm_send_close_resolved_keys() {  # <answer-text>
     close_note=$(fm_send_resolve_close_note "$k" "$note")
     line="resolved [key=$k]: $close_note"
     fm_cap_line_var "$line"
-    printf -v manual_close_cmd "printf '%%s\\n' %q >> %q" "$FM_LINE_CAP_LINE" "$RESOLVE_STATUS_FILE"
+    # shellcheck disable=SC2016
+    printf -v manual_close_cmd "printf '%%s\\\\n' %q | bash -c %q _ %q %q" \
+      "$FM_LINE_CAP_LINE" '. "$1" && IFS= read -r line && fm_status_append_record "$2" "$line"' \
+      "$SCRIPT_DIR/fm-status-append-lib.sh" "$RESOLVE_STATUS_FILE"
     append_rc=0
     fm_wake_status_append_self_announced "$STATE" "$RESOLVE_STATUS_FILE" "$FM_LINE_CAP_LINE" || append_rc=$?
     if [ "$append_rc" -eq 2 ]; then
@@ -784,7 +787,9 @@ else
         || { echo "error: failed to create parent pending-reply expectation for $TARGET_TASK_ID" >&2; exit 1; }
       PENDING_REPLY_CREATED=1
     fi
-    fm_pending_reply_embed_corr "$MESSAGE" "$PENDING_REPLY_CORR" MESSAGE
+    request_record=$(fm_pending_reply_path "$STATE" "$PENDING_REPLY_CORR")
+    request_schema=$(fm_pending_reply_get "$request_record" schema)
+    fm_pending_reply_embed_corr "$MESSAGE" "$PENDING_REPLY_CORR" MESSAGE "$request_schema"
     if [ "$PENDING_REPLY_CREATED" != 1 ] \
       && fm_pending_reply_delivery_attempt_unresolved "$STATE" "$PENDING_REPLY_CORR"; then
       if [ "$TARGET_BACKEND" = remote ]; then

@@ -254,8 +254,8 @@ status_paused_until() {  # <status-line> -> epoch on stdout
 #
 # Decision key grammar (backward-compatible with the existing "<verb>: <note>"
 # format): an OPTIONAL "[key=<slug>]" token names the decision. Its documented
-# position sits between the verb and the colon, and a complete token at the
-# head of the note is accepted as an EQUIVALENT position, because that
+# position is a top-level tag between the verb and the colon. A complete token
+# at the head of the note is accepted as an EQUIVALENT position, because that
 # misplaced-colon shape is common real worker output whose stated key must
 # never silently collapse into the shared "default" bucket (issue #2109):
 #   needs-decision [key=api-shape]: <summary>
@@ -274,15 +274,12 @@ status_paused_until() {  # <status-line> -> epoch on stdout
 # number of "[name=value]" tags before the colon, in any order, so verb parsing
 # ends at the first tag rather than special-casing "[key=...]".
 #
-# Correlation tokens. That bracket rule already covers every BRACKETED tag,
-# including the "[corr=<16 hex>]" form bin/fm-secondmate-report.sh writes. It
-# does not cover the UNBRACKETED token that bin/fm-pending-reply-lib.sh writes
-# (fm_pending_reply_corr_token), which a secondmate answering a marked request
-# echoes on its parent status line ahead of the key tag (bin/fm-brief.sh), so a
-# real transition routinely arrives as
+# Correlation tokens. That bracket rule covers the "[corr=<16 hex>]" form
+# bin/fm-secondmate-report.sh writes. Older status logs can also contain the
+# bare token from a marked request before the decision key:
 #   needs-decision corr=<16 hex> [key=texte-du-mur]: <summary>
 #   resolved       corr=<16 hex> [key=texte-du-mur]: <how it was decided>
-# and a recovery turn can leave two such tokens on one line. All of those must
+# Recovery output can contain two such tokens on one line. All of those must
 # read as the bare verb, in BOTH directions: a verb parse that keeps the token
 # glued on matches no arm of _fm_decision_fold_line, so the opener never opens
 # and the closer never closes, and a captain decision goes silently missing.
@@ -325,8 +322,25 @@ _fm_classify_is_corr_token() {  # <word>
   return 1
 }
 
+status_line_header() {  # <status-line> <result-var>
+  printf -v "$2" '%s' "${1%%:*}"
+}
+
+status_verb_is_known() {  # <verb>
+  case "$1" in
+    working|done|failed|needs-decision|blocked|note|\
+    "$FM_CLASSIFY_PAUSED_VERB_DEFAULT"|"${FM_CLASSIFY_PAUSED_VERB:-$FM_CLASSIFY_PAUSED_VERB_DEFAULT}"|\
+    "$FM_CLASSIFY_RESOLVE_VERB_DEFAULT"|"${FM_CLASSIFY_RESOLVE_VERB:-$FM_CLASSIFY_RESOLVE_VERB_DEFAULT}"|\
+    "$FM_CLASSIFY_CAPTAIN_HELD_VERB_DEFAULT"|"${FM_CLASSIFY_CAPTAIN_HELD_VERB:-$FM_CLASSIFY_CAPTAIN_HELD_VERB_DEFAULT}")
+      return 0
+      ;;
+    *) return 1 ;;
+  esac
+}
+
 status_line_verb() {  # <status-line> -> leading verb word
-  local v=${1%%:*} out='' word
+  local v out='' word
+  status_line_header "$1" v
   v=${v%%\[*}
   v=${v#"${v%%[![:space:]]*}"}
   v=${v%"${v##*[![:space:]]}"}
@@ -352,13 +366,49 @@ status_line_verb() {  # <status-line> -> leading verb word
   done
   printf '%s' "$out"
 }
-# 0 when a complete "[key=...]" token sits in the documented position before
-# the line's first colon (or anywhere on a line that has no colon at all).
-_fm_key_before_colon() {  # <status-line>
-  case "${1%%:*}" in
-    *\[key=*\]*) return 0 ;;
-    *) return 1 ;;
-  esac
+_fm_status_skip_brackets() {  # <text starting with [> <result-var>
+  local bracket_tail=${1:1} depth=1 bracket_text_re='^[^][]+'
+  local LC_ALL=C  # Scan bracket contents bytewise, including invalid UTF-8.
+  while [ -n "$bracket_tail" ]; do
+    case "$bracket_tail" in
+      \[*) depth=$((depth + 1)); bracket_tail=${bracket_tail:1} ;;
+      \]*)
+        depth=$((depth - 1))
+        bracket_tail=${bracket_tail:1}
+        if [ "$depth" -eq 0 ]; then
+          printf -v "$2" '%s' "$bracket_tail"
+          return 0
+        fi
+        ;;
+      *)
+        [[ "$bracket_tail" =~ $bracket_text_re ]]
+        bracket_tail=${bracket_tail#"${BASH_REMATCH[0]}"}
+        ;;
+    esac
+  done
+  printf -v "$2" '%s' ''
+  return 1
+}
+
+_fm_key_before_colon() {  # <status-line> <result-var>
+  local header tail tag
+  status_line_header "$1" header
+  while [[ "$header" == *'[key='* ]]; do
+    header="[${header#*\[}"
+    if ! _fm_status_skip_brackets "$header" tail; then
+      [[ "$header" == '[key='* ]] || return 1
+      printf -v "$2" '%s' ''
+      return 0
+    fi
+    if [[ "$header" == '[key='* ]]; then
+      tag=${header%"$tail"}
+      tag=${tag#\[key=}
+      printf -v "$2" '%s' "${tag%\]}"
+      return 0
+    fi
+    header=$tail
+  done
+  return 1
 }
 # Raw slug of a complete "[key=<slug>]" token at the head of the note (the
 # first thing after the line's first colon, ignoring whitespace). Fails when
@@ -393,7 +443,7 @@ status_line_note() {  # <status-line> -> text after the first colon, trimmed
   # A note-head token that states this line's key (no before-colon token, valid
   # slug) is key metadata, not note text: strip it so both stated-key positions
   # yield the same note.
-  if ! _fm_key_before_colon "$1" && k=$(_fm_key_at_note_head "$1") \
+  if ! _fm_key_before_colon "$1" k && k=$(_fm_key_at_note_head "$1") \
     && _fm_decision_slug_ok "$k"; then
     n=${n#"[key=$k]"}
     n=${n#"${n%%[![:space:]]*}"}
@@ -402,11 +452,7 @@ status_line_note() {  # <status-line> -> text after the first colon, trimmed
 }
 _fm_decision_key() {  # <status-line> [<missing-key-value>] -> key slug or missing value (default: "default")
   local k
-  if _fm_key_before_colon "$1"; then
-    k=${1%%:*}
-    k=${k#*\[key=}
-    k=${k%%\]*}
-  else
+  if ! _fm_key_before_colon "$1" k; then
     k=$(_fm_key_at_note_head "$1") || { printf '%s' "${2-default}"; return 0; }
   fi
   _fm_decision_slug_ok "$k" || return 1
@@ -477,7 +523,11 @@ _fm_decision_key_transition_allowed() {  # <key> <note>
 
 _fm_is_pending_reply_escalation() {  # <key> <note>
   case "$1" in pending-reply-*) ;; *) return 1 ;; esac
-  case "$2" in
+  _fm_is_pending_reply_escalation_note "$2"
+}
+
+_fm_is_pending_reply_escalation_note() {  # <note>
+  case "$1" in
     pending-reply-missed:*|pending-reply-delivery-unknown:*|pending-reply-recovery-delivery-failed:*|pending-reply-recovery-delivery-unknown:*) return 0 ;;
     *) return 1 ;;
   esac
@@ -710,10 +760,9 @@ _fm_open_decisions_cursor_path() {  # <status-file>
 # and closes.
 # 5: status_line_verb now also reads through an UNBRACKETED correlation token,
 # so lines that previously folded as ordinary status become opens and closes.
-# Version 4 was already spent on the bracketed-tag parser change above, and a
-# cursor persisted under that reading predates this one, so it must still be
-# discarded and rebuilt from byte 0 under the new reading.
-FM_OPEN_DECISIONS_FOLD_VERSION=5
+# 6: rebuild older cursors from byte 0 because a key nested inside another
+# header tag no longer selects the decision to open or close.
+FM_OPEN_DECISIONS_FOLD_VERSION=6
 
 # Portable device:inode identity for the rotation/recreation check below.
 # One native stat supplies coherent identity, size and mtime facts. Identity's

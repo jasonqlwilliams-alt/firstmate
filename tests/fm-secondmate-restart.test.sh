@@ -423,8 +423,8 @@ set -u
 command -p grep "$@"
 rc=$?
 case "$rc:${1:-}:${3:-}" in
-  1:-aF:corr=*)
-    corr=${3#corr=}
+  1:-aE:*corr=*)
+    corr=$(printf '%s\n' "$3" | command -p grep -oE '[0-9a-f]{16}') || exit "$rc"
     printf 'done [corr=%s]: Saved all open work. (via-helper)\n' "$corr" \
       >> "${FM_FAKE_DIR%/fake}/home/state/sm1.status"
     ;;
@@ -678,11 +678,29 @@ case "${rargs[1]:-}" in
       payload="$FM_FAKE_DIR/mirror-payload"
       receipt="done [$corr]: Saved all open work."
       blocker="blocked [$corr]:"
-      status="$FM_HOME/state/${rargs[2]}.status"
-      printf '%s\n' "$receipt" > "$payload"
       case "$FM_FAKE_SSH_MODE" in
-        mirror-torn-save|mirror-same-size) ;;
-        *) printf '%s one record was never written, see data/save-gap.md\n' "$blocker" >> "$payload" ;;
+        mirror-ambiguous-*) blocker="${FM_FAKE_SSH_MODE#mirror-ambiguous-} [corr=ffffffffffffffff] [$corr]:" ;;
+        mirror-malformed-first) blocker="blocked [$corr] [source=retry:2]:" ;;
+        mirror-malformed-source-key) blocker="blocked [source=retry:2] [$corr]:" ;;
+        mirror-malformed-key) blocker="blocked [key=save backlog] [$corr]:" ;;
+        mirror-malformed-note-key) blocker="blocked [$corr]: [key=save backlog]" ;;
+        mirror-malformed-unclosed) blocker="blocked [source=retry [$corr]:" ;;
+      esac
+      status="$FM_HOME/state/${rargs[2]}.status"
+      case "$FM_FAKE_SSH_MODE" in
+        mirror-malformed-*)
+          printf '%s one record was never written\n%s\n' "$blocker" "$receipt" > "$payload"
+          ;;
+        mirror-repeated-correction)
+          correction="done [corr=ffffffffffffffff]: Audit complete. Save request $corr has an unwritten record."
+          printf '%s\n%s\n%s\n' "$correction" "$receipt" "$correction" > "$payload"
+          ;;
+        mirror-torn-save|mirror-same-size)
+          printf '%s\n' "$receipt" > "$payload"
+          ;;
+        *)
+          printf '%s\n%s one record was never written, see data/save-gap.md\n' "$receipt" "$blocker" > "$payload"
+          ;;
       esac
       case "$FM_FAKE_SSH_MODE" in
         mirror-torn-save) printf '%s' "$receipt" >> "$status" ;;
@@ -1425,7 +1443,7 @@ test_remote_blocker_in_same_delta_as_receipt_stops_restart() {
   assert_grep 'blocked [corr=' "$dir/home/state/sm2.status" \
     "the mirror must have applied the captured blocker"$'\n'"$(cat "$dir/fake/mirror.log")"
   expect_code 3 "$rc" "a blocker captured with the receipt must stop the remote restart"$'\n'"$out"
-  assert_contains "$out" "stopped: sm2: it answered that its open work is not saved" \
+  assert_contains "$out" "stopped: sm2: its answer did not confirm that its open work is saved" \
     "a blocker captured with the receipt must be reported"
   assert_contains "$out" "restarted: sm1" "the confirmed local mate must restart"
   ! grep -q '^fm-remote-secondmate-control.sh relaunch' "$dir/ssh.log" \
@@ -1480,6 +1498,79 @@ SH
   pass "an interrupted remote batch cannot authorize restart and can be replayed"
 }
 
+test_ambiguous_mirrored_replies_veto_save_receipt() {
+  local dir out rc status verb mode
+  for verb in blocked failed needs-decision working 'done'; do
+    mode="mirror-ambiguous-$verb"
+    dir=$(new_case "$mode")
+    setup_remote_case "$dir" sm2 "$mode"
+    out=$(FM_FAKE_ROOT="$ROOT" FM_TEST_PERSIST_WAIT=0 run_restart "$dir" sm2); rc=$?
+
+    status="$dir/home/state/sm2.status"
+    assert_equals 0 "$(cat "$dir/fake/mirror-done")" "the $verb batch must commit"
+    assert_contains "$(head -1 "$status")" ']: Saved all open work.' \
+      "the mirrored receipt must precede the $verb correction"
+    assert_grep "$verb [corr=ffffffffffffffff] [corr=" "$status" \
+      "the mirrored $verb correction must carry both header keys"
+    expect_code 3 "$rc" "an ambiguous mirrored $verb reply must stop restart"$'\n'"$out"
+    assert_contains "$out" 'stopped: sm2: its answer did not confirm that its open work is saved: one record was never written' \
+      "the ambiguous mirrored $verb reply must be reported as an unclear answer"
+    assert_no_grep 'fm-remote-secondmate-control.sh relaunch' "$dir/ssh.log" \
+      "the ambiguous mirrored $verb reply must prevent relaunch"
+  done
+  pass "negative and unclear mirrored replies with two header keys veto an earlier save receipt"
+}
+
+test_malformed_mirrored_blocker_precedes_receipt() {
+  local dir out rc status mode
+  for mode in mirror-malformed-first mirror-malformed-source-key mirror-malformed-key \
+    mirror-malformed-note-key mirror-malformed-unclosed; do
+    dir=$(new_case "$mode")
+    setup_remote_case "$dir" sm2 "$mode"
+    out=$(FM_FAKE_ROOT="$ROOT" FM_TEST_PERSIST_WAIT=0 run_restart "$dir" sm2); rc=$?
+
+    status="$dir/home/state/sm2.status"
+    assert_equals 0 "$(cat "$dir/fake/mirror-done")" "the complete reply batch must commit"
+    assert_contains "$(head -1 "$status")" 'one record was never written' \
+      "the malformed blocker must precede the receipt in the committed stream"
+    assert_contains "$(sed -n '2p' "$status")" ']: Saved all open work.' \
+      "the later receipt must also be visible to the restart scan"
+    expect_code 3 "$rc" "$mode must stop restart despite the later receipt"$'\n'"$out"
+    assert_contains "$out" 'stopped: sm2: its answer did not confirm that its open work is saved' \
+      "the malformed blocker must produce an inconclusive verdict"
+    assert_contains "$out" 'one record was never written' "the stop must report the blocker"
+    assert_no_grep 'fm-remote-secondmate-control.sh relaunch' "$dir/ssh.log" \
+      "the later save receipt must not release the relaunch"
+  done
+  pass "a malformed mirrored blocker vetoes a later save receipt"
+}
+
+test_unclosed_local_blocker_precedes_receipt() {
+  local dir out rc status
+  dir=$(new_case unclosed-header-before-save)
+  add_local_mate "$dir" sm1
+  cat > "$dir/fake/on-doorbell" <<'SH'
+#!/usr/bin/env bash
+corr=${FM_PENDING_REPLY_EXISTING_CORR:-}
+[ -n "$corr" ] || exit 0
+printf 'blocked [source=retry [corr=%s]: one record was never written\ndone [corr=%s]: Saved all open work.\n' \
+  "$corr" "$corr" >> "$FM_STATE_OVERRIDE/sm1.status"
+SH
+  chmod +x "$dir/fake/on-doorbell"
+
+  out=$(FM_TEST_PERSIST_WAIT=0 run_restart "$dir" sm1); rc=$?
+
+  status="$dir/home/state/sm1.status"
+  assert_contains "$(head -1 "$status")" 'blocked [source=retry [corr=' "the unclosed group must reach the parent"
+  assert_contains "$(sed -n '2p' "$status")" ']: Saved all open work.' "the receipt must follow the blocker"
+  expect_code 3 "$rc" "the save tag inside the unclosed group must stop the restart"$'\n'"$out"
+  assert_contains "$out" 'stopped: sm1: its answer did not confirm that its open work is saved' \
+    "the unclosed group must produce an inconclusive verdict"
+  assert_contains "$out" 'one record was never written' "the stop must report the blocker"
+  assert_no_grep '/exit' "$dir/fake/literal" "the later receipt must not stop the local mate"
+  pass "a local blocker with a save tag in an unclosed group vetoes a later receipt"
+}
+
 test_remote_replay_discards_torn_replies() {
   local dir mode out rc
   for mode in mirror-torn-save mirror-torn-blocker; do
@@ -1493,7 +1584,7 @@ test_remote_replay_discards_torn_replies() {
       assert_contains "$out" 'restarted: sm2' "the torn receipt must not overshadow the complete receipt"
     else
       expect_code 3 "$rc" "the replayed blocker must stop restart"$'\n'"$out"
-      assert_contains "$out" 'it answered that its open work is not saved: one record was never written' \
+      assert_contains "$out" 'its answer did not confirm that its open work is saved: one record was never written' \
         "the torn blocker must not obscure the mate's complete reason"
       assert_no_grep 'fm-remote-secondmate-control.sh relaunch' "$dir/ssh.log" "the replayed blocker still released restart"
     fi
@@ -1573,32 +1664,75 @@ test_save_reason_is_terminal_safe() {
 }
 
 test_negative_or_unclear_reply_vetoes_save_receipt() {
+  local verb
   assert_persist_answer_stops_local blocked 'one record was never written' \
-    'it answered that its open work is not saved' 'a blocked correction' with-receipt
+    'its answer did not confirm that its open work is saved' 'a blocked correction' with-receipt
+  assert_persist_answer_stops_local blocked 'pending-reply-delivery-unknown: one record was unwritten' \
+    'its answer did not confirm that its open work is saved: pending-reply-delivery-unknown: one record was unwritten' \
+    'a correlated blocker with ledger vocabulary in its note' with-receipt
   assert_persist_answer_stops_local blocked 'one record was never written' \
-    'it answered that its open work is not saved' 'a recovery correction with repeated correlation' \
+    'its answer did not confirm that its open work is saved' 'a recovery correction with repeated correlation' \
     with-receipt 'blocked <corr> <corr> [key=save]'
+  for verb in blocked failed needs-decision working 'done'; do
+    assert_persist_answer_stops_local "$verb" 'one record was never written' \
+      'its answer did not confirm that its open work is saved' "a $verb correction with conflicting header keys" \
+      with-receipt "$verb corr=ffffffffffffffff <corr> [key=save]"
+  done
   assert_persist_answer_stops_local blocked 'one record was never written' \
-    'it answered that its open work is not saved' 'a correction with intervening tags' \
+    'its answer did not confirm that its open work is saved' 'a correction with a bare header correlation' \
+    with-receipt 'blocked <corr> [key=save]'
+  assert_persist_answer_stops_local blocked 'one record was never written' \
+    'its answer did not confirm that its open work is saved' 'a correction with intervening tags' \
     with-receipt 'blocked [key=save] [source=recovery] [<corr>]'
   assert_persist_answer_stops_local blocked 'one record was never written' \
-    'it answered that its open work is not saved' 'a correction with brackets inside a source tag' \
+    'its answer did not confirm that its open work is saved' 'a correction with brackets inside a source tag' \
     with-receipt 'blocked [<corr>] [source=retry[2]]'
-  assert_persist_answer_stops_local blocked '[<corr>] one record could not be written' \
-    'it answered that its open work is not saved' 'a correction with a bracketed note-head correlation' \
+  assert_persist_answer_stops_local blocked 'one record was never written' \
+    'its answer did not confirm that its open work is saved' 'a correction with a colon inside a source tag' \
+    with-receipt 'blocked [<corr>] [source=retry:2]'
+  assert_persist_answer_stops_local blocked 'the audit found corr=<corr> still has an unwritten record' \
+    'its answer did not confirm that its open work is saved' 'a correction carrying the save key only in prose' \
+    with-receipt 'blocked [corr=ffffffffffffffff]'
+  assert_persist_answer_stops_local blocked 'one record was unwritten for _<corr>_ in the backlog' \
+    'its answer did not confirm that its open work is saved' 'a correction with a Markdown-delimited save key' \
+    with-receipt blocked
+  assert_persist_answer_stops_local blocked '[<corr>] one record could not be written (see corr=ffffffffffffffff)' \
+    'its answer did not confirm that its open work is saved' 'a correction with a bracketed note-head correlation' \
+    with-receipt blocked
+  assert_persist_answer_stops_local blocked '[<corr>]: one record could not be written (see corr=ffffffffffffffff)' \
+    'its answer did not confirm that its open work is saved' 'a note-head correlation followed by a colon' \
     with-receipt blocked
   assert_persist_answer_stops_local blocked '<corr> one record could not be written' \
-    'it answered that its open work is not saved' 'a correction with a bare note-head correlation' \
+    'its answer did not confirm that its open work is saved' 'a correction with a bare note-head correlation' \
     with-receipt blocked
-  assert_persist_answer_stops_local blocked '[key=save] [<corr>] one record was never written' \
-    'it answered that its open work is not saved' 'a bracketed correlation after a note-head key' \
+  assert_persist_answer_stops_local blocked '[key=save] [<corr>] one record was never written (see corr=ffffffffffffffff)' \
+    'its answer did not confirm that its open work is saved' 'a bracketed correlation after a note-head key' \
     with-receipt blocked
   assert_persist_answer_stops_local blocked '[key=save] <corr> one record was never written' \
-    'it answered that its open work is not saved' 'a bare correlation after a note-head key' \
+    'its answer did not confirm that its open work is saved' 'a bare correlation after a note-head key' \
     with-receipt blocked
   assert_persist_answer_stops_local note 'I may have missed a record' \
     'its answer did not confirm that its open work is saved' 'an unclear correction' with-receipt
   pass "a negative or unclear correction vetoes an earlier save receipt"
+}
+
+test_ideographic_space_correction_vetoes_save_receipt() {
+  local utf8_locale space=$'\343\200\200'
+  while IFS= read -r utf8_locale; do
+    if (export LC_ALL="$utf8_locale"; [[ "$space" == [[:space:]] ]]); then
+      LC_ALL="$utf8_locale" assert_persist_answer_stops_local blocked \
+        "${space}[<corr>] one record was never written" \
+        'it answered that its open work is not saved' 'a correction after an ideographic space' \
+        '' blocked
+      LC_ALL="$utf8_locale" assert_persist_answer_stops_local blocked \
+        'one record was never written' \
+        'it answered that its open work is not saved' 'a bare header key surrounded by ideographic spaces' \
+        '' "blocked$space<corr>${space}[key=save]"
+      pass "ideographic spaces separate correlation keys in the status grammar"
+      return 0
+    fi
+  done < <(locale -a)
+  printf 'ok - no locale classifies ideographic space as whitespace # SKIP\n'
 }
 
 test_non_utf8_correction_vetoes_save_receipt() {
@@ -1606,13 +1740,13 @@ test_non_utf8_correction_vetoes_save_receipt() {
   utf8_locale=$(locale -a | awk 'tolower($0) ~ /utf-?8$/ { print; exit }')
   LC_ALL="${utf8_locale:-C}" assert_persist_answer_stops_local blocked \
     $'one record was never written: caf\351' \
-    'it answered that its open work is not saved' 'a non-UTF-8 correction' with-receipt
+    'its answer did not confirm that its open work is saved' 'a non-UTF-8 correction' with-receipt
   pass "a non-UTF-8 correction vetoes an earlier save receipt"
 }
 
 test_incomplete_save_evidence_stops_restart() {
   local mode dir out rc expected
-  for mode in unterminated scan-error; do
+  for mode in unterminated torn-unrelated-after-save scan-error; do
     dir=$(new_case "$mode")
     add_local_mate "$dir" sm1
     cat > "$dir/fake/on-doorbell" <<'SH'
@@ -1621,9 +1755,13 @@ corr=${FM_PENDING_REPLY_EXISTING_CORR:-}
 [ -n "$corr" ] || exit 0
 status="${FM_FAKE_DIR%/fake}/home/state/sm1.status"
 printf 'done [corr=%s]: Saved all open work.' "$corr" >> "$status"
-if [ "$FM_FAKE_SAVE_MODE" = scan-error ]; then
-  printf '\nblocked [corr=%s]: one record was never written\n' "$corr" >> "$status"
-fi
+case "$FM_FAKE_SAVE_MODE" in
+  torn-unrelated-after-save)
+    printf '\ndone [corr=ffffffffffffffff]: Audit complete. Correction for save request corr=%s: one record was unwritten.' \
+      "$corr" >> "$status"
+    ;;
+  scan-error) printf '\nblocked [corr=%s]: one record was never written\n' "$corr" >> "$status" ;;
+esac
 SH
     chmod +x "$dir/fake/on-doorbell"
 
@@ -1631,7 +1769,7 @@ SH
       cat > "$dir/fakebin/grep" <<'SH'
 #!/usr/bin/env bash
 case "${1:-}:${3:-}" in
-  -aF:corr=*)
+  -aE:*corr=*)
     head -1 "${FM_FAKE_DIR%/fake}/home/state/sm1.status"
     exit 2
     ;;
@@ -1651,7 +1789,12 @@ SH
         "the status file must contain the correction hidden by the scan error"
     else
       [ "$(tail -c 1 "$dir/home/state/sm1.status")" = . ] \
-        || fail "the partial receipt fixture must end before a newline"
+        || fail "the partial status fixture must end before a newline"
+      if [ "$mode" = torn-unrelated-after-save ]; then
+        assert_contains "$(head -1 "$dir/home/state/sm1.status")" ']: Saved all open work.' \
+          "the fragment must follow a complete save receipt"
+        assert_contains "$out" 'one record was unwritten' "the stop must report the truncated correction"
+      fi
     fi
     expect_code 3 "$rc" "$mode save evidence must not release the restart"$'\n'"$out"
     if [ "$mode" = scan-error ]; then
@@ -1686,9 +1829,27 @@ corr=${FM_PENDING_REPLY_EXISTING_CORR:-}
 [ -n "$corr" ] || exit 0
 printf '[key=save] blocked corr=%s: still writing\n' "$corr" \
   >> "$(cat "$FM_FAKE_DIR/answer-status")"
+printf 'blocked [corr=ffffffffffffffff]: [corr=%s] another request is blocked\n' "$corr" \
+  >> "$(cat "$FM_FAKE_DIR/answer-status")"
+printf 'blocked [corr=ffffffffffffffff] [source=retry[corr=%s]]: another request is blocked\n' "$corr" \
+  >> "$(cat "$FM_FAKE_DIR/answer-status")"
+printf 'blocked: the audit is blocked; the save request is corr=%s\n' "$corr" \
+  >> "$(cat "$FM_FAKE_DIR/answer-status")"
+printf 'blocked corr=ffffffffffffffff: [key=audit] corr=%s is a separate request\n' "$corr" \
+  >> "$(cat "$FM_FAKE_DIR/answer-status")"
+printf 'blocked [key=audit]: [key=save] [corr=%s] is a separate request\n' "$corr" \
+  >> "$(cat "$FM_FAKE_DIR/answer-status")"
+printf 'blocked [source=retry [corr=ffffffffffffffff]: audit stalled while save [corr=%s] runs separately\n' "$corr" \
+  >> "$(cat "$FM_FAKE_DIR/answer-status")"
+printf 'done [corr=ffffffffffffffff]: Audit complete. Save request corr=%s was mentioned.\n' "$corr" \
+  >> "$(cat "$FM_FAKE_DIR/answer-status")"
+printf 'done [corr=%s]: Saved all open work.\n' "$corr" "$corr" \
+  >> "$(cat "$FM_FAKE_DIR/answer-status")"
+printf 'done [corr=ffffffffffffffff]: Audit complete.\n' \
+  >> "$(cat "$FM_FAKE_DIR/answer-status")"
 printf 'blocked [corr=%s]: a different correlation\n' "$(printf '%s' "$corr" | tr 'a-f' 'A-F')" \
   >> "$(cat "$FM_FAKE_DIR/answer-status")"
-printf 'blocked [corr=ffffffffffffffff]: [corr=%s] another request is blocked\n' "$corr" \
+printf 'blocked: a different correlation in prose (_corr=%s0_)\n' "$corr" \
   >> "$(cat "$FM_FAKE_DIR/answer-status")"
 SH
   chmod +x "$dir/fake/on-doorbell"
@@ -1701,10 +1862,22 @@ SH
     "the case-changed reply must be present on the parent channel"
   assert_grep 'blocked [corr=ffffffffffffffff]: [corr=abcdef0123456789]' "$dir/home/state/sm1.status" \
     "the reply with conflicting header and note correlations must be present on the parent channel"
-  expect_code 0 "$rc" "only a reply with the issued correlation and a leading verb can veto the receipt"$'\n'"$out"
+  assert_grep 'blocked [corr=ffffffffffffffff] [source=retry[corr=abcdef0123456789]]' \
+    "$dir/home/state/sm1.status" "the reply with a nested correlation must reach the parent channel"
+  assert_grep 'blocked: the audit is blocked; the save request is corr=abcdef0123456789' \
+    "$dir/home/state/sm1.status" "the reply with a prose mention must reach the parent channel"
+  assert_grep 'blocked corr=ffffffffffffffff: [key=audit] corr=abcdef0123456789' \
+    "$dir/home/state/sm1.status" "the reply with conflicting bare keys must reach the parent channel"
+  assert_grep 'audit stalled while save [corr=abcdef0123456789] runs separately' \
+    "$dir/home/state/sm1.status" "an unclosed audit header must leave the save mention in the note"
+  assert_grep '_corr=abcdef01234567890_' "$dir/home/state/sm1.status" \
+    "the reply with a longer Markdown-delimited key must reach the parent channel"
+  assert_grep 'Audit complete. Save request corr=abcdef0123456789 was mentioned.' "$dir/home/state/sm1.status" \
+    "the unrelated success must mention the exact save key"
+  expect_code 0 "$rc" "earlier unrelated lines and later different correlations must allow the restart"$'\n'"$out"
   assert_contains "$out" 'restarted: sm1' "the pass must report the restart"
   assert_grep '/exit' "$dir/fake/submitted" "the mate must receive the exit command"
-  pass "tag-first and differently correlated replies do not veto a save receipt"
+  pass "earlier unrelated lines and later different correlations leave the save receipt valid"
 }
 
 test_operator_close_does_not_count_as_a_save_reply() {
@@ -1731,6 +1904,125 @@ SH
   ! grep -Eq '^/(exit|quit)$' "$dir/fake/literal" \
     || fail "an operator close released the restart"
   pass "an operator closure leaves the save request unanswered at the restart gate"
+}
+
+test_parent_bookkeeping_does_not_veto_save_receipt() {
+  local dir out rc status
+  dir=$(new_case save-with-parent-bookkeeping)
+  add_local_mate "$dir" sm1
+  status="$dir/home/state/sm1.status"
+  printf 'needs-decision [key=audit]: can the audit proceed?\n' > "$status"
+  cat > "$dir/fake/on-doorbell" <<'SH'
+#!/usr/bin/env bash
+set -eu
+corr=${FM_PENDING_REPLY_EXISTING_CORR:-}
+[ -n "$corr" ] || exit 0
+unset FM_PENDING_REPLY_EXISTING_CORR
+status="$FM_STATE_OVERRIDE/sm1.status"
+printf 'done [corr=%s]: Saved all open work.\n' "$corr" >> "$status"
+"$FM_FAKE_ROOT/bin/fm-send.sh" sm1 --resolve-key audit "Proceed after save request corr=$corr." \
+  > "$FM_FAKE_DIR/audit-send.log" 2>&1
+printf 'blocked [key=pending-reply-ffffffffffffffff]: pending-reply-delivery-unknown: task=sm1 pending-reply-id=ffffffffffffffff request=Check save request corr=%s\n' \
+  "$corr" >> "$status"
+SH
+  chmod +x "$dir/fake/on-doorbell"
+
+  out=$(FM_FAKE_ROOT="$ROOT" run_restart "$dir" sm1); rc=$?
+
+  assert_contains "$(sed -n '2p' "$status")" ']: Saved all open work.' "the mate must have saved first"
+  assert_contains "$(sed -n '3p' "$status")" 'resolved [key=audit]: answered: Proceed after save request corr=' \
+    "fm-send must append the audit answer after the save receipt"
+  assert_contains "$(sed -n '4p' "$status")" 'request=Check save request corr=' \
+    "the parent escalation must also be present after the receipt"
+  expect_code 0 "$rc" "parent bookkeeping must not veto the save receipt"$'\n'"$out"
+  assert_contains "$out" 'restarted: sm1' "the confirmed save must release the restart"
+  pass "parent answers and escalation notices cannot veto a mate's save receipt"
+}
+
+test_repeated_mirrored_correction_vetoes_receipt() {
+  local dir out rc status
+  dir=$(new_case remote-repeated-correction)
+  setup_remote_case "$dir" sm2 mirror-repeated-correction
+  status="$dir/home/state/sm2.status"
+  out=$(FM_FAKE_ROOT="$ROOT" FM_TEST_PERSIST_WAIT=0 run_restart "$dir" sm2); rc=$?
+
+  assert_equals 0 "$(cat "$dir/fake/mirror-done")" "the mirror must commit the batch"
+  assert_equals "$(sed -n '1p' "$status")" "$(sed -n '3p' "$status")" \
+    "both occurrences of the correction must surround the receipt"
+  assert_grep 'has an unwritten record' "$status" "the correction must be mirrored"
+  assert_contains "$(sed -n '2p' "$status")" ']: Saved all open work.' "the receipt must remain between the corrections"
+  expect_code 3 "$rc" "the correction after the receipt must stop the restart"$'\n'"$out"
+  assert_contains "$out" 'has an unwritten record' "the final correction must explain the stop"
+  assert_no_grep 'fm-remote-secondmate-control.sh relaunch' "$dir/ssh.log" "the remote mate still relaunched"
+
+  cp "$status" "$dir/status-before-replay"
+  rm -f "$dir/home/state/remote-replies/sm2.cursor"
+  FM_HOME="$dir/home" FM_STATE_OVERRIDE="$dir/home/state" \
+    "$ROOT/bin/fm-procevent-remote-reply.sh" ingest sm2 "$dir/fake/mirror-result" \
+    || fail "the same range must remain replayable after losing the cursor"
+  cmp -s "$dir/status-before-replay" "$status" || fail "replaying the range duplicated its source occurrences"
+  pass "distinct mirrored occurrences retain their restart order across replay"
+}
+
+test_escalation_preserves_torn_save_blocker() {
+  local mode dir out rc status correction escalation expected
+  for mode in header-after note-head-before colonless-before unrelated-done-after; do
+    dir=$(new_case "save-blocker-$mode")
+    add_local_mate "$dir" sm1
+    status="$dir/home/state/sm1.status"
+    cat > "$dir/fake/on-doorbell" <<'SH'
+#!/usr/bin/env bash
+set -eu
+corr=${FM_PENDING_REPLY_EXISTING_CORR:-}
+[ -n "$corr" ] || exit 0
+. "$FM_FAKE_ROOT/bin/fm-pending-reply-lib.sh"
+status="$FM_STATE_OVERRIDE/sm1.status"
+audit=$(fm_pending_reply_create "$FM_HOME" "$FM_STATE_OVERRIDE" sm1 "Check the audit")
+fm_pending_reply_mark_delivery_unknown "$FM_STATE_OVERRIDE" "$audit"
+receipt="done [corr=$corr]: Saved all open work."
+case "$FM_FAKE_SAVE_MODE" in
+  header-after) printf '%s\nblocked [corr=%s]: one record was never written' "$receipt" "$corr" >> "$status" ;;
+  note-head-before) printf 'blocked: [corr=%s]' "$corr" >> "$status" ;;
+  colonless-before) printf 'blocked [corr=%s]' "$corr" >> "$status" ;;
+  unrelated-done-after)
+    printf '%s\ndone [corr=ffffffffffffffff]: Audit complete. Save correction corr=%s says one record was never written' \
+      "$receipt" "$corr" >> "$status"
+    ;;
+esac
+fm_pending_reply_maybe_escalate "$FM_STATE_OVERRIDE" "$audit"
+case "$FM_FAKE_SAVE_MODE" in
+  *-before) printf '%s\n' "$receipt" >> "$status" ;;
+esac
+SH
+    chmod +x "$dir/fake/on-doorbell"
+
+    out=$(FM_FAKE_ROOT="$ROOT" FM_FAKE_SAVE_MODE="$mode" FM_TEST_PERSIST_WAIT=0 run_restart "$dir" sm1); rc=$?
+
+    if [[ "$mode" == *-before ]]; then
+      correction=$(sed -n '1p' "$status")
+      escalation=$(sed -n '2p' "$status")
+      case "$mode:$correction" in
+        'note-head-before:blocked: [corr='*']') expected='it answered that its open work is not saved' ;;
+        'colonless-before:blocked [corr='*']') expected='its answer did not confirm that its open work is saved' ;;
+        *) fail "the append must preserve the empty blocker for $mode" ;;
+      esac
+      assert_contains "$(sed -n '3p' "$status")" ']: Saved all open work.' \
+        "the mate must send a later save receipt"
+    else
+      correction=$(sed -n '2p' "$status")
+      escalation=$(sed -n '3p' "$status")
+      assert_contains "$correction" 'one record was never written' "the append must preserve the save correction"
+      assert_contains "$out" 'one record was never written' "the restart must report the save correction"
+      expected='its answer did not confirm that its open work is saved'
+    fi
+    assert_not_contains "$correction" 'pending-reply-delivery-unknown' "the escalation must be a separate record"
+    assert_contains "$escalation" 'pending-reply-delivery-unknown:' \
+      "the unrelated escalation must be written after the blocker"
+    expect_code 3 "$rc" "$mode must stop the restart after another append"$'\n'"$out"
+    assert_contains "$out" "$expected" "the restart must report the save verdict"
+    ! grep -Eq '^/(exit|quit)$' "$dir/fake/literal" || fail "the mate received an exit command"
+  done
+  pass "an unrelated escalation preserves the blocker and the restart stops"
 }
 
 test_usage_includes_all_exit_statuses
@@ -1764,14 +2056,21 @@ test_negative_persist_answer_stops_local_restart
 test_unclear_persist_answer_stops_local_restart
 test_negative_persist_answer_stops_remote_restart
 test_remote_blocker_in_same_delta_as_receipt_stops_restart
+test_ambiguous_mirrored_replies_veto_save_receipt
+test_malformed_mirrored_blocker_precedes_receipt
+test_unclosed_local_blocker_precedes_receipt
 test_failed_remote_batch_cannot_release_restart
 test_remote_replay_discards_torn_replies
 test_same_size_remote_reply_releases_next_poll
 test_save_reason_is_terminal_safe
 test_negative_or_unclear_reply_vetoes_save_receipt
 test_non_utf8_correction_vetoes_save_receipt
+test_ideographic_space_correction_vetoes_save_receipt
 test_incomplete_save_evidence_stops_restart
 test_unrelated_headers_do_not_veto_save_receipt
 test_operator_close_does_not_count_as_a_save_reply
+test_parent_bookkeeping_does_not_veto_save_receipt
+test_repeated_mirrored_correction_vetoes_receipt
+test_escalation_preserves_torn_save_blocker
 
 echo "# all fm-secondmate-restart tests passed"

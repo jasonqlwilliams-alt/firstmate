@@ -29,9 +29,9 @@
 # stream, whose ordinary signal-scan announcement is durable, so a fully
 # autohandled capture needs - and gets - no `check` wake of its own. One remote
 # note therefore produces exactly one firstmate wake, through the same signal
-# classification a local secondmate's own status append gets, and a replayed
-# capture whose every line is already mirrored (the at-most-once append) adds
-# no bytes and stays completely quiet. Only a capture autohandle could NOT
+# classification a local secondmate's own status append gets. A replay whose
+# source occurrences are all still recorded in the mirror adds no bytes and
+# stays quiet. Only a capture autohandle could NOT
 # fully apply is published as a `check` wake for the manual handler, and
 # running `handle` on that wake is idempotent.
 #
@@ -40,19 +40,19 @@
 # state/<id>.status, and every parent consumer - the open-decision fold, wake
 # classification, crew-state reconciliation, and pending-reply resolution - reads
 # that one stream. A remote secondmate must present the same model, so ingest
-# mirrors every content-bearing line at most once, omits blank separators, and
-# leaves every semantic judgement to those same shared consumers. Correlation is
-# a per-line property that fm-pending-reply-lib.sh consumes; it is never a gate
-# on the stream. Gating on it here made a remote mate's own progress lines and
-# newly raised decisions - which carry no corr= by contract - unrepresentable,
-# and rejecting one of those lines prevented the cursor from advancing.
+# keeps the order of content-bearing source occurrences, omits blank separators,
+# and leaves every semantic judgement to those same shared consumers.
+# The mirror carries uncorrelated progress and decisions alongside replies.
+# Correlation is evaluated per line by fm-pending-reply-lib.sh. Requiring a
+# key at ingest would block the cursor on ordinary progress and decisions.
 #
 # What remains here is only what crossing a machine boundary genuinely adds:
 #   - cursor continuity and identity (offset plus prefix digest)
 #   - data/*.md pointers fetched through the path-confined remote file reader and
 #     rewritten to their local copies, because the parent cannot read the remote
 #     filesystem
-#   - at-most-once append, because a captured generation can be replayed
+#   - source-occurrence deduplication on replay, so the mirror preserves a
+#     repeated correction after a save receipt
 #   - control-byte normalization, so content-bearing bytes from another machine
 #     cannot make the parent's status file unsafe to read
 #   - the caught-up watermark this channel publishes for
@@ -80,11 +80,8 @@
 # This can acknowledge an old batch after a longer tail replacement commits.
 #
 # Replay repairs a partial record by truncating the parent's live status log in
-# place, so readers already past the fragment can miss the replayed record and a
-# concurrent parent append can be lost.
-# If the parent appends an unrelated status line to a torn mirrored save receipt
-# before replay, the joined line is read as an unclear save and the unrelated
-# line loses its separate record.
+# place, so readers already past the fragment can miss the replayed record and
+# a concurrent writer that bypasses the shared append lock can lose its write.
 # If ingestion fails while fetching a document, a startup or spawn re-arm from
 # the uncommitted cursor can capture an overlapping batch that ingestion
 # rejects, and its wake can remain unacknowledged after the cursor advances
@@ -118,6 +115,8 @@ DOCUMENT_LOCAL_FAILURE=2
 . "$SCRIPT_DIR/fm-secondmate-registry-lib.sh"
 # shellcheck source=bin/fm-pending-reply-lib.sh
 . "$SCRIPT_DIR/fm-pending-reply-lib.sh"
+# shellcheck source=bin/fm-status-append-lib.sh
+. "$SCRIPT_DIR/fm-status-append-lib.sh"
 CURSOR_DIR=$(secondmate_reply_path "$STATE")
 
 die() { printf 'error: %s\n' "$1" >&2; exit 1; }
@@ -341,56 +340,6 @@ normalize_payload() { # <source>
   LC_ALL=C tr '\000-\010\013-\037\177' '?' < "$1"
 }
 
-discard_torn_status_tail() {
-  perl -MFcntl=:DEFAULT,:seek -e '
-    sysopen(my $status, $ARGV[0], O_RDWR | O_NOFOLLOW) or exit 1;
-    -f $status or exit 1;
-    my $end = sysseek($status, 0, SEEK_END);
-    defined($end) or exit 1;
-    my $offset = $end;
-    while ($offset > 0) {
-      my $length = $offset > 4096 ? 4096 : $offset;
-      $offset -= $length;
-      defined(sysseek($status, $offset, SEEK_SET)) or exit 1;
-      my $read = sysread($status, my $bytes, $length);
-      defined($read) && $read == $length or exit 1;
-      my $newline = rindex($bytes, "\n");
-      next if $newline < 0;
-      $offset += $newline + 1;
-      last;
-    }
-    exit 0 if $offset == $end;
-    my @current = stat($status);
-    @current && $current[7] == $end && truncate($status, $offset) && close($status) or exit 1;
-  ' -- "$1"
-}
-
-# The one place a line enters the parent status stream. A captured generation can
-# be replayed, so every append - a mirrored line or an escalation this adapter
-# raises itself - is at most once on exact bytes.
-# Returns 0 appended, 1 already present, 2 the append could not be completed.
-append_status_once() { # <status-file> <line>
-  local file=$1 line=$2 last_byte grep_rc=0
-  if [ -e "$file" ] || [ -L "$file" ]; then
-    [ -f "$file" ] && [ ! -L "$file" ] || return 2
-    if [ -s "$file" ]; then
-      last_byte=$(set -o pipefail; tail -c 1 -- "$file" | LC_ALL=C od -An -tu1) || return 2
-      [ -n "$last_byte" ] || return 2
-      if [ "$last_byte" -ne 10 ]; then
-        discard_torn_status_tail "$file" || return 2
-      fi
-    fi
-    LC_ALL=C grep -aFqx -- "$line" "$file" || grep_rc=$?
-    case "$grep_rc" in
-      0) return 1 ;;
-      1) ;;
-      *) return 2 ;;
-    esac
-  fi
-  printf '%s\n' "$line" >> "$file" || return 2
-  return 0
-}
-
 ingest_cursor_at() { # <offset> <hash>
   [ "$CURSOR_OFFSET" -eq "$1" ] && [ "$CURSOR_HASH" = "$2" ]
 }
@@ -410,6 +359,7 @@ cmd_ingest() (
   local id=${1:-} result=${2:-} seq=${3:-} class blank payload normalized_payload schema path from to from_hash to_hash payload_hash payload_bytes reason
   local actual_bytes actual_hash line doc local_doc rewritten appended=0 lock='' pending status_file tmp
   local fetch_rc append_rc undelivered='' payload_end=$'\034' payload_read=0
+  local occurrences source_offset occurrence
   validate_id "$id"
   [ -f "$result" ] && [ ! -L "$result" ] || die "result file is unavailable or unsafe: $result"
   class=$(classify_result "$result")
@@ -443,6 +393,7 @@ cmd_ingest() (
     || die "cannot normalize remote reply payload"
   if [ "$class" = delta ]; then
     [[ "$normalized_payload" == *$'\n'"$payload_end" ]] || die "delta result has no complete payload"
+    [ "$((10#$to - 10#$from))" -eq "$actual_bytes" ] || die "delta payload does not span its source range"
   fi
   status_file="$STATE/$id.status"
   mkdir -p "$STATE" || die "cannot create parent state directory"
@@ -455,7 +406,7 @@ cmd_ingest() (
   if [ "$class" = continuity-broken ]; then
     line="blocked [key=remote-reply-continuity-$id]: remote reply continuity broke for $id ($reason)"
     append_rc=0
-    append_status_once "$status_file" "$line" || append_rc=$?
+    fm_status_append_record "$status_file" "$line" replay || append_rc=$?
     [ "$append_rc" -ne 2 ] || die "cannot append continuity escalation"
     printf 'continuity-broken: %s (%s)\n' "$id" "$reason"
     return 3
@@ -468,11 +419,22 @@ cmd_ingest() (
     ln -s -- "$to:$to_hash" "$pending" \
       || die "cannot mark remote reply ingest pending for $id"
   fi
+  source_offset=$((10#$CURSOR_OFFSET))
+  if ingest_cursor_at "$to" "$to_hash"; then
+    normalized_payload=$payload_end
+  else
+    occurrences="$CURSOR_DIR/$id.occurrences"
+    if [ -L "$occurrences" ] || ! (umask 077; mkdir -p "$occurrences"); then
+      die "cannot prepare remote reply occurrence records for $id"
+    fi
+  fi
   while IFS= read -r line; do
     if [ "$line" = "$payload_end" ]; then
       payload_read=1
       break
     fi
+    occurrence="$occurrences/$source_offset"
+    source_offset=$((source_offset + $(printf '%s\n' "$line" | LC_ALL=C wc -c)))
     [ -n "$line" ] || continue
     rewritten=$line
     while IFS= read -r doc; do
@@ -493,7 +455,7 @@ cmd_ingest() (
       rewritten=${rewritten//"$doc"/"$local_doc"}
     done < <(printf '%s\n' "$line" | grep -Eo 'data/[A-Za-z0-9._/-]+\.md' | awk '!seen[$0]++')
     append_rc=0
-    append_status_once "$status_file" "$rewritten" || append_rc=$?
+    fm_status_append_record "$status_file" "$rewritten" replay "$occurrence" "$line" || append_rc=$?
     [ "$append_rc" -ne 2 ] || die "cannot append remote reply"
     [ "$append_rc" -ne 0 ] || appended=$((appended + 1))
   done <<< "$normalized_payload"
@@ -501,14 +463,17 @@ cmd_ingest() (
   if [ -n "$undelivered" ]; then
     line="blocked [key=remote-reply-document-$id]: remote documents did not transfer for $id ($undelivered)"
     append_rc=0
-    append_status_once "$status_file" "$line" || append_rc=$?
+    fm_status_append_record "$status_file" "$line" replay || append_rc=$?
     [ "$append_rc" -ne 2 ] || die "cannot append document escalation"
     [ "$append_rc" -ne 0 ] || appended=$((appended + 1))
   fi
   while IFS= read -r corr; do
-    [ -n "$corr" ] || continue
     fm_pending_reply_try_resolve "$STATE" "$corr" "$status_file" >/dev/null 2>&1 || true
-  done < <(grep -Eo 'corr=[A-Fa-f0-9]{16}' <<< "$normalized_payload" | cut -d= -f2- | tr 'A-F' 'a-f' | awk '!seen[$0]++')
+  done < <(
+    while IFS= read -r line; do
+      fm_pending_reply_line_own_corr "$line" "$FM_PENDING_REPLY_LEGACY_SCHEMA"
+    done <<< "$normalized_payload" | awk '!seen[$0]++'
+  )
   if [ -n "$seq" ]; then
     write_ingest_receipt "$id" "$seq" "$result" \
       || die "cannot commit remote reply ingestion receipt"

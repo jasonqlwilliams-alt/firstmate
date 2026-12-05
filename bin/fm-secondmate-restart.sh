@@ -38,29 +38,17 @@
 #      while the reply input appears unchanged. Before reporting a timeout,
 #      the gate checks again without reusing the earlier scan.
 #      On timeout the restart pass leaves settlement and recovery to the
-#      ordinary pending-reply machinery. Shared pending-reply
-#      settlement can treat a correlation mentioned in another reply's note as
-#      an acknowledgement.
+#      ordinary pending-reply machinery.
 #      If a later mirrored batch from the same mate stays incomplete through
 #      the deadline, the restart reports a timeout and omits the save blocker
 #      already recorded.
 #      The gate decides on replies visible during its scan, so a correction
 #      that becomes visible afterward can miss the restart decision.
-#      A correction cut off before its colon can be skipped, allowing a
-#      complete save receipt to release the restart.
-#      If the reply text starts with a correlation token followed immediately
-#      by a colon, as in `blocked: [corr=<id>]: reason`, the correction can
-#      be skipped and an earlier save receipt can still allow restart.
-#      The save matcher recognizes correlation tokens only in the reply header
-#      or at the start of the note, so an earlier save receipt can still allow
-#      restart when a later blocker carries the token only at the end of the
-#      note, as in `blocked: work is unwritten (corr=<id>)`.
 #      Repair of a reply written to a local mate's own status file copies
 #      only the first matching reply to the parent channel, so the gate
 #      cannot see a later correction left in the mate's file.
-#      If a local mate's save receipt is missing only its trailing newline,
-#      the watcher can republish it as a complete receipt that counts as a
-#      saved reply.
+#      See docs/remote-secondmates.md for the limits of save confirmation
+#      when a status write is interrupted.
 #
 # A missing persist answer or an unsupported restart can fall back to the
 # ordinary re-read nudge. For an unconfirmed remote send, the pass reports
