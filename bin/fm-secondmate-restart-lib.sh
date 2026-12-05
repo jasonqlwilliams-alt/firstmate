@@ -65,6 +65,7 @@ FM_SECONDMATE_PERSIST_QUIET_SIGNATURE=""
 fm_secondmate_persist_outcome() {  # <state-dir> <corr_id> [quiet-signature] [locked-cursor-path]
   local state=$1 corr=$2 quiet=${3-} cursor_path=${4-} cursor rec status_file signature
   local replies line note verb reply_corr
+  local unterminated=' [unterminated status line]'
   local save_key_re="(^|[^[:alnum:]])corr=$corr([^[:alnum:]]|$)"
   FM_SECONDMATE_PERSIST_OUTCOME=""
   FM_SECONDMATE_PERSIST_NOTE=""
@@ -94,7 +95,7 @@ fm_secondmate_persist_outcome() {  # <state-dir> <corr_id> [quiet-signature] [lo
   # save receipt.
   if ! replies=$(
     set -o pipefail
-    { cat "$status_file" && printf ' [unterminated status line]\n'; } |
+    { cat "$status_file" && printf '%s\n' "$unterminated"; } |
       { LC_ALL=C grep -aE -e "$save_key_re" || [ "$?" -eq 1 ]; } |
       LC_ALL=C tr '\000' '?'
   ); then
@@ -108,23 +109,26 @@ fm_secondmate_persist_outcome() {  # <state-dir> <corr_id> [quiet-signature] [lo
         FM_SECONDMATE_PERSIST_OUTCOME=saved
         continue
         ;;
+      *"$unterminated") FM_SECONDMATE_PERSIST_OUTCOME=unclear ;;
+      *)
+        fm_pending_reply_line_is_bookkeeping "$line" && continue
+        reply_corr=$(fm_pending_reply_line_own_corr "$line" "$FM_PENDING_REPLY_SCHEMA")
+        verb=$(status_line_verb "$line")
+        if [ "$reply_corr" = "$corr" ]; then
+          case "$verb" in
+            blocked|failed|needs-decision) FM_SECONDMATE_PERSIST_OUTCOME=not-saved ;;
+            *) FM_SECONDMATE_PERSIST_OUTCOME=unclear ;;
+          esac
+        elif [ "$verb" = done ] && [ -n "$reply_corr" ]; then
+          continue
+        elif [ "$FM_SECONDMATE_PERSIST_OUTCOME" = saved ] \
+          || fm_pending_reply_line_has_uncertain_header_corr "$line" "$corr"; then
+          FM_SECONDMATE_PERSIST_OUTCOME=unclear
+        else
+          continue
+        fi
+        ;;
     esac
-    fm_pending_reply_line_is_bookkeeping "$line" && continue
-    reply_corr=$(fm_pending_reply_line_own_corr "$line" "$FM_PENDING_REPLY_SCHEMA")
-    verb=$(status_line_verb "$line")
-    if [ "$reply_corr" = "$corr" ]; then
-      case "$verb" in
-        blocked|failed|needs-decision) FM_SECONDMATE_PERSIST_OUTCOME=not-saved ;;
-        *) FM_SECONDMATE_PERSIST_OUTCOME=unclear ;;
-      esac
-    elif [ "$verb" = done ] && [ -n "$reply_corr" ]; then
-      continue
-    elif [ "$FM_SECONDMATE_PERSIST_OUTCOME" = saved ] \
-      || fm_pending_reply_line_has_uncertain_header_corr "$line" "$corr"; then
-      FM_SECONDMATE_PERSIST_OUTCOME=unclear
-    else
-      continue
-    fi
     note=$(status_line_note "$line")
     FM_SECONDMATE_PERSIST_NOTE=$(printf '%s' "$note" | LC_ALL=C tr '\000-\010\013-\037\177' '?' | LC_ALL=C tr -s '[:space:]' ' ')
     return 0

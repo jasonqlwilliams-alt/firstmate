@@ -322,9 +322,30 @@ _fm_pending_reply_collect_header_corrs() {  # <header> <result-var>
 }
 
 fm_pending_reply_line_has_uncertain_header_corr() {  # <line> <corr_id>
-  local header header_corrs='' target="corr=$2" malformed=0
-  status_line_header "$1" header
-  [ "$header" != "$1" ] || return 1
+  local rest=$1 header='' prefix tail strict_header
+  local header_corrs='' target="corr=$2" malformed=0
+  status_line_header "$1" strict_header
+  [ "$strict_header" != "$1" ] || return 1
+  while :; do
+    prefix=${rest%%:*}
+    prefix=${prefix%%\[*}
+    rest=${rest#"$prefix"}
+    header+=$prefix
+    case "$rest" in
+      :*) break ;;
+      \[*)
+        if _fm_pending_reply_skip_brackets "$rest" tail; then
+          header+=${rest%"$tail"}
+          rest=$tail
+        else
+          header+=${rest%%:*}
+          break
+        fi
+        ;;
+      *) malformed=1; break ;;
+    esac
+  done
+  [ "$header" = "$strict_header" ] || malformed=1
   _fm_pending_reply_collect_header_corrs "$header" header_corrs || malformed=1
   case " $header_corrs " in *" $target "*) ;; *) return 1 ;; esac
   [ "$malformed" -eq 1 ] || [[ "${header_corrs//"$target"/}" == *[![:space:]]* ]] \
@@ -361,7 +382,6 @@ fm_pending_reply_line_is_bookkeeping() {  # <line>
         && _fm_is_pending_reply_escalation_note "$note"
       ;;
     done:child-outcome-*|failed:child-outcome-*) [[ "$note" == 'child '*' '"$verb"': '* ]] ;;
-    done:inactive-outcome-*|failed:inactive-outcome-*) [[ "$note" == 'inactive terminal child='* ]] ;;
     needs-decision:captain-hold-*|resolved:captain-hold-*) [[ "$note" == 'captain hold '*': '* ]] ;;
     *) return 1 ;;
   esac

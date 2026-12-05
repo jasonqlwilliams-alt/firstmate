@@ -681,6 +681,7 @@ case "${rargs[1]:-}" in
       case "$FM_FAKE_SSH_MODE" in
         mirror-ambiguous-*) blocker="${FM_FAKE_SSH_MODE#mirror-ambiguous-} [corr=ffffffffffffffff] [$corr]:" ;;
         mirror-malformed-first) blocker="blocked [$corr] [source=retry:2]:" ;;
+        mirror-malformed-source-key) blocker="blocked [source=retry:2] [$corr]:" ;;
         mirror-malformed-key) blocker="blocked [key=save backlog] [$corr]:" ;;
         mirror-malformed-note-key) blocker="blocked [$corr]: [key=save backlog]" ;;
       esac
@@ -1517,7 +1518,7 @@ test_ambiguous_mirrored_replies_veto_save_receipt() {
 
 test_malformed_mirrored_blocker_precedes_receipt() {
   local dir out rc status mode
-  for mode in mirror-malformed-first mirror-malformed-key mirror-malformed-note-key; do
+  for mode in mirror-malformed-first mirror-malformed-source-key mirror-malformed-key mirror-malformed-note-key; do
     dir=$(new_case "$mode")
     setup_remote_case "$dir" sm2 "$mode"
     out=$(FM_FAKE_ROOT="$ROOT" FM_TEST_PERSIST_WAIT=0 run_restart "$dir" sm2); rc=$?
@@ -1713,7 +1714,7 @@ test_non_utf8_correction_vetoes_save_receipt() {
 
 test_incomplete_save_evidence_stops_restart() {
   local mode dir out rc expected
-  for mode in unterminated scan-error; do
+  for mode in unterminated torn-unrelated-after-save scan-error; do
     dir=$(new_case "$mode")
     add_local_mate "$dir" sm1
     cat > "$dir/fake/on-doorbell" <<'SH'
@@ -1722,9 +1723,13 @@ corr=${FM_PENDING_REPLY_EXISTING_CORR:-}
 [ -n "$corr" ] || exit 0
 status="${FM_FAKE_DIR%/fake}/home/state/sm1.status"
 printf 'done [corr=%s]: Saved all open work.' "$corr" >> "$status"
-if [ "$FM_FAKE_SAVE_MODE" = scan-error ]; then
-  printf '\nblocked [corr=%s]: one record was never written\n' "$corr" >> "$status"
-fi
+case "$FM_FAKE_SAVE_MODE" in
+  torn-unrelated-after-save)
+    printf '\ndone [corr=ffffffffffffffff]: Audit complete. Correction for save request corr=%s: one record was unwritten.' \
+      "$corr" >> "$status"
+    ;;
+  scan-error) printf '\nblocked [corr=%s]: one record was never written\n' "$corr" >> "$status" ;;
+esac
 SH
     chmod +x "$dir/fake/on-doorbell"
 
@@ -1752,7 +1757,12 @@ SH
         "the status file must contain the correction hidden by the scan error"
     else
       [ "$(tail -c 1 "$dir/home/state/sm1.status")" = . ] \
-        || fail "the partial receipt fixture must end before a newline"
+        || fail "the partial status fixture must end before a newline"
+      if [ "$mode" = torn-unrelated-after-save ]; then
+        assert_contains "$(head -1 "$dir/home/state/sm1.status")" ']: Saved all open work.' \
+          "the fragment must follow a complete save receipt"
+        assert_contains "$out" 'one record was unwritten' "the stop must report the truncated correction"
+      fi
     fi
     expect_code 3 "$rc" "$mode save evidence must not release the restart"$'\n'"$out"
     if [ "$mode" = scan-error ]; then
