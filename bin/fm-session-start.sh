@@ -901,24 +901,25 @@ subsection "Work under way (state/*.meta)"
 META_FOUND=0
 for meta in "$STATE"/*.meta; do
   [ -f "$meta" ] || continue
-  { selected_meta=$(<"$meta"); } 2>/dev/null || continue
+  selected_endpoint=$(fm_backend_endpoint_incarnation "$meta") || selected_endpoint=
   META_FOUND=1
   id=${meta##*/}
   id=${id%.meta}
   window=$(fm_meta_get "$meta" window)
   target=$(fm_backend_target_of_meta "$meta")
   backend=$(fm_backend_of_meta "$meta")
+  printf '\n--- %s ---\n' "$id"
+  cat "$meta"
+
   parked=0
   if [ -n "$window" ] && fm_backend_endpoint_parked_retained "$meta" "$STATE"; then
     parked=1
   fi
-  printf '\n--- %s ---\n' "$id"
-  cat "$meta"
-
-  if ! fm_meta_matches "$meta" "$selected_meta"; then
-    printf 'endpoint: unknown (task generation changed during digest)\n'
-  elif [ -z "$window" ]; then
+  current_endpoint=$(fm_backend_endpoint_incarnation "$meta") || current_endpoint=
+  if [ -z "$window" ]; then
     printf 'endpoint: unknown (no window recorded)\n'
+  elif [ -z "$selected_endpoint" ] || [ "$current_endpoint" != "$selected_endpoint" ]; then
+    printf 'endpoint: unknown (task generation changed during digest)\n'
   elif [ "$parked" = 1 ]; then
     printf 'endpoint: parked, copy retained (backend=%s window=%s)\n' "$backend" "$window"
   elif FM_BACKEND_HERDR_ENDPOINT_META="$meta" fm_backend_target_exists "$backend" "${target:-$window}" "fm-$id"; then

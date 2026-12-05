@@ -335,8 +335,8 @@ last_nonempty_line() {  # <file>
 # A local crew-state read is bounded so one slow child cannot extend this
 # snapshot without limit. Remote secondmate endpoint liveness is never read here.
 # A local read that hits the bound folds to state unknown.
-crew_state_json() {  # <id> <captured-meta> <captured-status> <parked>
-  local id=$1 captured_meta=$2 captured_status=$3 parked=$4 raw rest state source detail sep
+crew_state_json() {  # <id> <captured-meta> <captured-status>
+  local id=$1 captured_meta=$2 captured_status=$3 raw rest state source detail sep
   raw=$(
     fm_run_timed "$FM_SNAPSHOT_CREW_STATE_TIMEOUT" \
       env FM_ROOT_OVERRIDE="$FM_ROOT" \
@@ -344,7 +344,6 @@ crew_state_json() {  # <id> <captured-meta> <captured-status> <parked>
       FM_STATE_OVERRIDE="$STATE" \
       FM_CREW_STATE_META_OVERRIDE="$captured_meta" \
       FM_CREW_STATE_STATUS_OVERRIDE="$captured_status" \
-      FM_CREW_STATE_PARKED_OVERRIDE="$parked" \
       FM_DATA_OVERRIDE="$DATA" \
       FM_PROJECTS_OVERRIDE="$PROJECTS" \
       FM_CONFIG_OVERRIDE="$CONFIG" \
@@ -622,16 +621,16 @@ snapshot_mark_optional_present() {  # <source> <destination>
 }
 
 snapshot_task_generation_is_current() {  # <captured-meta> <id>
-  local captured_meta=$1 id=$2 current_meta captured_gen current_gen captured_contents current_contents
+  local captured_meta=$1 id=$2 current_meta captured_gen current_gen captured_endpoint captured_contents current_contents
   current_meta="$STATE/$id.meta"
   [ -f "$current_meta" ] || return 1
   captured_gen=$(meta_value "$captured_meta" spawn_gen)
   if [ -n "$captured_gen" ]; then
     current_gen=$(meta_value "$current_meta" spawn_gen)
     [ "$current_gen" = "$captured_gen" ]
+  elif captured_endpoint=$(fm_backend_endpoint_incarnation "$captured_meta"); then
+    [ "$(fm_backend_endpoint_incarnation "$current_meta")" = "$captured_endpoint" ]
   else
-    # Legacy metadata has no generation token. Exact equality is the strongest
-    # available identity check and still detects ordinary teardown/relaunches.
     captured_contents=$(<"$captured_meta") || return 1
     current_contents=$(<"$current_meta") || return 1
     [ "$current_contents" = "$captured_contents" ]
@@ -641,7 +640,7 @@ snapshot_task_generation_is_current() {  # <captured-meta> <id>
 prefetch_task_observations() {  # <meta> <id>
   local meta=$1 id=$2 remote_host current_file endpoint_file current_pid='' current_rc=0
   local status_log status_capture report_path report_capture
-  local kind backend target parked=0 endpoint_exists=null agent_alive=not_checked generation_current=1
+  local kind backend target endpoint_exists=null agent_alive=not_checked generation_current=1
   remote_host=$(meta_value "$meta" remote_host)
   current_file="$SNAPSHOT_TASK_DIR/$id.json"
   endpoint_file="$SNAPSHOT_TASK_DIR/$id.endpoint"
@@ -652,9 +651,6 @@ prefetch_task_observations() {  # <meta> <id>
 
   snapshot_task_generation_is_current "$meta" "$id" || generation_current=0
   if [ "$generation_current" = 1 ]; then
-    if [ -z "$remote_host" ] && fm_backend_endpoint_parked_retained "$meta" "$STATE"; then
-      parked=1
-    fi
     snapshot_capture_optional "$status_log" "$status_capture" || current_rc=1
     snapshot_mark_optional_present "$report_path" "$report_capture" || current_rc=1
   fi
@@ -667,9 +663,9 @@ prefetch_task_observations() {  # <meta> <id>
     kind=$(meta_value "$meta" kind)
     backend=$(fm_backend_of_meta "$meta")
     target=$(fm_backend_target_of_meta "$meta")
-    crew_state_json "$id" "$meta" "$status_capture" "$parked" > "$current_file" &
+    crew_state_json "$id" "$meta" "$status_capture" > "$current_file" &
     current_pid=$!
-    if [ -n "$target" ] && [ "$parked" = 0 ] && ! fm_backend_endpoint_parked_retained "$meta" "$STATE" \
+    if [ -n "$target" ] && ! fm_backend_endpoint_parked_retained "$meta" "$STATE" \
       && snapshot_task_generation_is_current "$meta" "$id"; then
       if FM_BACKEND_HERDR_ENDPOINT_META="$meta" fm_backend_target_exists "$backend" "$target" "fm-$id" >/dev/null 2>&1; then
         endpoint_exists=true
@@ -678,7 +674,7 @@ prefetch_task_observations() {  # <meta> <id>
       else
         endpoint_exists=false
       fi
-      if [ "$kind" = secondmate ] && snapshot_task_generation_is_current "$meta" "$id"; then
+      if [ "$kind" = secondmate ]; then
         agent_alive=$(FM_BACKEND_HERDR_ENDPOINT_META="$meta" fm_backend_agent_alive "$backend" "$target" 2>/dev/null || printf unknown)
       fi
     fi

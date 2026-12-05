@@ -360,11 +360,6 @@ fm_meta_get() {  # <meta-file> <key>
   printf '%s' "$value"
 }
 
-fm_meta_matches() {  # <meta-file> <selected-contents>
-  local current
-  { current=$(<"$1"); } 2>/dev/null && [ "$current" = "$2" ]
-}
-
 # fm_backend_of_meta: the backend recorded in <meta-file>, defaulting to
 # `tmux` when the field is absent - the P1 compatibility contract.
 fm_backend_of_meta() {  # <meta-file>

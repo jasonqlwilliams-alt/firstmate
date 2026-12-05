@@ -146,7 +146,7 @@ emit() {  # <state> <source> [detail]
 # --- meta resolution --------------------------------------------------------
 
 [ -f "$META" ] || emit unknown none "no metadata for $ID"
-{ SELECTED_META=$(<"$META"); } 2>/dev/null || emit unknown none "no readable metadata for $ID"
+SELECTED_ENDPOINT=$(fm_backend_endpoint_incarnation "$META") || SELECTED_ENDPOINT=
 
 meta_value() {  # <key>
   grep "^$1=" "$META" 2>/dev/null | tail -1 | cut -d= -f2- || true
@@ -243,17 +243,14 @@ fi
 TASK_BACKEND=$(fm_backend_of_meta "$META")
 BACKEND_TARGET=$(fm_backend_target_of_meta "$META")
 EXPECTED_LABEL="fm-$ID"
-ENDPOINT_PARKED=0
-if { [ -n "${FM_CREW_STATE_META_OVERRIDE:-}" ] && [ "${FM_CREW_STATE_PARKED_OVERRIDE:-0}" = 1 ]; } \
-  || fm_backend_endpoint_parked_retained "$META" "$STATE"; then
-  ENDPOINT_PARKED=1
-fi
 require_current_endpoint() {
-  local parked=$ENDPOINT_PARKED
-  if [ "$parked" = 0 ] && fm_backend_endpoint_parked_retained "$META" "$STATE"; then
+  local parked=0 current
+  if fm_backend_endpoint_parked_retained "$META" "$STATE"; then
     parked=1
   fi
-  fm_meta_matches "$LIVE_META" "$SELECTED_META" || emit unknown none "task generation changed during state read"
+  current=$(fm_backend_endpoint_incarnation "$LIVE_META") || current=
+  [ -n "$SELECTED_ENDPOINT" ] && [ "$current" = "$SELECTED_ENDPOINT" ] \
+    || emit unknown none "task generation changed during state read"
   [ "$parked" = 0 ] || emit unknown none "endpoint parked, copy retained"
 }
 pane_readable() {  # <target>
@@ -813,8 +810,8 @@ fi
 # both classifier-backed backends (tmux and herdr) - and every death-class
 # verdict reports unknown rather than trusting a possibly-stale status log as
 # the current state.
-require_current_endpoint
 [ -n "$BACKEND_TARGET" ] || emit unknown none "no backend target recorded"
+require_current_endpoint
 if ! pane_readable "$BACKEND_TARGET"; then
   # A failed probe is not itself evidence the pane is gone: the herdr CLI can
   # error or stall under load, and tmux can fail to be executed at all (a

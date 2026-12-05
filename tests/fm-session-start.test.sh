@@ -1374,7 +1374,7 @@ EOF
 }
 
 test_endpoint_liveness_parked_retained() {
-  local rec root home fakebin out id base_without_tmux
+  local rec root home fakebin out id base_without_tmux pr_fakebin real_cat
   rec=$(new_world liveness-parked)
   IFS='|' read -r root home fakebin <<EOF
 $rec
@@ -1428,6 +1428,35 @@ SH
     "startup lost the park mark without scratch space"
   assert_contains "$out" "endpoint: dead (backend=tmux window=fm-sess:dead-window)" \
     "startup lost the unmarked dead verdict without scratch space"
+
+  pr_fakebin="$root/pr-fakebin"
+  mkdir "$pr_fakebin"
+  real_cat=$(PATH="$BASE_PATH" command -v cat) || fail "cat is unavailable for the PR update fixture"
+  cat > "$pr_fakebin/cat" <<'SH'
+#!/usr/bin/env bash
+case "${1:-}" in
+  "$FM_TEST_PR_STATE/mate.meta"|"$FM_TEST_PR_STATE/task-dead.meta")
+    if [ -f "$1.pr-update" ]; then
+      "$FM_TEST_REAL_CAT" "$@" && mv -- "$1.pr-update" "$1"
+      exit $?
+    fi
+    ;;
+esac
+exec "$FM_TEST_REAL_CAT" "$@"
+SH
+  chmod +x "$pr_fakebin/cat"
+  for id in mate task-dead; do
+    { cat "$home/state/$id.meta"; printf 'pr=https://github.com/example/repo/pull/1\npr_head=abc123\n'; } \
+      > "$home/state/$id.meta.pr-update"
+  done
+  out=$(FM_TEST_REAL_CAT="$real_cat" FM_TEST_PR_STATE="$home/state" \
+    run_session_start "$home" "$root" "$pr_fakebin:$fakebin:$BASE_PATH")
+  assert_absent "$home/state/mate.meta.pr-update" "the marked task's PR update was not published during the digest"
+  assert_absent "$home/state/task-dead.meta.pr-update" "the unmarked task's PR update was not published during the digest"
+  assert_contains "$out" "endpoint: parked, copy retained (backend=tmux window=fm-sess:fm-mate)" \
+    "a PR update hid the mark for the same endpoint generation"
+  assert_contains "$out" "endpoint: dead (backend=tmux window=fm-sess:dead-window)" \
+    "a PR update hid the missing verdict for the same endpoint generation"
 
   # Another home's worker can reuse the exact window name in a shared session.
   # The current mark stays authoritative and the digest never reads that
@@ -1638,11 +1667,12 @@ SH
     || fail "could not mark the ship before relaunch"
   fm_write_meta "$meta.next" 'window=park-test:p-new' 'kind=ship' 'backend=herdr' \
     'herdr_terminal_id=term-new' 'spawn_gen=spawn-new' "worktree=$worktree"
+  { cat "$meta"; printf 'pr=https://github.com/example/repo/pull/1\npr_head=abc123\n'; } > "$meta.pr-update"
   cat > "$fakebin/no-mistakes" <<'SH'
 #!/usr/bin/env bash
 if [ "$*" = 'axi status' ]; then
-  if [ -n "${FM_TEST_RELAUNCH_META:-}" ]; then
-    mv -- "$FM_TEST_RELAUNCH_META.next" "$FM_TEST_RELAUNCH_META" &&
+  if [ -n "${FM_TEST_REPLACEMENT_META:-}" ]; then
+    mv -- "$FM_TEST_REPLACEMENT_META" "$FM_TEST_LIVE_META" &&
       "$FM_TEST_CLEAR_PARK_BIN" task-relaunch clear >/dev/null
   else
     printf 'branch: main\nhead: %s\nstatus: running\n' "$(git rev-parse HEAD)"
@@ -1658,7 +1688,21 @@ SH
     "the parked ship lost its authoritative run state without scratch space"
   [ ! -s "$log" ] || fail "the authoritative run read probed a parked endpoint: $(cat "$log")"
 
-  out=$(FM_TEST_HERDR_REUSED=1 FM_TEST_HERDR_PROBE_LOG="$log" FM_TEST_RELAUNCH_META="$meta" \
+  out=$(FM_TEST_HERDR_REUSED=1 FM_TEST_HERDR_PROBE_LOG="$log" FM_TEST_LIVE_META="$meta" \
+    FM_TEST_REPLACEMENT_META="$meta.pr-update" FM_TEST_CLEAR_PARK_BIN="$ROOT/bin/fm-park-retained.sh" \
+    PATH="$fakebin:$BASE_PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" \
+    "$ROOT/bin/fm-crew-state.sh" task-relaunch)
+  assert_absent "$meta.pr-update" "the pipeline lookup did not publish the same-generation PR update"
+  assert_absent "$home/state/task-relaunch.parked-retained" "the pipeline lookup did not clear the same-generation mark"
+  assert_contains "$out" 'state: unknown · source: none · backend target gone: park-test:p-reused' \
+    "clearing the mark and publishing a PR hid the ordinary endpoint verdict"
+
+  PATH="$fakebin:$BASE_PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" \
+    "$ROOT/bin/fm-park-retained.sh" task-relaunch mark >/dev/null \
+    || fail "could not mark the updated ship before relaunch"
+  : > "$log"
+  out=$(FM_TEST_HERDR_REUSED=1 FM_TEST_HERDR_PROBE_LOG="$log" FM_TEST_LIVE_META="$meta" \
+    FM_TEST_REPLACEMENT_META="$meta.next" \
     FM_TEST_CLEAR_PARK_BIN="$ROOT/bin/fm-park-retained.sh" \
     PATH="$fakebin:$BASE_PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" \
     "$ROOT/bin/fm-crew-state.sh" task-relaunch)
