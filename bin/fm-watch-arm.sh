@@ -464,7 +464,7 @@ cleanup_child() {
 # shellcheck disable=SC2329 # Invoked indirectly by the signal traps below.
 handle_arm_signal() {
   local signal=$1 rc=$2
-  trap - HUP TERM INT
+  trap '' HUP TERM INT
   if [ -n "$child" ] && fm_pid_alive "$child"; then
     kill -TERM "$child" 2>/dev/null || true
     wait "$child" 2>/dev/null || true
@@ -489,7 +489,6 @@ else
 fi
 child=$!
 cycle_begin "$child" started "$(fm_pid_identity "$child" 2>/dev/null || true)"
-child_done=0
 
 owned_child_finished() {
   local rc=$1 signal reason_type status
@@ -550,39 +549,32 @@ owned_child_finished() {
 # date(1) exposes whole seconds. Keep the configured confirmation budget from
 # collapsing when startup begins just before the next second boundary.
 deadline=$(( $(date +%s) + CONFIRM_TIMEOUT + 1 ))
-fm_session_mutation_release
 while :; do
-  if healthy_watcher; then
-    if [ "$HEALTHY_PID" = "$child" ]; then
-      cycle_refresh_lock_before
-      if ! handling_generation=$(handling_successor_generation); then
-        cleanup_child
-        wait "$child" 2>/dev/null || true
-        cycle_log_append 1 none handling-handoff-failed none
-        echo "watcher: FAILED - established successor could not inspect handling state"
-        exit 1
-      fi
-      cycle_mark_predecessor_successor "started:$child"
-      if [ -n "$handling_generation" ]; then
-        echo "watcher: started pid=$child (beacon fresh) recovery-generation=$handling_generation"
-      else
-        echo "watcher: started pid=$child (beacon fresh)"
-      fi
-      wait "$child"
-      rc=$?
-      owned_child_finished "$rc"
-      exit $?
+  if healthy_watcher && [ "$HEALTHY_PID" = "$child" ]; then
+    cycle_refresh_lock_before
+    if ! handling_generation=$(handling_successor_generation); then
+      cleanup_child
+      wait "$child" 2>/dev/null || true
+      cycle_log_append 1 none handling-handoff-failed none
+      echo "watcher: FAILED - established successor could not inspect handling state"
+      exit 1
     fi
-    # Another watcher won the singleton; our child stood down.
+    cycle_mark_predecessor_successor "started:$child"
+    fm_session_mutation_release
+    if [ -n "$handling_generation" ]; then
+      echo "watcher: started pid=$child (beacon fresh) recovery-generation=$handling_generation"
+    else
+      echo "watcher: started pid=$child (beacon fresh)"
+    fi
     wait "$child"
     rc=$?
     owned_child_finished "$rc"
     exit $?
   fi
-  if [ "$child_done" -eq 0 ] && ! fm_pid_alive "$child"; then
+  if ! fm_pid_alive "$child"; then
     wait "$child"
     rc=$?
-    child_done=1
+    fm_session_mutation_release
     owned_child_finished "$rc"
     exit $?
   fi
@@ -590,7 +582,6 @@ while :; do
   sleep 0.2
 done
 
-trap - HUP TERM INT
 print_watch_output "$child_out"
 cleanup_child
 wait "$child" 2>/dev/null

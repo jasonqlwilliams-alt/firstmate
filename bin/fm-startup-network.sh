@@ -487,7 +487,7 @@ lock_unchanged() {  # <lock-pid> <owner-generation>
 
 # The claim holder bounds the sweep itself, so no deadline can end the holder
 # while a sweep descendant still runs. A startup-only sweep is reaped when it
-# ends; a continuing sweep is reaped only at its deadline or on interruption.
+# ends; a continuing sweep is reaped on timeout or interruption.
 run_sweeps() {  # <lock-pid> <owner-generation> <sweep-budget>
   local lock_pid=$1 lock_generation=$2 budget=$3 claim="$STATE/.lock.acquire" kind
   local deadline=$3 reap_mode=() began=$SECONDS

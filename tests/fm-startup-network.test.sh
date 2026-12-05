@@ -1231,7 +1231,7 @@ test_summary_publishes_before_a_sweep_exhausts_its_deadline
 # mutating after the claim can be reclaimed. A sweep that finishes on its own
 # leaves the servers it started alone.
 test_continuing_sweep_cannot_outlive_its_claim() {
-  local rec home root log daemon
+  local rec home root log daemon deadline summary_sleep
   rec=$(new_world continuing-sweep-claim)
   IFS='|' read -r home root log <<< "$rec"
   mkdir -p "$home/config"
@@ -1249,13 +1249,17 @@ sleep "${FM_FAKE_SUMMARY_SLEEP:-0}"
 SH
   cat > "$root/bin/fm-bootstrap.sh" <<'SH'
 #!/bin/bash
-# A clone-refresh stand-in that mutates after a pause, recording whether the
-# claim-holding worker was still alive when it did.
+if [ "${FM_FAKE_CLONE_REFRESH:-0}" = 1 ]; then
+  set -m
+  sleep 30 </dev/null >/dev/null 2>&1 &
+  printf '%s\n' "$!" > "$FM_HOME/refresh-pid"
+  wait "$!"
+  exit $?
+fi
 if [ -n "${FM_FAKE_DAEMON:-}" ]; then
   sleep 30 </dev/null >/dev/null 2>&1 &
   printf '%s\n' "$!" > "$FM_HOME/daemon-pid"
 fi
-sleep "${FM_FAKE_REFRESH_SLEEP:-0}"
 if kill -0 "${FM_BOOTSTRAP_NETWORK_WORKER_PID:-none}" 2>/dev/null; then
   echo held >> "$FM_HOME/mutations"
 else
@@ -1266,18 +1270,41 @@ SH
   cat > "$home/owner" <<'SH'
 #!/bin/bash
 "$FM_ROOT_OVERRIDE/bin/fm-lock.sh" > /dev/null || exit 1
+if [ "${FM_FAKE_CLONE_REFRESH:-0}" = 1 ]; then
+  "$FM_ROOT_OVERRIDE/bin/fm-startup-network.sh" run --locked 1 &
+  for _ in $(seq 1 200); do
+    [ ! -s "$FM_HOME/refresh-pid" ] || exit 0
+    sleep 0.05
+  done
+  exit 1
+fi
 "$FM_ROOT_OVERRIDE/bin/fm-startup-network.sh" run --locked 1
 SH
   chmod +x "$home/owner"
 
-  FM_HOME="$home" FM_ROOT_OVERRIDE="$root" FM_STARTUP_NETWORK_TIMEOUT=2 FM_HOME_SUMMARY_TIMEOUT=1 \
-    FM_FAKE_SUMMARY_SLEEP=4 FM_FAKE_REFRESH_SLEEP=1.5 \
-    fm_test_run_fixture "$root/bin/fm-session-launch.sh" -- "$home/owner" \
-    || fail 'the continuing launch fixture failed'
-  [ "$(sed -n 's/^state=//p' "$home/state/.startup-network.status")" = timeout ] \
-    || fail 'the sweep did not reach its deadline'
-  sleep 2
-  assert_absent "$home/mutations" 'a sweep descendant mutated after its deadline ended the claim holder'
+  for deadline in inner outer; do
+    summary_sleep=0
+    [ "$deadline" != outer ] || summary_sleep=4
+    rm -f "$home/refresh-pid"
+    FM_HOME="$home" FM_ROOT_OVERRIDE="$root" FM_STARTUP_NETWORK_TIMEOUT=2 FM_HOME_SUMMARY_TIMEOUT=1 \
+      FM_FAKE_SUMMARY_SLEEP="$summary_sleep" FM_FAKE_CLONE_REFRESH=1 \
+      fm_test_run_fixture "$root/bin/fm-session-launch.sh" -- "$home/owner" \
+      || fail "the $deadline timeout launch fixture failed"
+    # shellcheck disable=SC2016
+    FM_HOME="$home" FM_ROOT_OVERRIDE="$root" \
+      fm_test_run_fixture "$root/bin/fm-session-launch.sh" -- bash -ec '
+        "$FM_ROOT_OVERRIDE/bin/fm-lock.sh"
+        refresh_pid=$(cat "$FM_HOME/refresh-pid")
+        state=$(/bin/ps -p "$refresh_pid" -o stat=) || state=
+        case "$state" in
+          ""|Z*|X*) ;;
+          *) kill "$refresh_pid"; exit 1 ;;
+        esac
+      ' || fail "the successor could not acquire a clean claim after the $deadline timeout"
+    run_stage "$home" "$root" wait 15 >/dev/null || fail "the $deadline timeout sweep never settled"
+    [ "$(sed -n 's/^state=//p' "$home/state/.startup-network.status")" = timeout ] \
+      || fail "the sweep did not reach its $deadline timeout"
+  done
 
   FM_HOME="$home" FM_ROOT_OVERRIDE="$root" FM_FAKE_DAEMON=1 \
     fm_test_run_fixture "$root/bin/fm-session-launch.sh" -- "$home/owner" \

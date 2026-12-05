@@ -1172,6 +1172,59 @@ SH
   pass "session lock: unbound recovery holds acquisition through its action and its descendants act within the hold"
 }
 
+test_unbound_watch_arm_holds_claim_until_confirmed() {
+  local home fakebin real_ln arm launcher i
+  home=$(launch_owner_home watch-arm-hold)
+  fakebin=$(fm_fakebin "$home")
+  real_ln=$(command -v ln)
+  cat > "$fakebin/ln" <<'SH'
+#!/bin/bash
+if [ "${3:-}" = "$FM_HOME/state/.watch.lock" ]; then
+  : > "$FM_HOME/watcher-initializing"
+  for _ in $(seq 1 200); do
+    if [ -e "$FM_HOME/allow-watcher" ]; then
+      exec "$FM_REAL_LN" "$@"
+    fi
+    sleep 0.05
+  done
+  exit 1
+fi
+exec "$FM_REAL_LN" "$@"
+SH
+  chmod +x "$fakebin/ln"
+  printf 'manual\n' > "$home/config/backlog-backend"
+  touch "$home/state/home-summary.json"
+  PATH="$fakebin:$PATH" FM_REAL_LN="$real_ln" FM_HOME="$home" FM_ARM_CONFIRM_TIMEOUT=10 \
+    FM_POLL=1 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
+    "$ROOT/bin/fm-watch-arm.sh" > "$home/arm.out" 2>&1 &
+  arm=$!
+  OWNER_RECORD_PIDS="${OWNER_RECORD_PIDS:-} $arm"
+  owner_fixture_wait "$home/watcher-initializing"
+  FM_HOME="$home" FM_BIN="$ROOT/bin" "$ROOT/bin/fm-session-launch.sh" -- bash -ec '
+    : > "$FM_HOME/launch-entered"
+    "$FM_BIN/fm-lock.sh"
+    : > "$FM_HOME/launch-published"
+  ' > "$home/launch.out" 2>&1 &
+  launcher=$!
+  OWNER_RECORD_PIDS="${OWNER_RECORD_PIDS:-} $launcher"
+  owner_fixture_wait "$home/launch-entered"
+  for i in $(seq 1 20); do
+    assert_absent "$home/state/.lock" "a launch published while the watcher was initializing"
+    sleep 0.05
+  done
+  : > "$home/allow-watcher"
+  owner_fixture_wait "$home/launch-published"
+  wait "$launcher" || fail "launch failed after watcher confirmation: $(cat "$home/launch.out")"
+  for i in $(seq 1 100); do
+    if grep -q '^watcher: started pid=' "$home/arm.out"; then break; fi
+    sleep 0.05
+  done
+  grep -q '^watcher: started pid=' "$home/arm.out" || fail "arm did not confirm its watcher: $(cat "$home/arm.out")"
+  kill -TERM "$arm" || fail "arm exited before the waiting launch acquired"
+  wait "$arm" || [ "$?" -eq 143 ] || fail "arm did not stop its watcher cleanly"
+  pass "session lock: a launch waits for watcher startup and proceeds during the confirmed cycle"
+}
+
 # The worker identity is readable state; only the worker's own descendants may
 # use it.
 test_network_worker_identity_requires_worker_ancestry() {
@@ -1221,5 +1274,6 @@ SH
 
 if command -v node >/dev/null 2>&1 && [ "$(uname -s)" = Linux ]; then
   test_unbound_recovery_holds_the_claim_through_its_action
+  test_unbound_watch_arm_holds_claim_until_confirmed
   test_network_worker_identity_requires_worker_ancestry
 fi

@@ -183,9 +183,9 @@ fm_run_startup_interruptible() {
 
 # Run the command as its own process session and, when it exits, reap every
 # process group left in that session, including groups that nested bounds
-# created. With --deadline-only, a command that exits on its own leaves its
-# session alone and only the deadline or an interrupt reaps it. A caller holding
-# a mutex across this call therefore outlives every timed-out descendant.
+# created. With --deadline-only, a command that exits normally without timing
+# out leaves its session alone. A caller holding a mutex across this call
+# therefore outlives every timed-out descendant.
 fm_run_startup_deadline() {  # [--deadline-only] <seconds> <command...>; called as a background job
   local scope=startup
   if [ "$1" = --deadline-only ]; then
@@ -249,8 +249,8 @@ for row in rows.splitlines():
     });
     child.once("exit", (code, exitSignal) => {
       clearTimeout(deadline);
-      if (scope === "deadline" && interrupted === undefined) {
-        process.exitCode = code ?? (exitSignal === "SIGKILL" ? 137 : 143);
+      if (scope === "deadline" && interrupted === undefined && exitSignal === null && code !== 124) {
+        process.exitCode = code;
         return;
       }
       killGroup(child.pid);

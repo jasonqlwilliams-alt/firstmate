@@ -180,13 +180,15 @@ pass "real tmux: kill removes the window and the readable session inventory auth
   export FM_SESSION_OWNER_START=linux:fixture FM_SESSION_OWNER_KIND=launch
   fm_backend_tmux_container_ensure coldstart >/dev/null
 ) || fail "real tmux: container_ensure could not cold-start the server"
-if tmux show-environment -g FM_SESSION_OWNER_ID >/dev/null 2>&1; then
-  fail "real tmux: a cold-started server inherited the launch binding"
+global_env=$(tmux show-environment -g) || fail "real tmux: could not read the server environment"
+session_env=$(tmux show-environment -t '=coldstart') || fail "real tmux: could not read the cold-started session environment"
+binding_fields='^FM_SESSION_OWNER_(ID|HOME|PID|START|KIND)='
+if printf '%s\n' "$global_env" | grep -Eq "$binding_fields"; then
+  fail "real tmux: a cold-started server inherited a launch-binding field"
 fi
-probe_env=$(tmux show-environment -t "=coldstart" 2>/dev/null || true)
-case "$probe_env" in
-  *FM_SESSION_OWNER*) fail "real tmux: the cold-started session carries the launch binding" ;;
-esac
+if printf '%s\n' "$session_env" | grep -Eq "$binding_fields"; then
+  fail "real tmux: the cold-started session inherited a launch-binding field"
+fi
 pass "real tmux: a bound caller outside tmux cold-starts the server without its launch binding"
 
 cleanup_all
