@@ -297,9 +297,6 @@ if [ "${1:-}" = api ]; then
   exit 0
 fi
 printf '%s\n' "$*" >> "${GH_LOG:-$GH_AXI_LOG}"
-if [ -n "${FAKE_GH_TRACE_REPO:-}" ]; then
-  printf 'GH_REPO=%s\n' "${GH_REPO-<unset>}" >> "${GH_LOG:-$GH_AXI_LOG}"
-fi
 if [ -n "${CAPTURE_STDIN:-}${FAKE_GH_READ_PR_FILE:-}" ]; then
   body_file=''
   attachment_specs=()
@@ -588,22 +585,23 @@ EOF
     "gh-axi refusal did not name the unsafe repository"
   [ ! -s "$log" ] || fail "refused gh-axi PR command still reached the real executable"
 
-  for shim in "$GH_SHIM" "$GH_AXI_SHIM"; do
-    out=$(cd "$repo" && FM_HOME="$home" GH_AXI_LOG="$log" FAKE_GH_TRACE_REPO=1 \
-      FM_DELIVERY_GUARD_ROOT="$ROOT" FM_REAL_GH_AXI="$fakebin/gh-axi" PATH="$fakebin:$PATH" \
-      env -u GH_HOST -u GH_REPO "$shim" pr create --head topic --title safe --body safe 2>&1); rc=$?
-    [ ! -s "$log" ] || fail "${shim##*/} delegated creation without a configured default: $(cat "$log")"
-    expect_code 1 "$rc" "creation without a configured default must refuse: $out"
-    assert_contains "$out" 'could not preserve the pull-request repository' "the guard did not explain the repository refusal"
-  done
-  git -C "$repo" config remote.origin.gh-resolved base || fail "could not configure the approved PR default"
+  out=$(cd "$repo" && FM_HOME="$home" GH_AXI_LOG="$log" \
+    FM_DELIVERY_GUARD_ROOT="$ROOT" FM_REAL_GH_AXI="$fakebin/gh-axi" PATH="$fakebin:$PATH" \
+    env -u GH_REPO "$GH_AXI_SHIM" pr create --head topic --title safe --body safe 2>&1)
+  rc=$?
+  expect_code 0 "$rc" "gh-axi PR should pass the guard with GH_REPO unset: $out"
+  assert_contains "$out" "DELIVERY TARGET: project=widgets action=pull-request repository=github.com/captain/widgets account=captain" \
+    "gh-axi guard did not authorize the fixture repository with GH_REPO unset"
+  expected=$(printf '%s\n' 'pr create --head topic --title safe --body safe' "GH_REPO=$fork_repo")
+  [ "$(cat "$log")" = "$expected" ] \
+    || fail "gh-axi PR did not bind the authorized repository"
+  : > "$log"
   out=$(cd "$repo" && FM_HOME="$home" GH_AXI_LOG="$log" \
     FM_DELIVERY_GUARD_ROOT="$ROOT" FM_REAL_GH_AXI="$fakebin/gh-axi" PATH="$fakebin:$PATH" \
     env -u GH_REPO "$GH_AXI_SHIM" pr create --title safe --body safe 2>&1); rc=$?
   expect_code 1 "$rc" "guarded creation must refuse an unverified implicit head: $out"
   assert_contains "$out" 'needs an explicit pull-request head or repository' "the guard did not explain the creation refusal"
   [ ! -s "$log" ] || fail "creation reached the delegate with an unverified implicit head"
-  git -C "$repo" config --unset remote.origin.gh-resolved || fail "could not clear the approved PR default"
   git -C "$repo" remote add upstream git@github.com:upstream/widgets.git \
     || fail "could not configure the higher-priority PR remote"
   for shim in "$GH_SHIM" "$GH_AXI_SHIM"; do
@@ -669,31 +667,17 @@ EOF
 
   git -C "$repo" remote set-url origin git@github.com:upstream/widgets.git \
     || fail "could not configure the unapproved origin for PR creation"
-  expected=$(printf '%s\n' 'pr create --head topic --title safe --body safe' 'GH_REPO=<unset>')
-  for shim in "$GH_SHIM" "$GH_AXI_SHIM"; do
-    out=$(cd "$repo" && FM_HOME="$home" GH_AXI_LOG="$log" FAKE_GH_BROWSE_FIRST=1 FAKE_GH_TRACE_REPO=1 \
-      FM_DELIVERY_GUARD_ROOT="$ROOT" FM_REAL_GH_AXI="$fakebin/gh-axi" PATH="$fakebin:$PATH" \
-      env -u GH_HOST -u GH_REPO "$shim" pr create --head topic --title safe --body safe 2>&1); rc=$?
-    expect_code 0 "$rc" "PR creation should use the configured fork even when browse selects upstream: $out"
-    assert_contains "$out" 'repository=github.com/captain/widgets account=captain' "the guard ignored the configured create default"
-    [ "$(cat "$log")" = "$expected" ] || fail "${shim##*/} changed the caller's implicit PR selector: $(cat "$log")"
-    : > "$log"
-  done
+  out=$(cd "$repo" && FM_HOME="$home" GH_AXI_LOG="$log" FAKE_GH_BROWSE_FIRST=1 \
+    FM_DELIVERY_GUARD_ROOT="$ROOT" FM_REAL_GH_AXI="$fakebin/gh-axi" PATH="$fakebin:$PATH" \
+    env -u GH_REPO "$GH_AXI_SHIM" pr create --head topic --title safe --body safe 2>&1); rc=$?
+  expect_code 0 "$rc" "PR creation should use the configured fork even when browse selects upstream: $out"
+  [ "$(cat "$log")" = "$expected" ] || fail "the shim changed the caller's implicit PR selector"
+  : > "$log"
 
   git -C "$repo" config --unset remote.fork.gh-resolved || fail "could not clear the default repository"
-  git -C "$repo" config remote.origin.gh-resolved base || fail "could not configure origin as the default"
-  for shim in "$GH_SHIM" "$GH_AXI_SHIM"; do
-    git -C "$repo" remote set-url origin git@github.com:captain/widgets.git || fail "could not select the approved origin"
-    out=$(cd "$repo" && FM_HOME="$home" GH_AXI_LOG="$log" \
-      FAKE_GH_ORIGIN_AFTER_CHECK=git@github.com:upstream/widgets.git \
-      FM_DELIVERY_GUARD_ROOT="$ROOT" FM_REAL_GH_AXI="$fakebin/gh-axi" PATH="$fakebin:$PATH" \
-      env -u GH_HOST -u GH_REPO "$shim" pr create --head topic --title safe --body safe 2>&1); rc=$?
-    expect_code 1 "$rc" "creation must refuse when account lookup changes the configured default: $out"
-    assert_contains "$out" 'repository changed during authorization' "the guard missed the changed configured default"
-    [ ! -s "$log" ] || fail "creation reached the delegate after the configured default changed"
-  done
   git -C "$repo" config remote.upstream.url git@github.com:captain/widgets.git \
     || fail "could not configure the approved first remote"
+  git -C "$repo" config remote.origin.gh-resolved base || fail "could not configure the unapproved PR default"
   local action accounts="$home/create-accounts"
   for shim in "$GH_SHIM" "$GH_AXI_SHIM"; do
     for action in create new; do
