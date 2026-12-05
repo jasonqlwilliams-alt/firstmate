@@ -4224,8 +4224,8 @@ SH
   esac
   chmod +x "$fakebin/$backend"
   case "$backend:$mode" in
-    zellij:poll-between|*:suffix-read-error) reader=tail ;;
-    *:baseline-read-error) reader=head ;;
+    zellij:poll-between|*:suffix-read-error) reader="tail" ;;
+    *:baseline-read-error) reader="head" ;;
   esac
   if [ -n "$reader" ]; then
     real_reader=$(type -P "$reader") || fail "$reader is required to trace status replay"
@@ -6613,7 +6613,7 @@ test_secondmate_nonpaused_stale_remains_suppressed
 test_secondmate_unpause_clears_pause_tracking
 test_zellij_secondmate_resume_restarts_pause_cadence || exit 1
 test_unobserved_resume_restarts_pause_cadence zellij resolved || exit 1
-test_unobserved_resume_restarts_pause_cadence zellij done || exit 1
+test_unobserved_resume_restarts_pause_cadence zellij "done" || exit 1
 test_unobserved_resume_restarts_pause_cadence zellij colonless-done || exit 1
 test_unobserved_resume_restarts_pause_cadence zellij colonless-working || exit 1
 test_unobserved_resume_restarts_pause_cadence zellij colonless-paused || exit 1
