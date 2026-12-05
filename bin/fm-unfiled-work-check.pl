@@ -144,6 +144,8 @@ sub markdown_rows {
 sub eligible_entries {
     my ($archive) = @_;
     my %secondmate = map { chomp; $_ => 1 } <STDIN>;
+    opendir(my $state_dir, $state) or die "Cannot scan state directory\n";
+    my %metadata = map { $_ => 1 } grep { /\.meta\z/ } readdir($state_dir);
     opendir(my $dir, $data) or die "Cannot scan data directory\n";
     my @entries;
     for my $name (sort readdir($dir)) {
@@ -155,8 +157,11 @@ sub eligible_entries {
         next unless $directory || ($name =~ /\.md\z/ && -f $path);
         my $id = $directory ? $name : substr($name, 0, -3);
         next if $secondmate{$id};
-        my @kinds = read_text("$state/$id.meta", 1) =~ /^kind=(.*)$/mg;
-        next if @kinds && $kinds[-1] eq 'secondmate';
+        my $companion = "$id.meta";
+        if ($metadata{$companion}) {
+            my @kinds = read_text("$state/$companion", 1) =~ /^kind=(.*)$/mg;
+            next if @kinds && $kinds[-1] eq 'secondmate';
+        }
         if ($directory && -f "$path/brief.md" && !-l "$path/brief.md") {
             open(my $brief, '<', "$path/brief.md") or die "Cannot read brief\n";
             next if (<$brief> // '') =~ /\AYou are a persistent second mate managed by the main firstmate\./;
