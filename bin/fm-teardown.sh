@@ -1153,18 +1153,32 @@ if [ "${FM_TEARDOWN_GUARD_DONE:-0}" != 1 ]; then
 fi
 HOME_PATH=$(grep '^home=' "$META" | cut -d= -f2- || true)
 PR_URL=$(grep '^pr=' "$META" | tail -1 | cut -d= -f2- || true)
-task_tmp_is_private() {
-  local path=$1 task_id=$2
-  case "$path" in
-    "/tmp/fm-$task_id"|*/) return 1 ;;
-    /*) ;;
-    *) return 1 ;;
+
+teardown_resolve_task_tmp() {
+  local status=0
+  fm_task_tmp_spelling_eligible "$1" "$2" || return 1
+  fm_task_tmp_private_root "$@" || status=$?
+  case "$status" in
+    2|3)
+      printf 'REFUSED: cannot inspect task temporary directory %s for %s; retaining the task record.\n' "$1" "$2" >&2
+      return 2
+      ;;
+    4)
+      printf 'warning: cannot inspect legacy task temporary directory /tmp/fm-%s; preserving %s.\n' "$2" "$1" >&2
+      ;;
   esac
-  [ -d "$path" ] && [ ! -L "$path" ] && [ -O "$path" ]
+  return "$status"
 }
 
-TASK_TMP=$(fm_meta_get "$META" tasktmp)
-task_tmp_is_private "$TASK_TMP" "$ID" || TASK_TMP=
+TASK_TMP_RECORD=$(fm_meta_get "$META" tasktmp)
+TASK_TMP_IDENTITY=
+if task_tmp_resolution=$(teardown_resolve_task_tmp "$TASK_TMP_RECORD" "$ID"); then
+  if fm_task_tmp_has_canonical_spelling "$TASK_TMP_RECORD" "${task_tmp_resolution#*$'\n'}" "$ID"; then
+    TASK_TMP_IDENTITY=${task_tmp_resolution%%$'\n'*}
+  fi
+elif [ "$?" -eq 2 ]; then
+  exit 1
+fi
 BUSY_GEN=$(fm_meta_get "$META" busy_gen)
 if [ -z "$BUSY_GEN" ]; then
   BUSY_GEN=$(cat "$STATE/$ID.busy-gen" 2>/dev/null || true)
@@ -2230,11 +2244,13 @@ task_cwd_is_under_root() {  # <root> <cwd>
   [ "$1" = "$2" ] || path_is_ancestor_of "$1" "$2"
 }
 
-# Use a single cwd listing, without lsof's recursive +D file-tree walk.
+# Run the scanner outside the task copy with one nonrecursive cwd listing.
+lsof_cwd_inventory() (
+  cd / && lsof -a -d cwd -Fpn 2>/dev/null
+)
+
 lsof_pids_with_cwd_under() {  # <resolved-dir>...
-  local dir out pid path line
-  out=$(lsof -a -d cwd -Fpn 2>/dev/null) || return 1
-  [ -n "$out" ] || return 0
+  local dir pid path line
   pid=
   while IFS= read -r line; do
     case "$line" in
@@ -2256,9 +2272,7 @@ lsof_pids_with_cwd_under() {  # <resolved-dir>...
       '') ;;
       *) return 1 ;;
     esac
-  done <<EOF
-$out
-EOF
+  done
 }
 
 proc_pids_with_cwd_under() {  # <resolved-worktree>
@@ -2280,15 +2294,14 @@ proc_pids_with_cwd_under() {  # <resolved-worktree>
 }
 
 pids_with_cwd_under() {  # <scanner> <dir>...
-  local scanner=$1
+  local scanner=$1 inventory
   shift
-  # This function runs in a command substitution. Keep the scanner itself
-  # outside the task copy even if the operator invoked teardown from inside it.
-  cd / || return 1
   if [ "$scanner" = /proc ]; then
+    cd / || return 1
     proc_pids_with_cwd_under "$1"
   else
-    lsof_pids_with_cwd_under "$@"
+    inventory=$(lsof_cwd_inventory) || return 1
+    lsof_pids_with_cwd_under "$@" <<< "$inventory"
   fi
 }
 
@@ -2391,21 +2404,76 @@ require_treehouse_return_caller_outside() {  # <copy>
   return 0
 }
 
-task_pids_under_roots() {  # <scanner> <dir>...
-  TASK_PIDS=
-  local scanner=$1 dir resolved pids ancestry_scan
-  local -a roots=()
+teardown_task_tmp_root() {
+  local recorded=$1 id=$2 resolution physical
+  [ "$#" -lt 3 ] || [ -n "$3" ] || return 1
+  resolution=$(teardown_resolve_task_tmp "$@") || return "$?"
+  [ "$#" -lt 3 ] || [ "${resolution%%$'\n'*}" = "$3" ] || return 1
+  physical=${resolution#*$'\n'}
+  fm_task_tmp_has_canonical_spelling "$recorded" "$physical" "$id" || return 1
+  printf '%s\n' "$physical"
+}
+
+teardown_remove_task_tmp() {
+  if teardown_task_tmp_root "$@" >/dev/null; then
+    rm -rf -- "$1"
+  elif [ "$?" -eq 2 ]; then
+    return 1
+  fi
+}
+
+teardown_orca_close_and_remove_task_tmp() {
+  local terminal=$1
   shift
-  for dir in "$@"; do
-    [ -n "$dir" ] && [ -d "$dir" ] || continue
-    if ! resolved=$(CDPATH='' cd -- "$dir" >/dev/null && pwd -P && printf '.'); then
-      echo "REFUSED: cannot resolve task directory $dir for $ID; preserving the worktree/tasktmp for manual inspection or retry." >&2
+  if [ -n "$terminal" ] && fm_backend_source orca && fm_backend_orca_close_confirmed "$terminal" 2>/dev/null; then
+    teardown_remove_task_tmp "$@"
+  fi
+}
+
+task_pids_under_roots() {  # <scanner> <worktree>
+  TASK_PIDS=
+  local scanner=$1 worktree=$2 resolved pids ancestry_scan task_tmp='' current_task_tmp
+  local status=0 inventory
+  local -a roots=()
+  if [ -n "$worktree" ] && [ -d "$worktree" ]; then
+    if ! resolved=$(CDPATH='' cd -- "$worktree" >/dev/null && pwd -P && printf '.'); then
+      echo "REFUSED: cannot resolve task directory $worktree for $ID; preserving the worktree/tasktmp for manual inspection or retry." >&2
       return 1
     fi
     roots+=("${resolved%$'\n.'}")
-  done
-  [ -n "${roots[0]:-}" ] || return 0
-  if ! pids=$(pids_with_cwd_under "$scanner" "${roots[@]}"); then
+  fi
+  if [ "$scanner" = lsof ]; then
+    task_tmp=$(teardown_task_tmp_root "$TASK_TMP_RECORD" "$ID" "$TASK_TMP_IDENTITY") || status=$?
+    case "$status" in
+      2) return 1 ;;
+      4) TASK_TMP_IDENTITY= ;;
+    esac
+  fi
+  [ -n "${roots[0]:-}$task_tmp" ] || return 0
+  status=0
+  if [ "$scanner" = lsof ]; then
+    inventory=$(lsof_cwd_inventory) || status=$?
+    if [ "$status" -eq 0 ]; then
+      if [ -n "$task_tmp" ]; then
+        if current_task_tmp=$(teardown_task_tmp_root "$TASK_TMP_RECORD" "$ID" "$TASK_TMP_IDENTITY") &&
+           [ "$current_task_tmp" = "$task_tmp" ]; then
+          roots+=("$task_tmp")
+        elif [ "$?" -eq 4 ]; then
+          TASK_TMP_IDENTITY=
+        else
+          echo "REFUSED: task $ID's temporary directory changed during the process scan." >&2
+          return 1
+        fi
+      fi
+      [ -n "${roots[0]:-}" ] || return 0
+      pids=$(lsof_pids_with_cwd_under "${roots[@]}" <<< "$inventory") || status=$?
+    elif [ -n "$task_tmp" ]; then
+      roots+=("$task_tmp")
+    fi
+  else
+    pids=$(pids_with_cwd_under "$scanner" "${roots[@]}") || status=$?
+  fi
+  if [ "$status" -ne 0 ]; then
     echo "REFUSED: cannot determine leaked processes under ${roots[*]} for $ID ($scanner failed); preserving the worktree/tasktmp for manual inspection or retry." >&2
     return 1
   fi
@@ -2423,17 +2491,15 @@ task_pids_under_roots() {  # <scanner> <dir>...
 }
 
 # See Fix 2 in the script header for scanner scope and refusal rules.
-reap_task_worktree_processes() {  # <label> <owned-worktree> <tasktmp>
-  local label=$1 worktree=$2 tasktmp=$3 scanner pids pid identity current_pids i pass=1 max_passes=3
+reap_task_worktree_processes() {  # <label> <owned-worktree>
+  local label=$1 worktree=$2 scanner pids pid identity current_pids i pass=1 max_passes=3
   local -a tracked_pids tracked_identities remaining_pids remaining_identities
   if ! scanner=$(task_cwd_scanner); then
     echo "warning: lsof is unavailable on this platform; leaving leaked processes running for $BACKEND task $ID because teardown cannot verify caller safety" >&2
     return 0
   fi
-  set -- "$worktree"
-  [ "$scanner" != lsof ] || set -- "$worktree" "$tasktmp"
   while [ "$pass" -le "$max_passes" ]; do
-    task_pids_under_roots "$scanner" "$@" || return 1
+    task_pids_under_roots "$scanner" "$worktree" || return 1
     pids=$TASK_PIDS
     [ -n "$pids" ] || return 0
     if [ "$KEEP_PANE" = 1 ] && task_pid_list_contains "$pids" "$KEPT_SHELL_PID"; then
@@ -2445,7 +2511,7 @@ reap_task_worktree_processes() {  # <label> <owned-worktree> <tasktmp>
     while IFS= read -r pid; do
       [ -n "$pid" ] || continue
       if ! identity=$(task_process_identity "$pid"); then
-        task_pids_under_roots "$scanner" "$@" || return 1
+        task_pids_under_roots "$scanner" "$worktree" || return 1
         if task_pid_list_contains "$TASK_PIDS" "$pid"; then
           echo "REFUSED: cannot verify leaked process $pid identity for $ID; preserving the worktree/tasktmp for manual inspection or retry." >&2
           return 1
@@ -2461,7 +2527,7 @@ EOF
       pass=$((pass + 1))
       continue
     fi
-    task_pids_under_roots "$scanner" "$@" || return 1
+    task_pids_under_roots "$scanner" "$worktree" || return 1
     current_pids=$TASK_PIDS
     echo "teardown: reaping leaked $label process(es) for $ID: $(printf '%s' "$pids" | tr '\n' ' ')" >&2
     for i in "${!tracked_pids[@]}"; do
@@ -2473,7 +2539,7 @@ EOF
       fi
     done
     sleep 1
-    task_pids_under_roots "$scanner" "$@" || return 1
+    task_pids_under_roots "$scanner" "$worktree" || return 1
     current_pids=$TASK_PIDS
     remaining_pids=()
     remaining_identities=()
@@ -2488,7 +2554,7 @@ EOF
     done
     if [ "${#remaining_pids[@]}" -gt 0 ]; then
       echo "teardown: force-killing leaked $label process(es) for $ID: ${remaining_pids[*]}" >&2
-      task_pids_under_roots "$scanner" "$@" || return 1
+      task_pids_under_roots "$scanner" "$worktree" || return 1
       current_pids=$TASK_PIDS
       for i in "${!remaining_pids[@]}"; do
         pid=${remaining_pids[$i]}
@@ -2501,7 +2567,7 @@ EOF
     fi
     pass=$((pass + 1))
   done
-  task_pids_under_roots "$scanner" "$@" || return 1
+  task_pids_under_roots "$scanner" "$worktree" || return 1
   [ -z "$TASK_PIDS" ] && return 0
   echo "REFUSED: leaked $label processes for $ID remain after $max_passes reap attempts; preserving the worktree/tasktmp for manual inspection or retry." >&2
   return 1
@@ -3537,7 +3603,6 @@ preflight_firstmate_home_herdr_children() {  # <home>
 
 cleanup_firstmate_home_children() {
   local home=$1 sub_state child_meta child_id child_t child_wt child_proj child_kind child_home child_backend child_orca_worktree_id child_return_rc child_busy_gen child_owner_rc child_treehouse
-  local child_tmp
   sub_state="$home/state"
   [ -d "$sub_state" ] || return 0
   for child_meta in "$sub_state"/*.meta; do
@@ -3577,7 +3642,7 @@ cleanup_firstmate_home_children() {
         *) require_owned_worktree_slot_record "$child_id" "$child_wt" || return 1 ;;
       esac
     fi
-    if [ -n "$child_t" ]; then
+    if [ -n "$child_t" ] && { [ "$child_backend" != orca ] || [ "$child_kind" = secondmate ]; }; then
       if [ "$child_backend" = herdr ]; then
         fm_backend_herdr_parse_target "$child_t" || return 1
         if ! teardown_herdr_session_lock_held "$FM_BACKEND_HERDR_SESSION"; then
@@ -3605,6 +3670,9 @@ cleanup_firstmate_home_children() {
       [ -n "$child_home" ] || child_home=$child_wt
       if [ -n "$child_home" ] && [ -d "$child_home" ]; then
         cleanup_firstmate_home_children "$child_home" || return $?
+      fi
+      teardown_remove_task_tmp "$(fm_meta_get "$child_meta" tasktmp)" "$child_id" || return 1
+      if [ -n "$child_home" ] && [ -d "$child_home" ]; then
         remove_firstmate_home "$child_home" "child firstmate home" "$child_id" || {
           child_return_rc=$?
           if firstmate_home_has_treehouse_slot "$child_home"; then
@@ -3616,6 +3684,9 @@ cleanup_firstmate_home_children() {
     elif [ "$child_backend" = orca ]; then
       if [ -n "$child_wt" ] && [ -d "$child_wt" ]; then
         validate_child_worktree_for_removal "$child_wt" "$child_proj" >/dev/null || return 1
+      fi
+      teardown_orca_close_and_remove_task_tmp "$child_t" "$(fm_meta_get "$child_meta" tasktmp)" "$child_id" || return 1
+      if [ -n "$child_wt" ] && [ -d "$child_wt" ]; then
         rm -f "$child_wt/.claude/settings.local.json" "$child_wt/.opencode/plugins/fm-turn-end.js" \
           "$child_wt/.fm-grok-turnend" "$child_wt/.fm-kimi-turnend"
       fi
@@ -3651,9 +3722,8 @@ cleanup_firstmate_home_children() {
     fi
     retire_busy_state "$sub_state" "$child_id" "$child_busy_gen" || return 1
     status_retire_presentation_task "$sub_state" "$child_id" || return 1
-    child_tmp=$(fm_meta_get "$child_meta" tasktmp)
-    if task_tmp_is_private "$child_tmp" "$child_id"; then
-      rm -rf -- "$child_tmp" || return 1
+    if [ "$child_backend" != orca ] && [ "$child_kind" != secondmate ]; then
+      teardown_remove_task_tmp "$(fm_meta_get "$child_meta" tasktmp)" "$child_id" || return 1
     fi
     fm_backlog_atomic_transition remove "$sub_state/$child_id.meta" "task record" "$sub_state" || return 1
     rm -f "$sub_state/$child_id.turn-ended" "$sub_state/$child_id.progress" \
@@ -3973,14 +4043,14 @@ fi
 # dedicated process-event and firstmate-home removal machinery further below,
 # not by task-worktree cleanup.
 if [ "$KIND" != secondmate ] && teardown_owns_worktree; then
-  if ! conclude_task_no_mistakes_run "$WT" || ! reap_task_worktree_processes worktree "$WT" "$TASK_TMP"; then
+  if ! conclude_task_no_mistakes_run "$WT" || ! reap_task_worktree_processes worktree "$WT"; then
     if [ "$TEARDOWN_RETURNS_TASK_COPY" = 1 ]; then
       teardown_treehouse_backlog_rollback || exit 1
     fi
     exit 1
   fi
 elif [ "$KIND" != secondmate ]; then
-  reap_task_worktree_processes tasktmp "" "$TASK_TMP"
+  reap_task_worktree_processes tasktmp ""
 fi
 
 # Fix 3 (see script header): sweep remote job workers abandoned by an already
@@ -3993,6 +4063,7 @@ if [ "$BACKEND" = orca ] && [ "$KIND" != secondmate ]; then
     require_orca_worktree_path_match_if_present "$ORCA_WORKTREE_ID" "$WT" || exit 1
     ORCA_PATH_MATCH_VERIFIED=1
   fi
+  teardown_orca_close_and_remove_task_tmp "$T_ORCA" "$TASK_TMP_RECORD" "$ID" "$TASK_TMP_IDENTITY" || exit 1
   if [ -d "$WT" ]; then
     branch=$(git -C "$WT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo HEAD)
     if [ "$branch" != "HEAD" ]; then
@@ -4004,7 +4075,6 @@ if [ "$BACKEND" = orca ] && [ "$KIND" != secondmate ]; then
       "$WT/.opencode/plugins/fm-busy-state.js" \
       "$WT/.fm-grok-turnend" "$WT/.fm-kimi-turnend"
   fi
-  [ -z "$T_ORCA" ] || fm_backend_kill "$BACKEND" "$T" "$(meta_value "$META" zellij_tab_id)" "fm-$ID" 2>/dev/null || true
   fm_backend_remove_worktree "$BACKEND" "$ORCA_WORKTREE_ID"
 elif [ "$TEARDOWN_RETURNS_TASK_COPY" = 1 ]; then
   if [ "$KEEP_PANE" = 1 ]; then
@@ -4136,6 +4206,7 @@ if [ "$KIND" != secondmate ]; then
 fi
 if [ "$KIND" = secondmate ]; then
   [ -n "$HOME_PATH" ] || HOME_PATH=$WT
+  teardown_remove_task_tmp "$TASK_TMP_RECORD" "$ID" "$TASK_TMP_IDENTITY" || exit 1
   handoff_wake_retire_stage \
     || { echo "error: receiver wake cleanup could not be staged; preserving the secondmate home and route" >&2; exit 1; }
   if remove_firstmate_home "$HOME_PATH" "secondmate home" "$ID"; then
@@ -4154,8 +4225,8 @@ remove_grok_turnend_auth "$STATE" "$ID" || exit 1
 remove_kimi_turnend_auth "$STATE" "$ID" || exit 1
 fm_backend_clear_transition "$BACKEND" "$STATE" "$T" || true
 # Remove the private task temp root before removing its record below.
-if task_tmp_is_private "$TASK_TMP" "$ID"; then
-  rm -rf -- "$TASK_TMP"
+if [ "$BACKEND" != orca ] && [ "$KIND" != secondmate ]; then
+  teardown_remove_task_tmp "$TASK_TMP_RECORD" "$ID" "$TASK_TMP_IDENTITY" || exit 1
 fi
 remove_pr_poll_artifacts "$STATE" "$ID" || exit 1
 retire_busy_state "$STATE" "$ID" "$BUSY_GEN" || exit 1

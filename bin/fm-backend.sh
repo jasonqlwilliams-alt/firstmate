@@ -360,6 +360,80 @@ fm_meta_get() {  # <meta-file> <key>
   printf '%s' "$value"
 }
 
+# fm_task_tmp_private_root: the single ownership check for a task's recorded
+# private temp root (meta tasktmp=). Prints its device:inode and physical path
+# on separate lines for an owned, non-legacy directory.
+# Returns 1 when ineligible, 2 on root lookup failure, 3 on identity-read
+# failure, or 4 when only the legacy lookup failed.
+# Doubled slashes, `.` segments and a trailing slash are dropped before the final
+# component is checked for a symlink, and the legacy shared root /tmp/fm-<id>
+# is recognised by device and inode however it is spelled, including through
+# `..` segments or a symlinked parent. A relative value is refused because it
+# depends on the reader's working directory, as is a final `..` component.
+fm_task_tmp_private_root() {  # <recorded-tasktmp> <task-id> [previous-identity]
+  local status=0
+  perl -MCwd=getcwd -MErrno=ENOENT,ENOTDIR,ELOOP -MFcntl=S_ISDIR -e '
+    my $legacy_lookup_failed;
+    sub read_entry {
+      my ($path, $follow_link, $loop_is_missing, $legacy_lookup) = @_;
+      my @entry = $follow_link ? stat($path) : lstat($path);
+      return @entry if @entry || $! == ENOENT || $! == ENOTDIR || ($loop_is_missing && $! == ELOOP);
+      if ($legacy_lookup) {
+        $legacy_lookup_failed = 1;
+        return ();
+      }
+      exit 2;
+    }
+    sub same_root {
+      my ($root, @entry) = @_;
+      return @entry && $entry[0] == $root->[0] && $entry[1] == $root->[1];
+    }
+
+    my ($recorded, $legacy, $previous_identity) = @ARGV;
+    exit 1 unless $recorded =~ m{^/} && $recorded !~ /\n/;
+    my @parts = grep { length && $_ ne "." } split m{/}, $recorded;
+    exit 1 unless @parts && $parts[-1] ne "..";
+    my $normalized = "/" . join "/", @parts;
+    my @entry = read_entry($normalized, 0, $previous_identity eq "");
+    exit 1 unless @entry && S_ISDIR($entry[2]) && $entry[4] == $>;
+    exit 1 if same_root(\@entry, read_entry($legacy, 1, 1, 1));
+
+    chdir $normalized or exit(($! == ENOENT || $! == ENOTDIR || $! == ELOOP) ? 3 : 2);
+    my @root = stat ".";
+    exit 3 unless same_root(\@entry, @root);
+    exit 1 unless $root[4] == $>;
+    my $physical = getcwd();
+    exit 3 unless same_root(\@root, read_entry($normalized, 0, 1))
+               && same_root(\@root, read_entry($recorded, 1, 1));
+    exit 2 unless defined $physical && length $physical;
+    exit 3 unless same_root(\@root, read_entry($physical, 0, 1));
+    exit 1 if $physical eq "/" || $physical =~ /\n/;
+    exit 1 if same_root(\@root, read_entry($legacy, 1, 1, 1));
+    exit 4 if $legacy_lookup_failed;
+    print "$root[0]:$root[1]\n$physical\n";
+  ' -- "$1" "/tmp/fm-$2" "${3:-}" || status=$?
+  case "$status" in
+    0|1|2|3|4) return "$status" ;;
+    *) return 2 ;;
+  esac
+}
+
+fm_task_tmp_spelling_eligible() {
+  case "$1" in
+    "/tmp/fm-$2"|*/|*//*|*/./*|*/.|*/../*|*/..|*$'\n'*) return 1 ;;
+    /*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+fm_task_tmp_has_canonical_spelling() {
+  local recorded=$1 physical=$2 id=$3
+  [ "$recorded" = "$physical" ] ||
+    { [[ "$recorded" =~ ^"/tmp/fm-$id+"[A-Za-z0-9]{6}$ ]] &&
+      [ "${recorded##*/}" = "${physical##*/}" ] &&
+      test /tmp -ef "${physical%/*}"; }
+}
+
 # fm_backend_of_meta: the backend recorded in <meta-file>, defaulting to
 # `tmux` when the field is absent - the P1 compatibility contract.
 fm_backend_of_meta() {  # <meta-file>

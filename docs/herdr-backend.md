@@ -193,6 +193,13 @@ Operational compromises:
 `tests/fm-backend-herdr-stale-active-tab-e2e.test.sh` proves a persisted-focused tab still closes when no foreground client is attached.
 `tests/fm-herdr-attached-viewer-live-e2e.test.sh` proves the other half against a real attached viewer, which `bin/fm-herdr-lab.sh viewer start` supplies over a pty sized before the fork; [`verification/runtime-backends.md`](verification/runtime-backends.md#attached-foreground-viewer) owns the active versioned evidence and the re-run trigger.
 
+### Aborted replacement cleanup
+
+When a relaunch or secondmate recovery aborts and attempts to close a pane it created, Firstmate uses bounded Herdr calls under the session lock and rechecks the pane's creation-time terminal identity and location.
+Cleanup refuses when its focus check finds the target on the active tab and requires a sibling-pane check before an explicit close.
+If pane removal is confirmed and its repositioned workspace survives, Firstmate attempts to restore the workspace's original order, with focus restoration handled separately.
+See [active limits](#active-limits) for cases where abort cleanup can leave the presentation changed.
+
 ## Default-tab prune safety
 
 `herdr workspace create` seeds one default tab.
@@ -427,6 +434,8 @@ Tests use thin compatibility wrappers in `tests/herdr-test-safety.sh` and never 
 ## Active limits
 
 - Presentation ordering needs protocol 16 and Python and is best-effort only.
+- After `SIGHUP` or `SIGKILL` during Herdr abort cleanup, Firstmate may restore the tab that was active before the last signal even if the viewer switched tabs while waiting, whether the pane closes or survives.
+- If a pane close during Herdr abort cleanup takes effect but its response times out, cleanup may leave a surviving workspace in its temporary position.
 - Mutable labels can collide; they are never placement or destructive authority.
 - A Firstmate outside Herdr cannot resolve a launcher workspace, so a colliding home label refuses new spawns until the collision is cleared.
 - Ghost and placeholder recognition uses ANSI de-emphasis when available; an unstyled glyph row carrying trailing non-idle text fails safely to `unknown`.
