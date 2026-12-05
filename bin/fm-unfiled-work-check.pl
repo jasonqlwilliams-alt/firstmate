@@ -252,7 +252,7 @@ sub reference_paths {
         | "(?<double>$start[^"\r\n]+)"
         | '(?<single>$start[^'\r\n]+)'
         | (?<external>(?<![\w.+-])(?:[A-Za-z][A-Za-z0-9+.-]*:)?//[^\s\x60<>"']+)
-        | (?<![\w/%.-])(?:(?<![\\*])(?<emphasis>\*{1,3}|_{1,3}))?
+        | (?<!(?u:[\w/%.-]))(?:(?<![\\*])(?<emphasis>\*{1,3}|_{1,3}))?
           (?<bare>$start(?:
                 (?(<emphasis>)
                     (?:(?!\k<emphasis>(?![\w*_]))[^\s\x60<>()"\\])++

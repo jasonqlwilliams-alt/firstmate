@@ -173,11 +173,12 @@ test_markdown_sources_and_exclusions() {
     done-open archived-example configured-example archived-open archived-flying archived-title-path \
     archived-body-path held-only archive-edge active-title active-hold-first active-hold-last \
     active-edge-first active-edge-last done-checklist archive-default-open _audit _flying _archived \
-    -dash underscore-edge emphasized-default emphasized-configured "literal*" unmatched-emphasis; do
+    -dash underscore-edge emphasized-default emphasized-configured "literal*" unmatched-emphasis unicode-archive-dir; do
     mkdir "$data/$id"
   done
   for name in captain captain-shared learnings memory-archive note-archive projects system-state charter \
-    status-report-2026-12-04 standalone file-id helm-mate bold-reference italic_reference; do
+    status-report-2026-12-04 standalone file-id helm-mate bold-reference italic_reference \
+    unicode-prefix unicode-punctuation unicode-configured; do
     printf 'content\n' > "$data/$name.md"
   done
   ln -s "$data/indented" "$data/symlink"
@@ -206,6 +207,7 @@ test_markdown_sources_and_exclusions() {
 - [ ] _audit - filed by its exact ID
 - [ ] -dash - another valid task ID
 - [ ] dependency-example - deployment prep blocked-by: _prep - see data/underscore-edge/report.md
+- [ ] unicode-boundary - compare 旧data/unicode-prefix.md with the actual file —data/unicode-punctuation.md.
 - [ ] emphasized-references - see **data/bold-reference.md** and **data/literal\*/report.md**
   Supporting record _data/italic_reference.md_ and unpaired marker data/unmatched-emphasis__.
 ## In flight
@@ -215,11 +217,13 @@ MD
     '*  [ ]  archive-default-open  -  archived queued work' \
     '- [x] _archived - archived work' \
     '- [x] archived-annotation - past work blocked-by: rollout - see data/archive-edge/report.md' \
+    '  An unrelated path is 旧data/unicode-archive-dir/report.md.' \
     '## Notes' '- [x] archived-example - example' \
     >> "$data/done-archive.md"
   printf '[ markdown ]\narchive = ""\narchive = "data/Done #1.md " # historical rows\n' > "$dir/home/.tasks.toml"
   printf '%s\n' '## Archived 2026-12-01' '*  [X]  cfg-archive  -  filed earlier' \
-    '  Archive body references to data/custom-body and __data/emphasized-configured/archive.txt__' '## Notes' \
+    '  Archive body references to data/custom-body and __data/emphasized-configured/archive.txt__' \
+    '  An unrelated path is édata/unicode-configured.md.' '## Notes' \
     '- [x] configured-example - example' > "$data/Done #1.md "
   cat > "$dir/home/prunable.md" <<'MD'
 ## In flight
@@ -236,11 +240,11 @@ MD
   ) || fail "tasks-axi must produce both archive row types"
   stop_silently "$dir" "$NOW"
   stop_silently "$dir" "$DUE"
-  assert_alerts "$dir" 20 data/indented data/invalid data/suffix data/prefix \
+  assert_alerts "$dir" 23 data/indented data/invalid data/suffix data/prefix \
     data/preamble-example.md data/review.md data/review data/notes-example \
     data/done-open data/done-checklist data/archived-example data/configured-example data/held-only data/archive-edge \
     data/active-hold-first data/active-hold-last data/active-edge-first data/active-edge-last data/underscore-edge \
-    data/unmatched-emphasis
+    data/unmatched-emphasis data/unicode-prefix.md data/unicode-archive-dir data/unicode-configured.md
   pass "Markdown lookup respects the row grammar in the active backlog and both archives"
 }
 

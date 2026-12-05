@@ -121,6 +121,7 @@ A new copy uses the publication attempt's creation time.
 A disk-full copy can leave a partial packet in the inbox for Packet Router to reject.
 The check never deletes or overwrites entries in the inbox.
 Delivery is at least once because a later Stop can copy the packet again if Packet Router takes it before the check saves completion.
+If Packet Router takes a packet during copy verification, the check can log it as unwritten and copy it again under the next numbered attempt name.
 While the entry remains unfiled, later Stops retry a failed packet copy without repeating the local alert.
 Each failed attempt logs `unfiled-work packet not written:` when the local log is writable.
 Alerts recorded without a configured inbox stay log-only after an inbox is configured.
