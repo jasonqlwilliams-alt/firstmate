@@ -969,7 +969,8 @@ test_pi_signed_persistent_secondmate_uses_pi_extensions_and_identity() {
       printf 'launch command:\n%s\noriginal charter:\n' "$launch"
       cat "$sm/data/charter.md"
       printf 'supervisor AGENTS.md and charter remain byte-identical; no worker overlay created\n# evidence end\n'
-    } | fm_evidence_redact
+    } | fm_evidence_redact \
+      || fail "could not write requested evidence"
   fi
   pass "pi-signed is a distinct persistent secondmate runtime with shared Pi supervision semantics"
 }
@@ -1397,7 +1398,8 @@ SH
         printf 'launch command executed with an argv-capture harness:\n%s\nreceived arguments and final prompt:\n' "$launch"
         cat "$prompt"
         printf 'authored brief remains byte-identical\n# evidence end\n'
-      } | fm_evidence_redact
+      } | fm_evidence_redact \
+        || fail "could not write requested evidence"
     fi
   done
   done

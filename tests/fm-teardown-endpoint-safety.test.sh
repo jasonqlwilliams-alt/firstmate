@@ -1505,7 +1505,8 @@ test_remote_seeded_home_returns_its_uncontested_slot() {
       printf 'task metadata=%s\nslot sentinel=%s\n' \
         "$([ -e "$dir/home/state/$id.meta" ] && printf present || printf removed)" \
         "$([ -e "$dir/worktree/sentinel" ] && printf present || printf removed)"
-    } | fm_evidence_redact
+    } | fm_evidence_redact \
+      || fail "could not write requested evidence"
   fi
 
   pass "fm-teardown: a remote-seeded secondmate home returns its own uncontested pool slot"
@@ -1555,7 +1556,8 @@ test_remote_seeded_home_still_refuses_a_slot_its_child_holds() {
         "$([ -e "$dir/home/state/$id.meta" ] && printf preserved || printf removed)" \
         "$([ -e "$child_home/state/$other.meta" ] && printf preserved || printf removed)" \
         "$([ -e "$dir/worktree/sentinel" ] && printf preserved || printf removed)"
-    } | fm_evidence_redact
+    } | fm_evidence_redact \
+      || fail "could not write requested evidence"
   fi
 
   pass "fm-teardown: slot ownership across a remote-seeded home and its local child still refuses"

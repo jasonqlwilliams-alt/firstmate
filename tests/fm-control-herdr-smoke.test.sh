@@ -50,7 +50,7 @@ relaunch_evidence() {
     printf 'actual pane output:\n'
     fm_backend_herdr_capture "$SESSION:$PANE_ID" 30
     printf '\n# evidence end\n'
-  } 2>&1 | fm_evidence_redact
+  } 2>&1 | fm_evidence_redact || fail "could not write requested evidence"
 }
 
 command -v herdr >/dev/null 2>&1 || { echo "skip: herdr not found"; exit 0; }
@@ -426,7 +426,10 @@ case "$OUT" in
 esac
 [ "$(sed -n 's/^herdr_pane_id=//p' "$HOME_DIR/state/hsmoke.meta" | tail -1)" = "$PANE_ID" ] \
   || fail "stale launcher refusal mutated herdr_pane_id"
-[ "${FM_TEST_EVIDENCE:-0}" != 1 ] || printf '# evidence: stale launcher refused: %s\n' "$OUT" | fm_evidence_redact
+if [ "${FM_TEST_EVIDENCE:-0}" = 1 ]; then
+  printf '# evidence: stale launcher refused: %s\n' "$OUT" | fm_evidence_redact \
+    || fail "could not write requested evidence"
+fi
 
 # 2. Foreign socket launcher must fail closed without mutating metadata.
 if OUT=$(env PATH="$FAKEBIN:$PATH" FM_HOME="$HOME_DIR" HERDR_SESSION="$SESSION" \
@@ -441,7 +444,10 @@ case "$OUT" in
 esac
 [ "$(sed -n 's/^herdr_pane_id=//p' "$HOME_DIR/state/hsmoke.meta" | tail -1)" = "$PANE_ID" ] \
   || fail "foreign-socket refusal mutated herdr_pane_id"
-[ "${FM_TEST_EVIDENCE:-0}" != 1 ] || printf '# evidence: foreign socket refused: %s\n' "$OUT" | fm_evidence_redact
+if [ "${FM_TEST_EVIDENCE:-0}" = 1 ]; then
+  printf '# evidence: foreign socket refused: %s\n' "$OUT" | fm_evidence_redact \
+    || fail "could not write requested evidence"
+fi
 
 # 3. Live launcher pane: missing worker pane is recreated in launcher workspace
 #    and re-bound to the same recorded worktree.
@@ -468,7 +474,7 @@ if [ "${FM_TEST_EVIDENCE:-0}" = 1 ]; then
     printf 'saved task endpoint and copy:\n'
     sed -n '/^window=/p; /^worktree=/p; /^herdr_workspace_id=/p; /^herdr_tab_id=/p; /^herdr_pane_id=/p' "$HOME_DIR/state/hsmoke.meta"
     printf '# evidence end\n'
-  } 2>&1 | fm_evidence_redact
+  } 2>&1 | fm_evidence_redact || fail "could not write requested evidence"
 fi
 pass "real herdr: missing-endpoint control relaunch recreates the pane in the launcher workspace while refusing stale or foreign launchers"
 

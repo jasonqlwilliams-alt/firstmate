@@ -692,7 +692,8 @@ test_relaunch_from_linked_home_preserves_recorded_worktree() {
         printf 'worker FETCH_HEAD absent\n'
       fi
       printf '# evidence end\n'
-    } | fm_evidence_redact
+    } | fm_evidence_redact \
+      || fail "could not write requested evidence"
   fi
   expect_code 0 "$rc" "a linked spawning home should relaunch its recorded copy"$'\n'"$out"
   [ "$(meta_field "$dir" rl42 worktree)" = "$dir/wt" ] || fail "relaunch replaced the recorded copy"

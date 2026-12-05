@@ -907,17 +907,27 @@ assert "family" in doc["scripts"][0]
 }
 
 test_runner_display_paths_keep_execution_paths_private() {
-  local tmp repo inside outside marker
+  local tmp repo inside outside marker fakebin
+  local -a fixture_env
   tmp=$(fm_test_tmproot fm-test-run-display) || fail "could not allocate the display fixture"
   repo="$tmp/repo"
   init_changed_fixture_repo "$repo"
+  fakebin="$tmp/fakebin"
+  mkdir -p "$fakebin" || fail "could not create the display identity fixtures"
+  printf '#!/usr/bin/env bash\nif [ "$#" -eq 1 ] && [ "$1" = -un ]; then\n  echo fixture-user\n  exit 0\nfi\nexec %q "$@"\n' \
+    "$(command -v id)" >"$fakebin/id" || fail "could not write the account fixture"
+  printf '#!/usr/bin/env bash\nif [ "$#" -eq 1 ] && [ "$1" = -n ]; then\n  echo fixture-host\n  exit 0\nfi\nexec %q "$@"\n' \
+    "$(command -v uname)" >"$fakebin/uname" || fail "could not write the hostname fixture"
+  chmod +x "$fakebin/id" "$fakebin/uname" || fail "could not make the display identity fixtures executable"
+  fixture_env=(env "PATH=$fakebin:$PATH" "HOME=$tmp" USER=scripts LOGNAME=afk HOSTNAME=fixture-host)
   inside="$repo/tests/fm-brief.test.sh"
   outside="$tmp/outside.test.sh"
   cat >"$outside" <<'SH'
 #!/usr/bin/env bash
 printf 'skip: display fixture at %s/fixture-tool\n' "$HOME"
 SH
-  HOME="$tmp" "$repo/bin/fm-test-run.sh" --jobs 1 --json "$tmp/timing.json" \
+  "${fixture_env[@]}" "$repo/bin/fm-test-run.sh" --jobs 1 --json "$tmp/timing.json" \
+    --exclude-family afk --exclude-family "$tmp/unused-family" \
     --fail-on-gate-skip "$tmp/unused" "$inside" "$outside" \
     >"$tmp/out" 2>"$tmp/err" || fail "runner could not execute both absolute fixture paths"
   for marker in BEGIN END; do
@@ -935,7 +945,7 @@ SH
   if grep '^FM_TEST_' "$tmp/out" | grep -Fq -- "$tmp" || grep -Fq -- "$tmp" "$tmp/err"; then
     fail "the runner display exposed an absolute fixture path"
   fi
-  HOME="$tmp" "$repo/bin/fm-test-run.sh" --aggregate-json "$tmp/aggregate.json" "$tmp/timing.json" \
+  "${fixture_env[@]}" "$repo/bin/fm-test-run.sh" --aggregate-json "$tmp/aggregate.json" "$tmp/timing.json" \
     >"$tmp/aggregate.out" 2>"$tmp/aggregate.err" || fail "runner could not aggregate its timing artifact"
   python3 - "$tmp/timing.json" "$tmp/aggregate.json" <<'PYJSON' \
     || fail "timing artifacts must publish redacted display metadata"
@@ -946,7 +956,7 @@ def read(path):
         return json.load(file)
 
 timing, aggregate = map(read, sys.argv[1:])
-selection = "scripts;fail-on-gate-skip=<home>/unused;jobs=1"
+selection = "scripts;exclude-family=afk,<home>/unused-family;fail-on-gate-skip=<home>/unused;jobs=1"
 paths = ["tests/fm-brief.test.sh", "<home>/outside.test.sh"]
 assert timing["selection"] == selection
 assert [entry["path"] for entry in timing["scripts"]] == paths

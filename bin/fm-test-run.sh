@@ -1844,11 +1844,10 @@ write_json_artifact() {
   local failed=$6
   local skipped=$7
   local duration=$8
-  local selection
+  local selection=$9
   local records_file=${10}
   local families_file=${11}
 
-  selection=$(redact_evidence_text "$9")
   if ! command -v python3 >/dev/null 2>&1; then
     die "--json requires python3 to emit a valid timing artifact"
   fi
@@ -2162,7 +2161,7 @@ case "${MODE:-}" in
     ;;
   changed)
     select_changed "$BASE_REF"
-    SELECTION_DESC="changed:base=$BASE_REF"
+    SELECTION_DESC="changed:base=$(redact_evidence_text "$BASE_REF")"
     ;;
   scripts)
     # Normalize and re-add through add_script for consistent paths.
@@ -2180,10 +2179,17 @@ esac
 
 apply_exclude_families
 if [ "${#EXCLUDE_FAMILIES[@]}" -gt 0 ]; then
-  SELECTION_DESC="${SELECTION_DESC};exclude-family=$(IFS=,; printf '%s' "${EXCLUDE_FAMILIES[*]}")"
+  separator=';exclude-family='
+  for excluded_family in "${EXCLUDE_FAMILIES[@]}"; do
+    if ! list_known_families | grep -Fxq -- "$excluded_family"; then
+      excluded_family=$(redact_evidence_text "$excluded_family")
+    fi
+    SELECTION_DESC+="$separator$excluded_family"
+    separator=,
+  done
 fi
 if [ -n "$FAIL_ON_GATE_SKIP" ]; then
-  SELECTION_DESC="${SELECTION_DESC};fail-on-gate-skip=$FAIL_ON_GATE_SKIP"
+  SELECTION_DESC="${SELECTION_DESC};fail-on-gate-skip=$(redact_evidence_text "$FAIL_ON_GATE_SKIP")"
 fi
 if [ "$LIST_ONLY" -eq 1 ] || [ "$LIST_SCHEDULED" -eq 1 ]; then
   if [ "$LIST_SCHEDULED" -eq 1 ]; then
@@ -2223,7 +2229,7 @@ if [ "${#SCRIPTS[@]}" -eq 0 ]; then
   if [ -n "$MAX_WALL_MS" ]; then
     printf 'FM_TEST_BUDGET max_wall_ms=%s duration_ms=%s\n' "$MAX_WALL_MS" "$empty_duration"
     if [ "$empty_duration" -gt "$MAX_WALL_MS" ]; then
-      log "wall-clock budget exceeded: ${empty_duration}ms > ${MAX_WALL_MS}ms for $(redact_evidence_text "$SELECTION_DESC")"
+      log "wall-clock budget exceeded: ${empty_duration}ms > ${MAX_WALL_MS}ms for $SELECTION_DESC"
       empty_rc=1
     fi
   fi
@@ -2738,7 +2744,7 @@ fi
 if [ -n "$MAX_WALL_MS" ]; then
   printf 'FM_TEST_BUDGET max_wall_ms=%s duration_ms=%s\n' "$MAX_WALL_MS" "$RUN_DURATION"
   if [ "$RUN_DURATION" -gt "$MAX_WALL_MS" ]; then
-    log "wall-clock budget exceeded: ${RUN_DURATION}ms > ${MAX_WALL_MS}ms for $(redact_evidence_text "$SELECTION_DESC")"
+    log "wall-clock budget exceeded: ${RUN_DURATION}ms > ${MAX_WALL_MS}ms for $SELECTION_DESC"
     AGG_RC=1
   fi
 fi

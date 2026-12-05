@@ -152,13 +152,13 @@ process.exit(0);
 EOF
   )
   status=$?
-  if [ "${FM_TEST_EVIDENCE:-0}" = 1 ]; then
-    printf '%s\n' "$out" | fm_evidence_redact
-  fi
   lock_pid=$(sed -n 's/^T1_LOCK_PID=//p' <<<"$out" | tail -1)
   messages=$(sed -n 's/^T1_MESSAGES=//p' <<<"$out" | tail -1)
   if [ -n "$lock_pid" ]; then
     kill -TERM "$lock_pid" 2>/dev/null || true
+  fi
+  if [ "${FM_TEST_EVIDENCE:-0}" = 1 ]; then
+    printf '%s\n' "$out" | fm_evidence_redact || fail "could not write requested evidence"
   fi
   expect_code 0 "$status" "an unacknowledged recovery must be announced at most once per generation: $out"
   [ "$messages" = 1 ] || fail "T1 did not report a single recovery follow-up: $out"
@@ -214,14 +214,14 @@ test_handling_successor_does_not_go_blind() {
     || { kill -TERM "$child" 2>/dev/null || true; fail "handling successor did not enqueue a durable row for the crew event"; }
   ! grep -F 'check: rearm-resurface' "$out" >/dev/null \
     || { kill -TERM "$child" 2>/dev/null || true; fail "handling successor emitted synthetic recovery instead of supervising: $(cat "$out")"; }
+  kill -TERM "$child" 2>/dev/null || true
+  wait "$child" 2>/dev/null || true
   if [ "${FM_TEST_EVIDENCE:-0}" = 1 ]; then
     {
       printf 'T2_WATCH_OUTPUT=%s\n' "$(tr '\n' ' ' < "$out")"
       printf 'T2_QUEUE_ROW=%s\n' "$(grep "$(printf '\tsignal\tcrew.status\t')" "$state/.wake-queue" | tail -1)"
-    } | fm_evidence_redact
+    } | fm_evidence_redact || fail "could not write requested evidence"
   fi
-  kill -TERM "$child" 2>/dev/null || true
-  wait "$child" 2>/dev/null || true
   pass "a resurfacing handling successor stays alive and supervises instead of going blind"
 }
 
