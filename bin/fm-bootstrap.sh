@@ -792,13 +792,13 @@ report_secondmate_respawn_failure() {
   reason=$(awk -v prefix="$retained_prefix" '
     index($0, prefix) == 1 { next }
     /^error: (remote host-local secondmate launch failed$|remote secondmate [^ ]+ (is unavailable or launch completion is unknown;|inheritance (failed;|completion is unknown;))|cannot roll back task |failed-dispatch cleanup )/ ||
-    /^warning: (Herdr abort cleanup |could not (remove replacement wiring|retire replacement busy generation) after aborted relaunch )/ {
+    /^warning: Herdr abort cleanup[ :]/ {
       if (!first && unprefixed) first = unprefixed
     }
     /^error:/ && !first { first = $0 }
     /[^[:space:]]/ {
       last = $0
-      if ($0 !~ /^(error|warning|SECONDMATE_SYNC|CONFIG_REREAD):/) unprefixed = $0
+      if (!unprefixed && tolower($0) !~ /^((error|warning|notice|secondmate_sync|config_reread):|●)/) unprefixed = $0
     }
     END {
       if (first && first != last) printf "%s (%s)\n", first, last

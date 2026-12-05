@@ -97,6 +97,21 @@ SH
 chmod +x "$REMOTE_ROOT/bin/tmux"
 install_remote_herdr_fixture "$REMOTE_ROOT" "$HERDR_STATE" "$HERDR_LOG" \
   "$TMP_ROOT/herdr-send-fail" "$TMP_ROOT/herdr.sock"
+{
+  printf '#!/usr/bin/env bash\nreal_mkdir=%q\nstate=%q\ntrigger=%q\n' \
+    "$(type -P mkdir)" "$HERDR_STATE" "$TMP_ROOT/vanish-tasktmp"
+  cat <<'SH'
+if [ "$#" -eq 2 ] && [ "$1" = -- ] && [ -f "$trigger" ] && [ "$2" = "$(cat "$trigger")/gotmp" ]; then
+  pane=$(jq -er '[.tabs[] | select(.label == "fm-ios")] | last | .pane_id' "$state") || exit 1
+  rmdir "${2%/*}" || exit 1
+  jq --arg pane "$pane" '.tabs |= map(select(.pane_id != $pane))' "$state" > "$state.vanished" &&
+    mv "$state.vanished" "$state" || exit 1
+  printf '%s\n' "$pane" > "$trigger.pane"
+fi
+exec "$real_mkdir" "$@"
+SH
+} > "$REMOTE_ROOT/bin/mkdir"
+chmod +x "$REMOTE_ROOT/bin/mkdir"
 git -C "$REMOTE_ROOT" init -q -b main
 git -C "$REMOTE_ROOT" config user.email test@example.com
 git -C "$REMOTE_ROOT" config user.name Test
@@ -224,6 +239,13 @@ case "${FM_FAKE_SSH_MODE:-normal}:$command_name:$command_rel" in
     printf 'herdr_session=default\n'
     printf 'harness=codex\n'
     exit 0
+    ;;
+  launch-reply-255:fm-remote-secondmate-control.sh:*)
+    if [ "$_command_action" = launch ]; then
+      printf '%s\n' 'schema=fm-remote-secondmate-control.v1' 'backend=herdr' 'target=fm-remote:w99:p99' \
+        'herdr_session=fm-remote' 'harness=codex' 'traceparent=00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-01'
+      exit 255
+    fi
     ;;
   provision-block-fail:fm-remote-home-provision.sh:*)
     touch "$FM_FAKE_SEED_ENTERED"
@@ -787,6 +809,26 @@ assert_contains "$blocked_line" 'respawn failed after remote endpoint missing on
 assert_contains "$blocked_line" "$blocked_task_tmp/gotmp" "startup did not name the blocked directory"
 assert_contains "$blocked_line" '(error: remote host-local secondmate launch failed)' "startup omitted the remote launch context"
 pass "startup preserves the raw mkdir error before the remote launch wrapper"
+
+printf '%s\n' "$blocked_task_tmp" > "$TMP_ROOT/vanish-tasktmp"
+BOOT_VANISHED=$(LC_ALL=C remote_env "$ROOT/bin/fm-bootstrap.sh")
+rm -f "$TMP_ROOT/vanish-tasktmp"
+assert_present "$TMP_ROOT/vanish-tasktmp.pane" "the fixture did not remove the new pane during mkdir"
+vanished_pane=$(cat "$TMP_ROOT/vanish-tasktmp.pane")
+assert_contains "$(cat "$HERDR_LOG")" "pane get $vanished_pane --session fm-remote" \
+  "the cleanup identity guard did not inspect the vanished pane"
+vanished_line=$(printf '%s\n' "$BOOT_VANISHED" | grep '^SECONDMATE_LIVENESS: secondmate ios: respawn failed' || true)
+assert_contains "$vanished_line" 'respawn failed after remote endpoint missing on its configured host: mkdir:' \
+  "the cleanup identity error replaced the vanished temp directory as the launch cause"
+assert_contains "$vanished_line" "$blocked_task_tmp/gotmp" "startup did not name the vanished temp directory"
+pass "startup keeps the mkdir failure ahead of the missing-pane cleanup diagnostic"
+
+BOOT_UNKNOWN=$(FM_FAKE_SSH_MODE=launch-reply-255 remote_env "$ROOT/bin/fm-bootstrap.sh")
+unknown_line=$(printf '%s\n' "$BOOT_UNKNOWN" | grep '^SECONDMATE_LIVENESS: secondmate ios: respawn failed' || true)
+assert_equals "SECONDMATE_LIVENESS: secondmate ios: respawn failed after remote endpoint missing on its configured host: error: remote secondmate ios is unavailable or launch completion is unknown; preserved route remote-mac:$REMOTE_HOME" \
+  "$unknown_line" "a successful route reply must not become a failure diagnostic after SSH exits 255"
+assert_no_grep 'w99:p99' "$PARENT/state/ios.meta" "an SSH 255 allowed the unconfirmed reply to replace the recorded target"
+pass "startup reports unknown launch completion after SSH drops a route reply"
 
 BOOT_RECYCLED=$(remote_env "$ROOT/bin/fm-bootstrap.sh")
 assert_not_contains "$BOOT_RECYCLED" 'SECONDMATE_LIVENESS: secondmate ios: respawn failed' \

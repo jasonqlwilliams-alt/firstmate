@@ -890,7 +890,7 @@ spawn_remote_secondmate() {
   launch_args=("$id" "$harness" "$model" "$effort" "$backend")
   [ -z "$remote_traceparent" ] || launch_args+=("$remote_traceparent")
   if out=$("$SCRIPT_DIR/fm-on.sh" "$id" fm-remote-secondmate-control.sh launch \
-    "${launch_args[@]}" < /dev/null 2>&1); then
+    "${launch_args[@]}" < /dev/null); then
     rc=0
   else
     rc=$?
@@ -899,7 +899,6 @@ spawn_remote_secondmate() {
     fm_lock_release "$remote_lock" || true
     fm_lock_release "$registry_lock" || true
     fm_lock_release "$SPAWN_TASK_LOCK" || true
-    [ -z "$out" ] || printf '%s\n' "$out" >&2
     if [ "$rc" -eq 255 ]; then
       echo "error: remote secondmate $id is unavailable or launch completion is unknown; preserved route $host:$home" >&2
     fi
@@ -1125,7 +1124,7 @@ spawn_publish_task_meta() {
 }
 
 spawn_abort_cleanup() {
-  local status=$? staged_file return_cmd
+  local status=$? staged_file return_cmd abort_detail detail_line
   [ -z "$RELAUNCH_PATH_PROBE" ] || rm -f -- "$RELAUNCH_PATH_PROBE" || true
   for staged_file in "${RELAUNCH_WIRING_FILES[@]:-}"; do
     [ -z "$staged_file" ] || rm -f -- "$staged_file" || true
@@ -1225,12 +1224,17 @@ spawn_abort_cleanup() {
         { fm_backend_source tmux && fm_backend_tmux_kill_created "$T" "${WID:-}"; } 2>/dev/null || true
         ;;
       herdr)
-        if fm_backend_source herdr && fm_backend_herdr_abort_kill "$T"; then
+        if abort_detail=$({ fm_backend_source herdr && fm_backend_herdr_abort_kill "$T"; } 2>&1); then
           :
         elif [ "$?" -eq 124 ]; then
           printf 'warning: Herdr abort cleanup timed out for %s at %s.\n' "$ID" "$T" >&2
         else
           printf 'warning: Herdr abort cleanup could not confirm pane %s closed for %s. Inspect it for manual cleanup.\n' "$T" "$ID" >&2
+        fi
+        if [ -n "$abort_detail" ]; then
+          while IFS= read -r detail_line; do
+            printf 'warning: Herdr abort cleanup: %s\n' "$detail_line" >&2
+          done <<< "$abort_detail"
         fi
         ;;
     esac

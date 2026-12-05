@@ -1541,6 +1541,7 @@ test_create_task_refuses_when_preexisting_husk_tab_remains() {
   cp "$resp/3.out" "$resp/6.out"
   cp "$resp/4.out" "$resp/7.out"
   cp "$resp/2.out" "$resp/8.out"
+  printf '{"error":{"code":"tab_busy","message":"fixture refused to close the husk"}}\n' > "$resp/9.err"
   printf '1\n' > "$resp/9.exit"
   printf '{"result":{"tabs":[{"tab_id":"w1:t2","label":"fm-stale-husk","workspace_id":"w1"},{"tab_id":"w1:t3","label":"fm-stale-husk","workspace_id":"w1"}]}}\n' > "$resp/10.out"
   fb=$(make_herdr_fakebin "$dir")
@@ -1548,10 +1549,29 @@ test_create_task_refuses_when_preexisting_husk_tab_remains() {
     bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_create_task fmtest:w1 fm-stale-husk /tmp/proj' "$ROOT" 2>&1 )
   status=$?
   [ "$status" -ne 0 ] || fail "create_task must fail when a preexisting same-labeled husk remains after close-and-replace"
+  assert_contains "${out%%$'\n'*}" "tab close for w1:t2" "create_task did not attribute the refusal to the husk tab"
+  assert_contains "${out%%$'\n'*}" 'tab_busy: fixture refused to close the husk' "create_task discarded Herdr's tab-close refusal"
   assert_contains "$out" "failed to remove preexisting herdr tab" "create_task did not report the stale preexisting husk tab"
   assert_contains "$(cat "$log")" $'\x1f''tab'$'\x1f''close'$'\x1f''w1:t2' "create_task did not close the stale husk by tab id"
   assert_not_contains "$(cat "$log")" $'\x1f''pane'$'\x1f''close'$'\x1f''w1:p2' "create_task should not rely on pane close for a preexisting husk"
   pass "fm_backend_herdr_create_task: refuses success when a preexisting husk tab remains after replacement"
+
+  printf '0\n' > "$resp/.count"
+  printf '{"result":{"tabs":[{"tab_id":"w1:t3","label":"fm-stale-husk"}]}}\n' > "$resp/10.out"
+  out=$(PATH="$fb:$PATH" FM_HERDR_LOG="$log" FM_HERDR_RESPONSES="$resp" \
+    bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_create_task fmtest:w1 fm-stale-husk /tmp/proj' "$ROOT" 2>&1) \
+    || fail "a close refusal should not fail creation when verification proves the husk is gone"
+  assert_equals 'w1:t3 w1:p3' "$out" "a gone husk's refusal leaked into the successful launch response"
+
+  printf '0\n' > "$resp/.count"
+  printf 'herdr: lost agent connection after creation\n' > "$resp/7.err"
+  printf '1\n' > "$resp/7.exit"
+  printf '{"result":{"tabs":[{"tab_id":"w1:t2","label":"fm-stale-husk"},{"tab_id":"w1:t3","label":"fm-stale-husk"}]}}\n' > "$resp/8.out"
+  if out=$(PATH="$fb:$PATH" FM_HERDR_LOG="$log" FM_HERDR_RESPONSES="$resp" \
+    bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_create_task fmtest:w1 fm-stale-husk /tmp/proj' "$ROOT" 2>&1); then
+    fail "create_task accepted a remaining husk after its agent could no longer be inspected"
+  fi
+  assert_contains "${out%%$'\n'*}" 'herdr: lost agent connection after creation' "the late agent refusal was lost"
 }
 
 test_create_task_leaves_a_husk_that_splits_during_creation() {
@@ -1574,6 +1594,15 @@ test_create_task_leaves_a_husk_that_splits_during_creation() {
   assert_contains "$out" "failed to remove preexisting herdr tab" "the occupied tab should be reported"
   assert_not_contains "$(cat "$log")" $'tab\x1fclose' "create_task tried to close the split tab"
   pass "fm_backend_herdr_create_task: a late split is preserved at the close boundary"
+
+  printf '0\n' > "$resp/.count"
+  printf 'herdr: lost pane list connection after creation\n' > "$resp/8.err"
+  printf '1\n' > "$resp/8.exit"
+  if out=$(PATH="$fb:$PATH" FM_HERDR_LOG="$log" FM_HERDR_RESPONSES="$resp" \
+    bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_create_task fmtest:w1 fm-husk /tmp/proj' "$ROOT" 2>&1); then
+    fail "create_task accepted a remaining husk after its panes could no longer be inspected"
+  fi
+  assert_contains "${out%%$'\n'*}" 'herdr: lost pane list connection after creation' "the close-time pane-list refusal was lost"
 }
 
 test_create_task_refuses_when_agent_state_ambiguous() {
@@ -1592,10 +1621,22 @@ test_create_task_refuses_when_agent_state_ambiguous() {
     bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_create_task fmtest:w1 fm-ambig1 /tmp/proj' "$ROOT" 2>&1 )
   status=$?
   [ "$status" -ne 0 ] || fail "create_task must refuse (fail-safe) when the agent state cannot be classified confidently, not treat it as a husk"
+  assert_contains "${out%%$'\n'*}" 'internal_error: transient failure' "create_task lost Herdr's initial agent refusal"
   assert_contains "$out" "already exists" "create_task did not report the duplicate label for an ambiguous state"
   assert_not_contains "$(cat "$log")" $'\x1f''tab'$'\x1f''create' "create_task must not create a replacement tab on an ambiguous read"
   assert_not_contains "$(cat "$log")" $'\x1f''pane'$'\x1f''close' "create_task must not close a pane whose state is ambiguous"
   pass "fm_backend_herdr_create_task: refuses (fail-safe) rather than guessing when the duplicate's agent state cannot be classified confidently"
+
+  mkdir "$dir/state"
+  printf '%s\n' 'window=fmtest:w1:p2' 'backend=herdr' 'kind=ship' 'herdr_terminal_id=term-2' > "$dir/state/owner.meta"
+  printf '0\n' > "$resp/.count"
+  printf 'herdr: could not inspect the recorded terminal\n' > "$resp/3.err"
+  printf '1\n' > "$resp/3.exit"
+  if out=$(PATH="$fb:$PATH" FM_HERDR_LOG="$log" FM_HERDR_RESPONSES="$resp" FM_STATE_OVERRIDE="$dir/state" \
+    bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_create_task fmtest:w1 fm-ambig1 /tmp/proj' "$ROOT" 2>&1); then
+    fail "create_task accepted a duplicate after its recorded identity could no longer be inspected"
+  fi
+  assert_contains "${out%%$'\n'*}" 'herdr: could not inspect the recorded terminal' "the identity refusal was lost"
 }
 
 test_create_task_husk_replacement_creates_before_closing() {
@@ -1789,6 +1830,17 @@ test_container_ensure_forwards_herdr_workspace_create_diagnostic() {
     "error: herdr workspace create for 'firstmate' in session 'fmtest' failed: invalid_cwd: cwd does not exist" \
     "container_ensure did not lead with herdr's workspace-create diagnostic"
   pass "fm_backend_herdr_container_ensure: a failed workspace create forwards herdr's own diagnostic"
+
+  : > "$dir/log"
+  printf '0\n' > "$resp/.count"
+  printf 'herdr: workspace inventory unavailable\n' > "$resp/1.err"
+  printf '1\n' > "$resp/1.exit"
+  if out=$(PATH="$fb:$PATH" FM_HERDR_LOG="$dir/log" FM_HERDR_RESPONSES="$resp" HERDR_SESSION=fmtest \
+    bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_container_ensure /tmp/proj other-home' "$ROOT" 2>&1); then
+    fail "container_ensure succeeded without a readable workspace inventory"
+  fi
+  assert_contains "${out%%$'\n'*}" 'herdr: workspace inventory unavailable' "container_ensure lost the workspace list refusal"
+  assert_not_contains "$(cat "$dir/log")" $'workspace\x1fcreate' "container_ensure treated a failed workspace list as empty"
 }
 
 # --- default-on disposable presentation projection --------------------------
