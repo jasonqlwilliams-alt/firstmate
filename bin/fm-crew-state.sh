@@ -77,10 +77,12 @@
 #      running/fixing with recent reported activity: a killed or timed-out drive
 #      call is not daemon death, so that claim is answered by steering the crew
 #      to reattach, not by escalating.
-#   4. No run for this crew (pre-validation, or kind=scout): a current
-#      retained-copy park mark returns unknown · none with detail
-#      "endpoint parked, copy retained" before any endpoint probe. Otherwise,
-#      for ordinary crew, exact busy reports working and exact idle permits
+#   4. No run for this crew (pre-validation, or kind=scout): before probing the
+#      endpoint, a current retained-copy park mark for the selected worker
+#      incarnation returns unknown · none with detail "endpoint parked, copy
+#      retained". If the selected incarnation changed, return unknown · none
+#      with detail "task generation changed during state read". Otherwise, for
+#      ordinary crew, exact busy reports working and exact idle permits
 #      status-log fallback. The last event supplies state only when its verb
 #      maps to a recognized run-state. Decision-only events such as `resolved`
 #      never become current state or detail.
@@ -245,7 +247,7 @@ BACKEND_TARGET=$(fm_backend_target_of_meta "$META")
 EXPECTED_LABEL="fm-$ID"
 require_current_endpoint() {
   local current
-  if fm_backend_endpoint_parked_retained "$LIVE_META" "$STATE"; then
+  if fm_backend_endpoint_parked_retained "$LIVE_META" "$STATE" "$SELECTED_ENDPOINT"; then
     emit unknown none "endpoint parked, copy retained"
   fi
   current=$(fm_backend_endpoint_park_identity "$LIVE_META") || current=

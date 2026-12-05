@@ -913,7 +913,7 @@ for meta in "$STATE"/*.meta; do
 
   if [ -z "$window" ]; then
     printf 'endpoint: unknown (no window recorded)\n'
-  elif fm_backend_endpoint_parked_retained "$meta" "$STATE"; then
+  elif fm_backend_endpoint_parked_retained "$meta" "$STATE" "$selected_endpoint"; then
     printf 'endpoint: parked, copy retained (backend=%s window=%s)\n' "$backend" "$window"
   elif [ -z "$selected_endpoint" ] || [ "$(fm_backend_endpoint_park_identity "$meta")" != "$selected_endpoint" ]; then
     printf 'endpoint: unknown (task generation changed during digest)\n'

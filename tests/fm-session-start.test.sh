@@ -1435,10 +1435,13 @@ SH
   cat > "$pr_fakebin/cat" <<'SH'
 #!/usr/bin/env bash
 case "${1:-}" in
-  "$FM_TEST_PR_STATE/mate.meta"|"$FM_TEST_PR_STATE/task-dead.meta")
+  "$FM_TEST_PR_STATE/mate.meta"|"$FM_TEST_PR_STATE/task-dead.meta"|"$FM_TEST_PR_STATE/task-replaced.meta")
     if [ -f "$1.pr-update" ]; then
-      "$FM_TEST_REAL_CAT" "$@" && mv -- "$1.pr-update" "$1"
-      exit $?
+      "$FM_TEST_REAL_CAT" "$@" && mv -- "$1.pr-update" "$1" || exit 1
+      if [ "${1##*/}" = task-replaced.meta ]; then
+        "$FM_TEST_PARK_BIN" task-replaced mark >/dev/null || exit 1
+      fi
+      exit 0
     fi
     ;;
 esac
@@ -1459,6 +1462,16 @@ SH
     "a legacy teardown stamp hid the current park mark"
   assert_contains "$out" "endpoint: dead (backend=tmux window=fm-sess:dead-window)" \
     "a legacy teardown stamp hid the unmarked dead verdict"
+
+  printf 'window=fm-sess:fm-mate2\nkind=ship\nspawn_gen=before-relaunch\n' > "$home/state/task-replaced.meta"
+  printf 'window=fm-sess:replacement-window\nkind=ship\nspawn_gen=after-relaunch\n' > "$home/state/task-replaced.meta.pr-update"
+  out=$(FM_TEST_REAL_CAT="$real_cat" FM_TEST_PR_STATE="$home/state" FM_TEST_PARK_BIN="$ROOT/bin/fm-park-retained.sh" \
+    run_session_start "$home" "$root" "$pr_fakebin:$fakebin:$BASE_PATH")
+  assert_absent "$home/state/task-replaced.meta.pr-update" "the replacement was not published during the digest"
+  grep -Fxq $'tmux:fm-sess:replacement-window\tafter-relaunch' "$home/state/task-replaced.parked-retained" \
+    || fail "the replacement was not marked during the digest"
+  assert_contains "$out" $'--- task-replaced ---\nwindow=fm-sess:fm-mate2\nkind=ship\nspawn_gen=before-relaunch\nendpoint: unknown (task generation changed during digest)' \
+    "startup attributed the replacement's park mark to the retired window"
 
   # Another home's worker can reuse the exact window name in a shared session.
   # The current mark stays authoritative and the digest never reads that
