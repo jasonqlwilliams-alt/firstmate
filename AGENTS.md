@@ -311,11 +311,13 @@ No turn ends blind while work is under way, including turns described as holding
 At the start of every wake-handling turn, drain the durable wake queue before peeking, reading beyond the reason line, steering, or starting work.
 Use a completed drain from the session-start digest in place of a separate drain.
 Leave the queue untouched in startup-only and lock-refused runs.
-Handle the wakes presented by the session-start digest and reconcile any `OPEN DECISIONS` from the drain before taking other action, even when the queue is empty and no `WAKE_ACK_REQUIRED` command is printed.
+Handle the wakes presented by the session-start digest before taking other action.
+Reconcile `OPEN DECISIONS` from every drain before steering, spawning, resuming monitoring, or taking other action, even when the queue is empty and no acknowledgement command is printed.
 Treat any `UNREAD STATUS` section as newly surfaced status that must be read this turn; those lines are not re-printed after this presentation.
 Treat any `RECORD DIVERGENCE` section as a contradiction between two records of one captain call, never as proof the captain ruled; load `captain-hold-lifecycle` and reconcile it in whichever direction the evidence supports.
 Handle any `STATUS OUTCOME BACKSTOP` section as a recovered wake even when no queue row remains.
-After handling all emitted wakes and reconciling the OPEN DECISIONS and UNREAD STATUS sections, run the exact generation-bound `--ack-through` command printed as `WAKE_ACK_REQUIRED`; interruption before that acknowledgement deliberately leaves the work durable for idempotent re-handling.
+If the drain prints `WAKE_ACK_REQUIRED`, run its exact generation-bound `--ack-through` command after handling all emitted wakes and reconciling `OPEN DECISIONS` and `UNREAD STATUS`.
+Interruption before acknowledgement leaves the work durable for idempotent re-handling.
 A status line is a wake event, not current state; use `bin/fm-crew-state.sh` when current state matters, especially before re-escalating an old decision, blocker, or pause.
 A declared `paused:` event means a bounded external wait expected to clear on its own, while `blocked:` means firstmate action is needed.
 
