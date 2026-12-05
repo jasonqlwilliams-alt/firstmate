@@ -1,0 +1,61 @@
+$ {run-worktree}/bin/fm-herdr-lab.sh provision fm-lab-park
+$ {run-worktree}/bin/fm-herdr-lab.sh run fm-lab-park workspace create --cwd {run-worktree}/.park-validation/r.j_ysl4ah/herdr/retained --label 'old worker'
+$ {run-worktree}/bin/fm-herdr-lab.sh run fm-lab-park pane list
+[{"pane_id": "w1:p1", "terminal_id": "term_661d92aedd3f61", "cwd": "{run-worktree}/.park-validation/r.j_ysl4ah/herdr/retained"}]
+$ {run-worktree}/bin/fm-herdr-lab.sh stop fm-lab-park
+{"session":{"default":false,"name":"fm-lab-park","running":false,"session_dir":"/proc/3425451/fd/3/config/herdr/sessions/fm-lab-park","socket_path":"/proc/3425451/fd/3/config/herdr/sessions/fm-lab-park/herdr.sock"},"stopped":true}
+$ {run-worktree}/bin/fm-herdr-lab.sh run fm-lab-park status --json
+Herdr server running: False
+$ {run-worktree}/bin/fm-park-retained.sh task-parked mark
+parked-retained: yes
+$ {run-worktree}/bin/fm-session-start.sh
+--- task-parked ---
+endpoint: parked, copy retained (backend=herdr window=fm-lab-park:w1:p1)
+--- task-unmarked ---
+endpoint: unknown (unreadable identity, backend=herdr window=fm-lab-park:w1:p1)
+RESULT herdr-stopped pass
+$ {run-worktree}/bin/fm-herdr-lab.sh teardown fm-lab-park
+$ {run-worktree}/bin/fm-herdr-lab.sh provision fm-lab-park
+$ {run-worktree}/bin/fm-herdr-lab.sh run fm-lab-park workspace create --cwd {run-worktree}/.park-validation/r.j_ysl4ah/herdr/foreign --label 'different synthetic home'
+$ {run-worktree}/bin/fm-herdr-lab.sh run fm-lab-park pane list
+[{"pane_id": "w1:p1", "terminal_id": "term_661d92b2f17cb1", "cwd": "{run-worktree}/.park-validation/r.j_ysl4ah/herdr/foreign"}]
+$ {run-worktree}/bin/fm-herdr-lab.sh run fm-lab-park pane report-agent --source park-validation --agent claude --state idle w1:p1
+$ {run-worktree}/bin/fm-herdr-lab.sh run fm-lab-park pane get w1:p1
+Live foreign pane: {"pane_id": "w1:p1", "terminal_id": "term_661d92b2f17cb1", "foreground_cwd": "{run-worktree}/.park-validation/r.j_ysl4ah/herdr/foreign"}
+Recorded terminal ID: term_661d92aedd3f61
+$ {run-worktree}/bin/fm-session-launch.sh -- bash -c '"$LIVE_PRODUCT_BIN/fm-session-start.sh"; "$LIVE_PRODUCT_BIN/fm-startup-network.sh" wait 25 && "$LIVE_PRODUCT_BIN/fm-startup-network.sh" ready "$$" && "$LIVE_PRODUCT_BIN/fm-startup-network.sh" report'
+--- task-parked ---
+endpoint: parked, copy retained (backend=herdr window=fm-lab-park:w1:p1)
+lock acquired: launch pid 3438764
+NEEDS_GH_AUTH
+Published home-summary endpoint: {"id": "task-parked", "state": "unknown", "source": "none", "endpoint": {"target": "fm-lab-park:w1:p1", "exists": null, "agent_alive": "not_checked", "status": "unknown", "observed_at": "2026-12-05T01:47:02Z", "freshness": "fresh"}}
+Completed inactive state read: task-parked state: unknown · source: none · endpoint parked, copy retained
+Finished deferred-worker status: state=done pid=3440887 started=1796435221 finished=1796435224 rc=0 locked=1 phases=probe,sweeps generation=1796435221.3440539.3438947 lock_pid=3438764 lock_identity=62a586f0230667f918114b1932b7b52828b743500d212e5dad69a80da89ff586 report_published=1
+$ {run-worktree}/bin/fm-fleet-snapshot.sh --json
+{"id": "task-parked", "endpoint": {"target": "fm-lab-park:w1:p1", "exists": null, "agent_alive": "not_checked", "status": "unknown", "observed_at": "2026-12-05T01:47:05Z", "freshness": "fresh"}, "current_state": {"state": "unknown", "source": "none", "detail": "endpoint parked, copy retained", "raw": "state: unknown · source: none · endpoint parked, copy retained", "observed_at": "2026-12-05T01:47:05Z", "freshness": "fresh"}}
+Firstmate calls naming the old pane: []
+$ {run-worktree}/bin/fm-crew-state.sh task-parked
+state: unknown · source: none · endpoint parked, copy retained
+Firstmate calls naming the old pane: []
+$ {run-worktree}/bin/fm-park-retained.sh task-parked clear
+parked-retained: no
+$ {run-worktree}/bin/fm-fleet-snapshot.sh --json
+{"id": "task-parked", "endpoint": {"target": "fm-lab-park:w1:p1", "exists": false, "agent_alive": "not_checked", "status": "absent", "observed_at": "2026-12-05T01:47:05Z", "freshness": "fresh"}, "current_state": {"state": "unknown", "source": "none", "detail": "backend target gone: fm-lab-park:w1:p1", "raw": "state: unknown · source: none · backend target gone: fm-lab-park:w1:p1", "observed_at": "2026-12-05T01:47:05Z", "freshness": "fresh"}}
+Unmarked control Herdr reads: ['pane get w1:p1 --session fm-lab-park', 'pane get w1:p1 --session fm-lab-park', 'pane get w1:p1 --session fm-lab-park', 'agent get w1:p1 --session fm-lab-park', 'pane process-info --pane w1:p1 --session fm-lab-park', 'pane get w1:p1 --session fm-lab-park']
+RESULT herdr-reused-deferred pass
+$ {run-worktree}/bin/fm-park-retained.sh task-relaunch mark
+parked-retained: yes
+$ {run-worktree}/bin/fm-crew-state.sh task-relaunch
+state: working · source: run-step · validating (running)
+Firstmate calls naming the old pane: []
+$ {run-worktree}/bin/fm-crew-state.sh task-relaunch
+state: unknown · source: none · backend target gone: fm-lab-park:w1:p1
+Herdr reads after same-generation clear: ['pane get w1:p1 --session fm-lab-park', 'pane get w1:p1 --session fm-lab-park', 'agent get w1:p1 --session fm-lab-park', 'pane process-info --pane w1:p1 --session fm-lab-park', 'pane get w1:p1 --session fm-lab-park']
+$ {run-worktree}/bin/fm-park-retained.sh task-relaunch mark
+parked-retained: yes
+$ {run-worktree}/bin/fm-crew-state.sh task-relaunch
+state: unknown · source: none · task generation changed during state read
+Firstmate calls naming the old pane: []
+RESULT crew-state-run-and-relaunch pass
+$ {run-worktree}/bin/fm-herdr-lab.sh teardown fm-lab-park
+Isolated default Herdr exit: 0

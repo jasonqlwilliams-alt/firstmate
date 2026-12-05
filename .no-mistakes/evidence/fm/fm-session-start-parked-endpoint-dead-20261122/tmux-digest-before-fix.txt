@@ -1,0 +1,66 @@
+$ tmux new-session -d -x 120 -y 40 -s fleet -n anchor 'sleep 120'
+$ tmux new-window -d -t fleet -n fm-parked 'sleep 120'
+$ tmux new-window -d -t fleet -n fm-parked2 'sleep 120'
+$ tmux new-window -d -t fleet -n fm-stale 'sleep 120'
+$ tmux new-window -d -t fleet -n fm-gone 'sleep 120'
+$ tmux kill-window -t fleet:=fm-parked
+$ tmux kill-window -t fleet:=fm-stale
+$ tmux kill-window -t fleet:=fm-gone
+$ {run-worktree}/bin/fm-park-retained.sh parked mark
+parked-retained: yes
+$ {run-worktree}/bin/fm-park-retained.sh stale mark
+parked-retained: yes
+$ tmux list-windows -t =fleet -F '#{window_name}'
+anchor
+fm-parked2
+$ {run-worktree}/bin/fm-session-start.sh
+--- gone ---
+endpoint: dead (backend=tmux window=fleet:fm-gone)
+--- neighbor ---
+endpoint: alive (backend=tmux window=fleet:fm-parked2)
+--- parked ---
+endpoint: parked, copy retained (backend=tmux window=fleet:fm-parked)
+--- stale ---
+endpoint: dead (backend=tmux window=fleet:fm-stale)
+$ git -C {run-worktree}/.park-validation/r.54ehgtlh/tmux/retained status --short
+?? retained.txt
+RESULT tmux-park-dead-stale pass
+$ {run-worktree}/bin/fm-session-start.sh
+--- gone ---
+endpoint: dead (backend=tmux window=fleet:fm-gone)
+--- neighbor ---
+endpoint: alive (backend=tmux window=fleet:fm-parked2)
+--- parked ---
+endpoint: parked, copy retained (backend=tmux window=fleet:fm-parked)
+--- stale ---
+endpoint: dead (backend=tmux window=fleet:fm-stale)
+Published during startup: gone.meta, parked.meta
+RESULT tmux-legacy-no-scratch pass
+$ {run-worktree}/bin/fm-park-retained.sh parked clear
+parked-retained: no
+$ {run-worktree}/bin/fm-session-start.sh
+--- gone ---
+endpoint: dead (backend=tmux window=fleet:fm-gone)
+--- neighbor ---
+endpoint: alive (backend=tmux window=fleet:fm-parked2)
+--- parked ---
+endpoint: dead (backend=tmux window=fleet:fm-parked)
+--- stale ---
+endpoint: dead (backend=tmux window=fleet:fm-stale)
+RESULT tmux-clear pass
+$ tmux new-window -d -t fleet -n fm-old 'sleep 120'
+$ {run-worktree}/bin/fm-session-start.sh
+--- gone ---
+endpoint: dead (backend=tmux window=fleet:fm-gone)
+--- neighbor ---
+endpoint: alive (backend=tmux window=fleet:fm-parked2)
+--- parked ---
+endpoint: dead (backend=tmux window=fleet:fm-parked)
+--- stale ---
+endpoint: dead (backend=tmux window=fleet:fm-stale)
+--- task-transition ---
+endpoint: parked, copy retained (backend=tmux window=fleet:fm-old)
+Persisted replacement mark: tmux:fleet:fm-new	new-gen
+RESULT digest-replaced-then-marked fail
+$ tmux kill-server
+Isolated tmux server exit: 0
