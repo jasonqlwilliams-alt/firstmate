@@ -58,7 +58,7 @@ pass() { printf 'ok - agy (%s): %s\n' "$VERSION" "$1"; }
 . "$ROOT/bin/fm-tmux-lib.sh"
 
 remove_guard_profile() {  # <profile> <socket>
-  local profile=$1 socket=$2 token_dir workspace diagnostic lookup_status=0
+  local profile=$1 socket=$2 token_dir workspace diagnostic entry lookup_status=0
   token_dir="$profile/home/.gemini/antigravity-cli"
   if [ "$(cd -P -- "$token_dir" 2>/dev/null && pwd -P)" = "$token_dir" ]; then
     rm -f -- "$token_dir/antigravity-oauth-token" 2>/dev/null || true
@@ -73,6 +73,11 @@ remove_guard_profile() {  # <profile> <socket>
     fm_tmux_read_failure_status "$workspace" || lookup_status=$?
     [ "$lookup_status" -eq 1 ] || return 1
   fi
+  # Keep the owner record available if deleting any fixture contents fails.
+  for entry in "$profile"/* "$profile"/.[!.]* "$profile"/..?*; do
+    [ "$entry" = "$profile/.fm-agy-owner" ] && continue
+    rm -rf -- "$entry" 2>/dev/null || return 1
+  done
   rm -rf -- "$profile" 2>/dev/null
 }
 
@@ -164,6 +169,8 @@ exec unshare -U --map-user="$FM_AGY_UID" --map-group="$FM_AGY_GID" bash -c '
     exit 1
   fi
   install -m 600 -- "$FM_AGY_OAUTH_SOURCE" "$FM_AGY_OAUTH_COPY" || exit 1
+  # The updater can write into the private profile after tmux stops.
+  export AGY_CLI_DISABLE_AUTO_UPDATE=true
   agy --version 2>/dev/null > "$FM_AGY_VERSION_FILE" || true
   echo egress-blocked > "$FM_AGY_EGRESS_FILE"
   cd "$FM_AGY_WORKSPACE" && exec agy'
