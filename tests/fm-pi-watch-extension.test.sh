@@ -942,9 +942,10 @@ test_pi_stale_trigger_uses_its_task() {
       trigger=$loss
       case "$scenario" in shared-stale|moved-stale) trigger='stale: shared:w1:p2' ;; esac
       queue=$(printf '1\t1\tstale\tshared:w1:p2\tstale: shared:w1:p2\n2\t2\tstale\tshared:w1:p2\t%s\n3\t3\tstale\tshared:w1:p3\tstale: shared:w1:p3\n' "$loss")
-      # A later successful presence check removes the marker while the loss wake
-      # is still unread; the named row must still stay on main.
-      [ "$scenario" != vanished-marker ] || rm -f "$home/state/$lost.missing-endpoint"
+      if [ "$scenario" = vanished-marker ]; then
+        rm -f "$home/state/$live.meta" "$home/state/$lost.missing-endpoint"
+        queue=$(printf '1\t1\tstale\tshared:w1:p2\t%s\n2\t2\tstale\tshared:w1:p3\tstale: shared:w1:p3\n' "$loss")
+      fi
       if [ "$scenario" = second-loss ]; then
         printf 'project=%s/projects/lost\nbackend=herdr\nwindow=shared:w1:p2\nspawn_gen=new\n' "$home" > "$home/state/$lost.meta"
         queue+=$(printf '\n4\t4\tstale\tshared:w1:p2\t%s\n' "$loss")

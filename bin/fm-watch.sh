@@ -1163,7 +1163,7 @@ clear_pause_tracking() {  # <window-key>
 }
 
 check_recorded_endpoint() {  # <backend> <window> <task> <window-key>
-  local backend=$1 win=$2 task=$3 key=$4 state incarnation lock reason status=0
+  local backend=$1 win=$2 task=$3 key=$4 state incarnation lock reason status=0 pending=''
   local meta="$STATE/$task.meta" marker="$STATE/$task.missing-endpoint"
   [ -z "$(fm_meta_get "$meta" remote_host)" ] || return 0
   incarnation=$(fm_backend_endpoint_incarnation "$meta") || return 0
@@ -1211,9 +1211,21 @@ check_recorded_endpoint() {  # <backend> <window> <task> <window-key>
   else
     reason="stale: $win ($FM_RECORDED_ENDPOINT_GONE)"
   fi
-  { fm_wake_append stale "$win" "$reason" && printf '%s\n' "$incarnation" > "$marker"; } || status=1
+  fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK"
+  if [ -f "$FM_WAKE_QUEUE" ]; then
+    pending=$(FM_LOSS_KEY="$(printf '%s' "$win" | fm_wake_clean_field)" \
+      FM_LOSS_PAYLOAD="$(printf '%s' "$reason" | fm_wake_clean_field)" \
+      awk -F '\t' 'NF >= 5 && $2 ~ /^[0-9]+$/ && $3 == "stale" &&
+        $4 == ENVIRON["FM_LOSS_KEY"] && $5 == ENVIRON["FM_LOSS_PAYLOAD"] { print 1; exit }' "$FM_WAKE_QUEUE") || status=1
+  fi
+  if [ "$status" -eq 0 ]; then
+    { [ -n "$pending" ] || fm_wake_append_locked stale "$win" "$reason"; } &&
+      printf '%s\n' "$incarnation" > "$marker" || status=1
+  fi
+  fm_lock_release "$FM_WAKE_QUEUE_LOCK"
   fm_lock_release "$lock"
   [ "$status" -eq 0 ] || exit 1
+  [ -z "$pending" ] || return 0
   wake "$reason"
 }
 
@@ -1228,15 +1240,14 @@ clear_undeclared_pause_tracking() {  # <window-key> <window> <task> <last-status
 # Apply a resume that no poll observed, for example while the pane could not be
 # read, once a capture verifies the task again. A reminder scope ends with the
 # status signature of the wait it reminded about, whose first field is the log
-# size at that moment. A later non-wait status line means the worker resumed,
-# so the pause tracking is cleared exactly as an observed resume clears it, and
-# a fresh wait gets its full cadence instead of being treated as a replacement.
+# size at that moment.
 clear_unobserved_resume_tracking() {  # <window-key> <window> <task>
   local key=$1 win=$2 task=$3 throttle="$STATE/.paused-resurfaced-$1" statusf="$STATE/$3.status"
-  local scope hex pair='' size='' line resumed=1
+  local scope hex pair='' size='' line prior prior_key resolved_key
+  local resolve=${FM_CLASSIFY_RESOLVE_VERB:-$FM_CLASSIFY_RESOLVE_VERB_DEFAULT}
   [ -e "$STATE/.paused-$key" ] && [ -e "$throttle" ] || return 0
   scope=$(cat "$throttle" 2>/dev/null) || return 0
-  [[ $scope =~ :r1:([0-9a-f]+)(:due)?$ ]] || return 0
+  [[ $scope =~ ^declared:r1:([0-9a-f]+)(:due)?$ ]] || return 0
   hex=${BASH_REMATCH[1]}
   while [ "${#hex}" -ge 2 ]; do
     pair=${hex:0:2}
@@ -1250,15 +1261,21 @@ clear_unobserved_resume_tracking() {  # <window-key> <window> <task>
   [ "$pair" = 00 ] && [ -n "$size" ] || return 0
   [ -f "$statusf" ] && [ ! -L "$statusf" ] || return 0
   while IFS= read -r line || [ -n "$line" ]; do
-    case "$line" in *[![:space:]]*) ;; *) continue ;; esac
-    if ! status_is_paused_or_captain_held "$line"; then
-      resumed=0
-      break
-    fi
+    case "$line" in *:*) ;; *) continue ;; esac
+    case "$(status_line_verb "$line")" in
+      working) ;;
+      "$resolve")
+        prior=$(head -c "$size" "$statusf" 2>/dev/null | tail -n 1)
+        status_is_paused_or_captain_held "$prior" || continue
+        prior_key=$(_fm_decision_key "$prior") || continue
+        resolved_key=$(_fm_decision_key "$line") || continue
+        [ "$prior_key" = "$resolved_key" ] || continue
+        ;;
+      *) continue ;;
+    esac
+    task_hold_has_no_agent "$win" "$task" || clear_pause_tracking "$key"
+    return 0
   done < <(tail -c "+$((10#$size + 1))" "$statusf" 2>/dev/null)
-  [ "$resumed" -eq 0 ] || return 0
-  task_hold_has_no_agent "$win" "$task" && return 0
-  clear_pause_tracking "$key"
 }
 
 # Reconcile a declared pause, captain-held status, or active captain backlog hold

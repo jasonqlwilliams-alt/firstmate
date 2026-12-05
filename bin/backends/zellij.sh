@@ -310,28 +310,31 @@ fm_backend_zellij_pane_exists() {  # <session> <pane_id>
 # same-named tab from a different firstmate home sharing this one zellij
 # session) refuses rather than silently trusting whichever one happened to
 # match - the migration posture documented in docs/zellij-backend.md
-# "Home-scoped tab titles". A bare label that itself starts with this home's
-# scoped prefix also refuses, because the same title is another task's scoped
-# claim. One list-tabs call serves every check here (the
+# "Home-scoped tab titles". One list-tabs call serves every check here (the
 # scoped check, the bare check, and the ambiguity count all read the SAME
 # already-fetched JSON), so a caller whose fake-CLI fixture supplies exactly
 # one list-tabs response keeps working unchanged.
 fm_backend_zellij_tab_label_match() {  # <session> <tab_id> <label>
-  local session=$1 tab_id=$2 label=$3 scoped namespace tabs
+  local session=$1 tab_id=$2 label=$3 scoped legacy=true tabs
   scoped=$(fm_backend_zellij_scoped_title "$label")
-  namespace=$(fm_backend_zellij_scoped_title "")
+  if fm_backend_zellij_is_scoped_title "$label"; then legacy=false; fi
   tabs=$(fm_backend_zellij_cli "$session" action list-tabs --json 2>/dev/null) || return 1
   printf '%s' "$tabs" | jq -ers --argjson tab "$tab_id" --arg label "$label" --arg scoped "$scoped" \
-    --arg namespace "$namespace" '
+    --argjson legacy "$legacy" '
     select(length == 1) | .[0]
     | select(type == "array" and all(.[];
         (.tab_id | type == "number" and . >= 0 and floor == .) and (.name | type == "string")))
     | map(select(.tab_id == $tab)) as $matches | select($matches | length == 1)
     | if $matches[0].name == $scoped then "scoped"
-      elif $matches[0].name == $label and ($label | startswith($namespace) | not)
+      elif $legacy and $matches[0].name == $label
         and (map(select(.name == $label)) | length) == 1 then "legacy"
       else empty end
   ' 2>/dev/null
+}
+
+fm_backend_zellij_is_scoped_title() {
+  local LC_ALL=C
+  [[ $1 =~ ^fm-(firstmate|2ndmate-[A-Za-z0-9_-][A-Za-z0-9._-]*)-[0-9a-f]{8}-[A-Za-z0-9_-][A-Za-z0-9._-]*$ ]]
 }
 
 fm_backend_zellij_tab_matches_label() {  # <session> <tab_id> <label>
@@ -738,6 +741,10 @@ fm_backend_zellij_resolve_bare_selector() {  # <name>
   done <<EOF
 $sessions
 EOF
+  if fm_backend_zellij_is_scoped_title "$name"; then
+    echo "error: no zellij tab named $name in any active session" >&2
+    return 1
+  fi
   while IFS= read -r session; do
     [ -n "$session" ] || continue
     tabs=$(fm_backend_zellij_cli "$session" action list-tabs --json 2>/dev/null)

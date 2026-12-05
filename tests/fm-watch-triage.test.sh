@@ -2443,6 +2443,74 @@ SH
   pass "herdr: a live idle second mate reuses its identity read and clears an existing loss marker"
 )
 
+test_herdr_successor_coalesces_unread_endpoint_loss() (
+  local dir state fakebin out marker pid='' target=test:w1:p2
+  command -v jq >/dev/null 2>&1 || { echo "skip: jq is required by the Herdr adapter"; return 0; }
+  dir=$(make_case herdr-successor-loss)
+  state="$dir/state"; fakebin="$dir/fakebin"; out="$dir/watch.out"
+  marker="$state/mate.missing-endpoint"
+  trap '[ -z "$pid" ] || reap "$pid"' EXIT
+  cat > "$fakebin/herdr" <<'SH'
+#!/usr/bin/env bash
+case "$*" in
+  'pane get w1:p2 --session test')
+    if [ -e "$FM_HOME/present" ]; then
+      jq -n --arg cwd "$FM_HOME" '{result:{pane:{pane_id:"w1:p2",cwd:$cwd}}}'
+    else
+      printf '%s\n' '{"error":{"code":"pane_not_found"}}'
+    fi
+    ;;
+  *) exit 1 ;;
+esac
+SH
+  chmod +x "$fakebin/herdr"
+  fm_write_meta "$state/mate.meta" "window=$target" backend=herdr kind=secondmate "worktree=$dir" spawn_gen=current
+
+  wait_loss_marker() {
+    local expected=$1 i
+    for i in $(seq 1 150); do
+      kill -0 "$pid" 2>/dev/null || return 1
+      case "$expected" in
+        present) [ ! -s "$marker" ] || return 0 ;;
+        absent) [ -e "$marker" ] || return 0 ;;
+      esac
+      sleep 0.1
+    done
+    return 1
+  }
+
+  watch_bg "$state" "$fakebin" "$out" env "FM_HOME=$dir"
+  pid=$!
+  wait_for_exit "$pid" 150 || fail "the first Herdr loss did not wake the watcher"
+  pid=''
+  assert_contains "$(cat "$out")" "the recorded endpoint is gone for task mate" "the first wake did not name the lost mate"
+  assert_present "$marker" "the first Herdr loss did not record a marker"
+
+  : > "$dir/present"
+  watch_bg "$state" "$fakebin" "$out" env "FM_HOME=$dir" FM_WATCH_HANDLING_SUCCESSOR=1
+  pid=$!
+  wait_loss_marker absent || fail "the recovered Herdr mate did not clear the loss marker: $(cat "$out")"
+  rm -f "$dir/present"
+  wait_loss_marker present || fail "the successor did not record the repeat loss quietly: $(cat "$out")"
+  wait_poll_cycle "$state" "$pid" || fail "the unread Herdr loss was delivered again: $(cat "$out")"
+  reap "$pid"; pid=''
+  [ "$(wc -l < "$state/.wake-queue")" -eq 1 ] || fail "the repeat loss added a second unread wake"
+  [ "$(cat "$state/.wake-queue.seq")" -eq 1 ] || fail "the repeat loss changed the pending wake sequence"
+  ack_stopped_cycle "$state" || fail "could not acknowledge the pending Herdr loss"
+
+  : > "$dir/present"
+  watch_bg "$state" "$fakebin" "$out" env "FM_HOME=$dir" FM_WATCH_HANDLING_SUCCESSOR=1
+  pid=$!
+  wait_loss_marker absent || fail "the mate's second recovery did not clear the loss marker: $(cat "$out")"
+  rm -f "$dir/present"
+  wait_for_exit "$pid" 150 || fail "a fresh loss after acknowledgement did not wake the watcher"
+  pid=''
+  assert_contains "$(cat "$out")" "the recorded endpoint is gone for task mate" "the fresh wake did not name the lost mate"
+  [ "$(wc -l < "$state/.wake-queue")" -eq 1 ] || fail "the fresh loss did not queue exactly one wake"
+  [ "$(cat "$state/.wake-queue.seq")" -eq 2 ] || fail "the fresh loss did not get a new wake sequence"
+  pass "a Pi handling successor coalesces unread Herdr losses until acknowledgement"
+)
+
 install_fake_experimental_backends() {  # <fakebin>
   local fakebin=$1
   mkdir -p "$fakebin"
@@ -4166,9 +4234,9 @@ SH
 # verified again. Otherwise the fresh wait looks like a direct replacement of the
 # wait it already reminded about and re-surfaces at once.
 test_unobserved_resume_restarts_pause_cadence() (
-  local backend=$1 dir state fakebin out statusf throttle key pid='' i
+  local backend=$1 mode=$2 dir state fakebin out statusf throttle key pid='' i
   command -v jq >/dev/null 2>&1 || { echo "skip: jq is required by the $backend adapter"; return 0; }
-  dir=$(make_case "unobserved-resume-$backend")
+  dir=$(make_case "unobserved-resume-$backend-$mode")
   state="$dir/state"; fakebin="$dir/fakebin"; out="$dir/watch.out"
   statusf="$state/mate.status"
   trap '[ -z "$pid" ] || reap "$pid"' EXIT
@@ -4214,7 +4282,7 @@ SH
   # shellcheck disable=SC2030,SC2031
   export FM_HOME="$dir" FM_PAUSE_RESURFACE_SECS=240
   throttle="$state/.paused-resurfaced-$key"
-  printf 'paused: waiting for the first release\n' > "$statusf"
+  printf 'paused [key=release]: waiting for the first release\n' > "$statusf"
   set_mtime "$(( $(date +%s) - 500 ))" "$statusf"
   printf '%s' "$(seen_sig "$statusf")" > "$state/.seen-mate_status"
   watch_bg "$state" "$fakebin" "$out"
@@ -4228,9 +4296,15 @@ SH
   # shellcheck disable=SC2030,SC2031
   export FM_WATCH_HANDLING_SUCCESSOR=1
 
-  # The mate resumes and then declares a fresh wait while its pane is unreadable.
   : > "$dir/unreadable"
-  printf 'working: the first release landed\n' >> "$statusf"
+  case "$mode" in
+    working) printf 'working: the first release landed\n' >> "$statusf" ;;
+    resolved) printf 'resolved: [key=release] the first release landed\n' >> "$statusf" ;;
+    replacement)
+      printf '%s\n' 'done [key=child-report]: inactive terminal child=child' \
+        'resolved [key=captain-hold-child-1]: captain hold child: accepted' >> "$statusf"
+      ;;
+  esac
   printf 'paused: waiting for a different release\n' >> "$statusf"
   printf '%s' "$(seen_sig "$statusf")" > "$state/.seen-mate_status"
   watch_bg "$state" "$fakebin" "$out"
@@ -4240,10 +4314,16 @@ SH
   pid=''
   assert_present "$throttle" "[$backend] the unreadable pane let the watcher verify the resume"
 
-  # The pane is readable again: the fresh wait must start its own full cadence.
   rm -f "$dir/unreadable"
   watch_bg "$state" "$fakebin" "$out"
   pid=$!
+  if [ "$mode" = replacement ]; then
+    wait_for_exit "$pid" 150 || fail "[$backend] unrelated child status delayed the direct replacement recheck"
+    pid=''
+    assert_contains "$(cat "$out")" 'awaiting external' "[$backend] the replacement wake was not a pause recheck"
+    pass "$backend: unrelated child status preserves the immediate direct replacement recheck"
+    return 0
+  fi
   for i in $(seq 1 300); do
     grep -q 'absorbed stale (paused' "$state/.watch-triage.log" 2>/dev/null && break
     kill -0 "$pid" 2>/dev/null \
@@ -4263,7 +4343,7 @@ SH
 # title must not claim that tab. Otherwise its presence check runs against the
 # live mate's pane and clears the live mate's pause reminder.
 test_zellij_legacy_label_cannot_claim_a_scoped_title() (
-  local mode dir state fakebin out statusf throttle key=test_7 pid='' tag reminder old i
+  local mode dir state fakebin out statusf throttle key=test_7 pid='' tag reminder old i peek
   command -v jq >/dev/null 2>&1 || { echo "skip: jq is required by the Zellij adapter"; return 0; }
   for mode in distinct overlap; do
     dir=$(make_case "zellij-legacy-scoped-$mode")
@@ -4329,6 +4409,16 @@ SH
     [ "$(cat "$throttle" 2>/dev/null)" = "$reminder" ] \
       || fail "[$mode] the old record's title match cleared the live pause reminder"
   done
+  printf '%s\n' fm-2ndmate-sibling-0123abcd-worker > "$dir/tab"
+  fm_write_meta "$state/2ndmate-sibling-0123abcd-worker.meta" window=test:7 backend=zellij kind=secondmate
+  if PATH="$fakebin:$PATH" FM_STATE_OVERRIDE="$state" "$ROOT/bin/fm-peek.sh" 2ndmate-sibling-0123abcd-worker >/dev/null 2>&1; then
+    fail "a legacy selector read another home's scoped Zellij tab"
+  fi
+  printf 'fm-%s-\n' "$tag" > "$dir/tab"
+  fm_write_meta "$state/$tag-.meta" window=test:7 backend=zellij kind=secondmate
+  peek=$(PATH="$fakebin:$PATH" FM_STATE_OVERRIDE="$state" "$ROOT/bin/fm-peek.sh" "$tag-" 2>/dev/null) \
+    || fail "a valid legacy label ending at the home prefix could not read its tab"
+  assert_contains "$peek" "idle secondmate" "the empty-suffix legacy label did not capture its tab"
   pass "zellij: a legacy label cannot claim another task's home-scoped tab title"
 )
 
@@ -6419,6 +6509,7 @@ test_missing_tmux_endpoint_surfaces_once || exit 1
 test_endpoint_loss_and_ordinary_stale_are_presented_independently || exit 1
 test_missing_secondmate_endpoint_surfaces_once || exit 1
 test_idle_herdr_secondmate_reuses_identity_read || exit 1
+test_herdr_successor_coalesces_unread_endpoint_loss || exit 1
 test_experimental_backend_unreadable_endpoints_stay_quiet || exit 1
 test_zellij_endpoint_state_boundary || exit 1
 test_park_mark_refuses_experimental_backends || exit 1
@@ -6442,8 +6533,9 @@ test_secondmate_captain_held_resurfaces_in_normal_mode
 test_secondmate_nonpaused_stale_remains_suppressed
 test_secondmate_unpause_clears_pause_tracking
 test_zellij_secondmate_resume_restarts_pause_cadence || exit 1
-test_unobserved_resume_restarts_pause_cadence zellij || exit 1
-test_unobserved_resume_restarts_pause_cadence herdr || exit 1
+test_unobserved_resume_restarts_pause_cadence zellij resolved || exit 1
+test_unobserved_resume_restarts_pause_cadence herdr working || exit 1
+test_unobserved_resume_restarts_pause_cadence zellij replacement || exit 1
 test_zellij_legacy_label_cannot_claim_a_scoped_title || exit 1
 test_nonterminal_stale_pause_transitions_reclassify_unchanged_hash
 test_nonterminal_paused_rechecks_authoritative_state

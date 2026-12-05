@@ -104,7 +104,7 @@ Physical absence clears the pane's pause tracking.
 A verified replacement leaves the current pane's tracking to its live task.
 On Zellij, the watcher uses the expected tab title to verify idle presence and screen capture for the live task, including after pane ID reuse.
 On the idle polling path, it clears a resumed secondmate's pause tracking only after verifying its tab.
-When a verified capture follows a resume the watcher could not observe, such as one made while the pane could not be read, the task's status log after the last reminded wait still clears that pause tracking, so the next wait gets its full reminder cadence.
+In attended polling, a verified capture can restart the reminder cadence for a fresh wait after an unreadable period if the task logged `working:` or a resolution matching the previous wait's key.
 Missing panes and mismatched titles leave endpoint loss unconfirmed because the recorded session may have been renamed or replaced.
 The watcher leaves the old task's loss unreported after Zellij reuses its pane ID.
 Failed screen captures on Zellij, cmux, and Orca stay quiet in recorded-endpoint monitoring.
@@ -128,6 +128,7 @@ See [active limits](#active-limits-and-verification) for races during ownership 
 
 An endpoint loss report is keyed to the task record's backend, target, and spawn generation, so a relaunch can report a fresh loss even when it reuses the target.
 A successful capture or a positive presence verdict for that task re-arms its report, and teardown keeps the loss record until it retires the task record.
+If the same task loses the same endpoint again while its loss wake is still unread, the pending row covers the repeat.
 The wake keeps its window key for routing.
 During recovery, the drain presents the latest loss row for every named task on a window, along with the latest unnamed loss and the latest other stale row for that window when present.
 If buffering an actionable alert fails and a later ordinary stale wake for the same pane arrives before the retry, the later wake can supersede the alert during the recovery drain.
@@ -286,6 +287,7 @@ Set `FM_CLAUDE_LIVE_E2E_KEEP=1` to retain the isolated transcripts and evidence.
 
 ## Active limits and verification
 
+The away daemon can remind about a fresh wait using the previous wait's age if the task resolves one wait and declares the next while the pane is unreadable.
 A transient Zellij inventory read failure can let a retired record's legacy title match win ownership.
 If the verified owner relaunches onto another pane while the away daemon is still resolving a stale wake's owner, the wake can be judged against that task's new endpoint.
 A status signal for a task whose metadata was rolled back can match another live task sharing its timer key, which can postpone that task's pause reminder.
