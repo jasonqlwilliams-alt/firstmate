@@ -898,41 +898,52 @@ section "FLEET STATE"
 print_backlog_compact "$DATA/backlog.md" "data/backlog.md"
 
 subsection "Work under way (state/*.meta)"
-META_FOUND=0
-for meta in "$STATE"/*.meta; do
-  [ -f "$meta" ] || continue
-  META_FOUND=1
-  id=$(basename "$meta" .meta)
-  printf '\n--- %s ---\n' "$id"
-  cat "$meta"
-
-  window=$(fm_meta_get "$meta" window)
-  target=$(fm_backend_target_of_meta "$meta")
-  if [ -n "$window" ]; then
-    backend=$(fm_backend_of_meta "$meta")
-    # The mark binds to this task's endpoint incarnation, so it alone decides
-    # the row; probing could inspect another worker reusing the same target.
-    if fm_backend_endpoint_parked_retained "$meta"; then
-      printf 'endpoint: parked, copy retained (backend=%s window=%s)\n' "$backend" "$window"
-    elif FM_BACKEND_HERDR_ENDPOINT_META="$meta" fm_backend_target_exists "$backend" "${target:-$window}" "fm-$id"; then
-      printf 'endpoint: alive (backend=%s window=%s)\n' "$backend" "$window"
-    elif [ "$?" -eq 2 ] && [[ "$backend" = tmux || "$backend" = herdr ]]; then
-      printf 'endpoint: unknown (unreadable identity, backend=%s window=%s)\n' "$backend" "$window"
-    else
-      printf 'endpoint: dead (backend=%s window=%s)\n' "$backend" "$window"
+(
+  META_FOUND=0
+  meta_dir=
+  for meta in "$STATE"/*.meta; do
+    [ -f "$meta" ] || continue
+    if [ "$META_FOUND" -eq 0 ]; then
+      meta_dir=$(mktemp -d "${TMPDIR:-/tmp}/fm-session-meta.XXXXXX" 2>/dev/null) || meta_dir=
+      trap '[ -z "$meta_dir" ] || rm -rf -- "$meta_dir"' EXIT
     fi
-  else
-    printf 'endpoint: unknown (no window recorded)\n'
-  fi
+    META_FOUND=1
+    id=${meta##*/}
+    id=${id%.meta}
+    printf '\n--- %s ---\n' "$id"
 
-  status="$STATE/$id.status"
-  if [ -f "$status" ]; then
-    print_status_tail "$status"
-  else
-    printf 'status tail: (no status file yet: %s)\n' "$status"
-  fi
-done
-[ "$META_FOUND" -eq 1 ] || printf '(none)\n'
+    captured_meta="$meta_dir/$id.meta"
+    if [ -n "$meta_dir" ] && cp -P -- "$meta" "$captured_meta" 2>/dev/null && [ ! -L "$captured_meta" ]; then
+      cat "$captured_meta"
+      window=$(fm_meta_get "$captured_meta" window)
+      target=$(fm_backend_target_of_meta "$captured_meta")
+      if [ -n "$window" ]; then
+        backend=$(fm_backend_of_meta "$captured_meta")
+        if fm_backend_endpoint_parked_retained "$captured_meta" "$STATE"; then
+          printf 'endpoint: parked, copy retained (backend=%s window=%s)\n' "$backend" "$window"
+        elif FM_BACKEND_HERDR_ENDPOINT_META="$captured_meta" fm_backend_target_exists "$backend" "${target:-$window}" "fm-$id"; then
+          printf 'endpoint: alive (backend=%s window=%s)\n' "$backend" "$window"
+        elif [ "$?" -eq 2 ] && [[ "$backend" = tmux || "$backend" = herdr ]]; then
+          printf 'endpoint: unknown (unreadable identity, backend=%s window=%s)\n' "$backend" "$window"
+        else
+          printf 'endpoint: dead (backend=%s window=%s)\n' "$backend" "$window"
+        fi
+      else
+        printf 'endpoint: unknown (no window recorded)\n'
+      fi
+    else
+      printf 'endpoint: unknown (unreadable metadata)\n'
+    fi
+
+    status="$STATE/$id.status"
+    if [ -f "$status" ]; then
+      print_status_tail "$status"
+    else
+      printf 'status tail: (no status file yet: %s)\n' "$status"
+    fi
+  done
+  [ "$META_FOUND" -eq 1 ] || printf '(none)\n'
+)
 
 subsection "Orphan status logs (state/*.status without matching .meta)"
 ORPHAN_STATUS_FOUND=0

@@ -1614,6 +1614,32 @@ SH
     || fail "the unmarked control did not exercise the process probe"
 
   pass "locked startup leaves a recycled Herdr pane unread when the scout's park mark is current"
+
+  meta="$home/state/task-relaunch.meta"
+  fm_write_meta "$meta" 'window=park-test:p-reused' 'kind=ship' 'backend=herdr' \
+    'herdr_terminal_id=term-parked' 'spawn_gen=spawn-parked' "worktree=$worktree"
+  PATH="$fakebin:$BASE_PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" \
+    "$ROOT/bin/fm-park-retained.sh" task-relaunch mark >/dev/null \
+    || fail "could not mark the ship before relaunch"
+  fm_write_meta "$meta.next" 'window=park-test:p-new' 'kind=ship' 'backend=herdr' \
+    'herdr_terminal_id=term-new' 'spawn_gen=spawn-new' "worktree=$worktree"
+  cat > "$fakebin/no-mistakes" <<'SH'
+#!/usr/bin/env bash
+if [ "$*" = 'axi status' ]; then
+  mv -- "$FM_TEST_RELAUNCH_META.next" "$FM_TEST_RELAUNCH_META"
+fi
+SH
+  chmod +x "$fakebin/no-mistakes"
+  : > "$log"
+  out=$(FM_TEST_HERDR_REUSED=1 FM_TEST_HERDR_PROBE_LOG="$log" FM_TEST_RELAUNCH_META="$meta" \
+    PATH="$fakebin:$BASE_PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" \
+    "$ROOT/bin/fm-crew-state.sh" task-relaunch)
+  grep -Fxq 'spawn_gen=spawn-new' "$meta" || fail "the pipeline lookup did not publish the replacement generation"
+  assert_contains "$out" 'state: unknown · source: none · endpoint parked, copy retained' \
+    "the state read lost the park mark for the generation it selected"
+  [ ! -s "$log" ] || fail "relaunch exposed the old pane to inspection: $(cat "$log")"
+
+  pass "crew state retains the selected park mark across a relaunch during pipeline lookup"
 }
 
 test_endpoint_liveness_herdr() {

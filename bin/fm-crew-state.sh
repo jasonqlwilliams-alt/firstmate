@@ -120,7 +120,6 @@ ID=${1:-}
 # Fleet snapshot composition supplies its captured metadata path here so every
 # state read resolves the same task generation selected by that snapshot.
 META=${FM_CREW_STATE_META_OVERRIDE:-"$STATE/$ID.meta"}
-FM_BACKEND_HERDR_ENDPOINT_META=$META
 LOG=${FM_CREW_STATE_STATUS_OVERRIDE:-"$STATE/$ID.status"}
 NM_TIMEOUT=${FM_CREW_STATE_NM_TIMEOUT:-10}
 case "$NM_TIMEOUT" in ''|*[!0-9]*) NM_TIMEOUT=10 ;; esac
@@ -145,6 +144,16 @@ emit() {  # <state> <source> [detail]
 # --- meta resolution --------------------------------------------------------
 
 [ -f "$META" ] || emit unknown none "no metadata for $ID"
+if [ -z "${FM_CREW_STATE_META_OVERRIDE:-}" ]; then
+  META_CAPTURE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/fm-crew-meta.XXXXXX") \
+    || emit unknown none "could not capture metadata for $ID"
+  trap 'rm -rf -- "$META_CAPTURE_DIR"' EXIT
+  cp -P -- "$META" "$META_CAPTURE_DIR/" 2>/dev/null \
+    || emit unknown none "could not capture metadata for $ID"
+  META="$META_CAPTURE_DIR/${META##*/}"
+fi
+[ -f "$META" ] && [ ! -L "$META" ] || emit unknown none "no readable metadata for $ID"
+FM_BACKEND_HERDR_ENDPOINT_META=$META
 
 meta_value() {  # <key>
   grep "^$1=" "$META" 2>/dev/null | tail -1 | cut -d= -f2- || true
@@ -798,7 +807,7 @@ fi
 # both classifier-backed backends (tmux and herdr) - and every death-class
 # verdict reports unknown rather than trusting a possibly-stale status log as
 # the current state.
-if fm_backend_endpoint_parked_retained "$META" "$STATE/$ID.parked-retained"; then
+if fm_backend_endpoint_parked_retained "$META" "$STATE"; then
   emit unknown none "endpoint parked, copy retained"
 fi
 [ -n "$BACKEND_TARGET" ] || emit unknown none "no backend target recorded"
