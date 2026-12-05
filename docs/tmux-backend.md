@@ -75,7 +75,12 @@ Once the target is verified, tmux applies its configured input behavior, includi
 If the recorded tmux target is ambiguous or its inventory is inconclusive, a due doorbell attempt counts toward the watcher's retry limit without sending input, and the instruction stays queued for recovery.
 Explicit pane selectors such as `session:0.1` use native tmux syntax when they do not resolve to task metadata.
 Fresh tmux startup uses the binding returned at pane creation for worktree discovery, input, and cleanup.
-Fresh window placement, duplicate detection, and Muse's session-environment credential probe use the ID of the literal destination session, whose name remains in task metadata.
+Fresh window placement and duplicate detection use the literal destination session's ID and server lifetime.
+Muse uses that same binding when authenticating from the session environment, while stored credentials defer session discovery to window placement.
+If tmux restarts between duplicate detection and window creation, it can briefly create a window in the replacement session.
+The creation result must agree with the resolved server, session ID, and literal name before Firstmate publishes the task record.
+A mismatch triggers guarded cleanup of the new window and aborts the spawn.
+A session rename after tmux reports the new window can leave the recorded name stale.
 Standalone `interrupt` and `exit` use recorded pane bindings.
 During `relaunch`, both the stop and launch steps use session-scoped window lookup for liveness and native tmux selectors for input.
 That liveness lookup can report an ID-shaped session name missing if it collides with a live session ID.

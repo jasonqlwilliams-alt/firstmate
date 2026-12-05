@@ -570,6 +570,59 @@ restart_cleanup_server() {  # <session> <window> <dir>
   done
   return 1
 }
+for replacement_session in reuse decoy; do
+  restart_cleanup_server reuse fm-original "$LAB/wt" || fail "could not start the spawn fixture server"
+  original_session_id=$(tmux display-message -p -t reuse: '#{session_id}')
+  (
+    tmux() {
+      if [ "$1" = new-window ]; then
+        restart_cleanup_server "$replacement_session" fm-survivor "$LAB/wt" || exit 1
+      fi
+      command tmux "$@"
+    }
+    status=0
+    out=$(fm_backend_tmux_create_task reuse fm-refused "$worker_cwd" 2>&1) || status=$?
+    [ "$status" -ne 0 ] && [[ "$out" = *"session changed while creating window"* ]]
+  ) || fail "spawn must reject creation on the replacement tmux server"
+  [ "$(tmux display-message -p -t "$replacement_session:" '#{session_id}')" = "$original_session_id" ] \
+    || fail "the replacement server must reuse the destination session ID"
+  [ "$(tmux list-windows -a -F '#{session_name}:#{window_name}')" = "$replacement_session:fm-survivor" ] \
+    || fail "refused spawn must remove only the new window"
+done
+pass "fresh spawn refuses a reused session ID and closes only its new window"
+
+restart_cleanup_server reuse fm-survivor "$LAB/wt" || fail "could not start the rename fixture server"
+(
+  tmux() {
+    if [ "$1" = new-window ]; then
+      command tmux rename-session -t reuse moved || exit 1
+    fi
+    command tmux "$@"
+  }
+  status=0
+  out=$(fm_backend_tmux_create_task reuse fm-refused "$worker_cwd" 2>&1) || status=$?
+  [ "$status" -ne 0 ] && [[ "$out" = *"session changed while creating window"* ]]
+) || fail "spawn must refuse to publish the old session name after a rename"
+[ "$(tmux list-windows -a -F '#{session_name}:#{window_name}')" = moved:fm-survivor ] \
+  || fail "refused spawn must leave the renamed session's original window open"
+pass "fresh spawn rejects a session renamed before window creation"
+
+restart_cleanup_server reuse fm-reuse "$LAB/wt" || fail "could not start the close fixture server"
+original_server=$(tmux display-message -p -t reuse: '#{pid}')
+(
+  tmux() {
+    if [ "$1" = list-windows ]; then
+      restart_cleanup_server reuse fm-reuse "$LAB/wt" || exit 1
+    fi
+    command tmux "$@"
+  }
+  ! fm_backend_tmux_close_snapshot reuse:fm-reuse >/dev/null
+) || fail "teardown must refuse inventory from an identically named replacement session"
+[ "$(tmux display-message -p -t reuse: '#{pid}')" != "$original_server" ] \
+  && [ "$(tmux list-windows -a -F '#{session_name}:#{window_name}')" = reuse:fm-reuse ] \
+  || fail "the identically named replacement window must survive"
+pass "teardown inventory rejects a session ID reused on a replacement server"
+
 fm_backend_tmux_container_ensure >/dev/null || fail "could not recreate the firstmate session"
 created=$(fm_backend_tmux_create_task firstmate fm-created "$worker_cwd") \
   || fail "could not create the task window"

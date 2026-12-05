@@ -86,20 +86,27 @@ fm_backend_tmux_launch_session() {
   printf '%s\n' "$session"
 }
 
-fm_backend_tmux_session_id() {  # <literal-session-name>
-  local literal inventory row id=
+FM_TMUX_SESSION_FORMAT='#{pid}:#{start_time}:#{session_id}'
+FM_TMUX_SESSION_PATTERN='^[0-9]+:[0-9]+:(\$[0-9]+)$'
+
+fm_backend_tmux_session_binding() {  # <literal-session-name>
+  local literal inventory row binding=
   literal=$(fm_tmux_format_literal "$1")
-  if ! inventory=$(tmux list-sessions -F "#{?#{==:#{session_name},$literal},#{session_id},}" 2>&1); then
+  if ! inventory=$(tmux list-sessions -F "#{?#{==:#{session_name},$literal},$FM_TMUX_SESSION_FORMAT,}" 2>&1); then
     fm_tmux_read_failure_status "$inventory"
     return $?
   fi
   while IFS= read -r row; do
     [ -n "$row" ] || continue
-    [[ -z "$id" && "$row" =~ ^\$[0-9]+$ ]] || return 2
-    id=$row
+    [[ -z "$binding" && "$row" =~ $FM_TMUX_SESSION_PATTERN ]] || return 2
+    binding=$row
   done <<< "$inventory"
-  [ -n "$id" ] || return 1
-  printf '%s\n' "$id"
+  [ -n "$binding" ] || return 1
+  printf '%s\n' "$binding"
+}
+
+fm_backend_tmux_session_match() {  # <literal-session-name> <session-binding>
+  printf '#{&&:#{==:%s,%s},%s}' "$FM_TMUX_SESSION_FORMAT" "$2" "$(fm_backend_tmux_session_name_match "$1")"
 }
 
 # fm_backend_tmux_container_ensure: reuse the current tmux session when
@@ -127,35 +134,43 @@ fm_backend_tmux_container_ensure() {  # [session]
   printf '%s\n' "$session"
 }
 
-fm_backend_tmux_create_task() {  # <session-name> <window-name> <proj-abs> [session-id]
-  local ses=$1 wname=$2 proj_abs=$3 session_id=${4:-} selector="=$1:" format target inventory
+fm_backend_tmux_create_task() {  # <session-name> <window-name> <proj-abs> [session-binding]
+  local ses=$1 wname=$2 proj_abs=$3 binding=${4:-} selector="=$1:" format target inventory receipt
   local -a match=(-qx)
   if [ "$FM_TMUX_RELAUNCH_ROUTING" = 0 ]; then
-    if [ -z "$session_id" ]; then
-      session_id=$(fm_backend_tmux_session_id "$ses") || {
+    if [ -z "$binding" ]; then
+      binding=$(fm_backend_tmux_session_binding "$ses") || {
         echo "error: cannot resolve literal tmux session $ses" >&2
         return 1
       }
     fi
-    [[ "$session_id" =~ ^\$[0-9]+$ ]] || return 1
-    selector="$session_id:"
-    format=$FM_TMUX_PANE_FORMAT
+    [[ "$binding" =~ $FM_TMUX_SESSION_PATTERN ]] || return 1
+    selector="${BASH_REMATCH[1]}:"
+    format="$FM_TMUX_PANE_FORMAT:#{session_name}"
+    inventory=$(fm_tmux_guarded_command "$selector" "$(fm_backend_tmux_session_match "$ses" "$binding")" \
+      list-windows -t "$selector" -F '#{window_name}') || return 1
     match=(-Fxq)
   else
     format='#{window_id}'
-  fi
-  if ! inventory=$(tmux list-windows -t "$selector" -F '#{window_name}'); then
-    [ "$FM_TMUX_RELAUNCH_ROUTING" = 1 ] || return 1
+    inventory=$(tmux list-windows -t "$selector" -F '#{window_name}') || true
   fi
   if grep "${match[@]}" -- "$wname" <<< "$inventory"; then
     echo "error: window $ses:$wname already exists" >&2
     return 1
   fi
-  target=$(
+  receipt=$(
     fm_session_owner_clear && tmux new-window -dP -F "$format" -t "$selector" -n "$wname" -c "$proj_abs"
   ) || return 1
-  if [ "$format" = "$FM_TMUX_PANE_FORMAT" ]; then
+  target=$receipt
+  if [ "$FM_TMUX_RELAUNCH_ROUTING" = 0 ]; then
+    target=${receipt%:*}
     [[ $target =~ $FM_TMUX_PANE_PATTERN ]] || return 1
+    if [ "${BASH_REMATCH[1]}:${BASH_REMATCH[2]}:${BASH_REMATCH[3]}" != "$binding" ] \
+       || [ "${receipt##*:}" != "$ses" ]; then
+      fm_tmux_pane_command "$target" kill-window 2>/dev/null || true
+      echo "error: tmux session changed while creating window $ses:$wname" >&2
+      return 1
+    fi
   fi
   fm_tmux_pane_command "$target" set-window-option automatic-rename off 2>/dev/null || true
   fm_tmux_pane_command "$target" set-window-option allow-rename off 2>/dev/null || true
@@ -233,7 +248,7 @@ fm_backend_tmux_kill_created() (  # <session:window> <creation-binding-or-window
 # caller ancestry. The server compares that snapshot again before closing.
 FM_TMUX_CLOSE_SNAPSHOT_FORMAT='#{window_id}:#{pid}:#{session_id}:#{window_name}:#{P:#{pane_pid}:#{pane_id}:#{pane_tty}:}'
 FM_TMUX_CLOSE_SNAPSHOT_PATTERN='^@[0-9]+:[1-9][0-9]*:\$[0-9]+:[a-zA-Z0-9._-]+:([1-9][0-9]*:%[0-9]+:/dev/[[:alnum:]][[:alnum:]/._-]*:)+$'
-fm_backend_tmux_close_session_match() {
+fm_backend_tmux_session_name_match() {
   local session=$1 prefix literal=
   while [[ "$session" == *['#,}']* ]]; do
     prefix=${session%%['#,}']*}
@@ -245,7 +260,8 @@ fm_backend_tmux_close_session_match() {
 }
 
 fm_backend_tmux_close_snapshot() {  # <session:window> [bound-pane]
-  local target=$1 window=${1#*:} binding=${2:-} session_id session_match inventory row window_count rows=0 snapshot=
+  local target=$1 window=${1#*:} binding=${2:-} session_binding session_id session_match
+  local inventory row window_count rows=0 snapshot=
   case "$target" in
     *:*:*|:*|*:) return 1 ;;
     *:*) ;;
@@ -255,11 +271,12 @@ fm_backend_tmux_close_snapshot() {  # <session:window> [bound-pane]
   [[ "$window" =~ ^[a-zA-Z0-9._-]+$ ]] || return 1
   if [ -n "$binding" ]; then
     [[ "$binding" =~ $FM_TMUX_PANE_PATTERN ]] || return 1
-    session_id=${BASH_REMATCH[3]}
+    session_binding="${BASH_REMATCH[1]}:${BASH_REMATCH[2]}:${BASH_REMATCH[3]}"
   else
-    session_id=$(fm_backend_tmux_session_id "${target%%:*}") || return 1
+    session_binding=$(fm_backend_tmux_session_binding "${target%%:*}") || return 1
   fi
-  session_match=$(fm_backend_tmux_close_session_match "${target%%:*}")
+  session_id=${session_binding##*:}
+  session_match=$(fm_backend_tmux_session_match "${target%%:*}" "$session_binding")
   inventory=$(tmux list-windows -t "$session_id:" \
     -F "#{?#{&&:$session_match,#{==:#{window_name},$window}},$FM_TMUX_CLOSE_SNAPSHOT_FORMAT,-}|#{E:session_windows}" 2>/dev/null) || return 1
   window_count=${inventory%%$'\n'*}
@@ -283,7 +300,7 @@ fm_backend_tmux_close_if_unchanged() {  # <session:window> <verified-close-snaps
   [[ "$snapshot" =~ $FM_TMUX_CLOSE_SNAPSHOT_PATTERN ]] || return 1
   IFS=: read -r window_id server_pid session_id window_name _ <<< "$snapshot"
   scoped_target="$session_id:$window_id"
-  session_match=$(fm_backend_tmux_close_session_match "${target%%:*}")
+  session_match=$(fm_backend_tmux_session_name_match "${target%%:*}")
   snapshot_match="#{&&:$session_match,#{==:$FM_TMUX_CLOSE_SNAPSHOT_FORMAT,$snapshot}}"
   if [ -n "$binding" ]; then
     [[ "$binding" =~ $FM_TMUX_PANE_PATTERN ]] || return 1

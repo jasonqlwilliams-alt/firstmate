@@ -655,8 +655,8 @@ fm_fake_tmux_window_ids() {  # <tmux args...>, reads ID and name pairs from stdi
 }
 export -f fm_fake_tmux_window_ids
 
-fm_fake_tmux_pane_row() {
-  printf 'tmux-pane:100:1234567890:%s:%s:%%%s\n' "\$1" "$1" "${1#@}"
+fm_fake_tmux_pane_row() {  # <window-id> [creation-session-name]
+  printf 'tmux-pane:100:1234567890:%s:%s:%%%s%s\n' "\$1" "$1" "${1#@}" "${2+:$2}"
 }
 export -f fm_fake_tmux_pane_row
 
@@ -704,8 +704,8 @@ fm_fake_tmux_dispatch() {
   local -a FM_FAKE_TMUX_ARGS=() args=()
   case "${1:-}" in
     list-sessions)
-      if [ "${2:-} ${3:-}" = "-F #{?#{==:#{session_name},$session},#{session_id},}" ]; then
-        printf '%s\n' '$1'
+      if [ "${2:-} ${3:-}" = "-F #{?#{==:#{session_name},$session},#{pid}:#{start_time}:#{session_id},}" ]; then
+        printf '%s\n' '100:1234567890:$1'
       fi
       exit 0
       ;;
@@ -740,6 +740,7 @@ fm_fake_tmux_new_window() {  # <inventory-file> <id> <new-window args...>
   done
   printf '%s %s:%s\n' "$id" "$session" "$name" >> "$inventory"
   case "$format" in
+    'tmux-pane:'*':#{session_name}') fm_fake_tmux_pane_row "$id" "$session" ;;
     'tmux-pane:'*) fm_fake_tmux_pane_row "$id" ;;
     *) printf '%s\n' "$id" ;;
   esac

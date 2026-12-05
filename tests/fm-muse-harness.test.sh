@@ -75,6 +75,11 @@ make_spawn_fakebin() {
 set -u
 session=${FM_FAKE_MUSE_SESSION:-firstmate}
 FM_FAKE_TMUX_SESSION_NAME=$session
+if [ -n "${FM_FAKE_MUSE_TMUX_LOG:-}" ]; then
+  case "${1:-}" in
+    -V|list-sessions|show-environment) printf '%s\n' "$1" >> "$FM_FAKE_MUSE_TMUX_LOG" ;;
+  esac
+fi
 fm_fake_tmux_dispatch "$@"
 case "$*" in
   *"#{pane_current_path}"*) printf '%s\n' "${FM_FAKE_PANE_PATH:-}"; exit 0 ;;
@@ -169,6 +174,7 @@ run_muse_spawn() {  # <home> <proj> <wt> <fakebin> <id> [extra args...]
     FM_PROJECTS_OVERRIDE="$home/projects" FM_CONFIG_OVERRIDE="$home/config" \
     FM_SPAWN_NO_GUARD=1 FM_FAKE_PANE_PATH="$wt" TMUX="${FM_TEST_MUSE_TMUX-fake,1,0}" \
     FM_FAKE_MUSE_SESSION="${FM_TEST_MUSE_SESSION:-firstmate}" \
+    FM_FAKE_MUSE_TMUX_LOG="$home/tmux-preflight.log" \
     FM_FAKE_LAUNCH_LOG="$home/launch.log" \
     FM_FAKE_MUSE_EXECUTABLE="$fakebin/muse" \
     FM_FAKE_MUSE_VERSIONED="$fakebin/muse-bin-test-version" \
@@ -373,7 +379,9 @@ EOF
     --mode no-mistakes --yolo off >/dev/null
   status=$?
   expect_code 0 "$status" "muse spawn should accept a stored credential"
-  pass "muse spawn accepts a stored credential without META_API_KEY"
+  [ "$(cat "$home/tmux-preflight.log")" = $'-V\nlist-sessions' ] \
+    || fail "the stored credential must leave session discovery to window placement"
+  pass "muse uses stored credentials before discovering the tmux destination"
 }
 
 test_spawn_checks_credentials_in_its_destination_session() {

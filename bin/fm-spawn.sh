@@ -989,7 +989,7 @@ spawn_remote_secondmate() {
 
 BACKEND=
 SES=
-TMUX_LAUNCH_SESSION_ID=
+TMUX_LAUNCH_SESSION_BINDING=
 ORCA_ABORT_CLEANUP=0
 ORCA_WORKTREE_ID=
 ORCA_TERMINAL=
@@ -2442,7 +2442,7 @@ resolve_rovo_binary() {
   return 1
 }
 
-# muse_credential_present: 0 when a launched muse pane can reach its provider
+# Muse credential preflight checks that a launched pane can reach its provider
 # without an interactive login. muse offers exactly two credential paths
 # (verified, muse 0.1.0-R708.1): the META_API_KEY environment variable, which
 # always takes priority, and a stored credential written by `muse auth set` or
@@ -2451,7 +2451,7 @@ resolve_rovo_binary() {
 # on an OAuth device-code prompt ("Sign in at this page ... Waiting for
 # approval...") waiting for a human who is not there, which would look to
 # supervision like a wedged worker rather than a missing credential.
-muse_worker_meta_api_key_present() {  # [session-id (fresh) or session-name (relaunch)]
+muse_worker_meta_api_key_present() {  # [destination-session for relaunch]
   local destination=${1:-} session worker_env
   if [ "$LAUNCH_ENV_ENABLED" = 1 ]; then
     case $'\n'"$LAUNCH_ENV_NAMES"$'\n' in
@@ -2461,25 +2461,27 @@ muse_worker_meta_api_key_present() {  # [session-id (fresh) or session-name (rel
   fi
   [ "$BACKEND" = tmux ] || return 1
   if [ "$RELAUNCH" -eq 0 ]; then
-    [ -n "$destination" ] || return 1
-    session=$destination
-  elif [ -n "$destination" ]; then
-    session="=$destination:"
-  elif [ -n "${TMUX:-}" ]; then
-    session=$(tmux display-message -p '#S' 2>/dev/null) || return 1
+    SES=$(fm_backend_tmux_launch_session) || return 1
+    TMUX_LAUNCH_SESSION_BINDING=$(fm_backend_tmux_session_binding "$SES") || return 1
+    session=${TMUX_LAUNCH_SESSION_BINDING##*:}
+    worker_env=$(fm_tmux_guarded_command "$session:" \
+      "$(fm_backend_tmux_session_match "$SES" "$TMUX_LAUNCH_SESSION_BINDING")" \
+      show-environment -t "$session" META_API_KEY 2>/dev/null) || return 1
   else
-    tmux has-session -t firstmate 2>/dev/null || return 1
-    session=firstmate
+    if [ -n "$destination" ]; then
+      session="=$destination:"
+    elif [ -n "${TMUX:-}" ]; then
+      session=$(tmux display-message -p '#S' 2>/dev/null) || return 1
+    else
+      tmux has-session -t firstmate 2>/dev/null || return 1
+      session=firstmate
+    fi
+    worker_env=$(tmux show-environment -t "$session" META_API_KEY 2>/dev/null) || return 1
   fi
-  worker_env=$(tmux show-environment -t "$session" META_API_KEY 2>/dev/null) || return 1
   case "$worker_env" in
     META_API_KEY=?*) return 0 ;;
   esac
   return 1
-}
-
-muse_credential_present() {  # <auth-file> [destination-session]
-  [ -s "$1" ] || muse_worker_meta_api_key_present "${2:-}"
 }
 
 model_flag_for_harness() {
@@ -2587,7 +2589,7 @@ resolve_additional_launch_executables() {  # [destination-session]
       MUSE_CONFIG_HOME=$(resolve_directory_input XDG_CONFIG_HOME "${XDG_CONFIG_HOME:-${HOME:-}/.config}") || exit 1
       MUSE_DATA_HOME=$(resolve_directory_input XDG_DATA_HOME "${XDG_DATA_HOME:-${HOME:-}/.local/share}") || exit 1
       MUSE_AUTH_FILE="$MUSE_CONFIG_HOME/muse/auth.json"
-      if ! muse_credential_present "$MUSE_AUTH_FILE" "${1:-}"; then
+      if [ ! -s "$MUSE_AUTH_FILE" ] && ! muse_worker_meta_api_key_present "${1:-}"; then
         if [ -n "${META_API_KEY:-}" ]; then
           echo "error: muse has no worker-reachable credential; META_API_KEY is set for fm-spawn but cannot be proven present in the $BACKEND worker environment. Store the fleet credential at '$MUSE_AUTH_FILE' with 'muse login' or 'muse auth set --api-key-stdin'. The secret will not be copied into the launch command." >&2
         else
@@ -2622,11 +2624,7 @@ resolve_additional_launch_executables() {  # [destination-session]
   esac
 }
 if [ "$RELAUNCH" -eq 0 ]; then
-  if [ "$BACKEND" = tmux ] && [ "$HARNESS" = muse ]; then
-    SES=$(fm_backend_tmux_launch_session) || exit 1
-    TMUX_LAUNCH_SESSION_ID=$(fm_backend_tmux_session_id "$SES") || true
-  fi
-  resolve_additional_launch_executables "$TMUX_LAUNCH_SESSION_ID"
+  resolve_additional_launch_executables
 fi
 
 json_escape() {
@@ -3414,7 +3412,7 @@ case "$BACKEND" in
     T="$SES:$W"
     # The adapter pins the window name and returns the new pane binding for
     # worktree discovery and fresh startup input. Metadata keeps the name.
-    WID=$(fm_backend_tmux_create_task "$SES" "$W" "$PROJ_ABS" "$TMUX_LAUNCH_SESSION_ID") || exit 1
+    WID=$(fm_backend_tmux_create_task "$SES" "$W" "$PROJ_ABS" "$TMUX_LAUNCH_SESSION_BINDING") || exit 1
     WT_TARGET=$WID
     ;;
   herdr)

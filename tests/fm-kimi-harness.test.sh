@@ -81,7 +81,7 @@ case "${1:-}" in
         sed -n 's/^new-window .*-n \([^ ]*\).*/\1/p' "$FM_FAKE_TMUX_CALL_LOG" | awk '{ print "@" NR " firstmate:" $0 }' | fm_fake_tmux_window_ids "$@" ;;
     esac
     exit 0 ;;
-  new-window) fm_fake_tmux_pane_row @1; exit 0 ;;
+  new-window) fm_fake_tmux_pane_row @1 firstmate; exit 0 ;;
   has-session|new-session|kill-window) exit 0 ;;
   send-keys)
     prev=

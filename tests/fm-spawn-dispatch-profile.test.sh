@@ -1660,12 +1660,12 @@ test_terminal_creation_drops_launch_binding() (
 #!/bin/bash
 case "$1" in
   -V) printf 'tmux 3.2\n' ;;
-  list-sessions) fm_fake_tmux_dispatch "$@" ;;
+  list-sessions|if-shell) fm_fake_tmux_dispatch "$@" ;;
   list-windows|set-window-option) exit 0 ;;
   has-session) exit 1 ;;
   new-session|new-window)
     env > "$FM_TEST_TERMINAL_ENV/tmux-$1"
-    if [ "$1" = new-window ]; then fm_fake_tmux_pane_row @1; fi
+    if [ "$1" = new-window ]; then fm_fake_tmux_pane_row @1 firstmate; fi
     ;;
   *) exit 1 ;;
 esac

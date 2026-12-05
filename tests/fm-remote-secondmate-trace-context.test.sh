@@ -74,7 +74,7 @@ case "\${1:-}" in
       shift
     done
     printf '%s|%s\n' "\$name" "\$cwd" > "\$state"
-    fm_fake_tmux_pane_row @1
+    fm_fake_tmux_pane_row @1 firstmate
     exit 0
     ;;
   display-message)

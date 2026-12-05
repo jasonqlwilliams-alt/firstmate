@@ -392,7 +392,7 @@ case "${1:-}" in
   new-window)
     printf '%s\n' "$*" >> "$log"
     : > "$spawned"
-    fm_fake_tmux_pane_row @1
+    fm_fake_tmux_pane_row @1 firstmate
     exit 0
     ;;
   set-window-option|send-keys) exit 0 ;;
