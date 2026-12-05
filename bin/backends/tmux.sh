@@ -69,9 +69,7 @@ fm_backend_tmux_send_key() {  # <target> <key> [explicit]
   if [ "$FM_TMUX_RELAUNCH_ROUTING" = 0 ]; then
     target=$(fm_tmux_exact_target "$target" "$mode") || return $?
   fi
-  if [[ ! $target =~ $FM_TMUX_PANE_PATTERN ]]; then
-    fm_backend_tmux_target_exists "$target" "$mode" || return $?
-  fi
+  fm_backend_tmux_target_exists "$target" "$mode" || return $?
   fm_tmux_pane_command "$target" send-keys "$2"
 }
 

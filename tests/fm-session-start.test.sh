@@ -1441,15 +1441,16 @@ EOF
   make_fake_ps_claude "$fakebin"
   cat > "$fakebin/tmux" <<'SH'
 #!/usr/bin/env bash
+fm_fake_tmux_dispatch "$@"
 case "${1:-}" in
   -V) printf 'tmux 3.2\n'; exit 0 ;;
   list-windows)
-    [ "${2:-}" = -a ] || printf '%s\n' '@2 fm-sess:fm-mate2' | fm_fake_tmux_window_ids "$@"
+    printf '%s\n' '@2 fm-sess:fm-mate2' | fm_fake_tmux_window_ids "$@"
     exit 0
     ;;
 esac
 case "$*" in
-  'list-panes -t @2 '*|'display-message -p -t @2 #{pane_id}') printf '%%1\n' ;;
+  'list-panes -t %2 '*|'display-message -p -t %2 #{pane_id}') printf '%%2\n' ;;
   *) exit 1 ;;
 esac
 SH

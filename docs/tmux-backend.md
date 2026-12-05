@@ -131,6 +131,7 @@ The submit acknowledgement and away-mode supervisor-pane busy guard below still 
 The supervisor guard selects only the detected primary harness's signature rather than a global union of vendor patterns.
 
 [Recorded pane targeting](#recorded-pane-targeting) also applies to inbox doorbells, named keys, and verified submits.
+Named key sends require a successful presence check against their operation target.
 `bin/fm-tmux-lib.sh` owns type-and-submit verification.
 It types a message once and retries Enter within the attempt budget while the composer reads `pending` or `pending-unproven`.
 If sending Enter fails outside relaunch, the submit reports `unknown` immediately.
