@@ -537,8 +537,7 @@ def queue_request(text, home=None, root=None):
         "queued": True,
         "note_id": note_id,
         "queued_text": body,
-        "handover": "Firstmate now owns this request and will pick it up at "
-                    "its next check. You did not do the work yourself.",
+        "handover": "Firstmate received this request. You did not do the work yourself.",
     }
 
 

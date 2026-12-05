@@ -3653,8 +3653,9 @@ handed=$(FM_HOME="$HOME_FIXTURE" python3 "$ROOT/bin/fm_voice_records.py" queue \
   "Refactor the login module and open a pull request for it" \
   --home "$HOME_FIXTURE") || fail "handover failed"
 assert_contains "$handed" '"queued": true' "handover should report the request queued"
-assert_contains "$handed" 'did not do the work yourself' \
-  "handover should tell the model it handed over rather than acted"
+assert_equals 'Firstmate received this request. You did not do the work yourself.' \
+  "$(python3 -c 'import json, sys; print(json.load(sys.stdin)["handover"])' <<< "$handed")" \
+  "handover should confirm receipt without promising when the work will be handled"
 
 notes=$(find "$HOME_FIXTURE/state/inbox" -maxdepth 1 -name '*.note' | wc -l | tr -d '[:space:]')
 [ "$notes" = 1 ] || fail "handover should leave exactly one note, found $notes"
