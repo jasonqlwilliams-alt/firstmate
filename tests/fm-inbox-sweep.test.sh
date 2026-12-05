@@ -321,7 +321,8 @@ test_handled_notes_are_ignored() {
 }
 
 test_queue_lock_creation_failure_keeps_notes_pending() (
-  local home id new_id fakebin real_mktemp note_pid ack_pid note_rc=0 ack_rc=0
+  local home id new_id recovery_home recovery_id fakebin real_mktemp note_pid ack_pid recovery_pid
+  local note_rc=0 ack_rc=0 recovery_rc=0
   new_home deadline; home=$CASE_HOME; id=$NOTE_ID
   fakebin="$home/fakebin"
   real_mktemp=$(command -v mktemp)
@@ -329,7 +330,7 @@ test_queue_lock_creation_failure_keeps_notes_pending() (
   cat > "$fakebin/mktemp" <<'SH'
 #!/usr/bin/env bash
 case "${!#}" in
-  */.wake-queue.lock.owner.*) exit 1 ;;
+  */."$INBOX_TEST_LOCK".lock.owner.*) exit 1 ;;
 esac
 exec "$INBOX_TEST_MKTEMP" "$@"
 SH
@@ -338,14 +339,21 @@ SH
   . "$ROOT/bin/fm-timeout-lib.sh"
 
   export FM_HOME="$home" FM_STATE_OVERRIDE="$home/state"
-  PATH="$fakebin:$PATH" INBOX_TEST_MKTEMP="$real_mktemp" \
+  PATH="$fakebin:$PATH" INBOX_TEST_MKTEMP="$real_mktemp" INBOX_TEST_LOCK=wake-queue \
     fm_run_timed 16 "$INBOX_BIN" note 'captured without a lock' > "$home/note.out" 2> "$home/note.err" &
   note_pid=$!
-  PATH="$fakebin:$PATH" INBOX_TEST_MKTEMP="$real_mktemp" \
+  PATH="$fakebin:$PATH" INBOX_TEST_MKTEMP="$real_mktemp" INBOX_TEST_LOCK=wake-queue \
     fm_run_timed 16 "$INBOX_BIN" drain --ack "$id" > "$home/ack.out" 2> "$home/ack.err" &
   ack_pid=$!
+  recovery_home="$home/recovery"
+  mkdir -p "$recovery_home/state" || fail "deadline: could not prepare recovery fixture"
+  FM_HOME="$recovery_home" FM_STATE_OVERRIDE="$recovery_home/state" \
+    PATH="$fakebin:$PATH" INBOX_TEST_MKTEMP="$real_mktemp" INBOX_TEST_LOCK=watcher-down \
+    fm_run_timed 16 "$INBOX_BIN" note 'captured without a recovery lock' > "$home/recovery.out" 2> "$home/recovery.err" &
+  recovery_pid=$!
   wait "$note_pid" || note_rc=$?
   wait "$ack_pid" || ack_rc=$?
+  wait "$recovery_pid" || recovery_rc=$?
   assert_eq "$note_rc" 1 "deadline: capture fails before the test deadline"
   assert_eq "$ack_rc" 1 "deadline: acknowledgment fails before the test deadline"
   assert_contains "$(cat "$home/note.err")" 'but firstmate was NOT woken' "deadline: capture reports the missing wake"
@@ -354,18 +362,27 @@ SH
   [ -n "$new_id" ] && [ -f "$home/state/inbox/$new_id.note" ] || fail "deadline: capture was not saved"
   [ -f "$home/state/inbox/$id.note" ] || fail "deadline: acknowledgment moved the note"
   assert_eq "$(inbox_rows "$home" "$new_id")" 0 "deadline: capture could not append without the lock"
-  pass "capture and acknowledgment leave notes pending after the lock deadline"
+  assert_eq "$recovery_rc" 1 "deadline: nested recovery lock failure returns before the test deadline"
+  assert_contains "$(cat "$home/recovery.err")" 'but firstmate was NOT woken' "deadline: nested lock failure reports the missing wake"
+  recovery_id=$(sed -n 's/^queued //p' "$home/recovery.out")
+  [ -n "$recovery_id" ] && [ -f "$recovery_home/state/inbox/$recovery_id.note" ] \
+    || fail "deadline: nested lock failure lost the saved note"
+  [ ! -s "$recovery_home/state/.wake-queue" ] || fail "deadline: capture appended without the recovery lock"
+  [ ! -e "$recovery_home/state/.wake-queue.lock" ] && [ ! -L "$recovery_home/state/.wake-queue.lock" ] \
+    || fail "deadline: capture held the queue lock after the recovery deadline"
+  pass "capture and acknowledgment leave notes pending after a lock deadline"
 )
 
 test_note_transitions_serialize_with_the_queue() (
-  local home id fakebin note_pid ack_pid attempt new_id
-  new_home locked; home=$CASE_HOME; id=$NOTE_ID
+  local disposition=$1 home id fakebin note_pid ack_pid attempt new_id
+  new_home "locked-$disposition"; home=$CASE_HOME; id=$NOTE_ID
   ack_queue "$home"
   fakebin="$home/fakebin"
   mkdir "$fakebin" || fail "locked: could not prepare fixture"
-  export REAL_SLEEP REAL_MV
+  export REAL_SLEEP REAL_MV REAL_AWK
   REAL_SLEEP=$(command -v sleep)
   REAL_MV=$(command -v mv)
+  REAL_AWK=$(command -v awk)
   cat > "$fakebin/sleep" <<'SH'
 #!/usr/bin/env bash
 : > "$LOCK_WAITING"
@@ -383,7 +400,14 @@ case "$1" in
     ;;
 esac
 SH
-  chmod +x "$fakebin/sleep" "$fakebin/mv" || fail "locked: could not prepare synchronization commands"
+  cat > "$fakebin/awk" <<'SH'
+#!/usr/bin/env bash
+if [ "${!#}" = "$FM_STATE_OVERRIDE/.wake-queue" ] && [ -f "$FM_HOME/refuse-queue-read" ]; then
+  exit 2
+fi
+exec "$REAL_AWK" "$@"
+SH
+  chmod +x "$fakebin/sleep" "$fakebin/mv" "$fakebin/awk" || fail "locked: could not prepare fixture commands"
 
   export FM_HOME="$home" FM_STATE_OVERRIDE="$home/state"
   # shellcheck source=bin/fm-wake-lib.sh
@@ -417,11 +441,21 @@ SH
   expect_rewake "$home"
   assert_eq "$(inbox_rows "$home" "$new_id")" 1 "locked: the watcher re-woke the newly published note"
   ack_queue "$home"
+  if [ "$disposition" = handled ]; then
+    inbox "$home" drain --ack "$new_id" >/dev/null || fail "locked: new note could not be handled"
+    : > "$home/refuse-queue-read"
+  fi
   : > "$home/note.resume"
   wait "$note_pid" || fail "locked: capture failed after the watcher delivered its wake"
-  assert_eq "$(inbox_rows "$home" "$new_id")" 0 "locked: delayed capture must honor the recent re-wake"
+  assert_eq "$(sed -n 's/^queued //p' "$home/note.out")" "$new_id" "locked: delayed capture preserves the queued receipt"
+  assert_eq "$(inbox_rows "$home" "$new_id")" 0 "locked: delayed capture must not add another wake"
   assert_eq "$(inbox_rows "$home" "$id")" 0 "locked: no row was appended for the handled note"
-  pass "delayed capture honors the wake already delivered by the watcher"
+  if [ "$disposition" = handled ]; then
+    assert_contains "$(cat "$home/note.out")" 'firstmate already handled this note.' "locked: capture reports the handled note"
+    pass "delayed capture reports handled notes even when the queue cannot be read"
+  else
+    pass "delayed capture honors the wake already delivered by the watcher"
+  fi
 )
 
 test_watcher_retries_busy_locks() (
@@ -512,7 +546,8 @@ test_note_whose_wake_append_failed_is_swept
 test_unreadable_queue_defers_inbox_wakes
 test_handled_notes_are_ignored
 test_queue_lock_creation_failure_keeps_notes_pending || exit 1
-test_note_transitions_serialize_with_the_queue || exit 1
+test_note_transitions_serialize_with_the_queue pending || exit 1
+test_note_transitions_serialize_with_the_queue handled || exit 1
 test_watcher_retries_busy_locks || exit 1
 test_drain_lists_pending_notes_on_an_empty_queue
 test_drain_lists_every_pending_note

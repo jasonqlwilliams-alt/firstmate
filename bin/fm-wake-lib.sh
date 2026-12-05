@@ -866,11 +866,11 @@ _fm_recovery_marker_publish() {
 _fm_recovery_marker_publish_with_lock() {
   local mode=$1 lock="$2.lock" rc=0
   shift
-  if [ "$mode" = try ]; then
-    fm_lock_try_acquire "$lock" || return 75
-  else
-    fm_lock_acquire_wait "$lock" || return 1
-  fi
+  case "$mode" in
+    try) fm_lock_try_acquire "$lock" || return 75 ;;
+    bounded) fm_lock_acquire_wait_bounded "$lock" 10 || return ;;
+    *) fm_lock_acquire_wait "$lock" || return 1 ;;
+  esac
   _fm_recovery_marker_publish_locked "$@" || rc=$?
   fm_lock_release "$lock"
   return "$rc"
@@ -2494,7 +2494,7 @@ fm_wake_append() {
   return "$status"
 }
 
-# fm_wake_append_locked <kind> <key> <payload> [wait|try] [row-prefix]
+# fm_wake_append_locked <kind> <key> <payload> [wait|bounded|try] [newline]
 # Locked core of fm_wake_append: appends the wake row under an already-held
 # FM_WAKE_QUEUE_LOCK. Callers that must commit another durable record atomically
 # with the append (holding this lock excludes the drain's acknowledgement, which
@@ -2502,7 +2502,7 @@ fm_wake_append() {
 # their own write, then release.
 fm_wake_append_locked() {
   local kind=$1 key=$2 payload=$3 clean_key clean_payload epoch seq seq_file status
-  local recovery_marker
+  local recovery_marker separator=
   if [ -n "${FM_BOOTSTRAP_NETWORK_LOCK_GEN:-}" ]; then
     fm_session_network_worker_owns_claim "$STATE" || return 1
   fi
@@ -2528,7 +2528,8 @@ fm_wake_append_locked() {
     printf '%s\n' "$seq" > "$seq_file" || status=$?
   fi
   if [ "$status" -eq 0 ]; then
-    printf '%s%s\t%s\t%s\t%s\t%s\n' "${5:-}" "$epoch" "$seq" "$kind" "$clean_key" "$clean_payload" >> "$FM_WAKE_QUEUE" || status=$?
+    [ "${5:-}" != newline ] || separator=$'\n'
+    printf '%s%s\t%s\t%s\t%s\t%s\n' "$separator" "$epoch" "$seq" "$kind" "$clean_key" "$clean_payload" >> "$FM_WAKE_QUEUE" || status=$?
   fi
   return "$status"
 }

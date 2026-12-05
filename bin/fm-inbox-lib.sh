@@ -14,11 +14,11 @@ fm_inbox_needs_wake_locked() {
 }
 
 fm_inbox_append_wake_locked() {
-  local id=$1 lock_mode=${2:-wait} key last_byte separator=
+  local id=$1 lock_mode=$2 key last_byte separator=
   if [ -s "$FM_WAKE_QUEUE" ]; then
     last_byte=$(set -o pipefail; tail -c 1 -- "$FM_WAKE_QUEUE" | LC_ALL=C od -An -tu1) || return 1
     [ -n "$last_byte" ] || return 1
-    [ "$last_byte" -eq 10 ] || separator=$'\n'
+    [ "$last_byte" -eq 10 ] || separator=newline
   fi
   fm_inbox_wake_key key "$id"
   fm_wake_append_locked check "$key" "check: captain inbox note $id" "$lock_mode" "$separator"

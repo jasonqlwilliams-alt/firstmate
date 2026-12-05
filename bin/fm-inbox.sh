@@ -170,7 +170,7 @@ queue_note() (
   [ -n "${body//[[:space:]]/}" ] || die "refusing to queue an empty note"
   mkdir -p "$INBOX"
 
-  local tmp id summary staging_name queued woke=1
+  local tmp id summary staging_name queued woke=1 confirmation='firstmate will pick this up at its next check.'
   tmp=$(mktemp "$INBOX/.staging-XXXXXX")
   staging_name=$(basename "$tmp")
   id="$(date +%s)-${staging_name#.staging-}"
@@ -188,11 +188,13 @@ queue_note() (
   printf 'queued %s\n' "$id"
   printf '  %s\n' "$summary"
   if lock_inbox; then
-    if ! queued=$(fm_wake_read_queued_keys_locked check 2>/dev/null); then
+    if [ ! -f "$INBOX/$id.note" ] && [ -f "$INBOX/handled/$id.note" ]; then
+      confirmation='firstmate already handled this note.'
+    elif ! queued=$(fm_wake_read_queued_keys_locked check 2>/dev/null); then
       printf 'fm-inbox: could not read the wake queue\n' >&2
       woke=0
     elif fm_inbox_needs_wake_locked "$INBOX" "$id" "$queued"; then
-      fm_inbox_append_wake_locked "$id" || woke=0
+      fm_inbox_append_wake_locked "$id" bounded || woke=0
     fi
     fm_lock_release "$FM_WAKE_QUEUE_LOCK"
     trap - EXIT
@@ -200,7 +202,7 @@ queue_note() (
     woke=0
   fi
   if [ "$woke" -eq 1 ]; then
-    printf '  firstmate will pick this up at its next check.\n'
+    printf '  %s\n' "$confirmation"
   else
     die "note $id is saved at $INBOX/$id.note but firstmate was NOT woken"
   fi
