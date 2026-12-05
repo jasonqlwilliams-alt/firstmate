@@ -1568,10 +1568,16 @@ procevent_surface_after_output() {
 }
 
 procevent_surface_queued() {
-  local key reason captured="" stranded="" unstarted=""
+  [ -s "$FM_WAKE_QUEUE" ] || return 0
+  fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK" || return 1
+  procevent_surface_queued_locked
+  fm_lock_release "$FM_WAKE_QUEUE_LOCK"
+}
+
+procevent_surface_queued_locked() {
+  local marker_lock=${1:-} key reason captured="" stranded="" unstarted=""
   PROCEVENT_SURFACED=
   [ -s "$FM_WAKE_QUEUE" ] || return 0
-  fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK"
   while IFS= read -r key; do
     case "$key" in procevent:*) ;; *) continue ;; esac
     [ -e "$(procevent_surfaced_marker "$key")" ] && continue
@@ -1586,10 +1592,7 @@ procevent_surface_queued() {
       *) captured="$captured $key" ;;
     esac
   done < <(fm_wake_queued_keys_locked check)
-  if [ -z "$PROCEVENT_SURFACED" ]; then
-    fm_lock_release "$FM_WAKE_QUEUE_LOCK"
-    return 0
-  fi
+  [ -n "$PROCEVENT_SURFACED" ] || return 0
   reason="check:"
   [ -z "$captured" ] || reason="$reason process-event result captured:$captured"
   if [ -n "$stranded" ]; then
@@ -1602,6 +1605,7 @@ procevent_surface_queued() {
   fi
   # shellcheck disable=SC2034 # Consumed by wake() in the separately linted transition owner.
   FM_WAKE_POST_OUTPUT_ACTION=procevent_surface_after_output
+  [ -z "$marker_lock" ] || fm_lock_release "$marker_lock"
   wake "$reason"
 }
 
@@ -1700,13 +1704,19 @@ watcher_start_capture() {
     FM_CHECK_OUTPUT=$(mktemp "$STATE/.fm-check-output.XXXXXX") || return 1
     chmod 0600 "$FM_CHECK_OUTPUT" || { fm_check_output_cleanup; return 1; }
   fi
-  FM_CHECK_SIGNAL_PENDING=
-  trap 'FM_CHECK_SIGNAL_PENDING=1' HUP INT TERM
-  set -m
-  ( set +m; "$@" ) > "$FM_CHECK_OUTPUT" 2>/dev/null &
-  FM_ACTIVE_CHECK_PID=$!
-  FM_ACTIVE_CHECK_PGID=$FM_ACTIVE_CHECK_PID
-  set +m
+  if {
+    FM_CHECK_SIGNAL_PENDING=
+    trap 'FM_CHECK_SIGNAL_PENDING=1' HUP INT TERM
+    set -m
+    ( set +m; "$@" ) >&3 3>&- 2>/dev/null &
+    FM_ACTIVE_CHECK_PID=$!
+    FM_ACTIVE_CHECK_PGID=$FM_ACTIVE_CHECK_PID
+  } 3>"$FM_CHECK_OUTPUT"; then
+    set +m
+  else
+    fm_check_output_cleanup
+    return 1
+  fi
   pgid=$(ps -o pgid= -p "$FM_ACTIVE_CHECK_PID" 2>/dev/null | tr -d '[:space:]')
   trap watcher_interrupted HUP INT TERM
   if [ -n "$pgid" ] && [ "$pgid" != "$FM_ACTIVE_CHECK_PGID" ]; then
@@ -2058,7 +2068,7 @@ if [ "${FM_WATCH_HANDLING_SUCCESSOR:-0}" != 1 ]; then
     exit 1
   fi
 fi
-if ! fm_recovery_marker_arm_check "$WATCHER_DOWNTIME_MARKER"; then
+if [ "$watcher_launch_bound" -eq 0 ] && ! fm_recovery_marker_arm_check "$WATCHER_DOWNTIME_MARKER"; then
   echo "watcher: recovery state could not be consumed safely; retaining stale lock evidence" >&2
   exit 1
 fi
@@ -2227,15 +2237,38 @@ watcher_publish_beat() {
   return 0
 }
 
+watcher_complete_startup() {
+  local marker_lock="${WATCHER_DOWNTIME_MARKER}.lock" rc=0
+  fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK" || return 1
+  if fm_lock_acquire_wait "$marker_lock"; then
+    if ! fm_recovery_marker_arm_check_locked "$WATCHER_DOWNTIME_MARKER"; then
+      echo "watcher: recovery state could not be consumed safely" >&2
+      rc=1
+    else
+      if [ "${FM_WATCH_HANDLING_SUCCESSOR:-0}" != 1 ] && [ "$FM_RECOVERY_MARKER_ACTION" = recover ]; then
+        WATCHER_RECOVERY_PENDING=1
+      fi
+      procevent_surface_queued_locked "$marker_lock"
+      if [ "$WATCHER_RECOVERY_PENDING" -eq 0 ]; then
+        rm -f -- "$WATCH_LOCK/starting" || rc=$?
+      fi
+    fi
+    fm_lock_release "$marker_lock"
+  else
+    rc=1
+  fi
+  fm_lock_release "$FM_WAKE_QUEUE_LOCK"
+  [ "$rc" -eq 0 ] || return "$rc"
+  if [ "$WATCHER_RECOVERY_PENDING" -eq 1 ]; then
+    resurface_after_downtime
+  fi
+  fm_session_mutation_release
+}
+
 while :; do
   if [ "$watcher_launch_bound" -eq 1 ]; then
     watcher_publish_beat startup || exit 1
-    if [ "$WATCHER_RECOVERY_PENDING" -eq 1 ]; then
-      procevent_surface_queued
-      resurface_after_downtime
-    fi
-    rm -f -- "$WATCH_LOCK/starting" || exit 1
-    fm_session_mutation_release
+    watcher_complete_startup || exit 1
     watcher_launch_bound=0
   else
     watcher_publish_beat || exit 0

@@ -57,29 +57,25 @@ fm_session_mutation_allowed() { # <action>
         fm-wake-drain|fm-branch-outcome-index)
           fm_afk_daemon_owns_supervision "$STATE" "$PPID" && exit 0 ;;
         fm-watch)
-          if fm_afk_daemon_owns_supervision "$STATE" "$PPID"; then
-            if fm_session_lock_read "$STATE/.lock"; then
-              case "$FM_SESSION_LOCK_KIND" in
-                launch|native) fm_session_owner_liveness "$FM_SESSION_LOCK_PID" "$FM_SESSION_LOCK_START" && exit 0 ;;
-              esac
-            fi
-            exit 3
-          fi ;;
+          fm_afk_daemon_owns_supervision "$STATE" "$PPID" && exit 4 ;;
       esac
       fm_session_lock_owned_by_self "$STATE" && exit 0
       fm_session_owner_context_present || exit 3
     fi
     exit 1
   ) || rc=$?
-  [ "$rc" -ne 3 ] || ! fm_session_unbound_recovery_hold || rc=0
+  case "$rc" in
+    3) if fm_session_recovery_hold; then return 0; fi ;;
+    4) if fm_session_recovery_hold away; then return 0; fi ;;
+  esac
   [ "$rc" -eq 0 ] && return 0
   printf 'error: %s refused because the session launch no longer owns this home\n' "$action" >&2
   return 1
 }
 
 FM_SESSION_UNBOUND_HOLD_PID=
-fm_session_unbound_recovery_hold() {
-  local claim="$STATE/.lock.acquire" self holder start acquired=0 rc=0
+fm_session_recovery_hold() {
+  local mode=${1:-} claim="$STATE/.lock.acquire" self holder start acquired=0 rc=0
   fm_current_pid self || return 1
   holder=$(cat "$claim/pid" 2>/dev/null) || holder=
   start=$(cat "$claim/start" 2>/dev/null) || start=
@@ -91,11 +87,16 @@ fm_session_unbound_recovery_hold() {
   if [ -e "$STATE/.lock" ] || [ -L "$STATE/.lock" ]; then
     if fm_session_lock_read "$STATE/.lock"; then
       fm_session_owner_liveness "$FM_SESSION_LOCK_PID" "$FM_SESSION_LOCK_START" || rc=$?
+    else
+      rc=1
     fi
-    if [ "$rc" -ne 2 ]; then
-      [ "$acquired" -eq 0 ] || fm_lock_release "$claim"
-      return 1
-    fi
+    case "$rc:$mode:${FM_SESSION_LOCK_KIND:-}" in
+      2:*|0:away:launch|0:away:native) ;;
+      *)
+        [ "$acquired" -eq 0 ] || fm_lock_release "$claim"
+        return 1
+        ;;
+    esac
   fi
   [ "$acquired" -eq 0 ] || FM_SESSION_UNBOUND_HOLD_PID=$self
 }
@@ -561,7 +562,7 @@ fm_lock_owner_dir() {
 
 fm_lock_uses_start_token() {
   case "$1" in
-    "$STATE/.lock.acquire"|"$STATE/.lock.acquire.steal"*) fm_session_owner_mode_active "$STATE" ;;
+    "$STATE/.lock.acquire"|"$STATE/.lock.acquire.steal"*|"$STATE/.watch.lock") fm_session_owner_mode_active "$STATE" ;;
     *) return 1 ;;
   esac
 }
@@ -706,9 +707,7 @@ fm_lock_mid_acquire_is_fresh() {
 
 fm_lock_claimant_occupied() { # <mutex-path> <pid>
   local lockdir=$1 pid=$2 rc=0 start
-  if fm_session_owner_pid_valid "$pid" \
-    && { fm_lock_uses_start_token "$lockdir" \
-      || { [ "$lockdir" = "$STATE/.watch.lock" ] && fm_session_owner_mode_active "$STATE"; }; }; then
+  if fm_session_owner_pid_valid "$pid" && fm_lock_uses_start_token "$lockdir"; then
     if [ -e "$lockdir/start" ] || [ -L "$lockdir/start" ]; then
       start=$(cat "$lockdir/start" 2>/dev/null) && fm_session_owner_token_valid "$start" || return 0
       fm_session_owner_liveness "$pid" "$start" || rc=$?
@@ -900,77 +899,55 @@ _fm_recovery_marker_ack() {
 }
 
 _fm_recovery_marker_arm_check() {
-  local marker=$1 lock line quarantine
-  FM_RECOVERY_MARKER_ACTION='none'
-  lock="${marker}.lock"
+  local marker=$1 lock="${1}.lock" rc=0
   fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK" || return 1
-  if ! fm_lock_acquire_wait "$lock"; then
-    fm_lock_release "$FM_WAKE_QUEUE_LOCK"
-    return 1
+  if fm_lock_acquire_wait "$lock"; then
+    fm_recovery_marker_arm_check_locked "$marker" || rc=$?
+    fm_lock_release "$lock"
+  else
+    rc=1
   fi
+  fm_lock_release "$FM_WAKE_QUEUE_LOCK"
+  return "$rc"
+}
+
+fm_recovery_marker_arm_check_locked() {
+  local marker=$1 line quarantine
+  FM_RECOVERY_MARKER_ACTION='none'
   if [ ! -e "$marker" ] && [ ! -L "$marker" ]; then
     if [ -s "$FM_WAKE_QUEUE" ]; then
-      if ! _fm_recovery_marker_write_locked "$marker" downtime "" announced; then
-        fm_lock_release "$lock"
-        fm_lock_release "$FM_WAKE_QUEUE_LOCK"
-        return 1
-      fi
+      _fm_recovery_marker_write_locked "$marker" downtime "" announced || return 1
       FM_RECOVERY_MARKER_ACTION='recover'
     fi
-    fm_lock_release "$lock"
-    fm_lock_release "$FM_WAKE_QUEUE_LOCK"
     return 0
   fi
   if ! fm_recovery_marker_read "$marker"; then
-    quarantine=$(mktemp -d "${marker}.invalid.XXXXXX") \
-      || {
-        fm_lock_release "$lock"
-        fm_lock_release "$FM_WAKE_QUEUE_LOCK"
-        return 1
-      }
+    quarantine=$(mktemp -d "${marker}.invalid.XXXXXX") || return 1
     if ! mv -- "$marker" "$quarantine/marker" \
       || ! _fm_recovery_marker_write_locked "$marker" downtime "" announced; then
       rmdir "$quarantine" 2>/dev/null || true
-      fm_lock_release "$lock"
-      fm_lock_release "$FM_WAKE_QUEUE_LOCK"
       return 1
     fi
     FM_RECOVERY_MARKER_ACTION='recover'
-    fm_lock_release "$lock"
-    fm_lock_release "$FM_WAKE_QUEUE_LOCK"
     return 0
   fi
   line=$FM_RECOVERY_MARKER_TOKEN
   case "$line" in
     pending:handling:*|announced:handling:*|announced:downtime:*)
       FM_RECOVERY_MARKER_ACTION='wait'
-      fm_lock_release "$lock"
-      fm_lock_release "$FM_WAKE_QUEUE_LOCK"
-      return 0
       ;;
     pending:downtime:*)
-      if ! _fm_recovery_marker_write_locked "$marker" downtime "${line##*:}" announced; then
-        fm_lock_release "$lock"
-        fm_lock_release "$FM_WAKE_QUEUE_LOCK"
-        return 1
-      fi
+      _fm_recovery_marker_write_locked "$marker" downtime "${line##*:}" announced || return 1
       FM_RECOVERY_MARKER_TOKEN="announced:downtime:${line##*:}"
       FM_RECOVERY_MARKER_ACTION='recover'
       ;;
     acked:*)
       if [ -s "$FM_WAKE_QUEUE" ]; then
-        if ! _fm_recovery_marker_write_locked "$marker" downtime "" announced; then
-          fm_lock_release "$lock"
-          fm_lock_release "$FM_WAKE_QUEUE_LOCK"
-          return 1
-        fi
-        # shellcheck disable=SC2034 # Output read by callers after this function returns.
+        _fm_recovery_marker_write_locked "$marker" downtime "" announced || return 1
         FM_RECOVERY_MARKER_ACTION='recover'
       fi
       ;;
   esac
-  fm_lock_release "$lock"
-  fm_lock_release "$FM_WAKE_QUEUE_LOCK"
 }
 
 # A non-successor watcher start after an announced-but-unacked episode is a new

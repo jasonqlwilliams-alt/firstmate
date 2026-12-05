@@ -225,9 +225,9 @@ fm_run_startup_deadline() {  # [--deadline-only] <seconds> <command...>; called 
     delete env.FM_STARTUP_REAP_DIAGNOSTIC;
     if (scope === "startup") env.FM_TIMEOUT_STARTUP_SCOPE = "1";
     const cloneRefreshTimedOut = 76;
-    function killGroup(group) {
+    function signalGroup(group, signal) {
       try {
-        process.kill(-group, "SIGKILL");
+        process.kill(-group, signal);
       } catch (error) {
         if (error.code !== "ESRCH" && error.code !== "EPERM") throw error;
       }
@@ -263,10 +263,10 @@ for row in rows.splitlines():
       }
       return groups;
     }
-    let child, interrupted;
+    let child, interrupted, deadline, reaping = false;
     function stop(status) {
       interrupted ??= status;
-      if (child?.pid) killGroup(child.pid);
+      if (child?.pid) reapSession(child.pid);
     }
     process.on("SIGHUP", () => stop(129));
     process.on("SIGINT", () => stop(130));
@@ -282,24 +282,28 @@ for row in rows.splitlines():
       env,
       stdio: "inherit",
     });
-    if (interrupted !== undefined) stop(interrupted);
-    const deadline = setTimeout(() => stop(124), Number(seconds) * 1000);
+    deadline = setTimeout(() => stop(124), Number(seconds) * 1000);
     child.once("error", (error) => {
       clearTimeout(deadline);
       console.error(error.message);
       process.exitCode = interrupted ?? 127;
     });
     child.once("exit", (code, exitSignal) => {
-      clearTimeout(deadline);
       if (scope === "deadline" && interrupted === undefined && exitSignal === null
           && code !== 124 && code !== cloneRefreshTimedOut) {
+        clearTimeout(deadline);
         process.exitCode = code;
         return;
       }
-      const session = child.pid;
-      child = undefined;
-      killGroup(session);
-      const reapUntil = performance.now() + 5000;
+      reapSession(child.pid);
+    });
+    if (interrupted !== undefined) stop(interrupted);
+
+    function reapSession(session) {
+      if (reaping) return;
+      reaping = true;
+      clearTimeout(deadline);
+      let killAfter;
       let holdReported = false;
       function reportHold(reason) {
         if (holdReported) return;
@@ -316,16 +320,24 @@ for row in rows.splitlines():
           groups = sessionGroups(session);
         } catch (error) {
           reportHold(`process scan: ${error.code ?? error.status ?? "error"}`);
+          if (child.exitCode === null && child.signalCode === null) {
+            if (killAfter === undefined) signalGroup(session, "SIGTERM");
+            else if (performance.now() >= killAfter) signalGroup(session, "SIGKILL");
+          }
         }
         if (groups?.size === 0) {
+          const code = child.exitCode;
           process.exitCode = interrupted ?? (code === cloneRefreshTimedOut ? 0 : code)
-            ?? (exitSignal === "SIGKILL" ? 137 : 143);
+            ?? (child.signalCode === "SIGKILL" ? 137 : 143);
           return;
         }
-        if (groups) {
-          for (const group of groups) killGroup(group);
+        if (killAfter === undefined) {
+          for (const group of groups ?? []) signalGroup(group, "SIGTERM");
+          killAfter = performance.now() + 2000;
+        } else if (performance.now() >= killAfter) {
+          for (const group of groups ?? []) signalGroup(group, "SIGKILL");
         }
-        if (performance.now() < reapUntil) {
+        if (performance.now() < killAfter + 3000) {
           setTimeout(reap, groups ? 20 : 100);
         } else {
           reportHold("process groups still running");
@@ -333,7 +345,7 @@ for row in rows.splitlines():
         }
       }
       reap();
-    });
+    }
   ' -- "$scope" "$1" "$scanner" "$python" "${@:2}"
 }
 

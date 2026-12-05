@@ -1253,6 +1253,44 @@ JS
   pass 'fm-startup-network: the deadline runner joins a child cancelled during spawn'
 }
 
+test_deadline_runner_allows_rollback() {
+  local parent="$TMP_ROOT/rollback-parent" nested="$TMP_ROOT/rollback-nested"
+  local home="$TMP_ROOT/deadline-rollback" rc=0
+  mkdir -p "$home"
+  cat > "$nested" <<'SH'
+#!/bin/bash
+trap 'sleep 0.1; rm -f "$FM_TEST_ROLLBACK/unfinished-nested"; exit 0' TERM
+: > "$FM_TEST_ROLLBACK/unfinished-nested"
+: > "$FM_TEST_ROLLBACK/nested-started"
+while :; do sleep 1; done
+SH
+  cat > "$parent" <<'SH'
+#!/bin/bash
+set -m
+rollback() {
+  (
+    sleep 0.2
+    rm -f "$FM_TEST_ROLLBACK/unfinished-parent"
+  ) &
+  wait "$!"
+  exit 0
+}
+trap rollback TERM
+: > "$FM_TEST_ROLLBACK/unfinished-parent"
+bash "$1" &
+wait "$!"
+SH
+  FM_TEST_ROLLBACK="$home" fm_test_run_fixture bash -uc '
+    . "$1/bin/fm-timeout-lib.sh"
+    fm_run_startup_interruptible fm_run_startup_deadline --deadline-only 2 bash "$2" "$3"
+  ' _ "$ROOT" "$parent" "$nested" || rc=$?
+  [ "$rc" -eq 124 ] || fail "deadline rollback returned $rc instead of 124"
+  [ -e "$home/nested-started" ] || fail 'the nested rollback fixture did not start'
+  assert_absent "$home/unfinished-parent" 'the main group missed its rollback'
+  assert_absent "$home/unfinished-nested" 'the nested group missed its rollback'
+  pass 'fm-startup-network: deadline cancellation waits for both process groups to roll back'
+}
+
 test_unavailable_startup_scanner_prevents_work() {
   local fakebin ran="$TMP_ROOT/unscanned-startup" scope rc
   local -a options
@@ -1355,6 +1393,7 @@ SH
     || fail 'could not populate the refresh remote'
   cat > "$home/hold-maintenance" <<'SH'
 #!/bin/sh
+[ -z "${FM_TEST_SWEEP_SURVIVOR:-}" ] || trap '' TERM
 printf '%s\n' "$$" > "$FM_HOME/refresh-pid"
 exec sleep 30
 SH
@@ -1644,12 +1683,16 @@ JS
     assert_absent "$home/replacement-published" 'a competing launch acquired without proof of cleanup'
     assert_equals "$attempts" "$(wc -l < "$attempts_file")" 'cleanup kept retrying after the bound'
     assert_equals "$claim_owner" "$(readlink "$home/state/.lock.acquire")" 'the stalled cleanup no longer held the same claim'
-    kill -TERM "$contender" "$(cat "$home/refresh-pid")" 2>/dev/null || true
+    kill -TERM "$contender" 2>/dev/null || true
+    if [ "$failure" = survivor ]; then
+      kill -KILL "$(cat "$home/refresh-pid")" 2>/dev/null || true
+    fi
     pass "fm-startup-network: stalled cleanup ($failure) stops retries and refuses replacement work"
   done
 }
 if command -v node >/dev/null 2>&1; then
   test_deadline_runner_accepts_cancellation_during_spawn
+test_deadline_runner_allows_rollback
   test_unavailable_startup_scanner_prevents_work
   test_continuing_sweep_cannot_outlive_its_claim
 fi

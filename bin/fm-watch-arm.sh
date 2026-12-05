@@ -422,8 +422,12 @@ watcher_shutdown_liveness() {
 }
 
 watcher_shutdown_token() {
-  local pid=$1 relation=$2 start
-  start=$(fm_session_owner_token "$pid") || return $?
+  local pid=$1 relation=$2 start=$3
+  if [ -n "$start" ]; then
+    fm_session_owner_liveness "$pid" "$start" || return $?
+  else
+    start=$(fm_session_owner_token "$pid") || return $?
+  fi
   if [ "$relation" = predecessor ]; then
     fm_watcher_lock_matches_pid "$STATE" "$WATCH" "$pid" "$FM_HOME" || return 1
   else
@@ -433,14 +437,14 @@ watcher_shutdown_token() {
 }
 
 stop_watcher() {
-  local pid=$1 relation=$2 start= signal status stop_deadline state sent term_sent=0
+  local pid=$1 relation=$2 recorded=${3:-} start= signal status stop_deadline state sent term_sent=0
   for signal in TERM CONT; do
     sent=0
     stop_deadline=$((SECONDS + 6))
     while [ "$SECONDS" -lt "$stop_deadline" ]; do
       status=0
       if [ -z "$start" ]; then
-        start=$(watcher_shutdown_token "$pid" "$relation") || status=$?
+        start=$(watcher_shutdown_token "$pid" "$relation" "$recorded") || status=$?
       else
         watcher_shutdown_liveness "$pid" "$start" || status=$?
       fi
@@ -457,7 +461,7 @@ stop_watcher() {
     done
   done
   status=0
-  watcher_shutdown_liveness "$pid" "$start" || status=$?
+  watcher_shutdown_liveness "$pid" "${start:-$recorded}" || status=$?
   [ "$status" -ne 2 ] || return 0
   trap ':' HUP INT TERM
   state=$(ps -p "$pid" -o stat= 2>/dev/null) || state=
@@ -466,7 +470,7 @@ stop_watcher() {
   while [ "$status" -ne 2 ]; do
     sleep 1
     status=0
-    watcher_shutdown_liveness "$pid" "$start" || status=$?
+    watcher_shutdown_liveness "$pid" "${start:-$recorded}" || status=$?
   done
   return 1
 }
@@ -474,34 +478,36 @@ stop_watcher() {
 if [ "$mode" = restart ]; then
   # Home-scoped stop: only the watcher pid recorded in THIS home's lock.
   lock_pid=$(cat "$WATCH_LOCK/pid" 2>/dev/null || true)
-  if fm_pid_alive "$lock_pid"; then
+  if fm_session_owner_mode_active "$STATE"; then
+    if fm_session_owner_pid_valid "$lock_pid"; then
+      lock_start=$(cat "$WATCH_LOCK/start" 2>/dev/null) || lock_start=
+      fm_session_owner_token_valid "$lock_start" || lock_start=
+      restart_rc=0
+      stop_rc=0
+      trap 'restart_rc=129' HUP
+      trap 'restart_rc=143' TERM
+      trap 'restart_rc=130' INT
+      stop_watcher "$lock_pid" predecessor "$lock_start" || stop_rc=$?
+      trap 'handle_attached_signal HUP 129' HUP
+      trap 'handle_attached_signal TERM 143' TERM
+      trap 'handle_attached_signal INT 130' INT
+      [ "$restart_rc" -ne 0 ] || restart_rc=$stop_rc
+      if [ "$restart_rc" -ne 0 ]; then
+        fm_session_mutation_release
+        exit "$restart_rc"
+      fi
+    fi
+  elif fm_pid_alive "$lock_pid"; then
     if fm_watcher_lock_matches_pid "$STATE" "$WATCH" "$lock_pid" "$FM_HOME"; then
       # Wait for it to actually exit before relaunching, so the fresh watcher
       # either takes a released lock or reclaims a now-dead-pid stale lock instead
       # of seeing the dying one as a live holder and no-opping.
-      if fm_session_owner_mode_active "$STATE"; then
-        restart_rc=0
-        stop_rc=0
-        trap 'restart_rc=129' HUP
-        trap 'restart_rc=143' TERM
-        trap 'restart_rc=130' INT
-        stop_watcher "$lock_pid" predecessor || stop_rc=$?
-        trap 'handle_attached_signal HUP 129' HUP
-        trap 'handle_attached_signal TERM 143' TERM
-        trap 'handle_attached_signal INT 130' INT
-        [ "$restart_rc" -ne 0 ] || restart_rc=$stop_rc
-        if [ "$restart_rc" -ne 0 ]; then
-          fm_session_mutation_release
-          exit "$restart_rc"
-        fi
-      else
-        kill -TERM "$lock_pid" 2>/dev/null || true
-        i=0
-        while [ "$i" -lt 50 ] && fm_pid_alive "$lock_pid"; do
-          sleep 0.1
-          i=$((i + 1))
-        done
-      fi
+      kill -TERM "$lock_pid" 2>/dev/null || true
+      i=0
+      while [ "$i" -lt 50 ] && fm_pid_alive "$lock_pid"; do
+        sleep 0.1
+        i=$((i + 1))
+      done
     else
       if ! clear_stale_recorded_watcher_lock; then
         echo "watcher: FAILED - stale watcher recovery state could not be persisted" >&2
