@@ -1,0 +1,17 @@
+Target e50c3bbfd5172a7e6f50608739d4479c53e4fbc0
+
+Synthetic secondmate home recorded an unleased checkout in the old pool. The current project points at the new pool. Both pools use slot 1.
+
+Old pool before: [{"name":"1","path":"{run-worktree}/.treehouse-live.vWZ7OP/old-pool/.treehouse/guard-project-c8b42a/1/guard-project","status":"dirty","branch":"","detached":true,"flavor":"git","lease_id":"","lease_holder":"","leased_at":null,"processes":[]}]
+New pool before: [{"name":"1","path":"{run-worktree}/.treehouse-live.vWZ7OP/new-pool/.treehouse/guard-project-c8b42a/1/guard-project","status":"leased","branch":"","detached":true,"flavor":"git","lease_id":"ac28b7188e3d4e2d4774ceb30a63d4eb","lease_holder":"","leased_at":"2026-12-05T13:46:33.224797515Z","processes":[]}]
+
+$ bash bin/fm-home-seed.sh new-mate - --no-projects
+REFUSED: Treehouse pool slot {run-worktree}/.treehouse-live.vWZ7OP/old-pool/.treehouse/guard-project-c8b42a/1/guard-project is still recorded by task held-task (worktree) but lacks a durable lease; refusing allocation before Treehouse can reset that copy
+Repair its lease with the state-only treehouse lease command, or retire a stale record with fm-teardown.sh <id> --retire-stale-record; no allocation was sent
+Process exit: 1
+
+Old pool after: [{"name":"1","path":"{run-worktree}/.treehouse-live.vWZ7OP/old-pool/.treehouse/guard-project-c8b42a/1/guard-project","status":"dirty","branch":"","detached":true,"flavor":"git","lease_id":"","lease_holder":"","leased_at":null,"processes":[]}]
+New pool after: [{"name":"1","path":"{run-worktree}/.treehouse-live.vWZ7OP/new-pool/.treehouse/guard-project-c8b42a/1/guard-project","status":"leased","branch":"","detached":true,"flavor":"git","lease_id":"ac28b7188e3d4e2d4774ceb30a63d4eb","lease_holder":"","leased_at":"2026-12-05T13:46:33.224797515Z","processes":[]}]
+Preserved file: uncommitted work in the old pool
+Both snapshots identical: True
+Registry identical: True

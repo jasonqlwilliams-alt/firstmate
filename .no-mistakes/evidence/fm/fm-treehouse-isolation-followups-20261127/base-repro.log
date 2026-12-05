@@ -1,0 +1,14 @@
+CONTRIBUTING.md reproduction with a disposable Git fixture (fixture-good)
+
+Cloning into '/tmp/fm-test-treehouse.pC2boH/repo'...
+remote: Enumerating objects: 4, done.        
+remote: Counting objects:  25% (1/4)        remote: Counting objects:  50% (2/4)        remote: Counting objects:  75% (3/4)        remote: Counting objects: 100% (4/4)        remote: Counting objects: 100% (4/4), done.        
+remote: Compressing objects:  50% (1/2)        remote: Compressing objects: 100% (2/2)        remote: Compressing objects: 100% (2/2), done.        
+remote: Total 4 (delta 0), reused 0 (delta 0), pack-reused 0 (from 0)        
+Receiving objects:  25% (1/4)Receiving objects:  50% (2/4)Receiving objects:  75% (3/4)Receiving objects: 100% (4/4)Receiving objects: 100% (4/4), done.
+🌳 Setting up worktree...
+🌳 Leased worktree at /tmp/fm-test-treehouse.pC2boH/pool/.treehouse/repo-55570d/1/repo. Run 'treehouse return /tmp/fm-test-treehouse.pC2boH/pool/.treehouse/repo-55570d/1/repo' to release it.
+/tmp/fm-test-treehouse.pC2boH/pool/.treehouse/repo-55570d/1/repo
+
+Process exit: 0
+Observed after command return: scratch clone parent removed; no interactive shell opened.

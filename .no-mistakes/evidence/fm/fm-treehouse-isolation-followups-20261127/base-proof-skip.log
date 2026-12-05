@@ -1,0 +1,7 @@
+$ {run-worktree}/.phase-treehouse-test/base-proof-fixture/bin/fm-test-isolation-proof.sh --pool real-herdr-gated --jobs 1 --json {run-worktree}/.phase-treehouse-test/base-proof.json
+FM_ISOLATION_BEGIN 2026-12-05T13:37:15Z concurrency=1 candidates=1
+FM_ISOLATION_CANDIDATE_BEGIN 2026-12-05T13:37:15Z tests/fm-backend-herdr-presentation-e2e.test.sh worker=1
+FM_ISOLATION_CANDIDATE_END 2026-12-05T13:37:15Z tests/fm-backend-herdr-presentation-e2e.test.sh exit=0 duration_ms=68 worker=1
+FM_ISOLATION_SUMMARY total=1 failed=0 concurrency=1 duration_ms=130
+fm-test-isolation-proof: wrote isolation proof artifact: {run-worktree}/.phase-treehouse-test/base-proof.json
+Process exit: 0

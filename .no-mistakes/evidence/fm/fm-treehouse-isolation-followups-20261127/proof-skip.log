@@ -1,0 +1,12 @@
+$ {run-worktree}/.phase-treehouse-test/proof-fixture/bin/fm-test-isolation-proof.sh --pool real-herdr-gated --jobs 1 --json ~/.no-mistakes/evidence/01M935EJKR67WWZP43TMN4ZWYT/proof-skip.json
+FM_ISOLATION_BEGIN 2026-12-05T13:37:15Z concurrency=1 candidates=1
+FM_ISOLATION_CANDIDATE_BEGIN 2026-12-05T13:37:15Z tests/fm-backend-herdr-presentation-e2e.test.sh worker=1
+fm-test-isolation-proof: pool real-herdr-gated candidate gate-skipped without proving concurrency: tests/fm-backend-herdr-presentation-e2e.test.sh: skip: treehouse not found
+FM_ISOLATION_CANDIDATE_END 2026-12-05T13:37:15Z tests/fm-backend-herdr-presentation-e2e.test.sh exit=1 duration_ms=62 worker=1
+fm-test-isolation-proof: candidate failed: tests/fm-backend-herdr-presentation-e2e.test.sh exit=1
+fm-test-isolation-proof: --- output (tests/fm-backend-herdr-presentation-e2e.test.sh) ---
+warning: could not remove orphaned fixture {run-worktree}/.phase-treehouse-test/orphans/fm-test-permission-probe: rm: cannot remove '{run-worktree}/.phase-treehouse-test/orphans/fm-test-permission-probe': Permission denied
+skip: treehouse not found
+FM_ISOLATION_SUMMARY total=1 failed=1 concurrency=1 duration_ms=134
+fm-test-isolation-proof: wrote isolation proof artifact: ~/.no-mistakes/evidence/01M935EJKR67WWZP43TMN4ZWYT/proof-skip.json
+Process exit: 1

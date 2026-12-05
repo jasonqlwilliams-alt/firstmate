@@ -1,0 +1,25 @@
+Target e50c3bbfd5172a7e6f50608739d4479c53e4fbc0
+
+CONTRIBUTING.md Bash reproduction in a 30-by-140 PTY, fixture doc-leased-shell
+
+Cloning into '/tmp/fm-test-treehouse.8CYkHx/repo'...
+remote: Enumerating objects: 3, done.        
+remote: Counting objects:  33% (1/3)        remote: Counting objects:  66% (2/3)        remote: Counting objects: 100% (3/3)        remote: Counting objects: 100% (3/3), done.        
+remote: Total 3 (delta 0), reused 0 (delta 0), pack-reused 0 (from 0)        
+Receiving objects:  33% (1/3)Receiving objects:  66% (2/3)Receiving objects: 100% (3/3)Receiving objects: 100% (3/3), done.
+🌳 Setting up worktree...
+🌳 Leased worktree at /tmp/fm-test-treehouse.8CYkHx/pool/.treehouse/repo-6382b7/1/repo. Run 'treehouse return /tmp/fm-test-treehouse.8CYkHx/pool/.treehouse/repo-6382b7/1/repo' to release it.
+bash-5.3$ <n-reproduction > proof.txt; printf "LEASE_CWD=%s\nLEASE_POOL=%s\n" "$PWD" "$TREEHOUSE_ROOT"
+/tmp/fm-test-treehouse.8CYkHx/pool/.treehouse/repo-6382b7/1/repo
+/tmp/fm-test-treehouse.8CYkHx/pool/.treehouse/repo-6382b7/1/repo
+synthetic repro input
+LEASE_CWD=/tmp/fm-test-treehouse.8CYkHx/pool/.treehouse/repo-6382b7/1/repo
+LEASE_POOL=/tmp/fm-test-treehouse.8CYkHx/pool
+bash-5.3$ exit
+exit
+
+$ treehouse --root "$TREEHOUSE_ROOT" status --json (while the shell is open)
+[{"name":"1","path":"/tmp/fm-test-treehouse.8CYkHx/pool/.treehouse/repo-6382b7/1/repo","status":"leased","branch":"","detached":true,"flavor":"git","lease_id":"8b1a0bd908fba166af1eb68b9cbcfd09","lease_holder":"","leased_at":"2026-12-05T13:46:31.767871709Z","processes":[{"pid":3458482,"name":"bash"},{"pid":3458629,"name":"bash"}]}]
+
+Process exit: 0
+The leased worktree was writable during the session. Exiting removed the checkout and pool and preserved the 1,200-line fixture history byte-for-byte.

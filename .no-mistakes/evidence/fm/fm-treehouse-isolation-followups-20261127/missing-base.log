@@ -1,0 +1,14 @@
+CONTRIBUTING.md reproduction with a disposable Git fixture (fixture-bad)
+
+Cloning into '/tmp/fm-test-treehouse.q1m2WU/repo'...
+remote: Enumerating objects: 4, done.        
+remote: Counting objects:  25% (1/4)        remote: Counting objects:  50% (2/4)        remote: Counting objects:  75% (3/4)        remote: Counting objects: 100% (4/4)        remote: Counting objects: 100% (4/4), done.        
+remote: Compressing objects:  50% (1/2)        remote: Compressing objects: 100% (2/2)        remote: Compressing objects: 100% (2/2), done.        
+remote: Total 4 (delta 0), reused 0 (delta 0), pack-reused 0 (from 0)        
+Receiving objects:  25% (1/4)Receiving objects:  50% (2/4)Receiving objects:  75% (3/4)Receiving objects: 100% (4/4)Receiving objects: 100% (4/4), done.
+🌳 Setting up worktree...
+base branch "missing-fixture-branch" does not exist: no local branch missing-fixture-branch and no remote-tracking branch origin/missing-fixture-branch (fetch first, or fix base_branch/--base)
+Treehouse did not return a leased checkout.
+
+Process exit: 1
+Observed after command return: scratch clone parent removed; no interactive shell opened.

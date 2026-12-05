@@ -1,0 +1,33 @@
+Target e50c3bbfd5172a7e6f50608739d4479c53e4fbc0
+
+{
+  "families": [
+    {
+      "count": 1,
+      "duration_ms": 88,
+      "failed": 1,
+      "name": "real-herdr-gated"
+    }
+  ],
+  "finished_at": "2026-12-05T13:46:32Z",
+  "run_id": "fm-test-run-1796478392169-3459028",
+  "scripts": [
+    {
+      "duration_ms": 88,
+      "exit": 1,
+      "expected_gate_skip": "herdr,treehouse",
+      "family": "real-herdr-gated",
+      "gate_skip": false,
+      "gate_skip_reason": "",
+      "path": "tests/fm-backend-herdr-presentation-e2e.test.sh"
+    }
+  ],
+  "selection": "scripts;fail-on-gate-skip=treehouse;jobs=1",
+  "started_at": "2026-12-05T13:46:32Z",
+  "summary": {
+    "duration_ms": 144,
+    "failed": 1,
+    "skipped_gate": 0,
+    "total": 1
+  }
+}

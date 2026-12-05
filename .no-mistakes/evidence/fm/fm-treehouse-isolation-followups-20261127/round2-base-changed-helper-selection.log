@@ -1,0 +1,9 @@
+Target e50c3bbfd5172a7e6f50608739d4479c53e4fbc0
+
+$ bin/fm-test-run.sh --list --changed --base HEAD
+tests/fm-test-fixtures.test.sh
+tests/fm-test-fixture-cleanup.test.sh
+tests/fm-treehouse-lease-safety.test.sh
+tests/fm-backend-autodetect-smoke.test.sh
+
+Process exit: 0

@@ -1,0 +1,25 @@
+CONTRIBUTING.md reproduction with a disposable Git fixture (fixture-good)
+
+Cloning into '/tmp/fm-test-treehouse.Q5ndSf/repo'...
+remote: Enumerating objects: 4, done.        
+remote: Counting objects:  25% (1/4)        remote: Counting objects:  50% (2/4)        remote: Counting objects:  75% (3/4)        remote: Counting objects: 100% (4/4)        remote: Counting objects: 100% (4/4), done.        
+remote: Compressing objects:  50% (1/2)        remote: Compressing objects: 100% (2/2)        remote: Compressing objects: 100% (2/2), done.        
+remote: Total 4 (delta 0), reused 0 (delta 0), pack-reused 0 (from 0)        
+Receiving objects:  25% (1/4)Receiving objects:  50% (2/4)Receiving objects:  75% (3/4)Receiving objects: 100% (4/4)Receiving objects: 100% (4/4), done.
+🌳 Setting up worktree...
+🌳 Leased worktree at /tmp/fm-test-treehouse.Q5ndSf/pool/.treehouse/repo-55570d/1/repo. Run 'treehouse return /tmp/fm-test-treehouse.Q5ndSf/pool/.treehouse/repo-55570d/1/repo' to release it.
+__REPRO_READY__
+bash-5.3$ <duction.txt; printf "__WORKTREE__=%s\n__POOL__=%s\n" "$PWD" "$TREEHOUSE_ROOT"
+/tmp/fm-test-treehouse.Q5ndSf/pool/.treehouse/repo-55570d/1/repo
+/tmp/fm-test-treehouse.Q5ndSf/pool/.treehouse/repo-55570d/1/repo
+synthetic repro input
+__WORKTREE__=/tmp/fm-test-treehouse.Q5ndSf/pool/.treehouse/repo-55570d/1/repo
+__POOL__=/tmp/fm-test-treehouse.Q5ndSf/pool
+__REPRO_READY__
+bash-5.3$ exit
+exit
+
+Process exit: 0
+treehouse status --json: slot=1, status=leased, expected checkout path matches.
+Observed before exit: checkout is the shell's Git root; editable fixture file persisted; Treehouse state reports leased=true.
+Observed after exit: leased checkout and scratch pool removed; detached fixture Bash history preserved byte-for-byte.

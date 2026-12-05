@@ -1,0 +1,10 @@
+Only pending change in disposable Git fixture
+ M tests/treehouse-test-helpers.sh
+
+$ bin/fm-test-run.sh --list --changed --base HEAD
+tests/fm-test-fixtures.test.sh
+tests/fm-test-fixture-cleanup.test.sh
+tests/fm-treehouse-lease-safety.test.sh
+tests/fm-backend-autodetect-smoke.test.sh
+tests/fm-test-run.test.sh
+tests/fm-test-isolation-proof.test.sh

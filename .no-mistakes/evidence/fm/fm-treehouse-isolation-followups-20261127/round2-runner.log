@@ -1,0 +1,16 @@
+Target e50c3bbfd5172a7e6f50608739d4479c53e4fbc0
+
+Real Herdr executable on PATH. Treehouse removed from the fixture PATH. The real stale-fixture sweep runs against a private, unwritable parent.
+
+$ bin/fm-test-run.sh --json {run-worktree}/.treehouse-live.vWZ7OP/runner.json tests/fm-backend-herdr-presentation-e2e.test.sh
+FM_TEST_BEGIN 2026-12-05T13:46:31Z tests/fm-backend-herdr-presentation-e2e.test.sh family=real-herdr-gated expected_gate_skip=herdr,treehouse
+warning: could not remove orphaned fixture {run-worktree}/.treehouse-live.vWZ7OP/synthetic-orphans/fm-test-unremovable: rm: cannot remove '{run-worktree}/.treehouse-live.vWZ7OP/synthetic-orphans/fm-test-unremovable': Permission denied
+skip: treehouse not found
+FM_TEST_END 2026-12-05T13:46:32Z tests/fm-backend-herdr-presentation-e2e.test.sh exit=0 duration_ms=86 gate_skip=true
+FM_TEST_SUMMARY total=1 failed=0 skipped_gate=1 duration_ms=147
+FM_TEST_SUMMARY_FAMILY family=real-herdr-gated count=1 duration_ms=86 failed=0
+FM_TEST_SLOWEST rank=1 script=tests/fm-backend-herdr-presentation-e2e.test.sh duration_ms=86
+fm-test-run: gate skip: tests/fm-backend-herdr-presentation-e2e.test.sh: treehouse not found
+fm-test-run: wrote timing artifact: {run-worktree}/.treehouse-live.vWZ7OP/runner.json
+
+Process exit: 0

@@ -1,0 +1,25 @@
+Target e50c3bbfd5172a7e6f50608739d4479c53e4fbc0
+
+{
+  "concurrency": 2,
+  "finished_at": "2026-12-05T13:46:34Z",
+  "fm_test_run_jobs_enabled": false,
+  "kind": "isolation-proof",
+  "pool": "real-herdr-gated",
+  "production_sharding_enabled": false,
+  "run_id": "fm-isolation-1796478393975-3461805",
+  "scripts": [
+    {
+      "duration_ms": 57,
+      "exit": 0,
+      "path": "tests/fm-backend-herdr-presentation-e2e.test.sh",
+      "worker": 1
+    }
+  ],
+  "started_at": "2026-12-05T13:46:33Z",
+  "summary": {
+    "duration_ms": 127,
+    "failed": 0,
+    "total": 1
+  }
+}

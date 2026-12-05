@@ -1,0 +1,17 @@
+Target e50c3bbfd5172a7e6f50608739d4479c53e4fbc0
+
+Real Herdr executable on PATH. Treehouse removed from the fixture PATH. The real stale-fixture sweep runs against a private, unwritable parent.
+
+$ bin/fm-test-isolation-proof.sh --pool real-herdr-gated --jobs 2 --json {run-worktree}/.treehouse-live.vWZ7OP/proof.json
+FM_ISOLATION_BEGIN 2026-12-05T13:46:32Z concurrency=2 candidates=1
+FM_ISOLATION_CANDIDATE_BEGIN 2026-12-05T13:46:32Z tests/fm-backend-herdr-presentation-e2e.test.sh worker=1
+FM_ISOLATION_CANDIDATE_END 2026-12-05T13:46:32Z tests/fm-backend-herdr-presentation-e2e.test.sh exit=1 duration_ms=76 worker=1
+FM_ISOLATION_SUMMARY total=1 failed=1 concurrency=2 duration_ms=138
+fm-test-isolation-proof: pool real-herdr-gated candidate gate-skipped without proving concurrency: tests/fm-backend-herdr-presentation-e2e.test.sh: skip: treehouse not found
+fm-test-isolation-proof: candidate failed: tests/fm-backend-herdr-presentation-e2e.test.sh exit=1
+fm-test-isolation-proof: --- output (tests/fm-backend-herdr-presentation-e2e.test.sh) ---
+warning: could not remove orphaned fixture {run-worktree}/.treehouse-live.vWZ7OP/synthetic-orphans/fm-test-unremovable: rm: cannot remove '{run-worktree}/.treehouse-live.vWZ7OP/synthetic-orphans/fm-test-unremovable': Permission denied
+skip: treehouse not found
+fm-test-isolation-proof: wrote isolation proof artifact: {run-worktree}/.treehouse-live.vWZ7OP/proof.json
+
+Process exit: 1

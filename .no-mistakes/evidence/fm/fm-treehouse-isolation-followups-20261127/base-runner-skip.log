@@ -1,0 +1,11 @@
+$ {run-worktree}/.phase-treehouse-test/base-proof-fixture/bin/fm-test-run.sh --json {run-worktree}/.phase-treehouse-test/base-runner.json tests/fm-backend-herdr-presentation-e2e.test.sh
+FM_TEST_BEGIN 2026-12-05T13:37:14Z tests/fm-backend-herdr-presentation-e2e.test.sh family=real-herdr-gated expected_gate_skip=herdr,treehouse
+rm: cannot remove '{run-worktree}/.phase-treehouse-test/orphans/fm-test-permission-probe': Permission denied
+warning: could not remove orphaned fixture {run-worktree}/.phase-treehouse-test/orphans/fm-test-permission-probe
+skip: treehouse not found
+FM_TEST_END 2026-12-05T13:37:15Z tests/fm-backend-herdr-presentation-e2e.test.sh exit=0 duration_ms=86 gate_skip=false
+FM_TEST_SUMMARY total=1 failed=0 skipped_gate=0 duration_ms=143
+FM_TEST_SUMMARY_FAMILY family=real-herdr-gated count=1 duration_ms=86 failed=0
+FM_TEST_SLOWEST rank=1 script=tests/fm-backend-herdr-presentation-e2e.test.sh duration_ms=86
+fm-test-run: wrote timing artifact: {run-worktree}/.phase-treehouse-test/base-runner.json
+Process exit: 0

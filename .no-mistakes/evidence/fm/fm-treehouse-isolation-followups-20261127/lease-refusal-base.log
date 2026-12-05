@@ -1,0 +1,9 @@
+Synthetic project. The recorded checkout is slot 1 in the old pool. The project now selects a different pool, also with slot 1.
+Old pool before command: [{"name":"1","path":"{run-worktree}/.phase-treehouse-test/old-pool/.treehouse/guard-project-0a374c/1/guard-project","status":"dirty","branch":"","detached":true,"flavor":"git","lease_holder":"","leased_at":null,"processes":[]}]
+New pool before command: [{"name":"1","path":"{run-worktree}/.phase-treehouse-test/new-pool/.treehouse/guard-project-0a374c/1/guard-project","status":"leased","branch":"","detached":true,"flavor":"git","lease_holder":"","leased_at":"2026-12-05T05:38:39.685522473-08:00","processes":[]}]
+$ bash bin/fm-home-seed.sh new-mate - --no-projects
+REFUSED: Treehouse pool slot {run-worktree}/.phase-treehouse-test/old-pool/.treehouse/guard-project-0a374c/1/guard-project is still recorded by task held-task (worktree) but lacks a durable lease; refusing allocation before Treehouse can reset that copy
+Repair its lease with the state-only treehouse lease command, or retire a stale record with fm-teardown.sh <id> --retire-stale-record; no allocation was sent
+Process exit: 1
+uncommitted work in recorded checkout
+Observed after command: both pool snapshots match their inputs, the uncommitted file survived, and no secondmate was registered.

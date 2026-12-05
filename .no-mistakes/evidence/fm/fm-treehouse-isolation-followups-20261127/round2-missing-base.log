@@ -1,0 +1,16 @@
+Target e50c3bbfd5172a7e6f50608739d4479c53e4fbc0
+
+CONTRIBUTING.md Bash reproduction in a 30-by-140 PTY, fixture doc-missing-base
+
+Cloning into '/tmp/fm-test-treehouse.TOEQy6/repo'...
+remote: Enumerating objects: 4, done.        
+remote: Counting objects:  25% (1/4)        remote: Counting objects:  50% (2/4)        remote: Counting objects:  75% (3/4)        remote: Counting objects: 100% (4/4)        remote: Counting objects: 100% (4/4), done.        
+remote: Compressing objects:  50% (1/2)        remote: Compressing objects: 100% (2/2)        remote: Compressing objects: 100% (2/2), done.        
+remote: Total 4 (delta 0), reused 0 (delta 0), pack-reused 0 (from 0)        
+Receiving objects:  25% (1/4)Receiving objects:  50% (2/4)Receiving objects:  75% (3/4)Receiving objects: 100% (4/4)Receiving objects: 100% (4/4), done.
+🌳 Setting up worktree...
+base branch "missing-fixture-branch" does not exist: no local branch missing-fixture-branch and no remote-tracking branch origin/missing-fixture-branch (fetch first, or fix base_branch/--base)
+Treehouse did not return a leased checkout.
+
+Process exit: 1
+Acquisition refusal reached the caller without opening an interactive shell. The scratch clone was removed and the seeded history was preserved.
