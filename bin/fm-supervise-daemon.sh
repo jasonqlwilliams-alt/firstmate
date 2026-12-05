@@ -1352,9 +1352,11 @@ inject_msg() {  # <message> [state]
   msg=$encoded
   target="${FM_SUPERVISOR_TARGET:-$FM_SUPERVISOR_TARGET_DEFAULT}"
   backend="${FM_SUPERVISOR_BACKEND:-tmux}"
-  fm_backend_target_exists "$backend" "$target" '' explicit || return 1
   if [ "$submit_mode:$backend" = claude:tmux ]; then
+    fm_backend_source tmux || return 1
     target=$(fm_backend_tmux_exact_pane "$target" explicit) || return 1
+  else
+    fm_backend_target_exists "$backend" "$target" '' explicit || return 1
   fi
   # (3) Busy-guard: never inject into an in-use supervisor pane.
   if pane_is_busy "$target" "$backend"; then

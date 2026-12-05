@@ -273,12 +273,11 @@ fm_send_id_from_meta() {  # <meta-file>
 # control-plane capability table (bin/fm-control-lib.sh) rather than a second
 # copy here - the same table bin/fm-control.sh's interrupt verb reads.
 fm_send_clear_after_interrupt() {  # <key>
-  local key=$1 family clear
+  local key=$1 clear
   [ "$key" = Escape ] || return 0
-  family=$(fm_control_harness_family "$TARGET_HARNESS") || return 0
-  clear=$(fm_control_interrupt_clear_key "$family") || return 0
-  [ -n "$clear" ] || return 0
   [ "$TARGET_BACKEND" != remote ] || return 0
+  clear=$(fm_control_interrupt_clear_key "$TARGET_HARNESS") || return 0
+  [ -n "$clear" ] || return 0
   if ! fm_backend_send_key "$TARGET_BACKEND" "$T" "$clear" "$EXPECTED_LABEL" "$TARGET_MODE"; then
     echo "error: Escape reached $T, but the $TARGET_HARNESS composer could not be cleared; it still holds the restored prompt. Clear it before sending the next message." >&2
     return 1
@@ -295,7 +294,7 @@ fm_send_normalize_key() {  # <key>
 fm_send_record_interrupt() {  # <key>
   local key=$1 id gen
   [ "$key" = Escape ] || return 0
-  case "$TARGET_HARNESS" in claude*) : ;; *) return 0 ;; esac
+  [ "$TARGET_HARNESS" = claude ] || return 0
   [ -n "$TARGET_META" ] || return 0
   id=$(fm_send_id_from_meta "$TARGET_META")
   [ -f "$STATE/$id.busy-gen" ] || return 0
@@ -351,7 +350,7 @@ fm_send_resolve_target() {  # <raw-target>
       RESOLVED_TARGET="remote:$id"
       TARGET_BACKEND=remote
       TARGET_META=$meta
-      TARGET_HARNESS=$(fm_meta_get "$meta" harness)
+      TARGET_HARNESS=$(_fm_control_write_family "$(fm_meta_get "$meta" harness)")
       EXPECTED_LABEL="fm-$id"
       TARGET_SELECTOR=1
       TARGET_REMOTE_ID=$id
@@ -369,7 +368,6 @@ fm_send_resolve_target() {  # <raw-target>
     RESOLVED_TARGET=$target
     TARGET_BACKEND=$backend
     TARGET_META=$meta
-    TARGET_HARNESS=$(fm_meta_get "$meta" harness)
     EXPECTED_LABEL=$(fm_backend_expected_label_of_selector "$raw" "$STATE")
     TARGET_SELECTOR=1
     return 0
@@ -407,7 +405,6 @@ fm_send_resolve_target() {  # <raw-target>
     RESOLVED_TARGET=$target
     TARGET_BACKEND=$(fm_backend_of_meta "$meta")
     TARGET_META=$meta
-    TARGET_HARNESS=$(fm_meta_get "$meta" harness)
     RESOLUTION_TRIED="explicit target '$raw' matched $meta; backend=$TARGET_BACKEND"
     return 0
   fi
@@ -717,6 +714,29 @@ if [ "${1:-}" = "--key" ]; then
   esac
   key=$2
   semantic_key=$(fm_send_normalize_key "$key")
+fi
+
+if [ "$TARGET_BACKEND" != remote ] && [ -n "$TARGET_META" ]; then
+  if [ "${1:-}" = --key ]; then
+    send_refusal="key '$key' not sent to $T"
+  else
+    send_refusal="text not typed or queued for $T"
+  fi
+  lock=$(fm_control_lock_path "${TARGET_META%/*}" "$(fm_send_id_from_meta "$TARGET_META")")
+  if ! fm_lock_try_acquire "$lock"; then
+    echo "error: $send_refusal because its lifecycle lock is unavailable" >&2
+    exit 1
+  fi
+  SEND_CONTROL_LOCK=$lock
+  TARGET_HARNESS=$(_fm_control_write_family "$(fm_meta_get "$TARGET_META" harness)")
+  if ! fm_control_input_route_matches "$TARGET_META" "$TARGET_BACKEND" "$T" \
+    || { [ "${1:-}" != --key ] && [ -z "$TARGET_HARNESS" ]; }; then
+    echo "error: $send_refusal because its current endpoint or harness could not be confirmed" >&2
+    exit 1
+  fi
+fi
+
+if [ "${1:-}" = --key ]; then
   if [ "$TARGET_BACKEND" = remote ]; then
     FM_SEND_REMOTE_BUDGET=${FM_SEND_REMOTE_BUDGET:-30}
     case "$FM_SEND_REMOTE_BUDGET" in
@@ -738,19 +758,6 @@ if [ "${1:-}" = "--key" ]; then
   fm_send_record_interrupt "$semantic_key" || exit 1
 else
   MESSAGE=$*
-  if [ "$TARGET_BACKEND" != remote ] && [ -n "$TARGET_META" ]; then
-    lock=$(fm_control_lock_path "${TARGET_META%/*}" "$(fm_send_id_from_meta "$TARGET_META")")
-    if ! fm_lock_try_acquire "$lock"; then
-      echo "error: text not typed or queued for $T because its lifecycle lock is unavailable" >&2
-      exit 1
-    fi
-    SEND_CONTROL_LOCK=$lock
-    TARGET_HARNESS=$(_fm_control_write_family "$(fm_meta_get "$TARGET_META" harness)")
-    if [ -z "$TARGET_HARNESS" ] || ! fm_control_input_route_matches "$TARGET_META" "$TARGET_BACKEND" "$T"; then
-      echo "error: text not typed or queued for $T because its current endpoint or harness could not be confirmed" >&2
-      exit 1
-    fi
-  fi
   if [ "$TARGET_BACKEND" = remote ]; then
     FM_SEND_REMOTE_BUDGET=${FM_SEND_REMOTE_BUDGET:-30}
     case "$FM_SEND_REMOTE_BUDGET" in
@@ -881,8 +888,8 @@ else
       echo "error: steer not sent to remote secondmate $TARGET_REMOTE_ID: its parent task retired or changed route during target resolution" >&2
       exit 1
     fi
-    remote_rc=0
     remote_completion_unknown=0
+    remote_usage_refused=0
     REMOTE_SEND_ARGS=("$TARGET_REMOTE_ID" "$MESSAGE" "${FIRE_AND_FORGET_ID:+fire-and-forget}" "$FM_SEND_REMOTE_BUDGET")
     # Each transport attempt is bounded by FM_SEND_REMOTE_BUDGET seconds.
     # fm_run_timed's 124 means the attempt was killed at the bound with remote
@@ -891,16 +898,31 @@ else
     # retry that would only wait out the same busy remote queue again. (A
     # remote job's own timeout also relays as 124; treating it as unconfirmed
     # stays safe because the remote enqueue deduplicates.)
-    fm_run_timed "$FM_SEND_REMOTE_BUDGET" "$SCRIPT_DIR/fm-on.sh" "$TARGET_REMOTE_ID" \
-      fm-remote-secondmate-control.sh send "${REMOTE_SEND_ARGS[@]}" < /dev/null || remote_rc=$?
-    if [ "$remote_rc" -eq 124 ]; then
-      remote_completion_unknown=1
-    elif [ "$remote_rc" -eq 255 ]; then
-      remote_completion_unknown=1
+    while :; do
       remote_rc=0
-      fm_run_timed "$FM_SEND_REMOTE_BUDGET" "$SCRIPT_DIR/fm-on.sh" "$TARGET_REMOTE_ID" \
-        fm-remote-secondmate-control.sh send "${REMOTE_SEND_ARGS[@]}" < /dev/null || remote_rc=$?
-    fi
+      remote_output=$(fm_run_timed "$FM_SEND_REMOTE_BUDGET" "$SCRIPT_DIR/fm-on.sh" "$TARGET_REMOTE_ID" \
+        fm-remote-secondmate-control.sh send "${REMOTE_SEND_ARGS[@]}" < /dev/null) || remote_rc=$?
+      if [ "$remote_rc" -eq 2 ]; then
+        case "$remote_output" in
+          'Host-local lifecycle control for the remote secondmate home selected by fm-on.'$'\n\nUsage:\n'*$'\n  fm-remote-secondmate-control.sh send <id> <message> '*)
+            remote_usage_refused=1
+            if [ "${#REMOTE_SEND_ARGS[@]}" -eq 4 ] \
+              && [[ $remote_output = *$'\n  fm-remote-secondmate-control.sh send <id> <message> [fire-and-forget]\n'* ]]; then
+              REMOTE_SEND_ARGS=("$TARGET_REMOTE_ID" "$MESSAGE")
+              [ -z "$FIRE_AND_FORGET_ID" ] || REMOTE_SEND_ARGS+=(fire-and-forget)
+              continue
+            fi
+            ;;
+        esac
+      fi
+      [ -z "$remote_output" ] || printf '%s\n' "$remote_output"
+      if [ "$remote_rc" -eq 255 ] && [ "$remote_completion_unknown" -eq 0 ]; then
+        remote_completion_unknown=1
+        continue
+      fi
+      [ "$remote_rc" -ne 124 ] || remote_completion_unknown=1
+      break
+    done
     fm_lock_release "$REMOTE_META_LOCK"
     if [ "$remote_rc" -ne 0 ] && [ "$remote_completion_unknown" -eq 1 ]; then
       if [ -n "$FIRE_AND_FORGET_ID" ]; then
@@ -931,8 +953,13 @@ else
       exit 1
     fi
     if [ "$remote_rc" -ne 0 ]; then
-      fm_send_known_undelivered_cleanup || \
-        echo "error: known-undelivered pending-reply state could not be reset for $TARGET_TASK_ID" >&2
+      if [ "$remote_usage_refused" -eq 1 ] && [ -n "$PENDING_REPLY_CORR" ]; then
+        fm_pending_reply_reset_known_undelivered "$STATE" "$PENDING_REPLY_CORR" || \
+          echo "error: known-undelivered pending-reply state could not be reset for $TARGET_TASK_ID" >&2
+      elif [ "$remote_usage_refused" -eq 0 ]; then
+        fm_send_known_undelivered_cleanup || \
+          echo "error: known-undelivered pending-reply state could not be reset for $TARGET_TASK_ID" >&2
+      fi
       echo "error: steer not sent to remote secondmate $TARGET_REMOTE_ID (the remote steering-inbox record could not be written; the remote leg's stderr above has the reason)" >&2
       exit 1
     fi

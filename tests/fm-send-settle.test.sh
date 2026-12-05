@@ -37,7 +37,9 @@ make_stubs() {  # <dir> -> echoes fakebin dir
 #!/usr/bin/env bash
 set -u
 case "${1:-}" in
-  send-keys) exit 0 ;;
+  send-keys)
+    [ -z "${FM_TEST_KEYS:-}" ] || printf '%s\n' "${*: -1}" >> "$FM_TEST_KEYS"
+    exit 0 ;;
   display-message)
     for a in "$@"; do case "$a" in *cursor_y*) printf '1\n'; exit 0 ;; esac; done
     printf 'fakepane\n'; exit 0 ;;
@@ -141,8 +143,45 @@ test_claude_escape_records_interrupt_idle() {
   pass "fm-send: a successful Claude Escape records the interrupt lifecycle edge"
 }
 
+test_escape_uses_harness_after_relaunch() {
+  local dir fb home rc keys out
+  dir="$TMP_ROOT/escape-relaunch"; mkdir -p "$dir"
+  fb=$(make_stubs "$dir")
+  home="$dir/home"; mkdir -p "$home/state"
+  keys="$dir/keys"
+  fm_write_meta "$home/state/task.meta" "window=sess:win" "harness=muse" "kind=ship"
+  cat > "$fb/mktemp" <<'SH'
+#!/usr/bin/env bash
+set -eu
+case "${*: -1}" in
+  "$FM_HOME/state/.control-task.lock.owner."*)
+    (
+      export PATH="$FM_TEST_ORIGINAL_PATH"
+      . "$FM_ROOT_OVERRIDE/bin/fm-wake-lib.sh"
+      lock="$FM_HOME/state/.control-task.lock"
+      fm_lock_try_acquire "$lock"
+      trap 'fm_lock_release "$lock"' EXIT
+      gen=$("$FM_ROOT_OVERRIDE/bin/fm-busy-event.sh" arm "$FM_HOME/state" task)
+      printf 'window=sess:win\nharness=claude\nkind=ship\nbusy_gen=%s\n' "$gen" > "$FM_HOME/state/task.meta"
+    )
+    ;;
+esac
+exec "$FM_TEST_ORIGINAL_MKTEMP" "$@"
+SH
+  chmod +x "$fb/mktemp"
+  rc=0
+  out=$(env PATH="$fb:$PATH" FM_TEST_ORIGINAL_PATH="$PATH" FM_TEST_ORIGINAL_MKTEMP="$(command -v mktemp)" \
+    FM_HOME="$home" FM_ROOT_OVERRIDE="$ROOT" FM_TEST_KEYS="$keys" "$SEND" task --key Escape 2>&1) || rc=$?
+  expect_code 0 "$rc" "Escape after the Muse-to-Claude handoff should succeed: $out"
+  [ "$(cat "$keys")" = Escape ] || fail "only Escape should reach the replacement Claude composer"
+  out=$(fm_busy_classify tmux sess:win claude task "$home/state")
+  [ "$out" = "idle fm-interrupt" ] || fail "the replacement Claude generation should record the interrupt: $out"
+  pass "fm-send: Escape applies only the follow-up for the replacement harness"
+}
+
 test_default_send_pauses_one_second
 test_zero_disables_pause
 test_pause_is_tunable
 test_key_path_never_pauses
 test_claude_escape_records_interrupt_idle
+test_escape_uses_harness_after_relaunch

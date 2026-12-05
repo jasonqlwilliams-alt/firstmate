@@ -32,9 +32,9 @@ fm_backend_tmux_resolve_bare_selector() {  # <name>
 
 # A `%<n>` pane id is already exact, such as the away supervisor's own pane;
 # it resolves only while that pane exists.
-fm_backend_tmux_exact_pane() {  # <session:window|%pane-id> [explicit]
+fm_backend_tmux_exact_pane() {  # <target> [explicit]
   local window pane
-  [[ $1 =~ ^%[0-9]+$ || $1 = *:* ]] || return 1
+  [[ ${2:-} = explicit || $1 = *:* ]] || return 1
   window=$(fm_tmux_exact_target "$@") || return 1
   pane=$(tmux display-message -p -t "$window" '#{pane_id}' 2>/dev/null) || return 1
   [[ $pane =~ ^%[0-9]+$ ]] || return 1

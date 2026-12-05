@@ -3432,7 +3432,7 @@ C
   cc -o "$dir/claude-stand-in" "$dir/stub.c" || fail 'could not compile the Claude stand-in'
   printf '#!/usr/bin/env bash\nexec %q -f /dev/null -L %q "$@"\n' "$tmux_bin" "$socket" > "$dir/bin/tmux"
   chmod +x "$dir/bin/tmux"
-  for kind in empty dialog draft dialog-after-typing; do
+  for kind in missing-window empty window-id dialog draft dialog-after-typing; do
     keys="$dir/$kind.keys"
     : > "$keys"
     if [ "$kind" = dialog ]; then
@@ -3457,15 +3457,21 @@ C
     if [ "$kind" = empty ]; then
       target="$kind:0"
       event=$'done: PR 1\tmerged'
+    elif [ "$kind" = window-id ]; then
+      target=$(PATH="$dir/bin:$PATH" tmux display-message -p -t "$pane" '#{window_id}')
+    elif [ "$kind" = missing-window ]; then
+      target=@99999
     fi
     escalate_add "$state" "$event"
     afk_enter "$state"
     out=$(PATH="$dir/bin:$PATH" FM_DAEMON_PRIMARY_HARNESS=claude FM_SUPERVISOR_BACKEND=tmux \
       FM_SUPERVISOR_TARGET="$target" FM_ESCALATE_BATCH_SECS=0 escalate_flush "$state" 2>&1) || true
     case "$kind" in
-      empty)
+      empty|window-id)
         grep -F 'away-supervisor' "$keys" >/dev/null || fail "Claude primary did not receive the digest: $out"
-        assert_contains "$(cat "$keys")" 'done: PR 1 merged' 'the delivered digest did not render the tab as a space'
+        if [ "$kind" = empty ]; then
+          assert_contains "$(cat "$keys")" 'done: PR 1 merged' 'the delivered digest did not render the tab as a space'
+        fi
         [ "$(tr -cd '\r' < "$keys" | wc -c | tr -d ' ')" = 1 ] || fail 'Claude primary digest should submit with exactly one Enter'
         [ ! -s "$state/.subsuper-escalations" ] || fail 'a delivered Claude digest stayed buffered'
         ;;

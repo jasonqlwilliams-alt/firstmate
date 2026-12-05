@@ -79,9 +79,12 @@ The automatic input guard applies to inbox doorbells and other typed sends that 
 The same doorbell guard applies to watcher re-rings and on the remote secondmate's host.
 Guarded sends recheck the recorded route under the task's lifecycle lock and hold it through submission.
 Local text sends read the current harness under that lock before choosing between the inbox and typed routes.
+Recorded local key sends hold the same lock through the key and any harness-specific follow-up.
 Doorbells recheck the backend, target, and harness under the same lock before ringing.
 A remote doorbell shares up to 15 seconds across the home-bound liveness probe and all screen reads after enqueue, with a lower limit for shorter parent transport windows.
 If that budget runs out, the send returns with the steer still queued, and reply-tracked requests remain eligible for the parent's pending-reply recovery.
+If the parent transport expires before it receives the enqueue result, it reports delivery as unconfirmed even when the steer is already queued.
+The exact resend printed for a reply-tracked request reuses its correlation ID, and a fire-and-forget retry must reuse its delivery ID.
 They require a readable Claude composer frame that classifies as empty across all its input rows before typing.
 Before each Enter, they require the frame to hold the text they typed.
 An unreadable screen or a dialog that obscures the composer blocks the write even when the exact confirmation layout is absent.

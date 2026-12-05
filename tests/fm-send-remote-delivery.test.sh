@@ -167,6 +167,21 @@ rargs=()
 while IFS= read -r -d '' a; do rargs+=("$a"); done \
   < <(perl -MMIME::Base64=decode_base64 -e 'print decode_base64($ARGV[0])' "$argv_b64")
 cmd=${rargs[0]}
+legacy_send=${FM_FAKE_SSH_LEGACY_SEND:-}
+if [ -n "$legacy_send" ] && [ "$cmd:${rargs[1]}" = fm-remote-secondmate-control.sh:send ]; then
+  [ "$legacy_send:$count" != after-loss:1 ] || exit 255
+  if [ "${#rargs[@]}" -gt 5 ] || [ "$legacy_send" = refusing ]; then
+    cat <<'USAGE'
+Host-local lifecycle control for the remote secondmate home selected by fm-on.
+
+Usage:
+  fm-remote-secondmate-control.sh route <id>
+  fm-remote-secondmate-control.sh send <id> <message> [fire-and-forget]
+  fm-remote-secondmate-control.sh key <id> <key>
+USAGE
+    exit 2
+  fi
+fi
 rc=0
 env FM_HOME="$remote_home" FM_ROOT_OVERRIDE="$FM_REMOTE_CODE_ROOT" \
   "$FM_REMOTE_CODE_ROOT/bin/$cmd" "${rargs[@]:1}" || rc=$?
@@ -294,6 +309,47 @@ test_remote_steer_lands_in_remote_inbox() {
   [ "$(grep '^phase=' "$pend" | tail -1 | cut -d= -f2-)" = awaiting_report ] \
     || fail "the delivered expectation must await its report: $(cat "$pend")"
   pass "fm-send remote: a text steer lands as a durable remote inbox record and exits 0 at enqueue"
+}
+
+test_remote_send_uses_legacy_wire_after_usage_refusal() {
+  local mode dir fb home rhome ssh_log rc out recs pend corr
+  local -a args
+  for mode in reply after-loss refusing; do
+    dir="$TMP_ROOT/remote-legacy-$mode"; mkdir -p "$dir"
+    fb=$(make_stubs "$dir"); ssh_log="$dir/ssh.log"
+    rhome=$(setup_remote_secondmate_home "legacy-$mode")
+    home=$(setup_remote_parent_home "legacy-$mode" "$rhome")
+    args=(rsm)
+    [ "$mode" != after-loss ] || args+=(--fire-and-forget 0123456789abcdef)
+    rc=0
+    out=$(send_env "$fb" "$home" "$ssh_log" FM_FAKE_SSH_LEGACY_SEND="$mode" \
+      "$SEND" "${args[@]}" 'steer during upgrade' 2>&1) || rc=$?
+    recs=$(remote_inbox_records "$rhome")
+    pend=$(pending_record "$home")
+    if [ "$mode" = refusing ]; then
+      expect_code 1 "$rc" "a second usage refusal must stay a failure: $out"
+      [ "$(cat "$ssh_log.count")" = 2 ] || fail 'a second usage refusal must stop the compatibility retry'
+      [ -z "$recs" ] || fail 'the usage refusal unexpectedly enqueued a steer'
+      assert_present "$pend" 'the usage refusal discarded the pending reply'
+      [ -z "$(fm_pending_reply_get "$pend" delivered_epoch)" ] || fail 'the refused steer appeared delivered'
+      continue
+    fi
+    expect_code 0 "$rc" "a legacy remote should enqueue its steer during upgrade: $out"
+    [ -f "$recs" ] || fail 'the legacy send must create exactly one record'
+    assert_grep 'steer during upgrade' "$recs" 'the compatibility retry altered the steer'
+    if [ "$mode" = reply ]; then
+      [ "$(cat "$ssh_log.count")" = 2 ] || fail 'the usage refusal must cause exactly one retry'
+      corr=${pend##*/}
+      assert_grep "corr=$corr" "$recs" 'the remote steer lost the parent correlation'
+      [ -n "$(fm_pending_reply_get "$pend" delivered_epoch)" ] || fail 'the parent did not confirm legacy delivery'
+    else
+      [ "$(cat "$ssh_log.count")" = 3 ] || fail 'the transport retry did not also handle the legacy usage refusal'
+      grep -Fxq 'delivery=fire-and-forget' "$recs" || fail 'the compatibility retry lost the delivery mode'
+      assert_grep 'delivery=0123456789abcdef' "$recs" 'the compatibility retry lost the delivery ID'
+      [ -z "$pend" ] || fail 'the compatibility retry armed a fire-and-forget expectation'
+    fi
+  done
+  pass 'fm-send remote: legacy wire fallback preserves delivery, its IDs, and the pending reply'
 }
 
 test_remote_rerun_is_idempotent() {
@@ -591,7 +647,7 @@ test_remote_real_failure_still_fails() {
   home=$(setup_remote_parent_home remote-fail "$rhome")
 
   rc=0
-  send_env "$fb" "$home" "$ssh_log" FM_FAKE_SSH_RC=1 \
+  send_env "$fb" "$home" "$ssh_log" FM_FAKE_SSH_RC=2 \
     FM_FAKE_SSH_STDERR='error: remote secondmate rsm endpoint metadata is invalid; refusing access until it is explicitly migrated' \
     "$SEND" rsm "please rename the metric" >"$dir/out" 2>"$dir/err" || rc=$?
   err=$(cat "$dir/err")
@@ -602,6 +658,7 @@ test_remote_real_failure_still_fails() {
     "a real remote failure must surface the remote leg's own stderr"
   [ -z "$(pending_record "$home")" ] \
     || fail "a failed send must discard its undelivered expectation"
+  [ "$(cat "$ssh_log.count")" = 1 ] || fail 'exit 2 alone must not trigger the legacy retry'
   [ -z "$(remote_inbox_records "$rhome")" ] \
     || fail "a refused remote leg must leave no inbox record"
   pass "fm-send remote: a real remote failure still fails loudly with the remote diagnostics"
@@ -853,6 +910,7 @@ test_local_pending_does_not_close_resolve_key() {
 }
 
 test_remote_steer_lands_in_remote_inbox
+test_remote_send_uses_legacy_wire_after_usage_refusal
 test_remote_rerun_is_idempotent
 test_remote_retry_failure_preserves_ambiguous_expectation
 test_remote_fire_and_forget_never_arms_reply_recovery
