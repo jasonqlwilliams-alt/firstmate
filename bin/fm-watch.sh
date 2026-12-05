@@ -1254,6 +1254,7 @@ status_ends_pause() {  # <window-key> <task> <last-status-line> [scoped]
     break
   done
   replay_pause_resume "$statusf" "$scope" || verdict=$?
+  [ "$verdict" -le 1 ] || return "$verdict"
   if _fm_status_snapshot_facts "$statusf" &&
     [ "$snapshot" = "$FM_STATUS_NATIVE_IDENT:$FM_STATUS_NATIVE_SIZE:$FM_STATUS_NATIVE_MTIME" ]; then
     PAUSE_REPLAY_CACHE[index]="$cache_key"$'\t'"$verdict"
@@ -1265,7 +1266,7 @@ status_ends_pause() {  # <window-key> <task> <last-status-line> [scoped]
 # A reminder scope ends with the status signature of the wait it reminded
 # about, whose first field is the log size at that moment.
 replay_pause_resume() {  # <status-file> <reminder-scope>
-  local statusf=$1 scope=$2 hex pair='' size='' line wait='' wait_key event_key
+  local statusf=$1 scope=$2 hex pair='' size='' line wait='' wait_key event_key verdict=''
   local paused=${FM_CLASSIFY_PAUSED_VERB:-$FM_CLASSIFY_PAUSED_VERB_DEFAULT}
   local held=${FM_CLASSIFY_CAPTAIN_HELD_VERB:-$FM_CLASSIFY_CAPTAIN_HELD_VERB_DEFAULT}
   local resolve=${FM_CLASSIFY_RESOLVE_VERB:-$FM_CLASSIFY_RESOLVE_VERB_DEFAULT}
@@ -1281,22 +1282,31 @@ replay_pause_resume() {  # <status-file> <reminder-scope>
     esac
   done
   [ "$pair" = 00 ] && [ -n "$size" ] || return 1
-  while IFS= read -r line || [ -n "$line" ]; do
-    case "$line" in *:*) ;; *) continue ;; esac
-    case "$(status_line_verb "$line")" in
-      "$paused"|"$held") wait=$line; continue ;;
-      working|"$resolve") event_key=$(_fm_decision_key "$line") || continue ;;
-      *) continue ;;
-    esac
-    if [ -z "$wait" ]; then
-      wait=$(head -c "$size" "$statusf" 2>/dev/null | last_status_line -)
-      status_is_paused_or_captain_held "$wait" || return 1
-    fi
-    wait_key=$(_fm_decision_key "$wait") || continue
-    [ "$event_key" = "$wait_key" ] || continue
-    return 0
-  done < <(tail -c "+$((10#$size + 1))" "$statusf" 2>/dev/null)
-  return 1
+  verdict=$(
+    set -o pipefail
+    tail -c "+$((10#$size + 1))" "$statusf" 2>/dev/null | {
+      while IFS= read -r line || [ -n "$line" ]; do
+        [ -z "$verdict" ] || continue
+        case "$line" in *:*) ;; *) continue ;; esac
+        case "$(status_line_verb "$line")" in
+          "$paused"|"$held") wait=$line; continue ;;
+          working|"$resolve") event_key=$(_fm_decision_key "$line") || continue ;;
+          *) continue ;;
+        esac
+        if [ -z "$wait" ]; then
+          wait=$(head -c "$size" "$statusf" 2>/dev/null | last_status_line -) || exit 2
+          if ! status_is_paused_or_captain_held "$wait"; then
+            verdict=1
+            continue
+          fi
+        fi
+        wait_key=$(_fm_decision_key "$wait") || continue
+        [ "$event_key" != "$wait_key" ] || verdict=0
+      done
+      printf '%s' "${verdict:-1}"
+    }
+  ) || return 2
+  return "$verdict"
 }
 
 # Reconcile a declared pause, captain-held status, or active captain backlog hold

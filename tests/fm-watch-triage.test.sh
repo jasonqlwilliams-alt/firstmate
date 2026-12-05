@@ -4175,7 +4175,7 @@ SH
 # verified again. Otherwise the fresh wait looks like a direct replacement of the
 # wait it already reminded about and re-surfaces at once.
 test_unobserved_resume_restarts_pause_cadence() (
-  local backend=$1 mode=$2 dir state fakebin out statusf throttle key pid='' i real_tail
+  local backend=$1 mode=$2 dir state fakebin out statusf throttle key pid='' i reader='' real_reader
   command -v jq >/dev/null 2>&1 || { echo "skip: jq is required by the $backend adapter"; return 0; }
   dir=$(make_case "unobserved-resume-$backend-$mode")
   state="$dir/state"; fakebin="$dir/fakebin"; out="$dir/watch.out"
@@ -4223,18 +4223,27 @@ SH
       ;;
   esac
   chmod +x "$fakebin/$backend"
-  if [ "$backend:$mode" = zellij:poll-between ]; then
-    real_tail=$(type -P tail) || fail "tail is required to trace status replay"
+  case "$backend:$mode" in
+    zellij:poll-between|*:suffix-read-error) reader=tail ;;
+    *:baseline-read-error) reader=head ;;
+  esac
+  if [ -n "$reader" ]; then
+    real_reader=$(type -P "$reader") || fail "$reader is required to trace status replay"
     {
       printf '#!/usr/bin/env bash\n'
       cat <<'SH'
 if [ "${1:-}" = -c ] && [ "${3:-}" = "$FM_HOME/state/mate.status" ]; then
   printf 'read\n' >> "$FM_HOME/replayed-status"
+  if [ -e "$FM_HOME/fail-replay" ]; then
+    mv "$FM_HOME/fail-replay" "$FM_HOME/failed-replay"
+    printf 'partial status read\n'
+    exit 1
+  fi
 fi
 SH
-      printf 'exec %q "$@"\n' "$real_tail"
-    } > "$fakebin/tail"
-    chmod +x "$fakebin/tail"
+      printf 'exec %q "$@"\n' "$real_reader"
+    } > "$fakebin/$reader"
+    chmod +x "$fakebin/$reader"
   fi
   # This fixture sets its own home and pause interval before launching the watcher.
   # shellcheck disable=SC2030,SC2031
@@ -4242,7 +4251,7 @@ SH
   throttle="$state/.paused-resurfaced-$key"
   case "$mode" in
     working) printf 'paused: waiting for the first release\n' ;;
-    resolved) printf 'paused [key=release]: waiting for the first release\n \t\n' ;;
+    resolved|*-read-error) printf 'paused [key=release]: waiting for the first release\n \t\n' ;;
     *) printf 'paused [key=release]: waiting for the first release\n' ;;
   esac > "$statusf"
   set_mtime "$(( $(date +%s) - 500 ))" "$statusf"
@@ -4266,7 +4275,7 @@ SH
   case "$mode" in
     working) printf 'working: the first release landed\n' >> "$statusf" ;;
     keyed-working) printf 'working [key=release]: the first release landed\n' >> "$statusf" ;;
-    resolved) printf 'resolved: [key=release] the first release landed\n' >> "$statusf" ;;
+    resolved|*-read-error) printf 'resolved: [key=release] the first release landed\n' >> "$statusf" ;;
     resolved-replacement)
       printf '%s\n' 'paused [key=intermediate]: waiting for validation' \
         'resolved [key=intermediate]: validation finished' >> "$statusf"
@@ -4311,6 +4320,10 @@ SH
     printf '%s' "$(seen_sig "$statusf")" > "$state/.seen-mate_status"
   fi
   rm -f "$dir/unreadable" "$dir/screen-unreadable"
+  if [[ $mode == *-read-error ]]; then
+    printf '0\n' > "$state/.count-$key"
+    : > "$dir/fail-replay"
+  fi
   watch_bg "$state" "$fakebin" "$out"
   pid=$!
   if [ "$mode" = replacement ] || [ "$mode" = poll-between ]; then
@@ -4330,6 +4343,10 @@ SH
     || fail "[$backend] the watcher never classified the fresh wait"
   kill -0 "$pid" 2>/dev/null || fail "[$backend] the fresh wait woke the watcher: $(cat "$out")"
   assert_absent "$throttle" "[$backend] the fresh wait kept the previous wait's recheck"
+  if [[ $mode == *-read-error ]]; then
+    assert_present "$dir/failed-replay" "[$backend] the status replay read failure was never injected"
+    [ "$(wc -l < "$dir/replayed-status")" -eq 2 ] || fail "[$backend] the watcher did not retry the failed status read once"
+  fi
   reap "$pid"
   pid=''
   pass "$backend: a fresh wait after a resume the watcher could not see keeps its full cadence"
@@ -6581,6 +6598,8 @@ test_secondmate_nonpaused_stale_remains_suppressed
 test_secondmate_unpause_clears_pause_tracking
 test_zellij_secondmate_resume_restarts_pause_cadence || exit 1
 test_unobserved_resume_restarts_pause_cadence zellij resolved || exit 1
+test_unobserved_resume_restarts_pause_cadence zellij baseline-read-error || exit 1
+test_unobserved_resume_restarts_pause_cadence zellij suffix-read-error || exit 1
 test_unobserved_resume_restarts_pause_cadence herdr working || exit 1
 test_unobserved_resume_restarts_pause_cadence herdr keyed-working || exit 1
 test_unobserved_resume_restarts_pause_cadence zellij resolved-replacement || exit 1
