@@ -1225,6 +1225,42 @@ clear_undeclared_pause_tracking() {  # <window-key> <window> <task> <last-status
   fi
 }
 
+# Apply a resume that no poll observed, for example while the pane could not be
+# read, once a capture verifies the task again. A reminder scope ends with the
+# status signature of the wait it reminded about, whose first field is the log
+# size at that moment. A later non-wait status line means the worker resumed,
+# so the pause tracking is cleared exactly as an observed resume clears it, and
+# a fresh wait gets its full cadence instead of being treated as a replacement.
+clear_unobserved_resume_tracking() {  # <window-key> <window> <task>
+  local key=$1 win=$2 task=$3 throttle="$STATE/.paused-resurfaced-$1" statusf="$STATE/$3.status"
+  local scope hex pair='' size='' line resumed=1
+  [ -e "$STATE/.paused-$key" ] && [ -e "$throttle" ] || return 0
+  scope=$(cat "$throttle" 2>/dev/null) || return 0
+  [[ $scope =~ :r1:([0-9a-f]+)(:due)?$ ]] || return 0
+  hex=${BASH_REMATCH[1]}
+  while [ "${#hex}" -ge 2 ]; do
+    pair=${hex:0:2}
+    hex=${hex:2}
+    case "$pair" in
+      00) break ;;
+      3[0-9]) size="$size${pair:1:1}" ;;
+      *) return 0 ;;
+    esac
+  done
+  [ "$pair" = 00 ] && [ -n "$size" ] || return 0
+  [ -f "$statusf" ] && [ ! -L "$statusf" ] || return 0
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in *[![:space:]]*) ;; *) continue ;; esac
+    if ! status_is_paused_or_captain_held "$line"; then
+      resumed=0
+      break
+    fi
+  done < <(tail -c "+$((10#$size + 1))" "$statusf" 2>/dev/null)
+  [ "$resumed" -eq 0 ] || return 0
+  task_hold_has_no_agent "$win" "$task" && return 0
+  clear_pause_tracking "$key"
+}
+
 # Reconcile a declared pause, captain-held status, or active captain backlog hold
 # with authoritative crew state. An active captain backlog hold returns paused only through
 # task_hold_has_no_agent's exact positive pair. After fm-crew-state has fallen
@@ -2536,6 +2572,7 @@ EOF
     case "$seen" in *"|$w|"*) continue ;; esac
     seen="$seen|$w|"
     [ "$backend" != zellij ] || clear_undeclared_pause_tracking "$key" "$w" "$task" "$last"
+    clear_unobserved_resume_tracking "$key" "$w" "$task"
     h=$(printf '%s' "$tail40" | hash_pane)
     hf="$STATE/.hash-$key"
     cf="$STATE/.count-$key"

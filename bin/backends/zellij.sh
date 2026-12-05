@@ -310,21 +310,26 @@ fm_backend_zellij_pane_exists() {  # <session> <pane_id>
 # same-named tab from a different firstmate home sharing this one zellij
 # session) refuses rather than silently trusting whichever one happened to
 # match - the migration posture documented in docs/zellij-backend.md
-# "Home-scoped tab titles". One list-tabs call serves every check here (the
+# "Home-scoped tab titles". A bare label that itself starts with this home's
+# scoped prefix also refuses, because the same title is another task's scoped
+# claim. One list-tabs call serves every check here (the
 # scoped check, the bare check, and the ambiguity count all read the SAME
 # already-fetched JSON), so a caller whose fake-CLI fixture supplies exactly
 # one list-tabs response keeps working unchanged.
 fm_backend_zellij_tab_label_match() {  # <session> <tab_id> <label>
-  local session=$1 tab_id=$2 label=$3 scoped tabs
+  local session=$1 tab_id=$2 label=$3 scoped namespace tabs
   scoped=$(fm_backend_zellij_scoped_title "$label")
+  namespace=$(fm_backend_zellij_scoped_title "")
   tabs=$(fm_backend_zellij_cli "$session" action list-tabs --json 2>/dev/null) || return 1
-  printf '%s' "$tabs" | jq -ers --argjson tab "$tab_id" --arg label "$label" --arg scoped "$scoped" '
+  printf '%s' "$tabs" | jq -ers --argjson tab "$tab_id" --arg label "$label" --arg scoped "$scoped" \
+    --arg namespace "$namespace" '
     select(length == 1) | .[0]
     | select(type == "array" and all(.[];
         (.tab_id | type == "number" and . >= 0 and floor == .) and (.name | type == "string")))
     | map(select(.tab_id == $tab)) as $matches | select($matches | length == 1)
     | if $matches[0].name == $scoped then "scoped"
-      elif $matches[0].name == $label and (map(select(.name == $label)) | length) == 1 then "legacy"
+      elif $matches[0].name == $label and ($label | startswith($namespace) | not)
+        and (map(select(.name == $label)) | length) == 1 then "legacy"
       else empty end
   ' 2>/dev/null
 }
