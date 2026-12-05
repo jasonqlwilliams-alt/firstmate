@@ -1,0 +1,31 @@
+Zellij inventory: {"position": 1, "name": "fm-firstmate-a8b4f101-a", "active": false, "panes_to_hide": 0, "is_fullscreen_active": false, "is_sync_panes_active": false, "are_floating_panes_visible": false, "other_focused_clients": [], "active_swap_layout_name": null, "is_swap_layout_dirty": false, "viewport_rows": 48, "viewport_columns": 50, "display_area_rows": 50, "display_area_columns": 50, "selectable_tiled_panes_count": 1, "selectable_floating_panes_count": 0, "tab_id": 1, "has_bell_notification": false, "is_flashing_bell": false}
+$ bin/fm-watch.sh (original wait)
+stale: z-3539070:1 (paused 503s, awaiting external - declared pause, rechecked on a long cadence not a wedge; confirm the wait still holds)
+
+$ bin/fm-wake-drain.sh
+1796487462	1	stale	z-3539070:1	stale: z-3539070:1 (paused 503s, awaiting external - declared pause, rechecked on a long cadence not a wedge; confirm the wait still holds)
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 1 --recovery-generation 3551272.1796487462.7NX2kj
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no live watcher process holds this home lock (last beat: 2s ago).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  After draining queued wakes, repair missing watcher supervision with a foreground checkpoint: bin/fm-watch-checkpoint.sh --seconds 180.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+$ bin/fm-wake-drain.sh --ack-through 1 --recovery-generation 3551272.1796487462.7NX2kj
+$ base bin/fm-peek.sh firstmate-a8b4f101-a (exit 0)
+Synthetic pane payload: READY
+$ bin/fm-peek.sh a (exit 0)
+Synthetic pane payload: READYWARNING: watcher still down (same stale episode; last beat: 5s ago, grace 300s) - full banner already printed this episode.
+$ bin/fm-peek.sh firstmate-a8b4f101-a (exit 1)
+WARNING: watcher still down (same stale episode; last beat: 5s ago, grace 300s) - full banner already printed this episode.
+Real watcher polls left the scoped owner's existing reminder intact, with an empty wake queue.
+$ bin/fm-peek.sh 2ndmate-sibling-0123abcd-worker (exit 1)
+WARNING: watcher still down (same stale episode; last beat: 0s ago, grace 300s) - full banner already printed this episode.
+$ bin/fm-peek.sh 2ndmate-.ops-0123abcd-worker (exit 1)
+WARNING: watcher still down (same stale episode; last beat: 1s ago, grace 300s) - full banner already printed this episode.
+$ bin/fm-peek.sh firstmate-a8b4f101- (exit 0)
+Synthetic pane payload: READYWARNING: watcher still down (same stale episode; last beat: 1s ago, grace 300s) - full banner already printed this episode.
+$ bin/fm-peek.sh legacy-a (exit 0)
+Synthetic pane payload: READYWARNING: watcher still down (same stale episode; last beat: 2s ago, grace 300s) - full banner already printed this episode.

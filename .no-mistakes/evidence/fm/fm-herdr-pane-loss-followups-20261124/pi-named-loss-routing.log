@@ -1,0 +1,18 @@
+Named Herdr test workspace created: {"id": "cli:workspace:create", "result": {"root_pane": {"agent_status": "unknown", "cwd": "{run-worktree}/.test-lab/pi/fleet/projects/lost", "focused": true, "foreground_cwd": "{run-worktree}/.test-lab/pi/fleet/projects/lost", "pane_id": "w1:p1", "revision": 0, "scroll": {"max_offset_from_bottom": 0, "offset_from_bottom": 0, "viewport_rows": 40}, "tab_id": "w1:t1", "terminal_id": "term_661e5535aad201", "workspace_id": "w1"}, "tab": {"agent_status": "unknown", "focused": true, "label": "1", "number": 1, "pane_count": 1, "tab_id": "w1:t1", "workspace_id": "w1"}, "type": "workspace_created", "workspace": {"active_tab_id": "w1:t1", "agent_status": "unknown", "focused": true, "label": "lost-worker", "number": 1, "pane_count": 1, "tab_count": 1, "workspace_id": "w1"}}}
+$ bin/fm-peek.sh a-lost (verified live Herdr pane)
+[jason@Lights lost]$
+$ pi --offline -e .pi/extensions/fm-primary-pi-watch.ts -e .pi/extensions/fm-branch-supervision.ts (isolated 160×42 tmux TUI)
+$ bin/fm-herdr-lab.sh run fm-lab-pi pane close w1:p1
+{"id":"cli:pane:close","result":{"type":"ok"}}
+
+Watcher persisted a named loss:
+1796487438	1	stale	fm-lab-pi:w1:p1	stale: fm-lab-pi:w1:p1 (the recorded endpoint is gone for task a-lost)
+Relaunched the same task at fm-lab-pi:w3:p1 while its old loss was still unread.
+Removed the historical marker before resuming Pi; persisted unread queue:
+1796487438	1	stale	fm-lab-pi:w1:p1	stale: fm-lab-pi:w1:p1 (the recorded endpoint is gone for task a-lost)
+1796487438	2	stale	fm-lab-pi:w2:p1	stale: fm-lab-pi:w2:p1
+Observed Pi branch dispatch offer: {"message": "stale: fm-lab-pi:w1:p1 (the recorded endpoint is gone for task a-lost)", "eligible": false, "accepted": false, "projects": ["{run-worktree}/.test-lab/pi/fleet/projects/approved"]}
+User message from real Pi main delivered to the loopback model transport:
+[{"type": "text", "text": "⁣FIRSTMATE_OP: v1 watcher: FIRSTMATE WATCHER WAKE: stale: fm-lab-pi:w1:p1 (the recorded endpoint is gone for task a-lost)\n\nRun bin/fm-wake-drain.sh first and handle the queued wake. Watcher continuity is extension-owned."}]
+Pi's native HTML export contains the delivered main wake and the loopback model reply.
+Pi exited successfully after Ctrl-D.

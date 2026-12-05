@@ -1,0 +1,56 @@
+$ tmux kill-window -t dedup:fm-lost
+stale: dedup:fm-lost (the recorded endpoint is gone)
+
+The live window was recreated and Firstmate cleared its loss marker while the first wake remained unread.
+$ tmux kill-window -t dedup:fm-lost
+stale: dedup:fm-lost (the recorded endpoint is gone)
+
+Unread queue before drain (ordinary row newest):
+1796487380	1	stale	dedup:fm-lost	stale: dedup:fm-lost (the recorded endpoint is gone)
+1796487383	2	stale	dedup:fm-lost	stale: dedup:fm-lost (the recorded endpoint is gone)
+1796487384	3	stale	dedup:fm-lost	stale: dedup:fm-lost
+$ bin/fm-wake-drain.sh
+1796487383	2	stale	dedup:fm-lost	stale: dedup:fm-lost (the recorded endpoint is gone)
+1796487384	3	stale	dedup:fm-lost	stale: dedup:fm-lost
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 3 --recovery-generation 3397264.1796487380.qZMuyK
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no live watcher process holds this home lock (last beat: 1s ago).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  After draining queued wakes, repair missing watcher supervision with a foreground checkpoint: bin/fm-watch-checkpoint.sh --seconds 180.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+$ bin/fm-wake-drain.sh
+1796487383	2	stale	dedup:fm-lost	stale: dedup:fm-lost (the recorded endpoint is gone)
+1796487384	3	stale	dedup:fm-lost	stale: dedup:fm-lost
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 3 --recovery-generation 3397264.1796487380.qZMuyK
+WARNING: watcher still down (same stale episode; last beat: 2s ago, grace 300s) - full banner already printed this episode.
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+$ bin/fm-wake-drain.sh --ack-through 3 --recovery-generation 3397264.1796487380.qZMuyK
+Queue after acknowledgement is empty.
+$ tmux kill-window -t dedup:fm-lost
+stale: dedup:fm-lost (the recorded endpoint is gone)
+
+The live window was recreated and Firstmate cleared its loss marker while the first wake remained unread.
+$ tmux kill-window -t dedup:fm-lost
+stale: dedup:fm-lost (the recorded endpoint is gone)
+
+Unread queue before drain (loss row newest):
+1796487388	4	stale	dedup:fm-lost	stale: dedup:fm-lost (the recorded endpoint is gone)
+1796487390	5	stale	dedup:fm-lost	stale: dedup:fm-lost
+1796487391	6	stale	dedup:fm-lost	stale: dedup:fm-lost (the recorded endpoint is gone)
+$ bin/fm-wake-drain.sh
+1796487391	6	stale	dedup:fm-lost	stale: dedup:fm-lost (the recorded endpoint is gone)
+1796487390	5	stale	dedup:fm-lost	stale: dedup:fm-lost
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 6 --recovery-generation 3409705.1796487386.Tt2YZU
+WARNING: watcher still down (same stale episode; last beat: 1s ago, grace 300s) - full banner already printed this episode.
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+$ bin/fm-wake-drain.sh
+1796487391	6	stale	dedup:fm-lost	stale: dedup:fm-lost (the recorded endpoint is gone)
+1796487390	5	stale	dedup:fm-lost	stale: dedup:fm-lost
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 6 --recovery-generation 3409705.1796487386.Tt2YZU
+WARNING: watcher still down (same stale episode; last beat: 1s ago, grace 300s) - full banner already printed this episode.
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+$ bin/fm-wake-drain.sh --ack-through 6 --recovery-generation 3409705.1796487386.Tt2YZU
+Queue after acknowledgement is empty.

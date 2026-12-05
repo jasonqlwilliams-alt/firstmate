@@ -1,0 +1,23 @@
+$ bin/fm-watch.sh (original wait)
+stale: z-3495286:1 (paused 502s, awaiting external - declared pause, rechecked on a long cadence not a wedge; confirm the wait still holds)
+
+$ bin/fm-wake-drain.sh
+1796487442	1	stale	z-3495286:1	stale: z-3495286:1 (paused 502s, awaiting external - declared pause, rechecked on a long cadence not a wedge; confirm the wait still holds)
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 1 --recovery-generation 3502910.1796487442.8g0sJR
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no live watcher process holds this home lock (last beat: 2s ago).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  After draining queued wakes, repair missing watcher supervision with a foreground checkpoint: bin/fm-watch-checkpoint.sh --seconds 180.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+$ bin/fm-wake-drain.sh --ack-through 1 --recovery-generation 3502910.1796487442.8g0sJR
+$ bin/fm-peek.sh mate during rename (exit 1)
+WARNING: watcher still down (same stale episode; last beat: 3s ago, grace 300s) - full banner already printed this episode.
+Synthetic events appended during unreadability:
+done
+working
+paused [key=next]: waiting for next release
+$ bin/fm-peek.sh mate after restoring title (exit 0)
+Synthetic pane payload: READYstale: z-3495286:1 (paused 6s, awaiting external - declared pause, rechecked on a long cadence not a wedge; confirm the wait still holds)
