@@ -104,6 +104,7 @@ Physical absence clears the pane's pause tracking.
 A verified replacement leaves the current pane's tracking to its live task.
 On Zellij, the watcher uses the expected tab title to verify idle presence and screen capture for the live task, including after pane ID reuse.
 On the idle polling path, it clears a resumed secondmate's pause tracking only after verifying its tab.
+When a verified capture follows a resume the watcher could not observe, such as one made while the pane could not be read, the task's status log after the last reminded wait still clears that pause tracking, so the next wait gets its full reminder cadence.
 Missing panes and mismatched titles leave endpoint loss unconfirmed because the recorded session may have been renamed or replaced.
 The watcher leaves the old task's loss unreported after Zellij reuses its pane ID.
 Failed screen captures on Zellij, cmux, and Orca stay quiet in recorded-endpoint monitoring.
@@ -285,7 +286,6 @@ Set `FM_CLAUDE_LIVE_E2E_KEEP=1` to retain the isolated transcripts and evidence.
 
 ## Active limits and verification
 
-A bare legacy Zellij tab title can match another task's home-scoped title when both records name the same pane.
 A transient Zellij inventory read failure can let a retired record's legacy title match win ownership.
 If the verified owner relaunches onto another pane while the away daemon is still resolving a stale wake's owner, the wake can be judged against that task's new endpoint.
 A status signal for a task whose metadata was rolled back can match another live task sharing its timer key, which can postpone that task's pause reminder.
