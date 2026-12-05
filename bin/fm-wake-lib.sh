@@ -251,6 +251,13 @@ fm_watcher_healthy() {
   return 0
 }
 
+fm_watcher_release_handling_wait() {
+  local state=$1 pid=$2 owner
+  owner=$(fm_lock_link_owner "$state/.watch.lock") || return 1
+  [ "$(cat "$owner/pid" 2>/dev/null)" = "$pid" ] || return 1
+  rm -f -- "$owner/awaiting-handling"
+}
+
 # fm_watcher_healthy above is the PID-STRICT primitive: true only when a live,
 # identity-matched watcher PROCESS holds this home's lock with a fresh beacon. The
 # arm layer (bin/fm-watch-arm.sh, bin/fm-claude-stop-autoarm.sh) needs exactly
@@ -523,6 +530,7 @@ fm_lock_clean_known_files() {
     "$lockdir/pid-identity" \
     "$lockdir/role" \
     "$lockdir/starting" \
+    "$lockdir/awaiting-handling" \
     "$lockdir/reap-error" \
     "$lockdir/watcher-path" \
     2>/dev/null || true
@@ -823,7 +831,7 @@ _fm_recovery_marker_publish() {
 }
 
 _fm_recovery_marker_begin_handling() {
-  local marker=$1 expected_generation=${2:-} watcher=${3:-} watch_path=${4:-} lock line generation
+  local marker=$1 expected_generation=${2:-} watcher=${3:-} watch_path=${4:-} lock line generation rc=0
   lock="${marker}.lock"
   fm_lock_acquire_wait "$lock" || return 1
   if ! fm_recovery_marker_read "$marker"; then
@@ -859,7 +867,11 @@ _fm_recovery_marker_begin_handling() {
       ;;
     *) fm_lock_release "$lock"; return 1 ;;
   esac
-  fm_lock_release "$lock"
+  if [ -n "$watcher" ]; then
+    fm_watcher_release_handling_wait "${marker%/*}" "$watcher" || rc=$?
+  fi
+  fm_lock_release "$lock" || return $?
+  return "$rc"
 }
 
 fm_recovery_marker_snapshot() {

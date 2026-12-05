@@ -37,6 +37,8 @@
 # mode to give the bounded child its own group before signaling it.
 set -u
 
+FM_SWEEP_TERM_GRACE_SECONDS=2
+
 fm_timeout_mechanism() {
   if [ "${FM_TIMEOUT_MECHANISM_OVERRIDE:-}" = bash ]; then
     printf 'bash\n'
@@ -223,7 +225,7 @@ fm_run_startup_deadline() {  # [--deadline-only] [--network-budget seconds] <sec
   exec node -e '
     const { execFileSync, spawn } = require("node:child_process");
     const { writeFileSync } = require("node:fs");
-    const [scope, seconds, networkBudget, scanner, python, command, ...args] = process.argv.slice(1);
+    const [scope, seconds, networkBudget, graceSeconds, scanner, python, command, ...args] = process.argv.slice(1);
     const diagnostic = process.env.FM_STARTUP_REAP_DIAGNOSTIC;
     const env = { ...process.env };
     delete env.FM_STARTUP_REAP_DIAGNOSTIC;
@@ -320,7 +322,7 @@ for row in rows.splitlines():
       reaping = true;
       clearTimeout(deadline);
       networkStart?.destroy();
-      const grace = 2000;
+      const grace = Number(graceSeconds) * 1000;
       const termUntil = new Map();
       let firstGraceEnds, holdReason;
       function reportHold(reason) {
@@ -340,13 +342,13 @@ for row in rows.splitlines():
           signalGroup(group, "SIGKILL");
         }
       }
-      function reap() {
+      function reap(confirmOnly = false) {
         let groups;
         try {
           groups = sessionGroups(session);
         } catch (error) {
           reportHold(`process scan: ${error.code ?? error.status ?? "error"}`);
-          if (child.exitCode === null && child.signalCode === null) {
+          if (!confirmOnly && child.exitCode === null && child.signalCode === null) {
             stopGroup(session, performance.now());
           }
         }
@@ -359,21 +361,27 @@ for row in rows.splitlines():
             ?? (child.signalCode === "SIGKILL" ? 137 : 143);
           return;
         }
+        if (confirmOnly) {
+          reportHold("process groups still running");
+          setInterval(() => {}, 2147483647);
+          return;
+        }
         const now = performance.now();
         for (const group of groups ?? []) {
           if (firstGraceEnds === undefined || now >= firstGraceEnds) stopGroup(group, now);
         }
         firstGraceEnds ??= now + grace;
+        const scanDelay = groups ? 20 : 100;
         if (now < firstGraceEnds + 3000) {
-          setTimeout(reap, groups ? 20 : 100);
+          setTimeout(reap, scanDelay);
         } else {
-          reportHold("process groups still running");
-          setInterval(() => {}, 2147483647);
+          const lastGraceEnds = Math.max(now, ...termUntil.values());
+          setTimeout(() => reap(true), lastGraceEnds - now + scanDelay);
         }
       }
       reap();
     }
-  ' -- "$scope" "$1" "$network_budget" "$scanner" "$python" "${@:2}"
+  ' -- "$scope" "$1" "$network_budget" "$FM_SWEEP_TERM_GRACE_SECONDS" "$scanner" "$python" "${@:2}"
 }
 
 fm_run_timed() {  # [--kill | --wait-on-term] <seconds> <command...>

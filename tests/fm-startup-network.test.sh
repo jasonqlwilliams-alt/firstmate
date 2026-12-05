@@ -1254,8 +1254,8 @@ JS
 }
 
 test_deadline_runner_allows_rollback() {
-  local parent="$TMP_ROOT/rollback-parent" nested="$TMP_ROOT/rollback-nested"
-  local home="$TMP_ROOT/deadline-rollback" rc=0
+  local mode=${1:-normal} parent="$TMP_ROOT/rollback-parent" nested="$TMP_ROOT/rollback-nested"
+  local home="$TMP_ROOT/deadline-rollback-$mode" preload="$TMP_ROOT/delay-rollback.cjs" rc=0 fixture i
   mkdir -p "$home"
   cat > "$nested" <<'SH'
 #!/bin/bash
@@ -1280,15 +1280,40 @@ trap rollback TERM
 bash "$1" &
 wait "$!"
 SH
-  FM_TEST_ROLLBACK="$home" fm_test_run_fixture bash -uc '
+  cat > "$preload" <<'JS'
+const fs = require("node:fs");
+const childProcess = require("node:child_process");
+const scan = childProcess.execFileSync;
+let scans = 0;
+childProcess.execFileSync = (file, args, ...options) => {
+  if (process.env.FM_TEST_ROLLBACK_MODE === "late" &&
+      fs.existsSync(process.env.FM_TEST_ROLLBACK + "/nested-started")) {
+    if (++scans === 1) throw Object.assign(new Error("scanner unavailable"), { code: "EAGAIN" });
+    if (scans === 2) {
+      const snapshot = scan(file, args, ...options);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5200);
+      return snapshot;
+    }
+  }
+  return scan(file, args, ...options);
+};
+JS
+  FM_TEST_ROLLBACK="$home" FM_TEST_ROLLBACK_MODE="$mode" NODE_OPTIONS="--require=$preload" fm_test_start_fixture bash -uc '
     . "$1/bin/fm-timeout-lib.sh"
     fm_run_startup_interruptible fm_run_startup_deadline --deadline-only 2 bash "$2" "$3"
-  ' _ "$ROOT" "$parent" "$nested" || rc=$?
+  ' _ "$ROOT" "$parent" "$nested" || fail 'could not start the deadline rollback fixture'
+  fixture=$FM_TEST_FIXTURE_PID
+  for i in $(seq 1 260); do
+    process_is_running "$fixture" || break
+    sleep 0.05
+  done
+  ! process_is_running "$fixture" || fail 'the reaper stayed parked after the process groups stopped'
+  wait "$fixture" || rc=$?
   [ "$rc" -eq 124 ] || fail "deadline rollback returned $rc instead of 124"
   [ -e "$home/nested-started" ] || fail 'the nested rollback fixture did not start'
   assert_absent "$home/unfinished-parent" 'the main group missed its rollback'
   assert_absent "$home/unfinished-nested" 'the nested group missed its rollback'
-  pass 'fm-startup-network: deadline cancellation waits for both process groups to roll back'
+  pass "fm-startup-network: deadline cancellation waits for both process groups to roll back ($mode scan)"
 }
 
 test_unavailable_startup_scanner_prevents_work() {
@@ -1407,7 +1432,7 @@ SH
   unlink "$root/bin/fm-fleet-sync.sh"
   cat > "$root/bin/fm-fleet-sync.sh" <<'SH'
 #!/bin/bash
-set -m
+trap 'exit 0' TERM
 "$FM_HOME/hold-maintenance" &
 wait "$!"
 SH
@@ -1533,6 +1558,8 @@ JS
     if [ "$deadline" = fleet ]; then
       clone=fleet
       budget=12
+      rollback=1
+      rm -f "$home/refresh-rollback"
     fi
     if [ "$deadline" = maintenance ]; then
       clone="$home/clone"
@@ -1603,7 +1630,7 @@ JS
         || fail "successor acquired after ${elapsed}s, outside the $deadline network deadline window"
     fi
     run_stage "$home" "$root" wait 15 >/dev/null || fail "the $deadline timeout sweep never settled"
-    if [ "$rollback" -eq 1 ]; then
+    if [ -n "$scan_failure" ]; then
       assert_present "$home/bootstrap-rollback" 'the inner deadline killed bootstrap before rollback'
       assert_present "$home/refresh-rollback" 'the reaper killed a late-discovered group before rollback'
       for command in report harvest; do
@@ -1614,6 +1641,7 @@ JS
       done
     fi
     if [ "$deadline" = fleet ]; then
+      assert_present "$home/refresh-rollback" 'the clone-only timeout cut off a refresh after TERM'
       assert_equals done "$(sed -n 's/^state=//p' "$home/state/.startup-network.status")" \
         'a clone-only timeout marked the whole stage incomplete'
       assert_equals 0 "$(sed -n 's/^rc=//p' "$home/state/.startup-network.status")" \
@@ -1714,6 +1742,7 @@ JS
 if command -v node >/dev/null 2>&1; then
   test_deadline_runner_accepts_cancellation_during_spawn
 test_deadline_runner_allows_rollback
+test_deadline_runner_allows_rollback late
   test_unavailable_startup_scanner_prevents_work
   test_continuing_sweep_cannot_outlive_its_claim
 fi

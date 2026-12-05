@@ -2179,16 +2179,6 @@ fi
 
 [ -e "$STATE/.last-heartbeat" ] || touch "$STATE/.last-heartbeat"
 
-# A merged poll may have queued its terminal wake and then lost the process
-# between receipt publication and fixed-path removal.
-# Finish only identity-bound retirement receipts before any check can run.
-if ! fm_pr_poll_retirement_recover_all "$STATE" "$SCRIPT_DIR/fm-pr-poll.sh"; then
-  reason="check: rejected unauthenticated PR poll retirement receipts:$FM_PR_POLL_RETIREMENT_REJECTED"
-  fm_wake_append check pr-poll-retirement "$reason" || exit 1
-  touch "$STATE/.last-check"
-  wake "$reason"
-fi
-
 # Shared by both the first-notification and already-notified paths below so
 # the retirement sequence (bin/fm-pr-lib.sh) is stated once.
 retire_merged_pr_poll() {  # <id>
@@ -2245,13 +2235,15 @@ watcher_complete_startup() {
       echo "watcher: recovery state could not be consumed safely" >&2
       rc=1
     else
-      if [ "${FM_WATCH_HANDLING_SUCCESSOR:-0}" != 1 ]; then
+      if [ "${FM_WATCH_HANDLING_SUCCESSOR:-0}" = 1 ]; then
+        : > "$WATCH_LOCK/awaiting-handling" || rc=$?
+      else
         if [ "$FM_RECOVERY_MARKER_ACTION" = recover ]; then
           WATCHER_RECOVERY_PENDING=1
         fi
         procevent_surface_queued_locked "$marker_lock"
       fi
-      if [ "$WATCHER_RECOVERY_PENDING" -eq 0 ]; then
+      if [ "$rc" -eq 0 ] && [ "$WATCHER_RECOVERY_PENDING" -eq 0 ]; then
         rm -f -- "$WATCH_LOCK/starting" || rc=$?
       fi
     fi
@@ -2266,6 +2258,26 @@ watcher_complete_startup() {
   fi
   fm_session_mutation_release
 }
+
+if [ "$watcher_launch_bound" -eq 1 ] && [ "${FM_WATCH_HANDLING_SUCCESSOR:-0}" = 1 ]; then
+  watcher_publish_beat startup || exit 1
+  watcher_complete_startup || exit 1
+  watcher_launch_bound=0
+  while [ -e "$WATCH_LOCK/awaiting-handling" ]; do
+    watcher_sleep 1
+    watcher_publish_beat || exit 0
+  done
+fi
+
+# A merged poll may have queued its terminal wake and then lost the process
+# between receipt publication and fixed-path removal.
+# Finish only identity-bound retirement receipts before any check can run.
+if ! fm_pr_poll_retirement_recover_all "$STATE" "$SCRIPT_DIR/fm-pr-poll.sh"; then
+  reason="check: rejected unauthenticated PR poll retirement receipts:$FM_PR_POLL_RETIREMENT_REJECTED"
+  fm_wake_append check pr-poll-retirement "$reason" || exit 1
+  touch "$STATE/.last-check"
+  wake "$reason"
+fi
 
 while :; do
   if [ "$watcher_launch_bound" -eq 1 ]; then

@@ -659,6 +659,12 @@ while :; do
         echo "watcher: started pid=$child (beacon fresh) recovery-generation=$handling_generation"
       else
         echo "watcher: started pid=$child (beacon fresh)"
+        if [ -n "${FM_WATCH_PREDECESSOR_ARM_PID:-}" ] && fm_session_owner_mode_active "$STATE" \
+          && ! fm_watcher_release_handling_wait "$STATE" "$child"; then
+          stop_child || true
+          echo "watcher: FAILED - could not release the handling successor"
+          exit 1
+        fi
       fi
       wait "$child"
       rc=$?

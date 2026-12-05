@@ -1207,7 +1207,7 @@ assert_watcher_waits_for_shutdown_proof() {
 
 test_unbound_watch_arm_holds_claim_until_confirmed() {
   local mode=${1:-confirm} confirm_timeout=10 rc=0 expected_rc=1
-  local home fakebin real_ln real_mv real_touch real_stat arm launcher paused_watcher i state predecessor=
+  local home fakebin real_ln real_mv real_touch real_stat arm launcher paused_watcher i state predecessor= wake_reason=
   home=$(launch_owner_home "watch-arm-$mode")
   case "$mode" in timeout|overdue) confirm_timeout=1 ;; esac
   fakebin=$(fm_fakebin "$home")
@@ -1228,7 +1228,6 @@ case "${0##*/}:${!#}" in
   stat:"$FM_HOME/state/home-summary.json")
     [ ! -e "$FM_HOME/downtime-case" ] || : > "$FM_HOME/periodic-polling"
     phase=
-    [ ! -e "$FM_HOME/block-periodic" ] || phase=periodic
     ;;
   *) phase= ;;
 esac
@@ -1272,8 +1271,19 @@ SH
   case "$mode" in
     handling-queued)
       predecessor=$$
+      printf 'pending:handling:fixture\n' > "$home/state/.watcher-down"
+      wake_reason='check: process-event result captured: procevent:fixture:result'
+      ;;
+    handling-retirement)
+      predecessor=$$
       printf 'pending:downtime:fixture\n' > "$home/state/.watcher-down"
-      : > "$home/block-periodic"
+      printf 'invalid retirement receipt\n' > "$home/state/demo.pr-poll-retirement"
+      wake_reason='check: rejected unauthenticated PR poll retirement receipts'
+      ;;
+    handling-empty)
+      predecessor=$$
+      printf 'acked:downtime:fixture\n' > "$home/state/.watcher-down"
+      wake_reason='check: process-event result captured: procevent:fixture:result'
       ;;
     downtime|queued|late-queued)
       [ "$mode" = late-queued ] || printf 'pending:downtime:fixture\n' > "$home/state/.watcher-down"
@@ -1328,7 +1338,7 @@ SH
   launcher=$!
   OWNER_RECORD_PIDS="${OWNER_RECORD_PIDS:-} $launcher"
   owner_fixture_wait "$home/launch-entered"
-  if [ "$mode" != confirm ] && [ "$mode" != handling-queued ] && [ ! -e "$home/downtime-case" ]; then
+  if [ "$mode" != confirm ] && [ -z "$predecessor" ] && [ ! -e "$home/downtime-case" ]; then
     if [ "$mode" = stopped ]; then
       paused_watcher=$(cat "$home/initializing-watcher-pid")
       OWNER_RECORD_STOPPED_PID=$paused_watcher
@@ -1405,16 +1415,25 @@ SH
     sleep 0.05
   done
   grep -q '^watcher: started pid=' "$home/arm.out" || fail "arm did not confirm its watcher: $(cat "$home/arm.out")"
-  if [ "$mode" = handling-queued ]; then
-    owner_fixture_wait "$home/watcher-periodic"
-    assert_grep 'recovery-generation=fixture' "$home/arm.out" 'the arm did not report a ready handling successor'
-    assert_absent "$home/state/.watch-deliveries.log" 'the handling successor delivered before its first poll'
-    : > "$home/allow-periodic"
+  if [ -n "$predecessor" ]; then
+    if [ "$mode" = handling-empty ]; then
+      assert_no_grep 'recovery-generation=' "$home/arm.out" 'the arm requested confirmation for an acknowledged generation'
+      FM_HOME="$home" bash -ec '. "$1/fm-wake-lib.sh"; fm_wake_append check procevent:fixture:result "check: fixture result"' _ "$ROOT/bin" \
+        || fail 'could not queue a process-event result for the ready watcher'
+    else
+      assert_grep 'recovery-generation=fixture' "$home/arm.out" 'the arm did not report a ready handling successor'
+      for i in $(seq 1 20); do
+        assert_absent "$home/state/.watch-deliveries.log" 'the handling successor delivered before handling was confirmed'
+        sleep 0.05
+      done
+      read -r paused_watcher < "$home/state/.watch.lock/pid"
+      FM_HOME="$home" "$ROOT/bin/fm-watch-arm.sh" --handling-delivered fixture --watcher-pid "$paused_watcher" \
+        || fail 'could not confirm handling for the ready watcher'
+    fi
     owner_fixture_wait_for_exit "$arm"
     wait "$arm" || fail 'the handling successor did not deliver its queued result'
-    assert_grep 'check: process-event result captured: procevent:fixture:result' "$home/arm.out" \
-      'the handling successor lost the queued process-event result'
-    pass 'session lock: a handling successor confirms readiness before delivering queued process events'
+    assert_grep "$wake_reason" "$home/arm.out" 'the handling successor lost the pending wake'
+    pass "session lock: a handling successor waits for confirmation before delivering $mode"
     return
   fi
   : > "$home/fail-periodic-beacon"
@@ -1892,6 +1911,8 @@ if command -v node >/dev/null 2>&1 && [ "$(uname -s)" = Linux ]; then
   test_unbound_watch_arm_holds_claim_until_confirmed queued
   test_unbound_watch_arm_holds_claim_until_confirmed late-queued
   test_unbound_watch_arm_holds_claim_until_confirmed handling-queued
+  test_unbound_watch_arm_holds_claim_until_confirmed handling-retirement
+  test_unbound_watch_arm_holds_claim_until_confirmed handling-empty
   test_away_watcher_holds_claim_across_owner_exit before
   test_away_watcher_holds_claim_across_owner_exit during
   test_failed_watcher_lock_cannot_confirm_old_beacon
