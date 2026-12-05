@@ -96,10 +96,10 @@ The [watcher-gap regression](../tests/fm-turn-gap-check.test.sh) covers both ale
 The check considers top-level directories and Markdown files in `data/`.
 A backlog item in any state files the entry by its exact ID, using the filename stem for a standalone Markdown file, or by a path reference in the item's title or body.
 For a directory, a reference to a file beneath it also counts.
-The lookup includes the Markdown backlog, the default Done archive, and any Done archive configured in the home's `.tasks.toml`, which requires Python 3.11 or later.
-Other backends supply their items and artifact links via the home-bound `tasks-axi list`, queried only when an entry has reached the deadline.
-The exclusions are hidden entries, symlinks, registered secondmates and secondmate charters, the backlog and its archives, `captain.md`, `captain-shared.md`, `learnings.md`, `memory-archive.md`, `projects.md`, `secondmates.md`, `system-state.md`, dated `status-report-YYYY-MM-DD.md` files, and the `extensions/`, `handoff/`, `remote-secondmates/`, `session-handoffs/`, and `stow-receipts/` directories.
-At the first Stop that observes an unfiled entry, the check records its first-seen time in the home's state directory.
+The lookup includes the Markdown backlog, the default Done archive, and any Done archive configured in the home's `.tasks.toml`.
+Other backends supply their items and artifact links via the home-bound `tasks-axi list` when the scan finds eligible entries.
+The exclusions are hidden entries, symlinks, registered secondmates and secondmate charters, the backlog and its archives, `captain.md`, `captain-shared.md`, `learnings.md`, `memory-archive.md`, `projects.md`, `secondmates.md`, `system-state.md`, dated `status-report-YYYY-MM-DD.md` files, and the `extensions/`, `handoff/`, `remote-secondmates/`, and `session-handoffs/` directories.
+At the first Stop that confirms an entry is unfiled, the check records its first-seen time in the home's state directory.
 At the first Stop at least 30 minutes later with a complete backlog lookup that still shows no filing, the check appends one `unfiled-work:` line to the private home-local `turn-gap.log`.
 Filing or removing the entry retires its record, and edits to the entry leave the original first-seen time and logged status intact.
 

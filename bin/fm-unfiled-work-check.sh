@@ -37,14 +37,10 @@ case "$state" in "$home"/*) ;; *) exit 0 ;; esac
 case "$data" in "$home"/*) ;; *) exit 0 ;; esac
 root=$(fm_backlog_root "$data") || exit 0
 fm_backlog_config_present "$root" "$home" || exit 0
-if fm_backlog_backend_manual "$home/config"; then
+if fm_backlog_backend_manual "${FM_CONFIG_OVERRIDE:-$home/config}"; then
   export TASKS_AXI_BACKEND=markdown
 fi
 backend=$(fm_tasks_axi_backend "$root" 2>/dev/null) || exit 0
-archive=
-if [ "$backend" = markdown ]; then
-  archive=$(fm_backlog_markdown_archive_file "$data" 2>/dev/null) || exit 0
-fi
 backlog_bound=0
 fm_backlog_source_present "$data" "$data" "$root" "$home" && backlog_bound=1
 
@@ -67,5 +63,5 @@ fm_lock_try_acquire "$lock" 2>/dev/null || exit 0
 trap 'fm_lock_release "$lock" 2>/dev/null' EXIT
 now=$(date +%s) || exit 0
 FM_HOME="$home" FM_DATA_OVERRIDE="$data" python3 "$SCRIPT_DIR/fm-unfiled-work-check.py" \
-  "$state" "$now" "$backend" "$backlog_bound" "$archive" "$secondmates" 2>/dev/null
+  "$state" "$now" "$backend" "$backlog_bound" "$secondmates" 2>/dev/null
 exit 0
