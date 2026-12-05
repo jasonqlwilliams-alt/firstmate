@@ -1204,6 +1204,20 @@ SH
     /repos/captain/widgets/pulls 2>&1); rc=$?
   expect_code 0 "$rc" "OPTIONS should still reach direct native gh: $out"
   assert_contains "$out" 'arg=OPTIONS' "the direct native method changed"
+  out=$(PATH="$fixture_path" GH_HOST=github.com env -u GH_REPO "$GH_AXI_SHIM" api -X POST \
+    --input - -- /repos/captain/widgets/pulls < "$legacy_input" 2>&1); rc=$?
+  expect_code 1 "$rc" "the legacy stdin fallback must reject a standalone option terminator: $out"
+  assert_not_contains "$out" 'delegated to' "the option terminator reached the stdin fallback"
+  out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_VERSION=0.1.40 "$GH_AXI_SHIM" api -XPOST \
+    -- /repos/captain/widgets/pulls 2>&1); rc=$?
+  expect_code 1 "$rc" "the legacy repository fallback must reject a standalone option terminator: $out"
+  assert_not_contains "$out" 'delegated to' "the option terminator reached the repository fallback"
+  [ ! -e "$GH_ACCOUNT_LOG" ] || fail "the option terminator reached write authorization"
+  out=$(PATH="$fixture_path" GH_HOST=github.com "$GH_SHIM" api -XGET \
+    --input - -- /repos/captain/widgets/pulls < "$legacy_input" 2>&1); rc=$?
+  expect_code 0 "$rc" "direct native gh must retain the option terminator: $out"
+  assert_contains "$out" 'arg=--' "the native option terminator was lost"
+  assert_contains "$out" '{"body":"safe stdin"}' "the native terminator call lost its redirected input"
   out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_VERSION=0.1.40 FAKE_GH_STDIN=1 \
     FAKE_GH_FILTER_LOG="$filter_log" "$GH_AXI_SHIM" api GET '/repos/{owner}/{repo}/issues' --jq '.[].body' 2>&1); rc=$?
   expect_code 1 "$rc" "a non-piped legacy read should retain the wrapper's repository-flag refusal: $out"
@@ -1778,6 +1792,39 @@ PY_PTY
         assert_not_contains "$out" 'wrapper API:' "the invocation reached the wrapper delegate"
         [ ! -e "$GH_ACCOUNT_LOG" ] || fail "the terminal input reached write authorization"
       done
+    done
+    local terminal_pr_log="$home/pr-terminal-delegate"
+    local -a pr_stdin_args
+    for action in comment review; do
+      case "$action" in
+        comment) pr_stdin_args=(comment 7 --body-file -) ;;
+        review) pr_stdin_args=(review 7 --comment --body-file=-) ;;
+      esac
+      out=$(PATH="$fixture_path" GH_HOST=github.com GH_AXI_LOG="$terminal_pr_log" \
+        python3 - "$GH_AXI_SHIM" "${pr_stdin_args[@]}" <<'PY_PR_TTY'
+import os
+import pty
+import subprocess
+import sys
+
+shim, *args = sys.argv[1:]
+master, terminal = pty.openpty()
+try:
+    result = subprocess.run(
+        [shim, "pr", *args],
+        stdin=terminal, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=10,
+    )
+    sys.stdout.buffer.write(result.stdout)
+    sys.exit(result.returncode)
+finally:
+    os.close(terminal)
+    os.close(master)
+PY_PR_TTY
+      ); rc=$?
+      expect_code 1 "$rc" "the wrapper PR $action must refuse terminal input without reading it: $out"
+      assert_contains "$out" '--body-file - requires piped or redirected stdin' "PR terminal validation was lost"
+      [ ! -e "$terminal_pr_log" ] || fail "the terminal PR body reached the delegate"
+      [ ! -e "$GH_ACCOUNT_LOG" ] || fail "the terminal PR body reached write authorization"
     done
   fi
 
@@ -2631,6 +2678,22 @@ EOF
   expect_code 0 "$rc" "gh-axi pr create with safe body should succeed"
   grep -Fqx -- 'pr create --title safe --body Safe\ description' "$log_axi" \
     || fail "safe gh-axi PR did not reach the real executable"
+
+  : > "$log_axi"
+  out=$(printf 'Piped comment body\n' | (cd "$repo" && FM_HOME="$home" GH_REPO=captain/widgets GH_AXI_LOG="$log_axi" \
+    CAPTURE_STDIN=1 FM_DELIVERY_GUARD_ROOT="$ROOT" FM_REAL_GH_AXI="$fakebin/gh-axi" PATH="$fakebin:$PATH" \
+    "$GH_AXI_SHIM" pr comment 7 --body-file - 2>&1)); rc=$?
+  expect_code 0 "$rc" "the wrapper should accept a piped PR comment: $out"
+  grep -Fqx 'Piped comment body' "$log_axi" || fail "the wrapper lost the captured comment body"
+
+  local review_body="$home/review-body"
+  printf 'Redirected review body\n' > "$review_body"
+  : > "$log_axi"
+  out=$(cd "$repo" && FM_HOME="$home" GH_REPO=captain/widgets GH_AXI_LOG="$log_axi" \
+    CAPTURE_STDIN=1 FM_DELIVERY_GUARD_ROOT="$ROOT" FM_REAL_GH_AXI="$fakebin/gh-axi" PATH="$fakebin:$PATH" \
+    "$GH_AXI_SHIM" pr review 7 --comment --body-file=- < "$review_body" 2>&1); rc=$?
+  expect_code 0 "$rc" "the wrapper should accept a redirected PR review: $out"
+  grep -Fqx 'Redirected review body' "$log_axi" || fail "the wrapper lost the captured review body"
 
   # gh-axi pr create: leaked body with all three is refused and blocked before real executable
   : > "$log_axi"

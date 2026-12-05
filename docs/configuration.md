@@ -255,6 +255,8 @@ The guard refuses a write with `GH_REPO` when it cannot verify the wrapper's rep
 Regular-file `--input` through the native fallback requires `GH_REPO`.
 For legacy `gh-axi` versions without `--input`, the guarded native fallback supports piped input on supported relative repository routes and sends GET unless a method is supplied.
 Piped GET and HEAD requests on those routes also use the fallback when a legacy wrapper cannot forward `GH_REPO`.
+Exported `GH_REPO` preserves repository placeholders through the fallback.
+On piped reads, caller-supplied `--repo` and `-R` stay with the selected wrapper and may still fail on legacy releases.
 Absolute reads retain the selected CLI's input support. The shims refuse absolute writes.
 Reads with a `GH_BIN` override stay with the wrapper and use its own input support.
 Current `gh-axi` versions support piped `--input -` and default to GET for methodless requests.

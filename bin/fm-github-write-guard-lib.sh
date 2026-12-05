@@ -423,7 +423,10 @@ fm_github_guard_parse_api() {  # <arguments after api>
     fi
     FM_GITHUB_API_ARGS+=("$arg")
     case "$arg" in
-      --) options=0; continue ;;
+      --)
+        [ "$FM_GITHUB_GUARD_TOOL" = gh ] || return 1
+        options=0
+        continue ;;
       --*)
         flag=${arg%%=*}
         suffix=${arg#"$flag"}
@@ -689,6 +692,10 @@ fm_github_guard_check_pr_body() {  # <repo> <action>
     create|edit|merge|comment|review|revert) ;;
     *) return 0 ;;
   esac
+  if [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ] && [ "$body_file" = - ] && [ -t 0 ]; then
+    printf 'REFUSED: gh-axi --body-file - requires piped or redirected stdin.\n' >&2
+    return 1
+  fi
 
   if [ -n "$FM_GITHUB_PR_SUBJECT" ]; then
     printf '%s' "$FM_GITHUB_PR_SUBJECT" | "$FM_DELIVERY_GUARD_ROOT/bin/fm-delivery-guard.sh" check-pr-body "$repo" - || return $?
