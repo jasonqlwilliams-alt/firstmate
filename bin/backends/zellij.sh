@@ -741,10 +741,6 @@ fm_backend_zellij_resolve_bare_selector() {  # <name>
   done <<EOF
 $sessions
 EOF
-  if fm_backend_zellij_is_scoped_title "$name"; then
-    echo "error: no zellij tab named $name in any active session" >&2
-    return 1
-  fi
   while IFS= read -r session; do
     [ -n "$session" ] || continue
     tabs=$(fm_backend_zellij_cli "$session" action list-tabs --json 2>/dev/null)

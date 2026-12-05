@@ -104,7 +104,8 @@ Physical absence clears the pane's pause tracking.
 A verified replacement leaves the current pane's tracking to its live task.
 On Zellij, the watcher uses the expected tab title to verify idle presence and screen capture for the live task, including after pane ID reuse.
 On the idle polling path, it clears a resumed secondmate's pause tracking only after verifying its tab.
-In attended polling, a verified capture can restart the reminder cadence for a fresh wait after an unreadable period if the task logged `working:` or a resolution matching the previous wait's key.
+In attended polling, a verified capture replays status events after the last reminded wait in order.
+An unkeyed `working:` event or a `working:` or `resolved:` event matching the wait active at that point restarts the cadence for a fresh wait.
 Missing panes and mismatched titles leave endpoint loss unconfirmed because the recorded session may have been renamed or replaced.
 The watcher leaves the old task's loss unreported after Zellij reuses its pane ID.
 Failed screen captures on Zellij, cmux, and Orca stay quiet in recorded-endpoint monitoring.
@@ -128,7 +129,8 @@ See [active limits](#active-limits-and-verification) for races during ownership 
 
 An endpoint loss report is keyed to the task record's backend, target, and spawn generation, so a relaunch can report a fresh loss even when it reuses the target.
 A successful capture or a positive presence verdict for that task re-arms its report, and teardown keeps the loss record until it retires the task record.
-If the same task loses the same endpoint again while its loss wake is still unread, the pending row covers the repeat.
+If the same task loses the same endpoint again while a matching loss row is still unclaimed, that row covers the repeat.
+Once a drain claims the row or a branch grant reserves it, a repeat loss gets a new sequence so the earlier acknowledgement leaves it queued.
 The wake keeps its window key for routing.
 During recovery, the drain presents the latest loss row for every named task on a window, along with the latest unnamed loss and the latest other stale row for that window when present.
 If buffering an actionable alert fails and a later ordinary stale wake for the same pane arrives before the retry, the later wake can supersede the alert during the recovery drain.

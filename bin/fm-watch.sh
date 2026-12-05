@@ -1215,8 +1215,16 @@ check_recorded_endpoint() {  # <backend> <window> <task> <window-key>
   if [ -f "$FM_WAKE_QUEUE" ]; then
     pending=$(FM_LOSS_KEY="$(printf '%s' "$win" | fm_wake_clean_field)" \
       FM_LOSS_PAYLOAD="$(printf '%s' "$reason" | fm_wake_clean_field)" \
-      awk -F '\t' 'NF >= 5 && $2 ~ /^[0-9]+$/ && $3 == "stale" &&
-        $4 == ENVIRON["FM_LOSS_KEY"] && $5 == ENVIRON["FM_LOSS_PAYLOAD"] { print 1; exit }' "$FM_WAKE_QUEUE") || status=1
+      FM_LOSS_STATE="$STATE" awk -F '\t' '
+        BEGIN {
+          main = ENVIRON["FM_LOSS_STATE"] "/.main-eligible-rows"
+          branch = ENVIRON["FM_LOSS_STATE"] "/.branch-eligible-rows"
+          while ((getline line < main) > 0) claimed[line] = 1
+          while ((getline line < branch) > 0) claimed[line] = 1
+        }
+        NF >= 5 && $2 ~ /^[0-9]+$/ && !($2 in claimed) && $3 == "stale" &&
+          $4 == ENVIRON["FM_LOSS_KEY"] && $5 == ENVIRON["FM_LOSS_PAYLOAD"] { print 1; exit }
+      ' "$FM_WAKE_QUEUE") || status=1
   fi
   if [ "$status" -eq 0 ]; then
     { [ -n "$pending" ] || fm_wake_append_locked stale "$win" "$reason"; } &&
@@ -1243,7 +1251,9 @@ clear_undeclared_pause_tracking() {  # <window-key> <window> <task> <last-status
 # size at that moment.
 clear_unobserved_resume_tracking() {  # <window-key> <window> <task>
   local key=$1 win=$2 task=$3 throttle="$STATE/.paused-resurfaced-$1" statusf="$STATE/$3.status"
-  local scope hex pair='' size='' line prior prior_key resolved_key
+  local scope hex pair='' size='' line wait='' wait_key event_key
+  local paused=${FM_CLASSIFY_PAUSED_VERB:-$FM_CLASSIFY_PAUSED_VERB_DEFAULT}
+  local held=${FM_CLASSIFY_CAPTAIN_HELD_VERB:-$FM_CLASSIFY_CAPTAIN_HELD_VERB_DEFAULT}
   local resolve=${FM_CLASSIFY_RESOLVE_VERB:-$FM_CLASSIFY_RESOLVE_VERB_DEFAULT}
   [ -e "$STATE/.paused-$key" ] && [ -e "$throttle" ] || return 0
   scope=$(cat "$throttle" 2>/dev/null) || return 0
@@ -1263,16 +1273,19 @@ clear_unobserved_resume_tracking() {  # <window-key> <window> <task>
   while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in *:*) ;; *) continue ;; esac
     case "$(status_line_verb "$line")" in
-      working) ;;
-      "$resolve")
-        prior=$(head -c "$size" "$statusf" 2>/dev/null | tail -n 1)
-        status_is_paused_or_captain_held "$prior" || continue
-        prior_key=$(_fm_decision_key "$prior") || continue
-        resolved_key=$(_fm_decision_key "$line") || continue
-        [ "$prior_key" = "$resolved_key" ] || continue
-        ;;
+      "$paused"|"$held") wait=$line; continue ;;
+      working) event_key=$(_fm_decision_key "$line" '') || continue ;;
+      "$resolve") event_key=$(_fm_decision_key "$line") || continue ;;
       *) continue ;;
     esac
+    if [ -n "$event_key" ]; then
+      if [ -z "$wait" ]; then
+        wait=$(head -c "$size" "$statusf" 2>/dev/null | tail -n 1)
+        status_is_paused_or_captain_held "$wait" || return 0
+      fi
+      wait_key=$(_fm_decision_key "$wait") || continue
+      [ "$event_key" = "$wait_key" ] || continue
+    fi
     task_hold_has_no_agent "$win" "$task" || clear_pause_tracking "$key"
     return 0
   done < <(tail -c "+$((10#$size + 1))" "$statusf" 2>/dev/null)

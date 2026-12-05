@@ -2443,12 +2443,13 @@ SH
   pass "herdr: a live idle second mate reuses its identity read and clears an existing loss marker"
 )
 
-test_herdr_successor_coalesces_unread_endpoint_loss() (
-  local dir state fakebin out marker pid='' target=test:w1:p2
+test_herdr_successor_repeats_endpoint_loss() (
+  local mode=$1 dir state fakebin out marker pid='' target=test:w1:p2 generation loss
   command -v jq >/dev/null 2>&1 || { echo "skip: jq is required by the Herdr adapter"; return 0; }
-  dir=$(make_case herdr-successor-loss)
+  dir=$(make_case "herdr-successor-loss-$mode")
   state="$dir/state"; fakebin="$dir/fakebin"; out="$dir/watch.out"
   marker="$state/mate.missing-endpoint"
+  loss="stale: $target (the recorded endpoint is gone for task mate)"
   trap '[ -z "$pid" ] || reap "$pid"' EXIT
   cat > "$fakebin/herdr" <<'SH'
 #!/usr/bin/env bash
@@ -2483,14 +2484,33 @@ SH
   pid=$!
   wait_for_exit "$pid" 150 || fail "the first Herdr loss did not wake the watcher"
   pid=''
-  assert_contains "$(cat "$out")" "the recorded endpoint is gone for task mate" "the first wake did not name the lost mate"
+  assert_contains "$(cat "$out")" "$loss" "the first wake did not name the lost mate"
   assert_present "$marker" "the first Herdr loss did not record a marker"
+  if [ "$mode" = presented ]; then
+    FM_STATE_OVERRIDE="$state" "$DRAIN" > "$dir/presented" 2> "$dir/drain.err" \
+      || fail "could not present the first Herdr loss"
+    assert_contains "$(cat "$dir/presented")" "$loss" "the drain did not present the first loss"
+    generation=$(sed -n 's/^WAKE_ACK_REQUIRED:.*--ack-through 1 --recovery-generation \([A-Za-z0-9._-][A-Za-z0-9._-]*\)$/\1/p' "$dir/drain.err")
+    [ -n "$generation" ] || fail "the first drain did not offer acknowledgement through sequence 1"
+  fi
 
   : > "$dir/present"
   watch_bg "$state" "$fakebin" "$out" env "FM_HOME=$dir" FM_WATCH_HANDLING_SUCCESSOR=1
   pid=$!
   wait_loss_marker absent || fail "the recovered Herdr mate did not clear the loss marker: $(cat "$out")"
   rm -f "$dir/present"
+  if [ "$mode" = presented ]; then
+    wait_for_exit "$pid" 150 || fail "the presented Herdr loss suppressed the repeat"
+    pid=''
+    assert_contains "$(cat "$out")" "$loss" "the repeat Herdr loss did not wake the successor"
+    FM_STATE_OVERRIDE="$state" "$DRAIN" --ack-through 1 --recovery-generation "$generation" \
+      || fail "could not acknowledge the first Herdr loss"
+    awk -F '\t' -v loss="$loss" 'NR == 1 && $2 == "2" && $3 == "stale" && $5 == loss { found=1 }
+      END { exit !(NR == 1 && found) }' "$state/.wake-queue" \
+      || fail "the first acknowledgement did not leave the repeat Herdr loss queued"
+    pass "acknowledging a presented Herdr loss leaves the later loss queued"
+    return 0
+  fi
   wait_loss_marker present || fail "the successor did not record the repeat loss quietly: $(cat "$out")"
   wait_poll_cycle "$state" "$pid" || fail "the unread Herdr loss was delivered again: $(cat "$out")"
   reap "$pid"; pid=''
@@ -2505,10 +2525,10 @@ SH
   rm -f "$dir/present"
   wait_for_exit "$pid" 150 || fail "a fresh loss after acknowledgement did not wake the watcher"
   pid=''
-  assert_contains "$(cat "$out")" "the recorded endpoint is gone for task mate" "the fresh wake did not name the lost mate"
+  assert_contains "$(cat "$out")" "$loss" "the fresh wake did not name the lost mate"
   [ "$(wc -l < "$state/.wake-queue")" -eq 1 ] || fail "the fresh loss did not queue exactly one wake"
   [ "$(cat "$state/.wake-queue.seq")" -eq 2 ] || fail "the fresh loss did not get a new wake sequence"
-  pass "a Pi handling successor coalesces unread Herdr losses until acknowledgement"
+  pass "a Pi handling successor coalesces unclaimed Herdr losses"
 )
 
 install_fake_experimental_backends() {  # <fakebin>
@@ -4300,9 +4320,15 @@ SH
   case "$mode" in
     working) printf 'working: the first release landed\n' >> "$statusf" ;;
     resolved) printf 'resolved: [key=release] the first release landed\n' >> "$statusf" ;;
+    resolved-replacement)
+      printf '%s\n' 'paused [key=intermediate]: waiting for validation' \
+        'resolved [key=intermediate]: validation finished' >> "$statusf"
+      ;;
     replacement)
       printf '%s\n' 'done [key=child-report]: inactive terminal child=child' \
-        'resolved [key=captain-hold-child-1]: captain hold child: accepted' >> "$statusf"
+        'working [key=other]: progress in a separate phase' \
+        'paused [key=intermediate]: waiting for validation' \
+        'resolved [key=release]: the superseded wait cleared' >> "$statusf"
       ;;
   esac
   printf 'paused: waiting for a different release\n' >> "$statusf"
@@ -6509,7 +6535,8 @@ test_missing_tmux_endpoint_surfaces_once || exit 1
 test_endpoint_loss_and_ordinary_stale_are_presented_independently || exit 1
 test_missing_secondmate_endpoint_surfaces_once || exit 1
 test_idle_herdr_secondmate_reuses_identity_read || exit 1
-test_herdr_successor_coalesces_unread_endpoint_loss || exit 1
+test_herdr_successor_repeats_endpoint_loss unclaimed || exit 1
+test_herdr_successor_repeats_endpoint_loss presented || exit 1
 test_experimental_backend_unreadable_endpoints_stay_quiet || exit 1
 test_zellij_endpoint_state_boundary || exit 1
 test_park_mark_refuses_experimental_backends || exit 1
@@ -6535,6 +6562,7 @@ test_secondmate_unpause_clears_pause_tracking
 test_zellij_secondmate_resume_restarts_pause_cadence || exit 1
 test_unobserved_resume_restarts_pause_cadence zellij resolved || exit 1
 test_unobserved_resume_restarts_pause_cadence herdr working || exit 1
+test_unobserved_resume_restarts_pause_cadence zellij resolved-replacement || exit 1
 test_unobserved_resume_restarts_pause_cadence zellij replacement || exit 1
 test_zellij_legacy_label_cannot_claim_a_scoped_title || exit 1
 test_nonterminal_stale_pause_transitions_reclassify_unchanged_hash
