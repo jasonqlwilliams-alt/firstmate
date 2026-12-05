@@ -44,8 +44,9 @@
 #   6. fleet digest   - a compact data/backlog.md identity/metadata listing,
 #                       every state/*.meta, a bounded state/*.status tail,
 #                       the away posture (state/.afk-contract and the legacy
-#                       state/.afk daemon flag), and a cheap per-task
-#                       endpoint-liveness read:
+#                       state/.afk daemon flag), and a per-task endpoint status.
+#                       See docs/watcher-continuity.md#parking-a-task-with-its-copy-retained
+#                       for the parked status.
 #                       read-only, always runs.
 #   7. network checks - a continuing session harvests the deferred result
 #                       without waiting. Startup-only runs report the
@@ -916,24 +917,28 @@ subsection "Work under way (state/*.meta)"
 META_FOUND=0
 for meta in "$STATE"/*.meta; do
   [ -f "$meta" ] || continue
+  selected_endpoint=$(fm_backend_endpoint_park_identity "$meta") || selected_endpoint=
   META_FOUND=1
-  id=$(basename "$meta" .meta)
+  id=${meta##*/}
+  id=${id%.meta}
+  window=$(fm_meta_get "$meta" window)
+  target=$(fm_backend_target_of_meta "$meta")
+  backend=$(fm_backend_of_meta "$meta")
   printf '\n--- %s ---\n' "$id"
   cat "$meta"
 
-  window=$(fm_meta_get "$meta" window)
-  target=$(fm_backend_target_of_meta "$meta")
-  if [ -n "$window" ]; then
-    backend=$(fm_backend_of_meta "$meta")
-    if FM_BACKEND_HERDR_ENDPOINT_META="$meta" fm_backend_target_exists "$backend" "${target:-$window}" "fm-$id"; then
-      printf 'endpoint: alive (backend=%s window=%s)\n' "$backend" "$window"
-    elif [ "$?" -eq 2 ] && [[ "$backend" = tmux || "$backend" = herdr ]]; then
-      printf 'endpoint: unknown (unreadable identity, backend=%s window=%s)\n' "$backend" "$window"
-    else
-      printf 'endpoint: dead (backend=%s window=%s)\n' "$backend" "$window"
-    fi
-  else
+  if [ -z "$window" ]; then
     printf 'endpoint: unknown (no window recorded)\n'
+  elif fm_backend_endpoint_parked_retained "$meta" "$STATE" "$selected_endpoint"; then
+    printf 'endpoint: parked, copy retained (backend=%s window=%s)\n' "$backend" "$window"
+  elif [ -z "$selected_endpoint" ] || [ "$(fm_backend_endpoint_park_identity "$meta")" != "$selected_endpoint" ]; then
+    printf 'endpoint: unknown (task generation changed during digest)\n'
+  elif FM_BACKEND_HERDR_ENDPOINT_META="$meta" fm_backend_target_exists "$backend" "${target:-$window}" "fm-$id"; then
+    printf 'endpoint: alive (backend=%s window=%s)\n' "$backend" "$window"
+  elif [ "$?" -eq 2 ] && [[ "$backend" = tmux || "$backend" = herdr ]]; then
+    printf 'endpoint: unknown (unreadable identity, backend=%s window=%s)\n' "$backend" "$window"
+  else
+    printf 'endpoint: dead (backend=%s window=%s)\n' "$backend" "$window"
   fi
 
   status="$STATE/$id.status"

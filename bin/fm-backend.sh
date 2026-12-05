@@ -483,12 +483,18 @@ fm_backend_endpoint_park_identity() {  # <meta-file>
 }
 
 # The header of bin/fm-park-retained.sh owns the park mark contract.
-fm_backend_endpoint_parked_retained() {  # <meta-file>
-  local meta=$1 mark incarnation recorded
+# Readers that selected an endpoint earlier can require that same identity.
+fm_backend_endpoint_parked_retained() {  # <meta-file> [<state-dir> [<selected-endpoint>]]
+  local meta=$1 state=${2:-} mark incarnation recorded
   case "$meta" in *.meta) ;; *) return 1 ;; esac
-  mark="${meta%.meta}.parked-retained"
+  mark=$meta
+  [ -z "$state" ] || mark="${state%/}/${meta##*/}"
+  mark="${mark%.meta}.parked-retained"
   [ -f "$mark" ] && [ ! -L "$mark" ] || return 1
   incarnation=$(fm_backend_endpoint_park_identity "$meta") || return 1
+  if [ "$#" -ge 3 ] && [ "$incarnation" != "$3" ]; then
+    return 1
+  fi
   recorded=$(cat "$mark" 2>/dev/null) || return 1
   [ "$recorded" = "$incarnation" ]
 }
