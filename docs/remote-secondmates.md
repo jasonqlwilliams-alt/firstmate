@@ -229,6 +229,7 @@ Restart also stops on a colonless status verb followed by well-formed structured
 **Known limits.** If a status write is interrupted and another writer completes, separates, or reorders the fragment before the restart scan, a torn receipt can look complete or a torn blocker can be skipped.
 For example, an unrelated append can supply the missing newline on an otherwise exact save receipt, allowing it to settle the request and authorize a restart.
 A colonless blocker torn inside a later metadata tag can be skipped even if it already contains a complete save tag, either at the top level or inside an unclosed group.
+Until the parser fix tracked as follow-up work lands, mates should close every header tag in a save blocker, since a `]` in the note can appear to close an open header tag, hide the save key, and let a later save receipt authorize the restart.
 A clear negative reply after a save receipt stops a local or remote restart with a message that the answer did not confirm the save.
 The first mirror recapture after losing a cursor across an upgrade can append older unindexed events after newer indexed ones, reopening a decision the newer events closed.
 Even with the cursor intact, retrying a mirror batch that stalled before an upgrade can append an already-mirrored uncorrelated decision again and reopen it once.
