@@ -185,6 +185,7 @@ sub markdown_rows {
     my (@rows, @containers, $in_row, $fence);
     local $Text::Tabs::tabstop = 4;
     my $section = '';
+    my $at_block_start = 1;
     my $date = qr/\d{4}-\d{2}-\d{2}/;
     my $dependency = qr/blocked-by:[ \t]+$task_id/;
     my $list_marker = qr/[-+*]|[0-9]{1,9}[.)]/;
@@ -222,8 +223,17 @@ sub markdown_rows {
                 last;
             }
         }
+        if ($block_line =~ /\A *\z/) {
+            $at_block_start = 1;
+        } elsif ($block_line =~ /\A {4}/ && ($at_block_start || $depth < @containers)) {
+            $at_block_start = 1;
+            next;
+        } else {
+            $at_block_start = 0;
+        }
         if ($block_line =~ /\A {0,3}(?:(`{3,}+)[^`]*|(~{3,}+).*)\z/) {
             $fence = $1 // $2;
+            $at_block_start = 1;
             $in_row = 0 unless defined $body_line;
             next;
         }

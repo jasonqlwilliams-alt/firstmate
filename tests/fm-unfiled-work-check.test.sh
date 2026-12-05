@@ -468,15 +468,17 @@ test_full_markdown_rows_leave_unrelated_alerts_enabled() {
   pass "the full Markdown title and body file their references while unrelated work ages"
 }
 
-test_fenced_examples_leave_alerts_enabled() {
+test_code_examples_leave_alerts_enabled() {
   local dir data
   dir=$(make_case fenced-markdown)
   data="$dir/home/data"
   mkdir "$data/backlog-example" "$data/default-example" "$data/configured-example" \
-    "$data/queued-after-fence" "$data/archived-after-fence" "$data/configured-filed"
+    "$data/queued-after-fence" "$data/archived-after-fence" "$data/configured-filed" "$data/indented-folder"
   touch "$data/backlog-path.md" "$data/default-path.md" "$data/configured-path.md" \
     "$data/body-example.md" "$data/after-body.md" "$data/after-default.md" "$data/after-configured.md" \
-    "$data/backlog-quoted.md" "$data/default-quoted.md" "$data/configured-quoted.md"
+    "$data/backlog-quoted.md" "$data/default-quoted.md" "$data/configured-quoted.md" \
+    "$data/backlog-indented.md" "$data/default-indented.md" "$data/configured-indented.md" \
+    "$data/deep-prose.md" "$data/after-indented-code.md"
   cat >> "$data/backlog.md" <<'MD'
 ## Queued
 
@@ -505,6 +507,14 @@ test_fenced_examples_leave_alerts_enabled() {
       > > See [the quoted example](data/backlog-quoted.md).
       > > ~~~
   See [a filed report](data/after-body.md).
+      This paragraph continues with [a filed report](data/deep-prose.md).
+
+      ~~~sh
+      cat data/backlog-indented.md
+      ~~~
+
+      cat data/indented-folder/report.md
+  See [a filed report](data/after-indented-code.md).
 MD
   cat >> "$data/done-archive.md" <<'MD'
  ~~~markdown
@@ -515,6 +525,9 @@ MD
   1. > ```
      > See data/default-quoted.md.
   See data/after-default.md.
+  > Shell example:
+  >
+  >     cat data/default-indented.md
 MD
   printf '[markdown]\narchive = "data/history.md"\n' > "$dir/home/.tasks.toml"
   cat > "$data/history.md" <<'MD'
@@ -523,15 +536,18 @@ MD
   > + ~~~
   >   See `data/configured-quoted.md`.
   > See [a filed report](data/after-configured.md).
+
+		cat data/configured-indented.md
 ```
 - [x] configured-example - See `data/configured-path.md`.
 MD
   stop_silently "$dir" "$NOW"
   stop_silently "$dir" "$DUE"
-  assert_alerts "$dir" 10 data/backlog-example data/backlog-path.md data/body-example.md \
+  assert_alerts "$dir" 14 data/backlog-example data/backlog-path.md data/body-example.md \
     data/default-example data/default-path.md data/configured-example data/configured-path.md \
-    data/backlog-quoted.md data/default-quoted.md data/configured-quoted.md
-  pass "fenced examples in the backlog and archives cannot file work"
+    data/backlog-quoted.md data/default-quoted.md data/configured-quoted.md \
+    data/backlog-indented.md data/indented-folder data/default-indented.md data/configured-indented.md
+  pass "fenced and indented code in the backlog and archives cannot file work"
 }
 
 test_long_artifact_names_leave_alerts_enabled() {
@@ -1092,7 +1108,7 @@ test_configured_home_alias_resolves_filing_evidence nested
 test_indeterminate_archive_logs_diagnostic
 test_filing_and_disappearance_retire_seen_record
 test_full_markdown_rows_leave_unrelated_alerts_enabled
-test_fenced_examples_leave_alerts_enabled
+test_code_examples_leave_alerts_enabled
 test_long_artifact_names_leave_alerts_enabled
 if [ "$(uname -s)" = Linux ]; then
   test_non_utf8_artifact_names_leave_alerts_enabled
