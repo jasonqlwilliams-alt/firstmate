@@ -1639,6 +1639,25 @@ test_negative_or_unclear_reply_vetoes_save_receipt() {
   pass "a negative or unclear correction vetoes an earlier save receipt"
 }
 
+test_ideographic_space_correction_vetoes_save_receipt() {
+  local utf8_locale space=$'\343\200\200'
+  while IFS= read -r utf8_locale; do
+    if (export LC_ALL="$utf8_locale"; [[ "$space" == [[:space:]] ]]); then
+      LC_ALL="$utf8_locale" assert_persist_answer_stops_local blocked \
+        "$space[<corr>] one record was never written" \
+        'it answered that its open work is not saved' 'a correction after an ideographic space' \
+        with-receipt blocked
+      LC_ALL="$utf8_locale" assert_persist_answer_stops_local blocked \
+        'one record was never written' \
+        'it answered that its open work is not saved' 'a bare header key surrounded by ideographic spaces' \
+        with-receipt "blocked$space<corr>$space[key=save]"
+      pass "ideographic spaces separate correlation keys in the status grammar"
+      return 0
+    fi
+  done < <(locale -a)
+  printf 'ok - no locale classifies ideographic space as whitespace # SKIP\n'
+}
+
 test_non_utf8_correction_vetoes_save_receipt() {
   local utf8_locale
   utf8_locale=$(locale -a | awk 'tolower($0) ~ /utf-?8$/ { print; exit }')
@@ -1823,6 +1842,7 @@ test_same_size_remote_reply_releases_next_poll
 test_save_reason_is_terminal_safe
 test_negative_or_unclear_reply_vetoes_save_receipt
 test_non_utf8_correction_vetoes_save_receipt
+test_ideographic_space_correction_vetoes_save_receipt
 test_incomplete_save_evidence_stops_restart
 test_unrelated_headers_do_not_veto_save_receipt
 test_operator_close_does_not_count_as_a_save_reply

@@ -134,7 +134,8 @@ _FM_PENDING_REPLY_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd 2>/dev/n
 
 FM_PENDING_REPLY_SCHEMA='fm-pending-reply.v2'
 FM_PENDING_REPLY_LEGACY_SCHEMA='fm-pending-reply.v1'
-FM_PENDING_REPLY_CORR_RE='corr=[A-Fa-f0-9]{16}'
+# List ASCII hex digits explicitly because collation can broaden ranges.
+FM_PENDING_REPLY_CORR_RE='corr=[0123456789ABCDEFabcdef]{16}'
 FM_PENDING_REPLY_GRACE_DEFAULT=120
 # Version of the matching rules included in the parent scan signature.
 FM_PENDING_REPLY_SETTLE_RULES=2
@@ -251,6 +252,7 @@ fm_pending_reply_extract_corr() {  # <text>
 
 _fm_pending_reply_skip_brackets() {  # <text starting with [> <result-var>
   local bracket_tail=${1:1} depth=1 bracket_text_re='^[^][]+'
+  local LC_ALL=C  # Scan bracket contents bytewise, including invalid UTF-8.
   while [ -n "$bracket_tail" ]; do
     case "$bracket_tail" in
       \[*) depth=$((depth + 1)); bracket_tail=${bracket_tail:1} ;;
@@ -274,7 +276,6 @@ _fm_pending_reply_skip_brackets() {  # <text starting with [> <result-var>
 
 _fm_pending_reply_collect_header_corrs() {  # <header> <result-var>
   local rest=" $1" part collected='' rc=0
-  local LC_ALL=C
   local tag_re="^\[($FM_PENDING_REPLY_CORR_RE)\]"
   local bare_re="[[:space:]]($FM_PENDING_REPLY_CORR_RE)([[:space:]]|$)"
   while [ -n "$rest" ]; do
@@ -305,34 +306,48 @@ fm_pending_reply_line_has_conflicting_header_corr() {  # <line> <corr_id>
   [[ "${header_corrs//"$target"/}" == *[![:space:]]* ]]
 }
 
+# Bookkeeping can contain quoted request text. Its exact operator close is
+# handled separately by fm_pending_reply_line_closes_decision.
+_fm_pending_reply_line_is_bookkeeping() {  # <line>
+  case "$1" in *pending-reply-*:*) ;; *) return 1 ;; esac
+  case "$(status_line_verb "$1")" in
+    resolved) [[ "$(status_line_note "$1")" == pending-reply-resolved:* ]] ;;
+    blocked) _fm_is_pending_reply_escalation_note "$(status_line_note "$1")" ;;
+    *) return 1 ;;
+  esac
+}
+
 # Print the line's own id as written, or nothing.
 fm_pending_reply_line_own_corr() {  # <line> <request-schema>
   local line=$1 schema=$2 header header_corrs rest part note token own='' complete_header=1
   local legacy_text=''
-  local LC_ALL=C
   local tag_re="^\[($FM_PENDING_REPLY_CORR_RE)\]"
   local note_re="^(\[($FM_PENDING_REPLY_CORR_RE)\]|($FM_PENDING_REPLY_CORR_RE))([[:space:]]|:|$)"
   local metadata_re='^\[[[:alpha:]_][[:alnum:]_.-]*='
   local legacy_re="(^|[^[:alnum:]_])($FM_PENDING_REPLY_CORR_RE)([^[:alnum:]_]|$)"
   case "$line" in *corr=*) ;; *) return 0 ;; esac
+  _fm_pending_reply_line_is_bookkeeping "$line" && return 0
   status_line_header "$line" header
-  _fm_pending_reply_collect_header_corrs "$header" header_corrs || complete_header=0
-  if [ -n "$header_corrs" ]; then
-    own=${header_corrs%% *}
-    [[ "${header_corrs//"$own"/}" != *[![:space:]]* ]] || return 0
-    printf '%s\n' "${own#corr=}"
-    return 0
-  fi
-  if [ "$complete_header" -eq 1 ] && [ "$header" != "$line" ]; then
-    note=$(status_line_note "$line")
-    if [[ "$note" =~ $note_re ]]; then
-      token="${BASH_REMATCH[2]}${BASH_REMATCH[3]}"
-      printf '%s\n' "${token#corr=}"
+  if [ "$header" != "$line" ]; then
+    _fm_pending_reply_collect_header_corrs "$header" header_corrs || complete_header=0
+    if [ -n "$header_corrs" ]; then
+      own=${header_corrs%% *}
+      [[ "${header_corrs//"$own"/}" != *[![:space:]]* ]] || return 0
+      printf '%s\n' "${own#corr=}"
       return 0
+    fi
+    if [ "$complete_header" -eq 1 ]; then
+      note=$(status_line_note "$line")
+      if [[ "$note" =~ $note_re ]]; then
+        token="${BASH_REMATCH[2]}${BASH_REMATCH[3]}"
+        printf '%s\n' "${token#corr=}"
+        return 0
+      fi
     fi
   fi
   [ "$schema" = "$FM_PENDING_REPLY_LEGACY_SCHEMA" ] || return 0
 
+  local LC_ALL=C  # Keep the previous schema's prose matching bytewise.
   rest=$line
   while [[ "$rest" == *\[* ]]; do
     part=${rest%%\[*}
@@ -755,14 +770,9 @@ fm_pending_reply_discard_undelivered() {  # <state-dir> <corr_id>
 # 0 if a status line is a correlated acknowledgement for <corr_id>.
 # Accepts short status replies and status lines that point at a document.
 # Only the line's own correlation key counts (fm_pending_reply_line_own_corr).
-# The parent's own pending-reply-missed escalation line must not self-resolve:
-# it names the request with pending-reply-id= rather than corr=.
 fm_pending_reply_line_resolves() {  # <line> <corr_id> <request-schema>
   local line=$1 corr=$2 schema=$3
   [ -n "$line" ] && [ -n "$corr" ] || return 1
-  case "$line" in
-    *pending-reply-missed*) return 1 ;;
-  esac
   fm_pending_reply_line_is_for "$line" "$corr" "$schema"
 }
 

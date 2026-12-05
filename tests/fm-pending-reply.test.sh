@@ -804,6 +804,7 @@ test_mentioned_corr_does_not_settle_another_request() {
     printf 'done [key=audit]: [key=save] [corr=%s] is still blocked; audit complete\n' "$b"
     printf 'working: corr=%s queued behind corr=%s\n' "$a" "$b"
     printf 'done [key=audit]: see corr=%s and [corr=%s]\n' "$a" "$b"
+    printf 'Audit complete, save request corr=%s is still writing\n' "$b"
   } >> "$state/hibit.status"
   if fm_pending_reply_try_resolve "$state" "$b"; then
     fail "a reply to another request that mentions B must not settle B"
@@ -816,6 +817,8 @@ test_mentioned_corr_does_not_settle_another_request() {
   printf 'done [key=audit]: stranded audit complete; save request corr=%s is still writing\n' \
     "$b" >> "$sm_home/state/hibit.status"
   printf 'done [key=audit]: [key=save] [corr=%s] is still blocked; stranded audit complete\n' \
+    "$b" >> "$sm_home/state/hibit.status"
+  printf 'Audit complete, save request corr=%s is still writing\n' \
     "$b" >> "$sm_home/state/hibit.status"
   fm_pending_reply_detect_wrong_home "$state" "$b" "$sm_home" || fail "wrong-home scan failed"
   rec=$(fm_pending_reply_path "$state" "$b")
@@ -1670,11 +1673,15 @@ test_operator_resolve_key_close_retires_escalated_record() {
     || fail "precondition: the second missed request should escalate"
   rec=$(fm_pending_reply_path "$state" "$corr")
   other_rec=$(fm_pending_reply_path "$state" "$other")
+  fm_pending_reply_set "$rec" schema fm-pending-reply.v1 \
+    || fail "precondition: the operator-closed request must use the previous schema"
+  fm_pending_reply_set "$other_rec" schema fm-pending-reply.v1 \
+    || fail "precondition: the unanswered request must use the previous schema"
   unset FM_PENDING_REPLY_NOW
 
-  # The live shape: one escalation line, then firstmate's own operator close.
+  # The operator closes one escalation while mentioning the other request.
   run_send "$fb" "$home" "$log" hibit --resolve-key "pending-reply-$corr" \
-    "Resolved by firstmate: nothing further is needed"; rc=$?
+    "Closed the audit. Save request corr=$other is still writing."; rc=$?
   expect_code 0 "$rc" "the operator close should succeed"
   grep -F "resolved [key=pending-reply-$corr]: pending-reply-resolved: task=hibit pending-reply-id=$corr via=operator-resolve-key" \
     "$state/hibit.status" >/dev/null \
@@ -1684,19 +1691,19 @@ test_operator_resolve_key_close_retires_escalated_record() {
   fi
 
   lines_before=$(grep -c '' "$state/hibit.status")
-  watcher_scan "$fb" "$state"
+  watcher_scan "$fb" "$state" || fail "watcher scan failed"
   [ "$(phase_of "$state" "$corr")" = resolved ] \
     || fail "the operator close should retire its escalated record, got $(phase_of "$state" "$corr")"
   [ "$(fm_pending_reply_get "$rec" resolved_via)" = operator ] \
     || fail "resolved_via should record the operator close, got '$(fm_pending_reply_get "$rec" resolved_via)'"
   [ -n "$(fm_pending_reply_get "$rec" escalation_closed_epoch)" ] \
     || fail "the already-closed escalation should be recorded as closed"
-  [ "$(grep -c '' "$state/hibit.status")" = "$lines_before" ] \
-    || fail "retiring an operator-closed record must not append a second close:"$'\n'"$(cat "$state/hibit.status")"
   [ "$(phase_of "$state" "$other")" = escalated ] \
     || fail "a close for another request must not retire this one, got $(phase_of "$state" "$other")"
   [ -z "$(fm_pending_reply_get "$other_rec" resolved_epoch)" ] \
     || fail "the unrelated escalated record must stay unresolved"
+  [ "$(grep -c '' "$state/hibit.status")" = "$lines_before" ] \
+    || fail "retiring an operator-closed record must not append a second close:"$'\n'"$(cat "$state/hibit.status")"
   # The operator's answer is itself a reply-bearing request with its own record,
   # so only these two requests' decisions are asserted here.
   open=$(status_open_decisions "$state/hibit.status" | cut -f1)
