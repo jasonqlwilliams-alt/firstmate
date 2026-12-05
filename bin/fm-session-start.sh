@@ -8,8 +8,8 @@
 # data/captain.md, data/captain-shared.md, data/learnings.md, then run
 # fm-lock.sh, fm-wake-drain.sh, then read data/backlog.md, every state/*.meta,
 # and every state/*.status.
-# Every one of those reads is UNCONDITIONAL at every session start, so they
-# belong in a script, not in N agent turns.
+# The digest centralizes those reads and gates mutating steps on verified
+# session ownership.
 #
 # COMPOSITION, NOT DUPLICATION: this script calls fm-lock.sh, fm-bootstrap.sh,
 # fm-wake-drain.sh, and fm-startup-network.sh as real subprocesses and prints
@@ -49,8 +49,10 @@
 #                       for the parked status.
 #                       read-only, always runs.
 #   7. network checks - a continuing session harvests the deferred result
-#                       without waiting. Startup-only runs report the
-#                       foreground attempt after the local digest.
+#                       without waiting. Read-only runs report the skip here.
+#                       A startup-only run with a verified lock prints this
+#                       section after CONTEXT and NEXT STEP, once local startup
+#                       succeeds and while the temporary owner still holds the lock.
 #   8. context digest - data/projects.md, data/secondmates.md, data/captain.md,
 #                       data/captain-shared.md, data/learnings.md, plus one
 #                       SYSTEM_STATE pointer line (not the card body):
@@ -78,9 +80,9 @@
 # that stage and its safety argument;
 # bin/fm-bootstrap.sh and bin/fm-inactive-reconcile.sh remain the owners of the
 # work itself and still run it.
-# The digest is therefore composed from bounded local reads and local
-# subprocesses only, while slow network or inactive-state reconciliation delays
-# a reported check rather than startup.
+# The runtime bound covers the local digest as a whole. Individual local reads
+# can still block, while slow network or inactive-state reconciliation delays
+# a reported check in a continuing session.
 # What this deliberately trades: on a slow network the digest prints "IN
 # PROGRESS" and names exactly which checks are not yet confirmed, instead of
 # waiting for them. It never reports an unconfirmed check as passed.

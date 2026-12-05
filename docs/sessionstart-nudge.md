@@ -16,6 +16,11 @@ An agent can defer an instruction, including when a first-command skill has its 
 Running the digest through the native adapter removes that discretion, so even a session whose first command is a skill has already taken the helm.
 The nudge tier remains the floor for harnesses that cannot carry hook stdout into model context, and it is never a second contract: both tiers end in the same `bin/fm-session-start.sh`.
 
+## Startup digest
+
+The [`bin/fm-session-start.sh`](../bin/fm-session-start.sh) header owns digest composition, contents, and ordering.
+See [`bin/fm-wake-drain.sh`](../bin/fm-wake-drain.sh) for the drain's printed sections and [`bin/fm-bootstrap.sh`](../bin/fm-bootstrap.sh) for bootstrap diagnostics and sweeps.
+
 ## Source routing
 
 `bin/fm-sessionstart-run.sh` is the single owner of what a session-open source means, so no harness matcher string has to encode that policy.
