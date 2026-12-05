@@ -41,7 +41,7 @@ cleanup_all() {
 # A `tmux` shim on PATH that transparently redirects every call to the private
 # socket, so bin/backends/tmux.sh's bare `tmux ...` invocations never touch the
 # host's real sessions.
-SHIM_DIR=$(mktemp -d "${TMPDIR:-/tmp}/fm-backend-smoke.XXXXXX")
+SHIM_DIR=$(mktemp -d /tmp/fm-tmux.XXXXXX) || fail "could not create a private tmux directory"
 export FM_TEST_TMUX_SOCKET="$SHIM_DIR/main"
 cat > "$SHIM_DIR/tmux" <<SH
 #!/usr/bin/env bash

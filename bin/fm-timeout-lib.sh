@@ -198,11 +198,15 @@ fm_run_startup_interruptible() {
 # created. With --deadline-only, a command that exits normally without timing
 # out leaves its session alone. A caller holding a mutex across this call
 # therefore outlives every timed-out descendant.
-fm_run_startup_deadline() {  # [--deadline-only] <seconds> <command...>; called as a background job
-  local scope=startup scanner python=
+fm_run_startup_deadline() {  # [--deadline-only] [--network-budget seconds] <seconds> <command...>
+  local scope=startup scanner python= network_budget=
   if [ "$1" = --deadline-only ]; then
     scope=deadline
     shift
+  fi
+  if [ "$1" = --network-budget ]; then
+    network_budget=$2
+    shift 2
   fi
   scanner=$(type -P ps) || {
     printf 'NETWORK_CHECKS: startup process scanner ps is unavailable\n' >&2
@@ -219,7 +223,7 @@ fm_run_startup_deadline() {  # [--deadline-only] <seconds> <command...>; called 
   exec node -e '
     const { execFileSync, spawn } = require("node:child_process");
     const { writeFileSync } = require("node:fs");
-    const [scope, seconds, scanner, python, command, ...args] = process.argv.slice(1);
+    const [scope, seconds, networkBudget, scanner, python, command, ...args] = process.argv.slice(1);
     const diagnostic = process.env.FM_STARTUP_REAP_DIAGNOSTIC;
     const env = { ...process.env };
     delete env.FM_STARTUP_REAP_DIAGNOSTIC;
@@ -280,15 +284,27 @@ for row in rows.splitlines():
     child = spawn(command, args, {
       detached: true,
       env,
-      stdio: "inherit",
+      stdio: networkBudget ? ["inherit", "inherit", "inherit", "pipe"] : "inherit",
     });
+    const expiresAt = performance.now() + Number(seconds) * 1000;
     deadline = setTimeout(() => stop(124), Number(seconds) * 1000);
+    const networkStart = child.stdio[3];
+    networkStart?.on("error", () => stop(1));
+    networkStart?.once("data", () => {
+      networkStart.destroy();
+      if (reaping) return;
+      clearTimeout(deadline);
+      deadline = setTimeout(() => stop(124),
+        Math.min(Number(networkBudget) * 1000, expiresAt - performance.now()));
+    });
     child.once("error", (error) => {
       clearTimeout(deadline);
+      networkStart?.destroy();
       console.error(error.message);
       process.exitCode = interrupted ?? 127;
     });
     child.once("exit", (code, exitSignal) => {
+      networkStart?.destroy();
       if (scope === "deadline" && interrupted === undefined && exitSignal === null
           && code !== 124 && code !== cloneRefreshTimedOut) {
         clearTimeout(deadline);
@@ -303,16 +319,26 @@ for row in rows.splitlines():
       if (reaping) return;
       reaping = true;
       clearTimeout(deadline);
-      let killAfter;
-      let holdReported = false;
+      networkStart?.destroy();
+      const grace = 2000;
+      const termUntil = new Map();
+      let firstGraceEnds, holdReason;
       function reportHold(reason) {
-        if (holdReported) return;
-        holdReported = true;
+        if (holdReason) return;
+        holdReason = reason;
         const message = `NETWORK_CHECKS: startup cleanup unproven, claim held (${reason}). If the claim persists, restart the host before starting this home again.`;
         if (diagnostic) {
           try { writeFileSync(diagnostic, message + "\n", { flag: "wx" }); } catch {}
         }
-        console.error(message);
+      }
+      function stopGroup(group, now) {
+        const until = termUntil.get(group);
+        if (until === undefined) {
+          signalGroup(group, "SIGTERM");
+          termUntil.set(group, now + grace);
+        } else if (now >= until) {
+          signalGroup(group, "SIGKILL");
+        }
       }
       function reap() {
         let groups;
@@ -321,23 +347,24 @@ for row in rows.splitlines():
         } catch (error) {
           reportHold(`process scan: ${error.code ?? error.status ?? "error"}`);
           if (child.exitCode === null && child.signalCode === null) {
-            if (killAfter === undefined) signalGroup(session, "SIGTERM");
-            else if (performance.now() >= killAfter) signalGroup(session, "SIGKILL");
+            stopGroup(session, performance.now());
           }
         }
         if (groups?.size === 0) {
+          if (holdReason) {
+            console.error(`NETWORK_CHECKS: startup cleanup confirmed after a temporary scan failure (${holdReason}).`);
+          }
           const code = child.exitCode;
           process.exitCode = interrupted ?? (code === cloneRefreshTimedOut ? 0 : code)
             ?? (child.signalCode === "SIGKILL" ? 137 : 143);
           return;
         }
-        if (killAfter === undefined) {
-          for (const group of groups ?? []) signalGroup(group, "SIGTERM");
-          killAfter = performance.now() + 2000;
-        } else if (performance.now() >= killAfter) {
-          for (const group of groups ?? []) signalGroup(group, "SIGKILL");
+        const now = performance.now();
+        for (const group of groups ?? []) {
+          if (firstGraceEnds === undefined || now >= firstGraceEnds) stopGroup(group, now);
         }
-        if (performance.now() < killAfter + 3000) {
+        firstGraceEnds ??= now + grace;
+        if (now < firstGraceEnds + 3000) {
           setTimeout(reap, groups ? 20 : 100);
         } else {
           reportHold("process groups still running");
@@ -346,7 +373,7 @@ for row in rows.splitlines():
       }
       reap();
     }
-  ' -- "$scope" "$1" "$scanner" "$python" "${@:2}"
+  ' -- "$scope" "$1" "$network_budget" "$scanner" "$python" "${@:2}"
 }
 
 fm_run_timed() {  # [--kill | --wait-on-term] <seconds> <command...>

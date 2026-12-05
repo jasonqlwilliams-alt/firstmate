@@ -1207,7 +1207,7 @@ assert_watcher_waits_for_shutdown_proof() {
 
 test_unbound_watch_arm_holds_claim_until_confirmed() {
   local mode=${1:-confirm} confirm_timeout=10 rc=0 expected_rc=1
-  local home fakebin real_ln real_mv real_touch real_stat arm launcher paused_watcher i state
+  local home fakebin real_ln real_mv real_touch real_stat arm launcher paused_watcher i state predecessor=
   home=$(launch_owner_home "watch-arm-$mode")
   case "$mode" in timeout|overdue) confirm_timeout=1 ;; esac
   fakebin=$(fm_fakebin "$home")
@@ -1228,6 +1228,7 @@ case "${0##*/}:${!#}" in
   stat:"$FM_HOME/state/home-summary.json")
     [ ! -e "$FM_HOME/downtime-case" ] || : > "$FM_HOME/periodic-polling"
     phase=
+    [ ! -e "$FM_HOME/block-periodic" ] || phase=periodic
     ;;
   *) phase= ;;
 esac
@@ -1269,6 +1270,11 @@ SH
   touch "$home/state/home-summary.json"
   printf 'predecessor beacon\n' > "$home/state/.last-watcher-beat"
   case "$mode" in
+    handling-queued)
+      predecessor=$$
+      printf 'pending:downtime:fixture\n' > "$home/state/.watcher-down"
+      : > "$home/block-periodic"
+      ;;
     downtime|queued|late-queued)
       [ "$mode" = late-queued ] || printf 'pending:downtime:fixture\n' > "$home/state/.watcher-down"
       if [ "$mode" = queued ]; then
@@ -1304,6 +1310,7 @@ SH
   fi
   PATH="$fakebin:$PATH" FM_REAL_LN="$real_ln" FM_REAL_MV="$real_mv" FM_REAL_TOUCH="$real_touch" FM_REAL_STAT="$real_stat" \
     FM_HOME="$home" FM_ARM_CONFIRM_TIMEOUT="$confirm_timeout" \
+    FM_WATCH_PREDECESSOR_ARM_PID="$predecessor" \
     FM_POLL=1 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
     "$ROOT/bin/fm-watch-arm.sh" > "$home/arm.out" 2>&1 &
   arm=$!
@@ -1321,7 +1328,7 @@ SH
   launcher=$!
   OWNER_RECORD_PIDS="${OWNER_RECORD_PIDS:-} $launcher"
   owner_fixture_wait "$home/launch-entered"
-  if [ "$mode" != confirm ] && [ ! -e "$home/downtime-case" ]; then
+  if [ "$mode" != confirm ] && [ "$mode" != handling-queued ] && [ ! -e "$home/downtime-case" ]; then
     if [ "$mode" = stopped ]; then
       paused_watcher=$(cat "$home/initializing-watcher-pid")
       OWNER_RECORD_STOPPED_PID=$paused_watcher
@@ -1368,7 +1375,7 @@ SH
     assert_absent "$home/state/.lock" "a launch published using the predecessor's beacon"
     sleep 0.05
   done
-  if [ "$mode" = late-queued ]; then
+  if [ "$mode" = late-queued ] || [ "$mode" = handling-queued ]; then
     FM_HOME="$home" bash -ec '. "$1/fm-wake-lib.sh"; fm_wake_append check procevent:fixture:result "check: fixture result"' _ "$ROOT/bin" \
       || fail 'could not queue a process-event result before readiness'
   fi
@@ -1398,6 +1405,18 @@ SH
     sleep 0.05
   done
   grep -q '^watcher: started pid=' "$home/arm.out" || fail "arm did not confirm its watcher: $(cat "$home/arm.out")"
+  if [ "$mode" = handling-queued ]; then
+    owner_fixture_wait "$home/watcher-periodic"
+    assert_grep 'recovery-generation=fixture' "$home/arm.out" 'the arm did not report a ready handling successor'
+    assert_absent "$home/state/.watch-deliveries.log" 'the handling successor delivered before its first poll'
+    : > "$home/allow-periodic"
+    owner_fixture_wait_for_exit "$arm"
+    wait "$arm" || fail 'the handling successor did not deliver its queued result'
+    assert_grep 'check: process-event result captured: procevent:fixture:result' "$home/arm.out" \
+      'the handling successor lost the queued process-event result'
+    pass 'session lock: a handling successor confirms readiness before delivering queued process events'
+    return
+  fi
   : > "$home/fail-periodic-beacon"
   for i in $(seq 1 100); do
     if [ -f "$home/failed-periodic-touches" ] && [ "$(wc -l < "$home/failed-periodic-touches")" -ge 2 ]; then break; fi
@@ -1444,7 +1463,7 @@ test_failed_watcher_lock_cannot_confirm_old_beacon() {
 case "${1:-}" in
   "$FM_HOME/state/.watch.lock/pid-identity"|"$FM_TEST_WATCH_RECORD/pid-identity")
     "$FM_TEST_REAL_CAT" "$@" || exit $?
-    if [ "$FM_TEST_WATCH_CONSUMER" = expired ]; then
+    if [[ "$FM_TEST_WATCH_CONSUMER" = *expired ]]; then
       touch -t 200001010000 "$FM_HOME/state/.last-watcher-beat"
     else
       rm -f "$FM_HOME/state/.watch.lock" "$FM_TEST_WATCH_RECORD/starting"
@@ -1461,8 +1480,9 @@ if [ "$FM_TEST_WATCH_CONSUMER" = handling-commit ] && [ "${!#}" = "$FM_HOME/stat
 fi
 SH
   chmod +x "$fakebin/cat" "$fakebin/ln"
-  for consumer in health handling handling-commit expired; do
+  for consumer in health handling handling-commit expired handling-expired; do
     case "$consumer" in health|handling) : > "$record/starting" ;; esac
+    touch "$home/state/.last-watcher-beat"
     ln -s "$record" "$home/state/.watch.lock"
     rc=0
     PATH="$fakebin:$PATH" FM_HOME="$home" FM_TEST_WATCH_RECORD="$record" FM_TEST_REAL_CAT="$real_cat" \
@@ -1474,8 +1494,9 @@ SH
         esac
       ' _ "$consumer" "$ROOT/bin" "$watcher" || rc=$?
     [ "$rc" -eq 1 ] || fail "$consumer accepted stale watcher readiness"
-    if [ "$consumer" = expired ]; then
+    if [[ "$consumer" = *expired ]]; then
       [ -L "$home/state/.watch.lock" ] || fail "expiry also removed the fixture watcher lock"
+      rm "$home/state/.watch.lock"
     else
       [ ! -L "$home/state/.watch.lock" ] || fail "$consumer did not exercise watcher lock removal during confirmation"
     fi
@@ -1870,6 +1891,7 @@ if command -v node >/dev/null 2>&1 && [ "$(uname -s)" = Linux ]; then
   test_unbound_watch_arm_holds_claim_until_confirmed downtime
   test_unbound_watch_arm_holds_claim_until_confirmed queued
   test_unbound_watch_arm_holds_claim_until_confirmed late-queued
+  test_unbound_watch_arm_holds_claim_until_confirmed handling-queued
   test_away_watcher_holds_claim_across_owner_exit before
   test_away_watcher_holds_claim_across_owner_exit during
   test_failed_watcher_lock_cannot_confirm_old_beacon

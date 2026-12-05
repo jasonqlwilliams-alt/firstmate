@@ -180,7 +180,7 @@ Enable one home at a time; each secondmate home has its own setting.
 2. Stop any independently running supervision for the home through its normal owner path and confirm it has exited.
    This includes a legacy away daemon started by `bin/fm-afk-start.sh`, which is stopped through `bin/fm-afk-launch.sh stop`.
 3. Bring the stopped home to a build that contains the guarantees above, including its startup and watcher scripts, hook registrations, and harness extensions. Write `launch-v1` to `config/session-lock-owner`.
-4. Start the session through its adapter and run session start.
+4. Start the session through its adapter and confirm the startup digest is present. Run `bin/fm-session-start.sh` from that session only if the adapter did not produce the digest.
    The digest must show `lock acquired: launch pid` for a launcher-bound session or `lock acquired: native pid` when the adapter binds from the continuing engine.
    Run `bin/fm-lock.sh verify` from that session and confirm it prints a 64-character generation.
 5. If verification fails, stop the session and resolve the failure before any other session starts.

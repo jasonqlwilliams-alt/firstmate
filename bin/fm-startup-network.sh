@@ -466,9 +466,11 @@ run_home_summary() {
     printf 'HOME_SUMMARY: deferred publication failed; the prior ledger is retained; see the producer diagnostic above\n'
 }
 
-run_network_bootstrap() {  # <lock-pid> <sweep-budget>
+run_network_bootstrap() {  # <lock-pid> [legacy-sweep-budget]
+  local -a runner=()
+  [ "$#" -ne 2 ] || runner=(fm_run_timed "$2")
   # shellcheck disable=SC2016
-  fm_run_timed "$2" env FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
+  ${runner[@]+"${runner[@]}"} env FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
     FM_BOOTSTRAP_NETWORK=only FM_BOOTSTRAP_NETWORK_LOCK_PID="$1" bash -c '
     if [ -n "${FM_BOOTSTRAP_NETWORK_LOCK_GEN:-}" ]; then
       . "$1/fm-session-lock-record-lib.sh"
@@ -522,8 +524,8 @@ run_sweeps() {  # <lock-pid> <owner-generation> <sweep-budget>
   fm_session_network_worker_owns_claim "$STATE" || return 75
   claim_owner=$(fm_lock_link_owner "$claim") || return 75
   FM_STARTUP_REAP_DIAGNOSTIC="$claim_owner/reap-error" \
-    fm_run_startup_interruptible fm_run_startup_deadline ${reap_mode[@]+"${reap_mode[@]}"} "$deadline" \
-      "$SCRIPT_DIR/fm-startup-network.sh" _checks "$lock_pid" "$budget"
+    fm_run_startup_interruptible fm_run_startup_deadline ${reap_mode[@]+"${reap_mode[@]}"} \
+      --network-budget "$budget" "$deadline" "$SCRIPT_DIR/fm-startup-network.sh" _checks "$lock_pid"
 }
 
 cmd_run() {  # <locked> <lock-pid> <network-generation> <owner-generation>
@@ -821,8 +823,10 @@ case "$MODE" in
     exit $?
     ;;
   _checks)
-    [ "$#" -eq 2 ] && fm_session_network_worker_owns_claim "$STATE" || exit 75
-    run_home_summary
+    [ "$#" -eq 1 ] && fm_session_network_worker_owns_claim "$STATE" || exit 75
+    run_home_summary 3>&-
+    printf '\n' >&3 || exit 1
+    exec 3>&-
     run_network_bootstrap "$@"
     exit $?
     ;;

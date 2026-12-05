@@ -1368,7 +1368,7 @@ test_startup_only_group_timeout_preserves_claim() {
 # claim can be reclaimed. Recovered terminal servers survive sweep cleanup.
 test_continuing_sweep_cannot_outlive_its_claim() {
   local rec home root log daemon daemon_state deadline summary_sleep summary_limit clone object i budget began elapsed herdr_pid_file
-  local scan_failure claim_owner command output rc attempts contender failure base_home attempts_file reason survivor
+  local scan_failure claim_owner command output rc attempts contender failure base_home attempts_file reason survivor rollback
   local cases=(inner outer fleet)
   rec=$(new_world continuing-sweep-claim)
   IFS='|' read -r home root log <<< "$rec"
@@ -1394,6 +1394,11 @@ SH
   cat > "$home/hold-maintenance" <<'SH'
 #!/bin/sh
 [ -z "${FM_TEST_SWEEP_SURVIVOR:-}" ] || trap '' TERM
+if [ "${FM_TEST_SWEEP_ROLLBACK:-0}" = 1 ]; then
+  trap 'sleep 0.2; : > "$FM_HOME/refresh-rollback"; exit 0' TERM
+  printf '%s\n' "$$" > "$FM_HOME/refresh-pid"
+  while :; do sleep 1; done
+fi
 printf '%s\n' "$$" > "$FM_HOME/refresh-pid"
 exec sleep 30
 SH
@@ -1438,6 +1443,9 @@ if [ -n "${FM_FAKE_HERDR_PID_FILE:-}" ]; then
     FM_HOME="$FM_HOME/secondmate" PATH="${0%/*}:$PATH" fm_backend_herdr_server_ensure sweep-fixture || exit 1
 fi
 if [ "${FM_BOOTSTRAP_NETWORK:-}" = only ] && [ -n "${FM_FAKE_CLONE_REFRESH:-}" ]; then
+  if [ "${FM_TEST_SWEEP_ROLLBACK:-0}" = 1 ]; then
+    trap 'sleep 0.2; : > "$FM_HOME/bootstrap-rollback"; exit 0' TERM
+  fi
   set -m
   if [ "$FM_FAKE_CLONE_REFRESH" = group ]; then
     "$FM_HOME/hold-maintenance" &
@@ -1510,8 +1518,10 @@ JS
     budget=4
     herdr_pid_file=
     scan_failure=
+    rollback=0
     if [ "$deadline" = inner ]; then
       scan_failure="$home/sweep-scan-failed"
+      rollback=1
     fi
     if [ "$deadline" = outer ]; then
       summary_sleep=8
@@ -1549,6 +1559,7 @@ JS
     FM_HOME="$home" FM_ROOT_OVERRIDE="$root" FM_STARTUP_NETWORK_TIMEOUT="$budget" FM_HOME_SUMMARY_TIMEOUT="$summary_limit" \
       FM_TEST_REPO_ROOT="$ROOT" FM_FAKE_HERDR_PID_FILE="$herdr_pid_file" \
       NODE_OPTIONS="--require=$home/fail-scan.cjs" FM_TEST_SWEEP_SCAN_FAILED="$scan_failure" \
+      FM_TEST_SWEEP_ROLLBACK="$rollback" \
       FM_FLEET_SYNC_BOOTSTRAP_TIMEOUT=2 \
       FM_FAKE_SUMMARY_SLEEP="$summary_sleep" FM_FAKE_CLONE_REFRESH="$clone" \
       fm_test_run_fixture "$root/bin/fm-session-launch.sh" -- "$home/owner" \
@@ -1592,6 +1603,16 @@ JS
         || fail "successor acquired after ${elapsed}s, outside the $deadline network deadline window"
     fi
     run_stage "$home" "$root" wait 15 >/dev/null || fail "the $deadline timeout sweep never settled"
+    if [ "$rollback" -eq 1 ]; then
+      assert_present "$home/bootstrap-rollback" 'the inner deadline killed bootstrap before rollback'
+      assert_present "$home/refresh-rollback" 'the reaper killed a late-discovered group before rollback'
+      for command in report harvest; do
+        output=$(run_stage "$home" "$root" "$command") || fail "could not read completed output via $command"
+        assert_contains "$output" 'startup cleanup confirmed after a temporary scan failure' "$command lost the resolved scan diagnostic"
+        assert_not_contains "$output" 'claim held' "$command still reported a held claim after cleanup"
+        assert_not_contains "$output" 'restart the host' "$command still advised a host restart after cleanup"
+      done
+    fi
     if [ "$deadline" = fleet ]; then
       assert_equals done "$(sed -n 's/^state=//p' "$home/state/.startup-network.status")" \
         'a clone-only timeout marked the whole stage incomplete'

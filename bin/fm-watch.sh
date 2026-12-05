@@ -2245,10 +2245,12 @@ watcher_complete_startup() {
       echo "watcher: recovery state could not be consumed safely" >&2
       rc=1
     else
-      if [ "${FM_WATCH_HANDLING_SUCCESSOR:-0}" != 1 ] && [ "$FM_RECOVERY_MARKER_ACTION" = recover ]; then
-        WATCHER_RECOVERY_PENDING=1
+      if [ "${FM_WATCH_HANDLING_SUCCESSOR:-0}" != 1 ]; then
+        if [ "$FM_RECOVERY_MARKER_ACTION" = recover ]; then
+          WATCHER_RECOVERY_PENDING=1
+        fi
+        procevent_surface_queued_locked "$marker_lock"
       fi
-      procevent_surface_queued_locked "$marker_lock"
       if [ "$WATCHER_RECOVERY_PENDING" -eq 0 ]; then
         rm -f -- "$WATCH_LOCK/starting" || rc=$?
       fi

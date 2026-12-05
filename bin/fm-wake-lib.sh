@@ -836,8 +836,8 @@ _fm_recovery_marker_begin_handling() {
     fm_lock_release "$lock"
     return 3
   fi
-  if [ -n "$watcher" ] && ! { fm_pid_alive "$watcher" \
-    && fm_watcher_lock_matches_pid "${marker%/*}" "$watch_path" "$watcher" "$FM_HOME" ready; }; then
+  if [ -n "$watcher" ] && ! { fm_watcher_healthy "${marker%/*}" "$watch_path" \
+    && [ "$FM_WATCHER_HEALTHY_PID" = "$watcher" ]; }; then
     fm_lock_release "$lock"
     return 1
   fi
