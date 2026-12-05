@@ -40,6 +40,18 @@ make_fake_tools() {  # <dir>
 cat > "$fakebin/gh-axi" <<'SH'
 #!/usr/bin/env bash
 if [ "${1:-}" = api ]; then
+  if [ "${2:-}" = --help ]; then
+    printf 'usage: gh-axi api [<method>] <path>\n'
+    if [ "${FAKE_GH_MODERN:-}" = 1 ]; then
+      printf '%s\n' '--input <file> (use "-" for stdin)'
+    fi
+    exit 0
+  fi
+  if [ "${FAKE_GH_MODERN:-}" = 1 ] && [ "${2:-}" != /user ]; then
+    printf 'wrapper API: %s\n' "$*"
+    case " $* " in *' --input - '*|*' --input=- '*) cat ;; esac
+    exit 0
+  fi
   if [ "${2:-}" != /user ]; then
     for arg in "$@"; do
       case "$arg" in
@@ -68,7 +80,16 @@ if [ "${1:-}" = api ]; then
   if [ -n "${FAKE_GH_ORIGIN_AFTER_CHECK:-}" ]; then
     git remote set-url origin "$FAKE_GH_ORIGIN_AFTER_CHECK" || exit 1
   fi
-  printf 'api_response:\n  body: %s\n  truncated: false\n' "${FAKE_GH_ACCOUNT:-captain}"
+  if [ -n "${FAKE_GH_DEFAULT_AFTER_CHECK:-}" ]; then
+    git config remote."$FAKE_GH_DEFAULT_AFTER_CHECK".gh-resolved base || exit 1
+  fi
+  if [[ "${4:-}" = '{login: .login}'* ]]; then
+    printf 'login: %s\n' "${FAKE_GH_ACCOUNT:-captain}"
+  elif [ "${FAKE_GH_MODERN:-}" = 1 ]; then
+    printf '%s\n' "${FAKE_GH_ACCOUNT:-captain}"
+  else
+    printf 'api_response:\n  body: %s\n  truncated: false\n' "${FAKE_GH_ACCOUNT:-captain}"
+  fi
   exit 0
 fi
 printf -v args '%q ' "$@"
@@ -135,14 +156,21 @@ if [ -n "${CAPTURE_STDIN:-}" ]; then
   cat >> "${GH_LOG:-$GH_AXI_LOG}"
 fi
 if [ -n "${FAKE_GH_READ_PR_FILE:-}" ]; then
+  body_file=''
   shift 2
   while [ "$#" -gt 0 ]; do
     case "$1" in
-      --body-file|-F) cat -- "$2" >> "${GH_LOG:-$GH_AXI_LOG}" || exit 1; break ;;
-      -F=*|--body-file=*) cat -- "${1#*=}" >> "${GH_LOG:-$GH_AXI_LOG}" || exit 1; break ;;
+      --body-file|-F) body_file=$2; break ;;
+      -F=*|--body-file=*) body_file=${1#*=}; break ;;
     esac
     shift
   done
+  if [ -n "$body_file" ]; then
+    cat -- "$body_file" >> "${GH_LOG:-$GH_AXI_LOG}" || exit 1
+    if [ -f "$(dirname -- "$body_file")/preview.png" ]; then
+      printf 'resolved-preview\n' >> "${GH_LOG:-$GH_AXI_LOG}"
+    fi
+  fi
 fi
 printf 'https://github.com/captain/widgets/pull/1\n'
 SH
@@ -361,15 +389,21 @@ EOF
 
   out=$(cd "$repo" && FM_HOME="$home" GH_AXI_LOG="$log" \
     FM_DELIVERY_GUARD_ROOT="$ROOT" FM_REAL_GH_AXI="$fakebin/gh-axi" PATH="$fakebin:$PATH" \
-    env -u GH_REPO "$GH_AXI_SHIM" pr create --title safe --body safe 2>&1)
+    env -u GH_REPO "$GH_AXI_SHIM" pr create --head topic --title safe --body safe 2>&1)
   rc=$?
   expect_code 0 "$rc" "gh-axi PR should pass the guard with GH_REPO unset: $out"
   assert_contains "$out" "DELIVERY TARGET: project=widgets action=pull-request repository=github.com/captain/widgets account=captain" \
     "gh-axi guard did not authorize the fixture repository with GH_REPO unset"
-  expected=$(printf '%s\n' 'pr create --title safe --body safe' 'GH_REPO=<unset>')
+  expected=$(printf '%s\n' 'pr create --head topic --title safe --body safe' "GH_REPO=$fork_repo")
   [ "$(cat "$log")" = "$expected" ] \
-    || fail "gh-axi PR did not forward the original arguments with GH_REPO unset"
+    || fail "gh-axi PR did not bind the authorized repository"
   : > "$log"
+  out=$(cd "$repo" && FM_HOME="$home" GH_AXI_LOG="$log" \
+    FM_DELIVERY_GUARD_ROOT="$ROOT" FM_REAL_GH_AXI="$fakebin/gh-axi" PATH="$fakebin:$PATH" \
+    env -u GH_REPO "$GH_AXI_SHIM" pr create --title safe --body safe 2>&1); rc=$?
+  expect_code 1 "$rc" "guarded creation must refuse an unverified implicit head: $out"
+  assert_contains "$out" 'needs an explicit pull-request head or repository' "the guard did not explain the creation refusal"
+  [ ! -s "$log" ] || fail "creation reached the delegate with an unverified implicit head"
   git -C "$repo" remote add upstream git@github.com:upstream/widgets.git \
     || fail "could not configure the higher-priority PR remote"
   for shim in "$GH_SHIM" "$GH_AXI_SHIM"; do
@@ -390,6 +424,13 @@ EOF
     assert_contains "$out" 'repository=github.com/captain/widgets account=captain' "the guard ignored the configured default"
     assert_contains "$(cat "$log")" 'pr comment 1 --body safe' "the shim changed the implicit PR invocation"
     : > "$log"
+    out=$(cd "$repo" && FM_HOME="$home" GH_AXI_LOG="$log" FAKE_GH_DEFAULT_AFTER_CHECK=upstream \
+      FM_DELIVERY_GUARD_ROOT="$ROOT" FM_REAL_GH_AXI="$fakebin/gh-axi" PATH="$fakebin:$PATH" \
+      "$shim" pr comment 1 --body safe 2>&1); rc=$?
+    expect_code 1 "$rc" "a default repository change during authorization must refuse the write: $out"
+    assert_contains "$out" 'repository changed during authorization' "the guard missed a concurrent default change"
+    [ ! -s "$log" ] || fail "the default change sent a PR mutation to the delegate"
+    git -C "$repo" config --unset remote.upstream.gh-resolved || fail "could not restore the fixture default"
   done
 
   out=$(cd "$repo" && FM_HOME="$home" GH_AXI_LOG="$log" \
@@ -422,7 +463,7 @@ EOF
     || fail "could not configure the unapproved origin for PR creation"
   out=$(cd "$repo" && FM_HOME="$home" GH_AXI_LOG="$log" \
     FM_DELIVERY_GUARD_ROOT="$ROOT" FM_REAL_GH_AXI="$fakebin/gh-axi" PATH="$fakebin:$PATH" \
-    "$GH_AXI_SHIM" pr create --title safe --body safe 2>&1); rc=$?
+    "$GH_AXI_SHIM" pr create --head topic --title safe --body safe 2>&1); rc=$?
   expect_code 0 "$rc" "PR creation should use the configured fork even when origin points elsewhere: $out"
   [ "$(cat "$log")" = "$expected" ] || fail "the shim changed the caller's implicit PR selector"
   : > "$log"
@@ -786,6 +827,24 @@ SH
   assert_contains "$out" 'wrapper method: GET' "a supported field read changed delegates or method"
   [ ! -e "$GH_ACCOUNT_LOG" ] || fail "a wrapper read reached write authorization"
 
+  out=$(printf '%s\n' 'current wrapper read body' | PATH="$fixture_path" FAKE_GH_MODERN=1 env -u GH_REPO \
+    "$GH_AXI_SHIM" api /repos/upstream/widgets --input=- --full --jq '.name' 2>&1); rc=$?
+  expect_code 0 "$rc" "current wrapper piped input should remain a read: $out"
+  assert_contains "$out" 'wrapper API: api /repos/upstream/widgets --input=- --full --jq .name' "the methodless read changed delegates or arguments"
+  assert_contains "$out" 'current wrapper read body' "the wrapper read lost its stdin"
+  local -a read_selector_args
+  for selector in '--repo captain/widgets' '--repo=captain/widgets' '-R captain/widgets' '-R=captain/widgets'; do
+    read -r -a read_selector_args <<< "$selector"
+    out=$(PATH="$fixture_path" FAKE_GH_MODERN=1 env -u GH_REPO "$GH_AXI_SHIM" api GET \
+      '/repos/{owner}/{repo}/issues' --jq '.[].body' "${read_selector_args[@]}" 2>&1); rc=$?
+    expect_code 0 "$rc" "filtered wrapper read should accept $selector: $out"
+    assert_contains "$out" "$selector" "the wrapper read lost its repository selector"
+  done
+  out=$(PATH="$fixture_path" FAKE_GH_MODERN=1 env -u GH_REPO "$GH_AXI_SHIM" api PATCH /user --full 2>&1); rc=$?
+  expect_code 0 "$rc" "an account-scoped wrapper write should accept --full: $out"
+  assert_contains "$out" 'wrapper API: api PATCH /user --full' "the guard changed the wrapper account write"
+  [ ! -e "$GH_ACCOUNT_LOG" ] || fail "a wrapper read or account-scoped write reached write authorization"
+
   # gh-axi 0.1.30's api --help omits --input; native gh uses POST for
   # input unless a method was supplied (https://cli.github.com/manual/gh_api).
   out=$(printf '{"body":"safe stdin"}\n' | PATH="$fixture_path" GH_HOST=github.com "$GH_AXI_SHIM" api \
@@ -802,6 +861,11 @@ SH
   assert_contains "$out" "$expected" "an explicit GET changed methods"
   assert_contains "$out" 'read input' "the native GET lost its piped input"
   [ ! -e "$GH_ACCOUNT_LOG" ] || fail "piped GET reached write authorization"
+  out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_MODERN=1 "$GH_AXI_SHIM" api -XPOST \
+    /repos/captain/widgets/pulls --raw-field title=safe 2>&1); rc=$?
+  expect_code 0 "$rc" "the current wrapper should authorize a repository write: $out"
+  assert_contains "$out" 'repository=github.com/captain/widgets account=captain' "the structured login did not reach policy authorization"
+  rm -f "$GH_ACCOUNT_LOG"
 
   local fifo="$home/body-stream"
   mkfifo "$fifo" || fail "could not create the request body pipe"
@@ -868,11 +932,10 @@ SH
   expect_code 0 "$rc" "a wrapper branch update with an approved head should succeed: $out"
   [ "$(cat "$GH_AXI_LOG")" = 'pr update-branch 7' ] || fail "the guard injected a repository selector into the wrapper update"
   git remote set-url origin "$approved_origin" || fail "could not select the approved implicit repository"
-  out=$(PATH="$fixture_path" GH_HOST=github.com env -u GH_REPO "$GH_AXI_SHIM" \
+  out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_HEAD_REPO=captain/widgets env -u GH_REPO "$GH_AXI_SHIM" \
     pr update-branch 7 2>&1); rc=$?
   git remote set-url origin "$original_origin" || fail "could not restore the fixture origin"
-  assert_contains "$out" 'needs an explicit repository' "wrapper update could resolve against a different repository"
-  expect_code 1 "$rc" "an implicit wrapper update cannot be bound: $out"
+  expect_code 0 "$rc" "an implicit wrapper update should bind the approved base and head: $out"
   out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_HEAD_REPO=captain/widgets "$GH_SHIM" \
     pr --repo captain/widgets update-branch 2>&1); rc=$?
   expect_code 1 "$rc" "a native update with --repo and no selector must refuse: $out"
@@ -1930,6 +1993,17 @@ EOF
     "$GH_SHIM" pr create --title safe --body-file <(printf '%s\n' 'Rendered PR body') 2>&1); rc=$?
   expect_code 0 "$rc" "native PR process substitution should remain available: $out"
   assert_contains "$(cat "$log_gh")" 'Rendered PR body' "the delegate lost the PR body stream"
+
+  mkdir -p "$repo/docs"
+  printf '%s\n' '![Preview](./preview.png)' > "$repo/docs/pr.md"
+  touch "$repo/docs/preview.png"
+  : > "$log_gh"
+  out=$(cd "$repo" && FM_HOME="$home" GH_REPO=captain/widgets GH_LOG="$log_gh" FAKE_GH_READ_PR_FILE=1 \
+    FM_DELIVERY_GUARD_ROOT="$ROOT" PATH="$fakebin:$PATH" \
+    "$GH_SHIM" pr create --title safe --body-file=docs/pr.md --attach docs/preview.png 2>&1); rc=$?
+  expect_code 0 "$rc" "native PR attachment should retain its Markdown directory: $out"
+  assert_contains "$(cat "$log_gh")" '![Preview](./preview.png)' "the delegate lost the captured Markdown"
+  assert_contains "$(cat "$log_gh")" 'resolved-preview' "the attachment disappeared from the delegate's body-file directory"
 
   # gh api: leaked body field is refused
   : > "$log_gh"

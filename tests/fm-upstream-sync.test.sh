@@ -19,7 +19,8 @@ cat > "$fakebin/gh-axi" <<'SH'
 case " $* " in *" --hostname "*) exit 4 ;; esac
 case " $* " in
   *" /user "*)
-    printf 'api_response:\n  body: %s\n  truncated: false\n' "${FAKE_GH_ACCOUNT:-captain}"
+    [[ "${4:-}" = '{login: .login}'* ]] || exit 2
+    printf 'login: %s\n' "${FAKE_GH_ACCOUNT:-captain}"
     ;;
   *" /repos/upstream/widgets/releases?per_page=100 "*)
     json=$(printf '%s\n' "${FAKE_RELEASE_TAGS:-}" | jq -Rsc '

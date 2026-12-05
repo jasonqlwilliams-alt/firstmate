@@ -19,6 +19,8 @@ fm_github_guard_pr_options() {  # <argv...>; resolve the caller's selectors
   FM_GITHUB_PR_BODY_SET=0
   FM_GITHUB_PR_BODY_FILE=''
   FM_GITHUB_PR_SUBJECT=''
+  FM_GITHUB_PR_HEAD=''
+  FM_GITHUB_PR_ATTACH=0
   case "$action" in lock|unlock) url_kind='(pull|issues)' ;; esac
   while [ "$#" -gt 0 ]; do
     arg=$1
@@ -56,12 +58,13 @@ fm_github_guard_pr_options() {  # <argv...>; resolve the caller's selectors
         suffix=${arg#"$flag"}
         case "$flag" in
           --repo|--hostname|--body|--body-file) ;;
+          --head) [ "$action" = create ] || continue ;;
           --subject) [ "$action" = merge ] || continue ;;
           *)
             [ "$FM_GITHUB_GUARD_TOOL" = gh ] || continue
             case "$action:$flag" in
-              close:--comment|reopen:--comment|lock:--reason) ;;
-              *:--author-email|*:--base|*:--head|*:--assignee|*:--add-assignee|*:--remove-assignee|*:--label|*:--add-label|*:--remove-label|*:--milestone|*:--project|*:--add-project|*:--remove-project|*:--reviewer|*:--add-reviewer|*:--remove-reviewer|*:--title|*:--match-head-commit|*:--template|*:--attach) ;;
+              close:--comment|reopen:--comment|lock:--reason|create:--attach|edit:--attach|comment:--attach) ;;
+              *:--author-email|*:--base|*:--assignee|*:--add-assignee|*:--remove-assignee|*:--label|*:--add-label|*:--remove-label|*:--milestone|*:--project|*:--add-project|*:--remove-project|*:--reviewer|*:--add-reviewer|*:--remove-reviewer|*:--title|*:--match-head-commit|*:--template) ;;
               *) continue ;;
             esac
             ;;
@@ -128,6 +131,8 @@ fm_github_guard_pr_options() {  # <argv...>; resolve the caller's selectors
         [ -z "$suffix" ] || FM_GITHUB_PR_BODY_FILE_PREFIX=${arg%"$value"}
         ;;
       -t|--subject) [ "$action" != merge ] || FM_GITHUB_PR_SUBJECT=$value ;;
+      -H|--head) [ "$action" != create ] || FM_GITHUB_PR_HEAD=$value ;;
+      --attach) FM_GITHUB_PR_ATTACH=1 ;;
     esac
   done
   if [ "$action" = update-branch ] && [ -z "$FM_GITHUB_PR_ARGUMENT" ] &&
@@ -255,10 +260,6 @@ fm_github_guard_require_pr_head() {  # <authorized-base> <head-owner/repo>
 fm_github_guard_bind_pr_update() {  # <authorized-base>
   local base=$1 details url head='' number identity
   local args=(pr view --json url,number,headRepository)
-  if [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ] && [ -z "$FM_GITHUB_PR_REPO" ]; then
-    printf 'REFUSED: %s needs an explicit repository to bind a pull-request branch update.\n' "$FM_GITHUB_GUARD_TOOL" >&2
-    return 1
-  fi
   if [ -n "$FM_GITHUB_PR_ARGUMENT" ]; then
     args+=(-- "$FM_GITHUB_PR_ARGUMENT")
   fi
@@ -301,7 +302,7 @@ fm_github_guard_api_repo_placeholders() {
 
 fm_github_guard_parse_api() {  # <arguments after api>
   local arg flag value suffix short method='' positional_method='' options=1
-  local method_set=0 native_fields=0 full=0 prefix index native_index
+  local method_set=0 native_fields=0 prefix index native_index help
   FM_GITHUB_API_ARGS=(api)
   FM_GITHUB_API_FIELDS=()
   FM_GITHUB_API_INPUT=''
@@ -312,6 +313,8 @@ fm_github_guard_parse_api() {  # <arguments after api>
   FM_GITHUB_API_WRITE=0
   FM_GITHUB_API_CREDENTIAL_HEADER=0
   FM_GITHUB_API_REPO_PLACEHOLDERS=0
+  FM_GITHUB_API_CALLER_REPO=0
+  FM_GITHUB_API_LEGACY_PIPE=0
   while [ "$#" -gt 0 ]; do
     arg=$1
     shift
@@ -337,7 +340,6 @@ fm_github_guard_parse_api() {  # <arguments after api>
     fi
 
     if [ "$arg" = --full ] && [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ]; then
-      full=1
       continue
     fi
     FM_GITHUB_API_ARGS+=("$arg")
@@ -348,6 +350,7 @@ fm_github_guard_parse_api() {  # <arguments after api>
         suffix=${arg#"$flag"}
         case "$flag" in
           --help|--paginate|--slurp|--silent|--verbose|--include|--allow-escape-sequences) continue ;;
+          --repo) [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ] || return 1 ;;
           --hostname|--method|--field|--raw-field|--input|--header|--preview|--jq|--template|--cache) ;;
           *) return 1 ;;
         esac
@@ -359,6 +362,10 @@ fm_github_guard_parse_api() {  # <arguments after api>
         done
         case "$short" in
           ''|[ih]=*) continue ;;
+          R|R=*)
+            [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ] && [ "$short" = "${arg#-}" ] || return 1
+            flag=-R; suffix=${short:1}
+            ;;
           [XfFHpqt]*) flag=-${short:0:1}; suffix=${short:1} ;;
           *) return 1 ;;
         esac
@@ -383,6 +390,10 @@ fm_github_guard_parse_api() {  # <arguments after api>
     index=$(( ${#FM_GITHUB_DELEGATE_ARGS[@]} - $# - 1 ))
     native_index=$(( ${#FM_GITHUB_API_ARGS[@]} - 1 ))
     case "$flag" in
+      --repo|-R)
+        [ -n "$value" ] || return 1
+        FM_GITHUB_API_CALLER_REPO=1
+        ;;
       --hostname)
         [ -n "$value" ] || return 1
         FM_GITHUB_API_HOST=$value
@@ -420,16 +431,22 @@ fm_github_guard_parse_api() {  # <arguments after api>
   done
 
   [ "$method_set" = 0 ] || [ -z "$positional_method" ] || return 1
+  if [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ] && [ "$FM_GITHUB_API_INPUT" = - ] &&
+    [ "$FM_GITHUB_API_CALLER_REPO" = 0 ] &&
+    help=$(unset GH_REPO; "$FM_REAL_GH_AXI" api --help </dev/null 2>/dev/null) &&
+    [[ "$help" != *--input* ]]; then
+    FM_GITHUB_API_LEGACY_PIPE=1
+  fi
   if [ "$method_set" = 0 ]; then
     method=$positional_method
-    if [ -z "$method" ] && { [ "$FM_GITHUB_API_INPUT" = - ] ||
+    if [ -z "$method" ] && { [ "$FM_GITHUB_API_LEGACY_PIPE" = 1 ] ||
       { [ "$FM_GITHUB_GUARD_TOOL" = gh ] && { [ -n "$FM_GITHUB_API_INPUT" ] || [ "$native_fields" = 1 ]; }; }; }; then
       method=POST
     fi
   fi
   case "$(printf '%s' "$method" | fm_github_guard_upper)" in
     ''|GET|HEAD|OPTIONS) ;;
-    *) [ "$full" = 0 ] || return 1; FM_GITHUB_API_WRITE=1 ;;
+    *) [ "$FM_GITHUB_API_CALLER_REPO" = 0 ] || return 1; FM_GITHUB_API_WRITE=1 ;;
   esac
 }
 
@@ -478,7 +495,7 @@ fm_github_guard_capture_file() {
       printf 'REFUSED: %s cannot prepare input for inspection.\n' "$FM_GITHUB_GUARD_TOOL" >&2
       return 1
     }
-    trap 'rm -rf -- "$FM_GITHUB_INPUT_DIR"' EXIT
+    trap fm_github_guard_cleanup_input EXIT
   fi
   if [ "$source" = - ]; then
     FM_SAVED_STDIN_FILE=$FM_GITHUB_INPUT_DIR/$name
@@ -488,12 +505,21 @@ fm_github_guard_capture_file() {
   fi
 }
 
+fm_github_guard_cleanup_input() {
+  if [ -n "$FM_GITHUB_INPUT_DIR" ]; then
+    rm -rf -- "$FM_GITHUB_INPUT_DIR"
+  fi
+  if [ -n "$FM_GITHUB_PR_CAPTURED_FILE" ]; then
+    rm -f -- "$FM_GITHUB_PR_CAPTURED_FILE"
+  fi
+}
+
 fm_github_guard_delegate() {
   local executable=$1
   if [ -n "$FM_SAVED_STDIN_FILE" ]; then
     exec 0< "$FM_SAVED_STDIN_FILE" || return $?
   fi
-  if [ -n "$FM_GITHUB_INPUT_DIR" ]; then
+  if [ -n "$FM_GITHUB_INPUT_DIR$FM_GITHUB_PR_CAPTURED_FILE" ]; then
     "$executable" ${FM_GITHUB_DELEGATE_ARGS[@]+"${FM_GITHUB_DELEGATE_ARGS[@]}"}
   else
     exec "$executable" ${FM_GITHUB_DELEGATE_ARGS[@]+"${FM_GITHUB_DELEGATE_ARGS[@]}"}
@@ -501,7 +527,7 @@ fm_github_guard_delegate() {
 }
 
 fm_github_guard_check_pr_body() {  # <repo> <action>
-  local repo=$1 body_file=$FM_GITHUB_PR_BODY_FILE
+  local repo=$1 body_file=$FM_GITHUB_PR_BODY_FILE captured dir
   case "$2" in
     create|edit|merge|comment|review|revert) ;;
     *) return 0 ;;
@@ -516,11 +542,21 @@ fm_github_guard_check_pr_body() {  # <repo> <action>
   fi
 
   if [ -n "$body_file" ]; then
-    fm_github_guard_capture_file "$body_file" pr-body || return $?
-    if [ "$body_file" != - ]; then
-      FM_GITHUB_DELEGATE_ARGS[FM_GITHUB_PR_BODY_FILE_ARG]=$FM_GITHUB_PR_BODY_FILE_PREFIX$FM_GITHUB_INPUT_DIR/pr-body
+    if [ "$body_file" != - ] && [ "$FM_GITHUB_PR_ATTACH" = 1 ]; then
+      dir=$(dirname -- "$body_file") || return $?
+      case "$dir" in /*) ;; *) dir=./$dir ;; esac
+      FM_GITHUB_PR_CAPTURED_FILE=$(mktemp "$dir/.fm-delivery-pr.XXXXXX") || return $?
+      trap fm_github_guard_cleanup_input EXIT
+      captured=$FM_GITHUB_PR_CAPTURED_FILE
+      cat -- "$body_file" > "$captured" || return $?
+    else
+      fm_github_guard_capture_file "$body_file" pr-body || return $?
+      captured=$FM_GITHUB_INPUT_DIR/pr-body
     fi
-    "$FM_DELIVERY_GUARD_ROOT/bin/fm-delivery-guard.sh" check-pr-body "$repo" "$FM_GITHUB_INPUT_DIR/pr-body" || return $?
+    if [ "$body_file" != - ]; then
+      FM_GITHUB_DELEGATE_ARGS[FM_GITHUB_PR_BODY_FILE_ARG]=$FM_GITHUB_PR_BODY_FILE_PREFIX$captured
+    fi
+    "$FM_DELIVERY_GUARD_ROOT/bin/fm-delivery-guard.sh" check-pr-body "$repo" "$captured" || return $?
   fi
 }
 
@@ -598,6 +634,7 @@ fm_github_guard_check() {  # <argv...>
   FM_GITHUB_DELEGATE_GH=0
   FM_SAVED_STDIN_FILE=''
   FM_GITHUB_INPUT_DIR=''
+  FM_GITHUB_PR_CAPTURED_FILE=''
   repo=$(git rev-parse --show-toplevel 2>/dev/null) || {
     printf 'REFUSED: %s GitHub write ran outside an armed Git repository.\n' "$FM_GITHUB_GUARD_TOOL" >&2
     return 1
@@ -620,6 +657,25 @@ fm_github_guard_check() {  # <argv...>
         return 1
       }
     fm_github_guard_check_write_target "$repo" "$target" || return $?
+    if [ -z "$selector" ]; then
+      if [ "$(fm_github_guard_pr_target '' "$require_default")" != "$target" ]; then
+        printf 'REFUSED: %s pull-request repository changed during authorization.\n' "$FM_GITHUB_GUARD_TOOL" >&2
+        return 1
+      fi
+      if [ "${FM_GITHUB_PR_ARGS[1]}" = create ] && [ -z "$FM_GITHUB_PR_HEAD" ]; then
+        printf 'REFUSED: %s needs an explicit pull-request head or repository to bind creation.\n' "$FM_GITHUB_GUARD_TOOL" >&2
+        return 1
+      fi
+      if [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ]; then
+        FM_GITHUB_PR_REPO=${target#*/}
+        export GH_REPO=$FM_GITHUB_PR_REPO
+      else
+        FM_GITHUB_PR_REPO=$target
+        if [ "${FM_GITHUB_PR_ARGS[1]}" != update-branch ]; then
+          export GH_REPO=$FM_GITHUB_PR_REPO
+        fi
+      fi
+    fi
     if [ "${FM_GITHUB_PR_ARGS[1]}" = update-branch ]; then
       fm_github_guard_bind_pr_update "$target" || return $?
     fi
@@ -652,7 +708,8 @@ fm_github_guard_check() {  # <argv...>
           fm_github_guard_api_branch_placeholder "${path%%/*}"; } || return 0
     fi
     if [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ] &&
-      { [ "$FM_GITHUB_API_INPUT" = - ] ||
+      { [ "$FM_GITHUB_API_LEGACY_PIPE" = 1 ] ||
+        { [ "$FM_GITHUB_API_INPUT" = - ] && [ "$FM_GITHUB_API_NATIVE" = 1 ] && [ "$FM_GITHUB_API_CALLER_REPO" = 0 ]; } ||
         { [ "$FM_GITHUB_API_WRITE" = 1 ] &&
           { [ -n "${GH_REPO:-}" ] || { [ "$FM_GITHUB_API_NATIVE" = 1 ] && [ -z "$FM_GITHUB_API_INPUT" ]; }; }; }; }; then
       native_api=1

@@ -102,7 +102,8 @@ add_gh_mocks() {
 #!/usr/bin/env bash
 if [ "${1:-}" = api ]; then
   [ "${GH_HOST:-}" = github.com ] || exit 3
-  printf 'api_response:\n  body: captain\n  truncated: false\n'
+  [[ "${4:-}" = '{login: .login}'* ]] || exit 2
+  printf 'login: captain\n'
   exit 0
 fi
 printf '%s\n' "$*" >> "$FM_TEST_GH_AXI_LOG"
