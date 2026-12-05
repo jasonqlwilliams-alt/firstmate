@@ -249,7 +249,7 @@ fm_github_guard_check_profile() {
 fm_github_guard_browse_target() {
   fm_github_guard_real_gh || return 1
   local url
-  url=$(GH_BROWSER=echo GH_FORCE_TTY= NO_COLOR=1 CLICOLOR_FORCE=0 "$FM_REAL_GH" browse </dev/null 2>/dev/null) || return 1
+  url=$(GH_BROWSER=echo GH_FORCE_TTY='' NO_COLOR=1 CLICOLOR_FORCE=0 "$FM_REAL_GH" browse </dev/null 2>/dev/null) || return 1
   [[ "$url" = https://* || "$url" = http://* ]] || return 1
   fm_repository_url_identity "$url" >/dev/null || return 1
   url=${url#*://}
@@ -314,7 +314,7 @@ fm_github_guard_pr_target() {  # <selector> <require-configured-default>
   local identity configured
   identity=$(GH_REPO="$1" fm_github_guard_browse_target) || return 1
   if [ -z "$1" ] && [ "$2" = 1 ]; then
-    configured=$(GH_FORCE_TTY= NO_COLOR=1 CLICOLOR_FORCE=0 "$FM_REAL_GH" repo set-default --view </dev/null 2>/dev/null) || return 1
+    configured=$(GH_FORCE_TTY='' NO_COLOR=1 CLICOLOR_FORCE=0 "$FM_REAL_GH" repo set-default --view </dev/null 2>/dev/null) || return 1
     [ "$(printf '%s' "$configured" | fm_github_guard_upper)" = "$(printf '%s' "${identity#*/}" | fm_github_guard_upper)" ] || return 1
   fi
   printf '%s\n' "$identity"
@@ -323,7 +323,7 @@ fm_github_guard_pr_target() {  # <selector> <require-configured-default>
 fm_github_guard_pr_create_target() {
   local configured resolutions remote resolution url host pinned_default
   fm_github_guard_real_gh || return 1
-  configured=$(GH_FORCE_TTY= NO_COLOR=1 CLICOLOR_FORCE=0 "$FM_REAL_GH" repo set-default --view </dev/null 2>/dev/null) ||
+  configured=$(GH_FORCE_TTY='' NO_COLOR=1 CLICOLOR_FORCE=0 "$FM_REAL_GH" repo set-default --view </dev/null 2>/dev/null) ||
     return 1
   if [ -z "$configured" ]; then
     [ "$2" = 0 ] || return 1
@@ -338,7 +338,7 @@ fm_github_guard_pr_create_target() {
   case "$resolution" in base|"$configured") ;; *) return 1 ;; esac
   url=$(git remote get-url -- "$remote" 2>/dev/null) && url=$(fm_repository_url_identity "$url") || return 1
   host=${url%%/*}
-  pinned_default=$(GH_HOST="$host" GH_FORCE_TTY= NO_COLOR=1 CLICOLOR_FORCE=0 \
+  pinned_default=$(GH_HOST="$host" GH_FORCE_TTY='' NO_COLOR=1 CLICOLOR_FORCE=0 \
     "$FM_REAL_GH" repo set-default --view </dev/null 2>/dev/null) || return 1
   [ "$configured" = "$pinned_default" ] || return 1
   fm_repository_url_identity "$host/$configured"
@@ -435,12 +435,12 @@ fm_github_guard_require_pr_head() {  # <authorized-base> <head-owner/repo>
 
 fm_github_guard_bind_pr_update() {  # <repo> <base>
   local base=$2 details url head='' number identity
-  local args=(pr view --json url,number,headRepository,headRepositoryOwner)
+  local args=(pr view --json 'url,number,headRepository,headRepositoryOwner')
   fm_github_guard_check_probe_target "$1" "$base" || return $?
   if [ -n "$FM_GITHUB_PR_ARGUMENT" ]; then
     args+=(-- "$FM_GITHUB_PR_ARGUMENT")
   fi
-  if details=$(GH_REPO="$FM_GITHUB_PR_REPO" GH_FORCE_TTY= NO_COLOR=1 CLICOLOR_FORCE=0 \
+  if details=$(GH_REPO="$FM_GITHUB_PR_REPO" GH_FORCE_TTY='' NO_COLOR=1 CLICOLOR_FORCE=0 \
     "$FM_REAL_GH" "${args[@]}" </dev/null 2>/dev/null) &&
     url=$(jq -er '.url | strings' <<< "$details") &&
     number=$(jq -er '.number | numbers' <<< "$details") && [[ "$number" =~ ^[1-9][0-9]*$ ]] &&
@@ -471,7 +471,7 @@ fm_github_guard_check_api_update_head() {  # <repo> <route> <base>
   if [[ "$tail" =~ ^pulls/([0-9]+)/update-branch/?$ ]]; then
     number=${BASH_REMATCH[1]}
     fm_github_guard_check_probe_target "$1" "$base" || return $?
-    head=$(GH_FORCE_TTY= NO_COLOR=1 CLICOLOR_FORCE=0 \
+    head=$(GH_FORCE_TTY='' NO_COLOR=1 CLICOLOR_FORCE=0 \
       "$FM_REAL_GH" api --method GET "repos/${base#*/}/pulls/$number" --jq '.head.repo.full_name // empty' </dev/null 2>/dev/null) || head=''
   elif [[ "$tail" != pulls/*/update-branch && "$tail" != pulls/*/update-branch/* ]]; then
     return 0
@@ -712,7 +712,7 @@ fm_github_guard_parse_api() {  # <arguments after api>
   method=$(printf '%s' "${method:-$positional_method}" | fm_github_guard_upper)
   if [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ] && [ "$FM_GITHUB_API_INPUT" = - ] &&
     [ "$FM_GITHUB_API_CALLER_REPO" = 0 ] && [ -z "${GH_BIN:-}" ] &&
-    help=$(unset GH_REPO; GH_FORCE_TTY= NO_COLOR=1 CLICOLOR_FORCE=0 "$FM_REAL_GH_AXI" api --help </dev/null 2>/dev/null) &&
+    help=$(unset GH_REPO; GH_FORCE_TTY='' NO_COLOR=1 CLICOLOR_FORCE=0 "$FM_REAL_GH_AXI" api --help </dev/null 2>/dev/null) &&
     [[ "$help" != *--input* ]]; then
     FM_GITHUB_API_LEGACY_PIPE=1
   fi
@@ -840,8 +840,8 @@ fm_github_guard_delegate() {
 
 fm_github_guard_attachment_snapshot_allowed() (
   local inside
-  CDPATH= cd -P -- "$1" >/dev/null 2>&1 || return 1
-  export LC_ALL=C GIT_CEILING_DIRECTORIES= GIT_DISCOVERY_ACROSS_FILESYSTEM=1
+  CDPATH='' cd -P -- "$1" >/dev/null 2>&1 || return 1
+  export LC_ALL=C GIT_CEILING_DIRECTORIES='' GIT_DISCOVERY_ACROSS_FILESYSTEM=1
   if inside=$(git rev-parse --is-inside-work-tree 2>&1); then
     case "$inside" in
       false) return 0 ;;
@@ -989,7 +989,7 @@ fm_github_guard_check_wrapper_api_stdin() {
 
 fm_github_guard_wrapper_patch_version() {
   local version
-  version=$(unset GH_REPO; GH_FORCE_TTY= NO_COLOR=1 CLICOLOR_FORCE=0 "$FM_REAL_GH_AXI" --version </dev/null 2>/dev/null) &&
+  version=$(unset GH_REPO; GH_FORCE_TTY='' NO_COLOR=1 CLICOLOR_FORCE=0 "$FM_REAL_GH_AXI" --version </dev/null 2>/dev/null) &&
     [[ "$version" =~ ^0\.1\.(0|[1-9][0-9]{0,2})$ ]] || return 1
   printf '%s\n' "${BASH_REMATCH[1]}"
 }

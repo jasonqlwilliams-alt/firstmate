@@ -693,7 +693,7 @@ EOF
   done
   git -C "$repo" config --unset remote.origin.gh-resolved || fail "could not clear the unapproved PR default"
   if command -v python3 >/dev/null 2>&1; then
-    out=$(cd "$repo" && FM_HOME="$home" GH_AXI_LOG="$log" GH_FORCE_TTY= GH_PROMPT_DISABLED= \
+    out=$(cd "$repo" && FM_HOME="$home" GH_AXI_LOG="$log" GH_FORCE_TTY='' GH_PROMPT_DISABLED='' \
       FM_DELIVERY_GUARD_ROOT="$ROOT" PATH="$fakebin:$PATH" \
       run_with_fixture_terminal "$GH_SHIM" pr create --title safe --body safe); rc=$?
     [ "$rc" -ne 0 ] || fail "an interactive PR without a configured default must refuse an unproven destination"
@@ -707,7 +707,7 @@ EOF
     for action in create new; do
       for body_options in '' '-T=local.md' '--fill --fill=false'; do
         read -r -a body_args <<< "$body_options"
-        out=$(cd "$repo" && FM_HOME="$home" GH_AXI_LOG="$log" GH_ACCOUNT_LOG="$accounts" GH_FORCE_TTY= GH_PROMPT_DISABLED= \
+        out=$(cd "$repo" && FM_HOME="$home" GH_AXI_LOG="$log" GH_ACCOUNT_LOG="$accounts" GH_FORCE_TTY='' GH_PROMPT_DISABLED='' \
           FM_DELIVERY_GUARD_ROOT="$ROOT" PATH="$fakebin:$PATH" \
           run_with_fixture_terminal "$GH_SHIM" pr "$action" --head topic --title safe \
           ${body_args[@]+"${body_args[@]}"}); rc=$?
@@ -719,7 +719,7 @@ EOF
     done
     for body_options in '--body safe' '-f' '--web --template local.md'; do
       read -r -a body_args <<< "$body_options"
-      out=$(cd "$repo" && FM_HOME="$home" GH_AXI_LOG="$log" GH_FORCE_TTY= GH_PROMPT_DISABLED= \
+      out=$(cd "$repo" && FM_HOME="$home" GH_AXI_LOG="$log" GH_FORCE_TTY='' GH_PROMPT_DISABLED='' \
         FM_DELIVERY_GUARD_ROOT="$ROOT" PATH="$fakebin:$PATH" \
         run_with_fixture_terminal "$GH_SHIM" pr create --head topic --title safe "${body_args[@]}"); rc=$?
       expect_code 0 "$rc" "caller-selected create body or template behavior should still delegate: $out"
@@ -756,6 +756,8 @@ EOF
   export FM_HOME="$home" GH_REPO=captain/widgets GH_CONFIG_DIR="$home/gh"
   fixture_path="$fakebin:$PATH"
   export FM_DELIVERY_GUARD_ROOT="$ROOT"
+  # Keep the delegate overrides inside the fixture subshell.
+  # shellcheck disable=SC2030
   export FM_REAL_GH="$fakebin/gh" FM_REAL_GH_AXI="$fakebin/gh-axi"
   export GH_ACCOUNT_LOG="$home/accounts" GH_AXI_LOG="$home/wrapper-writes"
   mkdir -p "$GH_CONFIG_DIR"
@@ -1341,6 +1343,8 @@ SH
   local legacy_input="$home/legacy-input.json"
   printf '{"body":"safe stdin"}\n' > "$legacy_input"
   : > "$filter_log"
+  # The stub reads the fixture to compare it with stdin.
+  # shellcheck disable=SC2094
   out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_FILTER_LOG="$filter_log" FAKE_GH_FILTER_INPUT="$legacy_input" \
     "$GH_AXI_SHIM" api /repos/upstream/widgets/issues/7/comments --input - --jq '.[].body' \
     < "$legacy_input" 2>&1); rc=$?
@@ -1359,6 +1363,7 @@ SH
         template) projection_args=(--template '{{range .}}{{.body}}{{end}}') ;;
       esac
       : > "$filter_log"
+      # shellcheck disable=SC2094 # The stub reads the fixture to compare it with stdin.
       out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_VERSION=0.1.40 FAKE_GH_STDIN=1 \
         FAKE_GH_FILTER_LOG="$filter_log" FAKE_GH_FILTER_INPUT="$legacy_input" "$GH_AXI_SHIM" api \
         ${method_args[@]+"${method_args[@]}"} '/repos/{owner}/{repo}/issues' --input=- "${projection_args[@]}" \
@@ -1370,6 +1375,7 @@ SH
     done
   done
   : > "$filter_log"
+  # shellcheck disable=SC2094 # The stub reads the fixture to compare it with stdin.
   out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_VERSION=0.1.40 FAKE_GH_STDIN=1 \
     FAKE_GH_FILTER_LOG="$filter_log" FAKE_GH_FILTER_INPUT="$legacy_input" "$GH_AXI_SHIM" api -XhEaD \
     '/repos/{owner}/{repo}/issues' --input=- < "$legacy_input" 2>&1); rc=$?
@@ -2000,6 +2006,7 @@ SH
   for selector in '--hostname enterprise.example' '--hostname=enterprise.example'; do
     read -r -a read_host_args <<< "$selector"
     : > "$filter_log"
+    # shellcheck disable=SC2094 # The stub reads the fixture to compare it with stdin.
     out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_FILTER_LOG="$filter_log" FAKE_GH_FILTER_INPUT="$legacy_input" \
       env -u GH_REPO "$GH_AXI_SHIM" api GET '/repos/{owner}/{repo}/issues' "${read_host_args[@]}" \
       --input - --jq '.[].body' < "$legacy_input" 2>&1); rc=$?
@@ -2932,6 +2939,7 @@ test_shims_refuse_pr_body_leaks() {
 $rec
 EOF
   local FM_REAL_GH
+  # shellcheck disable=SC2031 # This fixture sets its own delegate path.
   export FM_REAL_GH="$fakebin/gh"
   log_axi="$home/gh-axi.log"
   log_gh="$home/gh.log"
@@ -3135,9 +3143,10 @@ EOF
   local -a attachment_body_args
   printf '%s\n' 'Review the preview.' '![Preview](./preview.png)' '![After](./after.png)' > "$repo/docs/pr.md"
   printf '%s\n' '/ignored-bodies/' > "$repo/.gitignore"
-  git -C "$repo" add .gitignore docs &&
-    git -C "$repo" -c user.name='Firstmate Tests' -c user.email='tests@example.invalid' commit -qm 'Add attachment fixture' \
-    || fail "could not prepare a clean checkout for attachment tests"
+  if ! git -C "$repo" add .gitignore docs ||
+    ! git -C "$repo" -c user.name='Firstmate Tests' -c user.email='tests@example.invalid' commit -qm 'Add attachment fixture'; then
+    fail "could not prepare a clean checkout for attachment tests"
+  fi
   [ -z "$(git -C "$repo" status --porcelain)" ] || fail "the attachment fixture checkout was already dirty"
   cp -R "$repo/docs" "$repo/ignored-bodies" || fail "could not prepare the ignored body fixture"
   cp -R "$repo/docs" "$home/external-bodies" || fail "could not prepare the external body fixture"

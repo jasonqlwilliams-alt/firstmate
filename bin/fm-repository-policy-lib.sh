@@ -216,7 +216,7 @@ fm_repository_effective_push_url() {  # <bare-or-common-git-dir> <configured-url
 
 fm_repository_check_github_transport() {
   local gh=$1 host=$2 config setting
-  if ! config=$(GH_HOST="$host" GH_FORCE_TTY= NO_COLOR=1 CLICOLOR_FORCE=0 \
+  if ! config=$(GH_HOST="$host" GH_FORCE_TTY='' NO_COLOR=1 CLICOLOR_FORCE=0 \
     "$gh" config list --host "$host" </dev/null 2>/dev/null); then
     printf 'REFUSED: could not verify the GitHub API host for %s.\n' "$host" >&2
     return 1
@@ -228,7 +228,7 @@ fm_repository_check_github_transport() {
         return 1 ;;
     esac
   done <<< "$config"
-  if ! setting=$(GH_HOST="$host" GH_FORCE_TTY= NO_COLOR=1 CLICOLOR_FORCE=0 \
+  if ! setting=$(GH_HOST="$host" GH_FORCE_TTY='' NO_COLOR=1 CLICOLOR_FORCE=0 \
     "$gh" config get http_unix_socket </dev/null 2>/dev/null && printf '.'); then
     printf 'REFUSED: could not verify the GitHub HTTP transport for %s.\n' "$host" >&2
     return 1
@@ -255,7 +255,7 @@ fm_repository_authenticated_account() {  # <github-host>
   # repository-scoped, and gh-axi forwards an exported GH_REPO to gh api as an
   # unsupported --repo flag, so the lookup drops GH_REPO; callers still
   # validate GH_REPO or the push URL as the effective target.
-  output=$(unset GH_REPO; GH_HOST="$host" GH_FORCE_TTY= NO_COLOR=1 CLICOLOR_FORCE=0 \
+  output=$(unset GH_REPO; GH_HOST="$host" GH_FORCE_TTY='' NO_COLOR=1 CLICOLOR_FORCE=0 \
     gh-axi api /user --jq '{login: .login} | select(.login | type == "string")') || {
     printf 'REFUSED: could not resolve the authenticated GitHub account for %s: %s\n' "$host" "$output" >&2
     return 1
