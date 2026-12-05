@@ -323,6 +323,9 @@ test_changed_dependency_selection_and_unmapped_failure() {
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-changed.XXXXXX")
   repo="$tmp/repo"
   init_changed_fixture_repo "$repo"
+  printf '#!/usr/bin/env bash\n. tests/lib.sh\nfm_evidence_redact\n' >"$repo/tests/fm-codex-signin-live-e2e.test.sh"
+  git -C "$repo" add tests/fm-codex-signin-live-e2e.test.sh
+  git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm codex-capture-fixture
 
   printf '\n' >>"$repo/tests/lib.sh"
   listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD)
@@ -331,6 +334,21 @@ test_changed_dependency_selection_and_unmapped_failure() {
   assert_contains "$listed" "tests/fm-bearings-snapshot.test.sh" "shared helper selects snapshot dependents"
   git -C "$repo" add tests/lib.sh
   git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm helper-change
+
+  printf '\n' >>"$repo/bin/fm-evidence-redact-lib.sh"
+  listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD) \
+    || fail "could not select tests for the evidence redactor"
+  assert_contains "$listed" "tests/fm-codex-signin-live-e2e.test.sh" \
+    "the evidence redactor selects Codex capture coverage through the shared test helper"
+  assert_contains "$listed" "tests/fm-test-fixtures.test.sh" \
+    "the evidence redactor selects the runner's fixture regression"
+  case "$listed" in
+    *tests/fm-backend.test.sh*)
+      fail "the evidence redactor selected the whole backend family"
+      ;;
+  esac
+  git -C "$repo" add bin/fm-evidence-redact-lib.sh
+  git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm redactor-change
 
   printf '\n' >>"$repo/tests/git-config-helpers.sh"
   listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD)

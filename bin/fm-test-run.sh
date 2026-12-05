@@ -1700,6 +1700,10 @@ families_for_changed_path() {
           || printf '%s\n' "__unmapped__:$path"
       fi
       ;;
+    bin/fm-evidence-redact-lib.sh)
+      families_for_unmapped_bin "$path" || true
+      scripts_for_test_reference fm_evidence_redact || true
+      ;;
     bin/*)
       # A deleted script has no consuming suite left to select, the same rule
       # the fixture case above applies. Refusing on its absent mapping would
