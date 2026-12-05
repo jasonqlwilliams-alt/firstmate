@@ -163,10 +163,6 @@ FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 # shellcheck source=bin/fm-backend.sh
 . "$FM_DAEMON_DIR/fm-backend.sh"
 
-# Portable locks for the daemon singleton and stale wake ownership.
-# shellcheck source=bin/fm-wake-lib.sh
-FM_WAKE_NO_MKDIR=1 . "$FM_DAEMON_DIR/fm-wake-lib.sh"
-
 # Canonical construction and parsing for every Firstmate operational input.
 # shellcheck source=bin/fm-operational-input.sh
 . "$FM_DAEMON_DIR/fm-operational-input.sh"
@@ -486,39 +482,26 @@ shared_pane_secondmate_without_wait() {  # <backend> <meta> <last-status-line>
   [ "$(fm_meta_get "$2" kind)" = secondmate ] && ! status_is_paused_or_captain_held "$3"
 }
 
-# stale_owner_task: task, backend, and (for shared panes) endpoint incarnation.
+# stale_owner_task: the task record and backend a window-keyed stale wake judges.
 # A Herdr or Zellij target can stay named by several task records after pane
 # reuse. Among those, the one record whose recorded terminal identity matches
 # the live endpoint (the same per-record check the watcher's loss path uses)
 # owns the pane. A scoped Zellij title takes precedence over a bare legacy
 # label that happens to spell the same title.
 stale_owner_task() {  # <window> <state>
-  local win=$1 state=$2 target task backend incarnation candidate recorded='' owner='' needs_verification=0
+  local win=$1 state=$2 target task backend recorded='' owner='' needs_verification=0
   local match legacy_owner='' legacy_ambiguous=0 zellij_identity=''
-  local -a candidates=()
-  # Sample every matching record before querying live pane identity.
   while IFS=$'\t' read -r target task backend; do
     [ "$target" = "$win" ] || continue
     case "$backend" in
-      herdr|zellij)
-        needs_verification=1
-        incarnation=$(fm_backend_endpoint_incarnation "$state/$task.meta") || return 1
-        case "$incarnation" in "$backend:$win"$'\t'*) ;; *) return 1 ;; esac
-        candidates+=("$task"$'\t'"$backend"$'\t'"$incarnation")
-        ;;
-      *) [ -n "$recorded" ] || recorded="$task"$'\t'"$backend" ;;
-    esac
-  done < <(fm_backend_recorded_local_endpoints "$state")
-  for candidate in ${candidates[@]+"${candidates[@]}"}; do
-    task=${candidate%%$'\t'*}
-    backend=${candidate#*$'\t'}; backend=${backend%%$'\t'*}
-    case "$backend" in
       herdr)
+        needs_verification=1
         stale_herdr_endpoint_is_present "$win" "$task" "$state/$task.meta" || continue
         [ -z "$owner" ] || return 1
-        owner=$candidate
+        owner="$task"$'\t'"$backend"
         ;;
       zellij)
+        needs_verification=1
         if [ -z "$zellij_identity" ]; then
           # Every candidate must see the same inventory before a legacy match can win.
           fm_backend_source zellij || return 1
@@ -528,16 +511,17 @@ stale_owner_task() {  # <window> <state>
         case "$match" in
           scoped)
             [ -z "$owner" ] || return 1
-            owner=$candidate
+            owner="$task"$'\t'"$backend"
             ;;
           legacy)
             [ -z "$legacy_owner" ] || legacy_ambiguous=1
-            legacy_owner=$candidate
+            legacy_owner="$task"$'\t'"$backend"
             ;;
         esac
         ;;
+      *) [ -n "$recorded" ] || recorded="$task"$'\t'"$backend" ;;
     esac
-  done
+  done < <(fm_backend_recorded_local_endpoints "$state")
   if [ "$needs_verification" -eq 1 ]; then
     if [ -n "$owner" ]; then
       printf '%s' "$owner"
@@ -557,10 +541,7 @@ stale_owner_task() {  # <window> <state>
 }
 
 stale_zellij_owner_matches() {  # <window> <state> <task>
-  case "$(stale_owner_task "$1" "$2")" in
-    "$3"$'\t'zellij$'\t'*) return 0 ;;
-    *) return 1 ;;
-  esac
+  [ "$(stale_owner_task "$1" "$2")" = "$3"$'\t'zellij ]
 }
 
 stale_marker_task() {  # <key> <state>
@@ -584,7 +565,7 @@ stale_marker_owner() {  # <key> <state>
     return
   fi
   # Legacy markers that predate metadata lookup resolve through the live tmux list.
-  win=$(legacy_tmux_window_for_task "$key" "$state" timer) || return 0
+  win=$(legacy_tmux_window_for_task "$key" "$state") || return 0
   printf '%s\t%s' "$(window_to_task "$win" "$state")" "$win"
 }
 
@@ -698,7 +679,7 @@ sync_pause_markers_from_signal() {  # <state> <signal files>
     last=$(last_status_line "$f")
     task=$(basename "$f"); task=${task%.status}
     win=$(fm_backend_target_of_meta "$state/$task.meta") \
-      || win=$(legacy_tmux_window_for_task "$task" "$state") \
+      || win=$(legacy_tmux_window_for_task "$(_stale_key "$task")" "$state") \
       || continue
     reconcile_pause_tracking "$win" "$state" "$last" "$task"
   done
@@ -1333,13 +1314,12 @@ housekeeping() {  # <state>
   fi
 }
 
-# Only timer filenames need normalized task matching.
-legacy_tmux_window_for_task() {  # <task-id-or-key> <state> [timer]
+# Find a recorded or live window target whose task id matches the marker key.
+legacy_tmux_window_for_task() {  # <task-key> <state>
   local key=$1 state=$2 w t
   for w in $(tmux list-windows -a -F '#{session_name}:#{window_name}' 2>/dev/null | grep ':fm-' || true); do
     t=$(window_to_task "$w" "$state")
-    [ "${3:-}" != timer ] || t=$(_stale_key "$t")
-    [ "$t" = "$key" ] && { printf '%s' "$w"; return 0; }
+    [ "$(_stale_key "$t")" = "$key" ] && { printf '%s' "$w"; return 0; }
   done
   return 1
 }
@@ -1453,7 +1433,6 @@ is_wake_reason() {  # <reason>
 # instead of "unknown wake:".
 handle_wake() {  # <reason> <state>
   local reason=$1 state=$2 decision='' action distilled owner task backend last stale_detail target
-  local owner_incarnation meta_lock='' flush_now=0
   local capture="$state/.subsuper-classified-end.$$" span_record='' span_rc='' endpoint ident rest sig marker
   local kind="" arg="" classification_failed=0 span_failure_repeat=0
   : > "$capture" || return 1
@@ -1507,22 +1486,7 @@ handle_wake() {  # <reason> <state>
               if [ -z "$decision" ]; then
                 kind=stale
                 owner=$(stale_owner_task "$arg" "$state") || owner=''
-                task=${owner%%$'\t'*}
-                backend=${owner#*$'\t'}
-                owner_incarnation=${backend#*$'\t'}; backend=${backend%%$'\t'*}
-                case "$backend" in
-                  herdr|zellij)
-                    # Keep relaunch serialized with status classification and timer updates.
-                    if ! meta_lock=$(fm_meta_lock_path "$state/$task.meta") || ! fm_lock_try_acquire "$meta_lock"; then
-                      meta_lock=''
-                      task=''
-                    elif [ "$owner_incarnation" != "$(fm_backend_endpoint_incarnation "$state/$task.meta")" ]; then
-                      fm_lock_release "$meta_lock"
-                      meta_lock=''
-                      task=''
-                    fi
-                    ;;
-                esac
+                task=${owner%%$'\t'*}; backend=${owner#*$'\t'}
                 if [ -n "$task" ]; then
                   span_record=$(status_span_first_actionable_record "$state/$task.status" \
                     "$(status_seen_offset "$state" "$task")")
@@ -1583,7 +1547,7 @@ handle_wake() {  # <reason> <state>
         # housekeeping re-escalates the same pane as a false wedge later.
         [ "$kind" = "stale" ] && [ -n "$task" ] && stale_marker_remove "$task" "$state"
         mark_escalated_seen "$state" "$capture" || classification_failed=1
-        [ "${FM_ESCALATE_BATCH_SECS:-$ESCALATE_BATCH_SECS_DEFAULT}" -le 0 ] && flush_now=1
+        [ "${FM_ESCALATE_BATCH_SECS:-$ESCALATE_BATCH_SECS_DEFAULT}" -le 0 ] && { escalate_flush "$state" || true; }
       else
         classification_failed=1
       fi
@@ -1635,8 +1599,6 @@ handle_wake() {  # <reason> <state>
   if [ "$action" = self ] && { [ "$kind" = signal ] || [ "$kind" = stale ]; }; then
     mark_escalated_seen "$state" "$capture" || classification_failed=1
   fi
-  [ -z "$meta_lock" ] || fm_lock_release "$meta_lock"
-  [ "$flush_now" -eq 0 ] || escalate_flush "$state" || true
   rm -f "$capture"
   [ "$classification_failed" -eq 0 ]
 }
@@ -1701,6 +1663,11 @@ fm_super_main() {
   local STATE
   STATE="$(_state_root)"
   mkdir -p "$STATE"
+
+  # Source the portable lock helpers (works on macOS where flock is absent).
+  # Export FM_STATE_OVERRIDE so the lib resolves the same state dir.
+  # shellcheck source=bin/fm-wake-lib.sh
+  FM_STATE_OVERRIDE="$STATE" . "$FM_DAEMON_DIR/fm-wake-lib.sh"
 
   local WATCH="$FM_DAEMON_DIR/fm-watch.sh"
   local LOG="$STATE/.supervise-daemon.log"

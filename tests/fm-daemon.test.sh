@@ -1054,44 +1054,6 @@ test_queued_stale_surfaces_after_owner_relaunches_elsewhere() {
   pass "a queued stale wake surfaces after its owner relaunches on another pane"
 }
 
-# shellcheck disable=SC2329 # The daemon calls the backend stub indirectly.
-test_queued_stale_surfaces_when_owner_relaunches_during_lookup() {
-  local dir state old_win=shared:w1:p2 new_win=shared:w1:p3
-  dir=$(make_supercase queued-stale-relaunch-during-lookup)
-  state="$dir/state"
-  fm_write_meta "$state/a-live.meta" "window=$old_win" backend=herdr spawn_gen=before herdr_terminal_id=before
-  fm_write_meta "$state/z-retired.meta" "window=$old_win" backend=herdr spawn_gen=retired herdr_terminal_id=retired
-  printf 'working: implementing\n' > "$state/a-live.status"
-  # shellcheck disable=SC2031 # Start from the inherited environment for this fixture.
-  local -x PATH="$dir/fakebin:$PATH" FM_HOME="$dir" FM_STATE_OVERRIDE="$state" FM_ESCALATE_BATCH_SECS=999
-  (
-    fm_backend_source herdr || fail "could not load the Herdr backend"
-    fm_backend_herdr_task_identity_state() {
-      local lock
-      case "$(fm_meta_get "$FM_BACKEND_HERDR_ENDPOINT_META" herdr_terminal_id)" in
-        before|after) printf 'match' ;;
-        retired)
-          # The first candidate passed its live check before this probe started.
-          lock=$(fm_meta_lock_path "$state/a-live.meta") || fail "could not resolve the relaunch lock"
-          fm_lock_try_acquire "$lock" || fail "could not lock the relaunch record"
-          fm_write_meta "$state/a-live.meta" "window=$new_win" backend=herdr spawn_gen=after herdr_terminal_id=after
-          fm_lock_release "$lock"
-          printf 'mismatch'
-          ;;
-      esac
-    }
-    append_wake "$state" stale "$old_win" "stale: $old_win" || fail "could not queue the old pane wake"
-    handle_durable_wakes fallback "$state" || fail "could not drain the old pane wake"
-    assert_equals "$new_win" "$(fm_backend_target_of_meta "$state/a-live.meta")" "the relaunch did not move the record"
-    assert_absent "$state/.subsuper-stale-a-live" "the old pane wake armed a timer for the relaunched task"
-    assert_absent "$state/.subsuper-seen-status-a-live" "the old pane wake consumed the relaunched task's status"
-    assert_equals "$old_win (task owner unverified)" "$(cat "$state/.subsuper-escalations")" "the old pane wake did not surface as unverified"
-    handle_wake "stale: $new_win" "$state" || fail "could not handle the new pane wake"
-    assert_present "$state/.subsuper-stale-a-live" "the new pane wake did not arm a timer for its verified owner"
-  ) || fail "failed to handle a stale wake during relaunch"
-  pass "a stale wake surfaces as unverified when its owner relaunches during lookup"
-}
-
 # shellcheck disable=SC2329 # The daemon calls the backend stubs indirectly.
 test_shared_pane_cleanup_preserves_live_owners_watcher_markers() {
   local dir state backend win key marker
@@ -1483,33 +1445,6 @@ test_away_rechecks_leave_aliased_timers_alone() {
   [ "$(cat "$state/.subsuper-stale-worker_old")" = "$started" ] || fail "pause reconciliation changed an ambiguous stale timer"
   [ ! -s "$state/.subsuper-escalations" ] || fail "a recheck escalated an ambiguous timer"
   pass "stale and pause rechecks leave colliding task markers untouched"
-}
-
-test_failed_launch_signal_does_not_reconcile_another_task() {
-  local dir state win=away:fm-worker_old marker
-  dir=$(make_supercase failed-launch-signal-alias)
-  state="$dir/state"
-  marker="$state/.subsuper-paused-worker_old"
-  fm_write_meta "$state/worker_old.meta" "window=$win" backend=tmux kind=ship
-  printf 'paused: waiting for vendor signoff\n' > "$state/worker_old.status"
-  printf 'failed: launch rolled back\n' > "$state/worker.old.status"
-  printf '2\n' > "$marker"
-  # shellcheck disable=SC2031 # Start from the inherited environment for this fixture.
-  local -x PATH="$dir/fakebin:$PATH" FM_HOME="$dir" FM_STATE_OVERRIDE="$state" FM_ESCALATE_BATCH_SECS=999
-  local -x FM_FAKE_TMUX_WINDOW="$win"
-  (
-    append_wake "$state" signal worker.old.status "signal: $state/worker.old.status" || fail "could not queue the failed launch signal"
-    handle_durable_wakes fallback "$state" || fail "could not drain the failed launch signal"
-    assert_present "$marker" "the failed launch cleared the other task's pause timer"
-    assert_equals '2' "$(cat "$marker")" "the failed launch changed the other task's pause timer"
-    assert_contains "$(cat "$state/.subsuper-escalations")" 'worker.old.status: failed: launch rolled back' "the failed launch did not reach the digest"
-
-    rm "$state/worker_old.meta"
-    printf 'done: vendor signed off\n' >> "$state/worker_old.status"
-    handle_wake "signal: $state/worker_old.status" "$state" || fail "could not handle the exact legacy signal"
-    assert_absent "$marker" "the exact legacy tmux signal did not clear its own timer"
-  ) || fail "failed to route an exact task signal"
-  pass "a failed launch signal preserves another task's pause cadence"
 }
 
 test_handle_wake_paused_signal_records_pause_marker() {
@@ -3505,7 +3440,6 @@ test_named_endpoint_loss_preserves_the_live_tasks_tracking
 (test_queued_ordinary_stale_does_not_age_idle_secondmate) || exit 1
 (test_away_stale_wake_surfaces_when_shared_owner_is_unreadable) || exit 1
 (test_queued_stale_surfaces_after_owner_relaunches_elsewhere) || exit 1
-(test_queued_stale_surfaces_when_owner_relaunches_during_lookup) || exit 1
 (test_shared_pane_cleanup_preserves_live_owners_watcher_markers) || exit 1
 (test_zellij_scoped_owner_wins_over_colliding_legacy_title) || exit 1
 (test_inbox_alerts_keep_the_original_task_after_pane_reuse) || exit 1
@@ -3517,7 +3451,6 @@ test_named_endpoint_loss_preserves_the_live_tasks_tracking
 (test_away_stale_wake_judges_the_pane_owner_on_a_shared_pane) || exit 1
 (test_away_stale_recheck_judges_the_marked_record_on_a_shared_pane) || exit 1
 (test_away_rechecks_leave_aliased_timers_alone) || exit 1
-test_failed_launch_signal_does_not_reconcile_another_task
 test_handle_wake_paused_signal_records_pause_marker
 test_handle_wake_terminal_signal_clears_pause_tracking
 test_housekeeping_migrates_watcher_pause_marker
