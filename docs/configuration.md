@@ -226,7 +226,7 @@ When host configuration cannot be resolved, set `GH_HOST` explicitly for the int
 Approved REST writes can require lowercase host spelling.
 Pull-request writes preserve the caller's repository selection, including `GH_REPO`, and refuse an implicit destination the shim cannot verify.
 The shims refuse a default repository change detected during authorization.
-Pull-request creation with an implicit repository requires an explicit `--head` to keep the source branch fixed.
+Pull-request creation with an implicit repository requires a configured default repository and an explicit `--head` to keep the source branch fixed.
 Interactive native PR creation with an implicit repository refuses template selection that can depend on the checkout. Supply the body with `--body` or `--body-file`, or select a browser template with `--web --template`.
 The guard can also refuse an explicit template combined with fill flags or editor prompting when the repository is implicit. Supply the body or select the repository explicitly.
 When an implicit PR create has a configured default, the shim verifies the repository and its host from the GitHub CLI's default view and the remote that records the default, then checks the default again after account lookup before delegating with the caller's selector unchanged.

@@ -588,23 +588,22 @@ EOF
     "gh-axi refusal did not name the unsafe repository"
   [ ! -s "$log" ] || fail "refused gh-axi PR command still reached the real executable"
 
-  out=$(cd "$repo" && FM_HOME="$home" GH_AXI_LOG="$log" \
-    FM_DELIVERY_GUARD_ROOT="$ROOT" FM_REAL_GH_AXI="$fakebin/gh-axi" PATH="$fakebin:$PATH" \
-    env -u GH_REPO "$GH_AXI_SHIM" pr create --head topic --title safe --body safe 2>&1)
-  rc=$?
-  expect_code 0 "$rc" "gh-axi PR should pass the guard with GH_REPO unset: $out"
-  assert_contains "$out" "DELIVERY TARGET: project=widgets action=pull-request repository=github.com/captain/widgets account=captain" \
-    "gh-axi guard did not authorize the fixture repository with GH_REPO unset"
-  expected=$(printf '%s\n' 'pr create --head topic --title safe --body safe' "GH_REPO=$fork_repo")
-  [ "$(cat "$log")" = "$expected" ] \
-    || fail "gh-axi PR did not bind the authorized repository"
-  : > "$log"
+  for shim in "$GH_SHIM" "$GH_AXI_SHIM"; do
+    out=$(cd "$repo" && FM_HOME="$home" GH_AXI_LOG="$log" FAKE_GH_TRACE_REPO=1 \
+      FM_DELIVERY_GUARD_ROOT="$ROOT" FM_REAL_GH_AXI="$fakebin/gh-axi" PATH="$fakebin:$PATH" \
+      env -u GH_HOST -u GH_REPO "$shim" pr create --head topic --title safe --body safe 2>&1); rc=$?
+    [ ! -s "$log" ] || fail "${shim##*/} delegated creation without a configured default: $(cat "$log")"
+    expect_code 1 "$rc" "creation without a configured default must refuse: $out"
+    assert_contains "$out" 'could not preserve the pull-request repository' "the guard did not explain the repository refusal"
+  done
+  git -C "$repo" config remote.origin.gh-resolved base || fail "could not configure the approved PR default"
   out=$(cd "$repo" && FM_HOME="$home" GH_AXI_LOG="$log" \
     FM_DELIVERY_GUARD_ROOT="$ROOT" FM_REAL_GH_AXI="$fakebin/gh-axi" PATH="$fakebin:$PATH" \
     env -u GH_REPO "$GH_AXI_SHIM" pr create --title safe --body safe 2>&1); rc=$?
   expect_code 1 "$rc" "guarded creation must refuse an unverified implicit head: $out"
   assert_contains "$out" 'needs an explicit pull-request head or repository' "the guard did not explain the creation refusal"
   [ ! -s "$log" ] || fail "creation reached the delegate with an unverified implicit head"
+  git -C "$repo" config --unset remote.origin.gh-resolved || fail "could not clear the approved PR default"
   git -C "$repo" remote add upstream git@github.com:upstream/widgets.git \
     || fail "could not configure the higher-priority PR remote"
   for shim in "$GH_SHIM" "$GH_AXI_SHIM"; do

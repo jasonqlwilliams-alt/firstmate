@@ -325,11 +325,6 @@ fm_github_guard_pr_create_target() {
   fm_github_guard_real_gh || return 1
   configured=$(GH_FORCE_TTY= NO_COLOR=1 CLICOLOR_FORCE=0 "$FM_REAL_GH" repo set-default --view </dev/null 2>/dev/null) ||
     return 1
-  if [ -z "$configured" ]; then
-    [ "$2" = 0 ] || return 1
-    fm_github_guard_pr_target '' 0
-    return $?
-  fi
   [[ "$configured" =~ ^[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+$ ]] || return 1
   resolutions=$(git config --get-regexp '^remote\..*\.gh-resolved$' 2>/dev/null) || return 1
   [[ "$resolutions" =~ ^remote\.([^[:space:]]+)\.gh-resolved[\ ]([^[:space:]]+)$ ]] || return 1
