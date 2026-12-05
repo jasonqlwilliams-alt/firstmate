@@ -595,11 +595,12 @@ packet_count() {  # <inbox>
   find "$1" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' '
 }
 
-assert_eleusis_packet() {  # <packet file> <age in minutes> [<created Pacific time>]
+assert_eleusis_packet() {  # <packet file> <age in minutes> [<created Pacific time>] [<home label>]
   perl -MFile::Basename=basename -MJSON::PP - "$@" <<'PERL' || fail "invalid Eleusis packet: $1"
 use strict;
 use warnings;
-my ($path, $age, $created) = @ARGV;
+my ($path, $age, $created, $home) = @ARGV;
+$home //= 'home';
 open(my $file, '<:raw', $path) or die "Cannot read packet: $!\n";
 my $packet = do { local $/; <$file> };
 die "Expected ASCII packet bytes\n" if $packet =~ /[^\x20-\x7e\n]/;
@@ -614,12 +615,18 @@ for my $line (split /\n/, $front) {
 my %expected = (
     type => 'continuum-packet', schema => 'packet-router/v1', kind => 'note',
     role_target => 'eleusis', ask_of => 'eleusis', from => 'firstmate', read_only => 'true',
+    priority => 'normal', status => 'new',
 );
+my %allowed = map { $_ => 1 } keys(%expected), qw(id created_at_pt dedupe_key);
+for my $key (keys %fields) {
+    die "Unexpected packet field: $key\n" unless $allowed{$key};
+}
 for my $key (keys %expected) {
     die "Wrong $key in front matter\n" unless ($fields{$key} // '') eq $expected{$key};
 }
-die "The note must inherit the router expiry\n" if exists $fields{ttl_hours};
-die "Wrong packet creation time\n" if defined($created) && decode_json($fields{created_at_pt}) ne $created;
+my $timestamp = decode_json($fields{created_at_pt} // 'null');
+die "Invalid packet creation time\n" unless defined($timestamp) && $timestamp =~ /\A\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\z/;
+die "Wrong packet creation time\n" if length($created // '') && $timestamp ne $created;
 my ($event) = ($fields{id} // '') =~ /\Apkt-unfiled-work-([a-f0-9]{24})(?:-[1-9][0-9]*)?\z/;
 die "Expected an opaque packet ID and filename\n" unless defined($event) && basename($path) eq "$fields{id}.md";
 die "Expected an opaque dedupe key\n" unless decode_json($fields{dedupe_key}) eq "fm:unfiled-work:$event";
@@ -631,7 +638,7 @@ Work absorbed into a FirstMate home data directory has no backlog row after 30 m
 
 # Evidence
 
-- home: home
+- home: $home
 - entry: unfiled data note
 - age_minutes: $age
 BODY
@@ -756,20 +763,34 @@ COPY
 }
 
 test_eleusis_packets_hide_private_artifact_names() {
-  local dir inbox data packet long_name
+  local dir inbox data packet name long_name
   dir=$(make_case packet-private-artifacts)
   inbox="$dir/inbox/new"
   data="$dir/home/data"
   long_name=$(printf 'p%064d' 0)
-  mkdir -p "$inbox" "$dir/home/config" "$data/private directory" "$data/$long_name" "$data/acquisition-target"
+  local -a private_dirs=('private directory' "$long_name" acquisition-target)
+  local -a private_files=(private-report.md private-é.md private-è.md)
+  mv "$dir/home" "$dir/packet-home"
+  ln -s packet-home "$dir/home"
+  mkdir -p "$inbox" "$dir/home/config"
+  for name in "${private_dirs[@]}"; do
+    mkdir "$data/$name"
+  done
   printf '%s\n' "$inbox" > "$dir/home/config/packet-router-inbox"
-  touch "$data/private-report.md" "$data/private-é.md" "$data/private-è.md"
+  for name in "${private_files[@]}"; do
+    touch "$data/$name"
+  done
   stop_silently "$dir" "$NOW"
   stop_silently "$dir" "$DUE"
   assert_alerts "$dir" 6 data/private-report.md 'data/private directory' "data/$long_name" data/acquisition-target
   assert_equals 6 "$(packet_count "$inbox")" "each private artifact must get a distinct packet"
   for packet in "$inbox"/*; do
-    assert_eleusis_packet "$packet" 30
+    assert_eleusis_packet "$packet" 30 '' packet-home
+    for name in "${private_dirs[@]}" "${private_files[@]}"; do
+      if LC_ALL=C grep -Fq -- "$name" "$packet"; then
+        fail "a serialized packet includes the private entry name $name"
+      fi
+    done
   done
   pass "private artifact names stay local and each artifact has its own opaque packet identifier"
 }

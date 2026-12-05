@@ -114,7 +114,7 @@ export -n secondmates
 . "$SCRIPT_DIR/fm-packet-router-lib.sh"
 packet_inbox=$(fm_packet_router_inbox "${FM_CONFIG_OVERRIDE:-$home/config}")
 case "$packet_inbox" in /*) ;; *) packet_inbox= ;; esac
-export FM_UNFILED_PACKET_INBOX="$packet_inbox" FM_UNFILED_HOME_LABEL="${home##*/}"
+export FM_UNFILED_PACKET_INBOX="$packet_inbox"
 
 umask 077
 lock="$state/.unfiled-work-seen.lock"

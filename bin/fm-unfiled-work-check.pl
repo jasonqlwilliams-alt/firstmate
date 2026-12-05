@@ -344,7 +344,7 @@ sub prepare_packet {
     my ($name, $first_seen, $pending) = @_;
     my ($attempt, $alert_age) = @$pending;
     return unless -d $packet_inbox;
-    my $label = ascii_text($ENV{FM_UNFILED_HOME_LABEL} // 'home');
+    my $label = ascii_text(basename($home));
     my $minutes = int($alert_age / 60);
     my $event = substr(sha256_hex(join("\0", $home, $json->encode($name), $first_seen)), 0, 24);
     my $packet_id = "pkt-unfiled-work-$event";
