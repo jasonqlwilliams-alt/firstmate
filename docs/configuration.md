@@ -127,7 +127,7 @@ state/               runtime records and signals; gitignored
   .hash-* .count-* .stale-* .stale-since-* .churn-since-* .paused-* .wedge-escalations-* .writing-* .seen-* .hb-surfaced-* .last-* .heartbeat-streak   watcher internals; never touch
   .watch-triage.log  watcher's absorbed-wake debug log (size-capped); never relied on, safe to delete
   turn-gap.log      Claude watcher-gap and unfiled-work stop log (see docs/watcher-continuity.md)
-  .unfiled-work-flagged  once-per-change record of unfiled data/<id>/ directories already flagged; written only by bin/fm-unfiled-work-check.sh, safe to delete (re-flags each still-unfiled directory once)
+  .unfiled-work-seen  private first-seen and logged record owned by bin/fm-unfiled-work-check.sh (see docs/watcher-continuity.md)
   .last-watcher-beat watcher liveness beacon (see docs/watcher-continuity.md)
   .subsuper-* .supervise-daemon.*   sub-supervisor internals; never touch
 .no-mistakes/        local validation state and evidence; gitignored
@@ -1467,8 +1467,7 @@ FM_CLAUDE_AUTOARM_ATTEMPTS=2   # bounded Stop-owned arm attempts per Claude auto
 FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=800   # milliseconds the --claude turn-end guard waits for watcher health, an open Stop auto-arm generation claim, or a fresh epoch before deciding recovery ownership or failure progression
 FM_CLAUDE_AUTOARM_EPOCH_FRESH=15   # seconds a recorded auto-arm outcome remains eligible for the current event epoch's recovery or failure decision
 FM_TURN_GAP_GRACE=600   # Claude watcher-gap threshold in seconds; positive decimal value of up to nine digits, otherwise defaults to 600
-FM_UNFILED_WORK_GRACE=1800   # seconds a task-shaped data/<id>/ directory may go without a backlog row before the Claude Stop check flags it; positive decimal value of up to nine digits, otherwise defaults to 1800
-FM_TURN_GAP_LOG=        # Claude watcher-gap and unfiled-work stop log path; defaults to turn-gap.log in the effective state directory; may point to an external operator log
+FM_TURN_GAP_LOG=        # Claude watcher-gap stop log path; defaults to turn-gap.log in the effective state directory; may point to an external operator log
 FM_CLAUDE_TURNEND_BLOCK_BUDGET=3   # consecutive --claude guard re-blocks before the verified one-time attended fail-open; safely below Claude Code's 8-block override
 FM_ARM_CONFIRM_TIMEOUT=10   # seconds fm-watch-arm waits to confirm a fresh watcher before reporting FAILED; default 30 on Git Bash/MSYS
 FM_ARM_ATTACH_POLL=0.5  # seconds between checks while fm-watch-arm is attached to an existing healthy watcher cycle

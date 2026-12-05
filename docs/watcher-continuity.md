@@ -90,15 +90,15 @@ The [watcher-gap regression](../tests/fm-turn-gap-check.test.sh) covers both ale
 ## Unfiled-work alert
 
 [`fm-unfiled-work-check.sh`](../bin/fm-unfiled-work-check.sh) runs at the Claude primary's `Stop` hook under the same primary-home and session-owner gates as the watcher-gap alert.
-It flags work absorbed into a home's `data/` that never reached the backlog: a `data/<id>/` directory holding a top-level `brief.md`, `launch-brief.md`, `report.md`, `note.md`, or `notes.md` whose id has no backlog row in any state.
-Rows count from the markdown backlog and its Done archive, including an archive configured in the home's `.tasks.toml`, or from `tasks-axi list` for another adapter.
-Registered secondmates, hidden or symlinked directories, and directories without one of those files are never flagged.
-A directory is flagged once its oldest such file is older than the grace period (`FM_UNFILED_WORK_GRACE`, 30 minutes by default).
-Each flagged directory gets one `unfiled-work:` entry in the [stop log](#claude-watcher-gap-alert), and the hook returns one nonblocking `Firstmate notice:` naming them.
-A directory is flagged once per change: adding, removing, or rewriting one of its top-level files re-arms it, and filing it retires the record.
-If the stop-log append fails, the notice says so and the directory stays armed for the next `Stop`.
-The check never creates, edits, or moves backlog rows or data files, and stays inert in a home with no readable backlog.
-Because it runs only at `Stop`, a directory that crosses the grace period is reported at the next turn end.
+The check considers top-level directories and Markdown files in `data/`.
+A backlog item in any state files the entry by its exact ID, using the filename stem for a standalone Markdown file, or by a path reference in the item's title or body.
+For a directory, a reference to a file beneath it also counts.
+The lookup includes the Markdown backlog, the default Done archive, and any Done archive configured in the home's `.tasks.toml`, which requires Python 3.11 or later.
+Other backends supply their items and artifact links via the home-bound `tasks-axi list`, queried only when an entry has reached the deadline.
+The exclusions are hidden entries, symlinks, registered secondmates and secondmate charters, the backlog and its archives, `captain.md`, `captain-shared.md`, `learnings.md`, `memory-archive.md`, `projects.md`, `secondmates.md`, `system-state.md`, dated `status-report-YYYY-MM-DD.md` files, and the `extensions/`, `handoff/`, `remote-secondmates/`, `session-handoffs/`, and `stow-receipts/` directories.
+At the first Stop that observes an unfiled entry, the check records its first-seen time in the home's state directory.
+At the first Stop at least 30 minutes later with a complete backlog lookup that still shows no filing, the check appends one `unfiled-work:` line to the private home-local `turn-gap.log`.
+Filing or removing the entry retires its record, and edits to the entry leave the original first-seen time and logged status intact.
 
 ## Recorded endpoint loss
 
