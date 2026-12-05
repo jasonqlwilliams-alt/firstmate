@@ -174,7 +174,7 @@ run_case() {
       || fail "$label: expected accounting line $required, got: $out"
   done
   printf '%s\n' "$out" | fm_evidence_redact
-  printf 'ok - %s\n' "$label" | fm_evidence_redact
+  printf 'ok - %s\n' "$label"
 }
 
 write_fixture <<'JSON'

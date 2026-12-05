@@ -100,7 +100,8 @@ test_placeholders_are_not_redacted_again() {
 }
 
 test_live_guard_pane_dump_is_redacted() {
-  local fakebin name out status tail_lines tmux_bin
+  local fakebin name out status tail_lines tmux_bin expected_tail
+  local -a harnesses=(claude codex opencode pi grok kimi muse rovo)
   local wrapped_home=/firstmate-redaction-fixture/wrapped-home
   command -v tmux >/dev/null 2>&1 || {
     printf '# tmux absent: the live guard pane dump case was not exercised\n'
@@ -152,7 +153,7 @@ exit 1
 SH
   chmod +x "$fakebin/fake-harness" "$fakebin/tmux" "$fakebin/zellij" 2>/dev/null \
     || fail "could not make the fixture commands executable"
-  for name in claude codex opencode pi grok kimi muse rovo; do
+  for name in "${harnesses[@]}"; do
     ln -s fake-harness "$fakebin/$name" 2>/dev/null || fail "could not install the fake harness alias"
   done
 
@@ -162,24 +163,35 @@ SH
   status=$?
   [ "$status" -ne 0 ] || fail "the guard passed against fake harnesses, so no failure dump was produced"
 
-  tail_lines=$(printf '%s\n' "$out" | grep '^#   ' || true)
-  grep -Eq '^#   fmredactrow[[:space:]]*$' <<< "$tail_lines" && [[ $tail_lines != *'fmredactolderrow'* ]] \
-    || fail "the pane dump must keep the last eight nonblank joined lines"
-  [[ $tail_lines == *'fmredactpath: <home>/78'* ]] || fail "the pane dump must redact the home path"
-  grep -Eq '^#   fmredactwrap: +<home>/90[[:space:]]*$' <<< "$tail_lines" \
-    || fail "the pane dump must redact a home path that spans two tmux rows"
+  expected_tail=$(cat <<'TAIL'
+#   fmredactrow
+#   fmredactwrap: <home>/90
+#   fmredactpath: <home>/78
+#   fmredactuser: <identity>
+#   fmredacthost: <identity>
+#   fmredactenv: <user>
+#   fmredactrowseven
+#   fmredactroweight
+TAIL
+  )
+  for name in "${harnesses[@]}"; do
+    tail_lines=$(awk -v header="# $name pane tail at failure:" '
+      $0 == header { in_dump = 1; next }
+      in_dump && /^#   / { print; next }
+      in_dump { exit }
+    ' <<< "$out")
+    grep -Eq '^#   fmredactwrap: +<home>/90[[:space:]]*$' <<< "$tail_lines" \
+      || fail "$name pane dump must redact a home path that spans two tmux rows"
+    [ "$(sed -E 's/[[:space:]]+$//; s/(fmredactwrap:) +/\1 /; s/(fmredact(user|host): )<(user|host)>$/\1<identity>/' <<< "$tail_lines")" = "$expected_tail" ] \
+      || fail "$name pane dump must contain the last eight redacted logical lines"
+    tail_lines=$(sed -E 's/<(home|user|host)>//g' <<< "$tail_lines")
+    assert_lacks_word "$tail_lines" "$REAL_USER" "$name pane dump exposed the account name"
+    assert_lacks_word "$tail_lines" "$REAL_HOST" "$name pane dump exposed the host name"
+  done
   [[ $out != *"$wrapped_home"* ]] || fail "no guard output may carry the synthetic home path"
-  grep -Eq 'fmredactuser: <(user|host)>[[:space:]]*$' <<< "$tail_lines" \
-    || fail "the pane dump must redact the account name"
-  grep -Eq 'fmredacthost: <(user|host)>[[:space:]]*$' <<< "$tail_lines" \
-    || fail "the pane dump must redact the host name"
-  [[ $tail_lines == *'fmredactenv: <user>'* ]] || fail "the pane dump must redact the session user"
   if LC_ALL=C grep -Fqi -- "$REAL_HOME" <<< "$out"; then
     fail "no guard output may carry the home path"
   fi
-  tail_lines=$(sed -E 's/<(home|user|host)>//g' <<< "$tail_lines")
-  assert_lacks_word "$tail_lines" "$REAL_USER" "the pane dump exposed the account name"
-  assert_lacks_word "$tail_lines" "$REAL_HOST" "the pane dump exposed the host name"
   [[ $out == *'0.0 [<user>]'* ]] || fail "the guard's report line must redact the session user"
   assert_lacks_word "$out" fmredactprobe "the guard's output exposed the session user"
   pass "live composer-matrix guard redacts identifiers in failure pane dumps and report lines"

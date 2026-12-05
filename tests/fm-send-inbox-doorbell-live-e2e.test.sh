@@ -214,4 +214,4 @@ if [ "$CHECKED" -eq 0 ]; then
   printf 'not ok - live steering-inbox doorbell guard verified nothing (no harness installed?)\n' >&2
   exit 1
 fi
-pass "live steering-inbox doorbell guard: $CHECKED harness(es) honored the doorbell contract"
+printf 'ok - live steering-inbox doorbell guard: %s harness(es) honored the doorbell contract\n' "$CHECKED"

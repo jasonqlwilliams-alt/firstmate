@@ -23,10 +23,6 @@ fail() {
   exit 1
 }
 
-pass() {
-  printf 'ok - %s\n' "$1" | fm_evidence_redact
-}
-
 muse_prompt_glyph_is_bright() {  # <capture-path|--self-test>
   node - "$1" <<'NODE'
 const fs = require("fs");

@@ -25,10 +25,6 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ROVO_BIN=$(command -v rovo 2>/dev/null || true)
 [ -x "${ROVO_BIN:-}" ] || ROVO_BIN="$HOME/.local/bin/rovo"
 
-pass() {
-  printf 'ok - %s\n' "$1" | fm_evidence_redact
-}
-
 fm_live_gate opt-in FM_ROVO_SIGNALS_LIVE python3
 
 [ -x "$ROVO_BIN" ] || fail "FM_ROVO_SIGNALS_LIVE=1 but no real rovo executable is installed"

@@ -230,6 +230,10 @@ log() {
   printf 'fm-test-run: %s\n' "$*" >&2
 }
 
+redact_evidence_text() {
+  printf '%s\n' "$1" | fm_evidence_redact || printf '<redacted>\n'
+}
+
 display_path() {
   local path=$1 dir
   case "$path" in
@@ -241,7 +245,7 @@ display_path() {
   fi
   case "$path" in
     "$ROOT_PHYSICAL/"*) printf '%s\n' "${path#"$ROOT_PHYSICAL/"}" ;;
-    *) printf '%s\n' "$path" | fm_evidence_redact || printf '<redacted>\n' ;;
+    *) redact_evidence_text "$path" ;;
   esac
 }
 
@@ -1145,17 +1149,27 @@ run_coverage_guard() {
   return 0
 }
 
-aggregate_timing_json() {
+aggregate_timing_json() (
   local out=$1
   shift
   [ "$#" -gt 0 ] || die "--aggregate-json requires at least one input timing JSON"
   command -v python3 >/dev/null 2>&1 || die "--aggregate-json requires python3"
-  python3 - "$out" "$@" <<'PY'
-import json, sys
+  export ROOT ROOT_PHYSICAL
+  export -f display_path redact_evidence_text fm_evidence_redact fm_evidence_redact_table
+  python3 - "$BASH" "$out" "$@" <<'PY'
+import json, subprocess, sys
 from pathlib import Path
 
-out = Path(sys.argv[1])
-inputs = [Path(p) for p in sys.argv[2:]]
+bash, out, *inputs = sys.argv[1:]
+out = Path(out)
+
+def evidence_field(function, value):
+    if not isinstance(value, str) or not value:
+        return value
+    return subprocess.check_output(
+        [bash, "-c", '"$1" "$2"', "timing-evidence", function, value], text=True
+    )[:-1]
+
 lanes = []
 all_scripts = []
 failed = 0
@@ -1163,12 +1177,13 @@ skipped = 0
 total = 0
 wall_ms = 0
 for path in inputs:
-    doc = json.loads(path.read_text(encoding="utf-8"))
+    doc = json.loads(Path(path).read_text(encoding="utf-8"))
     summary = doc.get("summary") or {}
+    selection = evidence_field("redact_evidence_text", doc.get("selection"))
     lane = {
-        "path": str(path),
+        "path": evidence_field("display_path", path),
         "run_id": doc.get("run_id"),
-        "selection": doc.get("selection"),
+        "selection": selection,
         "started_at": doc.get("started_at"),
         "finished_at": doc.get("finished_at"),
         "summary": summary,
@@ -1180,7 +1195,11 @@ for path in inputs:
     wall_ms = max(wall_ms, int(summary.get("duration_ms") or 0))
     for s in doc.get("scripts") or []:
         row = dict(s)
-        row["lane_selection"] = doc.get("selection")
+        if (row.get("path") or "").startswith("/"):
+            row["path"] = evidence_field("display_path", row["path"])
+        if "gate_skip_reason" in row:
+            row["gate_skip_reason"] = evidence_field("redact_evidence_text", row["gate_skip_reason"])
+        row["lane_selection"] = selection
         row["lane_run_id"] = doc.get("run_id")
         all_scripts.append(row)
 
@@ -1202,7 +1221,7 @@ out.parent.mkdir(parents=True, exist_ok=True)
 out.write_text(json.dumps(agg, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 print(f"FM_TEST_AGGREGATE lanes={len(lanes)} total={total} failed={failed} skipped_gate={skipped} critical_path_duration_ms={wall_ms}")
 PY
-}
+)
 
 all_repo_tests() {
   # Deterministic lexical order (same as bash glob expansion under LC_ALL=C).
@@ -1836,10 +1855,11 @@ write_json_artifact() {
   local failed=$6
   local skipped=$7
   local duration=$8
-  local selection=$9
+  local selection
   local records_file=${10}
   local families_file=${11}
 
+  selection=$(redact_evidence_text "$9")
   if ! command -v python3 >/dev/null 2>&1; then
     die "--json requires python3 to emit a valid timing artifact"
   fi
@@ -2103,7 +2123,7 @@ if [ "${MODE:-}" = "aggregate" ]; then
   for s in "${SCRIPTS[@]}"; do
     [ -f "$s" ] || die "aggregate input not found: $(display_path "$s")"
   done
-  aggregate_timing_json "$AGGREGATE_OUT" "${SCRIPTS[@]}"
+  aggregate_timing_json "$AGGREGATE_OUT" "${SCRIPTS[@]}" 2> >(fm_evidence_redact >&2)
   exit 0
 fi
 
@@ -2214,7 +2234,7 @@ if [ "${#SCRIPTS[@]}" -eq 0 ]; then
   if [ -n "$MAX_WALL_MS" ]; then
     printf 'FM_TEST_BUDGET max_wall_ms=%s duration_ms=%s\n' "$MAX_WALL_MS" "$empty_duration"
     if [ "$empty_duration" -gt "$MAX_WALL_MS" ]; then
-      log "wall-clock budget exceeded: ${empty_duration}ms > ${MAX_WALL_MS}ms for $SELECTION_DESC"
+      log "wall-clock budget exceeded: ${empty_duration}ms > ${MAX_WALL_MS}ms for $(redact_evidence_text "$SELECTION_DESC")"
       empty_rc=1
     fi
   fi
@@ -2398,7 +2418,7 @@ record_script_result() {
   display_script=$(display_path "$script")
 
   if [ -n "$FAIL_ON_GATE_SKIP" ] && detect_gate_skip_token "$out" "$FAIL_ON_GATE_SKIP"; then
-    log "required gate skip token seen in $display_script: skip: $FAIL_ON_GATE_SKIP"
+    log "required gate skip token seen in $display_script: skip: $(redact_evidence_text "$FAIL_ON_GATE_SKIP")"
     rc=1
   fi
 
@@ -2406,7 +2426,7 @@ record_script_result() {
   gate_reason=
   if [ "$rc" -eq 0 ] && detect_gate_skip "$out"; then
     gate_skip=true
-    gate_reason=$(gate_skip_reason "$out")
+    gate_reason=$(redact_evidence_text "$(gate_skip_reason "$out")")
     SKIPPED_GATE=$((SKIPPED_GATE + 1))
     # A capability skip is the runner's only record of what this host could not
     # exercise, so name it rather than leaving a silent green.
@@ -2424,7 +2444,7 @@ record_script_result() {
   fi
 
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-    "$script" "$family" "$expected" "$rc" "$duration" "$gate_skip" "$gate_reason" >>"$RECORDS"
+    "$display_script" "$family" "$expected" "$rc" "$duration" "$gate_skip" "$gate_reason" >>"$RECORDS"
   family_bump "$family" "$duration" "$fail_delta"
   TOTAL=$((TOTAL + 1))
 }
@@ -2672,7 +2692,7 @@ if [ -s "$RECORDS" ]; then
   rank=1
   sort -t$'\t' -k5,5nr "$RECORDS" | head -n 15 | while IFS=$'\t' read -r path _family _expected _rc duration _gate; do
     printf 'FM_TEST_SLOWEST rank=%s script=%s duration_ms=%s\n' \
-      "$rank" "$(display_path "$path")" "$duration"
+      "$rank" "$path" "$duration"
     rank=$((rank + 1))
   done
 fi
@@ -2729,7 +2749,7 @@ fi
 if [ -n "$MAX_WALL_MS" ]; then
   printf 'FM_TEST_BUDGET max_wall_ms=%s duration_ms=%s\n' "$MAX_WALL_MS" "$RUN_DURATION"
   if [ "$RUN_DURATION" -gt "$MAX_WALL_MS" ]; then
-    log "wall-clock budget exceeded: ${RUN_DURATION}ms > ${MAX_WALL_MS}ms for $SELECTION_DESC"
+    log "wall-clock budget exceeded: ${RUN_DURATION}ms > ${MAX_WALL_MS}ms for $(redact_evidence_text "$SELECTION_DESC")"
     AGG_RC=1
   fi
 fi

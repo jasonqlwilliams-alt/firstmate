@@ -593,7 +593,7 @@ fi
 for harness in claude codex pi; do
   if ! command -v "$harness" >/dev/null 2>&1; then
     ABSENT="$ABSENT $harness"
-    note "$harness: not installed on this host, so its run-tier evidence was NOT refreshed"
+    printf '# %s: not installed on this host, so its run-tier evidence was NOT refreshed\n' "$harness"
     continue
   fi
   version=$("$harness" --version 2>/dev/null | head -n 1)

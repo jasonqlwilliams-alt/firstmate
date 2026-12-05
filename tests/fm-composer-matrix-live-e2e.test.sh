@@ -44,7 +44,6 @@ FAILED=0
 
 fail() { printf 'not ok - %s\n' "$1" | fm_evidence_redact >&2; cleanup; exit 1; }
 pass() { printf 'ok - %s\n' "$1" | fm_evidence_redact; }
-note() { printf '# %s\n' "$1" | fm_evidence_redact; }
 
 cleanup() {
   tmux -L "$SOCKET" kill-server 2>/dev/null || true
@@ -123,7 +122,7 @@ for h in claude codex opencode pi grok kimi muse; do
   if command -v "$h" >/dev/null 2>&1; then
     check_harness_idle_empty "$h" "$h"
   else
-    note "harness absent, not verified here: $h"
+    printf '# harness absent, not verified here: %s\n' "$h"
   fi
 done
 
@@ -174,7 +173,7 @@ check_rovo_idle_and_typed() {
 if command -v rovo >/dev/null 2>&1; then
   check_rovo_idle_and_typed
 else
-  note "harness absent, not verified here: rovo"
+  printf '# %s\n' 'harness absent, not verified here: rovo'
 fi
 
 # --- 2. The strict blank-row posture, live ----------------------------------
@@ -188,7 +187,7 @@ verdict=$(fm_tmux_composer_state "$SESSION:strictblank")
 if [ "$verdict" = unknown ]; then
   if fm_pane_input_pending "$SESSION:strictblank"; then
     CHECKED=$((CHECKED + 1))
-    pass "strict posture live: a blank shell row classifies unknown and injection defers"
+    printf '%s\n' 'ok - strict posture live: a blank shell row classifies unknown and injection defers'
   else
     FAILED=1
     printf 'not ok - strict posture live: pane_input_pending did not defer on an unknown verdict\n' >&2
@@ -263,10 +262,10 @@ if command -v zellij >/dev/null 2>&1; then
   ZJ_BG=
   zellij delete-session --force "$ZELLIJ_SESSION" >/dev/null 2>&1 || true
 else
-  note "harness absent, not verified here: zellij (false-positive regression not exercised)"
+  printf '# %s\n' 'harness absent, not verified here: zellij (false-positive regression not exercised)'
 fi
 
 # --- refuse a vacuous pass ---------------------------------------------------
 [ "$FAILED" -eq 0 ] || fail "live composer-matrix guard observed failures above"
 [ "$CHECKED" -gt 0 ] || fail "live composer-matrix guard verified nothing (no harness installed?); refusing a vacuous pass"
-pass "live composer-matrix guard verified $CHECKED live surface(s)"
+printf 'ok - live composer-matrix guard verified %s live surface(s)\n' "$CHECKED"

@@ -913,8 +913,12 @@ test_runner_display_paths_keep_execution_paths_private() {
   init_changed_fixture_repo "$repo"
   inside="$repo/tests/fm-brief.test.sh"
   outside="$tmp/outside.test.sh"
-  printf '#!/usr/bin/env bash\nprintf "skip: display fixture\\n"\n' >"$outside"
-  HOME="$tmp" "$repo/bin/fm-test-run.sh" --jobs 1 --json "$tmp/timing.json" "$inside" "$outside" \
+  cat >"$outside" <<'SH'
+#!/usr/bin/env bash
+printf 'skip: display fixture at %s/fixture-tool\n' "$HOME"
+SH
+  HOME="$tmp" "$repo/bin/fm-test-run.sh" --jobs 1 --json "$tmp/timing.json" \
+    --fail-on-gate-skip "$tmp/unused" "$inside" "$outside" \
     >"$tmp/out" 2>"$tmp/err" || fail "runner could not execute both absolute fixture paths"
   for marker in BEGIN END; do
     grep -Eq "^FM_TEST_$marker [^ ]+ tests/fm-brief\\.test\\.sh " "$tmp/out" \
@@ -926,19 +930,34 @@ test_runner_display_paths_keep_execution_paths_private() {
     || fail "the slowest list must show the repo-relative path"
   grep -Fq 'script=<home>/outside.test.sh ' "$tmp/out" \
     || fail "the slowest list must redact the external path"
-  grep -Fq 'gate skip: <home>/outside.test.sh: display fixture' "$tmp/err" \
+  grep -Fq 'gate skip: <home>/outside.test.sh: display fixture at <home>/fixture-tool' "$tmp/err" \
     || fail "a gate skip must show the redacted external path and reason"
-  if grep -Fq -- "$tmp" "$tmp/out" "$tmp/err"; then
+  if grep '^FM_TEST_' "$tmp/out" | grep -Fq -- "$tmp" || grep -Fq -- "$tmp" "$tmp/err"; then
     fail "the runner display exposed an absolute fixture path"
   fi
-  python3 - "$tmp/timing.json" "$inside" "$outside" <<'PYJSON' \
-    || fail "timing JSON must preserve the original execution paths"
+  HOME="$tmp" "$repo/bin/fm-test-run.sh" --aggregate-json "$tmp/aggregate.json" "$tmp/timing.json" \
+    >"$tmp/aggregate.out" 2>"$tmp/aggregate.err" || fail "runner could not aggregate its timing artifact"
+  python3 - "$tmp/timing.json" "$tmp/aggregate.json" <<'PYJSON' \
+    || fail "timing artifacts must publish redacted display metadata"
 import json, sys
-with open(sys.argv[1], encoding="utf-8") as file:
-    paths = [entry["path"] for entry in json.load(file)["scripts"]]
-assert paths == sys.argv[2:]
+
+def read(path):
+    with open(path, encoding="utf-8") as file:
+        return json.load(file)
+
+timing, aggregate = map(read, sys.argv[1:])
+selection = "scripts;fail-on-gate-skip=<home>/unused;jobs=1"
+paths = ["tests/fm-brief.test.sh", "<home>/outside.test.sh"]
+assert timing["selection"] == selection
+assert [entry["path"] for entry in timing["scripts"]] == paths
+assert timing["scripts"][1]["gate_skip_reason"] == "display fixture at <home>/fixture-tool"
+assert aggregate["lanes"][0]["path"] == "<home>/timing.json"
+assert aggregate["lanes"][0]["selection"] == selection
+assert {entry["path"] for entry in aggregate["scripts"]} == set(paths)
+assert all(entry["lane_selection"] == selection for entry in aggregate["scripts"])
+assert any(entry["gate_skip_reason"] == "display fixture at <home>/fixture-tool" for entry in aggregate["scripts"])
 PYJSON
-  pass "runner markers redact absolute paths and timing JSON preserves execution paths"
+  pass "runner markers and timing JSON redact private paths and metadata"
 }
 
 test_aggregate_exit_behavior() {
@@ -1782,7 +1801,7 @@ puts JSON.generate(
 }
 
 test_aggregate_json() {
-  local tmp a b
+  local tmp out
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-aggjson.XXXXXX")
   cat >"$tmp/a.json" <<'JSON'
 {
@@ -1797,17 +1816,18 @@ JSON
   cat >"$tmp/b.json" <<'JSON'
 {
   "run_id": "b",
-  "selection": "lane=portable-serial",
+  "selection": "changed:base=/firstmate-redaction-fixture/base",
   "started_at": "2026-07-22T00:00:00Z",
   "finished_at": "2026-07-22T00:02:00Z",
-  "summary": {"total": 2, "failed": 1, "skipped_gate": 0, "duration_ms": 2000},
+  "summary": {"total": 2, "failed": 1, "skipped_gate": 1, "duration_ms": 2000},
   "scripts": [
-    {"path": "tests/b.test.sh", "family": "afk", "duration_ms": 1500, "exit": 1, "gate_skip": false},
-    {"path": "tests/c.test.sh", "family": "afk", "duration_ms": 500, "exit": 0, "gate_skip": false}
+    {"path": "/firstmate-redaction-fixture/b.test.sh", "family": "afk", "duration_ms": 1500, "exit": 1, "gate_skip": false},
+    {"path": "tests/c.test.sh", "family": "afk", "duration_ms": 500, "exit": 0, "gate_skip": true,
+     "gate_skip_reason": "missing /firstmate-redaction-fixture/tool"}
   ]
 }
 JSON
-  out=$("$RUNNER" --aggregate-json "$tmp/out.json" "$tmp/a.json" "$tmp/b.json")
+  out=$(HOME=/firstmate-redaction-fixture "$RUNNER" --aggregate-json "$tmp/out.json" "$tmp/a.json" "$tmp/b.json")
   assert_contains "$out" "FM_TEST_AGGREGATE lanes=2 total=3 failed=1" "aggregate summary line"
   python3 -c '
 import json,sys
@@ -1818,6 +1838,12 @@ assert doc["summary"]["total"]==3
 assert doc["summary"]["failed"]==1
 assert doc["summary"]["critical_path_duration_ms"]==2000
 assert len(doc["scripts"])==3
+assert [row["path"] for row in doc["scripts"]] == ["<home>/b.test.sh", "tests/a.test.sh", "tests/c.test.sh"]
+assert doc["lanes"][1]["selection"] == "changed:base=<home>/base"
+assert doc["scripts"][0]["lane_selection"] == "changed:base=<home>/base"
+assert doc["slowest"][0] == doc["scripts"][0]
+assert doc["summary"]["skipped_gate"] == 1
+assert doc["scripts"][2]["gate_skip_reason"] == "missing <home>/tool"
 ' "$tmp/out.json" || { rm -rf "$tmp"; fail "aggregate JSON shape wrong"; }
   rm -rf "$tmp"
   pass "aggregate-json merges lane timing artifacts"
