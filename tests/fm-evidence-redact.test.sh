@@ -41,6 +41,20 @@ test_fixture_values_are_redacted() (
   pass "fm_evidence_redact: home, user, and host identifiers become fixed placeholders"
 )
 
+test_json_escaped_values_are_redacted() (
+  local_home='/Volumes/Team "Blue"\Ops/Dev'
+  id() { printf '%s\n' fixtureowner; }
+  uname() { printf '%s\n' fixturemachine; }
+  out=$(printf '%s\n' \
+    '{"cwd":"/Volumes/Team \"Blue\"\\Ops/Dev/check"}' \
+    '{"cwd":"\/Volumes\/Team \"Blue\"\\Ops\/Dev/check"}' \
+    '{"cwd":"/Volumes\/Team \"Blue\"\\Ops/Dev/check"}' \
+    | HOME="$local_home" USER=fixtureowner LOGNAME=fixtureowner HOSTNAME=fixturemachine fm_evidence_redact)
+  [ "$out" = $'{"cwd":"<home>/check"}\n{"cwd":"<home>/check"}\n{"cwd":"<home>/check"}' ] \
+    || fail "JSON-escaped home paths must redact quotes, backslashes, and optional escaped slashes"
+  pass "fm_evidence_redact masks local home paths in JSON diagnostics"
+)
+
 assert_lacks_word() {
   local word
   word=${2//./\\.}
@@ -77,13 +91,11 @@ test_placeholders_are_not_redacted_again() {
 }
 
 test_kept_transcript_is_redacted() {
-  local scratch="$TMP_ROOT/transcript" kept="$TMP_ROOT/evidence"
-  { printf '%s/78\n' "$REAL_HOME" > "$scratch"; } 2>/dev/null || fail "could not write the fixture transcript"
-  fm_test_keep_evidence "$kept" "$scratch" 2>/dev/null || fail "could not export transcript evidence"
-  LC_ALL=C grep -Fxq '<home>/78' "$kept/transcript" 2>/dev/null \
+  local transcript="$TMP_ROOT/transcript"
+  { printf '%s/78\n' "$REAL_HOME" > "$transcript"; } 2>/dev/null || fail "could not write the fixture transcript"
+  fm_test_redact_retained_captures "$transcript" 2>/dev/null || fail "could not redact the kept transcript"
+  LC_ALL=C grep -Fxq '<home>/78' "$transcript" 2>/dev/null \
     || fail "kept transcript must contain the redacted capture"
-  LC_ALL=C grep -Fxq -- "$REAL_HOME/78" "$scratch" 2>/dev/null \
-    || fail "exporting evidence must preserve the transcript used by the test"
   pass "retained transcript evidence redacts the home path"
 }
 
@@ -102,8 +114,10 @@ if [ "${1:-}" = --version ]; then
   printf 'fake-harness 0.0 [fmredactprobe]\n'
   exit 0
 fi
+read -r rows cols < <(stty size)
+printf 'fmredactscrollbackprobe\n'
+for ((row = 0; row < rows; row++)); do printf '\n'; done
 printf 'fmredactpath: %s/78\n' "$fixture_home"
-read -r _ cols < <(stty size)
 printf 'fmredactwrap:%*s%s/78\n' "$((cols - 15))" '' "$fixture_home"
 printf 'fmredactuser: %s\n' "$fixture_user"
 printf 'fmredacthost: %s\n' "$fixture_host"
@@ -134,6 +148,7 @@ SH
   [ "$status" -ne 0 ] || fail "the guard passed against fake harnesses, so no failure dump was produced"
 
   tail_lines=$(printf '%s\n' "$out" | grep '^#   ' || true)
+  [[ $tail_lines != *'fmredactscrollbackprobe'* ]] || fail "the pane dump must stay inside the original viewport"
   [[ $tail_lines == *'fmredactpath: <home>/78'* ]] || fail "the pane dump must redact the home path"
   grep -Eq 'fmredactwrap: +<home>/78[[:space:]]*$' <<< "$tail_lines" \
     || fail "the pane dump must redact a home path split across terminal rows"
@@ -154,6 +169,7 @@ SH
 }
 
 test_fixture_values_are_redacted
+test_json_escaped_values_are_redacted
 test_account_home_survives_a_fixture_home
 test_ordinary_text_is_untouched
 test_placeholders_are_not_redacted_again

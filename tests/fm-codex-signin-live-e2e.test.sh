@@ -11,11 +11,6 @@ set -u
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 fm_live_gate opt-in FM_CODEX_SIGNIN_LIVE codex tmux python3 git
 
-fail() {
-  printf 'not ok - %s\n' "$1" | fm_evidence_redact >&2
-  exit 1
-}
-
 GLOBAL_USER_HOME=$HOME
 TMUX_BIN=$(command -v tmux)
 CODEX_BIN=$(command -v codex)
@@ -169,9 +164,9 @@ while [ "$i" -lt 100 ]; do
   sleep 0.2; i=$((i+1))
 done
 if [ -n "${FM_CODEX_SIGNIN_CAPTURE:-}" ]; then
-  evidence_screen=$("$TMUX_BIN" -S "$SOCKET" capture-pane -p -J -S - -t "$TARGET" 2>/dev/null) \
+  evidence_screen=$("$TMUX_BIN" -S "$SOCKET" capture-pane -p -J -t "$TARGET" 2>/dev/null) \
     || fail "$VERSION: evidence capture failed"
-  printf '%s\n' "$evidence_screen" | tail -40 | fm_evidence_redact > "$FM_CODEX_SIGNIN_CAPTURE" \
+  printf '%s\n' "$evidence_screen" | fm_evidence_redact > "$FM_CODEX_SIGNIN_CAPTURE" \
     || fail "$VERSION: private capture write failed"
 fi
 NATIVE_PID=$(fm_backend_codex_agent_pid tmux "$TARGET") || fail "$VERSION: exact native PID could not be verified"

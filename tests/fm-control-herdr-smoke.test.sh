@@ -26,7 +26,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$ROOT/tests/lib.sh"
 
 fail() {
-  printf 'not ok - %s\n' "$1" >&2
+  printf 'not ok - %s\n' "$1" | fm_evidence_redact >&2
   if [ "${FM_TEST_EVIDENCE:-0}" = 1 ] && [ -n "${PANE_ID:-}" ]; then
     printf '# evidence: failed real Herdr pane\n' >&2
     {
@@ -50,7 +50,7 @@ relaunch_evidence() {
     printf 'actual pane output:\n'
     fm_backend_herdr_capture "$SESSION:$PANE_ID" 30
     printf '\n# evidence end\n'
-  } | fm_evidence_redact
+  } 2>&1 | fm_evidence_redact
 }
 
 command -v herdr >/dev/null 2>&1 || { echo "skip: herdr not found"; exit 0; }
@@ -470,7 +470,7 @@ if [ "${FM_TEST_EVIDENCE:-0}" = 1 ]; then
     printf 'Herdr pane record:\n'
     herdr pane get "$NEW_PANE_ID" --session "$SESSION"
     printf '# evidence end\n'
-  } | fm_evidence_redact
+  } 2>&1 | fm_evidence_redact
 fi
 pass "real herdr: missing-endpoint control relaunch recreates the pane in the launcher workspace while refusing stale or foreign launchers"
 

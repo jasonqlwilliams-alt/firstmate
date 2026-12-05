@@ -96,7 +96,7 @@ test_codex_refusal_keeps_diagnostics_without_scratch() {
   repo="$lab/repo"
   mkdir -p "$repo/tests" "$repo/bin" "$lab/tools" "$lab/home"
   cp "$ROOT/tests/"{fm-codex-signin-live-e2e.test.sh,lib.sh,git-config-helpers.sh,treehouse-test-helpers.sh} "$repo/tests/"
-  cp "$ROOT/bin/"{fm-wake-lib.sh,fm-session-lock-record-lib.sh} "$repo/bin/"
+  cp "$ROOT/bin/"{fm-wake-lib.sh,fm-session-lock-record-lib.sh,fm-evidence-redact-lib.sh} "$repo/bin/"
   printf '%s\n' 'fm_backend_codex_agent_pid() { return 1; }' \
     'fm_backend_agent_state() { printf "%s\n" unknown; }' > "$repo/bin/fm-backend.sh"
   printf '%s\n' 'fm_composer_codex_signin_screen() { return 0; }' > "$repo/bin/fm-composer-lib.sh"

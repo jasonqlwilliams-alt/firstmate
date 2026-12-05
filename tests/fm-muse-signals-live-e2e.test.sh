@@ -190,8 +190,9 @@ for _ in $(seq 1 100); do
 done
 [ "$COMPOSER_STATE" = empty ] || fail "the shared classifier read Muse's real idle composer as '$COMPOSER_STATE'"
 
-CAPTURE=$(tmux capture-pane -e -p -t "$TARGET" -S 0 -E - 2>/dev/null) \
+CAPTURE="$LAB/muse-pane.ansi"
+tmux capture-pane -e -p -t "$TARGET" -S 0 -E - > "$CAPTURE" \
   || fail "could not capture Muse's styled pane"
-muse_prompt_glyph_is_bright <(printf '%s\n' "$CAPTURE") \
+muse_prompt_glyph_is_bright "$CAPTURE" \
   || fail "Muse's real prompt glyph is missing a bright effective truecolor foreground"
 pass "Muse's real bright prompt glyph classifies as an empty composer"

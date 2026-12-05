@@ -109,7 +109,7 @@ wait_for_pane() {  # <needle> <seconds> <what>
     sleep 0.5
     i=$((i + 1))
   done
-  { printf 'pane at failure:\n'; pane_text -J -S - | tail -60; } | fm_evidence_redact >&2
+  { printf 'pane at failure:\n'; pane_text -J; } | fm_evidence_redact >&2
   harness_fail "$what did not appear within ${limit}s"
 }
 

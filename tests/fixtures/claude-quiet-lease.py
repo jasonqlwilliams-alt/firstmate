@@ -161,10 +161,16 @@ with (lab / 'quiet-transcript.jsonl').open('w') as output:
         print('ok - real Claude quiet lease: native 60s deadline passed; successor handled '
               'one inbox note with no human turn, one watcher, exact ack, and no held-work renewal', flush=True)
     finally:
-        (lab / 'quiet-evidence.json').write_text(json.dumps(evidence, indent=2))
-        proc.stdin.close()
         try:
-            proc.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            proc.terminate()
-            proc.wait(timeout=10)
+            proc.stdin.close()
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.terminate()
+                proc.wait(timeout=10)
+        finally:
+            filtered = subprocess.run(
+                ['bash', '-c', '. "$1/bin/fm-evidence-redact-lib.sh" && fm_evidence_redact',
+                 '_', str(root)], input=json.dumps(evidence, ensure_ascii=False, indent=2),
+                stdout=subprocess.PIPE, encoding='utf-8', check=True)
+            (lab / 'quiet-evidence.json').write_text(filtered.stdout, encoding='utf-8')

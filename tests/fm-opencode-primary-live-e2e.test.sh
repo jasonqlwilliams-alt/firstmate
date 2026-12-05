@@ -11,11 +11,6 @@ fm_live_gate opt-in FM_OPENCODE_LIVE_E2E opencode tmux sqlite3
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 unset NO_MISTAKES_GATE
 
-fail() {
-  printf 'not ok - %s\n' "$1" | fm_evidence_redact >&2
-  exit 1
-}
-
 TMUX=$(command -v tmux)
 SOCKET="fm-opencode-live-e2e-$$"
 SESSION=opencode-live-e2e
@@ -39,7 +34,7 @@ QUOTED_CURRENT="Captain quote: $CURRENT_WATCHER"
 ASCII_ONLY='FIRSTMATE_OP: v1 watcher: captain-authored text'
 
 capture() {
-  "$TMUX" -L "$SOCKET" capture-pane -p -t "$SESSION" -S "${1:--800}" "${@:2}" 2>/dev/null || true
+  "$TMUX" -L "$SOCKET" capture-pane -p -t "$SESSION" -S -800 "$@" 2>/dev/null || true
 }
 
 wait_for_text() {
@@ -49,7 +44,7 @@ wait_for_text() {
     sleep 0.5
     i=$((i + 1))
   done
-  capture - -J | tail -800 | fm_evidence_redact >&2
+  capture -J | fm_evidence_redact >&2
   return 1
 }
 
@@ -60,7 +55,7 @@ wait_for_absent() {
     sleep 0.5
     i=$((i + 1))
   done
-  capture - -J | tail -800 | fm_evidence_redact >&2
+  capture -J | fm_evidence_redact >&2
   return 1
 }
 
@@ -80,7 +75,7 @@ wait_for_handled() {
     sleep 0.5
     i=$((i + 1))
   done
-  capture - -J | tail -800 | fm_evidence_redact >&2
+  capture -J | fm_evidence_redact >&2
   return 1
 }
 
@@ -291,7 +286,7 @@ run_native_ahoy_regressions() {
 mkdir -p "$LAB"
 run_ahoy_transcript_regressions
 run_native_ahoy_regressions
-git clone -q "$ROOT" "$PROJECT"
+git clone -q "$ROOT" "$PROJECT" 2> >(fm_evidence_redact >&2)
 mkdir -p "$PROJECT/.opencode/plugins/lib"
 cp "$ROOT/.opencode/plugins/fm-primary-watch-arm.js" "$PROJECT/.opencode/plugins/fm-primary-watch-arm.js"
 cp "$ROOT/.opencode/plugins/lib/fm-operational-input.js" "$PROJECT/.opencode/plugins/lib/fm-operational-input.js"

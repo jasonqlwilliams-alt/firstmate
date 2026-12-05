@@ -86,13 +86,11 @@ cleanup() {
   fi
   reap_lab
   if [ "$1" -ne 0 ] && [ -f "$RPC_LOG" ] && [ "${FM_OMP_LIVE_KEEP:-0}" = 1 ]; then
-    {
-      if fm_test_keep_evidence "$LAB.evidence" "$RPC_LOG" "$RPC_ERR" "$GUARD_SPY_LOG"; then
-        printf '# lab evidence kept at %s\n' "$LAB.evidence"
-      else
-        printf '# could not keep lab evidence at %s\n' "$LAB.evidence"
-      fi
-    } 2>&1 | fm_evidence_redact >&2
+    if fm_test_redact_retained_captures "$RPC_LOG" "$RPC_ERR" "$GUARD_SPY_LOG" \
+      2> >(fm_evidence_redact >&2); then
+      printf '# lab kept at %s\n' "$LAB" | fm_evidence_redact >&2
+      return
+    fi
   fi
   rm -rf "$LAB"
 }

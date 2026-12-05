@@ -33,11 +33,6 @@ set -u
 
 fm_live_gate default-on FM_PI_BRANCH_RESPONSIVENESS_E2E pi tmux node
 
-fail() {
-  printf 'not ok - %s\n' "$1" | fm_evidence_redact >&2
-  exit 1
-}
-
 PI_VERSION=$(pi --version 2>/dev/null || printf 'unknown')
 TMUX=$(command -v tmux)
 SOCKET="fm-pi-branch-responsiveness-$$"
@@ -190,7 +185,7 @@ run_arm() {
   # The lab project path in Pi's own status line is the readiness signal: it
   # appears only once the TUI has drawn, unlike any prompt character.
   wait_for_pane_text "$PROJECT" 240 \
-    || { "$TMUX" -L "$SOCKET" capture-pane -p -J -S - -t "$SESSION" 2>&1 | tail -50 | fm_evidence_redact >&2; fail "Pi $PI_VERSION never drew its TUI in the $label arm"; }
+    || { "$TMUX" -L "$SOCKET" capture-pane -p -J -t "$SESSION" 2>&1 | fm_evidence_redact >&2; fail "Pi $PI_VERSION never drew its TUI in the $label arm"; }
   sleep 2
 
   if [ "$seed_rows" -gt 0 ]; then
@@ -202,7 +197,7 @@ run_arm() {
   fi
 
   out=$(node "$LAB/probe.mjs" "$TMUX" "$SOCKET" "$SESSION" "/new" "$expect" 2>&1) \
-    || { printf '%s\n' "$out" | fm_evidence_redact >&2; "$TMUX" -L "$SOCKET" capture-pane -p -J -S - -t "$SESSION" 2>&1 | tail -200 | fm_evidence_redact >&2; fail "the keystroke probe failed in the $label arm against Pi $PI_VERSION"; }
+    || { printf '%s\n' "$out" | fm_evidence_redact >&2; "$TMUX" -L "$SOCKET" capture-pane -p -J -t "$SESSION" -S -200 2>&1 | fm_evidence_redact >&2; fail "the keystroke probe failed in the $label arm against Pi $PI_VERSION"; }
   printf '%s\n' "$out"
 }
 

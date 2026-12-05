@@ -10,11 +10,6 @@ fm_live_gate opt-in FM_CODEX_LIVE_E2E codex
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-fail() {
-  printf 'not ok - %s\n' "$1" | fm_evidence_redact >&2
-  exit 1
-}
-
 LAB="$ROOT/.codex-live-e2e.$$"
 PROJECT="$LAB/project"
 HOME_DIR="$LAB/fmhome"
@@ -27,7 +22,7 @@ cleanup() {
 trap 'fm_test_cleanup_exit "$?" fm_test_cleanup_after cleanup' EXIT
 
 mkdir -p "$LAB"
-git clone -q "$ROOT" "$PROJECT" 2>&1 | fm_evidence_redact >&2
+git clone -q "$ROOT" "$PROJECT" 2> >(fm_evidence_redact >&2)
 mkdir -p "$HOME_DIR/state" "$HOME_DIR/config"
 # shellcheck disable=SC2016 # Backticks are literal prompt markup.
 PROMPT='Run exactly `bin/fm-watch-checkpoint.sh --seconds 1` as one foreground shell call. Do not use a background task and do not run fm-watch-arm.sh. After the checkpoint returns, reply briefly.'

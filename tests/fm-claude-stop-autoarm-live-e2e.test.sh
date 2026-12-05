@@ -19,11 +19,6 @@ fm_live_gate opt-in FM_CLAUDE_LIVE_E2E claude
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-fail() {
-  printf 'not ok - %s\n' "$1" | fm_evidence_redact >&2
-  exit 1
-}
-
 LAB="$ROOT/.claude-autoarm-live-e2e.$$"
 PROJECT="$LAB/project"
 HOME_DIR="$LAB/fmhome"
@@ -33,15 +28,12 @@ CLAUDE_VERSION=$(claude --version)
 
 cleanup() {
   if [ "${FM_CLAUDE_LIVE_E2E_KEEP:-0}" = 1 ]; then
-    {
-      if fm_test_keep_evidence "$LAB.evidence" "$TRANSCRIPT" "$HOME_DIR/state/tool-calls.log" \
-        "$LAB/live-owner.out" "$LAB/live-owner.err" "$LAB/quiet-transcript.jsonl" \
-        "$LAB/quiet-debug.log" "$LAB/quiet-evidence.json"; then
-        printf 'Live lifecycle artifacts: %s\n' "$LAB.evidence"
-      else
-        printf 'Could not keep live lifecycle artifacts at %s\n' "$LAB.evidence"
-      fi
-    } 2>&1 | fm_evidence_redact
+    if fm_test_redact_retained_captures "$TRANSCRIPT" "$HOME_DIR/state/tool-calls.log" \
+      "$LAB/live-owner.out" "$LAB/live-owner.err" "$LAB/quiet-transcript.jsonl" \
+      "$LAB/quiet-debug.log" 2> >(fm_evidence_redact >&2); then
+      printf 'Live lifecycle artifacts: %s\n' "$LAB" | fm_evidence_redact
+      return
+    fi
   fi
   rm -rf "$LAB"
 }
@@ -49,7 +41,7 @@ mkdir -m 700 "$LAB" 2>/dev/null || fail "could not create the lab"
 trap 'fm_test_cleanup_exit "$?" fm_test_cleanup_after cleanup' EXIT
 # git clone of this worktree carries only committed state, so copy the
 # working-tree surfaces under test (same pattern as the continuity live E2E).
-git clone -q "$ROOT" "$PROJECT" 2>&1 | fm_evidence_redact >&2
+git clone -q "$ROOT" "$PROJECT" 2> >(fm_evidence_redact >&2)
 cp -R "$ROOT/bin/." "$PROJECT/bin/"
 cp "$ROOT/.claude/settings.json" "$PROJECT/.claude/settings.json"
 # The lab keeps the real tracked .claude/settings.json SessionStart nudge,
