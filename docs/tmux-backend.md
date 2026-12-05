@@ -83,6 +83,7 @@ The creation receipt must agree with the resolved server, session ID, and litera
 After pinning the new window name, Firstmate checks that the literal route identifies exactly one window and that it is the window just created.
 A mismatch triggers guarded cleanup of the new window and aborts the spawn.
 A session or window rename after this read-back can leave the recorded route stale, and a duplicate window name can make it ambiguous.
+A Rovo startup error can still name the original route after a late rename or duplicate.
 Standalone `interrupt` and `exit` use recorded pane bindings.
 During `relaunch`, both the stop and launch steps use session-scoped window lookup for liveness and native tmux selectors for input.
 That liveness lookup can report an ID-shaped session name missing if it collides with a live session ID.

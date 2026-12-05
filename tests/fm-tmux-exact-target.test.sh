@@ -505,6 +505,38 @@ probe_input "$move_source" abort-moved-pane-probe
 probe_input "$move_destination" abort-destination-probe
 pass "fresh abort cleanup leaves both windows open after the bound pane moves"
 
+park_pane=$(input_window "$fmla_id" fm-park-split PARK-WORKER) || fail "could not create the park fixture window"
+park_sibling=$(tmux split-window -dP -F '#{pane_id}' -t "$park_pane" -- sh -c "$input_loop" sh PARK-SIBLING) \
+  || fail "could not create the surviving split"
+tmux select-pane -t "$park_pane" || fail "could not select the pane to remove"
+printf 'window=fmla:fm-park-split\nbackend=tmux\nkind=ship\nspawn_gen=first\n' > "$LAB/home/state/park-split.meta"
+park_lab() {
+  FM_GATE_REFUSE_BYPASS=1 FM_HOME="$LAB/home" FM_ROOT_OVERRIDE="$LAB/home" FM_STATE_OVERRIDE="$LAB/home/state" \
+    "$ROOT/bin/fm-park-retained.sh" park-split mark
+}
+if out=$(
+  tmux() {
+    command tmux "$@" || return "$?"
+    if [ "$1" = list-windows ]; then
+      command tmux kill-pane -t "$park_pane"
+    fi
+  }
+  export -f tmux
+  export park_pane
+  park_lab 2>&1
+); then
+  fail "park accepted a window whose active pane disappeared"
+fi
+[[ "$out" = *'could not be confirmed missing (present)'* ]] || fail "unexpected park refusal: $out"
+[ ! -e "$LAB/home/state/park-split.parked-retained" ] || fail "park recorded a mark for a surviving window"
+[ "$(tmux list-panes -t fmla:fm-park-split -F '#{pane_id}')" = "$park_sibling" ] \
+  || fail "the park fixture must leave only the surviving split in the recorded window"
+tmux kill-window -t "$park_sibling" || fail "could not close the park fixture window"
+park_lab >/dev/null || fail "park refused the missing window"
+[ "$(cat "$LAB/home/state/park-split.parked-retained")" = $'tmux:fmla:fm-park-split\tfirst' ] \
+  || fail "park did not mark the missing window's recorded incarnation"
+pass "park refuses a surviving tmux window and marks it once it is gone"
+
 tmux new-session -d -s firstmate-lab -n fm-detached -c "$LAB/neighbour" \
   || fail "could not create the prefix-named session"
 detached_session=$(fm_backend_tmux_container_ensure) || fail "could not ensure the detached session"
