@@ -795,6 +795,24 @@ contains 'cannot snapshot the wake queue within 1s'
 [ ! -e "$HOME_FIXTURE/state/.fresh-session" ] || fail 'a contended wake queue authorized a handoff'
 rm -r "$HOME_FIXTURE/state/.wake-queue.lock"
 
+mv "$HOME_FIXTURE/state/.wake-queue" "$HOME_FIXTURE/state/local-queue.fixture"
+: > "$HOME_FIXTURE/state/.wake-queue"
+printf 'needs-decision [key=write-limit]: %016384d\n' 0 > "$HOME_FIXTURE/state/write-limit.status"
+RC=0
+OUT=$(
+  trap '' XFSZ
+  ulimit -f 8 || exit 99
+  LC_ALL=C prepare "$FM_PRIMARY_TEST_PID" 2>&1
+) || RC=$?
+expect_rc 2
+contains 'File too large'
+contains 'cannot publish the handoff note'
+[ ! -e "$HOME_FIXTURE/state/.fresh-session" ] || fail 'a failed snapshot published a handoff receipt'
+rmdir "$HOME_FIXTURE/data/session-handoffs" || fail 'a failed snapshot left a staged or published note'
+rm "$HOME_FIXTURE/state/write-limit.status"
+mv "$HOME_FIXTURE/state/local-queue.fixture" "$HOME_FIXTURE/state/.wake-queue"
+pass 'a write error during decision output leaves no handoff note or receipt'
+
 ln -s checkpoints/brief.json "$HOME_FIXTURE/data/local-checkpoint.json"
 OUT=$(FM_WAKE_QUEUE="$foreign_wakes" FM_WAKE_QUEUE_LOCK="$foreign_wake_lock" \
   FM_STATUS_PRESENTATION_LOCK_TIMEOUT=1 prepare "$FM_PRIMARY_TEST_PID" markdown "$HOME_FIXTURE/data/local-checkpoint.json") \
@@ -1298,14 +1316,76 @@ printf 'pending:downtime:fixture-launch-owner\n' > "$FM_HOME/state/.watcher-down
 touch "$FM_HOME/state/.last-watcher-beat"
 printf 'signal: launch owner wake\n'
 SH
-FM_HOME="$HOME_FIXTURE" FM_ROOT_OVERRIDE="$HOME_FIXTURE" "$CODE/bin/fm-session-launch.sh" \
-  -- bash -eu -s "$CODE/bin" <<'SH'
+OUT=$(FM_HOME="$HOME_FIXTURE" "$CODE/bin/fm-session-launch.sh" -- bash -eu -s "$CODE/bin" "$checkpoint" <<'SH'
 bin=$1
 export FM_PRIMARY_TEST_PID=$$ FM_PRIMARY_TEST_LOCK_CLAIMANT=$$
-"$bin/fm-lock.sh"
-generation=$("$bin/fm-lock.sh" verify-hook)
-[ "$generation" != legacy ]
+"$bin/fm-lock.sh" >&2
 : > "$FM_HOME/config/fresh-session-per-brief"
+TASKS_AXI_BACKEND=markdown "$bin/fm-primary-start.sh" prepare-fresh \
+  --home "$FM_HOME" --brief sample --checkpoint "$2"
+SH
+) || fail 'the launch-v1 predecessor could not prepare the handoff'
+launch_note=${OUT#handoff_note=}
+[ -f "$launch_note" ] || fail 'the launch-v1 predecessor did not publish a handoff'
+
+FM_HOME="$HOME_FIXTURE" FM_ROOT_OVERRIDE="$HOME_FIXTURE" "$CODE/bin/fm-session-launch.sh" \
+  -- bash -eu -s "$CODE/bin" "$launch_note" <<'SH'
+bin=$1
+export FM_PRIMARY_TEST_PID=$$ FM_PRIMARY_TEST_LOCK_CLAIMANT=$$
+export FM_FRESH_SESSION_NOTE=$2
+state="$FM_HOME/state"
+predecessor=$(cat "$state/.lock")
+case "$("$bin/fm-lock.sh" status)" in
+  'lock: stale '*) ;;
+  *) echo 'launch-v1 predecessor must be stale before admission' >&2; exit 1 ;;
+esac
+python3 - "$FM_PRIMARY_TEST_STATE" "$$" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+state = json.loads(path.read_text())
+state["launch_pid"] = int(sys.argv[2])
+path.write_text(json.dumps(state))
+PY
+"$bin/fm-primary-start.sh" start --home "$FM_HOME" --backend herdr --harness claude --session fixture --brief sample
+
+refuse_rival() {
+  local rc=0 output
+  output=$("$bin/fm-session-launch.sh" -- bash -eu -s "$bin" 2>&1 <<'RIVAL'
+export FM_PRIMARY_TEST_RIVAL_PID=$$
+python3 - "$FM_PRIMARY_TEST_STATE" "$FM_HOME" "$$" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+state = json.loads(path.read_text())
+pid = int(sys.argv[3])
+state["panes"].append({
+    "pane_id": f"rival:p{pid}", "workspace_id": "rival", "tab_id": f"rival:t{pid}",
+    "terminal_id": f"rival-{pid}", "cwd": sys.argv[2], "process_pid": pid, "active": True,
+})
+path.write_text(json.dumps(state))
+PY
+"$1/fm-lock.sh"
+RIVAL
+  ) || rc=$?
+  if [ "$rc" != 1 ] || [[ "$output" != *"$1"* ]]; then
+    printf 'unexpected launch-v1 rival result (exit %s): %s\n' "$rc" "$output" >&2
+    return 1
+  fi
+}
+
+refuse_rival 'claimant does not match the recorded Herdr launch'
+[ "$(cat "$state/.lock")" = "$predecessor" ]
+"$bin/fm-lock.sh"
+generation=$("$bin/fm-lock.sh" verify-hook "$$")
+[ "$generation" != legacy ]
+refuse_rival 'another live firstmate session holds the lock'
+[ "$("$bin/fm-lock.sh" verify-hook "$$")" = "$generation" ]
+printf '%s\n' 'ok - the recorded-pane launch-v1 claimant alone can replace the stale predecessor'
 
 run_guard() {
   FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=0 "$bin/fm-turnend-guard.sh" --claude \

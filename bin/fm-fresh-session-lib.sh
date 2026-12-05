@@ -211,10 +211,10 @@ fm_fresh_wake_lock_is_local() {  # <lock-path>
 fm_fresh_handoff_snapshot() {  # <state> <data> <backlog-backend>; no wake acknowledgement
   local state=$1 data=$2 backend=$3 meta id endpoint host worker_state status decisions rows rc=0
   local queue="$1/.wake-queue" queue_lock="$1/.wake-queue.lock" queue_timeout=${FM_STATUS_PRESENTATION_LOCK_TIMEOUT:-10}
-  printf '\n## Backlog and holds\n\n'
+  printf '\n## Backlog and holds\n\n' || return 1
   if [ "$backend" != markdown ]; then
     fm_fresh_backlog_config_safe "$FM_HOME" || return 1
-    printf 'Source: %s backlog via fm-tasks-axi.sh\n\n' "$backend"
+    printf 'Source: %s backlog via fm-tasks-axi.sh\n\n' "$backend" || return 1
     rows=$(TASKS_AXI_BACKEND="$backend" fm_run_timed 15 "$SCRIPT_DIR/fm-tasks-axi.sh" list --limit 100000 \
       --fields blocked_by,hold_reason,hold_until,held,hold_kind) || return 1
     printf '%s\n' "$rows" | awk -F, '
@@ -238,7 +238,7 @@ fm_fresh_handoff_snapshot() {  # <state> <data> <backlog-backend>; no wake ackno
       printf 'error: %s\n' "$FM_BACKLOG_TRANSITION_ERROR" >&2
       return 1
     fi
-    printf 'Source: %s\n\n' "$data/backlog.md"
+    printf 'Source: %s\n\n' "$data/backlog.md" || return 1
     awk -v today="$(date +%F)" '
       /^##[[:space:]]+In flight[[:space:]]*$/ { section="in_flight"; next }
       /^##[[:space:]]+Queued[[:space:]]*$/ { section="queued"; next }
@@ -267,32 +267,32 @@ fm_fresh_handoff_snapshot() {  # <state> <data> <backlog-backend>; no wake ackno
         if (open) printf "  Hold owner: %s. Reason: %s\n", owner, reason
       }' "$data/backlog.md" || return 1
   else
-    printf 'Backlog absent at %s.\n' "$data/backlog.md"
+    printf 'Backlog absent at %s.\n' "$data/backlog.md" || return 1
   fi
-  printf '\n## In-flight workers and recorded panes\n'
+  printf '\n## In-flight workers and recorded panes\n' || return 1
   for meta in "$state"/*.meta; do
     [ -f "$meta" ] && [ ! -L "$meta" ] || continue
     id=${meta##*/}; id=${id%.meta}
     endpoint=$(fm_backend_target_of_meta "$meta") || endpoint=''
     host=$(fm_meta_get "$meta" remote_host)
     worker_state=$(fm_meta_get "$meta" state)
-    printf '\n### %s\n\nSource: %s\n' "$id" "$meta"
+    printf '\n### %s\n\nSource: %s\n' "$id" "$meta" || return 1
     if [ -n "$endpoint" ]; then
-      printf 'Endpoint: %s %s%s\n' "$(fm_backend_of_meta "$meta")" "${host:+$host }" "$endpoint"
+      printf 'Endpoint: %s %s%s\n' "$(fm_backend_of_meta "$meta")" "${host:+$host }" "$endpoint" || return 1
     fi
-    if [ -n "$worker_state" ]; then printf 'State: %s\n' "$worker_state"; fi
+    if [ -n "$worker_state" ]; then printf 'State: %s\n' "$worker_state" || return 1; fi
     for status in "$state/$id.status" "$data/$id/report.md"; do
-      if [ -f "$status" ] && [ ! -L "$status" ]; then printf 'Evidence: %s\n' "$status"; fi
+      if [ -f "$status" ] && [ ! -L "$status" ]; then printf 'Evidence: %s\n' "$status" || return 1; fi
     done
   done
-  printf '\n## Open decision events\n'
+  printf '\n## Open decision events\n' || return 1
   for status in "$state"/*.status; do
     [ -f "$status" ] && [ ! -L "$status" ] || continue
-    printf '\n### %s (wake-event history)\n\n' "$status"
+    printf '\n### %s (wake-event history)\n\n' "$status" || return 1
     decisions=$(status_open_decisions "$status") || return 1
-    if [ -n "$decisions" ]; then printf '%s\n' "$decisions"; fi
+    if [ -n "$decisions" ]; then printf '%s\n' "$decisions" || return 1; fi
   done
-  printf '\n## Unacknowledged wakes\n\nSource: %s\n\n' "$queue"
+  printf '\n## Unacknowledged wakes\n\nSource: %s\n\n' "$queue" || return 1
   case "$queue_timeout" in ''|*[!0-9]*|0) queue_timeout=10 ;; esac
   if ! fm_fresh_wake_lock_is_local "$queue_lock" || ! fm_fresh_wake_lock_is_local "$queue_lock.steal"; then
     printf 'error: unsafe wake queue mutex at %s\n' "$queue_lock" >&2
@@ -308,7 +308,7 @@ fm_fresh_handoff_snapshot() {  # <state> <data> <backlog-backend>; no wake ackno
   elif [ -f "$queue" ]; then
     cat "$queue" || rc=$?
   else
-    printf 'Wake queue absent.\n'
+    printf 'Wake queue absent.\n' || rc=$?
   fi
   fm_lock_release "$queue_lock"
   return "$rc"
