@@ -173,8 +173,7 @@ sub eligible_entries {
 
 sub reference_paths {
     my ($text) = @_;
-    my $relative_data = substr($data, length($home) + 1);
-    my $prefix = join('|', map { quotemeta($_) } ($relative_data, basename($data), $data));
+    my $prefix = join('|', map { quotemeta($_) } (basename($data), $data));
     my $start = qr{(?:\./)?(?:$prefix)/};
     my $escape = qr/\\([[:punct:]])/a;
     my $backslash = qr/(?>$escape|\\)/;
@@ -206,9 +205,7 @@ sub reference_paths {
             my $candidate = $path;
             $candidate =~ s/$escape/$1/g if $bare;
             $candidate =~ s{\A\./}{};
-            if ($candidate !~ m{\A/}) {
-                $candidate = index($candidate, "$relative_data/") == 0 ? "$home/$candidate" : "$root/$candidate";
-            }
+            $candidate = "$root/$candidate" unless $candidate =~ m{\A/};
             $resolved = home_local_path($candidate);
             last unless $bare && defined($resolved) && !-e $resolved
                 && $path =~ s/(?<!\\)(?:\\\\)*\K[.,;:!?\]']\z//;

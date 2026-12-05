@@ -245,9 +245,10 @@ test_archive_fallback_and_backlog_relative_paths() {
   local dir data
   dir=$(make_case relocated)
   data="$dir/home/instance/records"
-  mkdir -p "$data/encoded dir" "$data/relative-dir" "$data/home-relative" "$data/old-task" "$dir/.tasks-axi"
+  mkdir -p "$data/encoded dir" "$data/relative-dir" "$data/old-task" "$dir/.tasks-axi"
   mkdir "$data/audit" "$data/audit(v2)" "$data/audit((v3))" "$data/plain" "$data/plain(v2)" \
     "$data/comma" "$data/ready!" "$data/report" "$data/unlinked" \
+    "$data/home-relative" "$data/home-relative-quoted" "$data/home-relative-link" \
     "$data/valid-parent" "$data/missing-parent" "$data/symlink-parent" "$dir/link-target"
   ln -s "$dir/link-target" "$data/link"
   touch "$data/encoded file.md" "$data/relative.md" "$data/unfiled.md" "$data/anchor.md" \
@@ -265,7 +266,8 @@ test_archive_fallback_and_backlog_relative_paths() {
   Includes [encoded file](records/encoded%20file.md) and records/relative-dir/report.md.
   See [the findings](records/anchor.md#findings) and [the review](records/query%23name.md?view=full#summary).
   Older path data/wrong-alias.md and remote URL https://tracker.example/?file=records/url-only.md.
-  Also see instance/records/home-relative/report.md.
+  These paths point elsewhere: instance/records/home-relative/report.md,
+  "instance/records/home-relative-quoted/report.md", and [report](instance/records/home-relative-link/report.md).
   See [the audit](records/audit(v2)/report.md#findings) and [the nested audit](records/audit((v3))/report.md).
   The [results](records/results\(v2\).md) are available.
   The bare references are records/plain(v2)/report.md and records/plain-report(v2).md.
@@ -278,10 +280,11 @@ MD
   printf '  The absolute address is <%s>.\n' "$data/absolute.md" >> "$data/backlog.md"
   stop_silently "$dir" "$NOW" FM_DATA_OVERRIDE="$data"
   stop_silently "$dir" "$DUE" FM_DATA_OVERRIDE="$data"
-  assert_alerts "$dir" 10 instance/records/unfiled.md instance/records/url-only.md \
+  assert_alerts "$dir" 13 instance/records/unfiled.md instance/records/url-only.md \
     instance/records/wrong-alias.md instance/records/audit instance/records/plain \
     instance/records/missing-parent instance/records/symlink-parent instance/records/comma \
-    instance/records/report instance/records/unlinked
+    instance/records/report instance/records/unlinked instance/records/home-relative \
+    instance/records/home-relative-quoted instance/records/home-relative-link
   pass "symlinked user config selects the archive and complete home-local paths file their work"
 }
 
