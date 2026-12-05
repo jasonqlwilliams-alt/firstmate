@@ -114,15 +114,13 @@ A capture for a different task or incarnation starts a fresh stale check even wh
 On upgrade, an older hash without that identity also starts a fresh check and can repeat a reminder once if the watcher cannot tie the saved reminder to the currently verified task.
 
 The away daemon judges ordinary Herdr or Zellij stale wakes by the verified owner at drain time, even if only one task record names the pane or the pane was reused after the wake was queued.
-The daemon surfaces the wake with `task owner unverified` if it cannot confirm ownership or if the selected task's recorded endpoint incarnation changed since it was sampled.
-On these backends, the daemon follows the watcher's secondmate rule above when starting or rechecking an ordinary stale timer.
+The daemon surfaces the wake with `task owner unverified` if it cannot confirm ownership.
 Stale and pause timer rechecks use the timer's own task record, and rechecks on Herdr or Zellij require a capture verified for that task.
 A timed recheck that cannot read the recorded pane drops the timer quietly.
 Pause reconciliation also verifies ownership before clearing pane-keyed Herdr or Zellij watcher markers.
-For these daemon checks on Zellij, all candidate task records are compared against the same validated pane and tab inventory, and a verified scoped tab title takes precedence over a matching legacy title.
+For these daemon checks on Zellij, a verified scoped tab title takes precedence over a matching legacy title.
 The away daemon skips timer rechecks and periodic pause reconciliation for ambiguous task keys, such as when `worker.old` and `worker_old` share a key.
 If one of two tasks sharing a timer key is retired while a recheck is deferred, the surviving task can inherit the timer.
-Status signals reconcile pauses by exact task ID, independently of timer-key lookup.
 
 An endpoint loss report is keyed to the task record's backend, target, and spawn generation, so a relaunch can report a fresh loss even when it reuses the target.
 A successful capture or a positive presence verdict for that task re-arms its report, and teardown keeps the loss record until it retires the task record.
@@ -277,6 +275,12 @@ Set `FM_CLAUDE_LIVE_E2E_KEEP=1` to retain the isolated transcripts and evidence.
 `tests/fm-turnend-guard.test.sh` covers the cooperative `--claude` guard, including monotonic failed-epoch progression, the integrated bounded fail-open, post-alarm continuation suppression, and positive recovery reset; [`turnend-guard.md`](turnend-guard.md#regression-coverage) lists that suite's full generation and legacy claim coverage.
 
 ## Active limits and verification
+
+A bare legacy Zellij tab title can match another task's home-scoped title when both records name the same pane.
+A transient Zellij inventory read failure can let a retired record's legacy title match win ownership.
+If the verified owner relaunches onto another pane while the away daemon is still resolving a stale wake's owner, the wake can be judged against that task's new endpoint.
+A status signal for a task whose metadata was rolled back can match another live task sharing its timer key, which can postpone that task's pause reminder.
+If an idle secondmate takes a Herdr or Zellij pane before an earlier worker's queued stale wake drains, the away daemon can start a stale timer for the secondmate and later report a false wedge.
 
 The goal is continuity without a Pi, omp, or OpenCode model-memory re-arm step.
 No zero-latency guarantee is claimed because lock verification, watcher startup, and bounded retry delays remain deliberate safety work.
