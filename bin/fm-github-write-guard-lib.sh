@@ -16,26 +16,47 @@ fm_github_guard_pr_options() {  # <argv...>; resolve the caller's selectors
   while [ "$#" -gt 0 ]; do
     arg=$1
     shift
-    if [ "$FM_GITHUB_GUARD_TOOL" = gh ] && [ "$action" != create ]; then
-      case "$arg" in
-        https://*/*/pull/*|http://*/*/pull/*)
-          [ -z "$FM_GITHUB_PR_URL" ] || return 1
-          FM_GITHUB_PR_URL=${arg%/pull/*}
+    if [ "$options" = 1 ] && [ "$FM_GITHUB_GUARD_TOOL" = gh ]; then
+      case "$action:${arg%%=*}" in
+        close:-c|close:--comment|reopen:-c|reopen:--comment|create:-a|create:-r|create:-m|edit:-m)
+          if [[ "$arg" != *=* ]]; then
+            [ "$#" -gt 0 ] || return 1
+            shift
+          fi
+          continue
           ;;
       esac
-    fi
-    [ "$options" = 1 ] || continue
-    if [ "$FM_GITHUB_GUARD_TOOL" = gh ]; then
       case "$arg" in
-        -b|-B|-F|-H|-a|-l|-m|-r|-p|-t|--body|--body-file|--base|--head|--assignee|--add-assignee|--remove-assignee|--label|--add-label|--remove-label|--milestone|--project|--add-project|--remove-project|--reviewer|--add-reviewer|--remove-reviewer|--title|--subject|--match-head-commit|--template|--asset|--repo-dir)
+        --) options=0; continue ;;
+        -A|-b|-B|-F|-H|-l|-p|-t|--author-email|--body|--body-file|--base|--head|--assignee|--add-assignee|--remove-assignee|--label|--add-label|--remove-label|--milestone|--project|--add-project|--remove-project|--reviewer|--add-reviewer|--remove-reviewer|--title|--subject|--match-head-commit|--template|--attach|--asset|--repo-dir)
           [ "$#" -gt 0 ] || return 1
           shift
           continue
           ;;
+        --*=*|-R*|--repo|--hostname) ;;
+        -[AbBFHlpt]?*) continue ;;
+        -a?*|-r?*|-m?*|-c?*)
+          case "$action:${arg:0:2}" in
+            create:-a|create:-r|create:-m|edit:-m|close:-c|reopen:-c) continue ;;
+          esac
+          [[ "${arg:2}" = =* ]] || return 1
+          ;;
+        --*|-?=*) ;;
+        -??*) return 1 ;;
       esac
     fi
+    if [ "$FM_GITHUB_GUARD_TOOL" = gh ] && [ "$action" != create ] &&
+      { [ "$options" = 0 ] || [[ "$arg" != -* ]]; }; then
+      case "$arg" in
+        *://*)
+          [[ "$arg" =~ ^https?://([a-zA-Z0-9.-]+/[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+)/pull/[0-9]+([/?#]|$) ]] || return 1
+          [ -z "$FM_GITHUB_PR_URL" ] || return 1
+          FM_GITHUB_PR_URL=${BASH_REMATCH[1]}
+          ;;
+      esac
+    fi
+    [ "$options" = 1 ] || continue
     case "$arg" in
-      --) [ "$FM_GITHUB_GUARD_TOOL" != gh ] || options=0 ;;
       -R|--repo|--hostname)
         [ "$#" -gt 0 ] && [ -n "$1" ] || return 1
         arg="$arg=$1"
@@ -65,59 +86,27 @@ fm_github_guard_pr_options() {  # <argv...>; resolve the caller's selectors
     identity=$(fm_repository_url_identity "$FM_GITHUB_PR_REPO") || return 1
     FM_GITHUB_PR_HOST=${identity%%/*}
   fi
+  if [ -n "$FM_GITHUB_PR_URL" ]; then
+    identity=$(fm_repository_url_identity "$FM_GITHUB_PR_URL") || return 1
+    FM_GITHUB_PR_HOST=${identity%%/*}
+  fi
 }
 
-fm_github_guard_configured_host() {
-  local config hosts count
-  config=${GH_CONFIG_DIR:-${XDG_CONFIG_HOME:+$XDG_CONFIG_HOME/gh}}
-  if [ -z "$config" ]; then
-    [ -n "${HOME:-}" ] || return 1
-    config=$HOME/.config/gh
-  fi
-
-  # go-gh chooses the sole configured host, or github.com for zero or multiple
-  # hosts. Read keys only. Refuse unrecognized YAML rather than guessing a host.
-  hosts=$config/hosts.yml
-  count=0
-  if [ -e "$hosts" ] || [ -L "$hosts" ]; then
-    [ -f "$hosts" ] && [ -r "$hosts" ] || return 1
-    count=$(LC_ALL=C awk '
-      { sub(/\r$/, "") }
-      /^[ ]*($|#)/ { next }
-      /^[ ]/ && n { next }
-      /^[a-zA-Z0-9._-]+:[ ]*($|#|\{\}[ ]*($|#))/ {
-        key = $0; sub(/:.*/, "", key)
-        if (seen[key]++) { invalid = 1; exit }
-        host = key; n++; next
-      }
-      { invalid = 1; exit }
-      END { if (invalid) exit 1; if (n == 1) print "host:" host; else print n + 0 }
-    ' "$hosts" 2>/dev/null) || return 1
-  fi
-
-  # An inline hosts map can take precedence over hosts.yml. Refuse it and
-  # unfamiliar root syntax whose keys cannot be proven without parsing YAML.
-  if [ -e "$config/config.yml" ] || [ -L "$config/config.yml" ]; then
-    [ -f "$config/config.yml" ] && [ -r "$config/config.yml" ] || return 1
-    LC_ALL=C awk '
-      { sub(/\r$/, "") }
-      /^[ ]*($|#)/ { next }
-      /^hosts[ ]*:/ { exit 1 }
-      /^[a-zA-Z0-9_-]+:/ { setting = 1; next }
-      /^[ ]/ && setting { next }
-      { exit 1 }
-    ' "$config/config.yml" 2>/dev/null || return 1
-  fi
-  case "$count" in
-    host:*) printf '%s\n' "${count#host:}" ;;
-    *) printf 'github.com\n' ;;
-  esac
+fm_github_guard_browse_target() {
+  [ -n "${FM_REAL_GH:-}" ] && [ -x "$FM_REAL_GH" ] &&
+    [ ! "$FM_REAL_GH" -ef "$FM_DELIVERY_GUARD_ROOT/bin/fm-delivery-shims/gh" ] || return 1
+  local url
+  url=$(GH_BROWSER=echo GH_FORCE_TTY= "$FM_REAL_GH" browse </dev/null 2>/dev/null) || return 1
+  [[ "$url" = https://* || "$url" = http://* ]] || return 1
+  fm_repository_url_identity "$url"
 }
 
 fm_github_guard_pin_host() {  # [<explicit-host>]
-  local host=${1:-${GH_HOST:-}}
+  local host=${1:-${GH_HOST:-}} identity
   if [ -z "$host" ]; then
-    host=$(fm_github_guard_configured_host) || return 1
+    identity=$(GH_REPO=firstmate/host-probe fm_github_guard_browse_target) || return 1
+    [ "${identity#*/}" = firstmate/host-probe ] || return 1
+    host=${identity%%/*}
   fi
   case "$host" in
     ''|*[!a-z0-9.-]*) return 1 ;;
@@ -125,8 +114,8 @@ fm_github_guard_pin_host() {  # [<explicit-host>]
   export GH_HOST=$host
 }
 
-fm_github_guard_effective_target() {  # <selector>; after pinning GH_HOST
-  local target=$1 origin identity configured remote remotes url
+fm_github_guard_effective_target() {  # <action> <selector>; after pinning GH_HOST
+  local action=$1 target=$2 identity remote remotes url rank best_rank=-1 first='' ambiguous=0
   if [ -n "$target" ]; then
     case "$target" in
       */*/*) printf '%s\n' "$target" ;;
@@ -135,24 +124,36 @@ fm_github_guard_effective_target() {  # <selector>; after pinning GH_HOST
     esac
     return 0
   fi
-  origin=$(git remote get-url origin 2>/dev/null) || return 1
-  identity=$(fm_repository_url_identity "$origin") || return 1
+  identity=$(fm_github_guard_browse_target) || return 1
   [ "${identity%%/*}" = "$GH_HOST" ] || return 1
-  [ -n "${FM_REAL_GH:-}" ] && [ -x "$FM_REAL_GH" ] || return 1
-  configured=$("$FM_REAL_GH" repo set-default --view 2>/dev/null) || return 1
-  if [ -n "$configured" ]; then
-    [ "$(printf '%s' "$configured" | LC_ALL=C tr '[:upper:]' '[:lower:]')" = "${identity#*/}" ] || return 1
+  if [ "$FM_GITHUB_GUARD_TOOL" = gh ] && [ "${GH_PROMPT_DISABLED:-}" != 1 ] &&
+    { [ -n "${GH_FORCE_TTY:-}" ] || { [ -t 0 ] && [ -t 1 ]; }; }; then
+    target=$("$FM_REAL_GH" repo set-default --view 2>/dev/null) || return 1
+    [ "$GH_HOST/$target" = "$identity" ] || return 1
   fi
-  # Pinning GH_HOST can change which remotes gh considers, and without a
-  # configured default gh can resolve among them. Require one destination.
-  remotes=$(git remote 2>/dev/null) || return 1
-  while IFS= read -r remote; do
-    url=$(git remote get-url "$remote" 2>/dev/null) || return 1
-    url=$(fm_repository_url_identity "$url") || return 1
-    [ "${url%%/*}" = "$GH_HOST" ] || return 1
-    [ -n "$configured" ] || [ "$url" = "$identity" ] || return 1
-  done <<< "$remotes"
-  printf '%s\n' "$origin"
+  if [ "$action" != create ]; then
+    remotes=$(git remote 2>/dev/null) || return 1
+    while IFS= read -r remote; do
+      url=$(git remote get-url "$remote" 2>/dev/null) || return 1
+      url=$(fm_repository_url_identity "$url") || return 1
+      [ "${url%%/*}" = "$GH_HOST" ] || return 1
+      case "$(printf '%s' "$remote" | fm_github_guard_upper)" in
+        UPSTREAM) rank=3 ;;
+        GITHUB) rank=2 ;;
+        ORIGIN) rank=1 ;;
+        *) rank=0 ;;
+      esac
+      if [ "$rank" -gt "$best_rank" ]; then
+        best_rank=$rank
+        first=$url
+        ambiguous=0
+      elif [ "$rank" -eq "$best_rank" ] && [ "$url" != "$first" ]; then
+        ambiguous=1
+      fi
+    done <<< "$remotes"
+    [ "$ambiguous" = 0 ] && [ "$first" = "$identity" ] || return 1
+  fi
+  printf '%s\n' "$identity"
 }
 
 fm_github_guard_pr_mutation() {  # <argv...>
@@ -164,7 +165,8 @@ fm_github_guard_pr_mutation() {  # <argv...>
 }
 
 fm_github_guard_parse_api() {  # <arguments after api>
-  local arg flag value method='' positional_method='' fields=0 options=1
+  local arg flag value suffix short method='' positional_method='' options=1
+  local method_set=0 native_fields=0
   FM_GITHUB_API_ARGS=(api)
   FM_GITHUB_API_BODIES=()
   FM_GITHUB_API_BODY_FILES=()
@@ -172,14 +174,15 @@ fm_github_guard_parse_api() {  # <arguments after api>
   FM_GITHUB_API_STDIN=0
   FM_GITHUB_API_PATH=''
   FM_GITHUB_API_HOST=''
-  FM_GITHUB_API_RAW=0
+  FM_GITHUB_API_NATIVE=0
   FM_GITHUB_API_WRITE=0
+  FM_GITHUB_API_CREDENTIAL_HEADER=0
   while [ "$#" -gt 0 ]; do
     arg=$1
     shift
-    if [ "$options" = 0 ] || [[ "$arg" != -* ]]; then
+    if [ "$options" = 0 ] || [[ "$arg" != -* ]] || [ "$arg" = - ]; then
       [ -z "$FM_GITHUB_API_PATH" ] || return 1
-      if [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ] && [ -z "$positional_method" ]; then
+      if [ "$options" = 1 ] && [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ] && [ -z "$positional_method" ]; then
         case "$(printf '%s' "$arg" | fm_github_guard_upper)" in
           GET|HEAD|POST|PUT|PATCH|DELETE)
             positional_method=$(printf '%s' "$arg" | fm_github_guard_upper)
@@ -194,34 +197,60 @@ fm_github_guard_parse_api() {  # <arguments after api>
     fi
 
     FM_GITHUB_API_ARGS+=("$arg")
-    flag=${arg%%=*}
-    case "$flag" in
-      --) options=0; continue ;;
-      -h|--help) continue ;;
-      --paginate|--slurp|--silent|--verbose|--include|--allow-escape-sequences|-i) continue ;;
-      --hostname|--method|--field|--raw-field|--input|--header|--preview|--jq|--template|--cache|-X|-f|-F|-H|-p|-q|-t) ;;
-      -[XfFHpqt]?*) flag=${arg:0:2} ;;
-      *) return 1 ;;
-    esac
     case "$arg" in
-      "$flag")
+      --) options=0; continue ;;
+      --*)
+        flag=${arg%%=*}
+        suffix=${arg#"$flag"}
+        case "$flag" in
+          --help|--paginate|--slurp|--silent|--verbose|--include|--allow-escape-sequences) continue ;;
+          --hostname|--method|--field|--raw-field|--input|--header|--preview|--jq|--template|--cache) ;;
+          *) return 1 ;;
+        esac
+        ;;
+      *)
+        short=${arg#-}
+        while [[ "$short" = [ih]* && "${short:1}" != =* ]]; do
+          short=${short:1}
+        done
+        case "$short" in
+          ''|[ih]=*) continue ;;
+          [XfFHpqt]*) flag=-${short:0:1}; suffix=${short:1} ;;
+          *) return 1 ;;
+        esac
+        ;;
+    esac
+    case "$suffix" in
+      '')
         [ "$#" -gt 0 ] || return 1
         value=$1
         FM_GITHUB_API_ARGS+=("$value")
         shift
+        if [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ]; then
+          case "$value" in -R|-R=*|--repo|--repo=*|--hostname|--hostname=*) return 1 ;; esac
+        fi
         ;;
-      "$flag="*) value=${arg#*=} ;;
-      *) value=${arg:2} ;;
+      *) value=${suffix#=} ;;
     esac
     case "$flag" in
       --hostname)
         [ -n "$value" ] || return 1
         FM_GITHUB_API_HOST=$value
         ;;
-      --method|-X) method=$value; FM_GITHUB_API_RAW=1 ;;
+      --method|-X)
+        method=$value
+        method_set=1
+        FM_GITHUB_API_NATIVE=1
+        ;;
+      --header|-H)
+        case "$(printf '%s' "${value%%:*}" | fm_github_guard_upper)" in
+          AUTHORIZATION|PROXY-AUTHORIZATION|COOKIE) FM_GITHUB_API_CREDENTIAL_HEADER=1 ;;
+        esac
+        ;;
       --field|--raw-field|-f|-F)
-        fields=1
-        [ "$flag" = --field ] || FM_GITHUB_API_RAW=1
+        if [ "$FM_GITHUB_GUARD_TOOL" = gh ] || { [ "$flag" != --field ] && [ -n "${GH_REPO:-}" ]; }; then
+          native_fields=1
+        fi
         if [[ "$value" = body=* ]]; then
           value=${value#body=}
           if { [ "$flag" = --field ] || [ "$flag" = -F ]; } && [[ "$value" = @* ]]; then
@@ -235,19 +264,14 @@ fm_github_guard_parse_api() {  # <arguments after api>
           fi
         fi
         ;;
-      --input) fields=1; FM_GITHUB_API_RAW=1; FM_GITHUB_API_INPUT=$value ;;
+      --input) FM_GITHUB_API_NATIVE=1; FM_GITHUB_API_INPUT=$value ;;
     esac
-    if [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ] && [ "$arg" = "$flag" ]; then
-      # gh-axi scans separate argv for context selectors before parsing flags.
-      case "$value" in -R|-R=*|--repo|--repo=*|--hostname|--hostname=*) return 1 ;; esac
-    fi
   done
 
-  [ -z "$method" ] || [ -z "$positional_method" ] || return 1
-  method=${method:-$positional_method}
-  if [ -z "$method" ] && [ "$fields" = 1 ]; then
-    # gh-axi explicitly sends GET for ordinary calls with no method given.
-    if [ "$FM_GITHUB_GUARD_TOOL" = gh ] || [ "$FM_GITHUB_API_RAW" = 1 ]; then
+  [ "$method_set" = 0 ] || [ -z "$positional_method" ] || return 1
+  if [ "$method_set" = 0 ]; then
+    method=$positional_method
+    if [ -z "$method" ] && { [ -n "$FM_GITHUB_API_INPUT" ] || [ "$native_fields" = 1 ]; }; then
       method=POST
     fi
   fi
@@ -257,11 +281,10 @@ fm_github_guard_parse_api() {  # <arguments after api>
   esac
 }
 
-fm_github_guard_api_target() {  # after parsing and pinning GH_HOST
-  local path routing_path owner repo base
-  path=${FM_GITHUB_API_PATH#/}
-  path=${path%%\?*}
-  path=${path%/}
+fm_github_guard_api_target() {  # <route>; after parsing and pinning GH_HOST
+  local path=$1 routing_path owner repo base
+  [[ "$FM_GITHUB_API_PATH" != *://* ]] || return 1
+  [[ "$path" = repos/*/* ]] || return 1
   # Reject traversal after decoding path separators and dots for this check.
   # Keep the caller's endpoint verbatim for gh, including encoded ref names.
   routing_path=${path//%25/%}
@@ -272,8 +295,10 @@ fm_github_guard_api_target() {  # after parsing and pinning GH_HOST
   case "/$routing_path/" in
     *'/../'*|*'/./'*) return 1 ;;
   esac
-  owner=${path#repos/}; owner=${owner%%/*}
-  repo=${path#repos/"$owner"/}; repo=${repo%%/*}
+  path=${path#repos/}
+  owner=${path%%/*}
+  path=${path#*/}
+  repo=${path%%/*}
   if [ "$owner" = '{owner}' ] || [ "$repo" = '{repo}' ]; then
     base=${GH_REPO:-}
     case "$base" in */*/*) base=${base#*/} ;; esac
@@ -281,7 +306,7 @@ fm_github_guard_api_target() {  # after parsing and pinning GH_HOST
     [ "$owner" != '{owner}' ] || owner=${base%%/*}
     [ "$repo" != '{repo}' ] || repo=${base#*/}
   fi
-  [ -n "$owner" ] && [ -n "$repo" ] || return 1
+  [[ "$owner/$repo" =~ ^[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+$ ]] || return 1
   printf '%s/%s/%s\n' "$GH_HOST" "$owner" "$repo"
 }
 
@@ -373,7 +398,7 @@ fm_github_guard_check_api_body() {  # <repo>; after parsing
 }
 
 fm_github_guard_check() {  # <argv...>
-  local repo target
+  local repo target path
   FM_GITHUB_DELEGATE_ARGS=("$@")
   FM_GITHUB_DELEGATE_GH=0
   repo=$(git rev-parse --show-toplevel 2>/dev/null) || {
@@ -385,15 +410,10 @@ fm_github_guard_check() {  # <argv...>
       printf 'REFUSED: %s could not resolve the pull-request host before writing.\n' "$FM_GITHUB_GUARD_TOOL" >&2
       return 1
     fi
-    target=$(fm_github_guard_effective_target "$FM_GITHUB_PR_REPO") || {
+    target=$(fm_github_guard_effective_target "$2" "${FM_GITHUB_PR_URL:-$FM_GITHUB_PR_REPO}") || {
       printf 'REFUSED: %s could not resolve the pull-request repository before writing.\n' "$FM_GITHUB_GUARD_TOOL" >&2
       return 1
     }
-    if [ -n "$FM_GITHUB_PR_URL" ] &&
-      [ "$(fm_repository_url_identity "$FM_GITHUB_PR_URL")" != "$(fm_repository_url_identity "$target")" ]; then
-      printf 'REFUSED: %s pull-request URL does not match the checked repository.\n' "$FM_GITHUB_GUARD_TOOL" >&2
-      return 1
-    fi
     "$FM_DELIVERY_GUARD_ROOT/bin/fm-delivery-guard.sh" check-pr "$repo" "$target" || return $?
     fm_github_guard_check_pr_body "$repo" "$@" || return $?
     return 0
@@ -404,19 +424,30 @@ fm_github_guard_check() {  # <argv...>
       printf 'REFUSED: %s could not resolve the GitHub API request.\n' "$FM_GITHUB_GUARD_TOOL" >&2
       return 1
     fi
-    if [ "${FM_GITHUB_API_PATH#/}" = graphql ]; then
-      printf 'REFUSED: %s GraphQL is unavailable in a guarded worker because its mutation repository cannot be proven before writing.\n' \
-        "$FM_GITHUB_GUARD_TOOL" >&2
-      return 1
+    path=${FM_GITHUB_API_PATH%%[?#]*}
+    if [[ "$path" = *://* ]]; then
+      path=${path#*://}
+      path=${path#"${path%%/*}"}
     fi
-    if [ "$FM_GITHUB_API_WRITE" = 1 ] && [[ "${FM_GITHUB_API_PATH#/}" = repos/*/* ]]; then
-      if ! fm_github_guard_pin_host "$FM_GITHUB_API_HOST" || ! target=$(fm_github_guard_api_target); then
+    path=${path#/}
+    case "$(printf '%s' "${path%/}" | fm_github_guard_upper)" in
+      GRAPHQL|API/GRAPHQL|API/V3/GRAPHQL|API/V4/GRAPHQL)
+        printf 'REFUSED: %s GraphQL is unavailable in a guarded worker because its mutation repository cannot be proven before writing.\n' \
+          "$FM_GITHUB_GUARD_TOOL" >&2
+        return 1 ;;
+    esac
+    if [ "$FM_GITHUB_API_WRITE" = 1 ]; then
+      if [ "$FM_GITHUB_API_CREDENTIAL_HEADER" = 1 ]; then
+        printf 'REFUSED: %s cannot use custom credentials for a guarded GitHub API write.\n' "$FM_GITHUB_GUARD_TOOL" >&2
+        return 1
+      fi
+      if ! fm_github_guard_pin_host "$FM_GITHUB_API_HOST" || ! target=$(fm_github_guard_api_target "$path"); then
         printf 'REFUSED: %s could not resolve the GitHub API repository before writing.\n' "$FM_GITHUB_GUARD_TOOL" >&2
         return 1
       fi
       "$FM_DELIVERY_GUARD_ROOT/bin/fm-delivery-guard.sh" check-pr "$repo" "$target" || return $?
       fm_github_guard_check_api_body "$repo" || return $?
-      if [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ] && { [ "$FM_GITHUB_API_RAW" = 1 ] || [ -n "${GH_REPO:-}" ]; }; then
+      if [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ] && { [ "$FM_GITHUB_API_NATIVE" = 1 ] || [ -n "${GH_REPO:-}" ]; }; then
         # gh-axi would append --repo, which gh api rejects. Keep GH_REPO for
         # gh's placeholders and pass native API options and stdin through.
         # shellcheck disable=SC2034 # Arguments consumed by the gh-axi shim.
