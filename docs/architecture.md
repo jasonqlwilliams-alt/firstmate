@@ -161,9 +161,8 @@ A keyed `needs-decision` or `blocked` transition accepted by the whole-file deci
 The fold remains the sole owner of open/closed semantics, including same-key reopening and reserved-key handling, shared with the durable OPEN DECISIONS surface.
 The always-on watcher also uses that library's absorb classification on no-verb signals and first-sighting stale panes before status-log terminality is trusted, while the daemon maintains distinct wedge and declared-wait recheck cadences.
 The daemon ages a declared wait against the crew's latest status because a legitimate wait can keep a pane busy.
-The daemon's wait handling for already-queued wedge alerts is described in [watcher continuity](watcher-continuity.md#recorded-endpoint-loss).
-In away mode, seen-status dedupe does not clear possible-wedge aging for nonterminal progress, so housekeeping still re-escalates an unchanged idle pane at the configured bound.
-Away-mode housekeeping has no worktree-write deferral of its own, so while `state/.afk` exists a quiet crew that is writing its own worktree still escalates as a possible wedge at that bound.
+In away mode, seen-status dedupe preserves possible-wedge aging for nonterminal progress, and housekeeping has no worktree-write deferral of its own.
+See [watcher continuity](watcher-continuity.md#recorded-endpoint-loss) for timer recheck limits and wait handling for already-queued wedge alerts.
 The daemon escalates captain-relevant events, plus a bounded recheck for a declared external wait that is still declared, as one batched, single-line digest using the canonical `away-supervisor` kind from `bin/fm-operational-input.sh` so firstmate can distinguish it structurally from real messages.
 Its supervisor injection path supports tmux and herdr panes, with `FM_SUPERVISOR_BACKEND` and `FM_SUPERVISOR_TARGET` resolved independently from the task-spawn backend.
 Pane existence, busy checks, composer checks, capture, and verified submit route through `bin/fm-backend.sh`: tmux keeps the same submit core used by the tmux send backend, while herdr uses native agent-state submit confirmation on idle baselines, a composer empty fallback when native stays idle, and a pre-Enter rendered-footer transition when that baseline is unavailable.
