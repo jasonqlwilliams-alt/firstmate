@@ -1609,6 +1609,66 @@ SH
   pass "session lock: a launch waits for predecessor cleanup across a $mode watcher restart"
 }
 
+test_unbound_watch_restart_accepts_exited_zombie() {
+  local mode=$1 home fakebin real_cat parent predecessor arm
+  home=$(launch_owner_home "watch-zombie-$mode")
+  fakebin=$(fm_fakebin "$home")
+  real_cat=$(command -v cat)
+  printf 'manual\n' > "$home/config/backlog-backend"
+  touch "$home/state/home-summary.json"
+  FM_HOME="$home" FM_POLL=1 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 perl -e '
+    $SIG{CHLD} = "DEFAULT";
+    my $child = fork();
+    die "could not fork watcher" unless defined $child;
+    if (!$child) { exec @ARGV or die "could not start watcher"; }
+    for (;;) { sleep 60; }
+  ' "$ROOT/bin/fm-watch.sh" > "$home/predecessor.out" 2>&1 &
+  parent=$!
+  OWNER_RECORD_PIDS="${OWNER_RECORD_PIDS:-} $parent"
+  owner_fixture_wait "$home/state/.last-watcher-beat"
+  predecessor=$(cat "$home/state/.watch.lock/pid") || fail 'the predecessor did not record its PID'
+  for _ in $(seq 1 100); do
+    [ -e "$home/state/.lock.acquire" ] || break
+    sleep 0.05
+  done
+  assert_absent "$home/state/.lock.acquire" 'the predecessor did not finish arming'
+  cat > "$fakebin/cat" <<'SH'
+#!/bin/bash
+if [ "${1:-}" = "/proc/$FM_TEST_WATCHER_PID/stat" ]; then
+  if [ ! -e "$FM_HOME/watcher-identity-read" ]; then
+    : > "$FM_HOME/watcher-identity-read"
+  elif [ ! -e "$FM_HOME/zombie-ready" ]; then
+    kill -KILL "$FM_TEST_WATCHER_PID" || exit 1
+    for _ in $(seq 1 100); do
+      case "$(/bin/ps -p "$FM_TEST_WATCHER_PID" -o stat=)" in
+        Z*) : > "$FM_HOME/zombie-ready"; break ;;
+      esac
+      sleep 0.02
+    done
+    [ -e "$FM_HOME/zombie-ready" ] || exit 1
+    [ "$FM_TEST_ZOMBIE_MODE" != unavailable ] || exit 1
+  fi
+fi
+exec "$FM_TEST_REAL_CAT" "$@"
+SH
+  chmod +x "$fakebin/cat"
+  PATH="$fakebin:$PATH" FM_TEST_REAL_CAT="$real_cat" FM_TEST_WATCHER_PID="$predecessor" FM_TEST_ZOMBIE_MODE="$mode" \
+    FM_HOME="$home" FM_POLL=1 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
+    "$ROOT/bin/fm-watch-arm.sh" --restart > "$home/arm.out" 2>&1 &
+  arm=$!
+  OWNER_RECORD_PIDS="${OWNER_RECORD_PIDS:-} $arm"
+  owner_fixture_wait "$home/zombie-ready"
+  owner_fixture_wait_for_exit "$arm"
+  wait "$arm" || fail "restart did not recognize the exited predecessor: $(cat "$home/arm.out")"
+  assert_grep 'check: rearm-resurface' "$home/arm.out" 'restart did not reclaim the exited watcher'
+  ! grep -qF 'shutdown unproven' "$home/arm.out" || fail 'the arm reported that a zombie needed manual shutdown'
+  FM_HOME="$home" "$ROOT/bin/fm-session-launch.sh" -- "$ROOT/bin/fm-lock.sh" >/dev/null \
+    || fail 'the zombie still prevented publication of a new owner'
+  kill -TERM "$parent"
+  wait "$parent" 2>/dev/null || true
+  pass "session lock: restart recognizes a zombie with a $mode initial token read"
+}
+
 # The worker identity is readable state; only the worker's own descendants may
 # use it.
 test_network_worker_identity_requires_worker_ancestry() {
@@ -1686,6 +1746,8 @@ if command -v node >/dev/null 2>&1 && [ "$(uname -s)" = Linux ]; then
   test_unbound_watch_restart_waits_for_predecessor stopped
   test_unbound_watch_restart_waits_for_predecessor overdue
   test_unbound_watch_restart_waits_for_predecessor sleep
+  test_unbound_watch_restart_accepts_exited_zombie exited
+  test_unbound_watch_restart_accepts_exited_zombie unavailable
   if command -v jq >/dev/null 2>&1; then
     test_unbound_watch_restart_waits_for_predecessor herdr
   fi

@@ -697,7 +697,9 @@ fm_lock_mid_acquire_is_fresh() {
 
 fm_lock_claimant_occupied() { # <mutex-path> <pid>
   local lockdir=$1 pid=$2 rc=0 start
-  if fm_lock_uses_start_token "$lockdir" && fm_session_owner_pid_valid "$pid"; then
+  if fm_session_owner_pid_valid "$pid" \
+    && { fm_lock_uses_start_token "$lockdir" \
+      || { [ "$lockdir" = "$STATE/.watch.lock" ] && fm_session_owner_mode_active "$STATE"; }; }; then
     if [ -e "$lockdir/start" ] || [ -L "$lockdir/start" ]; then
       start=$(cat "$lockdir/start" 2>/dev/null) && fm_session_owner_token_valid "$start" || return 0
       fm_session_owner_liveness "$pid" "$start" || rc=$?

@@ -172,13 +172,21 @@ fm_cancel_startup_child() {
 }
 
 fm_run_startup_interruptible() {
-  local startup_child= startup_cancel= rc=0
+  local startup_child= startup_cancel= rc=0 restore_monitor=0
+  if [ "$1" = --own-group ]; then
+    shift
+    if [[ "$-" != *m* ]]; then
+      set -m || return 1
+      restore_monitor=1
+    fi
+  fi
   trap 'fm_cancel_startup_child 129' HUP
   trap 'fm_cancel_startup_child 130' INT
   trap 'fm_cancel_startup_child 143' TERM
   [ -z "$startup_cancel" ] || exit "$startup_cancel"
   "$@" &
   startup_child=$!
+  [ "$restore_monitor" -eq 0 ] || set +m
   [ -z "$startup_cancel" ] || fm_cancel_startup_child "$startup_cancel"
   wait "$startup_child" || rc=$?
   trap - HUP INT TERM

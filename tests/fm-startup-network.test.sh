@@ -1277,6 +1277,54 @@ test_unavailable_startup_scanner_prevents_work() {
   pass 'fm-startup-network: unavailable process scanning prevents both startup sweep modes'
 }
 
+test_startup_only_group_timeout_preserves_claim() {
+  local home=$1 root=$2 log=$3 startup refresh scan_failure="$1/startup-scan-failure" contender i
+  rm -f "$home/refresh-pid"
+  FM_HOME="$home" FM_ROOT_OVERRIDE="$root" FM_SESSION_START_TIMEOUT=30 FM_STARTUP_NETWORK_TIMEOUT=20 \
+    FM_FAKE_CLONE_REFRESH=group FM_FAKE_BOOTSTRAP_LOG="$log" \
+    NODE_OPTIONS="--require=$home/fail-scan.cjs" FM_TEST_SWEEP_SCAN_FAILED="$scan_failure" \
+    PATH="$root/bin:$PATH" fm_test_start_fixture "$root/bin/fm-session-start.sh" > "$home/hard-kill-digest" 2>&1
+  startup=$FM_TEST_FIXTURE_PID
+  for i in $(seq 1 200); do
+    [ ! -s "$home/refresh-pid" ] || break
+    sleep 0.05
+  done
+  read -r refresh < "$home/refresh-pid" || fail "startup-only digest did not start refresh: $(cat "$home/hard-kill-digest")"
+  kill -TERM -- "-$startup" || fail 'could not cancel the startup process group'
+  for i in $(seq 1 60); do
+    [ ! -s "$scan_failure" ] || break
+    sleep 0.05
+  done
+  [ -s "$scan_failure" ] || fail 'startup cancellation did not reach the sweep reaper'
+  kill -KILL -- "-$startup" || fail 'the startup group exited before the hard-kill fixture'
+  wait "$startup" 2>/dev/null || true
+  FM_HOME="$home" FM_ROOT_OVERRIDE="$root" fm_test_start_fixture "$root/bin/fm-session-launch.sh" -- bash -ec '
+    : > "$FM_HOME/digest-successor-entered"
+    "$FM_ROOT_OVERRIDE/bin/fm-lock.sh"
+    : > "$FM_HOME/digest-successor-published"
+  ' || fail 'could not start a replacement after killing the startup caller'
+  contender=$FM_TEST_FIXTURE_PID
+  for i in $(seq 1 40); do
+    [ ! -e "$home/digest-successor-entered" ] || break
+    sleep 0.05
+  done
+  [ -e "$home/digest-successor-entered" ] || fail 'the replacement did not attempt acquisition'
+  sleep 0.5
+  if [ -e "$home/digest-successor-published" ] || ! process_is_running "$refresh"; then
+    kill -TERM "$refresh" 2>/dev/null || true
+    fail 'startup hard kill broke the live refresh claim fixture'
+  fi
+  : > "$scan_failure.resolved"
+  for i in $(seq 1 100); do
+    [ ! -e "$home/digest-successor-published" ] || break
+    sleep 0.05
+  done
+  [ -e "$home/digest-successor-published" ] || fail 'the reaper did not finish and release the claim'
+  wait "$contender" || fail 'the replacement failed to acquire after cleanup'
+  ! process_is_running "$refresh" || fail 'a nested refresh group survived the claim release'
+  pass 'fm-startup-network: startup hard kill leaves the claim held until refresh cleanup'
+}
+
 # A continuing sweep on a launch-bound home is bounded by the acquisition claim
 # holder itself. When the deadline fires, local refresh work must stop before the
 # claim can be reclaimed. Recovered terminal servers survive sweep cleanup.
@@ -1350,7 +1398,7 @@ if [ -n "${FM_FAKE_HERDR_PID_FILE:-}" ]; then
   fm_backend_source herdr &&
     FM_HOME="$FM_HOME/secondmate" PATH="${0%/*}:$PATH" fm_backend_herdr_server_ensure sweep-fixture || exit 1
 fi
-if [ -n "${FM_FAKE_CLONE_REFRESH:-}" ]; then
+if [ "${FM_BOOTSTRAP_NETWORK:-}" = only ] && [ -n "${FM_FAKE_CLONE_REFRESH:-}" ]; then
   set -m
   if [ "$FM_FAKE_CLONE_REFRESH" = group ]; then
     "$FM_HOME/hold-maintenance" &
@@ -1392,7 +1440,7 @@ const childProcess = require("node:child_process");
 const execFileSync = childProcess.execFileSync;
 const failure = process.env.FM_TEST_SWEEP_SCAN_FAILED;
 childProcess.execFileSync = (file, args, ...options) => {
-  if (failure && process.argv[1] === "deadline" && !fs.existsSync(failure + ".resolved")
+  if (failure && !fs.existsSync(failure + ".resolved")
       && fs.existsSync(process.env.FM_HOME + "/refresh-pid") && /\/(ps|python3)$/.test(file)) {
     fs.appendFileSync(failure, "EAGAIN\n");
     throw Object.assign(new Error("process scan temporarily unavailable"), { code: "EAGAIN" });
@@ -1523,6 +1571,8 @@ JS
   esac
   kill "$daemon"
   pass 'fm-startup-network: deadlines stop local refresh before releasing the claim and preserve the terminal server'
+
+  test_startup_only_group_timeout_preserves_claim "$home" "$root" "$log"
 
   rm -f "$home/refresh-pid"
   scan_failure="$home/persistent-scan-failure"

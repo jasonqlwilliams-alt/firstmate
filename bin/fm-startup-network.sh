@@ -599,7 +599,7 @@ EOF
       fi
       fm_lock_release "$STATE/.lock.acquire"
     else
-      fm_run_startup_interruptible "$SCRIPT_DIR/fm-startup-network.sh" _sweep "$lock_pid" "$lock_generation" "$budget" \
+      fm_run_startup_interruptible --own-group "$SCRIPT_DIR/fm-startup-network.sh" _sweep "$lock_pid" "$lock_generation" "$budget" \
         >>"$out" 2>&1 || rc=$?
     fi
     if [ -n "$lock_generation" ] && [ "$rc" -eq 75 ]; then

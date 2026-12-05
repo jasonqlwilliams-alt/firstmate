@@ -413,12 +413,28 @@ if [ "$mode" = handling-delivered ]; then
   exit $?
 fi
 
+watcher_shutdown_liveness() {
+  if [ -n "$2" ]; then
+    fm_session_owner_liveness "$1" "$2"
+  else
+    fm_session_owner_token "$1" >/dev/null
+  fi
+}
+
 stop_watcher() {
-  local pid=$1 start=$2 signal status stop_deadline state
-  [ "$start" != invalid ] || start=
+  local pid=$1 relation=$2 start signal status=0 stop_deadline state
+  start=$(fm_session_owner_token "$pid") || status=$?
+  [ "$status" -ne 2 ] || return 0
+  if [ "$status" -ne 0 ]; then
+    start=
+  elif [ "$relation" = predecessor ]; then
+    fm_watcher_lock_matches_pid "$STATE" "$WATCH" "$pid" "$FM_HOME" || start=
+  else
+    fm_pid_has_ancestor "$pid" "$ARM_PID" || start=
+  fi
   for signal in TERM CONT; do
     status=0
-    fm_session_owner_liveness "$pid" "$start" || status=$?
+    watcher_shutdown_liveness "$pid" "$start" || status=$?
     [ "$status" -ne 2 ] || return 0
     if [ "$status" -eq 0 ] && [ -n "$start" ]; then
       kill -s "$signal" "$pid" 2>/dev/null || true
@@ -426,13 +442,13 @@ stop_watcher() {
     stop_deadline=$((SECONDS + 6))
     while [ "$SECONDS" -lt "$stop_deadline" ]; do
       status=0
-      fm_session_owner_liveness "$pid" "$start" || status=$?
+      watcher_shutdown_liveness "$pid" "$start" || status=$?
       [ "$status" -ne 2 ] || return 0
       sleep 0.1
     done
   done
   status=0
-  fm_session_owner_liveness "$pid" "$start" || status=$?
+  watcher_shutdown_liveness "$pid" "$start" || status=$?
   [ "$status" -ne 2 ] || return 0
   trap ':' HUP INT TERM
   state=$(ps -p "$pid" -o stat= 2>/dev/null) || state=
@@ -441,7 +457,7 @@ stop_watcher() {
   while [ "$status" -ne 2 ]; do
     sleep 1
     status=0
-    fm_session_owner_liveness "$pid" "$start" || status=$?
+    watcher_shutdown_liveness "$pid" "$start" || status=$?
   done
   return 1
 }
@@ -455,14 +471,12 @@ if [ "$mode" = restart ]; then
       # either takes a released lock or reclaims a now-dead-pid stale lock instead
       # of seeing the dying one as a live holder and no-opping.
       if fm_session_owner_mode_active "$STATE"; then
-        predecessor_start=$(fm_session_owner_token "$lock_pid") || predecessor_start=invalid
-        fm_watcher_lock_matches_pid "$STATE" "$WATCH" "$lock_pid" "$FM_HOME" || predecessor_start=invalid
         restart_rc=0
         stop_rc=0
         trap 'restart_rc=129' HUP
         trap 'restart_rc=143' TERM
         trap 'restart_rc=130' INT
-        stop_watcher "$lock_pid" "$predecessor_start" || stop_rc=$?
+        stop_watcher "$lock_pid" predecessor || stop_rc=$?
         trap 'handle_attached_signal HUP 129' HUP
         trap 'handle_attached_signal TERM 143' TERM
         trap 'handle_attached_signal INT 130' INT
@@ -510,13 +524,11 @@ unset child
 child_out=
 child_confirmed=0
 stop_child() {
-  local pid=${child-${!:-}} interrupted=${1:-0} start rc=0
+  local pid=${child-${!:-}} interrupted=${1:-0} rc=0
   STOP_CHILD_RC=0
   if [ -n "$pid" ] && [ "$child_confirmed" -eq 0 ] && fm_session_owner_mode_active "$STATE"; then
     [ "$interrupted" -eq 0 ] || trap '' HUP TERM INT
-    start=$(fm_session_owner_token "$pid") || start=invalid
-    fm_pid_has_ancestor "$pid" "$ARM_PID" || start=invalid
-    stop_watcher "$pid" "$start" || rc=$?
+    stop_watcher "$pid" child || rc=$?
   else
     [ "$interrupted" -eq 0 ] || trap - HUP TERM INT
     if [ -n "$pid" ]; then
