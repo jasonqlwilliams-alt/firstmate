@@ -109,7 +109,7 @@ fm_secondmate_persist_outcome() {  # <state-dir> <corr_id> [quiet-signature] [lo
         continue
         ;;
     esac
-    if fm_pending_reply_line_is_for "$line" "$corr" "$FM_PENDING_REPLY_SCHEMA"; then
+    if fm_pending_reply_line_resolves "$line" "$corr" "$FM_PENDING_REPLY_SCHEMA"; then
       verb=$(status_line_verb "$line")
       case "$verb" in
         blocked|failed|needs-decision) FM_SECONDMATE_PERSIST_OUTCOME=not-saved ;;

@@ -810,6 +810,9 @@ test_mentioned_corr_does_not_settle_another_request() {
     printf 'done [quoted prose] [corr=%s]: audit complete\n' "$b"
     printf 'done [corr=%s] [source=retry: audit complete\n' "$b"
     printf 'done [key=audit] prose: [corr=%s] is still writing\n' "$b"
+    printf 'done [corr=%s ]: [corr=%s] is still writing; audit complete\n' "$a" "$b"
+    printf 'resolved [corr=%s ] [key=pending-reply-%s]: pending-reply-resolved: task=hibit pending-reply-id=%s via=operator-resolve-key\n' \
+      "$a" "$b" "$b"
   } >> "$state/hibit.status"
   if fm_pending_reply_try_resolve "$state" "$b"; then
     fail "a reply to another request that mentions B must not settle B"
@@ -826,6 +829,7 @@ test_mentioned_corr_does_not_settle_another_request() {
       "$b"
     printf '[key=save] blocked corr=%s: still writing\n' "$b"
     printf 'done [key=audit] while discussing [corr=%s]: stranded audit complete\n' "$b"
+    printf 'done [corr=%s ]: [corr=%s] is still writing; stranded audit complete\n' "$a" "$b"
   } > "$sm_home/state/hibit.status"
   printf 'Audit complete, save request corr=%s is still writing\n' \
     "$b" >> "$sm_home/state/hibit.status"
@@ -1163,7 +1167,7 @@ test_tick_skips_terminal_and_reuses_target_observation() {
 }
 
 test_correlations_reuse_only_for_matching_open_task() {
-  local dir fb log home state got corr1 corr2 corr3 rec
+  local dir fb log home state got corr1 corr2 corr3 fresh rec request
   dir="$TMP_ROOT/corr-reuse"; mkdir -p "$dir"
   fb=$(make_stubs "$dir"); log="$dir/send.log"
   home=$(setup_parent corr-reuse)
@@ -1173,6 +1177,23 @@ test_correlations_reuse_only_for_matching_open_task() {
   run_send "$fb" "$home" "$log" domain "first request" || fail "first marked send failed"
   got=$(latest_record_body "$home" domain)
   corr1=$(fm_pending_reply_extract_corr "$got")
+  for request in "compare with save request corr=$corr1" "corr=$corr1 identifies the save request" \
+    "${FM_FROMFIRST_MARK}compare with save request corr=$corr1" "${FM_FROMFIRST_MARK}corr=${corr1}0 is a longer ID"; do
+    run_send "$fb" "$home" "$log" domain "$request" || fail "fresh comparison request failed"
+    got=$(latest_record_body "$home" domain)
+    [ "${got#"$FM_FROMFIRST_MARK"}" != "$got" ] || fail "comparison request lost its marker"
+    fresh=${got#"$FM_FROMFIRST_MARK"corr=}
+    fresh=${fresh%% *}
+    [[ "$fresh" =~ ^[0-9a-f]{16}$ ]] && [ "$fresh" != "$corr1" ] \
+      || fail "a reference to a pending request must receive a fresh correlation: $got"
+    assert_contains "$got" "${request#"$FM_FROMFIRST_MARK"}" "the fresh request must preserve its body"
+    rec=$(fm_pending_reply_path "$state" "$fresh")
+    assert_equals "${request#"$FM_FROMFIRST_MARK"}" "$(fm_pending_reply_get "$rec" request_summary)" \
+      "the recovery summary must preserve the comparison text"
+    printf 'done [corr=%s]: comparison complete\n' "$fresh" >> "$state/domain.status"
+    fm_pending_reply_try_resolve "$state" "$fresh" || fail "the comparison should settle its own record"
+    [ "$(phase_of "$state" "$corr1")" = awaiting_report ] || fail "the referenced save must stay pending"
+  done
   export FM_PENDING_REPLY_EXISTING_CORR=$corr1
   if run_send "$fb" "$home" "$log" other "forwarded request"; then
     fail "an explicit cross-task correlation must be refused"
@@ -1898,6 +1919,11 @@ EOF
     fm_pending_reply_create "$home" "$state" mate "late missed request")
   fm_pending_reply_set "$staging/$escalated" schema fm-pending-reply.v1 \
     || fail "late escalation must use a previous-schema request"
+  printf 'done [corr=%s ]: audit complete; save request corr=%s is still writing\n' \
+    "$escalated" "$replied" >> "$state/mate.status"
+  if FM_PENDING_REPLY_DIR_OVERRIDE="$staging" fm_pending_reply_try_resolve "$state" "$replied"; then
+    fail "a malformed correlation tag must not fall through to legacy matching"
+  fi
   printf 'working: [audit complete (corr=%s)](data/reply/report.md); save request corr=%s is still writing\n' \
     "$escalated" "$replied" >> "$state/mate.status"
   if FM_PENDING_REPLY_DIR_OVERRIDE="$staging" fm_pending_reply_try_resolve "$state" "$replied"; then

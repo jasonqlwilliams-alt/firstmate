@@ -245,10 +245,14 @@ fm_pending_reply_corr_token() {  # <corr_id>
   printf 'corr=%s' "$1"
 }
 
-# Extract the first corr=<16hex> token from free text, or empty.
-fm_pending_reply_extract_corr() {  # <text>
-  local text=$1
-  printf '%s' "$text" | grep -oE "$FM_PENDING_REPLY_CORR_RE" 2>/dev/null | head -1 | cut -d= -f2- | tr 'A-F' 'a-f' || true
+# Extract the leading correlation field from a marked request, or empty.
+fm_pending_reply_extract_corr() {  # <message>
+  local message=$1 field_re="^($FM_PENDING_REPLY_CORR_RE)([[:blank:]]|$)"
+  local LC_ALL=C
+  case "$message" in "$FM_FROMFIRST_MARK"*) ;; *) return 0 ;; esac
+  if [[ "${message#"$FM_FROMFIRST_MARK"}" =~ $field_re ]]; then
+    printf '%s' "${BASH_REMATCH[1]#corr=}" | tr 'A-F' 'a-f'
+  fi
 }
 
 _fm_pending_reply_skip_brackets() {  # <text starting with [> <result-var>
@@ -297,6 +301,8 @@ _fm_pending_reply_collect_header_corrs() {  # <header> <result-var>
     if [[ "$rest" =~ $tag_re ]]; then
       collected+=" ${BASH_REMATCH[1]}"
       rest=${rest#"${BASH_REMATCH[0]}"}
+    elif [[ "$rest" == '[corr='* ]]; then
+      return 1
     elif [[ "$rest" =~ $_FM_PENDING_REPLY_METADATA_RE ]]; then
       _fm_pending_reply_skip_brackets "$rest" rest || return 1
     else
@@ -407,21 +413,15 @@ fm_pending_reply_line_own_corr() {  # <line> <request-schema>
   return 0
 }
 
-# 0 if <line>'s own correlation key is <corr_id>.
-fm_pending_reply_line_is_for() {  # <line> <corr_id> <request-schema>
-  local line=$1 corr=$2 schema=$3
-  [ -n "$corr" ] || return 1
-  case "$line" in *"corr=$corr"*) ;; *) return 1 ;; esac
-  [ "$(fm_pending_reply_line_own_corr "$line" "$schema")" = "$corr" ]
-}
-
 # Sanitize a short request summary: single line, bounded, no control chars.
 fm_pending_reply_summarize() {  # <text>
-  local text=$1 cleaned
+  local text=$1 cleaned existing
+  existing=$(fm_pending_reply_extract_corr "$text")
+  text=${text#"$FM_FROMFIRST_MARK"}
+  if [ -n "$existing" ]; then
+    text=${text:21}
+  fi
   cleaned=$(printf '%s' "$text" | tr '\t\r\n' '   ' | tr -cd '\11\12\15\40-\176' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
-  # Drop an already-present marker/corr prefix so the durable summary stays short.
-  cleaned=${cleaned#"$FM_FROMFIRST_MARK"}
-  cleaned=$(printf '%s' "$cleaned" | sed -E "s/^corr=[A-Fa-f0-9]{16}[[:space:]]*//")
   if [ "${#cleaned}" -gt 120 ]; then
     cleaned="${cleaned:0:117}..."
   fi
@@ -506,19 +506,16 @@ fm_pending_reply_set() {  # <record-path> <key> <value>
 # $(...) on the body (command substitution removes trailing newlines).
 fm_pending_reply_embed_corr() {  # <message> <corr_id> <result-var> <request-schema>
   local message=$1 corr=$2 result_var=$3 schema=$4 body token marked existing reply_format
+  local blanks=$' \t'
   [ -n "$result_var" ] || return 2
   token=$(fm_pending_reply_corr_token "$corr")
   fm_message_mark_from_firstmate "$message" marked
   body=${marked#"$FM_FROMFIRST_MARK"}
-  # Strip a leading corr=<16hex> plus following blanks (space/tab only).
-  existing=${body:0:21}
-  case "$existing" in
-    corr=[a-fA-F0-9][a-fA-F0-9][a-fA-F0-9][a-fA-F0-9][a-fA-F0-9][a-fA-F0-9][a-fA-F0-9][a-fA-F0-9][a-fA-F0-9][a-fA-F0-9][a-fA-F0-9][a-fA-F0-9][a-fA-F0-9][a-fA-F0-9][a-fA-F0-9][a-fA-F0-9])
-      body=${body:21}
-      while [ "${body# }" != "$body" ]; do body=${body# }; done
-      while [ "${body#$'\t'}" != "$body" ]; do body=${body#$'\t'}; done
-      ;;
-  esac
+  existing=$(fm_pending_reply_extract_corr "$message")
+  if [ -n "$existing" ]; then
+    body=${body:21}
+    body=${body#"${body%%[!$blanks]*}"}
+  fi
   if [ "$schema" = "$FM_PENDING_REPLY_SCHEMA" ]; then
     reply_format='Reply on the parent status channel as <verb> [corr=<id from this request>]: <answer>. '
     case "$body" in
@@ -807,8 +804,9 @@ fm_pending_reply_discard_undelivered() {  # <state-dir> <corr_id>
 # Only the line's own correlation key counts (fm_pending_reply_line_own_corr).
 fm_pending_reply_line_resolves() {  # <line> <corr_id> <request-schema>
   local line=$1 corr=$2 schema=$3
-  [ -n "$line" ] && [ -n "$corr" ] || return 1
-  fm_pending_reply_line_is_for "$line" "$corr" "$schema"
+  [ -n "$corr" ] || return 1
+  case "$line" in *"corr=$corr"*) ;; *) return 1 ;; esac
+  [ "$(fm_pending_reply_line_own_corr "$line" "$schema")" = "$corr" ]
 }
 
 # 0 if a status line closes <corr_id>'s own reserved escalation decision with
@@ -816,15 +814,17 @@ fm_pending_reply_line_resolves() {  # <line> <corr_id> <request-schema>
 # does. Structural, so an escalation line (never resolved) cannot match, and a
 # close for another request's key never matches.
 fm_pending_reply_line_closes_decision() {  # <line> <corr_id>
-  local line=$1 corr=$2 key
+  local line=$1 corr=$2 key header _header_corrs
   [ -n "$line" ] && [ -n "$corr" ] || return 1
   [ "$(status_line_verb "$line")" = resolved ] || return 1
   key=$(_fm_decision_key "$line") || return 1
   [ "$key" = "$(fm_pending_reply_escalation_key "$corr")" ] || return 1
   case "$(status_line_note "$line")" in
-    pending-reply-resolved:*) return 0 ;;
+    pending-reply-resolved:*) ;;
+    *) return 1 ;;
   esac
-  return 1
+  status_line_header "$line" header
+  _fm_pending_reply_collect_header_corrs "$header" _header_corrs
 }
 
 # Scan a status file for a correlated resolve. Prints the matching line or empty.
