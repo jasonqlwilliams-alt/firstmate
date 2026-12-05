@@ -824,6 +824,7 @@ test_empty_selection_emits_summary() {
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-empty.XXXXXX")
   repo="$tmp/repo"
   init_changed_fixture_repo "$repo"
+  git -C "$repo" update-ref refs/remotes/origin/main HEAD || fail "could not create the default base fixture"
   printf 'documentation only\n' >"$repo/README.md"
   out=$(cd "$repo" && HOSTNAME=head bin/fm-test-run.sh --changed --base HEAD --json "$tmp/artifacts/timing.json" 2>"$tmp/err") \
     || fail "empty valid changed selection must pass"
@@ -831,17 +832,20 @@ test_empty_selection_emits_summary() {
     '^FM_TEST_SUMMARY total=0 failed=0 skipped_gate=0 duration_ms=[0-9]+$' \
     || fail "empty selection summary is missing or malformed: $out"
   json="$tmp/artifacts/timing.json"
+  (cd "$repo" && HOSTNAME=main bin/fm-test-run.sh --changed --json "$tmp/artifacts/default-timing.json") \
+    >"$tmp/default.out" 2>"$tmp/default.err" || fail "empty changed selection with the default base must pass"
   python3 -c '
 import json, sys
-doc = json.load(open(sys.argv[1]))
-assert doc["selection"] == "changed:base=HEAD"
-assert doc["summary"]["total"] == 0
-assert doc["summary"]["failed"] == 0
-assert doc["summary"]["skipped_gate"] == 0
-assert doc["summary"]["duration_ms"] >= 0
-assert doc["scripts"] == []
-assert doc["families"] == []
-' "$json" || { rm -rf "$tmp"; fail "empty selection JSON summary is wrong"; }
+for path, base in zip(sys.argv[1:], ("HEAD", "origin/main")):
+    doc = json.load(open(path))
+    assert doc["selection"] == "changed:base=" + base
+    assert doc["summary"]["total"] == 0
+    assert doc["summary"]["failed"] == 0
+    assert doc["summary"]["skipped_gate"] == 0
+    assert doc["summary"]["duration_ms"] >= 0
+    assert doc["scripts"] == []
+    assert doc["families"] == []
+' "$json" "$tmp/artifacts/default-timing.json" || { rm -rf "$tmp"; fail "empty selection JSON summary is wrong"; }
   fake_bin="$tmp/fake-bin"
   real_git=$(command -v git)
   mkdir -p "$fake_bin"
@@ -1064,20 +1068,20 @@ test_gate_skip_reason_is_recorded() {
   json="$tmp/timing.json"
   cat >"$skip_f" <<'SH'
 #!/usr/bin/env bash
-echo "skip: live: fmnosuchharness absent"
+printf 'skip: live: fmnosuchharness absent at %s/tool\n' "$HOME"
 exit 0
 SH
   chmod +x "$skip_f"
-  "$RUNNER" --json "$json" "$skip_f" >"$out" 2>"$tmp/err.txt" \
+  HOME="$tmp" HOSTNAME=live "$RUNNER" --json "$json" "$skip_f" >"$out" 2>"$tmp/err.txt" \
     || fail "a capability skip must still exit 0 from the runner"
-  grep -q 'live: fmnosuchharness absent' "$tmp/err.txt" \
+  grep -Fq 'live: fmnosuchharness absent at <home>/tool' "$tmp/err.txt" \
     || fail "the runner log must name what this host could not exercise: $(cat "$tmp/err.txt")"
   python3 -c '
 import json, sys
 doc = json.load(open(sys.argv[1]))
 record = doc["scripts"][0]
 assert record["gate_skip"] is True, record
-assert record["gate_skip_reason"] == "live: fmnosuchharness absent", record
+assert record["gate_skip_reason"] == "live: fmnosuchharness absent at <home>/tool", record
 ' "$json" || { rm -rf "$tmp"; fail "the timing artifact must carry the skip reason"; }
   rm -rf "$tmp"
   pass "a gate skip records why it skipped"

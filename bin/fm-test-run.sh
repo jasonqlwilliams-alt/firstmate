@@ -2166,11 +2166,10 @@ case "${MODE:-}" in
     ;;
   changed)
     select_changed "$BASE_REF"
-    if [ "$BASE_REF" = HEAD ]; then
-      SELECTION_DESC="changed:base=HEAD"
-    else
-      SELECTION_DESC="changed:base=$(redact_evidence_text "$BASE_REF")"
-    fi
+    case "$BASE_REF" in
+      HEAD|origin/main) SELECTION_DESC="changed:base=$BASE_REF" ;;
+      *) SELECTION_DESC="changed:base=$(redact_evidence_text "$BASE_REF")" ;;
+    esac
     ;;
   scripts)
     # Normalize and re-add through add_script for consistent paths.
@@ -2430,7 +2429,11 @@ record_script_result() {
   gate_reason=
   if [ "$rc" -eq 0 ] && detect_gate_skip "$out"; then
     gate_skip=true
-    gate_reason=$(redact_evidence_text "$(gate_skip_reason "$out")")
+    gate_reason=$(gate_skip_reason "$out")
+    case "$gate_reason" in
+      live:*) gate_reason="live:$(redact_evidence_text "${gate_reason#live:}")" ;;
+      *) gate_reason=$(redact_evidence_text "$gate_reason") ;;
+    esac
     SKIPPED_GATE=$((SKIPPED_GATE + 1))
     # A capability skip is the runner's only record of what this host could not
     # exercise, so name it rather than leaving a silent green.
