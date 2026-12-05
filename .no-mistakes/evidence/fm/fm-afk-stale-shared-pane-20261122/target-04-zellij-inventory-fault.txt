@@ -1,0 +1,27 @@
+Commit: f232522ae031d5c0b87254bc79f35372489d7f48
+Scenario: 04-zellij-inventory-fault
+Result: PASS
+
+Real Zellij pane remote:0, tab ID 0, title fm-firstmate-640cfe68-build. This title is the scoped label for build and the bare legacy label for firstmate-640cfe68-build.
+Queue input: 1796431344	1	stale	remote:0	stale: remote:0
+First away-daemon tab inventory request returned an injected transport error.
+The first row was reported unverified and acknowledged. A later real watcher wake used fresh inventory and armed only the scoped owner timer.
+Firstmate child exit 0
+
+Escalation digest:
+remote:0 (task owner unverified)
+
+Durable timers at exit:
+.subsuper-stale-build=1796431355
+
+Daemon routing trace:
+[2026-12-04T16:42:24-0800] daemon starting (pid 704047); target=away:supervisor; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=10s; batch=600s
+[2026-12-04T16:42:26-0800] wake: check: rearm-resurface
+[2026-12-04T16:42:27-0800] escalate: stale: remote:0 -> remote:0 (task owner unverified)
+[2026-12-04T16:42:34-0800] wake: stale: remote:0
+[2026-12-04T16:42:35-0800] self-handle: stale: remote:0 -> transient stale (remote:0): working: compile on scoped tab
+[2026-12-04T16:42:35-0800] inject deferred: afk inactive
+[2026-12-04T16:42:35-0800] daemon shutting down
+
+Watcher output when run directly:
+<none>

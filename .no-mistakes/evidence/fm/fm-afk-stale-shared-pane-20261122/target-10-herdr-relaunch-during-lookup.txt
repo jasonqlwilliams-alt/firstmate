@@ -1,0 +1,26 @@
+Commit: f232522ae031d5c0b87254bc79f35372489d7f48
+Scenario: 10-herdr-relaunch-during-lookup
+Result: FAIL
+
+Queue input: 1796431551	1	stale	fm-lab-away:wQ:p1	stale: fm-lab-away:wQ:p1
+Task moved from fm-lab-away:wQ:p1 to fm-lab-away:wR:p1; replacement terminal term_661d85079e16518, generation two.
+Initial candidate pane information came from the live Herdr server.
+{"id":"cli:pane:get","result":{"pane":{"agent_status":"unknown","cwd":"{run-worktree}/.live-away","focused":false,"foreground_cwd":"{run-worktree}/.live-away","pane_id":"wQ:p1","revision":0,"scroll":{"max_offset_from_bottom":0,"offset_from_bottom":0,"viewport_rows":40},"tab_id":"wQ:t1","terminal_id":"term_661d85079cd9217","workspace_id":"wQ"},"type":"pane_info"}}
+Published the replacement generation under the real task metadata lock during the later candidate probe. All Herdr replies are real.
+wake from the old terminal was applied to the relaunched task
+Firstmate child exit 0
+
+Escalation digest:
+<empty>
+
+Durable timers at exit:
+.subsuper-stale-a-live=1796431553
+
+Daemon routing trace:
+[2026-12-04T16:45:51-0800] daemon starting (pid 1136222); target=away:supervisor; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=10s; batch=600s
+[2026-12-04T16:45:52-0800] wake: check: rearm-resurface
+[2026-12-04T16:45:53-0800] self-handle: stale: fm-lab-away:wQ:p1 -> transient stale (fm-lab-away:wQ:p1): working: relaunch test
+[2026-12-04T16:45:54-0800] daemon shutting down
+
+Watcher output when run directly:
+<none>

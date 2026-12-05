@@ -1,0 +1,24 @@
+Commit: f232522ae031d5c0b87254bc79f35372489d7f48
+Scenario: 03-zellij-scoped-pause
+Result: PASS
+
+Real Zellij pane remote:0, tab ID 0, title fm-firstmate-640cfe68-build. This title is the scoped label for build and the bare legacy label for firstmate-640cfe68-build.
+Queue input: 1796431418	1	stale	remote:0	stale: remote:0
+The paused secondmate received the reminder. The aged retired timer disappeared without producing a wedge.
+Firstmate child exit 0
+
+Escalation digest:
+paused 9s (awaiting external, recheck whether the wait still holds): remote:0
+
+Durable timers at exit:
+.subsuper-paused-build=1796431427
+
+Daemon routing trace:
+[2026-12-04T16:43:38-0800] daemon starting (pid 857317); target=away:supervisor; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=10s; batch=600s
+[2026-12-04T16:43:40-0800] wake: check: rearm-resurface
+[2026-12-04T16:43:41-0800] self-handle (paused): stale: remote:0 -> paused (awaiting external), rechecked on a long cadence: paused: awaiting the vendor SDK on the scoped tab
+[2026-12-04T16:43:48-0800] inject deferred: afk inactive
+[2026-12-04T16:43:48-0800] daemon shutting down
+
+Watcher output when run directly:
+<none>

@@ -1,0 +1,26 @@
+Commit: f232522ae031d5c0b87254bc79f35372489d7f48
+Scenario: 06-herdr-idle-secondmate
+Result: PASS
+
+Queue input: 1796431356	1	stale	fm-lab-away:w3:p1	stale: fm-lab-away:w3:p1
+The wake drained with no replacement timer and no wedge after the four-second threshold.
+An aged timer from before the eligibility check was removed quietly by live housekeeping.
+Firstmate child exit 0
+
+Escalation digest:
+fm-lab-away:w3:p1 (the recorded endpoint is gone for task a-retired)
+
+Durable timers at exit:
+<empty>
+
+Daemon routing trace:
+[2026-12-04T16:42:36-0800] daemon starting (pid 724914); target=away:supervisor; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=4s; batch=600s
+[2026-12-04T16:42:37-0800] wake: check: rearm-resurface
+[2026-12-04T16:42:38-0800] self-handle: stale: fm-lab-away:w3:p1 -> transient stale (fm-lab-away:w3:p1): working: idle and available for coordination
+[2026-12-04T16:42:41-0800] wake: stale: fm-lab-away:w3:p1 (the recorded endpoint is gone for task a-retired)
+[2026-12-04T16:42:42-0800] escalate: stale: fm-lab-away:w3:p1 (the recorded endpoint is gone for task a-retired) -> fm-lab-away:w3:p1 (the recorded endpoint is gone for task a-retired)
+[2026-12-04T16:42:46-0800] inject deferred: afk inactive
+[2026-12-04T16:42:46-0800] daemon shutting down
+
+Watcher output when run directly:
+<none>

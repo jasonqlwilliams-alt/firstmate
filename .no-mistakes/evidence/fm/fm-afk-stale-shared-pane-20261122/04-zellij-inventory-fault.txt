@@ -1,0 +1,28 @@
+Scenario: 04-zellij-inventory-fault
+Result: FAIL
+
+Live Zellij pane remote:1 has scoped title fm-firstmate-96712f1b-build, which is also the retired task's legacy label.
+Durable queue input: 1796430631	1	stale	remote:1	stale: remote:1
+The first scoped-candidate list-tabs query returned a transport error. Later Zellij queries use the real server.
+Status and timer chosen by the daemon: [2026-12-04T16:30:34-0800] self-handle: stale: remote:1 -> transient stale (remote:1): working: retired legacy build from another run
+FAIL: a transient scoped lookup failure armed a timer for the retired legacy record
+Observed escalation buffer: <empty>
+Firstmate child exit 0
+
+Durable timer state:
+.subsuper-stale-firstmate-96712f1b-build=1796430634
+
+Firstmate output and daemon trace:
+[2026-12-04T16:30:31-0800] daemon starting (pid 3662180); target=away:supervisor; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=600s; batch=600s
+[2026-12-04T16:30:32-0800] wake: check: rearm-resurface
+[2026-12-04T16:30:34-0800] self-handle: stale: remote:1 -> transient stale (remote:1): working: retired legacy build from another run
+[2026-12-04T16:30:35-0800] daemon shutting down
+afk: starting supervise daemon in foreground; keep this command as a tracked background session
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  2 task(s) in flight, but no live watcher process holds this home lock (last beat: 1s ago).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  Away mode owns watcher supervision; load /afk and ensure the daemon is running instead of starting normal supervision directly.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.

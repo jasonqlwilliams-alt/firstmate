@@ -1,0 +1,31 @@
+Commit: 480b249a19fef04cff667b244860a4d377bd7209
+Scenario: 03-zellij-scoped-pause
+Result: PASS
+
+Real Zellij tab 1 pane 1 title fm-firstmate-640cfe68-build is scoped to build and also the retired task’s legacy title.
+Durable queue input: 1796432235	1	stale	remote:1	stale: remote:1
+Retired task cleanup preserved the current owner’s pane-keyed markers.
+Firstmate executable exit 0
+
+Escalation digest:
+paused 121s (awaiting external, recheck whether the wait still holds): remote:1
+
+Durable timers at exit:
+.subsuper-paused-build=1796432242
+
+Daemon routing trace:
+[2026-12-04T16:57:15-0800] daemon starting (pid 2538687); target=away:supervisor; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=15s; batch=600s
+[2026-12-04T16:57:18-0800] wake: check: rearm-resurface
+[2026-12-04T16:57:19-0800] self-handle (paused): stale: remote:1 -> paused (awaiting external), rechecked on a long cadence: paused: awaiting vendor signoff
+[2026-12-04T16:57:22-0800] inject deferred: afk inactive
+[2026-12-04T16:57:23-0800] daemon shutting down
+
+Firstmate executable 1 err:
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  2 task(s) in flight, but no live watcher process holds this home lock (last beat: 2s ago).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  Away mode owns watcher supervision; load /afk and ensure the daemon is running instead of starting normal supervision directly.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.

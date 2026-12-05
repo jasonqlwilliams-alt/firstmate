@@ -1,0 +1,33 @@
+Commit: f232522ae031d5c0b87254bc79f35372489d7f48
+Scenario: 01-herdr-owner-recheck
+Result: PASS
+
+Herdr pane fm-lab-away:w5:p1 has terminal term_661d8464fda4c5; the retired record carries term_661d8464fc0434 from fm-lab-away:w4:p1.
+Real pane capture was readable: bash-5.3$
+Queue input: 1796431380	1	stale	fm-lab-away:w5:p1	stale: fm-lab-away:w5:p1
+First ordinary wake armed only b-build timer, epoch 1796431383.
+A generation-bound Pi busy event cleared the aged timer without a wedge.
+The real watcher queued a fresh ordinary stale wake after the pane changed.
+The same readable pane with a generation-bound Pi idle event produced one persistence digest.
+Firstmate child exit 0
+
+Escalation digest:
+fm-lab-away:w5:p1 (the recorded endpoint is gone for task a-retired)
+stale persisted 10s (possible wedge): fm-lab-away:w5:p1
+
+Durable timers at exit:
+<empty>
+
+Daemon routing trace:
+[2026-12-04T16:43:01-0800] daemon starting (pid 769042); target=away:supervisor; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=10s; batch=600s
+[2026-12-04T16:43:02-0800] wake: check: rearm-resurface
+[2026-12-04T16:43:03-0800] self-handle: stale: fm-lab-away:w5:p1 -> transient stale (fm-lab-away:w5:p1): working: replacement compile
+[2026-12-04T16:43:06-0800] wake: stale: fm-lab-away:w5:p1 (the recorded endpoint is gone for task a-retired)
+[2026-12-04T16:43:07-0800] escalate: stale: fm-lab-away:w5:p1 (the recorded endpoint is gone for task a-retired) -> fm-lab-away:w5:p1 (the recorded endpoint is gone for task a-retired)
+[2026-12-04T16:43:20-0800] wake: stale: fm-lab-away:w5:p1
+[2026-12-04T16:43:22-0800] self-handle: stale: fm-lab-away:w5:p1 -> transient stale (fm-lab-away:w5:p1): working: replacement compile
+[2026-12-04T16:43:33-0800] inject deferred: afk inactive
+[2026-12-04T16:43:33-0800] daemon shutting down
+
+Watcher output when run directly:
+<none>

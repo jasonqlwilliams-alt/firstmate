@@ -1,0 +1,43 @@
+Commit: 480b249a19fef04cff667b244860a4d377bd7209
+Scenario: 01-herdr-owner-recheck
+Result: PASS
+
+Live Herdr pane fm-lab-away-check:w2:p1 has terminal term_661d8733de9ba2. Retired record names terminal term_661d8733db6001 from fm-lab-away-check:w1:p1.
+Real Herdr pane capture: '[jason@Lights drive-2323016]$'
+Durable queue input: 1796432134	1	stale	fm-lab-away-check:w2:p1	stale: fm-lab-away-check:w2:p1
+First stale wake armed only the b-build timer at 1796432138.
+After a generation-bound Pi busy event, the persistence recheck cleared the timer without escalation.
+Changed the same real pane and the watcher’s ordinary stale wake started a fresh timer.
+Firstmate executable exit 0
+
+Escalation digest:
+fm-lab-away-check:w2:p1 (the recorded endpoint is gone for task a-retired)
+stale persisted 121s (possible wedge): fm-lab-away-check:w2:p1
+
+Durable timers at exit:
+<empty>
+
+Daemon routing trace:
+[2026-12-04T16:55:35-0800] daemon starting (pid 2326687); target=away:supervisor; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=15s; batch=600s
+[2026-12-04T16:55:36-0800] wake: check: rearm-resurface
+[2026-12-04T16:55:38-0800] self-handle: stale: fm-lab-away-check:w2:p1 -> transient stale (fm-lab-away-check:w2:p1): working: live record
+[2026-12-04T16:55:41-0800] wake: stale: fm-lab-away-check:w2:p1 (the recorded endpoint is gone for task a-retired)
+[2026-12-04T16:55:42-0800] escalate: stale: fm-lab-away-check:w2:p1 (the recorded endpoint is gone for task a-retired) -> fm-lab-away-check:w2:p1 (the recorded endpoint is gone for task a-retired)
+[2026-12-04T16:55:52-0800] wake: stale: fm-lab-away-check:w2:p1
+[2026-12-04T16:55:53-0800] self-handle: stale: fm-lab-away-check:w2:p1 -> transient stale (fm-lab-away-check:w2:p1): working: live record
+[2026-12-04T16:55:56-0800] inject deferred: afk inactive
+[2026-12-04T16:55:57-0800] daemon shutting down
+
+Firstmate executable 1 err:
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  2 task(s) in flight, but no live watcher process holds this home lock (last beat: 2s ago).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  Away mode owns watcher supervision; load /afk and ensure the daemon is running instead of starting normal supervision directly.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+WARNING: watcher still down (same stale episode; last beat: 2s ago, grace 300s) - full banner already printed this episode.
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+WARNING: watcher still down (same stale episode; last beat: 2s ago, grace 300s) - full banner already printed this episode.
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.

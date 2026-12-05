@@ -1,0 +1,53 @@
+Commit: 480b249a19fef04cff667b244860a4d377bd7209
+Scenario: 09-aliased-timer-and-exact-signal
+Result: PASS
+
+Live Herdr pane fm-lab-away-check:w2:p1 has terminal term_661d88135f2812. Retired record names terminal term_661d88135caf31 from fm-lab-away-check:w1:p1.
+Durable queue input: 1796432369	1	stale	fm-lab-away-check:w2:p1	stale: fm-lab-away-check:w2:p1
+Both IDs share the legacy key. First stale timer 1796432372 stayed parked across five housekeeping ticks.
+Firstmate executable exit 0
+Failed worker.old launch surfaced while the actual worker_old pause epoch stayed 1796432380.
+Firstmate executable exit 0
+
+Escalation digest:
+check: rearm-resurface
+worker.old.status: failed: launch rolled back
+
+Durable timers at exit:
+.subsuper-paused-worker_old=1796432380
+
+Daemon routing trace:
+[2026-12-04T16:59:29-0800] daemon starting (pid 2749037); target=away:supervisor; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=3s; batch=600s
+[2026-12-04T16:59:30-0800] wake: check: rearm-resurface
+[2026-12-04T16:59:32-0800] self-handle: stale: fm-lab-away-check:w2:p1 -> transient stale (fm-lab-away-check:w2:p1): working: live record
+[2026-12-04T16:59:36-0800] wake: signal: {run-worktree}/.away-validation/drive-2741742/09-aliased-timer-and-exact-signal/state/worker.old.status
+[2026-12-04T16:59:37-0800] self-handle: signal: {run-worktree}/.away-validation/drive-2741742/09-aliased-timer-and-exact-signal/state/worker.old.status -> routine signal: worker.old.status: working: retired record
+[2026-12-04T16:59:39-0800] daemon shutting down
+[2026-12-04T16:59:40-0800] daemon starting (pid 2771157); target=away:supervisor; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=3s; batch=600s
+[2026-12-04T16:59:41-0800] wake: check: rearm-resurface
+[2026-12-04T16:59:42-0800] escalate: check: rearm-resurface -> check: rearm-resurface
+[2026-12-04T16:59:45-0800] wake: signal: {run-worktree}/.away-validation/drive-2741742/09-aliased-timer-and-exact-signal/state/worker_old.status
+[2026-12-04T16:59:47-0800] self-handle: signal: {run-worktree}/.away-validation/drive-2741742/09-aliased-timer-and-exact-signal/state/worker_old.status -> routine signal: worker_old.status: paused: waiting for vendor signoff
+[2026-12-04T16:59:50-0800] wake: signal: {run-worktree}/.away-validation/drive-2741742/09-aliased-timer-and-exact-signal/state/worker.old.status
+[2026-12-04T16:59:53-0800] escalate: signal: {run-worktree}/.away-validation/drive-2741742/09-aliased-timer-and-exact-signal/state/worker.old.status -> worker.old.status: failed: launch rolled back
+[2026-12-04T16:59:54-0800] inject deferred: afk inactive
+[2026-12-04T16:59:55-0800] daemon shutting down
+
+Firstmate executable 1 err:
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  2 task(s) in flight, but no live watcher process holds this home lock (last beat: 1s ago).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  Away mode owns watcher supervision; load /afk and ensure the daemon is running instead of starting normal supervision directly.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+WARNING: watcher still down (same stale episode; last beat: 4s ago, grace 300s) - full banner already printed this episode.
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+
+Firstmate executable 2 err:
+WARNING: watcher still down (same stale episode; last beat: 2s ago, grace 300s) - full banner already printed this episode.
+WARNING: watcher still down (same stale episode; last beat: 3s ago, grace 300s) - full banner already printed this episode.
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+WARNING: watcher still down (same stale episode; last beat: 4s ago, grace 300s) - full banner already printed this episode.
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.

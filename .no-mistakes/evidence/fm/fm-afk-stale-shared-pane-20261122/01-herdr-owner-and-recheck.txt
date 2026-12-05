@@ -1,0 +1,43 @@
+Scenario: 01-herdr-owner-and-recheck
+Result: PASS
+
+Live Herdr target fm-lab-away:w1:p1 terminal term_661d814acbf871; retired record points to this pane with prior terminal term_661d814ad0bff2
+Durable queue input: 1796430549	1	stale	fm-lab-away:w1:p1	stale: fm-lab-away:w1:p1
+Only replacement stale timer starts: .subsuper-stale-b-live
+Semantic busy event clears the replacement timer quietly.
+Durable queue input: 1796430557	3	stale	fm-lab-away:w1:p1	stale: fm-lab-away:w1:p1
+The same real pane with a semantic idle event emits one persistent-stale digest.
+Observed escalation buffer: fm-lab-away:w1:p1 (the recorded endpoint is gone for task a-retired)
+stale persisted 6s (possible wedge): fm-lab-away:w1:p1
+Firstmate child exit 0
+
+Durable timer state:
+<empty>
+
+Firstmate output and daemon trace:
+[2026-12-04T16:29:09-0800] daemon starting (pid 3526002); target=away:supervisor; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=6s; batch=600s
+[2026-12-04T16:29:10-0800] wake: check: rearm-resurface
+[2026-12-04T16:29:11-0800] self-handle: stale: fm-lab-away:w1:p1 -> transient stale (fm-lab-away:w1:p1): working: assembling field notes
+[2026-12-04T16:29:14-0800] wake: stale: fm-lab-away:w1:p1 (the recorded endpoint is gone for task a-retired)
+[2026-12-04T16:29:14-0800] escalate: stale: fm-lab-away:w1:p1 (the recorded endpoint is gone for task a-retired) -> fm-lab-away:w1:p1 (the recorded endpoint is gone for task a-retired)
+[2026-12-04T16:29:18-0800] wake: check: rearm-resurface
+[2026-12-04T16:29:19-0800] self-handle: stale: fm-lab-away:w1:p1 -> transient stale (fm-lab-away:w1:p1): working: assembling field notes
+[2026-12-04T16:29:22-0800] wake: stale: fm-lab-away:w1:p1
+[2026-12-04T16:29:23-0800] self-handle: stale: fm-lab-away:w1:p1 -> transient stale (fm-lab-away:w1:p1): working: assembling field notes
+[2026-12-04T16:29:26-0800] inject deferred: afk inactive
+[2026-12-04T16:29:27-0800] daemon shutting down
+afk: starting supervise daemon in foreground; keep this command as a tracked background session
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  2 task(s) in flight, but no live watcher process holds this home lock (last beat: 1s ago).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  Away mode owns watcher supervision; load /afk and ensure the daemon is running instead of starting normal supervision directly.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+WARNING: watcher still down (same stale episode; last beat: 2s ago, grace 300s) - full banner already printed this episode.
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+WARNING: watcher still down (same stale episode; last beat: 1s ago, grace 300s) - full banner already printed this episode.
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+WARNING: watcher still down (same stale episode; last beat: 1s ago, grace 300s) - full banner already printed this episode.
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.

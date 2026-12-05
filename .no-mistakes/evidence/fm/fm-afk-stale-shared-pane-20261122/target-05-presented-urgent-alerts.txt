@@ -1,0 +1,46 @@
+Commit: f232522ae031d5c0b87254bc79f35372489d7f48
+Scenario: 05-presented-urgent-alerts
+Result: PASS
+
+Real Zellij pane remote:0, tab ID 0, title fm-firstmate-640cfe68-build. This title is the scoped label for build and the bare legacy label for firstmate-640cfe68-build.
+Queue input: 1796431503	1	stale	remote:0	stale: remote:0 (unread firstmate instruction: review synthetic SDK)
+Queue input: 1796431503	2	stale	fm-lab-away:wK:p1	stale: fm-lab-away:wK:p1 (herdr: agent blocked - waiting on human, escalated immediately, not via wedge timer)
+Firstmate child exit 0
+Queue input: 1796431508	3	stale	fm-lab-away:wK:p1	stale: fm-lab-away:wK:p1 (idle 420s, possible wedge, escalation 1)
+Paused Herdr replacement left the presented wedge in the digest.
+Firstmate child exit 0
+Queue input: 1796431513	4	stale	fm-lab-away:wK:p1	stale: fm-lab-away:wK:p1 (idle 421s, possible wedge, escalation 2)
+Later wedge included the replacement’s still-open blocker in the same digest entry.
+Earlier routed digest entries (before each separate away restart):
+remote:0 (unread firstmate instruction: review synthetic SDK)
+fm-lab-away:wK:p1 (herdr: agent blocked - waiting on human, escalated immediately, not via wedge timer)
+fm-lab-away:wK:p1 (idle 420s, possible wedge, escalation 1)
+Firstmate child exit 0
+
+Escalation digest:
+fm-lab-away:wK:p1 (idle 421s, possible wedge, escalation 2); stale + actionable status: blocked [key=vendor]: synthetic integration token quarantined
+
+Durable timers at exit:
+.subsuper-paused-build=1796431503
+
+Daemon routing trace:
+[2026-12-04T16:45:03-0800] daemon starting (pid 1034489); target=away:supervisor; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=10s; batch=600s
+[2026-12-04T16:45:05-0800] wake: check: rearm-resurface
+[2026-12-04T16:45:07-0800] escalate: stale: remote:0 (unread firstmate instruction: review synthetic SDK) -> remote:0 (unread firstmate instruction: review synthetic SDK)
+[2026-12-04T16:45:07-0800] escalate: stale: fm-lab-away:wK:p1 (herdr: agent blocked - waiting on human, escalated immediately, not via wedge timer) -> fm-lab-away:wK:p1 (herdr: agent blocked - waiting on human, escalated immediately, not via wedge timer)
+[2026-12-04T16:45:08-0800] inject deferred: afk inactive
+[2026-12-04T16:45:08-0800] daemon shutting down
+[2026-12-04T16:45:09-0800] daemon starting (pid 1044563); target=away:supervisor; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=10s; batch=600s
+[2026-12-04T16:45:10-0800] wake: check: rearm-resurface
+[2026-12-04T16:45:12-0800] escalate: stale: fm-lab-away:wK:p1 (idle 420s, possible wedge, escalation 1) -> fm-lab-away:wK:p1 (idle 420s, possible wedge, escalation 1)
+[2026-12-04T16:45:13-0800] inject deferred: afk inactive
+[2026-12-04T16:45:13-0800] daemon shutting down
+[2026-12-04T16:45:14-0800] daemon starting (pid 1056169); target=away:supervisor; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=10s; batch=600s
+[2026-12-04T16:45:16-0800] wake: check: rearm-resurface
+[2026-12-04T16:45:19-0800] escalate: stale: fm-lab-away:wK:p1 (idle 421s, possible wedge, escalation 2) -> fm-lab-away:wK:p1 (idle 421s, possible wedge, escalation 2); stale + actionable status: blocked [key=vendor]: synthetic integration token quarantined
+[2026-12-04T16:45:23-0800] wake: signal: {run-worktree}/.live-away/05-presented-urgent-alerts/state/z-live.status
+[2026-12-04T16:45:24-0800] inject deferred: afk inactive
+[2026-12-04T16:45:24-0800] daemon shutting down
+
+Watcher output when run directly:
+<none>

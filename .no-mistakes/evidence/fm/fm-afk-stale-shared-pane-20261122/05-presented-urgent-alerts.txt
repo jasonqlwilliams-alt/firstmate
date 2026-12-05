@@ -1,0 +1,41 @@
+Scenario: 05-presented-urgent-alerts
+Result: PASS
+
+Durable queue input: 1796430583	1	stale	remote:1	stale: remote:1 (unread firstmate instruction: original-zellij-task)
+Durable queue input: 1796430583	2	stale	fm-lab-away:w1:p1	stale: fm-lab-away:w1:p1 (herdr: agent blocked - waiting on human, escalated immediately, not via wedge timer)
+Durable queue input: 1796430586	3	stale	fm-lab-away:w1:p1	stale: fm-lab-away:w1:p1 (idle 420s, possible wedge, escalation 1)
+Durable queue input: 1796430588	4	stale	fm-lab-away:w1:p1	stale: fm-lab-away:w1:p1 (idle 421s, possible wedge, escalation 2)
+The digest preserves the remote-shadowed Zellij inbox alert, native Herdr block, and both presented wedges. The later wedge includes the open blocker in the same digest line.
+Observed escalation buffer: remote:1 (unread firstmate instruction: original-zellij-task)
+fm-lab-away:w1:p1 (herdr: agent blocked - waiting on human, escalated immediately, not via wedge timer)
+fm-lab-away:w1:p1 (idle 420s, possible wedge, escalation 1)
+fm-lab-away:w1:p1 (idle 421s, possible wedge, escalation 2); stale + actionable status: blocked [key=vendor]: integration token quarantined
+Firstmate child exit 0
+
+Durable timer state:
+.subsuper-paused-build=1796430584
+
+Firstmate output and daemon trace:
+[2026-12-04T16:29:43-0800] daemon starting (pid 3584157); target=away:supervisor; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=600s; batch=600s
+[2026-12-04T16:29:45-0800] wake: check: rearm-resurface
+[2026-12-04T16:29:46-0800] escalate: stale: remote:1 (unread firstmate instruction: original-zellij-task) -> remote:1 (unread firstmate instruction: original-zellij-task)
+[2026-12-04T16:29:46-0800] escalate: stale: fm-lab-away:w1:p1 (herdr: agent blocked - waiting on human, escalated immediately, not via wedge timer) -> fm-lab-away:w1:p1 (herdr: agent blocked - waiting on human, escalated immediately, not via wedge timer)
+[2026-12-04T16:29:47-0800] wake: check: rearm-resurface
+[2026-12-04T16:29:48-0800] escalate: stale: fm-lab-away:w1:p1 (idle 420s, possible wedge, escalation 1) -> fm-lab-away:w1:p1 (idle 420s, possible wedge, escalation 1)
+[2026-12-04T16:29:49-0800] wake: check: rearm-resurface
+[2026-12-04T16:29:50-0800] escalate: stale: fm-lab-away:w1:p1 (idle 421s, possible wedge, escalation 2) -> fm-lab-away:w1:p1 (idle 421s, possible wedge, escalation 2); stale + actionable status: blocked [key=vendor]: integration token quarantined
+[2026-12-04T16:29:52-0800] inject deferred: afk inactive
+[2026-12-04T16:29:52-0800] daemon shutting down
+afk: starting supervise daemon in foreground; keep this command as a tracked background session
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  3 task(s) in flight, but no live watcher process holds this home lock (last beat: 1s ago).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  Away mode owns watcher supervision; load /afk and ensure the daemon is running instead of starting normal supervision directly.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+WARNING: watcher still down (same stale episode; last beat: 2s ago, grace 300s) - full banner already printed this episode.
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+WARNING: watcher still down (same stale episode; last beat: 2s ago, grace 300s) - full banner already printed this episode.
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.

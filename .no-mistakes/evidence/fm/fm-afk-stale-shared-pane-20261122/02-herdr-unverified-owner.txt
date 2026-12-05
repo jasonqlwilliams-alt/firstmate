@@ -1,0 +1,27 @@
+Scenario: 02-herdr-unverified-owner
+Result: PASS
+
+Live terminal is term_661d814acbf871, while both synthetic records name term_661d814ad0bff2.
+Durable queue input: 1796430567	1	stale	fm-lab-away:w1:p1	stale: fm-lab-away:w1:p1
+The daemon acknowledges the wake only after buffering an unverified-owner notice. Neither task has a stale timer.
+Observed escalation buffer: fm-lab-away:w1:p1 (task owner unverified)
+Firstmate child exit 0
+
+Durable timer state:
+<empty>
+
+Firstmate output and daemon trace:
+[2026-12-04T16:29:28-0800] daemon starting (pid 3555723); target=away:supervisor; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=6s; batch=600s
+[2026-12-04T16:29:29-0800] wake: check: rearm-resurface
+[2026-12-04T16:29:30-0800] escalate: stale: fm-lab-away:w1:p1 -> fm-lab-away:w1:p1 (task owner unverified)
+[2026-12-04T16:29:31-0800] inject deferred: afk inactive
+[2026-12-04T16:29:31-0800] daemon shutting down
+afk: starting supervise daemon in foreground; keep this command as a tracked background session
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  2 task(s) in flight, but no live watcher process holds this home lock (last beat: 1s ago).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  Away mode owns watcher supervision; load /afk and ensure the daemon is running instead of starting normal supervision directly.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.

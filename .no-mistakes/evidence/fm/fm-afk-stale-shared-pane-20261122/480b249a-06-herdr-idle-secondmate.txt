@@ -1,0 +1,30 @@
+Commit: 480b249a19fef04cff667b244860a4d377bd7209
+Scenario: 06-herdr-idle-secondmate
+Result: PASS
+
+Live Herdr pane fm-lab-away-check:w6:p1 has terminal term_661d879cb5e126. Retired record names terminal term_661d879cb34455 from fm-lab-away-check:w5:p1.
+Durable queue input: 1796432244	1	stale	fm-lab-away-check:w6:p1	stale: fm-lab-away-check:w6:p1
+Ordinary stale armed no timer, and housekeeping quietly removed an older seeded timer.
+Firstmate executable exit 0
+
+Escalation digest:
+<empty>
+
+Durable timers at exit:
+<empty>
+
+Daemon routing trace:
+[2026-12-04T16:57:24-0800] daemon starting (pid 2573922); target=away:supervisor; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=4s; batch=600s
+[2026-12-04T16:57:26-0800] wake: check: rearm-resurface
+[2026-12-04T16:57:27-0800] self-handle: stale: fm-lab-away-check:w6:p1 -> transient stale (fm-lab-away-check:w6:p1): working: live record
+[2026-12-04T16:57:29-0800] daemon shutting down
+
+Firstmate executable 1 err:
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  2 task(s) in flight, but no live watcher process holds this home lock (last beat: 1s ago).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  Away mode owns watcher supervision; load /afk and ensure the daemon is running instead of starting normal supervision directly.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.

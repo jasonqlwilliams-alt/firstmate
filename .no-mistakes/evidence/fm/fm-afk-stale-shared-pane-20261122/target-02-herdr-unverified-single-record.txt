@@ -1,0 +1,23 @@
+Commit: f232522ae031d5c0b87254bc79f35372489d7f48
+Scenario: 02-herdr-unverified-single-record
+Result: PASS
+
+Queue input: 1796431498	1	stale	fm-lab-away:wJ:p1	stale: fm-lab-away:wJ:p1
+Live target fm-lab-away:wJ:p1 has terminal term_661d84d4ce01f12. The only remaining record names term_661d84d4b3cd511 from fm-lab-away:wH:p1. The queue emptied after the uncertainty notice was buffered.
+Firstmate child exit 0
+
+Escalation digest:
+fm-lab-away:wJ:p1 (task owner unverified)
+
+Durable timers at exit:
+<empty>
+
+Daemon routing trace:
+[2026-12-04T16:44:58-0800] daemon starting (pid 1023598); target=away:supervisor; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=10s; batch=600s
+[2026-12-04T16:44:59-0800] wake: check: rearm-resurface
+[2026-12-04T16:45:00-0800] escalate: stale: fm-lab-away:wJ:p1 -> fm-lab-away:wJ:p1 (task owner unverified)
+[2026-12-04T16:45:02-0800] inject deferred: afk inactive
+[2026-12-04T16:45:02-0800] daemon shutting down
+
+Watcher output when run directly:
+<none>

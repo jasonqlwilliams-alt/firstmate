@@ -1,0 +1,14 @@
+Scenario: 07-herdr-hold-during-probe
+Result: PASS
+
+Worker declared a captain hold after the real watcher entered the worktree write probe.
+The real probe found a recent write. The watcher stayed running, cleared tracking, and queued no wake.
+The same over-age busy worker queued a wedge after return: 1796430656	1	stale	fm-lab-away:w1:p1	stale: fm-lab-away:w1:p1 (idle 1s, possible wedge, escalation 1)
+Firstmate child exit 0
+Observed escalation buffer: <empty>
+
+Durable timer state:
+<empty>
+
+Firstmate output and daemon trace:
+stale: fm-lab-away:w1:p1 (idle 1s, possible wedge, escalation 1)

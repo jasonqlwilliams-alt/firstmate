@@ -1,0 +1,19 @@
+Commit: f232522ae031d5c0b87254bc79f35372489d7f48
+Scenario: 07-hold-during-write
+Result: PASS
+
+The hold landed during an actual worktree scan. The scan found a recent file. The watcher cleared stale, escalation, and writing markers without queuing a wake.
+Firstmate child exit 0
+After return: 1796431448	1	stale	fm-lab-away:wA:p1	stale: fm-lab-away:wA:p1 (idle 2s, possible wedge, escalation 1)
+
+Escalation digest:
+<empty>
+
+Durable timers at exit:
+<empty>
+
+Daemon routing trace:
+<no daemon for watcher-only scenario>
+
+Watcher output when run directly:
+stale: fm-lab-away:wA:p1 (idle 2s, possible wedge, escalation 1)

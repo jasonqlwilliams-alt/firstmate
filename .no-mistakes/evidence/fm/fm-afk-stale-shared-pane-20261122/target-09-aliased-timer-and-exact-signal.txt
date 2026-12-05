@@ -1,0 +1,34 @@
+Commit: f232522ae031d5c0b87254bc79f35372489d7f48
+Scenario: 09-aliased-timer-and-exact-signal
+Result: FAIL
+
+Queue input: 1796431524	1	stale	fm-lab-away:wP:p1	stale: fm-lab-away:wP:p1
+First ordinary wake armed .subsuper-stale-worker_old at 1796431527. After the three-second threshold it was still unchanged and no wedge surfaced.
+Before the signal, the exact live record worker_old had pause epoch 1796431537.
+After worker.old reported its failed launch, the worker_old pause timer was absent.
+another task’s status rewrote the live pause cadence
+Firstmate child exit 0
+
+Escalation digest:
+worker.old.status: failed: launch rolled back
+
+Durable timers at exit:
+<empty>
+
+Daemon routing trace:
+[2026-12-04T16:45:24-0800] daemon starting (pid 1087492); target=away:supervisor; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=3s; batch=600s
+[2026-12-04T16:45:26-0800] wake: check: rearm-resurface
+[2026-12-04T16:45:27-0800] self-handle: stale: fm-lab-away:wP:p1 -> transient stale (fm-lab-away:wP:p1): working: live record
+[2026-12-04T16:45:32-0800] wake: signal: {run-worktree}/.live-away/09-aliased-timer-and-exact-signal/state/worker.old.status
+[2026-12-04T16:45:34-0800] self-handle: signal: {run-worktree}/.live-away/09-aliased-timer-and-exact-signal/state/worker.old.status -> routine signal: worker.old.status: working: old record
+[2026-12-04T16:45:41-0800] wake: signal: {run-worktree}/.live-away/09-aliased-timer-and-exact-signal/state/worker.old.status
+[2026-12-04T16:45:42-0800] self-handle: signal: {run-worktree}/.live-away/09-aliased-timer-and-exact-signal/state/worker.old.status -> signal already escalated (catch-all scan): worker.old.status: failed: launch rolled back
+[2026-12-04T16:45:45-0800] wake: signal: {run-worktree}/.live-away/09-aliased-timer-and-exact-signal/state/worker_old.status
+[2026-12-04T16:45:46-0800] self-handle: signal: {run-worktree}/.live-away/09-aliased-timer-and-exact-signal/state/worker_old.status -> routine signal: worker_old.status: paused: waiting for vendor signoff
+[2026-12-04T16:45:50-0800] wake: signal: {run-worktree}/.live-away/09-aliased-timer-and-exact-signal/state/worker.old.status
+[2026-12-04T16:45:50-0800] escalate: signal: {run-worktree}/.live-away/09-aliased-timer-and-exact-signal/state/worker.old.status -> worker.old.status: failed: launch rolled back
+[2026-12-04T16:45:51-0800] inject deferred: afk inactive
+[2026-12-04T16:45:51-0800] daemon shutting down
+
+Watcher output when run directly:
+<none>
