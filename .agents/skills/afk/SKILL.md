@@ -261,6 +261,7 @@ These properties must hold:
   Return catch-up can clear its gate after publishing evidence even if artifact removal fails. Any delivery artifacts left behind can appear in later catch-up.
 - Wedge detection runs on a bounded cadence while the supervisor binding matches. A mismatch keeps the digest buffered and delays the alarm.
 - If the tmux server is replaced after Enter, readback from a reused pane ID can be mistaken for confirmation and retire the digest.
+- The daemon identifies the supervisor harness at the start of each digest attempt. Switching tools in the same pane during an attempt can leave the original harness's submit rules in use until that attempt ends.
 - Declared external waits are rechecked on a separate, bounded, condition-aware cadence rather than being mislabeled as wedges; items held for the captain are not rechecked while the posture record exists.
 - The catch-all scan backs up the keyword classifier.
 - The daemon preserves a single-instance portable lock, crash-loop backoff,

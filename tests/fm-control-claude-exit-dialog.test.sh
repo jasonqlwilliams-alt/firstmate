@@ -463,6 +463,8 @@ case "$1 $2" in
     case "$phase:$FM_DIALOG_MODE" in
       dialog:dialog-slow-liveness) : > "$FM_DIALOG_CASE/liveness"; sleep 6 ;;
       composer:remote-send-slow-liveness) : > "$FM_DIALOG_CASE/liveness"; sleep 8 ;;
+      composer:local-doorbell-slow-liveness)
+        : > "$FM_DIALOG_CASE/read-started"; sleep 9; : > "$FM_DIALOG_CASE/read-completed" ;;
       stopped:slow-liveness-stop|retry:slow-liveness-retry) sleep 1.1 ;;
       submit-typed:submit-status-timeout*) sleep 8 ;;
     esac
@@ -491,6 +493,8 @@ case "$1 $2" in
     case "$phase:$FM_DIALOG_MODE" in
       composer:remote-send-slow-before|doorbell-typed:remote-send-slow-after)
         : > "$FM_DIALOG_CASE/read-started"; sleep 8 ;;
+      composer:local-doorbell-slow-before|doorbell-typed:local-doorbell-slow-after)
+        : > "$FM_DIALOG_CASE/read-started"; sleep 9; : > "$FM_DIALOG_CASE/read-completed" ;;
     esac
     if [ "$phase:$FM_DIALOG_MODE" = doorbell-typed:doorbell-stalled ]; then
       : > "$FM_DIALOG_CASE/read-started"
@@ -529,6 +533,9 @@ case "$1 $2" in
         )
         ;;
       typed|retry) composer /exit ;;
+      captain-draft)
+        : > "$FM_DIALOG_CASE/draft-read"
+        composer 'existing captain draft' ;;
       doorbell-typed|submit-typed|submit-retry|submit-retry-once) composer "$(head -n 1 "$FM_DIALOG_CASE/input")" ;;
       submit-working) printf 'Redrawing viewport\n' ;;
       slow-stop)
@@ -555,7 +562,7 @@ case "$1 $2" in
     case "$FM_DIALOG_MODE:$4" in
       submit-*:*) printf 'submit-typed\n' > "$FM_DIALOG_CASE/phase" ;;
       doorbell-after*:*|dialog-after-typing:/exit) printf 'dialog\n' > "$FM_DIALOG_CASE/phase" ;;
-      doorbell-slow:*|doorbell-stalled:*|remote-send-slow-after:*) printf 'doorbell-typed\n' > "$FM_DIALOG_CASE/phase" ;;
+      doorbell-slow:*|doorbell-stalled:*|remote-send-slow-after:*|local-doorbell-slow-after:*) printf 'doorbell-typed\n' > "$FM_DIALOG_CASE/phase" ;;
       *:/exit) printf 'typed\n' > "$FM_DIALOG_CASE/phase" ;;
     esac
     ;;
@@ -752,8 +759,6 @@ for mode in submit-native submit-crlf submit-retry-success submit-first-failed s
   [ "$mode" != submit-trailing-space ] || message='/rename Release '
   holder=
   if [ "$mode" = submit-relaunching ]; then
-    # A relaunch onto Claude holds the lifecycle lock while the send resolves
-    # the record's Codex harness, then switches the record and releases.
     sed -i.bak 's/^harness=claude$/harness=codex/' "$FM_DIALOG_CASE/state/exitdialog.meta"
     bash -c '. "$1/bin/fm-wake-lib.sh"; lock="$2/state/.control-exitdialog.lock"
       fm_lock_try_acquire "$lock" || exit 1; : > "$2/held"
@@ -775,7 +780,7 @@ for mode in submit-native submit-crlf submit-retry-success submit-first-failed s
     wait "$holder" || fail 'the simulated relaunch failed'
     assert_contains "$(cat "$FM_DIALOG_CASE/state/exitdialog.meta")" 'harness=claude' 'the simulated relaunch did not switch the record'
     expect_code 1 "$rc" "a send that resolved the replaced harness should be refused: $out"
-    assert_contains "$out" 'text not typed' 'the send during a relaunch did not report its refusal'
+    assert_contains "$out" 'lifecycle lock is unavailable' 'the send during a relaunch did not report lock contention'
     [ -z "$input" ] || fail "the send during a relaunch wrote into the pane: $input"
     continue
   fi
@@ -827,15 +832,10 @@ assert_contains "$out" 'Enter was withheld' 'the exit did not report its withhel
 assert_equals /exit "$(cat "$FM_DIALOG_CASE/input")" 'the exit sent input beyond its unsubmitted command'
 pass 'Herdr exit reports a withheld Enter after a non-Claude status timeout'
 
-export FM_DIALOG_MODE=submit-skill-relaunch FM_DIALOG_CASE="$TMP_ROOT/skill-relaunch"
-mkdir -p "$FM_DIALOG_CASE/state"
-sed -e 's/^harness=claude$/harness=opencode/' -e 's/^kind=secondmate$/kind=ship/' \
-  "$meta" > "$FM_DIALOG_CASE/state/exitdialog.meta"
-printf 'composer\n' > "$FM_DIALOG_CASE/phase"
 cat > "$TMP_ROOT/bin/mktemp" <<'SH'
 #!/usr/bin/env bash
 case "${FM_DIALOG_MODE:-}: ${*: -1}" in
-  submit-skill-relaunch:*exitdialog*.lock.owner.*)
+  submit-skill-relaunch:*exitdialog*.lock.owner.*|submit-slash-relaunch:*exitdialog*.lock.owner.*)
     : > "$FM_DIALOG_CASE/trigger"
     for ((i=0; i<100; i++)); do
       [ ! -e "$FM_DIALOG_CASE/released" ] || break
@@ -848,30 +848,77 @@ SH
 chmod +x "$TMP_ROOT/bin/mktemp"
 FM_DIALOG_MKTEMP=$(command -v mktemp)
 export FM_DIALOG_MKTEMP
-bash -c '. "$1/bin/fm-wake-lib.sh"; lock="$2/state/.control-exitdialog.lock"
-  fm_lock_try_acquire "$lock" || exit 1; : > "$2/held"
+for transition in skill slash; do
+  case "$transition" in
+    skill) initial=opencode; final=codex; phase=composer; message='$review' ;;
+    slash) initial=codex; final=claude; phase=captain-draft; message=/help ;;
+  esac
+  export FM_DIALOG_MODE="submit-$transition-relaunch" FM_DIALOG_CASE="$TMP_ROOT/$transition-relaunch"
+  mkdir -p "$FM_DIALOG_CASE/state"
+  sed -e "s/^harness=claude$/harness=$initial/" -e 's/^kind=secondmate$/kind=ship/' \
+    "$meta" > "$FM_DIALOG_CASE/state/exitdialog.meta"
+  printf '%s\n' "$phase" > "$FM_DIALOG_CASE/phase"
+  bash -c '. "$1/bin/fm-wake-lib.sh"; lock="$2/state/.control-exitdialog.lock"
+    fm_lock_try_acquire "$lock" || exit 1
+    trap '\''fm_lock_release "$lock"'\'' EXIT
+    : > "$2/held"
+    for ((i=0; i<100; i++)); do
+      [ ! -e "$2/trigger" ] || break
+      sleep 0.05
+    done
+    [ -e "$2/trigger" ] || exit 1
+    sed -i.bak "s/^harness=$3\$/harness=$4/" "$2/state/exitdialog.meta" || exit 1
+    fm_lock_release "$lock" || exit 1
+    trap - EXIT
+    : > "$2/released"' _ "$ROOT" "$FM_DIALOG_CASE" "$initial" "$final" &
+  holder=$!
   for ((i=0; i<100; i++)); do
-    [ ! -e "$2/trigger" ] || break
+    [ ! -e "$FM_DIALOG_CASE/held" ] || break
     sleep 0.05
   done
-  sed -i.bak "s/^harness=opencode\$/harness=codex/" "$2/state/exitdialog.meta"
-  fm_lock_release "$lock"; : > "$2/released"' _ "$ROOT" "$FM_DIALOG_CASE" &
-holder=$!
-for ((i=0; i<100; i++)); do
-  [ ! -e "$FM_DIALOG_CASE/held" ] || break
-  sleep 0.05
+  assert_present "$FM_DIALOG_CASE/held" "the simulated $transition relaunch did not take the lifecycle lock"
+  rc=0
+  out=$(PATH="$TMP_ROOT/bin:$ORIGINAL_PATH" FM_HOME="$TMP_ROOT/home" FM_STATE_OVERRIDE="$FM_DIALOG_CASE/state" \
+    FM_ROOT_OVERRIDE="$ROOT" FM_SEND_SETTLE=0 FM_SEND_SLEEP=0 FM_BACKEND_HERDR_SUBMIT_MIN_SLEEP=0 \
+    "$ROOT/bin/fm-send.sh" exitdialog "$message" 2>&1) || rc=$?
+  wait "$holder" || fail "the simulated $transition relaunch failed"
+  assert_present "$FM_DIALOG_CASE/released" 'the send did not reach a completed relaunch handoff'
+  assert_absent "$FM_DIALOG_CASE/state/exitdialog.inbox" 'the command was incorrectly enqueued as chat'
+  case "$transition" in
+    skill)
+      expect_code 0 "$rc" "the current Codex harness should receive its skill invocation: $out"
+      [ "$(cat "$FM_DIALOG_CASE/input")" = $'$review\nenter' ] || fail 'the Codex skill was not typed and submitted' ;;
+    slash)
+      expect_code 1 "$rc" "the current Claude harness should refuse slash input with a draft: $out"
+      assert_present "$FM_DIALOG_CASE/draft-read" 'the send failed without reading the Claude draft'
+      assert_contains "$out" 'text not typed' 'the send did not report the refused input'
+      assert_absent "$FM_DIALOG_CASE/input" 'the send touched the Claude draft after handoff' ;;
+  esac
 done
-assert_present "$FM_DIALOG_CASE/held" 'the simulated skill relaunch did not take the lifecycle lock'
-rc=0
-out=$(PATH="$TMP_ROOT/bin:$ORIGINAL_PATH" FM_HOME="$TMP_ROOT/home" FM_STATE_OVERRIDE="$FM_DIALOG_CASE/state" \
-  FM_ROOT_OVERRIDE="$ROOT" FM_SEND_SETTLE=0 FM_SEND_SLEEP=0 FM_BACKEND_HERDR_SUBMIT_MIN_SLEEP=0 \
-  "$ROOT/bin/fm-send.sh" exitdialog '$review' 2>&1) || rc=$?
-wait "$holder" || fail 'the simulated skill relaunch failed'
-assert_present "$FM_DIALOG_CASE/trigger" 'the send did not reach the relaunch handoff'
-expect_code 0 "$rc" "the current Codex harness should receive its skill invocation: $out"
-assert_absent "$FM_DIALOG_CASE/state/exitdialog.inbox" 'the Codex skill was incorrectly enqueued as chat'
-[ "$(cat "$FM_DIALOG_CASE/input")" = $'$review\nenter' ] || fail 'the Codex skill was not typed and submitted'
-pass 'a send routes a skill by the harness recorded after the lifecycle handoff'
+pass 'after lifecycle handoff, the send routes a Codex skill and preserves a Claude draft'
+
+for stage in liveness before after; do
+  export FM_DIALOG_MODE="local-doorbell-slow-$stage" FM_DIALOG_CASE="$TMP_ROOT/local-doorbell-$stage"
+  mkdir -p "$FM_DIALOG_CASE/state"
+  sed 's/^harness=claude$/harness=opencode/' "$meta" > "$FM_DIALOG_CASE/state/exitdialog.meta"
+  printf 'composer\n' > "$FM_DIALOG_CASE/phase"
+  out=$(PATH="$TMP_ROOT/bin:$ORIGINAL_PATH" FM_HOME="$TMP_ROOT/home" FM_STATE_OVERRIDE="$FM_DIALOG_CASE/state" \
+    FM_ROOT_OVERRIDE="$ROOT" "$ROOT/bin/fm-send.sh" exitdialog "local probe slow $stage" 2>&1) \
+    || fail "the local send did not preserve the enqueue during a slow $stage probe: $out"
+  assert_present "$FM_DIALOG_CASE/read-started" "the slow local $stage probe was not attempted"
+  assert_absent "$FM_DIALOG_CASE/read-completed" "the slow local $stage probe outlived its deadline"
+  assert_absent "$FM_DIALOG_CASE/state/.control-exitdialog.lock" "the slow local $stage probe retained the lifecycle lock"
+  assert_contains "$(cat "$FM_DIALOG_CASE/state/exitdialog.inbox/001.msg")" "local probe slow $stage" 'the local steer did not remain queued'
+  case "$stage" in
+    after)
+      assert_contains "$out" 'its Enter was withheld' 'the timed-out read did not report the withheld Enter'
+      [ "$(wc -l < "$FM_DIALOG_CASE/input")" -eq 1 ] || fail 'the timed-out read sent more than the doorbell text' ;;
+    *)
+      assert_contains "$out" 'doorbell not typed' "the slow $stage probe did not report the refusal"
+      assert_absent "$FM_DIALOG_CASE/input" "the slow $stage probe allowed typing" ;;
+  esac
+done
+pass 'local OpenCode doorbells release the lifecycle lock on timeout while keeping the steer queued'
 
 cat > "$TMP_ROOT/bin/fake-ssh" <<'SH'
 #!/usr/bin/env bash

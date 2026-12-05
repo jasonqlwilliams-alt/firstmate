@@ -237,6 +237,7 @@ detect_foreground() {
       argv0=$(fm_cursor_argv0_for_pid "$pid") || continue
       found=$(fm_harness_path_name "$argv0") || continue
     fi
+    case "$found" in gemini|muse|rovo|agy) return 1 ;; esac
     [ -z "$detected" ] || [ "$detected" = "$found" ] || return 1
     detected=$found
   done

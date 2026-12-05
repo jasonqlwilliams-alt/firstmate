@@ -313,7 +313,7 @@ fm_task_inbox_doorbell_line() {  # <record-path> [harness]
 #     bin/fm-control-lib.sh), so the screen gate is never chosen from a tool a
 #     relaunch has replaced. For Claude's exit confirmation, see
 #     docs/agent-control.md.
-#   - [budget-ms] bounds a Claude ring's liveness and screen reads in total, so
+#   - [deadline-ms] bounds a ring's liveness and screen reads in total, so
 #     a caller with its own acknowledgement window, such as the remote steer
 #     leg, gets an answer inside it. A spent budget refuses before typing or
 #     withholds the Enter after it.
@@ -354,13 +354,13 @@ fm_task_inbox_ring() {  # <backend> <target> <record-path> [expected-label] [har
 }
 
 _fm_task_inbox_ring_read_ms() {  # <harness> [deadline-ms]
-  local left='' now
+  local left=$FM_COMPOSER_CLAUDE_READ_MS now
   if [ -n "${2:-}" ]; then
     now=$(fm_monotonic_ms) || return 1
     left=$(( $2 - now ))
     [ "$left" -gt 0 ] || return 1
   fi
-  if [ "$1" = claude ] && { [ -z "$left" ] || [ "$left" -gt "$FM_COMPOSER_CLAUDE_READ_MS" ]; }; then
+  if [ "$1" = claude ] && [ "$left" -gt "$FM_COMPOSER_CLAUDE_READ_MS" ]; then
     left=$FM_COMPOSER_CLAUDE_READ_MS
   fi
   printf '%s' "$left"
@@ -369,16 +369,12 @@ _fm_task_inbox_ring_read_ms() {  # <harness> [deadline-ms]
 _fm_task_inbox_ring() {
   local backend=$1 target=$2 rec=$3 label=${4:-} harness=${5:-} meta=${6:-} deadline=${7:-} expected_home=${8:-}
   local line screen state i=0 strict=0 read_ms
-  local -a probe=(fm_backend_agent_state)
   [ -z "$meta" ] || harness=$(fm_meta_get "$meta" harness)
   if [ "$(fm_control_harness_family "$harness" || true)" = claude ]; then harness=claude; fi
   case "$harness" in claude|codex|rovo|agy) strict=1 ;; esac
   read_ms=$(_fm_task_inbox_ring_read_ms "$harness" "$deadline") || return 1
-  if [ -n "$read_ms" ]; then
-    probe=(fm_backend_run_timed "$read_ms" "${probe[@]}")
-  fi
-  state=$("${probe[@]}" "$backend" "$target" ${expected_home:+"$expected_home"} 2>/dev/null) \
-    || { [ -z "$read_ms" ] || return 1; }
+  state=$(fm_backend_run_timed "$read_ms" fm_backend_agent_state "$backend" "$target" ${expected_home:+"$expected_home"} 2>/dev/null) \
+    || return 1
   case "$state" in
     dead) return 3 ;;
     missing) [ -n "$expected_home" ] && return 6; return 3 ;;

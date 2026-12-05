@@ -1248,24 +1248,9 @@ _fm_backend_guarded_composer_state() {  # <backend> <target> [expected-label] [e
 # identity must agree with the endpoint inventory; never signal a shell, a
 # launcher identified only by arguments, an arbitrary descendant, or a group.
 fm_backend_codex_agent_pid() {  # <backend> <target>
-  local backend=$1 target=$2 pids pid comm selected='' info session pane
-  fm_backend_source "$backend" || return 1
+  local backend=$1 target=$2 pids pid comm selected=''
   [ "$(fm_backend_agent_state "$backend" "$target")" = alive ] || return 1
-  case "$backend" in
-    tmux)
-      pids=$(fm_backend_tmux_foreground_pids "$target") || return 1
-      ;;
-    herdr)
-      session=${target%%:*}; pane=${target#*:}
-      info=$(fm_backend_herdr_cli "$session" pane process-info --pane "$pane") || return 1
-      pids=$(printf '%s' "$info" | jq -er --arg pane "$pane" '
-        select(.result.type == "pane_process_info" and .result.process_info.pane_id == $pane)
-        | .result.process_info.foreground_processes[]
-        | .pid | select(type == "number" and . > 1 and floor == .)
-      ') || return 1
-      ;;
-    *) return 1 ;;
-  esac
+  pids=$(fm_backend_pane_foreground_pids "$backend" "$target") || return 1
   for pid in $pids; do
     case "$pid" in ''|*[!0-9]*|0|1) return 1 ;; esac
     comm=$(LC_ALL=C ps -p "$pid" -o comm= 2>/dev/null) || return 1
