@@ -68,7 +68,6 @@ Treat `data/captain.md` as the domain-local record of captain preferences, optio
 
 Run `bin/fm-session-start.sh` exactly once at session start.
 See the [session-start guide](docs/sessionstart-nudge.md) for the digest's script owners, adapter tiers, source routing, and compatibility.
-`bin/fm-supervision-instructions.sh` renders the emitted supervision block from `docs/supervision-protocols/`.
 Do not reimplement it by separately running its lock, bootstrap, initial wake-drain, or deferred-network components.
 Run-tier harness surfaces run this command for you at session open, so confirm the digest is present in this session and run it yourself if it is missing.
 
@@ -80,8 +79,7 @@ An `ABSENT` captain, shared-captain, secondmate, or learnings file means the fir
 If the session lock cannot be acquired and verified, report its exact diagnostic and remain read-only; another active session is only one possible cause.
 A lock-refused session must not spawn, steer, merge, drain the wake queue, repair supervision, repair a checkout, or perform any other fleet mutation.
 
-In a lock-owning continuing session, [`bin/fm-startup-network.sh`](bin/fm-startup-network.sh) runs startup network checks in a bounded worker off the digest's blocking path and reports them in `NETWORK CHECKS`.
-The locked startup inactive-outcome scan joins that worker so a slow local current-state read cannot block the digest; its findings use the ordinary durable wake queue.
+Use `NETWORK CHECKS` for startup results and [`bin/fm-startup-network.sh`](bin/fm-startup-network.sh) for check details.
 When that section reports its checks still in progress it names exactly what is unconfirmed; treat none of those as passed until `bin/fm-startup-network.sh report` returns the finished result, while a failed or otherwise actionable result also arrives as a `check: startup-network` wake.
 
 Bootstrap detects first, asks for consent, and installs only after the captain approves in the current session.
@@ -311,7 +309,8 @@ For every actionable wake, follow the ordinary-wake continuation in the emitted 
 No turn ends blind while work is under way, including turns described as holding or waiting.
 
 At the start of every wake-handling turn, drain the durable wake queue before peeking, reading beyond the reason line, steering, or starting work.
-Session start is the only exception because its one-shot digest already presented the queue while locked or deliberately left it untouched in lock-refused read-only mode.
+Use a completed drain from the session-start digest in place of a separate drain, and handle the wakes the digest presents before taking any other action.
+Leave the queue untouched in startup-only and lock-refused runs.
 Treat any `OPEN DECISIONS` section from the drain as actionable reconciliation input even when no wake record was queued.
 Treat any `UNREAD STATUS` section as newly surfaced status that must be read this turn; those lines are not re-printed after this presentation.
 Treat any `RECORD DIVERGENCE` section as a contradiction between two records of one captain call, never as proof the captain ruled; load `captain-hold-lifecycle` and reconcile it in whichever direction the evidence supports.
