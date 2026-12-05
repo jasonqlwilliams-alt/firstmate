@@ -411,6 +411,7 @@ fm_pending_reply_line_own_corr() {  # <line> <request-schema>
   fi
   note=$(status_line_note "$line")
   if [[ "$note" =~ $note_re ]]; then
+    [[ "${note#"${BASH_REMATCH[1]}"}" == *[![:space:]:]* ]] || return 0
     token="${BASH_REMATCH[2]}${BASH_REMATCH[3]}"
     printf '%s\n' "${token#corr=}"
     return 0

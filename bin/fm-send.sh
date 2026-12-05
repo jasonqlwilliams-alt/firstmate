@@ -663,9 +663,9 @@ fm_send_close_resolved_keys() {  # <answer-text>
     line="resolved [key=$k]: $close_note"
     fm_cap_line_var "$line"
     # shellcheck disable=SC2016
-    printf -v manual_close_cmd 'bash -c %q _ %q %q %q' \
-      '. "$1" && fm_status_append_record "$2" "$3"' \
-      "$SCRIPT_DIR/fm-status-append-lib.sh" "$RESOLVE_STATUS_FILE" "$FM_LINE_CAP_LINE"
+    printf -v manual_close_cmd "printf '%%s\\\\n' %q | bash -c %q _ %q %q" \
+      "$FM_LINE_CAP_LINE" '. "$1" && IFS= read -r line && fm_status_append_record "$2" "$line"' \
+      "$SCRIPT_DIR/fm-status-append-lib.sh" "$RESOLVE_STATUS_FILE"
     append_rc=0
     fm_wake_status_append_self_announced "$STATE" "$RESOLVE_STATUS_FILE" "$FM_LINE_CAP_LINE" || append_rc=$?
     if [ "$append_rc" -eq 2 ]; then

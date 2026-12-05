@@ -82,9 +82,6 @@
 # Replay repairs a partial record by truncating the parent's live status log in
 # place, so readers already past the fragment can miss the replayed record and a
 # concurrent parent append can be lost.
-# If the parent appends an unrelated status line to a torn mirrored save receipt
-# before replay, the joined line is read as an unclear save and the unrelated
-# line loses its separate record.
 # If ingestion fails while fetching a document, a startup or spawn re-arm from
 # the uncommitted cursor can capture an overlapping batch that ingestion
 # rejects, and its wake can remain unacknowledged after the cursor advances
@@ -407,7 +404,7 @@ cmd_ingest() (
   if [ "$class" = continuity-broken ]; then
     line="blocked [key=remote-reply-continuity-$id]: remote reply continuity broke for $id ($reason)"
     append_rc=0
-    fm_status_append_record "$status_file" "$line" once || append_rc=$?
+    fm_status_append_record "$status_file" "$line" replay || append_rc=$?
     [ "$append_rc" -ne 2 ] || die "cannot append continuity escalation"
     printf 'continuity-broken: %s (%s)\n' "$id" "$reason"
     return 3
@@ -445,7 +442,7 @@ cmd_ingest() (
       rewritten=${rewritten//"$doc"/"$local_doc"}
     done < <(printf '%s\n' "$line" | grep -Eo 'data/[A-Za-z0-9._/-]+\.md' | awk '!seen[$0]++')
     append_rc=0
-    fm_status_append_record "$status_file" "$rewritten" once || append_rc=$?
+    fm_status_append_record "$status_file" "$rewritten" replay || append_rc=$?
     [ "$append_rc" -ne 2 ] || die "cannot append remote reply"
     [ "$append_rc" -ne 0 ] || appended=$((appended + 1))
   done <<< "$normalized_payload"
@@ -453,7 +450,7 @@ cmd_ingest() (
   if [ -n "$undelivered" ]; then
     line="blocked [key=remote-reply-document-$id]: remote documents did not transfer for $id ($undelivered)"
     append_rc=0
-    fm_status_append_record "$status_file" "$line" once || append_rc=$?
+    fm_status_append_record "$status_file" "$line" replay || append_rc=$?
     [ "$append_rc" -ne 2 ] || die "cannot append document escalation"
     [ "$append_rc" -ne 0 ] || appended=$((appended + 1))
   fi

@@ -1933,6 +1933,42 @@ SH
   pass "parent answers and escalation notices cannot veto a mate's save receipt"
 }
 
+test_escalation_preserves_torn_save_blocker() {
+  local dir out rc status correction escalation
+  dir=$(new_case save-blocker-before-escalation)
+  add_local_mate "$dir" sm1
+  status="$dir/home/state/sm1.status"
+  cat > "$dir/fake/on-doorbell" <<'SH'
+#!/usr/bin/env bash
+set -eu
+corr=${FM_PENDING_REPLY_EXISTING_CORR:-}
+[ -n "$corr" ] || exit 0
+. "$FM_FAKE_ROOT/bin/fm-pending-reply-lib.sh"
+status="$FM_STATE_OVERRIDE/sm1.status"
+audit=$(fm_pending_reply_create "$FM_HOME" "$FM_STATE_OVERRIDE" sm1 "Check the audit")
+fm_pending_reply_mark_delivery_unknown "$FM_STATE_OVERRIDE" "$audit"
+printf 'done [corr=%s]: Saved all open work.\n' "$corr" >> "$status"
+printf 'blocked [corr=%s]: one record was never written' "$corr" >> "$status"
+fm_pending_reply_maybe_escalate "$FM_STATE_OVERRIDE" "$audit"
+SH
+  chmod +x "$dir/fake/on-doorbell"
+
+  out=$(FM_FAKE_ROOT="$ROOT" FM_TEST_PERSIST_WAIT=0 run_restart "$dir" sm1); rc=$?
+
+  correction=$(sed -n '2p' "$status")
+  escalation=$(sed -n '3p' "$status")
+  assert_contains "$correction" ']: one record was never written' \
+    "the append must preserve the save blocker"
+  assert_not_contains "$correction" 'pending-reply-delivery-unknown' \
+    "the escalation must be a separate record"
+  assert_contains "$escalation" 'pending-reply-delivery-unknown:' \
+    "the unrelated escalation must be written after the blocker"
+  expect_code 3 "$rc" "the preserved blocker must stop the restart"$'\n'"$out"
+  assert_contains "$out" 'one record was never written' "the restart must report the save blocker"
+  ! grep -Eq '^/(exit|quit)$' "$dir/fake/literal" || fail "the mate received an exit command"
+  pass "an unrelated escalation preserves an unfinished save blocker and the restart stops"
+}
+
 test_usage_includes_all_exit_statuses
 test_persist_gates_and_asks_only_for_open_records
 test_persist_precedes_restart
@@ -1978,5 +2014,6 @@ test_incomplete_save_evidence_stops_restart
 test_unrelated_headers_do_not_veto_save_receipt
 test_operator_close_does_not_count_as_a_save_reply
 test_parent_bookkeeping_does_not_veto_save_receipt
+test_escalation_preserves_torn_save_blocker
 
 echo "# all fm-secondmate-restart tests passed"

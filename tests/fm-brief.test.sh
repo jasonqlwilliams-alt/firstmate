@@ -642,7 +642,8 @@ test_secondmate_marked_request_reporting_contract() {
   # shellcheck disable=SC2016 # The backticks are literal charter text.
   assert_grep 'Put that exact token at the head of your parent status reply or document pointer as `<verb> [corr=<id>]: <answer>`.' "$brief" \
     "secondmate charter lost correlated parent results"
-  assert_grep 'bin/fm-secondmate-report.sh <verb> <corr_id> <note>' "$brief" \
+  # shellcheck disable=SC2016
+  assert_grep '"${FM_HOME:?}/bin/fm-secondmate-report.sh" <verb> <corr_id> <note>' "$brief" \
     "secondmate charter lost the mechanical helper invocation"
   assert_grep 'do not pass a status path' "$brief" \
     "secondmate charter still tells the mate to pass a hand path to the helper"
@@ -675,6 +676,7 @@ test_secondmate_directory_paths_are_absolute_and_output_is_stable() {
   mkdir -p "$home/data" "$home/state" "$data_override" "$state_override" \
     "$root/cdpath/home/data" "$root/cdpath/home/state" \
     "$root/cdpath/data-override" "$root/cdpath/state-override"
+  ln -s "$ROOT/bin" "$home/bin"
 
   brief="$home/data/relative-home/brief.md"
   FM_HOME="$home" FM_SECONDMATE_CHARTER=x \
@@ -730,9 +732,9 @@ test_secondmate_directory_paths_are_absolute_and_output_is_stable() {
     command=$(sed -n 's/^   `\(.*\) "{state}: {one short line}"`$/\1/p' "$brief")
     [ -n "$command" ] || fail "the $id charter has no runnable status command"
     printf '%s' 'done: unfinished report' > "$status"
-    (cd "$ROOT" && bash -c "$command"' "$1"' _ 'blocked: needs review') \
+    (cd "$root" && FM_HOME="$home" bash -c "$command"' "$1"' _ 'blocked: needs review') \
       || fail "the $id charter status command failed"
-    cmp -s "$status" <(printf 'blocked: needs review\n') \
+    cmp -s "$status" <(printf 'done: unfinished report\nblocked: needs review\n') \
       || fail "the $id charter did not write a complete report at $status"
   done
 

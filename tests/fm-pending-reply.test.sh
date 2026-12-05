@@ -894,11 +894,16 @@ test_torn_status_does_not_settle_or_copy() {
   fm_pending_reply_mark_delivered "$state" "$audit_corr" || fail "could not mark the audit delivered"
   audit_reply="done [corr=$audit_corr]: Audit complete."
   "$ROOT/bin/fm-status-append.sh" "$stranded" "$audit_reply" || fail "could not write the audit reply"
-  assert_equals "$audit_reply" "$(cat "$stranded")" "the audit report must replace the torn tail"
+  cmp -s "$stranded" <(printf 'done: [corr=%s]\n%s\n' "$corr" "$audit_reply") \
+    || fail "the audit reply must follow the preserved fragment on its own line"
+  fm_pending_reply_detect_wrong_home "$state" "$corr" "$sm_home" || fail "wrong-home rescan failed"
+  [ -z "$(fm_pending_reply_get "$rec" wrong_home_first_sighting)" ] \
+    || fail "the separated key without an answer must not count as a sighting"
   printf 'done: [corr=%s] ' "$corr" >> "$parent_status"
   fm_pending_reply_restatement_copy_same_basename "$state" "$audit_corr" "$sm_home" \
     || fail "the independent audit reply must be copied"
   assert_grep 'was referenced by the audit.' "$parent_status" "the repair must leave complete records in place"
+  assert_grep "done: [corr=$corr] " "$parent_status" "the repair must preserve the torn fragment"
   fm_pending_reply_try_resolve "$state" "$audit_corr" || fail "the copied audit reply must settle the audit"
   if fm_pending_reply_try_resolve "$state" "$corr"; then
     fail "the independent append must not turn the torn tail into a save reply"

@@ -216,7 +216,10 @@ Parent bookkeeping is excluded from reply matching, and an exact operator close 
 Structured key positions use the status grammar's whitespace rules for the active locale.
 Structured reply keys require a colon separating the header and note.
 Settlement, wrong-home sightings, and reply repair require a newline-terminated status record.
-Status writers discard an unterminated tail before appending a new record.
+Ordinary status writers preserve an unterminated tail and add a separator newline before appending the next record.
+A note-head correlation key without an answer is insufficient for settlement.
+Once separated, a fragment that already looks like a complete status record can be interpreted as one.
+Older persisted charters that append with a raw `echo` can still join an unfinished record to the next report until the charter is regenerated.
 Competing header keys or ambiguous legacy tokens leave requests pending for recovery and escalation.
 After a complete save receipt, any later negative or unclear line from the mate that contains the issued save key stops the restart, including a line whose key appears only in prose or whose header is malformed.
 A well-formed, newline-terminated `done` reply with its own key for a different request leaves the save receipt valid even if its note mentions the save key.
