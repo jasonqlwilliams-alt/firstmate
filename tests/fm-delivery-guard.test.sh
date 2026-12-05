@@ -723,8 +723,11 @@ if [ "${1:-}:${2:-}" = pr:view ]; then
     printf '%s\n' "$*" >> "$FAKE_GH_PR_LOOKUPS"
   fi
   [ "${CLICOLOR_FORCE:-}" != 1 ] || printf '\033[32m'
-  jq -nc --arg head "$head" --argjson number "$number" \
-    '{url:("https://github.com/captain/widgets/pull/" + ($number | tostring)),number:$number,headRepository:{nameWithOwner:$head}}'
+  owner=''
+  case "${4:-}" in *headRepositoryOwner*) owner=${head%%/*} ;; esac
+  jq -nc --arg owner "$owner" --arg name "${head#*/}" --argjson number "$number" \
+    '{url:("https://github.com/captain/widgets/pull/" + ($number | tostring)),number:$number,
+      headRepository:{id:"fixture",name:$name},headRepositoryOwner:{login:$owner}}'
   exit 0
 fi
 if [ "${1:-}:${2:-}" = pr:update-branch ] && [ -n "${FAKE_GH_PR_LOOKUPS:-}" ]; then
@@ -1180,8 +1183,8 @@ SH
   assert_contains "$out" 'arg=title=captain/widgets' "the legacy fallback lost repository context"
   local singleton_case
   local -a singleton_args
-  for singleton_case in '-X=GET -X=PATCH' '-X= -X=PATCH' '--jq .name -q=.id' '--jq=' \
-    '--template {{.name}} -t={{.id}}' '--template='; do
+  for singleton_case in '-X=GET -X=PATCH' '-X= -X=PATCH' '--jq .name --jq=.id' '--jq=' \
+    '--template {{.name}} --template={{.id}}' '--template='; do
     read -r -a singleton_args <<< "$singleton_case"
     if [[ "$singleton_case" != -X* ]]; then singleton_args=(-X PATCH "${singleton_args[@]}"); fi
     out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_VERSION=0.1.40 "$GH_AXI_SHIM" \
@@ -1194,6 +1197,20 @@ SH
     expect_code 1 "$rc" "legacy stdin fallback must reject $singleton_case: $out"
     assert_contains "$out" 'requires a single nonempty value' "the legacy stdin fallback skipped option validation"
     assert_not_contains "$out" 'delegated to' "invalid stdin options reached native gh"
+  done
+  local native_only
+  local -a native_only_args
+  for native_only in --silent --verbose --include -i --slurp '--preview fixture' '-pfixture' \
+    '--cache=30s' '-q .name' '-t={{.name}}'; do
+    read -r -a native_only_args <<< "$native_only"
+    out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_VERSION=0.1.40 "$GH_AXI_SHIM" \
+      api -XPATCH /repos/captain/widgets/pulls/7 "${native_only_args[@]}" 2>&1); rc=$?
+    expect_code 1 "$rc" "legacy repository fallback must reject $native_only: $out"
+    assert_not_contains "$out" 'delegated to' "a native-only option reached the repository fallback"
+    out=$(PATH="$fixture_path" GH_HOST=github.com env -u GH_REPO "$GH_AXI_SHIM" api -XGET \
+      /repos/captain/widgets/pulls/7 --input - "${native_only_args[@]}" < "$legacy_input" 2>&1); rc=$?
+    expect_code 1 "$rc" "legacy stdin fallback must reject $native_only: $out"
+    assert_not_contains "$out" 'delegated to' "a native-only option reached the stdin fallback"
   done
   for singleton_case in "--input=$legacy_input" '--input='; do
     out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_VERSION=0.1.40 "$GH_AXI_SHIM" api -X PATCH \
@@ -1307,6 +1324,19 @@ SH
         rest) branch_args=(api -XPUT /repos/captain/widgets/pulls/7/update-branch) ;;
       esac
       rm -f "$switch_marker"
+      rm -f "$GH_ACCOUNT_LOG"
+      out=$(PATH="$fixture_path" GH_HOST=enterprise.example FAKE_GH_HEAD_REPO=captain/widgets \
+        FAKE_GH_SWITCH_ACCOUNT="$switch_marker" "$shim" "${branch_args[@]}" 2>&1); rc=$?
+      expect_code 1 "$rc" "the $endpoint update must reject an unapproved destination: $out"
+      assert_contains "$out" 'pull-request would write to enterprise.example/captain/widgets' "the update missed destination policy"
+      [ ! -e "$switch_marker" ] || fail "the $endpoint head lookup reached an unapproved host"
+      [ ! -e "$GH_ACCOUNT_LOG" ] || fail "the account lookup reached an unapproved host"
+      out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_ALIAS_FOR=github.com \
+        FAKE_GH_SWITCH_ACCOUNT="$switch_marker" "$shim" "${branch_args[@]}" 2>&1); rc=$?
+      expect_code 1 "$rc" "the $endpoint update must reject an alternate API transport: $out"
+      assert_contains "$out" 'alternate GitHub API host' "the update missed transport policy"
+      [ ! -e "$switch_marker" ] || fail "the $endpoint head lookup reached an alternate transport"
+      [ ! -e "$GH_ACCOUNT_LOG" ] || fail "the account lookup reached an alternate transport"
       out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_HEAD_REPO=captain/widgets \
         FAKE_GH_SWITCH_ACCOUNT="$switch_marker" "$shim" "${branch_args[@]}" 2>&1); rc=$?
       expect_code 1 "$rc" "an account change during the $endpoint lookup should refuse the write: $out"

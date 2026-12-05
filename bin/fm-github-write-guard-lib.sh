@@ -305,6 +305,11 @@ fm_github_guard_check_write_target() {  # <repo> <target>; after pinning GH_HOST
   fm_github_guard_check_transport
 }
 
+fm_github_guard_check_probe_target() {
+  "$FM_DELIVERY_GUARD_ROOT/bin/fm-delivery-guard.sh" check-pr-destination "$1" "$2" || return $?
+  fm_github_guard_check_transport
+}
+
 fm_github_guard_can_prompt() {
   [ "${GH_PROMPT_DISABLED:-}" != 1 ] && [ -t 0 ] &&
     { [ -t 1 ] || [ -n "${GH_FORCE_TTY:-}" ]; }
@@ -321,9 +326,10 @@ fm_github_guard_require_pr_head() {  # <authorized-base> <head-owner/repo>
   return 1
 }
 
-fm_github_guard_bind_pr_update() {  # <authorized-base>
-  local base=$1 details url head='' number identity
-  local args=(pr view --json url,number,headRepository)
+fm_github_guard_bind_pr_update() {  # <repo> <base>
+  local base=$2 details url head='' number identity
+  local args=(pr view --json url,number,headRepository,headRepositoryOwner)
+  fm_github_guard_check_probe_target "$1" "$base" || return $?
   if [ -n "$FM_GITHUB_PR_ARGUMENT" ]; then
     args+=(-- "$FM_GITHUB_PR_ARGUMENT")
   fi
@@ -334,7 +340,10 @@ fm_github_guard_bind_pr_update() {  # <authorized-base>
     [[ "$url" =~ ^https?://[a-zA-Z0-9.-]+/[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+/pull/[0-9]+$ && "$url" = */pull/"$number" ]] &&
     identity=$(fm_repository_url_identity "${url%/pull/*}") &&
     [ "$identity" = "$(fm_repository_url_identity "$base")" ]; then
-    head=$(jq -er '.headRepository.nameWithOwner | strings' <<< "$details") || head=''
+    head=$(jq -er '
+      def component: strings | select(length > 0 and (test("[^A-Za-z0-9._-]") | not));
+      (.headRepositoryOwner.login | component) + "/" + (.headRepository.name | component)
+    ' <<< "$details") || head=''
   fi
   fm_github_guard_require_pr_head "$base" "$head" || return $?
   if [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ]; then
@@ -348,13 +357,13 @@ fm_github_guard_bind_pr_update() {  # <authorized-base>
   fi
 }
 
-fm_github_guard_check_api_update_head() {  # <route> <authorized-base>
-  local tail=${1#repos/} base=$2 head='' number
+fm_github_guard_check_api_update_head() {  # <repo> <route> <base>
+  local tail=${2#repos/} base=$3 head='' number
   tail=${tail#*/}
   tail=${tail#*/}
   if [[ "$tail" =~ ^pulls/([0-9]+)/update-branch/?$ ]]; then
     number=${BASH_REMATCH[1]}
-    fm_github_guard_check_transport || return $?
+    fm_github_guard_check_probe_target "$1" "$base" || return $?
     head=$(GH_FORCE_TTY= NO_COLOR=1 CLICOLOR_FORCE=0 \
       "$FM_REAL_GH" api --method GET "repos/${base#*/}/pulls/$number" --jq '.head.repo.full_name // empty' </dev/null 2>/dev/null) || head=''
   elif [[ "$tail" != pulls/*/update-branch && "$tail" != pulls/*/update-branch/* ]]; then
@@ -418,9 +427,13 @@ fm_github_guard_parse_api() {  # <arguments after api>
         flag=${arg%%=*}
         suffix=${arg#"$flag"}
         case "$flag" in
-          --help|--paginate|--slurp|--silent|--verbose|--include|--allow-escape-sequences) continue ;;
+          --help|--paginate|--allow-escape-sequences) continue ;;
+          --slurp|--silent|--verbose|--include)
+            [ "$FM_GITHUB_GUARD_TOOL" = gh ] || return 1
+            continue ;;
           --repo) [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ] || return 1 ;;
-          --hostname|--method|--field|--raw-field|--input|--header|--preview|--jq|--template|--cache) ;;
+          --preview|--cache) [ "$FM_GITHUB_GUARD_TOOL" = gh ] || return 1 ;;
+          --hostname|--method|--field|--raw-field|--input|--header|--jq|--template) ;;
           *) return 1 ;;
         esac
         ;;
@@ -432,12 +445,19 @@ fm_github_guard_parse_api() {  # <arguments after api>
           done
         fi
         case "$short" in
-          ''|[ih]|[ih]=*) continue ;;
+          ''|h|h=*) continue ;;
+          i|i=*)
+            [ "$FM_GITHUB_GUARD_TOOL" = gh ] || return 1
+            continue ;;
           R|R=*)
             [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ] || return 1
             flag=-R; suffix=${short:1}
             ;;
-          [XfFHpqt]*) flag=-${short:0:1}; suffix=${short:1} ;;
+          [pqt]*)
+            [ "$FM_GITHUB_GUARD_TOOL" = gh ] || return 1
+            flag=-${short:0:1}; suffix=${short:1}
+            ;;
+          [XfFH]*) flag=-${short:0:1}; suffix=${short:1} ;;
           *) return 1 ;;
         esac
         ;;
@@ -462,8 +482,8 @@ fm_github_guard_parse_api() {  # <arguments after api>
     case "$flag" in
       --method|-X) singleton=method ;;
       --input) singleton=input ;;
-      --jq|-q) singleton=jq ;;
-      --template|-t) singleton=template ;;
+      --jq) singleton=jq ;;
+      --template) singleton=template ;;
     esac
     if [ "$FM_GITHUB_GUARD_TOOL" = gh-axi ] && [ -n "$singleton" ]; then
       if [[ "$singletons" = *" $singleton "* || ! "$value" =~ [^[:space:]] ]]; then
@@ -841,8 +861,7 @@ fm_github_guard_check() {  # <argv...>
       fi
     fi
     if [ "${FM_GITHUB_PR_ARGS[1]}" = update-branch ]; then
-      fm_github_guard_check_transport || return $?
-      fm_github_guard_bind_pr_update "$target" || return $?
+      fm_github_guard_bind_pr_update "$repo" "$target" || return $?
     fi
     if [ -z "$selector" ]; then
       if [ "$(fm_github_guard_pr_target '' "$require_default")" != "$target" ]; then
@@ -980,7 +999,7 @@ fm_github_guard_check() {  # <argv...>
       fi
       fm_github_guard_api_expand_fields "$placeholder_repo" "$placeholder_branch" || return $?
       fm_github_guard_check_api_body "$repo" "$path" || return $?
-      fm_github_guard_check_api_update_head "$path" "$target" || return $?
+      fm_github_guard_check_api_update_head "$repo" "$path" "$target" || return $?
       FM_GITHUB_DELEGATE_ARGS[FM_GITHUB_API_PATH_ARG]=$endpoint
       FM_GITHUB_API_ARGS[FM_GITHUB_API_NATIVE_PATH_ARG]=$endpoint
     fi

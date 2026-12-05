@@ -258,6 +258,10 @@ cmd_check_pr() {  # <repo> <target>
   project=$(repository_project "$repo") || project=
   [ -n "$project" ] || die "repository $repo is not armed with a Firstmate project identity"
   fm_repository_policy_load "$project" || exit 1
+  if [ "${3:-}" = destination ]; then
+    fm_repository_policy_match_url pull-request "$target" "$FM_REPOSITORY_POLICY_FORK_ID" >/dev/null
+    return $?
+  fi
   authorize_exact_target pull-request "$target" "$FM_REPOSITORY_POLICY_FORK_ID"
 }
 
@@ -339,6 +343,10 @@ case "${1:-}" in
   check-pr)
     [ "$#" -eq 3 ] || usage
     cmd_check_pr "$2" "$3"
+    ;;
+  check-pr-destination)
+    [ "$#" -eq 3 ] || usage
+    cmd_check_pr "$2" "$3" destination
     ;;
   check-pr-body)
     shift

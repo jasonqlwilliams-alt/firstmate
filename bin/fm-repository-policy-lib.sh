@@ -260,8 +260,7 @@ fm_repository_policy_authorize_identity() {  # <action> <identity>
   FM_REPOSITORY_POLICY_AUTH_ACCOUNT=$account
 }
 
-# shellcheck disable=SC2034 # Public target global is consumed by sourcing callers.
-fm_repository_policy_authorize_url() {  # <action> <effective-url> <expected-identity>
+fm_repository_policy_match_url() {  # <action> <effective-url> <expected-identity>
   local action=$1 url=$2 expected=$3 actual
   actual=$(fm_repository_url_identity "$url") || {
     printf 'REFUSED: %s has no verifiable GitHub repository target: %s.\n' "$action" "$url" >&2
@@ -272,7 +271,14 @@ fm_repository_policy_authorize_url() {  # <action> <effective-url> <expected-ide
       "$action" "$actual" "$FM_REPOSITORY_POLICY_PROJECT" "$expected" >&2
     return 1
   fi
-  fm_repository_policy_authorize_identity "$action" "$actual" || return 1
+  printf '%s\n' "$actual"
+}
+
+# shellcheck disable=SC2034 # Public target global is consumed by sourcing callers.
+fm_repository_policy_authorize_url() {  # <action> <effective-url> <expected-identity>
+  local actual
+  actual=$(fm_repository_policy_match_url "$@") || return 1
+  fm_repository_policy_authorize_identity "$1" "$actual" || return 1
   FM_REPOSITORY_POLICY_EFFECTIVE_ID=$actual
 }
 
