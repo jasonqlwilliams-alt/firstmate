@@ -279,7 +279,7 @@ test_drain_keeps_actionable_stale_alerts_apart_from_ordinary_staleness() {
   FM_STATE_OVERRIDE="$state" "$DRAIN" > "$out" 2> "$err" || fail "actionable-stale drain failed: $(cat "$err")"
   assert_equals "$queued" "$(cat "$state/.wake-queue")" "presentation must leave wakes queued until acknowledgement"
   presented=$(awk -F '\t' -v w="$window" '$3 == "stale" && $4 == w { print $2 "\t" $5 }' "$out")
-  assert_equals "2"$'\t'"$unread"$'\n'"3"$'\t'"$bookkeeping"$'\n'"5"$'\t'"$blocked"$'\n'"6"$'\t'"$ordinary" "$presented" \
+  assert_equals "5"$'\t'"$blocked"$'\n'"2"$'\t'"$unread"$'\n'"3"$'\t'"$bookkeeping"$'\n'"6"$'\t'"$ordinary" "$presented" \
     "a later ordinary stale wake must not supersede queued actionable alerts, while ordinary staleness keeps only its newest row"
   ack_drain_err "$state" "$err" || fail "could not acknowledge the presented wakes"
   [ ! -s "$state/.wake-queue" ] || fail "acknowledged wakes remained queued"
