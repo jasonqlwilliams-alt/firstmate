@@ -74,6 +74,7 @@ remove_guard_profile() {  # <profile> <socket>
     [ "$lookup_status" -eq 1 ] || return 1
   fi
   # Stopping tmux can return before agy finishes writing its profile.
+  # shellcheck disable=SC2094 # The directory descriptor holds the lock through removal.
   (
     flock -x -w 5 9 || exit 1
     # Keep the owner record available if deleting any fixture contents fails.
