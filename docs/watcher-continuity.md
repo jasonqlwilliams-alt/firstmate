@@ -94,6 +94,7 @@ The [watcher-gap regression](../tests/fm-turn-gap-check.test.sh) covers both ale
 
 [`fm-unfiled-work-check.sh`](../bin/fm-unfiled-work-check.sh) runs at the Claude primary's `Stop` hook under the same primary-home and session-owner gates as the watcher-gap alert.
 The check considers top-level directories and Markdown files in `data/`.
+An empty `data/<id>/` directory counts as absorbed work and triggers an alert if it remains off the backlog through the grace period.
 A backlog item in any state files the entry by its exact ID, using the filename stem for a standalone Markdown file, or by a path reference in the item's title, body, or artifact links.
 For a directory, a reference to a file beneath it also counts.
 The check supports Markdown backlogs and reads the full text of the active backlog, the default Done archive, and the archive selected by the project's `.tasks.toml` or the user-level `~/.tasks-axi/config.toml` fallback.
