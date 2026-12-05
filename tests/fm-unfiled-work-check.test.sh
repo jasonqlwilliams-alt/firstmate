@@ -548,6 +548,58 @@ test_nonowner_cannot_invoke_publication() {
   pass "the live owner's record and a publication mutex cannot authorize another session"
 }
 
+packet_count() {  # <inbox>
+  find "$1" -maxdepth 1 -type f -name 'pkt-unfiled-work-*.md' | wc -l | tr -d ' '
+}
+
+test_overdue_alert_drops_one_eleusis_packet() {
+  local dir data inbox packet
+  dir=$(make_case packet)
+  data="$dir/home/data"
+  inbox="$TMP_ROOT/packet-inbox/new"
+  mkdir -p "$inbox" "$dir/home/config" "$data/absorbed-scout" "$data/queued-task"
+  printf '# local\n%s\n' "$inbox" > "$dir/home/config/packet-router-inbox"
+  printf 'report\n' > "$data/absorbed-scout/report.md"
+  printf 'brief\n' > "$data/queued-task/brief.md"
+  stop_silently "$dir" "$NOW"
+  assert_equals 0 "$(packet_count "$inbox")" "a first observation must not drop a packet"
+  stop_silently "$dir" "$DUE"
+  assert_alerts "$dir" 1 data/absorbed-scout
+  assert_equals 1 "$(packet_count "$inbox")" "one overdue entry must drop exactly one packet"
+  packet=$(find "$inbox" -maxdepth 1 -type f -name 'pkt-unfiled-work-*.md')
+  LC_ALL=C grep -q '[^ -~]' "$packet" && fail "the packet must be ASCII only"
+  for line in 'type: continuum-packet' 'schema: packet-router/v1' 'role_target: eleusis' 'ask_of: eleusis' \
+    'from: firstmate' '- home: home' '- entry: absorbed-scout' '- age_seconds: 1800' \
+    '- File absorbed-scout on the home backlog, or record why it stays off.'; do
+    grep -Fxq -- "$line" "$packet" || fail "the packet is missing: $line"
+  done
+  grep -Fq "$TMP_ROOT" "$packet" && fail "the packet must not carry local paths"
+  grep -Fq 'queued-task' "$packet" && fail "a filed entry must not appear in a packet"
+  assert_equals "" "$(find "$inbox" -maxdepth 1 -name '.fm-unfiled-work.*')" "the temp file must be removed"
+
+  stop_silently "$dir" "$((DUE + 60))"
+  assert_equals 1 "$(packet_count "$inbox")" "a repeat Stop must not drop another packet"
+
+  dir=$(make_case packet-unconfigured)
+  mkdir -p "$dir/home/data/absorbed-scout"
+  printf 'report\n' > "$dir/home/data/absorbed-scout/report.md"
+  stop_silently "$dir" "$NOW"
+  stop_silently "$dir" "$DUE"
+  assert_alerts "$dir" 1 data/absorbed-scout
+  assert_equals 1 "$(packet_count "$inbox")" "an unconfigured home must stay log-only"
+
+  dir=$(make_case packet-missing-inbox)
+  mkdir -p "$dir/home/config" "$dir/home/data/absorbed-scout"
+  printf '%s\n' "$TMP_ROOT/absent-inbox/new" > "$dir/home/config/packet-router-inbox"
+  printf 'report\n' > "$dir/home/data/absorbed-scout/report.md"
+  stop_silently "$dir" "$NOW"
+  stop_silently "$dir" "$DUE"
+  assert_alerts "$dir" 1 data/absorbed-scout
+  grep -Fq 'unfiled-work packet not written: inbox directory is missing' "$dir/home/state/turn-gap.log" \
+    || fail "an unwritable inbox must be reported in the stop log"
+  pass "an overdue alert drops one Eleusis packet; filed, repeat, and unconfigured Stops drop none"
+}
+
 test_registry_ids_stay_off_the_process_arguments() {
   local dir private_id=registered-visibility-fixture
   dir=$(make_case registry-visibility)
@@ -650,6 +702,7 @@ PERL_SHIM
 command -v jq >/dev/null 2>&1 || fail "test host must provide jq"
 command -v perl >/dev/null 2>&1 || fail "test host must provide perl"
 test_clock_and_once_only
+test_overdue_alert_drops_one_eleusis_packet
 test_markdown_sources_and_exclusions
 test_archive_fallback_and_backlog_relative_paths
 test_indeterminate_archive_logs_diagnostic

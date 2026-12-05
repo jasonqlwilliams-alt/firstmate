@@ -108,6 +108,14 @@ if [ "$backlog_bound" = 1 ] && { [ -e "$registry" ] || [ -L "$registry" ]; }; th
 fi
 export -n secondmates
 
+# An overdue alert also drops one Packet Router packet for Eleusis when this
+# home configures an inbox; bin/fm-packet-router-lib.sh owns the read.
+# shellcheck source=bin/fm-packet-router-lib.sh
+. "$SCRIPT_DIR/fm-packet-router-lib.sh"
+packet_inbox=$(fm_packet_router_inbox "${FM_CONFIG_OVERRIDE:-$home/config}")
+case "$packet_inbox" in /*) ;; *) packet_inbox= ;; esac
+export FM_UNFILED_PACKET_INBOX="$packet_inbox" FM_UNFILED_HOME_LABEL="${home##*/}"
+
 umask 077
 lock="$state/.unfiled-work-seen.lock"
 fm_lock_try_acquire "$lock" 2>/dev/null || exit 0

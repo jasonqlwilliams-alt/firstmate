@@ -13,8 +13,8 @@
 #   config/packet-router-inbox  first non-comment, non-blank line is the
 #                               absolute Packet Router inbox/new directory
 #                               for this home. LOCAL, gitignored, not
-#                               inherited. bin/fm-urgent-alert.sh's header
-#                               owns the read and no-op contract.
+#                               inherited. bin/fm-packet-router-lib.sh owns
+#                               the read; this header owns the no-op contract.
 #
 # If that file is absent, empty, or does not name an absolute path, this
 # command silently no-ops with exit 0 so an unconfigured home is unaffected.
@@ -38,8 +38,6 @@ FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 
-CONFIG_FILE="packet-router-inbox"
-
 usage() {
   awk '
     NR == 1 { next }
@@ -53,19 +51,8 @@ fail_usage() {
   exit 2
 }
 
-# First non-comment, non-blank line, or nothing.
-read_inbox_setting() {
-  local path="$CONFIG/$CONFIG_FILE" line
-  [ -r "$path" ] || return 0
-  while IFS= read -r line || [ -n "$line" ]; do
-    line=${line%%#*}
-    line=${line#"${line%%[![:space:]]*}"}
-    line=${line%"${line##*[![:space:]]}"}
-    [ -n "$line" ] || continue
-    printf '%s' "$line"
-    return 0
-  done < "$path"
-}
+# shellcheck source=bin/fm-packet-router-lib.sh
+. "$SCRIPT_DIR/fm-packet-router-lib.sh"
 
 yaml_double_quote() {
   local s=$1
@@ -141,7 +128,7 @@ validate_one_line why "$why"
 validate_one_line blocked "$blocked"
 validate_one_line ask "$ask"
 
-inbox=$(read_inbox_setting)
+inbox=$(fm_packet_router_inbox "$CONFIG")
 case "$inbox" in
   /*) : ;;
   *) exit 0 ;;

@@ -111,6 +111,9 @@ The `FM_TURN_GAP_LOG` override applies only to watcher-gap notices.
 The check is silent and leaves overdue alerts pending if it cannot append to the local log.
 An existing log must be a regular file with a single hard link and no group or other Unix mode permissions, and the check refuses symlinks.
 Filing or removing the entry retires its record, and edits to the entry leave the original first-seen time and logged status intact.
+When the home configures a [Packet Router inbox](configuration.md#packet-router-inbox-configpacket-router-inbox), each newly appended alert also drops one ASCII note packet addressed to Eleusis, naming the home label, the entry, and its age with a one-line ask to file it.
+The packet is published from a temporary file without overwriting an existing packet, a repeat or replayed alert drops no second packet, and a packet that cannot be written leaves one `unfiled-work packet not written:` line in the local log.
+Without a configured inbox the check stays log-only.
 
 The [unfiled-work regression](../tests/fm-unfiled-work-check.test.sh) covers timing, filing evidence, log handling, and session ownership.
 
