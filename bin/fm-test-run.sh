@@ -107,10 +107,12 @@
 # Exit status is non-zero if any selected script exits non-zero, a configured
 # --fail-on-gate-skip token appears, the measured duration exceeds
 # --max-wall-ms, timing-artifact finalization fails, or a concurrent worker
-# violates its isolation check. Other gate skips (first meaningful line
-# matching ^skip:, after any leading stale-fixture sweep warnings) remain
-# successful and are counted as skipped_gate; each one is logged with its
-# reason and recorded in the timing artifact.
+# violates its isolation check.
+# A suite that exits zero is a gate skip if its first nonblank output line
+# starts with "skip:" after ignoring leading lines with the prefix
+# "warning: could not remove orphaned fixture ". Gate skips without a matching
+# --fail-on-gate-skip token keep exit zero, count toward skipped_gate, and
+# have their reasons logged and recorded in the timing artifact.
 #
 # expected_gate_skip classes identify a suite's expected capability gates: herdr,
 # treehouse, herdr,treehouse (either prerequisite), optional-binary (an optional
