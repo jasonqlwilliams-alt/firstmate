@@ -105,19 +105,11 @@ fm_control_input_route_matches() {  # <meta> <backend> <target>
     && [ -z "$(fm_meta_get "$1" remote_host)" ]
 }
 
-# Take the same lock as lifecycle control before inspecting or writing a
-# recorded task's pane, then settle the task's current tool under that lock:
-# the record must still name the backend, target, and harness family the
-# caller resolved, because the caller chose its write path from that harness and a
-# relaunch may have replaced the agent since. A refused lock or a changed route
-# or harness returns 1 without running the command. Without a record there is
-# no tool to settle, so an unrecorded target runs unlocked unless the caller
-# resolved it as Claude, which always requires the record and its lock.
-fm_control_with_input_lock() (  # <meta> <backend> <target> <resolved-harness> <command> [args...]
-  local meta=$1 backend=$2 target=$3 harness=$4 task lock
-  shift 4
+# Take the lifecycle lock and verify the recorded route before running the command.
+fm_control_with_input_lock() (  # <meta> <backend> <target> <command> [args...]
+  local meta=$1 backend=$2 target=$3 task lock
+  shift 3
   if [ -z "$meta" ]; then
-    [ "$(fm_control_harness_family "$harness" || true)" != claude ] || return 1
     "$@"
     return
   fi
@@ -126,9 +118,7 @@ fm_control_with_input_lock() (  # <meta> <backend> <target> <resolved-harness> <
   lock=$(fm_control_lock_path "${meta%/*}" "${task%.meta}")
   fm_lock_try_acquire "$lock" || return 1
   trap 'fm_lock_release "$lock" || true' EXIT
-  fm_control_input_route_matches "$meta" "$backend" "$target" \
-    && [ "$(_fm_control_write_family "$(fm_meta_get "$meta" harness)")" = "$(_fm_control_write_family "$harness")" ] \
-    || return 1
+  fm_control_input_route_matches "$meta" "$backend" "$target" || return 1
   "$@"
 )
 

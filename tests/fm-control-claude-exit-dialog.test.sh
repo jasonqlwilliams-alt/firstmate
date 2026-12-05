@@ -268,7 +268,7 @@ for mode in restart-live-open restart-initial restart-clipped restart-narrow ini
     doorbell-*)
       rec="$TMP_ROOT/001.msg"
       printf 'schema=fm-task-inbox.v1\n--\nreview the open records\n' > "$rec"
-      out=$(PATH="$TMP_ROOT/bin:$ORIGINAL_PATH" bash -c '. "$1"; fm_task_inbox_ring tmux "$2" "$3" fm-exitdialog claude "$4"' \
+      out=$(PATH="$TMP_ROOT/bin:$ORIGINAL_PATH" bash -c '. "$1"; fm_task_inbox_ring tmux "$2" "$3" fm-exitdialog "$4"' \
         _ "$ROOT/bin/fm-task-inbox-lib.sh" "$target" "$rec" "$state/exitdialog.meta" 2>&1) || rc=$?
       ;;
     *) out=$(run_fixture fm-control.sh exitdialog exit 2>&1) || rc=$? ;;
@@ -562,7 +562,8 @@ case "$1 $2" in
     case "$FM_DIALOG_MODE:$4" in
       submit-*:*) printf 'submit-typed\n' > "$FM_DIALOG_CASE/phase" ;;
       doorbell-after*:*|dialog-after-typing:/exit) printf 'dialog\n' > "$FM_DIALOG_CASE/phase" ;;
-      doorbell-slow:*|doorbell-stalled:*|remote-send-slow-after:*|local-doorbell-slow-after:*) printf 'doorbell-typed\n' > "$FM_DIALOG_CASE/phase" ;;
+      doorbell-slow:*|doorbell-stalled:*|remote-send-slow-after:*|local-doorbell-slow-after:*|doorbell-relaunch-*:*)
+        printf 'doorbell-typed\n' > "$FM_DIALOG_CASE/phase" ;;
       *:/exit) printf 'typed\n' > "$FM_DIALOG_CASE/phase" ;;
     esac
     ;;
@@ -631,7 +632,7 @@ for mode in dialog long-dialog picker-history dialog-unreadable dialog-slow-live
       rec="$FM_DIALOG_CASE/001.msg"
       printf 'schema=fm-task-inbox.v1\n--\nreview the open records\n' > "$rec"
       PATH="$TMP_ROOT/bin:$ORIGINAL_PATH" FM_BACKEND_HERDR_ENDPOINT_META="$meta" \
-        bash -c '. "$1"; fm_task_inbox_ring herdr fixture:p1 "$2" fm-exitdialog claude-latest "$3"' \
+        bash -c '. "$1"; fm_task_inbox_ring herdr fixture:p1 "$2" fm-exitdialog "$3"' \
         _ "$ROOT/bin/fm-task-inbox-lib.sh" "$rec" "$meta" || rc=$?
       if [ "$mode" = doorbell-slow ]; then
         expect_code 0 "$rc" 'slow composer reads should allow normal doorbell delivery'
@@ -834,8 +835,11 @@ pass 'Herdr exit reports a withheld Enter after a non-Claude status timeout'
 
 cat > "$TMP_ROOT/bin/mktemp" <<'SH'
 #!/usr/bin/env bash
-case "${FM_DIALOG_MODE:-}: ${*: -1}" in
-  submit-skill-relaunch:*exitdialog*.lock.owner.*|submit-slash-relaunch:*exitdialog*.lock.owner.*)
+case "${FM_DIALOG_MODE:-}:${*: -1}" in
+  submit-*-relaunch:*/.control-exitdialog.lock.owner.*|doorbell-relaunch-*:*/.control-exitdialog.lock.owner.*)
+    case "$FM_DIALOG_MODE" in
+      doorbell-relaunch-*) [ -s "$FM_DIALOG_CASE/state/exitdialog.inbox/001.msg" ] || exit 1 ;;
+    esac
     : > "$FM_DIALOG_CASE/trigger"
     for ((i=0; i<100; i++)); do
       [ ! -e "$FM_DIALOG_CASE/released" ] || break
@@ -848,14 +852,24 @@ SH
 chmod +x "$TMP_ROOT/bin/mktemp"
 FM_DIALOG_MKTEMP=$(command -v mktemp)
 export FM_DIALOG_MKTEMP
-for transition in skill slash; do
+for transition in skill slash doorbell-empty doorbell-unreadable; do
+  send_options=()
   case "$transition" in
-    skill) initial=opencode; final=codex; phase=composer; message='$review' ;;
-    slash) initial=codex; final=claude; phase=captain-draft; message=/help ;;
+    skill)
+      initial=opencode; final=codex; phase=composer; message='$review'
+      mode=submit-skill-relaunch; kind=ship ;;
+    slash)
+      initial=codex; final=claude; phase=captain-draft; message=/help
+      mode=submit-slash-relaunch; kind=ship ;;
+    doorbell-*)
+      initial=opencode; final=claude; phase=composer; message='fire-and-forget handoff'
+      mode="doorbell-relaunch-${transition#doorbell-}"; kind=secondmate
+      [ "$transition" != doorbell-unreadable ] || phase=unreadable
+      send_options=(--fire-and-forget 1234567890abcdef) ;;
   esac
-  export FM_DIALOG_MODE="submit-$transition-relaunch" FM_DIALOG_CASE="$TMP_ROOT/$transition-relaunch"
+  export FM_DIALOG_MODE="$mode" FM_DIALOG_CASE="$TMP_ROOT/$mode"
   mkdir -p "$FM_DIALOG_CASE/state"
-  sed -e "s/^harness=claude$/harness=$initial/" -e 's/^kind=secondmate$/kind=ship/' \
+  sed -e "s/^harness=claude$/harness=$initial/" -e "s/^kind=secondmate$/kind=$kind/" \
     "$meta" > "$FM_DIALOG_CASE/state/exitdialog.meta"
   printf '%s\n' "$phase" > "$FM_DIALOG_CASE/phase"
   bash -c '. "$1/bin/fm-wake-lib.sh"; lock="$2/state/.control-exitdialog.lock"
@@ -880,22 +894,36 @@ for transition in skill slash; do
   rc=0
   out=$(PATH="$TMP_ROOT/bin:$ORIGINAL_PATH" FM_HOME="$TMP_ROOT/home" FM_STATE_OVERRIDE="$FM_DIALOG_CASE/state" \
     FM_ROOT_OVERRIDE="$ROOT" FM_SEND_SETTLE=0 FM_SEND_SLEEP=0 FM_BACKEND_HERDR_SUBMIT_MIN_SLEEP=0 \
-    "$ROOT/bin/fm-send.sh" exitdialog "$message" 2>&1) || rc=$?
+    "$ROOT/bin/fm-send.sh" exitdialog ${send_options[@]+"${send_options[@]}"} "$message" 2>&1) || rc=$?
   wait "$holder" || fail "the simulated $transition relaunch failed"
   assert_present "$FM_DIALOG_CASE/released" 'the send did not reach a completed relaunch handoff'
-  assert_absent "$FM_DIALOG_CASE/state/exitdialog.inbox" 'the command was incorrectly enqueued as chat'
   case "$transition" in
     skill)
+      assert_absent "$FM_DIALOG_CASE/state/exitdialog.inbox" 'the skill was incorrectly enqueued as chat'
       expect_code 0 "$rc" "the current Codex harness should receive its skill invocation: $out"
       [ "$(cat "$FM_DIALOG_CASE/input")" = $'$review\nenter' ] || fail 'the Codex skill was not typed and submitted' ;;
     slash)
+      assert_absent "$FM_DIALOG_CASE/state/exitdialog.inbox" 'the command was incorrectly enqueued as chat'
       expect_code 1 "$rc" "the current Claude harness should refuse slash input with a draft: $out"
       assert_present "$FM_DIALOG_CASE/draft-read" 'the send failed without reading the Claude draft'
       assert_contains "$out" 'text not typed' 'the send did not report the refused input'
       assert_absent "$FM_DIALOG_CASE/input" 'the send touched the Claude draft after handoff' ;;
+    doorbell-*)
+      expect_code 0 "$rc" "the fire-and-forget steer should stay queued after handoff: $out"
+      record="$FM_DIALOG_CASE/state/exitdialog.inbox/001.msg"
+      assert_contains "$(cat "$record")" 'delivery=fire-and-forget' 'the send lost its fire-and-forget record'
+      if [ "$transition" = doorbell-empty ]; then
+        assert_present "$FM_DIALOG_CASE/input" 'the relaunch stranded the steer without a doorbell'
+        assert_contains "$(head -n 1 "$FM_DIALOG_CASE/input")" 'Firstmate instruction waiting' 'the new Claude session did not receive the doorbell text'
+        assert_equals enter "$(tail -n +2 "$FM_DIALOG_CASE/input")" 'the new Claude session should receive exactly one Enter'
+      else
+        assert_contains "$out" 'doorbell not typed' 'the new Claude guard did not report its refusal'
+        assert_absent "$FM_DIALOG_CASE/input" 'the doorbell bypassed the new Claude guard on an unreadable composer'
+      fi ;;
   esac
 done
 pass 'after lifecycle handoff, the send routes a Codex skill and preserves a Claude draft'
+pass 'after enqueue and relaunch, fire-and-forget doorbells use the new Claude composer guard'
 
 for stage in liveness before after; do
   export FM_DIALOG_MODE="local-doorbell-slow-$stage" FM_DIALOG_CASE="$TMP_ROOT/local-doorbell-$stage"
@@ -1108,7 +1136,7 @@ for mode in cmux zellij zellij-plain orca; do
     fm_write_meta "$stub_meta" "backend=$backend" "window=$target" 'harness=claude'
     rc=0
     PATH="$TMP_ROOT/bin:$ORIGINAL_PATH" FM_DIALOG_PHASE="$when" FM_COMPOSER_CAPTURE_LINES="$capture_lines" \
-      bash -c '. "$1"; fm_task_inbox_ring "$2" "$3" "$4" "" claude "$5"' \
+      bash -c '. "$1"; fm_task_inbox_ring "$2" "$3" "$4" "" "$5"' \
       _ "$ROOT/bin/fm-task-inbox-lib.sh" "$backend" "$target" "$rec" "$stub_meta" || rc=$?
     if [ "$when" = before ]; then
       expect_code 1 "$rc" "$mode $scenario should block typing when the dialog is already open"

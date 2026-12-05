@@ -991,7 +991,7 @@ ring_into() {  # <state> <task> <target> <harness>
   meta="$state/$task.meta"
   fm_write_meta "$meta" "window=$target" "harness=$harness"
   PATH="$RING_LAB/shim:$PATH" \
-    inbox_lib "$state" fm_task_inbox_ring tmux "$target" "$rec" "" "$harness" "$meta" || rc=$?
+    inbox_lib "$state" fm_task_inbox_ring tmux "$target" "$rec" "" "$meta" || rc=$?
   printf '%s\n' "$rc"
 }
 
@@ -1165,7 +1165,7 @@ test_agy_short_doorbell_fits_an_ordinary_pane() {
   log="$RING_LAB/agy-ordinary.log"
   target=$(ring_stub_window agy-ordinary agy "$log" 80 "$state/t1.inbox")
   PATH="$RING_LAB/shim:$PATH" \
-    inbox_lib "$state" fm_task_inbox_ring tmux "$target" "$rec" "" agy || rc=$?
+    inbox_lib "$state" fm_task_inbox_ring tmux "$target" "$rec" "" "" "" "" agy || rc=$?
   [ "${rc:-0}" = 0 ] || fail "an idle 80-column agy composer should receive the short doorbell, got $rc"
   while [ "$i" -lt 50 ] && [ -e "$rec" ]; do sleep 0.1; i=$((i + 1)); done
   [ "$(grep -c '^ENTER' "$log")" = 1 ] || fail "the agy ring should press exactly one Enter:"$'\n'"$(cat "$log")"

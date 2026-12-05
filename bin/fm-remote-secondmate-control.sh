@@ -431,7 +431,7 @@ cmd_send() {
     [ "$deadline" -le "$transport_deadline" ] || deadline=$transport_deadline
     FM_BACKEND_HERDR_ENDPOINT_META="$REMOTE_ENDPOINT_META" \
       fm_task_inbox_ring "$REMOTE_ENDPOINT_BACKEND" "$REMOTE_ENDPOINT_TARGET" "$rec" "fm-$id" \
-      "$(fm_meta_get "$REMOTE_ENDPOINT_META" harness)" "$REMOTE_ENDPOINT_META" "$deadline" "$expected_home" || ring_rc=$?
+      "$REMOTE_ENDPOINT_META" "$deadline" "$expected_home" || ring_rc=$?
   else
     ring_rc=1
   fi

@@ -308,11 +308,9 @@ fm_task_inbox_doorbell_line() {  # <record-path> [harness]
 #     either read, and a composer proven to hold pending text gets nothing
 #     typed, because our Enter could submit someone's half-typed content.
 #   - A recorded task's ring takes its lifecycle lock across both reads and
-#     writes, and refuses when the record no longer names the backend, target,
-#     and harness the caller resolved (fm_control_with_input_lock in
-#     bin/fm-control-lib.sh), so the screen gate is never chosen from a tool a
-#     relaunch has replaced. For Claude's exit confirmation, see
-#     docs/agent-control.md.
+#     writes, verifies the recorded backend and target, and applies the guard
+#     for the harness read from that record under the lock. For Claude's exit
+#     confirmation, see docs/agent-control.md.
 #   - [deadline-ms] bounds a ring's liveness and screen reads in total, so
 #     a caller with its own acknowledgement window, such as the remote steer
 #     leg, gets an answer inside it. A spent budget refuses before typing or
@@ -348,9 +346,8 @@ fm_task_inbox_doorbell_line() {  # <record-path> [harness]
 # delivery signal, and every refusal leaves the durable record for the
 # watcher's ladder, which counts it as an attempt and escalates a record that
 # stays unread as a stuck steer (fm_task_inbox_due_action).
-fm_task_inbox_ring() {  # <backend> <target> <record-path> [expected-label] [harness] [meta] [deadline-ms] [expected-home]
-  fm_control_with_input_lock "${6:-}" "$1" "$2" "${5:-}" \
-    _fm_task_inbox_ring "$1" "$2" "$3" "${4:-}" "${5:-}" "${6:-}" "${7:-}" "${8:-}"
+fm_task_inbox_ring() {  # <backend> <target> <record-path> [expected-label] [meta] [deadline-ms] [expected-home] [unrecorded-harness]
+  fm_control_with_input_lock "${5:-}" "$1" "$2" _fm_task_inbox_ring "$@"
 }
 
 _fm_task_inbox_ring_read_ms() {  # <harness> [deadline-ms]
@@ -367,10 +364,11 @@ _fm_task_inbox_ring_read_ms() {  # <harness> [deadline-ms]
 }
 
 _fm_task_inbox_ring() {
-  local backend=$1 target=$2 rec=$3 label=${4:-} harness=${5:-} meta=${6:-} deadline=${7:-} expected_home=${8:-}
+  local backend=$1 target=$2 rec=$3 label=${4:-} meta=${5:-} deadline=${6:-} expected_home=${7:-} harness=${8:-}
   local line screen state i=0 strict=0 read_ms
   [ -z "$meta" ] || harness=$(fm_meta_get "$meta" harness)
   if [ "$(fm_control_harness_family "$harness" || true)" = claude ]; then harness=claude; fi
+  [ "$harness" != claude ] || [ -n "$meta" ] || return 1
   case "$harness" in claude|codex|rovo|agy) strict=1 ;; esac
   read_ms=$(_fm_task_inbox_ring_read_ms "$harness" "$deadline") || return 1
   state=$(fm_backend_run_timed "$read_ms" fm_backend_agent_state "$backend" "$target" ${expected_home:+"$expected_home"} 2>/dev/null) \
