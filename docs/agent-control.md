@@ -102,6 +102,7 @@ The lifecycle lock serializes Firstmate's guarded sends and lifecycle commands w
 The standalone Claude recovery interrupt requires a readable, proven-empty composer under the same lock before sending Escape and reports `interrupt-refused` if that proof fails.
 On a backend that supports Escape, an operator can inspect the pane and use `fm-send.sh <task-id> --key Escape` to dismiss the confirmation explicitly.
 The [Claude adapter reference](../.agents/skills/harness-adapters/references/harness/claude.md#background-tasks-exit-confirmation) owns the screen layout and recognition limits.
+Away-mode startup and digest delivery limits are documented in the [AFK reliability notes](../.agents/skills/afk/SKILL.md#reliability-properties).
 
 ## Transactional relaunch
 

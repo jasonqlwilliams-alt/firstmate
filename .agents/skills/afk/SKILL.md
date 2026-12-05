@@ -257,17 +257,20 @@ These properties must hold:
 - The daemon leaves every presented wake durable until routing completes and post-handling acknowledgement succeeds, so interruption replays the same work to the daemon or its successor.
   If acknowledgement fails and the retried wake surfaces a newer status with identical text, the daemon can coalesce those occurrences into one digest item.
   If acknowledgement fails for a check wake that was coalesced with another check, replay can repeat the notification.
+  Partial flushes of unrelated work can reset the max-defer age of a check whose acknowledgement repeatedly fails.
 - If the daemon observes submission but cannot rename the staged remainder into place before shutdown, restart can submit the original batch again and return catch-up can report it as pending.
   If the prepared remainder cannot replace the buffer, the same write failure can suppress the wedge alarm until replacement succeeds.
   Return catch-up can clear its gate after publishing evidence even if artifact removal fails. Any delivery artifacts left behind can appear in later catch-up.
 - Wedge detection runs on a bounded cadence while the supervisor binding matches. A mismatch keeps the digest buffered and delays the alarm.
 - If the tmux server is replaced after Enter, readback from a reused pane ID can be mistaken for confirmation and retire the digest.
+- If a non-Claude supervisor swallows Enter and the next tmux binding check fails, the daemon retires the batch as unconfirmed and return catch-up can show only a generic note for that batch.
 - The daemon identifies the supervisor harness at the start of each digest attempt. Switching tools in the same pane during an attempt can leave the original harness's submit rules in use until that attempt ends.
 - Declared external waits are rechecked on a separate, bounded, condition-aware cadence rather than being mislabeled as wedges; items held for the captain are not rechecked while the posture record exists.
 - The catch-all scan backs up the keyword classifier.
 - The daemon preserves a single-instance portable lock, crash-loop backoff,
   a pane-gone guard, and a signal-trapped shutdown that flushes buffered
   escalations before exit.
+  A second native start can report that the daemon is already running while the first start is still verifying its pane, even if that verification later fails.
   The stop deadline can expire during a guarded shutdown flush. Return catch-up stays gated until a retry confirms shutdown.
 
 `FM_INJECT_SKIP` (default `heartbeat`) force-self-handles matching kinds,
