@@ -154,6 +154,10 @@ case "${1:-}" in
     printf '%s\n' "$$" > "$FM_HERDR_SERVER_PID"
     : > "$FM_HERDR_SERVER_MARKER"
     while [ ! -f "$FM_HERDR_SERVER_STOP" ]; do
+      if [ -f "$FM_HERDR_SERVER_LATE" ] && [ ! -f "$FM_HERDR_SERVER_LATE.written" ]; then
+        printf 'fixture output after readiness\n' >&2 || exit 1
+        : > "$FM_HERDR_SERVER_LATE.written"
+      fi
       sleep 0.05
     done
     ;;
@@ -1337,11 +1341,13 @@ test_server_ensure_scrubs_home_and_harness_identity() {
 # shell left waiting on it, would make the readers time out the same way the
 # seed readiness gate hung.
 test_server_ensure_releases_caller_capture_pipes() {
-  local dir fb marker stop pidfile launcher r1 r2 wrap_rc r1_rc r2_rc pid
+  local dir fb marker stop pidfile launcher r1 r2 wrap_rc r1_rc r2_rc pid= stdout_target= stderr_target= late attempt
   [ -d /proc/self/fd ] || { echo "skip: /proc/self/fd not found (Linux-only server detach)"; return 0; }
   command -v python3 >/dev/null 2>&1 || fail "python3 is required to wait for capture-pipe EOF"
   dir="$TMP_ROOT/server-detach"; mkdir -p "$dir"
   marker="$dir/running"; stop="$dir/stop"; pidfile="$dir/pid"; launcher="$dir/launcher-pid"
+  late="$dir/write-late"
+  mkdir "$dir/capture"
   fb=$(make_herdr_server_persist_fakebin "$dir")
   mkfifo "$dir/stdout.pipe" "$dir/stderr.pipe"
   cat > "$dir/wait_eof.py" <<'PY'
@@ -1368,8 +1374,8 @@ PY
   python3 "$dir/wait_eof.py" "$dir/stderr.pipe" 10 >"$dir/stderr.cap" 2>"$dir/stderr.err" &
   r2=$!
   sleep 0.1
-  PATH="$fb:$PATH" FM_HERDR_SERVER_MARKER="$marker" FM_HERDR_SERVER_STOP="$stop" \
-    FM_HERDR_SERVER_PID="$pidfile" \
+  PATH="$fb:$PATH" TMPDIR="$dir/capture" FM_HERDR_SERVER_MARKER="$marker" FM_HERDR_SERVER_STOP="$stop" \
+    FM_HERDR_SERVER_PID="$pidfile" FM_HERDR_SERVER_LATE="$late" \
     bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; exec 7>&1 8>&2; fm_backend_herdr_server_ensure fmtest diagnosed >/dev/null 2>&1; rc=$?; printf "%s\n" "$!" > "$1"; printf "ENSURE_RETURNED\n"; exit "$rc"' "$ROOT" "$launcher" \
     > "$dir/stdout.pipe" 2> "$dir/stderr.pipe"
   wrap_rc=$?
@@ -1377,9 +1383,18 @@ PY
   r1_rc=$?
   wait "$r2"
   r2_rc=$?
-  : > "$stop"
   if [ -f "$pidfile" ]; then
     pid=$(cat "$pidfile")
+    stdout_target=$(readlink "/proc/$pid/fd/1") || stdout_target=
+    stderr_target=$(readlink "/proc/$pid/fd/2") || stderr_target=
+    : > "$late"
+    for ((attempt = 0; attempt < 40; attempt++)); do
+      [ ! -f "$late.written" ] || break
+      sleep 0.05
+    done
+  fi
+  : > "$stop"
+  if [ -n "$pid" ]; then
     kill "$pid" 2>/dev/null || true
     wait "$pid" 2>/dev/null || true
   fi
@@ -1388,6 +1403,10 @@ PY
   [ "$r2_rc" -eq 0 ] || fail "stderr capture pipe did not see EOF after server_ensure returned (rc=$r2_rc)"
   [ -n "${pid:-}" ] && [ "$pid" = "$(cat "$launcher")" ] \
     || fail "the backgrounded launcher should become the server with no waiting shell (server=${pid:-none} launcher=$(cat "$launcher" 2>/dev/null))"
+  case "$stdout_target" in /dev/null|pipe:*) ;; *) fail "server stdout still directly targets the startup log: $stdout_target" ;; esac
+  case "$stderr_target" in /dev/null|pipe:*) ;; *) fail "server stderr still directly targets the startup log: $stderr_target" ;; esac
+  assert_present "$late.written" "the server could not write diagnostics after readiness"
+  [ -z "$(ls -A "$dir/capture")" ] || fail "startup capture was retained or recreated after readiness"
   pass "fm_backend_herdr_server_ensure: a pipe-capturing caller gets EOF after Linux --fix starts the server"
 }
 
@@ -1628,6 +1647,7 @@ test_create_task_refuses_when_preexisting_husk_tab_remains() {
       fail "create_task accepted unconfirmed husk removal after $verification_failure verification"
     fi
     assert_contains "${out%%$'\n'*}" 'tab_busy: fixture refused to close the husk' "verification hid the earlier close refusal"
+    assert_contains "${out%%$'\n'*}" 'could not verify herdr husk removal' "the launch diagnostic did not say removal was unconfirmed"
     assert_contains "${out%%$'\n'*}" "$expected" "the launch diagnostic omitted the verification failure"
     assert_equals "${out%%$'\n'*}" "$out" "wrapping the diagnostic could hide the unconfirmed removal outcome"
     assert_not_contains "$out" 'failed to remove preexisting herdr tab' "unreadable verification claimed a tab remained"

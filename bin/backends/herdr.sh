@@ -1883,6 +1883,7 @@ fm_backend_herdr_projection_order_best_effort() {  # <session> <created-workspac
 # fds, so a pipe-capturing caller such as Linux `fm-remote-doctor.sh --fix`
 # can reach EOF once this function returns. Bounded poll for the server to
 # report running.
+# If startup capture is unavailable, launch output goes to /dev/null and only status diagnostics can accompany the timeout.
 fm_backend_herdr_server_ensure() {  # <session> [diagnosed]
   local session=$1 diagnostics=${2:-} sample i launch_log= launch_reason= status_reason=
   for ((i = 0; i <= 20; i++)); do
@@ -1899,18 +1900,34 @@ fm_backend_herdr_server_ensure() {  # <session> [diagnosed]
       error:*) status_reason=${sample#error:} ;;
     esac
     if [ "$i" -eq 0 ]; then
-      if [ "$diagnostics" = diagnosed ]; then
+      if [ "$diagnostics" = diagnosed ] && command -v perl >/dev/null 2>&1; then
         launch_log=$(mktemp "${TMPDIR:-/tmp}/fm-herdr-server.XXXXXX" 2>/dev/null) || launch_log=
       fi
-      {
-        (
-          # shellcheck source=bin/fm-launch-policy-lib.sh
-          . "$FM_BACKEND_HERDR_ROOT/bin/fm-launch-policy-lib.sh"
-          fm_launch_environment_clear
+      (
+        # shellcheck source=bin/fm-launch-policy-lib.sh
+        . "$FM_BACKEND_HERDR_ROOT/bin/fm-launch-policy-lib.sh"
+        fm_launch_environment_clear
+        if [ -n "$launch_log" ] && exec 3> >(
           fm_backend_herdr_close_inherited_fds
-          fm_backend_herdr_cli "$session" server
-        ) &
-      } </dev/null >"${launch_log:-/dev/null}" 2>&1
+          exec perl -MFcntl=O_WRONLY,O_APPEND,O_NOFOLLOW -e '
+            my $path = shift;
+            while (sysread(STDIN, my $chunk, 8192)) {
+              next unless defined $path;
+              my $log;
+              if (sysopen($log, $path, O_WRONLY | O_APPEND | O_NOFOLLOW) && -f $log && -O $log) {
+                print {$log} $chunk;
+                close $log;
+              } else {
+                undef $path;
+              }
+            }
+          ' "$launch_log"
+        ); then
+          exec 1>&3 2>&1 3>&-
+        fi
+        fm_backend_herdr_close_inherited_fds
+        fm_backend_herdr_cli "$session" server
+      ) </dev/null >/dev/null 2>&1 &
     else
       sleep 0.5
     fi
@@ -2792,7 +2809,7 @@ fm_backend_herdr_husk_close_allowed() {  # <session> <pane>
 # case. Bound callers request the terminal identity from the same creation response.
 fm_backend_herdr_create_task() {  # <container> <label> <cwd> <seeded_default_tab_id> [bound]
   local container=$1 label=$2 cwd=$3 seeded_tab_id=${4:-} session wsid list dup_tabs dup binding out tab_id pane_id remaining_dup_tabs
-  local binding_mode=${5:-} terminal_id i check_output verification_error= operation_errors=
+  local binding_mode=${5:-} terminal_id i check_output verification_context verification_error= operation_errors=
   local dup_tab_ids=() dup_bindings=() dup_failures=()
   session=${container%%:*}
   wsid=${container#*:}
@@ -2853,12 +2870,13 @@ EOF
       fi
     done
     remaining_dup_tabs=
+    verification_context="could not verify herdr husk removal for tab '$label' in workspace $wsid (session $session)"
     if ! fm_backend_herdr_cli_diagnosed "$session" tab list --workspace "$wsid"; then
-      verification_error="could not verify herdr husk removal for tab '$label' in workspace $wsid (session $session): $FM_BACKEND_HERDR_CLI_REASON"
+      verification_error="$verification_context: $FM_BACKEND_HERDR_CLI_REASON"
     elif ! printf '%s' "$FM_BACKEND_HERDR_CLI_OUT" | jq -e '(.result.tabs | type) == "array"' >/dev/null 2>&1 ||
       ! remaining_dup_tabs=$(printf '%s' "$FM_BACKEND_HERDR_CLI_OUT" | jq -r --arg want "$label" --arg replacement "$tab_id" \
         '.result.tabs[]? | select(.label == $want and .tab_id != $replacement) | .tab_id' 2>/dev/null); then
-      verification_error="could not parse herdr tab list output for workspace $wsid (session $session)"
+      verification_error="$verification_context: could not parse herdr tab list output"
     fi
     if [ -n "$verification_error" ] || [ -n "$remaining_dup_tabs" ]; then
       for ((i = 0; i < ${#dup_tab_ids[@]}; i++)); do

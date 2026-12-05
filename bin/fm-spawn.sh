@@ -1129,7 +1129,7 @@ spawn_publish_task_meta() {
 }
 
 spawn_abort_cleanup() {
-  local status=$? staged_file return_cmd abort_detail detail_line
+  local status=$? staged_file return_cmd
   [ -z "$RELAUNCH_PATH_PROBE" ] || rm -f -- "$RELAUNCH_PATH_PROBE" || true
   for staged_file in "${RELAUNCH_WIRING_FILES[@]:-}"; do
     [ -z "$staged_file" ] || rm -f -- "$staged_file" || true
@@ -1229,17 +1229,12 @@ spawn_abort_cleanup() {
         { fm_backend_source tmux && fm_backend_tmux_kill_created "$T" "${WID:-}"; } 2>/dev/null || true
         ;;
       herdr)
-        if abort_detail=$({ fm_backend_source herdr && fm_backend_herdr_abort_kill "$T"; } 2>&1); then
+        if fm_backend_source herdr && fm_backend_herdr_abort_kill "$T"; then
           :
         elif [ "$?" -eq 124 ]; then
           printf 'warning: Herdr abort cleanup timed out for %s at %s.\n' "$ID" "$T" >&2
         else
           printf 'warning: Herdr abort cleanup could not confirm pane %s closed for %s. Inspect it for manual cleanup.\n' "$T" "$ID" >&2
-        fi
-        if [ -n "$abort_detail" ]; then
-          while IFS= read -r detail_line; do
-            printf 'warning: Herdr abort cleanup: %s\n' "$detail_line" >&2
-          done <<< "$abort_detail"
         fi
         ;;
     esac
