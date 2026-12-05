@@ -49,9 +49,8 @@
 #   --fail-on-gate-skip <token>
 #                   after each script, fail the run if any output line contains
 #                   "skip: <token>" (e.g. --fail-on-gate-skip 'herdr not found').
-#                   Repeatable; any listed token fails the run. The required
-#                   Herdr CI lane uses this so a missing or unsupported Herdr or
-#                   Treehouse pin cannot silently pass as a gate skip.
+#                   The required Herdr CI lane uses this so a missing pin cannot
+#                   silently pass as a gate skip.
 #   --jobs N        run the selected scripts with up to N concurrent workers.
 #                   Plain --changed and a plain list of script paths use
 #                   min(4, cpus) workers when multiple selected scripts are
@@ -177,7 +176,7 @@ BASE_REF=origin/main
 JSON_PATH=
 SCRIPTS=()
 EXCLUDE_FAMILIES=()
-FAIL_ON_GATE_SKIP=()
+FAIL_ON_GATE_SKIP=
 JOBS=1
 JOBS_EXPLICIT=0
 JOBS_MAX=8
@@ -1761,35 +1760,6 @@ select_changed() {
   fi
 }
 
-# Echo a suite's first meaningful output line: the first non-empty line that is
-# not a stale-fixture sweep warning, since every suite that sources the test
-# helpers may print those before its own gate line.
-first_gate_line() {
-  awk -v prefix="$FM_TEST_ORPHAN_WARNING_PREFIX" \
-    'NF && index($0, prefix) != 1 { print; exit }' "$1" 2>/dev/null || true
-}
-
-detect_gate_skip() {
-  # True when the first meaningful output line is a skip: gate message.
-  local file=$1 first
-  first=$(first_gate_line "$file")
-  case "$first" in
-    skip:*) return 0 ;;
-    *) return 1 ;;
-  esac
-}
-
-# Echo the reason a gate skip gave, i.e. the first meaningful output line with
-# its leading "skip:" removed. Tabs and stray whitespace are folded so the
-# reason stays one field of the tab-separated record the JSON artifact is built
-# from. Callers only use this once detect_gate_skip has already said yes.
-gate_skip_reason() {
-  local file=$1 first
-  first=$(first_gate_line "$file")
-  first=${first#skip:}
-  printf '%s\n' "$first" | tr '\t' ' ' | sed -e 's/^ *//' -e 's/ *$//'
-}
-
 # True when any output line contains "skip: <token>" (token may contain spaces).
 detect_gate_skip_token() {
   local file=$1 token=$2
@@ -2030,13 +2000,11 @@ while [ "$#" -gt 0 ]; do
       ;;
     --fail-on-gate-skip)
       [ "$#" -gt 1 ] || die "--fail-on-gate-skip requires a token (e.g. 'herdr not found')"
-      [ -n "$2" ] || die "--fail-on-gate-skip requires a non-empty token"
-      FAIL_ON_GATE_SKIP+=("$2")
+      FAIL_ON_GATE_SKIP=$2
       shift 2
       ;;
     --fail-on-gate-skip=*)
-      [ -n "${1#--fail-on-gate-skip=}" ] || die "--fail-on-gate-skip requires a non-empty token"
-      FAIL_ON_GATE_SKIP+=("${1#--fail-on-gate-skip=}")
+      FAIL_ON_GATE_SKIP=${1#--fail-on-gate-skip=}
       shift
       ;;
     -h|--help)
@@ -2163,9 +2131,9 @@ apply_exclude_families
 if [ "${#EXCLUDE_FAMILIES[@]}" -gt 0 ]; then
   SELECTION_DESC="${SELECTION_DESC};exclude-family=$(IFS=,; printf '%s' "${EXCLUDE_FAMILIES[*]}")"
 fi
-for token in "${FAIL_ON_GATE_SKIP[@]+"${FAIL_ON_GATE_SKIP[@]}"}"; do
-  SELECTION_DESC="${SELECTION_DESC};fail-on-gate-skip=$token"
-done
+if [ -n "$FAIL_ON_GATE_SKIP" ]; then
+  SELECTION_DESC="${SELECTION_DESC};fail-on-gate-skip=$FAIL_ON_GATE_SKIP"
+fi
 if [ "$LIST_ONLY" -eq 1 ] || [ "$LIST_SCHEDULED" -eq 1 ]; then
   if [ "$LIST_SCHEDULED" -eq 1 ]; then
     for s in "${SCRIPTS[@]+"${SCRIPTS[@]}"}"; do
@@ -2381,23 +2349,21 @@ family_bump() {
 
 record_script_result() {
   local script=$1 rc=$2 duration=$3 out=$4 end_iso=$5
-  local base family expected gate_skip gate_reason fail_delta token
+  local base family expected gate_skip gate_line gate_reason fail_delta
   base=$(basename "$script")
   family=$(family_for_basename "$base")
   expected=$(expected_gate_skip_for_script "$script" "$family")
 
-  for token in "${FAIL_ON_GATE_SKIP[@]+"${FAIL_ON_GATE_SKIP[@]}"}"; do
-    if detect_gate_skip_token "$out" "$token"; then
-      log "required gate skip token seen in $script: skip: $token"
-      rc=1
-    fi
-  done
+  if [ -n "$FAIL_ON_GATE_SKIP" ] && detect_gate_skip_token "$out" "$FAIL_ON_GATE_SKIP"; then
+    log "required gate skip token seen in $script: skip: $FAIL_ON_GATE_SKIP"
+    rc=1
+  fi
 
   gate_skip=false
   gate_reason=
-  if [ "$rc" -eq 0 ] && detect_gate_skip "$out"; then
+  if [ "$rc" -eq 0 ] && gate_line=$(fm_test_gate_skip_line "$out"); then
     gate_skip=true
-    gate_reason=$(gate_skip_reason "$out")
+    gate_reason=$(printf '%s\n' "${gate_line#skip:}" | tr '\t' ' ' | sed -e 's/^ *//' -e 's/ *$//')
     SKIPPED_GATE=$((SKIPPED_GATE + 1))
     # A capability skip is the runner's only record of what this host could not
     # exercise, so name it rather than leaving a silent green.

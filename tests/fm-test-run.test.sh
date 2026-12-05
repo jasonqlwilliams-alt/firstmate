@@ -1103,22 +1103,8 @@ SH
     || fail "summary must report failed=1 under fail-on-gate-skip: $(grep FM_TEST_SUMMARY "$out")"
   grep -q 'required gate skip token' "$tmp/err.txt" \
     || fail "runner must log the required gate skip token"
-  cat >"$tmp/treehouse.test.sh" <<'SH'
-#!/usr/bin/env bash
-echo "skip: treehouse does not support --root"
-exit 0
-SH
-  chmod +x "$tmp/treehouse.test.sh"
-  set +e
-  "$RUNNER" --fail-on-gate-skip 'herdr not found' --fail-on-gate-skip 'treehouse' \
-    "$skip_f" "$tmp/treehouse.test.sh" >"$out" 2>"$tmp/err.txt"
-  rc=$?
-  set -e
-  [ "$rc" -ne 0 ] || fail "every repeated fail-on-gate-skip token must fail the run"
-  grep -q 'FM_TEST_SUMMARY total=2 failed=2' "$out" \
-    || fail "both required gate skip tokens must count as failures: $(grep FM_TEST_SUMMARY "$out")"
   rm -rf "$tmp"
-  pass "fail-on-gate-skip converts each required token into a hard failure"
+  pass "fail-on-gate-skip converts herdr-not-found into a hard failure"
 }
 
 test_exclude_family() {

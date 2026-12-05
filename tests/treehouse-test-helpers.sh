@@ -75,10 +75,17 @@ fm_test_treehouse_setup() {
 # shell across PID reuse, so the same live owner always wins over the age
 # fallback for dead or unowned roots.
 FM_TEST_ORPHAN_MAX_AGE_SECONDS=${FM_TEST_ORPHAN_MAX_AGE_SECONDS:-3600}
-# A failed removal prints one line with this prefix. Every sourcing suite runs
-# the sweep before its own output, so bin/fm-test-run.sh skips leading lines
-# with this prefix when it looks for a suite's gate-skip line.
 FM_TEST_ORPHAN_WARNING_PREFIX='warning: could not remove orphaned fixture '
+
+fm_test_gate_skip_line() {
+  local first
+  first=$(awk -v prefix="$FM_TEST_ORPHAN_WARNING_PREFIX" \
+    'NF && index($0, prefix) != 1 { print; exit }' "$1" 2>/dev/null) || return 1
+  case "$first" in
+    skip:*) printf '%s\n' "$first" ;;
+    *) return 1 ;;
+  esac
+}
 
 fm_test_reap_orphans() {
   local marker dir mtime now owner_pid owner_identity current_identity err
@@ -107,7 +114,7 @@ fm_test_reap_orphans() {
     esac
     find "$dir" -type d -exec chmod u+rwx {} + 2>/dev/null || true
     if ! err=$(rm -rf -- "$dir" 2>&1); then
-      printf '%s%s: %s\n' "$FM_TEST_ORPHAN_WARNING_PREFIX" "$dir" "$(printf '%s' "$err" | tr '\n' ' ')" >&2
+      printf '%s%s: %s\n' "$FM_TEST_ORPHAN_WARNING_PREFIX" "${dir//$'\n'/ }" "${err//$'\n'/ }" >&2
     fi
   done
 }

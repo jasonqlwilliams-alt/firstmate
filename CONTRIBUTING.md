@@ -140,7 +140,11 @@ fm_test_treehouse_setup "$$" "$owner_identity"
 trap 'fm_test_treehouse_remove "$FM_TEST_TREEHOUSE_DIR"' EXIT
 git clone --no-local -- /path/to/fixture-repo "$FM_TEST_TREEHOUSE_DIR/repo"
 cd "$FM_TEST_TREEHOUSE_DIR/repo"
-cd "$(treehouse get --lease)"
+if ! checkout=$(treehouse get --lease) || [ -z "$checkout" ]; then
+  printf '%s\n' 'Treehouse did not return a leased checkout.' >&2
+  exit 1
+fi
+cd -- "$checkout"
 bash --norc -i </dev/tty
 BASH
 ```
