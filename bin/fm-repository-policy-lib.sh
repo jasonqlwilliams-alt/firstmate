@@ -214,12 +214,26 @@ fm_repository_effective_push_url() {  # <bare-or-common-git-dir> <configured-url
   printf '%s\n' "$effective"
 }
 
+fm_repository_check_http_socket() {
+  local gh=$1 host=$2 setting
+  if ! setting=$(GH_HOST="$host" GH_FORCE_TTY= NO_COLOR=1 CLICOLOR_FORCE=0 \
+    "$gh" config get http_unix_socket </dev/null 2>/dev/null && printf '.'); then
+    printf 'REFUSED: could not verify the GitHub HTTP transport for %s.\n' "$host" >&2
+    return 1
+  fi
+  if [ "$setting" != . ]; then
+    printf 'REFUSED: cannot authorize GitHub delivery using an HTTP Unix socket.\n' >&2
+    return 1
+  fi
+}
+
 fm_repository_authenticated_account() {  # <github-host>
   local host=$1 output account
   if ! command -v gh-axi >/dev/null 2>&1; then
     printf 'REFUSED: gh-axi is required to resolve the authenticated GitHub account for %s.\n' "$host" >&2
     return 1
   fi
+  fm_repository_check_http_socket "${GH_BIN:-gh}" "$host" || return 1
   # gh-axi selects a host through GH_HOST; unlike gh it deliberately does not
   # expose a --hostname flag on its api surface.  The account is not
   # repository-scoped, and gh-axi forwards an exported GH_REPO to gh api as an

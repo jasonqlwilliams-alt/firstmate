@@ -33,6 +33,10 @@ case " $* " in
   *) exit 2 ;;
 esac
 SH
+  cat > "$fakebin/gh" <<'SH'
+#!/usr/bin/env bash
+[ "$*" = 'config get http_unix_socket' ]
+SH
   cat > "$fakebin/ssh" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "${TRANSPORT_LOG:?}"
@@ -50,7 +54,7 @@ case "$*" in
 esac
 exit 2
 SH
-  chmod +x "$fakebin/gh-axi" "$fakebin/ssh"
+  chmod +x "$fakebin/gh" "$fakebin/gh-axi" "$fakebin/ssh"
 }
 
 write_policy() {  # <home> [extra upstreamSync JSON member]
@@ -435,7 +439,7 @@ test_spawn_policy_uses_primary_history() {
   dir=$(make_fixture spawn-primary-ahead)
   # Share the normal spawn fixture while retaining the explicit-URL fake forge.
   fakebin=$(make_spawn_fakebin "$dir/spawn-tools")
-  cp "$dir/fakebin/gh-axi" "$dir/fakebin/ssh" "$fakebin/"
+  cp "$dir/fakebin/gh" "$dir/fakebin/gh-axi" "$dir/fakebin/ssh" "$fakebin/"
   git clone -q "$dir/fork.git" "$dir/widgets"
   git -C "$dir/widgets" worktree add -q --detach "$dir/task-worktree" HEAD
   printf 'accepted primary code\n' > "$dir/widgets/primary.txt"
