@@ -85,12 +85,12 @@ Follow the [quota watch retirement procedure](backup-helm.md#arm) before enablin
    Include the brief's goal, completed work (use "none yet" when applicable), current state, evidence paths, exact next action, fences, and any dated decisions.
    Supply at least one evidence path or a single `none - <reason>` entry when no evidence exists.
    The `prepare-fresh` help describes the fields.
-   If the home uses a [backlog adapter](configuration.md#backlog-backend-taskstoml--configbacklog-backend) such as Beads, verify that its data belongs to this home before preparing.
-   Preparation rejects a symlinked `.tasks.toml` for an adapter, but the adapter resolves its own data path.
+   Preparation rejects a symlinked `.tasks.toml` when resolving a backlog adapter.
    Run `bin/fm-primary-start.sh prepare-fresh --home <absolute-home> --brief <id> --checkpoint <json-file>`.
    If the wake queue mutex disappears during inspection, preparation can refuse, and you can retry after the queue settles.
    If writing the snapshot fails, preparation declines to publish a new note or receipt.
    After preparation succeeds, keep the printed path to the note in `data/session-handoffs/` and finish the outgoing session normally.
+   You can copy the private note if you need a record elsewhere.
 2. From an operator terminal, use the [start command](#start) with the same `--brief <id>`.
    It launches a new Claude session without restoring a transcript.
    The bound lock owner receives the private note's path during full startup, including when startup runs manually.
@@ -98,6 +98,8 @@ Follow the [quota watch retirement procedure](backup-helm.md#arm) before enablin
    If the note becomes unavailable after lock acquisition, follow the durable records in the digest.
    The note captures in-flight work, open holds with their owners, workers and their recorded panes, open decision events and their source paths, and unacknowledged wakes.
    Persistent secondmate routes can appear even when idle, so check pending replies and the startup digest's secondmate inventory to identify active work.
+   The handoff reads the same operator-configured backlog as the home's own backlog tools, including any selected adapter ([backlog configuration](configuration.md#backlog-backend-taskstoml--configbacklog-backend)).
+   The adapter resolves its own data path.
    For non-captain holds, the note uses the recorded category and reason, and the category alone may leave the person responsible unclear.
    Decision headings can be empty, and the open-decision section can reference a status log with no open events.
    The checkpoint supplies the current brief state.
