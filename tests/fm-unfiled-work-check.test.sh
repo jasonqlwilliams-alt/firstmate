@@ -293,13 +293,14 @@ MD
 }
 
 test_path_matching_follows_volume_case_rules() {
-  local dir data
-  dir=$(make_case case-aliases)
+  local dir data alias_dir archive_root
+  dir=$(make_case 'case-aliases-Équipe')
+  alias_dir="${dir%/*}/case-aliases-équipe"
   data="$dir/home/data"
   mkdir "$data/Bundle" "$data/CaseID" "$data/SymlinkTarget" "$data/archive-filed"
   touch "$data/Report.md" "$data/Bare.md" "$data/Absolute.md" "$data/Default-Report.md" \
-    "$data/Exact.md" "$data/Already-Filed.md"
-  ln "$data/Exact.md" "$data/Unlinked.md"
+    "$data/Résumé.md" "$data/Already-Filed.md" "$data/Déjà.md"
+  ln "$data/Résumé.md" "$data/Unlinked.md"
   ln -s "$data/SymlinkTarget" "$data/MixedLink"
   mv "$data/done-archive.md" "$data/.archive-case"
   mv "$data/.archive-case" "$data/Done-Archive.md"
@@ -308,11 +309,14 @@ test_path_matching_follows_volume_case_rules() {
 - [ ] caseid - an ID with different case
 - [ ] path-aliases - [report](DATA/report.md) and DATA/bare.md.
   A descendant [of the bundle](DATA/bundle/missing.md) and [a symlink](DATA/mixedlink/report.md).
-  Also [a named hard link](DATA/exact.md) and data/Already-Filed.md.
+  Also [a named hard link](DATA/résum%C3%A9.md) and data/Already-Filed.md.
 MD
-  printf '  See <%s/HOME/DATA/absolute.md>.\n' "$dir" >> "$data/backlog.md"
+  printf '  See <%s/HOME/DATA/absolute.md>.\n' "$alias_dir" >> "$data/backlog.md"
+  printf '  See "%s/home/data/Déjà.md".\n' "$dir" >> "$data/backlog.md"
   printf '%s\n' '  See [the default archive report](DATA/default-report.md).' >> "$data/Done-Archive.md"
-  printf '[markdown]\narchive = "DATA/history.md"\n' > "$dir/home/.tasks.toml"
+  archive_root="$dir/home"
+  [ ! -d "$alias_dir" ] || archive_root="$alias_dir/HOME"
+  printf '[markdown]\narchive = "%s/DATA/history.md"\n' "$archive_root" > "$dir/home/.tasks.toml"
   printf '## Archived 2026-12-01\n- [x] archive-filed - archived\n' > "$data/History.md"
   stop_silently "$dir" "$NOW"
   stop_silently "$dir" "$DUE"
@@ -322,7 +326,7 @@ MD
   else
     assert_alerts "$dir" 12 data/CaseID data/SymlinkTarget data/Unlinked.md data/Report.md data/Bare.md \
       data/Bundle data/Absolute.md data/Default-Report.md data/History.md data/Done-Archive.md \
-      data/Exact.md data/archive-filed
+      'data/R\u00e9sum\u00e9.md' data/archive-filed
     pass "case-sensitive paths and IDs retain their distinct spellings"
   fi
 }

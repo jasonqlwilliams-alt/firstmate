@@ -1,8 +1,9 @@
 use strict;
 use warnings;
+use feature 'fc';
 
 use Digest::SHA qw(sha256_hex);
-use Encode qw(decode FB_CROAK LEAVE_SRC);
+use Encode qw(decode encode FB_CROAK LEAVE_SRC);
 use Errno qw(ENOENT);
 use Fcntl qw(O_APPEND O_CREAT O_NOFOLLOW O_NONBLOCK O_RDONLY O_RDWR SEEK_END);
 use File::Basename qw(basename dirname);
@@ -10,6 +11,7 @@ use File::Temp qw(tempfile);
 use FindBin qw($Bin);
 use JSON::PP ();
 use POSIX qw(strftime tzset);
+use Unicode::Normalize qw(NFC NFD);
 
 my ($mode, $state, $now, @owner) = @ARGV;
 my ($root, $backend, $backlog_bound);
@@ -30,6 +32,12 @@ my %system_entry = map { $_ => 1 } qw(
 
 sub utf8_text {
     return decode('UTF-8', $_[0], FB_CROAK | LEAVE_SRC);
+}
+
+sub path_case_key {
+    my ($bytes) = @_;
+    my $text = eval { utf8_text($bytes) };
+    return defined($text) ? NFC(fc(NFD($text))) : "\0$bytes";
 }
 
 sub read_text {
@@ -59,15 +67,19 @@ sub on_disk_component {
     return if -l _;
     if (!exists($directory_names{$directory})) {
         opendir(my $dir, $directory) or return $part;
-        $directory_names{$directory} = { map { $_ => 1 } grep { $_ ne '.' && $_ ne '..' } readdir($dir) };
+        my %names;
+        for my $name (readdir($dir)) {
+            next if $name eq '.' || $name eq '..';
+            $names{path_case_key($name)}{$name} = 1;
+        }
+        $directory_names{$directory} = \%names;
     }
-    my $names = $directory_names{$directory};
+    my $names = $directory_names{$directory}{path_case_key($part)} // {};
     return $part if $names->{$part};
     my @aliases;
     for my $name (keys %$names) {
         my @actual = lstat("$directory/$name");
         next unless @actual && !-l _ && $actual[0] == $requested[0] && $actual[1] == $requested[1];
-        return $name if lc($name) eq lc($part);
         push @aliases, $name;
     }
     return $aliases[0] if @aliases == 1;
@@ -76,14 +88,19 @@ sub on_disk_component {
 
 sub home_local_path {
     my ($path) = @_;
-    my ($prefix) = $path =~ m{\A(\Q$home\E)/}i;
-    return unless defined $prefix;
-    if ($prefix ne $home) {
-        my @aliases = split m{/}, substr($prefix, 1);
+    my $suffix;
+    if (index($path, "$home/") == 0) {
+        $suffix = substr($path, length($home) + 1);
+    } else {
+        my @home_parts = split m{/}, substr($home, 1);
+        my ($leading, @aliases) = split m{/}, $path, @home_parts + 2;
+        return unless defined($leading) && $leading eq '' && @aliases == @home_parts + 1;
+        $suffix = pop @aliases;
         my $parent = '';
-        for my $part (split m{/}, substr($home, 1)) {
+        for my $part (@home_parts) {
             my $alias = shift @aliases;
             if ($alias ne $part) {
+                return unless path_case_key($alias) eq path_case_key($part);
                 my @requested = lstat("$parent/$alias");
                 return unless @requested && -d _;
                 my @actual = lstat("$parent/$part");
@@ -93,7 +110,7 @@ sub home_local_path {
         }
     }
     my $resolved = $home;
-    for my $part (split m{/+}, substr($path, length($prefix) + 1)) {
+    for my $part (split m{/+}, $suffix) {
         next if $part eq '';
         return if -e $resolved && !-d $resolved;
         if ($part eq '..') {
@@ -214,9 +231,10 @@ sub eligible_entries {
 }
 
 sub reference_paths {
-    my ($text) = @_;
-    my $prefix = join('|', map { quotemeta($_) } (basename($data), $data));
-    my $start = qr{(?:\./)?(?:$prefix)/}i;
+    my $text = utf8_text($_[0]);
+    my @prefixes = grep { defined } map { eval { utf8_text($_) } } (basename($data), $data);
+    my $prefix = join('|', map { quotemeta($_) } @prefixes);
+    my $start = @prefixes ? qr{(?:\./)?(?:$prefix)/}iu : qr{(?!)};
     my $escape = qr/\\([[:punct:]])/a;
     my $backslash = qr/(?>$escape|\\)/;
     my (%references, %parents);
@@ -243,17 +261,16 @@ sub reference_paths {
               | $backslash | (?&balanced)
           )++)
           (?(<emphasis>)\k<emphasis>(?![\w*_]))
-    }gx) {
+    }gxa) {
         next if defined $+{external};
         my $bare = defined $+{bare};
-        my $path = $+{link} // $+{link_angle};
-        if (defined $path) {
+        my $link = $+{link} // $+{link_angle};
+        my $path = encode('UTF-8', $link // $+{code} // $+{angle} // $+{double} // $+{single} // $+{bare});
+        if (defined $link) {
             $path =~ s/$escape/$1/g;
             next if $path =~ m{\A(?:[A-Za-z][A-Za-z0-9+.-]*:|//)};
             $path =~ s/[?#].*\z//;
             $path =~ s/%([0-9A-Fa-f]{2})/chr(hex($1))/ge;
-        } else {
-            $path = $+{code} // $+{angle} // $+{double} // $+{single} // $+{bare};
         }
         my $resolved;
         while (1) {

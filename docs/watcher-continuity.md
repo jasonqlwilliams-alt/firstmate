@@ -95,7 +95,7 @@ The [watcher-gap regression](../tests/fm-turn-gap-check.test.sh) covers both ale
 [`fm-unfiled-work-check.sh`](../bin/fm-unfiled-work-check.sh) runs at the Claude primary's `Stop` hook under the same primary-home and session-owner gates as the watcher-gap alert.
 The check considers top-level directories, including empty directories, and Markdown files in `data/` whose paths are valid UTF-8.
 An entry counts as filed when a task row in the active backlog or either archive has its exact ID or references its path in the title or body.
-Path references and archive settings use the on-disk spelling when the volume resolves a case alias.
+Path references and archive settings use the on-disk spelling when the volume resolves a UTF-8 case alias.
 The directory name or standalone Markdown filename stem supplies the ID.
 A reference beneath a directory also files that directory.
 The check strips trailing slashes from path references and archive settings before resolving them, including when they name regular files.
