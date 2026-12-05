@@ -259,7 +259,8 @@ These properties must hold:
 - If the daemon observes submission but cannot rename the staged remainder into place before shutdown, restart can submit the original batch again and return catch-up can report it as pending.
   If the prepared remainder cannot replace the buffer, the same write failure can suppress the wedge alarm until replacement succeeds.
   Return catch-up can clear its gate after publishing evidence even if artifact removal fails. Any delivery artifacts left behind can appear in later catch-up.
-- Wedge detection is bounded-latency, not lossy.
+- Wedge detection runs on a bounded cadence while the supervisor binding matches. A mismatch keeps the digest buffered and delays the alarm.
+- If the tmux server is replaced after Enter, readback from a reused pane ID can be mistaken for confirmation and retire the digest.
 - Declared external waits are rechecked on a separate, bounded, condition-aware cadence rather than being mislabeled as wedges; items held for the captain are not rechecked while the posture record exists.
 - The catch-all scan backs up the keyword classifier.
 - The daemon preserves a single-instance portable lock, crash-loop backoff,

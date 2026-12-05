@@ -571,12 +571,16 @@ case "$1 $2" in
   'pane send-keys')
     [ "$4" = enter ] || exit 42
     [ "$(cat "$FM_HELM_TEST_IO.composer")" != /exit ] || rm -f -- "$FM_HELM_TEST_LOCK"
+    : > "$FM_HELM_TEST_IO.composer"
     touch "$FM_HELM_TEST_IO.working" ;;
   'agent get')
     status=idle
     if [ -f "$FM_HELM_TEST_IO.working" ]; then
       status=working
       rm -f -- "$FM_HELM_TEST_IO.working"
+    elif [ -n "${FM_HELM_TEST_WITHHOLD:-}" ] &&
+      [ "$(cat "$FM_HELM_TEST_IO.composer" 2>/dev/null || true)" = "$FM_HELM_TEST_WITHHOLD" ]; then
+      sleep 30
     fi
     printf '{"result":{"agent":{"agent_status":"%s"}}}\n' "$status" ;;
   *) exit 42 ;;
@@ -610,6 +614,26 @@ SH
       wait "$startup_holder" 2>/dev/null || true
       trap 'kill "$holder" 2>/dev/null || true; wait "$holder" 2>/dev/null || true' EXIT
     fi
+    for slash in /stow /exit; do
+      : > "$FM_HELM_TEST_IO"
+      : > "$FM_HELM_TEST_IO.composer"
+      if out=$(FM_HELM_TEST_WITHHOLD="$slash" helm handover --workspace "$home" \
+        --backend herdr --target helm-fixture:w7:p2 --harness pi 2>&1); then
+        fail "handover continued after Enter was withheld for $slash"
+      fi
+      assert_contains "$out" "Enter was withheld after typing $slash into the Claude helm" "handover hid the $slash draft"
+      [ "$(cat "$FM_HELM_TEST_IO.composer")" = "$slash" ] || fail "handover changed the unsubmitted $slash draft"
+      [ "$(cat "$FM_HELM_TEST_LOCK")" = "$holder" ] || fail "withheld $slash changed the live lock"
+      writes=$(awk '/^pane send-(text|keys) / {print $4}' "$FM_HELM_TEST_IO")
+      case "$slash" in
+        /stow) expected=/stow ;;
+        /exit) expected=$'/stow\nenter\n/exit' ;;
+      esac
+      [ "$writes" = "$expected" ] || fail "unexpected writes after the $slash status timeout: $writes"
+    done
+    pass 'Herdr handover reports withheld Enter and stops on either slash command'
+    : > "$FM_HELM_TEST_IO"
+    : > "$FM_HELM_TEST_IO.composer"
     out=$(helm arm --workspace "$home" --interval 0.1 --stable 1 --action-timeout 30) ||
       fail "could not arm the fixture: $out"
     assert_contains "$out" "target: helm-fixture:w7:p2" "arm did not select the supervisor pane"

@@ -541,7 +541,11 @@ helm_send_slash() {
     return $?
   fi
   verdict=$(fm_backend_send_text_submit "$HELM_BACKEND" "$HELM_TARGET" "$text" 4 0.8 0.8 '' explicit) || return 1
-  [ "$verdict" = empty ]
+  case "$verdict" in
+    empty) return 0 ;;
+    enter-withheld) die "Enter was withheld after typing $text into the Claude helm. Inspect the composer before retrying." ;;
+    *) return 1 ;;
+  esac
 }
 
 helm_launch() {
