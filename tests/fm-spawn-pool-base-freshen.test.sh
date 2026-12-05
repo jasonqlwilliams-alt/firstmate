@@ -263,9 +263,7 @@ test_originless_pool_launches_without_a_freshness_fetch() {
   [ "$(git -C "$POOL_DIR" rev-parse HEAD)" = "$before" ] \
     || fail "spawn moved HEAD on an origin-less pooled worktree that had nothing to refresh against"
   if [ "${FM_TEST_EVIDENCE:-0}" = 1 ]; then
-    {
-      printf '# observed origin-less launch: %s\n' "$(printf '%s\n' "$out" | tail -n 1)"
-    } | fm_evidence_redact
+    printf '# observed origin-less launch: %s\n' "$(printf '%s\n' "$out" | tail -n 1)" | fm_evidence_redact
   fi
   pass "an origin-less pooled worktree launches as-is, skipping the freshness gate"
 }
@@ -387,9 +385,7 @@ test_unreachable_origin_refuses_stale_pool_base() {
   after=$(git -C "$POOL_DIR" rev-parse HEAD)
   [ "$after" = "$before" ] || fail "spawn changed the pooled worktree after origin became unreachable"
   if [ "${FM_TEST_EVIDENCE:-0}" = 1 ]; then
-    {
-      printf '# observed unreachable-origin refusal: %s\n' "$(printf '%s\n' "$out" | tail -n 1)"
-    } | fm_evidence_redact
+    printf '# observed unreachable-origin refusal: %s\n' "$(printf '%s\n' "$out" | tail -n 1)" | fm_evidence_redact
   fi
   pass "an unreachable origin refuses a potentially stale pooled worktree"
 }
@@ -413,9 +409,7 @@ test_direct_pr_and_scout_refresh_before_launch() {
     assert_grep 'must survive a newly spawned branch' "$POOL_DIR/advanced-main.txt" \
       "$contract spawn omitted advanced-main content"
     if [ "${FM_TEST_EVIDENCE:-0}" = 1 ]; then
-      {
-        printf '# observed %s spawn: %s\n' "$contract" "$(printf '%s\n' "$out" | tail -n 1)"
-      } | fm_evidence_redact
+      printf '# observed %s spawn: %s\n' "$contract" "$(printf '%s\n' "$out" | tail -n 1)" | fm_evidence_redact
     fi
   done
   pass "direct-PR ships and scouts both refresh stale pooled worktrees before launch"
@@ -438,10 +432,8 @@ test_dirty_pool_refuses_without_discarding_work() {
   assert_grep 'keep this local work' "$POOL_DIR/uncommitted.txt" \
     "spawn discarded uncommitted work while refusing the pool"
   if [ "${FM_TEST_EVIDENCE:-0}" = 1 ]; then
-    {
-      printf '# observed dirty refusal: %s; preserved=%s\n' \
-        "$(printf '%s\n' "$out" | tail -n 1)" "$(cat "$POOL_DIR/uncommitted.txt")"
-    } | fm_evidence_redact
+    printf '# observed dirty refusal: %s; preserved=%s\n' \
+      "$(printf '%s\n' "$out" | tail -n 1)" "$(cat "$POOL_DIR/uncommitted.txt")" | fm_evidence_redact
   fi
   pass "a dirty pooled worktree is refused without discarding its local work"
 }
@@ -462,9 +454,7 @@ test_unresolved_remote_default_refuses_pool() {
   [ "$(git -C "$POOL_DIR" rev-parse HEAD)" = "$before" ] \
     || fail "spawn moved HEAD after failing to resolve the remote default branch"
   if [ "${FM_TEST_EVIDENCE:-0}" = 1 ]; then
-    {
-      printf '# observed unresolved-default refusal: %s\n' "$(printf '%s\n' "$out" | tail -n 1)"
-    } | fm_evidence_redact
+    printf '# observed unresolved-default refusal: %s\n' "$(printf '%s\n' "$out" | tail -n 1)" | fm_evidence_redact
   fi
   pass "an unresolved remote default branch refuses the pooled worktree"
 }
@@ -576,9 +566,7 @@ test_stale_submodule_pin_explains_itself() {
   [ "$(git -C "$POOL_DIR/ui" rev-parse HEAD)" = "$before_sub" ] \
     || fail "spawn converged the submodule; this gate must never touch the slot"
   if [ "${FM_TEST_EVIDENCE:-0}" = 1 ]; then
-    {
-      printf '# observed stale-pin refusal: %s\n' "$(printf '%s\n' "$out" | grep 'submodule' | head -n 1)"
-    } | fm_evidence_redact
+    printf '# observed stale-pin refusal: %s\n' "$(printf '%s\n' "$out" | grep 'submodule' | head -n 1)" | fm_evidence_redact
   fi
   pass "an origin-less pool with a stale submodule pin refuses while naming both pins and no remedy"
 }
