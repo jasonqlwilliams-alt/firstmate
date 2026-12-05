@@ -2468,8 +2468,9 @@ SH
 }
 
 test_config_reread_stops_after_failed_generation() {
-  local w fakebin state_real old new report log out status
+  local w fakebin state_real old new report real_mv rejected out status inbox
   w=$(new_world config-reread-order)
+  add_sm_worktree "$w" sm HEAD
   mkdir -p "$w/sm/state"
   state_real=$(cd "$w/sm/state" && pwd -P)
   old="$state_real/.fm-inherited-config-reread.0000-fail"
@@ -2482,23 +2483,33 @@ test_config_reread_stops_after_failed_generation() {
   fm_config_reread_mark_pending "$new" "$new.pending" \
     || fail "could not mark newer generation pending"
   fakebin=$(make_fake_toolchain "$w")
-  mv "$fakebin/tmux" "$fakebin/tmux.real"
-  cat > "$fakebin/tmux" <<SH
+  real_mv=$(command -v mv)
+  rejected="$w/older-inbox-publish-rejected"
+  cat > "$fakebin/mv" <<SH
 #!/usr/bin/env bash
-if fm_fake_tmux_send_args "\$@"; then exit 1; fi
-exec "$fakebin/tmux.real" "\$@"
+case "\${2:-}" in
+  */sm.inbox/*.msg)
+    if grep -Fq -- $(printf '%q' "CONFIG_REREAD: $old") "\$1"; then
+      : > $(printf '%q' "$rejected")
+      exit 1
+    fi
+    ;;
+esac
+exec "$real_mv" "\$@"
 SH
-  chmod +x "$fakebin/tmux"
+  chmod +x "$fakebin/mv"
   report="$w/empty-reread.report"
   : > "$report"
-  log="$w/config-reread-order.tmux.log"
   out=$(PATH="$fakebin:$BASE_PATH" FM_HOME="$w/home" FM_ROOT_OVERRIDE="$ROOT" \
-    FM_SEND_SETTLE=0 FM_FAKE_TMUX_LOG="$log" \
+    FM_SEND_SETTLE=0 \
     fm_config_send_reread_nudge sm "$w/sm" "$report" 2>&1); status=$?
-  expect_code 1 "$status" "an older failed generation should remain diagnostic"
+  expect_code 1 "$status" "an older failed generation should remain diagnostic: $out"
   assert_contains "$out" "CONFIG_REREAD: secondmate sm: send failed" \
     "older generation failure diagnostic missing"
-  assert_not_contains "$(cat "$log" 2>/dev/null || true)" ".0001-new" \
+  assert_present "$rejected" "the older generation did not fail at inbox publication"
+  inbox=$(inbox_stream "$w/home/state" sm)
+  assert_not_contains "$inbox" "CONFIG_REREAD: $old" "the failed older generation reached the inbox"
+  assert_not_contains "$inbox" "CONFIG_REREAD: $new" \
     "newer generation was delivered after an older failure"
   assert_present "$old.pending" "older failed generation lost its retry marker"
   assert_present "$new.pending" "newer generation was sent after an older failure"

@@ -90,10 +90,10 @@ When relaunch recreates a missing endpoint, it uses the new window ID for worktr
 
 ### Aborted replacement cleanup
 
-When abort cleanup closes a window from fresh startup, tmux checks its creation-time server, session, and window identities along with the recorded names in the same command that closes the window.
+When abort cleanup closes a window from fresh startup, tmux checks its creation-time server, session, and window identities, the recorded names, and the bound pane's membership in the window in the same command that closes it.
 An aborted relaunch uses the native window ID and the recorded session and window names in its close guard.
 A mismatch leaves the window open.
-The [private-server regression](../tests/fm-tmux-exact-target.test.sh) covers a renamed window and ID reuse after a server restart.
+The [private-server regression](../tests/fm-tmux-exact-target.test.sh) covers a moved pane, a renamed window, and ID reuse after a server restart.
 
 ### Agent liveness probe
 

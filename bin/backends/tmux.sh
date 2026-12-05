@@ -229,7 +229,7 @@ fm_backend_tmux_kill() {  # <recorded-or-bound-target>
 # recorded names still match. Relaunch retains its native window-ID guard.
 # A zero status does not prove the window closed.
 fm_backend_tmux_kill_created() (  # <session:window> <creation-binding-or-window-id>
-  local target=${1:-} id=${2:-} session window condition context identity=''
+  local target=${1:-} id=${2:-} session window condition context pane identity=''
   case "$target" in
     :*|*:|*:*:*) return 1 ;;
     *:*) session=${target%%:*}; window=${target#*:} ;;
@@ -238,6 +238,7 @@ fm_backend_tmux_kill_created() (  # <session:window> <creation-binding-or-window
   if [[ "$id" =~ $FM_TMUX_PANE_PATTERN ]]; then
     context="${BASH_REMATCH[3]}:${BASH_REMATCH[4]}"
     identity="${BASH_REMATCH[1]}:${BASH_REMATCH[2]}:$context"
+    pane=${BASH_REMATCH[5]}
   elif [[ "$id" =~ ^@[0-9]+$ ]]; then
     context=$id
   else
@@ -247,7 +248,7 @@ fm_backend_tmux_kill_created() (  # <session:window> <creation-binding-or-window
   # shellcheck source=bin/fm-timeout-lib.sh
   . "$FM_BACKEND_LIB_DIR/fm-timeout-lib.sh" || return 1
   if [ -n "$identity" ]; then
-    condition="#{&&:#{==:#{pid}:#{start_time}:#{session_id}:#{window_id},$identity},$condition}"
+    condition="#{&&:$(fm_tmux_pane_binding_matches "$identity" "$pane"),$condition}"
     fm_run_timed --kill 5 tmux if-shell -F -t "$context" "$condition" "kill-window -t '$context'" 2>/dev/null
   else
     condition="#{&&:#{==:#{window_id},$id},$condition}"

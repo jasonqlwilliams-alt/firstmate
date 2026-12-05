@@ -161,6 +161,10 @@ fm_tmux_guarded_command() {  # <context> <condition> <command> [args...]
   tmux if-shell -F -t "$context" "$condition" "${command# }" 'show-options -s firstmate-tmux-binding-lost'
 }
 
+fm_tmux_pane_binding_matches() {  # <server-and-window-identity> <pane-id>
+  printf '#{&&:#{==:#{pid}:#{start_time}:#{session_id}:#{window_id},%s},#{==:#{P:#{?#{==:#{pane_id},%s},1,}},1}}' "$1" "$2"
+}
+
 fm_tmux_pane_command() {  # <bound-or-native-target> <command> [args...]
   local target=$1 verb=$2 context identity pane
   shift 2
@@ -177,8 +181,7 @@ fm_tmux_pane_command() {  # <bound-or-native-target> <command> [args...]
     fi
     # tmux can resolve a pane ID independently of the requested window.
     # Check membership in the window's pane list before targeting that ID.
-    fm_tmux_guarded_command "$context" \
-      "#{&&:#{==:#{pid}:#{start_time}:#{session_id}:#{window_id},$identity},#{==:#{P:#{?#{==:#{pane_id},$pane},1,}},1}}" \
+    fm_tmux_guarded_command "$context" "$(fm_tmux_pane_binding_matches "$identity" "$pane")" \
       "$verb" -t "$pane" "$@"
   else
     tmux "$verb" -t "$target" "$@"
@@ -391,11 +394,8 @@ fm_tmux_submit_busy_state() {  # <target> [explicit]
 # fm_tmux_submit_enter_core caller, or a pane already busy before typing), an
 # `unknown` readback supplies no acknowledgement. Busy conversion without
 # the transition evidence could mark an undelivered message delivered.
-fm_tmux_submit_enter_core() {  # <target> <retries> <enter-sleep> [baseline-idle] [explicit]
+fm_tmux_submit_enter_core() {  # <bound-or-native-target> <retries> <enter-sleep> [baseline-idle] [explicit]
   local target=$1 retries=$2 sleep_s=$3 baseline_idle=${4:-} mode=${5:-} i=0 j state enter_sent=0
-  if [ "$FM_TMUX_RELAUNCH_ROUTING" = 0 ]; then
-    target=$(fm_tmux_exact_target "$target" "$mode") || { printf 'unknown'; return 0; }
-  fi
   while :; do
     fm_composer_submit_check_input "$target" pending "$enter_sent" || return 0
     if fm_tmux_pane_command "$target" send-keys Enter 2>/dev/null; then

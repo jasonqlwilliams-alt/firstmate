@@ -476,7 +476,7 @@ move_destination=$(input_window "$fmla_id" fm-move-destination MOVE-DESTINATION)
 wait_for_marker "$move_source" MOVE-SOURCE
 wait_for_marker "$move_destination" MOVE-DESTINATION
 move_binding=$(fm_tmux_exact_target fmla:fm-move-source) || fail "could not bind move source"
-tmux split-window -d -t "$move_source" -- sh -c "$input_loop" sh MOVE-SIBLING ||
+move_sibling=$(tmux split-window -dP -F '#{pane_id}' -t "$move_source" -- sh -c "$input_loop" sh MOVE-SIBLING) ||
   fail "could not create a sibling in the source window"
 tmux select-pane -t "$move_source" || fail "could not make the moving pane active"
 (
@@ -498,6 +498,12 @@ probe_input "$move_source" moved-pane-probe
 probe_input "$move_destination" destination-pane-probe
 fm_backend_target_exists tmux fmla:fm-move-source || fail "stale cleanup closed the source window"
 pass "a binding cannot access a pane moved to another window"
+
+fm_backend_tmux_kill_created fmla:fm-move-source "$move_binding" || true
+probe_input "$move_sibling" abort-source-split-probe
+probe_input "$move_source" abort-moved-pane-probe
+probe_input "$move_destination" abort-destination-probe
+pass "fresh abort cleanup leaves both windows open after the bound pane moves"
 
 tmux new-session -d -s firstmate-lab -n fm-detached -c "$LAB/neighbour" \
   || fail "could not create the prefix-named session"
