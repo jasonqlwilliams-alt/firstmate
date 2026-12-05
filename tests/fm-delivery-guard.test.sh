@@ -112,7 +112,22 @@ if [ "${1:-}" = api ]; then
     done
     printf 'wrapper API: %s\n' "$*"
     printf 'wrapper GH_REPO=%s\n' "${GH_REPO-<unset>}"
+    [ "${CLICOLOR_FORCE:-}" != 1 ] || printf 'wrapper forced color enabled\n'
     case " $* " in *' --input - '*|*' --input=- '*) cat ;; esac
+    if [ -n "${FAKE_GH_READ_PAYLOAD:-}" ]; then
+      while [ "$#" -gt 0 ]; do
+        case "$1" in
+          --field) shift; field=$1 ;;
+          --field=*) field=${1#*=} ;;
+          *) shift; continue ;;
+        esac
+        case "$field" in
+          *=@-) exit 2 ;;
+          *=@*) cat -- "${field#*=@}" || exit $? ;;
+        esac
+        shift
+      done
+    fi
     exit 0
   fi
   if [ "${2:-}" != /user ]; then
@@ -157,6 +172,7 @@ if [ "${1:-}" = api ]; then
   response=${FAKE_GH_USER_RESPONSE:-$(jq -nc --arg login "$account" '{login: $login, id: 42}')}
   [ "${3:-}" = --jq ] || exit 2
   projected=$(jq -c "$4" <<< "$response") || exit $?
+  [ "${CLICOLOR_FORCE:-}" != 1 ] || printf '\033[32m'
   jq -r 'if type == "object" then to_entries[] | "\(.key): \(.value)" else . end' <<< "$projected"
   exit $?
 fi
@@ -712,6 +728,7 @@ if [ "${1:-}:${2:-}" = pr:view ]; then
     fi
     printf '%s\n' "$*" >> "$FAKE_GH_PR_LOOKUPS"
   fi
+  [ "${CLICOLOR_FORCE:-}" != 1 ] || printf '\033[32m'
   jq -nc --arg head "$head" --argjson number "$number" \
     '{url:("https://github.com/captain/widgets/pull/" + ($number | tostring)),number:$number,headRepository:{nameWithOwner:$head}}'
   exit 0
@@ -726,6 +743,7 @@ fi
 if [ "${1:-}:${2:-}:${3:-}:${4:-}" = api:--method:GET:repos/captain/widgets/pulls/7 ]; then
   [ -z "${FAKE_GH_SWITCH_ACCOUNT:-}" ] || touch "$FAKE_GH_SWITCH_ACCOUNT"
   [ -z "${FAKE_GH_SWITCH_TRANSPORT:-}" ] || touch "$FAKE_GH_SWITCH_TRANSPORT"
+  [ "${CLICOLOR_FORCE:-}" != 1 ] || printf '\033[32m'
   printf '%s\n' "${FAKE_GH_HEAD_REPO:-}"
   exit 0
 fi
@@ -1011,7 +1029,7 @@ SH
   expect_code 0 "$rc" "current wrapper piped input should remain a read: $out"
   assert_contains "$out" 'wrapper API: api /repos/upstream/widgets --input=- --full --jq .name' "the methodless read changed delegates or arguments"
   assert_contains "$out" 'current wrapper read body' "the wrapper read lost its stdin"
-  for method in '-X GET' '-X=GET'; do
+  for method in '-X GET' '-X=GET' '-XGET'; do
     read -r -a method_args <<< "$method"
     : > "$filter_log"
     out=$(printf '%s\n' 'filtered read input' | PATH="$fixture_path" FAKE_GH_MODERN=1 \
@@ -1060,12 +1078,13 @@ SH
   assert_contains "$out" "$expected" "an explicit GET changed methods"
   assert_contains "$out" 'read input' "the native GET lost its piped input"
   [ ! -e "$GH_ACCOUNT_LOG" ] || fail "piped GET reached write authorization"
-  out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_MODERN=1 AXI_DEBUG=1 env -u GH_REPO \
-    "$GH_AXI_SHIM" api -X PATCH /repos/captain/widgets/pulls/7 --raw-field title=safe 2>&1); rc=$?
+  out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_MODERN=1 AXI_DEBUG=1 CLICOLOR_FORCE=1 env -u GH_REPO \
+    "$GH_AXI_SHIM" api -XPATCH /repos/captain/widgets/pulls/7 --raw-field title=safe 2>&1); rc=$?
   expect_code 0 "$rc" "the current wrapper should authorize a repository write: $out"
   assert_contains "$out" 'repository=github.com/captain/widgets account=captain' "the structured login did not reach policy authorization"
   assert_contains "$out" '[axi-debug] gh api /user --jq' "the fixture did not emit diagnostics separately"
-  assert_contains "$out" 'wrapper API: api -X PATCH /repos/captain/widgets/pulls/7' "the write lost its wrapper output"
+  assert_contains "$out" 'wrapper API: api -X=PATCH /repos/captain/widgets/pulls/7' "the write lost its wrapper method or output"
+  assert_contains "$out" 'wrapper forced color enabled' "the delegate lost the caller's output settings"
   local -a modern_args
   for method in '-X PATCH' -X=PATCH -XPATCH; do
     read -r -a method_args <<< "$method"
@@ -1084,6 +1103,23 @@ SH
         assert_contains "$out" '{"body":"modern input"}' "the supported wrapper lost its input"
       fi
     done
+  done
+  local typed_stdin
+  for typed_stdin in '--field body=@-' '--field=body=@-'; do
+    read -r -a modern_args <<< "$typed_stdin"
+    out=$(printf '%s\n' 'Safe typed stdin' | PATH="$fixture_path" GH_HOST=github.com FAKE_GH_MODERN=1 \
+      FAKE_GH_READ_PAYLOAD=1 "$GH_AXI_SHIM" api -XPOST /repos/captain/widgets/pulls "${modern_args[@]}" 2>&1); rc=$?
+    expect_code 0 "$rc" "the wrapper should forward captured typed input for $typed_stdin: $out"
+    assert_contains "$out" 'wrapper API: api -X=POST' "typed stdin changed the delegate"
+    assert_contains "$out" 'Safe typed stdin' "the wrapper child lost the captured field bytes"
+  done
+  for typed_stdin in '--input -' '--field title=@-'; do
+    read -r -a modern_args <<< "$typed_stdin"
+    out=$(printf '%s\n' 'Safe typed stdin' | PATH="$fixture_path" GH_HOST=github.com FAKE_GH_MODERN=1 \
+      "$GH_AXI_SHIM" api -XPOST /repos/captain/widgets/pulls --field body=@- "${modern_args[@]}" 2>&1); rc=$?
+    expect_code 1 "$rc" "the wrapper should refuse multiple stdin consumers: $out"
+    assert_contains "$out" 'cannot preserve multiple GitHub API standard input consumers' "the guard did not refuse ambiguous stdin"
+    assert_not_contains "$out" 'wrapper API:' "ambiguous stdin reached the wrapper"
   done
   out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_VERSION=0.1.40 \
     "$GH_AXI_SHIM" api -X=PATCH /repos/captain/widgets/pulls/7 --field 'title={owner}/{repo}' 2>&1); rc=$?
@@ -1210,12 +1246,13 @@ SH
     expect_code 1 "$rc" "an encoded REST update must still check the head: $out"
     assert_contains "$out" 'without an approved head repository' "the REST update checked only the base"
     assert_not_contains "$out" 'delegated to' "an unapproved REST branch update reached the delegate"
-    out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_HEAD_REPO=captain/widgets "$shim" \
+    out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_HEAD_REPO=captain/widgets CLICOLOR_FORCE=1 "$shim" \
       api -XPUT /repos/captain/widgets/pulls/7/update-branch 2>&1); rc=$?
     expect_code 0 "$rc" "an authorized REST update should reach the delegate: $out"
     assert_contains "$out" 'arg=/repos/captain/widgets/pulls/7/update-branch' "the approved REST update was not delegated"
   done
-  out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_HEAD_REPO=captain/widgets "$GH_AXI_SHIM" pr update-branch 7 2>&1); rc=$?
+  out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_HEAD_REPO=captain/widgets CLICOLOR_FORCE=1 \
+    "$GH_AXI_SHIM" pr update-branch 7 2>&1); rc=$?
   expect_code 0 "$rc" "a wrapper branch update with an approved head should succeed: $out"
   [ "$(cat "$GH_AXI_LOG")" = 'pr update-branch 7' ] || fail "the guard injected a repository selector into the wrapper update"
   git remote set-url origin "$approved_origin" || fail "could not select the approved implicit repository"
@@ -1304,7 +1341,7 @@ SH
   out=$(PATH="$fixture_path" GH_HOST=github.com env -u GH_REPO "$GH_AXI_SHIM" api -XPOST \
     /repos/captain/widgets/pulls --input "$safe_input" 2>&1); rc=$?
   expect_code 1 "$rc" "a native method alone should not enable regular-file fallback: $out"
-  assert_contains "$out" 'unknown flag -XPOST for gh-axi api' "a native method unexpectedly enabled regular-file input"
+  assert_contains "$out" 'unknown flag -X for gh-axi api' "a native method unexpectedly enabled regular-file input"
   out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_READ_PAYLOAD=1 FAKE_GH_REPLACE_INPUT="$safe_input" \
     "$GH_AXI_SHIM" api -XPOST /repos/captain/widgets/pulls "--input=$safe_input" 2>&1); rc=$?
   expect_code 0 "$rc" "exported GH_REPO should preserve regular input: $out"
@@ -1359,16 +1396,24 @@ SH
     done
   done
 
-  local metadata metadata_file="$home/pr-metadata" form
+  local metadata metadata_value encoded_metadata metadata_file="$home/pr-metadata" form
   local -a metadata_args field_args
-  printf '%s\n' 'private corr=metadata' > "$metadata_file"
   for method in POST PATCH; do
     case "$method" in
       POST) endpoint=/repos/captain/widgets/pulls ;;
       PATCH) endpoint=/repos/captain/widgets/pulls/7 ;;
     esac
     for metadata in title head base; do
-      printf '{"%s":"private \\u0063orr=metadata"}\n' "$metadata" > "$json_file"
+      if [ "$metadata" = title ]; then
+        metadata_value='private corr=metadata'
+        encoded_metadata='private \u0063orr=metadata'
+      else
+        [ "$metadata:$method" != head:PATCH ] || continue
+        metadata_value='topic/corr=metadata'
+        encoded_metadata='topic/\u0063orr=metadata'
+      fi
+      printf '%s' "$metadata_value" > "$metadata_file"
+      printf '{"%s":"%s"}\n' "$metadata" "$encoded_metadata" > "$json_file"
       metadata_args=(api -X "$method" "$endpoint")
       for source in "$json_file" -; do
         out=$(PATH="$fixture_path" GH_HOST=github.com "$GH_SHIM" "${metadata_args[@]}" --input "$source" < "$json_file" 2>&1); rc=$?
@@ -1378,8 +1423,8 @@ SH
       done
       for form in raw typed file stdin; do
         case "$form" in
-          raw) field_args=(--raw-field "$metadata=private corr=metadata") ;;
-          typed) field_args=(--field "$metadata=private corr=metadata") ;;
+          raw) field_args=(--raw-field "$metadata=$metadata_value") ;;
+          typed) field_args=(--field "$metadata=$metadata_value") ;;
           file) field_args=(--field "$metadata=@$metadata_file") ;;
           stdin) field_args=(--field "$metadata=@-") ;;
         esac
@@ -1391,6 +1436,11 @@ SH
       done
     done
   done
+  printf '%s\n' '{"head":"topic/\u0063orr=metadata"}' > "$json_file"
+  out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_MODERN=1 "$GH_AXI_SHIM" api -X PATCH \
+    /repos/captain/widgets/pulls/7 --raw-field 'head=topic/corr=metadata' --input "$json_file" 2>&1); rc=$?
+  expect_code 0 "$rc" "PR edits do not publish head metadata: $out"
+  assert_contains "$out" 'wrapper API:' "the guard refused metadata outside the edit contract"
   out=$(PATH="$fixture_path" GH_HOST=github.com FAKE_GH_MODERN=1 "$GH_AXI_SHIM" api -X POST \
     /repos/captain/widgets/issues --raw-field 'title=corr=fixture' 2>&1); rc=$?
   expect_code 0 "$rc" "the PR metadata check should leave unrelated title fields alone: $out"

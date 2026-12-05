@@ -253,6 +253,7 @@ Regular-file `--input` through the native fallback requires `GH_REPO`.
 For legacy `gh-axi` versions without `--input`, the guarded native fallback for piped repository calls sends GET unless a method is supplied.
 Reads with a `GH_BIN` override stay with the wrapper and use its own input support.
 Current `gh-axi` versions support piped `--input -` and default to GET for methodless requests.
+Guarded writes delegated to the wrapper accept a single standard-input source, either `--input -` or one typed field with `@-`.
 Streamed repository writes require a literal `repos/` endpoint prefix so the guard can identify repository input before resolving the destination.
 Their guarded `git` shim refuses `send-pack` and `--no-verify` hook bypasses.
 When no-mistakes starts validation with `git push --no-verify`, the shim strips the flag only from an armed checkout with the managed hook pinned and only for a direct push with no leading Git options, optional `-o` push options, the `no-mistakes` remote, and one branch refspec.
