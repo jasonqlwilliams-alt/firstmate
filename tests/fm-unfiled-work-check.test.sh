@@ -271,10 +271,13 @@ test_archive_fallback_and_backlog_relative_paths() {
     "$data/results(v2).md" "$data/plain-report(v2).md" "$data/comma,final.md" \
     "$data/report[draft].md" "$data/angle>report.md" "$data/bare[draft].md" "$data/nested([draft]).md"
   printf '[markdown]\npath = "records/wrong.md"\n' > "$dir/home/instance/.tasks.toml"
-  printf "[ markdown ]\narchive = 'records/unused.md'\narchive = 'records/relative-dir/../User History #1.md '\n" \
-    > "$dir/user-config.toml"
+  cat > "$dir/user-config.toml" <<'TOML'
+[ markdown ]
+archive = 'records/unused.md'
+archive = 'records/relative-dir/../User History \u0020 #1.md '
+TOML
   ln -s "$dir/user-config.toml" "$dir/.tasks-axi/config.toml"
-  printf '## Archived 2026-12-01\n- [x] old-task - archived\n' > "$data/User History #1.md "
+  printf '## Archived 2026-12-01\n- [x] old-task - archived\n' > "$data/"'User History \u0020 #1.md '
   cat > "$data/backlog.md" <<'MD'
 ## Queued
 - [ ] references - files [records/relative.md](records/relative.md) and [the report](records/encoded%20dir/report.md)
@@ -302,6 +305,30 @@ MD
     instance/records/report instance/records/unlinked instance/records/home-relative \
     instance/records/home-relative-quoted instance/records/home-relative-link
   pass "symlinked user config selects the archive and complete home-local paths file their work"
+}
+
+test_escaped_archive_settings_preserve_alerts() {
+  local dir scope config archive
+  for scope in project user; do
+    dir=$(make_case "escaped-archive-$scope")
+    archive="$dir/home/data/"'History "Notes"\📁.md'
+    mkdir "$dir/home/data/archived-report" "$dir/home/data/unfiled-report" "$dir/.tasks-axi"
+    if [ "$scope" = project ]; then
+      config="$dir/home/.tasks.toml"
+    else
+      config="$dir/.tasks-axi/config.toml"
+    fi
+    cat > "$config" <<'TOML'
+[markdown]
+archive = "data/History\u0020\"Notes\"\\\U0001F4C1.md"
+TOML
+    printf '## Archived 2026-12-01\n- [x] archived-report - filed earlier\n' > "$archive"
+    stop_silently "$dir" "$NOW"
+    assert_alerts "$dir" 0
+    stop_silently "$dir" "$DUE"
+    assert_alerts "$dir" 1 data/unfiled-report
+  done
+  pass "escaped project and user archive paths preserve overdue alerts"
 }
 
 test_path_matching_follows_volume_case_rules() {
@@ -465,10 +492,11 @@ test_fenced_examples_leave_alerts_enabled() {
   > ~~~
   See [the example](data/body-example.md).
   ~~~
-  > > ~~~markdown
-  > > > ~~~
-  > > See [the quoted example](data/backlog-quoted.md).
-  > > ~~~
+  - An example from a list
+      > > ~~~markdown
+      > > > ~~~
+      > > See [the quoted example](data/backlog-quoted.md).
+      > > ~~~
   See [a filed report](data/after-body.md).
 MD
   cat >> "$data/done-archive.md" <<'MD'
@@ -476,17 +504,17 @@ MD
 - [x] default-example - See data/default-path.md.
  ~~~
 - [x] archived-after-fence - An actual archived task
-  > ```
-  > See data/default-quoted.md.
+  1. > ```
+     > See data/default-quoted.md.
   See data/after-default.md.
 MD
   printf '[markdown]\narchive = "data/history.md"\n' > "$dir/home/.tasks.toml"
   cat > "$data/history.md" <<'MD'
 ## Archived 2026-12-01
 - [x] configured-filed - An actual archived task before an unclosed fence
-  >~~~
-  > See `data/configured-quoted.md`.
-  >~~~
+  > + ~~~
+  >   See `data/configured-quoted.md`.
+  >   ~~~
 ```
 - [x] configured-example - See `data/configured-path.md`.
 MD
@@ -1023,6 +1051,7 @@ test_overdue_alert_drops_one_eleusis_packet
 test_eleusis_packets_hide_private_artifact_names
 test_markdown_sources_and_exclusions
 test_archive_fallback_and_backlog_relative_paths
+test_escaped_archive_settings_preserve_alerts
 test_path_matching_follows_volume_case_rules
 test_configured_home_alias_resolves_filing_evidence sibling
 test_configured_home_alias_resolves_filing_evidence nested

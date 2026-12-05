@@ -137,13 +137,31 @@ sub archive_setting {
     my ($path, $follow) = @_;
     my $in_markdown = 0;
     my $archive;
+    my %escape = ('"' => '"', '\\' => '\\', b => "\b", t => "\t", n => "\n", f => "\f", r => "\r");
+    my $unicode_escape = qr/u([0-9a-fA-F]{4})|U([0-9a-fA-F]{8})/;
+    my $escape_code = qr/["\\btnfr]/;
     for my $line (split /\n/, read_text($path, 1, $follow)) {
         if ($line =~ /\A\s*\[/) {
             $in_markdown = $line =~ /\A\s*\[\s*markdown\s*\]\s*(?:#.*)?\z/;
         } elsif ($in_markdown && $line =~ /\A\s*archive\s*=\s*(.*)\z/) {
             my $value = $1;
-            die "Invalid archive setting\n" unless $value =~ /\A(?:"([^"]*)"|'([^']*)')\s*(?:#.*)?\z/;
-            $archive = defined($1) ? $1 : $2;
+            if ($value =~ /\A"((?:[^"\\]++|\\(?:$escape_code|$unicode_escape))*)"\s*(?:#.*)?\z/) {
+                $archive = $1;
+                $archive =~ s{\\(?:($escape_code)|$unicode_escape)}{
+                    if (defined $1) {
+                        $escape{$1};
+                    } else {
+                        my $scalar = hex($2 // $3);
+                        die "Invalid archive setting\n"
+                            if $scalar > 0x10ffff || ($scalar >= 0xd800 && $scalar <= 0xdfff);
+                        encode('UTF-8', chr($scalar), FB_CROAK);
+                    }
+                }eg;
+            } elsif ($value =~ /\A'([^']*)'\s*(?:#.*)?\z/) {
+                $archive = $1;
+            } else {
+                die "Invalid archive setting\n";
+            }
         }
     }
     return $archive;
@@ -167,6 +185,7 @@ sub markdown_rows {
     my $section = '';
     my $date = qr/\d{4}-\d{2}-\d{2}/;
     my $dependency = qr/blocked-by:[ \t]+$task_id/;
+    my $list_marker = qr/(?:[-+*]|[0-9]{1,9}[.)])(?=[ \t])/;
     my $metadata = qr/
           (?:repo|kind|hold):\ [^()]+
         | priority:\ [0-4]
@@ -178,17 +197,25 @@ sub markdown_rows {
         my $body_line = $in_row && $line =~ /\A  (.*)\z/ ? $1 : undef;
         my $block_line = $body_line // $line;
         my $quote_depth = 0;
-        $quote_depth++ while $block_line =~ s/\A {0,3}>[ \t]?//;
+        my $list_prefix = 0;
+        while ($block_line =~ s/\A[ \t]*(>|$list_marker)//) {
+            if ($1 eq '>') {
+                ++$quote_depth;
+            } else {
+                $list_prefix = 1;
+            }
+        }
+        $block_line =~ s/\A[ \t]+//;
         if (defined($fence) && ($quote_depth < $fence_quote_depth
                 || ($fence_in_body && !defined($body_line) && $line =~ /\S/))) {
             undef $fence;
         }
         if (defined $fence) {
-            undef $fence if $quote_depth == $fence_quote_depth
-                && $block_line =~ /\A {0,3}(`{3,}+|~{3,}+)[ \t]*\z/ && index($1, $fence) == 0;
+            undef $fence if $quote_depth == $fence_quote_depth && !$list_prefix
+                && $block_line =~ /\A(`{3,}+|~{3,}+)[ \t]*\z/ && index($1, $fence) == 0;
             next;
         }
-        if ($block_line =~ /\A {0,3}(?:(`{3,}+)[^`]*|(~{3,}+).*)\z/) {
+        if ($block_line =~ /\A(?:(`{3,}+)[^`]*|(~{3,}+).*)\z/) {
             $fence = $1 // $2;
             $fence_in_body = defined $body_line;
             $fence_quote_depth = $quote_depth;
