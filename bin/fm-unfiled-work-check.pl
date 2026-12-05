@@ -2,7 +2,6 @@ use strict;
 use warnings;
 use feature 'fc';
 
-use Digest::SHA qw(sha256_hex);
 use Encode qw(decode encode FB_CROAK LEAVE_SRC);
 use Errno qw(ENOENT);
 use Fcntl qw(O_APPEND O_CREAT O_NOFOLLOW O_NONBLOCK O_RDONLY O_RDWR SEEK_END);
@@ -252,7 +251,8 @@ sub reference_paths {
         | "(?<double>$start[^"\r\n]+)"
         | '(?<single>$start[^'\r\n]+)'
         | (?<external>(?<![\w.+-])(?:[A-Za-z][A-Za-z0-9+.-]*:)?//[^\s\x60<>"']+)
-        | (?<!(?u:[\w/%.-]))(?:(?<![\\*])(?<emphasis>\*{1,3}|_{1,3}))?
+        | (?:(?=\*)|(?<!(?u:[\w/%.-])))
+          (?:(?<![\\*])(?<emphasis>\*{1,3}|_{1,3}))?
           (?<bare>$start(?:
                 (?(<emphasis>)
                     (?:(?!\k<emphasis>(?![\w*_]))[^\s\x60<>()"\\])++
@@ -340,19 +340,31 @@ sub ascii_text {
     return $text;
 }
 
+sub random_packet_event {
+    open(my $random, '<:raw', '/dev/urandom') or return;
+    my $bytes = '';
+    while (length($bytes) < 12) {
+        my $read = sysread($random, my $chunk, 12 - length($bytes));
+        return unless $read;
+        $bytes .= $chunk;
+    }
+    return unpack('H*', $bytes);
+}
+
 sub prepare_packet {
-    my ($name, $first_seen, $pending) = @_;
+    my ($pending) = @_;
     my ($attempt, $alert_age) = @$pending;
-    return unless -d $packet_inbox;
+    my $event = $pending->[3] //= random_packet_event();
+    return unless defined($event) && -d $packet_inbox;
     my $label = ascii_text(basename($home));
     my $minutes = int($alert_age / 60);
-    my $event = substr(sha256_hex(join("\0", $home, $json->encode($name), $first_seen)), 0, 24);
     my $packet_id = "pkt-unfiled-work-$event";
     $packet_id .= "-$attempt" if $attempt;
     my $dest = "$packet_inbox/$packet_id.md";
     my $occupied = lstat($dest);
     $pending->[2] = 0 + $now unless $occupied;
-    my $created_at = $pending->[2] // ($first_seen + $alert_age);
+    my $created_at = $pending->[2];
+    return ($dest, undef, $occupied) unless defined $created_at;
     my $created = do {
         local $ENV{TZ} = 'America/Los_Angeles';
         tzset();
@@ -407,6 +419,7 @@ sub packet_matches {
 
 sub write_packet {
     my ($pending, $dest, $packet, $occupied) = @_;
+    return 'could not generate a packet ID' unless defined $pending->[3];
     return 'inbox directory is missing' unless defined $dest;
     my $error = 'packet name already exists';
     if (!$occupied && !lstat($dest)) {
@@ -420,9 +433,9 @@ sub write_packet {
         unlink($temp_path);
     }
     return $error unless lstat($dest);
-    return if packet_matches($dest, $packet);
+    return if defined($packet) && packet_matches($dest, $packet);
     ++$pending->[0];
-    splice(@$pending, 2);
+    $pending->[2] = undef;
     return $error // 'packet name already exists';
 }
 
@@ -516,7 +529,7 @@ sub publish {
         }
         $new{$name} = [$first_seen, $logged, $pending];
         if ($pending && $packet_configured) {
-            push @deliveries, [$name, prepare_packet($name, $first_seen, $pending)];
+            push @deliveries, [$name, prepare_packet($pending)];
         }
     }
     save_observations(\%new, \$saved) if @deliveries;

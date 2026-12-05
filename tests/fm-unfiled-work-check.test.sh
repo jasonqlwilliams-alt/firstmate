@@ -173,12 +173,13 @@ test_markdown_sources_and_exclusions() {
     done-open archived-example configured-example archived-open archived-flying archived-title-path \
     archived-body-path held-only archive-edge active-title active-hold-first active-hold-last \
     active-edge-first active-edge-last done-checklist archive-default-open _audit _flying _archived \
-    -dash underscore-edge emphasized-default emphasized-configured "literal*" unmatched-emphasis unicode-archive-dir; do
+    -dash underscore-edge emphasized-default emphasized-configured "literal*" unmatched-emphasis unicode-archive-dir \
+    adjacent-configured; do
     mkdir "$data/$id"
   done
   for name in captain captain-shared learnings memory-archive note-archive projects system-state charter \
     status-report-2026-12-04 standalone file-id helm-mate bold-reference italic_reference \
-    unicode-prefix unicode-punctuation unicode-configured; do
+    unicode-prefix unicode-punctuation unicode-configured adjacent-bold; do
     printf 'content\n' > "$data/$name.md"
   done
   ln -s "$data/indented" "$data/symlink"
@@ -209,11 +210,12 @@ test_markdown_sources_and_exclusions() {
 - [ ] dependency-example - deployment prep blocked-by: _prep - see data/underscore-edge/report.md
 - [ ] unicode-boundary - compare 旧data/unicode-prefix.md with the actual file —data/unicode-punctuation.md.
 - [ ] emphasized-references - see **data/bold-reference.md** and **data/literal\*/report.md**
+  参照**data/adjacent-bold.md**。
   Supporting record _data/italic_reference.md_ and unpaired marker data/unmatched-emphasis__.
 ## In flight
 - **_flying** - in flight
 MD
-  printf '%s\n' '  Archived body references to data/default-body/archive.txt and *data/emphasized-default/archive.txt*' \
+  printf '%s\n' '  Archived body references to data/default-body/archive.txt and 参照*data/emphasized-default/archive.txt*。' \
     '*  [ ]  archive-default-open  -  archived queued work' \
     '- [x] _archived - archived work' \
     '- [x] archived-annotation - past work blocked-by: rollout - see data/archive-edge/report.md' \
@@ -223,7 +225,7 @@ MD
   printf '[ markdown ]\narchive = ""\narchive = "data/Done #1.md " # historical rows\n' > "$dir/home/.tasks.toml"
   printf '%s\n' '## Archived 2026-12-01' '*  [X]  cfg-archive  -  filed earlier' \
     '  Archive body references to data/custom-body and __data/emphasized-configured/archive.txt__' \
-    '  An unrelated path is édata/unicode-configured.md.' '## Notes' \
+    '  An unrelated path is édata/unicode-configured.md. 参照***data/adjacent-configured/report.md***。' '## Notes' \
     '- [x] configured-example - example' > "$data/Done #1.md "
   cat > "$dir/home/prunable.md" <<'MD'
 ## In flight
@@ -679,7 +681,8 @@ COPY
   chmod +x "$dir/fakebin/cp"
   stop_silently "$dir" "$NOW"
   assert_equals 0 "$(packet_count "$inbox")" "a first observation must not drop a packet"
-  jq 'map_values(.[0:2])' "$ledger" > "$dir/before-publication" || fail "could not prepare a legacy observation ledger"
+  jq 'map_values(.[0:2])' "$ledger" > "$dir/legacy-ledger" || fail "could not prepare a legacy observation ledger"
+  mv "$dir/legacy-ledger" "$ledger"
   stop_silently "$dir" "$DUE"
   assert_alerts "$dir" 1 data/absorbed-scout
   assert_equals 1 "$(packet_count "$inbox")" "one overdue entry must drop exactly one packet"
@@ -688,7 +691,7 @@ COPY
   assert_equals copy "$(cat "$dir/home/packet-copies")" "the packet must be published using cp -n"
   assert_equals "" "$(find "$dir/home/state" -maxdepth 1 -name '.fm-unfiled-work.*')" "the staging file must be removed"
 
-  cp -p "$dir/before-publication" "$ledger"
+  cp -p "$dir/home/before-packet-copy" "$ledger"
   stop_silently "$dir" "$((DUE + 60))"
   assert_equals 1 "$(packet_count "$inbox")" "a replay must recognize the existing packet"
   assert_eleusis_packet "$packet" 30
@@ -795,6 +798,17 @@ test_eleusis_packets_hide_private_artifact_names() {
         fail "a serialized packet includes the private entry name $name"
       fi
     done
+  done
+  mv "$inbox" "$dir/first-packets"
+  mkdir "$inbox"
+  mv "$dir/home/state/.unfiled-work-seen" "$dir/first-observations"
+  mv "$dir/home/state/turn-gap.log" "$dir/first-stop-log"
+  stop_silently "$dir" "$NOW"
+  stop_silently "$dir" "$DUE"
+  assert_equals 6 "$(packet_count "$inbox")" "a fresh episode must produce a packet for each artifact"
+  for packet in "$inbox"/*; do
+    assert_eleusis_packet "$packet" 30 '' packet-home
+    assert_absent "$dir/first-packets/${packet##*/}" "identical paths and times must produce fresh event IDs"
   done
   pass "private artifact names stay local and each artifact has its own opaque packet identifier"
 }

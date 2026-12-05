@@ -116,7 +116,9 @@ An existing log must be a regular file with a single hard link and no group or o
 Filing or removing the entry retires its record, and edits to the entry leave the original first-seen time and logged status intact.
 When a [Packet Router inbox](configuration.md#packet-router-inbox-configpacket-router-inbox) is configured at the local alert, the check also sends Eleusis an advisory ASCII note with the home label, the whole-minute age at that alert, and the generic label `unfiled data note`.
 Entry names stay in the home's private records.
-The check uses `cp -n` to publish a file staged in the home's private state directory, with a stable opaque dedupe key and a filename that advances to a numbered suffix after a collision with different bytes.
+The check uses `cp -n` to publish a file staged in the home's private state directory.
+A random event ID stays in the pending record and supplies the stable dedupe key and base filename.
+A collision with different bytes advances the filename to the next numbered suffix.
 A new copy uses the publication attempt's creation time.
 A disk-full copy can leave a partial packet in the inbox for Packet Router to reject.
 The check never deletes or overwrites entries in the inbox.
