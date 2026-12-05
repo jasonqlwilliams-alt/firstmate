@@ -158,8 +158,8 @@ Firstmate allocates a fresh root when the recorded path is missing, fails the re
 
 Teardown rechecks the recorded root's device and inode before scanning or removing it.
 Forced secondmate home teardown resolves each eligible child root immediately before removal.
-A failure to inspect an eligible recorded root stops teardown before it removes the task record.
-If a secondmate's temp root becomes unreadable after its home is retired, direct teardown or forced descendant cleanup keeps the task record, and retrying may require manual reconciliation.
+A failure to inspect an eligible recorded root stops teardown before the final task-record removal step.
+If a secondmate's temp root becomes unreadable after its home is retired, the root can remain in place and a local retry may require manual reconciliation, while remote retirement removes the task record stored in that home and leaves the root untracked for manual removal.
 If only the legacy alias cannot be inspected, teardown warns once, preserves the scratch, and retires the task record.
 Orca teardown requires a confirmed PTY stop for the recorded terminal before removing the task temp root.
 When Orca cannot confirm shutdown, an initial teardown or a retry can retire the task record while leaving scratch files in place.
