@@ -343,15 +343,17 @@ test_path_matching_follows_volume_case_rules() {
   ln -s "$data/SymlinkTarget" "$data/MixedLink"
   mv "$data/done-archive.md" "$data/.archive-case"
   mv "$data/.archive-case" "$data/Done-Archive.md"
-  cat >> "$data/backlog.md" <<'MD'
+  {
+    cat <<'MD'
 ## Queued
 - [ ] caseid - an ID with different case
 - [ ] path-aliases - [report](DATA/report.md) and DATA/bare.md.
   A descendant [of the bundle](DATA/bundle/missing.md) and [a symlink](DATA/mixedlink/report.md).
   Also [a named hard link](DATA/résum%C3%A9.md) and data/Already-Filed.md.
 MD
-  printf '  See <%s/HOME/DATA/absolute.md>.\n' "$alias_dir" >> "$data/backlog.md"
-  printf '  See "%s/home/data/Déjà.md".\n' "$dir" >> "$data/backlog.md"
+    printf '  See <%s/HOME/DATA/absolute.md>.\n' "$alias_dir"
+    printf '  See "%s/home/data/Déjà.md".\n' "$dir"
+  } >> "$data/backlog.md"
   printf '%s\n' '  See [the default archive report](DATA/default-report.md).' >> "$data/Done-Archive.md"
   archive_root="$dir/home"
   [ ! -d "$alias_dir" ] || archive_root="$alias_dir/HOME"
@@ -391,6 +393,7 @@ test_configured_home_alias_resolves_filing_evidence() {
   touch "$data/bare.md" "$data/code.md" "$data/double.md" "$data/single.md" \
     "$data/angle.md" "$data/link.md" "$data/unfiled.md"
   {
+    # shellcheck disable=SC2016 # Keep the Markdown backticks literal.
     printf '\n## Queued\n- [ ] alias-paths - See %s/data/bare.md and `%s/data/code.md`.\n' "$case_variant" "$case_variant"
     printf '  Also see "%s/data/double.md", \047%s/data/single.md\047, and <%s/data/angle.md>.\n' \
       "$case_variant" "$case_variant" "$case_variant"
