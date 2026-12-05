@@ -19,7 +19,10 @@ cat > "$fakebin/gh-axi" <<'SH'
 case " $* " in *" --hostname "*) exit 4 ;; esac
 case " $* " in
   *" /user "*)
-    printf 'api_response:\n  body: %s\n  truncated: false\n' "${FAKE_GH_ACCOUNT:-captain}"
+    [ "${3:-}" = --jq ] || exit 2
+    response=$(jq -nc --arg login "${FAKE_GH_ACCOUNT:-captain}" '{login: $login, id: 42}') || exit $?
+    projected=$(jq -c "$4" <<< "$response") || exit $?
+    jq -r 'if type == "object" then to_entries[] | "\(.key): \(.value)" else . end' <<< "$projected"
     ;;
   *" /repos/upstream/widgets/releases?per_page=100 "*)
     json=$(printf '%s\n' "${FAKE_RELEASE_TAGS:-}" | jq -Rsc '
@@ -27,6 +30,14 @@ case " $* " in
     encoded=$(printf '%s' "$json" | base64 | tr -d '\n')
     printf 'api_response:\n  body: %s\n  truncated: false\n' "$encoded"
     ;;
+  *) exit 2 ;;
+esac
+SH
+  cat > "$fakebin/gh" <<'SH'
+#!/usr/bin/env bash
+case "$*" in
+  'config get http_unix_socket') exit 0 ;;
+  'config list --host github.com') printf 'git_protocol=ssh\n' ;;
   *) exit 2 ;;
 esac
 SH
@@ -47,7 +58,7 @@ case "$*" in
 esac
 exit 2
 SH
-  chmod +x "$fakebin/gh-axi" "$fakebin/ssh"
+  chmod +x "$fakebin/gh" "$fakebin/gh-axi" "$fakebin/ssh"
 }
 
 write_policy() {  # <home> [extra upstreamSync JSON member]
@@ -432,7 +443,7 @@ test_spawn_policy_uses_primary_history() {
   dir=$(make_fixture spawn-primary-ahead)
   # Share the normal spawn fixture while retaining the explicit-URL fake forge.
   fakebin=$(make_spawn_fakebin "$dir/spawn-tools")
-  cp "$dir/fakebin/gh-axi" "$dir/fakebin/ssh" "$fakebin/"
+  cp "$dir/fakebin/gh" "$dir/fakebin/gh-axi" "$dir/fakebin/ssh" "$fakebin/"
   git clone -q "$dir/fork.git" "$dir/widgets"
   git -C "$dir/widgets" worktree add -q --detach "$dir/task-worktree" HEAD
   printf 'accepted primary code\n' > "$dir/widgets/primary.txt"
