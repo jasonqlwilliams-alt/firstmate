@@ -91,11 +91,12 @@ The [watcher-gap regression](../tests/fm-turn-gap-check.test.sh) covers both ale
 
 [`fm-unfiled-work-check.sh`](../bin/fm-unfiled-work-check.sh) runs at the Claude primary's `Stop` hook under the same primary-home and session-owner gates as the watcher-gap alert.
 The check considers top-level directories and Markdown files in `data/`.
-A backlog item in any state files the entry by its exact ID, using the filename stem for a standalone Markdown file, or by a path reference in the item's title or body.
+A backlog item in any state files the entry by its exact ID, using the filename stem for a standalone Markdown file, or by a path reference in the item's title, body, or artifact links.
 For a directory, a reference to a file beneath it also counts.
-The lookup includes the Markdown backlog, the default Done archive, and any Done archive configured in the home's `.tasks.toml`.
-Other backends supply their items and artifact links via the home-bound `tasks-axi list` when the scan finds eligible entries.
-The exclusions are hidden entries, symlinks, registered secondmates and secondmate charters, the backlog and its archives, `captain.md`, `captain-shared.md`, `learnings.md`, `memory-archive.md`, `projects.md`, `secondmates.md`, `system-state.md`, dated `status-report-YYYY-MM-DD.md` files, and the `extensions/`, `handoff/`, `remote-secondmates/`, and `session-handoffs/` directories.
+The Markdown lookup includes the default Done archive and the archive selected by the project's `.tasks.toml` or the user-level `~/.tasks-axi/config.toml` fallback.
+If the configured archive cannot be resolved, the hook records the reason for skipping the scan in the home-local stop log.
+Other backends supply their items and artifact links via the home-bound `tasks-axi list` when the scan finds eligible entries, with `show --full` supplying truncated titles and bodies when needed.
+The exclusions are hidden entries, symlinks, registered secondmates and secondmate charters, the backlog and its archives, `note-archive.md`, `charter.md`, `captain.md`, `captain-shared.md`, `learnings.md`, `memory-archive.md`, `projects.md`, `secondmates.md`, `system-state.md`, dated `status-report-YYYY-MM-DD.md` files, and the `extensions/`, `handoff/`, `remote-secondmates/`, and `session-handoffs/` directories.
 At the first Stop that confirms an entry is unfiled, the check records its first-seen time in the home's state directory.
 At the first Stop at least 30 minutes later with a complete backlog lookup that still shows no filing, the check appends one `unfiled-work:` line to the private home-local `turn-gap.log`.
 Filing or removing the entry retires its record, and edits to the entry leave the original first-seen time and logged status intact.

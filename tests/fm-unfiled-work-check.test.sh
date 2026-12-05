@@ -70,7 +70,8 @@ CLOCK
 # Backlog
 
 ## In flight
-- [ ] live-task - running (since 2026-12-04)
+- **live-task** - running (since 2026-12-04)
+- [ ] flight-checkbox - running (since 2026-12-04)
 ## Queued
 - [ ] queued-task - waiting (since 2026-12-04)
 ## Done
@@ -100,6 +101,11 @@ assert_alerts() {  # <fixture> <total alert count> [<required path>...]
   done
 }
 
+assert_private_log() {
+  assert_equals "0600" "$(perl -e 'printf "%04o", (stat($ARGV[0]))[2] & 0777' "$1")" \
+    "the stop log must be private"
+}
+
 test_clock_and_once_only() {
   local dir data log
   dir=$(make_case clock)
@@ -108,6 +114,10 @@ test_clock_and_once_only() {
   mkdir "$data/absorbed-scout"
   printf 'old copied report\n' > "$data/absorbed-scout/report.md"
   printf 'old markdown artifact\n' > "$data/routing audit.md"
+  if [ "$(uname -s)" = Linux ]; then
+    printf '#!/usr/bin/env bash\nexit 127\n' > "$dir/fakebin/python3"
+    chmod +x "$dir/fakebin/python3"
+  fi
   fm_touch_epoch "$((NOW - 86400))" "$data/absorbed-scout/report.md" "$data/routing audit.md"
   stop_silently "$dir" "$NOW" FM_UNFILED_WORK_GRACE=1
   assert_alerts "$dir" 0
@@ -120,8 +130,7 @@ test_clock_and_once_only() {
   stop_silently "$dir" "$DUE" FM_UNFILED_WORK_GRACE=3600
   assert_alerts "$dir" 2 data/absorbed-scout "data/routing audit.md"
   assert_equals 2 "$(grep -c 'age=1800s$' "$log")" "alert age must use the first Stop"
-  [ "$(python3 -c 'import os,sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o777))' "$log")" = 0o600 ] \
-    || fail "a new stop log must be private"
+  assert_private_log "$log"
 
   printf 'another edit\n' >> "$data/absorbed-scout/report.md"
   stop_silently "$dir" "$((DUE + 60))"
@@ -135,12 +144,13 @@ test_markdown_sources_and_exclusions() {
   local dir data id name
   dir=$(make_case scope)
   data="$dir/home/data"
-  for id in live-task queued-task done-task archived-task cfg-archive default-body custom-body \
+  for id in live-task flight-checkbox queued-task done-task archived-task cfg-archive default-body custom-body \
     directory-ref helm-mate draft-mate meta-mate extensions handoff remote-secondmates \
-    session-handoffs .hidden indented invalid suffix prefix review "review notes"; do
+    session-handoffs .hidden indented invalid suffix prefix review "review notes" notes-example \
+    done-open archived-example configured-example; do
     mkdir "$data/$id"
   done
-  for name in captain captain-shared learnings memory-archive projects system-state charter \
+  for name in captain captain-shared learnings memory-archive note-archive projects system-state charter \
     status-report-2026-12-04 standalone file-id helm-mate; do
     printf 'content\n' > "$data/$name.md"
   done
@@ -159,18 +169,57 @@ test_markdown_sources_and_exclusions() {
 - [ ] prefix-other - references data/prefix-more/file.md
 - [x] file-id - records the standalone file by ID
 - [x] longer-references - files only `data/review.md notes.md` and [the report](<data/review notes/report.md>)
+- [ ] done-open - an open example under Done
+## Notes
+- [ ] notes-example - checkbox in an unrelated section
 MD
-  printf '  Archived body reference to data/default-body/archive.txt\n' >> "$data/done-archive.md"
+  printf '  Archived body reference to data/default-body/archive.txt\n## Notes\n- [x] archived-example - example\n' \
+    >> "$data/done-archive.md"
   printf '[markdown]\narchive = "data/Done #1.md" # historical rows\n' > "$dir/home/.tasks.toml"
   printf '%s\n' '## Archived 2026-12-01' '- [x] cfg-archive - filed earlier' \
-    '  Archive body reference to data/custom-body' > "$data/Done #1.md"
-  mkdir "$dir/no-tomllib"
-  printf 'raise ImportError("tomllib is unavailable")\n' > "$dir/no-tomllib/tomllib.py"
-  stop_silently "$dir" "$NOW" PYTHONPATH="$dir/no-tomllib"
-  stop_silently "$dir" "$DUE" PYTHONPATH="$dir/no-tomllib"
-  assert_alerts "$dir" 7 data/indented data/invalid data/suffix data/prefix \
-    data/preamble-example.md data/review.md data/review
-  pass "Markdown lookup uses exact IDs and complete references, including configured archives without tomllib"
+    '  Archive body reference to data/custom-body' '## Notes' \
+    '- [x] configured-example - example' > "$data/Done #1.md"
+  stop_silently "$dir" "$NOW"
+  stop_silently "$dir" "$DUE"
+  assert_alerts "$dir" 11 data/indented data/invalid data/suffix data/prefix \
+    data/preamble-example.md data/review.md data/review data/notes-example \
+    data/done-open data/archived-example data/configured-example
+  pass "Markdown lookup respects the row grammar in the active backlog and both archives"
+}
+
+test_archive_fallback_and_backlog_relative_paths() {
+  local dir data
+  dir=$(make_case relocated)
+  data="$dir/home/instance/records"
+  mkdir -p "$data/encoded dir" "$data/relative-dir" "$data/old-task" "$dir/.tasks-axi"
+  touch "$data/encoded file.md" "$data/relative.md" "$data/unfiled.md"
+  printf '[markdown]\npath = "records/wrong.md"\n' > "$dir/home/instance/.tasks.toml"
+  printf "[markdown]\narchive = 'records/User History #1.md'\n" > "$dir/.tasks-axi/config.toml"
+  printf '## Archived 2026-12-01\n- [x] old-task - archived\n' > "$data/User History #1.md"
+  cat > "$data/backlog.md" <<'MD'
+## Queued
+- [ ] references - files records/relative.md and [the report](records/encoded%20dir/report.md)
+  Includes [encoded file](records/encoded%20file.md) and records/relative-dir/report.md.
+MD
+  stop_silently "$dir" "$NOW" FM_DATA_OVERRIDE="$data"
+  stop_silently "$dir" "$DUE" FM_DATA_OVERRIDE="$data"
+  assert_alerts "$dir" 1 "instance/records/unfiled.md"
+  pass "the user archive fallback and backlog-relative link destinations file their work"
+}
+
+test_indeterminate_archive_logs_diagnostic() {
+  local dir log
+  dir=$(make_case indeterminate-archive)
+  log="$dir/home/state/turn-gap.log"
+  mkdir "$dir/home/data/unfiled"
+  printf '[markdown]\narchive = 7\n' > "$dir/home/.tasks.toml"
+  stop_silently "$dir" "$NOW"
+  assert_absent "$dir/home/state/.unfiled-work-seen" "an indeterminate archive must prevent timing"
+  assert_present "$log" "the stop log must record why the check was skipped"
+  assert_equals 1 "$(wc -l < "$log" | tr -d ' ')" "the skipped Stop must append one diagnostic"
+  assert_grep 'cannot resolve the Markdown archive' "$log" "the diagnostic must name the archive lookup"
+  assert_private_log "$log"
+  pass "an indeterminate archive records a private diagnostic and skips the scan"
 }
 
 test_filing_and_disappearance_retire_seen_record() {
@@ -181,7 +230,7 @@ test_filing_and_disappearance_retire_seen_record() {
   stop_silently "$dir" "$NOW"
   stop_silently "$dir" "$DUE"
   assert_alerts "$dir" 2 data/later-filed data/removed
-  printf '\n- [ ] later-filed - filed now\n' >> "$data/backlog.md"
+  printf '\n## Queued\n- [ ] later-filed - filed now\n' >> "$data/backlog.md"
   rmdir "$data/removed"
   stop_silently "$dir" "$((DUE + 1))"
   assert_absent "$dir/home/state/.unfiled-work-seen" "filing and disappearance must retire both records"
@@ -196,7 +245,7 @@ test_filing_and_disappearance_retire_seen_record() {
 }
 
 test_adapter_confirms_first_observation() {
-  local dir data
+  local dir data truncated
   dir=$(make_case adapter)
   data="$dir/home/data"
   rm "$data/backlog.md" "$data/done-archive.md"
@@ -204,7 +253,13 @@ test_adapter_confirms_first_observation() {
   cat > "$dir/fakebin/tasks-axi" <<'ADAPTER'
 #!/usr/bin/env bash
 printf 'called\n' >> "$FM_HOME/adapter-calls"
-[ "$1" = list ] && [ "$PWD" = "$FM_HOME" ] && [ -z "${TASKS_AXI_FILE+x}" ] || exit 2
+[ "$PWD" = "$FM_HOME" ] && [ -z "${TASKS_AXI_FILE+x}" ] || exit 2
+if [ "$1" = show ]; then
+  [ "$2" = long-text ] && [ "$3" = --full ] && [ -f "$FM_HOME/detail" ] || exit 2
+  cat "$FM_HOME/detail"
+  exit $?
+fi
+[ "$1" = list ] || exit 2
 if [ ! -f "$FM_HOME/rows" ]; then
   printf 'count: 1 of 2 total\n'
   exit 0
@@ -217,7 +272,8 @@ ADAPTER
   stop_silently "$dir" "$NOW"
   assert_absent "$dir/home/adapter-calls" "an empty scan must skip the adapter"
   mkdir "$data/closed-bead" "$data/by-link"
-  touch "$data/loose-bead.md" "$data/by-body.md" "$data/by-body.md notes.md"
+  touch "$data/loose-bead.md" "$data/by-body.md" "$data/by-body.md notes.md" \
+    "$data/by-long-title.md" "$data/by-long-body.md"
   stop_silently "$dir" "$NOW" TASKS_AXI_FILE="$dir/other-home.md"
   assert_absent "$dir/home/state/.unfiled-work-seen" "a partial listing must never start the clock"
   cat > "$dir/home/rows" <<'ROWS'
@@ -225,6 +281,17 @@ ADAPTER
   linked-notes,queued,task,"-","a title, with commas","a note\n`data/by-body.md notes.md`",none
   record,queued,task,"-",body,"","report:data/by-link/report.md"
 ROWS
+  truncated='\n... (truncated, %s chars total - use show long-text --full to see complete text)'
+  {
+    printf '  long-text,queued,task,"-","%080d' 0
+    printf '%s' "${truncated//%s/107}"
+    printf '","%0500d' 0
+    printf '%s",none\n' "${truncated//%s/526}"
+  } >> "$dir/home/rows"
+  stop_silently "$dir" "$NOW" TASKS_AXI_FILE="$dir/other-home.md"
+  assert_absent "$dir/home/state/.unfiled-work-seen" "a failed full-row lookup must never start the clock"
+  printf 'task:\n  id: long-text\n  title: %080d data/by-long-title.md\n  body: %0500d data/by-long-body.md\n  links: none\n' \
+    0 0 > "$dir/home/detail"
   stop_silently "$dir" "$((NOW + 1))" TASKS_AXI_FILE="$dir/other-home.md"
   sed -i.bak '/closed-bead/d' "$dir/home/rows"
   stop_silently "$dir" "$DUE" TASKS_AXI_FILE="$dir/other-home.md"
@@ -233,7 +300,7 @@ ROWS
   assert_alerts "$dir" 2 data/loose-bead.md data/by-body.md
   stop_silently "$dir" "$((DUE + 1800))" TASKS_AXI_FILE="$dir/other-home.md"
   assert_alerts "$dir" 3 data/closed-bead
-  pass "only a complete home-bound listing starts the clock for confirmed unfiled entries"
+  pass "complete home-bound listings and untruncated task details establish filing evidence"
 }
 
 test_effective_manual_config() {
@@ -310,8 +377,7 @@ test_stop_log_is_local_and_private() {
   assert_equals "external log" "$(cat "$outside")" "an external override received task details"
   assert_equals "operator entry" "$(head -n 1 "$log")" "the check replaced an existing log line"
   assert_alerts "$dir" 1 data/absorbed
-  [ "$(python3 -c 'import os,sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o777))' "$log")" = 0o600 ] \
-    || fail "an existing stop log must be private before appending"
+  assert_private_log "$log"
   pass "task details stay in the private home-local stop log"
 }
 
@@ -328,9 +394,11 @@ test_nonowner_is_inert() {
 }
 
 command -v jq >/dev/null 2>&1 || fail "test host must provide jq"
-command -v python3 >/dev/null 2>&1 || fail "test host must provide python3"
+command -v perl >/dev/null 2>&1 || fail "test host must provide perl"
 test_clock_and_once_only
 test_markdown_sources_and_exclusions
+test_archive_fallback_and_backlog_relative_paths
+test_indeterminate_archive_logs_diagnostic
 test_filing_and_disappearance_retire_seen_record
 test_adapter_confirms_first_observation
 test_effective_manual_config
