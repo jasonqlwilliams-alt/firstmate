@@ -89,10 +89,21 @@ fm_backend_tmux_launch_session() {
 FM_TMUX_SESSION_FORMAT='#{pid}:#{start_time}:#{session_id}'
 FM_TMUX_SESSION_PATTERN='^[0-9]+:[0-9]+:(\$[0-9]+)$'
 
+fm_backend_tmux_session_name_match() {
+  local session=$1 prefix literal=
+  while [[ "$session" == *['#,}']* ]]; do
+    prefix=${session%%['#,}']*}
+    session=${session#"$prefix"}
+    literal+="$prefix#{=-1;l:#${session:0:1}}"
+    session=${session:1}
+  done
+  printf '#{==:#{session_name},%s%s}' "$literal" "$session"
+}
+
 fm_backend_tmux_session_binding() {  # <literal-session-name>
-  local literal inventory row binding=
-  literal=$(fm_tmux_format_literal "$1")
-  if ! inventory=$(tmux list-sessions -F "#{?#{==:#{session_name},$literal},$FM_TMUX_SESSION_FORMAT,}" 2>&1); then
+  local session_match inventory row binding=
+  session_match=$(fm_backend_tmux_session_name_match "$1")
+  if ! inventory=$(tmux list-sessions -F "#{?$session_match,$FM_TMUX_SESSION_FORMAT,}" 2>&1); then
     fm_tmux_read_failure_status "$inventory"
     return $?
   fi
@@ -232,7 +243,7 @@ fm_backend_tmux_kill_created() (  # <session:window> <creation-binding-or-window
   else
     return 1
   fi
-  condition="#{&&:#{==:#{session_name},$(fm_tmux_format_literal "$session")},#{==:#{window_name},$(fm_tmux_format_literal "$window")}}"
+  condition="#{&&:$(fm_backend_tmux_session_name_match "$session"),#{==:#{window_name},$(fm_tmux_format_literal "$window")}}"
   # shellcheck source=bin/fm-timeout-lib.sh
   . "$FM_BACKEND_LIB_DIR/fm-timeout-lib.sh" || return 1
   if [ -n "$identity" ]; then
@@ -248,16 +259,6 @@ fm_backend_tmux_kill_created() (  # <session:window> <creation-binding-or-window
 # caller ancestry. The server compares that snapshot again before closing.
 FM_TMUX_CLOSE_SNAPSHOT_FORMAT='#{window_id}:#{pid}:#{session_id}:#{window_name}:#{P:#{pane_pid}:#{pane_id}:#{pane_tty}:}'
 FM_TMUX_CLOSE_SNAPSHOT_PATTERN='^@[0-9]+:[1-9][0-9]*:\$[0-9]+:[a-zA-Z0-9._-]+:([1-9][0-9]*:%[0-9]+:/dev/[[:alnum:]][[:alnum:]/._-]*:)+$'
-fm_backend_tmux_session_name_match() {
-  local session=$1 prefix literal=
-  while [[ "$session" == *['#,}']* ]]; do
-    prefix=${session%%['#,}']*}
-    session=${session#"$prefix"}
-    literal+="$prefix#{=-1;l:#${session:0:1}}"
-    session=${session:1}
-  done
-  printf '#{==:#{session_name},%s%s}' "$literal" "$session"
-}
 
 fm_backend_tmux_close_snapshot() {  # <session:window> [bound-pane]
   local target=$1 window=${1#*:} binding=${2:-} session_binding session_id session_match

@@ -76,6 +76,7 @@ If the recorded tmux target is ambiguous or its inventory is inconclusive, a due
 Explicit pane selectors such as `session:0.1` use native tmux syntax when they do not resolve to task metadata.
 Fresh tmux startup uses the binding returned at pane creation for worktree discovery, input, and cleanup.
 Fresh window placement and duplicate detection use the literal destination session's ID and server lifetime.
+If an existing window name contains a newline, a line of that name can match the requested name and cause fresh spawn to refuse it as a duplicate.
 Muse uses that same binding when authenticating from the session environment, while stored credentials defer session discovery to window placement.
 If tmux restarts between duplicate detection and window creation, it can briefly create a window in the replacement session.
 The creation result must agree with the resolved server, session ID, and literal name before Firstmate publishes the task record.

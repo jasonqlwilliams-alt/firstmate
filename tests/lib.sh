@@ -738,12 +738,13 @@ fm_fake_tmux_new_window() {  # <inventory-file> <id> <new-window args...>
     esac
     shift
   done
-  printf '%s %s:%s\n' "$id" "$session" "$name" >> "$inventory"
   case "$format" in
-    'tmux-pane:'*':#{session_name}') fm_fake_tmux_pane_row "$id" "$session" ;;
-    'tmux-pane:'*) fm_fake_tmux_pane_row "$id" ;;
-    *) printf '%s\n' "$id" ;;
+    'tmux-pane:#{pid}:#{start_time}:#{session_id}:#{window_id}:#{pane_id}:#{session_name}')
+      fm_fake_tmux_pane_row "$id" "$session" ;;
+    '#{window_id}') printf '%s\n' "$id" ;;
+    *) return 1 ;;
   esac
+  printf '%s %s:%s\n' "$id" "$session" "$name" >> "$inventory"
 }
 export -f fm_fake_tmux_new_window
 

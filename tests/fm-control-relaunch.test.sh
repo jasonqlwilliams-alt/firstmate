@@ -179,15 +179,12 @@ case "${1:-}" in
         *) shift ;;
       esac
     done
+    [ "$format" = '#{window_id}' ] || exit 1
     [ -z "$name" ] || printf '%s\n' "$name" >> "$D/windows"
     [ -z "$cwd" ] || printf '%s' "$cwd" > "$D/cwd"
     [ -z "$session" ] || printf '%s\n' "$session" > "$D/session"
-    window_id=$(awk 'END { print "@" NR }' "$D/windows")
-    case "$format" in
-      '#{window_id}') printf '%s\n' "$window_id" ;;
-      *) fm_fake_tmux_pane_row "$window_id" ;;
-    esac
-    exit 0 ;;
+    awk 'END { print "@" NR }' "$D/windows"
+    exit $? ;;
 esac
 exit 0
 SH

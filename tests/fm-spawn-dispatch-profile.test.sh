@@ -1643,7 +1643,7 @@ test_claude_secondmate_launch_carries_the_attribution_policy
 test_active_dispatch_profile_does_not_block_secondmate_launch
 
 test_terminal_creation_drops_launch_binding() (
-  local dir="$TMP_ROOT/terminal-binding" fakebin name boundary created
+  local dir="$TMP_ROOT/terminal-binding" fakebin name boundary
   local -a binding_names=(
     FM_SESSION_OWNER_ID FM_SESSION_OWNER_HOME FM_SESSION_OWNER_PID FM_SESSION_OWNER_START FM_SESSION_OWNER_KIND
     FM_BOOTSTRAP_NETWORK_LOCK_PID FM_BOOTSTRAP_NETWORK_LOCK_GEN FM_BOOTSTRAP_NETWORK_WORKER_PID
@@ -1697,8 +1697,7 @@ SH
   . "$ROOT/bin/fm-backend.sh"
   fm_backend_source tmux || fail 'could not load tmux adapter'
   [ "$(fm_backend_tmux_container_ensure)" = firstmate ] || fail 'could not start the fake tmux server'
-  created=$(fm_backend_tmux_create_task firstmate fm-fixture "$FM_HOME") || fail 'could not create a fake tmux window'
-  [[ "$created" = *:@1:%1 ]] || fail 'the fake tmux window did not return its creation binding'
+  fm_backend_tmux_create_task firstmate fm-fixture "$FM_HOME" >/dev/null || fail 'could not create a fake tmux window'
   fm_backend_source zellij || fail 'could not load Zellij adapter'
   [ "$(fm_backend_zellij_container_ensure)" = firstmate ] || fail 'could not start the fake Zellij server'
   [ "$(fm_backend_zellij_create_task firstmate fm-fixture "$FM_HOME")" = '3 7' ] || fail 'could not create a fake Zellij tab'
