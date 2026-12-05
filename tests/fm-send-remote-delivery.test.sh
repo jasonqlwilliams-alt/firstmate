@@ -340,8 +340,7 @@ test_remote_send_uses_legacy_wire_after_usage_refusal() {
       expect_code 1 "$rc" "a second usage refusal must stay a failure: $out"
       [ "$(cat "$ssh_log.count")" = 2 ] || fail 'a second usage refusal must stop the compatibility retry'
       [ -z "$recs" ] || fail 'the usage refusal unexpectedly enqueued a steer'
-      assert_present "$pend" 'the usage refusal discarded the pending reply'
-      [ -z "$(fm_pending_reply_get "$pend" delivered_epoch)" ] || fail 'the refused steer appeared delivered'
+      [ -z "$pend" ] || fail 'the definitive usage refusal retained a fresh pending reply'
       continue
     fi
     expect_code 0 "$rc" "a legacy remote should enqueue its steer during upgrade: $out"

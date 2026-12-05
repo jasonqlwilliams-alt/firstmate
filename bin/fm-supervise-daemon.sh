@@ -783,6 +783,16 @@ stale_window_is_busy() {  # <window> <state> <task>
 
 escalate_install_prepared() {  # <state>
   local state=$1 buf="$1/.subsuper-escalations" prepared="$1/.subsuper-escalations.prepared"
+  local staged="$buf.staged"
+  if [ "${escalation_observed_state:-}" = "$state" ]; then
+    if ! mv -f "$staged" "$prepared"; then
+      log "could not record the observed escalation submission; delivery remains blocked"
+      return 1
+    fi
+    escalation_observed_state=
+  elif [ -e "$staged" ]; then
+    rm -f "$staged" || return 1
+  fi
   [ -e "$prepared" ] || return 0
   if [ -s "$prepared" ]; then
     _now > "${buf}.since" || return 1
@@ -812,19 +822,20 @@ escalate_add() {  # <state> <distilled-item> [wake-sequence]
 # supervisor pane. Returns 0 for confirmed delivery or an empty buffer,
 # 2 for an unconfirmed batch consumed after Enter, or 1 to leave it buffered.
 escalate_flush() {  # <state>
-  local state=$1 buf queue retained prepared items n msg rc=0 flush_in_progress=0
+  local state=$1 buf queue staged items n msg rc=0 flush_in_progress=0
   buf="$state/.subsuper-escalations"
   escalate_install_prepared "$state" || return 1
   [ -s "$buf" ] || return 0
   queue="${FM_WAKE_QUEUE:-$state/.wake-queue}"
   [ -e "$queue" ] || queue=/dev/null
-  retained=$(mktemp "$buf.XXXXXX") || return 1
-  if ! items=$(awk -F '\t' -v retained="$retained" '
+  staged="$buf.staged"
+  : > "$staged" || return 1
+  if ! items=$(awk -F '\t' -v retained="$staged" '
     FILENAME == ARGV[1] { queued["@wake:" $2] = 1; next }
     $1 ~ /^@wake:[0-9]+$/ && $1 in queued { print > retained; next }
     { print }
   ' "$queue" "$buf") || [ -z "$items" ]; then
-    rm -f "$retained"
+    rm -f "$staged"
     return 1
   fi
   flush_in_progress=1
@@ -835,25 +846,20 @@ escalate_flush() {  # <state>
   # safety net, but keeping the source single-line makes the intent explicit).
   msg=$(printf 'Supervisor escalate (%s event(s)): %s (pre-read; re-arm not needed — watcher daemon-managed)' "$n" "$msg")
   if [ -e "${buf}.unconfirmed" ]; then
-    msg="Delivery of the previous digest was unconfirmed. $msg"
+    msg="$FM_AFK_UNCONFIRMED_DELIVERY_NOTE $msg"
   fi
-  prepared="${buf}.prepared"
-  if mv -f "$retained" "$prepared"; then
-    inject_msg "$msg" "$state" || rc=$?
-    case "$rc" in
-      0|2)
-        if [ "$rc" -eq 2 ]; then
-          : > "${buf}.unconfirmed"
-        else
-          rm -f "${buf}.unconfirmed"
-        fi
-        escalate_install_prepared "$state" || rc=1 ;;
-      *) rm -f "$prepared" ;;
-    esac
-  else
-    rm -f "$retained"
-    rc=1
-  fi
+  inject_msg "$msg" "$state" || rc=$?
+  case "$rc" in
+    0|2)
+      escalation_observed_state=$state
+      if [ "$rc" -eq 2 ]; then
+        : > "${buf}.unconfirmed"
+      else
+        rm -f "${buf}.unconfirmed"
+      fi
+      escalate_install_prepared "$state" || rc=1 ;;
+    *) rm -f "$staged" ;;
+  esac
   flush_in_progress=0
   if [ "${shutdown_pending:-0}" -eq 1 ]; then cleanup; fi
   return "$rc"
@@ -1184,7 +1190,8 @@ housekeeping() {  # <state>
   # wedge alarm while preserving the buffer.
   max_defer=${FM_MAX_DEFER_SECS:-$MAX_DEFER_SECS_DEFAULT}
   if afk_active "$state" \
-    && [ "$max_defer" -gt 0 ] && [ -s "$buffer" ] && [ ! -e "$buffer.prepared" ]; then
+    && [ "$max_defer" -gt 0 ] && [ -s "$buffer" ] && [ ! -e "$buffer.prepared" ] \
+    && [ "${escalation_observed_state:-}" != "$state" ]; then
     oldest=$(_oldest_line_age "$buffer")
     # Throttle the alarm to once per max-defer window (the wedge marker doubles
     # as the throttle). A successful flush clears the buffer; a failed one alarms
@@ -1195,7 +1202,8 @@ housekeeping() {  # <state>
       escalate_flush "$state" || flush_rc=$?
       if [ -s "$buffer" ]; then
         age=$(_oldest_line_age "$buffer")
-        if [ ! -e "$buffer.prepared" ] && [ "$age" -ge "$max_defer" ]; then
+        if [ ! -e "$buffer.prepared" ] && [ "${escalation_observed_state:-}" != "$state" ] \
+          && [ "$age" -ge "$max_defer" ]; then
           inject_wedge_alarm "$state" "$age"
         fi
       elif [ "$flush_rc" -eq 0 ]; then
@@ -1454,7 +1462,7 @@ inject_msg() {  # <message> [state]
   case "$verdict" in
     empty) return 0 ;;
     input-refused) log "inject deferred: supervisor composer not confirmed-empty by Claude's submit guard" ;;
-    enter-withheld) log "inject deferred: Claude's composer did not prove it holds the digest; Enter was withheld" ;;
+    enter-withheld) log "inject deferred: digest typed but Enter was withheld because the pre-submit check did not pass" ;;
     *) log "inject failed: submit unconfirmed after $retries retries (verdict=$verdict, text may be in composer)" ;;
   esac
   return 1
@@ -1856,6 +1864,7 @@ fm_super_main() {
 
   # --- shutdown: flush buffered escalations, reap child, release lock -------
   local WATCHER_PID="" CUR_TMP="" shutdown_pending=0 handling_wake=0
+  local escalation_observed_state=''
   cleanup() {
     if [ "${flush_in_progress:-0}" -eq 1 ] || [ "$handling_wake" -eq 1 ]; then
       shutdown_pending=1

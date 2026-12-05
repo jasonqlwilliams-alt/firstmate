@@ -736,8 +736,11 @@ do_exit() {
   else
     verdict=$(fm_backend_send_text_submit "$BACKEND" "$T" "$cmd" "$EXIT_RETRIES" "$POLL" 1.2 "$LABEL") \
       || die "the exit command could not be sent to task $ID on $BACKEND"
-    [ "$verdict" != send-failed ] \
-      || die "the exit command could not be sent to task $ID on $BACKEND"
+    case "$verdict" in
+      send-failed) die "the exit command could not be sent to task $ID on $BACKEND" ;;
+      enter-withheld)
+        die "exit-typed $ID interrupt=$interrupt_result exit-command=typed exit=unconfirmed. Enter was withheld after the pre-submit check failed" ;;
+    esac
   fi
   if [ "$HARNESS" != claude ]; then
     state=$(wait_agent_state "$EXIT_WAIT" dead) || {

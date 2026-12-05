@@ -242,9 +242,10 @@ the operational prefix lets firstmate distinguish it from a real captain message
 
 ### Stale-artifact lifecycle
 
-The session-scoped delivery artifacts are `state/.subsuper-escalations`, its `.prepared`, `.since`, and `.unconfirmed` sidecars, and `state/.subsuper-inject-wedged`.
-The daemon installs a prepared remainder before resuming delivery to avoid replaying an earlier digest whose submission could have landed.
-The `.unconfirmed` note is carried within the current away session and cleared on fresh entry or completed return catch-up.
+The session-scoped delivery artifacts are `state/.subsuper-escalations`, its `.staged`, `.prepared`, `.since`, and `.unconfirmed` sidecars, and `state/.subsuper-inject-wedged`.
+Only a recorded submit outcome makes the prepared remainder authoritative.
+Recovery from an interruption before that outcome is recorded keeps the original batch eligible for delivery.
+The `.unconfirmed` note is carried within the current away session, reported at return catch-up if it remains, and cleared on fresh entry or completed return catch-up.
 Always enter through `bin/fm-afk-launch.sh`, which clears prior-session artifacts only for a fresh entry and preserves the current session's buffer on refresh.
 Always exit through `bin/fm-afk-launch.sh stop`, which keeps `state/.afk` present through the daemon's shutdown flush, clears it, and archives the posture record last.
 `docs/herdr-backend.md` "Away-mode supervisor support" owns the current mechanism, and `docs/verification/runtime-backends.md` "Away-mode transport" owns active evidence.
@@ -253,8 +254,8 @@ Always exit through `bin/fm-afk-launch.sh stop`, which keeps `state/.afk` presen
 
 These properties must hold:
 
-- Nothing is lost after queue publication.
-  The daemon leaves every presented wake durable until routing completes and post-handling acknowledgement succeeds, so interruption replays the same work to the daemon or its successor.
+- The daemon leaves every presented wake durable until routing completes and post-handling acknowledgement succeeds, so interruption replays the same work to the daemon or its successor.
+  If acknowledgement fails and the retried wake surfaces a newer status with identical text, the daemon can coalesce those occurrences into one digest item.
 - Wedge detection is bounded-latency, not lossy.
 - Declared external waits are rechecked on a separate, bounded, condition-aware cadence rather than being mislabeled as wedges; items held for the captain are not rechecked while the posture record exists.
 - The catch-all scan backs up the keyword classifier.

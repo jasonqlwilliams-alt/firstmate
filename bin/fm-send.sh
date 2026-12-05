@@ -899,19 +899,14 @@ else
     # stays safe because the remote enqueue deduplicates.)
     while :; do
       remote_rc=0
-      remote_usage_refused=0
       remote_output=$(fm_run_timed "$FM_SEND_REMOTE_BUDGET" "$SCRIPT_DIR/fm-on.sh" "$TARGET_REMOTE_ID" \
         fm-remote-secondmate-control.sh send "${REMOTE_SEND_ARGS[@]}" < /dev/null) || remote_rc=$?
-      if [ "$remote_rc" -eq 2 ]; then
+      if [ "$remote_rc" -eq 2 ] && [ "${#REMOTE_SEND_ARGS[@]}" -eq 4 ]; then
         case "$remote_output" in
-          'Host-local lifecycle control for the remote secondmate home selected by fm-on.'$'\n\nUsage:\n'*$'\n  fm-remote-secondmate-control.sh send <id> <message> '*)
-            remote_usage_refused=1
-            if [ "${#REMOTE_SEND_ARGS[@]}" -eq 4 ] \
-              && [[ $remote_output = *$'\n  fm-remote-secondmate-control.sh send <id> <message> [fire-and-forget]\n'* ]]; then
-              REMOTE_SEND_ARGS=("$TARGET_REMOTE_ID" "$MESSAGE")
-              [ -z "$FIRE_AND_FORGET_ID" ] || REMOTE_SEND_ARGS+=(fire-and-forget)
-              continue
-            fi
+          'Host-local lifecycle control for the remote secondmate home selected by fm-on.'$'\n\nUsage:\n'*$'\n  fm-remote-secondmate-control.sh send <id> <message> [fire-and-forget]\n'*)
+            REMOTE_SEND_ARGS=("$TARGET_REMOTE_ID" "$MESSAGE")
+            [ -z "$FIRE_AND_FORGET_ID" ] || REMOTE_SEND_ARGS+=(fire-and-forget)
+            continue
             ;;
         esac
       fi
@@ -953,13 +948,8 @@ else
       exit 1
     fi
     if [ "$remote_rc" -ne 0 ]; then
-      if [ "$remote_usage_refused" -eq 1 ] && [ -n "$PENDING_REPLY_CORR" ]; then
-        fm_pending_reply_reset_known_undelivered "$STATE" "$PENDING_REPLY_CORR" || \
-          echo "error: known-undelivered pending-reply state could not be reset for $TARGET_TASK_ID" >&2
-      elif [ "$remote_usage_refused" -eq 0 ]; then
-        fm_send_known_undelivered_cleanup || \
-          echo "error: known-undelivered pending-reply state could not be reset for $TARGET_TASK_ID" >&2
-      fi
+      fm_send_known_undelivered_cleanup || \
+        echo "error: known-undelivered pending-reply state could not be reset for $TARGET_TASK_ID" >&2
       echo "error: steer not sent to remote secondmate $TARGET_REMOTE_ID (the remote steering-inbox record could not be written; the remote leg's stderr above has the reason)" >&2
       exit 1
     fi
@@ -1107,7 +1097,7 @@ else
       if [ "$verdict" = input-refused ]; then
         echo "error: text not typed to $T (typed input requires the task's free lifecycle lock and an unchanged record; Claude input also requires control-free text without a trailing space and an empty composer)" >&2
       else
-        echo "error: text typed to $T but Enter was withheld (Claude's composer did not prove it holds the text); inspect the pane before retrying" >&2
+        echo "error: text typed to $T but Enter was withheld after the pre-submit check failed. Inspect the pane before retrying." >&2
       fi
       exit 1
       ;;

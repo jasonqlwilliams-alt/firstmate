@@ -246,6 +246,7 @@ print_blockers() {  # <file>
 clear_delivery_artifacts() {
   rm -f \
     "$STATE/.subsuper-escalations" \
+    "$STATE/.subsuper-escalations.staged" \
     "$STATE/.subsuper-escalations.prepared" \
     "$STATE/.subsuper-escalations.since" \
     "$STATE/.subsuper-escalations.unconfirmed" \
@@ -640,6 +641,13 @@ EOF
     append_evidence wedge "$wedge" "$evidence"
   fi
   local escalation_buffer="$STATE/.subsuper-escalations"
+  if [ "$lifecycle_ok" -eq 1 ] && ! rm -f "$escalation_buffer.staged"; then
+    lifecycle_ok=0
+    append_evidence lifecycle 'could not discard the staged escalation remainder; catch-up stays gated' "$evidence"
+  fi
+  if [ -e "$escalation_buffer.unconfirmed" ]; then
+    append_evidence escalation "$FM_AFK_UNCONFIRMED_DELIVERY_NOTE" "$evidence" || lifecycle_ok=0
+  fi
   if [ -e "$escalation_buffer.prepared" ]; then escalation_buffer+=.prepared; fi
   if [ -s "$escalation_buffer" ]; then
     escalations=$(fm_afk_escalation_text < "$escalation_buffer" 2>/dev/null || true)

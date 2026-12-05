@@ -1124,7 +1124,7 @@ fm_backend_run_timed() (  # <milliseconds> <backend-function> [args...]
     fm_run_timed --kill "$(fm_timeout_seconds "$limit_ms")" \
     bash -uc 'unset fm_submit_claude_backend
       . "$1" && { [ -z "$2" ] || fm_backend_source "$2"; } && shift 2 && "$@"' \
-    _ "$FM_BACKEND_LIB_DIR/fm-backend.sh" "${fm_submit_claude_backend:-}" "$@" </dev/null 2>/dev/null
+    _ "$FM_BACKEND_LIB_DIR/fm-backend.sh" "${fm_backend_timed_adapter:-}" "$@" </dev/null 2>/dev/null
 )
 
 # fm_backend_guarded_composer_state: the composer verdict a caller must have

@@ -314,7 +314,8 @@ fm_pane_is_busy() {  # <target> [harness]
 fm_tmux_submit_busy_state() {  # <target> [explicit]
   local target
   if [ "${fm_submit_claude_backend:-}" = tmux ]; then
-    fm_backend_run_timed "$FM_COMPOSER_CLAUDE_READ_MS" fm_pane_busy_state "$1" || printf 'unknown'
+    fm_backend_timed_adapter=tmux \
+      fm_backend_run_timed "$FM_COMPOSER_CLAUDE_READ_MS" fm_pane_busy_state "$1" || printf 'unknown'
     return 0
   fi
   target=$(fm_tmux_exact_target "$@") || { printf 'unknown'; return 0; }

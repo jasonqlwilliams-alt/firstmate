@@ -5224,6 +5224,10 @@ if [ "$HARNESS" = kimi ]; then
     kimi_spawn_fail "kimi brief pointer could not be submitted"
     exit 1
   fi
+  if [ "$KIMI_SUBMIT_VERDICT" = enter-withheld ]; then
+    kimi_spawn_fail "kimi brief pointer was typed but Enter was withheld"
+    exit 1
+  fi
   if ! kimi_wait_for_delivery; then
     kimi_spawn_fail "kimi brief pointer delivery was not confirmed"
     exit 1
@@ -5246,6 +5250,10 @@ if [ "$HARNESS" = rovo ]; then
   fi
   if [ "$ROVO_SUBMIT_VERDICT" = send-failed ]; then
     rovo_spawn_fail "rovo brief pointer could not be submitted into window $T"
+    exit 1
+  fi
+  if [ "$ROVO_SUBMIT_VERDICT" = enter-withheld ]; then
+    rovo_spawn_fail "rovo brief pointer was typed but Enter was withheld"
     exit 1
   fi
   if ! rovo_wait_for_delivery; then

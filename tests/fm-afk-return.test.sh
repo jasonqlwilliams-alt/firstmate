@@ -136,6 +136,8 @@ test_return_gate_owns_remediation_and_reports_catchup_to_bearings() {
   grep -F $'evidence\twedge\tfm away-mode inject WEDGED: 4555s undelivered' "$gate" >/dev/null || fail "wedge evidence was not retained in the durable gate"
   grep -Fx $'evidence\tescalation\tremaining buffered status' "$gate" >/dev/null \
     || fail "catch-up did not use the prepared remainder"
+  grep -Fx $'evidence\tescalation\tDelivery of the previous digest was unconfirmed.' "$gate" >/dev/null \
+    || fail "catch-up did not retain the last submission outcome"
   [ "$(wc -l < "$dir/home/stop.log" | tr -d ' ')" -eq 1 ] || fail "return begin did not stop away mode exactly once"
   [ -s "$dir/home/state/.fake-drain" ] || fail "blocked return acknowledged its emitted wake before handling completed"
   [ ! -e "$dir/home/state/.fake-drain-acks" ] || fail "blocked return crossed the post-handling acknowledgement boundary"
@@ -186,7 +188,7 @@ test_return_gate_owns_remediation_and_reports_catchup_to_bearings() {
   wake_count=$(grep -c $'^evidence\twake\t1784074271' "$gate" || true)
   [ "$wake_count" -eq 1 ] || fail "repeated begin duplicated retained wake evidence ($wake_count copies)"
   [ "$(grep -c $'^evidence\twedge\t' "$gate" || true)" -eq 1 ] || fail "repeated begin duplicated retained wedge evidence"
-  [ "$(grep -c $'^evidence\tescalation\t' "$gate" || true)" -eq 1 ] || fail "repeated begin duplicated retained escalation evidence"
+  [ "$(grep -c $'^evidence\tescalation\t' "$gate" || true)" -eq 2 ] || fail "repeated begin duplicated retained escalation evidence"
 
   printf 'resolved [key=synthetic-dependency]: refreshed the synthetic token and resumed the task\n' >> "$dir/home/state/repair-task.status"
   out=$(run_return "$dir" check) || fail "resolved blocker did not clear return catch-up: $out"
@@ -755,7 +757,26 @@ test_missing_final_archive_keeps_retained_contract_gated() {
   pass "the retained contract epoch requires its final archive on every check"
 }
 
+test_return_reports_pending_and_unconfirmed_delivery() {
+  local dir buffer out
+  dir="$TMP_ROOT/delivery-evidence"
+  install_runner "$dir"
+  buffer="$dir/home/state/.subsuper-escalations"
+  printf 'notification still awaiting submission\n' > "$buffer"
+  : > "$buffer.staged"
+  out=$(run_return "$dir" begin) || fail "return failed with a staged remainder: $out"
+  assert_contains "$out" 'catch-up escalation: notification still awaiting submission' 'unobserved staging hid an unsent notification'
+  [ ! -e "$buffer.staged" ] || fail "catch-up left an unobserved remainder"
+
+  : > "$buffer.unconfirmed"
+  out=$(run_return "$dir" begin) || fail "return failed with a delivery note: $out"
+  assert_contains "$out" 'catch-up escalation: Delivery of the previous digest was unconfirmed.' 'empty buffer hid the final submission outcome'
+  [ ! -e "$buffer.unconfirmed" ] || fail "catch-up left a published delivery note behind"
+  pass "catch-up reports unsent notifications and final unconfirmed delivery"
+}
+
 test_return_gate_owns_remediation_and_reports_catchup_to_bearings
+test_return_reports_pending_and_unconfirmed_delivery
 test_explicit_reclassification_requires_durable_reason
 test_captain_decision_does_not_masquerade_as_firstmate_blocker
 test_evidence_publication_failure_preserves_wake_for_redrain

@@ -464,7 +464,7 @@ case "$1 $2" in
       dialog:dialog-slow-liveness) : > "$FM_DIALOG_CASE/liveness"; sleep 6 ;;
       composer:remote-send-slow-liveness) : > "$FM_DIALOG_CASE/liveness"; sleep 8 ;;
       stopped:slow-liveness-stop|retry:slow-liveness-retry) sleep 1.1 ;;
-      submit-typed:submit-status-timeout) sleep 8 ;;
+      submit-typed:submit-status-timeout*) sleep 8 ;;
     esac
     case "$phase" in
       submit-working) printf '%s\n' '{"result":{"agent":{"agent_status":"working"}}}' ;;
@@ -740,10 +740,13 @@ for mode in dialog long-dialog picker-history dialog-unreadable dialog-slow-live
 done
 pass 'styled Herdr exit retries only a proven pending command, and exit and doorbell send no key to the dialog'
 
-for mode in submit-native submit-crlf submit-retry-success submit-first-failed submit-status-timeout submit-trailing-space submit-relaunching; do
+for mode in submit-native submit-crlf submit-retry-success submit-first-failed submit-status-timeout submit-status-timeout-opencode submit-trailing-space submit-relaunching; do
   export FM_DIALOG_MODE="$mode" FM_DIALOG_CASE="$TMP_ROOT/herdr-$mode"
   mkdir -p "$FM_DIALOG_CASE/state"
   cp "$meta" "$FM_DIALOG_CASE/state/exitdialog.meta"
+  if [ "$mode" = submit-status-timeout-opencode ]; then
+    sed -i.bak 's/^harness=claude$/harness=opencode/' "$FM_DIALOG_CASE/state/exitdialog.meta"
+  fi
   printf 'composer\n' > "$FM_DIALOG_CASE/phase"
   message=/help
   [ "$mode" != submit-trailing-space ] || message='/rename Release '
@@ -801,7 +804,7 @@ for mode in submit-native submit-crlf submit-retry-success submit-first-failed s
       expect_code 1 "$rc" "a failed first Enter should report delivery failure: $out"
       assert_absent "$reply" 'a failed first Enter retained a known-undelivered reply expectation'
       ;;
-    submit-status-timeout)
+    submit-status-timeout*)
       expect_code 1 "$rc" "a timed-out pre-Enter status read should fail the send: $out"
       assert_contains "$out" 'Enter was withheld' 'a timed-out pre-Enter status read did not report the typed draft'
       ! grep -q '^enter$' "$FM_DIALOG_CASE/input" || fail 'a timed-out pre-Enter status read still sent Enter'
@@ -810,6 +813,19 @@ for mode in submit-native submit-crlf submit-retry-success submit-first-failed s
   esac
 done
 pass 'Herdr native sends acknowledge working during redraw and retain reply tracking only after a delivered Enter'
+
+export FM_DIALOG_MODE=submit-status-timeout-opencode FM_DIALOG_CASE="$TMP_ROOT/herdr-exit-status-timeout"
+mkdir -p "$FM_DIALOG_CASE/state"
+sed 's/^harness=claude$/harness=opencode/' "$meta" > "$FM_DIALOG_CASE/state/exitdialog.meta"
+printf 'composer\n' > "$FM_DIALOG_CASE/phase"
+rc=0
+out=$(PATH="$TMP_ROOT/bin:$ORIGINAL_PATH" FM_HOME="$TMP_ROOT/home" FM_STATE_OVERRIDE="$FM_DIALOG_CASE/state" \
+  FM_ROOT_OVERRIDE="$ROOT" "$ROOT/bin/fm-control.sh" exitdialog exit 2>&1) || rc=$?
+expect_code 1 "$rc" "a timed-out pre-Enter status read should fail the exit: $out"
+assert_contains "$out" 'exit-command=typed' 'the exit did not report its draft'
+assert_contains "$out" 'Enter was withheld' 'the exit did not report its withheld Enter'
+assert_equals /exit "$(cat "$FM_DIALOG_CASE/input")" 'the exit sent input beyond its unsubmitted command'
+pass 'Herdr exit reports a withheld Enter after a non-Claude status timeout'
 
 export FM_DIALOG_MODE=submit-skill-relaunch FM_DIALOG_CASE="$TMP_ROOT/skill-relaunch"
 mkdir -p "$FM_DIALOG_CASE/state"

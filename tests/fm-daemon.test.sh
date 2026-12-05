@@ -473,6 +473,22 @@ EOF
   pass 'a retried wake retains each newly classified status before advancing the cursor'
 )
 
+test_interrupted_flush_preserves_the_original_digest() (
+  local dir state rc=0
+  dir=$(make_supercase interrupted-flush)
+  state="$dir/state"
+  escalate_add "$state" 'notification still awaiting submission'
+  (
+    inject_msg() { exit 42; }
+    escalate_flush "$state"
+  ) || rc=$?
+  expect_code 42 "$rc" 'the interruption fixture should reach the submit boundary'
+  inject_msg() { printf '%s\n' "$1" > "$dir/submitted"; }
+  escalate_flush "$state" || fail 'recovery did not flush the original digest'
+  assert_contains "$(cat "$dir/submitted")" 'notification still awaiting submission' 'recovery discarded an unsent digest'
+  pass 'an interruption before the submit outcome keeps the original digest eligible'
+)
+
 test_failed_buffer_replace_cannot_replay_a_digest() (
   local dir state buffer backlog submit_rc
   for submit_rc in 0 2; do
@@ -487,15 +503,20 @@ test_failed_buffer_replace_cannot_replay_a_digest() (
     escalate_add "$state" 'waiting for ack' 2 || fail 'could not populate the remainder'
     mv() {
       [ "${*: -1}" != "$buffer" ] || [ ! -e "$dir/fail-install" ] || return 1
+      [ "${*: -1}" != "$buffer.prepared" ] || [ ! -e "$dir/fail-record" ] || return 1
       command mv "$@"
     }
     inject_msg() {
       printf '%s\n' "$1" >> "$dir/submitted"
-      touch "$dir/fail-install"
+      touch "$dir/fail-record" "$dir/fail-install"
       return "$submit_rc"
     }
     if escalate_flush "$state" || escalate_flush "$state" || escalate_add "$state" 'retry should wait'; then
       fail 'failed buffer replacement did not suspend flushes and appends'
+    fi
+    rm "$dir/fail-record"
+    if escalate_flush "$state"; then
+      fail 'recording the outcome did not preserve the retryable remainder after installation failed'
     fi
     [ "$(wc -l < "$dir/submitted" | tr -d ' ')" = 1 ] || fail 'failed replacement caused a second submission'
     rm "$dir/fail-install"
@@ -3900,6 +3921,7 @@ test_escalation_buffer_failure_retains_wake_and_position
 test_catchall_buffer_failure_preserves_position
 test_durable_wake_failure_retains_entire_batch
 test_ack_failure_does_not_replay_or_block_escalations || exit 1
+test_interrupted_flush_preserves_the_original_digest || exit 1
 test_failed_buffer_replace_cannot_replay_a_digest || exit 1
 test_missing_status_stale_is_acknowledged_without_diagnostic
 test_transient_unreadable_signal_recovers_without_advancing

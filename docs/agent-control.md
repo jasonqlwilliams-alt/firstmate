@@ -91,6 +91,7 @@ Before each Enter, they require the frame to hold the text they typed.
 An unreadable screen or a dialog that obscures the composer blocks the write even when the exact confirmation layout is absent.
 Guarded typed sends refuse text containing control characters, including tabs and newlines, and text ending in a space, because the composer read trims trailing spaces and could never prove the typed text.
 If the guard withholds the first Enter after typing, inspect the pane before retrying because the text may still be in the composer.
+On Herdr, a pre-Enter agent status timeout also withholds Enter after the command is typed.
 The [`fm-send.sh` header](../bin/fm-send.sh) owns the exit status and retry guidance when a typed send is refused or submission remains unconfirmed.
 A composer containing only spaces reads as empty because a screen capture cannot distinguish typed spaces from padding, so a doorbell line can be typed ahead of those spaces.
 The pre-Enter check joins the composer's visible rows, so a soft wrap and a newline an operator inserts during delivery look the same to it.

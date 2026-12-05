@@ -3579,10 +3579,8 @@ fm_backend_herdr_send_text_submit() {  # <target> <text> <retries> <enter-sleep>
   fm_composer_submit_check_input "$target" empty || return 0
   fm_backend_herdr_send_literal "$target" "$text" || { printf 'send-failed'; return 0; }
   sleep "$settle"
-  # Guarded Claude input has typed the text but sent no Enter, so a failed
-  # status read leaves a known draft rather than an unknown delivery.
-  if ! raw_status=$(fm_backend_herdr_agent_status_raw "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE"); then
-    if [ -n "${fm_submit_claude_backend:-}" ]; then printf 'enter-withheld'; else printf 'unknown'; fi
+  if ! raw_status=$(fm_backend_herdr_agent_status_raw "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE" timed); then
+    printf 'enter-withheld'
     return 0
   fi
   baseline=$(fm_backend_herdr_classify_submit_agent_status "$raw_status")
@@ -3805,9 +3803,10 @@ fm_backend_herdr_classify_submit_agent_status() {  # <raw-agent_status>
 # server is live (e.g. fm_backend_herdr_send_text_submit, immediately after a
 # successful send-text), so re-checking server liveness on every poll would
 # only add latency without adding safety.
-fm_backend_herdr_agent_status_raw() {  # <session> <pane_id>
-  if [ "${fm_submit_claude_backend:-}" = herdr ]; then
-    fm_backend_run_timed "$FM_COMPOSER_CLAUDE_READ_MS" fm_backend_herdr_agent_status_raw "$@"
+fm_backend_herdr_agent_status_raw() {  # <session> <pane_id> [timed]
+  if [ "${3:-}" = timed ] || [ "${fm_submit_claude_backend:-}" = herdr ]; then
+    fm_backend_timed_adapter=herdr fm_backend_run_timed "$FM_BACKEND_HERDR_SUBMIT_STATUS_MS" \
+      fm_backend_herdr_agent_status_raw "$1" "$2"
     return
   fi
   local session=$1 pane_id=$2 out binding
@@ -3873,6 +3872,7 @@ fm_backend_herdr_busy_state() {  # <target>
 # call-count assertions).
 FM_BACKEND_HERDR_SUBMIT_POLLS=${FM_BACKEND_HERDR_SUBMIT_POLLS:-6}
 FM_BACKEND_HERDR_SUBMIT_MIN_SLEEP=${FM_BACKEND_HERDR_SUBMIT_MIN_SLEEP:-0.6}
+FM_BACKEND_HERDR_SUBMIT_STATUS_MS=7000
 
 fm_backend_herdr_submit_confirm_budget() {  # <caller-budget-seconds>
   awk -v b="${1:-0}" -v m="$FM_BACKEND_HERDR_SUBMIT_MIN_SLEEP" 'BEGIN {
