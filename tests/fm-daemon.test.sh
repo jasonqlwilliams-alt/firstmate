@@ -3540,8 +3540,8 @@ test_inject_msg_defers_on_unrecognized_composer_state() {
 # A Claude primary gets the guarded Claude proofs on a real tmux server: an
 # empty composer frame takes the digest after one Enter, while Claude's
 # background-tasks exit confirmation or an unsent draft defers with the digest
-# still buffered and no key sent. When the confirmation opens after the digest
-# is typed, the Enter that would confirm it is withheld.
+# still buffered and no key sent. The capture omits the invisible wire marker,
+# as Claude does, but a visible edit or a new confirmation must withhold Enter.
 check_unconfirmed_digest() {
   local fakebin=$1 state=$2 keys=$3 first_event=$4 original rendered
   [ ! -s "$state/.subsuper-escalations" ] || fail 'the unconfirmed batch stayed buffered'
@@ -3575,12 +3575,18 @@ test_inject_msg_claude_primary_requires_composer_proof() (
   socket="fm-daemon-claude-$$"
   cat > "$dir/stub.c" <<'C'
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <termios.h>
 #include <unistd.h>
 static void out(const char *s) { for (; *s; s++) { if (*s == '\n') fputs("\r\n", stdout); else putchar(*s); } }
 static void composer(const char *t) {
   printf("\033[2J\033[H");
   out("Claude stand-in\n\n────────────────────────\n\xe2\x9d\xaf ");
+  if (strncmp(t, "\xe2\x81\xa3", 3) == 0) {
+    t += 3;
+    if (*t && getenv("FM_TEST_CLAUDE_EDITED")) { putchar('X'); ++t; }
+  }
   out(t);
   out("\0337\n────────────────────────\0338");
   fflush(stdout);
@@ -3625,7 +3631,7 @@ SH
     "$tmux_bin" -L "$socket" kill-server 2>/dev/null || true
     "$tmux_bin" -L "$socket-replacement" kill-server 2>/dev/null || true' EXIT
   local original_binding live_binding rc
-  for kind in missing-pane empty dialog draft dialog-after-typing unidentified unconfirmed; do
+  for kind in missing-pane empty edited dialog draft dialog-after-typing unidentified unconfirmed; do
     keys="$dir/$kind.keys"
     : > "$keys"
     if [ "$kind" = dialog ]; then
@@ -3636,6 +3642,8 @@ SH
         "'$dir/claude' '$keys' '$ROOT/tests/fixtures/claude-exit/background-tasks.screen'"
     elif [ "$kind" = unidentified ]; then
       PATH="$dir/bin:$PATH" tmux new-session -d -s "$kind" -x 180 -y 40 "'$dir/unidentified' '$keys'"
+    elif [ "$kind" = edited ]; then
+      PATH="$dir/bin:$PATH" tmux new-session -d -s "$kind" -x 260 -y 40 "FM_TEST_CLAUDE_EDITED=1 '$dir/claude' '$keys'"
     else
       PATH="$dir/bin:$PATH" tmux new-session -d -s "$kind" -n supervisor -x 260 -y 40 "'$dir/claude' '$keys'"
     fi
@@ -3674,10 +3682,16 @@ SH
       FM_SUPERVISOR_TARGET="$target" FM_ESCALATE_BATCH_SECS=0 escalate_flush "$state" 2>&1) || true
     case "$kind" in
       empty)
-        grep -F 'away-supervisor' "$keys" >/dev/null || fail "Claude primary did not receive the digest: $out"
+        grep -F $'\xe2\x81\xa3FIRSTMATE_OP: v1 away-supervisor:' "$keys" >/dev/null \
+          || fail "Claude primary did not receive the marker-prefixed digest: $out"
         assert_contains "$(cat "$keys")" 'done: PR 1 merged' 'the delivered digest did not render the tab as a space'
         [ "$(tr -cd '\r' < "$keys" | wc -c | tr -d ' ')" = 1 ] || fail 'Claude primary digest should submit with exactly one Enter'
         [ ! -s "$state/.subsuper-escalations" ] || fail 'a delivered Claude digest stayed buffered'
+        ;;
+      edited)
+        assert_contains "$(PATH="$dir/bin:$PATH" tmux capture-pane -pt "$pane")" 'XIRSTMATE_OP:' 'the visible edit was not rendered'
+        [ "$(tr -cd '\r' < "$keys" | wc -c | tr -d ' ')" = 0 ] || fail 'Enter submitted a visibly edited digest'
+        [ -s "$state/.subsuper-escalations" ] || fail 'the visibly edited digest was not kept buffered'
         ;;
       dialog-after-typing)
         grep -F 'away-supervisor' "$keys" >/dev/null || fail "the digest was never typed: $out"
@@ -3695,7 +3709,7 @@ SH
         ;;
     esac
   done
-  pass "inject_msg: a Claude primary needs a proven-empty composer frame and defers on its exit dialog or a draft"
+  pass 'inject_msg: Claude submits when the marker is invisible and withholds Enter on visible changes'
 
   keys="$dir/pinned.keys"
   : > "$keys"

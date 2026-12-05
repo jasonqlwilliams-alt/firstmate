@@ -1526,11 +1526,22 @@ fm_composer_holds_text() {  # <caps> <screen> <text> [claude-frame]
     local styled=0
     case $'\n'"$1"$'\n' in *$'\nstyled=1\n'*) styled=1 ;; esac
     content=$(fm_composer_claude_frame_rows "$2" "$styled") || return 1
+    # Claude's terminal rendering can omit Unicode format characters such as
+    # the away marker. Strip them only from the two sides of this proof.
+    {
+      IFS= read -r -d '' remaining && IFS= read -r -d '' content
+    } < <(printf '%s\0%s\0' "$remaining" "$content" | node -e '
+      const { readFileSync } = require("node:fs");
+      const text = new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(0));
+      process.stdout.write(text.replace(/\p{Cf}/gu, ""));
+    ') || return 1
+    [ -n "$remaining" ] || return 1
   else
     content=$(fm_composer_extract_selected_content "$1" "$2" rows 2>/dev/null) || return 1
   fi
   [ -n "$content" ] || return 1
   while IFS= read -r row; do
+    [ -n "$row" ] || return 1
     if [ "$first" = 0 ]; then
       remaining=${remaining# }
     fi
