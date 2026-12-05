@@ -105,7 +105,7 @@ A verified replacement leaves the current pane's tracking to its live task.
 On Zellij, the watcher uses the expected tab title to verify idle presence and screen capture for the live task, including after pane ID reuse.
 On the idle polling path, it clears a resumed secondmate's pause tracking only after verifying its tab.
 In attended polling, the watcher replays status events after the last reminded wait in order when it reconciles that wait.
-A `working:` or `resolved:` event clears the previous reminder when its key matches the wait active at that point.
+A `working:`, `resolved:`, `done:`, `failed:`, `needs-decision:`, or `blocked:` event clears the previous reminder when its key matches the wait active at that point.
 Secondmates and ordinary workers whose wait is verified then receive the full cadence for a fresh wait.
 A live ordinary worker whose wait is inconclusive can still raise a first-sight stale alert.
 An event without an explicit key uses the default key.

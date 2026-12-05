@@ -4275,6 +4275,10 @@ SH
   case "$mode" in
     working) printf 'working: the first release landed\n' >> "$statusf" ;;
     keyed-working) printf 'working [key=release]: the first release landed\n' >> "$statusf" ;;
+    done)
+      printf '%s\n' 'done [key=release]: the first release landed' \
+        'paused [key=next]: waiting for a different release' >> "$statusf"
+      ;;
     resolved|*-read-error) printf 'resolved: [key=release] the first release landed\n' >> "$statusf" ;;
     resolved-replacement)
       printf '%s\n' 'paused [key=intermediate]: waiting for validation' \
@@ -4296,7 +4300,7 @@ SH
       ;;
   esac
   case "$mode" in
-    poll-between|new-log) ;;
+    poll-between|new-log|done) ;;
     *) printf 'paused: waiting for a different release\n' >> "$statusf" ;;
   esac
   printf '%s' "$(seen_sig "$statusf")" > "$state/.seen-mate_status"
@@ -6603,6 +6607,7 @@ test_secondmate_nonpaused_stale_remains_suppressed
 test_secondmate_unpause_clears_pause_tracking
 test_zellij_secondmate_resume_restarts_pause_cadence || exit 1
 test_unobserved_resume_restarts_pause_cadence zellij resolved || exit 1
+test_unobserved_resume_restarts_pause_cadence zellij done || exit 1
 test_unobserved_resume_restarts_pause_cadence zellij new-log || exit 1
 test_unobserved_resume_restarts_pause_cadence zellij baseline-read-error || exit 1
 test_unobserved_resume_restarts_pause_cadence zellij suffix-read-error || exit 1

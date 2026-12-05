@@ -1267,10 +1267,9 @@ status_ends_pause() {  # <window-key> <task> <last-status-line> [scoped]
 # about, whose first field is the log size at that moment.
 replay_pause_resume() {  # <status-file> <reminder-scope> <status-file-identity>
   local statusf=$1 scope=$2 ident=$3 hex pair='' size='' encoded_ident='' saved_ident
-  local line wait='' wait_key event_key verdict=''
+  local line verb wait='' wait_key event_key verdict=''
   local paused=${FM_CLASSIFY_PAUSED_VERB:-$FM_CLASSIFY_PAUSED_VERB_DEFAULT}
   local held=${FM_CLASSIFY_CAPTAIN_HELD_VERB:-$FM_CLASSIFY_CAPTAIN_HELD_VERB_DEFAULT}
-  local resolve=${FM_CLASSIFY_RESOLVE_VERB:-$FM_CLASSIFY_RESOLVE_VERB_DEFAULT}
   [[ $scope =~ ^declared:r1:([0-9a-f]+)(:due)?$ ]] || return 1
   hex=${BASH_REMATCH[1]}
   while [ "${#hex}" -ge 2 ]; do
@@ -1298,12 +1297,14 @@ replay_pause_resume() {  # <status-file> <reminder-scope> <status-file-identity>
     tail -c "+$((10#$size + 1))" "$statusf" 2>/dev/null | {
       while IFS= read -r line || [ -n "$line" ]; do
         [ -z "$verdict" ] || continue
-        case "$line" in *:*) ;; *) continue ;; esac
-        case "$(status_line_verb "$line")" in
+        case "$line" in *[![:space:]]*) ;; *) continue ;; esac
+        verb=$(status_line_verb "$line")
+        case "$verb" in
           "$paused"|"$held") wait=$line; continue ;;
-          working|"$resolve") event_key=$(_fm_decision_key "$line") || continue ;;
-          *) continue ;;
+          working) ;;
+          *) status_verb_closes_activity "$verb" || continue ;;
         esac
+        event_key=$(_fm_decision_key "$line") || continue
         if [ -z "$wait" ]; then
           wait=$(head -c "$size" "$statusf" 2>/dev/null | last_status_line -) || exit 2
           if ! status_is_paused_or_captain_held "$wait"; then
