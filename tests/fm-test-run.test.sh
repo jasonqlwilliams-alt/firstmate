@@ -968,6 +968,47 @@ assert doc["summary"]["failed"] == 0
   pass "gate-skip accounting is honest and non-failing"
 }
 
+test_gate_skip_survives_orphan_sweep_warning() {
+  local tmp skip_f out json stuck
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-sweepskip.XXXXXX")
+  skip_f="$tmp/skip.test.sh"
+  out="$tmp/out.txt"
+  json="$tmp/timing.json"
+  stuck="$tmp/orphans/fm-test-stuck"
+  mkdir -p "$stuck"
+  touch -t 202001010000 "$stuck/.fm-test-fixture"
+  # The suite runs the real stale-fixture sweep before its gate, as every suite
+  # sourcing the test helpers does, and the sweep cannot remove one fixture.
+  cat >"$skip_f" <<'SH'
+#!/usr/bin/env bash
+ROOT=$FM_SWEEP_ROOT
+. "$ROOT/tests/treehouse-test-helpers.sh"
+rm() {
+  [ "${!#}" != "$FM_SWEEP_STUCK" ] || { echo "rm: simulated refusal" >&2; return 1; }
+  command rm "$@"
+}
+fm_test_reap_orphans "$FM_SWEEP_ORPHANS" fm-test-
+echo "skip: herdr not found"
+exit 0
+SH
+  chmod +x "$skip_f"
+  FM_SWEEP_ROOT="$ROOT" FM_SWEEP_STUCK="$stuck" FM_SWEEP_ORPHANS="$tmp/orphans" \
+    "$RUNNER" --json "$json" "$skip_f" >"$out" 2>"$tmp/err.txt" \
+    || fail "a gate skip after a sweep warning must exit 0 from the runner"
+  grep -Fxq "warning: could not remove orphaned fixture $stuck: rm: simulated refusal" "$out" \
+    || fail "the sweep warning must be one line naming the fixture and the cause: $(cat "$out")"
+  grep -Eq '^FM_TEST_END .+ exit=0 duration_ms=[0-9]+ gate_skip=true$' "$out" \
+    || fail "a sweep warning must not hide the gate skip: $(grep '^FM_TEST_END' "$out")"
+  python3 -c '
+import json, sys
+record = json.load(open(sys.argv[1]))["scripts"][0]
+assert record["gate_skip"] is True, record
+assert record["gate_skip_reason"] == "herdr not found", record
+' "$json" || { rm -rf "$tmp"; fail "the timing artifact must record the skip behind the sweep warning"; }
+  rm -rf "$tmp"
+  pass "a stale-fixture sweep warning does not hide a gate skip"
+}
+
 test_gate_skip_reason_is_recorded() {
   local tmp skip_f out json
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-skipreason.XXXXXX")
@@ -1062,8 +1103,22 @@ SH
     || fail "summary must report failed=1 under fail-on-gate-skip: $(grep FM_TEST_SUMMARY "$out")"
   grep -q 'required gate skip token' "$tmp/err.txt" \
     || fail "runner must log the required gate skip token"
+  cat >"$tmp/treehouse.test.sh" <<'SH'
+#!/usr/bin/env bash
+echo "skip: treehouse does not support --root"
+exit 0
+SH
+  chmod +x "$tmp/treehouse.test.sh"
+  set +e
+  "$RUNNER" --fail-on-gate-skip 'herdr not found' --fail-on-gate-skip 'treehouse' \
+    "$skip_f" "$tmp/treehouse.test.sh" >"$out" 2>"$tmp/err.txt"
+  rc=$?
+  set -e
+  [ "$rc" -ne 0 ] || fail "every repeated fail-on-gate-skip token must fail the run"
+  grep -q 'FM_TEST_SUMMARY total=2 failed=2' "$out" \
+    || fail "both required gate skip tokens must count as failures: $(grep FM_TEST_SUMMARY "$out")"
   rm -rf "$tmp"
-  pass "fail-on-gate-skip converts herdr-not-found into a hard failure"
+  pass "fail-on-gate-skip converts each required token into a hard failure"
 }
 
 test_exclude_family() {
@@ -1807,6 +1862,7 @@ test_timing_markers_and_json
 test_aggregate_exit_behavior
 test_gate_skip_accounting
 test_gate_skip_reason_is_recorded
+test_gate_skip_survives_orphan_sweep_warning
 test_a_run_that_ran_records_no_skip_reason
 test_live_guards_expect_a_capability_skip_class
 test_fail_on_gate_skip_token

@@ -140,11 +140,13 @@ fm_test_treehouse_setup "$$" "$owner_identity"
 trap 'fm_test_treehouse_remove "$FM_TEST_TREEHOUSE_DIR"' EXIT
 git clone --no-local -- /path/to/fixture-repo "$FM_TEST_TREEHOUSE_DIR/repo"
 cd "$FM_TEST_TREEHOUSE_DIR/repo"
-treehouse get --lease
+cd "$(treehouse get --lease)"
+bash --norc -i </dev/tty
 BASH
 ```
 
-Start any terminal server used for the reproduction inside this Bash session so it inherits the test PATH.
+Reproduce inside the interactive shell this opens in the leased checkout; exiting it removes the scratch pool and that checkout.
+Start any terminal server used for the reproduction inside that shell so it inherits the test PATH.
 Opt-in live tests against an already-running terminal app use that app's pane environment and are outside scratch Treehouse isolation.
 A fixture may shorten a production timeout to keep a failure path prompt, but never below what the real work inside that window costs on a loaded machine: a fork, an exec, a lock acquisition, a beacon publication, or a first-poll check.
 Where a case's assertion is not about the timeout itself, give that window headroom over the measured loaded cost, and bound the test's own waiting with iteration-counted poll loops, which stretch under load where a wall-clock budget does not.
