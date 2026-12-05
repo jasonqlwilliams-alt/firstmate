@@ -727,12 +727,14 @@ RC=0
 OUT=$(prepare "$FM_PRIMARY_TEST_PID" markdown "$incomplete_checkpoint" 2>&1) || RC=$?
 expect_rc 2
 contains 'checkpoint requires goal, completed_work'
-empty_evidence_checkpoint="$HOME_FIXTURE/data/empty-evidence.json"
-jq '.evidence_paths = []' "$checkpoint" > "$empty_evidence_checkpoint"
-RC=0
-OUT=$(prepare "$FM_PRIMARY_TEST_PID" markdown "$empty_evidence_checkpoint" 2>&1) || RC=$?
-expect_rc 2
-contains 'nonempty evidence_paths'
+invalid_evidence_checkpoint="$HOME_FIXTURE/data/invalid-evidence.json"
+for evidence in '[]' '["none"]' '["none - "]' '["data/sample/report.md","none - No artifact"]'; do
+  jq --argjson evidence "$evidence" '.evidence_paths = $evidence' "$checkpoint" > "$invalid_evidence_checkpoint"
+  RC=0
+  OUT=$(prepare "$FM_PRIMARY_TEST_PID" markdown "$invalid_evidence_checkpoint" 2>&1) || RC=$?
+  expect_rc 2
+  contains 'nonempty evidence_paths'
+done
 
 foreign_data="$TMP_ROOT/other-home/data"
 mkdir -p "$foreign_data"
@@ -1289,6 +1291,7 @@ printf 'launch-v1\n' > "$HOME_FIXTURE/config/session-lock-owner"
 : > "$state/launch-owner-work.meta"
 cat > "$CODE/bin/fm-watch-arm.sh" <<'SH'
 #!/usr/bin/env bash
+[ "${FM_PRIMARY_TEST_ARM_FAIL:-0}" != 1 ] || exit 1
 cp "$FM_HOME/state/.claude-autoarm-epoch" "$FM_HOME/data/arming-epoch"
 printf 'pending:downtime:fixture-launch-owner\n' > "$FM_HOME/state/.watcher-down"
 touch "$FM_HOME/state/.last-watcher-beat"
@@ -1303,22 +1306,46 @@ generation=$("$bin/fm-lock.sh" verify-hook)
 [ "$generation" != legacy ]
 : > "$FM_HOME/config/fresh-session-per-brief"
 
+run_guard() {
+  FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=0 "$bin/fm-turnend-guard.sh" --claude \
+    <<< '{"session_id":"launch-owner","stop_hook_active":false}'
+}
+
+rc=0
+guard_output=$(run_guard 2>&1) || rc=$?
+if [ "$rc" != 2 ]; then
+  printf 'launch-bound guard should block before rewake (exit %s): %s\n' "$rc" "$guard_output" >&2
+  exit 1
+fi
+
 rc=0
 "$bin/fm-claude-stop-autoarm.sh" <<< '{}' || rc=$?
 [ "$rc" = 2 ]
 arming="$FM_HOME/data/arming-epoch"
-rewake="$FM_HOME/state/.claude-autoarm-epoch"
+epoch="$FM_HOME/state/.claude-autoarm-epoch"
 grep -Fq 'outcome=arming ' "$arming"
-grep -Fq 'outcome=rewake ' "$rewake"
-for record in "$arming" "$rewake"; do
+grep -Fq 'outcome=rewake ' "$epoch"
+for record in "$arming" "$epoch"; do
   grep -Fq "session_generation=$generation" "$record"
   if grep -q '^start=' "$record"; then
     echo "launch-bound ledger carried a duplicate start token: $record" >&2
     exit 1
   fi
 done
-grep -Fq "session_pid=$$ " "$rewake"
-FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=0 "$bin/fm-turnend-guard.sh" --claude \
-  <<< '{"session_id":"launch-owner","stop_hook_active":false}'
+if grep -q ' session_pid=' "$arming"; then
+  echo 'launch-bound arming claim carried a duplicate session PID' >&2
+  exit 1
+fi
+grep -Fq "session_pid=$$ " "$epoch"
+run_guard
+
+rc=0
+FM_PRIMARY_TEST_ARM_FAIL=1 FM_CLAUDE_AUTOARM_ATTEMPTS=1 "$bin/fm-claude-stop-autoarm.sh" <<< '{}' || rc=$?
+[ "$rc" = 2 ]
+grep -Fq 'outcome=failed ' "$epoch"
+if grep -q ' session_pid=' "$epoch"; then
+  echo 'launch-bound failure outcome carried a duplicate session PID' >&2
+  exit 1
+fi
 SH
-pass 'launch-bound Stop claims and rewakes use the verified generation without a second start token'
+pass 'launch-bound Stop blocks before rewake and keeps the session PID only on rewake'

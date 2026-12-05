@@ -156,16 +156,20 @@ fm_fresh_checkpoint_render() {  # <durable checkpoint JSON>
   jq -ers '
     def text: type == "string" and test("[^[:space:]]");
     def text_list: type == "array" and all(.[]; text);
+    def evidence_list:
+      text_list and (length > 0) and
+      (all(.[]; test("\\A[[:space:]]*none([[:space:]]+-([[:space:]]|\\z)|[[:space:]]*\\z)") | not) or
+       (length == 1 and (.[0] | test("\\Anone - [[:space:]]*[^[:space:]]"))));
     def timestamp:
       . as $at | type == "string" and (try ((fromdateiso8601 | todateiso8601) == $at) catch false);
     if length != 1 then error("expected one checkpoint object") else .[0] end
     | if type != "object" or
          (all(.goal, .completed_work, .current_state, .next_step; text) | not) or
-         (.evidence_paths | (text_list and (length > 0)) | not) or
+         (.evidence_paths | evidence_list | not) or
          (.fences | text_list | not) or
          (.decisions | type != "array" or
            (all(.[]; type == "object" and (.at | timestamp) and (.decision | text)) | not))
-      then error("checkpoint requires goal, completed_work, current_state, next_step, nonempty evidence_paths, fences and timestamped decisions")
+      then error("checkpoint requires goal, completed_work, current_state, next_step, nonempty evidence_paths (paths or one none - <reason> entry), fences and timestamped decisions")
       else
         "## Goal\n\n\(.goal)\n",
         "## Completed work\n\n\(.completed_work)\n",

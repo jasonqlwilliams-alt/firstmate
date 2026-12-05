@@ -2171,7 +2171,7 @@ fm_autoarm_claim_next() {  # <state-dir> [grace] [session-generation] [session-p
   tmp="$epoch.tmp.$pid"
   if ! {
     printf 'epoch=%s owner_pid=%s outcome=arming updated_at=%s' "$gen" "$pid" "$(date +%s)"
-    [ -z "$session" ] || printf ' session_pid=%s' "$session"
+    [ -n "$session_generation" ] || [ -z "$session" ] || printf ' session_pid=%s' "$session"
     [ -z "$session_generation" ] || printf ' session_generation=%s' "$session_generation"
     printf '\n%s\n' "$identity"
     [ -n "$session_generation" ] || [ -z "$start" ] || printf 'start=%s\n' "$start"
@@ -2212,7 +2212,11 @@ fm_autoarm_write_owned() {  # <state-dir> <gen> <outcome> [marker-file] [session
   fi
   identity=$FM_AUTOARM_IDENTITY
   session_generation=$FM_AUTOARM_SESSION_GENERATION
-  session=${session:-$FM_AUTOARM_SESSION}
+  if [ -z "$session_generation" ]; then
+    session=${session:-$FM_AUTOARM_SESSION}
+  elif [ "$outcome" != rewake ]; then
+    session=''
+  fi
   tmp="$epoch.tmp.$FM_AUTOARM_OWNER"
   if ! {
       printf 'epoch=%s owner_pid=%s outcome=%s updated_at=%s' \
