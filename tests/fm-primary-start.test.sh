@@ -728,7 +728,8 @@ OUT=$(prepare "$FM_PRIMARY_TEST_PID" markdown "$incomplete_checkpoint" 2>&1) || 
 expect_rc 2
 contains 'checkpoint requires goal, completed_work'
 invalid_evidence_checkpoint="$HOME_FIXTURE/data/invalid-evidence.json"
-for evidence in '[]' '["none"]' '["none - "]' '["data/sample/report.md","none - No artifact"]'; do
+for evidence in '[]' '["none"]' '["none - "]' '["none -No artifact"]' \
+    '["data/sample/report.md","none - No artifact"]' '["data/sample/report.md","none -No artifact"]'; do
   jq --argjson evidence "$evidence" '.evidence_paths = $evidence' "$checkpoint" > "$invalid_evidence_checkpoint"
   RC=0
   OUT=$(prepare "$FM_PRIMARY_TEST_PID" markdown "$invalid_evidence_checkpoint" 2>&1) || RC=$?

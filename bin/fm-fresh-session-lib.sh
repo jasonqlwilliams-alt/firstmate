@@ -158,7 +158,7 @@ fm_fresh_checkpoint_render() {  # <durable checkpoint JSON>
     def text_list: type == "array" and all(.[]; text);
     def evidence_list:
       text_list and (length > 0) and
-      (all(.[]; test("\\A[[:space:]]*none([[:space:]]+-([[:space:]]|\\z)|[[:space:]]*\\z)") | not) or
+      (all(.[]; test("\\A[[:space:]]*none([[:space:]]+-|[[:space:]]*\\z)") | not) or
        (length == 1 and (.[0] | test("\\Anone - [[:space:]]*[^[:space:]]"))));
     def timestamp:
       . as $at | type == "string" and (try ((fromdateiso8601 | todateiso8601) == $at) catch false);
