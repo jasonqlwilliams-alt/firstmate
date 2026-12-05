@@ -332,6 +332,7 @@ if [ -n "${CAPTURE_STDIN:-}${FAKE_GH_READ_PR_FILE:-}" ]; then
   elif [ -n "$body_file" ] && [ "$body_file" != - ] && [ -n "${FAKE_GH_READ_PR_FILE:-}" ]; then
     cat -- "$body_file" >> "${GH_LOG:-$GH_AXI_LOG}" || exit 1
     if [ -n "${FAKE_GH_RENDER_PR_ATTACHMENTS:-}" ]; then
+      git status --porcelain > "$FAKE_GH_PR_STATUS_LOG" || exit 1
       body_dir=$(dirname -- "$body_file") || exit 1
       while IFS= read -r line; do
         reference=${line##*\(}
@@ -3009,6 +3010,7 @@ EOF
     "$GH_AXI_SHIM" pr create --title safe --body-file=--body-file 2>&1); rc=$?
   expect_code 0 "$rc" "an equals form explicitly naming the file should succeed: $out"
   assert_contains "$(cat "$log_axi")" '--body-file=' "the explicit body-file option did not reach the wrapper"
+  rm -f -- "$repo/--body-file" "$repo/--body=safe" "$repo/--attach=fixture"
 
   : > "$log_axi"
   out=$(printf 'Piped comment body corr=fixture\n' | (cd "$repo" && FM_HOME="$home" GH_REPO=captain/widgets GH_AXI_LOG="$log_axi" \
@@ -3128,27 +3130,54 @@ EOF
   grep -Fxq -- 'attachment arg=docs/preview.png#Before state' "$log_gh" || fail "the separate attachment argument changed"
   grep -Fxq -- 'attachment arg=--attach=docs/after.png#After state' "$log_gh" || fail "the equals attachment argument changed"
 
-  local attachment_action rendered_markdown="$home/rendered-attachments.md"
+  local attachment_action body_dir rendered_markdown="$home/rendered-attachments.md"
+  local pr_status="$home/attachment-worktree-status"
   local -a attachment_body_args
   printf '%s\n' 'Review the preview.' '![Preview](./preview.png)' '![After](./after.png)' > "$repo/docs/pr.md"
+  printf '%s\n' '/ignored-bodies/' > "$repo/.gitignore"
+  git -C "$repo" add .gitignore docs &&
+    git -C "$repo" -c user.name='Firstmate Tests' -c user.email='tests@example.invalid' commit -qm 'Add attachment fixture' \
+    || fail "could not prepare a clean checkout for attachment tests"
+  [ -z "$(git -C "$repo" status --porcelain)" ] || fail "the attachment fixture checkout was already dirty"
+  cp -R "$repo/docs" "$repo/ignored-bodies" || fail "could not prepare the ignored body fixture"
+  cp -R "$repo/docs" "$home/external-bodies" || fail "could not prepare the external body fixture"
   for attachment_action in create edit; do
     case "$attachment_action" in
       create) attachment_body_args=(create --title safe --body-file=docs/pr.md) ;;
       edit) attachment_body_args=(edit 7 -F "$repo/docs/pr.md") ;;
     esac
     : > "$log_gh"
-    rm -f "$rendered_markdown"
-    out=$(cd "$repo" && FM_HOME="$home" GH_REPO=captain/widgets GH_LOG="$log_gh" FAKE_GH_READ_PR_FILE=1 \
-      FAKE_GH_RENDER_PR_ATTACHMENTS="$rendered_markdown" FM_DELIVERY_GUARD_ROOT="$ROOT" PATH="$fakebin:$PATH" \
+    rm -f "$accounts"
+    out=$(cd "$repo" && FM_HOME="$home" GH_REPO=captain/widgets GH_LOG="$log_gh" GH_ACCOUNT_LOG="$accounts" \
+      FM_DELIVERY_GUARD_ROOT="$ROOT" PATH="$fakebin:$PATH" \
       "$GH_SHIM" pr "${attachment_body_args[@]}" \
       --attach 'docs/preview.png#Before state' '--attach=docs/after.png#After state' 2>&1); rc=$?
-    expect_code 0 "$rc" "native PR $attachment_action should accept a regular body file with attachments: $out"
-    tail -n 3 "$log_gh" | cmp -s "$repo/docs/pr.md" - || fail "the native $attachment_action delegate lost the Markdown bytes"
-    grep -Fxq -- 'attachment arg=docs/preview.png#Before state' "$log_gh" || fail "the separate attachment argument changed"
-    grep -Fxq -- 'attachment arg=--attach=docs/after.png#After state' "$log_gh" || fail "the equals attachment argument changed"
-    printf '%s\n' 'Review the preview.' '![Preview](https://example.invalid/assets/preview.png)' \
-      '![After](https://example.invalid/assets/after.png)' | cmp -s "$rendered_markdown" - \
-      || fail "native PR $attachment_action did not replace the inline references"
+    expect_code 1 "$rc" "native PR $attachment_action should refuse a Git-visible attachment snapshot: $out"
+    assert_contains "$out" 'source directory outside a Git worktree or already ignored by Git' "the guard did not refuse unsafe placement"
+    [ ! -s "$log_gh" ] || fail "unsafe attachment placement reached the delegate"
+    [ ! -e "$accounts" ] || fail "unsafe attachment placement reached account authorization"
+    [ -z "$(git -C "$repo" status --porcelain)" ] || fail "the refusal changed the checkout"
+
+    for body_dir in ignored-bodies "$home/external-bodies"; do
+      case "$attachment_action" in
+        create) attachment_body_args=(create --title safe "--body-file=$body_dir/pr.md") ;;
+        edit) attachment_body_args=(edit 7 -F "$body_dir/pr.md") ;;
+      esac
+      : > "$log_gh"
+      rm -f "$rendered_markdown" "$pr_status"
+      out=$(cd "$repo" && FM_HOME="$home" GH_REPO=captain/widgets GH_LOG="$log_gh" FAKE_GH_READ_PR_FILE=1 \
+        FAKE_GH_RENDER_PR_ATTACHMENTS="$rendered_markdown" FAKE_GH_PR_STATUS_LOG="$pr_status" \
+        FM_DELIVERY_GUARD_ROOT="$ROOT" PATH="$fakebin:$PATH" "$GH_SHIM" pr "${attachment_body_args[@]}" \
+        --attach "$body_dir/preview.png#Before state" "--attach=$body_dir/after.png#After state" 2>&1); rc=$?
+      expect_code 0 "$rc" "native PR $attachment_action should accept attachment bodies in $body_dir: $out"
+      tail -n 3 "$log_gh" | cmp -s "$repo/docs/pr.md" - || fail "the native $attachment_action delegate lost the Markdown bytes"
+      grep -Fxq -- "attachment arg=$body_dir/preview.png#Before state" "$log_gh" || fail "the separate attachment argument changed"
+      grep -Fxq -- "attachment arg=--attach=$body_dir/after.png#After state" "$log_gh" || fail "the equals attachment argument changed"
+      printf '%s\n' 'Review the preview.' '![Preview](https://example.invalid/assets/preview.png)' \
+        '![After](https://example.invalid/assets/after.png)' | cmp -s "$rendered_markdown" - \
+        || fail "native PR $attachment_action did not replace the inline references"
+      [ -f "$pr_status" ] && [ ! -s "$pr_status" ] || fail "the delegate observed a changed checkout"
+    done
   done
 
   # gh api: leaked body field is refused

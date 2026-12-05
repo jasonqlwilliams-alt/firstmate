@@ -838,6 +838,19 @@ fm_github_guard_delegate() {
   fi
 }
 
+fm_github_guard_attachment_snapshot_allowed() (
+  local inside
+  CDPATH= cd -P -- "$1" >/dev/null 2>&1 || return 1
+  export LC_ALL=C GIT_CEILING_DIRECTORIES= GIT_DISCOVERY_ACROSS_FILESYSTEM=1
+  if inside=$(git rev-parse --is-inside-work-tree 2>&1); then
+    case "$inside" in
+      false) return 0 ;;
+      true) git check-ignore -q -- "$PWD/" 2>/dev/null; return $? ;;
+    esac
+  fi
+  [ "$inside" = 'fatal: not a git repository (or any of the parent directories): .git' ]
+)
+
 fm_github_guard_check_pr_body() {  # <repo> <action>
   local repo=$1 body_file=$FM_GITHUB_PR_BODY_FILE captured dir scan=1
   case "$FM_GITHUB_GUARD_TOOL:$2" in
@@ -860,6 +873,10 @@ fm_github_guard_check_pr_body() {  # <repo> <action>
     if [ "$FM_GITHUB_PR_ATTACH" = 1 ] && [ "$body_file" != - ] && [ -f "$body_file" ]; then
       dir=$(dirname -- "$body_file") || return $?
       case "$dir" in /*) ;; *) dir=./$dir ;; esac
+      if ! fm_github_guard_attachment_snapshot_allowed "$dir"; then
+        printf 'REFUSED: native PR attachment body capture requires a source directory outside a Git worktree or already ignored by Git. Pipe the body with --body-file - and make its links relative to the working directory.\n' >&2
+        return 1
+      fi
       trap fm_github_guard_cleanup_input EXIT
       if ! FM_GITHUB_PR_CAPTURED_FILE=$(mktemp "$dir/.fm-delivery-pr.XXXXXX") ||
         ! cat -- "$body_file" > "$FM_GITHUB_PR_CAPTURED_FILE"; then
