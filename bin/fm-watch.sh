@@ -2389,19 +2389,11 @@ while :; do
     [ -f "$inbox_note" ] && { inbox_sweep_due=1; break; }
   done
   if [ "$inbox_sweep_due" -eq 1 ]; then
-    inbox_out=
-    if inbox_out=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
+    if ! inbox_out=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
       "$SCRIPT_DIR/fm-inbox.sh" sweep 2>/dev/null); then
-      :
-    else
       triage_log "captain inbox sweep failed"
     fi
-    if [ -n "$inbox_out" ]; then
-      inbox_more=$(( $(printf '%s\n' "$inbox_out" | awk 'END { print NR }') - 1 ))
-      inbox_reason=$(printf '%s\n' "$inbox_out" | head -1)
-      [ "$inbox_more" -eq 0 ] || inbox_reason="$inbox_reason (+$inbox_more more pending captain inbox notes)"
-      wake "$inbox_reason"
-    fi
+    [ -z "$inbox_out" ] || wake "check: captain inbox notes pending"
   fi
 
   # The existing poll loop also owns the bounded inactive-outcome cadence.

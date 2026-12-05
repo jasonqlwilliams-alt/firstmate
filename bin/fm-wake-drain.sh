@@ -635,46 +635,18 @@ print_status_presentation() {  # [<deduped-raw-rows>]
   return "$rc"
 }
 
-# List every captain note still pending in state/inbox (bin/fm-inbox.sh owns the
-# note format), with its age and whether a wake row for it is queued, so a note
-# whose one wake was acknowledged without `fm-inbox.sh drain --ack` keeps
-# surfacing even on an empty-queue drain. Main only, because the captain inbox
-# is a main-home surface. Bounded and silent with no pending note. The queue read
-# is display-only, so it takes no lock.
 print_pending_inbox_section() {
-  local inbox="$STATE/inbox" f id age shown=0 omitted=0 queued wake
-  local limit=${FM_DRAIN_INBOX_LIMIT:-10}
-  case "$limit" in ''|*[!0-9]*|0) limit=10 ;; esac
+  local inbox="$STATE/inbox" f id shown=false
   [ "$ACTOR" = main ] || return 0
-  [ -d "$inbox" ] || return 0
-  queued=$(awk -F '\t' 'NF >= 5 && $3 == "check" && $4 ~ /^inbox:/ { print substr($4, 7) }' \
-    "$FM_WAKE_QUEUE" 2>/dev/null) || queued=
   for f in "$inbox"/*.note; do
     [ -f "$f" ] || continue
-    if [ "$shown" -ge "$limit" ]; then
-      omitted=$((omitted + 1))
-      continue
+    if [ "$shown" = false ]; then
+      printf 'PENDING CAPTAIN NOTES (still in the inbox; handle each, then run bin/fm-inbox.sh drain --ack <id>):\n' || return 1
+      shown=true
     fi
     id=${f##*/}
-    id=${id%.note}
-    age=$(fm_path_age "$f")
-    if printf '%s\n' "$queued" | grep -qxF -- "$id"; then wake='wake queued'; else wake='no wake queued'; fi
-    if [ "$shown" -eq 0 ]; then
-      printf 'PENDING CAPTAIN NOTES (still in the inbox; handle each, then run bin/fm-inbox.sh drain --ack <id>):\n' || return 1
-    fi
-    printf '%s age=%s %s\n' "$id" "$(fm_human_age "$age")" "$wake" || return 1
-    shown=$((shown + 1))
+    printf '%s\n' "${id%.note}" || return 1
   done
-  [ "$omitted" -eq 0 ] || printf 'PENDING CAPTAIN NOTES: %d more not shown; bin/fm-inbox.sh list prints them all\n' "$omitted"
-}
-
-fm_human_age() {  # <seconds>
-  local s=$1
-  case "$s" in ''|*[!0-9]*) printf '?'; return ;; esac
-  if [ "$s" -ge 3600 ]; then printf '%dh%02dm' $((s / 3600)) $((s % 3600 / 60))
-  elif [ "$s" -ge 60 ]; then printf '%dm' $((s / 60))
-  else printf '%ds' "$s"
-  fi
 }
 
 # shellcheck disable=SC2317,SC2329 # Invoked by trap handlers below.
