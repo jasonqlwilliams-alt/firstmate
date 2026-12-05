@@ -911,17 +911,12 @@ for meta in "$STATE"/*.meta; do
   printf '\n--- %s ---\n' "$id"
   cat "$meta"
 
-  parked=0
-  if [ -n "$window" ] && fm_backend_endpoint_parked_retained "$meta" "$STATE"; then
-    parked=1
-  fi
-  current_endpoint=$(fm_backend_endpoint_incarnation "$meta") || current_endpoint=
   if [ -z "$window" ]; then
     printf 'endpoint: unknown (no window recorded)\n'
-  elif [ -z "$selected_endpoint" ] || [ "$current_endpoint" != "$selected_endpoint" ]; then
-    printf 'endpoint: unknown (task generation changed during digest)\n'
-  elif [ "$parked" = 1 ]; then
+  elif fm_backend_endpoint_parked_retained "$meta" "$STATE"; then
     printf 'endpoint: parked, copy retained (backend=%s window=%s)\n' "$backend" "$window"
+  elif [ -z "$selected_endpoint" ] || [ "$(fm_backend_endpoint_incarnation "$meta")" != "$selected_endpoint" ]; then
+    printf 'endpoint: unknown (task generation changed during digest)\n'
   elif FM_BACKEND_HERDR_ENDPOINT_META="$meta" fm_backend_target_exists "$backend" "${target:-$window}" "fm-$id"; then
     printf 'endpoint: alive (backend=%s window=%s)\n' "$backend" "$window"
   elif [ "$?" -eq 2 ] && [[ "$backend" = tmux || "$backend" = herdr ]]; then

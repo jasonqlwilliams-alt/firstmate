@@ -621,16 +621,16 @@ snapshot_mark_optional_present() {  # <source> <destination>
 }
 
 snapshot_task_generation_is_current() {  # <captured-meta> <id>
-  local captured_meta=$1 id=$2 current_meta captured_gen current_gen captured_endpoint captured_contents current_contents
+  local captured_meta=$1 id=$2 current_meta captured_gen current_gen captured_contents current_contents
   current_meta="$STATE/$id.meta"
   [ -f "$current_meta" ] || return 1
   captured_gen=$(meta_value "$captured_meta" spawn_gen)
   if [ -n "$captured_gen" ]; then
     current_gen=$(meta_value "$current_meta" spawn_gen)
     [ "$current_gen" = "$captured_gen" ]
-  elif captured_endpoint=$(fm_backend_endpoint_incarnation "$captured_meta"); then
-    [ "$(fm_backend_endpoint_incarnation "$current_meta")" = "$captured_endpoint" ]
   else
+    # Legacy metadata has no generation token. Exact equality is the strongest
+    # available identity check and still detects ordinary teardown/relaunches.
     captured_contents=$(<"$captured_meta") || return 1
     current_contents=$(<"$current_meta") || return 1
     [ "$current_contents" = "$captured_contents" ]

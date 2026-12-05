@@ -1397,7 +1397,7 @@ esac
 SH
   chmod +x "$fakebin/tmux"
 
-  printf 'window=fm-sess:fm-mate\nkind=ship\nspawn_gen=spawn-parked\n' > "$home/state/mate.meta"
+  printf 'window=fm-sess:fm-mate\nkind=ship\n' > "$home/state/mate.meta"
   printf 'window=fm-sess:fm-mate2\nkind=ship\n' > "$home/state/mate2.meta"
   printf 'window=fm-sess:stale-window\nkind=ship\nspawn_gen=spawn-stale\n' > "$home/state/task-stale.meta"
   printf 'window=fm-sess:dead-window\nkind=ship\nspawn_gen=spawn-dead\n' > "$home/state/task-dead.meta"
@@ -1423,7 +1423,7 @@ SH
 
   out=$(TMPDIR="$home/unavailable-tmp" FM_SESSION_START_STAGE_FILE=/dev/null \
     run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
-  assert_contains "$out" "spawn_gen=spawn-parked" "startup lost readable task metadata without scratch space"
+  assert_contains "$out" $'\nwindow=fm-sess:fm-mate\nkind=ship\n' "startup lost readable task metadata without scratch space"
   assert_contains "$out" "endpoint: parked, copy retained (backend=tmux window=fm-sess:fm-mate)" \
     "startup lost the park mark without scratch space"
   assert_contains "$out" "endpoint: dead (backend=tmux window=fm-sess:dead-window)" \
@@ -1449,12 +1449,13 @@ SH
     { cat "$home/state/$id.meta"; printf 'pr=https://github.com/example/repo/pull/1\npr_head=abc123\n'; } \
       > "$home/state/$id.meta.pr-update"
   done
+  printf 'spawn_gen=legacy-20261204T000000Z-1\n' >> "$home/state/mate.meta.pr-update"
   out=$(FM_TEST_REAL_CAT="$real_cat" FM_TEST_PR_STATE="$home/state" \
     run_session_start "$home" "$root" "$pr_fakebin:$fakebin:$BASE_PATH")
   assert_absent "$home/state/mate.meta.pr-update" "the marked task's PR update was not published during the digest"
   assert_absent "$home/state/task-dead.meta.pr-update" "the unmarked task's PR update was not published during the digest"
   assert_contains "$out" "endpoint: parked, copy retained (backend=tmux window=fm-sess:fm-mate)" \
-    "a PR update hid the mark for the same endpoint generation"
+    "a legacy teardown stamp hid the current park mark"
   assert_contains "$out" "endpoint: dead (backend=tmux window=fm-sess:dead-window)" \
     "a PR update hid the missing verdict for the same endpoint generation"
 

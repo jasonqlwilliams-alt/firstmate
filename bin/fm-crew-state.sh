@@ -244,14 +244,13 @@ TASK_BACKEND=$(fm_backend_of_meta "$META")
 BACKEND_TARGET=$(fm_backend_target_of_meta "$META")
 EXPECTED_LABEL="fm-$ID"
 require_current_endpoint() {
-  local parked=0 current
-  if fm_backend_endpoint_parked_retained "$META" "$STATE"; then
-    parked=1
+  local current
+  if fm_backend_endpoint_parked_retained "$LIVE_META" "$STATE"; then
+    emit unknown none "endpoint parked, copy retained"
   fi
   current=$(fm_backend_endpoint_incarnation "$LIVE_META") || current=
   [ -n "$SELECTED_ENDPOINT" ] && [ "$current" = "$SELECTED_ENDPOINT" ] \
     || emit unknown none "task generation changed during state read"
-  [ "$parked" = 0 ] || emit unknown none "endpoint parked, copy retained"
 }
 pane_readable() {  # <target>
   case "$TASK_BACKEND" in
