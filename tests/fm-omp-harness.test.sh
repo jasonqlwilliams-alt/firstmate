@@ -527,10 +527,14 @@ test_watch_extension_arms_and_delivers() {
   cat > "$repo/bin/fm-watch-arm.sh" <<'SH'
 #!/usr/bin/env bash
 if [ "${1:-}" = --handling-delivered ]; then
-  [ "$FM_TEST_HANDOFF" = confirmed ] && exit 0
+  [ "$FM_TEST_HANDOFF" != waiting ] && exit 0
   exit 3
 fi
 if [ ! -e "${FM_HOME:?}/state/.e2e-fired" ]; then
+  if [ "$FM_TEST_HANDOFF" = delivered ] && [ "${FM_WATCH_REQUEST_HANDOFF:-0}" = 1 ]; then
+    : > "$FM_HOME/state/unrequested-handoff"
+    exit 2
+  fi
   : > "$FM_HOME/state/.e2e-fired"
   printf 'watcher: started pid=%s (beacon 0s)\n' "$$"
   sleep 1
@@ -551,8 +555,16 @@ SH
     FM_OMP_ARM_READY_TIMEOUT_MS=3000 FM_WATCH_REARM_RETRY_LIMIT=1 FM_WATCH_REARM_RETRY_BASE_MS=5 FM_WATCH_REARM_RETRY_MAX_MS=10 \
     EXT="$repo/.omp/extensions/fm-primary-omp-watch.ts" node --input-type=module 2>&1 <<'EOF'
 import { pathToFileURL } from "node:url";
-import { writeFileSync, existsSync, readFileSync } from "node:fs";
+import { writeFileSync, existsSync, readFileSync, mkdirSync } from "node:fs";
 writeFileSync(`${process.env.FM_HOME}/state/.lock`, `${process.pid}\n`);
+if (process.env.FM_TEST_HANDOFF === "delivered") {
+  const handoffDir = `${process.env.FM_HOME}/state/extensions/omp-primary-watch`;
+  mkdirSync(handoffDir, { recursive: true });
+  writeFileSync(`${handoffDir}/session-replacement-actionable.json`, JSON.stringify({
+    version: 2,
+    pending: [{ version: 1, token: "1-2-3", message: "signal: already delivered", predecessorArmPid: "123", delivered: true }],
+  }));
+}
 const handlers = new Map(); let tool = null; let command = null; const sent = [];
 const pi = {
   on(e, h) { handlers.set(e, h); },
@@ -573,6 +585,9 @@ if (marker[1] !== String(process.pid)) throw new Error("loaded marker must recor
 const again = await tool.execute();
 if (!/^watcher: unchanged - omp extension already owns an arm child/.test(again.content[0].text)) throw new Error(`redundant arm was not an ownership no-op: ${again.content[0].text}`);
 await new Promise((r) => setTimeout(r, 2500));
+if (existsSync(`${process.env.FM_HOME}/state/unrequested-handoff`)) {
+  throw new Error("an already delivered wake requested a handoff");
+}
 if (sent.length !== 1) throw new Error(`expected one follow-up wake, saw ${sent.length}: ${JSON.stringify(sent)}`);
 if (!sent[0].m.startsWith("⁣FIRSTMATE_OP: v1 watcher: FIRSTMATE WATCHER WAKE: signal: omp-e2e done")) throw new Error(`unexpected wake text: ${sent[0].m}`);
 if (sent[0].o?.deliverAs !== "followUp") throw new Error("wake must be delivered as a follow-up");
@@ -606,6 +621,7 @@ test_ownership_proof_is_omp_keyed
 test_turnend_guard_extension_compels_one_continuation
 test_watch_extension_arms_and_delivers
 test_watch_extension_arms_and_delivers waiting
+test_watch_extension_arms_and_delivers delivered
 
 if command -v node >/dev/null 2>&1 && [ "$(uname -s)" = Linux ]; then
   # shellcheck source=tests/fixtures/session-owner-native.sh

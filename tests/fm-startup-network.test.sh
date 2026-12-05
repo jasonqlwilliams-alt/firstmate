@@ -1420,7 +1420,9 @@ SH
 #!/bin/sh
 [ -z "${FM_TEST_SWEEP_SURVIVOR:-}" ] || trap '' TERM
 if [ "${FM_TEST_SWEEP_ROLLBACK:-0}" = 1 ]; then
-  trap 'sleep 0.2; : > "$FM_HOME/refresh-rollback"; exit 0' TERM
+  delay=0.2
+  [ "${FM_TEST_FLEET_MODE:-}" != fleet-tight ] || delay=1.5
+  trap 'sleep "$delay"; : > "$FM_HOME/refresh-rollback"; exit 0' TERM
   printf '%s\n' "$$" > "$FM_HOME/refresh-pid"
   while :; do sleep 1; done
 fi
@@ -1664,7 +1666,7 @@ JS
       done
     fi
     if [[ "$deadline" = fleet* ]]; then
-      assert_present "$home/refresh-rollback" 'the clone-only timeout cut off a refresh after TERM'
+      assert_present "$home/refresh-rollback" "the $deadline cleanup cut off a refresh after TERM"
       assert_equals done "$(sed -n 's/^state=//p' "$home/state/.startup-network.status")" \
         'a clone-only timeout marked the whole stage incomplete'
       assert_equals 0 "$(sed -n 's/^rc=//p' "$home/state/.startup-network.status")" \

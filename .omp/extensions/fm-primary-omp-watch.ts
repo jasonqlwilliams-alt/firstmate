@@ -578,17 +578,24 @@ export default function (pi: ExtensionAPI) {
     }
   }
 
-  function confirmHandlingDeliveryWithRetry(
+  async function settleHandlingSuccessor(
     owner: SessionGeneration,
     recovery: { generation: string; watcherPid: string },
-  ): { ok: boolean; detail: string } {
+  ): Promise<string> {
     const snapshot = (): { generation: string; watcherPid: string } => {
       const current = owner.child ? armRecovery.get(owner.child) : undefined;
       return current ?? recovery;
     };
     const first = confirmHandlingDelivery(snapshot());
-    if (first.ok) return first;
-    return confirmHandlingDelivery(snapshot());
+    if (first.ok) return "";
+    const confirmed = confirmHandlingDelivery(snapshot());
+    if (confirmed.ok) return "";
+    const arm = owner.child;
+    const armWatcherPid = arm ? armRecovery.get(arm)?.watcherPid : undefined;
+    if (!pidAlive(recovery.watcherPid) || (armWatcherPid && watcherAwaitingHandling(armWatcherPid))) {
+      await retireArm(arm);
+    }
+    return confirmed.detail;
   }
 
   async function deliverActionableWake(
@@ -599,15 +606,9 @@ export default function (pi: ExtensionAPI) {
   ): Promise<boolean> {
     if (!generationIsLive(owner)) return false;
     if (recovery) {
-      const confirmed = confirmHandlingDeliveryWithRetry(owner, recovery);
-      if (!confirmed.ok) {
-        const arm = owner.child;
-        const armWatcherPid = arm ? armRecovery.get(arm)?.watcherPid : undefined;
-        if (!pidAlive(recovery.watcherPid) || (armWatcherPid && watcherAwaitingHandling(armWatcherPid))) {
-          await retireArm(arm);
-        }
-        return await sendWake(owner, `${message}\n\n${confirmed.detail}`, pending);
-      }
+      const failure = await settleHandlingSuccessor(owner, recovery);
+      if (!generationIsLive(owner)) return false;
+      if (failure) return await sendWake(owner, `${message}\n\n${failure}`, pending);
     }
     // No supervision branch on omp: every actionable wake goes to main.
     return await sendWake(owner, message, pending);
@@ -697,6 +698,19 @@ export default function (pi: ExtensionAPI) {
           if (!generationIsLive(owner)) return;
           if (settlement === "delivered") {
             pending.delivered = true;
+            if (usesLaunchOwners(ownerPaths)) {
+              const restoration = await restoreAfterActionableClose(owner, pending.predecessorArmPid, false);
+              if (!generationIsLive(owner)) return;
+              if (restoration.failure) {
+                surfaceFailure(owner, restoration.failure);
+              } else if (restoration.recovery && watcherAwaitingHandling(restoration.recovery.watcherPid)) {
+                const failure = await settleHandlingSuccessor(owner, restoration.recovery);
+                if (failure) {
+                  surfaceFailure(owner, failure);
+                  scheduleRetry(owner, failure, pending.predecessorArmPid);
+                }
+              }
+            }
             continue;
           }
           if (replacementCoordinator.deliveries.get(pending.token) === existingClaim) {
@@ -827,14 +841,18 @@ export default function (pi: ExtensionAPI) {
     });
   }
 
-  async function restoreAfterActionableClose(owner: SessionGeneration, predecessorArmPid: string): Promise<{
+  async function restoreAfterActionableClose(
+    owner: SessionGeneration,
+    predecessorArmPid: string,
+    requestHandoff = true,
+  ): Promise<{
     failure: string;
     recovery?: { generation: string; watcherPid: string };
   }> {
     let failure = "";
     for (let attempt = 0; attempt <= retryLimit; attempt += 1) {
       if (!generationIsLive(owner)) return { failure: "" };
-      const replacement = startArm(owner, predecessorArmPid, true);
+      const replacement = startArm(owner, predecessorArmPid, requestHandoff);
       const successorChild = owner.child;
       if (replacement.ok && successorChild && await waitForReadiness(successorChild)) {
         return { failure: "", recovery: armRecovery.get(successorChild) };
@@ -1030,7 +1048,9 @@ export default function (pi: ExtensionAPI) {
     }
     if (owner.pendingActionables.length > 0) {
       if (loadFailure) surfaceFailure(owner, loadFailure);
-      const armResult = startArm(owner, owner.pendingActionables[0].predecessorArmPid, true);
+      const pendingWake = owner.pendingActionables.find((item) => !item.delivered);
+      const predecessor = pendingWake ?? owner.pendingActionables[0];
+      const armResult = startArm(owner, predecessor.predecessorArmPid, Boolean(pendingWake));
       if (!armResult.ok) {
         surfaceFailure(owner, `watcher: FAILED - omp extension could not arm before replacement wake delivery\n${armResult.message}`);
       }

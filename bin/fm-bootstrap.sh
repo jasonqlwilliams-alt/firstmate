@@ -383,14 +383,10 @@ fleet_sync() (
   fi; do
     elapsed=$((SECONDS - start))
     if [ "$elapsed" -ge "$timeout" ]; then
-      kill -TERM "-$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true
       if [ -n "${FM_BOOTSTRAP_NETWORK_LOCK_GEN:-}" ]; then
-        grace_checks=$((FM_SWEEP_TERM_GRACE_SECONDS * 10))
-        while [ "$grace_checks" -gt 0 ] && ! fleet_sync_group_quiet "$pid"; do
-          sleep 0.1
-          grace_checks=$((grace_checks - 1))
-        done
+        kill -CONT "-$pid" 2>/dev/null || true
       else
+        kill -TERM "-$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true
         wait "$pid" 2>/dev/null || true
       fi
       [ "$monitor_was_on" -eq 1 ] || set +m 2>/dev/null || true
