@@ -58,16 +58,26 @@ case "${1:-}" in
       esac
     done
     payload=${1:-}
+    stop_agent() {
+      if [ -x "$D/before-exit" ]; then
+        "$D/before-exit" || exit 1
+      fi
+      printf 'zsh' > "$D/command"
+      [ ! -f "$D/exit-cwd" ] || cat "$D/exit-cwd" > "$D/cwd"
+      [ -z "${FM_FAKE_EXIT_TRANSPORT_FAIL_AFTER_STOP:-}" ] || exit 1
+    }
     if [ "$literal" = 1 ]; then
       printf '%s\n' "$payload" >> "$D/literal"
       case "$payload" in
         /exit|/quit)
-          if [ -x "$D/before-exit" ]; then
-            "$D/before-exit" || exit 1
+          # Claude shows the typed command and stops only on its Enter. The
+          # transport-failure case keeps stopping the agent during the failed
+          # exit-command send itself.
+          if [ "$(cat "$D/command")" = claude ] && [ -z "${FM_FAKE_EXIT_TRANSPORT_FAIL_AFTER_STOP:-}" ]; then
+            printf '%s' "$payload" > "$D/typed"
+          else
+            stop_agent
           fi
-          printf 'zsh' > "$D/command"
-          [ ! -f "$D/exit-cwd" ] || cat "$D/exit-cwd" > "$D/cwd"
-          [ -z "${FM_FAKE_EXIT_TRANSPORT_FAIL_AFTER_STOP:-}" ] || exit 1
           ;;
         *'encode launch-brief'*|*' --auto')
           [ ! -x "$D/before-launch" ] || "$D/before-launch" || exit 1
@@ -78,6 +88,12 @@ case "${1:-}" in
     else
       printf '%s\n' "$payload" >> "$D/keys"
       case "$payload" in
+        Enter)
+          if [ -f "$D/typed" ]; then
+            rm -f "$D/typed"
+            stop_agent
+          fi
+          ;;
         'printf '*)
           pane_path=${FM_FAKE_PANE_PATH:-$PATH}
           [ ! -f "$D/path" ] || pane_path=$(cat "$D/path")
@@ -107,6 +123,7 @@ case "${1:-}" in
     for a in "$@"; do
       case "$a" in
         *cursor_y*) printf '1\n'; exit 0 ;;
+        *pane_id*) printf '%%1\n'; exit 0 ;;
         *pane_current_command*) cat "$D/command"; printf '\n'; exit 0 ;;
         *pane_current_path*)
           if [ -n "${FM_FAKE_CWD_RACE_READY:-}" ]; then
@@ -118,6 +135,10 @@ case "${1:-}" in
     done
     printf 'fakepane\n'; exit 0 ;;
   capture-pane)
+    if [ "$(cat "$D/command")" = claude ]; then
+      printf '────────────────────────\n❯ %s\n────────────────────────\n' "$(cat "$D/typed" 2>/dev/null)"
+      exit 0
+    fi
     printf '╭────╮\n│    │\n╰────╯\n'
     if [ "$(cat "$D/command")" = kimi ]; then
       printf 'Welcome to Kimi Code!\ncontext: 1%% (2k/256k)\n'
