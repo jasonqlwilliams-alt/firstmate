@@ -795,11 +795,13 @@ test_mentioned_corr_does_not_settle_another_request() {
   if fm_pending_reply_try_resolve "$state" "$a" || fm_pending_reply_try_resolve "$state" "$b"; then
     fail "a reply with conflicting top-level keys must settle neither"
   fi
-  printf 'done corr=%s [key=audit]: [corr=%s] is still writing\n' "$a" "$b" >> "$state/hibit.status"
-  fm_pending_reply_try_resolve "$state" "$a" || fail "A's bare header must take precedence over B in the note"
+  printf 'done [corr=%s] [source=retry[corr=%s]] [corr=%s]: audit answered; save request corr=%s is still writing\n' \
+    "$a" "$b" "$a" "$b" >> "$state/hibit.status"
+  fm_pending_reply_try_resolve "$state" "$a" || fail "A's top-level keys must settle A despite the nested key"
+  if fm_pending_reply_try_resolve "$state" "$b"; then
+    fail "the nested key and prose mention must leave B pending"
+  fi
   {
-    printf 'done [corr=%s] [source=retry[corr=%s]] [corr=%s]: audit answered; save request corr=%s is still writing\n' \
-      "$a" "$b" "$a" "$b"
     printf 'done [key=audit]: audit complete; save request corr=%s is still writing\n' "$b"
     printf 'done [key=audit]: [key=save] [corr=%s] is still blocked; audit complete\n' "$b"
     printf 'working: corr=%s queued behind corr=%s\n' "$a" "$b"
@@ -856,6 +858,34 @@ test_mentioned_corr_does_not_settle_another_request() {
   fm_pending_reply_try_resolve "$state" "$b" || fail "B's own note-leading reply must settle B"
   [ "$(phase_of "$state" "$b")" = resolved ] || fail "B must resolve from its own reply"
   pass "a mentioned correlation never settles another request, and its own reply still does"
+}
+
+test_old_scan_signatures_do_not_hide_replies() {
+  local home state sm_home parent_corr stranded_corr rec
+  home=$(setup_parent old-scan-signatures)
+  state="$home/state"
+  sm_home=$(bind_local_mate "$home" hibit)
+  parent_corr=$(fm_pending_reply_create "$home" "$state" hibit "fix the missed reply diagnostic")
+  rec=$(fm_pending_reply_path "$state" "$parent_corr")
+  fm_pending_reply_set "$rec" schema fm-pending-reply.v1 || fail "could not set the previous schema"
+  fm_pending_reply_mark_delivered "$state" "$parent_corr" || fail "could not mark the request delivered"
+  printf 'done [corr=%s]: Fixed the pending-reply-missed diagnostic.\n' "$parent_corr" > "$state/hibit.status"
+  fm_pending_reply_set "$rec" parent_status_scan_signature \
+    "rules2:$(fm_pending_reply_file_signature "$state/hibit.status")" || fail "could not record the old miss"
+  fm_pending_reply_try_resolve "$state" "$parent_corr" || fail "the old parent miss hid a valid reply"
+  assert_equals resolved "$(phase_of "$state" "$parent_corr")" "the parent reply must settle its record"
+
+  stranded_corr=$(fm_pending_reply_create "$home" "$state" hibit "check the same diagnostic locally")
+  rec=$(fm_pending_reply_path "$state" "$stranded_corr")
+  fm_pending_reply_set "$rec" schema fm-pending-reply.v1 || fail "could not set the previous schema"
+  fm_pending_reply_mark_delivered "$state" "$stranded_corr" || fail "could not mark the request delivered"
+  printf 'done [corr=%s]: Fixed the pending-reply-missed diagnostic.\n' "$stranded_corr" > "$sm_home/state/hibit.status"
+  fm_pending_reply_set "$rec" wrong_home_scan_signature \
+    "$(fm_pending_reply_status_set_signature "$sm_home/state")" || fail "could not record the old sightings miss"
+  fm_pending_reply_detect_wrong_home "$state" "$stranded_corr" "$sm_home" || fail "the wrong-home scan failed"
+  assert_equals 1 "$(fm_pending_reply_get "$rec" wrong_home_hits)" "the old sightings miss must be rescanned"
+  assert_equals awaiting_report "$(phase_of "$state" "$stranded_corr")" "a sighting alone must leave the request pending"
+  pass "old parent and wrong-home scan misses are invalidated"
 }
 
 test_restart_preserves_expectation_and_parent_destination() {
@@ -1999,6 +2029,7 @@ test_delivery_confirmation_fallback_reconciles
 test_delivery_confirmation_serializes_with_reconciliation
 test_unrelated_and_stale_corr_cannot_resolve
 test_mentioned_corr_does_not_settle_another_request
+test_old_scan_signatures_do_not_hide_replies
 test_restart_preserves_expectation_and_parent_destination
 test_wrong_home_detected_not_acknowledged
 test_unmarked_captain_input_creates_no_expectation

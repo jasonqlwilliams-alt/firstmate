@@ -139,8 +139,8 @@ _FM_PENDING_REPLY_REPLY_FORMAT='Reply on the parent status channel as <verb> [co
 FM_PENDING_REPLY_CORR_RE='corr=[0123456789ABCDEFabcdef]{16}'
 _FM_PENDING_REPLY_METADATA_RE='^\[[[:alpha:]_][[:alnum:]_.-]*='
 FM_PENDING_REPLY_GRACE_DEFAULT=120
-# Version of the matching rules included in the parent scan signature.
-FM_PENDING_REPLY_SETTLE_RULES=2
+# Version of the matching rules included in the scan signatures.
+FM_PENDING_REPLY_SETTLE_RULES=3
 
 fm_pending_reply_now() {
   if [ -n "${FM_PENDING_REPLY_NOW:-}" ]; then
@@ -281,12 +281,13 @@ _fm_pending_reply_skip_brackets() {  # <text starting with [> <result-var>
 }
 
 _fm_pending_reply_collect_header_corrs() {  # <header> <result-var>
-  local rest=$1 verb token slug tail collected=''
+  local rest=$1 verb token slug tail collected='' malformed=0
   local tag_re="^\[($FM_PENDING_REPLY_CORR_RE)\]"
   local bare_re="^[[:space:]]+($FM_PENDING_REPLY_CORR_RE)([[:space:]]|\[|$)"
-  verb=$(status_line_verb "$rest")
-  status_verb_is_known "$verb" || return 1
   rest=${rest#"${rest%%[![:space:]]*}"}
+  verb=${rest%%\[*}
+  verb=${verb%%[[:space:]]*}
+  status_verb_is_known "$verb" || return 1
   rest=${rest#"$verb"}
   while [ -n "$rest" ]; do
     if [[ "$rest" =~ $bare_re ]]; then
@@ -300,22 +301,24 @@ _fm_pending_reply_collect_header_corrs() {  # <header> <result-var>
     if [[ "$rest" =~ $tag_re ]]; then
       collected+=" ${BASH_REMATCH[1]}"
       rest=${rest#"${BASH_REMATCH[0]}"}
-    elif [[ "$rest" == '[corr='* ]]; then
-      break
-    elif [[ "$rest" == '[key='* ]]; then
-      slug=${rest#\[key=}
-      [[ "$slug" == *']'* ]] || break
-      _fm_decision_slug_ok "${slug%%\]*}" || break
-      rest=${slug#*\]}
-    elif [[ "$rest" =~ $_FM_PENDING_REPLY_METADATA_RE ]]; then
-      _fm_pending_reply_skip_brackets "$rest" tail || break
+    elif [[ "$rest" == \[* ]]; then
+      _fm_pending_reply_skip_brackets "$rest" tail || { malformed=1; break; }
+      if [[ "$rest" == '[key='* ]]; then
+        slug=${rest#\[key=}
+        _fm_decision_slug_ok "${slug%%\]*}" || malformed=1
+      elif [[ "$rest" == '[corr='* ]] || ! [[ "$rest" =~ $_FM_PENDING_REPLY_METADATA_RE ]]; then
+        malformed=1
+      fi
       rest=$tail
     else
-      break
+      malformed=1
+      token=${rest%%\[*}
+      token=${token%%[[:space:]]*}
+      rest=${rest#"$token"}
     fi
   done
   printf -v "$2" '%s' "${collected# }"
-  [ -z "$rest" ]
+  [ "$malformed" -eq 0 ]
 }
 
 fm_pending_reply_line_has_uncertain_header_corr() {  # <line> <corr_id>
@@ -324,7 +327,8 @@ fm_pending_reply_line_has_uncertain_header_corr() {  # <line> <corr_id>
   [ "$header" != "$1" ] || return 1
   _fm_pending_reply_collect_header_corrs "$header" header_corrs || malformed=1
   case " $header_corrs " in *" $target "*) ;; *) return 1 ;; esac
-  [ "$malformed" -eq 1 ] || [[ "${header_corrs//"$target"/}" == *[![:space:]]* ]]
+  [ "$malformed" -eq 1 ] || [[ "${header_corrs//"$target"/}" == *[![:space:]]* ]] \
+    || ! _fm_decision_key "$1" >/dev/null
 }
 
 # Bookkeeping can contain quoted request text. Its exact operator close is
@@ -359,7 +363,6 @@ fm_pending_reply_line_is_bookkeeping() {  # <line>
     done:child-outcome-*|failed:child-outcome-*) [[ "$note" == 'child '*' '"$verb"': '* ]] ;;
     done:inactive-outcome-*|failed:inactive-outcome-*) [[ "$note" == 'inactive terminal child='* ]] ;;
     needs-decision:captain-hold-*|resolved:captain-hold-*) [[ "$note" == 'captain hold '*': '* ]] ;;
-    done:child-pr-*) [[ "$note" == 'child '*' PR ready: '* ]] ;;
     *) return 1 ;;
   esac
 }
@@ -1566,7 +1569,7 @@ fm_pending_reply_detect_wrong_home() {  # <state-dir> <corr_id> <secondmate-home
   [ "$phase" != resolved ] || return 0
   delivered=$(fm_pending_reply_get "$rec" delivered_epoch)
   [ -n "$delivered" ] || return 0
-  snapshot=$(fm_pending_reply_status_set_signature "$sm_home/state")
+  snapshot="rules${FM_PENDING_REPLY_SETTLE_RULES}:$(fm_pending_reply_status_set_signature "$sm_home/state")"
   previous=$(fm_pending_reply_get "$rec" wrong_home_scan_signature)
   hits=$(fm_pending_reply_get "$rec" wrong_home_hits)
   case "$hits" in ''|*[!0-9]*) hits=0 ;; esac

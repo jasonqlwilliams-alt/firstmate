@@ -680,11 +680,14 @@ case "${rargs[1]:-}" in
       blocker="blocked [$corr]:"
       case "$FM_FAKE_SSH_MODE" in
         mirror-ambiguous-*) blocker="${FM_FAKE_SSH_MODE#mirror-ambiguous-} [corr=ffffffffffffffff] [$corr]:" ;;
+        mirror-malformed-first) blocker="blocked [$corr] [source=retry:2]:" ;;
+        mirror-malformed-key) blocker="blocked [key=save backlog] [$corr]:" ;;
+        mirror-malformed-note-key) blocker="blocked [$corr]: [key=save backlog]" ;;
       esac
       status="$FM_HOME/state/${rargs[2]}.status"
       case "$FM_FAKE_SSH_MODE" in
-        mirror-malformed-first)
-          printf 'blocked [%s] [source=retry:2]: one record was never written\n%s\n' "$corr" "$receipt" > "$payload"
+        mirror-malformed-*)
+          printf '%s one record was never written\n%s\n' "$blocker" "$receipt" > "$payload"
           ;;
         mirror-torn-save|mirror-same-size)
           printf '%s\n' "$receipt" > "$payload"
@@ -1513,23 +1516,25 @@ test_ambiguous_mirrored_replies_veto_save_receipt() {
 }
 
 test_malformed_mirrored_blocker_precedes_receipt() {
-  local dir out rc status
-  dir=$(new_case mirror-malformed-first)
-  setup_remote_case "$dir" sm2 mirror-malformed-first
-  out=$(FM_FAKE_ROOT="$ROOT" FM_TEST_PERSIST_WAIT=0 run_restart "$dir" sm2); rc=$?
+  local dir out rc status mode
+  for mode in mirror-malformed-first mirror-malformed-key mirror-malformed-note-key; do
+    dir=$(new_case "$mode")
+    setup_remote_case "$dir" sm2 "$mode"
+    out=$(FM_FAKE_ROOT="$ROOT" FM_TEST_PERSIST_WAIT=0 run_restart "$dir" sm2); rc=$?
 
-  status="$dir/home/state/sm2.status"
-  assert_equals 0 "$(cat "$dir/fake/mirror-done")" "the complete reply batch must commit"
-  assert_contains "$(head -1 "$status")" '[source=retry:2]: one record was never written' \
-    "the malformed blocker must precede the receipt in the committed stream"
-  assert_contains "$(sed -n '2p' "$status")" ']: Saved all open work.' \
-    "the later receipt must also be visible to the restart scan"
-  expect_code 3 "$rc" "an earlier recognizable blocker must stop restart"$'\n'"$out"
-  assert_contains "$out" 'stopped: sm2: its answer did not confirm that its open work is saved' \
-    "the malformed blocker must produce an inconclusive verdict"
-  assert_contains "$out" 'one record was never written' "the stop must report the blocker"
-  assert_no_grep 'fm-remote-secondmate-control.sh relaunch' "$dir/ssh.log" \
-    "the later save receipt must not release the relaunch"
+    status="$dir/home/state/sm2.status"
+    assert_equals 0 "$(cat "$dir/fake/mirror-done")" "the complete reply batch must commit"
+    assert_contains "$(head -1 "$status")" 'one record was never written' \
+      "the malformed blocker must precede the receipt in the committed stream"
+    assert_contains "$(sed -n '2p' "$status")" ']: Saved all open work.' \
+      "the later receipt must also be visible to the restart scan"
+    expect_code 3 "$rc" "$mode must stop restart despite the later receipt"$'\n'"$out"
+    assert_contains "$out" 'stopped: sm2: its answer did not confirm that its open work is saved' \
+      "the malformed blocker must produce an inconclusive verdict"
+    assert_contains "$out" 'one record was never written' "the stop must report the blocker"
+    assert_no_grep 'fm-remote-secondmate-control.sh relaunch' "$dir/ssh.log" \
+      "the later save receipt must not release the relaunch"
+  done
   pass "a malformed mirrored blocker vetoes a later save receipt"
 }
 
@@ -1794,6 +1799,8 @@ printf 'blocked [key=audit]: [key=save] [corr=%s] is a separate request\n' "$cor
   >> "$(cat "$FM_FAKE_DIR/answer-status")"
 printf 'done [corr=%s]: Saved all open work.\n' "$corr" \
   >> "$(cat "$FM_FAKE_DIR/answer-status")"
+printf 'done [corr=ffffffffffffffff]: Audit complete. Save receipt corr=%s is on record.\n' "$corr" \
+  >> "$(cat "$FM_FAKE_DIR/answer-status")"
 printf 'blocked [corr=%s]: a different correlation\n' "$(printf '%s' "$corr" | tr 'a-f' 'A-F')" \
   >> "$(cat "$FM_FAKE_DIR/answer-status")"
 printf 'blocked: a different correlation in prose (_corr=%s0_)\n' "$corr" \
@@ -1817,6 +1824,8 @@ SH
     "$dir/home/state/sm1.status" "the reply with conflicting bare keys must reach the parent channel"
   assert_grep '_corr=abcdef01234567890_' "$dir/home/state/sm1.status" \
     "the reply with a longer Markdown-delimited key must reach the parent channel"
+  assert_grep 'Audit complete. Save receipt corr=abcdef0123456789 is on record.' "$dir/home/state/sm1.status" \
+    "the unrelated success must mention the exact save key"
   expect_code 0 "$rc" "earlier unrelated lines and later different correlations must allow the restart"$'\n'"$out"
   assert_contains "$out" 'restarted: sm1' "the pass must report the restart"
   assert_grep '/exit' "$dir/fake/submitted" "the mate must receive the exit command"

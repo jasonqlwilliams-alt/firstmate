@@ -242,7 +242,6 @@ fm_pending_reply_mark_delivered "$PARENT/state" "$CROSS_STREAM_CORR" \
   printf 'needs-decision [key=rough-cut-version]: implement --version or retire the tool\n'
   printf 'done [corr=%s] [source=retry[corr=%s]]: release chain audited; save request corr=%s still writing\n' \
     "$PENDING_CORR" "$MENTIONED_CORR" "$MENTIONED_CORR"
-  printf 'done corr=%s [key=audit]: [corr=%s] is still writing\n' "$PENDING_CORR" "$MENTIONED_CORR"
   printf 'done [key=audit]: audit complete; save request corr=%s still writing\n' "$MENTIONED_CORR"
   printf 'done [key=audit]: [key=save] [corr=%s] is still blocked; audit complete\n' "$MENTIONED_CORR"
   printf '[key=save] blocked corr=%s: still writing\n' "$MENTIONED_CORR"
@@ -273,7 +272,7 @@ OPEN=$(status_open_decisions "$PARENT/state/ios.status")
 printf '%s' "$OPEN" | grep -q '^rough-cut-version	needs-decision	' \
   || fail "the remote mate's new decision did not surface as open to the parent: $OPEN"
 [ "$(fm_pending_reply_get "$PARENT/state/pending-replies/$PENDING_CORR" phase)" = resolved ] \
-  || fail "the correlated answer in the same delta did not settle its pending-reply record"
+  || fail "the top-level key of the mirrored answer did not settle its record despite the nested key"
 [ "$(fm_pending_reply_get "$PARENT/state/pending-replies/$MENTIONED_CORR" phase)" = awaiting_report ] \
   || fail "a mirrored answer to another request settled the request it only mentions"
 [ "$(fm_pending_reply_get "$PARENT/state/pending-replies/$LEGACY_CORR" phase)" = resolved ] \

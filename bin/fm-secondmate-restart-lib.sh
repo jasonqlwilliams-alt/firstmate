@@ -64,7 +64,7 @@ FM_SECONDMATE_PERSIST_NOTE=""
 FM_SECONDMATE_PERSIST_QUIET_SIGNATURE=""
 fm_secondmate_persist_outcome() {  # <state-dir> <corr_id> [quiet-signature] [locked-cursor-path]
   local state=$1 corr=$2 quiet=${3-} cursor_path=${4-} cursor rec status_file signature
-  local replies line note verb
+  local replies line note verb reply_corr
   local save_key_re="(^|[^[:alnum:]])corr=$corr([^[:alnum:]]|$)"
   FM_SECONDMATE_PERSIST_OUTCOME=""
   FM_SECONDMATE_PERSIST_NOTE=""
@@ -110,12 +110,15 @@ fm_secondmate_persist_outcome() {  # <state-dir> <corr_id> [quiet-signature] [lo
         ;;
     esac
     fm_pending_reply_line_is_bookkeeping "$line" && continue
-    if fm_pending_reply_line_resolves "$line" "$corr" "$FM_PENDING_REPLY_SCHEMA"; then
-      verb=$(status_line_verb "$line")
+    reply_corr=$(fm_pending_reply_line_own_corr "$line" "$FM_PENDING_REPLY_SCHEMA")
+    verb=$(status_line_verb "$line")
+    if [ "$reply_corr" = "$corr" ]; then
       case "$verb" in
         blocked|failed|needs-decision) FM_SECONDMATE_PERSIST_OUTCOME=not-saved ;;
         *) FM_SECONDMATE_PERSIST_OUTCOME=unclear ;;
       esac
+    elif [ "$verb" = done ] && [ -n "$reply_corr" ]; then
+      continue
     elif [ "$FM_SECONDMATE_PERSIST_OUTCOME" = saved ] \
       || fm_pending_reply_line_has_uncertain_header_corr "$line" "$corr"; then
       FM_SECONDMATE_PERSIST_OUTCOME=unclear
