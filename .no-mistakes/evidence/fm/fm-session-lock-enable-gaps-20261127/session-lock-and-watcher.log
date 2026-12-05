@@ -1,0 +1,72 @@
+ok - session-lock: a version-named Claude Code session is identified from its install path and argv[0]
+ok - session-lock: ordinary script paths under a harness directory are not harness processes
+ok - session-lock: ownership stops at the first non-harness gap above the contiguous run
+ok - session-lock: a live version-named session holding the lock is not mistaken for a stale owner
+ok - session-lock e2e: a version-named session claims the home and arms supervision
+ok - session-lock e2e: a session parented by a harness-named daemon claims the home and arms supervision
+ok - session-lock e2e: a version-named session under a harness-named daemon keeps its own lock
+ok - session lock: acquisition publishes one PID line and a separate start-time record
+ok - session lock: a reused pid with a different start time no longer holds the lock
+ok - session lock: a live owner whose start time matches keeps its lock
+ok - session lock: a live legacy PID is honored with a missing or unrelated sidecar
+ok - session lock: legacy renewal skips a held sweep and later adds a sidecar without rewriting the PID
+ok - session lock: a reader across publication sees only complete fixture PIDs
+ok - session lock: a failed lookup permits legacy acquisition and renewal during a sweep
+ok - session lock: a failed renewal preserves its existing start record
+ok - session lock: ps start times match across reader timezones
+ok - session lock: malformed or empty owner records are never owned
+ok - session lock: a true detached launch retains one generation across exec and detached tools with denied ps
+error: no valid session launch binding; enter through fm-session-launch.sh or run fm-session-start.sh
+ok - session lock: sibling launches contend, stopped owners stay live and a nested home gets a fresh binding
+ok - session lock: an unreadable live process remains occupied and preserves its lease
+error: another live firstmate session holds the lock (pid 1530347)
+error: another live firstmate session holds the lock (pid 1530347)
+ok - session lock: a killed publisher at each different-PID commit boundary leaves one recoverable owner
+ok - session lock: same-PID takeover commits at the proof rename and survives an interrupted publisher
+lock acquired: launch pid 1534455
+ok - session lock: PID reuse cannot pin the publication mutex
+ok - session lock: a legacy writer paused before cutover cannot replace a versioned owner
+lock acquired: launch pid 1536892
+ok - session lock: a reparented executor loses mutation authority on anchor SIGKILL
+ok - session lock: a daemonizing adapter binds the continuing engine on its ready callback
+ok - session lock: unbound recovery holds acquisition through its action and its descendants act within the hold
+ok - session lock: the acquisition claim opens after watcher startup and confirmation
+ok - session lock: signal cancellation retains the claim through the singleton write
+ok - session lock: timeout cancellation retains the claim through the singleton write
+ok - session lock: overdue cancellation retains the claim through the singleton write
+ok - session lock: stopped cancellation retains the claim through the singleton write
+ok - session lock: a legacy watcher can publish after its first beacon fails
+ok - session lock: a launch waits for the pending startup recovery wake
+ok - session lock: a launch waits for the pending startup recovery wake
+ok - session lock: a launch waits for the pending startup recovery wake
+ok - session lock: a launch waits for the pending startup recovery wake
+ok - session lock: a handling successor waits for confirmation before delivering handling-queued
+ok - session lock: a handling successor exits when the original caller dies
+ok - session lock: a handling successor exits when the original caller dies
+ok - session lock: a handling successor waits for confirmation before delivering handling-retirement
+ok - session lock: a handling successor waits for confirmation before delivering handling-empty
+ok - session lock: a bound watcher checks its verified owner (live)
+ok - session lock: a bound watcher checks its verified owner (dead)
+ok - session lock: a bound watcher checks its verified owner (replaced)
+ok - session lock: a stale restart cannot stop the replacement watcher
+ok - session lock: a tracked arm waits out contention and releases the claim before readiness
+ok - session lock: contention permits attachment and owner exit preserves child cleanup and its ledger row
+lock acquired: launch pid 1780942
+ok - session lock: an authorized predecessor stop completes after owner exit
+lock acquired: launch pid 1781628
+ok - session lock: away watcher recovery fences a replacement when the original owner exits before startup
+lock acquired: launch pid 1790099
+ok - session lock: away watcher recovery fences a replacement when the original owner exits during startup
+ok - session lock: watcher readiness rejects a vanished initializing lock
+ok - session lock: a launch waits for predecessor cleanup across a slow watcher restart
+ok - session lock: a launch waits for predecessor cleanup across a stopped watcher restart
+ok - session lock: a launch waits for predecessor cleanup across a overdue watcher restart
+ok - session lock: a launch waits for predecessor cleanup across a sleep watcher restart
+ok - session lock: restart handles a exited start-token read
+ok - session lock: restart handles a unavailable start-token read
+ok - session lock: restart handles a transient start-token read
+ok - session lock: restart handles a initial start-token read
+ok - session lock: a launch waits for predecessor cleanup across a herdr watcher restart
+ok - session lock: a launch waits for predecessor cleanup across a herdr-fallback watcher restart
+ok - session lock: a launch waits for predecessor cleanup across a herdr-output watcher restart
+ok - session lock: only descendants of a startup-network claimant can use sweep authority

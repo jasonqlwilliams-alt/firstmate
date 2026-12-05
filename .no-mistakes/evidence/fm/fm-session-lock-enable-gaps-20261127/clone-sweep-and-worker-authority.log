@@ -1,0 +1,81 @@
+
+$ fm-session-launch.sh -- [owner running fm-lock.sh and fm-startup-network.sh run --locked 1]
+whole-sweep-timeout, network budget 9s, clone budget 30s
+real Git transport PID 1826882 running=True
+lock acquired: launch pid 1819937
+$ fm-bootstrap.sh from outside the worker with the published worker identity
+NETWORK_CHECKS: fleet lock ownership changed before project clone refresh, so this stale worker skipped that sweep
+NETWORK_CHECKS: fleet lock ownership changed before dead-secondmate relaunch, so this stale worker skipped that sweep
+NETWORK_CHECKS: fleet lock ownership changed before secondmate convergence, so this stale worker skipped that sweep
+NETWORK_CHECKS: fleet lock ownership changed before pending handoff delivery, so this stale worker skipped that sweep
+$ fm-session-launch.sh -- [replacement acquires and verifies]
+replacement waiting while transport PID 1826882 and claim are live
+TERM/rollback window: transport still running, claim still held, replacement still waiting
+rollback completed, transport PID 1826882 running=False
+lock acquired: launch pid 1827375
+78b9c79e91a1a08b9256b38c5bb885c3225ac54eb95c8039bf60261f51238071
+$ fm-startup-network.sh wait 25 (exit 0)
+$ fm-startup-network.sh report
+completed off the startup path in 11s: GitHub authentication, dead-secondmate relaunch, secondmate convergence, pending handoff delivery, project clone refresh with its drift reporting, inactive terminal-outcome reconciliation, and home-summary publication.
+The stage itself did not finish cleanly (timeout) - the NETWORK_CHECKS line below names what to rerun.
+NETWORK_CHECKS: hit the 9s bound before finishing, so GitHub authentication, dead-secondmate relaunch, secondmate convergence, pending handoff delivery, project clone refresh with its drift reporting, inactive terminal-outcome reconciliation, and home-summary publication may be incomplete; rerun {run-worktree}/bin/fm-startup-network.sh run --locked 1
+These ran AFTER the sections above were composed, so re-read any record a line here names.
+TIMINGS - where the deferred network checks spent their time (ms):
+  phase       gh-auth                                    start=+1261    elapsed=4
+  phase       secondmate-liveness                        start=+1388    elapsed=15
+  phase       secondmate-sync                            start=+1466    elapsed=24
+  phase       handoff-delivery                           start=+1561    elapsed=1
+  stage       network-checks probe_sweeps                start=+2       elapsed=11097
+  slowest: stage network-checks probe_sweeps 11097ms, phase secondmate-sync 24ms, phase secondmate-liveness 15ms 
+$ fm-session-launch.sh -- [fresh owner re-runs the sweep with working local transport]
+lock acquired: launch pid 1851236
+completed off the startup path in 2s: GitHub authentication, dead-secondmate relaunch, secondmate convergence, pending handoff delivery, project clone refresh with its drift reporting, inactive terminal-outcome reconciliation, and home-summary publication.
+(silent - no problems found)
+TIMINGS - where the deferred network checks spent their time (ms):
+  phase       gh-auth                                    start=+881     elapsed=8
+  phase       secondmate-liveness                        start=+1019    elapsed=9
+  phase       secondmate-sync                            start=+1086    elapsed=28
+  phase       handoff-delivery                           start=+1176    elapsed=2
+  clone       sync fixture                               start=+1382    elapsed=270
+  phase       fleet-sync                                 start=+1020    elapsed=1050
+  stage       network-checks probe_sweeps                start=+1       elapsed=2115
+  slowest: stage network-checks probe_sweeps 2115ms, phase fleet-sync 1050ms, clone sync fixture 270ms
+real Git checkout moved to the expected remote commit
+
+$ fm-session-launch.sh -- [owner running fm-lock.sh and fm-startup-network.sh run --locked 1]
+clone-only-timeout, network budget 18s, clone budget 4s
+real Git transport PID 1864049 running=True
+lock acquired: launch pid 1857621
+$ fm-session-launch.sh -- [replacement acquires and verifies]
+replacement waiting while transport PID 1864049 and claim are live
+TERM/rollback window: transport still running, claim still held, replacement still waiting
+rollback completed, transport PID 1864049 running=False
+lock acquired: launch pid 1864183
+8794af9b9461d1f837b5d1a81d0cc7f2dc771b49537208c33b3888743d2c6fc9
+$ fm-startup-network.sh wait 25 (exit 0)
+$ fm-startup-network.sh report
+completed off the startup path in 7s: GitHub authentication, dead-secondmate relaunch, secondmate convergence, pending handoff delivery, project clone refresh with its drift reporting, inactive terminal-outcome reconciliation, and home-summary publication.
+FLEET_SYNC: fleet: skipped: bootstrap refresh timed out (timeout=4s elapsed=4s)
+These ran AFTER the sections above were composed, so re-read any record a line here names.
+TIMINGS - where the deferred network checks spent their time (ms):
+  phase       gh-auth                                    start=+1128    elapsed=4
+  phase       secondmate-liveness                        start=+1256    elapsed=7
+  phase       secondmate-sync                            start=+1332    elapsed=36
+  phase       handoff-delivery                           start=+1434    elapsed=3
+  phase       fleet-sync                                 start=+1260    elapsed=4059
+  stage       network-checks probe_sweeps                start=+2       elapsed=6638
+  slowest: stage network-checks probe_sweeps 6638ms, phase fleet-sync 4059ms, phase secondmate-sync 36ms 
+$ fm-session-launch.sh -- [fresh owner re-runs the sweep with working local transport]
+lock acquired: launch pid 1877255
+completed off the startup path in 3s: GitHub authentication, dead-secondmate relaunch, secondmate convergence, pending handoff delivery, project clone refresh with its drift reporting, inactive terminal-outcome reconciliation, and home-summary publication.
+(silent - no problems found)
+TIMINGS - where the deferred network checks spent their time (ms):
+  phase       gh-auth                                    start=+1214    elapsed=3
+  phase       secondmate-liveness                        start=+1355    elapsed=9
+  phase       secondmate-sync                            start=+1447    elapsed=35
+  phase       handoff-delivery                           start=+1549    elapsed=2
+  clone       sync fixture                               start=+1770    elapsed=261
+  phase       fleet-sync                                 start=+1363    elapsed=1057
+  stage       network-checks probe_sweeps                start=+1       elapsed=2456
+  slowest: stage network-checks probe_sweeps 2456ms, phase fleet-sync 1057ms, clone sync fixture 261ms
+real Git checkout moved to the expected remote commit

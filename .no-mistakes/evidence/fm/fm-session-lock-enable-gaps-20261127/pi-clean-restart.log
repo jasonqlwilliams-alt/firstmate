@@ -1,0 +1,31 @@
+Real Pi 1.5.0, offline with production Firstmate extensions and a 155×38 PTY
+$ pi --offline [legacy home]
+$ fm-lock.sh status
+lock: held by live harness pid 2044056
+$ fm-startup-network.sh report
+completed off the startup path in 1s: GitHub authentication, dead-secondmate relaunch, secondmate convergence, pending handoff delivery, project clone refresh with its drift reporting, inactive terminal-outcome reconciliation, and home-summary publication.
+(silent - no problems found)
+TIMINGS - where the deferred network checks spent their time (ms):
+Legacy Pi exited via Ctrl-D. $ fm-lock.sh status
+lock: stale (pid 2044056 dead, reused, or not a harness)
+$ fm-startup-network.sh report
+completed off the startup path in 1s: GitHub authentication, dead-secondmate relaunch, secondmate convergence, pending handoff delivery, project clone refresh with its drift reporting, inactive terminal-outcome reconciliation, and home-summary publication.
+(silent - no problems found)
+TIMINGS - where the deferred network checks spent their time (ms):
+$ printf 'launch-v1\n' > config/session-lock-owner (disposable Pi home)
+$ pi --offline [same home, launch-v1 enabled]
+Real Pi extension started watcher PID 2061349
+$ fm-lock.sh status
+lock: held by live native pid 2053250
+Pi shell !bin/fm-lock.sh verify
+da2a99c9b3605547fb8854f74a9c77f2a44d41c5872e47b27efb1e03d2188d2b
+$ fm-lock.sh verify from an independent shell (exit 1)
+Pi shell re-emitted startup digest
+lock acquired: native pid 2053250
+READ-ONCE CONTRACT
+The digest above is complete for this session start. The READ-ONCE CONTRACT
+$ fm-startup-network.sh report
+completed off the startup path in 3s: GitHub authentication, dead-secondmate relaunch, secondmate convergence, pending handoff delivery, project clone refresh with its drift reporting, inactive terminal-outcome reconciliation, and home-summary publication.
+(silent - no problems found)
+TIMINGS - where the deferred network checks spent their time (ms):
+Pi exited cleanly and watcher PID 2061349 retired. lock: stale (pid 2053250 exited or was reused)

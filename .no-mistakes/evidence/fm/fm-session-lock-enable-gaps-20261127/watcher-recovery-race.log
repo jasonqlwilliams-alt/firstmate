@@ -1,0 +1,10 @@
+$ fm-watch-arm.sh
+Watcher PID 2177301 is live and has reached the first beacon write.
+$ fm-lock.sh status during watcher startup and competing launch
+lock: free
+Claim held, owner unpublished, first beacon still paused.
+watcher: started pid=2177301 (beacon fresh)
+lock acquired: launch pid 2178430
+1d0ef35c88ddbbdca14488522e7d34b91166ffd8b5d5348805db1180b48da802
+Previous watcher PID 2177301 exited after the replacement published.
+watcher: FAILED - cycle ended without an actionable reason
