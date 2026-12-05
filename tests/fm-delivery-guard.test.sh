@@ -516,7 +516,7 @@ if [ "$*" = browse ]; then
 fi
 if [ "${1:-}:${2:-}:${3:-}" = config:list:--host ]; then
   api_host=''
-  if [ "$4" = "${FAKE_GH_ALIAS_FOR:-}" ]; then
+  if [ "$4" = "${FAKE_GH_ALIAS_FOR:-}" ] || [ -f "${FAKE_GH_STREAM_ALIAS:-}" ]; then
     api_host=api-alias.example
   fi
   printf 'git_protocol=ssh\napi_host=%s\n' "$api_host"
@@ -560,6 +560,40 @@ printf 'arg=%s\n' "$@"
 case " $* " in *' --input - '*) cat ;; esac
 SH
   PATH="$fixture_path" "$GUARD" arm widgets "$repo" >/dev/null || fail "could not arm the host fixture"
+
+  local stream_alias="$home/stream-alias" real_cat
+  real_cat=$(command -v cat)
+  cat > "$fakebin/cat" <<'SH'
+#!/usr/bin/env bash
+if [ "$#" -eq 0 ] && [ -n "${FAKE_GH_STREAM_ALIAS:-}" ]; then
+  touch "$FAKE_GH_STREAM_ALIAS"
+fi
+exec "$FAKE_GH_REAL_CAT" "$@"
+SH
+  chmod +x "$fakebin/cat"
+  export FAKE_GH_REAL_CAT="$real_cat"
+  local -a stream_args
+  for shim in "$GH_SHIM" "$GH_AXI_SHIM"; do
+    for source in pr json field; do
+      case "$source" in
+        pr) stream_args=(pr create --title safe --body-file -) ;;
+        json) stream_args=(api -XPOST /repos/captain/widgets/pulls --input -) ;;
+        field) stream_args=(api -XPOST /repos/captain/widgets/pulls -F 'body=@-') ;;
+      esac
+      rm -f "$stream_alias"
+      out=$(printf '%s\n' '{"body":"safe stdin"}' | PATH="$fixture_path" GH_HOST=github.com \
+        FAKE_GH_STREAM_ALIAS="$stream_alias" "$shim" "${stream_args[@]}" 2>&1); rc=$?
+      expect_code 1 "$rc" "a transport change during input should refuse the write: $out"
+      assert_contains "$out" 'alternate GitHub API host' "the transport check ran before reading $source input"
+      assert_not_contains "$out" 'delegated to' "a write with a changed transport reached native gh"
+      [ ! -e "$GH_AXI_LOG" ] || fail "a write with a changed transport reached gh-axi"
+    done
+  done
+
+  out=$(PATH="$fixture_path" GH_HOST=github.com GH_REPO=captain/user "$GH_SHIM" api -XPOST '/{repo}/keys' 2>&1); rc=$?
+  expect_code 0 "$rc" "an account endpoint should keep native delegation: $out"
+  assert_contains "$out" 'arg=/{repo}/keys' "the guard rewrote an account endpoint without repository authorization"
+  [ ! -e "$GH_ACCOUNT_LOG" ] || fail "an account endpoint reached repository authorization"
 
   for shim in "$GH_SHIM" "$GH_AXI_SHIM"; do
     printf '"enterprise.example":\n    user: fixture\n' > "$GH_CONFIG_DIR/hosts.yml"
@@ -846,7 +880,14 @@ SH
 
   local merge_message="$home/merge-message"
   printf '%s\n' 'private corr=commit-message' > "$merge_message"
+  out=$(PATH="$fixture_path" GH_HOST=github.com "$GH_SHIM" pr merge 7 '-stprivate corr=subject' 2>&1); rc=$?
+  expect_code 1 "$rc" "a native merge subject must pass body inspection: $out"
+  assert_contains "$out" 'correlation token' "a bundled native merge subject escaped inspection"
+  assert_not_contains "$out" 'delegated to' "a private merge subject reached the delegate"
   for shim in "$GH_SHIM" "$GH_AXI_SHIM"; do
+    out=$(PATH="$fixture_path" GH_HOST=github.com "$shim" pr merge 7 --squash --subject 'private corr=subject' 2>&1); rc=$?
+    expect_code 1 "$rc" "a merge subject must pass body inspection: $out"
+    assert_contains "$out" 'correlation token' "a merge subject escaped inspection"
     for field in --field --raw-field; do
       out=$(PATH="$fixture_path" GH_HOST=github.com GH_REPO=captain/merge "$shim" api -XPUT \
         '/repos/captain/widgets/pulls/7/:repo' "$field" 'commit_message=private corr=commit-message' 2>&1); rc=$?
@@ -854,12 +895,21 @@ SH
       assert_contains "$out" 'correlation token' "an inline merge commit message escaped inspection"
       assert_not_contains "$out" 'delegated to' "a private merge commit message reached the delegate"
     done
+    local commit_field
+    for endpoint in merge merge-async; do
+      for commit_field in commit_title commit_message; do
+        out=$(PATH="$fixture_path" GH_HOST=github.com "$shim" api -XPUT "/repos/captain/widgets/pulls/7/$endpoint" \
+          --raw-field "$commit_field=private corr=commit-text" 2>&1); rc=$?
+        expect_code 1 "$rc" "a $commit_field on $endpoint must pass body inspection: $out"
+        assert_contains "$out" 'correlation token' "raw merge commit text escaped inspection"
+      done
+    done
     for source in "$merge_message" -; do
-      out=$(PATH="$fixture_path" GH_HOST=github.com "$shim" api -XPUT /repos/captain/widgets/pulls/7/merge \
-        -F "commit_message=@$source" < "$merge_message" 2>&1); rc=$?
-      expect_code 1 "$rc" "a merge commit message file must pass body inspection: $out"
-      assert_contains "$out" 'correlation token' "a typed merge commit message source escaped inspection"
-      assert_not_contains "$out" 'delegated to' "a private merge commit message source reached the delegate"
+      out=$(PATH="$fixture_path" GH_HOST=github.com "$shim" api -XPUT /repos/captain/widgets/pulls/7/merge-async \
+        -F "commit_title=@$source" < "$merge_message" 2>&1); rc=$?
+      expect_code 1 "$rc" "a merge commit title file must pass body inspection: $out"
+      assert_contains "$out" 'correlation token' "a typed merge commit title source escaped inspection"
+      assert_not_contains "$out" 'delegated to' "a private merge commit title source reached the delegate"
     done
   done
 
