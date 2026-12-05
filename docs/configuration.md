@@ -248,7 +248,7 @@ The shims refuse a typed REST field expansion that the CLI would reinterpret as 
 Guarded `gh-axi` REST writes accept caller-owned `GH_REPO` but refuse `--repo` and `-R` flags.
 The shims capture file-backed payloads before final authorization and send those captured bytes.
 Pull-request body capture with attachments can require a writable source directory to preserve relative references.
-The shims refuse writes when the selected GitHub host has an alternate `api_host` or the GitHub CLI has a global `http_unix_socket` configured.
+Delivery authorization refuses an alternate `api_host` on the selected GitHub host or a global `http_unix_socket` before account lookup, and the shims also check before head lookups and delegated writes.
 For guarded repository writes with `GH_REPO`, `gh-axi` 0.1.41 and later 0.1 releases delegate with their own output formatting and validation.
 Earlier 0.1 releases use native `gh api` to preserve `GH_REPO` for placeholders.
 The guard refuses a write with `GH_REPO` when it cannot verify the wrapper's repository forwarding and no legacy stdin fallback applies.
@@ -260,6 +260,7 @@ On piped reads, caller-supplied `--repo` and `-R` stay with the selected wrapper
 Absolute reads retain the selected CLI's input support. The shims refuse absolute writes.
 Reads with a `GH_BIN` override stay with the wrapper and use its own input support.
 Current `gh-axi` versions support piped `--input -` and default to GET for methodless requests.
+For wrapper help, use command-level forms such as `gh-axi api --help` or `gh-axi pr create --help` when arguments are incomplete or an option value contains a help token.
 API requests delegated to the wrapper use `--input -` for standard input. Typed fields with `@-` require native GitHub CLI handling.
 Streamed repository writes require a literal `repos/` endpoint prefix so the guard can identify repository input before resolving the destination.
 Their guarded `git` shim refuses `send-pack` and `--no-verify` hook bypasses.

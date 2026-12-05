@@ -35,7 +35,11 @@ esac
 SH
   cat > "$fakebin/gh" <<'SH'
 #!/usr/bin/env bash
-[ "$*" = 'config get http_unix_socket' ]
+case "$*" in
+  'config get http_unix_socket') exit 0 ;;
+  'config list --host github.com') printf 'git_protocol=ssh\n' ;;
+  *) exit 2 ;;
+esac
 SH
   cat > "$fakebin/ssh" <<'SH'
 #!/usr/bin/env bash

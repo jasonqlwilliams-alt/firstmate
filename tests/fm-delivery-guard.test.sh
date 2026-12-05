@@ -1443,6 +1443,18 @@ SH
   expect_code 1 "$rc" "the account policy must refuse a Unix socket without the write shim: $out"
   assert_contains "$out" 'using an HTTP Unix socket' "the standalone account lookup missed the socket"
   [ ! -e "$GH_ACCOUNT_LOG" ] || fail "the standalone account lookup reached the socket"
+  for source in check-pr pr-target check-push; do
+    case "$source" in
+      check-pr) transport_args=(check-pr "$repo" github.com/captain/widgets) ;;
+      pr-target) transport_args=(pr-target "$repo") ;;
+      check-push) transport_args=(check-push "$repo" fork https://github.com/captain/widgets.git) ;;
+    esac
+    out=$(PATH="$fixture_path" GH_HOST=enterprise.example FAKE_GH_ALIAS_FOR=github.com \
+      "$GUARD" "${transport_args[@]}" 2>&1); rc=$?
+    expect_code 1 "$rc" "$source must refuse the target's alternate API host: $out"
+    assert_contains "$out" 'using an alternate GitHub API host' "$source missed the target's transport"
+    [ ! -e "$GH_ACCOUNT_LOG" ] || fail "$source reached account lookup with an alternate API host"
+  done
 
   local fifo="$home/body-stream"
   mkfifo "$fifo" || fail "could not create the request body pipe"

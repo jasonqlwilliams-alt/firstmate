@@ -307,20 +307,11 @@ fm_github_guard_native_command_index() {
 }
 
 fm_github_guard_check_transport() {
-  local config setting
-  if ! fm_github_guard_real_gh ||
-    ! config=$(GH_FORCE_TTY= NO_COLOR=1 CLICOLOR_FORCE=0 "$FM_REAL_GH" config list --host "$GH_HOST" </dev/null 2>/dev/null); then
+  if ! fm_github_guard_real_gh; then
     printf 'REFUSED: %s could not verify the API host for %s.\n' "$FM_GITHUB_GUARD_TOOL" "$GH_HOST" >&2
     return 1
   fi
-  while IFS= read -r setting; do
-    case "$setting" in
-      api_host=?*)
-        printf 'REFUSED: %s cannot write using an alternate GitHub API host.\n' "$FM_GITHUB_GUARD_TOOL" >&2
-        return 1 ;;
-    esac
-  done <<< "$config"
-  fm_repository_check_http_socket "$FM_REAL_GH" "$GH_HOST"
+  fm_repository_check_github_transport "$FM_REAL_GH" "$GH_HOST"
 }
 
 fm_github_guard_check_write_target() {  # <repo> <target>; after pinning GH_HOST
