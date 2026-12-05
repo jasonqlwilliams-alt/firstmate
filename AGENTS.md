@@ -67,10 +67,10 @@ Treat `data/captain.md` as the domain-local record of captain preferences, optio
 ## 3. Session start (run once at every session start)
 
 Run `bin/fm-session-start.sh` exactly once at session start.
-Its header is the single owner of composed commands, ordering, and digest contents.
+See the [session-start guide](docs/sessionstart-nudge.md) for the digest's script owners, adapter tiers, source routing, and compatibility.
 `bin/fm-supervision-instructions.sh` renders the emitted supervision block from `docs/supervision-protocols/`.
 Do not reimplement it by separately running its lock, bootstrap, initial wake-drain, or deferred-network components.
-Run-tier harness surfaces run this command for you at session open while the rest only nudge it, so confirm the digest is present in this session and run it yourself when it is not; `docs/sessionstart-nudge.md` owns adapter tiers, source routing, and compatibility.
+Run-tier harness surfaces run this command for you at session open, so confirm the digest is present in this session and run it yourself if it is missing.
 
 Read the complete digest once and trust it as this turn's startup and recovery input.
 If the harness shows only a preview and persists the full output to a file, read that file before acting.
@@ -80,13 +80,9 @@ An `ABSENT` captain, shared-captain, secondmate, or learnings file means the fir
 If the session lock cannot be acquired and verified, report its exact diagnostic and remain read-only; another active session is only one possible cause.
 A lock-refused session must not spawn, steer, merge, drain the wake queue, repair supervision, repair a checkout, or perform any other fleet mutation.
 
-The digest itself makes no external-network call and never waits for one.
-Every network check a session start owes - GitHub auth, dead-secondmate relaunch, secondmate convergence, pending handoff delivery, and project clone refresh - runs off the digest's blocking path in a bounded worker owned by `bin/fm-startup-network.sh` and is reported in the digest's own `NETWORK CHECKS` section.
+In a lock-owning continuing session, [`bin/fm-startup-network.sh`](bin/fm-startup-network.sh) runs startup network checks in a bounded worker off the digest's blocking path and reports them in `NETWORK CHECKS`.
 The locked startup inactive-outcome scan joins that worker so a slow local current-state read cannot block the digest; its findings use the ordinary durable wake queue.
 When that section reports its checks still in progress it names exactly what is unconfirmed; treat none of those as passed until `bin/fm-startup-network.sh report` returns the finished result, while a failed or otherwise actionable result also arrives as a `check: startup-network` wake.
-
-The digest presents, in order, the lock result, bootstrap diagnostics, the wake queue, the supervision operating block and read-once contract, the fleet-state digest, network checks, and the context digest; the `bin/fm-session-start.sh` header owns each section's contents, `bin/fm-wake-drain.sh` owns the drain's printed sections, and `bin/fm-bootstrap.sh` owns the sweeps.
-The fleet-state digest prints one endpoint status line per task; use `bin/fm-crew-state.sh <id>` when you need a worker's current run step.
 
 Bootstrap detects first, asks for consent, and installs only after the captain approves in the current session.
 Do not dispatch until the essential launch tools are present and GitHub authentication is good; presentation availability follows `bootstrap-diagnostics` and does not block nonvisual work.
@@ -97,8 +93,8 @@ A silent bootstrap section needs no action; for any printed actionable diagnosti
 
 ## 4. Harness and runtime dispatch
 
-Load `harness-adapters` before every spawn or recovery and before trust handling, skill invocation, interrupt, exit, resume, or adapter verification.
-The verified harnesses are `claude`, `codex`, `opencode`, `pi`, `pi-signed`, `grok`, `kimi`, `cursor`, and `omp`, plus `muse`, `gemini`, `rovo`, and `agy` for crewmates and scouts only; never dispatch on an unverified adapter.
+Load [`harness-adapters`](.agents/skills/harness-adapters/SKILL.md) before every spawn or recovery and before trust handling, skill invocation, interrupt, exit, resume, or adapter verification.
+Use [`bin/fm-harness.sh`](bin/fm-harness.sh) for primary and secondmate eligibility, and never dispatch on an adapter unverified for the role.
 If static `config/crew-harness` or `config/secondmate-harness` names an unverified adapter, report it and fall back only to a verified adapter rather than launching it.
 
 `docs/configuration.md` owns dispatch-profile and runtime-backend schemas, `bin/fm-harness.sh` owns static resolution, and `bin/fm-spawn.sh` owns launch flags and fail-closed validation.
