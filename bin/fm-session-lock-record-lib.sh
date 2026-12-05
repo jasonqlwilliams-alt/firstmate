@@ -45,14 +45,11 @@ fm_fresh_launch_receipt_matches_note() {  # <launch-receipt> <handoff-note>
 # replaceable latest-launch receipt: an ordinary start may rewrite the receipt
 # while the refused fresh session is still open. Notes of another home do not
 # match, so an inherited variable cannot refuse a different home's session.
-fm_fresh_launch_identity_matches() {  # <operational-home> <launch-receipt> <handoff-note>
-  local note=$3 dir expected
-  [ -n "$note" ] || return 1
-  fm_fresh_launch_receipt_matches_note "$2" "$note" && return 0
-  case "$note" in "${1%/}/data/session-handoffs/"*) return 0 ;; esac
-  dir=$(CDPATH='' cd -P -- "${note%/*}" 2>/dev/null && pwd -P) || return 1
-  expected=$(CDPATH='' cd -P -- "$1/data/session-handoffs" 2>/dev/null && pwd -P) || return 1
-  [ "$dir" = "$expected" ]
+fm_fresh_launch_identity_matches() {  # <operational-home> <handoff-note>
+  local home note=$2
+  case "${note##*/}" in ''|.|..) return 1 ;; esac
+  home=$(CDPATH='' cd -P -- "$1" 2>/dev/null && pwd -P) || return 1
+  [ "${note%/*}" = "${home%/}/data/session-handoffs" ]
 }
 
 fm_proc_start_ticks() {

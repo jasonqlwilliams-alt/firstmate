@@ -628,7 +628,7 @@ sleep 240 &
 FM_PRIMARY_TEST_RIVAL_PID=$!
 export FM_PRIMARY_TEST_RIVAL_PID
 lock_as() {
-  FM_HOME="$HOME_FIXTURE" FM_PRIMARY_TEST_LOCK_CLAIMANT="$1" FM_FRESH_SESSION_NOTE="${2:-}" \
+  FM_HOME="${3:-$HOME_FIXTURE}" FM_PRIMARY_TEST_LOCK_CLAIMANT="$1" FM_FRESH_SESSION_NOTE="${2:-}" \
     "$CODE/bin/fm-lock.sh"
 }
 checkpoint="$HOME_FIXTURE/data/checkpoints/brief.json"
@@ -672,6 +672,11 @@ contains 'warning: ignoring config/fresh-session-per-brief'
 [ "$(printf '%s\n' "$OUT" | grep -c '^warning:')" -eq 1 ] || fail 'the foreign config link did not produce exactly one warning'
 [ "$(cat "$HOME_FIXTURE/state/.lock")" = "$FM_PRIMARY_TEST_PID" ] || fail 'the foreign config link prevented ordinary lock acquisition'
 [ -f "$alternate_config/fresh-session-per-brief" ] || fail 'lock acquisition changed the foreign flag'
+RC=0
+OUT=$("$BIN" disable-fresh --home "$HOME_FIXTURE" 2>&1) || RC=$?
+expect_rc 2
+contains 'expected start, ready, or prepare-fresh'
+[ -f "$alternate_config/fresh-session-per-brief" ] || fail 'the rejected command removed the foreign flag'
 rm "$HOME_FIXTURE/config"
 ln -s local-config "$HOME_FIXTURE/config"
 : > "$HOME_FIXTURE/local-config/fresh-session-per-brief"
@@ -1175,19 +1180,34 @@ if grep -q '^handoff_note=' "$HOME_FIXTURE/state/.primary-start"; then fail 'ord
 jq -e --argjson refused "$FM_PRIMARY_TEST_RIVAL_PID" \
   'any(.panes[]; .active and .process_pid == $refused)' "$FM_PRIMARY_TEST_STATE" >/dev/null \
   || fail 'the refused fresh pane went away before retry'
+handoff_dir="$HOME_FIXTURE/data/session-handoffs"
+ln -s "$HOME_FIXTURE" "$TMP_ROOT/rollback-home"
+mv "$handoff_dir" "$TMP_ROOT/archived-handoffs"
 RC=0
-OUT=$(lock_as "$FM_PRIMARY_TEST_RIVAL_PID" "$rollback_note" 2>&1) || RC=$?
+OUT=$(lock_as "$FM_PRIMARY_TEST_RIVAL_PID" "$rollback_note" "$TMP_ROOT/rollback-home" 2>&1) || RC=$?
 expect_rc 1
 contains 'this fresh launch cannot take the session lock'
 [ "$(cat "$HOME_FIXTURE/state/.lock")" = "$predecessor_pid" ] \
   && [ "$(cat "$HOME_FIXTURE/state/.lock.start")" = "$predecessor_start" ] || fail 'the retry changed the stale lock'
+mv "$TMP_ROOT/archived-handoffs" "$handoff_dir"
 pass 'a failed ordinary start does not let the still-open fresh launch retry its refused lock claim'
 
-mkdir -p "$TMP_ROOT/other-home/data/session-handoffs"
+mkdir -p "$TMP_ROOT/other-home/data/session-handoffs" "$handoff_dir/nested"
+ln -s "$handoff_dir" "$TMP_ROOT/handoff-alias"
+nested_note="$handoff_dir/nested/sample-nested.md"
+aliased_note="$TMP_ROOT/handoff-alias/${rollback_note##*/}"
 foreign_note="$TMP_ROOT/other-home/data/session-handoffs/sample-foreign.md"
+: > "$nested_note"
 : > "$foreign_note"
-lock_as "$successor_pid" "$foreign_note" >/dev/null || fail 'an inherited note from another home refused a flag-off claim'
-[ "$(cat "$HOME_FIXTURE/state/.lock")" = "$successor_pid" ] || fail 'normal startup did not restore lock ownership'
+cp "$launch_receipt" "$TMP_ROOT/ordinary-launch-receipt"
+printf 'handoff_note=%s\n' "$foreign_note" >> "$launch_receipt"
+for inherited_note in "$nested_note" "$aliased_note" "$foreign_note"; do
+  printf '%s\n' "$predecessor_pid" > "$HOME_FIXTURE/state/.lock"
+  printf '%s\n' "$predecessor_start" > "$HOME_FIXTURE/state/.lock.start"
+  lock_as "$successor_pid" "$inherited_note" >/dev/null || fail "inherited note refused a flag-off claim: $inherited_note"
+  [ "$(cat "$HOME_FIXTURE/state/.lock")" = "$successor_pid" ] || fail 'normal startup did not restore lock ownership'
+done
+mv "$TMP_ROOT/ordinary-launch-receipt" "$launch_receipt"
 [ -f "$HOME_FIXTURE/state/.fresh-session" ] || fail 'flag-off acquisition deleted the handoff receipt'
 pass 'turning off the flag refuses the submitted fresh launch and lets the resumed session acquire'
 
