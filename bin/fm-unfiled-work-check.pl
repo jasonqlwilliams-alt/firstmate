@@ -187,7 +187,15 @@ sub reference_paths {
         | "(?<double>$start[^"\r\n]+)"
         | '(?<single>$start[^'\r\n]+)'
         | (?<external>(?<![\w.+-])(?:[A-Za-z][A-Za-z0-9+.-]*:)?//[^\s\x60<>"']+)
-        | (?<bare>(?<![\w/%.-])$start(?:[^\s\x60<>()"\\]++|$backslash|(?&balanced))+)
+        | (?<![\w/%.-])(?:(?<![\\*])(?<emphasis>\*{1,3}|_{1,3}))?
+          (?<bare>$start(?:
+                (?(<emphasis>)
+                    (?:(?!\k<emphasis>(?![\w*_]))[^\s\x60<>()"\\])++
+                  | [^\s\x60<>()"\\]++
+                )
+              | $backslash | (?&balanced)
+          )++)
+          (?(<emphasis>)\k<emphasis>(?![\w*_]))
     }gx) {
         next if defined $+{external};
         my $bare = defined $+{bare};
