@@ -5,8 +5,9 @@
 # are not the same problem:
 #
 #   note    Queue an idea for firstmate while firstmate is mid-turn and cannot
-#           answer. Writes a durable record and appends ONE `check` wake, so the
-#           note survives a crash and is presented at firstmate's next drain.
+#           answer. Saves the note and prints `queued <id>` before checking the
+#           wake queue. If wake delivery cannot be confirmed, exits nonzero with
+#           the note still saved. See docs/scripts.md#captain-inbox.
 #   say     Same as `note`, but the body comes from spoken audio on stdin.
 #           Speech is an INPUT METHOD here, not an architecture: it transcribes
 #           and then takes exactly the `note` path.

@@ -29,6 +29,14 @@ Lifting the declaration restores the unchanged busy-pane wedge path, while a pan
 While the legacy daemon flag is active, the watcher hands a busy pane with an external wait already declared at the bound check to the daemon as a plain stale wake for wait triage.
 That handoff is keyed on the declaration itself (the status log's signature) rather than on the pane capture, so a harness footer that ticks on every poll wakes the daemon once per declaration instead of once per poll, and it clears the wedge timer, escalation count, and worktree-write deferral exactly as the normal-mode absorber does, so an undeclared busy phase's timer does not resume when the declaration lifts.
 Those actionable wakes are written to a durable local queue (`state/.wake-queue`) only after generation-bound recovery evidence is published, so an interrupted watcher or handling turn can be recovered without losing the queue record.
+
+The [captain inbox](scripts.md#captain-inbox) uses the wake queue lock to serialize wake publication with note acknowledgement.
+Capture and the watcher share the same eligibility check for an `inbox:<id>` check row, so a pending note with a structurally consumable row already queued is skipped.
+The watcher records the time of a successful replacement wake and suppresses another for that note while the record is less than five minutes old.
+A missing or future-dated record leaves the note eligible for recovery.
+New inbox wake rows contain the note ID and keep the body in the inbox.
+See the [inbox sweep regression tests](../tests/fm-inbox-sweep.test.sh).
+
 Agent endpoint liveness and queue-consumption liveness are separate: on each poll, the primary watcher reads the oldest valid actionable row from every endpoint-recorded local secondmate home's durable wake queue without locking, consuming, or rewriting that foreign queue.
 A queue that is draining is not stalled, so the primary times the interval since that oldest actionable row last changed rather than the age of the row itself, and rows that declare themselves a bounded external wait (`awaiting external - declared pause`) are not actionable evidence at all.
 Once that no-progress interval reaches `FM_SECONDMATE_WAKE_STALL_SECS` and the mate is not provably inside an active turn (an exact busy verdict, bounded by `FM_BUSY_TURN_MAX_SECS`), the primary appends one keyed `check` wake naming the mate, row sequence, and observed idle interval; parent receipts and queued-key deduplication suppress repeats across watcher and handling crashes, one notification covers a whole no-progress episode, and any move of that position - drain progress, or the fresh rows of a queue reprovisioned under the same task id, at whatever sequence it restarts - ends that episode and starts a fresh observation interval, while empty, advancing, and declared-wait queues remain silent.
@@ -80,9 +88,6 @@ Because of that, a per-wake read of only the latest line can bury an earlier sti
 The drain coordinates that fold and its annotations through a locked fleet-wide snapshot whose `.status-presentation-cursor` manifest records each status file's identity plus independent annotation and outcome-backstop byte offsets.
 [`pi-supervision-branch.md`](pi-supervision-branch.md#lost-wake-outcome-backstop) owns the bounded lost-wake backstop that uses the latter offset.
 A queued signal annotation prints every status line still unread at that cursor, while the fleet-wide UNREAD STATUS section prints `note:` lines and reserved-key pending-reply resolutions once even on an empty-queue drain because those verbs never enter the OPEN DECISIONS fold.
-The main drain lists every pending captain note ID under PENDING CAPTAIN NOTES, even when the wake queue is empty.
-The watcher restores a pending note's missing wake on the first eligible poll, including when the initial append failed.
-When the watcher records a successful re-wake, it waits at least five minutes before re-waking the same note again.
 The drain derives [reserved-key decision warnings](scripts.md) and informational lines from the same status-span read, keeping their presentation and cursor advancement tied to one successful read.
 A warning alone leaves the annotation cursor in place and can recur until a direct annotation or a fleet-wide informational line advances it across the span.
 A third bounded section, RECORD DIVERGENCE, prints on the same drains for the opposite failure: the status fold went quiet on a key that the durable captain-held task still shows as open, so the status side reads as complete while the two records contradict each other; `bin/fm-captain-hold.sh diverged` decides what counts and closes nothing, and `docs/captain-hold-lifecycle.md` owns the mechanism.
