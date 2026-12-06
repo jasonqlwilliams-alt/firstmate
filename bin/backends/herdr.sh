@@ -3652,11 +3652,9 @@ fm_backend_herdr_send_text_submit() {  # <target> <text> <retries> <enter-sleep>
         busy) printf 'empty'; return 0 ;;
         unknown|timeout) fm_composer_submit_result "$verdict" "$enter_sent"; return 0 ;;
       esac
-      # Native stayed idle. Composer empty is positive delivery (a landed
-      # Claude turn that never flipped agent_status). Proven pending retries.
+      # Native stayed idle. Use the composer verdict and retry proven pending.
       verdict=$(fm_composer_submit_state "$target" fm_backend_herdr_composer_state)
       case "$verdict" in
-        empty) printf 'empty'; return 0 ;;
         pending|pending-unproven) ;;
         *) fm_composer_submit_result "$verdict" "$enter_sent"; return 0 ;;
       esac
@@ -3671,7 +3669,6 @@ fm_backend_herdr_send_text_submit() {  # <target> <text> <retries> <enter-sleep>
       fi
       case "$verdict" in
         busy) printf 'empty'; return 0 ;;
-        empty) printf 'empty'; return 0 ;;
         pending|pending-unproven) ;;
         *) fm_composer_submit_result "$verdict" "$enter_sent"; return 0 ;;
       esac

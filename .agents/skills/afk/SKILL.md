@@ -129,11 +129,9 @@ The digest is typed **once** (`send-keys -l` on tmux, `pane send-text` on
 herdr - both literal, non-submitting sends), then submitted with Enter and
 **verified** through the selected backend's submit primitive.
 Enter retries stay within the backend's retry budget and depend on its pre-submit checks.
-For tmux, confirmation requires a proven cleared composer in the same bound pane and foreground process.
-For Herdr, an identity-bound transition from idle to working can confirm delivery.
-If Herdr remains idle and the composer is readable, a proven cleared composer can confirm delivery.
-An unreadable composer stays unconfirmed when the backend has no independent confirmation.
-A bordered-empty or ghost-only composer is recognized as empty where that backend uses composer confirmation, rather than mistaken for a swallowed Enter.
+For tmux, confirmation requires a busy footer below a proven cleared composer in the same bound pane and foreground process after an idle baseline.
+For Herdr, confirmation requires a native transition from idle to working in the bound terminal.
+If the harness still appears idle after Enter, the batch stays unconfirmed.
 `fm-send.sh` uses the same primitive only on its typed plane and exits non-zero when that plane's Enter is positively swallowed; ordinary local text steers use the durable inbox and do not treat doorbell submission as delivery proof.
 
 An unconfirmed outcome after Enter keeps the batch buffered for an Enter-only submit or one re-delivery marked as a possible repeat, as described in [away-mode supervisor support](../../../docs/herdr-backend.md#away-mode-supervisor-support).

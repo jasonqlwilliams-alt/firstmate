@@ -1463,8 +1463,8 @@ fm_daemon_inject_composer() {  # <backend> <target>
 #     Enter leaves our text in the composer, and retyping would concatenate two
 #     sentinel-prefixed digests into one corrupted turn.
 #   - SUBMIT ACK = the backend submit primitive reports `empty` after Enter.
-#     For tmux that means a cleared composer; for herdr's normal idle-baseline
-#     path it means native agent-state observed a real turn start.
+#     tmux checks the busy footer in the same pane and process. Herdr checks
+#     native agent-state for a turn start.
 #   - COMPOSER GUARD before typing: if the cursor line already has real content
 #     after dim/faint ghost text and borders are ignored (a human's half-typed
 #     line, or a previous injection's unsent text), defer entirely - injecting
@@ -1509,8 +1509,8 @@ inject_msg() {  # <message> [state] [enter-only] [retry-items]
   [ "$harness" != claude ] || submit_mode=claude
   if [ -z "$enter_only" ]; then
     msg=$(_collapse_newlines "$msg")
-    [ "$submit_mode" = claude ] || fm_composer_normalize_spaces_var msg
-    [ "$submit_mode" != claude ] || msg=${msg//[[:cntrl:]]/ }
+    fm_composer_normalize_spaces_var msg
+    msg=$(printf '%s' "$msg" | LC_ALL=C sed -E $'s/[\x01-\x1f\x7f]/ /g; s/[\xc2-\xf4][\x80-\xbf]+/?/g; s/[^ -~]/?/g') || return 1
     fm_operational_input_encode away-supervisor "$msg" encoded || return 1
     msg=$encoded
   elif [ "$submit_mode" != claude ]; then

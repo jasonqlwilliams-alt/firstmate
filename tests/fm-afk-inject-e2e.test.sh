@@ -115,6 +115,11 @@ submit_line() {
   _buf=
   printf '\r\033[K\n'
   redraw
+  if [ "$_c" = injection ]; then
+    printf '\0337\n\nesc interrupt\0338'
+    sleep 1
+    printf '\0337\n\n\033[K\0338'
+  fi
 }
 
 redraw

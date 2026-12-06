@@ -1643,7 +1643,7 @@ fm_composer_submit_check_input() {  # <target> <empty|pending> [enter-sent]
   case "$2:${3:-0}:$state" in
     empty:*) printf 'input-refused' ;;
     pending:0:*) printf 'enter-withheld' ;;
-    pending:1:empty) printf 'empty' ;;
+    pending:1:empty) fm_composer_submit_result empty 1 ;;
     *) printf 'unconfirmed:%s' "$state" ;;
   esac
   return 1
@@ -1658,6 +1658,8 @@ fm_composer_submit_result() {  # <verdict> <enter-sent>
     printf '%s' "$1"
   elif [ "$2" = 0 ]; then
     printf 'send-failed'
+  elif [ "$1" = empty ] && [ -n "${fm_submit_away_harness:-}" ]; then
+    printf 'unconfirmed:empty'
   else
     case "$1" in
       empty|pending) printf '%s' "$1" ;;

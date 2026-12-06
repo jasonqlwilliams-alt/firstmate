@@ -997,14 +997,10 @@ fm_backend_send_text_submit() {  # <backend> <target> <text> <retries> <enter-sl
 # fm_backend_submit_pending_text: submit <text> that an earlier attempt
 # already typed and left in the composer, with Enter only and never a retype.
 # Claude input proves the composer holds exactly <text> before each Enter.
-# Only the tmux and Herdr cores support it; other backends echo unsupported.
-fm_backend_submit_pending_text() {  # <backend> <target> <text> <retries> <enter-sleep> [expected-label]
+# The away daemon supplies a bound tmux or Herdr target.
+fm_backend_submit_pending_text() {  # <backend> <target> <text> <retries> <enter-sleep>
   local fm_submit_enter_only=1
-  case "$1" in
-    tmux|herdr) ;;
-    *) printf 'unsupported'; return 0 ;;
-  esac
-  fm_backend_send_text_submit "$1" "$2" "$3" "$4" "$5" 0 "${6:-}" claude
+  fm_backend_send_text_submit "$1" "$2" "$3" "$4" "$5" 0 '' claude
 }
 
 # fm_backend_kill: remove the task's session endpoint (best-effort; a
@@ -1195,7 +1191,7 @@ fm_backend_guarded_composer_state() {  # <backend> <target> [expected-label] [ex
   fi
 }
 
-_fm_backend_guarded_composer_state() {  # <backend> <target> [expected-label] [expected-pending] [harness] [automatic] [fit-text]
+_fm_backend_guarded_composer_state() {  # <backend> <target> [expected-label] [expected-pending] [harness] [automatic] [fit-text] [away-readback]
   local backend=$1 target=$2 label=${3:-} expected=${4:-} harness=${5:-} picker verdict styled=0
   local mode=${6:-} fit=${7:-} capture='' proof='' anchor
   if [ "$harness" = claude ]; then
@@ -1253,6 +1249,11 @@ _fm_backend_guarded_composer_state() {  # <backend> <target> [expected-label] [e
     else
       verdict=unknown
     fi
+  fi
+  if [ "${8:-}" = away-readback ] && [ "$verdict" = empty ] && [ "$picker" = none ] &&
+    fm_tmux_away_busy_footer "$FM_COMPOSER_SNAPSHOT_SCREEN" "$harness" "$proof"; then
+    printf 'busy'
+    return 0
   fi
   case "$verdict" in
     empty|pending|pending-unproven) printf '%s' "$verdict" ;;

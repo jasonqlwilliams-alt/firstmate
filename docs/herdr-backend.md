@@ -420,6 +420,8 @@ An escalation tied to a durable wake stays buffered while its wake sequence is s
 The daemon defers while the supervisor is busy or a pre-typing or pre-Enter check refuses delivery.
 For Claude, it uses the [automatic Claude input proof](agent-control.md#claude-background-tasks-exit-confirmation) without a task lifecycle lock because the supervisor pane has no task record to lock.
 A batch is never retired after Enter without a confirmed submit.
+Away delivery requires a native working transition on Herdr or a busy footer below the cleared composer on tmux, bound to the original terminal.
+The typed digest uses printable ASCII after the envelope marker. The buffer keeps the original event text for return catch-up.
 An unconfirmed batch stays buffered, and its recovery record holds the exact typed digest until delivery is confirmed or the retry is exhausted and the composer clears.
 The next flush sends only Enter when a Claude composer still proves it holds exactly that digest.
 Otherwise, once the composer is empty, it allows one re-delivery under a "Previous digest delivery unconfirmed, may repeat:" header.

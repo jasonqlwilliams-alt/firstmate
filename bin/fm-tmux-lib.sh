@@ -352,7 +352,7 @@ fm_pane_is_busy() {  # <target> [harness]
   [ "$(fm_pane_busy_state "$@")" = busy ]
 }
 
-fm_tmux_submit_busy_state() {  # <target> [explicit]
+fm_tmux_submit_busy_state() {  # <target> [explicit] [harness]
   local target state
   if [ "${fm_submit_timed_backend:-}" = tmux ] || [ "${fm_submit_claude_backend:-}" = tmux ]; then
     if state=$(fm_backend_timed_adapter=tmux \
@@ -363,8 +363,21 @@ fm_tmux_submit_busy_state() {  # <target> [explicit]
     fi
     return 0
   fi
-  target=$(fm_tmux_exact_target "$@") || { printf 'unknown'; return 0; }
-  fm_tmux_resolved_busy_state "$target" ''
+  target=$(fm_tmux_exact_target "$1" "${2:-}") || { printf 'unknown'; return 0; }
+  fm_tmux_resolved_busy_state "$target" "${3:-}"
+}
+
+fm_tmux_away_busy_footer() {  # <screen> <harness> <composer-proof>
+  local plain footer_row
+  plain=$(printf '%s\n' "$1" | fm_composer_strip_ansi)
+  if [ "$3" = claude-frame ]; then
+    footer_row=$((FM_COMPOSER_SELECTED_LAST + 3))
+  else
+    _fm_composer_scan_screen "$plain" ''
+    _fm_composer_select_cursorless "$plain" || return 1
+    footer_row=$((FM_COMPOSER_SELECTED_LAST + 2))
+  fi
+  printf '%s\n' "$plain" | tail -n "+$footer_row" | fm_busy_lines_match "$2"
 }
 
 # fm_tmux_submit_core: type <text> into <target> ONCE, then submit with Enter,
@@ -419,8 +432,19 @@ _fm_tmux_submit_enter_observe() {  # <target> <retries> <enter-sleep> [baseline-
       return 0
     fi
     sleep "$sleep_s"
-    state=$(fm_composer_submit_state "$target" fm_tmux_composer_state "$mode")
+    if [ -n "${fm_submit_away_harness:-}" ]; then
+      if state=$(fm_composer_submit_read _fm_backend_guarded_composer_state tmux "$target" \
+        '' "$fm_submit_text" "$fm_submit_away_harness" automatic '' away-readback); then :; else
+        case "$?" in 124) state=timeout ;; *) state=unknown ;; esac
+      fi
+    else
+      state=$(fm_composer_submit_state "$target" fm_tmux_composer_state "$mode")
+    fi
     case "$state" in
+      busy)
+        if [ "$baseline_idle" = 1 ]; then printf 'empty'; else printf 'unconfirmed:busy'; fi
+        return 0
+        ;;
       pending|pending-unproven) ;;
       unknown)
         if [ "$baseline_idle" = 1 ] && [ -z "${fm_submit_away_harness:-}" ]; then
@@ -466,13 +490,11 @@ fm_tmux_submit_core() {  # <target> <text> <retries> <enter-sleep> <settle> [exp
   # The turn-started baseline must predate our own typing: a pane already
   # busy before the text lands can turn "busy" for reasons unrelated to our
   # Enter, so only a clean idle-to-busy transition may confirm a submit.
-  if [ -z "${fm_submit_away_harness:-}" ]; then
-    baseline_state=$(fm_tmux_submit_busy_state "$target" "$mode")
-    case "$baseline_state" in
-      idle) baseline_idle=1 ;;
-      timeout) fm_composer_submit_result timeout 0; return 0 ;;
-    esac
-  fi
+  baseline_state=$(fm_tmux_submit_busy_state "$target" "$mode" "${fm_submit_away_harness:-}")
+  case "$baseline_state" in
+    idle) baseline_idle=1 ;;
+    timeout) fm_composer_submit_result timeout 0; return 0 ;;
+  esac
   if [ "${fm_submit_enter_only:-}" = 1 ]; then
     # An earlier attempt already typed this text; submit it with Enter only.
     fm_tmux_submit_enter_core "$target" "$retries" "$sleep_s" "$baseline_idle" "$mode"

@@ -208,11 +208,12 @@ case "${1:-}" in
     # composer reader's non-bordered compatibility fallback; otherwise (e.g. its
     # structural full-pane scan or fm_pane_is_busy's "-S -40" tail) return the whole capture. -e is accepted and
     # ignored: this fake emits plain text, which the dim-stripper passes through.
-    _S=""; _E=""; shift
+    _S=""; _E=""; _styled=0; shift
     while [ "$#" -gt 0 ]; do
       case "$1" in
         -S) _S="${2:-}"; shift 2; continue ;;
         -E) _E="${2:-}"; shift 2; continue ;;
+        -e) _styled=1; shift ;;
         *) shift ;;
       esac
     done
@@ -224,6 +225,10 @@ case "${1:-}" in
       esac
     else
       cat "$FM_FAKE_TMUX_CAPTURE" 2>/dev/null
+    fi
+    if [ "$_styled" = 1 ] && [ -f "$FM_FAKE_TMUX_CAPTURE.away-turn" ]; then
+      printf '\nesc interrupt\n'
+      rm -f "$FM_FAKE_TMUX_CAPTURE.away-turn"
     fi
     exit 0 ;;
   send-keys)
@@ -253,6 +258,9 @@ case "${1:-}" in
               _tmp=$(mktemp 2>/dev/null) || _tmp="${FM_FAKE_TMUX_CAPTURE}.tmp"
               sed '$d' "$FM_FAKE_TMUX_CAPTURE" > "$_tmp" 2>/dev/null
               if [ -f "$FM_FAKE_TMUX_CAPTURE.original-row" ]; then
+                if grep -qF 'FIRSTMATE_OP: v1 away-supervisor:' "$FM_FAKE_TMUX_CAPTURE"; then
+                  : > "$FM_FAKE_TMUX_CAPTURE.away-turn"
+                fi
                 cat "$FM_FAKE_TMUX_CAPTURE.original-row" >> "$_tmp"
                 rm -f "$FM_FAKE_TMUX_CAPTURE.original-row"
               fi
@@ -334,6 +342,18 @@ case "${1:-}" in
         fi ;;
     esac
     cat "$COMPOSER" 2>/dev/null
+    case " $* " in
+      *' -e '*)
+        if [ -f "$COMPOSER.away-turn" ]; then
+          printf '\n%s\n' "${FM_FAKE_AWAY_BUSY_FOOTER:-esc interrupt}"
+          rm -f "$COMPOSER.away-turn"
+        fi
+        if [ -f "$COMPOSER.clear-after-read" ]; then
+          rm -f "$COMPOSER.clear-after-read"
+          write_composer ""
+        fi
+        ;;
+    esac
     exit 0 ;;
   # The exact-window reads confirm the window in this inventory.
   list-panes) exit 0 ;;
@@ -354,8 +374,15 @@ case "${1:-}" in
       [ -z "${FM_FAKE_ENTER_TRACE:-}" ] || printf '\r' >> "$FM_FAKE_ENTER_TRACE"
       if [ -n "${FM_FAKE_SWALLOW:-}" ] && [ -f "$FM_FAKE_SWALLOW" ]; then
         [ "${FM_FAKE_PERSIST_SWALLOW:-0}" = 1 ] || rm -f "$FM_FAKE_SWALLOW"
+        case "${FM_FAKE_CLEAR_SWALLOWED_DRAFT:-}" in
+          immediate) write_composer "" ;;
+          after-readback) : > "$COMPOSER.clear-after-read" ;;
+        esac
       else
         [ -n "${FM_FAKE_SENT:-}" ] && printf '[ENTER]\n' >> "$FM_FAKE_SENT"
+        if grep -qF 'FIRSTMATE_OP: v1 away-supervisor:' "$COMPOSER"; then
+          : > "$COMPOSER.away-turn"
+        fi
         write_composer ""
       fi
     elif [ "$lit" = 1 ]; then

@@ -2903,6 +2903,44 @@ test_away_tmux_draft_cannot_confirm_delivery() (
   pass 'a swallowed tmux digest cannot acknowledge itself with a busy hint'
 )
 
+test_away_tmux_cleared_draft_stays_unconfirmed() (
+  local phase dir state rc
+  for phase in immediate after-readback; do
+    dir=$(make_bordered_case "cleared-draft-$phase")
+    state="$dir/state"
+    touch "$dir/.swallow"
+    escalate_add "$state" 'done: operator cleared an unsent draft'
+    afk_enter "$state"
+    rc=0
+    PATH="$dir/fakebin:$PATH" FM_FAKE_COMPOSER="$dir/composer" FM_FAKE_SENT="$dir/keys" \
+      FM_FAKE_ENTER_TRACE="$dir/enters" FM_FAKE_SWALLOW="$dir/.swallow" FM_FAKE_CLEAR_SWALLOWED_DRAFT="$phase" \
+      FM_INJECT_CONFIRM_RETRIES=2 FM_INJECT_CONFIRM_SLEEP=0 escalate_flush "$state" || rc=$?
+    expect_code 2 "$rc" "a draft cleared $phase did not start a turn"
+    cmp -s "$dir/enters" <(printf '\r') || fail 'a cleared draft should not get another Enter'
+    assert_not_contains "$(cat "$dir/keys")" '[ENTER]' 'the fixture accepted an Enter'
+    cmp -s "$state/.subsuper-escalations" <(printf 'done: operator cleared an unsent draft\n') \
+      || fail 'clearing the draft lost the buffered event'
+    assert_present "$state/.subsuper-escalations.unconfirmed" 'a cleared draft should still allow marked re-delivery'
+  done
+  pass 'clearing a swallowed draft before or between readbacks keeps the batch buffered'
+)
+
+test_away_tmux_submits_ascii_digest_to_boxed_composer() (
+  local dir state
+  dir=$(make_bordered_case ascii-boxed-digest)
+  state="$dir/state"
+  FM_TEST_DAEMON_HARNESS=grok
+  escalate_add "$state" $'done: r\xc3\xa9sum\xc3\xa9 ready'
+  afk_enter "$state"
+  PATH="$dir/fakebin:$PATH" FM_FAKE_COMPOSER="$dir/composer" FM_FAKE_SENT="$dir/keys" \
+    FM_FAKE_AWAY_BUSY_FOOTER='Ctrl+c:cancel' FM_INJECT_CONFIRM_SLEEP=0 \
+    escalate_flush "$state" || fail 'the boxed Grok composer did not submit the accented event'
+  assert_contains "$(cat "$dir/keys")" 'done: r?sum? ready' 'the digest should render one ASCII replacement per accented character'
+  grep -qxF '[ENTER]' "$dir/keys" || fail 'the stand-in did not accept the digest'
+  [ ! -s "$state/.subsuper-escalations" ] || fail 'the confirmed digest stayed buffered'
+  pass 'the boxed Grok composer submits an ASCII rendering of the accented digest'
+)
+
 test_away_tmux_no_write_preserves_retry() (
   local dir state event='done: retry survives a refused identity read' rc=0
   dir=$(make_bordered_case retry-identity-refusal)
@@ -3756,6 +3794,16 @@ test_inject_msg_defers_on_unrecognized_composer_state() {
   pass "inject_msg: unrecognized composer states defer by default"
 }
 
+wait_for_claude_fixture_idle() {
+  local fakebin=$1 screen i
+  for ((i=0; i<30; i++)); do
+    screen=$(PATH="$fakebin:$PATH" tmux capture-pane -p -t "$FM_SUPERVISOR_TARGET") || return 1
+    [[ $screen = *'esc to interrupt'* ]] || return 0
+    sleep 0.1
+  done
+  fail 'the Claude stand-in stayed busy'
+}
+
 # A Claude primary gets the guarded Claude proofs on a real tmux server: an
 # empty composer frame takes the digest after one Enter, while Claude's
 # background-tasks exit confirmation or an unsent draft defers with the digest
@@ -3767,10 +3815,12 @@ check_unconfirmed_digest() {
   local fakebin=$1 state=$2 keys=$3 first_event=$4 rendered
   assert_contains "$(cat "$state/.subsuper-escalations")" "$first_event" 'the unconfirmed batch was retired'
   [ -s "$state/.subsuper-escalations.unconfirmed" ] || fail 'the unconfirmed digest was not recorded'
+  [ "$FM_SUPERVISOR_BACKEND" != tmux ] || wait_for_claude_fixture_idle "$fakebin"
   PATH="$fakebin:$PATH" escalate_flush "$state" || fail 'the re-delivery digest did not submit'
   [ ! -s "$state/.subsuper-escalations" ] || fail 'the confirmed re-delivery stayed buffered'
   assert_absent "$state/.subsuper-escalations.unconfirmed" 'the confirmed re-delivery kept its uncertainty record'
   escalate_add "$state" "done: third event"
+  [ "$FM_SUPERVISOR_BACKEND" != tmux ] || wait_for_claude_fixture_idle "$fakebin"
   PATH="$fakebin:$PATH" escalate_flush "$state" || fail 'the third digest did not submit'
   rendered=$(tr '\r' '\n' < "$keys")
   [ "$(printf '%s\n' "$rendered" | grep -Fc "$first_event")" -eq 2 ] \
@@ -3796,6 +3846,7 @@ check_held_digest() {
   assert_absent "$state/.subsuper-escalations.unconfirmed" 'the confirmed held digest kept its uncertainty record'
   assert_not_contains "$(cat "$state/.subsuper-escalations")" "$first_event" 'the submitted held item stayed buffered'
   assert_contains "$(cat "$state/.subsuper-escalations")" 'arrived after the held digest' 'a newer item was retired with the held digest'
+  wait_for_claude_fixture_idle "$fakebin"
   PATH="$fakebin:$PATH" escalate_flush "$state" || fail 'the newer item did not submit'
   assert_not_contains "$(cat "$keys")" 'may repeat' 'a proven Enter-only submit still marked the next digest as a repeat'
 }
@@ -3815,10 +3866,11 @@ test_inject_msg_claude_primary_requires_composer_proof() (
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <poll.h>
 #include <termios.h>
 #include <unistd.h>
 static void out(const char *s) { for (; *s; s++) { if (*s == '\n') fputs("\r\n", stdout); else putchar(*s); } }
-static void composer(const char *t) {
+static void composer(const char *t, int busy) {
   printf("\033[2J\033[H");
   out("Claude stand-in\n\n────────────────────────\n\xe2\x9d\xaf ");
   if (strncmp(t, "\xe2\x81\xa3", 3) == 0) {
@@ -3826,11 +3878,13 @@ static void composer(const char *t) {
     if (*t && getenv("FM_TEST_CLAUDE_EDITED")) { putchar('X'); ++t; }
   }
   if (getenv("FM_TEST_CLAUDE_DROP_JOINER")) {
-    const char *joiner = strstr(t, "\xe2\x80\x8d");
-    if (joiner) { fwrite(t, 1, joiner - t, stdout); t = joiner + 3; }
+    const char *emoji = strstr(t, "?" "?" "?");
+    if (emoji) { fwrite(t, 1, emoji - t, stdout); out("👩💻"); t = emoji + 3; }
   }
   out(t);
-  out("\0337\n────────────────────────\0338");
+  out("\0337\n────────────────────────");
+  if (busy) out("\n  esc to interrupt");
+  out("\0338");
   fflush(stdout);
 }
 static void dialog(const char *path) {
@@ -3845,7 +3899,7 @@ int main(int argc, char **argv) {
   struct termios t; FILE *f; char b[4096] = ""; size_t n = 0; char c; int swallowed = 0;
   if (argc < 2 || argc > 4) return 2;
   if (tcgetattr(0, &t) == 0) { t.c_lflag &= ~(ICANON | ECHO); t.c_iflag &= ~ICRNL; tcsetattr(0, TCSANOW, &t); }
-  if (argc == 4) dialog(argv[2]); else composer(b);
+  if (argc == 4) dialog(argv[2]); else composer(b, getenv("FM_TEST_CLAUDE_START_BUSY") != NULL);
   if (getenv("FM_TEST_CLAUDE_READY")) {
     f = fopen(getenv("FM_TEST_CLAUDE_READY"), "w");
     if (!f) return 2;
@@ -3857,9 +3911,18 @@ int main(int argc, char **argv) {
     if (argc == 3) { dialog(argv[2]); continue; }
     if (c == '\r' && getenv("FM_TEST_CLAUDE_EXIT_ON_ENTER")) return 0;
     if (c == '\r' && getenv("FM_TEST_CLAUDE_SWALLOW_ENTER") && !swallowed++) continue;
-    if (c == '\r') { n = 0; b[0] = 0; composer(b); continue; }
+    if (c == '\r') {
+      struct pollfd input = { .fd = 0, .events = POLLIN };
+      n = 0;
+      b[0] = 0;
+      composer(b, 1);
+      poll(&input, 1, 1250);
+      out("\0337\n\n\033[2K\0338");
+      fflush(stdout);
+      continue;
+    }
     if (n + 1 < sizeof(b)) { b[n++] = c; b[n] = 0; }
-    composer(b);
+    composer(b, 0);
   }
   return 0;
 }
@@ -3919,7 +3982,7 @@ SH
       PATH="$dir/bin:$PATH" tmux new-session -d -s "$kind" -x 260 -y 40 bash -c '
         set -m
         FM_TEST_CLAUDE_READY="$2.original" FM_TEST_CLAUDE_EXIT_ON_ENTER=1 "$1" "$2"
-        FM_TEST_CLAUDE_READY="$2.successor" "$1" "$2.new"
+        FM_TEST_CLAUDE_START_BUSY=1 FM_TEST_CLAUDE_READY="$2.successor" "$1" "$2.new"
         :
       ' _ "$dir/claude" "$keys"
     elif [ "$kind" = held ]; then
@@ -3972,7 +4035,7 @@ SH
         check_held_digest "$dir/bin" "$state" "$keys" "$event"
       else
         original_process=$(PATH="$dir/bin:$PATH" tmux display-message -p -t "$pane" '#{pane_id}:#{pane_pid}')
-        PATH="$dir/bin:$PATH" FM_TEST_RESPAWN_AFTER_ENTER="'$dir/claude' '$dir/respawned-new.keys'" \
+        PATH="$dir/bin:$PATH" FM_TEST_RESPAWN_AFTER_ENTER="env FM_TEST_CLAUDE_START_BUSY=1 '$dir/claude' '$dir/respawned-new.keys'" \
           FM_INJECT_CONFIRM_RETRIES=1 FM_ESCALATE_BATCH_SECS=0 escalate_flush "$state" \
           && fail 'an empty composer in a replacement process confirmed the digest'
         live_process=$(PATH="$dir/bin:$PATH" tmux display-message -p -t "$pane" '#{pane_id}:#{pane_pid}')
@@ -4008,6 +4071,7 @@ SH
           PATH="$dir/bin:$PATH" FM_TEST_BLIND_KEYS="$keys" FM_INJECT_CONFIRM_RETRIES=1 \
             escalate_flush "$state" || rc=$?
           expect_code 2 "$rc" 'first blind submit should remain unconfirmed'
+          wait_for_claude_fixture_idle "$dir/bin"
           rc=0
           PATH="$dir/bin:$PATH" FM_TEST_BLIND_KEYS="$keys" FM_TEST_BLIND_ENTER_COUNT=2 FM_INJECT_CONFIRM_RETRIES=1 \
             escalate_flush "$state" || rc=$?
@@ -4019,6 +4083,7 @@ SH
       assert_contains "$(cat "$state/.subsuper-escalations")" "$event" "$kind lost the buffered event"
       if [ "$kind" = repeat-limit ]; then
         local next_event='done: new wake after an exhausted batch' first_append
+        wait_for_claude_fixture_idle "$dir/bin"
         first_append=$(( $(_now) - 60 ))
         printf '%s\n' "$first_append" > "$state/.subsuper-escalations.since"
         escalate_add "$state" "$next_event" 57
@@ -4026,6 +4091,7 @@ SH
         PATH="$dir/bin:$PATH" FM_TEST_BLIND_KEYS="$keys" FM_TEST_BLIND_ENTER_COUNT=3 FM_INJECT_CONFIRM_RETRIES=1 \
           escalate_flush "$state" || rc=$?
         expect_code 2 "$rc" 'the new wake must make its own initial submission'
+        wait_for_claude_fixture_idle "$dir/bin"
         PATH="$dir/bin:$PATH" FM_ESCALATE_BATCH_SECS=999 FM_MAX_DEFER_SECS=1 housekeeping "$state"
         assert_present "$state/.subsuper-inject-wedged" 'the exhausted batch lost its max-defer alarm'
         assert_contains "$(fm_afk_escalation_text < "$state/.subsuper-escalations")" "$event" 'the newer delivery dropped the exhausted batch'
@@ -4191,7 +4257,10 @@ case "$1 $2" in
       : > "$fixture/popup-blocked"
       exit 0
     fi
-    [ "${FM_TEST_HERDR_SWALLOW:-0}" = 0 ] || exit 0
+    if [ "${FM_TEST_HERDR_SWALLOW:-0}" = 1 ]; then
+      [ "${FM_TEST_HERDR_CLEAR_DRAFT:-0}" != 1 ] || : > "$fixture/draft"
+      exit 0
+    fi
     : > "$fixture/draft"
     : > "$fixture/entered" ;;
   'agent get')
@@ -4318,6 +4387,18 @@ SH
   : > "$dir/draft"
   PATH="$dir/fakebin:$PATH" escalate_flush "$state" || fail 'the buffered Herdr digest did not re-deliver'
   pass 'a swallowed Herdr digest cannot acknowledge itself with a busy hint'
+
+  : > "$dir/keys"
+  escalate_add "$state" 'done: operator cleared the Herdr draft'
+  rc=0
+  PATH="$dir/fakebin:$PATH" FM_TEST_HERDR_SWALLOW=1 FM_TEST_HERDR_CLEAR_DRAFT=1 \
+    escalate_flush "$state" || rc=$?
+  expect_code 2 "$rc" 'a cleared Herdr composer without a native turn remains unconfirmed'
+  [ ! -s "$dir/draft" ] && [ ! -e "$dir/entered" ] || fail 'the fixture did not clear the unsubmitted draft'
+  cmp -s "$state/.subsuper-escalations" <(printf 'done: operator cleared the Herdr draft\n') \
+    || fail 'clearing the Herdr draft lost the buffered event'
+  check_unconfirmed_digest "$dir/fakebin" "$state" "$dir/keys" 'operator cleared the Herdr draft'
+  pass 'Herdr requires a native turn to confirm a cleared draft'
 
   : > "$dir/keys"
   escalate_add "$state" 'done: popup swallowed the away Enter'
@@ -4511,6 +4592,8 @@ test_stalled_tmux_read_preserves_submit_outcome || exit 1
 test_stalled_tmux_submit_busy_read_ends_the_attempt || exit 1
 test_confirmed_retry_preserves_exact_overlapping_rows || exit 1
 test_away_tmux_draft_cannot_confirm_delivery || exit 1
+test_away_tmux_cleared_draft_stays_unconfirmed || exit 1
+test_away_tmux_submits_ascii_digest_to_boxed_composer || exit 1
 test_away_tmux_no_write_preserves_retry || exit 1
 test_max_defer_flushes_empty_idle_pane
 test_max_defer_pending_composer_alarms_without_typing
