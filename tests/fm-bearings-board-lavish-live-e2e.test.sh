@@ -30,8 +30,8 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 fm_live_gate default-on FM_BEARINGS_LAVISH_LIVE lavish-axi jq curl
 
-pass() { printf 'ok - %s\n' "$1"; }
-note() { printf '# %s\n' "$1"; }
+pass() { printf 'ok - %s\n' "$1" | fm_evidence_redact; }
+note() { printf '# %s\n' "$1" | fm_evidence_redact; }
 
 LAB=''
 cleanup() {
@@ -41,7 +41,7 @@ cleanup() {
     rm -rf "$LAB"
   }
 }
-fail() { printf 'not ok - %s\n' "$1" >&2; cleanup; exit 1; }
+fail() { printf 'not ok - %s\n' "$1" | fm_evidence_redact >&2; cleanup; exit 1; }
 trap 'fm_test_cleanup_exit "$?" fm_test_cleanup_after cleanup' EXIT
 
 VERSION=$(lavish-axi --version 2>/dev/null | tr -d '[:space:]')
@@ -125,7 +125,7 @@ case "$out" in
 esac
 lavish-axi 2>/dev/null | grep -F "$BOARD," | grep -q ',open,' \
   && fail "the board build reopened a session the user ended"
-pass "a plain board build leaves a user-ended session closed against real lavish-axi"
+printf '%s\n' 'ok - a plain board build leaves a user-ended session closed against real lavish-axi'
 
 out=$(run_board build --reopen "$LAB/payload.json" 2>&1) \
   || fail "an explicit reopen failed against lavish-axi ${VERSION:-version-unknown}: $out"
@@ -135,4 +135,4 @@ case "$out" in
 esac
 lavish-axi 2>/dev/null | grep -Fq "$BOARD,open," \
   || fail "lavish-axi ${VERSION:-version-unknown} did not list the explicitly reopened board as open"
-pass "an explicit reopen restores the same board against real lavish-axi"
+printf '%s\n' 'ok - an explicit reopen restores the same board against real lavish-axi'

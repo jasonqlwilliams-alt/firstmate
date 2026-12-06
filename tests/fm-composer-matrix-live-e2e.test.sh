@@ -42,9 +42,8 @@ ZELLIJ_SESSION="fm-cmx-live-zj-$$"
 CHECKED=0
 FAILED=0
 
-fail() { printf 'not ok - %s\n' "$1" >&2; cleanup; exit 1; }
-pass() { printf 'ok - %s\n' "$1"; }
-note() { printf '# %s\n' "$1"; }
+fail() { printf 'not ok - %s\n' "$1" | fm_evidence_redact >&2; cleanup; exit 1; }
+pass() { printf 'ok - %s\n' "$1" | fm_evidence_redact; }
 
 cleanup() {
   tmux -L "$SOCKET" kill-server 2>/dev/null || true
@@ -106,11 +105,11 @@ check_harness_idle_empty() {  # <name> <launch-cmd...>
   done
   if [ "$verdict" != empty ]; then
     printf '# %s pane tail at failure:\n' "$name" >&2
-    tmux -L "$SOCKET" capture-pane -p -t "$SESSION:$win" 2>/dev/null \
-      | grep '[^[:space:]]' | tail -8 | sed 's/^/#   /' >&2
+    tmux -L "$SOCKET" capture-pane -p -J -t "$SESSION:$win" 2>/dev/null \
+      | grep '[^[:space:]]' | tail -8 | fm_evidence_redact | sed 's/^/#   /' >&2
     FAILED=1
     printf 'not ok - %s (%s): idle composer never classified empty (last verdict: %s)\n' \
-      "$name" "$version" "${verdict:-unreadable}" >&2
+      "$name" "$version" "${verdict:-unreadable}" | fm_evidence_redact >&2
   else
     CHECKED=$((CHECKED + 1))
     pass "$name ($version): real idle composer classifies empty"
@@ -123,7 +122,7 @@ for h in claude codex opencode pi grok kimi muse; do
   if command -v "$h" >/dev/null 2>&1; then
     check_harness_idle_empty "$h" "$h"
   else
-    note "harness absent, not verified here: $h"
+    printf '# harness absent, not verified here: %s\n' "$h"
   fi
 done
 
@@ -146,11 +145,11 @@ check_rovo_idle_and_typed() {
   done
   if [ "$verdict" != empty ]; then
     printf '# rovo pane tail at failure:\n' >&2
-    tmux -L "$SOCKET" capture-pane -p -t "$SESSION:$win" 2>/dev/null \
-      | grep '[^[:space:]]' | tail -8 | sed 's/^/#   /' >&2
+    tmux -L "$SOCKET" capture-pane -p -J -t "$SESSION:$win" 2>/dev/null \
+      | grep '[^[:space:]]' | tail -8 | fm_evidence_redact | sed 's/^/#   /' >&2
     FAILED=1
     printf 'not ok - rovo (%s): idle composer never classified empty on a rovo pane (last verdict: %s)\n' \
-      "$version" "${verdict:-unreadable}" >&2
+      "$version" "${verdict:-unreadable}" | fm_evidence_redact >&2
   else
     tmux -L "$SOCKET" send-keys -t "$SESSION:$win" -l 'composer probe' 2>/dev/null || true
     i=0
@@ -166,7 +165,7 @@ check_rovo_idle_and_typed() {
     else
       FAILED=1
       printf 'not ok - rovo (%s): typed text never classified pending (last verdict: %s)\n' \
-        "$version" "${verdict:-unreadable}" >&2
+        "$version" "${verdict:-unreadable}" | fm_evidence_redact >&2
     fi
   fi
   tmux -L "$SOCKET" kill-window -t "$SESSION:$win" 2>/dev/null || true
@@ -174,7 +173,7 @@ check_rovo_idle_and_typed() {
 if command -v rovo >/dev/null 2>&1; then
   check_rovo_idle_and_typed
 else
-  note "harness absent, not verified here: rovo"
+  printf '# %s\n' 'harness absent, not verified here: rovo'
 fi
 
 # --- 2. The strict blank-row posture, live ----------------------------------
@@ -188,14 +187,14 @@ verdict=$(fm_tmux_composer_state "$SESSION:strictblank")
 if [ "$verdict" = unknown ]; then
   if fm_pane_input_pending "$SESSION:strictblank"; then
     CHECKED=$((CHECKED + 1))
-    pass "strict posture live: a blank shell row classifies unknown and injection defers"
+    printf '%s\n' 'ok - strict posture live: a blank shell row classifies unknown and injection defers'
   else
     FAILED=1
     printf 'not ok - strict posture live: pane_input_pending did not defer on an unknown verdict\n' >&2
   fi
 else
   FAILED=1
-  printf 'not ok - strict posture live: blank shell row classified %s, expected unknown\n' "${verdict:-unreadable}" >&2
+  printf 'not ok - strict posture live: blank shell row classified %s, expected unknown\n' "${verdict:-unreadable}" | fm_evidence_redact >&2
 fi
 tmux -L "$SOCKET" kill-window -t "$SESSION:strictblank" 2>/dev/null || true
 
@@ -251,22 +250,22 @@ if command -v zellij >/dev/null 2>&1; then
       ;;
     send-failed)
       FAILED=1
-      printf 'not ok - zellij (%s): false-positive probe text was not typed (send-failed)\n' "$zj_version" >&2
+      printf 'not ok - zellij (%s): false-positive probe text was not typed (send-failed)\n' "$zj_version" | fm_evidence_redact >&2
       ;;
     *)
       FAILED=1
       printf 'not ok - zellij (%s): false-positive probe returned unexpected verdict %s (expected pending or unknown)\n' \
-        "$zj_version" "${verdict:-none}" >&2
+        "$zj_version" "${verdict:-none}" | fm_evidence_redact >&2
       ;;
   esac
   kill "$ZJ_BG" 2>/dev/null || true
   ZJ_BG=
   zellij delete-session --force "$ZELLIJ_SESSION" >/dev/null 2>&1 || true
 else
-  note "harness absent, not verified here: zellij (false-positive regression not exercised)"
+  printf '# %s\n' 'harness absent, not verified here: zellij (false-positive regression not exercised)'
 fi
 
 # --- refuse a vacuous pass ---------------------------------------------------
 [ "$FAILED" -eq 0 ] || fail "live composer-matrix guard observed failures above"
 [ "$CHECKED" -gt 0 ] || fail "live composer-matrix guard verified nothing (no harness installed?); refusing a vacuous pass"
-pass "live composer-matrix guard verified $CHECKED live surface(s)"
+printf 'ok - live composer-matrix guard verified %s live surface(s)\n' "$CHECKED"

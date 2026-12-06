@@ -18,13 +18,9 @@ cleanup() {
 }
 
 fail() {
-  printf 'not ok - %s\n' "$1" >&2
+  printf 'not ok - %s\n' "$1" | fm_evidence_redact >&2
   cleanup
   exit 1
-}
-
-pass() {
-  printf 'ok - %s\n' "$1"
 }
 
 muse_prompt_glyph_is_bright() {  # <capture-path|--self-test>

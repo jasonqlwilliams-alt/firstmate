@@ -10,11 +10,6 @@ fm_live_gate opt-in FM_GROK_LIVE_E2E grok tmux
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-fail() {
-  printf 'not ok - %s\n' "$1" >&2
-  exit 1
-}
-
 TMUX=$(command -v tmux)
 SOCKET="fm-grok-live-e2e-$$"
 SESSION=grok-live-e2e
@@ -24,7 +19,7 @@ HOME_DIR="$LAB/fmhome"
 GROK_VERSION=$(grok --version)
 
 capture() {
-  "$TMUX" -L "$SOCKET" capture-pane -p -t "$SESSION" -S -900 2>/dev/null || true
+  "$TMUX" -L "$SOCKET" capture-pane -p -t "$SESSION" -S -900 "$@" 2>/dev/null || true
 }
 
 wait_for_text() {
@@ -34,7 +29,7 @@ wait_for_text() {
     sleep 0.5
     i=$((i + 1))
   done
-  capture >&2
+  capture -J | fm_evidence_redact >&2
   return 1
 }
 
@@ -64,7 +59,7 @@ cleanup() {
 trap 'fm_test_cleanup_exit "$?" fm_test_cleanup_after cleanup' EXIT
 
 mkdir -p "$LAB"
-git clone -q "$ROOT" "$PROJECT"
+git clone -q "$ROOT" "$PROJECT" 2> >(fm_evidence_redact >&2)
 cp "$ROOT/bin/fm-watch-arm.sh" "$PROJECT/bin/fm-watch-arm.sh"
 mkdir -p "$HOME_DIR/state" "$HOME_DIR/config"
 printf 'project=fixture\n' > "$HOME_DIR/state/grok-e2e.meta"
@@ -106,4 +101,4 @@ if printf '%s\n' "$pane" | grep -Fq 'bin/fm-watch-arm.sh &'; then
   fail "Grok used a shell ampersand instead of its tracked background task"
 fi
 
-printf 'ok - %s live E2E preserved tracked background completion and shared ledger classification\n' "$GROK_VERSION"
+printf 'ok - %s live E2E preserved tracked background completion and shared ledger classification\n' "$GROK_VERSION" | fm_evidence_redact

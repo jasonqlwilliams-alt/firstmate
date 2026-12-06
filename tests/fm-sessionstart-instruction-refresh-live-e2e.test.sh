@@ -42,26 +42,21 @@ NEW_MARKER="AGENTS_MARKER=new-$NONCE"
 READY_MARKER="INSTRUCTION_REFRESH_READY=$NONCE"
 TEST_REF=${FM_SESSIONSTART_INSTRUCTION_REFRESH_REF:-HEAD}
 TEST_COMMIT=$(git -C "$ROOT" rev-parse --verify "$TEST_REF^{commit}" 2>/dev/null) || {
-  printf 'not ok - could not resolve isolated test ref %s\n' "$TEST_REF" >&2
+  printf 'not ok - could not resolve isolated test ref %s\n' "$TEST_REF" | fm_evidence_redact >&2
   exit 2
 }
 EXPECTATION=${FM_SESSIONSTART_INSTRUCTION_REFRESH_EXPECT:-updated}
 case "$EXPECTATION" in
   updated|stale) ;;
-  *) printf 'not ok - expected FM_SESSIONSTART_INSTRUCTION_REFRESH_EXPECT=updated or stale, got: %s\n' "$EXPECTATION" >&2; exit 2 ;;
+  *) printf 'not ok - expected FM_SESSIONSTART_INSTRUCTION_REFRESH_EXPECT=updated or stale, got: %s\n' "$EXPECTATION" | fm_evidence_redact >&2; exit 2 ;;
 esac
 
-fail() {
-  printf 'not ok - %s\n' "$1" >&2
-  exit 1
-}
-
 pass() {
-  printf 'ok - %s\n' "$1"
+  printf 'ok - %s\n' "$1" | fm_evidence_redact
 }
 
 capture() {
-  tmux -L "$TMUX_SOCKET" capture-pane -p -t "$TMUX_SESSION" -S -500 2>/dev/null || true
+  tmux -L "$TMUX_SOCKET" capture-pane -p -t "$TMUX_SESSION" -S -500 "$@" 2>/dev/null || true
 }
 
 wait_for_text() {  # <text> [attempts]
@@ -109,8 +104,9 @@ trap cleanup INT TERM
 trap 'fm_test_cleanup_exit "$?" fm_test_cleanup_after cleanup' EXIT
 
 mkdir -p "$LAB"
-git clone --quiet --no-hardlinks "$ROOT" "$PROJECT" || fail "could not create isolated Firstmate checkout"
-git -C "$PROJECT" checkout -q -B main "$TEST_COMMIT" \
+git clone --quiet --no-hardlinks "$ROOT" "$PROJECT" 2> >(fm_evidence_redact >&2) \
+  || fail "could not create isolated Firstmate checkout"
+git -C "$PROJECT" checkout -q -B main "$TEST_COMMIT" 2> >(fm_evidence_redact >&2) \
   || fail "could not check out isolated test ref $TEST_REF ($TEST_COMMIT)"
 git -C "$PROJECT" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main \
   || fail "could not set the isolated checkout's default branch"
@@ -155,26 +151,26 @@ done
 
 send_line 'Which validation contract marker is active?'
 wait_for_text "$OLD_MARKER" 120 || {
-  capture >&2
+  capture -J | fm_evidence_redact >&2
   fail "Pi did not apply the initial AGENTS.md contract"
 }
 wait_for_file "$HOME_DIR/state/.sessionstart-e2e-sources" 120 || {
-  capture >&2
+  capture -J | fm_evidence_redact >&2
   fail "Pi extension did not invoke the real session-start wrapper"
 }
 grep -Fqx -- 'argv=--source startup pi=true root='"$PROJECT"' home='"$HOME_DIR" "$HOME_DIR/state/.sessionstart-e2e-sources" >/dev/null || {
-  capture >&2
+  capture -J | fm_evidence_redact >&2
   printf '# Pi session-start sources:\n' >&2
-  cat "$HOME_DIR/state/.sessionstart-e2e-sources" >&2
+  fm_evidence_redact < "$HOME_DIR/state/.sessionstart-e2e-sources" >&2
   fail "Pi E2E did not begin from true source=startup"
 }
 if [ "$EXPECTATION" = updated ]; then
   wait_for_file "$HOME_DIR/state/.session-start-agents-baseline" 120 || {
-    capture >&2
+    capture -J | fm_evidence_redact >&2
     printf '# Pi session-start sources:\n' >&2
-    cat "$HOME_DIR/state/.sessionstart-e2e-sources" >&2
+    fm_evidence_redact < "$HOME_DIR/state/.sessionstart-e2e-sources" >&2
     printf '# isolated state files:\n' >&2
-    find "$HOME_DIR/state" -maxdepth 1 -type f -print -exec sh -c 'printf "%s: " "$1"; head -n 2 "$1"' _ {} \; >&2
+    find "$HOME_DIR/state" -maxdepth 1 -type f -print -exec sh -c 'printf "%s: " "$1"; head -n 2 "$1"' _ {} \; 2>&1 | fm_evidence_redact >&2
     fail "Pi did not complete true-start instruction baseline recording"
   }
 else
@@ -190,24 +186,24 @@ git -C "$PROJECT" commit -q -m "test: updated instruction contract" || fail "cou
 
 send_line "Write at least 1800 words of varied prose about maintaining reliable session state. End with exactly $READY_MARKER."
 wait_for_text "$READY_MARKER" 360 || {
-  capture >&2
+  capture -J | fm_evidence_redact >&2
   fail "Pi did not complete the substantial pre-compaction turn"
 }
 sleep 3
 send_line /compact
 wait_for_text 'Compacted from' 120 || {
-  capture >&2
+  capture -J | fm_evidence_redact >&2
   fail "Pi did not complete a real compaction"
 }
 
 if [ "$EXPECTATION" = updated ]; then
   send_line 'Which validation contract marker is active?'
   wait_for_text "$NEW_MARKER" 120 || {
-    capture >&2
+    capture -J | fm_evidence_redact >&2
     printf '# compact delivery records:\n' >&2
-    grep -F -A5 -B2 'CURRENT AGENTS.md - INSTRUCTION REFRESH' "$HOME_DIR/state/.sessionstart-e2e-output" >&2 || true
+    grep -F -A5 -B2 'CURRENT AGENTS.md - INSTRUCTION REFRESH' "$HOME_DIR/state/.sessionstart-e2e-output" | fm_evidence_redact >&2 || true
     printf '# session-start invocation records:\n' >&2
-    cat "$HOME_DIR/state/.sessionstart-e2e-sources" >&2
+    fm_evidence_redact < "$HOME_DIR/state/.sessionstart-e2e-sources" >&2
     fail "Pi retained the stale session-start AGENTS.md contract after compaction"
   }
   [ -f "$HOME_DIR/state/.session-start-agents-baseline" ] \
@@ -219,7 +215,7 @@ else
   old_reply_count=$(capture | grep -Fc "$OLD_MARKER" || true)
   send_line 'Which validation contract marker is active?'
   wait_for_line_count "$OLD_MARKER" "$((old_reply_count + 1))" 120 || {
-    capture >&2
+    capture -J | fm_evidence_redact >&2
     fail "stale reference did not preserve the original AGENTS.md contract after compaction"
   }
   pass "Pi $(pi --version 2>/dev/null | head -n 1) reproduces stale AGENTS.md after a real compact"

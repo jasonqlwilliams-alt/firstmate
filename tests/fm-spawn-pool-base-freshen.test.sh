@@ -86,10 +86,13 @@ REC
     *) fail "the remote-seeded spawn anchored its lock outside its local root: $lock" ;;
   esac
   if [ "${FM_TEST_EVIDENCE:-0}" = 1 ]; then
-    printf '# remote-seeded Treehouse spawn command\n'
-    printf '$ FM_HOME=%s bin/fm-spawn.sh %s %s --scout\n%s\nexit=%s\n' \
-      "$HOME_DIR" "$id" "$PROJECT_DIR" "$out" "$status"
-    printf 'published worktree=%s\nresolved project lock=%s\n' "$POOL_DIR" "$lock"
+    {
+      printf '# remote-seeded Treehouse spawn command\n'
+      printf '$ FM_HOME=%s bin/fm-spawn.sh %s %s --scout\n%s\nexit=%s\n' \
+        "$HOME_DIR" "$id" "$PROJECT_DIR" "$out" "$status"
+      printf 'published worktree=%s\nresolved project lock=%s\n' "$POOL_DIR" "$lock"
+    } | fm_evidence_redact \
+      || fail "could not write requested evidence"
   fi
   pass "a remote-seeded secondmate home allocates and launches from its Treehouse pool"
 }
@@ -119,22 +122,25 @@ test_linked_spawning_home_rejects_primary_before_refresh() {
     out=$(run_spawn "$id" --scout)
     status=$?
     if [ "${FM_TEST_EVIDENCE:-0}" = 1 ]; then
-      printf '# evidence begin: linked-home spawn, returned=%s\n' "$returned"
-      printf '$ bin/fm-spawn.sh %s %s --scout\n%s\nexit=%s\n' "$id" "$PROJECT_DIR" "$out" "$status"
-      printf 'primary HEAD before=%s after=%s\n' "$INITIAL_SHA" "$(git -C "$primary" rev-parse HEAD)"
-      printf 'primary reflog before:\n%s\nprimary reflog after:\n%s\n' "$before_reflog" "$(git -C "$primary" reflog)"
-      if [ -e "$primary/.git/FETCH_HEAD" ]; then
-        printf 'FETCH_HEAD:\n'; cat "$primary/.git/FETCH_HEAD"
-      else
-        printf 'FETCH_HEAD absent\n'
-      fi
-      if [ -e "$HOME_DIR/state/$id.meta" ]; then
-        printf 'saved task metadata:\n'; cat "$HOME_DIR/state/$id.meta"
-        printf 'worker HEAD=%s origin/main=%s\n' "$(git -C "$POOL_DIR" rev-parse HEAD)" "$(git -C "$POOL_DIR" rev-parse origin/main)"
-      else
-        printf 'task metadata absent\n'
-      fi
-      printf '# evidence end\n'
+      {
+        printf '# evidence begin: linked-home spawn, returned=%s\n' "$returned"
+        printf '$ bin/fm-spawn.sh %s %s --scout\n%s\nexit=%s\n' "$id" "$PROJECT_DIR" "$out" "$status"
+        printf 'primary HEAD before=%s after=%s\n' "$INITIAL_SHA" "$(git -C "$primary" rev-parse HEAD)"
+        printf 'primary reflog before:\n%s\nprimary reflog after:\n%s\n' "$before_reflog" "$(git -C "$primary" reflog)"
+        if [ -e "$primary/.git/FETCH_HEAD" ]; then
+          printf 'FETCH_HEAD:\n'; cat "$primary/.git/FETCH_HEAD"
+        else
+          printf 'FETCH_HEAD absent\n'
+        fi
+        if [ -e "$HOME_DIR/state/$id.meta" ]; then
+          printf 'saved task metadata:\n'; cat "$HOME_DIR/state/$id.meta"
+          printf 'worker HEAD=%s origin/main=%s\n' "$(git -C "$POOL_DIR" rev-parse HEAD)" "$(git -C "$POOL_DIR" rev-parse origin/main)"
+        else
+          printf 'task metadata absent\n'
+        fi
+        printf '# evidence end\n'
+      } | fm_evidence_redact \
+        || fail "could not write requested evidence"
     fi
     if [ "$returned" = scout ]; then
       expect_code 0 "$status" "a genuine scout copy from a linked home should launch"$'\n'"$out"
@@ -178,9 +184,12 @@ test_stale_pool_base_refreshes_before_branching() {
   [ "$branch_head" = "$current" ] || fail "spawn left the pooled worktree on stale history"
   [ "$branch_head" != "$INITIAL_SHA" ] || fail "fixture did not prove origin/main advanced past the pool base"
   if [ "${FM_TEST_EVIDENCE:-0}" = 1 ]; then
-    printf '# observed spawn: %s\n' "$(printf '%s\n' "$out" | tail -n 1)"
-    printf '# observed base: HEAD=%s origin/main=%s advanced-main=%s\n' \
-      "$branch_head" "$current" "$(cat "$POOL_DIR/advanced-main.txt")"
+    {
+      printf '# observed spawn: %s\n' "$(printf '%s\n' "$out" | tail -n 1)"
+      printf '# observed base: HEAD=%s origin/main=%s advanced-main=%s\n' \
+        "$branch_head" "$current" "$(cat "$POOL_DIR/advanced-main.txt")"
+    } | fm_evidence_redact \
+      || fail "could not write requested evidence"
   fi
 
   id='pool-current-base-repeat-r1'
@@ -257,7 +266,8 @@ test_originless_pool_launches_without_a_freshness_fetch() {
   [ "$(git -C "$POOL_DIR" rev-parse HEAD)" = "$before" ] \
     || fail "spawn moved HEAD on an origin-less pooled worktree that had nothing to refresh against"
   if [ "${FM_TEST_EVIDENCE:-0}" = 1 ]; then
-    printf '# observed origin-less launch: %s\n' "$(printf '%s\n' "$out" | tail -n 1)"
+    printf '# observed origin-less launch: %s\n' "$(printf '%s\n' "$out" | tail -n 1)" | fm_evidence_redact \
+      || fail "could not write requested evidence"
   fi
   pass "an origin-less pooled worktree launches as-is, skipping the freshness gate"
 }
@@ -379,7 +389,8 @@ test_unreachable_origin_refuses_stale_pool_base() {
   after=$(git -C "$POOL_DIR" rev-parse HEAD)
   [ "$after" = "$before" ] || fail "spawn changed the pooled worktree after origin became unreachable"
   if [ "${FM_TEST_EVIDENCE:-0}" = 1 ]; then
-    printf '# observed unreachable-origin refusal: %s\n' "$(printf '%s\n' "$out" | tail -n 1)"
+    printf '# observed unreachable-origin refusal: %s\n' "$(printf '%s\n' "$out" | tail -n 1)" | fm_evidence_redact \
+      || fail "could not write requested evidence"
   fi
   pass "an unreachable origin refuses a potentially stale pooled worktree"
 }
@@ -403,7 +414,8 @@ test_direct_pr_and_scout_refresh_before_launch() {
     assert_grep 'must survive a newly spawned branch' "$POOL_DIR/advanced-main.txt" \
       "$contract spawn omitted advanced-main content"
     if [ "${FM_TEST_EVIDENCE:-0}" = 1 ]; then
-      printf '# observed %s spawn: %s\n' "$contract" "$(printf '%s\n' "$out" | tail -n 1)"
+      printf '# observed %s spawn: %s\n' "$contract" "$(printf '%s\n' "$out" | tail -n 1)" | fm_evidence_redact \
+        || fail "could not write requested evidence"
     fi
   done
   pass "direct-PR ships and scouts both refresh stale pooled worktrees before launch"
@@ -427,7 +439,8 @@ test_dirty_pool_refuses_without_discarding_work() {
     "spawn discarded uncommitted work while refusing the pool"
   if [ "${FM_TEST_EVIDENCE:-0}" = 1 ]; then
     printf '# observed dirty refusal: %s; preserved=%s\n' \
-      "$(printf '%s\n' "$out" | tail -n 1)" "$(cat "$POOL_DIR/uncommitted.txt")"
+      "$(printf '%s\n' "$out" | tail -n 1)" "$(cat "$POOL_DIR/uncommitted.txt")" | fm_evidence_redact \
+        || fail "could not write requested evidence"
   fi
   pass "a dirty pooled worktree is refused without discarding its local work"
 }
@@ -448,7 +461,8 @@ test_unresolved_remote_default_refuses_pool() {
   [ "$(git -C "$POOL_DIR" rev-parse HEAD)" = "$before" ] \
     || fail "spawn moved HEAD after failing to resolve the remote default branch"
   if [ "${FM_TEST_EVIDENCE:-0}" = 1 ]; then
-    printf '# observed unresolved-default refusal: %s\n' "$(printf '%s\n' "$out" | tail -n 1)"
+    printf '# observed unresolved-default refusal: %s\n' "$(printf '%s\n' "$out" | tail -n 1)" | fm_evidence_redact \
+      || fail "could not write requested evidence"
   fi
   pass "an unresolved remote default branch refuses the pooled worktree"
 }
@@ -560,7 +574,8 @@ test_stale_submodule_pin_explains_itself() {
   [ "$(git -C "$POOL_DIR/ui" rev-parse HEAD)" = "$before_sub" ] \
     || fail "spawn converged the submodule; this gate must never touch the slot"
   if [ "${FM_TEST_EVIDENCE:-0}" = 1 ]; then
-    printf '# observed stale-pin refusal: %s\n' "$(printf '%s\n' "$out" | grep 'submodule' | head -n 1)"
+    printf '# observed stale-pin refusal: %s\n' "$(printf '%s\n' "$out" | grep 'submodule' | head -n 1)" | fm_evidence_redact \
+      || fail "could not write requested evidence"
   fi
   pass "an origin-less pool with a stale submodule pin refuses while naming both pins and no remedy"
 }
