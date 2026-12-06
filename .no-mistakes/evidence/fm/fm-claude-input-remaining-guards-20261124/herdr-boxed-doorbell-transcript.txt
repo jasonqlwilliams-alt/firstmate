@@ -1,0 +1,5 @@
+$ fm-remote-secondmate-control.sh send rsm BOXED_EXACT_PATH "" 12
+The wrapped doorbell was submitted once with both spaces in its path.
+$ fm-remote-secondmate-control.sh send rsm BOXED_EDITED_PATH "" 12
+notice: doorbell typed into fm-remote:w1:p2 but its Enter was withheld because the composer did not prove it holds the doorbell; the steer is durably recorded at <lab>/project  notes/state/parent-route/rsm.inbox/002.msg
+The edited draft remained in the wrapped box. The second steer stayed in the durable inbox, with no second terminal submission.

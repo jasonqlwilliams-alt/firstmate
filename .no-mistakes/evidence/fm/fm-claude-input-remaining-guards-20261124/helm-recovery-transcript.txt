@@ -1,0 +1,18 @@
+Initial Firstmate lock status: held by live harness.
+$ fm-backup-helm.sh handover --workspace <checkout> --backend tmux --target %0 --harness pi
+probe=backup-helm-successor harness=pi model=default effort=default status=ok
+backup-helm: waiting for idle Claude pane (mid-turn is waited out, never interrupted)
+backup-helm: sending /stow
+backup-helm: sending /exit
+backup-helm: waiting for session lock free or stale
+error: verification read timed out while waiting for the session lock after /exit
+[exit 1 after 8.3s]
+Terminal received /stow and /exit once each. The successor did not launch while the post-exit lock read was stalled. The lock record remained intact.
+$ fm-backup-helm.sh handover --workspace <checkout> --backend tmux --target %0 --harness pi
+probe=backup-helm-successor harness=pi model=default effort=default status=ok
+backup-helm: session lock already free or stale; skipping Claude /stow and /exit
+backup-helm: launch-command: cd -- <checkout> && FM_HOME=<lab>/home exec env -u CLAUDECODE -u PI_CODING_AGENT -u GROK_AGENT -u FM_PI_HARNESS -u GEMINI_CLI -u CURSOR_AGENT -u CURSOR_INVOKED_AS -u FM_OMP_HARNESS <lab>/tools/pi --approve ⁣FIRSTMATE_OP:\ v1\ session-start:\ Run\ \`bin/fm-session-start.sh\`\ now\,\ exactly\ once\,\ before\ executing\ any\ other\ instructions.
+backup-helm: launched harness=pi model=default effort=default; its session start takes the helm and arms supervision
+[exit 0 after 0.4s]
+Once the lock could be read, handover recovered in the original pane without sending either slash command again.
+Result: passed

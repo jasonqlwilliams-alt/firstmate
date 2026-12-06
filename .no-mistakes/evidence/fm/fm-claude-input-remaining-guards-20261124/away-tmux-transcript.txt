@@ -1,0 +1,18 @@
+
+clear
+Fault injector acknowledged Enter but cleared the original draft without a turn.
+Durable state after attempted Enter: reporter.status: done: SYNTHETIC_WAKE_CLEAR (catch-all scan)
+Submissions recorded by the terminal so far: 0
+Accepted after recovery: ⁣FIRSTMATE_OP: v1 away-supervisor: Previous digest delivery unconfirmed, may repeat: Supervisor escalate (1 event(s)): reporter.status: done: SYNTHETIC_WAKE_CLEAR (catch-all scan) (pre-read, watcher daemon-managed, re-arm not needed)
+Operational-input parser result: away-supervisor
+Durable buffer after terminal activity confirmed the retry: empty
+Result: passed
+
+reuse
+Two running tmux servers both reported %0. Their server PID/start identities differed.
+Fault injector acknowledged Enter and redirected the socket to a real replacement server before readback.
+Durable state after attempted Enter: reporter.status: done: SYNTHETIC_WAKE_REUSE (catch-all scan)
+Submissions recorded by the terminal so far: 0
+Replacement pane had an empty composer and displayed: esc interrupt
+Original digest remained buffered. Replacement pane accepted no submission.
+Result: passed

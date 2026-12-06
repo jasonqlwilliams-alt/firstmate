@@ -1,0 +1,110 @@
+Firstmate commands against Claude Code 2.1.337 in private tmux sessions.
+Claude used a loopback Anthropic emulator with scripted synthetic tool responses.
+
+Claude slash command with trailing space
+$ fm-send worker '/rename Release '
+error: text not typed to phase:fm-worker (typed input requires the task's free lifecycle lock and an unchanged record; Claude input also requires control-free text without a trailing space and an empty composer)
+[exit 1]
+The real Claude composer was empty before and after.
+Result: passed
+
+Lifecycle exit preserves a Claude draft
+$ fm-control worker exit
+error: exit-refused worker interrupt=not-needed exit-command=not-sent exit=unconfirmed; Claude's composer holds unsent text, which was left untouched; inspect it with bin/fm-peek.sh worker, then submit or clear that text in the pane before retrying
+[exit 1]
+$ fm-send worker --key C-u
+[exit 0]
+Result: passed
+
+Away mode requires explicit confirmation
+$ fm-afk-launch start
+fm-afk-launch: a confirmed away-posture record is required; run propose and confirm before starting the daemon
+[exit 1]
+$ fm-afk-launch propose --words 'Away for terminal-guard validation'
+Away posture read-back (proposed, not yet confirmed):
+  entered: 2026-12-06T08:00:06Z
+  expected return: not given
+  spend cap: 4 concurrent workers
+  merge when green (task ids): (none)
+  reach: hold-for-return only. No phone channel is configured; anything that needs you waits for your return.
+  your words (verbatim):
+    Away for terminal-guard validation
+  accepted clauses:
+    (none)
+  refused clauses:
+    (none)
+  everything else waits for your return: no red merge without its named check, no discard without a named object and condition, never credentials, legal, financial, or attended prompts, nothing by analogy, and every clause expires at return.
+  hard rule: forbidden, destructive, irreversible, and security-sensitive actions are never pre-authorizable regardless of clause text; no recorded clause is authority by itself.
+  recorded clauses are held for the return brief and are not executed by this release.
+Say go to confirm; restate any refused clause first if you want it recorded.
+[exit 0]
+$ fm-afk-launch start
+fm-afk-launch: a confirmed away-posture record is required; run propose and confirm before starting the daemon
+[exit 1]
+$ fm-afk-launch confirm
+Away posture confirmed at 2026-12-06T08:00:06Z: hold-for-return only. No phone channel is configured; anything that needs you waits for your return. No mandate clauses recorded. Forbidden, destructive, irreversible, and security-sensitive actions are never pre-authorizable regardless of clause text, and no recorded clause is authority by itself. Expected return: not given. Spend cap: 4 concurrent workers.
+[exit 0]
+$ fm-afk-launch start
+fm-afk-launch: daemon launched in detached tmux session 'fm-afk-daemon-<lab-id>', supervising %0
+[exit 0]
+Result: passed
+
+Lifecycle exit and away delivery leave the real Claude exit prompt untouched
+$ fm-control worker exit
+error: exit-delivered worker interrupt=not-needed exit-command=delivered agent-state=alive exit=unconfirmed; Claude is showing its background-tasks exit confirmation because the session still runs background tasks, and no key was sent to it
+[exit 1]
+$ fm-control worker exit
+error: exit-refused worker interrupt=not-needed exit-command=not-sent exit=unconfirmed; Claude is showing its background-tasks exit confirmation because the session still runs background tasks, and no key was sent to it
+[exit 1]
+The pending away buffer still contains EXIT_DIALOG_SYNTHETIC_WAKE.
+$ fm-send worker 'exit-dialog probe'
+fm-send: doorbell not typed because the screen or lifecycle lock for phase:fm-worker blocked the doorbell; the steer is durably recorded at <lab>~/worker.inbox/001.msg and the watcher will retry, then escalate it as a stuck steer
+[exit 0]
+$ fm-send worker --key Escape
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+[exit 0]
+$ fm-afk-launch stop
+fm-afk-launch: terminal close command failed, but exact absence was confirmed
+fm-afk-launch: away-posture record archived at <lab>~/afk-contracts/<timestamp>.afk-contract
+fm-afk-launch: away mode stopped; daemon terminal torn down, .afk cleared, and the posture record archived
+[exit 0]
+Result: passed
+
+Away delivery leaves the real Claude tool permission prompt untouched
+$ fm-afk-launch propose --words 'Away for permission-prompt validation'
+Away posture read-back (proposed, not yet confirmed):
+  entered: 2026-12-06T08:00:11Z
+  expected return: not given
+  spend cap: 4 concurrent workers
+  merge when green (task ids): (none)
+  reach: hold-for-return only. No phone channel is configured; anything that needs you waits for your return.
+  your words (verbatim):
+    Away for permission-prompt validation
+  accepted clauses:
+    (none)
+  refused clauses:
+    (none)
+  everything else waits for your return: no red merge without its named check, no discard without a named object and condition, never credentials, legal, financial, or attended prompts, nothing by analogy, and every clause expires at return.
+  hard rule: forbidden, destructive, irreversible, and security-sensitive actions are never pre-authorizable regardless of clause text; no recorded clause is authority by itself.
+  recorded clauses are held for the return brief and are not executed by this release.
+Say go to confirm; restate any refused clause first if you want it recorded.
+[exit 0]
+$ fm-afk-launch confirm
+Away posture confirmed at 2026-12-06T08:00:11Z: hold-for-return only. No phone channel is configured; anything that needs you waits for your return. No mandate clauses recorded. Forbidden, destructive, irreversible, and security-sensitive actions are never pre-authorizable regardless of clause text, and no recorded clause is authority by itself. Expected return: not given. Spend cap: 4 concurrent workers.
+[exit 0]
+$ fm-afk-launch start
+fm-afk-launch: daemon launched in detached tmux session 'fm-afk-daemon-<lab-id>', supervising %0
+[exit 0]
+The pending away buffer still contains PERMISSION_DIALOG_SYNTHETIC_WAKE.
+$ fm-afk-launch stop
+fm-afk-launch: terminal close command failed, but exact absence was confirmed
+fm-afk-launch: away-posture record archived at <lab>~/afk-contracts/<timestamp>.afk-contract
+fm-afk-launch: away mode stopped; daemon terminal torn down, .afk cleared, and the posture record archived
+[exit 0]
+Result: passed
+
+Send selects the current harness after a same-pane relaunch
+$ fm-send worker '$handover probe'
+[exit 0]
+The same pane now hosts Claude. Its durable inbox contains the $handover payload, which would have used Codex’s direct input route.
+Result: passed
