@@ -540,8 +540,12 @@ case "${1:-}" in
     ;;
   send-keys)
     if [ "${4:-}" = -l ]; then
+      deadline=$((SECONDS + FM_TEST_STUB_MAX_BLOCK_SECONDS))
       : > "$FM_FAKE_TMUX_SEND_SIGNAL"
-      while [ ! -f "$FM_FAKE_TMUX_SEND_RELEASE" ]; do sleep 0.01; done
+      while [ ! -f "$FM_FAKE_TMUX_SEND_RELEASE" ]; do
+        [ "$SECONDS" -lt "$deadline" ] || exit 75
+        sleep 0.01
+      done
       printf '────────────────────────\n❯ %s\n────────────────────────\n' "$5" > "$FM_FAKE_TMUX_CAPTURE"
     fi
     ;;

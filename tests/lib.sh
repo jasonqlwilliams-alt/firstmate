@@ -79,7 +79,8 @@ unset HERDR_ENV HERDR_SESSION HERDR_SOCKET_PATH HERDR_PANE_ID HERDR_TAB_ID \
 # altered environment. tests/fm-delivery-guard.test.sh sets these per case.
 unset FM_DELIVERY_GUARD_ROOT FM_REAL_GIT FM_REAL_GH FM_REAL_GH_AXI
 fm_test_strip_delivery_shims() {
-  local entry dir physical tool candidate kept='' separator='' rest="$PATH:"
+  local entry dir physical tool candidate kept='' separator='' rest="$PATH:" filtered_root=''
+  local -a shims
   while [ -n "$rest" ]; do
     entry=${rest%%:*}
     rest=${rest#*:}
@@ -87,10 +88,9 @@ fm_test_strip_delivery_shims() {
       /*) dir=$entry ;;
       *) dir=./$entry ;;
     esac
-    if physical=$(CDPATH= cd -P -- "$dir" 2>/dev/null && printf '%s/' "$PWD") &&
-       [[ "$physical" == */fm-delivery-shims/ ]]; then
-      continue
-    fi
+    physical=$(CDPATH= cd -P -- "$dir" 2>/dev/null && printf '%s/' "$PWD") || physical=
+    [[ "$physical" == */fm-delivery-shims/ ]] && continue
+    shims=()
     for tool in git gh gh-axi; do
       candidate="$dir/$tool"
       if [ -L "$candidate" ] && [ -f "$candidate" ] && [ -x "$candidate" ] &&
@@ -98,15 +98,29 @@ fm_test_strip_delivery_shims() {
            my $resolved = abs_path($ARGV[0]);
            exit !(defined($resolved) && basename(dirname($resolved)) eq "fm-delivery-shims");
          ' "$candidate"; then
-        continue 2
+        shims+=("$tool")
       fi
     done
+    if [ -n "${shims[*]-}" ]; then
+      if [ -z "$filtered_root" ]; then
+        filtered_root=$(fm_test_tmproot fm-delivery-path) || return 1
+      fi
+      entry=$(mktemp -d "$filtered_root/bin.XXXXXX") || return 1
+      perl -e '
+        my ($source, $target, @shims) = @ARGV;
+        my %exclude = map { $_ => 1 } (".", "..", @shims);
+        opendir my $entries, $source or die "opendir $source: $!";
+        while (defined(my $name = readdir $entries)) {
+          next if $exclude{$name};
+          symlink "$source/$name", "$target/$name" or die "link $source/$name: $!";
+        }
+      ' "${physical%/}" "$entry" "${shims[@]}" || return 1
+    fi
     kept+="$separator$entry"
     separator=:
   done
   export PATH="$kept"
 }
-fm_test_strip_delivery_shims
 
 # Resolve the repo root from this library's own location. Consumed by sourcing
 # test files, not by this library, so it reads as "unused" here.
@@ -339,6 +353,8 @@ if [ "${FM_TEST_FIXTURE_REAPER_CHILD:-0}" != 1 ]; then
   trap 'exit 143' TERM
   trap 'exit 129' HUP
   trap 'exit 131' QUIT
+
+  fm_test_strip_delivery_shims || fail "cannot isolate delivery shims in fixture PATH"
 
   FM_TEST_OWNED_TREEHOUSE=
   if [ -z "${FM_TEST_TREEHOUSE_DIR:-}" ] || [ ! -f "$FM_TEST_TREEHOUSE_DIR/.fm-test-treehouse" ]; then
