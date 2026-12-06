@@ -1,0 +1,6 @@
+Claude request: POST /v1/messages to an isolated localhost endpoint (HTTP 400)
+Guard exit: 1 (expected)
+not ok - Claude credentialed auto-arm session failed
+Live lifecycle artifacts: <home>/.no-mistakes/worktrees/e95238b70e4e/01M95Z2WH4FVAZQREK2Y990S9V/.evidence-check/claude-live/checkout/.claude-autoarm-live-e2e.23
+Private capture observed: synthetic home, login, and host were present in assertion scratch
+After exit: retained lab state exists, raw transcript is absent from the lab, capture directory was removed

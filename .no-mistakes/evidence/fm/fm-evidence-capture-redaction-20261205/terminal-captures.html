@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Firstmate terminal capture evidence</title>
+<style>
+html { color-scheme: dark; }
+body { margin: 0 auto; padding: 2rem clamp(1rem, 5vw, 4rem); max-width: 76rem;
+  background: #10151c; color: #e2e8f0; font: 1rem/1.45 system-ui, sans-serif; }
+h1 { font-size: 2rem; }
+h2 { font-size: 1.25rem; }
+section { margin-block: 2rem; }
+p, summary { color: #abbdcf; }
+pre { margin: 1rem 0; padding: 1rem; border: 1px solid #34475d; border-radius: .5rem;
+  background: #0a1018; color: #d3e9e8; font: .85rem/1.45 ui-monospace, monospace;
+  white-space: pre-wrap; overflow-wrap: anywhere; }
+</style>
+<h1>Firstmate terminal capture evidence</h1>
+<section><h2>Wrapped tmux composer frame</h2><p>The live guard captured a synthetic pane after an intentionally unrecognized composer. The home path spanned two terminal rows. The neighboring rows, verdict and version were preserved.</p><pre># claude pane tail at failure:
+#   fmredactrow
+#   fmredactwrap:                                                            &lt;home&gt;/90
+#   fmredactpath: &lt;home&gt;/78
+#   fmredactuser: &lt;user&gt;
+#   fmredacthost: &lt;host&gt;
+#   fmredactenv: &lt;user&gt;
+#   fmredactrowseven
+#   fmredactroweight
+not ok - claude (fake-harness 0.0 [&lt;user&gt;]): idle composer never classified empty (last verdict: unknown)</pre></section><details><summary>All composer probe output</summary><pre># claude pane tail at failure:
+#   fmredactrow
+#   fmredactwrap:                                                            &lt;home&gt;/90
+#   fmredactpath: &lt;home&gt;/78
+#   fmredactuser: &lt;user&gt;
+#   fmredacthost: &lt;host&gt;
+#   fmredactenv: &lt;user&gt;
+#   fmredactrowseven
+#   fmredactroweight
+not ok - claude (fake-harness 0.0 [&lt;user&gt;]): idle composer never classified empty (last verdict: unknown)
+# codex pane tail at failure:
+#   fmredactrow
+#   fmredactwrap:                                                            &lt;home&gt;/90
+#   fmredactpath: &lt;home&gt;/78
+#   fmredactuser: &lt;user&gt;
+#   fmredacthost: &lt;host&gt;
+#   fmredactenv: &lt;user&gt;
+#   fmredactrowseven
+#   fmredactroweight
+not ok - codex (fake-harness 0.0 [&lt;user&gt;]): idle composer never classified empty (last verdict: unknown)
+# opencode pane tail at failure:
+#   fmredactrow
+#   fmredactwrap:                                                            &lt;home&gt;/90
+#   fmredactpath: &lt;home&gt;/78
+#   fmredactuser: &lt;user&gt;
+#   fmredacthost: &lt;host&gt;
+#   fmredactenv: &lt;user&gt;
+#   fmredactrowseven
+#   fmredactroweight
+not ok - opencode (fake-harness 0.0 [&lt;user&gt;]): idle composer never classified empty (last verdict: unknown)
+# pi pane tail at failure:
+#   fmredactrow
+#   fmredactwrap:                                                            &lt;home&gt;/90
+#   fmredactpath: &lt;home&gt;/78
+#   fmredactuser: &lt;user&gt;
+#   fmredacthost: &lt;host&gt;
+#   fmredactenv: &lt;user&gt;
+#   fmredactrowseven
+#   fmredactroweight
+not ok - pi (fake-harness 0.0 [&lt;user&gt;]): idle composer never classified empty (last verdict: unknown)
+# grok pane tail at failure:
+#   fmredactrow
+#   fmredactwrap:                                                            &lt;home&gt;/90
+#   fmredactpath: &lt;home&gt;/78
+#   fmredactuser: &lt;user&gt;
+#   fmredacthost: &lt;host&gt;
+#   fmredactenv: &lt;user&gt;
+#   fmredactrowseven
+#   fmredactroweight
+not ok - grok (fake-harness 0.0 [&lt;user&gt;]): idle composer never classified empty (last verdict: unknown)
+# kimi pane tail at failure:
+#   fmredactrow
+#   fmredactwrap:                                                            &lt;home&gt;/90
+#   fmredactpath: &lt;home&gt;/78
+#   fmredactuser: &lt;user&gt;
+#   fmredacthost: &lt;host&gt;
+#   fmredactenv: &lt;user&gt;
+#   fmredactrowseven
+#   fmredactroweight
+not ok - kimi (fake-harness 0.0 [&lt;user&gt;]): idle composer never classified empty (last verdict: unknown)
+# muse pane tail at failure:
+#   fmredactrow
+#   fmredactwrap:                                                            &lt;home&gt;/90
+#   fmredactpath: &lt;home&gt;/78
+#   fmredactuser: &lt;user&gt;
+#   fmredacthost: &lt;host&gt;
+#   fmredactenv: &lt;user&gt;
+#   fmredactrowseven
+#   fmredactroweight
+not ok - muse (fake-harness 0.0 [&lt;user&gt;]): idle composer never classified empty (last verdict: unknown)
+# rovo pane tail at failure:
+#   fmredactrow
+#   fmredactwrap:                                                            &lt;home&gt;/90
+#   fmredactpath: &lt;home&gt;/78
+#   fmredactuser: &lt;user&gt;
+#   fmredacthost: &lt;host&gt;
+#   fmredactenv: &lt;user&gt;
+#   fmredactrowseven
+#   fmredactroweight
+not ok - rovo (fake-harness 0.0 [&lt;user&gt;]): idle composer never classified empty on a rovo pane (last verdict: unknown)
+ok - strict posture live: a blank shell row classifies unknown and injection defers
+not ok - zellij (fake-zellij 0.0): probe session setup failed</pre></details><section><h2>Codex sign-in frame</h2><p>Codex 0.172.0 rendered this chooser in a disposable tmux session. The guard saved the frame and stopped the native process without sending input.</p><pre>  Welcome to Codex, OpenAI&#x27;s command-line coding agent
+ 
+  Choose how you want to use Codex.
+ 
+&gt; 1. Sign in with ChatGPT
+     Usage included with Plus, Pro, Business, and Enterprise plans
+ 
+  2. Sign in with Device Code
+     Sign in from another device with a one-time code
+ 
+  3. Sign in another way
+     Use an API key or another provider
+ 
+  Press enter to continue
+
+ok - codex-cli 0.172.0 sign-in stopped without input; private processes gone and global mtimes unchanged</pre></section><section><h2>Codex capture destination failure</h2><p>The same real Codex guard rejected a destination that was a directory and tore down the tmux endpoint. Codex app-server helpers persisted at both the base and target revisions until the disposable namespace shut down. The portable regression separately asserts that a synthetic home path in a chooser capture becomes &lt;home&gt;.</p><pre>not ok - codex-cli 0.172.0: private capture write failed
+tests/fm-codex-signin-live-e2e.test.sh: line 179: &lt;home&gt;/blocked-destination: Is a directory</pre></section><section><h2>Herdr relaunch and refusal evidence</h2><p>Herdr 0.9.5 reused the endpoint. Firstmate redacted the contiguous paths in the metadata and pane excerpt, and in the process info from the later interrupt refusal.</p><pre># evidence begin: real Herdr exited-shell recovery
+$ bin/fm-spawn.sh hsmoke --relaunch --harness codex
+spawned hsmoke harness=codex kind=ship mode=no-mistakes yolo=off window=fm-lab-control-smoke-107-7529:w1:p2 worktree=&lt;home&gt;/fm-control-herdr.dtbfhu/wt
+pane cwd=&lt;home&gt;/fm-control-herdr.dtbfhu/wt
+saved task metadata:
+window=fm-lab-control-smoke-107-7529:w1:p2
+endpoint_task_id=hsmoke
+worktree=&lt;home&gt;/fm-control-herdr.dtbfhu/wt
+project=&lt;home&gt;/fm-control-herdr.dtbfhu/proj
+harness=codex
+kind=ship
+mode=no-mistakes
+yolo=off
+tasktmp=/tmp/fm-hsmoke+xC3x1G
+model=default
+effort=default
+spawn_gen=s1796573464.847.10147
+backend=herdr
+herdr_session=fm-lab-control-smoke-107-7529
+herdr_workspace_id=w1
+herdr_tab_id=w1:t2
+herdr_pane_id=w1:p2
+herdr_terminal_id=term_661f95a7516df2
+actual pane output (excerpt):
+sh-5.3$ cd -- &lt;home&gt;/fm-control-herdr.dtbfhu/proj
+sh-5.3$ cd -- &#x27;&lt;home&gt;/fm-control-herdr.dtbfhu/wt&#x27;
+
+{&quot;id&quot;:&quot;cli:pane:process_info&quot;,&quot;result&quot;:{&quot;process_info&quot;:{&quot;foreground_process_group_id&quot;:3437,&quot;foreground_processes&quot;:[{&quot;cwd&quot;:&quot;&lt;home&gt;/fm-control-herdr.dtbfhu/wt&quot;,&quot;name&quot;:&quot;claude&quot;,&quot;pid&quot;:3437}],&quot;pane_id&quot;:&quot;w1:p2&quot;,&quot;shell_pid&quot;:444},&quot;type&quot;:&quot;pane_process_info&quot;}}</pre></section>

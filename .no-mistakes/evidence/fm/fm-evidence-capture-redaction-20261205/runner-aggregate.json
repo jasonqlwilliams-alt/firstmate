@@ -1,0 +1,73 @@
+{
+  "kind": "aggregate",
+  "lanes": [
+    {
+      "finished_at": "2026-12-06T16:09:09Z",
+      "path": "<home>/results/runner-timing.json",
+      "run_id": "fm-test-run-1796573347947-12",
+      "selection": "scripts;exclude-family=<home>/excluded;fail-on-gate-skip=live:<home>/unused;jobs=1",
+      "started_at": "2026-12-06T16:09:07Z",
+      "summary": {
+        "duration_ms": 1316,
+        "failed": 0,
+        "skipped_gate": 2,
+        "total": 2
+      }
+    }
+  ],
+  "scripts": [
+    {
+      "duration_ms": 306,
+      "exit": 0,
+      "expected_gate_skip": "live-capability",
+      "family": "live-harness-optin",
+      "gate_skip": true,
+      "gate_skip_reason": "live: opt-in; set FM_CODEX_SIGNIN_LIVE=1 to run",
+      "lane_run_id": "fm-test-run-1796573347947-12",
+      "lane_selection": "scripts;exclude-family=<home>/excluded;fail-on-gate-skip=live:<home>/unused;jobs=1",
+      "path": "tests/fm-codex-signin-live-e2e.test.sh"
+    },
+    {
+      "duration_ms": 233,
+      "exit": 0,
+      "expected_gate_skip": "none",
+      "family": "unclassified",
+      "gate_skip": true,
+      "gate_skip_reason": "missing capability for <user> on <host> at <home>/tool",
+      "lane_run_id": "fm-test-run-1796573347947-12",
+      "lane_selection": "scripts;exclude-family=<home>/excluded;fail-on-gate-skip=live:<home>/unused;jobs=1",
+      "path": "<home>/results/fixture.test.sh"
+    }
+  ],
+  "slowest": [
+    {
+      "duration_ms": 306,
+      "exit": 0,
+      "expected_gate_skip": "live-capability",
+      "family": "live-harness-optin",
+      "gate_skip": true,
+      "gate_skip_reason": "live: opt-in; set FM_CODEX_SIGNIN_LIVE=1 to run",
+      "lane_run_id": "fm-test-run-1796573347947-12",
+      "lane_selection": "scripts;exclude-family=<home>/excluded;fail-on-gate-skip=live:<home>/unused;jobs=1",
+      "path": "tests/fm-codex-signin-live-e2e.test.sh"
+    },
+    {
+      "duration_ms": 233,
+      "exit": 0,
+      "expected_gate_skip": "none",
+      "family": "unclassified",
+      "gate_skip": true,
+      "gate_skip_reason": "missing capability for <user> on <host> at <home>/tool",
+      "lane_run_id": "fm-test-run-1796573347947-12",
+      "lane_selection": "scripts;exclude-family=<home>/excluded;fail-on-gate-skip=live:<home>/unused;jobs=1",
+      "path": "<home>/results/fixture.test.sh"
+    }
+  ],
+  "summary": {
+    "critical_path_duration_ms": 1316,
+    "failed": 0,
+    "lanes": 1,
+    "skipped_gate": 2,
+    "total": 2
+  }
+}
