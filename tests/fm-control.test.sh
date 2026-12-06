@@ -171,6 +171,11 @@ case "${1:-}" in
     done
     printf 'fakepane\n'; exit 0 ;;
   capture-pane)
+    if [ -e "$D/stall-viewport" ] && grep -qx Enter "$D/keys"; then
+      : > "$D/verification-started"
+      /bin/sleep 10
+      : > "$D/verification-completed"
+    fi
     if [ -f "$D/codex-case" ]; then
       if [ -f "$D/quitting" ]; then
         # The live TUI restores the terminal at once, then exits about five
@@ -242,6 +247,13 @@ case "${1:-}" in
     elif [ "$(cat "$D/command")" = claude ] && [ -f "$D/typed-exit" ]; then printf '────────────────────────\n❯ /exit\n────────────────────────\n'
     elif [ "$(cat "$D/command")" = claude ]; then printf '────────────────────────\n❯ \n────────────────────────\n'
     else printf '╭────╮\n│    │\n╰────╯\n'; fi
+    exit 0 ;;
+  list-panes)
+    if [ -e "$D/stall-existence" ] && [ -s "$D/keys" ]; then
+      : > "$D/verification-started"
+      /bin/sleep 10
+      : > "$D/verification-completed"
+    fi
     exit 0 ;;
   list-windows)
     if [ -f "$D/windows" ]; then
@@ -1151,6 +1163,36 @@ test_interrupt_revalidates_agent_after_acknowledgement_wait() {
   pass "fm-control interrupt: postconditions are revalidated after acknowledgement polling"
 }
 
+test_stalled_lifecycle_reads_release_the_lock() {
+  local dir out rc
+  dir=$(new_case stalled-interrupt-verification)
+  add_task "$dir" t1 grok
+  alive_as "$dir" grok
+  : > "$dir/fake/stall-existence"
+  out=$(run_control "$dir" t1 interrupt); rc=$?
+  expect_code 1 "$rc" 'a timed-out endpoint check cannot confirm an interrupt'
+  assert_contains "$out" 'interruption of t1 is unconfirmed' 'a timeout was not reported as unconfirmed'
+  [ "$(keys_sent "$dir")" = C-c ] || fail 'the interrupt fixture did not send its key'
+  assert_present "$dir/fake/verification-started" 'the post-interrupt endpoint read did not stall'
+  assert_absent "$dir/fake/verification-completed" 'the interrupt waited for the stalled read'
+  assert_absent "$dir/home/state/.control-t1.lock" 'the timeout left the task lifecycle locked'
+  rm "$dir/fake/stall-existence"
+  run_control "$dir" t1 interrupt >/dev/null || fail 'a subsequent lifecycle action could not take the lock'
+
+  dir=$(new_case stalled-codex-viewport)
+  add_task "$dir" t1 codex
+  alive_as "$dir" codex
+  : > "$dir/fake/stall-viewport"
+  out=$(FM_FAKE_NEVER_DIES=1 run_control "$dir" t1 exit); rc=$?
+  expect_code 1 "$rc" 'a timed-out viewport cannot confirm an exit'
+  assert_contains "$out" 'viewport read timed out after Enter; safe quit unconfirmed' 'a viewport timeout was not reported'
+  cmp -s "$dir/fake/keys" <(printf 'Enter\n') || fail 'the viewport timeout did not leave exactly one Enter'
+  assert_present "$dir/fake/verification-started" 'the post-Enter viewport read did not stall'
+  assert_absent "$dir/fake/verification-completed" 'exit waited for the stalled viewport'
+  assert_absent "$dir/home/state/.control-t1.lock" 'the viewport timeout left the task lifecycle locked'
+  pass 'stalled endpoint and viewport verification leaves lifecycle recovery available'
+}
+
 test_exit_accepts_agent_stopped_by_busy_interrupt() {
   local dir out rc gen
   dir=$(new_case interrupt-stops)
@@ -1302,6 +1344,7 @@ test_idle_agent_is_not_interrupted
 test_interrupt_without_acknowledgement_preserves_busy_state
 test_muse_interrupt_confirms_adapter_acknowledgement
 test_interrupt_revalidates_agent_after_acknowledgement_wait
+test_stalled_lifecycle_reads_release_the_lock
 test_exit_accepts_agent_stopped_by_busy_interrupt
 test_agent_that_does_not_stop_fails_closed
 test_grok_interrupt_without_acknowledgement_reports_unconfirmed

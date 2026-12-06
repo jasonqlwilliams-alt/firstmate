@@ -423,7 +423,7 @@ _fm_tmux_submit_enter_observe() {  # <target> <retries> <enter-sleep> [baseline-
     state=$(fm_composer_submit_state "$target" fm_tmux_composer_state "$mode")
     case "$state" in
       pending|pending-unproven) ;;
-      unknown|timeout)
+      unknown)
         if [ "$baseline_idle" = 1 ] && [ -z "${fm_submit_away_harness:-}" ]; then
           j=0
           while [ "$j" -lt "$retries" ]; do

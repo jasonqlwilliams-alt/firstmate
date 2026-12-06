@@ -2799,6 +2799,64 @@ test_max_defer_empty_swallow_types_once_and_alarms() {
   pass "max-defer on an empty stuck pane types once, alarms, and preserves the buffer"
 }
 
+test_stalled_tmux_read_preserves_submit_outcome() (
+  local dir state mode verdict rc=0
+  FM_COMPOSER_CLAUDE_READ_MS=600
+  for mode in composer-timeout composer-unknown; do
+    dir=$(make_bordered_case "$mode")
+    touch "$dir/.swallow"
+    verdict=$(PATH="$dir/fakebin:$PATH" FM_FAKE_COMPOSER="$dir/composer" \
+      FM_FAKE_ENTER_TRACE="$dir/enters" FM_FAKE_SWALLOW="$dir/.swallow" FM_FAKE_TMUX_READ="$mode" \
+      fm_backend_send_text_submit tmux win '/compact' 1 0 0)
+    cmp -s "$dir/enters" <(printf '\r') || fail "$mode did not send exactly one Enter"
+    if [ "$mode" = composer-timeout ]; then
+      assert_present "$dir/composer.stalled" 'the post-Enter composer read did not stall'
+      [ "$verdict" = unconfirmed:timeout ] || fail "a stalled read confirmed delivery ($verdict)"
+    else
+      [ "$verdict" = empty ] || fail "a completed unknown read lost the busy fallback ($verdict)"
+    fi
+  done
+  pass 'tmux composer timeouts remain unconfirmed even when a busy footer appears'
+
+  dir=$(make_bordered_case busy-timeout)
+  state="$dir/state"
+  afk_enter "$state"
+  escalate_add "$state" 'done: waiting for a busy check'
+  export FM_FAKE_COMPOSER="$dir/composer" FM_FAKE_SENT="$dir/keys" FM_FAKE_ENTER_TRACE="$dir/enters"
+  PATH="$dir/fakebin:$PATH" FM_FAKE_TMUX_READ=busy-timeout escalate_flush "$state" || rc=$?
+  expect_code 1 "$rc" 'an away busy-check timeout must defer delivery'
+  assert_present "$dir/composer.stalled" 'the away busy-check fixture did not stall'
+  assert_absent "$dir/keys" 'the away daemon typed after an inconclusive busy check'
+  assert_absent "$dir/enters" 'the away daemon sent Enter after an inconclusive busy check'
+  cmp -s "$state/.subsuper-escalations" <(printf 'done: waiting for a busy check\n') || fail 'the timed-out flush lost the batch'
+  PATH="$dir/fakebin:$PATH" escalate_flush "$state" || fail 'the batch did not submit after the check recovered'
+  pass 'a stalled tmux busy check defers away input until the next healthy check'
+)
+
+test_confirmed_retry_preserves_exact_overlapping_rows() (
+  local dir state rc=0
+  dir=$(make_bordered_case retry-while-new-rows-arrive)
+  state="$dir/state"
+  export FM_FAKE_COMPOSER="$dir/composer" FM_FAKE_SENT="$dir/keys" FM_FAKE_ENTER_TRACE="$dir/enters"
+  export FM_INJECT_CONFIRM_RETRIES=1 FM_INJECT_CONFIRM_SLEEP=0
+  afk_enter "$state"
+  escalate_add "$state" 'done: earlier wake' 60
+  touch "$dir/.swallow"
+  PATH="$dir/fakebin:$PATH" FM_FAKE_SWALLOW="$dir/.swallow" escalate_flush "$state" || rc=$?
+  expect_code 2 "$rc" 'the original submission must remain unconfirmed'
+  escalate_add "$state" 'done: later wake' 61
+  escalate_add "$state" 'done: latest wake' 62
+  printf '╭─────╮\n│ >   │\n╰─────╯\n' > "$dir/composer"
+  PATH="$dir/fakebin:$PATH" escalate_flush "$state" || fail 'the earlier batch did not submit on retry'
+  cmp -s "$state/.subsuper-escalations" <(printf '@wake:61\tdone: later wake\n@wake:62\tdone: latest wake\n') \
+    || fail 'confirmed re-delivery did not preserve exactly the wakes added after the original submission'
+  assert_contains "$(sed -n '2p' "$dir/keys")" 'may repeat:' 'the original batch was retried without the warning'
+  assert_not_contains "$(sed -n '2p' "$dir/keys")" 'later wake' 'the new wake was included in the old retry'
+  PATH="$dir/fakebin:$PATH" escalate_flush "$state" || fail 'the newer items did not submit'
+  [ ! -s "$state/.subsuper-escalations" ] || fail 'the confirmed newer items stayed buffered'
+  pass 'a confirmed tmux retry leaves exactly the overlapping arrivals buffered'
+)
+
 test_away_tmux_draft_cannot_confirm_delivery() (
   local dir state rc=0 event=$'done: release\xc2\xa0ready (esc interrupt)'
   dir=$(make_bordered_case fake-busy-draft)
@@ -3681,21 +3739,16 @@ check_unconfirmed_digest() {
   local fakebin=$1 state=$2 keys=$3 first_event=$4 rendered
   assert_contains "$(cat "$state/.subsuper-escalations")" "$first_event" 'the unconfirmed batch was retired'
   [ -s "$state/.subsuper-escalations.unconfirmed" ] || fail 'the unconfirmed digest was not recorded'
-  escalate_add "$state" "done: following event"
   PATH="$fakebin:$PATH" escalate_flush "$state" || fail 'the re-delivery digest did not submit'
-  assert_not_contains "$(cat "$state/.subsuper-escalations")" "$first_event" 'the confirmed re-delivery stayed buffered'
-  assert_contains "$(cat "$state/.subsuper-escalations")" 'done: following event' 'the re-delivery consumed a new event'
+  [ ! -s "$state/.subsuper-escalations" ] || fail 'the confirmed re-delivery stayed buffered'
   assert_absent "$state/.subsuper-escalations.unconfirmed" 'the confirmed re-delivery kept its uncertainty record'
   escalate_add "$state" "done: third event"
   PATH="$fakebin:$PATH" escalate_flush "$state" || fail 'the third digest did not submit'
-  [ ! -s "$state/.subsuper-escalations" ] || fail 'the confirmed digests stayed buffered'
   rendered=$(tr '\r' '\n' < "$keys")
   [ "$(printf '%s\n' "$rendered" | grep -Fc "$first_event")" -eq 2 ] \
     || fail 'the unconfirmed event was not re-delivered exactly once'
   assert_contains "$(printf '%s\n' "$rendered" | sed -n '2p')" \
     'Previous digest delivery unconfirmed, may repeat: Supervisor escalate' 'the re-delivery did not begin with the may-repeat header'
-  assert_not_contains "$(printf '%s\n' "$rendered" | sed -n '2p')" 'done: following event' 'the re-delivery typed the new event'
-  assert_contains "$(printf '%s\n' "$rendered" | sed -n '3p')" 'done: following event' 'the next digest did not deliver the new event'
   [ "$(printf '%s\n' "$rendered" | grep -Fc 'may repeat')" -eq 1 ] \
     || fail 'the may-repeat header appeared in more than the re-delivery'
   [ "$(tr -cd '\r' < "$keys" | wc -c | tr -d ' ')" -eq 3 ] || fail 'expected one Enter for each digest'
@@ -4115,6 +4168,10 @@ case "$1 $2" in
     : > "$fixture/entered" ;;
   'agent get')
     status=idle
+    if [ "${FM_TEST_HERDR_READBACK:-}" = busy ] && [ ! -f "$fixture/busy-status-stalled" ]; then
+      : > "$fixture/busy-status-stalled"
+      sleep 3
+    fi
     if [ -f "$fixture/popup-blocked" ]; then
       status=blocked
     elif [ -f "$fixture/entered" ]; then
@@ -4139,6 +4196,12 @@ SH
   chmod +x "$dir/fakebin/herdr"
   afk_enter "$state"
   escalate_add "$state" 'done: private digest'
+  rc=0
+  PATH="$dir/fakebin:$PATH" FM_COMPOSER_CLAUDE_READ_MS=600 FM_TEST_HERDR_READBACK=busy escalate_flush "$state" || rc=$?
+  expect_code 1 "$rc" 'a stalled Herdr busy read must defer while the composer is empty'
+  assert_present "$dir/busy-status-stalled" 'the native busy read never stalled'
+  assert_absent "$dir/keys" 'the Herdr daemon wrote input after its busy check timed out'
+  cmp -s "$state/.subsuper-escalations" <(printf 'done: private digest\n') || fail 'the timed-out busy check lost the batch'
   if PATH="$dir/fakebin:$PATH" FM_TEST_HERDR_REPLACE=foreground escalate_flush "$state"; then
     fail 'foreground detection authorized writing to a replacement terminal'
   fi
@@ -4416,6 +4479,8 @@ test_pane_input_pending_bordered_with_text_is_pending
 test_submit_ack_confirms_on_bordered_empty_composer
 test_submit_ack_reports_pending_on_persistent_swallow
 test_max_defer_empty_swallow_types_once_and_alarms
+test_stalled_tmux_read_preserves_submit_outcome || exit 1
+test_confirmed_retry_preserves_exact_overlapping_rows || exit 1
 test_away_tmux_draft_cannot_confirm_delivery || exit 1
 test_away_tmux_no_write_preserves_retry || exit 1
 test_max_defer_flushes_empty_idle_pane

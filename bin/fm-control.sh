@@ -351,12 +351,23 @@ fm_backend_validate "$BACKEND" || exit 1
 
 # --- shared helpers ---------------------------------------------------------
 
-agent_state() {
-  fm_backend_agent_state "$BACKEND" "$T"
+control_read() {
+  fm_backend_run_timed "$FM_COMPOSER_CLAUDE_READ_MS" "$@"
 }
 
-busy_verdict() {
-  fm_busy_classify_meta "$META" "$ID" "$STATE"
+control_busy_read() {
+  # shellcheck disable=SC2016
+  control_read bash -uc '. "$1/fm-backend.sh"; . "$1/fm-busy-lib.sh"; shift; "$@"' \
+    _ "$SCRIPT_DIR" "$@"
+}
+
+agent_state() {
+  local state
+  if state=$(control_read fm_backend_agent_state "$BACKEND" "$T"); then
+    printf '%s' "${state:-unreadable}"
+  else
+    case "$?" in 124) printf 'timeout' ;; *) printf 'unreadable' ;; esac
+  fi
 }
 
 # wait_agent_state <wanted...> <timeout>: poll until agent_state prints one of
@@ -366,6 +377,7 @@ wait_agent_state() {  # <timeout> <wanted>...
   shift
   while :; do
     state=$(agent_state)
+    [ "$state" != timeout ] || break
     for want in "$@"; do
       if [ "$state" = "$want" ]; then
         printf '%s' "$state"
@@ -423,9 +435,9 @@ prepare_interrupt_ack() {
   INTERRUPT_ACK_RUN=
   case "$INTERRUPT_ACK_SOURCE" in
     muse-session-terminal)
-      INTERRUPT_ACK_LOG=$(fm_busy_muse_session_log "$STATE" "$ID" 2>/dev/null || true)
+      INTERRUPT_ACK_LOG=$(control_busy_read fm_busy_muse_session_log "$STATE" "$ID") || return 0
       [ -n "$INTERRUPT_ACK_LOG" ] || return 0
-      INTERRUPT_ACK_RUN=$(fm_busy_muse_active_run_id "$INTERRUPT_ACK_LOG" 2>/dev/null || true)
+      INTERRUPT_ACK_RUN=$(control_busy_read fm_busy_muse_active_run_id "$INTERRUPT_ACK_LOG") || return 0
       ;;
   esac
 }
@@ -437,7 +449,13 @@ interrupt_cancel_claim() {
     *) printf 'unconfirmed'; return 0 ;;
   esac
   while :; do
-    terminal=$(fm_busy_muse_run_terminal "$INTERRUPT_ACK_LOG" "$INTERRUPT_ACK_RUN" 2>/dev/null || true)
+    if terminal=$(control_busy_read fm_busy_muse_run_terminal "$INTERRUPT_ACK_LOG" "$INTERRUPT_ACK_RUN"); then :; else
+      if [ "$?" -eq 124 ]; then
+        printf 'unconfirmed'
+        return 0
+      fi
+      terminal=
+    fi
     case "$terminal" in
       cancelled) printf 'confirmed'; return 0 ;;
       ?*) printf 'unconfirmed'; return 0 ;;
@@ -461,18 +479,25 @@ deliver_interrupt() {
 
 verify_interrupt_running() {
   local proof after endpoint_result=0
-  fm_backend_target_exists "$BACKEND" "$T" "$LABEL" || {
-    endpoint_result=$?
-    if [ "$endpoint_result" -eq 124 ] || { [ "$endpoint_result" -eq 2 ] && [ "$BACKEND" = tmux ]; }; then
+  case "$BACKEND" in
+    cmux|zellij) fm_backend_target_exists "$BACKEND" "$T" "$LABEL" || endpoint_result=$? ;;
+    *) control_read fm_backend_target_exists "$BACKEND" "$T" "$LABEL" || endpoint_result=$? ;;
+  esac
+  if [ "$endpoint_result" -ne 0 ]; then
+    if [ "$endpoint_result" -eq 124 ]; then
+      die "interruption of $ID is unconfirmed; could not verify its endpoint after sending the key"
+    fi
+    if [ "$endpoint_result" -eq 2 ] && [ "$BACKEND" = tmux ]; then
       die "could not verify task $ID's endpoint after interrupting it; no further control action is safe"
     fi
     die "task $ID's endpoint disappeared while interrupting it; no further control action is safe"
-  }
+  fi
   proof=endpoint
   if fm_control_backend_state_verified "$BACKEND"; then
     # An interrupt cancels a turn; it must never have stopped the agent. This
     # is the postcondition that separates a landed interrupt from an accident.
     after=$(agent_state)
+    [ "$after" != timeout ] || die "interruption of $ID is unconfirmed; the agent-state read timed out after sending the key"
     [ "$after" = alive ] \
       || die "task $ID's agent is '$after' after its interrupt key; an interrupt must leave the agent running"
     proof=agent-alive
@@ -497,7 +522,7 @@ retire_busy_incarnation() {
 # (fm_backend_guarded_composer_state in bin/fm-backend.sh, which owns the Codex
 # global-update picker recognition) for this task's endpoint.
 codex_exit_screen_state() {  # [expected-pending] -> update-picker|empty|pending|pending-unproven|unknown
-  fm_backend_guarded_composer_state "$BACKEND" "$T" "$LABEL" "${1:-}" codex
+  fm_backend_guarded_composer_state "$BACKEND" "$T" "$LABEL" "${1:-}" codex "$FM_COMPOSER_CLAUDE_READ_MS"
 }
 
 # Codex exit owns its literal/Enter sequence so every Enter is preceded by a
@@ -520,7 +545,9 @@ codex_exit_submit() {  # <literal-exit-command>
       pending) ;;
       *) die "task $ID's Codex composer is '$screen' after exit text; refusing a confirming Enter" ;;
     esac
-    fm_backend_send_key "$BACKEND" "$T" Enter "$LABEL" >/dev/null 2>&1 || true
+    if fm_backend_send_key "$BACKEND" "$T" Enter "$LABEL" >/dev/null 2>&1; then :; else
+      [ "$?" -ne 124 ] || die "task $ID's Codex endpoint read timed out before Enter; safe quit unconfirmed"
+    fi
     i=$((i + 1))
     # An accepted /quit restores the terminal while Codex keeps shutting down
     # for seconds, so wait, bounded, for the process to exit. An update picker
@@ -532,7 +559,9 @@ codex_exit_submit() {  # <literal-exit-command>
       sleep "$POLL"
       waited=$(awk -v w="$waited" -v p="$POLL" 'BEGIN{printf "%.3f", w + p}')
       screen=$(codex_exit_screen_state)
+      [ "$screen" != timeout ] || die "task $ID's Codex viewport read timed out after Enter; safe quit unconfirmed"
       state=$(agent_state)
+      [ "$state" != timeout ] || die "task $ID's Codex agent-state read timed out after Enter; safe quit unconfirmed"
       [ "$state" != dead ] || return 0
       case "$screen" in
         update-picker) die "task $ID shows the Codex global-update picker after Enter; safe quit unconfirmed; refusing another Enter" ;;
@@ -554,15 +583,15 @@ codex_exit_submit() {  # <literal-exit-command>
 # immediately before TERM. An unreadable or changed observation refuses.
 codex_signin_exit() {
   local pid identity current_identity current_pid state
-  pid=$(fm_backend_codex_agent_pid "$BACKEND" "$T") \
+  pid=$(control_read fm_backend_codex_agent_pid "$BACKEND" "$T") \
     || die "task $ID shows Codex sign-in but its exact native process cannot be verified; refusing to signal"
-  identity=$(LC_ALL=C ps -p "$pid" -o lstart= -o comm= 2>/dev/null) \
+  identity=$(control_read env LC_ALL=C ps -p "$pid" -o lstart= -o comm=) \
     || die "task $ID's Codex process identity is unreadable; refusing to signal"
   [ -n "$identity" ] && [ "$(codex_exit_screen_state)" = sign-in ] \
     || die "task $ID's Codex sign-in screen changed; refusing to signal"
-  current_pid=$(fm_backend_codex_agent_pid "$BACKEND" "$T") \
+  current_pid=$(control_read fm_backend_codex_agent_pid "$BACKEND" "$T") \
     || die "task $ID's Codex endpoint identity changed; refusing to signal"
-  current_identity=$(LC_ALL=C ps -p "$pid" -o lstart= -o comm= 2>/dev/null) \
+  current_identity=$(control_read env LC_ALL=C ps -p "$pid" -o lstart= -o comm=) \
     || die "task $ID's Codex process disappeared before signalling"
   [ "$current_pid" = "$pid" ] && [ "$current_identity" = "$identity" ] \
     || die "task $ID's Codex process identity changed; refusing to signal"
@@ -628,6 +657,8 @@ claude_exit_submit() {  # <literal-exit-command> <interrupt-result>
   claude_exit_guard_input "$interrupt_result" typed "$cmd"
   if fm_backend_send_key "$BACKEND" "$T" Enter "$LABEL" >/dev/null 2>&1; then
     submission=delivered
+  elif [ "$?" -eq 124 ]; then
+    claude_exit_unconfirmed "$interrupt_result" "$submission" 'the endpoint read timed out before Enter'
   fi
   read -r budget_ms poll_ms < <(awk -v wait="$EXIT_WAIT" -v poll="$POLL" 'BEGIN{printf "%.0f %.0f\n", wait * 1000, poll * 1000}')
   now=$(fm_monotonic_ms) || claude_exit_unconfirmed "$interrupt_result" "$submission" 'the exit clock is unavailable'
@@ -676,7 +707,7 @@ claude_exit_submit() {  # <literal-exit-command> <interrupt-result>
 # `already-stopped`, `stopped`, or Codex's
 # `process-stopped-safe-quit-unconfirmed` after lifecycle input.
 do_exit() {
-  local state cmd verdict cancel screen interrupt_result=not-needed
+  local state cmd verdict cancel screen busy interrupt_result=not-needed
   require_state_verified_backend exit
   state=$(agent_state)
   case "$state" in
@@ -694,13 +725,17 @@ do_exit() {
     screen=$(codex_exit_screen_state)
     [ "$screen" != update-picker ] \
       || die "task $ID shows the Codex global-update picker; refusing lifecycle keys and exit text"
+    [ "$screen" != timeout ] \
+      || die "task $ID's Codex viewport read timed out; refusing lifecycle keys and exit text"
     if [ "$screen" = sign-in ]; then
       codex_signin_exit
       return $?
     fi
   fi
   # A busy agent is interrupted first before the exit command is submitted.
-  case "$(busy_verdict)" in
+  busy=$(control_busy_read fm_busy_classify_meta "$META" "$ID" "$STATE") \
+    || die "could not verify task $ID's busy state; refusing lifecycle keys and exit text"
+  case "$busy" in
     busy*)
       if [ "$HARNESS" = claude ]; then
         claude_exit_guard_input not-needed not-sent '' "$state"

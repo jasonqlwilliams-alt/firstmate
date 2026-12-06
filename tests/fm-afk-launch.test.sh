@@ -829,6 +829,40 @@ unit_stalled_terminal_probe_releases_launcher_lock() {
   rm -rf "$st"
 }
 
+unit_readiness_timeout_preserves_live_delivery() {
+  local st
+  st=$(mktemp -d "${TMPDIR:-/tmp}/fm-afk-live-delivery.XXXXXX")
+  confirm_posture "$st" || fail "readiness timeout: could not confirm the fixture posture"
+  if FM_HOME="$st" FM_STATE_OVERRIDE="$st/state" FM_SUPERVISOR_BACKEND=tmux FM_SUPERVISOR_TARGET=%1 bash -ec '
+    . "$1"
+    set -e
+    FM_COMPOSER_CLAUDE_READ_MS=600
+    fm_supervisor_read_binding() { printf "%%1:123:456"; }
+    tmux() {
+      case "$1" in
+        new-session)
+          [ -e "$FM_AFK_LAUNCH_STATE/.afk" ] || return 1
+          printf "acknowledged wake\n" > "$FM_AFK_LAUNCH_STATE/.subsuper-escalations"
+          printf "delivery uncertain\n" > "$FM_AFK_LAUNCH_STATE/.subsuper-escalations.unconfirmed" ;;
+        has-session) sleep 3 ;;
+        *) return 1 ;;
+      esac
+    }
+    export -f tmux
+    if fm_afk_launch_main start; then exit 1; fi
+    [ -e "$FM_AFK_LAUNCH_RECORD" ]
+    [ ! -e "$FM_AFK_LAUNCH_LOCK" ]
+    [ -e "$FM_AFK_LAUNCH_STATE/.afk" ]
+    [ "$(cat "$FM_AFK_LAUNCH_STATE/.subsuper-escalations")" = "acknowledged wake" ]
+    [ "$(cat "$FM_AFK_LAUNCH_STATE/.subsuper-escalations.unconfirmed")" = "delivery uncertain" ]
+  ' _ "$LAUNCH"; then
+    pass "readiness timeout preserves the active daemon's delivery state"
+  else
+    fail "readiness timeout discarded delivery state while the terminal was still recorded"
+  fi
+  rm -rf "$st"
+}
+
 unit_native_lifecycle() {
   local st
   st=$(mktemp -d "${TMPDIR:-/tmp}/fm-afk-native.XXXXXX")
@@ -1361,6 +1395,7 @@ unit_readiness_requires_matching_pid
 unit_readiness_failure_preserves_unconfirmed_record
 unit_tmux_absence_distinguishes_probe_failure
 unit_stalled_terminal_probe_releases_launcher_lock
+unit_readiness_timeout_preserves_live_delivery
 unit_native_lifecycle
 unit_native_entry_preserves_prepared_state
 unit_close_failure_preserves_record

@@ -309,7 +309,26 @@ case "${1:-}" in
     for a in "$@"; do [ "$a" = "-p" ] && print=1; done
     [ "$print" = 1 ] && printf 'fakepane\n'
     exit 0 ;;
-  capture-pane) cat "$COMPOSER" 2>/dev/null; exit 0 ;;
+  capture-pane)
+    case " $* " in
+      *' -S -40 '*)
+        if [ "${FM_FAKE_TMUX_READ:-}" = busy-timeout ] && [ ! -f "$COMPOSER.stalled" ]; then
+          : > "$COMPOSER.stalled"
+          sleep 3
+        elif [ -s "${FM_FAKE_ENTER_TRACE:-}" ] && [ -n "${FM_FAKE_TMUX_READ:-}" ]; then
+          printf 'esc interrupt\n'
+          exit 0
+        fi ;;
+      *' -e '*)
+        if [ -s "${FM_FAKE_ENTER_TRACE:-}" ]; then
+          case "${FM_FAKE_TMUX_READ:-}" in
+            composer-timeout) : > "$COMPOSER.stalled"; sleep 3 ;;
+            composer-unknown) printf 'unrecognized screen\n'; exit 0 ;;
+          esac
+        fi ;;
+    esac
+    cat "$COMPOSER" 2>/dev/null
+    exit 0 ;;
   # The exact-window reads confirm the window in this inventory.
   list-panes) exit 0 ;;
   list-windows) printf '@1 sess:win\n' | fm_fake_tmux_window_ids "$@"; exit 0 ;;

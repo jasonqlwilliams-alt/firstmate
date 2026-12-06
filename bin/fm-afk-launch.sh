@@ -468,7 +468,14 @@ fm_afk_launch_reconcile() {
 }
 
 fm_afk_launch_restore_backup() {  # <backup> <had-afk>
-  local backup=$1 had_afk=$2 artifact result=0
+  local backup=$1 had_afk=$2 artifact result=0 owner_status=0
+  if [ ! -e "$FM_AFK_LAUNCH_RECORD" ] && [ ! -L "$FM_AFK_LAUNCH_RECORD" ]; then
+    fm_afk_launch_timed daemon_lock_held_by_live_daemon || owner_status=$?
+  fi
+  if [ "$owner_status" -ne 1 ]; then
+    fm_afk_launch_log "daemon shutdown is unconfirmed; preserving delivery state and backup at $backup"
+    return 1
+  fi
   if [ "$had_afk" -eq 1 ]; then
     cp "$backup/.afk" "$FM_AFK_LAUNCH_STATE/.afk" || result=1
   else

@@ -747,11 +747,12 @@ fm_daemon_supervisor_present() {  # <backend> <target>
 
 pane_is_busy() {  # <target> <backend> <harness>
   local target=$1 backend=$2 harness=$3 native tail40
-  native=$(fm_backend_run_timed "$FM_COMPOSER_CLAUDE_READ_MS" fm_backend_busy_state "$backend" "$target") || return 1
+  native=$(fm_backend_run_timed "$FM_COMPOSER_CLAUDE_READ_MS" fm_backend_busy_state "$backend" "$target") || return 2
   case "$native" in
     busy) return 0 ;;
   esac
-  tail40=$(fm_backend_run_timed "$FM_COMPOSER_CLAUDE_READ_MS" fm_backend_capture "$backend" "$target" 40 '' explicit) || return 1
+  tail40=$(fm_backend_run_timed "$FM_COMPOSER_CLAUDE_READ_MS" fm_backend_capture "$backend" "$target" 40 '' explicit) || return 2
+  [[ $tail40 = *[![:space:]]* ]] || return 2
   printf '%s' "$tail40" | grep -v '^[[:space:]]*$' | tail -12 \
     | fm_busy_lines_match "$harness"
 }
@@ -1522,6 +1523,9 @@ inject_msg() {  # <message> [state] [enter-only] [retry-items]
   # (3) Busy-guard: never inject into an in-use supervisor pane.
   if pane_is_busy "$target" "$backend" "$harness"; then
     log "inject deferred: supervisor pane busy (agent mid-turn)"
+    return 1
+  elif [ "$?" -ne 1 ]; then
+    log "inject deferred: could not verify whether the supervisor pane is busy"
     return 1
   fi
   if [ -n "$enter_only" ]; then
