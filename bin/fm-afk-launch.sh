@@ -123,6 +123,14 @@ FM_AFK_CONTRACT_CMD="$FM_AFK_LAUNCH_DIR/fm-afk-contract.sh"
 
 fm_afk_launch_log() { printf 'fm-afk-launch: %s\n' "$*" >&2; }
 
+fm_afk_launch_timed() {
+  _fm_wake_require_timeout || return 1
+  FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$FM_AFK_LAUNCH_STATE" \
+    FM_BACKEND_HERDR_CLIENT_SESSION="${FM_BACKEND_HERDR_CLIENT_SESSION:-}" \
+    fm_run_timed --kill "$(fm_timeout_seconds "$FM_COMPOSER_CLAUDE_READ_MS")" \
+    bash -c '. "$1"; shift; "$@"' _ "$FM_AFK_LAUNCH_DIR/fm-afk-launch.sh" "$@" </dev/null
+}
+
 fm_afk_launch_lock_owned() {
   local pid expected actual
   [ -d "$FM_AFK_LAUNCH_LOCK" ] || return 1
@@ -133,7 +141,7 @@ fm_afk_launch_lock_owned() {
 }
 
 fm_afk_launch_lock_acquire() {
-  local attempt=0 incomplete=0 identity
+  local attempt=0 incomplete=0 identity owner_result
   mkdir -p "$FM_AFK_LAUNCH_STATE" || return 1
   while [ "$attempt" -lt 200 ]; do
     attempt=$((attempt + 1))
@@ -142,7 +150,7 @@ fm_afk_launch_lock_acquire() {
         rm -rf "$FM_AFK_LAUNCH_LOCK"
         return 1
       fi
-      identity=$(fm_pid_identity "$$" 2>/dev/null) || {
+      identity=$(fm_afk_launch_timed fm_pid_identity "$$" 2>/dev/null) || {
         rm -rf "$FM_AFK_LAUNCH_LOCK"
         return 1
       }
@@ -161,11 +169,18 @@ fm_afk_launch_lock_acquire() {
     else
       incomplete=0
     fi
-    if ! fm_afk_launch_lock_owned; then
-      rm -rf "$FM_AFK_LAUNCH_LOCK" 2>/dev/null || return 1
-      incomplete=0
-      continue
-    fi
+    owner_result=0
+    fm_afk_launch_timed fm_afk_launch_lock_owned || owner_result=$?
+    case "$owner_result" in
+      0) ;;
+      1)
+        rm -rf "$FM_AFK_LAUNCH_LOCK" 2>/dev/null || return 1
+        incomplete=0
+        continue ;;
+      *)
+        fm_afk_launch_log "could not verify launcher lock ownership"
+        return 1 ;;
+    esac
     sleep 0.05
   done
   fm_afk_launch_log "timed out waiting for launcher lock"
@@ -177,6 +192,11 @@ fm_afk_launch_lock_release() {
   pid=$(cat "$FM_AFK_LAUNCH_LOCK/pid" 2>/dev/null || true)
   [ "$pid" = "$$" ] || return 0
   rm -rf "$FM_AFK_LAUNCH_LOCK"
+}
+
+fm_afk_launch_herdr_command() {
+  fm_backend_source herdr || return 1
+  fm_backend_herdr_cli "$@"
 }
 
 fm_afk_launch_usage() {
@@ -302,14 +322,13 @@ fm_afk_launch_close_terminal() {  # <backend> <target>
   local backend=$1 target=$2
   case "$backend" in
     herdr)
-      fm_backend_source herdr || return 1
       local session=${target%%:*} pane=${target#*:}
       [ -n "$session" ] && [ -n "$pane" ] && [ "$pane" != "$target" ] || return 1
-      fm_backend_herdr_cli "$session" pane close "$pane" >/dev/null 2>&1
+      fm_afk_launch_timed fm_afk_launch_herdr_command "$session" pane close "$pane" >/dev/null 2>&1
       ;;
     tmux)
       # target is the dedicated daemon session name - kill exactly it.
-      tmux kill-session -t "$target" 2>/dev/null
+      fm_afk_launch_timed tmux kill-session -t "$target" 2>/dev/null
       ;;
     none)
       return 0
@@ -321,27 +340,33 @@ fm_afk_launch_close_terminal() {  # <backend> <target>
   esac
 }
 
-fm_afk_launch_terminal_absent() {  # <backend> <target>
-  local backend=$1 target=$2 session pane out result code
+fm_afk_launch_terminal_probe() {  # <backend> <target>
+  local backend=$1 target=$2 session pane
   case "$backend" in
     herdr)
       session=${target%%:*}
       pane=${target#*:}
-      [ -n "$session" ] && [ -n "$pane" ] && [ "$pane" != "$target" ] || return 1
-      out=$(fm_backend_herdr_cli "$session" pane get "$pane" 2>&1)
-      result=$?
-      [ "$result" -ne 0 ] || return 1
+      [ -n "$session" ] && [ -n "$pane" ] && [ "$pane" != "$target" ] || return 2
+      fm_afk_launch_timed fm_afk_launch_herdr_command "$session" pane get "$pane"
+      ;;
+    tmux) fm_afk_launch_timed tmux has-session -t "$target" ;;
+    *) return 2 ;;
+  esac
+}
+
+fm_afk_launch_terminal_absent() {  # <backend> <target>
+  local backend=$1 out result=0 code
+  [ "$backend" != none ] || return 0
+  out=$(fm_afk_launch_terminal_probe "$@" 2>&1) || result=$?
+  [ "$result" -ne 0 ] && [ "$result" -ne 124 ] || return 1
+  case "$backend" in
+    herdr)
       code=$(printf '%s' "$out" | jq -r '.error.code // empty' 2>/dev/null) || return 1
       [ "$code" = pane_not_found ]
       ;;
     tmux)
-      out=$(tmux has-session -t "$target" 2>&1)
-      result=$?
       [ "$result" -eq 1 ] || return 1
       printf '%s' "$out" | grep -Eq "can't find session"
-      ;;
-    none)
-      return 0
       ;;
     *) return 1 ;;
   esac
@@ -359,41 +384,32 @@ fm_afk_launch_close_recorded() {
   return 1
 }
 
-fm_afk_launch_terminal_alive() {  # <backend> <target>
-  local backend=$1 target=$2 session pane
-  case "$backend" in
-    herdr)
-      session=${target%%:*}
-      pane=${target#*:}
-      [ -n "$session" ] && [ -n "$pane" ] && [ "$pane" != "$target" ] || return 1
-      fm_backend_herdr_cli "$session" pane get "$pane" >/dev/null 2>&1
-      ;;
-    tmux)
-      tmux has-session -t "$target" 2>/dev/null
-      ;;
-    *) return 1 ;;
-  esac
-}
-
 fm_afk_launch_wait_ready() {  # <backend> <target>
-  local backend=$1 target=$2 attempt=0
+  local backend=$1 target=$2 attempt=0 readiness
   while [ "$attempt" -lt 100 ]; do
     attempt=$((attempt + 1))
-    daemon_is_ready && return 0
-    fm_afk_launch_terminal_alive "$backend" "$target" || return 1
+    fm_afk_launch_timed daemon_is_ready && return 0
+    readiness=$?
+    [ "$readiness" -eq 1 ] || return "$readiness"
+    fm_afk_launch_terminal_probe "$backend" "$target" >/dev/null 2>&1 || return "$?"
     sleep 0.05
   done
   return 1
 }
 
 fm_afk_launch_commit_terminal() {  # <backend> <target> <extra> [already-recorded]
-  local backend=$1 target=$2 extra=$3 already_recorded=${4:-0}
+  local backend=$1 target=$2 extra=$3 already_recorded=${4:-0} readiness=0
   if [ "$already_recorded" -ne 1 ] && ! fm_afk_launch_record_write "$backend" "$target" "$extra"; then
     fm_afk_launch_log "failed to persist daemon terminal record; closing $backend:$target"
     fm_afk_launch_close_terminal "$backend" "$target"
     return 1
   fi
-  if ! fm_afk_launch_wait_ready "$backend" "$target"; then
+  fm_afk_launch_wait_ready "$backend" "$target" || readiness=$?
+  if [ "$readiness" -eq 124 ]; then
+    fm_afk_launch_log "daemon readiness verification timed out; preserving exact id"
+    return 1
+  fi
+  if [ "$readiness" -ne 0 ]; then
     fm_afk_launch_log "daemon did not become ready; closing $backend:$target"
     FM_AFK_REC_BACKEND=$backend
     FM_AFK_REC_TARGET=$target
@@ -436,8 +452,10 @@ fm_afk_launch_herdr_recover_created() {  # <session> <label>
 # owns it, close the leaked terminal by exact id and drop the record.
 fm_afk_launch_reconcile() {
   local read_result
-  if daemon_lock_held_by_live_daemon; then
+  if fm_afk_launch_timed daemon_lock_held_by_live_daemon; then
     return 0
+  elif [ "$?" -ne 1 ]; then
+    return 1
   fi
   fm_afk_launch_record_read
   read_result=$?
@@ -561,15 +579,17 @@ fm_afk_launch_start() {
 
   mkdir -p "$FM_AFK_LAUNCH_STATE"
 
-  if daemon_lock_held_by_live_daemon; then
+  if fm_afk_launch_timed daemon_lock_held_by_live_daemon; then
     fm_afk_launch_record_validate_if_present || return 1
-    daemon_is_ready || { fm_afk_launch_log "daemon is still checking its supervisor target"; return 1; }
+    fm_afk_launch_timed daemon_is_ready || { fm_afk_launch_log "daemon is still checking its supervisor target"; return 1; }
     if ! fm_afk_launch_flag_write; then
       fm_afk_launch_log "failed to refresh away-mode flag"
       return 1
     fi
     fm_afk_launch_log "daemon already running; refreshed away-mode flag (no new terminal)"
     return 0
+  elif [ "$?" -ne 1 ]; then
+    return 1
   fi
 
   case "$captain_backend" in
@@ -635,12 +655,14 @@ fm_afk_launch_start_native() {
   fm_afk_launch_catchup_pending && return 1
   fm_afk_launch_daemon_allowed || return 1
   fm_afk_launch_record_require || return 1
-  if daemon_lock_held_by_live_daemon; then
+  if fm_afk_launch_timed daemon_lock_held_by_live_daemon; then
     fm_afk_launch_record_validate_if_present || return 1
-    daemon_is_ready || { fm_afk_launch_log "daemon is still checking its supervisor target"; return 1; }
+    fm_afk_launch_timed daemon_is_ready || { fm_afk_launch_log "daemon is still checking its supervisor target"; return 1; }
     fm_afk_launch_flag_write || return 1
     fm_afk_launch_log "daemon already running; refreshed away-mode flag"
     return 0
+  elif [ "$?" -ne 1 ]; then
+    return 1
   fi
   backup=$(mktemp -d "$FM_AFK_LAUNCH_STATE/.afk-launch-backup.XXXXXX") || return 1
   if [ -f "$FM_AFK_LAUNCH_STATE/.afk" ]; then
@@ -686,9 +708,11 @@ fm_afk_launch_stop() {
   # first would make that flush a no-op via inject_msg's presence gate).
   pid=""
   pid_identity=""
-  if daemon_lock_held_by_live_daemon; then
-    pid=$(daemon_lock_pid 2>/dev/null) || return 1
-    pid_identity=$(fm_pid_identity "$pid" 2>/dev/null) || return 1
+  if fm_afk_launch_timed daemon_lock_held_by_live_daemon; then
+    pid=$(fm_afk_launch_timed daemon_lock_pid 2>/dev/null) || return 1
+    pid_identity=$(fm_afk_launch_timed fm_pid_identity "$pid" 2>/dev/null) || return 1
+  elif [ "$?" -ne 1 ]; then
+    return 1
   fi
   if [ -n "$pid" ]; then
     if ! kill -TERM "$pid" 2>/dev/null; then
@@ -701,7 +725,7 @@ fm_afk_launch_stop() {
     done
   fi
   if [ -n "$pid" ] && fm_pid_alive "$pid"; then
-    current_identity=$(fm_pid_identity "$pid" 2>/dev/null) || {
+    current_identity=$(fm_afk_launch_timed fm_pid_identity "$pid" 2>/dev/null) || {
       fm_afk_launch_log "could not confirm away-mode daemon exit; preserving lifecycle state"
       return 1
     }

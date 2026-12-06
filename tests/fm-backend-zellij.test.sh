@@ -57,6 +57,9 @@ fi
 next=$(( $(cat "$COUNT_FILE" 2>/dev/null || echo 0) + 1 ))
 n=$next
 echo "$n" > "$COUNT_FILE"
+if [ -f "$RESP/$n.delay" ]; then
+  sleep "$(cat "$RESP/$n.delay")"
+fi
 [ -f "$RESP/$n.out" ] && cat "$RESP/$n.out"
 if [ -f "$RESP/$n.exit" ]; then
   exit "$(cat "$RESP/$n.exit")"
@@ -977,6 +980,42 @@ test_send_text_submit_detects_landed_send() {
   pass "fm_backend_zellij_send_text_submit: reports 'empty' once the composer classifies empty (submitted)"
 }
 
+test_submit_verification_deadline_preserves_enter_outcome() {
+  local read_call dir fb out expected
+  for read_call in 0 2 3 6 7 10; do
+    dir="$TMP_ROOT/submit-deadline-$read_call"
+    mkdir -p "$dir/responses"
+    zellij_pane_response "$dir" 1 7 3
+    printf '%s' $'❯ ' > "$dir/responses/2.out"
+    zellij_pane_response "$dir" 3 7 3
+    zellij_pane_response "$dir" 5 7 3
+    printf '%s' $'❯ hello captain' > "$dir/responses/6.out"
+    zellij_pane_response "$dir" 7 7 3
+    zellij_pane_response "$dir" 9 7 3
+    printf '%s' $'hello captain\n❯ ' > "$dir/responses/10.out"
+    printf '3\n' > "$dir/responses/$read_call.delay"
+    fb=$(make_zellij_fakebin "$dir")
+    out=$(PATH="$fb:$PATH" FM_ZELLIJ_LOG="$dir/log" FM_ZELLIJ_RESPONSES="$dir/responses" \
+      FM_ZELLIJ_SESSION_LIST=firstmate bash -c '
+        . "$0/bin/fm-backend.sh"
+        FM_COMPOSER_CLAUDE_READ_MS=600
+        fm_backend_send_text_submit zellij firstmate:7 "hello captain" 3 0.01 0.01
+      ' "$ROOT")
+    case "$read_call" in
+      0) expected=empty ;;
+      10) expected=unconfirmed:timeout ;;
+      *) expected=enter-withheld ;;
+    esac
+    [ "$out" = "$expected" ] || fail "verification read $read_call should report $expected, got '$out'"
+    if [ "$read_call" = 0 ] || [ "$read_call" = 10 ]; then
+      [ "$(grep -Fc $'\x1fsend-keys\x1f' "$dir/log")" = 1 ] || fail 'the dispatch did not send exactly one Enter'
+    else
+      assert_not_contains "$(cat "$dir/log")" $'\x1fsend-keys\x1f' 'a pre-Enter timeout sent a key'
+    fi
+  done
+  pass 'Zellij submit deadlines preserve whether Enter was sent'
+}
+
 test_send_text_submit_detects_swallowed_enter() {
   local dir fb out
   dir="$TMP_ROOT/submit-swallow"; mkdir -p "$dir/responses"
@@ -1376,6 +1415,7 @@ test_kill_is_noop_when_session_absent
 test_teardown_passes_recorded_tab_id_to_zellij_kill
 test_forced_secondmate_teardown_kills_zellij_children_with_child_home_tag
 test_send_text_submit_detects_landed_send
+test_submit_verification_deadline_preserves_enter_outcome
 test_send_text_submit_detects_swallowed_enter
 test_send_text_submit_unrelated_change_is_not_delivery
 test_send_text_submit_rejects_unobserved_paste

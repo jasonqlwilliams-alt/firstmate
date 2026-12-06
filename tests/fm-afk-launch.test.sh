@@ -632,6 +632,7 @@ unit_herdr_error_with_exact_ids_closes_exact() {
     . "$1"
     fm_backend_source() { return 0; }
     fm_backend_herdr_server_ensure() { return 0; }
+    fm_afk_launch_timed() { "$@"; }
     fm_backend_herdr_cli() {
       if [ "$2 $3" = "workspace create" ]; then
         printf %s '\''{"result":{"workspace":{"workspace_id":"ws-exact"},"root_pane":{"pane_id":"pane-exact"}}}'\''
@@ -659,6 +660,7 @@ unit_herdr_run_failure_preserves_unconfirmed_record() {
     . "$1"
     fm_backend_source() { return 0; }
     fm_backend_herdr_server_ensure() { return 0; }
+    fm_afk_launch_timed() { "$@"; }
     fm_backend_herdr_cli() {
       if [ "$2 $3" = "workspace create" ]; then
         printf %s '\''{"result":{"workspace":{"workspace_id":"ws-exact"},"root_pane":{"pane_id":"pane-exact"}}}'\''
@@ -730,7 +732,7 @@ unit_readiness_requires_matching_pid() {
   if FM_HOME="$st" FM_STATE_OVERRIDE="$st/state" OWNER="$owner" bash -c '
     . "$1"
     polls=0
-    fm_afk_launch_terminal_alive() { return 0; }
+    fm_afk_launch_terminal_probe() { return 0; }
     sleep() {
       polls=$((polls + 1))
       case "$polls" in
@@ -773,6 +775,7 @@ unit_tmux_absence_distinguishes_probe_failure() {
   if FM_HOME="$st" FM_STATE_OVERRIDE="$st/state" bash -c '
     . "$1"
     tmux() { printf "%s" "can'\''t find session: exact-session" >&2; return 1; }
+    export -f tmux
     fm_afk_launch_terminal_absent tmux exact-session
     tmux() { printf "%s" "error connecting to /tmp/tmux.sock" >&2; return 1; }
     ! fm_afk_launch_terminal_absent tmux exact-session
@@ -780,6 +783,42 @@ unit_tmux_absence_distinguishes_probe_failure() {
     pass "tmux absence: clean missing differs from transport probe failure"
   else
     fail "tmux absence: probe failure was treated as confirmed absence"
+  fi
+  rm -rf "$st"
+}
+
+unit_stalled_terminal_probe_releases_launcher_lock() {
+  local st
+  st=$(mktemp -d "${TMPDIR:-/tmp}/fm-afk-stalled-terminal.XXXXXX")
+  if FM_HOME="$st" FM_STATE_OVERRIDE="$st/state" bash -ec '
+    . "$1"
+    set -e
+    FM_COMPOSER_CLAUDE_READ_MS=600
+    fm_afk_launch_start() { fm_afk_launch_commit_terminal tmux exact-session ""; }
+    tmux() {
+      case "$1" in
+        has-session)
+          if [ "${PROBE_STALL:-1}" = 1 ]; then sleep 3; return 0; fi
+          printf "%s\n" "can'\''t find session: exact-session" >&2
+          return 1 ;;
+        kill-session) [ "$3" = exact-session ] ;;
+        *) return 1 ;;
+      esac
+    }
+    export -f tmux
+    if fm_afk_launch_main start; then exit 1; fi
+    record=$(cat "$FM_AFK_LAUNCH_RECORD")
+    [ "$(cut -f2 <<< "$record")" = exact-session ]
+    [ ! -e "$FM_AFK_LAUNCH_LOCK" ]
+    if fm_afk_launch_main stop; then exit 1; fi
+    [ "$(cat "$FM_AFK_LAUNCH_RECORD")" = "$record" ]
+    [ ! -e "$FM_AFK_LAUNCH_LOCK" ]
+    PROBE_STALL=0 fm_afk_launch_main stop
+    [ ! -e "$FM_AFK_LAUNCH_RECORD" ]
+  ' _ "$LAUNCH"; then
+    pass "readiness and stop release the lock after a stalled terminal probe"
+  else
+    fail "a stalled terminal probe lost the record or blocked lifecycle recovery"
   fi
   rm -rf "$st"
 }
@@ -986,7 +1025,7 @@ unit_lock_requires_complete_metadata() {
   mkdir -p "$st/state"
   if FM_HOME="$st" FM_STATE_OVERRIDE="$st/state" bash -c '
     . "$1"
-    fm_pid_identity() { return 1; }
+    fm_afk_launch_timed() { return 1; }
     ! fm_afk_launch_lock_acquire
   ' _ "$LAUNCH" && [ ! -e "$st/state/.afk-launch.lock" ]; then
     pass "launcher lock: incomplete metadata fails acquisition and releases lock"
@@ -1315,6 +1354,7 @@ unit_readiness_failure_rolls_back_terminal
 unit_readiness_requires_matching_pid
 unit_readiness_failure_preserves_unconfirmed_record
 unit_tmux_absence_distinguishes_probe_failure
+unit_stalled_terminal_probe_releases_launcher_lock
 unit_native_lifecycle
 unit_native_entry_preserves_prepared_state
 unit_close_failure_preserves_record

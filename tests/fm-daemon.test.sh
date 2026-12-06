@@ -492,6 +492,40 @@ test_interrupted_flush_preserves_the_original_digest() (
   pass 'an interruption before the submit outcome keeps the original digest eligible'
 )
 
+test_unconfirmed_retry_excludes_new_wake() (
+  local dir state rc=0 attempt=0
+  dir=$(make_supercase retry-membership)
+  state="$dir/state"
+  inject_msg() {
+    [ "${3:-}" != enter-only ] || return 3
+    attempt=$((attempt + 1))
+    printf '%s\n' "$1" >> "$dir/submitted"
+    fm_operational_input_encode away-supervisor "$1" inject_typed_text || return 1
+    if [ -n "${4:-}" ]; then
+      escalate_record_unconfirmed "$2" "$inject_typed_text" "$4" || return 1
+    fi
+    [ "$attempt" -eq 4 ] || return 2
+  }
+  escalate_add "$state" 'first wake' 10
+  escalate_flush "$state" || rc=$?
+  expect_code 2 "$rc" 'first wake delivery is uncertain'
+  escalate_add "$state" 'new wake' 11
+  rc=0
+  escalate_flush "$state" || rc=$?
+  expect_code 2 "$rc" 'the retry of the first wake is also uncertain'
+  assert_not_contains "$(sed -n '2p' "$dir/submitted")" 'new wake' 'new wake inherited the first wake retry'
+  rc=0
+  escalate_flush "$state" || rc=$?
+  expect_code 2 "$rc" 'the new wake is separately submitted'
+  assert_contains "$(sed -n '3p' "$dir/submitted")" 'new wake' 'the new wake was never submitted'
+  assert_not_contains "$(sed -n '3p' "$dir/submitted")" 'first wake' 'the first wake exceeded its allowance'
+  escalate_flush "$state" || fail 'the new wake did not receive its own retry'
+  assert_contains "$(sed -n '4p' "$dir/submitted")" 'new wake' 'the retry sent the wrong wake'
+  assert_contains "$(cat "$state/.subsuper-escalations")" 'first wake' 'an unconfirmed batch was retired'
+  assert_not_contains "$(cat "$state/.subsuper-escalations")" 'new wake' 'confirmed retry remained buffered'
+  pass 'a wake added before an older retry keeps its own retry allowance'
+)
+
 test_failed_buffer_replace_cannot_replay_a_digest() (
   local dir state buffer backlog submit_rc
   # shellcheck disable=SC2043 # Only a confirmed submit installs the remainder; an unconfirmed batch stays buffered.
@@ -3647,10 +3681,10 @@ check_unconfirmed_digest() {
   local fakebin=$1 state=$2 keys=$3 first_event=$4 rendered
   assert_contains "$(cat "$state/.subsuper-escalations")" "$first_event" 'the unconfirmed batch was retired'
   [ -s "$state/.subsuper-escalations.unconfirmed" ] || fail 'the unconfirmed digest was not recorded'
-  escalate_add "$state" "done: following event"
   PATH="$fakebin:$PATH" escalate_flush "$state" || fail 'the re-delivery digest did not submit'
   [ ! -s "$state/.subsuper-escalations" ] || fail 'the confirmed re-delivery stayed buffered'
   assert_absent "$state/.subsuper-escalations.unconfirmed" 'the confirmed re-delivery kept its uncertainty record'
+  escalate_add "$state" "done: following event"
   escalate_add "$state" "done: third event"
   PATH="$fakebin:$PATH" escalate_flush "$state" || fail 'the third digest did not submit'
   rendered=$(tr '\r' '\n' < "$keys")
@@ -4241,6 +4275,7 @@ SH
 
   rm -f "$dir/readback-pending"
   queue_check term-during-readback || fail 'could not queue the shutdown fixture wake'
+  queue_check following-restart || fail 'could not queue the post-restart wake'
   start_herdr_daemon after
   for ((i=0; i<150; i++)); do
     [ ! -e "$dir/readback-pending" ] || break
@@ -4254,7 +4289,6 @@ SH
   [ ! -s "$state/.wake-queue" ] || fail 'the submitted check wake was left replayable at shutdown'
   assert_contains "$(cat "$state/.subsuper-escalations")" 'check: term-during-readback' 'shutdown retired the unconfirmed batch'
 
-  queue_check following-restart || fail 'could not queue the post-restart wake'
   start_herdr_daemon
   for ((i=0; i<150; i++)); do
     [ "$(tr -cd '\r' < "$dir/keys" | wc -c | tr -d ' ')" -ge 2 ] && break
@@ -4360,6 +4394,7 @@ test_catchall_buffer_failure_preserves_position
 test_durable_wake_failure_retains_entire_batch
 test_ack_failure_does_not_replay_or_block_escalations || exit 1
 test_interrupted_flush_preserves_the_original_digest || exit 1
+test_unconfirmed_retry_excludes_new_wake || exit 1
 test_failed_buffer_replace_cannot_replay_a_digest || exit 1
 test_missing_status_stale_is_acknowledged_without_diagnostic
 test_transient_unreadable_signal_recovers_without_advancing

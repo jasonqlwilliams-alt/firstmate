@@ -852,7 +852,7 @@ escalate_stage_unconfirmed() {  # <marker> <buffer> [prefix]
 # when the composer still holds exactly that digest, and otherwise allows one
 # re-delivery under the may-repeat header.
 escalate_flush() {  # <state>
-  local state=$1 buf queue staged items n msg rc=0 flush_in_progress=0 marker prev previous_body had_marker=0
+  local state=$1 buf queue staged items n msg rc=0 flush_in_progress=0 marker prev previous_body had_marker=0 retry_marker=/dev/null
   buf="$state/.subsuper-escalations"
   marker="${buf}.unconfirmed"
   staged="$buf.staged"
@@ -886,17 +886,26 @@ escalate_flush() {  # <state>
           ;;
       esac
     fi
+    [ "$had_marker" -eq 0 ] || retry_marker=$marker
     rc=0
   fi
   queue="${FM_WAKE_QUEUE:-$state/.wake-queue}"
   [ -e "$queue" ] || queue=/dev/null
   : > "$staged" || return 1
   if ! items=$(awk -F '\t' -v retained="$staged" -v held="$FM_AFK_HELD_PREFIX" '
+    FILENAME == ARGV[2] {
+      if (FNR > 1) { retry[$0]++; remaining++ }
+      only_retry=1
+      next
+    }
     FILENAME == ARGV[1] { queued["@wake:" $2] = 1; next }
     index($0, held) == 1 { print > retained; next }
     $1 ~ /^@wake:[0-9]+$/ && $1 in queued { print > retained; next }
+    only_retry && retry[$0] <= 0 { print > retained; next }
+    only_retry { retry[$0]--; remaining-- }
     { print }
-  ' "$queue" "$buf") || [ -z "$items" ]; then
+    END { if (remaining > 0) exit 1 }
+  ' "$queue" "$retry_marker" "$buf") || [ -z "$items" ]; then
     rm -f "$staged"
     return 1
   fi

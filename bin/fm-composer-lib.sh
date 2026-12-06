@@ -1597,14 +1597,22 @@ fm_composer_update_picker_scan() {  # <screen> [anchor-row] [expected-text]
 
 # Backend submit cores share these checks when the dispatcher has opted into
 # automatic Claude input. Other submits continue using their adapter's reads.
+fm_composer_submit_read() {
+  if [ -n "${fm_submit_timed_backend:-}" ]; then
+    fm_backend_timed_adapter=$fm_submit_timed_backend \
+      fm_backend_run_timed "$FM_COMPOSER_CLAUDE_READ_MS" "$@"
+  else
+    "$@"
+  fi
+}
+
 fm_composer_submit_state() {  # <target> <fallback-state-fn> [expected-label]
   local state
   if [ -n "${fm_submit_claude_backend:-}" ]; then
     fm_backend_guarded_composer_state "$fm_submit_claude_backend" "$1" \
       "${fm_submit_label:-}" "${fm_submit_text:-}" claude '' automatic
   elif [ -n "${fm_submit_timed_backend:-}" ]; then
-    if state=$(fm_backend_timed_adapter=$fm_submit_timed_backend \
-      fm_backend_run_timed "$FM_COMPOSER_CLAUDE_READ_MS" "$2" "$1" "${3:-}"); then
+    if state=$(fm_composer_submit_read "$2" "$1" "${3:-}"); then
       printf '%s' "${state:-unknown}"
     else
       case "$?" in 124) printf 'timeout' ;; *) printf 'unknown' ;; esac
@@ -1637,12 +1645,10 @@ fm_composer_submit_check_input() {  # <target> <empty|pending> [enter-sent]
 # A verification read that ran out of time never proves anything: before Enter
 # it withholds Enter, and after Enter it leaves delivery unconfirmed.
 fm_composer_submit_result() {  # <verdict> <enter-sent>
-  if [ -z "${fm_submit_claude_backend:-}${fm_submit_away_harness:-}" ]; then
-    case "$1:$2" in
-      timeout:0) printf 'enter-withheld' ;;
-      timeout:*) printf 'unconfirmed:timeout' ;;
-      *) printf '%s' "$1" ;;
-    esac
+  if [ "$1" = timeout ]; then
+    if [ "$2" = 0 ]; then printf 'enter-withheld'; else printf 'unconfirmed:timeout'; fi
+  elif [ -z "${fm_submit_claude_backend:-}${fm_submit_away_harness:-}" ]; then
+    printf '%s' "$1"
   elif [ "$2" = 0 ]; then
     printf 'send-failed'
   else
@@ -1651,6 +1657,13 @@ fm_composer_submit_result() {  # <verdict> <enter-sent>
       *) printf 'unconfirmed:%s' "$1" ;;
     esac
   fi
+}
+
+fm_composer_submit_prepare_failure() {
+  case "$1" in
+    124) printf 'enter-withheld' ;;
+    *) printf 'send-failed' ;;
+  esac
 }
 
 # fm_composer_submit_retry_core: the ONE verify-and-retry-Enter submit loop
@@ -1669,7 +1682,12 @@ fm_composer_submit_retry_core() {  # <send-key-fn> <state-fn> <target> <retries>
   local enter_sent=0
   while :; do
     fm_composer_submit_check_input "$target" pending "$enter_sent" || return 0
-    if "$send_key_fn" "$target" Enter "$expected_label"; then enter_sent=1; fi
+    if "$send_key_fn" "$target" Enter "$expected_label"; then
+      enter_sent=1
+    elif [ "$?" -eq 124 ]; then
+      fm_composer_submit_result timeout "$enter_sent"
+      return 0
+    fi
     sleep "$sleep_s"
     state=$(fm_composer_submit_state "$target" "$state_fn" "$expected_label")
     case "$state" in

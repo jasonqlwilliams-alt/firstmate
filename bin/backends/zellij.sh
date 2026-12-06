@@ -399,6 +399,10 @@ fm_backend_zellij_parse_target() {  # <target>
 fm_backend_zellij_target_ready() {  # <target> [expected-label]
   local expected_label=${2:-} tab_id
   fm_backend_zellij_parse_target "$1" || return 1
+  if [ "${fm_submit_timed_backend:-}" = zellij ]; then
+    fm_composer_submit_read fm_backend_zellij_target_ready "$@"
+    return "$?"
+  fi
   fm_backend_zellij_session_exists "$FM_BACKEND_ZELLIJ_SESSION" || return 1
   if [ -n "$expected_label" ]; then
     tab_id=$(fm_backend_zellij_tab_for_pane "$FM_BACKEND_ZELLIJ_SESSION" "$FM_BACKEND_ZELLIJ_PANE") || return 1
@@ -474,7 +478,7 @@ EOF
 # paste` does NOT auto-submit and uses bracketed paste mode (the report's
 # recommendation over write-chars, for popup-safety parity with tmux/herdr).
 fm_backend_zellij_send_literal() {  # <target> <text> [expected-label]
-  fm_backend_zellij_target_ready "$1" "${3:-}" || return 1
+  fm_backend_zellij_target_ready "$1" "${3:-}" || return "$?"
   fm_backend_zellij_cli "$FM_BACKEND_ZELLIJ_SESSION" action paste --pane-id "$FM_BACKEND_ZELLIJ_PANE" -- "$2" >/dev/null 2>&1
 }
 
@@ -501,7 +505,7 @@ fm_backend_zellij_normalize_key() {  # <key>
 # its EXPLICIT --pane-id (never the ambient "focused pane" default - verified
 # unreliable, see file header). Mirrors fm-send.sh's --key path.
 fm_backend_zellij_send_key() {  # <target> <key> [expected-label]
-  fm_backend_zellij_target_ready "$1" "${3:-}" || return 1
+  fm_backend_zellij_target_ready "$1" "${3:-}" || return "$?"
   local key
   key=$(fm_backend_zellij_normalize_key "$2")
   fm_backend_zellij_cli "$FM_BACKEND_ZELLIJ_SESSION" action send-keys --pane-id "$FM_BACKEND_ZELLIJ_PANE" "$key" >/dev/null 2>&1
@@ -626,15 +630,16 @@ fm_backend_zellij_composer_observed_append() {  # <target> <before> <text> [expe
 fm_backend_zellij_send_text_submit() {  # <target> <text> <retries> <enter-sleep> <settle> [expected-label]
   local target=$1 text=$2 retries=$3 sleep_s=$4 settle=$5 expected_label=${6:-} before
   if [ -z "${fm_submit_claude_backend:-}" ]; then
-    before=$(fm_backend_zellij_composer_content "$target" "$expected_label") \
-      || { printf 'send-failed'; return 0; }
+    before=$(fm_composer_submit_read fm_backend_zellij_composer_content "$target" "$expected_label") \
+      || { fm_composer_submit_prepare_failure "$?"; return 0; }
   fi
   fm_composer_submit_check_input "$target" empty || return 0
-  fm_backend_zellij_send_literal "$target" "$text" "$expected_label" || { printf 'send-failed'; return 0; }
+  fm_backend_zellij_send_literal "$target" "$text" "$expected_label" \
+    || { fm_composer_submit_prepare_failure "$?"; return 0; }
   sleep "$settle"
   if [ -z "${fm_submit_claude_backend:-}" ]; then
-    fm_backend_zellij_composer_observed_append "$target" "$before" "$text" "$expected_label" \
-      || { printf 'send-failed'; return 0; }
+    fm_composer_submit_read fm_backend_zellij_composer_observed_append "$target" "$before" "$text" "$expected_label" \
+      || { fm_composer_submit_prepare_failure "$?"; return 0; }
   fi
   fm_composer_submit_retry_core fm_backend_zellij_send_key fm_backend_zellij_composer_state \
     "$target" "$retries" "$sleep_s" "$expected_label"

@@ -974,8 +974,7 @@ fm_backend_send_text_submit() {  # <backend> <target> <text> <retries> <enter-sl
   local backend=$1
   shift
   local fm_submit_claude_backend='' fm_submit_label=${6:-} fm_submit_text=$2
-  local fm_submit_timed_backend=''
-  case "$backend" in tmux|herdr) fm_submit_timed_backend=$backend ;; esac
+  local fm_submit_timed_backend=$backend
   if [ "${7:-}" = claude ]; then
     # Control characters cannot be typed safely, and the Claude frame read
     # trims trailing spaces, so neither could be proven before Enter.
