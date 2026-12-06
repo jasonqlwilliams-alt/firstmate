@@ -188,7 +188,7 @@ case "${1:-}" in
       case "$_a" in
         *cursor_y*) printf '%s\n' "${FM_FAKE_TMUX_CURSOR_Y:-0}"; exit 0 ;;
         '#{pane_id}') printf '%%1\n'; exit 0 ;;
-        '#{pane_id}:#{pid}:#{start_time}') printf '%%1:123:456\n'; exit 0 ;;
+        *) if fm_fake_tmux_submit_format "$_a"; then exit 0; fi ;;
       esac
       [ "$_a" = "-p" ] && _print=1
     done
@@ -233,7 +233,13 @@ case "${1:-}" in
           printf '%s\n' "$1" >> "${FM_FAKE_TMUX_SENT:-/dev/null}"
           # Reflect sent text into capture so pane_input_pending sees it as
           # pending input (text in the composer).
-          [ -n "${FM_FAKE_TMUX_CAPTURE:-}" ] && printf '%s\n' "$1" >> "$FM_FAKE_TMUX_CAPTURE"
+          if [ -n "${FM_FAKE_TMUX_CAPTURE:-}" ]; then
+            _tmp="$FM_FAKE_TMUX_CAPTURE.tmp"
+            tail -n 1 "$FM_FAKE_TMUX_CAPTURE" > "$FM_FAKE_TMUX_CAPTURE.original-row"
+            sed '$d' "$FM_FAKE_TMUX_CAPTURE" > "$_tmp"
+            printf '%s%s\n' "$(cat "$FM_FAKE_TMUX_CAPTURE.original-row")" "$1" >> "$_tmp"
+            mv -f "$_tmp" "$FM_FAKE_TMUX_CAPTURE"
+          fi
         } ;;
         Enter)
           # Optionally swallow Enter (file-based flag) to test the retry path.
@@ -245,7 +251,12 @@ case "${1:-}" in
             # capture, simulating the composer being cleared on submit.
             if [ -n "${FM_FAKE_TMUX_CAPTURE:-}" ] && [ -s "$FM_FAKE_TMUX_CAPTURE" ]; then
               _tmp=$(mktemp 2>/dev/null) || _tmp="${FM_FAKE_TMUX_CAPTURE}.tmp"
-              sed '$d' "$FM_FAKE_TMUX_CAPTURE" > "$_tmp" 2>/dev/null && mv -f "$_tmp" "$FM_FAKE_TMUX_CAPTURE"
+              sed '$d' "$FM_FAKE_TMUX_CAPTURE" > "$_tmp" 2>/dev/null
+              if [ -f "$FM_FAKE_TMUX_CAPTURE.original-row" ]; then
+                cat "$FM_FAKE_TMUX_CAPTURE.original-row" >> "$_tmp"
+                rm -f "$FM_FAKE_TMUX_CAPTURE.original-row"
+              fi
+              mv -f "$_tmp" "$FM_FAKE_TMUX_CAPTURE"
               rm -f "$_tmp" 2>/dev/null
             fi
           fi
@@ -258,6 +269,7 @@ esac
 exit 1
 SH
   chmod +x "$fakebin/tmux"
+  fm_fake_tmux_submit_ps "$fakebin"
   printf '%s\n' "$dir"
 }
 
@@ -272,7 +284,8 @@ set -u
 COMPOSER="${FM_FAKE_COMPOSER:?FM_FAKE_COMPOSER unset}"
 write_composer() {
   text=$1
-  width=$((${#text} + 4))
+  visible=${text#$'\xe2\x81\xa3'}
+  width=$((${#visible} + 4))
   border=
   i=0
   while [ "$i" -lt "$width" ]; do
@@ -288,7 +301,7 @@ case "${1:-}" in
       case "$a" in
         *cursor_y*) printf '1\n'; exit 0 ;;
         '#{pane_id}') printf '%%1\n'; exit 0 ;;
-        '#{pane_id}:#{pid}:#{start_time}') printf '%%1:123:456\n'; exit 0 ;;
+        *) if fm_fake_tmux_submit_format "$a"; then exit 0; fi ;;
       esac
     done
     for a in "$@"; do [ "$a" = "-p" ] && print=1; done
@@ -327,6 +340,7 @@ esac
 exit 1
 SH
   chmod +x "$fakebin/tmux"
+  fm_fake_tmux_submit_ps "$fakebin"
   printf '%s\n' "$dir"
 }
 

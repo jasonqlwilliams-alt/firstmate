@@ -410,7 +410,9 @@ _fm_task_inbox_ring() {
     i=$((i + 1))
     [ "$i" -lt 5 ] || return 5
   done
-  fm_backend_send_key "$backend" "$target" Enter "$label" >/dev/null 2>&1 || return 2
+  if fm_backend_send_key "$backend" "$target" Enter "$label" >/dev/null 2>&1; then :; else
+    case "$?" in 124) return 5 ;; *) return 2 ;; esac
+  fi
   return 0
 }
 

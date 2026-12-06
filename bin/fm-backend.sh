@@ -999,13 +999,13 @@ fm_backend_send_text_submit() {  # <backend> <target> <text> <retries> <enter-sl
 # already typed and left in the composer, with Enter only and never a retype.
 # Claude input proves the composer holds exactly <text> before each Enter.
 # Only the tmux and Herdr cores support it; other backends echo unsupported.
-fm_backend_submit_pending_text() {  # <backend> <target> <text> <retries> <enter-sleep> [expected-label] [claude|explicit]
+fm_backend_submit_pending_text() {  # <backend> <target> <text> <retries> <enter-sleep> [expected-label]
   local fm_submit_enter_only=1
   case "$1" in
     tmux|herdr) ;;
     *) printf 'unsupported'; return 0 ;;
   esac
-  fm_backend_send_text_submit "$1" "$2" "$3" "$4" "$5" 0 "${6:-}" "${7:-}"
+  fm_backend_send_text_submit "$1" "$2" "$3" "$4" "$5" 0 "${6:-}" claude
 }
 
 # fm_backend_kill: remove the task's session endpoint (best-effort; a
@@ -1140,7 +1140,7 @@ fm_backend_run_timed() (  # <milliseconds> <backend-function> [args...]
     FM_BACKEND_HERDR_SPAWN_TARGET="${FM_BACKEND_HERDR_SPAWN_TARGET:-}" \
     FM_BACKEND_HERDR_SPAWN_TERMINAL="${FM_BACKEND_HERDR_SPAWN_TERMINAL:-}" \
     fm_run_timed --kill "$(fm_timeout_seconds "$limit_ms")" \
-    bash -uc 'unset fm_submit_claude_backend
+    bash -uc 'unset fm_submit_claude_backend fm_submit_timed_backend
       . "$1" && { [ -z "$2" ] || fm_backend_source "$2"; } && shift 2 && "$@"' \
     _ "$FM_BACKEND_LIB_DIR/fm-backend.sh" "${fm_backend_timed_adapter:-}" "$@" </dev/null 2>/dev/null
 )

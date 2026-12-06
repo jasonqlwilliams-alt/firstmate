@@ -421,7 +421,8 @@ For Claude, it uses the [automatic Claude input proof](agent-control.md#claude-b
 A batch is never retired after Enter without a confirmed submit.
 An unconfirmed batch stays buffered with a record of the exact typed digest.
 The next flush sends only Enter when a Claude composer still proves it holds exactly that digest.
-Otherwise, once the composer is empty, it re-delivers those items inside the next digest under a "Previous digest delivery unconfirmed, may repeat:" header, so the supervisor may see them twice.
+Otherwise, once the composer is empty, it allows one re-delivery under a "Previous digest delivery unconfirmed, may repeat:" header and records the attempt before typing.
+If that attempt also remains unconfirmed, the batch stays buffered for the existing wedge alarm and return catch-up.
 Shutdown leaves an unconfirmed batch buffered for the next daemon or return catch-up rather than verifying it again.
 Return catch-up reports any remaining buffered escalations, using the prepared remainder once a submit outcome has been recorded.
 The [AFK reliability notes](../.agents/skills/afk/SKILL.md#reliability-properties) cover remaining startup, delivery, and recovery limits.

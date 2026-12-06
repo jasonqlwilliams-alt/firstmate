@@ -651,6 +651,32 @@ fm_fake_tmux_window_ids() {  # <tmux args...>, reads ID and name pairs from stdi
 }
 export -f fm_fake_tmux_window_ids
 
+fm_fake_tmux_submit_format() {
+  case "$1" in
+    '#{pane_id}:#{pid}:#{start_time}') printf '%%1:123:456\n' ;;
+    '#{pane_pid}') printf '1\n' ;;
+    '#{pane_tty}') printf '/dev/fm-test-tty\n' ;;
+    *) return 1 ;;
+  esac
+}
+export -f fm_fake_tmux_submit_format
+
+fm_fake_tmux_submit_ps() {  # <fakebin>
+  local ps_bin
+  ps_bin=$(command -v ps) || return 1
+  {
+    cat <<'SH'
+#!/usr/bin/env bash
+if [ "${1:-} ${2:-}" = "-t fm-test-tty" ]; then
+  printf '1 1 1 fixture\n'
+  exit 0
+fi
+SH
+    printf 'exec %q "$@"\n' "$ps_bin"
+  } > "$1/ps"
+  chmod +x "$1/ps"
+}
+
 fm_fake_tmux_new_window() {  # <inventory-file> <id> <new-window args...>
   local inventory=$1 id=$2 session name
   shift 2

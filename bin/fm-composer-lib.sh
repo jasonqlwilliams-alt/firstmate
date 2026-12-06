@@ -135,6 +135,9 @@
 # Re-sourcing is a cheap idempotent redefinition, so this file needs no
 # include guard (matching bin/fm-tmux-lib.sh).
 
+# shellcheck source=bin/fm-operational-input.sh
+. "$(dirname -- "${BASH_SOURCE[0]}")/fm-operational-input.sh"
+
 # fm_composer_strip_ansi: drop every CSI escape sequence, leaving plain text.
 # Used for STRUCTURAL row/shape detection, where ghost text must be KEPT so the
 # composer box border or bare prompt glyph is still visible; content extraction
@@ -934,6 +937,7 @@ fm_composer_row_has_edge() {  # <trimmed-row>
 # a space; any other residue fails the proof.
 fm_composer_geometry_spaces() {  # <content-inner> -> spaces
   local content=$1 glyph
+  content=${content//"$FM_OPERATIONAL_MARK"/}
   fm_composer_normalize_spaces_var content
   if fm_composer_leading_prompt_glyph_var glyph "$content"; then
     content=${content/"$glyph"/ }
@@ -1527,15 +1531,9 @@ fm_composer_holds_text() {  # <caps> <screen> <text> [claude-frame]
     local styled=0
     case $'\n'"$1"$'\n' in *$'\nstyled=1\n'*) styled=1 ;; esac
     content=$(fm_composer_claude_frame_rows "$2" "$styled") || return 1
-    # Claude's terminal rendering can omit Unicode format characters such as
-    # the away marker. Strip them only from the two sides of this proof.
-    {
-      IFS= read -r -d '' remaining && IFS= read -r -d '' content
-    } < <(printf '%s\0%s\0' "$remaining" "$content" | node -e '
-      const { readFileSync } = require("node:fs");
-      const text = new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(0));
-      process.stdout.write(text.replace(/\p{Cf}/gu, ""));
-    ') || return 1
+    if [[ $remaining = "$FM_OPERATIONAL_PREFIX"* && $content != "$FM_OPERATIONAL_MARK"* ]]; then
+      remaining=${remaining#"$FM_OPERATIONAL_MARK"}
+    fi
     [ -n "$remaining" ] || return 1
   else
     content=$(fm_composer_extract_selected_content "$1" "$2" rows 2>/dev/null) || return 1
@@ -1617,11 +1615,15 @@ fm_composer_submit_state() {  # <target> <fallback-state-fn> [expected-label]
 }
 
 fm_composer_submit_check_input() {  # <target> <empty|pending> [enter-sent]
-  local expected='' state
-  [ -n "${fm_submit_claude_backend:-}" ] || return 0
+  local expected='' state backend=${fm_submit_claude_backend:-} harness=claude
+  if [ -z "$backend" ]; then
+    [ -n "${fm_submit_away_harness:-}" ] || return 0
+    backend=$fm_submit_timed_backend
+    harness=$fm_submit_away_harness
+  fi
   [ "$2" != pending ] || expected=${fm_submit_text:-}
-  state=$(fm_backend_guarded_composer_state "$fm_submit_claude_backend" "$1" \
-    "${fm_submit_label:-}" "$expected" claude '' automatic) || state=unknown
+  state=$(fm_backend_guarded_composer_state "$backend" "$1" \
+    "${fm_submit_label:-}" "$expected" "$harness" "$FM_COMPOSER_CLAUDE_READ_MS" automatic) || state=unknown
   [ "$state" != "$2" ] || return 0
   case "$2:${3:-0}:$state" in
     empty:*) printf 'input-refused' ;;
@@ -1635,7 +1637,7 @@ fm_composer_submit_check_input() {  # <target> <empty|pending> [enter-sent]
 # A verification read that ran out of time never proves anything: before Enter
 # it withholds Enter, and after Enter it leaves delivery unconfirmed.
 fm_composer_submit_result() {  # <verdict> <enter-sent>
-  if [ -z "${fm_submit_claude_backend:-}" ]; then
+  if [ -z "${fm_submit_claude_backend:-}${fm_submit_away_harness:-}" ]; then
     case "$1:$2" in
       timeout:0) printf 'enter-withheld' ;;
       timeout:*) printf 'unconfirmed:timeout' ;;

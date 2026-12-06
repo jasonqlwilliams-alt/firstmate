@@ -1088,7 +1088,7 @@ else
       if [ "$verdict" = input-refused ]; then
         echo "error: text not typed to $T (typed input requires the task's free lifecycle lock and an unchanged record; Claude input also requires control-free text without a trailing space and an empty composer)" >&2
       else
-        echo "error: text typed to $T but Enter was withheld after the pre-submit check failed. Inspect the pane before retrying." >&2
+        echo "error: Enter was withheld at $T after the pre-submit check failed. Inspect the pane for unsent text before retrying." >&2
       fi
       exit 1
       ;;

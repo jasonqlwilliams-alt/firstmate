@@ -740,23 +740,24 @@ fm_daemon_target_harness() {  # <target> <backend>
 fm_daemon_supervisor_present() {  # <backend> <target>
   case "$1" in
     tmux)
-      fm_backend_source tmux && fm_tmux_pane_binding_matches "$2" "${FM_SUPERVISOR_BINDING:-}"
+      fm_backend_timed_adapter=tmux fm_backend_run_timed "$FM_COMPOSER_CLAUDE_READ_MS" \
+        fm_tmux_pane_binding_matches "$2" "${FM_SUPERVISOR_BINDING:-}"
       ;;
     herdr)
       [ -n "${FM_SUPERVISOR_BINDING:-}" ] || return 1
       FM_BACKEND_HERDR_SPAWN_TARGET="$2" FM_BACKEND_HERDR_SPAWN_TERMINAL="$FM_SUPERVISOR_BINDING" \
-        fm_backend_target_exists herdr "$2" '' explicit
+        fm_backend_run_timed "$FM_COMPOSER_CLAUDE_READ_MS" fm_backend_target_exists herdr "$2" '' explicit
       ;;
   esac
 }
 
 pane_is_busy() {  # <target> <backend> <harness>
   local target=$1 backend=$2 harness=$3 native tail40
-  native=$(fm_backend_busy_state "$backend" "$target" 2>/dev/null)
+  native=$(fm_backend_run_timed "$FM_COMPOSER_CLAUDE_READ_MS" fm_backend_busy_state "$backend" "$target") || return 1
   case "$native" in
     busy) return 0 ;;
   esac
-  tail40=$(fm_backend_capture "$backend" "$target" 40 '' explicit 2>/dev/null) || return 1
+  tail40=$(fm_backend_run_timed "$FM_COMPOSER_CLAUDE_READ_MS" fm_backend_capture "$backend" "$target" 40 '' explicit) || return 1
   printf '%s' "$tail40" | grep -v '^[[:space:]]*$' | tail -12 \
     | fm_busy_lines_match "$harness"
 }
@@ -793,7 +794,7 @@ escalate_install_prepared() {  # <state>
   local state=$1 buf="$1/.subsuper-escalations" prepared="$1/.subsuper-escalations.prepared"
   local staged="$buf.staged"
   if [ "${escalation_observed_state:-}" = "$state" ]; then
-    if ! mv -f "$staged" "$prepared"; then
+    if ! rm -f "$buf.unconfirmed" || ! mv -f "$staged" "$prepared"; then
       log "could not record the observed escalation submission; delivery remains blocked"
       return 1
     fi
@@ -826,18 +827,12 @@ escalate_add() {  # <state> <distilled-item> [wake-sequence]
   printf '%s%s\n' "$prefix" "$item" >> "$buf"
 }
 
-# escalate_retire_unconfirmed: remove from the buffer exactly the items that
-# the unconfirmed digest carried (lines after its first), once one Enter-only
-# submission of that same digest is confirmed. Items added since stay.
-escalate_retire_unconfirmed() {  # <state>
-  local buf="$1/.subsuper-escalations" marker="$1/.subsuper-escalations.unconfirmed" next
-  next="$buf.retire.$$"
-  awk 'FNR == NR { if (FNR > 1) sent[$0]++; next } ($0 in sent) && sent[$0] > 0 { sent[$0]--; next } { print }' \
-    "$marker" "$buf" > "$next" || { rm -f "$next"; return 1; }
-  mv -f "$next" "$buf" || { rm -f "$next"; return 1; }
-  rm -f "$marker" || return 1
-  if [ -s "$buf" ]; then _now > "${buf}.since"; else rm -f "${buf}.since"; fi
-  rm -f "$1/.subsuper-inject-wedged" || true
+escalate_record_unconfirmed() {  # <state> <typed-digest> <buffered-items>
+  local marker="$1/.subsuper-escalations.unconfirmed"
+  { printf '%s\n' "$2"; printf '%s\n' "$3"; } > "$marker.$$" \
+    && mv -f "$marker.$$" "$marker" && return 0
+  rm -f "$marker.$$"
+  return 1
 }
 
 # Flush the escalation buffer as ONE batched, single-line digest to the
@@ -846,29 +841,42 @@ escalate_retire_unconfirmed() {  # <state>
 # A batch is never retired after Enter without a confirmed submit. An
 # unconfirmed batch stays buffered, and the marker records the exact typed
 # digest followed by the items it carried. The next flush submits only Enter
-# when the composer still holds exactly that digest, and otherwise re-delivers
-# the items inside the next digest under the may-repeat header.
+# when the composer still holds exactly that digest, and otherwise allows one
+# re-delivery under the may-repeat header.
 escalate_flush() {  # <state>
-  local state=$1 buf queue staged items n msg rc=0 flush_in_progress=0 marker prev had_marker=0
+  local state=$1 buf queue staged items n msg rc=0 flush_in_progress=0 marker prev previous_body had_marker=0
   buf="$state/.subsuper-escalations"
   marker="${buf}.unconfirmed"
+  staged="$buf.staged"
   escalate_install_prepared "$state" || return 1
   [ -s "$buf" ] || return 0
   [ ! -e "$marker" ] || had_marker=1
   if [ -s "$marker" ]; then
-    prev=$(sed -n 1p "$marker")
+    IFS= read -r prev < "$marker" || return 1
+    if ! awk 'FNR == NR { if (FNR > 1) sent[$0]++; next } sent[$0] > 0 { sent[$0]--; next } { print }' \
+      "$marker" "$buf" > "$staged"; then
+      rm -f "$staged"
+      return 1
+    fi
     flush_in_progress=1
     inject_msg "$prev" "$state" enter-only || rc=$?
+    if [ "$rc" -eq 0 ]; then
+      escalation_observed_state=$state
+      escalate_install_prepared "$state" || rc=1
+    else
+      rm -f "$staged"
+    fi
     flush_in_progress=0
-    if [ "$rc" -eq 0 ]; then escalate_retire_unconfirmed "$state" || rc=1; fi
     if [ "${shutdown_pending:-0}" -eq 1 ]; then cleanup; fi
     # 3: the composer no longer holds that digest, so re-deliver it below.
     [ "$rc" -eq 3 ] || return "$rc"
+    if fm_operational_input_body "$prev" previous_body; then
+      case "$previous_body" in "$FM_AFK_UNCONFIRMED_REPEAT_HEADER "*) return 1 ;; esac
+    fi
     rc=0
   fi
   queue="${FM_WAKE_QUEUE:-$state/.wake-queue}"
   [ -e "$queue" ] || queue=/dev/null
-  staged="$buf.staged"
   : > "$staged" || return 1
   if ! items=$(awk -F '\t' -v retained="$staged" '
     FILENAME == ARGV[1] { queued["@wake:" $2] = 1; next }
@@ -884,27 +892,24 @@ escalate_flush() {  # <state>
   msg=$(fm_afk_escalation_text <<< "$items" | awk 'NR>1{printf " | "} {printf "%s",$0} END{print ""}')
   # Single-line wrapper: no embedded newlines (inject_msg also collapses as a
   # safety net, but keeping the source single-line makes the intent explicit).
-  msg=$(printf 'Supervisor escalate (%s event(s)): %s (pre-read; re-arm not needed — watcher daemon-managed)' "$n" "$msg")
+  msg=$(printf 'Supervisor escalate (%s event(s)): %s (pre-read, watcher daemon-managed, re-arm not needed)' "$n" "$msg")
   if [ "$had_marker" -eq 1 ]; then
     msg="$FM_AFK_UNCONFIRMED_REPEAT_HEADER $msg"
   fi
   inject_typed_text=
-  inject_msg "$msg" "$state" || rc=$?
+  if [ "$had_marker" -eq 1 ]; then
+    inject_msg "$msg" "$state" '' "$items" || rc=$?
+  else
+    inject_msg "$msg" "$state" || rc=$?
+  fi
   case "$rc" in
     0)
       escalation_observed_state=$state
-      rm -f "$marker"
       escalate_install_prepared "$state" || rc=1 ;;
     2)
       rm -f "$staged"
-      if [ -n "$inject_typed_text" ] \
-        && { printf '%s\n' "$inject_typed_text"; printf '%s\n' "$items"; } > "$marker.$$" \
-        && mv -f "$marker.$$" "$marker"; then
-        # A first uncertain submit restarts the batch clock, so the alarm
-        # follows a digest that stays unconfirmed rather than this attempt.
-        [ "$had_marker" -eq 1 ] || _now > "${buf}.since"
-      else
-        rm -f "$marker.$$"
+      if [ "$had_marker" -eq 0 ] \
+        && { [ -z "$inject_typed_text" ] || ! escalate_record_unconfirmed "$state" "$inject_typed_text" "$items"; }; then
         : > "$marker" 2>/dev/null || true
         log "could not record the unconfirmed digest; it stays buffered for re-delivery under the may-repeat header"
       fi ;;
@@ -1418,6 +1423,10 @@ legacy_tmux_window_for_task() {  # <task-key> <state>
 }
 
 # --- injection --------------------------------------------------------------
+fm_daemon_inject_composer() {  # <backend> <target>
+  fm_backend_run_timed "$FM_COMPOSER_CLAUDE_READ_MS" fm_backend_composer_state "$1" "$2" '' explicit
+}
+
 # inject_msg: send one escalation digest to the supervisor pane.
 # Returns 0 for confirmed delivery, 2 for an unconfirmed outcome after Enter,
 # or 1 to defer the digest. inject_typed_text holds the exact text typed.
@@ -1436,8 +1445,8 @@ legacy_tmux_window_for_task() {  # <task-key> <state>
 #     after dim/faint ghost text and borders are ignored (a human's half-typed
 #     line, or a previous injection's unsent text), defer entirely - injecting
 #     would merge with the human's text.
-inject_msg() {  # <message> [state] [enter-only]
-  local msg=$1 state target backend harness retries sleep_s verdict composer encoded submit_mode enter_only=${3:-}
+inject_msg() {  # <message> [state] [enter-only] [retry-items]
+  local msg=$1 state target backend harness retries sleep_s verdict composer encoded submit_mode enter_only=${3:-} retry_items=${4:-}
   state="${2:-$(_state_root)}"
   # (1) Presence-gate: inject ONLY when afk is active. When afk is off, the
   # daemon self-handles and stays quiet; firstmate drives the normal always-on
@@ -1476,7 +1485,7 @@ inject_msg() {  # <message> [state] [enter-only]
     msg=$encoded
   elif [ "$submit_mode" != claude ]; then
     # Only Claude's composer frame can prove it holds exactly the earlier text.
-    composer=$(fm_backend_composer_state "$backend" "$target" '' explicit 2>/dev/null)
+    composer=$(fm_daemon_inject_composer "$backend" "$target") || composer=unknown
     if [ "$composer" = empty ]; then return 3; fi
     log "inject deferred: the unconfirmed digest may still be in the composer (state=${composer:-unknown}); submit or clear it in the pane"
     return 1
@@ -1504,8 +1513,12 @@ inject_msg() {  # <message> [state] [enter-only]
         log "inject deferred: the composer does not hold exactly the unconfirmed digest (state=${composer:-unknown})"
         return 1 ;;
     esac
-  elif [ "$submit_mode" = explicit ]; then
-    composer=$(fm_backend_composer_state "$backend" "$target" '' explicit 2>/dev/null)
+  elif [ "$submit_mode" = explicit ] || [ -n "$retry_items" ]; then
+    if [ "$submit_mode" = claude ]; then
+      composer=$(fm_backend_guarded_composer_state "$backend" "$target" '' '' claude '' automatic)
+    else
+      composer=$(fm_daemon_inject_composer "$backend" "$target") || composer=unknown
+    fi
     if [ "$composer" != empty ]; then
       log "inject deferred: supervisor composer not confirmed-empty (state=${composer:-unknown}: pending input, dead-shell prompt, or unreadable pane)"
       return 1
@@ -1518,21 +1531,25 @@ inject_msg() {  # <message> [state] [enter-only]
   # re-export of fm_tmux_submit_core - byte-identical to calling it directly.
   retries=${FM_INJECT_CONFIRM_RETRIES:-$INJECT_CONFIRM_RETRIES_DEFAULT}
   sleep_s=${FM_INJECT_CONFIRM_SLEEP:-$INJECT_CONFIRM_SLEEP_DEFAULT}
+  local fm_submit_away_harness=$harness
   inject_typed_text=$msg
+  if [ -n "$retry_items" ]; then
+    escalate_record_unconfirmed "$state" "$msg" "$retry_items" || return 1
+  fi
   if [ -n "$enter_only" ]; then
-    verdict=$(fm_backend_submit_pending_text "$backend" "$target" "$msg" "$retries" "$sleep_s" '' "$submit_mode")
+    verdict=$(fm_backend_submit_pending_text "$backend" "$target" "$msg" "$retries" "$sleep_s")
   else
     verdict=$(fm_backend_send_text_submit "$backend" "$target" "$msg" "$retries" "$sleep_s" "$sleep_s" '' "$submit_mode")
   fi
-  case "$submit_mode:$verdict" in
-    *:unconfirmed:*|claude:pending)
+  case "$verdict" in
+    unconfirmed:*|pending)
       log "inject delivery unconfirmed after Enter (verdict=$verdict)"
       return 2 ;;
   esac
   case "$verdict" in
     empty) return 0 ;;
-    input-refused) log "inject deferred: supervisor composer not confirmed-empty by Claude's submit guard" ;;
-    enter-withheld) log "inject deferred: digest typed but Enter was withheld because the pre-submit check did not pass" ;;
+    input-refused) log "inject deferred: supervisor composer not confirmed-empty by the submit guard" ;;
+    enter-withheld) log "inject deferred: Enter was withheld because the pre-submit check did not pass" ;;
     *) log "inject failed: submit unconfirmed after $retries retries (verdict=$verdict, text may be in composer)" ;;
   esac
   return 1

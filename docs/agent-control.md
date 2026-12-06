@@ -80,7 +80,7 @@ The same doorbell guard applies to watcher re-rings and on the remote secondmate
 Recorded local typed and key sends recheck the route and read the current harness under the task's lifecycle lock, then hold it through submission or the key and any harness-specific follow-up.
 On tmux and Herdr, every verification read a typed send takes after typing runs under a deadline of about seven seconds, for every harness.
 A read that runs out of time withholds Enter before the first Enter and leaves delivery unconfirmed after it, so the send ends and releases the lock.
-On tmux, confirmation also requires the pane to keep the process it had when typing began, so a pane ID reused by a respawned process never confirms delivery.
+On tmux, confirmation requires the same server, pane process, and foreground process identity observed before typing.
 A local `$`-prefixed task send reads the current harness under that same lock before choosing the inbox or typed route.
 Prose and fire-and-forget steers to task selectors can enqueue under the task metadata lock while lifecycle control is busy.
 Doorbells verify the recorded backend and target under the lifecycle lock and use the current recorded harness to choose the composer guard.
@@ -89,12 +89,11 @@ A timeout stops the ring and leaves the steer queued.
 A remote host that accepts the doorbell budget shares up to 15 seconds across the home-bound liveness probe and all screen reads after enqueue, with a lower limit for shorter parent transport windows.
 If that budget runs out, the send returns with the steer still queued, and reply-tracked requests remain eligible for the parent's pending-reply recovery.
 If the parent transport expires before it receives the enqueue result, it reports delivery as unconfirmed even when the steer is already queued.
-Herdr's write-time identity checks can outlast the doorbell read budget, with the same unconfirmed transport result for an already queued steer.
+Herdr's write-time identity checks have their own deadline, so they can outlast the shared doorbell screen budget.
 The compatibility retry on an older remote host uses that host's unbudgeted doorbell, so a slow screen read can leave the steer durably queued while the parent reports delivery as unconfirmed.
 See [remote secondmate operation](remote-secondmates.md#normal-operation) for safe retries after an unconfirmed transport.
 Automatic Claude input requires a readable composer frame that classifies as empty across all its input rows before typing.
-Before each Enter, the guard compares the composer rows with the expected text and ignores Unicode format characters (`Cf`) on both sides because Claude can omit them from its display.
-An away digest can pass this comparison when its U+2063 separator is absent from the capture.
+Before each Enter, the guard compares the composer rows with the expected text and allows the leading U+2063 of the operational prefix to be absent from Claude's capture.
 The submitted text retains the separator.
 An unreadable screen or a dialog that obscures the composer blocks the write even when the exact confirmation layout is absent.
 Guarded typed sends refuse text containing control characters, including tabs and newlines, and text ending in a space, because the composer read trims trailing spaces and could never prove the typed text.

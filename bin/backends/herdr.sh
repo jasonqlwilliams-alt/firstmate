@@ -3303,8 +3303,13 @@ fm_backend_herdr_send_text_line() {  # <target> <text>
 # Verified: `pane send-text` does NOT auto-submit (contrary to the addendum's
 # original guess); it behaves exactly like tmux's `-l` literal send.
 fm_backend_herdr_send_literal() {  # <target> <text>
-  fm_backend_herdr_target_ready "$1" || return 1
+  fm_backend_herdr_write_ready "$1" || return "$?"
   fm_backend_herdr_cli "$FM_BACKEND_HERDR_SESSION" pane send-text "$FM_BACKEND_HERDR_PANE" "$2" >/dev/null 2>&1
+}
+
+fm_backend_herdr_write_ready() {  # <target>
+  fm_backend_herdr_parse_target "$1" || return 1
+  fm_backend_timed_adapter=herdr fm_backend_run_timed "$FM_COMPOSER_CLAUDE_READ_MS" fm_backend_herdr_target_ready "$1"
 }
 
 # fm_backend_herdr_normalize_key: map firstmate's key vocabulary (Enter,
@@ -3327,7 +3332,7 @@ fm_backend_herdr_normalize_key() {  # <key>
 # fm_backend_herdr_send_key: one named special key. Mirrors fm-send.sh's --key
 # path (tmux's `send-keys -t T key`).
 fm_backend_herdr_send_key() {  # <target> <key>
-  fm_backend_herdr_target_ready "$1" || return 1
+  fm_backend_herdr_write_ready "$1" || return "$?"
   local key
   key=$(fm_backend_herdr_normalize_key "$2")
   fm_backend_herdr_cli "$FM_BACKEND_HERDR_SESSION" pane send-keys "$FM_BACKEND_HERDR_PANE" "$key" >/dev/null 2>&1
@@ -3596,9 +3601,21 @@ fm_backend_herdr_send_text_submit() {  # <target> <text> <retries> <enter-sleep>
     footer_baseline=$(fm_backend_herdr_rendered_busy_state "$target")
   fi
   while :; do
+    if [ -n "${fm_submit_away_harness:-}" ]; then
+      raw_status=$(fm_backend_herdr_agent_status_raw "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE" timed) || raw_status=
+      case "$raw_status" in
+        idle|done) ;;
+        *)
+          if [ "$enter_sent" -eq 0 ]; then printf 'enter-withheld'; else printf 'unconfirmed:unknown'; fi
+          return 0 ;;
+      esac
+    fi
     fm_composer_submit_check_input "$target" pending "$enter_sent" || return 0
     if fm_backend_herdr_send_key "$target" Enter; then
       enter_sent=1
+    elif [ "$?" -eq 124 ]; then
+      if [ "$enter_sent" -eq 0 ]; then printf 'enter-withheld'; else printf 'unconfirmed:timeout'; fi
+      return 0
     elif [ "$enter_sent" -eq 0 ]; then
       i=$((i + 1))
       if [ "$i" -ge "$retries" ]; then

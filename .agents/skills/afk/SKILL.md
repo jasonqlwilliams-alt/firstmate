@@ -234,7 +234,7 @@ These properties must hold:
   If the prepared remainder cannot replace the buffer, the same write failure can suppress the wedge alarm until replacement succeeds.
   Return catch-up can clear its gate after publishing evidence even if artifact removal fails. Any delivery artifacts left behind can appear in later catch-up.
 - Wedge detection runs on a bounded cadence while the supervisor binding matches. A mismatch keeps the digest buffered and delays the alarm.
-- A non-Claude composer cannot prove it holds exactly the unconfirmed digest, so a swallowed Enter there defers until the composer is empty and the items are re-delivered under the may-repeat header.
+- Enter-only recovery uses the Claude composer proof. Other tools wait for an empty composer and use the same one-re-delivery limit.
 - The daemon identifies the supervisor harness at the start of each digest attempt. Switching tools in the same pane during an attempt can leave the original harness's submit rules in use until that attempt ends.
 - Declared external waits are rechecked on a separate, bounded, condition-aware cadence rather than being mislabeled as wedges; items held for the captain are not rechecked while the posture record exists.
 - The catch-all scan backs up the keyword classifier.
