@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Shared redaction for terminal captures that Firstmate writes as evidence.
+# Shared redaction for text that Firstmate writes as test evidence.
 # Usage: . bin/fm-evidence-redact-lib.sh; <capture> | fm_evidence_redact
 #
 # Evidence writers must filter captured text before writing it because a
@@ -9,10 +9,10 @@
 # tests/fm-evidence-redact.test.sh exercises both the filter and the composer
 # guard's failure-path pane dump, including a home path split by tmux wrapping.
 #
-# Replaced, case-insensitively and longest value first:
+# Matches fold ASCII case and prefer the longest value at each position:
 #   <home>  the real home directory from the account database, the current
 #           $HOME, and the physical (symlink-resolved) form of each
-#   <host>  the node name and its short form, plus $HOSTNAME
+#   <host>  the node name and $HOSTNAME, including the short form of each
 #   <user>  the account name, plus $USER and $LOGNAME
 # A literal home path matches anywhere on a line.
 # A user or host name is replaced only as a whole word, never inside a longer
