@@ -1,0 +1,10 @@
+Local Firstmate remote lifecycle with fixture Git repositories and a local SSH boundary
+
+FM_TEST_BEGIN 2026-12-06T12:01:10Z tests/fm-remote-secondmate-lifecycle-e2e.test.sh family=secondmate expected_gate_skip=none
+ok - seeding carries bitbucket, self-hosted, and scp-like origins through to the remote clone
+ok - remote seed registers the route and provisions the whole home and project clone on that host
+ok - remote spawn launches on the remote-local backend and records a host-qualified route
+ok - marked send and routed reply complete through the existing parent correlation owner
+ok - remote retirement refuses child work, then removes only its own endpoint while a shared-session sibling survives
+FM_TEST_END 2026-12-06T12:07:48Z tests/fm-remote-secondmate-lifecycle-e2e.test.sh exit=0 duration_ms=397963 gate_skip=false
+Observed process exit 0 in 398.13s

@@ -1,0 +1,54 @@
+Requested ten-script rerun with a synthetic guarded worker on the target revision
+
+Script | Batch exit | Final target exit | Reclassification
+--- | --- | --- | ---
+fm-test-run.test.sh | 1 | 1 | Nested detached session-lock fixture timed out on target and base.
+fm-remote-secondmate-lifecycle-e2e.test.sh | 124 | 0 | Completed after raising the script deadline.
+fm-remote-transport-lanes.test.sh | 1 | 1 | The fixture lacks fm-workset-lib.sh on target and base.
+fm-procevent.test.sh | 1 | 0 | Completed with a private PID namespace and continuous reaping.
+fm-inactive-reconcile.test.sh | 1 | 1 | The idle secondmate watcher exits early on target and base.
+fm-watch-triage.test.sh | 1 | 1 | The stale suppressor assertion fails on target and base.
+fm-backend-tmux-smoke.test.sh | 0 | 0 | Passed against a real private tmux server.
+fm-backlog-atomicity.test.sh | 124 | 1 | State-boundary assertion also fails on base.
+fm-captain-hold-lifecycle.test.sh | 124 | 1 | Retention-replay assertion also fails on base.
+fm-secondmate-reconcile.test.sh | 1 | 1 | The full script stopped at a cooldown timing assertion also reproduced on base. H1 completed independently.
+
+Base-control output for the failures reproduced on target
+
+fm-test-run (nested session lock)
+not ok - timed out waiting for launch fixture: <fixture>/owner-record/launch-detach/result
+
+fm-remote-transport-lanes
+not ok - the control-state call did not complete through the worker: <fixture>: line 131: <fixture>: No such file or directory
+
+fm-inactive-reconcile
+not ok - idle secondmate watcher exited unexpectedly
+
+fm-watch-triage
+not ok - stale suppressor not advanced on absorb
+
+fm-backlog-atomicity
+not ok - bootstrap trusted a worker record after its state boundary changed
+
+fm-captain-hold-lifecycle (retention replay case)
+not ok - a failed cleanup lost the pending record that replays the retention
+
+fm-secondmate-reconcile (cooldown delivery timing case)
+not ok - the cooldown began before delivery finished: start=<timestamp> nudged=<timestamp>
+
+Target process-event and terminal excerpts
+
+ok - real tmux: fm_backend_tmux_create_task creates a window and refuses a duplicate
+ok - real tmux: fm_backend_tmux_send_text_line sends literal text and submits with Enter
+ok - real tmux: fm_backend_tmux_send_literal + fm_backend_tmux_send_key Enter submit as two separate steps
+ok - real tmux: fm_backend_tmux_capture's -S -N bound trims old history for a small window and reaches it for a large one
+ok - real tmux: fm_backend_tmux_resolve_bare_selector (list-live) finds the created window by name
+ok - real tmux: fm_backend_tmux_resolve_bare_selector fails for a window that does not exist
+ok - real tmux: kill removes the window and the readable session inventory authoritatively classifies it missing
+ok - real tmux: a bound caller outside tmux cold-starts the server without its launch binding
+ok - a detached listener starts reparented, with a live descendant tree under it
+ok - retiring a source reaps its reparented listener and every descendant under it
+ok - a runner exits on the ordinary stop signal instead of outliving it
+all procevent tests passed
+FM_TEST_END 2026-12-06T12:20:15Z tests/fm-procevent.test.sh exit=0 duration_ms=297604 gate_skip=false
+Observed process exit 0 in 297.77s

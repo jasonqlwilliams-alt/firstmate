@@ -1,0 +1,18 @@
+H1 with the real Firstmate notifier and the fixture terminal
+
+Base commit, stock fixture, 15-second outer guard
+Outer verification deadline expired
+Observed process exit 124 in 15.03s
+
+Target commit, stock fixture
+ok - teardown retires the cooldown before a replacement can inherit it
+Observed process exit 0 in 1.87s
+
+Target commit, stalled snapshot read before the terminal signal
+not ok - the reconcile ask never rang the mate within 10s (notifier status 124): Injected a stalled snapshot read before the terminal send
+Observed process exit 1 in 10.24s
+
+Target commit, fixture release delayed past the one-second stub deadline
+Delayed fixture release after the terminal send reached the barrier
+not ok - the fake tmux doorbell timed out waiting for release
+Observed process exit 1 in 3.78s

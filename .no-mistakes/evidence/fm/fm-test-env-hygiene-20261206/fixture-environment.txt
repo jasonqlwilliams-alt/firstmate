@@ -1,0 +1,20 @@
+Firstmate fixture bootstrap and real local backend/Git CLI with synthetic worker variables and PATH
+
+Base commit fixture setup
+NOTICE: auto-detected herdr runtime (HERDR_ENV=1) - spawning into the EXPERIMENTAL herdr backend. Set config/backend or pass --backend tmux to opt out.
+Backend in fixture: herdr
+Worker-only variables reached the fixture
+REFUSED: guarded git cannot resolve the real Git executable.
+Fixture probe exit 1
+
+Target commit fixture setup
+Backend in fixture: tmux
+Worker-only variables cleared
+Created fixture repository on branch fixture
+gh version 2.100.0 (2026-09-04)
+https://github.com/cli/cli/releases/tag/v2.100.0
+0.1.30
+jq remains available from the mixed PATH directory: jq
+{"fixture":"usable"}
+helper resolved through empty PATH entry
+Fixture probe exit 0
