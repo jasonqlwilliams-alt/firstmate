@@ -14,6 +14,7 @@ Verified on 2026-06-11 with codex-cli 0.139.0 unless a fact gives a newer versio
 | Resume | `codex resume <session-id>`, using the id printed on quit. |
 | Model flag | `--model <model>`. |
 | Effort flag | `-c 'model_reasoning_effort="<low\|medium\|high\|xhigh>"'`, verified on codex-cli 0.142.1 whose installed schema contains `model_reasoning_effort`, active config uses it, and bundled catalog advertises only these four values while omitting `max`. |
+| Fast mode | `--enable fast_mode -c 'service_tier="fast"'`, added only under the [Codex service tier](../../../../../docs/configuration.md#codex-service-tier-configcodex-service-tier) opt-in; on codex-cli 0.172.0 one `codex exec` turn on `gpt-6.2-sol` with these flags completed normally on a ChatGPT sign-in (2026-12-06), while the CLI does not log the service tier it applied. |
 | Model discovery | Open the current interactive session's `/model` picker. |
 
 A directory trust dialog appears on the first run for a repository root: "Do you trust the contents of this directory?"

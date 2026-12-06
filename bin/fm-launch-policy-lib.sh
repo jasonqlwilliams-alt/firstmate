@@ -2,8 +2,8 @@
 # Shared launch policies. No side effects on source.
 # fm_claude_permission_resolve <config-dir> sets CLAUDE_PERMISSION_MODE and
 # CLAUDE_PERM_FLAG, preserving spawn's fail-closed configuration semantics.
-# fm_codex_service_tier_resolve <config-dir> sets CODEX_SERVICE_TIER,
-# CODEX_TIER_FLAG, and CODEX_TIER_NOTICE for one codex launch; the
+# fm_codex_service_tier_resolve <config-dir> sets CODEX_TIER_FLAG and
+# CODEX_TIER_NOTICE for one codex launch; the
 # config/codex-service-tier section of bin/fm-spawn.sh's header owns its contract.
 # fm_launch_environment_clear removes operational-home and harness identities
 # before starting a long-lived terminal server. The same list supplies env -u
@@ -66,7 +66,7 @@ fm_codex_tier_config_error() {
 # and CODEX_TIER_CAP. Blank lines and lines starting with # are ignored.
 fm_codex_tier_config_parse() {  # <file>
   local file=$1 line key value extra seen_fast=0 n
-  CODEX_TIER_UNTIL= CODEX_TIER_BASELINE= CODEX_TIER_CAP=
+  CODEX_TIER_UNTIL='' CODEX_TIER_BASELINE='' CODEX_TIER_CAP=''
   while IFS= read -r line || [ -n "$line" ]; do
     line=${line%$'\r'}
     read -r key value extra <<< "$line"
@@ -175,7 +175,7 @@ fm_codex_tier_quota_verdict() {
 
 fm_codex_service_tier_resolve() {  # <config-dir>
   local file="$1/codex-service-tier" present verdict today
-  CODEX_SERVICE_TIER=standard CODEX_TIER_FLAG= CODEX_TIER_NOTICE=
+  CODEX_TIER_FLAG='' CODEX_TIER_NOTICE=''
   present=$(fm_config_source_present "$file") || return 1
   [ "$present" = 1 ] || return 0
   if [ ! -f "$file" ] || [ ! -r "$file" ]; then
@@ -191,7 +191,6 @@ fm_codex_service_tier_resolve() {  # <config-dir>
   fi
   # shellcheck disable=SC2034 # Output for launch callers.
   if [ "$verdict" = ok ]; then
-    CODEX_SERVICE_TIER=fast
     CODEX_TIER_FLAG=$FM_CODEX_FAST_FLAGS
   else
     CODEX_TIER_NOTICE="notice: codex fast mode skipped (${verdict#skip }); launching in standard mode"

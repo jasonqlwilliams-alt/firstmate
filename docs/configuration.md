@@ -41,6 +41,7 @@ bin/                 tracked helper scripts (see AGENTS.md section 2 for the fir
 .env                 optional Relay pairing token and mail-plane credentials (see "Relay" and "Mail plane" below); LOCAL, gitignored
 config/crew-harness  static crewmate harness override (see "Harness support" below)
 config/claude-permission-mode  Claude worker permission posture (see "Claude permission mode" below)
+config/codex-service-tier  opt-in Codex fast mode for new Codex launches (see "Codex service tier" below)
 config/crew-dispatch.json  firstmate-maintained, human-editable dispatch rules (see "Crew dispatch profiles" below)
 config/cursor-model-allowlist  spawn-time Cursor model lock (see "Cursor model allowlist" below)
 config/secondmate-harness  primary's secondmate launch profile (see "Harness support" below)
@@ -753,6 +754,41 @@ Any other value, or an unreadable file, refuses every spawn from that home, whic
 The [primary cold-start command](primary-recovery.md) uses the same resolver before creating a launch pane.
 The file is a captain-wide safety preference, so it is inherited into secondmate homes under the [`secondmate-provisioning`](../.agents/skills/secondmate-provisioning/SKILL.md) inherited-local-material contract; a secondmate's own Claude crewmates then launch on the same posture.
 The [Claude adapter reference](../.agents/skills/harness-adapters/references/harness/claude.md) records the verified shape of both launches and which once-per-machine dialog each one can meet.
+
+## Codex service tier (config/codex-service-tier)
+
+The optional local, gitignored `config/codex-service-tier` opts new Codex launches into Codex's standard Fast speed: crewmates, scouts, Codex secondmates, and control-plane relaunches alike.
+When the file is absent, every Codex launch is unchanged, and no other harness ever reads it.
+The file holds a `fast` line, a required `until YYYY-MM-DD` expiry line, and optionally a paired `credit-baseline <credits>` and `credit-cap <credits>`; blank lines and lines beginning with `#` are ignored.
+For example:
+
+```text
+fast
+until 2026-12-31
+credit-baseline 20000
+credit-cap 25000
+```
+
+Fast is the only accepted tier; Ultrafast is deliberately not offered.
+Any other content refuses the Codex launch before any endpoint, worktree, or task record exists, and names the expected lines.
+A selected launch adds `--enable fast_mode -c 'service_tier="fast"'` to the Codex command line only, so it never edits `~/.codex/config.toml` and never changes the captain's own Codex sessions.
+
+Each Codex launch re-checks the opt-in and launches in standard mode, printing one `notice: codex fast mode skipped (<why>)` line, when any of these holds:
+
+- The local date is after the `until` date, so the opt-in switches itself off; renewing it is a config edit.
+- A bounded, read-only `quota-axi --provider codex --json --no-credential-refresh` reading is unavailable, unreadable, stale, or reports unknown availability.
+- That reading reports Codex rate-limited, or the plan allowance exhausted with no purchased credits left to continue.
+- `credit-cap` is set and at least that many credits have been drawn below `credit-baseline`, or the reading carries no credit balance to check against.
+
+Fast mode bills the plan's included Codex allowance at a speed multiplier, and on a ChatGPT sign-in it keeps running on purchased credits after the allowance is used up; this opt-in allows that overflow.
+quota-axi reports the purchased-credit balance in credits, not dollars, and OpenAI publishes no fixed dollar price per credit, so choose `credit-cap` from the account's own purchase.
+Record `credit-baseline` as the `credits.remaining` value from the same quota-axi command when opting in; the cap then counts every credit the account draws from that point, including standard-mode and non-Firstmate use, and a credit purchase raises the balance and so shortens the measured draw.
+Without the credit lines, the opt-in is bounded by its `until` date only.
+
+The guard runs at launch, so a running worker keeps the speed it launched with until it exits or is relaunched.
+`bin/fm-spawn.sh` reads the file on every Codex spawn and relaunch, and the file is inherited into secondmate homes under the [`secondmate-provisioning`](../.agents/skills/secondmate-provisioning/SKILL.md) inherited-local-material contract.
+To roll back, delete `config/codex-service-tier`; the next Codex launch in every home is standard again.
+The [Codex adapter reference](../.agents/skills/harness-adapters/references/harness/codex.md) records the verified launch shape.
 
 ## Worker launch environment (config/launch-env-allowlist)
 
