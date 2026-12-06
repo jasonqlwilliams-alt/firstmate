@@ -1140,10 +1140,10 @@ fm_backend_run_timed() (  # <milliseconds> <backend-function> [args...]
   FM_HOME="$FM_HOME" FM_ROOT="$FM_ROOT" FM_BACKEND_HERDR_ENDPOINT_META="${FM_BACKEND_HERDR_ENDPOINT_META:-}" \
     FM_BACKEND_HERDR_SPAWN_TARGET="${FM_BACKEND_HERDR_SPAWN_TARGET:-}" \
     FM_BACKEND_HERDR_SPAWN_TERMINAL="${FM_BACKEND_HERDR_SPAWN_TERMINAL:-}" \
-    fm_run_timed --kill "$(fm_timeout_seconds "$limit_ms")" \
-    bash -uc 'unset fm_submit_claude_backend fm_submit_timed_backend
+    fm_run_timed_private_bash "$(fm_timeout_seconds "$limit_ms")" \
+    'unset fm_submit_claude_backend fm_submit_timed_backend
       . "$1" && { [ -z "$2" ] || fm_backend_source "$2"; } && shift 2 && "$@"' \
-    _ "$FM_BACKEND_LIB_DIR/fm-backend.sh" "${fm_backend_timed_adapter:-}" "$@" </dev/null 2>/dev/null
+    "$FM_BACKEND_LIB_DIR/fm-backend.sh" "${fm_backend_timed_adapter:-}" "$@" 2>/dev/null
 )
 
 # fm_backend_guarded_composer_state: the composer verdict a caller must have

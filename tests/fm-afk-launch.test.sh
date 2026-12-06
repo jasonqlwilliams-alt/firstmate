@@ -1261,6 +1261,60 @@ unit_confirmed_absence_succeeds() {
   rm -rf "$st"
 }
 
+unit_timed_verification_arguments_stay_private() {
+  local st secret
+  st=$(mktemp -d "${TMPDIR:-/tmp}/fm-afk-private-verification.XXXXXX")
+  mkdir -p "$st/state" "$st/bin"
+  cat > "$st/bin/timeout" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$@" >> "$FM_TEST_TIMEOUT_ARGV"
+[ "$1 $2" = '-s KILL' ] || exit 1
+shift 3
+exec "$@"
+SH
+  chmod +x "$st/bin/timeout"
+  secret=$'PRIVATE-VERIFICATION-FIXTURE\nsecond line\\\n'
+  printf '%s\0' '' "$secret" '' > "$st/expected"
+  if FM_HOME="$st" FM_STATE_OVERRIDE="$st/state" PATH="$st/bin:$PATH" \
+    FM_TEST_TIMEOUT_ARGV="$st/argv" FM_TIMEOUT_MECHANISM_OVERRIDE='' bash -c '
+      . "$1"
+      fm_backend_run_timed 1000 printf "%s\0" "" "$2" "" > "$3/backend" &&
+        fm_afk_launch_timed printf "%s\0" "" "$2" "" > "$3/launcher"
+    ' _ "$LAUNCH" "$secret" "$st" && [ -s "$st/argv" ] \
+      && cmp -s "$st/expected" "$st/backend" && cmp -s "$st/expected" "$st/launcher" \
+      && ! grep -Fq 'PRIVATE-VERIFICATION-FIXTURE' "$st/argv"; then
+    pass 'timed backend and launcher reads keep exact input out of the timeout process arguments'
+  else
+    fail 'timed backend or launcher reads lost input or exposed it in process arguments'
+  fi
+  rm -rf "$st"
+}
+
+unit_restore_keeps_wedge_report_private() {
+  local st backup marker mode
+  st=$(mktemp -d "${TMPDIR:-/tmp}/fm-afk-wedge-restore.XXXXXX")
+  mkdir -p "$st/state"
+  backup=$(mktemp -d "$st/state/.afk-launch-backup.XXXXXX")
+  marker=.subsuper-inject-wedged
+  printf 'private wake retained during a wedge\n' > "$backup/$marker"
+  chmod 644 "$backup/$marker"
+  if FM_HOME="$st" FM_STATE_OVERRIDE="$st/state" bash -c '
+    umask 022
+    . "$1"
+    fm_afk_launch_restore_backup "$2" 0
+  ' _ "$LAUNCH" "$backup" && [ "$(cat "$st/state/$marker")" = 'private wake retained during a wedge' ]; then
+    mode=$(stat -c %a "$st/state/$marker" 2>/dev/null || stat -f %Lp "$st/state/$marker")
+    if [ "$mode" = 600 ]; then
+      pass 'rollback restores a legacy wedge report at mode 0600'
+    else
+      fail "rollback restored a wedge report at mode $mode"
+    fi
+  else
+    fail 'rollback did not restore the wedge report'
+  fi
+  rm -rf "$st"
+}
+
 unit_incomplete_restore_retains_backup() {
   local st backup
   st=$(mktemp -d "${TMPDIR:-/tmp}/fm-afk-restore-fail.XXXXXX")
@@ -1484,6 +1538,8 @@ unit_stop_confirms_daemon_exit
 unit_refresh_validates_record
 unit_clear_failure_aborts_entry
 unit_confirmed_absence_succeeds
+unit_timed_verification_arguments_stay_private
+unit_restore_keeps_wedge_report_private
 unit_incomplete_restore_retains_backup
 unit_flag_write_failure_aborts
 e2e_herdr

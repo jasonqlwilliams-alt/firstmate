@@ -801,3 +801,59 @@ SH
 )
 
 test_tmux_handover_after_foreground_exit
+
+test_handover_stops_at_stalled_reads() {
+  local fixture stage diagnostic
+  fixture="$TMP_ROOT/stalled-handover"
+  new_home "$fixture/home"
+  cat > "$fixture/driver" <<'SH'
+#!/usr/bin/env bash
+case "$1" in
+  target-exists) exit 0 ;;
+  lock-status)
+    if [ "$FM_TEST_STALL_STAGE" = lock ] && grep -Fxq /exit "$FM_TEST_HANDOVER_DIR/sends"; then
+      : > "$FM_TEST_HANDOVER_DIR/read-started"
+      sleep 4
+      printf 'released\n'
+    else
+      printf 'held\n'
+    fi ;;
+  busy)
+    if [ "$FM_TEST_STALL_STAGE" = stow ] && grep -Fxq /stow "$FM_TEST_HANDOVER_DIR/sends"; then
+      : > "$FM_TEST_HANDOVER_DIR/read-started"
+      sleep 4
+    fi
+    exit 1 ;;
+  composer) printf 'empty\n' ;;
+  send) printf '%s\n' "$2" >> "$FM_TEST_HANDOVER_DIR/sends" ;;
+  launch) : > "$FM_TEST_HANDOVER_DIR/launched" ;;
+  *) exit 1 ;;
+esac
+SH
+  chmod +x "$fixture/driver"
+  for stage in stow lock; do
+    : > "$fixture/sends"
+    rm -f "$fixture/read-started"
+    if FM_HOME="$fixture/home" FM_BACKUP_HELM_DRIVER="$fixture/driver" \
+      FM_TEST_STALL_STAGE="$stage" FM_TEST_HANDOVER_DIR="$fixture" \
+      FM_BACKUP_HELM_STOW_TIMEOUT=1 FM_BACKUP_HELM_LOCK_TIMEOUT=1 FM_BACKUP_HELM_POLL=0.1 \
+      helm handover --harness pi --backend tmux --target firstmate:0 --workspace "$fixture/home" \
+      > "$fixture/out" 2> "$fixture/err"; then
+      fail "handover proceeded after the $stage verification deadline"
+    fi
+    assert_present "$fixture/read-started" "handover did not reach the stalled $stage read"
+    assert_absent "$fixture/launched" "handover launched after the $stage verification deadline"
+    case "$stage" in
+      stow)
+        diagnostic='waiting for /stow to finish'
+        cmp -s "$fixture/sends" <(printf '/stow\n') || fail 'handover sent /exit after a stalled /stow read' ;;
+      lock)
+        diagnostic='waiting for the session lock after /exit'
+        cmp -s "$fixture/sends" <(printf '/stow\n/exit\n') || fail 'handover sent unexpected commands before the lock wait' ;;
+    esac
+    assert_grep "verification read timed out while $diagnostic" "$fixture/err" 'handover did not report the timed-out stage'
+  done
+  pass 'handover stops at stalled post-stow and lock reads and reports the stage'
+}
+
+test_handover_stops_at_stalled_reads

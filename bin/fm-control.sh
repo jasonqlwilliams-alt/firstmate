@@ -357,8 +357,9 @@ control_read() {
 
 control_busy_read() {
   # shellcheck disable=SC2016
-  control_read bash -uc '. "$1/fm-backend.sh"; . "$1/fm-busy-lib.sh"; shift; "$@"' \
-    _ "$SCRIPT_DIR" "$@"
+  FM_HOME="$FM_HOME" FM_ROOT="$FM_ROOT" FM_BACKEND_HERDR_ENDPOINT_META="$FM_BACKEND_HERDR_ENDPOINT_META" \
+    fm_run_timed_private_bash "$(fm_timeout_seconds "$FM_COMPOSER_CLAUDE_READ_MS")" \
+    '. "$1/fm-backend.sh"; . "$1/fm-busy-lib.sh"; shift; "$@"' "$SCRIPT_DIR" "$@" 2>/dev/null
 }
 
 agent_state() {

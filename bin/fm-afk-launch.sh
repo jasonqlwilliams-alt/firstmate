@@ -128,8 +128,8 @@ fm_afk_launch_timed() {
   _fm_wake_require_timeout || return 1
   FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$FM_AFK_LAUNCH_STATE" \
     FM_BACKEND_HERDR_CLIENT_SESSION="${FM_BACKEND_HERDR_CLIENT_SESSION:-}" \
-    fm_run_timed --kill "$(fm_timeout_seconds "$FM_COMPOSER_CLAUDE_READ_MS")" \
-    bash -c '. "$1"; shift; "$@"' _ "$FM_AFK_LAUNCH_DIR/fm-afk-launch.sh" "$@" </dev/null
+    fm_run_timed_private_bash "$(fm_timeout_seconds "$FM_COMPOSER_CLAUDE_READ_MS")" \
+    '. "$1"; shift; "$@"' "$FM_AFK_LAUNCH_DIR/fm-afk-launch.sh" "$@"
 }
 
 fm_afk_launch_lock_owned() {
@@ -497,7 +497,7 @@ fm_afk_launch_reconcile() {
 }
 
 fm_afk_launch_restore_backup() {  # <backup> <had-afk>
-  local backup=$1 had_afk=$2 artifact result=0 owner_status=0
+  local backup=$1 had_afk=$2 artifact restored result=0 owner_status=0
   if [ ! -e "$FM_AFK_LAUNCH_RECORD" ] && [ ! -L "$FM_AFK_LAUNCH_RECORD" ]; then
     fm_afk_launch_timed daemon_lock_held_by_live_daemon || owner_status=$?
   fi
@@ -512,7 +512,12 @@ fm_afk_launch_restore_backup() {  # <backup> <had-afk>
     fm_afk_clear_stale_artifacts "$FM_AFK_LAUNCH_STATE" || result=1
     for artifact in .subsuper-escalations .subsuper-escalations.staged .subsuper-escalations.prepared .subsuper-escalations.since .subsuper-escalations.unconfirmed .subsuper-inject-wedged; do
       if [ -e "$backup/$artifact" ]; then
-        cp -p "$backup/$artifact" "$FM_AFK_LAUNCH_STATE/$artifact" || result=1
+        restored="$FM_AFK_LAUNCH_STATE/$artifact"
+        if [ "$artifact" = .subsuper-inject-wedged ] && ! { chmod 600 "$backup/$artifact" && rm -f "$restored"; }; then
+          result=1
+          continue
+        fi
+        cp -p "$backup/$artifact" "$restored" || result=1
       fi
     done
   fi

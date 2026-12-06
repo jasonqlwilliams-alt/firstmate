@@ -3424,6 +3424,20 @@ test_inject_wedge_alarm_fires_active_alert_on_non_tmux_backend() {
   pass "inject_wedge_alarm writes the marker AND emits the active alert even with no tmux status-line (herdr backend)"
 }
 
+test_wedge_alarm_report_is_private() (
+  local dir state marker mode
+  umask 022
+  dir=$(make_wedge_case wedge-private-report)
+  state="$dir/state"
+  marker="$state/.subsuper-inject-wedged"
+  escalate_add "$state" 'private retained wake' || fail 'could not buffer the private wake'
+  FM_WEDGE_ALARM_CHANNEL=off FM_SUPERVISOR_BACKEND=herdr inject_wedge_alarm "$state" 30600
+  assert_grep 'private retained wake' "$marker" 'the wedge report omitted the retained wake'
+  mode=$(stat -c %a "$marker" 2>/dev/null || stat -f %Lp "$marker") || fail 'could not stat the wedge report'
+  [ "$mode" = 600 ] || fail "the wedge report has mode $mode, expected 600"
+  pass 'the wedge alarm writes retained wake text to an owner-only report'
+)
+
 test_inject_wedge_alarm_throttles_when_marker_cannot_be_written() {
   local dir state log daemon_log alerts errors
   dir=$(make_wedge_case wedge-unwritable-marker)
@@ -4682,6 +4696,7 @@ test_wedge_alarm_backgrounded_command_times_out_and_reaps_descendant
 test_wedge_alarm_hung_override_times_out_and_falls_through
 test_wedge_alarm_shutdown_stops_active_notifier_group
 test_inject_wedge_alarm_fires_active_alert_on_non_tmux_backend
+test_wedge_alarm_report_is_private || exit 1
 test_inject_wedge_alarm_throttles_when_marker_cannot_be_written
 test_fm_send_reports_delivered_unconfirmed_submit
 test_fm_send_exits_nonzero_on_initial_send_failure
