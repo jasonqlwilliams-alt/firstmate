@@ -561,6 +561,7 @@ unit_slow_launcher_identity_serializes_start_and_stop() {
   local st launcher lock first second i first_result=0 second_result=0
   st=$(mktemp -d "${TMPDIR:-/tmp}/fm-afk-slow-identity.XXXXXX")
   lock="$st/state/.afk-launch.lock"
+  # shellcheck disable=SC2016 # The launcher runs in a child shell.
   launcher='
     . "$1"
     fm_afk_launch_timed() {

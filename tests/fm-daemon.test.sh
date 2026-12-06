@@ -6,6 +6,8 @@
 # (persistent-Enter-swallow, max-defer wedge alarms, fm-send typed-plane swallow
 # reporting, composer-pending ANSI parsing). The operator-visible inject flow
 # lives in fm-afk-inject-e2e and fm-wake-daemon-lifecycle-e2e.
+# Independent fixture subshells reuse environment names without sharing changes.
+# shellcheck disable=SC2030,SC2031
 set -u
 
 # shellcheck source=tests/wake-helpers.sh
@@ -4080,6 +4082,7 @@ SH
     elif [ "$kind" = joiner ]; then
       PATH="$dir/bin:$PATH" tmux new-session -d -s "$kind" -x 260 -y 40 "FM_TEST_CLAUDE_DROP_JOINER=1 '$dir/claude' '$keys'"
     elif [ "$kind" = same-shell ]; then
+      # shellcheck disable=SC2016 # The pane's Bash expands its own positional arguments.
       PATH="$dir/bin:$PATH" tmux new-session -d -s "$kind" -x 260 -y 40 bash -c '
         set -m
         FM_TEST_CLAUDE_READY="$2.original" FM_TEST_CLAUDE_EXIT_ON_ENTER=1 "$1" "$2"

@@ -126,6 +126,7 @@ fm_afk_launch_log() { printf 'fm-afk-launch: %s\n' "$*" >&2; }
 
 fm_afk_launch_timed() {
   _fm_wake_require_timeout || return 1
+  # shellcheck disable=SC2016 # The child Bash expands its own positional arguments.
   FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$FM_AFK_LAUNCH_STATE" \
     FM_BACKEND_HERDR_CLIENT_SESSION="${FM_BACKEND_HERDR_CLIENT_SESSION:-}" \
     fm_run_timed_private_bash "$(fm_timeout_seconds "$FM_COMPOSER_CLAUDE_READ_MS")" \

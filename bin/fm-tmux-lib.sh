@@ -397,7 +397,7 @@ fm_tmux_submit_busy_state() {  # <target> [explicit] [harness]
 # fm_tmux_submit_enter_core caller, or a pane already busy before typing), an
 # `unknown` readback supplies no acknowledgement. Busy conversion without
 # the transition evidence could mark an undelivered message delivered.
-fm_tmux_submit_enter_core() {  # <target> <retries> <enter-sleep> [baseline-idle] [explicit]
+fm_tmux_submit_enter_core() {  # <target> <retries> <enter-sleep> [baseline-idle] [explicit] [expected-text]
   local verdict
   verdict=$(_fm_tmux_submit_enter_observe "$@")
   # Confirmation binds to the pane's full identity. A pane ID reused by a
@@ -409,9 +409,9 @@ fm_tmux_submit_enter_core() {  # <target> <retries> <enter-sleep> [baseline-idle
   printf '%s' "$verdict"
 }
 
-_fm_tmux_submit_enter_observe() {  # <target> <retries> <enter-sleep> [baseline-idle] [explicit]
+_fm_tmux_submit_enter_observe() {  # <target> <retries> <enter-sleep> [baseline-idle] [explicit] [expected-text]
   local target=$1 retries=$2 sleep_s=$3 baseline_idle=${4:-} mode=${5:-} i=0 j state=pending enter_sent=0 check
-  local away=${fm_submit_away_harness:-}
+  local away=${fm_submit_away_harness:-} expected_text=${6:-}
   while :; do
     if [ -z "$away" ] || [ "$state" = pending ]; then
       if check=$(fm_composer_submit_check_input "$target" pending "$enter_sent"); then
@@ -435,7 +435,7 @@ _fm_tmux_submit_enter_observe() {  # <target> <retries> <enter-sleep> [baseline-
     sleep "$sleep_s"
     if [ -n "$away" ]; then
       if state=$(fm_composer_submit_read _fm_backend_guarded_composer_state tmux "$target" \
-        '' "$fm_submit_text" "$away" automatic '' away-readback); then :; else
+        '' "$expected_text" "$away" automatic '' away-readback); then :; else
         case "$?" in 124) state=timeout ;; *) state=unknown ;; esac
       fi
       case "$state" in
@@ -503,7 +503,7 @@ fm_tmux_submit_core() {  # <target> <text> <retries> <enter-sleep> <settle> [exp
   esac
   if [ "${fm_submit_enter_only:-}" = 1 ]; then
     # An earlier attempt already typed this text; submit it with Enter only.
-    fm_tmux_submit_enter_core "$target" "$retries" "$sleep_s" "$baseline_idle" "$mode"
+    fm_tmux_submit_enter_core "$target" "$retries" "$sleep_s" "$baseline_idle" "$mode" "$text"
     return 0
   fi
   fm_composer_submit_check_input "$target" empty || return 0
@@ -517,5 +517,5 @@ fm_tmux_submit_core() {  # <target> <text> <retries> <enter-sleep> <settle> [exp
   fi
   tmux send-keys -t "$target" -l "$text" 2>/dev/null || { printf 'send-failed'; return 0; }
   sleep "$settle"
-  fm_tmux_submit_enter_core "$target" "$retries" "$sleep_s" "$baseline_idle" "$mode"
+  fm_tmux_submit_enter_core "$target" "$retries" "$sleep_s" "$baseline_idle" "$mode" "$text"
 }

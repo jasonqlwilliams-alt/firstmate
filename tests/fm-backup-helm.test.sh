@@ -591,7 +591,9 @@ case "$1 $2" in
 esac
 SH
     chmod +x "$FAKEBIN/herdr"
+    # shellcheck disable=SC2030 # The Herdr fixture sets its own driver.
     export FM_HOME="$home" FM_BACKUP_HELM_DRIVER='' FM_BACKEND_HERDR_CLIENT_SESSION=''
+    # shellcheck disable=SC2030 # The Herdr fixture sets its own state paths.
     export FM_STATE_OVERRIDE='' FM_SUPERVISOR_TARGET='' FM_SUPERVISOR_BACKEND='' TMUX_PANE=''
     export HERDR_ENV=1 HERDR_SESSION=helm-fixture HERDR_PANE_ID=w7:p2
     if command -v node >/dev/null 2>&1 && [ "$(uname -s)" = Linux ]; then
@@ -752,6 +754,7 @@ case "$1" in
 esac
 SH
   chmod +x "$fixture/bin/ps" "$fixture/bin/tmux"
+  # shellcheck disable=SC2031 # The tmux fixture initializes its own environment.
   export PATH="$fixture/bin:$PATH" FM_BACKUP_HELM_DRIVER='' FM_STATE_OVERRIDE=''
   export FM_BACKUP_HELM_LOCK_TIMEOUT=1 FM_BACKUP_HELM_POLL=0.1
   for mode in released held stow withheld replaced replaced-before-enter replaced-before-submit; do
