@@ -424,7 +424,7 @@ _fm_tmux_submit_enter_observe() {  # <target> <retries> <enter-sleep> [baseline-
     case "$state" in
       pending|pending-unproven) ;;
       unknown|timeout)
-        if [ "$baseline_idle" = 1 ]; then
+        if [ "$baseline_idle" = 1 ] && [ -z "${fm_submit_away_harness:-}" ]; then
           j=0
           while [ "$j" -lt "$retries" ]; do
             if [ "$(fm_tmux_submit_busy_state "$target" "$mode")" = busy ]; then
@@ -443,7 +443,7 @@ _fm_tmux_submit_enter_observe() {  # <target> <retries> <enter-sleep> [baseline-
     i=$((i + 1))
     [ "$i" -lt "$retries" ] || break
   done
-  if [ "$state" != pending ]; then
+  if [ "$state" != pending ] || [ -n "${fm_submit_away_harness:-}" ]; then
     fm_composer_submit_result "$state" "$enter_sent"
     return 0
   fi
@@ -456,10 +456,10 @@ fm_tmux_submit_core() {  # <target> <text> <retries> <enter-sleep> <settle> [exp
   local target=$1 text=$2 retries=$3 sleep_s=$4 settle=$5 mode=${6:-} baseline_idle='' baseline_state
   local submit_identity='' binding
   if [ "${fm_submit_timed_backend:-}" = tmux ]; then
-    submit_identity=$(fm_tmux_read_submit_identity "$target" "$mode") || { printf 'enter-withheld'; return 0; }
+    submit_identity=$(fm_tmux_read_submit_identity "$target" "$mode") || { printf 'send-failed'; return 0; }
     binding=${submit_identity%%$'\n'*}
     if [ -n "${fm_submit_tmux_pane_binding:-}" ] && [ "$binding" != "$fm_submit_tmux_pane_binding" ]; then
-      printf 'enter-withheld'
+      printf 'send-failed'
       return 0
     fi
     target=${binding%%:*}
@@ -467,8 +467,10 @@ fm_tmux_submit_core() {  # <target> <text> <retries> <enter-sleep> <settle> [exp
   # The turn-started baseline must predate our own typing: a pane already
   # busy before the text lands can turn "busy" for reasons unrelated to our
   # Enter, so only a clean idle-to-busy transition may confirm a submit.
-  baseline_state=$(fm_tmux_submit_busy_state "$target" "$mode")
-  [ "$baseline_state" = idle ] && baseline_idle=1
+  if [ -z "${fm_submit_away_harness:-}" ]; then
+    baseline_state=$(fm_tmux_submit_busy_state "$target" "$mode")
+    [ "$baseline_state" = idle ] && baseline_idle=1
+  fi
   if [ "${fm_submit_enter_only:-}" = 1 ]; then
     # An earlier attempt already typed this text; submit it with Enter only.
     fm_tmux_submit_enter_core "$target" "$retries" "$sleep_s" "$baseline_idle" "$mode"
@@ -476,6 +478,10 @@ fm_tmux_submit_core() {  # <target> <text> <retries> <enter-sleep> <settle> [exp
   fi
   fm_composer_submit_check_input "$target" empty || return 0
   if ! fm_tmux_submit_same_pane "$target"; then
+    printf 'send-failed'
+    return 0
+  fi
+  if [ -n "${fm_submit_before_literal:-}" ] && ! "$fm_submit_before_literal" "$text"; then
     printf 'send-failed'
     return 0
   fi

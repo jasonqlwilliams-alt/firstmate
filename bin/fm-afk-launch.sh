@@ -190,14 +190,18 @@ fm_afk_launch_primary_harness() {
 # The away daemon is no longer launched on Pi: the posture record is the whole
 # entry there and the ordinary supervision session runs in both postures.
 fm_afk_launch_daemon_allowed() {
-  local harness
+  local harness backend target foreground
   harness=$(fm_afk_launch_primary_harness)
   case "$harness" in
     pi|pi-signed)
       fm_afk_launch_log "the away daemon is no longer launched on $harness; the away-posture record is the posture there (run bin/fm-afk-launch.sh confirm and stop)"
       return 1 ;;
   esac
-  return 0
+  backend=$(discover_supervisor_backend) || return 0
+  if [ "$backend" = herdr ] && target=$(discover_supervisor_target); then
+    if foreground=$(fm_daemon_target_harness "$target" "$backend" 2>/dev/null); then harness=$foreground; fi
+  fi
+  fm_supervisor_away_harness_allowed "$backend" "$harness"
 }
 
 fm_afk_launch_catchup_pending() {

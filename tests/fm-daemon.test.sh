@@ -2765,6 +2765,53 @@ test_max_defer_empty_swallow_types_once_and_alarms() {
   pass "max-defer on an empty stuck pane types once, alarms, and preserves the buffer"
 }
 
+test_away_tmux_draft_cannot_confirm_delivery() (
+  local dir state rc=0 event=$'done: release\xc2\xa0ready (esc interrupt)'
+  dir=$(make_bordered_case fake-busy-draft)
+  state="$dir/state"
+  printf '╭─────╮\n│ >   │\n╰─────╯\n' > "$dir/composer"
+  touch "$dir/.swallow"
+  escalate_add "$state" "$event"
+  afk_enter "$state"
+  PATH="$dir/fakebin:$PATH" FM_FAKE_COMPOSER="$dir/composer" FM_FAKE_SENT="$dir/keys" \
+    FM_FAKE_ENTER_TRACE="$dir/enters" FM_FAKE_SWALLOW="$dir/.swallow" FM_FAKE_PERSIST_SWALLOW=1 \
+    FM_INJECT_CONFIRM_RETRIES=1 FM_INJECT_CONFIRM_SLEEP=0 escalate_flush "$state" || rc=$?
+  cmp -s "$dir/enters" <(printf '\r') || fail 'the away digest did not receive one Enter'
+  assert_contains "$(cat "$dir/composer")" 'done: release ready (esc interrupt)' 'the typed digest did not normalize its space'
+  expect_code 2 "$rc" 'a busy hint in the swallowed draft cannot confirm delivery'
+  assert_contains "$(cat "$state/.subsuper-escalations")" "$event" 'the raw event was changed or retired'
+  pass 'a swallowed tmux digest cannot acknowledge itself with a busy hint'
+)
+
+test_away_tmux_no_write_preserves_retry() (
+  local dir state event='done: retry survives a refused identity read' rc=0
+  dir=$(make_bordered_case retry-identity-refusal)
+  state="$dir/state"
+  printf '╭─────╮\n│ >   │\n╰─────╯\n' > "$dir/composer"
+  export FM_FAKE_COMPOSER="$dir/composer" FM_FAKE_SENT="$dir/keys" FM_FAKE_ENTER_TRACE="$dir/enters"
+  export FM_INJECT_CONFIRM_RETRIES=1 FM_INJECT_CONFIRM_SLEEP=0
+  escalate_add "$state" "$event"
+  afk_enter "$state"
+  touch "$dir/.swallow"
+  PATH="$dir/fakebin:$PATH" FM_FAKE_SWALLOW="$dir/.swallow" escalate_flush "$state" || rc=$?
+  expect_code 2 "$rc" 'the swallowed Enter should remain unconfirmed'
+  cp "$state/.subsuper-escalations.unconfirmed" "$dir/original-marker" || fail 'could not save the retry record'
+
+  printf '╭─────╮\n│ >   │\n╰─────╯\n' > "$dir/composer"
+  if PATH="$dir/fakebin:$PATH" FM_FAKE_SUBMIT_IDENTITY_FAIL=1 escalate_flush "$state"; then
+    fail 'an unreadable identity authorized delivery'
+  fi
+  cmp -s "$dir/enters" <(printf '\r') || fail 'the refused retry sent Enter'
+  [ "$(wc -l < "$dir/keys" | tr -d ' ')" = 1 ] || fail 'the refused retry wrote to the composer'
+  cmp -s "$state/.subsuper-escalations.unconfirmed" "$dir/original-marker" || fail 'the refusal spent the retry allowance'
+
+  PATH="$dir/fakebin:$PATH" escalate_flush "$state" || fail 'the healthy retry did not submit'
+  cmp -s "$dir/enters" <(printf '\r\r') || fail 'the healthy retry did not submit once'
+  assert_contains "$(sed -n '2p' "$dir/keys")" 'Previous digest delivery unconfirmed, may repeat:' 'the healthy retry lost its warning'
+  [ ! -s "$state/.subsuper-escalations" ] || fail 'the confirmed retry left the batch buffered'
+  pass 'a refused tmux identity check leaves the durable retry available'
+)
+
 test_max_defer_flushes_empty_idle_pane() {
   local dir state fakebin sent
   dir=$(make_bordered_case maxdefer-recover)
@@ -3578,8 +3625,9 @@ check_held_digest() {
   local fakebin=$1 state=$2 keys=$3 first_event=$4
   assert_contains "$(cat "$state/.subsuper-escalations")" "$first_event" 'the unconfirmed batch was retired'
   escalate_add "$state" "done: arrived after the held digest"
+  cp "$keys" "$keys.before-recovery" || fail 'could not save the key trace'
   PATH="$fakebin:$PATH" escalate_flush "$state" || fail 'the held digest was not submitted'
-  [ "$(grep -Fc "$first_event" "$keys")" -eq 1 ] || fail 'the held digest was retyped'
+  cmp -s "$keys" <(cat "$keys.before-recovery"; printf '\r') || fail 'held-digest recovery sent bytes other than one Enter'
   [ "$(tr -cd '\r' < "$keys" | wc -c | tr -d ' ')" -eq 2 ] || fail 'the held digest did not get exactly one more Enter'
   assert_absent "$state/.subsuper-escalations.unconfirmed" 'the confirmed held digest kept its uncertainty record'
   assert_not_contains "$(cat "$state/.subsuper-escalations")" "$first_event" 'the submitted held item stayed buffered'
@@ -3958,6 +4006,7 @@ case "$1 $2" in
   'pane send-keys')
     [ "$4" = enter ] || exit 1
     printf '\r' >> "$fixture/keys"
+    [ "${FM_TEST_HERDR_SWALLOW:-0}" = 0 ] || exit 0
     : > "$fixture/draft"
     : > "$fixture/entered" ;;
   'agent get')
@@ -4044,6 +4093,14 @@ SH
 
   : > "$dir/keys"
   (
+    fm_daemon_target_harness() { printf 'cursor'; }
+    if PATH="$dir/fakebin:$PATH" FM_TEST_HERDR_BLOCK_AFTER_TYPING=1 escalate_flush "$state"; then
+      fail 'away delivery accepted Cursor on Herdr'
+    fi
+  ) || exit 1
+  [ ! -s "$dir/keys" ] || fail 'the unsupported Cursor supervisor received terminal input'
+
+  (
     fm_daemon_target_harness() { printf 'opencode'; }
     if PATH="$dir/fakebin:$PATH" FM_TEST_HERDR_BLOCK_AFTER_TYPING=1 escalate_flush "$state"; then
       fail 'a non-Claude away submit answered a permission prompt'
@@ -4054,6 +4111,16 @@ SH
   : > "$dir/draft"
   PATH="$dir/fakebin:$PATH" escalate_flush "$state" || fail 'the buffered digest did not submit after the operator cleared the prompt'
   : > "$dir/keys"
+
+  escalate_add "$state" 'done: waiting for esc interrupt'
+  rc=0
+  PATH="$dir/fakebin:$PATH" FM_TEST_HERDR_SWALLOW=1 FM_BUSY_REGEX='esc interrupt' escalate_flush "$state" || rc=$?
+  expect_code 2 "$rc" 'the swallowed Herdr draft cannot prove delivery with a busy hint'
+  [ "$(tr -cd '\r' < "$dir/keys" | wc -c | tr -d ' ')" = 1 ] || fail 'the Herdr fixture did not receive one Enter'
+  assert_contains "$(cat "$state/.subsuper-escalations")" 'waiting for esc interrupt' 'the swallowed Herdr digest was retired'
+  : > "$dir/draft"
+  PATH="$dir/fakebin:$PATH" escalate_flush "$state" || fail 'the buffered Herdr digest did not re-deliver'
+  pass 'a swallowed Herdr digest cannot acknowledge itself with a busy hint'
 
   queue_check() {
     FM_HOME="$dir" FM_STATE_OVERRIDE="$state" bash -c '. "$1"; fm_wake_append check "$2" "check: $2"' \
@@ -4223,6 +4290,8 @@ test_pane_input_pending_bordered_with_text_is_pending
 test_submit_ack_confirms_on_bordered_empty_composer
 test_submit_ack_reports_pending_on_persistent_swallow
 test_max_defer_empty_swallow_types_once_and_alarms
+test_away_tmux_draft_cannot_confirm_delivery || exit 1
+test_away_tmux_no_write_preserves_retry || exit 1
 test_max_defer_flushes_empty_idle_pane
 test_max_defer_pending_composer_alarms_without_typing
 test_normal_flush_clears_stale_wedge_marker

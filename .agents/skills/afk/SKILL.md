@@ -45,7 +45,8 @@ Hold-for-return is the default and the only reach profile this release records: 
      This is a deliberate no-separate-terminal exception because the harness-hosted job creates no terminal or layout mutation, and a shell launcher cannot invoke a harness-native background tool.
      If the native launch fails, run `bin/fm-afk-launch.sh stop` to roll back the prepared lifecycle.
      Do not wrap it in `nohup ... &` (Codex/herdr can reap fire-and-forget shell children after a tool call returns).
-   - **Every other harness** (codex, opencode, omp, kimi, cursor): run `bin/fm-afk-launch.sh start`.
+   - **Every other supported harness**: run `bin/fm-afk-launch.sh start`.
+     See [away-mode supervisor support](../../../docs/herdr-backend.md#away-mode-supervisor-support) for the Cursor restriction.
      It is the single owner of the daemon terminal: it creates a NON-VISIBLE tracked terminal for the current backend and passes the captain pane in as `FM_SUPERVISOR_TARGET` so the daemon injects into the captain, not its own new pane (docs/herdr-backend.md "Away-mode supervisor support").
    Both daemon paths require the already-confirmed record and share `bin/fm-afk-start.sh` as the daemon entry.
    The daemon is **presence-gated**: it injects escalations only while `state/.afk` exists, and stays quiet otherwise.
@@ -114,7 +115,7 @@ Before typing, the daemon checks whether the supervisor pane is busy and whether
   Each adapter contributes only capture and capability facts to the fleet-wide screen classifier in `bin/fm-composer-lib.sh`, which owns every shape and verdict.
   It preserves proven idle composers as empty but requires a genuine container around shell glyphs; see `docs/herdr-backend.md` "Composer and injection safety" for the operator contract.
   `pane_input_pending` is the tested fail-closed predicate for callers that need to know whether the composer is unsafe: it treats every result except exact `empty` as pending.
-- **Claude primary** - the daemon uses the [automatic Claude input proof](../../../docs/agent-control.md#claude-background-tasks-exit-confirmation), whose pre-Enter comparison ignores Unicode format characters (`Cf`) on both sides.
+- **Claude primary** - the daemon uses the [automatic Claude input proof](../../../docs/agent-control.md#claude-background-tasks-exit-confirmation), which allows Claude's capture to omit the leading U+2063 of the operational prefix.
   See [away-mode supervisor support](../../../docs/herdr-backend.md#away-mode-supervisor-support) for how the proof applies to the primary pane.
 
 A busy primary pane or a refusal before the first Enter keeps the escalation buffered in `state/.subsuper-escalations` for a later delivery attempt.

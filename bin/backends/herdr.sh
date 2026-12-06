@@ -3304,6 +3304,9 @@ fm_backend_herdr_send_text_line() {  # <target> <text>
 # original guess); it behaves exactly like tmux's `-l` literal send.
 fm_backend_herdr_send_literal() {  # <target> <text>
   fm_backend_herdr_write_ready "$1" || return "$?"
+  if [ -n "${fm_submit_before_literal:-}" ]; then
+    "$fm_submit_before_literal" "$2" || return 1
+  fi
   fm_backend_herdr_cli "$FM_BACKEND_HERDR_SESSION" pane send-text "$FM_BACKEND_HERDR_PANE" "$2" >/dev/null 2>&1
 }
 
@@ -3587,24 +3590,26 @@ fm_backend_herdr_send_text_submit() {  # <target> <text> <retries> <enter-sleep>
     fm_backend_herdr_send_literal "$target" "$text" || { printf 'send-failed'; return 0; }
     sleep "$settle"
   fi
-  if ! raw_status=$(fm_backend_herdr_agent_status_raw "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE" timed); then
-    printf 'enter-withheld'
-    return 0
-  fi
-  baseline=$(fm_backend_herdr_classify_submit_agent_status "$raw_status")
   confirm_sleep=$(fm_backend_herdr_submit_confirm_budget "$sleep_s")
   # Typing never starts a turn, so a footer read taken after the literal send
   # and before the first Enter is still a pre-submission baseline.
-  if [ "$baseline" = idle ]; then
-    allow_rendered=1
-  else
-    footer_baseline=$(fm_backend_herdr_rendered_busy_state "$target")
+  if [ -z "${fm_submit_away_harness:-}" ]; then
+    if ! raw_status=$(fm_backend_herdr_agent_status_raw "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE" timed); then
+      printf 'enter-withheld'
+      return 0
+    fi
+    baseline=$(fm_backend_herdr_classify_submit_agent_status "$raw_status")
+    if [ "$baseline" = idle ]; then
+      allow_rendered=1
+    else
+      footer_baseline=$(fm_backend_herdr_rendered_busy_state "$target")
+    fi
   fi
   while :; do
     if [ -n "${fm_submit_away_harness:-}" ]; then
       raw_status=$(fm_backend_herdr_agent_status_raw "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE" timed) || raw_status=
       case "$raw_status" in
-        idle|done) ;;
+        idle|done) baseline=idle ;;
         *)
           if [ "$enter_sent" -eq 0 ]; then printf 'enter-withheld'; else printf 'unconfirmed:unknown'; fi
           return 0 ;;
@@ -3660,8 +3665,10 @@ fm_backend_herdr_send_text_submit() {  # <target> <text> <retries> <enter-sleep>
       if [ "$enter_sent" -eq 0 ]; then
         printf 'send-failed'
       else
-        verdict=$(fm_composer_queued_enter_verdict "$verdict" \
-          "$(fm_backend_herdr_queued_enter_busy "$target" "$allow_rendered")")
+        if [ -z "${fm_submit_away_harness:-}" ]; then
+          verdict=$(fm_composer_queued_enter_verdict "$verdict" \
+            "$(fm_backend_herdr_queued_enter_busy "$target" "$allow_rendered")")
+        fi
         fm_composer_submit_result "$verdict" "$enter_sent"
       fi
       return 0
@@ -3826,7 +3833,7 @@ fm_backend_herdr_classify_submit_agent_status() {  # <raw-agent_status>
 fm_backend_herdr_agent_status_raw() {  # <session> <pane_id> [timed]
   if [ "${3:-}" = timed ] || [ "${fm_submit_claude_backend:-}" = herdr ] \
     || [ "${fm_submit_timed_backend:-}" = herdr ]; then
-    fm_backend_timed_adapter=herdr fm_backend_run_timed "$FM_BACKEND_HERDR_SUBMIT_STATUS_MS" \
+    fm_backend_timed_adapter=herdr fm_backend_run_timed "$FM_COMPOSER_CLAUDE_READ_MS" \
       fm_backend_herdr_agent_status_raw "$1" "$2"
     return
   fi
@@ -3893,7 +3900,6 @@ fm_backend_herdr_busy_state() {  # <target>
 # call-count assertions).
 FM_BACKEND_HERDR_SUBMIT_POLLS=${FM_BACKEND_HERDR_SUBMIT_POLLS:-6}
 FM_BACKEND_HERDR_SUBMIT_MIN_SLEEP=${FM_BACKEND_HERDR_SUBMIT_MIN_SLEEP:-0.6}
-FM_BACKEND_HERDR_SUBMIT_STATUS_MS=7000
 
 fm_backend_herdr_submit_confirm_budget() {  # <caller-budget-seconds>
   awk -v b="${1:-0}" -v m="$FM_BACKEND_HERDR_SUBMIT_MIN_SLEEP" 'BEGIN {

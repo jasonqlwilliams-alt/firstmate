@@ -731,12 +731,6 @@ mark_escalated_seen() {  # <state> <captured-endpoint-file>
 # harness selects exactly one signature, so output from another harness cannot
 # make the primary read busy.
 #
-fm_daemon_target_harness() {  # <target> <backend>
-  local pids
-  pids=$(fm_backend_run_timed "$FM_COMPOSER_CLAUDE_READ_MS" fm_backend_pane_foreground_pids "$2" "$1") || return 1
-  "$FM_DAEMON_DIR/fm-harness.sh" foreground <<< "$pids"
-}
-
 fm_daemon_supervisor_present() {  # <backend> <target>
   case "$1" in
     tmux)
@@ -833,6 +827,10 @@ escalate_record_unconfirmed() {  # <state> <typed-digest> <buffered-items>
     && mv -f "$marker.$$" "$marker" && return 0
   rm -f "$marker.$$"
   return 1
+}
+
+escalate_reserve_retry() {  # <typed-digest>
+  escalate_record_unconfirmed "$fm_away_retry_state" "$1" "$fm_away_retry_items"
 }
 
 # Flush the escalation buffer as ONE batched, single-line digest to the
@@ -1446,7 +1444,8 @@ fm_daemon_inject_composer() {  # <backend> <target>
 #     line, or a previous injection's unsent text), defer entirely - injecting
 #     would merge with the human's text.
 inject_msg() {  # <message> [state] [enter-only] [retry-items]
-  local msg=$1 state target backend harness retries sleep_s verdict composer encoded submit_mode enter_only=${3:-} retry_items=${4:-}
+  local msg=$1 state target backend harness retries sleep_s verdict composer encoded submit_mode guard_error enter_only=${3:-}
+  local fm_away_retry_state fm_away_retry_items=${4:-} before_literal=''
   state="${2:-$(_state_root)}"
   # (1) Presence-gate: inject ONLY when afk is active. When afk is off, the
   # daemon self-handles and stays quiet; firstmate drives the normal always-on
@@ -1472,6 +1471,10 @@ inject_msg() {  # <message> [state] [enter-only] [retry-items]
     log "inject deferred: could not identify the foreground harness in $backend pane $target; verify FM_SUPERVISOR_TARGET or return that pane to Firstmate"
     return 1
   fi
+  if ! guard_error=$(fm_supervisor_away_harness_allowed "$backend" "$harness" 2>&1); then
+    log "$guard_error"
+    return 1
+  fi
   # (2) Single-line digest: collapse any embedded newlines so submission via
   # send-keys + Enter is unambiguous regardless of how the TUI composer treats
   # them. Then use the canonical typed envelope so downstream consumers retain
@@ -1480,6 +1483,7 @@ inject_msg() {  # <message> [state] [enter-only] [retry-items]
   [ "$harness" != claude ] || submit_mode=claude
   if [ -z "$enter_only" ]; then
     msg=$(_collapse_newlines "$msg")
+    [ "$submit_mode" = claude ] || fm_composer_normalize_spaces_var msg
     [ "$submit_mode" != claude ] || msg=${msg//[[:cntrl:]]/ }
     fm_operational_input_encode away-supervisor "$msg" encoded || return 1
     msg=$encoded
@@ -1513,12 +1517,8 @@ inject_msg() {  # <message> [state] [enter-only] [retry-items]
         log "inject deferred: the composer does not hold exactly the unconfirmed digest (state=${composer:-unknown})"
         return 1 ;;
     esac
-  elif [ "$submit_mode" = explicit ] || [ -n "$retry_items" ]; then
-    if [ "$submit_mode" = claude ]; then
-      composer=$(fm_backend_guarded_composer_state "$backend" "$target" '' '' claude '' automatic)
-    else
-      composer=$(fm_daemon_inject_composer "$backend" "$target") || composer=unknown
-    fi
+  elif [ "$submit_mode" = explicit ]; then
+    composer=$(fm_daemon_inject_composer "$backend" "$target") || composer=unknown
     if [ "$composer" != empty ]; then
       log "inject deferred: supervisor composer not confirmed-empty (state=${composer:-unknown}: pending input, dead-shell prompt, or unreadable pane)"
       return 1
@@ -1533,13 +1533,15 @@ inject_msg() {  # <message> [state] [enter-only] [retry-items]
   sleep_s=${FM_INJECT_CONFIRM_SLEEP:-$INJECT_CONFIRM_SLEEP_DEFAULT}
   local fm_submit_away_harness=$harness
   inject_typed_text=$msg
-  if [ -n "$retry_items" ]; then
-    escalate_record_unconfirmed "$state" "$msg" "$retry_items" || return 1
+  if [ -n "$fm_away_retry_items" ]; then
+    fm_away_retry_state=$state
+    before_literal=escalate_reserve_retry
   fi
   if [ -n "$enter_only" ]; then
     verdict=$(fm_backend_submit_pending_text "$backend" "$target" "$msg" "$retries" "$sleep_s")
   else
-    verdict=$(fm_backend_send_text_submit "$backend" "$target" "$msg" "$retries" "$sleep_s" "$sleep_s" '' "$submit_mode")
+    verdict=$(fm_submit_before_literal="$before_literal" \
+      fm_backend_send_text_submit "$backend" "$target" "$msg" "$retries" "$sleep_s" "$sleep_s" '' "$submit_mode")
   fi
   case "$verdict" in
     unconfirmed:*|pending)
@@ -1906,7 +1908,7 @@ fm_super_main() {
   # $HERDR_PANE_ID (herdr, composed into "<session>:<pane-id>") > firstmate:0
   # fallback. Exporting the result into FM_SUPERVISOR_TARGET makes inject_msg
   # (which reads that env var) use the discovered pane without an extra global.
-  local discovered target_source
+  local discovered target_source supervisor_harness
   target_source="FM_SUPERVISOR_TARGET"
   if [ -z "${FM_SUPERVISOR_TARGET:-}" ]; then
     if [ -n "${TMUX_PANE:-}" ]; then
@@ -1951,6 +1953,13 @@ fm_super_main() {
     exit 1
   fi
   if [ "$BACKEND" = tmux ]; then TARGET=${FM_SUPERVISOR_BINDING%%:*}; fi
+  if [ "$BACKEND" = herdr ] &&
+    supervisor_harness=$(FM_BACKEND_HERDR_SPAWN_TARGET="$TARGET" FM_BACKEND_HERDR_SPAWN_TERMINAL="$FM_SUPERVISOR_BINDING" \
+      fm_daemon_target_harness "$TARGET" "$BACKEND" 2>/dev/null) &&
+    ! fm_supervisor_away_harness_allowed "$BACKEND" "$supervisor_harness"; then
+    fm_lock_release "$LOCK" 2>/dev/null || true
+    exit 1
+  fi
   FM_SUPERVISOR_TARGET=$TARGET
 
   local afk_status="off"

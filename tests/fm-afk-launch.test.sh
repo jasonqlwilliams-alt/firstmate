@@ -111,6 +111,29 @@ unit_pi_never_launches_the_daemon() {
   done
 }
 
+unit_herdr_cursor_away_launch_refused() {
+  local st verb out rc
+  st=$(mktemp -d "${TMPDIR:-/tmp}/fm-afk-cursor.XXXXXX")
+  mkdir -p "$st/state"
+  confirm_posture "$st" || { fail 'could not confirm the Cursor test posture'; return; }
+  for verb in start start-native; do
+    out=$(FM_HOME="$st" FM_STATE_OVERRIDE="$st/state" FM_SUPERVISOR_TARGET=fixture:p1 FM_SUPERVISOR_BACKEND=herdr \
+      bash -c '
+        . "$1"
+        fm_daemon_target_harness() { [ "$1:$2" = fixture:p1:herdr ] && printf cursor; }
+        fm_afk_launch_main "$2"
+      ' _ "$LAUNCH" "$verb" 2>&1)
+    rc=$?
+    if [ "$rc" -ne 0 ] && [[ $out = *'cannot supervise Cursor on Herdr'* ]] \
+      && [ ! -e "$st/state/.afk" ] && [ ! -e "$st/state/.afk-daemon-terminal" ]; then
+      pass "$verb refuses a Cursor supervisor on Herdr before preparing an away daemon"
+    else
+      fail "$verb did not refuse Cursor on Herdr cleanly (rc=$rc): $out"
+    fi
+  done
+  rm -rf "$st"
+}
+
 unit_daemon_entry_requires_confirmation() {
   local st out rc
   st=$(mktemp -d "${TMPDIR:-/tmp}/fm-afk-entry-record.XXXXXX")
@@ -1264,6 +1287,7 @@ if command -v node >/dev/null 2>&1 && [ "$(uname -s)" = Linux ]; then
   unit_away_drain_with_and_without_launch_ownership
 fi
 unit_pi_never_launches_the_daemon
+unit_herdr_cursor_away_launch_refused
 unit_daemon_entry_requires_confirmation
 unit_failed_daemon_launch_preserves_confirmed_record
 unit_stop_archives_the_record_last

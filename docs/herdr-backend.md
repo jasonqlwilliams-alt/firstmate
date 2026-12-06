@@ -400,6 +400,7 @@ There is still one watcher process; the event reader is a bounded child of that 
 
 The away daemon supports tmux and Herdr supervisor panes only.
 It refuses Zellij, Orca, and cmux as supervisor backends rather than applying the wrong transport.
+Cursor on Herdr is unsupported for away delivery because Herdr reports Cursor as blocked even when idle.
 For Herdr, target existence, native state, capture, composer state, and verified submit all route through the shared backend dispatcher and the explicit named-session CLI owner.
 The away daemon and backup helm address the supervisor pane directly, so both can reach it even when a stale worker record names the same pane id.
 At startup the daemon verifies the Herdr terminal ID or the tmux pane and server identity before publishing readiness.
@@ -421,7 +422,8 @@ For Claude, it uses the [automatic Claude input proof](agent-control.md#claude-b
 A batch is never retired after Enter without a confirmed submit.
 An unconfirmed batch stays buffered with a record of the exact typed digest.
 The next flush sends only Enter when a Claude composer still proves it holds exactly that digest.
-Otherwise, once the composer is empty, it allows one re-delivery under a "Previous digest delivery unconfirmed, may repeat:" header and records the attempt before typing.
+Otherwise, once the composer is empty, it allows one re-delivery under a "Previous digest delivery unconfirmed, may repeat:" header.
+The daemon records that attempt after the pre-typing checks pass and before dispatching the literal write.
 If that attempt also remains unconfirmed, the batch stays buffered for the existing wedge alarm and return catch-up.
 Shutdown leaves an unconfirmed batch buffered for the next daemon or return catch-up rather than verifying it again.
 Return catch-up reports any remaining buffered escalations, using the prepared remainder once a submit outcome has been recorded.

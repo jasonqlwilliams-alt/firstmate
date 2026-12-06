@@ -76,3 +76,17 @@ discover_supervisor_backend() {
   printf '%s' "$FM_SUPERVISOR_BACKEND_DEFAULT"
   return 1
 }
+
+fm_daemon_target_harness() {  # <target> <backend>
+  local pids
+  pids=$(fm_backend_run_timed "$FM_COMPOSER_CLAUDE_READ_MS" fm_backend_pane_foreground_pids "$2" "$1") || return 1
+  "$FM_BACKEND_LIB_DIR/fm-harness.sh" foreground <<< "$pids"
+}
+
+fm_supervisor_away_harness_allowed() {  # <backend> <harness>
+  if [ "$1:$2" = herdr:cursor ]; then
+    printf '%s\n' 'The away daemon cannot supervise Cursor on Herdr because Herdr reports Cursor as blocked even when idle.' >&2
+    return 1
+  fi
+  return 0
+}

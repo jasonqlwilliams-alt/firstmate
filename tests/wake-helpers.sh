@@ -301,6 +301,8 @@ case "${1:-}" in
       case "$a" in
         *cursor_y*) printf '1\n'; exit 0 ;;
         '#{pane_id}') printf '%%1\n'; exit 0 ;;
+        '#{pane_pid}') [ "${FM_FAKE_SUBMIT_IDENTITY_FAIL:-0}" = 0 ] || exit 1
+          fm_fake_tmux_submit_format "$a"; exit $? ;;
         *) if fm_fake_tmux_submit_format "$a"; then exit 0; fi ;;
       esac
     done
@@ -324,6 +326,7 @@ case "${1:-}" in
       shift
     done
     if [ "$is_enter" = 1 ]; then
+      [ -z "${FM_FAKE_ENTER_TRACE:-}" ] || printf '\r' >> "$FM_FAKE_ENTER_TRACE"
       if [ -n "${FM_FAKE_SWALLOW:-}" ] && [ -f "$FM_FAKE_SWALLOW" ]; then
         [ "${FM_FAKE_PERSIST_SWALLOW:-0}" = 1 ] || rm -f "$FM_FAKE_SWALLOW"
       else
