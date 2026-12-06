@@ -1023,6 +1023,7 @@ boxed_wrapped_screen() {  # <buffer> <width>
 
 test_boxed_wrapped_away_digest_is_proven() {
   local caps=$'styled=1\ncursor=0\nidentity=1\nrows=20' typed screen
+  local mark=$'\342\201\243' watcher='FIRSTMATE_OP: v1 watcher: x'
   typed="${FM_OPERATIONAL_MARK}FIRSTMATE_OP: v1 away-supervisor:   Supervisor escalate (1 event(s)):  fake-c1.status: done: PR https://example.test/pr/100"
   screen=$(boxed_wrapped_screen "$typed" 34)
   [ "$(printf '%s\n' "$screen" | wc -l)" -gt 3 ] || fail 'the digest fixture must wrap across rows'
@@ -1032,10 +1033,29 @@ test_boxed_wrapped_away_digest_is_proven() {
     && fail 'a boxed composer holding other digest text must not prove it'
   fm_composer_holds_text "$caps" "$screen" "${typed/'(1 event'/'(1  event'}" \
     && fail 'an interior space change must not prove the digest'
-  screen=$(boxed_wrapped_screen "${typed#"$FM_OPERATIONAL_MARK"}" 34)
-  fm_composer_holds_text "$caps" "$screen" "${FM_OPERATIONAL_MARK}FIRSTMATE_OP: v1 watcher: x" \
-    && fail 'the separator exemption must not apply to another envelope'
+  screen=$(boxed_wrapped_screen "$watcher" 22)
+  if fm_composer_holds_text "$caps" "$screen" "$mark$watcher"; then
+    fail 'a boxed watcher envelope missing its separator must not be proven'
+  fi
+  screen=${screen/"FIRSTMATE_OP:"/"${mark}FIRSTMATE_OP:"}
+  fm_composer_holds_text "$caps" "$screen" "$mark$watcher" \
+    || fail 'the same boxed watcher envelope should be proven with its separator'
   pass 'fm_composer_holds_text: a wrapped boxed away digest is proven, other text is not'
+}
+
+test_boxed_wrapped_doorbell_preserves_path_spacing() {
+  local caps=$'styled=1\ncursor=0\nidentity=1\nrows=20' screen
+  local first=": Firstmate instruction waiting: list '/tmp/project"
+  local last="notes/state/t1.inbox'/*.msg and act"
+  screen=$(boxed_wrapped_screen "$first$last" "${#first}")
+  fm_composer_holds_text "$caps" "$screen" "$first$last" \
+    || fail 'a wrapped boxed doorbell should prove the exact path'
+  fm_composer_holds_text "$caps" "$screen" "$first $last" \
+    || fail 'a single space is allowed at the doorbell wrap boundary'
+  if fm_composer_holds_text "$caps" "$screen" "$first  $last"; then
+    fail 'a wrapped boxed doorbell with two missing path spaces must not be proven'
+  fi
+  pass 'fm_composer_holds_text: a boxed doorbell rejects two missing spaces at a wrap'
 }
 
 # The update-picker recognizer on cursorless captures: picker rows with nothing
@@ -1064,4 +1084,5 @@ test_holds_text_survives_wrapping
 test_only_away_envelope_allows_a_leading_separator_exception
 test_claude_frame_preserves_zero_width_joiner
 test_boxed_wrapped_away_digest_is_proven
+test_boxed_wrapped_doorbell_preserves_path_spacing
 test_update_picker_scan_cursorless

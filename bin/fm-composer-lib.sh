@@ -1550,15 +1550,15 @@ fm_composer_claude_frame_rows() {  # <screen> <styled>
 }
 
 # fm_composer_holds_text: 0 when the selected composer's extracted content is
-# a match for <text>, allowing one optional space where Claude-frame rows meet,
-# the run of spaces where other displayed rows meet, and an absent leading
-# away-envelope separator.
+# a match for <text>, allowing one optional space where displayed rows meet,
+# a run of spaces for an away envelope outside a Claude frame, and an absent
+# leading away-envelope separator.
 # For the Claude-frame proof's display limits, see docs/agent-control.md.
 # This is how a caller that just typed <text> proves the composer holds it on
 # a plain (styled=0) capture, where a glyph row with trailing text otherwise
 # reads unknown because ghost text cannot be told apart from typed text.
 fm_composer_holds_text() {  # <caps> <screen> <text> [claude-frame]
-  local content remaining row first=1
+  local content remaining row first=1 away=0
   remaining=$3
   [ -n "$remaining" ] || return 1
   if [ "${4:-}" = claude-frame ]; then
@@ -1569,19 +1569,20 @@ fm_composer_holds_text() {  # <caps> <screen> <text> [claude-frame]
     content=$(fm_composer_extract_selected_content "$1" "$2" rows 2>/dev/null) || return 1
   fi
   [ -n "$content" ] || return 1
-  if _fm_composer_has_away_separator "$remaining" && [[ $content != "$FM_OPERATIONAL_MARK"* ]]; then
-    remaining=${remaining#"$FM_OPERATIONAL_MARK"}
+  if _fm_composer_has_away_separator "$remaining"; then
+    away=1
+    if [[ $content != "$FM_OPERATIONAL_MARK"* ]]; then
+      remaining=${remaining#"$FM_OPERATIONAL_MARK"}
+    fi
   fi
   while IFS= read -r row; do
     [ -n "$row" ] || return 1
-    if [ "$first" = 1 ]; then
-      :
-    elif [ "${4:-}" = claude-frame ]; then
-      remaining=${remaining# }
-    else
-      # A boxed row loses the spaces at its edges, so a row boundary consumes
-      # only the run of spaces the text holds there.
-      remaining=${remaining#"${remaining%%[! ]*}"}
+    if [ "$first" = 0 ]; then
+      if [ "$away" = 1 ] && [ "${4:-}" != claude-frame ]; then
+        remaining=${remaining#"${remaining%%[! ]*}"}
+      else
+        remaining=${remaining# }
+      fi
     fi
     case "$remaining" in
       "$row"*) remaining=${remaining#"$row"} ;;
