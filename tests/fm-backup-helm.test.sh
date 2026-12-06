@@ -686,6 +686,8 @@ case "$1" in
   display-message)
     case "$5" in
       '#{cursor_y}') printf '0\n' ;;
+      '#{pane_pid}')
+        if [ -e "$FM_HOME/replaced-terminal" ]; then printf '2\n'; else fm_fake_tmux_submit_format "$5"; fi ;;
       *) fm_fake_tmux_submit_format "$5" ;;
     esac ;;
   capture-pane)
@@ -694,16 +696,22 @@ case "$1" in
       rm -f -- "$FM_HOME/exiting"
       : > "$FM_HOME/shell-foreground"
       [ "$FM_HELM_TEST_MODE" = held ] || rm -f -- "$FM_HOME/state/.lock"
+      if [ "$FM_HELM_TEST_MODE" = replaced ]; then : > "$FM_HOME/replaced-terminal"; fi
     fi ;;
   send-keys)
     case "$4" in
-      -l) printf '%s' "$5" > "$FM_HOME/composer" ;;
+      -l)
+        printf '%s' "$5" > "$FM_HOME/composer"
+        case "$FM_HELM_TEST_MODE:$5" in
+          replaced-before-enter:'cd -- '*) : > "$FM_HOME/replaced-terminal" ;;
+        esac ;;
       Enter)
         draft=$(cat "$FM_HOME/composer")
         printf '%s\n' "$draft" >> "$FM_HOME/submissions"
         : > "$FM_HOME/composer"
         case "$FM_HELM_TEST_MODE:$draft" in
-          released:/exit|held:/exit|stow:/stow) : > "$FM_HOME/exiting" ;;
+          released:/exit|held:/exit|stow:/stow|replaced:/exit|replaced-before-enter:/exit)
+            : > "$FM_HOME/exiting" ;;
         esac ;;
       *) exit 42 ;;
     esac ;;
@@ -713,7 +721,7 @@ SH
   chmod +x "$fixture/bin/ps" "$fixture/bin/tmux"
   export PATH="$fixture/bin:$PATH" FM_BACKUP_HELM_DRIVER='' FM_STATE_OVERRIDE=''
   export FM_BACKUP_HELM_LOCK_TIMEOUT=1 FM_BACKUP_HELM_POLL=0.1
-  for mode in released held stow withheld; do
+  for mode in released held stow withheld replaced replaced-before-enter; do
     home="$fixture/$mode"
     new_home "$home"
     : > "$home/composer"
@@ -741,6 +749,14 @@ SH
         assert_contains "$out" 'Enter was withheld after typing /exit' 'handover must report withheld Enter'
         cmp -s "$home/submissions" <(printf '/stow\n') || fail 'the withheld Enter reached the pane'
         [ "$(cat "$home/composer")" = /exit ] || fail 'the withheld /exit draft did not remain in the pane' ;;
+      replaced|replaced-before-enter)
+        assert_present "$home/replaced-terminal" 'the fixture did not replace the terminal under the original pane ID'
+        assert_absent "$home/state/.lock" 'the fixture did not release the session lock'
+        assert_contains "$out" 'could not verify the original helm terminal' 'the replacement must stop the successor launch'
+        cmp -s "$home/submissions" <(printf '/stow\n/exit\n') || fail 'handover pressed Enter in the replacement terminal'
+        if [ "$mode" = replaced ]; then
+          [ ! -s "$home/composer" ] || fail 'handover typed the successor into the replacement terminal'
+        fi ;;
     esac
   done
   pass 'tmux handover checks the lock after uncertain /exit and stops on unconfirmed /stow or withheld Enter'

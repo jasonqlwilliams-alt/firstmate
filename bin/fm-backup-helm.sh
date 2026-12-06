@@ -534,12 +534,31 @@ helm_composer() {
   fm_backend_composer_state "$HELM_BACKEND" "$HELM_TARGET" '' explicit 2>/dev/null || printf 'unknown'
 }
 
+helm_read_terminal() {
+  local reader
+  case "$HELM_BACKEND" in
+    tmux) reader=fm_tmux_terminal_binding ;;
+    herdr) reader=fm_backend_herdr_live_terminal ;;
+    *) return 1 ;;
+  esac
+  fm_backend_timed_adapter="$HELM_BACKEND" fm_backend_run_timed \
+    "$FM_COMPOSER_CLAUDE_READ_MS" "$reader" "$HELM_TARGET" explicit
+}
+
+helm_require_terminal() {
+  local current
+  if ! current=$(helm_read_terminal) || [ "$current" != "$helm_terminal" ]; then
+    die "could not verify the original helm terminal $HELM_TARGET"
+  fi
+}
+
 helm_send_slash() {
   local text=$1 verdict
   if [ -n "${FM_BACKUP_HELM_DRIVER:-}" ]; then
     driver send "$text"
     return $?
   fi
+  helm_require_terminal
   verdict=$(fm_backend_send_text_submit "$HELM_BACKEND" "$HELM_TARGET" "$text" 4 0.8 0.8 '' explicit) || return 1
   case "$verdict" in
     empty) return 0 ;;
@@ -555,16 +574,17 @@ helm_launch() {
     driver launch "$cmd"
     return $?
   fi
+  helm_require_terminal
   case "$HELM_BACKEND" in
     tmux)
-      fm_backend_source tmux || return 1
       fm_backend_tmux_send_literal "$HELM_TARGET" "$cmd" || return 1
-      fm_backend_tmux_send_key "$HELM_TARGET" Enter explicit
+      helm_require_terminal
+      tmux send-keys -t "$HELM_TARGET" Enter
       ;;
     herdr)
-      fm_backend_source herdr || return 1
       fm_backend_herdr_parse_target "$HELM_TARGET" || return 1
       fm_backend_herdr_cli "$FM_BACKEND_HERDR_SESSION" pane send-text "$FM_BACKEND_HERDR_PANE" "$cmd" >/dev/null 2>&1 || return 1
+      helm_require_terminal
       fm_backend_herdr_cli "$FM_BACKEND_HERDR_SESSION" pane send-keys "$FM_BACKEND_HERDR_PANE" enter >/dev/null 2>&1
       ;;
     *) return 1 ;;
@@ -692,7 +712,13 @@ cmd_handover() {
     die "helm target $HELM_TARGET is not a live $HELM_BACKEND pane"
   }
 
-  local idle_timeout stow_timeout lock_timeout poll launch
+  local idle_timeout stow_timeout lock_timeout poll launch helm_terminal
+  if [ -z "${FM_BACKUP_HELM_DRIVER:-}" ]; then
+    helm_terminal=$(helm_read_terminal) || die "could not bind the helm terminal $HELM_TARGET"
+    if [ "$HELM_BACKEND" = tmux ]; then
+      HELM_TARGET=${helm_terminal%%:*}
+    fi
+  fi
   idle_timeout=${FM_BACKUP_HELM_IDLE_TIMEOUT:-1200}
   stow_timeout=${FM_BACKUP_HELM_STOW_TIMEOUT:-1200}
   lock_timeout=${FM_BACKUP_HELM_LOCK_TIMEOUT:-180}

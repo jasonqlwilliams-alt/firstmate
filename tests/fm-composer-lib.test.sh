@@ -983,6 +983,25 @@ test_only_away_envelope_allows_a_leading_separator_exception() {
   pass 'only the leading away separator is exempt from composer proof'
 }
 
+test_claude_frame_preserves_zero_width_joiner() {
+  local frame='──────────────────────────' screen
+  local caps=$'styled=1\ncursor=1\nidentity=0'
+  local joiner=$'\342\200\215'
+  local typed="${FM_OPERATIONAL_MARK}FIRSTMATE_OP: v1 away-supervisor: 👩${joiner}💻"
+
+  printf -v screen '%s\n❯ %s\n%s' "$frame" "$typed" "$frame"
+  fm_composer_is_claude_frame "$screen" 1 || fail 'the exact text must appear in a Claude frame'
+  fm_composer_holds_text "$caps" "$screen" "$typed" claude-frame \
+    || fail 'the Claude frame did not prove the unchanged draft with its joiner'
+
+  printf -v screen '%s\n❯ %s\n%s' "$frame" "${typed/"$joiner"/}" "$frame"
+  fm_composer_is_claude_frame "$screen" 1 || fail 'the changed text must appear in the same Claude frame'
+  if fm_composer_holds_text "$caps" "$screen" "$typed" claude-frame; then
+    fail 'the Claude frame proved a draft missing its zero-width joiner'
+  fi
+  pass 'Claude composer proof requires the original zero-width joiner'
+}
+
 # The update-picker recognizer on cursorless captures: picker rows with nothing
 # proven below are the live picker, while a proven-empty composer or exactly the
 # caller's typed text below them makes the rows retained history.
@@ -1007,4 +1026,5 @@ test_update_picker_scan_cursorless() {
 
 test_holds_text_survives_wrapping
 test_only_away_envelope_allows_a_leading_separator_exception
+test_claude_frame_preserves_zero_width_joiner
 test_update_picker_scan_cursorless

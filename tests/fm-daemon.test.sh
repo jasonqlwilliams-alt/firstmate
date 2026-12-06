@@ -3890,7 +3890,8 @@ test_inject_msg_claude_primary_requires_composer_proof() (
 static void out(const char *s) { for (; *s; s++) { if (*s == '\n') fputs("\r\n", stdout); else putchar(*s); } }
 static void composer(const char *t, int busy) {
   printf("\033[2J\033[H");
-  out("Claude stand-in\n\n────────────────────────\n\xe2\x9d\xaf ");
+  out(getenv("FM_TEST_CLAUDE_START_BUSY") ? "Replacement Claude stand-in\n" : "Claude stand-in\n");
+  out("\n────────────────────────\n\xe2\x9d\xaf ");
   if (strncmp(t, "\xe2\x81\xa3", 3) == 0) {
     t += 3;
     if (*t && getenv("FM_TEST_CLAUDE_EDITED")) { putchar('X'); ++t; }
@@ -3964,14 +3965,17 @@ SH
     # shows its own empty composer.
     # shellcheck disable=SC2016 # The generated tmux stub expands these variables.
     {
-      printf 'if [ "${1:-} ${4:-}" = "send-keys Enter" ] && [ -n "${FM_TEST_RESPAWN_AFTER_ENTER:-}" ]; then\n'
-      printf '  %q -f /dev/null -L "${FM_TEST_TMUX_SERVER:-%s}" "$@" || exit 1\n' "$tmux_bin" "$socket"
-      printf '  exec %q -f /dev/null -L "${FM_TEST_TMUX_SERVER:-%s}" respawn-pane -k -t "$3" "$FM_TEST_RESPAWN_AFTER_ENTER"\n' "$tmux_bin" "$socket"
-      printf 'fi\n'
       printf 'if [ "${1:-} ${4:-}" = "send-keys Enter" ] && [ -n "${FM_TEST_WAIT_FOR_SUCCESSOR:-}" ]; then\n'
       printf '  %q -f /dev/null -L %q "$@" || exit 1\n' "$tmux_bin" "$socket"
-      printf '  for ((i=0; i<80; i++)); do [ ! -s "$FM_TEST_WAIT_FOR_SUCCESSOR" ] || exit 0; sleep 0.05; done\n'
-      printf '  exit 1\nfi\n'
+      printf '  if [ -n "${FM_TEST_RESPAWN_AFTER_ENTER:-}" ]; then\n'
+      printf '    %q -f /dev/null -L %q respawn-pane -k -t "$3" "$FM_TEST_RESPAWN_AFTER_ENTER" || exit 1\n' "$tmux_bin" "$socket"
+      printf '  fi\n'
+      printf '  for ((i=0; i<80; i++)); do\n'
+      printf '    if [ -s "$FM_TEST_WAIT_FOR_SUCCESSOR" ]; then\n'
+      printf '      screen=$(%q -f /dev/null -L %q capture-pane -p -t "$3") || exit 1\n' "$tmux_bin" "$socket"
+      printf '      if [[ $screen = *"Replacement Claude stand-in"* ]] &&\n'
+      printf '        grep -qx "❯[[:space:]]*" <<< "$screen" && grep -qF "esc to interrupt" <<< "$screen"; then exit 0; fi\n'
+      printf '    fi\n    sleep 0.05\n  done\n  exit 1\nfi\n'
     }
     # shellcheck disable=SC2016 # The generated tmux stub expands these variables.
     printf 'exec %q -f /dev/null -L "${FM_TEST_TMUX_SERVER:-%s}" "$@"\n' "$tmux_bin" "$socket"
@@ -4053,7 +4057,8 @@ SH
         check_held_digest "$dir/bin" "$state" "$keys" "$event"
       else
         original_process=$(PATH="$dir/bin:$PATH" tmux display-message -p -t "$pane" '#{pane_id}:#{pane_pid}')
-        PATH="$dir/bin:$PATH" FM_TEST_RESPAWN_AFTER_ENTER="env FM_TEST_CLAUDE_START_BUSY=1 '$dir/claude' '$dir/respawned-new.keys'" \
+        PATH="$dir/bin:$PATH" FM_TEST_WAIT_FOR_SUCCESSOR="$keys.successor" \
+          FM_TEST_RESPAWN_AFTER_ENTER="env FM_TEST_CLAUDE_START_BUSY=1 FM_TEST_CLAUDE_READY='$keys.successor' '$dir/claude' '$dir/respawned-new.keys'" \
           FM_INJECT_CONFIRM_RETRIES=1 FM_ESCALATE_BATCH_SECS=0 escalate_flush "$state" \
           && fail 'an empty composer in a replacement process confirmed the digest'
         live_process=$(PATH="$dir/bin:$PATH" tmux display-message -p -t "$pane" '#{pane_id}:#{pane_pid}')

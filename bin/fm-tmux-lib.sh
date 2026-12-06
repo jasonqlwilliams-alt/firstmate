@@ -151,15 +151,20 @@ fm_tmux_pane_binding() {  # <target>
   printf '%s\n' "$binding"
 }
 
-fm_tmux_submit_identity() {  # <target> [explicit]
-  local target binding pane pane_process foreground
+fm_tmux_terminal_binding() {  # <target> [explicit]
+  local target binding pane_process
   target=$(fm_tmux_exact_target "$@") || return 1
   binding=$(fm_tmux_pane_binding "$target") || return 1
-  pane=${binding%%:*}
-  pane_process=$(tmux display-message -p -t "$pane" '#{pane_pid}' 2>/dev/null) || return 1
+  pane_process=$(tmux display-message -p -t "${binding%%:*}" '#{pane_pid}' 2>/dev/null) || return 1
   [[ $pane_process =~ ^[1-9][0-9]*$ ]] || return 1
-  foreground=$(fm_backend_tmux_foreground_submit_identity "$pane") || return 1
-  printf '%s\n%s\n%s\n' "$binding" "$pane_process" "$foreground"
+  printf '%s\n%s\n' "$binding" "$pane_process"
+}
+
+fm_tmux_submit_identity() {  # <target> [explicit]
+  local terminal foreground
+  terminal=$(fm_tmux_terminal_binding "$@") || return 1
+  foreground=$(fm_backend_tmux_foreground_submit_identity "${terminal%%:*}") || return 1
+  printf '%s\n%s\n' "$terminal" "$foreground"
 }
 
 fm_tmux_read_submit_identity() {  # <target> [explicit]

@@ -84,7 +84,7 @@ When the watch fires, the action is `bin/fm-backup-helm.sh handover` with the fr
 
 1. Probe the successor again.
    Fail closed before touching Claude if it does not answer or its executable cannot be resolved.
-2. Confirm the frozen pane still exists.
+2. Confirm the frozen pane still exists and record its terminal identity.
 3. If the session lock is held by a live continuing session, wait until the Claude pane is idle.
    A mid-turn Claude is waited out.
    The action does not send Escape, does not interrupt, and does not `/exit` through a busy turn.
@@ -95,6 +95,7 @@ When the watch fires, the action is `bin/fm-backup-helm.sh handover` with the fr
    Never delete `state/.lock` by hand.
    The successor's session start reclaims a free or stale lock.
 7. In that same pane, launch the successor interactively in the checkout with `FM_HOME` bound, foreign harness markers cleared, its unattended-approval flags, and the session-start instruction as its first message, so it takes the helm and arms its own supervision without waiting for a captain message.
+   Recheck the original terminal before typing the command and before pressing Enter.
    A headless launch is never used.
 8. Do not arm the watcher from this script.
    The successor's own supervision protocol owns it.
