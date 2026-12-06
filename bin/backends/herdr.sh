@@ -3470,7 +3470,10 @@ fm_backend_herdr_composer_classify_snapshot() {  # <target> [fit-text]
 fm_backend_herdr_rendered_busy_state() {  # <target> -> busy|idle|unknown
   local target=$1 cap visible
   if [ "${fm_submit_claude_backend:-}" = herdr ] || [ "${fm_submit_timed_backend:-}" = herdr ]; then
-    cap=$(fm_backend_run_timed "$FM_COMPOSER_CLAUDE_READ_MS" fm_backend_capture herdr "$target" 40) || cap=
+    if cap=$(fm_backend_run_timed "$FM_COMPOSER_CLAUDE_READ_MS" fm_backend_capture herdr "$target" 40); then :; else
+      case "$?" in 124) printf 'timeout' ;; *) printf 'unknown' ;; esac
+      return 0
+    fi
   else
     cap=$(fm_backend_herdr_capture "$target" 40) || cap=
   fi
@@ -3568,8 +3571,10 @@ fm_backend_herdr_rendered_busy_state() {  # <target> -> busy|idle|unknown
 # through a whole turn.
 fm_backend_herdr_queued_enter_busy() {  # <target> <allow-rendered>
   local target=$1 allow_rendered=${2:-0} raw
-  raw=$(fm_backend_herdr_agent_status_raw "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE") \
-    || { printf 'unknown'; return 0; }
+  if raw=$(fm_backend_herdr_agent_status_raw "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE"); then :; else
+    case "$?" in 124) printf 'timeout' ;; *) printf 'unknown' ;; esac
+    return 0
+  fi
   case "$raw" in
     working) printf 'busy'; return 0 ;;
   esac
@@ -3603,11 +3608,21 @@ fm_backend_herdr_send_text_submit() {  # <target> <text> <retries> <enter-sleep>
       allow_rendered=1
     else
       footer_baseline=$(fm_backend_herdr_rendered_busy_state "$target")
+      if [ "$footer_baseline" = timeout ]; then
+        fm_composer_submit_result timeout 0
+        return 0
+      fi
     fi
   fi
   while :; do
     if [ -n "${fm_submit_away_harness:-}" ]; then
-      raw_status=$(fm_backend_herdr_agent_status_raw "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE" timed) || raw_status=
+      if raw_status=$(fm_backend_herdr_agent_status_raw "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE" timed); then :; else
+        if [ "$?" -eq 124 ]; then
+          fm_composer_submit_result timeout "$enter_sent"
+          return 0
+        fi
+        raw_status=
+      fi
       case "$raw_status" in
         idle|done) baseline=idle ;;
         *)
@@ -3648,10 +3663,11 @@ fm_backend_herdr_send_text_submit() {  # <target> <text> <retries> <enter-sleep>
     else
       sleep "$sleep_s"
       verdict=$(fm_composer_submit_state "$target" fm_backend_herdr_composer_state)
-      if [ "$verdict" = pending ] && [ "$raw_status" != working ] \
-        && [ "$footer_baseline" = idle ] \
-        && [ "$(fm_backend_herdr_rendered_busy_state "$target")" = busy ]; then
-        verdict=busy
+      if [ "$verdict" = pending ] && [ "$raw_status" != working ] && [ "$footer_baseline" = idle ]; then
+        case "$(fm_backend_herdr_rendered_busy_state "$target")" in
+          busy) verdict=busy ;;
+          timeout) fm_composer_submit_result timeout "$enter_sent"; return 0 ;;
+        esac
       fi
       case "$verdict" in
         busy) printf 'empty'; return 0 ;;
@@ -3665,7 +3681,7 @@ fm_backend_herdr_send_text_submit() {  # <target> <text> <retries> <enter-sleep>
       if [ "$enter_sent" -eq 0 ]; then
         printf 'send-failed'
       else
-        if [ -z "${fm_submit_away_harness:-}" ]; then
+        if [ -z "${fm_submit_away_harness:-}" ] && [ "$verdict" = pending ]; then
           verdict=$(fm_composer_queued_enter_verdict "$verdict" \
             "$(fm_backend_herdr_queued_enter_busy "$target" "$allow_rendered")")
         fi

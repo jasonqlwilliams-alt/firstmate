@@ -77,6 +77,7 @@ if [ "${1:-}" = terminal ] && [ "${2:-}" = title ] && [ "${3:-}" = clear ]; then
 fi
 n=$next
 echo "$n" > "$COUNT_FILE"
+if [ -f "$RESP/$n.delay" ]; then sleep "$(cat "$RESP/$n.delay")"; fi
 if [ -f "$RESP/$n.exit" ]; then
   exit "$(cat "$RESP/$n.exit")"
 fi
@@ -4749,6 +4750,51 @@ test_send_text_submit_confirms_never_idle_native_state_via_footer_transition() {
   pass "fm_backend_herdr_send_text_submit: a rendered-footer idle-to-busy transition confirms delivery when native agent-state never reports idle"
 }
 
+test_submit_busy_timeout_ends_the_attempt() {
+  local dir log resp fb out phase stalled retries
+  for phase in baseline transition queued-footer queued-native; do
+    dir="$TMP_ROOT/submit-busy-$phase"
+    resp="$dir/responses"; log="$dir/log"; mkdir -p "$resp"
+    retries=1
+    case "$phase" in
+      baseline|transition)
+        printf '{"result":{"agent":{"agent_status":"blocked"}}}\n' > "$resp/2.out"
+        herdr_cursor_idle_plain > "$resp/3.out"
+        herdr_cursor_midturn_ansi > "$resp/5.out"
+        herdr_cursor_midturn_plain > "$resp/6.out"
+        stalled=3
+        if [ "$phase" = transition ]; then stalled=6; retries=2; fi
+        ;;
+      queued-footer|queued-native)
+        printf '{"result":{"agent":{"agent_status":"idle"}}}\n' > "$resp/2.out"
+        cp "$resp/2.out" "$resp/4.out"
+        cp "$resp/2.out" "$resp/6.out"
+        printf '  ❯ hello captain\n' > "$resp/5.out"
+        printf 'thinking... esc to interrupt\n' > "$resp/7.out"
+        stalled=7
+        [ "$phase" != queued-native ] || stalled=6
+        ;;
+    esac
+    printf '3\n' > "$resp/$stalled.delay"
+    fb=$(make_herdr_fakebin "$dir")
+    out=$(PATH="$fb:$PATH" FM_HERDR_LOG="$log" FM_HERDR_RESPONSES="$resp" FM_BACKEND_HERDR_SUBMIT_POLLS=1 \
+      bash -c '
+        . "$0/bin/fm-backend.sh"
+        FM_COMPOSER_CLAUDE_READ_MS=700
+        fm_backend_send_text_submit herdr default:w1:p2 "hello captain" "$1" 0 0
+      ' "$ROOT" "$retries")
+    [ "$(cat "$resp/.count")" = "$stalled" ] || fail "Herdr continued reading after the $phase timed out"
+    if [ "$phase" = baseline ]; then
+      [ "$out" = enter-withheld ] || fail "Herdr timed-out baseline did not withhold Enter ($out)"
+      assert_not_contains "$(cat "$log")" $'\x1fsend-keys\x1f' 'Herdr sent a key after a stalled baseline'
+    else
+      [ "$out" = unconfirmed:timeout ] || fail "Herdr failed to report a timed-out $phase read ($out)"
+      [ "$(grep -Fc $'\x1fsend-keys\x1fw1:p2\x1fenter' "$log")" = 1 ] || fail "Herdr sent extra Enters after $phase stalled"
+    fi
+  done
+  pass 'Herdr submit stops at timed-out baseline, transition, and queued-Enter reads'
+}
+
 test_send_text_submit_never_idle_native_state_keeps_pending_without_a_transition() {
   local dir log resp fb out
   dir="$TMP_ROOT/submit-cursor-no-transition"; mkdir -p "$dir/responses"; log="$dir/log"; resp="$dir/responses"; : > "$log"
@@ -5774,6 +5820,7 @@ test_send_text_submit_idle_native_pending_plus_rendered_busy_is_queued
 test_composer_state_cursor_midturn_row_reads_pending
 test_rendered_busy_state_reads_the_cursor_busy_token
 test_send_text_submit_confirms_never_idle_native_state_via_footer_transition
+test_submit_busy_timeout_ends_the_attempt
 test_send_text_submit_never_idle_native_state_keeps_pending_without_a_transition
 test_send_text_submit_confirms_despite_codex_idle_tip_composer
 test_composer_state_codex_dynamic_idle_tip_reads_empty_when_faint

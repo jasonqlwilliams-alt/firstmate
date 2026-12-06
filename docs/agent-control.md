@@ -93,7 +93,7 @@ Herdr, Zellij, and cmux apply a separate deadline to write-time endpoint checks,
 The compatibility retry on an older remote host uses that host's unbudgeted doorbell, so a slow screen read can leave the steer durably queued while the parent reports delivery as unconfirmed.
 See [remote secondmate operation](remote-secondmates.md#normal-operation) for safe retries after an unconfirmed transport.
 Automatic Claude input requires a readable composer frame that classifies as empty across all its input rows before typing.
-Before each Enter, the guard compares the composer rows with the expected text and allows the leading U+2063 of the operational prefix to be absent from Claude's capture.
+Before each Enter, the guard compares the composer rows with the expected text and allows the leading U+2063 of an away-supervisor envelope to be absent from Claude's capture.
 The submitted text retains the separator.
 An unreadable screen or a dialog that obscures the composer blocks the write even when the exact confirmation layout is absent.
 Guarded typed sends refuse text containing control characters, including tabs and newlines, and text ending in a space, because the composer read trims trailing spaces and could never prove the typed text.

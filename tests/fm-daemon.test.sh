@@ -2837,6 +2837,30 @@ test_stalled_tmux_read_preserves_submit_outcome() (
   pass 'a stalled tmux busy check defers away input until the next healthy check'
 )
 
+test_stalled_tmux_submit_busy_read_ends_the_attempt() (
+  local dir phase verdict retries
+  FM_COMPOSER_CLAUDE_READ_MS=600
+  for phase in baseline poll queued; do
+    dir=$(make_bordered_case "submit-busy-$phase")
+    retries=1
+    [ "$phase" != poll ] || retries=2
+    if [ "$phase" = queued ]; then touch "$dir/.swallow"; fi
+    verdict=$(PATH="$dir/fakebin:$PATH" FM_FAKE_COMPOSER="$dir/composer" FM_FAKE_SENT="$dir/sent" \
+      FM_FAKE_ENTER_TRACE="$dir/enters" FM_FAKE_SWALLOW="$dir/.swallow" FM_FAKE_TMUX_READ="submit-busy-$phase-timeout" \
+      fm_backend_send_text_submit tmux win '/compact' "$retries" 0 0)
+    assert_present "$dir/composer.stalled" "the $phase busy read never stalled"
+    if [ "$phase" = baseline ]; then
+      [ "$verdict" = enter-withheld ] || fail "a stalled baseline did not withhold Enter ($verdict)"
+      assert_absent "$dir/sent" 'the stalled baseline allowed typing'
+      assert_absent "$dir/enters" 'the stalled baseline allowed Enter'
+    else
+      [ "$verdict" = unconfirmed:timeout ] || fail "a stalled $phase read did not stop verification ($verdict)"
+      cmp -s "$dir/enters" <(printf '\r') || fail "a stalled $phase read allowed extra Enters"
+    fi
+  done
+  pass 'tmux submit stops at a timed-out baseline, transition poll, or queued-Enter read'
+)
+
 test_confirmed_retry_preserves_exact_overlapping_rows() (
   local dir state rc=0
   dir=$(make_bordered_case retry-while-new-rows-arrive)
@@ -4484,6 +4508,7 @@ test_submit_ack_confirms_on_bordered_empty_composer
 test_submit_ack_reports_pending_on_persistent_swallow
 test_max_defer_empty_swallow_types_once_and_alarms
 test_stalled_tmux_read_preserves_submit_outcome || exit 1
+test_stalled_tmux_submit_busy_read_ends_the_attempt || exit 1
 test_confirmed_retry_preserves_exact_overlapping_rows || exit 1
 test_away_tmux_draft_cannot_confirm_delivery || exit 1
 test_away_tmux_no_write_preserves_retry || exit 1

@@ -933,6 +933,43 @@ test_holds_text_survives_wrapping() {
   pass "fm_composer_holds_text: a wrapped typed line is proven, other text is not"
 }
 
+test_only_away_envelope_allows_a_leading_separator_exception() {
+  local mark=$'\342\201\243' visible actual expected screen rule
+  local away='FIRSTMATE_OP: v1 away-supervisor: Done' watcher='FIRSTMATE_OP: v1 watcher: Done'
+  local plain=$'styled=0\ncursor=0\nidentity=0'
+  local boxed=$'styled=1\ncursor=1\nidentity=0'
+  local frame='──────────────────────────'
+
+  printf -v screen '%s\n❯ %s\n%s' "$frame" "$away" "$frame"
+  fm_composer_is_claude_frame "$screen" 1 || fail 'the away fixture must show a Claude composer'
+  fm_composer_holds_text "$plain" "$screen" "$mark$away" claude-frame \
+    || fail 'Claude can omit the leading separator of a verified away envelope'
+  if fm_composer_holds_text "$plain" "$screen" "$mark${away%Done}Do${mark}ne" claude-frame; then
+    fail 'the Claude frame accepted a missing separator inside the payload'
+  fi
+
+  printf -v screen '%s\n❯ %s\n%s' "$frame" "$watcher" "$frame"
+  fm_composer_is_claude_frame "$screen" 1 || fail 'the watcher fixture must show a Claude composer'
+  if fm_composer_holds_text "$plain" "$screen" "$mark$watcher" claude-frame; then
+    fail 'the Claude frame accepted a missing separator from a watcher envelope'
+  fi
+  printf -v screen '%s\n❯ %s\n%s' "$frame" "$mark$watcher" "$frame"
+  fm_composer_is_claude_frame "$screen" 1 || fail 'the exact watcher fixture must show a Claude composer'
+  fm_composer_holds_text "$plain" "$screen" "$mark$watcher" claude-frame \
+    || fail 'exact watcher input must still pass the Claude frame comparison'
+
+  for actual in "$mark$away" "$mark$watcher" "$mark${away%Done}Do${mark}ne" "$mark$mark$away"; do
+    expected=pending-unproven
+    [ "$actual" != "$mark$away" ] || expected=pending
+    visible=${actual//"$mark"/}
+    printf -v rule '%*s' "$((${#visible} + 4))" ''
+    rule=${rule// /─}
+    printf -v screen '╭%s╮\n│ > %s │\n╰%s╯' "$rule" "$actual" "$rule"
+    assert_screen "boxed separator in $actual" "$expected" "$boxed" "$screen" 1
+  done
+  pass 'only the leading away separator is exempt from composer proof'
+}
+
 # The update-picker recognizer on cursorless captures: picker rows with nothing
 # proven below are the live picker, while a proven-empty composer or exactly the
 # caller's typed text below them makes the rows retained history.
@@ -956,4 +993,5 @@ test_update_picker_scan_cursorless() {
 }
 
 test_holds_text_survives_wrapping
+test_only_away_envelope_allows_a_leading_separator_exception
 test_update_picker_scan_cursorless

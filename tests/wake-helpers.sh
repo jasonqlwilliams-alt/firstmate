@@ -312,10 +312,15 @@ case "${1:-}" in
   capture-pane)
     case " $* " in
       *' -S -40 '*)
-        if [ "${FM_FAKE_TMUX_READ:-}" = busy-timeout ] && [ ! -f "$COMPOSER.stalled" ]; then
+        if { [ "${FM_FAKE_TMUX_READ:-}" = busy-timeout ] \
+            || [ "${FM_FAKE_TMUX_READ:-}" = submit-busy-baseline-timeout ] \
+            || { [[ ${FM_FAKE_TMUX_READ:-} = submit-busy-*-timeout ]] \
+                 && [ -s "${FM_FAKE_ENTER_TRACE:-}" ]; }; } \
+          && [ ! -f "$COMPOSER.stalled" ]; then
           : > "$COMPOSER.stalled"
           sleep 3
         elif { [ "${FM_FAKE_TMUX_READ:-}" = composer-timeout ] && [ -s "${FM_FAKE_ENTER_TRACE:-}" ]; } \
+          || { [ "${FM_FAKE_TMUX_READ:-}" = submit-busy-poll-timeout ] && [ -f "$COMPOSER.stalled" ]; } \
           || { [ "${FM_FAKE_TMUX_READ:-}" = composer-unknown ] && grep -qxF '[ENTER]' "${FM_FAKE_SENT:-/dev/null}"; }; then
           printf 'esc interrupt\n'
           exit 0
@@ -324,7 +329,7 @@ case "${1:-}" in
         if [ -s "${FM_FAKE_ENTER_TRACE:-}" ]; then
           case "${FM_FAKE_TMUX_READ:-}" in
             composer-timeout) : > "$COMPOSER.stalled"; sleep 3 ;;
-            composer-unknown) printf 'unrecognized screen\n'; exit 0 ;;
+            composer-unknown|submit-busy-poll-timeout) printf 'unrecognized screen\n'; exit 0 ;;
           esac
         fi ;;
     esac

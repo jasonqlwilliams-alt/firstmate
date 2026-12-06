@@ -936,11 +936,14 @@ fm_composer_row_has_edge() {  # <trimmed-row>
 # defeat the blankness proof, then every remaining ASCII-printable is mapped to
 # a space; any other residue fails the proof.
 fm_composer_geometry_spaces() {  # <content-inner> -> spaces
-  local content=$1 glyph
-  content=${content//"$FM_OPERATIONAL_MARK"/}
+  local content=$1 glyph text
   fm_composer_normalize_spaces_var content
   if fm_composer_leading_prompt_glyph_var glyph "$content"; then
     content=${content/"$glyph"/ }
+  fi
+  text=${content#"${content%%[![:space:]]*}"}
+  if _fm_composer_has_away_separator "$text"; then
+    content=${content/"$FM_OPERATIONAL_MARK"/}
   fi
   content=$(printf '%s' "$content" | LC_ALL=C sed 's/[!-~]/ /g')
   case "$content" in
@@ -1531,7 +1534,7 @@ fm_composer_holds_text() {  # <caps> <screen> <text> [claude-frame]
     local styled=0
     case $'\n'"$1"$'\n' in *$'\nstyled=1\n'*) styled=1 ;; esac
     content=$(fm_composer_claude_frame_rows "$2" "$styled") || return 1
-    if [[ $remaining = "$FM_OPERATIONAL_PREFIX"* && $content != "$FM_OPERATIONAL_MARK"* ]]; then
+    if _fm_composer_has_away_separator "$remaining" && [[ $content != "$FM_OPERATIONAL_MARK"* ]]; then
       remaining=${remaining#"$FM_OPERATIONAL_MARK"}
     fi
     [ -n "$remaining" ] || return 1
@@ -1551,6 +1554,10 @@ fm_composer_holds_text() {  # <caps> <screen> <text> [claude-frame]
     first=0
   done <<< "$content"
   [ -z "$remaining" ]
+}
+
+_fm_composer_has_away_separator() {
+  [[ $1 = "$FM_OPERATIONAL_HEADER_PREFIX"'away-supervisor: '?* ]]
 }
 
 # fm_composer_update_picker_scan: recognize Codex's global-update picker, the
@@ -1710,14 +1717,12 @@ fm_composer_submit_retry_core() {  # <send-key-fn> <state-fn> <target> <retries>
 # Adapters supply their own busy primitive (tmux: fm_tmux_resolved_busy_state; herdr:
 # native agent_status=working, or a rendered busy footer on an idle native
 # baseline). This function does not read a pane.
-fm_composer_queued_enter_verdict() {  # <composer-state> <busy|idle|unknown>
-  local state=$1 busy=${2:-}
-  [ "$state" = pending ] || { printf '%s' "$state"; return 0; }
-  if [ "$busy" = busy ]; then
-    printf 'empty'
-  else
-    printf 'pending'
-  fi
+fm_composer_queued_enter_verdict() {  # <composer-state> <busy|idle|unknown|timeout>
+  case "$1:${2:-}" in
+    pending:busy) printf 'empty' ;;
+    pending:timeout) printf 'timeout' ;;
+    *) printf '%s' "$1" ;;
+  esac
 }
 
 _fm_composer_classify_pi_rows() {  # <screen> <styled>

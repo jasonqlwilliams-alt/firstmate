@@ -353,15 +353,14 @@ fm_pane_is_busy() {  # <target> [harness]
 }
 
 fm_tmux_submit_busy_state() {  # <target> [explicit]
-  local target
-  if [ "${fm_submit_claude_backend:-}" = tmux ]; then
-    fm_backend_timed_adapter=tmux \
-      fm_backend_run_timed "$FM_COMPOSER_CLAUDE_READ_MS" fm_pane_busy_state "$1" || printf 'unknown'
-    return 0
-  fi
-  if [ "${fm_submit_timed_backend:-}" = tmux ]; then
-    fm_backend_timed_adapter=tmux \
-      fm_backend_run_timed "$FM_COMPOSER_CLAUDE_READ_MS" fm_tmux_submit_busy_state "$@" || printf 'unknown'
+  local target state
+  if [ "${fm_submit_timed_backend:-}" = tmux ] || [ "${fm_submit_claude_backend:-}" = tmux ]; then
+    if state=$(fm_backend_timed_adapter=tmux \
+      fm_backend_run_timed "$FM_COMPOSER_CLAUDE_READ_MS" fm_tmux_submit_busy_state "$@"); then
+      printf '%s' "$state"
+    else
+      case "$?" in 124) printf 'timeout' ;; *) printf 'unknown' ;; esac
+    fi
     return 0
   fi
   target=$(fm_tmux_exact_target "$@") || { printf 'unknown'; return 0; }
@@ -427,10 +426,10 @@ _fm_tmux_submit_enter_observe() {  # <target> <retries> <enter-sleep> [baseline-
         if [ "$baseline_idle" = 1 ] && [ -z "${fm_submit_away_harness:-}" ]; then
           j=0
           while [ "$j" -lt "$retries" ]; do
-            if [ "$(fm_tmux_submit_busy_state "$target" "$mode")" = busy ]; then
-              fm_composer_submit_result empty "$enter_sent"
-              return 0
-            fi
+            case "$(fm_tmux_submit_busy_state "$target" "$mode")" in
+              busy) fm_composer_submit_result empty "$enter_sent"; return 0 ;;
+              timeout) fm_composer_submit_result timeout "$enter_sent"; return 0 ;;
+            esac
             j=$((j + 1))
             [ "$j" -ge "$retries" ] || sleep "$sleep_s"
           done
@@ -469,7 +468,10 @@ fm_tmux_submit_core() {  # <target> <text> <retries> <enter-sleep> <settle> [exp
   # Enter, so only a clean idle-to-busy transition may confirm a submit.
   if [ -z "${fm_submit_away_harness:-}" ]; then
     baseline_state=$(fm_tmux_submit_busy_state "$target" "$mode")
-    [ "$baseline_state" = idle ] && baseline_idle=1
+    case "$baseline_state" in
+      idle) baseline_idle=1 ;;
+      timeout) fm_composer_submit_result timeout 0; return 0 ;;
+    esac
   fi
   if [ "${fm_submit_enter_only:-}" = 1 ]; then
     # An earlier attempt already typed this text; submit it with Enter only.
