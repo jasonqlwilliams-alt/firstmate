@@ -3928,6 +3928,10 @@ fm_backend_herdr_wait_for_working() {  # <session> <pane_id> <budget-seconds> <p
       case "$?" in 124) printf 'timeout' ;; *) printf 'unknown' ;; esac
       return 0
     fi
+    if [ "$raw" = blocked ] && [ -n "${fm_submit_away_harness:-}" ]; then
+      printf 'unknown'
+      return 0
+    fi
     bs=$(fm_backend_herdr_classify_submit_agent_status "$raw")
     case "$bs" in
       busy) printf 'busy'; return 0 ;;

@@ -786,7 +786,7 @@ stale_window_is_busy() {  # <window> <state> <task>
 
 escalate_install_prepared() {  # <state>
   local state=$1 buf="$1/.subsuper-escalations" prepared="$1/.subsuper-escalations.prepared"
-  local staged="$buf.staged"
+  local staged="$buf.staged" held=0
   if [ "${escalation_observed_state:-}" = "$state" ]; then
     if ! rm -f "$buf.unconfirmed" || ! mv -f "$staged" "$prepared"; then
       log "could not record the observed escalation submission; delivery remains blocked"
@@ -797,7 +797,9 @@ escalate_install_prepared() {  # <state>
     rm -f "$staged" || return 1
   fi
   [ -e "$prepared" ] || return 0
-  if [ -s "$prepared" ]; then
+  if fm_afk_has_held_escalations "$prepared"; then
+    held=1
+  elif [ -s "$prepared" ]; then
     _now > "${buf}.since" || return 1
   else
     rm -f "${buf}.since" || return 1
@@ -806,7 +808,7 @@ escalate_install_prepared() {  # <state>
     log "escalation buffer replacement failed; delivery remains blocked until the prepared remainder is installed"
     return 1
   fi
-  rm -f "$state/.subsuper-inject-wedged" || true
+  [ "$held" -eq 1 ] || rm -f "$state/.subsuper-inject-wedged" || true
 }
 
 escalate_add() {  # <state> <distilled-item> [wake-sequence]
@@ -815,7 +817,7 @@ escalate_add() {  # <state> <distilled-item> [wake-sequence]
   escalate_install_prepared "$state" || return 1
   if [ -n "$sequence" ]; then
     prefix="@wake:$sequence"$'\t'
-    if [ -s "$buf" ] && grep -Fxq -- "$prefix$item" "$buf"; then return 0; fi
+    if [ -s "$buf" ] && grep -Fxq -e "$prefix$item" -e "$FM_AFK_HELD_PREFIX$prefix$item" "$buf"; then return 0; fi
   fi
   [ -s "$buf" ] || _now > "${buf}.since"
   printf '%s%s\n' "$prefix" "$item" >> "$buf"
@@ -831,6 +833,14 @@ escalate_record_unconfirmed() {  # <state> <typed-digest> <buffered-items>
 
 escalate_reserve_retry() {  # <typed-digest>
   escalate_record_unconfirmed "$fm_away_retry_state" "$1" "$fm_away_retry_items"
+}
+
+escalate_stage_unconfirmed() {  # <marker> <buffer> [prefix]
+  awk -v prefix="${3:-}" '
+    FILENAME == ARGV[1] { if (FNR > 1) sent[$0]++; next }
+    sent[$0] > 0 { sent[$0]--; if (prefix != "") print prefix $0; next }
+    { print }
+  ' "$1" "$2"
 }
 
 # Flush the escalation buffer as ONE batched, single-line digest to the
@@ -851,8 +861,7 @@ escalate_flush() {  # <state>
   [ ! -e "$marker" ] || had_marker=1
   if [ -s "$marker" ]; then
     IFS= read -r prev < "$marker" || return 1
-    if ! awk 'FNR == NR { if (FNR > 1) sent[$0]++; next } sent[$0] > 0 { sent[$0]--; next } { print }' \
-      "$marker" "$buf" > "$staged"; then
+    if ! escalate_stage_unconfirmed "$marker" "$buf" > "$staged"; then
       rm -f "$staged"
       return 1
     fi
@@ -869,15 +878,22 @@ escalate_flush() {  # <state>
     # 3: the composer no longer holds that digest, so re-deliver it below.
     [ "$rc" -eq 3 ] || return "$rc"
     if fm_operational_input_body "$prev" previous_body; then
-      case "$previous_body" in "$FM_AFK_UNCONFIRMED_REPEAT_HEADER "*) return 1 ;; esac
+      case "$previous_body" in
+        "$FM_AFK_UNCONFIRMED_REPEAT_HEADER "*)
+          escalate_stage_unconfirmed "$marker" "$buf" "$FM_AFK_HELD_PREFIX" > "$staged" \
+            && mv -f "$staged" "$buf" && rm -f "$marker" || return 1
+          had_marker=0
+          ;;
+      esac
     fi
     rc=0
   fi
   queue="${FM_WAKE_QUEUE:-$state/.wake-queue}"
   [ -e "$queue" ] || queue=/dev/null
   : > "$staged" || return 1
-  if ! items=$(awk -F '\t' -v retained="$staged" '
+  if ! items=$(awk -F '\t' -v retained="$staged" -v held="$FM_AFK_HELD_PREFIX" '
     FILENAME == ARGV[1] { queued["@wake:" $2] = 1; next }
+    index($0, held) == 1 { print > retained; next }
     $1 ~ /^@wake:[0-9]+$/ && $1 in queued { print > retained; next }
     { print }
   ' "$queue" "$buf") || [ -z "$items" ]; then
@@ -1499,15 +1515,6 @@ inject_msg() {  # <message> [state] [enter-only] [retry-items]
     log "inject deferred: supervisor pane busy (agent mid-turn)"
     return 1
   fi
-  #   b) Composer-guard: inject ONLY into a confirmed-empty GENUINE agent
-  #      composer. The shared classifier (fm_backend_composer_state ->
-  #      fm_composer_classify_content, bin/fm-composer-lib.sh) reports 'pending'
-  #      for real unsubmitted text (a human's half-typed line, or a swallowed
-  #      prior injection) and 'unknown' for a bare dead-shell prompt (the agent
-  #      exited to its login shell) or an unreadable pane. Neither is a safe
-  #      target - typing the escalation into a shell could execute it - so defer
-  #      on anything that is not affirmatively 'empty'. A deferred escalation
-  #      stays buffered for the next cycle or the catch-up flush.
   if [ -n "$enter_only" ]; then
     composer=$(fm_backend_guarded_composer_state "$backend" "$target" '' "$msg" claude '' automatic 2>/dev/null)
     case "$composer" in
@@ -1517,12 +1524,6 @@ inject_msg() {  # <message> [state] [enter-only] [retry-items]
         log "inject deferred: the composer does not hold exactly the unconfirmed digest (state=${composer:-unknown})"
         return 1 ;;
     esac
-  elif [ "$submit_mode" = explicit ]; then
-    composer=$(fm_daemon_inject_composer "$backend" "$target") || composer=unknown
-    if [ "$composer" != empty ]; then
-      log "inject deferred: supervisor composer not confirmed-empty (state=${composer:-unknown}: pending input, dead-shell prompt, or unreadable pane)"
-      return 1
-    fi
   fi
   # (4) Type the digest ONCE, then submit with Enter (retry Enter only, never
   # retype) via the shared submit primitive.
@@ -1930,10 +1931,7 @@ fm_super_main() {
   local expected_binding=${FM_SUPERVISOR_BINDING-} binding_supplied=${FM_SUPERVISOR_BINDING+x}
   local FM_SUPERVISOR_BINDING='' target_rc=0
   if fm_backend_source "$BACKEND"; then
-    case "$BACKEND" in
-      tmux) FM_SUPERVISOR_BINDING=$(fm_tmux_pane_binding "$TARGET") || target_rc=$? ;;
-      herdr) FM_SUPERVISOR_BINDING=$(fm_backend_herdr_live_terminal "$TARGET") || target_rc=$? ;;
-    esac
+    FM_SUPERVISOR_BINDING=$(fm_supervisor_read_binding "$BACKEND" "$TARGET") || target_rc=$?
   else
     target_rc=$?
   fi
@@ -1942,7 +1940,10 @@ fm_super_main() {
     target_rc=1
   fi
   if [ "$target_rc" -ne 0 ]; then
-    if [ "$target_rc" -eq 2 ] && [ "$BACKEND" = tmux ]; then
+    if [ "$target_rc" -eq 124 ]; then
+      echo "error: supervisor target '$TARGET' binding read timed out" >&2
+      log "startup failed: supervisor binding read timed out (backend=$BACKEND)"
+    elif [ "$target_rc" -eq 2 ] && [ "$BACKEND" = tmux ]; then
       echo "error: could not verify supervisor target '$TARGET' as a $BACKEND pane; check FM_SUPERVISOR_TARGET" >&2
       log "startup failed: could not verify target '$TARGET' (backend=$BACKEND)"
     else
@@ -1953,12 +1954,19 @@ fm_super_main() {
     exit 1
   fi
   if [ "$BACKEND" = tmux ]; then TARGET=${FM_SUPERVISOR_BINDING%%:*}; fi
-  if [ "$BACKEND" = herdr ] &&
-    supervisor_harness=$(FM_BACKEND_HERDR_SPAWN_TARGET="$TARGET" FM_BACKEND_HERDR_SPAWN_TERMINAL="$FM_SUPERVISOR_BINDING" \
-      fm_daemon_target_harness "$TARGET" "$BACKEND" 2>/dev/null) &&
-    ! fm_supervisor_away_harness_allowed "$BACKEND" "$supervisor_harness"; then
-    fm_lock_release "$LOCK" 2>/dev/null || true
-    exit 1
+  if [ "$BACKEND" = herdr ]; then
+    if supervisor_harness=$(FM_BACKEND_HERDR_SPAWN_TARGET="$TARGET" FM_BACKEND_HERDR_SPAWN_TERMINAL="$FM_SUPERVISOR_BINDING" \
+      fm_daemon_target_harness "$TARGET" "$BACKEND" 2>/dev/null); then
+      if ! fm_supervisor_away_harness_allowed "$BACKEND" "$supervisor_harness"; then
+        fm_lock_release "$LOCK" 2>/dev/null || true
+        exit 1
+      fi
+    elif [ "$?" -eq 124 ]; then
+      echo "error: supervisor target '$TARGET' foreground identification timed out" >&2
+      log "startup failed: supervisor foreground identification timed out (backend=$BACKEND)"
+      fm_lock_release "$LOCK" 2>/dev/null || true
+      exit 1
+    fi
   fi
   FM_SUPERVISOR_TARGET=$TARGET
 

@@ -174,6 +174,7 @@ run_failed_tmux_launch() {
         *) return 1 ;;
       esac
     }
+    export -f tmux
     fm_afk_launch_main start
   ' _ "$LAUNCH"
 }
@@ -340,6 +341,12 @@ SH
           "workspace create") printf "%s\n" '\''{"result":{"workspace":{"workspace_id":"ws"},"root_pane":{"pane_id":"daemon"}}}'\'' ;;
           "pane run") detached_entry "$5" ;;
           *) return 1 ;;
+        esac
+      }
+      fm_supervisor_read_binding() {
+        case "$1" in
+          tmux) fm_tmux_pane_binding "$2" ;;
+          herdr) fm_backend_herdr_live_terminal "$2" ;;
         esac
       }
       fm_afk_launch_commit_terminal() { return 0; }

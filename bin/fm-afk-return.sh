@@ -640,16 +640,16 @@ EOF
     wedge=$(head -1 "$STATE/.subsuper-inject-wedged" 2>/dev/null || true)
     append_evidence wedge "$wedge" "$evidence"
   fi
-  local escalation_buffer="$STATE/.subsuper-escalations"
+  local escalation_buffer="$STATE/.subsuper-escalations" delivery_marker="$STATE/.subsuper-escalations.unconfirmed"
   if [ "$lifecycle_ok" -eq 1 ] && ! rm -f "$escalation_buffer.staged"; then
     lifecycle_ok=0
     append_evidence lifecycle 'could not discard the staged escalation remainder; catch-up stays gated' "$evidence"
   fi
-  if [ -e "$escalation_buffer.unconfirmed" ]; then
-    append_evidence escalation "$FM_AFK_UNCONFIRMED_DELIVERY_NOTE" "$evidence" || lifecycle_ok=0
-  fi
   if [ -e "$escalation_buffer.prepared" ] || [ -L "$escalation_buffer.prepared" ]; then
     escalation_buffer+=.prepared
+  fi
+  if [ -e "$delivery_marker" ] || { [ -f "$escalation_buffer" ] && fm_afk_has_held_escalations "$escalation_buffer"; }; then
+    append_evidence escalation "$FM_AFK_UNCONFIRMED_DELIVERY_NOTE" "$evidence" || lifecycle_ok=0
   fi
   if [ -e "$escalation_buffer" ] || [ -L "$escalation_buffer" ]; then
     if [ ! -f "$escalation_buffer" ] || ! escalations=$(fm_afk_escalation_text < "$escalation_buffer"); then

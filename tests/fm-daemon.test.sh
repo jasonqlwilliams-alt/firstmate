@@ -3320,6 +3320,48 @@ test_discover_supervisor_backend_precedence() {
   pass "discover_supervisor_backend: override > TMUX_PANE > HERDR_ENV+HERDR_PANE_ID > tmux fallback"
 }
 
+test_supervisor_verification_has_one_deadline() (
+  . "$ROOT/bin/fm-supervisor-target-lib.sh"
+  local dir rc probe output
+  dir=$(make_supercase timed-supervisor-verification)
+  cat > "$dir/fakebin/tmux" <<'SH'
+#!/usr/bin/env bash
+case "${*: -1}" in
+  '#{pane_tty}') printf '/dev/test-tty\n' ;;
+  '#{pane_id}:#{pid}:#{start_time}')
+    : > "$FM_TEST_PROBE_DIR/binding-started"
+    sleep 20 ;;
+  *) exit 1 ;;
+esac
+SH
+  cat > "$dir/fakebin/ps" <<'SH'
+#!/usr/bin/env bash
+case "$1 $2" in
+  '-t test-tty') printf '4242 4242 4242 claude\n' ;;
+  '-o comm=')
+    [ "${4:-}" = 4242 ] || exit 1
+    : > "$FM_TEST_PROBE_DIR/foreground-started"
+    sleep 20 ;;
+  *) exit 1 ;;
+esac
+SH
+  chmod +x "$dir/fakebin/tmux" "$dir/fakebin/ps"
+  export PATH="$dir/fakebin:$PATH" FM_TEST_PROBE_DIR="$dir"
+  FM_COMPOSER_CLAUDE_READ_MS=1000
+  for probe in binding foreground; do
+    rc=0
+    if [ "$probe" = binding ]; then
+      output=$(fm_supervisor_read_binding tmux %1) || rc=$?
+    else
+      output=$(fm_daemon_target_harness %1 tmux) || rc=$?
+    fi
+    expect_code 124 "$rc" "a stalled $probe read must time out"
+    assert_present "$dir/$probe-started" "the $probe probe did not reach the stalled read"
+    [ -z "$output" ] || fail "a timed-out $probe probe supplied verification"
+  done
+  pass 'pane binding and foreground process inspection both stop at the verification deadline'
+)
+
 test_discover_supervisor_target_herdr() {
   local out
   out=$(FM_SUPERVISOR_TARGET=explicit:target TMUX_PANE='' HERDR_ENV=1 HERDR_PANE_ID=w1:p9 discover_supervisor_target)
@@ -3484,12 +3526,13 @@ test_inject_msg_herdr_busy_guard_defers() {
     fm_backend_source herdr
     FM_SUPERVISOR_BINDING=term-fixture
     pane_is_busy() { return 0; }
-    fm_daemon_inject_composer() { fail "composer_state should not be consulted once the busy-guard already deferred"; }
+    fm_backend_guarded_composer_state() { : > "$dir/composer-read"; }
     fm_backend_send_text_submit() { fail "send_text_submit should not run when the busy-guard defers"; }
     if FM_SUPERVISOR_BACKEND=herdr FM_SUPERVISOR_TARGET="default:w1:p2" inject_msg "hello" "$state"; then
       fail "inject_msg should defer (return non-zero) when the herdr supervisor pane is busy"
     fi
   ) || fail "herdr busy-guard inject_msg subshell failed"
+  assert_absent "$dir/composer-read" 'the busy guard read a composer after refusing delivery'
   pass "inject_msg: herdr busy-guard defers before ever attempting a submit"
 }
 
@@ -3502,12 +3545,13 @@ test_inject_msg_herdr_composer_guard_defers() {
     fm_backend_source herdr
     FM_SUPERVISOR_BINDING=term-fixture
     pane_is_busy() { return 1; }
-    fm_daemon_inject_composer() { [ "$1" = herdr ] && [ "$2" = "default:w1:p2" ] || fail "unexpected composer_state args: $1 $2"; printf 'pending'; }
-    fm_backend_send_text_submit() { fail "send_text_submit should not run when the composer-guard defers"; }
+    fm_backend_guarded_composer_state() { [ "$1" = herdr ] && [ "$2" = "default:w1:p2" ] || fail "unexpected composer_state args: $1 $2"; printf 'pending'; }
+    fm_backend_herdr_send_literal() { : > "$dir/wrote"; return 1; }
     if FM_SUPERVISOR_BACKEND=herdr FM_SUPERVISOR_TARGET="default:w1:p2" inject_msg "hello" "$state"; then
       fail "inject_msg should defer when the herdr composer has pending input"
     fi
   ) || fail "herdr composer-guard inject_msg subshell failed"
+  assert_absent "$dir/wrote" 'the pending composer received a literal write'
   pass "inject_msg: herdr composer-guard defers before ever attempting a submit"
 }
 
@@ -3538,7 +3582,6 @@ test_inject_msg_herdr_submits_through_backend_dispatch() {
     fm_backend_source herdr
     FM_SUPERVISOR_BINDING=term-fixture
     pane_is_busy() { return 1; }
-    fm_daemon_inject_composer() { printf 'empty'; }
     fm_backend_send_text_submit() {
       [ "$1" = herdr ] && [ "$2" = "default:w1:p2" ] || fail "unexpected send_text_submit args: $1 $2"
       case "$3" in *"hello"*) : ;; *) fail "digest text missing from send_text_submit: $3" ;; esac
@@ -3564,12 +3607,13 @@ test_inject_msg_defers_on_dead_shell_unknown() {
     fm_backend_source herdr
     FM_SUPERVISOR_BINDING=term-fixture
     pane_is_busy() { return 1; }
-    fm_daemon_inject_composer() { printf 'unknown'; }
-    fm_backend_send_text_submit() { fail "send_text_submit must NOT run when the composer is a dead shell (unknown)"; }
+    fm_backend_guarded_composer_state() { printf 'unknown'; }
+    fm_backend_herdr_send_literal() { : > "$dir/wrote"; return 1; }
     if FM_SUPERVISOR_BACKEND=herdr FM_SUPERVISOR_TARGET="default:w1:p2" inject_msg "hello" "$state"; then
       fail "inject_msg should defer (never inject) when the composer reads unknown (dead shell / unreadable)"
     fi
   ) || fail "dead-shell inject_msg subshell failed"
+  assert_absent "$dir/wrote" 'the unreadable composer received a literal write'
   pass "inject_msg: defers on a dead-shell/unreadable composer (unknown), never typing the escalation into a shell"
 }
 
@@ -3582,12 +3626,13 @@ test_inject_msg_defers_on_unrecognized_composer_state() {
     fm_backend_source herdr
     FM_SUPERVISOR_BINDING=term-fixture
     pane_is_busy() { return 1; }
-    fm_daemon_inject_composer() { printf 'future-state'; }
-    fm_backend_send_text_submit() { fail "send_text_submit must not run for an unrecognized composer state"; }
+    fm_backend_guarded_composer_state() { printf 'future-state'; }
+    fm_backend_herdr_send_literal() { : > "$dir/wrote"; return 1; }
     if FM_SUPERVISOR_BACKEND=herdr FM_SUPERVISOR_TARGET="default:w1:p2" inject_msg "hello" "$state"; then
       fail "inject_msg should defer on an unrecognized composer state"
     fi
   ) || fail "unrecognized composer-state inject_msg subshell failed"
+  assert_absent "$dir/wrote" 'the unrecognized composer received a literal write'
   pass "inject_msg: unrecognized composer states defer by default"
 }
 
@@ -3853,6 +3898,23 @@ SH
       esac
       expect_code 2 "$rc" "$kind must leave delivery unconfirmed"
       assert_contains "$(cat "$state/.subsuper-escalations")" "$event" "$kind lost the buffered event"
+      if [ "$kind" = repeat-limit ]; then
+        local next_event='done: new wake after an exhausted batch' first_append
+        first_append=$(( $(_now) - 60 ))
+        printf '%s\n' "$first_append" > "$state/.subsuper-escalations.since"
+        escalate_add "$state" "$next_event" 57
+        rc=0
+        PATH="$dir/bin:$PATH" FM_TEST_BLIND_KEYS="$keys" FM_TEST_BLIND_ENTER_COUNT=3 FM_INJECT_CONFIRM_RETRIES=1 \
+          escalate_flush "$state" || rc=$?
+        expect_code 2 "$rc" 'the new wake must make its own initial submission'
+        PATH="$dir/bin:$PATH" FM_ESCALATE_BATCH_SECS=999 FM_MAX_DEFER_SECS=1 housekeeping "$state"
+        assert_present "$state/.subsuper-inject-wedged" 'the exhausted batch lost its max-defer alarm'
+        assert_contains "$(fm_afk_escalation_text < "$state/.subsuper-escalations")" "$event" 'the newer delivery dropped the exhausted batch'
+        assert_not_contains "$(cat "$state/.subsuper-escalations")" "$next_event" 'the new wake did not complete its own re-delivery'
+        [ "$(cat "$state/.subsuper-escalations.since")" = "$first_append" ] || fail 'newer delivery reset the age of the exhausted batch'
+        [ "$(tr '\r' '\n' < "$keys" | grep -Fc "$event")" = 2 ] || fail 'a later digest retyped the exhausted batch'
+        [ "$(tr '\r' '\n' < "$keys" | grep -Fc "$next_event")" = 2 ] || fail 'the new wake did not get its own retry allowance'
+      fi
       unset FM_SUPERVISOR_BACKEND FM_SUPERVISOR_TARGET
       continue
     fi
@@ -3950,7 +4012,7 @@ test_herdr_claude_flush_retains_only_pre_enter_deferrals() (
   # shellcheck source=bin/fm-supervise-daemon.sh
   . "$DAEMON"
   fm_backend_source herdr || fail 'could not load the Herdr fixture adapter'
-  local dir state LOG rc=0 daemon_pid='' i
+  local dir state LOG rc=0 daemon_pid='' i attempt
   dir=$(make_supercase herdr-claude-flush)
   state="$dir/state"
   LOG="$dir/daemon.log"
@@ -4006,12 +4068,18 @@ case "$1 $2" in
   'pane send-keys')
     [ "$4" = enter ] || exit 1
     printf '\r' >> "$fixture/keys"
+    if [ "${FM_TEST_HERDR_BLOCK_AFTER_ENTER:-0}" = 1 ]; then
+      : > "$fixture/popup-blocked"
+      exit 0
+    fi
     [ "${FM_TEST_HERDR_SWALLOW:-0}" = 0 ] || exit 0
     : > "$fixture/draft"
     : > "$fixture/entered" ;;
   'agent get')
     status=idle
-    if [ -f "$fixture/entered" ]; then
+    if [ -f "$fixture/popup-blocked" ]; then
+      status=blocked
+    elif [ -f "$fixture/entered" ]; then
       rm -f "$fixture/entered"
       if [ "${FM_TEST_HERDR_READBACK:-}" = after ]; then
         : > "$fixture/readback-pending"
@@ -4121,6 +4189,22 @@ SH
   : > "$dir/draft"
   PATH="$dir/fakebin:$PATH" escalate_flush "$state" || fail 'the buffered Herdr digest did not re-deliver'
   pass 'a swallowed Herdr digest cannot acknowledge itself with a busy hint'
+
+  : > "$dir/keys"
+  escalate_add "$state" 'done: popup swallowed the away Enter'
+  for attempt in 1 2; do
+    rc=0
+    PATH="$dir/fakebin:$PATH" FM_TEST_HERDR_BLOCK_AFTER_ENTER=1 FM_INJECT_CONFIRM_RETRIES=3 \
+      escalate_flush "$state" || rc=$?
+    expect_code 2 "$rc" 'a Herdr permission prompt after a swallowed Enter is unconfirmed'
+    assert_present "$dir/popup-blocked" 'no permission prompt followed the swallowed Enter'
+    [ "$(tr -cd '\r' < "$dir/keys" | wc -c | tr -d ' ')" = "$attempt" ] || fail 'a retry reached a Herdr permission prompt'
+    assert_contains "$(cat "$state/.subsuper-escalations")" 'popup swallowed the away Enter' 'blocked status retired the unsent digest'
+    rm "$dir/popup-blocked"
+  done
+  PATH="$dir/fakebin:$PATH" escalate_flush "$state" || fail 'the recovered Herdr draft did not submit'
+  [ "$(tr '\r' '\n' < "$dir/keys" | grep -Fc 'popup swallowed the away Enter')" = 1 ] || fail 'recovery retyped the held Herdr draft'
+  pass 'Herdr requires more than blocked status to confirm a fresh or Enter-only submission'
 
   queue_check() {
     FM_HOME="$dir" FM_STATE_OVERRIDE="$state" bash -c '. "$1"; fm_wake_append check "$2" "check: $2"' \
@@ -4321,6 +4405,7 @@ test_fm_send_reports_delivered_unconfirmed_submit
 test_fm_send_exits_nonzero_on_initial_send_failure
 test_fm_send_exits_nonzero_on_unproven_submit
 test_discover_supervisor_backend_precedence
+test_supervisor_verification_has_one_deadline || exit 1
 test_discover_supervisor_target_herdr
 test_daemon_herdr_reused_supervisor_pane
 test_pane_is_busy_herdr_native_busy_state

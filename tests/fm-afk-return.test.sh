@@ -775,6 +775,19 @@ test_return_reports_pending_and_unconfirmed_delivery() {
   pass "catch-up reports unsent notifications and final unconfirmed delivery"
 }
 
+test_return_reports_a_held_batch() {
+  local dir buffer out
+  dir="$TMP_ROOT/held-batch-evidence"
+  install_runner "$dir"
+  buffer="$dir/home/state/.subsuper-escalations"
+  printf '@held\t@wake:57\tdone: exhausted digest\n' > "$buffer.prepared"
+  out=$(run_return "$dir" begin) || fail "return failed with a held batch: $out"
+  assert_contains "$out" 'catch-up escalation: done: exhausted digest' 'catch-up did not render the original held event'
+  assert_contains "$out" 'catch-up escalation: Delivery of the previous digest was unconfirmed.' 'catch-up lost the held delivery outcome'
+  assert_not_contains "$out" '@held' 'catch-up exposed the held buffer tag'
+  pass 'catch-up reports held events and uncertainty from the prepared buffer'
+}
+
 test_return_retains_escalations_until_published() {
   local dir buffer gate out rc
   dir="$TMP_ROOT/delivery-evidence-retry"
@@ -826,6 +839,7 @@ SH
 
 test_return_gate_owns_remediation_and_reports_catchup_to_bearings
 test_return_reports_pending_and_unconfirmed_delivery
+test_return_reports_a_held_batch
 test_return_retains_escalations_until_published
 test_explicit_reclassification_requires_durable_reason
 test_captain_decision_does_not_masquerade_as_firstmate_blocker

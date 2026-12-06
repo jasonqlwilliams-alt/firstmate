@@ -1130,6 +1130,12 @@ fm_backend_pane_foreground_pids() {  # <backend> <target>
   esac
 }
 
+fm_backend_pane_foreground_harness() {  # <backend> <target>
+  local pids
+  pids=$(fm_backend_pane_foreground_pids "$@") || return 1
+  "$FM_BACKEND_LIB_DIR/fm-harness.sh" foreground <<< "$pids"
+}
+
 fm_backend_run_timed() (  # <milliseconds> <backend-function> [args...]
   local limit_ms=$1
   shift

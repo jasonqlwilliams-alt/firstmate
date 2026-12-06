@@ -184,14 +184,20 @@ fm_afk_launch_usage() {
 }
 
 fm_afk_launch_primary_harness() {
-  "$FM_AFK_LAUNCH_DIR/fm-harness.sh" 2>/dev/null || printf unknown
+  fm_backend_run_timed "$FM_COMPOSER_CLAUDE_READ_MS" "$FM_AFK_LAUNCH_DIR/fm-harness.sh"
 }
 
 # The away daemon is no longer launched on Pi: the posture record is the whole
 # entry there and the ordinary supervision session runs in both postures.
 fm_afk_launch_daemon_allowed() {
   local harness backend target foreground
-  harness=$(fm_afk_launch_primary_harness)
+  if harness=$(fm_afk_launch_primary_harness); then :; else
+    if [ "$?" -eq 124 ]; then
+      fm_afk_launch_log "primary harness identification timed out"
+      return 1
+    fi
+    harness=unknown
+  fi
   case "$harness" in
     pi|pi-signed)
       fm_afk_launch_log "the away daemon is no longer launched on $harness; the away-posture record is the posture there (run bin/fm-afk-launch.sh confirm and stop)"
@@ -199,7 +205,12 @@ fm_afk_launch_daemon_allowed() {
   esac
   backend=$(discover_supervisor_backend) || return 0
   if [ "$backend" = herdr ] && target=$(discover_supervisor_target); then
-    if foreground=$(fm_daemon_target_harness "$target" "$backend" 2>/dev/null); then harness=$foreground; fi
+    if foreground=$(fm_daemon_target_harness "$target" "$backend" 2>/dev/null); then
+      harness=$foreground
+    elif [ "$?" -eq 124 ]; then
+      fm_afk_launch_log "supervisor foreground identification timed out"
+      return 1
+    fi
   fi
   fm_supervisor_away_harness_allowed "$backend" "$harness"
 }
@@ -563,14 +574,14 @@ fm_afk_launch_start() {
 
   case "$captain_backend" in
     tmux)
-      if ! fm_backend_source tmux || ! captain_binding=$(fm_tmux_pane_binding "$captain_target"); then
+      if ! fm_backend_source tmux || ! captain_binding=$(fm_supervisor_read_binding tmux "$captain_target"); then
         fm_afk_launch_log "could not bind tmux supervisor target '$captain_target'; check FM_SUPERVISOR_TARGET"
         return 1
       fi
       captain_target=${captain_binding%%:*}
       ;;
     herdr)
-      if ! fm_backend_source herdr || ! captain_binding=$(fm_backend_herdr_live_terminal "$captain_target"); then
+      if ! fm_backend_source herdr || ! captain_binding=$(fm_supervisor_read_binding herdr "$captain_target"); then
         fm_afk_launch_log "could not bind Herdr supervisor target '$captain_target'; check FM_SUPERVISOR_TARGET"
         return 1
       fi

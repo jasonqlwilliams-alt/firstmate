@@ -129,14 +129,13 @@ The digest is typed **once** (`send-keys -l` on tmux, `pane send-text` on
 herdr - both literal, non-submitting sends), then submitted with Enter and
 **verified** through the selected backend's submit primitive.
 Enter retries stay within the backend's retry budget and depend on its pre-submit checks.
-For tmux that confirmation is normally a proven cleared composer from the shared classifier; an idle baseline transitioning to busy across this submit's own Enter also confirms that the turn started when a working harness hides its composer.
-Without that baseline, busy state never converts an `unknown` composer into confirmation.
-For herdr, idle-baseline submits first seek native agent-state showing a real turn started, then use the shared classifier when native state remains idle: a cleared composer confirms delivery, while pending text retries Enter and reaches the shared busy-queue verdict only after the retry budget.
+For tmux, confirmation requires a proven cleared composer in the same bound pane and foreground process.
+For Herdr, an identity-bound transition from idle to working can confirm delivery.
+If Herdr remains idle and the composer is readable, a proven cleared composer can confirm delivery.
+An unreadable composer stays unconfirmed when the backend has no independent confirmation.
 A bordered-empty or ghost-only composer is recognized as empty where that backend uses composer confirmation, rather than mistaken for a swallowed Enter.
 `fm-send.sh` uses the same primitive only on its typed plane and exits non-zero when that plane's Enter is positively swallowed; ordinary local text steers use the durable inbox and do not treat doorbell submission as delivery proof.
 
-**Busy-queued Enter exception (opencode 1.18.4).** OpenCode keeps queued text visible while it is mid-turn, so tmux and herdr delegate the final delivery decision to `fm_composer_queued_enter_verdict` in `bin/fm-composer-lib.sh` rather than treating visible text alone as a swallowed Enter.
-The backend's `empty` verdict confirms delivery of the submitted batch.
 An unconfirmed outcome after Enter keeps the batch buffered for an Enter-only submit or one re-delivery marked as a possible repeat, as described in [away-mode supervisor support](../../../docs/herdr-backend.md#away-mode-supervisor-support).
 [`docs/tmux-backend.md`](../../../docs/tmux-backend.md) and [`docs/herdr-backend.md`](../../../docs/herdr-backend.md) own the backend-specific confirmation signals.
 

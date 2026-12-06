@@ -131,11 +131,9 @@ read -r _FAKE_TAB_ID FAKE_CREW_PANE_ID <<EOF
 $FAKE_CREW_IDS
 EOF
 
-# --- deterministic bare-composer loop, drawn in the scratch pane -------------
-# Mirrors tests/fm-afk-inject-e2e.test.sh's supervisor-loop.sh, but draws the
-# shared classifier's positively identified bare-agent shape (`❯ <buf>`). This
-# remains readable under the strict blank-row posture without pretending that
-# one side-bordered row is a complete composer box. ALSO registers itself as a
+# --- deterministic composer loop, drawn in the scratch pane ------------------
+# Mirrors tests/fm-afk-inject-e2e.test.sh's supervisor-loop.sh and draws a
+# complete composer box. ALSO registers itself as a
 # real herdr agent via `herdr pane report-agent` and reports idle/working
 # transitions around each
 # submission: fm_backend_herdr_send_text_submit's confirmation is now native
@@ -170,27 +168,20 @@ trap cleanup EXIT INT TERM
 report_agent_state idle
 
 _buf=
-# redraw: keep the composer visually pinned to ONE terminal row regardless of
-# _buf's length - a realistic bordered single-line composer horizontally
-# scrolls to show the tail near the cursor rather than letting the terminal
-# hard-wrap a too-long line across multiple rows (which would break the
-# structural border-row classifier's one-row assumption: a batched escalation
-# digest easily exceeds a narrow pane's column width). A hardcoded width
-# (not `tput cols`) is used deliberately: verified empirically against a real
-# herdr pane launched this same way that `tput cols` inside this script's own
-# process reports 80 regardless of the pane's ACTUAL width (54, confirmed via
-# a separate interactively-typed `tput cols`), so trusting it here silently
-# let content overflow the real width and wrap across two rows. 40 is
-# comfortably under every real pane width observed on this machine.
 redraw() {
-  local avail=40 shown tail_n
-  if [ "${#_buf}" -gt "$avail" ]; then
-    tail_n=$((avail - 3))
-    shown="...${_buf: -$tail_n}"
-  else
-    shown="$_buf"
-  fi
-  printf '\r\033[K❯ %s' "$shown"
+  local offset=0 width=34 prompt='❯ ' chunk visible border
+  printf -v border '%*s' "$((width + 4))" ''
+  border=${border// /─}
+  printf '\033[H\033[J╭%s╮\r\n' "$border"
+  while :; do
+    chunk=${_buf:offset:width}
+    visible=${chunk//"$MARK"/}
+    printf '│ %s%s%*s │\r\n' "$prompt" "$chunk" "$((width - ${#visible}))" ''
+    offset=$((offset + width))
+    [ "$offset" -lt "${#_buf}" ] || break
+    prompt='  '
+  done
+  printf '╰%s╯' "$border"
 }
 submit_line() {
   local _line=$_buf _c _hex
@@ -202,7 +193,6 @@ submit_line() {
   _hex=$(printf '%s' "$_line" | od -An -tx1 | tr -d ' \n')
   printf '%s\t%s\t%s\n' "$_hex" "$_line" "$_c" >> "$LOG"
   _buf=
-  printf '\r\033[K\n'
   redraw
   # Report a real idle->working->idle cycle around the submission, exactly
   # like a real harness's agent_status - this is the signal

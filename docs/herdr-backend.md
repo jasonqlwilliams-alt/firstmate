@@ -420,11 +420,11 @@ An escalation tied to a durable wake stays buffered while its wake sequence is s
 The daemon defers while the supervisor is busy or a pre-typing or pre-Enter check refuses delivery.
 For Claude, it uses the [automatic Claude input proof](agent-control.md#claude-background-tasks-exit-confirmation) without a task lifecycle lock because the supervisor pane has no task record to lock.
 A batch is never retired after Enter without a confirmed submit.
-An unconfirmed batch stays buffered with a record of the exact typed digest.
+An unconfirmed batch stays buffered, and its recovery record holds the exact typed digest until delivery is confirmed or the retry is exhausted and the composer clears.
 The next flush sends only Enter when a Claude composer still proves it holds exactly that digest.
 Otherwise, once the composer is empty, it allows one re-delivery under a "Previous digest delivery unconfirmed, may repeat:" header.
 The daemon records that attempt after the pre-typing checks pass and before dispatching the literal write.
-If that attempt also remains unconfirmed, the batch stays buffered for the existing wedge alarm and return catch-up.
+If that attempt also remains unconfirmed and the composer clears, the batch stays buffered for the existing wedge alarm and return catch-up while newer events can form their own digest.
 Shutdown leaves an unconfirmed batch buffered for the next daemon or return catch-up rather than verifying it again.
 Return catch-up reports any remaining buffered escalations, using the prepared remainder once a submit outcome has been recorded.
 The [AFK reliability notes](../.agents/skills/afk/SKILL.md#reliability-properties) cover remaining startup, delivery, and recovery limits.
