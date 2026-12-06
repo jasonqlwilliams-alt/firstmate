@@ -2522,6 +2522,7 @@ fm_wake_append_locked() {
   recovery_marker="$STATE/.watcher-down"
   recovery_lock="$recovery_marker.lock"
   if [ "$mode" = sweep ]; then
+    FM_WAKE_APPEND_RECOVERY_FAILED=0
     _fm_recovery_marker_lock try "$recovery_lock" || return
   else
     _fm_recovery_marker_publish_with_lock "$mode" "$recovery_marker" downtime || return
@@ -2538,7 +2539,7 @@ fm_wake_append_locked() {
   fi
   if [ "$mode" = sweep ]; then
     if [ "$status" -eq 0 ] && ! _fm_recovery_marker_publish_locked "$recovery_marker" downtime; then
-      printf 'fm_wake_append: sweep queued a wake but could not publish its recovery marker\n' >&2
+      FM_WAKE_APPEND_RECOVERY_FAILED=1
     fi
     fm_lock_release "$recovery_lock"
   fi

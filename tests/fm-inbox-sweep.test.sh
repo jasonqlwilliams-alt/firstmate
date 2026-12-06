@@ -555,12 +555,41 @@ test_watcher_rewakes_a_stranded_note() {
   pass "the watcher re-wakes stranded notes through the durable queue"
 }
 
+test_sweep_logs_recovery_marker_failure() {
+  local home id real_mktemp
+  new_home markerfailure; home=$CASE_HOME; id=$NOTE_ID
+  ack_queue "$home"
+  real_mktemp=$(command -v mktemp)
+  mkdir "$home/fakebin" || fail "markerfailure: could not prepare fixture"
+  cat > "$home/fakebin/mktemp" <<'SH'
+#!/usr/bin/env bash
+case "${!#}" in
+  "$FM_STATE_OVERRIDE"/.watcher-down.tmp.*)
+    if [ ! -e "$FM_HOME/marker-write-failed" ]; then
+      : > "$FM_HOME/marker-write-failed"
+      exit 1
+    fi
+    ;;
+esac
+exec "$INBOX_TEST_MKTEMP" "$@"
+SH
+  chmod +x "$home/fakebin/mktemp" || fail "markerfailure: could not prepare marker writer"
+
+  PATH="$home/fakebin:$PATH" INBOX_TEST_MKTEMP="$real_mktemp" start_watcher "$home" 0
+  expect_rewake "$home"
+  [ -f "$home/marker-write-failed" ] || fail "markerfailure: the fixture did not fail marker publication"
+  assert_eq "$(inbox_rows "$home" "$id")" 1 "markerfailure: the committed row survives"
+  assert_contains "$(cat "$home/state/.watch-triage.log")" 'could not publish its recovery marker' \
+    "markerfailure: the publication failure survives in the watcher log"
+  pass "the watcher delivers a committed wake and logs a recovery marker failure"
+}
+
 # A sweep append that fails must not open a recovery episode: the note stays
 # pending for the next cycle, and an ordinary (non-successor) watcher must not
 # then announce "check: rearm-resurface" for a queue that holds nothing.
 test_failed_sweep_append_opens_no_recovery_episode() {
-  local fault home id marker marker_before marker_after seq same_bytes real_cat
-  for fault in directory full; do
+  local fault home id marker marker_before marker_after seq same_bytes real_cat queue seq_before polls_ok
+  for fault in directory full queue; do
     [ "$fault" != full ] || [ -c /dev/full ] || continue
     new_home "failedappend-$fault"; home=$CASE_HOME; id=$NOTE_ID
     ack_queue "$home"
@@ -578,11 +607,14 @@ test_failed_sweep_append_opens_no_recovery_episode() {
     fi
 
     seq="$home/state/.wake-queue.seq"
-    rm -f -- "$seq" || fail "failedappend-$fault: could not remove the sequence file"
+    queue="$home/state/.wake-queue"
+    if [ "$fault" != queue ]; then
+      rm -f -- "$seq" || fail "failedappend-$fault: could not remove the sequence file"
+    fi
     if [ "$fault" = directory ]; then
       mkdir "$seq" || fail "failedappend-directory: could not block sequence writes"
       start_watcher "$home" 0
-    else
+    elif [ "$fault" = full ]; then
       real_cat=$(command -v cat)
       mkdir "$home/fakebin" && ln -s /dev/full "$seq" \
         || fail "failedappend-full: could not prepare the full device"
@@ -595,11 +627,15 @@ exec "$INBOX_TEST_CAT" "$@"
 SH
       chmod +x "$home/fakebin/cat" || fail "failedappend-full: could not prepare the sequence reader"
       PATH="$home/fakebin:$PATH" INBOX_TEST_CAT="$real_cat" LC_ALL=C start_watcher "$home" 0
+    else
+      seq_before=$(cat "$seq") || fail "failedappend-queue: could not read the original sequence"
+      [ -f "$queue" ] && [ ! -s "$queue" ] && chmod 0400 "$queue" \
+        || fail "failedappend-queue: could not prepare an empty read-only queue"
+      [ -r "$queue" ] && [ ! -w "$queue" ] || fail "failedappend-queue: permissions must block only writes"
+      start_watcher "$home" 0
     fi
-    if ! wait_for_poll "$home" 3; then
-      stop_watcher
-      fail "failedappend-$fault: the watcher stopped polling after the failed append: $(cat "$home/watch.out") $(cat "$home/watch.err")"
-    fi
+    polls_ok=1
+    wait_for_poll "$home" 3 || polls_ok=0
     same_bytes=0
     cmp -s "$home/recovery-before" "$marker" && same_bytes=1
     if [ "$(uname)" = Darwin ]; then
@@ -608,6 +644,13 @@ SH
       marker_after=$(stat -c '%i:%Y' "$marker" 2>/dev/null)
     fi
     stop_watcher
+    if [ "$fault" = queue ]; then
+      chmod 0600 "$queue" || fail "failedappend-queue: could not restore queue permissions"
+      [ "$(cat "$seq")" -gt "$seq_before" ] || fail "failedappend-queue: the sequence write must succeed"
+      [ ! -s "$queue" ] || fail "failedappend-queue: the rejected write must leave the queue empty"
+    fi
+    [ "$polls_ok" -eq 1 ] \
+      || fail "failedappend-$fault: the watcher stopped polling after the failed append: $(cat "$home/watch.out") $(cat "$home/watch.err")"
     if [ "$fault" = full ]; then
       assert_contains "$(cat "$home/watch.err")" 'No space left on device' 'failedappend-full: the append hit ENOSPC'
     fi
@@ -638,4 +681,5 @@ test_watcher_retries_busy_locks || exit 1
 test_drain_lists_pending_notes_on_an_empty_queue
 test_drain_lists_every_pending_note
 test_watcher_rewakes_a_stranded_note
+test_sweep_logs_recovery_marker_failure
 test_failed_sweep_append_opens_no_recovery_episode

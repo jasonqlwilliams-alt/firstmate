@@ -2234,6 +2234,7 @@ resurface_after_downtime() {
 
 inbox_rewake_pending() {
   local inbox="$STATE/inbox" f id mark queued rewoke=1
+  local FM_WAKE_APPEND_RECOVERY_FAILED=0
   set -- "$inbox"/*.note
   for f in "$@"; do
     [ -f "$f" ] && break
@@ -2253,6 +2254,9 @@ inbox_rewake_pending() {
       fm_inbox_needs_wake_locked "$inbox" "$id" "$queued" || continue
       if fm_inbox_append_wake_locked "$id" sweep; then
         rewoke=0
+        if [ "$FM_WAKE_APPEND_RECOVERY_FAILED" -eq 1 ]; then
+          triage_log "captain inbox sweep queued a wake but could not publish its recovery marker"
+        fi
         mark="$inbox/.rewake/$id"
         { mkdir -p "$inbox/.rewake" && rm -f -- "$mark" && : > "$mark"; } 2>/dev/null \
           || triage_log "captain inbox re-wake time could not be recorded"
