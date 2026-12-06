@@ -2645,6 +2645,61 @@ test_secondmate_blocker_title_survives_queued_cap() {
   pass "a shown secondmate gate retains a blocker title beyond the queued cap"
 }
 
+# The mate's published ledger is the only cross-home input, so the queued bound
+# must be a parent-side view bound that --all-queued can lift.
+test_secondmate_queued_bound_is_disclosed_and_lifted() {
+  local home fakebin id count mate json n
+  home=$(make_home secondmate-queued-bound)
+  : > "$home/data/secondmates.md"
+  for id in queue-a:31 queue-b:27 queue-c:20; do
+    count=${id#*:}
+    id=${id%%:*}
+    mate="$TMP_ROOT/$id-home"
+    make_valid_secondmate_home "$id" "$mate"
+    append_secondmate_registry "$home" "$id" "$mate"
+    printf '## In flight\n\n## Queued\n' > "$mate/data/backlog.md"
+    for n in $(seq 1 "$count"); do
+      printf -- '- [ ] %s-%02d - Queued work %02d (repo: sample) (kind: ship) (since 2026-06-01)\n' \
+        "$id" "$n" "$n" >> "$mate/data/backlog.md"
+    done
+    printf '\n## Done\n' >> "$mate/data/backlog.md"
+  done
+  fakebin=$(make_fakebin "$home")
+
+  json=$(FM_BEARINGS_GATES=100 run "$home" "$fakebin" --json)
+  printf '%s' "$json" | jq -e '
+    ([.gates[] | select(.owner == "queue-a")] | length) == 20
+      and ([.gates[] | select(.owner == "queue-b")] | length) == 20
+      and ([.gates[] | select(.owner == "queue-c")] | length) == 20
+      and ([.omitted[] | select(.surface | test("queued rows omitted"))] == [
+        {surface:"secondmate queue-a queued rows omitted by snapshot bound: 11",reveal:"--all-queued"},
+        {surface:"secondmate queue-b queued rows omitted by snapshot bound: 7",reveal:"--all-queued"}])
+  ' >/dev/null || fail "the default queued bound was not kept and disclosed once per mate: $json"
+  run "$home" "$fakebin" \
+    | grep -F 'secondmate queue-a queued rows omitted by snapshot bound: 11' \
+    | grep -F -- '--all-queued' >/dev/null \
+    || fail "the default output printed no omitted-rows warning line"
+
+  json=$(run "$home" "$fakebin" --json --all-queued)
+  printf '%s' "$json" | jq -e '
+    ([.gates[] | select(.owner == "queue-a") | .id] | unique | length) == 31
+      and ([.gates[] | select(.owner == "queue-b") | .id] | unique | length) == 27
+      and ([.gates[] | select(.owner == "queue-c") | .id] | unique | length) == 20
+      and ([.omitted[].surface] | any(test("queued rows omitted")) | not)
+  ' >/dev/null || fail "--all-queued did not show every queued secondmate row: $json"
+
+  # A ledger that would exceed the read limit publishes the bounded rows instead
+  # of making the home unreadable, and even --all-queued discloses the remainder.
+  n=$(wc -c < "$TMP_ROOT/queue-a-home/state/home-summary.json" | tr -d ' ')
+  json=$(FM_SNAPSHOT_SECONDMATE_MAX_BYTES=$((n - 1)) run "$home" "$fakebin" --json --all-queued)
+  printf '%s' "$json" | jq -e '
+    ([.gates[] | select(.owner == "queue-a")] | length) == 20
+      and (.omitted | any(.surface == "secondmate queue-a queued rows omitted by its published summary: 11"
+        and .reveal == "inspect the owning home backlog"))
+  ' >/dev/null || fail "a byte-bounded ledger hid queued rows silently or became unreadable: $json"
+  pass "secondmate queued rows are bounded with a warning and fully shown by --all-queued"
+}
+
 # A gate row whose title exceeds 60 characters and whose reason exceeds 40 must
 # survive the projection intact without clipping.
 test_gate_projection_preserves_full_title_and_reason() {
@@ -3534,6 +3589,7 @@ MD
   pass "gate and landed rows carry repo across homes, absent reasons stay empty, and task body preserves quiet-window prerequisite"
 }
 
+test_secondmate_queued_bound_is_disclosed_and_lifted
 test_gate_and_landed_repo_and_empty_reason
 
 test_task_teardown_during_metadata_capture_does_not_abort_snapshot
