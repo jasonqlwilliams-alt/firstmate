@@ -935,7 +935,7 @@ assert "family" in doc["scripts"][0]
 }
 
 test_runner_display_paths_keep_execution_paths_private() {
-  local tmp repo inside outside marker fakebin
+  local tmp repo inside outside marker fakebin rc
   local -a fixture_env
   tmp=$(fm_test_tmproot fm-test-run-display) || fail "could not allocate the display fixture"
   repo="$tmp/repo"
@@ -954,33 +954,36 @@ SH
   chmod +x "$fakebin/"{getent,id,uname} || fail "could not make the display identity fixtures executable"
   fixture_env=(env "PATH=$fakebin:$PATH" "HOME=$tmp" USER=scripts LOGNAME=afk HOSTNAME=fixture-host)
   inside="$repo/tests/fm-brief.test.sh"
-  outside="$tmp/outside.test.sh"
+  mkdir "$tmp/private-target" && ln -s private-target "$tmp/alias" || fail "could not create the external path alias"
+  outside="$tmp/alias/outside.test.sh"
   cat >"$outside" <<'SH'
 #!/usr/bin/env bash
 printf 'skip: display fixture at %s/fixture-tool\n' "$HOME"
 SH
-  "${fixture_env[@]}" "$repo/bin/fm-test-run.sh" --jobs 1 --json "$tmp/timing.json" \
+  "${fixture_env[@]}" "$repo/bin/fm-test-run.sh" --jobs 1 --json "$tmp/alias/timing.json" \
     --exclude-family afk --exclude-family "$tmp/unused-family" \
     --fail-on-gate-skip "$tmp/unused" "$inside" "$outside" \
     >"$tmp/out" 2>"$tmp/err" || fail "runner could not execute both absolute fixture paths"
   for marker in BEGIN END; do
     grep -Eq "^FM_TEST_$marker [^ ]+ tests/fm-brief\\.test\\.sh " "$tmp/out" \
       || fail "$marker must show the repo-relative path"
-    grep -Eq "^FM_TEST_$marker [^ ]+ <home>/outside\\.test\\.sh " "$tmp/out" \
-      || fail "$marker must redact the external path"
+    grep -Eq "^FM_TEST_$marker [^ ]+ <home>/alias/outside\\.test\\.sh " "$tmp/out" \
+      || fail "$marker must preserve the redacted external alias"
   done
   grep -Fq 'script=tests/fm-brief.test.sh ' "$tmp/out" \
     || fail "the slowest list must show the repo-relative path"
-  grep -Fq 'script=<home>/outside.test.sh ' "$tmp/out" \
-    || fail "the slowest list must redact the external path"
-  grep -Fq 'gate skip: <home>/outside.test.sh: display fixture at <home>/fixture-tool' "$tmp/err" \
+  grep -Fq 'script=<home>/alias/outside.test.sh ' "$tmp/out" \
+    || fail "the slowest list must preserve the redacted external alias"
+  grep -Fq 'gate skip: <home>/alias/outside.test.sh: display fixture at <home>/fixture-tool' "$tmp/err" \
     || fail "a gate skip must show the redacted external path and reason"
+  grep -Fq 'wrote timing artifact: <home>/alias/timing.json' "$tmp/err" \
+    || fail "the timing artifact message must preserve the redacted external alias"
   if grep '^FM_TEST_' "$tmp/out" | grep -Fq -- "$tmp" || grep -Fq -- "$tmp" "$tmp/err"; then
     fail "the runner display exposed an absolute fixture path"
   fi
-  "${fixture_env[@]}" "$repo/bin/fm-test-run.sh" --aggregate-json "$tmp/aggregate.json" "$tmp/timing.json" \
+  "${fixture_env[@]}" "$repo/bin/fm-test-run.sh" --aggregate-json "$tmp/aggregate.json" "$tmp/alias/timing.json" \
     >"$tmp/aggregate.out" 2>"$tmp/aggregate.err" || fail "runner could not aggregate its timing artifact"
-  python3 - "$tmp/timing.json" "$tmp/aggregate.json" <<'PYJSON' \
+  python3 - "$tmp/private-target/timing.json" "$tmp/aggregate.json" <<'PYJSON' \
     || fail "timing artifacts must publish redacted display metadata"
 import json, sys
 
@@ -990,16 +993,21 @@ def read(path):
 
 timing, aggregate = map(read, sys.argv[1:])
 selection = "scripts;exclude-family=afk,<home>/unused-family;fail-on-gate-skip=<home>/unused;jobs=1"
-paths = ["tests/fm-brief.test.sh", "<home>/outside.test.sh"]
+paths = ["tests/fm-brief.test.sh", "<home>/alias/outside.test.sh"]
 assert timing["selection"] == selection
 assert [entry["path"] for entry in timing["scripts"]] == paths
 assert timing["scripts"][1]["gate_skip_reason"] == "display fixture at <home>/fixture-tool"
-assert aggregate["lanes"][0]["path"] == "<home>/timing.json"
+assert aggregate["lanes"][0]["path"] == "<home>/alias/timing.json"
 assert aggregate["lanes"][0]["selection"] == selection
 assert {entry["path"] for entry in aggregate["scripts"]} == set(paths)
 assert all(entry["lane_selection"] == selection for entry in aggregate["scripts"])
 assert any(entry["gate_skip_reason"] == "display fixture at <home>/fixture-tool" for entry in aggregate["scripts"])
 PYJSON
+  rc=0
+  "${fixture_env[@]}" "$repo/bin/fm-test-run.sh" --jobs 2 "$inside" >"$tmp/refused.out" 2>"$tmp/refused.err" || rc=$?
+  expect_code 2 "$rc" "a repository script passed by absolute path lacks an exact concurrency proof"
+  grep -Fq 'refused: <home>/repo/tests/fm-brief.test.sh is not in the proven-isolated set' "$tmp/refused.err" \
+    || fail "the concurrency refusal must preserve the redacted absolute spelling"
   pass "runner markers and timing JSON redact private paths and metadata"
 }
 
@@ -1423,10 +1431,12 @@ test_jobs_requires_proven_isolated() {
   grep -Fq 'not in the proven-isolated set' "$tmp/err" \
     || fail "--jobs refusal message missing: $(cat "$tmp/err")"
   set +e
-  "$RUNNER" --jobs 2 tests/fm-afk-inject-e2e.test.sh >"$tmp/out2" 2>"$tmp/err2"
+  HOSTNAME=afk "$RUNNER" --jobs 2 tests/fm-afk-inject-e2e.test.sh >"$tmp/out2" 2>"$tmp/err2"
   rc=$?
   set -e
   [ "$rc" -eq 2 ] || fail "--jobs on a family with no recorded proof must refuse, got $rc"
+  grep -Fq 'refused: tests/fm-afk-inject-e2e.test.sh is not in the proven-isolated set' "$tmp/err2" \
+    || fail "the concurrency refusal must preserve the repository-relative script name"
   # Sharding across runners never relaxes the serial rule inside one shard.
   shard_lane=$("$RUNNER" --list-lanes | grep -m1 '^portable-serial-[0-9]*of[0-9]*$')
   set +e
