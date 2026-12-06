@@ -63,6 +63,34 @@ unset FM_TASK_ID
 # against an ambient override sets TASKS_AXI_FILE itself.
 unset TASKS_AXI_FILE TASKS_AXI_BACKEND
 
+# Clear the Herdr pane identity a worker inherits when it runs inside Herdr.
+# HERDR_ENV=1 makes fm_backend_detect (bin/fm-backend.sh) select the Herdr
+# backend, and the socket, session, and pane ids point at the operator's real
+# Herdr server, so a fixture built for the fake tmux backend would otherwise
+# route through, or reach, live panes. A case that exercises Herdr sets these
+# itself, and a guarded lab supplies its own session.
+unset HERDR_ENV HERDR_SESSION HERDR_SOCKET_PATH HERDR_PANE_ID HERDR_TAB_ID \
+  HERDR_WORKSPACE_ID HERDR_BIN_PATH
+
+# Clear the delivery guard a spawned worker carries: bin/fm-spawn.sh puts
+# bin/fm-delivery-shims first on PATH and exports the guard root and the real
+# tool paths. Fixture git and gh calls would otherwise pass through the
+# operator's repository-delivery policy, which refuses them inside a fixture's
+# altered environment. tests/fm-delivery-guard.test.sh sets these per case.
+unset FM_DELIVERY_GUARD_ROOT FM_REAL_GIT FM_REAL_GH FM_REAL_GH_AXI
+fm_test_path_without_delivery_shims() {
+  local entry kept='' rest="$PATH:"
+  while [ -n "$rest" ]; do
+    entry=${rest%%:*}
+    rest=${rest#*:}
+    [ "${entry##*/}" = fm-delivery-shims ] && continue
+    kept=${kept:+$kept:}$entry
+  done
+  printf '%s' "$kept"
+}
+PATH=$(fm_test_path_without_delivery_shims)
+export PATH
+
 # Resolve the repo root from this library's own location. Consumed by sourcing
 # test files, not by this library, so it reads as "unused" here.
 # shellcheck disable=SC2034

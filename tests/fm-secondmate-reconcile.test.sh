@@ -516,7 +516,7 @@ test_a_stale_snapshot_never_targets_a_replacement_mate() {
 }
 
 test_teardown_cannot_leave_its_replacement_in_cooldown() {
-  local home mate fakebin snap signal release lifecycle_done cooldown notify_pid lifecycle_pid
+  local home mate fakebin snap signal release lifecycle_done cooldown notify_pid lifecycle_pid deadline
   { read -r home; read -r mate; read -r fakebin; } < <(make_main_home lifecycle mate)
   snap="$home/snapshot.json"
   signal="$home/send-ringing"
@@ -537,9 +537,19 @@ SH
   chmod +x "$fakebin/tmux"
 
   FM_FAKE_TMUX_SEND_SIGNAL="$signal" FM_FAKE_TMUX_SEND_RELEASE="$release" \
-    run_notify "$home" "$fakebin" lifecycle "$snap" >/dev/null 2>&1 &
+    run_notify "$home" "$fakebin" lifecycle "$snap" >"$home/notify.out" 2>&1 &
   notify_pid=$!
-  while [ ! -f "$signal" ]; do sleep 0.01; done
+  # Bounded: a notify that never reaches the doorbell must fail this case, not
+  # hang the suite.
+  deadline=$((SECONDS + 10))
+  while [ ! -f "$signal" ]; do
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      : > "$release"
+      wait "$notify_pid" 2>/dev/null || true
+      fail "the reconcile ask never rang the mate within 10s: $(cat "$home/notify.out" 2>/dev/null)"
+    fi
+    sleep 0.01
+  done
 
   (
     # shellcheck source=/dev/null
