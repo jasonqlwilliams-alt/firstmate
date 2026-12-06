@@ -867,7 +867,7 @@ test_codex_service_tier_skips_fast_with_notice() {
       rate-limited) write_fake_codex_quota "$FAKEBIN_DIR" rate_limited projected_exhaustion ''; expect='rate-limited' ;;
       exhausted-no-credits) write_fake_codex_quota "$FAKEBIN_DIR" fresh exhausted_now '{"remaining":0,"unlimited":false}'; expect='no credits' ;;
       expired) write_fake_codex_quota "$FAKEBIN_DIR" fresh projected_exhaustion '{"remaining":100}'; expect="expired after $(codex_tier_yesterday)" ;;
-      cap-reached) write_fake_codex_quota "$FAKEBIN_DIR" fresh projected_exhaustion '{"remaining":899.5}'; expect='credit cap reached: 101 of 100' ;;
+      cap-reached) write_fake_codex_quota "$FAKEBIN_DIR" fresh projected_exhaustion '{"remaining":899.75}'; expect='credit cap reached: 100 of 100' ;;
     esac
     out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" --harness codex)
     status=$?
@@ -891,7 +891,7 @@ test_codex_service_tier_allows_credit_overflow_and_inclusive_expiry() {
     codex_tier_spawn "tier-ok-$scenario" "$id" "$config"
     case "$scenario" in
       exhausted-with-credits) write_fake_codex_quota "$FAKEBIN_DIR" fresh exhausted_now '{"remaining":5000,"unlimited":false}' ;;
-      under-cap) write_fake_codex_quota "$FAKEBIN_DIR" fresh projected_exhaustion '{"remaining":950}' ;;
+      under-cap) write_fake_codex_quota "$FAKEBIN_DIR" fresh projected_exhaustion '{"remaining":900.25}' ;;
     esac
     out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" --harness codex)
     status=$?

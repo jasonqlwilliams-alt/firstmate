@@ -164,8 +164,8 @@ fm_codex_tier_quota_verdict() {
       printf 'skip Codex credit balance unknown, so the credit cap cannot be checked\n'
       return 0
     fi
-    drawn=$(awk -v b="$CODEX_TIER_BASELINE" -v r="$remaining" 'BEGIN { d = b - r; if (d < 0) d = 0; printf "%.0f", d }')
-    if awk -v d="$drawn" -v c="$CODEX_TIER_CAP" 'BEGIN { exit !(d + 0 >= c + 0) }'; then
+    if drawn=$(awk -v b="$CODEX_TIER_BASELINE" -v r="$remaining" -v c="$CODEX_TIER_CAP" \
+      'BEGIN { d = b - r; printf "%.0f", (d < 0 ? 0 : d); exit !(d >= c) }'); then
       printf 'skip Codex credit cap reached: %s of %s credits drawn since the baseline\n' "$drawn" "$CODEX_TIER_CAP"
       return 0
     fi
