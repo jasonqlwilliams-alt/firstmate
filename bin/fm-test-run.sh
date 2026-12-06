@@ -2157,26 +2157,18 @@ fi
 case "${MODE:-}" in
   all)
     select_all
-    SELECTION_DESC="all"
     ;;
   family)
     select_family "$FAMILY"
-    SELECTION_DESC="family=$FAMILY"
     ;;
   lane)
     select_lane "$LANE"
-    SELECTION_DESC="lane=$LANE"
     ;;
   proven-isolated)
     select_proven_isolated
-    SELECTION_DESC="proven-isolated"
     ;;
   changed)
     select_changed "$BASE_REF"
-    case "$BASE_REF" in
-      HEAD|origin/main) SELECTION_DESC="changed:base=$BASE_REF" ;;
-      *) SELECTION_DESC="changed:base=$(redact_evidence_text "$BASE_REF")" ;;
-    esac
     ;;
   scripts)
     # Normalize and re-add through add_script for consistent paths.
@@ -2185,7 +2177,6 @@ case "${MODE:-}" in
     for s in "${raw[@]}"; do
       add_script "$s"
     done
-    SELECTION_DESC="scripts"
     ;;
   *)
     die "select with --all, --family <name>, --lane <name>, --proven-isolated, --changed, or one or more script paths (see --help)"
@@ -2193,19 +2184,6 @@ case "${MODE:-}" in
 esac
 
 apply_exclude_families
-if [ "${#EXCLUDE_FAMILIES[@]}" -gt 0 ]; then
-  separator=';exclude-family='
-  for excluded_family in "${EXCLUDE_FAMILIES[@]}"; do
-    if ! list_known_families | grep -Fxq -- "$excluded_family"; then
-      excluded_family=$(redact_evidence_text "$excluded_family")
-    fi
-    SELECTION_DESC+="$separator$excluded_family"
-    separator=,
-  done
-fi
-if [ -n "$FAIL_ON_GATE_SKIP" ]; then
-  SELECTION_DESC="${SELECTION_DESC};fail-on-gate-skip=$(redact_skip_reason "$FAIL_ON_GATE_SKIP")"
-fi
 if [ "$LIST_ONLY" -eq 1 ] || [ "$LIST_SCHEDULED" -eq 1 ]; then
   if [ "$LIST_SCHEDULED" -eq 1 ]; then
     for s in "${SCRIPTS[@]+"${SCRIPTS[@]}"}"; do
@@ -2224,6 +2202,31 @@ if [ "$LIST_ONLY" -eq 1 ] || [ "$LIST_SCHEDULED" -eq 1 ]; then
     done
   fi
   exit 0
+fi
+
+case "$MODE" in
+  family) SELECTION_DESC="family=$FAMILY" ;;
+  lane) SELECTION_DESC="lane=$LANE" ;;
+  changed)
+    case "$BASE_REF" in
+      HEAD|origin/main) SELECTION_DESC="changed:base=$BASE_REF" ;;
+      *) SELECTION_DESC="changed:base=$(redact_evidence_text "$BASE_REF")" ;;
+    esac
+    ;;
+  *) SELECTION_DESC="$MODE" ;;
+esac
+if [ "${#EXCLUDE_FAMILIES[@]}" -gt 0 ]; then
+  separator=';exclude-family='
+  for excluded_family in "${EXCLUDE_FAMILIES[@]}"; do
+    if ! list_known_families | grep -Fxq -- "$excluded_family"; then
+      excluded_family=$(redact_evidence_text "$excluded_family")
+    fi
+    SELECTION_DESC+="$separator$excluded_family"
+    separator=,
+  done
+fi
+if [ -n "$FAIL_ON_GATE_SKIP" ]; then
+  SELECTION_DESC="${SELECTION_DESC};fail-on-gate-skip=$(redact_skip_reason "$FAIL_ON_GATE_SKIP")"
 fi
 
 # An empty selection is a clean result, not a no-op that falls through. Exiting
