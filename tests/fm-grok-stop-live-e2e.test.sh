@@ -77,7 +77,7 @@ trap preserve_on_failure EXIT
 
 run_cell() {  # <native|legacy> <exact-binary>
   local kind=$1 binary=$2 lab capture tmp_base session target prompt i child_count payload_count unique_sessions
-  local stop_values outer_turns outer_text
+  local stop_values stop_session outer_turns outer_text
   tmp_base=${TMPDIR:-/tmp}
   tmp_base=${tmp_base%/}
   capture=$(fm_test_tmproot "fm-grok-stop-$kind-capture") || return 1
@@ -110,7 +110,18 @@ exec '$REAL_TMUX' -S dedicated.sock "\$@"
 EOF
   cat > "$lab/bin/grok" <<'EOF'
 #!/usr/bin/env bash
-printf 'active=%s\n' "${GROK_TURNEND_GUARD_ACTIVE:-}" >> "${FM_GROK_E2E_ROOT:?}/resume-invocations.log"
+(
+  mode=
+  target=
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --resume) mode=$1; target=${2:-}; break ;;
+      --continue) mode=$1; break ;;
+    esac
+    shift
+  done
+  printf 'active=%s mode=%s target=%s\n' "${GROK_TURNEND_GUARD_ACTIVE:-}" "$mode" "$target"
+) >> "${FM_GROK_E2E_ROOT:?}/resume-invocations.log"
 exec "${FM_GROK_E2E_BIN:?}" "$@"
 EOF
   chmod +x "$lab/bin/tmux" "$lab/bin/grok"
@@ -204,8 +215,10 @@ EOF
     jq -se 'all(.[]; (has("stopHookActive") | not) and (has("stop_hook_active") | not))' "$capture/payloads.jsonl" >/dev/null 2> >(fm_evidence_redact >&2) \
       || fail "legacy payload unexpectedly exposed native capability"
     [ "$child_count" -eq 1 ] || fail "legacy path expected exactly one grok --resume, got $child_count"
-    grep -Fxq 'active=1' "$capture/resume-invocations.log" 2> >(fm_evidence_redact >&2) \
-      || fail "legacy resume lacked the recursion guard"
+    stop_session=$(jq -ers '.[0].sessionId | select(type == "string" and length > 0)' "$capture/payloads.jsonl" 2>/dev/null) \
+      || fail "legacy Stop payload lacked a session ID"
+    [ "$(cat "$capture/resume-invocations.log" 2>/dev/null)" = "active=1 mode=--resume target=$stop_session" ] \
+      || fail "legacy continuation did not explicitly resume the Stop session with the recursion guard"
     case "$outer_text" in *LEGACY_BASE*) ;; *) fail "legacy outer turn did not finish normally" ;; esac
     printf 'ok - %s legacy Stop omitted capability, resumed exactly once, and stopped normally\n' "$LEGACY_VERSION" | fm_evidence_redact
   fi
