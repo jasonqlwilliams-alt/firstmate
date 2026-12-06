@@ -1,0 +1,108 @@
+{
+  "kind": "aggregate",
+  "lanes": [
+    {
+      "finished_at": "2026-12-06T01:26:27Z",
+      "path": "<home>/serial.json",
+      "run_id": "fm-test-run-1796520387239-2368665",
+      "selection": "scripts;jobs=1",
+      "started_at": "2026-12-06T01:26:27Z",
+      "summary": {
+        "duration_ms": 171,
+        "failed": 0,
+        "skipped_gate": 1,
+        "total": 1
+      }
+    },
+    {
+      "finished_at": "2026-12-06T01:26:27Z",
+      "path": "<home>/parallel.json",
+      "run_id": "fm-test-run-1796520387509-2368999",
+      "selection": "scripts;jobs=2",
+      "started_at": "2026-12-06T01:26:27Z",
+      "summary": {
+        "duration_ms": 284,
+        "failed": 0,
+        "skipped_gate": 2,
+        "total": 2
+      }
+    }
+  ],
+  "scripts": [
+    {
+      "duration_ms": 69,
+      "exit": 0,
+      "expected_gate_skip": "none",
+      "family": "unclassified",
+      "gate_skip": true,
+      "gate_skip_reason": "live: missing <home>/tools for <user> at <host>",
+      "lane_run_id": "fm-test-run-1796520387239-2368665",
+      "lane_selection": "scripts;jobs=1",
+      "path": "<home>/outside.test.sh"
+    },
+    {
+      "duration_ms": 65,
+      "exit": 0,
+      "expected_gate_skip": "none",
+      "family": "pure-contract-unit",
+      "gate_skip": true,
+      "gate_skip_reason": "live: missing <home>/tools for <user> at <host>",
+      "lane_run_id": "fm-test-run-1796520387509-2368999",
+      "lane_selection": "scripts;jobs=2",
+      "path": "tests/fm-crew-state.test.sh"
+    },
+    {
+      "duration_ms": 55,
+      "exit": 0,
+      "expected_gate_skip": "none",
+      "family": "pure-contract-unit",
+      "gate_skip": true,
+      "gate_skip_reason": "live: missing <home>/tools for <user> at <host>",
+      "lane_run_id": "fm-test-run-1796520387509-2368999",
+      "lane_selection": "scripts;jobs=2",
+      "path": "tests/fm-brief.test.sh"
+    }
+  ],
+  "slowest": [
+    {
+      "duration_ms": 69,
+      "exit": 0,
+      "expected_gate_skip": "none",
+      "family": "unclassified",
+      "gate_skip": true,
+      "gate_skip_reason": "live: missing <home>/tools for <user> at <host>",
+      "lane_run_id": "fm-test-run-1796520387239-2368665",
+      "lane_selection": "scripts;jobs=1",
+      "path": "<home>/outside.test.sh"
+    },
+    {
+      "duration_ms": 65,
+      "exit": 0,
+      "expected_gate_skip": "none",
+      "family": "pure-contract-unit",
+      "gate_skip": true,
+      "gate_skip_reason": "live: missing <home>/tools for <user> at <host>",
+      "lane_run_id": "fm-test-run-1796520387509-2368999",
+      "lane_selection": "scripts;jobs=2",
+      "path": "tests/fm-crew-state.test.sh"
+    },
+    {
+      "duration_ms": 55,
+      "exit": 0,
+      "expected_gate_skip": "none",
+      "family": "pure-contract-unit",
+      "gate_skip": true,
+      "gate_skip_reason": "live: missing <home>/tools for <user> at <host>",
+      "lane_run_id": "fm-test-run-1796520387509-2368999",
+      "lane_selection": "scripts;jobs=2",
+      "path": "tests/fm-brief.test.sh"
+    }
+  ],
+  "summary": {
+    "critical_path_duration_ms": 284,
+    "failed": 0,
+    "lanes": 2,
+    "skipped_gate": 3,
+    "total": 3
+  }
+}

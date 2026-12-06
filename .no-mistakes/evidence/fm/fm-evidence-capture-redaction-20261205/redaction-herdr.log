@@ -1,0 +1,30 @@
+ok - real herdr: exit on a pane with no registered agent is idempotent success
+ok - real herdr 0.9.5: a gone session reads recoverable while a live pane and a malformed target do not
+warning: <home>/fm-control-herdr.CyoCIq/home/data/hsmoke/launch-brief.md records no delivery contract line (scaffolded before ship briefs recorded one); launching on the explicit --mode no-mistakes - confirm its definition of done matches
+# evidence begin: real Herdr exited-shell recovery
+pane cwd=<home>/fm-control-herdr.CyoCIq/wt
+worktree=<home>/fm-control-herdr.CyoCIq/wt
+project=<home>/fm-control-herdr.CyoCIq/proj
+# evidence end
+ok - real herdr: a drifted agent-free shell returns to its worktree and reuses the same endpoint
+ok - real herdr: interrupt refuses when herdr's own agent registry reports no agent
+ok - real herdr: interrupt delivers the harness's key and proves the agent survived it
+ok - real herdr: no control verb removed the endpoint or the task's local copy
+ok - real herdr 0.9.5: a registration Herdr keeps after its agent exits reads stale-agent and recovers as dead
+ok - real herdr: exit on a pane with a stale registration is idempotent success
+warning: <home>/fm-control-herdr.CyoCIq/home/data/hsmoke/launch-brief.md records no delivery contract line (scaffolded before ship briefs recorded one); launching on the explicit --mode no-mistakes - confirm its definition of done matches
+# evidence begin: real Herdr stale-registration recovery
+pane cwd=<home>/fm-control-herdr.CyoCIq/wt
+worktree=<home>/fm-control-herdr.CyoCIq/wt
+project=<home>/fm-control-herdr.CyoCIq/proj
+# evidence end
+ok - real herdr: a stale registration no longer blocks relaunch, and the endpoint and local copy survive
+ok - real herdr: an agent that does not stop fails closed instead of being reported as stopped
+# evidence begin: recreated Herdr worker endpoint
+old pane: w1:p2; new pane: w2:p2; launcher workspace: w2
+worktree=<home>/fm-control-herdr.CyoCIq/wt
+Herdr pane record:
+{"id":"cli:pane:get","result":{"pane":{"agent":"codex","agent_status":"idle","cwd":"<home>/fm-control-herdr.CyoCIq/wt","focused":false,"foreground_cwd":"<home>/fm-control-herdr.CyoCIq/wt","pane_id":"w2:p2","revision":1,"scroll":{"max_offset_from_bottom":0,"offset_from_bottom":0,"viewport_rows":40},"tab_id":"w2:t2","terminal_id":"term_661ed10aa4b894","terminal_title":"<user>@<host>:~/fm-control-herdr.CyoCIq/wt","terminal_title_stripped":"<user>@<host>:~/fm-control-herdr.CyoCIq/wt","workspace_id":"w2"},"type":"pane_info"}}
+# evidence end
+ok - real herdr: missing-endpoint control relaunch recreates the pane in the launcher workspace while refusing stale or foreign launchers
+ok - real herdr: missing-endpoint spawn relaunch without a launcher pane recreates cleanly

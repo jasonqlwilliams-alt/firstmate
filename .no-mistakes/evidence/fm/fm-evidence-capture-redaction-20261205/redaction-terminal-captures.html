@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Firstmate terminal evidence</title>
+<style>
+:root { color-scheme: dark; }
+body { margin: 0; background: #141820; color: #f3f5f7; font: 16px/1.5 system-ui, sans-serif; }
+main { box-sizing: border-box; width: min(100%, 66rem); margin: 0 auto; padding: 2rem clamp(1rem, 4vw, 3rem) 3rem; }
+h1 { margin: 0 0 1.5rem; font-size: clamp(1.65rem, 4vw, 2.5rem); }
+h2 { margin: 0 0 .65rem; font-size: 1.15rem; }
+section + section { margin-top: 1.75rem; }
+pre { margin: 0; padding: 1rem; color: #cce5d8; background: #0b0e13; border: 1px solid #394455;
+      border-radius: .45rem; font: .87rem/1.55 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+</style>
+</head>
+<body><main><h1>Firstmate terminal evidence</h1>
+<section><h2>Codex sign-in frame from the private tmux pane</h2><pre>  Welcome to Codex, OpenAI&#x27;s command-line coding agent
+ 
+  Choose how you want to use Codex.
+ 
+&gt; 1. Sign in with ChatGPT
+     Usage included with Plus, Pro, Business, and Enterprise plans
+ 
+  2. Sign in with Device Code
+     Sign in from another device with a one-time code
+ 
+  3. Sign in another way
+     Use an API key or another provider
+ 
+  Press enter to continue</pre></section><section><h2>Codex sign-in guard output</h2><pre>WARNING: proceeding, even though we could not create PATH aliases: Refusing to create helper binaries under temporary dir &quot;&lt;home&gt;&quot; (codex_home: AbsolutePathBuf(&quot;&lt;home&gt;/fm-codex-signin-live.Ap6tKb/codex&quot;))
+WARNING: proceeding, even though we could not create PATH aliases: Refusing to create helper binaries under temporary dir &quot;&lt;home&gt;&quot; (codex_home: AbsolutePathBuf(&quot;&lt;home&gt;/fm-codex-signin-live.Ap6tKb/codex&quot;))
+ok - codex-cli 0.172.0 sign-in stopped without input; private processes gone and global mtimes unchanged</pre></section><section><h2>Composer failure capture from an 80-column tmux pane</h2><pre># pi pane tail at failure:
+#   local terminal fixture
+#   wrapped working directory:                                                          &lt;home&gt;/project
+#   account: &lt;user&gt;
+#   host: &lt;host&gt;
+#   ordinary content: fixture-accounting
+not ok - pi (terminal fixture &lt;user&gt; at &lt;host&gt;): idle composer never classified empty (last verdict: unknown)
+ok - strict posture live: a blank shell row classifies unknown and injection defers
+not ok - live composer-matrix guard observed failures above</pre></section><section><h2>Codex capture with account lookup unavailable</h2><pre>The real tmux buffer was read before the disposable account lookup was disabled.
+Guard exit status 1. Requested capture size 0 bytes.
+
+WARNING: proceeding, even though we could not create PATH aliases: Refusing to create helper binaries under temporary dir &quot;&lt;home&gt;&quot; (codex_home: AbsolutePathBuf(&quot;&lt;home&gt;/fm-codex-signin-live.25OY95/codex&quot;))</pre></section>
+</main></body>
+</html>

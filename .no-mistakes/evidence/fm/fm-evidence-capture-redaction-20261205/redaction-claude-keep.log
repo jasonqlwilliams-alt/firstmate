@@ -1,0 +1,12 @@
+not ok - Claude credentialed auto-arm session failed
+Live lifecycle artifacts: <home>/.no-mistakes/worktrees/e95238b70e4e/01M942SP0RPB6AK4SB5AA6DGBH/.claude-autoarm-live-e2e.2511456
+
+{
+  "local_http_status": 400,
+  "messages_calls": 6,
+  "guard_exit": 1,
+  "retained_lab_directories": 1,
+  "retained_capture_files": 0,
+  "private_capture_directories_after_exit": 0,
+  "private_transcript_had_fixture_identity": true
+}
