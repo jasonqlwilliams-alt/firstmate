@@ -268,7 +268,7 @@ display_path() {
       */) directory=$path ;;
       *) directory=$(dirname -- "$path") ;;
     esac
-    physical=$(CDPATH= cd -P -- "$directory" 2>/dev/null && pwd -P) || physical=
+    physical=$(CDPATH='' cd -P -- "$directory" 2>/dev/null && pwd -P) || physical=
   fi
   case "$physical" in
     "$ROOT_PHYSICAL"|"$ROOT_PHYSICAL/"*) printf '%s\n' "$relative" ;;

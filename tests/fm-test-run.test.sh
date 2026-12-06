@@ -826,7 +826,7 @@ test_empty_selection_emits_summary() {
   init_changed_fixture_repo "$repo"
   git -C "$repo" update-ref refs/remotes/origin/main HEAD || fail "could not create the default base fixture"
   printf 'documentation only\n' >"$repo/README.md"
-  out=$(cd "$repo" && HOSTNAME=head bin/fm-test-run.sh --changed --base HEAD --json "$tmp/artifacts/timing.json" 2>"$tmp/err") \
+  out=$(cd "$repo" && HOSTNAME='head' bin/fm-test-run.sh --changed --base HEAD --json "$tmp/artifacts/timing.json" 2>"$tmp/err") \
     || fail "empty valid changed selection must pass"
   printf '%s\n' "$out" | grep -Eq \
     '^FM_TEST_SUMMARY total=0 failed=0 skipped_gate=0 duration_ms=[0-9]+$' \
@@ -942,6 +942,7 @@ test_runner_display_paths_keep_execution_paths_private() {
   init_changed_fixture_repo "$repo"
   fakebin="$tmp/fakebin"
   mkdir -p "$fakebin" || fail "could not create the display identity fixtures"
+  # shellcheck disable=SC2016 # The child Bash expands its own positional arguments.
   printf '#!/usr/bin/env bash\nif [ "$#" -eq 1 ] && [ "$1" = -un ]; then\n  echo fixture-user\n  exit 0\nfi\nexec %q "$@"\n' \
     "$(command -v id)" >"$fakebin/id" || fail "could not write the account fixture"
   cat >"$fakebin/getent" <<'SH'
@@ -949,14 +950,18 @@ test_runner_display_paths_keep_execution_paths_private() {
 [ "$*" = 'passwd fixture-user' ] || exit 2
 printf 'fixture-user:x:1001:1001::%s:/bin/bash\n' "$HOME"
 SH
+  # shellcheck disable=SC2016 # The child Bash expands its own positional arguments.
   printf '#!/usr/bin/env bash\nif [ "$#" -eq 1 ] && [ "$1" = -n ]; then\n  echo fixture-host\n  exit 0\nfi\nexec %q "$@"\n' \
     "$(command -v uname)" >"$fakebin/uname" || fail "could not write the hostname fixture"
   chmod +x "$fakebin/"{getent,id,uname} || fail "could not make the display identity fixtures executable"
   fixture_env=(env "PATH=$fakebin:$PATH" "HOME=$tmp" USER=scripts LOGNAME=afk HOSTNAME=fixture-host)
   inside="$repo/tests/fm-brief.test.sh"
-  mkdir "$tmp/private-target" && ln -s private-target "$tmp/alias" || fail "could not create the external path alias"
-  ln -s ../private-target "$repo/fixture-user" && ln -s ../private-target/timing.json "$repo/fixture-host.json" \
-    || fail "could not create the repository aliases to external evidence"
+  if ! mkdir "$tmp/private-target" || ! ln -s private-target "$tmp/alias"; then
+    fail "could not create the external path alias"
+  fi
+  if ! ln -s ../private-target "$repo/fixture-user" || ! ln -s ../private-target/timing.json "$repo/fixture-host.json"; then
+    fail "could not create the repository aliases to external evidence"
+  fi
   outside="$tmp/alias/outside.test.sh"
   cat >"$outside" <<'SH'
 #!/usr/bin/env bash
