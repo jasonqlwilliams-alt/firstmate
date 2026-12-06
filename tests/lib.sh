@@ -63,6 +63,68 @@ unset FM_TASK_ID
 # against an ambient override sets TASKS_AXI_FILE itself.
 unset TASKS_AXI_FILE TASKS_AXI_BACKEND
 
+# Clear the Herdr pane identity a worker inherits when it runs inside Herdr.
+# HERDR_ENV=1 makes fm_backend_detect (bin/fm-backend.sh) select the Herdr
+# backend, and the socket, session, and pane ids point at the operator's real
+# Herdr server, so a fixture built for the fake tmux backend would otherwise
+# route through, or reach, live panes. A case that exercises Herdr sets these
+# itself, and a guarded lab supplies its own session.
+unset HERDR_ENV HERDR_SESSION HERDR_SOCKET_PATH HERDR_PANE_ID HERDR_TAB_ID \
+  HERDR_WORKSPACE_ID HERDR_BIN_PATH
+
+# Clear the delivery guard a spawned worker carries: bin/fm-spawn.sh puts
+# bin/fm-delivery-shims first on PATH and exports the guard root and the real
+# tool paths. Fixture git and gh calls would otherwise pass through the
+# operator's repository-delivery policy, which refuses them inside a fixture's
+# altered environment. tests/fm-delivery-guard.test.sh sets these per case.
+unset FM_DELIVERY_GUARD_ROOT FM_REAL_GIT FM_REAL_GH FM_REAL_GH_AXI
+fm_test_strip_delivery_shims() {
+  local entry dir physical tool candidate real kept='' separator='' rest="$PATH:" overrides=''
+  while [ -n "$rest" ]; do
+    entry=${rest%%:*}
+    rest=${rest#*:}
+    case "$entry" in
+      /*) dir=$entry ;;
+      *) dir=./$entry ;;
+    esac
+    physical=$(CDPATH='' cd -P -- "$dir" 2>/dev/null && printf '%s/' "$PWD") || physical=''
+    [[ "$physical" == */fm-delivery-shims/ ]] && continue
+    kept+="$separator$entry"
+    separator=:
+  done
+  export PATH="$kept"
+  for tool in git gh gh-axi; do
+    candidate=$(type -P "$tool") || continue
+    [ -L "$candidate" ] || continue
+    real=$(perl -MCwd=abs_path -MFile::Basename=dirname,basename -e '
+      my $tool = shift;
+      my $shim_seen = 0;
+      for my $entry (split /:/, $ENV{PATH}, -1) {
+        my $dir = abs_path(length($entry) ? $entry : ".");
+        next unless defined($dir) && -d $dir;
+        my $candidate = "$dir/$tool";
+        next unless -f $candidate && -x $candidate;
+        my $resolved = abs_path($candidate);
+        next unless defined $resolved;
+        if (basename(dirname($resolved)) eq "fm-delivery-shims") {
+          $shim_seen = 1;
+          next;
+        }
+        print "$candidate\n" if $shim_seen;
+        last;
+      }
+    ' "$tool") || return 1
+    [ -n "$real" ] || continue
+    if [ -z "$overrides" ]; then
+      overrides=$(fm_test_tmproot fm-delivery-path) || return 1
+    fi
+    ln -s -- "$real" "$overrides/$tool" || return 1
+  done
+  if [ -n "$overrides" ]; then
+    export PATH="$overrides:$PATH"
+  fi
+}
+
 # Resolve the repo root from this library's own location. Consumed by sourcing
 # test files, not by this library, so it reads as "unused" here.
 # shellcheck disable=SC2034
@@ -294,6 +356,8 @@ if [ "${FM_TEST_FIXTURE_REAPER_CHILD:-0}" != 1 ]; then
   trap 'exit 143' TERM
   trap 'exit 129' HUP
   trap 'exit 131' QUIT
+
+  fm_test_strip_delivery_shims || fail "cannot isolate delivery shims in fixture PATH"
 
   FM_TEST_OWNED_TREEHOUSE=
   if [ -z "${FM_TEST_TREEHOUSE_DIR:-}" ] || [ ! -f "$FM_TEST_TREEHOUSE_DIR/.fm-test-treehouse" ]; then
