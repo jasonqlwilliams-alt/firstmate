@@ -2204,29 +2204,31 @@ if [ "$LIST_ONLY" -eq 1 ] || [ "$LIST_SCHEDULED" -eq 1 ]; then
   exit 0
 fi
 
-case "$MODE" in
-  family) SELECTION_DESC="family=$FAMILY" ;;
-  lane) SELECTION_DESC="lane=$LANE" ;;
-  changed)
-    case "$BASE_REF" in
-      HEAD|origin/main) SELECTION_DESC="changed:base=$BASE_REF" ;;
-      *) SELECTION_DESC="changed:base=$(redact_evidence_text "$BASE_REF")" ;;
-    esac
-    ;;
-  *) SELECTION_DESC="$MODE" ;;
-esac
-if [ "${#EXCLUDE_FAMILIES[@]}" -gt 0 ]; then
-  separator=';exclude-family='
-  for excluded_family in "${EXCLUDE_FAMILIES[@]}"; do
-    if ! list_known_families | grep -Fxq -- "$excluded_family"; then
-      excluded_family=$(redact_evidence_text "$excluded_family")
-    fi
-    SELECTION_DESC+="$separator$excluded_family"
-    separator=,
-  done
-fi
-if [ -n "$FAIL_ON_GATE_SKIP" ]; then
-  SELECTION_DESC="${SELECTION_DESC};fail-on-gate-skip=$(redact_skip_reason "$FAIL_ON_GATE_SKIP")"
+if [ -n "$JSON_PATH" ] || [ -n "$MAX_WALL_MS" ]; then
+  case "$MODE" in
+    family) SELECTION_DESC="family=$FAMILY" ;;
+    lane) SELECTION_DESC="lane=$LANE" ;;
+    changed)
+      case "$BASE_REF" in
+        HEAD|origin/main) SELECTION_DESC="changed:base=$BASE_REF" ;;
+        *) SELECTION_DESC="changed:base=$(redact_evidence_text "$BASE_REF")" ;;
+      esac
+      ;;
+    *) SELECTION_DESC="$MODE" ;;
+  esac
+  if [ "${#EXCLUDE_FAMILIES[@]}" -gt 0 ]; then
+    separator=';exclude-family='
+    for excluded_family in "${EXCLUDE_FAMILIES[@]}"; do
+      if ! list_known_families | grep -Fxq -- "$excluded_family"; then
+        excluded_family=$(redact_evidence_text "$excluded_family")
+      fi
+      SELECTION_DESC+="$separator$excluded_family"
+      separator=,
+    done
+  fi
+  if [ -n "$FAIL_ON_GATE_SKIP" ]; then
+    SELECTION_DESC="${SELECTION_DESC};fail-on-gate-skip=$(redact_skip_reason "$FAIL_ON_GATE_SKIP")"
+  fi
 fi
 
 # An empty selection is a clean result, not a no-op that falls through. Exiting
@@ -2296,7 +2298,8 @@ if { [ "$MODE" = changed ] || [ "$MODE" = scripts ]; } && [ "$JOBS_EXPLICIT" -eq
     [ "$JOBS" -eq 1 ] || AUTO_CONCURRENCY=1
   fi
 fi
-if [ "$JOBS" -gt 1 ] || [ "$MODE" = changed ] || [ "$MODE" = scripts ]; then
+if { [ -n "$JSON_PATH" ] || [ -n "$MAX_WALL_MS" ]; } &&
+   { [ "$JOBS" -gt 1 ] || [ "$MODE" = changed ] || [ "$MODE" = scripts ]; }; then
   SELECTION_DESC="${SELECTION_DESC};jobs=$JOBS"
 fi
 
