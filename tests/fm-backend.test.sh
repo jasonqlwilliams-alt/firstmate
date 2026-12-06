@@ -662,6 +662,16 @@ set -u
 command=${1:-}
 case "$command" in
   display-message)
+    # Each fake pane has its own exact id, as on real tmux.
+    if [ "${*: -1}" = '#{pane_id}:#{pid}:#{start_time}' ]; then
+      case " $* " in
+        *' -t sess:0.1 '*|*' -t %1 '*) printf '%%1:123:456\n' ;;
+        *' -t sess:win '*|*' -t %2 '*) printf '%%2:123:456\n' ;;
+        *) exit 1 ;;
+      esac
+      exit 0
+    fi
+    if fm_fake_tmux_submit_format "${*: -1}"; then exit 0; fi
     for a in "$@"; do case "$a" in *cursor_y*) printf '1\n'; exit 0 ;; esac; done
     printf 'fakepane\n'; exit 0 ;;
   capture-pane|send-keys)
@@ -676,8 +686,8 @@ case "$command" in
       esac
     done
     case "$target" in
-      sess:0.1) composer="$FM_TMUX_LOG.split" ;;
-      sess:win) composer="$FM_TMUX_LOG.window" ;;
+      sess:0.1|%1) composer="$FM_TMUX_LOG.split" ;;
+      sess:win|%2) composer="$FM_TMUX_LOG.window" ;;
       *) printf 'can\047t find pane: %s\n' "$target" >&2; exit 1 ;;
     esac
     if [ "$command" = capture-pane ]; then
@@ -693,6 +703,7 @@ esac
 exit 0
 SH
   chmod +x "$fb/tmux"
+  fm_fake_tmux_submit_ps "$fb"
   printf '%s\n' "$fb"
 }
 
@@ -743,9 +754,11 @@ test_send_tmux_contract() {
   assert_not_contains "$(cat "$log")" $'\x1f''-l'$'\x1f' "fm-send --key must not type literal text"
 
   # Case 2: plain text - typed literally exactly once, submitted with Enter,
-  # confirmed against the receiving pane's empty composer.
+  # confirmed against the receiving pane's empty composer. Typed input goes to
+  # the exact pane id bound before typing (%1 for sess:0.1).
   run_send_case "$ROOT" "$fb" "$log" "$home" -- "$pane" hello captain
   rc=$?
+  pane=%1
   expect_code 0 "$rc" "fm-send plain text should confirm against the empty fake composer"
   assert_contains "$(cat "$log")" $'\x1fsend-keys\x1f-t\x1f'"$pane"$'\x1f-l\x1fhello captain' \
     "fm-send did not send the literal text with send-keys -l"
@@ -761,6 +774,7 @@ test_send_tmux_contract() {
   pane=sess:win
   run_send_case "$ROOT" "$fb" "$log" "$home" -- "$pane" /some-skill
   rc=$?
+  pane=%2
   expect_code 0 "$rc" "fm-send /skill should confirm against the empty fake composer"
   assert_contains "$(cat "$log")" $'\x1fsend-keys\x1f-t\x1f'"$pane"$'\x1f-l\x1f/some-skill' \
     "fm-send /skill did not type the literal slash command"
