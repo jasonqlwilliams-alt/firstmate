@@ -286,8 +286,8 @@ Spawn-time fixed commands may use Herdr's atomic run primitive.
 Enter, Escape, and Ctrl-C are supported.
 Typed-plane slash input, and dollar-prefixed skill input for Codex, uses the shared harness-aware settle before the first Enter so a completion popup cannot consume it.
 Typed-plane text is typed once; only Enter is retried.
-Herdr allows up to seven seconds for the agent status read after typing and before the first Enter.
-If that read fails or times out, Herdr withholds Enter and the typed text can remain in the composer for inspection before a retry.
+For ordinary typed sends, Herdr reads native agent status after typing and before the first Enter.
+A timeout or endpoint binding failure at that step withholds Enter, so inspect the composer for the typed text before retrying.
 
 On an idle or done native baseline, submit confirmation first waits for `working` or `blocked` across a bounded polling window.
 If native status stays idle, the shared composer verdict is the next positive signal: a cleared composer is delivery, and proven pending text retries Enter.
@@ -398,9 +398,9 @@ There is still one watcher process; the event reader is a bounded child of that 
 
 ## Away-mode supervisor support
 
+Away mode starts only after the operator confirms the away posture.
 The away daemon supports tmux and Herdr supervisor panes only.
-It refuses Zellij, Orca, and cmux as supervisor backends rather than applying the wrong transport.
-Cursor on Herdr is unsupported for away delivery because Herdr reports Cursor as blocked even when idle.
+Herdr startup refuses Cursor as the supervisor because Herdr reports it as blocked even when idle.
 For Herdr, target existence, native state, capture, composer state, and verified submit all route through the shared backend dispatcher and the explicit named-session CLI owner.
 The away daemon and backup helm address the supervisor pane directly, so both can reach it even when a stale worker record names the same pane id.
 At startup the daemon verifies the Herdr terminal ID or the tmux pane and server identity before publishing readiness.
@@ -417,12 +417,16 @@ Recovery reconciles only the recorded exact id.
 On stop, the daemon receives termination while `state/.afk` still exists so its final flush can run, the recorded terminal is closed, and the AFK flag is removed last.
 A fresh entry clears stale transient escalation caches, and a refresh preserves the current away session's buffer.
 An escalation tied to a durable wake stays buffered while its wake sequence is still queued, including during shutdown.
-The daemon defers while the supervisor is busy or a pre-typing or pre-Enter check refuses delivery.
+The daemon defers while the supervisor is busy or a pre-typing or pre-Enter check refuses delivery, including when the guard recognizes an exit confirmation or cannot prove the required composer state at a prompt.
 For Claude, it uses the [automatic Claude input proof](agent-control.md#claude-background-tasks-exit-confirmation) without a task lifecycle lock because the supervisor pane has no task record to lock.
-A batch is never retired after Enter without a confirmed submit.
-Away delivery requires a native working transition on Herdr or a busy footer below the cleared composer on tmux, bound to the original terminal.
+The daemon retires a submitted batch only after confirmation.
+Herdr requires a native transition from idle or done to `working` in the bound terminal.
+Tmux requires an idle baseline and a busy footer below the cleared composer, with the [original pane identity](tmux-backend.md#composer-busy-state-and-delivery) still matching.
 On tmux, an operator turn started after clearing a swallowed digest during readback can supply that busy signal.
-The typed digest uses printable ASCII after the envelope marker. The buffer keeps the original event text for return catch-up.
+The typed digest uses printable ASCII after the envelope marker, replacing unsupported characters with `?` after whitespace normalization.
+The buffer keeps the original event text for return catch-up.
+The daemon writes text-bearing delivery files, including the buffer, staged or prepared remainder, and unconfirmed record, with owner-only permissions.
+Verification reads have a per-read deadline, and a timeout during submit readback leaves the batch buffered.
 An unconfirmed batch stays buffered, and its recovery record holds the exact typed digest until delivery is confirmed or the retry is exhausted and the composer clears.
 A full state filesystem can leave that record empty. The next marked re-delivery may then include newer wakes and use their retry allowance.
 The next flush sends only Enter when a Claude composer still proves it holds exactly that digest.
@@ -431,9 +435,9 @@ The daemon records that attempt after the pre-typing checks pass and before disp
 If that attempt also remains unconfirmed and the composer clears, the batch stays buffered for the existing wedge alarm and return catch-up while newer events can form their own digest.
 A Herdr Claude primary can accept a digest while its native status stays idle.
 On tmux, an accepted digest can also remain unconfirmed when Cursor displays its busy indicator on the composer row or Codex still shows an older update picker above the composer.
-In these cases the daemon keeps the batch, may re-deliver it once under the possible-repeat header above, and raises the max-defer alarm if confirmation is still missing.
-Shutdown leaves an unconfirmed batch buffered for the next daemon or return catch-up rather than verifying it again.
-Return catch-up reports any remaining buffered escalations, using the prepared remainder once a submit outcome has been recorded.
+These cases follow the same buffered recovery path and can trigger the [wedge alarm](wedge-alarm.md).
+When an unconfirmed delivery record exists, shutdown skips a new flush and leaves the batch buffered for the next daemon or return catch-up.
+Return catch-up reports any remaining buffered escalations, using the prepared remainder once a submit outcome has been recorded, and flags any remaining unconfirmed delivery.
 The [AFK reliability notes](../.agents/skills/afk/SKILL.md#reliability-properties) cover remaining startup, delivery, and recovery limits.
 
 ## Destructive lab safety

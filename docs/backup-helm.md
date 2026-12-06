@@ -91,6 +91,7 @@ When the watch fires, the action is `bin/fm-backup-helm.sh handover` with the fr
    If the idle bound expires, the action fails, Claude keeps the helm, and the lock file is left untouched.
 4. Submit `/stow` into an empty Claude composer, then wait until idle again so session knowledge is filed before the process exits.
 5. Submit `/exit`.
+   Both slash commands recheck the original terminal binding through submission.
 6. Wait until `bin/fm-lock.sh status` reads free or stale, including when Enter was sent for `/exit` and its delivery is unconfirmed.
    Never delete `state/.lock` by hand.
    The successor's session start reclaims a free or stale lock.
@@ -104,6 +105,8 @@ When the watch fires, the action is `bin/fm-backup-helm.sh handover` with the fr
 
 If the lock is already free or stale when the action starts, `/stow` and `/exit` are skipped and only the successor launch runs.
 Any other lock verdict blocks handover, including a live startup-only owner or an unreadable or uncertain lock.
+Handover bounds its endpoint, idle, composer, and lock verification reads and stops at the stage where a read times out.
+Polling also limits each verification read to the time remaining for that stage.
 If handover reports that it withheld Enter after typing `/stow` or `/exit`, inspect the frozen pane before retrying.
 
 ## After it fires

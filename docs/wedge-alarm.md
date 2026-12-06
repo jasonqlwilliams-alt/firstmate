@@ -2,7 +2,7 @@
 
 The away-mode sub-supervisor (`bin/fm-supervise-daemon.sh`) buffers escalations and injects them into Firstmate's own pane.
 When a buffer reaches `FM_MAX_DEFER_SECS`, the daemon's max-defer check tries a normal guarded flush before raising a rate-limited alarm for escalations that remain buffered at that age.
-The alarm logs an ERROR, attempts to write a durable `state/.subsuper-inject-wedged` marker, and tries the configured active alert channels and an applicable tmux status-line flash.
+The alarm logs an ERROR, attempts to write the buffered escalations to the owner-only `state/.subsuper-inject-wedged` report, and tries the configured active alert channels and an applicable tmux status-line flash.
 A supervisor binding mismatch or a failed buffer replacement after an observed submit outcome can delay the check.
 See [AFK reliability limits](../.agents/skills/afk/SKILL.md#reliability-properties) for the effect of partial flushes on the buffer age.
 See [away-mode supervisor support](herdr-backend.md#away-mode-supervisor-support) for how the daemon handles unconfirmed submissions and when delivery can defer.

@@ -185,7 +185,7 @@ The doorbell requires a live endpoint in its recorded home, leaving the durable 
 See the [doorbell read budgets and input guards](agent-control.md#claude-background-tasks-exit-confirmation) for the host-side behavior and compatibility fallback.
 Every remote transport attempt is bounded by `FM_SEND_REMOTE_BUDGET`; that header owns the setting's default and validation contract.
 An unconfirmed SSH transport (exit 255) is retried identically once, while a budget expiry is not retried because completion is unknown; either outcome preserves this ordinary reply-bearing request's pending-reply expectation for the record that may have landed.
-If delivery remains unconfirmed, only the exact `FM_PENDING_REPLY_EXISTING_CORR=<id>` resend command printed by `fm-send` is safe to run later because it preserves the request body and lets the remote enqueue deduplicate onto the same record; a plain rerun mints a different correlation and is not idempotent.
+If delivery of a reply-bearing request remains unconfirmed, use the exact `FM_PENDING_REPLY_EXISTING_CORR=<id>` resend command printed by `fm-send` because it preserves the request body and lets the remote enqueue deduplicate onto the same record.
 A fire-and-forget retry must reuse the original delivery ID.
 When deduplication finds that the worker already moved the matching record into `handled/`, the resend exits successfully without ringing the doorbell again.
 The remote host runs no doorbell re-ring ladder of its own; a swallowed doorbell for an ordinary reply-bearing request surfaces through the parent's pending-reply recovery and escalation, whose recovery request rings the doorbell again when it is enqueued.
