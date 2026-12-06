@@ -78,18 +78,25 @@ unset HERDR_ENV HERDR_SESSION HERDR_SOCKET_PATH HERDR_PANE_ID HERDR_TAB_ID \
 # operator's repository-delivery policy, which refuses them inside a fixture's
 # altered environment. tests/fm-delivery-guard.test.sh sets these per case.
 unset FM_DELIVERY_GUARD_ROOT FM_REAL_GIT FM_REAL_GH FM_REAL_GH_AXI
-fm_test_path_without_delivery_shims() {
-  local entry kept='' rest="$PATH:"
+fm_test_strip_delivery_shims() {
+  local entry dir physical kept='' separator='' rest="$PATH:"
   while [ -n "$rest" ]; do
     entry=${rest%%:*}
     rest=${rest#*:}
-    [ "${entry##*/}" = fm-delivery-shims ] && continue
-    kept=${kept:+$kept:}$entry
+    case "$entry" in
+      /*) dir=$entry ;;
+      *) dir=./$entry ;;
+    esac
+    if physical=$(CDPATH= cd -P -- "$dir" 2>/dev/null && printf '%s/' "$PWD") &&
+       [[ "$physical" == */fm-delivery-shims/ ]]; then
+      continue
+    fi
+    kept+="$separator$entry"
+    separator=:
   done
-  printf '%s' "$kept"
+  export PATH="$kept"
 }
-PATH=$(fm_test_path_without_delivery_shims)
-export PATH
+fm_test_strip_delivery_shims
 
 # Resolve the repo root from this library's own location. Consumed by sourcing
 # test files, not by this library, so it reads as "unused" here.

@@ -166,7 +166,7 @@ age_cooldown() {  # <state-dir> <mate-id> <seconds-ago>
   printf '%s\n' "$(( $(date +%s) - $3 ))" > "$1/$2.reconcile-nudged"
 }
 
-run_notify() {  # <home> <fakebin> <name> <snapshot> [extra args...]
+run_notify() {  # <home> <fakebin> <name> <snapshot> [command prefix...]
   local home=$1 fakebin=$2 name=$3 snap=$4
   shift 4
   PATH="$fakebin:$PATH" FM_HOME="$home" FM_ROOT_OVERRIDE="$ROOT" \
@@ -174,7 +174,7 @@ run_notify() {  # <home> <fakebin> <name> <snapshot> [extra args...]
     FM_FAKE_TMUX_WINDOW="firstmate:fm-mate" \
     FM_FAKE_TMUX_LOG="$TMP_ROOT/$name-tmux.log" \
     FM_FAKE_TMUX_CAPTURE="$TMP_ROOT/$name-fake/pane.txt" \
-    "$RECONCILE" notify --snapshot "$snap" "$@"
+    "$@" "$RECONCILE" notify --snapshot "$snap"
 }
 
 inbox_records() {  # <state-dir> <task-id>
@@ -516,7 +516,9 @@ test_a_stale_snapshot_never_targets_a_replacement_mate() {
 }
 
 test_teardown_cannot_leave_its_replacement_in_cooldown() {
-  local home mate fakebin snap signal release lifecycle_done cooldown notify_pid lifecycle_pid deadline
+  local home mate fakebin snap signal release lifecycle_done cooldown notify_pid lifecycle_pid notify_rc=0
+  # shellcheck source=bin/fm-timeout-lib.sh
+  . "$ROOT/bin/fm-timeout-lib.sh"
   { read -r home; read -r mate; read -r fakebin; } < <(make_main_home lifecycle mate)
   snap="$home/snapshot.json"
   signal="$home/send-ringing"
@@ -524,38 +526,48 @@ test_teardown_cannot_leave_its_replacement_in_cooldown() {
   lifecycle_done="$home/lifecycle-done"
   cooldown="$home/state/mate.reconcile-nudged"
   write_snapshot "$snap" mate '{"kind":"orphan_in_flight","ids":["ghost"]}'
+  printf '%s\n' '────────────────────────' '❯ ' '────────────────────────' > "$TMP_ROOT/lifecycle-fake/pane.txt"
   mv "$fakebin/tmux" "$fakebin/tmux-real"
   cat > "$fakebin/tmux" <<'SH'
 #!/usr/bin/env bash
 set -u
-if [ "${1:-}" = send-keys ]; then
-  : > "$FM_FAKE_TMUX_SEND_SIGNAL"
-  while [ ! -f "$FM_FAKE_TMUX_SEND_RELEASE" ]; do sleep 0.01; done
-fi
+case "${1:-}" in
+  display-message)
+    case "${*: -1}" in
+      '#{pane_id}') printf '%%1\n'; exit 0 ;;
+      '#{pane_current_command}') printf 'claude\n'; exit 0 ;;
+      '#{cursor_y}') printf '1\n'; exit 0 ;;
+    esac
+    ;;
+  send-keys)
+    if [ "${4:-}" = -l ]; then
+      : > "$FM_FAKE_TMUX_SEND_SIGNAL"
+      while [ ! -f "$FM_FAKE_TMUX_SEND_RELEASE" ]; do sleep 0.01; done
+      printf '────────────────────────\n❯ %s\n────────────────────────\n' "$5" > "$FM_FAKE_TMUX_CAPTURE"
+    fi
+    ;;
+esac
 exec "$(dirname "$0")/tmux-real" "$@"
 SH
   chmod +x "$fakebin/tmux"
 
   FM_FAKE_TMUX_SEND_SIGNAL="$signal" FM_FAKE_TMUX_SEND_RELEASE="$release" \
-    run_notify "$home" "$fakebin" lifecycle "$snap" >"$home/notify.out" 2>&1 &
+    run_notify "$home" "$fakebin" lifecycle "$snap" fm_run_timed 10 >"$home/notify.out" 2>&1 &
   notify_pid=$!
-  # Bounded: a notify that never reaches the doorbell must fail this case, not
-  # hang the suite.
-  deadline=$((SECONDS + 10))
-  while [ ! -f "$signal" ]; do
-    if [ "$SECONDS" -ge "$deadline" ]; then
-      : > "$release"
-      wait "$notify_pid" 2>/dev/null || true
-      fail "the reconcile ask never rang the mate within 10s: $(cat "$home/notify.out" 2>/dev/null)"
-    fi
+  while kill -0 "$notify_pid" 2>/dev/null && [ ! -f "$signal" ]; do
     sleep 0.01
   done
+  if [ ! -f "$signal" ]; then
+    wait "$notify_pid" 2>/dev/null || notify_rc=$?
+    fail "the reconcile ask never rang the mate within 10s (notifier status $notify_rc): $(cat "$home/notify.out")"
+  fi
 
   (
+    export FM_STATE_OVERRIDE="$home/state"
     # shellcheck source=/dev/null
     . "$ROOT/bin/fm-wake-lib.sh"
-    fm_lock_acquire_wait "$home/state/.control-mate.lock"
-    fm_lock_acquire_wait "$home/state/.meta-mate.lock"
+    fm_lock_acquire_wait_bounded "$home/state/.control-mate.lock" 10 || exit 1
+    fm_lock_acquire_wait_bounded "$home/state/.meta-mate.lock" 10 || exit 1
     rm -rf "$home/state/mate.inbox"
     rm -f "$home/state/mate.meta" "$home/state/mate.reconcile-nudged"
     cat > "$home/state/mate.meta" <<META
@@ -576,8 +588,13 @@ META
 
   sleep 0.1
   : > "$release"
-  wait "$notify_pid" 2>/dev/null || true
+  wait "$notify_pid" 2>/dev/null || notify_rc=$?
   wait "$lifecycle_pid" || fail "the simulated teardown and reseed failed"
+  case "$notify_rc" in
+    0|1) ;;
+    124) fail "the reconcile notifier timed out after ringing the mate: $(cat "$home/notify.out")" ;;
+    *) fail "the reconcile notifier exited $notify_rc after ringing the mate: $(cat "$home/notify.out")" ;;
+  esac
   [ -f "$lifecycle_done" ] || fail "the simulated lifecycle transition did not finish"
   assert_absent "$cooldown" \
     "a retired mate's cooldown was recreated after its replacement was seeded"
