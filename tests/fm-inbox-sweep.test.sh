@@ -72,11 +72,11 @@ inbox_rows() {  # <home> <id>
     "$1/state/.wake-queue" 2>/dev/null
 }
 
-start_watcher() {
-  local home=$1
+start_watcher() {  # <home> [handling-successor: 1 (default) or 0]
+  local home=$1 successor=${2:-1}
   rm -f -- "$home/watch-polled"
   PATH="$WATCH_TEST_BIN:$PATH" WATCH_TEST_SLEEP="$WATCH_TEST_SLEEP" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" \
-    FM_WATCH_HANDLING_SUCCESSOR=1 FM_POLL=29 FM_GUARD_GRACE=300 FM_WATCHER_STALE_GRACE=300 FM_SIGNAL_GRACE=1 \
+    FM_WATCH_HANDLING_SUCCESSOR="$successor" FM_POLL=29 FM_GUARD_GRACE=300 FM_WATCHER_STALE_GRACE=300 FM_SIGNAL_GRACE=1 \
     FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 "$WATCH" > "$home/watch.out" 2> "$home/watch.err" &
   WATCH_TEST_PID=$!
 }
@@ -555,6 +555,37 @@ test_watcher_rewakes_a_stranded_note() {
   pass "the watcher re-wakes stranded notes through the durable queue"
 }
 
+# A sweep append that fails must not open a recovery episode: the note stays
+# pending for the next cycle, and an ordinary (non-successor) watcher must not
+# then announce "check: rearm-resurface" for a queue that holds nothing.
+test_failed_sweep_append_opens_no_recovery_episode() {
+  local home id marker marker_before marker_after
+  new_home failedappend; home=$CASE_HOME; id=$NOTE_ID
+  ack_queue "$home"
+  marker="$home/state/.watcher-down"
+  marker_before=absent
+  [ ! -e "$marker" ] || marker_before=$(cat "$marker") || fail "failedappend: could not read the recovery record"
+  case "$marker_before" in
+    absent|acked:*) ;;
+    *) fail "failedappend: the fixture should start with no open recovery episode, got $marker_before" ;;
+  esac
+  { rm -f -- "$home/state/.wake-queue.seq" && mkdir "$home/state/.wake-queue.seq"; } \
+    || fail "failedappend: could not make the sequence file unwritable"
+  start_watcher "$home" 0
+  if ! wait_for_poll "$home" 3; then
+    stop_watcher
+    fail "failedappend: the watcher stopped polling after the failed append: $(cat "$home/watch.out") $(cat "$home/watch.err")"
+  fi
+  marker_after=absent
+  [ ! -e "$marker" ] || marker_after=$(cat "$marker" 2>/dev/null || echo unreadable)
+  stop_watcher
+  assert_eq "$marker_after" "$marker_before" "failedappend: a failed sweep append must not publish a recovery marker"
+  assert_eq "$(cat "$home/watch.out")" "" "failedappend: no rearm-resurface wake follows the failed append"
+  assert_eq "$(inbox_rows "$home" "$id")" 0 "failedappend: the failed append queued no row"
+  [ -f "$home/state/inbox/$id.note" ] || fail "failedappend: the note must stay pending for a later cycle"
+  pass "a failed sweep append opens no recovery episode and causes no rearm-resurface"
+}
+
 test_stranded_note_gets_exactly_one_rewake
 test_original_wake_still_queued_is_not_duplicated
 test_other_wake_append_does_not_need_to_read_the_tail
@@ -572,3 +603,4 @@ test_watcher_retries_busy_locks || exit 1
 test_drain_lists_pending_notes_on_an_empty_queue
 test_drain_lists_every_pending_note
 test_watcher_rewakes_a_stranded_note
+test_failed_sweep_append_opens_no_recovery_episode

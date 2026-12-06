@@ -15,13 +15,16 @@ fm_inbox_needs_wake_locked() {
   [ "$age" -lt 0 ] || [ "$age" -ge 300 ]
 }
 
+# fm_inbox_append_wake_locked <id> <wait|bounded|try> [retract]
+# `retract` is for the watcher's re-wake sweep: the note stays pending and the
+# next cycle retries, so a failed append must open no recovery episode.
 fm_inbox_append_wake_locked() {
-  local id=$1 lock_mode=$2 key last_byte separator=
+  local id=$1 lock_mode=$2 retract=${3:-} key last_byte separator=
   if [ -s "$FM_WAKE_QUEUE" ]; then
     last_byte=$(set -o pipefail; tail -c 1 -- "$FM_WAKE_QUEUE" | LC_ALL=C od -An -tu1) || return 1
     [ -n "$last_byte" ] || return 1
     [ "$last_byte" -eq 10 ] || separator=newline
   fi
   fm_inbox_wake_key key "$id"
-  fm_wake_append_locked check "$key" "check: captain inbox note $id" "$lock_mode" "$separator"
+  fm_wake_append_locked check "$key" "check: captain inbox note $id" "$lock_mode" "$separator" "$retract"
 }
