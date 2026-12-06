@@ -73,7 +73,10 @@ int main(int argc, char **argv) {
   }
   fflush(stdout);
   FILE *f = fopen(pid_path, "w"); if (!f) return 2;
-  fprintf(f, "%d\n", getpid()); fclose(f);
+  fprintf(f, "%d\n", getpid());
+  const char *tmux = argc == 1 ? getenv("TMUX") : NULL;
+  if (tmux) fprintf(f, "%s\n", tmux);
+  fclose(f);
   if (!strcmp(mode, "crash")) return 2;
   char c;
   while (read(0, &c, 1) == 1) { f = fopen(keys_path, "a"); if (!f) return 2; fputc(c, f); fclose(f); }
@@ -207,16 +210,23 @@ for guard_mode in legacy current update crash evidence-failure; do
   elif [ "$guard_mode" = crash ]; then
     [ "$rc" -ne 0 ] || fail 'live guard accepted a crashed stand-in'
     assert_contains "$guard_out" 'exact native PID could not be verified' 'crashed startup was not explicit'
-    assert_not_contains "$guard_out" 'endpoint retained' 'dead startup leaked its private server'
   elif [ "$guard_mode" = evidence-failure ]; then
     [ "$rc" -ne 0 ] || fail 'live guard accepted a failed evidence write'
     assert_contains "$guard_out" 'private capture write failed' 'evidence failure was not explicit'
-    assert_not_contains "$guard_out" 'endpoint retained' 'evidence failure leaked its private server'
   else
     [ "$rc" -eq 0 ] || fail 'live guard failed a recognized sign-in stand-in'
     assert_contains "$guard_out" 'private processes gone and global mtimes unchanged' 'guard omitted cleanup verification'
   fi
-  guard_pid=$(cat "$TMP_ROOT/guard-$guard_mode.pid")
+  guard_pid=$(sed -n '1p' "$TMP_ROOT/guard-$guard_mode.pid")
   ! kill -0 "$guard_pid" 2>/dev/null || fail 'live guard left its stand-in running'
+  case "$guard_mode" in
+    crash|evidence-failure)
+      guard_server=$(sed -n '2p' "$TMP_ROOT/guard-$guard_mode.pid")
+      guard_server=${guard_server%,*}
+      guard_server=${guard_server##*,}
+      case "$guard_server" in ''|*[!0-9]*|0|1) fail 'stand-in did not record a private tmux server PID' ;; esac
+      ! kill -0 "$guard_server" 2>/dev/null || fail "$guard_mode left its private tmux server running"
+      ;;
+  esac
 done
 pass 'live guard stays opt-in and proves no-input stop, refusal and cleanup with stand-ins'
