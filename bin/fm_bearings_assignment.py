@@ -27,6 +27,7 @@ REGRESSIONS = frozenset({
     "confirmation", "exact-request", "owner-barrier", "publication", "handled",
 })
 TERMINAL = frozenset({"published", "declined", "stale"})
+DIFFERENT_REQUEST_SCOPE = "request belongs to a different surface or originating home"
 HOLD_EXPIRED = "The confirmed hold has expired."
 HEX_DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 ROLE = re.compile(r"[A-Za-z0-9._-]{1,128}\Z")
@@ -209,6 +210,7 @@ class Publisher:
         self.host = host
         with closing(self.connect()) as db:
             db.executescript("""
+                BEGIN IMMEDIATE;
                 CREATE TABLE IF NOT EXISTS requests (
                     id TEXT PRIMARY KEY,
                     slot TEXT NOT NULL,
@@ -219,6 +221,7 @@ class Publisher:
                     receipt TEXT,
                     reason TEXT
                 );
+                CREATE INDEX IF NOT EXISTS requests_slot ON requests (slot);
                 CREATE TABLE IF NOT EXISTS current_requests (
                     slot TEXT PRIMARY KEY,
                     id TEXT NOT NULL REFERENCES requests (id)
@@ -229,9 +232,13 @@ class Publisher:
                     PRIMARY KEY (surface, interaction)
                 );
                 CREATE TABLE IF NOT EXISTS acknowledgements (
-                    capture TEXT PRIMARY KEY
+                    capture TEXT PRIMARY KEY,
+                    surface TEXT
                 );
             """)
+            if "surface" not in {column["name"] for column in db.execute("PRAGMA table_info(acknowledgements)")}:
+                db.execute("ALTER TABLE acknowledgements ADD COLUMN surface TEXT")
+            db.commit()
 
     def connect(self):
         db = sqlite3.connect(self.ledger, isolation_level=None)
@@ -312,11 +319,15 @@ class Publisher:
         with closing(self.connect()) as db:
             db.execute("BEGIN IMMEDIATE")
             binding = self.checked_binding(db, surface, origin, owner)
-            if self.is_acknowledged(db, capture):
-                raise Unavailable("capture is already acknowledged")
+            proof = self.acknowledgement(db, capture)
+            if proof is not None:
+                if proof["surface"] is not None and proof["surface"] == surface:
+                    raise Unavailable("capture is already acknowledged")
+                raise Unavailable(DIFFERENT_REQUEST_SCOPE)
+            if self.has_foreign_settlement(db, slot, surface):
+                raise Unavailable(DIFFERENT_REQUEST_SCOPE)
             current = self.current(db, slot)
             if current is not None and (current["attempt"] or current["outcome"] in {"published", "declined"}):
-                self.scoped_draft(current, surface, origin)
                 return self.request_status(current)
             with self.host.owning_backlog(binding) as backlog:
                 draft = self.draft(surface, capture, position, binding, backlog)
@@ -374,6 +385,15 @@ class Publisher:
         ).fetchone()
 
     @staticmethod
+    def has_foreign_settlement(db, slot, surface):
+        rows = db.execute("SELECT outcome, attempt, draft FROM requests WHERE slot = ?", (slot,))
+        return any(
+            (row["outcome"] in TERMINAL or row["attempt"])
+            and json.loads(row["draft"]).get("surface") != surface
+            for row in rows
+        )
+
+    @staticmethod
     def lookup(db, request):
         row = db.execute("SELECT * FROM requests WHERE id = ?", (request,)).fetchone()
         if row is None:
@@ -384,7 +404,7 @@ class Publisher:
     def scoped_draft(row, surface, origin):
         draft = json.loads(row["draft"])
         if (draft["surface"], draft["origin"]) != (surface, origin):
-            raise Unavailable("request belongs to a different surface or originating home")
+            raise Unavailable(DIFFERENT_REQUEST_SCOPE)
         return draft
 
     def authorized_request(self, db, request, surface, origin):
@@ -562,10 +582,14 @@ class Publisher:
             result["reason"] = row["reason"] or draft["reason"]
         return result
 
-    def all_settled(self, db, capture):
+    def all_settled(self, db, capture, surface):
+        """Every request is settled, and through this surface's authenticated identity."""
         for position in range(1, len(capture["assignments"]) + 1):
-            row = self.current(db, self.slot(capture, position))
+            slot = self.slot(capture, position)
+            row = self.current(db, slot)
             if row is None or row["outcome"] not in TERMINAL:
+                return False
+            if self.has_foreign_settlement(db, slot, surface):
                 return False
             if row["outcome"] == "published" and not row["receipt"]:
                 return False
@@ -573,34 +597,39 @@ class Publisher:
                 return False
         return True
 
-    def is_acknowledged(self, db, capture):
+    def acknowledgement(self, db, capture):
         return db.execute(
-            "SELECT 1 FROM acknowledgements WHERE capture = ?", (digest(self.capture_key(capture)),)
-        ).fetchone() is not None
+            "SELECT surface FROM acknowledgements WHERE capture = ?", (digest(self.capture_key(capture)),)
+        ).fetchone()
 
-    def acknowledge(self, origin, source, sequence, capture_digest, *, inbox):
+    def acknowledge(self, surface, origin, source, sequence, capture_digest, *, inbox):
         """Take the same source lock the runner uses to retain the capture."""
         with self.host.source_lock(origin, source):
-            return self.acknowledge_locked(origin, source, sequence, capture_digest, inbox)
+            return self.acknowledge_locked(surface, origin, source, sequence, capture_digest, inbox)
 
-    def acknowledge_locked(self, origin, source, sequence, capture_digest, inbox):
+    def acknowledge_locked(self, surface, origin, source, sequence, capture_digest, inbox):
         capture = self.capture(origin, source, sequence, inbox=inbox)
         with closing(self.connect()) as db:
             db.execute("BEGIN IMMEDIATE")
-            if capture["digest"] != capture_digest or not self.all_settled(db, capture):
-                raise Unavailable("assignment capture still lacks protected outcomes")
-            marker = self.host.commit_handled(capture, self.is_acknowledged(db, capture))
+            if capture["digest"] != capture_digest or not self.all_settled(db, capture, surface):
+                raise Unavailable("assignment capture still lacks protected outcomes from this surface")
+            proof = self.acknowledgement(db, capture)
+            if proof is not None and (proof["surface"] is None or proof["surface"] != surface):
+                raise Unavailable("the capture acknowledgement is not bound to this surface")
+            marker = self.host.commit_handled(capture, proof is not None)
             if marker not in {"handled", "already-handled"}:
                 raise Unavailable("the handled marker could not be committed")
-            db.execute("INSERT OR IGNORE INTO acknowledgements VALUES (?)",
-                       (digest(self.capture_key(capture)),))
+            db.execute("INSERT OR IGNORE INTO acknowledgements(capture, surface) VALUES (?, ?)",
+                       (digest(self.capture_key(capture)), surface))
             db.commit()
         return {"marker": marker, "message": "Board feedback acknowledged"}
 
-    def acknowledged(self, origin, source, sequence, capture_digest, *, inbox):
+    def acknowledged(self, surface, origin, source, sequence, capture_digest, *, inbox):
         capture = self.capture(origin, source, sequence, inbox=inbox)
         with closing(self.connect()) as db:
-            return capture["digest"] == capture_digest and self.is_acknowledged(db, capture)
+            proof = self.acknowledgement(db, capture)
+            return (capture["digest"] == capture_digest and proof is not None
+                    and proof["surface"] is not None and proof["surface"] == surface)
 
 
 class SupervisorEndpoint:
@@ -659,8 +688,8 @@ class SupervisorEndpoint:
         if not HEX_DIGEST.fullmatch(capture_digest):
             raise Unavailable("invalid capture digest")
         if operation == "handled":
-            return self.publisher.acknowledge(self.origin, source, sequence, capture_digest, inbox=inbox)
-        if self.publisher.acknowledged(self.origin, source, sequence, capture_digest, inbox=inbox):
+            return self.publisher.acknowledge(self.surface, self.origin, source, sequence, capture_digest, inbox=inbox)
+        if self.publisher.acknowledged(self.surface, self.origin, source, sequence, capture_digest, inbox=inbox):
             return {"marker": "already-handled"}
         raise Unavailable("protected acknowledgement is pending")
 

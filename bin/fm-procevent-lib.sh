@@ -1197,7 +1197,8 @@ fm_procevent_pending() {
   (
     set -o pipefail
     local FM_WORKSET_SCAN_STAMP=''
-    local index="$inbox/.pending" checkpoint=.legacy-checked-assignments checked='' scan=0 indexed=1 rc=0
+    # Rescan retained markers whose acknowledgement proofs predate surface binding.
+    local index="$inbox/.pending" checkpoint=.legacy-checked-surface-assignments checked='' scan=0 indexed=1 rc=0
     local candidate result base marker id seq verdict failed tools=${BASH_SOURCE[0]%/*}
     fm_workset_scan_due "$inbox" "$index" "$checkpoint" || rc=$?
     case "$rc" in
