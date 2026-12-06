@@ -95,6 +95,16 @@
 #   FM_TEST_SLOWEST rank=<k> script=<path> duration_ms=<n>
 #   FM_TEST_BUDGET max_wall_ms=<n> duration_ms=<n>   (only with --max-wall-ms)
 #
+# Evidence output:
+#   Markers and timing JSON use repository-relative labels for paths recognized
+#   as local to the checkout. Other path labels pass through the evidence
+#   filter, as do recorded skip reasons and free-form selection metadata.
+#   --aggregate-json applies the same display rules to lane input filenames
+#   and carries the timing records from those files through as supplied.
+#   Suite stdout and stderr are forwarded as emitted. Published logs can
+#   include unfiltered diagnostics, including paths when TMPDIR is under the
+#   local home. See bin/fm-evidence-redact-lib.sh for the filter's limits.
+#
 # Placement refusal:
 #   A task worker is assigned an isolated worktree, and that placement is
 #   checked only when its task starts. When FM_TASK_ID marks such a worker and

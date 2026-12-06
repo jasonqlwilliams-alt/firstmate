@@ -224,7 +224,7 @@ done
   || fail "the real Herdr pane did not drift out of its recorded worktree"
 
 OUT=$(env PATH="$FAKEBIN:$PATH" FM_HOME="$HOME_DIR" HERDR_SESSION="$SESSION" FM_SPAWN_NO_GUARD=1 \
-  "$ROOT/bin/fm-spawn.sh" hsmoke --relaunch --harness codex) \
+  "$ROOT/bin/fm-spawn.sh" hsmoke --relaunch --harness codex 2> >(fm_evidence_redact >&2)) \
   || fail "a drifted, agent-free Herdr pane should be re-homed and relaunched: $OUT"
 for _ in $(seq 1 20); do
   [ ! -e "$SCRATCH/codex-launched" ] || break
@@ -277,7 +277,9 @@ wait_process_state() {  # <expected> <tries>
 }
 
 start_agent_process() {
-  fm_backend_herdr_send_text_line "$SESSION:$PANE_ID" "$AGENT_Q 900" \
+  # The interrupt guard requires a recognizable empty Claude composer.
+  fm_backend_herdr_send_text_line "$SESSION:$PANE_ID" \
+    "printf '%s\\n' '────────────────────────' '❯ ' '────────────────────────'; $AGENT_Q 900" \
     || fail "could not start the agent-named foreground process in the task pane"
   wait_process_state agent 50 \
     || version_fail "a real agent-named foreground process reads '$(fm_backend_herdr_pane_process_state "$SESSION" "$PANE_ID")' rather than 'agent' through pane process-info"
@@ -349,7 +351,7 @@ pass "real herdr: exit on a pane with a stale registration is idempotent success
 
 rm -f "$SCRATCH/codex-launched"
 OUT=$(env PATH="$FAKEBIN:$PATH" FM_HOME="$HOME_DIR" HERDR_SESSION="$SESSION" FM_SPAWN_NO_GUARD=1 \
-  "$ROOT/bin/fm-spawn.sh" hsmoke --relaunch --harness codex) \
+  "$ROOT/bin/fm-spawn.sh" hsmoke --relaunch --harness codex 2> >(fm_evidence_redact >&2)) \
   || fail "a stale-registration Herdr pane should be relaunched: $OUT"
 for _ in $(seq 1 20); do
   [ ! -e "$SCRATCH/codex-launched" ] || break

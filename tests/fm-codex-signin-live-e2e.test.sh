@@ -42,7 +42,8 @@ PY
 }
 
 codex_version() {
-  HOME="$TMP_ROOT/user" CODEX_HOME="$TMP_ROOT/codex" "$CODEX_BIN" --version
+  HOME="$TMP_ROOT/user" CODEX_HOME="$TMP_ROOT/codex" "$CODEX_BIN" --version \
+    2> >(fm_evidence_redact >&2)
 }
 
 signal_verified_native() {

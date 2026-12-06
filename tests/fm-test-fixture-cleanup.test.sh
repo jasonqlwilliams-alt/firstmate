@@ -139,6 +139,7 @@ SH
   cat > "$lab/tools/codex" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$FM_TEST_TREEHOUSE_DIR" > "$FM_TEST_CLEANUP_LAB/scratch"
+printf 'version diagnostic for %s on %s at %s/work\n' "$USER" "$HOSTNAME" "$FM_TEST_CLEANUP_LAB/home" >&2
 printf '%s\n' 'codex fixture'
 SH
   printf '#!/usr/bin/env bash\nif [ "$#" -eq 1 ] && [ "$1" = -un ]; then\n  echo fixture-user\n  exit 0\nfi\nexec %q "$@"\n' \
@@ -157,6 +158,10 @@ SH
     bash "$repo/tests/fm-codex-signin-live-e2e.test.sh" 2>&1) && rc=0 || rc=$?
   expect_code 1 "$rc" "unknown Codex endpoint must fail"
   assert_contains "$output" 'endpoint identity is unknown; private endpoint retained' "cleanup reached the endpoint refusal"
+  assert_contains "$output" 'version diagnostic for <user> on <host> at <home>/work' "Codex version diagnostics are redacted"
+  case "$output" in
+    *"$lab/home"*|*fixture-user*|*fixture-host*) fail "Codex reported raw identity in diagnostics" ;;
+  esac
   [ "$(cat "$lab/classified-frames" 2>/dev/null)" = chooser ] \
     || fail "the Codex matcher must receive the chooser frame"
   [ "$(cat "$lab/chooser.txt" 2>/dev/null)" = 'chooser <home>/project' ] \

@@ -2,19 +2,19 @@
 # Shared redaction for terminal captures that Firstmate writes as evidence.
 # Usage: . bin/fm-evidence-redact-lib.sh; <capture> | fm_evidence_redact
 #
-# ONE OWNER for what an evidence capture may not carry. A live guard's pane
-# dump, a lab transcript, or a test artifact written for evidence is routinely
-# collected by an outside validation tool and can end up public, so every such
-# writer pipes its bytes through fm_evidence_redact before writing them.
-# Output that only feeds a check (a classifier read, a grep for a marker) is
-# not evidence and stays raw.
+# Evidence writers must filter captured text before writing it because a
+# validation tool can publish pane dumps, transcripts, and test artifacts.
+# The filter only sees streams routed through it. Classifier reads and other
+# private assertion inputs can use the original bytes.
+# tests/fm-evidence-redact.test.sh exercises both the filter and the composer
+# guard's failure-path pane dump, including a home path split by tmux wrapping.
 #
 # Replaced, case-insensitively and longest value first:
 #   <home>  the real home directory from the account database, the current
 #           $HOME, and the physical (symlink-resolved) form of each
 #   <host>  the node name and its short form, plus $HOSTNAME
 #   <user>  the account name, plus $USER and $LOGNAME
-# A home path is replaced wherever it appears.
+# A literal home path matches anywhere on a line.
 # A user or host name is replaced only as a whole word, never inside a longer
 # alphanumeric run, so a short name does not shred ordinary words; capture
 # evidence without terminal styling (tmux capture-pane without -e), because an
@@ -22,9 +22,8 @@
 # Empty values and a home of "/" are never patterns.
 # Each line is read once, so a placeholder is never redacted a second time.
 # Herdr and other captures without soft-wrap information can leave wrapped identifiers visible.
-# The runner streams test output as emitted, including unfiltered output from tests with TMPDIR inside the home directory.
-# Repository-relative paths are shown as-is.
-# The filter always ends its output with a newline.
+# See bin/fm-test-run.sh --help for runner output and timing metadata.
+# Each output line ends with a newline.
 
 # fm_evidence_redact_table: print "<placeholder>\t<value>" pattern rows,
 # longest value first, one row per distinct case-insensitive value.
