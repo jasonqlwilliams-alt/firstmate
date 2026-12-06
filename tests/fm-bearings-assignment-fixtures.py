@@ -430,6 +430,12 @@ class PublisherTests(unittest.TestCase):
         for draft in (original, replacement):
             del draft["preview"]
         self.assertEqual(original, replacement)
+        replacement_binding = host.install_binding("replacement-surface")
+        host.enablement_file.unlink()
+        with self.assertRaisesRegex(Unavailable, "different surface"):
+            host.publisher.preview("replacement-surface", host.origin, SOURCE, 1, 1, inbox=str(host.capture_inbox))
+        replacement_binding.unlink()
+        host.install_binding(SURFACE)
         with self.assertRaises(Unavailable):
             host.publish(old)
         with self.assertRaises(Unavailable):
@@ -844,31 +850,52 @@ class PublisherTests(unittest.TestCase):
                 "inbox": str(host.capture_inbox), "digest": host.capture_digest}
 
     def test_replacement_surface_cannot_acknowledge_another_surfaces_capture(self):
-        host = self.host
-        current = host.use_durable_captures()
-        result = current / f"{SOURCE}.1.result"
-        result.write_text(MIXED_CAPTURE)
-        result.with_suffix(".adapter").write_bytes(ASSIGNMENT_ADAPTER)
-        host.capture_digest = hashlib.sha256(ASSIGNMENT_ADAPTER + b"\0" + result.read_bytes()).hexdigest()
-        marker = current / f"{SOURCE}.1.handled"
-        request = host.preview()["request"]
-        self.assertEqual(host.decision(request, "decline")["outcome"], "declined")
-        host.enablement_file.unlink()
-        host.install_binding("replacement-surface")
-        settling, replacement = self.endpoints(SURFACE, "replacement-surface")
-        refusals = (("handled", "lacks protected outcomes from this surface"), ("is-handled", "pending"))
-        for operation, message in refusals:
-            with self.assertRaisesRegex(Unavailable, message):
-                replacement.dispatch(self.handled_request(operation))
-        self.assertFalse(marker.exists())
-        host.available = False
-        self.assertEqual(settling.dispatch(self.handled_request()),
-                         {"marker": "handled", "message": "Board feedback acknowledged"})
-        self.assertEqual(marker.read_text().strip(), host.capture_digest)
-        self.assertEqual(settling.dispatch(self.handled_request("is-handled")), {"marker": "already-handled"})
-        for operation, message in refusals:
-            with self.assertRaisesRegex(Unavailable, message):
-                replacement.dispatch(self.handled_request(operation))
+        root = self.host.directory
+        for outcome in ("declined", "stale"):
+            with self.subTest(outcome=outcome):
+                self.host = host = FixtureHost(root / outcome)
+                current = host.use_durable_captures()
+                result = current / f"{SOURCE}.1.result"
+                result.write_text(MIXED_CAPTURE)
+                result.with_suffix(".adapter").write_bytes(ASSIGNMENT_ADAPTER)
+                host.capture_digest = hashlib.sha256(ASSIGNMENT_ADAPTER + b"\0" + result.read_bytes()).hexdigest()
+                marker = current / f"{SOURCE}.1.handled"
+                request = host.preview()["request"]
+                if outcome == "declined":
+                    self.assertEqual(host.decision(request, "decline")["outcome"], outcome)
+                else:
+                    host.decision(request)
+                    host.mutate("start", "deploy")
+                    self.assertEqual(host.publish(request)["outcome"], outcome)
+
+                host.enablement_file.unlink()
+                host.install_binding("replacement-surface")
+                settling, replacement = self.endpoints(SURFACE, "replacement-surface")
+                preview = {"operation": "preview", "origin": host.origin, "source": SOURCE,
+                           "sequence": 1, "inbox": str(current), "position": 1}
+                handled = self.handled_request()
+                status = self.handled_request("is-handled")
+                refusals = ((preview, "request belongs to a different surface or originating home"),
+                            (handled, "assignment capture still lacks protected outcomes from this surface"),
+                            (status, "protected acknowledgement is pending"))
+                for operation, message in refusals:
+                    with self.assertRaises(Unavailable) as error:
+                        replacement.dispatch(operation)
+                    self.assertEqual(str(error.exception), message)
+                self.assertFalse(marker.exists())
+                self.assertEqual(host.publish(request)["outcome"], outcome)
+                host.available = False
+                self.assertEqual(settling.dispatch(handled),
+                                 {"marker": "handled", "message": "Board feedback acknowledged"})
+                self.assertEqual(marker.read_text().strip(), host.capture_digest)
+                self.assertEqual(settling.dispatch(status), {"marker": "already-handled"})
+                for operation, message in refusals:
+                    with self.assertRaises(Unavailable) as error:
+                        replacement.dispatch(operation)
+                    self.assertEqual(str(error.exception), message)
+                host.install_binding(SURFACE)
+                with self.assertRaisesRegex(Unavailable, "capture is already acknowledged"):
+                    settling.dispatch(preview)
 
     def test_capture_settled_through_two_surfaces_stays_pending(self):
         host = self.host
@@ -888,6 +915,8 @@ class PublisherTests(unittest.TestCase):
     def test_acknowledgement_recorded_without_a_surface_stays_pending(self):
         host = self.host
         host.decision(host.preview()["request"], "decline")
+        legacy_marker = f"{host.capture_digest}\n"
+        host.marker.write_text(legacy_marker)
         key = digest(Publisher.capture_key(host.capture(host.origin, SOURCE, 1)))
         with closing(sqlite3.connect(host.publisher.ledger)) as ledger:
             ledger.executescript(
@@ -899,9 +928,11 @@ class PublisherTests(unittest.TestCase):
         for operation, message in (("is-handled", "pending"), ("handled", "not bound to this surface")):
             with self.assertRaisesRegex(Unavailable, message):
                 endpoint.dispatch(self.handled_request(operation))
-        self.assertFalse(host.marker.exists())
-        with self.assertRaisesRegex(Unavailable, "already acknowledged"):
-            host.preview()
+        host.install_binding("replacement-surface")
+        for surface in (SURFACE, "replacement-surface"):
+            with self.assertRaisesRegex(Unavailable, "different surface"):
+                host.publisher.preview(surface, host.origin, SOURCE, 1, 1, inbox=str(host.capture_inbox))
+        self.assertEqual(host.marker.read_text(), legacy_marker)
 
     def test_durable_capture_preserves_unicode_owner_in_json_lines(self):
         host = self.host
@@ -1119,7 +1150,9 @@ def cli(*args):
     return subprocess.run([sys.executable, "-B", "assignment-client.py", *args],
                           env={**os.environ, "FM_HOME": origin}, capture_output=True, text=True)
 if mode == "wrong-supervisor":
-    reply = call("publish", request=request)
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+        client.connect("supervisor.sock")
+        reply = json.loads(client.makefile().readline())
     assert not reply["ok"] and reply["error"] == "the supervisor connection has the wrong principal", reply
     sys.exit(0)
 assert os.geteuid() == 1

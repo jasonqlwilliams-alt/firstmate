@@ -522,7 +522,9 @@ Delivery outcomes that cannot be established after a possible installation remai
 The publisher accepts an explicit acknowledgement of a complete assignment capture once every request has a publication receipt, an explicit decline, or a verified stale or ineligible outcome.
 It can acknowledge a settled capture while the backlog owner is offline, provided it can verify the exact capture and commit the handled marker.
 Only the chat surface whose authenticated identity settled every request can acknowledge the capture or read its acknowledged status, and the stored acknowledgement records that surface.
-A replacement surface gains no authority over another surface's capture, so a capture settled through more than one surface, or acknowledged before the stored acknowledgement recorded its surface, stays pending for explicit supervisor resolution.
+A capture settled through more than one surface stays pending for explicit supervisor resolution.
+If the stored acknowledgement predates surface binding, the protected status check reports it as pending and explicit supervisor resolution is required.
+The publisher preserves its existing handled marker.
 The chat host reports **Board feedback acknowledged** after the protected acknowledgement succeeds.
 The runner applies the capture classifier to explicit acknowledgement, automatic marker writes, and historical marker checks.
 Ordinary acknowledgement accepts complete prompt blocks with zero assignments, including supported footerless captures, and supported empty-close and poll-error envelopes.
