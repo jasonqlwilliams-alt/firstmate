@@ -785,6 +785,10 @@ stale_window_is_busy() {  # <window> <state> <task>
   [ "${verdict%% *}" = busy ]
 }
 
+escalate_private_file() {  # <path>
+  (umask 077; : >> "$1") && chmod 600 "$1"
+}
+
 escalate_install_prepared() {  # <state>
   local state=$1 buf="$1/.subsuper-escalations" prepared="$1/.subsuper-escalations.prepared"
   local staged="$buf.staged" held=0
@@ -805,7 +809,7 @@ escalate_install_prepared() {  # <state>
   else
     rm -f "${buf}.since" || return 1
   fi
-  if ! mv -f "$prepared" "$buf"; then
+  if ! chmod 600 "$prepared" || ! mv -f "$prepared" "$buf"; then
     log "escalation buffer replacement failed; delivery remains blocked until the prepared remainder is installed"
     return 1
   fi
@@ -821,12 +825,14 @@ escalate_add() {  # <state> <distilled-item> [wake-sequence]
     if [ -s "$buf" ] && grep -Fxq -e "$prefix$item" -e "$FM_AFK_HELD_PREFIX$prefix$item" "$buf"; then return 0; fi
   fi
   [ -s "$buf" ] || _now > "${buf}.since"
+  escalate_private_file "$buf" || return 1
   printf '%s%s\n' "$prefix" "$item" >> "$buf"
 }
 
 escalate_record_unconfirmed() {  # <state> <typed-digest> <buffered-items>
   local marker="$1/.subsuper-escalations.unconfirmed"
-  { printf '%s\n' "$2"; printf '%s\n' "$3"; } > "$marker.$$" \
+  escalate_private_file "$marker.$$" \
+    && printf '%s\n' "$2" "$3" > "$marker.$$" \
     && mv -f "$marker.$$" "$marker" && return 0
   rm -f "$marker.$$"
   return 1
@@ -862,7 +868,7 @@ escalate_flush() {  # <state>
   [ ! -e "$marker" ] || had_marker=1
   if [ -s "$marker" ]; then
     IFS= read -r prev < "$marker" || return 1
-    if ! escalate_stage_unconfirmed "$marker" "$buf" > "$staged"; then
+    if ! escalate_private_file "$staged" || ! escalate_stage_unconfirmed "$marker" "$buf" > "$staged"; then
       rm -f "$staged"
       return 1
     fi
@@ -881,7 +887,8 @@ escalate_flush() {  # <state>
     if fm_operational_input_body "$prev" previous_body; then
       case "$previous_body" in
         "$FM_AFK_UNCONFIRMED_REPEAT_HEADER "*)
-          escalate_stage_unconfirmed "$marker" "$buf" "$FM_AFK_HELD_PREFIX" > "$staged" \
+          escalate_private_file "$staged" \
+            && escalate_stage_unconfirmed "$marker" "$buf" "$FM_AFK_HELD_PREFIX" > "$staged" \
             && mv -f "$staged" "$buf" && rm -f "$marker" || return 1
           had_marker=0
           ;;
@@ -892,7 +899,7 @@ escalate_flush() {  # <state>
   fi
   queue="${FM_WAKE_QUEUE:-$state/.wake-queue}"
   [ -e "$queue" ] || queue=/dev/null
-  : > "$staged" || return 1
+  escalate_private_file "$staged" && : > "$staged" || return 1
   if ! items=$(awk -F '\t' -v retained="$staged" -v held="$FM_AFK_HELD_PREFIX" '
     FILENAME == ARGV[2] {
       if (FNR > 1) { retry[$0]++; remaining++ }
@@ -934,7 +941,7 @@ escalate_flush() {  # <state>
       rm -f "$staged"
       if [ "$had_marker" -eq 0 ] \
         && { [ -z "$inject_typed_text" ] || ! escalate_record_unconfirmed "$state" "$inject_typed_text" "$items"; }; then
-        : > "$marker" 2>/dev/null || true
+        { escalate_private_file "$marker" && : > "$marker"; } 2>/dev/null || true
         log "could not record the unconfirmed digest; it stays buffered for re-delivery under the may-repeat header"
       fi ;;
     *) rm -f "$staged" ;;

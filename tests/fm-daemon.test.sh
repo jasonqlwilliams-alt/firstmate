@@ -526,6 +526,44 @@ test_unconfirmed_retry_excludes_new_wake() (
   pass 'a wake added before an older retry keeps its own retry allowance'
 )
 
+test_away_delivery_artifacts_are_private() (
+  local dir state buffer rc=0
+  umask 022
+  dir=$(make_supercase private-delivery)
+  state="$dir/state"
+  buffer="$state/.subsuper-escalations"
+  FM_WAKE_QUEUE="$state/.wake-queue"
+
+  assert_private() {
+    local path=$1 mode
+    mode=$(stat -c %a "$path" 2>/dev/null || stat -f %Lp "$path") || fail "could not stat ${path##*/}"
+    [ "$mode" = 600 ] || fail "${path##*/} has mode $mode, expected 600"
+  }
+  inject_msg() {
+    assert_private "$buffer.staged"
+    [ "${3:-}" != enter-only ] || return 0
+    inject_typed_text=$1
+    return 2
+  }
+  mv() {
+    case "$3" in
+      "$buffer.unconfirmed"|"$buffer.prepared") assert_private "$2" ;;
+    esac
+    command mv "$@"
+  }
+
+  (umask 077; printf '%s\n' 'private wake awaiting submission' > "$buffer") || fail 'could not seed the private buffer'
+  printf '1\t2\tcheck\twaiting\tcheck: private wake awaiting ack\n' > "$FM_WAKE_QUEUE"
+  escalate_add "$state" 'private wake awaiting ack' 2 || fail 'could not add the unacknowledged wake'
+  escalate_flush "$state" || rc=$?
+  expect_code 2 "$rc" 'the first delivery is uncertain'
+  assert_private "$buffer.unconfirmed"
+  escalate_flush "$state" || fail 'the Enter-only retry did not confirm delivery'
+  assert_private "$buffer"
+  [ "$(cat "$buffer")" = $'@wake:2\tprivate wake awaiting ack' ] || fail 'confirmed delivery did not retain the unacknowledged wake'
+  pass 'away delivery keeps the uncertainty record and remainder at mode 0600'
+)
+
 test_failed_buffer_replace_cannot_replay_a_digest() (
   local dir state buffer backlog submit_rc
   # shellcheck disable=SC2043 # Only a confirmed submit installs the remainder; an unconfirmed batch stays buffered.
@@ -4597,6 +4635,7 @@ test_durable_wake_failure_retains_entire_batch
 test_ack_failure_does_not_replay_or_block_escalations || exit 1
 test_interrupted_flush_preserves_the_original_digest || exit 1
 test_unconfirmed_retry_excludes_new_wake || exit 1
+test_away_delivery_artifacts_are_private || exit 1
 test_failed_buffer_replace_cannot_replay_a_digest || exit 1
 test_missing_status_stale_is_acknowledged_without_diagnostic
 test_transient_unreadable_signal_recovers_without_advancing
