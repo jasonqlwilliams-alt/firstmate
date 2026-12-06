@@ -532,6 +532,9 @@ The runner applies the capture classifier to explicit acknowledgement, automatic
 Ordinary acknowledgement accepts complete prompt blocks with zero assignments, including supported footerless captures, and supported empty-close and poll-error envelopes.
 Captures whose content cannot establish the assignment classification stay pending for explicit supervisor resolution, including captures with historical capability stamps or handled markers.
 Resolve the handled-marker upgrade path before enabling any surface, because an unreadable legacy handled marker can leave a settled capture pending when the protected publisher runs under a separate Unix UID.
+Resolve re-announcement after chat surface replacement before enabling any surface.
+The protected status check refuses the replacement surface access to the previous surface's acknowledgement, so the runner can re-announce an already acknowledged capture to the replacement surface.
+The capture stays pending for explicit supervisor resolution.
 A legacy Lavish Send & End message with unescaped double quotes in the unquoted `prompt` field of a `uid,prompt,selector,tag,text` row stays pending until the supervisor resolves it manually.
 Explicit `fm-procevent.sh handled` can decode ordinary Lavish feedback twice because the durable marker write verifies the capture again under the source lock.
 History discovery and pending-workset recovery batch their Lavish marker checks.
