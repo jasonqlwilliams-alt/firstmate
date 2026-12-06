@@ -32,9 +32,15 @@ esac
 
 test_fixture_values_are_redacted() (
   unset HOSTNAME
-  id() { printf '%s\n' 'fixtureowner@corp.example'; }
+  id() {
+    case "$1" in
+      -un) printf '%s\n' 'fixtureowner@corp.example' ;;
+      -u) printf '%s\n' 1001 ;;
+      *) return 1 ;;
+    esac
+  }
   getent() {
-    [ "$*" = 'passwd fixtureowner@corp.example' ] || return 2
+    [ "$*" = 'passwd 1001' ] || return 2
     printf '%s\n' 'fixtureowner@corp.example:x:1001:1001::/srv/homes/fixtureowner:/bin/bash'
   }
   uname() { printf '%s\n' localhost; }
@@ -44,6 +50,30 @@ test_fixture_values_are_redacted() (
   [ "$out" = $'<home>/projects/x <home>/work\n<user>@<host> (<host>)' ] \
     || fail "directory account home, fixture home, user, and host must become fixed placeholders"
   pass "fm_evidence_redact: directory account and fixture identifiers become fixed placeholders"
+)
+
+test_numeric_login_redacts_effective_user_home() (
+  id() {
+    case "$1" in
+      -un) printf '%s\n' 9001 ;;
+      -u) printf '%s\n' 10042 ;;
+      *) return 1 ;;
+    esac
+  }
+  getent() {
+    case "$*" in
+      'passwd 9001') printf '%s\n' 'other:x:9001:9001::/other-home:/bin/bash' ;;
+      'passwd 10042') printf '%s\n' '9001:x:10042:10042::/actual-home:/bin/bash' ;;
+      *) return 2 ;;
+    esac
+  }
+  uname() { printf '%s\n' fixturemachine; }
+  out=$(printf '%s\n' '/actual-home/work /fixture-home/work /other-home/work' \
+    | HOME=/fixture-home USER=9001 LOGNAME=9001 HOSTNAME=fixturemachine fm_evidence_redact) \
+    || fail "redaction failed for a numeric login"
+  [ "$out" = '<home>/work <home>/work /other-home/work' ] \
+    || fail "a numeric login must redact its own home and preserve the unrelated path"
+  pass "fm_evidence_redact: a numeric login redacts the effective user's home"
 )
 
 assert_lacks_word() {
@@ -65,7 +95,13 @@ test_account_home_survives_a_fixture_home() {
 }
 
 test_ordinary_text_is_untouched() (
-  id() { printf '%s\n' fixtureowner; }
+  id() {
+    case "$1" in
+      -un) printf '%s\n' fixtureowner ;;
+      -u) printf '%s\n' 1001 ;;
+      *) return 1 ;;
+    esac
+  }
   getent() { printf '%s\n' 'fixtureowner:x:1001:1001::/firstmate-redaction-fixture:/bin/bash'; }
   uname() { printf '%s\n' fixturemachine; }
   line=$'ok - plain line /usr/bin fixtureownerx9 x9fixturemachine 0123 <tab>\t end'
@@ -210,6 +246,7 @@ TAIL
 }
 
 test_fixture_values_are_redacted || exit 1
+test_numeric_login_redacts_effective_user_home || exit 1
 test_account_home_survives_a_fixture_home
 test_ordinary_text_is_untouched || exit 1
 test_no_home_pattern_blocks_output || exit 1

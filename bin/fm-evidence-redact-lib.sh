@@ -29,12 +29,13 @@
 # longest value first, one row per distinct case-insensitive value.
 fm_evidence_redact_table() (
   set -o pipefail
-  local user host env_host home real_home candidate phys
+  local user uid host env_host home real_home candidate phys
   local -a rows=()
   user=$(id -un 2>/dev/null) || return 1
   [ -n "$user" ] || return 1
   if command -v getent >/dev/null 2>&1; then
-    real_home=$(getent passwd "$user" 2>/dev/null | cut -s -d : -f 6) || return 1
+    uid=$(id -u 2>/dev/null) || return 1
+    real_home=$(getent passwd "$uid" 2>/dev/null | cut -s -d : -f 6) || return 1
   elif command -v dscl >/dev/null 2>&1; then
     real_home=$(dscl /Search -read "/Users/$user" NFSHomeDirectory 2>/dev/null \
       | sed -n 's/^NFSHomeDirectory: //p') || return 1
