@@ -955,6 +955,8 @@ SH
   fixture_env=(env "PATH=$fakebin:$PATH" "HOME=$tmp" USER=scripts LOGNAME=afk HOSTNAME=fixture-host)
   inside="$repo/tests/fm-brief.test.sh"
   mkdir "$tmp/private-target" && ln -s private-target "$tmp/alias" || fail "could not create the external path alias"
+  ln -s ../private-target "$repo/fixture-user" && ln -s ../private-target/timing.json "$repo/fixture-host.json" \
+    || fail "could not create the repository aliases to external evidence"
   outside="$tmp/alias/outside.test.sh"
   cat >"$outside" <<'SH'
 #!/usr/bin/env bash
@@ -981,7 +983,8 @@ SH
   if grep '^FM_TEST_' "$tmp/out" | grep -Fq -- "$tmp" || grep -Fq -- "$tmp" "$tmp/err"; then
     fail "the runner display exposed an absolute fixture path"
   fi
-  "${fixture_env[@]}" "$repo/bin/fm-test-run.sh" --aggregate-json "$tmp/aggregate.json" "$tmp/alias/timing.json" \
+  "${fixture_env[@]}" "$repo/bin/fm-test-run.sh" --aggregate-json "$tmp/aggregate.json" \
+    "$tmp/alias/timing.json" "$repo/fixture-user/timing.json" "$repo/fixture-host.json" \
     >"$tmp/aggregate.out" 2>"$tmp/aggregate.err" || fail "runner could not aggregate its timing artifact"
   python3 - "$tmp/private-target/timing.json" "$tmp/aggregate.json" <<'PYJSON' \
     || fail "timing artifacts must publish redacted display metadata"
@@ -997,7 +1000,9 @@ paths = ["tests/fm-brief.test.sh", "<home>/alias/outside.test.sh"]
 assert timing["selection"] == selection
 assert [entry["path"] for entry in timing["scripts"]] == paths
 assert timing["scripts"][1]["gate_skip_reason"] == "display fixture at <home>/fixture-tool"
-assert aggregate["lanes"][0]["path"] == "<home>/alias/timing.json"
+assert [lane["path"] for lane in aggregate["lanes"]] == [
+    "<home>/alias/timing.json", "<home>/repo/<user>/timing.json", "<home>/repo/<host>.json"
+]
 assert aggregate["lanes"][0]["selection"] == selection
 assert {entry["path"] for entry in aggregate["scripts"]} == set(paths)
 assert all(entry["lane_selection"] == selection for entry in aggregate["scripts"])

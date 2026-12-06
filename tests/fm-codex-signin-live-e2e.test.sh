@@ -168,14 +168,18 @@ while [ "$i" -lt 100 ]; do
   fm_composer_codex_signin_screen "$screen" && break
   sleep 0.2; i=$((i+1))
 done
+NATIVE_PID=$(fm_backend_codex_agent_pid tmux "$TARGET") || NATIVE_PID=''
+if [ -n "$NATIVE_PID" ]; then
+  NATIVE_IDENTITY=$(LC_ALL=C ps -p "$NATIVE_PID" -o lstart= -o comm=) || NATIVE_IDENTITY=''
+fi
 if [ -n "${FM_CODEX_SIGNIN_CAPTURE:-}" ]; then
   evidence=$("$TMUX_BIN" -S "$SOCKET" save-buffer -b signin-evidence - \; delete-buffer -b signin-evidence \
     2> >(fm_evidence_redact >&2)) || fail "$VERSION: private capture read failed"
   printf '%s\n' "$evidence" | fm_evidence_redact 2> >(fm_evidence_redact >&2) > "$FM_CODEX_SIGNIN_CAPTURE" \
     || fail "$VERSION: private capture write failed"
 fi
-NATIVE_PID=$(fm_backend_codex_agent_pid tmux "$TARGET") || fail "$VERSION: exact native PID could not be verified"
-NATIVE_IDENTITY=$(LC_ALL=C ps -p "$NATIVE_PID" -o lstart= -o comm=) || fail "$VERSION: native birth identity unavailable"
+[ -n "$NATIVE_PID" ] || fail "$VERSION: exact native PID could not be verified"
+[ -n "$NATIVE_IDENTITY" ] || fail "$VERSION: native birth identity unavailable"
 fm_composer_codex_signin_screen "$screen" \
   || fail "$VERSION: first screen is not a recognized sign-in chooser; no input sent"
 FM_CONTROL_POLL=0.1 FM_CONTROL_EXIT_WAIT=5 "$ROOT/bin/fm-control.sh" signin-live exit \

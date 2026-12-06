@@ -160,6 +160,7 @@ RUN_STARTED_MS=$(now_ms)
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT" || exit 1
+ROOT_PHYSICAL=$(pwd -P)
 
 # shellcheck source=bin/fm-evidence-redact-lib.sh
 . "$ROOT/bin/fm-evidence-redact-lib.sh" || exit 1
@@ -241,14 +242,27 @@ redact_skip_reason() {
 }
 
 display_path() {
-  local path=$1
+  local path=$1 relative physical directory
   case "/$path/" in
     */../*) redact_evidence_text "$path"; return ;;
   esac
   case "$path" in
-    "$ROOT/"*) printf '%s\n' "${path#"$ROOT/"}" ;;
-    /*) redact_evidence_text "$path" ;;
-    *) printf '%s\n' "$path" ;;
+    "$ROOT/"*) relative=${path#"$ROOT/"} ;;
+    /*) redact_evidence_text "$path"; return ;;
+    *) relative=$path ;;
+  esac
+  if [ -L "$path" ]; then
+    physical=$(realpath -- "$path" 2>/dev/null) || physical=
+  else
+    case "$path" in
+      */) directory=$path ;;
+      *) directory=$(dirname -- "$path") ;;
+    esac
+    physical=$(CDPATH= cd -P -- "$directory" 2>/dev/null && pwd -P) || physical=
+  fi
+  case "$physical" in
+    "$ROOT_PHYSICAL"|"$ROOT_PHYSICAL/"*) printf '%s\n' "$relative" ;;
+    *) redact_evidence_text "$path" ;;
   esac
 }
 

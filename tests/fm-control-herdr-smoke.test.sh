@@ -31,7 +31,7 @@ fail() {
     printf '# evidence: failed real Herdr pane\n' >&2
     {
       fm_backend_herdr_capture "$SESSION:$PANE_ID" 60 || true
-      printf 'pane process state: %s\n' "$(fm_backend_herdr_pane_process_state "$SESSION" "$PANE_ID")"
+      herdr pane process-info --pane "$PANE_ID" --session "$SESSION" || true
     } 2>&1 | fm_evidence_redact >&2
   fi
   cleanup_all
@@ -318,7 +318,7 @@ AGENT_PID=$(herdr pane process-info --pane "$PANE_ID" --session "$SESSION" 2>/de
 [ -n "$AGENT_PID" ] || fail "could not read the agent-named process pid from pane process-info"
 kill "$AGENT_PID" 2>/dev/null || fail "could not stop the agent-named process"
 wait_process_state shell 50 \
-  || version_fail "after the agent process exited the pane reads '$(fm_backend_herdr_pane_process_state "$SESSION" "$PANE_ID")' rather than 'shell' through pane process-info"
+  || version_fail "after the agent process exited the pane reads '$(fm_backend_herdr_pane_process_state "$SESSION" "$PANE_ID")' rather than 'shell' through pane process-info. Raw process-info: $(herdr pane process-info --pane "$PANE_ID" --session "$SESSION" 2>&1 | tr -d '\n')"
 
 # The sleep stand-in never reads the Escape sent by the interrupt test. Clear
 # that fixture-only input after proving the process is gone, so it cannot
@@ -473,6 +473,8 @@ if [ "${FM_TEST_EVIDENCE:-0}" = 1 ]; then
     printf 'old pane: %s; new pane: %s; launcher workspace: %s\n' "$PANE_ID" "$NEW_PANE_ID" "$SUP_WS"
     printf 'saved task endpoint and copy:\n'
     sed -n '/^window=/p; /^worktree=/p; /^herdr_workspace_id=/p; /^herdr_tab_id=/p; /^herdr_pane_id=/p' "$HOME_DIR/state/hsmoke.meta"
+    printf 'Herdr pane record:\n'
+    herdr pane get "$NEW_PANE_ID" --session "$SESSION"
     printf '# evidence end\n'
   } 2>&1 | fm_evidence_redact || fail "could not write requested evidence"
 fi
