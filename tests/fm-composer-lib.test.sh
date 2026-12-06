@@ -1002,6 +1002,42 @@ test_claude_frame_preserves_zero_width_joiner() {
   pass 'Claude composer proof requires the original zero-width joiner'
 }
 
+# A narrow boxed composer wraps an away digest across rows. The read drops the
+# invisible leading separator and the spaces at each row's edges, so only the
+# leading separator and whitespace runs at row boundaries are exempt.
+boxed_wrapped_screen() {  # <buffer> <width>
+  local buf=$1 width=$2 offset=0 prompt='❯ ' chunk visible border out
+  printf -v border '%*s' "$((width + 4))" ''
+  border=${border// /─}
+  out="╭$border╮"
+  while :; do
+    chunk=${buf:offset:width}
+    visible=${chunk//"$FM_OPERATIONAL_MARK"/}
+    printf -v out '%s\n│ %s%s%*s │' "$out" "$prompt" "$visible" "$((width - ${#visible}))" ''
+    offset=$((offset + width))
+    [ "$offset" -lt "${#buf}" ] || break
+    prompt='  '
+  done
+  printf '%s\n╰%s╯' "$out" "$border"
+}
+
+test_boxed_wrapped_away_digest_is_proven() {
+  local caps=$'styled=1\ncursor=0\nidentity=1\nrows=20' typed screen
+  typed="${FM_OPERATIONAL_MARK}FIRSTMATE_OP: v1 away-supervisor:   Supervisor escalate (1 event(s)):  fake-c1.status: done: PR https://example.test/pr/100"
+  screen=$(boxed_wrapped_screen "$typed" 34)
+  [ "$(printf '%s\n' "$screen" | wc -l)" -gt 3 ] || fail 'the digest fixture must wrap across rows'
+  fm_composer_holds_text "$caps" "$screen" "$typed" \
+    || fail 'a wrapped boxed composer holding exactly the away digest should prove it'
+  fm_composer_holds_text "$caps" "$screen" "${typed/escalate/escalated}" \
+    && fail 'a boxed composer holding other digest text must not prove it'
+  fm_composer_holds_text "$caps" "$screen" "${typed/'(1 event'/'(1  event'}" \
+    && fail 'an interior space change must not prove the digest'
+  screen=$(boxed_wrapped_screen "${typed#"$FM_OPERATIONAL_MARK"}" 34)
+  fm_composer_holds_text "$caps" "$screen" "${FM_OPERATIONAL_MARK}FIRSTMATE_OP: v1 watcher: x" \
+    && fail 'the separator exemption must not apply to another envelope'
+  pass 'fm_composer_holds_text: a wrapped boxed away digest is proven, other text is not'
+}
+
 # The update-picker recognizer on cursorless captures: picker rows with nothing
 # proven below are the live picker, while a proven-empty composer or exactly the
 # caller's typed text below them makes the rows retained history.
@@ -1027,4 +1063,5 @@ test_update_picker_scan_cursorless() {
 test_holds_text_survives_wrapping
 test_only_away_envelope_allows_a_leading_separator_exception
 test_claude_frame_preserves_zero_width_joiner
+test_boxed_wrapped_away_digest_is_proven
 test_update_picker_scan_cursorless

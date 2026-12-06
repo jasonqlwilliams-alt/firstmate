@@ -155,6 +155,7 @@ case "${1:-}" in
     fi
     exit 0 ;;
   display-message)
+    if fm_fake_tmux_submit_format "${*: -1}"; then exit 0; fi
     for a in "$@"; do
       case "$a" in
         *cursor_y*)
@@ -264,6 +265,17 @@ esac
 exit 0
 SH
   chmod +x "$fb/tmux"
+  # The pane's foreground group, as `ps -t <pane_tty>` reports it on real
+  # tmux: one leader running the recorded command.
+  cat > "$fb/ps" <<'SH'
+#!/usr/bin/env bash
+if [ "${1:-} ${2:-}" = "-t fm-test-tty" ]; then
+  printf '1 1 1 %s\n' "$(cat "$FM_FAKE_DIR/command")"
+  exit 0
+fi
+exec /bin/ps "$@"
+SH
+  chmod +x "$fb/ps"
   cat > "$fb/npm" <<'SH'
 #!/usr/bin/env bash
 printf 'mock-updater %s\n' "$*" >> "$FM_FAKE_DIR/updater"

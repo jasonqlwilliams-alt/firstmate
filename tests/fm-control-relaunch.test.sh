@@ -70,10 +70,10 @@ case "${1:-}" in
       printf '%s\n' "$payload" >> "$D/literal"
       case "$payload" in
         /exit|/quit)
-          # Claude shows the typed command and stops only on its Enter. The
-          # transport-failure case keeps stopping the agent during the failed
-          # exit-command send itself.
-          if [ "$(cat "$D/command")" = claude ] && [ -z "${FM_FAKE_EXIT_TRANSPORT_FAIL_AFTER_STOP:-}" ]; then
+          # A typed command stops the agent only on its Enter, as on a real
+          # terminal. The transport-failure case keeps stopping the agent
+          # during the failed exit-command send itself.
+          if [ -z "${FM_FAKE_EXIT_TRANSPORT_FAIL_AFTER_STOP:-}" ]; then
             printf '%s' "$payload" > "$D/typed"
           else
             stop_agent
@@ -120,6 +120,10 @@ case "${1:-}" in
     fi
     exit 0 ;;
   display-message)
+    case "${*: -1}" in
+      '#{pane_id}:#{pid}:#{start_time}') printf '%%1:123:456\n'; exit 0 ;;
+      '#{pane_pid}') printf '%s\n' "${FM_FAKE_PANE_PID:-1}"; exit 0 ;;
+    esac
     for a in "$@"; do
       case "$a" in
         *cursor_y*) printf '1\n'; exit 0 ;;

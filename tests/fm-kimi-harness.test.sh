@@ -73,7 +73,9 @@ case "$*" in
 esac
 case "${1:-}" in
   -V) printf 'tmux 3.2\n'; exit 0 ;;
-  display-message) printf 'firstmate\n'; exit 0 ;;
+  display-message)
+    if fm_fake_tmux_submit_format "${*: -1}"; then exit 0; fi
+    printf 'firstmate\n'; exit 0 ;;
   list-windows)
     case "$*" in
       *window_id*)
@@ -147,6 +149,7 @@ esac
 exit 0
 SH
   chmod +x "$fakebin/tmux"
+  fm_fake_tmux_submit_ps "$fakebin"
   fm_fake_exit0 "$fakebin" treehouse gh-axi gh
   fm_fake_exit0 "$fakebin" kimi
   ln -s "$JQ_BIN" "$fakebin/jq"
