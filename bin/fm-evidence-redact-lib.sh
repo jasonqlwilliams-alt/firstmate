@@ -33,6 +33,17 @@ fm_evidence_redact_table() (
   local user host env_host home real_home candidate phys
   local -a rows=()
   user=$(id -un 2>/dev/null) || return 1
+  [ -n "$user" ] || return 1
+  if command -v getent >/dev/null 2>&1; then
+    real_home=$(getent passwd "$user" 2>/dev/null | cut -s -d : -f 6) || return 1
+  elif command -v dscl >/dev/null 2>&1; then
+    real_home=$(dscl /Search -read "/Users/$user" NFSHomeDirectory 2>/dev/null \
+      | sed -n 's/^NFSHomeDirectory: //p') || return 1
+  else
+    case "$user" in *[!A-Za-z0-9._-]*) return 1 ;; esac
+    real_home=$(bash -c "printf '%s\\n' ~$user" 2>/dev/null) || return 1
+  fi
+  case "$real_home" in /*) ;; *) return 1 ;; esac
   host=$(uname -n 2>/dev/null) || return 1
   env_host=${HOSTNAME:-}
   for candidate in "$user" "${USER:-}" "${LOGNAME:-}"; do
@@ -41,11 +52,6 @@ fm_evidence_redact_table() (
   for candidate in "$host" "${host%%.*}" "$env_host" "${env_host%%.*}"; do
     [ -n "$candidate" ] && rows+=("<host>"$'\t'"$candidate")
   done
-  real_home=
-  case "$user" in
-    '' | *[!A-Za-z0-9._-]*) ;;
-    *) eval "real_home=~$user" ;;
-  esac
   for home in "$real_home" "${HOME:-}"; do
     home=${home%/}
     case "$home" in '' | '~'*) continue ;; esac

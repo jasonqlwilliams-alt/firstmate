@@ -132,9 +132,14 @@ printf '%s\n' 'codex fixture'
 SH
   printf '#!/usr/bin/env bash\nif [ "$#" -eq 1 ] && [ "$1" = -un ]; then\n  echo fixture-user\n  exit 0\nfi\nexec %q "$@"\n' \
     "$(command -v id)" > "$lab/tools/id"
+  cat > "$lab/tools/getent" <<'SH'
+#!/usr/bin/env bash
+[ "$*" = 'passwd fixture-user' ] || exit 2
+printf 'fixture-user:x:1001:1001::%s:/bin/bash\n' "$HOME"
+SH
   printf '#!/usr/bin/env bash\nif [ "$#" -eq 1 ] && [ "$1" = -n ]; then\n  echo fixture-host\n  exit 0\nfi\nexec %q "$@"\n' \
     "$(command -v uname)" > "$lab/tools/uname"
-  chmod +x "$lab/tools/"{tmux,codex,id,uname}
+  chmod +x "$lab/tools/"{tmux,codex,getent,id,uname}
   output=$(env -u FM_TEST_TREEHOUSE_DIR HOME="$lab/home" TMPDIR="$lab" PATH="$lab/tools:$PATH" \
     USER=fixture-user LOGNAME=fixture-user HOSTNAME=fixture-host \
     FM_TEST_CLEANUP_LAB="$lab" FM_CODEX_SIGNIN_LIVE=1 FM_CODEX_SIGNIN_CAPTURE="$lab/chooser.txt" \

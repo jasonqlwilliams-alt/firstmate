@@ -234,6 +234,13 @@ redact_evidence_text() {
   printf '%s\n' "$1" | fm_evidence_redact || printf '<redacted>\n'
 }
 
+redact_skip_reason() {
+  case "$1" in
+    live:*) printf 'live:'; redact_evidence_text "${1#live:}" ;;
+    *) redact_evidence_text "$1" ;;
+  esac
+}
+
 display_path() {
   local path=$1 dir
   case "$path" in
@@ -2197,7 +2204,7 @@ if [ "${#EXCLUDE_FAMILIES[@]}" -gt 0 ]; then
   done
 fi
 if [ -n "$FAIL_ON_GATE_SKIP" ]; then
-  SELECTION_DESC="${SELECTION_DESC};fail-on-gate-skip=$(redact_evidence_text "$FAIL_ON_GATE_SKIP")"
+  SELECTION_DESC="${SELECTION_DESC};fail-on-gate-skip=$(redact_skip_reason "$FAIL_ON_GATE_SKIP")"
 fi
 if [ "$LIST_ONLY" -eq 1 ] || [ "$LIST_SCHEDULED" -eq 1 ]; then
   if [ "$LIST_SCHEDULED" -eq 1 ]; then
@@ -2421,7 +2428,7 @@ record_script_result() {
   display_script=$(display_path "$script")
 
   if [ -n "$FAIL_ON_GATE_SKIP" ] && detect_gate_skip_token "$out" "$FAIL_ON_GATE_SKIP"; then
-    log "required gate skip token seen in $display_script: skip: $(redact_evidence_text "$FAIL_ON_GATE_SKIP")"
+    log "required gate skip token seen in $display_script: skip: $(redact_skip_reason "$FAIL_ON_GATE_SKIP")"
     rc=1
   fi
 
@@ -2430,10 +2437,7 @@ record_script_result() {
   if [ "$rc" -eq 0 ] && detect_gate_skip "$out"; then
     gate_skip=true
     gate_reason=$(gate_skip_reason "$out")
-    case "$gate_reason" in
-      live:*) gate_reason="live:$(redact_evidence_text "${gate_reason#live:}")" ;;
-      *) gate_reason=$(redact_evidence_text "$gate_reason") ;;
-    esac
+    gate_reason=$(redact_skip_reason "$gate_reason")
     SKIPPED_GATE=$((SKIPPED_GATE + 1))
     # A capability skip is the runner's only record of what this host could not
     # exercise, so name it rather than leaving a silent green.

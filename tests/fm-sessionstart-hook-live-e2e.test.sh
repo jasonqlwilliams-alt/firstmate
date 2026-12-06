@@ -508,14 +508,14 @@ TS
     || fail "Pi $version: could not start the offline /new lab"
   i=0
   while [ "$i" -lt 200 ]; do
-    pane=$(capture "$session" -J)
+    pane=$(capture "$session")
     printf '%s\n' "$pane" | grep -Fq 'race-local-provider.ts' && \
       printf '%s\n' "$pane" | grep -Fq 'deterministic' && break
     sleep 0.05
     i=$((i + 1))
   done
   printf '%s\n' "$pane" | grep -Fq 'deterministic' \
-    || { printf '%s\n' "$pane" | fm_evidence_redact >&2; fail "Pi $version: offline local provider did not reach the ready composer"; }
+    || { capture "$session" -J | fm_evidence_redact >&2; fail "Pi $version: offline local provider did not reach the ready composer"; }
 
   tmux -L "$SOCKET" send-keys -t "$session" -l /new
   tmux -L "$SOCKET" send-keys -t "$session" Enter

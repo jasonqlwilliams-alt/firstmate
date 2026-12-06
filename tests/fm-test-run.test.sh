@@ -944,9 +944,14 @@ test_runner_display_paths_keep_execution_paths_private() {
   mkdir -p "$fakebin" || fail "could not create the display identity fixtures"
   printf '#!/usr/bin/env bash\nif [ "$#" -eq 1 ] && [ "$1" = -un ]; then\n  echo fixture-user\n  exit 0\nfi\nexec %q "$@"\n' \
     "$(command -v id)" >"$fakebin/id" || fail "could not write the account fixture"
+  cat >"$fakebin/getent" <<'SH'
+#!/usr/bin/env bash
+[ "$*" = 'passwd fixture-user' ] || exit 2
+printf 'fixture-user:x:1001:1001::%s:/bin/bash\n' "$HOME"
+SH
   printf '#!/usr/bin/env bash\nif [ "$#" -eq 1 ] && [ "$1" = -n ]; then\n  echo fixture-host\n  exit 0\nfi\nexec %q "$@"\n' \
     "$(command -v uname)" >"$fakebin/uname" || fail "could not write the hostname fixture"
-  chmod +x "$fakebin/id" "$fakebin/uname" || fail "could not make the display identity fixtures executable"
+  chmod +x "$fakebin/"{getent,id,uname} || fail "could not make the display identity fixtures executable"
   fixture_env=(env "PATH=$fakebin:$PATH" "HOME=$tmp" USER=scripts LOGNAME=afk HOSTNAME=fixture-host)
   inside="$repo/tests/fm-brief.test.sh"
   outside="$tmp/outside.test.sh"
@@ -1061,7 +1066,7 @@ assert doc["summary"]["failed"] == 0
 }
 
 test_gate_skip_reason_is_recorded() {
-  local tmp skip_f out json
+  local tmp skip_f out json rc
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-skipreason.XXXXXX")
   skip_f="$tmp/skip.test.sh"
   out="$tmp/out.txt"
@@ -1083,8 +1088,20 @@ record = doc["scripts"][0]
 assert record["gate_skip"] is True, record
 assert record["gate_skip_reason"] == "live: fmnosuchharness absent at <home>/tool", record
 ' "$json" || { rm -rf "$tmp"; fail "the timing artifact must carry the skip reason"; }
+  rc=0
+  HOME="$tmp" HOSTNAME=live "$RUNNER" --json "$json" \
+    --fail-on-gate-skip "live: fmnosuchharness absent at $tmp/tool" "$skip_f" \
+    >"$out" 2>"$tmp/err.txt" || rc=$?
+  expect_code 1 "$rc" "a required live skip must fail using the original token"
+  grep -Fq 'skip: live: fmnosuchharness absent at <home>/tool' "$tmp/err.txt" \
+    || fail "the required-skip diagnostic must preserve the prefix and redact the reason"
+  python3 -c '
+import json, sys
+doc = json.load(open(sys.argv[1]))
+assert doc["selection"] == "scripts;fail-on-gate-skip=live: fmnosuchharness absent at <home>/tool;jobs=1"
+' "$json" || fail "the timing selection must preserve the live prefix and redact the required token"
   rm -rf "$tmp"
-  pass "a gate skip records why it skipped"
+  pass "ordinary and required live skips preserve the prefix and redact the reason"
 }
 
 test_a_run_that_ran_records_no_skip_reason() {

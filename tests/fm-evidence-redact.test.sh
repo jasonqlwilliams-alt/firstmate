@@ -19,13 +19,12 @@ TMP_ROOT=$(fm_test_tmproot fm-evidence-redact) || fail "could not create a priva
 
 REAL_USER=$(id -un 2>/dev/null) || fail "id -un failed"
 REAL_HOST=$(uname -n 2>/dev/null) || fail "uname -n failed"
-case "$REAL_USER" in
-  '' | *[!A-Za-z0-9._-]*) fail "unexpected account name shape" ;;
-esac
+[ -n "$REAL_USER" ] || fail "empty account name"
 case "$REAL_HOST" in
   '' | *[!A-Za-z0-9._-]*) fail "unexpected host name shape" ;;
 esac
-eval "REAL_HOME=~$REAL_USER"
+REAL_HOME=$(python3 -c 'import os, pwd; print(pwd.getpwuid(os.geteuid()).pw_dir)' 2>/dev/null) \
+  || fail "the account database has no home path to redact"
 REAL_HOME=${REAL_HOME%/}
 case "$REAL_HOME" in
   '' | '~'*) fail "the account database has no home path to redact" ;;
@@ -33,20 +32,23 @@ esac
 
 test_fixture_values_are_redacted() (
   unset HOSTNAME
-  local_home=/firstmate-redaction-fixture/fixtureowner
-  id() { printf '%s\n' fixtureowner; }
+  id() { printf '%s\n' 'fixtureowner@corp.example'; }
+  getent() {
+    [ "$*" = 'passwd fixtureowner@corp.example' ] || return 2
+    printf '%s\n' 'fixtureowner@corp.example:x:1001:1001::/srv/homes/fixtureowner:/bin/bash'
+  }
   uname() { printf '%s\n' localhost; }
-  out=$(printf 'cwd: %s/projects/x\nfixtureowner@localhost (LOCALHOST)\n' "$local_home" \
-    | HOME="$local_home" USER=fixtureowner LOGNAME=fixtureowner fm_evidence_redact) \
-    || fail "redaction failed with HOSTNAME unset"
-  [ "$out" = $'cwd: <home>/projects/x\n<user>@<host> (<host>)' ] \
-    || fail "home, user, and host must become fixed placeholders"
-  pass "fm_evidence_redact: home, user, and host identifiers become fixed placeholders"
+  out=$(printf '/srv/homes/fixtureowner/projects/x /fixture-home/work\nfixtureowner@corp.example@localhost (LOCALHOST)\n' \
+    | HOME=/fixture-home USER=fixtureowner LOGNAME=fixtureowner fm_evidence_redact) \
+    || fail "redaction failed for a directory login with HOSTNAME unset"
+  [ "$out" = $'<home>/projects/x <home>/work\n<user>@<host> (<host>)' ] \
+    || fail "directory account home, fixture home, user, and host must become fixed placeholders"
+  pass "fm_evidence_redact: directory account and fixture identifiers become fixed placeholders"
 )
 
 assert_lacks_word() {
   local word
-  word=${2//./\\.}
+  word=$(printf '%s\n' "$2" | sed 's/[][\\.^$*+?(){}|]/\\&/g')
   if LC_ALL=C grep -qiE "(^|[^A-Za-z0-9])$word([^A-Za-z0-9]|$)" <<< "$1"; then
     fail "$3"
   fi
@@ -64,6 +66,7 @@ test_account_home_survives_a_fixture_home() {
 
 test_ordinary_text_is_untouched() (
   id() { printf '%s\n' fixtureowner; }
+  getent() { printf '%s\n' 'fixtureowner:x:1001:1001::/firstmate-redaction-fixture:/bin/bash'; }
   uname() { printf '%s\n' fixturemachine; }
   line=$'ok - plain line /usr/bin fixtureownerx9 x9fixturemachine 0123 <tab>\t end'
   out=$(printf '%s\n' "$line" | HOME=/firstmate-redaction-fixture USER=fixtureowner LOGNAME=fixtureowner HOSTNAME=fixturemachine fm_evidence_redact)
@@ -73,12 +76,21 @@ test_ordinary_text_is_untouched() (
 )
 
 test_no_home_pattern_blocks_output() (
-  id() { printf '%s\n' 'firstmate-redaction-fixture!'; }
+  getent() { printf '%s\n' 'fixtureowner:x:1001:1001::/:/bin/bash'; }
   if out=$(printf 'unredacted fixture\n' | HOME=/ fm_evidence_redact); then
     fail "redaction must fail when there is no home pattern"
   fi
   [ -z "$out" ] || fail "redaction must emit nothing when there is no home pattern"
   pass "fm_evidence_redact: a root HOME supplies no home pattern"
+)
+
+test_failed_account_lookup_blocks_output() (
+  getent() { return 2; }
+  if out=$(printf 'unredacted fixture\n' | HOME=/fixture-home fm_evidence_redact); then
+    fail "redaction must fail when the account home is unavailable"
+  fi
+  [ -z "$out" ] || fail "redaction must emit nothing when the account home is unavailable"
+  pass "fm_evidence_redact: a fixture HOME cannot mask a failed account lookup"
 )
 
 test_failed_pattern_collection_blocks_output() (
@@ -201,6 +213,7 @@ test_fixture_values_are_redacted || exit 1
 test_account_home_survives_a_fixture_home
 test_ordinary_text_is_untouched || exit 1
 test_no_home_pattern_blocks_output || exit 1
+test_failed_account_lookup_blocks_output || exit 1
 test_failed_pattern_collection_blocks_output || exit 1
 test_placeholders_are_not_redacted_again
 test_live_guard_pane_dump_is_redacted
