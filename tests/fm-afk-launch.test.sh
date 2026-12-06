@@ -776,7 +776,7 @@ unit_tmux_absence_distinguishes_probe_failure() {
     . "$1"
     tmux() { printf "%s" "can'\''t find session: exact-session" >&2; return 1; }
     export -f tmux
-    fm_afk_launch_terminal_absent tmux exact-session
+    fm_afk_launch_terminal_absent tmux exact-session || exit 1
     tmux() { printf "%s" "error connecting to /tmp/tmux.sock" >&2; return 1; }
     ! fm_afk_launch_terminal_absent tmux exact-session
   ' _ "$LAUNCH"; then

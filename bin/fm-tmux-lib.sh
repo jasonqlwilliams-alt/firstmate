@@ -486,7 +486,8 @@ fm_tmux_submit_core() {  # <target> <text> <retries> <enter-sleep> <settle> [exp
   if [ "${fm_submit_timed_backend:-}" = tmux ]; then
     submit_identity=$(fm_tmux_read_submit_identity "$target" "$mode") || { printf 'send-failed'; return 0; }
     binding=${submit_identity%%$'\n'*}
-    if [ -n "${fm_submit_tmux_pane_binding:-}" ] && [ "$binding" != "$fm_submit_tmux_pane_binding" ]; then
+    if [ -n "${fm_submit_tmux_pane_binding:-}" ] &&
+      [[ $submit_identity != "$fm_submit_tmux_pane_binding"$'\n'* ]]; then
       printf 'send-failed'
       return 0
     fi

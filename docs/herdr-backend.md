@@ -424,6 +424,7 @@ Away delivery requires a native working transition on Herdr or a busy footer bel
 On tmux, an operator turn started after clearing a swallowed digest during readback can supply that busy signal.
 The typed digest uses printable ASCII after the envelope marker. The buffer keeps the original event text for return catch-up.
 An unconfirmed batch stays buffered, and its recovery record holds the exact typed digest until delivery is confirmed or the retry is exhausted and the composer clears.
+A full state filesystem can leave that record empty. The next marked re-delivery may then include newer wakes and use their retry allowance.
 The next flush sends only Enter when a Claude composer still proves it holds exactly that digest.
 Otherwise, once the composer is empty, it allows one re-delivery under a "Previous digest delivery unconfirmed, may repeat:" header.
 The daemon records that attempt after the pre-typing checks pass and before dispatching the literal write.

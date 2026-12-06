@@ -559,6 +559,14 @@ helm_send_slash() {
     return $?
   fi
   helm_require_terminal
+  local fm_submit_tmux_pane_binding='' FM_BACKEND_HERDR_SPAWN_TARGET='' FM_BACKEND_HERDR_SPAWN_TERMINAL=''
+  case "$HELM_BACKEND" in
+    tmux) fm_submit_tmux_pane_binding=$helm_terminal ;;
+    herdr)
+      FM_BACKEND_HERDR_SPAWN_TARGET=$HELM_TARGET
+      FM_BACKEND_HERDR_SPAWN_TERMINAL=$helm_terminal
+      ;;
+  esac
   verdict=$(fm_backend_send_text_submit "$HELM_BACKEND" "$HELM_TARGET" "$text" 4 0.8 0.8 '' explicit) || return 1
   case "$verdict" in
     empty) return 0 ;;

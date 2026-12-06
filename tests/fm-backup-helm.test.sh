@@ -565,9 +565,13 @@ esac
 printf '%s\n' "$*" >> "$FM_HELM_TEST_IO"
 case "$1 $2" in
   'pane get')
-    printf '%s\n' '{"result":{"pane":{"pane_id":"w7:p2","terminal_id":"term-supervisor"}}}' ;;
+    terminal=term-supervisor
+    [ ! -e "$FM_HELM_TEST_IO.replaced" ] || terminal=term-replacement
+    printf '{"result":{"pane":{"pane_id":"w7:p2","terminal_id":"%s"}}}\n' "$terminal" ;;
   'pane read') printf '%s\n' '❯ ' ;;
-  'pane send-text') printf '%s\n' "$4" > "$FM_HELM_TEST_IO.composer" ;;
+  'pane send-text')
+    printf '%s\n' "$4" > "$FM_HELM_TEST_IO.composer"
+    if [ "$4" = "${FM_HELM_TEST_REPLACE_AFTER_TYPING:-}" ]; then : > "$FM_HELM_TEST_IO.replaced"; fi ;;
   'pane send-keys')
     [ "$4" = enter ] || exit 42
     [ "$(cat "$FM_HELM_TEST_IO.composer")" != /exit ] || rm -f -- "$FM_HELM_TEST_LOCK"
@@ -632,6 +636,24 @@ SH
       [ "$writes" = "$expected" ] || fail "unexpected writes after the $slash status timeout: $writes"
     done
     pass 'Herdr handover reports withheld Enter and stops on either slash command'
+    for slash in /stow /exit; do
+      : > "$FM_HELM_TEST_IO"
+      : > "$FM_HELM_TEST_IO.composer"
+      if out=$(FM_HELM_TEST_REPLACE_AFTER_TYPING="$slash" helm handover --workspace "$home" \
+        --backend herdr --target helm-fixture:w7:p2 --harness pi 2>&1); then
+        fail "handover continued after the Herdr terminal changed during $slash"
+      fi
+      assert_present "$FM_HELM_TEST_IO.replaced" "the fixture did not replace the terminal after typing $slash"
+      assert_contains "$out" "Enter was withheld after typing $slash" "handover did not report the withheld Enter"
+      writes=$(awk '/^pane send-(text|keys) / {print $4}' "$FM_HELM_TEST_IO")
+      case "$slash" in
+        /stow) expected=/stow ;;
+        /exit) expected=$'/stow\nenter\n/exit' ;;
+      esac
+      [ "$writes" = "$expected" ] || fail "handover sent input to the replacement terminal: $writes"
+      rm -f "$FM_HELM_TEST_IO.replaced"
+    done
+    pass 'Herdr handover withholds Enter when either slash draft outlives its terminal'
     : > "$FM_HELM_TEST_IO"
     : > "$FM_HELM_TEST_IO.composer"
     out=$(helm arm --workspace "$home" --interval 0.1 --stable 1 --action-timeout 30) ||
@@ -687,7 +709,18 @@ case "$1" in
     case "$5" in
       '#{cursor_y}') printf '0\n' ;;
       '#{pane_pid}')
-        if [ -e "$FM_HOME/replaced-terminal" ]; then printf '2\n'; else fm_fake_tmux_submit_format "$5"; fi ;;
+        if [ -e "$FM_HOME/replaced-terminal" ]; then
+          printf '2\n'
+        else
+          fm_fake_tmux_submit_format "$5"
+          if [ "$FM_HELM_TEST_MODE" = replaced-before-submit ]; then
+            if [ -e "$FM_HOME/original-pid-read" ]; then
+              : > "$FM_HOME/replaced-terminal"
+            else
+              : > "$FM_HOME/original-pid-read"
+            fi
+          fi
+        fi ;;
       *) fm_fake_tmux_submit_format "$5" ;;
     esac ;;
   capture-pane)
@@ -721,7 +754,7 @@ SH
   chmod +x "$fixture/bin/ps" "$fixture/bin/tmux"
   export PATH="$fixture/bin:$PATH" FM_BACKUP_HELM_DRIVER='' FM_STATE_OVERRIDE=''
   export FM_BACKUP_HELM_LOCK_TIMEOUT=1 FM_BACKUP_HELM_POLL=0.1
-  for mode in released held stow withheld replaced replaced-before-enter; do
+  for mode in released held stow withheld replaced replaced-before-enter replaced-before-submit; do
     home="$fixture/$mode"
     new_home "$home"
     : > "$home/composer"
@@ -757,6 +790,11 @@ SH
         if [ "$mode" = replaced ]; then
           [ ! -s "$home/composer" ] || fail 'handover typed the successor into the replacement terminal'
         fi ;;
+      replaced-before-submit)
+        assert_present "$home/replaced-terminal" 'the fixture did not replace the terminal before the submit baseline'
+        assert_absent "$home/submissions" 'handover pressed Enter in the replacement terminal'
+        [ ! -s "$home/composer" ] || fail 'handover typed a slash command in the replacement terminal'
+        assert_contains "$out" 'could not submit /stow' 'the replacement must stop slash submission' ;;
     esac
   done
   pass 'tmux handover checks the lock after uncertain /exit and stops on unconfirmed /stow or withheld Enter'
