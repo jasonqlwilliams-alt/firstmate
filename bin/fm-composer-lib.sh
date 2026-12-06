@@ -1338,9 +1338,24 @@ EOF
   fi
 }
 
-fm_composer_classify_screen() {  # <caps> <screen> [cursor_row] [identity] [fit-text] [claude-frame]
+_fm_composer_classify_above_footer() {  # <footer-harness> <screen> <last-row> <classifier> [args...]
+  local harness=$1 screen=$2 last=$3 verdict
+  shift 3
+  if [ -z "$harness" ]; then
+    "$@"
+    return
+  fi
+  verdict=$("$@")
+  if [ "$verdict" = empty ] && printf '%s\n' "$screen" | tail -n "+$((last + 2))" |
+    fm_composer_strip_ansi | fm_busy_lines_match "$harness"; then
+    verdict=busy
+  fi
+  printf '%s' "$verdict"
+}
+
+fm_composer_classify_screen() {  # <caps> <screen> [cursor_row] [identity] [fit-text] [claude-frame] [footer-harness]
   local caps=$1 screen=$2 cy=${3:-} identity=${4:-} fit=${5:-}
-  local styled=0 cursor=0 has_identity=0 agy=0 kv plain luma content
+  local styled=0 cursor=0 has_identity=0 agy=0 kv plain luma content footer_harness=${7:-}
   # Shadow the ghost ceiling for this capture's harness; read the inherited
   # value before the shadow exists.
   luma=$(fm_composer_ghost_luma_for_caps "$caps")
@@ -1357,9 +1372,11 @@ $caps
 EOF
   if [ "${6:-}" = claude-frame ]; then
     if [ "$FM_COMPOSER_SELECTED_FIRST" -eq "$FM_COMPOSER_SELECTED_LAST" ]; then
-      _fm_composer_classify_bare_row "$screen" "$styled" "$FM_COMPOSER_SELECTED_FIRST"
+      _fm_composer_classify_above_footer "$footer_harness" "$screen" "$((FM_COMPOSER_SELECTED_LAST + 1))" \
+        _fm_composer_classify_bare_row "$screen" "$styled" "$FM_COMPOSER_SELECTED_FIRST"
     else
-      _fm_composer_classify_bare_wrap "$screen" "$styled" "$FM_COMPOSER_SELECTED_FIRST" "$FM_COMPOSER_SELECTED_LAST"
+      _fm_composer_classify_above_footer "$footer_harness" "$screen" "$((FM_COMPOSER_SELECTED_LAST + 1))" \
+        _fm_composer_classify_bare_wrap "$screen" "$styled" "$FM_COMPOSER_SELECTED_FIRST" "$FM_COMPOSER_SELECTED_LAST"
     fi
     return
   fi
@@ -1390,24 +1407,28 @@ EOF
       printf 'unknown'; return 0
     fi
     if [ "$FM_COMPOSER_SCAN_BOX_TOP" -ge 0 ]; then
-      _fm_composer_classify_rows "$screen" "$styled" "$FM_COMPOSER_SCAN_BOX_AMBIG" \
-        "$((FM_COMPOSER_SCAN_BOX_TOP + 1))" "$((FM_COMPOSER_SCAN_BOX_BOTTOM - 1))"
+      _fm_composer_classify_above_footer "$footer_harness" "$screen" "$FM_COMPOSER_SCAN_BOX_BOTTOM" \
+        _fm_composer_classify_rows "$screen" "$styled" "$FM_COMPOSER_SCAN_BOX_AMBIG" \
+          "$((FM_COMPOSER_SCAN_BOX_TOP + 1))" "$((FM_COMPOSER_SCAN_BOX_BOTTOM - 1))"
       return 0
     fi
     if [ "$FM_COMPOSER_SCAN_LEFTBAR_START" -ge 0 ] \
        && [ "$cy" -ge "$FM_COMPOSER_SCAN_LEFTBAR_START" ] \
        && [ "$cy" -le "$FM_COMPOSER_SCAN_LEFTBAR_END" ]; then
-      _fm_composer_classify_leftbar "$screen" "$styled" \
-        "$FM_COMPOSER_SCAN_LEFTBAR_START" "$FM_COMPOSER_SCAN_LEFTBAR_END"
+      _fm_composer_classify_above_footer "$footer_harness" "$screen" "$FM_COMPOSER_SCAN_LEFTBAR_END" \
+        _fm_composer_classify_leftbar "$screen" "$styled" \
+          "$FM_COMPOSER_SCAN_LEFTBAR_START" "$FM_COMPOSER_SCAN_LEFTBAR_END"
       return 0
     fi
     if [ "$FM_COMPOSER_SCAN_BARE_ROW" -ge 0 ] && [ "$cy" -eq "$FM_COMPOSER_SCAN_BARE_ROW" ]; then
       if [ "$FM_COMPOSER_SCAN_PI_PAIR_FOUND" = 1 ] \
          && [ "$cy" -gt "$FM_COMPOSER_SCAN_PI_OPEN" ] \
          && [ "$cy" -lt "$FM_COMPOSER_SCAN_PI_CLOSE" ]; then
-        _fm_composer_classify_bare_pi_overlap "$screen" "$styled" "$has_identity" "$identity" "$cy"
+        _fm_composer_classify_above_footer "$footer_harness" "$screen" "$FM_COMPOSER_SCAN_PI_CLOSE" \
+          _fm_composer_classify_bare_pi_overlap "$screen" "$styled" "$has_identity" "$identity" "$cy"
       else
-        _fm_composer_classify_bare_row "$screen" "$styled" "$cy"
+        _fm_composer_classify_above_footer "$footer_harness" "$screen" "$cy" \
+          _fm_composer_classify_bare_row "$screen" "$styled" "$cy"
       fi
       return 0
     fi
@@ -1420,13 +1441,15 @@ EOF
     # and earns its retry.
     if [ "$FM_COMPOSER_SCAN_BARE_ROW" -ge 0 ] && [ "$cy" -gt "$FM_COMPOSER_SCAN_BARE_ROW" ] \
        && _fm_composer_wrap_region_ok "$plain" "$FM_COMPOSER_SCAN_BARE_ROW" "$cy"; then
-      _fm_composer_classify_bare_wrap "$screen" "$styled" "$FM_COMPOSER_SCAN_BARE_ROW" "$cy"
+      _fm_composer_classify_above_footer "$footer_harness" "$screen" "$cy" \
+        _fm_composer_classify_bare_wrap "$screen" "$styled" "$FM_COMPOSER_SCAN_BARE_ROW" "$cy"
       return 0
     fi
     if [ "$FM_COMPOSER_SCAN_PI_PAIR_FOUND" = 1 ] \
        && [ "$cy" -gt "$FM_COMPOSER_SCAN_PI_OPEN" ] \
        && [ "$cy" -lt "$FM_COMPOSER_SCAN_PI_CLOSE" ]; then
-      _fm_composer_pi_verdict "$screen" "$styled" "$has_identity" "$identity"
+      _fm_composer_classify_above_footer "$footer_harness" "$screen" "$FM_COMPOSER_SCAN_PI_CLOSE" \
+        _fm_composer_pi_verdict "$screen" "$styled" "$has_identity" "$identity"
       return 0
     fi
     if [ "$FM_COMPOSER_SCAN_CURSOR_EDGE" = 1 ]; then
@@ -1447,28 +1470,34 @@ EOF
   fi
   case "$FM_COMPOSER_SELECTED_KIND" in
     pi)
-      _fm_composer_pi_verdict "$screen" "$styled" "$has_identity" "$identity"
+      _fm_composer_classify_above_footer "$footer_harness" "$screen" "$FM_COMPOSER_SCAN_PI_CLOSE" \
+        _fm_composer_pi_verdict "$screen" "$styled" "$has_identity" "$identity"
       ;;
     box)
-      _fm_composer_classify_rows "$screen" "$styled" "$FM_COMPOSER_SELECTED_AMBIG" \
-        "$FM_COMPOSER_SELECTED_FIRST" "$FM_COMPOSER_SELECTED_LAST"
+      _fm_composer_classify_above_footer "$footer_harness" "$screen" "$((FM_COMPOSER_SELECTED_LAST + 1))" \
+        _fm_composer_classify_rows "$screen" "$styled" "$FM_COMPOSER_SELECTED_AMBIG" \
+          "$FM_COMPOSER_SELECTED_FIRST" "$FM_COMPOSER_SELECTED_LAST"
       ;;
     bare)
       if [ "$FM_COMPOSER_SELECTED_LAST" -gt "$FM_COMPOSER_SELECTED_FIRST" ]; then
-        _fm_composer_classify_bare_wrap "$screen" "$styled" \
-          "$FM_COMPOSER_SELECTED_FIRST" "$FM_COMPOSER_SELECTED_LAST"
+        _fm_composer_classify_above_footer "$footer_harness" "$screen" "$FM_COMPOSER_SELECTED_LAST" \
+          _fm_composer_classify_bare_wrap "$screen" "$styled" \
+            "$FM_COMPOSER_SELECTED_FIRST" "$FM_COMPOSER_SELECTED_LAST"
       elif [ "$FM_COMPOSER_SCAN_PI_PAIR_FOUND" = 1 ] \
          && [ "$FM_COMPOSER_SCAN_BARE_ROW" -gt "$FM_COMPOSER_SCAN_PI_OPEN" ] \
          && [ "$FM_COMPOSER_SCAN_BARE_ROW" -lt "$FM_COMPOSER_SCAN_PI_CLOSE" ]; then
-        _fm_composer_classify_bare_pi_overlap "$screen" "$styled" "$has_identity" "$identity" \
-          "$FM_COMPOSER_SCAN_BARE_ROW"
+        _fm_composer_classify_above_footer "$footer_harness" "$screen" "$FM_COMPOSER_SCAN_PI_CLOSE" \
+          _fm_composer_classify_bare_pi_overlap "$screen" "$styled" "$has_identity" "$identity" \
+            "$FM_COMPOSER_SCAN_BARE_ROW"
       else
-        _fm_composer_classify_bare_row "$screen" "$styled" "$FM_COMPOSER_SCAN_BARE_ROW"
+        _fm_composer_classify_above_footer "$footer_harness" "$screen" "$FM_COMPOSER_SELECTED_LAST" \
+          _fm_composer_classify_bare_row "$screen" "$styled" "$FM_COMPOSER_SCAN_BARE_ROW"
       fi
       ;;
     leftbar)
-      _fm_composer_classify_leftbar "$screen" "$styled" \
-        "$FM_COMPOSER_SELECTED_FIRST" "$FM_COMPOSER_SELECTED_LAST"
+      _fm_composer_classify_above_footer "$footer_harness" "$screen" "$FM_COMPOSER_SELECTED_LAST" \
+        _fm_composer_classify_leftbar "$screen" "$styled" \
+          "$FM_COMPOSER_SELECTED_FIRST" "$FM_COMPOSER_SELECTED_LAST"
       ;;
   esac
 }

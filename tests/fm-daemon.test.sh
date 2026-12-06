@@ -2941,6 +2941,24 @@ test_away_tmux_submits_ascii_digest_to_boxed_composer() (
   pass 'the boxed Grok composer submits an ASCII rendering of the accented digest'
 )
 
+test_away_tmux_waits_for_busy_footer_after_enter() (
+  local frame dir state
+  for frame in cleared redraw; do
+    dir=$(make_bordered_case "delayed-away-footer-$frame")
+    state="$dir/state"
+    escalate_add "$state" "done: delayed busy footer after $frame"
+    afk_enter "$state"
+    PATH="$dir/fakebin:$PATH" FM_FAKE_COMPOSER="$dir/composer" FM_FAKE_SENT="$dir/keys" \
+      FM_FAKE_ENTER_TRACE="$dir/enters" FM_FAKE_AWAY_FIRST_FRAME="$frame" \
+      FM_INJECT_CONFIRM_RETRIES=2 FM_INJECT_CONFIRM_SLEEP=0 escalate_flush "$state" \
+      || fail "the later busy footer after $frame did not confirm delivery"
+    assert_present "$dir/composer.first-away-frame" "the $frame frame did not precede the busy footer"
+    cmp -s "$dir/enters" <(printf '\r') || fail "the $frame frame caused another Enter"
+    [ ! -s "$state/.subsuper-escalations" ] || fail 'the confirmed digest stayed buffered'
+  done
+  pass 'tmux confirms the delayed turn without a second Enter'
+)
+
 test_away_tmux_no_write_preserves_retry() (
   local dir state event='done: retry survives a refused identity read' rc=0
   dir=$(make_bordered_case retry-identity-refusal)
@@ -4594,6 +4612,7 @@ test_confirmed_retry_preserves_exact_overlapping_rows || exit 1
 test_away_tmux_draft_cannot_confirm_delivery || exit 1
 test_away_tmux_cleared_draft_stays_unconfirmed || exit 1
 test_away_tmux_submits_ascii_digest_to_boxed_composer || exit 1
+test_away_tmux_waits_for_busy_footer_after_enter || exit 1
 test_away_tmux_no_write_preserves_retry || exit 1
 test_max_defer_flushes_empty_idle_pane
 test_max_defer_pending_composer_alarms_without_typing

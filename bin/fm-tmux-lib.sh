@@ -268,17 +268,17 @@ fm_tmux_composer_snapshot() {  # <target> [explicit]
 # snapshot. The exact window the snapshot was read from supplies the lazy
 # identity probe and the Cursor process check below; [fit-text] is forwarded
 # to the shared screen classifier.
-fm_tmux_composer_classify_snapshot() {  # [fit-text]
-  local target=${FM_COMPOSER_SNAPSHOT_TMUX_TARGET:-} fit=${1:-} verdict identity
+fm_tmux_composer_classify_snapshot() {  # [fit-text] [footer-harness]
+  local target=${FM_COMPOSER_SNAPSHOT_TMUX_TARGET:-} fit=${1:-} footer_harness=${2:-} verdict identity
   [ -n "$target" ] || { printf 'unknown'; return 0; }
   local cy=$FM_COMPOSER_SNAPSHOT_CURSOR pane=$FM_COMPOSER_SNAPSHOT_SCREEN
   local caps=$FM_COMPOSER_SNAPSHOT_CAPS
-  verdict=$(fm_composer_classify_screen "$caps" "$pane" "$cy" '' "$fit")
+  verdict=$(fm_composer_classify_screen "$caps" "$pane" "$cy" '' "$fit" '' "$footer_harness")
   if [ "$verdict" = need-identity ]; then
     if ! identity=$(fm_tmux_composer_identity "$target") || [ -z "$identity" ]; then
       identity=probe-absent
     fi
-    verdict=$(fm_composer_classify_screen "$caps" "$pane" "$cy" "$identity")
+    verdict=$(fm_composer_classify_screen "$caps" "$pane" "$cy" "$identity" '' '' "$footer_harness")
     [ "$verdict" != need-identity ] || verdict=unknown
   fi
   # Cursor Agent CLI parks its terminal cursor OUTSIDE its composer, below the
@@ -292,7 +292,7 @@ fm_tmux_composer_classify_snapshot() {  # [fit-text]
   # harness is untouched.
   if [ "$verdict" = unknown ] && [[ $'\n'"$caps"$'\n' != *$'\nharness=agy\n'* ]] &&
      fm_tmux_pane_is_cursor "$target"; then
-    verdict=$(fm_composer_classify_screen "$caps" "$pane" '')
+    verdict=$(fm_composer_classify_screen "$caps" "$pane" '' '' '' '' "$footer_harness")
   fi
   printf '%s' "$verdict"
 }
@@ -367,19 +367,6 @@ fm_tmux_submit_busy_state() {  # <target> [explicit] [harness]
   fm_tmux_resolved_busy_state "$target" "${3:-}"
 }
 
-fm_tmux_away_busy_footer() {  # <screen> <harness> <composer-proof>
-  local plain footer_row
-  plain=$(printf '%s\n' "$1" | fm_composer_strip_ansi)
-  if [ "$3" = claude-frame ]; then
-    footer_row=$((FM_COMPOSER_SELECTED_LAST + 3))
-  else
-    _fm_composer_scan_screen "$plain" ''
-    _fm_composer_select_cursorless "$plain" || return 1
-    footer_row=$((FM_COMPOSER_SELECTED_LAST + 2))
-  fi
-  printf '%s\n' "$plain" | tail -n "+$footer_row" | fm_busy_lines_match "$2"
-}
-
 # fm_tmux_submit_core: type <text> into <target> ONCE, then submit with Enter,
 # verifying the composer cleared. Retries Enter ONLY — never retypes, because a
 # swallowed Enter leaves our text in the composer and retyping would duplicate
@@ -418,55 +405,68 @@ fm_tmux_submit_enter_core() {  # <target> <retries> <enter-sleep> [baseline-idle
 }
 
 _fm_tmux_submit_enter_observe() {  # <target> <retries> <enter-sleep> [baseline-idle] [explicit]
-  local target=$1 retries=$2 sleep_s=$3 baseline_idle=${4:-} mode=${5:-} i=0 j state enter_sent=0
+  local target=$1 retries=$2 sleep_s=$3 baseline_idle=${4:-} mode=${5:-} i=0 j state=pending enter_sent=0 check
+  local away=${fm_submit_away_harness:-}
   while :; do
-    fm_composer_submit_check_input "$target" pending "$enter_sent" || return 0
-    if ! fm_tmux_submit_same_pane "$target"; then
-      if [ "$enter_sent" -eq 0 ]; then printf 'enter-withheld'; else printf 'unconfirmed:unknown'; fi
-      return 0
-    fi
-    if tmux send-keys -t "$target" Enter 2>/dev/null; then
-      enter_sent=1
-    elif [ -n "${fm_submit_away_harness:-}" ] && [ "$enter_sent" -eq 0 ]; then
-      printf 'send-failed'
-      return 0
+    if [ -z "$away" ] || [ "$state" = pending ]; then
+      if check=$(fm_composer_submit_check_input "$target" pending "$enter_sent"); then
+        if ! fm_tmux_submit_same_pane "$target"; then
+          if [ "$enter_sent" -eq 0 ]; then printf 'enter-withheld'; else printf 'unconfirmed:unknown'; fi
+          return 0
+        fi
+        if tmux send-keys -t "$target" Enter 2>/dev/null; then
+          enter_sent=1
+        elif [ -n "$away" ] && [ "$enter_sent" -eq 0 ]; then
+          printf 'send-failed'
+          return 0
+        fi
+      else
+        case "$away:$check" in
+          ?*:unconfirmed:empty|?*:unconfirmed:unknown|?*:unconfirmed:pending-unproven) ;;
+          *) printf '%s' "$check"; return 0 ;;
+        esac
+      fi
     fi
     sleep "$sleep_s"
-    if [ -n "${fm_submit_away_harness:-}" ]; then
+    if [ -n "$away" ]; then
       if state=$(fm_composer_submit_read _fm_backend_guarded_composer_state tmux "$target" \
-        '' "$fm_submit_text" "$fm_submit_away_harness" automatic '' away-readback); then :; else
+        '' "$fm_submit_text" "$away" automatic '' away-readback); then :; else
         case "$?" in 124) state=timeout ;; *) state=unknown ;; esac
       fi
+      case "$state" in
+        busy)
+          if [ "$baseline_idle" = 1 ]; then printf 'empty'; else printf 'unconfirmed:busy'; fi
+          return 0
+          ;;
+        empty|unknown|pending|pending-unproven) ;;
+        *) fm_composer_submit_result "$state" "$enter_sent"; return 0 ;;
+      esac
     else
       state=$(fm_composer_submit_state "$target" fm_tmux_composer_state "$mode")
+      case "$state" in
+        pending|pending-unproven) ;;
+        unknown)
+          if [ "$baseline_idle" = 1 ]; then
+            j=0
+            while [ "$j" -lt "$retries" ]; do
+              case "$(fm_tmux_submit_busy_state "$target" "$mode")" in
+                busy) fm_composer_submit_result empty "$enter_sent"; return 0 ;;
+                timeout) fm_composer_submit_result timeout "$enter_sent"; return 0 ;;
+              esac
+              j=$((j + 1))
+              [ "$j" -ge "$retries" ] || sleep "$sleep_s"
+            done
+          fi
+          fm_composer_submit_result "$state" "$enter_sent"
+          return 0
+          ;;
+        *) fm_composer_submit_result "$state" "$enter_sent"; return 0 ;;
+      esac
     fi
-    case "$state" in
-      busy)
-        if [ "$baseline_idle" = 1 ]; then printf 'empty'; else printf 'unconfirmed:busy'; fi
-        return 0
-        ;;
-      pending|pending-unproven) ;;
-      unknown)
-        if [ "$baseline_idle" = 1 ] && [ -z "${fm_submit_away_harness:-}" ]; then
-          j=0
-          while [ "$j" -lt "$retries" ]; do
-            case "$(fm_tmux_submit_busy_state "$target" "$mode")" in
-              busy) fm_composer_submit_result empty "$enter_sent"; return 0 ;;
-              timeout) fm_composer_submit_result timeout "$enter_sent"; return 0 ;;
-            esac
-            j=$((j + 1))
-            [ "$j" -ge "$retries" ] || sleep "$sleep_s"
-          done
-        fi
-        fm_composer_submit_result "$state" "$enter_sent"
-        return 0
-        ;;
-      *) fm_composer_submit_result "$state" "$enter_sent"; return 0 ;;
-    esac
     i=$((i + 1))
     [ "$i" -lt "$retries" ] || break
   done
-  if [ "$state" != pending ] || [ -n "${fm_submit_away_harness:-}" ]; then
+  if [ "$state" != pending ] || [ -n "$away" ]; then
     fm_composer_submit_result "$state" "$enter_sent"
     return 0
   fi

@@ -341,11 +341,19 @@ case "${1:-}" in
           esac
         fi ;;
     esac
+    if [[ " $* " = *' -e '* ]] && [ -f "$COMPOSER.away-turn" ] &&
+      [ ! -f "$COMPOSER.first-away-frame" ] && [ -n "${FM_FAKE_AWAY_FIRST_FRAME:-}" ]; then
+      : > "$COMPOSER.first-away-frame"
+      case "$FM_FAKE_AWAY_FIRST_FRAME" in
+        redraw) printf 'redrawing\n'; exit 0 ;;
+        cleared) cat "$COMPOSER"; exit 0 ;;
+      esac
+    fi
     cat "$COMPOSER" 2>/dev/null
     case " $* " in
       *' -e '*)
         if [ -f "$COMPOSER.away-turn" ]; then
-          printf '\n%s\n' "${FM_FAKE_AWAY_BUSY_FOOTER:-esc interrupt}"
+          printf '%s\n' "${FM_FAKE_AWAY_BUSY_FOOTER:-esc interrupt}"
           rm -f "$COMPOSER.away-turn"
         fi
         if [ -f "$COMPOSER.clear-after-read" ]; then

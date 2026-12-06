@@ -589,6 +589,18 @@ test_matrix_opencode_leftbar_signals() {
   pass "matrix: opencode's left-bar composer reads empty everywhere and scans the full active run"
 }
 
+test_tmux_away_busy_footer_below_proven_composer() {
+  local bare=$'❯\nesc interrupt' leftbar verdict
+  leftbar=$'┃\n┃  Ask anything...\n┃\n┃  Build · GPT-5.5 Fast OpenAI · high\n╹▀▀▀▀\nesc interrupt'
+  verdict=$(fm_composer_classify_screen "$CAPS_TMUX" "$bare" 0 '' '' '' opencode)
+  [ "$verdict" = busy ] || fail "the footer below a bare composer was missed ($verdict)"
+  verdict=$(fm_composer_classify_screen "$CAPS_TMUX" "$leftbar" 1 '' '' '' opencode)
+  [ "$verdict" = busy ] || fail "the footer below a left-bar composer was missed ($verdict)"
+  verdict=$(fm_composer_classify_screen "$CAPS_TMUX" $'esc interrupt\n❯' 1 '' '' '' opencode)
+  [ "$verdict" = empty ] || fail "a busy phrase above the composer counted as a footer ($verdict)"
+  pass 'tmux recognizes adjacent footers below the proven composer'
+}
+
 test_matrix_grok_titled_bottom_border() {
   # Real idle grok: a bordered box whose BOTTOM border carries the model name.
   # The audit showed the title alone flipped tmux's geometry check to
@@ -858,6 +870,7 @@ test_matrix_herdr_halfblock_rule_bounds_bare_wrap
 test_matrix_omp_status_row_bounds_bare_composer
 test_matrix_pi_separated_needs_identity
 test_matrix_opencode_leftbar_signals
+test_tmux_away_busy_footer_below_proven_composer
 test_matrix_grok_titled_bottom_border
 test_matrix_kimi_bordered_shell_glyph_box
 test_matrix_claude_inside_zellij_ansi_dump

@@ -1107,9 +1107,9 @@ fm_backend_composer_snapshot() {  # <backend> <target> [expected-label] [visible
 
 # fm_backend_composer_classify_snapshot: the backend's own composer verdict for
 # the current snapshot, with an optional agy notice fit check.
-fm_backend_composer_classify_snapshot() {  # <backend> <target> [fit-text]
+fm_backend_composer_classify_snapshot() {  # <backend> <target> [fit-text] [tmux-footer-harness]
   case "$1" in
-    tmux) fm_tmux_composer_classify_snapshot "${3:-}" ;;
+    tmux) fm_tmux_composer_classify_snapshot "${3:-}" "${4:-}" ;;
     herdr) fm_backend_herdr_composer_classify_snapshot "$2" "${3:-}" ;;
     zellij|orca|cmux) fm_composer_classify_snapshot_no_identity "${3:-}" ;;
     *) printf 'unknown' ;;
@@ -1193,7 +1193,7 @@ fm_backend_guarded_composer_state() {  # <backend> <target> [expected-label] [ex
 
 _fm_backend_guarded_composer_state() {  # <backend> <target> [expected-label] [expected-pending] [harness] [automatic] [fit-text] [away-readback]
   local backend=$1 target=$2 label=${3:-} expected=${4:-} harness=${5:-} picker verdict styled=0
-  local mode=${6:-} fit=${7:-} capture='' proof='' anchor
+  local mode=${6:-} fit=${7:-} capture='' proof='' anchor footer_harness=''
   if [ "$harness" = claude ]; then
     capture=visible
     if [ "$backend" = tmux ] && ! [[ $target =~ ^%[0-9]+$ ]]; then
@@ -1225,6 +1225,9 @@ _fm_backend_guarded_composer_state() {  # <backend> <target> [expected-label] [e
   fi
   picker=$(fm_composer_update_picker_scan "$FM_COMPOSER_SNAPSHOT_SCREEN" "$anchor" "$expected")
   [ "$picker" != active ] || { printf 'update-picker'; return 0; }
+  if [ "${8:-}" = away-readback ] && [ "$picker" = none ]; then
+    footer_harness=$harness
+  fi
   if [ "$harness" = codex ] && [ "$picker" != below ] \
      && fm_composer_codex_signin_screen "$FM_COMPOSER_SNAPSHOT_SCREEN"; then
     printf 'sign-in'
@@ -1238,9 +1241,9 @@ _fm_backend_guarded_composer_state() {  # <backend> <target> [expected-label] [e
     # The frame already locates the composer. Classify its full contents,
     # including rows below the cursor that a cursor-anchored read would miss.
     verdict=$(fm_composer_classify_screen "$FM_COMPOSER_SNAPSHOT_CAPS" \
-      "$FM_COMPOSER_SNAPSHOT_SCREEN" '' '' '' "$proof")
+      "$FM_COMPOSER_SNAPSHOT_SCREEN" '' '' '' "$proof" "$footer_harness")
   else
-    verdict=$(fm_backend_composer_classify_snapshot "$backend" "$target" "$fit")
+    verdict=$(fm_backend_composer_classify_snapshot "$backend" "$target" "$fit" "$footer_harness")
   fi
   case $'\n'"$FM_COMPOSER_SNAPSHOT_CAPS"$'\n' in *$'\nstyled=1\n'*) styled=1 ;; esac
   if [ -n "$expected" ] && { [ "$verdict" = pending ] || { [ "$verdict" = unknown ] && [ "$styled" = 0 ]; }; }; then
@@ -1250,13 +1253,8 @@ _fm_backend_guarded_composer_state() {  # <backend> <target> [expected-label] [e
       verdict=unknown
     fi
   fi
-  if [ "${8:-}" = away-readback ] && [ "$verdict" = empty ] && [ "$picker" = none ] &&
-    fm_tmux_away_busy_footer "$FM_COMPOSER_SNAPSHOT_SCREEN" "$harness" "$proof"; then
-    printf 'busy'
-    return 0
-  fi
   case "$verdict" in
-    empty|pending|pending-unproven) printf '%s' "$verdict" ;;
+    busy|empty|pending|pending-unproven) printf '%s' "$verdict" ;;
     *)
       if [ "$picker" = below ]; then
         printf 'update-picker'

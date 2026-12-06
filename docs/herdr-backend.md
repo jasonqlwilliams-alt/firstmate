@@ -421,12 +421,15 @@ The daemon defers while the supervisor is busy or a pre-typing or pre-Enter chec
 For Claude, it uses the [automatic Claude input proof](agent-control.md#claude-background-tasks-exit-confirmation) without a task lifecycle lock because the supervisor pane has no task record to lock.
 A batch is never retired after Enter without a confirmed submit.
 Away delivery requires a native working transition on Herdr or a busy footer below the cleared composer on tmux, bound to the original terminal.
+On tmux, an operator turn started after clearing a swallowed digest during readback can supply that busy signal.
 The typed digest uses printable ASCII after the envelope marker. The buffer keeps the original event text for return catch-up.
 An unconfirmed batch stays buffered, and its recovery record holds the exact typed digest until delivery is confirmed or the retry is exhausted and the composer clears.
 The next flush sends only Enter when a Claude composer still proves it holds exactly that digest.
 Otherwise, once the composer is empty, it allows one re-delivery under a "Previous digest delivery unconfirmed, may repeat:" header.
 The daemon records that attempt after the pre-typing checks pass and before dispatching the literal write.
 If that attempt also remains unconfirmed and the composer clears, the batch stays buffered for the existing wedge alarm and return catch-up while newer events can form their own digest.
+A Herdr Claude primary can accept a digest while its native status stays idle.
+In that case the daemon keeps the batch, may re-deliver it once under the possible-repeat header above, and raises the max-defer alarm if confirmation is still missing.
 Shutdown leaves an unconfirmed batch buffered for the next daemon or return catch-up rather than verifying it again.
 Return catch-up reports any remaining buffered escalations, using the prepared remainder once a submit outcome has been recorded.
 The [AFK reliability notes](../.agents/skills/afk/SKILL.md#reliability-properties) cover remaining startup, delivery, and recovery limits.

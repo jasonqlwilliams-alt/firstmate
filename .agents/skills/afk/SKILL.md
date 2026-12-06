@@ -130,7 +130,7 @@ herdr - both literal, non-submitting sends), then submitted with Enter and
 **verified** through the selected backend's submit primitive.
 Enter retries stay within the backend's retry budget and depend on its pre-submit checks.
 For tmux, confirmation requires a busy footer below a proven cleared composer in the same bound pane and foreground process after an idle baseline.
-For Herdr, confirmation requires a native transition from idle to working in the bound terminal.
+For Herdr, confirmation requires a native transition from idle to working in the bound terminal. See [away-mode supervisor support](../../../docs/herdr-backend.md#away-mode-supervisor-support) for the Claude limit.
 If the harness still appears idle after Enter, the batch stays unconfirmed.
 `fm-send.sh` uses the same primitive only on its typed plane and exits non-zero when that plane's Enter is positively swallowed; ordinary local text steers use the durable inbox and do not treat doorbell submission as delivery proof.
 
