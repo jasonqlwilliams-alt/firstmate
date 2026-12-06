@@ -917,7 +917,15 @@ class PublisherTests(unittest.TestCase):
         host.decision(host.preview()["request"], "decline")
         legacy_marker = f"{host.capture_digest}\n"
         host.marker.write_text(legacy_marker)
-        key = digest(Publisher.capture_key(host.capture(host.origin, SOURCE, 1)))
+        legacy_capture = {
+            "origin": host.origin,
+            "inbox": str(host.capture_inbox),
+            "source": SOURCE,
+            "sequence": 1,
+            "digest": host.capture_digest,
+        }
+        legacy_bytes = json.dumps(legacy_capture, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        key = hashlib.sha256(legacy_bytes).hexdigest()
         with closing(sqlite3.connect(host.publisher.ledger)) as ledger:
             ledger.executescript(
                 "DROP TABLE acknowledgements; CREATE TABLE acknowledgements (capture TEXT PRIMARY KEY);")

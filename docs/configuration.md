@@ -480,6 +480,8 @@ The publisher's enablement record binds the surface, originating home, and owner
 The supervisor client uses locally authenticated Unix socket peer credentials to identify the protected publisher and supports only preview, publish, and capture acknowledgement operations.
 Each enabled chat surface requires its own protected supervisor principal.
 Surfaces that share a Unix account must be prevented from reaching one another's publisher endpoints, since a Unix UID alone cannot distinguish those surfaces.
+Before granting access, the trusted host must verify that every chat surface serving an originating home uses that home's single protected publisher ledger.
+While the home retains assignment captures, the host must prevent replacement surfaces from using a fresh, copied, or restored ledger because acknowledgement authority depends on the settlement history in the existing ledger.
 
 The chat host presents the draft stored by the publisher and records a separate authenticated human confirmation or decline through host-owned ingress.
 The decision binds the exact capture and request position, task generation, owner, recipient role, destination inbox, prerequisites, and advisory note shown in the preview.
