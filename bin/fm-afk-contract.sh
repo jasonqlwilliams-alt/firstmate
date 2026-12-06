@@ -130,6 +130,7 @@ FM_AFK_CONTRACT_VERBS="merge land prerelease install rerun dispatch abort-run an
 FM_AFK_CONTRACT_REACH_ANNOUNCED='No phone channel is configured; anything that needs you waits for your return.'
 FM_AFK_CONTRACT_SPEND_DEFAULT=4
 FM_AFK_UNCONFIRMED_DELIVERY_NOTE='Delivery of the previous digest was unconfirmed.'
+FM_AFK_UNCONFIRMED_REPEAT_HEADER='Previous digest delivery unconfirmed, may repeat:'
 
 fm_afk_contract_path() {  # [state-dir]
   printf '%s/.afk-contract' "${1:-$FM_AFK_CONTRACT_STATE}"

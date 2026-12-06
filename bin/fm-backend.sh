@@ -967,10 +967,15 @@ fm_backend_send_literal() {  # <backend> <target> <text> [expected-label]
 # proof-carrying verdict; callers require exact empty for confirmed delivery.
 # A caller holding the Claude lifecycle lock may opt into the automatic input
 # guard. Its context is scoped to this call and consumed by the submit cores.
+# Every verification read the tmux and Herdr cores take after typing runs
+# under the shared deadline helper, so a stalled read ends as a withheld or
+# unconfirmed verdict and the caller releases its lifecycle lock.
 fm_backend_send_text_submit() {  # <backend> <target> <text> <retries> <enter-sleep> <settle> [expected-label] [claude|explicit]
   local backend=$1
   shift
   local fm_submit_claude_backend='' fm_submit_label=${6:-} fm_submit_text=$2
+  local fm_submit_timed_backend=''
+  case "$backend" in tmux|herdr) fm_submit_timed_backend=$backend ;; esac
   if [ "${7:-}" = claude ]; then
     # Control characters cannot be typed safely, and the Claude frame read
     # trims trailing spaces, so neither could be proven before Enter.
@@ -988,6 +993,19 @@ fm_backend_send_text_submit() {  # <backend> <target> <text> <retries> <enter-sl
     cmux) fm_backend_cmux_send_text_submit "$@" ;;
     *) echo "error: no send-text implementation for backend '$backend'" >&2; return 1 ;;
   esac
+}
+
+# fm_backend_submit_pending_text: submit <text> that an earlier attempt
+# already typed and left in the composer, with Enter only and never a retype.
+# Claude input proves the composer holds exactly <text> before each Enter.
+# Only the tmux and Herdr cores support it; other backends echo unsupported.
+fm_backend_submit_pending_text() {  # <backend> <target> <text> <retries> <enter-sleep> [expected-label] [claude|explicit]
+  local fm_submit_enter_only=1
+  case "$1" in
+    tmux|herdr) ;;
+    *) printf 'unsupported'; return 0 ;;
+  esac
+  fm_backend_send_text_submit "$1" "$2" "$3" "$4" "$5" 0 "${6:-}" "${7:-}"
 }
 
 # fm_backend_kill: remove the task's session endpoint (best-effort; a

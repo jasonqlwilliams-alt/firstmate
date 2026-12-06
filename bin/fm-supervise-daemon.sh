@@ -826,14 +826,46 @@ escalate_add() {  # <state> <distilled-item> [wake-sequence]
   printf '%s%s\n' "$prefix" "$item" >> "$buf"
 }
 
+# escalate_retire_unconfirmed: remove from the buffer exactly the items that
+# the unconfirmed digest carried (lines after its first), once one Enter-only
+# submission of that same digest is confirmed. Items added since stay.
+escalate_retire_unconfirmed() {  # <state>
+  local buf="$1/.subsuper-escalations" marker="$1/.subsuper-escalations.unconfirmed" next
+  next="$buf.retire.$$"
+  awk 'FNR == NR { if (FNR > 1) sent[$0]++; next } ($0 in sent) && sent[$0] > 0 { sent[$0]--; next } { print }' \
+    "$marker" "$buf" > "$next" || { rm -f "$next"; return 1; }
+  mv -f "$next" "$buf" || { rm -f "$next"; return 1; }
+  rm -f "$marker" || return 1
+  if [ -s "$buf" ]; then _now > "${buf}.since"; else rm -f "${buf}.since"; fi
+  rm -f "$1/.subsuper-inject-wedged" || true
+}
+
 # Flush the escalation buffer as ONE batched, single-line digest to the
 # supervisor pane. Returns 0 for confirmed delivery or an empty buffer,
-# 2 for an unconfirmed batch consumed after Enter, or 1 to leave it buffered.
+# 2 for an unconfirmed submission, or 1 to leave it buffered.
+# A batch is never retired after Enter without a confirmed submit. An
+# unconfirmed batch stays buffered, and the marker records the exact typed
+# digest followed by the items it carried. The next flush submits only Enter
+# when the composer still holds exactly that digest, and otherwise re-delivers
+# the items inside the next digest under the may-repeat header.
 escalate_flush() {  # <state>
-  local state=$1 buf queue staged items n msg rc=0 flush_in_progress=0
+  local state=$1 buf queue staged items n msg rc=0 flush_in_progress=0 marker prev had_marker=0
   buf="$state/.subsuper-escalations"
+  marker="${buf}.unconfirmed"
   escalate_install_prepared "$state" || return 1
   [ -s "$buf" ] || return 0
+  [ ! -e "$marker" ] || had_marker=1
+  if [ -s "$marker" ]; then
+    prev=$(sed -n 1p "$marker")
+    flush_in_progress=1
+    inject_msg "$prev" "$state" enter-only || rc=$?
+    flush_in_progress=0
+    if [ "$rc" -eq 0 ]; then escalate_retire_unconfirmed "$state" || rc=1; fi
+    if [ "${shutdown_pending:-0}" -eq 1 ]; then cleanup; fi
+    # 3: the composer no longer holds that digest, so re-deliver it below.
+    [ "$rc" -eq 3 ] || return "$rc"
+    rc=0
+  fi
   queue="${FM_WAKE_QUEUE:-$state/.wake-queue}"
   [ -e "$queue" ] || queue=/dev/null
   staged="$buf.staged"
@@ -853,19 +885,29 @@ escalate_flush() {  # <state>
   # Single-line wrapper: no embedded newlines (inject_msg also collapses as a
   # safety net, but keeping the source single-line makes the intent explicit).
   msg=$(printf 'Supervisor escalate (%s event(s)): %s (pre-read; re-arm not needed — watcher daemon-managed)' "$n" "$msg")
-  if [ -e "${buf}.unconfirmed" ]; then
-    msg="$FM_AFK_UNCONFIRMED_DELIVERY_NOTE $msg"
+  if [ "$had_marker" -eq 1 ]; then
+    msg="$FM_AFK_UNCONFIRMED_REPEAT_HEADER $msg"
   fi
+  inject_typed_text=
   inject_msg "$msg" "$state" || rc=$?
   case "$rc" in
-    0|2)
+    0)
       escalation_observed_state=$state
-      if [ "$rc" -eq 2 ]; then
-        : > "${buf}.unconfirmed"
-      else
-        rm -f "${buf}.unconfirmed"
-      fi
+      rm -f "$marker"
       escalate_install_prepared "$state" || rc=1 ;;
+    2)
+      rm -f "$staged"
+      if [ -n "$inject_typed_text" ] \
+        && { printf '%s\n' "$inject_typed_text"; printf '%s\n' "$items"; } > "$marker.$$" \
+        && mv -f "$marker.$$" "$marker"; then
+        # A first uncertain submit restarts the batch clock, so the alarm
+        # follows a digest that stays unconfirmed rather than this attempt.
+        [ "$had_marker" -eq 1 ] || _now > "${buf}.since"
+      else
+        rm -f "$marker.$$"
+        : > "$marker" 2>/dev/null || true
+        log "could not record the unconfirmed digest; it stays buffered for re-delivery under the may-repeat header"
+      fi ;;
     *) rm -f "$staged" ;;
   esac
   flush_in_progress=0
@@ -1377,8 +1419,11 @@ legacy_tmux_window_for_task() {  # <task-key> <state>
 
 # --- injection --------------------------------------------------------------
 # inject_msg: send one escalation digest to the supervisor pane.
-# Returns 0 for confirmed delivery, 2 for an unconfirmed outcome that retires
-# the batch after Enter, or 1 to defer the digest.
+# Returns 0 for confirmed delivery, 2 for an unconfirmed outcome after Enter,
+# or 1 to defer the digest. inject_typed_text holds the exact text typed.
+# With enter-only, <message> is that exact text from an earlier unconfirmed
+# attempt: a Claude composer proven to hold exactly it gets Enter only, an
+# empty composer returns 3 so the caller re-delivers, and anything else defers.
 #
 # Submit model:
 #   - TYPE ONCE, then submit with Enter. Never retype the digest: a swallowed
@@ -1391,8 +1436,8 @@ legacy_tmux_window_for_task() {  # <task-key> <state>
 #     after dim/faint ghost text and borders are ignored (a human's half-typed
 #     line, or a previous injection's unsent text), defer entirely - injecting
 #     would merge with the human's text.
-inject_msg() {  # <message> [state]
-  local msg=$1 state target backend harness retries sleep_s verdict composer encoded submit_mode
+inject_msg() {  # <message> [state] [enter-only]
+  local msg=$1 state target backend harness retries sleep_s verdict composer encoded submit_mode enter_only=${3:-}
   state="${2:-$(_state_root)}"
   # (1) Presence-gate: inject ONLY when afk is active. When afk is off, the
   # daemon self-handles and stays quiet; firstmate drives the normal always-on
@@ -1422,14 +1467,20 @@ inject_msg() {  # <message> [state]
   # send-keys + Enter is unambiguous regardless of how the TUI composer treats
   # them. Then use the canonical typed envelope so downstream consumers retain
   # the exact away-supervisor kind without interpreting this payload's prose.
-  msg=$(_collapse_newlines "$msg")
   submit_mode=explicit
-  if [ "$harness" = claude ]; then
-    submit_mode=claude
-    msg=${msg//[[:cntrl:]]/ }
+  [ "$harness" != claude ] || submit_mode=claude
+  if [ -z "$enter_only" ]; then
+    msg=$(_collapse_newlines "$msg")
+    [ "$submit_mode" != claude ] || msg=${msg//[[:cntrl:]]/ }
+    fm_operational_input_encode away-supervisor "$msg" encoded || return 1
+    msg=$encoded
+  elif [ "$submit_mode" != claude ]; then
+    # Only Claude's composer frame can prove it holds exactly the earlier text.
+    composer=$(fm_backend_composer_state "$backend" "$target" '' explicit 2>/dev/null)
+    if [ "$composer" = empty ]; then return 3; fi
+    log "inject deferred: the unconfirmed digest may still be in the composer (state=${composer:-unknown}); submit or clear it in the pane"
+    return 1
   fi
-  fm_operational_input_encode away-supervisor "$msg" encoded || return 1
-  msg=$encoded
   # (3) Busy-guard: never inject into an in-use supervisor pane.
   if pane_is_busy "$target" "$backend" "$harness"; then
     log "inject deferred: supervisor pane busy (agent mid-turn)"
@@ -1444,7 +1495,16 @@ inject_msg() {  # <message> [state]
   #      target - typing the escalation into a shell could execute it - so defer
   #      on anything that is not affirmatively 'empty'. A deferred escalation
   #      stays buffered for the next cycle or the catch-up flush.
-  if [ "$submit_mode" = explicit ]; then
+  if [ -n "$enter_only" ]; then
+    composer=$(fm_backend_guarded_composer_state "$backend" "$target" '' "$msg" claude '' automatic 2>/dev/null)
+    case "$composer" in
+      pending) ;;
+      empty) return 3 ;;
+      *)
+        log "inject deferred: the composer does not hold exactly the unconfirmed digest (state=${composer:-unknown})"
+        return 1 ;;
+    esac
+  elif [ "$submit_mode" = explicit ]; then
     composer=$(fm_backend_composer_state "$backend" "$target" '' explicit 2>/dev/null)
     if [ "$composer" != empty ]; then
       log "inject deferred: supervisor composer not confirmed-empty (state=${composer:-unknown}: pending input, dead-shell prompt, or unreadable pane)"
@@ -1458,7 +1518,12 @@ inject_msg() {  # <message> [state]
   # re-export of fm_tmux_submit_core - byte-identical to calling it directly.
   retries=${FM_INJECT_CONFIRM_RETRIES:-$INJECT_CONFIRM_RETRIES_DEFAULT}
   sleep_s=${FM_INJECT_CONFIRM_SLEEP:-$INJECT_CONFIRM_SLEEP_DEFAULT}
-  verdict=$(fm_backend_send_text_submit "$backend" "$target" "$msg" "$retries" "$sleep_s" "$sleep_s" '' "$submit_mode")
+  inject_typed_text=$msg
+  if [ -n "$enter_only" ]; then
+    verdict=$(fm_backend_submit_pending_text "$backend" "$target" "$msg" "$retries" "$sleep_s" '' "$submit_mode")
+  else
+    verdict=$(fm_backend_send_text_submit "$backend" "$target" "$msg" "$retries" "$sleep_s" "$sleep_s" '' "$submit_mode")
+  fi
   case "$submit_mode:$verdict" in
     *:unconfirmed:*|claude:pending)
       log "inject delivery unconfirmed after Enter (verdict=$verdict)"
@@ -1886,7 +1951,12 @@ fm_super_main() {
     trap - TERM INT
     shutdown_pending=0
     wedge_alarm_stop_active_notifier
-    escalate_flush "$STATE" 2>/dev/null || true
+    # An unconfirmed digest needs fresh verification reads before it can be
+    # submitted or repeated; it stays buffered for the next daemon instead of
+    # holding shutdown through those reads.
+    if [ ! -e "$STATE/.subsuper-escalations.unconfirmed" ]; then
+      escalate_flush "$STATE" 2>/dev/null || true
+    fi
     if [ -n "${WATCHER_PID:-}" ]; then
       kill "$WATCHER_PID" 2>/dev/null || true
       wait "$WATCHER_PID" 2>/dev/null || true

@@ -136,7 +136,7 @@ A bordered-empty or ghost-only composer is recognized as empty where that backen
 
 **Busy-queued Enter exception (opencode 1.18.4).** OpenCode keeps queued text visible while it is mid-turn, so tmux and herdr delegate the final delivery decision to `fm_composer_queued_enter_verdict` in `bin/fm-composer-lib.sh` rather than treating visible text alone as a swallowed Enter.
 The backend's `empty` verdict confirms delivery of the submitted batch.
-Some unconfirmed outcomes after Enter retire the batch and carry a delivery note into the next digest or return catch-up, as described in [away-mode supervisor support](../../../docs/herdr-backend.md#away-mode-supervisor-support).
+An unconfirmed outcome after Enter keeps the batch buffered for an Enter-only submit or one re-delivery marked as a possible repeat, as described in [away-mode supervisor support](../../../docs/herdr-backend.md#away-mode-supervisor-support).
 [`docs/tmux-backend.md`](../../../docs/tmux-backend.md) and [`docs/herdr-backend.md`](../../../docs/herdr-backend.md) own the backend-specific confirmation signals.
 
 ### Classification policy
@@ -217,7 +217,7 @@ the operational prefix lets firstmate distinguish it from a real captain message
 The session-scoped delivery artifacts are `state/.subsuper-escalations`, its `.staged`, `.prepared`, `.since`, and `.unconfirmed` sidecars, and `state/.subsuper-inject-wedged`.
 Only a recorded submit outcome makes the prepared remainder authoritative.
 Recovery from an interruption before that outcome is recorded keeps the original batch eligible for delivery.
-The `.unconfirmed` note is carried within the current away session, reported at return catch-up if it remains, and cleared on fresh entry or completed return catch-up.
+The `.unconfirmed` record holds the exact unconfirmed digest and its items within the current away session, is reported at return catch-up if it remains, and is cleared on fresh entry or completed return catch-up.
 Always enter through `bin/fm-afk-launch.sh`, which clears prior-session artifacts only for a fresh entry and preserves the current session's buffer on refresh.
 Always exit through `bin/fm-afk-launch.sh stop`, which keeps `state/.afk` present through the daemon's shutdown flush, clears it, and archives the posture record last.
 `docs/herdr-backend.md` "Away-mode supervisor support" owns the current mechanism, and `docs/verification/runtime-backends.md` "Away-mode transport" owns active evidence.
@@ -234,8 +234,7 @@ These properties must hold:
   If the prepared remainder cannot replace the buffer, the same write failure can suppress the wedge alarm until replacement succeeds.
   Return catch-up can clear its gate after publishing evidence even if artifact removal fails. Any delivery artifacts left behind can appear in later catch-up.
 - Wedge detection runs on a bounded cadence while the supervisor binding matches. A mismatch keeps the digest buffered and delays the alarm.
-- If the tmux server is replaced after Enter, readback from a reused pane ID can be mistaken for confirmation and retire the digest.
-- If a non-Claude supervisor swallows Enter and the next tmux binding check fails, the daemon retires the batch as unconfirmed and return catch-up can show only a generic note for that batch.
+- A non-Claude composer cannot prove it holds exactly the unconfirmed digest, so a swallowed Enter there defers until the composer is empty and the items are re-delivered under the may-repeat header.
 - The daemon identifies the supervisor harness at the start of each digest attempt. Switching tools in the same pane during an attempt can leave the original harness's submit rules in use until that attempt ends.
 - Declared external waits are rechecked on a separate, bounded, condition-aware cadence rather than being mislabeled as wedges; items held for the captain are not rechecked while the posture record exists.
 - The catch-all scan backs up the keyword classifier.

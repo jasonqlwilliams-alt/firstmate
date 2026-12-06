@@ -151,6 +151,25 @@ fm_tmux_pane_binding() {  # <target>
   printf '%s\n' "$binding"
 }
 
+# fm_tmux_pane_process: the pane ID plus the PID of the process running in it.
+# The recorded binding above names the tmux server; this names the pane's own
+# process, so a pane ID reused by a respawned process reads differently.
+fm_tmux_pane_process() {  # <target>
+  local identity
+  identity=$(tmux display-message -p -t "$1" '#{pane_id}:#{pane_pid}' 2>/dev/null) || return 1
+  [[ $identity =~ ^%[0-9]+:[1-9][0-9]*$ ]] || return 1
+  printf '%s\n' "$identity"
+}
+
+# fm_tmux_submit_same_pane: true while <target> still holds the server binding
+# and pane process a submission started on. An empty expectation is unchecked.
+fm_tmux_submit_same_pane() {  # <target>
+  if [ -n "${fm_submit_tmux_pane_binding:-}" ] && ! fm_tmux_pane_binding_matches "$1" "$fm_submit_tmux_pane_binding"; then
+    return 1
+  fi
+  [ -z "${fm_submit_tmux_pane_process:-}" ] || [ "$(fm_tmux_pane_process "$1")" = "$fm_submit_tmux_pane_process" ]
+}
+
 fm_tmux_pane_binding_matches() {  # <pane-id> <binding>
   local actual
   [ -n "$2" ] || return 1
@@ -336,6 +355,11 @@ fm_tmux_submit_busy_state() {  # <target> [explicit]
       fm_backend_run_timed "$FM_COMPOSER_CLAUDE_READ_MS" fm_pane_busy_state "$1" || printf 'unknown'
     return 0
   fi
+  if [ "${fm_submit_timed_backend:-}" = tmux ]; then
+    fm_backend_timed_adapter=tmux \
+      fm_backend_run_timed "$FM_COMPOSER_CLAUDE_READ_MS" fm_tmux_submit_busy_state "$@" || printf 'unknown'
+    return 0
+  fi
   target=$(fm_tmux_exact_target "$@") || { printf 'unknown'; return 0; }
   fm_tmux_resolved_busy_state "$target" ''
 }
@@ -366,10 +390,25 @@ fm_tmux_submit_busy_state() {  # <target> [explicit]
 # `unknown` readback supplies no acknowledgement. Busy conversion without
 # the transition evidence could mark an undelivered message delivered.
 fm_tmux_submit_enter_core() {  # <target> <retries> <enter-sleep> [baseline-idle] [explicit]
+  local fm_submit_tmux_pane_binding=${fm_submit_tmux_pane_binding:-} verdict
+  local fm_submit_tmux_pane_process=${fm_submit_tmux_pane_process:-}
+  [ -n "$fm_submit_tmux_pane_binding" ] || fm_submit_tmux_pane_binding=$(fm_tmux_pane_binding "$1" 2>/dev/null) || true
+  [ -n "$fm_submit_tmux_pane_process" ] || fm_submit_tmux_pane_process=$(fm_tmux_pane_process "$1") || true
+  verdict=$(_fm_tmux_submit_enter_observe "$@")
+  # Confirmation binds to the pane's full identity. A pane ID reused by a
+  # replacement process can show its own empty composer after our Enter, so
+  # an empty verdict counts only while the bound identity still matches.
+  if [ "$verdict" = empty ] && ! fm_tmux_submit_same_pane "$1"; then
+    verdict=unconfirmed:unknown
+  fi
+  printf '%s' "$verdict"
+}
+
+_fm_tmux_submit_enter_observe() {  # <target> <retries> <enter-sleep> [baseline-idle] [explicit]
   local target=$1 retries=$2 sleep_s=$3 baseline_idle=${4:-} mode=${5:-} i=0 j state enter_sent=0
   while :; do
     fm_composer_submit_check_input "$target" pending "$enter_sent" || return 0
-    if [ -n "${fm_submit_tmux_pane_binding:-}" ] && ! fm_tmux_pane_binding_matches "$target" "$fm_submit_tmux_pane_binding"; then
+    if ! fm_tmux_submit_same_pane "$target"; then
       if [ "$enter_sent" -eq 0 ]; then printf 'enter-withheld'; else printf 'unconfirmed:unknown'; fi
       return 0
     fi
@@ -409,13 +448,24 @@ fm_tmux_submit_enter_core() {  # <target> <retries> <enter-sleep> [baseline-idle
 
 fm_tmux_submit_core() {  # <target> <text> <retries> <enter-sleep> <settle> [explicit]
   local target=$1 text=$2 retries=$3 sleep_s=$4 settle=$5 mode=${6:-} baseline_idle='' baseline_state
+  local fm_submit_tmux_pane_binding=${fm_submit_tmux_pane_binding:-}
+  local fm_submit_tmux_pane_process=${fm_submit_tmux_pane_process:-}
+  # Bind the submission to the pane's identity before typing, so every later
+  # proof and confirmation refers to the same process.
+  [ -n "$fm_submit_tmux_pane_binding" ] || fm_submit_tmux_pane_binding=$(fm_tmux_pane_binding "$target" 2>/dev/null) || true
+  [ -n "$fm_submit_tmux_pane_process" ] || fm_submit_tmux_pane_process=$(fm_tmux_pane_process "$target") || true
   # The turn-started baseline must predate our own typing: a pane already
   # busy before the text lands can turn "busy" for reasons unrelated to our
   # Enter, so only a clean idle-to-busy transition may confirm a submit.
   baseline_state=$(fm_tmux_submit_busy_state "$target" "$mode")
   [ "$baseline_state" = idle ] && baseline_idle=1
+  if [ "${fm_submit_enter_only:-}" = 1 ]; then
+    # An earlier attempt already typed this text; submit it with Enter only.
+    fm_tmux_submit_enter_core "$target" "$retries" "$sleep_s" "$baseline_idle" "$mode"
+    return 0
+  fi
   fm_composer_submit_check_input "$target" empty || return 0
-  if [ -n "${fm_submit_tmux_pane_binding:-}" ] && ! fm_tmux_pane_binding_matches "$target" "$fm_submit_tmux_pane_binding"; then
+  if ! fm_tmux_submit_same_pane "$target"; then
     printf 'send-failed'
     return 0
   fi

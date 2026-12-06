@@ -467,6 +467,7 @@ case "$1 $2" in
         : > "$FM_DIALOG_CASE/read-started"; sleep 9; : > "$FM_DIALOG_CASE/read-completed" ;;
       stopped:slow-liveness-stop|retry:slow-liveness-retry) sleep 1.1 ;;
       submit-typed:submit-status-timeout*) sleep 8 ;;
+      submit-stalled:submit-post-enter-stall) : > "$FM_DIALOG_CASE/read-started"; sleep 30 ;;
     esac
     case "$phase" in
       submit-working) printf '%s\n' '{"result":{"agent":{"agent_status":"working"}}}' ;;
@@ -496,6 +497,10 @@ case "$1 $2" in
       composer:local-doorbell-slow-before|doorbell-typed:local-doorbell-slow-after)
         : > "$FM_DIALOG_CASE/read-started"; sleep 9; : > "$FM_DIALOG_CASE/read-completed" ;;
     esac
+    if [ "$phase:$FM_DIALOG_MODE" = submit-stalled:submit-post-enter-stall ]; then
+      : > "$FM_DIALOG_CASE/read-started"
+      sleep 30
+    fi
     if [ "$phase:$FM_DIALOG_MODE" = doorbell-typed:doorbell-stalled ]; then
       : > "$FM_DIALOG_CASE/read-started"
       sleep 9
@@ -573,6 +578,7 @@ case "$1 $2" in
     case "$phase:$FM_DIALOG_MODE" in
       submit-typed:submit-native|submit-typed:submit-crlf|submit-typed:submit-skill-relaunch) printf 'submit-working\n' ;;
       submit-typed:submit-retry-success) printf 'submit-retry\n' ;;
+      submit-typed:submit-post-enter-stall) printf 'submit-stalled\n' ;;
       submit-retry:submit-retry-success) printf 'submit-retry-once\n'; exit 1 ;;
       submit-retry-once:submit-retry-success) printf 'submit-working\n' ;;
       submit-typed:submit-first-failed) printf '%s\n' "$phase"; exit 1 ;;
@@ -748,11 +754,11 @@ for mode in dialog long-dialog picker-history dialog-unreadable dialog-slow-live
 done
 pass 'styled Herdr exit retries only a proven pending command, and exit and doorbell send no key to the dialog'
 
-for mode in submit-native submit-crlf submit-retry-success submit-first-failed submit-status-timeout submit-status-timeout-opencode submit-trailing-space submit-relaunching; do
+for mode in submit-native submit-crlf submit-retry-success submit-first-failed submit-status-timeout submit-status-timeout-opencode submit-post-enter-stall submit-trailing-space submit-relaunching; do
   export FM_DIALOG_MODE="$mode" FM_DIALOG_CASE="$TMP_ROOT/herdr-$mode"
   mkdir -p "$FM_DIALOG_CASE/state"
   cp "$meta" "$FM_DIALOG_CASE/state/exitdialog.meta"
-  if [ "$mode" = submit-status-timeout-opencode ]; then
+  if [ "$mode" = submit-status-timeout-opencode ] || [ "$mode" = submit-post-enter-stall ]; then
     sed -i.bak 's/^harness=claude$/harness=opencode/' "$FM_DIALOG_CASE/state/exitdialog.meta"
   fi
   printf 'composer\n' > "$FM_DIALOG_CASE/phase"
@@ -772,9 +778,11 @@ for mode in submit-native submit-crlf submit-retry-success submit-first-failed s
     assert_present "$FM_DIALOG_CASE/held" 'the simulated relaunch never took the lifecycle lock'
   fi
   rc=0
+  started=$SECONDS
   out=$(PATH="$TMP_ROOT/bin:$ORIGINAL_PATH" FM_HOME="$TMP_ROOT/home" FM_STATE_OVERRIDE="$FM_DIALOG_CASE/state" \
     FM_ROOT_OVERRIDE="$ROOT" FM_SEND_SETTLE=0 FM_SEND_SLEEP=0 FM_BACKEND_HERDR_SUBMIT_MIN_SLEEP=0 \
     "$ROOT/bin/fm-send.sh" exitdialog "$message" 2>&1) || rc=$?
+  elapsed=$((SECONDS - started))
   input=$(cat "$FM_DIALOG_CASE/input" 2>/dev/null || true)
   if [ -n "$holder" ]; then
     : > "$FM_DIALOG_CASE/trigger"
@@ -809,6 +817,17 @@ for mode in submit-native submit-crlf submit-retry-success submit-first-failed s
     submit-first-failed)
       expect_code 1 "$rc" "a failed first Enter should report delivery failure: $out"
       assert_absent "$reply" 'a failed first Enter retained a known-undelivered reply expectation'
+      ;;
+    submit-post-enter-stall)
+      # Every post-Enter verification read stalls. Each runs under its
+      # deadline, so the send ends unconfirmed and frees the lifecycle lock.
+      expect_code 3 "$rc" "a stalled post-Enter read should end as unconfirmed delivery: $out"
+      assert_present "$FM_DIALOG_CASE/read-started" 'the post-Enter verification read never stalled'
+      [ "$elapsed" -lt 25 ] || fail "a stalled post-Enter read held the send for ${elapsed}s"
+      [ "$(grep -c '^enter$' "$FM_DIALOG_CASE/input")" -eq 1 ] || fail 'a stalled read caused another Enter'
+      bash -c '. "$1/bin/fm-wake-lib.sh"; lock="$2/state/.control-exitdialog.lock"
+        fm_lock_try_acquire "$lock" && fm_lock_release "$lock"' _ "$ROOT" "$FM_DIALOG_CASE" \
+        || fail 'the lifecycle lock stayed held after a stalled post-Enter read'
       ;;
     submit-status-timeout*)
       expect_code 1 "$rc" "a timed-out pre-Enter status read should fail the send: $out"

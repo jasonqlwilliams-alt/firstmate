@@ -78,6 +78,9 @@ If the screen cannot be read in time, the restart may report a timeout without n
 The automatic input guard applies to inbox doorbells and other typed sends that resolve to a task recorded as Claude, including native commands and explicit backend targets matched to that record.
 The same doorbell guard applies to watcher re-rings and on the remote secondmate's host.
 Recorded local typed and key sends recheck the route and read the current harness under the task's lifecycle lock, then hold it through submission or the key and any harness-specific follow-up.
+On tmux and Herdr, every verification read a typed send takes after typing runs under a deadline of about seven seconds, for every harness.
+A read that runs out of time withholds Enter before the first Enter and leaves delivery unconfirmed after it, so the send ends and releases the lock.
+On tmux, confirmation also requires the pane to keep the process it had when typing began, so a pane ID reused by a respawned process never confirms delivery.
 A local `$`-prefixed task send reads the current harness under that same lock before choosing the inbox or typed route.
 Prose and fire-and-forget steers to task selectors can enqueue under the task metadata lock while lifecycle control is busy.
 Doorbells verify the recorded backend and target under the lifecycle lock and use the current recorded harness to choose the composer guard.

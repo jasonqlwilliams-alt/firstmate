@@ -1600,9 +1600,17 @@ fm_composer_update_picker_scan() {  # <screen> [anchor-row] [expected-text]
 # Backend submit cores share these checks when the dispatcher has opted into
 # automatic Claude input. Other submits continue using their adapter's reads.
 fm_composer_submit_state() {  # <target> <fallback-state-fn> [expected-label]
+  local state
   if [ -n "${fm_submit_claude_backend:-}" ]; then
     fm_backend_guarded_composer_state "$fm_submit_claude_backend" "$1" \
       "${fm_submit_label:-}" "${fm_submit_text:-}" claude '' automatic
+  elif [ -n "${fm_submit_timed_backend:-}" ]; then
+    if state=$(fm_backend_timed_adapter=$fm_submit_timed_backend \
+      fm_backend_run_timed "$FM_COMPOSER_CLAUDE_READ_MS" "$2" "$1" "${3:-}"); then
+      printf '%s' "${state:-unknown}"
+    else
+      case "$?" in 124) printf 'timeout' ;; *) printf 'unknown' ;; esac
+    fi
   else
     "$2" "$1" "${3:-}"
   fi
@@ -1624,9 +1632,15 @@ fm_composer_submit_check_input() {  # <target> <empty|pending> [enter-sent]
   return 1
 }
 
+# A verification read that ran out of time never proves anything: before Enter
+# it withholds Enter, and after Enter it leaves delivery unconfirmed.
 fm_composer_submit_result() {  # <verdict> <enter-sent>
   if [ -z "${fm_submit_claude_backend:-}" ]; then
-    printf '%s' "$1"
+    case "$1:$2" in
+      timeout:0) printf 'enter-withheld' ;;
+      timeout:*) printf 'unconfirmed:timeout' ;;
+      *) printf '%s' "$1" ;;
+    esac
   elif [ "$2" = 0 ]; then
     printf 'send-failed'
   else

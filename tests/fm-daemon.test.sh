@@ -494,7 +494,8 @@ test_interrupted_flush_preserves_the_original_digest() (
 
 test_failed_buffer_replace_cannot_replay_a_digest() (
   local dir state buffer backlog submit_rc
-  for submit_rc in 0 2; do
+  # shellcheck disable=SC2043 # Only a confirmed submit installs the remainder; an unconfirmed batch stays buffered.
+  for submit_rc in 0; do
     dir=$(make_supercase "buffer-replace-failure-$submit_rc")
     state="$dir/state"
     buffer="$state/.subsuper-escalations"
@@ -3543,24 +3544,43 @@ test_inject_msg_defers_on_unrecognized_composer_state() {
 # background-tasks exit confirmation or an unsent draft defers with the digest
 # still buffered and no key sent. The capture omits the invisible wire marker,
 # as Claude does, but a visible edit or a new confirmation must withhold Enter.
+# An unconfirmed submit never retires the batch. When the composer is empty
+# again, the next flush re-delivers it once under the may-repeat header.
 check_unconfirmed_digest() {
-  local fakebin=$1 state=$2 keys=$3 first_event=$4 original rendered
-  [ ! -s "$state/.subsuper-escalations" ] || fail 'the unconfirmed batch stayed buffered'
-  original=$(cat "$keys")
-  PATH="$fakebin:$PATH" escalate_flush "$state" || fail 'flush of the consumed batch failed'
-  [ "$(cat "$keys")" = "$original" ] || fail 'the unconfirmed batch was sent again'
+  local fakebin=$1 state=$2 keys=$3 first_event=$4 rendered
+  assert_contains "$(cat "$state/.subsuper-escalations")" "$first_event" 'the unconfirmed batch was retired'
+  [ -s "$state/.subsuper-escalations.unconfirmed" ] || fail 'the unconfirmed digest was not recorded'
   escalate_add "$state" "done: following event"
-  PATH="$fakebin:$PATH" escalate_flush "$state" || fail 'the next digest did not submit'
+  PATH="$fakebin:$PATH" escalate_flush "$state" || fail 'the re-delivery digest did not submit'
+  [ ! -s "$state/.subsuper-escalations" ] || fail 'the confirmed re-delivery stayed buffered'
+  assert_absent "$state/.subsuper-escalations.unconfirmed" 'the confirmed re-delivery kept its uncertainty record'
   escalate_add "$state" "done: third event"
   PATH="$fakebin:$PATH" escalate_flush "$state" || fail 'the third digest did not submit'
   rendered=$(tr '\r' '\n' < "$keys")
-  [ "$(printf '%s\n' "$rendered" | grep -Fc "$first_event")" -eq 1 ] \
-    || fail 'the prior event was dropped or replayed'
+  [ "$(printf '%s\n' "$rendered" | grep -Fc "$first_event")" -eq 2 ] \
+    || fail 'the unconfirmed event was not re-delivered exactly once'
   assert_contains "$(printf '%s\n' "$rendered" | sed -n '2p')" \
-    'Delivery of the previous digest was unconfirmed. Supervisor escalate' 'the next digest did not begin with the delivery note'
-  [ "$(printf '%s\n' "$rendered" | grep -Fc 'Delivery of the previous digest was unconfirmed.')" -eq 1 ] \
-    || fail 'the delivery note appeared in multiple digests'
-  [ "$(tr -cd '\r' < "$keys" | wc -c | tr -d ' ')" -eq 3 ] || fail 'expected one Enter for each distinct digest'
+    'Previous digest delivery unconfirmed, may repeat: Supervisor escalate' 'the re-delivery did not begin with the may-repeat header'
+  [ "$(printf '%s\n' "$rendered" | grep -Fc 'may repeat')" -eq 1 ] \
+    || fail 'the may-repeat header appeared in more than the re-delivery'
+  [ "$(tr -cd '\r' < "$keys" | wc -c | tr -d ' ')" -eq 3 ] || fail 'expected one Enter for each digest'
+}
+
+# The first Enter was swallowed and its outcome unreadable, so the digest is
+# still in the composer. The next flush proves exactly that text and submits
+# it with Enter only, never retyping it, then retires only the items it carried.
+check_held_digest() {
+  local fakebin=$1 state=$2 keys=$3 first_event=$4
+  assert_contains "$(cat "$state/.subsuper-escalations")" "$first_event" 'the unconfirmed batch was retired'
+  escalate_add "$state" "done: arrived after the held digest"
+  PATH="$fakebin:$PATH" escalate_flush "$state" || fail 'the held digest was not submitted'
+  [ "$(grep -Fc "$first_event" "$keys")" -eq 1 ] || fail 'the held digest was retyped'
+  [ "$(tr -cd '\r' < "$keys" | wc -c | tr -d ' ')" -eq 2 ] || fail 'the held digest did not get exactly one more Enter'
+  assert_absent "$state/.subsuper-escalations.unconfirmed" 'the confirmed held digest kept its uncertainty record'
+  assert_not_contains "$(cat "$state/.subsuper-escalations")" "$first_event" 'the submitted held item stayed buffered'
+  assert_contains "$(cat "$state/.subsuper-escalations")" 'arrived after the held digest' 'a newer item was retired with the held digest'
+  PATH="$fakebin:$PATH" escalate_flush "$state" || fail 'the newer item did not submit'
+  assert_not_contains "$(cat "$keys")" 'may repeat' 'a proven Enter-only submit still marked the next digest as a repeat'
 }
 
 test_inject_msg_claude_primary_requires_composer_proof() (
@@ -3601,13 +3621,14 @@ static void dialog(const char *path) {
   fflush(stdout);
 }
 int main(int argc, char **argv) {
-  struct termios t; FILE *f; char b[4096] = ""; size_t n = 0; char c;
+  struct termios t; FILE *f; char b[4096] = ""; size_t n = 0; char c; int swallowed = 0;
   if (argc < 2 || argc > 4) return 2;
   if (tcgetattr(0, &t) == 0) { t.c_lflag &= ~(ICANON | ECHO); t.c_iflag &= ~ICRNL; tcsetattr(0, TCSANOW, &t); }
   if (argc == 4) dialog(argv[2]); else composer(b);
   while (read(0, &c, 1) == 1) {
     f = fopen(argv[1], "a"); if (!f) return 2; fputc(c, f); fclose(f);
     if (argc == 3) { dialog(argv[2]); continue; }
+    if (c == '\r' && getenv("FM_TEST_CLAUDE_SWALLOW_ENTER") && !swallowed++) continue;
     if (c == '\r') { n = 0; b[0] = 0; composer(b); continue; }
     if (n + 1 < sizeof(b)) { b[n++] = c; b[n] = 0; }
     composer(b);
@@ -3625,6 +3646,15 @@ if [ "${1:-}" = capture-pane ] && [ -n "${FM_TEST_BLIND_KEYS:-}" ] \
   exit 1
 fi
 SH
+    # A replacement process takes over the same pane ID right after Enter and
+    # shows its own empty composer.
+    # shellcheck disable=SC2016 # The generated tmux stub expands these variables.
+    {
+      printf 'if [ "${1:-} ${4:-}" = "send-keys Enter" ] && [ -n "${FM_TEST_RESPAWN_AFTER_ENTER:-}" ]; then\n'
+      printf '  %q -f /dev/null -L "${FM_TEST_TMUX_SERVER:-%s}" "$@" || exit 1\n' "$tmux_bin" "$socket"
+      printf '  exec %q -f /dev/null -L "${FM_TEST_TMUX_SERVER:-%s}" respawn-pane -k -t "$3" "$FM_TEST_RESPAWN_AFTER_ENTER"\n' "$tmux_bin" "$socket"
+      printf 'fi\n'
+    }
     # shellcheck disable=SC2016 # The generated tmux stub expands these variables.
     printf 'exec %q -f /dev/null -L "${FM_TEST_TMUX_SERVER:-%s}" "$@"\n' "$tmux_bin" "$socket"
   } > "$dir/bin/tmux"
@@ -3632,8 +3662,8 @@ SH
   trap 'if [ -n "$daemon_pid" ]; then kill "$daemon_pid" 2>/dev/null || true; wait_for_exit "$daemon_pid" 100 || true; fi
     "$tmux_bin" -L "$socket" kill-server 2>/dev/null || true
     "$tmux_bin" -L "$socket-replacement" kill-server 2>/dev/null || true' EXIT
-  local original_binding live_binding rc
-  for kind in missing-pane empty edited dialog draft dialog-after-typing unidentified unconfirmed; do
+  local original_binding live_binding rc original_process live_process
+  for kind in missing-pane empty edited dialog draft dialog-after-typing unidentified unconfirmed held respawned; do
     keys="$dir/$kind.keys"
     : > "$keys"
     if [ "$kind" = dialog ]; then
@@ -3646,6 +3676,8 @@ SH
       PATH="$dir/bin:$PATH" tmux new-session -d -s "$kind" -x 180 -y 40 "'$dir/unidentified' '$keys'"
     elif [ "$kind" = edited ]; then
       PATH="$dir/bin:$PATH" tmux new-session -d -s "$kind" -x 260 -y 40 "FM_TEST_CLAUDE_EDITED=1 '$dir/claude' '$keys'"
+    elif [ "$kind" = held ]; then
+      PATH="$dir/bin:$PATH" tmux new-session -d -s "$kind" -x 260 -y 40 "FM_TEST_CLAUDE_SWALLOW_ENTER=1 '$dir/claude' '$keys'"
     else
       PATH="$dir/bin:$PATH" tmux new-session -d -s "$kind" -n supervisor -x 260 -y 40 "'$dir/claude' '$keys'"
     fi
@@ -3679,6 +3711,30 @@ SH
       assert_not_contains "$(cat "$LOG")" 'max-defer flush succeeded' 'max-defer reported unconfirmed delivery as confirmed'
       assert_absent "$state/.subsuper-inject-wedged" 'max-defer raised a wedge alarm for a consumed batch'
       check_unconfirmed_digest "$dir/bin" "$state" "$keys" "$event"
+      continue
+    fi
+    if [ "$kind" = held ] || [ "$kind" = respawned ]; then
+      rm -f "$state/.subsuper-escalations.unconfirmed"
+      : > "$LOG"
+      # shellcheck disable=SC2030,SC2031 # This subshell sets its own endpoint.
+      export FM_SUPERVISOR_BACKEND=tmux FM_SUPERVISOR_TARGET="$target"
+      if [ "$kind" = held ]; then
+        PATH="$dir/bin:$PATH" FM_TEST_BLIND_KEYS="$keys" FM_INJECT_CONFIRM_RETRIES=1 \
+          FM_ESCALATE_BATCH_SECS=0 escalate_flush "$state" && fail 'a swallowed, unreadable Enter was confirmed'
+        check_held_digest "$dir/bin" "$state" "$keys" "$event"
+      else
+        original_process=$(PATH="$dir/bin:$PATH" tmux display-message -p -t "$pane" '#{pane_id}:#{pane_pid}')
+        PATH="$dir/bin:$PATH" FM_TEST_RESPAWN_AFTER_ENTER="'$dir/claude' '$dir/respawned-new.keys'" \
+          FM_INJECT_CONFIRM_RETRIES=1 FM_ESCALATE_BATCH_SECS=0 escalate_flush "$state" \
+          && fail 'an empty composer in a replacement process confirmed the digest'
+        live_process=$(PATH="$dir/bin:$PATH" tmux display-message -p -t "$pane" '#{pane_id}:#{pane_pid}')
+        [ "${live_process%%:*}" = "${original_process%%:*}" ] && [ "$live_process" != "$original_process" ] \
+          || fail 'precondition: the pane was not replaced under the same pane ID'
+        assert_contains "$(cat "$LOG")" 'inject delivery unconfirmed after Enter' 'the reused pane ID was not reported as unconfirmed'
+        assert_contains "$(cat "$state/.subsuper-escalations")" "$event" 'the digest was retired on a reused pane ID'
+        [ -s "$state/.subsuper-escalations.unconfirmed" ] || fail 'the reused pane ID did not record the unconfirmed digest'
+      fi
+      unset FM_SUPERVISOR_BACKEND FM_SUPERVISOR_TARGET
       continue
     fi
     out=$(PATH="$dir/bin:$PATH" FM_DAEMON_PRIMARY_HARNESS=opencode CLAUDECODE=1 FM_SUPERVISOR_BACKEND=tmux \
@@ -3872,7 +3928,7 @@ SH
   expect_code 2 "$rc" 'an unconfirmed Herdr Enter should report a distinct consumed outcome'
   assert_contains "$(cat "$LOG")" 'inject delivery unconfirmed after Enter' 'uncertain delivery was not logged'
   check_unconfirmed_digest "$dir/fakebin" "$state" "$dir/keys" 'uncertain Herdr event'
-  pass 'Herdr keeps a pre-Enter deferral and never repeats an unconfirmed submission'
+  pass 'Herdr keeps a pre-Enter deferral and re-delivers an unconfirmed submission once under the may-repeat header'
 
   : > "$dir/keys"
   escalate_add "$state" 'done: ambiguous Herdr readback'
@@ -3885,7 +3941,7 @@ SH
   ) || exit 1
   rm -f "$dir/entered"
   check_unconfirmed_digest "$dir/fakebin" "$state" "$dir/keys" 'ambiguous Herdr readback'
-  pass 'Herdr retry exhaustion consumes an ambiguous post-Enter digest'
+  pass 'Herdr retry exhaustion keeps an ambiguous post-Enter digest for marked re-delivery'
 
   queue_check() {
     FM_HOME="$dir" FM_STATE_OVERRIDE="$state" bash -c '. "$1"; fm_wake_append check "$2" "check: $2"' \
@@ -3933,7 +3989,7 @@ SH
   daemon_pid=''
   unset FM_SUPERVISOR_BINDING
   [ ! -s "$state/.wake-queue" ] || fail 'the submitted check wake was left replayable at shutdown'
-  [ ! -s "$state/.subsuper-escalations" ] || fail 'shutdown left the uncertain batch buffered'
+  assert_contains "$(cat "$state/.subsuper-escalations")" 'check: term-during-readback' 'shutdown retired the unconfirmed batch'
 
   queue_check following-restart || fail 'could not queue the post-restart wake'
   start_herdr_daemon
@@ -3943,9 +3999,11 @@ SH
   done
   [ "$i" -lt 150 ] || fail "the restarted daemon did not submit the next wake: $(cat "$dir/daemon.out")"
   assert_contains "$(tr '\r' '\n' < "$dir/keys" | sed -n '2p')" 'check: following-restart' 'restart did not deliver the new wake'
-  [ "$(tr '\r' '\n' < "$dir/keys" | grep -Fc 'check: term-during-readback')" -eq 1 ] \
-    || fail 'the shutdown wake was submitted again after restart'
-  pass 'shutdown during readback leaves the submitted wake acknowledged across restart'
+  [ "$(tr '\r' '\n' < "$dir/keys" | grep -Fc 'check: term-during-readback')" -eq 2 ] \
+    || fail 'the unconfirmed wake was not re-delivered exactly once after restart'
+  assert_contains "$(tr '\r' '\n' < "$dir/keys" | sed -n '2p')" 'Previous digest delivery unconfirmed, may repeat:' \
+    'the restart re-delivery did not carry the may-repeat header'
+  pass 'shutdown during readback keeps the unconfirmed wake for one marked re-delivery after restart'
 )
 
 test_afk_start_refuses_when_flag_cannot_be_written
