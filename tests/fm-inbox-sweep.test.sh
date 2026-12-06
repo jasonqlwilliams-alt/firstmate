@@ -559,30 +559,65 @@ test_watcher_rewakes_a_stranded_note() {
 # pending for the next cycle, and an ordinary (non-successor) watcher must not
 # then announce "check: rearm-resurface" for a queue that holds nothing.
 test_failed_sweep_append_opens_no_recovery_episode() {
-  local home id marker marker_before marker_after
-  new_home failedappend; home=$CASE_HOME; id=$NOTE_ID
-  ack_queue "$home"
-  marker="$home/state/.watcher-down"
-  marker_before=absent
-  [ ! -e "$marker" ] || marker_before=$(cat "$marker") || fail "failedappend: could not read the recovery record"
-  case "$marker_before" in
-    absent|acked:*) ;;
-    *) fail "failedappend: the fixture should start with no open recovery episode, got $marker_before" ;;
-  esac
-  { rm -f -- "$home/state/.wake-queue.seq" && mkdir "$home/state/.wake-queue.seq"; } \
-    || fail "failedappend: could not make the sequence file unwritable"
-  start_watcher "$home" 0
-  if ! wait_for_poll "$home" 3; then
+  local fault home id marker marker_before marker_after seq same_bytes real_cat
+  for fault in directory full; do
+    [ "$fault" != full ] || [ -c /dev/full ] || continue
+    new_home "failedappend-$fault"; home=$CASE_HOME; id=$NOTE_ID
+    ack_queue "$home"
+    marker="$home/state/.watcher-down"
+    case "$(cat "$marker")" in
+      acked:*) ;;
+      *) fail "failedappend-$fault: the fixture must start with an acknowledged recovery record" ;;
+    esac
+    cp "$marker" "$home/recovery-before" && touch -t 200001010000 "$marker" \
+      || fail "failedappend-$fault: could not save the original recovery record"
+    if [ "$(uname)" = Darwin ]; then
+      marker_before=$(/usr/bin/stat -f '%i:%m' "$marker") || fail "failedappend-$fault: could not stat the recovery record"
+    else
+      marker_before=$(stat -c '%i:%Y' "$marker") || fail "failedappend-$fault: could not stat the recovery record"
+    fi
+
+    seq="$home/state/.wake-queue.seq"
+    rm -f -- "$seq" || fail "failedappend-$fault: could not remove the sequence file"
+    if [ "$fault" = directory ]; then
+      mkdir "$seq" || fail "failedappend-directory: could not block sequence writes"
+      start_watcher "$home" 0
+    else
+      real_cat=$(command -v cat)
+      mkdir "$home/fakebin" && ln -s /dev/full "$seq" \
+        || fail "failedappend-full: could not prepare the full device"
+      cat > "$home/fakebin/cat" <<'SH'
+#!/usr/bin/env bash
+if [ "${1:-}" = "$FM_STATE_OVERRIDE/.wake-queue.seq" ]; then
+  exit 1
+fi
+exec "$INBOX_TEST_CAT" "$@"
+SH
+      chmod +x "$home/fakebin/cat" || fail "failedappend-full: could not prepare the sequence reader"
+      PATH="$home/fakebin:$PATH" INBOX_TEST_CAT="$real_cat" LC_ALL=C start_watcher "$home" 0
+    fi
+    if ! wait_for_poll "$home" 3; then
+      stop_watcher
+      fail "failedappend-$fault: the watcher stopped polling after the failed append: $(cat "$home/watch.out") $(cat "$home/watch.err")"
+    fi
+    same_bytes=0
+    cmp -s "$home/recovery-before" "$marker" && same_bytes=1
+    if [ "$(uname)" = Darwin ]; then
+      marker_after=$(/usr/bin/stat -f '%i:%m' "$marker" 2>/dev/null)
+    else
+      marker_after=$(stat -c '%i:%Y' "$marker" 2>/dev/null)
+    fi
     stop_watcher
-    fail "failedappend: the watcher stopped polling after the failed append: $(cat "$home/watch.out") $(cat "$home/watch.err")"
-  fi
-  marker_after=absent
-  [ ! -e "$marker" ] || marker_after=$(cat "$marker" 2>/dev/null || echo unreadable)
-  stop_watcher
-  assert_eq "$marker_after" "$marker_before" "failedappend: a failed sweep append must not publish a recovery marker"
-  assert_eq "$(cat "$home/watch.out")" "" "failedappend: no rearm-resurface wake follows the failed append"
-  assert_eq "$(inbox_rows "$home" "$id")" 0 "failedappend: the failed append queued no row"
-  [ -f "$home/state/inbox/$id.note" ] || fail "failedappend: the note must stay pending for a later cycle"
+    if [ "$fault" = full ]; then
+      assert_contains "$(cat "$home/watch.err")" 'No space left on device' 'failedappend-full: the append hit ENOSPC'
+    fi
+    assert_contains "$(cat "$home/state/.watch-triage.log")" 'captain inbox sweep failed' "failedappend-$fault: the watcher attempted the append"
+    assert_eq "$same_bytes" 1 "failedappend-$fault: the original recovery marker bytes must survive"
+    assert_eq "$marker_after" "$marker_before" "failedappend-$fault: the recovery marker inode and mtime must survive"
+    assert_eq "$(cat "$home/watch.out")" "" "failedappend-$fault: no rearm-resurface wake follows the failed append"
+    assert_eq "$(inbox_rows "$home" "$id")" 0 "failedappend-$fault: the failed append queued no row"
+    [ -f "$home/state/inbox/$id.note" ] || fail "failedappend-$fault: the note must stay pending for a later cycle"
+  done
   pass "a failed sweep append opens no recovery episode and causes no rearm-resurface"
 }
 

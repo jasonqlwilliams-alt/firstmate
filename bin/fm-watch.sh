@@ -2251,7 +2251,7 @@ inbox_rewake_pending() {
       id=${f##*/}
       id=${id%.note}
       fm_inbox_needs_wake_locked "$inbox" "$id" "$queued" || continue
-      if fm_inbox_append_wake_locked "$id" try retract 2>/dev/null; then
+      if fm_inbox_append_wake_locked "$id" sweep; then
         rewoke=0
         mark="$inbox/.rewake/$id"
         { mkdir -p "$inbox/.rewake" && rm -f -- "$mark" && : > "$mark"; } 2>/dev/null \

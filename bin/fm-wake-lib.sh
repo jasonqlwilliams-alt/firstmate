@@ -880,58 +880,6 @@ _fm_recovery_marker_publish_with_lock() {
   return "$rc"
 }
 
-# Retractable downtime publication, for an append whose failure must leave no
-# recovery episode behind. It snapshots the marker before publishing;
-# _fm_recovery_marker_retract later restores that snapshot only while the
-# marker still holds exactly the bytes this publication wrote, so any newer
-# publication by another owner is kept.
-_fm_recovery_marker_publish_retractable() {  # <wait|bounded|try> <marker>
-  local mode=$1 marker=$2 lock="$2.lock" prior prior_bytes='' published='' rc=0
-  _FM_RECOVERY_MARKER_RETRACT=
-  _fm_recovery_marker_lock "$mode" "$lock" || return
-  if [ ! -e "$marker" ] && [ ! -L "$marker" ]; then
-    prior='absent'
-  elif [ -f "$marker" ] && [ ! -L "$marker" ]; then
-    prior='file'
-    IFS= read -r -d '' prior_bytes < "$marker" || true
-  else
-    prior='keep'
-  fi
-  _fm_recovery_marker_publish_locked "$marker" downtime || rc=$?
-  if [ "$rc" -eq 0 ] && [ "$prior" != keep ] && [ -f "$marker" ] && [ ! -L "$marker" ]; then
-    IFS= read -r -d '' published < "$marker" || true
-    _FM_RECOVERY_MARKER_RETRACT=$prior
-    _FM_RECOVERY_MARKER_PRIOR=$prior_bytes
-    _FM_RECOVERY_MARKER_PUBLISHED=$published
-  fi
-  fm_lock_release "$lock"
-  return "$rc"
-}
-
-_fm_recovery_marker_retract() {  # <wait|bounded|try> <marker>
-  local mode=$1 marker=$2 lock="$2.lock" current='' tmp rc=0
-  [ -n "${_FM_RECOVERY_MARKER_RETRACT:-}" ] || return 1
-  _fm_recovery_marker_lock "$mode" "$lock" || return
-  if [ -f "$marker" ] && [ ! -L "$marker" ]; then
-    IFS= read -r -d '' current < "$marker" || true
-    if [ "$current" = "$_FM_RECOVERY_MARKER_PUBLISHED" ]; then
-      if [ "$_FM_RECOVERY_MARKER_RETRACT" = absent ]; then
-        rm -f -- "$marker" || rc=1
-      elif ! tmp=$(mktemp "${marker}.tmp.XXXXXX"); then
-        rc=1
-      elif ! printf '%s' "$_FM_RECOVERY_MARKER_PRIOR" > "$tmp" \
-        || ! chmod 0600 "$tmp" \
-        || ! _fm_atomic_replace "$tmp" "$marker"; then
-        rm -f -- "$tmp"
-        rc=1
-      fi
-    fi
-  fi
-  fm_lock_release "$lock"
-  _FM_RECOVERY_MARKER_RETRACT=
-  return "$rc"
-}
-
 _fm_recovery_marker_begin_handling() {
   local marker=$1 expected_generation=${2:-} watcher=${3:-} watch_path=${4:-} lock line generation rc=0
   lock="${marker}.lock"
@@ -2550,18 +2498,15 @@ fm_wake_append() {
   return "$status"
 }
 
-# fm_wake_append_locked <kind> <key> <payload> [wait|bounded|try] [newline] [retract]
+# fm_wake_append_locked <kind> <key> <payload> [wait|bounded|sweep] [newline]
 # Locked core of fm_wake_append: appends the wake row under an already-held
 # FM_WAKE_QUEUE_LOCK. Callers that must commit another durable record atomically
 # with the append (holding this lock excludes the drain's acknowledgement, which
 # deletes consumed rows under the same lock) acquire the lock once, run this and
 # their own write, then release.
-# With `retract`, a failed append restores the downtime recovery marker it
-# published, so a caller that will simply retry later opens no recovery
-# episode for a wake that never reached the queue.
 fm_wake_append_locked() {
-  local kind=$1 key=$2 payload=$3 clean_key clean_payload epoch seq seq_file status
-  local recovery_marker separator='' published
+  local kind=$1 key=$2 payload=$3 mode=${4:-wait} clean_key clean_payload epoch seq seq_file status=0
+  local recovery_marker recovery_lock separator=''
   if [ -n "${FM_BOOTSTRAP_NETWORK_LOCK_GEN:-}" ]; then
     fm_session_network_worker_owns_claim "$STATE" || return 1
   fi
@@ -2575,29 +2520,27 @@ fm_wake_append_locked() {
   epoch=$(date +%s)
   seq_file="$STATE/.wake-queue.seq"
   recovery_marker="$STATE/.watcher-down"
-  status=0
-
-  if [ "${6:-}" = retract ]; then
-    _fm_recovery_marker_publish_retractable "${4:-wait}" "$recovery_marker" || status=$?
+  recovery_lock="$recovery_marker.lock"
+  if [ "$mode" = sweep ]; then
+    _fm_recovery_marker_lock try "$recovery_lock" || return
   else
-    _fm_recovery_marker_publish_with_lock "${4:-wait}" "$recovery_marker" downtime || status=$?
+    _fm_recovery_marker_publish_with_lock "$mode" "$recovery_marker" downtime || return
   fi
-  published=$status
-  if [ "$status" -eq 0 ]; then
-    seq=$(cat "$seq_file" 2>/dev/null || echo 0)
-    case "$seq" in
-      ''|*[!0-9]*) seq=0 ;;
-    esac
-    seq=$((seq + 1))
-    printf '%s\n' "$seq" > "$seq_file" || status=$?
-  fi
+  seq=$(cat "$seq_file" 2>/dev/null || echo 0)
+  case "$seq" in
+    ''|*[!0-9]*) seq=0 ;;
+  esac
+  seq=$((seq + 1))
+  printf '%s\n' "$seq" > "$seq_file" || status=$?
   if [ "$status" -eq 0 ]; then
     [ "${5:-}" != newline ] || separator=$'\n'
     printf '%s%s\t%s\t%s\t%s\t%s\n' "$separator" "$epoch" "$seq" "$kind" "$clean_key" "$clean_payload" >> "$FM_WAKE_QUEUE" || status=$?
   fi
-  if [ "${6:-}" = retract ] && [ "$published" -eq 0 ] && [ "$status" -ne 0 ]; then
-    _fm_recovery_marker_retract "${4:-wait}" "$recovery_marker" \
-      || printf 'fm_wake_append: failed append could not retract its recovery marker\n' >&2
+  if [ "$mode" = sweep ]; then
+    if [ "$status" -eq 0 ] && ! _fm_recovery_marker_publish_locked "$recovery_marker" downtime; then
+      printf 'fm_wake_append: sweep queued a wake but could not publish its recovery marker\n' >&2
+    fi
+    fm_lock_release "$recovery_lock"
   fi
   return "$status"
 }
