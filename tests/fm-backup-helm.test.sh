@@ -654,3 +654,96 @@ SH
 }
 
 test_herdr_handover_at_reused_pane
+
+test_tmux_handover_after_foreground_exit() (
+  local fixture="$TMP_ROOT/tmux-handover" home mode out holder ps_bin
+  mkdir -p "$fixture/bin"
+  cp "$(command -v sleep)" "$fixture/claude-fixture"
+  "$fixture/claude-fixture" 60 &
+  holder=$!
+  trap 'kill "$holder" 2>/dev/null || true; wait "$holder" 2>/dev/null || true' EXIT
+  ps_bin=$(command -v ps)
+  export FM_HELM_TEST_CLAUDE_PID="$holder" FM_HELM_TEST_SHELL_PID="$$" FM_HELM_TEST_PS="$ps_bin"
+  cat > "$fixture/bin/ps" <<'SH'
+#!/usr/bin/env bash
+set -eu
+if [ "${1:-} ${2:-}" = '-t fm-test-tty' ]; then
+  if [ -e "$FM_HOME/shell-foreground" ] ||
+    { [ "$FM_HELM_TEST_MODE" = withheld ] && [ "$(cat "$FM_HOME/composer")" = /exit ]; }; then
+    printf '%s %s %s bash\n' "$FM_HELM_TEST_SHELL_PID" "$FM_HELM_TEST_SHELL_PID" "$FM_HELM_TEST_SHELL_PID"
+  else
+    printf '%s %s %s claude\n' "$FM_HELM_TEST_CLAUDE_PID" "$FM_HELM_TEST_CLAUDE_PID" "$FM_HELM_TEST_CLAUDE_PID"
+  fi
+  exit 0
+fi
+exec "$FM_HELM_TEST_PS" "$@"
+SH
+  cat > "$fixture/bin/tmux" <<'SH'
+#!/usr/bin/env bash
+set -eu
+[ "$2 $3" = '-p -t' ] || [ "$2 $3" = '-e -p' ] || [ "$2 $3" = '-t %1' ] || exit 42
+case "$1" in
+  display-message)
+    case "$5" in
+      '#{cursor_y}') printf '0\n' ;;
+      *) fm_fake_tmux_submit_format "$5" ;;
+    esac ;;
+  capture-pane)
+    printf '❯ %s\n' "$(cat "$FM_HOME/composer")"
+    if [ "$2" = -e ] && [ -e "$FM_HOME/exiting" ]; then
+      rm -f -- "$FM_HOME/exiting"
+      : > "$FM_HOME/shell-foreground"
+      [ "$FM_HELM_TEST_MODE" = held ] || rm -f -- "$FM_HOME/state/.lock"
+    fi ;;
+  send-keys)
+    case "$4" in
+      -l) printf '%s' "$5" > "$FM_HOME/composer" ;;
+      Enter)
+        draft=$(cat "$FM_HOME/composer")
+        printf '%s\n' "$draft" >> "$FM_HOME/submissions"
+        : > "$FM_HOME/composer"
+        case "$FM_HELM_TEST_MODE:$draft" in
+          released:/exit|held:/exit|stow:/stow) : > "$FM_HOME/exiting" ;;
+        esac ;;
+      *) exit 42 ;;
+    esac ;;
+  *) exit 42 ;;
+esac
+SH
+  chmod +x "$fixture/bin/ps" "$fixture/bin/tmux"
+  export PATH="$fixture/bin:$PATH" FM_BACKUP_HELM_DRIVER='' FM_STATE_OVERRIDE=''
+  export FM_BACKUP_HELM_LOCK_TIMEOUT=1 FM_BACKUP_HELM_POLL=0.1
+  for mode in released held stow withheld; do
+    home="$fixture/$mode"
+    new_home "$home"
+    : > "$home/composer"
+    printf '%s\n' "$holder" > "$home/state/.lock"
+    if out=$(FM_HOME="$home" FM_HELM_TEST_MODE="$mode" \
+      helm handover --workspace "$home" --backend tmux --target %1 --harness pi 2>&1); then
+      [ "$mode" = released ] || fail "handover launched in the $mode case"
+    else
+      [ "$mode" != released ] || fail "handover rejected the released lock after /exit: $out"
+    fi
+    case "$mode" in
+      released)
+        assert_present "$home/shell-foreground" 'Claude did not leave the foreground after /exit'
+        cmp -s <(head -n 2 "$home/submissions") <(printf '/stow\n/exit\n') || fail 'handover did not submit both slash commands'
+        assert_grep '--approve' "$home/submissions" 'the released lock allowed the successor launch' ;;
+      held)
+        assert_present "$home/shell-foreground" 'the foreground did not change while the lock stayed held'
+        assert_contains "$out" 'session lock is still held' 'unconfirmed /exit must check the lock'
+        cmp -s "$home/submissions" <(printf '/stow\n/exit\n') || fail 'handover wrote beyond /exit while the lock was held' ;;
+      stow)
+        assert_present "$home/shell-foreground" 'the foreground did not change after /stow'
+        assert_contains "$out" 'could not submit /stow' 'handover must require confirmed /stow'
+        cmp -s "$home/submissions" <(printf '/stow\n') || fail 'unconfirmed /stow allowed more input' ;;
+      withheld)
+        assert_contains "$out" 'Enter was withheld after typing /exit' 'handover must report withheld Enter'
+        cmp -s "$home/submissions" <(printf '/stow\n') || fail 'the withheld Enter reached the pane'
+        [ "$(cat "$home/composer")" = /exit ] || fail 'the withheld /exit draft did not remain in the pane' ;;
+    esac
+  done
+  pass 'tmux handover checks the lock after uncertain /exit and stops on unconfirmed /stow or withheld Enter'
+)
+
+test_tmux_handover_after_foreground_exit

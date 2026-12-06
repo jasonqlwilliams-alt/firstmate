@@ -91,7 +91,7 @@ When the watch fires, the action is `bin/fm-backup-helm.sh handover` with the fr
    If the idle bound expires, the action fails, Claude keeps the helm, and the lock file is left untouched.
 4. Submit `/stow` into an empty Claude composer, then wait until idle again so session knowledge is filed before the process exits.
 5. Submit `/exit`.
-6. Wait until `bin/fm-lock.sh status` reads free or stale.
+6. Wait until `bin/fm-lock.sh status` reads free or stale, including when Enter was sent for `/exit` and its delivery is unconfirmed.
    Never delete `state/.lock` by hand.
    The successor's session start reclaims a free or stale lock.
 7. In that same pane, launch the successor interactively in the checkout with `FM_HOME` bound, foreign harness markers cleared, its unattended-approval flags, and the session-start instruction as its first message, so it takes the helm and arms its own supervision without waiting for a captain message.

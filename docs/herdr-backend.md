@@ -429,7 +429,8 @@ Otherwise, once the composer is empty, it allows one re-delivery under a "Previo
 The daemon records that attempt after the pre-typing checks pass and before dispatching the literal write.
 If that attempt also remains unconfirmed and the composer clears, the batch stays buffered for the existing wedge alarm and return catch-up while newer events can form their own digest.
 A Herdr Claude primary can accept a digest while its native status stays idle.
-In that case the daemon keeps the batch, may re-deliver it once under the possible-repeat header above, and raises the max-defer alarm if confirmation is still missing.
+On tmux, an accepted digest can also remain unconfirmed when Cursor displays its busy indicator on the composer row or Codex still shows an older update picker above the composer.
+In these cases the daemon keeps the batch, may re-deliver it once under the possible-repeat header above, and raises the max-defer alarm if confirmation is still missing.
 Shutdown leaves an unconfirmed batch buffered for the next daemon or return catch-up rather than verifying it again.
 Return catch-up reports any remaining buffered escalations, using the prepared remainder once a submit outcome has been recorded.
 The [AFK reliability notes](../.agents/skills/afk/SKILL.md#reliability-properties) cover remaining startup, delivery, and recovery limits.
