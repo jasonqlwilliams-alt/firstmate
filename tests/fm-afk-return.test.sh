@@ -788,6 +788,35 @@ test_return_reports_a_held_batch() {
   pass 'catch-up reports held events and uncertainty from the prepared buffer'
 }
 
+test_return_dedups_private_escalation_evidence() {
+  local dir state event='done: PRIVATE_WAKE_FIXTURE [draft]*' grep_bin out rc mode
+  dir="$TMP_ROOT/private-escalation-evidence"
+  state="$dir/home/state"
+  install_runner "$dir"
+  seed_live_blocker "$dir" herdr private-escalation
+  printf '@held\t@wake:57\t%s\n@wake:58\t%s\n' "$event" "$event" > "$state/.subsuper-escalations.prepared"
+  grep_bin=$(command -v grep) || fail 'grep is unavailable'
+  cat > "$dir/bin/grep" <<'SH'
+#!/usr/bin/env bash
+for arg; do
+  case "$arg" in *PRIVATE_WAKE_FIXTURE*) : > "$FM_TEST_GREP_EXPOSURE" ;; esac
+done
+exec "$FM_TEST_REAL_GREP" "$@"
+SH
+  chmod +x "$dir/bin/grep"
+  for mode in begin check; do
+    rc=0
+    out=$(PATH="$dir/bin:$PATH" FM_TEST_REAL_GREP="$grep_bin" FM_TEST_GREP_EXPOSURE="$dir/grep-exposure" \
+      run_return "$dir" "$mode") || rc=$?
+    expect_code 3 "$rc" 'the unresolved task should keep return catch-up gated'
+    assert_contains "$out" "catch-up escalation: $event" 'the prepared evidence did not reach the return brief'
+    [ "$(grep -Fxc $'evidence\tescalation\t'"$event" "$state/.afk-return-catchup")" -eq 1 ] \
+      || fail 'return catch-up duplicated or lost the escalation evidence'
+  done
+  assert_absent "$dir/grep-exposure" 'return catch-up exposed private text in grep arguments'
+  pass 'return catch-up deduplicates private evidence across begin and check'
+}
+
 test_return_retains_escalations_until_published() {
   local dir buffer gate out rc
   dir="$TMP_ROOT/delivery-evidence-retry"
@@ -840,6 +869,7 @@ SH
 test_return_gate_owns_remediation_and_reports_catchup_to_bearings
 test_return_reports_pending_and_unconfirmed_delivery
 test_return_reports_a_held_batch
+test_return_dedups_private_escalation_evidence
 test_return_retains_escalations_until_published
 test_explicit_reclassification_requires_durable_reason
 test_captain_decision_does_not_masquerade_as_firstmate_blocker

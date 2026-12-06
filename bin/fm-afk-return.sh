@@ -78,7 +78,7 @@ append_evidence() {  # <kind> <text> <file>
     [ -n "$line" ] || continue
     clean=$(printf '%s' "$line" | clean_field) || return 1
     record=$(printf 'evidence\t%s\t%s' "$kind" "$clean") || return 1
-    grep -Fqx "$record" "$file" 2>/dev/null || printf '%s\n' "$record" >> "$file" || return 1
+    grep -Fqx -f - "$file" <<< "$record" 2>/dev/null || printf '%s\n' "$record" >> "$file" || return 1
   done <<EOF
 $text
 EOF
@@ -88,7 +88,7 @@ remove_evidence() {  # <kind> <text> <file>
   local kind=$1 text=$2 file=$3 record pending
   record=$(printf 'evidence\t%s\t%s' "$kind" "$text")
   pending=$(mktemp "$(dirname "$file")/.afk-return-evidence-filter.XXXXXX") || return 1
-  grep -Fvx "$record" "$file" > "$pending" 2>/dev/null || true
+  grep -Fvx -f - "$file" <<< "$record" > "$pending" 2>/dev/null || true
   mv "$pending" "$file"
 }
 

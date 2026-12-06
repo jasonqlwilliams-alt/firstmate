@@ -822,7 +822,9 @@ escalate_add() {  # <state> <distilled-item> [wake-sequence]
   escalate_install_prepared "$state" || return 1
   if [ -n "$sequence" ]; then
     prefix="@wake:$sequence"$'\t'
-    if [ -s "$buf" ] && grep -Fxq -e "$prefix$item" -e "$FM_AFK_HELD_PREFIX$prefix$item" "$buf"; then return 0; fi
+    if [ -s "$buf" ] && grep -Fxq -f - "$buf" <<< "$prefix$item"$'\n'"$FM_AFK_HELD_PREFIX$prefix$item"; then
+      return 0
+    fi
   fi
   [ -s "$buf" ] || _now > "${buf}.since"
   escalate_private_file "$buf" || return 1

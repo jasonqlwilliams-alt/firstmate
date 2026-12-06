@@ -526,6 +526,33 @@ test_unconfirmed_retry_excludes_new_wake() (
   pass 'a wake added before an older retry keeps its own retry allowance'
 )
 
+test_wake_dedup_keeps_event_text_private() (
+  local dir state buffer event='done: PRIVATE_WAKE_FIXTURE [draft]*'
+  dir=$(make_supercase wake-dedup-private)
+  state="$dir/state"
+  buffer="$state/.subsuper-escalations"
+  export FM_TEST_REAL_GREP FM_TEST_GREP_EXPOSURE="$dir/grep-exposure"
+  FM_TEST_REAL_GREP=$(command -v grep) || fail 'grep is unavailable'
+  cat > "$dir/fakebin/grep" <<'SH'
+#!/usr/bin/env bash
+for arg; do
+  case "$arg" in *PRIVATE_WAKE_FIXTURE*) : > "$FM_TEST_GREP_EXPOSURE" ;; esac
+done
+exec "$FM_TEST_REAL_GREP" "$@"
+SH
+  chmod +x "$dir/fakebin/grep"
+  export PATH="$dir/fakebin:$PATH"
+  escalate_add "$state" "$event" 17 || fail 'could not buffer the wake'
+  printf '@held\t@wake:18\t%s\n' "$event" >> "$buffer"
+  escalate_add "$state" "$event" 17 || fail 'could not handle the repeated wake'
+  escalate_add "$state" "$event" 18 || fail 'could not handle the repeated held wake'
+  escalate_add "$state" "$event" 19 || fail 'could not handle the distinct wake'
+  cmp -s "$buffer" <(printf '@wake:17\t%s\n@held\t@wake:18\t%s\n@wake:19\t%s\n' "$event" "$event" "$event") \
+    || fail 'wake deduplication lost a distinct wake or appended a repeated one'
+  assert_absent "$FM_TEST_GREP_EXPOSURE" 'wake deduplication exposed private text in grep arguments'
+  pass 'wake deduplication matches ordinary and held rows without exposing private text'
+)
+
 test_away_delivery_artifacts_are_private() (
   local dir state buffer rc=0
   umask 022
@@ -4649,6 +4676,7 @@ test_durable_wake_failure_retains_entire_batch
 test_ack_failure_does_not_replay_or_block_escalations || exit 1
 test_interrupted_flush_preserves_the_original_digest || exit 1
 test_unconfirmed_retry_excludes_new_wake || exit 1
+test_wake_dedup_keeps_event_text_private || exit 1
 test_away_delivery_artifacts_are_private || exit 1
 test_failed_buffer_replace_cannot_replay_a_digest || exit 1
 test_missing_status_stale_is_acknowledged_without_diagnostic
