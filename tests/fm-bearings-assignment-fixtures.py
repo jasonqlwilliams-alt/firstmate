@@ -215,7 +215,7 @@ class FixtureHost:
         return self.publisher.publish(SURFACE, self.origin, request)
 
     def ack(self):
-        return self.publisher.acknowledge(self.origin, SOURCE, 1, self.capture_digest, inbox=str(self.capture_inbox))
+        return self.publisher.acknowledge(SURFACE, self.origin, SOURCE, 1, self.capture_digest, inbox=str(self.capture_inbox))
 
     def packets(self):
         return list(self.inbox.glob("*.md"))
@@ -767,7 +767,7 @@ class PublisherTests(unittest.TestCase):
         with self.assertRaises(Unavailable):
             host.ack()
         self.assertFalse(host.publisher.acknowledged(
-            host.origin, SOURCE, 1, host.capture_digest, inbox=str(host.capture_inbox)))
+            SURFACE, host.origin, SOURCE, 1, host.capture_digest, inbox=str(host.capture_inbox)))
         host.marker_failure = False
         host.complete = False
         with self.assertRaises(Unavailable):
@@ -797,7 +797,7 @@ class PublisherTests(unittest.TestCase):
         marker.unlink()
         marker.write_text("")
         self.assertFalse(host.publisher.acknowledged(
-            host.origin, SOURCE, 1, host.capture_digest, inbox=str(current)))
+            SURFACE, host.origin, SOURCE, 1, host.capture_digest, inbox=str(current)))
         self.assertEqual(host.ack()["marker"], "handled")
         self.assertEqual(marker.read_text().strip(), host.capture_digest)
         self.assertEqual(host.ack()["marker"], "already-handled")
@@ -830,9 +830,78 @@ class PublisherTests(unittest.TestCase):
                     host.publish(request)
                 capture_digest = hashlib.sha256(second_adapter + b"\x00" + second.read_bytes()).hexdigest()
                 with self.assertRaises(Unavailable):
-                    host.publisher.acknowledge(host.origin, SOURCE, 2, capture_digest, inbox=str(current))
+                    host.publisher.acknowledge(SURFACE, host.origin, SOURCE, 2, capture_digest, inbox=str(current))
                 self.assertEqual(host.packets(), [])
                 self.assertFalse(second.with_suffix(".handled").exists())
+
+    def endpoints(self, *surfaces):
+        return [SupervisorEndpoint(self.host.publisher, surface, self.host.origin, os.geteuid() + 1)
+                for surface in surfaces]
+
+    def handled_request(self, operation="handled"):
+        host = self.host
+        return {"operation": operation, "origin": host.origin, "source": SOURCE, "sequence": 1,
+                "inbox": str(host.capture_inbox), "digest": host.capture_digest}
+
+    def test_replacement_surface_cannot_acknowledge_another_surfaces_capture(self):
+        host = self.host
+        current = host.use_durable_captures()
+        result = current / f"{SOURCE}.1.result"
+        result.write_text(MIXED_CAPTURE)
+        result.with_suffix(".adapter").write_bytes(ASSIGNMENT_ADAPTER)
+        host.capture_digest = hashlib.sha256(ASSIGNMENT_ADAPTER + b"\0" + result.read_bytes()).hexdigest()
+        marker = current / f"{SOURCE}.1.handled"
+        request = host.preview()["request"]
+        self.assertEqual(host.decision(request, "decline")["outcome"], "declined")
+        host.enablement_file.unlink()
+        host.install_binding("replacement-surface")
+        settling, replacement = self.endpoints(SURFACE, "replacement-surface")
+        refusals = (("handled", "lacks protected outcomes from this surface"), ("is-handled", "pending"))
+        for operation, message in refusals:
+            with self.assertRaisesRegex(Unavailable, message):
+                replacement.dispatch(self.handled_request(operation))
+        self.assertFalse(marker.exists())
+        host.available = False
+        self.assertEqual(settling.dispatch(self.handled_request()),
+                         {"marker": "handled", "message": "Board feedback acknowledged"})
+        self.assertEqual(marker.read_text().strip(), host.capture_digest)
+        self.assertEqual(settling.dispatch(self.handled_request("is-handled")), {"marker": "already-handled"})
+        for operation, message in refusals:
+            with self.assertRaisesRegex(Unavailable, message):
+                replacement.dispatch(self.handled_request(operation))
+
+    def test_capture_settled_through_two_surfaces_stays_pending(self):
+        host = self.host
+        host.choices.append(copy.deepcopy(host.choices[0]))
+        host.decision(host.preview(1)["request"], "decline")
+        host.enablement_file.unlink()
+        host.install_binding("replacement-surface")
+        second = host.publisher.preview(
+            "replacement-surface", host.origin, SOURCE, 1, 2, inbox=str(host.capture_inbox))["request"]
+        self.assertEqual(host.decision(second, "decline", surface="replacement-surface")["outcome"], "declined")
+        for endpoint in self.endpoints(SURFACE, "replacement-surface"):
+            for operation in ("handled", "is-handled"):
+                with self.assertRaises(Unavailable):
+                    endpoint.dispatch(self.handled_request(operation))
+        self.assertFalse(host.marker.exists())
+
+    def test_acknowledgement_recorded_without_a_surface_stays_pending(self):
+        host = self.host
+        host.decision(host.preview()["request"], "decline")
+        key = digest(Publisher.capture_key(host.capture(host.origin, SOURCE, 1)))
+        with closing(sqlite3.connect(host.publisher.ledger)) as ledger:
+            ledger.executescript(
+                "DROP TABLE acknowledgements; CREATE TABLE acknowledgements (capture TEXT PRIMARY KEY);")
+            ledger.execute("INSERT INTO acknowledgements VALUES (?)", (key,))
+            ledger.commit()
+        host.publisher = Publisher(host.publisher.ledger, host)
+        endpoint, = self.endpoints(SURFACE)
+        for operation, message in (("is-handled", "pending"), ("handled", "not bound to this surface")):
+            with self.assertRaisesRegex(Unavailable, message):
+                endpoint.dispatch(self.handled_request(operation))
+        self.assertFalse(host.marker.exists())
+        with self.assertRaisesRegex(Unavailable, "already acknowledged"):
+            host.preview()
 
     def test_durable_capture_preserves_unicode_owner_in_json_lines(self):
         host = self.host
@@ -869,7 +938,7 @@ class PublisherTests(unittest.TestCase):
                 self.assertIn(f"- {hold_reason} (until 2099-01-15)", draft["note"])
             self.assertEqual(host.decision(request, "decline")["outcome"], "declined")
         self.assertEqual(host.ack()["marker"], "handled")
-        self.assertTrue(host.publisher.acknowledged(host.origin, SOURCE, 1, host.capture_digest, inbox=str(inbox)))
+        self.assertTrue(host.publisher.acknowledged(SURFACE, host.origin, SOURCE, 1, host.capture_digest, inbox=str(inbox)))
 
     def test_durable_capture_survives_a_lower_launch_limit(self):
         host = self.host
@@ -889,7 +958,7 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(host.publish(request)["outcome"], "published")
             self.assertEqual(host.ack()["marker"], "handled")
             self.assertTrue(host.publisher.acknowledged(
-                host.origin, SOURCE, 1, host.capture_digest, inbox=str(inbox)))
+                SURFACE, host.origin, SOURCE, 1, host.capture_digest, inbox=str(inbox)))
 
     def test_endpoint_acknowledges_retained_assignment_after_board_repoint(self):
         host = self.host

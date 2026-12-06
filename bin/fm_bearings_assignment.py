@@ -229,9 +229,13 @@ class Publisher:
                     PRIMARY KEY (surface, interaction)
                 );
                 CREATE TABLE IF NOT EXISTS acknowledgements (
-                    capture TEXT PRIMARY KEY
+                    capture TEXT PRIMARY KEY,
+                    surface TEXT
                 );
             """)
+            # A ledger from before surface binding keeps its proofs unbound, so they stay pending.
+            if "surface" not in {column["name"] for column in db.execute("PRAGMA table_info(acknowledgements)")}:
+                db.execute("ALTER TABLE acknowledgements ADD COLUMN surface TEXT")
 
     def connect(self):
         db = sqlite3.connect(self.ledger, isolation_level=None)
@@ -562,10 +566,13 @@ class Publisher:
             result["reason"] = row["reason"] or draft["reason"]
         return result
 
-    def all_settled(self, db, capture):
+    def all_settled(self, db, capture, surface):
+        """Every request is settled, and through this surface's authenticated identity."""
         for position in range(1, len(capture["assignments"]) + 1):
             row = self.current(db, self.slot(capture, position))
             if row is None or row["outcome"] not in TERMINAL:
+                return False
+            if json.loads(row["draft"]).get("surface") != surface:
                 return False
             if row["outcome"] == "published" and not row["receipt"]:
                 return False
@@ -573,34 +580,42 @@ class Publisher:
                 return False
         return True
 
-    def is_acknowledged(self, db, capture):
+    def acknowledgement(self, db, capture):
         return db.execute(
-            "SELECT 1 FROM acknowledgements WHERE capture = ?", (digest(self.capture_key(capture)),)
-        ).fetchone() is not None
+            "SELECT surface FROM acknowledgements WHERE capture = ?", (digest(self.capture_key(capture)),)
+        ).fetchone()
 
-    def acknowledge(self, origin, source, sequence, capture_digest, *, inbox):
+    def is_acknowledged(self, db, capture):
+        return self.acknowledgement(db, capture) is not None
+
+    def acknowledge(self, surface, origin, source, sequence, capture_digest, *, inbox):
         """Take the same source lock the runner uses to retain the capture."""
         with self.host.source_lock(origin, source):
-            return self.acknowledge_locked(origin, source, sequence, capture_digest, inbox)
+            return self.acknowledge_locked(surface, origin, source, sequence, capture_digest, inbox)
 
-    def acknowledge_locked(self, origin, source, sequence, capture_digest, inbox):
+    def acknowledge_locked(self, surface, origin, source, sequence, capture_digest, inbox):
         capture = self.capture(origin, source, sequence, inbox=inbox)
         with closing(self.connect()) as db:
             db.execute("BEGIN IMMEDIATE")
-            if capture["digest"] != capture_digest or not self.all_settled(db, capture):
-                raise Unavailable("assignment capture still lacks protected outcomes")
-            marker = self.host.commit_handled(capture, self.is_acknowledged(db, capture))
+            if capture["digest"] != capture_digest or not self.all_settled(db, capture, surface):
+                raise Unavailable("assignment capture still lacks protected outcomes from this surface")
+            proof = self.acknowledgement(db, capture)
+            if proof is not None and proof["surface"] != surface:
+                raise Unavailable("the capture acknowledgement is not bound to this surface")
+            marker = self.host.commit_handled(capture, proof is not None)
             if marker not in {"handled", "already-handled"}:
                 raise Unavailable("the handled marker could not be committed")
-            db.execute("INSERT OR IGNORE INTO acknowledgements VALUES (?)",
-                       (digest(self.capture_key(capture)),))
+            db.execute("INSERT OR IGNORE INTO acknowledgements(capture, surface) VALUES (?, ?)",
+                       (digest(self.capture_key(capture)), surface))
             db.commit()
         return {"marker": marker, "message": "Board feedback acknowledged"}
 
-    def acknowledged(self, origin, source, sequence, capture_digest, *, inbox):
+    def acknowledged(self, surface, origin, source, sequence, capture_digest, *, inbox):
         capture = self.capture(origin, source, sequence, inbox=inbox)
         with closing(self.connect()) as db:
-            return capture["digest"] == capture_digest and self.is_acknowledged(db, capture)
+            proof = self.acknowledgement(db, capture)
+            return (capture["digest"] == capture_digest and proof is not None
+                    and proof["surface"] == surface)
 
 
 class SupervisorEndpoint:
@@ -659,8 +674,8 @@ class SupervisorEndpoint:
         if not HEX_DIGEST.fullmatch(capture_digest):
             raise Unavailable("invalid capture digest")
         if operation == "handled":
-            return self.publisher.acknowledge(self.origin, source, sequence, capture_digest, inbox=inbox)
-        if self.publisher.acknowledged(self.origin, source, sequence, capture_digest, inbox=inbox):
+            return self.publisher.acknowledge(self.surface, self.origin, source, sequence, capture_digest, inbox=inbox)
+        if self.publisher.acknowledged(self.surface, self.origin, source, sequence, capture_digest, inbox=inbox):
             return {"marker": "already-handled"}
         raise Unavailable("protected acknowledgement is pending")
 

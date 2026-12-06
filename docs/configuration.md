@@ -521,12 +521,13 @@ Delivery outcomes that cannot be established after a possible installation remai
 
 The publisher accepts an explicit acknowledgement of a complete assignment capture once every request has a publication receipt, an explicit decline, or a verified stale or ineligible outcome.
 It can acknowledge a settled capture while the backlog owner is offline, provided it can verify the exact capture and commit the handled marker.
+Only the chat surface whose authenticated identity settled every request can acknowledge the capture or read its acknowledged status, and the stored acknowledgement records that surface.
+A replacement surface gains no authority over another surface's capture, so a capture settled through more than one surface, or acknowledged before the stored acknowledgement recorded its surface, stays pending for explicit supervisor resolution.
 The chat host reports **Board feedback acknowledged** after the protected acknowledgement succeeds.
 The runner applies the capture classifier to explicit acknowledgement, automatic marker writes, and historical marker checks.
 Ordinary acknowledgement accepts complete prompt blocks with zero assignments, including supported footerless captures, and supported empty-close and poll-error envelopes.
 Captures whose content cannot establish the assignment classification stay pending for explicit supervisor resolution, including captures with historical capability stamps or handled markers.
 Resolve the handled-marker upgrade path before enabling any surface, because an unreadable legacy handled marker can leave a settled capture pending when the protected publisher runs under a separate Unix UID.
-Resolve the lack of chat-surface binding for acknowledgement before enabling any surface, because a replacement surface can currently acknowledge another surface's settled capture.
 A legacy Lavish Send & End message with unescaped double quotes in the unquoted `prompt` field of a `uid,prompt,selector,tag,text` row stays pending until the supervisor resolves it manually.
 Explicit `fm-procevent.sh handled` can decode ordinary Lavish feedback twice because the durable marker write verifies the capture again under the source lock.
 History discovery and pending-workset recovery batch their Lavish marker checks.
