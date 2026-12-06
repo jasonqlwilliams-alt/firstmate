@@ -1,0 +1,48 @@
+=== Release defaults in a disposable Firstmate home ===
+preview → fm-bearings-assignment: assignment routing is unavailable on this chat surface and owner
+fm-procevent.sh handled → fm-bearings-assignment: assignment routing is unavailable on this chat surface and owner
+Assignment marker: absent. Packet inbox: empty.
+Ordinary feedback → handled: synthetic-bearings 2
+=== Surface A publishes and acknowledges its own mixed capture ===
+A > publish → Published to Packet Router (one durable packet)
+Owner backlog offline.
+fm-bearings-assignment: protected acknowledgement is pending
+$ fm-procevent.sh handled synthetic-bearings 1 → handled: synthetic-bearings 1
+A > handled after endpoint restart → already-handled
+A > is-handled after endpoint restart → exit 0
+A > is-handled with wrong digest → fm-bearings-assignment: protected acknowledgement is pending
+Durable marker matches the capture digest. Stored proof: surface-a.
+=== Surface B replaces A after a declined outcome ===
+A > settlement → declined
+B > is-handled with caller-supplied surface A → invalid supervisor operation or fields
+B > preview before A acknowledges → fm-bearings-assignment: request belongs to a different surface or originating home
+B > handled before A acknowledges → fm-bearings-assignment: assignment capture still lacks protected outcomes from this surface
+B > is-handled before A acknowledges → fm-bearings-assignment: protected acknowledgement is pending
+Marker: absent after B attempts acknowledgement.
+A > handled → handled
+A > preview after acknowledgement → fm-bearings-assignment: capture is already acknowledged
+B > preview after A acknowledges → fm-bearings-assignment: request belongs to a different surface or originating home
+B > handled after A acknowledges → fm-bearings-assignment: assignment capture still lacks protected outcomes from this surface
+B > is-handled after A acknowledges → fm-bearings-assignment: protected acknowledgement is pending
+$ fm-procevent.sh reconcile → reconciled: published=1 started=0 stopped=0 uncertain=0 failed=0
+Runner keeps the capture pending for explicit resolution.
+=== Surface B replaces A after a stale outcome ===
+A > settlement → stale
+B > is-handled with caller-supplied surface A → invalid supervisor operation or fields
+B > preview before A acknowledges → fm-bearings-assignment: request belongs to a different surface or originating home
+B > handled before A acknowledges → fm-bearings-assignment: assignment capture still lacks protected outcomes from this surface
+B > is-handled before A acknowledges → fm-bearings-assignment: protected acknowledgement is pending
+Marker: absent after B attempts acknowledgement.
+A > handled → handled
+A > preview after acknowledgement → fm-bearings-assignment: capture is already acknowledged
+B > preview after A acknowledges → fm-bearings-assignment: request belongs to a different surface or originating home
+B > handled after A acknowledges → fm-bearings-assignment: assignment capture still lacks protected outcomes from this surface
+B > is-handled after A acknowledges → fm-bearings-assignment: protected acknowledgement is pending
+=== A and B settle different positions in one capture ===
+surface-a > decline position 1 → declined
+surface-b > decline position 2 → declined
+surface-a > handled → fm-bearings-assignment: assignment capture still lacks protected outcomes from this surface
+surface-a > is-handled → fm-bearings-assignment: protected acknowledgement is pending
+surface-b > handled → fm-bearings-assignment: assignment capture still lacks protected outcomes from this surface
+surface-b > is-handled → fm-bearings-assignment: protected acknowledgement is pending
+Marker: absent after both surfaces attempt acknowledgement.

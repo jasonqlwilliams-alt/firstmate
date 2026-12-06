@@ -1,0 +1,23 @@
+=== Upgrade from a previously acknowledged and checkpointed capture ===
+$ fm-procevent.sh list
+SOURCE                       ADAPTER      OWNER      PENDING
+synthetic-bearings           lavish       none       1
+Base publisher > is-handled → exit 0
+$ fm-procevent.sh list
+SOURCE                       ADAPTER      OWNER      PENDING
+synthetic-bearings           lavish       none       0
+$ fm-procevent.sh list
+SOURCE                       ADAPTER      OWNER      PENDING
+synthetic-bearings           lavish       none       0
+Base runner pruned the pending entry and checkpointed the retained history.
+Concurrent publisher starts completed on the original ledger.
+Upgraded publisher > is-handled → fm-bearings-assignment: protected acknowledgement is pending
+Upgraded publisher > handled → fm-bearings-assignment: the capture acknowledgement is not bound to this surface
+Upgraded publisher > preview → fm-bearings-assignment: request belongs to a different surface or originating home
+Legacy marker is byte-identical and the proof remains unbound.
+Expected after upgrade: PENDING 1.
+$ fm-procevent.sh list
+SOURCE                       ADAPTER      OWNER      PENDING
+synthetic-bearings           lavish       none       1
+$ fm-procevent.sh reconcile → reconciled: published=1 started=0 stopped=0 uncertain=0 failed=0
+Durable wake → check: procevent lavish synthetic-bearings 1
