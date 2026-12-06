@@ -943,11 +943,17 @@ test_runner_display_paths_keep_execution_paths_private() {
   fakebin="$tmp/fakebin"
   mkdir -p "$fakebin" || fail "could not create the display identity fixtures"
   # shellcheck disable=SC2016 # The child Bash expands its own positional arguments.
-  printf '#!/usr/bin/env bash\nif [ "$#" -eq 1 ] && [ "$1" = -un ]; then\n  echo fixture-user\n  exit 0\nfi\nexec %q "$@"\n' \
+  printf '#!/usr/bin/env bash
+case "$#:${1:-}" in
+  1:-un) echo fixture-user; exit 0 ;;
+  1:-u) echo 1001; exit 0 ;;
+esac
+exec %q "$@"
+' \
     "$(command -v id)" >"$fakebin/id" || fail "could not write the account fixture"
   cat >"$fakebin/getent" <<'SH'
 #!/usr/bin/env bash
-[ "$*" = 'passwd fixture-user' ] || exit 2
+[ "$*" = 'passwd 1001' ] || exit 2
 printf 'fixture-user:x:1001:1001::%s:/bin/bash\n' "$HOME"
 SH
   # shellcheck disable=SC2016 # The child Bash expands its own positional arguments.
