@@ -238,13 +238,13 @@ if [ "$GUARD_RC" -eq 4 ]; then
 fi
 
 NOW=${FM_BEARINGS_NOW:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}
-SNAP_ENV=(FM_SNAPSHOT_NOW="$NOW")
-if [ "$ALL_LANDED" = 1 ] || [ "$ALL_SECONDMATES" = 1 ]; then
-  SNAP_ENV+=(FM_SNAPSHOT_SECONDMATES=0)
-fi
-[ "$ALL_LANDED" = 0 ] || SNAP_ENV+=(FM_SNAPSHOT_SECONDMATE_LANDED_PER_HOME=0)
-[ "$ALL_QUEUED" = 0 ] || SNAP_ENV+=(FM_SNAPSHOT_SECONDMATE_QUEUED=0)
-SNAP=$(env "${SNAP_ENV[@]}" "$FLEET" --json) || exit $?
+SNAP=$(
+  export FM_SNAPSHOT_NOW="$NOW"
+  if [ "$ALL_LANDED" = 1 ] || [ "$ALL_SECONDMATES" = 1 ]; then export FM_SNAPSHOT_SECONDMATES=0; fi
+  if [ "$ALL_LANDED" = 1 ]; then export FM_SNAPSHOT_SECONDMATE_LANDED_PER_HOME=0; fi
+  if [ "$ALL_QUEUED" = 1 ]; then export FM_SNAPSHOT_SECONDMATE_QUEUED=0; fi
+  "$FLEET" --json
+) || exit $?
 HOME_LABEL=$(printf '%s' "$SNAP" | jq -er '.fm_home | strings | split("/") | (.[-2:] | join("/"))') \
   || { echo "fm-bearings-snapshot: invalid canonical snapshot" >&2; exit 1; }
 
