@@ -3681,17 +3681,21 @@ check_unconfirmed_digest() {
   local fakebin=$1 state=$2 keys=$3 first_event=$4 rendered
   assert_contains "$(cat "$state/.subsuper-escalations")" "$first_event" 'the unconfirmed batch was retired'
   [ -s "$state/.subsuper-escalations.unconfirmed" ] || fail 'the unconfirmed digest was not recorded'
-  PATH="$fakebin:$PATH" escalate_flush "$state" || fail 'the re-delivery digest did not submit'
-  [ ! -s "$state/.subsuper-escalations" ] || fail 'the confirmed re-delivery stayed buffered'
-  assert_absent "$state/.subsuper-escalations.unconfirmed" 'the confirmed re-delivery kept its uncertainty record'
   escalate_add "$state" "done: following event"
+  PATH="$fakebin:$PATH" escalate_flush "$state" || fail 'the re-delivery digest did not submit'
+  assert_not_contains "$(cat "$state/.subsuper-escalations")" "$first_event" 'the confirmed re-delivery stayed buffered'
+  assert_contains "$(cat "$state/.subsuper-escalations")" 'done: following event' 'the re-delivery consumed a new event'
+  assert_absent "$state/.subsuper-escalations.unconfirmed" 'the confirmed re-delivery kept its uncertainty record'
   escalate_add "$state" "done: third event"
   PATH="$fakebin:$PATH" escalate_flush "$state" || fail 'the third digest did not submit'
+  [ ! -s "$state/.subsuper-escalations" ] || fail 'the confirmed digests stayed buffered'
   rendered=$(tr '\r' '\n' < "$keys")
   [ "$(printf '%s\n' "$rendered" | grep -Fc "$first_event")" -eq 2 ] \
     || fail 'the unconfirmed event was not re-delivered exactly once'
   assert_contains "$(printf '%s\n' "$rendered" | sed -n '2p')" \
     'Previous digest delivery unconfirmed, may repeat: Supervisor escalate' 'the re-delivery did not begin with the may-repeat header'
+  assert_not_contains "$(printf '%s\n' "$rendered" | sed -n '2p')" 'done: following event' 'the re-delivery typed the new event'
+  assert_contains "$(printf '%s\n' "$rendered" | sed -n '3p')" 'done: following event' 'the next digest did not deliver the new event'
   [ "$(printf '%s\n' "$rendered" | grep -Fc 'may repeat')" -eq 1 ] \
     || fail 'the may-repeat header appeared in more than the re-delivery'
   [ "$(tr -cd '\r' < "$keys" | wc -c | tr -d ' ')" -eq 3 ] || fail 'expected one Enter for each digest'
@@ -4275,7 +4279,6 @@ SH
 
   rm -f "$dir/readback-pending"
   queue_check term-during-readback || fail 'could not queue the shutdown fixture wake'
-  queue_check following-restart || fail 'could not queue the post-restart wake'
   start_herdr_daemon after
   for ((i=0; i<150; i++)); do
     [ ! -e "$dir/readback-pending" ] || break
@@ -4289,17 +4292,21 @@ SH
   [ ! -s "$state/.wake-queue" ] || fail 'the submitted check wake was left replayable at shutdown'
   assert_contains "$(cat "$state/.subsuper-escalations")" 'check: term-during-readback' 'shutdown retired the unconfirmed batch'
 
-  start_herdr_daemon
+  queue_check following-restart || fail 'could not queue the post-restart wake'
+  FM_HOUSEKEEPING_TICK=1 start_herdr_daemon
   for ((i=0; i<150; i++)); do
-    [ "$(tr -cd '\r' < "$dir/keys" | wc -c | tr -d ' ')" -ge 2 ] && break
+    [ "$(tr -cd '\r' < "$dir/keys" | wc -c | tr -d ' ')" -ge 3 ] && break
     sleep 0.1
   done
   [ "$i" -lt 150 ] || fail "the restarted daemon did not submit the next wake: $(cat "$dir/daemon.out")"
-  assert_contains "$(tr '\r' '\n' < "$dir/keys" | sed -n '2p')" 'check: following-restart' 'restart did not deliver the new wake'
+  assert_contains "$(tr '\r' '\n' < "$dir/keys" | sed -n '3p')" 'check: following-restart' 'restart did not deliver the new wake'
   [ "$(tr '\r' '\n' < "$dir/keys" | grep -Fc 'check: term-during-readback')" -eq 2 ] \
     || fail 'the unconfirmed wake was not re-delivered exactly once after restart'
   assert_contains "$(tr '\r' '\n' < "$dir/keys" | sed -n '2p')" 'Previous digest delivery unconfirmed, may repeat:' \
     'the restart re-delivery did not carry the may-repeat header'
+  assert_contains "$(tr '\r' '\n' < "$dir/keys" | sed -n '2p')" 'check: term-during-readback' 'restart did not re-deliver the earlier batch'
+  assert_not_contains "$(tr '\r' '\n' < "$dir/keys" | sed -n '3p')" 'Previous digest delivery unconfirmed, may repeat:' \
+    'the post-restart wake inherited the retry warning'
   pass 'shutdown during readback keeps the unconfirmed wake for one marked re-delivery after restart'
 )
 

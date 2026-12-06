@@ -324,11 +324,11 @@ fm_afk_launch_close_terminal() {  # <backend> <target>
     herdr)
       local session=${target%%:*} pane=${target#*:}
       [ -n "$session" ] && [ -n "$pane" ] && [ "$pane" != "$target" ] || return 1
-      fm_afk_launch_timed fm_afk_launch_herdr_command "$session" pane close "$pane" >/dev/null 2>&1
+      fm_afk_launch_herdr_command "$session" pane close "$pane" >/dev/null 2>&1
       ;;
     tmux)
       # target is the dedicated daemon session name - kill exactly it.
-      fm_afk_launch_timed tmux kill-session -t "$target" 2>/dev/null
+      tmux kill-session -t "$target" 2>/dev/null
       ;;
     none)
       return 0

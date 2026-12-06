@@ -55,6 +55,7 @@ fi
 next=$(( $(cat "$COUNT_FILE" 2>/dev/null || echo 0) + 1 ))
 n=$next
 echo "$n" > "$COUNT_FILE"
+if [ -f "$RESP/$n.delay" ]; then sleep "$(cat "$RESP/$n.delay")"; fi
 if [ -f "$RESP/$n.exit" ]; then
   exit "$(cat "$RESP/$n.exit")"
 fi
@@ -851,6 +852,36 @@ test_composer_state_unknown_when_no_composer_row_found() {
 
 # --- send_text_submit: structural composer-row verify-and-retry --------------
 
+test_direct_write_verification_has_a_deadline() {
+  local dir fb status op value target
+  target=aaaaaaaa-0000-0000-0000-000000000000:bbbbbbbb-1111-1111-1111-111111111111
+  for op in literal Enter Escape; do
+    dir="$TMP_ROOT/direct-write-deadline-$op"
+    mkdir -p "$dir/responses"
+    cmux_workspace_list_response "$dir" 1 "${target%%:*}" "$(cmux_expected_scoped_title fm-worker)"
+    cmux_panes_response "$dir" 2 "${target#*:}"
+    printf '3\n' > "$dir/responses/1.delay"
+    fb=$(make_cmux_fakebin "$dir")
+    status=0
+    value=$op
+    [ "$op" != literal ] || value='doorbell text'
+    PATH="$fb:$PATH" FM_CMUX_LOG="$dir/log" FM_CMUX_RESPONSES="$dir/responses" bash -c '
+        . "$0/bin/fm-backend.sh"
+        FM_COMPOSER_CLAUDE_READ_MS=600
+        if [ "$1" = literal ]; then
+          fm_backend_send_literal cmux "$2" "$3" fm-worker
+        else
+          fm_backend_send_key cmux "$2" "$3" fm-worker
+        fi
+      ' "$ROOT" "$op" "$target" "$value" || status=$?
+    expect_code 124 "$status" "cmux direct $op must refuse on a stalled endpoint read"
+    assert_contains "$(cat "$dir/log")" $'\x1fworkspace\x1flist' 'the fixture never reached the stalled read'
+    assert_not_contains "$(cat "$dir/log")" $'\x1fsend\x1f' 'a stalled endpoint read caused a paste'
+    assert_not_contains "$(cat "$dir/log")" $'\x1fsend-key\x1f' 'a stalled endpoint read sent a key'
+  done
+  pass 'cmux refuses direct literal and key writes after an endpoint read times out'
+}
+
 test_send_text_submit_detects_landed_send() {
   local dir fb out
   dir="$TMP_ROOT/submit-ok"; mkdir -p "$dir/responses"
@@ -1153,6 +1184,7 @@ test_composer_state_popup_placeholder_fill_is_pending
 test_composer_state_unknown_on_capture_failure
 test_composer_state_unknown_when_no_composer_row_found
 test_send_text_submit_detects_landed_send
+test_direct_write_verification_has_a_deadline
 test_send_text_submit_detects_swallowed_enter
 test_send_text_submit_popup_autocomplete_requires_second_enter
 test_send_text_submit_send_failed_when_target_absent

@@ -460,9 +460,10 @@ deliver_interrupt() {
 }
 
 verify_interrupt_running() {
-  local proof after
+  local proof after endpoint_result=0
   fm_backend_target_exists "$BACKEND" "$T" "$LABEL" || {
-    if [ "$?" -eq 2 ] && [ "$BACKEND" = tmux ]; then
+    endpoint_result=$?
+    if [ "$endpoint_result" -eq 124 ] || { [ "$endpoint_result" -eq 2 ] && [ "$BACKEND" = tmux ]; }; then
       die "could not verify task $ID's endpoint after interrupting it; no further control action is safe"
     fi
     die "task $ID's endpoint disappeared while interrupting it; no further control action is safe"

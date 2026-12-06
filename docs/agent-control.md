@@ -89,7 +89,7 @@ A timeout stops the ring and leaves the steer queued.
 A remote host that accepts the doorbell budget shares up to 15 seconds across the home-bound liveness probe and all screen reads after enqueue, with a lower limit for shorter parent transport windows.
 If that budget runs out, the send returns with the steer still queued, and reply-tracked requests remain eligible for the parent's pending-reply recovery.
 If the parent transport expires before it receives the enqueue result, it reports delivery as unconfirmed even when the steer is already queued.
-Herdr's write-time identity checks have their own deadline, so they can outlast the shared doorbell screen budget.
+Herdr, Zellij, and cmux apply a separate deadline to write-time endpoint checks, which can outlast the shared doorbell screen budget.
 The compatibility retry on an older remote host uses that host's unbudgeted doorbell, so a slow screen read can leave the steer durably queued while the parent reports delivery as unconfirmed.
 See [remote secondmate operation](remote-secondmates.md#normal-operation) for safe retries after an unconfirmed transport.
 Automatic Claude input requires a readable composer frame that classifies as empty across all its input rows before typing.

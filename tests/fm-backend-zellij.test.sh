@@ -47,6 +47,7 @@ if [ "${1:-}" = --version ]; then
   exit 0
 fi
 if [ "${1:-}" = list-sessions ]; then
+  if [ -n "${FM_ZELLIJ_SESSION_LIST_DELAY:-}" ]; then sleep "$FM_ZELLIJ_SESSION_LIST_DELAY"; fi
   printf '%s\n' "${FM_ZELLIJ_SESSION_LIST:-}"
   exit 0
 fi
@@ -1016,6 +1017,34 @@ test_submit_verification_deadline_preserves_enter_outcome() {
   pass 'Zellij submit deadlines preserve whether Enter was sent'
 }
 
+test_direct_write_verification_has_a_deadline() {
+  local dir fb status op value
+  for op in literal Enter Escape; do
+    dir="$TMP_ROOT/direct-write-deadline-$op"
+    mkdir -p "$dir/responses"
+    zellij_pane_response "$dir" 1 7 3
+    fb=$(make_zellij_fakebin "$dir")
+    status=0
+    value=$op
+    [ "$op" != literal ] || value='doorbell text'
+    PATH="$fb:$PATH" FM_ZELLIJ_LOG="$dir/log" FM_ZELLIJ_RESPONSES="$dir/responses" \
+      FM_ZELLIJ_SESSION_LIST=firstmate FM_ZELLIJ_SESSION_LIST_DELAY=3 bash -c '
+        . "$0/bin/fm-backend.sh"
+        FM_COMPOSER_CLAUDE_READ_MS=600
+        if [ "$1" = literal ]; then
+          fm_backend_send_literal zellij firstmate:7 "$2"
+        else
+          fm_backend_send_key zellij firstmate:7 "$2"
+        fi
+      ' "$ROOT" "$op" "$value" || status=$?
+    expect_code 124 "$status" "Zellij direct $op must refuse on a stalled endpoint read"
+    assert_contains "$(cat "$dir/log")" 'list-sessions' 'the fixture never reached the stalled read'
+    assert_not_contains "$(cat "$dir/log")" $'\x1fpaste\x1f' 'a stalled endpoint read caused a paste'
+    assert_not_contains "$(cat "$dir/log")" $'\x1fsend-keys\x1f' 'a stalled endpoint read sent a key'
+  done
+  pass 'Zellij refuses direct literal and key writes after an endpoint read times out'
+}
+
 test_send_text_submit_detects_swallowed_enter() {
   local dir fb out
   dir="$TMP_ROOT/submit-swallow"; mkdir -p "$dir/responses"
@@ -1416,6 +1445,7 @@ test_teardown_passes_recorded_tab_id_to_zellij_kill
 test_forced_secondmate_teardown_kills_zellij_children_with_child_home_tag
 test_send_text_submit_detects_landed_send
 test_submit_verification_deadline_preserves_enter_outcome
+test_direct_write_verification_has_a_deadline
 test_send_text_submit_detects_swallowed_enter
 test_send_text_submit_unrelated_change_is_not_delivery
 test_send_text_submit_rejects_unobserved_paste

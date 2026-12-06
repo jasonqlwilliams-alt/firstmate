@@ -394,7 +394,9 @@ _fm_task_inbox_ring() {
   # Terminal input and Enter are separate steps. The lifecycle lock excludes
   # Firstmate lifecycle commands, while an external exit can still race a
   # write. The `: ` prefix protects complete lines only.
-  fm_backend_send_literal "$backend" "$target" "$line" "$label" >/dev/null 2>&1 || return 2
+  if fm_backend_send_literal "$backend" "$target" "$line" "$label" >/dev/null 2>&1; then :; else
+    case "$?" in 124) return 1 ;; *) return 2 ;; esac
+  fi
   # Reread before Enter in case the screen changed during the literal send.
   while :; do
     sleep 0.3

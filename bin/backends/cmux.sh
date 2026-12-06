@@ -111,6 +111,10 @@ FM_BACKEND_CMUX_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 FM_ROOT="${FM_ROOT_OVERRIDE:-${FM_ROOT:-$FM_BACKEND_CMUX_ROOT}}"
 FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 
+if ! command -v fm_backend_run_timed >/dev/null; then
+  . "$FM_BACKEND_CMUX_ROOT/bin/fm-backend.sh"
+fi
+
 # shellcheck source=bin/fm-backend-hometag-lib.sh
 . "$FM_BACKEND_CMUX_ROOT/bin/fm-backend-hometag-lib.sh"
 
@@ -408,12 +412,14 @@ fm_backend_cmux_surface_exists() {  # <workspace_id> <surface_id>
 # header for the fresh-surface pitfall this avoids). When the caller knows
 # the owning firstmate task label, refresh stale workspace/surface ids by label.
 fm_backend_cmux_target_ready() {  # <target> [expected-label]
-  local expected_label=${2:-} expected_title title wsid sfid resolved
-  if [ "${fm_submit_timed_backend:-}" = cmux ]; then
-    resolved=$(fm_composer_submit_read fm_backend_cmux_resolved_target "$@") || return "$?"
-    fm_backend_cmux_parse_target "$resolved"
-    return "$?"
-  fi
+  local resolved
+  resolved=$(fm_backend_timed_adapter=cmux fm_backend_run_timed "$FM_COMPOSER_CLAUDE_READ_MS" \
+    fm_backend_cmux_resolved_target "$@") || return "$?"
+  fm_backend_cmux_parse_target "$resolved"
+}
+
+fm_backend_cmux_read_target() {
+  local expected_label=${2:-} expected_title title wsid sfid
   fm_backend_cmux_parse_target "$1" || return 1
   if [ -n "$expected_label" ]; then
     expected_title=$(fm_backend_cmux_scoped_title "$expected_label")
@@ -437,7 +443,7 @@ fm_backend_cmux_target_ready() {  # <target> [expected-label]
 }
 
 fm_backend_cmux_resolved_target() {
-  fm_backend_cmux_target_ready "$@" || return 1
+  fm_backend_cmux_read_target "$@" || return 1
   printf '%s:%s' "$FM_BACKEND_CMUX_WORKSPACE" "$FM_BACKEND_CMUX_SURFACE"
 }
 
@@ -533,7 +539,7 @@ fm_backend_cmux_capture() {  # <target> <lines> [expected-label]
 }
 
 _fm_backend_cmux_capture() {  # <target> <lines> [expected-label] [visible]
-  fm_backend_cmux_target_ready "$1" "${3:-}" || return 1
+  fm_backend_cmux_read_target "$1" "${3:-}" || return 1
   local lines=$2 scope=${4:-} fetch raw out
   local -a args=(read-screen --workspace "$FM_BACKEND_CMUX_WORKSPACE" --surface "$FM_BACKEND_CMUX_SURFACE")
   if [ "$scope" != visible ]; then
@@ -635,7 +641,7 @@ fm_backend_cmux_window_of_workspace() {  # <workspace_id> -> "<window_id> <count
 fm_backend_cmux_kill() {  # <target> [unused] [expected-label]
   local expected_label=${3:-} wsid wininfo win count
   if [ -n "$expected_label" ]; then
-    fm_backend_cmux_target_ready "$1" "$expected_label" || return 0
+    fm_backend_cmux_read_target "$1" "$expected_label" || return 0
   else
     fm_backend_cmux_parse_target "$1" || return 0
   fi

@@ -801,7 +801,12 @@ unit_stalled_terminal_probe_releases_launcher_lock() {
           if [ "${PROBE_STALL:-1}" = 1 ]; then sleep 3; return 0; fi
           printf "%s\n" "can'\''t find session: exact-session" >&2
           return 1 ;;
-        kill-session) [ "$3" = exact-session ] ;;
+        kill-session)
+          [ "$3" = exact-session ] || return 1
+          if [ "${PROBE_STALL:-1}" = 0 ]; then
+            sleep 1
+            : > "$FM_HOME/close-completed"
+          fi ;;
         *) return 1 ;;
       esac
     }
@@ -815,6 +820,7 @@ unit_stalled_terminal_probe_releases_launcher_lock() {
     [ ! -e "$FM_AFK_LAUNCH_LOCK" ]
     PROBE_STALL=0 fm_afk_launch_main stop
     [ ! -e "$FM_AFK_LAUNCH_RECORD" ]
+    [ -e "$FM_HOME/close-completed" ]
   ' _ "$LAUNCH"; then
     pass "readiness and stop release the lock after a stalled terminal probe"
   else
