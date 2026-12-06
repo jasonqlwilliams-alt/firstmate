@@ -305,6 +305,22 @@
 #   worktree, or record exists and names the accepted values. The file is read
 #   on every spawn and relaunch, so a change reaches the next launch without a
 #   restart, and it is inherited into secondmate homes (bin/fm-config-inherit-lib.sh).
+# Codex service tier (config/codex-service-tier):
+#   Opt-in fast mode for codex launches (ship, scout, secondmate, and relaunch).
+#   Absent keeps today's standard launch. Present, the file holds a `fast` line,
+#   a required `until YYYY-MM-DD` expiry line, and optionally a paired
+#   `credit-baseline <credits>` and `credit-cap <credits>`; blank and # lines
+#   are ignored. Any other content refuses a codex launch before any endpoint,
+#   worktree, or record exists; other harnesses never read the file. When the
+#   local date is after `until`, or a bounded read-only `quota-axi --provider
+#   codex --json --no-credential-refresh` reading is unknown, stale, rate-limited,
+#   exhausted with no credits left, or shows at least credit-cap credits drawn
+#   below credit-baseline, the launch runs in standard mode and prints one
+#   `notice: codex fast mode skipped (<why>)` line. Otherwise the launch adds
+#   `--enable fast_mode -c 'service_tier="fast"'`. Overflow into purchased
+#   credits after the plan allowance is allowed. Read on every launch and
+#   inherited into secondmate homes; a running worker keeps the tier it launched
+#   with. See docs/configuration.md.
 # Cursor model allowlist (config/cursor-model-allowlist):
 #   Spawn-time lock on every cursor launch (ship, scout, secondmate, relaunch).
 #   After the live --list-models catalog check, the requested id must match a
@@ -321,6 +337,7 @@
 # Launch templates live in launch_template() below; placeholders replaced before launch:
 #     __BRIEF__    absolute path to data/<task-id>/brief.md
 #     __CLAUDEPERMFLAG__ the claude permission flag selected by config/claude-permission-mode
+#     __CODEXTIERFLAG__ the codex fast-mode flags selected by config/codex-service-tier, or empty
 #     __PIBIN__    quoted concrete Pi-family executable path resolved from PATH
 #     __PITUIMODE__ optional --tui-mode regular when that executable advertises it
 #     __PIPOSTURE__ optional review-only Pi flags from --pi-posture system-vault-review
@@ -1928,11 +1945,13 @@ launch_template() {
     # selects (header above): --dangerously-skip-permissions by default, or
     # --permission-mode auto for a captain who refuses bypass mode.
     claude) printf '%s' 'CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false CLAUDE_CODE_SEND_FEEDBACK=0 __HARNESSBIN__ __CLAUDEPERMFLAG__ --settings '\''{"feedbackDrafts":"off","attribution":{"commit":"","pr":"","sessionUrl":false}}'\'' __MODELFLAG____EFFORTFLAG__"$(__OPINPUT__ encode launch-brief < __BRIEF__)"' ;;
+    # __CODEXTIERFLAG__ is the fast-mode flag pair config/codex-service-tier
+    # selects (header above), or empty for standard mode.
     codex)
       if [ "$kind" = secondmate ]; then
-        printf '%s' '__HARNESSBIN__ __MODELFLAG____EFFORTFLAG__--dangerously-bypass-approvals-and-sandbox "$(__OPINPUT__ encode launch-brief < __BRIEF__)"'
+        printf '%s' '__HARNESSBIN__ __MODELFLAG____EFFORTFLAG____CODEXTIERFLAG__--dangerously-bypass-approvals-and-sandbox "$(__OPINPUT__ encode launch-brief < __BRIEF__)"'
       else
-        printf '%s' '__HARNESSBIN__ __MODELFLAG____EFFORTFLAG__--dangerously-bypass-approvals-and-sandbox -c "notify=[\"bash\",\"-c\",\"touch __TURNEND__\"]" "$(__OPINPUT__ encode launch-brief < __BRIEF__)"'
+        printf '%s' '__HARNESSBIN__ __MODELFLAG____EFFORTFLAG____CODEXTIERFLAG__--dangerously-bypass-approvals-and-sandbox -c "notify=[\"bash\",\"-c\",\"touch __TURNEND__\"]" "$(__OPINPUT__ encode launch-brief < __BRIEF__)"'
       fi
       ;;
     opencode) printf '%s' 'OPENCODE_CONFIG_CONTENT='\''{"permission":{"*":"allow"}}'\'' __HARNESSBIN__ __MODELFLAG__--prompt "$(__OPINPUT__ encode launch-brief < __BRIEF__)"' ;;
@@ -2368,6 +2387,14 @@ validate_launch_models() {
   fi
 }
 [ "$RELAUNCH" -eq 1 ] || validate_launch_models
+# config/codex-service-tier (header above): resolved for every codex launch,
+# relaunches included, before any mutation. A malformed file refuses; every
+# other reason to skip fast launches standard mode with one notice line.
+CODEX_TIER_FLAG=
+if [ "$HARNESS" = codex ] && [ "$RAW_LAUNCH" -eq 0 ]; then
+  fm_codex_service_tier_resolve "$CONFIG" || exit 1
+  [ -z "$CODEX_TIER_NOTICE" ] || echo "$CODEX_TIER_NOTICE" >&2
+fi
 
 secondmate_registry_value() {
   secondmate_registry_field "$DATA/secondmates.md" "$1" "$2"
@@ -5029,6 +5056,7 @@ LAUNCH=${LAUNCH//__MODELFLAG__/$MODELFLAG}
 LAUNCH=${LAUNCH//__EFFORTFLAG__/$EFFORTFLAG}
 LAUNCH=${LAUNCH//__PIPOSTURE__/$PI_POSTURE_FLAGS}
 LAUNCH=${LAUNCH//__CLAUDEPERMFLAG__/$CLAUDE_PERM_FLAG}
+LAUNCH=${LAUNCH//__CODEXTIERFLAG__/$CODEX_TIER_FLAG}
 if [ "$HARNESS" = rovo ]; then
   ROVOCONFIGOVERRIDE=$(rovo_config_override_flag "$EFFORT" "$DATA" "$STATE" "$ID") || {
     echo "error: could not resolve this task's home paths for rovo's allowedExternalPaths grant" >&2

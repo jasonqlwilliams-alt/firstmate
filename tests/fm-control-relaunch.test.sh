@@ -1093,6 +1093,35 @@ test_harness_switch_moves_the_record_and_clears_prior_wiring() {
   pass "fm-control relaunch: switching harness is one ordinary relaunch, and the old wiring goes with the old agent"
 }
 
+test_relaunch_reevaluates_codex_service_tier() {
+  local dir out rc scenario
+  for scenario in fast unknown; do
+    dir=$(new_case "codex-tier-$scenario" rl-tier)
+    add_ship_task "$dir" rl-tier claude
+    mkdir -p "$dir/home/config"
+    printf 'fast\nuntil %s\n' "$(date +%Y-%m-%d)" > "$dir/home/config/codex-service-tier"
+    if [ "$scenario" = fast ]; then
+      printf '%s\n' '{"generatedAt":"2026-12-06T00:00:00Z","schemaVersion":5,"providers":[{"provider":"codex","windows":[],"credits":{"remaining":10},"state":{"status":"fresh","stale":false},"quotaSemantics":{"status":"known","effectiveAvailability":[{"scope":"all_models","status":"known","effectivePercentRemaining":50,"runway":{"status":"through_reset"}}]}}]}' \
+        > "$dir/quota.json"
+      printf '#!/bin/sh\ncat "%s"\n' "$dir/quota.json" > "$dir/fakebin/quota-axi"
+    else
+      printf '#!/bin/sh\nexit 1\n' > "$dir/fakebin/quota-axi"
+    fi
+    chmod +x "$dir/fakebin/quota-axi"
+    printf 'codex' > "$dir/fake/becomes"
+    out=$(run_control "$dir" rl-tier relaunch --harness codex --note "switching runtime"); rc=$?
+    expect_code 0 "$rc" "codex relaunch ($scenario) should succeed"$'\n'"$out"
+    if [ "$scenario" = fast ]; then
+      assert_grep "--enable fast_mode -c 'service_tier=\"fast\"' --dangerously-bypass-approvals-and-sandbox" "$dir/fake/literal" \
+        "a relaunch under a healthy opt-in must launch codex fast"
+    else
+      assert_no_grep "service_tier" "$dir/fake/literal" "a relaunch with unknown quota must launch standard codex"
+      assert_contains "$out" "notice: codex fast mode skipped (Codex quota unknown" "the relaunch must say why fast was skipped"
+    fi
+  done
+  pass "fm-control relaunch: a codex replacement re-reads config/codex-service-tier and its quota guard"
+}
+
 test_harness_switch_does_not_carry_the_old_profile_axes() {
   local dir out rc
   dir=$(new_case profile rl5)
@@ -3929,6 +3958,7 @@ test_disabled_relaunch_clears_prior_trace_context
 test_relaunch_appends_the_progress_note_to_the_instructions
 test_relaunch_requires_a_note_for_a_ship_task
 test_harness_switch_moves_the_record_and_clears_prior_wiring
+test_relaunch_reevaluates_codex_service_tier
 test_harness_switch_does_not_carry_the_old_profile_axes
 test_harness_switch_resolves_a_prefixed_recorded_harness
 test_prefixed_recorded_harness_requires_explicit_replacement
