@@ -315,7 +315,8 @@ case "${1:-}" in
         if [ "${FM_FAKE_TMUX_READ:-}" = busy-timeout ] && [ ! -f "$COMPOSER.stalled" ]; then
           : > "$COMPOSER.stalled"
           sleep 3
-        elif [ -s "${FM_FAKE_ENTER_TRACE:-}" ] && [ -n "${FM_FAKE_TMUX_READ:-}" ]; then
+        elif { [ "${FM_FAKE_TMUX_READ:-}" = composer-timeout ] && [ -s "${FM_FAKE_ENTER_TRACE:-}" ]; } \
+          || { [ "${FM_FAKE_TMUX_READ:-}" = composer-unknown ] && grep -qxF '[ENTER]' "${FM_FAKE_SENT:-/dev/null}"; }; then
           printf 'esc interrupt\n'
           exit 0
         fi ;;

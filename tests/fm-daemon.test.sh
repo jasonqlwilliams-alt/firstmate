@@ -2804,15 +2804,19 @@ test_stalled_tmux_read_preserves_submit_outcome() (
   FM_COMPOSER_CLAUDE_READ_MS=600
   for mode in composer-timeout composer-unknown; do
     dir=$(make_bordered_case "$mode")
-    touch "$dir/.swallow"
+    if [ "$mode" = composer-timeout ]; then touch "$dir/.swallow"; fi
     verdict=$(PATH="$dir/fakebin:$PATH" FM_FAKE_COMPOSER="$dir/composer" \
-      FM_FAKE_ENTER_TRACE="$dir/enters" FM_FAKE_SWALLOW="$dir/.swallow" FM_FAKE_TMUX_READ="$mode" \
+      FM_FAKE_SENT="$dir/sent" FM_FAKE_ENTER_TRACE="$dir/enters" \
+      FM_FAKE_SWALLOW="$dir/.swallow" FM_FAKE_TMUX_READ="$mode" \
       fm_backend_send_text_submit tmux win '/compact' 1 0 0)
     cmp -s "$dir/enters" <(printf '\r') || fail "$mode did not send exactly one Enter"
     if [ "$mode" = composer-timeout ]; then
       assert_present "$dir/composer.stalled" 'the post-Enter composer read did not stall'
+      assert_contains "$(cat "$dir/composer")" '/compact' 'the timeout fixture did not retain the swallowed draft'
       [ "$verdict" = unconfirmed:timeout ] || fail "a stalled read confirmed delivery ($verdict)"
     else
+      cmp -s "$dir/sent" <(printf '/compact\n[ENTER]\n') || fail 'the completed-read fixture did not accept the draft'
+      assert_not_contains "$(cat "$dir/composer")" '/compact' 'the accepted draft stayed in the composer'
       [ "$verdict" = empty ] || fail "a completed unknown read lost the busy fallback ($verdict)"
     fi
   done
