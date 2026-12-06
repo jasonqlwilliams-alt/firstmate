@@ -744,9 +744,8 @@ fm_afk_launch_stop() {
     fm_afk_launch_log "malformed daemon terminal record; refusing to stop away mode"
     return 1
   fi
-  # (1) SIGTERM the daemon so its cleanup trap flushes buffered escalations
-  # WHILE state/.afk is still present (the exit-ordering fix: clearing .afk
-  # first would make that flush a no-op via inject_msg's presence gate).
+  # (1) Leave state/.afk in place while the daemon handles SIGTERM. Its
+  # cleanup can still try delivery, which requires the flag to be present.
   pid=""
   pid_identity=""
   if fm_afk_launch_timed daemon_lock_held_by_live_daemon; then

@@ -78,7 +78,7 @@ If the screen cannot be read in time, the restart may report a timeout without n
 The automatic input guard applies to inbox doorbells and other typed sends that resolve to a task recorded as Claude, including native commands and explicit backend targets matched to that record.
 The same doorbell guard applies to watcher re-rings and on the remote secondmate's host.
 Recorded local typed and key sends recheck the route and read the current harness under the task's lifecycle lock, then hold it through submission or the key and any harness-specific follow-up.
-On tmux and Herdr, verification reads after typing have a per-read deadline of about seven seconds for every harness.
+Typed sends give each composer verification read about seven seconds, and tmux and Herdr apply the same deadline to submit identity and activity reads.
 A verification timeout before the first Enter prevents submission, and a timeout after Enter leaves delivery unconfirmed so the send can end and release the lock.
 See [tmux submit verification](tmux-backend.md#composer-busy-state-and-delivery) for how confirmation is bound to the original pane.
 A local `$`-prefixed task send reads the current harness under that same lock before choosing the inbox or typed route.

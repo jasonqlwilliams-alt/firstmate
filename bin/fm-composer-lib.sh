@@ -1631,8 +1631,6 @@ fm_composer_update_picker_scan() {  # <screen> [anchor-row] [expected-text]
   fi
 }
 
-# Backend submit cores share these checks when the dispatcher has opted into
-# automatic Claude input. Other submits continue using their adapter's reads.
 fm_composer_submit_read() {
   if [ -n "${fm_submit_timed_backend:-}" ]; then
     fm_backend_timed_adapter=$fm_submit_timed_backend \
@@ -1658,6 +1656,8 @@ fm_composer_submit_state() {  # <target> <fallback-state-fn> [expected-label]
   fi
 }
 
+# Automatic Claude input and every away digest require a composer proof
+# before a write. The shared check covers both literal input and Enter.
 fm_composer_submit_check_input() {  # <target> <empty|pending> [enter-sent]
   local expected='' state backend=${fm_submit_claude_backend:-} harness=claude
   if [ -z "$backend" ]; then

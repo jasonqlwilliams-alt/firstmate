@@ -326,8 +326,7 @@ ANSI capture preserves de-emphasized placeholder style.
 If ANSI capture fails, the plain fallback declares itself unstyled and the classifier returns `unknown` for a glyph row carrying trailing text, which defers injection.
 
 A bare shell prompt is never an empty agent composer.
-Away-mode injection proceeds only on an affirmative `empty` result, never on unknown.
-This prevents a dead agent pane from receiving and possibly executing an escalation as shell input.
+The [away delivery guard](#away-mode-supervisor-support) uses that distinction to keep a dead agent pane from executing an escalation as shell input.
 
 The current operational envelope starts with U+2063 and `FIRSTMATE_OP: `.
 The separate routed-request carrier uses `[fm-from-firstmate]` plus U+2063.
@@ -410,14 +409,17 @@ The pane-independent max-defer alert is configured in [`wedge-alarm.md`](wedge-a
 
 Harnesses with native tracked background execution can run the daemon in their terminal.
 Pi and pi-signed no longer launch the away daemon; their ordinary supervision session continues under the posture record.
-For another harness without native tracked background execution, `bin/fm-afk-launch.sh` creates a dedicated unfocused Herdr workspace, runs the daemon there with an explicit supervisor target and backend, records the exact daemon pane, and closes only that pane on stop.
+For another supported harness without native tracked background execution, `bin/fm-afk-launch.sh` creates a dedicated unfocused workspace on Herdr or a detached session on tmux.
+It runs the daemon there with the selected supervisor target and binding, and records the daemon's own terminal for cleanup.
 It never splits the captain's active tab and never uses shell `&`.
-Recovery reconciles only the recorded exact id.
+Stop and recovery use the recorded exact ID to close the daemon terminal.
 
-On stop, the daemon receives termination while `state/.afk` still exists so its final flush can run, the recorded terminal is closed, and the AFK flag is removed last.
+On stop, the daemon receives termination while `state/.afk` still exists so it can try a final flush unless an unconfirmed delivery record is present.
+After the daemon exits, the launcher closes its recorded terminal if present, clears the AFK flag, and archives the posture last after successful cleanup.
 A fresh entry clears stale transient escalation caches, and a refresh preserves the current away session's buffer.
 An escalation tied to a durable wake stays buffered while its wake sequence is still queued, including during shutdown.
-The daemon defers while the supervisor is busy or a pre-typing or pre-Enter check refuses delivery, including when the guard recognizes an exit confirmation or cannot prove the required composer state at a prompt.
+For every supported harness, the shared input guard requires a proven empty composer before typing a fresh digest and a composer that matches the typed digest before pressing Enter.
+Delivery defers while the supervisor is busy or a guard fails, including at a recognized exit confirmation, an active update picker, or a prompt that obscures the composer.
 For Claude, it uses the [automatic Claude input proof](agent-control.md#claude-background-tasks-exit-confirmation) without a task lifecycle lock because the supervisor pane has no task record to lock.
 The daemon retires a submitted batch only after confirmation.
 Herdr requires a native transition from idle or done to `working` in the bound terminal.
@@ -436,8 +438,7 @@ If that attempt also remains unconfirmed and the composer clears, the batch stay
 A Herdr Claude primary can accept a digest while its native status stays idle.
 On tmux, an accepted digest can also remain unconfirmed when Cursor displays its busy indicator on the composer row or Codex still shows an older update picker above the composer.
 These cases follow the same buffered recovery path and can trigger the [wedge alarm](wedge-alarm.md).
-When an unconfirmed delivery record exists, shutdown skips a new flush and leaves the batch buffered for the next daemon or return catch-up.
-Return catch-up reports any remaining buffered escalations, using the prepared remainder once a submit outcome has been recorded, and flags any remaining unconfirmed delivery.
+Return catch-up reports any remaining buffered escalations, using the prepared remainder once a confirmed submit has been recorded, and flags any remaining unconfirmed delivery.
 The [AFK reliability notes](../.agents/skills/afk/SKILL.md#reliability-properties) cover remaining startup, delivery, and recovery limits.
 
 ## Destructive lab safety
@@ -470,7 +471,6 @@ Tests use thin compatibility wrappers in `tests/herdr-test-safety.sh` and never 
 - A Firstmate outside Herdr cannot resolve a launcher workspace, so a colliding home label refuses new spawns until the collision is cleared.
 - Ghost and placeholder recognition uses ANSI de-emphasis when available; an unstyled glyph row carrying trailing non-idle text fails safely to `unknown`.
 - Mid-session secondmate agent-process liveness is not implemented.
-- Only tmux and Herdr can host the away-mode supervisor terminal.
 
 ## Regression entry points
 
