@@ -154,13 +154,14 @@ STARTED=1
 "$TMUX_BIN" -S "$SOCKET" new-window -d -t signin -n fm-signin-live \
   -c "$TMP_ROOT/work" /bin/bash --noprofile --norc "$TMP_ROOT/launch" \
   || fail "$VERSION: private Codex window failed"
-capture_flags=(-p)
+capture_evidence=()
 if [ -n "${FM_CODEX_SIGNIN_CAPTURE:-}" ]; then
-  capture_flags+=(-J)
+  capture_evidence=(\; capture-pane -J -t "$TARGET" -b signin-evidence)
 fi
 i=0; screen=''
 while [ "$i" -lt 100 ]; do
-  screen=$("$TMUX_BIN" -S "$SOCKET" capture-pane "${capture_flags[@]}" -t "$TARGET") || fail "$VERSION: capture failed"
+  screen=$("$TMUX_BIN" -S "$SOCKET" capture-pane -p -t "$TARGET" \
+    "${capture_evidence[@]+"${capture_evidence[@]}"}") || fail "$VERSION: capture failed"
   # Startup diagnostics can hold the same pane content for several frames
   # before Codex paints the chooser. Wait for the screen we need to exercise,
   # without sending any terminal input to advance an unexpected screen.
@@ -168,7 +169,9 @@ while [ "$i" -lt 100 ]; do
   sleep 0.2; i=$((i+1))
 done
 if [ -n "${FM_CODEX_SIGNIN_CAPTURE:-}" ]; then
-  printf '%s\n' "$screen" | fm_evidence_redact 2> >(fm_evidence_redact >&2) > "$FM_CODEX_SIGNIN_CAPTURE" \
+  evidence=$("$TMUX_BIN" -S "$SOCKET" save-buffer -b signin-evidence - \; delete-buffer -b signin-evidence \
+    2> >(fm_evidence_redact >&2)) || fail "$VERSION: private capture read failed"
+  printf '%s\n' "$evidence" | fm_evidence_redact 2> >(fm_evidence_redact >&2) > "$FM_CODEX_SIGNIN_CAPTURE" \
     || fail "$VERSION: private capture write failed"
 fi
 NATIVE_PID=$(fm_backend_codex_agent_pid tmux "$TARGET") || fail "$VERSION: exact native PID could not be verified"

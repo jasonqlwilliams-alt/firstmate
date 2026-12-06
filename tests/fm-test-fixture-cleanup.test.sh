@@ -102,7 +102,7 @@ test_codex_refusal_keeps_diagnostics_without_scratch() {
   cat > "$repo/bin/fm-composer-lib.sh" <<'SH'
 fm_composer_codex_signin_screen() {
   case "$1" in
-    "chooser $HOME/project") printf 'chooser\n' >> "$FM_TEST_CLEANUP_LAB/classified-frames" ;;
+    "chooser ${HOME%/*}/"$'\n'"${HOME##*/}/project") printf 'chooser\n' >> "$FM_TEST_CLEANUP_LAB/classified-frames" ;;
     'repainted screen') printf 'repainted\n' >> "$FM_TEST_CLEANUP_LAB/classified-frames"; return 1 ;;
     *) printf 'unexpected\n' >> "$FM_TEST_CLEANUP_LAB/classified-frames"; return 1 ;;
   esac
@@ -115,11 +115,22 @@ case "$3" in
   display-message) echo 12345 ;;
   capture-pane)
     if [ -e "$FM_TEST_CLEANUP_LAB/frame-read" ]; then
-      printf 'repainted screen\n'
+      physical='repainted screen'
+      joined=$physical
     else
       : > "$FM_TEST_CLEANUP_LAB/frame-read"
-      printf 'chooser %s/project\n' "$HOME"
+      physical="chooser ${HOME%/*}/"$'\n'"${HOME##*/}/project"
+      joined="chooser $HOME/project"
     fi
+    case " $* " in
+      *' ; capture-pane -J '*) printf '%s\n' "$joined" > "$FM_TEST_CLEANUP_LAB/signin-buffer" ;;
+      *' -J '*) physical=$joined ;;
+    esac
+    printf '%s\n' "$physical"
+    ;;
+  save-buffer)
+    cat "$FM_TEST_CLEANUP_LAB/signin-buffer" || exit 1
+    rm -f "$FM_TEST_CLEANUP_LAB/signin-buffer"
     ;;
   kill-server) touch "$FM_TEST_CLEANUP_LAB/killed" ;;
 esac
