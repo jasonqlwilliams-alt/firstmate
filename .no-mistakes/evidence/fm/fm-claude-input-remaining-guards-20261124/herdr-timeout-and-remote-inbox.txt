@@ -1,0 +1,61 @@
+Claude Code 2.1.337 in private Herdr 0.9.5 with synthetic localhost inputs
+
+## herdr-timeout-and-recovery
+$ fm-send.sh worker /clear
+Exit 1 after 9.76 s
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the requested message WILL still be sent.
+●  repair missing watcher supervision with a foreground checkpoint: bin/fm-watch-checkpoint.sh --seconds 180.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+error: Enter was withheld at fm-remote:w1:p1 after the pre-submit check failed. Inspect the pane for unsent text before retrying.
+
+Terminal writes and injected delays
+pane send-text /clear
+agent get paused at the injected delay
+
+$ fm-send.sh worker --key C-u
+Exit 0 after 0.44 s
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+
+$ fm-send.sh worker /clear
+Exit 3 after 9.38 s
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+fm-send: text delivered to fm-remote:w1:p1 but submission is unconfirmed (verdict=timeout; tried meta=[worktree]/.test-lab/herdr-run2/state/worker.meta; backend=from-meta); do not retype or blindly resend - verify with fm-peek.sh, then re-send '--key Enter' only if the composer still holds the text
+
+Terminal writes and injected delays
+pane send-text /clear
+pane send-keys enter
+agent get paused at the injected delay
+
+$ fm-control.sh worker interrupt
+Exit 0 after 0.94 s
+interrupt-delivered worker harness=claude backend=herdr verified=agent-alive cancel=unconfirmed
+
+
+## remote-doorbell-deadline
+$ fm-remote-secondmate-control.sh send rsm REMOTE_BUDGET_LAB '' 5
+Exit 0 after 3.14 s
+notice: the screen, lifecycle lock, changed record, or read budget for fm-remote:w2:p1 prevented typing the doorbell; the steer is durably recorded at [worktree]/.test-lab/herdr-run2/remote-home/state/parent-route/rsm.inbox/001.msg
+
+Terminal writes and injected delays
+pane read paused at the injected delay
+
+Persisted remote inbox record
+schema=fm-task-inbox.v1
+at=2026-12-06T05:29:39Z
+--
+REMOTE_BUDGET_LAB
+$ fm-remote-secondmate-control.sh send rsm REMOTE_BUDGET_LAB '' 20
+Exit 0 after 1.54 s
+
+Terminal writes and injected delays
+pane send-text : Firstmate instruction waiting: list '[worktree]/.test-lab/herdr-run2/remote-home/state/parent-route/rsm.inbox'/*.msg and, in numeric order, read and act on each, then mv each handled file to '[worktree]/.test-lab/herdr-run2/remote-home/state/parent-route/rsm.inbox'/handled/.
+pane send-keys enter
+
+{
+  "herdr-timeout-and-recovery": "pass",
+  "remote-doorbell-deadline": "pass"
+}

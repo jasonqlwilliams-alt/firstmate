@@ -1,0 +1,211 @@
+Claude Code 2.1.337 in tmux 3.7c, synthetic localhost API
+
+## default-off
+$ fm-afk-return.sh guard
+Exit 0
+
+Daemon exit 0
+[2026-12-05T21:32:08-0800] daemon starting (pid [lab PID]); target=%0; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=off; inject_skip='heartbeat'; stale_escalate=999999s; batch=0s
+[2026-12-05T21:32:10-0800] inject deferred: afk inactive
+[2026-12-05T21:32:12-0800] inject deferred: afk inactive
+[2026-12-05T21:32:12-0800] wake: signal: [worktree]/.test-lab/tmux-run5/state-default-off/task-default_off_wake.status [worktree]/.test-lab/tmux-run5/state-default-off/worker.status
+[2026-12-05T21:32:13-0800] self-handle: signal: [worktree]/.test-lab/tmux-run5/state-default-off/task-default_off_wake.status [worktree]/.test-lab/tmux-run5/state-default-off/worker.status -> signal already escalated (catch-all scan): task-default_off_wake.status: done: DEFAULT_OFF_WAKE synthetic result
+[2026-12-05T21:32:13-0800] self-handle: signal: [worktree]/.test-lab/tmux-run5/state-default-off/task-default_off_wake.status [worktree]/.test-lab/tmux-run5/state-default-off/worker.status -> signal already escalated (catch-all scan): task-default_off_wake.status: done: DEFAULT_OFF_WAKE synthetic result
+[2026-12-05T21:32:13-0800] inject deferred: afk inactive
+[2026-12-05T21:32:13-0800] daemon shutting down
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no live watcher process holds this home lock (last beat: 3s ago).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  After draining queued wakes, use the foreground fallback bin/fm-watch-checkpoint.sh --seconds 180; drain, handle, acknowledge, and repeat after each return. This harness has no verified exit callback; the owning model must continue the loop.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+
+
+## draft-and-confirmed-delivery
+$ fm-control.sh worker exit
+Exit 1
+error: exit-refused worker interrupt=not-needed exit-command=not-sent exit=unconfirmed; Claude's composer holds unsent text, which was left untouched; inspect it with bin/fm-peek.sh worker, then submit or clear that text in the pane before retrying
+
+Buffered while the human draft is present
+task-draft_deferred_wake.status: done: DRAFT_DEFERRED_WAKE synthetic result (catch-all scan)
+
+After confirmed activity, escalation buffer is empty.
+Daemon exit 0
+[2026-12-05T21:32:15-0800] daemon starting (pid [lab PID]); target=%0; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=999999s; batch=0s
+[2026-12-05T21:32:18-0800] inject deferred: supervisor composer not confirmed-empty by the submit guard
+[2026-12-05T21:32:22-0800] wake: signal: [worktree]/.test-lab/tmux-run5/state-draft-and-confirmed-delivery/task-draft_deferred_wake.status [worktree]/.test-lab/tmux-run5/state-draft-and-confirmed-delivery/worker.status
+[2026-12-05T21:32:24-0800] self-handle: signal: [worktree]/.test-lab/tmux-run5/state-draft-and-confirmed-delivery/task-draft_deferred_wake.status [worktree]/.test-lab/tmux-run5/state-draft-and-confirmed-delivery/worker.status -> signal already escalated (catch-all scan): task-draft_deferred_wake.status: done: DRAFT_DEFERRED_WAKE synthetic result
+[2026-12-05T21:32:24-0800] self-handle: signal: [worktree]/.test-lab/tmux-run5/state-draft-and-confirmed-delivery/task-draft_deferred_wake.status [worktree]/.test-lab/tmux-run5/state-draft-and-confirmed-delivery/worker.status -> signal already escalated (catch-all scan): task-draft_deferred_wake.status: done: DRAFT_DEFERRED_WAKE synthetic result
+[2026-12-05T21:32:24-0800] daemon shutting down
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no live watcher process holds this home lock (last beat: 7s ago).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  Away mode owns watcher supervision; load /afk and ensure the daemon is running instead of starting normal supervision directly.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+
+
+## trailing-space
+$ fm-send.sh worker '/clear '
+Exit 1
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the requested message WILL still be sent.
+●  repair missing watcher supervision with a foreground checkpoint: bin/fm-watch-checkpoint.sh --seconds 180.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+error: text not typed to lab:fm-worker (typed input requires the task's free lifecycle lock and an unchanged record; Claude input also requires control-free text without a trailing space and an empty composer)
+
+
+## permission-modal
+Buffered during permission dialog
+task-permission_modal_wake.status: done: PERMISSION_MODAL_WAKE synthetic result (catch-all scan)
+
+Daemon exit 0
+[2026-12-05T21:32:28-0800] daemon starting (pid [lab PID]); target=%0; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=999999s; batch=0s
+[2026-12-05T21:32:30-0800] inject deferred: supervisor composer not confirmed-empty by the submit guard
+[2026-12-05T21:32:31-0800] wake: signal: [worktree]/.test-lab/tmux-run5/state-permission-modal/task-permission_modal_wake.status [worktree]/.test-lab/tmux-run5/state-permission-modal/worker.status
+[2026-12-05T21:32:31-0800] self-handle: signal: [worktree]/.test-lab/tmux-run5/state-permission-modal/task-permission_modal_wake.status [worktree]/.test-lab/tmux-run5/state-permission-modal/worker.status -> signal already escalated (catch-all scan): task-permission_modal_wake.status: done: PERMISSION_MODAL_WAKE synthetic result
+[2026-12-05T21:32:31-0800] self-handle: signal: [worktree]/.test-lab/tmux-run5/state-permission-modal/task-permission_modal_wake.status [worktree]/.test-lab/tmux-run5/state-permission-modal/worker.status -> signal already escalated (catch-all scan): task-permission_modal_wake.status: done: PERMISSION_MODAL_WAKE synthetic result
+[2026-12-05T21:32:32-0800] inject deferred: afk inactive
+[2026-12-05T21:32:32-0800] daemon shutting down
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no live watcher process holds this home lock (last beat: 3s ago).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  After draining queued wakes, use the foreground fallback bin/fm-watch-checkpoint.sh --seconds 180; drain, handle, acknowledge, and repeat after each return. This harness has no verified exit callback; the owning model must continue the loop.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+
+
+## exit-modal
+$ fm-control.sh worker exit
+Exit 1
+error: exit-refused worker interrupt=not-needed exit-command=not-sent exit=unconfirmed; Claude is showing its background-tasks exit confirmation because the session still runs background tasks, and no key was sent to it
+
+Buffered during exit dialog
+task-exit_modal_wake.status: done: EXIT_MODAL_WAKE synthetic result (catch-all scan)
+
+Daemon exit 0
+[2026-12-05T21:32:36-0800] daemon starting (pid [lab PID]); target=%0; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=999999s; batch=0s
+[2026-12-05T21:32:39-0800] inject deferred: supervisor composer not confirmed-empty by the submit guard
+[2026-12-05T21:32:39-0800] wake: signal: [worktree]/.test-lab/tmux-run5/state-exit-modal/task-exit_modal_wake.status [worktree]/.test-lab/tmux-run5/state-exit-modal/worker.status
+[2026-12-05T21:32:39-0800] self-handle: signal: [worktree]/.test-lab/tmux-run5/state-exit-modal/task-exit_modal_wake.status [worktree]/.test-lab/tmux-run5/state-exit-modal/worker.status -> signal already escalated (catch-all scan): task-exit_modal_wake.status: done: EXIT_MODAL_WAKE synthetic result
+[2026-12-05T21:32:40-0800] self-handle: signal: [worktree]/.test-lab/tmux-run5/state-exit-modal/task-exit_modal_wake.status [worktree]/.test-lab/tmux-run5/state-exit-modal/worker.status -> signal already escalated (catch-all scan): task-exit_modal_wake.status: done: EXIT_MODAL_WAKE synthetic result
+[2026-12-05T21:32:40-0800] inject deferred: afk inactive
+[2026-12-05T21:32:40-0800] daemon shutting down
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no live watcher process holds this home lock (last beat: 2s ago).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  After draining queued wakes, use the foreground fallback bin/fm-watch-checkpoint.sh --seconds 180; drain, handle, acknowledge, and repeat after each return. This harness has no verified exit callback; the owning model must continue the loop.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+
+
+## unconfirmed-return
+Enter requests intercepted: 5
+Retained buffer
+task-swallowed_wake.status: done: SWALLOWED_WAKE synthetic result (catch-all scan)
+
+Unconfirmed delivery record
+⁣FIRSTMATE_OP: v1 away-supervisor: Supervisor escalate (1 event(s)): task-swallowed_wake.status: done: SWALLOWED_WAKE synthetic result (catch-all scan) (pre-read, watcher daemon-managed, re-arm not needed)
+task-swallowed_wake.status: done: SWALLOWED_WAKE synthetic result (catch-all scan)
+
+$ fm-afk-return.sh begin
+Exit 0
+=== Return brief (away 2026-12-06T05:32:41Z -> 2026-12-06T05:32:50Z, 9s) ===
+Supervisor health:
+  - GAP: watcher downtime was detected during the away window (recovery marker present)
+Mandate clauses:
+  (no away-posture record for this window; legacy away flag only)
+Waiting on you:
+  (nothing)
+Tried and failed, or could not be fixed:
+  (nothing)
+Handled while away:
+  (no routine outcomes recorded in the store for this window)
+Cost: 0 supervision outcome(s) recorded (0 routine, 0 captain); 1 task(s) live at return.
+catch-up health: GAP: watcher downtime was detected during the away window (recovery marker present)
+catch-up escalation: Delivery of the previous digest was unconfirmed.
+catch-up escalation: task-swallowed_wake.status: done: SWALLOWED_WAKE synthetic result (catch-all scan)
+fm-afk-return: catch-up clear; ordinary captain work may proceed
+fm-afk-launch: away mode stopped; daemon terminal torn down, .afk cleared, and the posture record archived
+WARNING: watcher still down (same stale episode; last beat: 9s ago, grace 300s) - full banner already printed this episode.
+
+Daemon exit 0
+[2026-12-05T21:32:41-0800] daemon starting (pid [lab PID]); target=%0; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=999999s; batch=0s
+[2026-12-05T21:32:48-0800] inject delivery unconfirmed after Enter (verdict=pending)
+[2026-12-05T21:32:48-0800] wake: signal: [worktree]/.test-lab/tmux-run5/state-unconfirmed-return/task-swallowed_wake.status [worktree]/.test-lab/tmux-run5/state-unconfirmed-return/worker.status
+[2026-12-05T21:32:49-0800] self-handle: signal: [worktree]/.test-lab/tmux-run5/state-unconfirmed-return/task-swallowed_wake.status [worktree]/.test-lab/tmux-run5/state-unconfirmed-return/worker.status -> signal already escalated (catch-all scan): task-swallowed_wake.status: done: SWALLOWED_WAKE synthetic result
+[2026-12-05T21:32:49-0800] self-handle: signal: [worktree]/.test-lab/tmux-run5/state-unconfirmed-return/task-swallowed_wake.status [worktree]/.test-lab/tmux-run5/state-unconfirmed-return/worker.status -> signal already escalated (catch-all scan): task-swallowed_wake.status: done: SWALLOWED_WAKE synthetic result
+[2026-12-05T21:32:49-0800] daemon shutting down
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no live watcher process holds this home lock (last beat: 7s ago).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  Away mode owns watcher supervision; load /afk and ensure the daemon is running instead of starting normal supervision directly.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+
+
+## reused-tmux-pane
+Original pane and PID %0 [original process]
+Replacement pane and PID %0 [replacement process]
+Retained buffer
+task-reused_pane_wake.status: done: REUSED_PANE_WAKE synthetic result (catch-all scan)
+
+Unconfirmed delivery record
+⁣FIRSTMATE_OP: v1 away-supervisor: Supervisor escalate (1 event(s)): task-reused_pane_wake.status: done: REUSED_PANE_WAKE synthetic result (catch-all scan) (pre-read, watcher daemon-managed, re-arm not needed)
+task-reused_pane_wake.status: done: REUSED_PANE_WAKE synthetic result (catch-all scan)
+
+Daemon exit 0
+[2026-12-05T21:32:51-0800] daemon starting (pid [lab PID]); target=%0; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=999999s; batch=0s
+[2026-12-05T21:32:56-0800] inject delivery unconfirmed after Enter (verdict=unconfirmed:unknown)
+[2026-12-05T21:32:56-0800] wake: signal: [worktree]/.test-lab/tmux-run5/state-reused-tmux-pane/task-reused_pane_wake.status [worktree]/.test-lab/tmux-run5/state-reused-tmux-pane/worker.status
+[2026-12-05T21:32:57-0800] self-handle: signal: [worktree]/.test-lab/tmux-run5/state-reused-tmux-pane/task-reused_pane_wake.status [worktree]/.test-lab/tmux-run5/state-reused-tmux-pane/worker.status -> signal already escalated (catch-all scan): task-reused_pane_wake.status: done: REUSED_PANE_WAKE synthetic result
+[2026-12-05T21:32:57-0800] self-handle: signal: [worktree]/.test-lab/tmux-run5/state-reused-tmux-pane/task-reused_pane_wake.status [worktree]/.test-lab/tmux-run5/state-reused-tmux-pane/worker.status -> signal already escalated (catch-all scan): task-reused_pane_wake.status: done: REUSED_PANE_WAKE synthetic result
+[2026-12-05T21:32:57-0800] daemon shutting down
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no live watcher process holds this home lock (last beat: 5s ago).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  After draining queued wakes, use the foreground fallback bin/fm-watch-checkpoint.sh --seconds 180; drain, handle, acknowledge, and repeat after each return. This harness has no verified exit callback; the owning model must continue the loop.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+
+
+## current-harness-after-relaunch
+Codex -> Claude in the same pane
+Old identity %0 [original process]
+New identity %0 [replacement process]
+$ fm-send.sh worker /help
+Exit 1
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the requested message WILL still be sent.
+●  repair missing watcher supervision with a foreground checkpoint: bin/fm-watch-checkpoint.sh --seconds 180.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+error: text not typed to lab:fm-worker (typed input requires the task's free lifecycle lock and an unchanged record; Claude input also requires control-free text without a trailing space and an empty composer)
+
+{
+  "default-off": "pass",
+  "draft-and-confirmed-delivery": "pass",
+  "trailing-space": "pass",
+  "permission-modal": "pass",
+  "exit-modal": "pass",
+  "unconfirmed-return": "pass",
+  "reused-tmux-pane": "pass",
+  "current-harness-after-relaunch": "pass"
+}
