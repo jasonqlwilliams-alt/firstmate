@@ -277,9 +277,7 @@ wait_process_state() {  # <expected> <tries>
 }
 
 start_agent_process() {
-  # The interrupt guard requires a recognizable empty Claude composer.
-  fm_backend_herdr_send_text_line "$SESSION:$PANE_ID" \
-    "printf '%s\\n' '────────────────────────' '❯ ' '────────────────────────'; $AGENT_Q 900" \
+  fm_backend_herdr_send_text_line "$SESSION:$PANE_ID" "$AGENT_Q 900" \
     || fail "could not start the agent-named foreground process in the task pane"
   wait_process_state agent 50 \
     || version_fail "a real agent-named foreground process reads '$(fm_backend_herdr_pane_process_state "$SESSION" "$PANE_ID")' rather than 'agent' through pane process-info"
