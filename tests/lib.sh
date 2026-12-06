@@ -79,7 +79,7 @@ unset HERDR_ENV HERDR_SESSION HERDR_SOCKET_PATH HERDR_PANE_ID HERDR_TAB_ID \
 # altered environment. tests/fm-delivery-guard.test.sh sets these per case.
 unset FM_DELIVERY_GUARD_ROOT FM_REAL_GIT FM_REAL_GH FM_REAL_GH_AXI
 fm_test_strip_delivery_shims() {
-  local entry dir physical kept='' separator='' rest="$PATH:"
+  local entry dir physical tool candidate kept='' separator='' rest="$PATH:"
   while [ -n "$rest" ]; do
     entry=${rest%%:*}
     rest=${rest#*:}
@@ -91,6 +91,16 @@ fm_test_strip_delivery_shims() {
        [[ "$physical" == */fm-delivery-shims/ ]]; then
       continue
     fi
+    for tool in git gh gh-axi; do
+      candidate="$dir/$tool"
+      if [ -L "$candidate" ] && [ -f "$candidate" ] && [ -x "$candidate" ] &&
+         perl -MCwd=abs_path -MFile::Basename=dirname,basename -e '
+           my $resolved = abs_path($ARGV[0]);
+           exit !(defined($resolved) && basename(dirname($resolved)) eq "fm-delivery-shims");
+         ' "$candidate"; then
+        continue 2
+      fi
+    done
     kept+="$separator$entry"
     separator=:
   done

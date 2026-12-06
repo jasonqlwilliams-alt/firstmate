@@ -166,15 +166,14 @@ age_cooldown() {  # <state-dir> <mate-id> <seconds-ago>
   printf '%s\n' "$(( $(date +%s) - $3 ))" > "$1/$2.reconcile-nudged"
 }
 
-run_notify() {  # <home> <fakebin> <name> <snapshot> [command prefix...]
+run_notify() {  # <home> <fakebin> <name> <snapshot>
   local home=$1 fakebin=$2 name=$3 snap=$4
-  shift 4
   PATH="$fakebin:$PATH" FM_HOME="$home" FM_ROOT_OVERRIDE="$ROOT" \
     FM_STATE_OVERRIDE="$home/state" \
     FM_FAKE_TMUX_WINDOW="firstmate:fm-mate" \
     FM_FAKE_TMUX_LOG="$TMP_ROOT/$name-tmux.log" \
     FM_FAKE_TMUX_CAPTURE="$TMP_ROOT/$name-fake/pane.txt" \
-    "$@" "$RECONCILE" notify --snapshot "$snap"
+    "$RECONCILE" notify --snapshot "$snap"
 }
 
 inbox_records() {  # <state-dir> <task-id>
@@ -551,8 +550,13 @@ exec "$(dirname "$0")/tmux-real" "$@"
 SH
   chmod +x "$fakebin/tmux"
 
-  FM_FAKE_TMUX_SEND_SIGNAL="$signal" FM_FAKE_TMUX_SEND_RELEASE="$release" \
-    run_notify "$home" "$fakebin" lifecycle "$snap" fm_run_timed 10 >"$home/notify.out" 2>&1 &
+  PATH="$fakebin:$PATH" FM_HOME="$home" FM_ROOT_OVERRIDE="$ROOT" \
+    FM_STATE_OVERRIDE="$home/state" \
+    FM_FAKE_TMUX_WINDOW="firstmate:fm-mate" \
+    FM_FAKE_TMUX_LOG="$TMP_ROOT/lifecycle-tmux.log" \
+    FM_FAKE_TMUX_CAPTURE="$TMP_ROOT/lifecycle-fake/pane.txt" \
+    FM_FAKE_TMUX_SEND_SIGNAL="$signal" FM_FAKE_TMUX_SEND_RELEASE="$release" \
+    fm_run_timed 10 "$RECONCILE" notify --snapshot "$snap" >"$home/notify.out" 2>&1 &
   notify_pid=$!
   while kill -0 "$notify_pid" 2>/dev/null && [ ! -f "$signal" ]; do
     sleep 0.01
