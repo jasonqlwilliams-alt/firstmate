@@ -118,11 +118,11 @@ The one remaining rendered-tail reader is Grok's isolated fallback inside that c
 The submit acknowledgement and away-mode supervisor-pane busy guard below still consult rendered output, but only to decide whether input can be delivered, never to decide recorded task state.
 The supervisor guard selects only the detected primary harness's signature rather than a global union of vendor patterns.
 
-Named key sends require a successful target-presence check.
-tmux receives the caller's target for key and text delivery, and [recorded-window lookup](#exact-window-reads) applies to the composer and busy readbacks.
+Named key sends require a bounded target-presence check before passing the caller's target to tmux.
 `bin/fm-tmux-lib.sh` owns the type-and-submit mechanics, including the Enter retry loop.
 See [Automatic Claude input](agent-control.md#claude-background-tasks-exit-confirmation) for when a typed send can write to a Claude task.
-The typed submit path records the tmux server identity, pane ID, pane process, and foreground process identity before typing.
+The typed submit path resolves a concrete pane before typing and uses that pane ID for the literal write, Enter, and readback.
+It records the tmux server identity, pane ID, pane process, and foreground process identity before typing.
 It rechecks that identity before typing, before Enter, and before accepting a positive readback, so a replacement pane's empty composer cannot confirm the original send.
 For an ordinary typed send, a proven empty composer confirms delivery, as can the busy-state signals described below.
 Text left in established structure remains `pending`, text in ambiguous structure remains unproven, and unreadable or unsafe state remains unknown.

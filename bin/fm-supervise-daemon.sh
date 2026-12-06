@@ -55,8 +55,8 @@
 #
 # The robustness shell from the prior always-inject version is preserved:
 # single-instance lock (portable helper, no flock dependency), crash-loop
-# backoff, pane-gone guard, and a signal-trapped shutdown that flushes buffered
-# escalations before exit.
+# backoff, pane-gone guard, and a signal-trapped shutdown that preserves an
+# unconfirmed digest for recovery.
 #
 # Usage: fm-supervise-daemon.sh
 #          Long-lived background loop. Normally started by the /afk skill, which
@@ -137,7 +137,8 @@
 #          Logs each wake to state/.supervise-daemon.log (size-capped). Single
 #          instance via portable lock on state/.supervise-daemon.lock. Trapped
 #          SIGTERM/SIGINT allow wake handling or an in-flight flush to finish
-#          before shutdown tries a final flush and releases the lock.
+#          before shutdown releases the lock. See docs/herdr-backend.md
+#          "Away-mode supervisor support" for final flush behavior.
 #          A crashing fm-watch.sh is logged and restarted; a tight
 #          crash-restart spin is detected and backed off.
 set -u
@@ -1525,7 +1526,7 @@ inject_msg() {  # <message> [state] [enter-only] [retry-items]
     fm_operational_input_encode away-supervisor "$msg" encoded || return 1
     msg=$encoded
   elif [ "$submit_mode" != claude ]; then
-    # Only Claude's composer frame can prove it holds exactly the earlier text.
+    # Enter-only recovery requires the complete Claude composer frame.
     composer=$(fm_daemon_inject_composer "$backend" "$target") || composer=unknown
     if [ "$composer" = empty ]; then return 3; fi
     log "inject deferred: the unconfirmed digest may still be in the composer (state=${composer:-unknown}); submit or clear it in the pane"

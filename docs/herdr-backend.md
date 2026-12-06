@@ -419,6 +419,8 @@ After the daemon exits, the launcher closes its recorded terminal if present, cl
 A fresh entry clears stale transient escalation caches, and a refresh preserves the current away session's buffer.
 An escalation tied to a durable wake stays buffered while its wake sequence is still queued, including during shutdown.
 For every supported harness, the shared input guard requires a proven empty composer before typing a fresh digest and a composer that matches the typed digest before pressing Enter.
+The digest comparison accepts captures that omit the leading U+2063 envelope marker, which is still sent in the literal input.
+At a displayed row boundary, the comparison allows one expected space to be absent in a Claude frame or a run of expected spaces to be absent in other composer layouts.
 Delivery defers while the supervisor is busy or a guard fails, including at a recognized exit confirmation, an active update picker, or a prompt that obscures the composer.
 For Claude, it uses the [automatic Claude input proof](agent-control.md#claude-background-tasks-exit-confirmation) without a task lifecycle lock because the supervisor pane has no task record to lock.
 The daemon retires a submitted batch only after confirmation.
@@ -431,7 +433,7 @@ The daemon writes text-bearing delivery files, including the buffer, staged or p
 Verification reads have a per-read deadline, and a timeout during submit readback leaves the batch buffered.
 An unconfirmed batch stays buffered, and its recovery record holds the exact typed digest until delivery is confirmed or the retry is exhausted and the composer clears.
 A full state filesystem can leave that record empty. The next marked re-delivery may then include newer wakes and use their retry allowance.
-The next flush sends only Enter when a Claude composer still proves it holds exactly that digest.
+The next flush sends only Enter when a Claude composer still matches the recorded digest under the same comparison rules.
 Otherwise, once the composer is empty, it allows one re-delivery under a "Previous digest delivery unconfirmed, may repeat:" header.
 The daemon records that attempt after the pre-typing checks pass and before dispatching the literal write.
 If that attempt also remains unconfirmed and the composer clears, the batch stays buffered for the existing wedge alarm and return catch-up while newer events can form their own digest.

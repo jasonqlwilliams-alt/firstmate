@@ -53,14 +53,14 @@
 #   fm-afk-launch.sh start     Capture the captain pane, then (unless the daemon
 #                              is already running) launch the daemon in a fresh
 #                              non-visible terminal for the detected backend and
-#                              record it. Idempotent: an already-running daemon
+#                              record it. Idempotent: a ready daemon
 #                              just refreshes state/.afk; a recorded-but-dead
 #                              terminal is reconciled (closed by id) first.
 #   fm-afk-launch.sh start-native
 #                              Prepare lifecycle state for a harness-native
 #                              background job and record that no terminal exists.
 #   fm-afk-launch.sh stop      Correct-ordered exit: SIGTERM the daemon so its
-#                              cleanup flushes WHILE state/.afk is still present,
+#                              cleanup can flush while state/.afk is still present,
 #                              wait for it, close the recorded terminal by exact
 #                              id, clear state/.afk, then archive the record last.
 #   fm-afk-launch.sh reconcile Close a recorded-but-dead daemon terminal by exact
