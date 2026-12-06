@@ -87,7 +87,7 @@ fm_test_strip_delivery_shims() {
       /*) dir=$entry ;;
       *) dir=./$entry ;;
     esac
-    physical=$(CDPATH= cd -P -- "$dir" 2>/dev/null && printf '%s/' "$PWD") || physical=
+    physical=$(CDPATH='' cd -P -- "$dir" 2>/dev/null && printf '%s/' "$PWD") || physical=''
     [[ "$physical" == */fm-delivery-shims/ ]] && continue
     kept+="$separator$entry"
     separator=:
