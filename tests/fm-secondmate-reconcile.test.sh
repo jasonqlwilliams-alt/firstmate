@@ -166,15 +166,19 @@ age_cooldown() {  # <state-dir> <mate-id> <seconds-ago>
   printf '%s\n' "$(( $(date +%s) - $3 ))" > "$1/$2.reconcile-nudged"
 }
 
-run_notify() {  # <home> <fakebin> <name> <snapshot>
-  local home=$1 fakebin=$2 name=$3 snap=$4
-  PATH="$fakebin:$PATH" FM_HOME="$home" FM_ROOT_OVERRIDE="$ROOT" \
+set_mate_fixture_env() {  # <home> <fakebin> <name>
+  local home=$1 fakebin=$2 name=$3
+  export PATH="$fakebin:$PATH" FM_HOME="$home" FM_ROOT_OVERRIDE="$ROOT" \
     FM_STATE_OVERRIDE="$home/state" \
     FM_FAKE_TMUX_WINDOW="firstmate:fm-mate" \
     FM_FAKE_TMUX_LOG="$TMP_ROOT/$name-tmux.log" \
-    FM_FAKE_TMUX_CAPTURE="$TMP_ROOT/$name-fake/pane.txt" \
-    "$RECONCILE" notify --snapshot "$snap"
+    FM_FAKE_TMUX_CAPTURE="$TMP_ROOT/$name-fake/pane.txt"
 }
+
+run_notify() (  # <home> <fakebin> <name> <snapshot>
+  set_mate_fixture_env "$1" "$2" "$3"
+  "$RECONCILE" notify --snapshot "$4"
+)
 
 inbox_records() {  # <state-dir> <task-id>
   find "$1/$2.inbox" -maxdepth 1 -type f -name '*.msg' 2>/dev/null | wc -l | tr -d '[:space:]'
@@ -358,13 +362,10 @@ test_the_ask_never_arms_a_reply_expectation_or_a_re_ring() {
 
   # Divergence check, so the assertion above cannot pass for the wrong reason:
   # the same inbox, same grace, with an ordinary unhandled steer added.
-  PATH="$fakebin:$PATH" FM_HOME="$home" FM_ROOT_OVERRIDE="$ROOT" \
-    FM_STATE_OVERRIDE="$home/state" \
-    FM_FAKE_TMUX_WINDOW="firstmate:fm-mate" \
-    FM_FAKE_TMUX_LOG="$TMP_ROOT/fireforget-tmux.log" \
-    FM_FAKE_TMUX_CAPTURE="$TMP_ROOT/fireforget-fake/pane.txt" \
-    "$ROOT/bin/fm-send.sh" mate "an ordinary steer that does expect handling" >/dev/null 2>&1 \
-    || fail "the control steer could not be recorded"
+  (
+    set_mate_fixture_env "$home" "$fakebin" fireforget
+    "$ROOT/bin/fm-send.sh" mate "an ordinary steer that does expect handling"
+  ) >/dev/null 2>&1 || fail "the control steer could not be recorded"
   ladder=$(FM_TASK_INBOX_GRACE_SECS=0 bash -c '. "$1"; fm_task_inbox_due_action "$2" "$3"' _ \
     "$ROOT/bin/fm-task-inbox-lib.sh" "$home/state" mate 2>&1 || true)
   case "$ladder" in
@@ -525,7 +526,6 @@ test_teardown_cannot_leave_its_replacement_in_cooldown() {
   lifecycle_done="$home/lifecycle-done"
   cooldown="$home/state/mate.reconcile-nudged"
   write_snapshot "$snap" mate '{"kind":"orphan_in_flight","ids":["ghost"]}'
-  printf '%s\n' '────────────────────────' '❯ ' '────────────────────────' > "$TMP_ROOT/lifecycle-fake/pane.txt"
   mv "$fakebin/tmux" "$fakebin/tmux-real"
   cat > "$fakebin/tmux" <<'SH'
 #!/usr/bin/env bash
@@ -550,13 +550,12 @@ exec "$(dirname "$0")/tmux-real" "$@"
 SH
   chmod +x "$fakebin/tmux"
 
-  PATH="$fakebin:$PATH" FM_HOME="$home" FM_ROOT_OVERRIDE="$ROOT" \
-    FM_STATE_OVERRIDE="$home/state" \
-    FM_FAKE_TMUX_WINDOW="firstmate:fm-mate" \
-    FM_FAKE_TMUX_LOG="$TMP_ROOT/lifecycle-tmux.log" \
-    FM_FAKE_TMUX_CAPTURE="$TMP_ROOT/lifecycle-fake/pane.txt" \
+  (
+    set_mate_fixture_env "$home" "$fakebin" lifecycle
+    printf '%s\n' '────────────────────────' '❯ ' '────────────────────────' > "$FM_FAKE_TMUX_CAPTURE"
     FM_FAKE_TMUX_SEND_SIGNAL="$signal" FM_FAKE_TMUX_SEND_RELEASE="$release" \
-    fm_run_timed 10 "$RECONCILE" notify --snapshot "$snap" >"$home/notify.out" 2>&1 &
+      fm_run_timed 10 "$RECONCILE" notify --snapshot "$snap"
+  ) >"$home/notify.out" 2>&1 &
   notify_pid=$!
   while kill -0 "$notify_pid" 2>/dev/null && [ ! -f "$signal" ]; do
     sleep 0.01
