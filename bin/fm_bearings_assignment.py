@@ -210,6 +210,7 @@ class Publisher:
         self.host = host
         with closing(self.connect()) as db:
             db.executescript("""
+                BEGIN IMMEDIATE;
                 CREATE TABLE IF NOT EXISTS requests (
                     id TEXT PRIMARY KEY,
                     slot TEXT NOT NULL,
@@ -220,6 +221,7 @@ class Publisher:
                     receipt TEXT,
                     reason TEXT
                 );
+                CREATE INDEX IF NOT EXISTS requests_slot ON requests (slot);
                 CREATE TABLE IF NOT EXISTS current_requests (
                     slot TEXT PRIMARY KEY,
                     id TEXT NOT NULL REFERENCES requests (id)
@@ -236,6 +238,7 @@ class Publisher:
             """)
             if "surface" not in {column["name"] for column in db.execute("PRAGMA table_info(acknowledgements)")}:
                 db.execute("ALTER TABLE acknowledgements ADD COLUMN surface TEXT")
+            db.commit()
 
     def connect(self):
         db = sqlite3.connect(self.ledger, isolation_level=None)

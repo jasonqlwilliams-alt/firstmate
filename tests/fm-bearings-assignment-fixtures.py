@@ -1158,9 +1158,7 @@ def cli(*args):
     return subprocess.run([sys.executable, "-B", "assignment-client.py", *args],
                           env={**os.environ, "FM_HOME": origin}, capture_output=True, text=True)
 if mode == "wrong-supervisor":
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
-        client.connect("supervisor.sock")
-        reply = json.loads(client.makefile().readline())
+    reply = call("publish", request=request)
     assert not reply["ok"] and reply["error"] == "the supervisor connection has the wrong principal", reply
     sys.exit(0)
 assert os.geteuid() == 1
