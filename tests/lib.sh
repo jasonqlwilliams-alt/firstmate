@@ -79,8 +79,7 @@ unset HERDR_ENV HERDR_SESSION HERDR_SOCKET_PATH HERDR_PANE_ID HERDR_TAB_ID \
 # altered environment. tests/fm-delivery-guard.test.sh sets these per case.
 unset FM_DELIVERY_GUARD_ROOT FM_REAL_GIT FM_REAL_GH FM_REAL_GH_AXI
 fm_test_strip_delivery_shims() {
-  local entry dir physical tool candidate kept='' separator='' rest="$PATH:" filtered_root=''
-  local -a shims
+  local entry dir physical tool candidate real kept='' separator='' rest="$PATH:" overrides=''
   while [ -n "$rest" ]; do
     entry=${rest%%:*}
     rest=${rest#*:}
@@ -90,36 +89,40 @@ fm_test_strip_delivery_shims() {
     esac
     physical=$(CDPATH= cd -P -- "$dir" 2>/dev/null && printf '%s/' "$PWD") || physical=
     [[ "$physical" == */fm-delivery-shims/ ]] && continue
-    shims=()
-    for tool in git gh gh-axi; do
-      candidate="$dir/$tool"
-      if [ -L "$candidate" ] && [ -f "$candidate" ] && [ -x "$candidate" ] &&
-         perl -MCwd=abs_path -MFile::Basename=dirname,basename -e '
-           my $resolved = abs_path($ARGV[0]);
-           exit !(defined($resolved) && basename(dirname($resolved)) eq "fm-delivery-shims");
-         ' "$candidate"; then
-        shims+=("$tool")
-      fi
-    done
-    if [ -n "${shims[*]-}" ]; then
-      if [ -z "$filtered_root" ]; then
-        filtered_root=$(fm_test_tmproot fm-delivery-path) || return 1
-      fi
-      entry=$(mktemp -d "$filtered_root/bin.XXXXXX") || return 1
-      perl -e '
-        my ($source, $target, @shims) = @ARGV;
-        my %exclude = map { $_ => 1 } (".", "..", @shims);
-        opendir my $entries, $source or die "opendir $source: $!";
-        while (defined(my $name = readdir $entries)) {
-          next if $exclude{$name};
-          symlink "$source/$name", "$target/$name" or die "link $source/$name: $!";
-        }
-      ' "${physical%/}" "$entry" "${shims[@]}" || return 1
-    fi
     kept+="$separator$entry"
     separator=:
   done
   export PATH="$kept"
+  for tool in git gh gh-axi; do
+    candidate=$(type -P "$tool") || continue
+    [ -L "$candidate" ] || continue
+    real=$(perl -MCwd=abs_path -MFile::Basename=dirname,basename -e '
+      my $tool = shift;
+      my $shim_seen = 0;
+      for my $entry (split /:/, $ENV{PATH}, -1) {
+        my $dir = abs_path(length($entry) ? $entry : ".");
+        next unless defined($dir) && -d $dir;
+        my $candidate = "$dir/$tool";
+        next unless -f $candidate && -x $candidate;
+        my $resolved = abs_path($candidate);
+        next unless defined $resolved;
+        if (basename(dirname($resolved)) eq "fm-delivery-shims") {
+          $shim_seen = 1;
+          next;
+        }
+        print "$candidate\n" if $shim_seen;
+        last;
+      }
+    ' "$tool") || return 1
+    [ -n "$real" ] || continue
+    if [ -z "$overrides" ]; then
+      overrides=$(fm_test_tmproot fm-delivery-path) || return 1
+    fi
+    ln -s -- "$real" "$overrides/$tool" || return 1
+  done
+  if [ -n "$overrides" ]; then
+    export PATH="$overrides:$PATH"
+  fi
 }
 
 # Resolve the repo root from this library's own location. Consumed by sourcing

@@ -543,7 +543,10 @@ case "${1:-}" in
       deadline=$((SECONDS + FM_TEST_STUB_MAX_BLOCK_SECONDS))
       : > "$FM_FAKE_TMUX_SEND_SIGNAL"
       while [ ! -f "$FM_FAKE_TMUX_SEND_RELEASE" ]; do
-        [ "$SECONDS" -lt "$deadline" ] || exit 75
+        if [ "$SECONDS" -ge "$deadline" ]; then
+          printf '%s\n' 'doorbell release timed out' >> "$FM_FAKE_TMUX_LOG"
+          exit 75
+        fi
         sleep 0.01
       done
       printf '────────────────────────\n❯ %s\n────────────────────────\n' "$5" > "$FM_FAKE_TMUX_CAPTURE"
@@ -597,6 +600,9 @@ META
   : > "$release"
   wait "$notify_pid" 2>/dev/null || notify_rc=$?
   wait "$lifecycle_pid" || fail "the simulated teardown and reseed failed"
+  if grep -Fxq 'doorbell release timed out' "$TMP_ROOT/lifecycle-tmux.log" 2>/dev/null; then
+    fail "the fake tmux doorbell timed out waiting for release"
+  fi
   case "$notify_rc" in
     0|1) ;;
     124) fail "the reconcile notifier timed out after ringing the mate: $(cat "$home/notify.out")" ;;
