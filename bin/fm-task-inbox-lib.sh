@@ -307,8 +307,14 @@ fm_task_inbox_doorbell_line() {  # <record-path> [harness]
 #   - Every harness: the update picker gets no keystroke and no Enter, at
 #     either read, and a composer proven to hold pending text gets nothing
 #     typed, because our Enter could submit someone's half-typed content.
-#   - Claude also takes the task's lifecycle lock across both reads and writes.
-#     For Claude's exit confirmation, see docs/agent-control.md.
+#   - A recorded task's ring takes its lifecycle lock across both reads and
+#     writes, verifies the recorded backend and target, and applies the guard
+#     for the harness read from that record under the lock. For Claude's exit
+#     confirmation, see docs/agent-control.md.
+#   - [deadline-ms] bounds a ring's liveness and screen reads in total, so
+#     a caller with its own acknowledgement window, such as the remote steer
+#     leg, gets an answer inside it. A spent budget refuses before typing or
+#     withholds the Enter after it.
 #   - A pane recorded as Claude, Codex, Rovo, or agy
 #     additionally needs a proven-empty composer before typing and a composer
 #     proven to hold the doorbell before its Enter, rechecked briefly while
@@ -325,56 +331,77 @@ fm_task_inbox_doorbell_line() {  # <record-path> [harness]
 # row), and the interrupted global install broke the shared Codex.
 # Returns:
 #   0 rang: typed and one Enter sent
-#   1 refused before typing: the screen or Claude lifecycle lock did not allow typing
+#   1 refused before typing: the screen, the lifecycle lock, a changed record, or
+#     a spent budget did not allow typing
 #   2 the notice could not be built or the backend send failed
 #   3 the endpoint is positively dead or missing (nothing typed; recovery owns
 #     the record)
 #   4 refused: the Codex global-update picker is on screen; no Enter was sent
 #     (nothing was typed when the picker was seen before typing)
 #   5 typed, but the screen did not allow an Enter (Claude's exit confirmation
-#     appeared, or a Claude, Codex, Rovo, or agy composer never proved it
-#     holds the doorbell)
+#     appeared, a Claude, Codex, Rovo, or agy composer never proved it
+#     holds the doorbell, or the read budget ran out)
+#   6 the endpoint could not be confirmed in its required home
 # No return value is delivery proof; the acknowledgement move is the only
 # delivery signal, and every refusal leaves the durable record for the
 # watcher's ladder, which counts it as an attempt and escalates a record that
 # stays unread as a stuck steer (fm_task_inbox_due_action).
-fm_task_inbox_ring() {  # <backend> <target> <record-path> [expected-label] [harness] [meta]
-  if [ "$(fm_control_harness_family "${5:-}" || true)" = claude ]; then
-    fm_control_with_claude_input_lock "${6:-}" "$1" "$2" \
-      _fm_task_inbox_ring "$1" "$2" "$3" "${4:-}" claude
-  else
-    _fm_task_inbox_ring "$@"
+fm_task_inbox_ring() {  # <backend> <target> <record-path> [expected-label] [meta] [deadline-ms] [expected-home] [unrecorded-harness]
+  fm_control_with_input_lock "${5:-}" "$1" "$2" _fm_task_inbox_ring "$@"
+}
+
+_fm_task_inbox_ring_read_ms() {  # <harness> [deadline-ms]
+  local left=$FM_COMPOSER_CLAUDE_READ_MS now
+  if [ -n "${2:-}" ]; then
+    now=$(fm_monotonic_ms) || return 1
+    left=$(( $2 - now ))
+    [ "$left" -gt 0 ] || return 1
   fi
+  if [ "$1" = claude ] && [ "$left" -gt "$FM_COMPOSER_CLAUDE_READ_MS" ]; then
+    left=$FM_COMPOSER_CLAUDE_READ_MS
+  fi
+  printf '%s' "$left"
 }
 
 _fm_task_inbox_ring() {
-  local backend=$1 target=$2 rec=$3 label=${4:-} harness=${5:-} line screen state i=0 strict=0
-  local -a probe=(fm_backend_agent_state)
+  local backend=$1 target=$2 rec=$3 label=${4:-} meta=${5:-} deadline=${6:-} expected_home=${7:-} harness=${8:-}
+  local line screen state i=0 strict=0 read_ms
+  [ -z "$meta" ] || harness=$(fm_meta_get "$meta" harness)
+  if [ "$(fm_control_harness_family "$harness" || true)" = claude ]; then harness=claude; fi
+  [ "$harness" != claude ] || [ -n "$meta" ] || return 1
   case "$harness" in claude|codex|rovo|agy) strict=1 ;; esac
-  [ "$harness" != claude ] || probe=(fm_backend_run_timed "$FM_COMPOSER_CLAUDE_READ_MS" "${probe[@]}")
-  state=$("${probe[@]}" "$backend" "$target" 2>/dev/null) || [ "$harness" != claude ] || return 1
+  read_ms=$(_fm_task_inbox_ring_read_ms "$harness" "$deadline") || return 1
+  state=$(fm_backend_run_timed "$read_ms" fm_backend_agent_state "$backend" "$target" ${expected_home:+"$expected_home"} 2>/dev/null) \
+    || return 1
   case "$state" in
-    dead|missing) return 3 ;;
+    dead) return 3 ;;
+    missing) [ -n "$expected_home" ] && return 6; return 3 ;;
+    alive) ;;
+    *) [ -z "$expected_home" ] || return 6 ;;
   esac
   if ! line=$(fm_task_inbox_doorbell_line "$rec" "$harness"); then
     return 2
   fi
-  screen=$(fm_backend_guarded_composer_state "$backend" "$target" "$label" '' "$harness" '' automatic "$line" 2>/dev/null) \
+  read_ms=$(_fm_task_inbox_ring_read_ms "$harness" "$deadline") || return 1
+  screen=$(fm_backend_guarded_composer_state "$backend" "$target" "$label" '' "$harness" "$read_ms" automatic "$line" 2>/dev/null) \
     || screen=unknown
   case "$screen" in
     empty) ;;
     update-picker) return 4 ;;
-    exit-confirm|pending) return 1 ;;
+    exit-confirm|pending|timeout) return 1 ;;
     *) [ "$strict" = 0 ] || return 1 ;;
   esac
   # Terminal input and Enter are separate steps. The lifecycle lock excludes
-  # Firstmate lifecycle commands for Claude, while an external exit can still
-  # race a write. The `: ` prefix protects complete lines only.
-  fm_backend_send_literal "$backend" "$target" "$line" "$label" >/dev/null 2>&1 || return 2
+  # Firstmate lifecycle commands, while an external exit can still race a
+  # write. The `: ` prefix protects complete lines only.
+  if fm_backend_send_literal "$backend" "$target" "$line" "$label" >/dev/null 2>&1; then :; else
+    case "$?" in 124) return 1 ;; *) return 2 ;; esac
+  fi
   # Reread before Enter in case the screen changed during the literal send.
   while :; do
     sleep 0.3
-    screen=$(fm_backend_guarded_composer_state "$backend" "$target" "$label" "$line" "$harness" '' automatic 2>/dev/null) \
+    read_ms=$(_fm_task_inbox_ring_read_ms "$harness" "$deadline") || return 5
+    screen=$(fm_backend_guarded_composer_state "$backend" "$target" "$label" "$line" "$harness" "$read_ms" automatic 2>/dev/null) \
       || screen=unknown
     case "$screen" in
       update-picker) return 4 ;;
@@ -385,7 +412,9 @@ _fm_task_inbox_ring() {
     i=$((i + 1))
     [ "$i" -lt 5 ] || return 5
   done
-  fm_backend_send_key "$backend" "$target" Enter "$label" >/dev/null 2>&1 || return 2
+  if fm_backend_send_key "$backend" "$target" Enter "$label" >/dev/null 2>&1; then :; else
+    case "$?" in 124) return 5 ;; *) return 2 ;; esac
+  fi
   return 0
 }
 

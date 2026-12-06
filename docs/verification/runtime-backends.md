@@ -390,8 +390,9 @@ It spends a small number of real tokens per covered and installed harness, repor
 
 [`tests/fm-send-inbox.test.sh`](../../tests/fm-send-inbox.test.sh) exercises the production local send, watcher re-ring, and standalone interrupt paths against recorded screens and synthetic composer states, including lock contention and explicit key delivery.
 [`tests/fm-control-claude-exit-dialog.test.sh`](../../tests/fm-control-claude-exit-dialog.test.sh) uses a stand-in process on tmux and backend stubs to cover exit and restart reporting, remote enqueue when the doorbell is refused, and Herdr submit acknowledgement and retries.
+It covers draft preservation on exit, refusal before typing a Claude command with trailing spaces, Herdr withholding Enter on a status timeout, and local and remote doorbell read timeouts.
 Its cmux, Zellij, and Orca cases cover refusal to ring at the exit confirmation.
-[`tests/fm-send-remote-delivery.test.sh`](../../tests/fm-send-remote-delivery.test.sh) covers wrapped native input and the local secondmate reply expectation when submit confirmation is unavailable.
+[`tests/fm-send-remote-delivery.test.sh`](../../tests/fm-send-remote-delivery.test.sh) covers wrapped native input, the local secondmate reply expectation when submit confirmation is unavailable, and compatibility with a remote host that predates the doorbell budget.
 Run the affected portable regressions through the test runner without launching a real harness.
 
 ```sh
@@ -1393,7 +1394,12 @@ evidence: herdr=herdr 0.9.0 pi=0.82.0 target=fm-lab-fm-afk-pi-return-37189-7133:
 Observed guarantees: `fm-afk-launch.sh start` refused on the Pi primary and `confirm` recorded the posture with no daemon pid, flag, or terminal; a pending real Pi draft was left untouched with nothing submitted into the captain pane; the unmarked return request was recognized as the return, rendered the brief health first, and opened the catch-up gate on the live blocker; resolving the blocker cleared the gate, and a clean re-entry and return left exactly one archived record per away window.
 The current catch-up reporting boundary is pinned by `tests/fm-afk-return.test.sh` and the same live entry point: Bearings continues through a pending return catch-up, projects its posture as an action-free warning outside Captain's Call, and drops that warning after the gate clears, while an active away window still refuses.
 The fixture captures submitted input through Pi's `input` extension hook, so the lab agent directory needs no provider credentials.
-The daemon injection transport into a live composer keeps its coverage in `tests/fm-afk-inject-herdr-e2e.test.sh` for the harnesses that still run the daemon, and the dedicated Herdr daemon workspace topology is covered by `tests/fm-afk-launch.test.sh` and preserves the captain tab's pane count.
+[`tests/fm-afk-inject-herdr-e2e.test.sh`](../../tests/fm-afk-inject-herdr-e2e.test.sh) exercises the real Herdr transport with a stand-in composer that reports its native status transitions.
+[`tests/fm-afk-launch.test.sh`](../../tests/fm-afk-launch.test.sh) covers detached readiness, rollback, and the dedicated Herdr workspace that preserves the supervisor tab's pane count.
+[`tests/fm-daemon.test.sh`](../../tests/fm-daemon.test.sh) covers acknowledgement before digest delivery and the Claude composer proof with a stand-in TUI on tmux.
+The Claude regression omits U+2063 from the capture, checks that the typed digest retains it, and exercises refusal when a visible edit or exit confirmation appears before Enter.
+The portable daemon cases also cover submit read timeouts, batch retention when the composer clears without confirmation, and refusal to confirm against a reused tmux pane ID.
+The daemon and [`tests/fm-afk-return.test.sh`](../../tests/fm-afk-return.test.sh) cover deduplicating buffered wake and catch-up text without exposing it in `grep` arguments.
 
 ## Zellij
 
@@ -1612,6 +1618,7 @@ with-cursor : unknown      cursorless : unknown   (agent exited to a shell)
 `bin/fm-tmux-lib.sh` therefore reclassifies cursorlessly only when the pane's foreground process group is provably Cursor, so every other harness keeps the strict blank-cursor-row posture.
 That supplies the genuine composer-empty proof required for away-mode escalation delivery.
 A live injection through `bin/fm-supervise-daemon.sh`'s own `inject_msg` into a real Cursor pane returned 0 and the pane processed the typed `FIRSTMATE_OP: v1 away-supervisor:` escalation.
+The 2026-08-13 run predates the post-Enter activity requirement in the [current away confirmation criteria](../herdr-backend.md#away-mode-supervisor-support).
 
 `tests/fm-tmux-agent-liveness.test.sh` pins this with real processes and no Cursor installed: it asserts the cursor-anchored source is blind, that the composite still reads `empty` idle and `pending` with typed text, that an identical screen stays `unknown` when the pane is not Cursor, and that a stale Cursor screen over a dead shell never reads `empty`.
 

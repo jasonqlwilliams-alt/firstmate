@@ -6,7 +6,7 @@
 #   fm-remote-secondmate-control.sh relaunch <id> <harness> <model|default|-> <effort|default|->
 #   fm-remote-secondmate-control.sh state <id> [--bound-home]
 #   fm-remote-secondmate-control.sh route <id>
-#   fm-remote-secondmate-control.sh send <id> <message> [fire-and-forget]
+#   fm-remote-secondmate-control.sh send <id> <message> [fire-and-forget|empty] [transport-seconds]
 #   fm-remote-secondmate-control.sh key <id> <key>
 #   fm-remote-secondmate-control.sh capture <id> [lines]
 #   fm-remote-secondmate-control.sh observe <id> [--exit-dialog]
@@ -59,6 +59,7 @@ CONTROL_STATE="$TARGET_HOME/state/parent-route"
 CONTROL_DATA="$TARGET_HOME/data/.parent-route"
 PARENT_STATE="${FM_STATE_OVERRIDE:-$TARGET_HOME/state}"
 REMOTE_HERDR_SESSION=fm-remote
+REMOTE_DOORBELL_BUDGET_MS=15000
 
 # shellcheck source=bin/fm-backend.sh
 . "$SCRIPT_DIR/fm-backend.sh"
@@ -68,6 +69,8 @@ REMOTE_HERDR_SESSION=fm-remote
 . "$SCRIPT_DIR/fm-pending-reply-lib.sh"
 # shellcheck source=bin/fm-task-inbox-lib.sh
 . "$SCRIPT_DIR/fm-task-inbox-lib.sh"
+# shellcheck source=bin/fm-timeout-lib.sh
+. "$SCRIPT_DIR/fm-timeout-lib.sh"
 die() { printf 'error: %s\n' "$1" >&2; exit 1; }
 usage() { sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 validate_id() { case "$1" in ''|*[!A-Za-z0-9._-]*) die "invalid secondmate id: $1" ;; esac; }
@@ -384,8 +387,11 @@ cmd_relaunch() {
 
 cmd_send() {
   local id=$1 message=$2 delivery_mode=${3:-} rec ring_rc=0 meta meta_lock
+  local transport_s=${4:-30} started now deadline transport_deadline expected_home
   validate_id "$id"
   [ -z "$delivery_mode" ] || [ "$delivery_mode" = fire-and-forget ] || die "invalid send delivery mode"
+  case "$transport_s" in ''|*[!0-9]*|0) die "invalid send transport budget" ;; esac
+  started=$(fm_monotonic_ms) || started=
   validate_home "$id"
   meta=$(meta_path "$id")
   meta_lock=$(fm_meta_lock_path "$meta") || die "remote secondmate metadata lock path is invalid"
@@ -417,22 +423,25 @@ cmd_send() {
       return 0
       ;;
   esac
-  case "$(remote_endpoint_state)" in
-    alive|dead) ;;
-    *)
-      printf 'notice: doorbell not typed because %s is not confirmed in its recorded home; the steer is durably recorded at %s for recovery\n' "$REMOTE_ENDPOINT_TARGET" "$rec" >&2
-      return 0
-      ;;
-  esac
-  FM_BACKEND_HERDR_ENDPOINT_META="$REMOTE_ENDPOINT_META" \
-    fm_task_inbox_ring "$REMOTE_ENDPOINT_BACKEND" "$REMOTE_ENDPOINT_TARGET" "$rec" "fm-$id" \
-    "$(fm_meta_get "$REMOTE_ENDPOINT_META" harness)" "$REMOTE_ENDPOINT_META" || ring_rc=$?
+  if ! expected_home=$(remote_endpoint_home); then
+    ring_rc=6
+  elif [ -n "$started" ] && now=$(fm_monotonic_ms); then
+    deadline=$((now + REMOTE_DOORBELL_BUDGET_MS))
+    transport_deadline=$((started + 10#$transport_s * 1000 - 2000))
+    [ "$deadline" -le "$transport_deadline" ] || deadline=$transport_deadline
+    FM_BACKEND_HERDR_ENDPOINT_META="$REMOTE_ENDPOINT_META" \
+      fm_task_inbox_ring "$REMOTE_ENDPOINT_BACKEND" "$REMOTE_ENDPOINT_TARGET" "$rec" "fm-$id" \
+      "$REMOTE_ENDPOINT_META" "$deadline" "$expected_home" || ring_rc=$?
+  else
+    ring_rc=1
+  fi
   case "$ring_rc" in
-    1) printf 'notice: the screen or lifecycle lock for %s prevented typing the doorbell; the steer is durably recorded at %s\n' "$REMOTE_ENDPOINT_TARGET" "$rec" >&2 ;;
+    1) printf 'notice: the screen, lifecycle lock, changed record, or read budget for %s prevented typing the doorbell; the steer is durably recorded at %s\n' "$REMOTE_ENDPOINT_TARGET" "$rec" >&2 ;;
     2) printf 'notice: doorbell did not reach %s; the steer is durably recorded at %s\n' "$REMOTE_ENDPOINT_TARGET" "$rec" >&2 ;;
     3) printf 'notice: doorbell not typed because the agent in %s has exited; the steer is durably recorded at %s for recovery\n' "$REMOTE_ENDPOINT_TARGET" "$rec" >&2 ;;
     4) printf 'notice: no doorbell Enter sent because %s shows the Codex global-update picker; the steer is durably recorded at %s\n' "$REMOTE_ENDPOINT_TARGET" "$rec" >&2 ;;
     5) printf 'notice: doorbell typed into %s but its Enter was withheld because the composer did not prove it holds the doorbell; the steer is durably recorded at %s\n' "$REMOTE_ENDPOINT_TARGET" "$rec" >&2 ;;
+    6) printf 'notice: doorbell not typed because %s is not confirmed in its recorded home; the steer is durably recorded at %s for recovery\n' "$REMOTE_ENDPOINT_TARGET" "$rec" >&2 ;;
   esac
 }
 
@@ -580,7 +589,7 @@ case "${1:-}" in
   relaunch) shift; [ "$#" -eq 4 ] || usage; cmd_relaunch "$@" ;;
   state) shift; case "$#" in 1) ;; 2) [ "$2" = --bound-home ] || usage ;; *) usage ;; esac; validate_id "$1"; validate_home "$1"; state_value "$1" ;;
   route) shift; [ "$#" -eq 1 ] || usage; cmd_route "$1" ;;
-  send) shift; [ "$#" -ge 2 ] && [ "$#" -le 3 ] || usage; cmd_send "$@" ;;
+  send) shift; [ "$#" -ge 2 ] && [ "$#" -le 4 ] || usage; cmd_send "$@" ;;
   key) shift; [ "$#" -eq 2 ] || usage; cmd_key "$@" ;;
   capture) shift; [ "$#" -ge 1 ] && [ "$#" -le 2 ] || usage; cmd_capture "$@" ;;
   observe) shift; case "$#" in 1) ;; 2) [ "$2" = --exit-dialog ] || usage ;; *) usage ;; esac; cmd_observe "$@" ;;

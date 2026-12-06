@@ -59,6 +59,7 @@ case "${1:-}" in
     esac
     exit 0 ;;
   display-message)
+    if fm_fake_tmux_submit_format "${*: -1}"; then exit 0; fi
     case "${*: -1}" in
       '#{cursor_y}') printf '1\n'; exit 0 ;;
       '#{pane_id}') printf '%%1\n'; exit 0 ;;
@@ -74,6 +75,7 @@ esac
 exit 0
 SH
   chmod +x "$fb/tmux"
+  fm_fake_tmux_submit_ps "$fb"
   cat > "$fb/sleep" <<'SH'
 #!/usr/bin/env bash
 case "${1:-}" in
@@ -161,6 +163,7 @@ first_settle 1.2 'codex $skill exact task id -> long settle' codex '$no-mistakes
 # Same `$` message to claude is ordinary text there: it rides the inbox and
 # only the fast doorbell touches the terminal.
 rides_inbox 'claude $-message' claude '$no-mistakes'
+rides_inbox 'codex-latest $-message' codex-latest '$no-mistakes'
 
 # `$`-prefixed plain text to claude (a price) is likewise ordinary text - the
 # regression the codex scoping exists to prevent can no longer slow it.

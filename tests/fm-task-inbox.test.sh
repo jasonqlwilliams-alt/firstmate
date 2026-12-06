@@ -991,7 +991,7 @@ ring_into() {  # <state> <task> <target> <harness>
   meta="$state/$task.meta"
   fm_write_meta "$meta" "window=$target" "harness=$harness"
   PATH="$RING_LAB/shim:$PATH" \
-    inbox_lib "$state" fm_task_inbox_ring tmux "$target" "$rec" "" "$harness" "$meta" || rc=$?
+    inbox_lib "$state" fm_task_inbox_ring tmux "$target" "$rec" "" "$meta" || rc=$?
   printf '%s\n' "$rc"
 }
 
@@ -1165,7 +1165,7 @@ test_agy_short_doorbell_fits_an_ordinary_pane() {
   log="$RING_LAB/agy-ordinary.log"
   target=$(ring_stub_window agy-ordinary agy "$log" 80 "$state/t1.inbox")
   PATH="$RING_LAB/shim:$PATH" \
-    inbox_lib "$state" fm_task_inbox_ring tmux "$target" "$rec" "" agy || rc=$?
+    inbox_lib "$state" fm_task_inbox_ring tmux "$target" "$rec" "" "" "" "" agy || rc=$?
   [ "${rc:-0}" = 0 ] || fail "an idle 80-column agy composer should receive the short doorbell, got $rc"
   while [ "$i" -lt 50 ] && [ -e "$rec" ]; do sleep 0.1; i=$((i + 1)); done
   [ "$(grep -c '^ENTER' "$log")" = 1 ] || fail "the agy ring should press exactly one Enter:"$'\n'"$(cat "$log")"
@@ -1199,16 +1199,19 @@ test_ring_refuses_unproven_agy_screens() {
 # A harness outside the proven-empty rule keeps ringing on an unknown screen
 # until its idle verdict is proven, so its steering is never starved.
 test_ring_still_rings_an_unknown_screen_outside_the_strict_harnesses() {
-  local state target log rc i=0
+  local state target log rc i harness
   ring_lab_setup
   state="$TMP_ROOT/ring-grok-unknown/state"
   mkdir -p "$state"
-  log="$RING_LAB/grok-unknown.log"
-  target=$(ring_stub_window grok-unknown unknown "$log")
-  rc=$(ring_into "$state" t1 "$target" grok)
-  [ "$rc" = 0 ] || fail "a grok pane on an unknown screen should still be rung, got $rc"
-  while [ "$i" -lt 50 ] && ! grep -q '^ENTER' "$log"; do sleep 0.1; i=$((i + 1)); done
-  [ "$(grep -c '^ENTER' "$log")" = 1 ] || fail "the grok ring should press exactly one Enter:"$'\n'"$(cat "$log")"
+  for harness in grok codex-latest; do
+    log="$RING_LAB/$harness-unknown.log"
+    target=$(ring_stub_window "$harness-unknown" unknown "$log")
+    rc=$(ring_into "$state" "$harness" "$target" "$harness")
+    [ "$rc" = 0 ] || fail "a $harness pane on an unknown screen should still be rung, got $rc"
+    i=0
+    while [ "$i" -lt 50 ] && ! grep -q '^ENTER' "$log"; do sleep 0.1; i=$((i + 1)); done
+    [ "$(grep -c '^ENTER' "$log")" = 1 ] || fail "the $harness ring should press exactly one Enter:"$'\n'"$(cat "$log")"
+  done
   pass "inbox: a harness outside the proven-empty rule still rings an unknown screen with one Enter"
 }
 

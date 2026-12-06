@@ -506,32 +506,53 @@ driver() {
   return 127
 }
 
-helm_target_exists() {
-  if [ -n "${FM_BACKUP_HELM_DRIVER:-}" ]; then
-    driver target-exists
-    return $?
+helm_read() {  # <driver-action> <command> [args...]
+  local action=$1 limit_ms=$FM_COMPOSER_CLAUDE_READ_MS remaining
+  shift
+  if [ -n "${helm_poll_deadline:-}" ]; then
+    remaining=$(( (helm_poll_deadline - SECONDS) * 1000 ))
+    [ "$remaining" -ge "$limit_ms" ] || limit_ms=$remaining
   fi
-  fm_backend_target_exists "$HELM_BACKEND" "$HELM_TARGET" '' explicit
+  if [ -n "${FM_BACKUP_HELM_DRIVER:-}" ]; then
+    set -- "$FM_BACKUP_HELM_DRIVER" "$action"
+  fi
+  fm_backend_run_timed "$limit_ms" "$@"
 }
 
 helm_busy() {
   if [ -n "${FM_BACKUP_HELM_DRIVER:-}" ]; then
-    driver busy
+    helm_read busy
     return $?
   fi
   local native tail
-  native=$(fm_backend_busy_state "$HELM_BACKEND" "$HELM_TARGET" 2>/dev/null || printf 'unknown')
+  native=$(helm_read busy fm_backend_busy_state "$HELM_BACKEND" "$HELM_TARGET") || {
+    [ "$?" -ne 124 ] || return 124
+    native=unknown
+  }
   [ "$native" = busy ] && return 0
-  tail=$(fm_backend_capture "$HELM_BACKEND" "$HELM_TARGET" 40 '' explicit 2>/dev/null) || return 0
+  tail=$(helm_read busy fm_backend_capture "$HELM_BACKEND" "$HELM_TARGET" 40 '' explicit) || {
+    [ "$?" -ne 124 ] || return 124
+    return 0
+  }
   printf '%s' "$tail" | grep -v '^[[:space:]]*$' | tail -12 | fm_busy_lines_match claude
 }
 
-helm_composer() {
-  if [ -n "${FM_BACKUP_HELM_DRIVER:-}" ]; then
-    driver composer
-    return $?
+helm_read_terminal() {
+  local reader
+  case "$HELM_BACKEND" in
+    tmux) reader=fm_tmux_terminal_binding ;;
+    herdr) reader=fm_backend_herdr_live_terminal ;;
+    *) return 1 ;;
+  esac
+  fm_backend_timed_adapter="$HELM_BACKEND" fm_backend_run_timed \
+    "$FM_COMPOSER_CLAUDE_READ_MS" "$reader" "$HELM_TARGET" explicit
+}
+
+helm_require_terminal() {
+  local current
+  if ! current=$(helm_read_terminal) || [ "$current" != "$helm_terminal" ]; then
+    die "could not verify the original helm terminal $HELM_TARGET"
   fi
-  fm_backend_composer_state "$HELM_BACKEND" "$HELM_TARGET" '' explicit 2>/dev/null || printf 'unknown'
 }
 
 helm_send_slash() {
@@ -540,8 +561,22 @@ helm_send_slash() {
     driver send "$text"
     return $?
   fi
+  helm_require_terminal
+  local fm_submit_tmux_pane_binding='' FM_BACKEND_HERDR_SPAWN_TARGET='' FM_BACKEND_HERDR_SPAWN_TERMINAL=''
+  case "$HELM_BACKEND" in
+    tmux) fm_submit_tmux_pane_binding=$helm_terminal ;;
+    herdr)
+      FM_BACKEND_HERDR_SPAWN_TARGET=$HELM_TARGET
+      FM_BACKEND_HERDR_SPAWN_TERMINAL=$helm_terminal
+      ;;
+  esac
   verdict=$(fm_backend_send_text_submit "$HELM_BACKEND" "$HELM_TARGET" "$text" 4 0.8 0.8 '' explicit) || return 1
-  [ "$verdict" = empty ]
+  case "$verdict" in
+    empty) return 0 ;;
+    unconfirmed:*) [ "$text" = "$EXIT_COMMAND" ] ;;
+    enter-withheld) die "Enter was withheld after typing $text into the Claude helm. Inspect the composer before retrying." ;;
+    *) return 1 ;;
+  esac
 }
 
 helm_launch() {
@@ -550,27 +585,29 @@ helm_launch() {
     driver launch "$cmd"
     return $?
   fi
+  helm_require_terminal
   case "$HELM_BACKEND" in
     tmux)
-      fm_backend_source tmux || return 1
       fm_backend_tmux_send_literal "$HELM_TARGET" "$cmd" || return 1
-      fm_backend_tmux_send_key "$HELM_TARGET" Enter explicit
+      helm_require_terminal
+      tmux send-keys -t "$HELM_TARGET" Enter
       ;;
     herdr)
-      fm_backend_source herdr || return 1
       fm_backend_herdr_parse_target "$HELM_TARGET" || return 1
       fm_backend_herdr_cli "$FM_BACKEND_HERDR_SESSION" pane send-text "$FM_BACKEND_HERDR_PANE" "$cmd" >/dev/null 2>&1 || return 1
+      helm_require_terminal
       fm_backend_herdr_cli "$FM_BACKEND_HERDR_SESSION" pane send-keys "$FM_BACKEND_HERDR_PANE" enter >/dev/null 2>&1
       ;;
     *) return 1 ;;
   esac
 }
 
-wait_until() {  # <timeout> <poll> <fn>
+wait_until() {  # <timeout> <poll> <fn> <stage>
   local timeout=$1 poll=$2
-  local deadline=$((SECONDS + timeout))
-  while [ "$SECONDS" -lt "$deadline" ]; do
+  local helm_poll_deadline=$((SECONDS + timeout))
+  while [ "$SECONDS" -lt "$helm_poll_deadline" ]; do
     "$3" && return 0
+    [ "$?" -ne 124 ] || die "verification read timed out while $4"
     sleep "$poll"
   done
   return 1
@@ -578,36 +615,27 @@ wait_until() {  # <timeout> <poll> <fn>
 
 helm_is_idle() {
   helm_busy && return 1
-  return 0
+  [ "$?" -ne 124 ] || return 124
+}
+
+helm_lock_status() {
+  local status
+  status=$(helm_read lock-status "$SCRIPT_DIR/fm-lock.sh" status) || return $?
+  if [ -n "${FM_BACKUP_HELM_DRIVER:-}" ]; then
+    printf '%s' "$status"
+    return 0
+  fi
+  case "$status" in
+    'lock: free'|'lock: stale'*) printf 'released' ;;
+    'lock: held by live harness pid '*|'lock: held by live legacy pid '*|\
+    'lock: held by live launch pid '*|'lock: held by live native pid '*) printf 'held' ;;
+  esac
 }
 
 lock_is_released() {
   local status
-  if [ -n "${FM_BACKUP_HELM_DRIVER:-}" ]; then
-    status=$(driver lock-status) || return 1
-    [ "$status" = released ]
-    return $?
-  fi
-  status=$("$SCRIPT_DIR/fm-lock.sh" status)
-  case "$status" in
-    'lock: free'|'lock: stale'*) return 0 ;;
-    *) return 1 ;;
-  esac
-}
-
-lock_is_held_live() {
-  local status
-  if [ -n "${FM_BACKUP_HELM_DRIVER:-}" ]; then
-    status=$(driver lock-status) || return 1
-    [ "$status" = held ]
-    return $?
-  fi
-  status=$("$SCRIPT_DIR/fm-lock.sh" status)
-  case "$status" in
-    'lock: held by live harness pid '*|'lock: held by live legacy pid '*|\
-    'lock: held by live launch pid '*|'lock: held by live native pid '*) return 0 ;;
-    *) return 1 ;;
-  esac
+  status=$(helm_lock_status) || return $?
+  [ "$status" = released ]
 }
 
 # The interactive primary launch for the successor, typed into the frozen pane.
@@ -671,23 +699,34 @@ cmd_handover() {
   [ -n "$HELM_TARGET" ] || die "handover needs --target"
   resolve_workspace "$HELM_WORKSPACE" HELM_WORKSPACE
 
+  # shellcheck source=bin/fm-backend.sh
+  . "$SCRIPT_DIR/fm-backend.sh"
   if [ -z "${FM_BACKUP_HELM_DRIVER:-}" ]; then
-    # shellcheck source=bin/fm-backend.sh
-    . "$SCRIPT_DIR/fm-backend.sh"
     fm_backend_source "$HELM_BACKEND" || die "could not load backend $HELM_BACKEND"
   fi
 
   if ! probe_successor; then
     die "successor $SUCCESSOR_HARNESS did not answer its probe; refusing to leave the Claude helm"
   fi
-  helm_target_exists || {
-    if [ "$?" -eq 2 ] && [ "$HELM_BACKEND" = tmux ]; then
+  local read_status
+  helm_read target-exists fm_backend_target_exists "$HELM_BACKEND" "$HELM_TARGET" '' explicit || {
+    read_status=$?
+    if [ "$read_status" -eq 124 ]; then
+      die "verification read timed out while checking the helm endpoint $HELM_TARGET"
+    fi
+    if [ "$read_status" -eq 2 ] && [ "$HELM_BACKEND" = tmux ]; then
       die "could not verify helm target $HELM_TARGET as a live $HELM_BACKEND pane"
     fi
     die "helm target $HELM_TARGET is not a live $HELM_BACKEND pane"
   }
 
-  local idle_timeout stow_timeout lock_timeout poll launch
+  local idle_timeout stow_timeout lock_timeout poll launch helm_terminal lock_status composer
+  if [ -z "${FM_BACKUP_HELM_DRIVER:-}" ]; then
+    helm_terminal=$(helm_read_terminal) || die "could not bind the helm terminal $HELM_TARGET"
+    if [ "$HELM_BACKEND" = tmux ]; then
+      HELM_TARGET=${helm_terminal%%:*}
+    fi
+  fi
   idle_timeout=${FM_BACKUP_HELM_IDLE_TIMEOUT:-1200}
   stow_timeout=${FM_BACKUP_HELM_STOW_TIMEOUT:-1200}
   lock_timeout=${FM_BACKUP_HELM_LOCK_TIMEOUT:-180}
@@ -697,29 +736,37 @@ cmd_handover() {
   positive_int "$lock_timeout" || die "FM_BACKUP_HELM_LOCK_TIMEOUT must be a positive integer"
   positive_number "$poll" || die "FM_BACKUP_HELM_POLL must be a positive number"
 
-  if lock_is_held_live; then
+  lock_status=$(helm_lock_status) || {
+    [ "$?" -ne 124 ] || die "verification read timed out while checking the session lock before handover"
+    lock_status=
+  }
+  if [ "$lock_status" = held ]; then
     printf 'backup-helm: waiting for idle Claude pane (mid-turn is waited out, never interrupted)\n'
-    if ! wait_until "$idle_timeout" "$poll" helm_is_idle; then
+    if ! wait_until "$idle_timeout" "$poll" helm_is_idle 'waiting for idle Claude before /stow'; then
       die "Claude is still mid-turn after ${idle_timeout}s; handover refused without /stow, /exit, or a lock change"
     fi
-    case "$(helm_composer)" in
+    composer=$(helm_read composer fm_backend_composer_state "$HELM_BACKEND" "$HELM_TARGET" '' explicit) || {
+      [ "$?" -ne 124 ] || die "verification read timed out while checking the Claude composer before /stow"
+      composer=unknown
+    }
+    case "$composer" in
       empty) ;;
       *) die "Claude composer is not empty; handover refused so typed input is not mixed with /stow" ;;
     esac
     require_backup_compatible
     printf 'backup-helm: sending %s\n' "$STOW_COMMAND"
     helm_send_slash "$STOW_COMMAND" || die "could not submit $STOW_COMMAND to the Claude helm"
-    if ! wait_until "$stow_timeout" "$poll" helm_is_idle; then
+    if ! wait_until "$stow_timeout" "$poll" helm_is_idle 'waiting for /stow to finish'; then
       die "$STOW_COMMAND is still running after ${stow_timeout}s; handover refused without /exit"
     fi
     require_backup_compatible
     printf 'backup-helm: sending %s\n' "$EXIT_COMMAND"
     helm_send_slash "$EXIT_COMMAND" || die "could not submit $EXIT_COMMAND to the Claude helm"
     printf 'backup-helm: waiting for session lock free or stale\n'
-    if ! wait_until "$lock_timeout" "$poll" lock_is_released; then
+    if ! wait_until "$lock_timeout" "$poll" lock_is_released 'waiting for the session lock after /exit'; then
       die "session lock is still held after ${lock_timeout}s; lock file left untouched"
     fi
-  elif lock_is_released; then
+  elif [ "$lock_status" = released ]; then
     printf 'backup-helm: session lock already free or stale; skipping Claude /stow and /exit\n'
   else
     die "session lock is neither held by a live harness nor free or stale; handover refused without /stow, /exit, or a lock change"

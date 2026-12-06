@@ -2306,6 +2306,19 @@ fm_backend_herdr_pane_process_state() {  # <session> <pane_id>
   printf '%s' "$verdict"
 }
 
+fm_backend_herdr_foreground_pids() {  # <target>
+  local info binding
+  fm_backend_herdr_parse_target "$1" || return 1
+  binding=$(fm_backend_herdr_task_identity_state "$1" binding)
+  fm_backend_herdr_require_task_identity "$1" "${binding%%:*}" || return 1
+  info=$(fm_backend_herdr_cli "$FM_BACKEND_HERDR_SESSION" pane process-info --pane "$FM_BACKEND_HERDR_PANE") || return 1
+  fm_backend_herdr_recheck_read_binding "$1" "$binding" || return 1
+  printf '%s\n' "$info" | jq -er --arg pane "$FM_BACKEND_HERDR_PANE" '
+    .result | select(.type == "pane_process_info") | .process_info
+    | select(.pane_id == $pane) | .foreground_processes[]
+    | .pid | select(type == "number" and . > 1 and floor == .)'
+}
+
 # fm_backend_herdr_pane_process_state_sample: one instantaneous observation
 # for fm_backend_herdr_pane_process_state, which owns the verdict contract and
 # the settle retry.
@@ -2510,7 +2523,7 @@ fm_backend_herdr_server_running_state() {  # <session>
 # creation, independent of the shell's cwd, the agent process, and labels.
 # Secondmates launch directly in their home, so use canonical creation cwd.
 # A missing or malformed identity never confirms ownership or absence.
-fm_backend_herdr_pane_identity_state() {  # <session> <pane> <terminal_id|cwd> <expected> [binding]
+fm_backend_herdr_pane_identity_state() {  # <session> <pane> <terminal_id|cwd> <expected> [binding|observe]
   local session=$1 pane=$2 field=$3 expected=$4 detail=${5:-} info actual rc=0
   info=$(fm_backend_herdr_cli "$session" pane get "$pane" 2>&1) || rc=$?
   actual=$(printf '%s' "$info" | jq -esr --arg pane "$pane" --arg field "$field" --argjson rc "$rc" '
@@ -2533,6 +2546,10 @@ fm_backend_herdr_pane_identity_state() {  # <session> <pane> <terminal_id|cwd> <
       actual=$(cd -- "$actual" 2>/dev/null && pwd -P) || { printf 'unreadable'; return 0; }
       ;;
     terminal_id)
+      if [ "$detail" = observe ]; then
+        fm_backend_herdr_terminal_id_valid "$actual" && printf 'terminal:%s' "$actual"
+        return
+      fi
       if ! fm_backend_herdr_terminal_id_valid "$expected" || ! fm_backend_herdr_terminal_id_valid "$actual"; then
         printf 'unreadable'
         return 0
@@ -2550,6 +2567,16 @@ fm_backend_herdr_pane_identity_state() {  # <session> <pane> <terminal_id|cwd> <
 
 fm_backend_herdr_terminal_id_valid() {
   case "${1:-}" in ''|*[!A-Za-z0-9._-]*) return 1 ;; esac
+}
+
+fm_backend_herdr_live_terminal() {  # <target>
+  local observation
+  fm_backend_herdr_parse_target "$1" || return 1
+  observation=$(fm_backend_herdr_pane_identity_state "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE" terminal_id '' observe) || return 1
+  case "$observation" in
+    terminal:*) printf '%s' "${observation#terminal:}" ;;
+    *) return 1 ;;
+  esac
 }
 
 # Preserve the secondmate recovery classifier's existing vocabulary.
@@ -3276,8 +3303,16 @@ fm_backend_herdr_send_text_line() {  # <target> <text>
 # Verified: `pane send-text` does NOT auto-submit (contrary to the addendum's
 # original guess); it behaves exactly like tmux's `-l` literal send.
 fm_backend_herdr_send_literal() {  # <target> <text>
-  fm_backend_herdr_target_ready "$1" || return 1
+  fm_backend_herdr_write_ready "$1" || return "$?"
+  if [ -n "${fm_submit_before_literal:-}" ]; then
+    "$fm_submit_before_literal" "$2" || return 1
+  fi
   fm_backend_herdr_cli "$FM_BACKEND_HERDR_SESSION" pane send-text "$FM_BACKEND_HERDR_PANE" "$2" >/dev/null 2>&1
+}
+
+fm_backend_herdr_write_ready() {  # <target>
+  fm_backend_herdr_parse_target "$1" || return 1
+  fm_backend_timed_adapter=herdr fm_backend_run_timed "$FM_COMPOSER_CLAUDE_READ_MS" fm_backend_herdr_target_ready "$1"
 }
 
 # fm_backend_herdr_normalize_key: map firstmate's key vocabulary (Enter,
@@ -3300,7 +3335,7 @@ fm_backend_herdr_normalize_key() {  # <key>
 # fm_backend_herdr_send_key: one named special key. Mirrors fm-send.sh's --key
 # path (tmux's `send-keys -t T key`).
 fm_backend_herdr_send_key() {  # <target> <key>
-  fm_backend_herdr_target_ready "$1" || return 1
+  fm_backend_herdr_write_ready "$1" || return "$?"
   local key
   key=$(fm_backend_herdr_normalize_key "$2")
   fm_backend_herdr_cli "$FM_BACKEND_HERDR_SESSION" pane send-keys "$FM_BACKEND_HERDR_PANE" "$key" >/dev/null 2>&1
@@ -3434,8 +3469,11 @@ fm_backend_herdr_composer_classify_snapshot() {  # <target> [fit-text]
 # core wants: it has no recorded harness for the pane.
 fm_backend_herdr_rendered_busy_state() {  # <target> -> busy|idle|unknown
   local target=$1 cap visible
-  if [ "${fm_submit_claude_backend:-}" = herdr ]; then
-    cap=$(fm_backend_run_timed "$FM_COMPOSER_CLAUDE_READ_MS" fm_backend_capture herdr "$target" 40) || cap=
+  if [ "${fm_submit_claude_backend:-}" = herdr ] || [ "${fm_submit_timed_backend:-}" = herdr ]; then
+    if cap=$(fm_backend_run_timed "$FM_COMPOSER_CLAUDE_READ_MS" fm_backend_capture herdr "$target" 40); then :; else
+      case "$?" in 124) printf 'timeout' ;; *) printf 'unknown' ;; esac
+      return 0
+    fi
   else
     cap=$(fm_backend_herdr_capture "$target" 40) || cap=
   fi
@@ -3533,8 +3571,10 @@ fm_backend_herdr_rendered_busy_state() {  # <target> -> busy|idle|unknown
 # through a whole turn.
 fm_backend_herdr_queued_enter_busy() {  # <target> <allow-rendered>
   local target=$1 allow_rendered=${2:-0} raw
-  raw=$(fm_backend_herdr_agent_status_raw "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE") \
-    || { printf 'unknown'; return 0; }
+  if raw=$(fm_backend_herdr_agent_status_raw "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE"); then :; else
+    case "$?" in 124) printf 'timeout' ;; *) printf 'unknown' ;; esac
+    return 0
+  fi
   case "$raw" in
     working) printf 'busy'; return 0 ;;
   esac
@@ -3549,24 +3589,53 @@ fm_backend_herdr_send_text_submit() {  # <target> <text> <retries> <enter-sleep>
   local target=$1 text=$2 retries=$3 sleep_s=$4 settle=$5 i=0 verdict baseline confirm_sleep
   local raw_status footer_baseline='' allow_rendered=0 enter_sent=0
   fm_backend_herdr_parse_target "$target" || { printf 'unknown'; return 0; }
-  fm_composer_submit_check_input "$target" empty || return 0
-  fm_backend_herdr_send_literal "$target" "$text" || { printf 'send-failed'; return 0; }
-  sleep "$settle"
-  raw_status=$(fm_backend_herdr_agent_status_raw "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE") \
-    || { printf 'unknown'; return 0; }
-  baseline=$(fm_backend_herdr_classify_submit_agent_status "$raw_status")
+  # An Enter-only submission finds its text already typed by an earlier attempt.
+  if [ "${fm_submit_enter_only:-}" != 1 ]; then
+    fm_composer_submit_check_input "$target" empty || return 0
+    fm_backend_herdr_send_literal "$target" "$text" || { printf 'send-failed'; return 0; }
+    sleep "$settle"
+  fi
   confirm_sleep=$(fm_backend_herdr_submit_confirm_budget "$sleep_s")
   # Typing never starts a turn, so a footer read taken after the literal send
   # and before the first Enter is still a pre-submission baseline.
-  if [ "$baseline" = idle ]; then
-    allow_rendered=1
-  else
-    footer_baseline=$(fm_backend_herdr_rendered_busy_state "$target")
+  if [ -z "${fm_submit_away_harness:-}" ]; then
+    if ! raw_status=$(fm_backend_herdr_agent_status_raw "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE" timed); then
+      printf 'enter-withheld'
+      return 0
+    fi
+    baseline=$(fm_backend_herdr_classify_submit_agent_status "$raw_status")
+    if [ "$baseline" = idle ]; then
+      allow_rendered=1
+    else
+      footer_baseline=$(fm_backend_herdr_rendered_busy_state "$target")
+      if [ "$footer_baseline" = timeout ]; then
+        fm_composer_submit_result timeout 0
+        return 0
+      fi
+    fi
   fi
   while :; do
+    if [ -n "${fm_submit_away_harness:-}" ]; then
+      if raw_status=$(fm_backend_herdr_agent_status_raw "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE" timed); then :; else
+        if [ "$?" -eq 124 ]; then
+          fm_composer_submit_result timeout "$enter_sent"
+          return 0
+        fi
+        raw_status=
+      fi
+      case "$raw_status" in
+        idle|done) baseline=idle ;;
+        *)
+          if [ "$enter_sent" -eq 0 ]; then printf 'enter-withheld'; else printf 'unconfirmed:unknown'; fi
+          return 0 ;;
+      esac
+    fi
     fm_composer_submit_check_input "$target" pending "$enter_sent" || return 0
     if fm_backend_herdr_send_key "$target" Enter; then
       enter_sent=1
+    elif [ "$?" -eq 124 ]; then
+      if [ "$enter_sent" -eq 0 ]; then printf 'enter-withheld'; else printf 'unconfirmed:timeout'; fi
+      return 0
     elif [ "$enter_sent" -eq 0 ]; then
       i=$((i + 1))
       if [ "$i" -ge "$retries" ]; then
@@ -3581,27 +3650,25 @@ fm_backend_herdr_send_text_submit() {  # <target> <text> <retries> <enter-sleep>
         "$confirm_sleep" "$FM_BACKEND_HERDR_SUBMIT_POLLS")
       case "$verdict" in
         busy) printf 'empty'; return 0 ;;
-        unknown) fm_composer_submit_result unknown "$enter_sent"; return 0 ;;
+        unknown|timeout) fm_composer_submit_result "$verdict" "$enter_sent"; return 0 ;;
       esac
-      # Native stayed idle. Composer empty is positive delivery (a landed
-      # Claude turn that never flipped agent_status). Proven pending retries.
+      # Native stayed idle. Use the composer verdict and retry proven pending.
       verdict=$(fm_composer_submit_state "$target" fm_backend_herdr_composer_state)
       case "$verdict" in
-        empty) printf 'empty'; return 0 ;;
         pending|pending-unproven) ;;
         *) fm_composer_submit_result "$verdict" "$enter_sent"; return 0 ;;
       esac
     else
       sleep "$sleep_s"
       verdict=$(fm_composer_submit_state "$target" fm_backend_herdr_composer_state)
-      if [ "$verdict" = pending ] && [ "$raw_status" != working ] \
-        && [ "$footer_baseline" = idle ] \
-        && [ "$(fm_backend_herdr_rendered_busy_state "$target")" = busy ]; then
-        verdict=busy
+      if [ "$verdict" = pending ] && [ "$raw_status" != working ] && [ "$footer_baseline" = idle ]; then
+        case "$(fm_backend_herdr_rendered_busy_state "$target")" in
+          busy) verdict=busy ;;
+          timeout) fm_composer_submit_result timeout "$enter_sent"; return 0 ;;
+        esac
       fi
       case "$verdict" in
         busy) printf 'empty'; return 0 ;;
-        empty) printf 'empty'; return 0 ;;
         pending|pending-unproven) ;;
         *) fm_composer_submit_result "$verdict" "$enter_sent"; return 0 ;;
       esac
@@ -3611,8 +3678,11 @@ fm_backend_herdr_send_text_submit() {  # <target> <text> <retries> <enter-sleep>
       if [ "$enter_sent" -eq 0 ]; then
         printf 'send-failed'
       else
-        fm_composer_queued_enter_verdict "$verdict" \
-          "$(fm_backend_herdr_queued_enter_busy "$target" "$allow_rendered")"
+        if [ -z "${fm_submit_away_harness:-}" ] && [ "$verdict" = pending ]; then
+          verdict=$(fm_composer_queued_enter_verdict "$verdict" \
+            "$(fm_backend_herdr_queued_enter_busy "$target" "$allow_rendered")")
+        fi
+        fm_composer_submit_result "$verdict" "$enter_sent"
       fi
       return 0
     fi
@@ -3773,9 +3843,11 @@ fm_backend_herdr_classify_submit_agent_status() {  # <raw-agent_status>
 # server is live (e.g. fm_backend_herdr_send_text_submit, immediately after a
 # successful send-text), so re-checking server liveness on every poll would
 # only add latency without adding safety.
-fm_backend_herdr_agent_status_raw() {  # <session> <pane_id>
-  if [ "${fm_submit_claude_backend:-}" = herdr ]; then
-    fm_backend_run_timed "$FM_COMPOSER_CLAUDE_READ_MS" fm_backend_herdr_agent_status_raw "$@"
+fm_backend_herdr_agent_status_raw() {  # <session> <pane_id> [timed]
+  if [ "${3:-}" = timed ] || [ "${fm_submit_claude_backend:-}" = herdr ] \
+    || [ "${fm_submit_timed_backend:-}" = herdr ]; then
+    fm_backend_timed_adapter=herdr fm_backend_run_timed "$FM_COMPOSER_CLAUDE_READ_MS" \
+      fm_backend_herdr_agent_status_raw "$1" "$2"
     return
   fi
   local session=$1 pane_id=$2 out binding
@@ -3853,6 +3925,9 @@ fm_backend_herdr_submit_confirm_budget() {  # <caller-budget-seconds>
   }' 2>/dev/null || printf '%s' "${1:-0}"
 }
 
+# fm_backend_herdr_wait_for_working: busy once a native read reports a turn,
+# idle when reads only saw idle, timeout when a submit-scoped timed read ran
+# out of time, and unknown otherwise.
 fm_backend_herdr_wait_for_working() {  # <session> <pane_id> <budget-seconds> <polls>
   local session=$1 pane_id=$2 budget=$3 polls=${4:-1} i interval raw bs saw_idle=0
   case "$polls" in ''|*[!0-9]*|0) polls=1 ;; esac
@@ -3862,7 +3937,14 @@ fm_backend_herdr_wait_for_working() {  # <session> <pane_id> <budget-seconds> <p
     if [ "$polls" -eq 1 ] || [ "$i" -gt 0 ]; then
       sleep "$interval"
     fi
-    raw=$(fm_backend_herdr_agent_status_raw "$session" "$pane_id") || { printf 'unknown'; return 0; }
+    if raw=$(fm_backend_herdr_agent_status_raw "$session" "$pane_id"); then :; else
+      case "$?" in 124) printf 'timeout' ;; *) printf 'unknown' ;; esac
+      return 0
+    fi
+    if [ "$raw" = blocked ] && [ -n "${fm_submit_away_harness:-}" ]; then
+      printf 'unknown'
+      return 0
+    fi
     bs=$(fm_backend_herdr_classify_submit_agent_status "$raw")
     case "$bs" in
       busy) printf 'busy'; return 0 ;;

@@ -129,6 +129,9 @@ FM_AFK_CONTRACT_VERSION=1
 FM_AFK_CONTRACT_VERBS="merge land prerelease install rerun dispatch abort-run answer discard wake-me"
 FM_AFK_CONTRACT_REACH_ANNOUNCED='No phone channel is configured; anything that needs you waits for your return.'
 FM_AFK_CONTRACT_SPEND_DEFAULT=4
+FM_AFK_UNCONFIRMED_DELIVERY_NOTE='Delivery of the previous digest was unconfirmed.'
+FM_AFK_UNCONFIRMED_REPEAT_HEADER='Previous digest delivery unconfirmed, may repeat:'
+FM_AFK_HELD_PREFIX=$'@held\t'
 
 fm_afk_contract_path() {  # [state-dir]
   printf '%s/.afk-contract' "${1:-$FM_AFK_CONTRACT_STATE}"
@@ -144,6 +147,14 @@ fm_afk_contract_archive_dir() {  # [state-dir]
 
 fm_afk_contract_present() {  # [state-dir]
   [ -f "$(fm_afk_contract_path "${1:-$FM_AFK_CONTRACT_STATE}")" ]
+}
+
+fm_afk_escalation_text() {
+  sed -E "s/^${FM_AFK_HELD_PREFIX}//;"$'s/^@wake:[0-9]+\t//'
+}
+
+fm_afk_has_held_escalations() {  # <buffer>
+  grep -q "^$FM_AFK_HELD_PREFIX" "$1"
 }
 
 fm_afk_contract_log() { printf 'fm-afk-contract: %s\n' "$*" >&2; }

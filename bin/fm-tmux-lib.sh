@@ -140,6 +140,52 @@ fm_tmux_exact_target() {  # <target> [explicit]
   printf '%s' "$resolved"
 }
 
+fm_tmux_pane_binding() {  # <target>
+  local target=$1 binding
+  if ! binding=$(tmux display-message -p -t "$target" '#{pane_id}:#{pid}:#{start_time}' 2>&1); then
+    fm_tmux_read_failure_status "$binding"
+    return $?
+  fi
+  [[ $binding =~ ^%[0-9]+:[1-9][0-9]*:[1-9][0-9]*$ ]] || return 2
+  if [[ $target =~ ^%[0-9]+$ ]] && [ "${binding%%:*}" != "$target" ]; then return 1; fi
+  printf '%s\n' "$binding"
+}
+
+fm_tmux_terminal_binding() {  # <target> [explicit]
+  local target binding pane_process
+  target=$(fm_tmux_exact_target "$@") || return 1
+  binding=$(fm_tmux_pane_binding "$target") || return 1
+  pane_process=$(tmux display-message -p -t "${binding%%:*}" '#{pane_pid}' 2>/dev/null) || return 1
+  [[ $pane_process =~ ^[1-9][0-9]*$ ]] || return 1
+  printf '%s\n%s\n' "$binding" "$pane_process"
+}
+
+fm_tmux_submit_identity() {  # <target> [explicit]
+  local terminal foreground
+  terminal=$(fm_tmux_terminal_binding "$@") || return 1
+  foreground=$(fm_backend_tmux_foreground_submit_identity "${terminal%%:*}") || return 1
+  printf '%s\n%s\n' "$terminal" "$foreground"
+}
+
+fm_tmux_read_submit_identity() {  # <target> [explicit]
+  fm_backend_timed_adapter=tmux \
+    fm_backend_run_timed "$FM_COMPOSER_CLAUDE_READ_MS" fm_tmux_submit_identity "$@"
+}
+
+fm_tmux_submit_same_pane() {  # <target>
+  local actual
+  [ -n "${submit_identity:-}" ] || return 0
+  actual=$(fm_tmux_read_submit_identity "$1") || return "$?"
+  [ "$actual" = "$submit_identity" ]
+}
+
+fm_tmux_pane_binding_matches() {  # <pane-id> <binding>
+  local actual
+  [ -n "$2" ] || return 1
+  actual=$(fm_tmux_pane_binding "$1") || return $?
+  [ "$actual" = "$2" ]
+}
+
 # --- tmux composer capture and capability primitives ------------------------
 
 # fm_tmux_composer_caps: the tmux capability descriptor - static data, not
@@ -227,17 +273,17 @@ fm_tmux_composer_snapshot() {  # <target> [explicit]
 # snapshot. The exact window the snapshot was read from supplies the lazy
 # identity probe and the Cursor process check below; [fit-text] is forwarded
 # to the shared screen classifier.
-fm_tmux_composer_classify_snapshot() {  # [fit-text]
-  local target=${FM_COMPOSER_SNAPSHOT_TMUX_TARGET:-} fit=${1:-} verdict identity
+fm_tmux_composer_classify_snapshot() {  # [fit-text] [footer-harness]
+  local target=${FM_COMPOSER_SNAPSHOT_TMUX_TARGET:-} fit=${1:-} footer_harness=${2:-} verdict identity
   [ -n "$target" ] || { printf 'unknown'; return 0; }
   local cy=$FM_COMPOSER_SNAPSHOT_CURSOR pane=$FM_COMPOSER_SNAPSHOT_SCREEN
   local caps=$FM_COMPOSER_SNAPSHOT_CAPS
-  verdict=$(fm_composer_classify_screen "$caps" "$pane" "$cy" '' "$fit")
+  verdict=$(fm_composer_classify_screen "$caps" "$pane" "$cy" '' "$fit" '' "$footer_harness")
   if [ "$verdict" = need-identity ]; then
     if ! identity=$(fm_tmux_composer_identity "$target") || [ -z "$identity" ]; then
       identity=probe-absent
     fi
-    verdict=$(fm_composer_classify_screen "$caps" "$pane" "$cy" "$identity")
+    verdict=$(fm_composer_classify_screen "$caps" "$pane" "$cy" "$identity" '' '' "$footer_harness")
     [ "$verdict" != need-identity ] || verdict=unknown
   fi
   # Cursor Agent CLI parks its terminal cursor OUTSIDE its composer, below the
@@ -251,7 +297,7 @@ fm_tmux_composer_classify_snapshot() {  # [fit-text]
   # harness is untouched.
   if [ "$verdict" = unknown ] && [[ $'\n'"$caps"$'\n' != *$'\nharness=agy\n'* ]] &&
      fm_tmux_pane_is_cursor "$target"; then
-    verdict=$(fm_composer_classify_screen "$caps" "$pane" '')
+    verdict=$(fm_composer_classify_screen "$caps" "$pane" '' '' '' '' "$footer_harness")
   fi
   printf '%s' "$verdict"
 }
@@ -311,14 +357,19 @@ fm_pane_is_busy() {  # <target> [harness]
   [ "$(fm_pane_busy_state "$@")" = busy ]
 }
 
-fm_tmux_submit_busy_state() {  # <target> [explicit]
-  local target
-  if [ "${fm_submit_claude_backend:-}" = tmux ]; then
-    fm_backend_run_timed "$FM_COMPOSER_CLAUDE_READ_MS" fm_pane_busy_state "$1" || printf 'unknown'
+fm_tmux_submit_busy_state() {  # <target> [explicit] [harness]
+  local target state
+  if [ "${fm_submit_timed_backend:-}" = tmux ] || [ "${fm_submit_claude_backend:-}" = tmux ]; then
+    if state=$(fm_backend_timed_adapter=tmux \
+      fm_backend_run_timed "$FM_COMPOSER_CLAUDE_READ_MS" fm_tmux_submit_busy_state "$@"); then
+      printf '%s' "$state"
+    else
+      case "$?" in 124) printf 'timeout' ;; *) printf 'unknown' ;; esac
+    fi
     return 0
   fi
-  target=$(fm_tmux_exact_target "$@") || { printf 'unknown'; return 0; }
-  fm_tmux_resolved_busy_state "$target" ''
+  target=$(fm_tmux_exact_target "$1" "${2:-}") || { printf 'unknown'; return 0; }
+  fm_tmux_resolved_busy_state "$target" "${3:-}"
 }
 
 # fm_tmux_submit_core: type <text> into <target> ONCE, then submit with Enter,
@@ -346,36 +397,81 @@ fm_tmux_submit_busy_state() {  # <target> [explicit]
 # fm_tmux_submit_enter_core caller, or a pane already busy before typing), an
 # `unknown` readback supplies no acknowledgement. Busy conversion without
 # the transition evidence could mark an undelivered message delivered.
-fm_tmux_submit_enter_core() {  # <target> <retries> <enter-sleep> [baseline-idle] [explicit]
-  local target=$1 retries=$2 sleep_s=$3 baseline_idle=${4:-} mode=${5:-} i=0 j state enter_sent=0
+fm_tmux_submit_enter_core() {  # <target> <retries> <enter-sleep> [baseline-idle] [explicit] [expected-text]
+  local verdict
+  verdict=$(_fm_tmux_submit_enter_observe "$@")
+  # Confirmation binds to the pane's full identity. A pane ID reused by a
+  # replacement process can show its own empty composer after our Enter, so
+  # an empty verdict counts only while the bound identity still matches.
+  if [ "$verdict" = empty ] && ! fm_tmux_submit_same_pane "$1"; then
+    verdict=unconfirmed:unknown
+  fi
+  printf '%s' "$verdict"
+}
+
+_fm_tmux_submit_enter_observe() {  # <target> <retries> <enter-sleep> [baseline-idle] [explicit] [expected-text]
+  local target=$1 retries=$2 sleep_s=$3 baseline_idle=${4:-} mode=${5:-} i=0 j state=pending enter_sent=0 check
+  local away=${fm_submit_away_harness:-} expected_text=${6:-}
   while :; do
-    fm_composer_submit_check_input "$target" pending "$enter_sent" || return 0
-    if tmux send-keys -t "$target" Enter 2>/dev/null; then enter_sent=1; fi
-    sleep "$sleep_s"
-    state=$(fm_composer_submit_state "$target" fm_tmux_composer_state "$mode")
-    case "$state" in
-      pending|pending-unproven) ;;
-      unknown|timeout)
-        if [ "$baseline_idle" = 1 ]; then
-          j=0
-          while [ "$j" -lt "$retries" ]; do
-            if [ "$(fm_tmux_submit_busy_state "$target" "$mode")" = busy ]; then
-              fm_composer_submit_result empty "$enter_sent"
-              return 0
-            fi
-            j=$((j + 1))
-            [ "$j" -ge "$retries" ] || sleep "$sleep_s"
-          done
+    if [ -z "$away" ] || [ "$state" = pending ]; then
+      if check=$(fm_composer_submit_check_input "$target" pending "$enter_sent"); then
+        if ! fm_tmux_submit_same_pane "$target"; then
+          if [ "$enter_sent" -eq 0 ]; then printf 'enter-withheld'; else printf 'unconfirmed:unknown'; fi
+          return 0
         fi
-        fm_composer_submit_result "$state" "$enter_sent"
-        return 0
-        ;;
-      *) fm_composer_submit_result "$state" "$enter_sent"; return 0 ;;
-    esac
+        if tmux send-keys -t "$target" Enter 2>/dev/null; then
+          enter_sent=1
+        elif [ -n "$away" ] && [ "$enter_sent" -eq 0 ]; then
+          printf 'send-failed'
+          return 0
+        fi
+      else
+        case "$away:$check" in
+          ?*:unconfirmed:empty|?*:unconfirmed:unknown|?*:unconfirmed:pending-unproven) ;;
+          *) printf '%s' "$check"; return 0 ;;
+        esac
+      fi
+    fi
+    sleep "$sleep_s"
+    if [ -n "$away" ]; then
+      if state=$(fm_composer_submit_read _fm_backend_guarded_composer_state tmux "$target" \
+        '' "$expected_text" "$away" automatic '' away-readback); then :; else
+        case "$?" in 124) state=timeout ;; *) state=unknown ;; esac
+      fi
+      case "$state" in
+        busy)
+          if [ "$baseline_idle" = 1 ]; then printf 'empty'; else printf 'unconfirmed:busy'; fi
+          return 0
+          ;;
+        empty|unknown|pending|pending-unproven) ;;
+        *) fm_composer_submit_result "$state" "$enter_sent"; return 0 ;;
+      esac
+    else
+      state=$(fm_composer_submit_state "$target" fm_tmux_composer_state "$mode")
+      case "$state" in
+        pending|pending-unproven) ;;
+        unknown)
+          if [ "$baseline_idle" = 1 ]; then
+            j=0
+            while [ "$j" -lt "$retries" ]; do
+              case "$(fm_tmux_submit_busy_state "$target" "$mode")" in
+                busy) fm_composer_submit_result empty "$enter_sent"; return 0 ;;
+                timeout) fm_composer_submit_result timeout "$enter_sent"; return 0 ;;
+              esac
+              j=$((j + 1))
+              [ "$j" -ge "$retries" ] || sleep "$sleep_s"
+            done
+          fi
+          fm_composer_submit_result "$state" "$enter_sent"
+          return 0
+          ;;
+        *) fm_composer_submit_result "$state" "$enter_sent"; return 0 ;;
+      esac
+    fi
     i=$((i + 1))
     [ "$i" -lt "$retries" ] || break
   done
-  if [ "$state" != pending ]; then
+  if [ "$state" != pending ] || [ -n "$away" ]; then
     fm_composer_submit_result "$state" "$enter_sent"
     return 0
   fi
@@ -386,13 +482,40 @@ fm_tmux_submit_enter_core() {  # <target> <retries> <enter-sleep> [baseline-idle
 
 fm_tmux_submit_core() {  # <target> <text> <retries> <enter-sleep> <settle> [explicit]
   local target=$1 text=$2 retries=$3 sleep_s=$4 settle=$5 mode=${6:-} baseline_idle='' baseline_state
+  local submit_identity='' binding
+  if [ "${fm_submit_timed_backend:-}" = tmux ]; then
+    submit_identity=$(fm_tmux_read_submit_identity "$target" "$mode") || { printf 'send-failed'; return 0; }
+    binding=${submit_identity%%$'\n'*}
+    if [ -n "${fm_submit_tmux_pane_binding:-}" ] &&
+      [[ $submit_identity != "$fm_submit_tmux_pane_binding"$'\n'* ]]; then
+      printf 'send-failed'
+      return 0
+    fi
+    target=${binding%%:*}
+  fi
   # The turn-started baseline must predate our own typing: a pane already
   # busy before the text lands can turn "busy" for reasons unrelated to our
   # Enter, so only a clean idle-to-busy transition may confirm a submit.
-  baseline_state=$(fm_tmux_submit_busy_state "$target" "$mode")
-  [ "$baseline_state" = idle ] && baseline_idle=1
+  baseline_state=$(fm_tmux_submit_busy_state "$target" "$mode" "${fm_submit_away_harness:-}")
+  case "$baseline_state" in
+    idle) baseline_idle=1 ;;
+    timeout) fm_composer_submit_result timeout 0; return 0 ;;
+  esac
+  if [ "${fm_submit_enter_only:-}" = 1 ]; then
+    # An earlier attempt already typed this text; submit it with Enter only.
+    fm_tmux_submit_enter_core "$target" "$retries" "$sleep_s" "$baseline_idle" "$mode" "$text"
+    return 0
+  fi
   fm_composer_submit_check_input "$target" empty || return 0
+  if ! fm_tmux_submit_same_pane "$target"; then
+    printf 'send-failed'
+    return 0
+  fi
+  if [ -n "${fm_submit_before_literal:-}" ] && ! "$fm_submit_before_literal" "$text"; then
+    printf 'send-failed'
+    return 0
+  fi
   tmux send-keys -t "$target" -l "$text" 2>/dev/null || { printf 'send-failed'; return 0; }
   sleep "$settle"
-  fm_tmux_submit_enter_core "$target" "$retries" "$sleep_s" "$baseline_idle" "$mode"
+  fm_tmux_submit_enter_core "$target" "$retries" "$sleep_s" "$baseline_idle" "$mode" "$text"
 }

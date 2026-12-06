@@ -115,6 +115,11 @@ submit_line() {
   _buf=
   printf '\r\033[K\n'
   redraw
+  if [ "$_c" = injection ]; then
+    printf '\0337\n\nesc interrupt\0338'
+    sleep 1
+    printf '\0337\n\n\033[K\0338'
+  fi
 }
 
 redraw
@@ -133,8 +138,9 @@ LOOP
 chmod +x "$LOOP_SCRIPT"
 
 # Start the loop in the supervisor pane.
+ln -s "$(command -v bash)" "$STATE_DIR/opencode"
 "$REAL_TMUX" -L "$SOCKET" send-keys -t "$SUPERVISOR_PANE" \
-  "bash '$LOOP_SCRIPT' '$LOG_FILE'" Enter
+  "'$STATE_DIR/opencode' '$LOOP_SCRIPT' '$LOG_FILE'" Enter
 sleep 1  # let the loop start and settle
 
 # tmux shim: redirects bare `tmux` to the private socket. Optionally swallows

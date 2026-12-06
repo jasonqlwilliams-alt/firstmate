@@ -73,7 +73,9 @@ case "$*" in
 esac
 case "${1:-}" in
   -V) printf 'tmux 3.2\n'; exit 0 ;;
-  display-message) printf 'firstmate\n'; exit 0 ;;
+  display-message)
+    if fm_fake_tmux_submit_format "${*: -1}"; then exit 0; fi
+    printf 'firstmate\n'; exit 0 ;;
   list-windows)
     case "$*" in
       *window_id*)
@@ -147,6 +149,7 @@ esac
 exit 0
 SH
   chmod +x "$fakebin/tmux"
+  fm_fake_tmux_submit_ps "$fakebin"
   fm_fake_exit0 "$fakebin" treehouse gh-axi gh
   fm_fake_exit0 "$fakebin" kimi
   ln -s "$JQ_BIN" "$fakebin/jq"
@@ -622,7 +625,7 @@ test_kimi_readiness_gate_precedes_pointer() {
 }
 
 test_kimi_detection_uses_ancestry_after_markers() {
-  local dir fakebin cfg out
+  local dir fakebin cfg out worker
   dir="$TMP_ROOT/detection"
   fakebin=$(fm_fakebin "$dir")
   cfg="$dir/config"
@@ -639,7 +642,7 @@ for arg in "$@"; do
   prev=$arg
 done
 case "$field:$pid" in
-  comm=:4242) printf '/opt/kimi/bin/kimi\n' ;;
+  comm=:4242) printf '/opt/kimi/bin/%s\n' "${FM_TEST_KIMI_COMM:-kimi}" ;;
   comm=:*) printf '/bin/bash\n' ;;
   ppid=:4242) printf '1\n' ;;
   ppid=:*) printf '4242\n' ;;
@@ -652,6 +655,26 @@ SH
     -u CURSOR_AGENT -u CURSOR_INVOKED_AS -u GEMINI_CLI \
     PATH="$fakebin:$BASE_PATH" FM_CONFIG_OVERRIDE="$cfg" "$ROOT/bin/fm-harness.sh")
   [ "$out" = kimi ] || fail "kimi ancestry detection returned '$out'"
+  out=$(env -u CLAUDECODE -u PI_CODING_AGENT -u FM_PI_HARNESS -u GROK_AGENT \
+    -u CURSOR_AGENT -u CURSOR_INVOKED_AS -u GEMINI_CLI \
+    FM_TEST_KIMI_COMM=kimi-code PATH="$fakebin:$BASE_PATH" FM_CONFIG_OVERRIDE="$cfg" "$ROOT/bin/fm-harness.sh")
+  [ "$out" = unknown ] || fail "a kimi-code ancestor claimed Kimi caller identity: $out"
+  out=$(FM_TEST_KIMI_COMM=kimi-code PATH="$fakebin:$BASE_PATH" \
+    "$ROOT/bin/fm-harness.sh" foreground <<< 4242)
+  [ "$out" = kimi ] || fail "foreground kimi-code process was not identified as Kimi: $out"
+  for worker in gemini muse rovo agy; do
+    out=$(env -u CLAUDECODE -u PI_CODING_AGENT -u GROK_AGENT -u CURSOR_AGENT \
+      -u CURSOR_INVOKED_AS -u GEMINI_CLI -u ATLASSIAN_AGENT_TYPE -u ROVODEV_CLI \
+      -u ANTIGRAVITY_AGENT -u FM_OMP_HARNESS FM_TEST_KIMI_COMM="$worker" \
+      PATH="$fakebin:$BASE_PATH" FM_CONFIG_OVERRIDE="$cfg" "$ROOT/bin/fm-harness.sh")
+    [ "$out" = "$worker" ] || fail "caller ancestry did not recognize $worker: $out"
+    if out=$(FM_TEST_KIMI_COMM="$worker" PATH="$fakebin:$BASE_PATH" \
+      "$ROOT/bin/fm-harness.sh" foreground <<< 4242); then
+      fail "away foreground detection accepted worker-only harness $worker: $out"
+    fi
+    [ -z "$out" ] || fail "away foreground detection published $worker despite refusing it"
+  done
+  pass "fm-harness: worker-only adapters keep caller identity and are refused for away supervision"
   out=$(env -u CURSOR_AGENT -u CURSOR_INVOKED_AS -u GEMINI_CLI \
     CLAUDECODE=1 PATH="$fakebin:$BASE_PATH" FM_CONFIG_OVERRIDE="$cfg" "$ROOT/bin/fm-harness.sh")
   [ "$out" = claude ] || fail "verified env-marker precedence changed, got '$out'"

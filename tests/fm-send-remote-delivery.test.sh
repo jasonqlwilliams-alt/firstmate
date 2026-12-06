@@ -86,6 +86,7 @@ case "${1:-}" in
     fi
     exit 0 ;;
   display-message)
+    if fm_fake_tmux_submit_format "${*: -1}"; then exit 0; fi
     case "${*: -1}" in
       '#{cursor_y}') printf '1\n'; exit 0 ;;
       '#{pane_id}') printf '%%1\n'; exit 0 ;;
@@ -128,6 +129,7 @@ esac
 exit 0
 SH
   chmod +x "$fb/tmux"
+  fm_fake_tmux_submit_ps "$fb"
   cat > "$fb/sleep" <<'SH'
 #!/usr/bin/env bash
 case "${1:-}" in
@@ -167,6 +169,21 @@ rargs=()
 while IFS= read -r -d '' a; do rargs+=("$a"); done \
   < <(perl -MMIME::Base64=decode_base64 -e 'print decode_base64($ARGV[0])' "$argv_b64")
 cmd=${rargs[0]}
+legacy_send=${FM_FAKE_SSH_LEGACY_SEND:-}
+if [ -n "$legacy_send" ] && [ "$cmd:${rargs[1]}" = fm-remote-secondmate-control.sh:send ]; then
+  [ "$legacy_send:$count" != after-loss:1 ] || exit 255
+  if [ "${#rargs[@]}" -gt 5 ] || [ "$legacy_send" = refusing ]; then
+    cat <<'USAGE'
+Host-local lifecycle control for the remote secondmate home selected by fm-on.
+
+Usage:
+  fm-remote-secondmate-control.sh route <id>
+  fm-remote-secondmate-control.sh send <id> <message> [fire-and-forget]
+  fm-remote-secondmate-control.sh key <id> <key>
+USAGE
+    exit 2
+  fi
+fi
 rc=0
 env FM_HOME="$remote_home" FM_ROOT_OVERRIDE="$FM_REMOTE_CODE_ROOT" \
   "$FM_REMOTE_CODE_ROOT/bin/$cmd" "${rargs[@]:1}" || rc=$?
@@ -294,6 +311,56 @@ test_remote_steer_lands_in_remote_inbox() {
   [ "$(grep '^phase=' "$pend" | tail -1 | cut -d= -f2-)" = awaiting_report ] \
     || fail "the delivered expectation must await its report: $(cat "$pend")"
   pass "fm-send remote: a text steer lands as a durable remote inbox record and exits 0 at enqueue"
+}
+
+test_remote_send_uses_legacy_wire_after_usage_refusal() {
+  local mode dir fb home rhome ssh_log rc out recs pend corr
+  local -a args
+  for mode in reply after-loss refusing unwritable; do
+    dir="$TMP_ROOT/remote-legacy-$mode"; mkdir -p "$dir"
+    fb=$(make_stubs "$dir"); ssh_log="$dir/ssh.log"
+    rhome=$(setup_remote_secondmate_home "legacy-$mode")
+    home=$(setup_remote_parent_home "legacy-$mode" "$rhome")
+    if [ "$mode" = unwritable ]; then
+      : > "$rhome/state/parent-route/rsm.inbox"
+    fi
+    args=(rsm)
+    [ "$mode" != after-loss ] || args+=(--fire-and-forget 0123456789abcdef)
+    rc=0
+    out=$(send_env "$fb" "$home" "$ssh_log" FM_FAKE_SSH_LEGACY_SEND="$mode" \
+      "$SEND" "${args[@]}" 'steer during upgrade' 2>&1) || rc=$?
+    recs=$(remote_inbox_records "$rhome")
+    pend=$(pending_record "$home")
+    if [ "$mode" = unwritable ]; then
+      expect_code 1 "$rc" "a legacy retry with an unwritable inbox must fail: $out"
+      assert_contains "$out" 'steering-inbox record could not be written' 'the legacy retry did not attempt enqueue'
+      [ "$(cat "$ssh_log.count")" = 2 ] || fail 'a rejected enqueue retried after the legacy attempt'
+      [ -z "$pend" ] || fail 'the rejected enqueue retained a pending reply'
+      continue
+    fi
+    if [ "$mode" = refusing ]; then
+      expect_code 1 "$rc" "a second usage refusal must stay a failure: $out"
+      [ "$(cat "$ssh_log.count")" = 2 ] || fail 'a second usage refusal must stop the compatibility retry'
+      [ -z "$recs" ] || fail 'the usage refusal unexpectedly enqueued a steer'
+      [ -z "$pend" ] || fail 'the definitive usage refusal retained a fresh pending reply'
+      continue
+    fi
+    expect_code 0 "$rc" "a legacy remote should enqueue its steer during upgrade: $out"
+    [ -f "$recs" ] || fail 'the legacy send must create exactly one record'
+    assert_grep 'steer during upgrade' "$recs" 'the compatibility retry altered the steer'
+    if [ "$mode" = reply ]; then
+      [ "$(cat "$ssh_log.count")" = 2 ] || fail 'the usage refusal must cause exactly one retry'
+      corr=${pend##*/}
+      assert_grep "corr=$corr" "$recs" 'the remote steer lost the parent correlation'
+      [ -n "$(fm_pending_reply_get "$pend" delivered_epoch)" ] || fail 'the parent did not confirm legacy delivery'
+    else
+      [ "$(cat "$ssh_log.count")" = 3 ] || fail 'the transport retry did not also handle the legacy usage refusal'
+      grep -Fxq 'delivery=fire-and-forget' "$recs" || fail 'the compatibility retry lost the delivery mode'
+      assert_grep 'delivery=0123456789abcdef' "$recs" 'the compatibility retry lost the delivery ID'
+      [ -z "$pend" ] || fail 'the compatibility retry armed a fire-and-forget expectation'
+    fi
+  done
+  pass 'fm-send remote: legacy wire fallback preserves delivery, its IDs, and the pending reply'
 }
 
 test_remote_rerun_is_idempotent() {
@@ -591,7 +658,7 @@ test_remote_real_failure_still_fails() {
   home=$(setup_remote_parent_home remote-fail "$rhome")
 
   rc=0
-  send_env "$fb" "$home" "$ssh_log" FM_FAKE_SSH_RC=1 \
+  send_env "$fb" "$home" "$ssh_log" FM_FAKE_SSH_RC=2 \
     FM_FAKE_SSH_STDERR='error: remote secondmate rsm endpoint metadata is invalid; refusing access until it is explicitly migrated' \
     "$SEND" rsm "please rename the metric" >"$dir/out" 2>"$dir/err" || rc=$?
   err=$(cat "$dir/err")
@@ -602,6 +669,7 @@ test_remote_real_failure_still_fails() {
     "a real remote failure must surface the remote leg's own stderr"
   [ -z "$(pending_record "$home")" ] \
     || fail "a failed send must discard its undelivered expectation"
+  [ "$(cat "$ssh_log.count")" = 1 ] || fail 'exit 2 alone must not trigger the legacy retry'
   [ -z "$(remote_inbox_records "$rhome")" ] \
     || fail "a refused remote leg must leave no inbox record"
   pass "fm-send remote: a real remote failure still fails loudly with the remote diagnostics"
@@ -745,6 +813,36 @@ test_remote_send_budget_bounds_busy_lane() {
   pass "fm-send remote: the remote leg is budget-bounded and stays idempotent across the bound"
 }
 
+test_local_inbox_enqueues_with_lifecycle_lock_held() (
+  local dir fb home log lock out invocation
+  dir="$TMP_ROOT/local-inbox-held"
+  fb=$(make_stubs "$dir")
+  home=$(setup_home local-inbox-held)
+  log="$dir/keys"
+  lock="$home/state/.control-lsm.lock"
+  fm_write_meta "$home/state/lsm.meta" \
+    "window=sess:fm-lsm" "harness=claude" "kind=secondmate" "mode=secondmate" "home=$home/sm"
+  fm_lock_try_acquire "$lock" || fail 'could not hold the lifecycle lock'
+  trap 'fm_lock_release "$lock"' EXIT
+  send_local() {
+    env PATH="$fb:$PATH" FM_ROOT_OVERRIDE="$home" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" \
+      FM_SEND_LOG="$log" FM_FAKE_CLAUDE_SUBMIT=cleared "$SEND" "$@"
+  }
+  out=$(send_local lsm 'retain this prose steer' 2>&1) || fail "locked prose steer failed: $out"
+  assert_contains "$out" 'durably recorded' 'the blocked doorbell hid successful delivery'
+  send_local lsm --fire-and-forget 0123456789abcdef '/queued without a reply' >/dev/null 2>&1 \
+    || fail 'lifecycle lock blocked a fire-and-forget enqueue'
+  assert_contains "$(cat "$home/state/lsm.inbox/001.msg")" 'retain this prose steer' 'prose was not enqueued'
+  assert_contains "$(cat "$home/state/lsm.inbox/002.msg")" '/queued without a reply' 'fire-and-forget was not enqueued'
+  for invocation in '/audit' "\$review"; do
+    if out=$(send_local lsm "$invocation" 2>&1); then fail "lifecycle lock did not protect $invocation"; fi
+    assert_contains "$out" 'lifecycle lock is unavailable' "missing refusal for $invocation"
+  done
+  [ ! -s "$log" ] && [ ! -s "$log.keys" ] || fail 'a send typed into the locked pane'
+  [ ! -e "$home/state/lsm.inbox/003.msg" ] || fail 'a conditional route enqueued despite the lock'
+  pass 'unconditional local enqueues survive a held lifecycle lock while typed routes defer'
+)
+
 test_local_secondmate_submit() {
   local mode=$1 dir fb log home rc rec corr retries=3 command='/audit the ledger'
   dir="$TMP_ROOT/local-claude-$mode"; mkdir -p "$dir"
@@ -832,7 +930,7 @@ test_local_pending_does_not_close_resolve_key() {
   dir="$TMP_ROOT/local-pending-key"; mkdir -p "$dir"
   fb=$(make_stubs "$dir"); log="$dir/send.log"
   home=$(setup_home local-pending-key)
-  fm_write_meta "$home/state/t2.meta" "window=sess:fm-t2" "kind=ship"
+  fm_write_meta "$home/state/t2.meta" "window=sess:fm-t2" "kind=ship" "harness=opencode"
   printf 'blocked [key=creds]: need the deploy token\n' > "$home/state/t2.status"
 
   # A harness-native slash answer keeps the typed plane, so the unconfirmed
@@ -853,6 +951,7 @@ test_local_pending_does_not_close_resolve_key() {
 }
 
 test_remote_steer_lands_in_remote_inbox
+test_remote_send_uses_legacy_wire_after_usage_refusal
 test_remote_rerun_is_idempotent
 test_remote_retry_failure_preserves_ambiguous_expectation
 test_remote_fire_and_forget_never_arms_reply_recovery
@@ -867,6 +966,7 @@ test_remote_transport_loss_preserves_expectation
 test_remote_send_budget_bounds_busy_lane
 test_local_pending_reports_delivered_unconfirmed
 test_local_pending_does_not_close_resolve_key
+test_local_inbox_enqueues_with_lifecycle_lock_held || exit 1
 test_local_secondmate_submit pending
 test_local_secondmate_submit cleared
 test_local_secondmate_submit crlf

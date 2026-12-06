@@ -468,3 +468,16 @@ fm_run_timed() {  # [--kill | --wait-on-term] <seconds> <command...>
     *) return 124 ;;
   esac
 }
+
+fm_run_timed_private_bash() {  # <seconds> <shell-code> <arg> [args...]
+  local seconds=$1 code=$2
+  shift 2
+  # shellcheck disable=SC2016 # The child Bash builds its own argument list.
+  fm_run_timed --kill "$seconds" bash -uc '
+    while IFS= read -r -d "" arg <&3; do
+      set -- "$@" "$arg"
+    done
+    exec 3<&-
+    unset arg
+  '"$code" _ 3< <(printf '%s\0' "$@") </dev/null
+}

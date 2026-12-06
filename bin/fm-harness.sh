@@ -143,81 +143,106 @@ detect_own() {
   # without verifying it reaches children AND that it cannot survive in a
   # multiplexer's stored environment, which is the precedence hazard above.
   # Layer 2: walk the parent chain and match the command name.
-  local pid=$$ comm args argv0
+  local pid=$$
   for _ in 1 2 3 4 5 6 7 8; do
-    comm=$(ps -o comm= -p "$pid" 2>/dev/null) || break
-    argv0=$(fm_cursor_argv0_for_pid "$pid" "$comm" 2>/dev/null || true)
-    if fm_cursor_process_matches "$comm" '' "$argv0"; then
-      echo cursor
-      return
-    fi
-    if fm_gemini_path_is_gemini "$comm"; then
-      echo gemini
-      return
-    fi
-    case "$(basename -- "$comm")" in
-      # gemini precedes claude here for the same precedence reason as the
-      # marker layer above, so a gemini worker under a claude primary is never
-      # read as claude. This arm covers a natively-named gemini binary only.
-      # It does NOT reach the currently installed CLI, which is a node bundle
-      # (~/.local/bin/gemini -> @google/gemini-cli/bundle/gemini.js): modern
-      # Node on Linux reports `comm` as MainThread rather than node (measured
-      # on Node v24.20.0), so neither this arm nor the node interpreter arm
-      # below matches a live gemini process. GEMINI_CLI above is therefore
-      # load-bearing for gemini rather than a fast path, which is why gemini
-      # is not offered as a primary or secondmate harness. Do NOT add
-      # MainThread to the interpreter arm to close this: that would make the
-      # args of EVERY node process searchable and let an unrelated node
-      # command carrying a harness name in its arguments claim an identity.
-      *claude*) echo claude; return ;;
-      *codex*) echo codex; return ;;
-      *opencode*) echo opencode; return ;;
-      *grok*) echo grok; return ;;
-      kimi) echo kimi; return ;;
-      rovo) echo rovo; return ;;
-      # muse's installed launcher ~/.local/bin/muse execs ~/.local/bin/muse-bin-<version>
-      # (verified in the published launcher, muse 0.1.0-R708.1), so the live process
-      # name carries the version and CHANGES on every auto-update. Match the stable
-      # prefix rather than any exact name. Deliberately anchored, never *muse*, so
-      # unrelated commands (musescore, amuse) cannot be misread as this harness.
-      muse|muse-bin-*) echo muse; return ;;
-      pi-signed) echo pi; return ;;
-      pi) echo pi; return ;;
-      # omp is a Bun-compiled single binary whose process name is exactly `omp`
-      # (verified, omp 18.1.11: `ps -o comm=` reports omp from both its `!`
-      # bash path and the model's bash tool). Anchored, never *omp*, so ompd,
-      # comp, and similar unrelated commands are not misread as this harness.
-      # It sits above the node*|python* interpreter fallback deliberately: the
-      # optional claude-bridge extension runs a nested executable literally
-      # named `claude` with its own node child, and that fallback's *claude*
-      # args glob would otherwise claim it if that subtree were ever walked.
-      omp) echo omp; return ;;
-      # agy (Antigravity CLI) is a single Go binary whose live process name is
-      # exactly `agy` (verified, agy 1.1.27: `ps -o comm=` reports agy for the
-      # supervised pane process). Anchored, never *agy*, so unrelated commands
-      # carrying that fragment cannot be misread as this harness.
-      agy) echo agy; return ;;
-      node*|python*)
-        # Bare interpreter: match the harness name in its script path.
-        args=$(ps -o args= -p "$pid" 2>/dev/null)
-        if fm_gemini_args_are_gemini "$args"; then
-          echo gemini
-          return
-        fi
-        case "$args" in
-          *claude*) echo claude; return ;;
-          *codex*) echo codex; return ;;
-          *opencode*) echo opencode; return ;;
-          *grok*) echo grok; return ;;
-          *" pi "*|*/pi) echo pi; return ;;
-        esac ;;
-    esac
+    detect_process "$pid" && return 0
     pid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')
     if [ -z "$pid" ] || [ "$pid" -le 1 ]; then
       break
     fi
   done
   echo unknown
+}
+
+detect_process() {
+  local pid=$1 mode=${2:-} comm args argv0
+  comm=$(ps -o comm= -p "$pid" 2>/dev/null) || return 1
+  argv0=$(fm_cursor_argv0_for_pid "$pid" "$comm" 2>/dev/null || true)
+  if fm_cursor_process_matches "$comm" '' "$argv0"; then
+    echo cursor
+    return
+  fi
+  if fm_gemini_path_is_gemini "$comm"; then
+    echo gemini
+    return
+  fi
+  case "$(basename -- "$comm")" in
+    # gemini precedes claude here for the same precedence reason as the
+    # marker layer above, so a gemini worker under a claude primary is never
+    # read as claude. This arm covers a natively-named gemini binary only.
+    # It does NOT reach the currently installed CLI, which is a node bundle
+    # (~/.local/bin/gemini -> @google/gemini-cli/bundle/gemini.js): modern
+    # Node on Linux reports `comm` as MainThread rather than node (measured
+    # on Node v24.20.0), so neither this arm nor the node interpreter arm
+    # below matches a live gemini process. GEMINI_CLI above is therefore
+    # load-bearing for gemini rather than a fast path, which is why gemini
+    # is not offered as a primary or secondmate harness. Do NOT add
+    # MainThread to the interpreter arm to close this: that would make the
+    # args of EVERY node process searchable and let an unrelated node
+    # command carrying a harness name in its arguments claim an identity.
+    *claude*) echo claude; return ;;
+    *codex*) echo codex; return ;;
+    *opencode*) echo opencode; return ;;
+    *grok*) echo grok; return ;;
+    kimi) echo kimi; return ;;
+    kimi-code) if [ "$mode" = foreground ]; then echo kimi; return; fi ;;
+    rovo) echo rovo; return ;;
+    # muse's installed launcher ~/.local/bin/muse execs ~/.local/bin/muse-bin-<version>
+    # (verified in the published launcher, muse 0.1.0-R708.1), so the live process
+    # name carries the version and CHANGES on every auto-update. Match the stable
+    # prefix rather than any exact name. Deliberately anchored, never *muse*, so
+    # unrelated commands (musescore, amuse) cannot be misread as this harness.
+    muse|muse-bin-*) echo muse; return ;;
+    pi-signed) echo pi; return ;;
+    pi) echo pi; return ;;
+    # omp is a Bun-compiled single binary whose process name is exactly `omp`
+    # (verified, omp 18.1.11: `ps -o comm=` reports omp from both its `!`
+    # bash path and the model's bash tool). Anchored, never *omp*, so ompd,
+    # comp, and similar unrelated commands are not misread as this harness.
+    # It sits above the node*|python* interpreter fallback deliberately: the
+    # optional claude-bridge extension runs a nested executable literally
+    # named `claude` with its own node child, and that fallback's *claude*
+    # args glob would otherwise claim it if that subtree were ever walked.
+    omp) echo omp; return ;;
+    # agy (Antigravity CLI) is a single Go binary whose live process name is
+    # exactly `agy` (verified, agy 1.1.27: `ps -o comm=` reports agy for the
+    # supervised pane process). Anchored, never *agy*, so unrelated commands
+    # carrying that fragment cannot be misread as this harness.
+    agy) echo agy; return ;;
+    node*|python*)
+      # Bare interpreter: match the harness name in its script path.
+      args=$(ps -o args= -p "$pid" 2>/dev/null)
+      if fm_gemini_args_are_gemini "$args"; then
+        echo gemini
+        return
+      fi
+      case "$args" in
+        *claude*) echo claude; return ;;
+        *codex*) echo codex; return ;;
+        *opencode*) echo opencode; return ;;
+        *grok*) echo grok; return ;;
+        *" pi "*|*/pi) echo pi; return ;;
+      esac ;;
+  esac
+  return 1
+}
+
+detect_foreground() {
+  # shellcheck source=bin/fm-session-lock-lib.sh
+  . "$SCRIPT_DIR/fm-session-lock-lib.sh"
+  local detected='' pid found argv0
+  while IFS= read -r pid; do
+    case "$pid" in ''|*[!0-9]*|0|1) return 1 ;; esac
+    if ! found=$(detect_process "$pid" foreground); then
+      argv0=$(fm_cursor_argv0_for_pid "$pid") || continue
+      found=$(fm_harness_path_name "$argv0") || continue
+    fi
+    case "$found" in gemini|muse|rovo|agy) return 1 ;; esac
+    [ -z "$detected" ] || [ "$detected" = "$found" ] || return 1
+    detected=$found
+  done
+  [ -n "$detected" ] || return 1
+  printf '%s\n' "$detected"
 }
 
 # True when a process named exactly $1 sits within eight parents of this one.
@@ -336,6 +361,7 @@ secondmate_eligible() {
 }
 
 case "${1:-}" in
+  foreground) detect_foreground ;;
   primary-eligible) shift; primary_eligible "$@" ;;
   secondmate-eligible) shift; secondmate_eligible "$@" ;;
   validate-native-effort) shift; validate_native_effort "$@" ;;

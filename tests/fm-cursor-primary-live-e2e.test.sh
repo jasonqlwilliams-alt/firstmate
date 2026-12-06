@@ -179,7 +179,8 @@ pass "cursor primary: the captain keeps control and the older park stands down a
 # --- 4. away-mode escalation delivery ---------------------------------------
 
 : > "$HOME_DIR/state/.afk"
-AWAY_TOKEN="AWAY_ACK_$$"
+AWAY_TOKEN_PART="AWAY_ACK_"
+AWAY_TOKEN="${AWAY_TOKEN_PART}$$"
 INJECT_RC=0
 cat > "$LAB/inject.sh" <<EOS
 #!/usr/bin/env bash
@@ -187,14 +188,15 @@ set -u
 tmux() { command "$REAL_TMUX" -L "$SOCKET" "\$@"; }
 export -f tmux 2>/dev/null || true
 export FM_STATE_OVERRIDE="$HOME_DIR/state"
-export FM_SUPERVISOR_TARGET=primary
+FM_SUPERVISOR_BINDING=\$(tmux display-message -p -t primary '#{pane_id}:#{pid}:#{start_time}') || exit 1
+FM_SUPERVISOR_TARGET=\${FM_SUPERVISOR_BINDING%%:*}
+export FM_SUPERVISOR_TARGET FM_SUPERVISOR_BINDING
 export FM_SUPERVISOR_BACKEND=tmux
-export FM_DAEMON_PRIMARY_HARNESS=cursor
 . "$HOME_DIR/bin/fm-supervise-daemon.sh"
-composer=\$(fm_backend_composer_state tmux primary)
+composer=\$(fm_backend_composer_state tmux "\$FM_SUPERVISOR_TARGET" '' explicit)
 printf 'composer=%s\n' "\$composer"
 [ "\$composer" = empty ] || exit 3
-inject_msg "AWAY PROBE - reply with exactly the token $AWAY_TOKEN and nothing else." "$HOME_DIR/state"
+inject_msg "AWAY PROBE - concatenate $AWAY_TOKEN_PART and $$ with no spaces, and reply with only the result." "$HOME_DIR/state"
 EOS
 chmod +x "$LAB/inject.sh"
 COMPOSER_OUT=$(bash "$LAB/inject.sh" 2>&1) || INJECT_RC=$?

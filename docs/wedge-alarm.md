@@ -1,9 +1,12 @@
 # Away-mode injection wedge alarm
 
 The away-mode sub-supervisor (`bin/fm-supervise-daemon.sh`) buffers escalations and injects them into Firstmate's own pane.
-When injection cannot confirm a submit past `FM_MAX_DEFER_SECS`, `inject_wedge_alarm` raises a loud, rate-limited alarm so the stall never stays invisible.
+When a buffer reaches `FM_MAX_DEFER_SECS`, the daemon's max-defer check tries a normal guarded flush before raising a rate-limited alarm for escalations that remain buffered at that age.
+The alarm logs an ERROR, attempts to write the buffered escalations to the owner-only `state/.subsuper-inject-wedged` report, and tries the configured active alert channels and an applicable tmux status-line flash.
+A supervisor binding mismatch or a failed buffer replacement after an observed submit outcome can delay the check.
+See [AFK reliability limits](../.agents/skills/afk/SKILL.md#reliability-properties) for the effect of partial flushes on the buffer age.
+See [away-mode supervisor support](herdr-backend.md#away-mode-supervisor-support) for how the daemon handles unconfirmed submissions and when delivery can defer.
 The active alert is pane-independent because a tmux status-line flash has no cross-backend equivalent and cannot reach an unattended captain reliably.
-The durable marker and tmux flash remain as additional signals.
 
 ## Channels
 
@@ -11,7 +14,7 @@ The durable marker and tmux flash remain as additional signals.
 It lists channel directives, one per non-empty, non-comment line, and every listed non-`off` channel fires best-effort.
 `FM_WEDGE_ALARM_CHANNEL` overrides the file with one directive for focused testing.
 
-- `off` disables every active alert while retaining the durable marker and tmux flash.
+- `off` anywhere in the channel list disables every active alert while retaining the durable marker and tmux flash.
 - `auto` or `default` resolves to `osascript` on macOS.
   Other platforms have no built-in OS channel, so configure `command:` when a durable marker alone is insufficient.
 - `osascript` posts a macOS Notification Center banner outside the terminal pane.
@@ -19,7 +22,7 @@ It lists channel directives, one per non-empty, non-comment line, and every list
 - `command:<cmd>` runs `<cmd>` through `sh -c` with the alarm summary as `$1` and on stdin, allowing delivery to a phone or pager service.
 
 An absent `config/wedge-alarm` behaves as `auto`, which is default-on on macOS.
-This is deliberate because the alarm fires only after a genuine max-defer wedge and is rate-limited to at most once per max-defer window.
+A running daemon attempts the configured active channels at most once per max-defer window.
 
 Each channel is best-effort.
 A missing binary or non-zero exit logs a warning and continues to the next channel without crashing the daemon loop.
