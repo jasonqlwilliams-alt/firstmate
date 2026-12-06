@@ -116,7 +116,6 @@ EOF
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --resume) mode=$1; target=${2:-}; break ;;
-      --continue) mode=$1; break ;;
     esac
     shift
   done

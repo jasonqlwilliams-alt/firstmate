@@ -237,14 +237,15 @@ selfcheck_pane_input_pending() {
   fi
   # Not detected - print diagnostics and fail.
   echo "pane_input_pending cannot detect typed text in this tmux environment" >&2
-  local _cy _line
+  local _cy _line frame
   _cy=$("$REAL_TMUX" -L "$SOCKET" display-message -p -t "$SUPERVISOR_PANE" '#{cursor_y}' 2>/dev/null)
+  _line=$("$REAL_TMUX" -L "$SOCKET" capture-pane -p -J -t "$SUPERVISOR_PANE" -E "$_cy" 2>/dev/null \
+    | awk 'END { print NR }')
+  frame=$("$REAL_TMUX" -L "$SOCKET" capture-pane -p -J -t "$SUPERVISOR_PANE" 2>/dev/null | fm_evidence_redact)
   echo "  cursor_y=$_cy" >&2
   echo "  pane capture (first 10 lines):" >&2
-  "$REAL_TMUX" -L "$SOCKET" capture-pane -p -J -t "$SUPERVISOR_PANE" 2>/dev/null | head -10 | fm_evidence_redact | sed 's/^/    /' >&2
-  _line=$("$REAL_TMUX" -L "$SOCKET" capture-pane -p -t "$SUPERVISOR_PANE" 2>/dev/null \
-    | sed -n "$((_cy + 1))p" | fm_evidence_redact)
-  printf "  cursor line: '%s'\n" "$_line" >&2
+  printf '%s\n' "$frame" | head -10 | sed 's/^/    /' >&2
+  printf "  cursor line: '%s'\n" "$(printf '%s\n' "$frame" | awk -v line="$_line" 'NR == line { print; exit }')" >&2
   "$REAL_TMUX" -L "$SOCKET" send-keys -t "$SUPERVISOR_PANE" Enter
   fail "pane_input_pending self-check failed"
 }
