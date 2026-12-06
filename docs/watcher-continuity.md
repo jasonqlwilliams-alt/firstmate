@@ -200,7 +200,11 @@ An unknown API harness needs its own verified notification integration before it
 A recovery episode is one generation of `state/.watcher-down`, and it is retired only by the generation-bound acknowledgement the drain prints as `WAKE_ACK_REQUIRED`.
 An unacknowledged downtime generation is announced at most once: the first recovery marks that generation announced, and later arms wait until a new down stretch mints a new generation.
 A non-successor watcher start after an announced-but-unacked episode is a new down stretch and mints a fresh generation so buried decisions still resurface once.
-Every watcher close and every durable queue append publishes downtime, so a downtime republication of any pending episode reuses its generation instead of minting a new one, and an already-announced generation stays announced.
+Watcher closes publish downtime, and durable queue appenders publish the downtime recovery marker before writing their rows except during the captain inbox sweep.
+The sweep writes the wake row first and then publishes the marker under a single hold of the recovery marker lock.
+If the append fails, the sweep leaves the recovery marker untouched and retries the still-pending note on a later poll.
+If marker publication fails after the row is written, the sweep logs the failure and the watcher still delivers the inbox wake on that cycle.
+Republishing downtime reuses a pending episode's generation and keeps an already-announced generation announced.
 That reuse keeps a watcher close inside the handling window from orphaning the acknowledgement already presented and trapping later arms in repeated recovery presentation.
 An acknowledgement carries two separable facts: queue-row consumption is bound to the monotonic `--ack-through` sequence (further scoped per actor - see "Per-actor acknowledgement" below), while only retiring the episode is bound to `--recovery-generation`.
 A generation mismatch therefore does not block consumption of rows through that sequence; it is a non-fatal result that names its own remedy - re-drain, then acknowledge the newer episode.
