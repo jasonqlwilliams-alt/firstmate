@@ -102,6 +102,7 @@ fi
 FM_AFK_LAUNCH_STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 FM_AFK_LAUNCH_RECORD="$FM_AFK_LAUNCH_STATE/.afk-daemon-terminal"
 FM_AFK_LAUNCH_LOCK="$FM_AFK_LAUNCH_STATE/.afk-launch.lock"
+FM_AFK_LAUNCH_LOCK_OWNER=
 FM_AFK_LAUNCH_WS_LABEL="firstmate-afk-daemon"
 
 # shellcheck source=bin/fm-backend.sh
@@ -132,35 +133,49 @@ fm_afk_launch_timed() {
 }
 
 fm_afk_launch_lock_owned() {
-  local pid expected actual
-  [ -d "$FM_AFK_LAUNCH_LOCK" ] || return 1
-  pid=$(cat "$FM_AFK_LAUNCH_LOCK/pid" 2>/dev/null) || return 1
-  expected=$(cat "$FM_AFK_LAUNCH_LOCK/pid-identity" 2>/dev/null) || return 1
-  actual=$(fm_pid_identity "$pid" 2>/dev/null) || return 1
-  [ -n "$expected" ] && [ "$actual" = "$expected" ]
+  local actual
+  [ -n "$2" ] || return 1
+  actual=$(fm_pid_identity "$1" 2>/dev/null) || return 1
+  [ "$actual" = "$2" ]
 }
 
 fm_afk_launch_lock_acquire() {
-  local attempt=0 incomplete=0 identity owner_result
+  local attempt=0 incomplete=0 identity owner_result lock_abs owner pid expected
   mkdir -p "$FM_AFK_LAUNCH_STATE" || return 1
+  identity=$(fm_afk_launch_timed fm_pid_identity "$$" 2>/dev/null) || return 1
+  [ -n "$identity" ] || return 1
+  lock_abs=$(fm_lock_abs_path "$FM_AFK_LAUNCH_LOCK") || return 1
+  FM_AFK_LAUNCH_LOCK_OWNER=$(fm_lock_owner_dir "$lock_abs") || return 1
+  if ! printf '%s' "$$" > "$FM_AFK_LAUNCH_LOCK_OWNER/pid" ||
+    ! printf '%s' "$identity" > "$FM_AFK_LAUNCH_LOCK_OWNER/pid-identity"; then
+    fm_afk_launch_lock_release
+    return 1
+  fi
   while [ "$attempt" -lt 200 ]; do
     attempt=$((attempt + 1))
-    if mkdir "$FM_AFK_LAUNCH_LOCK" 2>/dev/null; then
-      if ! printf '%s' "$$" > "$FM_AFK_LAUNCH_LOCK/pid"; then
-        rm -rf "$FM_AFK_LAUNCH_LOCK"
-        return 1
+    if [ ! -e "$lock_abs" ] && [ ! -L "$lock_abs" ]; then
+      if ln -s "$FM_AFK_LAUNCH_LOCK_OWNER" "$lock_abs" 2>/dev/null &&
+        fm_lock_points_to_owner "$lock_abs" "$FM_AFK_LAUNCH_LOCK_OWNER"; then
+        return 0
       fi
-      identity=$(fm_afk_launch_timed fm_pid_identity "$$" 2>/dev/null) || {
-        rm -rf "$FM_AFK_LAUNCH_LOCK"
-        return 1
-      }
-      if [ -z "$identity" ] || ! printf '%s' "$identity" > "$FM_AFK_LAUNCH_LOCK/pid-identity"; then
-        rm -rf "$FM_AFK_LAUNCH_LOCK"
-        return 1
-      fi
-      return 0
+      fm_lock_remove_stray_owner_link "$lock_abs" "$FM_AFK_LAUNCH_LOCK_OWNER"
     fi
-    if [ ! -s "$FM_AFK_LAUNCH_LOCK/pid" ] || [ ! -s "$FM_AFK_LAUNCH_LOCK/pid-identity" ]; then
+    owner=$lock_abs
+    if [ -L "$lock_abs" ]; then
+      owner=$(fm_lock_link_owner "$lock_abs") || continue
+      case "$owner" in
+        "$lock_abs".owner.*) ;;
+        *)
+          fm_afk_launch_log "could not verify launcher lock ownership"
+          fm_afk_launch_lock_release
+          return 1 ;;
+      esac
+    elif [ ! -d "$lock_abs" ]; then
+      continue
+    fi
+    pid=$(cat "$owner/pid" 2>/dev/null || true)
+    expected=$(cat "$owner/pid-identity" 2>/dev/null || true)
+    if [ "$owner" = "$lock_abs" ] && { [ -z "$pid" ] || [ -z "$expected" ]; }; then
       incomplete=$((incomplete + 1))
       if [ "$incomplete" -lt 20 ]; then
         sleep 0.05
@@ -170,28 +185,42 @@ fm_afk_launch_lock_acquire() {
       incomplete=0
     fi
     owner_result=0
-    fm_afk_launch_timed fm_afk_launch_lock_owned || owner_result=$?
+    fm_afk_launch_timed fm_afk_launch_lock_owned "$pid" "$expected" || owner_result=$?
     case "$owner_result" in
       0) ;;
       1)
-        rm -rf "$FM_AFK_LAUNCH_LOCK" 2>/dev/null || return 1
+        if [ "$owner" = "$lock_abs" ]; then
+          [ ! -L "$lock_abs" ] &&
+            [ "$(cat "$owner/pid" 2>/dev/null || true)" = "$pid" ] &&
+            [ "$(cat "$owner/pid-identity" 2>/dev/null || true)" = "$expected" ] || continue
+          rm -rf "$lock_abs" 2>/dev/null || break
+        else
+          fm_lock_points_to_owner "$lock_abs" "$owner" || continue
+          rm -f "$lock_abs" 2>/dev/null || break
+          fm_lock_discard_owner "$owner"
+        fi
         incomplete=0
         continue ;;
       *)
         fm_afk_launch_log "could not verify launcher lock ownership"
+        fm_afk_launch_lock_release
         return 1 ;;
     esac
     sleep 0.05
   done
+  fm_afk_launch_lock_release
   fm_afk_launch_log "timed out waiting for launcher lock"
   return 1
 }
 
 fm_afk_launch_lock_release() {
-  local pid
-  pid=$(cat "$FM_AFK_LAUNCH_LOCK/pid" 2>/dev/null || true)
-  [ "$pid" = "$$" ] || return 0
-  rm -rf "$FM_AFK_LAUNCH_LOCK"
+  local owner=${FM_AFK_LAUNCH_LOCK_OWNER:-}
+  [ -n "$owner" ] || return 0
+  if fm_lock_points_to_owner "$FM_AFK_LAUNCH_LOCK" "$owner"; then
+    rm -f "$FM_AFK_LAUNCH_LOCK" || return 1
+  fi
+  fm_lock_discard_owner "$owner"
+  FM_AFK_LAUNCH_LOCK_OWNER=
 }
 
 fm_afk_launch_herdr_command() {

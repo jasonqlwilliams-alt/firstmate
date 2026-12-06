@@ -557,6 +557,79 @@ unit_lock_initialization_grace() {
   rm -rf "$st"
 }
 
+unit_slow_launcher_identity_serializes_start_and_stop() {
+  local st launcher lock first second i first_result=0 second_result=0
+  st=$(mktemp -d "${TMPDIR:-/tmp}/fm-afk-slow-identity.XXXXXX")
+  lock="$st/state/.afk-launch.lock"
+  launcher='
+    . "$1"
+    fm_afk_launch_timed() {
+      if [ "$action" = start ] && [ "$1" = fm_pid_identity ]; then
+        : > "$FM_HOME/reading-identity"
+        for ((poll=0; poll<100; poll++)); do
+          [ ! -e "$FM_HOME/resume-identity" ] || break
+          sleep 0.05
+        done
+        [ -e "$FM_HOME/resume-identity" ] || return 1
+      elif [ "$action" = start ] && [ "$1" = fm_afk_launch_lock_owned ]; then
+        : > "$FM_HOME/start-waiting"
+      fi
+      "$@"
+    }
+    fm_afk_launch_start() { printf "start\n" >> "$FM_HOME/events"; }
+    fm_afk_launch_stop() {
+      printf "stop entered\n" >> "$FM_HOME/events"
+      for ((poll=0; poll<100; poll++)); do
+        [ ! -e "$FM_HOME/resume-stop" ] || break
+        sleep 0.05
+      done
+      [ -e "$FM_HOME/resume-stop" ] || return 1
+      printf "stop finished\n" >> "$FM_HOME/events"
+    }
+    action=$2
+    fm_afk_launch_main "$action"
+  '
+
+  FM_HOME="$st" FM_STATE_OVERRIDE="$st/state" bash -c "$launcher" _ "$LAUNCH" start &
+  first=$!
+  for ((i=0; i<100; i++)); do
+    [ ! -e "$st/reading-identity" ] || break
+    sleep 0.05
+  done
+  [ -e "$st/reading-identity" ] || fail "slow launcher never reached the identity read"
+  if [ -e "$lock" ] || [ -L "$lock" ]; then
+    fail "slow launcher published a lock before its identity was ready"
+  fi
+
+  FM_HOME="$st" FM_STATE_OVERRIDE="$st/state" bash -c "$launcher" _ "$LAUNCH" stop &
+  second=$!
+  for ((i=0; i<100; i++)); do
+    [ ! -s "$st/events" ] || break
+    sleep 0.05
+  done
+  : > "$st/resume-identity"
+  for ((i=0; i<100; i++)); do
+    [ ! -e "$st/start-waiting" ] || break
+    sleep 0.05
+  done
+  if [ ! -e "$st/start-waiting" ] ||
+    [ "$(cat "$lock/pid" 2>/dev/null)" != "$second" ] ||
+    [ ! -s "$lock/pid-identity" ]; then
+    fail "start did not wait for stop to release its complete lock"
+  fi
+  : > "$st/resume-stop"
+  wait "$first" || first_result=$?
+  wait "$second" || second_result=$?
+  if [ "$first_result" = 0 ] && [ "$second_result" = 0 ] &&
+    cmp -s "$st/events" <(printf 'stop entered\nstop finished\nstart\n') &&
+    [ ! -e "$lock" ] && [ ! -L "$lock" ]; then
+    pass "launcher lock: slow identity read cannot expose or reclaim another command's lock"
+  else
+    fail "launcher lock: start and stop overlapped or left a lock behind"
+  fi
+  rm -rf "$st"
+}
+
 unit_signal_exits_with_lock_cleanup() {
   local st marker child
   st=$(mktemp -d "${TMPDIR:-/tmp}/fm-afk-signal.XXXXXX")
@@ -1385,6 +1458,7 @@ unit_stop_rejects_reused_pid
 unit_failed_start_rolls_back_state
 unit_concurrent_start_serialized
 unit_lock_initialization_grace
+unit_slow_launcher_identity_serializes_start_and_stop
 unit_signal_exits_with_lock_cleanup
 unit_herdr_partial_create_recovery
 unit_herdr_error_with_exact_ids_closes_exact
