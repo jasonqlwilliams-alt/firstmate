@@ -178,10 +178,12 @@ Ask the worker to reissue the question with an unreserved key so it can enter `O
 
 ## Captain inbox
 
-The watcher retries missing wakes for pending captain notes, including notes saved when capture could not confirm wake delivery.
+A capture receipt identifies the saved note even when the command reports that wake delivery could not be confirmed.
+The watcher retries missing wakes for pending captain notes.
 The main wake drain lists pending note IDs under `PENDING CAPTAIN NOTES` even when the wake queue is empty.
 Read the listed notes with the [inbox CLI](../bin/fm-inbox.sh), then follow the drain's acknowledgement instructions after handling each note.
 Acknowledging the wake row alone leaves the note pending.
+If inbox acknowledgement cannot acquire the wake queue lock, the note stays pending and acknowledgement can be retried.
 
 ## Treehouse return safety
 

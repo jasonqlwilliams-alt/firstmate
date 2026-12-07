@@ -29,16 +29,15 @@ Lifting the declaration restores the unchanged busy-pane wedge path, while a pan
 While the legacy daemon flag is active, the watcher hands a busy pane with an external wait already declared at the bound check to the daemon as a plain stale wake for wait triage.
 That handoff is keyed on the declaration itself (the status log's signature) rather than on the pane capture, so a harness footer that ticks on every poll wakes the daemon once per declaration instead of once per poll, and it clears the wedge timer, escalation count, and worktree-write deferral exactly as the normal-mode absorber does, so an undeclared busy phase's timer does not resume when the declaration lifts.
 The durable local queue (`state/.wake-queue`) keeps actionable wake records available across interrupted watcher or handling turns.
-Wake appenders publish generation-bound recovery evidence before writing their rows, with the captain inbox sweep as the sole exception.
+See [recovery episode acknowledgement](watcher-continuity.md#recovery-episode-acknowledgement) for the ordering of queue appends and recovery marker publication.
 
 The [captain inbox](scripts.md#captain-inbox) uses the wake queue lock to serialize wake publication with note acknowledgement.
 Capture and the watcher share the same eligibility check for an `inbox:<id>` check row, so a pending note with a structurally consumable row already queued is skipped.
-The sweep [writes the wake row before publishing the downtime recovery marker](watcher-continuity.md#recovery-episode-acknowledgement) under a single hold of the recovery marker lock.
-A failed append leaves the recovery marker untouched and the note pending for a later poll.
-If marker publication fails after a successful append, the watcher logs the failure and still delivers the inbox wake on that poll.
-The watcher records the time of a successful replacement wake and suppresses another for that note while the record is less than five minutes old.
-A missing or future-dated record leaves the note eligible for recovery.
-New inbox wake rows contain the note ID and keep the body in the inbox.
+The sweep defers work to a later poll if it cannot acquire the queue or recovery marker lock immediately.
+The watcher records when it queues a replacement wake and suppresses another for that note while the record is less than five minutes old.
+The sweep ignores missing and future-dated records.
+Writing and clearing that record are best-effort steps that can fail independently of wake publication and note acknowledgement.
+New inbox wake rows identify notes by ID, with the note text stored in the inbox.
 See the [inbox sweep regression tests](../tests/fm-inbox-sweep.test.sh).
 
 Agent endpoint liveness and queue-consumption liveness are separate: on each poll, the primary watcher reads the oldest valid actionable row from every endpoint-recorded local secondmate home's durable wake queue without locking, consuming, or rewriting that foreign queue.
