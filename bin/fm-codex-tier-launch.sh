@@ -12,16 +12,12 @@ script_dir=${BASH_SOURCE[0]%/*}
 . "$script_dir/fm-quota-axi-lib.sh"
 
 fm_codex_tier_config() {
-  perl -MTime::Piece -MFcntl=O_RDONLY,O_NONBLOCK,O_NOFOLLOW -e '
+  perl -MFcntl=O_RDONLY,O_NONBLOCK,O_NOFOLLOW -e '
     sysopen(my $file, $ARGV[0], O_RDONLY | O_NONBLOCK | O_NOFOLLOW) or exit 0;
     -f $file or exit 0;
     my $size = read($file, my $config, 256);
     defined $size && $size < 256 && eof($file) or exit 0;
-    if ($config =~ /\Afast\nuntil ([0-9]{4}-[0-9]{2}-[0-9]{2})(?:\ncredit-cap [0-9]+(?:\.[0-9]+)?)?\n?\z/) {
-      my $until = $1;
-      my $date = eval { Time::Piece->strptime($until, "%Y-%m-%d")->ymd };
-      print $config if defined $date && $date eq $until;
-    }
+    print $config if $config =~ /\Afast(?:\ncredit-cap [0-9]+(?:\.[0-9]+)?)?\n?\z/;
   ' -- "$1"
 }
 
@@ -162,18 +158,19 @@ codex_tier_quota_reason() {
   if [ -n "$remaining" ] || { [ -n "$cap" ] && [ -n "$used_credits" ]; }; then
     outcome=$(perl -MMath::BigFloat -MFcntl=O_RDONLY,O_NONBLOCK,O_NOFOLLOW -e '
       my ($login, $remaining, $cap, $used) = map { chomp; $_ } <STDIN>;
-      if (length($cap) && length($used) && Math::BigFloat->new($used)->bcmp($cap) >= 0) {
-        print "capped";
-        exit;
-      }
-      length($remaining) or exit 1;
       sysopen(my $baseline, $ARGV[0], O_RDONLY | O_NONBLOCK | O_NOFOLLOW) or exit 1;
       my (undef, undef, $mode, undef, $owner) = stat($baseline);
       defined $mode && -f _ && $owner == $> && !($mode & 0077) or exit 1;
       local $/;
       my $record = <$baseline> // "";
       $record =~ /\A\Q$login\E ([0-9]+(?:\.[0-9]+)?)\n?\z/ or exit 1;
-      my $drawn = Math::BigFloat->new($1)->bsub($remaining);
+      my $initial = $1;
+      if (length($cap) && length($used) && Math::BigFloat->new($used)->bcmp($cap) >= 0) {
+        print "capped";
+        exit;
+      }
+      length($remaining) or exit 1;
+      my $drawn = Math::BigFloat->new($initial)->bsub($remaining);
       print $drawn->is_neg ? "above" : length($cap) && $drawn->bcmp($cap) >= 0 ? "capped" : "ok";
     ' -- "$state/codex-credit-baseline" <<EOF
 $login
@@ -221,11 +218,15 @@ EOF
   if [ "$model" = default ] || [ -z "$model" ]; then
     model=$(jq -r '.model // empty' <<< "$profile") || return 1
   fi
-  if ! jq -e --arg model "model:$model" '
-    [.quotaSemantics.effectiveAvailability[] | select(.scope | startswith("model:"))] as $named |
-    [$named[] | select(.scope == $model)] as $matched |
-    (if ($matched | length) > 0 then $matched else $named end) |
-    all(.[]; .status == "known" and .effectivePercentRemaining > 0 and
+  if ! jq -e --arg model "$model" '
+    ($model | ascii_downcase) as $id |
+    ["gpt-5.3-codex-spark", "codex_bengalfox"] as $spark |
+    (if ($spark | index($id)) != null then $spark else [$id] end |
+      map("model:" + .)) as $scopes |
+    [.quotaSemantics.effectiveAvailability[] |
+      select((.scope | ascii_downcase) as $scope | $scopes | index($scope) != null)] as $matched |
+    ($id != "" and (($matched | length) > 0 or $id == "gpt-6.2-sol" or $id == "gpt-6.2-astra")) and
+    all($matched[]; .status == "known" and .effectivePercentRemaining > 0 and
       (.runway.status == "through_reset" or .runway.status == "projected_exhaustion"))
   ' <<< "$row" >/dev/null; then
     printf 'Codex model quota is exhausted or unresolved\n'
@@ -246,34 +247,28 @@ EOF
 }
 
 codex_expiry_reason() {
-  local until=$1 today
+  local today cutoff=2026-12-31
   if ! today=$(date +%Y-%m-%d) || ! [[ "$today" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
     printf 'local date is unknown\n'
-  elif [[ "$today" > "$until" ]]; then
-    printf 'the opt-in expired after %s\n' "$until"
+  elif [[ "$today" > "$cutoff" ]]; then
+    printf 'the opt-in expired after %s\n' "$cutoff"
   fi
 }
 
 codex_tier_reason() {
-  local file=$1 state=$2 model=$3 binary=$4 config until cap reason current_config
+  local file=$1 state=$2 model=$3 binary=$4 config cap reason current_config
   local stop_path="$2/codex-credit-rollout-stopped"
   if ! config=$(fm_codex_tier_config "$file") || [ -z "$config" ]; then
     printf 'config/codex-service-tier is malformed or unreadable\n'
     return
   fi
-  {
-    read -r
-    read -r _ until
-    read -r _ cap
-  } <<< "$config"
-  if [[ "$until" > 2026-12-31 ]]; then
-    until=2026-12-31
-  fi
+  cap=${config#*$'\n'credit-cap }
+  [ "$cap" != "$config" ] || cap=
   if [ "$(fm_config_source_present "$stop_path")" != 0 ]; then
     printf 'Codex credit rollout was stopped earlier or its status is unavailable\n'
     return
   fi
-  reason=$(codex_expiry_reason "$until")
+  reason=$(codex_expiry_reason)
   if [ -z "$reason" ]; then
     reason=$(codex_tier_quota_reason "$state" "$model" "$binary" "$cap" "$stop_path") || return 1
   fi
@@ -284,7 +279,7 @@ codex_tier_reason() {
   elif ! current_config=$(fm_codex_tier_config "$file") || [ "$current_config" != "$config" ]; then
     printf 'config/codex-service-tier changed or was removed during preflight\n'
   else
-    codex_expiry_reason "$until"
+    codex_expiry_reason
   fi
 }
 

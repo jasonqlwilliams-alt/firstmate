@@ -18,6 +18,20 @@
 # shellcheck source=bin/fm-gemini-lib.sh
 . "$(dirname -- "${BASH_SOURCE[0]}")/fm-gemini-lib.sh"
 
+fm_agent_process_is_codex_preflight() {
+  local pid=$1 argv0 script
+  [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+  if [ -r "/proc/$pid/cmdline" ]; then
+    { IFS= read -r -d '' argv0 && IFS= read -r -d '' script; } 2>/dev/null < "/proc/$pid/cmdline" || return 1
+  elif [[ "$OSTYPE" == darwin* ]]; then
+    { IFS= read -r -d '' argv0 && IFS= read -r -d '' script; } \
+      < <(python3 "${BASH_SOURCE[0]%/*}/fm-process-path.py" --argv-prefix "$pid") || return 1
+  else
+    return 1
+  fi
+  [[ "$argv0" == /bin/bash && "$script" == /* && "$script" == */bin/fm-codex-tier-launch.sh ]]
+}
+
 # fm_agent_process_classify_name: the single owner of the process-name
 # vocabulary shared by every liveness signal - `agent` for a verified harness,
 # `shell` for an idle login/interactive shell, `other` for anything else.

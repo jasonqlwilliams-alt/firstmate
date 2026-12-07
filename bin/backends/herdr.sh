@@ -2333,6 +2333,10 @@ fm_backend_herdr_pane_process_state_sample() {  # <session> <pane_id>
     argv0=$(printf '%s' "$info" | jq -r --argjson i "$i" '
       .result.process_info.foreground_processes[$i] as $p
       | (($p.argv // [])[0]) // $p.argv0 // empty' 2>/dev/null)
+    if [ "${argv0##*/}" = bash ] && fm_agent_process_is_codex_preflight "$pid"; then
+      printf 'pending'
+      return 0
+    fi
     args=$(printf '%s' "$info" | jq -r --argjson i "$i" '
       .result.process_info.foreground_processes[$i] as $p
       | $p.cmdline // (($p.argv // []) | join(" ")) // empty' 2>/dev/null)
@@ -2361,6 +2365,10 @@ fm_backend_herdr_pane_process_state_sample() {  # <session> <pane_id>
     args=$(LC_ALL=C "$ps_bin" -p "$pid" -o args= 2>/dev/null) || continue
     args=${args#"${args%%[![:space:]]*}"}
     argv0=${args%%[[:space:]]*}
+    if [ "${argv0##*/}" = bash ] && fm_agent_process_is_codex_preflight "$pid"; then
+      printf 'pending'
+      return 0
+    fi
     if [ "$(fm_agent_process_classify "$name" "$argv0" "$args" "$pid")" = agent ]; then
       printf 'agent'
       return 0
@@ -2461,6 +2469,7 @@ fm_backend_herdr_pane_agent_state() {  # <session> <pane_id>
   esac
   case "$(fm_backend_herdr_pane_process_state "$session" "$pane_id")" in
     agent|other) printf 'live' ;;
+    pending) printf 'pending' ;;
     shell) printf 'stale-agent' ;;
     *) printf 'unknown' ;;
   esac
@@ -2568,8 +2577,16 @@ fm_backend_herdr_agent_state() {  # <target> [<expected-home>]
   fm_backend_herdr_parse_target "$target" || { printf 'unreadable'; return 0; }
   case "$(fm_backend_herdr_pane_agent_state "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE")" in
     dead) state=missing ;;
-    no-agent|stale-agent) state=dead ;;
+    no-agent)
+      if [ "$(fm_backend_herdr_pane_process_state_sample "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE")" = pending ]; then
+        state=ambiguous
+      else
+        state=dead
+      fi
+      ;;
+    stale-agent) state=dead ;;
     live) state=alive ;;
+    pending) state=ambiguous ;;
     *)
       case "$(fm_backend_herdr_server_running_state "$FM_BACKEND_HERDR_SESSION")" in
         stopped) state=missing ;;

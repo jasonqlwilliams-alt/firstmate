@@ -370,7 +370,7 @@ SH
     {id:4,result:{account:{type:"chatgpt",email:$email},
       workspaceRouting:{chatgptAccountId:$id,backendOrigin:"https://chatgpt.com"}}}
   ' > "$fakebin/codex-login"
-  printf '%s\n' '{"id":2,"result":{"config":{"model_provider":"openai"}}}' > "$fakebin/codex-config.json"
+  printf '%s\n' '{"id":2,"result":{"config":{"model_provider":"openai","model":"gpt-6.2-sol"}}}' > "$fakebin/codex-config.json"
   printf '%s\n' '{"id":3,"result":{"requirements":null}}' > "$fakebin/codex-requirements.json"
   cat > "$fakebin/codex" <<'SH'
 #!/bin/sh

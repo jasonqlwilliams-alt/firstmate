@@ -108,6 +108,15 @@ def process_path(pid):
 
 
 def main(argv):
+    if len(argv) == 3 and argv[1] == "--argv-prefix":
+        try:
+            arguments, _ = process_snapshot(int(argv[2]))
+            if len(arguments) >= 2:
+                sys.stdout.buffer.write(b"\0".join(arguments[:2]) + b"\0")
+                return 0
+        except (OSError, ValueError):
+            pass
+        return 1
     if len(argv) == 3 and argv[1] == "--watcher-process":
         try:
             if sys.platform != "darwin":
@@ -135,7 +144,7 @@ def main(argv):
         sys.stdout.buffer.write(b"\0".join((home, root_override, state)) + b"\0")
         return 0
     if len(argv) not in (2, 3):
-        print("usage: fm-process-path.py <pid> [NAME] | --watcher-process <pid>", file=sys.stderr)
+        print("usage: fm-process-path.py <pid> [NAME] | --watcher-process <pid> | --argv-prefix <pid>", file=sys.stderr)
         return 2
     name = argv[2] if len(argv) == 3 else "PATH"
     try:
