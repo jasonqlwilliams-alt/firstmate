@@ -1809,6 +1809,49 @@ test_housekeeping_persistent_stale_escalates() {
   pass "persistent stale escalates after threshold and clears its marker"
 }
 
+test_afk_merge_wait_is_rechecked_without_escalation() (
+  local dir state win marker
+  dir=$(make_supercase afk-merge-wait)
+  state="$dir/state"; win=sess:fm-merge-wait
+  marker="$state/.subsuper-stale-merge-wait"
+  fm_write_meta "$state/merge-wait.meta" "window=$win" "backend=tmux" "kind=ship"
+  printf 'idle prompt $\n' > "$dir/pane.txt"
+  printf 'done: PR ready for review\n' > "$state/merge-wait.status"
+  seen_through "$state" merge-wait
+  cat > "$dir/fakebin/fm-crew-state.sh" <<'EOF'
+#!/usr/bin/env bash
+[ "$1" = merge-wait ] || exit 1
+cat "$FM_STATE_OVERRIDE/crew-state.out"
+EOF
+  chmod +x "$dir/fakebin/fm-crew-state.sh"
+  export PATH="$dir/fakebin:$PATH" FM_STATE_OVERRIDE="$state" FM_FAKE_TMUX_WINDOW="$win" \
+    FM_FAKE_TMUX_CAPTURE="$dir/pane.txt" FM_CREW_STATE_BIN="$dir/fakebin/fm-crew-state.sh" \
+    FM_STALE_ESCALATE_SECS=240 FM_ESCALATE_BATCH_SECS=999999
+  printf 'state: working · source: run-step · no CI checks reported: PR awaiting merge\n' > "$state/crew-state.out"
+  handle_wake "stale: $win" "$state"
+  assert_present "$marker" "the first merge wait did not schedule a recheck"
+  printf '%s\n' "$(( $(date +%s) - 500 ))" > "$marker"
+  housekeeping "$state"
+  [ ! -s "$state/.subsuper-escalations" ] || fail "away merge wait escalated as a wedge"
+  assert_present "$marker" "the continuing merge wait lost its recheck"
+
+  handle_wake "stale: $win (idle 500s, possible wedge, escalation 2)" "$state"
+  [ ! -s "$state/.subsuper-escalations" ] || fail "a queued wedge superseded the current merge wait"
+  printf 'working: validating again\n' >> "$state/merge-wait.status"
+  printf 'state: working · source: run-step · validating (running)\n' > "$state/crew-state.out"
+  printf '%s\n' "$(( $(date +%s) - 500 ))" > "$marker"
+  housekeeping "$state"
+  assert_contains "$(cat "$state/.subsuper-escalations")" "possible wedge" "the stale lane stopped escalating after the merge wait lifted"
+
+  : > "$state/.subsuper-escalations"
+  printf 'state: working · source: run-step · no CI checks reported: PR awaiting merge\n' > "$state/crew-state.out"
+  printf 'blocked: release owner must approve\n' >> "$state/merge-wait.status"
+  handle_wake "stale: $win (idle 500s, possible wedge, escalation 3)" "$state"
+  assert_contains "$(cat "$state/.subsuper-escalations")" "blocked: release owner must approve" "merge wait swallowed the actionable status"
+  assert_not_contains "$(cat "$state/.subsuper-escalations")" "possible wedge" "the actionable status carried an obsolete wedge label"
+  pass "away supervision rechecks a merge wait and restores wedge escalation when it lifts"
+)
+
 test_housekeeping_resumed_stale_cleared() {
   local dir state fakebin win pane key
   dir=$(make_supercase stale-resumed)
@@ -3409,6 +3452,7 @@ test_housekeeping_migrates_watcher_pause_marker
 test_housekeeping_migrates_watcher_unpaused_marker_to_clear
 test_housekeeping_seeds_pause_marker_from_status
 test_housekeeping_persistent_stale_escalates
+test_afk_merge_wait_is_rechecked_without_escalation || exit 1
 test_housekeeping_resumed_stale_cleared
 test_housekeeping_paused_resurfaces_and_resets
 test_housekeeping_captain_held_resurfaces_and_resets

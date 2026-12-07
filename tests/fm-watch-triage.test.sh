@@ -1885,7 +1885,7 @@ test_stale_terminal_status_overridden_by_active_run() {
     FM_STATE_OVERRIDE="$state" FM_CREW_STATE_BIN="$fakebin/fm-crew-state.sh" FM_STALE_ESCALATE_SECS=999 FM_POLL=1 FM_SIGNAL_GRACE=1 \
     FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 "$WATCH" > "$out" &
   pid=$!
-  if ! wait_poll_cycle "$state" "$pid"; then
+  if ! wait_numeric_file "$state/.stale-since-$key" 100; then
     reap "$pid"; fail "watcher exited for a stale terminal-looking status the run-step overrides (should absorb): $(cat "$out")"
   fi
   [ ! -s "$out" ] || fail "the overridden stale terminal status printed a wake reason during absorb"
@@ -1939,7 +1939,7 @@ test_nonterminal_stale_provably_working_absorbed_then_escalated() {
     FM_STATE_OVERRIDE="$state" FM_CREW_STATE_BIN="$fakebin/fm-crew-state.sh" FM_STALE_ESCALATE_SECS=999 FM_POLL=1 FM_SIGNAL_GRACE=1 \
     FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 "$WATCH" > "$out" &
   pid=$!
-  if ! wait_poll_cycle "$state" "$pid"; then
+  if ! wait_numeric_file "$state/.stale-since-$key" 100; then
     reap "$pid"; fail "watcher exited for a fresh provably-working non-terminal stale (should absorb): $(cat "$out")"
   fi
   [ ! -s "$out" ] || fail "fresh provably-working stale printed a wake reason during absorb"
@@ -4334,8 +4334,8 @@ run:
   findings: none
   steps[3]{step,status,findings,duration_ms}:
 $rows
-  active_steps[1]{step,status,active_for,round_active_for,last_activity,agent_pid,round}:
-    $step,running,18m12s,18m12s,"quiet 18m8s ago","",starting
+  active_steps[1]{step,active_for,round_active_for,last_activity,agent_pid,round}:
+    $step,18m12s,18m12s,"quiet 18m8s ago","",starting
 EOF
   printf 'monitoring CI for PR #1 (timeout: 168h0m0s)...\n\n%s\n' "$4" > "$dir/ci-log"
   cat > "$dir/fakebin/no-mistakes" <<EOF
@@ -4389,7 +4389,7 @@ assert_wedges_rising() {  # <dir> <what>
 
 test_declared_pause_over_a_no_ci_merge_monitor_is_not_a_wedge() {
   local dir log
-  for log in "$NO_CI_MONITOR_LOG" "$NO_CHECKS_YET_LOG"; do
+  for log in "$NO_CI_MONITOR_LOG" "$NO_CHECKS_YET_LOG" 'CI checks running, waiting for results...'; do
     dir=$(make_run_case "noci-paused-idle-${log%% *}" 'paused: waiting on the merge' ci "$log")
     run_case_rounds "$dir" grok 2 80
     assert_never_wedged "$dir" "an idle worker's declared pause ($log)"
@@ -4415,15 +4415,13 @@ test_undeclared_no_ci_merge_monitor_is_not_a_wedge() {
     dir=$(make_run_case "noci-undeclared-${last%%:*}" "$last" ci "$NO_CI_MONITOR_LOG")
     run_case_rounds "$dir" grok 2 80
     assert_never_wedged "$dir" "a no-CI merge monitor behind '$last'"
+    [ ! -s "$dir/watch.out" ] || fail "the first stale hash surfaced a merge wait: $(cat "$dir/watch.out")"
+    run_case_rounds "$dir" grok 1 300 2
+    grep -F 'monitoring a PR with no CI checks, deferral age' "$dir/watch.out" >/dev/null \
+      || fail "a no-CI merge monitor behind '$last' lost its bounded reminder: $(cat "$dir/watch.out")"
+    grep -F 'possible wedge' "$dir/watch.out" >/dev/null \
+      && fail "a rechecked no-CI merge monitor was called a wedge: $(cat "$dir/watch.out")"
   done
-
-  # Waiting is still bounded: the monitor is rechecked on the long cadence.
-  dir=$(make_run_case noci-undeclared-recheck 'working: validating' ci "$NO_CI_MONITOR_LOG")
-  run_case_rounds "$dir" grok 2 300 2
-  grep -F 'possible wedge' "$dir/watch.out" >/dev/null \
-    && fail "a rechecked no-CI merge monitor was called a wedge: $(cat "$dir/watch.out")"
-  grep -F 'rechecked on a long cadence not a wedge' "$dir/watch.out" >/dev/null \
-    || fail "a no-CI merge monitor was never rechecked: $(cat "$dir/watch.out")"
   pass "a run whose only active step is a no-CI merge monitor counts as waiting"
 }
 
@@ -5302,7 +5300,7 @@ test_write_deferral_resurfaces_on_the_bounded_cadence() {
   pid=$!
   wait_for_exit "$pid" 100 || fail "a long-running write deferral never re-surfaced on the bounded cadence"
   grep -F "stale: $window" "$out" >/dev/null || fail "the write-deferral recheck did not print a stale wake"
-  grep -F "writing its worktree" "$out" >/dev/null || fail "the write-deferral recheck was not labeled as such"
+  grep -F "writing its worktree, deferral age" "$out" >/dev/null || fail "the write-deferral recheck did not distinguish evidence from deferral age"
   grep -F "possible wedge" "$out" >/dev/null && fail "a write-deferral recheck was mislabeled a possible wedge"
   [ -e "$state/.writing-resurfaced-$key" ] || fail "the write-deferral re-surface throttle marker was not recorded"
   [ ! -e "$state/.wedge-escalations-$key" ] || fail "a write-deferral recheck advanced the wedge escalation counter"

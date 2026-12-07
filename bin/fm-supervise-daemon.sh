@@ -422,6 +422,10 @@ classify_stale() {  # <window> <state> <task> <span-record> <span-status>
     printf 'pause|paused (awaiting external), rechecked on a long cadence: %s' "$last"
     return
   fi
+  if FM_STATE_OVERRIDE="$state" crew_awaits_no_ci_merge "$task"; then
+    printf 'merge-wait|monitoring a PR with no CI checks: %s' "$win"
+    return
+  fi
   if [ -n "$last" ] && status_is_captain_relevant "$last"; then
     # Independent of free-text captain-relevant matching: a nonterminal progress
     # verb (working:) must never take the terminal stale path. Seen-status dedupe
@@ -1170,7 +1174,9 @@ housekeeping() {  # <state>
     case "$?" in
       0) rm -f "$marker" ;;
       2) rm -f "$marker" ;;
-      *) if escalate_add "$state" "stale persisted ${age}s (possible wedge): $win"; then
+      *) if FM_STATE_OVERRIDE="$state" crew_awaits_no_ci_merge "$task"; then
+           _now > "$marker"
+         elif escalate_add "$state" "stale persisted ${age}s (possible wedge): $win"; then
            stale_marker_remove "$task" "$state"
          fi ;;
     esac
@@ -1499,15 +1505,15 @@ handle_wake() {  # <reason> <state>
                 fi
                 case "$stale_detail" in
                   idle\ *s,\ possible\ wedge,\ escalation\ *)
-                    if [ -n "$task" ]; then
-                      if [ "$backend" = herdr ] || [ "$backend" = zellij ] \
+                    if [ -n "$task" ] && [ "${decision%%|*}" != merge-wait ] \
+                      && { [ "$backend" = herdr ] || [ "$backend" = zellij ] \
                         || { [ "${decision%%|*}" != pause ] \
-                          && ! status_is_paused_or_captain_held "$(last_status_line "$state/$task.status")"; }; then
-                        case "$decision" in
-                          escalate\|*) decision="escalate|${reason#stale: }; ${decision#*|}" ;;
-                          *) decision="escalate|${reason#stale: }" ;;
-                        esac
-                      fi
+                          && ! status_is_paused_or_captain_held "$(last_status_line "$state/$task.status")"; }; } \
+                      && { [ "$span_rc" -eq 1 ] || ! FM_STATE_OVERRIDE="$state" crew_awaits_no_ci_merge "$task"; }; then
+                      case "$decision" in
+                        escalate\|*) decision="escalate|${reason#stale: }; ${decision#*|}" ;;
+                        *) decision="escalate|${reason#stale: }" ;;
+                      esac
                     fi
                     ;;
                 esac
@@ -1547,6 +1553,11 @@ handle_wake() {  # <reason> <state>
       fi
       log "self-handle (paused): $reason -> $distilled"
       ;;
+    merge-wait)
+      pause_marker_remove "$task" "$state"
+      stale_marker_record "$task" "$state"
+      log "self-handle (merge-wait): $reason -> $distilled"
+      ;;
     *)
       # Transient (non-terminal) stale: record/refresh the wedge marker so
       # housekeeping can age it, and drop any pause marker (a crew that left its
@@ -1578,7 +1589,7 @@ handle_wake() {  # <reason> <state>
       log "self-handle: $reason -> $distilled"
       ;;
   esac
-  if [ "$action" = self ] && { [ "$kind" = signal ] || [ "$kind" = stale ]; }; then
+  if { [ "$action" = self ] || [ "$action" = merge-wait ]; } && { [ "$kind" = signal ] || [ "$kind" = stale ]; }; then
     mark_escalated_seen "$state" "$capture" || classification_failed=1
   fi
   rm -f "$capture"

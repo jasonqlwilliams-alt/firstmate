@@ -808,7 +808,7 @@ test_ci_monitoring_no_checks_terminal_surfaces_done() {
 
 # A repository that declares no CI logs a marker that also says "checks passed",
 # which no check ever did.
-test_ci_monitoring_declared_no_ci_surfaces_done() {
+test_ci_monitoring_declared_no_ci_stays_working() {
   reset_fakes
   local d; d=$(new_case ci-declared-none)
   make_repo_on_branch "$d/wt" fm/feat-cinone
@@ -817,15 +817,21 @@ test_ci_monitoring_declared_no_ci_surfaces_done() {
   FM_FAKE_AXI_STATUS="$(run_ci_monitoring fm/feat-cinone)"
   FM_FAKE_CI_LOGS="repository declares no CI (no_ci: true) - treating as all checks passed - still monitoring until merged or closed"
   local out; out=$(run_crew_state "$d" feat-cinone)
-  assert_contains "$out" "state: done" "declared no-CI ci-monitor run -> done"
+  assert_contains "$out" "state: working" "declared no-CI ci-monitor run is still active"
   assert_contains "$out" "no CI checks reported: PR awaiting merge" "declared no-CI ci-monitor names the merge wait"
   assert_not_contains "$out" "checks green" "a declaration of no CI does not prove a green PR"
-  pass "declared no-CI ci-monitor marker surfaces done"
+  printf 'done: PR ready, checks green\n' > "$d/state/feat-cinone.status"
+  out=$(run_crew_state "$d" feat-cinone)
+  assert_contains "$out" "state: working" "a ready status cannot make the declared no-CI run terminal"
+  FM_FAKE_AXI_STATUS+=$'\n  active_steps[2]{step,status,active_for}:\n    review,running,10s\n    ci,running,20s'
+  printf 'paused: waiting on the merge\n' > "$d/state/feat-cinone.status"
+  out=$(run_crew_state "$d" feat-cinone)
+  assert_contains "$out" "state: working" "parallel review is still substantive work"
+  assert_not_contains "$out" "PR awaiting merge" "parallel review is not only a merge wait"
+  pass "declared no-CI monitor stays active and reports the merge wait"
 }
 
-# No checks registered is not evidence the crew resumed from a declared wait, but
-# checks that did register are a run the crew is validating.
-test_ci_monitoring_no_checks_yet_keeps_a_declared_pause() {
+test_ci_monitoring_keeps_a_declared_pause_until_work_resumes() {
   reset_fakes
   local d out; d=$(new_case ci-nochecks-paused)
   make_repo_on_branch "$d/wt" fm/feat-cipaused
@@ -839,8 +845,15 @@ test_ci_monitoring_no_checks_yet_keeps_a_declared_pause() {
   assert_contains "$out" "waiting on the merge" "the pause keeps its declared reason"
   FM_FAKE_CI_LOGS="CI checks running, waiting for results..."
   out=$(run_crew_state "$d" feat-cipaused)
-  assert_contains "$out" "state: working" "running checks outrank a declared pause"
-  pass "a declared pause holds only while no CI checks have registered"
+  assert_contains "$out" "state: paused" "checks registering does not end a declared pause"
+  FM_FAKE_CI_LOGS="all CI checks passed - still monitoring until merged or closed"
+  out=$(run_crew_state "$d" feat-cipaused)
+  assert_contains "$out" "state: paused" "checks passing does not end a declared pause"
+  printf 'working: resumed validation\n' >> "$d/state/feat-cipaused.status"
+  FM_FAKE_CI_LOGS="CI checks running, waiting for results..."
+  out=$(run_crew_state "$d" feat-cipaused)
+  assert_contains "$out" "state: working" "a newer working declaration ends the pause"
+  pass "a declared pause survives background CI changes until the worker resumes"
 }
 
 test_ci_monitoring_green_then_rearm_stays_working() {
@@ -2544,8 +2557,8 @@ test_ci_ready_done_log_beats_monitoring_run
 test_ci_monitoring_checks_green_surfaces_done
 test_top_level_ci_checks_green_surfaces_done
 test_ci_monitoring_no_checks_terminal_surfaces_done
-test_ci_monitoring_declared_no_ci_surfaces_done
-test_ci_monitoring_no_checks_yet_keeps_a_declared_pause
+test_ci_monitoring_declared_no_ci_stays_working
+test_ci_monitoring_keeps_a_declared_pause_until_work_resumes
 test_ci_monitoring_green_then_rearm_stays_working
 test_ci_monitoring_no_checks_yet_stays_working
 test_ci_monitoring_still_waiting_stays_working
