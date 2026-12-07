@@ -780,6 +780,10 @@ test_codex_service_tier_fast_launches_primary_workers() {
     id="tier-fast-$kind"
     codex_tier_spawn "$id" 'fast\nuntil 2026-12-31\ncredit-cap 100.25\n'
     fm_test_fake_codex_tier "$FAKEBIN_DIR" 2026-12-31 fresh exhausted_now '{"remaining":899.76,"unlimited":false}'
+    jq '.providers[0].windows += [
+      {id:"spend_control",label:"Workspace credits",kind:"credits",remainingCredits:480,usedCredits:20,percentRemaining:96}
+    ]' "$FAKEBIN_DIR/quota-axi.json" > "$FAKEBIN_DIR/workspace-quota.json"
+    mv "$FAKEBIN_DIR/workspace-quota.json" "$FAKEBIN_DIR/quota-axi.json"
     (umask 077 && printf 'account-a a@example.test 1000\n' > "$HOME_DIR/state/codex-credit-baseline")
     cat > "$FAKEBIN_DIR/perl" <<SH
 #!/bin/sh
@@ -806,6 +810,55 @@ SH
   pass "primary workers use destination quota and keep credit evidence private"
 }
 
+test_codex_service_tier_respects_model_bounds() {
+  local selection id out
+  for selection in explicit configured unresolved usable; do
+    id="tier-model-$selection"
+    codex_tier_spawn "$id" 'fast\nuntil 2026-12-31\n'
+    fm_test_fake_codex_tier "$FAKEBIN_DIR" 2026-12-31 fresh through_reset null
+    jq --arg selection "$selection" '
+      .providers[0] |= (
+        .windows += [{id:"model:gpt-test:7d",kind:"model",label:"GPT Test week"} +
+          (if $selection == "configured" then {} else {percentRemaining:0} end)] |
+        .quotaSemantics.effectiveAvailability += [{scope:"model:gpt-test",boundedBy:["weekly","model:gpt-test:7d"]} +
+          (if $selection == "configured" then {status:"unknown",runway:{status:"unknown"}}
+           else {status:"known",effectivePercentRemaining:0,runway:{status:"exhausted_now"}} end)] |
+        .windows += [{id:"model:gpt-other:7d",kind:"model",label:"GPT Other week",percentRemaining:50}] |
+        .quotaSemantics.effectiveAvailability += [{scope:"model:gpt-other",status:"known",effectivePercentRemaining:40,
+          runway:{status:"through_reset"},boundedBy:["weekly","model:gpt-other:7d"]}])
+    ' "$FAKEBIN_DIR/quota-axi.json" > "$FAKEBIN_DIR/model-quota.json"
+    mv "$FAKEBIN_DIR/model-quota.json" "$FAKEBIN_DIR/quota-axi.json"
+    case "$selection" in
+      explicit)
+        printf '%s\n' '{"id":2,"result":{"config":{"model_provider":"openai","model":"gpt-other"}}}' > "$FAKEBIN_DIR/codex-config.json"
+        out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" --harness codex --model gpt-test)
+        ;;
+      configured)
+        printf '%s\n' '{"id":2,"result":{"config":{"model_provider":"openai","model":"gpt-test"}}}' > "$FAKEBIN_DIR/codex-config.json"
+        out=$(run_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" --scout --harness codex)
+        ;;
+      unresolved)
+        out=$(run_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" --scout --harness codex)
+        ;;
+      usable)
+        out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" --harness codex --model gpt-other)
+        ;;
+    esac
+    expect_code 0 "$?" "$selection model should spawn: $out"
+    out=$(run_codex_tier_pane "$WT_DIR") || fail "$selection model pane launch failed: $out"
+    if [ "$selection" = usable ]; then
+      assert_contains "$out" 'arg=service_tier="fast"' "the known selected model may launch with usable quota"
+    else
+      assert_contains "$out" 'arg=service_tier="default"' "$selection model may not bypass an unusable named quota"
+      assert_contains "$out" 'model quota is exhausted or unresolved' "the notification must identify the model bound"
+    fi
+    if [ "$selection" = explicit ]; then
+      assert_contains "$out" $'arg=--model\narg=gpt-test' "the explicit model must still reach Codex"
+    fi
+  done
+  pass "Codex Fast respects named quota for explicit, configured, and unresolved models"
+}
+
 test_codex_service_tier_secondmate_stays_standard() {
   local kind id out target pane
   for kind in secondmate ship; do
@@ -828,7 +881,7 @@ test_codex_service_tier_secondmate_stays_standard() {
     fi
     out=$(run_codex_tier_pane "$pane") || fail "$kind pane launch failed: $out"
     assert_contains "$out" 'arg=service_tier="default"' "secondmate rollout must override a Codex Fast default"
-    assert_contains "$out" $'arg=--disable\narg=fast_mode' "secondmate rollout must disable Fast"
+    assert_not_contains "$out" 'arg=--disable' "a Standard launch must preserve the session feature settings"
     assert_absent "$FAKEBIN_DIR/quota-axi.log" "secondmate Codex launches must bypass the Fast preflight"
   done
   pass "secondmates and their workers stay Standard without tier inheritance"
@@ -839,12 +892,12 @@ run_codex_tier_preflight() (
   local config="$HOME_DIR/config/codex-service-tier"
   OPENAI_API_KEY="${1:-}" CODEX_API_KEY='' CODEX_ACCESS_TOKEN='' OPENAI_BASE_URL='' \
     QUOTA_AXI_SNAPSHOT="${2:-}" CODEX_HOME="$CASE_DIR/pane-account" PATH="$FAKEBIN_DIR:$PATH" \
-    FM_TEST_CODEX_OPT_IN="$config" "$ROOT/bin/fm-codex-tier-launch.sh" "$config" "$HOME_DIR/state" codex 2>&1
+    FM_TEST_CODEX_OPT_IN="$config" "$ROOT/bin/fm-codex-tier-launch.sh" "$config" "$HOME_DIR/state" default codex 2>&1
 )
 
 test_codex_service_tier_falls_back_to_standard() {
   local scenario id out config expect today status runway credits source account email baseline snapshot api_key
-  for scenario in stale unknown rate-limited exhausted expired after-hard-stop midnight-policy midnight-config cap-reached no-cap spend-no-cap spend-no-balance invalid-balance top-up wrong-baseline public-baseline other-account other-user pi-source custom-provider endpoint api-key managed-provider managed-definition managed-endpoint managed-runtime managed-agent-identity missing-config capability snapshot rollback replacement malformed padded blank comment legacy-baseline; do
+  for scenario in stale unknown rate-limited exhausted workspace-empty workspace-unmeasured spend-cap expired after-hard-stop midnight-policy midnight-config cap-reached no-cap spend-no-cap spend-no-balance invalid-balance top-up wrong-baseline public-baseline other-account other-user pi-source custom-provider endpoint api-key managed-provider managed-definition managed-endpoint managed-runtime managed-agent-identity managed-fast-off missing-config capability snapshot rollback replacement malformed padded blank comment legacy-baseline; do
     id="tier-skip-$scenario"
     config='fast\nuntil 2026-12-31\ncredit-cap 100.25\n'
     today=2026-12-31 status=fresh runway=through_reset credits='{"remaining":900}'
@@ -854,6 +907,8 @@ test_codex_service_tier_falls_back_to_standard() {
       unknown) runway=unknown; expect='availability is unresolved' ;;
       rate-limited) status=rate_limited; expect='rate-limited' ;;
       exhausted) runway=exhausted_now; credits='{"remaining":0}'; baseline='account-a a@example.test 0'; expect='no verified credits' ;;
+      workspace-empty|workspace-unmeasured) runway=exhausted_now; expect='workspace credit allowance is exhausted or unresolved' ;;
+      spend-cap) expect='credit cap reached' ;;
       expired) config='fast\nuntil 2026-12-30\n'; expect='expired after 2026-12-30' ;;
       after-hard-stop) today=2027-01-01; config='fast\nuntil 2099-01-01\n'; expect='expired after 2026-12-31' ;;
       midnight-policy) config='fast\nuntil 2099-01-01\n'; credits=null; expect='expired after 2026-12-31' ;;
@@ -869,6 +924,7 @@ test_codex_service_tier_falls_back_to_standard() {
       other-account) account=account-b; expect='destination login' ;;
       other-user) email=b@example.test; expect='destination login' ;;
       pi-source) source=pi:openai-codex; expect='destination login' ;;
+      managed-fast-off) expect='managed policy disables Fast' ;;
       custom-provider|endpoint|api-key|managed-*|missing-config) expect='inference credential could not be verified' ;;
       rollback|replacement) expect='changed or was removed during preflight' ;;
       capability) expect='quota-axi 0.1.44 or later' ;;
@@ -886,10 +942,15 @@ test_codex_service_tier_falls_back_to_standard() {
     case "$scenario" in
       midnight-policy) printf '2027-01-01\n' > "$FAKEBIN_DIR/date-after-quota" ;;
       midnight-config) printf '2026-12-30\n' > "$FAKEBIN_DIR/date-after-quota" ;;
-      spend-no-cap|spend-no-balance)
-        jq '.providers[0].windows += [
-          {id:"spend_control",label:"Spend control",kind:"credits",limitCredits:500,usedCredits:0,remainingCredits:500,creditUnit:"credit"}
-        ]' "$FAKEBIN_DIR/quota-axi.json" > "$FAKEBIN_DIR/spend.json"
+      spend-no-cap|spend-no-balance|workspace-empty|workspace-unmeasured|spend-cap)
+        jq --arg scenario "$scenario" '
+          .providers[0].windows += [{id:"spend_control",label:"Spend control",kind:"credits",creditUnit:"credit"} +
+            (if $scenario == "workspace-empty" then
+              {usedCredits:40,remainingCredits:0,limitCredits:40,percentRemaining:0}
+            elif $scenario == "workspace-unmeasured" then {}
+            elif $scenario == "spend-cap" then {usedCredits:101,remainingCredits:399,limitCredits:500}
+            else {usedCredits:0,remainingCredits:500,limitCredits:500} end)]
+        ' "$FAKEBIN_DIR/quota-axi.json" > "$FAKEBIN_DIR/spend.json"
         mv "$FAKEBIN_DIR/spend.json" "$FAKEBIN_DIR/quota-axi.json"
         ;;
       custom-provider)
@@ -914,6 +975,9 @@ test_codex_service_tier_falls_back_to_standard() {
       managed-agent-identity)
         printf '%s\n' '{"id":3,"result":{"requirements":{"featureRequirements":{"use_agent_identity":true}}}}' > "$FAKEBIN_DIR/codex-requirements.json"
         ;;
+      managed-fast-off)
+        printf '%s\n' '{"id":3,"result":{"requirements":{"featureRequirements":{"fast_mode":false}}}}' > "$FAKEBIN_DIR/codex-requirements.json"
+        ;;
       public-baseline) chmod 0644 "$HOME_DIR/state/codex-credit-baseline" ;;
       rollback) : > "$FAKEBIN_DIR/remove-opt-in" ;;
       replacement) printf 'fast\nuntil 2026-12-31\ncredit-cap 50\n' > "$FAKEBIN_DIR/replace-opt-in" ;;
@@ -922,7 +986,7 @@ test_codex_service_tier_falls_back_to_standard() {
       snapshot) snapshot="$CASE_DIR/snapshot.json" ;;
     esac
     out=$(run_codex_tier_preflight "$api_key" "$snapshot") || fail "$scenario preflight failed to launch Codex: $out"
-    assert_contains "$out" $'arg=--disable\narg=fast_mode' "$scenario must disable configured Fast"
+    assert_not_contains "$out" 'arg=--disable' "$scenario must preserve the session feature settings"
     assert_contains "$out" 'arg=service_tier="default"' "$scenario must explicitly select Standard"
     assert_contains "$out" "notice: codex fast mode skipped (" "$scenario must print a fallback notice"
     assert_contains "$out" "$expect" "$scenario notice must say why"
@@ -1866,6 +1930,7 @@ test_claude_permission_mode_invalid_refuses_before_endpoint_or_metadata
 test_non_claude_harness_ignores_claude_permission_mode
 test_codex_service_tier_absent_preserves_launch_defaults
 test_codex_service_tier_fast_launches_primary_workers
+test_codex_service_tier_respects_model_bounds
 test_codex_service_tier_secondmate_stays_standard
 test_codex_service_tier_falls_back_to_standard
 test_claude_launch_ignores_codex_service_tier

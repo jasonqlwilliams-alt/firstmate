@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Apply the Codex preflight in the destination shell, then exec the launch.
-# Usage: bash fm-codex-tier-launch.sh <opt-in-file> <state-dir> <codex-bin> [args...]
+# Usage: bash fm-codex-tier-launch.sh <opt-in-file> <state-dir> <model> <codex-bin> [args...]
 # The config/codex-service-tier section in docs/configuration.md owns the policy.
 
 script_dir=${BASH_SOURCE[0]%/*}
@@ -25,7 +25,7 @@ fm_codex_tier_config() {
   ' -- "$1"
 }
 
-codex_login() {
+codex_launch_profile() {
   fm_run_timed 5 perl -MCwd=getcwd -MIPC::Open2 -MJSON::PP -MIO::Handle -e '
     for my $key (qw(OPENAI_API_KEY CODEX_API_KEY CODEX_ACCESS_TOKEN OPENAI_BASE_URL)) {
       exit 1 if ($ENV{$key} // "") ne "";
@@ -57,7 +57,7 @@ codex_login() {
         qw(base_url env_key experimental_bearer_token auth gateway_oauth http_headers env_http_headers);
     }
 
-    my $login = eval {
+    my $profile = eval {
       call(1, "initialize", {
         clientInfo => {name => "firstmate", version => "1"},
         capabilities => {experimentalApi => JSON::PP::true},
@@ -76,31 +76,37 @@ codex_login() {
         chatgpt_base_url => $requirements->{chatgptBaseUrl},
         features => $requirements->{featureRequirements},
       }) or die "Unverified inference configuration";
-      my $account = call(4, "account/read", {refreshToken => JSON::PP::false});
-      ($account->{workspaceRouting}{backendOrigin} // "") eq "https://chatgpt.com"
-        or die "Unverified inference endpoint";
-      my $workspace = $account->{workspaceRouting}{chatgptAccountId};
-      my $email = $account->{account}{email};
-      $account->{account}{type} eq "chatgpt" && defined $workspace && defined $email
-        ? "$workspace $email" : undef;
+      my $fast_pin = $requirements->{featureRequirements}{fast_mode};
+      if (defined $fast_pin && !$fast_pin) {
+        {fastDisabled => JSON::PP::true};
+      } else {
+        my $account = call(4, "account/read", {refreshToken => JSON::PP::false});
+        ($account->{workspaceRouting}{backendOrigin} // "") eq "https://chatgpt.com"
+          or die "Unverified inference endpoint";
+        my $workspace = $account->{workspaceRouting}{chatgptAccountId};
+        my $email = $account->{account}{email};
+        $account->{account}{type} eq "chatgpt" && defined $workspace && defined $email
+          or die "Unverified ChatGPT account";
+        {login => "$workspace $email", model => $config->{config}{model}};
+      }
     };
     kill "TERM", $pid;
     waitpid $pid, 0;
-    defined $login or exit 1;
-    print "$login\n";
+    defined $profile or exit 1;
+    print encode_json($profile), "\n";
   ' "$1"
 }
 
 codex_tier_quota_reason() {
-  local state=$1 binary=$2 cap=$3 stop_path=$4
-  local codex_home raw row login destination_login remaining spend_window runway outcome=invalid
+  local state=$1 model=$2 binary=$3 cap=$4 stop_path=$5
+  local codex_home raw row login profile remaining workspace_limits used_credits runway outcome=invalid
   codex_home=${CODEX_HOME:-${HOME:+$HOME/.codex}}
   if [[ "$codex_home" != /* ]]; then
     printf 'Codex quota unknown: destination Codex home is unresolved\n'
     return
   fi
   if ! raw=$(CODEX_HOME="$codex_home" fm_run_timed 20 \
-      quota-axi --provider codex --profile-only --full --json --no-credential-refresh </dev/null); then
+      quota-axi --provider codex --profile-only --full --json </dev/null); then
     printf 'Codex quota unknown: native quota-axi probe failed or timed out (Fast requires quota-axi 0.1.44 or later with --profile-only)\n'
     return
   fi
@@ -126,11 +132,15 @@ codex_tier_quota_reason() {
     printf 'Codex quota unknown: native reading could not be matched to the destination login\n'
     return
   fi
-  if ! destination_login=$(codex_login "$binary"); then
+  if ! profile=$(codex_launch_profile "$binary"); then
     printf 'Codex quota unknown: inference credential could not be verified for the destination login\n'
     return
   fi
-  if [ "$destination_login" != "$login" ]; then
+  if jq -e '.fastDisabled == true' <<< "$profile" >/dev/null; then
+    printf 'Codex managed policy disables Fast\n'
+    return
+  fi
+  if [ "$(jq -r '.login // empty' <<< "$profile")" != "$login" ]; then
     printf 'Codex quota unknown: native reading could not be matched to the destination login\n'
     return
   fi
@@ -142,16 +152,21 @@ codex_tier_quota_reason() {
     printf 'Codex credit balance unknown, so the cap cannot be checked\n'
     return
   fi
-  if ! spend_window=$(jq -r '
-    .windows | arrays |
-    any(.[]; .id == "spend_control" and (.usedCredits != null or .remainingCredits != null))
-  ' <<< "$row") || [ -z "$spend_window" ]; then
+  if ! workspace_limits=$(jq -ce '
+    .windows | arrays | [.[] | select(.id | test("^spend_control(_[0-9]+)?$"))]
+  ' <<< "$row"); then
     printf 'Codex credit spend is unknown, so the cap cannot be checked\n'
     return
   fi
-  if [ -n "$remaining" ]; then
+  used_credits=$(jq -r '[.[].usedCredits | numbers | select(isfinite and . >= 0)] | max // ""' <<< "$workspace_limits") || return 1
+  if [ -n "$remaining" ] || { [ -n "$cap" ] && [ -n "$used_credits" ]; }; then
     outcome=$(perl -MMath::BigFloat -MFcntl=O_RDONLY,O_NONBLOCK,O_NOFOLLOW -e '
-      my ($login, $remaining, $cap) = map { chomp; $_ } <STDIN>;
+      my ($login, $remaining, $cap, $used) = map { chomp; $_ } <STDIN>;
+      if (length($cap) && length($used) && Math::BigFloat->new($used)->bcmp($cap) >= 0) {
+        print "capped";
+        exit;
+      }
+      length($remaining) or exit 1;
       sysopen(my $baseline, $ARGV[0], O_RDONLY | O_NONBLOCK | O_NOFOLLOW) or exit 1;
       my (undef, undef, $mode, undef, $owner) = stat($baseline);
       defined $mode && -f _ && $owner == $> && !($mode & 0077) or exit 1;
@@ -164,6 +179,7 @@ codex_tier_quota_reason() {
 $login
 $remaining
 $cap
+$used_credits
 EOF
 ) || outcome=invalid
     case "$outcome" in
@@ -188,21 +204,44 @@ EOF
       printf 'Codex credit baseline missing, invalid, or not private for the destination login\n'
       return
     fi
-  elif [ -n "$remaining" ] || [ "$spend_window" = true ]; then
+  elif [ -n "$remaining" ] ||
+    jq -e 'any(.[]; .usedCredits != null or .remainingCredits != null)' <<< "$workspace_limits" >/dev/null; then
     printf 'Codex credit spend reported without a configured credit cap\n'
     return
   fi
   runway=$(jq -er '
     [.quotaSemantics.effectiveAvailability[] | select(.scope == "all_models")] |
     select(length == 1) | .[0] | select(.status == "known") |
-    .runway.status | select(. != "unknown")
+    select(.runway.status != "unknown") |
+    if .effectivePercentRemaining == 0 then "exhausted_now" else .runway.status end
   ' <<< "$row") || {
     printf 'Codex quota unknown: account-wide availability is unresolved\n'
     return
   }
-  if [ "$runway" = exhausted_now ] &&
-     ! jq -e '.credits.remaining | numbers | . > 0' <<< "$row" >/dev/null; then
-    printf 'Codex plan allowance is exhausted with no verified credits to continue\n'
+  if [ "$model" = default ] || [ -z "$model" ]; then
+    model=$(jq -r '.model // empty' <<< "$profile") || return 1
+  fi
+  if ! jq -e --arg model "model:$model" '
+    [.quotaSemantics.effectiveAvailability[] | select(.scope | startswith("model:"))] as $named |
+    [$named[] | select(.scope == $model)] as $matched |
+    (if ($matched | length) > 0 then $matched else $named end) |
+    all(.[]; .status == "known" and .effectivePercentRemaining > 0 and
+      (.runway.status == "through_reset" or .runway.status == "projected_exhaustion"))
+  ' <<< "$row" >/dev/null; then
+    printf 'Codex model quota is exhausted or unresolved\n'
+    return
+  fi
+  if [ "$runway" = exhausted_now ]; then
+    if ! jq -e '.credits.remaining | numbers | . > 0' <<< "$row" >/dev/null; then
+      printf 'Codex plan allowance is exhausted with no verified credits to continue\n'
+    elif ! jq -e '
+      def positive: type == "number" and isfinite and . > 0;
+      all(.[]; (.remainingCredits != null or .percentRemaining != null) and
+        (.remainingCredits == null or (.remainingCredits | positive)) and
+        (.percentRemaining == null or (.percentRemaining | positive)))
+    ' <<< "$workspace_limits" >/dev/null; then
+      printf 'Codex workspace credit allowance is exhausted or unresolved\n'
+    fi
   fi
 }
 
@@ -216,7 +255,7 @@ codex_expiry_reason() {
 }
 
 codex_tier_reason() {
-  local file=$1 state=$2 binary=$3 config until cap reason current_config
+  local file=$1 state=$2 model=$3 binary=$4 config until cap reason current_config
   local stop_path="$2/codex-credit-rollout-stopped"
   if ! config=$(fm_codex_tier_config "$file") || [ -z "$config" ]; then
     printf 'config/codex-service-tier is malformed or unreadable\n'
@@ -236,7 +275,7 @@ codex_tier_reason() {
   fi
   reason=$(codex_expiry_reason "$until")
   if [ -z "$reason" ]; then
-    reason=$(codex_tier_quota_reason "$state" "$binary" "$cap" "$stop_path") || return 1
+    reason=$(codex_tier_quota_reason "$state" "$model" "$binary" "$cap" "$stop_path") || return 1
   fi
   if [ -n "$reason" ]; then
     printf '%s\n' "$reason"
@@ -249,11 +288,11 @@ codex_tier_reason() {
   fi
 }
 
-file=$1 state=$2 binary=$3
-shift 3
-reason=$(codex_tier_reason "$file" "$state" "$binary" 2>/dev/null) || reason='Codex preflight failed'
+file=$1 state=$2 model=$3 binary=$4
+shift 4
+reason=$(codex_tier_reason "$file" "$state" "$model" "$binary" 2>/dev/null) || reason='Codex preflight failed'
 if [ -n "$reason" ]; then
   printf 'notice: codex fast mode skipped (%s); launching in standard mode\n' "$reason" >&2
-  exec "$binary" --disable fast_mode -c 'service_tier="default"' "$@"
+  exec "$binary" -c 'service_tier="default"' "$@"
 fi
 exec "$binary" --enable fast_mode -c 'service_tier="fast"' "$@"

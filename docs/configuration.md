@@ -773,8 +773,10 @@ Use one space after each field name and omit comments and blank lines.
 At launch, the local date must be on or before both the configured date and December 31, 2026.
 The destination pane runs a bounded, file-profile-only quota-axi probe and matches its ChatGPT workspace ID and sign-in email against the destination Codex executable's native account response.
 Fast requires quota-axi 0.1.44 or later with `--profile-only` and Codex with effective configuration and workspace account information available through its app server.
-A custom inference provider, alternate endpoint, credential override, or unresolved inference configuration selects Standard.
-An unavailable or mismatched reading, a rate limit, or exhausted plan allowance without verified remaining credits selects Standard.
+A custom inference provider, alternate endpoint, credential override, managed Fast-off policy, or unresolved inference configuration selects Standard.
+An unavailable or mismatched reading, a rate limit, or exhausted or unknown applicable model quota selects Standard.
+If the launch cannot match a reported model quota to the selected model, it requires the reported model quotas to be usable.
+When plan allowance is exhausted, Fast requires verified remaining credits and capacity under any reported workspace credit limit.
 Malformed, unreadable, and expired opt-ins also select Standard.
 Both tiers are set on the Codex command line for that launch, leaving the user's Codex configuration file alone.
 
@@ -785,9 +787,11 @@ For example, a baseline of 1,000 credits and a cap of 500 credits stop Fast once
 Choose the cap in credits using the account's purchase details.
 A missing, mismatched, or non-private baseline, a missing required balance or cap, or an unlimited balance selects Standard.
 A verified balance above the baseline or a reached cap stops Fast for the rest of the rollout, even if the balance later changes.
+Reported workspace credits used can also trigger the stop when they reach the configured cap.
+The baseline cap is approximate because reloads that leave the balance at or below the baseline can hide spending up to the reloaded amount.
 Keep the original baseline and the resulting `state/codex-credit-rollout-stopped` marker for the duration of the rollout.
 Date-only tracking applies when the report provides neither a credit balance nor a spend-control measurement and the opt-in has no cap.
-If a spend-control measurement is present without a usable balance, the launch selects Standard because it cannot check the configured cap.
+A spend-control measurement without a usable balance still selects Standard, even when the reported credits used are below the configured cap.
 
 The guard runs before Codex starts and emits the fallback reason in the worker pane.
 A running worker keeps its selected tier until the next launch, including if it encounters a rate limit after startup.

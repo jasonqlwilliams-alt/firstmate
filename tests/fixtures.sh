@@ -338,7 +338,10 @@ SH
 #!/bin/sh
 dir=${0%/*}
 printf '%s\n' "$CODEX_HOME" "$*" >> "$dir/quota-axi.log"
-[ "$*" = '--provider codex --profile-only --full --json --no-credential-refresh' ] || exit 1
+case " $* " in
+  *" --profile-only "*) ;;
+  *) exit 1 ;;
+esac
 if [ -f "$dir/quota-axi-unsupported" ]; then
   printf '%s\n' 'unknown argument: --profile-only' >&2
   exit 2

@@ -5038,12 +5038,12 @@ if [ "$HARNESS" = codex ] && [ "$RAW_LAUNCH" -eq 0 ]; then
   codex_tier_launch=
   codex_tier_flags=
   if [ "$KIND" = secondmate ] || [ -e "$FM_HOME/$SUB_HOME_MARKER" ] || [ -L "$FM_HOME/$SUB_HOME_MARKER" ]; then
-    codex_tier_flags='--disable fast_mode -c '\''service_tier="default"'\'' '
+    codex_tier_flags='-c '\''service_tier="default"'\'' '
   else
     codex_tier_file="$CONFIG/codex-service-tier"
     [[ "$codex_tier_file" = /* ]] || codex_tier_file="$PWD/$codex_tier_file"
     if [ "$(fm_config_source_present "$codex_tier_file" 2>/dev/null)" != 0 ]; then
-      codex_tier_launch="/bin/bash $(shell_quote "$SCRIPT_DIR/fm-codex-tier-launch.sh") $(shell_quote "$codex_tier_file") $(shell_quote "$STATE_REAL") "
+      codex_tier_launch="/bin/bash $(shell_quote "$SCRIPT_DIR/fm-codex-tier-launch.sh") $(shell_quote "$codex_tier_file") $(shell_quote "$STATE_REAL") $(shell_quote "$MODEL") "
     fi
   fi
   LAUNCH=${LAUNCH//__CODEXTIERLAUNCH__/"$codex_tier_launch"}
