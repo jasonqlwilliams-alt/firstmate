@@ -387,6 +387,7 @@ if [ "${1:-}" = app-server ]; then
       initialize) printf '%s\n' '{"id":1,"result":{}}' ;;
       config/read)
         [ "$(printf '%s\n' "$req" | jq -r .params.cwd)" = "$(pwd -P)" ] || exit 1
+        pwd -P > "${0%/*}/codex-profile-project"
         cat "${0%/*}/codex-config.json"
         ;;
       configRequirements/read)

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Print the reason to use Standard, or print nothing to allow Fast.
+# Print the checked Fast opt-in or the reason to use Standard.
 # Usage: fm-codex-tier-launch.sh <opt-in-file> <state-dir> <model> <codex-bin>
 # The config/codex-service-tier section in docs/configuration.md owns the policy.
 
@@ -248,8 +248,19 @@ codex_expiry_reason() {
   fi
 }
 
+codex_tier_recheck() {
+  local file=$1 state=$2 config=$3 current_config
+  if ! current_config=$(fm_codex_tier_config "$file") || [ "$current_config" != "$config" ]; then
+    printf 'config/codex-service-tier changed or was removed during preflight\n'
+  elif [ "$(fm_config_source_present "$state/codex-credit-rollout-stopped")" != 0 ]; then
+    printf 'Codex credit rollout was stopped earlier or its status is unavailable\n'
+  else
+    codex_expiry_reason
+  fi
+}
+
 codex_tier_reason() {
-  local file=$1 state=$2 model=$3 binary=$4 config cap reason current_config
+  local file=$1 state=$2 model=$3 binary=$4 config cap reason recheck
   local stop_path="$2/codex-credit-rollout-stopped"
   if ! config=$(fm_codex_tier_config "$file") || [ -z "$config" ]; then
     printf 'config/codex-service-tier is malformed or unreadable\n'
@@ -271,8 +282,9 @@ codex_tier_reason() {
     return
   fi
   reason=$(codex_tier_quota_reason "$state" "$model" "$binary" "$cap") || return 1
-  if ! current_config=$(fm_codex_tier_config "$file") || [ "$current_config" != "$config" ]; then
-    printf 'config/codex-service-tier changed or was removed during preflight\n'
+  recheck=$(codex_tier_recheck "$file" "$state" "$config") || return 1
+  if [ -n "$recheck" ]; then
+    printf '%s\n' "$recheck"
     return
   fi
   case "$reason" in
@@ -285,15 +297,13 @@ codex_tier_reason() {
         printf 'Codex credit cap reached\n'
       fi
       ;;
-    '')
-      if [ "$(fm_config_source_present "$stop_path")" != 0 ]; then
-        printf 'Codex credit rollout was stopped earlier or its status is unavailable\n'
-      else
-        codex_expiry_reason
-      fi
-      ;;
+    '') printf '%s\n' "$config" ;;
     *) printf '%s\n' "$reason" ;;
   esac
 }
 
-codex_tier_reason "$@" 2>/dev/null
+if [ "$1" = --recheck ]; then
+  codex_tier_recheck "${@:2}" 2>/dev/null
+else
+  codex_tier_reason "$@" 2>/dev/null
+fi

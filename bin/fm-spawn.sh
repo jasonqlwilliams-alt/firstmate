@@ -3355,6 +3355,38 @@ if [ -e "$STATE/$ID.backlog-close" ] || [ -L "$STATE/$ID.backlog-close" ]; then
   exit 1
 fi
 
+if [ "$HARNESS" = codex ] && [ "$RAW_LAUNCH" -eq 0 ]; then
+  codex_tier_result=
+  codex_tier_file="$CONFIG/codex-service-tier"
+  codex_tier_secondmate=0
+  codex_tier_home=${HOME:+$HOME/.codex}
+  if [ "$KIND" = secondmate ]; then
+    codex_tier_secondmate=1
+    codex_tier_file="$PROJ_ABS/config/codex-service-tier"
+  elif [ -e "$FM_HOME/$SUB_HOME_MARKER" ] || [ -L "$FM_HOME/$SUB_HOME_MARKER" ]; then
+    codex_tier_secondmate=1
+    codex_tier_file="$FM_HOME/config/codex-service-tier"
+  fi
+  [[ "$codex_tier_file" = /* ]] || codex_tier_file="$PWD/$codex_tier_file"
+  if [ "$(fm_config_source_present "$codex_tier_file" 2>/dev/null)" != 0 ]; then
+    if [ "$codex_tier_secondmate" = 1 ]; then
+      codex_tier_result='the rollout is primary-home only'
+    elif [[ $'\n'"$LAUNCH_ENV_NAMES"$'\n' == *$'\nCODEX_HOME\n'* ]]; then
+      codex_tier_result='CODEX_HOME is retained by the launch environment allowlist'
+    elif [ "${CODEX_HOME-$codex_tier_home}" != "$codex_tier_home" ]; then
+      codex_tier_result='Fast requires the default Codex home'
+    elif codex_tier_bin=$(resolve_spawn_executable codex); then
+      codex_tier_result=$(
+        cd -- "$PROJ_ABS" || exit 1
+        CODEX_HOME="$codex_tier_home" "$SCRIPT_DIR/fm-codex-tier-launch.sh" \
+          "$codex_tier_file" "$STATE" "$MODEL" "$codex_tier_bin"
+      ) || codex_tier_result='Codex preflight failed'
+    else
+      codex_tier_result='Codex preflight failed'
+    fi
+  fi
+fi
+
 W="fm-$ID"
 if [ "$RELAUNCH" -eq 1 ]; then
   # A secondmate's home already resolved WT above through the same validation a
@@ -5038,48 +5070,30 @@ LAUNCH=${LAUNCH//__PIPOSTURE__/$PI_POSTURE_FLAGS}
 LAUNCH=${LAUNCH//__CLAUDEPERMFLAG__/$CLAUDE_PERM_FLAG}
 spawn_apply_codex_tier() {
   [ "$HARNESS" = codex ] && [ "$RAW_LAUNCH" -eq 0 ] || return 0
-  local codex_bin=codex codex_command=codex codex_tier_flags=
-  local codex_tier_file="$CONFIG/codex-service-tier" codex_tier_secondmate=0
-  local codex_tier_reason codex_tier_home=${HOME:+$HOME/.codex}
+  local codex_command=codex codex_tier_flags= codex_tier_reason=$codex_tier_result
   if [ "$RELAUNCH" -eq 1 ]; then
-    codex_bin=$TARGET_BIN
-    codex_command=$(shell_quote "$codex_bin")
+    codex_command=$(shell_quote "$TARGET_BIN")
   fi
-  if [ "$KIND" = secondmate ]; then
-    codex_tier_secondmate=1
-    codex_tier_file="$PROJ_ABS/config/codex-service-tier"
-  elif [ -e "$FM_HOME/$SUB_HOME_MARKER" ] || [ -L "$FM_HOME/$SUB_HOME_MARKER" ]; then
-    codex_tier_secondmate=1
-    codex_tier_file="$FM_HOME/config/codex-service-tier"
-  fi
-  [[ "$codex_tier_file" = /* ]] || codex_tier_file="$PWD/$codex_tier_file"
-  if [ "$(fm_config_source_present "$codex_tier_file" 2>/dev/null)" != 0 ]; then
-    if [ "$codex_tier_secondmate" = 1 ]; then
-      codex_tier_reason='the rollout is primary-home only'
-    elif [ "${CODEX_HOME-$codex_tier_home}" != "$codex_tier_home" ]; then
-      codex_tier_reason='Fast requires the default Codex home'
-    elif [ "$HERDR_PRESENTATION_ORDER_LOCK_HELD" = 1 ]; then
-      codex_tier_reason='Fast preflight is unavailable during Herdr presentation'
-    else
-      if [ "$RELAUNCH" -eq 0 ]; then
-        codex_bin=$(resolve_spawn_executable codex) || codex_bin=
+  case "$codex_tier_result" in
+    fast|fast$'\n'credit-cap\ *)
+      if [ "$RELAUNCH" -eq 1 ] && [ "$TARGET_BIN" != "$codex_tier_bin" ]; then
+        codex_tier_reason='the replacement Codex executable differs from the checked executable'
+      else
+        codex_tier_reason=$("$SCRIPT_DIR/fm-codex-tier-launch.sh" --recheck \
+          "$codex_tier_file" "$STATE_REAL" "$codex_tier_result") || codex_tier_reason='Codex preflight recheck failed'
       fi
-      codex_tier_reason=$(
-        [ -n "$codex_bin" ] && cd -- "$WT" || exit 1
-        CODEX_HOME="$codex_tier_home" "$SCRIPT_DIR/fm-codex-tier-launch.sh" \
-          "$codex_tier_file" "$STATE_REAL" "$MODEL" "$codex_bin"
-      ) || codex_tier_reason='Codex preflight failed'
-    fi
-    if [ -n "$codex_tier_reason" ]; then
-      codex_tier_flags='-c '\''service_tier="default"'\'' '
-      printf 'notice: codex fast mode skipped (%s); launching in standard mode\n' "$codex_tier_reason" >&2
-    else
-      codex_command="/usr/bin/env -u OPENAI_API_KEY -u CODEX_API_KEY -u CODEX_ACCESS_TOKEN -u OPENAI_BASE_URL"
-      codex_command+=" -u OPENAI_FEDERATION_RULE_ID -u OPENAI_IDENTITY_TOKEN_FILE -u OPENAI_IDENTITY_TOKEN_SOURCE"
-      codex_command+=" -u OPENAI_SPIFFE_AUDIENCE -u OPENAI_SPIFFE_ID -u SPIFFE_ENDPOINT_SOCKET -u OPENAI_WORKLOAD_IDENTITY_CONTEXT"
-      codex_command+=" CODEX_HOME=$(shell_quote "$codex_tier_home") $(shell_quote "$codex_bin")"
-      codex_tier_flags='--enable fast_mode -c '\''service_tier="fast"'\'' '
-    fi
+      if [ -z "$codex_tier_reason" ]; then
+        codex_command="/usr/bin/env -u OPENAI_API_KEY -u CODEX_API_KEY -u CODEX_ACCESS_TOKEN -u OPENAI_BASE_URL"
+        codex_command+=" -u OPENAI_FEDERATION_RULE_ID -u OPENAI_IDENTITY_TOKEN_FILE -u OPENAI_IDENTITY_TOKEN_SOURCE"
+        codex_command+=" -u OPENAI_SPIFFE_AUDIENCE -u OPENAI_SPIFFE_ID -u SPIFFE_ENDPOINT_SOCKET -u OPENAI_WORKLOAD_IDENTITY_CONTEXT"
+        codex_command+=" CODEX_HOME=$(shell_quote "$codex_tier_home") $(shell_quote "$codex_tier_bin")"
+        codex_tier_flags='--enable fast_mode -c '\''service_tier="fast"'\'' -c '\''model_provider="openai"'\'' '
+      fi
+      ;;
+  esac
+  if [ -n "$codex_tier_reason" ]; then
+    codex_tier_flags='-c '\''service_tier="default"'\'' '
+    printf 'notice: codex fast mode skipped (%s); launching in standard mode\n' "$codex_tier_reason" >&2
   fi
   LAUNCH=${LAUNCH//__CODEXCOMMAND__/"$codex_command"}
   LAUNCH=${LAUNCH//__CODEXTIERFLAGS__/"$codex_tier_flags"}

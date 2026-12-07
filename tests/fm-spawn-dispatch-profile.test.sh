@@ -807,9 +807,11 @@ SH
     expect_code 0 "$?" "$kind spawn should succeed: $out"
     assert_grep "$HOME_DIR/user-home/.codex" "$FAKEBIN_DIR/quota-axi.log" "fm-spawn must check quota for its default Codex home"
     assert_grep "$HOME_DIR/user-home/.codex" "$FAKEBIN_DIR/codex-profile-home" "account verification must use the same Codex home as quota"
+    assert_grep "$PROJ_DIR" "$FAKEBIN_DIR/codex-profile-project" "account verification must read the project's configuration"
     rm "$FAKEBIN_DIR/quota-axi.log"
     out=$(run_codex_tier_pane "$WT_DIR") || fail "$kind pane launch failed: $out"
     assert_contains "$out" 'arg=service_tier="fast"' "899.76 from a 1000-credit baseline permits overflow under the 100.25-credit cap"
+    assert_contains "$out" 'arg=model_provider="openai"' "project trust must not switch the provider used by Fast"
     assert_contains "$out" $'arg=--enable\narg=fast_mode' "fast launch must enable the feature"
     assert_contains "$out" 'arg=--dangerously-bypass-approvals-and-sandbox' "the ordinary Codex flags must survive"
     assert_contains "$out" "codex_home=$HOME_DIR/user-home/.codex" "Fast must use the checked Codex home"
@@ -903,8 +905,56 @@ test_codex_service_tier_respects_custom_store_allowlist() {
   out=$(run_codex_tier_pane "$WT_DIR") || fail "Codex pane launch failed: $out"
   assert_contains "$out" 'arg=service_tier="default"' "the launch must use Standard"
   assert_contains "$out" $'codex_home=\n' "an empty allowlist must not pass an alternate Codex store"
+  id=tier-allowed-store
+  codex_tier_spawn "$id" 'fast\n'
+  fm_test_fake_codex_tier "$FAKEBIN_DIR" 2026-12-31 fresh through_reset null
+  printf 'CODEX_HOME\n' > "$HOME_DIR/config/launch-env-allowlist"
+  out=$(CODEX_HOME="$HOME_DIR/user-home/.codex" run_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" \
+    "$id" "$PROJ_DIR" --scout --harness codex --model gpt-6.2-sol) || fail "Codex should spawn with an allowlisted pane store: $out"
+  assert_contains "$out" 'CODEX_HOME is retained by the launch environment allowlist' "an allowlisted pane store selects Standard"
+  assert_absent "$FAKEBIN_DIR/quota-axi.log" "Fast must not probe or pin the caller's store when the pane store is allowlisted"
+  out=$(run_codex_tier_pane "$WT_DIR") || fail "Codex pane launch failed: $out"
+  assert_contains "$out" 'arg=service_tier="default"' "the launch must use Standard"
+  assert_contains "$out" "codex_home=$CASE_DIR/pane-account" "the explicitly retained pane store must reach Codex"
   pass "Codex Fast cannot grant a custom store across the launch environment allowlist"
 }
+
+test_codex_service_tier_rechecks_after_endpoint_setup() (
+  local scenario id out
+  local OPENAI_API_KEY= CODEX_API_KEY= CODEX_ACCESS_TOKEN= OPENAI_BASE_URL= QUOTA_AXI_SNAPSHOT=
+  export OPENAI_API_KEY CODEX_API_KEY CODEX_ACCESS_TOKEN OPENAI_BASE_URL QUOTA_AXI_SNAPSHOT
+  fm_test_unset_codex_workload_identity
+  for scenario in rollback expiry; do
+    id="tier-late-$scenario"
+    codex_tier_spawn "$id" 'fast\n'
+    fm_test_fake_codex_tier "$FAKEBIN_DIR" 2026-12-31 fresh through_reset null
+    mv "$FAKEBIN_DIR/tmux" "$FAKEBIN_DIR/tmux-stub"
+    cat > "$FAKEBIN_DIR/tmux" <<'SH'
+#!/bin/sh
+dir=${0%/*}
+if [ "$1" = new-window ]; then
+  [ -s "$dir/codex-profile-project" ] || exit 1
+  case "$FM_TEST_CODEX_RECHECK" in
+    rollback) rm "$FM_HOME/config/codex-service-tier" || exit 1 ;;
+    expiry) printf '2027-01-01\n' > "$dir/date-after-quota" || exit 1 ;;
+  esac
+fi
+exec "$dir/tmux-stub" "$@"
+SH
+    chmod +x "$FAKEBIN_DIR/tmux"
+    out=$(FM_TEST_CODEX_RECHECK="$scenario" CODEX_HOME="$HOME_DIR/user-home/.codex" \
+      run_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" \
+      --scout --harness codex --model gpt-6.2-sol) || fail "$scenario should still launch: $out"
+    if [ "$scenario" = rollback ]; then
+      assert_contains "$out" 'changed or was removed' "removing the approved opt-in before delivery must revoke Fast"
+    else
+      assert_contains "$out" 'expired after 2026-12-31' "crossing the cutoff before delivery must revoke Fast"
+    fi
+    out=$(run_codex_tier_pane "$WT_DIR") || fail "$scenario pane launch failed: $out"
+    assert_contains "$out" 'arg=service_tier="default"' "$scenario must launch with Standard"
+  done
+  pass "Codex checks quota before endpoint creation and rechecks before launch"
+)
 
 test_codex_service_tier_secondmate_defaults() {
   local scenario id out target pane
@@ -1082,7 +1132,7 @@ test_codex_service_tier_falls_back_to_standard() {
         fi
         if [ "$scenario" = replacement ]; then
           out=$(run_codex_tier_preflight) || fail "replacement preflight failed: $out"
-          [ -z "$out" ] || fail "the current 500-credit cap must allow a 120-credit draw: $out"
+          [ "$out" = $'fast\ncredit-cap 500' ] || fail "the current 500-credit cap must allow a 120-credit draw: $out"
         fi
         ;;
       wrong-workspace-spend*)
@@ -2022,6 +2072,7 @@ test_codex_service_tier_absent_preserves_launch_defaults
 test_codex_service_tier_fast_launches_primary_workers || exit $?
 test_codex_service_tier_respects_model_bounds || exit $?
 test_codex_service_tier_respects_custom_store_allowlist
+test_codex_service_tier_rechecks_after_endpoint_setup || exit $?
 test_codex_service_tier_rejects_workload_identity
 test_codex_service_tier_secondmate_defaults
 test_codex_service_tier_falls_back_to_standard

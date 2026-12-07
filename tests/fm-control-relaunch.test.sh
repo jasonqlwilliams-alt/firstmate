@@ -1131,6 +1131,7 @@ test_relaunch_reevaluates_codex_service_tier() (
     fi
     if [ "$scenario" = fast ]; then
       assert_contains "$out" 'arg=service_tier="fast"' "native quota without a balance permits date-only Fast"
+      assert_contains "$out" 'arg=model_provider="openai"' "the replacement must pin the verified provider"
       assert_contains "$out" "codex_home=$dir/user-home/.codex" "the replacement must use the checked default Codex home"
       assert_contains "$out" $'arg=--model\narg=gpt-6.2-sol' "the replacement must launch the checked model explicitly"
       assert_contains "$out" 'credential_overrides=unset' "the Fast replacement must clear credential overrides"
