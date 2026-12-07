@@ -757,9 +757,11 @@ The [Claude adapter reference](../.agents/skills/harness-adapters/references/har
 
 ## Codex service tier (config/codex-service-tier)
 
-The optional local, gitignored `config/codex-service-tier` opts new managed Codex ships, scouts, secondmates, and relaunches into standard Fast speed.
-An absent file preserves the Codex launch defaults, and other harnesses ignore this setting.
-Use the following line format, with the cap line present when the account exposes a credit balance.
+The optional local, gitignored `config/codex-service-tier` opts the primary home's new managed Codex ships, scouts, and worker relaunches into standard Fast speed.
+An absent file preserves the primary home's Codex launch defaults.
+Managed Codex secondmate launches and workers dispatched from secondmate homes always select Standard.
+Other harnesses ignore this setting.
+Use the following line format, with the cap line present when the report exposes credit spend.
 
 ```text
 fast
@@ -768,28 +770,27 @@ credit-cap 500
 ```
 
 Use one space after each field name and omit comments and blank lines.
-The local date must be on or before both the configured date and December 31, 2026.
+At launch, the local date must be on or before both the configured date and December 31, 2026.
 The destination pane runs a bounded, file-profile-only quota-axi probe and matches its ChatGPT workspace ID and sign-in email against the destination Codex executable's native account response.
-Use a quota-axi version with `--profile-only` and a Codex version that returns the workspace account ID from `account/read`.
+Fast requires quota-axi 0.1.44 or later with `--profile-only` and Codex with effective configuration and workspace account information available through its app server.
+A custom inference provider, alternate endpoint, credential override, or unresolved inference configuration selects Standard.
 An unavailable or mismatched reading, a rate limit, or exhausted plan allowance without verified remaining credits selects Standard.
 Malformed, unreadable, and expired opt-ins also select Standard.
 Both tiers are set on the Codex command line for that launch, leaving the user's Codex configuration file alone.
 
 Fast consumes the plan allowance at a higher rate and can continue on purchased credits.
-When opting in with a credit balance, record the quota report's `account.accountId`, `account.email`, and `credits.remaining` in the launching home's gitignored `state/codex-credit-baseline`, in that order on one line with single spaces.
+When opting in with a credit balance, record the quota report's `account.accountId`, `account.email`, and `credits.remaining` in the primary home's gitignored `state/codex-credit-baseline`, in that order on one line with single spaces.
 For example, a baseline of 1,000 credits and a cap of 500 credits stop Fast once the balance reaches 500.
 Choose the cap in credits using the account's purchase details.
-Ships and scouts use the dispatching home's state, and a secondmate launch uses that secondmate's state.
 A missing or mismatched baseline, a missing required balance or cap, an unlimited balance, a balance above the baseline, or a reached cap selects Standard.
 Reset the baseline by hand after a top-up or reload.
-Date-only tracking applies when the probe provides no credit balance and the opt-in has no cap.
+Date-only tracking applies when the report provides neither a credit balance nor a spend-control measurement and the opt-in has no cap.
+If a spend-control measurement is present without a usable balance, the launch selects Standard because it cannot check the configured cap.
 
 The guard runs before Codex starts and emits the fallback reason in the worker pane.
-Remote and secondmate launch summaries may omit the reason.
 A running worker keeps its selected tier until the next launch, including if it encounters a rate limit after startup.
-The opt-in is inherited under the [secondmate inheritance contract](../.agents/skills/secondmate-provisioning/SKILL.md), with the login identity and balance kept in home-local state.
-To roll back, delete `config/codex-service-tier` in the primary, then run the inheritance push or delete the copies in the secondmate homes.
-Live secondmates keep their copy until then.
+The opt-in, login identity, and balance stay in the primary home.
+To roll back, delete `config/codex-service-tier` in the primary.
 The [Codex adapter reference](../.agents/skills/harness-adapters/references/harness/codex.md) records the CLI flag smoke check.
 
 ## Worker launch environment (config/launch-env-allowlist)

@@ -325,6 +325,7 @@
 #     __BRIEF__    absolute path to data/<task-id>/brief.md
 #     __CLAUDEPERMFLAG__ the claude permission flag selected by config/claude-permission-mode
 #     __CODEXTIERLAUNCH__ the destination-side Codex preflight when opted in
+#     __CODEXTIERFLAGS__ the Codex secondmate Standard override
 #     __PIBIN__    quoted concrete Pi-family executable path resolved from PATH
 #     __PITUIMODE__ optional --tui-mode regular when that executable advertises it
 #     __PIPOSTURE__ optional review-only Pi flags from --pi-posture system-vault-review
@@ -1934,9 +1935,9 @@ launch_template() {
     claude) printf '%s' 'CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false CLAUDE_CODE_SEND_FEEDBACK=0 __HARNESSBIN__ __CLAUDEPERMFLAG__ --settings '\''{"feedbackDrafts":"off","attribution":{"commit":"","pr":"","sessionUrl":false}}'\'' __MODELFLAG____EFFORTFLAG__"$(__OPINPUT__ encode launch-brief < __BRIEF__)"' ;;
     codex)
       if [ "$kind" = secondmate ]; then
-        printf '%s' '__CODEXTIERLAUNCH____HARNESSBIN__ __MODELFLAG____EFFORTFLAG__--dangerously-bypass-approvals-and-sandbox "$(__OPINPUT__ encode launch-brief < __BRIEF__)"'
+        printf '%s' '__CODEXTIERLAUNCH____HARNESSBIN__ __CODEXTIERFLAGS____MODELFLAG____EFFORTFLAG__--dangerously-bypass-approvals-and-sandbox "$(__OPINPUT__ encode launch-brief < __BRIEF__)"'
       else
-        printf '%s' '__CODEXTIERLAUNCH____HARNESSBIN__ __MODELFLAG____EFFORTFLAG__--dangerously-bypass-approvals-and-sandbox -c "notify=[\"bash\",\"-c\",\"touch __TURNEND__\"]" "$(__OPINPUT__ encode launch-brief < __BRIEF__)"'
+        printf '%s' '__CODEXTIERLAUNCH____HARNESSBIN__ __CODEXTIERFLAGS____MODELFLAG____EFFORTFLAG__--dangerously-bypass-approvals-and-sandbox -c "notify=[\"bash\",\"-c\",\"touch __TURNEND__\"]" "$(__OPINPUT__ encode launch-brief < __BRIEF__)"'
       fi
       ;;
     opencode) printf '%s' 'OPENCODE_CONFIG_CONTENT='\''{"permission":{"*":"allow"}}'\'' __HARNESSBIN__ __MODELFLAG__--prompt "$(__OPINPUT__ encode launch-brief < __BRIEF__)"' ;;
@@ -2372,6 +2373,7 @@ validate_launch_models() {
   fi
 }
 [ "$RELAUNCH" -eq 1 ] || validate_launch_models
+
 secondmate_registry_value() {
   secondmate_registry_field "$DATA/secondmates.md" "$1" "$2"
 }
@@ -5033,15 +5035,19 @@ LAUNCH=${LAUNCH//__EFFORTFLAG__/$EFFORTFLAG}
 LAUNCH=${LAUNCH//__PIPOSTURE__/$PI_POSTURE_FLAGS}
 LAUNCH=${LAUNCH//__CLAUDEPERMFLAG__/$CLAUDE_PERM_FLAG}
 if [ "$HARNESS" = codex ] && [ "$RAW_LAUNCH" -eq 0 ]; then
-  codex_tier_file="$CONFIG/codex-service-tier"
-  [[ "$codex_tier_file" = /* ]] || codex_tier_file="$PWD/$codex_tier_file"
-  codex_tier_state=$STATE_REAL
-  [ "$KIND" != secondmate ] || codex_tier_state="$PROJ_ABS/state"
   codex_tier_launch=
-  if [ "$(fm_config_source_present "$codex_tier_file" 2>/dev/null)" != 0 ]; then
-    codex_tier_launch="/bin/bash $(shell_quote "$SCRIPT_DIR/fm-codex-tier-launch.sh") $(shell_quote "$codex_tier_file") $(shell_quote "$codex_tier_state") "
+  codex_tier_flags=
+  if [ "$KIND" = secondmate ] || [ -e "$FM_HOME/$SUB_HOME_MARKER" ] || [ -L "$FM_HOME/$SUB_HOME_MARKER" ]; then
+    codex_tier_flags='--disable fast_mode -c '\''service_tier="default"'\'' '
+  else
+    codex_tier_file="$CONFIG/codex-service-tier"
+    [[ "$codex_tier_file" = /* ]] || codex_tier_file="$PWD/$codex_tier_file"
+    if [ "$(fm_config_source_present "$codex_tier_file" 2>/dev/null)" != 0 ]; then
+      codex_tier_launch="/bin/bash $(shell_quote "$SCRIPT_DIR/fm-codex-tier-launch.sh") $(shell_quote "$codex_tier_file") $(shell_quote "$STATE_REAL") "
+    fi
   fi
   LAUNCH=${LAUNCH//__CODEXTIERLAUNCH__/"$codex_tier_launch"}
+  LAUNCH=${LAUNCH//__CODEXTIERFLAGS__/"$codex_tier_flags"}
 fi
 if [ "$HARNESS" = rovo ]; then
   ROVOCONFIGOVERRIDE=$(rovo_config_override_flag "$EFFORT" "$DATA" "$STATE" "$ID") || {

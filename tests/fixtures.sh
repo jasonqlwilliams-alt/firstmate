@@ -324,7 +324,12 @@ fm_test_fake_codex_tier() {
   cat > "$fakebin/date" <<SH
 #!/bin/sh
 if [ "\${1:-}" = '+%Y-%m-%d' ]; then
-  printf '%s\\n' '$today'
+  dir=\${0%/*}
+  if [ -f "\$dir/quota-axi.log" ] && [ -f "\$dir/date-after-quota" ]; then
+    cat "\$dir/date-after-quota"
+  else
+    printf '%s\\n' '$today'
+  fi
 else
   exec '$date_bin' "\$@"
 fi
@@ -332,23 +337,37 @@ SH
   cat > "$fakebin/quota-axi" <<'SH'
 #!/bin/sh
 dir=${0%/*}
+if [ "${1:-}" = --help ]; then
+  if [ -f "$dir/quota-axi-help" ]; then
+    cat "$dir/quota-axi-help"
+  else
+    printf '%s\n' 'quota-axi flags: --profile-only --full --json'
+  fi
+  exit 0
+fi
 printf '%s\n' "$CODEX_HOME" "$*" >> "$dir/quota-axi.log"
 [ "$*" = '--provider codex --profile-only --full --json --no-credential-refresh' ] || exit 1
+[ -z "${QUOTA_AXI_SNAPSHOT:-}" ] || exit 1
 cat "$dir/quota-axi.json"
 SH
   jq -n --arg status "$status" --arg runway "$runway" --arg source "$source" \
     --arg account "$account" --argjson credits "$credits" '
+    (if $runway == "exhausted_now" then 0 else 40 end) as $allowance |
     {schemaVersion:5, providers:[{
       provider:"codex", source:$source, account:{accountId:$account,email:"a@example.test"}, credits:$credits,
+      windows:[{id:"weekly",label:"week",kind:"weekly",percentRemaining:$allowance}],
       state:{status:$status, stale:($status == "stale")},
       quotaSemantics:{status:"known", effectiveAvailability:[
-        {scope:"all_models", status:"known", effectivePercentRemaining:40, runway:{status:$runway}}
+        {scope:"all_models", status:"known", effectivePercentRemaining:$allowance, boundedBy:["weekly"], runway:{status:$runway}}
       ]}
     }]}
   ' > "$fakebin/quota-axi.json"
   jq -cn --arg id "$login" --arg email "$email" '
-    {id:2,result:{account:{type:"chatgpt",email:$email},workspaceRouting:{chatgptAccountId:$id}}}
+    {id:4,result:{account:{type:"chatgpt",email:$email},
+      workspaceRouting:{chatgptAccountId:$id,backendOrigin:"https://chatgpt.com"}}}
   ' > "$fakebin/codex-login"
+  printf '%s\n' '{"id":2,"result":{"config":{"model_provider":"openai"}}}' > "$fakebin/codex-config.json"
+  printf '%s\n' '{"id":3,"result":{"requirements":null}}' > "$fakebin/codex-requirements.json"
   cat > "$fakebin/codex" <<'SH'
 #!/bin/sh
 if [ "${1:-}" = app-server ]; then
@@ -356,6 +375,14 @@ if [ "${1:-}" = app-server ]; then
     method=$(printf '%s\n' "$req" | jq -r .method)
     case "$method" in
       initialize) printf '%s\n' '{"id":1,"result":{}}' ;;
+      config/read)
+        [ "$(printf '%s\n' "$req" | jq -r .params.cwd)" = "$(pwd -P)" ] || exit 1
+        cat "${0%/*}/codex-config.json"
+        ;;
+      configRequirements/read)
+        printf '%s\n' "$req" | jq -e 'has("params") | not' >/dev/null || exit 1
+        cat "${0%/*}/codex-requirements.json"
+        ;;
       account/read) cat "${0%/*}/codex-login" ;;
     esac
   done

@@ -25,9 +25,6 @@
 # Primary config/cursor-model-allowlist is the spawn-time Cursor model lock
 # (default cursor-grok-* when absent), so it flows down too and a secondmate's
 # own cursor crewmates cannot reintroduce a blocked Cursor model.
-# Primary config/codex-service-tier is the captain's opt-in to Codex fast mode
-# with its expiry and credit cap, so a secondmate's own codex crewmates follow
-# the same opt-in after the primary pushes inherited configuration.
 # It also pushes
 # the one primary-authoritative shared captain-preference file,
 # data/captain-shared.md, into each secondmate home's data/ as a read-only copy.
@@ -74,7 +71,7 @@ FM_SHARED_CAPTAIN_MODE="444"
 # The declared inheritable set (space-separated, config-dir-relative item paths).
 # Extend here to inherit more of the primary's local config; override via the
 # environment only in tests. Items must not contain whitespace.
-FM_INHERITABLE_CONFIG="${FM_INHERITABLE_CONFIG:-crew-dispatch.json crew-harness backlog-backend backend herdr-presentation-spaces startup-memory-budget repository-policy.json trace-context launch-env-allowlist claude-permission-mode cursor-model-allowlist codex-service-tier}"
+FM_INHERITABLE_CONFIG="${FM_INHERITABLE_CONFIG:-crew-dispatch.json crew-harness backlog-backend backend herdr-presentation-spaces startup-memory-budget repository-policy.json trace-context launch-env-allowlist claude-permission-mode cursor-model-allowlist}"
 
 # Items whose value is a home-SESSION enablement decision rather than durable
 # local configuration. They are inherited at the launch convergence point, where
@@ -109,20 +106,6 @@ fm_config_source_present() {
     if (lstat $ARGV[0]) { print 1 }
     elsif ($! == ENOENT) { print 0 }
     else { die "error: cannot inspect configuration source at $ARGV[0]: $!\n" }
-  ' -- "$1"
-}
-
-fm_codex_tier_config() {
-  perl -MTime::Piece -MFcntl=O_RDONLY,O_NONBLOCK,O_NOFOLLOW -e '
-    sysopen(my $file, $ARGV[0], O_RDONLY | O_NONBLOCK | O_NOFOLLOW) or exit 0;
-    -f $file or exit 0;
-    my $size = read($file, my $config, 256);
-    defined $size && $size < 256 && eof($file) or exit 0;
-    if ($config =~ /\Afast\nuntil ([0-9]{4}-[0-9]{2}-[0-9]{2})(?:\ncredit-cap [0-9]+(?:\.[0-9]+)?)?\n?\z/) {
-      my $until = $1;
-      my $date = eval { Time::Piece->strptime($until, "%Y-%m-%d")->ymd };
-      print $config if defined $date && $date eq $until;
-    }
   ' -- "$1"
 }
 
@@ -161,7 +144,7 @@ fm_inherit_sha256() {
 }
 
 copy_inheritable_file() {
-  local src=$1 dest=$2 item=$3 dest_parent tmp
+  local src=$1 dest=$2 dest_parent tmp
   if [ -e "$dest" ] && [ ! -f "$dest" ] && [ ! -L "$dest" ]; then
     return 1
   fi
@@ -169,13 +152,7 @@ copy_inheritable_file() {
   [ -n "$dest_parent" ] && [ "$dest_parent" != "$dest" ] || return 1
   mkdir -p "$dest_parent" 2>/dev/null || return 1
   tmp=$(mktemp "$dest_parent/.fm-inherit.XXXXXX" 2>/dev/null) || return 1
-  if ! {
-    if [ "$item" = codex-service-tier ]; then
-      fm_codex_tier_config "$src" > "$tmp"
-    else
-      cp "$src" "$tmp"
-    fi
-  } 2>/dev/null; then
+  if ! cp "$src" "$tmp" 2>/dev/null; then
     rm -f "$tmp" 2>/dev/null || true
     return 1
   fi
@@ -542,17 +519,15 @@ propagate_inheritable_config() {
         fi
       fi
     fi
-    if [ -f "$src" ] || { [ "$item" = codex-service-tier ] && [ "$source_present" = 1 ]; }; then
+    if [ -f "$src" ]; then
       if ! destination_allows_inherited_item "$dest_config" "$item"; then
         reason=$(inheritable_config_skip_reason)
         warn_inheritable_config_skip "$item" "$dest_config" "$reason"
         record_inheritable_config_result "$item" skipped "$reason"
         continue
       fi
-      if [ -L "$dest" ] || [ ! -f "$dest" ] ||
-         { [ "$item" = codex-service-tier ] && ! cmp -s <(fm_codex_tier_config "$src") "$dest"; } ||
-         { [ "$item" != codex-service-tier ] && ! cmp -s "$src" "$dest"; }; then
-        if copy_inheritable_file "$src" "$dest" "$item"; then
+      if [ -L "$dest" ] || [ ! -f "$dest" ] || ! cmp -s "$src" "$dest"; then
+        if copy_inheritable_file "$src" "$dest"; then
           record_inheritable_config_result "$item" pushed ""
         else
           reason="failed to copy"
@@ -792,11 +767,7 @@ fm_config_write_reread_instruction() {
     } >> "$tmp" || { rm -f "$tmp"; return 1; }
     if [ -f "$dest" ] && [ ! -L "$dest" ]; then
       # Stream destination post-write bytes only - never re-read the primary.
-      if [ "$item" = codex-service-tier ]; then
-        fm_codex_tier_config "$dest" >> "$tmp" || { rm -f "$tmp"; return 1; }
-      else
-        cat "$dest" >> "$tmp" || { rm -f "$tmp"; return 1; }
-      fi
+      cat "$dest" >> "$tmp" || { rm -f "$tmp"; return 1; }
     else
       printf '%s\n' "ABSENT" >> "$tmp" || { rm -f "$tmp"; return 1; }
     fi

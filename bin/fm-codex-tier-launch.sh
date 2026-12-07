@@ -11,26 +11,67 @@ script_dir=${BASH_SOURCE[0]%/*}
 # shellcheck source=bin/fm-quota-axi-lib.sh
 . "$script_dir/fm-quota-axi-lib.sh"
 
+fm_codex_tier_config() {
+  perl -MTime::Piece -MFcntl=O_RDONLY,O_NONBLOCK,O_NOFOLLOW -e '
+    sysopen(my $file, $ARGV[0], O_RDONLY | O_NONBLOCK | O_NOFOLLOW) or exit 0;
+    -f $file or exit 0;
+    my $size = read($file, my $config, 256);
+    defined $size && $size < 256 && eof($file) or exit 0;
+    if ($config =~ /\Afast\nuntil ([0-9]{4}-[0-9]{2}-[0-9]{2})(?:\ncredit-cap [0-9]+(?:\.[0-9]+)?)?\n?\z/) {
+      my $until = $1;
+      my $date = eval { Time::Piece->strptime($until, "%Y-%m-%d")->ymd };
+      print $config if defined $date && $date eq $until;
+    }
+  ' -- "$1"
+}
+
 codex_login() {
-  fm_run_timed 5 perl -MIPC::Open2 -MJSON::PP -MIO::Handle -e '
+  fm_run_timed 5 perl -MCwd=getcwd -MIPC::Open2 -MJSON::PP -MIO::Handle -e '
+    for my $key (qw(OPENAI_API_KEY CODEX_API_KEY CODEX_ACCESS_TOKEN OPENAI_BASE_URL)) {
+      exit 1 if ($ENV{$key} // "") ne "";
+    }
     my $pid = open2(my $output, my $input, $ARGV[0], "app-server", "--listen", "stdio://");
     $input->autoflush(1);
     sub call {
       my ($id, $method, $params) = @_;
-      print $input encode_json({id => $id, method => $method, params => $params}), "\n";
+      my $request = {id => $id, method => $method};
+      $request->{params} = $params if defined $params;
+      print $input encode_json($request), "\n";
       while (my $line = <$output>) {
         my $response = decode_json($line);
         return $response->{result} if defined $response->{id} && $response->{id} eq $id;
       }
       die "Codex closed the connection";
     }
+    sub first_party_chatgpt {
+      my ($config) = @_;
+      return 0 unless ref($config) eq "HASH";
+      return 0 if ($config->{model_provider} // "openai") ne "openai";
+      return 0 if ($config->{openai_base_url} // "") ne "";
+      return 0 if grep { $config->{features}{$_} } qw(runtime_agent_instances use_agent_identity);
+      return 0 if ($config->{chatgpt_base_url} // "https://chatgpt.com/backend-api/")
+        !~ m{\Ahttps://chatgpt\.com/backend-api/?\z};
+      my $provider = $config->{model_providers}{openai} // {};
+      return 0 unless ref($provider) eq "HASH";
+      return !grep { defined $provider->{$_} }
+        qw(base_url env_key experimental_bearer_token auth gateway_oauth http_headers env_http_headers);
+    }
+
     my $login = eval {
       call(1, "initialize", {
         clientInfo => {name => "firstmate", version => "1"},
         capabilities => {experimentalApi => JSON::PP::true},
       }) or die "Codex initialization failed";
       print $input "{\"method\":\"initialized\"}\n";
-      my $account = call(2, "account/read", {refreshToken => JSON::PP::false});
+      my $cwd = getcwd() // die "Unresolved workspace directory";
+      my $config = call(2, "config/read", {cwd => $cwd});
+      my $managed = call(3, "configRequirements/read");
+      first_party_chatgpt($config->{config}) && ref($managed) eq "HASH" &&
+        exists $managed->{requirements} && first_party_chatgpt($managed->{requirements} // {})
+        or die "Unverified inference configuration";
+      my $account = call(4, "account/read", {refreshToken => JSON::PP::false});
+      ($account->{workspaceRouting}{backendOrigin} // "") eq "https://chatgpt.com"
+        or die "Unverified inference endpoint";
       my $workspace = $account->{workspaceRouting}{chatgptAccountId};
       my $email = $account->{account}{email};
       $account->{account}{type} eq "chatgpt" && defined $workspace && defined $email
@@ -38,18 +79,23 @@ codex_login() {
     };
     kill "TERM", $pid;
     waitpid $pid, 0;
-    print "$login\n" if defined $login;
+    defined $login or exit 1;
+    print "$login\n";
   ' "$1"
 }
 
 codex_tier_quota_reason() {
-  local baseline_file=$1 binary=$2 cap=$3 codex_home raw row login remaining runway outcome
+  local baseline_file=$1 binary=$2 cap=$3 codex_home help raw row login destination_login remaining spend_window runway outcome
   codex_home=${CODEX_HOME:-${HOME:+$HOME/.codex}}
   if [[ "$codex_home" != /* ]]; then
     printf 'Codex quota unknown: destination Codex home is unresolved\n'
     return
   fi
-  if ! raw=$(CODEX_HOME="$codex_home" fm_run_timed 20 env -u QUOTA_AXI_SNAPSHOT \
+  if ! help=$(fm_run_timed 5 quota-axi --help </dev/null) || [[ "$help" != *--profile-only* ]]; then
+    printf 'Codex quota unknown: Fast requires quota-axi 0.1.44 or later with --profile-only\n'
+    return
+  fi
+  if ! raw=$(CODEX_HOME="$codex_home" fm_run_timed 20 \
       quota-axi --provider codex --profile-only --full --json --no-credential-refresh </dev/null); then
     printf 'Codex quota unknown: native quota-axi probe failed or timed out\n'
     return
@@ -72,7 +118,15 @@ codex_tier_quota_reason() {
     (.accountId | strings | select(test("^[A-Za-z0-9_-]+$"))) as $workspace |
     (.email | strings | select(test("^[^[:space:][:cntrl:]]+@[^[:space:][:cntrl:]]+$"))) as $email |
     "\($workspace) \($email)"
-  ' <<< "$row") || [ "$(codex_login "$binary")" != "$login" ]; then
+  ' <<< "$row"); then
+    printf 'Codex quota unknown: native reading could not be matched to the destination login\n'
+    return
+  fi
+  if ! destination_login=$(codex_login "$binary"); then
+    printf 'Codex quota unknown: inference credential could not be verified for the destination login\n'
+    return
+  fi
+  if [ "$destination_login" != "$login" ]; then
     printf 'Codex quota unknown: native reading could not be matched to the destination login\n'
     return
   fi
@@ -92,9 +146,16 @@ codex_tier_quota_reason() {
     printf 'Codex credit balance unknown, so the cap cannot be checked\n'
     return
   fi
-  if [ -n "$cap" ] || [ -n "$remaining" ]; then
+  if ! spend_window=$(jq -r '
+    .windows | arrays |
+    any(.[]; .id == "spend_control" and (.usedCredits != null or .remainingCredits != null))
+  ' <<< "$row") || [ -z "$spend_window" ]; then
+    printf 'Codex credit spend is unknown, so the cap cannot be checked\n'
+    return
+  fi
+  if [ -n "$cap" ] || [ -n "$remaining" ] || [ "$spend_window" = true ]; then
     if [ -z "$cap" ]; then
-      printf 'Codex credit balance reported without a configured credit cap\n'
+      printf 'Codex credit spend reported without a configured credit cap\n'
       return
     fi
     if [ -z "$remaining" ]; then
@@ -103,13 +164,19 @@ codex_tier_quota_reason() {
     fi
     if ! [ -f "$baseline_file" ] || [ -L "$baseline_file" ] ||
        ! outcome=$(perl -MMath::BigFloat -e '
-         my ($login, $remaining, $cap) = @ARGV;
+         my ($login, $remaining, $cap) = map { chomp; $_ } <STDIN>;
+         open my $baseline, "<&=3" or exit 1;
          local $/;
-         my $record = <STDIN> // "";
+         my $record = <$baseline> // "";
          $record =~ /\A\Q$login\E ([0-9]+(?:\.[0-9]+)?)\n?\z/ or exit 1;
          my $drawn = Math::BigFloat->new($1)->bsub($remaining);
          print $drawn->is_neg ? "above" : $drawn->bcmp($cap) >= 0 ? "capped" : "ok";
-       ' "$login" "$remaining" "$cap" < "$baseline_file"); then
+       ' 3< "$baseline_file" <<EOF
+$login
+$remaining
+$cap
+EOF
+); then
       printf 'Codex credit baseline missing or invalid for the destination login\n'
       return
     fi
@@ -124,8 +191,17 @@ codex_tier_quota_reason() {
   fi
 }
 
+codex_expiry_reason() {
+  local until=$1 today
+  if ! today=$(date +%Y-%m-%d) || ! [[ "$today" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+    printf 'local date is unknown\n'
+  elif [[ "$today" > "$until" ]]; then
+    printf 'the opt-in expired after %s\n' "$until"
+  fi
+}
+
 codex_tier_reason() {
-  local file=$1 state=$2 binary=$3 config until cap today
+  local file=$1 state=$2 binary=$3 config until cap reason
   if ! config=$(fm_codex_tier_config "$file") || [ -z "$config" ]; then
     printf 'config/codex-service-tier is malformed or unreadable\n'
     return
@@ -138,12 +214,14 @@ codex_tier_reason() {
   if [[ "$until" > 2026-12-31 ]]; then
     until=2026-12-31
   fi
-  if ! today=$(date +%Y-%m-%d) || ! [[ "$today" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
-    printf 'local date is unknown\n'
-  elif [[ "$today" > "$until" ]]; then
-    printf 'the opt-in expired after %s\n' "$until"
+  reason=$(codex_expiry_reason "$until")
+  if [ -z "$reason" ]; then
+    reason=$(codex_tier_quota_reason "$state/codex-credit-baseline" "$binary" "$cap") || return 1
+  fi
+  if [ -n "$reason" ]; then
+    printf '%s\n' "$reason"
   else
-    codex_tier_quota_reason "$state/codex-credit-baseline" "$binary" "$cap"
+    codex_expiry_reason "$until"
   fi
 }
 

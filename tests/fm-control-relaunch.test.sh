@@ -1095,19 +1095,27 @@ test_harness_switch_moves_the_record_and_clears_prior_wiring() {
 
 test_relaunch_reevaluates_codex_service_tier() {
   local dir out scenario login
-  for scenario in fast mismatch; do
+  for scenario in fast mismatch secondmate-worker; do
     dir=$(new_case "codex-tier-$scenario" rl-tier)
     add_ship_task "$dir" rl-tier claude
     mkdir -p "$dir/home/config"
     printf 'fast\nuntil 2026-12-31\n' > "$dir/home/config/codex-service-tier"
     login=account-a
-    [ "$scenario" = fast ] || login=account-b
+    [ "$scenario" != mismatch ] || login=account-b
+    if [ "$scenario" = secondmate-worker ]; then
+      printf 'secondmate-fixture\n' > "$dir/home/.fm-secondmate-home"
+    fi
     fm_test_fake_codex_tier "$dir/fakebin" 2026-12-06 fresh through_reset null oauth account-a "$login"
     printf 'codex' > "$dir/fake/becomes"
     out=$(run_control "$dir" rl-tier relaunch --harness codex --note "switching runtime")
     expect_code 0 "$?" "codex relaunch ($scenario) should succeed"$'\n'"$out"
     out=$(cd "$dir/wt" && HOME="$dir/pane-home" CODEX_HOME="$dir/pane-codex" PATH="$dir/fakebin:$PATH" \
-      bash -c "$(tail -n 1 "$dir/fake/literal")" 2>&1) || fail "replacement pane launch failed: $out"
+      OPENAI_API_KEY='' CODEX_API_KEY='' CODEX_ACCESS_TOKEN='' OPENAI_BASE_URL='' QUOTA_AXI_SNAPSHOT='' bash -c "$(tail -n 1 "$dir/fake/literal")" 2>&1) || fail "replacement pane launch failed: $out"
+    if [ "$scenario" = secondmate-worker ]; then
+      assert_contains "$out" 'arg=service_tier="default"' "a replacement in a secondmate home must stay Standard"
+      assert_absent "$dir/fakebin/quota-axi.log" "secondmate relaunch must bypass the Fast preflight"
+      continue
+    fi
     if [ "$scenario" = fast ]; then
       assert_contains "$out" 'arg=service_tier="fast"' "native quota without a balance permits date-only Fast"
     else
