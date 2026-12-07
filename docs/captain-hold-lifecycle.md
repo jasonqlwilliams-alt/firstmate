@@ -130,7 +130,7 @@ No captain hold can fall through them and none can match two, which is what keep
 Existing undated holds without a hold-set stamp fall back to the task's `since` date.
 That aging is a projection safety net only.
 The durable deferral remains re-holding with `--until`.
-Its secondmate-home summary classifies an actionable captain hold as `captain_decision` and preserves every captain hold in the bounded queued inventory of the owning home.
+Its secondmate-home summary can classify a home with an actionable captain hold as `captain_decision`.
 
 `bin/fm-bearings-snapshot.sh` places each captain hold by its `hold_bucket` and inspects no prose of its own.
 A `live` hold is a default Captain's Call entry.
@@ -142,10 +142,7 @@ Three accepted limits remain deliberate:
 
 - A remote or secondmate hold retains the producer home's age and aging decision from the summary's capture time and threshold rather than being recomputed by the parent.
 - A rare concurrent answer-close and re-hold race can leave the newly re-held task without its age basis.
-- Bearings warns when a secondmate's queued rows are omitted from its home summary or from the default fleet view.
-  `--all-queued` shows all published gates from the sampled homes.
-  Use `--all-queued --all-decisions` to reveal their published captain holds in Captain's Call.
-  See [`fm-fleet-snapshot.sh --help`](../bin/fm-fleet-snapshot.sh) for the shared byte limit and reader compatibility.
+- A deferred secondmate hold can appear in Bearings only through a queued row in its [published home summary](../bin/fm-fleet-snapshot.sh).
 
 Re-holding through the wrapper with `--until` remains the durable fix rather than relying on the projection safety net.
 [`bin/fm-landed-lib.sh`](../bin/fm-landed-lib.sh) owns Recently Landed's shared selection and artifact-display compatibility rules.

@@ -33,21 +33,24 @@
 # the home row on secondmates[] keeps the decision and gate classification.
 # Captain-hold placement follows the canonical snapshot's hold_bucket and
 # nothing else; this wrapper never inspects hold reason or body prose. The
-# buckets are total and mutually exclusive, so every captain hold appears in
-# exactly one decision bucket and none can fall through both. An actively worked
-# held task may also appear in Underway. A "live" hold is a default Captain's Call
+# buckets are total and mutually exclusive. An actively worked held task may
+# also appear in Underway. A "live" hold is a default Captain's Call
 # entry; "blocked", "dated", and "aged" leave the default Captain's Call, render
 # as Charted Next gates stating why (the blocking work, the until date, or the
 # floored age), and are counted in omitted[].
-# --all-decisions reveals every captain hold available within the bounded snapshot
-# and drops its gate, so a hold is never in both Captain's Call and Charted Next.
-# Aging is a projection safety net only; the durable
-# deferral remains re-holding with --until.
+# The decision and gate projections share the per-secondmate queue limit below.
+# Aging is a projection safety net only; the durable deferral remains re-holding
+# with --until.
 #
 # Ordinary Charted Next gates are ordered by durable filed date, newest first,
 # before the FM_BEARINGS_GATES bound is applied. Gates without a comparable filed
 # date keep their input order after dated gates. The synthetic (return-catchup)
 # posture row is reserved ahead of that ordering and bound so it always surfaces.
+# For each sampled secondmate, Bearings also limits the published queue to
+# FM_SNAPSHOT_SECONDMATE_QUEUED rows (default 20, 0 lifts the per-home limit).
+# The omitted[] warning distinguishes rows missing from the published home summary,
+# gates hidden by the per-home limit, and queued captain holds missing from both
+# projections. Inspect the owning home's backlog for unpublished rows.
 #
 # Main-home inventory validity comes from the canonical snapshot's main_inventory
 # object (orphan structured in-flight without a worker or registered custom
@@ -79,12 +82,12 @@
 #   --include-prs    ALSO do live GitHub open-PR discovery + checks
 #   --fields <list>  opt in to dropped surfaces: bodies,paths,actions,endpoints
 #   --all-in-flight  include every in-flight task
-#   --all-decisions  include every open decision and captain hold in the bounded snapshot
+#   --all-decisions  show available captain holds in Captain's Call and remove
+#                    their gates; add --all-queued for holds beyond the queue limit
 #   --all-secondmates include every aggregated secondmate record
 #   --all-landed     include every landed record from every home (default: bounded)
 #   --all-reports    include the full scout-report inventory (default: relevant only)
-#   --all-queued     include every published queued gate, lifting the per-secondmate
-#                    queued bound; combine with --all-decisions for all published holds
+#   --all-queued     lift the overall gate limit and the per-secondmate queue limit
 #   --all-recorded-prs include every locally recorded PR
 #   --all-unhealthy  include every unhealthy endpoint
 #   --all-pr-repos   query every discovered repository under --include-prs

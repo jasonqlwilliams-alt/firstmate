@@ -94,8 +94,12 @@
 #     retain their structured classification metadata. The holds array uses the
 #     positive FM_SNAPSHOT_SECONDMATE_QUEUED limit and defaults to 20 when it is 0.
 #     A home publishes as many queued rows as fit within
-#     FM_SNAPSHOT_SECONDMATE_MAX_BYTES. The parent applies
-#     FM_SNAPSHOT_SECONDMATE_QUEUED (default 20, 0 lifts it) to the published rows.
+#     FM_SNAPSHOT_SECONDMATE_MAX_BYTES (default 262144 bytes). When setting a
+#     custom budget, use a publisher limit at or below each reader's limit so
+#     a newly published ledger remains readable. If the summary cannot fit with
+#     the queue removed, fm-home-summary-refresh.sh preserves the prior ledger.
+#     The parent applies FM_SNAPSHOT_SECONDMATE_QUEUED (default 20, 0 lifts it)
+#     to the published rows.
 #     Queued omissions distinguish source home-summary from source snapshot.
 #     Before that queued bound is applied, non-captain-actionable rows are selected
 #     ahead of captain-actionable rows so separately projected live decisions cannot
