@@ -337,17 +337,18 @@ SH
   cat > "$fakebin/quota-axi" <<'SH'
 #!/bin/sh
 dir=${0%/*}
-if [ "${1:-}" = --help ]; then
-  if [ -f "$dir/quota-axi-help" ]; then
-    cat "$dir/quota-axi-help"
-  else
-    printf '%s\n' 'quota-axi flags: --profile-only --full --json'
-  fi
-  exit 0
-fi
 printf '%s\n' "$CODEX_HOME" "$*" >> "$dir/quota-axi.log"
 [ "$*" = '--provider codex --profile-only --full --json --no-credential-refresh' ] || exit 1
+if [ -f "$dir/quota-axi-unsupported" ]; then
+  printf '%s\n' 'unknown argument: --profile-only' >&2
+  exit 2
+fi
 [ -z "${QUOTA_AXI_SNAPSHOT:-}" ] || exit 1
+if [ -f "$dir/replace-opt-in" ]; then
+  mv "$dir/replace-opt-in" "${FM_TEST_CODEX_OPT_IN:?}" || exit 1
+elif [ -f "$dir/remove-opt-in" ]; then
+  rm "${FM_TEST_CODEX_OPT_IN:?}" || exit 1
+fi
 cat "$dir/quota-axi.json"
 SH
   jq -n --arg status "$status" --arg runway "$runway" --arg source "$source" \

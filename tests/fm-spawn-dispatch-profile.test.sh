@@ -780,7 +780,7 @@ test_codex_service_tier_fast_launches_primary_workers() {
     id="tier-fast-$kind"
     codex_tier_spawn "$id" 'fast\nuntil 2026-12-31\ncredit-cap 100.25\n'
     fm_test_fake_codex_tier "$FAKEBIN_DIR" 2026-12-31 fresh exhausted_now '{"remaining":899.76,"unlimited":false}'
-    printf 'account-a a@example.test 1000\n' > "$HOME_DIR/state/codex-credit-baseline"
+    (umask 077 && printf 'account-a a@example.test 1000\n' > "$HOME_DIR/state/codex-credit-baseline")
     cat > "$FAKEBIN_DIR/perl" <<SH
 #!/bin/sh
 printf '%s\\n' "\$@" >> "\${0%/*}/perl-argv"
@@ -834,9 +834,17 @@ test_codex_service_tier_secondmate_stays_standard() {
   pass "secondmates and their workers stay Standard without tier inheritance"
 }
 
+run_codex_tier_preflight() (
+  cd "$WT_DIR" || exit 1
+  local config="$HOME_DIR/config/codex-service-tier"
+  OPENAI_API_KEY="${1:-}" CODEX_API_KEY='' CODEX_ACCESS_TOKEN='' OPENAI_BASE_URL='' \
+    QUOTA_AXI_SNAPSHOT="${2:-}" CODEX_HOME="$CASE_DIR/pane-account" PATH="$FAKEBIN_DIR:$PATH" \
+    FM_TEST_CODEX_OPT_IN="$config" "$ROOT/bin/fm-codex-tier-launch.sh" "$config" "$HOME_DIR/state" codex 2>&1
+)
+
 test_codex_service_tier_falls_back_to_standard() {
   local scenario id out config expect today status runway credits source account email baseline snapshot api_key
-  for scenario in stale unknown rate-limited exhausted expired after-hard-stop midnight-policy midnight-config cap-reached no-cap spend-no-cap spend-no-balance invalid-balance top-up wrong-baseline other-account other-user pi-source custom-provider endpoint api-key managed-provider missing-config capability snapshot malformed padded blank comment legacy-baseline; do
+  for scenario in stale unknown rate-limited exhausted expired after-hard-stop midnight-policy midnight-config cap-reached no-cap spend-no-cap spend-no-balance invalid-balance top-up wrong-baseline public-baseline other-account other-user pi-source custom-provider endpoint api-key managed-provider managed-definition managed-endpoint managed-runtime managed-agent-identity missing-config capability snapshot rollback replacement malformed padded blank comment legacy-baseline; do
     id="tier-skip-$scenario"
     config='fast\nuntil 2026-12-31\ncredit-cap 100.25\n'
     today=2026-12-31 status=fresh runway=through_reset credits='{"remaining":900}'
@@ -856,11 +864,13 @@ test_codex_service_tier_falls_back_to_standard() {
       spend-no-balance) credits=null; expect='balance unknown' ;;
       invalid-balance) config='fast\nuntil 2026-12-31\n'; credits='{"remaining":"broken"}'; expect='balance unknown' ;;
       top-up) credits='{"remaining":1000.01}'; expect='exceeds the baseline' ;;
-      wrong-baseline) baseline='account-b a@example.test 1000'; expect='baseline missing or invalid' ;;
+      wrong-baseline) baseline='account-b a@example.test 1000'; expect='baseline missing, invalid, or not private' ;;
+      public-baseline) expect='not private' ;;
       other-account) account=account-b; expect='destination login' ;;
       other-user) email=b@example.test; expect='destination login' ;;
       pi-source) source=pi:openai-codex; expect='destination login' ;;
-      custom-provider|endpoint|api-key|managed-provider|missing-config) expect='inference credential could not be verified' ;;
+      custom-provider|endpoint|api-key|managed-*|missing-config) expect='inference credential could not be verified' ;;
+      rollback|replacement) expect='changed or was removed during preflight' ;;
       capability) expect='quota-axi 0.1.44 or later' ;;
       snapshot) expect='native quota-axi probe failed' ;;
       malformed) config='ultrafast\nuntil 2026-12-31\n'; expect='malformed' ;;
@@ -871,7 +881,7 @@ test_codex_service_tier_falls_back_to_standard() {
     esac
     codex_tier_spawn "$id" "$config"
     fm_test_fake_codex_tier "$FAKEBIN_DIR" "$today" "$status" "$runway" "$credits" "$source" "$account" account-a "$email"
-    printf '%s\n' "$baseline" > "$HOME_DIR/state/codex-credit-baseline"
+    (umask 077 && printf '%s\n' "$baseline" > "$HOME_DIR/state/codex-credit-baseline")
     snapshot= api_key=
     case "$scenario" in
       midnight-policy) printf '2027-01-01\n' > "$FAKEBIN_DIR/date-after-quota" ;;
@@ -890,27 +900,51 @@ test_codex_service_tier_falls_back_to_standard() {
         ;;
       api-key) api_key=fake-api-key ;;
       managed-provider)
-        printf '%s\n' '{"id":3,"result":{"requirements":{"model_provider":"proxy"}}}' > "$FAKEBIN_DIR/codex-requirements.json"
+        printf '%s\n' '{"id":3,"result":{"requirements":{"modelProvider":"proxy"}}}' > "$FAKEBIN_DIR/codex-requirements.json"
         ;;
+      managed-definition)
+        printf '%s\n' '{"id":3,"result":{"requirements":{"modelProviders":{"openai":{"env_key":"PROXY_API_KEY"}}}}}' > "$FAKEBIN_DIR/codex-requirements.json"
+        ;;
+      managed-endpoint)
+        printf '%s\n' '{"id":3,"result":{"requirements":{"chatgptBaseUrl":"https://proxy.example.test/backend-api/"}}}' > "$FAKEBIN_DIR/codex-requirements.json"
+        ;;
+      managed-runtime)
+        printf '%s\n' '{"id":3,"result":{"requirements":{"featureRequirements":{"runtime_agent_instances":true}}}}' > "$FAKEBIN_DIR/codex-requirements.json"
+        ;;
+      managed-agent-identity)
+        printf '%s\n' '{"id":3,"result":{"requirements":{"featureRequirements":{"use_agent_identity":true}}}}' > "$FAKEBIN_DIR/codex-requirements.json"
+        ;;
+      public-baseline) chmod 0644 "$HOME_DIR/state/codex-credit-baseline" ;;
+      rollback) : > "$FAKEBIN_DIR/remove-opt-in" ;;
+      replacement) printf 'fast\nuntil 2026-12-31\ncredit-cap 50\n' > "$FAKEBIN_DIR/replace-opt-in" ;;
       missing-config) printf '%s\n' '{"id":2,"error":{"code":-32601,"message":"Method not found"}}' > "$FAKEBIN_DIR/codex-config.json" ;;
-      capability) printf '%s\n' 'quota-axi flags: --full --json' > "$FAKEBIN_DIR/quota-axi-help" ;;
+      capability) : > "$FAKEBIN_DIR/quota-axi-unsupported" ;;
       snapshot) snapshot="$CASE_DIR/snapshot.json" ;;
     esac
-    out=$(cd "$WT_DIR" && OPENAI_API_KEY="$api_key" CODEX_API_KEY='' CODEX_ACCESS_TOKEN='' OPENAI_BASE_URL='' \
-      QUOTA_AXI_SNAPSHOT="$snapshot" CODEX_HOME="$CASE_DIR/pane-account" PATH="$FAKEBIN_DIR:$PATH" \
-      "$ROOT/bin/fm-codex-tier-launch.sh" "$HOME_DIR/config/codex-service-tier" "$HOME_DIR/state" codex 2>&1) ||
-      fail "$scenario preflight failed to launch Codex: $out"
+    out=$(run_codex_tier_preflight "$api_key" "$snapshot") || fail "$scenario preflight failed to launch Codex: $out"
     assert_contains "$out" $'arg=--disable\narg=fast_mode' "$scenario must disable configured Fast"
     assert_contains "$out" 'arg=service_tier="default"' "$scenario must explicitly select Standard"
     assert_contains "$out" "notice: codex fast mode skipped (" "$scenario must print a fallback notice"
     assert_contains "$out" "$expect" "$scenario notice must say why"
     assert_not_contains "$out" 'arg=service_tier="fast"' "$scenario must withhold Fast"
     case "$scenario" in
-      malformed|padded|blank|comment|legacy-baseline|capability)
+      malformed|padded|blank|comment|legacy-baseline)
         assert_absent "$FAKEBIN_DIR/quota-axi.log" "$scenario must select Standard before a quota query"
         ;;
-      midnight-policy|midnight-config)
-        assert_grep "$CASE_DIR/pane-account" "$FAKEBIN_DIR/quota-axi.log" "$scenario must cross the deadline during a valid quota query"
+      midnight-policy|midnight-config|rollback|replacement|capability)
+        assert_grep "$CASE_DIR/pane-account" "$FAKEBIN_DIR/quota-axi.log" "$scenario must attempt the profile-only query"
+        ;;
+      top-up|cap-reached)
+        jq '.providers[0].credits.remaining = 950' "$FAKEBIN_DIR/quota-axi.json" > "$FAKEBIN_DIR/updated-quota.json"
+        mv "$FAKEBIN_DIR/updated-quota.json" "$FAKEBIN_DIR/quota-axi.json"
+        out=$(run_codex_tier_preflight) || fail "$scenario repeat preflight failed to launch Codex: $out"
+        assert_contains "$out" 'arg=service_tier="default"' "a later 50-credit draw must not reopen a stopped rollout"
+        assert_contains "$out" 'Codex credit rollout was stopped earlier' "the rollout stop must survive subsequent launches"
+        printf 'fast\nuntil 2026-12-31\n' > "$HOME_DIR/config/codex-service-tier"
+        jq '.providers[0].credits = null' "$FAKEBIN_DIR/quota-axi.json" > "$FAKEBIN_DIR/updated-quota.json"
+        mv "$FAKEBIN_DIR/updated-quota.json" "$FAKEBIN_DIR/quota-axi.json"
+        out=$(run_codex_tier_preflight) || fail "$scenario date-only preflight failed to launch Codex: $out"
+        assert_contains "$out" 'arg=service_tier="default"' "missing spend data must not reopen a stopped rollout"
         ;;
     esac
   done

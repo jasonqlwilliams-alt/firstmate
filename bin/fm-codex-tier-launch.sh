@@ -66,9 +66,16 @@ codex_login() {
       my $cwd = getcwd() // die "Unresolved workspace directory";
       my $config = call(2, "config/read", {cwd => $cwd});
       my $managed = call(3, "configRequirements/read");
-      first_party_chatgpt($config->{config}) && ref($managed) eq "HASH" &&
-        exists $managed->{requirements} && first_party_chatgpt($managed->{requirements} // {})
-        or die "Unverified inference configuration";
+      ref($managed) eq "HASH" && exists $managed->{requirements}
+        or die "Unverified managed requirements";
+      my $requirements = $managed->{requirements} // {};
+      ref($requirements) eq "HASH" or die "Unverified managed requirements";
+      first_party_chatgpt($config->{config}) && first_party_chatgpt({
+        model_provider => $requirements->{modelProvider},
+        model_providers => $requirements->{modelProviders},
+        chatgpt_base_url => $requirements->{chatgptBaseUrl},
+        features => $requirements->{featureRequirements},
+      }) or die "Unverified inference configuration";
       my $account = call(4, "account/read", {refreshToken => JSON::PP::false});
       ($account->{workspaceRouting}{backendOrigin} // "") eq "https://chatgpt.com"
         or die "Unverified inference endpoint";
@@ -85,19 +92,16 @@ codex_login() {
 }
 
 codex_tier_quota_reason() {
-  local baseline_file=$1 binary=$2 cap=$3 codex_home help raw row login destination_login remaining spend_window runway outcome
+  local state=$1 binary=$2 cap=$3 stop_path=$4
+  local codex_home raw row login destination_login remaining spend_window runway outcome=invalid
   codex_home=${CODEX_HOME:-${HOME:+$HOME/.codex}}
   if [[ "$codex_home" != /* ]]; then
     printf 'Codex quota unknown: destination Codex home is unresolved\n'
     return
   fi
-  if ! help=$(fm_run_timed 5 quota-axi --help </dev/null) || [[ "$help" != *--profile-only* ]]; then
-    printf 'Codex quota unknown: Fast requires quota-axi 0.1.44 or later with --profile-only\n'
-    return
-  fi
   if ! raw=$(CODEX_HOME="$codex_home" fm_run_timed 20 \
       quota-axi --provider codex --profile-only --full --json --no-credential-refresh </dev/null); then
-    printf 'Codex quota unknown: native quota-axi probe failed or timed out\n'
+    printf 'Codex quota unknown: native quota-axi probe failed or timed out (Fast requires quota-axi 0.1.44 or later with --profile-only)\n'
     return
   fi
   if ! printf '%s\n' "$raw" | fm_quota_json_valid; then
@@ -130,14 +134,6 @@ codex_tier_quota_reason() {
     printf 'Codex quota unknown: native reading could not be matched to the destination login\n'
     return
   fi
-  runway=$(jq -er '
-    [.quotaSemantics.effectiveAvailability[] | select(.scope == "all_models")] |
-    select(length == 1) | .[0] | select(.status == "known") |
-    .runway.status | select(. != "unknown")
-  ' <<< "$row") || {
-    printf 'Codex quota unknown: account-wide availability is unresolved\n'
-    return
-  }
   if ! remaining=$(jq -er '
     .credits | select(. == null or type == "object") |
     select(.unlimited == null or .unlimited == false) |
@@ -153,38 +149,57 @@ codex_tier_quota_reason() {
     printf 'Codex credit spend is unknown, so the cap cannot be checked\n'
     return
   fi
-  if [ -n "$cap" ] || [ -n "$remaining" ] || [ "$spend_window" = true ]; then
-    if [ -z "$cap" ]; then
-      printf 'Codex credit spend reported without a configured credit cap\n'
-      return
-    fi
-    if [ -z "$remaining" ]; then
-      printf 'Codex credit balance unknown, so the cap cannot be checked\n'
-      return
-    fi
-    if ! [ -f "$baseline_file" ] || [ -L "$baseline_file" ] ||
-       ! outcome=$(perl -MMath::BigFloat -e '
-         my ($login, $remaining, $cap) = map { chomp; $_ } <STDIN>;
-         open my $baseline, "<&=3" or exit 1;
-         local $/;
-         my $record = <$baseline> // "";
-         $record =~ /\A\Q$login\E ([0-9]+(?:\.[0-9]+)?)\n?\z/ or exit 1;
-         my $drawn = Math::BigFloat->new($1)->bsub($remaining);
-         print $drawn->is_neg ? "above" : $drawn->bcmp($cap) >= 0 ? "capped" : "ok";
-       ' 3< "$baseline_file" <<EOF
+  if [ -n "$remaining" ]; then
+    outcome=$(perl -MMath::BigFloat -MFcntl=O_RDONLY,O_NONBLOCK,O_NOFOLLOW -e '
+      my ($login, $remaining, $cap) = map { chomp; $_ } <STDIN>;
+      sysopen(my $baseline, $ARGV[0], O_RDONLY | O_NONBLOCK | O_NOFOLLOW) or exit 1;
+      my (undef, undef, $mode, undef, $owner) = stat($baseline);
+      defined $mode && -f _ && $owner == $> && !($mode & 0077) or exit 1;
+      local $/;
+      my $record = <$baseline> // "";
+      $record =~ /\A\Q$login\E ([0-9]+(?:\.[0-9]+)?)\n?\z/ or exit 1;
+      my $drawn = Math::BigFloat->new($1)->bsub($remaining);
+      print $drawn->is_neg ? "above" : length($cap) && $drawn->bcmp($cap) >= 0 ? "capped" : "ok";
+    ' -- "$state/codex-credit-baseline" <<EOF
 $login
 $remaining
 $cap
 EOF
-); then
-      printf 'Codex credit baseline missing or invalid for the destination login\n'
-      return
-    fi
+) || outcome=invalid
     case "$outcome" in
-      above) printf 'Codex credit balance exceeds the baseline\n'; return ;;
-      capped) printf 'Codex credit cap reached\n'; return ;;
+      above|capped)
+        if ! mkdir -m 700 -- "$stop_path" && [ ! -d "$stop_path" ]; then
+          printf 'Codex credit rollout stop could not be recorded\n'
+        elif [ "$outcome" = above ]; then
+          printf 'Codex credit balance exceeds the baseline\n'
+        else
+          printf 'Codex credit cap reached\n'
+        fi
+        return
+        ;;
     esac
   fi
+  if [ -n "$cap" ]; then
+    if [ -z "$remaining" ]; then
+      printf 'Codex credit balance unknown, so the cap cannot be checked\n'
+      return
+    fi
+    if [ "$outcome" != ok ]; then
+      printf 'Codex credit baseline missing, invalid, or not private for the destination login\n'
+      return
+    fi
+  elif [ -n "$remaining" ] || [ "$spend_window" = true ]; then
+    printf 'Codex credit spend reported without a configured credit cap\n'
+    return
+  fi
+  runway=$(jq -er '
+    [.quotaSemantics.effectiveAvailability[] | select(.scope == "all_models")] |
+    select(length == 1) | .[0] | select(.status == "known") |
+    .runway.status | select(. != "unknown")
+  ' <<< "$row") || {
+    printf 'Codex quota unknown: account-wide availability is unresolved\n'
+    return
+  }
   if [ "$runway" = exhausted_now ] &&
      ! jq -e '.credits.remaining | numbers | . > 0' <<< "$row" >/dev/null; then
     printf 'Codex plan allowance is exhausted with no verified credits to continue\n'
@@ -201,7 +216,8 @@ codex_expiry_reason() {
 }
 
 codex_tier_reason() {
-  local file=$1 state=$2 binary=$3 config until cap reason
+  local file=$1 state=$2 binary=$3 config until cap reason current_config
+  local stop_path="$2/codex-credit-rollout-stopped"
   if ! config=$(fm_codex_tier_config "$file") || [ -z "$config" ]; then
     printf 'config/codex-service-tier is malformed or unreadable\n'
     return
@@ -214,12 +230,20 @@ codex_tier_reason() {
   if [[ "$until" > 2026-12-31 ]]; then
     until=2026-12-31
   fi
+  if [ "$(fm_config_source_present "$stop_path")" != 0 ]; then
+    printf 'Codex credit rollout was stopped earlier or its status is unavailable\n'
+    return
+  fi
   reason=$(codex_expiry_reason "$until")
   if [ -z "$reason" ]; then
-    reason=$(codex_tier_quota_reason "$state/codex-credit-baseline" "$binary" "$cap") || return 1
+    reason=$(codex_tier_quota_reason "$state" "$binary" "$cap" "$stop_path") || return 1
   fi
   if [ -n "$reason" ]; then
     printf '%s\n' "$reason"
+  elif [ "$(fm_config_source_present "$stop_path")" != 0 ]; then
+    printf 'Codex credit rollout was stopped earlier or its status is unavailable\n'
+  elif ! current_config=$(fm_codex_tier_config "$file") || [ "$current_config" != "$config" ]; then
+    printf 'config/codex-service-tier changed or was removed during preflight\n'
   else
     codex_expiry_reason "$until"
   fi
@@ -227,13 +251,7 @@ codex_tier_reason() {
 
 file=$1 state=$2 binary=$3
 shift 3
-present=$(fm_config_source_present "$file" 2>/dev/null) || present=unknown
-[ "$present" != 0 ] || exec "$binary" "$@"
-if [ "$present" = unknown ]; then
-  reason='config/codex-service-tier could not be inspected'
-else
-  reason=$(codex_tier_reason "$file" "$state" "$binary" 2>/dev/null) || reason='Codex preflight failed'
-fi
+reason=$(codex_tier_reason "$file" "$state" "$binary" 2>/dev/null) || reason='Codex preflight failed'
 if [ -n "$reason" ]; then
   printf 'notice: codex fast mode skipped (%s); launching in standard mode\n' "$reason" >&2
   exec "$binary" --disable fast_mode -c 'service_tier="default"' "$@"

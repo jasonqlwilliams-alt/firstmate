@@ -779,11 +779,13 @@ Malformed, unreadable, and expired opt-ins also select Standard.
 Both tiers are set on the Codex command line for that launch, leaving the user's Codex configuration file alone.
 
 Fast consumes the plan allowance at a higher rate and can continue on purchased credits.
-When opting in with a credit balance, record the quota report's `account.accountId`, `account.email`, and `credits.remaining` in the primary home's gitignored `state/codex-credit-baseline`, in that order on one line with single spaces.
+When opting in with a credit balance, record once for the rollout the quota report's `account.accountId`, `account.email`, and `credits.remaining` in the primary home's gitignored `state/codex-credit-baseline`, in that order on one line with single spaces.
+Create the baseline with mode 0600 from the start, for example by setting `umask 077` before creating it.
 For example, a baseline of 1,000 credits and a cap of 500 credits stop Fast once the balance reaches 500.
 Choose the cap in credits using the account's purchase details.
-A missing or mismatched baseline, a missing required balance or cap, an unlimited balance, a balance above the baseline, or a reached cap selects Standard.
-Reset the baseline by hand after a top-up or reload.
+A missing, mismatched, or non-private baseline, a missing required balance or cap, or an unlimited balance selects Standard.
+A verified balance above the baseline or a reached cap stops Fast for the rest of the rollout, even if the balance later changes.
+Keep the original baseline and the resulting `state/codex-credit-rollout-stopped` marker for the duration of the rollout.
 Date-only tracking applies when the report provides neither a credit balance nor a spend-control measurement and the opt-in has no cap.
 If a spend-control measurement is present without a usable balance, the launch selects Standard because it cannot check the configured cap.
 
@@ -791,6 +793,7 @@ The guard runs before Codex starts and emits the fallback reason in the worker p
 A running worker keeps its selected tier until the next launch, including if it encounters a rate limit after startup.
 The opt-in, login identity, and balance stay in the primary home.
 To roll back, delete `config/codex-service-tier` in the primary.
+A launch already checking the opt-in selects Standard if the file changes or disappears before the final tier decision.
 The [Codex adapter reference](../.agents/skills/harness-adapters/references/harness/codex.md) records the CLI flag smoke check.
 
 ## Worker launch environment (config/launch-env-allowlist)
