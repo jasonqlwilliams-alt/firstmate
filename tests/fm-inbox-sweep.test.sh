@@ -598,8 +598,9 @@ test_failed_sweep_append_opens_no_recovery_episode() {
       acked:*) ;;
       *) fail "failedappend-$fault: the fixture must start with an acknowledged recovery record" ;;
     esac
-    cp "$marker" "$home/recovery-before" && touch -t 200001010000 "$marker" \
-      || fail "failedappend-$fault: could not save the original recovery record"
+    if ! cp "$marker" "$home/recovery-before" || ! touch -t 200001010000 "$marker"; then
+      fail "failedappend-$fault: could not save the original recovery record"
+    fi
     if [ "$(uname)" = Darwin ]; then
       marker_before=$(/usr/bin/stat -f '%i:%m' "$marker") || fail "failedappend-$fault: could not stat the recovery record"
     else
@@ -616,8 +617,9 @@ test_failed_sweep_append_opens_no_recovery_episode() {
       start_watcher "$home" 0
     elif [ "$fault" = full ]; then
       real_cat=$(command -v cat)
-      mkdir "$home/fakebin" && ln -s /dev/full "$seq" \
-        || fail "failedappend-full: could not prepare the full device"
+      if ! mkdir "$home/fakebin" || ! ln -s /dev/full "$seq"; then
+        fail "failedappend-full: could not prepare the full device"
+      fi
       cat > "$home/fakebin/cat" <<'SH'
 #!/usr/bin/env bash
 if [ "${1:-}" = "$FM_STATE_OVERRIDE/.wake-queue.seq" ]; then
@@ -629,8 +631,9 @@ SH
       PATH="$home/fakebin:$PATH" INBOX_TEST_CAT="$real_cat" LC_ALL=C start_watcher "$home" 0
     else
       seq_before=$(cat "$seq") || fail "failedappend-queue: could not read the original sequence"
-      [ -f "$queue" ] && [ ! -s "$queue" ] && chmod 0400 "$queue" \
-        || fail "failedappend-queue: could not prepare an empty read-only queue"
+      if [ ! -f "$queue" ] || [ -s "$queue" ] || ! chmod 0400 "$queue"; then
+        fail "failedappend-queue: could not prepare an empty read-only queue"
+      fi
       [ -r "$queue" ] && [ ! -w "$queue" ] || fail "failedappend-queue: permissions must block only writes"
       start_watcher "$home" 0
     fi
