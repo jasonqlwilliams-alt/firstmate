@@ -22,6 +22,7 @@ fm_codex_tier_config() {
 }
 
 codex_launch_profile() {
+  # shellcheck disable=SC2016 # The quoted program is interpreted by Perl.
   fm_run_timed 5 perl -MCwd=getcwd -MIPC::Open2 -MJSON::PP -MIO::Handle -e '
     for my $key (qw(OPENAI_API_KEY CODEX_API_KEY CODEX_ACCESS_TOKEN OPENAI_BASE_URL)) {
       exit 1 if ($ENV{$key} // "") ne "";
@@ -109,7 +110,7 @@ codex_launch_profile() {
 
 codex_tier_quota_reason() {
   local state=$1 model=$2 binary=$3 cap=$4
-  local raw row= login profile remaining workspace_limits used_credits runway outcome=invalid configured_model=
+  local raw row='' login profile remaining workspace_limits used_credits runway outcome=invalid configured_model=''
   local probe_status=0
   if [[ "${CODEX_HOME:-}" != /* ]]; then
     printf 'Codex quota unknown: launch Codex home is unresolved\n'

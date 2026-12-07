@@ -1095,7 +1095,7 @@ test_harness_switch_moves_the_record_and_clears_prior_wiring() {
 
 test_relaunch_reevaluates_codex_service_tier() (
   local dir out scenario login control_out
-  local OPENAI_API_KEY= CODEX_API_KEY= CODEX_ACCESS_TOKEN= OPENAI_BASE_URL= QUOTA_AXI_SNAPSHOT=
+  local OPENAI_API_KEY='' CODEX_API_KEY='' CODEX_ACCESS_TOKEN='' OPENAI_BASE_URL='' QUOTA_AXI_SNAPSHOT=''
   export OPENAI_API_KEY CODEX_API_KEY CODEX_ACCESS_TOKEN OPENAI_BASE_URL QUOTA_AXI_SNAPSHOT
   fm_test_unset_codex_workload_identity
   for scenario in fast mismatch pane-credential secondmate-absent secondmate-worker; do

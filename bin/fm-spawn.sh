@@ -5082,8 +5082,8 @@ LAUNCH=${LAUNCH//__PIPOSTURE__/$PI_POSTURE_FLAGS}
 LAUNCH=${LAUNCH//__CLAUDEPERMFLAG__/$CLAUDE_PERM_FLAG}
 spawn_apply_codex_tier() {
   [ "$HARNESS" = codex ] && [ "$RAW_LAUNCH" -eq 0 ] || return 0
-  local codex_command=codex codex_tier_flags= codex_tier_reason=$codex_tier_result
-  local checked_config=$codex_tier_result checked_model= codex_env_name
+  local codex_command=codex codex_tier_flags='' codex_tier_reason=$codex_tier_result
+  local checked_config=$codex_tier_result checked_model='' codex_env_name
   if [[ "$checked_config" = *$'\n'model\ * ]]; then
     checked_model=${checked_config##*$'\n'model }
     checked_config=${checked_config%$'\n'model *}

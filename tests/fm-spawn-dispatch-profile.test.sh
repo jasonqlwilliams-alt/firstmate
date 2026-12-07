@@ -780,7 +780,7 @@ test_codex_service_tier_absent_preserves_launch_defaults() {
 
 test_codex_service_tier_fast_launches_primary_workers() (
   local id out kind perl_bin
-  local OPENAI_API_KEY= CODEX_API_KEY= CODEX_ACCESS_TOKEN= OPENAI_BASE_URL= QUOTA_AXI_SNAPSHOT=
+  local OPENAI_API_KEY='' CODEX_API_KEY='' CODEX_ACCESS_TOKEN='' OPENAI_BASE_URL='' QUOTA_AXI_SNAPSHOT=''
   export OPENAI_API_KEY CODEX_API_KEY CODEX_ACCESS_TOKEN OPENAI_BASE_URL QUOTA_AXI_SNAPSHOT
   fm_test_unset_codex_workload_identity
   perl_bin=$(command -v perl)
@@ -827,7 +827,7 @@ SH
 
 test_codex_service_tier_respects_model_bounds() (
   local selection id out spawn_out
-  local CODEX_HOME OPENAI_API_KEY= CODEX_API_KEY= CODEX_ACCESS_TOKEN= OPENAI_BASE_URL= QUOTA_AXI_SNAPSHOT=
+  local CODEX_HOME OPENAI_API_KEY='' CODEX_API_KEY='' CODEX_ACCESS_TOKEN='' OPENAI_BASE_URL='' QUOTA_AXI_SNAPSHOT=''
   export CODEX_HOME OPENAI_API_KEY CODEX_API_KEY CODEX_ACCESS_TOKEN OPENAI_BASE_URL QUOTA_AXI_SNAPSHOT
   fm_test_unset_codex_workload_identity
   for selection in explicit configured configured-untrusted unresolved usable sol spark; do
@@ -948,7 +948,7 @@ test_codex_service_tier_respects_pane_credential_allowlist() {
 
 test_codex_service_tier_rechecks_after_endpoint_setup() (
   local scenario id out
-  local OPENAI_API_KEY= CODEX_API_KEY= CODEX_ACCESS_TOKEN= OPENAI_BASE_URL= QUOTA_AXI_SNAPSHOT=
+  local OPENAI_API_KEY='' CODEX_API_KEY='' CODEX_ACCESS_TOKEN='' OPENAI_BASE_URL='' QUOTA_AXI_SNAPSHOT=''
   export OPENAI_API_KEY CODEX_API_KEY CODEX_ACCESS_TOKEN OPENAI_BASE_URL QUOTA_AXI_SNAPSHOT
   fm_test_unset_codex_workload_identity
   for scenario in rollback expiry; do
@@ -1082,7 +1082,7 @@ test_codex_service_tier_falls_back_to_standard() {
       top-up) credits='{"remaining":1000.01}'; expect='exceeds the baseline' ;;
       wrong-baseline) baseline='account-b a@example.test 1000'; expect='baseline missing, invalid, or not private' ;;
       public-baseline) expect='not private' ;;
-      other-account) account=account-b; expect='destination login' ;;
+      other-account) account='account-b'; expect='destination login' ;;
       other-user) email=b@example.test; expect='destination login' ;;
       pi-source) source=pi:openai-codex; expect='destination login' ;;
       managed-fast-off) expect='managed policy disables Fast' ;;
@@ -1100,7 +1100,7 @@ test_codex_service_tier_falls_back_to_standard() {
     codex_tier_spawn "$id" "$config"
     fm_test_fake_codex_tier "$FAKEBIN_DIR" "$today" "$status" "$runway" "$credits" "$source" "$account" account-a "$email"
     (umask 077 && printf '%s\n' "$baseline" > "$HOME_DIR/state/codex-credit-baseline")
-    snapshot= api_key=
+    snapshot='' api_key=''
     case "$scenario" in
       rate-limited|failed-fresh) : > "$FAKEBIN_DIR/quota-axi-failed" ;;
       midnight-policy) printf '2027-01-01\n' > "$FAKEBIN_DIR/date-after-quota" ;;
