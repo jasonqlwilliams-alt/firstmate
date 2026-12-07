@@ -972,11 +972,16 @@ wedge_timer_check() {  # <window> <since-file> <triage-label> <escalation-count-
         if crew_worktree_written_since "$task" "$STATE" "$since_file"; then
           activity='writing its worktree'
           confirmation='the writes are real progress'
-        elif crew_awaits_no_ci_merge "$task"; then
-          activity='monitoring a PR with no CI checks'
-          confirmation='the PR still awaits merge'
         fi
         suppress_held_wedge "$win" "$since_file" "$escalation_file" "$task" && return 0
+        if [ -z "$activity" ]; then
+          if crew_awaits_no_ci_merge "$task"; then
+            activity='monitoring a PR with no CI checks'
+            confirmation='the PR still awaits merge'
+          fi
+          # That read takes time too, so a hold declared during it also counts.
+          suppress_held_wedge "$win" "$since_file" "$escalation_file" "$task" && return 0
+        fi
         if [ -n "$activity" ]; then
           wedge_defer "$win" "$since_file" "$label" "$age" "$activity" "$confirmation"
           return 0
