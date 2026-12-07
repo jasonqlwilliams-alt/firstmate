@@ -773,7 +773,10 @@ Use one space after `credit-cap` and omit comments and blank lines.
 The local date must be on or before December 31, 2026, both before preflight and at the final tier decision.
 `fm-spawn` runs a bounded, file-profile-only quota-axi probe in its own environment before sending the launch command.
 It matches the reported ChatGPT workspace ID and sign-in email against the Codex executable's native account response for the launch worktree.
-A Fast launch pins the checked executable and `CODEX_HOME` and unsets `OPENAI_API_KEY`, `CODEX_API_KEY`, `CODEX_ACCESS_TOKEN`, and `OPENAI_BASE_URL` in the launch environment.
+Fast requires an explicit Codex model on the launch command line and the default Codex home at `$HOME/.codex`.
+A Fast launch pins the checked executable and default Codex home and clears API-key, endpoint, and OpenAI workload identity environment overrides.
+An alternate caller `CODEX_HOME` or caller workload identity setting selects Standard.
+Projected Herdr starts select Standard because their launch worktree becomes available while the session presentation lock is held.
 Fast requires quota-axi 0.1.44 or later with `--profile-only` and Codex with effective configuration and workspace account information available through its app server.
 A custom inference provider, provider `env_key`, alternate endpoint, credential override, managed Fast-off policy, or unresolved inference configuration selects Standard.
 An unavailable or mismatched reading, a rate limit, or exhausted or unknown applicable model quota selects Standard.

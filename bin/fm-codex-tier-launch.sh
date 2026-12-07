@@ -26,6 +26,10 @@ codex_launch_profile() {
     for my $key (qw(OPENAI_API_KEY CODEX_API_KEY CODEX_ACCESS_TOKEN OPENAI_BASE_URL)) {
       exit 1 if ($ENV{$key} // "") ne "";
     }
+    exit 1 if grep { exists $ENV{$_} } qw(
+      OPENAI_FEDERATION_RULE_ID OPENAI_IDENTITY_TOKEN_FILE OPENAI_IDENTITY_TOKEN_SOURCE
+      OPENAI_SPIFFE_AUDIENCE OPENAI_SPIFFE_ID SPIFFE_ENDPOINT_SOCKET OPENAI_WORKLOAD_IDENTITY_CONTEXT
+    );
     my $pid = open2(my $output, my $input, $ARGV[0], "app-server", "--listen", "stdio://");
     $input->autoflush(1);
     sub call {
@@ -83,7 +87,7 @@ codex_launch_profile() {
         my $email = $account->{account}{email};
         $account->{account}{type} eq "chatgpt" && defined $workspace && defined $email
           or die "Unverified ChatGPT account";
-        {login => "$workspace $email", model => $config->{config}{model}};
+        {login => "$workspace $email"};
       }
     };
     kill "TERM", $pid;
@@ -207,9 +211,6 @@ EOF
     printf 'Codex quota unknown: account-wide availability is unresolved\n'
     return
   }
-  if [ "$model" = default ] || [ -z "$model" ]; then
-    model=$(jq -r '.model // empty' <<< "$profile") || return 1
-  fi
   if ! jq -e --arg model "$model" '
     ($model | ascii_downcase) as $id |
     ["gpt-5.3-codex-spark", "codex_bengalfox"] as $spark |
@@ -217,7 +218,7 @@ EOF
       map("model:" + .)) as $scopes |
     [.quotaSemantics.effectiveAvailability[] |
       select((.scope | ascii_downcase) as $scope | $scopes | index($scope) != null)] as $matched |
-    ($id != "" and (($matched | length) > 0 or $id == "gpt-6.2-sol" or $id == "gpt-6.2-astra")) and
+    (($matched | length) > 0 or $id == "gpt-6.2-sol" or $id == "gpt-6.2-astra") and
     all($matched[]; .status == "known" and .effectivePercentRemaining > 0 and
       (.runway.status == "through_reset" or .runway.status == "projected_exhaustion"))
   ' <<< "$row" >/dev/null; then
@@ -263,6 +264,10 @@ codex_tier_reason() {
   reason=$(codex_expiry_reason)
   if [ -n "$reason" ]; then
     printf '%s\n' "$reason"
+    return
+  fi
+  if [ -z "$model" ] || [ "$model" = default ]; then
+    printf 'Fast requires an explicit Codex model\n'
     return
   fi
   reason=$(codex_tier_quota_reason "$state" "$model" "$binary" "$cap") || return 1

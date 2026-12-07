@@ -5036,16 +5036,15 @@ LAUNCH=${LAUNCH//__MODELFLAG__/$MODELFLAG}
 LAUNCH=${LAUNCH//__EFFORTFLAG__/$EFFORTFLAG}
 LAUNCH=${LAUNCH//__PIPOSTURE__/$PI_POSTURE_FLAGS}
 LAUNCH=${LAUNCH//__CLAUDEPERMFLAG__/$CLAUDE_PERM_FLAG}
-if [ "$HARNESS" = codex ] && [ "$RAW_LAUNCH" -eq 0 ]; then
-  codex_bin=codex
-  codex_command=codex
+spawn_apply_codex_tier() {
+  [ "$HARNESS" = codex ] && [ "$RAW_LAUNCH" -eq 0 ] || return 0
+  local codex_bin=codex codex_command=codex codex_tier_flags=
+  local codex_tier_file="$CONFIG/codex-service-tier" codex_tier_secondmate=0
+  local codex_tier_reason codex_tier_home=${HOME:+$HOME/.codex}
   if [ "$RELAUNCH" -eq 1 ]; then
     codex_bin=$TARGET_BIN
     codex_command=$(shell_quote "$codex_bin")
   fi
-  codex_tier_flags=
-  codex_tier_file="$CONFIG/codex-service-tier"
-  codex_tier_secondmate=0
   if [ "$KIND" = secondmate ]; then
     codex_tier_secondmate=1
     codex_tier_file="$PROJ_ABS/config/codex-service-tier"
@@ -5057,8 +5056,11 @@ if [ "$HARNESS" = codex ] && [ "$RAW_LAUNCH" -eq 0 ]; then
   if [ "$(fm_config_source_present "$codex_tier_file" 2>/dev/null)" != 0 ]; then
     if [ "$codex_tier_secondmate" = 1 ]; then
       codex_tier_reason='the rollout is primary-home only'
+    elif [ "${CODEX_HOME-$codex_tier_home}" != "$codex_tier_home" ]; then
+      codex_tier_reason='Fast requires the default Codex home'
+    elif [ "$HERDR_PRESENTATION_ORDER_LOCK_HELD" = 1 ]; then
+      codex_tier_reason='Fast preflight is unavailable during Herdr presentation'
     else
-      codex_tier_home=${CODEX_HOME:-${HOME:+$HOME/.codex}}
       if [ "$RELAUNCH" -eq 0 ]; then
         codex_bin=$(resolve_spawn_executable codex) || codex_bin=
       fi
@@ -5072,12 +5074,18 @@ if [ "$HARNESS" = codex ] && [ "$RAW_LAUNCH" -eq 0 ]; then
       codex_tier_flags='-c '\''service_tier="default"'\'' '
       printf 'notice: codex fast mode skipped (%s); launching in standard mode\n' "$codex_tier_reason" >&2
     else
-      codex_command="/usr/bin/env -u OPENAI_API_KEY -u CODEX_API_KEY -u CODEX_ACCESS_TOKEN -u OPENAI_BASE_URL CODEX_HOME=$(shell_quote "$codex_tier_home") $(shell_quote "$codex_bin")"
+      codex_command="/usr/bin/env -u OPENAI_API_KEY -u CODEX_API_KEY -u CODEX_ACCESS_TOKEN -u OPENAI_BASE_URL"
+      codex_command+=" -u OPENAI_FEDERATION_RULE_ID -u OPENAI_IDENTITY_TOKEN_FILE -u OPENAI_IDENTITY_TOKEN_SOURCE"
+      codex_command+=" -u OPENAI_SPIFFE_AUDIENCE -u OPENAI_SPIFFE_ID -u SPIFFE_ENDPOINT_SOCKET -u OPENAI_WORKLOAD_IDENTITY_CONTEXT"
+      codex_command+=" CODEX_HOME=$(shell_quote "$codex_tier_home") $(shell_quote "$codex_bin")"
       codex_tier_flags='--enable fast_mode -c '\''service_tier="fast"'\'' '
     fi
   fi
   LAUNCH=${LAUNCH//__CODEXCOMMAND__/"$codex_command"}
   LAUNCH=${LAUNCH//__CODEXTIERFLAGS__/"$codex_tier_flags"}
+}
+if [ "$KIND" = secondmate ]; then
+  spawn_apply_codex_tier
 fi
 if [ "$HARNESS" = rovo ]; then
   ROVOCONFIGOVERRIDE=$(rovo_config_override_flag "$EFFORT" "$DATA" "$STATE" "$ID") || {
@@ -5227,6 +5235,10 @@ if [ -n "$SPAWN_TRACEPARENT" ]; then
     LAUNCH="unset TRACEPARENT; $LAUNCH"
   fi
 fi
+sleep 0.3
+if [ "$KIND" != secondmate ]; then
+  spawn_apply_codex_tier
+fi
 if [ "$LAUNCH_ENV_ENABLED" = 1 ]; then
   LAUNCH_ENV_PREFIX='/usr/bin/env -i'
   for env_name in HOME PATH USER LOGNAME SHELL TERM COLORTERM LANG LC_ALL LC_CTYPE \
@@ -5247,7 +5259,6 @@ if [ "$LAUNCH_ENV_ENABLED" = 1 ]; then
   fi
   LAUNCH="$LAUNCH_ENV_PREFIX /bin/sh -c $(shell_quote "$LAUNCH")"
 fi
-sleep 0.3
 spawn_send_literal "$T" "$LAUNCH"
 sleep 0.3
 if [ "${HERDR_PROJECTED:-0}" -eq 1 ]; then

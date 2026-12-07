@@ -317,6 +317,11 @@ make_stubs() {
   printf '%s\n' "$fakebin"
 }
 
+fm_test_unset_codex_workload_identity() {
+  unset OPENAI_FEDERATION_RULE_ID OPENAI_IDENTITY_TOKEN_FILE OPENAI_IDENTITY_TOKEN_SOURCE \
+    OPENAI_SPIFFE_AUDIENCE OPENAI_SPIFFE_ID SPIFFE_ENDPOINT_SOCKET OPENAI_WORKLOAD_IDENTITY_CONTEXT
+}
+
 fm_test_fake_codex_tier() {
   local fakebin=$1 today=$2 status=$3 runway=$4 credits=$5
   local source=${6:-oauth} account=${7:-account-a} login=${8:-account-a} email=${9:-a@example.test} date_bin
@@ -393,7 +398,9 @@ if [ "${1:-}" = app-server ]; then
   done
 else
   printf 'codex_home=%s\n' "${CODEX_HOME:-}"
-  if [ -n "${OPENAI_API_KEY+x}${CODEX_API_KEY+x}${CODEX_ACCESS_TOKEN+x}${OPENAI_BASE_URL+x}" ]; then
+  if [ -n "${OPENAI_API_KEY+x}${CODEX_API_KEY+x}${CODEX_ACCESS_TOKEN+x}${OPENAI_BASE_URL+x}" ] ||
+     [ -n "${OPENAI_FEDERATION_RULE_ID+x}${OPENAI_IDENTITY_TOKEN_FILE+x}${OPENAI_IDENTITY_TOKEN_SOURCE+x}" ] ||
+     [ -n "${OPENAI_SPIFFE_AUDIENCE+x}${OPENAI_SPIFFE_ID+x}${SPIFFE_ENDPOINT_SOCKET+x}${OPENAI_WORKLOAD_IDENTITY_CONTEXT+x}" ]; then
     printf 'credential_overrides=present\n'
   else
     printf 'credential_overrides=unset\n'
