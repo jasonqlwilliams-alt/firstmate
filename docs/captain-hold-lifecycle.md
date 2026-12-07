@@ -142,7 +142,9 @@ Three accepted limits remain deliberate:
 
 - A remote or secondmate hold retains the producer home's age and aging decision from the summary's capture time and threshold rather than being recomputed by the parent.
 - A rare concurrent answer-close and re-hold race can leave the newly re-held task without its age basis.
-- Cross-home summaries remain bounded by `FM_SNAPSHOT_SECONDMATE_DECISIONS` and `FM_SNAPSHOT_SECONDMATE_QUEUED`; Bearings warns with the number of queued rows left out per second mate, and `--all-queued` lifts the queued bound up to what each home publishes.
+- Bearings warns when a secondmate's queued rows are omitted from its home summary or from the default fleet view.
+  `--all-queued` shows all published queued rows from the sampled homes.
+  See [`fm-fleet-snapshot.sh --help`](../bin/fm-fleet-snapshot.sh) for the shared byte limit and reader compatibility.
 
 Re-holding through the wrapper with `--until` remains the durable fix rather than relying on the projection safety net.
 [`bin/fm-landed-lib.sh`](../bin/fm-landed-lib.sh) owns Recently Landed's shared selection and artifact-display compatibility rules.
