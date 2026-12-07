@@ -316,3 +316,52 @@ make_stubs() {
   fm_test_fake_sleep_noop "$fakebin"
   printf '%s\n' "$fakebin"
 }
+
+fm_test_fake_codex_tier() {
+  local fakebin=$1 today=$2 status=$3 runway=$4 credits=$5
+  local source=${6:-oauth} account=${7:-account-a} login=${8:-account-a} email=${9:-a@example.test} date_bin
+  date_bin=$(command -v date)
+  cat > "$fakebin/date" <<SH
+#!/bin/sh
+if [ "\${1:-}" = '+%Y-%m-%d' ]; then
+  printf '%s\\n' '$today'
+else
+  exec '$date_bin' "\$@"
+fi
+SH
+  cat > "$fakebin/quota-axi" <<'SH'
+#!/bin/sh
+dir=${0%/*}
+printf '%s\n' "$CODEX_HOME" "$*" >> "$dir/quota-axi.log"
+[ "$*" = '--provider codex --profile-only --full --json --no-credential-refresh' ] || exit 1
+cat "$dir/quota-axi.json"
+SH
+  jq -n --arg status "$status" --arg runway "$runway" --arg source "$source" \
+    --arg account "$account" --argjson credits "$credits" '
+    {schemaVersion:5, providers:[{
+      provider:"codex", source:$source, account:{accountId:$account,email:"a@example.test"}, credits:$credits,
+      state:{status:$status, stale:($status == "stale")},
+      quotaSemantics:{status:"known", effectiveAvailability:[
+        {scope:"all_models", status:"known", effectivePercentRemaining:40, runway:{status:$runway}}
+      ]}
+    }]}
+  ' > "$fakebin/quota-axi.json"
+  jq -cn --arg id "$login" --arg email "$email" '
+    {id:2,result:{account:{type:"chatgpt",email:$email},workspaceRouting:{chatgptAccountId:$id}}}
+  ' > "$fakebin/codex-login"
+  cat > "$fakebin/codex" <<'SH'
+#!/bin/sh
+if [ "${1:-}" = app-server ]; then
+  while IFS= read -r req; do
+    method=$(printf '%s\n' "$req" | jq -r .method)
+    case "$method" in
+      initialize) printf '%s\n' '{"id":1,"result":{}}' ;;
+      account/read) cat "${0%/*}/codex-login" ;;
+    esac
+  done
+else
+  printf 'arg=%s\n' "$@"
+fi
+SH
+  chmod +x "$fakebin/date" "$fakebin/quota-axi" "$fakebin/codex"
+}

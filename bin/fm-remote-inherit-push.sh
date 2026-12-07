@@ -71,13 +71,17 @@ while IFS= read -r rel; do
   esac
   source_present=$(fm_config_source_present "$source") || exit 1
   if [ "$source_present" = 1 ]; then
-    [ -f "$source" ] && [ ! -L "$source" ] || die "inherited source is unsafe: $source"
-    [ "$(file_link_count "$source")" = 1 ] || die "inherited source is hardlinked: $source"
-    if [ "$rel" = data/captain-shared.md ]; then
-      shared_captain_header_valid "$source" || die "shared captain preferences have no valid primary-authoritative header"
-    fi
     snapshot="$TMP/$(printf '%s' "$rel" | tr '/' '_')"
-    cp -p -- "$source" "$snapshot" || die "cannot snapshot inherited source: $source"
+    if [ "$rel" = config/codex-service-tier ]; then
+      fm_codex_tier_config "$source" > "$snapshot" || die "cannot snapshot Codex settings"
+    else
+      [ -f "$source" ] && [ ! -L "$source" ] || die "inherited source is unsafe: $source"
+      [ "$(file_link_count "$source")" = 1 ] || die "inherited source is hardlinked: $source"
+      if [ "$rel" = data/captain-shared.md ]; then
+        shared_captain_header_valid "$source" || die "shared captain preferences have no valid primary-authoritative header"
+      fi
+      cp -p -- "$source" "$snapshot" || die "cannot snapshot inherited source: $source"
+    fi
     [ -f "$snapshot" ] && [ ! -L "$snapshot" ] || die "inherited source snapshot is unsafe: $source"
     bytes=$(LC_ALL=C wc -c < "$snapshot" | tr -d ' ')
     hash=$(sha256_file "$snapshot") || die "cannot hash inherited source: $source"

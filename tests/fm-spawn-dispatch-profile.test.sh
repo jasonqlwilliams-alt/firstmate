@@ -746,188 +746,141 @@ test_cursor_allowlist_inherited_by_secondmate() {
 
 # --- config/codex-service-tier --------------------------------------------
 
-CODEX_FAST="--enable fast_mode -c 'service_tier=\"fast\"' --dangerously-bypass-approvals-and-sandbox"
-
-codex_tier_today() {
-  date +%Y-%m-%d
-}
-
-codex_tier_yesterday() {
-  perl -MPOSIX=strftime,mktime -e '
-    my ($y, $m, $d) = split /-/, $ARGV[0];
-    print strftime("%Y-%m-%d", localtime(mktime(0, 0, 12, $d - 1, $m - 1, $y - 1900)));
-  ' "$(codex_tier_today)"
-}
-
-# write_fake_codex_quota <fakebin> <state> <runway> <credits-json-or-empty> [exit]
-# Installs a fake quota-axi that logs its argv and prints one Codex reading.
-write_fake_codex_quota() {
-  local fakebin=$1 state=$2 runway=$3 credits=$4 code=${5:-0} stale=false semantics=known avail json
-  [ "$state" = fresh ] || stale=true
-  [ "$state" = fresh ] || semantics=unknown
-  if [ "$semantics" = known ]; then
-    avail='{"scope":"all_models","status":"known","effectivePercentRemaining":40,"runway":{"status":"'"$runway"'"}}'
-  else
-    avail='{"scope":"all_models","status":"unknown"}'
-  fi
-  json='{"generatedAt":"2026-12-06T00:00:00Z","schemaVersion":5,"providers":[{"provider":"codex","plan":"pro","windows":[],'
-  [ -z "$credits" ] || json="$json\"credits\":$credits,"
-  json="$json\"state\":{\"status\":\"$state\",\"stale\":$stale},\"quotaSemantics\":{\"status\":\"$semantics\",\"effectiveAvailability\":[$avail]}}]}"
-  printf '%s\n' "$json" > "$fakebin/quota-axi.json"
-  cat > "$fakebin/quota-axi" <<SH
-#!/bin/sh
-printf '%s\n' "\$*" >> "$fakebin/quota-axi.log"
-[ "$code" -eq 0 ] || exit $code
-cat "$fakebin/quota-axi.json"
-SH
-  chmod +x "$fakebin/quota-axi"
-}
-
-codex_tier_spawn() {  # <case-name> <id> <config-or-empty> [extra spawn args]
-  local name=$1 id=$2 config=$3 rec
-  shift 3
-  rec=$(make_spawn_case "$name" codex "$id")
+codex_tier_spawn() {
+  local rec
+  rec=$(make_spawn_case "$1" codex "$1")
   read_case_record "$rec"
-  [ -z "$config" ] || printf '%b' "$config" > "$HOME_DIR/config/codex-service-tier"
+  [ -z "$2" ] || printf '%b' "$2" > "$HOME_DIR/config/codex-service-tier"
 }
 
-test_codex_service_tier_absent_launches_standard_without_quota_read() {
-  local id=tier-absent out status launch
-  codex_tier_spawn tier-absent "$id" ''
-  write_fake_codex_quota "$FAKEBIN_DIR" fresh projected_exhaustion '{"remaining":100}'
-  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" --harness codex)
-  status=$?
-  expect_code 0 "$status" "codex spawn without the opt-in should succeed: $out"
-  launch=$(cat "$LAUNCH_LOG")
-  assert_contains "$launch" "codex --dangerously-bypass-approvals-and-sandbox" "absent opt-in must keep the standard codex launch"
-  assert_not_contains "$launch" "service_tier" "absent opt-in must not add fast flags"
-  assert_not_contains "$out" "fast mode skipped" "absent opt-in must print no notice"
+run_codex_tier_pane() (
+  cd "$1" || return 1
+  CODEX_HOME="$CASE_DIR/pane-account" HOME="$CASE_DIR/pane-home" PATH="$FAKEBIN_DIR:$PATH" \
+    bash -c "$(cat "$LAUNCH_LOG")" 2>&1
+)
+
+test_codex_service_tier_absent_preserves_launch_defaults() {
+  local id=tier-absent out
+  codex_tier_spawn "$id" ''
+  fm_test_fake_codex_tier "$FAKEBIN_DIR" 2026-12-31 fresh through_reset 'null'
+  run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" --harness codex >/dev/null ||
+    fail "Codex should spawn without the opt-in"
+  out=$(run_codex_tier_pane "$WT_DIR") || fail "Codex pane launch failed: $out"
+  assert_contains "$out" 'arg=--dangerously-bypass-approvals-and-sandbox' "Codex launch arguments must survive"
+  assert_not_contains "$out" "service_tier" "absent opt-in must preserve the configured default tier"
   assert_absent "$FAKEBIN_DIR/quota-axi.log" "absent opt-in must not read quota"
-  pass "config/codex-service-tier absent: codex launches standard and quota is not read"
+  pass "absent Codex opt-in preserves the launch defaults"
 }
 
-test_codex_service_tier_fast_healthy_adds_flags_to_worker_and_scout() {
-  local id=tier-fast out status launch kind
-  for kind in ship scout; do
-    id=tier-fast-$kind
-    codex_tier_spawn "tier-fast-$kind" "$id" "fast\nuntil $(codex_tier_today)\n"
-    write_fake_codex_quota "$FAKEBIN_DIR" fresh projected_exhaustion '{"remaining":100,"unlimited":false,"unit":"credits"}'
-    if [ "$kind" = ship ]; then
-      out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" --harness codex --model gpt-5)
-    else
-      out=$(run_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" --scout --harness codex --model gpt-5)
+test_codex_service_tier_fast_launches_worker_scout_and_secondmate() {
+  local id out kind target pane state
+  for kind in ship scout secondmate; do
+    id="tier-fast-$kind"
+    codex_tier_spawn "$id" 'fast\nuntil 2026-12-31\ncredit-cap 100.25\n'
+    fm_test_fake_codex_tier "$FAKEBIN_DIR" 2026-12-31 fresh exhausted_now '{"remaining":899.76,"unlimited":false}'
+    target="$PROJ_DIR"
+    pane="$WT_DIR"
+    state="$HOME_DIR/state"
+    if [ "$kind" = secondmate ]; then
+      target="$CASE_DIR/secondmate-home"
+      pane="$target"
+      state="$target/state"
+      make_seeded_secondmate_home "$target" "$id"
+      printf 'account-a a@example.test 25\n' > "$HOME_DIR/state/codex-credit-baseline"
     fi
-    status=$?
-    expect_code 0 "$status" "fast $kind spawn should succeed: $out"
-    launch=$(cat "$LAUNCH_LOG")
-    assert_contains "$launch" "codex --model 'gpt-5' $CODEX_FAST" "fast $kind launch must carry the fast flags"
-    assert_contains "$launch" 'notify=' "fast $kind launch must keep the turn-end notify"
-    assert_not_contains "$out" "fast mode skipped" "healthy quota must print no skip notice"
-    assert_grep "--provider codex --json --no-credential-refresh" "$FAKEBIN_DIR/quota-axi.log" "quota must be read read-only for codex"
+    mkdir -p "$state"
+    printf 'account-a a@example.test 1000\n' > "$state/codex-credit-baseline"
+    if [ "$kind" = ship ]; then
+      out=$(CODEX_HOME="$CASE_DIR/caller-account" run_ship_spawn "$HOME_DIR" "$pane" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$target" --harness codex)
+    else
+      out=$(CODEX_HOME="$CASE_DIR/caller-account" run_spawn "$HOME_DIR" "$pane" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$target" "--$kind" --harness codex)
+    fi
+    expect_code 0 "$?" "$kind spawn should succeed: $out"
+    assert_absent "$FAKEBIN_DIR/quota-axi.log" "the caller must not read quota"
+    out=$(run_codex_tier_pane "$pane") || fail "$kind pane launch failed: $out"
+    assert_contains "$out" 'arg=service_tier="fast"' "a draw of 100.24 is below the 100.25 cap on the final day"
+    assert_contains "$out" $'arg=--enable\narg=fast_mode' "fast launch must enable the feature"
+    assert_contains "$out" 'arg=--dangerously-bypass-approvals-and-sandbox' "the ordinary Codex flags must survive"
+    assert_grep "$CASE_DIR/pane-account" "$FAKEBIN_DIR/quota-axi.log" "quota must use the destination profile"
+    if [ "$kind" != secondmate ]; then
+      assert_contains "$out" 'arg=notify=' "worker launch must retain its turn-end notification"
+    fi
   done
-  pass "config/codex-service-tier fast with healthy quota adds the fast flags to worker and scout launches"
+  pass "ships, scouts, and secondmates use destination quota and home-local credit state"
 }
 
-test_codex_service_tier_fast_reaches_secondmate_and_inherits() {
-  local id=tier-sm sm out status launch
-  codex_tier_spawn tier-sm "$id" "# Codex fast mode\nfast\nuntil $(codex_tier_today)\n"
-  write_fake_codex_quota "$FAKEBIN_DIR" fresh through_reset '{"remaining":100}'
+test_codex_service_tier_inheritance_excludes_private_state() (
+  local id=tier-inherit sm
+  codex_tier_spawn "$id" 'fast\nuntil 2026-12-31\ncredit-cap 500\n'
   sm="$CASE_DIR/secondmate-home"
   make_seeded_secondmate_home "$sm" "$id"
-  out=$(run_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$sm" --secondmate --harness codex)
-  status=$?
-  expect_code 0 "$status" "fast codex secondmate should spawn: $out"
-  launch=$(cat "$LAUNCH_LOG")
-  assert_contains "$launch" "codex $CODEX_FAST" "secondmate launch must carry the fast flags"
-  cmp -s "$HOME_DIR/config/codex-service-tier" "$sm/config/codex-service-tier" \
-    || fail "secondmate did not inherit config/codex-service-tier"
-  (
-    # shellcheck source=/dev/null
-    . "$ROOT/bin/fm-config-inherit-lib.sh"
-    rm "$HOME_DIR/config/codex-service-tier"
-    propagate_secondmate_inheritance "$HOME_DIR" "$sm" >/dev/null
-  ) || fail "codex-service-tier removal failed to converge"
-  assert_absent "$sm/config/codex-service-tier" "deleting the primary opt-in must roll the secondmate back"
-  pass "config/codex-service-tier reaches secondmate launches, is inherited, and its deletion propagates"
-}
+  printf 'account-a a@example.test 1000\n' > "$HOME_DIR/state/codex-credit-baseline"
+  # shellcheck source=bin/fm-config-inherit-lib.sh
+  . "$ROOT/bin/fm-config-inherit-lib.sh"
+  propagate_secondmate_inheritance "$HOME_DIR" "$sm" >/dev/null || fail "valid inheritance failed"
+  assert_equals "$(cat "$HOME_DIR/config/codex-service-tier")" "$(cat "$sm/config/codex-service-tier")" "canonical opt-in should be inherited"
+  assert_absent "$sm/state/codex-credit-baseline" "credit baseline must remain home-local"
+  printf 'credit-baseline 1000\n' >> "$HOME_DIR/config/codex-service-tier"
+  propagate_secondmate_inheritance "$HOME_DIR" "$sm" >/dev/null || fail "malformed inheritance failed"
+  [ -f "$sm/config/codex-service-tier" ] && [ ! -s "$sm/config/codex-service-tier" ] ||
+    fail "legacy balance must be redacted while still withholding Fast"
+  rm "$HOME_DIR/config/codex-service-tier"
+  propagate_secondmate_inheritance "$HOME_DIR" "$sm" >/dev/null || fail "rollback push failed"
+  assert_absent "$sm/config/codex-service-tier" "rollback must remove the inherited opt-in"
+  pass "inheritance copies the canonical opt-in and excludes credit baseline data"
+)
 
-test_codex_service_tier_skips_fast_with_notice() {
-  local scenario id out status launch config expect
-  for scenario in unknown-exit stale rate-limited exhausted-no-credits expired cap-reached; do
-    id=tier-skip-$scenario
-    config="fast\nuntil $(codex_tier_today)\n"
+test_codex_service_tier_falls_back_to_standard() {
+  local scenario id out config expect today status runway credits source account email baseline
+  for scenario in stale unknown rate-limited exhausted expired after-hard-stop cap-reached no-cap invalid-balance top-up wrong-baseline other-account other-user pi-source malformed padded blank comment legacy-baseline; do
+    id="tier-skip-$scenario"
+    config='fast\nuntil 2026-12-31\ncredit-cap 100.25\n'
+    today=2026-12-31 status=fresh runway=through_reset credits='{"remaining":900}'
+    source=oauth account=account-a email=a@example.test baseline='account-a a@example.test 1000'
     case "$scenario" in
-      expired) config="fast\nuntil $(codex_tier_yesterday)\n" ;;
-      cap-reached) config="fast\nuntil $(codex_tier_today)\ncredit-baseline 1000\ncredit-cap 100\n" ;;
+      stale) status=stale; expect='quota unknown' ;;
+      unknown) runway=unknown; expect='availability is unresolved' ;;
+      rate-limited) status=rate_limited; expect='rate-limited' ;;
+      exhausted) runway=exhausted_now; credits='{"remaining":0}'; baseline='account-a a@example.test 0'; expect='no verified credits' ;;
+      expired) config='fast\nuntil 2026-12-30\n'; expect='expired after 2026-12-30' ;;
+      after-hard-stop) today=2027-01-01; config='fast\nuntil 2099-01-01\n'; expect='expired after 2026-12-31' ;;
+      cap-reached) credits='{"remaining":899.75}'; expect='credit cap reached' ;;
+      no-cap) config='fast\nuntil 2026-12-31\n'; expect='without a configured credit cap' ;;
+      invalid-balance) config='fast\nuntil 2026-12-31\n'; credits='{"remaining":"broken"}'; expect='balance unknown' ;;
+      top-up) credits='{"remaining":1000.01}'; expect='exceeds the baseline' ;;
+      wrong-baseline) baseline='account-b a@example.test 1000'; expect='baseline missing or invalid' ;;
+      other-account) account=account-b; expect='destination login' ;;
+      other-user) email=b@example.test; expect='destination login' ;;
+      pi-source) source=pi:openai-codex; expect='destination login' ;;
+      malformed) config='ultrafast\nuntil 2026-12-31\n'; expect='malformed' ;;
+      padded) config='fast\nuntil  2026-12-31\n'; expect='malformed' ;;
+      blank) config='fast\nuntil 2026-12-31\n\n'; expect='malformed' ;;
+      comment) config='# opt-in\nfast\nuntil 2026-12-31\n'; expect='malformed' ;;
+      legacy-baseline) config='fast\nuntil 2026-12-31\ncredit-baseline 1000\n'; expect='malformed' ;;
     esac
-    codex_tier_spawn "tier-skip-$scenario" "$id" "$config"
-    case "$scenario" in
-      unknown-exit) write_fake_codex_quota "$FAKEBIN_DIR" fresh projected_exhaustion '{"remaining":100}' 1; expect='quota unknown' ;;
-      stale) write_fake_codex_quota "$FAKEBIN_DIR" stale projected_exhaustion '{"remaining":100}'; expect='quota unknown' ;;
-      rate-limited) write_fake_codex_quota "$FAKEBIN_DIR" rate_limited projected_exhaustion ''; expect='rate-limited' ;;
-      exhausted-no-credits) write_fake_codex_quota "$FAKEBIN_DIR" fresh exhausted_now '{"remaining":0,"unlimited":false}'; expect='no credits' ;;
-      expired) write_fake_codex_quota "$FAKEBIN_DIR" fresh projected_exhaustion '{"remaining":100}'; expect="expired after $(codex_tier_yesterday)" ;;
-      cap-reached) write_fake_codex_quota "$FAKEBIN_DIR" fresh projected_exhaustion '{"remaining":899.75}'; expect='credit cap reached: 100 of 100' ;;
-    esac
+    codex_tier_spawn "$id" "$config"
+    fm_test_fake_codex_tier "$FAKEBIN_DIR" "$today" "$status" "$runway" "$credits" "$source" "$account" account-a "$email"
+    printf '%s\n' "$baseline" > "$HOME_DIR/state/codex-credit-baseline"
     out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" --harness codex)
-    status=$?
-    expect_code 0 "$status" "$scenario must still spawn in standard mode: $out"
-    launch=$(cat "$LAUNCH_LOG")
-    assert_contains "$launch" "codex --dangerously-bypass-approvals-and-sandbox" "$scenario must launch standard codex"
-    assert_not_contains "$launch" "service_tier" "$scenario must not add fast flags"
-    [ "$(printf '%s\n' "$out" | grep -c 'notice: codex fast mode skipped')" -eq 1 ] \
-      || fail "$scenario must print exactly one skip notice: $out"
+    expect_code 0 "$?" "$scenario must still spawn: $out"
+    out=$(run_codex_tier_pane "$WT_DIR") || fail "$scenario pane launch failed: $out"
+    assert_contains "$out" $'arg=--disable\narg=fast_mode' "$scenario must disable configured Fast"
+    assert_contains "$out" 'arg=service_tier="default"' "$scenario must explicitly select Standard"
+    assert_contains "$out" "notice: codex fast mode skipped (" "$scenario must print a fallback notice"
     assert_contains "$out" "$expect" "$scenario notice must say why"
+    assert_not_contains "$out" 'arg=service_tier="fast"' "$scenario must withhold Fast"
   done
-  pass "config/codex-service-tier skips fast with one notice on unknown, stale, stalled, expired, or capped quota"
-}
-
-test_codex_service_tier_allows_credit_overflow_and_inclusive_expiry() {
-  local scenario id out status launch config
-  for scenario in exhausted-with-credits under-cap; do
-    id=tier-ok-$scenario
-    config="fast\nuntil $(codex_tier_today)\n"
-    [ "$scenario" = under-cap ] && config="fast\nuntil $(codex_tier_today)\ncredit-baseline 1000\ncredit-cap 100\n"
-    codex_tier_spawn "tier-ok-$scenario" "$id" "$config"
-    case "$scenario" in
-      exhausted-with-credits) write_fake_codex_quota "$FAKEBIN_DIR" fresh exhausted_now '{"remaining":5000,"unlimited":false}' ;;
-      under-cap) write_fake_codex_quota "$FAKEBIN_DIR" fresh projected_exhaustion '{"remaining":900.25}' ;;
-    esac
-    out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" --harness codex)
-    status=$?
-    expect_code 0 "$status" "$scenario spawn should succeed: $out"
-    launch=$(cat "$LAUNCH_LOG")
-    assert_contains "$launch" "codex $CODEX_FAST" "$scenario must launch fast"
-    assert_not_contains "$out" "fast mode skipped" "$scenario must print no skip notice"
-  done
-  pass "config/codex-service-tier allows purchased-credit overflow, stays on through its until date, and below the cap"
-}
-
-test_codex_service_tier_invalid_refuses_codex_only() {
-  local config id out status launch n=0
-  for config in 'ultrafast\nuntil 2099-01-01\n' 'fast\n' 'fast\nuntil 2099-13-01\n' 'fast\nuntil 2099-01-01\ncredit-cap 5\n' 'fast\nuntil 2099-01-01\nspeed max\n'; do
-    n=$((n + 1))
-    id=tier-invalid-$n
-    codex_tier_spawn "tier-invalid-$n" "$id" "$config"
-    write_fake_codex_quota "$FAKEBIN_DIR" fresh projected_exhaustion '{"remaining":100}'
-    out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" --harness codex)
-    status=$?
-    expect_code 1 "$status" "malformed opt-in $n must refuse the codex spawn"
-    assert_contains "$out" "config/codex-service-tier" "refusal $n must name the file"
-    [ ! -s "$LAUNCH_LOG" ] || fail "malformed opt-in $n must launch nothing"
-    assert_absent "$HOME_DIR/state/$id.meta" "refusal $n must happen before meta is written"
-  done
-  pass "a malformed config/codex-service-tier refuses codex launches before any endpoint or metadata"
+  pass "Codex opt-in failures select Standard and emit the reason in the pane"
 }
 
 test_claude_launch_ignores_codex_service_tier() {
   local id rec out status launch config n=0
-  for config in "fast\nuntil $(codex_tier_today)\n" 'not a valid opt-in\n'; do
+  for config in 'fast\nuntil 2026-12-31\n' 'not a valid opt-in\n'; do
     n=$((n + 1))
     id=tier-claude-$n
     rec=$(make_spawn_case "tier-claude-$n" claude "$id")
     read_case_record "$rec"
-    write_fake_codex_quota "$FAKEBIN_DIR" fresh projected_exhaustion '{"remaining":100}'
+    fm_test_fake_codex_tier "$FAKEBIN_DIR" 2026-12-31 fresh through_reset 'null'
     printf '%b' "$config" > "$HOME_DIR/config/codex-service-tier"
     out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR")
     status=$?
@@ -1833,12 +1786,10 @@ test_claude_permission_mode_auto_swaps_only_the_permission_flag
 test_claude_permission_mode_auto_reaches_scout_launch
 test_claude_permission_mode_invalid_refuses_before_endpoint_or_metadata
 test_non_claude_harness_ignores_claude_permission_mode
-test_codex_service_tier_absent_launches_standard_without_quota_read
-test_codex_service_tier_fast_healthy_adds_flags_to_worker_and_scout
-test_codex_service_tier_fast_reaches_secondmate_and_inherits
-test_codex_service_tier_skips_fast_with_notice
-test_codex_service_tier_allows_credit_overflow_and_inclusive_expiry
-test_codex_service_tier_invalid_refuses_codex_only
+test_codex_service_tier_absent_preserves_launch_defaults
+test_codex_service_tier_fast_launches_worker_scout_and_secondmate
+test_codex_service_tier_inheritance_excludes_private_state
+test_codex_service_tier_falls_back_to_standard
 test_claude_launch_ignores_codex_service_tier
 test_non_claude_harness_ignores_config_dir
 test_claude_crewmate_launch_carries_the_attribution_policy
