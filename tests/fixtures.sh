@@ -357,7 +357,10 @@ if [ -f "$dir/replace-opt-in" ]; then
 elif [ -f "$dir/remove-opt-in" ]; then
   rm "${FM_TEST_CODEX_OPT_IN:?}" || exit 1
 fi
-cat "$dir/quota-axi.json"
+cat "$dir/quota-axi.json" || exit 1
+if [ -f "$dir/quota-axi-failed" ]; then
+  exit 1
+fi
 SH
   jq -n --arg status "$status" --arg runway "$runway" --arg source "$source" \
     --arg account "$account" --argjson credits "$credits" '
@@ -375,7 +378,7 @@ SH
     {id:4,result:{account:{type:"chatgpt",email:$email},
       workspaceRouting:{chatgptAccountId:$id,backendOrigin:"https://chatgpt.com"}}}
   ' > "$fakebin/codex-login"
-  printf '%s\n' '{"id":2,"result":{"config":{"model_provider":"openai","model":"gpt-6.2-sol"}}}' > "$fakebin/codex-config.json"
+  printf '%s\n' '{"id":2,"result":{"config":{"model_provider":"openai","model":"gpt-6.2-sol"},"layers":[]}}' > "$fakebin/codex-config.json"
   printf '%s\n' '{"id":3,"result":{"requirements":null}}' > "$fakebin/codex-requirements.json"
   cat > "$fakebin/codex" <<'SH'
 #!/bin/sh

@@ -1098,7 +1098,7 @@ test_relaunch_reevaluates_codex_service_tier() (
   local OPENAI_API_KEY= CODEX_API_KEY= CODEX_ACCESS_TOKEN= OPENAI_BASE_URL= QUOTA_AXI_SNAPSHOT=
   export OPENAI_API_KEY CODEX_API_KEY CODEX_ACCESS_TOKEN OPENAI_BASE_URL QUOTA_AXI_SNAPSHOT
   fm_test_unset_codex_workload_identity
-  for scenario in fast mismatch secondmate-absent secondmate-worker; do
+  for scenario in fast mismatch pane-credential secondmate-absent secondmate-worker; do
     dir=$(new_case "codex-tier-$scenario" rl-tier)
     add_ship_task "$dir" rl-tier claude
     mkdir -p "$dir/home/config"
@@ -1111,6 +1111,9 @@ test_relaunch_reevaluates_codex_service_tier() (
       printf 'secondmate-fixture\n' > "$dir/home/.fm-secondmate-home"
     fi
     fm_test_fake_codex_tier "$dir/fakebin" 2026-12-06 fresh through_reset null oauth account-a "$login"
+    if [ "$scenario" = pane-credential ]; then
+      printf 'OPENAI_API_KEY\n' > "$dir/home/config/launch-env-allowlist"
+    fi
     printf 'codex' > "$dir/fake/becomes"
     control_out=$(CODEX_HOME="$dir/user-home/.codex" run_control "$dir" rl-tier relaunch --harness codex --model gpt-6.2-sol --note "switching runtime")
     expect_code 0 "$?" "codex relaunch ($scenario) should succeed"$'\n'"$control_out"
@@ -1135,6 +1138,12 @@ test_relaunch_reevaluates_codex_service_tier() (
       assert_contains "$out" "codex_home=$dir/user-home/.codex" "the replacement must use the checked default Codex home"
       assert_contains "$out" $'arg=--model\narg=gpt-6.2-sol' "the replacement must launch the checked model explicitly"
       assert_contains "$out" 'credential_overrides=unset' "the Fast replacement must clear credential overrides"
+    elif [ "$scenario" = pane-credential ]; then
+      assert_contains "$out" 'arg=service_tier="default"' "the allowlisted key must select Standard"
+      assert_contains "$control_out" 'OPENAI_API_KEY is retained by the launch environment allowlist' "the relaunch must report the retained key"
+      assert_contains "$out" 'credential_overrides=present' "the replacement must receive its allowlisted key"
+      assert_absent "$dir/fakebin/quota-axi.log" "the allowlisted key must bypass the Fast preflight"
+      continue
     else
       assert_contains "$out" 'arg=service_tier="default"' "an account mismatch selects Standard"
       assert_contains "$control_out" "destination login" "fm-spawn should say why Fast was skipped"

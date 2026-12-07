@@ -3357,6 +3357,11 @@ fi
 
 if [ "$HARNESS" = codex ] && [ "$RAW_LAUNCH" -eq 0 ]; then
   codex_tier_result=
+  codex_launch_env_overrides=(
+    OPENAI_API_KEY CODEX_API_KEY CODEX_ACCESS_TOKEN OPENAI_BASE_URL
+    OPENAI_FEDERATION_RULE_ID OPENAI_IDENTITY_TOKEN_FILE OPENAI_IDENTITY_TOKEN_SOURCE
+    OPENAI_SPIFFE_AUDIENCE OPENAI_SPIFFE_ID SPIFFE_ENDPOINT_SOCKET OPENAI_WORKLOAD_IDENTITY_CONTEXT
+  )
   codex_tier_file="$CONFIG/codex-service-tier"
   codex_tier_secondmate=0
   codex_tier_home=${HOME:+$HOME/.codex}
@@ -3369,10 +3374,17 @@ if [ "$HARNESS" = codex ] && [ "$RAW_LAUNCH" -eq 0 ]; then
   fi
   [[ "$codex_tier_file" = /* ]] || codex_tier_file="$PWD/$codex_tier_file"
   if [ "$(fm_config_source_present "$codex_tier_file" 2>/dev/null)" != 0 ]; then
+    codex_tier_allowlisted_env=
+    for codex_env_name in CODEX_HOME "${codex_launch_env_overrides[@]}"; do
+      if [[ $'\n'"$LAUNCH_ENV_NAMES"$'\n' == *$'\n'"$codex_env_name"$'\n'* ]]; then
+        codex_tier_allowlisted_env=$codex_env_name
+        break
+      fi
+    done
     if [ "$codex_tier_secondmate" = 1 ]; then
       codex_tier_result='the rollout is primary-home only'
-    elif [[ $'\n'"$LAUNCH_ENV_NAMES"$'\n' == *$'\nCODEX_HOME\n'* ]]; then
-      codex_tier_result='CODEX_HOME is retained by the launch environment allowlist'
+    elif [ -n "$codex_tier_allowlisted_env" ]; then
+      codex_tier_result="$codex_tier_allowlisted_env is retained by the launch environment allowlist"
     elif [ "${CODEX_HOME-$codex_tier_home}" != "$codex_tier_home" ]; then
       codex_tier_result='Fast requires the default Codex home'
     elif codex_tier_bin=$(resolve_spawn_executable codex); then
@@ -5071,23 +5083,30 @@ LAUNCH=${LAUNCH//__CLAUDEPERMFLAG__/$CLAUDE_PERM_FLAG}
 spawn_apply_codex_tier() {
   [ "$HARNESS" = codex ] && [ "$RAW_LAUNCH" -eq 0 ] || return 0
   local codex_command=codex codex_tier_flags= codex_tier_reason=$codex_tier_result
+  local checked_config=$codex_tier_result checked_model= codex_env_name
+  if [[ "$checked_config" = *$'\n'model\ * ]]; then
+    checked_model=${checked_config##*$'\n'model }
+    checked_config=${checked_config%$'\n'model *}
+  fi
   if [ "$RELAUNCH" -eq 1 ]; then
     codex_command=$(shell_quote "$TARGET_BIN")
   fi
-  case "$codex_tier_result" in
+  case "$checked_config" in
     fast|fast$'\n'credit-cap\ *)
       if [ "$RELAUNCH" -eq 1 ] && [ "$TARGET_BIN" != "$codex_tier_bin" ]; then
         codex_tier_reason='the replacement Codex executable differs from the checked executable'
       else
         codex_tier_reason=$("$SCRIPT_DIR/fm-codex-tier-launch.sh" --recheck \
-          "$codex_tier_file" "$STATE_REAL" "$codex_tier_result") || codex_tier_reason='Codex preflight recheck failed'
+          "$codex_tier_file" "$STATE_REAL" "$checked_config") || codex_tier_reason='Codex preflight recheck failed'
       fi
       if [ -z "$codex_tier_reason" ]; then
-        codex_command="/usr/bin/env -u OPENAI_API_KEY -u CODEX_API_KEY -u CODEX_ACCESS_TOKEN -u OPENAI_BASE_URL"
-        codex_command+=" -u OPENAI_FEDERATION_RULE_ID -u OPENAI_IDENTITY_TOKEN_FILE -u OPENAI_IDENTITY_TOKEN_SOURCE"
-        codex_command+=" -u OPENAI_SPIFFE_AUDIENCE -u OPENAI_SPIFFE_ID -u SPIFFE_ENDPOINT_SOCKET -u OPENAI_WORKLOAD_IDENTITY_CONTEXT"
+        codex_command=/usr/bin/env
+        for codex_env_name in "${codex_launch_env_overrides[@]}"; do
+          codex_command+=" -u $codex_env_name"
+        done
         codex_command+=" CODEX_HOME=$(shell_quote "$codex_tier_home") $(shell_quote "$codex_tier_bin")"
         codex_tier_flags='--enable fast_mode -c '\''service_tier="fast"'\'' -c '\''model_provider="openai"'\'' '
+        codex_tier_flags+="$(model_flag_for_harness codex "$checked_model")"
       fi
       ;;
   esac

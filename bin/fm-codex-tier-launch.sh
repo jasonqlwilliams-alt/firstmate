@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Print the checked Fast opt-in or the reason to use Standard.
+# Print the checked Fast opt-in, optionally followed by "model <id>", or the reason to use Standard.
 # Usage: fm-codex-tier-launch.sh <opt-in-file> <state-dir> <model> <codex-bin>
 # The config/codex-service-tier section in docs/configuration.md owns the policy.
 
@@ -64,7 +64,7 @@ codex_launch_profile() {
       }) or die "Codex initialization failed";
       print $input "{\"method\":\"initialized\"}\n";
       my $cwd = getcwd() // die "Unresolved workspace directory";
-      my $config = call(2, "config/read", {cwd => $cwd});
+      my $config = call(2, "config/read", {cwd => $cwd, includeLayers => JSON::PP::true});
       my $managed = call(3, "configRequirements/read");
       ref($managed) eq "HASH" && exists $managed->{requirements}
         or die "Unverified managed requirements";
@@ -87,7 +87,17 @@ codex_launch_profile() {
         my $email = $account->{account}{email};
         $account->{account}{type} eq "chatgpt" && defined $workspace && defined $email
           or die "Unverified ChatGPT account";
-        {login => "$workspace $email"};
+        my $model = $config->{config}{model};
+        my $layers = $config->{layers};
+        if (defined $model && ref($layers) eq "ARRAY" &&
+          !grep {
+            defined $_->{disabledReason} && ($_->{name}{type} // "") eq "project" &&
+              defined $_->{config}{model} && $_->{config}{model} ne $model
+          } @$layers) {
+          {login => "$workspace $email", model => $model};
+        } else {
+          {login => "$workspace $email"};
+        }
       }
     };
     kill "TERM", $pid;
@@ -99,25 +109,30 @@ codex_launch_profile() {
 
 codex_tier_quota_reason() {
   local state=$1 model=$2 binary=$3 cap=$4
-  local raw row login profile remaining workspace_limits used_credits runway outcome=invalid
+  local raw row= login profile remaining workspace_limits used_credits runway outcome=invalid configured_model=
+  local probe_status=0
   if [[ "${CODEX_HOME:-}" != /* ]]; then
     printf 'Codex quota unknown: launch Codex home is unresolved\n'
     return
   fi
-  if ! raw=$(fm_run_timed 20 quota-axi --provider codex --profile-only --full --json </dev/null); then
-    printf 'Codex quota unknown: native quota-axi probe failed or timed out (Fast requires quota-axi 0.1.44 or later with --profile-only)\n'
-    return
-  fi
-  if ! printf '%s\n' "$raw" | fm_quota_json_valid; then
+  raw=$(fm_run_timed 20 quota-axi --provider codex --profile-only --full --json </dev/null) || probe_status=$?
+  if printf '%s\n' "$raw" | fm_quota_json_valid; then
+    row=$(jq -ce '.providers[] | select(.provider == "codex")' <<< "$raw") || row=
+    # quota-axi reports rate limits in JSON even when the sole probe exits nonzero.
+    if [ -n "$row" ] && jq -e '.state.status == "rate_limited"' <<< "$row" >/dev/null; then
+      printf 'Codex is rate-limited\n'
+      return
+    fi
+  elif [ "$probe_status" -eq 0 ]; then
     printf 'Codex quota unknown: quota-axi returned an unreadable report\n'
     return
   fi
-  row=$(jq -ce '.providers[] | select(.provider == "codex")' <<< "$raw") || {
-    printf 'Codex quota unknown: no Codex report\n'
+  if [ "$probe_status" -ne 0 ]; then
+    printf 'Codex quota unknown: native quota-axi probe failed or timed out (Fast requires quota-axi 0.1.44 or later with --profile-only)\n'
     return
-  }
-  if jq -e '.state.status == "rate_limited"' <<< "$row" >/dev/null; then
-    printf 'Codex is rate-limited\n'
+  fi
+  if [ -z "$row" ]; then
+    printf 'Codex quota unknown: no Codex report\n'
     return
   fi
   if ! login=$(jq -er '
@@ -141,6 +156,15 @@ codex_tier_quota_reason() {
   if [ "$(jq -r '.login // empty' <<< "$profile")" != "$login" ]; then
     printf 'Codex quota unknown: native reading could not be matched to the destination login\n'
     return
+  fi
+  if [ -z "$model" ] || [ "$model" = default ]; then
+    if ! configured_model=$(jq -er '.model | strings | select(
+      test("\\A[A-Za-z0-9][A-Za-z0-9._-]*\\z") and . != "default"
+    )' <<< "$profile"); then
+      printf 'Codex configured model could not be verified across project trust\n'
+      return
+    fi
+    model=$configured_model
   fi
   if ! remaining=$(jq -er '
     .credits | select(. == null or type == "object") |
@@ -228,6 +252,7 @@ EOF
   if [ "$runway" = exhausted_now ]; then
     if ! jq -e '.credits.remaining | numbers | . > 0' <<< "$row" >/dev/null; then
       printf 'Codex plan allowance is exhausted with no verified credits to continue\n'
+      return
     elif ! jq -e '
       def positive: type == "number" and isfinite and . > 0;
       all(.[]; (.remainingCredits != null or .percentRemaining != null) and
@@ -235,7 +260,11 @@ EOF
         (.percentRemaining == null or (.percentRemaining | positive)))
     ' <<< "$workspace_limits" >/dev/null; then
       printf 'Codex workspace credit allowance is exhausted or unresolved\n'
+      return
     fi
+  fi
+  if [ -n "$configured_model" ]; then
+    printf 'model %s\n' "$configured_model"
   fi
 }
 
@@ -277,10 +306,6 @@ codex_tier_reason() {
     printf '%s\n' "$reason"
     return
   fi
-  if [ -z "$model" ] || [ "$model" = default ]; then
-    printf 'Fast requires an explicit Codex model\n'
-    return
-  fi
   reason=$(codex_tier_quota_reason "$state" "$model" "$binary" "$cap") || return 1
   recheck=$(codex_tier_recheck "$file" "$state" "$config") || return 1
   if [ -n "$recheck" ]; then
@@ -298,6 +323,7 @@ codex_tier_reason() {
       fi
       ;;
     '') printf '%s\n' "$config" ;;
+    model\ *) printf '%s\n%s\n' "$config" "$reason" ;;
     *) printf '%s\n' "$reason" ;;
   esac
 }
