@@ -55,8 +55,11 @@
 #      checks" from "checks green, waiting on merge" (see nm_ci_checks_state) -
 #      a ci-step log-tail check overrides working -> done once checks pass, so
 #      a green PR is never silently read as still-validating. The
-#      "no CI checks reported - still monitoring" marker also reads done as
-#      awaiting merge, but does not claim checks green. A terminal FAILED run
+#      "no CI checks reported - still monitoring" and "repository declares no CI"
+#      markers also read done as awaiting merge, but do not claim checks green.
+#      While no checks have registered yet, the run still reads working unless
+#      the crew's last event declares a pause, which then reads paused.
+#      A terminal FAILED run
 #      whose only failure is the ci monitor step, after
 #      every substantive step completed and the ci log's last marker reads
 #      checks green, also reads done (held-for-merge), never failed: a monitor
@@ -535,12 +538,14 @@ nm_ci_checks_state() {
   log_tail=$(nm_run axi logs --step ci --run "$run_id") || true
   [ -n "$log_tail" ] || { printf 'unknown'; return; }
   marker=$(printf '%s\n' "$log_tail" \
-    | grep -E 'CI checks passed|no CI checks reported - still monitoring|no CI checks reported yet|checks failed|issues detected|CI checks running|base branch advanced.*re-arming CI monitor timeout' \
+    | grep -E 'CI checks passed|no CI checks reported - still monitoring|repository declares no CI \(no_ci: true\)|no CI checks reported yet|checks failed|issues detected|CI checks running|base branch advanced.*re-arming CI monitor timeout' \
     | tail -1)
   case "$marker" in
+    # Matched first: the no-CI declaration also says "treating as all checks passed".
+    *"no CI checks reported - still monitoring"*|*"repository declares no CI (no_ci: true)"*) printf 'no-checks' ;;
     *"checks passed"*) printf 'green' ;;
-    *"no CI checks reported - still monitoring"*) printf 'no-checks' ;;
-    *"no CI checks reported yet"*|*"checks failed"*|*"issues detected"*|*"CI checks running"*|*"base branch advanced"*"re-arming CI monitor timeout"*) printf 'not-ready' ;;
+    *"no CI checks reported yet"*) printf 'no-checks-yet' ;;
+    *"checks failed"*|*"issues detected"*|*"CI checks running"*|*"base branch advanced"*"re-arming CI monitor timeout"*) printf 'not-ready' ;;
     *) printf 'unknown' ;;
   esac
 }
@@ -731,7 +736,7 @@ if [ "$HAVE_RUN" = 1 ]; then
                 ;;
               no-checks)
                 RUN_STATE="done"
-                RUN_DETAIL="no CI checks reported: PR awaiting merge"
+                RUN_DETAIL=$FM_CREW_STATE_NO_CI_MERGE_WAIT
                 ;;
             esac
             ;;
@@ -755,9 +760,16 @@ if [ "$HAVE_RUN" = 1 ]; then
     elif [ "$CI_STEP_STATUS" = fixing ]; then
       CI_LOG_STATE=not-ready
     fi
-    if [ "$CI_LOG_STATE" != not-ready ]; then
+    if [ "$CI_LOG_STATE" != not-ready ] && [ "$CI_LOG_STATE" != no-checks-yet ]; then
       emit "done" status-log "$(status_line_note "$LOG_LINE")${SEP}run still monitoring PR"
     fi
+  fi
+
+  # A repository that has no CI but never declared it keeps a run in this state
+  # until the PR is merged or closed, so the run is not evidence that the crew
+  # resumed from the external wait it declared.
+  if [ "$RUN_STATE" = working ] && [ "$CI_LOG_STATE" = no-checks-yet ] && status_is_paused "$LOG_LINE"; then
+    emit paused run-step "$(status_line_note "$LOG_LINE")${SEP}run monitoring PR, no CI checks reported yet"
   fi
 
   # Reconcile the status log. A needs-decision/blocked log line that the run-step

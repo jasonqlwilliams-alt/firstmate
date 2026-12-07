@@ -1974,6 +1974,24 @@ crew_is_paused() {  # <id>
   [ "$(crew_absorb_class "$1")" = paused ]
 }
 
+# The current-state detail fm-crew-state.sh reports for a run whose only remaining
+# step monitors a PR on a repository with no CI checks. Shared here so the reporter
+# and the predicate below cannot drift apart.
+FM_CREW_STATE_NO_CI_MERGE_WAIT='no CI checks reported: PR awaiting merge'
+
+# 0 if crew <id>'s run is only waiting for such a PR to be merged or closed. The
+# run stays `running` for that whole wait, so an idle pane behind it is waiting,
+# not wedged. One fm-crew-state.sh read, with the same cost as crew_absorb_class.
+crew_awaits_no_ci_merge() {  # <id>
+  local line
+  [ -n "$1" ] || return 1
+  line=$("$FM_CREW_STATE_BIN" "$1" 2>/dev/null) || true
+  case "$line" in
+    "state: done · source: run-step · $FM_CREW_STATE_NO_CI_MERGE_WAIT"*) return 0 ;;
+  esac
+  return 1
+}
+
 # Directories excluded from the worktree write probe below, and the depth it walks.
 # The excluded set is everything a supervisor read or a package manager can write
 # without the crew doing any work - .git first, so firstmate's own read-only git

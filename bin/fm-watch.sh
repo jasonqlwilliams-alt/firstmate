@@ -42,9 +42,12 @@
 #                          closer look instead of another routine supervision
 #                          resume. Unless afk is active. A pane whose own task
 #                          worktree was written during the quiet window is
-#                          deferred rather than escalated (wedge_defer_writing),
+#                          deferred rather than escalated (wedge_defer),
 #                          because files appearing there are liveness the pane and
-#                          the run step cannot show; that deferral still
+#                          the run step cannot show. A run whose only active step
+#                          monitors a PR on a repository with no CI checks is
+#                          deferred the same way, because it is waiting for a
+#                          merge. Either deferral still
 #                          re-surfaces once per PAUSE_RESURFACE_SECS, and a pane
 #                          that writes nothing keeps the unchanged schedule.
 #                          A genuinely busy pane
@@ -878,7 +881,7 @@ FM_WEDGE_DEMAND_INSPECT_COUNT=${FM_WEDGE_DEMAND_INSPECT_COUNT:-3}
 # once past PAUSE_RESURFACE_SECS the pane wakes once per window rather than every
 # poll. An optional <scope> binds that cadence to its current declaration; callers
 # without a scoped declaration keep the timestamp body. Shared by the
-# declared-pause absorb and the worktree-write deferral so the two cadences cannot
+# declared-pause absorb and the wedge deferrals so the cadences cannot
 # drift apart; each caller owns its own marker and reason.
 # Returns without waking while either the absorb or the throttle is inside the
 # window; wake() itself exits the cycle, exactly as it does inline. An optional
@@ -897,11 +900,12 @@ resurface_absorbed() {  # <window> <throttle-marker> <age> <reason> [scope] [min
   wake "$reason"
 }
 
-# Defer ONE wedge escalation for a pane that went quiet while its own task
-# worktree is demonstrably still being written (crew_worktree_written_since in
-# fm-classify-lib.sh). The pane and the run step both say nothing is happening;
-# the worktree says otherwise, and files appearing in it is the harder signal to
-# fake, so the escalation is deferred rather than fired. Deliberately a DEFERRAL,
+# Defer ONE wedge escalation for a pane whose quiet is explained. Either its own
+# task worktree is demonstrably still being written (crew_worktree_written_since in
+# fm-classify-lib.sh): the pane and the run step both say nothing is happening, the
+# worktree says otherwise, and files appearing in it is the harder signal to fake.
+# Or its run only monitors a PR on a repository with no CI checks
+# (crew_awaits_no_ci_merge), which is a wait for a merge. Deliberately a DEFERRAL,
 # not a cancellation: the idle timer restarts, so the next window probes again,
 # and a .writing-since-<key> marker ages the whole deferral chain so the pane
 # still re-surfaces once every PAUSE_RESURFACE_SECS through the shared
@@ -911,16 +915,16 @@ resurface_absorbed() {  # <window> <throttle-marker> <age> <reason> [scope] [min
 # counter is left alone: it is neither advanced (this is not an escalation) nor
 # reset (a later genuine escalation must still carry the demand-deep-inspection
 # history it had already earned).
-wedge_defer_writing() {  # <window> <since-file> <triage-label> <idle-age>
-  local win=$1 since_file=$2 label=$3 age=$4 key wsf wage
+wedge_defer() {  # <window> <since-file> <triage-label> <idle-age> <activity> <confirmation>
+  local win=$1 since_file=$2 label=$3 age=$4 activity=$5 confirmation=$6 key wsf wage
   key=$(window_key "$win")
   wsf="$STATE/.writing-since-$key"
   [ -e "$wsf" ] || date +%s > "$wsf"
   wage=$(age_of "$wsf")
   date +%s > "$since_file"
   resurface_absorbed "$win" "$STATE/.writing-resurfaced-$key" "$wage" \
-    "stale: $win (idle ${age}s, writing its worktree for ${wage}s, rechecked on a long cadence not a wedge; confirm the writes are real progress)"
-  triage_log "absorbed $label (worktree written since the idle window opened, idle ${age}s): $win"
+    "stale: $win (idle ${age}s, $activity for ${wage}s, rechecked on a long cadence not a wedge; confirm $confirmation)"
+  triage_log "absorbed $label ($activity, idle ${age}s): $win"
 }
 
 # Drop a window's write-deferral chain wherever its stale bookkeeping resets, so
@@ -942,16 +946,15 @@ suppress_held_wedge() {  # <window> <since-file> <escalation-count-file> <task>
 # Repeat-poll wedge-timer bookkeeping for an already-classified stale hash
 # absorbed as provably-working - repairs a missing/corrupt timer (self-heals a
 # watcher restart between recording the hash and recording the timer), or
-# escalates once STALE_ESCALATE_SECS have elapsed. Never re-reads the crew
-# state (the costly check already ran once, at classification time). Shared by
+# escalates once STALE_ESCALATE_SECS have elapsed. Shared by
 # both places a hash can be absorbed this way: the plain non-terminal path,
 # and the stale_is_terminal-overridden path (a captain-relevant status-log
 # line that an active run/busy pane outranked).
-# The worktree write probe runs ONLY here, inside the at-threshold branch that is
-# about to escalate: at most one bounded walk per window per STALE_ESCALATE_SECS,
-# never per poll.
+# The worktree write probe and the merge-wait read run ONLY here, inside the
+# at-threshold branch that is about to escalate: at most one bounded walk and one
+# crew-state read per window per STALE_ESCALATE_SECS, never per poll.
 wedge_timer_check() {  # <window> <since-file> <triage-label> <escalation-count-file> <task>
-  local win=$1 since_file=$2 label=$3 escalation_file=$4 task=$5 since age n reason written
+  local win=$1 since_file=$2 label=$3 escalation_file=$4 task=$5 since age n reason activity confirmation
   suppress_held_wedge "$win" "$since_file" "$escalation_file" "$task" && return 0
   since=$(cat "$since_file" 2>/dev/null || true)
   case "$since" in
@@ -965,11 +968,17 @@ wedge_timer_check() {  # <window> <since-file> <triage-label> <escalation-count-
     *)
       age=$(( $(date +%s) - since ))
       if [ "$age" -ge "$STALE_ESCALATE_SECS" ]; then
-        written=0
-        crew_worktree_written_since "$task" "$STATE" "$since_file" && written=1
+        activity=
+        if crew_worktree_written_since "$task" "$STATE" "$since_file"; then
+          activity='writing its worktree'
+          confirmation='the writes are real progress'
+        elif crew_awaits_no_ci_merge "$task"; then
+          activity='monitoring a PR with no CI checks'
+          confirmation='the PR still awaits merge'
+        fi
         suppress_held_wedge "$win" "$since_file" "$escalation_file" "$task" && return 0
-        if [ "$written" -eq 1 ]; then
-          wedge_defer_writing "$win" "$since_file" "$label" "$age"
+        if [ -n "$activity" ]; then
+          wedge_defer "$win" "$since_file" "$label" "$age" "$activity" "$confirmation"
           return 0
         fi
         n=$(( $(cat "$escalation_file" 2>/dev/null || echo 0) + 1 ))

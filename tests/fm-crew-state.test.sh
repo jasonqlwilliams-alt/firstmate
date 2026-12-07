@@ -806,6 +806,43 @@ test_ci_monitoring_no_checks_terminal_surfaces_done() {
   pass "terminal no-checks ci-monitor marker surfaces done"
 }
 
+# A repository that declares no CI logs a marker that also says "checks passed",
+# which no check ever did.
+test_ci_monitoring_declared_no_ci_surfaces_done() {
+  reset_fakes
+  local d; d=$(new_case ci-declared-none)
+  make_repo_on_branch "$d/wt" fm/feat-cinone
+  make_fakebin "$d" >/dev/null
+  fm_write_meta "$d/state/feat-cinone.meta" "window=fm:fm-feat-cinone" "worktree=$d/wt" "kind=ship"
+  FM_FAKE_AXI_STATUS="$(run_ci_monitoring fm/feat-cinone)"
+  FM_FAKE_CI_LOGS="repository declares no CI (no_ci: true) - treating as all checks passed - still monitoring until merged or closed"
+  local out; out=$(run_crew_state "$d" feat-cinone)
+  assert_contains "$out" "state: done" "declared no-CI ci-monitor run -> done"
+  assert_contains "$out" "no CI checks reported: PR awaiting merge" "declared no-CI ci-monitor names the merge wait"
+  assert_not_contains "$out" "checks green" "a declaration of no CI does not prove a green PR"
+  pass "declared no-CI ci-monitor marker surfaces done"
+}
+
+# No checks registered is not evidence the crew resumed from a declared wait, but
+# checks that did register are a run the crew is validating.
+test_ci_monitoring_no_checks_yet_keeps_a_declared_pause() {
+  reset_fakes
+  local d out; d=$(new_case ci-nochecks-paused)
+  make_repo_on_branch "$d/wt" fm/feat-cipaused
+  make_fakebin "$d" >/dev/null
+  fm_write_meta "$d/state/feat-cipaused.meta" "window=fm:fm-feat-cipaused" "worktree=$d/wt" "kind=ship"
+  printf 'paused: waiting on the merge\n' > "$d/state/feat-cipaused.status"
+  FM_FAKE_AXI_STATUS="$(run_ci_monitoring fm/feat-cipaused)"
+  FM_FAKE_CI_LOGS="no CI checks reported yet, waiting for checks to register..."
+  out=$(run_crew_state "$d" feat-cipaused)
+  assert_contains "$out" "state: paused" "declared pause survives a monitor with no checks"
+  assert_contains "$out" "waiting on the merge" "the pause keeps its declared reason"
+  FM_FAKE_CI_LOGS="CI checks running, waiting for results..."
+  out=$(run_crew_state "$d" feat-cipaused)
+  assert_contains "$out" "state: working" "running checks outrank a declared pause"
+  pass "a declared pause holds only while no CI checks have registered"
+}
+
 test_ci_monitoring_green_then_rearm_stays_working() {
   reset_fakes
   local d; d=$(new_case ci-green-then-rearm)
@@ -2507,6 +2544,8 @@ test_ci_ready_done_log_beats_monitoring_run
 test_ci_monitoring_checks_green_surfaces_done
 test_top_level_ci_checks_green_surfaces_done
 test_ci_monitoring_no_checks_terminal_surfaces_done
+test_ci_monitoring_declared_no_ci_surfaces_done
+test_ci_monitoring_no_checks_yet_keeps_a_declared_pause
 test_ci_monitoring_green_then_rearm_stays_working
 test_ci_monitoring_no_checks_yet_stays_working
 test_ci_monitoring_still_waiting_stays_working

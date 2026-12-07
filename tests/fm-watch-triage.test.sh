@@ -4289,6 +4289,168 @@ test_paused_authoritative_working_preserves_wedge_timer() {
   pass "a paused status overridden by authoritative working preserves its wedge timer and escalates"
 }
 
+# --- a merge monitor on a repository with no CI is a wait, not a wedge --------
+# no-mistakes keeps such a run at status running on its ci step until the PR is
+# merged or closed, so the run alone never says the work is finished. These cases
+# drive the watcher over the REAL fm-crew-state.sh, because the defect lives in
+# how the two compose: a canned verdict would only confirm the fixture.
+
+NO_CI_MONITOR_LOG='repository declares no CI (no_ci: true) - treating as all checks passed - still monitoring until merged or closed'
+NO_CHECKS_YET_LOG='no CI checks reported yet, waiting for checks to register...'
+
+# An idle worker on a real git branch. <active-step> is the run's only running
+# step, or `none` for a worker with no run at all.
+make_run_case() {  # <name> <status-line> <active-step> <ci-log>
+  local dir state step=$3 rows head key
+  dir=$(make_case "$1"); state="$dir/state"
+  git init -q "$dir/wt"
+  git -C "$dir/wt" -c user.name=fmtest -c user.email=fmtest@example.invalid \
+    commit -q --allow-empty -m init
+  git -C "$dir/wt" checkout -q -b fm/run
+  head=$(git -C "$dir/wt" rev-parse HEAD)
+  printf 'idle prompt' > "$dir/pane.txt"
+  printf 'window=test:fm-run\nworktree=%s\nkind=ship\nharness=grok\nbackend=tmux\n' "$dir/wt" > "$state/run.meta"
+  printf '%s\n' "$2" > "$state/run.status"
+  printf '%s' "$(seen_sig "$state/run.status")" > "$state/.seen-run_status"
+  key=test_fm-run
+  hash_text 'idle prompt' > "$state/.hash-$key"
+  printf '1\n' > "$state/.count-$key"
+  case "$step" in
+    ci) rows='    test,completed,0,10
+    pr,completed,0,10
+    ci,running,0,0' ;;
+    *) rows="    $step,running,0,0
+    pr,pending,0,0
+    ci,pending,0,0" ;;
+  esac
+  : > "$dir/axi-status"
+  [ "$step" = none ] || cat > "$dir/axi-status" <<EOF
+run:
+  id: "01RUN"
+  branch: fm/run
+  status: running
+  head: "$head"
+  pr: "https://example.invalid/o/r/pull/1"
+  findings: none
+  steps[3]{step,status,findings,duration_ms}:
+$rows
+  active_steps[1]{step,status,active_for,round_active_for,last_activity,agent_pid,round}:
+    $step,running,18m12s,18m12s,"quiet 18m8s ago","",starting
+EOF
+  printf 'monitoring CI for PR #1 (timeout: 168h0m0s)...\n\n%s\n' "$4" > "$dir/ci-log"
+  cat > "$dir/fakebin/no-mistakes" <<EOF
+#!/usr/bin/env bash
+case "\$*" in
+  'axi status') cat '$dir/axi-status' ;;
+  'axi logs --step ci --run 01RUN') cat '$dir/ci-log' ;;
+esac
+EOF
+  chmod +x "$dir/fakebin/no-mistakes"
+  printf '%s\n' "$dir"
+}
+
+# Watcher rounds, each ending at a wake or after <quiet-ticks> without one, with
+# the wedge threshold low enough that a suspected wedge escalates a few polls into
+# every round after the first. Wake reasons accumulate in <dir>/watch.out.
+run_case_rounds() {  # <dir> <foreground-command> <rounds> <quiet-ticks> [pause-resurface-secs]
+  local dir=$1 foreground=$2 rounds=$3 ticks=$4 resurface=${5:-999} state="$1/state" round pid
+  : > "$dir/watch.out"
+  for round in $(seq "$rounds"); do
+    PATH="$dir/fakebin:$PATH" FM_FAKE_TMUX_WINDOW=test:fm-run FM_FAKE_TMUX_CAPTURE="$dir/pane.txt" \
+      FM_FAKE_TMUX_CURRENT_COMMAND="$foreground" FM_STATE_OVERRIDE="$state" \
+      FM_CREW_STATE_BIN="$ROOT/bin/fm-crew-state.sh" FM_STALE_ESCALATE_SECS=1 \
+      FM_PAUSE_RESURFACE_SECS="$resurface" FM_POLL=1 FM_SIGNAL_GRACE=1 \
+      FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 "$WATCH" >> "$dir/watch.out" &
+    pid=$!
+    if wait_poll_cycle "$state" "$pid" && wait_live "$pid" "$ticks"; then
+      reap "$pid"
+    elif kill -0 "$pid" 2>/dev/null; then
+      reap "$pid"
+      fail "$dir: watcher round $round timed out before polling"
+    else
+      wait "$pid" || fail "$dir: watcher round $round failed"
+    fi
+    ack_stopped_cycle "$state" || fail "$dir: could not acknowledge watcher round $round"
+  done
+}
+
+assert_never_wedged() {  # <dir> <what>
+  if grep -F 'possible wedge' "$1/watch.out" >/dev/null; then
+    fail "$2 was escalated as a possible wedge: $(cat "$1/watch.out")"
+  fi
+  [ "$(grep -c '^stale: ' "$1/watch.out")" -le 1 ] \
+    || fail "$2 woke more than once: $(cat "$1/watch.out")"
+}
+
+assert_wedges_rising() {  # <dir> <what>
+  grep -F 'possible wedge, escalation 2' "$1/watch.out" >/dev/null \
+    || fail "$2 stopped escalating as a possible wedge: $(cat "$1/watch.out")"
+}
+
+test_declared_pause_over_a_no_ci_merge_monitor_is_not_a_wedge() {
+  local dir log
+  for log in "$NO_CI_MONITOR_LOG" "$NO_CHECKS_YET_LOG"; do
+    dir=$(make_run_case "noci-paused-idle-${log%% *}" 'paused: waiting on the merge' ci "$log")
+    run_case_rounds "$dir" grok 2 80
+    assert_never_wedged "$dir" "an idle worker's declared pause ($log)"
+  done
+
+  dir=$(make_run_case noci-paused-exited 'paused: waiting on the merge' ci "$NO_CI_MONITOR_LOG")
+  run_case_rounds "$dir" zsh 2 80
+  assert_never_wedged "$dir" "an exited worker's declared pause"
+
+  # The pause still cannot rot: past its long cadence it is rechecked as a wait.
+  set_mtime $(( $(date +%s) - 500 )) "$dir/state/run.status"
+  printf '%s' "$(seen_sig "$dir/state/run.status")" > "$dir/state/.seen-run_status"
+  run_case_rounds "$dir" zsh 1 80 240
+  assert_never_wedged "$dir" "an exited worker's overdue pause"
+  grep -F 'declared pause, rechecked on a long cadence' "$dir/watch.out" >/dev/null \
+    || fail "an overdue pause lost its long-cadence recheck: $(cat "$dir/watch.out")"
+  pass "a declared pause over a no-CI merge monitor keeps its long cadence, idle or exited"
+}
+
+test_undeclared_no_ci_merge_monitor_is_not_a_wedge() {
+  local dir last
+  for last in 'working: validating' 'done: PR https://example.invalid/o/r/pull/1'; do
+    dir=$(make_run_case "noci-undeclared-${last%%:*}" "$last" ci "$NO_CI_MONITOR_LOG")
+    run_case_rounds "$dir" grok 2 80
+    assert_never_wedged "$dir" "a no-CI merge monitor behind '$last'"
+  done
+
+  # Waiting is still bounded: the monitor is rechecked on the long cadence.
+  dir=$(make_run_case noci-undeclared-recheck 'working: validating' ci "$NO_CI_MONITOR_LOG")
+  run_case_rounds "$dir" grok 2 300 2
+  grep -F 'possible wedge' "$dir/watch.out" >/dev/null \
+    && fail "a rechecked no-CI merge monitor was called a wedge: $(cat "$dir/watch.out")"
+  grep -F 'rechecked on a long cadence not a wedge' "$dir/watch.out" >/dev/null \
+    || fail "a no-CI merge monitor was never rechecked: $(cat "$dir/watch.out")"
+  pass "a run whose only active step is a no-CI merge monitor counts as waiting"
+}
+
+test_wedges_outside_a_no_ci_merge_monitor_still_escalate() {
+  local dir
+  dir=$(make_run_case noci-control-idle 'working: implementing' none '')
+  run_case_rounds "$dir" grok 3 300
+  assert_wedges_rising "$dir" "an idle worker with no declared pause"
+
+  dir=$(make_run_case noci-control-step 'working: validating' test "$NO_CI_MONITOR_LOG")
+  run_case_rounds "$dir" grok 3 300
+  assert_wedges_rising "$dir" "a run stuck at a non-CI step"
+
+  dir=$(make_run_case noci-control-paused-step 'paused: ready to validate' test "$NO_CI_MONITOR_LOG")
+  run_case_rounds "$dir" grok 3 300
+  assert_wedges_rising "$dir" "a non-CI step running past a leftover pause"
+
+  dir=$(make_run_case noci-control-checks 'working: validating' ci 'CI checks running, waiting for results...')
+  run_case_rounds "$dir" grok 3 300
+  assert_wedges_rising "$dir" "a run monitoring real CI checks"
+
+  dir=$(make_run_case noci-control-unregistered 'working: validating' ci "$NO_CHECKS_YET_LOG")
+  run_case_rounds "$dir" grok 3 300
+  assert_wedges_rising "$dir" "an undeclared wait for checks to register"
+  pass "idle workers, non-CI steps, and real CI monitors still escalate as possible wedges"
+}
+
 # --- consecutive wedge escalations on the same pane demand deep inspection ----
 # Root cause of the PR #252 incident's ~20 minutes of unnoticed green: each
 # wedge escalation fires, gets classified as "still validating" one poll later
@@ -6274,6 +6436,9 @@ test_zellij_secondmate_resume_restarts_pause_cadence || exit 1
 test_nonterminal_stale_pause_transitions_reclassify_unchanged_hash
 test_nonterminal_paused_rechecks_authoritative_state
 test_paused_authoritative_working_preserves_wedge_timer
+test_declared_pause_over_a_no_ci_merge_monitor_is_not_a_wedge
+test_undeclared_no_ci_merge_monitor_is_not_a_wedge
+test_wedges_outside_a_no_ci_merge_monitor_still_escalate
 test_nonterminal_stale_repairs_missing_or_corrupt_timer
 test_wedge_escalation_deferred_while_worktree_is_written
 test_write_deferral_resurfaces_on_the_bounded_cadence
