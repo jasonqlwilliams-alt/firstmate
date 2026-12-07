@@ -2710,8 +2710,10 @@ test_secondmate_queued_bound_is_disclosed_and_lifted() {
   ' >/dev/null || fail "a byte-bounded ledger hid queued rows silently or became unreadable: $json"
 
   legacy="$TMP_ROOT/queue-b-home/state/home-summary.json"
-  jq -c '.queued = .queued[:20] | .omitted = [{surface:"queued",count:7}]' "$legacy" > "$legacy.tmp" \
-    && mv "$legacy.tmp" "$legacy" || fail "could not seed a legacy 20-row ledger"
+  if ! jq -c '.queued = .queued[:20] | .omitted = [{surface:"queued",count:7}]' "$legacy" > "$legacy.tmp" ||
+     ! mv "$legacy.tmp" "$legacy"; then
+    fail "could not seed a legacy 20-row ledger"
+  fi
   json=$(FM_SNAPSHOT_SECONDMATE_MAX_BYTES=$limit FM_BEARINGS_GATES=100 run_published "$home" "$fakebin" --json)
   printf '%s' "$json" | jq -e '
     ([.gates[] | select(.owner == "queue-a")] | length) == 20
