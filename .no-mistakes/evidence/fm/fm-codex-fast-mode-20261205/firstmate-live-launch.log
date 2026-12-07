@@ -1,0 +1,111 @@
+codex-cli 0.172.0 | quota-axi 0.1.59 | tmux 3.7c
+
+[primary]
+spawned ship-fast harness=codex kind=ship mode=local-only yolo=off window=firstmate:fm-ship-fast worktree=<lab>/tree/.treehouse/project-d3dbe7/1/project
+{"task": "ship-fast", "process_tier": "fast", "pane_only_key_retained": false, "request_tier": "priority", "model": "gpt-6.2-sol", "provider_path": "/backend-api/codex/responses"}
+spawned scout-fast harness=codex kind=scout window=firstmate:fm-scout-fast worktree=<lab>/tree/.treehouse/project-d3dbe7/2/project
+{"task": "scout-fast", "process_tier": "fast", "pane_only_key_retained": false, "request_tier": "priority", "model": "gpt-6.2-sol", "provider_path": "/backend-api/codex/responses"}
+PASS
+
+[trust]
+spawned configured harness=codex kind=scout window=firstmate:fm-configured worktree=<lab>/tree/.treehouse/project-d3dbe7/1/project
+{"task": "configured", "process_tier": "fast", "pane_only_key_retained": false, "request_tier": "priority", "model": "gpt-6.2-sol", "provider_path": "/backend-api/codex/responses"}
+notice: codex fast mode skipped (Codex configured model could not be verified across project trust); launching in standard mode
+spawned trust harness=codex kind=scout window=firstmate:fm-trust worktree=<lab>/tree/.treehouse/trust-a2a07b/1/trust
+{"task": "trust", "process_tier": "default", "pane_only_key_retained": false}
+{"task": "trust", "process_tier": "default", "pane_only_key_retained": false, "request_tier": "<omitted>", "model": "gpt-6.2-astra", "provider_path": "/backend-api/codex/responses"}
+Accepted the displayed Codex trust choice. The project-selected model reached Standard.
+PASS
+
+[rollback]
+Firstmate stopped the synthetic Codex session. Recovery starts from its shell.
+relaunched ship-fast harness=codex from=codex model=gpt-6.2-sol effort=default backend=tmux endpoint=firstmate:fm-ship-fast worktree=<lab>/tree/.treehouse/project-d3dbe7/1/project
+{"task": "ship-fast", "process_tier": "fast", "pane_only_key_retained": false, "request_tier": "priority", "model": "gpt-6.2-sol", "provider_path": "/backend-api/codex/responses"}
+spawned rollback harness=codex kind=scout window=firstmate:fm-rollback worktree=<lab>/tree/.treehouse/project-d3dbe7/4/project
+{"task": "rollback", "process_tier": "inherited", "pane_only_key_retained": false, "request_tier": "<omitted>", "model": "gpt-6.2-sol", "provider_path": "/backend-api/codex/responses"}
+Deleting config/codex-service-tier left the previous Fast Codex process and pane running.
+Firstmate stopped the synthetic Codex session. Recovery starts from its shell.
+relaunched ship-fast harness=codex from=codex model=gpt-6.2-sol effort=default backend=tmux endpoint=firstmate:fm-ship-fast worktree=<lab>/tree/.treehouse/project-d3dbe7/1/project
+{"task": "ship-fast", "process_tier": "inherited", "pane_only_key_retained": false, "request_tier": "<omitted>", "model": "gpt-6.2-sol", "provider_path": "/backend-api/codex/responses"}
+The relaunched worker reused its pane and working copy. Rollback and relaunch issued zero quota probes.
+PASS
+
+[guards]
+notice: codex fast mode skipped (Codex quota unknown: native quota-axi probe failed or timed out (Fast requires quota-axi 0.1.44 or later with --profile-only)); launching in standard mode
+spawned quota-503 harness=codex kind=scout window=firstmate:fm-quota-503 worktree=<lab>/tree/.treehouse/project-d3dbe7/5/project
+{"task": "quota-503", "process_tier": "default", "pane_only_key_retained": false, "request_tier": "<omitted>", "model": "gpt-6.2-sol", "provider_path": "/backend-api/codex/responses"}
+Loopback /wham/usage replied HTTP 503 before the launch.
+notice: codex fast mode skipped (Codex is rate-limited); launching in standard mode
+spawned quota-429 harness=codex kind=scout window=firstmate:fm-quota-429 worktree=<lab>/tree/.treehouse/project-d3dbe7/6/project
+{"task": "quota-429", "process_tier": "default", "pane_only_key_retained": false, "request_tier": "<omitted>", "model": "gpt-6.2-sol", "provider_path": "/backend-api/codex/responses"}
+Loopback /wham/usage replied HTTP 429 before the launch.
+notice: codex fast mode skipped (Codex quota unknown: native reading could not be matched to the destination login); launching in standard mode
+spawned quota-mismatch harness=codex kind=scout window=firstmate:fm-quota-mismatch worktree=<lab>/tree/.treehouse/project-d3dbe7/7/project
+{"task": "quota-mismatch", "process_tier": "default", "pane_only_key_retained": false, "request_tier": "<omitted>", "model": "gpt-6.2-sol", "provider_path": "/backend-api/codex/responses"}
+notice: codex fast mode skipped (Codex plan allowance is exhausted with no verified credits to continue); launching in standard mode
+spawned quota-empty harness=codex kind=scout window=firstmate:fm-quota-empty worktree=<lab>/tree/.treehouse/project-d3dbe7/8/project
+{"task": "quota-empty", "process_tier": "default", "pane_only_key_retained": false, "request_tier": "<omitted>", "model": "gpt-6.2-sol", "provider_path": "/backend-api/codex/responses"}
+notice: codex fast mode skipped (Codex model quota is exhausted or unresolved); launching in standard mode
+spawned quota-model harness=codex kind=scout window=firstmate:fm-quota-model worktree=<lab>/tree/.treehouse/project-d3dbe7/9/project
+{"task": "quota-model", "process_tier": "default", "pane_only_key_retained": false, "request_tier": "<omitted>", "model": "gpt-5.3-codex-spark", "provider_path": "/backend-api/codex/responses"}
+notice: codex fast mode skipped (Codex model quota is exhausted or unresolved); launching in standard mode
+spawned quota-unresolved harness=codex kind=scout window=firstmate:fm-quota-unresolved worktree=<lab>/tree/.treehouse/project-d3dbe7/10/project
+{"task": "quota-unresolved", "process_tier": "default", "pane_only_key_retained": false, "request_tier": "<omitted>", "model": "gpt-6-astra", "provider_path": "/backend-api/codex/responses"}
+PASS
+
+[credit]
+spawned credit-overflow harness=codex kind=scout window=firstmate:fm-credit-overflow worktree=<lab>/tree/.treehouse/project-d3dbe7/11/project
+{"task": "credit-overflow", "process_tier": "fast", "pane_only_key_retained": false, "request_tier": "priority", "model": "gpt-6.2-sol", "provider_path": "/backend-api/codex/responses"}
+Synthetic balance 500.25 of 1500. Persistent credit stop present: False.
+notice: codex fast mode skipped (Codex credit cap reached); launching in standard mode
+spawned credit-stop harness=codex kind=scout window=firstmate:fm-credit-stop worktree=<lab>/tree/.treehouse/project-d3dbe7/12/project
+{"task": "credit-stop", "process_tier": "default", "pane_only_key_retained": false, "request_tier": "<omitted>", "model": "gpt-6.2-sol", "provider_path": "/backend-api/codex/responses"}
+Synthetic balance 500 of 1500. Persistent credit stop present: True.
+notice: codex fast mode skipped (Codex credit rollout was stopped earlier or its status is unavailable); launching in standard mode
+spawned credit-restored harness=codex kind=scout window=firstmate:fm-credit-restored worktree=<lab>/tree/.treehouse/project-d3dbe7/13/project
+{"task": "credit-restored", "process_tier": "default", "pane_only_key_retained": false, "request_tier": "<omitted>", "model": "gpt-6.2-sol", "provider_path": "/backend-api/codex/responses"}
+Synthetic balance 1400 of 1500. Persistent credit stop present: True.
+PASS
+
+[expiry]
+notice: codex fast mode skipped (the opt-in expired after 2026-12-31); launching in standard mode
+spawned expired harness=codex kind=scout window=firstmate:fm-expired worktree=<lab>/tree/.treehouse/project-d3dbe7/2/project
+{"task": "expired", "process_tier": "default", "pane_only_key_retained": false, "request_tier": "<omitted>", "model": "gpt-6.2-sol", "provider_path": "/backend-api/codex/responses"}
+Synthetic launch date began at 2027-01-01. Quota probe count for this launch: 0.
+notice: codex fast mode skipped (the opt-in expired after 2026-12-31); launching in standard mode
+spawned midnight harness=codex kind=scout window=firstmate:fm-midnight worktree=<lab>/tree/.treehouse/project-d3dbe7/3/project
+{"task": "midnight", "process_tier": "default", "pane_only_key_retained": false, "request_tier": "<omitted>", "model": "gpt-6.2-sol", "provider_path": "/backend-api/codex/responses"}
+Synthetic launch date began at 2026-12-31. Quota probe count for this launch: 1.
+notice: codex fast mode skipped (config/codex-service-tier changed or was removed during preflight); launching in standard mode
+spawned revoked harness=codex kind=scout window=firstmate:fm-revoked worktree=<lab>/tree/.treehouse/project-d3dbe7/4/project
+{"task": "revoked", "process_tier": "default", "pane_only_key_retained": false, "request_tier": "<omitted>", "model": "gpt-6.2-sol", "provider_path": "/backend-api/codex/responses"}
+Synthetic launch date began at 2026-12-31. Quota probe count for this launch: 1.
+notice: codex fast mode skipped (config/codex-service-tier is malformed or unreadable); launching in standard mode
+spawned ultra-rejected harness=codex kind=scout window=firstmate:fm-ultra-rejected worktree=<lab>/tree/.treehouse/project-d3dbe7/5/project
+{"task": "ultra-rejected", "process_tier": "default", "pane_only_key_retained": false, "request_tier": "<omitted>", "model": "gpt-6.2-sol", "provider_path": "/backend-api/codex/responses"}
+Synthetic launch date began at 2026-12-31. Quota probe count for this launch: 0.
+PASS
+
+[credential]
+notice: codex fast mode skipped (OPENAI_API_KEY is retained by the launch environment allowlist); launching in standard mode
+spawned pane-key harness=codex kind=scout window=firstmate:fm-pane-key worktree=<lab>/tree/.treehouse/project-d3dbe7/6/project
+{"task": "pane-key", "process_tier": "default", "pane_only_key_retained": true, "request_tier": "<omitted>", "model": "gpt-6.2-sol", "provider_path": "/backend-api/codex/responses"}
+Firstmate stopped the synthetic Codex session. Recovery starts from its shell.
+notice: codex fast mode skipped (OPENAI_API_KEY is retained by the launch environment allowlist); launching in standard mode
+relaunched pane-key harness=codex from=codex model=gpt-6.2-sol effort=default backend=tmux endpoint=firstmate:fm-pane-key worktree=<lab>/tree/.treehouse/project-d3dbe7/6/project
+{"task": "pane-key", "process_tier": "default", "pane_only_key_retained": true, "request_tier": "<omitted>", "model": "gpt-6.2-sol", "provider_path": "/backend-api/codex/responses"}
+The destination pane kept its synthetic key after fresh launch and relaunch. Both skipped the quota probe.
+PASS
+
+[other]
+spawned second harness=codex kind=secondmate mode=secondmate yolo=off window=firstmate:fm-second worktree=<lab>/secondmate
+{"task": "second", "process_tier": "inherited", "pane_only_key_retained": false, "request_tier": "<omitted>", "model": "gpt-6.2-sol", "provider_path": "/backend-api/codex/responses"}
+notice: codex fast mode skipped (the rollout is primary-home only); launching in standard mode
+spawned child harness=codex kind=scout window=firstmate:fm-child worktree=<lab>/tree/.treehouse/project-d3dbe7/17/project
+{"task": "child", "process_tier": "default", "pane_only_key_retained": false, "request_tier": "<omitted>", "model": "gpt-6.2-sol", "provider_path": "/backend-api/codex/responses"}
+spawned claude-on harness=claude kind=scout window=firstmate:fm-claude-on worktree=<lab>/tree/.treehouse/project-d3dbe7/18/project
+spawned claude-off harness=claude kind=scout window=firstmate:fm-claude-off worktree=<lab>/tree/.treehouse/project-d3dbe7/19/project
+Primary opt-in stayed local. The secondmate inherited Codex defaults and its own opted-in worker received Standard. Claude argv matched with the toggle present and absent.
+PASS
+
+Disposable Codex config still has fast_mode=false and no service_tier setting.
