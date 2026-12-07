@@ -1,0 +1,113 @@
+
+=== Default CLI shows an exact warning per home above 20 ===
+$ FM_HOME=<fixture>/queue-a  bin/fm-home-summary-refresh.sh
+exit=0
+$ FM_HOME=<fixture>/queue-b  bin/fm-home-summary-refresh.sh
+exit=0
+$ FM_HOME=<fixture>/queue-c  bin/fm-home-summary-refresh.sh
+exit=0
+$ FM_HOME=<fixture>/main  bin/fm-bearings-snapshot.sh
+exit=0
+  "secondmate queue-a queued rows omitted by snapshot bound: 11","--all-queued"
+  "secondmate queue-b queued rows omitted by snapshot bound: 7","--all-queued"
+  gates showing 20 of 60,"--all-queued"
+$ FM_HOME=<fixture>/main FM_BEARINGS_GATES=100 bin/fm-bearings-snapshot.sh --json
+exit=0
+{"gates_per_home":{"queue-a":20,"queue-b":20,"queue-c":20},"omitted":[{"surface":"secondmate queue-a queued rows omitted by snapshot bound: 11","reveal":"--all-queued"},{"surface":"secondmate queue-b queued rows omitted by snapshot bound: 7","reveal":"--all-queued"}]}
+$ FM_HOME=<fixture>/main  bin/fm-fleet-snapshot.sh --json
+exit=0
+{"id":"queue-a","published_count":31,"visible_queue":["queue-a-01","queue-a-02","queue-a-03","queue-a-04","queue-a-05","queue-a-06","queue-a-07","queue-a-08","queue-a-09","queue-a-10","queue-a-11","queue-a-12","queue-a-13","queue-a-14","queue-a-15","queue-a-16","queue-a-17","queue-a-18","queue-a-19","queue-a-20"],"omitted":[{"surface":"queued","source":"snapshot","count":11}]}
+{"id":"queue-b","published_count":27,"visible_queue":["queue-b-01","queue-b-02","queue-b-03","queue-b-04","queue-b-05","queue-b-06","queue-b-07","queue-b-08","queue-b-09","queue-b-10","queue-b-11","queue-b-12","queue-b-13","queue-b-14","queue-b-15","queue-b-16","queue-b-17","queue-b-18","queue-b-19","queue-b-20"],"omitted":[{"surface":"queued","source":"snapshot","count":7}]}
+{"id":"queue-c","published_count":20,"visible_queue":["queue-c-01","queue-c-02","queue-c-03","queue-c-04","queue-c-05","queue-c-06","queue-c-07","queue-c-08","queue-c-09","queue-c-10","queue-c-11","queue-c-12","queue-c-13","queue-c-14","queue-c-15","queue-c-16","queue-c-17","queue-c-18","queue-c-19","queue-c-20"],"omitted":[]}
+
+=== Expanded CLI reveals every published gate and clears queue warnings ===
+$ FM_HOME=<fixture>/main  bin/fm-bearings-snapshot.sh --json --all-queued
+exit=0
+{"gate_ids":{"queue-a":["queue-a-01","queue-a-02","queue-a-03","queue-a-04","queue-a-05","queue-a-06","queue-a-07","queue-a-08","queue-a-09","queue-a-10","queue-a-11","queue-a-12","queue-a-13","queue-a-14","queue-a-15","queue-a-16","queue-a-17","queue-a-18","queue-a-19","queue-a-20","queue-a-21","queue-a-22","queue-a-23","queue-a-24","queue-a-25","queue-a-26","queue-a-27","queue-a-28","queue-a-29","queue-a-30","queue-a-31"],"queue-b":["queue-b-01","queue-b-02","queue-b-03","queue-b-04","queue-b-05","queue-b-06","queue-b-07","queue-b-08","queue-b-09","queue-b-10","queue-b-11","queue-b-12","queue-b-13","queue-b-14","queue-b-15","queue-b-16","queue-b-17","queue-b-18","queue-b-19","queue-b-20","queue-b-21","queue-b-22","queue-b-23","queue-b-24","queue-b-25","queue-b-26","queue-b-27"],"queue-c":["queue-c-01","queue-c-02","queue-c-03","queue-c-04","queue-c-05","queue-c-06","queue-c-07","queue-c-08","queue-c-09","queue-c-10","queue-c-11","queue-c-12","queue-c-13","queue-c-14","queue-c-15","queue-c-16","queue-c-17","queue-c-18","queue-c-19","queue-c-20"]},"omitted":[]}
+
+=== Mixed gates and holds name the flags that actually reveal them ===
+$ FM_HOME=<fixture>/queue-mixed  bin/fm-home-summary-refresh.sh
+exit=0
+$ FM_HOME=<fixture>/mixed-main  bin/fm-bearings-snapshot.sh --json
+exit=0
+{"gates":20,"decisions":20,"deferred_gate":false,"deferred_decision":false,"last_live_decision":false,"omitted":[{"surface":"secondmate queue-mixed queued rows omitted by snapshot bound: 2, queued captain holds omitted: 1","reveal":"--all-queued for gates, --all-queued --all-decisions for captain holds"}]}
+$ FM_HOME=<fixture>/mixed-main  bin/fm-bearings-snapshot.sh --json --all-queued
+exit=0
+{"gates":22,"decisions":20,"deferred_gate":true,"deferred_decision":false,"last_live_decision":false,"omitted":[{"surface":"secondmate queue-mixed queued captain holds omitted: 1","reveal":"--all-queued --all-decisions"}]}
+$ FM_HOME=<fixture>/mixed-main  bin/fm-bearings-snapshot.sh --json --all-decisions
+exit=0
+{"gates":20,"decisions":20,"deferred_gate":false,"deferred_decision":false,"last_live_decision":false,"omitted":[{"surface":"secondmate queue-mixed queued rows omitted by snapshot bound: 1, queued captain holds omitted: 2","reveal":"--all-queued for gates, --all-queued --all-decisions for captain holds"}]}
+$ FM_HOME=<fixture>/mixed-main  bin/fm-bearings-snapshot.sh --json --all-queued --all-decisions
+exit=0
+{"gates":21,"decisions":22,"deferred_gate":false,"deferred_decision":true,"last_live_decision":true,"omitted":[]}
+
+=== One byte below full size publishes the longest readable queue prefix ===
+$ FM_HOME=<fixture>/queue-a FM_SNAPSHOT_SECONDMATE_MAX_BYTES=12031 bin/fm-home-summary-refresh.sh
+exit=0
+{"original_bytes":12032,"limit":12031,"published_bytes":11692,"counts":{"active_children":0,"decisions_open":0,"holds":0,"queued":31,"landed":0,"endpoints":0},"omitted":[{"surface":"queued","count":1}],"queue_tail":"queue-a-30"}
+$ FM_HOME=<fixture>/main FM_SNAPSHOT_SECONDMATE_MAX_BYTES=12031 bin/fm-bearings-snapshot.sh --json --all-queued
+exit=0
+{"visible":30,"omitted":[{"surface":"secondmate queue-a queued rows omitted by its published summary: 1","reveal":"inspect the owning home backlog"}]}
+
+=== A real pre-upgrade ledger directs missing rows to its owning backlog ===
+$ FM_HOME=<fixture>/queue-b  baseline/bin/fm-home-summary-refresh.sh
+exit=0
+{"published_from":"12d28783c01746fdcb2b7f081759aa7689f771ea","queue_length":20,"reported_total":27,"omitted":[{"surface":"queued","count":7}]}
+$ FM_HOME=<fixture>/main FM_BEARINGS_GATES=100 bin/fm-bearings-snapshot.sh --json
+exit=0
+{"visible":20,"omitted":[{"surface":"secondmate queue-a queued rows omitted by its published summary: 1, queued rows omitted by snapshot bound: 10","reveal":"inspect the owning home backlog for unpublished rows, --all-queued for gates"},{"surface":"secondmate queue-b queued rows omitted by its published summary: 7","reveal":"inspect the owning home backlog"}]}
+$ FM_HOME=<fixture>/main FM_BEARINGS_GATES=100 bin/fm-bearings-snapshot.sh --json --all-queued
+exit=0
+{"visible":20,"omitted":[{"surface":"secondmate queue-a queued rows omitted by its published summary: 1","reveal":"inspect the owning home backlog"},{"surface":"secondmate queue-b queued rows omitted by its published summary: 7","reveal":"inspect the owning home backlog"}]}
+$ FM_HOME=<fixture>/main FM_BEARINGS_GATES=100 bin/fm-bearings-snapshot.sh --json
+exit=0
+
+=== Unlocking the queue keeps holds bounded and respects their positive override ===
+$ FM_HOME=<fixture>/bounds FM_SNAPSHOT_SECONDMATE_QUEUED=0 bin/fm-fleet-snapshot.sh --secondmate-home-summary
+exit=0
+{"configured":0,"queued":25,"holds":20,"totals":{"active_children":0,"decisions_open":0,"holds":25,"queued":25,"landed":0,"endpoints":0}}
+$ FM_HOME=<fixture>/bounds FM_SNAPSHOT_SECONDMATE_QUEUED=5 bin/fm-fleet-snapshot.sh --secondmate-home-summary
+exit=0
+{"configured":5,"queued":25,"holds":5,"totals":{"active_children":0,"decisions_open":0,"holds":25,"queued":25,"landed":0,"endpoints":0}}
+$ FM_HOME=<fixture>/bounds FM_SNAPSHOT_SECONDMATE_QUEUED=30 bin/fm-fleet-snapshot.sh --secondmate-home-summary
+exit=0
+{"configured":30,"queued":25,"holds":25,"totals":{"active_children":0,"decisions_open":0,"holds":25,"queued":25,"landed":0,"endpoints":0}}
+
+=== An unpublishable summary leaves the prior ledger byte-for-byte intact ===
+$ FM_HOME=<fixture>/queue-a FM_SNAPSHOT_SECONDMATE_MAX_BYTES=11692 bin/fm-home-summary-refresh.sh
+exit=1
+fm-home-summary-refresh: summary producer failed with exit 5: jq: error (at <unknown>): home summary exceeds FM_SNAPSHOT_SECONDMATE_MAX_BYTES even without queued rows
+{"previous_bytes":11692,"retained_bytes":11692,"sha256_before":"4599c7cc244403cee8b13aefb6eaad2bebc78e2b5855c16cf2b6ea8758c72784","sha256_after":"4599c7cc244403cee8b13aefb6eaad2bebc78e2b5855c16cf2b6ea8758c72784"}
+
+=== A routine producer upgrade preserves access for a previously compatible bounded parent ===
+$ FM_HOME=<fixture>/upgrade  baseline/bin/fm-home-summary-refresh.sh
+exit=0
+$ FM_HOME=<fixture>/upgrade-main FM_SNAPSHOT_SECONDMATE_MAX_BYTES=16384 bin/fm-fleet-snapshot.sh --json
+exit=0
+{"ledger":"baseline","bytes":12248,"reader_limit":16384,"source":"structured-home","queued":20}
+$ FM_HOME=<fixture>/upgrade  bin/fm-home-summary-refresh.sh
+exit=0
+$ FM_HOME=<fixture>/upgrade-main FM_SNAPSHOT_SECONDMATE_MAX_BYTES=16384 bin/fm-fleet-snapshot.sh --json
+exit=0
+{"ledger":"target","bytes":19147,"reader_limit":16384,"source":"unknown","queued":0,"current":{"state":"unknown","reason":"structured home ledger exceeded byte limit"}}
+$ FM_HOME=<fixture>/upgrade-main FM_SNAPSHOT_SECONDMATE_MAX_BYTES=16384 bin/fm-bearings-snapshot.sh --json
+exit=0
+{"flags":[],"gates":0,"secondmates":[{"id":"upgrade","state":"unknown","doing":"structured home ledger exceeded byte limit","provenance":"unknown","freshness":"unknown","age_seconds":null,"contradiction":false,"reason":"structured home ledger exceeded byte limit"}],"omitted":[{"surface":"secondmate home(s) with unreadable structured state: 1","reveal":"inspect the listed secondmate home ledgers"}]}
+$ FM_HOME=<fixture>/upgrade-main FM_SNAPSHOT_SECONDMATE_MAX_BYTES=16384 bin/fm-bearings-snapshot.sh --json --all-queued
+exit=0
+{"flags":["--all-queued"],"gates":0,"secondmates":[{"id":"upgrade","state":"unknown","doing":"structured home ledger exceeded byte limit","provenance":"unknown","freshness":"unknown","age_seconds":null,"contradiction":false,"reason":"structured home ledger exceeded byte limit"}],"omitted":[{"surface":"secondmate home(s) with unreadable structured state: 1","reveal":"inspect the listed secondmate home ledgers"}]}
+$ FM_HOME=<fixture>/upgrade FM_SNAPSHOT_SECONDMATE_MAX_BYTES=16384 bin/fm-home-summary-refresh.sh
+exit=0
+$ FM_HOME=<fixture>/upgrade-main FM_SNAPSHOT_SECONDMATE_MAX_BYTES=16384 bin/fm-bearings-snapshot.sh --json --all-queued
+exit=0
+{"ledger":"target with matched limits","bytes":16286,"reader_limit":16384,"gates":38,"omitted":[{"surface":"secondmate upgrade queued rows omitted by its published summary: 7","reveal":"inspect the owning home backlog"}]}
+FAIL Upgrading only the producer made the previously readable home unavailable to the unchanged bounded reader.
+
+=== A large nonqueue inventory still publishes under an explicit larger budget ===
+$ FM_HOME=<fixture>/large-inventory  bin/fm-fleet-snapshot.sh --json
+exit=0
+$ FM_HOME=<fixture>/large-inventory FM_SNAPSHOT_SECONDMATE_MAX_BYTES=524288 bin/fm-home-summary-refresh.sh
+exit=0
+{"backlog_bytes":210126,"records":1200,"orphans":1200,"published_bytes":297212,"publication_limit":524288,"schema":"fm-secondmate-home-summary.v1","published_orphans":1200}
+
+{"Default CLI shows an exact warning per home above 20": "PASS", "Expanded CLI reveals every published gate and clears queue warnings": "PASS", "Mixed gates and holds name the flags that actually reveal them": "PASS", "One byte below full size publishes the longest readable queue prefix": "PASS", "A real pre-upgrade ledger directs missing rows to its owning backlog": "PASS", "Unlocking the queue keeps holds bounded and respects their positive override": "PASS", "An unpublishable summary leaves the prior ledger byte-for-byte intact": "PASS", "A routine producer upgrade preserves access for a previously compatible bounded parent": "FAIL", "A large nonqueue inventory still publishes under an explicit larger budget": "PASS"}

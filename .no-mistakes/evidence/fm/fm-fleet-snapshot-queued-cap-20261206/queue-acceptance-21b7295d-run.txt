@@ -1,0 +1,271 @@
+Live local Firstmate commands
+Target 21b7295dfac6e956b24e94acd3eaf522e20867d0
+Base 12d28783c01746fdcb2b7f081759aa7689f771ea
+Synthetic disposable homes, fixed clock 2026-07-11T18:00:00Z
+The transcript includes raw TOON output and compact summaries of the JSON responses and persisted ledgers.
+
+$ [home=queue-a, code=target] fm-home-summary-refresh.sh
+exit 0
+$ [home=queue-b, code=target] fm-home-summary-refresh.sh
+exit 0
+$ [home=queue-c, code=target] fm-home-summary-refresh.sh
+exit 0
+$ [home=parent, code=target] fm-bearings-snapshot.sh
+exit 0
+schema: fm-bearings.v1
+home: homes/parent
+generated: "2026-07-11T18:00:00Z"
+prs: "not_requested (run: /bearings include PRs)"
+in_flight: []
+secondmates[3]{id,state,doing,provenance,freshness,age_seconds,contradiction,reason}:
+  queue-a,no_active_work,No active child work,structured-home,fresh,0,false,"-"
+  queue-b,no_active_work,No active child work,structured-home,fresh,0,false,"-"
+  queue-c,no_active_work,No active child work,structured-home,fresh,0,false,"-"
+secondmate_reconcile[3]{id,spawn_gen,host,kind,ids}:
+  queue-a,null,null,null,"[]"
+  queue-b,null,null,null,"[]"
+  queue-c,null,null,null,"[]"
+decisions_open: []
+landed: []
+gates[20]{id,title,blocked_by,reason,owner,filed,waits_since,pr_url,report,report_remote}:
+  queue-a-01,Queued résumé 01,"-","",queue-a,2026-06-01,2026-06-01,null,null,false
+  queue-a-02,Queued résumé 02,"-","",queue-a,2026-06-01,2026-06-01,null,null,false
+  queue-a-03,Queued résumé 03,"-","",queue-a,2026-06-01,2026-06-01,null,null,false
+  queue-a-04,Queued résumé 04,"-","",queue-a,2026-06-01,2026-06-01,null,null,false
+  queue-a-05,Queued résumé 05,"-","",queue-a,2026-06-01,2026-06-01,null,null,false
+  queue-a-06,Queued résumé 06,"-","",queue-a,2026-06-01,2026-06-01,null,null,false
+  queue-a-07,Queued résumé 07,"-","",queue-a,2026-06-01,2026-06-01,null,null,false
+  queue-a-08,Queued résumé 08,"-","",queue-a,2026-06-01,2026-06-01,null,null,false
+  queue-a-09,Queued résumé 09,"-","",queue-a,2026-06-01,2026-06-01,null,null,false
+  queue-a-10,Queued résumé 10,"-","",queue-a,2026-06-01,2026-06-01,null,null,false
+  queue-a-11,Queued résumé 11,"-","",queue-a,2026-06-01,2026-06-01,null,null,false
+  queue-a-12,Queued résumé 12,"-","",queue-a,2026-06-01,2026-06-01,null,null,false
+  queue-a-13,Queued résumé 13,"-","",queue-a,2026-06-01,2026-06-01,null,null,false
+  queue-a-14,Queued résumé 14,"-","",queue-a,2026-06-01,2026-06-01,null,null,false
+  queue-a-15,Queued résumé 15,"-","",queue-a,2026-06-01,2026-06-01,null,null,false
+  queue-a-16,Queued résumé 16,"-","",queue-a,2026-06-01,2026-06-01,null,null,false
+  queue-a-17,Queued résumé 17,"-","",queue-a,2026-06-01,2026-06-01,null,null,false
+  queue-a-18,Queued résumé 18,"-","",queue-a,2026-06-01,2026-06-01,null,null,false
+  queue-a-19,Queued résumé 19,"-","",queue-a,2026-06-01,2026-06-01,null,null,false
+  queue-a-20,Queued résumé 20,"-","",queue-a,2026-06-01,2026-06-01,null,null,false
+gate_blockers: []
+reports: []
+recorded_prs: []
+omitted[9]{surface,reveal}:
+  backlog item bodies,"--fields bodies"
+  task paths,"--fields paths"
+  watch/steer actions,"--fields actions"
+  healthy endpoint detail,"--fields endpoints"
+  full scout-report inventory,"--all-reports"
+  "secondmate queue-a queued rows omitted by snapshot bound: 11","--all-queued"
+  "secondmate queue-b queued rows omitted by snapshot bound: 7","--all-queued"
+  gates showing 20 of 60,"--all-queued"
+  live PR discovery + checks,"--include-prs"
+
+$ [home=parent, code=target] fm-bearings-snapshot.sh --json
+exit 0
+$ [home=parent, code=target] FM_BEARINGS_GATES=100 fm-bearings-snapshot.sh --json
+exit 0
+$ [home=parent, code=target] fm-fleet-snapshot.sh --json
+exit 0
+PASS default per-home caps and warnings
+{"default_gate_count":20,"gate_counts_without_global_cap":{"queue-a":20,"queue-b":20,"queue-c":20},"warnings":[{"surface":"secondmate queue-a queued rows omitted by snapshot bound: 11","reveal":"--all-queued"},{"surface":"secondmate queue-b queued rows omitted by snapshot bound: 7","reveal":"--all-queued"}],"fleet_snapshot":{"queue-a":{"length":20,"omitted":[{"surface":"queued","source":"snapshot","count":11}]},"queue-b":{"length":20,"omitted":[{"surface":"queued","source":"snapshot","count":7}]},"queue-c":{"length":20,"omitted":[]}}}
+
+$ [home=parent, code=target] fm-bearings-snapshot.sh --all-queued
+exit 0
+schema: fm-bearings.v1
+home: homes/parent
+generated: "2026-07-11T18:00:00Z"
+prs: "not_requested (run: /bearings include PRs)"
+in_flight: []
+secondmates[3]{id,state,doing,provenance,freshness,age_seconds,contradiction,reason}:
+  queue-a,no_active_work,No active child work,structured-home,fresh,0,false,"-"
+  queue-b,no_active_work,No active child work,structured-home,fresh,0,false,"-"
+  queue-c,no_active_work,No active child work,structured-home,fresh,0,false,"-"
+secondmate_reconcile[3]{id,spawn_gen,host,kind,ids}:
+  queue-a,null,null,null,"[]"
+  queue-b,null,null,null,"[]"
+  queue-c,null,null,null,"[]"
+decisions_open: []
+landed: []
+gates[78]{id,title,blocked_by,reason,owner,filed,waits_since,pr_url,report,report_remote}:
+  queue-a-01,Queued résumé 01,"-","",queue-a,2026-06-01,2026-06-01,null,null,false
+  queue-a-02,Queued résumé 02,"-","",queue-a,2026-06-01,2026-06-01,null,null,false
+  queue-a-03,Queued résumé 03,"-","",queue-a,2026-06-01,2026-06-01,null,null,false
+  queue-a-04,Queued résumé 04,"-","",queue-a,2026-06-01,2026-06-01,null,null,false
+  queue-a-05,Queued résumé 05,"-","",queue-a,2026-06-01,2026-06-01,null,null,false
+  queue-a-06,Queued résumé 06,"-","",queue-a,2026-06-01,2026-06-01,null,null,false
+  queue-a-07,Queued résumé 07,"-","",queue-a,2026-06-01,2026-06-01,null,null,false
+  queue-a-08,Queued résumé 08,"-","",queue-a,2026-06-01,2026-06-01,null,null,false
+  queue-a-09,Queued résumé 09,"-","",queue-a,2026-06-01,2026-06-01,null,null,false
+  queue-a-10,Queued résumé 10,"-","",queue-a,2026-06-01,2026-06-01,null,null,false
+  queue-a-11,Queued résumé 11,"-","",queue-a,2026-06-01,2026-06-01,null,null,false
+  queue-a-12,Queued résumé 12,"-","",queue-a,2026-06-01,2026-06-01,null,null,false
+  queue-a-13,Queued résumé 13,"-","",queue-a,2026-06-01,2026-06-01,null,null,false
+  queue-a-14,Queued résumé 14,"-","",queue-a,2026-06-01,2026-06-01,null,null,false
+  queue-a-15,Queued résumé 15,"-","",queue-a,2026-06-01,2026-06-01,null,null,false
+  queue-a-16,Queued résumé 16,"-","",queue-a,2026-06-01,2026-06-01,null,null,false
+  queue-a-17,Queued résumé 17,"-","",queue-a,2026-06-01,2026-06-01,null,null,false
+  queue-a-18,Queued résumé 18,"-","",queue-a,2026-06-01,2026-06-01,null,null,false
+  queue-a-19,Queued résumé 19,"-","",queue-a,2026-06-01,2026-06-01,null,null,false
+  queue-a-20,Queued résumé 20,"-","",queue-a,2026-06-01,2026-06-01,null,null,false
+  queue-a-21,Queued résumé 21,"-","",queue-a,2026-06-01,2026-06-01,null,null,false
+  queue-a-22,Queued résumé 22,"-","",queue-a,2026-06-01,2026-06-01,null,null,false
+  queue-a-23,Queued résumé 23,"-","",queue-a,2026-06-01,2026-06-01,null,null,false
+  queue-a-24,Queued résumé 24,"-","",queue-a,2026-06-01,2026-06-01,null,null,false
+  queue-a-25,Queued résumé 25,"-","",queue-a,2026-06-01,2026-06-01,null,null,false
+  queue-a-26,Queued résumé 26,"-","",queue-a,2026-06-01,2026-06-01,null,null,false
+  queue-a-27,Queued résumé 27,"-","",queue-a,2026-06-01,2026-06-01,null,null,false
+  queue-a-28,Queued résumé 28,"-","",queue-a,2026-06-01,2026-06-01,null,null,false
+  queue-a-29,Queued résumé 29,"-","",queue-a,2026-06-01,2026-06-01,null,null,false
+  queue-a-30,Queued résumé 30,"-","",queue-a,2026-06-01,2026-06-01,null,null,false
+  queue-a-31,Queued résumé 31,"-","",queue-a,2026-06-01,2026-06-01,null,null,false
+  queue-b-01,Queued résumé 01,"-","",queue-b,2026-06-01,2026-06-01,null,null,false
+  queue-b-02,Queued résumé 02,"-","",queue-b,2026-06-01,2026-06-01,null,null,false
+  queue-b-03,Queued résumé 03,"-","",queue-b,2026-06-01,2026-06-01,null,null,false
+  queue-b-04,Queued résumé 04,"-","",queue-b,2026-06-01,2026-06-01,null,null,false
+  queue-b-05,Queued résumé 05,"-","",queue-b,2026-06-01,2026-06-01,null,null,false
+  queue-b-06,Queued résumé 06,"-","",queue-b,2026-06-01,2026-06-01,null,null,false
+  queue-b-07,Queued résumé 07,"-","",queue-b,2026-06-01,2026-06-01,null,null,false
+  queue-b-08,Queued résumé 08,"-","",queue-b,2026-06-01,2026-06-01,null,null,false
+  queue-b-09,Queued résumé 09,"-","",queue-b,2026-06-01,2026-06-01,null,null,false
+  queue-b-10,Queued résumé 10,"-","",queue-b,2026-06-01,2026-06-01,null,null,false
+  queue-b-11,Queued résumé 11,"-","",queue-b,2026-06-01,2026-06-01,null,null,false
+  queue-b-12,Queued résumé 12,"-","",queue-b,2026-06-01,2026-06-01,null,null,false
+  queue-b-13,Queued résumé 13,"-","",queue-b,2026-06-01,2026-06-01,null,null,false
+  queue-b-14,Queued résumé 14,"-","",queue-b,2026-06-01,2026-06-01,null,null,false
+  queue-b-15,Queued résumé 15,"-","",queue-b,2026-06-01,2026-06-01,null,null,false
+  queue-b-16,Queued résumé 16,"-","",queue-b,2026-06-01,2026-06-01,null,null,false
+  queue-b-17,Queued résumé 17,"-","",queue-b,2026-06-01,2026-06-01,null,null,false
+  queue-b-18,Queued résumé 18,"-","",queue-b,2026-06-01,2026-06-01,null,null,false
+  queue-b-19,Queued résumé 19,"-","",queue-b,2026-06-01,2026-06-01,null,null,false
+  queue-b-20,Queued résumé 20,"-","",queue-b,2026-06-01,2026-06-01,null,null,false
+  queue-b-21,Queued résumé 21,"-","",queue-b,2026-06-01,2026-06-01,null,null,false
+  queue-b-22,Queued résumé 22,"-","",queue-b,2026-06-01,2026-06-01,null,null,false
+  queue-b-23,Queued résumé 23,"-","",queue-b,2026-06-01,2026-06-01,null,null,false
+  queue-b-24,Queued résumé 24,"-","",queue-b,2026-06-01,2026-06-01,null,null,false
+  queue-b-25,Queued résumé 25,"-","",queue-b,2026-06-01,2026-06-01,null,null,false
+  queue-b-26,Queued résumé 26,"-","",queue-b,2026-06-01,2026-06-01,null,null,false
+  queue-b-27,Queued résumé 27,"-","",queue-b,2026-06-01,2026-06-01,null,null,false
+  queue-c-01,Queued résumé 01,"-","",queue-c,2026-06-01,2026-06-01,null,null,false
+  queue-c-02,Queued résumé 02,"-","",queue-c,2026-06-01,2026-06-01,null,null,false
+  queue-c-03,Queued résumé 03,"-","",queue-c,2026-06-01,2026-06-01,null,null,false
+  queue-c-04,Queued résumé 04,"-","",queue-c,2026-06-01,2026-06-01,null,null,false
+  queue-c-05,Queued résumé 05,"-","",queue-c,2026-06-01,2026-06-01,null,null,false
+  queue-c-06,Queued résumé 06,"-","",queue-c,2026-06-01,2026-06-01,null,null,false
+  queue-c-07,Queued résumé 07,"-","",queue-c,2026-06-01,2026-06-01,null,null,false
+  queue-c-08,Queued résumé 08,"-","",queue-c,2026-06-01,2026-06-01,null,null,false
+  queue-c-09,Queued résumé 09,"-","",queue-c,2026-06-01,2026-06-01,null,null,false
+  queue-c-10,Queued résumé 10,"-","",queue-c,2026-06-01,2026-06-01,null,null,false
+  queue-c-11,Queued résumé 11,"-","",queue-c,2026-06-01,2026-06-01,null,null,false
+  queue-c-12,Queued résumé 12,"-","",queue-c,2026-06-01,2026-06-01,null,null,false
+  queue-c-13,Queued résumé 13,"-","",queue-c,2026-06-01,2026-06-01,null,null,false
+  queue-c-14,Queued résumé 14,"-","",queue-c,2026-06-01,2026-06-01,null,null,false
+  queue-c-15,Queued résumé 15,"-","",queue-c,2026-06-01,2026-06-01,null,null,false
+  queue-c-16,Queued résumé 16,"-","",queue-c,2026-06-01,2026-06-01,null,null,false
+  queue-c-17,Queued résumé 17,"-","",queue-c,2026-06-01,2026-06-01,null,null,false
+  queue-c-18,Queued résumé 18,"-","",queue-c,2026-06-01,2026-06-01,null,null,false
+  queue-c-19,Queued résumé 19,"-","",queue-c,2026-06-01,2026-06-01,null,null,false
+  queue-c-20,Queued résumé 20,"-","",queue-c,2026-06-01,2026-06-01,null,null,false
+gate_blockers: []
+reports: []
+recorded_prs: []
+omitted[6]{surface,reveal}:
+  backlog item bodies,"--fields bodies"
+  task paths,"--fields paths"
+  watch/steer actions,"--fields actions"
+  healthy endpoint detail,"--fields endpoints"
+  full scout-report inventory,"--all-reports"
+  live PR discovery + checks,"--include-prs"
+
+$ [home=parent, code=target] fm-bearings-snapshot.sh --json --all-queued
+exit 0
+$ [home=parent, code=target] FM_SNAPSHOT_SECONDMATE_QUEUED=0 fm-fleet-snapshot.sh --json
+exit 0
+PASS expanded view includes every published queue row
+{"gate_counts":{"queue-a":31,"queue-b":27,"queue-c":20},"ids":["queue-a-01","queue-a-02","queue-a-03","queue-a-04","queue-a-05","queue-a-06","queue-a-07","queue-a-08","queue-a-09","queue-a-10","queue-a-11","queue-a-12","queue-a-13","queue-a-14","queue-a-15","queue-a-16","queue-a-17","queue-a-18","queue-a-19","queue-a-20","queue-a-21","queue-a-22","queue-a-23","queue-a-24","queue-a-25","queue-a-26","queue-a-27","queue-a-28","queue-a-29","queue-a-30","queue-a-31","queue-b-01","queue-b-02","queue-b-03","queue-b-04","queue-b-05","queue-b-06","queue-b-07","queue-b-08","queue-b-09","queue-b-10","queue-b-11","queue-b-12","queue-b-13","queue-b-14","queue-b-15","queue-b-16","queue-b-17","queue-b-18","queue-b-19","queue-b-20","queue-b-21","queue-b-22","queue-b-23","queue-b-24","queue-b-25","queue-b-26","queue-b-27","queue-c-01","queue-c-02","queue-c-03","queue-c-04","queue-c-05","queue-c-06","queue-c-07","queue-c-08","queue-c-09","queue-c-10","queue-c-11","queue-c-12","queue-c-13","queue-c-14","queue-c-15","queue-c-16","queue-c-17","queue-c-18","queue-c-19","queue-c-20"],"warnings":[],"fleet_snapshot":{"queue-a":31,"queue-b":27,"queue-c":20}}
+
+$ [home=queue-a, code=target] FM_SNAPSHOT_SECONDMATE_MAX_BYTES=12037 fm-home-summary-refresh.sh
+exit 0
+$ [home=parent, code=target] FM_SNAPSHOT_SECONDMATE_MAX_BYTES=12037 fm-bearings-snapshot.sh --all-queued --json
+exit 0
+PASS byte-boundary trims exactly one multibyte row
+{"full_bytes":12038,"limit":12037,"published_bytes":11698,"published_total":31,"published_omissions":[{"surface":"queued","count":1}],"last_published_id":"queue-a-30","gate_counts":{"queue-a":30,"queue-b":27,"queue-c":20},"warnings":[{"surface":"secondmate queue-a queued rows omitted by its published summary: 1","reveal":"inspect the owning home backlog"}]}
+
+$ [home=queue-b, code=base] fm-home-summary-refresh.sh
+exit 0
+$ [home=parent, code=target] FM_BEARINGS_GATES=100 fm-bearings-snapshot.sh --json
+exit 0
+$ [home=parent, code=target] fm-bearings-snapshot.sh --all-queued --json
+exit 0
+PASS legacy publication omissions have an owning-backlog hint
+{"legacy_summary":{"queued":20,"total":27,"omitted":[{"surface":"queued","count":7}]},"default_gate_counts":{"queue-a":20,"queue-b":20,"queue-c":20},"default_warnings":[{"surface":"secondmate queue-a queued rows omitted by its published summary: 1, queued rows omitted by snapshot bound: 10","reveal":"inspect the owning home backlog for unpublished rows, --all-queued for gates"},{"surface":"secondmate queue-b queued rows omitted by its published summary: 7","reveal":"inspect the owning home backlog"}],"expanded_gate_counts":{"queue-a":30,"queue-b":20,"queue-c":20},"expanded_warnings":[{"surface":"secondmate queue-a queued rows omitted by its published summary: 1","reveal":"inspect the owning home backlog"},{"surface":"secondmate queue-b queued rows omitted by its published summary: 7","reveal":"inspect the owning home backlog"}]}
+
+$ [home=queued-mate, code=target] fm-home-summary-refresh.sh
+exit 0
+$ [home=mixed-parent, code=target] fm-bearings-snapshot.sh --json
+exit 0
+$ [home=mixed-parent, code=target] fm-bearings-snapshot.sh --json --all-queued
+exit 0
+$ [home=mixed-parent, code=target] fm-bearings-snapshot.sh --json --all-decisions
+exit 0
+$ [home=mixed-parent, code=target] fm-bearings-snapshot.sh --json --all-queued --all-decisions
+exit 0
+$ [home=mixed-parent, code=target] fm-bearings-snapshot.sh
+exit 0
+TOON warning line
+  "secondmate queued-mate queued rows omitted by snapshot bound: 2, queued captain holds omitted: 1","--all-queued for gates, --all-queued --all-decisions for captain holds"
+$ [home=queued-mate, code=target] FM_SNAPSHOT_SECONDMATE_DECISIONS=25 fm-home-summary-refresh.sh
+exit 0
+$ [home=mixed-parent, code=target] FM_BEARINGS_DECISIONS=25 fm-bearings-snapshot.sh --json
+exit 0
+PASS only the recommended flag combination reveals every published captain hold
+{"views":{"default":{"gates":20,"decisions":20,"has_gate_dated":false,"has_decision_dated":false,"has_decision_call21":false,"warnings":[{"surface":"secondmate queued-mate queued rows omitted by snapshot bound: 2, queued captain holds omitted: 1","reveal":"--all-queued for gates, --all-queued --all-decisions for captain holds"}]},"--all-queued":{"gates":22,"decisions":20,"has_gate_dated":true,"has_decision_dated":false,"has_decision_call21":false,"warnings":[{"surface":"secondmate queued-mate queued captain holds omitted: 1","reveal":"--all-queued --all-decisions"}]},"--all-decisions":{"gates":20,"decisions":20,"has_gate_dated":false,"has_decision_dated":false,"has_decision_call21":false,"warnings":[{"surface":"secondmate queued-mate queued rows omitted by snapshot bound: 1, queued captain holds omitted: 2","reveal":"--all-queued for gates, --all-queued --all-decisions for captain holds"}]},"--all-queued --all-decisions":{"gates":21,"decisions":22,"has_gate_dated":false,"has_decision_dated":true,"has_decision_call21":true,"warnings":[]},"wider decision bounds":{"decisions":21,"warnings":[{"surface":"secondmate queued-mate queued rows omitted by snapshot bound: 2","reveal":"--all-queued"}]}}}
+
+$ [home=external-holds, code=target] fm-home-summary-refresh.sh
+exit 0
+$ [home=external-holds, code=target] FM_SNAPSHOT_SECONDMATE_QUEUED=0 fm-home-summary-refresh.sh
+exit 0
+$ [home=external-holds, code=target] FM_SNAPSHOT_SECONDMATE_QUEUED=5 fm-home-summary-refresh.sh
+exit 0
+$ [home=external-holds, code=target] FM_SNAPSHOT_SECONDMATE_QUEUED=30 fm-home-summary-refresh.sh
+exit 0
+PASS zero queue override preserves hold bounds and positive overrides
+{"columns":["published queue","total holds","published holds"],"by_override":{"default":[25,25,20],"0":[25,25,20],"5":[25,25,5],"30":[25,25,25]}}
+
+$ [home=large, code=target] fm-home-summary-refresh.sh
+exit 0
+$ [home=large, code=target] fm-home-summary-refresh.sh
+exit 1
+fm-home-summary-refresh: summary producer failed with exit 5: jq: error (at <unknown>): home summary exceeds FM_SNAPSHOT_SECONDMATE_MAX_BYTES even without queued rows 
+PASS irreducible oversized refresh preserves the prior published ledger
+{"writer_exit":1,"diagnostic":"fm-home-summary-refresh: summary producer failed with exit 5: jq: error (at <unknown>): home summary exceeds FM_SNAPSHOT_SECONDMATE_MAX_BYTES even without queued rows","prior_sha256":"83e13ca4e1dbc67c07e1bcbe51d9ead3680f7aa2b78579d282d8e704bdd43e53","after_sha256":"83e13ca4e1dbc67c07e1bcbe51d9ead3680f7aa2b78579d282d8e704bdd43e53"}
+
+$ [home=large, code=target] fm-fleet-snapshot.sh --json
+exit 0
+$ [home=large, code=target] FM_SNAPSHOT_SECONDMATE_MAX_BYTES=524288 fm-fleet-snapshot.sh --secondmate-home-summary
+exit 0
+$ [home=large, code=target] FM_SNAPSHOT_SECONDMATE_MAX_BYTES=524288 fm-home-summary-refresh.sh
+exit 0
+PASS large inventory travels through both snapshot modes and the writer
+{"backlog_bytes":213728,"structured_rows":1200,"orphan_ids":1200,"published_bytes":297208,"published_matches_cli":true}
+
+$ [home=upgrade-mate, code=base] fm-home-summary-refresh.sh
+exit 0
+$ [home=upgrade-parent, code=base] FM_SNAPSHOT_SECONDMATE_MAX_BYTES=16384 fm-bearings-snapshot.sh --json
+exit 0
+$ [home=upgrade-parent, code=target] FM_SNAPSHOT_SECONDMATE_MAX_BYTES=16384 fm-bearings-snapshot.sh --json
+exit 0
+$ [home=upgrade-mate, code=target] fm-home-summary-refresh.sh
+exit 0
+$ [home=upgrade-parent, code=target] FM_SNAPSHOT_SECONDMATE_MAX_BYTES=16384 fm-bearings-snapshot.sh --json
+exit 0
+$ [home=upgrade-parent, code=target] FM_SNAPSHOT_SECONDMATE_MAX_BYTES=16384 fm-bearings-snapshot.sh --all-queued --json
+exit 0
+$ [home=upgrade-mate, code=target] FM_SNAPSHOT_SECONDMATE_MAX_BYTES=16384 fm-home-summary-refresh.sh
+exit 0
+$ [home=upgrade-parent, code=target] FM_SNAPSHOT_SECONDMATE_MAX_BYTES=16384 fm-bearings-snapshot.sh --all-queued --json
+exit 0
+FAIL upgraded publisher remains readable by an independently bounded 16 KiB parent
+{"reader_limit":16384,"before_ledger_bytes":12199,"target_ledger_bytes":19023,"before_using_base_reader":{"gate_counts":{"upgrade-mate":20},"secondmates":[{"id":"upgrade-mate","state":"no_active_work","provenance":"structured-home","reason":"-"}],"queue_warnings":[]},"before_using_target_reader":{"gate_counts":{"upgrade-mate":20},"secondmates":[{"id":"upgrade-mate","state":"no_active_work","provenance":"structured-home","reason":"-"}],"queue_warnings":[{"surface":"secondmate upgrade-mate queued rows omitted by its published summary: 25","reveal":"inspect the owning home backlog"}]},"after_default":{"gate_counts":{},"secondmates":[{"id":"upgrade-mate","state":"unknown","provenance":"unknown","reason":"structured home ledger exceeded byte limit"}],"queue_warnings":[]},"after_expanded":{"gate_counts":{},"secondmates":[{"id":"upgrade-mate","state":"unknown","provenance":"unknown","reason":"structured home ledger exceeded byte limit"}],"queue_warnings":[]},"after_aligning_publisher_limit":{"ledger_bytes":16183,"gate_counts":{"upgrade-mate":38},"secondmates":[{"id":"upgrade-mate","state":"no_active_work","provenance":"structured-home","reason":"-"}],"queue_warnings":[{"surface":"secondmate upgrade-mate queued rows omitted by its published summary: 7","reveal":"inspect the owning home backlog"}]}}
+

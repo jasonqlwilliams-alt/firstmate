@@ -1,0 +1,144 @@
+Actual local Firstmate shell commands. Base 12d28783c01746fdcb2b7f081759aa7689f771ea. Target 21b7295dfac6e956b24e94acd3eaf522e20867d0.
+Synthetic local home backlogs. No external command substitutes or shared homes. JSON summaries and TOON excerpts below come from product output.
+
+=== Default Bearings warns per home, including the exact 20-row boundary ===
+$ FM_HOME=queue-a target/bin/fm-home-summary-refresh.sh
+exit=0
+{"home": "queue-a", "bytes": 12041, "state": "no_active_work", "queued": 31, "counts.queued": 31, "holds": 0, "omitted": [], "first_queued": "queue-a-01", "last_queued": "queue-a-31"}
+$ FM_HOME=queue-b target/bin/fm-home-summary-refresh.sh
+exit=0
+{"home": "queue-b", "bytes": 10561, "state": "no_active_work", "queued": 27, "counts.queued": 27, "holds": 0, "omitted": [], "first_queued": "queue-b-01", "last_queued": "queue-b-27"}
+$ FM_HOME=queue-c target/bin/fm-home-summary-refresh.sh
+exit=0
+{"home": "queue-c", "bytes": 7971, "state": "no_active_work", "queued": 20, "counts.queued": 20, "holds": 0, "omitted": [], "first_queued": "queue-c-01", "last_queued": "queue-c-20"}
+$ FM_HOME=queue-parent target/bin/fm-bearings-snapshot.sh
+exit=0
+gates[20]{id,title,blocked_by,reason,owner,filed,waits_since,pr_url,report,report_remote}:
+omitted[9]{surface,reveal}:
+  "secondmate queue-a queued rows omitted by snapshot bound: 11","--all-queued"
+  "secondmate queue-b queued rows omitted by snapshot bound: 7","--all-queued"
+  gates showing 20 of 60,"--all-queued"
+$ FM_HOME=queue-parent FM_BEARINGS_GATES=100 target/bin/fm-bearings-snapshot.sh --json
+exit=0
+{"decisions_open": [], "gates_by_home": {"queue-a": 20, "queue-b": 20, "queue-c": 20}, "last_gate_ids": {"queue-a": ["queue-a-19", "queue-a-20"], "queue-b": ["queue-b-19", "queue-b-20"], "queue-c": ["queue-c-19", "queue-c-20"]}, "secondmates": [{"id": "queue-a", "provenance": "structured-home", "reason": "-", "state": "no_active_work"}, {"id": "queue-b", "provenance": "structured-home", "reason": "-", "state": "no_active_work"}, {"id": "queue-c", "provenance": "structured-home", "reason": "-", "state": "no_active_work"}], "visible_warnings": [{"reveal": "--all-queued", "surface": "secondmate queue-a queued rows omitted by snapshot bound: 11"}, {"reveal": "--all-queued", "surface": "secondmate queue-b queued rows omitted by snapshot bound: 7"}]}
+$ FM_HOME=queue-parent target/bin/fm-fleet-snapshot.sh --json
+exit=0
+Fleet JSON queued lengths and omission records: {"queue-a": [20, [{"surface": "queued", "source": "snapshot", "count": 11}]], "queue-b": [20, [{"surface": "queued", "source": "snapshot", "count": 7}]], "queue-c": [20, []]}
+PASS default per-home bounds and warnings
+
+=== Expanded Bearings reveals all published gate IDs ===
+$ FM_HOME=queue-parent target/bin/fm-bearings-snapshot.sh --all-queued
+exit=0
+gates[78]{id,title,blocked_by,reason,owner,filed,waits_since,pr_url,report,report_remote}:
+  queue-a-27,Queued résumé 27,"-","",queue-a,2026-06-01,2026-06-01,null,null,false
+  queue-a-31,Queued résumé 31,"-","",queue-a,2026-06-01,2026-06-01,null,null,false
+  queue-b-27,Queued résumé 27,"-","",queue-b,2026-06-01,2026-06-01,null,null,false
+omitted[6]{surface,reveal}:
+$ FM_HOME=queue-parent target/bin/fm-bearings-snapshot.sh --json --all-queued
+exit=0
+{"decisions_open": [], "gates_by_home": {"queue-a": 31, "queue-b": 27, "queue-c": 20}, "last_gate_ids": {"queue-a": ["queue-a-30", "queue-a-31"], "queue-b": ["queue-b-26", "queue-b-27"], "queue-c": ["queue-c-19", "queue-c-20"]}, "secondmates": [{"id": "queue-a", "provenance": "structured-home", "reason": "-", "state": "no_active_work"}, {"id": "queue-b", "provenance": "structured-home", "reason": "-", "state": "no_active_work"}, {"id": "queue-c", "provenance": "structured-home", "reason": "-", "state": "no_active_work"}], "visible_warnings": []}
+PASS expanded gate inventory
+
+=== One byte below full size publishes 30 ordered rows and discloses the remainder ===
+$ FM_HOME=queue-a FM_SNAPSHOT_SECONDMATE_MAX_BYTES=12040 target/bin/fm-home-summary-refresh.sh
+exit=0
+{"home": "queue-a", "bytes": 11701, "state": "no_active_work", "queued": 30, "counts.queued": 31, "holds": 0, "omitted": [{"surface": "queued", "count": 1}], "first_queued": "queue-a-01", "last_queued": "queue-a-30"}
+$ FM_HOME=queue-parent FM_SNAPSHOT_SECONDMATE_MAX_BYTES=12040 target/bin/fm-bearings-snapshot.sh --json --all-queued
+exit=0
+{"decisions_open": [], "gates_by_home": {"queue-a": 30, "queue-b": 27, "queue-c": 20}, "last_gate_ids": {"queue-a": ["queue-a-29", "queue-a-30"], "queue-b": ["queue-b-26", "queue-b-27"], "queue-c": ["queue-c-19", "queue-c-20"]}, "secondmates": [{"id": "queue-a", "provenance": "structured-home", "reason": "-", "state": "no_active_work"}, {"id": "queue-b", "provenance": "structured-home", "reason": "-", "state": "no_active_work"}, {"id": "queue-c", "provenance": "structured-home", "reason": "-", "state": "no_active_work"}], "visible_warnings": [{"reveal": "inspect the owning home backlog", "surface": "secondmate queue-a queued rows omitted by its published summary: 1"}]}
+PASS byte-bounded publication uses remaining space
+
+=== Legacy publication and current view omissions use different hints ===
+$ FM_HOME=queue-b base/bin/fm-home-summary-refresh.sh
+exit=0
+{"home": "queue-b", "bytes": 11396, "state": "no_active_work", "queued": 20, "counts.queued": 27, "holds": 0, "omitted": [{"surface": "queued", "count": 7}], "first_queued": "queue-b-01", "last_queued": "queue-b-20"}
+$ FM_HOME=queue-parent FM_BEARINGS_GATES=100 FM_SNAPSHOT_SECONDMATE_MAX_BYTES=12040 target/bin/fm-bearings-snapshot.sh --json
+exit=0
+$ FM_HOME=queue-parent FM_SNAPSHOT_SECONDMATE_MAX_BYTES=12040 target/bin/fm-bearings-snapshot.sh --json --all-queued
+exit=0
+{"decisions_open": [], "gates_by_home": {"queue-a": 20, "queue-b": 20, "queue-c": 20}, "last_gate_ids": {"queue-a": ["queue-a-19", "queue-a-20"], "queue-b": ["queue-b-19", "queue-b-20"], "queue-c": ["queue-c-19", "queue-c-20"]}, "secondmates": [{"id": "queue-a", "provenance": "structured-home", "reason": "-", "state": "no_active_work"}, {"id": "queue-b", "provenance": "structured-home", "reason": "-", "state": "no_active_work"}, {"id": "queue-c", "provenance": "structured-home", "reason": "-", "state": "no_active_work"}], "visible_warnings": [{"reveal": "inspect the owning home backlog for unpublished rows, --all-queued for gates", "surface": "secondmate queue-a queued rows omitted by its published summary: 1, queued rows omitted by snapshot bound: 10"}, {"reveal": "inspect the owning home backlog", "surface": "secondmate queue-b queued rows omitted by its published summary: 7"}]}
+{"decisions_open": [], "gates_by_home": {"queue-a": 30, "queue-b": 20, "queue-c": 20}, "last_gate_ids": {"queue-a": ["queue-a-29", "queue-a-30"], "queue-b": ["queue-b-19", "queue-b-20"], "queue-c": ["queue-c-19", "queue-c-20"]}, "secondmates": [{"id": "queue-a", "provenance": "structured-home", "reason": "-", "state": "no_active_work"}, {"id": "queue-b", "provenance": "structured-home", "reason": "-", "state": "no_active_work"}, {"id": "queue-c", "provenance": "structured-home", "reason": "-", "state": "no_active_work"}], "visible_warnings": [{"reveal": "inspect the owning home backlog", "surface": "secondmate queue-a queued rows omitted by its published summary: 1"}, {"reveal": "inspect the owning home backlog", "surface": "secondmate queue-b queued rows omitted by its published summary: 7"}]}
+PASS legacy ledger remains readable and its omission stays attributed to publication
+
+=== Published captain holds follow the gate and decision flags ===
+$ FM_HOME=hold-mate target/bin/fm-home-summary-refresh.sh
+exit=0
+$ FM_HOME=hold-parent target/bin/fm-bearings-snapshot.sh --json
+exit=0
+$ FM_HOME=hold-parent target/bin/fm-bearings-snapshot.sh --json --all-queued
+exit=0
+$ FM_HOME=hold-parent target/bin/fm-bearings-snapshot.sh --json --all-decisions
+exit=0
+$ FM_HOME=hold-parent target/bin/fm-bearings-snapshot.sh --json --all-queued --all-decisions
+exit=0
+{"decisions_open": ["hold-mate/call-01", "hold-mate/call-02", "hold-mate/call-03", "hold-mate/call-04", "hold-mate/call-05", "hold-mate/call-06", "hold-mate/call-07", "hold-mate/call-08", "hold-mate/call-09", "hold-mate/call-10", "hold-mate/call-11", "hold-mate/call-12", "hold-mate/call-13", "hold-mate/call-14", "hold-mate/call-15", "hold-mate/call-16", "hold-mate/call-17", "hold-mate/call-18", "hold-mate/call-19", "hold-mate/call-20"], "gates_by_home": {"hold-mate": 20}, "last_gate_ids": {"hold-mate": ["gate-19", "gate-20"]}, "secondmates": [{"id": "hold-mate", "provenance": "structured-home", "reason": "-", "state": "captain_decision"}], "visible_warnings": [{"reveal": "--all-queued for gates, --all-queued --all-decisions for captain holds", "surface": "secondmate hold-mate queued rows omitted by snapshot bound: 2, queued captain holds omitted: 1"}]}
+{"decisions_open": ["hold-mate/call-01", "hold-mate/call-02", "hold-mate/call-03", "hold-mate/call-04", "hold-mate/call-05", "hold-mate/call-06", "hold-mate/call-07", "hold-mate/call-08", "hold-mate/call-09", "hold-mate/call-10", "hold-mate/call-11", "hold-mate/call-12", "hold-mate/call-13", "hold-mate/call-14", "hold-mate/call-15", "hold-mate/call-16", "hold-mate/call-17", "hold-mate/call-18", "hold-mate/call-19", "hold-mate/call-20"], "gates_by_home": {"hold-mate": 22}, "last_gate_ids": {"hold-mate": ["gate-21", "dated"]}, "secondmates": [{"id": "hold-mate", "provenance": "structured-home", "reason": "-", "state": "captain_decision"}], "visible_warnings": [{"reveal": "--all-queued --all-decisions", "surface": "secondmate hold-mate queued captain holds omitted: 1"}]}
+{"decisions_open": ["hold-mate/call-01", "hold-mate/call-02", "hold-mate/call-03", "hold-mate/call-04", "hold-mate/call-05", "hold-mate/call-06", "hold-mate/call-07", "hold-mate/call-08", "hold-mate/call-09", "hold-mate/call-10", "hold-mate/call-11", "hold-mate/call-12", "hold-mate/call-13", "hold-mate/call-14", "hold-mate/call-15", "hold-mate/call-16", "hold-mate/call-17", "hold-mate/call-18", "hold-mate/call-19", "hold-mate/call-20"], "gates_by_home": {"hold-mate": 20}, "last_gate_ids": {"hold-mate": ["gate-19", "gate-20"]}, "secondmates": [{"id": "hold-mate", "provenance": "structured-home", "reason": "-", "state": "captain_decision"}], "visible_warnings": [{"reveal": "--all-queued for gates, --all-queued --all-decisions for captain holds", "surface": "secondmate hold-mate queued rows omitted by snapshot bound: 1, queued captain holds omitted: 2"}]}
+{"decisions_open": ["hold-mate/call-01", "hold-mate/call-02", "hold-mate/call-03", "hold-mate/call-04", "hold-mate/call-05", "hold-mate/call-06", "hold-mate/call-07", "hold-mate/call-08", "hold-mate/call-09", "hold-mate/call-10", "hold-mate/call-11", "hold-mate/call-12", "hold-mate/call-13", "hold-mate/call-14", "hold-mate/call-15", "hold-mate/call-16", "hold-mate/call-17", "hold-mate/call-18", "hold-mate/call-19", "hold-mate/call-20", "hold-mate/dated", "hold-mate/call-21"], "gates_by_home": {"hold-mate": 21}, "last_gate_ids": {"hold-mate": ["gate-20", "gate-21"]}, "secondmates": [{"id": "hold-mate", "provenance": "structured-home", "reason": "-", "state": "captain_decision"}], "visible_warnings": []}
+PASS captain hold warnings and both reveal flags
+
+=== Queue expansion and positive publisher hold limits coexist ===
+$ FM_HOME=external-holds FM_SNAPSHOT_SECONDMATE_QUEUED=0 target/bin/fm-home-summary-refresh.sh
+exit=0
+{"home": "external-holds", "bytes": 13014, "state": "externally_held", "queued": 25, "counts.queued": 25, "holds": 20, "omitted": [], "first_queued": "external-01", "last_queued": "external-25"}
+$ FM_HOME=external-holds FM_SNAPSHOT_SECONDMATE_QUEUED=5 target/bin/fm-home-summary-refresh.sh
+exit=0
+{"home": "external-holds", "bytes": 10719, "state": "externally_held", "queued": 25, "counts.queued": 25, "holds": 5, "omitted": [], "first_queued": "external-01", "last_queued": "external-25"}
+$ FM_HOME=external-holds FM_SNAPSHOT_SECONDMATE_QUEUED=30 target/bin/fm-home-summary-refresh.sh
+exit=0
+{"home": "external-holds", "bytes": 13779, "state": "externally_held", "queued": 25, "counts.queued": 25, "holds": 25, "omitted": [], "first_queued": "external-01", "last_queued": "external-25"}
+PASS zero keeps the default hold cap and positive overrides survive
+
+=== A visible gate retains the title of its older hidden blocker ===
+$ FM_HOME=blocker-mate target/bin/fm-home-summary-refresh.sh
+exit=0
+$ FM_HOME=blocker-parent target/bin/fm-bearings-snapshot.sh --json
+exit=0
+{"decisions_open": [], "gates_by_home": {"blocker-mate": 20}, "last_gate_ids": {"blocker-mate": ["gate-03", "gate-02"]}, "secondmates": [{"id": "blocker-mate", "provenance": "structured-home", "reason": "-", "state": "externally_held"}], "visible_warnings": [{"reveal": "--all-queued", "surface": "secondmate blocker-mate queued rows omitted by snapshot bound: 1"}]}
+Gate blockers: [{"gate": "gate-21", "owner": "blocker-mate", "id": "old-blocker", "title": "Original blocking work"}]
+PASS visible gate carries hidden blocker title
+
+=== Upgrade the publisher while the existing parent keeps its 16 KiB limit ===
+$ FM_HOME=narrow-mate base/bin/fm-home-summary-refresh.sh
+exit=0
+{"home": "narrow-mate", "bytes": 13061, "state": "no_active_work", "queued": 20, "counts.queued": 45, "holds": 0, "omitted": [{"surface": "queued", "count": 25}], "first_queued": "narrow-01", "last_queued": "narrow-20"}
+$ FM_HOME=narrow-parent FM_SNAPSHOT_SECONDMATE_MAX_BYTES=16384 base/bin/fm-bearings-snapshot.sh --json
+exit=0
+$ FM_HOME=narrow-parent FM_SNAPSHOT_SECONDMATE_MAX_BYTES=16384 target/bin/fm-bearings-snapshot.sh --json
+exit=0
+{"decisions_open": [], "gates_by_home": {"narrow-mate": 20}, "last_gate_ids": {"narrow-mate": ["narrow-19", "narrow-20"]}, "secondmates": [{"id": "narrow-mate", "provenance": "structured-home", "reason": "-", "state": "no_active_work"}], "visible_warnings": []}
+{"decisions_open": [], "gates_by_home": {"narrow-mate": 20}, "last_gate_ids": {"narrow-mate": ["narrow-19", "narrow-20"]}, "secondmates": [{"id": "narrow-mate", "provenance": "structured-home", "reason": "-", "state": "no_active_work"}], "visible_warnings": [{"reveal": "inspect the owning home backlog", "surface": "secondmate narrow-mate queued rows omitted by its published summary: 25"}]}
+$ FM_HOME=narrow-mate target/bin/fm-home-summary-refresh.sh
+exit=0
+{"home": "narrow-mate", "bytes": 20960, "state": "no_active_work", "queued": 45, "counts.queued": 45, "holds": 0, "omitted": [], "first_queued": "narrow-01", "last_queued": "narrow-45"}
+$ FM_HOME=narrow-parent FM_SNAPSHOT_SECONDMATE_MAX_BYTES=16384 target/bin/fm-bearings-snapshot.sh --json
+exit=0
+$ FM_HOME=narrow-parent FM_SNAPSHOT_SECONDMATE_MAX_BYTES=16384 target/bin/fm-bearings-snapshot.sh --json --all-queued
+exit=0
+{"decisions_open": [], "gates_by_home": {}, "last_gate_ids": {}, "secondmates": [{"id": "narrow-mate", "provenance": "unknown", "reason": "structured home ledger exceeded byte limit", "state": "unknown"}], "visible_warnings": [{"reveal": "inspect the listed secondmate home ledgers", "surface": "secondmate home(s) with unreadable structured state: 1"}]}
+{"decisions_open": [], "gates_by_home": {}, "last_gate_ids": {}, "secondmates": [{"id": "narrow-mate", "provenance": "unknown", "reason": "structured home ledger exceeded byte limit", "state": "unknown"}], "visible_warnings": [{"reveal": "inspect the listed secondmate home ledgers", "surface": "secondmate home(s) with unreadable structured state: 1"}]}
+FAIL previously readable home survives normal upgrade with unchanged reader limit
+Countercheck with the same 16 KiB limit applied to the publisher too.
+$ FM_HOME=narrow-mate FM_SNAPSHOT_SECONDMATE_MAX_BYTES=16384 target/bin/fm-home-summary-refresh.sh
+exit=0
+{"home": "narrow-mate", "bytes": 16008, "state": "no_active_work", "queued": 34, "counts.queued": 45, "holds": 0, "omitted": [{"surface": "queued", "count": 11}], "first_queued": "narrow-01", "last_queued": "narrow-34"}
+$ FM_HOME=narrow-parent FM_SNAPSHOT_SECONDMATE_MAX_BYTES=16384 target/bin/fm-bearings-snapshot.sh --json --all-queued
+exit=0
+{"decisions_open": [], "gates_by_home": {"narrow-mate": 34}, "last_gate_ids": {"narrow-mate": ["narrow-33", "narrow-34"]}, "secondmates": [{"id": "narrow-mate", "provenance": "structured-home", "reason": "-", "state": "no_active_work"}], "visible_warnings": [{"reveal": "inspect the owning home backlog", "surface": "secondmate narrow-mate queued rows omitted by its published summary: 11"}]}
+
+=== Wide transport preserves large inventory and rejected refresh preserves prior generation ===
+$ FM_HOME=large-home target/bin/fm-home-summary-refresh.sh
+exit=0
+$ FM_HOME=large-home target/bin/fm-fleet-snapshot.sh --json
+exit=0
+$ FM_HOME=large-home FM_SNAPSHOT_SECONDMATE_MAX_BYTES=524288 target/bin/fm-fleet-snapshot.sh --secondmate-home-summary
+exit=0
+{"backlog_bytes": 210126, "fleet_backlog_records": 1200, "fleet_orphan_in_flight": 1200, "producer_schema": "fm-secondmate-home-summary.v1", "producer_invalidity": "orphan_in_flight", "producer_inventory_ids": 1200, "producer_bytes": 297216}
+$ FM_HOME=large-home target/bin/fm-home-summary-refresh.sh
+exit=1
+fm-home-summary-refresh: summary producer failed with exit 5: jq: error (at <unknown>): home summary exceeds FM_SNAPSHOT_SECONDMATE_MAX_BYTES even without queued rows
+Published ledger bytes identical after failed refresh: True
+$ FM_HOME=large-home FM_SNAPSHOT_SECONDMATE_MAX_BYTES=524288 target/bin/fm-home-summary-refresh.sh
+exit=0
+{"home": "large-home", "bytes": 297216, "state": "no_active_work", "queued": 0, "counts.queued": 0, "holds": 0, "omitted": [], "first_queued": null, "last_queued": null}
+PASS large inventory transport and atomic preservation
