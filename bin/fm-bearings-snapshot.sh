@@ -83,8 +83,8 @@
 #   --all-secondmates include every aggregated secondmate record
 #   --all-landed     include every landed record from every home (default: bounded)
 #   --all-reports    include the full scout-report inventory (default: relevant only)
-#   --all-queued     include every queued gate, lifting the per-secondmate queued bound;
-#                    omitted[] names each secondmate with queued rows still left out
+#   --all-queued     include every published queued gate, lifting the per-secondmate
+#                    queued bound; combine with --all-decisions for all published holds
 #   --all-recorded-prs include every locally recorded PR
 #   --all-unhealthy  include every unhealthy endpoint
 #   --all-pr-repos   query every discovered repository under --include-prs
@@ -238,11 +238,15 @@ if [ "$GUARD_RC" -eq 4 ]; then
 fi
 
 NOW=${FM_BEARINGS_NOW:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}
+QUEUED_PER_HOME=${FM_SNAPSHOT_SECONDMATE_QUEUED:-20}
+if [ "$ALL_QUEUED" = 1 ]; then QUEUED_PER_HOME=0; fi
+case "$QUEUED_PER_HOME" in
+  ''|*[!0-9]*) echo "fm-bearings-snapshot: FM_SNAPSHOT_SECONDMATE_QUEUED must be a non-negative integer" >&2; exit 2 ;;
+esac
 SNAP=$(
-  export FM_SNAPSHOT_NOW="$NOW"
+  export FM_SNAPSHOT_NOW="$NOW" FM_SNAPSHOT_SECONDMATE_QUEUED=0
   if [ "$ALL_LANDED" = 1 ] || [ "$ALL_SECONDMATES" = 1 ]; then export FM_SNAPSHOT_SECONDMATES=0; fi
   if [ "$ALL_LANDED" = 1 ]; then export FM_SNAPSHOT_SECONDMATE_LANDED_PER_HOME=0; fi
-  if [ "$ALL_QUEUED" = 1 ]; then export FM_SNAPSHOT_SECONDMATE_QUEUED=0; fi
   "$FLEET" --json
 ) || exit $?
 HOME_LABEL=$(printf '%s' "$SNAP" | jq -er '.fm_home | strings | split("/") | (.[-2:] | join("/"))') \
@@ -357,6 +361,7 @@ MODEL=$(printf '%s' "$SNAP" | jq \
   --argjson decisions_n "$FM_BEARINGS_DECISIONS" \
   --argjson secondmates_n "$FM_BEARINGS_SECONDMATES" \
   --argjson gates_n "$FM_BEARINGS_GATES" \
+  --argjson queued_n "$QUEUED_PER_HOME" \
   --argjson reports_n "$FM_BEARINGS_REPORTS" \
   --argjson recorded_prs_n "$FM_BEARINGS_RECORDED_PRS" \
   --argjson unhealthy_n "$FM_BEARINGS_UNHEALTHY" \
@@ -387,6 +392,8 @@ MODEL=$(printf '%s' "$SNAP" | jq \
   def live_captain_call: .hold_bucket == "live";
   def projected_deferred_hold:
     .hold_bucket != null and .hold_bucket != "live";
+  def secondmate_gate_eligible:
+    .captain_actionable != true and (.hold_bucket == null or $all_decisions == 0);
   def bounded_blocker_note($n):
     ((.unresolved_blocker_ids // []) | map(tostring)) as $ids
     | reduce range(0; $ids | length) as $i
@@ -459,6 +466,8 @@ MODEL=$(printf '%s' "$SNAP" | jq \
   | (($fl | index("paths")) != null) as $f_paths
   | (($fl | index("actions")) != null) as $f_actions
   | (($fl | index("endpoints")) != null) as $f_endpoints
+  | (.secondmate_current.records // []) as $published_secondmates
+  | if $queued_n == 0 then . else .secondmate_current.records |= map(.queued |= .[:$queued_n]) end
   | ((.backlog.records // []) | title_map) as $main_titles
   | ([ .backlog.records[] | select(landed_record)
        | {id, title, kind, hold_kind, pr_url, report_path, local_note, completion, since,
@@ -562,6 +571,8 @@ MODEL=$(printf '%s' "$SNAP" | jq \
                 | {id:($m.id + "/" + .id),key:.id,verb:"captain-hold",
                    summary:hold_summary((.title // .id);
                                         (.hold_reason // "captain decision pending")),owner:$m.id} ])[] ]) as $decisions_all
+  | (if $all_decisions == 1 then $decisions_all else $decisions_all[:$decisions_n] end) as $shown_decisions
+  | ([$shown_decisions[] | select(.owner != "(main)") | {key:.id,value:true}] | from_entries) as $shown_secondmate_decisions
   | ([ .backlog.records[]
          | . as $record
          | select(.structured and projected_deferred_hold) ]
@@ -607,8 +618,7 @@ MODEL=$(printf '%s' "$SNAP" | jq \
      + [ (.secondmate_current.records // [])[] as $m
          | select($m.provenance.selected == "structured-home")
          | $m.queued[]?
-         | select(.captain_actionable != true)
-         | select((.hold_bucket == null) or ($all_decisions == 0))
+         | select(secondmate_gate_eligible)
          | if $m.remote == true then . else resolve_report($m.home) end
          | as_gate($m.id; {}; {}; {}; $m.remote == true) ]) as $gates_all
   | def filed_epoch:
@@ -635,7 +645,7 @@ MODEL=$(printf '%s' "$SNAP" | jq \
       secondmate_reconcile: [ (.secondmate_current.records // [])[]
         | select(.reconcile_inventory != null)
         | {id, spawn_gen:(.spawn_gen // null), host:(.host // null), kind:(.reconcile_inventory.kind // null), ids:((.reconcile_inventory.ids // []) | map(select(type == "string")) | sort)} ],
-      decisions_open: (if $all_decisions == 1 then $decisions_all else $decisions_all[:$decisions_n] end),
+      decisions_open: $shown_decisions,
       landed: ($done | map({id, what:(.title | trunc(70)),
                             artifact:(landed_artifact // "-"),owner:.home_id,
                             filed:((.since // null) | trunc(40)),
@@ -677,13 +687,22 @@ MODEL=$(printf '%s' "$SNAP" | jq \
         (($snap.secondmate_current.records // [])[] as $m
          | ([($m.omitted // [])[] | select(.surface == "active_children") | .count] | add // 0) as $n
          | if $n > 0 then {surface:("secondmate " + $m.id + " active children omitted by snapshot bound: \($n)"), reveal:"raise FM_SNAPSHOT_SECONDMATE_CHILDREN"} else empty end),
-        (($snap.secondmate_current.records // [])[] as $m
-         | $m.omitted[] | select(.surface == "queued")
-         | if .source == "home-summary" then
-             {surface:("secondmate " + $m.id + " queued rows omitted by its published summary: \(.count)"), reveal:"inspect the owning home backlog"}
-           else
-             {surface:("secondmate " + $m.id + " queued rows omitted by snapshot bound: \(.count)"), reveal:"--all-queued"}
-           end),
+        ($published_secondmates[] as $m
+         | ([$m.queued[] | select(.hold_kind == "captain" and (secondmate_gate_eligible | not))
+             | select($shown_secondmate_decisions[$m.id + "/" + .id] != true)] | length) as $hidden_holds
+         | (if $queued_n == 0 then 0 else [$m.queued[$queued_n:][] | select(secondmate_gate_eligible)] | length end) as $hidden_gates
+         | [ ($m.omitted[] | select(.surface == "queued" and .source == "home-summary")
+              | {surface:"queued rows omitted by its published summary: \(.count)",reveal:"inspect the owning home backlog",rows:"unpublished rows"}),
+             (if $hidden_gates > 0 then
+                {surface:"queued rows omitted by snapshot bound: \($hidden_gates)",reveal:"--all-queued",rows:"gates"}
+              else empty end),
+             (if $hidden_holds > 0 then
+                {surface:"queued captain holds omitted: \($hidden_holds)",reveal:"--all-queued --all-decisions",rows:"captain holds"}
+              else empty end) ]
+         | select(length > 0)
+         | (length > 1) as $mixed
+         | {surface:("secondmate " + $m.id + " " + (map(.surface) | join(", "))),
+            reveal:(map(.reveal + (if $mixed then " for " + .rows else "" end)) | join(", "))}),
         (if $all_secondmates == 0 and ($secondmates_all | length) > $secondmates_n then {surface:("secondmates showing \($secondmates_n) of \($secondmates_all | length)"), reveal:"--all-secondmates"} else empty end),
         (if (($snap.secondmate_current.truncated // 0) > 0) then {surface:("registered secondmates omitted by snapshot bound: \($snap.secondmate_current.truncated)"), reveal:"raise FM_SNAPSHOT_SECONDMATES"} else empty end),
         (if $snap.secondmate_current.registry.input_truncated == true then {surface:"secondmate registry input truncated by bounded read", reveal:"raise FM_SNAPSHOT_REGISTRY_LINES or FM_SNAPSHOT_REGISTRY_BYTES"} else empty end),

@@ -2717,30 +2717,94 @@ test_secondmate_queued_bound_is_disclosed_and_lifted() {
     ([.gates[] | select(.owner == "queue-a")] | length) == 20
       and ([.gates[] | select(.owner == "queue-b")] | length) == 20
       and ([.omitted[] | select(.surface | test("queued rows omitted"))] == [
-        {surface:"secondmate queue-a queued rows omitted by its published summary: 1",reveal:"inspect the owning home backlog"},
-        {surface:"secondmate queue-a queued rows omitted by snapshot bound: 10",reveal:"--all-queued"},
+        {surface:"secondmate queue-a queued rows omitted by its published summary: 1, queued rows omitted by snapshot bound: 10",
+         reveal:"inspect the owning home backlog for unpublished rows, --all-queued for gates"},
         {surface:"secondmate queue-b queued rows omitted by its published summary: 7",reveal:"inspect the owning home backlog"}])
   ' >/dev/null || fail "the default view misattributed published and display omissions: $json"
   pass "secondmate queued rows are bounded with a warning and fully shown by --all-queued"
 }
 
-test_secondmate_queued_override_keeps_hold_bound() {
-  local mate n queued_n json
-  mate=$(make_home queue-holds)
+test_secondmate_queued_warning_tracks_projection() {
+  local home mate fakebin n json
+  home=$(make_home queue-warning)
+  printf '## In flight\n\n## Queued\n\n## Done\n' > "$home/data/backlog.md"
+  mate="$TMP_ROOT/queue-warning-mate"
+  make_valid_secondmate_home queued-mate "$mate"
+  append_secondmate_registry "$home" queued-mate "$mate"
   printf '## In flight\n\n## Queued\n' > "$mate/data/backlog.md"
   for n in $(seq 1 21); do
+    printf -- '- [ ] gate-%02d - Queued gate (repo: sample) (kind: ship)\n' "$n" >> "$mate/data/backlog.md"
+    printf -- '- [ ] call-%02d - Captain hold (repo: sample) (kind: captain) (hold: choose a route) (hold-kind: captain) (since 2026-07-11)\n' \
+      "$n" >> "$mate/data/backlog.md"
+  done
+  printf '%s\n\n## Done\n' '- [ ] dated - Deferred captain hold (repo: sample) (kind: captain) (hold: revisit) (hold-kind: captain) (hold-until: 2026-08-01)' \
+    >> "$mate/data/backlog.md"
+  fakebin=$(make_fakebin "$home")
+
+  json=$(run "$home" "$fakebin" --json)
+  printf '%s' "$json" | jq -e '
+    (.gates | length) == 20 and (.decisions_open | length) == 20
+      and ([.omitted[] | select(.surface | startswith("secondmate queued-mate queued"))] == [
+        {surface:"secondmate queued-mate queued rows omitted by snapshot bound: 2, queued captain holds omitted: 1",
+         reveal:"--all-queued for gates, --all-queued --all-decisions for captain holds"}])
+  ' >/dev/null || fail "the default warning did not distinguish the two hidden gates and one hidden call: $json"
+  run_published "$home" "$fakebin" \
+    | grep -F 'queued rows omitted by snapshot bound: 2, queued captain holds omitted: 1' \
+    | grep -F -- '--all-queued for gates, --all-queued --all-decisions for captain holds' >/dev/null \
+    || fail "TOON did not keep the mixed queue warning on one line"
+
+  json=$(run_published "$home" "$fakebin" --json --all-queued)
+  printf '%s' "$json" | jq -e '
+    (.gates | length) == 22 and (.decisions_open | length) == 20
+      and (.gates | any(.id == "dated"))
+      and ([.omitted[] | select(.surface | startswith("secondmate queued-mate queued"))] == [
+        {surface:"secondmate queued-mate queued captain holds omitted: 1",reveal:"--all-queued --all-decisions"}])
+  ' >/dev/null || fail "--all-queued lost the warning for the still-hidden call: $json"
+
+  json=$(run_published "$home" "$fakebin" --json --all-decisions)
+  printf '%s' "$json" | jq -e '
+    (.gates | length) == 20 and (.decisions_open | length) == 20
+      and ([.omitted[] | select(.surface | startswith("secondmate queued-mate queued"))] == [
+        {surface:"secondmate queued-mate queued rows omitted by snapshot bound: 1, queued captain holds omitted: 2",
+         reveal:"--all-queued for gates, --all-queued --all-decisions for captain holds"}])
+  ' >/dev/null || fail "--all-decisions did not move the hidden deferred hold from the gate to the decision count: $json"
+
+  json=$(run_published "$home" "$fakebin" --json --all-queued --all-decisions)
+  printf '%s' "$json" | jq -e '
+    (.gates | length) == 21 and (.decisions_open | length) == 22
+      and (.decisions_open | any(.id == "queued-mate/call-21"))
+      and (.decisions_open | any(.id == "queued-mate/dated"))
+      and (.omitted | any(.surface | startswith("secondmate queued-mate queued")) | not)
+  ' >/dev/null || fail "the suggested flags did not reveal the missing calls or clear their warning: $json"
+
+  json=$(FM_SNAPSHOT_SECONDMATE_DECISIONS=25 FM_BEARINGS_DECISIONS=25 run "$home" "$fakebin" --json)
+  printf '%s' "$json" | jq -e '
+    (.decisions_open | length) == 21
+      and ([.omitted[] | select(.surface | startswith("secondmate queued-mate queued"))] == [
+        {surface:"secondmate queued-mate queued rows omitted by snapshot bound: 2",reveal:"--all-queued"}])
+  ' >/dev/null || fail "the warning counted calls already shown through the decision list: $json"
+  pass "secondmate queue warnings count hidden gates and calls with their reveal flags"
+}
+
+test_secondmate_queued_override_keeps_hold_bound() {
+  local mate n setting queued_n expected_holds json
+  mate=$(make_home queue-holds)
+  printf '## In flight\n\n## Queued\n' > "$mate/data/backlog.md"
+  for n in $(seq 1 25); do
     printf -- '- [ ] hold-%02d - Held work (repo: sample) (kind: ship) (hold: pending release) (hold-kind: external)\n' \
       "$n" >> "$mate/data/backlog.md"
   done
   printf '\n## Done\n' >> "$mate/data/backlog.md"
-  for queued_n in 0 5; do
+  for setting in 0:20 5:5 30:25; do
+    queued_n=${setting%:*}
+    expected_holds=${setting#*:}
     json=$(FM_HOME="$mate" FM_SNAPSHOT_SECONDMATE_QUEUED=$queued_n \
       "$ROOT/bin/fm-fleet-snapshot.sh" --secondmate-home-summary)
-    printf '%s' "$json" | jq -e '
-      .counts.holds == 21 and (.holds | length) == 20 and (.queued | length) == 21
-    ' >/dev/null || fail "queued override $queued_n changed the hold bound or capped publication: $json"
+    printf '%s' "$json" | jq -e --argjson expected "$expected_holds" '
+      .counts.holds == 25 and (.holds | length) == $expected and (.queued | length) == 25
+    ' >/dev/null || fail "queued override $queued_n should publish $expected_holds holds and 25 queued rows: $json"
   done
-  pass "queue view overrides leave the published holds capped at 20"
+  pass "zero keeps the default hold bound and positive overrides set the hold bound"
 }
 
 # A gate row whose title exceeds 60 characters and whose reason exceeds 40 must
@@ -3633,6 +3697,7 @@ MD
 }
 
 test_secondmate_queued_bound_is_disclosed_and_lifted
+test_secondmate_queued_warning_tracks_projection
 test_secondmate_queued_override_keeps_hold_bound
 test_gate_and_landed_repo_and_empty_reason
 

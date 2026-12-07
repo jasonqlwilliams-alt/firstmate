@@ -91,8 +91,8 @@
 #     come from the selected summary's generation. Every successfully sampled home also carries
 #     reconcile_inventory independently of projection trust.
 #     Actionable captain holds appear in decisions_open. Queued captain holds
-#     retain their structured classification metadata. The holds array carries
-#     up to 20 rows independently of the queue view.
+#     retain their structured classification metadata. The holds array uses the
+#     positive FM_SNAPSHOT_SECONDMATE_QUEUED limit and defaults to 20 when it is 0.
 #     A home publishes as many queued rows as fit within
 #     FM_SNAPSHOT_SECONDMATE_MAX_BYTES. The parent applies
 #     FM_SNAPSHOT_SECONDMATE_QUEUED (default 20, 0 lifts it) to the published rows.
@@ -1109,6 +1109,7 @@ secondmate_home_summary_json() {  # <backlog-json-file> <tasks-json-file>
     --arg home "$FM_HOME" \
     --argjson child_n "$FM_SNAPSHOT_SECONDMATE_CHILDREN" \
     --argjson max_bytes "$FM_SNAPSHOT_SECONDMATE_MAX_BYTES" \
+    --argjson holds_n "$FM_SNAPSHOT_SECONDMATE_QUEUED" \
     --argjson decisions_n "$FM_SNAPSHOT_SECONDMATE_DECISIONS" \
     --argjson landed_n "$FM_SNAPSHOT_SECONDMATE_LANDED_PER_HOME" \
     --slurpfile backlog "$1" \
@@ -1273,7 +1274,7 @@ secondmate_home_summary_json() {  # <backlog-json-file> <tasks-json-file>
         state:$state,
         active_children:$active_all[:$child_n],
         decisions_open:$decisions_all[:$decisions_n],
-        holds:$holds_all[:20],
+        holds:$holds_all[:(if $holds_n == 0 then 20 else $holds_n end)],
         queued:([$queued_all[] | {id:(.id | trunc(120)),title:(.title | trunc(120)),
           blocked_by:((.blocked_by // null) | if . == null then null else trunc(120) end),
           blocked_by_ids:((.blocked_by_ids // []) | map(trunc(120))),

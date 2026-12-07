@@ -143,7 +143,8 @@ Three accepted limits remain deliberate:
 - A remote or secondmate hold retains the producer home's age and aging decision from the summary's capture time and threshold rather than being recomputed by the parent.
 - A rare concurrent answer-close and re-hold race can leave the newly re-held task without its age basis.
 - Bearings warns when a secondmate's queued rows are omitted from its home summary or from the default fleet view.
-  `--all-queued` shows all published queued rows from the sampled homes.
+  `--all-queued` shows all published gates from the sampled homes.
+  Use `--all-queued --all-decisions` to reveal their published captain holds in Captain's Call.
   See [`fm-fleet-snapshot.sh --help`](../bin/fm-fleet-snapshot.sh) for the shared byte limit and reader compatibility.
 
 Re-holding through the wrapper with `--until` remains the durable fix rather than relying on the projection safety net.
