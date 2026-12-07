@@ -1,0 +1,57 @@
+Local Firstmate CLI transcript with synthetic notes
+Target 4cd826380a7edb7486b1a8dbbbf633cccc524ac4
+
+Queue acknowledgement leaves a note visible and eligible for a replacement wake
+$ bin/fm-inbox.sh note Synthetic request body for the inbox lifecycle
+queued 1796609436-2GAN8s
+  Synthetic request body for the inbox lifecycle
+  firstmate will pick this up at its next check.
+$ bin/fm-wake-drain.sh
+1796609436	1	check	inbox:1796609436-2GAN8s	check: captain inbox note 1796609436-2GAN8s
+PENDING CAPTAIN NOTES (still in the inbox; handle each, then run bin/fm-inbox.sh drain --ack <id>):
+1796609436-2GAN8s
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 1 --recovery-generation 658915.1796609436.dEPNvZ
+$ bin/fm-wake-drain.sh --ack-through 1 --recovery-generation 658915.1796609436.dEPNvZ
+(no standard output)
+$ bin/fm-wake-drain.sh
+PENDING CAPTAIN NOTES (still in the inbox; handle each, then run bin/fm-inbox.sh drain --ack <id>):
+1796609436-2GAN8s
+$ FM_POLL=1 bin/fm-watch.sh
+check: captain inbox notes pending
+$ bin/fm-wake-drain.sh
+1796609438	2	check	inbox:1796609436-2GAN8s	check: captain inbox note 1796609436-2GAN8s
+PENDING CAPTAIN NOTES (still in the inbox; handle each, then run bin/fm-inbox.sh drain --ack <id>):
+1796609436-2GAN8s
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 2 --recovery-generation 661801.1796609438.ShQ2jG
+$ bin/fm-wake-drain.sh --ack-through 2 --recovery-generation 661801.1796609438.ShQ2jG
+(no standard output)
+$ bin/fm-inbox.sh drain
+1796609436-2GAN8s
+    Synthetic request body for the inbox lifecycle
+
+Ack with: fm-inbox.sh drain --ack <id>...
+$ bin/fm-inbox.sh drain --ack 1796609436-2GAN8s
+acked 1796609436-2GAN8s
+$ bin/fm-inbox.sh drain --ack 1796609436-2GAN8s
+already-acked 1796609436-2GAN8s
+$ bin/fm-wake-drain.sh
+(no standard output)
+
+Branch wake drain receives a granted signal while the main drain receives the captain note
+$ bin/fm-inbox.sh note Synthetic main-only note
+queued 1796609440-4Bn1i1
+  Synthetic main-only note
+  firstmate will pick this up at its next check.
+$ bin/fm-wake-grant.sh activate <fixture-owner-pid> synthetic-grant
+$ bin/fm-wake-grant.sh publish synthetic-grant 2
+(no standard output)
+FM_SUPERVISION_ACTOR=branch
+$ bin/fm-wake-drain.sh
+1796609440	2	signal	synthetic.status	signal: synthetic.status
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 2 --recovery-generation 664890.1796609440.3zi0QW
+FM_SUPERVISION_ACTOR=main
+$ bin/fm-wake-drain.sh
+1796609440	1	check	inbox:1796609440-4Bn1i1	check: captain inbox note 1796609440-4Bn1i1
+PENDING CAPTAIN NOTES (still in the inbox; handle each, then run bin/fm-inbox.sh drain --ack <id>):
+1796609440-4Bn1i1
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 1 --recovery-generation 664890.1796609440.3zi0QW

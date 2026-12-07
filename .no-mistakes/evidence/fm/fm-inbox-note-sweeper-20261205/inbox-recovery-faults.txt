@@ -1,0 +1,78 @@
+Local ordinary Firstmate watcher with synthetic notes and injected storage faults
+Target 4cd826380a7edb7486b1a8dbbbf633cccc524ac4
+
+Pre-fix f9f0f5cd with blocked sequence
+$ bin/fm-inbox.sh note Synthetic request for the recovery fault check
+queued 1796609517-7fhlpA
+  Synthetic request for the recovery fault check
+  firstmate will pick this up at its next check.
+$ bin/fm-wake-drain.sh
+1796609517	1	check	inbox:1796609517-7fhlpA	check: captain inbox note 1796609517-7fhlpA
+PENDING CAPTAIN NOTES (still in the inbox; handle each, then run bin/fm-inbox.sh drain --ack <id>):
+1796609517-7fhlpA
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 1 --recovery-generation 739577.1796609517.KEFJe4
+$ bin/fm-wake-drain.sh --ack-through 1 --recovery-generation 739577.1796609517.KEFJe4
+Fault injected: the wake sequence path is a directory.
+$ FM_POLL=1 bin/fm-watch.sh
+check: rearm-resurface
+The pre-fix watcher emitted a recovery wake for an empty queue.
+
+Target with blocked sequence
+$ bin/fm-inbox.sh note Synthetic request for the recovery fault check
+queued 1796609519-cQy3Dp
+  Synthetic request for the recovery fault check
+  firstmate will pick this up at its next check.
+$ bin/fm-wake-drain.sh
+1796609520	1	check	inbox:1796609519-cQy3Dp	check: captain inbox note 1796609519-cQy3Dp
+PENDING CAPTAIN NOTES (still in the inbox; handle each, then run bin/fm-inbox.sh drain --ack <id>):
+1796609519-cQy3Dp
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 1 --recovery-generation 742007.1796609520.ubCHAE
+$ bin/fm-wake-drain.sh --ack-through 1 --recovery-generation 742007.1796609520.ubCHAE
+Fault injected: the wake sequence path is a directory.
+$ FM_POLL=1 bin/fm-watch.sh
+[2026-12-06T18:12:01-0800] captain inbox sweep failed
+[2026-12-06T18:12:02-0800] captain inbox sweep failed
+[2026-12-06T18:12:04-0800] captain inbox sweep failed
+After three failed polls the watcher emitted no wake. The queue was empty, the note was pending, and the recovery marker bytes, inode, and mtime were unchanged.
+Storage restored while the same watcher was still running.
+check: captain inbox notes pending
+1796609525	2	check	inbox:1796609519-cQy3Dp	check: captain inbox note 1796609519-cQy3Dp
+
+Target with rejected queue write
+$ bin/fm-inbox.sh note Synthetic request for the recovery fault check
+queued 1796609526-oo5mjp
+  Synthetic request for the recovery fault check
+  firstmate will pick this up at its next check.
+$ bin/fm-wake-drain.sh
+1796609526	1	check	inbox:1796609526-oo5mjp	check: captain inbox note 1796609526-oo5mjp
+PENDING CAPTAIN NOTES (still in the inbox; handle each, then run bin/fm-inbox.sh drain --ack <id>):
+1796609526-oo5mjp
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 1 --recovery-generation 752290.1796609526.u4pHuc
+$ bin/fm-wake-drain.sh --ack-through 1 --recovery-generation 752290.1796609526.u4pHuc
+Fault injected: the empty queue is readable and read-only.
+$ FM_POLL=1 bin/fm-watch.sh
+[2026-12-06T18:12:07-0800] captain inbox sweep failed
+[2026-12-06T18:12:09-0800] captain inbox sweep failed
+[2026-12-06T18:12:10-0800] captain inbox sweep failed
+After three failed polls the watcher emitted no wake. The queue was empty, the note was pending, and the recovery marker bytes, inode, and mtime were unchanged.
+The sequence advanced from 1 to 4 while the queue rejected writes.
+Storage restored while the same watcher was still running.
+check: captain inbox notes pending
+1796609531	5	check	inbox:1796609526-oo5mjp	check: captain inbox note 1796609526-oo5mjp
+
+Target with recovery-marker publication failure after queue commit
+$ bin/fm-inbox.sh note Synthetic request for the recovery fault check
+queued 1796609531-zgtMsB
+  Synthetic request for the recovery fault check
+  firstmate will pick this up at its next check.
+$ bin/fm-wake-drain.sh
+1796609532	1	check	inbox:1796609531-zgtMsB	check: captain inbox note 1796609531-zgtMsB
+PENDING CAPTAIN NOTES (still in the inbox; handle each, then run bin/fm-inbox.sh drain --ack <id>):
+1796609531-zgtMsB
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 1 --recovery-generation 761581.1796609532.FOhhmF
+$ bin/fm-wake-drain.sh --ack-through 1 --recovery-generation 761581.1796609532.FOhhmF
+Fault injected: the first recovery marker temporary-file creation fails.
+$ FM_POLL=1 bin/fm-watch.sh
+check: captain inbox notes pending
+1796609533	2	check	inbox:1796609531-zgtMsB	check: captain inbox note 1796609531-zgtMsB
+[2026-12-06T18:12:13-0800] captain inbox sweep queued a wake but could not publish its recovery marker
