@@ -476,23 +476,16 @@ test_recovery_grade_read_widens_only_at_its_own_boundary() {
 
 stale_registration_case() {  # <dir-suffix> <agent_status> <process-info-body|-> [process-info-exit]
   local dir="$TMP_ROOT/stale-reg-$1" resp log fb n
-  local -a calls=(0 3 6)
   mkdir -p "$dir/responses"; resp="$dir/responses"; log="$dir/log"; : > "$log"
   # The probe below classifies the same pane three times (pane state, the
   # recovery-grade read, the husk check), and the canned fake consumes
   # responses in call order, so the same three-call script is laid down for
   # each pass:
-  [ "$2" != unregistered ] || calls=(0 2 5)
-  for n in "${calls[@]}"; do
+  for n in 0 3 6; do
     # +1: pane get -> the pane structurally exists
     printf '{"result":{"pane":{"pane_id":"w1:p2"}}}\n' > "$resp/$((n + 1)).out"
     # +2: agent get -> a registered agent with the given status
-    if [ "$2" = unregistered ]; then
-      printf '{"error":{"code":"agent_not_found"}}\n' > "$resp/$((n + 2)).out"
-      [ "$n" -eq 2 ] || continue
-    else
-      printf '{"result":{"agent":{"agent":"pi","agent_status":"%s"}}}\n' "$2" > "$resp/$((n + 2)).out"
-    fi
+    printf '{"result":{"agent":{"agent":"pi","agent_status":"%s"}}}\n' "$2" > "$resp/$((n + 2)).out"
     # +3: pane process-info -> the pane's actual process view
     [ "$3" = - ] || printf '%s\n' "$3" > "$resp/$((n + 3)).out"
     [ -z "${4:-}" ] || printf '%s\n' "$4" > "$resp/$((n + 3)).exit"
@@ -506,33 +499,6 @@ stale_registration_case() {  # <dir-suffix> <agent_status> <process-info-body|->
 
 shell_only_process_info() {  # <shell-pid>
   printf '{"result":{"type":"pane_process_info","process_info":{"pane_id":"w1:p2","shell_pid":%s,"foreground_process_group_id":%s,"foreground_processes":[{"pid":%s,"name":"zsh","argv0":"zsh","argv":["-zsh"],"cmdline":"-zsh"}]}}}' "$1" "$1" "$1"
-}
-
-test_pending_codex_preflight_is_ambiguous() {
-  local lab="$TMP_ROOT/codex preflight" wrapper pid info registered unregistered i=0
-  mkdir -p "$lab/bin"
-  wrapper="$lab/bin/fm-codex-tier-launch.sh"
-  mkfifo "$lab/ready.pipe"
-  cat > "$wrapper" <<'SH'
-exec 3<>"$1.pipe"
-touch "$1"
-read -r -u 3 -t 20
-SH
-  /bin/bash "$wrapper" "$lab/ready" &
-  pid=$!
-  while [ ! -e "$lab/ready" ] && [ "$i" -lt 50 ]; do
-    sleep 0.1
-    i=$((i + 1))
-  done
-  [ -e "$lab/ready" ] || { kill "$pid" 2>/dev/null; fail "the pending process did not start"; }
-  info=$(printf '{"result":{"type":"pane_process_info","process_info":{"pane_id":"w1:p2","shell_pid":%s,"foreground_processes":[{"pid":%s,"name":"bash","argv0":"bash"}]}}}' "$pid" "$pid")
-  registered=$(stale_registration_case codex-preflight idle "$info")
-  unregistered=$(stale_registration_case codex-preflight-unregistered unregistered "$info")
-  kill "$pid" 2>/dev/null || true
-  wait "$pid" 2>/dev/null || true
-  [ "$registered" = "pending ambiguous refused" ] || fail "registered Codex preflight returned '$registered'"
-  [[ "$unregistered" == "no-agent ambiguous "* ]] || fail "unregistered Codex preflight returned '$unregistered'"
-  pass "Herdr recovery: Codex preflight is ambiguous with or without agent registration"
 }
 
 test_stale_registration_over_a_shell_only_pane_is_agent_free() {
@@ -5633,7 +5599,6 @@ test_cli_helper_sets_env_and_appends_trailing_session_flag
 test_agent_state_bypasses_a_stale_client_shadowing_a_compatible_one
 test_recovery_grade_read_widens_only_at_its_own_boundary
 test_stale_registration_over_a_shell_only_pane_is_agent_free
-test_pending_codex_preflight_is_ambiguous
 test_stale_registration_ignores_status_and_reads_the_process
 test_registered_agent_with_a_live_foreground_process_stays_alive
 test_registered_agent_with_a_non_shell_foreground_process_stays_alive

@@ -424,7 +424,7 @@ fm_backend_tmux_endpoint_state() {  # <target>
 # distinguish a truly idle pane from a rewritten process title.
 fm_backend_tmux_agent_state() {  # <target>
   local target=$1 comm resolved resolve_status
-  local foreground argv0s pids name pid fg_seen=0 fg_shell=0 fg_other=0
+  local foreground argv0s name pid fg_seen=0 fg_shell=0 fg_other=0
   [[ $target = *:* ]] || { printf 'unreadable'; return 0; }
   if resolved=$(fm_tmux_exact_target "$target"); then
     resolve_status=0
@@ -436,16 +436,6 @@ fm_backend_tmux_agent_state() {  # <target>
     1) printf 'missing'; return 0 ;;
     *) printf 'unreadable'; return 0 ;;
   esac
-
-  pids=$(fm_backend_tmux_foreground_pids "$target")
-  while IFS= read -r pid; do
-    if [ -n "$pid" ] && fm_agent_process_is_codex_preflight "$pid"; then
-      printf 'ambiguous'
-      return 0
-    fi
-  done <<EOF
-$pids
-EOF
 
   foreground=$(fm_backend_tmux_foreground_comms "$target")
   while IFS= read -r name; do
@@ -481,7 +471,7 @@ EOF
       return 0
     fi
   done <<EOF
-$pids
+$(fm_backend_tmux_foreground_pids "$target")
 EOF
 
   # Fall back to flattened arguments on platforms without /proc. Positive

@@ -1094,7 +1094,9 @@ test_harness_switch_moves_the_record_and_clears_prior_wiring() {
 }
 
 test_relaunch_reevaluates_codex_service_tier() {
-  local dir out scenario login
+  local dir out scenario login control_out
+  local OPENAI_API_KEY= CODEX_API_KEY= CODEX_ACCESS_TOKEN= OPENAI_BASE_URL= QUOTA_AXI_SNAPSHOT=
+  export OPENAI_API_KEY CODEX_API_KEY CODEX_ACCESS_TOKEN OPENAI_BASE_URL QUOTA_AXI_SNAPSHOT
   for scenario in fast mismatch secondmate-absent secondmate-worker; do
     dir=$(new_case "codex-tier-$scenario" rl-tier)
     add_ship_task "$dir" rl-tier claude
@@ -1109,10 +1111,11 @@ test_relaunch_reevaluates_codex_service_tier() {
     fi
     fm_test_fake_codex_tier "$dir/fakebin" 2026-12-06 fresh through_reset null oauth account-a "$login"
     printf 'codex' > "$dir/fake/becomes"
-    out=$(run_control "$dir" rl-tier relaunch --harness codex --note "switching runtime")
-    expect_code 0 "$?" "codex relaunch ($scenario) should succeed"$'\n'"$out"
+    control_out=$(CODEX_HOME="$dir/caller-codex" run_control "$dir" rl-tier relaunch --harness codex --note "switching runtime")
+    expect_code 0 "$?" "codex relaunch ($scenario) should succeed"$'\n'"$control_out"
     out=$(cd "$dir/wt" && HOME="$dir/pane-home" CODEX_HOME="$dir/pane-codex" PATH="$dir/fakebin:$PATH" \
-      OPENAI_API_KEY='' CODEX_API_KEY='' CODEX_ACCESS_TOKEN='' OPENAI_BASE_URL='' QUOTA_AXI_SNAPSHOT='' bash -c "$(tail -n 1 "$dir/fake/literal")" 2>&1) || fail "replacement pane launch failed: $out"
+      OPENAI_API_KEY=pane-key CODEX_API_KEY=pane-codex-key CODEX_ACCESS_TOKEN=pane-token OPENAI_BASE_URL=https://pane.example.test \
+      bash -c "$(tail -n 1 "$dir/fake/literal")" 2>&1) || fail "replacement pane launch failed: $out"
     if [[ "$scenario" == secondmate-* ]]; then
       if [ "$scenario" = secondmate-worker ]; then
         assert_contains "$out" 'arg=service_tier="default"' "a secondmate replacement with an opt-in must select Standard"
@@ -1124,13 +1127,17 @@ test_relaunch_reevaluates_codex_service_tier() {
     fi
     if [ "$scenario" = fast ]; then
       assert_contains "$out" 'arg=service_tier="fast"' "native quota without a balance permits date-only Fast"
+      assert_contains "$out" "codex_home=$dir/caller-codex" "the replacement must use the checked Codex home"
+      assert_contains "$out" 'credential_overrides=unset' "the Fast replacement must clear credential overrides"
     else
       assert_contains "$out" 'arg=service_tier="default"' "an account mismatch selects Standard"
-      assert_contains "$out" "destination login" "the pane should say why Fast was skipped"
+      assert_contains "$control_out" "destination login" "fm-spawn should say why Fast was skipped"
+      assert_contains "$out" "codex_home=$dir/pane-codex" "the Standard replacement must preserve the pane's Codex home"
+      assert_contains "$out" 'credential_overrides=present' "the Standard replacement must preserve the pane's environment"
     fi
-    assert_grep "$dir/pane-codex" "$dir/fakebin/quota-axi.log" "replacement quota must use the destination profile"
+    assert_grep "$dir/caller-codex" "$dir/fakebin/quota-axi.log" "fm-spawn must preflight the replacement using its own Codex home"
   done
-  pass "fm-control relaunch rechecks the Codex opt-in with the replacement's login"
+  pass "fm-control relaunch rechecks the Codex opt-in before sending the replacement command"
 }
 
 test_harness_switch_does_not_carry_the_old_profile_axes() {

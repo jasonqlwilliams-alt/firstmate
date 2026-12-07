@@ -375,6 +375,7 @@ SH
   cat > "$fakebin/codex" <<'SH'
 #!/bin/sh
 if [ "${1:-}" = app-server ]; then
+  printf '%s\n' "${CODEX_HOME:-}" > "${0%/*}/codex-profile-home"
   while IFS= read -r req; do
     method=$(printf '%s\n' "$req" | jq -r .method)
     case "$method" in
@@ -391,6 +392,12 @@ if [ "${1:-}" = app-server ]; then
     esac
   done
 else
+  printf 'codex_home=%s\n' "${CODEX_HOME:-}"
+  if [ -n "${OPENAI_API_KEY+x}${CODEX_API_KEY+x}${CODEX_ACCESS_TOKEN+x}${OPENAI_BASE_URL+x}" ]; then
+    printf 'credential_overrides=present\n'
+  else
+    printf 'credential_overrides=unset\n'
+  fi
   printf 'arg=%s\n' "$@"
 fi
 SH

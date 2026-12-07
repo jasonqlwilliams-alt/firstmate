@@ -756,7 +756,7 @@ codex_tier_spawn() {
 run_codex_tier_pane() (
   cd "$1" || return 1
   CODEX_HOME="$CASE_DIR/pane-account" HOME="$CASE_DIR/pane-home" PATH="$FAKEBIN_DIR:$PATH" \
-    OPENAI_API_KEY='' CODEX_API_KEY='' CODEX_ACCESS_TOKEN='' OPENAI_BASE_URL='' \
+    OPENAI_API_KEY=pane-key CODEX_API_KEY=pane-codex-key CODEX_ACCESS_TOKEN=pane-token OPENAI_BASE_URL=https://pane.example.test \
     QUOTA_AXI_SNAPSHOT='' bash -c "$(cat "$LAUNCH_LOG")" 2>&1
 )
 
@@ -769,12 +769,16 @@ test_codex_service_tier_absent_preserves_launch_defaults() {
   out=$(run_codex_tier_pane "$WT_DIR") || fail "Codex pane launch failed: $out"
   assert_contains "$out" 'arg=--dangerously-bypass-approvals-and-sandbox' "Codex launch arguments must survive"
   assert_not_contains "$out" "service_tier" "absent opt-in must preserve the configured default tier"
+  assert_contains "$out" "codex_home=$CASE_DIR/pane-account" "absent opt-in must preserve the pane's Codex home"
+  assert_contains "$out" 'credential_overrides=present' "absent opt-in must preserve the pane's credential environment"
   assert_absent "$FAKEBIN_DIR/quota-axi.log" "absent opt-in must not read quota"
   pass "absent Codex opt-in preserves the launch defaults"
 }
 
 test_codex_service_tier_fast_launches_primary_workers() {
   local id out kind perl_bin
+  local OPENAI_API_KEY= CODEX_API_KEY= CODEX_ACCESS_TOKEN= OPENAI_BASE_URL= QUOTA_AXI_SNAPSHOT=
+  export OPENAI_API_KEY CODEX_API_KEY CODEX_ACCESS_TOKEN OPENAI_BASE_URL QUOTA_AXI_SNAPSHOT
   perl_bin=$(command -v perl)
   for kind in ship scout; do
     id="tier-fast-$kind"
@@ -797,24 +801,31 @@ SH
       out=$(CODEX_HOME="$CASE_DIR/caller-account" run_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" --scout --harness codex)
     fi
     expect_code 0 "$?" "$kind spawn should succeed: $out"
-    assert_absent "$FAKEBIN_DIR/quota-axi.log" "the caller must not read quota"
+    assert_grep "$CASE_DIR/caller-account" "$FAKEBIN_DIR/quota-axi.log" "fm-spawn must check quota for its Codex home"
+    assert_grep "$CASE_DIR/caller-account" "$FAKEBIN_DIR/codex-profile-home" "account verification must use the same Codex home as quota"
+    rm "$FAKEBIN_DIR/quota-axi.log"
     out=$(run_codex_tier_pane "$WT_DIR") || fail "$kind pane launch failed: $out"
     assert_contains "$out" 'arg=service_tier="fast"' "899.76 from a 1000-credit baseline permits overflow under the 100.25-credit cap"
     assert_contains "$out" $'arg=--enable\narg=fast_mode' "fast launch must enable the feature"
     assert_contains "$out" 'arg=--dangerously-bypass-approvals-and-sandbox' "the ordinary Codex flags must survive"
-    assert_grep "$CASE_DIR/pane-account" "$FAKEBIN_DIR/quota-axi.log" "quota must use the destination profile"
+    assert_contains "$out" "codex_home=$CASE_DIR/caller-account" "Fast must use the checked Codex home"
+    assert_contains "$out" 'credential_overrides=unset' "Fast must clear the pane's credential overrides"
+    assert_absent "$FAKEBIN_DIR/quota-axi.log" "Codex startup must not run quota in the pane"
     assert_contains "$out" 'arg=notify=' "worker launch must retain its turn-end notification"
     assert_no_grep 'a@example.test' "$FAKEBIN_DIR/perl-argv" "subprocess arguments must keep the login private"
     assert_no_grep '899.76' "$FAKEBIN_DIR/perl-argv" "subprocess arguments must keep the balance private"
   done
-  pass "primary workers use destination quota and keep credit evidence private"
+  pass "primary workers launch with the checked Codex home and keep credit evidence private"
 }
 
 test_codex_service_tier_respects_model_bounds() {
-  local selection id out
+  local selection id out spawn_out
+  local CODEX_HOME OPENAI_API_KEY= CODEX_API_KEY= CODEX_ACCESS_TOKEN= OPENAI_BASE_URL= QUOTA_AXI_SNAPSHOT=
+  export CODEX_HOME OPENAI_API_KEY CODEX_API_KEY CODEX_ACCESS_TOKEN OPENAI_BASE_URL QUOTA_AXI_SNAPSHOT
   for selection in explicit configured unresolved usable sol spark; do
     id="tier-model-$selection"
     codex_tier_spawn "$id" 'fast\n'
+    CODEX_HOME="$CASE_DIR/caller-account"
     fm_test_fake_codex_tier "$FAKEBIN_DIR" 2026-12-31 fresh through_reset null
     jq --arg selection "$selection" '
       .providers[0] |= (
@@ -855,12 +866,13 @@ test_codex_service_tier_respects_model_bounds() {
         ;;
     esac
     expect_code 0 "$?" "$selection model should spawn: $out"
+    spawn_out=$out
     out=$(run_codex_tier_pane "$WT_DIR") || fail "$selection model pane launch failed: $out"
     if [ "$selection" = usable ] || [ "$selection" = sol ]; then
       assert_contains "$out" 'arg=service_tier="fast"' "the known selected model may launch with usable quota"
     else
       assert_contains "$out" 'arg=service_tier="default"' "$selection model may not bypass an unusable named quota"
-      assert_contains "$out" 'model quota is exhausted or unresolved' "the notification must identify the model bound"
+      assert_contains "$spawn_out" 'model quota is exhausted or unresolved' "the notification must identify the model bound"
     fi
     if [ "$selection" = explicit ]; then
       assert_contains "$out" $'arg=--model\narg=gpt-test' "the explicit model must still reach Codex"
@@ -955,7 +967,8 @@ test_codex_service_tier_falls_back_to_standard() {
       pi-source) source=pi:openai-codex; expect='destination login' ;;
       managed-fast-off) expect='managed policy disables Fast' ;;
       custom-provider|endpoint|api-key|managed-*|missing-config) expect='inference credential could not be verified' ;;
-      rollback|replacement) expect='changed or was removed during preflight' ;;
+      rollback) credits='{"remaining":1000.01}'; expect='changed or was removed during preflight' ;;
+      replacement) credits='{"remaining":880}'; expect='changed or was removed during preflight' ;;
       capability) expect='quota-axi 0.1.44 or later' ;;
       snapshot) expect='native quota-axi probe failed' ;;
       malformed) config='ultrafast\n'; expect='malformed' ;;
@@ -1009,23 +1022,26 @@ test_codex_service_tier_falls_back_to_standard() {
         ;;
       public-baseline) chmod 0644 "$HOME_DIR/state/codex-credit-baseline" ;;
       rollback) : > "$FAKEBIN_DIR/remove-opt-in" ;;
-      replacement) printf 'fast\ncredit-cap 50\n' > "$FAKEBIN_DIR/replace-opt-in" ;;
+      replacement) printf 'fast\ncredit-cap 500\n' > "$FAKEBIN_DIR/replace-opt-in" ;;
       missing-config) printf '%s\n' '{"id":2,"error":{"code":-32601,"message":"Method not found"}}' > "$FAKEBIN_DIR/codex-config.json" ;;
       capability) : > "$FAKEBIN_DIR/quota-axi-unsupported" ;;
       snapshot) snapshot="$CASE_DIR/snapshot.json" ;;
     esac
-    out=$(run_codex_tier_preflight "$api_key" "$snapshot") || fail "$scenario preflight failed to launch Codex: $out"
-    assert_not_contains "$out" 'arg=--disable' "$scenario must preserve the session feature settings"
-    assert_contains "$out" 'arg=service_tier="default"' "$scenario must explicitly select Standard"
-    assert_contains "$out" "notice: codex fast mode skipped (" "$scenario must print a fallback notice"
-    assert_contains "$out" "$expect" "$scenario notice must say why"
-    assert_not_contains "$out" 'arg=service_tier="fast"' "$scenario must withhold Fast"
+    out=$(run_codex_tier_preflight "$api_key" "$snapshot") || fail "$scenario preflight failed: $out"
+    assert_contains "$out" "$expect" "$scenario must return the reason to select Standard"
     case "$scenario" in
       malformed|padded|blank|comment|legacy-baseline|after-hard-stop)
         assert_absent "$FAKEBIN_DIR/quota-axi.log" "$scenario must select Standard before a quota query"
         ;;
       midnight-policy|rollback|replacement|capability)
         assert_grep "$CASE_DIR/pane-account" "$FAKEBIN_DIR/quota-axi.log" "$scenario must attempt the profile-only query"
+        if [ "$scenario" = rollback ] || [ "$scenario" = replacement ]; then
+          assert_absent "$HOME_DIR/state/codex-credit-rollout-stopped" "a stale opt-in must not stop the rollout"
+        fi
+        if [ "$scenario" = replacement ]; then
+          out=$(run_codex_tier_preflight) || fail "replacement preflight failed: $out"
+          [ -z "$out" ] || fail "the current 500-credit cap must allow a 120-credit draw: $out"
+        fi
         ;;
       wrong-workspace-spend*)
         assert_absent "$HOME_DIR/state/codex-credit-rollout-stopped" "another workspace's spend must leave the rollout open"
@@ -1034,18 +1050,17 @@ test_codex_service_tier_falls_back_to_standard() {
         [ -d "$HOME_DIR/state/codex-credit-rollout-stopped" ] || fail "$scenario must record the permanent credit stop"
         jq '.providers[0].credits.remaining = 950' "$FAKEBIN_DIR/quota-axi.json" > "$FAKEBIN_DIR/updated-quota.json"
         mv "$FAKEBIN_DIR/updated-quota.json" "$FAKEBIN_DIR/quota-axi.json"
-        out=$(run_codex_tier_preflight) || fail "$scenario repeat preflight failed to launch Codex: $out"
-        assert_contains "$out" 'arg=service_tier="default"' "a later 50-credit draw must not reopen a stopped rollout"
+        out=$(run_codex_tier_preflight) || fail "$scenario repeat preflight failed: $out"
         assert_contains "$out" 'Codex credit rollout was stopped earlier' "the rollout stop must survive subsequent launches"
         printf 'fast\n' > "$HOME_DIR/config/codex-service-tier"
         jq '.providers[0].credits = null' "$FAKEBIN_DIR/quota-axi.json" > "$FAKEBIN_DIR/updated-quota.json"
         mv "$FAKEBIN_DIR/updated-quota.json" "$FAKEBIN_DIR/quota-axi.json"
-        out=$(run_codex_tier_preflight) || fail "$scenario date-only preflight failed to launch Codex: $out"
-        assert_contains "$out" 'arg=service_tier="default"' "missing spend data must not reopen a stopped rollout"
+        out=$(run_codex_tier_preflight) || fail "$scenario date-only preflight failed: $out"
+        assert_contains "$out" 'Codex credit rollout was stopped earlier' "missing spend data must not reopen a stopped rollout"
         ;;
     esac
   done
-  pass "Codex opt-in failures select Standard and emit the reason in the pane"
+  pass "Codex preflight explains Standard decisions and records only current stops"
 }
 
 test_claude_launch_ignores_codex_service_tier() {

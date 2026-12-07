@@ -771,13 +771,15 @@ credit-cap 500
 
 Use one space after `credit-cap` and omit comments and blank lines.
 The local date must be on or before December 31, 2026, both before preflight and at the final tier decision.
-The destination pane runs a bounded, file-profile-only quota-axi probe and matches its ChatGPT workspace ID and sign-in email against the destination Codex executable's native account response.
+`fm-spawn` runs a bounded, file-profile-only quota-axi probe in its own environment before sending the launch command.
+It matches the reported ChatGPT workspace ID and sign-in email against the Codex executable's native account response for the launch worktree.
+A Fast launch pins the checked executable and `CODEX_HOME` and unsets `OPENAI_API_KEY`, `CODEX_API_KEY`, `CODEX_ACCESS_TOKEN`, and `OPENAI_BASE_URL` in the launch environment.
 Fast requires quota-axi 0.1.44 or later with `--profile-only` and Codex with effective configuration and workspace account information available through its app server.
-A custom inference provider, alternate endpoint, credential override, managed Fast-off policy, or unresolved inference configuration selects Standard.
+A custom inference provider, provider `env_key`, alternate endpoint, credential override, managed Fast-off policy, or unresolved inference configuration selects Standard.
 An unavailable or mismatched reading, a rate limit, or exhausted or unknown applicable model quota selects Standard.
 The guard applies account-wide quota and any named quota for the selected model.
 For example, the `codex_bengalfox` window applies to GPT-5.3-Codex-Spark, while Sol and Astra can use the account-wide quota when their own windows are absent.
-An unresolved model mapping selects Standard.
+An unresolved model mapping selects Standard, including other models whose only reported quota is account-wide.
 When plan allowance is exhausted, Fast requires verified remaining credits and capacity under any reported workspace credit limit.
 Malformed, unreadable, and expired opt-ins also select Standard.
 Both tiers are set on the Codex command line for that launch, leaving the user's Codex configuration file alone.
@@ -790,16 +792,17 @@ Choose the cap in credits using the account's purchase details.
 A missing, mismatched, or non-private baseline, a missing required balance or cap, or an unlimited balance selects Standard.
 A verified balance above the baseline or a reached cap stops Fast for the rest of the rollout, even if the balance later changes.
 Reported workspace credits used can also trigger the stop when they reach the configured cap for the workspace and login recorded in the private baseline.
+The workspace counter can include usage from before the rollout, which can stop Fast earlier than the balance-based calculation.
 The baseline cap is approximate because reloads that leave the balance at or below the baseline can hide spending up to the reloaded amount.
 Keep the original baseline and the resulting `state/codex-credit-rollout-stopped` marker for the duration of the rollout.
 Date-only tracking applies when the report provides neither a credit balance nor a spend-control measurement and the opt-in has no cap.
 A spend-control measurement without a usable balance still selects Standard, even when the reported credits used are below the configured cap.
 
-The primary home's guard runs before Codex starts and emits the fallback reason in the worker pane.
+`fm-spawn` emits the fallback reason before it sends the launch command.
 A running worker keeps its selected tier until the next launch, including if it encounters a rate limit after startup.
 Firstmate keeps the opt-in, login identity, and balance local to the primary home.
 To roll back, delete `config/codex-service-tier` in the primary.
-A launch already checking the opt-in selects Standard if the file changes or disappears before the final tier decision.
+A launch already checking the opt-in selects Standard if the file changes or disappears during the probe, while preserving the rollout's prior stop state.
 The [Codex adapter reference](../.agents/skills/harness-adapters/references/harness/codex.md) records the CLI flag smoke check.
 
 ## Worker launch environment (config/launch-env-allowlist)

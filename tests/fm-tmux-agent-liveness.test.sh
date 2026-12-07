@@ -238,43 +238,6 @@ comms_classify_agent "$SESSION:launcher" \
   || fail "the launcher's harness child must be visible in the foreground process group"
 pass "tmux liveness: a launcher whose own identity reads as a bare shell classifies alive from its harness child"
 
-test_codex_preflight_is_ambiguous() {
-  local i=0
-  mkdir -p "$LAB/state"
-  printf 'fast\n' > "$LAB/opt-in"
-  cat > "$LAB/bin/date" <<'SH'
-#!/bin/sh
-printf '2026-12-31\n'
-SH
-  cat > "$LAB/bin/quota-axi" <<'SH'
-#!/bin/sh
-dir=${0%/*}
-touch "$dir/quota-started"
-while [ ! -e "$dir/quota-released" ]; do sleep 0.1; done
-exit 1
-SH
-  cat > "$LAB/bin/codex" <<'SH'
-#!/bin/sh
-exec "${0%/*}/codex-running" 900
-SH
-  ln -s "$SLEEP_BIN" "$LAB/bin/codex-running"
-  chmod +x "$LAB/bin/date" "$LAB/bin/quota-axi" "$LAB/bin/codex"
-  new_window codex-preflight env "PATH=$LAB/bin:$PATH" "CODEX_HOME=$LAB" \
-    /bin/bash "$ROOT/bin/fm-codex-tier-launch.sh" "$LAB/opt-in" "$LAB/state" default "$LAB/bin/codex"
-  while [ ! -e "$LAB/bin/quota-started" ] && [ "$i" -lt 50 ]; do
-    sleep 0.1
-    i=$((i + 1))
-  done
-  [ -e "$LAB/bin/quota-started" ] || fail "the real Codex wrapper did not enter its quota probe"
-  [ "$(fm_backend_agent_state tmux "$SESSION:codex-preflight")" = ambiguous ] \
-    || fail "a Codex launch pending on quota must not be reported stopped or live"
-  touch "$LAB/bin/quota-released"
-  wait_for_state "$SESSION:codex-preflight" alive \
-    || fail "the wrapper must yield to a live Codex process after preflight"
-  pass "tmux liveness: a pending Codex preflight is ambiguous until Codex starts"
-}
-test_codex_preflight_is_ambiguous
-
 # --- an idle shell is still confidently dead --------------------------------
 
 wait_for_state "$SESSION:idle" dead \

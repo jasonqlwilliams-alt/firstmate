@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Apply the Codex preflight in the destination shell, then exec the launch.
-# Usage: bash fm-codex-tier-launch.sh <opt-in-file> <state-dir> <model> <codex-bin> [args...]
+# Print the reason to use Standard, or print nothing to allow Fast.
+# Usage: fm-codex-tier-launch.sh <opt-in-file> <state-dir> <model> <codex-bin>
 # The config/codex-service-tier section in docs/configuration.md owns the policy.
 
 script_dir=${BASH_SOURCE[0]%/*}
@@ -94,15 +94,13 @@ codex_launch_profile() {
 }
 
 codex_tier_quota_reason() {
-  local state=$1 model=$2 binary=$3 cap=$4 stop_path=$5
-  local codex_home raw row login profile remaining workspace_limits used_credits runway outcome=invalid
-  codex_home=${CODEX_HOME:-${HOME:+$HOME/.codex}}
-  if [[ "$codex_home" != /* ]]; then
-    printf 'Codex quota unknown: destination Codex home is unresolved\n'
+  local state=$1 model=$2 binary=$3 cap=$4
+  local raw row login profile remaining workspace_limits used_credits runway outcome=invalid
+  if [[ "${CODEX_HOME:-}" != /* ]]; then
+    printf 'Codex quota unknown: launch Codex home is unresolved\n'
     return
   fi
-  if ! raw=$(CODEX_HOME="$codex_home" fm_run_timed 20 \
-      quota-axi --provider codex --profile-only --full --json </dev/null); then
+  if ! raw=$(fm_run_timed 20 quota-axi --provider codex --profile-only --full --json </dev/null); then
     printf 'Codex quota unknown: native quota-axi probe failed or timed out (Fast requires quota-axi 0.1.44 or later with --profile-only)\n'
     return
   fi
@@ -181,13 +179,7 @@ EOF
 ) || outcome=invalid
     case "$outcome" in
       above|capped)
-        if ! mkdir -m 700 -- "$stop_path" && [ ! -d "$stop_path" ]; then
-          printf 'Codex credit rollout stop could not be recorded\n'
-        elif [ "$outcome" = above ]; then
-          printf 'Codex credit balance exceeds the baseline\n'
-        else
-          printf 'Codex credit cap reached\n'
-        fi
+        printf '%s\n' "$outcome"
         return
         ;;
     esac
@@ -269,25 +261,34 @@ codex_tier_reason() {
     return
   fi
   reason=$(codex_expiry_reason)
-  if [ -z "$reason" ]; then
-    reason=$(codex_tier_quota_reason "$state" "$model" "$binary" "$cap" "$stop_path") || return 1
-  fi
   if [ -n "$reason" ]; then
     printf '%s\n' "$reason"
-  elif [ "$(fm_config_source_present "$stop_path")" != 0 ]; then
-    printf 'Codex credit rollout was stopped earlier or its status is unavailable\n'
-  elif ! current_config=$(fm_codex_tier_config "$file") || [ "$current_config" != "$config" ]; then
-    printf 'config/codex-service-tier changed or was removed during preflight\n'
-  else
-    codex_expiry_reason
+    return
   fi
+  reason=$(codex_tier_quota_reason "$state" "$model" "$binary" "$cap") || return 1
+  if ! current_config=$(fm_codex_tier_config "$file") || [ "$current_config" != "$config" ]; then
+    printf 'config/codex-service-tier changed or was removed during preflight\n'
+    return
+  fi
+  case "$reason" in
+    above|capped)
+      if ! mkdir -m 700 -- "$stop_path" && [ ! -d "$stop_path" ]; then
+        printf 'Codex credit rollout stop could not be recorded\n'
+      elif [ "$reason" = above ]; then
+        printf 'Codex credit balance exceeds the baseline\n'
+      else
+        printf 'Codex credit cap reached\n'
+      fi
+      ;;
+    '')
+      if [ "$(fm_config_source_present "$stop_path")" != 0 ]; then
+        printf 'Codex credit rollout was stopped earlier or its status is unavailable\n'
+      else
+        codex_expiry_reason
+      fi
+      ;;
+    *) printf '%s\n' "$reason" ;;
+  esac
 }
 
-file=$1 state=$2 model=$3 binary=$4
-shift 4
-reason=$(codex_tier_reason "$file" "$state" "$model" "$binary" 2>/dev/null) || reason='Codex preflight failed'
-if [ -n "$reason" ]; then
-  printf 'notice: codex fast mode skipped (%s); launching in standard mode\n' "$reason" >&2
-  exec "$binary" -c 'service_tier="default"' "$@"
-fi
-exec "$binary" --enable fast_mode -c 'service_tier="fast"' "$@"
+codex_tier_reason "$@" 2>/dev/null

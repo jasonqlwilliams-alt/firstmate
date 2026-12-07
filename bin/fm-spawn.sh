@@ -306,7 +306,7 @@
 #   on every spawn and relaunch, so a change reaches the next launch without a
 #   restart, and it is inherited into secondmate homes (bin/fm-config-inherit-lib.sh).
 # Codex service tier (config/codex-service-tier):
-#   Managed Codex launches check the opt-in in the destination environment.
+#   Managed Codex launches check the opt-in in fm-spawn's environment.
 #   See docs/configuration.md for the opt-in format, safeguards, and rollback.
 # Cursor model allowlist (config/cursor-model-allowlist):
 #   Spawn-time lock on every cursor launch (ship, scout, secondmate, relaunch).
@@ -324,8 +324,8 @@
 # Launch templates live in launch_template() below; placeholders replaced before launch:
 #     __BRIEF__    absolute path to data/<task-id>/brief.md
 #     __CLAUDEPERMFLAG__ the claude permission flag selected by config/claude-permission-mode
-#     __CODEXTIERLAUNCH__ the destination-side Codex preflight when opted in
-#     __CODEXTIERFLAGS__ the Codex secondmate Standard override
+#     __CODEXCOMMAND__ the Codex command and any checked launch environment
+#     __CODEXTIERFLAGS__ the Codex per-launch tier override
 #     __PIBIN__    quoted concrete Pi-family executable path resolved from PATH
 #     __PITUIMODE__ optional --tui-mode regular when that executable advertises it
 #     __PIPOSTURE__ optional review-only Pi flags from --pi-posture system-vault-review
@@ -1935,9 +1935,9 @@ launch_template() {
     claude) printf '%s' 'CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false CLAUDE_CODE_SEND_FEEDBACK=0 __HARNESSBIN__ __CLAUDEPERMFLAG__ --settings '\''{"feedbackDrafts":"off","attribution":{"commit":"","pr":"","sessionUrl":false}}'\'' __MODELFLAG____EFFORTFLAG__"$(__OPINPUT__ encode launch-brief < __BRIEF__)"' ;;
     codex)
       if [ "$kind" = secondmate ]; then
-        printf '%s' '__CODEXTIERLAUNCH____HARNESSBIN__ __CODEXTIERFLAGS____MODELFLAG____EFFORTFLAG__--dangerously-bypass-approvals-and-sandbox "$(__OPINPUT__ encode launch-brief < __BRIEF__)"'
+        printf '%s' '__CODEXCOMMAND__ __CODEXTIERFLAGS____MODELFLAG____EFFORTFLAG__--dangerously-bypass-approvals-and-sandbox "$(__OPINPUT__ encode launch-brief < __BRIEF__)"'
       else
-        printf '%s' '__CODEXTIERLAUNCH____HARNESSBIN__ __CODEXTIERFLAGS____MODELFLAG____EFFORTFLAG__--dangerously-bypass-approvals-and-sandbox -c "notify=[\"bash\",\"-c\",\"touch __TURNEND__\"]" "$(__OPINPUT__ encode launch-brief < __BRIEF__)"'
+        printf '%s' '__CODEXCOMMAND__ __CODEXTIERFLAGS____MODELFLAG____EFFORTFLAG__--dangerously-bypass-approvals-and-sandbox -c "notify=[\"bash\",\"-c\",\"touch __TURNEND__\"]" "$(__OPINPUT__ encode launch-brief < __BRIEF__)"'
       fi
       ;;
     opencode) printf '%s' 'OPENCODE_CONFIG_CONTENT='\''{"permission":{"*":"allow"}}'\'' __HARNESSBIN__ __MODELFLAG__--prompt "$(__OPINPUT__ encode launch-brief < __BRIEF__)"' ;;
@@ -2258,8 +2258,10 @@ resolve_launch_executables() {
           echo "error: $HARNESS executable not found on PATH; refusing relaunch before stop" >&2
           exit 1
         }
-        LAUNCH=${LAUNCH//__HARNESSBIN__/"$(shell_quote "$TARGET_BIN")"}
-      else
+        if [ "$HARNESS" != codex ]; then
+          LAUNCH=${LAUNCH//__HARNESSBIN__/"$(shell_quote "$TARGET_BIN")"}
+        fi
+      elif [ "$HARNESS" != codex ]; then
         LAUNCH=${LAUNCH//__HARNESSBIN__/$HARNESS}
       fi
       ;;
@@ -5035,7 +5037,12 @@ LAUNCH=${LAUNCH//__EFFORTFLAG__/$EFFORTFLAG}
 LAUNCH=${LAUNCH//__PIPOSTURE__/$PI_POSTURE_FLAGS}
 LAUNCH=${LAUNCH//__CLAUDEPERMFLAG__/$CLAUDE_PERM_FLAG}
 if [ "$HARNESS" = codex ] && [ "$RAW_LAUNCH" -eq 0 ]; then
-  codex_tier_launch=
+  codex_bin=codex
+  codex_command=codex
+  if [ "$RELAUNCH" -eq 1 ]; then
+    codex_bin=$TARGET_BIN
+    codex_command=$(shell_quote "$codex_bin")
+  fi
   codex_tier_flags=
   codex_tier_file="$CONFIG/codex-service-tier"
   codex_tier_secondmate=0
@@ -5049,13 +5056,27 @@ if [ "$HARNESS" = codex ] && [ "$RAW_LAUNCH" -eq 0 ]; then
   [[ "$codex_tier_file" = /* ]] || codex_tier_file="$PWD/$codex_tier_file"
   if [ "$(fm_config_source_present "$codex_tier_file" 2>/dev/null)" != 0 ]; then
     if [ "$codex_tier_secondmate" = 1 ]; then
-      codex_tier_flags='-c '\''service_tier="default"'\'' '
-      printf 'notice: codex fast mode skipped (the rollout is primary-home only); launching in standard mode\n' >&2
+      codex_tier_reason='the rollout is primary-home only'
     else
-      codex_tier_launch="/bin/bash $(shell_quote "$SCRIPT_DIR/fm-codex-tier-launch.sh") $(shell_quote "$codex_tier_file") $(shell_quote "$STATE_REAL") $(shell_quote "$MODEL") "
+      codex_tier_home=${CODEX_HOME:-${HOME:+$HOME/.codex}}
+      if [ "$RELAUNCH" -eq 0 ]; then
+        codex_bin=$(resolve_spawn_executable codex) || codex_bin=
+      fi
+      codex_tier_reason=$(
+        [ -n "$codex_bin" ] && cd -- "$WT" || exit 1
+        CODEX_HOME="$codex_tier_home" "$SCRIPT_DIR/fm-codex-tier-launch.sh" \
+          "$codex_tier_file" "$STATE_REAL" "$MODEL" "$codex_bin"
+      ) || codex_tier_reason='Codex preflight failed'
+    fi
+    if [ -n "$codex_tier_reason" ]; then
+      codex_tier_flags='-c '\''service_tier="default"'\'' '
+      printf 'notice: codex fast mode skipped (%s); launching in standard mode\n' "$codex_tier_reason" >&2
+    else
+      codex_command="/usr/bin/env -u OPENAI_API_KEY -u CODEX_API_KEY -u CODEX_ACCESS_TOKEN -u OPENAI_BASE_URL CODEX_HOME=$(shell_quote "$codex_tier_home") $(shell_quote "$codex_bin")"
+      codex_tier_flags='--enable fast_mode -c '\''service_tier="fast"'\'' '
     fi
   fi
-  LAUNCH=${LAUNCH//__CODEXTIERLAUNCH__/"$codex_tier_launch"}
+  LAUNCH=${LAUNCH//__CODEXCOMMAND__/"$codex_command"}
   LAUNCH=${LAUNCH//__CODEXTIERFLAGS__/"$codex_tier_flags"}
 fi
 if [ "$HARNESS" = rovo ]; then
