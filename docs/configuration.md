@@ -457,6 +457,7 @@ See [`wedge-alarm.md`](wedge-alarm.md) for the current channel reference, [`veri
 
 The optional local, gitignored `config/packet-router-inbox` file is this home's absolute path to a Packet Router `inbox/new` directory.
 Firstmate writes one URGENT-ALERT packet there when `bin/fm-captain-hold.sh hold --urgent-alert` records a live halt-progress captain call, so Spur can ping the captain.
+The [watcher liveness check](watcher-liveness.md) sends its alerts the same way.
 Secondmate homes configure their own machine-local path.
 For URGENT-ALERT packets, an absent, empty, or unreadable file or a non-absolute path is a silent no-op.
 `bin/fm-urgent-alert.sh` is the single owner of the read, packet shape, and best-effort write; a configured inbox that is missing or cannot take the packet prints one `actionable:` stderr line, and packet write failure never fails the hold.

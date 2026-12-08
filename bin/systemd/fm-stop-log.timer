@@ -1,0 +1,9 @@
+[Unit]
+Description=Write the Firstmate stop log once a day, just after midnight Pacific
+
+[Timer]
+OnCalendar=*-*-* 00:10:00 America/Los_Angeles
+Persistent=true
+
+[Install]
+WantedBy=timers.target

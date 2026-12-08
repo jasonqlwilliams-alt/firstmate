@@ -1,0 +1,7 @@
+[Unit]
+Description=Write yesterday's Firstmate stop log
+
+[Service]
+Type=oneshot
+ExecStart=@FM_HOME@/bin/fm-stop-log.py --home @FM_HOME@ --out-dir @STOP_LOG_DIR@
+TimeoutStartSec=10min

@@ -414,6 +414,22 @@ The live guard has yet to be run.
 FM_CLAUDE_AUTOMATIC_INPUT_LIVE=1 bin/fm-test-run.sh tests/fm-claude-automatic-input-live-e2e.test.sh
 ```
 
+### Claude open question card
+
+Verified on 2026-12-07 with Claude Code 2.1.333 and 2.1.339 on Linux: while an `AskUserQuestion` card is open, the session transcript holds no record of it, and it appears only once answered.
+Over the same time `sessions/<pid>.json` in the Claude configuration directory reads `"status":"waiting"`, with a `statusUpdatedAt` that stays at the moment the card opened.
+[`bin/fm_helm_transcript.py`](../../bin/fm_helm_transcript.py) relies on that status, and on the transcript's Stop, compact, and answered-card records.
+
+The guard spends one short prompt and one compact.
+
+```sh
+FM_HELM_TRANSCRIPT_LIVE_E2E=1 bin/fm-test-run.sh tests/fm-helm-transcript-live-e2e.test.sh
+```
+
+```text
+ok - Claude 2.1.339 (Claude Code): cards, Stops and compacts are read from a real transcript
+```
+
 ## Gemini
 
 The Gemini crewmate adapter was verified on 2026-09-04 with gemini-cli 0.58.0 on Linux, Node v24.20.0, tmux 3.4.

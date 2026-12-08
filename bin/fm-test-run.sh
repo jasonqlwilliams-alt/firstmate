@@ -281,7 +281,7 @@ family_for_basename() {
     fm-classify-decision-key.test.sh|\
     fm-composer-ghost.test.sh|fm-composer-lib.test.sh|\
     fm-crew-state.test.sh|fm-delivery-guard.test.sh|fm-upstream-sync.test.sh|fm-captain-hold-lifecycle.test.sh|\
-    fm-urgent-alert.test.sh|\
+    fm-urgent-alert.test.sh|fm-watcher-liveness.test.sh|fm-stop-log.test.sh|\
     fm-documentation-audiences.test.sh|fm-ensure-agents-md.test.sh|fm-grok-harness.test.sh|\
     fm-kimi-harness.test.sh|fm-muse-harness.test.sh|fm-rovo-harness.test.sh|fm-omp-harness.test.sh|\
     fm-agy-harness.test.sh|fm-herdr-lab.test.sh|fm-lint.test.sh|\
@@ -347,7 +347,7 @@ family_for_basename() {
     fm-codex-continuity-live-e2e.test.sh|fm-codex-signin-live-e2e.test.sh|fm-grok-continuity-live-e2e.test.sh|\
     fm-cursor-primary-live-e2e.test.sh|\
     fm-grok-stop-live-e2e.test.sh|fm-harness-adapter-instructions-live-e2e.test.sh|\
-    fm-harness-liveness-drift-live-e2e.test.sh|\
+    fm-harness-liveness-drift-live-e2e.test.sh|fm-helm-transcript-live-e2e.test.sh|\
     fm-muse-signals-live-e2e.test.sh|fm-rovo-signals-live-e2e.test.sh|\
     fm-herdr-version-floor-live-e2e.test.sh|\
     fm-herdr-pi-stale-registration-live-e2e.test.sh|\
@@ -719,6 +719,7 @@ tests/fm-guard-stale-banner.test.sh 32981
 tests/fm-harness-adapter-instructions-live-e2e.test.sh 20
 tests/fm-harness-adapter-references.test.sh 55
 tests/fm-harness-liveness-drift-live-e2e.test.sh 21
+tests/fm-helm-transcript-live-e2e.test.sh 133
 tests/fm-herdr-attached-viewer-live-e2e.test.sh 19000
 tests/fm-herdr-session-cleanup.test.sh 6704
 tests/fm-herdr-submit-confirm-live-e2e.test.sh 23
@@ -787,6 +788,7 @@ tests/fm-spawn-pool-base-freshen.test.sh 34920
 tests/fm-spawn-worktree-settle.test.sh 5687
 tests/fm-startup-memory-budget.test.sh 6964
 tests/fm-startup-network.test.sh 62274
+tests/fm-stop-log.test.sh 2057
 tests/fm-stow-cascade.test.sh 3101
 tests/fm-subagent-pretool-check.test.sh 1030
 tests/fm-supervision-events.test.sh 719
@@ -819,6 +821,7 @@ tests/fm-watch-arm.test.sh 69464
 tests/fm-watch-checkpoint.test.sh 5779
 tests/fm-watch-recovery-loop.test.sh 58731
 tests/fm-watch-triage.test.sh 262626
+tests/fm-watcher-liveness.test.sh 8911
 tests/fm-watcher-lock.test.sh 88554
 EOF
 }
@@ -1398,6 +1401,11 @@ families_for_changed_path() {
       ;;
     bin/fm-turnend-guard.sh)
       printf '%s\n' watcher-wake-lock "__script__:fm-primary-start.test.sh"
+      ;;
+    bin/fm-watcher-liveness*|bin/fm-stop-log.py|bin/fm_helm_transcript.py|bin/systemd/*)
+      # Outside the watcher itself: these only read what it leaves behind.
+      printf '%s\n' "__script__:fm-watcher-liveness.test.sh" "__script__:fm-stop-log.test.sh" \
+        "__script__:fm-helm-transcript-live-e2e.test.sh"
       ;;
     bin/fm-watch*|bin/fm-wake*|bin/fm-inactive-reconcile.sh|\
     bin/fm-classify-lib.sh|bin/fm-daemon*|bin/fm-turnend-guard*|bin/fm-guard.sh)
