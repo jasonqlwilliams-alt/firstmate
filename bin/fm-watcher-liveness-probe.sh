@@ -7,8 +7,8 @@ set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 unset FM_ROOT FM_ROOT_OVERRIDE FM_STATE_OVERRIDE FM_CONFIG_OVERRIDE STATE
-FM_HOME=$(cd -- "${1:?checked home required}" && pwd -P) || exit 1
-export FM_HOME
+checked_home=$(cd -- "${1:?checked home required}" && pwd -P) || exit 1
+export FM_HOME="$checked_home"
 # shellcheck source=bin/fm-backend.sh
 . "$SCRIPT_DIR/fm-backend.sh"
 # shellcheck source=bin/fm-fresh-session-lib.sh
@@ -28,7 +28,7 @@ lock_endpoint() {
     while IFS=$'\t' read -r pane terminal; do
       [ -n "$pane" ] || continue
       fm_backend_herdr_terminal_id_valid "$terminal" || continue
-      fm_primary_herdr_pid_in_pane "$session" "$pane" "$FM_SESSION_LOCK_PID" || continue
+      fm_primary_herdr_pid_in_pane "$session" "$pane" "$owner_pid" || continue
       [ -z "$found" ] || return 1
       found=$(printf '%s\t%s\t%s' "$session" "$pane" "$terminal")
     done <<< "$panes"
@@ -38,20 +38,20 @@ lock_endpoint() {
 }
 
 verified_owner() {
-  fm_session_lock_read "$FM_HOME/state/.lock" && [ -n "$FM_SESSION_LOCK_START" ] &&
+  fm_session_lock_read "$checked_home/state/.lock" && [ -n "$FM_SESSION_LOCK_START" ] &&
     [ "$FM_SESSION_LOCK_KIND" != startup ] &&
     fm_session_owner_liveness "$FM_SESSION_LOCK_PID" "$FM_SESSION_LOCK_START" || return 1
   printf '%s\t%s\t%s' "$FM_SESSION_LOCK_PID" "$FM_SESSION_LOCK_START" "$FM_SESSION_LOCK_GENERATION"
 }
 
 owner=$(verified_owner) || exit 1
-FM_SESSION_LOCK_PID=${owner%%$'\t'*}
+owner_pid=${owner%%$'\t'*}
 if endpoint=$(lock_endpoint); then
   IFS=$'\t' read -r session pane terminal <<< "$endpoint"
 else
-  receipt="$FM_HOME/state/.primary-start"
+  receipt="$checked_home/state/.primary-start"
   [ -f "$receipt" ] && [ ! -L "$receipt" ] &&
-    [ "$(fm_backend_meta_exact_value "$receipt" home)" = "$FM_HOME" ] || exit 1
+    [ "$(fm_backend_meta_exact_value "$receipt" home)" = "$checked_home" ] || exit 1
   case "$(fm_backend_meta_exact_value "$receipt" phase)" in detecting|launched) ;; *) exit 1 ;; esac
   session=$(fm_backend_meta_exact_value "$receipt" session) || exit 1
   case "$session" in *[!A-Za-z0-9_-]*) exit 1 ;; esac
@@ -62,8 +62,8 @@ else
     export FM_BACKEND_HERDR_BIN="$client" FM_BACKEND_HERDR_CLIENT_SESSION="$session"
   fi
   fm_primary_herdr_pane_matches "$session" "$pane" \
-    "$(fm_backend_meta_exact_value "$receipt" workspace)" "$terminal" "$FM_HOME" &&
-    fm_primary_herdr_pid_in_pane "$session" "$pane" "$FM_SESSION_LOCK_PID" || exit 1
+    "$(fm_backend_meta_exact_value "$receipt" workspace)" "$terminal" "$checked_home" &&
+    fm_primary_herdr_pid_in_pane "$session" "$pane" "$owner_pid" || exit 1
 fi
 
 [ "$(verified_owner)" = "$owner" ] || exit 1
