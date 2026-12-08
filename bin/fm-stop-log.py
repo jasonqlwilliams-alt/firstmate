@@ -5,7 +5,7 @@ Usage:
   fm-stop-log.py --home <dir> --out-dir <dir>
                  [--date YYYY-MM-DD | --catch-up-from YYYY-MM-DD]
   fm-stop-log.py --home <dir> --out-dir <dir> --date YYYY-MM-DD
-                 --backfill-compact SESSION_UUID ISO_TIMESTAMP --backfill-receipt FILE
+                 --backfill-compact [--backfill-allowlist FILE]
 
 Writes <out-dir>/firstmate-stop-log-YYYYMMDD.md for one Pacific day (default:
 yesterday) and prints its path. --catch-up-from fills missing or partial
@@ -14,10 +14,10 @@ outside the checked home's state directory.
 
 Sources: the helm's Claude records (bin/fm_helm_transcript.py) and the liveness
 job's watcher samples. Before sampling began, gap estimates use the
-home's watcher cycle log and live lock. For each of the three QA receipt
-events, use --backfill-compact with the exact session ID and receipt timestamp and
-the event's Pacific date. --backfill-receipt takes a QA-verified JSON object mapping
-Pacific dates (YYYY-MM-DD) to session UUIDs. Backfilled rows survive report reruns.
+home's watcher cycle log and live lock. Use --backfill-compact with the event's
+Pacific date to select a QA-verified compact from <home>/config/stop-log-backfill.json
+or --backfill-allowlist FILE. See docs/watcher-liveness.md for the allowlist format.
+Backfilled rows survive report reruns.
 
 The entry lives between marker comments. Running the same day again replaces
 that entry, and anything else already in the file is kept as it is.
@@ -55,7 +55,6 @@ BEGIN = "<!-- fm-stop-log:begin -->"
 END = "<!-- fm-stop-log:end -->"
 BACKFILL_BEGIN = "<!-- fm-stop-log:backfill -->"
 BACKFILL_END = "<!-- fm-stop-log:backfill-end -->"
-BACKFILL_SLOTS = {"2026-12-04": "21:03:38", "2026-12-05": "14:17:11", "2026-12-06": "20:13:27"}
 BACKFILL_ROW = re.compile(r"^\| `([0-9a-fA-F-]+)` \| ([^|]+?) \| ", re.M)
 THROUGH = re.compile(r"<!-- fm-stop-log:through=(\d+) -->")
 LOG_NAME = re.compile(r"firstmate-stop-log-(\d{8})\.md")
@@ -456,29 +455,38 @@ def compact_already_reported(text, sid, stamp):
 
 
 def backfill_compact(args, parser, today):
-    sid, timestamp = args.backfill_compact
     if args.date is None or args.date >= today:
         parser.error("--backfill-compact requires an explicit past --date")
-    if not helm.SESSION_ID.fullmatch(sid):
-        parser.error("--backfill-compact requires a session UUID")
+    allowlist_path = args.backfill_allowlist
+    if allowlist_path is None:
+        allowlist_path = os.path.join(args.home, "config", "stop-log-backfill.json")
     try:
-        when = iso_time(timestamp)
-        local = datetime.datetime.fromtimestamp(when, PACIFIC)
-    except (ValueError, OverflowError):
-        parser.error("--backfill-compact requires an ISO timestamp")
-    if local.date() != args.date or BACKFILL_SLOTS.get(args.date.isoformat()) != local.time().isoformat():
-        parser.error("--backfill-compact must match one of the three QA receipt timestamps")
-    sid = sid.lower()
-    if args.backfill_receipt is None:
-        parser.error("--backfill-compact requires --backfill-receipt with QA-verified session IDs")
-    try:
-        with open(args.backfill_receipt, encoding="utf-8") as handle:
-            receipt = json.load(handle)
+        with open(allowlist_path, encoding="utf-8") as handle:
+            allowlist = json.load(handle)
+    except FileNotFoundError:
+        parser.error("backfill allowlist not found: %s" % allowlist_path)
     except (OSError, ValueError):
-        parser.error("--backfill-receipt must be a readable JSON date-to-session map")
-    receipt_sid = receipt.get(args.date.isoformat()) if isinstance(receipt, dict) else None
-    if not isinstance(receipt_sid, str) or sid != receipt_sid.lower():
-        parser.error("--backfill-compact must match the QA receipt session for that date")
+        parser.error("backfill allowlist must be a readable JSON object")
+    if not isinstance(allowlist, dict):
+        parser.error("backfill allowlist must be a JSON object")
+    date_key = args.date.isoformat()
+    if date_key not in allowlist:
+        parser.error("backfill allowlist has no entry for %s" % date_key)
+    event = allowlist[date_key]
+    if not isinstance(event, dict):
+        parser.error("backfill allowlist entry must contain session_id and time_pt")
+    sid = event.get("session_id")
+    if not isinstance(sid, str) or not helm.SESSION_ID.fullmatch(sid):
+        parser.error("backfill allowlist entry requires a session UUID")
+    sid = sid.lower()
+    time_pt = event.get("time_pt")
+    try:
+        local_time = datetime.time.fromisoformat(time_pt)
+    except (TypeError, ValueError):
+        parser.error("backfill allowlist entry requires time_pt in HH:MM:SS format")
+    if local_time.tzinfo is not None or local_time.isoformat(timespec="seconds") != time_pt:
+        parser.error("backfill allowlist entry requires time_pt in HH:MM:SS format")
+    when = datetime.datetime.combine(args.date, local_time, PACIFIC).timestamp()
     stamp = pacific(when)
     for name in os.listdir(args.out_dir):
         if LOG_NAME.fullmatch(name) and compact_already_reported(
@@ -512,11 +520,6 @@ def write(path, text):
         raise
 
 
-def iso_time(text):
-    when = datetime.datetime.fromisoformat(text)
-    return (when if when.tzinfo else when.replace(tzinfo=PACIFIC)).timestamp()
-
-
 def main(argv):
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -526,11 +529,11 @@ def main(argv):
     dates = parser.add_mutually_exclusive_group()
     dates.add_argument("--date", type=datetime.date.fromisoformat)
     dates.add_argument("--catch-up-from", type=datetime.date.fromisoformat)
-    parser.add_argument("--backfill-compact", nargs=2, metavar=("SESSION_UUID", "ISO_TIMESTAMP"))
-    parser.add_argument("--backfill-receipt", metavar="FILE")
+    parser.add_argument("--backfill-compact", action="store_true")
+    parser.add_argument("--backfill-allowlist", metavar="FILE")
     args = parser.parse_args(argv)
-    if args.backfill_receipt is not None and not args.backfill_compact:
-        parser.error("--backfill-receipt requires --backfill-compact")
+    if args.backfill_allowlist is not None and not args.backfill_compact:
+        parser.error("--backfill-allowlist requires --backfill-compact")
     now = int(os.environ.get("FM_STOP_LOG_NOW") or time.time())
     today = datetime.datetime.fromtimestamp(now, PACIFIC).date()
     if args.date is not None and args.date > today:

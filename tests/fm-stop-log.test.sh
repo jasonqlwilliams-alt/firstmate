@@ -8,21 +8,6 @@ set -u
 
 TMP_ROOT=$(fm_test_tmproot fm-stop-log)
 SESSION=11111111-2222-3333-4444-555555555555
-STOP_LOG=("$ROOT/bin/fm-stop-log.py")
-
-# Backfill accepts only the generator's own three dates. This runs the real
-# generator with made-up ones in their place.
-MADE_UP_SLOTS="$TMP_ROOT/made-up-slots.py"
-cat > "$MADE_UP_SLOTS" <<'PY'
-import importlib.util
-import sys
-
-spec = importlib.util.spec_from_file_location("stop_log", sys.argv[1])
-stop_log = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(stop_log)
-stop_log.BACKFILL_SLOTS = {"2026-04-06": "21:00:00", "2026-04-07": "14:00:00", "2026-04-08": "20:00:00"}
-sys.exit(stop_log.main(sys.argv[2:]))
-PY
 
 pacific_epoch() {  # <YYYY-MM-DD HH:MM:SS>
   TZ=America/Los_Angeles date -d "$1" +%s 2>/dev/null \
@@ -86,7 +71,7 @@ stop_log() {  # <now> [args...]
   shift
   RC=0
   OUT=$(env PATH="$DIR/fakebin:$PATH" CLAUDE_CONFIG_DIR="$DIR/claude" XDG_STATE_HOME="$DIR/samples" FM_STOP_LOG_NOW="$(pacific_epoch "$now")" \
-    "${STOP_LOG[@]}" --home "$FMHOME" --out-dir "$OUTDIR" "$@" 2>&1) || RC=$?
+    "$ROOT/bin/fm-stop-log.py" --home "$FMHOME" --out-dir "$OUTDIR" "$@" 2>&1) || RC=$?
 }
 
 # Three days: a card left open overnight, a compact each day, a watcher gap.
@@ -172,37 +157,46 @@ test_scheduled_run_fills_missed_days() {
   pass "scheduled run fills each missed day and completes partial entries"
 }
 
-test_backfill_rejects_wrong_session_on_first_write() {
-  local other=99999999-2222-3333-4444-555555555555 receipt
-  local STOP_LOG=(python3 "$MADE_UP_SLOTS" "$ROOT/bin/fm-stop-log.py")
-  make_world wrong-session
-  live_helm "$SESSION"
+test_backfill_requires_local_allowlist() {
+  local other=99999999-2222-3333-4444-555555555555 day
+  make_world local-allowlist
+  live_helm "$other"
+  day="$OUTDIR/firstmate-stop-log-20260406.md"
   compact_at '2026-04-06 21:00:00' 900000 90000
   TRANSCRIPT="$TRANSCRIPTS/$other.jsonl" compact_at '2026-04-06 21:00:00' 200000 20000
 
-  # The QA receipt identifies a single session even when two compacts share its timestamp.
-  receipt="$DIR/qa-receipt.json"
-  printf '{"2026-04-06":"%s","2026-04-07":"%s"}\n' "$SESSION" "$other" > "$receipt"
-  stop_log '2026-04-09 09:00:00' --date 2026-04-06 --backfill-compact "$other" 2026-04-06T21:00:00 \
-    --backfill-receipt "$receipt"
-  expect_code 2 "$RC" "a different session at the receipt second cannot be selected first"
-  assert_contains "$OUT" 'must match the QA receipt session for that date' "why the session was rejected"
-  assert_absent "$OUTDIR/firstmate-stop-log-20260406.md" "the rejected session wrote a compact"
+  stop_log '2026-04-09 09:00:00' --date 2026-04-06 --backfill-compact
+  expect_code 2 "$RC" "a live helm does not authorize backfill"
+  assert_contains "$OUT" "backfill allowlist not found: $FMHOME/config/stop-log-backfill.json" \
+    "missing allowlist names the default path"
+  assert_absent "$day" "a compact was written without QA evidence"
 
-  stop_log '2026-04-09 09:00:00' --date 2026-04-06 --backfill-compact "$SESSION" 2026-04-06T21:00:00
-  expect_code 2 "$RC" "even the live helm requires QA receipt evidence"
-  assert_contains "$OUT" 'requires --backfill-receipt' "why the missing receipt was rejected"
-  assert_absent "$OUTDIR/firstmate-stop-log-20260406.md" "a compact was written without a receipt"
-  pass "backfill rejects the wrong session before the first write"
+  mkdir -p "$FMHOME/config"
+  printf '{"2026-04-06":{"session_id":"%s","time_pt":"21:00:00"}}\n' "$SESSION" \
+    > "$FMHOME/config/stop-log-backfill.json"
+  stop_log '2026-04-09 09:00:00' --date 2026-04-06 --backfill-compact --backfill-allowlist "$DIR/missing.json"
+  expect_code 2 "$RC" "a missing explicit allowlist does not fall back to the default"
+  assert_contains "$OUT" "backfill allowlist not found: $DIR/missing.json" "missing allowlist names the supplied path"
+  assert_absent "$day" "a compact was written with a missing explicit allowlist"
+
+  stop_log '2026-04-09 09:00:00' --date 2026-04-06 --backfill-compact
+  expect_code 0 "$RC" "backfill from the checked home's allowlist"
+  assert_grep "| \`$SESSION\` | 2026-04-06 09:00:00 PM PT | 900,000 | 90,000 |" "$day" "the QA-verified session is selected"
+  assert_no_grep "$other" "$day" "a different session at the same second is excluded"
+  pass "backfill uses the local allowlist to select the verified session"
 }
 
 test_backfills_only_the_verified_events() {
-  local day1 day2 day3 prior receipt
-  local STOP_LOG=(python3 "$MADE_UP_SLOTS" "$ROOT/bin/fm-stop-log.py")
+  local day1 day2 day3 prior allowlist
   make_world qa
-  receipt="$DIR/qa-receipt.json"
-  printf '{"2026-04-06":"%s","2026-04-07":"%s","2026-04-08":"%s"}\n' \
-    "$SESSION" "$SESSION" "$SESSION" > "$receipt"
+  allowlist="$DIR/qa-allowlist.json"
+  cat > "$allowlist" <<EOF
+{
+  "2026-04-06": {"session_id": "$SESSION", "time_pt": "21:00:00"},
+  "2026-04-07": {"session_id": "$SESSION", "time_pt": "14:00:00"},
+  "2026-04-08": {"session_id": "$SESSION", "time_pt": "20:00:00"}
+}
+EOF
   compact_at '2026-04-06 21:00:00' 900000 90000
   compact_at '2026-04-06 21:00:10' 100000 10000
   compact_at '2026-04-07 14:00:00' 800000 80000
@@ -214,26 +208,18 @@ test_backfills_only_the_verified_events() {
   stop_log '2026-04-06 15:00:00' --date 2026-04-06
   expect_code 0 "$RC" "existing partial report"
   prior=$(cat "$day1")
-  stop_log '2026-04-09 09:00:00' --date 2026-04-06 --backfill-compact "$SESSION" 2026-04-06T21:00:10 \
-    --backfill-receipt "$receipt"
-  expect_code 2 "$RC" "a different compact in the same minute cannot be selected first"
-  assert_equals "$prior" "$(cat "$day1")" "the rejected compact leaves the partial entry intact"
-  stop_log '2026-04-09 09:00:00' --date 2026-04-06 --backfill-compact "$SESSION" 2026-04-06T21:00:00 \
-    --backfill-receipt "$receipt"
+  stop_log '2026-04-09 09:00:00' --date 2026-04-05 --backfill-compact --backfill-allowlist "$allowlist"
+  expect_code 2 "$RC" "an unlisted date cannot be backfilled"
+  assert_absent "$OUTDIR/firstmate-stop-log-20260405.md" "no backfill was written for an unlisted date"
+  stop_log '2026-04-09 09:00:00' --date 2026-04-06 --backfill-compact --backfill-allowlist "$allowlist"
   expect_code 0 "$RC" "backfill the first compact: $OUT"
   assert_equals "$prior" "$(sed '/^### Backfilled compacts/,$d' "$day1")" "backfill preserves the partial report"
   assert_grep '| 2026-04-06 09:00:00 PM PT | 900,000 | 90,000 |' "$day1" "exact first compact"
   assert_no_grep 100,000 "$day1" "a second compact in the same minute is not imported"
-  stop_log '2026-04-09 09:00:00' --date 2026-04-06 --backfill-compact "$SESSION" 2026-04-06T21:00:00 \
-    --backfill-receipt "$receipt"
+  stop_log '2026-04-09 09:00:00' --date 2026-04-06 --backfill-compact --backfill-allowlist "$allowlist"
   expect_code 0 "$RC" "repeated backfill"
   assert_equals '' "$OUT" "the already backfilled row is left alone"
-  stop_log '2026-04-09 09:00:00' --date 2026-04-07 --backfill-compact "$SESSION" 2026-04-06T21:00:00 \
-    --backfill-receipt "$receipt"
-  expect_code 2 "$RC" "a compact cannot be assigned to another date"
-
-  stop_log '2026-04-09 09:00:00' --date 2026-04-07 --backfill-compact "$SESSION" 2026-04-07T14:00:00 \
-    --backfill-receipt "$receipt"
+  stop_log '2026-04-09 09:00:00' --date 2026-04-07 --backfill-compact --backfill-allowlist "$allowlist"
   expect_code 0 "$RC" "backfill the second compact"
   assert_grep '| 2026-04-07 02:00:00 PM PT | 800,000 | 80,000 |' "$day2" "exact second compact"
   assert_no_grep 900,000 "$day2" "the first compact does not repeat on the next date"
@@ -242,8 +228,7 @@ test_backfills_only_the_verified_events() {
   stop_log '2026-04-09 09:00:00' --date 2026-04-08
   expect_code 0 "$RC" "daily mode records the third compact normally"
   assert_grep '| 2026-04-08 08:00:00 PM PT | 700,000 | 70,000 |' "$day3" "third compact already reported"
-  stop_log '2026-04-09 09:00:00' --date 2026-04-08 --backfill-compact "$SESSION" 2026-04-08T20:00:00 \
-    --backfill-receipt "$receipt"
+  stop_log '2026-04-09 09:00:00' --date 2026-04-08 --backfill-compact --backfill-allowlist "$allowlist"
   expect_code 0 "$RC" "already reported compact"
   assert_equals '' "$OUT" "backfill leaves the ordinary compact row alone"
 
@@ -626,7 +611,7 @@ test_bad_arguments_write_nothing() {
   pass "bad arguments write nothing"
 }
 
-test_backfill_rejects_wrong_session_on_first_write
+test_backfill_requires_local_allowlist
 test_daily_entry_fields
 test_backfill_counts_from_the_last_entry
 test_scheduled_run_fills_missed_days

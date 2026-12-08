@@ -47,9 +47,23 @@ The report flags an unavailable prompt check and can show a currently blocked pr
 The report verifies ownership against the current session lock and retains that evidence for later reports.
 Historical sessions without that evidence are omitted.
 A helm replaced before its first daily report can be missed.
-The one-time backfill requires the QA-verified session mapping and the exact timestamp for each of the three receipt events.
-See the stop-log script's help for the receipt format and the backfill invocation.
-It skips compacts already reported and adds missing rows to a separate table that later daily runs preserve.
+The one-time backfill reads a private allowlist from the checked home's gitignored `config/stop-log-backfill.json` or the file named by `--backfill-allowlist`.
+Backfill requires an explicit past Pacific date and a readable allowlist.
+Run the stop-log command with `--backfill-compact --date YYYY-MM-DD` for each QA-verified event.
+The allowlist is a JSON object keyed by Pacific date (`YYYY-MM-DD`).
+Each value contains the QA-verified session UUID in `session_id` and the exact Pacific time in `time_pt` (`HH:MM:SS`, 24-hour clock).
+
+```json
+{
+  "2026-04-06": {
+    "session_id": "11111111-2222-3333-4444-555555555555",
+    "time_pt": "21:00:00"
+  }
+}
+```
+
+Use the three verified receipt entries in the local file.
+Backfill skips compacts already reported and adds missing rows to a separate table that later daily runs preserve.
 
 The liveness job keeps a bounded ledger of five-minute watcher health samples and beacon ages in its own state directory.
 Daily reports use this ledger to show outages and flag missing observation intervals, even if the same watcher resumed before the report ran.
