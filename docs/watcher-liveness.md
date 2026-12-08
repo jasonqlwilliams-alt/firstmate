@@ -47,11 +47,11 @@ The report flags an unavailable prompt check and can show a currently blocked pr
 The report verifies ownership against the current session lock and retains that evidence for later reports.
 Historical sessions without that evidence are omitted.
 A helm replaced before its first daily report can be missed.
-The one-time backfill reads a private allowlist from the checked home's gitignored `config/stop-log-backfill.json` or the file named by `--backfill-allowlist`.
-Backfill requires an explicit past Pacific date and a readable allowlist.
-Run the stop-log command with `--backfill-compact --date YYYY-MM-DD` for each QA-verified event.
+
+For the one-time backfill, put only the three QA-verified receipt entries in a private allowlist.
 The allowlist is a JSON object keyed by Pacific date (`YYYY-MM-DD`).
-Each value contains the QA-verified session UUID in `session_id` and the exact Pacific time in `time_pt` (`HH:MM:SS`, 24-hour clock).
+Each value contains the verified session UUID in `session_id` and the exact Pacific time in `time_pt` (`HH:MM:SS`, 24-hour clock).
+This example uses synthetic values.
 
 ```json
 {
@@ -62,7 +62,9 @@ Each value contains the QA-verified session UUID in `session_id` and the exact P
 }
 ```
 
-Use the three verified receipt entries in the local file.
+Choose a past Pacific date to select its allowlist entry.
+Adding a row requires a unique compact at that second in the selected session's transcript for the checked home.
+Run `bin/fm-stop-log.py --help` for the default allowlist path, path override, and invocation.
 Backfill skips compacts already reported and adds missing rows to a separate table that later daily runs preserve.
 
 The liveness job keeps a bounded ledger of five-minute watcher health samples and beacon ages in its own state directory.
@@ -73,8 +75,10 @@ Scheduled runs close recorded watcher gaps when recovery is verified.
 
 ## Turn it on and off
 
-Run these from the home that will hold the handoff files, after the checked home has this feature and the WSL systemd user manager is running.
-The services need `python3` with Pacific time-zone data, and the prompt check needs Herdr and `jq` available to the user service.
+Run the installer from the home that will hold the handoff files, with an existing `data/` directory beside its `bin/` directory.
+The checked home must already have this feature, and the WSL systemd user manager must be running.
+The services need Python 3.9 or newer as `python3`, with `America/Los_Angeles` time-zone data.
+The prompt check needs Herdr and `jq` available to the user service.
 
 ```sh
 bin/fm-watcher-liveness-timer.sh install --home /path/to/checked-home
@@ -83,7 +87,7 @@ bin/fm-watcher-liveness-timer.sh uninstall
 ```
 
 The daily timer runs at 12:10 AM Pacific and catches up after downtime.
-It fills missing or partial daily entries in the installer's `data/` directory from the installation date through yesterday.
+It fills missing or partial entries there from the installation date through yesterday.
 Set `CLAUDE_CONFIG_DIR` in the installer's environment when the helm uses a nondefault Claude store.
 Reinstalling for the same home and destination preserves the start date.
 `uninstall` disables both timers, stops their services, and removes the unit files.

@@ -2,9 +2,7 @@
 # fm-urgent-alert.sh - write one URGENT-ALERT v1 packet into this home's
 # Packet Router inbox, when one is configured.
 #
-# Firstmate drops this packet so Spur can ping the captain when captain-held
-# work actually stops progress. Merge-ready work and routine holds are not
-# that class; this helper does not decide the class. Callers opt in.
+# Callers decide when Spur should ping the captain.
 #
 # Usage:
 #   fm-urgent-alert.sh --task-id <id> --why <text> --blocked <text> --ask <text>
