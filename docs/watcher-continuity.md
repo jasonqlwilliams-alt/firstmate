@@ -260,7 +260,7 @@ The watcher checks singleton lock ownership before updating `state/.last-watcher
 The mtime is authoritative for freshness, and the one-line content is informational.
 The sleep slice limit is half the smaller positive value of the ordinary guard threshold (`FM_GUARD_GRACE`) and the watcher's resolved pre-acquisition threshold (`FM_WATCHER_STALE_GRACE`), rounded down and clamped to 1–150 seconds.
 The slices add up to the requested sleep duration, including for a poll sleep entered after native event fallback.
-Between the task reads of a signal batch, the watcher updates the beacon once its age reaches that same limit.
+The watcher updates the beacon before each task-state read in a signal batch, including reads for the pane-churn fallback.
 The beacon is a progress signal, so a watcher that stops reaching checkpoints still ages out.
 A native Herdr subscription waits uninterrupted, and an individual operation such as a check, recovery repost, or process-event launch keeps its own budget and can run past the freshness threshold between checkpoints.
 

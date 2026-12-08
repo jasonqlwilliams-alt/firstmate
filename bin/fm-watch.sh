@@ -611,7 +611,6 @@ signal_turnend_panes_churned() {  # <file> ...
   fi
   absorb_secs=$((10#$TURNEND_CHURN_ABSORB_SECS))
   for task_index in "${churn_indexes[@]}"; do
-    watcher_progress_or_exit
     w=${snapshot_windows[$task_index]}
     key=${snapshot_keys[$task_index]}
     backend=${snapshot_backends[$task_index]}
@@ -2251,12 +2250,10 @@ watcher_publish_beat() {
   return 0
 }
 
-# Refresh the beacon between the task reads of a signal batch, once it has aged
-# past the same limit that slices ordinary sleeps. These walks run in the main
-# shell inside a wake decision, where a plain failure would read as "surface this
-# batch", so a displaced watcher exits instead of queueing a wake its successor owns.
+# These walks run in the main shell inside a wake decision, where a plain failure
+# would read as "surface this batch", so a displaced watcher exits instead of
+# queueing a wake its successor owns.
 watcher_progress_or_exit() {
-  [ "$(age_of "$STATE/.last-watcher-beat")" -ge "$WATCHER_WAIT_LIMIT" ] || return 0
   watcher_publish_beat || exit 0
 }
 

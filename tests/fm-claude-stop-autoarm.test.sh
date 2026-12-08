@@ -1482,8 +1482,12 @@ SH
 # those calls must keep the beacon fresh between them, while a single call that
 # never returns must still age it out.
 test_slow_status_pass_liveness() (
-  local surface=$1 mode=$2 dir state id i hook_rc
+  local surface=$1 mode=$2 dir state id i hook_rc grace=24 probe_delay=17
   local arm_pid='' watcher_pid='' RUN_AUTOARM_BG_PID=''
+  if [ "$surface" = panes ]; then
+    grace=16
+    probe_delay=0
+  fi
   dir=$(make_primary_dir "$TMP_ROOT/status-pass-$surface-$mode")
   state="$dir/state"
   cp -R "$ROOT/bin/." "$dir/bin/" || fail "could not install watcher scripts"
@@ -1491,10 +1495,11 @@ test_slow_status_pass_liveness() (
   mkdir -p "$dir/config" "$dir/fakebin"
   # shellcheck disable=SC2030,SC2031 # These exports apply only to the fixture and its children.
   export FM_HOME="$dir" FM_ROOT_OVERRIDE="$dir" FM_STATE_OVERRIDE="$state" \
-    FM_GUARD_GRACE=16 FM_WATCHER_STALE_GRACE=16 FM_CHECK_INTERVAL=999999 \
+    FM_GUARD_GRACE="$grace" FM_WATCHER_STALE_GRACE="$grace" FM_CHECK_INTERVAL=999999 \
     FM_POLL=1 FM_SIGNAL_GRACE=1 FM_HEARTBEAT=999999 FM_ARM_CONFIRM_TIMEOUT=4 \
     FM_CLAUDE_AUTOARM_ATTEMPTS=1 FM_CLAUDE_AUTOARM_LEASE_SECONDS=24 \
-    FM_CREW_STATE_BIN="$dir/crew-state" FM_FAKE_STATUS=working
+    FM_CREW_STATE_BIN="$dir/crew-state" FM_FAKE_STATUS=working \
+    FM_STATUS_PASS_SURFACE="$surface" FM_STATUS_PASS_MODE="$mode"
 
   # shellcheck disable=SC2329 # The fixture invokes this through its EXIT trap.
   cleanup_status_pass() {
@@ -1511,11 +1516,21 @@ test_slow_status_pass_liveness() (
 #!/usr/bin/env bash
 printf '%s\n' "$1" >> "$FM_HOME/calls"
 if [ "$1" = e ]; then
+  deadline=$((SECONDS + FM_GUARD_GRACE - 1))
   touch "$FM_HOME/ready"
-  until [ -f "$FM_HOME/finish" ]; do sleep 0.1; done
+  until [ -f "$FM_HOME/finish" ]; do
+    if [ "$FM_STATUS_PASS_MODE" = healthy ] && [ "$SECONDS" -ge "$deadline" ]; then
+      touch "$FM_HOME/status-timed-out"
+      break
+    fi
+    sleep 0.1
+  done
   echo 'state: unknown · source: none · fixture'
 else
-  sleep 5
+  case "$FM_STATUS_PASS_SURFACE:$1" in
+    panes:*) sleep 5 ;;
+    *:d) sleep 9 ;;
+  esac
   echo "state: $FM_FAKE_STATUS · source: run-step · fixture"
 fi
 SH
@@ -1556,11 +1571,15 @@ SH
     assert_grep "$id" "$dir/calls" "the $surface pass must read each task's status in turn"
   done
   watcher_pid=$(cat "$state/.watch.lock/pid") || fail "original watcher did not hold the lock"
-  [ "$mode" != stuck ] || sleep "$((FM_GUARD_GRACE + 1))"
+  case "$mode" in
+    healthy) sleep "$probe_delay" ;;
+    stuck) sleep "$((grace + 1))" ;;
+  esac
   kill -0 "$watcher_pid" || fail "the watcher must stay alive throughout the status pass"
   "$dir/bin/fm-guard.sh" --read-only > "$dir/guard.out" 2>&1
   run_autoarm_bg "$dir" "$dir/hook.out"
   if [ "$mode" = healthy ]; then
+    assert_not_contains "$(cat "$dir/guard.out")" 'WATCHER DOWN' "a progressing $surface pass must stay fresh"
     for ((i=0; i<120; i++)); do
       grep -qsF "watcher: attached pid=$watcher_pid " "$state"/.claude-autoarm-output.* && break
       kill -0 "$RUN_AUTOARM_BG_PID" 2>/dev/null || break
@@ -1568,7 +1587,6 @@ SH
     done
     grep -qsF "watcher: attached pid=$watcher_pid " "$state"/.claude-autoarm-output.* \
       || fail "Stop hook did not attach during a progressing $surface pass: $(cat "$dir/hook.out")"
-    assert_not_contains "$(cat "$dir/guard.out")" 'WATCHER DOWN' "a progressing $surface pass must stay fresh"
   else
     assert_grep 'WATCHER DOWN' "$dir/guard.out" "a stuck status call must become stale"
     wait_for_liveness_fixture "$RUN_AUTOARM_BG_PID" 300
@@ -1582,6 +1600,7 @@ SH
   touch "$dir/finish"
   wait_for_liveness_fixture "$arm_pid" 600 || fail "original watcher cycle did not succeed: $(cat "$dir/outer.out")"
   arm_pid=
+  [ ! -e "$dir/status-timed-out" ] || fail "the $surface status probe exceeded its read budget"
   case "$surface" in
     panes) assert_grep 'stale: test:fm-e' "$dir/outer.out" "original watcher must deliver the final pane" ;;
     *) assert_grep 'signal:' "$dir/outer.out" "original watcher must deliver the signal batch" ;;
