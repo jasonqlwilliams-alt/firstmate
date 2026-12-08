@@ -157,9 +157,34 @@ test_scheduled_run_fills_missed_days() {
   pass "scheduled run fills each missed day and completes partial entries"
 }
 
+test_backfill_rejects_wrong_session_on_first_write() {
+  local other=99999999-2222-3333-4444-555555555555 receipt
+  make_world wrong-session
+  live_helm "$SESSION"
+  compact_at '2026-12-04 21:03:38' 967335 74495
+  TRANSCRIPT="$TRANSCRIPTS/$other.jsonl" compact_at '2026-12-04 21:03:38' 200000 21000
+
+  # The QA receipt identifies a single session even when two compacts share its timestamp.
+  receipt="$DIR/qa-receipt.json"
+  printf '{"2026-12-04":"%s","2026-12-05":"%s"}\n' "$SESSION" "$other" > "$receipt"
+  stop_log '2026-12-07 09:00:00' --date 2026-12-04 --backfill-compact "$other" 2026-12-04T21:03:38 \
+    --backfill-receipt "$receipt"
+  expect_code 2 "$RC" "a different session at the receipt second cannot be selected first"
+  assert_contains "$OUT" 'must match the QA receipt session for that date' "why the session was rejected"
+  assert_absent "$OUTDIR/firstmate-stop-log-20261204.md" "the rejected session wrote a compact"
+
+  stop_log '2026-12-07 09:00:00' --date 2026-12-04 --backfill-compact "$SESSION" 2026-12-04T21:03:38
+  expect_code 2 "$RC" "even the live helm requires QA receipt evidence"
+  assert_absent "$OUTDIR/firstmate-stop-log-20261204.md" "a compact was written without a receipt"
+  pass "backfill rejects the wrong session before the first write"
+}
+
 test_backfills_only_the_verified_events() {
-  local day4 day5 day6 prior
+  local day4 day5 day6 prior receipt
   make_world qa
+  receipt="$DIR/qa-receipt.json"
+  printf '{"2026-12-04":"%s","2026-12-05":"%s","2026-12-06":"%s"}\n' \
+    "$SESSION" "$SESSION" "$SESSION" > "$receipt"
   compact_at '2026-12-04 21:03:38' 967335 74495
   compact_at '2026-12-04 21:03:41' 123456 321
   compact_at '2026-12-05 14:17:11' 967418 77803
@@ -171,21 +196,26 @@ test_backfills_only_the_verified_events() {
   stop_log '2026-12-04 15:00:00' --date 2026-12-04
   expect_code 0 "$RC" "existing partial report"
   prior=$(cat "$day4")
-  stop_log '2026-12-07 09:00:00' --date 2026-12-04 --backfill-compact "$SESSION" 2026-12-04T21:03:41
+  stop_log '2026-12-07 09:00:00' --date 2026-12-04 --backfill-compact "$SESSION" 2026-12-04T21:03:41 \
+    --backfill-receipt "$receipt"
   expect_code 2 "$RC" "a different compact in the same minute cannot be selected first"
   assert_equals "$prior" "$(cat "$day4")" "the rejected compact leaves the partial entry intact"
-  stop_log '2026-12-07 09:00:00' --date 2026-12-04 --backfill-compact "$SESSION" 2026-12-04T21:03:38
+  stop_log '2026-12-07 09:00:00' --date 2026-12-04 --backfill-compact "$SESSION" 2026-12-04T21:03:38 \
+    --backfill-receipt "$receipt"
   expect_code 0 "$RC" "backfill the first compact: $OUT"
   assert_equals "$prior" "$(sed '/^### Backfilled compacts/,$d' "$day4")" "backfill preserves the partial report"
   assert_grep '| 2026-12-04 09:03:38 PM PT | 967,335 | 74,495 |' "$day4" "exact first compact"
   assert_no_grep 123,456 "$day4" "a second compact in the same minute is not imported"
-  stop_log '2026-12-07 09:00:00' --date 2026-12-04 --backfill-compact "$SESSION" 2026-12-04T21:03:38
+  stop_log '2026-12-07 09:00:00' --date 2026-12-04 --backfill-compact "$SESSION" 2026-12-04T21:03:38 \
+    --backfill-receipt "$receipt"
   expect_code 0 "$RC" "repeated backfill"
   assert_equals '' "$OUT" "the already backfilled row is left alone"
-  stop_log '2026-12-07 09:00:00' --date 2026-12-05 --backfill-compact "$SESSION" 2026-12-04T21:03:38
+  stop_log '2026-12-07 09:00:00' --date 2026-12-05 --backfill-compact "$SESSION" 2026-12-04T21:03:38 \
+    --backfill-receipt "$receipt"
   expect_code 2 "$RC" "a compact cannot be assigned to another date"
 
-  stop_log '2026-12-07 09:00:00' --date 2026-12-05 --backfill-compact "$SESSION" 2026-12-05T14:17:11
+  stop_log '2026-12-07 09:00:00' --date 2026-12-05 --backfill-compact "$SESSION" 2026-12-05T14:17:11 \
+    --backfill-receipt "$receipt"
   expect_code 0 "$RC" "backfill the second compact"
   assert_grep '| 2026-12-05 02:17:11 PM PT | 967,418 | 77,803 |' "$day5" "exact second compact"
   assert_no_grep 967,335 "$day5" "the first compact does not repeat on the next date"
@@ -194,7 +224,8 @@ test_backfills_only_the_verified_events() {
   stop_log '2026-12-07 09:00:00' --date 2026-12-06
   expect_code 0 "$RC" "daily mode records the third compact normally"
   assert_grep '| 2026-12-06 08:13:27 PM PT | 967,070 | 71,497 |' "$day6" "third compact already reported"
-  stop_log '2026-12-07 09:00:00' --date 2026-12-06 --backfill-compact "$SESSION" 2026-12-06T20:13:27
+  stop_log '2026-12-07 09:00:00' --date 2026-12-06 --backfill-compact "$SESSION" 2026-12-06T20:13:27 \
+    --backfill-receipt "$receipt"
   expect_code 0 "$RC" "already reported compact"
   assert_equals '' "$OUT" "backfill leaves the ordinary compact row alone"
 
@@ -577,6 +608,7 @@ test_bad_arguments_write_nothing() {
   pass "bad arguments write nothing"
 }
 
+test_backfill_rejects_wrong_session_on_first_write
 test_daily_entry_fields
 test_backfill_counts_from_the_last_entry
 test_scheduled_run_fills_missed_days

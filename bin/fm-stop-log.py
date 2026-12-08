@@ -5,7 +5,7 @@ Usage:
   fm-stop-log.py --home <dir> --out-dir <dir>
                  [--date YYYY-MM-DD | --catch-up-from YYYY-MM-DD]
   fm-stop-log.py --home <dir> --out-dir <dir> --date YYYY-MM-DD
-                 --backfill-compact SESSION_UUID ISO_TIMESTAMP
+                 --backfill-compact SESSION_UUID ISO_TIMESTAMP --backfill-receipt FILE
 
 Writes <out-dir>/firstmate-stop-log-YYYYMMDD.md for one Pacific day (default:
 yesterday) and prints its path. --catch-up-from fills missing or partial
@@ -16,7 +16,8 @@ Sources: the helm's Claude records (bin/fm_helm_transcript.py) and the liveness
 job's watcher samples. Before sampling began, gap estimates use the
 home's watcher cycle log and live lock. For each of the three QA receipt
 events, use --backfill-compact with the exact session ID and receipt timestamp and
-the event's Pacific date. Backfilled rows are preserved across report reruns.
+the event's Pacific date. --backfill-receipt takes a QA-verified JSON object mapping
+Pacific dates (YYYY-MM-DD) to session UUIDs. Backfilled rows survive report reruns.
 
 The entry lives between marker comments. Running the same day again replaces
 that entry, and anything else already in the file is kept as it is.
@@ -35,6 +36,7 @@ import argparse
 import bisect
 import datetime
 import hashlib
+import json
 import os
 import re
 import subprocess
@@ -467,6 +469,16 @@ def backfill_compact(args, parser, today):
     if local.date() != args.date or BACKFILL_SLOTS.get(args.date.isoformat()) != local.time().isoformat():
         parser.error("--backfill-compact must match one of the three QA receipt timestamps")
     sid = sid.lower()
+    if args.backfill_receipt is None:
+        parser.error("--backfill-compact requires --backfill-receipt with QA-verified session IDs")
+    try:
+        with open(args.backfill_receipt, encoding="utf-8") as handle:
+            receipt = json.load(handle)
+    except (OSError, ValueError):
+        parser.error("--backfill-receipt must be a readable JSON date-to-session map")
+    receipt_sid = receipt.get(args.date.isoformat()) if isinstance(receipt, dict) else None
+    if not isinstance(receipt_sid, str) or sid != receipt_sid.lower():
+        parser.error("--backfill-compact must match the QA receipt session for that date")
     stamp = pacific(when)
     for name in os.listdir(args.out_dir):
         if LOG_NAME.fullmatch(name) and compact_already_reported(
@@ -515,7 +527,10 @@ def main(argv):
     dates.add_argument("--date", type=datetime.date.fromisoformat)
     dates.add_argument("--catch-up-from", type=datetime.date.fromisoformat)
     parser.add_argument("--backfill-compact", nargs=2, metavar=("SESSION_UUID", "ISO_TIMESTAMP"))
+    parser.add_argument("--backfill-receipt", metavar="FILE")
     args = parser.parse_args(argv)
+    if args.backfill_receipt is not None and not args.backfill_compact:
+        parser.error("--backfill-receipt requires --backfill-compact")
     now = int(os.environ.get("FM_STOP_LOG_NOW") or time.time())
     today = datetime.datetime.fromtimestamp(now, PACIFIC).date()
     if args.date is not None and args.date > today:
