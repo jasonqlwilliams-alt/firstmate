@@ -122,10 +122,10 @@ test_daily_entry_fields() {
 test_backfill_counts_from_the_last_entry() {
   local day
   make_history backfill
-  stop_log '2026-03-05 09:00:00' --date 2026-03-02 --since 2026-03-02T07:51
+  stop_log '2026-03-05 09:00:00' --date 2026-03-02
   expect_code 0 "$RC" "first backfill day: $OUT"
-  assert_grep '| New compacts since the last entry | 1 (counted from 2026-03-02 07:51:00 AM PT) |' \
-    "$OUTDIR/firstmate-stop-log-20260302.md" "--since"
+  assert_grep '| New compacts since the last entry | 1 (no earlier entry, counted from midnight) |' \
+    "$OUTDIR/firstmate-stop-log-20260302.md" "the first day counts from midnight"
   # A day is skipped; its compact is still new to the next entry.
   stop_log '2026-03-05 09:00:00'
   expect_code 0 "$RC" "default date: $OUT"
@@ -171,6 +171,9 @@ test_backfills_only_the_verified_events() {
   stop_log '2026-12-04 15:00:00' --date 2026-12-04
   expect_code 0 "$RC" "existing partial report"
   prior=$(cat "$day4")
+  stop_log '2026-12-07 09:00:00' --date 2026-12-04 --backfill-compact "$SESSION" 2026-12-04T21:03:41
+  expect_code 2 "$RC" "a different compact in the same minute cannot be selected first"
+  assert_equals "$prior" "$(cat "$day4")" "the rejected compact leaves the partial entry intact"
   stop_log '2026-12-07 09:00:00' --date 2026-12-04 --backfill-compact "$SESSION" 2026-12-04T21:03:38
   expect_code 0 "$RC" "backfill the first compact: $OUT"
   assert_equals "$prior" "$(sed '/^### Backfilled compacts/,$d' "$day4")" "backfill preserves the partial report"
@@ -179,8 +182,6 @@ test_backfills_only_the_verified_events() {
   stop_log '2026-12-07 09:00:00' --date 2026-12-04 --backfill-compact "$SESSION" 2026-12-04T21:03:38
   expect_code 0 "$RC" "repeated backfill"
   assert_equals '' "$OUT" "the already backfilled row is left alone"
-  stop_log '2026-12-07 09:00:00' --date 2026-12-04 --backfill-compact "$SESSION" 2026-12-04T21:03:41
-  expect_code 2 "$RC" "a different compact in the same minute cannot be added"
   stop_log '2026-12-07 09:00:00' --date 2026-12-05 --backfill-compact "$SESSION" 2026-12-04T21:03:38
   expect_code 2 "$RC" "a compact cannot be assigned to another date"
 

@@ -37,7 +37,7 @@ make_world() {  # <name>
   done
   for name in fm-watcher-liveness.sh fm-watcher-liveness-probe.sh fm-wake-lib.sh fm-session-lock-record-lib.sh fm-backend.sh \
     fm-fresh-session-lib.sh fm-composer-lib.sh fm-transition-lib.sh fm-agent-process-lib.sh \
-    fm-herdr-lab-lib.sh fm-session-lock-lib.sh fm-gemini-lib.sh fm-cursor-lib.sh; do
+    fm-herdr-lab-lib.sh fm-session-lock-lib.sh fm-gemini-lib.sh fm-cursor-lib.sh fm-timeout-lib.sh; do
     cp "$ROOT/bin/$name" "$FMHOME/bin/$name"
   done
   cp "$ROOT/bin/backends/herdr.sh" "$FMHOME/bin/backends/"
@@ -138,6 +138,14 @@ tick() {  # [epoch]
   [ ! -s "$FORBIDDEN" ] || fail "the check ran a script it must never run: $(cat "$FORBIDDEN")"
 }
 
+tick_range() {
+  local at
+  for ((at = $1; at <= $2; at += 300)); do
+    tick "$at"
+    expect_code 0 "$RC" "scheduled tick at $at: $OUT"
+  done
+}
+
 alerts() {  # <kind>
   grep -c -- "--task-id main-$1-" "$ALERTS" || true
 }
@@ -217,8 +225,7 @@ test_card_and_watcher_down_alert_both() {
   make_world both
   beat "$((NOW - 1200))"
   helm blocked
-  tick "$((NOW - 4200))"
-  tick
+  tick_range "$((NOW - 3900))" "$NOW"
   expect_code 0 "$RC" "both tick: $OUT"
   expect_alerts 1 1 "an old prompt and no watcher"
   tick "$((NOW + 300))"
@@ -231,8 +238,7 @@ test_card_only_alerts_card_only() {
   start_watcher
   beat "$NOW"
   helm blocked
-  tick "$((NOW - 3600))"
-  tick
+  tick_range "$((NOW - 3600))" "$NOW"
   expect_alerts 0 0 "a prompt observed blocked for exactly 60 minutes"
   tick "$((NOW + 60))"
   expect_code 0 "$RC" "prompt tick: $OUT"
@@ -240,14 +246,14 @@ test_card_only_alerts_card_only() {
   assert_grep 'Helm waiting on a human prompt.' "$ALERTS" "generic prompt alert"
   assert_no_grep PrivateCase "$ALERTS" "prompt title in alert arguments"
   assert_no_grep PrivateCase <(printf '%s\n' "$OUT") "prompt title in check output"
-  tick "$((NOW + 600))"
+  tick "$((NOW + 360))"
   expect_alerts 0 1 "the same prompt on a later tick"
   helm working
   tick "$((NOW + 700))"
   expect_alerts 0 1 "a helm that went back to work"
   helm blocked
   tick "$((NOW + 800))"
-  tick "$((NOW + 4000))"
+  tick_range "$((NOW + 1100))" "$((NOW + 4400))"
   expect_alerts 0 1 "a newer prompt that is not yet 60 minutes old"
   tick "$((NOW + 4500))"
   expect_alerts 0 2 "a second prompt past 60 minutes"
@@ -255,28 +261,31 @@ test_card_only_alerts_card_only() {
   pass "recorded terminal supplies card or permission waits without a transcript"
 }
 
-test_failed_poll_resets_wait_and_dedupe() {
-  local already_alerted
-  for already_alerted in 0 1; do
-    make_world "prompt-read-failure-$already_alerted"
+test_poll_outage_resets_wait_and_dedupe() {
+  local outage already_alerted
+  for outage in failed missed; do
+    make_world "prompt-read-$outage"
     helm blocked
-    tick "$NOW"
-    if [ "$already_alerted" -eq 1 ]; then
-      tick "$((NOW + 3660))"
-      expect_alerts 0 1 "the first prompt already alerted"
+    if [ "$outage" = failed ]; then
+      tick_range "$NOW" "$((NOW + 3900))"
+      already_alerted=1
+      helm unknown
+      tick "$((NOW + 4200))"
+      expect_code 1 "$RC" "the read between two prompts failed"
+    else
+      tick_range "$NOW" "$((NOW + 3600))"
+      already_alerted=0
     fi
-    helm unknown
-    tick "$((NOW + 3900))"
-    expect_code 1 "$RC" "the read between two prompts failed"
+    expect_alerts 0 "$already_alerted" "alerts before the second prompt"
     helm blocked
-    tick "$((NOW + 4200))"
+    tick "$((NOW + 4500))"
     expect_alerts 0 "$already_alerted" "the second prompt must start its own clock"
-    tick "$((NOW + 7800))"
+    tick_range "$((NOW + 4800))" "$((NOW + 8100))"
     expect_alerts 0 "$already_alerted" "the second prompt reached exactly 60 minutes"
-    tick "$((NOW + 8100))"
+    tick "$((NOW + 8400))"
     expect_alerts 0 "$((already_alerted + 1))" "the old episode cannot suppress the second prompt"
   done
-  pass "a failed read separates two prompts on the same helm"
+  pass "a failed or missed tick separates two prompts on the same helm"
 }
 
 test_prompt_requires_verified_owner_and_endpoint() {
@@ -327,10 +336,10 @@ test_direct_launch_and_stale_receipt_use_lock_holder() {
   printf 'phase=launched\nhome=%s\nsession=lab\nworkspace=w1\npane=w1:p2\nterminal=term-old\nherdr_bin=%s\n' \
     "$FMHOME" "$DIR/stale-herdr" > "$FMHOME/state/.primary-start"
   helm blocked
-  tick "$((NOW - 4200))"
+  tick "$((NOW - 3900))"
   expect_code 0 "$RC" "probe with a receipt for the wrong pane: $OUT"
   python3 -c 'import os, sys; os.unlink(sys.argv[1])' "$FMHOME/state/.primary-start"
-  tick
+  tick_range "$((NOW - 3600))" "$NOW"
   expect_code 0 "$RC" "probe with no receipt: $OUT"
   expect_alerts 0 1 "the two checks observe the same lock holder's wait"
   pass "stale and missing launch receipts follow the live lock holder"
@@ -360,7 +369,7 @@ test_live_receipt_is_fallback() {
   tick
   expect_code 0 "$RC" "the restored lock owner can be observed again"
   expect_alerts 0 0 "a failed read resets the fallback prompt clock too"
-  tick "$((NOW + 3660))"
+  tick_range "$((NOW + 300))" "$((NOW + 3900))"
   expect_alerts 0 1 "live receipt can establish the endpoint without inventory"
   pass "the recorded pane is used only when live mapping is unavailable"
 }
@@ -377,13 +386,12 @@ test_check_never_arms_restarts_or_acks() {
   printf 'pending:downtime\n' > "$FMHOME/state/.watcher-down"
   printf 'started_at=1\tended_at=2\n' > "$FMHOME/state/.watch-cycle-exits.log"
   before=$(fingerprint "$DIR/home"; fingerprint "$DIR/claude")
-  tick "$((NOW - 4200))"
-  tick
+  tick_range "$((NOW - 3900))" "$NOW"
   tick "$((NOW + 300))"
   expect_alerts 1 1 "the read-only case must really have alerted"
   ledger=$(printf '%s\n' "$DIR/memory/firstmate-watcher-liveness"/watcher-samples-*.tsv)
   assert_grep "$NOW"$'\tn\t1200' "$ledger" "a down tick records the independent beacon age"
-  assert_equals 3 "$(grep -c $'\t' "$ledger")" "all three ticks are recorded"
+  assert_equals 15 "$(grep -c $'\t' "$ledger")" "every scheduled tick is recorded"
   assert_equals "$before" "$(fingerprint "$DIR/home"; fingerprint "$DIR/claude")" \
     "the check changed the home or the transcript"
   # tick already fails if anything but the alert ran; stop_watcher fails if
@@ -463,8 +471,7 @@ test_alert_is_a_spur_packet_and_retries_until_delivered() {
   tick
   assert_absent "$packet" "a delivered alert was sent again"
   helm blocked
-  tick "$((NOW - 4200))"
-  tick
+  tick_range "$((NOW + 300))" "$((NOW + 4200))"
   card_packet=$(printf '%s\n' "$inbox"/pkt-urgent-main-helm-waiting-on-human-*.md)
   assert_grep 'role_target: spur' "$card_packet" "the card alert is not for Spur"
   assert_grep 'why: Helm waiting on a human prompt.' "$card_packet" "card age in Spur"
@@ -620,7 +627,7 @@ test_watcher_down_alerts_once_per_outage
 test_beating_lock_holder_is_required
 test_card_and_watcher_down_alert_both
 test_card_only_alerts_card_only
-test_failed_poll_resets_wait_and_dedupe
+test_poll_outage_resets_wait_and_dedupe
 test_prompt_requires_verified_owner_and_endpoint
 test_unreadable_helm_status_is_loud
 test_direct_launch_and_stale_receipt_use_lock_holder

@@ -18,7 +18,7 @@
 #                 five minutes the alert lands 14 to 19 minutes after the last
 #                 beat.
 #   human prompt  the live Herdr helm has been sampled blocked for more than
-#                 60 minutes without an observed unblocked tick.
+#                 60 minutes without a missed, failed or unblocked tick.
 #
 # One outage alerts once. The last alerted episode is remembered in
 # ${XDG_STATE_HOME:-~/.local/state}/firstmate-watcher-liveness: the beacon time
@@ -36,6 +36,8 @@ set -u
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BEACON_MAX=840
 PROMPT_MAX=3600
+PROMPT_TICK_MAX=420
+PROMPT_PROBE_TIMEOUT=30
 
 usage() {
   awk '
@@ -89,6 +91,8 @@ unset FM_ROOT FM_ROOT_OVERRIDE FM_STATE_OVERRIDE FM_CONFIG_OVERRIDE STATE
 export FM_HOME="$home"
 # shellcheck source=bin/fm-wake-lib.sh
 FM_WAKE_NO_MKDIR=1 . "$SCRIPT_DIR/fm-wake-lib.sh"
+# shellcheck source=bin/fm-timeout-lib.sh
+. "$SCRIPT_DIR/fm-timeout-lib.sh"
 
 rc=0
 
@@ -148,22 +152,30 @@ check_watcher() {
     'Check the helm terminal'
 }
 
+reset_prompt() {
+  rm -f -- "$memo/helm-wait" "$memo/helm-waiting-on-human"
+}
+
 check_prompt() {
   local identity previous opened
-  if ! identity=$("$SCRIPT_DIR/fm-watcher-liveness-probe.sh" "$home" 2>/dev/null); then
-    rm -f -- "$memo/helm-wait" "$memo/helm-waiting-on-human"
+  if ! identity=$(fm_run_timed "$PROMPT_PROBE_TIMEOUT" "$SCRIPT_DIR/fm-watcher-liveness-probe.sh" "$home" 2>/dev/null); then
+    reset_prompt
     printf 'helm-waiting-on-human: could not read the helm prompt state\n' >&2
     rc=1
     return 0
   fi
   if [ -z "$identity" ]; then
-    rm -f -- "$memo/helm-wait" "$memo/helm-waiting-on-human"
+    reset_prompt
     printf 'helm-waiting-on-human: no human prompt\n'
     return 0
   fi
   previous='' opened=''
   if [ -f "$memo/helm-wait" ]; then
-    read -r previous opened < "$memo/helm-wait"
+    if python3 "$SCRIPT_DIR/fm_watcher_samples.py" --recent "$home" "$now" "$PROMPT_TICK_MAX"; then
+      read -r previous opened < "$memo/helm-wait"
+    else
+      reset_prompt
+    fi
   fi
   case "$opened" in ''|*[!0-9]*|?????????????*) previous='' ;; esac
   if [ "$identity" != "$previous" ]; then
@@ -185,6 +197,6 @@ check_prompt() {
     'Check the helm terminal'
 }
 
-check_watcher
 check_prompt
+check_watcher
 exit "$rc"

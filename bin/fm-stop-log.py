@@ -3,7 +3,7 @@
 
 Usage:
   fm-stop-log.py --home <dir> --out-dir <dir>
-                 [--date YYYY-MM-DD | --catch-up-from YYYY-MM-DD] [--since <ISO time>]
+                 [--date YYYY-MM-DD | --catch-up-from YYYY-MM-DD]
   fm-stop-log.py --home <dir> --out-dir <dir> --date YYYY-MM-DD
                  --backfill-compact SESSION_UUID ISO_TIMESTAMP
 
@@ -15,15 +15,14 @@ are only read.
 Sources: the helm's Claude records (bin/fm_helm_transcript.py) and the liveness
 job's watcher samples. Before sampling began, gap estimates use the
 home's watcher cycle log and live lock. For each of the three QA receipt
-events, use --backfill-compact with the exact session ID and timestamp and
+events, use --backfill-compact with the exact session ID and receipt timestamp and
 the event's Pacific date. Backfilled rows are preserved across report reruns.
 
 The entry lives between marker comments. Running the same day again replaces
 that entry, and anything else already in the file is kept as it is.
 
 "New compacts since the last entry" counts from where the newest earlier entry
-in <out-dir> stopped. --since sets that point for the first day only. With no
-earlier entry or explicit cutoff, counting starts at the day's midnight.
+in <out-dir> stopped. With no earlier entry, counting starts at the day's midnight.
 
 FM_STOP_LOG_NOW sets the current time in epoch seconds, for tests.
 """
@@ -54,7 +53,7 @@ BEGIN = "<!-- fm-stop-log:begin -->"
 END = "<!-- fm-stop-log:end -->"
 BACKFILL_BEGIN = "<!-- fm-stop-log:backfill -->"
 BACKFILL_END = "<!-- fm-stop-log:backfill-end -->"
-BACKFILL_SLOTS = {"2026-12-04": "21:03", "2026-12-05": "14:17", "2026-12-06": "20:13"}
+BACKFILL_SLOTS = {"2026-12-04": "21:03:38", "2026-12-05": "14:17:11", "2026-12-06": "20:13:27"}
 BACKFILL_ROW = re.compile(r"^\| `([0-9a-fA-F-]+)` \| ([^|]+?) \| ", re.M)
 THROUGH = re.compile(r"<!-- fm-stop-log:through=(\d+) -->")
 LOG_NAME = re.compile(r"firstmate-stop-log-(\d{8})\.md")
@@ -326,9 +325,7 @@ def report_window(args, day, now):
     start = midnight(day)
     end = min(midnight(day + datetime.timedelta(days=1)), now)
     previous = last_entry(args.out_dir, day)
-    if args.since is not None and (args.catch_up_from is None or day == args.catch_up_from):
-        since, label = args.since, "counted from %s" % pacific(args.since)
-    elif previous is not None:
+    if previous is not None:
         since, label = previous, "last entry ran to %s" % pacific(previous)
     else:
         since, label = start, "no earlier entry, counted from midnight"
@@ -458,8 +455,8 @@ def compact_already_reported(text, sid, stamp):
 
 def backfill_compact(args, parser, today):
     sid, timestamp = args.backfill_compact
-    if args.date is None or args.date >= today or args.since is not None:
-        parser.error("--backfill-compact requires an explicit past --date and no --since")
+    if args.date is None or args.date >= today:
+        parser.error("--backfill-compact requires an explicit past --date")
     if not helm.SESSION_ID.fullmatch(sid):
         parser.error("--backfill-compact requires a session UUID")
     try:
@@ -467,19 +464,19 @@ def backfill_compact(args, parser, today):
         local = datetime.datetime.fromtimestamp(when, PACIFIC)
     except (ValueError, OverflowError):
         parser.error("--backfill-compact requires an ISO timestamp")
-    if local.date() != args.date or BACKFILL_SLOTS.get(args.date.isoformat()) != local.strftime("%H:%M"):
-        parser.error("--backfill-compact must match one of the three QA receipt dates and minutes")
+    if local.date() != args.date or BACKFILL_SLOTS.get(args.date.isoformat()) != local.time().isoformat():
+        parser.error("--backfill-compact must match one of the three QA receipt timestamps")
     sid = sid.lower()
     stamp = pacific(when)
     for name in os.listdir(args.out_dir):
         if LOG_NAME.fullmatch(name) and compact_already_reported(
                 read_text(os.path.join(args.out_dir, name)), sid, stamp):
             return 0
-    compacts = {(tokens(pre), tokens(post)) for path in helm.home_transcripts(args.home, {sid})
-                for at, pre, post in helm.scan(path).compacts if at == when}
+    compacts = {(at, tokens(pre), tokens(post)) for path in helm.home_transcripts(args.home, {sid})
+                for at, pre, post in helm.scan(path).compacts if when <= at < when + 1}
     if len(compacts) != 1:
         parser.error("the selected transcript does not contain a unique compact at that timestamp")
-    pre, post = compacts.pop()
+    _, pre, post = compacts.pop()
     columns = ["Helm session id", "Time PT", "Tokens before", "Tokens after"]
     path = log_path(args.out_dir, args.date)
     existing = read_text(path).rstrip("\n") or "# FirstMate stop log, %s" % args.date.isoformat()
@@ -517,7 +514,6 @@ def main(argv):
     dates = parser.add_mutually_exclusive_group()
     dates.add_argument("--date", type=datetime.date.fromisoformat)
     dates.add_argument("--catch-up-from", type=datetime.date.fromisoformat)
-    parser.add_argument("--since", type=iso_time)
     parser.add_argument("--backfill-compact", nargs=2, metavar=("SESSION_UUID", "ISO_TIMESTAMP"))
     args = parser.parse_args(argv)
     now = int(os.environ.get("FM_STOP_LOG_NOW") or time.time())

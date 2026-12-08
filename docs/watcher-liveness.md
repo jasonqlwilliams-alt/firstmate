@@ -11,7 +11,7 @@ Every five minutes [`bin/fm-watcher-liveness.sh`](../bin/fm-watcher-liveness.sh)
 | Alert | Sent when |
 | --- | --- |
 | Watcher down | No healthy main watcher, and its last beat is more than 14 minutes old |
-| Helm waiting on a human prompt | The verified helm's terminal is sampled as blocked more than 60 minutes after the first blocked tick, with no observed unblocked tick in between |
+| Helm waiting on a human prompt | The verified helm's terminal is sampled as blocked more than 60 minutes after the first consecutive blocked tick |
 
 The watcher alert therefore lands 14 to 19 minutes after the last beat.
 It also fires during a single helm turn that runs that long, because no watcher runs then either.
@@ -22,7 +22,8 @@ The check never arms, restarts, acknowledges, or answers anything, and writes no
 The check stores the last alerted episode in its own state directory so each watcher outage or sampled prompt wait alerts once.
 Prompt alerts use the `helm-waiting-on-human` packet kind and cover both cards and permission prompts.
 A new watcher beat starts a new watcher episode.
-An unblocked tick, a failed read, or a change of helm endpoint resets the clock for the next blocked tick.
+An unblocked tick, a failed read, a gap of more than seven minutes between ticks, or a change of helm endpoint resets the clock for the next blocked tick.
+The scheduled terminal probe times out after 30 seconds.
 Answering one prompt and opening another between ticks can look like one continuous wait.
 The script's header says where the last alert is remembered.
 
@@ -44,7 +45,7 @@ The daily entry reports when the prompt check is unavailable or a prompt is open
 The report verifies ownership against the current session lock and retains that evidence for later reports.
 Historical sessions without that evidence are omitted.
 A helm replaced before its first daily report can be missed.
-The one-time backfill selects each of the three QA receipt events by its exact session ID and timestamp.
+The one-time backfill selects each of the three QA receipt events by its exact session ID and receipt timestamp to the second.
 It skips compacts already reported and adds missing rows to a separate table that later daily runs preserve.
 
 The liveness job keeps a bounded ledger of five-minute watcher health samples and beacon ages in its own state directory.

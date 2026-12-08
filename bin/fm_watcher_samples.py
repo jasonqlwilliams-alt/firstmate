@@ -80,6 +80,11 @@ def samples(home, through):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--recent"]:
+        home, now, age = sys.argv[2:]
+        _, history = samples(home, int(now))
+        sys.exit(0 if history and int(now) - history[-1][0] <= int(age) else 1)
+
     try:
         home, now, healthy, age = sys.argv[1:]
         if healthy not in ("y", "n"):
