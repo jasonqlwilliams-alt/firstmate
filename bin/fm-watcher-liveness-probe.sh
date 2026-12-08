@@ -26,7 +26,8 @@ lock_endpoint() {
     panes=$(jq -r '.result.panes[]? | select(.pane_id and .terminal_id) |
       [.pane_id, .terminal_id] | @tsv' <<< "$inventory") || continue
     while IFS=$'\t' read -r pane terminal; do
-      [ -n "$pane" ] && fm_backend_herdr_terminal_id_valid "$terminal" || continue
+      [ -n "$pane" ] || continue
+      fm_backend_herdr_terminal_id_valid "$terminal" || continue
       fm_primary_herdr_pid_in_pane "$session" "$pane" "$FM_SESSION_LOCK_PID" || continue
       [ -z "$found" ] || return 1
       found=$(printf '%s\t%s\t%s' "$session" "$pane" "$terminal")
