@@ -14,7 +14,7 @@
 #            configuration directory selected at install (CLAUDE_CONFIG_DIR or
 #            ~/.claude by default). The units run the code in the checked
 #            home's bin/, so that home must already have this feature.
-# uninstall  disables both timers and removes every unit file install wrote.
+# uninstall  disables both timers, stops their services, and removes the units.
 # status     prints which units are installed and enabled. A user without
 #            lingering only gets ticks while a login session exists.
 set -eu
@@ -98,8 +98,13 @@ install_units() {
 uninstall_units() {
   local name failed=0
   for name in "$CHECK" "$LOG"; do
-    [ -e "$UNIT_DIR/$name.timer" ] || continue
-    systemctl --user disable --now "$name.timer" || { failed=1; continue; }
+    [ -e "$UNIT_DIR/$name.timer" ] || [ -e "$UNIT_DIR/$name.service" ] || continue
+    if [ -e "$UNIT_DIR/$name.timer" ]; then
+      systemctl --user disable --now "$name.timer" || { failed=1; continue; }
+    fi
+    if [ -e "$UNIT_DIR/$name.service" ]; then
+      systemctl --user stop "$name.service" || { failed=1; continue; }
+    fi
     rm -f -- "${UNIT_DIR:?}/${name:?}.timer" "${UNIT_DIR:?}/${name:?}.service"
     printf 'removed: %s\n' "$UNIT_DIR/$name.timer"
   done

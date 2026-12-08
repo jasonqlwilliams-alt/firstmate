@@ -4,7 +4,8 @@
 Usage:
   fm-stop-log.py --home <dir> --out-dir <dir>
                  [--date YYYY-MM-DD | --catch-up-from YYYY-MM-DD] [--since <ISO time>]
-                 [--backfill-session UUID ...]
+  fm-stop-log.py --home <dir> --out-dir <dir> --date YYYY-MM-DD
+                 --backfill-compact SESSION_UUID ISO_TIMESTAMP
 
 Writes <out-dir>/firstmate-stop-log-YYYYMMDD.md for one Pacific day (default:
 yesterday) and prints its path. --catch-up-from fills missing or partial
@@ -13,9 +14,9 @@ are only read.
 
 Sources: the helm's Claude records (bin/fm_helm_transcript.py) and the liveness
 job's watcher samples. Before sampling began, gap estimates use the
-home's watcher cycle log and live lock. An explicit past date or catch-up start
-can include historical --backfill-session IDs verified by the QA receipt.
-Backfilled compact rows are kept in a separate table across report reruns.
+home's watcher cycle log and live lock. For each of the three QA receipt
+events, use --backfill-compact with the exact session ID and timestamp and
+the event's Pacific date. Backfilled rows are preserved across report reruns.
 
 The entry lives between marker comments. Running the same day again replaces
 that entry, and anything else already in the file is kept as it is.
@@ -32,6 +33,7 @@ import sys
 sys.dont_write_bytecode = True
 
 import argparse
+import bisect
 import datetime
 import hashlib
 import os
@@ -52,13 +54,17 @@ BEGIN = "<!-- fm-stop-log:begin -->"
 END = "<!-- fm-stop-log:end -->"
 BACKFILL_BEGIN = "<!-- fm-stop-log:backfill -->"
 BACKFILL_END = "<!-- fm-stop-log:backfill-end -->"
+BACKFILL_SLOTS = {"2026-12-04": "21:03", "2026-12-05": "14:17", "2026-12-06": "20:13"}
+BACKFILL_ROW = re.compile(r"^\| `([0-9a-fA-F-]+)` \| ([^|]+?) \| ", re.M)
 THROUGH = re.compile(r"<!-- fm-stop-log:through=(\d+) -->")
 LOG_NAME = re.compile(r"firstmate-stop-log-(\d{8})\.md")
 CARD_HEADING = "### Open human cards"
+COMPACT_HEADING = "### New compacts"
 GAP_HEADING = "### Main watcher gaps over %d s" % GAP_SECONDS
 NO_TRANSCRIPT = ("No helm session transcript covers this day, so the session, compact, "
                  "Stop and card fields cannot be derived.")
 UNVERIFIED_RECOVERY = "recovery unverified as of "
+FIRST_HEALTHY = "first healthy sample"
 PENDING_PROMPT = "A prompt is open now (card timing is unavailable)."
 
 
@@ -137,6 +143,7 @@ def longest_without_stop(session, start, end, now, current):
 
 def watcher_cycles(home):
     cycles = []
+    restarts = set()
     for line in read_text(os.path.join(home, "state", ".watch-cycle-exits.log")).splitlines():
         fields = dict(part.split("=", 1) for part in line.split("\t") if "=" in part)
         try:
@@ -148,6 +155,8 @@ def watcher_cycles(home):
                     and 0 < start <= end and origin in ("started", "attached")
                     and reason not in ("confirmation-timeout", "handling-handoff-failed")
                     and (origin == "started" or reason != "arm-interrupted")):
+                if origin == "started":
+                    restarts.add(start)
                 after = fields.get("lock_after")
                 age = fields.get("beacon_age", "")
                 attributable = (after == fields["lock_before"]
@@ -161,7 +170,7 @@ def watcher_cycles(home):
                 cycles.append((start, start, False))
         except (KeyError, ValueError):
             continue
-    return sorted(cycles)
+    return sorted(cycles), restarts
 
 
 def live_cycle_start(home):
@@ -196,54 +205,75 @@ def watcher_gaps(cycles, live, now):
     return gaps
 
 
-def sample_gaps(observations, now, initial_gap):
+def confirmed_restart(restarts, after, through):
+    index = bisect.bisect_right(restarts, after)
+    if index < len(restarts) and restarts[index] <= through:
+        return restarts[index]
+    return None
+
+
+def sample_gaps(observations, now, initial_gap, restarts):
     gaps = []
     first = observations[0][0]
     previous = first
     gap_start, _, known = initial_gap or (None, None, False)
     for when, healthy, age in observations:
-        unsampled = gap_start is None and when - previous > GAP_SECONDS + SAMPLE_TOLERANCE
+        restart = confirmed_restart(restarts, previous, when) if gap_start is not None else None
+        if restart is not None:
+            gaps.append((gap_start, restart, known, None))
+            gap_start = None
+        unsampled = (gap_start is None and restart is None
+                     and when - previous > GAP_SECONDS + SAMPLE_TOLERANCE)
         if unsampled:
-            gaps.append((previous, when, False))
+            gaps.append((previous, when, False, "next sample"))
         if healthy and (age is None or age <= GAP_SECONDS):
-            if gap_start is not None and when - gap_start > GAP_SECONDS:
-                gaps.append((gap_start, when, known))
+            if gap_start is not None:
+                gaps.append((gap_start, when, known, FIRST_HEALTHY))
             gap_start = None
         elif gap_start is None:
-            floor = when if unsampled else max(first, previous)
+            floor = when if unsampled else max(first, previous, restart or first)
             gap_start = floor if age is None else max(floor, when - age)
             known = not unsampled and age is not None and gap_start == when - age
         previous = when
-    if gap_start is not None and now - gap_start > GAP_SECONDS:
-        gaps.append((gap_start, None, known))
+    if gap_start is not None:
+        restart = confirmed_restart(restarts, previous, now)
+        if restart is not None or now - gap_start > GAP_SECONDS:
+            gaps.append((gap_start, restart, known, None))
     elif gap_start is None and now - previous > GAP_SECONDS + SAMPLE_TOLERANCE:
-        gaps.append((previous, None, False))
+        gaps.append((previous, None, False, None))
     return gaps
 
 
-def watcher_history(home, cycles, now):
+def watcher_history(home, cycles, restarts, now):
     boundary, observations = samples(home, now)
     live = live_cycle_start(home)
     if boundary is None or boundary > now:
-        return watcher_gaps(cycles, live, now), None, None
+        return [(*gap, None) for gap in watcher_gaps(cycles, live, now)], None, None
     older_cycles = [(begin, min(end, boundary), known) for begin, end, known in cycles
                     if begin < boundary]
     older_live = live if live is not None and live < boundary else None
     gaps = watcher_gaps(older_cycles, older_live, boundary)
     pending = gaps.pop() if gaps and gaps[-1][1] is None else None
     if not observations:
-        return gaps, boundary, None
+        return [(*gap, None) for gap in gaps], boundary, None
     if observations[0][0] != boundary:
         pending = None
-    return gaps + sample_gaps(observations, now, pending), boundary, observations[0][0]
+    restarts = sorted(restarts | ({live} if live is not None else set()))
+    gaps = [(*gap, None) for gap in gaps] + sample_gaps(observations, now, pending, restarts)
+    return gaps, boundary, observations[0][0]
 
 
-def gap_row(begin, finish, known, now):
+def gap_row(begin, finish, known, bound, now):
     start = pacific(begin)
     elapsed = duration((now if finish is None else finish) - begin)
+    if finish is None:
+        end = UNVERIFIED_RECOVERY + pacific(now)
+    elif bound:
+        end = "by %s (%s)" % (pacific(finish), bound)
+    else:
+        end = pacific(finish)
     return [start if known else "after %s (start unverified)" % start,
-            pacific(finish) if finish is not None else UNVERIFIED_RECOVERY + pacific(now),
-            elapsed if known else "up to " + elapsed]
+            end, elapsed if known and not bound else "up to " + elapsed]
 
 
 def answered(card, current):
@@ -273,9 +303,10 @@ def card_section(session, start, end, current, blocked=False):
             if rows else PENDING_PROMPT if pending else "None."]
 
 
-def session_section(session, since, since_label, start, end, now, current, blocked=False):
+def session_section(session, since, since_label, start, end, now, current, archived, blocked=False):
     total = sum(1 for compact in session.compacts if compact[0] < end)
-    new = [compact for compact in session.compacts if since <= compact[0] < end]
+    new = [compact for compact in session.compacts if since <= compact[0] < end
+           and (session.id, pacific(compact[0])) not in archived]
     parts = [table(["Field", "Value"], [
         ["Helm session id", "`%s`" % session.id],
         ["Total compact count", total],
@@ -283,7 +314,7 @@ def session_section(session, since, since_label, start, end, now, current, block
         ["Longest stretch with no Stop",
          longest_without_stop(session, start, end, now, current)],
     ])]
-    parts.append("### New compacts")
+    parts.append(COMPACT_HEADING)
     parts.append(table(["Time PT", "Tokens before", "Tokens after"], [
         [pacific(when), tokens(before), tokens(after)] for when, before, after in new
     ]) if new else "None.")
@@ -305,7 +336,7 @@ def report_window(args, day, now):
 
 
 def entry(window, day, now, live, observed, owner_prefix, owners, prior_owners, cycles, gaps,
-          boundary, first_sample, prompt):
+          boundary, first_sample, prompt, archived):
     start, end, since, label = window
     parts = [BEGIN, "<!-- fm-stop-log:through=%d -->" % end,
              "## Daily entry, %s" % day.isoformat(),
@@ -322,13 +353,14 @@ def entry(window, day, now, live, observed, owner_prefix, owners, prior_owners, 
         if session.id in owners:
             parts.append("%s%s -->" % (owner_prefix, session.id))
         parts += session_section(session, since, label, start, end, now,
-                                 live == session.id, bool(prompt))
+                                 live == session.id, archived, bool(prompt))
     if prompt and all(session.id != live for session in sessions):
         parts.extend([CARD_HEADING, PENDING_PROMPT])
     if prompt is None:
         parts.append("Prompt check unavailable.")
-    rows = [gap_row(begin, finish, known, now) for begin, finish, known in gaps
-            if begin < end and (finish is None or finish > start)]
+    rows = [gap_row(begin, finish, known, bound, now) for begin, finish, known, bound in gaps
+            if begin < end and (finish is None or finish > start)
+            and (now if finish is None else finish) - begin > GAP_SECONDS]
     parts.append(GAP_HEADING)
     parts.append(table(["Start PT", "End PT", "Duration"], rows) if rows
                  else "None found in the watcher cycle log." if boundary is None
@@ -355,7 +387,7 @@ def generated(text):
     return block if begin and end else ""
 
 
-def update_cards(block, sessions, window, now, live, owner_prefix):
+def update_cards(block, sessions, window, now, live, owner_prefix, archived):
     start, end, since, label = window
     for session in sessions:
         owner = "%s%s -->" % (owner_prefix, session.id)
@@ -364,7 +396,8 @@ def update_cards(block, sessions, window, now, live, owner_prefix):
         if not marker:
             block = block.replace(owner + "\n\n", "", 1).replace(NO_TRANSCRIPT + "\n\n", "", 1)
             block = block.replace(CARD_HEADING + "\n\n" + PENDING_PROMPT + "\n\n", "", 1)
-            parts = [owner, *session_section(session, since, label, start, end, now, live == session.id)]
+            parts = [owner, *session_section(session, since, label, start, end, now,
+                                             live == session.id, archived)]
             block = block.replace("\n\n" + GAP_HEADING, "\n\n" + "\n\n".join(parts)
                                   + "\n\n" + GAP_HEADING, 1)
             continue
@@ -379,11 +412,17 @@ def update_cards(block, sessions, window, now, live, owner_prefix):
 
 
 def update_gaps(block, recoveries, start, end):
-    for row, begin, finish in recoveries:
+    for row, begin, finish, bound in recoveries:
         if begin >= end or finish <= start:
             continue
-        match = r"^\| " + re.escape(row[0] + " | " + UNVERIFIED_RECOVERY) + r"[^\n]+$"
-        block = re.sub(match, "| %s |" % " | ".join(row), block, count=1, flags=re.M)
+        status = re.escape(UNVERIFIED_RECOVERY) + r"[^\n]+"
+        if not bound:
+            status += r"|by [^\n|]+ \(" + FIRST_HEALTHY + r"\) \| [^\n]+"
+        match = r"^\| " + re.escape(row[0] + " | ") + "(?:" + status + ")"
+        if finish - begin > GAP_SECONDS:
+            block = re.sub(match + "$", "| %s |" % " | ".join(row), block, count=1, flags=re.M)
+        else:
+            block = re.sub(match + r"\n", "", block, count=1, flags=re.M)
     return block
 
 
@@ -400,25 +439,57 @@ def merge(existing, day, block):
     )
 
 
-def append_backfill(existing, sessions, window):
-    _, end, since, _ = window
-    compacts = sorted((when, session.id, tokens(before), tokens(after))
-                      for session in sessions for when, before, after in session.compacts
-                      if since <= when < end)
-    if not compacts:
-        return existing
-    before, begin, tail = existing.partition(BACKFILL_BEGIN)
-    previous, stop, after = tail.partition(BACKFILL_END)
-    lines = previous.strip().splitlines() if begin and stop else table(
-        ["Helm session id", "Time PT", "Tokens before", "Tokens after"], []).splitlines()
-    for when, sid, pre, post in compacts:
-        row = "| `%s` | %s | %s | %s |" % (sid, pacific(when), pre, post)
-        if row not in lines:
-            lines.append(row)
-    section = BACKFILL_BEGIN + "\n\n" + "\n".join(lines) + "\n\n" + BACKFILL_END
-    if begin and stop:
-        return before + section + after
-    return existing.rstrip("\n") + "\n\n### Backfilled compacts\n\n" + section + "\n"
+def archived_compacts(text):
+    _, begin, tail = text.partition(BACKFILL_BEGIN)
+    section, end, _ = tail.partition(BACKFILL_END)
+    return BACKFILL_ROW.findall(section) if begin and end else []
+
+
+def compact_already_reported(text, sid, stamp):
+    if (sid, stamp) in archived_compacts(text):
+        return True
+    for section in generated(text).split("\n| Helm session id | "):
+        if section.startswith("`%s` |\n" % sid):
+            rows = section.partition("\n\n" + COMPACT_HEADING + "\n\n")[2].split("\n\n", 1)[0]
+            if any(row.startswith("| %s | " % stamp) for row in rows.splitlines()):
+                return True
+    return False
+
+
+def backfill_compact(args, parser, today):
+    sid, timestamp = args.backfill_compact
+    if args.date is None or args.date >= today or args.since is not None:
+        parser.error("--backfill-compact requires an explicit past --date and no --since")
+    if not helm.SESSION_ID.fullmatch(sid):
+        parser.error("--backfill-compact requires a session UUID")
+    try:
+        when = iso_time(timestamp)
+        local = datetime.datetime.fromtimestamp(when, PACIFIC)
+    except (ValueError, OverflowError):
+        parser.error("--backfill-compact requires an ISO timestamp")
+    if local.date() != args.date or BACKFILL_SLOTS.get(args.date.isoformat()) != local.strftime("%H:%M"):
+        parser.error("--backfill-compact must match one of the three QA receipt dates and minutes")
+    sid = sid.lower()
+    stamp = pacific(when)
+    for name in os.listdir(args.out_dir):
+        if LOG_NAME.fullmatch(name) and compact_already_reported(
+                read_text(os.path.join(args.out_dir, name)), sid, stamp):
+            return 0
+    compacts = {(tokens(pre), tokens(post)) for path in helm.home_transcripts(args.home, {sid})
+                for at, pre, post in helm.scan(path).compacts if at == when}
+    if len(compacts) != 1:
+        parser.error("the selected transcript does not contain a unique compact at that timestamp")
+    pre, post = compacts.pop()
+    columns = ["Helm session id", "Time PT", "Tokens before", "Tokens after"]
+    path = log_path(args.out_dir, args.date)
+    existing = read_text(path).rstrip("\n") or "# FirstMate stop log, %s" % args.date.isoformat()
+    if archived_compacts(existing):
+        parser.error("a different compact was already backfilled for that date")
+    section = ["### Backfilled compacts", BACKFILL_BEGIN,
+               table(columns, [["`%s`" % sid, stamp, pre, post]]), BACKFILL_END]
+    write(path, existing + "\n\n" + "\n\n".join(section) + "\n")
+    print(path)
+    return 0
 
 
 def write(path, text):
@@ -447,18 +518,12 @@ def main(argv):
     dates.add_argument("--date", type=datetime.date.fromisoformat)
     dates.add_argument("--catch-up-from", type=datetime.date.fromisoformat)
     parser.add_argument("--since", type=iso_time)
-    parser.add_argument("--backfill-session", action="append", default=[], metavar="UUID")
+    parser.add_argument("--backfill-compact", nargs=2, metavar=("SESSION_UUID", "ISO_TIMESTAMP"))
     args = parser.parse_args(argv)
     now = int(os.environ.get("FM_STOP_LOG_NOW") or time.time())
     today = datetime.datetime.fromtimestamp(now, PACIFIC).date()
     if args.date is not None and args.date > today:
         parser.error("--date is in the future")
-    if args.backfill_session:
-        backfill_day = args.date or args.catch_up_from
-        if backfill_day is None or backfill_day >= today:
-            parser.error("--backfill-session requires an explicit past date")
-        if any(not helm.SESSION_ID.fullmatch(sid) for sid in args.backfill_session):
-            parser.error("--backfill-session requires a session UUID")
     args.out_dir = os.path.abspath(args.out_dir)
     args.home = os.path.realpath(args.home)
     if not os.path.isdir(os.path.join(args.home, "state")):
@@ -468,11 +533,14 @@ def main(argv):
     state = os.path.realpath(os.path.join(args.home, "state"))
     if os.path.commonpath([state, os.path.realpath(args.out_dir)]) == state:
         parser.error("--out-dir must be outside the home's state")
+    if args.backfill_compact:
+        return backfill_compact(args, parser, today)
     live = helm.live_session_id(args.home)
     owner_prefix = "<!-- fm-stop-log:helm=%s " % hashlib.sha256(os.fsencode(args.home)).hexdigest()
     owner_line = re.compile(r"^" + re.escape(owner_prefix) + r"(\S+) -->$", re.M)
     owned = {live} if live else set()
     reports = {}
+    archived = set()
     for name in os.listdir(args.out_dir):
         match = LOG_NAME.fullmatch(name)
         if not match:
@@ -481,19 +549,18 @@ def main(argv):
             report_day = datetime.datetime.strptime(match[1], "%Y%m%d").date()
         except ValueError:
             continue
-        block = generated(read_text(os.path.join(args.out_dir, name)))
+        text = read_text(os.path.join(args.out_dir, name))
+        archived.update(archived_compacts(text))
+        block = generated(text)
         reports[report_day] = block
         owned.update(sid for sid in owner_line.findall(block) if helm.SESSION_ID.fullmatch(sid))
-    backfill = {sid.lower() for sid in args.backfill_session}
-    allowed = owned | backfill
-    scanned = [helm.scan(path) for path in helm.home_transcripts(args.home, allowed)]
-    sessions = sorted((session for session in scanned if session.id in owned and session.first is not None),
+    scanned = [helm.scan(path) for path in helm.home_transcripts(args.home, owned)]
+    sessions = sorted((session for session in scanned if session.first is not None),
                       key=lambda session: session.first)
-    backfill_sessions = [session for session in scanned if session.id in backfill]
-    cycles = watcher_cycles(args.home)
-    gaps, boundary, first_sample = watcher_history(args.home, cycles, now)
-    recoveries = [(gap_row(begin, finish, known, now), begin, finish)
-                  for begin, finish, known in gaps if finish is not None]
+    cycles, restarts = watcher_cycles(args.home)
+    gaps, boundary, first_sample = watcher_history(args.home, cycles, restarts, now)
+    recoveries = [(gap_row(begin, finish, known, bound, now), begin, finish, bound)
+                  for begin, finish, known, bound in gaps if finish is not None]
     probe = subprocess.run(
         [os.path.join(helm.SCRIPT_DIR, "fm-watcher-liveness-probe.sh"), args.home],
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
@@ -517,7 +584,7 @@ def main(argv):
                 revisions[report_day] = closed
         if recoveries:
             gap_revisions = {date for date, block in reports.items()
-                             if date <= last_day and UNVERIFIED_RECOVERY in block}
+                             if date <= last_day and (UNVERIFIED_RECOVERY in block or FIRST_HEALTHY in block)}
     repair_days = revisions.keys() | gap_revisions
     day = min(first_day, min(repair_days, default=first_day))
     while day <= last_day:
@@ -525,10 +592,8 @@ def main(argv):
         previous_block = reports.get(day, "")
         through = THROUGH.search(previous_block)
         incomplete = not through or int(through[1]) < midnight(following)
-        collect_backfill = bool(backfill_sessions) and day >= first_day
-        rebuild = day >= first_day and (not previous_block or
-                                        (not backfill and (not catch_up or incomplete)))
-        if rebuild or day in repair_days or collect_backfill:
+        rebuild = day >= first_day and (not catch_up or incomplete)
+        if rebuild or day in repair_days:
             path = log_path(args.out_dir, day)
             existing = read_text(path)
             window = report_window(args, day, now)
@@ -536,20 +601,16 @@ def main(argv):
                 prior_owners = set(owner_line.findall(previous_block)) & owned
                 block = entry(window, day, now, live, sessions, owner_prefix,
                               owned, prior_owners, cycles, gaps, boundary, first_sample,
-                              prompt if day >= yesterday or prompt is None else "")
+                              prompt if day >= yesterday or prompt is None else "", archived)
                 updated = merge(existing, day, block)
-            elif day in repair_days:
+            else:
                 block = previous_block
                 if day in revisions:
-                    block = update_cards(block, revisions[day], window, now, live, owner_prefix)
+                    block = update_cards(block, revisions[day], window, now, live, owner_prefix, archived)
                 if day in gap_revisions:
                     block = update_gaps(block, recoveries, midnight(day), midnight(following))
                 updated = merge(existing, day, BEGIN + block + END)
-            else:
-                updated = existing
-            if collect_backfill:
-                updated = append_backfill(updated, backfill_sessions, window)
-            if updated != existing or (not catch_up and not backfill):
+            if updated != existing or not catch_up:
                 write(path, updated)
                 print(path)
         day = following

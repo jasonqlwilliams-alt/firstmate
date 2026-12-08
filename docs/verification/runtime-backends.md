@@ -420,12 +420,6 @@ On Linux on 2026-12-07, Claude Code 2.1.333 wrote the open `AskUserQuestion` cal
 Claude Code 2.1.339 wrote it after a Bash call, but deferred writing it until the answer when the card was the first action of a later turn or the session.
 The [watcher liveness check](../watcher-liveness.md) uses the terminal backend for prompt alerts and the transcript for daily card details.
 
-The transcript guard spends one short prompt and one compact.
-
-```sh
-FM_HELM_TRANSCRIPT_LIVE_E2E=1 bin/fm-test-run.sh tests/fm-helm-transcript-live-e2e.test.sh
-```
-
 ## Gemini
 
 The Gemini crewmate adapter was verified on 2026-09-04 with gemini-cli 0.58.0 on Linux, Node v24.20.0, tmux 3.4.

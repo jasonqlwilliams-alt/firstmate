@@ -151,6 +151,7 @@ check_watcher() {
 check_prompt() {
   local identity previous opened
   if ! identity=$("$SCRIPT_DIR/fm-watcher-liveness-probe.sh" "$home" 2>/dev/null); then
+    rm -f -- "$memo/helm-wait" "$memo/helm-waiting-on-human"
     printf 'helm-waiting-on-human: could not read the helm prompt state\n' >&2
     rc=1
     return 0

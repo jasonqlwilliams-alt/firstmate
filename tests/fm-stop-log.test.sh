@@ -157,39 +157,51 @@ test_scheduled_run_fills_missed_days() {
   pass "scheduled run fills each missed day and completes partial entries"
 }
 
-test_explicit_backfill_session_and_initial_cutoff() {
-  local file prior original
-  make_history qa
-  original=$TRANSCRIPT
-  compact_at '2026-03-02 07:50:00' 123456 321
-  live_helm '99999999-2222-3333-4444-555555555555'
-  TRANSCRIPT="$TRANSCRIPTS/99999999-2222-3333-4444-555555555555.jsonl"
-  compact_at '2026-03-04 09:00:00' 12345 900
-  stop_log '2026-03-05 09:00:00' --date 2026-03-04
-  expect_code 0 "$RC" "initial report: $OUT"
-  prior=$(cat "$OUTDIR/firstmate-stop-log-20260304.md")
-  stop_log '2026-03-05 09:00:00' --catch-up-from 2026-03-02 \
-    --since 2026-03-02T07:51 --backfill-session "$SESSION"
-  expect_code 0 "$RC" "backfill: $OUT"
-  file="$OUTDIR/firstmate-stop-log-20260302.md"
-  assert_grep "| \`$SESSION\` | 2026-03-02 09:03:38 PM PT | 967,335 | 74,495 |" \
-    "$file" "the QA session supplies its first compact"
-  assert_no_grep 123,456 "$file" "a compact before the explicit cutoff is excluded"
-  file="$OUTDIR/firstmate-stop-log-20260303.md"
-  assert_grep '| 2026-03-03 02:17:11 PM PT | 967,418 | 77,803 |' "$file" "second compact"
-  assert_no_grep 967,335 "$file" "the first compact is not new on the second day"
-  file="$OUTDIR/firstmate-stop-log-20260304.md"
-  assert_grep '| 2026-03-04 08:13:27 PM PT | 967,070 | 71,497 |' "$file" "third compact"
-  assert_no_grep 967,418 "$file" "the second compact is not new on the third day"
-  assert_equals "$prior" "$(sed '/^### Backfilled compacts/,$d' "$file")" "backfill preserves the existing report"
-  TRANSCRIPT=$original
-  compact_at '2026-03-04 22:00:00' 515151 700
-  stop_log '2026-03-05 09:00:00' --date 2026-03-04
-  expect_code 0 "$RC" "daily mode without the backfill allowlist"
-  assert_grep '| 2026-03-04 08:13:27 PM PT | 967,070 | 71,497 |' "$file" "manual regeneration preserves the backfill"
-  assert_grep '| 2026-03-04 09:00:00 AM PT | 12,345 | 900 |' "$file" "verified daily compact is retained"
-  assert_no_grep 515,151 "$file" "a one-time backfill ID does not authorize future discovery"
-  pass "backfill uses explicit historical IDs and advances the compact cutoff each day"
+test_backfills_only_the_verified_events() {
+  local day4 day5 day6 prior
+  make_world qa
+  compact_at '2026-12-04 21:03:38' 967335 74495
+  compact_at '2026-12-04 21:03:41' 123456 321
+  compact_at '2026-12-05 14:17:11' 967418 77803
+  compact_at '2026-12-06 20:13:27' 967070 71497
+
+  day4="$OUTDIR/firstmate-stop-log-20261204.md"
+  day5="$OUTDIR/firstmate-stop-log-20261205.md"
+  day6="$OUTDIR/firstmate-stop-log-20261206.md"
+  stop_log '2026-12-04 15:00:00' --date 2026-12-04
+  expect_code 0 "$RC" "existing partial report"
+  prior=$(cat "$day4")
+  stop_log '2026-12-07 09:00:00' --date 2026-12-04 --backfill-compact "$SESSION" 2026-12-04T21:03:38
+  expect_code 0 "$RC" "backfill the first compact: $OUT"
+  assert_equals "$prior" "$(sed '/^### Backfilled compacts/,$d' "$day4")" "backfill preserves the partial report"
+  assert_grep '| 2026-12-04 09:03:38 PM PT | 967,335 | 74,495 |' "$day4" "exact first compact"
+  assert_no_grep 123,456 "$day4" "a second compact in the same minute is not imported"
+  stop_log '2026-12-07 09:00:00' --date 2026-12-04 --backfill-compact "$SESSION" 2026-12-04T21:03:38
+  expect_code 0 "$RC" "repeated backfill"
+  assert_equals '' "$OUT" "the already backfilled row is left alone"
+  stop_log '2026-12-07 09:00:00' --date 2026-12-04 --backfill-compact "$SESSION" 2026-12-04T21:03:41
+  expect_code 2 "$RC" "a different compact in the same minute cannot be added"
+  stop_log '2026-12-07 09:00:00' --date 2026-12-05 --backfill-compact "$SESSION" 2026-12-04T21:03:38
+  expect_code 2 "$RC" "a compact cannot be assigned to another date"
+
+  stop_log '2026-12-07 09:00:00' --date 2026-12-05 --backfill-compact "$SESSION" 2026-12-05T14:17:11
+  expect_code 0 "$RC" "backfill the second compact"
+  assert_grep '| 2026-12-05 02:17:11 PM PT | 967,418 | 77,803 |' "$day5" "exact second compact"
+  assert_no_grep 967,335 "$day5" "the first compact does not repeat on the next date"
+
+  live_helm "$SESSION"
+  stop_log '2026-12-07 09:00:00' --date 2026-12-06
+  expect_code 0 "$RC" "daily mode records the third compact normally"
+  assert_grep '| 2026-12-06 08:13:27 PM PT | 967,070 | 71,497 |' "$day6" "third compact already reported"
+  stop_log '2026-12-07 09:00:00' --date 2026-12-06 --backfill-compact "$SESSION" 2026-12-06T20:13:27
+  expect_code 0 "$RC" "already reported compact"
+  assert_equals '' "$OUT" "backfill leaves the ordinary compact row alone"
+
+  stop_log '2026-12-07 09:00:00' --date 2026-12-04
+  expect_code 0 "$RC" "daily regeneration without a backfill flag"
+  assert_equals 1 "$(grep -Fc '2026-12-04 09:03:38 PM PT | 967,335 | 74,495' "$day4")" \
+    "the archived compact is retained without duplicating it in the ordinary table"
+  pass "backfill selects exact dated compacts and leaves existing rows in place"
 }
 
 test_scheduled_run_revisits_overnight_card() {
@@ -262,10 +274,35 @@ test_catch_up_records_an_unsampled_tail() {
     "$(pacific_epoch '2026-03-04 00:12:00')" y 0
   stop_log '2026-03-04 00:13:00' --catch-up-from 2026-03-03
   expect_code 0 "$RC" "daily reconciliation after sampling resumes: $OUT"
-  assert_grep '| after 2026-03-03 06:00:00 PM PT (start unverified) | 2026-03-04 12:12:00 AM PT | up to 6h 12m 00s |' \
+  assert_grep '| after 2026-03-03 06:00:00 PM PT (start unverified) | by 2026-03-04 12:12:00 AM PT (next sample) | up to 6h 12m 00s |' \
     "$file" "the next sample closes the prior day's observation interval"
   assert_no_grep 'recovery unverified' "$file" "the report replaced the unresolved tail"
   pass "catch-up retains observation gaps before the first resumed tick"
+}
+
+test_sampled_recovery_is_a_bound_until_restart_is_verified() {
+  local file
+  make_world sampled-recovery
+  XDG_STATE_HOME="$DIR/samples" python3 "$ROOT/bin/fm_watcher_samples.py" "$FMHOME" \
+    "$(pacific_epoch '2026-03-03 10:00:00')" y 0
+  XDG_STATE_HOME="$DIR/samples" python3 "$ROOT/bin/fm_watcher_samples.py" "$FMHOME" \
+    "$(pacific_epoch '2026-03-03 10:05:00')" n 120
+  XDG_STATE_HOME="$DIR/samples" python3 "$ROOT/bin/fm_watcher_samples.py" "$FMHOME" \
+    "$(pacific_epoch '2026-03-03 10:10:00')" y 0
+  stop_log '2026-03-04 00:10:00' --catch-up-from 2026-03-03
+  expect_code 0 "$RC" "report with sampled recovery only: $OUT"
+  file="$OUTDIR/firstmate-stop-log-20260303.md"
+  assert_grep '| 2026-03-03 10:03:00 AM PT | by 2026-03-03 10:10:00 AM PT (first healthy sample) | up to 7m 00s |' \
+    "$file" "a healthy sample bounds when the watcher recovered"
+
+  cycle '2026-03-03 10:06:00' '2026-03-04 00:20:00'
+  stop_log '2026-03-04 00:25:00' --catch-up-from 2026-03-03
+  expect_code 0 "$RC" "reconcile after a confirmed restart becomes available: $OUT"
+  assert_no_grep '10:03:00 AM PT |' "$file" "the cycle proves a three-minute interruption"
+  stop_log '2026-03-04 00:25:00' --date 2026-03-03
+  expect_code 0 "$RC" "rebuild with a confirmed restart: $OUT"
+  assert_no_grep '10:03:00 AM PT |' "$file" "a freshly rendered report also omits the short interruption"
+  pass "verified restarts refine sampled recovery bounds and remove short gaps"
 }
 
 test_card_revision_applies_to_overlapping_days() {
@@ -450,7 +487,7 @@ test_sample_gap_survives_a_watcher_resuming() {
   stop_log '2026-03-04 00:10:00' --date 2026-03-03
   expect_code 0 "$RC" "report after watching resumed: $OUT"
   file="$OUTDIR/firstmate-stop-log-20260303.md"
-  assert_grep '| after 2026-03-03 12:00:00 PM PT (start unverified) | 2026-03-03 12:10:00 PM PT | up to 10m 00s |' \
+  assert_grep '| after 2026-03-03 12:00:00 PM PT (start unverified) | by 2026-03-03 12:10:00 PM PT (next sample) | up to 10m 00s |' \
     "$file" "healthy samples cannot erase the unobserved suspension"
   assert_no_grep 'up to 5m 12s' "$file" "timer accuracy does not create a false suspension"
   assert_grep 'Gaps before sample collection are inferred' "$file" "earlier coverage is marked as inferred"
@@ -542,11 +579,12 @@ test_bad_arguments_write_nothing() {
 test_daily_entry_fields
 test_backfill_counts_from_the_last_entry
 test_scheduled_run_fills_missed_days
-test_explicit_backfill_session_and_initial_cutoff
+test_backfills_only_the_verified_events
 test_scheduled_run_revisits_overnight_card recorded
 test_scheduled_run_revisits_overnight_card missing
 test_scheduled_run_finalizes_overnight_gap
 test_catch_up_records_an_unsampled_tail
+test_sampled_recovery_is_a_bound_until_restart_is_verified
 test_card_revision_applies_to_overlapping_days answer ''
 test_card_revision_applies_to_overlapping_days abandon 'never answered, its turn ended '
 test_prompt_withheld_from_transcript

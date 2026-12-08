@@ -347,7 +347,7 @@ family_for_basename() {
     fm-codex-continuity-live-e2e.test.sh|fm-codex-signin-live-e2e.test.sh|fm-grok-continuity-live-e2e.test.sh|\
     fm-cursor-primary-live-e2e.test.sh|\
     fm-grok-stop-live-e2e.test.sh|fm-harness-adapter-instructions-live-e2e.test.sh|\
-    fm-harness-liveness-drift-live-e2e.test.sh|fm-helm-transcript-live-e2e.test.sh|\
+    fm-harness-liveness-drift-live-e2e.test.sh|\
     fm-muse-signals-live-e2e.test.sh|fm-rovo-signals-live-e2e.test.sh|\
     fm-herdr-version-floor-live-e2e.test.sh|\
     fm-herdr-pi-stale-registration-live-e2e.test.sh|\
@@ -719,7 +719,6 @@ tests/fm-guard-stale-banner.test.sh 32981
 tests/fm-harness-adapter-instructions-live-e2e.test.sh 20
 tests/fm-harness-adapter-references.test.sh 55
 tests/fm-harness-liveness-drift-live-e2e.test.sh 21
-tests/fm-helm-transcript-live-e2e.test.sh 133
 tests/fm-herdr-attached-viewer-live-e2e.test.sh 19000
 tests/fm-herdr-session-cleanup.test.sh 6704
 tests/fm-herdr-submit-confirm-live-e2e.test.sh 23
@@ -1404,8 +1403,7 @@ families_for_changed_path() {
       ;;
     bin/fm-watcher-liveness*|bin/fm-stop-log.py|bin/fm_helm_transcript.py|bin/fm_watcher_samples.py|bin/systemd/*)
       # Outside the watcher itself: these only read what it leaves behind.
-      printf '%s\n' "__script__:fm-watcher-liveness.test.sh" "__script__:fm-stop-log.test.sh" \
-        "__script__:fm-helm-transcript-live-e2e.test.sh"
+      printf '%s\n' "__script__:fm-watcher-liveness.test.sh" "__script__:fm-stop-log.test.sh"
       ;;
     bin/fm-watch*|bin/fm-wake*|bin/fm-inactive-reconcile.sh|\
     bin/fm-classify-lib.sh|bin/fm-daemon*|bin/fm-turnend-guard*|bin/fm-guard.sh)

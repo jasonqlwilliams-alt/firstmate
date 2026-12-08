@@ -242,12 +242,6 @@ test_card_only_alerts_card_only() {
   assert_no_grep PrivateCase <(printf '%s\n' "$OUT") "prompt title in check output"
   tick "$((NOW + 600))"
   expect_alerts 0 1 "the same prompt on a later tick"
-  helm unknown
-  tick "$((NOW + 650))"
-  expect_code 1 "$RC" "an inconclusive poll"
-  helm blocked
-  tick "$((NOW + 675))"
-  expect_alerts 0 1 "the same prompt after a read failure"
   helm working
   tick "$((NOW + 700))"
   expect_alerts 0 1 "a helm that went back to work"
@@ -259,6 +253,30 @@ test_card_only_alerts_card_only() {
   expect_alerts 0 2 "a second prompt past 60 minutes"
   stop_watcher
   pass "recorded terminal supplies card or permission waits without a transcript"
+}
+
+test_failed_poll_resets_wait_and_dedupe() {
+  local already_alerted
+  for already_alerted in 0 1; do
+    make_world "prompt-read-failure-$already_alerted"
+    helm blocked
+    tick "$NOW"
+    if [ "$already_alerted" -eq 1 ]; then
+      tick "$((NOW + 3660))"
+      expect_alerts 0 1 "the first prompt already alerted"
+    fi
+    helm unknown
+    tick "$((NOW + 3900))"
+    expect_code 1 "$RC" "the read between two prompts failed"
+    helm blocked
+    tick "$((NOW + 4200))"
+    expect_alerts 0 "$already_alerted" "the second prompt must start its own clock"
+    tick "$((NOW + 7800))"
+    expect_alerts 0 "$already_alerted" "the second prompt reached exactly 60 minutes"
+    tick "$((NOW + 8100))"
+    expect_alerts 0 "$((already_alerted + 1))" "the old episode cannot suppress the second prompt"
+  done
+  pass "a failed read separates two prompts on the same helm"
 }
 
 test_prompt_requires_verified_owner_and_endpoint() {
@@ -340,6 +358,9 @@ test_live_receipt_is_fallback() {
   rm "$DIR/replaced-during-read"
   cp "$DIR/original-lock" "$FMHOME/state/.lock"
   tick
+  expect_code 0 "$RC" "the restored lock owner can be observed again"
+  expect_alerts 0 0 "a failed read resets the fallback prompt clock too"
+  tick "$((NOW + 3660))"
   expect_alerts 0 1 "live receipt can establish the endpoint without inventory"
   pass "the recorded pane is used only when live mapping is unavailable"
 }
@@ -468,6 +489,7 @@ timer() {
   RC=0
   OUT=$(env PATH="$DIR/fakebin:$REAL_PATH" HOME="$DIR/user" XDG_CONFIG_HOME="$DIR/xdg" \
     CLAUDE_CONFIG_DIR="$TIMER_CLAUDE" FM_TEST_TIMER_STATE="$DIR/enabled" FM_TEST_INSTALL_DAY="$INSTALL_DAY" \
+    FM_TEST_UNITS="$UNITS" \
     FM_TEST_ALERTS="$ALERTS" FM_TEST_FORBIDDEN="$FORBIDDEN" FM_TEST_BACKEND="$DIR" FM_TEST_OWNER="$$" \
     "$DIR/installer/bin/fm-watcher-liveness-timer.sh" "$@" 2>&1) || RC=$?
 }
@@ -489,6 +511,9 @@ case "$2" in
     [ "$3" = --now ] || exit 2
     if [ "$2" = enable ]; then touch "$FM_TEST_TIMER_STATE/$4"
     else rm -f "$FM_TEST_TIMER_STATE/$4"; fi ;;
+  stop)
+    [ -f "$FM_TEST_UNITS/$3" ] && [ ! -e "$FM_TEST_TIMER_STATE/${3%.service}.timer" ] || exit 2
+    rm -f "$FM_TEST_TIMER_STATE/$3" ;;
   is-enabled|is-active)
     [ -e "$FM_TEST_TIMER_STATE/$3" ] || exit 1
     if [ "$2" = is-enabled ]; then echo enabled
@@ -526,9 +551,11 @@ test_timer_install_status_uninstall() {
   assert_unit_contract "$DIR/installer/data" "$DIR/other-claude" 2026-12-07
 
   : > "$UNITS/unrelated.timer"
+  touch "$DIR/enabled/fm-watcher-liveness.service" "$DIR/enabled/fm-stop-log.service"
+  touch "$DIR/enabled/unrelated.service"
   timer uninstall
   expect_code 0 "$RC" "uninstall: $OUT"
-  assert_equals '' "$(ls "$DIR/enabled")" "both timers must be disabled"
+  assert_equals unrelated.service "$(ls "$DIR/enabled")" "both timers and running services are stopped"
   assert_equals unrelated.timer "$(ls "$UNITS")" "uninstall did not remove exactly its own units"
   timer status
   assert_contains "$OUT" 'fm-watcher-liveness.timer: not installed' "status after uninstall"
@@ -593,6 +620,7 @@ test_watcher_down_alerts_once_per_outage
 test_beating_lock_holder_is_required
 test_card_and_watcher_down_alert_both
 test_card_only_alerts_card_only
+test_failed_poll_resets_wait_and_dedupe
 test_prompt_requires_verified_owner_and_endpoint
 test_unreadable_helm_status_is_loud
 test_direct_launch_and_stale_receipt_use_lock_holder

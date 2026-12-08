@@ -22,7 +22,7 @@ The check never arms, restarts, acknowledges, or answers anything, and writes no
 The check stores the last alerted episode in its own state directory so each watcher outage or sampled prompt wait alerts once.
 Prompt alerts use the `helm-waiting-on-human` packet kind and cover both cards and permission prompts.
 A new watcher beat starts a new watcher episode.
-An observed unblocked tick or a change of helm endpoint starts a new clock on the next blocked tick.
+An unblocked tick, a failed read, or a change of helm endpoint resets the clock for the next blocked tick.
 Answering one prompt and opening another between ticks can look like one continuous wait.
 The script's header says where the last alert is remembered.
 
@@ -44,11 +44,12 @@ The daily entry reports when the prompt check is unavailable or a prompt is open
 The report verifies ownership against the current session lock and retains that evidence for later reports.
 Historical sessions without that evidence are omitted.
 A helm replaced before its first daily report can be missed.
-An explicit historical backfill can use session IDs verified by the QA receipt.
-It adds a separate compact table that later daily runs preserve.
+The one-time backfill selects each of the three QA receipt events by its exact session ID and timestamp.
+It skips compacts already reported and adds missing rows to a separate table that later daily runs preserve.
 
 The liveness job keeps a bounded ledger of five-minute watcher health samples and beacon ages in its own state directory.
 Daily reports use this ledger to show outages and flag missing observation intervals, even if the same watcher resumed before the report ran.
+When a restart cannot be verified independently, the next healthy sample gives an upper bound on recovery.
 Periods before collection began use labeled estimates from the cycle log and live lock.
 Scheduled runs close recorded watcher gaps when recovery is verified.
 
@@ -65,7 +66,7 @@ bin/fm-watcher-liveness-timer.sh uninstall
 The daily timer runs at 12:10 AM Pacific and fills missing days in the installer's `data/` directory from installation through yesterday when WSL resumes.
 Set `CLAUDE_CONFIG_DIR` in the installer's environment when the helm uses a nondefault Claude store.
 Reinstalling for the same home and destination preserves the start date.
-`uninstall` is the full rollback: it disables both timers and removes their unit files.
+`uninstall` disables both timers, stops their services, and removes the unit files.
 
 A systemd user timer runs only while the user has a login session, unless lingering is on.
 `status` shows which applies.
