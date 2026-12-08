@@ -1,51 +1,54 @@
 # Watcher liveness check and stop log
 
-On a Claude primary, the next watcher is armed only when the helm's turn ends.
-A question card left open keeps the turn open, so no watcher runs and nothing inside the helm can report it.
-These two tools run outside the helm, on a systemd user timer, and only read.
+On a Claude primary, a human prompt can keep the turn open and delay [Stop-hook re-arm](watcher-continuity.md#ownership).
+Two optional systemd user timers on WSL check liveness and write daily reports outside the helm.
 
 ## Liveness check
 
-Every five minutes [`bin/fm-watcher-liveness.sh`](../bin/fm-watcher-liveness.sh) looks at one home and can send two alerts:
+On a five-minute schedule, [`bin/fm-watcher-liveness.sh`](../bin/fm-watcher-liveness.sh) checks one home and can send two alerts:
 
 | Alert | Sent when |
 | --- | --- |
-| Watcher down | No healthy main watcher, and its last beat is more than 14 minutes old |
+| Watcher down | The main watcher fails the [lock and beacon health check](../bin/fm-wake-lib.sh), and its last recorded beat is more than 14 minutes old |
 | Helm waiting on a human prompt | The verified helm's terminal is sampled as blocked more than 60 minutes after the first consecutive blocked tick |
 
-The watcher alert therefore lands 14 to 19 minutes after the last beat.
-It also fires during a single helm turn that runs that long, because no watcher runs then either.
+With regular ticks, the watcher alert is due roughly 14 to 19 minutes after the last beat, including during a long Claude turn.
+A missing beacon leaves the check without an age and suppresses the watcher alert.
 
-Alerts go only through `bin/fm-urgent-alert.sh`, so the checked home needs [`config/packet-router-inbox`](configuration.md#packet-router-inbox-configpacket-router-inbox).
-The check never arms, restarts, acknowledges, or answers anything, and writes nothing in the home.
+Both alerts are URGENT-ALERT packets for Spur and go through `bin/fm-urgent-alert.sh` to the checked home's [configured Packet Router inbox](configuration.md#packet-router-inbox-configpacket-router-inbox).
+The check leaves watcher and helm state untouched and never arms or restarts the watcher, acknowledges wakes, or answers prompts.
 
-The check stores the last alerted episode in its own state directory so each watcher outage or sampled prompt wait alerts once.
-Prompt alerts use the `helm-waiting-on-human` packet kind and cover both cards and permission prompts.
+The check keeps its alert and observation state outside the checked home so each watcher outage or sampled prompt wait alerts once.
+Prompt alerts cover both question cards and permission prompts.
 A new watcher beat starts a new watcher episode.
 An unblocked tick, a failed read, a gap of more than seven minutes between ticks, or a change of helm endpoint resets the clock for the next blocked tick.
-The scheduled terminal probe times out after 30 seconds.
+The liveness check gives its terminal probe 30 seconds.
 Answering one prompt and opening another between ticks can look like one continuous wait.
-The script's header says where the last alert is remembered.
+The liveness script's help identifies its state directory.
 
-The check exits nonzero when an alert could not be delivered or the recorded helm's prompt state could not be verified, which marks the service failed in `systemctl --user status fm-watcher-liveness.service`.
-An undelivered alert is tried again on the next tick.
+The liveness service reports a failure if it cannot verify the recorded helm's prompt state, save its observations, or write a due alert packet.
+It retries a packet write on the next tick if the alert is still due.
 
 The prompt check uses Herdr's native blocked state for the pane containing the live session-lock holder.
 When that mapping is unavailable, it can use the pane from the [primary launch receipt](primary-recovery.md) if the verified lock holder is in that pane.
-Claude may withhold the card from the transcript until the answer.
+Claude may withhold the card from the transcript until the answer, as observed in [Claude transcript verification](verification/runtime-backends.md#claude-open-question-card).
 
 ## Daily stop log
 
-[`bin/fm-stop-log.py`](../bin/fm-stop-log.py) writes one `firstmate-stop-log-YYYYMMDD.md` per Pacific day: the helm session, its compacts, the longest stretch with no Stop, main watcher gaps over 300 seconds, and the day's human cards.
+[`bin/fm-stop-log.py`](../bin/fm-stop-log.py) writes one `firstmate-stop-log-YYYYMMDD.md` per Pacific day.
+It reports each verified Claude helm session's ID, total compact count through the report cutoff, new compacts since the previous entry, and the longest stretch without a Stop that overlaps the day.
+Each new compact lists its Pacific time and the token counts before and after when those counts are available.
+The report also lists main watcher gaps over 300 seconds and the day's recorded question cards.
 Text already in that day's file is kept, and running the same day again replaces only the generated entry.
 The no-secrets requirement takes precedence over the requested header field.
 Every card row shows `[withheld]` in place of the header and records the opening time, outcome, and duration.
-Scheduled runs update every report the card overlapped once its answer, dismissal, or abandonment appears in the transcript.
-The daily entry reports when the prompt check is unavailable or a prompt is open before the transcript provides its timing.
+Once the transcript records an answer, dismissal, or abandonment, scheduled runs can revise the daily reports the card overlapped.
+The report flags an unavailable prompt check and can show a currently blocked prompt whose timing is missing from the transcript.
 The report verifies ownership against the current session lock and retains that evidence for later reports.
 Historical sessions without that evidence are omitted.
 A helm replaced before its first daily report can be missed.
-The one-time backfill selects each of the three QA receipt events by its exact session ID and receipt timestamp to the second.
+The one-time backfill requires the QA-verified session mapping and the exact timestamp for each of the three receipt events.
+See the stop-log script's help for the receipt format and the backfill invocation.
 It skips compacts already reported and adds missing rows to a separate table that later daily runs preserve.
 
 The liveness job keeps a bounded ledger of five-minute watcher health samples and beacon ages in its own state directory.
@@ -56,7 +59,8 @@ Scheduled runs close recorded watcher gaps when recovery is verified.
 
 ## Turn it on and off
 
-Run these from the home that will hold the handoff files, after the checked home has this feature:
+Run these from the home that will hold the handoff files, after the checked home has this feature and the WSL systemd user manager is running.
+The services need `python3` with Pacific time-zone data, and the prompt check needs Herdr and `jq` available to the user service.
 
 ```sh
 bin/fm-watcher-liveness-timer.sh install --home /path/to/checked-home
@@ -64,7 +68,8 @@ bin/fm-watcher-liveness-timer.sh status
 bin/fm-watcher-liveness-timer.sh uninstall
 ```
 
-The daily timer runs at 12:10 AM Pacific and fills missing days in the installer's `data/` directory from installation through yesterday when WSL resumes.
+The daily timer runs at 12:10 AM Pacific and catches up after downtime.
+It fills missing or partial daily entries in the installer's `data/` directory from the installation date through yesterday.
 Set `CLAUDE_CONFIG_DIR` in the installer's environment when the helm uses a nondefault Claude store.
 Reinstalling for the same home and destination preserves the start date.
 `uninstall` disables both timers, stops their services, and removes the unit files.

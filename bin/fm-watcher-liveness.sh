@@ -2,35 +2,22 @@
 # fm-watcher-liveness.sh - outside-the-helm check that a home's main watcher is
 # alive and its helm is not stuck on a human prompt.
 #
-# Read and alert only. It never arms, restarts, drains, acknowledges or answers
-# anything, and writes nothing under the checked home. A systemd user timer
-# runs it every five minutes; bin/fm-watcher-liveness-timer.sh owns that timer.
+# The check observes watcher and helm state. See docs/watcher-liveness.md
+# for alert conditions, prompt timing, and timer setup.
 #
 # Usage:
 #   fm-watcher-liveness.sh [--home <dir>]
 #
 #   --home  the home to check (default: FM_HOME)
 #
-# It sends at most two alerts, each through bin/fm-urgent-alert.sh using the
-# checked home's config/packet-router-inbox:
-#   watcher down  fm_watcher_healthy (bin/fm-wake-lib.sh) says no, and the
-#                 watcher beacon is more than 14 minutes old. With a tick every
-#                 five minutes the alert lands 14 to 19 minutes after the last
-#                 beat.
-#   human prompt  the live Herdr helm has been sampled blocked for more than
-#                 60 minutes without a missed, failed or unblocked tick.
-#
-# One outage alerts once. The last alerted episode is remembered in
-# ${XDG_STATE_HOME:-~/.local/state}/firstmate-watcher-liveness: the beacon time
-# names a watcher outage, and the endpoint and first observation name a wait.
-# An alert that was not delivered is tried again on the next tick.
-# Every tick also records watcher health and beacon age there.
+# Alert memory, prompt observations, and watcher samples live in
+# ${XDG_STATE_HOME:-~/.local/state}/firstmate-watcher-liveness.
 #
 # Environment:
 #   FM_LIVENESS_NOW  epoch seconds to use as the current time, for replays.
 #
-# Exit: 0 every check ran and every due alert is delivered, 1 a check could not
-# run or an alert was not delivered (the reason is on stderr), 2 usage.
+# Exit: 0 checks completed and due alerts were queued or previously sent,
+# 1 a check, packet write, or observation write failed (see stderr), 2 usage.
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

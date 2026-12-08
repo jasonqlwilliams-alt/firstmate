@@ -9,8 +9,8 @@ Usage:
 
 Writes <out-dir>/firstmate-stop-log-YYYYMMDD.md for one Pacific day (default:
 yesterday) and prints its path. --catch-up-from fills missing or partial
-entries from the given date through yesterday. The home and its transcripts
-are only read.
+entries from the given date through yesterday. The report directory must be
+outside the checked home's state directory.
 
 Sources: the helm's Claude records (bin/fm_helm_transcript.py) and the liveness
 job's watcher samples. Before sampling began, gap estimates use the
