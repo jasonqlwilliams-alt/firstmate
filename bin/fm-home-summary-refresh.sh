@@ -14,13 +14,18 @@
 # ledger. After a failed, interrupted, or killed refresh, the ledger path holds
 # either the prior complete document or the new complete document, never torn output.
 # A home-local refresh lock serializes concurrent triggers so an older in-flight
-# summary cannot overwrite one computed after a later status change. The shared
-# timeout owner bounds the complete refresh with FM_HOME_SUMMARY_TIMEOUT
-# (default 60 seconds). No reader can observe temporary output through the
-# ledger path.
-# The parent supplies run-specific temporary paths so it can remove them even
-# if the timed worker dies before its traps run. Failed workers also trigger a
-# bounded, nonwaiting cleanup attempt under the refresh lock.
+# summary cannot overwrite one computed after a later status change.
+# FM_HOME_SUMMARY_TIMEOUT sets the worker deadline (default 60 seconds),
+# including lock acquisition, the orphan sweep, production, validation, and
+# atomic publication.
+# A nonzero worker exit triggers a separate cleanup attempt with a 10-second
+# deadline. The cleanup first tries to remove the run's publication and
+# diagnostic files, even if the worker's traps could not run. It then tries to
+# acquire the lock without waiting so it can sweep orphans.
+# Both orphan sweeps run only while holding the refresh lock. They target
+# zero-byte regular .home-summary.* and .home-summary-error.* files directly in
+# state/ and refresh-lock owner directories judged stale by the lock library.
+# See tests/fm-home-summary-refresh.test.sh for deadline and recovery coverage.
 #
 # With --best-effort, a failure is appended to the bounded home-local
 # state/.home-summary-refresh.log when available, with stderr as the bounded
