@@ -49,8 +49,18 @@ answer_at() {  # <time> <id> [is_error]
 }
 
 cycle() {  # <start> <end>
-  printf 'arm_pid=1\twatcher_pid=2\tstarted_at=%s\tended_at=%s\treason=x\n' \
+  printf 'arm_pid=1\twatcher_pid=2\torigin=started\tstarted_at=%s\tended_at=%s\treason=actionable-signal\tlock_before=pid:2|identity:proc:123\n' \
     "$(pacific_epoch "$1")" "$(pacific_epoch "$2")" >> "$FMHOME/state/.watch-cycle-exits.log"
+}
+
+live_helm() {  # <session-id>
+  local start
+  start=$(bash -c '. "$1"; fm_pid_start_time "$2"' _ "$ROOT/bin/fm-session-lock-record-lib.sh" "$$") || fail "fixture helm start proof"
+  mkdir -p "$DIR/claude/sessions"
+  printf '%s\n' "$$" > "$FMHOME/state/.lock"
+  printf '%s\nstart=%s\n' "$$" "$start" > "$FMHOME/state/.lock.start"
+  printf '{"pid":%s,"sessionId":"%s","cwd":"%s","status":"waiting"}\n' \
+    "$$" "$1" "$FMHOME" > "$DIR/claude/sessions/$$.json"
 }
 
 # Sets OUT and RC.
@@ -88,6 +98,7 @@ test_daily_entry_fields() {
   expect_code 0 "$RC" "daily entry: $OUT"
   file="$OUTDIR/firstmate-stop-log-20260303.md"
   assert_equals "$file" "$OUT" "printed path"
+  assert_equals 0o600 "$(python3 -c 'import os, stat, sys; print(oct(stat.S_IMODE(os.stat(sys.argv[1]).st_mode)))' "$file")" "new report permissions"
   assert_grep '# FirstMate stop log, 2026-03-03' "$file" "title"
   assert_grep "| Helm session id | \`$SESSION\` |" "$file" "session id"
   assert_grep '| Total compact count | 2 |' "$file" "total compacts"
@@ -122,6 +133,25 @@ test_backfill_counts_from_the_last_entry() {
   pass "new compacts are counted from the last entry, across a skipped day"
 }
 
+test_scheduled_run_fills_missed_days() {
+  make_history catch-up
+  stop_log '2026-03-02 15:00:00' --date 2026-03-02
+  expect_code 0 "$RC" "a partial report: $OUT"
+  stop_log '2026-03-05 00:10:00' --catch-up-from 2026-03-02
+  expect_code 0 "$RC" "catch-up: $OUT"
+  assert_grep '| 2026-03-02 09:03:38 PM PT | 967,335 | 74,495 |' \
+    "$OUTDIR/firstmate-stop-log-20260302.md" "completed partial day"
+  assert_grep '| 2026-03-03 02:17:11 PM PT | 967,418 | 77,803 |' \
+    "$OUTDIR/firstmate-stop-log-20260303.md" "first missed day"
+  assert_grep '| New compacts since the last entry | 1 (last entry ran to 2026-03-04 12:00:00 AM PT) |' \
+    "$OUTDIR/firstmate-stop-log-20260304.md" "most recent missed day"
+  assert_absent "$OUTDIR/firstmate-stop-log-20260305.md" "today is incomplete"
+  stop_log '2026-03-05 00:15:00' --catch-up-from 2026-03-02
+  expect_code 0 "$RC" "repeat catch-up: $OUT"
+  assert_equals '' "$OUT" "catch-up must skip already complete days"
+  pass "scheduled run fills each missed day and completes partial entries"
+}
+
 test_existing_file_is_kept_and_rerun_replaces_the_entry() {
   local file first
   make_history keep
@@ -140,42 +170,58 @@ test_existing_file_is_kept_and_rerun_replaces_the_entry() {
 test_open_problems_are_reported_as_open() {
   local file="$TMP_ROOT/open/out/firstmate-stop-log-20260303.md"
   make_world open
+  live_helm "$SESSION"
   stop_at '2026-03-03 08:00:00'
   card_at '2026-03-03 09:00:00' toolu_a Dismissed
   answer_at '2026-03-03 09:05:00' toolu_a true
   card_at '2026-03-03 09:10:00' toolu_b Abandoned
   stop_at '2026-03-03 09:20:00'
-  card_at '2026-03-03 10:00:00' toolu_c Waiting
+  card_at '2026-03-03 10:00:00' toolu_c 'Password: fake-secret-value'
   cycle '2026-03-03 00:00:00' '2026-03-03 09:30:00'
   stop_log '2026-03-03 12:00:00' --date 2026-03-03
   expect_code 0 "$RC" "a day in progress: $OUT"
   assert_grep 'Covers 2026-03-03 12:00:00 AM PT to 2026-03-03 12:00:00 PM PT.' "$file" "partial day"
   assert_grep '| Dismissed | 2026-03-03 09:00:00 AM PT | dismissed without an answer, 2026-03-03 09:05:00 AM PT |' "$file" "dismissed card"
   assert_grep '| Abandoned | 2026-03-03 09:10:00 AM PT | never answered, its turn ended 2026-03-03 09:20:00 AM PT |' "$file" "abandoned card"
-  assert_grep '| Waiting | 2026-03-03 10:00:00 AM PT | still open |' "$file" "open card"
+  assert_grep '| [redacted] | 2026-03-03 10:00:00 AM PT | still open |' "$file" "redacted open card"
+  assert_no_grep fake-secret-value "$file" "secret in the private report"
   assert_grep '2h 40m 00s, from 2026-03-03 09:20:00 AM PT (Stop) to 2026-03-03 12:00:00 PM PT (still open when this was written)' \
     "$file" "open stretch"
-  assert_grep '| 2026-03-03 09:30:00 AM PT | still open when this was written | 2h 30m 00s |' "$file" "open gap"
+  assert_grep '| 2026-03-03 09:30:00 AM PT | recovery unverified as of 2026-03-03 12:00:00 PM PT | 2h 30m 00s |' "$file" "gap with no confirmed recovery"
 
-  # A watcher that is running now has no cycle row yet, but did end the gap.
   mkdir "$FMHOME/state/.watch.lock"
+  printf '%s\n' "$$" > "$FMHOME/state/.watch.lock/pid"
+  printf '%s\n' "$FMHOME" > "$FMHOME/state/.watch.lock/fm-home"
+  printf '%s\n' "$ROOT/bin/fm-watch.sh" > "$FMHOME/state/.watch.lock/watcher-path"
+  printf '%s\n' 'stale identity' > "$FMHOME/state/.watch.lock/pid-identity"
   fm_touch_epoch "$(pacific_epoch '2026-03-03 11:00:00')" "$FMHOME/state/.watch.lock"
   : > "$FMHOME/state/.last-watcher-beat"
-  fm_touch_epoch "$(pacific_epoch '2026-03-03 11:59:00')" "$FMHOME/state/.last-watcher-beat"
   stop_log '2026-03-03 12:00:00' --date 2026-03-03
-  assert_grep '| 2026-03-03 09:30:00 AM PT | 2026-03-03 11:00:00 AM PT | 1h 30m 00s |' "$file" "gap ended by a running watcher"
+  assert_grep 'recovery unverified as of' "$file" "fresh beacon from an unverified lock owner"
+  FM_WAKE_NO_MKDIR=1 bash -c '. "$1"; fm_pid_identity "$2"' _ "$ROOT/bin/fm-wake-lib.sh" "$$" > "$FMHOME/state/.watch.lock/pid-identity"
 
-  # A waiting card is normally not in the transcript yet, only in the status.
   answer_at '2026-03-03 10:30:00' toolu_c
-  mkdir -p "$DIR/claude/sessions"
-  printf '%s\n' "$$" > "$FMHOME/state/.lock"
-  printf '{"sessionId":"%s","cwd":"%s","status":"waiting","statusUpdatedAt":%s000}\n' \
-    "$SESSION" "$FMHOME" "$(pacific_epoch '2026-03-03 11:30:00')" > "$DIR/claude/sessions/$$.json"
   stop_log '2026-03-03 12:00:00' --date 2026-03-03
-  assert_grep '| Waiting | 2026-03-03 10:00:00 AM PT | 2026-03-03 10:30:00 AM PT |' "$file" "the answered card"
-  assert_grep '| (header not recorded until it is answered) | 2026-03-03 11:30:00 AM PT | still open |' "$file" \
-    "a card only the helm status shows"
+  assert_grep '| 2026-03-03 09:30:00 AM PT | 2026-03-03 11:00:00 AM PT | 1h 30m 00s |' "$file" "gap ended by the verified watcher"
+  assert_grep '| [redacted] | 2026-03-03 10:00:00 AM PT | 2026-03-03 10:30:00 AM PT |' "$file" "the answered card"
+  assert_no_grep '| still open |' "$file" "waiting status alone is not a card"
   pass "open cards, stretches and gaps say they are open"
+}
+
+test_failed_cycles_do_not_split_a_gap() {
+  local file
+  make_world failed-cycle
+  file="$OUTDIR/firstmate-stop-log-20260303.md"
+  cycle '2026-03-03 00:00:00' '2026-03-03 10:00:00'
+  printf 'watcher_pid=2\torigin=started\tstarted_at=%s\tended_at=%s\treason=confirmation-timeout\tlock_before=pid:2|identity:proc:456\n' \
+    "$(pacific_epoch '2026-03-03 10:05:00')" "$(pacific_epoch '2026-03-03 10:06:00')" >> "$FMHOME/state/.watch-cycle-exits.log"
+  printf 'watcher_pid=2\torigin=attached\tstarted_at=%s\tended_at=%s\treason=arm-interrupted\tlock_before=pid:2|identity:proc:789\n' \
+    "$(pacific_epoch '2026-03-03 10:07:00')" "$(pacific_epoch '2026-03-03 10:08:00')" >> "$FMHOME/state/.watch-cycle-exits.log"
+  cycle '2026-03-03 10:12:00' '2026-03-04 00:00:00'
+  stop_log '2026-03-04 00:10:00' --date 2026-03-03
+  expect_code 0 "$RC" "gap report: $OUT"
+  assert_grep '| 2026-03-03 10:00:00 AM PT | 2026-03-03 10:12:00 AM PT | 12m 00s |' "$file" "confirmed cycle boundaries"
+  pass "failed arms and interrupted observers cannot establish coverage"
 }
 
 test_missing_data_is_said_not_invented() {
@@ -203,14 +249,16 @@ test_two_sessions_in_one_day() {
   stop_at '2026-03-03 08:00:00'
   stop_at '2026-03-03 09:00:00'
   TRANSCRIPT="$TRANSCRIPTS/99999999-2222-3333-4444-555555555555.jsonl"
-  stop_at '2026-03-03 10:00:00'
+  live_helm '99999999-2222-3333-4444-555555555555'
   compact_at '2026-03-03 11:00:00' 900 90
-  stop_at '2026-03-03 12:00:00'
+  card_at '2026-03-03 12:00:00' toolu_early 'Before first Stop'
   cycle '2026-03-03 00:00:00' '2026-03-04 00:00:00'
   stop_log '2026-03-05 09:00:00' --date 2026-03-03
   assert_grep "\`$SESSION\`" "$file" "first session"
   assert_grep "\`99999999-2222-3333-4444-555555555555\`" "$file" "second session"
   assert_grep '1h 00m 00s, from 2026-03-03 08:00:00 AM PT (Stop) to 2026-03-03 09:00:00 AM PT (Stop)' "$file" "first session stretch"
+  assert_grep '| 2026-03-03 11:00:00 AM PT | 900 | 90 |' "$file" "compact before first Stop"
+  assert_grep '| Before first Stop | 2026-03-03 12:00:00 PM PT | still open |' "$file" "card before first Stop"
   pass "a day with a helm restart reports both sessions"
 }
 
@@ -226,13 +274,17 @@ test_bad_arguments_write_nothing() {
   expect_code 2 "$RC" "a home with no state"
   assert_equals '' "$(ls "$OUTDIR")" "a refused run wrote a file"
   assert_equals .watch-cycle-exits.log "$(ls -A "$FMHOME/state")" "the home's state changed"
+  stop_log '2026-03-05 09:00:00' --transcript "$TRANSCRIPT"
+  expect_code 2 "$RC" "arbitrary transcript override"
   pass "bad arguments write nothing"
 }
 
 test_daily_entry_fields
 test_backfill_counts_from_the_last_entry
+test_scheduled_run_fills_missed_days
 test_existing_file_is_kept_and_rerun_replaces_the_entry
 test_open_problems_are_reported_as_open
+test_failed_cycles_do_not_split_a_gap
 test_missing_data_is_said_not_invented
 test_two_sessions_in_one_day
 test_bad_arguments_write_nothing

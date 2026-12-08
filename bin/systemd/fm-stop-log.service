@@ -1,7 +1,8 @@
 [Unit]
-Description=Write yesterday's Firstmate stop log
+Description=Write missing Firstmate stop logs through yesterday
 
 [Service]
 Type=oneshot
-ExecStart=@FM_HOME@/bin/fm-stop-log.py --home @FM_HOME@ --out-dir @STOP_LOG_DIR@
+Environment=CLAUDE_CONFIG_DIR=@CLAUDE_CONFIG_DIR@
+ExecStart=@FM_HOME@/bin/fm-stop-log.py --home @FM_HOME@ --out-dir @STOP_LOG_DIR@ --catch-up-from @FIRST_DAY@
 TimeoutStartSec=10min

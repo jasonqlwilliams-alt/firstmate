@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Write one day of the Firstmate stop log.
+"""Write daily Firstmate stop logs.
 
 Usage:
-  fm-stop-log.py --home <dir> --out-dir <dir> [--date YYYY-MM-DD]
-                 [--since <ISO time>] [--transcript <file>]...
+  fm-stop-log.py --home <dir> --out-dir <dir>
+                 [--date YYYY-MM-DD | --catch-up-from YYYY-MM-DD] [--since <ISO time>]
 
 Writes <out-dir>/firstmate-stop-log-YYYYMMDD.md for one Pacific day (default:
-yesterday) and prints its path. The home and its transcripts are only read.
+yesterday) and prints its path. --catch-up-from fills missing or partial
+entries from the given date through yesterday. The home and its transcripts
+are only read.
 
 Sources: the helm's Claude records (bin/fm_helm_transcript.py) and the
 watcher cycle log <home>/state/.watch-cycle-exits.log. A value neither source
@@ -30,6 +32,7 @@ import argparse
 import datetime
 import os
 import re
+import subprocess
 import tempfile
 import time
 import zoneinfo
@@ -96,21 +99,18 @@ def last_entry(out_dir, day):
     return None
 
 
-def sessions_for(home, transcripts, start, end):
+def sessions_for(home, live, start, end):
     """Every helm session with activity between start and end, oldest first."""
     found = []
-    for path in transcripts or helm.home_transcripts(home):
-        if not transcripts and os.path.getmtime(path) < start:
+    for path in helm.home_transcripts(home):
+        current = live is not None and os.path.basename(path) == live + ".jsonl"
+        if not current and os.path.getmtime(path) < start:
             continue
         session = helm.scan(path)
-        if session.stops and session.first < end and session.last >= start:
+        if (session.first is not None and session.first < end
+                and (current or (session.last >= start
+                                 and (session.stops or session.compacts or session.cards)))):
             found.append(session)
-    if not found and not transcripts:
-        current = helm.helm_transcript(home)
-        if current:
-            session = helm.scan(current)
-            if session.first is not None and session.first < end:
-                found.append(session)
     return sorted(found, key=lambda session: session.first)
 
 
@@ -118,7 +118,7 @@ def longest_without_stop(session, start, end, now, current):
     """The longest stretch between Stops that touches the day, in full."""
     edges = [(session.first, "session start")] + [(when, "Stop") for when in session.stops]
     edges.append((now, "still open when this was written") if current
-                 else (session.last, "end of the session"))
+                 else (session.last, "last transcript record"))
     best = None
     for (begin, begin_label), (finish, finish_label) in zip(edges, edges[1:]):
         if begin < end and finish > start and (best is None or finish - begin > best[1] - best[0]):
@@ -134,21 +134,34 @@ def watcher_cycles(home):
     for line in read_text(os.path.join(home, "state", ".watch-cycle-exits.log")).splitlines():
         fields = dict(part.split("=", 1) for part in line.split("\t") if "=" in part)
         try:
-            cycles.append((int(fields["started_at"]), int(fields["ended_at"])))
+            pid = int(fields["watcher_pid"])
+            start, end = int(fields["started_at"]), int(fields["ended_at"])
+            holder, _, identity = fields["lock_before"].partition("|identity:")
+            if (pid > 1 and holder == "pid:%d" % pid and identity not in ("", "none")
+                    and 0 < start <= end and fields["origin"] in ("started", "attached")
+                    and fields["reason"] not in ("arm-interrupted", "confirmation-timeout",
+                                                 "handling-handoff-failed")):
+                cycles.append((start, end))
         except (KeyError, ValueError):
             continue
     return sorted(cycles)
 
 
-def live_cycle_start(home, now):
+def live_cycle_start(home):
     """When the running watcher took its lock, or None if none is beating."""
-    state = os.path.join(home, "state")
-    try:
-        if now - os.stat(os.path.join(state, ".last-watcher-beat")).st_mtime <= GAP_SECONDS:
-            return os.lstat(os.path.join(state, ".watch.lock")).st_mtime
-    except OSError:
-        pass
-    return None
+    result = subprocess.run(
+        ["bash", "-c", '''
+          unset FM_ROOT FM_ROOT_OVERRIDE FM_STATE_OVERRIDE FM_CONFIG_OVERRIDE STATE
+          export FM_HOME="$1"
+          FM_WAKE_NO_MKDIR=1 . "$2/fm-wake-lib.sh"
+          watch="$FM_HOME/bin/fm-watch.sh"
+          [ -e "$watch" ] || watch="$2/fm-watch.sh"
+          fm_watcher_healthy "$STATE" "$watch" "$3" "$FM_HOME" &&
+            fm_path_mtime "$STATE/.watch.lock"
+        ''', "_", home, helm.SCRIPT_DIR, str(GAP_SECONDS)],
+        capture_output=True, text=True,
+    )
+    return int(result.stdout) if result.returncode == 0 else None
 
 
 def watcher_gaps(home, start, end, now):
@@ -168,7 +181,7 @@ def watcher_gaps(home, start, end, now):
         covered = max(covered, finish)
     if covered < end:
         # A running cycle is logged only when it ends.
-        live = live_cycle_start(home, now)
+        live = live_cycle_start(home)
         finish = live if live is not None else now
         if finish - covered > GAP_SECONDS:
             gaps.append((covered, live))
@@ -177,21 +190,21 @@ def watcher_gaps(home, start, end, now):
         if begin < end and (finish is None or finish > start):
             rows.append([
                 pacific(begin),
-                pacific(finish) if finish is not None else "still open when this was written",
+                pacific(finish) if finish is not None else "recovery unverified as of %s" % pacific(now),
                 duration((now if finish is None else finish) - begin),
             ])
     return rows, notes
 
 
-def answered(card):
+def answered(card, current):
     if card.outcome == "open":
-        return "still open"
+        return "still open" if current else "answer not recorded"
     prefix = {"dismissed": "dismissed without an answer, ",
               "abandoned": "never answered, its turn ended "}.get(card.outcome, "")
     return prefix + pacific(card.closed)
 
 
-def session_section(session, since, since_label, start, end, now, current, waiting_since):
+def session_section(session, since, since_label, start, end, now, current):
     total = sum(1 for compact in session.compacts if compact[0] < end)
     new = [compact for compact in session.compacts if since <= compact[0] < end]
     cards = [card for card in session.cards
@@ -207,16 +220,13 @@ def session_section(session, since, since_label, start, end, now, current, waiti
     parts.append(table(["Time PT", "Tokens before", "Tokens after"], [
         [pacific(when), tokens(before), tokens(after)] for when, before, after in new
     ]) if new else "None.")
-    rows = [[card.header, pacific(card.opened), answered(card)] for card in cards]
-    if waiting_since is not None and waiting_since < end and not session.open_cards():
-        rows.append(["(header not recorded until it is answered)", pacific(waiting_since),
-                     "still open"])
+    rows = [[card.header, pacific(card.opened), answered(card, current)] for card in cards]
     parts.append("### Open human cards")
     parts.append(table(["Header", "Opened PT", "Answered PT"], rows) if rows else "None.")
     return parts
 
 
-def entry(args, day, now):
+def entry(args, day, now, live):
     start = midnight(day)
     end = min(midnight(day + datetime.timedelta(days=1)), now)
     previous = last_entry(args.out_dir, day)
@@ -229,16 +239,13 @@ def entry(args, day, now):
     parts = [BEGIN, "<!-- fm-stop-log:through=%d -->" % end,
              "## Daily entry, %s" % day.isoformat(),
              "Covers %s to %s." % (pacific(start), pacific(end))]
-    sessions = sessions_for(args.home, args.transcript, min(start, since), end)
+    sessions = sessions_for(args.home, live, min(start, since), end)
     if not sessions:
         parts.append("No helm session transcript covers this day, so the session, compact, "
                      "Stop and card fields cannot be derived.")
-    live = helm.live_session(args.home)
-    for index, session in enumerate(sessions):
-        waiting_here = helm.waiting(live) and live["sessionId"] == session.id
+    for session in sessions:
         parts += session_section(session, since, label, start, end, now,
-                                 index == len(sessions) - 1,
-                                 live["since"] if waiting_here else None)
+                                 live == session.id)
     rows, notes = watcher_gaps(args.home, start, end, now)
     parts.append("### Main watcher gaps over %d s" % GAP_SECONDS)
     parts.append(table(["Start PT", "End PT", "Duration"], rows) if rows
@@ -266,7 +273,6 @@ def write(path, text):
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
             handle.write(text)
-        os.chmod(temp, 0o644)
         os.replace(temp, path)
     except BaseException:
         os.unlink(temp)
@@ -284,16 +290,17 @@ def main(argv):
     )
     parser.add_argument("--home", required=True)
     parser.add_argument("--out-dir", required=True)
-    parser.add_argument("--date", type=datetime.date.fromisoformat)
+    dates = parser.add_mutually_exclusive_group()
+    dates.add_argument("--date", type=datetime.date.fromisoformat)
+    dates.add_argument("--catch-up-from", type=datetime.date.fromisoformat)
     parser.add_argument("--since", type=iso_time)
-    parser.add_argument("--transcript", action="append", default=[])
     args = parser.parse_args(argv)
     now = int(os.environ.get("FM_STOP_LOG_NOW") or time.time())
     today = datetime.datetime.fromtimestamp(now, PACIFIC).date()
-    day = args.date or today - datetime.timedelta(days=1)
-    if day > today:
+    if args.date is not None and args.date > today:
         parser.error("--date is in the future")
     args.out_dir = os.path.abspath(args.out_dir)
+    args.home = os.path.realpath(args.home)
     if not os.path.isdir(os.path.join(args.home, "state")):
         parser.error("--home has no state directory")
     if not os.path.isdir(args.out_dir):
@@ -301,9 +308,20 @@ def main(argv):
     state = os.path.realpath(os.path.join(args.home, "state"))
     if os.path.commonpath([state, os.path.realpath(args.out_dir)]) == state:
         parser.error("--out-dir must be outside the home's state")
-    path = log_path(args.out_dir, day)
-    write(path, merge(read_text(path), day, entry(args, day, now)))
-    print(path)
+    live = helm.live_session_id(args.home)
+    catch_up = args.catch_up_from is not None
+    yesterday = today - datetime.timedelta(days=1)
+    day = args.catch_up_from or args.date or yesterday
+    last_day = yesterday if catch_up else day
+    while day <= last_day:
+        following = day + datetime.timedelta(days=1)
+        path = log_path(args.out_dir, day)
+        existing = read_text(path)
+        through = THROUGH.search(existing)
+        if not catch_up or not through or int(through.group(1)) < midnight(following):
+            write(path, merge(existing, day, entry(args, day, now, live)))
+            print(path)
+        day = following
     return 0
 
 

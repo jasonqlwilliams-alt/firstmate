@@ -4,14 +4,17 @@
 #
 # Usage:
 #   fm-watcher-liveness-timer.sh install --home <dir> [--stop-log-dir <dir>]
+#                                [--claude-config-dir <dir>]
 #   fm-watcher-liveness-timer.sh uninstall
 #   fm-watcher-liveness-timer.sh status
 #
 # install    renders the unit files in bin/systemd/ into
 #            ${XDG_CONFIG_HOME:-~/.config}/systemd/user and enables the
-#            five-minute check. With --stop-log-dir it also enables the daily
-#            stop log, written into that directory. The units run the code in
-#            <dir>/bin, so <dir> must be a home that already has this feature.
+#            five-minute check and daily stop log. The log directory defaults
+#            to data/ beside the installer's bin/. Both units use the Claude
+#            configuration directory selected at install (CLAUDE_CONFIG_DIR or
+#            ~/.claude by default). The units run the code in the checked
+#            home's bin/, so that home must already have this feature.
 # uninstall  disables both timers and removes every unit file install wrote.
 # status     prints which units are installed and enabled. A user without
 #            lingering only gets ticks while a login session exists.
@@ -39,43 +42,47 @@ fail_usage() {
 # needs any of them is refused rather than escaped.
 absolute_dir() {  # <label> <dir>
   local dir
-  dir=$(cd "$2" 2>/dev/null && pwd) || fail_usage "$1 is not a directory"
+  dir=$(cd "$2" 2>/dev/null && pwd -P) || fail_usage "$1 is not a directory"
   case "$dir" in
     *[!A-Za-z0-9/._-]*) fail_usage "$1 has a character a unit file cannot carry plainly" ;;
   esac
   printf '%s\n' "$dir"
 }
 
-render() {  # <unit> <home> <stop-log-dir>
-  sed -e "s|@FM_HOME@|$2|g" -e "s|@STOP_LOG_DIR@|$3|g" "$SCRIPT_DIR/systemd/$1" > "$UNIT_DIR/$1"
+render() {  # <unit> <home> <stop-log-dir> <claude-config-dir> <first-day>
+  sed -e "s|@FM_HOME@|$2|g" -e "s|@STOP_LOG_DIR@|$3|g" \
+    -e "s|@CLAUDE_CONFIG_DIR@|$4|g" -e "s|@FIRST_DAY@|$5|g" \
+    "$SCRIPT_DIR/systemd/$1" > "$UNIT_DIR/$1"
 }
 
 install_units() {
-  local home='' log_dir='' name
+  local home='' log_dir="$SCRIPT_DIR/../data" claude_dir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}" name first_day
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --home) shift; home=${1:-} ;;
       --stop-log-dir) shift; log_dir=${1:-}; [ -n "$log_dir" ] || fail_usage "--stop-log-dir needs a directory" ;;
+      --claude-config-dir) shift; claude_dir=${1:-}; [ -n "$claude_dir" ] || fail_usage "--claude-config-dir needs a directory" ;;
       *) fail_usage "unknown argument: $1" ;;
     esac
     [ "$#" -eq 0 ] || shift
   done
   [ -n "$home" ] || fail_usage "install needs --home"
   home=$(absolute_dir --home "$home")
-  [ -z "$log_dir" ] || log_dir=$(absolute_dir --stop-log-dir "$log_dir")
   [ -d "$home/state" ] || fail_usage "--home has no state directory"
   if ! [ -x "$home/bin/fm-watcher-liveness.sh" ] || ! [ -x "$home/bin/fm-stop-log.py" ]; then
     fail_usage "--home does not have this feature yet; update it first"
   fi
-  set -- "$CHECK"
-  [ -z "$log_dir" ] || set -- "$@" "$LOG"
+  log_dir=$(absolute_dir --stop-log-dir "$log_dir")
+  claude_dir=$(absolute_dir --claude-config-dir "$claude_dir")
+  case "$log_dir/" in "$home/state/"*) fail_usage "--stop-log-dir must be outside the checked home's state" ;; esac
+  first_day=$(TZ=America/Los_Angeles date +%F)
   mkdir -p "$UNIT_DIR"
-  for name in "$@"; do
-    render "$name.service" "$home" "$log_dir"
-    render "$name.timer" "$home" "$log_dir"
+  for name in "$CHECK" "$LOG"; do
+    render "$name.service" "$home" "$log_dir" "$claude_dir" "$first_day"
+    render "$name.timer" "$home" "$log_dir" "$claude_dir" "$first_day"
   done
   systemctl --user daemon-reload
-  for name in "$@"; do
+  for name in "$CHECK" "$LOG"; do
     systemctl --user enable --now "$name.timer"
     printf 'enabled: %s\n' "$UNIT_DIR/$name.timer"
   done

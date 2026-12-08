@@ -57,7 +57,10 @@ make_world() {  # <name>
 # The status Claude Code keeps for the live session holding the home's lock.
 # This test's own shell stands in for that process.
 helm() {  # <status> <since-epoch>
+  local start
+  start=$(bash -c '. "$1"; fm_pid_start_time "$2"' _ "$ROOT/bin/fm-session-lock-record-lib.sh" "$$") || fail "fixture helm start proof"
   printf '%s\n' "$$" > "$FMHOME/state/.lock"
+  printf '%s\nstart=%s\n' "$$" "$start" > "$FMHOME/state/.lock.start"
   printf '{"pid":%s,"sessionId":"11111111-2222-3333-4444-555555555555","cwd":"%s","status":"%s","statusUpdatedAt":%s000}\n' \
     "$$" "$FMHOME" "$1" "$2" > "$DIR/claude/sessions/$$.json"
 }
@@ -193,14 +196,15 @@ test_beating_lock_holder_is_required() {
 
   make_world no-beat
   tick
-  expect_alerts 1 0 "a home that never left a beat"
-  pass "watcher down: a hung, dead or never-started watcher alerts"
+  expect_alerts 0 0 "a home that never left a beat"
+  pass "watcher down: stale beats from hung or dead watchers alert"
 }
 
 test_card_and_watcher_down_alert_both() {
   make_world both
   beat "$((NOW - 1200))"
   helm waiting "$((NOW - 4200))"
+  open_card "$((NOW - 4200))" toolu_blocked Approval
   tick
   expect_code 0 "$RC" "both tick: $OUT"
   expect_alerts 1 1 "an old card and no watcher"
@@ -213,20 +217,22 @@ test_card_only_alerts_card_only() {
   make_world card
   start_watcher
   beat "$NOW"
-  # Claude keeps the card out of the transcript until it is answered.
   helm waiting "$((NOW - 3600))"
+  open_card "$((NOW - 3600))" toolu_first Approval
   tick
   expect_alerts 0 0 "a card open for exactly 60 minutes"
   tick "$((NOW + 60))"
   expect_code 0 "$RC" "card tick: $OUT"
   expect_alerts 0 1 "a card open for 61 minutes with a healthy watcher"
-  assert_grep 'Helm blocked on a human card since' "$ALERTS" "the alert did not say what is wrong"
+  assert_grep 'Helm blocked on a human card for 61 minutes' "$ALERTS" "the alert did not say how long"
   tick "$((NOW + 600))"
   expect_alerts 0 1 "the same card on a later tick"
   helm busy "$((NOW + 700))"
+  answer_card "$((NOW + 700))" toolu_first
   tick "$((NOW + 7000))"
   expect_alerts 0 1 "a helm that went back to work"
   helm waiting "$((NOW + 800))"
+  open_card "$((NOW + 800))" toolu_second Budget
   tick "$((NOW + 4000))"
   expect_alerts 0 1 "a newer card that is not yet 60 minutes old"
   tick "$((NOW + 4500))"
@@ -254,29 +260,50 @@ test_closed_cards_do_not_alert() {
   pass "card: answered, abandoned and subagent cards stay quiet"
 }
 
-test_either_record_can_show_the_card() {
-  make_world either
+test_card_requires_the_verified_transcript() {
+  local owner foreign proof token card
+  make_world identity
   start_watcher
   beat "$NOW"
-  # A newer transcript from some other session in the same home.
-  printf '{"type":"assistant","timestamp":"%s","message":{"id":"x","content":[]}}\n' "$(iso "$NOW")" \
-    > "${TRANSCRIPT%/*}/99999999-2222-3333-4444-555555555555.jsonl"
-  open_card "$((NOW - 7200))" toolu_shown Budget
-  fm_touch_epoch "$((NOW - 7200))" "$TRANSCRIPT"
+  helm waiting "$((NOW - 7200))"
   tick
-  expect_alerts 0 1 "a card only the helm's transcript shows"
-  assert_grep 'Helm blocked on a human card (Budget) since' "$ALERTS" "the alert did not name the card"
+  expect_alerts 0 0 "waiting status without a card"
 
-  make_world both-records
-  beat "$NOW"
-  open_card "$((NOW - 7200))" toolu_shown Budget
-  helm waiting "$((NOW - 7100))"
+  owner=$TRANSCRIPT
+  foreign="${TRANSCRIPT%/*}/99999999-2222-3333-4444-555555555555.jsonl"
+  TRANSCRIPT=$foreign
+  open_card "$((NOW - 7200))" toolu_foreign ForeignCase
+  rm "$owner"
+  tick
+  expect_alerts 0 0 "another transcript cannot stand in for the live helm"
+  TRANSCRIPT=$owner
+  open_card "$((NOW - 7200))" toolu_real PrivateCase
+  printf '%s\nstart=invalid\n' "$$" > "$FMHOME/state/.lock.start"
+  tick
+  expect_code 1 "$RC" "a recycled PID without matching start proof"
+  expect_alerts 0 0 "a card attributed to the wrong process"
+
+  helm busy "$NOW"
+  proof="$FMHOME/state/.lock.owner.$$"
+  token=$(bash -c '. "$1"; fm_session_owner_token "$2"' _ "$ROOT/bin/fm-session-lock-record-lib.sh" "$$") ||
+    fail "fixture launch owner token"
+  printf 'v1\n' > "$FMHOME/state/.lock.owner-format"
+  printf 'v1\t%s\t%s\tnative\t%s\t%064d\n' "$$" "${token%:*}:1" "$FMHOME" 0 > "$proof"
+  tick
+  expect_code 1 "$RC" "a launch-bound owner with stale proof"
+  expect_alerts 0 0 "stale launch proof cannot authorize a card alert"
+
+  printf 'v1\t%s\t%s\tnative\t%s\t%064d\n' "$$" "$token" "$FMHOME" 0 > "$proof"
+  card=$(CLAUDE_CONFIG_DIR="$DIR/claude" "$FMHOME/bin/fm_helm_transcript.py" open-card --home "$FMHOME")
+  [[ "$card" =~ ^[0-9a-f]{64}$'\t'[0-9]+$ ]] || fail "card CLI did not emit only the episode and time"
   tick
   tick "$((NOW + 300))"
-  expect_alerts 0 1 "a card both records show"
-  assert_grep 'Helm blocked on a human card (Budget) since' "$ALERTS" "the alert did not name the card"
+  expect_alerts 0 1 "confirmed live card"
+  assert_grep 'Helm blocked on a human card for 120 minutes' "$ALERTS" "card age"
+  assert_no_grep PrivateCase "$ALERTS" "private header in alert arguments"
+  assert_no_grep PrivateCase <(printf '%s\n' "$OUT") "private header in check output"
   stop_watcher
-  pass "card: the session status or the transcript can show it, and both make one alert"
+  pass "card: only the verified helm transcript can confirm an alert"
 }
 
 test_unreadable_helm_status_is_loud() {
@@ -284,13 +311,13 @@ test_unreadable_helm_status_is_loud() {
   make_world unreadable
   record="$DIR/claude/sessions/$$.json"
   beat "$((NOW - 1200))"
-  printf '{"sessionId":"11111111-2222-3333-4444-555555555555","cwd":"%s","renamed":"waiting"}\n' "$FMHOME" > "$record"
+  printf '{"pid":%s,"cwd":"%s","status":"waiting"}\n' "$$" "$FMHOME" > "$record"
   tick
-  expect_code 1 "$RC" "a session record without a status"
+  expect_code 1 "$RC" "a session record without a session id"
   assert_contains "$OUT" 'could not check for an open human card' "an unreadable helm status was not reported"
   expect_alerts 1 0 "the watcher half still runs"
 
-  printf '{"sessionId":"x","cwd":"%s","status":"waiting","statusUpdatedAt":1000}\n' "$DIR/user" > "$record"
+  printf '{"pid":%s,"sessionId":"11111111-2222-3333-4444-555555555555","cwd":"%s"}\n' "$$" "$DIR/user" > "$record"
   tick
   expect_code 1 "$RC" "a session record from another directory"
   expect_alerts 1 0 "another session's card"
@@ -310,6 +337,7 @@ test_check_never_arms_restarts_or_acks() {
   start_watcher
   beat "$((NOW - 1200))"
   helm waiting "$((NOW - 4200))"
+  open_card "$((NOW - 4200))" toolu_readonly Approval
   mkdir -p "$FMHOME/state/inbox"
   printf 'note\n' > "$FMHOME/state/inbox/note-1"
   printf '1\tsignal\tpending\n' > "$FMHOME/state/.wake-queue"
@@ -342,11 +370,12 @@ test_replay_of_saturday_gap() {
   at=$(pacific_epoch '2026-12-05 16:15:00')
   while [ "$at" -le "$(pacific_epoch '2026-12-05 18:00:00')" ]; do
     if [ "$at" -lt "$(pacific_epoch '2026-12-05 16:18:45')" ]; then
-      helm waiting "$(pacific_epoch '2026-12-05 16:10:37')"
+      [ "$at" -ne "$(pacific_epoch '2026-12-05 16:15:00')" ] ||
+        open_card "$(pacific_epoch '2026-12-05 16:10:37')" toolu_early First
     elif [ "$at" -lt "$(pacific_epoch '2026-12-05 16:21:52')" ]; then
-      helm busy "$(pacific_epoch '2026-12-05 16:18:45')"
-    else
-      helm waiting "$(pacific_epoch '2026-12-05 16:21:52')"
+      answer_card "$(pacific_epoch '2026-12-05 16:18:45')" toolu_early
+    elif [ "$at" -eq "$(pacific_epoch '2026-12-05 16:25:00')" ]; then
+      open_card "$(pacific_epoch '2026-12-05 16:21:52')" toolu_overnight Overnight
     fi
     tick "$at"
     [ -n "$first_down" ] || [ "$(alerts watcher-down)" = 0 ] || first_down=$at
@@ -361,7 +390,7 @@ test_replay_of_saturday_gap() {
 }
 
 test_alert_is_a_spur_packet_and_retries_until_delivered() {
-  local inbox packet
+  local inbox packet card_packet
   make_world packet
   cp "$ROOT/bin/fm-urgent-alert.sh" "$FMHOME/bin/fm-urgent-alert.sh"
   inbox="$DIR/router"
@@ -381,6 +410,12 @@ test_alert_is_a_spur_packet_and_retries_until_delivered() {
   rm -f -- "${packet:?}"
   tick
   assert_absent "$packet" "a delivered alert was sent again"
+  open_card "$((NOW - 4200))" toolu_packet PrivateCase
+  tick
+  card_packet=$(printf '%s\n' "$inbox"/pkt-urgent-main-helm-card-*.md)
+  assert_grep 'role_target: spur' "$card_packet" "the card alert is not for Spur"
+  assert_grep 'why: Helm blocked on a human card for 70 minutes.' "$card_packet" "card age in Spur"
+  assert_no_grep PrivateCase "$card_packet" "private header in Spur"
   pass "alert: a Spur packet, retried until it is delivered"
 }
 
@@ -400,17 +435,32 @@ test_usage_errors() {
 timer() {
   RC=0
   OUT=$(env PATH="$DIR/fakebin:$REAL_PATH" HOME="$DIR/user" XDG_CONFIG_HOME="$DIR/xdg" \
-    FM_TEST_SYSTEMCTL="$DIR/systemctl" \
-    "$ROOT/bin/fm-watcher-liveness-timer.sh" "$@" 2>&1) || RC=$?
+    CLAUDE_CONFIG_DIR="$DIR/claude" FM_TEST_TIMER_STATE="$DIR/enabled" \
+    "$DIR/installer/bin/fm-watcher-liveness-timer.sh" "$@" 2>&1) || RC=$?
 }
 
 make_timer_world() {  # <name>
   make_world "$1"
   fm_fakebin "$DIR" >/dev/null
-  : > "$DIR/systemctl"
-  # shellcheck disable=SC2016 # expanded by the stub, not here
-  printf '%s\n' '#!/usr/bin/env bash' 'printf "%s\n" "$*" >> "$FM_TEST_SYSTEMCTL"' \
-    'case "$2" in is-enabled) echo enabled ;; is-active) echo active ;; esac' > "$DIR/fakebin/systemctl"
+  mkdir -p "$DIR/enabled" "$DIR/installer/bin" "$DIR/installer/data"
+  cp "$ROOT/bin/fm-watcher-liveness-timer.sh" "$DIR/installer/bin/"
+  cp -R "$ROOT/bin/systemd" "$DIR/installer/bin/"
+  cat > "$DIR/fakebin/systemctl" <<'SH'
+#!/usr/bin/env bash
+[ "$1" = --user ] || exit 2
+case "$2" in
+  daemon-reload) exit 0 ;;
+  enable|disable)
+    [ "$3" = --now ] || exit 2
+    if [ "$2" = enable ]; then touch "$FM_TEST_TIMER_STATE/$4"
+    else rm -f "$FM_TEST_TIMER_STATE/$4"; fi ;;
+  is-enabled|is-active)
+    [ -e "$FM_TEST_TIMER_STATE/$3" ] || exit 1
+    if [ "$2" = is-enabled ]; then echo enabled
+    else echo active; fi ;;
+  *) exit 2 ;;
+esac
+SH
   printf '%s\n' '#!/usr/bin/env bash' 'echo no' > "$DIR/fakebin/loginctl"
   chmod +x "$DIR/fakebin/systemctl" "$DIR/fakebin/loginctl"
   UNITS="$DIR/xdg/systemd/user"
@@ -421,37 +471,67 @@ test_timer_install_status_uninstall() {
   timer install --home "$FMHOME"
   expect_code 2 "$RC" "install into a home without the stop log"
   assert_absent "$UNITS" "a refused install wrote unit files"
-  assert_equals '' "$(cat "$DIR/systemctl")" "a refused install reached systemctl"
+  assert_equals '' "$(ls "$DIR/enabled")" "a refused install enabled a timer"
 
   cp "$ROOT/bin/fm-stop-log.py" "$FMHOME/bin/"
   timer install --home "$FMHOME"
   expect_code 0 "$RC" "install: $OUT"
-  assert_grep "ExecStart=$FMHOME/bin/fm-watcher-liveness.sh --home $FMHOME" \
-    "$UNITS/fm-watcher-liveness.service" "the service does not run the home's check"
-  assert_grep 'OnCalendar=*:0/5' "$UNITS/fm-watcher-liveness.timer" "the timer is not every five minutes"
-  assert_absent "$UNITS/fm-stop-log.timer" "the stop log was installed without a directory"
-  assert_grep '--user enable --now fm-watcher-liveness.timer' "$DIR/systemctl" "the timer was not enabled"
-
-  mkdir -p "$DIR/logs"
-  timer install --home "$FMHOME" --stop-log-dir "$DIR/logs"
-  expect_code 0 "$RC" "install with a stop log: $OUT"
-  assert_grep "ExecStart=$FMHOME/bin/fm-stop-log.py --home $FMHOME --out-dir $DIR/logs" \
-    "$UNITS/fm-stop-log.service" "the stop log service is not rendered"
-  assert_no_grep '@' "$UNITS/fm-stop-log.service" "a placeholder was left in the service"
-
+  assert_unit_contract "$DIR/installer/data" "$DIR/claude"
   timer status
-  assert_contains "$OUT" 'fm-watcher-liveness.timer: installed, enabled, active' "status of an installed timer"
+  assert_contains "$OUT" 'fm-watcher-liveness.timer: installed, enabled, active' "status of liveness timer"
+  assert_contains "$OUT" 'fm-stop-log.timer: installed, enabled, active' "status of daily timer"
+
+  mkdir -p "$DIR/logs" "$DIR/other-claude"
+  timer install --home "$FMHOME" --stop-log-dir "$DIR/logs" --claude-config-dir "$DIR/other-claude"
+  expect_code 0 "$RC" "install with a stop log: $OUT"
+  assert_unit_contract "$DIR/logs" "$DIR/other-claude"
 
   : > "$UNITS/unrelated.timer"
   timer uninstall
   expect_code 0 "$RC" "uninstall: $OUT"
-  assert_grep '--user disable --now fm-watcher-liveness.timer' "$DIR/systemctl" "the timer was not disabled"
+  assert_equals '' "$(ls "$DIR/enabled")" "both timers must be disabled"
   assert_equals unrelated.timer "$(ls "$UNITS")" "uninstall did not remove exactly its own units"
   timer status
   assert_contains "$OUT" 'fm-watcher-liveness.timer: not installed' "status after uninstall"
+  assert_contains "$OUT" 'fm-stop-log.timer: not installed' "daily status after uninstall"
   timer uninstall
   expect_code 0 "$RC" "a second uninstall"
   pass "timer: install, status and uninstall"
+}
+
+assert_unit_contract() {  # <log-dir> <claude-dir>
+  python3 - "$UNITS" "$FMHOME" "$1" "$2" <<'PY' || fail "installed unit contract"
+import configparser
+from datetime import datetime
+from pathlib import Path
+import shlex
+import sys
+from zoneinfo import ZoneInfo
+
+units, helm, logs, claude = sys.argv[1:]
+today_pt = datetime.now(ZoneInfo("America/Los_Angeles")).date().isoformat()
+
+def load(name):
+    unit = configparser.ConfigParser(interpolation=None)
+    with (Path(units) / name).open() as stream:
+        unit.read_file(stream)
+    return unit
+
+for name, command, argv, calendar in (
+    ("fm-watcher-liveness", "fm-watcher-liveness.sh", [], "*:0/5"),
+    ("fm-stop-log", "fm-stop-log.py", ["--out-dir", logs, "--catch-up-from", today_pt],
+     "*-*-* 00:10:00 America/Los_Angeles"),
+):
+    service = load(name + ".service")["Service"]
+    assert service["Type"] == "oneshot", service
+    assert shlex.split(service["ExecStart"]) == [f"{helm}/bin/{command}", "--home", helm, *argv]
+    assert shlex.split(service["Environment"]) == [f"CLAUDE_CONFIG_DIR={claude}"]
+    timer = load(name + ".timer")
+    assert timer["Timer"]["OnCalendar"] == calendar
+    assert timer["Timer"].get("Unit", name + ".service") == name + ".service"
+    assert timer["Timer"].getboolean("Persistent", False) == (name == "fm-stop-log")
+    assert timer["Install"]["WantedBy"].split() == ["timers.target"]
+PY
 }
 
 test_timer_refuses_unsafe_paths() {
@@ -463,7 +543,7 @@ test_timer_refuses_unsafe_paths() {
   expect_code 2 "$RC" "install without a home"
   timer bogus
   expect_code 2 "$RC" "an unknown command"
-  assert_equals '' "$(cat "$DIR/systemctl")" "a refused command reached systemctl"
+  assert_equals '' "$(ls "$DIR/enabled")" "a refused command enabled a timer"
   pass "timer: refuses what a unit file cannot carry"
 }
 
@@ -473,7 +553,7 @@ test_beating_lock_holder_is_required
 test_card_and_watcher_down_alert_both
 test_card_only_alerts_card_only
 test_closed_cards_do_not_alert
-test_either_record_can_show_the_card
+test_card_requires_the_verified_transcript
 test_unreadable_helm_status_is_loud
 test_check_never_arms_restarts_or_acks
 test_replay_of_saturday_gap

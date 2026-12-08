@@ -7,22 +7,17 @@ bin/fm-watcher-liveness.sh and bin/fm-stop-log.py are its two readers.
 Usage:
   fm_helm_transcript.py open-card --home <dir>
 
-Prints `<episode> TAB <opened-epoch> TAB <header>` when the home's helm is
-waiting on a human, or nothing when it is not. The header is empty when Claude
-has not recorded it yet. Exit 1 means the question could not be answered.
+Prints `<episode> TAB <opened-epoch>` for the verified helm's oldest confirmed
+open AskUserQuestion, or nothing when its transcript shows no open card.
+Exit 1 means the live session could not be verified or read.
 
 Two records are read, both under $CLAUDE_CONFIG_DIR (default ~/.claude):
 
-  sessions/<pid>.json   the live session's status. The pid is the one in
-                        <home>/state/.lock. Status "waiting" means the helm is
-                        blocked on a human, since its statusUpdatedAt.
+  sessions/<pid>.json   the live session id for the home's verified lock owner.
   projects/.../*.jsonl  the session transcript: Stops, compacts, and
                         AskUserQuestion cards with their headers.
 
-The status is the only live signal. Claude Code holds a card back from the
-transcript until it is answered, so the transcript alone would report no card
-for as long as one is open. A card the transcript does show as open still
-counts. One whose turn has ended or moved on without a result was abandoned.
+A card whose turn has ended or moved on without a result was abandoned.
 """
 
 import sys
@@ -32,11 +27,25 @@ sys.dont_write_bytecode = True
 import argparse
 import datetime
 import glob
+import hashlib
 import json
 import os
 import re
+import subprocess
 
 MARKERS = (b"stop_hook_summary", b"compact_boundary", b"AskUserQuestion")
+SESSION_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
+SECRET = re.compile(
+    r"\b(?:pass(?:word|phrase|wd)s?|secrets?|credentials?|bearer|"
+    r"(?:api|access|private|ssh|client|signing)[ _-]*keys?|"
+    r"(?:access|auth|refresh|session|api)[ _-]*tokens?)\b|"
+    r"\b(?:keys?|tokens?)\s*[:=]|"
+    r"\b(?:sk[-_]|gh[pousr]_|github_pat_|xox[baprs]-|AKIA|ASIA)[\w-]{8,}|"
+    r"\beyJ[\w-]+\.[\w-]+\.[\w-]+|"
+    r"://[^/\s]+:[^/\s]+@|\b[A-Za-z0-9_+/=-]{24,}\b",
+    re.I,
+)
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
 
 class Card:
@@ -88,7 +97,8 @@ def _headers(tool_input):
         header = question.get("header") if isinstance(question, dict) else None
         if isinstance(header, str) and header.strip():
             names.append(re.sub(r"[\s\x00-\x1f\x7f]+", " ", header).strip())
-    return " / ".join(names)[:80] or "(no header)"
+    return " / ".join("[redacted]" if SECRET.search(name) else name
+                      for name in names)[:80] or "(no header)"
 
 
 def _message(record):
@@ -118,10 +128,10 @@ def _apply(session, record, when):
             if card.message_id != message_id:
                 card.close(when, "abandoned")
         for block in _blocks(record):
-            if block.get("type") == "tool_use" and block.get("name") == "AskUserQuestion":
-                session.cards.append(
-                    Card(str(block.get("id")), message_id, _headers(block.get("input")), when)
-                )
+            card_id = block.get("id")
+            if (block.get("type") == "tool_use" and block.get("name") == "AskUserQuestion"
+                    and isinstance(card_id, str) and card_id):
+                session.cards.append(Card(card_id, message_id, _headers(block.get("input")), when))
     elif kind == "user":
         for block in _blocks(record):
             if block.get("type") != "tool_result":
@@ -149,9 +159,11 @@ def scan(path):
                 continue
             if session.first is None:
                 session.first = when
+            session.last = when
             _apply(session, record, when)
     last = _load(last_stamped) if last_stamped else None
-    session.last = (epoch(last.get("timestamp")) if last else None) or session.first
+    if last and not last.get("isSidechain"):
+        session.last = epoch(last.get("timestamp")) or session.last
     return session
 
 
@@ -162,39 +174,39 @@ def claude_dir():
 def home_transcripts(home):
     """Every transcript Claude keeps for sessions started in this home."""
     slug = re.sub(r"[^A-Za-z0-9]", "-", os.path.realpath(home))
-    return glob.glob(os.path.join(glob.escape(claude_dir()), "projects", slug, "*.jsonl"))
+    paths = glob.glob(os.path.join(glob.escape(claude_dir()), "projects", slug, "*.jsonl"))
+    return [path for path in paths
+            if SESSION_ID.fullmatch(os.path.splitext(os.path.basename(path))[0])]
 
 
-def live_session(home):
-    """The session record of the live process holding this home's lock, or None."""
-    try:
-        with open(os.path.join(home, "state", ".lock"), encoding="utf-8") as handle:
-            pid = int(handle.readline().strip())
-        os.kill(pid, 0)
-        with open(os.path.join(claude_dir(), "sessions", "%d.json" % pid), encoding="utf-8") as handle:
-            record = json.load(handle)
-        if os.path.realpath(record["cwd"]) != os.path.realpath(home):
-            return None
-        if not isinstance(record["sessionId"], str) or not isinstance(record["status"], str):
-            return None
-        record["since"] = record["statusUpdatedAt"] / 1000
-        return record
-    except (OSError, OverflowError, ValueError, KeyError, TypeError):
+def live_session_id(home):
+    """The Claude session id for one verified snapshot of the home lock."""
+    owner = subprocess.run(
+        ["bash", "-c", '''
+          export FM_HOME="$1"
+          . "$2/fm-session-lock-record-lib.sh"
+          fm_session_lock_read "$FM_HOME/state/.lock" &&
+            [ -n "$FM_SESSION_LOCK_START" ] &&
+            [ "$FM_SESSION_LOCK_KIND" != startup ] &&
+            fm_session_owner_liveness "$FM_SESSION_LOCK_PID" "$FM_SESSION_LOCK_START" &&
+            printf '%s\n' "$FM_SESSION_LOCK_PID"
+        ''', "_", home, SCRIPT_DIR],
+        capture_output=True, text=True,
+    )
+    if owner.returncode:
         return None
-
-
-def waiting(record):
-    return record is not None and record["status"] == "waiting"
-
-
-def helm_transcript(home):
-    """The live helm's transcript, else this home's newest, else None."""
-    record = live_session(home)
-    paths = home_transcripts(home)
-    for path in paths:
-        if record and os.path.basename(path) == record["sessionId"] + ".jsonl":
-            return path
-    return max(paths, key=os.path.getmtime, default=None)
+    try:
+        pid = int(owner.stdout)
+        path = os.path.join(claude_dir(), "sessions", "%d.json" % pid)
+        with open(path, encoding="utf-8") as handle:
+            record = json.load(handle)
+        sid = record["sessionId"]
+        if (record["pid"] == pid and os.path.realpath(record["cwd"]) == os.path.realpath(home)
+                and SESSION_ID.fullmatch(sid)):
+            return sid
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None
 
 
 def main(argv):
@@ -204,20 +216,22 @@ def main(argv):
     parser.add_argument("command", choices=["open-card"])
     parser.add_argument("--home", required=True)
     args = parser.parse_args(argv)
-    record = live_session(args.home)
-    path = helm_transcript(args.home)
-    try:
-        cards = scan(path).open_cards() if path else []
-    except OSError:
-        cards = []
-    if waiting(record):
-        header = cards[0].header if cards else ""
-        print("%s-%d\t%d\t%s" % (record["sessionId"], record["since"], record["since"], header))
-    elif cards:
-        print("%s\t%d\t%s" % (cards[0].id, cards[0].opened, cards[0].header))
-    elif record is None:
-        print("no live Claude session with a status holds this home's lock", file=sys.stderr)
+    sid = live_session_id(args.home)
+    if sid is None:
+        print("no verified live Claude session holds this home's lock", file=sys.stderr)
         return 1
+    path = next((p for p in home_transcripts(args.home) if os.path.basename(p) == sid + ".jsonl"), None)
+    if path is None:
+        return 0
+    try:
+        cards = scan(path).open_cards()
+    except OSError:
+        print("could not read the live Claude transcript", file=sys.stderr)
+        return 1
+    if cards:
+        card = min(cards, key=lambda item: item.opened)
+        episode = hashlib.sha256((sid + "\0" + card.id).encode("utf-8")).hexdigest()
+        print("%s\t%d" % (episode, card.opened))
     return 0
 
 

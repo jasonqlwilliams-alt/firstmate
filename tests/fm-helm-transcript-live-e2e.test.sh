@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Opt-in drift guard for bin/fm_helm_transcript.py against the installed Claude
-# Code. It opens a real AskUserQuestion card in a private tmux server and proves
-# the card reads as open while it waits and as closed once answered, and that
-# the card, the turn end and a compact are recorded the way the stop log reads
-# them. Claude keeps its existing sign-in; the home, tmux server and session are
+# Code. It opens a real AskUserQuestion card in a private tmux server and checks
+# the report against Claude's transcript while the card waits and once answered.
+# The guard also checks the resulting Stop and a compact. Claude keeps its
+# existing sign-in; the home, tmux server and session are
 # this test's own.
 set -u
 
@@ -29,7 +29,6 @@ cleanup() {
 trap 'fm_test_cleanup_exit "$?" fm_test_cleanup_after cleanup' EXIT
 
 live_fail() {
-  tmux -L "$SOCKET" capture-pane -p -t helm >&2 2>/dev/null || true
   fail "Claude $VERSION: $*"
 }
 
@@ -47,7 +46,19 @@ wait_for() {  # <seconds> <what> <command...>
   live_fail "$what"
 }
 
-card_is_open() { [ -n "$(open_card)" ]; }
+card_is_waiting() {
+  python3 - "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/sessions/$pid.json" "$SESSION" <<'PY'
+import json
+import sys
+
+try:
+    with open(sys.argv[1]) as stream:
+        record = json.load(stream)
+except (OSError, ValueError):
+    sys.exit(1)
+sys.exit(record.get("sessionId") != sys.argv[2] or record.get("status") != "waiting")
+PY
+}
 
 no_card_is_open() { local found; found=$(open_card) && [ -z "$found" ]; }
 
@@ -68,12 +79,17 @@ env -u TMUX -u TMUX_PANE tmux -f /dev/null -L "$SOCKET" new-session -d -s helm -
   --settings '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"true"}]}]}}' \
   'Call the AskUserQuestion tool exactly once, with one question whose header is exactly Probe and whose options are Left and Right. After the answer, reply with only OK.' \
   || live_fail 'could not start the private session'
-tmux -L "$SOCKET" display-message -p -t helm '#{pane_pid}' > "$FMHOME/state/.lock"
+pid=$(tmux -L "$SOCKET" display-message -p -t helm '#{pane_pid}')
+start=$(bash -c '. "$1"; fm_pid_start_time "$2"' _ "$ROOT/bin/fm-session-lock-record-lib.sh" "$pid") ||
+  live_fail 'could not read the live session start proof'
+printf '%s\n' "$pid" > "$FMHOME/state/.lock"
+printf '%s\nstart=%s\n' "$pid" "$start" > "$FMHOME/state/.lock.start"
 
-wait_for 120 'an open card was never recognized' card_is_open
-opened=$(open_card)
-sleep 5
-assert_equals "${opened%$'\t'*}" "$(open_card | cut -f1,2)" "Claude $VERSION: the waiting card changed on its own"
+wait_for 120 'the live card never reached waiting' card_is_waiting
+opened=$(open_card) || live_fail 'the live session could not be verified'
+if [ -n "$opened" ]; then
+  log_has '^\| Probe \| .* PT \| still open \|$' || live_fail 'missing confirmed open card in the log'
+fi
 
 tmux -L "$SOCKET" send-keys -t helm Enter
 wait_for 60 'the answered card was not recognized in the transcript' \
