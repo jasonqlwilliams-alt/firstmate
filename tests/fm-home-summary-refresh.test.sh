@@ -401,6 +401,10 @@ jq -e . "$HOME_DIR/state/home-summary.json" >/dev/null \
   || fail "killing the writer exposed invalid JSON at the ledger path"
 cmp -s "$TMP_ROOT/prior-ledger.json" "$HOME_DIR/state/home-summary.json" \
   || fail "killing the writer replaced the prior complete ledger"
+for leaked in "$HOME_DIR/state"/.home-summary.json.* "$HOME_DIR/state"/.home-summary-error.* \
+  "$HOME_DIR/state"/.home-summary-refresh.lock{,.owner.*}; do
+  [[ ! -e "$leaked" && ! -L "$leaked" ]] || fail "killed refresh left ${leaked##*/}"
+done
 
 # Observe the ledger continuously through one successful replacement. Every read
 # must parse, and the final document must be the newly computed complete summary.
@@ -466,6 +470,8 @@ while [ ! -e "$LOCK_MARKER" ] && [ "$i" -lt 100 ]; do
   i=$((i + 1))
 done
 [ -e "$LOCK_MARKER" ] || fail "could not hold the publication lock for timeout coverage"
+held_owner=$(readlink "$HOME_DIR/state/.home-summary-refresh.lock")
+touch "$HOME_DIR/state/.home-summary.json.held"
 started=$(date +%s)
 PATH="$FAKEBIN:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$HOME_DIR" \
   FM_HOME_SUMMARY_TIMEOUT=1 "$WRITER" --best-effort \
@@ -477,10 +483,67 @@ PATH="$FAKEBIN:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$HOME_DIR" \
   || fail "repeated lock timeout changed the best-effort caller result"
 [ "$(grep -c 'refresh exceeded its 1-second deadline' "$HOME_DIR/state/.home-summary-refresh.log" 2>/dev/null || true)" -ge 2 ] \
   || fail "repeated publication lock timeouts vanished from failure reporting"
+[ "$(readlink "$HOME_DIR/state/.home-summary-refresh.lock")" = "$held_owner" ] \
+  && [ -d "$held_owner" ] && [ -f "$HOME_DIR/state/.home-summary.json.held" ] \
+  || fail "cleanup disturbed a live refresh's lock or temporary file"
 kill "$LOCK_HOLDER_PID" >/dev/null 2>&1 || true
 wait "$LOCK_HOLDER_PID" >/dev/null 2>&1 || true
 LOCK_HOLDER_PID=
 pass "best-effort refresh bounds publication lock acquisition"
+
+# A producer that ignores TERM can hold the worker in a foreground command
+# until the deadline monitor kills the whole group.
+TIMEOUT_HOME="$TMP_ROOT/timeout-home"
+timeout_state="$TIMEOUT_HOME/state"
+timeout_lock="$timeout_state/.home-summary-refresh.lock"
+mkdir -p "$TIMEOUT_HOME/bin" "$timeout_state"
+for script in fm-home-summary-refresh.sh fm-timeout-lib.sh fm-wake-lib.sh fm-session-lock-record-lib.sh; do
+  cp "$ROOT/bin/$script" "$TIMEOUT_HOME/bin/"
+done
+cat > "$TIMEOUT_HOME/bin/fm-fleet-snapshot.sh" <<'SH'
+#!/usr/bin/env bash
+trap '' TERM
+printf 'partial producer output\n'
+printf 'partial diagnostic\n' >&2
+touch "$FM_HOME/producer-started"
+exec sleep 30
+SH
+chmod +x "$TIMEOUT_HOME/bin/fm-fleet-snapshot.sh"
+cp "$HOME_DIR/state/home-summary.json" "$timeout_state/home-summary.json"
+touch "$timeout_state/.home-summary.json.orphan" "$timeout_state/.home-summary-refresh.log"
+printf 'keep\n' > "$timeout_state/.home-summary.json.nonempty"
+ln -s "$timeout_state/.home-summary-refresh.log" "$timeout_state/.home-summary.json.link"
+mkdir "$timeout_lock".owner.{dead,old,fresh,live} "$timeout_lock.steal.owner.old"
+ln -s "$timeout_lock.owner.live" "$timeout_lock.owner.link"
+dead_pid=$(bash -c 'printf "%s\n" "$$"')
+printf '%s\n' "$dead_pid" > "$timeout_lock.owner.dead/pid"
+printf '%s\n' "$$" > "$timeout_lock.owner.live/pid"
+touch -t 200001010000 "$timeout_lock.owner.old" "$timeout_lock.steal.owner.old"
+
+timeout_rc=0
+FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$TIMEOUT_HOME" FM_HOME_SUMMARY_TIMEOUT=2 \
+  FM_LOCK_STALE_AFTER=30 "$TIMEOUT_HOME/bin/fm-home-summary-refresh.sh" \
+  2>"$TMP_ROOT/producer-timeout.err" || timeout_rc=$?
+[ -f "$TIMEOUT_HOME/producer-started" ] && [ "$timeout_rc" -eq 124 ] \
+  || fail "the fixture producer did not run to the deadline (exit $timeout_rc)"
+grep -F 'refresh exceeded its 2-second deadline' "$TMP_ROOT/producer-timeout.err" >/dev/null \
+  || fail "cleanup changed the deadline diagnostic"
+cmp -s "$HOME_DIR/state/home-summary.json" "$timeout_state/home-summary.json" \
+  || fail "timed-out producer changed the prior ledger"
+for leaked in "$timeout_state"/.home-summary-error.* \
+  "$timeout_state/.home-summary.json.orphan" "$timeout_lock"{,.owner.dead,.owner.old}; do
+  [[ ! -e "$leaked" && ! -L "$leaked" ]] || fail "deadline cleanup left ${leaked##*/}"
+done
+for retained in "$timeout_state"/.home-summary.json.{nonempty,link} \
+  "$timeout_state/.home-summary-refresh.log" "$timeout_lock".owner.{fresh,live,link} \
+  "$timeout_lock.steal.owner.old"; do
+  [ -e "$retained" ] || fail "deadline cleanup removed ${retained##*/}"
+done
+payloads=("$timeout_state"/.home-summary.json.*)
+[ "${#payloads[@]}" -eq 2 ] || fail "deadline cleanup left an extra publication file"
+owners=("$timeout_lock".owner.*)
+[ "${#owners[@]}" -eq 3 ] || fail "deadline cleanup left an extra refresh lock owner"
+pass "producer deadline cleans this run and only eligible orphans"
 
 HANGBIN="$TMP_ROOT/hangbin"
 REAL_JQ=$(command -v jq)

@@ -18,6 +18,9 @@
 # timeout owner bounds the complete refresh with FM_HOME_SUMMARY_TIMEOUT
 # (default 60 seconds). No reader can observe temporary output through the
 # ledger path.
+# The parent supplies run-specific temporary paths so it can remove them even
+# if the timed worker dies before its traps run. Failed workers also trigger a
+# bounded, nonwaiting cleanup attempt under the refresh lock.
 #
 # With --best-effort, a failure is appended to the bounded home-local
 # state/.home-summary-refresh.log when available, with stderr as the bounded
@@ -64,6 +67,7 @@ case "${1:-}" in
     HOME_SUMMARY_MODE=worker
     BEST_EFFORT=${FM_HOME_SUMMARY_WORKER_BEST_EFFORT:-0}
     ;;
+  --_sweep-orphans) HOME_SUMMARY_MODE=sweep-orphans ;;
   --_log-failure) HOME_SUMMARY_MODE=log-failure ;;
   -h|--help) usage; exit 0 ;;
   *) usage >&2; exit 2 ;;
@@ -79,11 +83,46 @@ case "$HOME_SUMMARY_IF_IDLE" in
   *) HOME_SUMMARY_IF_IDLE=0 ;;
 esac
 
+if [ "$HOME_SUMMARY_MODE" = sweep-orphans ]; then
+  FM_WAKE_NO_MKDIR=1
+fi
 if [ "$HOME_SUMMARY_MODE" != parent ]; then
   # shellcheck source=bin/fm-wake-lib.sh
   # shellcheck disable=SC1091
   . "$SCRIPT_DIR/fm-wake-lib.sh"
 fi
+
+if [ "$HOME_SUMMARY_MODE" = parent ]; then
+  # Live parents have distinct PIDs. Randomness also separates attempts across
+  # PID reuse, including leftovers from a terminated parent.
+  run_id="$$.$RANDOM.$RANDOM"
+elif [ "$HOME_SUMMARY_MODE" = worker ]; then
+  run_id=${2:-}
+  case "$run_id" in
+    ''|*[!0-9.]*) exit 2 ;;
+  esac
+fi
+if [ "$HOME_SUMMARY_MODE" = parent ] || [ "$HOME_SUMMARY_MODE" = worker ]; then
+  publication_path="$STATE/.home-summary.json.$run_id"
+  diagnostic_path="$STATE/.home-summary-error.$run_id"
+fi
+
+home_summary_sweep_orphans() {
+  local path pid
+  fm_lock_try_acquire "$REFRESH_LOCK" same-owner || return 0
+  HOME_SUMMARY_LOCK_HELD=1
+  find "$STATE/." -maxdepth 1 -type f -name '.home-summary.*' -size 0 -exec rm -f -- {} +
+  for path in "$REFRESH_LOCK".owner.*; do
+    [[ ! -L "$path" && -d "$path" ]] || continue
+    [ "${path##*/}" != "${FM_LOCK_OWNER_DIR##*/}" ] || continue
+    # A waiter can create its directory before it writes its PID. Use the
+    # lock library's stale-age check and require the observed PID to match.
+    pid=$(cat "$path/pid" 2>/dev/null || true)
+    if fm_lock_recheck_stale_owner "$path" "" "$pid" same-owner; then
+      fm_lock_discard_owner "$path"
+    fi
+  done
+}
 
 # shellcheck disable=SC2329 # Invoked by the signal and EXIT traps below.
 home_summary_cleanup() {
@@ -116,14 +155,18 @@ home_summary_refresh_once() {
     fm_lock_acquire_wait "$REFRESH_LOCK"
   fi
   HOME_SUMMARY_LOCK_HELD=1
-  HOME_SUMMARY_TMP=$(umask 077; mktemp "$STATE/.home-summary.json.XXXXXX") || {
+  # Create both files under the lock so an orphan sweep cannot see a live
+  # refresh's empty files. Noclobber retains exclusive creation.
+  (umask 077; set -C; : > "$publication_path") || {
     home_summary_fail "could not create an atomic publication file in $STATE"
     return 1
   }
-  HOME_SUMMARY_ERR_TMP=$(umask 077; mktemp "$STATE/.home-summary-error.XXXXXX") || {
+  HOME_SUMMARY_TMP=$publication_path
+  (umask 077; set -C; : > "$diagnostic_path") || {
     home_summary_fail "could not create a producer diagnostic file in $STATE"
     return 1
   }
+  HOME_SUMMARY_ERR_TMP=$diagnostic_path
 
   if env \
     FM_ROOT_OVERRIDE="$FM_ROOT" \
@@ -220,16 +263,26 @@ if [ "$HOME_SUMMARY_MODE" = log-failure ]; then
   exit 0
 fi
 
+if [ "$HOME_SUMMARY_MODE" = sweep-orphans ]; then
+  trap home_summary_cleanup EXIT
+  trap 'exit 143' TERM
+  home_summary_sweep_orphans
+  exit 0
+fi
+
 if [ "$HOME_SUMMARY_MODE" = parent ]; then
   attempt_stamp=$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null) || attempt_stamp=
   if fm_run_timed "$HOME_SUMMARY_TIMEOUT" env \
     FM_HOME_SUMMARY_WORKER_BEST_EFFORT="$BEST_EFFORT" \
     FM_HOME_SUMMARY_IF_IDLE="$HOME_SUMMARY_IF_IDLE" \
-    "$SCRIPT_DIR/fm-home-summary-refresh.sh" --_worker; then
+    "$SCRIPT_DIR/fm-home-summary-refresh.sh" --_worker "$run_id"; then
     exit 0
   else
     refresh_rc=$?
   fi
+  rm -f -- "$publication_path" "$diagnostic_path" 2>/dev/null || true
+  fm_run_timed 2 "$SCRIPT_DIR/fm-home-summary-refresh.sh" --_sweep-orphans \
+    >/dev/null 2>&1 || true
   if [ "$BEST_EFFORT" -eq 1 ]; then
     if [ "$refresh_rc" -eq 124 ]; then
       parent_error="refresh exceeded its ${HOME_SUMMARY_TIMEOUT}-second deadline"
