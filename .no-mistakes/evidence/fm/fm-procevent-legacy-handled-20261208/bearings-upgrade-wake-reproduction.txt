@@ -1,0 +1,160 @@
+Driver: python3 -B .retirement-validation.YH5OZu/drive.py
+Scope: disposable Firstmate home, synthetic Lavish poll bytes, real installed TOON codec.
+Queue generation values redacted. Watcher advisories omitted because this home was driven with foreground CLI calls.
+$ [legacy ffe61aaf] bin/fm-bearings-board.sh path
+firstmate-home/.lavish/bearings-board.html
+exit=0
+$ [legacy ffe61aaf] bin/fm-procevent-lavish.sh source-id firstmate-home/.lavish/bearings-board.html
+lavish-e84b457c9ad0b665
+exit=0
+
+Pre-upgrade release writes each handled marker through its public CLI.
+$ [legacy ffe61aaf] bin/fm-procevent.sh register lavish lavish-e84b457c9ad0b665 -- /usr/bin/cat synthetic-poll.toon
+registered: lavish-e84b457c9ad0b665 (lavish)
+exit=0
+$ [legacy ffe61aaf] bin/fm-procevent.sh start lavish-e84b457c9ad0b665
+captured: firstmate-home/state/procevent-inbox/lavish-e84b457c9ad0b665.1.result
+not-autohandled: lavish-e84b457c9ad0b665 (left for the handler; still unacknowledged)
+exit=0
+$ [legacy ffe61aaf] bin/fm-procevent.sh retire lavish-e84b457c9ad0b665
+retired: lavish-e84b457c9ad0b665
+exit=0
+$ [legacy ffe61aaf] bin/fm-procevent.sh handled lavish-e84b457c9ad0b665 1 --assignments-resolved
+handled: lavish-e84b457c9ad0b665 1
+exit=0
+Capture 1: 359 stored bytes, adapter='lavish', empty marker
+$ [legacy ffe61aaf] bin/fm-procevent.sh register lavish lavish-e84b457c9ad0b665 -- /usr/bin/cat synthetic-poll.toon
+registered: lavish-e84b457c9ad0b665 (lavish)
+exit=0
+$ [legacy ffe61aaf] bin/fm-procevent.sh start lavish-e84b457c9ad0b665
+captured: firstmate-home/state/procevent-inbox/lavish-e84b457c9ad0b665.2.result
+truncated: lavish-e84b457c9ad0b665 at 340 bytes
+not-autohandled: lavish-e84b457c9ad0b665 (left for the handler; still unacknowledged)
+exit=0
+$ [legacy ffe61aaf] bin/fm-procevent.sh retire lavish-e84b457c9ad0b665
+retired: lavish-e84b457c9ad0b665
+exit=0
+$ [legacy ffe61aaf] bin/fm-procevent.sh handled lavish-e84b457c9ad0b665 2 --assignments-resolved
+handled: lavish-e84b457c9ad0b665 2
+exit=0
+Capture 2: 340 stored bytes, adapter='lavish\ncapture-tail=sxxx', empty marker
+$ [legacy ffe61aaf] bin/fm-wake-drain.sh
+1796726332	1	check	procevent:lavish-e84b457c9ad0b665:1	check: procevent lavish lavish-e84b457c9ad0b665 1
+1796726333	2	check	procevent:lavish-e84b457c9ad0b665:2	check: procevent lavish lavish-e84b457c9ad0b665 2
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 2 --recovery-generation <queue-generation>
+exit=0
+$ [legacy ffe61aaf] bin/fm-wake-drain.sh --ack-through 2 --recovery-generation <queue-generation>
+exit=0
+$ [legacy ffe61aaf] bin/fm-procevent.sh reconcile
+reconciled: published=0 started=0 stopped=0 uncertain=0 failed=0
+exit=0
+$ [legacy ffe61aaf] bin/fm-wake-drain.sh
+exit=0
+
+Baseline reproduction: two separate reconcile/drain/ack cycles present the same captures.
+$ [base 12d28783] bin/fm-procevent.sh reconcile
+reconciled: published=2 started=0 stopped=0 uncertain=0 failed=0
+exit=0
+$ [base 12d28783] bin/fm-wake-drain.sh
+1796726335	3	check	procevent:lavish-e84b457c9ad0b665:1	check: procevent lavish lavish-e84b457c9ad0b665 1
+1796726335	4	check	procevent:lavish-e84b457c9ad0b665:2	check: procevent lavish lavish-e84b457c9ad0b665 2
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 4 --recovery-generation <queue-generation>
+exit=0
+$ [base 12d28783] bin/fm-wake-drain.sh --ack-through 4 --recovery-generation <queue-generation>
+exit=0
+$ [base 12d28783] bin/fm-procevent.sh reconcile
+reconciled: published=2 started=0 stopped=0 uncertain=0 failed=0
+exit=0
+$ [base 12d28783] bin/fm-wake-drain.sh
+1796726336	5	check	procevent:lavish-e84b457c9ad0b665:1	check: procevent lavish lavish-e84b457c9ad0b665 1
+1796726336	6	check	procevent:lavish-e84b457c9ad0b665:2	check: procevent lavish lavish-e84b457c9ad0b665 2
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 6 --recovery-generation <queue-generation>
+exit=0
+$ [base 12d28783] bin/fm-wake-drain.sh --ack-through 6 --recovery-generation <queue-generation>
+exit=0
+$ [base 12d28783] bin/fm-procevent.sh handled lavish-e84b457c9ad0b665 1
+fm-bearings-assignment: assignment routing is unavailable on this chat surface and owner
+{"question":"export-check","owner":"(main)","agent":"helper"}
+error: Bearings helper requests require protected outcomes from trusted chat before acknowledgement.
+exit=1
+
+Target retirement of a complete historical capture and a historical capture with a clipped footer.
+$ [target e43d579e] bin/fm-procevent.sh handled lavish-e84b457c9ad0b665 1
+fm-bearings-assignment: assignment routing is unavailable on this chat surface and owner
+{"question":"export-check","owner":"(main)","agent":"helper"}
+error: Bearings helper requests require protected outcomes from trusted chat before acknowledgement.
+This capture already has a handled marker. If it was handled before protected outcomes were required, retire it with: bin/fm-procevent.sh retire-capture lavish-e84b457c9ad0b665 1
+exit=1
+$ [target e43d579e] bin/fm-procevent.sh retire-capture lavish-e84b457c9ad0b665 1
+retired-capture: lavish-e84b457c9ad0b665 1
+exit=0
+$ [target e43d579e] bin/fm-procevent.sh retire-capture lavish-e84b457c9ad0b665 1
+already-handled: lavish-e84b457c9ad0b665 1
+exit=0
+$ [target e43d579e] bin/fm-procevent.sh handled lavish-e84b457c9ad0b665 1
+already-handled: lavish-e84b457c9ad0b665 1
+exit=0
+Persisted receipt (0600): fm-procevent-retired-capture.v1 lavish-e84b457c9ad0b665 1 297ae5cd478ca23b4bb0270b25fab16d991f91b531d6b69a884ea9084e9d4e1b
+Original result, adapter sidecar and empty handled marker preserved. Pending entry removed.
+$ [target e43d579e] bin/fm-procevent.sh handled lavish-e84b457c9ad0b665 2
+incomplete Lavish prompt capture: firstmate-home/state/procevent-inbox/lavish-e84b457c9ad0b665.2.result
+This capture already has a handled marker. If it was handled before protected outcomes were required, retire it with: bin/fm-procevent.sh retire-capture lavish-e84b457c9ad0b665 2
+exit=1
+$ [target e43d579e] bin/fm-procevent.sh retire-capture lavish-e84b457c9ad0b665 2
+retired-capture: lavish-e84b457c9ad0b665 2
+exit=0
+$ [target e43d579e] bin/fm-procevent.sh retire-capture lavish-e84b457c9ad0b665 2
+already-handled: lavish-e84b457c9ad0b665 2
+exit=0
+$ [target e43d579e] bin/fm-procevent.sh handled lavish-e84b457c9ad0b665 2
+already-handled: lavish-e84b457c9ad0b665 2
+exit=0
+Persisted receipt (0600): fm-procevent-retired-capture.v1 lavish-e84b457c9ad0b665 2 d8fd4c550a4312fc862f9d4e3209df443b408c8c781099a51116f38be979441a
+Original result, adapter sidecar and empty handled marker preserved. Pending entry removed.
+$ [target e43d579e] bin/fm-procevent.sh reconcile
+reconciled: published=0 started=0 stopped=0 uncertain=0 failed=0
+exit=0
+$ [target e43d579e] bin/fm-wake-drain.sh
+exit=0
+Discard disposable pending index to force history recovery in a new CLI process.
+$ [target e43d579e] bin/fm-procevent.sh reconcile
+reconciled: published=0 started=0 stopped=0 uncertain=0 failed=0
+exit=0
+$ [target e43d579e] bin/fm-wake-drain.sh
+exit=0
+
+A fresh submission from the same source remains pending without a protected outcome.
+$ [target e43d579e] bin/fm-procevent.sh register lavish lavish-e84b457c9ad0b665 -- /usr/bin/cat synthetic-poll.toon
+registered: lavish-e84b457c9ad0b665 (lavish)
+exit=0
+$ [target e43d579e] bin/fm-procevent.sh start lavish-e84b457c9ad0b665
+captured: firstmate-home/state/procevent-inbox/lavish-e84b457c9ad0b665.3.result
+not-autohandled: lavish-e84b457c9ad0b665 (left for the handler; still unacknowledged)
+exit=0
+$ [target e43d579e] bin/fm-procevent.sh retire lavish-e84b457c9ad0b665
+retired: lavish-e84b457c9ad0b665
+exit=0
+$ [target e43d579e] bin/fm-procevent.sh handled lavish-e84b457c9ad0b665 3
+fm-bearings-assignment: assignment routing is unavailable on this chat surface and owner
+{"question":"export-check","owner":"(main)","agent":"helper"}
+error: Bearings helper requests require protected outcomes from trusted chat before acknowledgement.
+exit=1
+$ [target e43d579e] bin/fm-procevent.sh retire-capture lavish-e84b457c9ad0b665 3
+error: capture has no handled marker, so it cannot be retired: lavish-e84b457c9ad0b665 3
+exit=1
+$ [target e43d579e] bin/fm-wake-drain.sh
+1796726339	7	check	procevent:lavish-e84b457c9ad0b665:3	check: procevent lavish lavish-e84b457c9ad0b665 3
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 7 --recovery-generation <queue-generation>
+exit=0
+$ [target e43d579e] bin/fm-wake-drain.sh --ack-through 7 --recovery-generation <queue-generation>
+exit=0
+$ [target e43d579e] bin/fm-procevent.sh reconcile
+reconciled: published=1 started=0 stopped=0 uncertain=0 failed=0
+exit=0
+$ [target e43d579e] bin/fm-wake-drain.sh
+1796726341	8	check	procevent:lavish-e84b457c9ad0b665:3	check: procevent lavish lavish-e84b457c9ad0b665 3
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 8 --recovery-generation <queue-generation>
+exit=0
+$ [target e43d579e] bin/fm-wake-drain.sh --ack-through 8 --recovery-generation <queue-generation>
+exit=0
+Driver exit: 0

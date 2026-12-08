@@ -1,0 +1,147 @@
+Focused execution of the legacy retirement regression in tests/fm-procevent.test.sh,
+followed by its adjacent unconfigured-home check. The real Firstmate CLI,
+wake queue and TOON codec ran against synthetic stored captures.
+
+Sequence 1 retirement attempts before its first success inject a partial
+adapter read and then a partial result read. The next sequence 2 failures
+exercise missing TOON codec and an occupied receipt path. The test checks
+that failures preserve pending membership and install no receipt. After
+success, it checks idempotency and acknowledgement with the decoder absent.
+
+The rebuild after injecting a receipt copied from sequence 1 to
+byte-identical sequence 3 must still report sequence 3 and sequence 7.
+Subsequent checks remove and replace sequence 1's marker, then restore
+the marker and change the result bytes. Sequences 5 and 6 are ordinary
+Lavish and non-Lavish controls.
+
+$ bin/fm-procevent.sh reconcile
+reconciled: published=4 started=0 stopped=0 uncertain=0 failed=0
+exit=0
+$ bin/fm-procevent.sh reconcile
+reconciled: published=4 started=0 stopped=0 uncertain=0 failed=0
+exit=0
+$ bin/fm-procevent.sh handled old-board 1
+fm-bearings-assignment: assignment routing is unavailable on this chat surface and owner
+{"question":"export-check","owner":"(main)","agent":"helper"}
+error: Bearings helper requests require protected outcomes from trusted chat before acknowledgement.
+This capture already has a handled marker. If it was handled before protected outcomes were required, retire it with: bin/fm-procevent.sh retire-capture old-board 1
+exit=1
+$ bin/fm-procevent.sh handled old-board 2
+incomplete Lavish prompt capture: <disposable-home>/retire-capture/state/procevent-inbox/old-board.2.result
+This capture already has a handled marker. If it was handled before protected outcomes were required, retire it with: bin/fm-procevent.sh retire-capture old-board 2
+exit=1
+$ bin/fm-procevent.sh handled old-board 7
+incomplete Lavish prompt capture: <disposable-home>/retire-capture/state/procevent-inbox/old-board.7.result
+exit=1
+$ bin/fm-procevent.sh retire-capture old-board 7
+error: cannot durably retire capture: old-board 7
+exit=1
+$ bin/fm-procevent.sh handled old-board 3
+fm-bearings-assignment: assignment routing is unavailable on this chat surface and owner
+{"question":"export-check","owner":"(main)","agent":"helper"}
+error: Bearings helper requests require protected outcomes from trusted chat before acknowledgement.
+exit=1
+$ bin/fm-procevent.sh retire-capture old-board 3
+error: capture has no handled marker, so it cannot be retired: old-board 3
+exit=1
+$ bin/fm-procevent.sh retire-capture old-board 4
+error: cannot durably retire capture: old-board 4
+exit=1
+$ bin/fm-procevent.sh retire-capture old-board 1
+error: cannot durably retire capture: old-board 1
+exit=1
+$ bin/fm-procevent.sh retire-capture old-board 1
+error: cannot durably retire capture: old-board 1
+exit=1
+$ bin/fm-procevent.sh retire-capture old-board 1
+retired-capture: old-board 1
+exit=0
+$ bin/fm-procevent.sh handled old-board 2
+unreadable and incomplete Lavish prompt capture: <disposable-home>/retire-capture/state/procevent-inbox/old-board.2.result (cannot resolve @toon-format/toon from lavish-axi on PATH)
+exit=1
+$ bin/fm-procevent.sh retire-capture old-board 2
+error: cannot durably retire capture: old-board 2
+exit=1
+$ bin/fm-procevent.sh retire-capture old-board 2
+error: cannot durably retire capture: old-board 2
+exit=1
+$ bin/fm-procevent.sh retire-capture old-board 2
+retired-capture: old-board 2
+exit=0
+$ bin/fm-procevent.sh retire-capture old-board 1
+already-handled: old-board 1
+exit=0
+$ bin/fm-procevent.sh handled old-board 2
+already-handled: old-board 2
+exit=0
+$ bin/fm-procevent.sh reconcile
+reconciled: published=2 started=0 stopped=0 uncertain=0 failed=0
+exit=0
+Durable wake payloads:
+check: procevent lavish old-board 3
+check: procevent lavish old-board 7
+$ bin/fm-procevent.sh reconcile
+reconciled: published=2 started=0 stopped=0 uncertain=0 failed=0
+exit=0
+$ bin/fm-procevent.sh reconcile
+reconciled: published=2 started=0 stopped=0 uncertain=0 failed=0
+exit=0
+Durable wake payloads:
+check: procevent lavish old-board 3
+check: procevent lavish old-board 7
+$ bin/fm-procevent.sh handled old-board 3
+fm-bearings-assignment: assignment routing is unavailable on this chat surface and owner
+{"question":"export-check","owner":"(main)","agent":"helper"}
+error: Bearings helper requests require protected outcomes from trusted chat before acknowledgement.
+This capture already has a handled marker. If it was handled before protected outcomes were required, retire it with: bin/fm-procevent.sh retire-capture old-board 3
+exit=1
+$ bin/fm-procevent.sh handled old-board 1
+fm-bearings-assignment: assignment routing is unavailable on this chat surface and owner
+{"question":"export-check","owner":"(main)","agent":"helper"}
+error: Bearings helper requests require protected outcomes from trusted chat before acknowledgement.
+exit=1
+$ bin/fm-procevent.sh handled old-board 1
+fm-bearings-assignment: assignment routing is unavailable on this chat surface and owner
+{"question":"export-check","owner":"(main)","agent":"helper"}
+error: Bearings helper requests require protected outcomes from trusted chat before acknowledgement.
+exit=1
+$ bin/fm-procevent.sh reconcile
+reconciled: published=3 started=0 stopped=0 uncertain=0 failed=0
+exit=0
+Durable wake payloads:
+check: procevent lavish old-board 1
+check: procevent lavish old-board 3
+check: procevent lavish old-board 7
+$ bin/fm-procevent.sh handled old-board 5
+handled: old-board 5
+exit=0
+$ bin/fm-procevent.sh retire-capture old-board 5
+error: cannot durably retire capture: old-board 5
+exit=1
+$ bin/fm-procevent.sh handled old-board 5
+unreadable and incomplete Lavish prompt capture: <disposable-home>/retire-capture/state/procevent-inbox/old-board.5.result (cannot resolve @toon-format/toon from lavish-axi on PATH)
+exit=1
+$ bin/fm-procevent.sh retire-capture old-board 5
+error: cannot durably retire capture: old-board 5
+exit=1
+$ bin/fm-procevent.sh handled old-board 6
+handled: old-board 6
+exit=0
+$ bin/fm-procevent.sh retire-capture old-board 6
+error: cannot durably retire capture: old-board 6
+exit=1
+ok - captures handled before protected outcomes can be retired without opening new picks
+$ bin/fm-procevent.sh list
+no sources registered
+exit=0
+$ bin/fm-procevent.sh reconcile
+reconciled: published=0 started=0 stopped=0 uncertain=0 failed=0
+exit=0
+ok - no configured source means no generated state and no process
+
+Focused driver exit: 0
+
+Same test selection with Node and no Lavish codec on PATH
+skip: retirement of legacy Lavish captures requires Node.js and the Lavish TOON codec
+ok - no configured source means no generated state and no process
+Focused driver exit: 0
