@@ -399,7 +399,7 @@ classify_signal() {  # <reason-after-colon> <state>
 # classify_stale decides the WAKE itself (one-shot per distinct hash). On a
 # first sight of a non-terminal stale it returns "self" and the caller records a
 # timestamp marker; persistence is escalated by housekeeping's recheck, not here.
-classify_stale() {  # <window> <state> <task> <span-record> <span-status> [activity]
+classify_stale() {  # <window> <state> <task> <span-record> <span-status> <queued-activity>
   local win=$1 state=$2 task=$3 record=$4 rc=$5 last event rest
   last=$(last_status_line "$state/$task.status")
   if [ "$rc" -eq 2 ]; then
@@ -412,7 +412,7 @@ classify_stale() {  # <window> <state> <task> <span-record> <span-status> [activ
     printf 'escalate|stale + actionable status: %s' "$event"
     return
   fi
-  if status_wait_is_current "$state" "$task" "$last"; then
+  if status_is_paused_or_captain_held "$last"; then
     # A DECLARED external-wait pause or a verified captain-held transfer
     # (fm-classify-lib.sh owns which declarations qualify): an idle pane is
     # EXPECTED, so this is not a wedge. The caller records a pause marker (long
@@ -422,7 +422,7 @@ classify_stale() {  # <window> <state> <task> <span-record> <span-status> [activ
     printf 'pause|paused (awaiting external), rechecked on a long cadence: %s' "$last"
     return
   fi
-  if [ "${6:-idle}" = idle ] && FM_STATE_OVERRIDE="$state" crew_awaits_no_ci_merge "$task"; then
+  if [ -z "$6" ] && stale_window_awaits_no_ci_merge "$win" "$state" "$task"; then
     printf 'merge-wait|monitoring a PR with no CI checks: %s' "$win"
     return
   fi
@@ -636,12 +636,9 @@ reconcile_pause_tracking() {  # <window> <state> <last-status-line> <task>
       herdr) clear_task_pause_tracking "$task" "$state" ;;
       *) clear_pause_tracking "$win" "$state" "$task" ;;
     esac
-  elif status_wait_is_current "$state" "$task" "$last"; then
+  elif status_is_paused_or_captain_held "$last"; then
     stale_marker_remove "$task" "$state"
     pause_marker_record "$task" "$state"
-  elif [ -e "$marker" ] && status_is_paused "$last"; then
-    pause_marker_remove "$task" "$state"
-    stale_marker_record "$task" "$state"
   elif [ -e "$marker" ] || [ -e "$state/.paused-$watcher_key" ]; then
     clear_pause_tracking "$win" "$state" "$task"
   fi
@@ -772,12 +769,9 @@ pane_input_pending() {  # <target> [backend]
   [ "$(fm_backend_composer_state "$backend" "$target" 2>/dev/null)" != empty ]
 }
 
-# stale_window_is_busy: 0 when the task is PROVABLY working through the
-# semantic busy-state contract (bin/fm-busy-lib.sh), 1 when it is not, and 2
-# when the endpoint could not be read at all. Only an exact busy verdict is
-# working: unknown semantic state never becomes busy and never becomes a
-# silent idle, so a stale pane whose state cannot be proven surfaces.
-stale_window_is_busy() {  # <window> <state> <task>
+# stale_window_activity: busy, idle, or unknown from the semantic busy-state
+# contract (bin/fm-busy-lib.sh). Returns 2 when the endpoint could not be read.
+stale_window_activity() {  # <window> <state> <task>
   local win=$1 state=$2 task=$3 meta backend harness label tail40 verdict
   meta="$state/$task.meta"
   backend=$(fm_backend_of_meta "$meta")
@@ -789,7 +783,14 @@ stale_window_is_busy() {  # <window> <state> <task>
   fi
   tail40=$(fm_backend_capture "$backend" "$win" 40 "$label" 2>/dev/null) || return 2
   verdict=$(fm_busy_classify "$backend" "$win" "$harness" "$task" "$state" "$tail40")
-  [ "${verdict%% *}" = busy ]
+  printf '%s' "${verdict%% *}"
+}
+
+stale_window_awaits_no_ci_merge() {  # <window> <state> <task>
+  local win=$1 state=$2 task=$3 meta="$2/$3.meta" activity
+  FM_STATE_OVERRIDE="$state" crew_awaits_no_ci_merge "$task" \
+    && activity=$(stale_window_activity "$win" "$state" "$task") \
+    && worker_is_idle_or_exited "$activity" "$(fm_backend_of_meta "$meta")" "$win" "$meta"
 }
 
 escalate_add() {  # <state> <distilled-item>
@@ -1120,7 +1121,7 @@ _oldest_line_age() {  # <buf> -> seconds since the oldest buffered item first ar
 #  3) heartbeat scan: every HEARTBEAT_SCAN_SECS, grep state/*.status for a
 #     captain-relevant line the per-wake classifier missed and escalate it.
 housekeeping() {  # <state>
-  local state=$1 now due f key task win marker age last max_defer oldest pause_secs marker_epoch until bounded_until pause_reason owner
+  local state=$1 now due f key task win marker age last max_defer oldest pause_secs marker_epoch until bounded_until pause_reason owner activity
   now=$(_now)
   migrate_watcher_pause_markers "$state"
 
@@ -1167,27 +1168,24 @@ housekeeping() {  # <state>
     fi
     task=${owner%%$'\t'*}; win=${owner#*$'\t'}
     last=$(last_status_line "$state/$task.status")
-    if status_wait_is_current "$state" "$task" "$last"; then
+    if status_is_paused_or_captain_held "$last"; then
       reconcile_pause_tracking "$win" "$state" "$last" "$task"
       continue
     fi
     age=$(( now - $(cat "$marker" 2>/dev/null || echo "$now") ))
     [ "$age" -ge "${FM_STALE_ESCALATE_SECS:-$STALE_ESCALATE_SECS_DEFAULT}" ] || continue
-    stale_window_is_busy "$win" "$state" "$task"
-    case "$?" in
-      0) rm -f "$marker" ;;
-      2) rm -f "$marker" ;;
-      *) case "$(FM_STATE_OVERRIDE="$state" crew_absorb_class "$task" stale)" in
-           merge-wait) _now > "$marker" ;;
-           *) if escalate_add "$state" "stale persisted ${age}s (possible wedge): $win"; then
-                stale_marker_remove "$task" "$state"
-              fi ;;
-         esac ;;
-    esac
+    if ! activity=$(stale_window_activity "$win" "$state" "$task") || [ "$activity" = busy ]; then
+      rm -f "$marker"
+    elif FM_STATE_OVERRIDE="$state" crew_awaits_no_ci_merge "$task" \
+      && worker_is_idle_or_exited "$activity" "$(fm_backend_of_meta "$state/$task.meta")" "$win" "$state/$task.meta"; then
+      _now > "$marker"
+    elif escalate_add "$state" "stale persisted ${age}s (possible wedge): $win"; then
+      stale_marker_remove "$task" "$state"
+    fi
   done
 
   # (2b) pause re-surface recheck. A declared wait is waiting, not wedged (fm-classify-lib.sh's
-  # status_wait_is_current owns which declarations qualify), so it is
+  # status_is_paused_or_captain_held owns which declarations qualify), so it is
   # rechecked on a much longer cadence than a wedge (PAUSE_RESURFACE_SECS) and never
   # escalated as one - but it MUST re-surface, so neither a forgotten pause nor a
   # forgotten captain hold can rot invisibly. Past the window: gone -> drop; still
@@ -1208,7 +1206,7 @@ housekeeping() {  # <state>
     fi
     task=${owner%%$'\t'*}; win=${owner#*$'\t'}
     last=$(last_status_line "$state/$task.status")
-    if ! status_wait_is_current "$state" "$task" "$last"; then
+    if ! status_is_paused_or_captain_held "$last"; then
       reconcile_pause_tracking "$win" "$state" "$last" "$task"
       continue
     fi
@@ -1238,7 +1236,7 @@ housekeeping() {  # <state>
     # on busy: migrate_watcher_pause_markers recreates it with a fresh timestamp on
     # the very next tick while the declaration still stands, so the window would
     # restart forever and the wait would never mature into its one recheck.
-    stale_window_is_busy "$win" "$state" "$task"
+    stale_window_activity "$win" "$state" "$task" >/dev/null
     case "$?" in
       2) rm -f "$marker" ;;
       *)
@@ -1247,7 +1245,7 @@ housekeeping() {  # <state>
           if escalate_add "$state" "captain-held ${age}s (awaiting the captain, answer the held decision or release the hold): $win"; then
             _now > "$marker"
           fi
-        elif status_pause_is_current "$state" "$task" "$last"; then
+        elif status_is_paused "$last"; then
           if [ "$bounded_until" -eq 1 ]; then
             pause_reason="paused ${age}s (awaiting external, the declared time is beyond the recheck cadence; confirm the wait still holds): $win"
           else
@@ -1423,7 +1421,7 @@ is_wake_reason() {  # <reason>
 # is populated, suppression markers commit, and the digest names the decision
 # instead of "unknown wake:".
 handle_wake() {  # <reason> <state> [activity]
-  local reason=$1 state=$2 activity=${3:-idle} decision='' action distilled owner task backend last stale_detail target
+  local reason=$1 state=$2 activity=${3:-} decision='' action distilled owner task backend last stale_detail target
   local capture="$state/.subsuper-classified-end.$$" span_record='' span_rc='' endpoint ident rest sig marker
   local kind="" arg="" classification_failed=0 span_failure_repeat=0
   : > "$capture" || return 1
@@ -1510,10 +1508,10 @@ handle_wake() {  # <reason> <state> [activity]
                     if [ -n "$task" ] \
                       && { [ "$backend" = herdr ] || [ "$backend" = zellij ] \
                         || { [ "${decision%%|*}" != pause ] \
-                          && ! status_wait_is_current "$state" "$task" "$(last_status_line "$state/$task.status")"; }; } \
-                      && { [ "$activity" != idle ] \
+                          && ! status_is_paused_or_captain_held "$(last_status_line "$state/$task.status")"; }; } \
+                      && { [ -n "$activity" ] \
                         || { [ "${decision%%|*}" != merge-wait ] && { [ "$span_rc" -eq 1 ] \
-                          || ! FM_STATE_OVERRIDE="$state" crew_awaits_no_ci_merge "$task"; }; }; }; then
+                          || ! stale_window_awaits_no_ci_merge "$arg" "$state" "$task"; }; }; }; then
                       case "$decision" in
                         escalate\|*) decision="escalate|${reason#stale: }; ${decision#*|}" ;;
                         *) decision="escalate|${reason#stale: }" ;;
@@ -1616,11 +1614,10 @@ handle_durable_wakes() {  # <watcher-reason> <state>
     case "$epoch" in ''|*[!0-9]*) continue ;; esac
     case "$sequence" in ''|*[!0-9]*) continue ;; esac
     case "$kind" in signal|stale|check|heartbeat) ;; *) continue ;; esac
-    if [ "$kind:$rest" = stale:foreground ]; then
-      handle_wake "$payload" "$state" foreground || failed=1
-    else
-      handle_wake "$payload" "$state" || failed=1
-    fi
+    case "$kind:$rest" in
+      stale:foreground|stale:unknown) handle_wake "$payload" "$state" "$rest" || failed=1 ;;
+      *) handle_wake "$payload" "$state" || failed=1 ;;
+    esac
     handled=$((handled + 1))
   done < "$out"
   if [ "$handled" -eq 0 ]; then handle_wake "$fallback_reason" "$state" || failed=1; fi

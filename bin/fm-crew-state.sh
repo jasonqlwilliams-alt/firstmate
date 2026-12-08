@@ -764,7 +764,7 @@ if [ "$HAVE_RUN" = 1 ]; then
         CI_STEP_STATUS=$(nm_effective_ci_step_status)
         case "$CI_STEP_STATUS" in
           running)
-            if [ "$STALE_TRIAGE" = 1 ] && status_pause_is_current "$STATE" "$ID" "$LOG_LINE" "$LOG" "$META" \
+            if [ "$STALE_TRIAGE" = 1 ] && status_is_paused "$LOG_LINE" \
               && nm_ci_is_only_active_step; then
               emit paused run-step "$(status_line_note "$LOG_LINE")${SEP}run monitoring PR"
             fi

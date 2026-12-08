@@ -239,31 +239,6 @@ pane_hash_prefix() {  # <backend> <window> <meta>
   printf '%s\t' "$owner"
 }
 
-pause_turn_observation() {  # <observation-file> <status-file> <meta-file>
-  [ -f "$1" ] && [ "$1" -nt "$2" ] && [ ! "$3" -nt "$1" ] || return 1
-  cat "$1" 2>/dev/null
-}
-
-status_pause_is_current() {  # <state> <task> <line> [status-file] [meta-file]
-  local state=$1 task=$2 status=${4:-"$1/$2.status"} meta=${5:-"$1/$2.meta"}
-  local event="$state/$task.turn-ended" verdict source
-  status_is_paused "$3" || return 1
-  [ ! -f "$event" ] || [ ! "$event" -nt "$status" ] || [ "$meta" -nt "$event" ] || return 1
-  if [ -f "$state/$task.busy-state" ] && [ "$state/$task.busy-state" -nt "$status" ] \
-    && verdict=$(fm_busy_record_read "$state" "$task"); then
-    source=${verdict#* }; source=${source%% *}
-    case "$verdict:$source" in
-      unknown\ *:*|*:fm-*) ;;
-      *) fm_busy_source_trusted "$(fm_meta_get "$meta" harness)" "$source" && return 1 ;;
-    esac
-  fi
-  [ "$(pause_turn_observation "$state/$task.pause-turn" "$status" "$meta")" != resumed ]
-}
-
-status_wait_is_current() {  # <state> <task> <line>
-  status_is_captain_held "$3" || status_pause_is_current "$@"
-}
-
 # A condition-aware declared wait: a `paused:` line may say WHEN it expects to
 # clear with `until <YYYY-MM-DDTHH:MM[:SS]Z>` anywhere in its text (UTC only, so
 # no local-zone guess is ever recorded). Prints that time as epoch seconds so a
@@ -2030,6 +2005,17 @@ crew_is_paused() {  # <id>
 # not wedged. One fm-crew-state.sh read, with the same cost as crew_absorb_class.
 crew_awaits_no_ci_merge() {  # <id>
   [ "$(crew_absorb_class "$1" stale)" = merge-wait ]
+}
+
+worker_is_idle_or_exited() {  # <activity> <backend> <target> <meta>
+  case "$1" in
+    idle) return 0 ;;
+    unknown)
+      local FM_BACKEND_HERDR_ENDPOINT_META=$4
+      [ "$(fm_backend_agent_state "$2" "$3" 2>/dev/null)" = dead ]
+      ;;
+    *) return 1 ;;
+  esac
 }
 
 # Directories excluded from the worktree write probe below, and the depth it walks.

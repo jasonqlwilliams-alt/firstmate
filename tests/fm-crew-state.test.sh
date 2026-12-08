@@ -872,11 +872,11 @@ test_ci_monitoring_keeps_a_declared_pause_until_work_resumes() {
   touch -t 200001010000 "$d/state/feat-cipaused.status"
   touch "$d/state/feat-cipaused.turn-ended"
   out=$(FM_CREW_STATE_STALE=1 run_crew_state "$d" feat-cipaused)
-  assert_contains "$out" "state: working" "a newer turn end supersedes a standing pause"
+  assert_contains "$out" "state: paused" "the declaring turn's end does not supersede a standing pause"
   printf 'working: resumed validation\n' >> "$d/state/feat-cipaused.status"
   out=$(FM_CREW_STATE_STALE=1 run_crew_state "$d" feat-cipaused)
   assert_contains "$out" "state: working" "a newer working declaration ends the pause"
-  pass "a declared pause survives background CI changes until the worker resumes"
+  pass "a declared pause survives CI changes and turn end until a newer status supersedes it"
 }
 
 test_ci_monitoring_green_then_rearm_stays_working() {

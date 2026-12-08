@@ -353,16 +353,6 @@ window_is_busy() {  # <window> <tail40> <task> <backend>
   [ "${verdict%% *}" = busy ]
 }
 
-record_pause_turn() {  # <task> <busy-verdict>
-  local task=$1 verdict=${2%% *} observation="$STATE/$1.pause-turn" previous
-  case "$verdict" in idle|busy) ;; *) return 0 ;; esac
-  previous=$(pause_turn_observation "$observation" "$STATE/$task.status" "$STATE/$task.meta") || previous=
-  case "$previous:$verdict" in
-    :idle) printf '%s\n' idle > "$observation" ;;
-    idle:busy) printf '%s\n' resumed > "$observation" ;;
-  esac
-}
-
 inbox_steer_escalate_unavailable() {  # <window> <task> <record>
   local w=$1 task=$2 rec=$3 reason
   reason="stale: $w (unread firstmate instruction: $rec is unhandled and the worker's agent has exited or its endpoint is missing, so the doorbell was not typed; recover the worker)"
@@ -934,9 +924,9 @@ suppress_held_wedge() {  # <window> <since-file> <escalation-count-file> <task>
 # line that an active run/busy pane outranked).
 # On repeat polls the worktree probe and merge-wait read run at the timer
 # threshold, just before escalation.
-wedge_timer_check() {  # <window> <since-file> <triage-label> <escalation-count-file> <task> [activity]
-  local win=$1 since_file=$2 label=$3 escalation_file=$4 task=$5 activity=${6:-idle}
-  local since age n reason written merge_wait queued_activity=
+wedge_timer_check() {  # <window> <since-file> <triage-label> <escalation-count-file> <task> <activity>
+  local win=$1 since_file=$2 label=$3 escalation_file=$4 task=$5 activity=$6
+  local since age n reason written merge_wait=0 queued_activity=
   suppress_held_wedge "$win" "$since_file" "$escalation_file" "$task" && return 0
   since=$(cat "$since_file" 2>/dev/null || true)
   case "$since" in
@@ -957,10 +947,12 @@ wedge_timer_check() {  # <window> <since-file> <triage-label> <escalation-count-
           wedge_defer_writing "$win" "$since_file" "$label" "$age"
           return 0
         fi
-        if [ "$activity" = idle ]; then
-          merge_wait=0
-          crew_awaits_no_ci_merge "$task" && merge_wait=1
-          # That read takes time too, so a hold declared during it also counts.
+        if [ "$activity" != busy ]; then
+          if crew_awaits_no_ci_merge "$task" \
+            && worker_is_idle_or_exited "$activity" "$(fm_backend_of_meta "$STATE/$task.meta")" "$win" "$STATE/$task.meta"; then
+            merge_wait=1
+          fi
+          # Those reads take time too, so a hold declared during them also counts.
           suppress_held_wedge "$win" "$since_file" "$escalation_file" "$task" && return 0
           if [ "$merge_wait" -eq 1 ]; then
             date +%s > "$since_file"
@@ -973,7 +965,10 @@ wedge_timer_check() {  # <window> <since-file> <triage-label> <escalation-count-
         if [ "$n" -ge "$FM_WEDGE_DEMAND_INSPECT_COUNT" ]; then
           reason="stale: $win (idle ${age}s, possible wedge, escalation $n, demand-deep-inspection: same pane has wedge-escalated $n times in a row - do not re-absorb on the run-step/pane state alone)"
         fi
-        [ "$activity" != busy ] || queued_activity=foreground
+        case "$activity" in
+          busy) queued_activity=foreground ;;
+          unknown) queued_activity=unknown ;;
+        esac
         fm_wake_append stale "$win" "$reason" "$queued_activity" || exit 1
         rm -f "$since_file"
         clear_write_tracking "$(window_key "$win")"
@@ -1093,7 +1088,7 @@ busy_turn_bound_check() {  # <window> <task> <hash> <since-file> <escalation-fil
     handle_paused_stale "$win" "$task" "$h"
     return 0
   fi
-  if status_pause_is_current "$STATE" "$task" "$last"; then
+  if status_is_paused "$last"; then
     if afk_present; then
       # The plain wake requests wait triage. The daemon may surface an enriched
       # wedge despite a current pause (docs/watcher-continuity.md#recorded-endpoint-loss).
@@ -1215,7 +1210,7 @@ check_recorded_endpoint() {  # <backend> <window> <task> <window-key>
 
 clear_undeclared_pause_tracking() {  # <window-key> <window> <task> <last-status-line>
   local key=$1 win=$2 task=$3 last=$4
-  if [ -e "$STATE/.paused-$key" ] && ! status_wait_is_current "$STATE" "$task" "$last" \
+  if [ -e "$STATE/.paused-$key" ] && ! status_is_paused_or_captain_held "$last" \
     && ! task_hold_has_no_agent "$win" "$task"; then
     clear_pause_tracking "$key"
   fi
@@ -1238,11 +1233,9 @@ pause_state_class() {  # <window> <task>
     printf 'paused'
     return
   fi
-  if ! status_wait_is_current "$STATE" "$task" "$last"; then
+  if ! status_is_paused_or_captain_held "$last"; then
     rm -f "$recheck_file"
-    class=$(crew_absorb_class "$task" stale)
-    case "$class" in paused|paused-run) class=none ;; esac
-    printf '%s' "$class"
+    crew_absorb_class "$task" stale
     return
   fi
   kind=$(fm_meta_get "$FM_BACKEND_HERDR_ENDPOINT_META" kind)
@@ -1374,7 +1367,7 @@ current_wait_throttled() {  # <window-key> <task> <last-status-line> <kind>
       [[ "$declaration" != *: ]] || return 1
       ;;
     declared:*)
-      status_wait_is_current "$STATE" "$task" "$last" || return 1
+      status_is_paused_or_captain_held "$last" || return 1
       declaration=$(stale_wait_declaration "$task")
       [ "$declaration" != declared: ] || return 1
       if until=$(status_paused_until "$last") && [ "$(date +%s)" -ge "$until" ]; then
@@ -1443,7 +1436,7 @@ surface_nonterminal_stale() {  # <window> <task> <hash>
   key=$(window_key "$win")
   last=$(last_status_line "$STATE/$task.status")
   STALE_WAIT_DECLARATION=
-  if status_pause_is_current "$STATE" "$task" "$last"; then
+  if status_is_paused "$last"; then
     declared=0
     bounded=0
     STALE_WAIT_DECLARATION=$(stale_wait_declaration "$task")
@@ -2673,7 +2666,7 @@ EOF
     # in the backlog while the mate still says `working:` or `done:` is outside
     # this guard: reaching it would require backlog reads for windows this gate
     # deliberately skips, putting that read on the ordinary poll hot path.
-    if [ "$kind" = secondmate ] && ! status_wait_is_current "$STATE" "$task" "$last"; then
+    if [ "$kind" = secondmate ] && ! status_is_paused_or_captain_held "$last"; then
       if [ "$backend" != herdr ] || [ "$herdr_meta" != "$meta" ] || [ -e "$missing_marker" ]; then
         check_recorded_endpoint "$backend" "$w" "$task" "$key" || continue
       fi
@@ -2729,8 +2722,8 @@ EOF
     # content cannot suppress stale detection. Read once per window per poll and
     # reused below so a busy verdict is consistent within one cycle.
     busy_verdict=$(window_busy_verdict "$w" "$tail40" "$task" "$backend")
-    if [ "${busy_verdict%% *}" = busy ]; then busy_now=0; else busy_now=1; fi
-    if status_is_paused "$last"; then record_pause_turn "$task" "$busy_verdict"; fi
+    worker_activity=${busy_verdict%% *}
+    if [ "$worker_activity" = busy ]; then busy_now=0; else busy_now=1; fi
     [ "$h" = "$prev" ] || printf '%s%s' "$hash_prefix" "$h" > "$hf"
     if [ "$h" = "$prev" ]; then
       n=$(( $(cat "$cf" 2>/dev/null || echo 0) + 1 ))
@@ -2815,7 +2808,7 @@ EOF
             # wedge timer is running for it) - keep treating it that way
             # without re-reading the crew state every poll, and without
             # letting the still-captain-relevant log line re-surface it.
-            wedge_timer_check "$w" "$ssf" "stale (overridden terminal status)" "$ewf" "$task"
+            wedge_timer_check "$w" "$ssf" "stale (overridden terminal status)" "$ewf" "$task" "$worker_activity"
           fi
           # else: already surfaced as genuinely terminal on a prior poll of
           # this same hash - nothing left to do (matches the original,
@@ -2830,7 +2823,7 @@ EOF
           #   - paused: a declared wait pause_state_class admits (its header owns which
           #     liveness evidence each kind of crew must supply), so absorb on the long
           #     PAUSE_RESURFACE_SECS cadence instead of wedge-escalating;
-          #   - merge-wait: an attributed no-CI merge monitor, on the wedge deferral cadence;
+          #   - merge-wait: an attributed no-CI merge monitor, checked at the wedge threshold;
           #   - none: no running pipeline, no exact busy verdict, no admitted declared wait.
           #     Surface immediately so firstmate inspects the inconclusive state
           #     (it may be done via an interactive menu that wrote no done: status,
@@ -2853,28 +2846,28 @@ EOF
             esac
           else
             if [ -e "$pf" ] \
-              || status_wait_is_current "$STATE" "$task" "$last" \
+              || status_is_paused_or_captain_held "$last" \
               || task_hold_has_no_agent "$w" "$task"; then
               case "$(pause_state_class "$w" "$task")" in
                 paused)  handle_paused_stale "$w" "$task" "$h" ;;
                 working|merge-wait)
                          clear_pause_state "$key"
                          printf '%s' "$h" > "$sf"
-                         wedge_timer_check "$w" "$ssf" "non-terminal stale after a declared pause" "$ewf" "$task"
+                         wedge_timer_check "$w" "$ssf" "non-terminal stale after a declared pause" "$ewf" "$task" "$worker_activity"
                          triage_log "absorbed non-terminal stale after a declared pause: $w" ;;
                 *)       if task_has_active_captain_hold "$task" \
                            && status_is_captain_held "$(last_status_line "$STATE/$task.status")"; then
                            clear_pause_state "$key"
                            printf '%s' "$h" > "$sf"
-                           wedge_timer_check "$w" "$ssf" "non-terminal stale (live agent after a captain hold)" "$ewf" "$task"
-                         elif status_wait_is_current "$STATE" "$task" "$last"; then
+                           wedge_timer_check "$w" "$ssf" "non-terminal stale (live agent after a captain hold)" "$ewf" "$task" "$worker_activity"
+                         elif status_is_paused_or_captain_held "$last"; then
                            handle_paused_stale "$w" "$task" "$h"
                          else
                            surface_nonterminal_stale "$w" "$task" "$h"
                          fi ;;
               esac
             else
-              wedge_timer_check "$w" "$ssf" "non-terminal stale" "$ewf" "$task"
+              wedge_timer_check "$w" "$ssf" "non-terminal stale" "$ewf" "$task" "$worker_activity"
             fi
           fi
         fi
@@ -2896,7 +2889,7 @@ EOF
         # the pause would re-surface every poll instead of once per long cadence.
         if [ "$paused_bound" -ne 0 ] && [ -e "$pf" ] \
           && ! task_hold_has_no_agent "$w" "$task" \
-          && { [ "$n" -ge 2 ] || ! status_wait_is_current "$STATE" "$task" "$last"; }; then
+          && { [ "$n" -ge 2 ] || ! status_is_paused_or_captain_held "$last"; }; then
           clear_pause_tracking "$key"
         fi
       fi
@@ -2910,7 +2903,7 @@ EOF
         clear_write_tracking "$key"
       fi
       if ! afk_present && [ "$busy_now" -ne 0 ] \
-        && { status_wait_is_current "$STATE" "$task" "$last" \
+        && { status_is_paused_or_captain_held "$last" \
           || task_hold_has_no_agent "$w" "$task"; }; then
         case "$(pause_state_class "$w" "$task")" in
           paused) handle_paused_stale "$w" "$task" "$h" ;;

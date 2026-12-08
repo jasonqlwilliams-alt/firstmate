@@ -2485,7 +2485,7 @@ fm_wake_append() {
   return "$status"
 }
 
-# fm_wake_append_locked <kind> <key> <payload> [foreground]
+# fm_wake_append_locked <kind> <key> <payload> [activity]
 # Locked core of fm_wake_append: appends the wake row under an already-held
 # FM_WAKE_QUEUE_LOCK. Callers that must commit another durable record atomically
 # with the append (holding this lock excludes the drain's acknowledgement, which
@@ -2501,7 +2501,7 @@ fm_wake_append_locked() {
     signal|stale|check|heartbeat) ;;
     *) printf 'fm_wake_append: invalid wake kind: %s\n' "$kind" >&2; return 2 ;;
   esac
-  if [ "$kind:${4:-}" = stale:foreground ]; then activity=$'\tforeground'; fi
+  case "$kind:${4:-}" in stale:foreground|stale:unknown) activity=$'\t'"$4" ;; esac
 
   clean_key=$(printf '%s' "$key" | fm_wake_clean_field)
   clean_payload=$(printf '%s' "$payload" | fm_wake_clean_field)
@@ -2654,8 +2654,8 @@ fm_wake_print_deduped() {
       } else if ($3 == "stale") {
         loss = "stale: " $4 " (" gone
         named = loss " for task "
-        if ($6 == "foreground") {
-          dedupe = dedupe SUBSEP $6
+        if ($6 == "foreground" || $6 == "unknown") {
+          dedupe = dedupe SUBSEP "wedge"
         } else if ($5 == loss ")" || (index($5, named) == 1 && substr($5, length(named) + 1) ~ /^[A-Za-z0-9._-]+\)$/)) {
           dedupe = dedupe SUBSEP $5
         }
