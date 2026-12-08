@@ -2098,13 +2098,10 @@ fi
 # Side-band ledger publication, detached from the poll loop.
 #
 # The poll loop owns the liveness beacon below, and fm-guard.sh reads that
-# beacon's freshness as proof that supervision is alive. Publication is a
-# side-band nicety bounded by FM_HOME_SUMMARY_TIMEOUT, but that bound is far
-# larger than one poll and, in a home whose publication keeps failing, it is
-# paid on every poll - so running it inline puts up to a full publication
-# deadline between two beacon touches and can starve the guard's grace. Nothing
-# in the poll depends on the ledger, so start it and move on: the beacon keeps
-# advancing no matter how slow the publication is.
+# beacon's freshness as proof that supervision is alive. Publishing inline can
+# delay successive beacon touches enough to exhaust the guard's grace period.
+# The poll loop is independent of the ledger, so the beacon can advance while
+# publication runs. See fm-home-summary-refresh.sh --help for its deadlines.
 #
 # The trade the detachment makes: a reader can briefly see a ledger that
 # predates the event this poll just surfaced, where the inline call published
