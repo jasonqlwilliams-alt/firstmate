@@ -967,13 +967,19 @@ fm_backend_send_literal() {  # <backend> <target> <text> [expected-label]
 # proof-carrying verdict; callers require exact empty for confirmed delivery.
 # A caller holding the Claude lifecycle lock may opt into the automatic input
 # guard. Its context is scoped to this call and consumed by the submit cores.
+# Every verification read the tmux and Herdr cores take after typing runs
+# under the shared deadline helper, so a stalled read ends as a withheld or
+# unconfirmed verdict and the caller releases its lifecycle lock.
 fm_backend_send_text_submit() {  # <backend> <target> <text> <retries> <enter-sleep> <settle> [expected-label] [claude|explicit]
   local backend=$1
   shift
   local fm_submit_claude_backend='' fm_submit_label=${6:-} fm_submit_text=$2
+  local fm_submit_timed_backend=$backend
   if [ "${7:-}" = claude ]; then
+    # Control characters cannot be typed safely, and the Claude frame read
+    # trims trailing spaces, so neither could be proven before Enter.
     case "$fm_submit_text" in
-      *[[:cntrl:]]*) printf 'input-refused'; return 0 ;;
+      *[[:cntrl:]]*|*' ') printf 'input-refused'; return 0 ;;
     esac
     fm_submit_claude_backend=$backend
   fi
@@ -986,6 +992,15 @@ fm_backend_send_text_submit() {  # <backend> <target> <text> <retries> <enter-sl
     cmux) fm_backend_cmux_send_text_submit "$@" ;;
     *) echo "error: no send-text implementation for backend '$backend'" >&2; return 1 ;;
   esac
+}
+
+# fm_backend_submit_pending_text: submit <text> that an earlier attempt
+# already typed and left in the composer, with Enter only and never a retype.
+# Claude input proves the composer holds exactly <text> before each Enter.
+# The away daemon supplies a bound tmux or Herdr target.
+fm_backend_submit_pending_text() {  # <backend> <target> <text> <retries> <enter-sleep>
+  local fm_submit_enter_only=1
+  fm_backend_send_text_submit "$1" "$2" "$3" "$4" "$5" 0 '' claude
 }
 
 # fm_backend_kill: remove the task's session endpoint (best-effort; a
@@ -1092,13 +1107,28 @@ fm_backend_composer_snapshot() {  # <backend> <target> [expected-label] [visible
 
 # fm_backend_composer_classify_snapshot: the backend's own composer verdict for
 # the current snapshot, with an optional agy notice fit check.
-fm_backend_composer_classify_snapshot() {  # <backend> <target> [fit-text]
+fm_backend_composer_classify_snapshot() {  # <backend> <target> [fit-text] [tmux-footer-harness]
   case "$1" in
-    tmux) fm_tmux_composer_classify_snapshot "${3:-}" ;;
+    tmux) fm_tmux_composer_classify_snapshot "${3:-}" "${4:-}" ;;
     herdr) fm_backend_herdr_composer_classify_snapshot "$2" "${3:-}" ;;
     zellij|orca|cmux) fm_composer_classify_snapshot_no_identity "${3:-}" ;;
     *) printf 'unknown' ;;
   esac
+}
+
+fm_backend_pane_foreground_pids() {  # <backend> <target>
+  fm_backend_source "$1" || return 1
+  case "$1" in
+    tmux) fm_backend_tmux_foreground_pids "$2" ;;
+    herdr) fm_backend_herdr_foreground_pids "$2" ;;
+    *) return 1 ;;
+  esac
+}
+
+fm_backend_pane_foreground_harness() {  # <backend> <target>
+  local pids
+  pids=$(fm_backend_pane_foreground_pids "$@") || return 1
+  "$FM_BACKEND_LIB_DIR/fm-harness.sh" foreground <<< "$pids"
 }
 
 fm_backend_run_timed() (  # <milliseconds> <backend-function> [args...]
@@ -1108,10 +1138,12 @@ fm_backend_run_timed() (  # <milliseconds> <backend-function> [args...]
   . "$FM_BACKEND_LIB_DIR/fm-timeout-lib.sh" || return 1
   # shellcheck disable=SC2016  # Expansion is deliberately deferred to the child shell.
   FM_HOME="$FM_HOME" FM_ROOT="$FM_ROOT" FM_BACKEND_HERDR_ENDPOINT_META="${FM_BACKEND_HERDR_ENDPOINT_META:-}" \
-    fm_run_timed --kill "$(fm_timeout_seconds "$limit_ms")" \
-    bash -uc 'unset fm_submit_claude_backend
+    FM_BACKEND_HERDR_SPAWN_TARGET="${FM_BACKEND_HERDR_SPAWN_TARGET:-}" \
+    FM_BACKEND_HERDR_SPAWN_TERMINAL="${FM_BACKEND_HERDR_SPAWN_TERMINAL:-}" \
+    fm_run_timed_private_bash "$(fm_timeout_seconds "$limit_ms")" \
+    'unset fm_submit_claude_backend fm_submit_timed_backend
       . "$1" && { [ -z "$2" ] || fm_backend_source "$2"; } && shift 2 && "$@"' \
-    _ "$FM_BACKEND_LIB_DIR/fm-backend.sh" "${fm_submit_claude_backend:-}" "$@" </dev/null 2>/dev/null
+    "$FM_BACKEND_LIB_DIR/fm-backend.sh" "${fm_backend_timed_adapter:-}" "$@" 2>/dev/null
 )
 
 # fm_backend_guarded_composer_state: the composer verdict a caller must have
@@ -1136,7 +1168,7 @@ fm_backend_run_timed() (  # <milliseconds> <backend-function> [args...]
 # into the snapshot's capability facts as harness=<name>, so the classifier
 # can apply the harness-scoped rules in bin/fm-composer-lib.sh.
 # [automatic] requires the complete Claude composer frame for automatic input.
-# On an unbounded read, [fit-text] is the line a caller is about to type into an agy pane.
+# [fit-text] is the line a caller is about to type into an agy pane.
 # An `empty` verdict for harness agy reads `unknown` unless that line fits agy's
 # one composer row, so it is never typed into a row it would wrap.
 # Callers include the steering-inbox doorbell, Claude native submission and
@@ -1152,19 +1184,19 @@ fm_backend_guarded_composer_state() {  # <backend> <target> [expected-label] [ex
     _fm_backend_guarded_composer_state "$@"
     return
   fi
-  if screen=$(fm_backend_run_timed "$limit_ms" _fm_backend_guarded_composer_state "${@:1:6}"); then
+  if screen=$(fm_backend_run_timed "$limit_ms" _fm_backend_guarded_composer_state "$@"); then
     printf '%s' "${screen:-unknown}"
   else
     case "$?" in 124) printf 'timeout' ;; *) printf 'unknown' ;; esac
   fi
 }
 
-_fm_backend_guarded_composer_state() {  # <backend> <target> [expected-label] [expected-pending] [harness] [automatic] [fit-text]
+_fm_backend_guarded_composer_state() {  # <backend> <target> [expected-label] [expected-pending] [harness] [automatic] [fit-text] [away-readback]
   local backend=$1 target=$2 label=${3:-} expected=${4:-} harness=${5:-} picker verdict styled=0
-  local mode=${6:-} fit=${7:-} capture='' proof='' anchor
+  local mode=${6:-} fit=${7:-} capture='' proof='' anchor footer_harness=''
   if [ "$harness" = claude ]; then
     capture=visible
-    if [ "$backend" = tmux ]; then
+    if [ "$backend" = tmux ] && ! [[ $target =~ ^%[0-9]+$ ]]; then
       if ! fm_backend_source tmux || ! target=$(fm_backend_tmux_exact_pane "$target"); then
         printf 'unknown'
         return 0
@@ -1193,6 +1225,9 @@ _fm_backend_guarded_composer_state() {  # <backend> <target> [expected-label] [e
   fi
   picker=$(fm_composer_update_picker_scan "$FM_COMPOSER_SNAPSHOT_SCREEN" "$anchor" "$expected")
   [ "$picker" != active ] || { printf 'update-picker'; return 0; }
+  if [ "${8:-}" = away-readback ] && [ "$picker" = none ]; then
+    footer_harness=$harness
+  fi
   if [ "$harness" = codex ] && [ "$picker" != below ] \
      && fm_composer_codex_signin_screen "$FM_COMPOSER_SNAPSHOT_SCREEN"; then
     printf 'sign-in'
@@ -1206,9 +1241,9 @@ _fm_backend_guarded_composer_state() {  # <backend> <target> [expected-label] [e
     # The frame already locates the composer. Classify its full contents,
     # including rows below the cursor that a cursor-anchored read would miss.
     verdict=$(fm_composer_classify_screen "$FM_COMPOSER_SNAPSHOT_CAPS" \
-      "$FM_COMPOSER_SNAPSHOT_SCREEN" '' '' '' "$proof")
+      "$FM_COMPOSER_SNAPSHOT_SCREEN" '' '' '' "$proof" "$footer_harness")
   else
-    verdict=$(fm_backend_composer_classify_snapshot "$backend" "$target" "$fit")
+    verdict=$(fm_backend_composer_classify_snapshot "$backend" "$target" "$fit" "$footer_harness")
   fi
   case $'\n'"$FM_COMPOSER_SNAPSHOT_CAPS"$'\n' in *$'\nstyled=1\n'*) styled=1 ;; esac
   if [ -n "$expected" ] && { [ "$verdict" = pending ] || { [ "$verdict" = unknown ] && [ "$styled" = 0 ]; }; }; then
@@ -1219,7 +1254,7 @@ _fm_backend_guarded_composer_state() {  # <backend> <target> [expected-label] [e
     fi
   fi
   case "$verdict" in
-    empty|pending|pending-unproven) printf '%s' "$verdict" ;;
+    busy|empty|pending|pending-unproven) printf '%s' "$verdict" ;;
     *)
       if [ "$picker" = below ]; then
         printf 'update-picker'
@@ -1235,24 +1270,9 @@ _fm_backend_guarded_composer_state() {  # <backend> <target> [expected-label] [e
 # identity must agree with the endpoint inventory; never signal a shell, a
 # launcher identified only by arguments, an arbitrary descendant, or a group.
 fm_backend_codex_agent_pid() {  # <backend> <target>
-  local backend=$1 target=$2 pids pid comm selected='' info session pane
-  fm_backend_source "$backend" || return 1
+  local backend=$1 target=$2 pids pid comm selected=''
   [ "$(fm_backend_agent_state "$backend" "$target")" = alive ] || return 1
-  case "$backend" in
-    tmux)
-      pids=$(fm_backend_tmux_foreground_pids "$target") || return 1
-      ;;
-    herdr)
-      session=${target%%:*}; pane=${target#*:}
-      info=$(fm_backend_herdr_cli "$session" pane process-info --pane "$pane") || return 1
-      pids=$(printf '%s' "$info" | jq -er --arg pane "$pane" '
-        select(.result.type == "pane_process_info" and .result.process_info.pane_id == $pane)
-        | .result.process_info.foreground_processes[]
-        | .pid | select(type == "number" and . > 1 and floor == .)
-      ') || return 1
-      ;;
-    *) return 1 ;;
-  esac
+  pids=$(fm_backend_pane_foreground_pids "$backend" "$target") || return 1
   for pid in $pids; do
     case "$pid" in ''|*[!0-9]*|0|1) return 1 ;; esac
     comm=$(LC_ALL=C ps -p "$pid" -o comm= 2>/dev/null) || return 1

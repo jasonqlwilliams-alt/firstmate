@@ -48,18 +48,15 @@
 #     answer it, and the return brief lists it.
 #     Crewmates are autonomous, so a delayed stale response does not stall a
 #     healthy crewmate's own progress.
-#     Buffered escalation delivery also has a max-defer alarm: if a digest stays
-#     undelivered past FM_MAX_DEFER_SECS, the daemon retries a normal flush and
-#     writes state/.subsuper-inject-wedged and attempts a configurable active
-#     alert if submit still cannot be confirmed.
+#     See docs/wedge-alarm.md for the max-defer alarm trigger and limits.
 #   - Cheap heartbeat catch-all: every HEARTBEAT_SCAN_SECS the daemon greps all
 #     state/*.status for a captain-relevant line the per-wake classifier might
 #     have missed (e.g. a status verb outside CAPTAIN_RE) and escalates it.
 #
 # The robustness shell from the prior always-inject version is preserved:
 # single-instance lock (portable helper, no flock dependency), crash-loop
-# backoff, pane-gone guard, and a signal-trapped shutdown that flushes buffered
-# escalations before exit.
+# backoff, pane-gone guard, and a signal-trapped shutdown that preserves an
+# unconfirmed digest for recovery.
 #
 # Usage: fm-supervise-daemon.sh
 #          Long-lived background loop. Normally started by the /afk skill, which
@@ -105,17 +102,14 @@
 #                                   for delivery guards and Grok's fallback
 #          FM_COMPOSER_IDLE_RE      optional shared classifier override; see
 #                                   docs/configuration.md for its safety gates
-#          FM_MAX_DEFER_SECS        max seconds a buffered escalation may sit
-#                                   undelivered before one normal flush attempt;
-#                                   if that cannot confirm a submit, a wedge
-#                                   alarm fires (default 300; 0 disables)
+#          FM_MAX_DEFER_SECS        buffer age threshold for the max-defer check
+#                                   (default 300; 0 disables)
 #          FM_WEDGE_ALARM_CHANNEL   override config/wedge-alarm with a single
 #                                   active-alert directive for that wedge alarm
 #                                   (off|auto|osascript|herdr|command:<cmd>). An
 #                                   absent file/var means auto: on macOS that is
-#                                   an OS-level notification, so the alarm is
-#                                   never silent. See wedge_alarm_notify below
-#                                   and docs/configuration.md.
+#                                   an OS-level notification. See
+#                                   docs/wedge-alarm.md.
 #          FM_WEDGE_ALARM_EXEC      notifier seam: when set, every notifier
 #                                   channel routes through this command as
 #                                   `<cmd> <channel> <summary>` instead of
@@ -142,9 +136,11 @@
 #          FM_STATE_OVERRIDE        alternate state dir (testing)
 #          Logs each wake to state/.supervise-daemon.log (size-capped). Single
 #          instance via portable lock on state/.supervise-daemon.lock. Trapped
-#          SIGTERM/SIGINT shut down within ~1s, flush escalations, release the
-#          lock. A crashing fm-watch.sh is logged and restarted, never killing
-#          the daemon; a tight crash-restart spin is detected and backed off.
+#          SIGTERM/SIGINT allow wake handling or an in-flight flush to finish
+#          before shutdown releases the lock. See docs/herdr-backend.md
+#          "Away-mode supervisor support" for final flush behavior.
+#          A crashing fm-watch.sh is logged and restarted; a tight
+#          crash-restart spin is detected and backed off.
 set -u
 
 FM_DAEMON_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -187,6 +183,9 @@ FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 # (fm_busy_classify).
 # shellcheck source=bin/fm-busy-lib.sh
 . "$FM_DAEMON_DIR/fm-busy-lib.sh"
+# The harness family rule that selects Claude's guarded injection.
+# shellcheck source=bin/fm-control-lib.sh
+. "$FM_DAEMON_DIR/fm-control-lib.sh"
 
 # --- tunables ---------------------------------------------------------------
 # Supervisor backends this daemon knows how to inject into today. zellij, orca,
@@ -726,33 +725,35 @@ mark_escalated_seen() {  # <state> <captured-endpoint-file>
 # proven empty while a modal dialog or dead shell never is.
 # pane_is_busy / pane_input_pending: BACKEND-AWARE (dispatch goes through
 # bin/fm-backend.sh's generic per-backend primitives rather than a hand-rolled
-# case statement here). <backend> defaults to tmux when omitted, so every
-# existing caller/test that passes only <target> is unaffected.
+# case statement here).
 #
 # This rendered reader applies only to the supervisor pane during away-mode
 # injection. It never classifies a recorded worker task. The detected primary
 # harness selects exactly one signature, so output from another harness cannot
 # make the primary read busy.
 #
-# Resolved lazily and memoized: harness detection walks process ancestry, which
-# is too heavy to pay on every source of this library (the unit tests and the
-# launcher source it purely for its pure functions).
-fm_daemon_primary_harness() {
-  if [ -z "${FM_DAEMON_PRIMARY_HARNESS:-}" ]; then
-    FM_DAEMON_PRIMARY_HARNESS=$("$FM_DAEMON_DIR/fm-harness.sh" 2>/dev/null || printf 'unknown')
-    [ -n "$FM_DAEMON_PRIMARY_HARNESS" ] || FM_DAEMON_PRIMARY_HARNESS=unknown
-  fi
-  printf '%s' "$FM_DAEMON_PRIMARY_HARNESS"
+fm_daemon_supervisor_present() {  # <backend> <target>
+  case "$1" in
+    tmux)
+      fm_backend_timed_adapter=tmux fm_backend_run_timed "$FM_COMPOSER_CLAUDE_READ_MS" \
+        fm_tmux_pane_binding_matches "$2" "${FM_SUPERVISOR_BINDING:-}"
+      ;;
+    herdr)
+      [ -n "${FM_SUPERVISOR_BINDING:-}" ] || return 1
+      FM_BACKEND_HERDR_SPAWN_TARGET="$2" FM_BACKEND_HERDR_SPAWN_TERMINAL="$FM_SUPERVISOR_BINDING" \
+        fm_backend_run_timed "$FM_COMPOSER_CLAUDE_READ_MS" fm_backend_target_exists herdr "$2" '' explicit
+      ;;
+  esac
 }
 
-pane_is_busy() {  # <target> [backend]
-  local target=$1 backend=${2:-tmux} native tail40 harness
-  harness=$(fm_daemon_primary_harness)
-  native=$(fm_backend_busy_state "$backend" "$target" 2>/dev/null)
+pane_is_busy() {  # <target> <backend> <harness>
+  local target=$1 backend=$2 harness=$3 native tail40
+  native=$(fm_backend_run_timed "$FM_COMPOSER_CLAUDE_READ_MS" fm_backend_busy_state "$backend" "$target") || return 2
   case "$native" in
     busy) return 0 ;;
   esac
-  tail40=$(fm_backend_capture "$backend" "$target" 40 '' explicit 2>/dev/null) || return 1
+  tail40=$(fm_backend_run_timed "$FM_COMPOSER_CLAUDE_READ_MS" fm_backend_capture "$backend" "$target" 40 '' explicit) || return 2
+  [[ $tail40 = *[![:space:]]* ]] || return 2
   printf '%s' "$tail40" | grep -v '^[[:space:]]*$' | tail -12 \
     | fm_busy_lines_match "$harness"
 }
@@ -785,28 +786,172 @@ stale_window_is_busy() {  # <window> <state> <task>
   [ "${verdict%% *}" = busy ]
 }
 
-escalate_add() {  # <state> <distilled-item>
-  local state=$1 item=$2 buf
+escalate_private_file() {  # <path>
+  (umask 077; : >> "$1") && chmod 600 "$1"
+}
+
+escalate_install_prepared() {  # <state>
+  local state=$1 buf="$1/.subsuper-escalations" prepared="$1/.subsuper-escalations.prepared"
+  local staged="$buf.staged" held=0
+  if [ "${escalation_observed_state:-}" = "$state" ]; then
+    if ! rm -f "$buf.unconfirmed" || ! mv -f "$staged" "$prepared"; then
+      log "could not record the observed escalation submission; delivery remains blocked"
+      return 1
+    fi
+    escalation_observed_state=
+  elif [ -e "$staged" ]; then
+    rm -f "$staged" || return 1
+  fi
+  [ -e "$prepared" ] || return 0
+  if fm_afk_has_held_escalations "$prepared"; then
+    held=1
+  elif [ -s "$prepared" ]; then
+    _now > "${buf}.since" || return 1
+  else
+    rm -f "${buf}.since" || return 1
+  fi
+  if ! chmod 600 "$prepared" || ! mv -f "$prepared" "$buf"; then
+    log "escalation buffer replacement failed; delivery remains blocked until the prepared remainder is installed"
+    return 1
+  fi
+  [ "$held" -eq 1 ] || rm -f "$state/.subsuper-inject-wedged" || true
+}
+
+escalate_add() {  # <state> <distilled-item> [wake-sequence]
+  local state=$1 item=$2 sequence=${3:-} buf prefix=''
   buf="$state/.subsuper-escalations"
+  escalate_install_prepared "$state" || return 1
+  if [ -n "$sequence" ]; then
+    prefix="@wake:$sequence"$'\t'
+    if [ -s "$buf" ] && grep -Fxq -f - "$buf" <<< "$prefix$item"$'\n'"$FM_AFK_HELD_PREFIX$prefix$item"; then
+      return 0
+    fi
+  fi
   [ -s "$buf" ] || _now > "${buf}.since"
-  printf '%s\n' "$item" >> "$buf"
+  escalate_private_file "$buf" || return 1
+  printf '%s%s\n' "$prefix" "$item" >> "$buf"
+}
+
+escalate_record_unconfirmed() {  # <state> <typed-digest> <buffered-items>
+  local marker="$1/.subsuper-escalations.unconfirmed"
+  escalate_private_file "$marker.$$" \
+    && printf '%s\n' "$2" "$3" > "$marker.$$" \
+    && mv -f "$marker.$$" "$marker" && return 0
+  rm -f "$marker.$$"
+  return 1
+}
+
+escalate_reserve_retry() {  # <typed-digest>
+  escalate_record_unconfirmed "$fm_away_retry_state" "$1" "$fm_away_retry_items"
+}
+
+escalate_stage_unconfirmed() {  # <marker> <buffer> [prefix]
+  awk -v prefix="${3:-}" '
+    FILENAME == ARGV[1] { if (FNR > 1) sent[$0]++; next }
+    sent[$0] > 0 { sent[$0]--; if (prefix != "") print prefix $0; next }
+    { print }
+  ' "$1" "$2"
 }
 
 # Flush the escalation buffer as ONE batched, single-line digest to the
-# supervisor pane. Returns 0 on successful inject (or empty buffer), non-zero on
-# inject failure (buffer preserved for retry / catch-up).
+# supervisor pane. Returns 0 for confirmed delivery or an empty buffer,
+# 2 for an unconfirmed submission, or 1 to leave it buffered.
+# A batch is never retired after Enter without a confirmed submit. An
+# unconfirmed batch stays buffered, and the marker records the exact typed
+# digest followed by the items it carried. The next flush submits only Enter
+# when the composer still holds exactly that digest, and otherwise allows one
+# re-delivery under the may-repeat header.
 escalate_flush() {  # <state>
-  local state=$1 buf item n msg
+  local state=$1 buf queue staged items n msg rc=0 flush_in_progress=0 marker prev previous_body had_marker=0 retry_marker=/dev/null
   buf="$state/.subsuper-escalations"
+  marker="${buf}.unconfirmed"
+  staged="$buf.staged"
+  escalate_install_prepared "$state" || return 1
   [ -s "$buf" ] || return 0
-  n=$(wc -l < "$buf" 2>/dev/null || echo 0)
+  [ ! -e "$marker" ] || had_marker=1
+  if [ -s "$marker" ]; then
+    IFS= read -r prev < "$marker" || return 1
+    if ! escalate_private_file "$staged" || ! escalate_stage_unconfirmed "$marker" "$buf" > "$staged"; then
+      rm -f "$staged"
+      return 1
+    fi
+    flush_in_progress=1
+    inject_msg "$prev" "$state" enter-only || rc=$?
+    if [ "$rc" -eq 0 ]; then
+      escalation_observed_state=$state
+      escalate_install_prepared "$state" || rc=1
+    else
+      rm -f "$staged"
+    fi
+    flush_in_progress=0
+    if [ "${shutdown_pending:-0}" -eq 1 ]; then cleanup; fi
+    # 3: the composer no longer holds that digest, so re-deliver it below.
+    [ "$rc" -eq 3 ] || return "$rc"
+    if fm_operational_input_body "$prev" previous_body; then
+      case "$previous_body" in
+        "$FM_AFK_UNCONFIRMED_REPEAT_HEADER "*)
+          escalate_private_file "$staged" \
+            && escalate_stage_unconfirmed "$marker" "$buf" "$FM_AFK_HELD_PREFIX" > "$staged" \
+            && mv -f "$staged" "$buf" && rm -f "$marker" || return 1
+          had_marker=0
+          ;;
+      esac
+    fi
+    [ "$had_marker" -eq 0 ] || retry_marker=$marker
+    rc=0
+  fi
+  queue="${FM_WAKE_QUEUE:-$state/.wake-queue}"
+  [ -e "$queue" ] || queue=/dev/null
+  escalate_private_file "$staged" && : > "$staged" || return 1
+  if ! items=$(awk -F '\t' -v retained="$staged" -v held="$FM_AFK_HELD_PREFIX" '
+    FILENAME == ARGV[2] {
+      if (FNR > 1) { retry[$0]++; remaining++ }
+      only_retry=1
+      next
+    }
+    FILENAME == ARGV[1] { queued["@wake:" $2] = 1; next }
+    index($0, held) == 1 { print > retained; next }
+    $1 ~ /^@wake:[0-9]+$/ && $1 in queued { print > retained; next }
+    only_retry && retry[$0] <= 0 { print > retained; next }
+    only_retry { retry[$0]--; remaining-- }
+    { print }
+    END { if (remaining > 0) exit 1 }
+  ' "$queue" "$retry_marker" "$buf") || [ -z "$items" ]; then
+    rm -f "$staged"
+    return 1
+  fi
+  flush_in_progress=1
+  n=$(printf '%s\n' "$items" | awk 'END {print NR}')
   # Join buffered items with the literal " | " separator into one digest line.
-  msg=$(awk 'NR>1{printf " | "} {printf "%s",$0} END{print ""}' "$buf" 2>/dev/null)
+  msg=$(fm_afk_escalation_text <<< "$items" | awk 'NR>1{printf " | "} {printf "%s",$0} END{print ""}')
   # Single-line wrapper: no embedded newlines (inject_msg also collapses as a
   # safety net, but keeping the source single-line makes the intent explicit).
-  msg=$(printf 'Supervisor escalate (%s event(s)): %s (pre-read; re-arm not needed — watcher daemon-managed)' "$n" "$msg")
-  if inject_msg "$msg" "$state"; then : > "$buf"; rm -f "${buf}.since" "$state/.subsuper-inject-wedged"; return 0; fi
-  return 1
+  msg=$(printf 'Supervisor escalate (%s event(s)): %s (pre-read, watcher daemon-managed, re-arm not needed)' "$n" "$msg")
+  if [ "$had_marker" -eq 1 ]; then
+    msg="$FM_AFK_UNCONFIRMED_REPEAT_HEADER $msg"
+  fi
+  inject_typed_text=
+  if [ "$had_marker" -eq 1 ]; then
+    inject_msg "$msg" "$state" '' "$items" || rc=$?
+  else
+    inject_msg "$msg" "$state" || rc=$?
+  fi
+  case "$rc" in
+    0)
+      escalation_observed_state=$state
+      escalate_install_prepared "$state" || rc=1 ;;
+    2)
+      rm -f "$staged"
+      if [ "$had_marker" -eq 0 ] \
+        && { [ -z "$inject_typed_text" ] || ! escalate_record_unconfirmed "$state" "$inject_typed_text" "$items"; }; then
+        { escalate_private_file "$marker" && : > "$marker"; } 2>/dev/null || true
+        log "could not record the unconfirmed digest; it stays buffered for re-delivery under the may-repeat header"
+      fi ;;
+    *) rm -f "$staged" ;;
+  esac
+  flush_in_progress=0
+  if [ "${shutdown_pending:-0}" -eq 1 ]; then cleanup; fi
+  return "$rc"
 }
 
 # --- backend-independent active wedge alert ---------------------------------
@@ -1039,14 +1184,8 @@ wedge_alarm_notify() {  # <summary> <marker>
   return 0
 }
 
-# Raise a loud, rate-limited alarm when escalations cannot be delivered after
-# max-defer (the supervisor pane is genuinely busy/wedged, or the submit's Enter
-# is swallowed). The daemon must NEVER silently wedge: this logs
-# an ERROR, drops a durable marker firstmate/recovery can surface, flashes
-# the tmux supervisor client's status line when applicable, and attempts a
-# configurable backend-independent active alert (wedge_alarm_notify). Nothing
-# is lost - the buffer and the
-# wake-queue both survive - but the stall stops being invisible.
+# Keep the escalation buffer and wake queue available for recovery while
+# reporting the stall through the channels in docs/wedge-alarm.md.
 inject_wedge_alarm() {  # <state> <age-seconds>
   local state=$1 age=$2 marker target backend max_defer now notify=1
   marker="$state/.subsuper-inject-wedged"
@@ -1060,20 +1199,22 @@ inject_wedge_alarm() {  # <state> <age-seconds>
     notify=0
   else
     WEDGE_ALARM_LAST_EPOCH=$now
-    log "ERROR: away-mode escalation undelivered ${age}s; inject could not confirm a submit (supervisor pane busy or wedged). Buffer + wake-queue preserved; alarm marker written."
+    log "ERROR: away-mode escalation undelivered ${age}s; check wake acknowledgement and supervisor pane readiness. Buffer + wake-queue preserved; alarm marker written."
   fi
-  {
-    printf 'fm away-mode inject WEDGED: %ss undelivered as of %s\n' "$age" "$(date '+%Y-%m-%dT%H:%M:%S%z')"
-    printf 'The supervisor pane could not accept an escalation. Buffered items:\n'
-    cat "$state/.subsuper-escalations" 2>/dev/null
-  } 2>/dev/null > "$marker" || true
+  if escalate_private_file "$marker" 2>/dev/null; then
+    {
+      printf 'fm away-mode inject WEDGED: %ss undelivered as of %s\n' "$age" "$(date '+%Y-%m-%dT%H:%M:%S%z')"
+      printf 'Away escalations still buffered:\n'
+      fm_afk_escalation_text < "$state/.subsuper-escalations"
+    } 2>/dev/null > "$marker" || true
+  fi
   target="${FM_SUPERVISOR_TARGET:-$FM_SUPERVISOR_TARGET_DEFAULT}"
   backend="${FM_SUPERVISOR_BACKEND:-$FM_SUPERVISOR_BACKEND_DEFAULT}"
   # Best-effort status-line flash. tmux's display-message is a client-side OSD
   # with no herdr equivalent; the log line + durable marker above are already
   # the primary, backend-independent signal, so a non-tmux backend just skips
   # this cosmetic extra rather than attempting an unsupported call.
-  if [ "$backend" = tmux ]; then
+  if [ "$backend" = tmux ] && fm_daemon_supervisor_present "$backend" "$target"; then
     tmux display-message -t "$target" "fm: away-mode escalations WEDGED ${age}s — see $marker" 2>/dev/null || true
   fi
   # Backend-independent active alert. Unlike the tmux flash above (skipped on
@@ -1102,7 +1243,7 @@ _oldest_line_age() {  # <buf> -> seconds since the oldest buffered item first ar
 #  1) batch flush: if the escalation buffer's oldest content is older than
 #     ESCALATE_BATCH_SECS (or batching is disabled), inject one digest.
 #  1b) max-defer escape: if the buffer is STILL undelivered past MAX_DEFER_SECS,
-#     attempt one normal delivery; if it cannot confirm, raise the wedge alarm.
+#     attempt one normal delivery and raise the wedge alarm if still buffered.
 #     Never silently defer forever.
 #  2) stale recheck: for each pending stale marker past STALE_ESCALATE_SECS,
 #     re-peek the pane; still idle -> escalate (wedge); resumed -> clear marker.
@@ -1113,36 +1254,45 @@ _oldest_line_age() {  # <buf> -> seconds since the oldest buffered item first ar
 #  3) heartbeat scan: every HEARTBEAT_SCAN_SECS, grep state/*.status for a
 #     captain-relevant line the per-wake classifier missed and escalate it.
 housekeeping() {  # <state>
-  local state=$1 now due f key task win marker age last max_defer oldest pause_secs marker_epoch until bounded_until pause_reason owner
+  local state=$1 now due f key task win marker age last max_defer oldest flush_rc pause_secs marker_epoch until bounded_until pause_reason owner
+  local buffer="$1/.subsuper-escalations"
   now=$(_now)
   migrate_watcher_pause_markers "$state"
+  escalate_install_prepared "$state" || true
 
   # (1) batch flush
   if [ "${FM_ESCALATE_BATCH_SECS:-$ESCALATE_BATCH_SECS_DEFAULT}" -le 0 ]; then
     escalate_flush "$state" || true
   else
-    due=$(_oldest_line_age "$state/.subsuper-escalations")
+    due=$(_oldest_line_age "$buffer")
     if [ "$due" -ge "${FM_ESCALATE_BATCH_SECS:-$ESCALATE_BATCH_SECS_DEFAULT}" ]; then
       escalate_flush "$state" || true
     fi
   fi
 
   # (1b) max-defer escape. If anything is still buffered past MAX_DEFER_SECS,
-  # retry the normal delivery path. If that still cannot confirm, raise a loud
+  # retry the normal delivery path. If the batch stays buffered, raise a loud
   # wedge alarm while preserving the buffer.
   max_defer=${FM_MAX_DEFER_SECS:-$MAX_DEFER_SECS_DEFAULT}
-  if afk_active "$state" && [ "$max_defer" -gt 0 ] && [ -s "$state/.subsuper-escalations" ]; then
-    oldest=$(_oldest_line_age "$state/.subsuper-escalations")
+  if afk_active "$state" \
+    && [ "$max_defer" -gt 0 ] && [ -s "$buffer" ] && [ ! -e "$buffer.prepared" ] \
+    && [ "${escalation_observed_state:-}" != "$state" ]; then
+    oldest=$(_oldest_line_age "$buffer")
     # Throttle the alarm to once per max-defer window (the wedge marker doubles
     # as the throttle). A successful flush clears the buffer; a failed one alarms
     # and waits.
     if [ "$oldest" -ge "$max_defer" ] \
        && [ "$(_file_age "$state/.subsuper-inject-wedged")" -ge "$max_defer" ]; then
-      if escalate_flush "$state"; then
+      flush_rc=0
+      escalate_flush "$state" || flush_rc=$?
+      if [ -s "$buffer" ]; then
+        age=$(_oldest_line_age "$buffer")
+        if [ ! -e "$buffer.prepared" ] && [ "${escalation_observed_state:-}" != "$state" ] \
+          && [ "$age" -ge "$max_defer" ]; then
+          inject_wedge_alarm "$state" "$age"
+        fi
+      elif [ "$flush_rc" -eq 0 ]; then
         log "inject recovered: max-defer flush succeeded after ${oldest}s undelivered"
-        rm -f "$state/.subsuper-inject-wedged"
-      else
-        inject_wedge_alarm "$state" "$oldest"
       fi
     fi
   fi
@@ -1309,75 +1459,127 @@ legacy_tmux_window_for_task() {  # <task-key> <state>
 }
 
 # --- injection --------------------------------------------------------------
+fm_daemon_inject_composer() {  # <backend> <target>
+  fm_backend_run_timed "$FM_COMPOSER_CLAUDE_READ_MS" fm_backend_composer_state "$1" "$2" '' explicit
+}
+
 # inject_msg: send one escalation digest to the supervisor pane.
-# Returns 0 on successful inject (or empty buffer), non-zero if the pane is
-# gone, the supervisor is busy, afk is inactive, or the verified submit cannot
-# be confirmed after bounded retries. On non-zero the caller preserves
-# the buffer so the escalation survives for the next cycle or the catch-up flush.
+# Returns 0 for confirmed delivery, 2 for an unconfirmed outcome after Enter,
+# or 1 to defer the digest. inject_typed_text holds the exact text typed.
+# With enter-only, <message> is that exact text from an earlier unconfirmed
+# attempt: a Claude composer proven to hold exactly it gets Enter only, an
+# empty composer returns 3 so the caller re-delivers, and anything else defers.
 #
 # Submit model:
 #   - TYPE ONCE, then submit with Enter. Never retype the digest: a swallowed
 #     Enter leaves our text in the composer, and retyping would concatenate two
 #     sentinel-prefixed digests into one corrupted turn.
 #   - SUBMIT ACK = the backend submit primitive reports `empty` after Enter.
-#     For tmux that means a cleared composer; for herdr's normal idle-baseline
-#     path it means native agent-state observed a real turn start.
-#     Pending means Enter was swallowed; unknown is treated as undelivered by
-#     this strict daemon path.
+#     tmux checks the busy footer in the same pane and process. Herdr checks
+#     native agent-state for a turn start.
 #   - COMPOSER GUARD before typing: if the cursor line already has real content
 #     after dim/faint ghost text and borders are ignored (a human's half-typed
 #     line, or a previous injection's unsent text), defer entirely - injecting
 #     would merge with the human's text.
-inject_msg() {  # <message> [state]
-  local msg=$1 state target backend retries sleep_s verdict composer encoded
+inject_msg() {  # <message> [state] [enter-only] [retry-items]
+  local msg=$1 state target backend harness retries sleep_s verdict composer encoded submit_mode guard_error enter_only=${3:-}
+  local fm_away_retry_state fm_away_retry_items=${4:-} before_literal=''
   state="${2:-$(_state_root)}"
   # (1) Presence-gate: inject ONLY when afk is active. When afk is off, the
   # daemon self-handles and stays quiet; firstmate drives the normal always-on
   # watcher triage. Escalations buffer and survive for the next catch-up flush.
   afk_active "$state" || { log "inject deferred: afk inactive"; return 1; }
+  target=${FM_SUPERVISOR_TARGET:-}
+  backend=${FM_SUPERVISOR_BACKEND:-}
+  local FM_BACKEND_HERDR_SPAWN_TARGET='' FM_BACKEND_HERDR_SPAWN_TERMINAL='' fm_submit_tmux_pane_binding=''
+  case "$backend" in
+    tmux)
+      [[ $target =~ ^%[0-9]+$ ]] && fm_daemon_supervisor_present tmux "$target" || return 1
+      fm_submit_tmux_pane_binding=$FM_SUPERVISOR_BINDING
+      ;;
+    herdr)
+      [ -n "${FM_SUPERVISOR_BINDING:-}" ] || return 1
+      FM_BACKEND_HERDR_SPAWN_TARGET=$target
+      FM_BACKEND_HERDR_SPAWN_TERMINAL=$FM_SUPERVISOR_BINDING
+      ;;
+    *) return 1 ;;
+  esac
+  if ! harness=$(fm_daemon_target_harness "$target" "$backend" 2>/dev/null) \
+    || ! harness=$(fm_control_harness_family "$harness"); then
+    log "inject deferred: could not identify the foreground harness in $backend pane $target; verify FM_SUPERVISOR_TARGET or return that pane to Firstmate"
+    return 1
+  fi
+  if ! guard_error=$(fm_supervisor_away_harness_allowed "$backend" "$harness" 2>&1); then
+    log "$guard_error"
+    return 1
+  fi
   # (2) Single-line digest: collapse any embedded newlines so submission via
   # send-keys + Enter is unambiguous regardless of how the TUI composer treats
   # them. Then use the canonical typed envelope so downstream consumers retain
   # the exact away-supervisor kind without interpreting this payload's prose.
-  msg=$(_collapse_newlines "$msg")
-  fm_operational_input_encode away-supervisor "$msg" encoded || return 1
-  msg=$encoded
-  target="${FM_SUPERVISOR_TARGET:-$FM_SUPERVISOR_TARGET_DEFAULT}"
-  backend="${FM_SUPERVISOR_BACKEND:-tmux}"
-  fm_backend_target_exists "$backend" "$target" '' explicit || return 1
+  submit_mode=explicit
+  [ "$harness" != claude ] || submit_mode=claude
+  if [ -z "$enter_only" ]; then
+    msg=$(_collapse_newlines "$msg")
+    fm_composer_normalize_spaces_var msg
+    msg=$(printf '%s' "$msg" | LC_ALL=C sed -E $'s/[\x01-\x1f\x7f]/ /g; s/[\xc2-\xf4][\x80-\xbf]+/?/g; s/[^ -~]/?/g') || return 1
+    fm_operational_input_encode away-supervisor "$msg" encoded || return 1
+    msg=$encoded
+  elif [ "$submit_mode" != claude ]; then
+    # Enter-only recovery requires the complete Claude composer frame.
+    composer=$(fm_daemon_inject_composer "$backend" "$target") || composer=unknown
+    if [ "$composer" = empty ]; then return 3; fi
+    log "inject deferred: the unconfirmed digest may still be in the composer (state=${composer:-unknown}); submit or clear it in the pane"
+    return 1
+  fi
   # (3) Busy-guard: never inject into an in-use supervisor pane.
-  if pane_is_busy "$target" "$backend"; then
+  if pane_is_busy "$target" "$backend" "$harness"; then
     log "inject deferred: supervisor pane busy (agent mid-turn)"
     return 1
-  fi
-  #   b) Composer-guard: inject ONLY into a confirmed-empty GENUINE agent
-  #      composer. The shared classifier (fm_backend_composer_state ->
-  #      fm_composer_classify_content, bin/fm-composer-lib.sh) reports 'pending'
-  #      for real unsubmitted text (a human's half-typed line, or a swallowed
-  #      prior injection) and 'unknown' for a bare dead-shell prompt (the agent
-  #      exited to its login shell) or an unreadable pane. Neither is a safe
-  #      target - typing the escalation into a shell could execute it - so defer
-  #      on anything that is not affirmatively 'empty'. A deferred escalation
-  #      stays buffered for the next cycle or the catch-up flush.
-  composer=$(fm_backend_composer_state "$backend" "$target" '' explicit 2>/dev/null)
-  if [ "$composer" != empty ]; then
-    log "inject deferred: supervisor composer not confirmed-empty (state=${composer:-unknown}: pending input, dead-shell prompt, or unreadable pane)"
+  elif [ "$?" -ne 1 ]; then
+    log "inject deferred: could not verify whether the supervisor pane is busy"
     return 1
   fi
+  if [ -n "$enter_only" ]; then
+    composer=$(fm_backend_guarded_composer_state "$backend" "$target" '' "$msg" claude '' automatic 2>/dev/null)
+    case "$composer" in
+      pending) ;;
+      empty) return 3 ;;
+      *)
+        log "inject deferred: the composer does not hold exactly the unconfirmed digest (state=${composer:-unknown})"
+        return 1 ;;
+    esac
+  fi
   # (4) Type the digest ONCE, then submit with Enter (retry Enter only, never
-  # retype) via the shared submit primitive. Success = the backend confirms
-  # submit. An unconfirmed/unknown pane does NOT count as delivered, so the
-  # buffer is preserved (strict) rather than cleared.
+  # retype) via the shared submit primitive.
   # Dispatches through fm_backend_send_text_submit (bin/fm-backend.sh): for
   # backend=tmux this calls fm_backend_tmux_send_text_submit, a verbatim
   # re-export of fm_tmux_submit_core - byte-identical to calling it directly.
   retries=${FM_INJECT_CONFIRM_RETRIES:-$INJECT_CONFIRM_RETRIES_DEFAULT}
   sleep_s=${FM_INJECT_CONFIRM_SLEEP:-$INJECT_CONFIRM_SLEEP_DEFAULT}
-  verdict=$(fm_backend_send_text_submit "$backend" "$target" "$msg" "$retries" "$sleep_s" "$sleep_s" '' explicit)
-  if [ "$verdict" = empty ]; then
-    return 0  # Backend confirmed the submit.
+  local fm_submit_away_harness=$harness
+  inject_typed_text=$msg
+  if [ -n "$fm_away_retry_items" ]; then
+    fm_away_retry_state=$state
+    before_literal=escalate_reserve_retry
   fi
-  log "inject failed: submit unconfirmed after $retries retries (verdict=$verdict, text may be in composer)"
+  if [ -n "$enter_only" ]; then
+    verdict=$(fm_backend_submit_pending_text "$backend" "$target" "$msg" "$retries" "$sleep_s")
+  else
+    verdict=$(fm_submit_before_literal="$before_literal" \
+      fm_backend_send_text_submit "$backend" "$target" "$msg" "$retries" "$sleep_s" "$sleep_s" '' "$submit_mode")
+  fi
+  case "$verdict" in
+    unconfirmed:*|pending)
+      log "inject delivery unconfirmed after Enter (verdict=$verdict)"
+      return 2 ;;
+  esac
+  case "$verdict" in
+    empty) return 0 ;;
+    input-refused) log "inject deferred: supervisor composer not confirmed-empty by the submit guard" ;;
+    enter-withheld) log "inject deferred: Enter was withheld because the pre-submit check did not pass" ;;
+    *) log "inject failed: submit unconfirmed after $retries retries (verdict=$verdict, text may be in composer)" ;;
+  esac
   return 1
 }
 
@@ -1415,7 +1617,7 @@ is_wake_reason() {  # <reason>
 # signal:<files> (bin/fm-watch.sh). Classify it as a signal so the capture file
 # is populated, suppression markers commit, and the digest names the decision
 # instead of "unknown wake:".
-handle_wake() {  # <reason> <state>
+handle_wake() {  # <reason> <state> [wake-sequence]
   local reason=$1 state=$2 decision='' action distilled owner task backend last stale_detail target
   local capture="$state/.subsuper-classified-end.$$" span_record='' span_rc='' endpoint ident rest sig marker
   local kind="" arg="" classification_failed=0 span_failure_repeat=0
@@ -1526,12 +1728,11 @@ handle_wake() {  # <reason> <state>
   case "$action" in
     escalate)
       log "escalate: $reason -> $distilled"
-      if escalate_add "$state" "$distilled"; then
+      if escalate_add "$state" "$distilled" "${3:-}"; then
         # A terminal-stale escalate must not leave a persistence marker behind, or
         # housekeeping re-escalates the same pane as a false wedge later.
         [ "$kind" = "stale" ] && [ -n "$task" ] && stale_marker_remove "$task" "$state"
         mark_escalated_seen "$state" "$capture" || classification_failed=1
-        [ "${FM_ESCALATE_BATCH_SECS:-$ESCALATE_BATCH_SECS_DEFAULT}" -le 0 ] && { escalate_flush "$state" || true; }
       else
         classification_failed=1
       fi
@@ -1601,15 +1802,20 @@ handle_durable_wakes() {  # <watcher-reason> <state>
     case "$epoch" in ''|*[!0-9]*) continue ;; esac
     case "$sequence" in ''|*[!0-9]*) continue ;; esac
     case "$kind" in signal|stale|check|heartbeat) ;; *) continue ;; esac
-    handle_wake "$payload" "$state" || failed=1
+    handle_wake "$payload" "$state" "$sequence" || failed=1
     handled=$((handled + 1))
   done < "$out"
-  if [ "$handled" -eq 0 ]; then handle_wake "$fallback_reason" "$state" || failed=1; fi
-
   ack_through=$(sed -n 's/^WAKE_ACK_REQUIRED:.*--ack-through \([0-9][0-9]*\) --recovery-generation [A-Za-z0-9._-][A-Za-z0-9._-]*$/\1/p' "$err" | tail -1)
   ack_generation=$(sed -n 's/^WAKE_ACK_REQUIRED:.*--ack-through [0-9][0-9]* --recovery-generation \([A-Za-z0-9._-][A-Za-z0-9._-]*\)$/\1/p' "$err" | tail -1)
   grep -v '^WAKE_ACK_REQUIRED:' "$err" >&2 || true
   rm -f "$out" "$err"
+  if [ "$handled" -eq 0 ] && [ ! -s "${FM_WAKE_QUEUE:-$state/.wake-queue}" ]; then
+    handle_wake "$fallback_reason" "$state" || failed=1
+    if [ -z "$ack_through" ] && [ -z "$ack_generation" ]; then
+      [ "$failed" -eq 0 ]
+      return
+    fi
+  fi
   if [ "$failed" -ne 0 ]; then
     log "wake classification failed; retaining durable wakes"
     return 1
@@ -1673,7 +1879,10 @@ fm_super_main() {
     fi
     exit 1
   fi
-  echo "$$" > "$PIDFILE"
+  if ! rm -f "$PIDFILE"; then
+    fm_lock_release "$LOCK" 2>/dev/null || true
+    exit 1
+  fi
   # The recorded identity is what proves this daemon still owns supervision after
   # its watcher child exits (fm_afk_daemon_owns_supervision, read by the turn-end
   # guard). Startup continues without it - a supervising daemon must not refuse to
@@ -1716,7 +1925,6 @@ fm_super_main() {
     echo "error: away-mode daemon does not support supervisor backend '$BACKEND' yet (supported: $FM_SUPERVISOR_SUPPORTED_BACKENDS); set FM_SUPERVISOR_BACKEND=tmux|herdr and FM_SUPERVISOR_TARGET to run firstmate's own pane under a supported backend" >&2
     log "startup failed: unsupported supervisor backend '$BACKEND' (source=$backend_source)"
     fm_lock_release "$LOCK" 2>/dev/null || true
-    rm -f "$PIDFILE" 2>/dev/null || true
     exit 1
   fi
 
@@ -1726,7 +1934,7 @@ fm_super_main() {
   # $HERDR_PANE_ID (herdr, composed into "<session>:<pane-id>") > firstmate:0
   # fallback. Exporting the result into FM_SUPERVISOR_TARGET makes inject_msg
   # (which reads that env var) use the discovered pane without an extra global.
-  local discovered target_source
+  local discovered target_source supervisor_harness
   target_source="FM_SUPERVISOR_TARGET"
   if [ -z "${FM_SUPERVISOR_TARGET:-}" ]; then
     if [ -n "${TMUX_PANE:-}" ]; then
@@ -1742,12 +1950,25 @@ fm_super_main() {
   else
     echo "warn: could not auto-discover supervisor pane (no FM_SUPERVISOR_TARGET, TMUX_PANE, or HERDR_ENV/HERDR_PANE_ID); falling back to '$discovered' — verify this is firstmate's pane" >&2
   fi
-  FM_SUPERVISOR_TARGET="$discovered"
-  local TARGET="$FM_SUPERVISOR_TARGET"
+  local TARGET="$discovered"
 
   # --- validate supervisor target at startup (a missing target is a typo) ---
-  fm_backend_target_exists "$BACKEND" "$TARGET" '' explicit || {
-    if [ "$?" -eq 2 ] && [ "$BACKEND" = tmux ]; then
+  local expected_binding=${FM_SUPERVISOR_BINDING-} binding_supplied=${FM_SUPERVISOR_BINDING+x}
+  local FM_SUPERVISOR_BINDING='' target_rc=0
+  if fm_backend_source "$BACKEND"; then
+    FM_SUPERVISOR_BINDING=$(fm_supervisor_read_binding "$BACKEND" "$TARGET") || target_rc=$?
+  else
+    target_rc=$?
+  fi
+  if [ "$target_rc" -eq 0 ] && [ "$binding_supplied" = x ] && [ "$FM_SUPERVISOR_BINDING" != "$expected_binding" ]; then
+    echo "error: supervisor target '$TARGET' no longer matches its $BACKEND binding" >&2
+    target_rc=1
+  fi
+  if [ "$target_rc" -ne 0 ]; then
+    if [ "$target_rc" -eq 124 ]; then
+      echo "error: supervisor target '$TARGET' binding read timed out" >&2
+      log "startup failed: supervisor binding read timed out (backend=$BACKEND)"
+    elif [ "$target_rc" -eq 2 ] && [ "$BACKEND" = tmux ]; then
       echo "error: could not verify supervisor target '$TARGET' as a $BACKEND pane; check FM_SUPERVISOR_TARGET" >&2
       log "startup failed: could not verify target '$TARGET' (backend=$BACKEND)"
     else
@@ -1755,21 +1976,46 @@ fm_super_main() {
       log "startup failed: target '$TARGET' not found (backend=$BACKEND)"
     fi
     fm_lock_release "$LOCK" 2>/dev/null || true
-    rm -f "$PIDFILE" 2>/dev/null || true
     exit 1
-  }
+  fi
+  if [ "$BACKEND" = tmux ]; then TARGET=${FM_SUPERVISOR_BINDING%%:*}; fi
+  if [ "$BACKEND" = herdr ]; then
+    if supervisor_harness=$(FM_BACKEND_HERDR_SPAWN_TARGET="$TARGET" FM_BACKEND_HERDR_SPAWN_TERMINAL="$FM_SUPERVISOR_BINDING" \
+      fm_daemon_target_harness "$TARGET" "$BACKEND" 2>/dev/null); then
+      if ! fm_supervisor_away_harness_allowed "$BACKEND" "$supervisor_harness"; then
+        fm_lock_release "$LOCK" 2>/dev/null || true
+        exit 1
+      fi
+    elif [ "$?" -eq 124 ]; then
+      echo "error: supervisor target '$TARGET' foreground identification timed out" >&2
+      log "startup failed: supervisor foreground identification timed out (backend=$BACKEND)"
+      fm_lock_release "$LOCK" 2>/dev/null || true
+      exit 1
+    fi
+  fi
+  FM_SUPERVISOR_TARGET=$TARGET
 
   local afk_status="off"
   afk_active "$STATE" && afk_status="on"
-  log "daemon starting (pid $$); target=$TARGET; target_source=$target_source; backend=$BACKEND; backend_source=$backend_source; afk=$afk_status; inject_skip='${FM_INJECT_SKIP:-$INJECT_SKIP_DEFAULT}'; stale_escalate=${FM_STALE_ESCALATE_SECS:-$STALE_ESCALATE_SECS_DEFAULT}s; batch=${FM_ESCALATE_BATCH_SECS:-$ESCALATE_BATCH_SECS_DEFAULT}s"
   migrate_watcher_pause_markers "$STATE"
 
   # --- shutdown: flush buffered escalations, reap child, release lock -------
-  local WATCHER_PID="" CUR_TMP=""
+  local WATCHER_PID="" CUR_TMP="" shutdown_pending=0 handling_wake=0
+  local escalation_observed_state=''
   cleanup() {
+    if [ "${flush_in_progress:-0}" -eq 1 ] || [ "$handling_wake" -eq 1 ]; then
+      shutdown_pending=1
+      return
+    fi
     trap - TERM INT
+    shutdown_pending=0
     wedge_alarm_stop_active_notifier
-    escalate_flush "$STATE" 2>/dev/null || true
+    # An unconfirmed digest needs fresh verification reads before it can be
+    # submitted or repeated; it stays buffered for the next daemon instead of
+    # holding shutdown through those reads.
+    if [ ! -e "$STATE/.subsuper-escalations.unconfirmed" ]; then
+      escalate_flush "$STATE" 2>/dev/null || true
+    fi
     if [ -n "${WATCHER_PID:-}" ]; then
       kill "$WATCHER_PID" 2>/dev/null || true
       wait "$WATCHER_PID" 2>/dev/null || true
@@ -1777,12 +2023,19 @@ fm_super_main() {
     if [ -n "${CUR_TMP:-}" ]; then
       rm -f "$CUR_TMP" 2>/dev/null || true
     fi
-    fm_lock_release "$LOCK" 2>/dev/null || true
     rm -f "$PIDFILE" 2>/dev/null || true
+    fm_lock_release "$LOCK" 2>/dev/null || true
     log "daemon shutting down"
     exit 0
   }
   trap cleanup TERM INT
+  escalate_install_prepared "$STATE" || true
+  if ! printf '%s\n' "${BASHPID:-$$}" > "$PIDFILE"; then
+    trap - TERM INT
+    fm_lock_release "$LOCK" 2>/dev/null || true
+    exit 1
+  fi
+  log "daemon starting (pid $$); target=$TARGET; target_source=$target_source; backend=$BACKEND; backend_source=$backend_source; afk=$afk_status; inject_skip='${FM_INJECT_SKIP:-$INJECT_SKIP_DEFAULT}'; stale_escalate=${FM_STALE_ESCALATE_SECS:-$STALE_ESCALATE_SECS_DEFAULT}s; batch=${FM_ESCALATE_BATCH_SECS:-$ESCALATE_BATCH_SECS_DEFAULT}s"
 
   # --- crash-loop guard -----------------------------------------------------
   local crash_times=() backoff_secs=$CRASH_NORMAL_SLEEP
@@ -1819,7 +2072,7 @@ fm_super_main() {
     # has nowhere to go, and firstmate itself is the consumer of escalations.
     # Catch-up signals persist in state/*.status and flow on the next run, so
     # this delays rather than loses work.
-    fm_backend_target_exists "$BACKEND" "$TARGET" '' explicit || {
+    fm_daemon_supervisor_present "$BACKEND" "$TARGET" || {
       if [ "$?" -eq 2 ] && [ "$BACKEND" = tmux ]; then
         log "warn: supervisor target '$TARGET' unavailable; backing off ${INJECT_FAIL_SLEEP}s, will retry"
       else
@@ -1861,8 +2114,14 @@ fm_super_main() {
           continue
         fi
         log "wake: $reason"
+        handling_wake=1
         if ! handle_durable_wakes "$reason" "$STATE"; then
           log "durable wake handling was not acknowledged; restarting for recovery"
+        fi
+        handling_wake=0
+        if [ "$shutdown_pending" -eq 1 ]; then cleanup; fi
+        if [ "${FM_ESCALATE_BATCH_SECS:-$ESCALATE_BATCH_SECS_DEFAULT}" -le 0 ]; then
+          escalate_flush "$STATE" || true
         fi
         trim_log
       fi

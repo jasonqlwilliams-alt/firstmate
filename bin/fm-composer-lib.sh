@@ -135,6 +135,9 @@
 # Re-sourcing is a cheap idempotent redefinition, so this file needs no
 # include guard (matching bin/fm-tmux-lib.sh).
 
+# shellcheck source=bin/fm-operational-input.sh
+. "$(dirname -- "${BASH_SOURCE[0]}")/fm-operational-input.sh"
+
 # fm_composer_strip_ansi: drop every CSI escape sequence, leaving plain text.
 # Used for STRUCTURAL row/shape detection, where ghost text must be KEPT so the
 # composer box border or bare prompt glyph is still visible; content extraction
@@ -933,10 +936,14 @@ fm_composer_row_has_edge() {  # <trimmed-row>
 # defeat the blankness proof, then every remaining ASCII-printable is mapped to
 # a space; any other residue fails the proof.
 fm_composer_geometry_spaces() {  # <content-inner> -> spaces
-  local content=$1 glyph
+  local content=$1 glyph text
   fm_composer_normalize_spaces_var content
   if fm_composer_leading_prompt_glyph_var glyph "$content"; then
     content=${content/"$glyph"/ }
+  fi
+  text=${content#"${content%%[![:space:]]*}"}
+  if _fm_composer_has_away_separator "$text"; then
+    content=${content/"$FM_OPERATIONAL_MARK"/}
   fi
   content=$(printf '%s' "$content" | LC_ALL=C sed 's/[!-~]/ /g')
   case "$content" in
@@ -1331,9 +1338,24 @@ EOF
   fi
 }
 
-fm_composer_classify_screen() {  # <caps> <screen> [cursor_row] [identity] [fit-text] [claude-frame]
+_fm_composer_classify_above_footer() {  # <footer-harness> <screen> <last-row> <classifier> [args...]
+  local harness=$1 screen=$2 last=$3 verdict
+  shift 3
+  if [ -z "$harness" ]; then
+    "$@"
+    return
+  fi
+  verdict=$("$@")
+  if [ "$verdict" = empty ] && printf '%s\n' "$screen" | tail -n "+$((last + 2))" |
+    fm_composer_strip_ansi | fm_busy_lines_match "$harness"; then
+    verdict=busy
+  fi
+  printf '%s' "$verdict"
+}
+
+fm_composer_classify_screen() {  # <caps> <screen> [cursor_row] [identity] [fit-text] [claude-frame] [footer-harness]
   local caps=$1 screen=$2 cy=${3:-} identity=${4:-} fit=${5:-}
-  local styled=0 cursor=0 has_identity=0 agy=0 kv plain luma content
+  local styled=0 cursor=0 has_identity=0 agy=0 kv plain luma content footer_harness=${7:-}
   # Shadow the ghost ceiling for this capture's harness; read the inherited
   # value before the shadow exists.
   luma=$(fm_composer_ghost_luma_for_caps "$caps")
@@ -1350,9 +1372,11 @@ $caps
 EOF
   if [ "${6:-}" = claude-frame ]; then
     if [ "$FM_COMPOSER_SELECTED_FIRST" -eq "$FM_COMPOSER_SELECTED_LAST" ]; then
-      _fm_composer_classify_bare_row "$screen" "$styled" "$FM_COMPOSER_SELECTED_FIRST"
+      _fm_composer_classify_above_footer "$footer_harness" "$screen" "$((FM_COMPOSER_SELECTED_LAST + 1))" \
+        _fm_composer_classify_bare_row "$screen" "$styled" "$FM_COMPOSER_SELECTED_FIRST"
     else
-      _fm_composer_classify_bare_wrap "$screen" "$styled" "$FM_COMPOSER_SELECTED_FIRST" "$FM_COMPOSER_SELECTED_LAST"
+      _fm_composer_classify_above_footer "$footer_harness" "$screen" "$((FM_COMPOSER_SELECTED_LAST + 1))" \
+        _fm_composer_classify_bare_wrap "$screen" "$styled" "$FM_COMPOSER_SELECTED_FIRST" "$FM_COMPOSER_SELECTED_LAST"
     fi
     return
   fi
@@ -1383,24 +1407,28 @@ EOF
       printf 'unknown'; return 0
     fi
     if [ "$FM_COMPOSER_SCAN_BOX_TOP" -ge 0 ]; then
-      _fm_composer_classify_rows "$screen" "$styled" "$FM_COMPOSER_SCAN_BOX_AMBIG" \
-        "$((FM_COMPOSER_SCAN_BOX_TOP + 1))" "$((FM_COMPOSER_SCAN_BOX_BOTTOM - 1))"
+      _fm_composer_classify_above_footer "$footer_harness" "$screen" "$FM_COMPOSER_SCAN_BOX_BOTTOM" \
+        _fm_composer_classify_rows "$screen" "$styled" "$FM_COMPOSER_SCAN_BOX_AMBIG" \
+          "$((FM_COMPOSER_SCAN_BOX_TOP + 1))" "$((FM_COMPOSER_SCAN_BOX_BOTTOM - 1))"
       return 0
     fi
     if [ "$FM_COMPOSER_SCAN_LEFTBAR_START" -ge 0 ] \
        && [ "$cy" -ge "$FM_COMPOSER_SCAN_LEFTBAR_START" ] \
        && [ "$cy" -le "$FM_COMPOSER_SCAN_LEFTBAR_END" ]; then
-      _fm_composer_classify_leftbar "$screen" "$styled" \
-        "$FM_COMPOSER_SCAN_LEFTBAR_START" "$FM_COMPOSER_SCAN_LEFTBAR_END"
+      _fm_composer_classify_above_footer "$footer_harness" "$screen" "$FM_COMPOSER_SCAN_LEFTBAR_END" \
+        _fm_composer_classify_leftbar "$screen" "$styled" \
+          "$FM_COMPOSER_SCAN_LEFTBAR_START" "$FM_COMPOSER_SCAN_LEFTBAR_END"
       return 0
     fi
     if [ "$FM_COMPOSER_SCAN_BARE_ROW" -ge 0 ] && [ "$cy" -eq "$FM_COMPOSER_SCAN_BARE_ROW" ]; then
       if [ "$FM_COMPOSER_SCAN_PI_PAIR_FOUND" = 1 ] \
          && [ "$cy" -gt "$FM_COMPOSER_SCAN_PI_OPEN" ] \
          && [ "$cy" -lt "$FM_COMPOSER_SCAN_PI_CLOSE" ]; then
-        _fm_composer_classify_bare_pi_overlap "$screen" "$styled" "$has_identity" "$identity" "$cy"
+        _fm_composer_classify_above_footer "$footer_harness" "$screen" "$FM_COMPOSER_SCAN_PI_CLOSE" \
+          _fm_composer_classify_bare_pi_overlap "$screen" "$styled" "$has_identity" "$identity" "$cy"
       else
-        _fm_composer_classify_bare_row "$screen" "$styled" "$cy"
+        _fm_composer_classify_above_footer "$footer_harness" "$screen" "$cy" \
+          _fm_composer_classify_bare_row "$screen" "$styled" "$cy"
       fi
       return 0
     fi
@@ -1413,13 +1441,15 @@ EOF
     # and earns its retry.
     if [ "$FM_COMPOSER_SCAN_BARE_ROW" -ge 0 ] && [ "$cy" -gt "$FM_COMPOSER_SCAN_BARE_ROW" ] \
        && _fm_composer_wrap_region_ok "$plain" "$FM_COMPOSER_SCAN_BARE_ROW" "$cy"; then
-      _fm_composer_classify_bare_wrap "$screen" "$styled" "$FM_COMPOSER_SCAN_BARE_ROW" "$cy"
+      _fm_composer_classify_above_footer "$footer_harness" "$screen" "$cy" \
+        _fm_composer_classify_bare_wrap "$screen" "$styled" "$FM_COMPOSER_SCAN_BARE_ROW" "$cy"
       return 0
     fi
     if [ "$FM_COMPOSER_SCAN_PI_PAIR_FOUND" = 1 ] \
        && [ "$cy" -gt "$FM_COMPOSER_SCAN_PI_OPEN" ] \
        && [ "$cy" -lt "$FM_COMPOSER_SCAN_PI_CLOSE" ]; then
-      _fm_composer_pi_verdict "$screen" "$styled" "$has_identity" "$identity"
+      _fm_composer_classify_above_footer "$footer_harness" "$screen" "$FM_COMPOSER_SCAN_PI_CLOSE" \
+        _fm_composer_pi_verdict "$screen" "$styled" "$has_identity" "$identity"
       return 0
     fi
     if [ "$FM_COMPOSER_SCAN_CURSOR_EDGE" = 1 ]; then
@@ -1440,28 +1470,34 @@ EOF
   fi
   case "$FM_COMPOSER_SELECTED_KIND" in
     pi)
-      _fm_composer_pi_verdict "$screen" "$styled" "$has_identity" "$identity"
+      _fm_composer_classify_above_footer "$footer_harness" "$screen" "$FM_COMPOSER_SCAN_PI_CLOSE" \
+        _fm_composer_pi_verdict "$screen" "$styled" "$has_identity" "$identity"
       ;;
     box)
-      _fm_composer_classify_rows "$screen" "$styled" "$FM_COMPOSER_SELECTED_AMBIG" \
-        "$FM_COMPOSER_SELECTED_FIRST" "$FM_COMPOSER_SELECTED_LAST"
+      _fm_composer_classify_above_footer "$footer_harness" "$screen" "$((FM_COMPOSER_SELECTED_LAST + 1))" \
+        _fm_composer_classify_rows "$screen" "$styled" "$FM_COMPOSER_SELECTED_AMBIG" \
+          "$FM_COMPOSER_SELECTED_FIRST" "$FM_COMPOSER_SELECTED_LAST"
       ;;
     bare)
       if [ "$FM_COMPOSER_SELECTED_LAST" -gt "$FM_COMPOSER_SELECTED_FIRST" ]; then
-        _fm_composer_classify_bare_wrap "$screen" "$styled" \
-          "$FM_COMPOSER_SELECTED_FIRST" "$FM_COMPOSER_SELECTED_LAST"
+        _fm_composer_classify_above_footer "$footer_harness" "$screen" "$FM_COMPOSER_SELECTED_LAST" \
+          _fm_composer_classify_bare_wrap "$screen" "$styled" \
+            "$FM_COMPOSER_SELECTED_FIRST" "$FM_COMPOSER_SELECTED_LAST"
       elif [ "$FM_COMPOSER_SCAN_PI_PAIR_FOUND" = 1 ] \
          && [ "$FM_COMPOSER_SCAN_BARE_ROW" -gt "$FM_COMPOSER_SCAN_PI_OPEN" ] \
          && [ "$FM_COMPOSER_SCAN_BARE_ROW" -lt "$FM_COMPOSER_SCAN_PI_CLOSE" ]; then
-        _fm_composer_classify_bare_pi_overlap "$screen" "$styled" "$has_identity" "$identity" \
-          "$FM_COMPOSER_SCAN_BARE_ROW"
+        _fm_composer_classify_above_footer "$footer_harness" "$screen" "$FM_COMPOSER_SCAN_PI_CLOSE" \
+          _fm_composer_classify_bare_pi_overlap "$screen" "$styled" "$has_identity" "$identity" \
+            "$FM_COMPOSER_SCAN_BARE_ROW"
       else
-        _fm_composer_classify_bare_row "$screen" "$styled" "$FM_COMPOSER_SCAN_BARE_ROW"
+        _fm_composer_classify_above_footer "$footer_harness" "$screen" "$FM_COMPOSER_SELECTED_LAST" \
+          _fm_composer_classify_bare_row "$screen" "$styled" "$FM_COMPOSER_SCAN_BARE_ROW"
       fi
       ;;
     leftbar)
-      _fm_composer_classify_leftbar "$screen" "$styled" \
-        "$FM_COMPOSER_SELECTED_FIRST" "$FM_COMPOSER_SELECTED_LAST"
+      _fm_composer_classify_above_footer "$footer_harness" "$screen" "$FM_COMPOSER_SELECTED_LAST" \
+        _fm_composer_classify_leftbar "$screen" "$styled" \
+          "$FM_COMPOSER_SELECTED_FIRST" "$FM_COMPOSER_SELECTED_LAST"
       ;;
   esac
 }
@@ -1514,12 +1550,15 @@ fm_composer_claude_frame_rows() {  # <screen> <styled>
 }
 
 # fm_composer_holds_text: 0 when the selected composer's extracted content is
-# exactly <text>, allowing one optional space where displayed rows meet.
+# a match for <text>, allowing one optional space where displayed rows meet,
+# a run of spaces for an away envelope outside a Claude frame, and an absent
+# leading away-envelope separator.
+# For the Claude-frame proof's display limits, see docs/agent-control.md.
 # This is how a caller that just typed <text> proves the composer holds it on
 # a plain (styled=0) capture, where a glyph row with trailing text otherwise
 # reads unknown because ghost text cannot be told apart from typed text.
 fm_composer_holds_text() {  # <caps> <screen> <text> [claude-frame]
-  local content remaining row first=1
+  local content remaining row first=1 away=0
   remaining=$3
   [ -n "$remaining" ] || return 1
   if [ "${4:-}" = claude-frame ]; then
@@ -1530,9 +1569,20 @@ fm_composer_holds_text() {  # <caps> <screen> <text> [claude-frame]
     content=$(fm_composer_extract_selected_content "$1" "$2" rows 2>/dev/null) || return 1
   fi
   [ -n "$content" ] || return 1
+  if _fm_composer_has_away_separator "$remaining"; then
+    away=1
+    if [[ $content != "$FM_OPERATIONAL_MARK"* ]]; then
+      remaining=${remaining#"$FM_OPERATIONAL_MARK"}
+    fi
+  fi
   while IFS= read -r row; do
+    [ -n "$row" ] || return 1
     if [ "$first" = 0 ]; then
-      remaining=${remaining# }
+      if [ "$away" = 1 ] && [ "${4:-}" != claude-frame ]; then
+        remaining=${remaining#"${remaining%%[! ]*}"}
+      else
+        remaining=${remaining# }
+      fi
     fi
     case "$remaining" in
       "$row"*) remaining=${remaining#"$row"} ;;
@@ -1541,6 +1591,10 @@ fm_composer_holds_text() {  # <caps> <screen> <text> [claude-frame]
     first=0
   done <<< "$content"
   [ -z "$remaining" ]
+}
+
+_fm_composer_has_away_separator() {
+  [[ $1 = "$FM_OPERATIONAL_HEADER_PREFIX"'away-supervisor: '?* ]]
 }
 
 # fm_composer_update_picker_scan: recognize Codex's global-update picker, the
@@ -1585,44 +1639,77 @@ fm_composer_update_picker_scan() {  # <screen> [anchor-row] [expected-text]
   fi
 }
 
-# Backend submit cores share these checks when the dispatcher has opted into
-# automatic Claude input. Other submits continue using their adapter's reads.
+fm_composer_submit_read() {
+  if [ -n "${fm_submit_timed_backend:-}" ]; then
+    fm_backend_timed_adapter=$fm_submit_timed_backend \
+      fm_backend_run_timed "$FM_COMPOSER_CLAUDE_READ_MS" "$@"
+  else
+    "$@"
+  fi
+}
+
 fm_composer_submit_state() {  # <target> <fallback-state-fn> [expected-label]
+  local state
   if [ -n "${fm_submit_claude_backend:-}" ]; then
     fm_backend_guarded_composer_state "$fm_submit_claude_backend" "$1" \
       "${fm_submit_label:-}" "${fm_submit_text:-}" claude '' automatic
+  elif [ -n "${fm_submit_timed_backend:-}" ]; then
+    if state=$(fm_composer_submit_read "$2" "$1" "${3:-}"); then
+      printf '%s' "${state:-unknown}"
+    else
+      case "$?" in 124) printf 'timeout' ;; *) printf 'unknown' ;; esac
+    fi
   else
     "$2" "$1" "${3:-}"
   fi
 }
 
+# Automatic Claude input and every away digest require a composer proof
+# before a write. The shared check covers both literal input and Enter.
 fm_composer_submit_check_input() {  # <target> <empty|pending> [enter-sent]
-  local expected='' state
-  [ -n "${fm_submit_claude_backend:-}" ] || return 0
+  local expected='' state backend=${fm_submit_claude_backend:-} harness=claude
+  if [ -z "$backend" ]; then
+    [ -n "${fm_submit_away_harness:-}" ] || return 0
+    backend=$fm_submit_timed_backend
+    harness=$fm_submit_away_harness
+  fi
   [ "$2" != pending ] || expected=${fm_submit_text:-}
-  state=$(fm_backend_guarded_composer_state "$fm_submit_claude_backend" "$1" \
-    "${fm_submit_label:-}" "$expected" claude '' automatic) || state=unknown
+  state=$(fm_backend_guarded_composer_state "$backend" "$1" \
+    "${fm_submit_label:-}" "$expected" "$harness" "$FM_COMPOSER_CLAUDE_READ_MS" automatic) || state=unknown
   [ "$state" != "$2" ] || return 0
   case "$2:${3:-0}:$state" in
     empty:*) printf 'input-refused' ;;
     pending:0:*) printf 'enter-withheld' ;;
-    pending:1:empty) printf 'empty' ;;
+    pending:1:empty) fm_composer_submit_result empty 1 ;;
     *) printf 'unconfirmed:%s' "$state" ;;
   esac
   return 1
 }
 
+# A verification read that ran out of time never proves anything: before Enter
+# it withholds Enter, and after Enter it leaves delivery unconfirmed.
 fm_composer_submit_result() {  # <verdict> <enter-sent>
-  if [ -z "${fm_submit_claude_backend:-}" ]; then
+  if [ "$1" = timeout ]; then
+    if [ "$2" = 0 ]; then printf 'enter-withheld'; else printf 'unconfirmed:timeout'; fi
+  elif [ -z "${fm_submit_claude_backend:-}${fm_submit_away_harness:-}" ]; then
     printf '%s' "$1"
   elif [ "$2" = 0 ]; then
     printf 'send-failed'
+  elif [ "$1" = empty ] && [ -n "${fm_submit_away_harness:-}" ]; then
+    printf 'unconfirmed:empty'
   else
     case "$1" in
       empty|pending) printf '%s' "$1" ;;
       *) printf 'unconfirmed:%s' "$1" ;;
     esac
   fi
+}
+
+fm_composer_submit_prepare_failure() {
+  case "$1" in
+    124) printf 'enter-withheld' ;;
+    *) printf 'send-failed' ;;
+  esac
 }
 
 # fm_composer_submit_retry_core: the ONE verify-and-retry-Enter submit loop
@@ -1641,7 +1728,12 @@ fm_composer_submit_retry_core() {  # <send-key-fn> <state-fn> <target> <retries>
   local enter_sent=0
   while :; do
     fm_composer_submit_check_input "$target" pending "$enter_sent" || return 0
-    if "$send_key_fn" "$target" Enter "$expected_label"; then enter_sent=1; fi
+    if "$send_key_fn" "$target" Enter "$expected_label"; then
+      enter_sent=1
+    elif [ "$?" -eq 124 ]; then
+      fm_composer_submit_result timeout "$enter_sent"
+      return 0
+    fi
     sleep "$sleep_s"
     state=$(fm_composer_submit_state "$target" "$state_fn" "$expected_label")
     case "$state" in
@@ -1664,14 +1756,12 @@ fm_composer_submit_retry_core() {  # <send-key-fn> <state-fn> <target> <retries>
 # Adapters supply their own busy primitive (tmux: fm_tmux_resolved_busy_state; herdr:
 # native agent_status=working, or a rendered busy footer on an idle native
 # baseline). This function does not read a pane.
-fm_composer_queued_enter_verdict() {  # <composer-state> <busy|idle|unknown>
-  local state=$1 busy=${2:-}
-  [ "$state" = pending ] || { printf '%s' "$state"; return 0; }
-  if [ "$busy" = busy ]; then
-    printf 'empty'
-  else
-    printf 'pending'
-  fi
+fm_composer_queued_enter_verdict() {  # <composer-state> <busy|idle|unknown|timeout>
+  case "$1:${2:-}" in
+    pending:busy) printf 'empty' ;;
+    pending:timeout) printf 'timeout' ;;
+    *) printf '%s' "$1" ;;
+  esac
 }
 
 _fm_composer_classify_pi_rows() {  # <screen> <styled>

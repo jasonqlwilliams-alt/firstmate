@@ -72,6 +72,7 @@ case "${1:-}" in
     fi
     exit 0 ;;
   display-message)
+    if fm_fake_tmux_submit_format "${*: -1}"; then exit 0; fi
     case "${*: -1}" in
       '#{cursor_y}')
         case "${FM_FAKE_CLAUDE_CAPTURE:-}" in
@@ -126,6 +127,7 @@ esac
 exit 0
 SH
   chmod +x "$fb/tmux"
+  fm_fake_tmux_submit_ps "$fb"
   cat > "$fb/sleep" <<'SH'
 #!/usr/bin/env bash
 case "${1:-}" in

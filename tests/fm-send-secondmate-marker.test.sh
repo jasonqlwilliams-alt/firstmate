@@ -56,14 +56,16 @@ case "${1:-}" in
     fi
     exit 0 ;;
   display-message)
+    if fm_fake_tmux_submit_format "${*: -1}"; then exit 0; fi
     for a in "$@"; do case "$a" in *cursor_y*) printf '1\n'; exit 0 ;; esac; done
     printf 'fakepane\n'; exit 0 ;;
   capture-pane) printf '╭────╮\n│    │\n╰────╯\n'; exit 0 ;;
-  list-windows) case "$*" in *window_id*) printf '@1 sess:fm-build\n@2 sess:win\n@3 sess:window\n' | fm_fake_tmux_window_ids "$@" ;; esac; exit 0 ;;
+  list-windows) case "$*" in *window_id*) printf '@1 sess:fm-build\n@2 sess:win\n@3 sess:window\n@4 other:win\n@5 sess:fm-domain\n' | fm_fake_tmux_window_ids "$@" ;; esac; exit 0 ;;
 esac
 exit 0
 SH
   chmod +x "$fb/tmux"
+  fm_fake_tmux_submit_ps "$fb"
   cat > "$fb/sleep" <<'SH'
 #!/usr/bin/env bash
 exit 0

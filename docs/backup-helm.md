@@ -84,17 +84,19 @@ When the watch fires, the action is `bin/fm-backup-helm.sh handover` with the fr
 
 1. Probe the successor again.
    Fail closed before touching Claude if it does not answer or its executable cannot be resolved.
-2. Confirm the frozen pane still exists.
+2. Confirm the frozen pane still exists and record its terminal identity.
 3. If the session lock is held by a live continuing session, wait until the Claude pane is idle.
    A mid-turn Claude is waited out.
    The action does not send Escape, does not interrupt, and does not `/exit` through a busy turn.
    If the idle bound expires, the action fails, Claude keeps the helm, and the lock file is left untouched.
 4. Submit `/stow` into an empty Claude composer, then wait until idle again so session knowledge is filed before the process exits.
 5. Submit `/exit`.
-6. Wait until `bin/fm-lock.sh status` reads free or stale.
+   Both slash commands recheck the original terminal binding through submission.
+6. Wait until `bin/fm-lock.sh status` reads free or stale, including when submit readback after Enter for `/exit` times out or otherwise leaves delivery unconfirmed.
    Never delete `state/.lock` by hand.
    The successor's session start reclaims a free or stale lock.
 7. In that same pane, launch the successor interactively in the checkout with `FM_HOME` bound, foreign harness markers cleared, its unattended-approval flags, and the session-start instruction as its first message, so it takes the helm and arms its own supervision without waiting for a captain message.
+   Recheck the original terminal before typing the command and before pressing Enter.
    A headless launch is never used.
 8. Do not arm the watcher from this script.
    The successor's own supervision protocol owns it.
@@ -103,6 +105,9 @@ When the watch fires, the action is `bin/fm-backup-helm.sh handover` with the fr
 
 If the lock is already free or stale when the action starts, `/stow` and `/exit` are skipped and only the successor launch runs.
 Any other lock verdict blocks handover, including a live startup-only owner or an unreadable or uncertain lock.
+Handover bounds its endpoint, idle, composer, and lock verification reads.
+Polling also limits each verification read to the time remaining for that stage.
+If handover reports that it withheld Enter after typing `/stow` or `/exit`, inspect the frozen pane before retrying.
 
 ## After it fires
 

@@ -76,9 +76,9 @@ append_evidence() {  # <kind> <text> <file>
   [ -n "$text" ] || return 0
   while IFS= read -r line || [ -n "$line" ]; do
     [ -n "$line" ] || continue
-    clean=$(printf '%s' "$line" | clean_field)
-    record=$(printf 'evidence\t%s\t%s' "$kind" "$clean")
-    grep -Fqx "$record" "$file" 2>/dev/null || printf '%s\n' "$record" >> "$file"
+    clean=$(printf '%s' "$line" | clean_field) || return 1
+    record=$(printf 'evidence\t%s\t%s' "$kind" "$clean") || return 1
+    grep -Fqx -f - "$file" <<< "$record" 2>/dev/null || printf '%s\n' "$record" >> "$file" || return 1
   done <<EOF
 $text
 EOF
@@ -88,7 +88,7 @@ remove_evidence() {  # <kind> <text> <file>
   local kind=$1 text=$2 file=$3 record pending
   record=$(printf 'evidence\t%s\t%s' "$kind" "$text")
   pending=$(mktemp "$(dirname "$file")/.afk-return-evidence-filter.XXXXXX") || return 1
-  grep -Fvx "$record" "$file" > "$pending" 2>/dev/null || true
+  grep -Fvx -f - "$file" <<< "$record" > "$pending" 2>/dev/null || true
   mv "$pending" "$file"
 }
 
@@ -231,7 +231,7 @@ print_evidence() {  # <file>
   local file=$1 kind text
   while IFS="$(printf '\t')" read -r tag kind text; do
     [ "$tag" = evidence ] || continue
-    printf 'catch-up %s: %s\n' "$kind" "$text"
+    printf 'catch-up %s: %s\n' "$kind" "$text" || return 1
   done < "$file"
 }
 
@@ -246,7 +246,10 @@ print_blockers() {  # <file>
 clear_delivery_artifacts() {
   rm -f \
     "$STATE/.subsuper-escalations" \
+    "$STATE/.subsuper-escalations.staged" \
+    "$STATE/.subsuper-escalations.prepared" \
     "$STATE/.subsuper-escalations.since" \
+    "$STATE/.subsuper-escalations.unconfirmed" \
     "$STATE/.subsuper-inject-wedged"
 }
 
@@ -637,9 +640,25 @@ EOF
     wedge=$(head -1 "$STATE/.subsuper-inject-wedged" 2>/dev/null || true)
     append_evidence wedge "$wedge" "$evidence"
   fi
-  if [ -s "$STATE/.subsuper-escalations" ]; then
-    escalations=$(cat "$STATE/.subsuper-escalations" 2>/dev/null || true)
-    append_evidence escalation "$escalations" "$evidence"
+  local escalation_buffer="$STATE/.subsuper-escalations" delivery_marker="$STATE/.subsuper-escalations.unconfirmed"
+  if [ "$lifecycle_ok" -eq 1 ] && ! rm -f "$escalation_buffer.staged"; then
+    lifecycle_ok=0
+    append_evidence lifecycle 'could not discard the staged escalation remainder; catch-up stays gated' "$evidence"
+  fi
+  if [ -e "$escalation_buffer.prepared" ] || [ -L "$escalation_buffer.prepared" ]; then
+    escalation_buffer+=.prepared
+  fi
+  if [ -e "$delivery_marker" ] || { [ -f "$escalation_buffer" ] && fm_afk_has_held_escalations "$escalation_buffer"; }; then
+    append_evidence escalation "$FM_AFK_UNCONFIRMED_DELIVERY_NOTE" "$evidence" || lifecycle_ok=0
+  fi
+  if [ -e "$escalation_buffer" ] || [ -L "$escalation_buffer" ]; then
+    if [ ! -f "$escalation_buffer" ] || ! escalations=$(fm_afk_escalation_text < "$escalation_buffer"); then
+      printf 'fm-afk-return: could not read escalation buffer %s\n' "$escalation_buffer" >&2
+      lifecycle_ok=0
+    elif ! append_evidence escalation "$escalations" "$evidence"; then
+      printf 'fm-afk-return: could not record escalation evidence from %s\n' "$escalation_buffer" >&2
+      lifecycle_ok=0
+    fi
   fi
 
   if store_rows_load "$since"; then

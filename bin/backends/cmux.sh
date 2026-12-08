@@ -111,6 +111,10 @@ FM_BACKEND_CMUX_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 FM_ROOT="${FM_ROOT_OVERRIDE:-${FM_ROOT:-$FM_BACKEND_CMUX_ROOT}}"
 FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 
+if ! command -v fm_backend_run_timed >/dev/null; then
+  . "$FM_BACKEND_CMUX_ROOT/bin/fm-backend.sh"
+fi
+
 # shellcheck source=bin/fm-backend-hometag-lib.sh
 . "$FM_BACKEND_CMUX_ROOT/bin/fm-backend-hometag-lib.sh"
 
@@ -408,6 +412,13 @@ fm_backend_cmux_surface_exists() {  # <workspace_id> <surface_id>
 # header for the fresh-surface pitfall this avoids). When the caller knows
 # the owning firstmate task label, refresh stale workspace/surface ids by label.
 fm_backend_cmux_target_ready() {  # <target> [expected-label]
+  local resolved
+  resolved=$(fm_backend_timed_adapter=cmux fm_backend_run_timed "$FM_COMPOSER_CLAUDE_READ_MS" \
+    fm_backend_cmux_resolved_target "$@") || return "$?"
+  fm_backend_cmux_parse_target "$resolved"
+}
+
+fm_backend_cmux_read_target() {
   local expected_label=${2:-} expected_title title wsid sfid
   fm_backend_cmux_parse_target "$1" || return 1
   if [ -n "$expected_label" ]; then
@@ -429,6 +440,11 @@ fm_backend_cmux_target_ready() {  # <target> [expected-label]
     return 0
   fi
   fm_backend_cmux_surface_exists "$FM_BACKEND_CMUX_WORKSPACE" "$FM_BACKEND_CMUX_SURFACE"
+}
+
+fm_backend_cmux_resolved_target() {
+  fm_backend_cmux_read_target "$@" || return 1
+  printf '%s:%s' "$FM_BACKEND_CMUX_WORKSPACE" "$FM_BACKEND_CMUX_SURFACE"
 }
 
 # fm_backend_cmux_current_path: the live foreground process's cwd, or empty on
@@ -473,7 +489,7 @@ EOF
 # caller sends Enter separately. Verified live (finding #1): `send` does NOT
 # auto-submit, matching every other backend's contract exactly.
 fm_backend_cmux_send_literal() {  # <target> <text> [expected-label]
-  fm_backend_cmux_target_ready "$1" "${3:-}" || return 1
+  fm_backend_cmux_target_ready "$1" "${3:-}" || return "$?"
   fm_backend_cmux_cli send --workspace "$FM_BACKEND_CMUX_WORKSPACE" --surface "$FM_BACKEND_CMUX_SURFACE" -- "$2" >/dev/null 2>&1
 }
 
@@ -498,7 +514,7 @@ fm_backend_cmux_normalize_key() {  # <key>
 # fm_backend_cmux_send_key: one named special key. Escape IS natively
 # supported here (unlike Orca, docs/orca-backend.md), so it is wired directly.
 fm_backend_cmux_send_key() {  # <target> <key> [expected-label]
-  fm_backend_cmux_target_ready "$1" "${3:-}" || return 1
+  fm_backend_cmux_target_ready "$1" "${3:-}" || return "$?"
   local key
   key=$(fm_backend_cmux_normalize_key "$2")
   fm_backend_cmux_cli send-key --workspace "$FM_BACKEND_CMUX_WORKSPACE" --surface "$FM_BACKEND_CMUX_SURFACE" "$key" >/dev/null 2>&1
@@ -523,7 +539,7 @@ fm_backend_cmux_capture() {  # <target> <lines> [expected-label]
 }
 
 _fm_backend_cmux_capture() {  # <target> <lines> [expected-label] [visible]
-  fm_backend_cmux_target_ready "$1" "${3:-}" || return 1
+  fm_backend_cmux_read_target "$1" "${3:-}" || return 1
   local lines=$2 scope=${4:-} fetch raw out
   local -a args=(read-screen --workspace "$FM_BACKEND_CMUX_WORKSPACE" --surface "$FM_BACKEND_CMUX_SURFACE")
   if [ "$scope" != visible ]; then
@@ -577,7 +593,8 @@ fm_backend_cmux_send_text_submit() {  # <target> <text> <retries> <enter-sleep> 
   local target=$1 text=$2 retries=$3 sleep_s=$4 settle=$5 expected_label=${6:-}
   fm_backend_cmux_parse_target "$target" || { printf 'unknown'; return 0; }
   fm_composer_submit_check_input "$target" empty || return 0
-  fm_backend_cmux_send_literal "$target" "$text" "$expected_label" || { printf 'send-failed'; return 0; }
+  fm_backend_cmux_send_literal "$target" "$text" "$expected_label" \
+    || { fm_composer_submit_prepare_failure "$?"; return 0; }
   sleep "$settle"
   fm_composer_submit_retry_core fm_backend_cmux_send_key fm_backend_cmux_composer_state \
     "$target" "$retries" "$sleep_s" "$expected_label"
@@ -624,7 +641,7 @@ fm_backend_cmux_window_of_workspace() {  # <workspace_id> -> "<window_id> <count
 fm_backend_cmux_kill() {  # <target> [unused] [expected-label]
   local expected_label=${3:-} wsid wininfo win count
   if [ -n "$expected_label" ]; then
-    fm_backend_cmux_target_ready "$1" "$expected_label" || return 0
+    fm_backend_cmux_read_target "$1" "$expected_label" || return 0
   else
     fm_backend_cmux_parse_target "$1" || return 0
   fi

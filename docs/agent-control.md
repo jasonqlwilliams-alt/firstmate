@@ -69,18 +69,37 @@ If the restart sees the confirmation before sending that request or a fallback r
 
 The Claude exit path used by `exit` and `relaunch` checks the visible screen before interrupting a busy agent, before typing `/exit`, before submitting it, and while waiting for the agent to stop.
 A recognized confirmation stops that path with `exit=unconfirmed` before it sends further input, and a second-mate restart reports the mate as `unreached`.
+The exit path uses the automatic Claude input proof below under the task's lifecycle lock, including an empty composer before any busy interrupt or typing and proof of `/exit` before the first Enter.
+An unsent draft therefore refuses `exit` and `relaunch` with `exit=unconfirmed` and a diagnostic saying the composer holds unsent text; the draft is never cleared or submitted, so inspect it with `bin/fm-peek.sh <task-id>`, then submit or clear it in the pane before retrying.
 A submit retry requires a live agent and a capture showing `/exit` still in the composer.
 Stop checks, further screen reads, and retries after the first Enter share the `FM_CONTROL_EXIT_WAIT` budget.
-If the screen cannot be read in time, the restart may report a timeout without naming the dialog.
+After a composer read times out, exit checks agent liveness again within the remaining budget and can still confirm the stop.
+If the stop cannot be confirmed in time, the restart may report a timeout without naming the dialog.
 
 The automatic input guard applies to inbox doorbells and other typed sends that resolve to a task recorded as Claude, including native commands and explicit backend targets matched to that record.
 The same doorbell guard applies to watcher re-rings and on the remote secondmate's host.
-Guarded sends recheck the recorded route under the task's lifecycle lock and hold it through submission.
-They require a readable Claude composer frame that classifies as empty across all its input rows before typing.
-Before each Enter, they require the frame to hold the text they typed.
+Recorded local typed and key sends recheck the route and read the current harness under the task's lifecycle lock, then hold it through submission or the key and any harness-specific follow-up.
+Typed sends give each composer verification read about seven seconds, and tmux and Herdr apply the same deadline to submit identity and activity reads.
+A verification timeout before the first Enter prevents submission, and a timeout after Enter leaves delivery unconfirmed so the send can end and release the lock.
+See [tmux submit verification](tmux-backend.md#composer-busy-state-and-delivery) for how confirmation is bound to the original pane.
+A local `$`-prefixed task send reads the current harness under that same lock before choosing the inbox or typed route.
+Prose and fire-and-forget steers to task selectors can enqueue under the task metadata lock while lifecycle control is busy.
+Doorbells verify the recorded backend and target under the lifecycle lock and use the current recorded harness to choose the composer guard.
+When the guard compares a wrapped doorbell with the expected text, it allows at most one missing space where two displayed rows meet.
+Local doorbells allow up to seven seconds for the liveness probe and up to seven seconds for each composer read.
+A timeout stops the ring and leaves the steer queued.
+A remote host that accepts the doorbell budget shares up to 15 seconds across the home-bound liveness probe and all screen reads after enqueue, with a lower limit for shorter parent transport windows.
+If that budget runs out, the send returns with the steer still queued, and reply-tracked requests remain eligible for the parent's pending-reply recovery.
+If the parent transport expires before it receives the enqueue result, it reports delivery as unconfirmed even when the steer is already queued.
+Herdr, Zellij, and cmux apply a separate deadline to write-time endpoint checks, which can outlast the shared doorbell screen budget.
+The compatibility retry on an older remote host uses that host's unbudgeted doorbell, so a slow screen read can leave the steer durably queued while the parent reports delivery as unconfirmed.
+See [remote secondmate operation](remote-secondmates.md#normal-operation) for safe retries after an unconfirmed transport.
+Automatic Claude input requires a readable composer frame that classifies as empty across all its input rows before typing.
+Before each Enter, the guard compares the composer rows with the expected text.
 An unreadable screen or a dialog that obscures the composer blocks the write even when the exact confirmation layout is absent.
-Guarded typed sends refuse text containing control characters, including tabs and newlines.
+Guarded typed sends refuse text containing control characters, including tabs and newlines, and text ending in a space, because the composer read trims trailing spaces and could never prove the typed text.
 If the guard withholds the first Enter after typing, inspect the pane before retrying because the text may still be in the composer.
+The [Herdr submit contract](herdr-backend.md#current-transport-behavior) also covers agent status timeouts that withhold Enter.
 The [`fm-send.sh` header](../bin/fm-send.sh) owns the exit status and retry guidance when a typed send is refused or submission remains unconfirmed.
 A composer containing only spaces reads as empty because a screen capture cannot distinguish typed spaces from padding, so a doorbell line can be typed ahead of those spaces.
 The pre-Enter check joins the composer's visible rows, so a soft wrap and a newline an operator inserts during delivery look the same to it.
@@ -88,6 +107,7 @@ The lifecycle lock serializes Firstmate's guarded sends and lifecycle commands w
 The standalone Claude recovery interrupt requires a readable, proven-empty composer under the same lock before sending Escape and reports `interrupt-refused` if that proof fails.
 On a backend that supports Escape, an operator can inspect the pane and use `fm-send.sh <task-id> --key Escape` to dismiss the confirmation explicitly.
 The [Claude adapter reference](../.agents/skills/harness-adapters/references/harness/claude.md#background-tasks-exit-confirmation) owns the screen layout and recognition limits.
+See [away-mode supervisor support](herdr-backend.md#away-mode-supervisor-support) for the digest comparison rules and for delivery and recovery in a primary pane.
 
 ## Transactional relaunch
 

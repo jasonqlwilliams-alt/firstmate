@@ -76,3 +76,25 @@ discover_supervisor_backend() {
   printf '%s' "$FM_SUPERVISOR_BACKEND_DEFAULT"
   return 1
 }
+
+fm_daemon_target_harness() {  # <target> <backend>
+  fm_backend_run_timed "$FM_COMPOSER_CLAUDE_READ_MS" fm_backend_pane_foreground_harness "$2" "$1"
+}
+
+fm_supervisor_read_binding() {  # <backend> <target>
+  local read_binding
+  case "$1" in
+    tmux) read_binding=fm_tmux_pane_binding ;;
+    herdr) read_binding=fm_backend_herdr_live_terminal ;;
+    *) return 1 ;;
+  esac
+  fm_backend_timed_adapter=$1 fm_backend_run_timed "$FM_COMPOSER_CLAUDE_READ_MS" "$read_binding" "$2"
+}
+
+fm_supervisor_away_harness_allowed() {  # <backend> <harness>
+  if [ "$1:$2" = herdr:cursor ]; then
+    printf '%s\n' 'The away daemon cannot supervise Cursor on Herdr because Herdr reports Cursor as blocked even when idle.' >&2
+    return 1
+  fi
+  return 0
+}

@@ -113,7 +113,9 @@ test_return_gate_owns_remediation_and_reports_catchup_to_bearings() {
     printf '\n## Done\n'
   } > "$dir/home/data/backlog.md"
   date +%s > "$dir/home/state/.afk"
-  printf 'repair-task.status: blocked synthetic dependency\n' > "$dir/home/state/.subsuper-escalations"
+  printf 'already submitted status\n' > "$dir/home/state/.subsuper-escalations"
+  printf 'remaining buffered status\n' > "$dir/home/state/.subsuper-escalations.prepared"
+  : > "$dir/home/state/.subsuper-escalations.unconfirmed"
   printf 'fm away-mode inject WEDGED: 4555s undelivered\n' > "$dir/home/state/.subsuper-inject-wedged"
   {
     printf '1784074271\t2\tsignal\trepair-task.status\tsignal: synthetic status\n'
@@ -132,7 +134,10 @@ test_return_gate_owns_remediation_and_reports_catchup_to_bearings() {
   grep -F $'evidence\twake\twake annotation: latest wake-EVENT observed at drain, not current state: repair-task.status: blocked synthetic dependency' "$gate" >/dev/null \
     || fail "the separate drain annotation was not retained as away-return evidence"
   grep -F $'evidence\twedge\tfm away-mode inject WEDGED: 4555s undelivered' "$gate" >/dev/null || fail "wedge evidence was not retained in the durable gate"
-  grep -F $'evidence\tescalation\trepair-task.status: blocked synthetic dependency' "$gate" >/dev/null || fail "buffered escalation evidence was not retained in the durable gate"
+  grep -Fx $'evidence\tescalation\tremaining buffered status' "$gate" >/dev/null \
+    || fail "catch-up did not use the prepared remainder"
+  grep -Fx $'evidence\tescalation\tDelivery of the previous digest was unconfirmed.' "$gate" >/dev/null \
+    || fail "catch-up did not retain the last submission outcome"
   [ "$(wc -l < "$dir/home/stop.log" | tr -d ' ')" -eq 1 ] || fail "return begin did not stop away mode exactly once"
   [ -s "$dir/home/state/.fake-drain" ] || fail "blocked return acknowledged its emitted wake before handling completed"
   [ ! -e "$dir/home/state/.fake-drain-acks" ] || fail "blocked return crossed the post-handling acknowledgement boundary"
@@ -159,8 +164,8 @@ test_return_gate_owns_remediation_and_reports_catchup_to_bearings() {
     || fail "Bearings did not reserve the catch-up posture outside bounded action-free gate rows: $out"
   toon=$(FM_HOME="$dir/home" FM_STATE_OVERRIDE="$dir/home/state" "$ROOT/bin/fm-bearings-snapshot.sh" 2>&1) \
     || fail "default Bearings should render behind the return catch-up gate: $toon"
-  gate_header=$(printf '%s\n' "$toon" | awk '/^gates\[[0-9]+\]\{/ { print; exit }')
-  assert_contains "$gate_header" '{id,title,blocked_by,reason,owner,filed}' "catch-up removed filed from the TOON gate schema"
+  gate_header=$(printf '%s\n' "$toon" | sed -nE 's/^gates\[[0-9]+\]\{([^}]*)\}:$/\1/p')
+  assert_contains ",$gate_header," ',filed,' "catch-up removed filed from the TOON gate schema"
   assert_contains "$toon" '2026-06-20' "catch-up removed durable gate dates from default Bearings output"
 
   # The guard itself still separates its two branches by exit status, so an
@@ -183,7 +188,7 @@ test_return_gate_owns_remediation_and_reports_catchup_to_bearings() {
   wake_count=$(grep -c $'^evidence\twake\t1784074271' "$gate" || true)
   [ "$wake_count" -eq 1 ] || fail "repeated begin duplicated retained wake evidence ($wake_count copies)"
   [ "$(grep -c $'^evidence\twedge\t' "$gate" || true)" -eq 1 ] || fail "repeated begin duplicated retained wedge evidence"
-  [ "$(grep -c $'^evidence\tescalation\t' "$gate" || true)" -eq 1 ] || fail "repeated begin duplicated retained escalation evidence"
+  [ "$(grep -c $'^evidence\tescalation\t' "$gate" || true)" -eq 2 ] || fail "repeated begin duplicated retained escalation evidence"
 
   printf 'resolved [key=synthetic-dependency]: refreshed the synthetic token and resumed the task\n' >> "$dir/home/state/repair-task.status"
   out=$(run_return "$dir" check) || fail "resolved blocker did not clear return catch-up: $out"
@@ -193,6 +198,8 @@ test_return_gate_owns_remediation_and_reports_catchup_to_bearings() {
   assert_contains "$out" 'catch-up clear' "successful check did not announce that ordinary work may proceed"
   [ ! -e "$gate" ] || fail "successful check left the return gate behind"
   [ ! -e "$dir/home/state/.subsuper-escalations" ] || fail "successful check left delivered escalation state behind"
+  [ ! -e "$dir/home/state/.subsuper-escalations.prepared" ] || fail "successful check left prepared escalation state behind"
+  [ ! -e "$dir/home/state/.subsuper-escalations.unconfirmed" ] || fail "successful check left the prior session's delivery note behind"
   [ ! -e "$dir/home/state/.subsuper-inject-wedged" ] || fail "successful check left the wedge marker behind"
   [ -s "$dir/home/state/.fake-drain" ] || fail "successful return consumed its wake before handling completed"
   [ ! -e "$dir/home/state/.fake-drain-acks" ] || fail "successful return acknowledged its wake inside evidence publication"
@@ -750,7 +757,120 @@ test_missing_final_archive_keeps_retained_contract_gated() {
   pass "the retained contract epoch requires its final archive on every check"
 }
 
+test_return_reports_pending_and_unconfirmed_delivery() {
+  local dir buffer out
+  dir="$TMP_ROOT/delivery-evidence"
+  install_runner "$dir"
+  buffer="$dir/home/state/.subsuper-escalations"
+  printf 'notification still awaiting submission\n' > "$buffer"
+  : > "$buffer.staged"
+  out=$(run_return "$dir" begin) || fail "return failed with a staged remainder: $out"
+  assert_contains "$out" 'catch-up escalation: notification still awaiting submission' 'unobserved staging hid an unsent notification'
+  [ ! -e "$buffer.staged" ] || fail "catch-up left an unobserved remainder"
+
+  : > "$buffer.unconfirmed"
+  out=$(run_return "$dir" begin) || fail "return failed with a delivery note: $out"
+  assert_contains "$out" 'catch-up escalation: Delivery of the previous digest was unconfirmed.' 'empty buffer hid the final submission outcome'
+  [ ! -e "$buffer.unconfirmed" ] || fail "catch-up left a published delivery note behind"
+  pass "catch-up reports unsent notifications and final unconfirmed delivery"
+}
+
+test_return_reports_a_held_batch() {
+  local dir buffer out
+  dir="$TMP_ROOT/held-batch-evidence"
+  install_runner "$dir"
+  buffer="$dir/home/state/.subsuper-escalations"
+  printf '@held\t@wake:57\tdone: exhausted digest\n' > "$buffer.prepared"
+  out=$(run_return "$dir" begin) || fail "return failed with a held batch: $out"
+  assert_contains "$out" 'catch-up escalation: done: exhausted digest' 'catch-up did not render the original held event'
+  assert_contains "$out" 'catch-up escalation: Delivery of the previous digest was unconfirmed.' 'catch-up lost the held delivery outcome'
+  assert_not_contains "$out" '@held' 'catch-up exposed the held buffer tag'
+  pass 'catch-up reports held events and uncertainty from the prepared buffer'
+}
+
+test_return_dedups_private_escalation_evidence() {
+  local dir state event='done: PRIVATE_WAKE_FIXTURE [draft]*' grep_bin out rc mode
+  dir="$TMP_ROOT/private-escalation-evidence"
+  state="$dir/home/state"
+  install_runner "$dir"
+  seed_live_blocker "$dir" herdr private-escalation
+  printf '@held\t@wake:57\t%s\n@wake:58\t%s\n' "$event" "$event" > "$state/.subsuper-escalations.prepared"
+  grep_bin=$(command -v grep) || fail 'grep is unavailable'
+  cat > "$dir/bin/grep" <<'SH'
+#!/usr/bin/env bash
+for arg; do
+  case "$arg" in *PRIVATE_WAKE_FIXTURE*) : > "$FM_TEST_GREP_EXPOSURE" ;; esac
+done
+exec "$FM_TEST_REAL_GREP" "$@"
+SH
+  chmod +x "$dir/bin/grep"
+  for mode in begin check; do
+    rc=0
+    out=$(PATH="$dir/bin:$PATH" FM_TEST_REAL_GREP="$grep_bin" FM_TEST_GREP_EXPOSURE="$dir/grep-exposure" \
+      run_return "$dir" "$mode") || rc=$?
+    expect_code 3 "$rc" 'the unresolved task should keep return catch-up gated'
+    assert_contains "$out" "catch-up escalation: $event" 'the prepared evidence did not reach the return brief'
+    [ "$(grep -Fxc $'evidence\tescalation\t'"$event" "$state/.afk-return-catchup")" -eq 1 ] \
+      || fail 'return catch-up duplicated or lost the escalation evidence'
+  done
+  assert_absent "$dir/grep-exposure" 'return catch-up exposed private text in grep arguments'
+  pass 'return catch-up deduplicates private evidence across begin and check'
+}
+
+test_return_retains_escalations_until_published() {
+  local dir buffer gate out rc
+  dir="$TMP_ROOT/delivery-evidence-retry"
+  install_runner "$dir"
+  buffer="$dir/home/state/.subsuper-escalations"
+  gate="$dir/home/state/.afk-return-catchup"
+  printf '%s\n' 'superseded digest after submission' > "$buffer"
+  mkdir "$buffer.prepared"
+
+  rc=0
+  out=$(run_return "$dir" begin) || rc=$?
+  [ "$rc" -eq 3 ] && [ -f "$gate" ] || fail "unreadable remainder should gate catch-up: $out"
+  [ -d "$buffer.prepared" ] && [ -s "$buffer" ] || fail "unreadable remainder lost delivery records"
+  assert_contains "$out" 'could not read escalation buffer' 'return did not report the unreadable remainder'
+
+  rmdir "$buffer.prepared"
+  printf '%s\n' 'first pending wake' 'second pending wake' > "$buffer.prepared"
+  : > "$buffer.unconfirmed"
+  cat > "$dir/fail-evidence" <<'SH'
+printf() {
+  case "$FM_TEST_RETURN_FAILURE:$1" in
+    'append:%s\n')
+      [ "${2:-}" != $'evidence\tescalation\tfirst pending wake' ] || return 1 ;;
+    'publish:catch-up %s: %s\n')
+      [ "$2:$3" != 'escalation:first pending wake' ] || return 1 ;;
+  esac
+  builtin printf "$@"
+}
+SH
+  rc=0
+  out=$(FM_TEST_RETURN_FAILURE=append BASH_ENV="$dir/fail-evidence" run_return "$dir" check) || rc=$?
+  [ "$rc" -eq 3 ] && [ -f "$gate" ] || fail "failed evidence append should gate catch-up: $out"
+  [ -s "$buffer.prepared" ] && [ -s "$buffer" ] || fail "failed append lost delivery records"
+  assert_contains "$out" 'could not record escalation evidence' 'return did not report the failed append'
+
+  rc=0
+  out=$(FM_TEST_RETURN_FAILURE=publish BASH_ENV="$dir/fail-evidence" run_return "$dir" check) || rc=$?
+  [ "$rc" -eq 3 ] && [ -f "$gate" ] || fail "partial publication should gate catch-up: $out"
+  [ -s "$buffer.prepared" ] && [ -s "$buffer" ] && [ -e "$buffer.unconfirmed" ] || fail "partial publication lost delivery records"
+
+  out=$(run_return "$dir" check) || fail "return did not recover the prepared remainder: $out"
+  assert_contains "$out" 'catch-up escalation: first pending wake' 'retry lost the first pending wake'
+  assert_contains "$out" 'catch-up escalation: second pending wake' 'retry lost the second pending wake'
+  assert_contains "$out" 'catch-up escalation: Delivery of the previous digest was unconfirmed.' 'retry lost the unconfirmed delivery note'
+  assert_not_contains "$out" 'superseded digest after submission' 'retry published the old buffer over the prepared remainder'
+  [ ! -e "$buffer.prepared" ] && [ ! -e "$buffer" ] && [ ! -e "$gate" ] || fail "published evidence left delivery records or the gate behind"
+  pass 'return keeps catch-up gated until the prepared escalations can be published'
+}
+
 test_return_gate_owns_remediation_and_reports_catchup_to_bearings
+test_return_reports_pending_and_unconfirmed_delivery
+test_return_reports_a_held_batch
+test_return_dedups_private_escalation_evidence
+test_return_retains_escalations_until_published
 test_explicit_reclassification_requires_durable_reason
 test_captain_decision_does_not_masquerade_as_firstmate_blocker
 test_evidence_publication_failure_preserves_wake_for_redrain

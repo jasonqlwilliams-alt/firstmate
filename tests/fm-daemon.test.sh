@@ -6,6 +6,8 @@
 # (persistent-Enter-swallow, max-defer wedge alarms, fm-send typed-plane swallow
 # reporting, composer-pending ANSI parsing). The operator-visible inject flow
 # lives in fm-afk-inject-e2e and fm-wake-daemon-lifecycle-e2e.
+# Independent fixture subshells reuse environment names without sharing changes.
+# shellcheck disable=SC2030,SC2031
 set -u
 
 # shellcheck source=tests/wake-helpers.sh
@@ -23,8 +25,15 @@ if [ -z "${FM_TEST_DAEMON_SOURCED:-}" ]; then
 fi
 
 TMP_ROOT=$(fm_test_tmproot fm-daemon-tests)
-FM_DAEMON_PRIMARY_HARNESS=claude
-export FM_DAEMON_PRIMARY_HARNESS
+# The shared fake tmux cannot render a Claude composer frame, which a Claude
+# primary's guarded injection requires, so generic cases use a non-Claude
+# primary. Claude injection runs against a real stand-in below, and cases
+# that need another primary set it themselves.
+FM_TEST_DAEMON_HARNESS=opencode
+FM_SUPERVISOR_BACKEND=tmux
+FM_SUPERVISOR_TARGET=%1
+FM_SUPERVISOR_BINDING=%1:123:456
+fm_daemon_target_harness() { printf '%s' "$FM_TEST_DAEMON_HARNESS"; }
 
 test_afk_start_refuses_when_flag_cannot_be_written() {
   local dir state out status
@@ -404,6 +413,231 @@ EOF
   pass "classification failure retains the complete durable wake batch"
 }
 
+test_ack_failure_does_not_replay_or_block_escalations() (
+  local dir state fakebin queue status
+  dir=$(make_supercase durable-ack-failure)
+  state="$dir/state"
+  fakebin="$dir/daemon-bin"
+  queue="$state/.wake-queue"
+  mkdir -p "$fakebin"
+  cat > "$fakebin/fm-wake-drain.sh" <<EOF
+#!/usr/bin/env bash
+if [ "\${1:-}" = --ack-through ]; then
+  [ ! -e "$dir/fail-ack" ] || exit 1
+  : > "$queue"
+  exit
+fi
+cat "$queue"
+cut -f2 "$queue" | tail -1 | while read -r seq; do
+  printf 'WAKE_ACK_REQUIRED: retry --ack-through %s --recovery-generation gen\n' "\$seq" >&2
+done
+EOF
+  chmod +x "$fakebin/fm-wake-drain.sh"
+  inject_msg() { printf '%s\n' "$1" >> "$dir/submitted"; }
+  FM_DAEMON_DIR=$fakebin FM_WAKE_QUEUE=$queue
+  afk_enter "$state"
+  printf '1\t1\tcheck\tolder\tcheck: older acknowledged event\n' > "$queue"
+  handle_durable_wakes fallback "$state" || fail 'older wake was not acknowledged'
+  printf '2\t2\tcheck\tretry\tcheck: event with failed acknowledgement\n' > "$queue"
+  touch "$dir/fail-ack"
+  if handle_durable_wakes fallback "$state"; then
+    fail 'the first acknowledgement unexpectedly succeeded'
+  fi
+  printf '%s\n' "$(( $(_now) - 60 ))" > "$state/.subsuper-escalations.since"
+  FM_ESCALATE_BATCH_SECS=999 FM_MAX_DEFER_SECS=30 FM_WEDGE_ALARM_CHANNEL=off \
+    FM_SUPERVISOR_BACKEND=herdr housekeeping "$state"
+  assert_contains "$(cat "$dir/submitted")" 'older acknowledged event' 'failed ack blocked an older event'
+  assert_not_contains "$(cat "$dir/submitted")" 'event with failed acknowledgement' 'queued event was submitted before ack'
+  assert_absent "$state/.subsuper-inject-wedged" 'a partial flush assigned the delivered event age to the remaining wake'
+  printf '%s\n' "$(( $(_now) - 60 ))" > "$state/.subsuper-escalations.since"
+  FM_ESCALATE_BATCH_SECS=999 FM_MAX_DEFER_SECS=30 FM_WEDGE_ALARM_CHANNEL=off \
+    FM_SUPERVISOR_BACKEND=herdr housekeeping "$state"
+  [ -s "$state/.subsuper-inject-wedged" ] || fail 'failed acknowledgement suppressed the max-defer alarm'
+  rm "$dir/fail-ack"
+  handle_durable_wakes fallback "$state" || fail 'retry did not acknowledge the wake'
+  escalate_flush "$state" || fail 'acknowledged retry did not flush'
+  assert_contains "$(tail -1 "$dir/submitted")" 'Supervisor escalate (1 event(s)): check: event with failed acknowledgement' \
+    'acknowledgement retry submitted a duplicate'
+  [ ! -s "$queue" ] && [ ! -s "$state/.subsuper-escalations" ] || fail 'completed wake remains replayable'
+  pass 'a partial wake flush restarts the max-defer timer for the remaining batch'
+
+  status="$state/retrying.status"
+  printf 'blocked: first status before retry\n' > "$status"
+  printf '3\t3\tsignal\tretrying.status\tsignal: %s\n' "$status" > "$queue"
+  touch "$dir/fail-ack"
+  if handle_durable_wakes fallback "$state"; then
+    fail 'the first signal acknowledgement unexpectedly succeeded'
+  fi
+  printf 'done: newer status during retry\n' >> "$status"
+  rm "$dir/fail-ack"
+  handle_durable_wakes fallback "$state" || fail 'retry did not acknowledge the signal'
+  escalate_flush "$state" || fail 'acknowledged signal did not flush'
+  assert_contains "$(tail -1 "$dir/submitted")" 'Supervisor escalate (2 event(s))' 'retry did not preserve both updates'
+  assert_contains "$(tail -1 "$dir/submitted")" 'first status before retry' 'retry lost the earlier blocked status'
+  assert_contains "$(tail -1 "$dir/submitted")" 'newer status during retry' 'retry lost the newer status before committing its cursor'
+  pass 'a retried wake retains each newly classified status before advancing the cursor'
+)
+
+test_interrupted_flush_preserves_the_original_digest() (
+  local dir state rc=0
+  dir=$(make_supercase interrupted-flush)
+  state="$dir/state"
+  escalate_add "$state" 'notification still awaiting submission'
+  (
+    inject_msg() { exit 42; }
+    escalate_flush "$state"
+  ) || rc=$?
+  expect_code 42 "$rc" 'the interruption fixture should reach the submit boundary'
+  inject_msg() { printf '%s\n' "$1" > "$dir/submitted"; }
+  escalate_flush "$state" || fail 'recovery did not flush the original digest'
+  assert_contains "$(cat "$dir/submitted")" 'notification still awaiting submission' 'recovery discarded an unsent digest'
+  pass 'an interruption before the submit outcome keeps the original digest eligible'
+)
+
+test_unconfirmed_retry_excludes_new_wake() (
+  local dir state rc=0 attempt=0
+  dir=$(make_supercase retry-membership)
+  state="$dir/state"
+  inject_msg() {
+    [ "${3:-}" != enter-only ] || return 3
+    attempt=$((attempt + 1))
+    printf '%s\n' "$1" >> "$dir/submitted"
+    fm_operational_input_encode away-supervisor "$1" inject_typed_text || return 1
+    if [ -n "${4:-}" ]; then
+      escalate_record_unconfirmed "$2" "$inject_typed_text" "$4" || return 1
+    fi
+    [ "$attempt" -eq 4 ] || return 2
+  }
+  escalate_add "$state" 'first wake' 10
+  escalate_flush "$state" || rc=$?
+  expect_code 2 "$rc" 'first wake delivery is uncertain'
+  escalate_add "$state" 'new wake' 11
+  rc=0
+  escalate_flush "$state" || rc=$?
+  expect_code 2 "$rc" 'the retry of the first wake is also uncertain'
+  assert_not_contains "$(sed -n '2p' "$dir/submitted")" 'new wake' 'new wake inherited the first wake retry'
+  rc=0
+  escalate_flush "$state" || rc=$?
+  expect_code 2 "$rc" 'the new wake is separately submitted'
+  assert_contains "$(sed -n '3p' "$dir/submitted")" 'new wake' 'the new wake was never submitted'
+  assert_not_contains "$(sed -n '3p' "$dir/submitted")" 'first wake' 'the first wake exceeded its allowance'
+  escalate_flush "$state" || fail 'the new wake did not receive its own retry'
+  assert_contains "$(sed -n '4p' "$dir/submitted")" 'new wake' 'the retry sent the wrong wake'
+  assert_contains "$(cat "$state/.subsuper-escalations")" 'first wake' 'an unconfirmed batch was retired'
+  assert_not_contains "$(cat "$state/.subsuper-escalations")" 'new wake' 'confirmed retry remained buffered'
+  pass 'a wake added before an older retry keeps its own retry allowance'
+)
+
+test_wake_dedup_keeps_event_text_private() (
+  local dir state buffer event='done: PRIVATE_WAKE_FIXTURE [draft]*'
+  dir=$(make_supercase wake-dedup-private)
+  state="$dir/state"
+  buffer="$state/.subsuper-escalations"
+  export FM_TEST_REAL_GREP FM_TEST_GREP_EXPOSURE="$dir/grep-exposure"
+  FM_TEST_REAL_GREP=$(command -v grep) || fail 'grep is unavailable'
+  cat > "$dir/fakebin/grep" <<'SH'
+#!/usr/bin/env bash
+for arg; do
+  case "$arg" in *PRIVATE_WAKE_FIXTURE*) : > "$FM_TEST_GREP_EXPOSURE" ;; esac
+done
+exec "$FM_TEST_REAL_GREP" "$@"
+SH
+  chmod +x "$dir/fakebin/grep"
+  export PATH="$dir/fakebin:$PATH"
+  escalate_add "$state" "$event" 17 || fail 'could not buffer the wake'
+  printf '@held\t@wake:18\t%s\n' "$event" >> "$buffer"
+  escalate_add "$state" "$event" 17 || fail 'could not handle the repeated wake'
+  escalate_add "$state" "$event" 18 || fail 'could not handle the repeated held wake'
+  escalate_add "$state" "$event" 19 || fail 'could not handle the distinct wake'
+  cmp -s "$buffer" <(printf '@wake:17\t%s\n@held\t@wake:18\t%s\n@wake:19\t%s\n' "$event" "$event" "$event") \
+    || fail 'wake deduplication lost a distinct wake or appended a repeated one'
+  assert_absent "$FM_TEST_GREP_EXPOSURE" 'wake deduplication exposed private text in grep arguments'
+  pass 'wake deduplication matches ordinary and held rows without exposing private text'
+)
+
+test_away_delivery_artifacts_are_private() (
+  local dir state buffer rc=0
+  umask 022
+  dir=$(make_supercase private-delivery)
+  state="$dir/state"
+  buffer="$state/.subsuper-escalations"
+  FM_WAKE_QUEUE="$state/.wake-queue"
+
+  assert_private() {
+    local path=$1 mode
+    mode=$(stat -c %a "$path" 2>/dev/null || stat -f %Lp "$path") || fail "could not stat ${path##*/}"
+    [ "$mode" = 600 ] || fail "${path##*/} has mode $mode, expected 600"
+  }
+  inject_msg() {
+    assert_private "$buffer.staged"
+    [ "${3:-}" != enter-only ] || return 0
+    inject_typed_text=$1
+    return 2
+  }
+  mv() {
+    case "$3" in
+      "$buffer.unconfirmed"|"$buffer.prepared") assert_private "$2" ;;
+    esac
+    command mv "$@"
+  }
+
+  (umask 077; printf '%s\n' 'private wake awaiting submission' > "$buffer") || fail 'could not seed the private buffer'
+  printf '1\t2\tcheck\twaiting\tcheck: private wake awaiting ack\n' > "$FM_WAKE_QUEUE"
+  escalate_add "$state" 'private wake awaiting ack' 2 || fail 'could not add the unacknowledged wake'
+  escalate_flush "$state" || rc=$?
+  expect_code 2 "$rc" 'the first delivery is uncertain'
+  assert_private "$buffer.unconfirmed"
+  escalate_flush "$state" || fail 'the Enter-only retry did not confirm delivery'
+  assert_private "$buffer"
+  [ "$(cat "$buffer")" = $'@wake:2\tprivate wake awaiting ack' ] || fail 'confirmed delivery did not retain the unacknowledged wake'
+  pass 'away delivery keeps the uncertainty record and remainder at mode 0600'
+)
+
+test_failed_buffer_replace_cannot_replay_a_digest() (
+  local dir state buffer backlog submit_rc
+  # shellcheck disable=SC2043 # Only a confirmed submit installs the remainder; an unconfirmed batch stays buffered.
+  for submit_rc in 0; do
+    dir=$(make_supercase "buffer-replace-failure-$submit_rc")
+    state="$dir/state"
+    buffer="$state/.subsuper-escalations"
+    backlog="$state/.wake-queue"
+    FM_WAKE_QUEUE=$backlog
+    afk_enter "$state"
+    printf '1\t2\tcheck\twaiting\tcheck: waiting for ack\n' > "$backlog"
+    escalate_add "$state" 'already submitted event' || fail 'could not populate the original digest'
+    escalate_add "$state" 'waiting for ack' 2 || fail 'could not populate the remainder'
+    mv() {
+      [ "${*: -1}" != "$buffer" ] || [ ! -e "$dir/fail-install" ] || return 1
+      [ "${*: -1}" != "$buffer.prepared" ] || [ ! -e "$dir/fail-record" ] || return 1
+      command mv "$@"
+    }
+    inject_msg() {
+      printf '%s\n' "$1" >> "$dir/submitted"
+      touch "$dir/fail-record" "$dir/fail-install"
+      return "$submit_rc"
+    }
+    if escalate_flush "$state" || escalate_flush "$state" || escalate_add "$state" 'retry should wait'; then
+      fail 'failed buffer replacement did not suspend flushes and appends'
+    fi
+    rm "$dir/fail-record"
+    if escalate_flush "$state"; then
+      fail 'recording the outcome did not preserve the retryable remainder after installation failed'
+    fi
+    [ "$(wc -l < "$dir/submitted" | tr -d ' ')" = 1 ] || fail 'failed replacement caused a second submission'
+    rm "$dir/fail-install"
+    : > "$backlog"
+    submitted="$dir/submitted" FM_WAKE_QUEUE="$backlog" bash -c '
+      . "$1"
+      inject_msg() { printf "%s\n" "$1" >> "$submitted"; }
+      escalate_flush "$2"
+    ' _ "$DAEMON" "$state" || fail 'new process did not recover the prepared remainder'
+    assert_contains "$(tail -1 "$dir/submitted")" 'waiting for ack' 'recovery lost the remaining wake'
+    [ "$(grep -Fc 'already submitted event' "$dir/submitted")" = 1 ] || fail 'recovery replayed a submitted digest'
+    [ ! -s "$buffer" ] || fail 'the delivered remainder stayed in the buffer'
+  done
+  pass 'a failed replacement preserves the remainder without replaying either submit outcome'
+)
+
 test_missing_status_stale_is_acknowledged_without_diagnostic() {
   local dir state fakebin
   dir=$(make_supercase durable-no-status); state="$dir/state"; fakebin="$dir/daemon-bin"
@@ -434,8 +668,10 @@ test_transient_unreadable_signal_recovers_without_advancing() {
   cat > "$fakebin/fm-wake-drain.sh" <<EOF
 #!/usr/bin/env bash
 if [ "\${1:-}" = --ack-through ]; then printf '%s\n' ack >> "$dir/acked"; exit 0; fi
-printf '1\t1\tsignal\tunreadable-r7.status\tsignal: $state/unreadable-r7.status\n'
-printf 'WAKE_ACK_REQUIRED: retry --ack-through 1 --recovery-generation gen\n' >&2
+seq=1
+[ ! -e "$dir/acked" ] || seq=2
+printf '1\t%s\tsignal\tunreadable-r7.status\tsignal: $state/unreadable-r7.status\n' "\$seq"
+printf 'WAKE_ACK_REQUIRED: retry --ack-through %s --recovery-generation gen\n' "\$seq" >&2
 EOF
   chmod +x "$fakebin/fm-wake-drain.sh"
   (
@@ -511,8 +747,10 @@ test_permanent_classification_failure_is_reported_and_acknowledged() {
   cat > "$fakebin/fm-wake-drain.sh" <<EOF
 #!/usr/bin/env bash
 if [ "\${1:-}" = --ack-through ]; then printf '%s\n' ack >> "$dir/acked"; exit 0; fi
-printf '1\t1\tsignal\tsymlink-r9.status\tsignal: $state/symlink-r9.status\n'
-printf 'WAKE_ACK_REQUIRED: bounded --ack-through 1 --recovery-generation gen\n' >&2
+seq=1
+[ ! -e "$dir/acked" ] || seq=\$((1 + \$(wc -l < "$dir/acked")))
+printf '1\t%s\tsignal\tsymlink-r9.status\tsignal: $state/symlink-r9.status\n' "\$seq"
+printf 'WAKE_ACK_REQUIRED: bounded --ack-through %s --recovery-generation gen\n' "\$seq" >&2
 EOF
   chmod +x "$fakebin/fm-wake-drain.sh"
 
@@ -1020,7 +1258,7 @@ test_queued_stale_surfaces_after_owner_relaunches_elsewhere() {
       handle_durable_wakes fallback "$state" || fail "$backend: could not drain the stale wake"
       handle_wake "stale: $new_win" "$state" || fail "$backend: could not handle the new pane's wake"
     ) || fail "$backend: stale wake handling failed"
-    digest=$(cat "$state/.subsuper-escalations" 2>/dev/null || true)
+    digest=$(fm_afk_escalation_text < "$state/.subsuper-escalations")
     [ "$digest" = "$old_win (task owner unverified)" ] || fail "$backend: expected only the retired pane to surface, got '$digest'"
     assert_absent "$state/.subsuper-paused-a-retired" "$backend: the retired record suppressed the stale wake"
     assert_present "$state/.subsuper-stale-z-worker" "$backend: the new pane did not track its verified owner"
@@ -1183,7 +1421,7 @@ SH
     append_wake "$state" stale "$win" "stale: $reason" || fail "could not queue the Zellij inbox alert"
     FM_HOME="$dir" FM_STATE_OVERRIDE="$state" PATH="$dir/fakebin:$PATH" FM_ESCALATE_BATCH_SECS=999 \
       handle_durable_wakes fallback "$state" || fail "could not drain the Zellij inbox alert"
-    [ "$(cat "$buffer")" = "$reason" ] || fail "the remote route hid or changed the Zellij inbox alert"
+    [ "$(fm_afk_escalation_text < "$buffer")" = "$reason" ] || fail "the remote route hid or changed the Zellij inbox alert"
     [ ! -s "$state/.wake-queue" ] || fail "the surfaced Zellij inbox alert was not acknowledged"
     assert_absent "$state/.subsuper-paused-z-replacement" "the inbox alert was classified using the replacement's pause"
   done
@@ -1230,7 +1468,7 @@ test_queued_herdr_blocked_alert_surfaces_after_pane_reuse() {
   printf 'paused: awaiting a vendor release\n' > "$state/z-replacement.status"
   stub_herdr_live_terminal
   handle_durable_wakes fallback "$state" || fail "could not drain the native blocked alert"
-  [ "$(cat "$state/.subsuper-escalations" 2>/dev/null)" = "$alert" ] || fail "the replacement's pause suppressed or changed the native blocked alert"
+  [ "$(fm_afk_escalation_text < "$state/.subsuper-escalations")" = "$alert" ] || fail "the replacement's pause suppressed or changed the native blocked alert"
   [ ! -s "$state/.wake-queue" ] || fail "the escalated native blocked alert was not acknowledged"
   assert_absent "$state/.subsuper-paused-z-replacement" "the blocked alert started the replacement's pause timer"
   assert_absent "$state/.subsuper-stale-z-replacement" "the blocked alert started the replacement's stale timer"
@@ -1272,7 +1510,7 @@ test_queued_wedge_survives_replacement_pause() {
         fm_backend_zellij_tab_label_match() { [ "$2" = 7 ] && [ "$3" = fm-z-replacement ] && printf 'legacy'; }
       fi
       handle_durable_wakes fallback "$state" || fail "$backend: could not drain the wedge"
-      [ "$(cat "$buffer" 2>/dev/null)" = "$wedge" ] || fail "$backend: the replacement's pause hid the queued wedge"
+      [ "$(fm_afk_escalation_text < "$buffer")" = "$wedge" ] || fail "$backend: the replacement's pause hid the queued wedge"
       [ ! -s "$state/.wake-queue" ] || fail "$backend: the surfaced wedge was not acknowledged"
       [ "$(cat "$state/.subsuper-paused-z-replacement")" = 17 ] || fail "$backend: the wedge altered the replacement's pause timer"
 
@@ -2230,13 +2468,17 @@ test_afk_absent_daemon_does_not_inject() {
 }
 
 test_busy_guard_defers_when_supervisor_busy() {
-  local dir state fakebin sent capture
+  local dir state fakebin sent capture LOG
   dir=$(make_supercase busy-guard)
   state="$dir/state"
   fakebin="$dir/fakebin"
   sent="$dir/sent.log"; : > "$sent"
   capture="$dir/pane.txt"
-  printf 'esc to interrupt\n' > "$capture"
+  LOG="$dir/daemon.log"
+  printf '┃ \nesc interrupt\n' > "$capture"
+  [ "$(PATH="$fakebin:$PATH" FM_FAKE_TMUX_CAPTURE="$capture" \
+    fm_backend_composer_state tmux "${FM_SUPERVISOR_TARGET:-$FM_SUPERVISOR_TARGET_DEFAULT}" '' explicit)" = empty ] \
+    || fail "busy fixture needs a positively empty composer"
   escalate_add "$state" "done: PR 1"
   afk_enter "$state"
   if PATH="$fakebin:$PATH" FM_FAKE_TMUX_PANE_ALIVE=1 FM_FAKE_TMUX_SENT="$sent" \
@@ -2244,6 +2486,7 @@ test_busy_guard_defers_when_supervisor_busy() {
     fail "escalate_flush should defer when supervisor pane busy"
   fi
   [ -s "$sent" ] && fail "daemon injected into a busy pane"
+  assert_contains "$(cat "$LOG")" 'supervisor pane busy' 'the busy guard did not defer the injection'
   [ -s "$state/.subsuper-escalations" ] || fail "buffer not preserved when deferred"
   pass "busy-guard defers injection when supervisor pane is busy"
 }
@@ -2622,6 +2865,195 @@ test_max_defer_empty_swallow_types_once_and_alarms() {
     || fail "buffer lost after a failed max-defer inject (must be preserved)"
   pass "max-defer on an empty stuck pane types once, alarms, and preserves the buffer"
 }
+
+test_stalled_tmux_read_preserves_submit_outcome() (
+  local dir state mode verdict rc=0
+  FM_COMPOSER_CLAUDE_READ_MS=600
+  for mode in composer-timeout composer-unknown; do
+    dir=$(make_bordered_case "$mode")
+    if [ "$mode" = composer-timeout ]; then touch "$dir/.swallow"; fi
+    verdict=$(PATH="$dir/fakebin:$PATH" FM_FAKE_COMPOSER="$dir/composer" \
+      FM_FAKE_SENT="$dir/sent" FM_FAKE_ENTER_TRACE="$dir/enters" \
+      FM_FAKE_SWALLOW="$dir/.swallow" FM_FAKE_TMUX_READ="$mode" \
+      fm_backend_send_text_submit tmux win '/compact' 1 0 0)
+    cmp -s "$dir/enters" <(printf '\r') || fail "$mode did not send exactly one Enter"
+    if [ "$mode" = composer-timeout ]; then
+      assert_present "$dir/composer.stalled" 'the post-Enter composer read did not stall'
+      assert_contains "$(cat "$dir/composer")" '/compact' 'the timeout fixture did not retain the swallowed draft'
+      [ "$verdict" = unconfirmed:timeout ] || fail "a stalled read confirmed delivery ($verdict)"
+    else
+      cmp -s "$dir/sent" <(printf '/compact\n[ENTER]\n') || fail 'the completed-read fixture did not accept the draft'
+      assert_not_contains "$(cat "$dir/composer")" '/compact' 'the accepted draft stayed in the composer'
+      [ "$verdict" = empty ] || fail "a completed unknown read lost the busy fallback ($verdict)"
+    fi
+  done
+  pass 'tmux composer timeouts remain unconfirmed even when a busy footer appears'
+
+  dir=$(make_bordered_case busy-timeout)
+  state="$dir/state"
+  afk_enter "$state"
+  escalate_add "$state" 'done: waiting for a busy check'
+  export FM_FAKE_COMPOSER="$dir/composer" FM_FAKE_SENT="$dir/keys" FM_FAKE_ENTER_TRACE="$dir/enters"
+  PATH="$dir/fakebin:$PATH" FM_FAKE_TMUX_READ=busy-timeout escalate_flush "$state" || rc=$?
+  expect_code 1 "$rc" 'an away busy-check timeout must defer delivery'
+  assert_present "$dir/composer.stalled" 'the away busy-check fixture did not stall'
+  assert_absent "$dir/keys" 'the away daemon typed after an inconclusive busy check'
+  assert_absent "$dir/enters" 'the away daemon sent Enter after an inconclusive busy check'
+  cmp -s "$state/.subsuper-escalations" <(printf 'done: waiting for a busy check\n') || fail 'the timed-out flush lost the batch'
+  PATH="$dir/fakebin:$PATH" escalate_flush "$state" || fail 'the batch did not submit after the check recovered'
+  pass 'a stalled tmux busy check defers away input until the next healthy check'
+)
+
+test_stalled_tmux_submit_busy_read_ends_the_attempt() (
+  local dir phase verdict retries
+  FM_COMPOSER_CLAUDE_READ_MS=600
+  for phase in baseline poll queued; do
+    dir=$(make_bordered_case "submit-busy-$phase")
+    retries=1
+    [ "$phase" != poll ] || retries=2
+    if [ "$phase" = queued ]; then touch "$dir/.swallow"; fi
+    verdict=$(PATH="$dir/fakebin:$PATH" FM_FAKE_COMPOSER="$dir/composer" FM_FAKE_SENT="$dir/sent" \
+      FM_FAKE_ENTER_TRACE="$dir/enters" FM_FAKE_SWALLOW="$dir/.swallow" FM_FAKE_TMUX_READ="submit-busy-$phase-timeout" \
+      fm_backend_send_text_submit tmux win '/compact' "$retries" 0 0)
+    assert_present "$dir/composer.stalled" "the $phase busy read never stalled"
+    if [ "$phase" = baseline ]; then
+      [ "$verdict" = enter-withheld ] || fail "a stalled baseline did not withhold Enter ($verdict)"
+      assert_absent "$dir/sent" 'the stalled baseline allowed typing'
+      assert_absent "$dir/enters" 'the stalled baseline allowed Enter'
+    else
+      [ "$verdict" = unconfirmed:timeout ] || fail "a stalled $phase read did not stop verification ($verdict)"
+      cmp -s "$dir/enters" <(printf '\r') || fail "a stalled $phase read allowed extra Enters"
+    fi
+  done
+  pass 'tmux submit stops at a timed-out baseline, transition poll, or queued-Enter read'
+)
+
+test_confirmed_retry_preserves_exact_overlapping_rows() (
+  local dir state rc=0
+  dir=$(make_bordered_case retry-while-new-rows-arrive)
+  state="$dir/state"
+  export FM_FAKE_COMPOSER="$dir/composer" FM_FAKE_SENT="$dir/keys" FM_FAKE_ENTER_TRACE="$dir/enters"
+  export FM_INJECT_CONFIRM_RETRIES=1 FM_INJECT_CONFIRM_SLEEP=0
+  afk_enter "$state"
+  escalate_add "$state" 'done: earlier wake' 60
+  touch "$dir/.swallow"
+  PATH="$dir/fakebin:$PATH" FM_FAKE_SWALLOW="$dir/.swallow" escalate_flush "$state" || rc=$?
+  expect_code 2 "$rc" 'the original submission must remain unconfirmed'
+  escalate_add "$state" 'done: later wake' 61
+  escalate_add "$state" 'done: latest wake' 62
+  printf '╭─────╮\n│ >   │\n╰─────╯\n' > "$dir/composer"
+  PATH="$dir/fakebin:$PATH" escalate_flush "$state" || fail 'the earlier batch did not submit on retry'
+  cmp -s "$state/.subsuper-escalations" <(printf '@wake:61\tdone: later wake\n@wake:62\tdone: latest wake\n') \
+    || fail 'confirmed re-delivery did not preserve exactly the wakes added after the original submission'
+  assert_contains "$(sed -n '2p' "$dir/keys")" 'may repeat:' 'the original batch was retried without the warning'
+  assert_not_contains "$(sed -n '2p' "$dir/keys")" 'later wake' 'the new wake was included in the old retry'
+  PATH="$dir/fakebin:$PATH" escalate_flush "$state" || fail 'the newer items did not submit'
+  [ ! -s "$state/.subsuper-escalations" ] || fail 'the confirmed newer items stayed buffered'
+  pass 'a confirmed tmux retry leaves exactly the overlapping arrivals buffered'
+)
+
+test_away_tmux_draft_cannot_confirm_delivery() (
+  local dir state rc=0 event=$'done: release\xc2\xa0ready (esc interrupt)'
+  dir=$(make_bordered_case fake-busy-draft)
+  state="$dir/state"
+  printf '╭─────╮\n│ >   │\n╰─────╯\n' > "$dir/composer"
+  touch "$dir/.swallow"
+  escalate_add "$state" "$event"
+  afk_enter "$state"
+  PATH="$dir/fakebin:$PATH" FM_FAKE_COMPOSER="$dir/composer" FM_FAKE_SENT="$dir/keys" \
+    FM_FAKE_ENTER_TRACE="$dir/enters" FM_FAKE_SWALLOW="$dir/.swallow" FM_FAKE_PERSIST_SWALLOW=1 \
+    FM_INJECT_CONFIRM_RETRIES=1 FM_INJECT_CONFIRM_SLEEP=0 escalate_flush "$state" || rc=$?
+  cmp -s "$dir/enters" <(printf '\r') || fail 'the away digest did not receive one Enter'
+  assert_contains "$(cat "$dir/composer")" 'done: release ready (esc interrupt)' 'the typed digest did not normalize its space'
+  expect_code 2 "$rc" 'a busy hint in the swallowed draft cannot confirm delivery'
+  assert_contains "$(cat "$state/.subsuper-escalations")" "$event" 'the raw event was changed or retired'
+  pass 'a swallowed tmux digest cannot acknowledge itself with a busy hint'
+)
+
+test_away_tmux_cleared_draft_stays_unconfirmed() (
+  local phase dir state rc
+  for phase in immediate after-readback; do
+    dir=$(make_bordered_case "cleared-draft-$phase")
+    state="$dir/state"
+    touch "$dir/.swallow"
+    escalate_add "$state" 'done: operator cleared an unsent draft'
+    afk_enter "$state"
+    rc=0
+    PATH="$dir/fakebin:$PATH" FM_FAKE_COMPOSER="$dir/composer" FM_FAKE_SENT="$dir/keys" \
+      FM_FAKE_ENTER_TRACE="$dir/enters" FM_FAKE_SWALLOW="$dir/.swallow" FM_FAKE_CLEAR_SWALLOWED_DRAFT="$phase" \
+      FM_INJECT_CONFIRM_RETRIES=2 FM_INJECT_CONFIRM_SLEEP=0 escalate_flush "$state" || rc=$?
+    expect_code 2 "$rc" "a draft cleared $phase did not start a turn"
+    cmp -s "$dir/enters" <(printf '\r') || fail 'a cleared draft should not get another Enter'
+    assert_not_contains "$(cat "$dir/keys")" '[ENTER]' 'the fixture accepted an Enter'
+    cmp -s "$state/.subsuper-escalations" <(printf 'done: operator cleared an unsent draft\n') \
+      || fail 'clearing the draft lost the buffered event'
+    assert_present "$state/.subsuper-escalations.unconfirmed" 'a cleared draft should still allow marked re-delivery'
+  done
+  pass 'clearing a swallowed draft before or between readbacks keeps the batch buffered'
+)
+
+test_away_tmux_submits_ascii_digest_to_boxed_composer() (
+  local dir state
+  dir=$(make_bordered_case ascii-boxed-digest)
+  state="$dir/state"
+  FM_TEST_DAEMON_HARNESS=grok
+  escalate_add "$state" $'done: r\xc3\xa9sum\xc3\xa9 ready'
+  afk_enter "$state"
+  PATH="$dir/fakebin:$PATH" FM_FAKE_COMPOSER="$dir/composer" FM_FAKE_SENT="$dir/keys" \
+    FM_FAKE_AWAY_BUSY_FOOTER='Ctrl+c:cancel' FM_INJECT_CONFIRM_SLEEP=0 \
+    escalate_flush "$state" || fail 'the boxed Grok composer did not submit the accented event'
+  assert_contains "$(cat "$dir/keys")" 'done: r?sum? ready' 'the digest should render one ASCII replacement per accented character'
+  grep -qxF '[ENTER]' "$dir/keys" || fail 'the stand-in did not accept the digest'
+  [ ! -s "$state/.subsuper-escalations" ] || fail 'the confirmed digest stayed buffered'
+  pass 'the boxed Grok composer submits an ASCII rendering of the accented digest'
+)
+
+test_away_tmux_waits_for_busy_footer_after_enter() (
+  local frame dir state
+  for frame in cleared redraw; do
+    dir=$(make_bordered_case "delayed-away-footer-$frame")
+    state="$dir/state"
+    escalate_add "$state" "done: delayed busy footer after $frame"
+    afk_enter "$state"
+    PATH="$dir/fakebin:$PATH" FM_FAKE_COMPOSER="$dir/composer" FM_FAKE_SENT="$dir/keys" \
+      FM_FAKE_ENTER_TRACE="$dir/enters" FM_FAKE_AWAY_FIRST_FRAME="$frame" \
+      FM_INJECT_CONFIRM_RETRIES=2 FM_INJECT_CONFIRM_SLEEP=0 escalate_flush "$state" \
+      || fail "the later busy footer after $frame did not confirm delivery"
+    assert_present "$dir/composer.first-away-frame" "the $frame frame did not precede the busy footer"
+    cmp -s "$dir/enters" <(printf '\r') || fail "the $frame frame caused another Enter"
+    [ ! -s "$state/.subsuper-escalations" ] || fail 'the confirmed digest stayed buffered'
+  done
+  pass 'tmux confirms the delayed turn without a second Enter'
+)
+
+test_away_tmux_no_write_preserves_retry() (
+  local dir state event='done: retry survives a refused identity read' rc=0
+  dir=$(make_bordered_case retry-identity-refusal)
+  state="$dir/state"
+  printf '╭─────╮\n│ >   │\n╰─────╯\n' > "$dir/composer"
+  export FM_FAKE_COMPOSER="$dir/composer" FM_FAKE_SENT="$dir/keys" FM_FAKE_ENTER_TRACE="$dir/enters"
+  export FM_INJECT_CONFIRM_RETRIES=1 FM_INJECT_CONFIRM_SLEEP=0
+  escalate_add "$state" "$event"
+  afk_enter "$state"
+  touch "$dir/.swallow"
+  PATH="$dir/fakebin:$PATH" FM_FAKE_SWALLOW="$dir/.swallow" escalate_flush "$state" || rc=$?
+  expect_code 2 "$rc" 'the swallowed Enter should remain unconfirmed'
+  cp "$state/.subsuper-escalations.unconfirmed" "$dir/original-marker" || fail 'could not save the retry record'
+
+  printf '╭─────╮\n│ >   │\n╰─────╯\n' > "$dir/composer"
+  if PATH="$dir/fakebin:$PATH" FM_FAKE_SUBMIT_IDENTITY_FAIL=1 escalate_flush "$state"; then
+    fail 'an unreadable identity authorized delivery'
+  fi
+  cmp -s "$dir/enters" <(printf '\r') || fail 'the refused retry sent Enter'
+  [ "$(wc -l < "$dir/keys" | tr -d ' ')" = 1 ] || fail 'the refused retry wrote to the composer'
+  cmp -s "$state/.subsuper-escalations.unconfirmed" "$dir/original-marker" || fail 'the refusal spent the retry allowance'
+
+  PATH="$dir/fakebin:$PATH" escalate_flush "$state" || fail 'the healthy retry did not submit'
+  cmp -s "$dir/enters" <(printf '\r\r') || fail 'the healthy retry did not submit once'
+  assert_contains "$(sed -n '2p' "$dir/keys")" 'Previous digest delivery unconfirmed, may repeat:' 'the healthy retry lost its warning'
+  [ ! -s "$state/.subsuper-escalations" ] || fail 'the confirmed retry left the batch buffered'
+  pass 'a refused tmux identity check leaves the durable retry available'
+)
 
 test_max_defer_flushes_empty_idle_pane() {
   local dir state fakebin sent
@@ -3021,6 +3453,20 @@ test_inject_wedge_alarm_fires_active_alert_on_non_tmux_backend() {
   pass "inject_wedge_alarm writes the marker AND emits the active alert even with no tmux status-line (herdr backend)"
 }
 
+test_wedge_alarm_report_is_private() (
+  local dir state marker mode
+  umask 022
+  dir=$(make_wedge_case wedge-private-report)
+  state="$dir/state"
+  marker="$state/.subsuper-inject-wedged"
+  escalate_add "$state" 'private retained wake' || fail 'could not buffer the private wake'
+  FM_WEDGE_ALARM_CHANNEL=off FM_SUPERVISOR_BACKEND=herdr inject_wedge_alarm "$state" 30600
+  assert_grep 'private retained wake' "$marker" 'the wedge report omitted the retained wake'
+  mode=$(stat -c %a "$marker" 2>/dev/null || stat -f %Lp "$marker") || fail 'could not stat the wedge report'
+  [ "$mode" = 600 ] || fail "the wedge report has mode $mode, expected 600"
+  pass 'the wedge alarm writes retained wake text to an owner-only report'
+)
+
 test_inject_wedge_alarm_throttles_when_marker_cannot_be_written() {
   local dir state log daemon_log alerts errors
   dir=$(make_wedge_case wedge-unwritable-marker)
@@ -3131,6 +3577,48 @@ test_discover_supervisor_backend_precedence() {
   pass "discover_supervisor_backend: override > TMUX_PANE > HERDR_ENV+HERDR_PANE_ID > tmux fallback"
 }
 
+test_supervisor_verification_has_one_deadline() (
+  . "$ROOT/bin/fm-supervisor-target-lib.sh"
+  local dir rc probe output
+  dir=$(make_supercase timed-supervisor-verification)
+  cat > "$dir/fakebin/tmux" <<'SH'
+#!/usr/bin/env bash
+case "${*: -1}" in
+  '#{pane_tty}') printf '/dev/test-tty\n' ;;
+  '#{pane_id}:#{pid}:#{start_time}')
+    : > "$FM_TEST_PROBE_DIR/binding-started"
+    sleep 20 ;;
+  *) exit 1 ;;
+esac
+SH
+  cat > "$dir/fakebin/ps" <<'SH'
+#!/usr/bin/env bash
+case "$1 $2" in
+  '-t test-tty') printf '4242 4242 4242 claude\n' ;;
+  '-o comm=')
+    [ "${4:-}" = 4242 ] || exit 1
+    : > "$FM_TEST_PROBE_DIR/foreground-started"
+    sleep 20 ;;
+  *) exit 1 ;;
+esac
+SH
+  chmod +x "$dir/fakebin/tmux" "$dir/fakebin/ps"
+  export PATH="$dir/fakebin:$PATH" FM_TEST_PROBE_DIR="$dir"
+  FM_COMPOSER_CLAUDE_READ_MS=1000
+  for probe in binding foreground; do
+    rc=0
+    if [ "$probe" = binding ]; then
+      output=$(fm_supervisor_read_binding tmux %1) || rc=$?
+    else
+      output=$(fm_daemon_target_harness %1 tmux) || rc=$?
+    fi
+    expect_code 124 "$rc" "a stalled $probe read must time out"
+    assert_present "$dir/$probe-started" "the $probe probe did not reach the stalled read"
+    [ -z "$output" ] || fail "a timed-out $probe probe supplied verification"
+  done
+  pass 'pane binding and foreground process inspection both stop at the verification deadline'
+)
+
 test_discover_supervisor_target_herdr() {
   local out
   out=$(FM_SUPERVISOR_TARGET=explicit:target TMUX_PANE='' HERDR_ENV=1 HERDR_PANE_ID=w1:p9 discover_supervisor_target)
@@ -3158,26 +3646,41 @@ test_daemon_herdr_reused_supervisor_pane() {
     dir=$(make_supercase supervisor-reused-pane)
     state="$dir/state"
     target=supervisor-fixture:w1:p2
-    fm_write_meta "$state/old-worker.meta" "window=$target" "backend=herdr" "herdr_terminal_id=term-old-worker"
+    fm_write_meta "$state/old-worker.meta" "window=$target" "backend=herdr" "herdr_terminal_id=term-old-worker" kind=ship harness=claude
+    printf '%s\n' 'working: waiting on an external service' > "$state/old-worker.status"
     afk_enter "$state"
     printf 'fixture escalation\n' > "$state/.subsuper-escalations"
+    ln -s "$(command -v sleep)" "$dir/kimi-code"
+    "$dir/kimi-code" 60 &
+    export FM_TEST_SUPERVISOR_PROCESS=$!
     cat > "$dir/fakebin/herdr" <<'SH'
 #!/usr/bin/env bash
 set -eu
 [ "${@: -2:1}" = --session ] && [ "${@: -1}" = supervisor-fixture ] || exit 42
 case "$1 $2" in
   'status --json') printf '%s\n' '{"server":{"running":true}}'; exit 0 ;;
+  'pane process-info')
+    [ "$3:$4" = --pane:w1:p2 ] || exit 42
+    printf '{"result":{"type":"pane_process_info","process_info":{"pane_id":"w1:p2","foreground_processes":[{"pid":%s}]}}}\n' \
+      "$FM_TEST_SUPERVISOR_PROCESS"
+    exit 0 ;;
 esac
 [ "$3" = w1:p2 ] || exit 42
 case "$1 $2" in
   'pane get')
     printf '%s\n' '{"result":{"pane":{"pane_id":"w1:p2","terminal_id":"term-supervisor"}}}' ;;
-  'pane read') printf '%s\n' '╭─────╮' '│ >   │' '╰─────╯' ;;
-  'pane send-text') printf '%s\n' "$4" > "$FM_TEST_SUPERVISOR_SENT" ;;
-  'pane send-keys') [ "$4" = enter ] && touch "$FM_TEST_SUPERVISOR_SENT.enter" ;;
+  'pane read') printf '❯ %s\n' "$(cat "$FM_TEST_SUPERVISOR_SENT.draft" 2>/dev/null || true)" ;;
+  'pane send-text') printf '%s\n' "$4" | tee "$FM_TEST_SUPERVISOR_SENT.draft" >> "$FM_TEST_SUPERVISOR_SENT" ;;
+  'pane send-keys')
+    [ "$4" = enter ] || exit 42
+    rm -f "$FM_TEST_SUPERVISOR_SENT.draft"
+    touch "$FM_TEST_SUPERVISOR_SENT.enter" "$FM_TEST_SUPERVISOR_SENT.submitted" ;;
   'agent get')
     status=idle
-    [ ! -f "$FM_TEST_SUPERVISOR_SENT.enter" ] || status=working
+    if [ -f "$FM_TEST_SUPERVISOR_SENT.submitted" ]; then
+      rm "$FM_TEST_SUPERVISOR_SENT.submitted"
+      status=working
+    fi
     printf '{"result":{"agent":{"agent_status":"%s"}}}\n' "$status" ;;
   *) exit 42 ;;
 esac
@@ -3185,20 +3688,26 @@ SH
     chmod +x "$dir/fakebin/herdr"
     export FM_HOME="$dir" FM_STATE_OVERRIDE="$state"
     export FM_TEST_SUPERVISOR_SENT="$dir/sent" FM_BACKEND_HERDR_CLIENT_SESSION=
+    # shellcheck disable=SC2030 # The endpoint is scoped to this fixture subshell.
     export FM_SUPERVISOR_BACKEND=herdr FM_SUPERVISOR_TARGET="$target"
+    unset FM_SUPERVISOR_BINDING
+    FM_HOME="$dir" FM_STATE_OVERRIDE="$state" bash -c '. "$1"; fm_wake_append stale "$2" "stale: $2"' \
+      _ "$ROOT/bin/fm-wake-lib.sh" "$target" || fail "could not queue the retired worker's wake"
     PATH="$dir/fakebin:$PATH" FM_ESCALATE_BATCH_SECS=0 FM_MAX_DEFER_SECS=0 \
       FM_INJECT_CONFIRM_RETRIES=1 FM_INJECT_CONFIRM_SLEEP=0 \
       FM_BACKEND_HERDR_SUBMIT_MIN_SLEEP=0 "$DAEMON" > "$dir/daemon.out" 2>&1 &
     daemon_pid=$!
-    trap 'kill "$daemon_pid" 2>/dev/null || true; wait_for_exit "$daemon_pid" 100 || true' EXIT
+    trap 'kill "$daemon_pid" "$FM_TEST_SUPERVISOR_PROCESS" 2>/dev/null || true; wait_for_exit "$daemon_pid" 100 || true' EXIT
     for ((sample = 0; sample < 150; sample++)); do
-      [ -f "$FM_TEST_SUPERVISOR_SENT.enter" ] && [ ! -s "$state/.subsuper-escalations" ] && break
+      [ -f "$FM_TEST_SUPERVISOR_SENT.enter" ] && [ ! -s "$state/.subsuper-escalations" ] &&
+        [ ! -s "$state/.wake-queue" ] && break
       is_live_non_zombie "$daemon_pid" || break
       sleep 0.1
     done
     [ -f "$FM_TEST_SUPERVISOR_SENT.enter" ] && [ ! -s "$state/.subsuper-escalations" ] ||
       fail "away daemon did not deliver to the live supervisor: $(cat "$dir/daemon.out" "$state/.supervise-daemon.log")"
     assert_contains "$(cat "$FM_TEST_SUPERVISOR_SENT")" "fixture escalation" "wrong input sent to the supervisor"
+    assert_contains "$(cat "$FM_TEST_SUPERVISOR_SENT")" "task owner unverified" "the retired worker borrowed the supervisor's binding"
     PATH="$dir/fakebin:$PATH" fm_backend_target_exists herdr "$target" ||
       fail "a direct Herdr presence check applied the stale worker's binding"
     if out=$(PATH="$dir/fakebin:$PATH" "$ROOT/bin/fm-peek.sh" "$target" 2>&1); then
@@ -3206,16 +3715,17 @@ SH
     fi
     assert_contains "$out" "Herdr endpoint identity mismatch" "literal worker selector did not check the stale binding"
   ) || fail "supervisor recovery with a reused Herdr pane ID"
-  pass "away daemon delivers to a supervisor at a reused pane ID while a literal worker selector refuses access"
+  pass "away daemon identifies kimi-code on a reused pane while a literal worker selector refuses access"
 }
 
 test_pane_is_busy_herdr_native_busy_state() {
   local dir
   dir=$(make_supercase primary-herdr-busy)
   (
+    fm_backend_run_timed() { shift; "$@"; }
     fm_backend_busy_state() { [ "$1" = herdr ] && [ "$2" = "default:w1:p2" ] || fail "unexpected busy_state args: $1 $2"; printf 'busy'; }
     fm_backend_capture() { fail "capture should not be consulted when busy_state is conclusive"; }
-    FM_STATE_OVERRIDE="$dir/state" FM_DAEMON_PRIMARY_HARNESS=claude pane_is_busy "default:w1:p2" herdr \
+    FM_STATE_OVERRIDE="$dir/state" pane_is_busy "default:w1:p2" herdr claude \
       || fail "pane_is_busy should report busy from herdr's native busy_state"
   ) || fail "herdr native-busy pane_is_busy subshell failed"
   pass "pane_is_busy: herdr native busy_state='busy' short-circuits without a capture fallback"
@@ -3223,25 +3733,26 @@ test_pane_is_busy_herdr_native_busy_state() {
 
 test_primary_busy_guard_is_harness_scoped() {
   (
+    fm_backend_run_timed() { shift; "$@"; }
     fm_backend_busy_state() { printf 'unknown'; }
     fm_backend_capture() { printf 'esc interrupt\n'; }
-    if FM_DAEMON_PRIMARY_HARNESS=claude pane_is_busy "default:w1:p2" herdr; then
+    if pane_is_busy "default:w1:p2" herdr claude; then
       fail "OpenCode's rendered signature must not classify a Claude primary busy"
     fi
-    FM_DAEMON_PRIMARY_HARNESS=opencode pane_is_busy "default:w1:p2" herdr \
+    pane_is_busy "default:w1:p2" herdr opencode \
       || fail "OpenCode's rendered signature should classify an OpenCode primary busy"
   ) || fail "harness-scoped primary busy guard subshell failed"
   pass "primary busy guard isolates rendered signatures by detected harness"
 }
 
-test_pane_is_busy_defaults_to_tmux_when_backend_omitted() {
+test_pane_is_busy_uses_supplied_tmux_harness() {
   local dir fakebin capture
   dir=$(make_supercase busy-default-backend)
   fakebin="$dir/fakebin"; capture="$dir/pane.txt"
   printf 'Ctrl+c:cancel\n' > "$capture"
-  PATH="$fakebin:$PATH" FM_FAKE_TMUX_CAPTURE="$capture" FM_STATE_OVERRIDE="$dir/state" FM_DAEMON_PRIMARY_HARNESS=grok pane_is_busy "fakepane" \
-    || fail "pane_is_busy with no backend arg should still default to tmux"
-  pass "pane_is_busy: omitted backend defaults to tmux for Grok's isolated fallback"
+  PATH="$fakebin:$PATH" FM_FAKE_TMUX_CAPTURE="$capture" FM_STATE_OVERRIDE="$dir/state" pane_is_busy "fakepane" tmux grok \
+    || fail "pane_is_busy did not recognize Grok's busy signature on tmux"
+  pass "pane_is_busy uses the supplied Grok harness on tmux"
 }
 
 test_pane_input_pending_herdr_dispatch() {
@@ -3269,14 +3780,16 @@ test_inject_msg_herdr_busy_guard_defers() {
   state="$dir/state"
   afk_enter "$state"
   (
-    fm_backend_target_exists() { [ "$1" = herdr ] && [ "$2" = "default:w1:p2" ] || fail "unexpected target_exists args: $1 $2"; return 0; }
+    fm_backend_source herdr
+    FM_SUPERVISOR_BINDING=term-fixture
     pane_is_busy() { return 0; }
-    fm_backend_composer_state() { fail "composer_state should not be consulted once the busy-guard already deferred"; }
+    fm_backend_guarded_composer_state() { : > "$dir/composer-read"; }
     fm_backend_send_text_submit() { fail "send_text_submit should not run when the busy-guard defers"; }
     if FM_SUPERVISOR_BACKEND=herdr FM_SUPERVISOR_TARGET="default:w1:p2" inject_msg "hello" "$state"; then
       fail "inject_msg should defer (return non-zero) when the herdr supervisor pane is busy"
     fi
   ) || fail "herdr busy-guard inject_msg subshell failed"
+  assert_absent "$dir/composer-read" 'the busy guard read a composer after refusing delivery'
   pass "inject_msg: herdr busy-guard defers before ever attempting a submit"
 }
 
@@ -3286,14 +3799,16 @@ test_inject_msg_herdr_composer_guard_defers() {
   state="$dir/state"
   afk_enter "$state"
   (
-    fm_backend_target_exists() { return 0; }
+    fm_backend_source herdr
+    FM_SUPERVISOR_BINDING=term-fixture
     pane_is_busy() { return 1; }
-    fm_backend_composer_state() { [ "$1" = herdr ] && [ "$2" = "default:w1:p2" ] || fail "unexpected composer_state args: $1 $2"; printf 'pending'; }
-    fm_backend_send_text_submit() { fail "send_text_submit should not run when the composer-guard defers"; }
+    fm_backend_guarded_composer_state() { [ "$1" = herdr ] && [ "$2" = "default:w1:p2" ] || fail "unexpected composer_state args: $1 $2"; printf 'pending'; }
+    fm_backend_herdr_send_literal() { : > "$dir/wrote"; return 1; }
     if FM_SUPERVISOR_BACKEND=herdr FM_SUPERVISOR_TARGET="default:w1:p2" inject_msg "hello" "$state"; then
       fail "inject_msg should defer when the herdr composer has pending input"
     fi
   ) || fail "herdr composer-guard inject_msg subshell failed"
+  assert_absent "$dir/wrote" 'the pending composer received a literal write'
   pass "inject_msg: herdr composer-guard defers before ever attempting a submit"
 }
 
@@ -3303,8 +3818,10 @@ test_inject_msg_herdr_pane_gone_defers() {
   state="$dir/state"
   afk_enter "$state"
   (
-    fm_backend_target_exists() { return 1; }
-    pane_is_busy() { fail "busy guard should not be consulted once the pane-exists check already failed"; }
+    fm_backend_source herdr
+    FM_SUPERVISOR_BINDING=term-gone
+    fm_daemon_target_harness() { return 1; }
+    pane_is_busy() { fail "busy guard should not be consulted once foreground detection failed"; }
     fm_backend_send_text_submit() { fail "send_text_submit should not run when the pane does not exist"; }
     if FM_SUPERVISOR_BACKEND=herdr FM_SUPERVISOR_TARGET="default:w1:gone" inject_msg "hello" "$state"; then
       fail "inject_msg should defer when the herdr target does not exist"
@@ -3319,9 +3836,9 @@ test_inject_msg_herdr_submits_through_backend_dispatch() {
   state="$dir/state"
   afk_enter "$state"
   (
-    fm_backend_target_exists() { return 0; }
+    fm_backend_source herdr
+    FM_SUPERVISOR_BINDING=term-fixture
     pane_is_busy() { return 1; }
-    fm_backend_composer_state() { printf 'empty'; }
     fm_backend_send_text_submit() {
       [ "$1" = herdr ] && [ "$2" = "default:w1:p2" ] || fail "unexpected send_text_submit args: $1 $2"
       case "$3" in *"hello"*) : ;; *) fail "digest text missing from send_text_submit: $3" ;; esac
@@ -3344,14 +3861,16 @@ test_inject_msg_defers_on_dead_shell_unknown() {
   state="$dir/state"
   afk_enter "$state"
   (
-    fm_backend_target_exists() { return 0; }
+    fm_backend_source herdr
+    FM_SUPERVISOR_BINDING=term-fixture
     pane_is_busy() { return 1; }
-    fm_backend_composer_state() { printf 'unknown'; }
-    fm_backend_send_text_submit() { fail "send_text_submit must NOT run when the composer is a dead shell (unknown)"; }
+    fm_backend_guarded_composer_state() { printf 'unknown'; }
+    fm_backend_herdr_send_literal() { : > "$dir/wrote"; return 1; }
     if FM_SUPERVISOR_BACKEND=herdr FM_SUPERVISOR_TARGET="default:w1:p2" inject_msg "hello" "$state"; then
       fail "inject_msg should defer (never inject) when the composer reads unknown (dead shell / unreadable)"
     fi
   ) || fail "dead-shell inject_msg subshell failed"
+  assert_absent "$dir/wrote" 'the unreadable composer received a literal write'
   pass "inject_msg: defers on a dead-shell/unreadable composer (unknown), never typing the escalation into a shell"
 }
 
@@ -3361,16 +3880,712 @@ test_inject_msg_defers_on_unrecognized_composer_state() {
   state="$dir/state"
   afk_enter "$state"
   (
-    fm_backend_target_exists() { return 0; }
+    fm_backend_source herdr
+    FM_SUPERVISOR_BINDING=term-fixture
     pane_is_busy() { return 1; }
-    fm_backend_composer_state() { printf 'future-state'; }
-    fm_backend_send_text_submit() { fail "send_text_submit must not run for an unrecognized composer state"; }
+    fm_backend_guarded_composer_state() { printf 'future-state'; }
+    fm_backend_herdr_send_literal() { : > "$dir/wrote"; return 1; }
     if FM_SUPERVISOR_BACKEND=herdr FM_SUPERVISOR_TARGET="default:w1:p2" inject_msg "hello" "$state"; then
       fail "inject_msg should defer on an unrecognized composer state"
     fi
   ) || fail "unrecognized composer-state inject_msg subshell failed"
+  assert_absent "$dir/wrote" 'the unrecognized composer received a literal write'
   pass "inject_msg: unrecognized composer states defer by default"
 }
+
+wait_for_claude_fixture_idle() {
+  local fakebin=$1 screen i
+  for ((i=0; i<30; i++)); do
+    screen=$(PATH="$fakebin:$PATH" tmux capture-pane -p -t "$FM_SUPERVISOR_TARGET") || return 1
+    [[ $screen = *'esc to interrupt'* ]] || return 0
+    sleep 0.1
+  done
+  fail 'the Claude stand-in stayed busy'
+}
+
+# A Claude primary gets the guarded Claude proofs on a real tmux server: an
+# empty composer frame takes the digest after one Enter, while Claude's
+# background-tasks exit confirmation or an unsent draft defers with the digest
+# still buffered and no key sent. The capture omits the invisible wire marker,
+# as Claude does, but a visible edit or a new confirmation must withhold Enter.
+# An unconfirmed submit never retires the batch. When the composer is empty
+# again, the next flush re-delivers it once under the may-repeat header.
+check_unconfirmed_digest() {
+  local fakebin=$1 state=$2 keys=$3 first_event=$4 rendered
+  assert_contains "$(cat "$state/.subsuper-escalations")" "$first_event" 'the unconfirmed batch was retired'
+  [ -s "$state/.subsuper-escalations.unconfirmed" ] || fail 'the unconfirmed digest was not recorded'
+  [ "$FM_SUPERVISOR_BACKEND" != tmux ] || wait_for_claude_fixture_idle "$fakebin"
+  PATH="$fakebin:$PATH" escalate_flush "$state" || fail 'the re-delivery digest did not submit'
+  [ ! -s "$state/.subsuper-escalations" ] || fail 'the confirmed re-delivery stayed buffered'
+  assert_absent "$state/.subsuper-escalations.unconfirmed" 'the confirmed re-delivery kept its uncertainty record'
+  escalate_add "$state" "done: third event"
+  [ "$FM_SUPERVISOR_BACKEND" != tmux ] || wait_for_claude_fixture_idle "$fakebin"
+  PATH="$fakebin:$PATH" escalate_flush "$state" || fail 'the third digest did not submit'
+  rendered=$(tr '\r' '\n' < "$keys")
+  [ "$(printf '%s\n' "$rendered" | grep -Fc "$first_event")" -eq 2 ] \
+    || fail 'the unconfirmed event was not re-delivered exactly once'
+  assert_contains "$(printf '%s\n' "$rendered" | sed -n '2p')" \
+    'Previous digest delivery unconfirmed, may repeat: Supervisor escalate' 'the re-delivery did not begin with the may-repeat header'
+  [ "$(printf '%s\n' "$rendered" | grep -Fc 'may repeat')" -eq 1 ] \
+    || fail 'the may-repeat header appeared in more than the re-delivery'
+  [ "$(tr -cd '\r' < "$keys" | wc -c | tr -d ' ')" -eq 3 ] || fail 'expected one Enter for each digest'
+}
+
+# The first Enter was swallowed and its outcome unreadable, so the digest is
+# still in the composer. The next flush proves exactly that text and submits
+# it with Enter only, never retyping it, then retires only the items it carried.
+check_held_digest() {
+  local fakebin=$1 state=$2 keys=$3 first_event=$4
+  assert_contains "$(cat "$state/.subsuper-escalations")" "$first_event" 'the unconfirmed batch was retired'
+  escalate_add "$state" "done: arrived after the held digest"
+  cp "$keys" "$keys.before-recovery" || fail 'could not save the key trace'
+  PATH="$fakebin:$PATH" escalate_flush "$state" || fail 'the held digest was not submitted'
+  cmp -s "$keys" <(cat "$keys.before-recovery"; printf '\r') || fail 'held-digest recovery sent bytes other than one Enter'
+  [ "$(tr -cd '\r' < "$keys" | wc -c | tr -d ' ')" -eq 2 ] || fail 'the held digest did not get exactly one more Enter'
+  assert_absent "$state/.subsuper-escalations.unconfirmed" 'the confirmed held digest kept its uncertainty record'
+  assert_not_contains "$(cat "$state/.subsuper-escalations")" "$first_event" 'the submitted held item stayed buffered'
+  assert_contains "$(cat "$state/.subsuper-escalations")" 'arrived after the held digest' 'a newer item was retired with the held digest'
+  wait_for_claude_fixture_idle "$fakebin"
+  PATH="$fakebin:$PATH" escalate_flush "$state" || fail 'the newer item did not submit'
+  assert_not_contains "$(cat "$keys")" 'may repeat' 'a proven Enter-only submit still marked the next digest as a repeat'
+}
+
+test_inject_msg_claude_primary_requires_composer_proof() (
+  # shellcheck source=bin/fm-supervise-daemon.sh
+  . "$DAEMON"
+  local dir state socket tmux_bin pane target keys out kind event LOG daemon_pid='' other_pane i
+  if ! command -v cc >/dev/null || ! command -v tmux >/dev/null; then echo 'skip: cc or tmux not found'; return 0; fi
+  dir="$TMP_ROOT/inject-claude"
+  state="$dir/state"
+  LOG="$dir/daemon.log"
+  mkdir -p "$state" "$dir/bin"
+  tmux_bin=$(command -v tmux)
+  socket="fm-daemon-claude-$$"
+  cat > "$dir/stub.c" <<'C'
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <poll.h>
+#include <termios.h>
+#include <unistd.h>
+static void out(const char *s) { for (; *s; s++) { if (*s == '\n') fputs("\r\n", stdout); else putchar(*s); } }
+static void composer(const char *t, int busy) {
+  printf("\033[2J\033[H");
+  out(getenv("FM_TEST_CLAUDE_START_BUSY") ? "Replacement Claude stand-in\n" : "Claude stand-in\n");
+  out("\n────────────────────────\n\xe2\x9d\xaf ");
+  if (strncmp(t, "\xe2\x81\xa3", 3) == 0) {
+    t += 3;
+    if (*t && getenv("FM_TEST_CLAUDE_EDITED")) { putchar('X'); ++t; }
+  }
+  if (getenv("FM_TEST_CLAUDE_DROP_JOINER")) {
+    const char *emoji = strstr(t, "?" "?" "?");
+    if (emoji) { fwrite(t, 1, emoji - t, stdout); out("👩💻"); t = emoji + 3; }
+  }
+  out(t);
+  out("\0337\n────────────────────────");
+  if (busy) out("\n  esc to interrupt");
+  out("\0338");
+  fflush(stdout);
+}
+static void dialog(const char *path) {
+  FILE *f = fopen(path, "r"); char line[4096];
+  if (!f) return;
+  printf("\033[2J\033[H");
+  while (fgets(line, sizeof(line), f)) out(line);
+  fclose(f);
+  fflush(stdout);
+}
+int main(int argc, char **argv) {
+  struct termios t; FILE *f; char b[4096] = ""; size_t n = 0; char c; int swallowed = 0;
+  if (argc < 2 || argc > 4) return 2;
+  if (tcgetattr(0, &t) == 0) { t.c_lflag &= ~(ICANON | ECHO); t.c_iflag &= ~ICRNL; tcsetattr(0, TCSANOW, &t); }
+  if (argc == 4) dialog(argv[2]); else composer(b, getenv("FM_TEST_CLAUDE_START_BUSY") != NULL);
+  if (getenv("FM_TEST_CLAUDE_READY")) {
+    f = fopen(getenv("FM_TEST_CLAUDE_READY"), "w");
+    if (!f) return 2;
+    fprintf(f, "%ld\n", (long)getpid());
+    fclose(f);
+  }
+  while (read(0, &c, 1) == 1) {
+    f = fopen(argv[1], "a"); if (!f) return 2; fputc(c, f); fclose(f);
+    if (argc == 3) { dialog(argv[2]); continue; }
+    if (c == '\r' && getenv("FM_TEST_CLAUDE_EXIT_ON_ENTER")) return 0;
+    if (c == '\r' && getenv("FM_TEST_CLAUDE_SWALLOW_ENTER") && !swallowed++) continue;
+    if (c == '\r') {
+      struct pollfd input = { .fd = 0, .events = POLLIN };
+      n = 0;
+      b[0] = 0;
+      composer(b, 1);
+      poll(&input, 1, 1250);
+      out("\0337\n\n\033[2K\0338");
+      fflush(stdout);
+      continue;
+    }
+    if (n + 1 < sizeof(b)) { b[n++] = c; b[n] = 0; }
+    composer(b, 0);
+  }
+  return 0;
+}
+C
+  cc -o "$dir/claude" "$dir/stub.c" || fail 'could not compile the Claude stand-in'
+  cp "$dir/claude" "$dir/unidentified"
+  {
+    printf '#!/usr/bin/env bash\n'
+    cat <<'SH'
+if [ "${1:-}" = capture-pane ] && [ -n "${FM_TEST_BLIND_KEYS:-}" ] \
+  && [ "$(tr -cd '\r' < "$FM_TEST_BLIND_KEYS" | wc -c | tr -d ' ')" = "${FM_TEST_BLIND_ENTER_COUNT:-1}" ]; then
+  exit 1
+fi
+if [ "${1:-}:${*: -1}" = 'display-message:#{pane_id}:#{pid}:#{start_time}' ] \
+  && [ -n "${FM_TEST_STALL_IDENTITY_KEYS:-}" ] && grep -q $'\r' "$FM_TEST_STALL_IDENTITY_KEYS"; then
+  : > "$FM_TEST_STALL_IDENTITY_KEYS.stalled"
+  sleep 20
+fi
+SH
+    # A replacement process takes over the same pane ID right after Enter and
+    # shows its own empty composer.
+    # shellcheck disable=SC2016 # The generated tmux stub expands these variables.
+    {
+      printf 'if [ "${1:-} ${4:-}" = "send-keys Enter" ] && [ -n "${FM_TEST_WAIT_FOR_SUCCESSOR:-}" ]; then\n'
+      printf '  %q -f /dev/null -L %q "$@" || exit 1\n' "$tmux_bin" "$socket"
+      printf '  if [ -n "${FM_TEST_RESPAWN_AFTER_ENTER:-}" ]; then\n'
+      printf '    %q -f /dev/null -L %q respawn-pane -k -t "$3" "$FM_TEST_RESPAWN_AFTER_ENTER" || exit 1\n' "$tmux_bin" "$socket"
+      printf '  fi\n'
+      printf '  for ((i=0; i<80; i++)); do\n'
+      printf '    if [ -s "$FM_TEST_WAIT_FOR_SUCCESSOR" ]; then\n'
+      printf '      screen=$(%q -f /dev/null -L %q capture-pane -p -t "$3") || exit 1\n' "$tmux_bin" "$socket"
+      printf '      if [[ $screen = *"Replacement Claude stand-in"* ]] &&\n'
+      printf '        grep -qx "❯[[:space:]]*" <<< "$screen" && grep -qF "esc to interrupt" <<< "$screen"; then exit 0; fi\n'
+      printf '    fi\n    sleep 0.05\n  done\n  exit 1\nfi\n'
+    }
+    # shellcheck disable=SC2016 # The generated tmux stub expands these variables.
+    printf 'exec %q -f /dev/null -L "${FM_TEST_TMUX_SERVER:-%s}" "$@"\n' "$tmux_bin" "$socket"
+  } > "$dir/bin/tmux"
+  chmod +x "$dir/bin/tmux"
+  trap 'if [ -n "$daemon_pid" ]; then kill "$daemon_pid" 2>/dev/null || true; wait_for_exit "$daemon_pid" 100 || true; fi
+    "$tmux_bin" -L "$socket" kill-server 2>/dev/null || true
+    "$tmux_bin" -L "$socket-replacement" kill-server 2>/dev/null || true' EXIT
+  local original_binding live_binding rc original_process live_process
+  for kind in missing-pane empty edited joiner dialog draft dialog-after-typing unidentified unconfirmed held respawned same-shell stalled repeat-limit; do
+    keys="$dir/$kind.keys"
+    : > "$keys"
+    if [ "$kind" = dialog ]; then
+      PATH="$dir/bin:$PATH" tmux new-session -d -s "$kind" -x 100 -y 40 \
+        "'$dir/claude' '$keys' '$ROOT/tests/fixtures/claude-exit/background-tasks.screen' initial"
+    elif [ "$kind" = dialog-after-typing ]; then
+      PATH="$dir/bin:$PATH" tmux new-session -d -s "$kind" -x 100 -y 40 \
+        "'$dir/claude' '$keys' '$ROOT/tests/fixtures/claude-exit/background-tasks.screen'"
+    elif [ "$kind" = unidentified ]; then
+      PATH="$dir/bin:$PATH" tmux new-session -d -s "$kind" -x 180 -y 40 "'$dir/unidentified' '$keys'"
+    elif [ "$kind" = edited ]; then
+      PATH="$dir/bin:$PATH" tmux new-session -d -s "$kind" -x 260 -y 40 "FM_TEST_CLAUDE_EDITED=1 '$dir/claude' '$keys'"
+    elif [ "$kind" = joiner ]; then
+      PATH="$dir/bin:$PATH" tmux new-session -d -s "$kind" -x 260 -y 40 "FM_TEST_CLAUDE_DROP_JOINER=1 '$dir/claude' '$keys'"
+    elif [ "$kind" = same-shell ]; then
+      # shellcheck disable=SC2016 # The pane's Bash expands its own positional arguments.
+      PATH="$dir/bin:$PATH" tmux new-session -d -s "$kind" -x 260 -y 40 bash -c '
+        set -m
+        FM_TEST_CLAUDE_READY="$2.original" FM_TEST_CLAUDE_EXIT_ON_ENTER=1 "$1" "$2"
+        FM_TEST_CLAUDE_START_BUSY=1 FM_TEST_CLAUDE_READY="$2.successor" "$1" "$2.new"
+        :
+      ' _ "$dir/claude" "$keys"
+    elif [ "$kind" = held ]; then
+      PATH="$dir/bin:$PATH" tmux new-session -d -s "$kind" -x 260 -y 40 "FM_TEST_CLAUDE_SWALLOW_ENTER=1 '$dir/claude' '$keys'"
+    else
+      PATH="$dir/bin:$PATH" tmux new-session -d -s "$kind" -n supervisor -x 260 -y 40 "'$dir/claude' '$keys'"
+    fi
+    sleep 0.5
+    pane=$(PATH="$dir/bin:$PATH" tmux display-message -p -t "$kind:" '#{pane_id}')
+    FM_SUPERVISOR_BINDING=$(PATH="$dir/bin:$PATH" tmux display-message -p -t "$pane" '#{pane_id}:#{pid}:#{start_time}')
+    if [ "$kind" = missing-pane ]; then original_binding=$FM_SUPERVISOR_BINDING; fi
+    if [ "$kind" = draft ]; then
+      PATH="$dir/bin:$PATH" tmux send-keys -t "$pane" -l 'half-typed captain note'
+      sleep 0.3
+      : > "$keys"
+    fi
+    rm -f "$state/.subsuper-escalations"
+    event="event $kind: done: PR 1"
+    target=$pane
+    if [ "$kind" = empty ]; then
+      event=$'done: PR 1\tmerged'
+    elif [ "$kind" = joiner ]; then
+      event='done: 👩‍💻'
+    elif [ "$kind" = missing-pane ]; then
+      target=%99999
+    fi
+    escalate_add "$state" "$event"
+    afk_enter "$state"
+    if [ "$kind" = unconfirmed ]; then
+      # shellcheck disable=SC2030,SC2031 # This subshell sets its own endpoint.
+      export FM_TEST_BLIND_KEYS="$keys" FM_SUPERVISOR_BACKEND=tmux FM_SUPERVISOR_TARGET="$target"
+      printf '%s\n' "$(( $(_now) - 60 ))" > "$state/.subsuper-escalations.since"
+      PATH="$dir/bin:$PATH" FM_INJECT_CONFIRM_RETRIES=1 FM_ESCALATE_BATCH_SECS=99999 \
+        FM_MAX_DEFER_SECS=1 housekeeping "$state"
+      unset FM_TEST_BLIND_KEYS
+      assert_contains "$(cat "$LOG")" 'inject delivery unconfirmed after Enter' 'max-defer did not report uncertainty'
+      assert_not_contains "$(cat "$LOG")" 'max-defer flush succeeded' 'max-defer reported unconfirmed delivery as confirmed'
+      assert_present "$state/.subsuper-inject-wedged" 'max-defer did not alarm for the original age of the retained batch'
+      check_unconfirmed_digest "$dir/bin" "$state" "$keys" "$event"
+      continue
+    fi
+    if [ "$kind" = held ] || [ "$kind" = respawned ]; then
+      rm -f "$state/.subsuper-escalations.unconfirmed"
+      : > "$LOG"
+      # shellcheck disable=SC2030,SC2031 # This subshell sets its own endpoint.
+      export FM_SUPERVISOR_BACKEND=tmux FM_SUPERVISOR_TARGET="$target"
+      if [ "$kind" = held ]; then
+        PATH="$dir/bin:$PATH" FM_TEST_BLIND_KEYS="$keys" FM_INJECT_CONFIRM_RETRIES=1 \
+          FM_ESCALATE_BATCH_SECS=0 escalate_flush "$state" && fail 'a swallowed, unreadable Enter was confirmed'
+        check_held_digest "$dir/bin" "$state" "$keys" "$event"
+      else
+        original_process=$(PATH="$dir/bin:$PATH" tmux display-message -p -t "$pane" '#{pane_id}:#{pane_pid}')
+        PATH="$dir/bin:$PATH" FM_TEST_WAIT_FOR_SUCCESSOR="$keys.successor" \
+          FM_TEST_RESPAWN_AFTER_ENTER="env FM_TEST_CLAUDE_START_BUSY=1 FM_TEST_CLAUDE_READY='$keys.successor' '$dir/claude' '$dir/respawned-new.keys'" \
+          FM_INJECT_CONFIRM_RETRIES=1 FM_ESCALATE_BATCH_SECS=0 escalate_flush "$state" \
+          && fail 'an empty composer in a replacement process confirmed the digest'
+        live_process=$(PATH="$dir/bin:$PATH" tmux display-message -p -t "$pane" '#{pane_id}:#{pane_pid}')
+        [ "${live_process%%:*}" = "${original_process%%:*}" ] && [ "$live_process" != "$original_process" ] \
+          || fail 'precondition: the pane was not replaced under the same pane ID'
+        assert_contains "$(cat "$LOG")" 'inject delivery unconfirmed after Enter' 'the reused pane ID was not reported as unconfirmed'
+        assert_contains "$(cat "$state/.subsuper-escalations")" "$event" 'the digest was retired on a reused pane ID'
+        [ -s "$state/.subsuper-escalations.unconfirmed" ] || fail 'the reused pane ID did not record the unconfirmed digest'
+      fi
+      unset FM_SUPERVISOR_BACKEND FM_SUPERVISOR_TARGET
+      continue
+    fi
+    if [ "$kind" = same-shell ] || [ "$kind" = stalled ] || [ "$kind" = repeat-limit ]; then
+      rm -f "$state/.subsuper-escalations.unconfirmed"
+      export FM_SUPERVISOR_BACKEND=tmux FM_SUPERVISOR_TARGET="$target"
+      rc=0
+      case "$kind" in
+        same-shell)
+          original_process=$(PATH="$dir/bin:$PATH" tmux display-message -p -t "$pane" '#{pane_id}:#{pane_pid}')
+          PATH="$dir/bin:$PATH" FM_TEST_WAIT_FOR_SUCCESSOR="$keys.successor" FM_INJECT_CONFIRM_RETRIES=1 \
+            escalate_flush "$state" || rc=$?
+          live_process=$(PATH="$dir/bin:$PATH" tmux display-message -p -t "$pane" '#{pane_id}:#{pane_pid}')
+          [ "$live_process" = "$original_process" ] && [ -s "$keys.original" ] && [ -s "$keys.successor" ] \
+            && [ "$(cat "$keys.original")" != "$(cat "$keys.successor")" ] \
+            || fail 'the foreground process never changed under the original pane shell'
+          ;;
+        stalled)
+          PATH="$dir/bin:$PATH" FM_TEST_STALL_IDENTITY_KEYS="$keys" FM_INJECT_CONFIRM_RETRIES=1 \
+            escalate_flush "$state" || rc=$?
+          assert_present "$keys.stalled" 'the post-Enter tmux identity read did not stall'
+          ;;
+        repeat-limit)
+          PATH="$dir/bin:$PATH" FM_TEST_BLIND_KEYS="$keys" FM_INJECT_CONFIRM_RETRIES=1 \
+            escalate_flush "$state" || rc=$?
+          expect_code 2 "$rc" 'first blind submit should remain unconfirmed'
+          wait_for_claude_fixture_idle "$dir/bin"
+          rc=0
+          PATH="$dir/bin:$PATH" FM_TEST_BLIND_KEYS="$keys" FM_TEST_BLIND_ENTER_COUNT=2 FM_INJECT_CONFIRM_RETRIES=1 \
+            escalate_flush "$state" || rc=$?
+          if (PATH="$dir/bin:$PATH" escalate_flush "$state"); then fail 'the retry limit allowed a third submit'; fi
+          [ "$(tr -cd '\r' < "$keys" | wc -c | tr -d ' ')" = 2 ] || fail 'expected only the original Enter and one re-delivery'
+          ;;
+      esac
+      expect_code 2 "$rc" "$kind must leave delivery unconfirmed"
+      assert_contains "$(cat "$state/.subsuper-escalations")" "$event" "$kind lost the buffered event"
+      if [ "$kind" = repeat-limit ]; then
+        local next_event='done: new wake after an exhausted batch' first_append
+        wait_for_claude_fixture_idle "$dir/bin"
+        first_append=$(( $(_now) - 60 ))
+        printf '%s\n' "$first_append" > "$state/.subsuper-escalations.since"
+        escalate_add "$state" "$next_event" 57
+        rc=0
+        PATH="$dir/bin:$PATH" FM_TEST_BLIND_KEYS="$keys" FM_TEST_BLIND_ENTER_COUNT=3 FM_INJECT_CONFIRM_RETRIES=1 \
+          escalate_flush "$state" || rc=$?
+        expect_code 2 "$rc" 'the new wake must make its own initial submission'
+        wait_for_claude_fixture_idle "$dir/bin"
+        PATH="$dir/bin:$PATH" FM_ESCALATE_BATCH_SECS=999 FM_MAX_DEFER_SECS=1 housekeeping "$state"
+        assert_present "$state/.subsuper-inject-wedged" 'the exhausted batch lost its max-defer alarm'
+        assert_contains "$(fm_afk_escalation_text < "$state/.subsuper-escalations")" "$event" 'the newer delivery dropped the exhausted batch'
+        assert_not_contains "$(cat "$state/.subsuper-escalations")" "$next_event" 'the new wake did not complete its own re-delivery'
+        [ "$(cat "$state/.subsuper-escalations.since")" = "$first_append" ] || fail 'newer delivery reset the age of the exhausted batch'
+        [ "$(tr '\r' '\n' < "$keys" | grep -Fc "$event")" = 2 ] || fail 'a later digest retyped the exhausted batch'
+        [ "$(tr '\r' '\n' < "$keys" | grep -Fc "$next_event")" = 2 ] || fail 'the new wake did not get its own retry allowance'
+      fi
+      unset FM_SUPERVISOR_BACKEND FM_SUPERVISOR_TARGET
+      continue
+    fi
+    out=$(PATH="$dir/bin:$PATH" FM_DAEMON_PRIMARY_HARNESS=opencode CLAUDECODE=1 FM_SUPERVISOR_BACKEND=tmux \
+      FM_SUPERVISOR_TARGET="$target" FM_ESCALATE_BATCH_SECS=0 escalate_flush "$state" 2>&1) || true
+    case "$kind" in
+      empty)
+        grep -F $'\xe2\x81\xa3FIRSTMATE_OP: v1 away-supervisor:' "$keys" >/dev/null \
+          || fail "Claude primary did not receive the marker-prefixed digest: $out"
+        assert_contains "$(cat "$keys")" 'done: PR 1 merged' 'the delivered digest did not render the tab as a space'
+        [ "$(tr -cd '\r' < "$keys" | wc -c | tr -d ' ')" = 1 ] || fail 'Claude primary digest should submit with exactly one Enter'
+        [ ! -s "$state/.subsuper-escalations" ] || fail 'a delivered Claude digest stayed buffered'
+        ;;
+      edited)
+        assert_contains "$(PATH="$dir/bin:$PATH" tmux capture-pane -pt "$pane")" 'XIRSTMATE_OP:' 'the visible edit was not rendered'
+        [ "$(tr -cd '\r' < "$keys" | wc -c | tr -d ' ')" = 0 ] || fail 'Enter submitted a visibly edited digest'
+        [ -s "$state/.subsuper-escalations" ] || fail 'the visibly edited digest was not kept buffered'
+        ;;
+      joiner)
+        assert_contains "$(PATH="$dir/bin:$PATH" tmux capture-pane -pt "$pane")" '👩💻' 'the joiner change was not rendered'
+        [ "$(tr -cd '\r' < "$keys" | wc -c | tr -d ' ')" = 0 ] || fail 'Enter submitted a digest whose emoji joiner was changed'
+        ;;
+      dialog-after-typing)
+        grep -F 'away-supervisor' "$keys" >/dev/null || fail "the digest was never typed: $out"
+        [ "$(tr -cd '\r' < "$keys" | wc -c | tr -d ' ')" = 0 ] || fail 'an Enter reached the exit confirmation opened after typing'
+        [ -s "$state/.subsuper-escalations" ] || fail 'the withheld digest was not kept buffered'
+        ;;
+      unidentified)
+        [ ! -s "$keys" ] || fail 'an unidentified supervisor received input'
+        [ -s "$state/.subsuper-escalations" ] || fail 'the unidentified supervisor lost the digest'
+        assert_contains "$(cat "$LOG")" 'verify FM_SUPERVISOR_TARGET' 'the harness refusal had no actionable log'
+        ;;
+      *)
+        [ ! -s "$keys" ] || fail "Claude primary $kind received input: $(cat "$keys")"
+        [ -s "$state/.subsuper-escalations" ] || fail "Claude primary $kind lost the buffered digest"
+        ;;
+    esac
+  done
+  pass 'inject_msg: Claude submits when the marker is invisible and withholds Enter on visible changes'
+
+  keys="$dir/pinned.keys"
+  : > "$keys"
+  : > "$dir/other.keys"
+  export FM_TEST_TMUX_SERVER="$socket-replacement"
+  PATH="$dir/bin:$PATH" tmux new-session -d -s pinned -n supervisor -x 260 -y 40 \
+    "'$dir/claude' '$keys'" || fail 'could not create the supervisor fixture'
+  live_binding=$(PATH="$dir/bin:$PATH" tmux display-message -p -t pinned:supervisor '#{pane_id}:#{pid}:#{start_time}')
+  [ "${original_binding%%:*}" = "${live_binding%%:*}" ] && [ "$original_binding" != "$live_binding" ] \
+    || fail 'replacement tmux server did not reuse the old pane ID'
+  rm -f "$state/.subsuper-escalations"
+  escalate_add "$state" 'digest for the original server'
+  if PATH="$dir/bin:$PATH" FM_SUPERVISOR_TARGET="${live_binding%%:*}" FM_SUPERVISOR_BINDING="$original_binding" \
+    FM_SUPERVISOR_BACKEND=tmux escalate_flush "$state"; then
+    fail 'the replacement server accepted a digest bound to the original server'
+  fi
+  PATH="$dir/bin:$PATH" FM_HOME="$dir" FM_STATE_OVERRIDE="$state" FM_SUPERVISOR_BACKEND=tmux \
+    FM_SUPERVISOR_TARGET="${live_binding%%:*}" FM_SUPERVISOR_BINDING="$original_binding" \
+    FM_ESCALATE_BATCH_SECS=0 "$DAEMON" > "$dir/replacement.out" 2>&1 &
+  daemon_pid=$!
+  rc=0
+  wait_for_exit "$daemon_pid" || rc=$?
+  daemon_pid=''
+  expect_code 1 "$rc" 'detached tmux startup with a reused pane ID'
+  [ ! -s "$keys" ] && [ ! -e "$state/.supervise-daemon.pid" ] \
+    || fail 'replacement tmux server received input or published readiness'
+  assert_contains "$(cat "$state/.subsuper-escalations")" 'digest for the original server' 'the refused digest was lost'
+  pass 'tmux refuses a reused pane ID from a replacement server'
+  target=$(PATH="$dir/bin:$PATH" tmux display-message -p -t pinned:supervisor '#{window_id}')
+  rm -f "$state/.subsuper-escalations" "$state/.subsuper-escalations.unconfirmed"
+  escalate_add "$state" 'first digest for the supervisor'
+  PATH="$dir/bin:$PATH" FM_HOME="$dir" FM_STATE_OVERRIDE="$state" FM_SUPERVISOR_BACKEND=tmux \
+    FM_SUPERVISOR_TARGET="$target" FM_ESCALATE_BATCH_SECS=0 FM_HOUSEKEEPING_TICK=0 \
+    FM_POLL=1 FM_HEARTBEAT=999999 FM_CHECK_INTERVAL=999999 "$DAEMON" > "$dir/pinned.out" 2>&1 &
+  daemon_pid=$!
+  for ((i=0; i<120; i++)); do
+    [ -s "$keys" ] && [ ! -s "$state/.subsuper-escalations" ] && break
+    sleep 0.1
+  done
+  [ "$i" -lt 120 ] || fail "the daemon did not deliver the first digest: $(cat "$dir/pinned.out")"
+  other_pane=$(PATH="$dir/bin:$PATH" tmux split-window -dP -F '#{pane_id}' -t pinned:supervisor \
+    "'$dir/claude' '$dir/other.keys'") || fail 'could not create a second supervisor-window pane'
+  PATH="$dir/bin:$PATH" tmux select-pane -t "$other_pane" || fail 'could not move focus to the second pane'
+  escalate_add "$state" 'second digest after switching focus'
+  for ((i=0; i<120; i++)); do
+    [ ! -s "$state/.subsuper-escalations" ] && break
+    sleep 0.1
+  done
+  [ "$i" -lt 120 ] || fail "the daemon did not deliver the second digest: $(cat "$dir/pinned.out")"
+  assert_contains "$(cat "$keys")" 'second digest after switching focus' 'the digest left the startup pane'
+  [ ! -s "$dir/other.keys" ] || fail 'the newly focused pane received a supervisor digest'
+  pass 'tmux supervisor digests stay on the startup pane across focus changes'
+)
+
+test_herdr_claude_flush_retains_only_pre_enter_deferrals() (
+  # shellcheck source=bin/fm-supervise-daemon.sh
+  . "$DAEMON"
+  fm_backend_source herdr || fail 'could not load the Herdr fixture adapter'
+  local dir state LOG rc=0 daemon_pid='' i attempt
+  dir=$(make_supercase herdr-claude-flush)
+  state="$dir/state"
+  LOG="$dir/daemon.log"
+  ln -s "$(command -v sleep)" "$dir/claude"
+  "$dir/claude" 120 &
+  export FM_TEST_HERDR_AGENT_PID=$!
+  trap 'if [ -n "$daemon_pid" ]; then kill "$daemon_pid" 2>/dev/null || true; wait_for_exit "$daemon_pid" 100 || true; fi
+    kill "$FM_TEST_HERDR_AGENT_PID" 2>/dev/null || true' EXIT
+  # shellcheck disable=SC2031 # This subshell sets its own endpoint.
+  export FM_TEST_HERDR_FIXTURE="$dir" FM_SUPERVISOR_BACKEND=herdr FM_SUPERVISOR_TARGET=away-fixture:p1
+  local FM_SUPERVISOR_BINDING=term-p1
+  export FM_INJECT_CONFIRM_RETRIES=1 FM_INJECT_CONFIRM_SLEEP=0 FM_BACKEND_HERDR_SUBMIT_MIN_SLEEP=0
+  cat > "$dir/fakebin/herdr" <<'SH'
+#!/usr/bin/env bash
+set -eu
+fixture=$FM_TEST_HERDR_FIXTURE
+case "$1 $2" in
+  'status --json') printf '%s\n' '{"server":{"running":true}}' ;;
+  'pane get')
+    terminal=term-p1
+    if [ "${FM_TEST_HERDR_STALL_WRITE_CHECK:-}" = 1 ] && [ -e "$fixture/guard-checked" ]; then
+      if [ -e "$fixture/guard-bound" ]; then
+        : > "$fixture/identity-stalled"
+        sleep 20
+      fi
+      : > "$fixture/guard-bound"
+    fi
+    if [ -e "$fixture/replacement" ]; then
+      terminal=term-replacement
+      if [ -e "$fixture/delay-verification" ]; then
+        : > "$fixture/verifying-target"
+        for ((poll=0; poll<100; poll++)); do
+          [ -e "$fixture/finish-verification" ] && break
+          sleep 0.05
+        done
+      fi
+    fi
+    printf '{"result":{"pane":{"pane_id":"p1","terminal_id":"%s"}}}\n' "$terminal" ;;
+  'pane process-info')
+    [ "$3:$4" = --pane:p1 ] || exit 1
+    if [ "${FM_TEST_HERDR_REPLACE:-}" = foreground ]; then : > "$fixture/replacement"; fi
+    printf '{"result":{"type":"pane_process_info","process_info":{"pane_id":"p1","foreground_processes":[{"pid":%s}]}}}\n' \
+      "$FM_TEST_HERDR_AGENT_PID" ;;
+  'pane read')
+    text=$(cat "$fixture/draft" 2>/dev/null || true)
+    if [ -n "$text" ] && [ "${FM_TEST_HERDR_STALL_WRITE_CHECK:-}" = 1 ]; then
+      : > "$fixture/guard-checked"
+    fi
+    printf '────────────────────────\n❯ %s\n────────────────────────\n' "$text" ;;
+  'pane send-text')
+    printf '%s' "$4" > "$fixture/draft"
+    printf '%s' "$4" >> "$fixture/keys" ;;
+  'pane send-keys')
+    [ "$4" = enter ] || exit 1
+    printf '\r' >> "$fixture/keys"
+    if [ "${FM_TEST_HERDR_BLOCK_AFTER_ENTER:-0}" = 1 ]; then
+      : > "$fixture/popup-blocked"
+      exit 0
+    fi
+    if [ "${FM_TEST_HERDR_SWALLOW:-0}" = 1 ]; then
+      [ "${FM_TEST_HERDR_CLEAR_DRAFT:-0}" != 1 ] || : > "$fixture/draft"
+      exit 0
+    fi
+    : > "$fixture/draft"
+    : > "$fixture/entered" ;;
+  'agent get')
+    status=idle
+    if [ "${FM_TEST_HERDR_READBACK:-}" = busy ] && [ ! -f "$fixture/busy-status-stalled" ]; then
+      : > "$fixture/busy-status-stalled"
+      sleep 3
+    fi
+    if [ -f "$fixture/popup-blocked" ]; then
+      status=blocked
+    elif [ -f "$fixture/entered" ]; then
+      rm -f "$fixture/entered"
+      if [ "${FM_TEST_HERDR_READBACK:-}" = after ]; then
+        : > "$fixture/readback-pending"
+        sleep 8
+      fi
+      status=working
+    elif [ -s "$fixture/draft" ] && [ "${FM_TEST_HERDR_READBACK:-}" = before ]; then
+      sleep 8
+    elif [ -s "$fixture/draft" ] && [ "${FM_TEST_HERDR_REPLACE:-}" = before-enter ]; then
+      : > "$fixture/replacement"
+    elif [ -s "$fixture/draft" ] && [ "${FM_TEST_HERDR_BLOCK_AFTER_TYPING:-}" = 1 ]; then
+      : > "$fixture/permission-prompt"
+      status=blocked
+    fi
+    printf '{"result":{"agent":{"agent":"claude","agent_status":"%s"}}}\n' "$status" ;;
+  *) exit 1 ;;
+esac
+SH
+  chmod +x "$dir/fakebin/herdr"
+  afk_enter "$state"
+  escalate_add "$state" 'done: private digest'
+  rc=0
+  PATH="$dir/fakebin:$PATH" FM_COMPOSER_CLAUDE_READ_MS=600 FM_TEST_HERDR_READBACK=busy escalate_flush "$state" || rc=$?
+  expect_code 1 "$rc" 'a stalled Herdr busy read must defer while the composer is empty'
+  assert_present "$dir/busy-status-stalled" 'the native busy read never stalled'
+  assert_absent "$dir/keys" 'the Herdr daemon wrote input after its busy check timed out'
+  cmp -s "$state/.subsuper-escalations" <(printf 'done: private digest\n') || fail 'the timed-out busy check lost the batch'
+  if PATH="$dir/fakebin:$PATH" FM_TEST_HERDR_REPLACE=foreground escalate_flush "$state"; then
+    fail 'foreground detection authorized writing to a replacement terminal'
+  fi
+  assert_absent "$dir/keys" 'digest was typed into a replacement terminal'
+  rm "$dir/replacement"
+  if PATH="$dir/fakebin:$PATH" FM_TEST_HERDR_REPLACE=before-enter escalate_flush "$state"; then
+    fail 'a replacement terminal confirmed delivery'
+  fi
+  assert_contains "$(cat "$dir/keys")" 'private digest' 'pane replacement did not occur after typing'
+  [ -z "$(tr -cd '\r' < "$dir/keys")" ] || fail 'replacement terminal received Enter'
+  assert_contains "$(cat "$LOG")" 'Enter was withheld' 'timed native read did not report the terminal change'
+  rm "$dir/replacement" "$dir/draft" "$dir/keys"
+  PATH="$dir/fakebin:$PATH" escalate_flush "$state" || fail 'the original terminal could not receive the buffered digest'
+  : > "$dir/keys"
+  pass 'Herdr guards foreground detection and pre-Enter readback against terminal replacement'
+
+  escalate_add "$state" "done: withheld event"
+  if PATH="$dir/fakebin:$PATH" FM_TEST_HERDR_READBACK=before escalate_flush "$state"; then
+    fail 'Herdr status failure before Enter should defer'
+  fi
+  assert_contains "$(cat "$dir/keys")" 'withheld event' 'the pre-Enter fixture never typed the digest'
+  [ -z "$(tr -cd '\r' < "$dir/keys")" ] || fail 'Herdr received Enter after the pre-Enter status failure'
+  assert_contains "$(cat "$state/.subsuper-escalations")" 'withheld event' 'the pre-Enter deferral lost the batch'
+  : > "$dir/draft"
+  : > "$dir/keys"
+  PATH="$dir/fakebin:$PATH" escalate_flush "$state" || fail 'the deferred Herdr digest did not retry'
+  : > "$dir/keys"
+  escalate_add "$state" "done: uncertain Herdr event"
+  PATH="$dir/fakebin:$PATH" FM_TEST_HERDR_READBACK=after escalate_flush "$state" || rc=$?
+  expect_code 2 "$rc" 'an unconfirmed Herdr Enter should report a distinct consumed outcome'
+  assert_contains "$(cat "$LOG")" 'inject delivery unconfirmed after Enter' 'uncertain delivery was not logged'
+  check_unconfirmed_digest "$dir/fakebin" "$state" "$dir/keys" 'uncertain Herdr event'
+  pass 'Herdr keeps a pre-Enter deferral and re-delivers an unconfirmed submission once under the may-repeat header'
+
+  : > "$dir/keys"
+  escalate_add "$state" 'done: ambiguous Herdr readback'
+  (
+    fm_backend_herdr_wait_for_working() { printf 'idle'; }
+    fm_composer_submit_state() { printf 'pending-unproven'; }
+    rc=0
+    PATH="$dir/fakebin:$PATH" escalate_flush "$state" || rc=$?
+    expect_code 2 "$rc" 'Herdr exhausted its retries after Enter without confirmation'
+  ) || exit 1
+  rm -f "$dir/entered"
+  check_unconfirmed_digest "$dir/fakebin" "$state" "$dir/keys" 'ambiguous Herdr readback'
+  pass 'Herdr retry exhaustion keeps an ambiguous post-Enter digest for marked re-delivery'
+
+  escalate_add "$state" 'done: identity read stalls before Enter'
+  : > "$dir/keys"
+  if PATH="$dir/fakebin:$PATH" FM_TEST_HERDR_STALL_WRITE_CHECK=1 escalate_flush "$state"; then
+    fail 'a stalled Herdr write-time identity read confirmed delivery'
+  fi
+  assert_present "$dir/identity-stalled" 'the Herdr key identity check never stalled'
+  assert_contains "$(cat "$dir/keys")" 'identity read stalls before Enter' 'the Herdr identity test never typed'
+  [ -z "$(tr -cd '\r' < "$dir/keys")" ] || fail 'Herdr received Enter after the write-time timeout'
+  assert_contains "$(cat "$state/.subsuper-escalations")" 'identity read stalls before Enter' 'the timeout lost the batch'
+  : > "$dir/draft"
+
+  : > "$dir/keys"
+  (
+    fm_daemon_target_harness() { printf 'cursor'; }
+    if PATH="$dir/fakebin:$PATH" FM_TEST_HERDR_BLOCK_AFTER_TYPING=1 escalate_flush "$state"; then
+      fail 'away delivery accepted Cursor on Herdr'
+    fi
+  ) || exit 1
+  [ ! -s "$dir/keys" ] || fail 'the unsupported Cursor supervisor received terminal input'
+
+  (
+    fm_daemon_target_harness() { printf 'opencode'; }
+    if PATH="$dir/fakebin:$PATH" FM_TEST_HERDR_BLOCK_AFTER_TYPING=1 escalate_flush "$state"; then
+      fail 'a non-Claude away submit answered a permission prompt'
+    fi
+  ) || exit 1
+  assert_present "$dir/permission-prompt" 'the permission status was never presented after typing'
+  [ -z "$(tr -cd '\r' < "$dir/keys")" ] || fail 'an away Enter reached Herdr after it reported blocked'
+  : > "$dir/draft"
+  PATH="$dir/fakebin:$PATH" escalate_flush "$state" || fail 'the buffered digest did not submit after the operator cleared the prompt'
+  : > "$dir/keys"
+
+  escalate_add "$state" 'done: waiting for esc interrupt'
+  rc=0
+  PATH="$dir/fakebin:$PATH" FM_TEST_HERDR_SWALLOW=1 FM_BUSY_REGEX='esc interrupt' escalate_flush "$state" || rc=$?
+  expect_code 2 "$rc" 'the swallowed Herdr draft cannot prove delivery with a busy hint'
+  [ "$(tr -cd '\r' < "$dir/keys" | wc -c | tr -d ' ')" = 1 ] || fail 'the Herdr fixture did not receive one Enter'
+  assert_contains "$(cat "$state/.subsuper-escalations")" 'waiting for esc interrupt' 'the swallowed Herdr digest was retired'
+  : > "$dir/draft"
+  PATH="$dir/fakebin:$PATH" escalate_flush "$state" || fail 'the buffered Herdr digest did not re-deliver'
+  pass 'a swallowed Herdr digest cannot acknowledge itself with a busy hint'
+
+  : > "$dir/keys"
+  escalate_add "$state" 'done: operator cleared the Herdr draft'
+  rc=0
+  PATH="$dir/fakebin:$PATH" FM_TEST_HERDR_SWALLOW=1 FM_TEST_HERDR_CLEAR_DRAFT=1 \
+    escalate_flush "$state" || rc=$?
+  expect_code 2 "$rc" 'a cleared Herdr composer without a native turn remains unconfirmed'
+  [ ! -s "$dir/draft" ] && [ ! -e "$dir/entered" ] || fail 'the fixture did not clear the unsubmitted draft'
+  cmp -s "$state/.subsuper-escalations" <(printf 'done: operator cleared the Herdr draft\n') \
+    || fail 'clearing the Herdr draft lost the buffered event'
+  check_unconfirmed_digest "$dir/fakebin" "$state" "$dir/keys" 'operator cleared the Herdr draft'
+  pass 'Herdr requires a native turn to confirm a cleared draft'
+
+  : > "$dir/keys"
+  escalate_add "$state" 'done: popup swallowed the away Enter'
+  for attempt in 1 2; do
+    rc=0
+    PATH="$dir/fakebin:$PATH" FM_TEST_HERDR_BLOCK_AFTER_ENTER=1 FM_INJECT_CONFIRM_RETRIES=3 \
+      escalate_flush "$state" || rc=$?
+    expect_code 2 "$rc" 'a Herdr permission prompt after a swallowed Enter is unconfirmed'
+    assert_present "$dir/popup-blocked" 'no permission prompt followed the swallowed Enter'
+    [ "$(tr -cd '\r' < "$dir/keys" | wc -c | tr -d ' ')" = "$attempt" ] || fail 'a retry reached a Herdr permission prompt'
+    assert_contains "$(cat "$state/.subsuper-escalations")" 'popup swallowed the away Enter' 'blocked status retired the unsent digest'
+    rm "$dir/popup-blocked"
+  done
+  PATH="$dir/fakebin:$PATH" escalate_flush "$state" || fail 'the recovered Herdr draft did not submit'
+  [ "$(tr '\r' '\n' < "$dir/keys" | grep -Fc 'popup swallowed the away Enter')" = 1 ] || fail 'recovery retyped the held Herdr draft'
+  pass 'Herdr requires more than blocked status to confirm a fresh or Enter-only submission'
+
+  queue_check() {
+    FM_HOME="$dir" FM_STATE_OVERRIDE="$state" bash -c '. "$1"; fm_wake_append check "$2" "check: $2"' \
+      _ "$ROOT/bin/fm-wake-lib.sh" "$1"
+  }
+  start_herdr_daemon() {
+    PATH="$dir/fakebin:$PATH" FM_HOME="$dir" FM_STATE_OVERRIDE="$state" FM_TEST_HERDR_READBACK="${1:-}" \
+      FM_ESCALATE_BATCH_SECS=0 FM_MAX_DEFER_SECS=0 FM_POLL=1 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
+      "$DAEMON" >> "$dir/daemon.out" 2>&1 &
+    daemon_pid=$!
+  }
+  : > "$dir/keys"
+  escalate_add "$state" 'digest bound before the detached child starts'
+  : > "$dir/replacement"
+  : > "$dir/delay-verification"
+  export FM_SUPERVISOR_BINDING
+  start_herdr_daemon
+  for ((i=0; i<50; i++)); do
+    [ ! -e "$dir/verifying-target" ] || break
+    sleep 0.1
+  done
+  [ "$i" -lt 50 ] || fail 'the detached child never checked its supervisor binding'
+  [ -s "$state/.supervise-daemon.lock/pid" ] && [ ! -e "$state/.supervise-daemon.pid" ] \
+    || fail 'the daemon published readiness during target verification'
+  : > "$dir/finish-verification"
+  rc=0
+  wait_for_exit "$daemon_pid" || rc=$?
+  daemon_pid=''
+  expect_code 1 "$rc" 'detached Herdr startup with a reused pane ID'
+  [ ! -s "$dir/keys" ] || fail 'a replacement Herdr terminal received the digest'
+  assert_contains "$(cat "$state/.subsuper-escalations")" 'digest bound before the detached child starts' 'failed startup lost the digest'
+  rm -f "$dir/replacement" "$state/.subsuper-escalations" "$state/.subsuper-escalations.since"
+  pass 'detached Herdr startup verifies its original terminal identity'
+
+  rm -f "$dir/readback-pending"
+  queue_check term-during-readback || fail 'could not queue the shutdown fixture wake'
+  start_herdr_daemon after
+  for ((i=0; i<150; i++)); do
+    [ ! -e "$dir/readback-pending" ] || break
+    sleep 0.1
+  done
+  [ "$i" -lt 150 ] || fail "the daemon did not reach the post-Enter readback: $(cat "$dir/daemon.out")"
+  kill -TERM "$daemon_pid" || fail 'could not stop the daemon during readback'
+  wait_for_exit "$daemon_pid" 140 || fail 'the daemon did not finish its shutdown'
+  daemon_pid=''
+  unset FM_SUPERVISOR_BINDING
+  [ ! -s "$state/.wake-queue" ] || fail 'the submitted check wake was left replayable at shutdown'
+  assert_contains "$(cat "$state/.subsuper-escalations")" 'check: term-during-readback' 'shutdown retired the unconfirmed batch'
+
+  queue_check following-restart || fail 'could not queue the post-restart wake'
+  FM_HOUSEKEEPING_TICK=1 start_herdr_daemon
+  for ((i=0; i<150; i++)); do
+    [ "$(tr -cd '\r' < "$dir/keys" | wc -c | tr -d ' ')" -ge 3 ] && break
+    sleep 0.1
+  done
+  [ "$i" -lt 150 ] || fail "the restarted daemon did not submit the next wake: $(cat "$dir/daemon.out")"
+  assert_contains "$(tr '\r' '\n' < "$dir/keys" | sed -n '3p')" 'check: following-restart' 'restart did not deliver the new wake'
+  [ "$(tr '\r' '\n' < "$dir/keys" | grep -Fc 'check: term-during-readback')" -eq 2 ] \
+    || fail 'the unconfirmed wake was not re-delivered exactly once after restart'
+  assert_contains "$(tr '\r' '\n' < "$dir/keys" | sed -n '2p')" 'Previous digest delivery unconfirmed, may repeat:' \
+    'the restart re-delivery did not carry the may-repeat header'
+  assert_contains "$(tr '\r' '\n' < "$dir/keys" | sed -n '2p')" 'check: term-during-readback' 'restart did not re-deliver the earlier batch'
+  assert_not_contains "$(tr '\r' '\n' < "$dir/keys" | sed -n '3p')" 'Previous digest delivery unconfirmed, may repeat:' \
+    'the post-restart wake inherited the retry warning'
+  pass 'shutdown during readback keeps the unconfirmed wake for one marked re-delivery after restart'
+)
 
 test_afk_start_refuses_when_flag_cannot_be_written
 test_afk_start_ignores_stale_pidfile_without_lock
@@ -3461,6 +4676,12 @@ test_catchall_advances_routine_then_surfaces_append
 test_escalation_buffer_failure_retains_wake_and_position
 test_catchall_buffer_failure_preserves_position
 test_durable_wake_failure_retains_entire_batch
+test_ack_failure_does_not_replay_or_block_escalations || exit 1
+test_interrupted_flush_preserves_the_original_digest || exit 1
+test_unconfirmed_retry_excludes_new_wake || exit 1
+test_wake_dedup_keeps_event_text_private || exit 1
+test_away_delivery_artifacts_are_private || exit 1
+test_failed_buffer_replace_cannot_replay_a_digest || exit 1
 test_missing_status_stale_is_acknowledged_without_diagnostic
 test_transient_unreadable_signal_recovers_without_advancing
 test_permission_recovery_reclassifies_catchall_status
@@ -3474,6 +4695,14 @@ test_pane_input_pending_bordered_with_text_is_pending
 test_submit_ack_confirms_on_bordered_empty_composer
 test_submit_ack_reports_pending_on_persistent_swallow
 test_max_defer_empty_swallow_types_once_and_alarms
+test_stalled_tmux_read_preserves_submit_outcome || exit 1
+test_stalled_tmux_submit_busy_read_ends_the_attempt || exit 1
+test_confirmed_retry_preserves_exact_overlapping_rows || exit 1
+test_away_tmux_draft_cannot_confirm_delivery || exit 1
+test_away_tmux_cleared_draft_stays_unconfirmed || exit 1
+test_away_tmux_submits_ascii_digest_to_boxed_composer || exit 1
+test_away_tmux_waits_for_busy_footer_after_enter || exit 1
+test_away_tmux_no_write_preserves_retry || exit 1
 test_max_defer_flushes_empty_idle_pane
 test_max_defer_pending_composer_alarms_without_typing
 test_normal_flush_clears_stale_wedge_marker
@@ -3498,16 +4727,18 @@ test_wedge_alarm_backgrounded_command_times_out_and_reaps_descendant
 test_wedge_alarm_hung_override_times_out_and_falls_through
 test_wedge_alarm_shutdown_stops_active_notifier_group
 test_inject_wedge_alarm_fires_active_alert_on_non_tmux_backend
+test_wedge_alarm_report_is_private || exit 1
 test_inject_wedge_alarm_throttles_when_marker_cannot_be_written
 test_fm_send_reports_delivered_unconfirmed_submit
 test_fm_send_exits_nonzero_on_initial_send_failure
 test_fm_send_exits_nonzero_on_unproven_submit
 test_discover_supervisor_backend_precedence
+test_supervisor_verification_has_one_deadline || exit 1
 test_discover_supervisor_target_herdr
 test_daemon_herdr_reused_supervisor_pane
 test_pane_is_busy_herdr_native_busy_state
 test_primary_busy_guard_is_harness_scoped
-test_pane_is_busy_defaults_to_tmux_when_backend_omitted
+test_pane_is_busy_uses_supplied_tmux_harness
 test_pane_input_pending_herdr_dispatch
 test_inject_msg_herdr_busy_guard_defers
 test_inject_msg_herdr_composer_guard_defers
@@ -3515,3 +4746,5 @@ test_inject_msg_herdr_pane_gone_defers
 test_inject_msg_herdr_submits_through_backend_dispatch
 test_inject_msg_defers_on_dead_shell_unknown
 test_inject_msg_defers_on_unrecognized_composer_state
+test_inject_msg_claude_primary_requires_composer_proof || exit 1
+test_herdr_claude_flush_retains_only_pre_enter_deferrals

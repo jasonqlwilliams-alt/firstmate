@@ -185,7 +185,11 @@ case "${1:-}" in
     _print=0
     # Return cursor_y when the format asks for it (pane_input_pending).
     for _a in "$@"; do
-      case "$_a" in *cursor_y*) printf '%s\n' "${FM_FAKE_TMUX_CURSOR_Y:-0}"; exit 0 ;; esac
+      case "$_a" in
+        *cursor_y*) printf '%s\n' "${FM_FAKE_TMUX_CURSOR_Y:-0}"; exit 0 ;;
+        '#{pane_id}') printf '%%1\n'; exit 0 ;;
+        *) if fm_fake_tmux_submit_format "$_a"; then exit 0; fi ;;
+      esac
       [ "$_a" = "-p" ] && _print=1
     done
     [ "$_print" = 1 ] && printf 'fakepane\n'
@@ -204,11 +208,12 @@ case "${1:-}" in
     # composer reader's non-bordered compatibility fallback; otherwise (e.g. its
     # structural full-pane scan or fm_pane_is_busy's "-S -40" tail) return the whole capture. -e is accepted and
     # ignored: this fake emits plain text, which the dim-stripper passes through.
-    _S=""; _E=""; shift
+    _S=""; _E=""; _styled=0; shift
     while [ "$#" -gt 0 ]; do
       case "$1" in
         -S) _S="${2:-}"; shift 2; continue ;;
         -E) _E="${2:-}"; shift 2; continue ;;
+        -e) _styled=1; shift ;;
         *) shift ;;
       esac
     done
@@ -221,6 +226,10 @@ case "${1:-}" in
     else
       cat "$FM_FAKE_TMUX_CAPTURE" 2>/dev/null
     fi
+    if [ "$_styled" = 1 ] && [ -f "$FM_FAKE_TMUX_CAPTURE.away-turn" ]; then
+      printf '\nesc interrupt\n'
+      rm -f "$FM_FAKE_TMUX_CAPTURE.away-turn"
+    fi
     exit 0 ;;
   send-keys)
     while [ "$#" -gt 0 ]; do
@@ -229,7 +238,13 @@ case "${1:-}" in
           printf '%s\n' "$1" >> "${FM_FAKE_TMUX_SENT:-/dev/null}"
           # Reflect sent text into capture so pane_input_pending sees it as
           # pending input (text in the composer).
-          [ -n "${FM_FAKE_TMUX_CAPTURE:-}" ] && printf '%s\n' "$1" >> "$FM_FAKE_TMUX_CAPTURE"
+          if [ -n "${FM_FAKE_TMUX_CAPTURE:-}" ]; then
+            _tmp="$FM_FAKE_TMUX_CAPTURE.tmp"
+            tail -n 1 "$FM_FAKE_TMUX_CAPTURE" > "$FM_FAKE_TMUX_CAPTURE.original-row"
+            sed '$d' "$FM_FAKE_TMUX_CAPTURE" > "$_tmp"
+            printf '%s%s\n' "$(cat "$FM_FAKE_TMUX_CAPTURE.original-row")" "$1" >> "$_tmp"
+            mv -f "$_tmp" "$FM_FAKE_TMUX_CAPTURE"
+          fi
         } ;;
         Enter)
           # Optionally swallow Enter (file-based flag) to test the retry path.
@@ -241,7 +256,15 @@ case "${1:-}" in
             # capture, simulating the composer being cleared on submit.
             if [ -n "${FM_FAKE_TMUX_CAPTURE:-}" ] && [ -s "$FM_FAKE_TMUX_CAPTURE" ]; then
               _tmp=$(mktemp 2>/dev/null) || _tmp="${FM_FAKE_TMUX_CAPTURE}.tmp"
-              sed '$d' "$FM_FAKE_TMUX_CAPTURE" > "$_tmp" 2>/dev/null && mv -f "$_tmp" "$FM_FAKE_TMUX_CAPTURE"
+              sed '$d' "$FM_FAKE_TMUX_CAPTURE" > "$_tmp" 2>/dev/null
+              if [ -f "$FM_FAKE_TMUX_CAPTURE.original-row" ]; then
+                if grep -qF 'FIRSTMATE_OP: v1 away-supervisor:' "$FM_FAKE_TMUX_CAPTURE"; then
+                  : > "$FM_FAKE_TMUX_CAPTURE.away-turn"
+                fi
+                cat "$FM_FAKE_TMUX_CAPTURE.original-row" >> "$_tmp"
+                rm -f "$FM_FAKE_TMUX_CAPTURE.original-row"
+              fi
+              mv -f "$_tmp" "$FM_FAKE_TMUX_CAPTURE"
               rm -f "$_tmp" 2>/dev/null
             fi
           fi
@@ -254,6 +277,7 @@ esac
 exit 1
 SH
   chmod +x "$fakebin/tmux"
+  fm_fake_tmux_submit_ps "$fakebin"
   printf '%s\n' "$dir"
 }
 
@@ -268,7 +292,8 @@ set -u
 COMPOSER="${FM_FAKE_COMPOSER:?FM_FAKE_COMPOSER unset}"
 write_composer() {
   text=$1
-  width=$((${#text} + 4))
+  visible=${text#$'\xe2\x81\xa3'}
+  width=$((${#visible} + 4))
   border=
   i=0
   while [ "$i" -lt "$width" ]; do
@@ -280,11 +305,64 @@ write_composer() {
 case "${1:-}" in
   display-message)
     print=0
-    for a in "$@"; do case "$a" in *cursor_y*) printf '1\n'; exit 0 ;; esac; done
+    for a in "$@"; do
+      case "$a" in
+        *cursor_y*) printf '1\n'; exit 0 ;;
+        '#{pane_id}') printf '%%1\n'; exit 0 ;;
+        '#{pane_pid}') [ "${FM_FAKE_SUBMIT_IDENTITY_FAIL:-0}" = 0 ] || exit 1
+          fm_fake_tmux_submit_format "$a"; exit $? ;;
+        *) if fm_fake_tmux_submit_format "$a"; then exit 0; fi ;;
+      esac
+    done
     for a in "$@"; do [ "$a" = "-p" ] && print=1; done
     [ "$print" = 1 ] && printf 'fakepane\n'
     exit 0 ;;
-  capture-pane) cat "$COMPOSER" 2>/dev/null; exit 0 ;;
+  capture-pane)
+    case " $* " in
+      *' -S -40 '*)
+        if { [ "${FM_FAKE_TMUX_READ:-}" = busy-timeout ] \
+            || [ "${FM_FAKE_TMUX_READ:-}" = submit-busy-baseline-timeout ] \
+            || { [[ ${FM_FAKE_TMUX_READ:-} = submit-busy-*-timeout ]] \
+                 && [ -s "${FM_FAKE_ENTER_TRACE:-}" ]; }; } \
+          && [ ! -f "$COMPOSER.stalled" ]; then
+          : > "$COMPOSER.stalled"
+          sleep 3
+        elif { [ "${FM_FAKE_TMUX_READ:-}" = composer-timeout ] && [ -s "${FM_FAKE_ENTER_TRACE:-}" ]; } \
+          || { [ "${FM_FAKE_TMUX_READ:-}" = submit-busy-poll-timeout ] && [ -f "$COMPOSER.stalled" ]; } \
+          || { [ "${FM_FAKE_TMUX_READ:-}" = composer-unknown ] && grep -qxF '[ENTER]' "${FM_FAKE_SENT:-/dev/null}"; }; then
+          printf 'esc interrupt\n'
+          exit 0
+        fi ;;
+      *' -e '*)
+        if [ -s "${FM_FAKE_ENTER_TRACE:-}" ]; then
+          case "${FM_FAKE_TMUX_READ:-}" in
+            composer-timeout) : > "$COMPOSER.stalled"; sleep 3 ;;
+            composer-unknown|submit-busy-poll-timeout) printf 'unrecognized screen\n'; exit 0 ;;
+          esac
+        fi ;;
+    esac
+    if [[ " $* " = *' -e '* ]] && [ -f "$COMPOSER.away-turn" ] &&
+      [ ! -f "$COMPOSER.first-away-frame" ] && [ -n "${FM_FAKE_AWAY_FIRST_FRAME:-}" ]; then
+      : > "$COMPOSER.first-away-frame"
+      case "$FM_FAKE_AWAY_FIRST_FRAME" in
+        redraw) printf 'redrawing\n'; exit 0 ;;
+        cleared) cat "$COMPOSER"; exit 0 ;;
+      esac
+    fi
+    cat "$COMPOSER" 2>/dev/null
+    case " $* " in
+      *' -e '*)
+        if [ -f "$COMPOSER.away-turn" ]; then
+          printf '%s\n' "${FM_FAKE_AWAY_BUSY_FOOTER:-esc interrupt}"
+          rm -f "$COMPOSER.away-turn"
+        fi
+        if [ -f "$COMPOSER.clear-after-read" ]; then
+          rm -f "$COMPOSER.clear-after-read"
+          write_composer ""
+        fi
+        ;;
+    esac
+    exit 0 ;;
   # The exact-window reads confirm the window in this inventory.
   list-panes) exit 0 ;;
   list-windows) printf '@1 sess:win\n' | fm_fake_tmux_window_ids "$@"; exit 0 ;;
@@ -301,10 +379,18 @@ case "${1:-}" in
       shift
     done
     if [ "$is_enter" = 1 ]; then
+      [ -z "${FM_FAKE_ENTER_TRACE:-}" ] || printf '\r' >> "$FM_FAKE_ENTER_TRACE"
       if [ -n "${FM_FAKE_SWALLOW:-}" ] && [ -f "$FM_FAKE_SWALLOW" ]; then
         [ "${FM_FAKE_PERSIST_SWALLOW:-0}" = 1 ] || rm -f "$FM_FAKE_SWALLOW"
+        case "${FM_FAKE_CLEAR_SWALLOWED_DRAFT:-}" in
+          immediate) write_composer "" ;;
+          after-readback) : > "$COMPOSER.clear-after-read" ;;
+        esac
       else
         [ -n "${FM_FAKE_SENT:-}" ] && printf '[ENTER]\n' >> "$FM_FAKE_SENT"
+        if grep -qF 'FIRSTMATE_OP: v1 away-supervisor:' "$COMPOSER"; then
+          : > "$COMPOSER.away-turn"
+        fi
         write_composer ""
       fi
     elif [ "$lit" = 1 ]; then
@@ -317,6 +403,7 @@ esac
 exit 1
 SH
   chmod +x "$fakebin/tmux"
+  fm_fake_tmux_submit_ps "$fakebin"
   printf '%s\n' "$dir"
 }
 

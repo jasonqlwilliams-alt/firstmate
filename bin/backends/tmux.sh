@@ -68,7 +68,8 @@ fm_backend_tmux_target_exists() {  # <target> [explicit]
 
 # fm_backend_tmux_send_key: one named key.
 fm_backend_tmux_send_key() {  # <target> <key> [explicit]
-  fm_backend_tmux_target_exists "$1" "${3:-}" || return $?
+  fm_backend_timed_adapter=tmux fm_backend_run_timed "$FM_COMPOSER_CLAUDE_READ_MS" \
+    fm_backend_tmux_target_exists "$1" "${3:-}" || return $?
   tmux send-keys -t "$1" "$2"
 }
 
@@ -371,6 +372,25 @@ fm_backend_tmux_foreground_leader_pid() {  # <target>
 $(LC_ALL=C ps -t "${tty#/dev/}" -o pid=,pgid=,tpgid=,comm= 2>/dev/null)
 EOF
   return 1
+}
+
+fm_backend_tmux_foreground_submit_identity() {  # <target>
+  local leader pids pid name args start
+  leader=$(fm_backend_tmux_foreground_leader_pid "$1") || return 1
+  start=$(LC_ALL=C ps -p "$leader" -o lstart= 2>/dev/null) || return 1
+  [ -n "$start" ] || return 1
+  printf '%s:%s\n' "$leader" "$start"
+  pids=$(fm_backend_tmux_foreground_pids "$1" | sort -n) || return 1
+  [[ $'\n'"$pids"$'\n' = *$'\n'"$leader"$'\n'* ]] || return 1
+  for pid in $pids; do
+    [ "$pid" != "$leader" ] || continue
+    name=$(LC_ALL=C ps -p "$pid" -o comm= 2>/dev/null) || continue
+    args=$(LC_ALL=C ps -p "$pid" -o args= 2>/dev/null) || continue
+    [ "$(fm_agent_process_classify "$name" "${args%% *}" "$args" "$pid")" = agent ] || continue
+    start=$(LC_ALL=C ps -p "$pid" -o lstart= 2>/dev/null) || return 1
+    [ -n "$start" ] || return 1
+    printf '%s:%s\n' "$pid" "$start"
+  done
 }
 
 fm_backend_tmux_foreground_argv0s() {  # <target>

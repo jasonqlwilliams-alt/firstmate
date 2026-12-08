@@ -14,9 +14,7 @@
 #   session), never a split of the captain's pane. The herdr path runs on a
 #   throwaway, NEVER-default HERDR_SESSION and asserts the default session is
 #   byte-identical via the fm-herdr-lab.sh fleet-state tripwire; the tmux path
-#   uses uniquely-named throwaway sessions killed by exact name. A harmless
-#   sleeper replaces the real daemon (FM_AFK_LAUNCH_ENTRY) so the test observes
-#   only the terminal lifecycle.
+#   uses uniquely-named throwaway sessions killed by exact name.
 set -u
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -26,18 +24,14 @@ CONTRACT="$ROOT/bin/fm-afk-contract.sh"
 # The daemon paths refuse on a Pi primary, so pin a daemon-running harness for
 # every unit below; the Pi refusal has its own units (unit_pi_never_launches_the_daemon).
 unset PI_CODING_AGENT FM_PI_HARNESS CURSOR_AGENT CURSOR_INVOKED_AS GEMINI_CLI ATLASSIAN_AGENT_TYPE ROVODEV_CLI
-export CLAUDECODE=1
+export CLAUDECODE=1 FM_POLL=1
 
 FAILED=0
 fail() { printf 'not ok - %s\n' "$1" >&2; FAILED=1; }
 pass() { printf 'ok - %s\n' "$1"; }
 
-SLEEPER=$(mktemp "${TMPDIR:-/tmp}/fm-afk-sleeper.XXXXXX")
-printf '#!/usr/bin/env bash\nexec sleep 600\n' > "$SLEEPER"
-chmod +x "$SLEEPER"
 TRACK_TMUX_SESSIONS=""
 GLOBAL_CLEANUP() {
-  rm -f "$SLEEPER" 2>/dev/null || true
   local s
   for s in $TRACK_TMUX_SESSIONS; do
     tmux kill-session -t "$s" 2>/dev/null || true
@@ -45,9 +39,10 @@ GLOBAL_CLEANUP() {
 }
 trap GLOBAL_CLEANUP EXIT
 
-confirm_posture() {  # <home>
-  FM_HOME="$1" FM_STATE_OVERRIDE="$1/state" "$CONTRACT" propose >/dev/null 2>&1 \
-    && FM_HOME="$1" FM_STATE_OVERRIDE="$1/state" "$CONTRACT" confirm >/dev/null 2>&1
+confirm_posture() {  # <home> [state]
+  local state=${2:-"$1/state"}
+  FM_HOME="$1" FM_STATE_OVERRIDE="$state" "$CONTRACT" propose >/dev/null 2>&1 \
+    && FM_HOME="$1" FM_STATE_OVERRIDE="$state" "$CONTRACT" confirm >/dev/null 2>&1
 }
 
 # ---------------------------------------------------------------------------
@@ -95,7 +90,7 @@ unit_pi_never_launches_the_daemon() {
     st=$(mktemp -d "${TMPDIR:-/tmp}/fm-afk-pi.XXXXXX")
     mkdir -p "$st/state"
     out=$(FM_HOME="$st" FM_STATE_OVERRIDE="$st/state" FM_TEST_HARNESS="$harness" \
-      FM_SUPERVISOR_TARGET=unused FM_SUPERVISOR_BACKEND=tmux FM_AFK_LAUNCH_ENTRY="$SLEEPER" \
+      FM_SUPERVISOR_TARGET=unused FM_SUPERVISOR_BACKEND=tmux \
       bash -c '. "$1"; fm_afk_launch_primary_harness() { printf "%s" "$FM_TEST_HARNESS"; }; fm_afk_launch_main start' _ "$LAUNCH" 2>&1)
     rc=$?
     if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -F "the away daemon is no longer launched on $harness" >/dev/null \
@@ -114,6 +109,29 @@ unit_pi_never_launches_the_daemon() {
     fi
     rm -rf "$st"
   done
+}
+
+unit_herdr_cursor_away_launch_refused() {
+  local st verb out rc
+  st=$(mktemp -d "${TMPDIR:-/tmp}/fm-afk-cursor.XXXXXX")
+  mkdir -p "$st/state"
+  confirm_posture "$st" || { fail 'could not confirm the Cursor test posture'; return; }
+  for verb in start start-native; do
+    out=$(FM_HOME="$st" FM_STATE_OVERRIDE="$st/state" FM_SUPERVISOR_TARGET=fixture:p1 FM_SUPERVISOR_BACKEND=herdr \
+      bash -c '
+        . "$1"
+        fm_daemon_target_harness() { [ "$1:$2" = fixture:p1:herdr ] && printf cursor; }
+        fm_afk_launch_main "$2"
+      ' _ "$LAUNCH" "$verb" 2>&1)
+    rc=$?
+    if [ "$rc" -ne 0 ] && [[ $out = *'cannot supervise Cursor on Herdr'* ]] \
+      && [ ! -e "$st/state/.afk" ] && [ ! -e "$st/state/.afk-daemon-terminal" ]; then
+      pass "$verb refuses a Cursor supervisor on Herdr before preparing an away daemon"
+    else
+      fail "$verb did not refuse Cursor on Herdr cleanly (rc=$rc): $out"
+    fi
+  done
+  rm -rf "$st"
 }
 
 unit_daemon_entry_requires_confirmation() {
@@ -140,13 +158,36 @@ unit_daemon_entry_requires_confirmation() {
   rm -rf "$st"
 }
 
+run_failed_tmux_launch() {
+  FM_HOME="$1" FM_STATE_OVERRIDE="$1/state" FM_SUPERVISOR_TARGET=captain:0 FM_SUPERVISOR_BACKEND=tmux bash -c '
+    . "$1"
+    tmux() {
+      case "$1" in
+        display-message) printf "%%11:123:456\n" ;;
+        new-session)
+          if [ -s "$FM_AFK_LAUNCH_STATE/.afk" ] && [ -f "$FM_AFK_LAUNCH_STATE/.afk-daemon-terminal" ] &&
+            [ ! -e "$FM_AFK_LAUNCH_STATE/.subsuper-escalations" ]; then
+            : > "$FM_HOME/terminal-creation-attempted"
+          fi
+          return 1
+          ;;
+        *) return 1 ;;
+      esac
+    }
+    export -f tmux
+    fm_afk_launch_main start
+  ' _ "$LAUNCH"
+}
+
 unit_failed_daemon_launch_preserves_confirmed_record() {
   local st
   st=$(mktemp -d "${TMPDIR:-/tmp}/fm-afk-failed-record.XXXXXX")
   mkdir -p "$st/state"
   confirm_posture "$st" || fail "failed start: could not confirm fixture posture"
-  if ! FM_HOME="$st" FM_STATE_OVERRIDE="$st/state" FM_SUPERVISOR_TARGET=unused \
-    FM_SUPERVISOR_BACKEND=unsupported "$LAUNCH" start >/dev/null 2>&1 \
+  cp "$st/state/.afk-contract" "$st/confirmed"
+  if ! run_failed_tmux_launch "$st" >/dev/null 2>&1 \
+    && [ -e "$st/terminal-creation-attempted" ] \
+    && cmp -s "$st/confirmed" "$st/state/.afk-contract" \
     && [ -f "$st/state/.afk-contract" ] && [ ! -e "$st/state/afk-contracts" ]; then
     pass "failed start: preserves the pre-confirmed posture record"
   else
@@ -173,14 +214,16 @@ unit_stop_archives_the_record_last() {
 }
 
 # ---------------------------------------------------------------------------
-# UNIT 1: fm_afk_clear_stale_artifacts removes exactly the three stale artifacts.
+# UNIT 1: fm_afk_clear_stale_artifacts removes the session delivery artifacts.
 # ---------------------------------------------------------------------------
 unit_clear_stale() {
   local st
   st=$(mktemp -d "${TMPDIR:-/tmp}/fm-afk-clear.XXXXXX")
   mkdir -p "$st/state"
   : > "$st/state/.subsuper-escalations"
+  : > "$st/state/.subsuper-escalations.prepared"
   : > "$st/state/.subsuper-escalations.since"
+  : > "$st/state/.subsuper-escalations.unconfirmed"
   : > "$st/state/.subsuper-inject-wedged"
   : > "$st/state/.wake-queue"          # durable queue must be untouched
   # Source fm-afk-start.sh inside a child bash (it sets `set -eu` and would
@@ -188,7 +231,9 @@ unit_clear_stale() {
   FM_HOME="$st" FM_STATE_OVERRIDE="$st/state" \
     bash -c '. "$1"; fm_afk_clear_stale_artifacts "$2"' _ "$START" "$st/state"
   if [ ! -e "$st/state/.subsuper-escalations" ] \
+     && [ ! -e "$st/state/.subsuper-escalations.prepared" ] \
      && [ ! -e "$st/state/.subsuper-escalations.since" ] \
+     && [ ! -e "$st/state/.subsuper-escalations.unconfirmed" ] \
      && [ ! -e "$st/state/.subsuper-inject-wedged" ]; then
     pass "clear-stale: removes escalations buffer, sidecar, and wedge marker"
   else
@@ -250,6 +295,72 @@ unit_relative_paths_are_absolute_before_daemon_launch() {
   rm -rf "$root"
 }
 
+unit_detached_launch_carries_selected_target() {
+  local st backend target expected
+  for backend in tmux herdr; do
+    st=$(mktemp -d "${TMPDIR:-/tmp}/fm-afk-launch-harness.XXXXXX")
+    mkdir -p "$st/active-state"
+    confirm_posture "$st" "$st/active-state" || fail "$backend: could not confirm fixture posture"
+    date +%s > "$st/active-state/.afk"
+    printf '%s\n' 'acknowledged check awaiting delivery' > "$st/active-state/.subsuper-escalations"
+    cat > "$st/entry" <<'SH'
+#!/usr/bin/env bash
+[ -z "${CLAUDECODE:-}" ] || exit 1
+printf '%s %s %s\n' "$FM_SUPERVISOR_BACKEND" "$FM_SUPERVISOR_TARGET" "$FM_SUPERVISOR_BINDING" > "$FM_HOME/target"
+[ -z "${FM_DAEMON_PRIMARY_HARNESS:-}" ] || exit 1
+. "$FM_TEST_AFK_START"
+fm_afk_flag_write() { return 1; }
+FM_AFK_DAEMON=/bin/true
+fm_afk_start_main
+SH
+    chmod +x "$st/entry"
+    case "$backend" in
+      tmux) target=captain:0; expected='tmux %11 %11:123:456' ;;
+      herdr) target=lab:captain; expected='herdr lab:captain original-terminal' ;;
+    esac
+    if FM_HOME="$st" FM_STATE_OVERRIDE="$st/active-state" FM_AFK_LAUNCH_ENTRY="$st/entry" FM_TEST_AFK_START="$START" \
+      FM_SUPERVISOR_TARGET="$target" FM_SUPERVISOR_BACKEND="$backend" CLAUDECODE=1 bash -c '
+      . "$1"
+      detached_entry() { env -u CLAUDECODE -u FM_DAEMON_PRIMARY_HARNESS -u FM_STATE_OVERRIDE bash -c "$1"; }
+      fm_backend_source "$FM_SUPERVISOR_BACKEND" || exit 1
+      tmux() {
+        case "$1" in
+          display-message)
+            if [ -e "$FM_HOME/focus-changed" ]; then printf "%%12:123:456\n"; else printf "%%11:123:456\n"; fi ;;
+          new-session)
+            : > "$FM_HOME/focus-changed"
+            detached_entry "$5"
+            ;;
+          *) return 1 ;;
+        esac
+      }
+      fm_backend_herdr_server_ensure() { return 0; }
+      fm_backend_herdr_cli() {
+        case "$2 $3" in
+          "pane get") printf "%s\n" '\''{"result":{"pane":{"pane_id":"captain","terminal_id":"original-terminal"}}}'\'' ;;
+          "workspace create") printf "%s\n" '\''{"result":{"workspace":{"workspace_id":"ws"},"root_pane":{"pane_id":"daemon"}}}'\'' ;;
+          "pane run") detached_entry "$5" ;;
+          *) return 1 ;;
+        esac
+      }
+      fm_supervisor_read_binding() {
+        case "$1" in
+          tmux) fm_tmux_pane_binding "$2" ;;
+          herdr) fm_backend_herdr_live_terminal "$2" ;;
+        esac
+      }
+      fm_afk_launch_commit_terminal() { return 0; }
+      fm_afk_launch_main start
+    ' _ "$LAUNCH" && [ "$(cat "$st/target" 2>/dev/null)" = "$expected" ] \
+      && [ "$(cat "$st/active-state/.subsuper-escalations" 2>/dev/null)" = 'acknowledged check awaiting delivery' ]; then
+      pass "$backend detached restart: child receives the target and preserves the active buffer"
+    else
+      fail "$backend detached restart: lost the supervisor target or the active buffer"
+    fi
+    rm -rf "$st"
+  done
+}
+
 # ---------------------------------------------------------------------------
 # UNIT 2: a FRESH entry clears; a REFRESH (daemon already alive) preserves the
 # current session's buffered escalations.
@@ -259,6 +370,7 @@ unit_fresh_vs_refresh() {
   st=$(mktemp -d "${TMPDIR:-/tmp}/fm-afk-refresh.XXXXXX")
   mkdir -p "$st/state"
   : > "$st/state/.subsuper-escalations"
+  : > "$st/state/.subsuper-escalations.unconfirmed"
   : > "$st/state/.subsuper-inject-wedged"
   # A live "daemon": a real process whose identity the lock records, so
   # daemon_lock_held_by_live_daemon returns true (a refresh).
@@ -270,7 +382,8 @@ unit_fresh_vs_refresh() {
   # shellcheck source=/dev/null
   ( . "$ROOT/bin/fm-wake-lib.sh"; fm_pid_identity "$sleep_pid" > "$lock/pid-identity" 2>/dev/null ) || true
   FM_HOME="$st" FM_STATE_OVERRIDE="$st/state" "$START" >/dev/null 2>&1
-  if [ -e "$st/state/.subsuper-escalations" ] && [ -e "$st/state/.subsuper-inject-wedged" ]; then
+  if [ -e "$st/state/.subsuper-escalations" ] && [ -e "$st/state/.subsuper-inject-wedged" ] \
+    && [ -e "$st/state/.subsuper-escalations.unconfirmed" ]; then
     pass "refresh: daemon already alive - stale artifacts preserved (current session's buffer kept)"
   else
     fail "refresh: incorrectly cleared the current session's buffered escalations"
@@ -353,17 +466,29 @@ unit_failed_start_rolls_back_state() {
   st=$(mktemp -d "${TMPDIR:-/tmp}/fm-afk-failed-start.XXXXXX")
   mkdir -p "$st/state"
   printf 'pending\n' > "$st/state/.subsuper-escalations"
+  printf 'remainder\n' > "$st/state/.subsuper-escalations.prepared"
+  : > "$st/state/.subsuper-escalations.unconfirmed"
   printf 'wedged\n' > "$st/state/.subsuper-inject-wedged"
   confirm_posture "$st" || fail "failed start: could not confirm fixture posture"
-  if FM_HOME="$st" FM_STATE_OVERRIDE="$st/state" FM_SUPERVISOR_TARGET=unused \
-    FM_SUPERVISOR_BACKEND=unsupported "$LAUNCH" start >/dev/null 2>&1; then
-    fail "failed start: unsupported backend unexpectedly succeeded"
-  elif [ ! -e "$st/state/.afk" ] \
+  if run_failed_tmux_launch "$st" >/dev/null 2>&1; then
+    fail "failed start: terminal creation failure unexpectedly succeeded"
+  elif [ -e "$st/terminal-creation-attempted" ] && [ ! -e "$st/state/.afk" ] \
     && [ "$(cat "$st/state/.subsuper-escalations")" = pending ] \
+    && [ "$(cat "$st/state/.subsuper-escalations.prepared")" = remainder ] \
+    && [ -e "$st/state/.subsuper-escalations.unconfirmed" ] \
     && [ "$(cat "$st/state/.subsuper-inject-wedged")" = wedged ]; then
     pass "failed start: away flag and delivery artifacts roll back"
   else
     fail "failed start: left false away state or discarded delivery artifacts"
+  fi
+  if FM_HOME="$st" FM_STATE_OVERRIDE="$st/state" bash -c '
+    . "$1"
+    fm_afk_launch_record_write() { return 1; }
+    ! fm_afk_launch_main start-native
+  ' _ "$LAUNCH" && [ -e "$st/state/.subsuper-escalations.unconfirmed" ]; then
+    pass "failed native start: restores the unconfirmed delivery note"
+  else
+    fail "failed native start: discarded the unconfirmed delivery note"
   fi
   rm -rf "$st"
 }
@@ -378,11 +503,11 @@ unit_concurrent_start_serialized() {
   cap_pane=$(tmux display-message -p -t "$cap_session" '#{pane_id}')
   confirm_posture "$st" || fail "concurrent start: could not confirm fixture posture"
   FM_HOME="$st" FM_STATE_OVERRIDE="$st/state" FM_SUPERVISOR_TARGET="$cap_pane" \
-    FM_SUPERVISOR_BACKEND=tmux FM_AFK_LAUNCH_ENTRY="$SLEEPER" "$LAUNCH" start >/dev/null 2>&1 &
+    FM_SUPERVISOR_BACKEND=tmux "$LAUNCH" start >/dev/null 2>&1 &
   # shellcheck disable=SC2031 # The background PID is captured immediately in this shell.
   first=$!
   FM_HOME="$st" FM_STATE_OVERRIDE="$st/state" FM_SUPERVISOR_TARGET="$cap_pane" \
-    FM_SUPERVISOR_BACKEND=tmux FM_AFK_LAUNCH_ENTRY="$SLEEPER" "$LAUNCH" start >/dev/null 2>&1 &
+    FM_SUPERVISOR_BACKEND=tmux "$LAUNCH" start >/dev/null 2>&1 &
   # shellcheck disable=SC2031 # The background PID is captured immediately in this shell.
   second=$!
   wait "$first"; wait "$second"
@@ -429,6 +554,80 @@ unit_lock_initialization_grace() {
     fail "launcher lock: contender removed a lock during initialization"
   fi
   wait "$initializer" 2>/dev/null || true
+  rm -rf "$st"
+}
+
+unit_slow_launcher_identity_serializes_start_and_stop() {
+  local st launcher lock first second i first_result=0 second_result=0
+  st=$(mktemp -d "${TMPDIR:-/tmp}/fm-afk-slow-identity.XXXXXX")
+  lock="$st/state/.afk-launch.lock"
+  # shellcheck disable=SC2016 # The launcher runs in a child shell.
+  launcher='
+    . "$1"
+    fm_afk_launch_timed() {
+      if [ "$action" = start ] && [ "$1" = fm_pid_identity ]; then
+        : > "$FM_HOME/reading-identity"
+        for ((poll=0; poll<100; poll++)); do
+          [ ! -e "$FM_HOME/resume-identity" ] || break
+          sleep 0.05
+        done
+        [ -e "$FM_HOME/resume-identity" ] || return 1
+      elif [ "$action" = start ] && [ "$1" = fm_afk_launch_lock_owned ]; then
+        : > "$FM_HOME/start-waiting"
+      fi
+      "$@"
+    }
+    fm_afk_launch_start() { printf "start\n" >> "$FM_HOME/events"; }
+    fm_afk_launch_stop() {
+      printf "stop entered\n" >> "$FM_HOME/events"
+      for ((poll=0; poll<100; poll++)); do
+        [ ! -e "$FM_HOME/resume-stop" ] || break
+        sleep 0.05
+      done
+      [ -e "$FM_HOME/resume-stop" ] || return 1
+      printf "stop finished\n" >> "$FM_HOME/events"
+    }
+    action=$2
+    fm_afk_launch_main "$action"
+  '
+
+  FM_HOME="$st" FM_STATE_OVERRIDE="$st/state" bash -c "$launcher" _ "$LAUNCH" start &
+  first=$!
+  for ((i=0; i<100; i++)); do
+    [ ! -e "$st/reading-identity" ] || break
+    sleep 0.05
+  done
+  [ -e "$st/reading-identity" ] || fail "slow launcher never reached the identity read"
+  if [ -e "$lock" ] || [ -L "$lock" ]; then
+    fail "slow launcher published a lock before its identity was ready"
+  fi
+
+  FM_HOME="$st" FM_STATE_OVERRIDE="$st/state" bash -c "$launcher" _ "$LAUNCH" stop &
+  second=$!
+  for ((i=0; i<100; i++)); do
+    [ ! -s "$st/events" ] || break
+    sleep 0.05
+  done
+  : > "$st/resume-identity"
+  for ((i=0; i<100; i++)); do
+    [ ! -e "$st/start-waiting" ] || break
+    sleep 0.05
+  done
+  if [ ! -e "$st/start-waiting" ] ||
+    [ "$(cat "$lock/pid" 2>/dev/null)" != "$second" ] ||
+    [ ! -s "$lock/pid-identity" ]; then
+    fail "start did not wait for stop to release its complete lock"
+  fi
+  : > "$st/resume-stop"
+  wait "$first" || first_result=$?
+  wait "$second" || second_result=$?
+  if [ "$first_result" = 0 ] && [ "$second_result" = 0 ] &&
+    cmp -s "$st/events" <(printf 'stop entered\nstop finished\nstart\n') &&
+    [ ! -e "$lock" ] && [ ! -L "$lock" ]; then
+    pass "launcher lock: slow identity read cannot expose or reclaim another command's lock"
+  else
+    fail "launcher lock: start and stop overlapped or left a lock behind"
+  fi
   rm -rf "$st"
 }
 
@@ -489,7 +688,8 @@ unit_herdr_partial_create_recovery() {
       fi
     }
     fm_afk_launch_record_write() { printf "%s:%s:%s" "$1" "$2" "$3" > "$RECORDED"; }
-    fm_afk_launch_create_herdr lab:captain herdr
+    fm_afk_launch_wait_ready() { return 0; }
+    fm_afk_launch_create_herdr lab:captain original-terminal
   ' _ "$LAUNCH"
   if [ "$(cat "$recorded" 2>/dev/null || true)" = "herdr:lab:pane-exact:ws-partial" ]; then
     pass "herdr create: malformed response recovers durable exact ownership"
@@ -506,6 +706,7 @@ unit_herdr_error_with_exact_ids_closes_exact() {
     . "$1"
     fm_backend_source() { return 0; }
     fm_backend_herdr_server_ensure() { return 0; }
+    fm_afk_launch_timed() { "$@"; }
     fm_backend_herdr_cli() {
       if [ "$2 $3" = "workspace create" ]; then
         printf %s '\''{"result":{"workspace":{"workspace_id":"ws-exact"},"root_pane":{"pane_id":"pane-exact"}}}'\''
@@ -516,7 +717,7 @@ unit_herdr_error_with_exact_ids_closes_exact() {
       fi
       return 2
     }
-    ! fm_afk_launch_create_herdr lab:captain herdr
+    ! fm_afk_launch_create_herdr lab:captain original-terminal
   ' _ "$LAUNCH"
   if [ "$(cut -f2 "$st/state/.afk-daemon-terminal" 2>/dev/null || true)" = "lab:pane-exact" ]; then
     pass "herdr create error: unconfirmed exact id is persisted for reconciliation"
@@ -533,6 +734,7 @@ unit_herdr_run_failure_preserves_unconfirmed_record() {
     . "$1"
     fm_backend_source() { return 0; }
     fm_backend_herdr_server_ensure() { return 0; }
+    fm_afk_launch_timed() { "$@"; }
     fm_backend_herdr_cli() {
       if [ "$2 $3" = "workspace create" ]; then
         printf %s '\''{"result":{"workspace":{"workspace_id":"ws-exact"},"root_pane":{"pane_id":"pane-exact"}}}'\''
@@ -545,7 +747,7 @@ unit_herdr_run_failure_preserves_unconfirmed_record() {
       fi
       return 2
     }
-    ! fm_afk_launch_create_herdr lab:captain herdr
+    ! fm_afk_launch_create_herdr lab:captain original-terminal
   ' _ "$LAUNCH"
   if [ "$(cut -f2 "$st/state/.afk-daemon-terminal" 2>/dev/null || true)" = "lab:pane-exact" ]; then
     pass "herdr run failure: unconfirmed exact id remains reconcilable"
@@ -593,6 +795,36 @@ unit_readiness_failure_rolls_back_terminal() {
   rm -rf "$st"
 }
 
+unit_readiness_requires_matching_pid() {
+  local st owner
+  st=$(mktemp -d "${TMPDIR:-/tmp}/fm-afk-ready-pid.XXXXXX")
+  mkdir -p "$st/state/.supervise-daemon.lock"
+  sleep 30 &
+  owner=$!
+  printf '%s\n' "$owner" > "$st/state/.supervise-daemon.lock/pid"
+  ( . "$ROOT/bin/fm-wake-lib.sh"; fm_pid_identity "$owner" > "$st/state/.supervise-daemon.lock/pid-identity" )
+  if FM_HOME="$st" FM_STATE_OVERRIDE="$st/state" OWNER="$owner" bash -c '
+    . "$1"
+    polls=0
+    fm_afk_launch_terminal_probe() { return 0; }
+    sleep() {
+      polls=$((polls + 1))
+      case "$polls" in
+        1) printf "%s\n" "$$" > "$FM_AFK_STATE/.supervise-daemon.pid" ;;
+        2) printf "%s\n" "$OWNER" > "$FM_AFK_STATE/.supervise-daemon.pid" ;;
+      esac
+    }
+    fm_afk_launch_commit_terminal tmux exact-session "" && [ "$polls" -eq 2 ]
+  ' _ "$LAUNCH"; then
+    pass "readiness waits for the live lock owner to publish its own PID"
+  else
+    fail "readiness accepted a lock without the matching ready PID"
+  fi
+  kill "$owner" 2>/dev/null || true
+  wait "$owner" 2>/dev/null || true
+  rm -rf "$st"
+}
+
 unit_readiness_failure_preserves_unconfirmed_record() {
   local st
   st=$(mktemp -d "${TMPDIR:-/tmp}/fm-afk-not-ready-unconfirmed.XXXXXX")
@@ -617,7 +849,8 @@ unit_tmux_absence_distinguishes_probe_failure() {
   if FM_HOME="$st" FM_STATE_OVERRIDE="$st/state" bash -c '
     . "$1"
     tmux() { printf "%s" "can'\''t find session: exact-session" >&2; return 1; }
-    fm_afk_launch_terminal_absent tmux exact-session
+    export -f tmux
+    fm_afk_launch_terminal_absent tmux exact-session || exit 1
     tmux() { printf "%s" "error connecting to /tmp/tmux.sock" >&2; return 1; }
     ! fm_afk_launch_terminal_absent tmux exact-session
   ' _ "$LAUNCH"; then
@@ -628,19 +861,104 @@ unit_tmux_absence_distinguishes_probe_failure() {
   rm -rf "$st"
 }
 
+unit_stalled_terminal_probe_releases_launcher_lock() {
+  local st
+  st=$(mktemp -d "${TMPDIR:-/tmp}/fm-afk-stalled-terminal.XXXXXX")
+  if FM_HOME="$st" FM_STATE_OVERRIDE="$st/state" bash -ec '
+    . "$1"
+    set -e
+    FM_COMPOSER_CLAUDE_READ_MS=600
+    fm_afk_launch_start() { fm_afk_launch_commit_terminal tmux exact-session ""; }
+    tmux() {
+      case "$1" in
+        has-session)
+          if [ "${PROBE_STALL:-1}" = 1 ]; then sleep 3; return 0; fi
+          printf "%s\n" "can'\''t find session: exact-session" >&2
+          return 1 ;;
+        kill-session)
+          [ "$3" = exact-session ] || return 1
+          if [ "${PROBE_STALL:-1}" = 0 ]; then
+            sleep 1
+            : > "$FM_HOME/close-completed"
+          fi ;;
+        *) return 1 ;;
+      esac
+    }
+    export -f tmux
+    if fm_afk_launch_main start; then exit 1; fi
+    record=$(cat "$FM_AFK_LAUNCH_RECORD")
+    [ "$(cut -f2 <<< "$record")" = exact-session ]
+    [ ! -e "$FM_AFK_LAUNCH_LOCK" ]
+    if fm_afk_launch_main stop; then exit 1; fi
+    [ "$(cat "$FM_AFK_LAUNCH_RECORD")" = "$record" ]
+    [ ! -e "$FM_AFK_LAUNCH_LOCK" ]
+    PROBE_STALL=0 fm_afk_launch_main stop
+    [ ! -e "$FM_AFK_LAUNCH_RECORD" ]
+    [ -e "$FM_HOME/close-completed" ]
+  ' _ "$LAUNCH"; then
+    pass "readiness and stop release the lock after a stalled terminal probe"
+  else
+    fail "a stalled terminal probe lost the record or blocked lifecycle recovery"
+  fi
+  rm -rf "$st"
+}
+
+unit_readiness_timeout_preserves_live_delivery() {
+  local st
+  st=$(mktemp -d "${TMPDIR:-/tmp}/fm-afk-live-delivery.XXXXXX")
+  confirm_posture "$st" || fail "readiness timeout: could not confirm the fixture posture"
+  if FM_HOME="$st" FM_STATE_OVERRIDE="$st/state" FM_SUPERVISOR_BACKEND=tmux FM_SUPERVISOR_TARGET=%1 bash -ec '
+    . "$1"
+    set -e
+    FM_COMPOSER_CLAUDE_READ_MS=600
+    fm_supervisor_read_binding() { printf "%%1:123:456"; }
+    tmux() {
+      case "$1" in
+        new-session)
+          [ -e "$FM_AFK_LAUNCH_STATE/.afk" ] || return 1
+          printf "acknowledged wake\n" > "$FM_AFK_LAUNCH_STATE/.subsuper-escalations"
+          printf "delivery uncertain\n" > "$FM_AFK_LAUNCH_STATE/.subsuper-escalations.unconfirmed" ;;
+        has-session) sleep 3 ;;
+        *) return 1 ;;
+      esac
+    }
+    export -f tmux
+    if fm_afk_launch_main start; then exit 1; fi
+    [ -e "$FM_AFK_LAUNCH_RECORD" ]
+    [ ! -e "$FM_AFK_LAUNCH_LOCK" ]
+    [ -e "$FM_AFK_LAUNCH_STATE/.afk" ]
+    [ "$(cat "$FM_AFK_LAUNCH_STATE/.subsuper-escalations")" = "acknowledged wake" ]
+    [ "$(cat "$FM_AFK_LAUNCH_STATE/.subsuper-escalations.unconfirmed")" = "delivery uncertain" ]
+  ' _ "$LAUNCH"; then
+    pass "readiness timeout preserves the active daemon's delivery state"
+  else
+    fail "readiness timeout discarded delivery state while the terminal was still recorded"
+  fi
+  rm -rf "$st"
+}
+
 unit_native_lifecycle() {
   local st
   st=$(mktemp -d "${TMPDIR:-/tmp}/fm-afk-native.XXXXXX")
   mkdir -p "$st/state"
   : > "$st/state/.subsuper-escalations"
+  : > "$st/state/.subsuper-escalations.unconfirmed"
   confirm_posture "$st" || fail "native lifecycle: could not confirm fixture posture"
   if FM_HOME="$st" FM_STATE_OVERRIDE="$st/state" "$LAUNCH" start-native >/dev/null 2>&1 \
     && [ "$(cut -f1 "$st/state/.afk-daemon-terminal")" = none ] \
     && [ -e "$st/state/.afk" ] \
-    && [ ! -e "$st/state/.subsuper-escalations" ]; then
+    && [ ! -e "$st/state/.subsuper-escalations" ] \
+    && [ ! -e "$st/state/.subsuper-escalations.unconfirmed" ]; then
     pass "native lifecycle: launcher owns state with no terminal"
   else
     fail "native lifecycle: state preparation or no-terminal record failed"
+  fi
+  printf '%s\n' 'acknowledged check awaiting delivery' > "$st/state/.subsuper-escalations"
+  if FM_HOME="$st" FM_STATE_OVERRIDE="$st/state" "$LAUNCH" start-native >/dev/null 2>&1 \
+    && [ "$(cat "$st/state/.subsuper-escalations" 2>/dev/null)" = 'acknowledged check awaiting delivery' ]; then
+    pass "native restart: an active session preserves the acknowledged check"
+  else
+    fail "native restart: cleared the active session's buffer"
   fi
   FM_HOME="$st" FM_STATE_OVERRIDE="$st/state" "$LAUNCH" stop >/dev/null 2>&1
   if [ ! -e "$st/state/.afk" ] && [ ! -e "$st/state/.afk-daemon-terminal" ]; then
@@ -759,7 +1077,7 @@ unit_tmux_planned_record_and_collision() {
       [ "$1" != kill-session ] || : > "$FM_HOME/killed"
       return 1
     }
-    ! fm_afk_launch_create_tmux captain:0 tmux
+    ! fm_afk_launch_create_tmux %11 %11:123:456
   ' _ "$LAUNCH" && [ ! -e "$st/state/.afk-daemon-terminal" ] && [ ! -e "$st/killed" ]; then
     pass "tmux launch: planned exact target is recorded before creation and removed on failure"
   else
@@ -777,7 +1095,7 @@ unit_tmux_planned_record_and_collision() {
       [ "$1" != kill-session ] || : > "$FM_HOME/killed"
       return 1
     }
-    ! fm_afk_launch_create_tmux captain:0 tmux
+    ! fm_afk_launch_create_tmux %11 %11:123:456
   ' _ "$LAUNCH" && [ ! -e "$st/killed" ]; then
     second=$(cat "$st/created-name")
     if [ "$first" != "$second" ]; then
@@ -821,7 +1139,7 @@ unit_lock_requires_complete_metadata() {
   mkdir -p "$st/state"
   if FM_HOME="$st" FM_STATE_OVERRIDE="$st/state" bash -c '
     . "$1"
-    fm_pid_identity() { return 1; }
+    fm_afk_launch_timed() { return 1; }
     ! fm_afk_launch_lock_acquire
   ' _ "$LAUNCH" && [ ! -e "$st/state/.afk-launch.lock" ]; then
     pass "launcher lock: incomplete metadata fails acquisition and releases lock"
@@ -944,6 +1262,60 @@ unit_confirmed_absence_succeeds() {
   rm -rf "$st"
 }
 
+unit_timed_verification_arguments_stay_private() {
+  local st secret
+  st=$(mktemp -d "${TMPDIR:-/tmp}/fm-afk-private-verification.XXXXXX")
+  mkdir -p "$st/state" "$st/bin"
+  cat > "$st/bin/timeout" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$@" >> "$FM_TEST_TIMEOUT_ARGV"
+[ "$1 $2" = '-s KILL' ] || exit 1
+shift 3
+exec "$@"
+SH
+  chmod +x "$st/bin/timeout"
+  secret=$'PRIVATE-VERIFICATION-FIXTURE\nsecond line\\\n'
+  printf '%s\0' '' "$secret" '' > "$st/expected"
+  if FM_HOME="$st" FM_STATE_OVERRIDE="$st/state" PATH="$st/bin:$PATH" \
+    FM_TEST_TIMEOUT_ARGV="$st/argv" FM_TIMEOUT_MECHANISM_OVERRIDE='' bash -c '
+      . "$1"
+      fm_backend_run_timed 1000 printf "%s\0" "" "$2" "" > "$3/backend" &&
+        fm_afk_launch_timed printf "%s\0" "" "$2" "" > "$3/launcher"
+    ' _ "$LAUNCH" "$secret" "$st" && [ -s "$st/argv" ] \
+      && cmp -s "$st/expected" "$st/backend" && cmp -s "$st/expected" "$st/launcher" \
+      && ! grep -Fq 'PRIVATE-VERIFICATION-FIXTURE' "$st/argv"; then
+    pass 'timed backend and launcher reads keep exact input out of the timeout process arguments'
+  else
+    fail 'timed backend or launcher reads lost input or exposed it in process arguments'
+  fi
+  rm -rf "$st"
+}
+
+unit_restore_keeps_wedge_report_private() {
+  local st backup marker mode
+  st=$(mktemp -d "${TMPDIR:-/tmp}/fm-afk-wedge-restore.XXXXXX")
+  mkdir -p "$st/state"
+  backup=$(mktemp -d "$st/state/.afk-launch-backup.XXXXXX")
+  marker=.subsuper-inject-wedged
+  printf 'private wake retained during a wedge\n' > "$backup/$marker"
+  chmod 644 "$backup/$marker"
+  if FM_HOME="$st" FM_STATE_OVERRIDE="$st/state" bash -c '
+    umask 022
+    . "$1"
+    fm_afk_launch_restore_backup "$2" 0
+  ' _ "$LAUNCH" "$backup" && [ "$(cat "$st/state/$marker")" = 'private wake retained during a wedge' ]; then
+    mode=$(stat -c %a "$st/state/$marker" 2>/dev/null || stat -f %Lp "$st/state/$marker")
+    if [ "$mode" = 600 ]; then
+      pass 'rollback restores a legacy wedge report at mode 0600'
+    else
+      fail "rollback restored a wedge report at mode $mode"
+    fi
+  else
+    fail 'rollback did not restore the wedge report'
+  fi
+  rm -rf "$st"
+}
+
 unit_incomplete_restore_retains_backup() {
   local st backup
   st=$(mktemp -d "${TMPDIR:-/tmp}/fm-afk-restore-fail.XXXXXX")
@@ -1017,7 +1389,7 @@ e2e_herdr() {
   ws_before=$(fm_backend_herdr_cli "$SESSION" workspace list 2>/dev/null | jq '[.result.workspaces[]?]|length')
 
   FM_HOME="$home_tmp" FM_STATE_OVERRIDE="$home_tmp/state" \
-    FM_SUPERVISOR_TARGET="$target" FM_SUPERVISOR_BACKEND=herdr FM_AFK_LAUNCH_ENTRY="$SLEEPER" \
+    FM_SUPERVISOR_TARGET="$target" FM_SUPERVISOR_BACKEND=herdr \
     "$LAUNCH" start >/dev/null 2>&1
 
   during=$(fm_backend_herdr_cli "$SESSION" pane list --workspace "$cap_ws" 2>/dev/null | jq --arg t "$cap_tab" '[.result.panes[]?|select(.tab_id==$t)]|length')
@@ -1058,7 +1430,7 @@ e2e_tmux() {
   before=$(tmux list-panes -t "$cap_session" | wc -l | tr -d ' ')
 
   FM_HOME="$home_tmp" FM_STATE_OVERRIDE="$home_tmp/state" \
-    FM_SUPERVISOR_TARGET="$cap_pane" FM_SUPERVISOR_BACKEND=tmux FM_AFK_LAUNCH_ENTRY="$SLEEPER" \
+    FM_SUPERVISOR_TARGET="$cap_pane" FM_SUPERVISOR_BACKEND=tmux \
     "$LAUNCH" start >/dev/null 2>&1
 
   during=$(tmux list-panes -t "$cap_session" | wc -l | tr -d ' ')
@@ -1129,24 +1501,30 @@ if command -v node >/dev/null 2>&1 && [ "$(uname -s)" = Linux ]; then
   unit_away_drain_with_and_without_launch_ownership
 fi
 unit_pi_never_launches_the_daemon
+unit_herdr_cursor_away_launch_refused
 unit_daemon_entry_requires_confirmation
 unit_failed_daemon_launch_preserves_confirmed_record
 unit_stop_archives_the_record_last
 unit_relative_paths_are_absolute_before_daemon_launch
+unit_detached_launch_carries_selected_target
 unit_fresh_vs_refresh
 unit_stop_ordering
 unit_stop_rejects_reused_pid
 unit_failed_start_rolls_back_state
 unit_concurrent_start_serialized
 unit_lock_initialization_grace
+unit_slow_launcher_identity_serializes_start_and_stop
 unit_signal_exits_with_lock_cleanup
 unit_herdr_partial_create_recovery
 unit_herdr_error_with_exact_ids_closes_exact
 unit_herdr_run_failure_preserves_unconfirmed_record
 unit_record_failure_closes_terminal
 unit_readiness_failure_rolls_back_terminal
+unit_readiness_requires_matching_pid
 unit_readiness_failure_preserves_unconfirmed_record
 unit_tmux_absence_distinguishes_probe_failure
+unit_stalled_terminal_probe_releases_launcher_lock
+unit_readiness_timeout_preserves_live_delivery
 unit_native_lifecycle
 unit_native_entry_preserves_prepared_state
 unit_close_failure_preserves_record
@@ -1161,6 +1539,8 @@ unit_stop_confirms_daemon_exit
 unit_refresh_validates_record
 unit_clear_failure_aborts_entry
 unit_confirmed_absence_succeeds
+unit_timed_verification_arguments_stay_private
+unit_restore_keeps_wedge_report_private
 unit_incomplete_restore_retains_backup
 unit_flag_write_failure_aborts
 e2e_herdr

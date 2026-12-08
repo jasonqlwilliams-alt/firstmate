@@ -589,6 +589,18 @@ test_matrix_opencode_leftbar_signals() {
   pass "matrix: opencode's left-bar composer reads empty everywhere and scans the full active run"
 }
 
+test_tmux_away_busy_footer_below_proven_composer() {
+  local bare=$'❯\nesc interrupt' leftbar verdict
+  leftbar=$'┃\n┃  Ask anything...\n┃\n┃  Build · GPT-5.5 Fast OpenAI · high\n╹▀▀▀▀\nesc interrupt'
+  verdict=$(fm_composer_classify_screen "$CAPS_TMUX" "$bare" 0 '' '' '' opencode)
+  [ "$verdict" = busy ] || fail "the footer below a bare composer was missed ($verdict)"
+  verdict=$(fm_composer_classify_screen "$CAPS_TMUX" "$leftbar" 1 '' '' '' opencode)
+  [ "$verdict" = busy ] || fail "the footer below a left-bar composer was missed ($verdict)"
+  verdict=$(fm_composer_classify_screen "$CAPS_TMUX" $'esc interrupt\n❯' 1 '' '' '' opencode)
+  [ "$verdict" = empty ] || fail "a busy phrase above the composer counted as a footer ($verdict)"
+  pass 'tmux recognizes adjacent footers below the proven composer'
+}
+
 test_matrix_grok_titled_bottom_border() {
   # Real idle grok: a bordered box whose BOTTOM border carries the model name.
   # The audit showed the title alone flipped tmux's geometry check to
@@ -858,6 +870,7 @@ test_matrix_herdr_halfblock_rule_bounds_bare_wrap
 test_matrix_omp_status_row_bounds_bare_composer
 test_matrix_pi_separated_needs_identity
 test_matrix_opencode_leftbar_signals
+test_tmux_away_busy_footer_below_proven_composer
 test_matrix_grok_titled_bottom_border
 test_matrix_kimi_bordered_shell_glyph_box
 test_matrix_claude_inside_zellij_ansi_dump
@@ -933,6 +946,118 @@ test_holds_text_survives_wrapping() {
   pass "fm_composer_holds_text: a wrapped typed line is proven, other text is not"
 }
 
+test_only_away_envelope_allows_a_leading_separator_exception() {
+  local mark=$'\342\201\243' visible actual expected screen rule
+  local away='FIRSTMATE_OP: v1 away-supervisor: Done' watcher='FIRSTMATE_OP: v1 watcher: Done'
+  local plain=$'styled=0\ncursor=0\nidentity=0'
+  local boxed=$'styled=1\ncursor=1\nidentity=0'
+  local frame='──────────────────────────'
+
+  printf -v screen '%s\n❯ %s\n%s' "$frame" "$away" "$frame"
+  fm_composer_is_claude_frame "$screen" 1 || fail 'the away fixture must show a Claude composer'
+  fm_composer_holds_text "$plain" "$screen" "$mark$away" claude-frame \
+    || fail 'Claude can omit the leading separator of a verified away envelope'
+  if fm_composer_holds_text "$plain" "$screen" "$mark${away%Done}Do${mark}ne" claude-frame; then
+    fail 'the Claude frame accepted a missing separator inside the payload'
+  fi
+
+  printf -v screen '%s\n❯ %s\n%s' "$frame" "$watcher" "$frame"
+  fm_composer_is_claude_frame "$screen" 1 || fail 'the watcher fixture must show a Claude composer'
+  if fm_composer_holds_text "$plain" "$screen" "$mark$watcher" claude-frame; then
+    fail 'the Claude frame accepted a missing separator from a watcher envelope'
+  fi
+  printf -v screen '%s\n❯ %s\n%s' "$frame" "$mark$watcher" "$frame"
+  fm_composer_is_claude_frame "$screen" 1 || fail 'the exact watcher fixture must show a Claude composer'
+  fm_composer_holds_text "$plain" "$screen" "$mark$watcher" claude-frame \
+    || fail 'exact watcher input must still pass the Claude frame comparison'
+
+  for actual in "$mark$away" "$mark$watcher" "$mark${away%Done}Do${mark}ne" "$mark$mark$away"; do
+    expected=pending-unproven
+    [ "$actual" != "$mark$away" ] || expected=pending
+    visible=${actual//"$mark"/}
+    printf -v rule '%*s' "$((${#visible} + 4))" ''
+    rule=${rule// /─}
+    printf -v screen '╭%s╮\n│ > %s │\n╰%s╯' "$rule" "$actual" "$rule"
+    assert_screen "boxed separator in $actual" "$expected" "$boxed" "$screen" 1
+  done
+  pass 'only the leading away separator is exempt from composer proof'
+}
+
+test_claude_frame_preserves_zero_width_joiner() {
+  local frame='──────────────────────────' screen
+  local caps=$'styled=1\ncursor=1\nidentity=0'
+  local joiner=$'\342\200\215'
+  local typed="${FM_OPERATIONAL_MARK}FIRSTMATE_OP: v1 away-supervisor: 👩${joiner}💻"
+
+  printf -v screen '%s\n❯ %s\n%s' "$frame" "$typed" "$frame"
+  fm_composer_is_claude_frame "$screen" 1 || fail 'the exact text must appear in a Claude frame'
+  fm_composer_holds_text "$caps" "$screen" "$typed" claude-frame \
+    || fail 'the Claude frame did not prove the unchanged draft with its joiner'
+
+  printf -v screen '%s\n❯ %s\n%s' "$frame" "${typed/"$joiner"/}" "$frame"
+  fm_composer_is_claude_frame "$screen" 1 || fail 'the changed text must appear in the same Claude frame'
+  if fm_composer_holds_text "$caps" "$screen" "$typed" claude-frame; then
+    fail 'the Claude frame proved a draft missing its zero-width joiner'
+  fi
+  pass 'Claude composer proof requires the original zero-width joiner'
+}
+
+# A narrow boxed composer wraps an away digest across rows. The read drops the
+# invisible leading separator and the spaces at each row's edges, so only the
+# leading separator and whitespace runs at row boundaries are exempt.
+boxed_wrapped_screen() {  # <buffer> <width>
+  local buf=$1 width=$2 offset=0 prompt='❯ ' chunk visible border out
+  printf -v border '%*s' "$((width + 4))" ''
+  border=${border// /─}
+  out="╭$border╮"
+  while :; do
+    chunk=${buf:offset:width}
+    visible=${chunk//"$FM_OPERATIONAL_MARK"/}
+    printf -v out '%s\n│ %s%s%*s │' "$out" "$prompt" "$visible" "$((width - ${#visible}))" ''
+    offset=$((offset + width))
+    [ "$offset" -lt "${#buf}" ] || break
+    prompt='  '
+  done
+  printf '%s\n╰%s╯' "$out" "$border"
+}
+
+test_boxed_wrapped_away_digest_is_proven() {
+  local caps=$'styled=1\ncursor=0\nidentity=1\nrows=20' typed screen
+  local mark=$'\342\201\243' watcher='FIRSTMATE_OP: v1 watcher: x'
+  typed="${FM_OPERATIONAL_MARK}FIRSTMATE_OP: v1 away-supervisor:   Supervisor escalate (1 event(s)):  fake-c1.status: done: PR https://example.test/pr/100"
+  screen=$(boxed_wrapped_screen "$typed" 34)
+  [ "$(printf '%s\n' "$screen" | wc -l)" -gt 3 ] || fail 'the digest fixture must wrap across rows'
+  fm_composer_holds_text "$caps" "$screen" "$typed" \
+    || fail 'a wrapped boxed composer holding exactly the away digest should prove it'
+  fm_composer_holds_text "$caps" "$screen" "${typed/escalate/escalated}" \
+    && fail 'a boxed composer holding other digest text must not prove it'
+  fm_composer_holds_text "$caps" "$screen" "${typed/'(1 event'/'(1  event'}" \
+    && fail 'an interior space change must not prove the digest'
+  screen=$(boxed_wrapped_screen "$watcher" 22)
+  if fm_composer_holds_text "$caps" "$screen" "$mark$watcher"; then
+    fail 'a boxed watcher envelope missing its separator must not be proven'
+  fi
+  screen=${screen/"FIRSTMATE_OP:"/"${mark}FIRSTMATE_OP:"}
+  fm_composer_holds_text "$caps" "$screen" "$mark$watcher" \
+    || fail 'the same boxed watcher envelope should be proven with its separator'
+  pass 'fm_composer_holds_text: a wrapped boxed away digest is proven, other text is not'
+}
+
+test_boxed_wrapped_doorbell_preserves_path_spacing() {
+  local caps=$'styled=1\ncursor=0\nidentity=1\nrows=20' screen
+  local first=": Firstmate instruction waiting: list '/tmp/project"
+  local last="notes/state/t1.inbox'/*.msg and act"
+  screen=$(boxed_wrapped_screen "$first$last" "${#first}")
+  fm_composer_holds_text "$caps" "$screen" "$first$last" \
+    || fail 'a wrapped boxed doorbell should prove the exact path'
+  fm_composer_holds_text "$caps" "$screen" "$first $last" \
+    || fail 'a single space is allowed at the doorbell wrap boundary'
+  if fm_composer_holds_text "$caps" "$screen" "$first  $last"; then
+    fail 'a wrapped boxed doorbell with two missing path spaces must not be proven'
+  fi
+  pass 'fm_composer_holds_text: a boxed doorbell rejects two missing spaces at a wrap'
+}
+
 # The update-picker recognizer on cursorless captures: picker rows with nothing
 # proven below are the live picker, while a proven-empty composer or exactly the
 # caller's typed text below them makes the rows retained history.
@@ -956,4 +1081,8 @@ test_update_picker_scan_cursorless() {
 }
 
 test_holds_text_survives_wrapping
+test_only_away_envelope_allows_a_leading_separator_exception
+test_claude_frame_preserves_zero_width_joiner
+test_boxed_wrapped_away_digest_is_proven
+test_boxed_wrapped_doorbell_preserves_path_spacing
 test_update_picker_scan_cursorless

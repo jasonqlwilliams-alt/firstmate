@@ -58,7 +58,8 @@ ack_handled_wakes() {  # <state> <drain-stderr>
 }
 
 # --- Phase 1: routine self-handled, queued; terminal caught after restart ---
-test_routine_then_terminal_after_restart() {
+test_routine_then_terminal_after_restart() (
+  fm_daemon_target_harness() { printf 'opencode'; }
   local dir state fakebin out drain_out drain_err status_file
   dir=$(make_supercase wd-lifecycle)
   state="$dir/state"
@@ -111,12 +112,13 @@ test_routine_then_terminal_after_restart() {
   printf '❯\n' > "$dir/pane.txt"
   afk_enter "$state"
   PATH="$fakebin:$PATH" FM_FAKE_TMUX_PANE_ALIVE=1 FM_FAKE_TMUX_SENT="$sent" \
+    FM_SUPERVISOR_BACKEND=tmux FM_SUPERVISOR_TARGET=%1 FM_SUPERVISOR_BINDING=%1:123:456 \
     FM_FAKE_TMUX_CAPTURE="$dir/pane.txt" FM_ESCALATE_BATCH_SECS=0 escalate_flush "$state" \
     || fail "escalate_flush failed for the buffered digest"
   [ "$(grep -c '\[ENTER\]' "$sent")" -eq 1 ] || fail "buffered digest was not submitted exactly once"
   [ ! -s "$state/.subsuper-escalations" ] || fail "buffer not cleared after a successful flush"
   pass "lifecycle: routine self-handles, terminal survives a watcher restart, buffers once, no dup, injects once"
-}
+)
 
 # --- Phase 2: stale working-pane transient -> persistent -> resumed ----------
 test_stale_pane_transient_persistent_resume() {
@@ -268,7 +270,7 @@ SH
 )
 
 test_away_daemon_reports_closed_paused_window_once() (
-  local tmux_bin socket dir state win marker buffer tick current i pid=''
+  local tmux_bin socket dir state win marker buffer notifications tick current i pid=''
   tmux_bin=$(command -v tmux) || { echo "skip: tmux is required for the away endpoint regression"; return 0; }
   socket="fm-away-gone-$$-$RANDOM"
   dir=$(fm_test_tmproot fm-away-gone) || fail "could not create the away endpoint fixture"
@@ -315,8 +317,9 @@ test_away_daemon_reports_closed_paused_window_once() (
     sleep 0.1
   done
   [ "$i" -lt 150 ] || fail "the away daemon did not run later housekeeping"
-  [ "$(cat "$buffer")" = "$win (the recorded endpoint is gone)" ] \
-    || fail "expected exactly one endpoint-loss escalation: $(cat "$buffer")"
+  notifications=$(fm_afk_escalation_text < "$buffer") || fail "could not read the buffered endpoint-loss notification"
+  [ "$notifications" = "$win (the recorded endpoint is gone)" ] \
+    || fail "expected exactly one endpoint-loss escalation: $notifications"
   [ ! -e "$marker" ] || fail "the unchanged pause declaration restarted tracking after closure"
   pass "away daemon escalates a closed paused window once and retires pause tracking"
 )
