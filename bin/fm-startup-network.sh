@@ -502,7 +502,8 @@ run_sweeps() {  # <lock-pid> <owner-generation> <sweep-budget>
   if [ "$FM_SESSION_OWNER_KIND" = startup ]; then
     fm_lock_try_acquire "$claim" startup-network || return 75
   else
-    deadline=$((budget + $(summary_budget) + 2))
+    # Reserve 10 seconds for failed summary cleanup plus the timeout's kill grace.
+    deadline=$((budget + $(summary_budget) + 2 + 10 + 1))
     reap_mode=(--deadline-only)
     until fm_lock_try_acquire "$claim" startup-network; do
       [ "$((SECONDS - began))" -lt "$deadline" ] || return 124
