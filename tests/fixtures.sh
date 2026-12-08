@@ -316,3 +316,101 @@ make_stubs() {
   fm_test_fake_sleep_noop "$fakebin"
   printf '%s\n' "$fakebin"
 }
+
+fm_test_unset_codex_workload_identity() {
+  unset OPENAI_FEDERATION_RULE_ID OPENAI_IDENTITY_TOKEN_FILE OPENAI_IDENTITY_TOKEN_SOURCE \
+    OPENAI_SPIFFE_AUDIENCE OPENAI_SPIFFE_ID SPIFFE_ENDPOINT_SOCKET OPENAI_WORKLOAD_IDENTITY_CONTEXT
+}
+
+fm_test_fake_codex_tier() {
+  local fakebin=$1 today=$2 status=$3 runway=$4 credits=$5
+  local source=${6:-oauth} account=${7:-account-a} login=${8:-account-a} email=${9:-a@example.test} date_bin
+  date_bin=$(command -v date)
+  cat > "$fakebin/date" <<SH
+#!/bin/sh
+if [ "\${1:-}" = '+%Y-%m-%d' ]; then
+  dir=\${0%/*}
+  if [ -f "\$dir/quota-axi.log" ] && [ -f "\$dir/date-after-quota" ]; then
+    cat "\$dir/date-after-quota"
+  else
+    printf '%s\\n' '$today'
+  fi
+else
+  exec '$date_bin' "\$@"
+fi
+SH
+  cat > "$fakebin/quota-axi" <<'SH'
+#!/bin/sh
+dir=${0%/*}
+printf '%s\n' "$CODEX_HOME" "$*" >> "$dir/quota-axi.log"
+case " $* " in
+  *" --profile-only "*) ;;
+  *) exit 1 ;;
+esac
+if [ -f "$dir/quota-axi-unsupported" ]; then
+  printf '%s\n' 'unknown argument: --profile-only' >&2
+  exit 2
+fi
+[ -z "${QUOTA_AXI_SNAPSHOT:-}" ] || exit 1
+if [ -f "$dir/replace-opt-in" ]; then
+  mv "$dir/replace-opt-in" "${FM_TEST_CODEX_OPT_IN:?}" || exit 1
+elif [ -f "$dir/remove-opt-in" ]; then
+  rm "${FM_TEST_CODEX_OPT_IN:?}" || exit 1
+fi
+cat "$dir/quota-axi.json" || exit 1
+if [ -f "$dir/quota-axi-failed" ]; then
+  exit 1
+fi
+SH
+  jq -n --arg status "$status" --arg runway "$runway" --arg source "$source" \
+    --arg account "$account" --argjson credits "$credits" '
+    (if $runway == "exhausted_now" then 0 else 40 end) as $allowance |
+    {schemaVersion:5, providers:[{
+      provider:"codex", source:$source, account:{accountId:$account,email:"a@example.test"}, credits:$credits,
+      windows:[{id:"weekly",label:"week",kind:"weekly",percentRemaining:$allowance}],
+      state:{status:$status, stale:($status == "stale")},
+      quotaSemantics:{status:"known", effectiveAvailability:[
+        {scope:"all_models", status:"known", effectivePercentRemaining:$allowance, boundedBy:["weekly"], runway:{status:$runway}}
+      ]}
+    }]}
+  ' > "$fakebin/quota-axi.json"
+  jq -cn --arg id "$login" --arg email "$email" '
+    {id:4,result:{account:{type:"chatgpt",email:$email},
+      workspaceRouting:{chatgptAccountId:$id,backendOrigin:"https://chatgpt.com"}}}
+  ' > "$fakebin/codex-login"
+  printf '%s\n' '{"id":2,"result":{"config":{"model_provider":"openai","model":"gpt-6.2-sol"},"layers":[]}}' > "$fakebin/codex-config.json"
+  printf '%s\n' '{"id":3,"result":{"requirements":null}}' > "$fakebin/codex-requirements.json"
+  cat > "$fakebin/codex" <<'SH'
+#!/bin/sh
+if [ "${1:-}" = app-server ]; then
+  printf '%s\n' "${CODEX_HOME:-}" > "${0%/*}/codex-profile-home"
+  while IFS= read -r req; do
+    method=$(printf '%s\n' "$req" | jq -r .method)
+    case "$method" in
+      initialize) printf '%s\n' '{"id":1,"result":{}}' ;;
+      config/read)
+        [ "$(printf '%s\n' "$req" | jq -r .params.cwd)" = "$(pwd -P)" ] || exit 1
+        pwd -P > "${0%/*}/codex-profile-project"
+        cat "${0%/*}/codex-config.json"
+        ;;
+      configRequirements/read)
+        printf '%s\n' "$req" | jq -e 'has("params") | not' >/dev/null || exit 1
+        cat "${0%/*}/codex-requirements.json"
+        ;;
+      account/read) cat "${0%/*}/codex-login" ;;
+    esac
+  done
+else
+  printf 'codex_home=%s\n' "${CODEX_HOME:-}"
+  if [ -n "${OPENAI_API_KEY+x}${CODEX_API_KEY+x}${CODEX_ACCESS_TOKEN+x}${OPENAI_BASE_URL+x}" ] ||
+     [ -n "${OPENAI_FEDERATION_RULE_ID+x}${OPENAI_IDENTITY_TOKEN_FILE+x}${OPENAI_IDENTITY_TOKEN_SOURCE+x}" ] ||
+     [ -n "${OPENAI_SPIFFE_AUDIENCE+x}${OPENAI_SPIFFE_ID+x}${SPIFFE_ENDPOINT_SOCKET+x}${OPENAI_WORKLOAD_IDENTITY_CONTEXT+x}" ]; then
+    printf 'credential_overrides=present\n'
+  else
+    printf 'credential_overrides=unset\n'
+  fi
+  printf 'arg=%s\n' "$@"
+fi
+SH
+  chmod +x "$fakebin/date" "$fakebin/quota-axi" "$fakebin/codex"
+}

@@ -41,6 +41,7 @@ bin/                 tracked helper scripts (see AGENTS.md section 2 for the fir
 .env                 optional Relay pairing token and mail-plane credentials (see "Relay" and "Mail plane" below); LOCAL, gitignored
 config/crew-harness  static crewmate harness override (see "Harness support" below)
 config/claude-permission-mode  Claude worker permission posture (see "Claude permission mode" below)
+config/codex-service-tier  opt-in Codex fast mode for new Codex launches (see "Codex service tier" below)
 config/crew-dispatch.json  firstmate-maintained, human-editable dispatch rules (see "Crew dispatch profiles" below)
 config/cursor-model-allowlist  spawn-time Cursor model lock (see "Cursor model allowlist" below)
 config/secondmate-harness  primary's secondmate launch profile (see "Harness support" below)
@@ -757,6 +758,62 @@ Any other value, or an unreadable file, refuses every spawn from that home, whic
 The [primary cold-start command](primary-recovery.md) uses the same resolver before creating a launch pane.
 The file is a captain-wide safety preference, so it is inherited into secondmate homes under the [`secondmate-provisioning`](../.agents/skills/secondmate-provisioning/SKILL.md) inherited-local-material contract; a secondmate's own Claude crewmates then launch on the same posture.
 The [Claude adapter reference](../.agents/skills/harness-adapters/references/harness/claude.md) records the verified shape of both launches and which once-per-machine dialog each one can meet.
+
+## Codex service tier (config/codex-service-tier)
+
+The optional local, gitignored `config/codex-service-tier` opts the primary home's new managed Codex ships and scouts into standard Fast speed, including when they relaunch.
+An absent file preserves Codex launch defaults in every home.
+A local opt-in in a secondmate home selects Standard and produces a launch notice for that secondmate or its Codex workers.
+Raw launch commands and other harnesses ignore this setting.
+Include the `credit-cap` line when the quota report includes a purchased credit balance or workspace credits used or remaining.
+
+```text
+fast
+credit-cap 500
+```
+
+Use one space after `credit-cap` and omit comments and blank lines.
+The local date must be on or before December 31, 2026, both before preflight and at the final tier decision.
+`fm-spawn` runs a bounded, file-profile-only quota-axi probe in its own environment before Herdr presentation setup.
+It matches the reported ChatGPT workspace ID and sign-in email against the Codex executable's native account response using configuration from the project checkout that `fm-spawn` resolves before worker placement.
+Fast requires the default Codex home at `$HOME/.codex` and a verified launch model.
+Without an explicit launch model, Firstmate checks Codex's effective model and the configuration layers returned by its app server.
+A missing or unresolved model, unavailable layer information, or a disabled project layer that names a different model selects Standard.
+A Fast launch pins the checked executable, model, default Codex home, and OpenAI provider and clears API-key, endpoint, and OpenAI workload identity environment overrides.
+Listing `CODEX_HOME` or any of those override names in `config/launch-env-allowlist` skips the Fast probe and selects Standard with the allowed pane settings intact.
+An alternate caller `CODEX_HOME`, a nonempty caller API-key, token, or endpoint override, or the presence of a caller workload identity setting also selects Standard.
+Fast requires quota-axi 0.1.44 or later with `--profile-only` and Codex with effective configuration and workspace account information available through its app server.
+A custom inference provider, provider `env_key`, alternate endpoint, credential override, managed Fast-off policy, or unresolved inference configuration selects Standard.
+An unavailable or mismatched reading, a rate limit, or exhausted or unknown applicable model quota selects Standard.
+The guard applies account-wide quota and any named quota for the selected model.
+For example, the `codex_bengalfox` window applies to GPT-5.3-Codex-Spark, while Sol and Astra can use the account-wide quota when their own windows are absent.
+An unresolved model mapping selects Standard, including other models whose only reported quota is account-wide.
+When plan allowance is exhausted, Fast requires verified remaining credits and capacity under any reported workspace credit limit.
+Malformed, unreadable, and expired opt-ins also select Standard.
+With a present opt-in, `fm-spawn` sets the selected tier on the Codex command line for that launch, leaving the user's Codex configuration file alone.
+
+Fast consumes the plan allowance at a higher rate and can continue on purchased credits.
+When opting in with a credit balance, record once for the rollout the quota report's `account.accountId`, `account.email`, and `credits.remaining` in the primary home's gitignored `state/codex-credit-baseline`, in that order on one line with single spaces.
+Create the baseline with mode 0600 from the start, for example by setting `umask 077` before creating it.
+For example, a baseline of 1,000 credits and a cap of 500 credits stop Fast once the balance reaches 500.
+Choose the cap in credits using the account's purchase details.
+A missing, mismatched, or non-private baseline, a missing required balance or cap, or an unlimited balance selects Standard.
+A verified balance above the baseline or a reached cap stops Fast for the rest of the rollout, even if the balance later changes.
+Reported workspace credits used can also trigger the stop when they reach the configured cap for the workspace and login recorded in the private baseline.
+The workspace counter can include usage from before the rollout, which can stop Fast earlier than the balance-based calculation.
+The baseline cap is approximate because reloads that leave the balance at or below the baseline can hide spending up to the reloaded amount.
+Keep the original baseline and the resulting `state/codex-credit-rollout-stopped` marker for the duration of the rollout.
+Date-only tracking applies when the opt-in has no cap and the report provides neither a credit balance nor workspace credits used or remaining.
+A workspace report with only percentages can qualify for date-only Fast while plan allowance remains.
+Reported workspace credits used or remaining without a usable purchased balance select Standard, even when the reported credits used are below the configured cap.
+
+`fm-spawn` emits the fallback reason before it sends the launch command.
+A running worker keeps its selected tier until the next launch, including if it encounters a rate limit after startup.
+Firstmate keeps the opt-in, login identity, and balance local to the primary home.
+To roll back, delete `config/codex-service-tier` in the primary.
+An opt-in change or removal during the probe selects Standard and preserves the rollout's prior stop state.
+`fm-spawn` rechecks the opt-in, stop state, and expiry after endpoint setup, before typing a Fast launch command into the pane.
+The [Codex adapter reference](../.agents/skills/harness-adapters/references/harness/codex.md) records the CLI flag smoke check.
 
 ## Worker launch environment (config/launch-env-allowlist)
 

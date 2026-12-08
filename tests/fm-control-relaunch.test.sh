@@ -19,8 +19,8 @@
 #      agent exited.
 set -u
 
-# shellcheck source=tests/lib.sh
-. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+# shellcheck source=tests/fixtures.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fixtures.sh"
 # shellcheck source=/dev/null
 . "$ROOT/bin/fm-control-lib.sh"
 # shellcheck source=/dev/null
@@ -1092,6 +1092,68 @@ test_harness_switch_moves_the_record_and_clears_prior_wiring() {
   [ "$(journal_field "$dir" rl4 to_harness)" = codex ] || fail "the journal should record the target harness"
   pass "fm-control relaunch: switching harness is one ordinary relaunch, and the old wiring goes with the old agent"
 }
+
+test_relaunch_reevaluates_codex_service_tier() (
+  local dir out scenario login control_out
+  local OPENAI_API_KEY='' CODEX_API_KEY='' CODEX_ACCESS_TOKEN='' OPENAI_BASE_URL='' QUOTA_AXI_SNAPSHOT=''
+  export OPENAI_API_KEY CODEX_API_KEY CODEX_ACCESS_TOKEN OPENAI_BASE_URL QUOTA_AXI_SNAPSHOT
+  fm_test_unset_codex_workload_identity
+  for scenario in fast mismatch pane-credential secondmate-absent secondmate-worker; do
+    dir=$(new_case "codex-tier-$scenario" rl-tier)
+    add_ship_task "$dir" rl-tier claude
+    mkdir -p "$dir/home/config"
+    if [ "$scenario" != secondmate-absent ]; then
+      printf 'fast\n' > "$dir/home/config/codex-service-tier"
+    fi
+    login=account-a
+    [ "$scenario" != mismatch ] || login=account-b
+    if [[ "$scenario" == secondmate-* ]]; then
+      printf 'secondmate-fixture\n' > "$dir/home/.fm-secondmate-home"
+    fi
+    fm_test_fake_codex_tier "$dir/fakebin" 2026-12-06 fresh through_reset null oauth account-a "$login"
+    if [ "$scenario" = pane-credential ]; then
+      printf 'OPENAI_API_KEY\n' > "$dir/home/config/launch-env-allowlist"
+    fi
+    printf 'codex' > "$dir/fake/becomes"
+    control_out=$(CODEX_HOME="$dir/user-home/.codex" run_control "$dir" rl-tier relaunch --harness codex --model gpt-6.2-sol --note "switching runtime")
+    expect_code 0 "$?" "codex relaunch ($scenario) should succeed"$'\n'"$control_out"
+    out=$(cd "$dir/wt" && HOME="$dir/pane-home" CODEX_HOME="$dir/pane-codex" PATH="$dir/fakebin:$PATH" \
+      OPENAI_API_KEY=pane-key CODEX_API_KEY=pane-codex-key CODEX_ACCESS_TOKEN=pane-token OPENAI_BASE_URL=https://pane.example.test \
+      OPENAI_FEDERATION_RULE_ID=pane-rule OPENAI_IDENTITY_TOKEN_FILE=pane-file OPENAI_IDENTITY_TOKEN_SOURCE=spiffe \
+      OPENAI_SPIFFE_AUDIENCE=pane-audience OPENAI_SPIFFE_ID=pane-id SPIFFE_ENDPOINT_SOCKET=pane-socket \
+      OPENAI_WORKLOAD_IDENTITY_CONTEXT=pane-context \
+      bash -c "$(tail -n 1 "$dir/fake/literal")" 2>&1) || fail "replacement pane launch failed: $out"
+    if [[ "$scenario" == secondmate-* ]]; then
+      if [ "$scenario" = secondmate-worker ]; then
+        assert_contains "$out" 'arg=service_tier="default"' "a secondmate replacement with an opt-in must select Standard"
+      else
+        assert_not_contains "$out" 'arg=service_tier=' "an absent opt-in must preserve the secondmate replacement's defaults"
+      fi
+      assert_absent "$dir/fakebin/quota-axi.log" "secondmate relaunch must bypass the Fast preflight"
+      continue
+    fi
+    if [ "$scenario" = fast ]; then
+      assert_contains "$out" 'arg=service_tier="fast"' "native quota without a balance permits date-only Fast"
+      assert_contains "$out" 'arg=model_provider="openai"' "the replacement must pin the verified provider"
+      assert_contains "$out" "codex_home=$dir/user-home/.codex" "the replacement must use the checked default Codex home"
+      assert_contains "$out" $'arg=--model\narg=gpt-6.2-sol' "the replacement must launch the checked model explicitly"
+      assert_contains "$out" 'credential_overrides=unset' "the Fast replacement must clear credential overrides"
+    elif [ "$scenario" = pane-credential ]; then
+      assert_contains "$out" 'arg=service_tier="default"' "the allowlisted key must select Standard"
+      assert_contains "$control_out" 'OPENAI_API_KEY is retained by the launch environment allowlist' "the relaunch must report the retained key"
+      assert_contains "$out" 'credential_overrides=present' "the replacement must receive its allowlisted key"
+      assert_absent "$dir/fakebin/quota-axi.log" "the allowlisted key must bypass the Fast preflight"
+      continue
+    else
+      assert_contains "$out" 'arg=service_tier="default"' "an account mismatch selects Standard"
+      assert_contains "$control_out" "destination login" "fm-spawn should say why Fast was skipped"
+      assert_contains "$out" "codex_home=$dir/pane-codex" "the Standard replacement must preserve the pane's Codex home"
+      assert_contains "$out" 'credential_overrides=present' "the Standard replacement must preserve the pane's environment"
+    fi
+    assert_grep "$dir/user-home/.codex" "$dir/fakebin/quota-axi.log" "fm-spawn must preflight the replacement using its default Codex home"
+  done
+  pass "fm-control relaunch rechecks the Codex opt-in before sending the replacement command"
+)
 
 test_harness_switch_does_not_carry_the_old_profile_axes() {
   local dir out rc
@@ -3929,6 +3991,7 @@ test_disabled_relaunch_clears_prior_trace_context
 test_relaunch_appends_the_progress_note_to_the_instructions
 test_relaunch_requires_a_note_for_a_ship_task
 test_harness_switch_moves_the_record_and_clears_prior_wiring
+test_relaunch_reevaluates_codex_service_tier || exit $?
 test_harness_switch_does_not_carry_the_old_profile_axes
 test_harness_switch_resolves_a_prefixed_recorded_harness
 test_prefixed_recorded_harness_requires_explicit_replacement

@@ -305,6 +305,9 @@
 #   worktree, or record exists and names the accepted values. The file is read
 #   on every spawn and relaunch, so a change reaches the next launch without a
 #   restart, and it is inherited into secondmate homes (bin/fm-config-inherit-lib.sh).
+# Codex service tier (config/codex-service-tier):
+#   Managed Codex launches check the opt-in in fm-spawn's environment.
+#   See docs/configuration.md for the opt-in format, safeguards, and rollback.
 # Cursor model allowlist (config/cursor-model-allowlist):
 #   Spawn-time lock on every cursor launch (ship, scout, secondmate, relaunch).
 #   After the live --list-models catalog check, the requested id must match a
@@ -321,6 +324,8 @@
 # Launch templates live in launch_template() below; placeholders replaced before launch:
 #     __BRIEF__    absolute path to data/<task-id>/brief.md
 #     __CLAUDEPERMFLAG__ the claude permission flag selected by config/claude-permission-mode
+#     __CODEXCOMMAND__ the Codex command and any checked launch environment
+#     __CODEXTIERFLAGS__ the Codex per-launch tier override
 #     __PIBIN__    quoted concrete Pi-family executable path resolved from PATH
 #     __PITUIMODE__ optional --tui-mode regular when that executable advertises it
 #     __PIPOSTURE__ optional review-only Pi flags from --pi-posture system-vault-review
@@ -1930,9 +1935,9 @@ launch_template() {
     claude) printf '%s' 'CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false CLAUDE_CODE_SEND_FEEDBACK=0 __HARNESSBIN__ __CLAUDEPERMFLAG__ --settings '\''{"feedbackDrafts":"off","attribution":{"commit":"","pr":"","sessionUrl":false}}'\'' __MODELFLAG____EFFORTFLAG__"$(__OPINPUT__ encode launch-brief < __BRIEF__)"' ;;
     codex)
       if [ "$kind" = secondmate ]; then
-        printf '%s' '__HARNESSBIN__ __MODELFLAG____EFFORTFLAG__--dangerously-bypass-approvals-and-sandbox "$(__OPINPUT__ encode launch-brief < __BRIEF__)"'
+        printf '%s' '__CODEXCOMMAND__ __CODEXTIERFLAGS____MODELFLAG____EFFORTFLAG__--dangerously-bypass-approvals-and-sandbox "$(__OPINPUT__ encode launch-brief < __BRIEF__)"'
       else
-        printf '%s' '__HARNESSBIN__ __MODELFLAG____EFFORTFLAG__--dangerously-bypass-approvals-and-sandbox -c "notify=[\"bash\",\"-c\",\"touch __TURNEND__\"]" "$(__OPINPUT__ encode launch-brief < __BRIEF__)"'
+        printf '%s' '__CODEXCOMMAND__ __CODEXTIERFLAGS____MODELFLAG____EFFORTFLAG__--dangerously-bypass-approvals-and-sandbox -c "notify=[\"bash\",\"-c\",\"touch __TURNEND__\"]" "$(__OPINPUT__ encode launch-brief < __BRIEF__)"'
       fi
       ;;
     opencode) printf '%s' 'OPENCODE_CONFIG_CONTENT='\''{"permission":{"*":"allow"}}'\'' __HARNESSBIN__ __MODELFLAG__--prompt "$(__OPINPUT__ encode launch-brief < __BRIEF__)"' ;;
@@ -2253,8 +2258,10 @@ resolve_launch_executables() {
           echo "error: $HARNESS executable not found on PATH; refusing relaunch before stop" >&2
           exit 1
         }
-        LAUNCH=${LAUNCH//__HARNESSBIN__/"$(shell_quote "$TARGET_BIN")"}
-      else
+        if [ "$HARNESS" != codex ]; then
+          LAUNCH=${LAUNCH//__HARNESSBIN__/"$(shell_quote "$TARGET_BIN")"}
+        fi
+      elif [ "$HARNESS" != codex ]; then
         LAUNCH=${LAUNCH//__HARNESSBIN__/$HARNESS}
       fi
       ;;
@@ -3346,6 +3353,50 @@ fi
 if [ -e "$STATE/$ID.backlog-close" ] || [ -L "$STATE/$ID.backlog-close" ]; then
   echo "error: task $ID has a pending authoritative backlog close at $STATE/$ID.backlog-close; finish or repair that close before dispatching a new worker" >&2
   exit 1
+fi
+
+if [ "$HARNESS" = codex ] && [ "$RAW_LAUNCH" -eq 0 ]; then
+  codex_tier_result=
+  codex_launch_env_overrides=(
+    OPENAI_API_KEY CODEX_API_KEY CODEX_ACCESS_TOKEN OPENAI_BASE_URL
+    OPENAI_FEDERATION_RULE_ID OPENAI_IDENTITY_TOKEN_FILE OPENAI_IDENTITY_TOKEN_SOURCE
+    OPENAI_SPIFFE_AUDIENCE OPENAI_SPIFFE_ID SPIFFE_ENDPOINT_SOCKET OPENAI_WORKLOAD_IDENTITY_CONTEXT
+  )
+  codex_tier_file="$CONFIG/codex-service-tier"
+  codex_tier_secondmate=0
+  codex_tier_home=${HOME:+$HOME/.codex}
+  if [ "$KIND" = secondmate ]; then
+    codex_tier_secondmate=1
+    codex_tier_file="$PROJ_ABS/config/codex-service-tier"
+  elif [ -e "$FM_HOME/$SUB_HOME_MARKER" ] || [ -L "$FM_HOME/$SUB_HOME_MARKER" ]; then
+    codex_tier_secondmate=1
+    codex_tier_file="$FM_HOME/config/codex-service-tier"
+  fi
+  [[ "$codex_tier_file" = /* ]] || codex_tier_file="$PWD/$codex_tier_file"
+  if [ "$(fm_config_source_present "$codex_tier_file" 2>/dev/null)" != 0 ]; then
+    codex_tier_allowlisted_env=
+    for codex_env_name in CODEX_HOME "${codex_launch_env_overrides[@]}"; do
+      if [[ $'\n'"$LAUNCH_ENV_NAMES"$'\n' == *$'\n'"$codex_env_name"$'\n'* ]]; then
+        codex_tier_allowlisted_env=$codex_env_name
+        break
+      fi
+    done
+    if [ "$codex_tier_secondmate" = 1 ]; then
+      codex_tier_result='the rollout is primary-home only'
+    elif [ -n "$codex_tier_allowlisted_env" ]; then
+      codex_tier_result="$codex_tier_allowlisted_env is retained by the launch environment allowlist"
+    elif [ "${CODEX_HOME-$codex_tier_home}" != "$codex_tier_home" ]; then
+      codex_tier_result='Fast requires the default Codex home'
+    elif codex_tier_bin=$(resolve_spawn_executable codex); then
+      codex_tier_result=$(
+        cd -- "$PROJ_ABS" || exit 1
+        CODEX_HOME="$codex_tier_home" "$SCRIPT_DIR/fm-codex-tier-launch.sh" \
+          "$codex_tier_file" "$STATE" "$MODEL" "$codex_tier_bin"
+      ) || codex_tier_result='Codex preflight failed'
+    else
+      codex_tier_result='Codex preflight failed'
+    fi
+  fi
 fi
 
 W="fm-$ID"
@@ -5029,6 +5080,46 @@ LAUNCH=${LAUNCH//__MODELFLAG__/$MODELFLAG}
 LAUNCH=${LAUNCH//__EFFORTFLAG__/$EFFORTFLAG}
 LAUNCH=${LAUNCH//__PIPOSTURE__/$PI_POSTURE_FLAGS}
 LAUNCH=${LAUNCH//__CLAUDEPERMFLAG__/$CLAUDE_PERM_FLAG}
+spawn_apply_codex_tier() {
+  [ "$HARNESS" = codex ] && [ "$RAW_LAUNCH" -eq 0 ] || return 0
+  local codex_command=codex codex_tier_flags='' codex_tier_reason=$codex_tier_result
+  local checked_config=$codex_tier_result checked_model='' codex_env_name
+  if [[ "$checked_config" = *$'\n'model\ * ]]; then
+    checked_model=${checked_config##*$'\n'model }
+    checked_config=${checked_config%$'\n'model *}
+  fi
+  if [ "$RELAUNCH" -eq 1 ]; then
+    codex_command=$(shell_quote "$TARGET_BIN")
+  fi
+  case "$checked_config" in
+    fast|fast$'\n'credit-cap\ *)
+      if [ "$RELAUNCH" -eq 1 ] && [ "$TARGET_BIN" != "$codex_tier_bin" ]; then
+        codex_tier_reason='the replacement Codex executable differs from the checked executable'
+      else
+        codex_tier_reason=$("$SCRIPT_DIR/fm-codex-tier-launch.sh" --recheck \
+          "$codex_tier_file" "$STATE_REAL" "$checked_config") || codex_tier_reason='Codex preflight recheck failed'
+      fi
+      if [ -z "$codex_tier_reason" ]; then
+        codex_command=/usr/bin/env
+        for codex_env_name in "${codex_launch_env_overrides[@]}"; do
+          codex_command+=" -u $codex_env_name"
+        done
+        codex_command+=" CODEX_HOME=$(shell_quote "$codex_tier_home") $(shell_quote "$codex_tier_bin")"
+        codex_tier_flags='--enable fast_mode -c '\''service_tier="fast"'\'' -c '\''model_provider="openai"'\'' '
+        codex_tier_flags+="$(model_flag_for_harness codex "$checked_model")"
+      fi
+      ;;
+  esac
+  if [ -n "$codex_tier_reason" ]; then
+    codex_tier_flags='-c '\''service_tier="default"'\'' '
+    printf 'notice: codex fast mode skipped (%s); launching in standard mode\n' "$codex_tier_reason" >&2
+  fi
+  LAUNCH=${LAUNCH//__CODEXCOMMAND__/"$codex_command"}
+  LAUNCH=${LAUNCH//__CODEXTIERFLAGS__/"$codex_tier_flags"}
+}
+if [ "$KIND" = secondmate ]; then
+  spawn_apply_codex_tier
+fi
 if [ "$HARNESS" = rovo ]; then
   ROVOCONFIGOVERRIDE=$(rovo_config_override_flag "$EFFORT" "$DATA" "$STATE" "$ID") || {
     echo "error: could not resolve this task's home paths for rovo's allowedExternalPaths grant" >&2
@@ -5177,6 +5268,10 @@ if [ -n "$SPAWN_TRACEPARENT" ]; then
     LAUNCH="unset TRACEPARENT; $LAUNCH"
   fi
 fi
+sleep 0.3
+if [ "$KIND" != secondmate ]; then
+  spawn_apply_codex_tier
+fi
 if [ "$LAUNCH_ENV_ENABLED" = 1 ]; then
   LAUNCH_ENV_PREFIX='/usr/bin/env -i'
   for env_name in HOME PATH USER LOGNAME SHELL TERM COLORTERM LANG LC_ALL LC_CTYPE \
@@ -5197,7 +5292,6 @@ if [ "$LAUNCH_ENV_ENABLED" = 1 ]; then
   fi
   LAUNCH="$LAUNCH_ENV_PREFIX /bin/sh -c $(shell_quote "$LAUNCH")"
 fi
-sleep 0.3
 spawn_send_literal "$T" "$LAUNCH"
 sleep 0.3
 if [ "${HERDR_PROJECTED:-0}" -eq 1 ]; then
