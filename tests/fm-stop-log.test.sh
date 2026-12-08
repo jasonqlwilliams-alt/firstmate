@@ -113,9 +113,10 @@ test_daily_entry_fields() {
     "$file" "longest stretch"
   assert_grep '| 2026-03-03 04:12:15 PM PT | 2026-03-04 07:17:27 AM PT | 15h 05m 12s |' "$file" "watcher gap"
   assert_no_grep '11:00:00 AM PT | 2026-03-03 11:05:00' "$file" "a gap of exactly 300 s was listed"
-  assert_grep '| Go\|ahead | 2026-03-03 04:10:37 PM PT | 2026-03-03 04:18:45 PM PT |' "$file" "answered card"
-  assert_grep '| Budget | 2026-03-03 04:21:52 PM PT | 2026-03-04 07:12:59 AM PT |' "$file" "overnight card"
-  pass "daily entry holds every field"
+  assert_grep '| [withheld] | 2026-03-03 04:10:37 PM PT | 2026-03-03 04:18:45 PM PT | 8m 08s |' "$file" "answered card"
+  assert_grep '| [withheld] | 2026-03-03 04:21:52 PM PT | 2026-03-04 07:12:59 AM PT | 14h 51m 07s |' "$file" "overnight card"
+  assert_no_grep Budget "$file" "plain headers are withheld from the report"
+  pass "daily entry records card timing without header text"
 }
 
 test_backfill_counts_from_the_last_entry() {
@@ -157,24 +158,37 @@ test_scheduled_run_fills_missed_days() {
 }
 
 test_explicit_backfill_session_and_initial_cutoff() {
-  local file
+  local file prior original
   make_history qa
+  original=$TRANSCRIPT
+  compact_at '2026-03-02 07:50:00' 123456 321
   live_helm '99999999-2222-3333-4444-555555555555'
+  TRANSCRIPT="$TRANSCRIPTS/99999999-2222-3333-4444-555555555555.jsonl"
+  compact_at '2026-03-04 09:00:00' 12345 900
+  stop_log '2026-03-05 09:00:00' --date 2026-03-04
+  expect_code 0 "$RC" "initial report: $OUT"
+  prior=$(cat "$OUTDIR/firstmate-stop-log-20260304.md")
   stop_log '2026-03-05 09:00:00' --catch-up-from 2026-03-02 \
     --since 2026-03-02T07:51 --backfill-session "$SESSION"
   expect_code 0 "$RC" "backfill: $OUT"
   file="$OUTDIR/firstmate-stop-log-20260302.md"
-  assert_grep '| New compacts since the last entry | 1 (counted from 2026-03-02 07:51:00 AM PT) |' \
-    "$file" "the QA session supplies its first compact and uses the initial cutoff"
+  assert_grep "| \`$SESSION\` | 2026-03-02 09:03:38 PM PT | 967,335 | 74,495 |" \
+    "$file" "the QA session supplies its first compact"
+  assert_no_grep 123,456 "$file" "a compact before the explicit cutoff is excluded"
   file="$OUTDIR/firstmate-stop-log-20260303.md"
   assert_grep '| 2026-03-03 02:17:11 PM PT | 967,418 | 77,803 |' "$file" "second compact"
   assert_no_grep 967,335 "$file" "the first compact is not new on the second day"
   file="$OUTDIR/firstmate-stop-log-20260304.md"
   assert_grep '| 2026-03-04 08:13:27 PM PT | 967,070 | 71,497 |' "$file" "third compact"
   assert_no_grep 967,418 "$file" "the second compact is not new on the third day"
+  assert_equals "$prior" "$(sed '/^### Backfilled compacts/,$d' "$file")" "backfill preserves the existing report"
+  TRANSCRIPT=$original
+  compact_at '2026-03-04 22:00:00' 515151 700
   stop_log '2026-03-05 09:00:00' --date 2026-03-04
   expect_code 0 "$RC" "daily mode without the backfill allowlist"
-  assert_no_grep 967,070 "$file" "a one-time backfill ID does not authorize future discovery"
+  assert_grep '| 2026-03-04 08:13:27 PM PT | 967,070 | 71,497 |' "$file" "manual regeneration preserves the backfill"
+  assert_grep '| 2026-03-04 09:00:00 AM PT | 12,345 | 900 |' "$file" "verified daily compact is retained"
+  assert_no_grep 515,151 "$file" "a one-time backfill ID does not authorize future discovery"
   pass "backfill uses explicit historical IDs and advances the compact cutoff each day"
 }
 
@@ -200,8 +214,10 @@ test_scheduled_run_revisits_overnight_card() {
   rm "$FMHOME/state/.watch-cycle-exits.log"
   stop_log '2026-03-05 00:10:00' --catch-up-from 2026-03-03
   expect_code 0 "$RC" "report after the card was answered: $OUT"
-  assert_grep '| Overnight | 2026-03-03 11:45:00 PM PT | 2026-03-04 07:00:00 AM PT |' "$file" "card appears on the opening day"
-  assert_grep '| [header withheld: may contain a credential] | 2026-03-03 11:48:00 PM PT |' "$file" "late credential label with an underscore"
+  assert_grep '| [withheld] | 2026-03-03 11:45:00 PM PT | 2026-03-04 07:00:00 AM PT | 7h 15m 00s |' "$file" "card appears on the opening day"
+  assert_no_grep Overnight "$file" "late reconciliation withholds header text"
+  assert_no_grep xy2 "$file" "late reconciliation withholds credential text"
+  assert_grep '| [withheld] | 2026-03-03 11:48:00 PM PT |' "$file" "late credential label with an underscore"
   assert_grep '| 2026-03-03 10:00:00 AM PT | 2026-03-03 10:12:00 AM PT | 12m 00s |' "$file" "historical watcher evidence survived the card update"
   assert_grep 'Original note.' "$file" "original note survived the card update"
   stop_log '2026-03-05 00:15:00' --catch-up-from 2026-03-03
@@ -232,6 +248,26 @@ test_scheduled_run_finalizes_overnight_gap() {
   pass "scheduled reports close overnight watcher gaps using verified recovery"
 }
 
+test_catch_up_records_an_unsampled_tail() {
+  local file
+  make_world unsampled-tail
+  XDG_STATE_HOME="$DIR/samples" python3 "$ROOT/bin/fm_watcher_samples.py" "$FMHOME" \
+    "$(pacific_epoch '2026-03-03 18:00:00')" y 0
+  stop_log '2026-03-04 00:10:00' --catch-up-from 2026-03-03
+  expect_code 0 "$RC" "daily timer runs before sampling resumes: $OUT"
+  file="$OUTDIR/firstmate-stop-log-20260303.md"
+  assert_grep '| after 2026-03-03 06:00:00 PM PT (start unverified) | recovery unverified as of 2026-03-04 12:10:00 AM PT | up to 6h 10m 00s |' \
+    "$file" "healthy last sample leaves a tail with unknown coverage"
+  XDG_STATE_HOME="$DIR/samples" python3 "$ROOT/bin/fm_watcher_samples.py" "$FMHOME" \
+    "$(pacific_epoch '2026-03-04 00:12:00')" y 0
+  stop_log '2026-03-04 00:13:00' --catch-up-from 2026-03-03
+  expect_code 0 "$RC" "daily reconciliation after sampling resumes: $OUT"
+  assert_grep '| after 2026-03-03 06:00:00 PM PT (start unverified) | 2026-03-04 12:12:00 AM PT | up to 6h 12m 00s |' \
+    "$file" "the next sample closes the prior day's observation interval"
+  assert_no_grep 'recovery unverified' "$file" "the report replaced the unresolved tail"
+  pass "catch-up retains observation gaps before the first resumed tick"
+}
+
 test_card_revision_applies_to_overlapping_days() {
   local file
   make_world "overlap-$1"
@@ -239,7 +275,7 @@ test_card_revision_applies_to_overlapping_days() {
   card_at '2026-03-02 23:30:00' toolu_overlap Approval
   stop_log '2026-03-04 00:10:00' --catch-up-from 2026-03-02
   expect_code 0 "$RC" "reports while the prompt was open"
-  assert_grep '| Approval | 2026-03-02 11:30:00 PM PT | still open |' \
+  assert_grep '| [withheld] | 2026-03-02 11:30:00 PM PT | still open |' \
     "$OUTDIR/firstmate-stop-log-20260303.md" "second-day report while the card stays open"
   if [ "$1" = answer ]; then
     answer_at '2026-03-04 02:00:00' toolu_overlap
@@ -274,12 +310,12 @@ SH
   stop_log '2026-03-04 00:10:00' --catch-up-from 2026-03-03
   expect_code 0 "$RC" "report during a withheld prompt: $OUT"
   file="$OUTDIR/firstmate-stop-log-20260303.md"
-  assert_grep 'A prompt is open now (header pending until answered).' "$file" "open prompt without transcript"
+  assert_grep 'A prompt is open now (card timing is unavailable).' "$file" "open prompt without transcript"
   assert_no_grep PrivateValue "$file" "terminal title is private"
   stop_at '2026-03-03 22:00:00'
   stop_log '2026-03-04 00:10:00' --date 2026-03-03
   expect_code 0 "$RC" "report with a transcript that lacks the card: $OUT"
-  assert_grep 'A prompt is open now (header pending until answered).' "$file" "open prompt without a card record"
+  assert_grep 'A prompt is open now (card timing is unavailable).' "$file" "open prompt without a card record"
   pass "an open prompt is reported even while Claude withholds the card"
 }
 
@@ -312,9 +348,9 @@ test_open_problems_are_reported_as_open() {
   stop_log '2026-03-03 12:00:00' --date 2026-03-03
   expect_code 0 "$RC" "a day in progress: $OUT"
   assert_grep 'Covers 2026-03-03 12:00:00 AM PT to 2026-03-03 12:00:00 PM PT.' "$file" "partial day"
-  assert_grep '| Dismissed | 2026-03-03 09:00:00 AM PT | dismissed without an answer, 2026-03-03 09:05:00 AM PT |' "$file" "dismissed card"
-  assert_grep '| Abandoned | 2026-03-03 09:10:00 AM PT | never answered, its turn ended 2026-03-03 09:20:00 AM PT |' "$file" "abandoned card"
-  assert_grep '| [header withheld: may contain a credential] | 2026-03-03 10:00:00 AM PT | still open |' "$file" "redacted open card"
+  assert_grep '| [withheld] | 2026-03-03 09:00:00 AM PT | dismissed without an answer, 2026-03-03 09:05:00 AM PT |' "$file" "dismissed card"
+  assert_grep '| [withheld] | 2026-03-03 09:10:00 AM PT | never answered, its turn ended 2026-03-03 09:20:00 AM PT |' "$file" "abandoned card"
+  assert_grep '| [withheld] | 2026-03-03 10:00:00 AM PT | still open | 2h 00m 00s |' "$file" "redacted open card"
   assert_no_grep fake-secret-value "$file" "secret in the private report"
   assert_grep '2h 40m 00s, from 2026-03-03 09:20:00 AM PT (Stop) to 2026-03-03 12:00:00 PM PT (still open when this was written)' \
     "$file" "open stretch"
@@ -344,15 +380,18 @@ test_open_problems_are_reported_as_open() {
   answer_at '2026-03-03 10:54:00' toolu_compound
   card_at '2026-03-03 10:55:00' toolu_unlabeled 'x7y9'
   answer_at '2026-03-03 10:56:00' toolu_unlabeled
+  card_at '2026-03-03 10:57:00' toolu_bearer 'Bearer abcd'
+  answer_at '2026-03-03 10:58:00' toolu_bearer
   stop_log '2026-03-03 12:00:00' --date 2026-03-03
   assert_grep '| 2026-03-03 09:30:00 AM PT | 2026-03-03 11:00:00 AM PT | 1h 30m 00s |' "$file" "gap ended by the verified watcher"
-  assert_grep '| [header withheld: may contain a credential] | 2026-03-03 10:00:00 AM PT | 2026-03-03 10:30:00 AM PT |' "$file" "the answered card"
-  assert_grep '| [header withheld: may contain a credential] | 2026-03-03 10:45:00 AM PT |' "$file" "short PIN"
-  assert_grep '| [header withheld: may contain a credential] | 2026-03-03 10:47:00 AM PT |' "$file" "short key"
-  assert_grep '| [header withheld: may contain a credential] | 2026-03-03 10:49:00 AM PT |' "$file" "short code"
-  assert_grep '| [header withheld: may contain a credential] | 2026-03-03 10:51:00 AM PT |' "$file" "underscore-delimited key"
+  assert_grep '| [withheld] | 2026-03-03 10:00:00 AM PT | 2026-03-03 10:30:00 AM PT |' "$file" "the answered card"
+  assert_grep '| [withheld] | 2026-03-03 10:45:00 AM PT |' "$file" "short PIN"
+  assert_grep '| [withheld] | 2026-03-03 10:47:00 AM PT |' "$file" "short key"
+  assert_grep '| [withheld] | 2026-03-03 10:49:00 AM PT |' "$file" "short code"
+  assert_grep '| [withheld] | 2026-03-03 10:51:00 AM PT |' "$file" "underscore-delimited key"
   assert_no_grep badvalue "$file" "a compound credential label cannot disclose its value"
   assert_no_grep x7y9 "$file" "a short opaque header is withheld"
+  assert_no_grep abcd "$file" "a bearer credential is withheld"
   assert_no_grep '| still open |' "$file" "waiting status alone is not a card"
   pass "open cards, stretches and gaps say they are open"
 }
@@ -475,7 +514,7 @@ test_two_sessions_in_one_day() {
   assert_grep "\`99999999-2222-3333-4444-555555555555\`" "$file" "second session"
   assert_grep '1h 00m 00s, from 2026-03-03 08:00:00 AM PT (Stop) to 2026-03-03 09:00:00 AM PT (Stop)' "$file" "first session stretch"
   assert_grep '| 2026-03-03 11:00:00 AM PT | 900 | 90 |' "$file" "compact before first Stop"
-  assert_grep '| Before first Stop | 2026-03-03 12:00:00 PM PT | still open |' "$file" "card before first Stop"
+  assert_grep '| [withheld] | 2026-03-03 12:00:00 PM PT | still open |' "$file" "card before first Stop"
   assert_no_grep '77777777-2222-3333-4444-555555555555' "$file" "same-directory transcript without ownership proof"
   assert_no_grep ForeignCase "$file" "foreign card header"
   pass "a day with a helm restart reports both sessions"
@@ -507,6 +546,7 @@ test_explicit_backfill_session_and_initial_cutoff
 test_scheduled_run_revisits_overnight_card recorded
 test_scheduled_run_revisits_overnight_card missing
 test_scheduled_run_finalizes_overnight_gap
+test_catch_up_records_an_unsampled_tail
 test_card_revision_applies_to_overlapping_days answer ''
 test_card_revision_applies_to_overlapping_days abandon 'never answered, its turn ended '
 test_prompt_withheld_from_transcript

@@ -74,14 +74,19 @@ case "$*" in
       "$FM_TEST_BACKEND/home" ;;
   'pane process-info --pane w1:p1 --session lab')
     if [ -e "$FM_TEST_BACKEND/no-mapping" ]; then
+      shell_pid=$FM_TEST_OWNER
+      [ ! -e "$FM_TEST_BACKEND/foreign-owner" ] || shell_pid=2147483647
       printf '{"result":{"type":"pane_process_info","process_info":{"pane_id":"w1:p1","shell_pid":%s,"foreground_processes":[{"pid":%s,"name":"claude","argv":["claude"]}]}}}\n' \
-        "$FM_TEST_OWNER" "$FM_TEST_OWNER"
+        "$shell_pid" "$FM_TEST_OWNER"
     else
       printf '{"result":{"process_info":{"pane_id":"w1:p1","shell_pid":%s}}}\n' "$FM_TEST_OWNER"
     fi ;;
   'pane process-info --pane w1:p2 --session lab')
     printf '{"result":{"process_info":{"pane_id":"w1:p2","shell_pid":2147483647}}}\n' ;;
   'agent get w1:p1 --session lab')
+    if [ -e "$FM_TEST_BACKEND/replaced-during-read" ]; then
+      printf '%s\n' 2147483647 > "$FM_TEST_BACKEND/home/state/.lock"
+    fi
     printf '{"result":{"agent":{"agent_status":"%s","title":"PrivateCase"}}}\n' "$(cat "$FM_TEST_BACKEND/status")" ;;
   'agent get w1:p2 --session lab')
     printf '{"result":{"agent":{"agent_status":"working"}}}\n' ;;
@@ -317,8 +322,23 @@ test_live_receipt_is_fallback() {
   make_world receipt
   : > "$DIR/no-mapping"
   helm blocked
+  cp "$FMHOME/state/.lock" "$DIR/original-lock"
+  printf '%s\n' 2147483647 > "$FMHOME/state/.lock"
+  tick "$((NOW - 4500))"
+  expect_code 1 "$RC" "a receipt and agent without a live owner cannot supply prompt state"
+  cp "$DIR/original-lock" "$FMHOME/state/.lock"
+  : > "$DIR/foreign-owner"
+  tick "$((NOW - 4400))"
+  expect_code 1 "$RC" "the receipt pane does not contain the live owner"
+  rm "$DIR/foreign-owner"
   tick "$((NOW - 4200))"
   expect_code 0 "$RC" "live receipt when mapping is unavailable: $OUT"
+  : > "$DIR/replaced-during-read"
+  tick
+  expect_code 1 "$RC" "the lock changed while the prompt was read"
+  expect_alerts 0 0 "a replaced owner cannot send a prompt alert"
+  rm "$DIR/replaced-during-read"
+  cp "$DIR/original-lock" "$FMHOME/state/.lock"
   tick
   expect_alerts 0 1 "live receipt can establish the endpoint without inventory"
   pass "the recorded pane is used only when live mapping is unavailable"
@@ -491,14 +511,10 @@ test_timer_install_status_uninstall() {
   assert_equals '' "$(ls "$DIR/enabled")" "a refused install enabled a timer"
 
   cp "$ROOT/bin/fm-stop-log.py" "$FMHOME/bin/"
-  printf 'phase=launched\nhome=%s\nsession=lab\nworkspace=w1\npane=w1:p2\nterminal=term-old\n' \
-    "$FMHOME" > "$FMHOME/state/.primary-start"
   timer install --home "$FMHOME"
   expect_code 0 "$RC" "install: $OUT"
-  assert_contains "$OUT" 'WARNING: primary launch receipt is stale' "install diagnoses a stale receipt"
   assert_unit_contract "$DIR/installer/data" "$DIR/claude" 2026-12-07
   timer status
-  assert_contains "$OUT" 'WARNING: primary launch receipt is stale' "status diagnoses a stale receipt"
   assert_contains "$OUT" 'fm-watcher-liveness.timer: installed, enabled, active' "status of liveness timer"
   assert_contains "$OUT" 'fm-stop-log.timer: installed, enabled, active' "status of daily timer"
 
@@ -559,8 +575,11 @@ PY
 test_timer_refuses_unsafe_paths() {
   make_timer_world 'unsafe'
   mkdir -p "$DIR/has space/state"
+  cp "$ROOT/bin/fm-stop-log.py" "$FMHOME/bin/"
+  cp -R "$FMHOME/bin" "$DIR/has space/bin"
   timer install --home "$DIR/has space"
   expect_code 2 "$RC" "a home path with a space"
+  assert_contains "$OUT" 'a character a unit file cannot carry plainly' "unit-path validation refused the otherwise installable home"
   timer install
   expect_code 2 "$RC" "install without a home"
   timer bogus

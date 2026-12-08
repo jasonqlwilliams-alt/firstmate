@@ -30,21 +30,22 @@ The check exits nonzero when an alert could not be delivered or the recorded hel
 An undelivered alert is tried again on the next tick.
 
 The prompt check uses Herdr's native blocked state for the pane containing the live session-lock holder.
-When that mapping is unavailable, it can use a live pane from the [primary launch receipt](primary-recovery.md).
-Installation and status warn when the launch receipt is missing or disagrees with the live mapping.
+When that mapping is unavailable, it can use the pane from the [primary launch receipt](primary-recovery.md) if the verified lock holder is in that pane.
 Claude may withhold the card from the transcript until the answer.
 
 ## Daily stop log
 
 [`bin/fm-stop-log.py`](../bin/fm-stop-log.py) writes one `firstmate-stop-log-YYYYMMDD.md` per Pacific day: the helm session, its compacts, the longest stretch with no Stop, main watcher gaps over 300 seconds, and the day's human cards.
 Text already in that day's file is kept, and running the same day again replaces only the generated entry.
-The owner-only file includes plain card headers that pass a conservative allowlist and withholds the rest.
+The no-secrets requirement takes precedence over the requested header field.
+Every card row shows `[withheld]` in place of the header and records the opening time, outcome, and duration.
 Scheduled runs update every report the card overlapped once its answer, dismissal, or abandonment appears in the transcript.
-The daily entry reports when the prompt check is unavailable or a prompt is open with its header still pending.
+The daily entry reports when the prompt check is unavailable or a prompt is open before the transcript provides its timing.
 The report verifies ownership against the current session lock and retains that evidence for later reports.
 Historical sessions without that evidence are omitted.
 A helm replaced before its first daily report can be missed.
 An explicit historical backfill can use session IDs verified by the QA receipt.
+It adds a separate compact table that later daily runs preserve.
 
 The liveness job keeps a bounded ledger of five-minute watcher health samples and beacon ages in its own state directory.
 Daily reports use this ledger to show outages and flag missing observation intervals, even if the same watcher resumed before the report ran.

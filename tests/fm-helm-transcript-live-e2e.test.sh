@@ -82,7 +82,7 @@ printf '%s\nstart=%s\n' "$pid" "$start" > "$FMHOME/state/.lock.start"
 wait_for 120 'the live card never reached waiting' card_is_waiting
 tmux -L "$SOCKET" send-keys -t helm Enter
 wait_for 60 'the answered card was not recognized in the transcript' \
-  log_has '^\| Probe \| .* PT \| [0-9-]+ [0-9:]+ [AP]M PT \|$'
+  log_has '^\| \[withheld\] \| .* PT \| [0-9-]+ [0-9:]+ [AP]M PT \| [0-9hm s]+ \|$'
 wait_for 60 'no Stop was recognized after the turn ended' \
   log_has '^\| Longest stretch with no Stop \| .*\(Stop\)'
 

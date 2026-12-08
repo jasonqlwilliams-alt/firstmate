@@ -8,7 +8,7 @@ Two records are read, both under $CLAUDE_CONFIG_DIR (default ~/.claude):
 
   sessions/<pid>.json   the live session id for the home's verified lock owner.
   projects/.../*.jsonl  the session transcript: Stops, compacts, and
-                        AskUserQuestion cards with their headers.
+                        AskUserQuestion timing and outcomes.
 
 A card whose turn has ended or moved on without a result was abandoned.
 """
@@ -26,16 +26,13 @@ import subprocess
 
 MARKERS = (b"stop_hook_summary", b"compact_boundary", b"AskUserQuestion")
 SESSION_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
-PLAIN_HEADER = re.compile(r"[A-Za-z][A-Za-z .,!?/|:'-]{0,79}")
-CREDENTIAL_WORD = re.compile(r"password|passwd|pin|key|token|secret|code|[a-z]{16,}", re.I)
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
 
 class Card:
-    def __init__(self, card_id, message_id, header, opened):
+    def __init__(self, card_id, message_id, opened):
         self.id = card_id
         self.message_id = message_id
-        self.header = header
         self.opened = opened
         self.closed = None
         self.outcome = "open"
@@ -73,21 +70,6 @@ def _load(raw):
     return record if isinstance(record, dict) else None
 
 
-def _headers(tool_input):
-    questions = tool_input.get("questions") if isinstance(tool_input, dict) else None
-    names = []
-    for question in questions if isinstance(questions, list) else []:
-        header = question.get("header") if isinstance(question, dict) else None
-        if isinstance(header, str) and header:
-            names.append(header)
-    combined = " / ".join(names)
-    if not combined:
-        return "(no header)"
-    if PLAIN_HEADER.fullmatch(combined) and not CREDENTIAL_WORD.search(combined):
-        return combined
-    return "[header withheld: may contain a credential]"
-
-
 def _message(record):
     message = record.get("message")
     return message if isinstance(message, dict) else {}
@@ -118,7 +100,7 @@ def _apply(session, record, when):
             card_id = block.get("id")
             if (block.get("type") == "tool_use" and block.get("name") == "AskUserQuestion"
                     and isinstance(card_id, str) and card_id):
-                session.cards.append(Card(card_id, message_id, _headers(block.get("input")), when))
+                session.cards.append(Card(card_id, message_id, when))
     elif kind == "user":
         for block in _blocks(record):
             if block.get("type") != "tool_result":

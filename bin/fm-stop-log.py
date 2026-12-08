@@ -15,6 +15,7 @@ Sources: the helm's Claude records (bin/fm_helm_transcript.py) and the liveness
 job's watcher samples. Before sampling began, gap estimates use the
 home's watcher cycle log and live lock. An explicit past date or catch-up start
 can include historical --backfill-session IDs verified by the QA receipt.
+Backfilled compact rows are kept in a separate table across report reruns.
 
 The entry lives between marker comments. Running the same day again replaces
 that entry, and anything else already in the file is kept as it is.
@@ -33,7 +34,6 @@ sys.dont_write_bytecode = True
 import argparse
 import datetime
 import hashlib
-import html
 import os
 import re
 import subprocess
@@ -50,6 +50,8 @@ GAP_SECONDS = 300
 SAMPLE_TOLERANCE = 15
 BEGIN = "<!-- fm-stop-log:begin -->"
 END = "<!-- fm-stop-log:end -->"
+BACKFILL_BEGIN = "<!-- fm-stop-log:backfill -->"
+BACKFILL_END = "<!-- fm-stop-log:backfill-end -->"
 THROUGH = re.compile(r"<!-- fm-stop-log:through=(\d+) -->")
 LOG_NAME = re.compile(r"firstmate-stop-log-(\d{8})\.md")
 CARD_HEADING = "### Open human cards"
@@ -57,7 +59,7 @@ GAP_HEADING = "### Main watcher gaps over %d s" % GAP_SECONDS
 NO_TRANSCRIPT = ("No helm session transcript covers this day, so the session, compact, "
                  "Stop and card fields cannot be derived.")
 UNVERIFIED_RECOVERY = "recovery unverified as of "
-PENDING_PROMPT = "A prompt is open now (header pending until answered)."
+PENDING_PROMPT = "A prompt is open now (card timing is unavailable)."
 
 
 def pacific(when):
@@ -200,18 +202,22 @@ def sample_gaps(observations, now, initial_gap):
     previous = first
     gap_start, _, known = initial_gap or (None, None, False)
     for when, healthy, age in observations:
+        unsampled = gap_start is None and when - previous > GAP_SECONDS + SAMPLE_TOLERANCE
+        if unsampled:
+            gaps.append((previous, when, False))
         if healthy and (age is None or age <= GAP_SECONDS):
-            if gap_start is None and when - previous > GAP_SECONDS + SAMPLE_TOLERANCE:
-                gaps.append((previous, when, False))
-            elif gap_start is not None and when - gap_start > GAP_SECONDS:
+            if gap_start is not None and when - gap_start > GAP_SECONDS:
                 gaps.append((gap_start, when, known))
             gap_start = None
         elif gap_start is None:
-            gap_start = previous if age is None else max(first, previous, when - age)
-            known = age is not None and gap_start == when - age
+            floor = when if unsampled else max(first, previous)
+            gap_start = floor if age is None else max(floor, when - age)
+            known = not unsampled and age is not None and gap_start == when - age
         previous = when
     if gap_start is not None and now - gap_start > GAP_SECONDS:
         gaps.append((gap_start, None, known))
+    elif gap_start is None and now - previous > GAP_SECONDS + SAMPLE_TOLERANCE:
+        gaps.append((previous, None, False))
     return gaps
 
 
@@ -256,11 +262,14 @@ def cards_for_day(session, start, end):
 def card_section(session, start, end, current, blocked=False):
     cards = cards_for_day(session, start, end)
     pending = current and blocked and all(card.closed is not None for card in cards)
-    rows = [[html.escape(card.header, quote=False), pacific(card.opened), answered(card, current)]
-            for card in cards]
+    rows = []
+    for card in cards:
+        close = card.closed if card.closed is not None else end if current else None
+        elapsed = duration(max(0, close - card.opened)) if close is not None else "not recorded"
+        rows.append(["[withheld]", pacific(card.opened), answered(card, current), elapsed])
     if rows and pending:
-        rows.append([PENDING_PROMPT, "", ""])
-    return [CARD_HEADING, table(["Header", "Opened PT", "Answered PT"], rows)
+        rows.append(["[withheld]", "", PENDING_PROMPT, ""])
+    return [CARD_HEADING, table(["Header", "Opened PT", "Answered PT", "Duration"], rows)
             if rows else PENDING_PROMPT if pending else "None."]
 
 
@@ -391,6 +400,27 @@ def merge(existing, day, block):
     )
 
 
+def append_backfill(existing, sessions, window):
+    _, end, since, _ = window
+    compacts = sorted((when, session.id, tokens(before), tokens(after))
+                      for session in sessions for when, before, after in session.compacts
+                      if since <= when < end)
+    if not compacts:
+        return existing
+    before, begin, tail = existing.partition(BACKFILL_BEGIN)
+    previous, stop, after = tail.partition(BACKFILL_END)
+    lines = previous.strip().splitlines() if begin and stop else table(
+        ["Helm session id", "Time PT", "Tokens before", "Tokens after"], []).splitlines()
+    for when, sid, pre, post in compacts:
+        row = "| `%s` | %s | %s | %s |" % (sid, pacific(when), pre, post)
+        if row not in lines:
+            lines.append(row)
+    section = BACKFILL_BEGIN + "\n\n" + "\n".join(lines) + "\n\n" + BACKFILL_END
+    if begin and stop:
+        return before + section + after
+    return existing.rstrip("\n") + "\n\n### Backfilled compacts\n\n" + section + "\n"
+
+
 def write(path, text):
     descriptor, temp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".fm-stop-log.")
     try:
@@ -456,9 +486,10 @@ def main(argv):
         owned.update(sid for sid in owner_line.findall(block) if helm.SESSION_ID.fullmatch(sid))
     backfill = {sid.lower() for sid in args.backfill_session}
     allowed = owned | backfill
-    sessions = [helm.scan(path) for path in helm.home_transcripts(args.home, allowed)]
-    sessions = sorted((session for session in sessions if session.first is not None),
+    scanned = [helm.scan(path) for path in helm.home_transcripts(args.home, allowed)]
+    sessions = sorted((session for session in scanned if session.id in owned and session.first is not None),
                       key=lambda session: session.first)
+    backfill_sessions = [session for session in scanned if session.id in backfill]
     cycles = watcher_cycles(args.home)
     gaps, boundary, first_sample = watcher_history(args.home, cycles, now)
     recoveries = [(gap_row(begin, finish, known, now), begin, finish)
@@ -480,8 +511,8 @@ def main(argv):
                 continue
             start = midnight(report_day)
             end = midnight(report_day + datetime.timedelta(days=1))
-            closed = [session for session in sessions if session.id in owned
-                      and any(card.closed is not None for card in cards_for_day(session, start, end))]
+            closed = [session for session in sessions
+                      if any(card.closed is not None for card in cards_for_day(session, start, end))]
             if closed:
                 revisions[report_day] = closed
         if recoveries:
@@ -494,30 +525,31 @@ def main(argv):
         previous_block = reports.get(day, "")
         through = THROUGH.search(previous_block)
         incomplete = not through or int(through[1]) < midnight(following)
-        rebuild = not catch_up or (day >= first_day and (incomplete or backfill))
-        if rebuild or day in repair_days:
+        collect_backfill = bool(backfill_sessions) and day >= first_day
+        rebuild = day >= first_day and (not previous_block or
+                                        (not backfill and (not catch_up or incomplete)))
+        if rebuild or day in repair_days or collect_backfill:
             path = log_path(args.out_dir, day)
             existing = read_text(path)
+            window = report_window(args, day, now)
             if rebuild:
                 prior_owners = set(owner_line.findall(previous_block)) & owned
-                block = entry(report_window(args, day, now), day, now, live, sessions, owner_prefix,
+                block = entry(window, day, now, live, sessions, owner_prefix,
                               owned, prior_owners, cycles, gaps, boundary, first_sample,
                               prompt if day >= yesterday or prompt is None else "")
-                if backfill and not incomplete:
-                    heading = "\n\n" + GAP_HEADING + "\n\n"
-                    _, separator, preserved = previous_block.partition(heading)
-                    if separator:
-                        block = block.split(heading, 1)[0] + heading + preserved + END
-            else:
+                updated = merge(existing, day, block)
+            elif day in repair_days:
                 block = previous_block
                 if day in revisions:
-                    block = update_cards(block, revisions[day], report_window(args, day, now),
-                                         now, live, owner_prefix)
+                    block = update_cards(block, revisions[day], window, now, live, owner_prefix)
                 if day in gap_revisions:
                     block = update_gaps(block, recoveries, midnight(day), midnight(following))
-                block = BEGIN + block + END
-            updated = merge(existing, day, block)
-            if not catch_up or updated != existing:
+                updated = merge(existing, day, BEGIN + block + END)
+            else:
+                updated = existing
+            if collect_backfill:
+                updated = append_backfill(updated, backfill_sessions, window)
+            if updated != existing or (not catch_up and not backfill):
                 write(path, updated)
                 print(path)
         day = following
