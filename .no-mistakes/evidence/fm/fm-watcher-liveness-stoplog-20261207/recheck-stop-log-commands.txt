@@ -1,0 +1,73 @@
+Firstmate 6643532242336f7e48a5b1eb8566c0fb07dd4b26
+Real stop-log CLI using a disposable home, synthetic transcripts, and an independent synthetic QA receipt map.
+
+=== Daily report and overnight reconciliation ===
+Herdr reports w5:p1 idle
+Herdr reports w5:p1 blocked
+$ bin/fm-stop-log.py --home primary --out-dir data --catch-up-from 2026-12-04
+$LAB/daily/data/firstmate-stop-log-20261204.md
+$LAB/daily/data/firstmate-stop-log-20261205.md
+Exit 0
+Herdr reports w5:p1 working
+$ bin/fm-stop-log.py --home primary --out-dir data --catch-up-from 2026-12-04
+$LAB/daily/data/firstmate-stop-log-20261205.md
+$LAB/daily/data/firstmate-stop-log-20261206.md
+Exit 0
+$ bin/fm-stop-log.py --home primary --out-dir data --catch-up-from 2026-12-04
+
+Exit 0
+COMPLETED daily
+=== Receipt-based backfill, including first-write impostors ===
+Herdr reports w6:p1 idle
+$ bin/fm-stop-log.py --home primary --out-dir data --date 2026-12-04 --backfill-compact 99999999-2222-3333-4444-555555555555 2026-12-04T21:03:38 --backfill-receipt $LAB/backfill/synthetic-receipt.json
+usage: fm-stop-log.py [-h] --home HOME --out-dir OUT_DIR [--date DATE |
+                      --catch-up-from CATCH_UP_FROM]
+                      [--backfill-compact SESSION_UUID ISO_TIMESTAMP]
+                      [--backfill-receipt FILE]
+fm-stop-log.py: error: --backfill-compact must match the QA receipt session for that date
+Exit 2
+$ bin/fm-stop-log.py --home primary --out-dir data --date 2026-12-04 --backfill-compact 11111111-2222-3333-4444-555555555555 2026-12-04T21:03:41 --backfill-receipt $LAB/backfill/synthetic-receipt.json
+usage: fm-stop-log.py [-h] --home HOME --out-dir OUT_DIR [--date DATE |
+                      --catch-up-from CATCH_UP_FROM]
+                      [--backfill-compact SESSION_UUID ISO_TIMESTAMP]
+                      [--backfill-receipt FILE]
+fm-stop-log.py: error: --backfill-compact must match one of the three QA receipt timestamps
+Exit 2
+Both rejected calls left the fresh output directory empty.
+$ bin/fm-stop-log.py --home primary --out-dir data --date 2026-12-04 --backfill-compact 11111111-2222-3333-4444-555555555555 2026-12-04T21:03:38 --backfill-receipt $LAB/backfill/synthetic-receipt.json
+$LAB/backfill/data/firstmate-stop-log-20261204.md
+Exit 0
+$ bin/fm-stop-log.py --home primary --out-dir data --date 2026-12-04 --backfill-compact 11111111-2222-3333-4444-555555555555 2026-12-04T21:03:38 --backfill-receipt $LAB/backfill/synthetic-receipt.json
+
+Exit 0
+$ bin/fm-stop-log.py --home primary --out-dir data --date 2026-12-04
+$LAB/backfill/data/firstmate-stop-log-20261204.md
+Exit 0
+$ bin/fm-stop-log.py --home primary --out-dir data --date 2026-12-05 --backfill-compact 11111111-2222-3333-4444-555555555555 2026-12-05T14:17:11 --backfill-receipt $LAB/backfill/synthetic-receipt.json
+$LAB/backfill/data/firstmate-stop-log-20261205.md
+Exit 0
+$ bin/fm-stop-log.py --home primary --out-dir data --date 2026-12-05 --backfill-compact 11111111-2222-3333-4444-555555555555 2026-12-05T14:17:11 --backfill-receipt $LAB/backfill/synthetic-receipt.json
+
+Exit 0
+$ bin/fm-stop-log.py --home primary --out-dir data --date 2026-12-05
+$LAB/backfill/data/firstmate-stop-log-20261205.md
+Exit 0
+$ bin/fm-stop-log.py --home primary --out-dir data --date 2026-12-06 --backfill-compact 11111111-2222-3333-4444-555555555555 2026-12-06T20:13:27 --backfill-receipt $LAB/backfill/synthetic-receipt.json
+$LAB/backfill/data/firstmate-stop-log-20261206.md
+Exit 0
+$ bin/fm-stop-log.py --home primary --out-dir data --date 2026-12-06 --backfill-compact 11111111-2222-3333-4444-555555555555 2026-12-06T20:13:27 --backfill-receipt $LAB/backfill/synthetic-receipt.json
+
+Exit 0
+$ bin/fm-stop-log.py --home primary --out-dir data --date 2026-12-06
+$LAB/backfill/data/firstmate-stop-log-20261206.md
+Exit 0
+COMPLETED backfill
+Reaped private Herdr server with status 0
+
+$ bin/fm-stop-log.py --home $LAB/cutoff/home --out-dir $LAB/cutoff/out --date 2026-12-04 --since 2026-12-03T00:00:00
+usage: fm-stop-log.py [-h] --home HOME --out-dir OUT_DIR [--date DATE |
+                      --catch-up-from CATCH_UP_FROM]
+                      [--backfill-compact SESSION_UUID ISO_TIMESTAMP]
+                      [--backfill-receipt FILE]
+fm-stop-log.py: error: unrecognized arguments: --since 2026-12-03T00:00:00
+Exit 2. Output directory empty: True.

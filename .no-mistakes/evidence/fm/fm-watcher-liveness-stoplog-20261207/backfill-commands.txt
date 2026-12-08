@@ -1,0 +1,42 @@
+$ <fixture>/backfill/bin/fm-stop-log.py --home <fixture>/backfill --out-dir <fixture>/backfill-out --date 2026-12-04 --backfill-compact 11111111-2222-4333-8444-555555555555 2026-12-04T21:03:41
+usage: fm-stop-log.py [-h] --home HOME --out-dir OUT_DIR [--date DATE |
+                      --catch-up-from CATCH_UP_FROM]
+                      [--backfill-compact SESSION_UUID ISO_TIMESTAMP]
+fm-stop-log.py: error: --backfill-compact must match one of the three QA receipt timestamps
+[exit 2]
+$ <fixture>/backfill/bin/fm-stop-log.py --home <fixture>/backfill --out-dir <fixture>/backfill-out --date 2026-12-04 --backfill-compact 11111111-2222-4333-8444-555555555555 2026-12-04T21:03:38
+<fixture>/backfill-out/firstmate-stop-log-20261204.md
+[exit 0]
+$ <fixture>/backfill/bin/fm-stop-log.py --home <fixture>/backfill --out-dir <fixture>/backfill-out --date 2026-12-04 --backfill-compact 11111111-2222-4333-8444-555555555555 2026-12-04T21:03:38
+
+[exit 0]
+$ <fixture>/backfill/bin/fm-stop-log.py --home <fixture>/backfill --out-dir <fixture>/backfill-out --date 2026-12-04
+<fixture>/backfill-out/firstmate-stop-log-20261204.md
+[exit 0]
+$ <fixture>/backfill/bin/fm-stop-log.py --home <fixture>/backfill --out-dir <fixture>/backfill-out --date 2026-12-05 --backfill-compact 11111111-2222-4333-8444-555555555555 2026-12-05T14:17:11
+<fixture>/backfill-out/firstmate-stop-log-20261205.md
+[exit 0]
+$ <fixture>/backfill/bin/fm-stop-log.py --home <fixture>/backfill --out-dir <fixture>/backfill-out --date 2026-12-05 --backfill-compact 11111111-2222-4333-8444-555555555555 2026-12-05T14:17:11
+
+[exit 0]
+$ <fixture>/backfill/bin/fm-stop-log.py --home <fixture>/backfill --out-dir <fixture>/backfill-out --date 2026-12-05
+<fixture>/backfill-out/firstmate-stop-log-20261205.md
+[exit 0]
+$ <fixture>/backfill/bin/fm-stop-log.py --home <fixture>/backfill --out-dir <fixture>/backfill-out --date 2026-12-06 --backfill-compact 11111111-2222-4333-8444-555555555555 2026-12-06T20:13:27
+<fixture>/backfill-out/firstmate-stop-log-20261206.md
+[exit 0]
+$ <fixture>/backfill/bin/fm-stop-log.py --home <fixture>/backfill --out-dir <fixture>/backfill-out --date 2026-12-06 --backfill-compact 11111111-2222-4333-8444-555555555555 2026-12-06T20:13:27
+
+[exit 0]
+$ <fixture>/backfill/bin/fm-stop-log.py --home <fixture>/backfill --out-dir <fixture>/backfill-out --date 2026-12-06
+<fixture>/backfill-out/firstmate-stop-log-20261206.md
+[exit 0]
+Fixture: verified helm 11111111-2222-4333-8444-555555555555 owns the home lock. A separate transcript in the same store has UUID 99999999-2222-4333-8444-555555555555, an identical timestamp, and different counts.
+$ <fixture>/backfill-adversarial/bin/fm-stop-log.py --home <fixture>/backfill-adversarial --out-dir <fixture>/verified-first --date 2026-12-04 --backfill-compact 11111111-2222-4333-8444-555555555555 2026-12-04T21:03:38
+<fixture>/verified-first/firstmate-stop-log-20261204.md
+[exit 0]
+$ <fixture>/backfill-adversarial/bin/fm-stop-log.py --home <fixture>/backfill-adversarial --out-dir <fixture>/wrong-first --date 2026-12-04 --backfill-compact 99999999-2222-4333-8444-555555555555 2026-12-04T21:03:38
+<fixture>/wrong-first/firstmate-stop-log-20261204.md
+[exit 0]
+Backfill wrote the unverified transcript's row:
+| `99999999-2222-4333-8444-555555555555` | 2026-12-04 09:03:38 PM PT | 200,000 | 21,000 |

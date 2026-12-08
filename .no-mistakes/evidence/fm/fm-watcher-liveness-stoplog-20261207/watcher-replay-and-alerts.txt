@@ -1,0 +1,338 @@
+Real Herdr pane, real fm-watch.sh/health verifier, real liveness CLI and local Spur packet writer. All inputs synthetic.
+
+=== healthy and card-only ===
+Herdr pane w1:p1: idle
+2026-12-07 08:28:22 PM PT  exit 0  (0.34s)
+helm-waiting-on-human: no human prompt
+watcher-down: no, the main watcher is healthy
+Spur inbox totals: 0 watcher alert(s), 0 prompt alert(s)
+Real watch PID, home bytes and metadata unchanged by the check.
+Herdr pane w1:p1: blocked
+2026-12-07 08:33:22 PM PT  exit 0  (0.32s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: no, the main watcher is healthy
+2026-12-07 08:38:22 PM PT  exit 0  (0.37s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: no, the main watcher is healthy
+2026-12-07 08:43:22 PM PT  exit 0  (0.61s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: no, the main watcher is healthy
+2026-12-07 08:48:22 PM PT  exit 0  (0.37s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: no, the main watcher is healthy
+2026-12-07 08:53:22 PM PT  exit 0  (0.37s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: no, the main watcher is healthy
+2026-12-07 08:58:22 PM PT  exit 0  (0.36s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: no, the main watcher is healthy
+2026-12-07 09:03:22 PM PT  exit 0  (0.37s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: no, the main watcher is healthy
+2026-12-07 09:08:22 PM PT  exit 0  (0.35s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: no, the main watcher is healthy
+2026-12-07 09:13:22 PM PT  exit 0  (0.42s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: no, the main watcher is healthy
+2026-12-07 09:18:22 PM PT  exit 0  (0.32s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: no, the main watcher is healthy
+2026-12-07 09:23:22 PM PT  exit 0  (0.35s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: no, the main watcher is healthy
+2026-12-07 09:28:22 PM PT  exit 0  (0.32s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: no, the main watcher is healthy
+2026-12-07 09:33:22 PM PT  exit 0  (0.32s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: no, the main watcher is healthy
+Spur inbox totals: 0 watcher alert(s), 0 prompt alert(s)
+2026-12-07 09:38:22 PM PT  exit 0  (0.32s)
+helm-waiting-on-human: alert sent
+watcher-down: no, the main watcher is healthy
+Spur packet (human prompt)
+role_target: spur
+why: Helm waiting on a human prompt.
+blocked: The helm is waiting on a human.
+ask: Check the prompt in the helm terminal.
+action_hint: Check the helm terminal
+Spur inbox totals: 0 watcher alert(s), 1 prompt alert(s)
+2026-12-07 09:43:22 PM PT  exit 0  (0.34s)
+helm-waiting-on-human: already alerted for this episode
+watcher-down: no, the main watcher is healthy
+Spur inbox totals: 0 watcher alert(s), 1 prompt alert(s)
+Test-owned real watcher reaped with exit 1
+
+=== down, retry and read-only ===
+Herdr pane w2:p1: idle
+2026-12-07 08:28:28 PM PT  exit 0  (0.34s)
+helm-waiting-on-human: no human prompt
+watcher-down: not yet, last beat 840 seconds ago
+Spur inbox totals: 0 watcher alert(s), 0 prompt alert(s)
+2026-12-07 08:28:29 PM PT  exit 1  (0.38s)
+helm-waiting-on-human: no human prompt
+actionable: URGENT-ALERT for task main-watcher-down-1796703268 was not written to Packet Router inbox {run-worktree}/.liveness-phase-tests/live/down-inbox (inbox directory is missing)
+watcher-down: alert NOT delivered; check config/packet-router-inbox in the checked home
+2026-12-07 08:33:28 PM PT  exit 0  (0.42s)
+helm-waiting-on-human: no human prompt
+watcher-down: alert sent
+Spur packet (watcher down)
+role_target: spur
+why: No healthy main watcher: its last beat was 2026-12-07 08:14 PM PT, 19 minutes ago.
+blocked: Wakes, inbox notes and worker events are not reaching the helm.
+ask: Open the helm terminal and see what is holding its turn open.
+action_hint: Check the helm terminal
+Spur inbox totals: 1 watcher alert(s), 0 prompt alert(s)
+2026-12-07 08:38:28 PM PT  exit 0  (0.42s)
+helm-waiting-on-human: no human prompt
+watcher-down: already alerted for this episode
+Spur inbox totals: 0 watcher alert(s), 0 prompt alert(s)
+No watcher lock appeared. Checked-home bytes and metadata, including the queued wake, are unchanged.
+2026-12-07 08:43:28 PM PT  exit 2  (0.03s)
+fm-watcher-liveness: the alert memory must be outside the checked home in unaliased files
+Alias into checked state refused with no checked-home changes.
+
+=== Saturday replay ===
+Herdr pane w3:p1: idle
+Herdr pane w3:p1: blocked
+2026-12-05 04:15:00 PM PT  exit 0  (0.38s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: not yet, last beat 247 seconds ago
+Herdr pane w3:p1: working
+2026-12-05 04:20:00 PM PT  exit 0  (0.50s)
+helm-waiting-on-human: no human prompt
+watcher-down: not yet, last beat 547 seconds ago
+Herdr pane w3:p1: blocked
+2026-12-05 04:25:00 PM PT  exit 0  (0.49s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: alert sent
+Spur packet (watcher down)
+role_target: spur
+why: No healthy main watcher: its last beat was 2026-12-05 04:10 PM PT, 14 minutes ago.
+blocked: Wakes, inbox notes and worker events are not reaching the helm.
+ask: Open the helm terminal and see what is holding its turn open.
+action_hint: Check the helm terminal
+2026-12-05 04:30:00 PM PT  exit 0  (0.60s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: already alerted for this episode
+2026-12-05 04:35:00 PM PT  exit 0  (0.58s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: already alerted for this episode
+2026-12-05 04:40:00 PM PT  exit 0  (0.61s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: already alerted for this episode
+2026-12-05 04:45:00 PM PT  exit 0  (0.59s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: already alerted for this episode
+2026-12-05 04:50:00 PM PT  exit 0  (0.50s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: already alerted for this episode
+2026-12-05 04:55:00 PM PT  exit 0  (0.40s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: already alerted for this episode
+2026-12-05 05:00:00 PM PT  exit 0  (0.60s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: already alerted for this episode
+2026-12-05 05:05:00 PM PT  exit 0  (0.47s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: already alerted for this episode
+2026-12-05 05:10:00 PM PT  exit 0  (0.49s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: already alerted for this episode
+2026-12-05 05:15:00 PM PT  exit 0  (1.18s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: already alerted for this episode
+2026-12-05 05:20:00 PM PT  exit 0  (0.52s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: already alerted for this episode
+2026-12-05 05:25:00 PM PT  exit 0  (0.45s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: already alerted for this episode
+2026-12-05 05:30:00 PM PT  exit 0  (0.64s)
+helm-waiting-on-human: alert sent
+watcher-down: already alerted for this episode
+Spur packet (human prompt)
+role_target: spur
+why: Helm waiting on a human prompt.
+blocked: The helm is waiting on a human.
+ask: Check the prompt in the helm terminal.
+action_hint: Check the helm terminal
+2026-12-05 05:35:00 PM PT  exit 0  (0.94s)
+helm-waiting-on-human: already alerted for this episode
+watcher-down: already alerted for this episode
+Spur inbox totals: 1 watcher alert(s), 1 prompt alert(s)
+Replay first alerts: watcher 2026-12-05 04:25:00 PM PT; prompt 2026-12-05 05:30:00 PM PT
+
+=== probe timeout and missed tick ===
+Herdr pane w4:p1: idle
+Herdr pane w4:p1: blocked
+2026-12-07 08:28:40 PM PT  exit 0  (0.85s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+2026-12-07 08:33:40 PM PT  exit 0  (0.67s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+2026-12-07 08:38:40 PM PT  exit 0  (0.70s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+2026-12-07 08:43:40 PM PT  exit 0  (0.72s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+2026-12-07 08:48:40 PM PT  exit 0  (0.94s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+2026-12-07 08:53:40 PM PT  exit 0  (0.73s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+2026-12-07 08:58:40 PM PT  exit 0  (1.07s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+2026-12-07 09:03:40 PM PT  exit 0  (0.64s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+2026-12-07 09:08:40 PM PT  exit 0  (0.46s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+2026-12-07 09:13:40 PM PT  exit 0  (0.46s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+2026-12-07 09:18:40 PM PT  exit 0  (0.50s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+2026-12-07 09:23:40 PM PT  exit 0  (0.53s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+2026-12-07 09:28:40 PM PT  exit 0  (0.48s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+2026-12-07 09:33:40 PM PT  exit 0  (0.48s)
+helm-waiting-on-human: alert sent
+watcher-down: last beat unavailable
+Spur packet (human prompt)
+role_target: spur
+why: Helm waiting on a human prompt.
+blocked: The helm is waiting on a human.
+ask: Check the prompt in the helm terminal.
+action_hint: Check the helm terminal
+Spur inbox totals: 0 watcher alert(s), 1 prompt alert(s)
+2026-12-07 09:38:40 PM PT  exit 1  (30.12s)
+watcher-down: last beat unavailable
+helm-waiting-on-human: could not read the helm prompt state
+Herdr pane w4:p1: working
+Herdr pane w4:p1: blocked
+2026-12-07 09:43:40 PM PT  exit 0  (0.59s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+2026-12-07 09:48:40 PM PT  exit 0  (0.47s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+2026-12-07 09:53:40 PM PT  exit 0  (0.58s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+2026-12-07 09:58:40 PM PT  exit 0  (0.49s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+2026-12-07 10:03:40 PM PT  exit 0  (0.44s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+2026-12-07 10:08:40 PM PT  exit 0  (0.50s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+2026-12-07 10:13:40 PM PT  exit 0  (0.51s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+2026-12-07 10:18:40 PM PT  exit 0  (0.49s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+2026-12-07 10:23:40 PM PT  exit 0  (0.58s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+2026-12-07 10:28:40 PM PT  exit 0  (0.45s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+2026-12-07 10:33:40 PM PT  exit 0  (0.62s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+2026-12-07 10:38:40 PM PT  exit 0  (0.52s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+2026-12-07 10:43:40 PM PT  exit 0  (0.50s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+Spur inbox totals: 0 watcher alert(s), 1 prompt alert(s)
+2026-12-07 10:48:40 PM PT  exit 0  (0.75s)
+helm-waiting-on-human: alert sent
+watcher-down: last beat unavailable
+Spur packet (human prompt)
+role_target: spur
+why: Helm waiting on a human prompt.
+blocked: The helm is waiting on a human.
+ask: Check the prompt in the helm terminal.
+action_hint: Check the helm terminal
+Spur inbox totals: 0 watcher alert(s), 2 prompt alert(s)
+Herdr pane w4:p1: working
+Herdr pane w4:p1: blocked
+2026-12-07 10:58:40 PM PT  exit 0  (1.10s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+2026-12-07 11:03:40 PM PT  exit 0  (0.62s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+2026-12-07 11:08:40 PM PT  exit 0  (0.62s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+2026-12-07 11:13:40 PM PT  exit 0  (0.68s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+2026-12-07 11:18:40 PM PT  exit 0  (0.41s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+2026-12-07 11:23:40 PM PT  exit 0  (0.39s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+2026-12-07 11:28:40 PM PT  exit 0  (0.43s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+2026-12-07 11:33:40 PM PT  exit 0  (0.47s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+2026-12-07 11:38:40 PM PT  exit 0  (0.45s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+2026-12-07 11:43:40 PM PT  exit 0  (0.45s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+2026-12-07 11:48:40 PM PT  exit 0  (0.64s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+2026-12-07 11:53:40 PM PT  exit 0  (0.52s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+2026-12-07 11:58:40 PM PT  exit 0  (0.51s)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+Spur inbox totals: 0 watcher alert(s), 2 prompt alert(s)
+2026-12-08 12:03:40 AM PT  exit 0  (0.46s)
+helm-waiting-on-human: alert sent
+watcher-down: last beat unavailable
+Spur packet (human prompt)
+role_target: spur
+why: Helm waiting on a human prompt.
+blocked: The helm is waiting on a human.
+ask: Check the prompt in the helm terminal.
+action_hint: Check the helm terminal
+Spur inbox totals: 0 watcher alert(s), 3 prompt alert(s)
+
+=== daily stop report ===
+Herdr pane w5:p1: idle
+Herdr pane w5:p1: blocked
+Herdr pane w5:p1: done
+
+=== three synthetic backfills ===
+Herdr pane w6:p1: idle
+
+=== different session at receipt timestamp ===
+Herdr pane w7:p1: idle
+Observed failure: a different session UUID at the exact receipt second was accepted in a fresh archive
+Private Herdr server reaped: exit 0

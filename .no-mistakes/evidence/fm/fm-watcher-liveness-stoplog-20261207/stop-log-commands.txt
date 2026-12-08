@@ -1,0 +1,10 @@
+$ <fixture>/daily/bin/fm-stop-log.py --home <fixture>/daily --out-dir <fixture>/daily-out --catch-up-from 2026-12-05
+<fixture>/daily-out/firstmate-stop-log-20261205.md
+[exit 0]
+$ <fixture>/daily/bin/fm-stop-log.py --home <fixture>/daily --out-dir <fixture>/daily-out --catch-up-from 2026-12-05
+<fixture>/daily-out/firstmate-stop-log-20261205.md
+<fixture>/daily-out/firstmate-stop-log-20261206.md
+[exit 0]
+$ <fixture>/daily/bin/fm-stop-log.py --home <fixture>/daily --out-dir <fixture>/daily-out --catch-up-from 2026-12-05
+
+[exit 0]

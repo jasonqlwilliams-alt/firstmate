@@ -1,0 +1,415 @@
+Firstmate 6643532242336f7e48a5b1eb8566c0fb07dd4b26
+Local watcher and real Herdr with synthetic helm state and replay timestamps. Packet IDs omitted.
+The final driver exited 0. The test-owned watcher and Herdr server were reaped.
+
+=== Healthy watcher and card-only ===
+Herdr reports w1:p1 idle
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-07 08:43:58 PM PT, healthy-retry)
+helm-waiting-on-human: no human prompt
+watcher-down: no, the main watcher is healthy
+Exit 0 after 0.55s
+Spur inbox has 0 watcher alert(s) and 0 prompt alert(s)
+Herdr reports w1:p1 blocked
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-07 08:48:58 PM PT, healthy-retry)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: no, the main watcher is healthy
+Exit 0 after 0.50s
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-07 08:53:58 PM PT, healthy-retry)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: no, the main watcher is healthy
+Exit 0 after 0.58s
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-07 08:58:58 PM PT, healthy-retry)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: no, the main watcher is healthy
+Exit 0 after 0.66s
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-07 09:03:58 PM PT, healthy-retry)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: no, the main watcher is healthy
+Exit 0 after 0.48s
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-07 09:08:58 PM PT, healthy-retry)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: no, the main watcher is healthy
+Exit 0 after 0.45s
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-07 09:13:58 PM PT, healthy-retry)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: no, the main watcher is healthy
+Exit 0 after 0.53s
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-07 09:18:58 PM PT, healthy-retry)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: no, the main watcher is healthy
+Exit 0 after 0.39s
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-07 09:23:58 PM PT, healthy-retry)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: no, the main watcher is healthy
+Exit 0 after 0.49s
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-07 09:28:58 PM PT, healthy-retry)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: no, the main watcher is healthy
+Exit 0 after 0.46s
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-07 09:33:58 PM PT, healthy-retry)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: no, the main watcher is healthy
+Exit 0 after 0.50s
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-07 09:38:58 PM PT, healthy-retry)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: no, the main watcher is healthy
+Exit 0 after 0.36s
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-07 09:43:58 PM PT, healthy-retry)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: no, the main watcher is healthy
+Exit 0 after 0.47s
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-07 09:48:58 PM PT, healthy-retry)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: no, the main watcher is healthy
+Exit 0 after 0.42s
+Spur inbox has 0 watcher alert(s) and 0 prompt alert(s)
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-07 09:53:58 PM PT, healthy-retry)
+helm-waiting-on-human: alert sent
+watcher-down: no, the main watcher is healthy
+Exit 0 after 0.50s
+---
+type: continuum-packet
+schema: packet-router/v1
+kind: urgent-alert
+from: firstmate
+role_target: spur
+priority: high
+ask_of: spur
+created_at_pt: "2026-12-07T21:53:58-08:00"
+ttl_hours: 6
+source_class: H
+---
+
+URGENT-ALERT v1
+class: H
+why: Helm waiting on a human prompt.
+blocked: The helm is waiting on a human.
+ask: Check the prompt in the helm terminal.
+action_hint: Check the helm terminal
+link:
+Spur inbox has 0 watcher alert(s) and 1 prompt alert(s)
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-07 09:58:58 PM PT, healthy-retry)
+helm-waiting-on-human: already alerted for this episode
+watcher-down: no, the main watcher is healthy
+Exit 0 after 0.42s
+Spur inbox has 0 watcher alert(s) and 1 prompt alert(s)
+Same real watcher PID 3787597 and lock identity after all ticks
+Reaped test-owned watcher with status 1
+COMPLETED healthy_and_card
+=== Watcher outage, delivery retry and no rearm/ack ===
+Herdr reports w2:p1 idle
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-06 12:00:00 PM PT, down)
+helm-waiting-on-human: no human prompt
+watcher-down: not yet, last beat 840 seconds ago
+Exit 0 after 0.56s
+Spur inbox has 0 watcher alert(s) and 0 prompt alert(s)
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-06 12:00:01 PM PT, down)
+helm-waiting-on-human: no human prompt
+actionable: URGENT-ALERT for task main-watcher-down-1796586360 was not written to Packet Router inbox $LAB/down/spur (inbox directory is missing)
+watcher-down: alert NOT delivered; check config/packet-router-inbox in the checked home
+Exit 1 after 0.38s
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-06 12:05:00 PM PT, down)
+helm-waiting-on-human: no human prompt
+watcher-down: alert sent
+Exit 0 after 0.38s
+---
+type: continuum-packet
+schema: packet-router/v1
+kind: urgent-alert
+from: firstmate
+role_target: spur
+priority: high
+ask_of: spur
+created_at_pt: "2026-12-06T12:05:00-08:00"
+ttl_hours: 6
+source_class: H
+---
+
+URGENT-ALERT v1
+class: H
+why: No healthy main watcher: its last beat was 2026-12-06 11:46 AM PT, 19 minutes ago.
+blocked: Wakes, inbox notes and worker events are not reaching the helm.
+ask: Open the helm terminal and see what is holding its turn open.
+action_hint: Check the helm terminal
+link:
+Spur inbox has 1 watcher alert(s) and 0 prompt alert(s)
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-06 12:10:00 PM PT, down)
+helm-waiting-on-human: no human prompt
+watcher-down: already alerted for this episode
+Exit 0 after 0.41s
+Spur inbox has 0 watcher alert(s) and 0 prompt alert(s)
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-06 12:15:00 PM PT, down)
+fm-watcher-liveness: the alert memory must be outside the checked home in unaliased files
+Exit 2 after 0.03s
+No watcher lock created. Queued wake, downtime record, transcript and checked-home metadata retained.
+COMPLETED down_and_no_rearm
+=== Saturday replay with watcher down and an overnight prompt ===
+Herdr reports w3:p1 idle
+Herdr reports w3:p1 blocked
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-05 04:15:00 PM PT, replay)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: not yet, last beat 247 seconds ago
+Exit 0 after 0.38s
+Herdr reports w3:p1 working
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-05 04:20:00 PM PT, replay)
+helm-waiting-on-human: no human prompt
+watcher-down: not yet, last beat 547 seconds ago
+Exit 0 after 0.39s
+Herdr reports w3:p1 blocked
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-05 04:25:00 PM PT, replay)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: alert sent
+Exit 0 after 0.44s
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-05 04:30:00 PM PT, replay)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: already alerted for this episode
+Exit 0 after 0.41s
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-05 04:35:00 PM PT, replay)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: already alerted for this episode
+Exit 0 after 0.42s
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-05 04:40:00 PM PT, replay)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: already alerted for this episode
+Exit 0 after 0.48s
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-05 04:45:00 PM PT, replay)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: already alerted for this episode
+Exit 0 after 0.48s
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-05 04:50:00 PM PT, replay)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: already alerted for this episode
+Exit 0 after 0.59s
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-05 04:55:00 PM PT, replay)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: already alerted for this episode
+Exit 0 after 0.49s
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-05 05:00:00 PM PT, replay)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: already alerted for this episode
+Exit 0 after 0.47s
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-05 05:05:00 PM PT, replay)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: already alerted for this episode
+Exit 0 after 0.56s
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-05 05:10:00 PM PT, replay)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: already alerted for this episode
+Exit 0 after 0.40s
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-05 05:15:00 PM PT, replay)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: already alerted for this episode
+Exit 0 after 0.44s
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-05 05:20:00 PM PT, replay)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: already alerted for this episode
+Exit 0 after 0.49s
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-05 05:25:00 PM PT, replay)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: already alerted for this episode
+Exit 0 after 0.39s
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-05 05:30:00 PM PT, replay)
+helm-waiting-on-human: alert sent
+watcher-down: already alerted for this episode
+Exit 0 after 0.41s
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-05 05:35:00 PM PT, replay)
+helm-waiting-on-human: already alerted for this episode
+watcher-down: already alerted for this episode
+Exit 0 after 0.39s
+---
+type: continuum-packet
+schema: packet-router/v1
+kind: urgent-alert
+from: firstmate
+role_target: spur
+priority: high
+ask_of: spur
+created_at_pt: "2026-12-05T17:30:00-08:00"
+ttl_hours: 6
+source_class: H
+---
+
+URGENT-ALERT v1
+class: H
+why: Helm waiting on a human prompt.
+blocked: The helm is waiting on a human.
+ask: Check the prompt in the helm terminal.
+action_hint: Check the helm terminal
+link:
+---
+type: continuum-packet
+schema: packet-router/v1
+kind: urgent-alert
+from: firstmate
+role_target: spur
+priority: high
+ask_of: spur
+created_at_pt: "2026-12-05T16:25:00-08:00"
+ttl_hours: 6
+source_class: H
+---
+
+URGENT-ALERT v1
+class: H
+why: No healthy main watcher: its last beat was 2026-12-05 04:10 PM PT, 14 minutes ago.
+blocked: Wakes, inbox notes and worker events are not reaching the helm.
+ask: Open the helm terminal and see what is holding its turn open.
+action_hint: Check the helm terminal
+link:
+Spur inbox has 1 watcher alert(s) and 1 prompt alert(s)
+First Spur packet times: {'watcher-down': '2026-12-05 04:25:00 PM PT', 'helm-waiting-on-human': '2026-12-05 05:30:00 PM PT'}
+COMPLETED replay
+=== Stalled Herdr and skipped tick reset an aged prompt ===
+Herdr reports w4:p1 idle
+Herdr reports w4:p1 blocked
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-07 10:00:00 AM PT, interrupted)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+Exit 0 after 0.42s
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-07 10:05:00 AM PT, interrupted)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+Exit 0 after 0.47s
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-07 10:10:00 AM PT, interrupted)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+Exit 0 after 0.42s
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-07 10:15:00 AM PT, interrupted)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+Exit 0 after 0.59s
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-07 10:20:00 AM PT, interrupted)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+Exit 0 after 0.47s
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-07 10:25:00 AM PT, interrupted)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+Exit 0 after 0.51s
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-07 10:30:00 AM PT, interrupted)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+Exit 0 after 0.51s
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-07 10:35:00 AM PT, interrupted)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+Exit 0 after 0.50s
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-07 10:40:00 AM PT, interrupted)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+Exit 0 after 0.51s
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-07 10:45:00 AM PT, interrupted)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+Exit 0 after 0.64s
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-07 10:50:00 AM PT, interrupted)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+Exit 0 after 0.52s
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-07 10:55:00 AM PT, interrupted)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+Exit 0 after 0.45s
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-07 11:00:00 AM PT, interrupted)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+Exit 0 after 0.41s
+Spur inbox has 0 watcher alert(s) and 0 prompt alert(s)
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-07 11:05:00 AM PT, interrupted)
+helm-waiting-on-human: could not read the helm prompt state
+watcher-down: last beat unavailable
+Exit 1 after 30.11s
+Spur inbox has 0 watcher alert(s) and 0 prompt alert(s)
+Herdr reports w4:p1 working
+Herdr reports w4:p1 blocked
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-07 11:10:00 AM PT, interrupted)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+Exit 0 after 0.45s
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-07 11:15:00 AM PT, interrupted)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+Exit 0 after 0.48s
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-07 11:20:00 AM PT, interrupted)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+Exit 0 after 0.47s
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-07 11:25:00 AM PT, interrupted)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+Exit 0 after 0.46s
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-07 11:30:00 AM PT, interrupted)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+Exit 0 after 0.44s
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-07 11:35:00 AM PT, interrupted)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+Exit 0 after 0.46s
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-07 11:40:00 AM PT, interrupted)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+Exit 0 after 0.49s
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-07 11:45:00 AM PT, interrupted)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+Exit 0 after 0.54s
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-07 11:50:00 AM PT, interrupted)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+Exit 0 after 0.51s
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-07 11:55:00 AM PT, interrupted)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+Exit 0 after 0.54s
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-07 12:00:00 PM PT, interrupted)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+Exit 0 after 0.46s
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-07 12:05:00 PM PT, interrupted)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+Exit 0 after 0.47s
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-07 12:10:00 PM PT, interrupted)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+Exit 0 after 0.50s
+Spur inbox has 0 watcher alert(s) and 0 prompt alert(s)
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-07 12:15:00 PM PT, interrupted)
+helm-waiting-on-human: alert sent
+watcher-down: last beat unavailable
+Exit 0 after 0.57s
+---
+type: continuum-packet
+schema: packet-router/v1
+kind: urgent-alert
+from: firstmate
+role_target: spur
+priority: high
+ask_of: spur
+created_at_pt: "2026-12-07T12:15:00-08:00"
+ttl_hours: 6
+source_class: H
+---
+
+URGENT-ALERT v1
+class: H
+why: Helm waiting on a human prompt.
+blocked: The helm is waiting on a human.
+ask: Check the prompt in the helm terminal.
+action_hint: Check the helm terminal
+link:
+Spur inbox has 0 watcher alert(s) and 1 prompt alert(s)
+Herdr reports w4:p1 working
+Herdr reports w4:p1 blocked
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-07 12:25:00 PM PT, interrupted)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+Exit 0 after 0.87s
+Spur inbox has 0 watcher alert(s) and 1 prompt alert(s)
+$ bin/fm-watcher-liveness.sh --home primary (2026-12-07 12:30:00 PM PT, interrupted)
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+Exit 0 after 0.74s
+A stalled query returns before the service deadline. A skipped tick starts a new prompt clock.
+COMPLETED interrupted_prompt

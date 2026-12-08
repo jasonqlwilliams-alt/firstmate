@@ -1,0 +1,57 @@
+Isolated QEMU/KVM guest, real systemd user manager and Herdr, synthetic Claude input.
+Private systemd user manager: 261.2-1-arch
+$ fm-watcher-liveness-timer.sh install --home /lab/primary
+Created symlink '/lab/config/systemd/user/timers.target.wants/fm-watcher-liveness.timer' -> '/lab/config/systemd/user/fm-watcher-liveness.timer'.
+enabled: /lab/config/systemd/user/fm-watcher-liveness.timer
+Created symlink '/lab/config/systemd/user/timers.target.wants/fm-stop-log.timer' -> '/lab/config/systemd/user/fm-stop-log.timer'.
+enabled: /lab/config/systemd/user/fm-stop-log.timer
+$ fm-watcher-liveness-timer.sh status
+fm-watcher-liveness.timer: installed, enabled, active
+fm-stop-log.timer: installed, enabled, active
+lingering: unknown
+Triggers=fm-watcher-liveness.service
+TimersCalendar={ OnCalendar=*-*-* *:00/5:00 ; next_elapse=Mon 2026-12-07 20:05:00 UTC }
+AccuracyUSec=15s
+Persistent=no
+Triggers=fm-stop-log.service
+TimersCalendar={ OnCalendar=*-*-* 00:10:00 America/Los_Angeles ; next_elapse=Tue 2026-12-08 08:10:00 UTC }
+AccuracyUSec=1min
+Persistent=yes
+Advance the guest clock to 10 seconds before 12:10 AM Pacific.
+Tue Dec  8 08:09:50 UTC 2026
+fm-watcher-liveness.service: Failed to connect stdout to the journal socket, ignoring: No such file or directory
+fm-watcher-liveness.service: Failed to connect stdout to the journal socket, ignoring: No such file or directory
+fm-stop-log.service: Failed to connect stdout to the journal socket, ignoring: No such file or directory
+$ systemctl --user list-timers --all --no-pager
+NEXT                LEFT LAST            PASSED UNIT            ACTIVATES
+Tue 2026-12-... 4min 45s Tue 2026-12-... 2s ago fm-watcher-l... fm-watcher-li...
+Wed 2026-12-...      23h Tue 2026-12-... 2s ago fm-stop-log.... fm-stop-log.s...
+
+2 timers listed.
+TriggeredBy=fm-watcher-liveness.timer
+Result=success
+ExecMainStartTimestamp=Tue 2026-12-08 08:10:12 UTC
+ExecMainStatus=0
+TriggeredBy=fm-stop-log.timer
+Result=success
+ExecMainStartTimestamp=Tue 2026-12-08 08:10:12 UTC
+ExecMainStatus=0
+| 2026-12-07 01:00:00 PM PT | 1,000 | 50 |
+role_target: spur
+why: No healthy main watcher: its last beat was 2026-12-07 11:50 PM PT, 19 minutes ago.
+action_hint: Check the helm terminal
+$ fm-watcher-liveness-timer.sh install --home /lab/primary (retain installation date)
+enabled: /lab/config/systemd/user/fm-watcher-liveness.timer
+enabled: /lab/config/systemd/user/fm-stop-log.timer
+ExecStart={ path=/lab/primary/bin/fm-stop-log.py ; argv[]=/lab/primary/bin/fm-stop-log.py --home /lab/primary --out-dir /lab/secondmate/data --catch-up-from 2026-12-07 ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }
+$ fm-watcher-liveness-timer.sh uninstall
+Removed '/lab/config/systemd/user/timers.target.wants/fm-watcher-liveness.timer'.
+removed: /lab/config/systemd/user/fm-watcher-liveness.timer
+Removed '/lab/config/systemd/user/timers.target.wants/fm-stop-log.timer'.
+removed: /lab/config/systemd/user/fm-stop-log.timer
+fm-watcher-liveness.timer: not installed
+fm-stop-log.timer: not installed
+lingering: unknown
+inactive
+inactive
+Guest checks passed and QEMU exited successfully after guest poweroff.

@@ -1,0 +1,106 @@
+Firstmate 6643532242336f7e48a5b1eb8566c0fb07dd4b26
+Disposable QEMU guest with no network. Real systemd user manager, real Herdr, synthetic helm input.
+The guest clock advances to the timers' next common firing time. QEMU exited with status 0 after guest poweroff.
+
+Mon Dec  7 20:00:00 UTC 2026
+Failed to copy os-release for propagation, ignoring: No such file or directory
+Failed to connect to user scope bus via local transport: No such file or directory
+Neither libbpf.so.1 nor libbpf.so.0 are installed, cgroup BPF features disabled.
+Failed to connect to system bus: No such file or directory
+Queued start job for default target Main User Target.
+Startup finished in 30ms.
+No jobs running.
+=== isolated systemd user manager ===
+herdr server running; you can use any herdr CLI command in another terminal.
+api socket: /lab/config/herdr/sessions/fm-lab-timer/herdr.sock
+client socket: /lab/config/herdr/sessions/fm-lab-timer/herdr-client.sock
+logs: /lab/config/herdr/sessions/fm-lab-timer/herdr-server.log
+did you mean to open the Herdr TUI? run `herdr`; you do not need `herdr server`.
+systemd 261 (261.2-1-arch)
+{"id":"cli:workspace:create","result":{"root_pane":{"agent_status":"unknown","cwd":"/lab/primary","focused":true,"foreground_cwd":"/lab/primary","pane_id":"w1:p1","revision":0,"scroll":{"max_offset_from_bottom":0,"offset_from_bottom":0,"viewport_rows":40},"tab_id":"w1:t1","terminal_id":"term_66210abb700c71","workspace_id":"w1"},"tab":{"agent_status":"unknown","focused":true,"label":"1","number":1,"pane_count":1,"tab_id":"w1:t1","workspace_id":"w1"},"type":"workspace_created","workspace":{"active_tab_id":"w1:t1","agent_status":"unknown","focused":true,"label":"timer","number":1,"pane_count":1,"tab_count":1,"workspace_id":"w1"}}}
+=== enable, inspect, and let the real scheduler fire ===
+Reload requested from client PID 510 ('systemctl') (unit init.scope)...
+Reloading...
+Reloading finished in 5 ms.
+Created symlink '/lab/config/systemd/user/timers.target.wants/fm-watcher-liveness.timer' → '/lab/config/systemd/user/fm-watcher-liveness.timer'.
+Reload requested from client PID 511 ('systemctl') (unit init.scope)...
+Reloading...
+Reloading finished in 10 ms.
+enabled: /lab/config/systemd/user/fm-watcher-liveness.timer
+Created symlink '/lab/config/systemd/user/timers.target.wants/fm-stop-log.timer' → '/lab/config/systemd/user/fm-stop-log.timer'.
+Reload requested from client PID 512 ('systemctl') (unit init.scope)...
+Reloading...
+Reloading finished in 6 ms.
+enabled: /lab/config/systemd/user/fm-stop-log.timer
+fm-watcher-liveness.timer: installed, enabled, active
+fm-stop-log.timer: installed, enabled, active
+lingering: unknown
+enabled
+active
+Triggers=fm-watcher-liveness.service
+TimersCalendar={ OnCalendar=*-*-* *:00/5:00 ; next_elapse=Mon 2026-12-07 20:05:00 UTC }
+Persistent=no
+enabled
+active
+Triggers=fm-stop-log.service
+TimersCalendar={ OnCalendar=*-*-* 00:10:00 America/Los_Angeles ; next_elapse=Tue 2026-12-08 08:10:00 UTC }
+Persistent=yes
+{ OnCalendar=*-*-* *:00/5:00 ; next_elapse=Mon 2026-12-07 20:05:00 UTC }
+{ OnCalendar=*-*-* 00:10:00 America/Los_Angeles ; next_elapse=Tue 2026-12-08 08:10:00 UTC }
+Tue Dec  8 08:09:56 UTC 2026
+fm-watcher-liveness.service: Failed to connect stdout to the journal socket, ignoring: No such file or directory
+fm-stop-log.service: Failed to connect stdout to the journal socket, ignoring: No such file or directory
+fm-watcher-liveness.service: Failed to connect stdout to the journal socket, ignoring: No such file or directory
+NEXT                LEFT LAST            PASSED UNIT            ACTIVATES
+Tue 2026-12-08… 4min 48s Tue 2026-12-08… 1s ago fm-watcher-liv… fm-watcher-live…
+Wed 2026-12-09…      23h Tue 2026-12-08… 1s ago fm-stop-log.ti… fm-stop-log.ser…
+
+2 timers listed.
+TriggeredBy=fm-watcher-liveness.timer
+Result=success
+ExecMainStartTimestamp=Tue 2026-12-08 08:10:09 UTC
+ExecMainStatus=0
+TriggeredBy=fm-stop-log.timer
+Result=success
+ExecMainStartTimestamp=Tue 2026-12-08 08:10:09 UTC
+ExecMainStatus=0
+| 2026-12-07 01:00:00 PM PT | 1,000 | 50 |
+role_target: spur
+why: No healthy main watcher: its last beat was 2026-12-07 11:50 PM PT, 19 minutes ago.
+action_hint: Check the helm terminal
+Reload requested from client PID 1004 ('systemctl') (unit init.scope)...
+Reloading...
+Reloading finished in 6 ms.
+Reload requested from client PID 1005 ('systemctl') (unit init.scope)...
+Reloading...
+Reloading finished in 11 ms.
+enabled: /lab/config/systemd/user/fm-watcher-liveness.timer
+Reload requested from client PID 1006 ('systemctl') (unit init.scope)...
+Reloading...
+Reloading finished in 5 ms.
+enabled: /lab/config/systemd/user/fm-stop-log.timer
+ExecStart={ path=/lab/primary/bin/fm-stop-log.py ; argv[]=/lab/primary/bin/fm-stop-log.py --home /lab/primary --out-dir /lab/secondmate/data --catch-up-from 2026-12-07 ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }
+=== uninstall, confirm both timers stopped and their units were removed ===
+Removed '/lab/config/systemd/user/timers.target.wants/fm-watcher-liveness.timer'.
+Reload requested from client PID 1012 ('systemctl') (unit init.scope)...
+Reloading...
+Reloading finished in 6 ms.
+removed: /lab/config/systemd/user/fm-watcher-liveness.timer
+Removed '/lab/config/systemd/user/timers.target.wants/fm-stop-log.timer'.
+Reload requested from client PID 1015 ('systemctl') (unit init.scope)...
+Reloading...
+Reloading finished in 11 ms.
+removed: /lab/config/systemd/user/fm-stop-log.timer
+Reload requested from client PID 1018 ('systemctl') (unit init.scope)...
+Reloading...
+Reloading finished in 3 ms.
+fm-watcher-liveness.timer: not installed
+fm-stop-log.timer: not installed
+lingering: unknown
+inactive
+inactive
+app.slice: Consumed 1.324s CPU time over 15.546s wall clock time, 28.2M memory peak.
+
+GUEST_TEST_EXIT=0
+[   17.657866] sysrq: Power Off
+[   17.659136] reboot: Power down
