@@ -8,6 +8,21 @@ set -u
 
 TMP_ROOT=$(fm_test_tmproot fm-stop-log)
 SESSION=11111111-2222-3333-4444-555555555555
+STOP_LOG=("$ROOT/bin/fm-stop-log.py")
+
+# Backfill accepts only the generator's own three dates. This runs the real
+# generator with made-up ones in their place.
+MADE_UP_SLOTS="$TMP_ROOT/made-up-slots.py"
+cat > "$MADE_UP_SLOTS" <<'PY'
+import importlib.util
+import sys
+
+spec = importlib.util.spec_from_file_location("stop_log", sys.argv[1])
+stop_log = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(stop_log)
+stop_log.BACKFILL_SLOTS = {"2026-04-06": "21:00:00", "2026-04-07": "14:00:00", "2026-04-08": "20:00:00"}
+sys.exit(stop_log.main(sys.argv[2:]))
+PY
 
 pacific_epoch() {  # <YYYY-MM-DD HH:MM:SS>
   TZ=America/Los_Angeles date -d "$1" +%s 2>/dev/null \
@@ -71,7 +86,7 @@ stop_log() {  # <now> [args...]
   shift
   RC=0
   OUT=$(env PATH="$DIR/fakebin:$PATH" CLAUDE_CONFIG_DIR="$DIR/claude" XDG_STATE_HOME="$DIR/samples" FM_STOP_LOG_NOW="$(pacific_epoch "$now")" \
-    "$ROOT/bin/fm-stop-log.py" --home "$FMHOME" --out-dir "$OUTDIR" "$@" 2>&1) || RC=$?
+    "${STOP_LOG[@]}" --home "$FMHOME" --out-dir "$OUTDIR" "$@" 2>&1) || RC=$?
 }
 
 # Three days: a card left open overnight, a compact each day, a watcher gap.
@@ -79,19 +94,19 @@ make_history() {  # <name>
   make_world "$1"
   live_helm "$SESSION"
   stop_at '2026-03-02 08:00:00'
-  compact_at '2026-03-02 21:03:38' 967335 74495
+  compact_at '2026-03-02 21:00:00' 900000 90000
   stop_at '2026-03-02 23:50:00'
-  compact_at '2026-03-03 14:17:11' 967418 77803
-  stop_at '2026-03-03 16:07:51'
-  card_at '2026-03-03 16:10:37' toolu_1 'Go|ahead'
-  answer_at '2026-03-03 16:18:45' toolu_1
-  card_at '2026-03-03 16:21:52' toolu_2 Budget
-  answer_at '2026-03-04 07:12:59' toolu_2
-  stop_at '2026-03-04 07:17:27'
-  compact_at '2026-03-04 20:13:27' 967070 71497
+  compact_at '2026-03-03 14:00:00' 800000 80000
+  stop_at '2026-03-03 16:00:00'
+  card_at '2026-03-03 16:10:00' toolu_1 'Go|ahead'
+  answer_at '2026-03-03 16:20:00' toolu_1
+  card_at '2026-03-03 16:30:00' toolu_2 Budget
+  answer_at '2026-03-04 07:00:00' toolu_2
+  stop_at '2026-03-04 07:10:00'
+  compact_at '2026-03-04 20:00:00' 700000 70000
   cycle '2026-03-02 00:00:00' '2026-03-03 11:00:00'
-  cycle '2026-03-03 11:05:00' '2026-03-03 16:12:15'
-  cycle '2026-03-04 07:17:27' '2026-03-04 23:59:59'
+  cycle '2026-03-03 11:05:00' '2026-03-03 16:15:00'
+  cycle '2026-03-04 07:10:00' '2026-03-04 23:59:59'
 }
 
 test_daily_entry_fields() {
@@ -107,14 +122,14 @@ test_daily_entry_fields() {
   assert_grep '| Total compact count | 2 |' "$file" "total compacts"
   assert_grep 'Prompt check unavailable.' "$file" "a missing prompt endpoint is reported"
   assert_grep '| New compacts since the last entry | 1 (no earlier entry, counted from midnight) |' "$file" "new compacts"
-  assert_grep '| 2026-03-03 02:17:11 PM PT | 967,418 | 77,803 |' "$file" "compact row"
-  assert_no_grep '74,495' "$file" "an older compact was listed as new"
-  assert_grep '| Longest stretch with no Stop | 16h 17m 51s, from 2026-03-02 11:50:00 PM PT (Stop) to 2026-03-03 04:07:51 PM PT (Stop) |' \
+  assert_grep '| 2026-03-03 02:00:00 PM PT | 800,000 | 80,000 |' "$file" "compact row"
+  assert_no_grep '900,000' "$file" "an older compact was listed as new"
+  assert_grep '| Longest stretch with no Stop | 16h 10m 00s, from 2026-03-02 11:50:00 PM PT (Stop) to 2026-03-03 04:00:00 PM PT (Stop) |' \
     "$file" "longest stretch"
-  assert_grep '| 2026-03-03 04:12:15 PM PT | 2026-03-04 07:17:27 AM PT | 15h 05m 12s |' "$file" "watcher gap"
+  assert_grep '| 2026-03-03 04:15:00 PM PT | 2026-03-04 07:10:00 AM PT | 14h 55m 00s |' "$file" "watcher gap"
   assert_no_grep '11:00:00 AM PT | 2026-03-03 11:05:00' "$file" "a gap of exactly 300 s was listed"
-  assert_grep '| [withheld] | 2026-03-03 04:10:37 PM PT | 2026-03-03 04:18:45 PM PT | 8m 08s |' "$file" "answered card"
-  assert_grep '| [withheld] | 2026-03-03 04:21:52 PM PT | 2026-03-04 07:12:59 AM PT | 14h 51m 07s |' "$file" "overnight card"
+  assert_grep '| [withheld] | 2026-03-03 04:10:00 PM PT | 2026-03-03 04:20:00 PM PT | 10m 00s |' "$file" "answered card"
+  assert_grep '| [withheld] | 2026-03-03 04:30:00 PM PT | 2026-03-04 07:00:00 AM PT | 14h 30m 00s |' "$file" "overnight card"
   assert_no_grep Budget "$file" "plain headers are withheld from the report"
   pass "daily entry records card timing without header text"
 }
@@ -133,8 +148,8 @@ test_backfill_counts_from_the_last_entry() {
   assert_present "$day" "the default date is not yesterday"
   assert_grep '| Total compact count | 3 |' "$day" "total on the last day"
   assert_grep '| New compacts since the last entry | 2 (last entry ran to 2026-03-03 12:00:00 AM PT) |' "$day" "since the last entry"
-  assert_grep '| 2026-03-03 02:17:11 PM PT |' "$day" "the skipped day's compact"
-  assert_grep '| 2026-03-04 08:13:27 PM PT | 967,070 | 71,497 |' "$day" "the day's own compact"
+  assert_grep '| 2026-03-03 02:00:00 PM PT |' "$day" "the skipped day's compact"
+  assert_grep '| 2026-03-04 08:00:00 PM PT | 700,000 | 70,000 |' "$day" "the day's own compact"
   pass "new compacts are counted from the last entry, across a skipped day"
 }
 
@@ -144,9 +159,9 @@ test_scheduled_run_fills_missed_days() {
   expect_code 0 "$RC" "a partial report: $OUT"
   stop_log '2026-03-05 00:10:00' --catch-up-from 2026-03-02
   expect_code 0 "$RC" "catch-up: $OUT"
-  assert_grep '| 2026-03-02 09:03:38 PM PT | 967,335 | 74,495 |' \
+  assert_grep '| 2026-03-02 09:00:00 PM PT | 900,000 | 90,000 |' \
     "$OUTDIR/firstmate-stop-log-20260302.md" "completed partial day"
-  assert_grep '| 2026-03-03 02:17:11 PM PT | 967,418 | 77,803 |' \
+  assert_grep '| 2026-03-03 02:00:00 PM PT | 800,000 | 80,000 |' \
     "$OUTDIR/firstmate-stop-log-20260303.md" "first missed day"
   assert_grep '| New compacts since the last entry | 1 (last entry ran to 2026-03-04 12:00:00 AM PT) |' \
     "$OUTDIR/firstmate-stop-log-20260304.md" "most recent missed day"
@@ -159,79 +174,82 @@ test_scheduled_run_fills_missed_days() {
 
 test_backfill_rejects_wrong_session_on_first_write() {
   local other=99999999-2222-3333-4444-555555555555 receipt
+  local STOP_LOG=(python3 "$MADE_UP_SLOTS" "$ROOT/bin/fm-stop-log.py")
   make_world wrong-session
   live_helm "$SESSION"
-  compact_at '2026-12-04 21:03:38' 967335 74495
-  TRANSCRIPT="$TRANSCRIPTS/$other.jsonl" compact_at '2026-12-04 21:03:38' 200000 21000
+  compact_at '2026-04-06 21:00:00' 900000 90000
+  TRANSCRIPT="$TRANSCRIPTS/$other.jsonl" compact_at '2026-04-06 21:00:00' 200000 20000
 
   # The QA receipt identifies a single session even when two compacts share its timestamp.
   receipt="$DIR/qa-receipt.json"
-  printf '{"2026-12-04":"%s","2026-12-05":"%s"}\n' "$SESSION" "$other" > "$receipt"
-  stop_log '2026-12-07 09:00:00' --date 2026-12-04 --backfill-compact "$other" 2026-12-04T21:03:38 \
+  printf '{"2026-04-06":"%s","2026-04-07":"%s"}\n' "$SESSION" "$other" > "$receipt"
+  stop_log '2026-04-09 09:00:00' --date 2026-04-06 --backfill-compact "$other" 2026-04-06T21:00:00 \
     --backfill-receipt "$receipt"
   expect_code 2 "$RC" "a different session at the receipt second cannot be selected first"
   assert_contains "$OUT" 'must match the QA receipt session for that date' "why the session was rejected"
-  assert_absent "$OUTDIR/firstmate-stop-log-20261204.md" "the rejected session wrote a compact"
+  assert_absent "$OUTDIR/firstmate-stop-log-20260406.md" "the rejected session wrote a compact"
 
-  stop_log '2026-12-07 09:00:00' --date 2026-12-04 --backfill-compact "$SESSION" 2026-12-04T21:03:38
+  stop_log '2026-04-09 09:00:00' --date 2026-04-06 --backfill-compact "$SESSION" 2026-04-06T21:00:00
   expect_code 2 "$RC" "even the live helm requires QA receipt evidence"
-  assert_absent "$OUTDIR/firstmate-stop-log-20261204.md" "a compact was written without a receipt"
+  assert_contains "$OUT" 'requires --backfill-receipt' "why the missing receipt was rejected"
+  assert_absent "$OUTDIR/firstmate-stop-log-20260406.md" "a compact was written without a receipt"
   pass "backfill rejects the wrong session before the first write"
 }
 
 test_backfills_only_the_verified_events() {
-  local day4 day5 day6 prior receipt
+  local day1 day2 day3 prior receipt
+  local STOP_LOG=(python3 "$MADE_UP_SLOTS" "$ROOT/bin/fm-stop-log.py")
   make_world qa
   receipt="$DIR/qa-receipt.json"
-  printf '{"2026-12-04":"%s","2026-12-05":"%s","2026-12-06":"%s"}\n' \
+  printf '{"2026-04-06":"%s","2026-04-07":"%s","2026-04-08":"%s"}\n' \
     "$SESSION" "$SESSION" "$SESSION" > "$receipt"
-  compact_at '2026-12-04 21:03:38' 967335 74495
-  compact_at '2026-12-04 21:03:41' 123456 321
-  compact_at '2026-12-05 14:17:11' 967418 77803
-  compact_at '2026-12-06 20:13:27' 967070 71497
+  compact_at '2026-04-06 21:00:00' 900000 90000
+  compact_at '2026-04-06 21:00:10' 100000 10000
+  compact_at '2026-04-07 14:00:00' 800000 80000
+  compact_at '2026-04-08 20:00:00' 700000 70000
 
-  day4="$OUTDIR/firstmate-stop-log-20261204.md"
-  day5="$OUTDIR/firstmate-stop-log-20261205.md"
-  day6="$OUTDIR/firstmate-stop-log-20261206.md"
-  stop_log '2026-12-04 15:00:00' --date 2026-12-04
+  day1="$OUTDIR/firstmate-stop-log-20260406.md"
+  day2="$OUTDIR/firstmate-stop-log-20260407.md"
+  day3="$OUTDIR/firstmate-stop-log-20260408.md"
+  stop_log '2026-04-06 15:00:00' --date 2026-04-06
   expect_code 0 "$RC" "existing partial report"
-  prior=$(cat "$day4")
-  stop_log '2026-12-07 09:00:00' --date 2026-12-04 --backfill-compact "$SESSION" 2026-12-04T21:03:41 \
+  prior=$(cat "$day1")
+  stop_log '2026-04-09 09:00:00' --date 2026-04-06 --backfill-compact "$SESSION" 2026-04-06T21:00:10 \
     --backfill-receipt "$receipt"
   expect_code 2 "$RC" "a different compact in the same minute cannot be selected first"
-  assert_equals "$prior" "$(cat "$day4")" "the rejected compact leaves the partial entry intact"
-  stop_log '2026-12-07 09:00:00' --date 2026-12-04 --backfill-compact "$SESSION" 2026-12-04T21:03:38 \
+  assert_equals "$prior" "$(cat "$day1")" "the rejected compact leaves the partial entry intact"
+  stop_log '2026-04-09 09:00:00' --date 2026-04-06 --backfill-compact "$SESSION" 2026-04-06T21:00:00 \
     --backfill-receipt "$receipt"
   expect_code 0 "$RC" "backfill the first compact: $OUT"
-  assert_equals "$prior" "$(sed '/^### Backfilled compacts/,$d' "$day4")" "backfill preserves the partial report"
-  assert_grep '| 2026-12-04 09:03:38 PM PT | 967,335 | 74,495 |' "$day4" "exact first compact"
-  assert_no_grep 123,456 "$day4" "a second compact in the same minute is not imported"
-  stop_log '2026-12-07 09:00:00' --date 2026-12-04 --backfill-compact "$SESSION" 2026-12-04T21:03:38 \
+  assert_equals "$prior" "$(sed '/^### Backfilled compacts/,$d' "$day1")" "backfill preserves the partial report"
+  assert_grep '| 2026-04-06 09:00:00 PM PT | 900,000 | 90,000 |' "$day1" "exact first compact"
+  assert_no_grep 100,000 "$day1" "a second compact in the same minute is not imported"
+  stop_log '2026-04-09 09:00:00' --date 2026-04-06 --backfill-compact "$SESSION" 2026-04-06T21:00:00 \
     --backfill-receipt "$receipt"
   expect_code 0 "$RC" "repeated backfill"
   assert_equals '' "$OUT" "the already backfilled row is left alone"
-  stop_log '2026-12-07 09:00:00' --date 2026-12-05 --backfill-compact "$SESSION" 2026-12-04T21:03:38 \
+  stop_log '2026-04-09 09:00:00' --date 2026-04-07 --backfill-compact "$SESSION" 2026-04-06T21:00:00 \
     --backfill-receipt "$receipt"
   expect_code 2 "$RC" "a compact cannot be assigned to another date"
 
-  stop_log '2026-12-07 09:00:00' --date 2026-12-05 --backfill-compact "$SESSION" 2026-12-05T14:17:11 \
+  stop_log '2026-04-09 09:00:00' --date 2026-04-07 --backfill-compact "$SESSION" 2026-04-07T14:00:00 \
     --backfill-receipt "$receipt"
   expect_code 0 "$RC" "backfill the second compact"
-  assert_grep '| 2026-12-05 02:17:11 PM PT | 967,418 | 77,803 |' "$day5" "exact second compact"
-  assert_no_grep 967,335 "$day5" "the first compact does not repeat on the next date"
+  assert_grep '| 2026-04-07 02:00:00 PM PT | 800,000 | 80,000 |' "$day2" "exact second compact"
+  assert_no_grep 900,000 "$day2" "the first compact does not repeat on the next date"
 
   live_helm "$SESSION"
-  stop_log '2026-12-07 09:00:00' --date 2026-12-06
+  stop_log '2026-04-09 09:00:00' --date 2026-04-08
   expect_code 0 "$RC" "daily mode records the third compact normally"
-  assert_grep '| 2026-12-06 08:13:27 PM PT | 967,070 | 71,497 |' "$day6" "third compact already reported"
-  stop_log '2026-12-07 09:00:00' --date 2026-12-06 --backfill-compact "$SESSION" 2026-12-06T20:13:27 \
+  assert_grep '| 2026-04-08 08:00:00 PM PT | 700,000 | 70,000 |' "$day3" "third compact already reported"
+  stop_log '2026-04-09 09:00:00' --date 2026-04-08 --backfill-compact "$SESSION" 2026-04-08T20:00:00 \
     --backfill-receipt "$receipt"
   expect_code 0 "$RC" "already reported compact"
   assert_equals '' "$OUT" "backfill leaves the ordinary compact row alone"
 
-  stop_log '2026-12-07 09:00:00' --date 2026-12-04
+  stop_log '2026-04-09 09:00:00' --date 2026-04-06
   expect_code 0 "$RC" "daily regeneration without a backfill flag"
-  assert_equals 1 "$(grep -Fc '2026-12-04 09:03:38 PM PT | 967,335 | 74,495' "$day4")" \
+  assert_equals 1 "$(grep -Fc '2026-04-06 09:00:00 PM PT | 900,000 | 90,000' "$day1")" \
     "the archived compact is retained without duplicating it in the ordinary table"
   pass "backfill selects exact dated compacts and leaves existing rows in place"
 }
@@ -275,19 +293,19 @@ test_scheduled_run_finalizes_overnight_gap() {
   make_world gap-recovery
   live_helm "$SESSION"
   stop_at '2026-03-03 08:00:00'
-  cycle '2026-03-03 00:00:00' '2026-03-03 16:12:15'
+  cycle '2026-03-03 00:00:00' '2026-03-03 16:15:00'
   stop_log '2026-03-04 00:10:00' --catch-up-from 2026-03-03
   expect_code 0 "$RC" "report during the outage: $OUT"
   file="$OUTDIR/firstmate-stop-log-20260303.md"
-  assert_grep '| 2026-03-03 04:12:15 PM PT | recovery unverified as of 2026-03-04 12:10:00 AM PT | 7h 57m 45s |' \
+  assert_grep '| 2026-03-03 04:15:00 PM PT | recovery unverified as of 2026-03-04 12:10:00 AM PT | 7h 55m 00s |' \
     "$file" "overnight gap before recovery"
-  before=$(sed '/^| 2026-03-03 04:12:15 PM PT | /d' "$file")
-  cycle '2026-03-04 07:17:27' '2026-03-04 23:59:59'
+  before=$(sed '/^| 2026-03-03 04:15:00 PM PT | /d' "$file")
+  cycle '2026-03-04 07:10:00' '2026-03-04 23:59:59'
   stop_log '2026-03-05 00:10:00' --catch-up-from 2026-03-03
   expect_code 0 "$RC" "report after the watcher recovered: $OUT"
-  assert_grep '| 2026-03-03 04:12:15 PM PT | 2026-03-04 07:17:27 AM PT | 15h 05m 12s |' \
+  assert_grep '| 2026-03-03 04:15:00 PM PT | 2026-03-04 07:10:00 AM PT | 14h 55m 00s |' \
     "$file" "overnight gap after recovery"
-  assert_equals "$before" "$(sed '/^| 2026-03-03 04:12:15 PM PT | /d' "$file")" \
+  assert_equals "$before" "$(sed '/^| 2026-03-03 04:15:00 PM PT | /d' "$file")" \
     "recovery must preserve the rest of the report"
   pass "scheduled reports close overnight watcher gaps using verified recovery"
 }

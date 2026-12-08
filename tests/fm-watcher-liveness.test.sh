@@ -421,18 +421,18 @@ test_check_never_arms_restarts_or_acks() {
   pass "no rearm: nothing is armed, restarted, acknowledged or written in the home"
 }
 
-# The recorded outage: the watcher's last beat was Saturday 12/5 at 4:10:53 PM,
-# one card was open from 4:10:37 to 4:18:45 PM, the next opened at 4:21:52 PM
-# and was not answered until Sunday morning.
+# The shape of the Saturday 12/5 outage, with rounded times: the watcher's last
+# beat was just before 4:11 PM, one card was open until 4:19 PM, the next opened
+# at 4:22 PM and was not answered until Sunday morning.
 test_replay_of_saturday_gap() {
   local at first_down='' first_card=''
   make_world replay
-  beat "$(pacific_epoch '2026-12-05 16:10:53')"
+  beat "$(pacific_epoch '2026-12-05 16:10:45')"
   at=$(pacific_epoch '2026-12-05 16:15:00')
   while [ "$at" -le "$(pacific_epoch '2026-12-05 18:00:00')" ]; do
-    if [ "$at" -lt "$(pacific_epoch '2026-12-05 16:18:45')" ]; then
+    if [ "$at" -lt "$(pacific_epoch '2026-12-05 16:19:00')" ]; then
       helm blocked
-    elif [ "$at" -lt "$(pacific_epoch '2026-12-05 16:21:52')" ]; then
+    elif [ "$at" -lt "$(pacific_epoch '2026-12-05 16:22:00')" ]; then
       helm working
     else
       helm blocked
@@ -450,11 +450,12 @@ test_replay_of_saturday_gap() {
 }
 
 test_alert_is_a_spur_packet_and_retries_until_delivered() {
-  local inbox packet card_packet
+  local inbox packet card_packet last_beat
   make_world packet
+  last_beat=$(pacific_epoch '2026-03-03 10:00:00')
   cp "$ROOT/bin/fm-urgent-alert.sh" "$FMHOME/bin/fm-urgent-alert.sh"
   inbox="$DIR/router"
-  beat 1796515853
+  beat "$last_beat"
   tick
   expect_code 1 "$RC" "undeliverable alert"
   assert_contains "$OUT" 'alert NOT delivered' "an undelivered alert was not reported"
@@ -462,10 +463,10 @@ test_alert_is_a_spur_packet_and_retries_until_delivered() {
   printf '%s\n' "$inbox" > "$FMHOME/config/packet-router-inbox"
   tick
   expect_code 0 "$RC" "deliverable alert: $OUT"
-  packet="$inbox/pkt-urgent-main-watcher-down-1796515853.md"
+  packet="$inbox/pkt-urgent-main-watcher-down-$last_beat.md"
   assert_present "$packet" "no packet was written"
   assert_grep 'role_target: spur' "$packet" "the packet is not for Spur"
-  assert_grep 'why: No healthy main watcher: its last beat was 2026-12-05 04:10 PM PT' "$packet" "packet why"
+  assert_grep 'why: No healthy main watcher: its last beat was 2026-03-03 10:00 AM PT' "$packet" "packet why"
   assert_grep 'action_hint: Check the helm terminal' "$packet" "packet action hint"
   rm -f -- "${packet:?}"
   tick
