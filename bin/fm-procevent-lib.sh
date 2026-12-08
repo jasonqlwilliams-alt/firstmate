@@ -16,8 +16,9 @@
 # DURABILITY BOUNDARY, stated precisely. This runner proves exactly one thing:
 # once a child process has exited and its output has been read, that output is
 # stored atomically at mode 0600 BEFORE any event referencing it is published,
-# and a pending capture remains eligible for bounded re-announcement across
-# restarts until it is durably acknowledged or retired. It proves nothing
+# and a captured result with no durable handled acknowledgement remains eligible
+# for bounded re-announcement - including across a restart between publication
+# and handling - until `fm-procevent.sh handled` records it. It proves nothing
 # about the source side of the handoff. In particular the currently published
 # `lavish-axi poll` destructively clears feedback before returning it, so a
 # result lost between that clearing and this runner reading the process output
@@ -28,8 +29,8 @@
 # runner as at-least-once, no-loss, or lossless, and never claim generic
 # exactly-once effects from the handled acknowledgement alone.
 # Pending-result workset: procevent-inbox/.pending/<id>.<sequence> contains
-# empty markers published before each result commits and removed after durable
-# acknowledgement or capture retirement. The result, adapter, and handled
+# empty markers published before each result commits and removed only after
+# its handled acknowledgement commits. The original result, adapter, and handled
 # marker stay at their original paths. A missing .pending/.ready-v1 causes one
 # legacy rebuild without clearing concurrent captures. Later reconciles enumerate
 # this workset and rescan legacy results only when the inbox directory changes;
@@ -1183,9 +1184,12 @@ fm_procevent_pending_emit() {
 }
 
 # fm_procevent_pending <state>
-# Print pending captures, oldest first. Prior publication never removes a
-# result from this workset, so a restart between publication and handling can
-# still recover it.
+# Print every durably captured result that has no durable handled
+# acknowledgement yet, oldest first. A result stays here - and so remains
+# eligible for repeat publication on the existing durable wake queue - across
+# any number of restarts and drains until `fm_procevent_mark_handled` records
+# it; this is what makes a restart between publication and handling recover
+# instead of silently losing the result.
 fm_procevent_pending() {
   local state=$1 inbox
   inbox=$(fm_procevent_inbox_dir "$state")
@@ -1408,7 +1412,8 @@ fm_procevent_is_handled() {
 # same validation as every other source-id use. Atomically check-and-set - the
 # create uses O_EXCL so two concurrent callers can never both win - so a caller
 # pairing this with an external effect can trust the return code to authorize
-# that effect at most once per generation.
+# that effect at most once per generation. This is the only terminal state:
+# announcing a result never blocks it from being re-announced, only this does.
 # 0 = newly recorded (first-ever handling for this generation, safe to perform
 # a paired effect that has not yet run), 1 = already recorded (repeat call; do
 # not repeat a paired effect), 2 = error.

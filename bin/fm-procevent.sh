@@ -43,7 +43,8 @@
 #            captured result ends the source and retires the registration when it
 #            says so, so a source that has ended stops being restarted.
 # reconcile  Idempotent liveness entry the watcher calls on its ordinary cycle:
-#            republish every pending capture regardless of earlier publication and
+#            republish every durably captured result with no handled
+#            acknowledgement yet - regardless of any earlier publication - and
 #            start a runner for any registered source that has no live owner.
 #            This is liveness repair only - it never discovers results by
 #            polling the source, because the child blocks on the source itself.
@@ -73,10 +74,13 @@
 # handled    Durably and idempotently record that a captured result has been
 #            fully handled: <source-id> <sequence>. Prints "handled: id seq"
 #            the first time for that exact source-and-sequence generation and
-#            "already-handled: id seq" on repeats or after capture retirement.
-#            Gate any paired external effect on the first acknowledgement.
-#            For Lavish helper requests, see the protected acknowledgement
-#            requirements under Bearings assignment routing in docs/configuration.md.
+#            "already-handled: id seq" on every repeat call, atomically
+#            deduplicated so a paired external effect is never authorized
+#            twice. Until this is called, the result stays eligible for
+#            bounded re-announcement on every reconcile. Marking a result
+#            handled does not retire its source registration or claim.
+#            Lavish captures with helper requests require protected outcomes
+#            for all requests.
 # retire-capture
 #            Stop re-announcing one previously handled Lavish capture.
 #            Confirm eligibility using Bearings assignment routing in
@@ -205,7 +209,9 @@
 # signals only a live identity-matched runner group and otherwise keeps the
 # claim without starting a replacement.
 #
-# See bin/fm-procevent-lib.sh for the durability boundary.
+# Durability boundary: see bin/fm-procevent-lib.sh. This runner proves capture
+# before publication and bounded re-announcement until handled, and nothing
+# about the source side of the handoff.
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -576,8 +582,11 @@ cmd_register_extension() {
   printf 'retire: bin/fm-procevent.sh retire %s --if-owner %s\n' "$id" "$registration_token"
 }
 
-# Recheck handling under the source lock so a pending scan cannot publish
-# after a concurrent acknowledgement or capture retirement commits.
+# Publish every durably captured result with no handled acknowledgement yet.
+# Capture already happened, so this only turns durable state into durable
+# events - and it republishes on every call regardless of any earlier
+# publication, so a result stays eligible for re-announcement across restarts
+# and drains until `fm_procevent_mark_handled` records it.
 publish_result() {  # <result-file>
   local result=$1 id seq adapter line status=1
   id=$(fm_procevent_result_source_id "$result")
