@@ -454,6 +454,53 @@ jq -e --arg now "$NOW_THREE" --argjson epoch "$EPOCH_THREE" '
   || fail "the successful replacement did not publish the new complete document"
 pass "writer kill and replacement preserve an atomic JSON ledger"
 
+# Interrupt recovery just after the primary unlink, leaving only the recovery
+# mutex. Each caller must publish a new ledger on its first retry.
+RECOVERY_BIN="$TMP_ROOT/recovery-bin"
+recovery_lock="$HOME_DIR/state/.home-summary-refresh.lock"
+REAL_RM=$(command -v rm)
+mkdir "$RECOVERY_BIN" || fail "could not create the recovery fixture bin"
+cat > "$RECOVERY_BIN/rm" <<'SH'
+#!/usr/bin/env bash
+"$FM_TEST_REAL_RM" "$@" || exit $?
+if [ "${!#}" = "$FM_TEST_RECOVERY_LOCK" ] && [ -L "$FM_TEST_RECOVERY_LOCK.steal" ]; then
+  kill -KILL "$PPID"
+fi
+SH
+chmod +x "$RECOVERY_BIN/rm"
+for idle_only in 1 0; do
+  mkdir "$recovery_lock.owner.stale" || fail "could not seed the stale primary lock"
+  printf '%s\n' "$dead_pid" > "$recovery_lock.owner.stale/pid"
+  ln -s "$recovery_lock.owner.stale" "$recovery_lock" || fail "could not link the stale primary lock"
+  interrupted_rc=0
+  PATH="$RECOVERY_BIN:$PATH" FM_TEST_REAL_RM="$REAL_RM" \
+    FM_TEST_RECOVERY_LOCK="$recovery_lock" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$HOME_DIR" \
+    "$WRITER" --_sweep-orphans 1.2.3 || interrupted_rc=$?
+  steal_owner=$(readlink "$recovery_lock.steal") || fail "recovery did not leave a .steal lock"
+  recovery_pid=$(cat "$steal_owner/pid") || fail "recovery did not record its owner"
+  if [ "$interrupted_rc" -ne 137 ] || [ -L "$recovery_lock" ] || kill -0 "$recovery_pid" 2>/dev/null; then
+    fail "recovery was not interrupted after unlinking the primary lock"
+  fi
+
+  retry_flag=
+  retry_epoch=$EPOCH_TWO
+  retry_now=$NOW_TWO
+  if [ "$idle_only" -eq 1 ]; then
+    retry_flag=--best-effort
+    retry_epoch=$EPOCH_ONE
+    retry_now=$NOW_ONE
+  fi
+  FM_HOME_SUMMARY_IF_IDLE="$idle_only" FM_HOME_SUMMARY_TIMEOUT=5 \
+    run_writer "$retry_now" "$retry_epoch" ${retry_flag:+"$retry_flag"} \
+    || fail "retry failed after interrupted lock recovery (idle-only=$idle_only)"
+  jq -e --argjson epoch "$retry_epoch" '.generated_epoch == $epoch' \
+    "$HOME_DIR/state/home-summary.json" >/dev/null \
+    || fail "retry did not publish after interrupted lock recovery (idle-only=$idle_only)"
+  [[ ! -L "$recovery_lock.steal" && ! -e "$steal_owner" ]] \
+    || fail "retry left the abandoned recovery lock or owner directory"
+done
+pass "idle-only and direct refresh recover an abandoned .steal lock"
+
 # Best-effort mode is the contract used by every lifecycle trigger. A failed
 # producer records the failure and returns success without touching the ledger.
 FAILBIN="$TMP_ROOT/failbin"
