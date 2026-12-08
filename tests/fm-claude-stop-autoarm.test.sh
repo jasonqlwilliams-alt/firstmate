@@ -1494,7 +1494,7 @@ test_slow_status_pass_liveness() (
     FM_GUARD_GRACE=12 FM_WATCHER_STALE_GRACE=12 FM_CHECK_INTERVAL=999999 \
     FM_POLL=1 FM_SIGNAL_GRACE=1 FM_HEARTBEAT=999999 FM_ARM_CONFIRM_TIMEOUT=4 \
     FM_CLAUDE_AUTOARM_ATTEMPTS=1 FM_CLAUDE_AUTOARM_LEASE_SECONDS=24 \
-    FM_CREW_STATE_BIN="$dir/crew-state" FM_FAKE_STATUS=working PATH="$dir/fakebin:$PATH"
+    FM_CREW_STATE_BIN="$dir/crew-state" FM_FAKE_STATUS=working
 
   # shellcheck disable=SC2329 # The fixture invokes this through its EXIT trap.
   cleanup_status_pass() {
@@ -1534,15 +1534,17 @@ case "${1:-}" in
 esac
 SH
   chmod 700 "$dir/crew-state" "$dir/fakebin/tmux"
-  [ "$surface" != churn ] || touch "$dir/config/turnend-churn-absorb"
   # Pane-churn proof re-reads every task once any of them lacks proof.
-  [ "$surface" != churn ] || FM_FAKE_STATUS=unknown
+  if [ "$surface" = churn ]; then
+    touch "$dir/config/turnend-churn-absorb"
+    FM_FAKE_STATUS=unknown
+  fi
   for id in a b c d; do
     fm_write_meta "$state/$id.meta" "window=test:fm-$id" 'kind=ship'
     [ "$surface" = panes ] || touch "$state/$id.turn-ended"
   done
 
-  "$dir/bin/fm-watch-arm.sh" > "$dir/outer.out" 2>&1 &
+  PATH="$dir/fakebin:$PATH" "$dir/bin/fm-watch-arm.sh" > "$dir/outer.out" 2>&1 &
   arm_pid=$!
   for ((i=0; i<600; i++)); do
     [ ! -e "$dir/ready" ] || break
