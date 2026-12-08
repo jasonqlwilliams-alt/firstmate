@@ -1,0 +1,348 @@
+
+--- Revisions and isolation ---
+Pre-proof ffe61aaf96dcc5dfa835d1e76d39c3c72d1ccef4
+Base 12d28783c01746fdcb2b7f081759aa7689f771ea
+Target 2d5653f99b0028bab886d6b1ecc83e653284025b
+All replay inputs are synthetic. Real Firstmate CLIs and installed Lavish TOON decoder run against a disposable home and claims root.
+
+--- Base reproduction on a home acknowledged by the previous release ---
+$ (pre-proof) fm-procevent.sh register lavish synthetic-bearings -- /bin/cat '<lab>/synthetic-board-poll.toon'
+registered: synthetic-bearings (lavish)
+[exit 0]
+$ (pre-proof) fm-procevent.sh start synthetic-bearings
+not-autohandled: synthetic-bearings (left for the handler; still unacknowledged)
+captured: <lab>/state/procevent-inbox/synthetic-bearings.1.result
+[exit 0]
+$ (pre-proof [output cap=262]) fm-procevent.sh start synthetic-bearings
+truncated: synthetic-bearings at 262 bytes
+not-autohandled: synthetic-bearings (left for the handler; still unacknowledged)
+captured: <lab>/state/procevent-inbox/synthetic-bearings.2.result
+[exit 0]
+$ (pre-proof) fm-procevent.sh handled synthetic-bearings 1 --assignments-resolved
+handled: synthetic-bearings 1
+[exit 0]
+$ (pre-proof) fm-procevent.sh handled synthetic-bearings 2 --assignments-resolved
+handled: synthetic-bearings 2
+[exit 0]
+$ (pre-proof) fm-procevent.sh retire synthetic-bearings
+retired: synthetic-bearings
+[exit 0]
+$ (pre-proof) fm-wake-drain.sh
+1796728813	3	check	procevent:synthetic-bearings:1	check: procevent lavish synthetic-bearings 1
+1796728813	2	check	procevent:synthetic-bearings:2	check: procevent lavish synthetic-bearings 2
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 3 --recovery-generation 3349594.1796728812.fNSCyM
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  Pending wakes or captain inbox notes need supervision, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  After draining queued wakes, use the foreground fallback bin/fm-watch-checkpoint.sh --seconds 180; drain, handle, acknowledge, and repeat after each return. This harness has no verified exit callback; the owning model must continue the loop.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+[exit 0]
+$ (pre-proof) fm-wake-drain.sh --ack-through 3 --recovery-generation 3349594.1796728812.fNSCyM
+[exit 0]
+$ (pre-proof) fm-procevent.sh reconcile
+reconciled: published=0 started=0 stopped=0 uncertain=0 failed=0
+[exit 0]
+$ (pre-proof) fm-wake-drain.sh
+[exit 0]
+$ (base) fm-procevent.sh reconcile
+reconciled: published=2 started=0 stopped=0 uncertain=0 failed=0
+[exit 0]
+$ (base) fm-wake-drain.sh
+1796728815	4	check	procevent:synthetic-bearings:1	check: procevent lavish synthetic-bearings 1
+1796728815	5	check	procevent:synthetic-bearings:2	check: procevent lavish synthetic-bearings 2
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 5 --recovery-generation 3352128.1796728815.50QJ68
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  Pending wakes or captain inbox notes need supervision, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  After draining queued wakes, use the foreground fallback bin/fm-watch-checkpoint.sh --seconds 180; drain, handle, acknowledge, and repeat after each return. This harness has no verified exit callback; the owning model must continue the loop.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+[exit 0]
+$ (base) fm-wake-drain.sh --ack-through 5 --recovery-generation 3352128.1796728815.50QJ68
+[exit 0]
+$ (base) fm-procevent.sh reconcile
+reconciled: published=2 started=0 stopped=0 uncertain=0 failed=0
+[exit 0]
+$ (base) fm-wake-drain.sh
+1796728816	6	check	procevent:synthetic-bearings:1	check: procevent lavish synthetic-bearings 1
+1796728816	7	check	procevent:synthetic-bearings:2	check: procevent lavish synthetic-bearings 2
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 7 --recovery-generation 3353177.1796728816.IKHz0y
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+[exit 0]
+$ (base) fm-wake-drain.sh --ack-through 7 --recovery-generation 3353177.1796728816.IKHz0y
+[exit 0]
+$ (base) fm-procevent.sh handled synthetic-bearings 1
+fm-bearings-assignment: assignment routing is unavailable on this chat surface and owner
+{"question":"export-check","owner":"(main)","agent":"helper"}
+error: Bearings helper requests require protected outcomes from trusted chat before acknowledgement.
+[exit 1]
+Observed both pre-proof captures wake again after each real queue acknowledgement.
+
+--- 1. Retire the full capture and the capture with the runner-clipped footer ---
+$ (target) fm-procevent.sh reconcile
+reconciled: published=2 started=0 stopped=0 uncertain=0 failed=0
+[exit 0]
+$ (target) fm-wake-drain.sh
+1796728818	8	check	procevent:synthetic-bearings:1	check: procevent lavish synthetic-bearings 1
+1796728818	9	check	procevent:synthetic-bearings:2	check: procevent lavish synthetic-bearings 2
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 9 --recovery-generation 3354374.1796728818.rMRwoO
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+[exit 0]
+$ (target) fm-procevent.sh handled synthetic-bearings 1
+fm-bearings-assignment: assignment routing is unavailable on this chat surface and owner
+{"question":"export-check","owner":"(main)","agent":"helper"}
+error: Bearings helper requests require protected outcomes from trusted chat before acknowledgement.
+This capture already has a handled marker. If it was handled before protected outcomes were required, retire it with: bin/fm-procevent.sh retire-capture synthetic-bearings 1
+[exit 1]
+$ (target) fm-procevent.sh retire-capture synthetic-bearings 1
+retired-capture: synthetic-bearings 1
+[exit 0]
+Persisted receipt (synthetic-bearings 1): fm-procevent-retired-capture.v1 synthetic-bearings 1 e434da4a46d56d55c4a9e875be1a556e4bf2a0057a189cbd73880a3ee8687409
+$ (target) fm-procevent.sh handled synthetic-bearings 2
+incomplete Lavish prompt capture: <lab>/state/procevent-inbox/synthetic-bearings.2.result
+This capture already has a handled marker. If it was handled before protected outcomes were required, retire it with: bin/fm-procevent.sh retire-capture synthetic-bearings 2
+[exit 1]
+$ (target) fm-procevent.sh retire-capture synthetic-bearings 2
+retired-capture: synthetic-bearings 2
+[exit 0]
+Persisted receipt (synthetic-bearings 2): fm-procevent-retired-capture.v1 synthetic-bearings 2 3d937430889daf2b8050cd7be97672f4d069036100934c6d86540a937b5b3630
+$ (target) fm-wake-drain.sh --ack-through 9 --recovery-generation 3354374.1796728818.rMRwoO
+[exit 0]
+$ (target [isolated fault PATH]) fm-procevent.sh retire-capture synthetic-bearings 1
+already-handled: synthetic-bearings 1
+[exit 0]
+$ (target [isolated fault PATH]) fm-procevent.sh handled synthetic-bearings 2
+already-handled: synthetic-bearings 2
+[exit 0]
+$ (target [isolated fault PATH]) fm-procevent.sh reconcile
+reconciled: published=0 started=0 stopped=0 uncertain=0 failed=0
+[exit 0]
+$ (target) fm-wake-drain.sh
+[exit 0]
+Rebuild pending workset from retained captures.
+$ (target [isolated fault PATH]) fm-procevent.sh reconcile
+reconciled: published=0 started=0 stopped=0 uncertain=0 failed=0
+[exit 0]
+$ (target) fm-wake-drain.sh
+[exit 0]
+Both original handled markers survived and no retired result reappeared.
+
+--- 2. A newly submitted helper pick stays pending without protected outcomes ---
+$ (target) fm-procevent.sh retire-capture synthetic-bearings 3
+error: capture has no handled marker, so it cannot be retired: synthetic-bearings 3
+[exit 1]
+$ (target) fm-procevent.sh handled synthetic-bearings 3
+fm-bearings-assignment: assignment routing is unavailable on this chat surface and owner
+{"question":"export-check","owner":"(main)","agent":"helper"}
+error: Bearings helper requests require protected outcomes from trusted chat before acknowledgement.
+[exit 1]
+$ (target) fm-procevent.sh reconcile
+reconciled: published=1 started=0 stopped=0 uncertain=0 failed=0
+[exit 0]
+$ (target) fm-wake-drain.sh
+1796728820	10	check	procevent:synthetic-bearings:3	check: procevent lavish synthetic-bearings 3
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 10 --recovery-generation 3357683.1796728820.n61tez
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  Pending wakes or captain inbox notes need supervision, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  After draining queued wakes, use the foreground fallback bin/fm-watch-checkpoint.sh --seconds 180; drain, handle, acknowledge, and repeat after each return. This harness has no verified exit callback; the owning model must continue the loop.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+[exit 0]
+$ (target) fm-wake-drain.sh --ack-through 10 --recovery-generation 3357683.1796728820.n61tez
+[exit 0]
+$ (target) fm-procevent.sh reconcile
+reconciled: published=1 started=0 stopped=0 uncertain=0 failed=0
+[exit 0]
+$ (target) fm-wake-drain.sh
+1796728821	11	check	procevent:synthetic-bearings:3	check: procevent lavish synthetic-bearings 3
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 11 --recovery-generation 3358565.1796728821.W7S0Im
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+[exit 0]
+$ (target) fm-wake-drain.sh --ack-through 11 --recovery-generation 3358565.1796728821.W7S0Im
+[exit 0]
+
+--- 3. Retirement eligibility distinguishes clipped prompt rows and ordinary captures ---
+$ (pre-proof) fm-procevent.sh handled synthetic-bearings 7 --assignments-resolved
+handled: synthetic-bearings 7
+[exit 0]
+$ (target) fm-procevent-lavish.sh assignments '<lab>/state/procevent-inbox/synthetic-bearings.7.result'
+incomplete Lavish prompt capture: <lab>/state/procevent-inbox/synthetic-bearings.7.result
+{"question":"export-check","owner":"(main)","agent":"helper"}
+[exit 0]
+$ (target) fm-procevent.sh handled synthetic-bearings 7
+incomplete Lavish prompt capture: <lab>/state/procevent-inbox/synthetic-bearings.7.result
+[exit 1]
+$ (target) fm-procevent.sh retire-capture synthetic-bearings 7
+error: cannot durably retire capture: synthetic-bearings 7
+[exit 1]
+$ (target) fm-procevent.sh handled synthetic-bearings 5
+handled: synthetic-bearings 5
+[exit 0]
+$ (target) fm-procevent.sh retire-capture synthetic-bearings 5
+error: cannot durably retire capture: synthetic-bearings 5
+[exit 1]
+$ (target) fm-procevent.sh handled synthetic-bearings 6
+handled: synthetic-bearings 6
+[exit 0]
+$ (target) fm-procevent.sh retire-capture synthetic-bearings 6
+error: cannot durably retire capture: synthetic-bearings 6
+[exit 1]
+$ (target) fm-procevent.sh reconcile
+reconciled: published=2 started=0 stopped=0 uncertain=0 failed=0
+[exit 0]
+$ (target) fm-wake-drain.sh
+1796728822	12	check	procevent:synthetic-bearings:3	check: procevent lavish synthetic-bearings 3
+1796728822	13	check	procevent:synthetic-bearings:7	check: procevent lavish synthetic-bearings 7
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 13 --recovery-generation 3361097.1796728822.V2AdLe
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+[exit 0]
+$ (target) fm-wake-drain.sh --ack-through 13 --recovery-generation 3361097.1796728822.V2AdLe
+[exit 0]
+
+--- 4. A receipt applies only to the original source, sequence, bytes and marker ---
+$ (pre-proof) fm-procevent.sh handled synthetic-bearings 3 --assignments-resolved
+handled: synthetic-bearings 3
+[exit 0]
+$ (target) fm-procevent.sh handled synthetic-bearings 3
+fm-bearings-assignment: assignment routing is unavailable on this chat surface and owner
+{"question":"export-check","owner":"(main)","agent":"helper"}
+error: Bearings helper requests require protected outcomes from trusted chat before acknowledgement.
+This capture already has a handled marker. If it was handled before protected outcomes were required, retire it with: bin/fm-procevent.sh retire-capture synthetic-bearings 3
+[exit 1]
+$ (pre-proof) fm-procevent.sh handled other-bearings 1 --assignments-resolved
+handled: other-bearings 1
+[exit 0]
+$ (target) fm-procevent.sh handled other-bearings 1
+fm-bearings-assignment: assignment routing is unavailable on this chat surface and owner
+{"question":"export-check","owner":"(main)","agent":"helper"}
+error: Bearings helper requests require protected outcomes from trusted chat before acknowledgement.
+This capture already has a handled marker. If it was handled before protected outcomes were required, retire it with: bin/fm-procevent.sh retire-capture other-bearings 1
+[exit 1]
+Copied receipts to two byte-identical captures with a different sequence or source.
+Rebuild pending workset from retained captures.
+$ (target) fm-procevent.sh reconcile
+reconciled: published=3 started=0 stopped=0 uncertain=0 failed=0
+[exit 0]
+$ (target) fm-wake-drain.sh
+1796728824	14	check	procevent:other-bearings:1	check: procevent lavish other-bearings 1
+1796728824	15	check	procevent:synthetic-bearings:3	check: procevent lavish synthetic-bearings 3
+1796728824	16	check	procevent:synthetic-bearings:7	check: procevent lavish synthetic-bearings 7
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 16 --recovery-generation 3365066.1796728824.DQwFzU
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+[exit 0]
+$ (target) fm-wake-drain.sh --ack-through 16 --recovery-generation 3365066.1796728824.DQwFzU
+[exit 0]
+$ (target) fm-procevent.sh handled synthetic-bearings 1
+fm-bearings-assignment: assignment routing is unavailable on this chat surface and owner
+{"question":"export-check","owner":"(main)","agent":"helper"}
+error: Bearings helper requests require protected outcomes from trusted chat before acknowledgement.
+[exit 1]
+$ (target) fm-procevent.sh handled synthetic-bearings 1
+fm-bearings-assignment: assignment routing is unavailable on this chat surface and owner
+{"question":"export-check","owner":"(main)","agent":"helper"}
+error: Bearings helper requests require protected outcomes from trusted chat before acknowledgement.
+[exit 1]
+Changed the original capture payload.
+Rebuild pending workset from retained captures.
+$ (target) fm-procevent.sh reconcile
+reconciled: published=4 started=0 stopped=0 uncertain=0 failed=0
+[exit 0]
+$ (target) fm-wake-drain.sh
+1796728825	17	check	procevent:other-bearings:1	check: procevent lavish other-bearings 1
+1796728825	18	check	procevent:synthetic-bearings:1	check: procevent lavish synthetic-bearings 1
+1796728825	19	check	procevent:synthetic-bearings:3	check: procevent lavish synthetic-bearings 3
+1796728826	20	check	procevent:synthetic-bearings:7	check: procevent lavish synthetic-bearings 7
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 20 --recovery-generation 3366914.1796728825.bKRtGS
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+[exit 0]
+$ (target) fm-wake-drain.sh --ack-through 20 --recovery-generation 3366914.1796728825.bKRtGS
+[exit 0]
+Restored the payload and changed the original adapter sidecar.
+Rebuild pending workset from retained captures.
+$ (target) fm-procevent.sh reconcile
+reconciled: published=4 started=0 stopped=0 uncertain=0 failed=0
+[exit 0]
+$ (target) fm-wake-drain.sh
+1796728826	21	check	procevent:other-bearings:1	check: procevent lavish other-bearings 1
+1796728827	22	check	procevent:synthetic-bearings:1	check: procevent lavish synthetic-bearings 1
+1796728827	23	check	procevent:synthetic-bearings:3	check: procevent lavish synthetic-bearings 3
+1796728827	24	check	procevent:synthetic-bearings:7	check: procevent lavish synthetic-bearings 7
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 24 --recovery-generation 3368434.1796728826.b7o813
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+[exit 0]
+$ (target) fm-wake-drain.sh --ack-through 24 --recovery-generation 3368434.1796728826.b7o813
+[exit 0]
+
+--- 5. Decoder, partial read, and receipt installation failures preserve the wake ---
+$ (pre-proof) fm-procevent.sh handled synthetic-bearings 1 --assignments-resolved
+handled: synthetic-bearings 1
+[exit 0]
+$ (target) fm-procevent.sh reconcile
+reconciled: published=1 started=0 stopped=0 uncertain=0 failed=0
+[exit 0]
+$ (target) fm-wake-drain.sh
+1796728828	1	check	procevent:synthetic-bearings:1	check: procevent lavish synthetic-bearings 1
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 1 --recovery-generation 3371730.1796728828.esObdN
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  Pending wakes or captain inbox notes need supervision, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  After draining queued wakes, use the foreground fallback bin/fm-watch-checkpoint.sh --seconds 180; drain, handle, acknowledge, and repeat after each return. This harness has no verified exit callback; the owning model must continue the loop.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+[exit 0]
+$ (target) fm-wake-drain.sh --ack-through 1 --recovery-generation 3371730.1796728828.esObdN
+[exit 0]
+$ (target [isolated fault PATH]) fm-procevent.sh handled synthetic-bearings 1
+unreadable and incomplete Lavish prompt capture: <lab>/state/procevent-inbox/synthetic-bearings.1.result (cannot resolve @toon-format/toon from lavish-axi on PATH)
+[exit 1]
+$ (target [isolated fault PATH]) fm-procevent.sh retire-capture synthetic-bearings 1
+error: cannot durably retire capture: synthetic-bearings 1
+[exit 1]
+$ (target [isolated fault PATH]) fm-procevent.sh retire-capture synthetic-bearings 1
+Injected partial read and exit 1 for <lab>/state/procevent-inbox/synthetic-bearings.1.result
+error: cannot durably retire capture: synthetic-bearings 1
+[exit 1]
+$ (target [isolated fault PATH]) fm-procevent.sh retire-capture synthetic-bearings 1
+Injected partial read and exit 1 for <lab>/state/procevent-inbox/synthetic-bearings.1.adapter
+error: cannot durably retire capture: synthetic-bearings 1
+[exit 1]
+$ (target) fm-procevent.sh retire-capture synthetic-bearings 1
+error: cannot durably retire capture: synthetic-bearings 1
+[exit 1]
+$ (target) fm-procevent.sh reconcile
+reconciled: published=1 started=0 stopped=0 uncertain=0 failed=0
+[exit 0]
+$ (target) fm-wake-drain.sh
+1796728829	2	check	procevent:synthetic-bearings:1	check: procevent lavish synthetic-bearings 1
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 2 --recovery-generation 3375475.1796728830.BX8ChC
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+[exit 0]
+$ (target) fm-wake-drain.sh --ack-through 2 --recovery-generation 3375475.1796728830.BX8ChC
+[exit 0]
+$ (target) fm-procevent.sh retire-capture synthetic-bearings 1
+retired-capture: synthetic-bearings 1
+[exit 0]
+Persisted receipt (synthetic-bearings 1): fm-procevent-retired-capture.v1 synthetic-bearings 1 e434da4a46d56d55c4a9e875be1a556e4bf2a0057a189cbd73880a3ee8687409
+$ (target) fm-procevent.sh reconcile
+reconciled: published=0 started=0 stopped=0 uncertain=0 failed=0
+[exit 0]
+$ (target) fm-wake-drain.sh
+[exit 0]
