@@ -1,0 +1,31 @@
+Real Firstmate commands in a disposable 110x35 tmux session with a local Git repository. The pipeline status and logs are synthetic read-only inputs.
+
+Base 12d28783c017, expected reproduction of the original failure.
+=== baseline ===
+tmux 110x35 foreground=bash | worker status paused: awaiting the merge
+fm-busy-event.sh apply pi-ext agent-settled in local home
+$ fm-watch.sh (isolated env and 1s polls)
+fm-watch.sh exit=0
+stale: lab:fm-task (idle 3s, possible wedge, escalation 1)
+$ fm-wake-drain.sh
+1796693332	1	stale	lab:fm-task	stale: lab:fm-task (idle 3s, possible wedge, escalation 1)
+PASSED baseline
+
+Target ac538eaa5e54. Exit 1 for the quiet watcher is intentional after SIGTERM at the end of the observation.
+=== paused ===
+tmux 110x35 foreground=bash | worker status paused: awaiting the merge
+fm-busy-event.sh apply pi-ext agent-settled in local home
+$ fm-watch.sh (isolated env and 1s polls)
+Observed 8s with active polls and a 3s wedge threshold. Wedge notifications absent.
+fm-watch.sh exit=1
+tmux 110x35 foreground=bash | worker status paused: waiting for checks to register
+fm-busy-event.sh apply pi-ext agent-settled in local home
+$ fm-watch.sh (isolated env and 1s polls)
+Observed 8s with active polls and a 3s wedge threshold. Wedge notifications absent.
+$ fm-crew-state.sh task
+state: done · source: run-step · checks green: PR ready for review (still monitoring for merge/close) · run PR: https://example.invalid/local/fixture/pull/1
+fm-watch.sh exit=0
+stale: lab:fm-task (paused 300s, awaiting external - declared pause, rechecked on a long cadence not a wedge; confirm the wait still holds)
+$ fm-wake-drain.sh
+1796693568	1	stale	lab:fm-task	stale: lab:fm-task (paused 300s, awaiting external - declared pause, rechecked on a long cadence not a wedge; confirm the wait still holds)
+PASSED paused

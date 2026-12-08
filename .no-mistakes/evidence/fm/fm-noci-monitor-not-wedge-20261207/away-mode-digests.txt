@@ -1,0 +1,57 @@
+Real Firstmate daemon and watcher in a disposable tmux session with synthetic pipeline records. The terminal composer records the delivered supervisor lines. The existing PR-ready delivery remains visible during the merge wait.
+
+=== away ===
+tmux 110x35 foreground=bash | worker status done: PR https://example.invalid/local/fixture/pull/1
+fm-busy-event.sh apply pi-ext agent-settled in local home
+$ fm-supervise-daemon.sh (isolated env and 1s polls)
+.subsuper-stale-task recheck epochs [1796693503, 1796693506, 1796693509]; pending wakes=empty; digest=empty
+supervisor pane during merge wait: FIRSTMATE_OP: v1 away-supervisor: Supervisor escalate (1 event(s)): task.status: done: PR https://example.invalid/local/fixture/pull/1 (catch-all scan) (pre-read; re-arm not needed — watcher daemon-managed)
+away digest after failed monitor received by supervisor pane
+FIRSTMATE_OP: v1 away-supervisor: Supervisor escalate (1 event(s)): task.status: done: PR https://example.invalid/local/fixture/pull/1 (catch-all scan) (pre-read; re-arm not needed — watcher daemon-managed)
+FIRSTMATE_OP: v1 away-supervisor: Supervisor escalate (1 event(s)): stale persisted 3s (possible wedge): lab:fm-task (pre-read; re-arm not needed — watcher daemon-managed)
+fm-supervise-daemon.sh exit=0
+stderr: ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no live watcher process holds this home lock (last beat: 2s ago).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  Away mode owns watcher supervision; load /afk and ensure the daemon is running instead of starting normal supervision directly.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+.supervise-daemon.log
+[2026-12-07T17:31:36-0800] daemon starting (pid 3026564); target=lab:supervisor; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=3s; batch=0s
+[2026-12-07T17:31:41-0800] wake: stale: lab:fm-task
+[2026-12-07T17:31:43-0800] self-handle (merge-wait): stale: lab:fm-task -> monitoring a PR with no CI checks: lab:fm-task
+[2026-12-07T17:31:55-0800] daemon shutting down
+fixture requests
+axi status
+axi logs --step ci --run 01MONITOR
+axi status
+axi logs --step ci --run 01MONITOR
+axi status
+axi logs --step ci --run 01MONITOR
+axi status
+runs --limit 200
+tmux 110x35 foreground=bash | worker status paused: waiting for real CI to register
+fm-busy-event.sh apply pi-ext agent-settled in local home
+$ fm-supervise-daemon.sh (isolated env and 1s polls)
+Observed 6s with active polls and a 3s wedge threshold. Wedge notifications absent.
+away digest received by supervisor pane
+FIRSTMATE_OP: v1 away-supervisor: Supervisor escalate (1 event(s)): paused 11s (awaiting external, recheck whether the wait still holds): lab:fm-task (pre-read; re-arm not needed — watcher daemon-managed)
+fm-supervise-daemon.sh exit=0
+stderr: ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no live watcher process holds this home lock (last beat: 2s ago).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  Away mode owns watcher supervision; load /afk and ensure the daemon is running instead of starting normal supervision directly.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+.supervise-daemon.log
+[2026-12-07T17:31:56-0800] daemon starting (pid 3060380); target=lab:supervisor; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=3s; batch=0s
+[2026-12-07T17:32:01-0800] wake: stale: lab:fm-task
+[2026-12-07T17:32:02-0800] self-handle (paused): stale: lab:fm-task -> paused (awaiting external), rechecked on a long cadence: paused: waiting for real CI to register
+[2026-12-07T17:32:10-0800] daemon shutting down
+fixture requests
+
+PASSED away

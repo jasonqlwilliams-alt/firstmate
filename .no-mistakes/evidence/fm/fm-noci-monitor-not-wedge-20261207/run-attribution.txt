@@ -1,0 +1,33 @@
+Live Firstmate watcher and crew-state CLI with a disposable SQLite ledger and synthetic, independently keyed pipeline replies. Only the attributed run should keep an idle worker in the merge wait.
+
+=== ledger ===
+tmux 110x35 foreground=bash | worker status done: PR ready, checks green https://example.invalid/local/fixture/pull/1
+fm-busy-event.sh apply pi-ext agent-settled in local home
+$ fm-crew-state.sh task
+state: done · source: status-log · PR ready, checks green https://example.invalid/local/fixture/pull/1 · run still monitoring PR
+$ fm-watch.sh (isolated env and 1s polls)
+.stale-since-lab_fm-task recheck epochs [1796693553, 1796693558]; pending wakes=empty; digest=empty
+.stale-since-lab_fm-task recheck epochs [1796693558, 1796693563]; pending wakes=empty; digest=empty
+fm-watch.sh exit=0
+stale: lab:fm-task (idle 3s, possible wedge, escalation 1)
+$ fm-wake-drain.sh
+1796693567	1	stale	lab:fm-task	stale: lab:fm-task (idle 3s, possible wedge, escalation 1)
+fixture requests
+axi status
+axi logs --step ci --run 01MONITOR
+axi status
+runs --limit 200
+axi status --run 01MONITOR
+axi logs --step ci --run 01MONITOR
+axi status
+runs --limit 200
+axi status --run 01MONITOR
+axi logs --step ci --run 01MONITOR
+axi status
+runs --limit 200
+axi status --run 01MONITOR
+axi logs --step ci --run 01MONITOR
+axi status
+runs --limit 200
+axi status --run 01MONITOR
+PASSED ledger

@@ -1,0 +1,81 @@
+Real Firstmate commands in a disposable 110x35 tmux session with a local Git repository. The pipeline status and logs are synthetic read-only inputs.
+
+=== merge ===
+tmux 110x35 foreground=bash | worker status done: PR https://example.invalid/local/fixture/pull/1
+fm-busy-event.sh apply pi-ext agent-settled in local home
+$ fm-watch.sh (isolated env and 1s polls)
+.stale-since-lab_fm-task recheck epochs [1796693552, 1796693557, 1796693561]; pending wakes=empty; digest=empty
+synthetic pipeline update: passed
+fm-watch.sh exit=0
+stale: lab:fm-task (idle 4s, possible wedge, escalation 1)
+$ fm-wake-drain.sh
+1796693565	1	stale	lab:fm-task	stale: lab:fm-task (idle 4s, possible wedge, escalation 1)
+STATUS OUTCOME BACKSTOP (newest captain-facing task event has no covering branch outcome):
+task done: PR https://example.invalid/local/fixture/pull/1
+tmux 110x35 foreground=bash | worker status working: monitoring PR
+tmux agent probe: dead (worker exited; shell retained)
+$ fm-watch.sh (isolated env and 1s polls)
+.stale-since-lab_fm-task recheck epochs [1796693574, 1796693578, 1796693582]; pending wakes=empty; digest=empty
+synthetic pipeline update: cancelled
+fm-watch.sh exit=0
+stale: lab:fm-task (idle 3s, possible wedge, escalation 1)
+$ fm-wake-drain.sh
+1796693585	1	stale	lab:fm-task	stale: lab:fm-task (idle 3s, possible wedge, escalation 1)	unknown
+tmux 110x35 foreground=bash | worker status working: monitoring PR
+tmux agent probe: dead (worker exited; shell retained)
+$ fm-watch.sh (isolated env and 1s polls)
+.stale-since-lab_fm-task recheck epochs [1796693592, 1796693596, 1796693600]; pending wakes=empty; digest=empty
+synthetic pipeline update: release
+fm-watch.sh exit=0
+stale: lab:fm-task (idle 3s, possible wedge, escalation 1)
+$ fm-wake-drain.sh
+1796693604	1	stale	lab:fm-task	stale: lab:fm-task (idle 3s, possible wedge, escalation 1)	unknown
+PASSED merge
+
+=== controls ===
+tmux 110x35 foreground=bash | worker status working: waiting on real checks
+fm-busy-event.sh apply pi-ext agent-settled in local home
+$ fm-watch.sh (isolated env and 1s polls)
+fm-watch.sh exit=0
+stale: lab:fm-task (idle 4s, possible wedge, escalation 1)
+$ fm-wake-drain.sh
+1796693557	1	stale	lab:fm-task	stale: lab:fm-task (idle 4s, possible wedge, escalation 1)
+$ fm-watch.sh (isolated env and 1s polls)
+fm-watch.sh exit=0
+stale: lab:fm-task (idle 4s, possible wedge, escalation 2)
+$ fm-wake-drain.sh
+1796693565	2	stale	lab:fm-task	stale: lab:fm-task (idle 4s, possible wedge, escalation 2)
+tmux 110x35 foreground=bash | worker status working: waiting for check registration
+fm-busy-event.sh apply pi-ext agent-settled in local home
+$ fm-watch.sh (isolated env and 1s polls)
+fm-watch.sh exit=0
+stale: lab:fm-task (idle 4s, possible wedge, escalation 1)
+$ fm-wake-drain.sh
+1796693577	1	stale	lab:fm-task	stale: lab:fm-task (idle 4s, possible wedge, escalation 1)
+$ fm-watch.sh (isolated env and 1s polls)
+fm-watch.sh exit=0
+stale: lab:fm-task (idle 3s, possible wedge, escalation 2)
+$ fm-wake-drain.sh
+1796693583	2	stale	lab:fm-task	stale: lab:fm-task (idle 3s, possible wedge, escalation 2)
+tmux 110x35 foreground=bash | worker status working: waiting for undeclared checks
+fm-busy-event.sh apply pi-ext agent-settled in local home
+$ fm-crew-state.sh task
+state: done · source: run-step · no CI checks reported: PR awaiting merge
+$ fm-watch.sh (isolated env and 1s polls)
+fm-watch.sh exit=0
+stale: lab:fm-task
+$ fm-wake-drain.sh
+1796693590	1	stale	lab:fm-task	stale: lab:fm-task
+tmux 110x35 foreground=bash | worker status paused: awaiting dependency
+fm-busy-event.sh apply pi-ext agent-settled in local home
+$ fm-watch.sh (isolated env and 1s polls)
+fm-watch.sh exit=0
+stale: lab:fm-task (idle 4s, possible wedge, escalation 1)
+$ fm-wake-drain.sh
+1796693601	1	stale	lab:fm-task	stale: lab:fm-task (idle 4s, possible wedge, escalation 1)
+$ fm-watch.sh (isolated env and 1s polls)
+fm-watch.sh exit=0
+stale: lab:fm-task (idle 3s, possible wedge, escalation 2)
+$ fm-wake-drain.sh
+1796693608	2	stale	lab:fm-task	stale: lab:fm-task (idle 3s, possible wedge, escalation 2)
+PASSED controls

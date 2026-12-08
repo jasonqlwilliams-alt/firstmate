@@ -1,0 +1,39 @@
+Real Firstmate commands in a disposable 110x35 tmux session with a local Git repository. The pipeline status and logs are synthetic read-only inputs.
+
+The supervisor pane records the full line submitted by the real daemon.
+
+=== activity ===
+tmux 110x35 foreground=codex | worker status working: monitoring PR
+$ fm-watch.sh (isolated env and 1s polls)
+fm-watch.sh exit=0
+stale: lab:fm-task (idle 3s, possible wedge, escalation 1)
+$ fm-wake-drain.sh
+1796693580	1	stale	lab:fm-task	stale: lab:fm-task (idle 3s, possible wedge, escalation 1)	unknown
+tmux 110x35 foreground=bash | worker status working: monitoring PR
+fm-busy-event.sh apply pi-ext agent-start in local home
+$ fm-watch.sh (isolated env and 1s polls)
+fm-watch.sh exit=0
+stale: lab:fm-task (idle 4s, possible wedge, escalation 1)
+durable watcher row
+1796693586	1	stale	lab:fm-task	stale: lab:fm-task (idle 4s, possible wedge, escalation 1)	foreground
+fm-busy-event.sh apply pi-ext agent-settled in local home
+$ fm-supervise-daemon.sh (isolated env and 1s polls)
+away digest received by supervisor pane
+FIRSTMATE_OP: v1 away-supervisor: Supervisor escalate (1 event(s)): lab:fm-task (idle 4s, possible wedge, escalation 1) (pre-read; re-arm not needed — watcher daemon-managed)
+fm-supervise-daemon.sh exit=0
+stderr: ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no live watcher process holds this home lock (last beat: 2s ago).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  Away mode owns watcher supervision; load /afk and ensure the daemon is running instead of starting normal supervision directly.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+.supervise-daemon.log
+[2026-12-07T17:33:07-0800] daemon starting (pid 3188660); target=lab:supervisor; target_source=FM_SUPERVISOR_TARGET; backend=tmux; backend_source=FM_SUPERVISOR_BACKEND; afk=on; inject_skip='heartbeat'; stale_escalate=3s; batch=0s
+[2026-12-07T17:33:08-0800] wake: check: rearm-resurface
+[2026-12-07T17:33:09-0800] escalate: stale: lab:fm-task (idle 4s, possible wedge, escalation 1) -> lab:fm-task (idle 4s, possible wedge, escalation 1)
+[2026-12-07T17:33:12-0800] daemon shutting down
+fixture requests
+
+PASSED activity
