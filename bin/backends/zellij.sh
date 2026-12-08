@@ -31,12 +31,9 @@
 # is ported here for the identical reason. Every NEW tab is created with a
 # title tagged with this installation's home label (fm_backend_zellij_scoped_title,
 # "fm-<hometag>-<id>"); every list/find/recover/kill path is scoped to this
-# home's own tag. A tab created before this change carries the old untagged
-# "fm-<id>" title; target_ready, kill, and ad hoc selector fallback still
-# match it, but ONLY when that bare title is unambiguous (exactly one live tab
-# in the session carries it) - see fm_backend_zellij_tab_matches_label and
-# docs/zellij-backend.md "Home-scoped tab titles" for the full migration
-# posture. Moving/relocating a firstmate installation changes its tag
+# home's own tag. Recorded targets can use the legacy fallback documented in
+# docs/zellij-backend.md under "Task shape and home isolation".
+# Moving/relocating a firstmate installation changes its tag
 # (acceptable - recorded worktree paths do not survive a move either).
 #
 # Empirical verification (real zellij 0.44.0, macOS aarch64, 2026-07-02;
@@ -301,32 +298,30 @@ fm_backend_zellij_pane_exists() {  # <session> <pane_id>
 
 # fm_backend_zellij_tab_label_match: report whether <tab_id> in <session>
 # matches the caller-facing task label via its scoped or legacy title.
-# Checks the home-scoped, tagged title first (fm_backend_zellij_scoped_title
-# - what every NEW tab is created with), then falls back to the legacy
-# untagged bare title (the plain <label>, e.g. "fm-<id>") for a tab created
-# before this home-scoping change shipped - but ONLY when that bare name is
-# not ambiguous: exactly one live tab in the whole session carries it. A bare
-# name shared by 2+ live tabs (this home's own pre-migration tab plus, say, a
-# same-named tab from a different firstmate home sharing this one zellij
-# session) refuses rather than silently trusting whichever one happened to
-# match - the migration posture documented in docs/zellij-backend.md
-# "Home-scoped tab titles". One list-tabs call serves every check here (the
-# scoped check, the bare check, and the ambiguity count all read the SAME
-# already-fetched JSON), so a caller whose fake-CLI fixture supplies exactly
-# one list-tabs response keeps working unchanged.
+# One list-tabs response supplies both the candidate tab and the legacy-title
+# uniqueness check. See docs/zellij-backend.md under "Task shape and home
+# isolation" for the matching rules.
 fm_backend_zellij_tab_label_match() {  # <session> <tab_id> <label>
-  local session=$1 tab_id=$2 label=$3 scoped tabs
+  local session=$1 tab_id=$2 label=$3 scoped legacy=true tabs
   scoped=$(fm_backend_zellij_scoped_title "$label")
+  if fm_backend_zellij_is_scoped_title "$label"; then legacy=false; fi
   tabs=$(fm_backend_zellij_cli "$session" action list-tabs --json 2>/dev/null) || return 1
-  printf '%s' "$tabs" | jq -ers --argjson tab "$tab_id" --arg label "$label" --arg scoped "$scoped" '
+  printf '%s' "$tabs" | jq -ers --argjson tab "$tab_id" --arg label "$label" --arg scoped "$scoped" \
+    --argjson legacy "$legacy" '
     select(length == 1) | .[0]
     | select(type == "array" and all(.[];
         (.tab_id | type == "number" and . >= 0 and floor == .) and (.name | type == "string")))
     | map(select(.tab_id == $tab)) as $matches | select($matches | length == 1)
     | if $matches[0].name == $scoped then "scoped"
-      elif $matches[0].name == $label and (map(select(.name == $label)) | length) == 1 then "legacy"
+      elif $legacy and $matches[0].name == $label
+        and (map(select(.name == $label)) | length) == 1 then "legacy"
       else empty end
   ' 2>/dev/null
+}
+
+fm_backend_zellij_is_scoped_title() {
+  local LC_ALL=C
+  [[ $1 =~ ^fm-(firstmate|2ndmate-[A-Za-z0-9._-]+)-[0-9a-f]{8}-[A-Za-z0-9_-][A-Za-z0-9._-]*$ ]]
 }
 
 fm_backend_zellij_tab_matches_label() {  # <session> <tab_id> <label>
@@ -682,10 +677,8 @@ fm_backend_zellij_kill() {  # <target> [tab_id] [expected_label]
 # fm_backend_zellij_tab_matches_label uses for a single already-known tab:
 # telling apart "our own pre-migration tab" from "another home's same-shaped
 # bare title" in a bulk, no-numeric-id-in-hand sweep is not something this
-# adapter can do safely - see docs/zellij-backend.md "Home-scoped tab
-# titles"). A pre-migration task is still reachable through its recorded
-# window= meta, which target_ready/kill DO accept via that bare-title
-# fallback. One "<session>:<pane_id>\t<plain fm-<id> label>" line per live,
+# adapter can do safely - see docs/zellij-backend.md under "Task shape and
+# home isolation"). One "<session>:<pane_id>\t<plain fm-<id> label>" line per live,
 # in-home task tab (the home tag is stripped back off before printing, so
 # callers see the same plain label they always have). Read-only: a session
 # that does not exist yet simply lists nothing.
@@ -711,8 +704,7 @@ fm_backend_zellij_list_live() {  # <session>
 # matching <name>: the home-scoped, tagged title first
 # (fm_backend_zellij_scoped_title), then falls back to an exact bare <name>
 # match ONLY when unambiguous - exactly one tab across every active session
-# carries it - mirroring fm_backend_zellij_tab_matches_label's migration
-# posture. Rare path in practice (zellij tasks normally carry meta);
+# carries it. Rare path in practice (zellij tasks normally carry meta);
 # best-effort. Not wired into fm_backend_resolve_selector's dispatcher
 # (bin/fm-backend.sh), mirroring herdr: that bare-selector fallback stays
 # tmux-only by design, and zellij/herdr tasks are targeted via task-selector

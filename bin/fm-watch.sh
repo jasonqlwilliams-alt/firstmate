@@ -1173,7 +1173,8 @@ check_recorded_endpoint() {  # <backend> <window> <task> <window-key>
   case "$state" in
     missing|replaced) ;;
     present)
-      [ -e "$marker" ] || { [ "$backend" = zellij ] && [ -e "$STATE/.paused-$key" ]; } || return 0
+      [ -e "$marker" ] || { [ "$backend" = zellij ] &&
+        { [ -e "$STATE/.paused-$key" ] || [ -e "$STATE/.paused-resurfaced-$key" ]; }; } || return 0
       ;;
     *) return 0 ;;
   esac
@@ -1186,8 +1187,8 @@ check_recorded_endpoint() {  # <backend> <window> <task> <window-key>
   if [ "$state" = present ]; then
     # An idle Zellij mate reaches this check without capturing its screen.
     # Only a matching tab can clear the pause tracking for its pane.
-    if [ "$backend" = zellij ] && [ -e "$STATE/.paused-$key" ]; then
-      clear_pause_tracking "$key"
+    if [ "$backend" = zellij ]; then
+      reconcile_pause_status "$key" "$win" "$task" "$(last_status_line "$STATE/$task.status")"
     fi
     rm -f "$marker"
     fm_lock_release "$lock"
@@ -1217,12 +1218,107 @@ check_recorded_endpoint() {  # <backend> <window> <task> <window-key>
   wake "$reason"
 }
 
-clear_undeclared_pause_tracking() {  # <window-key> <window> <task> <last-status-line>
-  local key=$1 win=$2 task=$3 last=$4
-  if [ -e "$STATE/.paused-$key" ] && ! status_is_paused_or_captain_held "$last" \
-    && ! task_hold_has_no_agent "$win" "$task"; then
+reconcile_pause_status() {  # <window-key> <window> <task> <last-status-line>
+  local key=$1 win=$2 task=$3 last=$4 mode=''
+  if [ ! -e "$STATE/.paused-$key" ]; then
+    [ -e "$STATE/.paused-resurfaced-$key" ] || return 0
+    mode=scoped
+  fi
+  if status_ends_pause "$key" "$task" "$last" "$mode" && ! task_hold_has_no_agent "$win" "$task"; then
     clear_pause_tracking "$key"
   fi
+}
+
+PAUSE_REPLAY_CACHE=()
+PAUSE_REPLAY_CACHE_COUNT=0
+
+status_ends_pause() {  # <window-key> <task> <last-status-line> [scoped]
+  local task=$2 last=$3 throttle="$STATE/.paused-resurfaced-$1" statusf="$STATE/$2.status"
+  local scope='' snapshot cache_key cached index verdict=0
+  local FM_STATUS_NATIVE_IDENT FM_STATUS_NATIVE_SIZE FM_STATUS_NATIVE_MTIME
+  if [ -e "$throttle" ]; then
+    scope=$(cat "$throttle" 2>/dev/null) || return 1
+  fi
+  if [[ $scope != declared:r1:* ]]; then
+    [ "${4:-}" != scoped ] && ! status_is_paused_or_captain_held "$last"
+    return
+  fi
+  [ -f "$statusf" ] && [ -r "$statusf" ] && [ ! -L "$statusf" ] || return 1
+  _fm_status_snapshot_facts "$statusf" || return 1
+  snapshot="$FM_STATUS_NATIVE_IDENT:$FM_STATUS_NATIVE_SIZE:$FM_STATUS_NATIVE_MTIME"
+  cache_key="$task"$'\t'"$scope"$'\t'"$snapshot"
+  for ((index=0; index<PAUSE_REPLAY_CACHE_COUNT; index++)); do
+    cached=${PAUSE_REPLAY_CACHE[index]}
+    [[ $cached == "$task"$'\t'* ]] || continue
+    if [[ $cached == "$cache_key"$'\t'* ]]; then return "${cached##*$'\t'}"; fi
+    break
+  done
+  replay_pause_resume "$statusf" "$scope" "$FM_STATUS_NATIVE_IDENT" || verdict=$?
+  [ "$verdict" -le 1 ] || return "$verdict"
+  if _fm_status_snapshot_facts "$statusf" &&
+    [ "$snapshot" = "$FM_STATUS_NATIVE_IDENT:$FM_STATUS_NATIVE_SIZE:$FM_STATUS_NATIVE_MTIME" ]; then
+    PAUSE_REPLAY_CACHE[index]="$cache_key"$'\t'"$verdict"
+    if [ "$index" -eq "$PAUSE_REPLAY_CACHE_COUNT" ]; then PAUSE_REPLAY_CACHE_COUNT=$((index + 1)); fi
+  fi
+  return "$verdict"
+}
+
+# A reminder scope ends with the status signature of the wait it reminded
+# about, whose first field is the log size at that moment.
+replay_pause_resume() {  # <status-file> <reminder-scope> <status-file-identity>
+  local statusf=$1 scope=$2 ident=$3 hex pair='' size='' encoded_ident='' saved_ident
+  local line verb wait='' wait_key event_key verdict=''
+  local paused=${FM_CLASSIFY_PAUSED_VERB:-$FM_CLASSIFY_PAUSED_VERB_DEFAULT}
+  local held=${FM_CLASSIFY_CAPTAIN_HELD_VERB:-$FM_CLASSIFY_CAPTAIN_HELD_VERB_DEFAULT}
+  [[ $scope =~ ^declared:r1:([0-9a-f]+)(:due)?$ ]] || return 1
+  hex=${BASH_REMATCH[1]}
+  while [ "${#hex}" -ge 2 ]; do
+    pair=${hex:0:2}
+    hex=${hex:2}
+    case "$pair" in
+      00) break ;;
+      3[0-9]) size="$size${pair:1:1}" ;;
+      *) return 1 ;;
+    esac
+  done
+  [ "$pair" = 00 ] && [ -n "$size" ] || return 1
+  while [ "${#hex}" -ge 2 ]; do
+    pair=${hex:0:2}
+    hex=${hex:2}
+    [ "$pair" != 00 ] || break
+    encoded_ident="$encoded_ident\\x$pair"
+  done
+  [ "$pair" = 00 ] && [ -n "$encoded_ident" ] || return 1
+  printf -v saved_ident '%b' "$encoded_ident"
+  [ "$saved_ident" != identity-error ] && [ -n "$ident" ] || return 1
+  [ "$saved_ident" = "$ident" ] || return 0
+  verdict=$(
+    set -o pipefail
+    tail -c "+$((10#$size + 1))" "$statusf" 2>/dev/null | {
+      while IFS= read -r line || [ -n "$line" ]; do
+        [ -z "$verdict" ] || continue
+        case "$line" in *:*) ;; *) continue ;; esac
+        verb=$(status_line_verb "$line")
+        case "$verb" in
+          "$paused"|"$held") wait=$line; continue ;;
+          working) ;;
+          *) status_verb_closes_activity "$verb" || continue ;;
+        esac
+        event_key=$(_fm_decision_key "$line") || continue
+        if [ -z "$wait" ]; then
+          wait=$(head -c "$size" "$statusf" 2>/dev/null | last_status_line -) || exit 2
+          if ! status_is_paused_or_captain_held "$wait"; then
+            verdict=1
+            continue
+          fi
+        fi
+        wait_key=$(_fm_decision_key "$wait") || continue
+        [ "$event_key" != "$wait_key" ] || verdict=0
+      done
+      printf '%s' "${verdict:-1}"
+    }
+  ) || return 2
+  return "$verdict"
 }
 
 # Reconcile a declared pause, captain-held status, or active captain backlog hold
@@ -1488,7 +1584,7 @@ surface_nonterminal_stale() {  # <window> <task> <hash>
     # cadences a declaration they were never given. Only the shared re-surface
     # marker is kept, which is the whole of what this bound needs.
     clear_pause_flags "$key"
-  else
+  elif status_ends_pause "$key" "$task" "$last"; then
     clear_pause_state "$key"
   fi
   if [ "$throttled" -eq 0 ]; then
@@ -2659,11 +2755,14 @@ EOF
     key=$(window_key "$w")
     last=$(last_status_line "$STATE/$task.status")
     missing_marker="$STATE/$task.missing-endpoint"
-    case "$backend" in
-      herdr) [ "$herdr_meta" != "$meta" ] || clear_undeclared_pause_tracking "$key" "$w" "$task" "$last" ;;
-      zellij) ;; # Verify the tab in the presence or capture check before clearing tracking.
-      *) clear_undeclared_pause_tracking "$key" "$w" "$task" "$last" ;;
-    esac
+    if { [ -e "$STATE/.paused-$key" ] || [ -e "$STATE/.paused-resurfaced-$key" ]; } &&
+      ! status_is_paused_or_captain_held "$last"; then
+      case "$backend" in
+        herdr) [ "$herdr_meta" != "$meta" ] || reconcile_pause_status "$key" "$w" "$task" "$last" ;;
+        zellij) ;; # Verify the tab in the presence or capture check before clearing tracking.
+        *) reconcile_pause_status "$key" "$w" "$task" "$last" ;;
+      esac
+    fi
     # An idle secondmate endpoint is healthy by design, so only a status-declared
     # wait admits a mate to the pane-stale path. The shared predicate includes
     # a declared `captain-held` status. A hold recorded only
@@ -2698,14 +2797,18 @@ EOF
     [ ! -e "$missing_marker" ] || rm -f "$missing_marker"
     case "$seen" in *"|$w|"*) continue ;; esac
     seen="$seen|$w|"
-    [ "$backend" != zellij ] || clear_undeclared_pause_tracking "$key" "$w" "$task" "$last"
+    pf="$STATE/.paused-$key"   # flag: this key's stale is using the bounded pause cadence
+    reconcile_pause_status "$key" "$w" "$task" "$last"
+    if [ -e "$pf" ] && ! status_is_paused_or_captain_held "$last" && ! task_hold_has_no_agent "$w" "$task"; then
+      clear_pause_flags "$key"
+      clear_stale_hash_tracking "$key"
+    fi
     h=$(printf '%s' "$tail40" | hash_pane)
     hf="$STATE/.hash-$key"
     cf="$STATE/.count-$key"
     sf="$STATE/.stale-$key"
     ssf="$STATE/.stale-since-$key"
     ewf="$STATE/.wedge-escalations-$key"
-    pf="$STATE/.paused-$key"   # flag: this key's stale is using the bounded pause cadence
     prev=$(cat "$hf" 2>/dev/null || true)
     case "$prev" in
       "$hash_prefix"*) prev=${prev#"$hash_prefix"} ;;
@@ -2844,8 +2947,7 @@ EOF
                 ;;
             esac
           else
-            if [ -e "$pf" ] \
-              || status_is_paused_or_captain_held "$(last_status_line "$STATE/$task.status")" \
+            if status_is_paused_or_captain_held "$(last_status_line "$STATE/$task.status")" \
               || task_hold_has_no_agent "$w" "$task"; then
               case "$(pause_state_class "$w" "$task")" in
                 paused)  handle_paused_stale "$w" "$task" "$h" ;;
@@ -2883,7 +2985,7 @@ EOF
         # is cleared - but not in the same poll the declared-pause cadence just
         # recorded it, or the re-surface throttle it depends on would be erased and
         # the pause would re-surface every poll instead of once per long cadence.
-        if [ "$paused_bound" -ne 0 ] && [ -e "$pf" ] \
+        if [ "$busy_now" -eq 0 ] && [ "$paused_bound" -ne 0 ] && [ -e "$pf" ] \
           && ! task_hold_has_no_agent "$w" "$task" \
           && { [ "$n" -ge 2 ] || ! status_is_paused_or_captain_held "$(last_status_line "$STATE/$task.status")"; }; then
           clear_pause_tracking "$key"
@@ -2915,7 +3017,7 @@ EOF
           none)   clear_stale_hash_tracking "$key" ;;
           *)      clear_pause_tracking "$key" ;;
         esac
-      elif [ "$paused_bound" -ne 0 ] && [ -e "$pf" ]; then
+      elif [ "$busy_now" -eq 0 ] && [ "$paused_bound" -ne 0 ] && [ -e "$pf" ]; then
         # Same rule as the stable-hash branch: never clear pause bookkeeping the
         # declared-pause cadence recorded on this very poll.
         clear_pause_tracking "$key"

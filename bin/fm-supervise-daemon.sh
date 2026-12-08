@@ -478,8 +478,8 @@ stale_herdr_endpoint_is_present() {  # <window> <task> <meta>
 # A Herdr or Zellij target can stay named by several task records after pane
 # reuse. Among those, the one record whose recorded terminal identity matches
 # the live endpoint (the same per-record check the watcher's loss path uses)
-# owns the pane. A scoped Zellij title takes precedence over a bare legacy
-# label that happens to spell the same title.
+# owns the pane. Use a unique legacy match only if there is no verified scoped
+# match. The backend owns the Zellij title checks.
 stale_owner_task() {  # <window> <state>
   local win=$1 state=$2 target task backend recorded='' owner='' needs_verification=0
   local match legacy_owner='' legacy_ambiguous=0
