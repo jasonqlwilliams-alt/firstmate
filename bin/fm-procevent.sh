@@ -10,6 +10,7 @@
 #   fm-procevent.sh reconcile
 #   fm-procevent.sh classify <result-file>
 #   fm-procevent.sh handled <source-id> <sequence>
+#   fm-procevent.sh retire-capture <source-id> <sequence>
 #   fm-procevent.sh retire <source-id> [--if-absent|--if-matches <adapter> -- <argv>...|--if-owner <registration-token>]
 #   fm-procevent.sh sweep-home [--preflight]
 #   fm-procevent.sh binding-retirement-preflight <binding-digest>
@@ -80,6 +81,14 @@
 #            handled does not retire its source registration or claim.
 #            Lavish captures with helper requests require protected outcomes
 #            for all requests.
+# retire-capture
+#            Stop re-announcing one previously handled Lavish capture.
+#            Confirm eligibility using Bearings assignment routing in
+#            docs/configuration.md before invoking this command.
+#            A clipped footer is allowed when the prompt block is complete.
+#            Prints "retired-capture: id seq" for a new receipt or
+#            "already-handled: id seq" when a receipt already matches.
+#            Use `retire` to stop the source itself.
 # retire     Drop a registration, stop a runner this home owns, release the claim.
 #            Idempotent, and still the supported explicit path after a source has
 #            already retired itself on its adapter's terminal verdict. Existing
@@ -1966,6 +1975,24 @@ cmd_list() {
   done
 }
 
+cmd_retire_capture() {
+  local id=${1-} seq=${2-} status
+  [ "$#" -eq 2 ] || usage
+  fm_procevent_source_id_valid "$id" || die "source id must be path-safe: $id"
+  case "$seq" in ''|*[!0-9]*) die "sequence must be a nonnegative integer: $seq" ;; esac
+  owner_lease_refresh
+  fm_procevent_source_lock_acquire "$id" || die "cannot lock source: $id"
+  fm_procevent_retire_capture "$STATE" "$id" "$seq"
+  status=$?
+  fm_procevent_source_lock_release "$id"
+  case "$status" in
+    0) printf 'retired-capture: %s %s\n' "$id" "$seq" ;;
+    1) printf 'already-handled: %s %s\n' "$id" "$seq" ;;
+    3) die "capture has no handled marker, so it cannot be retired: $id $seq" ;;
+    *) die "cannot durably retire capture: $id $seq" ;;
+  esac
+}
+
 cmd_binding_retirement_preflight() {
   local digest=${1-} rec id owner_state result
   if [ "$#" -ne 1 ] || ! fm_procevent_digest_valid "$digest"; then
@@ -2072,6 +2099,7 @@ case "${1-}" in
   reconcile)          shift; cmd_reconcile "$@" ;;
   classify)           shift; cmd_classify "$@" ;;
   handled)            shift; cmd_handled "$@" ;;
+  retire-capture)     shift; cmd_retire_capture "$@" ;;
   retire)             shift; cmd_retire "$@" ;;
   sweep-home)         shift; cmd_sweep_home "$@" ;;
   binding-retirement-preflight) shift; cmd_binding_retirement_preflight "$@" ;;
