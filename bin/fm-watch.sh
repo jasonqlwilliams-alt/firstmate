@@ -44,8 +44,8 @@
 #                          worktree was written during the quiet window is
 #                          deferred rather than escalated (wedge_defer),
 #                          because files appearing there are liveness the pane and
-#                          the run step cannot show. A run whose only active step
-#                          monitors a PR on a repository with no CI checks is
+#                          the run step cannot show. An idle pane whose only active
+#                          run step monitors a PR on a repository declaring no CI is
 #                          deferred the same way, because it is waiting for a
 #                          merge. Either deferral still
 #                          re-surfaces once per PAUSE_RESURFACE_SECS, and a pane
@@ -62,7 +62,7 @@
 #                          an active backlog hold also parks a positively
 #                          agent-less endpoint; every other pane goes through
 #                          the same wedge timer and
-#                          surfaces with the identical "stale: ..." reason,
+#                          surfaces with the busy "stale: ..." reason,
 #                          escalation count, and demand-deep-inspection marker,
 #                          for human inspection only - never an automatic
 #                          interrupt, signal, or restart of the worker or its
@@ -905,7 +905,7 @@ resurface_absorbed() {  # <window> <throttle-marker> <age> <reason> [scope] [min
 # fm-classify-lib.sh): the pane and the run step both say nothing is happening, the
 # worktree says otherwise, and files appearing in it is the harder signal to fake.
 # Or its run only monitors a PR on a repository with no CI checks
-# (crew_awaits_no_ci_merge), which is a wait for a merge. Deliberately a DEFERRAL,
+# (crew_absorb_class), which is a wait for a merge. Deliberately a DEFERRAL,
 # not a cancellation: the idle timer restarts, so the next window probes again,
 # and a .writing-since-<key> marker ages the whole deferral chain so the pane
 # still re-surfaces once every PAUSE_RESURFACE_SECS through the shared
@@ -956,8 +956,9 @@ suppress_held_wedge() {  # <window> <since-file> <escalation-count-file> <task>
 # line that an active run/busy pane outranked).
 # On repeat polls the worktree probe and merge-wait read run at the timer
 # threshold, just before escalation.
-wedge_timer_check() {  # <window> <since-file> <triage-label> <escalation-count-file> <task>
-  local win=$1 since_file=$2 label=$3 escalation_file=$4 task=$5 since age n reason written merge_wait
+wedge_timer_check() {  # <window> <since-file> <triage-label> <escalation-count-file> <task> [activity]
+  local win=$1 since_file=$2 label=$3 escalation_file=$4 task=$5 activity=${6:-idle}
+  local since age n reason written class
   suppress_held_wedge "$win" "$since_file" "$escalation_file" "$task" && return 0
   since=$(cat "$since_file" 2>/dev/null || true)
   case "$since" in
@@ -978,19 +979,24 @@ wedge_timer_check() {  # <window> <since-file> <triage-label> <escalation-count-
           wedge_defer "$win" "$since_file" "$label" "$age" 'writing its worktree' 'the writes are real progress'
           return 0
         fi
-        merge_wait=0
-        crew_awaits_no_ci_merge "$task" && merge_wait=1
-        # That read takes time too, so a hold declared during it also counts.
-        suppress_held_wedge "$win" "$since_file" "$escalation_file" "$task" && return 0
-        if [ "$merge_wait" -eq 1 ]; then
-          wedge_defer_merge_wait "$win" "$since_file" "$label" "$age"
-          return 0
+        if [ "$activity" = idle ]; then
+          class=$(crew_absorb_class "$task" stale)
+          # That read takes time too, so a hold declared during it also counts.
+          suppress_held_wedge "$win" "$since_file" "$escalation_file" "$task" && return 0
+          case "$class" in
+            merge-wait) wedge_defer_merge_wait "$win" "$since_file" "$label" "$age"; return 0 ;;
+            completed)
+              rm -f "$since_file" "$escalation_file"
+              clear_write_tracking "$(window_key "$win")"
+              return 0
+              ;;
+          esac
         fi
         n=$(( $(cat "$escalation_file" 2>/dev/null || echo 0) + 1 ))
         echo "$n" > "$escalation_file"
-        reason="stale: $win (idle ${age}s, possible wedge, escalation $n)"
+        reason="stale: $win ($activity ${age}s, possible wedge, escalation $n)"
         if [ "$n" -ge "$FM_WEDGE_DEMAND_INSPECT_COUNT" ]; then
-          reason="stale: $win (idle ${age}s, possible wedge, escalation $n, demand-deep-inspection: same pane has wedge-escalated $n times in a row - do not re-absorb on the run-step/pane state alone)"
+          reason="stale: $win ($activity ${age}s, possible wedge, escalation $n, demand-deep-inspection: same pane has wedge-escalated $n times in a row - do not re-absorb on the run-step/pane state alone)"
         fi
         fm_wake_append stale "$win" "$reason" || exit 1
         rm -f "$since_file"
@@ -1146,7 +1152,7 @@ busy_turn_bound_check() {  # <window> <task> <hash> <since-file> <escalation-fil
     handle_paused_stale "$win" "$task" "$h"
     return 0
   fi
-  wedge_timer_check "$win" "$since_file" "busy (no completed turn)" "$escalation_file" "$task"
+  wedge_timer_check "$win" "$since_file" "busy (no completed turn)" "$escalation_file" "$task" busy
   return 1
 }
 
@@ -1302,7 +1308,7 @@ pause_state_class() {  # <window> <task>
   # status-declared `captain-held` transfer - which has no current-state mapping
   # and so arrives as `none` - would be silenced by every caller rather than taking
   # the bounded re-surface cadence, and a forgotten declaration would rot invisibly.
-  [ "$class" = none ] && class=paused
+  case "$class" in none|completed) class=paused ;; esac
   case "$class" in
     paused) date +%s > "$recheck_file" ;;
     *) rm -f "$recheck_file" ;;

@@ -1810,7 +1810,7 @@ test_housekeeping_persistent_stale_escalates() {
 }
 
 test_afk_merge_wait_is_rechecked_without_escalation() (
-  local dir state win marker
+  local dir state win marker detail
   dir=$(make_supercase afk-merge-wait)
   state="$dir/state"; win=sess:fm-merge-wait
   marker="$state/.subsuper-stale-merge-wait"
@@ -1837,6 +1837,12 @@ EOF
 
   handle_wake "stale: $win (idle 500s, possible wedge, escalation 2)" "$state"
   [ ! -s "$state/.subsuper-escalations" ] || fail "a queued wedge superseded the current merge wait"
+  printf 'state: done · source: run-step · run passed: PR merged/closed\n' > "$state/crew-state.out"
+  printf '%s\n' "$(( $(date +%s) - 500 ))" > "$marker"
+  housekeeping "$state"
+  assert_absent "$marker" "a completed merge monitor kept its recheck"
+  [ ! -s "$state/.subsuper-escalations" ] || fail "the completed merge monitor escalated"
+
   printf 'working: validating again\n' >> "$state/merge-wait.status"
   printf 'state: working · source: run-step · validating (running)\n' > "$state/crew-state.out"
   printf '%s\n' "$(( $(date +%s) - 500 ))" > "$marker"
@@ -1849,7 +1855,15 @@ EOF
   handle_wake "stale: $win (idle 500s, possible wedge, escalation 3)" "$state"
   assert_contains "$(cat "$state/.subsuper-escalations")" "blocked: release owner must approve" "merge wait swallowed the actionable status"
   assert_not_contains "$(cat "$state/.subsuper-escalations")" "possible wedge" "the actionable status carried an obsolete wedge label"
-  pass "away supervision rechecks a merge wait and restores wedge escalation when it lifts"
+
+  for detail in 'busy 500s, possible wedge, escalation 3' \
+    "unread firstmate instruction: $state/merge-wait.inbox/001.msg still unhandled" \
+    "steering-inbox ladder bookkeeping unwritable: $state/merge-wait.inbox/.ring-state"; do
+    : > "$state/.subsuper-escalations"
+    handle_wake "stale: $win ($detail)" "$state"
+    assert_contains "$(cat "$state/.subsuper-escalations")" "$detail" "a merge wait hid an independent alert"
+  done
+  pass "away supervision retires completed waits and surfaces independent stalls"
 )
 
 test_housekeeping_resumed_stale_cleared() {

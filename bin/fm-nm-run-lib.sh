@@ -197,8 +197,15 @@ fm_nm_run_is_pipeline_owned_active() {  # <toon-output>
 # sibling the newest terminal word is still what is printed.
 # Read-only: git reads resolve objects in place; custody never changes.
 fm_nm_runs_status_for_worktree() {  # <worktree> <branch> <runs-list-output> [expected-head]
+  local record status
+  record=$(fm_nm_runs_record_for_worktree "$@")
+  IFS=$' \t' read -r status _ <<< "$record"
+  printf '%s' "$status"
+}
+
+fm_nm_runs_record_for_worktree() {  # <worktree> <branch> <runs-list-output> [expected-head]
   local wt=$1 branch=$2 list=$3 expected_head=${4:-}
-  local local_full row_full row st br sha day clock pr extra year_num month_num day_num max_day pending_st=''
+  local local_full row_full row st br sha day clock pr extra year_num month_num day_num max_day pending=''
   # Set only by the newest binding row when its status classifies terminal, and
   # printed when the scan ends without finding a live row for this worktree. It
   # is the sole reason the scan continues past the newest row, and every exit
@@ -248,15 +255,15 @@ fm_nm_runs_status_for_worktree() {  # <worktree> <branch> <runs-list-output> [ex
       else
         [ -n "$decided_exact" ] || continue
       fi
-      decided=$st
+      decided=$row
       break
     fi
-    if [ -n "$pending_st" ]; then
+    if [ -n "$pending" ]; then
       # This is the row immediately older than the active unresolvable row:
       # the only admissible anchor, and only exact head equality proves the
       # worktree still sits at the submitted head.
       if [ "$(fm_nm_resolve_commit "$wt" "$sha")" = "$local_full" ]; then
-        decided=$pending_st
+        decided=$pending
       fi
       break
     fi
@@ -271,7 +278,7 @@ fm_nm_runs_status_for_worktree() {  # <worktree> <branch> <runs-list-output> [ex
     row_full=$(fm_nm_resolve_commit "$wt" "$sha")
     if [ -n "$row_full" ]; then
       if fm_nm_head_matches_worktree "$wt" "$sha"; then
-        decided=$st
+        decided=$row
         # A live or unclassifiable word is this worktree's current answer and
         # ends the scan; only a terminal one keeps looking for a live sibling.
         if [ "$(fm_nm_run_status_class "$st")" = terminal ]; then
@@ -282,8 +289,37 @@ fm_nm_runs_status_for_worktree() {  # <worktree> <branch> <runs-list-output> [ex
       break
     fi
     [ "$st" = running ] || break
-    pending_st=$st
+    pending=$row
   done <<< "$list"
   printf '%s' "$decided"
   return 0
+}
+
+fm_nm_ledger_run_id() {  # <worktree> <branch> <ledger-status> <ledger-head>
+  local wt=$1 nm_home=${NM_HOME:-${HOME:+$HOME/.no-mistakes}} common root db head
+  [ -n "$nm_home" ] || return 1
+  db="$nm_home/state.sqlite"
+  [ -f "$db" ] || return 1
+  common=$(git -C "$wt" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
+  root=$(git -C "$wt" rev-parse --show-toplevel 2>/dev/null) || return 1
+  head=$(fm_nm_resolve_commit "$wt" "$4")
+  python3 - "$db" "$root" "${common%/.git}" "$2" "$3" "${head:-$4}" 2>/dev/null <<'PY'
+import sqlite3
+import sys
+from pathlib import Path
+
+db, root, common_root, branch, status, head = sys.argv[1:]
+with sqlite3.connect(Path(db).absolute().as_uri() + "?mode=ro", uri=True, timeout=1) as conn:
+    row = conn.execute("""
+        SELECT id FROM runs
+        WHERE repo_id = (
+            SELECT id FROM repos WHERE working_path IN (?, ?)
+            ORDER BY working_path = ? DESC LIMIT 1
+        )
+        AND branch = ? AND status = ? AND substr(head_sha, 1, length(?)) = ?
+        ORDER BY created_at DESC, id DESC LIMIT 1
+    """, (root, common_root, root, branch, status, head, head)).fetchone()
+if row:
+    print(row[0])
+PY
 }

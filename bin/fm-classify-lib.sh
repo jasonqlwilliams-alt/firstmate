@@ -1933,6 +1933,7 @@ status_span_has_actionable() {  # <status-file> <start-offset>
 #             pause (paused:), which is EXPECTED to idle;
 #   paused-run - in stale triage, a current pause during an attributed CI-only monitor;
 #   merge-wait - in stale triage, the attributed run only monitors a no-CI PR;
+#   completed - in stale triage, a terminal successful run;
 #   none    - neither, so the wake must surface (a stopped/finished/parked/failed/
 #             torn-down/unknown crew, or an unreadable verdict).
 # One fm-crew-state.sh read serves all absorb reasons at once. Reading the state
@@ -1944,14 +1945,16 @@ status_span_has_actionable() {  # <status-file> <start-offset>
 FM_CREW_STATE_NO_CI_MERGE_WAIT='no CI checks reported: PR awaiting merge'
 
 crew_absorb_class() {  # <id> [stale]
-  local id=$1 line state src
+  local id=$1 line state src stale=0
   [ -n "$id" ] || { printf 'none'; return; }
-  line=$("$FM_CREW_STATE_BIN" "$id" 2>/dev/null) || true
-  if [ "${2:-}" = stale ]; then
+  [ "${2:-}" != stale ] || stale=1
+  line=$(FM_CREW_STATE_STALE="$stale" "$FM_CREW_STATE_BIN" "$id" 2>/dev/null) || true
+  if [ "$stale" = 1 ]; then
     case "$line" in
       "state: paused · source: run-step · "*) printf 'paused-run'; return ;;
-      "state: working · source: run-step · $FM_CREW_STATE_NO_CI_MERGE_WAIT"*|\
-      "state: done · source: run-step · $FM_CREW_STATE_NO_CI_MERGE_WAIT"*) printf 'merge-wait'; return ;;
+      "state: working · source: run-step · $FM_CREW_STATE_NO_CI_MERGE_WAIT"*) printf 'merge-wait'; return ;;
+      "state: done · source: run-step · run passed: PR merged/closed"*|\
+      "state: done · source: run-step · run completed"*) printf 'completed'; return ;;
     esac
   fi
   case "$line" in state:*) ;; *) printf 'none'; return ;; esac

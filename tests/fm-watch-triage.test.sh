@@ -4421,8 +4421,34 @@ test_undeclared_no_ci_merge_monitor_is_not_a_wedge() {
       || fail "a no-CI merge monitor behind '$last' lost its bounded reminder: $(cat "$dir/watch.out")"
     grep -F 'possible wedge' "$dir/watch.out" >/dev/null \
       && fail "a rechecked no-CI merge monitor was called a wedge: $(cat "$dir/watch.out")"
+    cat > "$dir/axi-status" <<EOF
+run:
+  id: "01RUN"
+  branch: fm/run
+  status: completed
+  head: "$(git -C "$dir/wt" rev-parse HEAD)"
+  outcome: passed
+EOF
+    run_case_rounds "$dir" grok 1 80
+    [ ! -s "$dir/watch.out" ] || fail "the completed merge monitor surfaced as stale: $(cat "$dir/watch.out")"
+    [ ! -e "$dir/state/.writing-since-test_fm-run" ] || fail "the completed merge monitor kept its deferral"
   done
   pass "a run whose only active step is a no-CI merge monitor counts as waiting"
+}
+
+test_no_ci_monitor_does_not_hide_foreground_stall() {
+  local dir state
+  dir=$(make_run_case noci-foreground-stalled 'working: inspecting the PR' ci "$NO_CI_MONITOR_LOG")
+  state="$dir/state"
+  fm_write_meta "$state/run.meta" "window=test:fm-run" "worktree=$dir/wt" "kind=ship" "harness=pi" "backend=tmux"
+  record_pi_busy "$state" run
+  : > "$state/run.turn-ended"
+  set_mtime $(( $(date +%s) - 500 )) "$state/run.turn-ended"
+  prime_turnend_seen "$state/run.turn-ended"
+  FM_BUSY_TURN_MAX_SECS=1 run_case_rounds "$dir" pi 1 100
+  grep -Eq '^stale: test:fm-run \(busy [0-9]+s, possible wedge' "$dir/watch.out" \
+    || fail "the no-CI monitor hid an overdue foreground turn: $(cat "$dir/watch.out")"
+  pass "an overdue foreground turn escalates alongside a no-CI merge monitor"
 }
 
 test_wedges_outside_a_no_ci_merge_monitor_still_escalate() {
@@ -4557,7 +4583,7 @@ test_wedge_escalation_resets_when_pane_becomes_active() {
 # the task's spawn record before any turn completes); past the bound, panes
 # without a declared external wait or verified captain-held transfer take the
 # SAME wedge_timer_check already used for a provably-working non-busy stale.
-# Escalation reuses the identical stale reason, escalation counter, and
+# Escalation reuses the escalation counter and
 # demand-deep-inspection marker - never an
 # automatic interrupt or restart.
 
@@ -4609,10 +4635,9 @@ test_busy_pane_stable_hash_escalates_past_turn_age_bound() {
     FM_STATE_OVERRIDE="$state" FM_BUSY_TURN_MAX_SECS=1 FM_STALE_ESCALATE_SECS=999 FM_POLL=1 FM_SIGNAL_GRACE=1 \
     FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 "$WATCH" > "$out" &
   pid=$!
-  if ! wait_poll_cycle "$state" "$pid"; then
-    reap "$pid"; fail "a stable-hash busy pane past the turn-age bound escalated before the wedge threshold: $(cat "$out")"
+  if ! wait_numeric_file "$state/.stale-since-$key" 100; then
+    reap "$pid"; fail "a stable-hash busy pane past the turn-age bound did not start a wedge timer: $(cat "$out")"
   fi
-  [ -s "$state/.stale-since-$key" ] || fail "a stable-hash busy pane past the turn-age bound did not start a wedge timer"
   reap "$pid"
   ack_stopped_cycle "$state" || fail "could not acknowledge the intentional stable-hash phase-A stop"
 
@@ -4652,10 +4677,9 @@ test_busy_pane_changing_hash_escalates_past_turn_age_bound() {
     FM_STATE_OVERRIDE="$state" FM_BUSY_TURN_MAX_SECS=1 FM_STALE_ESCALATE_SECS=999 FM_POLL=1 FM_SIGNAL_GRACE=1 \
     FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 "$WATCH" > "$out" &
   pid=$!
-  if ! wait_poll_cycle "$state" "$pid"; then
-    reap "$pid"; fail "a changing-hash busy pane past the turn-age bound escalated before the wedge threshold: $(cat "$out")"
+  if ! wait_numeric_file "$state/.stale-since-$key" 100; then
+    reap "$pid"; fail "a changing-hash busy pane past the turn-age bound did not start a wedge timer: $(cat "$out")"
   fi
-  [ -s "$state/.stale-since-$key" ] || fail "a changing-hash busy pane past the turn-age bound did not start a wedge timer"
   reap "$pid"
   ack_stopped_cycle "$state" || fail "could not acknowledge the intentional changing-hash phase-A stop"
 
@@ -4766,7 +4790,7 @@ test_busy_pane_repeated_escalation_reaches_demand_deep_inspection() {
     FM_STATE_OVERRIDE="$state" FM_BUSY_TURN_MAX_SECS=1 FM_STALE_ESCALATE_SECS=999 FM_POLL=1 FM_SIGNAL_GRACE=1 \
     FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 "$WATCH" > "$out" &
   pid=$!
-  if ! wait_poll_cycle "$state" "$pid"; then
+  if ! wait_numeric_file "$state/.stale-since-$key" 100; then
     reap "$pid"; fail "priming round for busy turn-age escalation was not absorbed: $(cat "$out")"
   fi
   reap "$pid"
@@ -6436,6 +6460,7 @@ test_nonterminal_paused_rechecks_authoritative_state
 test_paused_authoritative_working_preserves_wedge_timer
 test_declared_pause_over_a_no_ci_merge_monitor_is_not_a_wedge
 test_undeclared_no_ci_merge_monitor_is_not_a_wedge
+test_no_ci_monitor_does_not_hide_foreground_stall
 test_wedges_outside_a_no_ci_merge_monitor_still_escalate
 test_nonterminal_stale_repairs_missing_or_corrupt_timer
 test_wedge_escalation_deferred_while_worktree_is_written

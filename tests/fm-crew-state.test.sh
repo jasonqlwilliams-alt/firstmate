@@ -83,7 +83,9 @@ case "${1:-}" in
     case "${1:-}" in
       status)
         shift
-        if [ "${1:-}" = --run ]; then printf '%s\n' "${FM_FAKE_AXI_STATUS_RUN:-}"
+        if [ "${1:-}" = --run ]; then
+          [ "${2:-}" = 01RUN ] || exit 1
+          printf '%s\n' "${FM_FAKE_AXI_STATUS_RUN:-}"
         else printf '%s\n' "${FM_FAKE_AXI_STATUS:-}"; fi ;;
       logs)
         printf '%s\n' "${FM_FAKE_CI_LOGS:-}" ;;
@@ -803,6 +805,8 @@ test_ci_monitoring_no_checks_terminal_surfaces_done() {
   assert_contains "$out" "state: done" "terminal no-checks ci-monitor run -> done"
   assert_contains "$out" "no CI checks reported" "terminal no-checks ci-monitor retains its own result"
   assert_not_contains "$out" "checks green" "no reported checks do not prove a green PR"
+  out=$(PATH="$d/fakebin:$PATH" FM_STATE_OVERRIDE="$d/state" crew_absorb_class feat-cinochecks stale)
+  [ "$out" != merge-wait ] || fail "missing checks without a declaration exempted a wedge"
   pass "terminal no-checks ci-monitor marker surfaces done"
 }
 
@@ -840,18 +844,21 @@ test_ci_monitoring_keeps_a_declared_pause_until_work_resumes() {
   printf 'paused: waiting on the merge\n' > "$d/state/feat-cipaused.status"
   FM_FAKE_AXI_STATUS="$(run_ci_monitoring fm/feat-cipaused)"
   FM_FAKE_CI_LOGS="no CI checks reported yet, waiting for checks to register..."
-  out=$(run_crew_state "$d" feat-cipaused)
+  out=$(FM_CREW_STATE_STALE=1 run_crew_state "$d" feat-cipaused)
   assert_contains "$out" "state: paused" "declared pause survives a monitor with no checks"
   assert_contains "$out" "waiting on the merge" "the pause keeps its declared reason"
   FM_FAKE_CI_LOGS="CI checks running, waiting for results..."
-  out=$(run_crew_state "$d" feat-cipaused)
+  out=$(FM_CREW_STATE_STALE=1 run_crew_state "$d" feat-cipaused)
   assert_contains "$out" "state: paused" "checks registering does not end a declared pause"
   FM_FAKE_CI_LOGS="all CI checks passed - still monitoring until merged or closed"
   out=$(run_crew_state "$d" feat-cipaused)
+  assert_contains "$out" "state: done" "a stale-triage pause must not hide a ready PR"
+  assert_contains "$out" "checks green: PR ready for review" "public state names the ready PR"
+  out=$(FM_CREW_STATE_STALE=1 run_crew_state "$d" feat-cipaused)
   assert_contains "$out" "state: paused" "checks passing does not end a declared pause"
   printf 'working: resumed validation\n' >> "$d/state/feat-cipaused.status"
   FM_FAKE_CI_LOGS="CI checks running, waiting for results..."
-  out=$(run_crew_state "$d" feat-cipaused)
+  out=$(FM_CREW_STATE_STALE=1 run_crew_state "$d" feat-cipaused)
   assert_contains "$out" "state: working" "a newer working declaration ends the pause"
   pass "a declared pause survives background CI changes until the worker resumes"
 }
@@ -1120,6 +1127,49 @@ EOF
   assert_contains "$out" "state: working" "this branch's own run attributed via the runs list"
   assert_contains "$out" "source: run-step" "runs-list-resolved run -> run-step source"
   pass "cross-branch run is attributed via the real runs list"
+}
+
+test_ledger_bound_run_resolves_no_ci_monitor() {
+  reset_fakes
+  local d head short out primary
+  d=$(new_case ledger-no-ci)
+  make_repo_on_branch "$d/repo" main
+  git -C "$d/repo" worktree add -q -b fm/merge-wait "$d/wt"
+  head=$(git -C "$d/wt" rev-parse HEAD)
+  short=${head:0:8}
+  make_fakebin "$d" >/dev/null
+  fm_write_meta "$d/state/merge-wait.meta" "window=fm:fm-merge-wait" "worktree=$d/wt" "kind=ship"
+  mkdir "$d/nm"
+  python3 - "$d/nm/state.sqlite" "$d/repo" "$head" <<'PY'
+import sqlite3
+import sys
+
+db, repo, head = sys.argv[1:]
+with sqlite3.connect(db) as conn:
+    conn.executescript("""
+        CREATE TABLE repos (id TEXT PRIMARY KEY, working_path TEXT NOT NULL UNIQUE);
+        CREATE TABLE runs (id TEXT PRIMARY KEY, repo_id TEXT, branch TEXT,
+                           head_sha TEXT, status TEXT, created_at INTEGER);
+    """)
+    conn.executemany("INSERT INTO repos VALUES (?, ?)", [("repo", repo), ("other", repo + "-other")])
+    conn.executemany("INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?)", [
+        ("01RUN", "repo", "fm/merge-wait", head, "running", 1),
+        ("WRONG", "other", "fm/merge-wait", head, "running", 2),
+    ])
+PY
+  FM_FAKE_AXI_STATUS_RUN="$(run_ci_monitoring fm/merge-wait)"
+  FM_FAKE_CI_LOGS="repository declares no CI (no_ci: true) - treating as all checks passed - still monitoring until merged or closed"
+  FM_FAKE_RUNS_LIST="running fm/merge-wait $short 2026-12-07 10:05"
+  for primary in "$(run_running fm/other-crew)" "$(run_failed fm/merge-wait)"; do
+    FM_FAKE_AXI_STATUS=$primary
+    out=$(NM_HOME="$d/nm" run_crew_state "$d" merge-wait)
+    assert_contains "$out" "state: working" "the ledger-bound merge monitor remains active"
+    assert_contains "$out" "PR awaiting merge" "stale triage lost the ledger-bound merge monitor"
+  done
+  FM_FAKE_AXI_STATUS_RUN="$(run_ci_monitoring fm/other-crew)"
+  out=$(NM_HOME="$d/nm" run_crew_state "$d" merge-wait)
+  assert_not_contains "$out" "PR awaiting merge" "run details from a different branch were trusted"
+  pass "a ledger-selected monitor contributes details from the exact repository and run"
 }
 
 # The runs list is newest-first; a branch with an OLDER completed run must not
@@ -2574,6 +2624,7 @@ test_terminal_failed_ci_orphan_status_only_reads_done
 test_terminal_failed_ci_genuine_red_stays_failed
 test_terminal_failed_ci_orphan_second_failed_step_stays_failed
 test_cross_branch_attribution_via_runs_list
+test_ledger_bound_run_resolves_no_ci_monitor
 test_coarse_socket_refusal_reports_blocked
 test_coarse_failed_ledger_with_daemon_down_reports_unknown
 test_cross_branch_attribution_picks_most_recent_row
