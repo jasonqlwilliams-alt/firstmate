@@ -16,11 +16,6 @@ fm_live_gate opt-in FM_QUOTA_ARRAY_DISPATCH_LIVE_E2E pi python3
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OWNER="$ROOT/.agents/skills/quota-array-dispatch/SKILL.md"
 
-fail() {
-  printf 'not ok - %s\n' "$1" >&2
-  exit 1
-}
-
 [ -f "$OWNER" ] || fail "quota-array-dispatch skill not found"
 
 LAB=$(mktemp -d "${TMPDIR:-/tmp}/fm-quota-array-dispatch-live.XXXXXX")
@@ -168,7 +163,7 @@ run_case() {
         pi --print --approve --no-session --no-context-files --no-extensions \
           --no-skills --skill .agents/skills --tools bash \
           --model openai-codex/gpt-5.6-sol --thinking high \
-          "$prompt"
+          "$prompt" 2> >(fm_evidence_redact >&2)
   ) || fail "$label: Pi skill run failed: $out"
   calls=$(cat "$CALLS")
   [ "$calls" = "$expected_calls" ] || fail "$label: unexpected quota-axi call sequence: $calls"
@@ -178,7 +173,7 @@ run_case() {
     printf '%s\n' "$out" | grep -Fxq "$required" \
       || fail "$label: expected accounting line $required, got: $out"
   done
-  printf '%s\n' "$out"
+  printf '%s\n' "$out" | fm_evidence_redact
   printf 'ok - %s\n' "$label"
 }
 

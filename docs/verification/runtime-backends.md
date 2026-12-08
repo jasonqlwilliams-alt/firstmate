@@ -1953,5 +1953,6 @@ It requires both context signals and only the captured legacy and current choice
 
 The complete live stop check is `FM_CODEX_SIGNIN_LIVE=1 bin/fm-test-run.sh tests/fm-codex-signin-live-e2e.test.sh`.
 It is explicitly opt-in despite spending no model tokens because an accidental key at the update picker has broken a global installation.
-Its header owns isolation, no-input enforcement, exact-PID cleanup and optional private capture mechanics.
+The [guard header](../../tests/fm-codex-signin-live-e2e.test.sh) owns isolation, no-input enforcement, exact-PID cleanup and the optional capture setting.
+The [portable cleanup regression](../../tests/fm-test-fixture-cleanup.test.sh) asserts that the optional chooser file redacts a home path from the frame classified by the guard.
 The updated guard has been exercised with compiled stand-ins; the single live capture above predates the classifier update and does not claim a post-update live stop result.

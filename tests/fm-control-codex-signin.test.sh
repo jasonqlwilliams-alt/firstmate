@@ -73,7 +73,10 @@ int main(int argc, char **argv) {
   }
   fflush(stdout);
   FILE *f = fopen(pid_path, "w"); if (!f) return 2;
-  fprintf(f, "%d\n", getpid()); fclose(f);
+  fprintf(f, "%d\n", getpid());
+  const char *tmux = argc == 1 ? getenv("TMUX") : NULL;
+  if (tmux) fprintf(f, "%s\n", tmux);
+  fclose(f);
   if (!strcmp(mode, "crash")) return 2;
   char c;
   while (read(0, &c, 1) == 1) { f = fopen(keys_path, "a"); if (!f) return 2; fputc(c, f); fclose(f); }
@@ -183,32 +186,47 @@ guard_out=$(env -u FM_LIVE -u FM_CODEX_SIGNIN_LIVE \
 assert_contains "$guard_out" 'skip: live: opt-in' 'live guard became default-on'
 assert_not_contains "$guard_out" "$ROOT" 'default guard output exposed the repository path'
 [ ! -e "$TMP_ROOT/guard-default.pid" ] || fail 'default guard launched its stand-in'
-for guard_mode in legacy current update crash; do
+for guard_mode in legacy current update crash evidence-failure; do
   fixture="$ROOT/tests/fixtures/codex-signin-legacy.screen"
   [ "$guard_mode" != current ] || fixture="$ROOT/tests/fixtures/codex-signin-0.167.2.screen"
+  capture_path="$TMP_ROOT/guard-$guard_mode.screen"
+  [ "$guard_mode" != evidence-failure ] || capture_path="$capture_path/capture"
   rc=0
   guard_out=$(PATH="$TMP_ROOT/guard-bin:$ORIGINAL_PATH" HOME="$TMP_ROOT/guard-user" \
     FM_CODEX_SIGNIN_LIVE=1 FM_LIVE=0 FM_SIGNIN_GUARD_MODE="$guard_mode" \
     FM_SIGNIN_GUARD_SCREEN="$fixture" FM_SIGNIN_GUARD_PID="$TMP_ROOT/guard-$guard_mode.pid" \
     FM_SIGNIN_GUARD_KEYS="$TMP_ROOT/guard-$guard_mode.keys" \
-    FM_CODEX_SIGNIN_CAPTURE="$TMP_ROOT/guard-$guard_mode.screen" \
+    FM_CODEX_SIGNIN_CAPTURE="$capture_path" \
     "$ROOT/bin/fm-test-run.sh" "$GUARD" 2>&1) || rc=$?
   printf '%s guard exit=%s\n%s\n' "$guard_mode" "$rc" "$guard_out"
   assert_not_contains "$guard_out" "$ROOT" 'nested guard output exposed the repository path'
   [ ! -s "$TMP_ROOT/guard-$guard_mode.keys" ] || fail 'live guard sent input to stand-in'
-  [ -s "$TMP_ROOT/guard-$guard_mode.screen" ] || fail 'live guard omitted requested capture'
+  if [ "$guard_mode" != evidence-failure ]; then
+    [ -s "$capture_path" ] || fail 'live guard omitted requested capture'
+  fi
   if [ "$guard_mode" = update ]; then
     [ "$rc" -ne 0 ] || fail 'live guard accepted update picker'
     assert_contains "$guard_out" 'first screen is not a recognized sign-in chooser' 'update picker failure was not explicit'
   elif [ "$guard_mode" = crash ]; then
     [ "$rc" -ne 0 ] || fail 'live guard accepted a crashed stand-in'
     assert_contains "$guard_out" 'exact native PID could not be verified' 'crashed startup was not explicit'
-    assert_not_contains "$guard_out" 'endpoint retained' 'dead startup leaked its private server'
+  elif [ "$guard_mode" = evidence-failure ]; then
+    [ "$rc" -ne 0 ] || fail 'live guard accepted a failed evidence write'
+    assert_contains "$guard_out" 'private capture write failed' 'evidence failure was not explicit'
   else
     [ "$rc" -eq 0 ] || fail 'live guard failed a recognized sign-in stand-in'
     assert_contains "$guard_out" 'private processes gone and global mtimes unchanged' 'guard omitted cleanup verification'
   fi
-  guard_pid=$(cat "$TMP_ROOT/guard-$guard_mode.pid")
+  guard_pid=$(sed -n '1p' "$TMP_ROOT/guard-$guard_mode.pid")
   ! kill -0 "$guard_pid" 2>/dev/null || fail 'live guard left its stand-in running'
+  case "$guard_mode" in
+    crash|evidence-failure)
+      guard_server=$(sed -n '2p' "$TMP_ROOT/guard-$guard_mode.pid")
+      guard_server=${guard_server%,*}
+      guard_server=${guard_server##*,}
+      case "$guard_server" in ''|*[!0-9]*|0|1) fail 'stand-in did not record a private tmux server PID' ;; esac
+      ! kill -0 "$guard_server" 2>/dev/null || fail "$guard_mode left its private tmux server running"
+      ;;
+  esac
 done
 pass 'live guard stays opt-in and proves no-input stop, refusal and cleanup with stand-ins'

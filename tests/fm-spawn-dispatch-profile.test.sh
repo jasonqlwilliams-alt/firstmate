@@ -964,10 +964,13 @@ test_pi_signed_persistent_secondmate_uses_pi_extensions_and_identity() {
   assert_contains "$launch" "FM_PI_HARNESS=pi-signed '$FAKEBIN_DIR/pi-signed' --tui-mode regular -e '$sm/.pi/extensions/fm-primary-turnend-guard.ts' -e '$sm/.pi/extensions/fm-primary-pi-watch.ts'" \
     "pi-signed secondmate did not force the regular TUI with Pi's primary extension launch shape"
   if [ "${FM_TEST_EVIDENCE:-0}" = 1 ]; then
-    printf '# evidence begin: persistent secondmate\n%s\n' "$out"
-    printf 'launch command:\n%s\noriginal charter:\n' "$launch"
-    cat "$sm/data/charter.md"
-    printf 'supervisor AGENTS.md and charter remain byte-identical; no worker overlay created\n# evidence end\n'
+    {
+      printf '# evidence begin: persistent secondmate\n%s\n' "$out"
+      printf 'launch command:\n%s\noriginal charter:\n' "$launch"
+      cat "$sm/data/charter.md"
+      printf 'supervisor AGENTS.md and charter remain byte-identical; no worker overlay created\n# evidence end\n'
+    } | fm_evidence_redact \
+      || fail "could not write requested evidence"
   fi
   pass "pi-signed is a distinct persistent secondmate runtime with shared Pi supervision semantics"
 }
@@ -1390,10 +1393,13 @@ SH
     fi
     cmp -s "$CASE_DIR/brief-before" "$HOME_DIR/data/$id/brief.md" || fail "spawn rewrote the authored brief"
     if [ "${FM_TEST_EVIDENCE:-0}" = 1 ]; then
-      printf '# evidence begin: %s %s worker\n%s\n' "$brief_kind" "$kind" "$out"
-      printf 'launch command executed with an argv-capture harness:\n%s\nreceived arguments and final prompt:\n' "$launch"
-      cat "$prompt"
-      printf 'authored brief remains byte-identical\n# evidence end\n'
+      {
+        printf '# evidence begin: %s %s worker\n%s\n' "$brief_kind" "$kind" "$out"
+        printf 'launch command executed with an argv-capture harness:\n%s\nreceived arguments and final prompt:\n' "$launch"
+        cat "$prompt"
+        printf 'authored brief remains byte-identical\n# evidence end\n'
+      } | fm_evidence_redact \
+        || fail "could not write requested evidence"
     fi
   done
   done

@@ -95,6 +95,16 @@
 #   FM_TEST_SLOWEST rank=<k> script=<path> duration_ms=<n>
 #   FM_TEST_BUDGET max_wall_ms=<n> duration_ms=<n>   (only with --max-wall-ms)
 #
+# Evidence output:
+#   Markers and timing JSON use repository-relative labels for paths recognized
+#   as local to the checkout. Other path labels pass through the evidence
+#   filter, as do recorded skip reasons and free-form selection metadata.
+#   --aggregate-json applies the same display rules to lane input filenames
+#   and carries the timing records from those files through as supplied.
+#   Suite stdout and stderr are forwarded as emitted. Published logs can
+#   include unfiltered diagnostics, including paths when TMPDIR is under the
+#   local home. See bin/fm-evidence-redact-lib.sh for the filter's limits.
+#
 # Placement refusal:
 #   A task worker is assigned an isolated worktree, and that placement is
 #   checked only when its task starts. When FM_TASK_ID marks such a worker and
@@ -160,6 +170,10 @@ RUN_STARTED_MS=$(now_ms)
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT" || exit 1
+ROOT_PHYSICAL=$(pwd -P)
+
+# shellcheck source=bin/fm-evidence-redact-lib.sh
+. "$ROOT/bin/fm-evidence-redact-lib.sh" || exit 1
 
 MODE=
 LIST_ONLY=0
@@ -224,6 +238,42 @@ die() {
 
 log() {
   printf 'fm-test-run: %s\n' "$*" >&2
+}
+
+redact_evidence_text() {
+  printf '%s\n' "$1" | fm_evidence_redact || printf '<redacted>\n'
+}
+
+redact_skip_reason() {
+  case "$1" in
+    live:*) printf 'live:'; redact_evidence_text "${1#live:}" ;;
+    *) redact_evidence_text "$1" ;;
+  esac
+}
+
+display_path() {
+  local path=$1 relative physical directory
+  case "/$path/" in
+    */../*) redact_evidence_text "$path"; return ;;
+  esac
+  case "$path" in
+    "$ROOT/"*) relative=${path#"$ROOT/"} ;;
+    /*) redact_evidence_text "$path"; return ;;
+    *) relative=$path ;;
+  esac
+  if [ -L "$path" ]; then
+    physical=$(realpath -- "$path" 2>/dev/null) || physical=
+  else
+    case "$path" in
+      */) directory=$path ;;
+      *) directory=$(dirname -- "$path") ;;
+    esac
+    physical=$(CDPATH='' cd -P -- "$directory" 2>/dev/null && pwd -P) || physical=
+  fi
+  case "$physical" in
+    "$ROOT_PHYSICAL"|"$ROOT_PHYSICAL/"*) printf '%s\n' "$relative" ;;
+    *) redact_evidence_text "$path" ;;
+  esac
 }
 
 now_iso() {
@@ -1127,29 +1177,33 @@ run_coverage_guard() {
 }
 
 aggregate_timing_json() {
-  local out=$1
+  local out=$1 path
+  local -a inputs=()
   shift
   [ "$#" -gt 0 ] || die "--aggregate-json requires at least one input timing JSON"
   command -v python3 >/dev/null 2>&1 || die "--aggregate-json requires python3"
-  python3 - "$out" "$@" <<'PY'
+  for path in "$@"; do
+    inputs+=("$path" "$(display_path "$path")")
+  done
+  python3 - "$out" "${inputs[@]}" <<'PY'
 import json, sys
 from pathlib import Path
 
 out = Path(sys.argv[1])
-inputs = [Path(p) for p in sys.argv[2:]]
 lanes = []
 all_scripts = []
 failed = 0
 skipped = 0
 total = 0
 wall_ms = 0
-for path in inputs:
-    doc = json.loads(path.read_text(encoding="utf-8"))
+for path, display_path in zip(sys.argv[2::2], sys.argv[3::2]):
+    doc = json.loads(Path(path).read_text(encoding="utf-8"))
     summary = doc.get("summary") or {}
+    selection = doc.get("selection")
     lane = {
-        "path": str(path),
+        "path": display_path,
         "run_id": doc.get("run_id"),
-        "selection": doc.get("selection"),
+        "selection": selection,
         "started_at": doc.get("started_at"),
         "finished_at": doc.get("finished_at"),
         "summary": summary,
@@ -1161,7 +1215,7 @@ for path in inputs:
     wall_ms = max(wall_ms, int(summary.get("duration_ms") or 0))
     for s in doc.get("scripts") or []:
         row = dict(s)
-        row["lane_selection"] = doc.get("selection")
+        row["lane_selection"] = selection
         row["lane_run_id"] = doc.get("run_id")
         all_scripts.append(row)
 
@@ -1658,6 +1712,9 @@ families_for_changed_path() {
         || [ "$path" = tests/lib.sh ] \
         || printf '%s\n' "__unmapped__:$path"
       ;;
+    tests/fixtures/claude-quiet-lease.py)
+      printf '%s\n' "__script__:fm-claude-stop-autoarm-live-e2e.test.sh"
+      ;;
     tests/fixtures/*/*)
       # A fixture belongs to whichever suite reads its directory, found by the
       # same reference scan used for shared helpers. Keyed on the directory
@@ -1669,6 +1726,11 @@ families_for_changed_path() {
         families_for_test_reference "fixtures/$fixture_ref" \
           || printf '%s\n' "__unmapped__:$path"
       fi
+      ;;
+    bin/fm-evidence-redact-lib.sh)
+      families_for_unmapped_bin "$path" || true
+      scripts_for_test_reference fm_evidence_redact || true
+      printf '%s\n' "__script__:fm-control-codex-signin.test.sh"
       ;;
     bin/*)
       # A deleted script has no consuming suite left to select, the same rule
@@ -2079,9 +2141,9 @@ if [ "${MODE:-}" = "aggregate" ]; then
   [ -n "$AGGREGATE_OUT" ] || die "--aggregate-json requires an output path"
   [ "${#SCRIPTS[@]}" -gt 0 ] || die "--aggregate-json requires at least one input timing JSON"
   for s in "${SCRIPTS[@]}"; do
-    [ -f "$s" ] || die "aggregate input not found: $s"
+    [ -f "$s" ] || die "aggregate input not found: $(display_path "$s")"
   done
-  aggregate_timing_json "$AGGREGATE_OUT" "${SCRIPTS[@]}"
+  aggregate_timing_json "$AGGREGATE_OUT" "${SCRIPTS[@]}" 2> >(fm_evidence_redact >&2)
   exit 0
 fi
 
@@ -2115,23 +2177,18 @@ fi
 case "${MODE:-}" in
   all)
     select_all
-    SELECTION_DESC="all"
     ;;
   family)
     select_family "$FAMILY"
-    SELECTION_DESC="family=$FAMILY"
     ;;
   lane)
     select_lane "$LANE"
-    SELECTION_DESC="lane=$LANE"
     ;;
   proven-isolated)
     select_proven_isolated
-    SELECTION_DESC="proven-isolated"
     ;;
   changed)
     select_changed "$BASE_REF"
-    SELECTION_DESC="changed:base=$BASE_REF"
     ;;
   scripts)
     # Normalize and re-add through add_script for consistent paths.
@@ -2140,7 +2197,6 @@ case "${MODE:-}" in
     for s in "${raw[@]}"; do
       add_script "$s"
     done
-    SELECTION_DESC="scripts"
     ;;
   *)
     die "select with --all, --family <name>, --lane <name>, --proven-isolated, --changed, or one or more script paths (see --help)"
@@ -2148,12 +2204,6 @@ case "${MODE:-}" in
 esac
 
 apply_exclude_families
-if [ "${#EXCLUDE_FAMILIES[@]}" -gt 0 ]; then
-  SELECTION_DESC="${SELECTION_DESC};exclude-family=$(IFS=,; printf '%s' "${EXCLUDE_FAMILIES[*]}")"
-fi
-if [ -n "$FAIL_ON_GATE_SKIP" ]; then
-  SELECTION_DESC="${SELECTION_DESC};fail-on-gate-skip=$FAIL_ON_GATE_SKIP"
-fi
 if [ "$LIST_ONLY" -eq 1 ] || [ "$LIST_SCHEDULED" -eq 1 ]; then
   if [ "$LIST_SCHEDULED" -eq 1 ]; then
     for s in "${SCRIPTS[@]+"${SCRIPTS[@]}"}"; do
@@ -2172,6 +2222,33 @@ if [ "$LIST_ONLY" -eq 1 ] || [ "$LIST_SCHEDULED" -eq 1 ]; then
     done
   fi
   exit 0
+fi
+
+if [ -n "$JSON_PATH" ] || [ -n "$MAX_WALL_MS" ]; then
+  case "$MODE" in
+    family) SELECTION_DESC="family=$FAMILY" ;;
+    lane) SELECTION_DESC="lane=$LANE" ;;
+    changed)
+      case "$BASE_REF" in
+        HEAD|origin/main) SELECTION_DESC="changed:base=$BASE_REF" ;;
+        *) SELECTION_DESC="changed:base=$(redact_evidence_text "$BASE_REF")" ;;
+      esac
+      ;;
+    *) SELECTION_DESC="$MODE" ;;
+  esac
+  if [ "${#EXCLUDE_FAMILIES[@]}" -gt 0 ]; then
+    separator=';exclude-family='
+    for excluded_family in "${EXCLUDE_FAMILIES[@]}"; do
+      if ! list_known_families | grep -Fxq -- "$excluded_family"; then
+        excluded_family=$(redact_evidence_text "$excluded_family")
+      fi
+      SELECTION_DESC+="$separator$excluded_family"
+      separator=,
+    done
+  fi
+  if [ -n "$FAIL_ON_GATE_SKIP" ]; then
+    SELECTION_DESC="${SELECTION_DESC};fail-on-gate-skip=$(redact_skip_reason "$FAIL_ON_GATE_SKIP")"
+  fi
 fi
 
 # An empty selection is a clean result, not a no-op that falls through. Exiting
@@ -2202,10 +2279,10 @@ if [ "${#SCRIPTS[@]}" -eq 0 ]; then
     : >"$empty_rec"
     : >"$empty_fam"
     empty_finished_iso=$(now_iso)
-    mkdir -p "$(dirname "$JSON_PATH")"
+    mkdir -p "$(dirname "$JSON_PATH")" 2> >(fm_evidence_redact >&2)
     write_json_artifact "$JSON_PATH" "$RUN_STARTED_ISO" "$empty_finished_iso" \
       "fm-test-run-${RUN_STARTED_MS}-$$" 0 0 0 "$empty_duration" \
-      "$SELECTION_DESC" "$empty_rec" "$empty_fam"
+      "$SELECTION_DESC" "$empty_rec" "$empty_fam" 2> >(fm_evidence_redact >&2)
     rm -f "$empty_rec" "$empty_fam"
   fi
   exit "$empty_rc"
@@ -2213,8 +2290,8 @@ fi
 
 # Verify selected scripts exist before starting.
 for s in "${SCRIPTS[@]}"; do
-  [ -f "$s" ] || die "test script not found: $s"
-  [ -x "$s" ] || [ -r "$s" ] || die "test script not readable: $s"
+  [ -f "$s" ] || die "test script not found: $(display_path "$s")"
+  [ -x "$s" ] || [ -r "$s" ] || die "test script not readable: $(display_path "$s")"
 done
 
 # Plain --changed and a plain list of script paths both use the bounded
@@ -2241,7 +2318,8 @@ if { [ "$MODE" = changed ] || [ "$MODE" = scripts ]; } && [ "$JOBS_EXPLICIT" -eq
     [ "$JOBS" -eq 1 ] || AUTO_CONCURRENCY=1
   fi
 fi
-if [ "$JOBS" -gt 1 ] || [ "$MODE" = changed ] || [ "$MODE" = scripts ]; then
+if { [ -n "$JSON_PATH" ] || [ -n "$MAX_WALL_MS" ]; } &&
+   { [ "$JOBS" -gt 1 ] || [ "$MODE" = changed ] || [ "$MODE" = scripts ]; }; then
   SELECTION_DESC="${SELECTION_DESC};jobs=$JOBS"
 fi
 
@@ -2250,7 +2328,11 @@ fi
 if [ "$JOBS" -gt 1 ] && [ "$AUTO_CONCURRENCY" -eq 0 ]; then
   for s in "${SCRIPTS[@]}"; do
     if ! script_allows_concurrency "$s"; then
-      die "--jobs $JOBS refused: $s is not in the proven-isolated set (see bin/fm-test-isolation-proof.sh --list) and its family has no recorded concurrent proof. Unproven stateful scripts stay serial."
+      case "$s" in
+        /*) refused_path=$(redact_evidence_text "$s") ;;
+        *) refused_path=$(display_path "$s") ;;
+      esac
+      die "--jobs $JOBS refused: $refused_path is not in the proven-isolated set (see bin/fm-test-isolation-proof.sh --list) and its family has no recorded concurrent proof. Unproven stateful scripts stay serial."
     fi
     if ! is_proven_isolated_script "$s"; then
       family=$(family_for_basename "$(basename "$s")")
@@ -2369,13 +2451,14 @@ family_bump() {
 
 record_script_result() {
   local script=$1 rc=$2 duration=$3 out=$4 end_iso=$5
-  local base family expected gate_skip gate_reason fail_delta
+  local base family expected gate_skip gate_reason fail_delta display_script
   base=$(basename "$script")
   family=$(family_for_basename "$base")
   expected=$(expected_gate_skip_for_script "$script" "$family")
+  display_script=$(display_path "$script")
 
   if [ -n "$FAIL_ON_GATE_SKIP" ] && detect_gate_skip_token "$out" "$FAIL_ON_GATE_SKIP"; then
-    log "required gate skip token seen in $script: skip: $FAIL_ON_GATE_SKIP"
+    log "required gate skip token seen in $display_script: skip: $(redact_skip_reason "$FAIL_ON_GATE_SKIP")"
     rc=1
   fi
 
@@ -2384,14 +2467,15 @@ record_script_result() {
   if [ "$rc" -eq 0 ] && detect_gate_skip "$out"; then
     gate_skip=true
     gate_reason=$(gate_skip_reason "$out")
+    gate_reason=$(redact_skip_reason "$gate_reason")
     SKIPPED_GATE=$((SKIPPED_GATE + 1))
     # A capability skip is the runner's only record of what this host could not
     # exercise, so name it rather than leaving a silent green.
-    log "gate skip: $script: ${gate_reason:-<no reason given>}"
+    log "gate skip: $display_script: ${gate_reason:-<no reason given>}"
   fi
 
   printf 'FM_TEST_END %s %s exit=%s duration_ms=%s gate_skip=%s\n' \
-    "$end_iso" "$script" "$rc" "$duration" "$gate_skip"
+    "$end_iso" "$display_script" "$rc" "$duration" "$gate_skip"
 
   fail_delta=0
   if [ "$rc" -ne 0 ]; then
@@ -2401,7 +2485,7 @@ record_script_result() {
   fi
 
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-    "$script" "$family" "$expected" "$rc" "$duration" "$gate_skip" "$gate_reason" >>"$RECORDS"
+    "$display_script" "$family" "$expected" "$rc" "$duration" "$gate_skip" "$gate_reason" >>"$RECORDS"
   family_bump "$family" "$duration" "$fail_delta"
   TOTAL=$((TOTAL + 1))
 }
@@ -2416,13 +2500,13 @@ run_script_bounded() (  # <script> <out> <stream> <id>
   local owner_pid owner_identity
   owner_pid=${BASHPID:-$(exec sh -c 'printf "%s\n" "$PPID"')}
   owner_identity=$(TZ=UTC0 fm_test_pid_identity "$owner_pid") || {
-    log "could not identify the suite process for $script"
+    log "could not identify the suite process for $(display_path "$script")"
     return 1
   }
   # shellcheck source=tests/git-config-helpers.sh
   . "$ROOT/tests/git-config-helpers.sh" || return
   fm_test_treehouse_setup "$owner_pid" "$owner_identity" || {
-    log "could not create a scratch Treehouse root for $script"
+    log "could not create a scratch Treehouse root for $(display_path "$script")"
     return 1
   }
   local rc cleanup_output
@@ -2448,7 +2532,7 @@ run_script_bounded() (  # <script> <out> <stream> <id>
   fi
   if [ "$PER_SCRIPT_TIMEOUT_SECS" -gt 0 ] && [ "$rc" -eq 124 ]; then
     printf 'not ok - %s exceeded the per-script bound of %ss and was terminated\n' \
-      "$script" "$PER_SCRIPT_TIMEOUT_SECS" >>"$out"
+      "$(display_path "$script")" "$PER_SCRIPT_TIMEOUT_SECS" >>"$out"
     [ "$stream" -eq 1 ] && tail -1 "$out"
   fi
   cleanup_output=$(fm_test_treehouse_remove "$FM_TEST_TREEHOUSE_DIR" 2>&1) || [ "$rc" -ne 0 ] || rc=1
@@ -2470,7 +2554,7 @@ run_one_serial() {
   begin_ms=$(now_ms)
 
   printf 'FM_TEST_BEGIN %s %s family=%s expected_gate_skip=%s\n' \
-    "$begin_iso" "$script" "$family" "$expected"
+    "$begin_iso" "$(display_path "$script")" "$family" "$expected"
 
   set +e
   # Stream live output while retaining a copy for gate-skip detection.
@@ -2534,7 +2618,7 @@ else
       case "$mode" in
         700|0700) ;;
         *)
-          log "isolation failure: worker root mode is $mode, expected 0700 ($work)"
+          log "isolation failure: worker root mode is $mode, expected 0700 ($(display_path "$work"))"
           rc=1
           ;;
       esac
@@ -2581,12 +2665,13 @@ else
     worker_n=$((worker_n + 1))
     work="$RUN_TMP/w$worker_n"
     mkdir -p "$work/tmp"
-    chmod 0700 "$work" "$work/tmp" || die "could not chmod 0700 worker root $work"
+    chmod 0700 "$work" "$work/tmp" 2> >(fm_evidence_redact >&2) \
+      || die "could not chmod 0700 worker root $(display_path "$work")"
     base=$(basename "$script")
     family=$(family_for_basename "$base")
     expected=$(expected_gate_skip_for_script "$script" "$family")
     printf 'FM_TEST_BEGIN %s %s family=%s expected_gate_skip=%s\n' \
-      "$(now_iso)" "$script" "$family" "$expected"
+      "$(now_iso)" "$(display_path "$script")" "$family" "$expected"
     (
       trap - EXIT HUP INT TERM
       set +e
@@ -2654,7 +2739,7 @@ if [ -s "$RECORDS" ]; then
 fi
 
 if [ -n "$JSON_PATH" ]; then
-  mkdir -p "$(dirname "$JSON_PATH")"
+  mkdir -p "$(dirname "$JSON_PATH")" 2> >(fm_evidence_redact >&2)
   # Families file may be unsorted; write_json reads as-is (deterministic sort in python).
   if [ -s "$FAMILIES_TSV" ]; then
     sort -t$'\t' -k1,1 "$FAMILIES_TSV" -o "$FAMILIES_TSV"
@@ -2665,13 +2750,13 @@ if [ -n "$JSON_PATH" ]; then
   write_json_artifact "$JSON_PATH" \
     "$RUN_STARTED_ISO" "$RUN_FINISHED_ISO" "$RUN_ID" \
     "$TOTAL" "$FAILED" "$SKIPPED_GATE" "$RUN_DURATION" \
-    "$SELECTION_DESC" "$RECORDS" "$FAMILIES_TSV"
+    "$SELECTION_DESC" "$RECORDS" "$FAMILIES_TSV" 2> >(fm_evidence_redact >&2)
   json_rc=$?
   set -e
   if [ "$json_rc" -eq 0 ]; then
-    log "wrote timing artifact: $JSON_PATH"
+    log "wrote timing artifact: $(display_path "$JSON_PATH")"
   else
-    log "timing artifact finalization failed: $JSON_PATH"
+    log "timing artifact finalization failed: $(display_path "$JSON_PATH")"
     AGG_RC=1
   fi
 fi

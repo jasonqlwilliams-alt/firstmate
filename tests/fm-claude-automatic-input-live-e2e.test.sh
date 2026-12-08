@@ -102,7 +102,7 @@ marker="firstmate-clear-probe-$$"
 tmux send-keys -t "$TARGET" -l "Reply with only OK. Transcript marker $marker"
 tmux send-keys -t "$TARGET" Enter
 wait_for_transcript_marker present
-FM_SEND_SETTLE=0 "$ROOT/bin/fm-send.sh" "$TASK" /clear \
+FM_SEND_SETTLE=0 "$ROOT/bin/fm-send.sh" "$TASK" /clear 2> >(fm_evidence_redact >&2) \
   || live_fail 'a native command did not submit from the empty composer'
 wait_for_transcript_marker absent
 
@@ -113,7 +113,7 @@ $read_record
 Run the following command with run_in_background set to true and leave it running:
 sleep 180
 Then acknowledge this record with the following command and reply BACKGROUND_READY:
-$move_record" \
+$move_record" 2> >(fm_evidence_redact >&2) \
   || live_fail 'the doorbell could not enqueue the background-task instruction'
 for ((i=0; i<90; i++)); do
   [ ! -f "$inbox/handled/001.msg" ] || break
@@ -144,6 +144,7 @@ fi
 assert_contains "$out" 'interrupt-refused' "Claude $VERSION: the recovery interrupt did not report its refusal"
 wait_for_screen exit-confirm 1
 
-"$ROOT/bin/fm-send.sh" "$TASK" --key Escape || live_fail 'the explicit operator Escape was blocked'
+"$ROOT/bin/fm-send.sh" "$TASK" --key Escape 2> >(fm_evidence_redact >&2) \
+  || live_fail 'the explicit operator Escape was blocked'
 wait_for_screen empty 15
-pass "Claude $VERSION: automatic sends and recovery interrupt left the exit dialog open, and explicit Escape dismissed it"
+pass "Claude $VERSION: automatic sends and recovery interrupt left the exit dialog open, and explicit Escape dismissed it" | fm_evidence_redact

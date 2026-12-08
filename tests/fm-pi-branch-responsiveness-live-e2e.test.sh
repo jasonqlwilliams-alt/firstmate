@@ -110,7 +110,7 @@ for (const letter of "abcdefghijklmnopqrstuvwxyz") {
 key("C-u");
 await sleep(300);
 if (expect && capture().includes(expect)) {
-  console.log(`ERROR the pane already showed ${JSON.stringify(expect)} before the trigger`);
+  console.error(`ERROR the pane already showed ${JSON.stringify(expect)} before the trigger`);
   process.exit(1);
 }
 send(trigger);
@@ -131,7 +131,7 @@ for (const marker of markers.slice(0, MARKER_CAP)) {
   }
   const delayMs = Number(process.hrtime.bigint() - typedAt) / 1e6;
   if (!echoed) {
-    console.log(`ERROR marker ${marker} never echoed`);
+    console.error(`ERROR marker ${marker} never echoed`);
     process.exit(1);
   }
   delays.push(delayMs);
@@ -144,7 +144,7 @@ for (const marker of markers.slice(0, MARKER_CAP)) {
 }
 key("C-u");
 if (!seenExpected) {
-  console.log(`ERROR the pane never showed ${JSON.stringify(expect)}, so nothing was measured`);
+  console.error(`ERROR the pane never showed ${JSON.stringify(expect)}, so nothing was measured`);
   process.exit(1);
 }
 delays.sort((a, b) => b - a);
@@ -185,7 +185,7 @@ run_arm() {
   # The lab project path in Pi's own status line is the readiness signal: it
   # appears only once the TUI has drawn, unlike any prompt character.
   wait_for_pane_text "$PROJECT" 240 \
-    || { "$TMUX" -L "$SOCKET" capture-pane -p -t "$SESSION" >&2; fail "Pi $PI_VERSION never drew its TUI in the $label arm"; }
+    || { "$TMUX" -L "$SOCKET" capture-pane -p -J -t "$SESSION" 2>&1 | fm_evidence_redact >&2; fail "Pi $PI_VERSION never drew its TUI in the $label arm"; }
   sleep 2
 
   if [ "$seed_rows" -gt 0 ]; then
@@ -196,8 +196,8 @@ run_arm() {
     done
   fi
 
-  out=$(node "$LAB/probe.mjs" "$TMUX" "$SOCKET" "$SESSION" "/new" "$expect" 2>&1) \
-    || { printf '%s\n' "$out" >&2; "$TMUX" -L "$SOCKET" capture-pane -p -t "$SESSION" -S -200 >&2; fail "the keystroke probe failed in the $label arm against Pi $PI_VERSION"; }
+  out=$(node "$LAB/probe.mjs" "$TMUX" "$SOCKET" "$SESSION" "/new" "$expect" 2> >(fm_evidence_redact >&2)) \
+    || { "$TMUX" -L "$SOCKET" capture-pane -p -J -t "$SESSION" -S -200 2>&1 | fm_evidence_redact >&2; fail "the keystroke probe failed in the $label arm against Pi $PI_VERSION"; }
   printf '%s\n' "$out"
 }
 
@@ -221,8 +221,10 @@ DELIVERY_SAMPLES=$(arm_value SAMPLES "$DELIVERY_OUT")
 [ "${FLOOR_SAMPLES:-0}" -ge 20 ] && [ "${DELIVERY_SAMPLES:-0}" -ge 20 ] \
   || fail "the responsiveness probe measured too few keystrokes against Pi $PI_VERSION to mean anything"
 
+VERSION_EVIDENCE=$(printf '%s\n' "$PI_VERSION" | fm_evidence_redact) \
+  || fail "could not redact the Pi version"
 printf 'pi %s keystroke echo, worst observed: floor %s ms, extension idle %s ms, extension delivering %s ms\n' \
-  "$PI_VERSION" "$FLOOR_WORST" "$IDLE_WORST" "$DELIVERY_WORST"
+  "$VERSION_EVIDENCE" "$FLOOR_WORST" "$IDLE_WORST" "$DELIVERY_WORST"
 
 # Budget is derived from this machine's own floor, so a slow host raises it
 # with everything else. The margin is wide on purpose: the regression it
@@ -232,7 +234,12 @@ for arm in "idle:$IDLE_WORST" "delivering:$DELIVERY_WORST"; do
   label=${arm%%:*}
   worst=${arm#*:}
   node -e 'process.exit(Number(process.argv[1]) <= Number(process.argv[2]) ? 0 : 1);' "$worst" "$BUDGET" \
-    || { printf '%s\n' "$IDLE_OUT" "$DELIVERY_OUT" >&2; fail "Pi $PI_VERSION froze for ${worst} ms while $label with the supervision extension loaded (budget ${BUDGET} ms from a ${FLOOR_WORST} ms unloaded floor): the delivery path is blocking the TUI again"; }
+    || {
+      printf '%s\n' "$IDLE_OUT" "$DELIVERY_OUT" >&2
+      printf 'not ok - Pi %s froze for %s ms while %s with the supervision extension loaded (budget %s ms from a %s ms unloaded floor): the delivery path is blocking the TUI again\n' \
+        "$VERSION_EVIDENCE" "$worst" "$label" "$BUDGET" "$FLOOR_WORST" >&2
+      exit 1
+    }
 done
 
-pass "supervision outcome delivery keeps the real Pi $PI_VERSION TUI echoing keystrokes at its unloaded floor"
+pass "supervision outcome delivery keeps the real Pi $VERSION_EVIDENCE TUI echoing keystrokes at its unloaded floor"

@@ -38,6 +38,9 @@ DAEMON="$ROOT/bin/fm-supervise-daemon.sh"
 command -v herdr >/dev/null 2>&1 || { echo "skip: herdr not found"; exit 0; }
 command -v jq >/dev/null 2>&1 || { echo "skip: jq not found (required by the herdr adapter)"; exit 0; }
 
+# shellcheck source=bin/fm-evidence-redact-lib.sh
+. "$ROOT/bin/fm-evidence-redact-lib.sh"
+
 # shellcheck source=tests/herdr-test-safety.sh
 . "$ROOT/tests/herdr-test-safety.sh"
 
@@ -46,7 +49,7 @@ command -v jq >/dev/null 2>&1 || { echo "skip: jq not found (required by the her
 # as a cross-session parent identity (tests/herdr-test-safety.sh).
 herdr_forget_inherited_pane
 
-fail() { printf 'not ok - %s\n' "$1" >&2; cleanup_all; exit 1; }
+fail() { printf 'not ok - %s\n' "$1" | fm_evidence_redact >&2; cleanup_all; exit 1; }
 pass() { printf 'ok - %s\n' "$1"; }
 
 SESSION="fm-lab-afk-herdr-e2e-$$"
@@ -260,13 +263,13 @@ wait_daemon_started() {
       return 0
     fi
     if ! kill -0 "$DAEMON_PID" 2>/dev/null; then
-      echo "daemon stderr:" >&2; cat "$STATE_DIR/daemon.err" >&2
+      echo "daemon stderr:" >&2; fm_evidence_redact < "$STATE_DIR/daemon.err" >&2
       fail "$label exited before recording backend=herdr: $(cat "$STATE_DIR/.supervise-daemon.log" 2>/dev/null)"
     fi
     sleep 0.2
     i=$((i + 1))
   done
-  echo "daemon stderr:" >&2; cat "$STATE_DIR/daemon.err" >&2
+  echo "daemon stderr:" >&2; fm_evidence_redact < "$STATE_DIR/daemon.err" >&2
   fail "$label did not record backend=herdr after 6s: $new_log"
 }
 
@@ -334,7 +337,7 @@ selfcheck_pane_input_pending() {
     return 0
   fi
   echo "pane_input_pending cannot detect typed text in this real-herdr environment" >&2
-  fm_backend_herdr_capture "$SUPERVISOR_TARGET" 10 | sed 's/^/    /' >&2
+  fm_backend_herdr_capture "$SUPERVISOR_TARGET" 10 | fm_evidence_redact | sed 's/^/    /' >&2
   fm_backend_herdr_send_key "$SUPERVISOR_TARGET" Enter
   fail "pane_input_pending self-check failed against real herdr"
 }

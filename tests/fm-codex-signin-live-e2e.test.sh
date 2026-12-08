@@ -42,7 +42,8 @@ PY
 }
 
 codex_version() {
-  HOME="$TMP_ROOT/user" CODEX_HOME="$TMP_ROOT/codex" "$CODEX_BIN" --version
+  HOME="$TMP_ROOT/user" CODEX_HOME="$TMP_ROOT/codex" "$CODEX_BIN" --version \
+    2> >(fm_evidence_redact >&2)
 }
 
 signal_verified_native() {
@@ -64,12 +65,12 @@ cleanup() {
   trap - EXIT
   if [ -n "$NATIVE_PID" ]; then
     signal_verified_native || {
-      printf 'not ok - %s: native process identity changed; refusing cleanup signal\n' "$VERSION" >&2
+      printf 'not ok - %s: native process identity changed; refusing cleanup signal\n' "$VERSION" | fm_evidence_redact >&2
       cleanup_refused
     }
     while kill -0 "$NATIVE_PID" 2>/dev/null && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i+1)); done
     if kill -0 "$NATIVE_PID" 2>/dev/null; then
-      printf 'not ok - %s: native process remains; private endpoint retained\n' "$VERSION" >&2
+      printf 'not ok - %s: native process remains; private endpoint retained\n' "$VERSION" | fm_evidence_redact >&2
       cleanup_refused
     fi
   fi
@@ -82,28 +83,28 @@ cleanup() {
     done
     case "$endpoint_state" in
       dead|missing) ;;
-      *) printf 'not ok - %s: endpoint identity is %s; private endpoint retained for inspection\n' "$VERSION" "$endpoint_state" >&2; cleanup_refused ;;
+      *) printf 'not ok - %s: endpoint identity is %s; private endpoint retained for inspection\n' "$VERSION" "$endpoint_state" | fm_evidence_redact >&2; cleanup_refused ;;
     esac
   fi
   "$TMUX_BIN" -S "$SOCKET" kill-server 2>/dev/null || true
   i=0
   while [ -n "$SERVER_PID" ] && kill -0 "$SERVER_PID" 2>/dev/null && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i+1)); done
   if [ -n "$SERVER_PID" ] && kill -0 "$SERVER_PID" 2>/dev/null; then
-    printf 'not ok - %s: private tmux server remains\n' "$VERSION" >&2
+    printf 'not ok - %s: private tmux server remains\n' "$VERSION" | fm_evidence_redact >&2
     rc=1
   fi
   if [ -s "$TMP_ROOT/input-attempts" ]; then
-    printf 'not ok - %s: lifecycle attempted pane input (blocked)\n' "$VERSION" >&2
+    printf 'not ok - %s: lifecycle attempted pane input (blocked)\n' "$VERSION" | fm_evidence_redact >&2
     rc=1
   fi
   codex_version > "$TMP_ROOT/version-after" || rc=1
   global_mtimes > "$TMP_ROOT/mtimes-after" || rc=1
   if ! cmp -s "$TMP_ROOT/mtimes-before" "$TMP_ROOT/mtimes-after"; then
-    printf 'not ok - %s: global Codex config/auth mtimes changed during guard\n' "$VERSION" >&2
+    printf 'not ok - %s: global Codex config/auth mtimes changed during guard\n' "$VERSION" | fm_evidence_redact >&2
     rc=1
   fi
   if [ "$rc" -eq 0 ]; then
-    printf 'ok - %s sign-in stopped without input; private processes gone and global mtimes unchanged\n' "$VERSION"
+    printf 'ok - %s sign-in stopped without input; private processes gone and global mtimes unchanged\n' "$VERSION" | fm_evidence_redact
   fi
   fm_test_cleanup_exit "$rc" fm_test_cleanup
 }
@@ -154,20 +155,32 @@ STARTED=1
 "$TMUX_BIN" -S "$SOCKET" new-window -d -t signin -n fm-signin-live \
   -c "$TMP_ROOT/work" /bin/bash --noprofile --norc "$TMP_ROOT/launch" \
   || fail "$VERSION: private Codex window failed"
+capture_evidence=()
+if [ -n "${FM_CODEX_SIGNIN_CAPTURE:-}" ]; then
+  capture_evidence=(\; capture-pane -J -t "$TARGET" -b signin-evidence)
+fi
 i=0; screen=''
 while [ "$i" -lt 100 ]; do
-  screen=$("$TMUX_BIN" -S "$SOCKET" capture-pane -p -t "$TARGET") || fail "$VERSION: capture failed"
+  screen=$("$TMUX_BIN" -S "$SOCKET" capture-pane -p -t "$TARGET" \
+    "${capture_evidence[@]+"${capture_evidence[@]}"}") || fail "$VERSION: capture failed"
   # Startup diagnostics can hold the same pane content for several frames
   # before Codex paints the chooser. Wait for the screen we need to exercise,
   # without sending any terminal input to advance an unexpected screen.
   fm_composer_codex_signin_screen "$screen" && break
   sleep 0.2; i=$((i+1))
 done
-if [ -n "${FM_CODEX_SIGNIN_CAPTURE:-}" ]; then
-  printf '%s\n' "$screen" > "$FM_CODEX_SIGNIN_CAPTURE" || fail "$VERSION: private capture write failed"
+NATIVE_PID=$(fm_backend_codex_agent_pid tmux "$TARGET") || NATIVE_PID=''
+if [ -n "$NATIVE_PID" ]; then
+  NATIVE_IDENTITY=$(LC_ALL=C ps -p "$NATIVE_PID" -o lstart= -o comm=) || NATIVE_IDENTITY=''
 fi
-NATIVE_PID=$(fm_backend_codex_agent_pid tmux "$TARGET") || fail "$VERSION: exact native PID could not be verified"
-NATIVE_IDENTITY=$(LC_ALL=C ps -p "$NATIVE_PID" -o lstart= -o comm=) || fail "$VERSION: native birth identity unavailable"
+if [ -n "${FM_CODEX_SIGNIN_CAPTURE:-}" ]; then
+  evidence=$("$TMUX_BIN" -S "$SOCKET" save-buffer -b signin-evidence - \; delete-buffer -b signin-evidence \
+    2> >(fm_evidence_redact >&2)) || fail "$VERSION: private capture read failed"
+  printf '%s\n' "$evidence" | fm_evidence_redact 2> >(fm_evidence_redact >&2) > "$FM_CODEX_SIGNIN_CAPTURE" \
+    || fail "$VERSION: private capture write failed"
+fi
+[ -n "$NATIVE_PID" ] || fail "$VERSION: exact native PID could not be verified"
+[ -n "$NATIVE_IDENTITY" ] || fail "$VERSION: native birth identity unavailable"
 fm_composer_codex_signin_screen "$screen" \
   || fail "$VERSION: first screen is not a recognized sign-in chooser; no input sent"
 FM_CONTROL_POLL=0.1 FM_CONTROL_EXIT_WAIT=5 "$ROOT/bin/fm-control.sh" signin-live exit \

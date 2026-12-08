@@ -91,7 +91,7 @@ test_changed_file_selection_is_conservative() {
 init_changed_fixture_repo() {
   local repo=$1 script
   mkdir -p "$repo/bin" "$repo/tests/assets"
-  cp "$RUNNER" "$repo/bin/fm-test-run.sh"
+  cp "$RUNNER" "$ROOT/bin/fm-evidence-redact-lib.sh" "$repo/bin/"
   cp "$ROOT/tests/git-config-helpers.sh" "$ROOT/tests/treehouse-test-helpers.sh" "$repo/tests/"
   cp "$ROOT/bin/fm-wake-lib.sh" "$ROOT/bin/fm-session-lock-record-lib.sh" "$repo/bin/"
   chmod +x "$repo/bin/fm-test-run.sh"
@@ -198,7 +198,7 @@ init_primary_and_linked_worktree() {
   git -C "$repo" worktree add --quiet -b linked-probe "$linked"
   for tree in "$repo" "$linked"; do
     mkdir -p "$tree/bin" "$tree/tests"
-    cp "$RUNNER" "$tree/bin/fm-test-run.sh"
+    cp "$RUNNER" "$ROOT/bin/fm-evidence-redact-lib.sh" "$tree/bin/"
     cp "$ROOT/tests/git-config-helpers.sh" "$ROOT/tests/treehouse-test-helpers.sh" "$tree/tests/"
     cp "$ROOT/bin/fm-wake-lib.sh" "$ROOT/bin/fm-session-lock-record-lib.sh" "$tree/bin/"
     chmod +x "$tree/bin/fm-test-run.sh"
@@ -323,6 +323,10 @@ test_changed_dependency_selection_and_unmapped_failure() {
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-changed.XXXXXX")
   repo="$tmp/repo"
   init_changed_fixture_repo "$repo"
+  printf '#!/usr/bin/env bash\n. tests/lib.sh\nfm_evidence_redact\n' >"$repo/tests/fm-codex-signin-live-e2e.test.sh"
+  printf '#!/usr/bin/env bash\n. tests/lib.sh\n' >"$repo/tests/fm-control-codex-signin.test.sh"
+  git -C "$repo" add tests/fm-codex-signin-live-e2e.test.sh tests/fm-control-codex-signin.test.sh
+  git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm codex-capture-fixture
 
   printf '\n' >>"$repo/tests/lib.sh"
   listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD)
@@ -331,6 +335,23 @@ test_changed_dependency_selection_and_unmapped_failure() {
   assert_contains "$listed" "tests/fm-bearings-snapshot.test.sh" "shared helper selects snapshot dependents"
   git -C "$repo" add tests/lib.sh
   git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm helper-change
+
+  printf '\n' >>"$repo/bin/fm-evidence-redact-lib.sh"
+  listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD) \
+    || fail "could not select tests for the evidence redactor"
+  assert_contains "$listed" "tests/fm-codex-signin-live-e2e.test.sh" \
+    "the evidence redactor selects Codex capture coverage through the shared test helper"
+  assert_contains "$listed" "tests/fm-control-codex-signin.test.sh" \
+    "the evidence redactor selects the executable Codex capture suite"
+  assert_contains "$listed" "tests/fm-test-fixtures.test.sh" \
+    "the evidence redactor selects the runner's fixture regression"
+  case "$listed" in
+    *tests/fm-backend.test.sh*)
+      fail "the evidence redactor selected the whole backend family"
+      ;;
+  esac
+  git -C "$repo" add bin/fm-evidence-redact-lib.sh
+  git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm redactor-change
 
   printf '\n' >>"$repo/tests/git-config-helpers.sh"
   listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD)
@@ -597,7 +618,7 @@ PY
   timeout_repo="$tmp/timeout-repo"
   timeout_script=tests/fm-calm-pi-extension.test.sh
   mkdir -p "$timeout_repo/bin" "$timeout_repo/tests"
-  cp "$RUNNER" "$timeout_repo/bin/fm-test-run.sh"
+  cp "$RUNNER" "$ROOT/bin/fm-evidence-redact-lib.sh" "$timeout_repo/bin/"
   cp "$ROOT/tests/git-config-helpers.sh" "$ROOT/tests/treehouse-test-helpers.sh" "$timeout_repo/tests/"
   cp "$ROOT/bin/fm-wake-lib.sh" "$ROOT/bin/fm-session-lock-record-lib.sh" "$timeout_repo/bin/"
   cat >"$timeout_repo/bin/fm-timeout-lib.sh" <<'SH'
@@ -750,7 +771,7 @@ test_family_proofs_run_in_separate_concurrent_phases() {
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-family-phases.XXXXXX")
   repo="$tmp/repo"
   mkdir -p "$repo/bin" "$repo/tests"
-  cp "$RUNNER" "$repo/bin/fm-test-run.sh"
+  cp "$RUNNER" "$ROOT/bin/fm-evidence-redact-lib.sh" "$repo/bin/"
   cp "$ROOT/tests/git-config-helpers.sh" "$ROOT/tests/treehouse-test-helpers.sh" "$repo/tests/"
   cp "$ROOT/bin/fm-wake-lib.sh" "$ROOT/bin/fm-session-lock-record-lib.sh" "$repo/bin/"
   cp "$ROOT/bin/fm-timeout-lib.sh" "$repo/bin/fm-timeout-lib.sh"
@@ -803,23 +824,28 @@ test_empty_selection_emits_summary() {
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-empty.XXXXXX")
   repo="$tmp/repo"
   init_changed_fixture_repo "$repo"
+  git -C "$repo" update-ref refs/remotes/origin/main HEAD || fail "could not create the default base fixture"
   printf 'documentation only\n' >"$repo/README.md"
-  out=$(cd "$repo" && bin/fm-test-run.sh --changed --base HEAD --json "$tmp/artifacts/timing.json" 2>"$tmp/err") \
+  out=$(cd "$repo" && HOSTNAME='head' bin/fm-test-run.sh --changed --base HEAD --json "$tmp/artifacts/timing.json" 2>"$tmp/err") \
     || fail "empty valid changed selection must pass"
   printf '%s\n' "$out" | grep -Eq \
     '^FM_TEST_SUMMARY total=0 failed=0 skipped_gate=0 duration_ms=[0-9]+$' \
     || fail "empty selection summary is missing or malformed: $out"
   json="$tmp/artifacts/timing.json"
+  (cd "$repo" && HOSTNAME=main bin/fm-test-run.sh --changed --json "$tmp/artifacts/default-timing.json") \
+    >"$tmp/default.out" 2>"$tmp/default.err" || fail "empty changed selection with the default base must pass"
   python3 -c '
 import json, sys
-doc = json.load(open(sys.argv[1]))
-assert doc["summary"]["total"] == 0
-assert doc["summary"]["failed"] == 0
-assert doc["summary"]["skipped_gate"] == 0
-assert doc["summary"]["duration_ms"] >= 0
-assert doc["scripts"] == []
-assert doc["families"] == []
-' "$json" || { rm -rf "$tmp"; fail "empty selection JSON summary is wrong"; }
+for path, base in zip(sys.argv[1:], ("HEAD", "origin/main")):
+    doc = json.load(open(path))
+    assert doc["selection"] == "changed:base=" + base
+    assert doc["summary"]["total"] == 0
+    assert doc["summary"]["failed"] == 0
+    assert doc["summary"]["skipped_gate"] == 0
+    assert doc["summary"]["duration_ms"] >= 0
+    assert doc["scripts"] == []
+    assert doc["families"] == []
+' "$json" "$tmp/artifacts/default-timing.json" || { rm -rf "$tmp"; fail "empty selection JSON summary is wrong"; }
   fake_bin="$tmp/fake-bin"
   real_git=$(command -v git)
   mkdir -p "$fake_bin"
@@ -833,7 +859,7 @@ exec "$REAL_GIT" "$@"
 SH
   chmod +x "$fake_bin/git"
   set +e
-  (cd "$repo" && PATH="$fake_bin:$PATH" REAL_GIT="$real_git" SLOW_GIT_MARKER="$tmp/slow-git" \
+  (cd "$repo" && PATH="$fake_bin:$PATH" REAL_GIT="$real_git" SLOW_GIT_MARKER="$tmp/slow-git" HOSTNAME=head \
     bin/fm-test-run.sh --changed --base HEAD --max-wall-ms 100) \
     >"$tmp/slow-selection.out" 2>"$tmp/slow-selection.err"
   rc=$?
@@ -843,6 +869,8 @@ SH
     || fail "over-budget empty selection omitted its summary"
   grep -Eq '^FM_TEST_BUDGET max_wall_ms=100 duration_ms=[0-9]+$' "$tmp/slow-selection.out" \
     || fail "over-budget empty selection omitted its budget result"
+  grep -Fq 'for changed:base=HEAD' "$tmp/slow-selection.err" \
+    || fail "over-budget empty selection rewrote the HEAD revision"
   [ -e "$tmp/slow-git" ] || fail "the slow selection fixture did not run"
   set +e
   (cd "$repo" && bin/fm-test-run.sh --changed --base HEAD --max-wall-ms nope) \
@@ -904,6 +932,99 @@ assert "family" in doc["scripts"][0]
 ' "$json" || { rm -rf "$tmp"; fail "JSON timing artifact missing required fields"; }
   rm -rf "$tmp"
   pass "timing markers and JSON artifact are valid"
+}
+
+test_runner_display_paths_keep_execution_paths_private() {
+  local tmp repo inside outside marker fakebin rc
+  local -a fixture_env
+  tmp=$(fm_test_tmproot fm-test-run-display) || fail "could not allocate the display fixture"
+  repo="$tmp/repo"
+  init_changed_fixture_repo "$repo"
+  fakebin="$tmp/fakebin"
+  mkdir -p "$fakebin" || fail "could not create the display identity fixtures"
+  # shellcheck disable=SC2016 # The child Bash expands its own positional arguments.
+  printf '#!/usr/bin/env bash
+case "$#:${1:-}" in
+  1:-un) echo fixture-user; exit 0 ;;
+  1:-u) echo 1001; exit 0 ;;
+esac
+exec %q "$@"
+' \
+    "$(command -v id)" >"$fakebin/id" || fail "could not write the account fixture"
+  cat >"$fakebin/getent" <<'SH'
+#!/usr/bin/env bash
+[ "$*" = 'passwd 1001' ] || exit 2
+printf 'fixture-user:x:1001:1001::%s:/bin/bash\n' "$HOME"
+SH
+  # shellcheck disable=SC2016 # The child Bash expands its own positional arguments.
+  printf '#!/usr/bin/env bash\nif [ "$#" -eq 1 ] && [ "$1" = -n ]; then\n  echo fixture-host\n  exit 0\nfi\nexec %q "$@"\n' \
+    "$(command -v uname)" >"$fakebin/uname" || fail "could not write the hostname fixture"
+  chmod +x "$fakebin/"{getent,id,uname} || fail "could not make the display identity fixtures executable"
+  fixture_env=(env "PATH=$fakebin:$PATH" "HOME=$tmp" USER=scripts LOGNAME=afk HOSTNAME=fixture-host)
+  inside="$repo/tests/fm-brief.test.sh"
+  if ! mkdir "$tmp/private-target" || ! ln -s private-target "$tmp/alias"; then
+    fail "could not create the external path alias"
+  fi
+  if ! ln -s ../private-target "$repo/fixture-user" || ! ln -s ../private-target/timing.json "$repo/fixture-host.json"; then
+    fail "could not create the repository aliases to external evidence"
+  fi
+  outside="$tmp/alias/outside.test.sh"
+  cat >"$outside" <<'SH'
+#!/usr/bin/env bash
+printf 'skip: display fixture at %s/fixture-tool\n' "$HOME"
+SH
+  "${fixture_env[@]}" "$repo/bin/fm-test-run.sh" --jobs 1 --json "$tmp/alias/timing.json" \
+    --exclude-family afk --exclude-family "$tmp/unused-family" \
+    --fail-on-gate-skip "$tmp/unused" "$inside" "$outside" \
+    >"$tmp/out" 2>"$tmp/err" || fail "runner could not execute both absolute fixture paths"
+  for marker in BEGIN END; do
+    grep -Eq "^FM_TEST_$marker [^ ]+ tests/fm-brief\\.test\\.sh " "$tmp/out" \
+      || fail "$marker must show the repo-relative path"
+    grep -Eq "^FM_TEST_$marker [^ ]+ <home>/alias/outside\\.test\\.sh " "$tmp/out" \
+      || fail "$marker must preserve the redacted external alias"
+  done
+  grep -Fq 'script=tests/fm-brief.test.sh ' "$tmp/out" \
+    || fail "the slowest list must show the repo-relative path"
+  grep -Fq 'script=<home>/alias/outside.test.sh ' "$tmp/out" \
+    || fail "the slowest list must preserve the redacted external alias"
+  grep -Fq 'gate skip: <home>/alias/outside.test.sh: display fixture at <home>/fixture-tool' "$tmp/err" \
+    || fail "a gate skip must show the redacted external path and reason"
+  grep -Fq 'wrote timing artifact: <home>/alias/timing.json' "$tmp/err" \
+    || fail "the timing artifact message must preserve the redacted external alias"
+  if grep '^FM_TEST_' "$tmp/out" | grep -Fq -- "$tmp" || grep -Fq -- "$tmp" "$tmp/err"; then
+    fail "the runner display exposed an absolute fixture path"
+  fi
+  "${fixture_env[@]}" "$repo/bin/fm-test-run.sh" --aggregate-json "$tmp/aggregate.json" \
+    "$tmp/alias/timing.json" "$repo/fixture-user/timing.json" "$repo/fixture-host.json" \
+    >"$tmp/aggregate.out" 2>"$tmp/aggregate.err" || fail "runner could not aggregate its timing artifact"
+  python3 - "$tmp/private-target/timing.json" "$tmp/aggregate.json" <<'PYJSON' \
+    || fail "timing artifacts must publish redacted display metadata"
+import json, sys
+
+def read(path):
+    with open(path, encoding="utf-8") as file:
+        return json.load(file)
+
+timing, aggregate = map(read, sys.argv[1:])
+selection = "scripts;exclude-family=afk,<home>/unused-family;fail-on-gate-skip=<home>/unused;jobs=1"
+paths = ["tests/fm-brief.test.sh", "<home>/alias/outside.test.sh"]
+assert timing["selection"] == selection
+assert [entry["path"] for entry in timing["scripts"]] == paths
+assert timing["scripts"][1]["gate_skip_reason"] == "display fixture at <home>/fixture-tool"
+assert [lane["path"] for lane in aggregate["lanes"]] == [
+    "<home>/alias/timing.json", "<home>/repo/<user>/timing.json", "<home>/repo/<host>.json"
+]
+assert aggregate["lanes"][0]["selection"] == selection
+assert {entry["path"] for entry in aggregate["scripts"]} == set(paths)
+assert all(entry["lane_selection"] == selection for entry in aggregate["scripts"])
+assert any(entry["gate_skip_reason"] == "display fixture at <home>/fixture-tool" for entry in aggregate["scripts"])
+PYJSON
+  rc=0
+  "${fixture_env[@]}" "$repo/bin/fm-test-run.sh" --jobs 2 "$inside" >"$tmp/refused.out" 2>"$tmp/refused.err" || rc=$?
+  expect_code 2 "$rc" "a repository script passed by absolute path lacks an exact concurrency proof"
+  grep -Fq 'refused: <home>/repo/tests/fm-brief.test.sh is not in the proven-isolated set' "$tmp/refused.err" \
+    || fail "the concurrency refusal must preserve the redacted absolute spelling"
+  pass "runner markers and timing JSON redact private paths and metadata"
 }
 
 test_aggregate_exit_behavior() {
@@ -969,30 +1090,42 @@ assert doc["summary"]["failed"] == 0
 }
 
 test_gate_skip_reason_is_recorded() {
-  local tmp skip_f out json
+  local tmp skip_f out json rc
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-skipreason.XXXXXX")
   skip_f="$tmp/skip.test.sh"
   out="$tmp/out.txt"
   json="$tmp/timing.json"
   cat >"$skip_f" <<'SH'
 #!/usr/bin/env bash
-echo "skip: live: fmnosuchharness absent"
+printf 'skip: live: fmnosuchharness absent at %s/tool\n' "$HOME"
 exit 0
 SH
   chmod +x "$skip_f"
-  "$RUNNER" --json "$json" "$skip_f" >"$out" 2>"$tmp/err.txt" \
+  HOME="$tmp" HOSTNAME=live "$RUNNER" --json "$json" "$skip_f" >"$out" 2>"$tmp/err.txt" \
     || fail "a capability skip must still exit 0 from the runner"
-  grep -q 'live: fmnosuchharness absent' "$tmp/err.txt" \
+  grep -Fq 'live: fmnosuchharness absent at <home>/tool' "$tmp/err.txt" \
     || fail "the runner log must name what this host could not exercise: $(cat "$tmp/err.txt")"
   python3 -c '
 import json, sys
 doc = json.load(open(sys.argv[1]))
 record = doc["scripts"][0]
 assert record["gate_skip"] is True, record
-assert record["gate_skip_reason"] == "live: fmnosuchharness absent", record
+assert record["gate_skip_reason"] == "live: fmnosuchharness absent at <home>/tool", record
 ' "$json" || { rm -rf "$tmp"; fail "the timing artifact must carry the skip reason"; }
+  rc=0
+  HOME="$tmp" HOSTNAME=live "$RUNNER" --json "$json" \
+    --fail-on-gate-skip "live: fmnosuchharness absent at $tmp/tool" "$skip_f" \
+    >"$out" 2>"$tmp/err.txt" || rc=$?
+  expect_code 1 "$rc" "a required live skip must fail using the original token"
+  grep -Fq 'skip: live: fmnosuchharness absent at <home>/tool' "$tmp/err.txt" \
+    || fail "the required-skip diagnostic must preserve the prefix and redact the reason"
+  python3 -c '
+import json, sys
+doc = json.load(open(sys.argv[1]))
+assert doc["selection"] == "scripts;fail-on-gate-skip=live: fmnosuchharness absent at <home>/tool;jobs=1"
+' "$json" || fail "the timing selection must preserve the live prefix and redact the required token"
   rm -rf "$tmp"
-  pass "a gate skip records why it skipped"
+  pass "ordinary and required live skips preserve the prefix and redact the reason"
 }
 
 test_a_run_that_ran_records_no_skip_reason() {
@@ -1104,7 +1237,7 @@ test_list_scheduled_non_lane_selections_use_serial_weights() {
   tmp=$(fm_test_tmproot fm-test-run-non-lane-schedule)
   repo="$tmp/repo"
   mkdir -p "$repo/bin" "$repo/tests"
-  cp "$RUNNER" "$repo/bin/fm-test-run.sh"
+  cp "$RUNNER" "$ROOT/bin/fm-evidence-redact-lib.sh" "$repo/bin/"
   for script in "${scripts[@]}"; do
     printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/$script"
     chmod +x "$repo/$script"
@@ -1314,10 +1447,12 @@ test_jobs_requires_proven_isolated() {
   grep -Fq 'not in the proven-isolated set' "$tmp/err" \
     || fail "--jobs refusal message missing: $(cat "$tmp/err")"
   set +e
-  "$RUNNER" --jobs 2 tests/fm-afk-inject-e2e.test.sh >"$tmp/out2" 2>"$tmp/err2"
+  HOSTNAME=afk "$RUNNER" --jobs 2 tests/fm-afk-inject-e2e.test.sh >"$tmp/out2" 2>"$tmp/err2"
   rc=$?
   set -e
   [ "$rc" -eq 2 ] || fail "--jobs on a family with no recorded proof must refuse, got $rc"
+  grep -Fq 'refused: tests/fm-afk-inject-e2e.test.sh is not in the proven-isolated set' "$tmp/err2" \
+    || fail "the concurrency refusal must preserve the repository-relative script name"
   # Sharding across runners never relaxes the serial rule inside one shard.
   shard_lane=$("$RUNNER" --list-lanes | grep -m1 '^portable-serial-[0-9]*of[0-9]*$')
   set +e
@@ -1379,7 +1514,7 @@ test_unmapped_new_test_never_inherits_family_concurrency() {
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-unmapped.XXXXXX")
   repo="$tmp/repo"
   mkdir -p "$repo/bin" "$repo/tests"
-  cp "$RUNNER" "$repo/bin/fm-test-run.sh"
+  cp "$RUNNER" "$ROOT/bin/fm-evidence-redact-lib.sh" "$repo/bin/"
   cp "$ROOT/tests/git-config-helpers.sh" "$ROOT/tests/treehouse-test-helpers.sh" "$repo/tests/"
   cp "$ROOT/bin/fm-wake-lib.sh" "$ROOT/bin/fm-session-lock-record-lib.sh" "$repo/bin/"
   chmod +x "$repo/bin/fm-test-run.sh"
@@ -1458,7 +1593,7 @@ test_per_script_timeout_bounds_a_hang() {
   runner="$repo/bin/fm-test-run.sh"
   hang=tests/fm-hang-fixture.test.sh
   mkdir -p "$repo/bin" "$repo/tests"
-  cp "$RUNNER" "$runner"
+  cp "$RUNNER" "$ROOT/bin/fm-evidence-redact-lib.sh" "$repo/bin/"
   cp "$ROOT/tests/git-config-helpers.sh" "$ROOT/tests/treehouse-test-helpers.sh" "$repo/tests/"
   cp "$ROOT/bin/fm-wake-lib.sh" "$ROOT/bin/fm-session-lock-record-lib.sh" "$repo/bin/"
   cp "$ROOT/bin/fm-timeout-lib.sh" "$repo/bin/fm-timeout-lib.sh"
@@ -1474,7 +1609,7 @@ SH
   began=$(date +%s)
   set +e
   GRANDCHILD_PID="$grandchild_pid" \
-    "$runner" --per-script-timeout-secs 3 "$hang" >"$tmp/out" 2>"$tmp/err"
+    "$runner" --per-script-timeout-secs 3 "$repo/$hang" >"$tmp/out" 2>"$tmp/err"
   rc=$?
   set -e
   ended=$(date +%s)
@@ -1482,7 +1617,7 @@ SH
   [ "$rc" -ne 0 ] || fail "a terminated script must fail the run: $(cat "$tmp/out")"
   [ "$((ended - began))" -lt 120 ] \
     || fail "the per-script bound did not stop a 600s hang (took $((ended - began))s)"
-  grep -Fq 'exceeded the per-script bound' "$tmp/out" \
+  grep -Fq "not ok - $hang exceeded the per-script bound" "$tmp/out" \
     || fail "the terminated script was not named: $(cat "$tmp/out")"
   grep -Eq 'FM_TEST_END .* exit=124 ' "$tmp/out" \
     || fail "a terminated script must be recorded as exit 124: $(cat "$tmp/out")"
@@ -1523,7 +1658,7 @@ test_max_wall_ms_is_a_result_not_advice() {
   runner="$repo/bin/fm-test-run.sh"
   fast=tests/fm-budget-fixture.test.sh
   mkdir -p "$repo/bin" "$repo/tests"
-  cp "$RUNNER" "$runner"
+  cp "$RUNNER" "$ROOT/bin/fm-evidence-redact-lib.sh" "$repo/bin/"
   cp "$ROOT/tests/git-config-helpers.sh" "$ROOT/tests/treehouse-test-helpers.sh" "$repo/tests/"
   cp "$ROOT/bin/fm-wake-lib.sh" "$ROOT/bin/fm-session-lock-record-lib.sh" "$repo/bin/"
   cat >"$repo/$fast" <<'SH'
@@ -1589,7 +1724,7 @@ test_jobs_parallel_scheduler_and_failure_propagation() {
   c=tests/fm-lint.test.sh
   d=tests/fm-supervision-instructions.test.sh
   mkdir -p "$repo/bin" "$repo/tests" "$evidence" "$fake_bin"
-  cp "$RUNNER" "$runner"
+  cp "$RUNNER" "$ROOT/bin/fm-evidence-redact-lib.sh" "$repo/bin/"
   cp "$ROOT/tests/git-config-helpers.sh" "$ROOT/tests/treehouse-test-helpers.sh" "$repo/tests/"
   cp "$ROOT/bin/fm-wake-lib.sh" "$ROOT/bin/fm-session-lock-record-lib.sh" "$repo/bin/"
   cat >"$fake_bin/stat" <<'SH'
@@ -1747,7 +1882,7 @@ puts JSON.generate(
 }
 
 test_aggregate_json() {
-  local tmp a b
+  local tmp out
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-aggjson.XXXXXX")
   cat >"$tmp/a.json" <<'JSON'
 {
@@ -1762,17 +1897,19 @@ JSON
   cat >"$tmp/b.json" <<'JSON'
 {
   "run_id": "b",
-  "selection": "lane=portable-serial",
+  "selection": "changed:base=<home>/base",
   "started_at": "2026-07-22T00:00:00Z",
   "finished_at": "2026-07-22T00:02:00Z",
-  "summary": {"total": 2, "failed": 1, "skipped_gate": 0, "duration_ms": 2000},
+  "summary": {"total": 2, "failed": 1, "skipped_gate": 1, "duration_ms": 2000},
   "scripts": [
-    {"path": "tests/b.test.sh", "family": "afk", "duration_ms": 1500, "exit": 1, "gate_skip": false},
-    {"path": "tests/c.test.sh", "family": "afk", "duration_ms": 500, "exit": 0, "gate_skip": false}
+    {"path": "<home>/b.test.sh", "family": "afk", "duration_ms": 1500, "exit": 1, "gate_skip": false},
+    {"path": "tests/c.test.sh", "family": "afk", "duration_ms": 500, "exit": 0, "gate_skip": true,
+     "gate_skip_reason": "missing <home>/tool"}
   ]
 }
 JSON
-  out=$("$RUNNER" --aggregate-json "$tmp/out.json" "$tmp/a.json" "$tmp/b.json")
+  out=$(HOME="$tmp" USER=home "$RUNNER" --aggregate-json "$tmp/out.json" "$tmp/a.json" "$tmp/b.json") \
+    || fail "runner could not aggregate lane timing artifacts"
   assert_contains "$out" "FM_TEST_AGGREGATE lanes=2 total=3 failed=1" "aggregate summary line"
   python3 -c '
 import json,sys
@@ -1783,6 +1920,13 @@ assert doc["summary"]["total"]==3
 assert doc["summary"]["failed"]==1
 assert doc["summary"]["critical_path_duration_ms"]==2000
 assert len(doc["scripts"])==3
+assert [row["path"] for row in doc["scripts"]] == ["<home>/b.test.sh", "tests/a.test.sh", "tests/c.test.sh"]
+assert doc["lanes"][1]["selection"] == "changed:base=<home>/base"
+assert doc["scripts"][0]["lane_selection"] == "changed:base=<home>/base"
+assert doc["slowest"][0] == doc["scripts"][0]
+assert doc["summary"]["skipped_gate"] == 1
+assert doc["scripts"][2]["gate_skip_reason"] == "missing <home>/tool"
+assert doc["slowest"][2] == doc["scripts"][2]
 ' "$tmp/out.json" || { rm -rf "$tmp"; fail "aggregate JSON shape wrong"; }
   rm -rf "$tmp"
   pass "aggregate-json merges lane timing artifacts"
@@ -1804,6 +1948,7 @@ test_script_list_uses_bounded_automatic_concurrency
 test_family_proofs_run_in_separate_concurrent_phases
 test_empty_selection_emits_summary
 test_timing_markers_and_json
+test_runner_display_paths_keep_execution_paths_private
 test_aggregate_exit_behavior
 test_gate_skip_accounting
 test_gate_skip_reason_is_recorded

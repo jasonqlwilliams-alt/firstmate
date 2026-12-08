@@ -9,6 +9,8 @@
 # forced continuation while the hook's launch is healthy.
 # The project and FM_HOME are isolated; Claude keeps using its existing managed
 # authentication. No live fleet home, worktree, or session is touched.
+# FM_CLAUDE_LIVE_E2E_KEEP=1 keeps the lab checkout and state. Transcript and
+# tool-call captures are removed with the private assertion scratch.
 # shellcheck disable=SC2016 # the model, not this test shell, reads the prompt text
 set -u
 
@@ -19,31 +21,27 @@ fm_live_gate opt-in FM_CLAUDE_LIVE_E2E claude
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-fail() {
-  printf 'not ok - %s\n' "$1" >&2
-  exit 1
-}
-
+CAPTURE_DIR=$(fm_test_tmproot fm-claude-live-capture) || fail "could not create private assertion scratch"
 LAB="$ROOT/.claude-autoarm-live-e2e.$$"
 PROJECT="$LAB/project"
 HOME_DIR="$LAB/fmhome"
 LIVE_OWNER_HOME="$LAB/live-owner-home"
-TRANSCRIPT="$LAB/claude.jsonl"
+TRANSCRIPT="$CAPTURE_DIR/claude.jsonl"
+TOOL_CALLS="$CAPTURE_DIR/tool-calls.log"
 CLAUDE_VERSION=$(claude --version)
 
 cleanup() {
   if [ "${FM_CLAUDE_LIVE_E2E_KEEP:-0}" = 1 ]; then
-    printf "Live lifecycle artifacts: %s\n" "$LAB"
+    printf 'Live lifecycle artifacts: %s\n' "$LAB" | fm_evidence_redact
   else
     rm -rf "$LAB"
   fi
 }
+mkdir -m 700 "$LAB" 2>/dev/null || fail "could not create the lab"
 trap 'fm_test_cleanup_exit "$?" fm_test_cleanup_after cleanup' EXIT
-
-mkdir -p "$LAB"
 # git clone of this worktree carries only committed state, so copy the
 # working-tree surfaces under test (same pattern as the continuity live E2E).
-git clone -q "$ROOT" "$PROJECT"
+git clone -q "$ROOT" "$PROJECT" 2> >(fm_evidence_redact >&2)
 cp -R "$ROOT/bin/." "$PROJECT/bin/"
 cp "$ROOT/.claude/settings.json" "$PROJECT/.claude/settings.json"
 # The lab keeps the real tracked .claude/settings.json SessionStart nudge,
@@ -68,7 +66,7 @@ JSON
 cat > "$PROJECT/bin/tool-logger.sh" <<'SH'
 #!/usr/bin/env bash
 P=$(cat 2>/dev/null || true)
-printf '%s\n' "$P" | jq -r '.tool_input.command // "unknown"' >> "$FM_HOME/state/tool-calls.log" 2>/dev/null
+printf '%s\n' "$P" | jq -r '.tool_input.command // "unknown"' >> "$FM_CLAUDE_E2E_TOOL_CALLS" 2>/dev/null
 exit 0
 SH
 chmod +x "$PROJECT/bin/tool-logger.sh"
@@ -122,11 +120,12 @@ PROMPT='The SessionStart hook has run bin/fm-session-start.sh for you. Read its 
 (
   cd "$PROJECT" || exit 1
   unset FM_ROOT FM_ROOT_OVERRIDE FM_STATE_OVERRIDE FM_CONFIG_OVERRIDE CLAUDECODE HERDR_ENV HERDR_SOCKET_PATH TMUX TMUX_PANE
-  FM_HOME="$HOME_DIR" CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false CLAUDE_CODE_SEND_FEEDBACK=0 \
+  FM_HOME="$HOME_DIR" FM_CLAUDE_E2E_TOOL_CALLS="$TOOL_CALLS" \
+    CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false CLAUDE_CODE_SEND_FEEDBACK=0 \
     claude -p "$PROMPT" --dangerously-skip-permissions --settings '{"feedbackDrafts":"off"}' \
     --setting-sources project,local --strict-mcp-config --mcp-config '{"mcpServers":{}}' \
     --effort low --output-format stream-json --verbose
-) > "$TRANSCRIPT" 2>&1 || fail "Claude credentialed auto-arm session failed: $(tail -20 "$TRANSCRIPT")"
+) > "$TRANSCRIPT" 2>&1 || fail "Claude credentialed auto-arm session failed"
 
 ARM_RUNS=$(wc -l < "$HOME_DIR/state/arm-ran" 2>/dev/null | tr -d ' ')
 [ "$ARM_RUNS" = 2 ] || fail "expected exactly 2 hook-owned arm cycles, got $ARM_RUNS: $(cat "$HOME_DIR/state/arm-ran" 2>/dev/null)"
@@ -137,15 +136,15 @@ REWAKES=$(grep -c 'Stop hook feedback' "$TRANSCRIPT" 2>/dev/null || true)
 grep -q 'stale: fixture-rapid-1' "$TRANSCRIPT" || fail "first rapid rewake reason missing from the transcript"
 grep -q 'stale: fixture-rapid-2' "$TRANSCRIPT" || fail "second rapid rewake reason missing from the transcript"
 grep -q 'SESSION START' "$TRANSCRIPT" || fail "fresh Claude session did not run SessionStart hook"
-[ "$(sed -n '1p' "$HOME_DIR/state/tool-calls.log" 2>/dev/null)" = 'bin/fm-wake-drain.sh' ] \
+[ "$(sed -n '1p' "$TOOL_CALLS" 2>/dev/null)" = 'bin/fm-wake-drain.sh' ] \
   || fail "first model tool must handle the first wake after automatic session start"
 [ "$(cat "$HOME_DIR/state/.lock" 2>/dev/null)" != 9999999 ] \
   || fail "session start did not reclaim the stale dead-owner lock"
-if [ -f "$HOME_DIR/state/tool-calls.log" ]; then
-  ! grep -q 'fm-watch-arm.sh' "$HOME_DIR/state/tool-calls.log" \
-    || fail "model issued an arm command despite Stop-owned continuity: $(cat "$HOME_DIR/state/tool-calls.log")"
-  ! grep -q '&' "$HOME_DIR/state/tool-calls.log" \
-    || fail "model used a shell ampersand: $(cat "$HOME_DIR/state/tool-calls.log")"
+if [ -f "$TOOL_CALLS" ]; then
+  ! grep -q 'fm-watch-arm.sh' "$TOOL_CALLS" \
+    || fail "model issued an arm command despite Stop-owned continuity"
+  ! grep -q '&' "$TOOL_CALLS" \
+    || fail "model used a shell ampersand"
 fi
 ! grep -q 'TURN WOULD END BLIND' "$TRANSCRIPT" \
   || fail "cooperative guard consumed a forced continuation while the auto-arm launch was healthy"
@@ -167,16 +166,17 @@ printf '%s\n' "$LIVE_OWNER_PID" > "$LIVE_OWNER_HOME/state/.lock"
 LIVE_OWNER_RC=0
 printf '%s\n' '{"session_id":"live-owner-control"}' \
   | FM_HOME="$LIVE_OWNER_HOME" FM_ROOT_OVERRIDE="$PROJECT" "$FAKE_CLAUDE" -c '"$FM_ROOT_OVERRIDE/bin/fm-claude-stop-autoarm.sh"' \
-      >"$LAB/live-owner.out" 2>"$LAB/live-owner.err" || LIVE_OWNER_RC=$?
+      >"$CAPTURE_DIR/live-owner.out" 2>"$CAPTURE_DIR/live-owner.err" || LIVE_OWNER_RC=$?
 [ "$LIVE_OWNER_RC" -eq 0 ] || fail "competing Stop hook returned $LIVE_OWNER_RC while another live session owned the home"
 cmp -s "$LIVE_OWNER_HOME/state/.lock" <(printf '%s\n' "$LIVE_OWNER_PID") || fail "competing Stop hook replaced the live session owner"
 assert_absent "$LIVE_OWNER_HOME/state/.lock.start" "competing Stop hook created another owner's start sidecar"
 [ ! -e "$LIVE_OWNER_HOME/state/arm-ran" ] || fail "competing Stop hook armed while another live session owned the home"
 [ ! -e "$LIVE_OWNER_HOME/state/.claude-autoarm-epoch" ] || fail "competing Stop hook wrote an epoch while another live session owned the home"
-[ ! -s "$LAB/live-owner.out" ] && [ ! -s "$LAB/live-owner.err" ] || fail "competing Stop hook produced a rewake while another live session owned the home"
+[ ! -s "$CAPTURE_DIR/live-owner.out" ] && [ ! -s "$CAPTURE_DIR/live-owner.err" ] || fail "competing Stop hook produced a rewake while another live session owned the home"
 wait "$LIVE_OWNER_PID"
 
-printf 'ok - Claude %s live E2E reclaimed a stale session lock through session start, completed two Stop-owned fixture rewake cycles, and preserved the competing-live-owner boundary\n' "$CLAUDE_VERSION"
+printf 'ok - Claude %s live E2E reclaimed a stale session lock through session start, completed two Stop-owned fixture rewake cycles, and preserved the competing-live-owner boundary\n' "$CLAUDE_VERSION" | fm_evidence_redact
 
 # Real parked watcher across the native deadline; no immediate-action fixture.
-python3 "$ROOT/tests/fixtures/claude-quiet-lease.py" "$ROOT" "$LAB" || fail "real quiet-lease lifecycle (see $LAB/quiet-debug.log)"
+python3 "$ROOT/tests/fixtures/claude-quiet-lease.py" "$ROOT" "$LAB" "$CAPTURE_DIR" 2>&1 | fm_evidence_redact
+[ "${PIPESTATUS[0]}" -eq 0 ] || fail "real quiet-lease lifecycle"

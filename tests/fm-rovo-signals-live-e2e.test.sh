@@ -25,21 +25,12 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ROVO_BIN=$(command -v rovo 2>/dev/null || true)
 [ -x "${ROVO_BIN:-}" ] || ROVO_BIN="$HOME/.local/bin/rovo"
 
-fail() {
-  printf 'not ok - %s\n' "$1" >&2
-  exit 1
-}
-
-pass() {
-  printf 'ok - %s\n' "$1"
-}
-
 fm_live_gate opt-in FM_ROVO_SIGNALS_LIVE python3
 
 [ -x "$ROVO_BIN" ] || fail "FM_ROVO_SIGNALS_LIVE=1 but no real rovo executable is installed"
 
 VERSION_OUT=$("$ROVO_BIN" --version 2>&1) || fail "rovo --version failed: $VERSION_OUT"
-echo "BOOTSTRAP_INFO: live rovo version: $VERSION_OUT"
+printf 'BOOTSTRAP_INFO: live rovo version: %s\n' "$VERSION_OUT" | fm_evidence_redact
 
 # shellcheck source=bin/fm-busy-lib.sh
 . "$ROOT/bin/fm-busy-lib.sh"
@@ -63,7 +54,7 @@ BRIEF_REAL=$(cd "$LAB" && pwd -P)/brief.md
 # absolute brief pointer, confirm delivery, observe the busy line, interrupt with
 # Escape, and exit cleanly. Bytes are dumped raw to TRANSCRIPT for the shell-side
 # substring checks below.
-python3 - "$ROVO_BIN" "$WORKSPACE" "$TRANSCRIPT" "$BRIEF_REAL" <<'PY' || fail "the PTY driver reported a failure"
+python3 - "$ROVO_BIN" "$WORKSPACE" "$TRANSCRIPT" "$BRIEF_REAL" 2>&1 <<'PY' | fm_evidence_redact >&2
 import os
 import pty
 import select
@@ -150,6 +141,7 @@ else:
 
 transcript.close()
 PY
+[ "${PIPESTATUS[0]}" -eq 0 ] || fail "the PTY driver reported a failure"
 
 grep -aFq 'Welcome to Rovo!' "$TRANSCRIPT" \
   || fail "real rovo never rendered its readiness banner"
@@ -195,7 +187,7 @@ git -C "$LAB/workspace2" init -q || fail "could not initialize the second isolat
 WORKSPACE2=$(cd "$LAB/workspace2" && pwd -P) || fail "could not resolve the second isolated workspace"
 TRANSCRIPT2="$LAB/transcript2.log"
 
-python3 - "$ROVO_BIN" "$WORKSPACE2" "$TRANSCRIPT2" "$EXT_DATA_REAL/brief.md" "$CONFIG_OVERRIDE_JSON" <<'PY' || fail "the allowedExternalPaths grant PTY driver reported a failure"
+python3 - "$ROVO_BIN" "$WORKSPACE2" "$TRANSCRIPT2" "$EXT_DATA_REAL/brief.md" "$CONFIG_OVERRIDE_JSON" 2>&1 <<'PY' | fm_evidence_redact >&2
 import os
 import pty
 import select
@@ -260,6 +252,7 @@ else:
 
 transcript.close()
 PY
+[ "${PIPESTATUS[0]}" -eq 0 ] || fail "the allowedExternalPaths grant PTY driver reported a failure"
 
 grep -aFq 'CONFIRMED' "$TRANSCRIPT2" \
   || fail "real rovo with the allowedExternalPaths grant never confirmed the external brief-read/status-write"
@@ -284,7 +277,7 @@ git -C "$LAB/workspace3" init -q || fail "could not initialize the third isolate
 WORKSPACE3=$(cd "$LAB/workspace3" && pwd -P) || fail "could not resolve the third isolated workspace"
 TRANSCRIPT3="$LAB/transcript3.log"
 
-python3 - "$ROVO_BIN" "$WORKSPACE3" "$TRANSCRIPT3" "$EXT_DATA_REAL/brief-nogrant.md" <<'PY' || fail "the no-grant control PTY driver reported a failure"
+python3 - "$ROVO_BIN" "$WORKSPACE3" "$TRANSCRIPT3" "$EXT_DATA_REAL/brief-nogrant.md" 2>&1 <<'PY' | fm_evidence_redact >&2
 import os
 import pty
 import select
@@ -350,6 +343,7 @@ else:
 
 transcript.close()
 PY
+[ "${PIPESTATUS[0]}" -eq 0 ] || fail "the no-grant control PTY driver reported a failure"
 
 grep -aFq "working: $NOGRANT_TOKEN" "$EXT_STATUS" \
   && fail "real rovo without the allowedExternalPaths grant still wrote to the external status file - the confinement this fix relies on is gone"

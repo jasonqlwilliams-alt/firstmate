@@ -35,6 +35,9 @@ DAEMON="$ROOT/bin/fm-supervise-daemon.sh"
 # Skip gracefully if tmux is not installed.
 command -v tmux >/dev/null 2>&1 || { echo "skip: tmux not found"; exit 0; }
 
+# shellcheck source=bin/fm-evidence-redact-lib.sh
+. "$ROOT/bin/fm-evidence-redact-lib.sh"
+
 REAL_TMUX=$(command -v tmux)
 SOCKET="afk-e2e-$$"
 STATE_DIR=
@@ -44,7 +47,7 @@ DAEMON_PID=
 SUPERVISOR_PANE=
 LOOP_SCRIPT=
 
-fail() { printf 'not ok - %s\n' "$1" >&2; cleanup_all; exit 1; }
+fail() { printf 'not ok - %s\n' "$1" | fm_evidence_redact >&2; cleanup_all; exit 1; }
 pass() { printf 'ok - %s\n' "$1"; }
 
 cleanup_all() {
@@ -186,7 +189,7 @@ start_daemon() {
     i=$((i + 1))
   done
   [ -f "$STATE_DIR/.supervise-daemon.pid" ] || {
-    echo "daemon stderr:" >&2; cat "$STATE_DIR/daemon.err" >&2
+    echo "daemon stderr:" >&2; fm_evidence_redact < "$STATE_DIR/daemon.err" >&2
     fail "daemon did not start (no pid file after 6s)"
   }
 }
@@ -234,13 +237,15 @@ selfcheck_pane_input_pending() {
   fi
   # Not detected - print diagnostics and fail.
   echo "pane_input_pending cannot detect typed text in this tmux environment" >&2
-  local _cy _line
+  local _cy _line frame
   _cy=$("$REAL_TMUX" -L "$SOCKET" display-message -p -t "$SUPERVISOR_PANE" '#{cursor_y}' 2>/dev/null)
+  _line=$("$REAL_TMUX" -L "$SOCKET" capture-pane -p -J -t "$SUPERVISOR_PANE" -E "$_cy" 2>/dev/null \
+    | awk 'END { print NR }')
+  frame=$("$REAL_TMUX" -L "$SOCKET" capture-pane -p -J -t "$SUPERVISOR_PANE" 2>/dev/null | fm_evidence_redact)
   echo "  cursor_y=$_cy" >&2
   echo "  pane capture (first 10 lines):" >&2
-  "$REAL_TMUX" -L "$SOCKET" capture-pane -p -t "$SUPERVISOR_PANE" 2>/dev/null | head -10 | sed 's/^/    /' >&2
-  _line=$("$REAL_TMUX" -L "$SOCKET" capture-pane -p -t "$SUPERVISOR_PANE" 2>/dev/null | sed -n "$((_cy + 1))p")
-  echo "  cursor line: '$_line'" >&2
+  printf '%s\n' "$frame" | head -10 | sed 's/^/    /' >&2
+  printf "  cursor line: '%s'\n" "$(printf '%s\n' "$frame" | awk -v line="$_line" 'NR == line { print; exit }')" >&2
   "$REAL_TMUX" -L "$SOCKET" send-keys -t "$SUPERVISOR_PANE" Enter
   fail "pane_input_pending self-check failed"
 }

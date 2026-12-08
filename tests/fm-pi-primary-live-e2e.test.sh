@@ -12,11 +12,6 @@ fm_live_gate opt-in FM_PI_LIVE_E2E pi tmux
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 unset NO_MISTAKES_GATE
 
-fail() {
-  printf 'not ok - %s\n' "$1" >&2
-  exit 1
-}
-
 TMUX=$(command -v tmux)
 SOCKET="fm-pi-live-e2e-$$"
 SESSION=pi-live-e2e
@@ -39,7 +34,7 @@ QUOTED_CURRENT="Captain quote: $CURRENT_WATCHER"
 ASCII_ONLY='FIRSTMATE_OP: v1 watcher: captain-authored text'
 
 capture() {
-  "$TMUX" -L "$SOCKET" capture-pane -p -t "$SESSION" -S -600 2>/dev/null || true
+  "$TMUX" -L "$SOCKET" capture-pane -p -t "$SESSION" -S -600 "$@" 2>/dev/null || true
 }
 
 wait_for_text() {
@@ -51,7 +46,7 @@ wait_for_text() {
     sleep 0.5
     i=$((i + 1))
   done
-  capture >&2
+  capture -J | fm_evidence_redact >&2
   return 1
 }
 
@@ -64,7 +59,7 @@ wait_for_exact_line() {
     sleep 0.5
     i=$((i + 1))
   done
-  capture >&2
+  capture -J | fm_evidence_redact >&2
   return 1
 }
 
@@ -242,7 +237,7 @@ run_native_ahoy_regressions() {
 }
 
 mkdir -p "$LAB"
-git clone -q "$ROOT" "$PROJECT"
+git clone -q "$ROOT" "$PROJECT" 2> >(fm_evidence_redact >&2)
 run_ahoy_transcript_regressions
 run_native_ahoy_regressions
 mkdir -p "$PROJECT/.pi/extensions/lib"
@@ -342,4 +337,4 @@ wait_for_text "PI_EXIT=0" 60 || fail "Pi did not exit cleanly"
 wait_pid_dead "$watcher_pid" || fail "watcher child survived clean Pi exit"
 wait_pid_dead "$arm_pid" || fail "arm child survived clean Pi exit"
 
-printf 'ok - Pi %s live E2E covered the Calm working ship, Ahoy first/later messages, legacy transcripts, near misses, and watcher continuity\n' "$PI_VERSION"
+printf 'ok - Pi %s live E2E covered the Calm working ship, Ahoy first/later messages, legacy transcripts, near misses, and watcher continuity\n' "$PI_VERSION" | fm_evidence_redact
