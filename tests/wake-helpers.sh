@@ -42,15 +42,15 @@ REC
 chmod +x "$_fm_wedge_rec_dir/rec"
 export FM_WEDGE_ALARM_EXEC="$_fm_wedge_rec_dir/rec"
 
-# append_wake <state> <kind> <key> <payload>: append a wake record to the durable
+# append_wake <state> <kind> <key> <payload> [activity]: append a wake record to the durable
 # queue in a subshell scoped to <state>, using the production wake library.
 append_wake() {
   local state=$1 kind=$2 key=$3 payload=$4 lib="$ROOT/bin/fm-wake-lib.sh"
   FM_STATE_OVERRIDE="$state" bash -c '
     # shellcheck disable=SC1090,SC1091
     . "$1"
-    fm_wake_append "$2" "$3" "$4"
-  ' _ "$lib" "$kind" "$key" "$payload"
+    fm_wake_append "$2" "$3" "$4" "$5"
+  ' _ "$lib" "$kind" "$key" "$payload" "${5:-}"
 }
 
 make_case() {

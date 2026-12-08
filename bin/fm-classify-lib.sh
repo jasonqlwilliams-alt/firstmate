@@ -239,13 +239,16 @@ pane_hash_prefix() {  # <backend> <window> <meta>
   printf '%s\t' "$owner"
 }
 
+pause_turn_observation() {  # <observation-file> <status-file> <meta-file>
+  [ -f "$1" ] && [ "$1" -nt "$2" ] && [ ! "$3" -nt "$1" ] || return 1
+  cat "$1" 2>/dev/null
+}
+
 status_pause_is_current() {  # <state> <task> <line> [status-file] [meta-file]
   local state=$1 task=$2 status=${4:-"$1/$2.status"} meta=${5:-"$1/$2.meta"}
-  local event verdict source win hash prefix capture
+  local event="$state/$task.turn-ended" verdict source
   status_is_paused "$3" || return 1
-  for event in "$state/$task.turn-ended" "$state/$task.progress"; do
-    [ ! -f "$event" ] || [ ! "$event" -nt "$status" ] || [ "$meta" -nt "$event" ] || return 1
-  done
+  [ ! -f "$event" ] || [ ! "$event" -nt "$status" ] || [ "$meta" -nt "$event" ] || return 1
   if [ -f "$state/$task.busy-state" ] && [ "$state/$task.busy-state" -nt "$status" ] \
     && verdict=$(fm_busy_record_read "$state" "$task"); then
     source=${verdict#* }; source=${source%% *}
@@ -254,13 +257,7 @@ status_pause_is_current() {  # <state> <task> <line> [status-file] [meta-file]
       *) fm_busy_source_trusted "$(fm_meta_get "$meta" harness)" "$source" && return 1 ;;
     esac
   fi
-  win=$(fm_backend_target_of_meta "$meta") || return 0
-  hash="$state/.hash-$(window_key "$win")"
-  [ -f "$hash" ] && [ "$hash" -nt "$status" ] || return 0
-  prefix=$(pane_hash_prefix "$(fm_backend_of_meta "$meta")" "$win" "$meta") || return 0
-  [ -n "$prefix" ] || return 0
-  capture=$(cat "$hash" 2>/dev/null) || return 0
-  if [[ "$capture" = "$prefix"* && ${capture#"$prefix"} =~ ^[0-9a-f]{32}$ ]]; then return 1; fi
+  [ "$(pause_turn_observation "$state/$task.pause-turn" "$status" "$meta")" != resumed ]
 }
 
 status_wait_is_current() {  # <state> <task> <line>

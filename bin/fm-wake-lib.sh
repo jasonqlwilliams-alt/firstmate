@@ -2485,14 +2485,14 @@ fm_wake_append() {
   return "$status"
 }
 
-# fm_wake_append_locked <kind> <key> <payload>
+# fm_wake_append_locked <kind> <key> <payload> [foreground]
 # Locked core of fm_wake_append: appends the wake row under an already-held
 # FM_WAKE_QUEUE_LOCK. Callers that must commit another durable record atomically
 # with the append (holding this lock excludes the drain's acknowledgement, which
 # deletes consumed rows under the same lock) acquire the lock once, run this and
 # their own write, then release.
 fm_wake_append_locked() {
-  local kind=$1 key=$2 payload=$3 clean_key clean_payload epoch seq seq_file status
+  local kind=$1 key=$2 payload=$3 clean_key clean_payload epoch seq seq_file status activity=
   local recovery_marker
   if [ -n "${FM_BOOTSTRAP_NETWORK_LOCK_GEN:-}" ]; then
     fm_session_network_worker_owns_claim "$STATE" || return 1
@@ -2501,6 +2501,7 @@ fm_wake_append_locked() {
     signal|stale|check|heartbeat) ;;
     *) printf 'fm_wake_append: invalid wake kind: %s\n' "$kind" >&2; return 2 ;;
   esac
+  if [ "$kind:${4:-}" = stale:foreground ]; then activity=$'\tforeground'; fi
 
   clean_key=$(printf '%s' "$key" | fm_wake_clean_field)
   clean_payload=$(printf '%s' "$payload" | fm_wake_clean_field)
@@ -2519,7 +2520,7 @@ fm_wake_append_locked() {
     printf '%s\n' "$seq" > "$seq_file" || status=$?
   fi
   if [ "$status" -eq 0 ]; then
-    printf '%s\t%s\t%s\t%s\t%s\n' "$epoch" "$seq" "$kind" "$clean_key" "$clean_payload" >> "$FM_WAKE_QUEUE" || status=$?
+    printf '%s\t%s\t%s\t%s\t%s%s\n' "$epoch" "$seq" "$kind" "$clean_key" "$clean_payload" "$activity" >> "$FM_WAKE_QUEUE" || status=$?
   fi
   return "$status"
 }
@@ -2653,7 +2654,9 @@ fm_wake_print_deduped() {
       } else if ($3 == "stale") {
         loss = "stale: " $4 " (" gone
         named = loss " for task "
-        if ($5 == loss ")" || (index($5, named) == 1 && substr($5, length(named) + 1) ~ /^[A-Za-z0-9._-]+\)$/)) {
+        if ($6 == "foreground") {
+          dedupe = dedupe SUBSEP $6
+        } else if ($5 == loss ")" || (index($5, named) == 1 && substr($5, length(named) + 1) ~ /^[A-Za-z0-9._-]+\)$/)) {
           dedupe = dedupe SUBSEP $5
         }
       }

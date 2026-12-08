@@ -340,12 +340,27 @@ captain_held_silenced() {  # <status-line>
 # treated as not-provably-working and surfaces rather than being absorbed.
 # <tail40> is the same bounded capture already read for hashing and is
 # consumed only by the Grok-scoped fallback inside the contract.
-window_is_busy() {  # <window> <tail40> <task> <backend>
-  local w=$1 tail40=$2 task=$3 backend=$4 verdict
+window_busy_verdict() {  # <window> <tail40> <task> <backend>
+  local w=$1 tail40=$2 task=$3 backend=$4
   local FM_BACKEND_HERDR_ENDPOINT_META="$STATE/$task.meta"
-  verdict=$(fm_busy_classify "$backend" "$w" "$(fm_meta_get "$FM_BACKEND_HERDR_ENDPOINT_META" harness)" \
-    "$task" "$STATE" "$tail40")
+  fm_busy_classify "$backend" "$w" "$(fm_meta_get "$FM_BACKEND_HERDR_ENDPOINT_META" harness)" \
+    "$task" "$STATE" "$tail40"
+}
+
+window_is_busy() {  # <window> <tail40> <task> <backend>
+  local verdict
+  verdict=$(window_busy_verdict "$@")
   [ "${verdict%% *}" = busy ]
+}
+
+record_pause_turn() {  # <task> <busy-verdict>
+  local task=$1 verdict=${2%% *} observation="$STATE/$1.pause-turn" previous
+  case "$verdict" in idle|busy) ;; *) return 0 ;; esac
+  previous=$(pause_turn_observation "$observation" "$STATE/$task.status" "$STATE/$task.meta") || previous=
+  case "$previous:$verdict" in
+    :idle) printf '%s\n' idle > "$observation" ;;
+    idle:busy) printf '%s\n' resumed > "$observation" ;;
+  esac
 }
 
 inbox_steer_escalate_unavailable() {  # <window> <task> <record>
@@ -921,7 +936,7 @@ suppress_held_wedge() {  # <window> <since-file> <escalation-count-file> <task>
 # threshold, just before escalation.
 wedge_timer_check() {  # <window> <since-file> <triage-label> <escalation-count-file> <task> [activity]
   local win=$1 since_file=$2 label=$3 escalation_file=$4 task=$5 activity=${6:-idle}
-  local since age n reason written merge_wait
+  local since age n reason written merge_wait queued_activity=
   suppress_held_wedge "$win" "$since_file" "$escalation_file" "$task" && return 0
   since=$(cat "$since_file" 2>/dev/null || true)
   case "$since" in
@@ -958,7 +973,8 @@ wedge_timer_check() {  # <window> <since-file> <triage-label> <escalation-count-
         if [ "$n" -ge "$FM_WEDGE_DEMAND_INSPECT_COUNT" ]; then
           reason="stale: $win (idle ${age}s, possible wedge, escalation $n, demand-deep-inspection: same pane has wedge-escalated $n times in a row - do not re-absorb on the run-step/pane state alone)"
         fi
-        fm_wake_append stale "$win" "$reason" || exit 1
+        [ "$activity" != busy ] || queued_activity=foreground
+        fm_wake_append stale "$win" "$reason" "$queued_activity" || exit 1
         rm -f "$since_file"
         clear_write_tracking "$(window_key "$win")"
         wake "$reason"
@@ -2712,15 +2728,10 @@ EOF
     # harness renders its busy indicator) so busy-looking strings in displayed
     # content cannot suppress stale detection. Read once per window per poll and
     # reused below so a busy verdict is consistent within one cycle.
-    if window_is_busy "$w" "$tail40" "$task" "$backend"; then busy_now=0; else busy_now=1; fi
-    hash_baseline=
-    if [ -n "$hash_prefix" ] && status_is_paused "$last" \
-      && { [[ ! "$prev" =~ ^[0-9a-f]{32}$ ]] || [ "$STATE/$task.status" -nt "$hf" ] \
-        || { [ "$h" != "$prev" ] && [ "$busy_now" -eq 0 ] && [ ! "$hf" -nt "$STATE/$task.status" ]; }; }; then
-      hash_baseline="$STATE/$task.status"
-    fi
+    busy_verdict=$(window_busy_verdict "$w" "$tail40" "$task" "$backend")
+    if [ "${busy_verdict%% *}" = busy ]; then busy_now=0; else busy_now=1; fi
+    if status_is_paused "$last"; then record_pause_turn "$task" "$busy_verdict"; fi
     [ "$h" = "$prev" ] || printf '%s%s' "$hash_prefix" "$h" > "$hf"
-    [ -z "$hash_baseline" ] || touch -r "$hash_baseline" "$hf"
     if [ "$h" = "$prev" ]; then
       n=$(( $(cat "$cf" 2>/dev/null || echo 0) + 1 ))
       echo "$n" > "$cf"

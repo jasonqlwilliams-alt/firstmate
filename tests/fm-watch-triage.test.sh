@@ -4370,7 +4370,7 @@ run_case_rounds() {  # <dir> <foreground-command> <rounds> <quiet-ticks> [pause-
     else
       wait "$pid" || fail "$dir: watcher round $round failed"
     fi
-    ack_stopped_cycle "$state" || fail "$dir: could not acknowledge watcher round $round"
+    ack_stopped_cycle "$state" "$dir/drained.out" || fail "$dir: could not acknowledge watcher round $round"
   done
 }
 
@@ -4449,6 +4449,10 @@ test_no_ci_monitor_does_not_hide_foreground_stall() {
   FM_BUSY_TURN_MAX_SECS=1 run_case_rounds "$dir" pi 1 100
   grep -Eq '^stale: test:fm-run \(idle [0-9]+s, possible wedge' "$dir/watch.out" \
     || fail "the no-CI monitor hid an overdue foreground turn: $(cat "$dir/watch.out")"
+  awk -F '\t' -v reason="$(cat "$dir/watch.out")" '
+    $3 == "stale" && $4 == "test:fm-run" && $5 == reason && $6 == "foreground" { found=1 }
+    END { exit !found }
+  ' "$dir/drained.out" || fail "the durable wake did not preserve the foreground verdict and the displayed reason"
   pass "an overdue foreground turn escalates alongside a no-CI merge monitor"
 }
 
@@ -4465,20 +4469,25 @@ test_ci_pause_ends_after_worker_activity() {
   grep -F 'possible wedge' "$dir/watch.out" >/dev/null \
     || fail "the older CI pause hid a stall after the next turn ended: $(cat "$dir/watch.out")"
 
-  dir=$(make_run_case ci-paused-herdr-resumed 'paused: awaiting external input' ci 'CI checks running')
+  dir=$(make_run_case ci-paused-herdr-resumed 'paused: awaiting external input' ci "$NO_CHECKS_YET_LOG")
   state="$dir/state"
   cat > "$dir/fakebin/herdr" <<'SH'
 #!/usr/bin/env bash
 case "$*" in
   'pane get w1:p2 --session test') printf '%s\n' '{"result":{"pane":{"pane_id":"w1:p2","terminal_id":"current"}}}' ;;
   'pane read w1:p2 --source recent --lines 200 --session test') cat "$FM_TEST_WORKER_PANE" ;;
-  'agent get w1:p2 --session test') printf '%s\n' '{"result":{"agent":{"agent":"grok","agent_status":"idle"}}}' ;;
+  'agent get w1:p2 --session test')
+    printf '{"result":{"agent":{"agent":"grok","agent_status":"%s"}}}\n' "$(cat "${FM_TEST_WORKER_PANE%/*}/agent-status")" ;;
   *) exit 1 ;;
 esac
 SH
   chmod +x "$dir/fakebin/herdr"
   fm_write_meta "$state/run.meta" window=test:w1:p2 "worktree=$dir/wt" kind=ship harness=grok backend=herdr \
     herdr_terminal_id=current spawn_gen=current
+  printf 'idle\n' > "$dir/agent-status"
+  : > "$state/run.turn-ended"
+  set_mtime $(( $(date +%s) - 500 )) "$state/run.turn-ended"
+  prime_turnend_seen "$state/run.turn-ended"
   FM_TEST_WORKER_PANE="$dir/pane.txt" FM_BACKEND_HERDR_EVENTS_FORCE=0 run_case_rounds "$dir" grok 1 100
   [ -e "$state/.paused-test_w1_p2" ] || fail "the first Herdr capture did not preserve the pause"
   printf 'paused: waiting for the upstream release instead\n' >> "$state/run.status"
@@ -4487,11 +4496,17 @@ SH
   FM_TEST_WORKER_PANE="$dir/pane.txt" FM_BACKEND_HERDR_EVENTS_FORCE=0 run_case_rounds "$dir" grok 1 100
   [ ! -s "$dir/watch.out" ] && [ -e "$state/.paused-test_w1_p2" ] \
     || fail "the first Herdr capture after a new declaration expired the pause"
-  printf 'resumed the task and opened the editor\n' > "$dir/pane.txt"
+  printf 'paused for the upstream release\nidle footer redrawn\n' > "$dir/pane.txt"
+  rm -f "$state/.paused-test_w1_p2"
   FM_TEST_WORKER_PANE="$dir/pane.txt" FM_BACKEND_HERDR_EVENTS_FORCE=0 run_case_rounds "$dir" grok 1 240
+  [ ! -s "$dir/watch.out" ] && [ -e "$state/.paused-test_w1_p2" ] \
+    || fail "an idle Herdr footer redraw expired the pause: $(cat "$dir/watch.out")"
+  printf 'working\n' > "$dir/agent-status"
+  FM_TEST_WORKER_PANE="$dir/pane.txt" FM_BACKEND_HERDR_EVENTS_FORCE=0 \
+    FM_BUSY_TURN_MAX_SECS=1 run_case_rounds "$dir" grok 1 240
   grep -F 'possible wedge' "$dir/watch.out" >/dev/null \
-    || fail "the older CI pause hid a stall after the recorded Herdr pane changed"
-  pass "worker output and a newer turn end restore attended wedge triage"
+    || fail "the older CI pause hid the new overdue Herdr turn: $(cat "$dir/watch.out")"
+  pass "a busy turn or turn end restores wedge triage, while an idle Herdr redraw preserves the pause"
 }
 
 test_wedges_outside_a_no_ci_merge_monitor_still_escalate() {

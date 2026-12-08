@@ -1422,8 +1422,8 @@ is_wake_reason() {  # <reason>
 # signal:<files> (bin/fm-watch.sh). Classify it as a signal so the capture file
 # is populated, suppression markers commit, and the digest names the decision
 # instead of "unknown wake:".
-handle_wake() {  # <reason> <state>
-  local reason=$1 state=$2 decision='' action distilled owner task backend last stale_detail activity target
+handle_wake() {  # <reason> <state> [activity]
+  local reason=$1 state=$2 activity=${3:-idle} decision='' action distilled owner task backend last stale_detail target
   local capture="$state/.subsuper-classified-end.$$" span_record='' span_rc='' endpoint ident rest sig marker
   local kind="" arg="" classification_failed=0 span_failure_repeat=0
   : > "$capture" || return 1
@@ -1461,7 +1461,7 @@ handle_wake() {  # <reason> <state>
               decision="escalate|$arg" ;;
     stale:\ *" (herdr: agent blocked - waiting on human, escalated immediately, not via wedge timer)")
               decision="escalate|${reason#stale: }" ;;
-    stale:*)  arg="${reason#stale: }"; stale_detail="${arg#"$arg"}"; activity=idle
+    stale:*)  arg="${reason#stale: }"; stale_detail="${arg#"$arg"}"
               case "$arg" in *" ("*) stale_detail="${arg#*" ("}"; arg="${arg%% \(*}" ;; esac
               case "$stale_detail" in
                 "unread firstmate instruction: "*")"|"steering-inbox ladder bookkeeping unwritable: "*")")
@@ -1505,16 +1505,15 @@ handle_wake() {  # <reason> <state>
                 else
                   decision=$(classify_stale "$arg" "$state" "$task" "$span_record" "$span_rc" "$activity")
                 fi
-                case "$activity:$stale_detail" in
-                  inbox:*|idle:idle\ *s,\ possible\ wedge,\ escalation\ *)
+                case "$stale_detail" in
+                  idle\ *s,\ possible\ wedge,\ escalation\ *)
                     if [ -n "$task" ] \
                       && { [ "$backend" = herdr ] || [ "$backend" = zellij ] \
                         || { [ "${decision%%|*}" != pause ] \
                           && ! status_wait_is_current "$state" "$task" "$(last_status_line "$state/$task.status")"; }; } \
                       && { [ "$activity" != idle ] \
                         || { [ "${decision%%|*}" != merge-wait ] && { [ "$span_rc" -eq 1 ] \
-                          || ! FM_STATE_OVERRIDE="$state" crew_awaits_no_ci_merge "$task"; }; } \
-                        || stale_window_is_busy "$arg" "$state" "$task"; }; then
+                          || ! FM_STATE_OVERRIDE="$state" crew_awaits_no_ci_merge "$task"; }; }; }; then
                       case "$decision" in
                         escalate\|*) decision="escalate|${reason#stale: }; ${decision#*|}" ;;
                         *) decision="escalate|${reason#stale: }" ;;
@@ -1617,7 +1616,11 @@ handle_durable_wakes() {  # <watcher-reason> <state>
     case "$epoch" in ''|*[!0-9]*) continue ;; esac
     case "$sequence" in ''|*[!0-9]*) continue ;; esac
     case "$kind" in signal|stale|check|heartbeat) ;; *) continue ;; esac
-    handle_wake "$payload" "$state" || failed=1
+    if [ "$kind:$rest" = stale:foreground ]; then
+      handle_wake "$payload" "$state" foreground || failed=1
+    else
+      handle_wake "$payload" "$state" || failed=1
+    fi
     handled=$((handled + 1))
   done < "$out"
   if [ "$handled" -eq 0 ]; then handle_wake "$fallback_reason" "$state" || failed=1; fi

@@ -162,7 +162,7 @@ The watcher's `.seen-*` and `.hb-surfaced-<task>` markers and the daemon's `.sub
 A keyed `needs-decision` or `blocked` transition accepted by the whole-file decision fold is retired only when that fold proves the exact opening closed, while a reserved-key transition the fold rejects surfaces as a reconciliation signal without becoming an open decision.
 The fold remains the sole owner of open/closed semantics, including same-key reopening and reserved-key handling, shared with the durable OPEN DECISIONS surface.
 The always-on watcher also uses that library's absorb classification on no-verb signals and first-sighting stale panes before status-log terminality is trusted, while the daemon maintains distinct wedge and declared-wait recheck cadences.
-Both supervisors end an external pause when a newer worker turn, native progress, or a change in the recorded pane establishes that work resumed.
+For wedge triage, a declared external pause ends with a newer status declaration, a new worker turn, or a turn end.
 In away mode, seen-status dedupe preserves possible-wedge aging for nonterminal progress, and housekeeping has no worktree-write deferral of its own.
 See [watcher continuity](watcher-continuity.md#recorded-endpoint-loss) for timer recheck limits and wait handling for already-queued wedge alerts.
 The daemon escalates captain-relevant events, plus a bounded recheck for a declared external wait that is still declared, as one batched, single-line digest using the canonical `away-supervisor` kind from `bin/fm-operational-input.sh` so firstmate can distinguish it structurally from real messages.

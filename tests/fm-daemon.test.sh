@@ -1810,7 +1810,7 @@ test_housekeeping_persistent_stale_escalates() {
 }
 
 test_afk_merge_wait_is_rechecked_without_escalation() (
-  local dir state win marker detail result gen
+  local dir state win marker detail result
   dir=$(make_supercase afk-merge-wait)
   state="$dir/state"; win=sess:fm-merge-wait
   marker="$state/.subsuper-stale-merge-wait"
@@ -1854,17 +1854,38 @@ EOF
   assert_contains "$(cat "$state/.subsuper-escalations")" "blocked: release owner must approve" "merge wait swallowed the actionable status"
   assert_not_contains "$(cat "$state/.subsuper-escalations")" "possible wedge" "the actionable status carried an obsolete wedge label"
 
-  gen=$("$ROOT/bin/fm-busy-event.sh" arm "$state" merge-wait)
-  "$ROOT/bin/fm-busy-event.sh" apply "$state" merge-wait busy --gen "$gen" --source pi-ext --event agent-start
-  stale_window_is_busy "$win" "$state" merge-wait || fail "the foreground alert fixture is idle"
-  for detail in 'idle 500s, possible wedge, escalation 3' \
-    "unread firstmate instruction: $state/merge-wait.inbox/001.msg still unhandled" \
-    "steering-inbox ladder bookkeeping unwritable: $state/merge-wait.inbox/.ring-state"; do
-    : > "$state/.subsuper-escalations"
-    handle_wake "stale: $win ($detail)" "$state"
-    assert_contains "$(cat "$state/.subsuper-escalations")" "$detail" "a merge wait hid an independent alert"
+  printf 'working: inspecting the PR\n' > "$state/merge-wait.status"
+  seen_through "$state" merge-wait
+  for result in 'working · source: run-step · no CI checks reported: PR awaiting merge' \
+    'working · source: run-step · validating (running)'; do
+    printf 'state: %s\n' "$result" > "$state/crew-state.out"
+    for detail in "unread firstmate instruction: $state/merge-wait.inbox/001.msg still unhandled" \
+      "steering-inbox ladder bookkeeping unwritable: $state/merge-wait.inbox/.ring-state"; do
+      : > "$state/.subsuper-escalations"
+      printf '17\n' > "$marker"
+      handle_wake "stale: $win ($detail)" "$state"
+      [ ! -s "$state/.subsuper-escalations" ] || fail "a tmux inbox wake bypassed ordinary stale triage"
+      [ "$(cat "$marker")" = 17 ] || fail "a tmux inbox wake reset ordinary stale aging"
+    done
   done
-  pass "away supervision rechecks current merge waits and surfaces independent stalls"
+
+  win=shared:w1:p2
+  export_stale_fixture_env "$dir" "$state"
+  fm_write_meta "$state/merge-wait.meta" "window=$win" backend=herdr kind=ship harness=grok herdr_terminal_id=live
+  stub_herdr_live_terminal
+  fm_backend_herdr_capture() { cat "$FM_FAKE_TMUX_CAPTURE"; }
+  fm_backend_herdr_busy_state() { printf 'idle'; }
+  stale_window_is_busy "$win" "$state" merge-wait
+  [ "$?" -eq 1 ] || fail "the foreground alert fixture did not report idle at delivery"
+  printf 'state: working · source: run-step · no CI checks reported: PR awaiting merge\n' > "$state/crew-state.out"
+  detail="$win (idle 500s, possible wedge, escalation 3, demand-deep-inspection: inspect the repeated wedge)"
+  append_wake "$state" stale "$win" "stale: $detail" foreground || fail "could not queue the foreground wedge"
+  append_wake "$state" stale "$win" "stale: $win" || fail "could not queue the ordinary stale wake"
+  handle_durable_wakes fallback "$state" || fail "could not handle the durable foreground wedge"
+  [ "$(cat "$state/.subsuper-escalations")" = "$detail" ] \
+    || fail "a merge wait hid or changed the queued foreground wedge"
+  [ ! -s "$state/.wake-queue" ] || fail "the foreground wedge was not acknowledged"
+  pass "away merge waits recheck ordinary stale while preserving foreground wedge and tmux inbox policy"
 )
 
 test_afk_pause_ends_after_worker_activity() (
