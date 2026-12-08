@@ -1,0 +1,67 @@
+Firstmate home summary refresh | live CLI and state transcript
+Base: 72518e7015009baa4cb25beff57976f1cb3fe1f2
+Target: bb6b3f2c4784efa1ddf79c7ec68c16144835700b
+Input: disposable local Firstmate homes with synthetic ledgers, processes, and files.
+Deadline: a local jq fixture holds the real snapshot open. The real refresh worker and timeout own the deadline.
+Artifact fields: file sizes and link targets recorded from each home state directory.
+The orphan files named late were created after the target worker entered the producer.
+timeout (GNU coreutils) 9.11
+
+BASE 72518e70 | real writer deadline, real snapshot held at its jq dependency
+Active command: fm-fleet-snapshot.sh --secondmate-home-summary
+Worker process group 4012044 and foreground snapshot PID 4012119
+At producer stall: .home-summary-error.nJPRuz (29 bytes); .home-summary-refresh.lock (symlink to .home-summary-refresh.lock.owner.1ZvOfB); .home-summary-refresh.lock.owner.1ZvOfB (directory); .home-summary.json.XNLocH (30 bytes)
+exit 124
+fm-home-summary-refresh: refresh exceeded its 3-second deadline
+After deadline: .home-summary-error.nJPRuz (29 bytes); .home-summary-refresh.lock (symlink to .home-summary-refresh.lock.owner.1ZvOfB); .home-summary-refresh.lock.owner.1ZvOfB (directory); .home-summary.json.XNLocH (30 bytes)
+Published ledger is byte-identical at generation 2026-12-08T22:00:00Z
+
+TARGET bb6b3f2c | real writer deadline, real snapshot held at its jq dependency
+Active command: fm-fleet-snapshot.sh --secondmate-home-summary
+Worker process group 4014458 and foreground snapshot PID 4014521
+At producer stall: .home-summary-error.4014437.26367.22145 (29 bytes); .home-summary-error.late (0 bytes); .home-summary-error.link (symlink to .home-summary-refresh.log); .home-summary-error.nonempty (19 bytes); .home-summary-refresh.lock (symlink to .home-summary-refresh.lock.owner.DPNQsc); .home-summary-refresh.lock.owner.DPNQsc (directory); .home-summary-refresh.lock.owner.late-dead (directory); .home-summary-refresh.log (0 bytes); .home-summary.json.4014437.26367.22145 (30 bytes); .home-summary.json.directory (directory); .home-summary.json.late (0 bytes); .home-summary.json.link (symlink to .home-summary-refresh.log); .home-summary.json.nonempty (19 bytes)
+exit 124
+fm-home-summary-refresh: refresh exceeded its 3-second deadline
+After deadline: .home-summary-error.link (symlink to .home-summary-refresh.log); .home-summary-error.nonempty (19 bytes); .home-summary-refresh.log (0 bytes); .home-summary.json.directory (directory); .home-summary.json.link (symlink to .home-summary-refresh.log); .home-summary.json.nonempty (19 bytes)
+Published ledger is byte-identical at generation 2026-12-08T22:00:00Z
+
+TARGET | abrupt worker exit with status other than 124
+Before SIGKILL: .home-summary-error.4019069.11684.28083 (42 bytes); .home-summary-refresh.lock (symlink to .home-summary-refresh.lock.owner.IBWXky); .home-summary-refresh.lock.owner.IBWXky (directory); .home-summary.json.4019069.11684.28083 (37 bytes)
+exit 137
+_: line 7: 4019102 Killed                     "$@"
+After SIGKILL: (no refresh artifacts)
+Published ledger is byte-identical at generation 2026-12-08T22:00:00Z
+
+TARGET | successful publication and guarded legacy sweep
+Before successful refresh: .home-summary-error.legacy (0 bytes); .home-summary-error.link (symlink to .home-summary-refresh.log); .home-summary-error.nonempty (19 bytes); .home-summary-refresh.lock.owner.dead (directory); .home-summary-refresh.lock.owner.fresh (directory); .home-summary-refresh.lock.owner.link (symlink to .home-summary-refresh.lock.owner.live); .home-summary-refresh.lock.owner.live (directory); .home-summary-refresh.lock.owner.old (directory); .home-summary-refresh.log (0 bytes); .home-summary.json.directory (directory); .home-summary.json.legacy (0 bytes); .home-summary.json.link (symlink to .home-summary-refresh.log); .home-summary.json.nonempty (19 bytes)
+exit 0
+After successful refresh: .home-summary-error.link (symlink to .home-summary-refresh.log); .home-summary-error.nonempty (19 bytes); .home-summary-refresh.lock.owner.fresh (directory); .home-summary-refresh.lock.owner.link (symlink to .home-summary-refresh.lock.owner.live); .home-summary-refresh.lock.owner.live (directory); .home-summary-refresh.log (0 bytes); .home-summary.json.directory (directory); .home-summary.json.link (symlink to .home-summary-refresh.log); .home-summary.json.nonempty (19 bytes)
+Published ledger generation 2026-12-08T22:01:00Z
+
+TARGET | another refresh owns the primary lock
+Publisher holds lock: .home-summary-error.4020725.31531.2130 (0 bytes); .home-summary-error.protected-while-locked (0 bytes); .home-summary-refresh.lock (symlink to .home-summary-refresh.lock.owner.WsvfsB); .home-summary-refresh.lock.owner.WsvfsB (directory); .home-summary.json.4020725.31531.2130 (0 bytes)
+fm-home-summary-refresh.sh --best-effort (idle-only=1, deadline=1s)
+exit 0
+fm-home-summary-refresh.sh --best-effort (idle-only=0, deadline=1s)
+exit 0
+Terminated                 sleep 0.1
+[2026-12-08T23:02:01Z] refresh exceeded its 1-second deadline
+After both contenders return: .home-summary-error.4020725.31531.2130 (0 bytes); .home-summary-error.protected-while-locked (0 bytes); .home-summary-refresh.lock (symlink to .home-summary-refresh.lock.owner.WsvfsB); .home-summary-refresh.lock.owner.WsvfsB (directory); .home-summary-refresh.log (62 bytes); .home-summary.json.4020725.31531.2130 (0 bytes)
+exit 0
+Original publisher resumed and published 2026-12-08T22:01:00Z
+exit 0
+After next uncontended refresh: .home-summary-refresh.log (62 bytes)
+
+TARGET | recovery lock left after interruption at primary unlink
+exit -9
+Interrupted with primary absent (idle-only=1): .home-summary-refresh.lock.owner.stale (directory); .home-summary-refresh.lock.steal (symlink to .home-summary-refresh.lock.steal.owner.KbHJEe); .home-summary-refresh.lock.steal.owner.KbHJEe (directory)
+exit 0
+Idle-only refresh left a live recovery mutex and the prior ledger intact
+exit 0
+After retry published 2026-12-08T22:01:00Z: (no refresh artifacts)
+exit -9
+Interrupted with primary absent (idle-only=0): .home-summary-refresh.lock.owner.stale (directory); .home-summary-refresh.lock.steal (symlink to .home-summary-refresh.lock.steal.owner.oQ1RVk); .home-summary-refresh.lock.steal.owner.oQ1RVk (directory)
+exit 0
+Idle-only refresh left a live recovery mutex and the prior ledger intact
+exit 0
+After retry published 2026-12-08T22:01:00Z: (no refresh artifacts)
