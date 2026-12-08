@@ -16,9 +16,8 @@
 # DURABILITY BOUNDARY, stated precisely. This runner proves exactly one thing:
 # once a child process has exited and its output has been read, that output is
 # stored atomically at mode 0600 BEFORE any event referencing it is published,
-# and a captured result with no durable handled acknowledgement remains eligible
-# for bounded re-announcement - including across a restart between publication
-# and handling - until `fm-procevent.sh handled` records it. It proves nothing
+# and a pending capture remains eligible for bounded re-announcement across
+# restarts until it is durably acknowledged or retired. It proves nothing
 # about the source side of the handoff. In particular the currently published
 # `lavish-axi poll` destructively clears feedback before returning it, so a
 # result lost between that clearing and this runner reading the process output
@@ -29,8 +28,8 @@
 # runner as at-least-once, no-loss, or lossless, and never claim generic
 # exactly-once effects from the handled acknowledgement alone.
 # Pending-result workset: procevent-inbox/.pending/<id>.<sequence> contains
-# empty markers published before each result commits and removed only after
-# its handled acknowledgement commits. The original result, adapter, and handled
+# empty markers published before each result commits and removed after durable
+# acknowledgement or capture retirement. The result, adapter, and handled
 # marker stay at their original paths. A missing .pending/.ready-v1 causes one
 # legacy rebuild without clearing concurrent captures. Later reconciles enumerate
 # this workset and rescan legacy results only when the inbox directory changes;
@@ -1184,12 +1183,9 @@ fm_procevent_pending_emit() {
 }
 
 # fm_procevent_pending <state>
-# Print every durably captured result that has no durable handled
-# acknowledgement yet, oldest first. A result stays here - and so remains
-# eligible for repeat publication on the existing durable wake queue - across
-# any number of restarts and drains until `fm_procevent_mark_handled` records
-# it; this is what makes a restart between publication and handling recover
-# instead of silently losing the result.
+# Print pending captures, oldest first. Prior publication never removes a
+# result from this workset, so a restart between publication and handling can
+# still recover it.
 fm_procevent_pending() {
   local state=$1 inbox
   inbox=$(fm_procevent_inbox_dir "$state")
@@ -1349,7 +1345,7 @@ fm_procevent_capture_retirement() {  # <result> <id> <seq>
 
 # True when an operator retired this exact previously handled capture. The
 # record beside it binds the source, the sequence, and the digest of the
-# captured bytes, and counts only while the handled marker also exists.
+# captured bytes, and counts only while the empty handled marker is present.
 fm_procevent_capture_retired() {  # <result> <id> <seq>
   local base=${1%.result} expected recorded
   [ -f "$base.retired" ] && [ ! -L "$base.retired" ] || return 1
@@ -1360,9 +1356,9 @@ fm_procevent_capture_retired() {  # <result> <id> <seq>
 }
 
 # fm_procevent_retire_capture <state> <source-id> <sequence>
-# Retire one Lavish capture that already has a handled marker but cannot meet
-# the protected-outcome requirement. Call with the source lock held.
-# 0 = newly retired, 1 = already handled, 2 = error, 3 = no handled marker.
+# Call with the source lock held.
+# 0 = newly retired, 1 = matching retirement record, 2 = error,
+# 3 = no handled marker.
 fm_procevent_retire_capture() {
   local state=$1 id=$2 seq=$3 inbox base result tmp status=2
   inbox=$(fm_procevent_inbox_dir "$state")
@@ -1412,8 +1408,7 @@ fm_procevent_is_handled() {
 # same validation as every other source-id use. Atomically check-and-set - the
 # create uses O_EXCL so two concurrent callers can never both win - so a caller
 # pairing this with an external effect can trust the return code to authorize
-# that effect at most once per generation. This is the only terminal state:
-# announcing a result never blocks it from being re-announced, only this does.
+# that effect at most once per generation.
 # 0 = newly recorded (first-ever handling for this generation, safe to perform
 # a paired effect that has not yet run), 1 = already recorded (repeat call; do
 # not repeat a paired effect), 2 = error.

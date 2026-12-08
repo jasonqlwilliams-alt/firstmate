@@ -85,6 +85,8 @@
 # or 1 on a capture or decoder error. Use `read` for the completeness verdict.
 # `assignments-for-handled` exits 3 without emitting rows if an incomplete
 # capture has assignments or its prompt block is incomplete.
+# `assignments-for-retirement` emits the same JSON rows and exits 3 for an
+# incomplete capture unless its prompt block is complete.
 # Complete empty-close and poll-error envelopes have zero assignments.
 # The fm-bearings-assignment.v1 context contains `question` (task id), `owner`
 # (non-blank home string), and `agent` (Packet Router role id). Both ids are
