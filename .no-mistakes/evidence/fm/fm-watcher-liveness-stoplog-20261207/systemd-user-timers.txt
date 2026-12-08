@@ -1,0 +1,100 @@
+Head 42276d27289db738d021ca56cf22c010094aa27c
+Real systemd user manager in a disposable offline Debian guest running on WSL. The guest clock, stalled beacon and transcript were synthetic.
+
+Guest: Linux 6.12.118+deb13-amd64
+systemd 257 (257.13-1~deb13u1)
+$ fm-watcher-liveness-timer.sh install --home <guest-checked-home>
+Mon Dec  7 07:58:00 UTC 2026
+enabled: ~/.config/systemd/user/fm-watcher-liveness.timer
+enabled: ~/.config/systemd/user/fm-stop-log.timer
+$ fm-watcher-liveness-timer.sh status
+fm-watcher-liveness.timer: installed, enabled, active
+fm-stop-log.timer: installed, enabled, active
+lingering: yes
+$ systemctl --user list-timers --all "fm-*"
+NEXT                            LEFT LAST PASSED UNIT                      ACTIVATES
+Mon 2026-12-07 08:00:00 UTC 1min 50s -         - fm-watcher-liveness.timer fm-watcher-liveness.service
+Mon 2026-12-07 08:10:00 UTC    11min -         - fm-stop-log.timer         fm-stop-log.service
+2 timers listed.
+Mon Dec  7 07:59:48 UTC 2026
+$ systemctl --user show fm-watcher-liveness.timer -p LastTriggerUSec
+LastTriggerUSec=Mon 2026-12-07 08:00:08 UTC
+$ systemctl --user show fm-watcher-liveness.service -p Result -p ExecMainStatus -p TriggeredBy
+Result=success
+ExecMainStatus=0
+TriggeredBy=fm-watcher-liveness.timer
+$ cat <guest-router-inbox>/<watcher-packet>
+---
+type: continuum-packet
+schema: packet-router/v1
+kind: urgent-alert
+id: pkt-urgent-main-watcher-down-1796629200
+from: firstmate
+role_target: spur
+priority: high
+ask_of: spur
+created_at_pt: "2026-12-07T00:00:21"
+ttl_hours: 6
+dedupe_key: "fm:main-watcher-down-1796629200"
+source_class: H
+---
+URGENT-ALERT v1
+dedupe_key: fm:main-watcher-down-1796629200
+source: firstmate / main-watcher-down-1796629200
+class: H
+why: No healthy main watcher: its last beat was 2026-12-06 11:40 PM PT, 20 minutes ago.
+blocked: Wakes, inbox notes and worker events are not reaching the helm.
+ask: Open the helm terminal and see what is holding its turn open.
+action_hint: Check the helm terminal
+link:
+Mon Dec  7 08:09:48 UTC 2026
+$ systemctl --user show fm-stop-log.timer -p LastTriggerUSec -p Persistent
+LastTriggerUSec=Mon 2026-12-07 08:10:08 UTC
+Persistent=yes
+$ systemctl --user show fm-stop-log.service -p Result -p ExecMainStatus -p TriggeredBy
+Result=success
+ExecMainStatus=0
+TriggeredBy=fm-stop-log.timer
+$ cat <guest-handoff>/data/firstmate-stop-log-20261206.md
+# FirstMate stop log, 2026-12-06
+Source scan of the helm session and the main watcher cycle log. Times are America/Los_Angeles (PT).
+<!-- fm-stop-log:begin -->
+<!-- fm-stop-log:through=1796630400 -->
+## Daily entry, 2026-12-06
+Covers 2026-12-06 12:00:00 AM PT to 2026-12-07 12:00:00 AM PT.
+<!-- fm-stop-log:helm=96e55506ee82f3ca526f6e01a8050db73b6759aad40bb3ad6b33242b34091c98 11111111-2222-4333-8444-555555555555 -->
+| Field | Value |
+| --- | --- |
+| Helm session id | `11111111-2222-4333-8444-555555555555` |
+| Total compact count | 1 |
+| New compacts since the last entry | 1 (no earlier entry, counted from midnight) |
+| Longest stretch with no Stop | 12h 00m 00s, from 2026-12-06 09:00:00 AM PT (Stop) to 2026-12-06 09:00:00 PM PT (Stop) |
+### New compacts
+| Time PT | Tokens before | Tokens after |
+| --- | --- | --- |
+| 2026-12-06 08:13:14 PM PT | 345,678 | 45,678 |
+### Open human cards
+None.
+### Main watcher gaps over 300 s
+None found in the available watcher observations.
+Watcher sample collection began at 2026-12-07 12:00:08 AM PT.
+Gaps before sample collection are inferred from watcher cycles and the live lock.
+The watcher cycle log holds no usable rows, so earlier gaps cannot be derived.
+<!-- fm-stop-log:end -->
+NEXT                            LEFT LAST                         PASSED UNIT                      ACTIVATES
+Mon 2026-12-07 08:15:00 UTC 4min 37s Mon 2026-12-07 08:10:08 UTC 14s ago fm-watcher-liveness.timer fm-watcher-liveness.service
+Tue 2026-12-08 08:10:00 UTC      23h Mon 2026-12-07 08:10:08 UTC 14s ago fm-stop-log.timer         fm-stop-log.service
+2 timers listed.
+$ fm-watcher-liveness-timer.sh uninstall
+removed: ~/.config/systemd/user/fm-watcher-liveness.timer
+removed: ~/.config/systemd/user/fm-stop-log.timer
+$ fm-watcher-liveness-timer.sh status
+fm-watcher-liveness.timer: not installed
+fm-stop-log.timer: not installed
+lingering: yes
+$ systemctl --user list-timers --all "fm-*"
+NEXT LEFT LAST PASSED UNIT ACTIVATES
+0 timers listed.
+=== FIRSTMATE TIMER EVIDENCE PASS ===
+TIMER_SCENARIO_EXIT=0
+QEMU exited 0 after guest shutdown.

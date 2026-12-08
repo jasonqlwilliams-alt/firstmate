@@ -1,0 +1,277 @@
+Head 42276d27289db738d021ca56cf22c010094aa27c
+
+herdr 0.9.5
+Herdr named qa session, real local server and panes. Claude status and transcript inputs are synthetic.
+
+## Healthy watcher and card-only alert
+$ bin/fm-watch.sh    [real watcher acquired its lock and published a beacon, pid=2778988]
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-07 22:09:46 PT, exit 0]
+helm-waiting-on-human: no human prompt
+watcher-down: no, the main watcher is healthy
+Spur inbox stayed empty with an idle helm and a healthy watcher.
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-07 22:14:46 PT, exit 0]
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: no, the main watcher is healthy
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-07 22:19:46 PT, exit 0]
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: no, the main watcher is healthy
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-07 22:24:46 PT, exit 0]
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: no, the main watcher is healthy
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-07 22:29:46 PT, exit 0]
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: no, the main watcher is healthy
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-07 22:34:46 PT, exit 0]
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: no, the main watcher is healthy
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-07 22:39:46 PT, exit 0]
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: no, the main watcher is healthy
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-07 22:44:46 PT, exit 0]
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: no, the main watcher is healthy
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-07 22:49:46 PT, exit 0]
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: no, the main watcher is healthy
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-07 22:54:46 PT, exit 0]
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: no, the main watcher is healthy
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-07 22:59:46 PT, exit 0]
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: no, the main watcher is healthy
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-07 23:04:46 PT, exit 0]
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: no, the main watcher is healthy
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-07 23:09:46 PT, exit 0]
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: no, the main watcher is healthy
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-07 23:14:46 PT, exit 0]
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: no, the main watcher is healthy
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-07 23:19:46 PT, exit 0]
+helm-waiting-on-human: alert sent
+watcher-down: no, the main watcher is healthy
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-07 23:24:46 PT, exit 0]
+helm-waiting-on-human: already alerted for this episode
+watcher-down: no, the main watcher is healthy
+
+## Watcher-only alert, stale threshold and router retry
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-05 13:00:00 PT, exit 0]
+helm-waiting-on-human: no human prompt
+watcher-down: last beat unavailable
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-05 13:14:00 PT, exit 0]
+helm-waiting-on-human: no human prompt
+watcher-down: not yet, last beat 840 seconds ago
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-05 13:15:00 PT, exit 1]
+helm-waiting-on-human: no human prompt
+actionable: URGENT-ALERT for task main-watcher-down-1796504400 was not written to Packet Router inbox <lab>/router/inbox/new (inbox directory is missing)
+watcher-down: alert NOT delivered; check config/packet-router-inbox in the checked home
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-05 13:20:00 PT, exit 0]
+helm-waiting-on-human: no human prompt
+watcher-down: alert sent
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-05 13:25:00 PT, exit 0]
+helm-waiting-on-human: no human prompt
+watcher-down: already alerted for this episode
+
+## Saturday replay and read-only home protection
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-05 16:15:00 PT, exit 0]
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: not yet, last beat 255 seconds ago
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-05 16:20:00 PT, exit 0]
+helm-waiting-on-human: no human prompt
+watcher-down: not yet, last beat 555 seconds ago
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-05 16:25:00 PT, exit 0]
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: alert sent
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-05 16:30:00 PT, exit 0]
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: already alerted for this episode
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-05 16:35:00 PT, exit 0]
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: already alerted for this episode
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-05 16:40:00 PT, exit 0]
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: already alerted for this episode
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-05 16:45:00 PT, exit 0]
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: already alerted for this episode
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-05 16:50:00 PT, exit 0]
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: already alerted for this episode
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-05 16:55:00 PT, exit 0]
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: already alerted for this episode
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-05 17:00:00 PT, exit 0]
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: already alerted for this episode
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-05 17:05:00 PT, exit 0]
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: already alerted for this episode
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-05 17:10:00 PT, exit 0]
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: already alerted for this episode
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-05 17:15:00 PT, exit 0]
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: already alerted for this episode
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-05 17:20:00 PT, exit 0]
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: already alerted for this episode
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-05 17:25:00 PT, exit 0]
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: already alerted for this episode
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-05 17:30:00 PT, exit 0]
+helm-waiting-on-human: alert sent
+watcher-down: already alerted for this episode
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-05 17:35:00 PT, exit 0]
+helm-waiting-on-human: already alerted for this episode
+watcher-down: already alerted for this episode
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-05 17:40:00 PT, exit 0]
+helm-waiting-on-human: already alerted for this episode
+watcher-down: already alerted for this episode
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-05 17:45:00 PT, exit 0]
+helm-waiting-on-human: already alerted for this episode
+watcher-down: already alerted for this episode
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-05 17:50:00 PT, exit 0]
+helm-waiting-on-human: already alerted for this episode
+watcher-down: already alerted for this episode
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-05 17:55:00 PT, exit 0]
+helm-waiting-on-human: already alerted for this episode
+watcher-down: already alerted for this episode
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-05 18:00:00 PT, exit 0]
+helm-waiting-on-human: already alerted for this episode
+watcher-down: already alerted for this episode
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-06 07:10:00 PT, exit 0]
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: already alerted for this episode
+Checked-home state, router config, and Claude store retained their pre-replay fingerprints.
+The watcher lock stayed absent and the helm owner stayed alive.
+First watcher alert at 4:25 PM PT. First prompt alert at 5:30 PM PT.
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-06 07:15:00 PT, exit 2]
+fm-watcher-liveness: the alert memory must be outside the checked home in unaliased files
+
+## Missed tick resets a blocked helm's clock
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-06 09:00:00 PT, exit 0]
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-06 09:05:00 PT, exit 0]
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-06 09:10:00 PT, exit 0]
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-06 09:15:00 PT, exit 0]
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-06 09:20:00 PT, exit 0]
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-06 09:25:00 PT, exit 0]
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-06 09:30:00 PT, exit 0]
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-06 09:35:00 PT, exit 0]
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-06 09:40:00 PT, exit 0]
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-06 09:45:00 PT, exit 0]
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-06 09:50:00 PT, exit 0]
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-06 09:55:00 PT, exit 0]
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-06 10:05:00 PT, exit 0]
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-06 10:10:00 PT, exit 0]
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-06 10:15:00 PT, exit 0]
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-06 10:20:00 PT, exit 0]
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-06 10:25:00 PT, exit 0]
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-06 10:30:00 PT, exit 0]
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-06 10:35:00 PT, exit 0]
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-06 10:40:00 PT, exit 0]
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-06 10:45:00 PT, exit 0]
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-06 10:50:00 PT, exit 0]
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-06 10:55:00 PT, exit 0]
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-06 11:00:00 PT, exit 0]
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-06 11:05:00 PT, exit 0]
+helm-waiting-on-human: blocked, not yet over 60 minutes
+watcher-down: last beat unavailable
+$ bin/fm-watcher-liveness.sh --home <lab-home>    [2026-12-06 11:10:00 PT, exit 0]
+helm-waiting-on-human: alert sent
+watcher-down: last beat unavailable
+A ten-minute observation gap prevented an alert based on the previous 55 minutes of waiting.
+
+## Daily report and overnight catch-up
+$ bin/fm-stop-log.py --home <lab-home> --out-dir <lab-data> --catch-up-from 2026-12-04    [2026-12-05 00:10:00 PT, exit 0]
+<lab>/data/firstmate-stop-log-20261204.md
+$ bin/fm-stop-log.py --home <lab-home> --out-dir <lab-data>     [2026-12-06 00:10:00 PT, exit 0]
+<lab>/data/firstmate-stop-log-20261205.md
+$ bin/fm-stop-log.py --home <lab-home> --out-dir <lab-data> --catch-up-from 2026-12-04    [2026-12-07 00:10:00 PT, exit 0]
+<lab>/data/firstmate-stop-log-20261205.md
+<lab>/data/firstmate-stop-log-20261206.md
+$ bin/fm-stop-log.py --home <lab-home> --out-dir <lab-data> --catch-up-from 2026-12-04    [2026-12-07 00:10:00 PT, exit 0]
+$ bin/fm-stop-log.py --home <lab-home> --out-dir <lab-data>     [2026-12-07 00:10:00 PT, exit 2]
+usage: fm-stop-log.py [-h] --home HOME --out-dir OUT_DIR [--date DATE |
+                      --catch-up-from CATCH_UP_FROM] [--backfill-compact]
+                      [--backfill-allowlist FILE]
+fm-stop-log.py: error: --out-dir must be outside the home's state
+
+## December backfill with a private allowlist and competing compacts
+$ bin/fm-stop-log.py --home <lab-home> --out-dir <lab-data> --date 2026-12-04 --backfill-compact    [2026-12-07 09:00:00 PT, exit 2]
+usage: fm-stop-log.py [-h] --home HOME --out-dir OUT_DIR [--date DATE |
+                      --catch-up-from CATCH_UP_FROM] [--backfill-compact]
+                      [--backfill-allowlist FILE]
+fm-stop-log.py: error: backfill allowlist not found: <lab>/checked/config/stop-log-backfill.json
+$ bin/fm-stop-log.py --home <lab-home> --out-dir <lab-data> --date 2026-12-03 --backfill-compact    [2026-12-07 09:00:00 PT, exit 2]
+usage: fm-stop-log.py [-h] --home HOME --out-dir OUT_DIR [--date DATE |
+                      --catch-up-from CATCH_UP_FROM] [--backfill-compact]
+                      [--backfill-allowlist FILE]
+fm-stop-log.py: error: backfill allowlist has no entry for 2026-12-03
+$ bin/fm-stop-log.py --home <lab-home> --out-dir <lab-data> --date 2026-12-04 --backfill-compact --backfill-allowlist '<lab>/incorrect-allowlist.json'    [2026-12-07 09:00:00 PT, exit 2]
+usage: fm-stop-log.py [-h] --home HOME --out-dir OUT_DIR [--date DATE |
+                      --catch-up-from CATCH_UP_FROM] [--backfill-compact]
+                      [--backfill-allowlist FILE]
+fm-stop-log.py: error: backfill allowlist entry requires time_pt in HH:MM:SS format
+$ bin/fm-stop-log.py --home <lab-home> --out-dir <lab-data> --date 2026-12-04 --backfill-compact    [2026-12-07 09:00:00 PT, exit 0]
+<lab>/data/firstmate-stop-log-20261204.md
+$ bin/fm-stop-log.py --home <lab-home> --out-dir <lab-data> --date 2026-12-04 --backfill-compact    [2026-12-07 09:00:00 PT, exit 0]
+$ bin/fm-stop-log.py --home <lab-home> --out-dir <lab-data> --date 2026-12-05 --backfill-compact    [2026-12-07 09:00:00 PT, exit 0]
+<lab>/data/firstmate-stop-log-20261205.md
+$ bin/fm-stop-log.py --home <lab-home> --out-dir <lab-data> --date 2026-12-05 --backfill-compact    [2026-12-07 09:00:00 PT, exit 0]
+$ bin/fm-stop-log.py --home <lab-home> --out-dir <lab-data> --date 2026-12-06 --backfill-compact --backfill-allowlist '<lab>/checked/config/stop-log-backfill.json'    [2026-12-07 09:00:00 PT, exit 0]
+<lab>/data/firstmate-stop-log-20261206.md
+$ bin/fm-stop-log.py --home <lab-home> --out-dir <lab-data> --date 2026-12-06 --backfill-compact --backfill-allowlist '<lab>/checked/config/stop-log-backfill.json'    [2026-12-07 09:00:00 PT, exit 0]
+$ bin/fm-stop-log.py --home <lab-home> --out-dir <lab-data> --date 2026-12-04    [2026-12-07 09:00:00 PT, exit 0]
+<lab>/data/firstmate-stop-log-20261204.md
+Daily regeneration retained one archived compact row and listed the later compact separately.
+
+Herdr server exit 0
