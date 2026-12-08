@@ -1491,7 +1491,7 @@ test_slow_status_pass_liveness() (
   mkdir -p "$dir/config" "$dir/fakebin"
   # shellcheck disable=SC2030,SC2031 # These exports apply only to the fixture and its children.
   export FM_HOME="$dir" FM_ROOT_OVERRIDE="$dir" FM_STATE_OVERRIDE="$state" \
-    FM_GUARD_GRACE=12 FM_WATCHER_STALE_GRACE=12 FM_CHECK_INTERVAL=999999 \
+    FM_GUARD_GRACE=16 FM_WATCHER_STALE_GRACE=16 FM_CHECK_INTERVAL=999999 \
     FM_POLL=1 FM_SIGNAL_GRACE=1 FM_HEARTBEAT=999999 FM_ARM_CONFIRM_TIMEOUT=4 \
     FM_CLAUDE_AUTOARM_ATTEMPTS=1 FM_CLAUDE_AUTOARM_LEASE_SECONDS=24 \
     FM_CREW_STATE_BIN="$dir/crew-state" FM_FAKE_STATUS=working
@@ -1510,7 +1510,7 @@ test_slow_status_pass_liveness() (
   cat > "$dir/crew-state" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$1" >> "$FM_HOME/calls"
-if [ "$1" = d ]; then
+if [ "$1" = e ]; then
   touch "$FM_HOME/ready"
   until [ -f "$FM_HOME/finish" ]; do sleep 0.1; done
   echo 'state: unknown · source: none · fixture'
@@ -1524,8 +1524,8 @@ SH
 case "${1:-}" in
   list-windows)
     case "$*" in
-      *window_id*) printf '@%s test:fm-%s\n' 1 a 2 b 3 c 4 d | fm_fake_tmux_window_ids "$@" ;;
-      *) printf 'fm-%s\n' a b c d ;;
+      *window_id*) printf '@%s test:fm-%s\n' 1 a 2 b 3 c 4 d 5 e | fm_fake_tmux_window_ids "$@" ;;
+      *) printf 'fm-%s\n' a b c d e ;;
     esac
     ;;
   capture-pane) echo 'static fixture pane' ;;
@@ -1539,7 +1539,7 @@ SH
     touch "$dir/config/turnend-churn-absorb"
     FM_FAKE_STATUS=unknown
   fi
-  for id in a b c d; do
+  for id in a b c d e; do
     fm_write_meta "$state/$id.meta" "window=test:fm-$id" 'kind=ship'
     [ "$surface" = panes ] || touch "$state/$id.turn-ended"
   done
@@ -1552,7 +1552,7 @@ SH
     sleep 0.1
   done
   [ -f "$dir/ready" ] || fail "$surface pass did not reach its final status call: $(cat "$dir/outer.out")"
-  for id in a b c; do
+  for id in a b c d; do
     assert_grep "$id" "$dir/calls" "the $surface pass must read each task's status in turn"
   done
   watcher_pid=$(cat "$state/.watch.lock/pid") || fail "original watcher did not hold the lock"
@@ -1583,7 +1583,7 @@ SH
   wait_for_liveness_fixture "$arm_pid" 600 || fail "original watcher cycle did not succeed: $(cat "$dir/outer.out")"
   arm_pid=
   case "$surface" in
-    panes) assert_grep 'stale: test:fm-d' "$dir/outer.out" "original watcher must deliver the final pane" ;;
+    panes) assert_grep 'stale: test:fm-e' "$dir/outer.out" "original watcher must deliver the final pane" ;;
     *) assert_grep 'signal:' "$dir/outer.out" "original watcher must deliver the signal batch" ;;
   esac
   if [ "$mode" = healthy ]; then

@@ -256,10 +256,11 @@ Each record includes arm and watcher PIDs, start and end timestamps, exit code a
 The file is size-capped through `FM_WATCH_CYCLE_LOG_MAX_BYTES` and `FM_WATCH_CYCLE_LOG_KEEP_LINES`.
 `state/.watch-triage.log` remains only the watcher's bounded absorbed-wake debug log and carries no lifecycle semantics.
 
-The watcher checks singleton lock ownership before updating `state/.last-watcher-beat` at cycle checkpoints, including between pending-reply records, around registered checks, before each task status read in a signal batch, and between slices of ordinary poll and signal-coalescing sleeps.
+The watcher checks singleton lock ownership before updating `state/.last-watcher-beat` at cycle checkpoints, including between pending-reply records, around registered checks, and between slices of ordinary poll and signal-coalescing sleeps.
 The mtime is authoritative for freshness, and the one-line content is informational.
 The sleep slice limit is half the smaller positive value of the ordinary guard threshold (`FM_GUARD_GRACE`) and the watcher's resolved pre-acquisition threshold (`FM_WATCHER_STALE_GRACE`), rounded down and clamped to 1–150 seconds.
 The slices add up to the requested sleep duration, including for a poll sleep entered after native event fallback.
+Between the task reads of a signal batch, the watcher updates the beacon once its age reaches that same limit.
 The beacon is a progress signal, so a watcher that stops reaching checkpoints still ages out.
 A native Herdr subscription waits uninterrupted, and an individual operation such as a check, recovery repost, or process-event launch keeps its own budget and can run past the freshness threshold between checkpoints.
 
