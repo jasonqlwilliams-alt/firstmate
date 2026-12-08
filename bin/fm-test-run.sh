@@ -1402,7 +1402,7 @@ families_for_changed_path() {
     bin/fm-turnend-guard.sh)
       printf '%s\n' watcher-wake-lock "__script__:fm-primary-start.test.sh"
       ;;
-    bin/fm-watcher-liveness*|bin/fm-stop-log.py|bin/fm_helm_transcript.py|bin/systemd/*)
+    bin/fm-watcher-liveness*|bin/fm-stop-log.py|bin/fm_helm_transcript.py|bin/fm_watcher_samples.py|bin/systemd/*)
       # Outside the watcher itself: these only read what it leaves behind.
       printf '%s\n' "__script__:fm-watcher-liveness.test.sh" "__script__:fm-stop-log.test.sh" \
         "__script__:fm-helm-transcript-live-e2e.test.sh"

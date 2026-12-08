@@ -51,7 +51,7 @@ answer_at() {  # <time> <id> [is_error]
 }
 
 cycle() {  # <start> <end> [beacon-age] [final holder]
-  printf 'arm_pid=1\twatcher_pid=2\torigin=started\tstarted_at=%s\tended_at=%s\treason=actionable-signal\tbeacon_age=%s\tlock_before=pid:2|identity:proc:123\tlock_after=%s\tsuccessor=none\n' \
+  printf 'arm_pid=1\twatcher_pid=2\torigin=started\tstarted_at=%s\tended_at=%s\texit_code=0\treason=actionable-signal\tbeacon_age=%s\tlock_before=pid:2|identity:proc:123\tlock_after=%s\tsuccessor=none\n' \
     "$(pacific_epoch "$1")" "$(pacific_epoch "$2")" "${3:-0}" "${4:-pid:none|identity:none}" >> "$FMHOME/state/.watch-cycle-exits.log"
 }
 
@@ -70,7 +70,7 @@ stop_log() {  # <now> [args...]
   local now=$1
   shift
   RC=0
-  OUT=$(env PATH="$DIR/fakebin:$PATH" CLAUDE_CONFIG_DIR="$DIR/claude" FM_STOP_LOG_NOW="$(pacific_epoch "$now")" \
+  OUT=$(env PATH="$DIR/fakebin:$PATH" CLAUDE_CONFIG_DIR="$DIR/claude" XDG_STATE_HOME="$DIR/samples" FM_STOP_LOG_NOW="$(pacific_epoch "$now")" \
     "$ROOT/bin/fm-stop-log.py" --home "$FMHOME" --out-dir "$OUTDIR" "$@" 2>&1) || RC=$?
 }
 
@@ -156,6 +156,28 @@ test_scheduled_run_fills_missed_days() {
   pass "scheduled run fills each missed day and completes partial entries"
 }
 
+test_explicit_backfill_session_and_initial_cutoff() {
+  local file
+  make_history qa
+  live_helm '99999999-2222-3333-4444-555555555555'
+  stop_log '2026-03-05 09:00:00' --catch-up-from 2026-03-02 \
+    --since 2026-03-02T07:51 --backfill-session "$SESSION"
+  expect_code 0 "$RC" "backfill: $OUT"
+  file="$OUTDIR/firstmate-stop-log-20260302.md"
+  assert_grep '| New compacts since the last entry | 1 (counted from 2026-03-02 07:51:00 AM PT) |' \
+    "$file" "the QA session supplies its first compact and uses the initial cutoff"
+  file="$OUTDIR/firstmate-stop-log-20260303.md"
+  assert_grep '| 2026-03-03 02:17:11 PM PT | 967,418 | 77,803 |' "$file" "second compact"
+  assert_no_grep 967,335 "$file" "the first compact is not new on the second day"
+  file="$OUTDIR/firstmate-stop-log-20260304.md"
+  assert_grep '| 2026-03-04 08:13:27 PM PT | 967,070 | 71,497 |' "$file" "third compact"
+  assert_no_grep 967,418 "$file" "the second compact is not new on the third day"
+  stop_log '2026-03-05 09:00:00' --date 2026-03-04
+  expect_code 0 "$RC" "daily mode without the backfill allowlist"
+  assert_no_grep 967,070 "$file" "a one-time backfill ID does not authorize future discovery"
+  pass "backfill uses explicit historical IDs and advances the compact cutoff each day"
+}
+
 test_scheduled_run_revisits_overnight_card() {
   local file
   make_world "overnight-$1"
@@ -179,7 +201,7 @@ test_scheduled_run_revisits_overnight_card() {
   stop_log '2026-03-05 00:10:00' --catch-up-from 2026-03-03
   expect_code 0 "$RC" "report after the card was answered: $OUT"
   assert_grep '| Overnight | 2026-03-03 11:45:00 PM PT | 2026-03-04 07:00:00 AM PT |' "$file" "card appears on the opening day"
-  assert_grep '| [redacted] | 2026-03-03 11:48:00 PM PT |' "$file" "late credential label with an underscore"
+  assert_grep '| [header withheld: may contain a credential] | 2026-03-03 11:48:00 PM PT |' "$file" "late credential label with an underscore"
   assert_grep '| 2026-03-03 10:00:00 AM PT | 2026-03-03 10:12:00 AM PT | 12m 00s |' "$file" "historical watcher evidence survived the card update"
   assert_grep 'Original note.' "$file" "original note survived the card update"
   stop_log '2026-03-05 00:15:00' --catch-up-from 2026-03-03
@@ -208,6 +230,57 @@ test_scheduled_run_finalizes_overnight_gap() {
   assert_equals "$before" "$(sed '/^| 2026-03-03 04:12:15 PM PT | /d' "$file")" \
     "recovery must preserve the rest of the report"
   pass "scheduled reports close overnight watcher gaps using verified recovery"
+}
+
+test_card_revision_applies_to_overlapping_days() {
+  local file
+  make_world "overlap-$1"
+  live_helm "$SESSION"
+  card_at '2026-03-02 23:30:00' toolu_overlap Approval
+  stop_log '2026-03-04 00:10:00' --catch-up-from 2026-03-02
+  expect_code 0 "$RC" "reports while the prompt was open"
+  assert_grep '| Approval | 2026-03-02 11:30:00 PM PT | still open |' \
+    "$OUTDIR/firstmate-stop-log-20260303.md" "second-day report while the card stays open"
+  if [ "$1" = answer ]; then
+    answer_at '2026-03-04 02:00:00' toolu_overlap
+  else
+    stop_at '2026-03-04 02:00:00'
+  fi
+  stop_log '2026-03-05 00:10:00' --catch-up-from 2026-03-02
+  expect_code 0 "$RC" "reports after the card closed"
+  for file in "$OUTDIR"/firstmate-stop-log-2026030{2,3,4}.md; do
+    assert_grep " | $2""2026-03-04 02:00:00 AM PT |" "$file" "each overlapping report has the final outcome"
+    assert_no_grep '| still open |' "$file" "the outdated open row was replaced"
+  done
+  pass "scheduled reports reconcile $1 on each overlapping day"
+}
+
+test_prompt_withheld_from_transcript() {
+  local file
+  make_world withheld
+  live_helm "$SESSION"
+  cat > "$DIR/fakebin/herdr" <<SH
+#!/usr/bin/env bash
+case "\$*" in
+  'session list --json --session default') echo '{"sessions":[{"name":"lab","running":true}]}' ;;
+  'pane list --session lab') echo '{"result":{"panes":[{"pane_id":"w1:p1","terminal_id":"term-1"}]}}' ;;
+  'pane process-info --pane w1:p1 --session lab')
+    echo '{"result":{"process_info":{"pane_id":"w1:p1","shell_pid":$$}}}' ;;
+  'pane get w1:p1 --session lab') echo '{"result":{"pane":{"pane_id":"w1:p1","terminal_id":"term-1"}}}' ;;
+  'agent get w1:p1 --session lab') echo '{"result":{"agent":{"agent_status":"blocked","title":"PrivateValue"}}}' ;;
+  *) exit 1 ;;
+esac
+SH
+  stop_log '2026-03-04 00:10:00' --catch-up-from 2026-03-03
+  expect_code 0 "$RC" "report during a withheld prompt: $OUT"
+  file="$OUTDIR/firstmate-stop-log-20260303.md"
+  assert_grep 'A prompt is open now (header pending until answered).' "$file" "open prompt without transcript"
+  assert_no_grep PrivateValue "$file" "terminal title is private"
+  stop_at '2026-03-03 22:00:00'
+  stop_log '2026-03-04 00:10:00' --date 2026-03-03
+  expect_code 0 "$RC" "report with a transcript that lacks the card: $OUT"
+  assert_grep 'A prompt is open now (header pending until answered).' "$file" "open prompt without a card record"
+  pass "an open prompt is reported even while Claude withholds the card"
 }
 
 test_existing_file_is_kept_and_rerun_replaces_the_entry() {
@@ -241,7 +314,7 @@ test_open_problems_are_reported_as_open() {
   assert_grep 'Covers 2026-03-03 12:00:00 AM PT to 2026-03-03 12:00:00 PM PT.' "$file" "partial day"
   assert_grep '| Dismissed | 2026-03-03 09:00:00 AM PT | dismissed without an answer, 2026-03-03 09:05:00 AM PT |' "$file" "dismissed card"
   assert_grep '| Abandoned | 2026-03-03 09:10:00 AM PT | never answered, its turn ended 2026-03-03 09:20:00 AM PT |' "$file" "abandoned card"
-  assert_grep '| [redacted] | 2026-03-03 10:00:00 AM PT | still open |' "$file" "redacted open card"
+  assert_grep '| [header withheld: may contain a credential] | 2026-03-03 10:00:00 AM PT | still open |' "$file" "redacted open card"
   assert_no_grep fake-secret-value "$file" "secret in the private report"
   assert_grep '2h 40m 00s, from 2026-03-03 09:20:00 AM PT (Stop) to 2026-03-03 12:00:00 PM PT (still open when this was written)' \
     "$file" "open stretch"
@@ -267,13 +340,19 @@ test_open_problems_are_reported_as_open() {
   answer_at '2026-03-03 10:50:00' toolu_code
   card_at '2026-03-03 10:51:00' toolu_underscore 'key_x4'
   answer_at '2026-03-03 10:52:00' toolu_underscore
+  card_at '2026-03-03 10:53:00' toolu_compound 'DBPassword=badvalue'
+  answer_at '2026-03-03 10:54:00' toolu_compound
+  card_at '2026-03-03 10:55:00' toolu_unlabeled 'x7y9'
+  answer_at '2026-03-03 10:56:00' toolu_unlabeled
   stop_log '2026-03-03 12:00:00' --date 2026-03-03
   assert_grep '| 2026-03-03 09:30:00 AM PT | 2026-03-03 11:00:00 AM PT | 1h 30m 00s |' "$file" "gap ended by the verified watcher"
-  assert_grep '| [redacted] | 2026-03-03 10:00:00 AM PT | 2026-03-03 10:30:00 AM PT |' "$file" "the answered card"
-  assert_grep '| [redacted] | 2026-03-03 10:45:00 AM PT |' "$file" "short PIN"
-  assert_grep '| [redacted] | 2026-03-03 10:47:00 AM PT |' "$file" "short key"
-  assert_grep '| [redacted] | 2026-03-03 10:49:00 AM PT |' "$file" "short code"
-  assert_grep '| [redacted] | 2026-03-03 10:51:00 AM PT |' "$file" "underscore-delimited key"
+  assert_grep '| [header withheld: may contain a credential] | 2026-03-03 10:00:00 AM PT | 2026-03-03 10:30:00 AM PT |' "$file" "the answered card"
+  assert_grep '| [header withheld: may contain a credential] | 2026-03-03 10:45:00 AM PT |' "$file" "short PIN"
+  assert_grep '| [header withheld: may contain a credential] | 2026-03-03 10:47:00 AM PT |' "$file" "short key"
+  assert_grep '| [header withheld: may contain a credential] | 2026-03-03 10:49:00 AM PT |' "$file" "short code"
+  assert_grep '| [header withheld: may contain a credential] | 2026-03-03 10:51:00 AM PT |' "$file" "underscore-delimited key"
+  assert_no_grep badvalue "$file" "a compound credential label cannot disclose its value"
+  assert_no_grep x7y9 "$file" "a short opaque header is withheld"
   assert_no_grep '| still open |' "$file" "waiting status alone is not a card"
   pass "open cards, stretches and gaps say they are open"
 }
@@ -302,8 +381,41 @@ test_owned_renewal_retains_coverage() {
   cycle '2026-03-03 12:01:00' '2026-03-04 00:00:00'
   stop_log '2026-03-04 00:10:00' --date 2026-03-03
   expect_code 0 "$RC" "owned renewal: $OUT"
-  assert_grep 'None found in the watcher cycle log.' "$OUT" "one-minute lease renewal is not a gap"
+  assert_equals "$OUTDIR/firstmate-stop-log-20260303.md" "$OUT" "printed renewal report path"
+  assert_grep 'None found in the watcher cycle log.' "$OUTDIR/firstmate-stop-log-20260303.md" "one-minute lease renewal is not a gap"
   pass "terminating a confirmed owned watcher retains the cycle coverage"
+}
+
+test_normal_exit_with_a_fresh_beacon_is_not_a_gap() {
+  make_world normal-exit
+  cycle '2026-03-03 00:00:00' '2026-03-03 10:00:00'
+  cycle '2026-03-03 10:00:00' '2026-03-03 10:03:40' 220
+  cycle '2026-03-03 10:05:09' '2026-03-04 00:00:00'
+  stop_log '2026-03-04 00:10:00' --date 2026-03-03
+  expect_code 0 "$RC" "the normal exit report: $OUT"
+  assert_grep 'None found in the watcher cycle log.' "$OUTDIR/firstmate-stop-log-20260303.md" \
+    "an 89-second handoff is below the gap limit"
+  pass "a normal exit with a fresh beacon bounds the pre-ledger handoff"
+}
+
+test_sample_gap_survives_a_watcher_resuming() {
+  local file
+  make_world resumed
+  cycle '2026-03-03 00:00:00' '2026-03-04 00:00:00'
+  XDG_STATE_HOME="$DIR/samples" python3 "$ROOT/bin/fm_watcher_samples.py" "$FMHOME" \
+    "$(pacific_epoch '2026-03-03 12:00:00')" y 0
+  XDG_STATE_HOME="$DIR/samples" python3 "$ROOT/bin/fm_watcher_samples.py" "$FMHOME" \
+    "$(pacific_epoch '2026-03-03 12:10:00')" y 0
+  XDG_STATE_HOME="$DIR/samples" python3 "$ROOT/bin/fm_watcher_samples.py" "$FMHOME" \
+    "$(pacific_epoch '2026-03-03 12:15:12')" y 0
+  stop_log '2026-03-04 00:10:00' --date 2026-03-03
+  expect_code 0 "$RC" "report after watching resumed: $OUT"
+  file="$OUTDIR/firstmate-stop-log-20260303.md"
+  assert_grep '| after 2026-03-03 12:00:00 PM PT (start unverified) | 2026-03-03 12:10:00 PM PT | up to 10m 00s |' \
+    "$file" "healthy samples cannot erase the unobserved suspension"
+  assert_no_grep 'up to 5m 12s' "$file" "timer accuracy does not create a false suspension"
+  assert_grep 'Gaps before sample collection are inferred' "$file" "earlier coverage is marked as inferred"
+  pass "observations retain an interior gap even after the same watcher resumes"
 }
 
 test_watcher_exit_does_not_hide_stale_beacon() {
@@ -313,10 +425,11 @@ test_watcher_exit_does_not_hide_stale_beacon() {
   cycle '2026-03-03 12:01:00' '2026-03-04 00:00:00'
   stop_log '2026-03-04 00:10:00' --date 2026-03-03
   expect_code 0 "$RC" "stale beacon report: $OUT"
+  assert_equals "$OUTDIR/firstmate-stop-log-20260303.md" "$OUT" "printed stale beacon report path"
   assert_grep '| 2026-03-03 10:00:00 AM PT | 2026-03-03 11:01:00 AM PT | 1h 01m 00s |' \
-    "$OUT" "last own heartbeat, rather than process exit, establishes coverage"
+    "$OUTDIR/firstmate-stop-log-20260303.md" "last own heartbeat, rather than process exit, establishes coverage"
   assert_grep '| after 2026-03-03 11:01:00 AM PT (start unverified) | 2026-03-03 12:01:00 PM PT | up to 1h 00m 00s |' \
-    "$OUT" "a different lock holder's beacon cannot confirm a gap start"
+    "$OUTDIR/firstmate-stop-log-20260303.md" "a different lock holder's beacon cannot confirm a gap start"
   pass "stale and foreign beacons cannot extend confirmed watcher coverage"
 }
 
@@ -390,13 +503,19 @@ test_bad_arguments_write_nothing() {
 test_daily_entry_fields
 test_backfill_counts_from_the_last_entry
 test_scheduled_run_fills_missed_days
+test_explicit_backfill_session_and_initial_cutoff
 test_scheduled_run_revisits_overnight_card recorded
 test_scheduled_run_revisits_overnight_card missing
 test_scheduled_run_finalizes_overnight_gap
+test_card_revision_applies_to_overlapping_days answer ''
+test_card_revision_applies_to_overlapping_days abandon 'never answered, its turn ended '
+test_prompt_withheld_from_transcript
 test_existing_file_is_kept_and_rerun_replaces_the_entry
 test_open_problems_are_reported_as_open
 test_failed_cycles_do_not_split_a_gap
 test_owned_renewal_retains_coverage
+test_normal_exit_with_a_fresh_beacon_is_not_a_gap
+test_sample_gap_survives_a_watcher_resuming
 test_watcher_exit_does_not_hide_stale_beacon
 test_missing_data_is_said_not_invented
 test_two_sessions_in_one_day

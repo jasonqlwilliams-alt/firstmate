@@ -16,26 +16,9 @@ export FM_HOME
 . "$SCRIPT_DIR/fm-fresh-session-lib.sh"
 fm_backend_source herdr || exit 1
 
-receipt="$FM_HOME/state/.primary-start"
-receipt_session='' receipt_pane='' receipt_terminal=''
-if [ -f "$receipt" ] && [ ! -L "$receipt" ] &&
-  [ "$(fm_backend_meta_exact_value "$receipt" home)" = "$FM_HOME" ]; then
-  case "$(fm_backend_meta_exact_value "$receipt" phase)" in
-    detecting|launched)
-      receipt_session=$(fm_backend_meta_exact_value "$receipt" session) || receipt_session=''
-      receipt_pane=$(fm_backend_meta_exact_value "$receipt" pane) || receipt_pane=''
-      receipt_terminal=$(fm_backend_meta_exact_value "$receipt" terminal) || receipt_terminal=''
-      case "$receipt_session" in *[!A-Za-z0-9_-]*) receipt_session='' ;; esac
-      client=$(fm_meta_get "$receipt" herdr_bin)
-      if [ -n "$receipt_session" ] && fm_primary_herdr_path_valid "$client"; then
-        export FM_BACKEND_HERDR_BIN="$client" FM_BACKEND_HERDR_CLIENT_SESSION="$receipt_session"
-      fi ;;
-  esac
-fi
-
 lock_endpoint() {
   local sessions inventory session panes pane terminal found=''
-  inventory=$(fm_backend_herdr_cli "${receipt_session:-default}" session list --json) || return 1
+  inventory=$(fm_backend_herdr_cli default session list --json) || return 1
   sessions=$(jq -r '.sessions[]? | select(.running == true) | .name | strings |
     select(test("^[A-Za-z0-9_-]+$"))' <<< "$inventory") || return 1
   while IFS= read -r session; do
@@ -60,6 +43,28 @@ if fm_session_lock_read "$FM_HOME/state/.lock" && [ -n "$FM_SESSION_LOCK_START" 
   fm_session_owner_liveness "$FM_SESSION_LOCK_PID" "$FM_SESSION_LOCK_START"; then
   endpoint=$(lock_endpoint) || endpoint=''
 fi
+if [ -z "$endpoint" ] || [ "${2:-}" = --check-endpoint ]; then
+  receipt="$FM_HOME/state/.primary-start"
+  receipt_session='' receipt_pane='' receipt_terminal=''
+  if [ -f "$receipt" ] && [ ! -L "$receipt" ] &&
+    [ "$(fm_backend_meta_exact_value "$receipt" home)" = "$FM_HOME" ]; then
+    case "$(fm_backend_meta_exact_value "$receipt" phase)" in
+      detecting|launched)
+        receipt_session=$(fm_backend_meta_exact_value "$receipt" session) || receipt_session=''
+        receipt_pane=$(fm_backend_meta_exact_value "$receipt" pane) || receipt_pane=''
+        receipt_terminal=$(fm_backend_meta_exact_value "$receipt" terminal) || receipt_terminal=''
+        case "$receipt_session" in *[!A-Za-z0-9_-]*) receipt_session='' ;; esac
+        ;;
+    esac
+  fi
+fi
+if [ -z "$endpoint" ] && [ -n "$receipt_session" ]; then
+  client=$(fm_meta_get "$receipt" herdr_bin)
+  if fm_primary_herdr_path_valid "$client"; then
+    export FM_BACKEND_HERDR_BIN="$client" FM_BACKEND_HERDR_CLIENT_SESSION="$receipt_session"
+  fi
+fi
+
 if [ -n "$endpoint" ]; then
   IFS=$'\t' read -r session pane terminal <<< "$endpoint"
 elif [ -n "$receipt_session" ] && [ -n "$receipt_pane" ] &&

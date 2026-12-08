@@ -26,15 +26,8 @@ import subprocess
 
 MARKERS = (b"stop_hook_summary", b"compact_boundary", b"AskUserQuestion")
 SESSION_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
-SECRET = re.compile(
-    r"(?<![^\W_])(?:pass(?:word|phrase|wd)s?|pins?|keys?|tokens?|codes?|secrets?|credentials?|bearer|"
-    r"(?:api|access|private|ssh|client|signing)[ _-]*keys?|"
-    r"(?:access|auth|refresh|session|api)[ _-]*tokens?)(?![^\W_])|"
-    r"\b(?:sk[-_]|gh[pousr]_|github_pat_|xox[baprs]-|AKIA|ASIA)[\w-]{8,}|"
-    r"\beyJ[\w-]+\.[\w-]+\.[\w-]+|"
-    r"://[^/\s]+:[^/\s]+@|\b[A-Za-z0-9_+/=-]{24,}\b",
-    re.I,
-)
+PLAIN_HEADER = re.compile(r"[A-Za-z][A-Za-z .,!?/|:'-]{0,79}")
+CREDENTIAL_WORD = re.compile(r"password|passwd|pin|key|token|secret|code|[a-z]{16,}", re.I)
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -85,10 +78,14 @@ def _headers(tool_input):
     names = []
     for question in questions if isinstance(questions, list) else []:
         header = question.get("header") if isinstance(question, dict) else None
-        if isinstance(header, str) and header.strip():
-            names.append(re.sub(r"[\s\x00-\x1f\x7f]+", " ", header).strip())
-    return " / ".join("[redacted]" if SECRET.search(name) else name
-                      for name in names)[:80] or "(no header)"
+        if isinstance(header, str) and header:
+            names.append(header)
+    combined = " / ".join(names)
+    if not combined:
+        return "(no header)"
+    if PLAIN_HEADER.fullmatch(combined) and not CREDENTIAL_WORD.search(combined):
+        return combined
+    return "[header withheld: may contain a credential]"
 
 
 def _message(record):

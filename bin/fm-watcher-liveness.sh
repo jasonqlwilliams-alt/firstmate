@@ -24,6 +24,7 @@
 # ${XDG_STATE_HOME:-~/.local/state}/firstmate-watcher-liveness: the beacon time
 # names a watcher outage, and the endpoint and first observation name a wait.
 # An alert that was not delivered is tried again on the next tick.
+# Every tick also records watcher health and beacon age there.
 #
 # Environment:
 #   FM_LIVENESS_NOW  epoch seconds to use as the current time, for replays.
@@ -71,9 +72,10 @@ import os
 import sys
 
 home, memo = map(os.path.realpath, sys.argv[1:])
-if os.path.commonpath([home, memo]) == home:
+state = os.path.realpath(os.path.join(home, "state"))
+if any(os.path.commonpath([root, memo]) == root for root in (home, state)):
     sys.exit(1)
-for name in ("watcher-down", "helm-card", "helm-wait"):
+for name in ("watcher-down", "helm-waiting-on-human", "helm-wait"):
     path = os.path.join(memo, name)
     if os.path.islink(path) or (os.path.exists(path) and
                                (not os.path.isfile(path) or os.stat(path).st_nlink != 1)):
@@ -116,14 +118,20 @@ alert() {  # <kind> <episode> <why> <blocked> <ask> <action-hint>
 }
 
 check_watcher() {
-  local watch="$home/bin/fm-watch.sh" beat age since
+  local watch="$home/bin/fm-watch.sh" beat age=-1 since healthy=n
   if fm_watcher_healthy "$home/state" "$watch" "$BEACON_MAX" "$home"; then
+    healthy=y
+  fi
+  if beat=$(fm_path_mtime "$home/state/.last-watcher-beat"); then
+    age=$((now - beat))
+  fi
+  python3 "$SCRIPT_DIR/fm_watcher_samples.py" "$home" "$now" "$healthy" "$age" || rc=1
+  if [ "$healthy" = y ]; then
     rm -f -- "${memo:?}/watcher-down"
     printf 'watcher-down: no, the main watcher is healthy\n'
     return 0
   fi
-  if beat=$(fm_path_mtime "$home/state/.last-watcher-beat"); then
-    age=$((now - beat))
+  if [ -n "$beat" ]; then
     if [ "$age" -le "$BEACON_MAX" ]; then
       printf 'watcher-down: not yet, last beat %s seconds ago\n' "$age"
       return 0
@@ -143,13 +151,13 @@ check_watcher() {
 check_prompt() {
   local identity previous opened
   if ! identity=$("$SCRIPT_DIR/fm-watcher-liveness-probe.sh" "$home" 2>/dev/null); then
-    printf 'helm-card: could not read the helm prompt state\n' >&2
+    printf 'helm-waiting-on-human: could not read the helm prompt state\n' >&2
     rc=1
     return 0
   fi
   if [ -z "$identity" ]; then
-    rm -f -- "$memo/helm-wait" "$memo/helm-card"
-    printf 'helm-card: no human prompt\n'
+    rm -f -- "$memo/helm-wait" "$memo/helm-waiting-on-human"
+    printf 'helm-waiting-on-human: no human prompt\n'
     return 0
   fi
   previous='' opened=''
@@ -160,16 +168,16 @@ check_prompt() {
   if [ "$identity" != "$previous" ]; then
     opened=$now
     if ! { mkdir -p "$memo" && (umask 077; printf '%s %s\n' "$identity" "$opened" > "$memo/helm-wait"); }; then
-      printf 'helm-card: could not remember the blocked observation\n' >&2
+      printf 'helm-waiting-on-human: could not remember the blocked observation\n' >&2
       rc=1
       return 0
     fi
   fi
   if [ "$((now - 10#$opened))" -le "$PROMPT_MAX" ]; then
-    printf 'helm-card: blocked, not yet over 60 minutes\n'
+    printf 'helm-waiting-on-human: blocked, not yet over 60 minutes\n'
     return 0
   fi
-  alert helm-card "$identity-$opened" \
+  alert helm-waiting-on-human "$identity-$opened" \
     'Helm waiting on a human prompt.' \
     'The helm is waiting on a human.' \
     'Check the prompt in the helm terminal.' \

@@ -41,6 +41,7 @@ make_world() {  # <name>
     cp "$ROOT/bin/$name" "$FMHOME/bin/$name"
   done
   cp "$ROOT/bin/backends/herdr.sh" "$FMHOME/bin/backends/"
+  cp "$ROOT/bin/fm_watcher_samples.py" "$FMHOME/bin/"
   # shellcheck disable=SC2016 # expanded by the stub, not here
   printf '%s\n' '#!/usr/bin/env bash' \
     'printf "home=%s %s\n" "$FM_HOME" "$*" >> "$FM_TEST_ALERTS"' \
@@ -136,9 +137,9 @@ alerts() {  # <kind>
   grep -c -- "--task-id main-$1-" "$ALERTS" || true
 }
 
-expect_alerts() {  # <watcher-down> <helm-card> <message>
+expect_alerts() {  # <watcher-down> <helm-waiting-on-human> <message>
   assert_equals "$1" "$(alerts watcher-down)" "$3: watcher alerts"
-  assert_equals "$2" "$(alerts helm-card)" "$3: card alerts"
+  assert_equals "$2" "$(alerts helm-waiting-on-human)" "$3: card alerts"
 }
 
 # Every path under the home with its type, mode, size, times and content.
@@ -296,8 +297,12 @@ test_unreadable_helm_status_is_loud() {
 
 test_direct_launch_and_stale_receipt_use_lock_holder() {
   make_world direct
-  printf 'phase=launched\nhome=%s\nsession=lab\nworkspace=w1\npane=w1:p2\nterminal=term-old\n' \
-    "$FMHOME" > "$FMHOME/state/.primary-start"
+  # shellcheck disable=SC2016
+  printf '%s\n' '#!/usr/bin/env bash' 'printf "stale client was used\n" >> "$FM_TEST_FORBIDDEN"; exit 1' \
+    > "$DIR/stale-herdr"
+  chmod +x "$DIR/stale-herdr"
+  printf 'phase=launched\nhome=%s\nsession=lab\nworkspace=w1\npane=w1:p2\nterminal=term-old\nherdr_bin=%s\n' \
+    "$FMHOME" "$DIR/stale-herdr" > "$FMHOME/state/.primary-start"
   helm blocked
   tick "$((NOW - 4200))"
   expect_code 0 "$RC" "probe with a receipt for the wrong pane: $OUT"
@@ -320,7 +325,7 @@ test_live_receipt_is_fallback() {
 }
 
 test_check_never_arms_restarts_or_acks() {
-  local before
+  local before ledger
   make_world readonly
   start_watcher
   beat "$((NOW - 1200))"
@@ -335,11 +340,19 @@ test_check_never_arms_restarts_or_acks() {
   tick
   tick "$((NOW + 300))"
   expect_alerts 1 1 "the read-only case must really have alerted"
+  ledger=$(printf '%s\n' "$DIR/memory/firstmate-watcher-liveness"/watcher-samples-*.tsv)
+  assert_grep "$NOW"$'\tn\t1200' "$ledger" "a down tick records the independent beacon age"
+  assert_equals 3 "$(grep -c $'\t' "$ledger")" "all three ticks are recorded"
   assert_equals "$before" "$(fingerprint "$DIR/home"; fingerprint "$DIR/claude")" \
     "the check changed the home or the transcript"
   # tick already fails if anything but the alert ran; stop_watcher fails if
   # the lock holder was killed.
   stop_watcher
+  printf 'protected ledger target\n' > "$FMHOME/state/ledger-target"
+  ln -sf "$FMHOME/state/ledger-target" "$ledger"
+  tick "$((NOW + 600))"
+  expect_code 1 "$RC" "a sample ledger alias into the checked home"
+  assert_equals 'protected ledger target' "$(cat "$FMHOME/state/ledger-target")" "the ledger alias cannot write into the home"
 
   make_world inside
   RC=0
@@ -377,7 +390,7 @@ test_replay_of_saturday_gap() {
     fi
     tick "$at"
     [ -n "$first_down" ] || [ "$(alerts watcher-down)" = 0 ] || first_down=$at
-    [ -n "$first_card" ] || [ "$(alerts helm-card)" = 0 ] || first_card=$at
+    [ -n "$first_card" ] || [ "$(alerts helm-waiting-on-human)" = 0 ] || first_card=$at
     at=$((at + 300))
   done
   assert_equals "$(pacific_epoch '2026-12-05 16:25:00')" "$first_down" "replay watcher alert time"
@@ -411,7 +424,7 @@ test_alert_is_a_spur_packet_and_retries_until_delivered() {
   helm blocked
   tick "$((NOW - 4200))"
   tick
-  card_packet=$(printf '%s\n' "$inbox"/pkt-urgent-main-helm-card-*.md)
+  card_packet=$(printf '%s\n' "$inbox"/pkt-urgent-main-helm-waiting-on-human-*.md)
   assert_grep 'role_target: spur' "$card_packet" "the card alert is not for Spur"
   assert_grep 'why: Helm waiting on a human prompt.' "$card_packet" "card age in Spur"
   assert_no_grep PrivateCase "$card_packet" "private header in Spur"
@@ -489,16 +502,12 @@ test_timer_install_status_uninstall() {
   assert_contains "$OUT" 'fm-watcher-liveness.timer: installed, enabled, active' "status of liveness timer"
   assert_contains "$OUT" 'fm-stop-log.timer: installed, enabled, active' "status of daily timer"
 
-  mkdir -p "$DIR/logs" "$DIR/other-claude"
+  mkdir -p "$DIR/other-claude"
   TIMER_CLAUDE="$DIR/other-claude"
   INSTALL_DAY=2026-12-10
   timer install --home "$FMHOME"
   expect_code 0 "$RC" "reinstall for the same destination: $OUT"
   assert_unit_contract "$DIR/installer/data" "$DIR/other-claude" 2026-12-07
-
-  timer install --home "$FMHOME" --stop-log-dir "$DIR/logs"
-  expect_code 0 "$RC" "install with a stop log: $OUT"
-  assert_unit_contract "$DIR/logs" "$DIR/other-claude" 2026-12-10
 
   : > "$UNITS/unrelated.timer"
   timer uninstall

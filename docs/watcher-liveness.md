@@ -20,6 +20,7 @@ Alerts go only through `bin/fm-urgent-alert.sh`, so the checked home needs [`con
 The check never arms, restarts, acknowledges, or answers anything, and writes nothing in the home.
 
 The check stores the last alerted episode in its own state directory so each watcher outage or sampled prompt wait alerts once.
+Prompt alerts use the `helm-waiting-on-human` packet kind and cover both cards and permission prompts.
 A new watcher beat starts a new watcher episode.
 An observed unblocked tick or a change of helm endpoint starts a new clock on the next blocked tick.
 Answering one prompt and opening another between ticks can look like one continuous wait.
@@ -37,14 +38,18 @@ Claude may withhold the card from the transcript until the answer.
 
 [`bin/fm-stop-log.py`](../bin/fm-stop-log.py) writes one `firstmate-stop-log-YYYYMMDD.md` per Pacific day: the helm session, its compacts, the longest stretch with no Stop, main watcher gaps over 300 seconds, and the day's human cards.
 Text already in that day's file is kept, and running the same day again replaces only the generated entry.
-The owner-only file is the only output that includes card headers, with credential-like text masked.
-Scheduled runs update the opening day's card section when an overnight answer becomes available and close recorded watcher gaps once recovery is verified.
-The daily entry reports when the prompt check is unavailable.
+The owner-only file includes plain card headers that pass a conservative allowlist and withholds the rest.
+Scheduled runs update every report the card overlapped once its answer, dismissal, or abandonment appears in the transcript.
+The daily entry reports when the prompt check is unavailable or a prompt is open with its header still pending.
 The report verifies ownership against the current session lock and retains that evidence for later reports.
 Historical sessions without that evidence are omitted.
+A helm replaced before its first daily report can be missed.
+An explicit historical backfill can use session IDs verified by the QA receipt.
 
-Gaps come from confirmed watcher coverage in the home's bounded cycle log and the live watcher lock.
-The report uses a cycle's attributable last beacon to bound coverage and identifies uncertain gap boundaries.
+The liveness job keeps a bounded ledger of five-minute watcher health samples and beacon ages in its own state directory.
+Daily reports use this ledger to show outages and flag missing observation intervals, even if the same watcher resumed before the report ran.
+Periods before collection began use labeled estimates from the cycle log and live lock.
+Scheduled runs close recorded watcher gaps when recovery is verified.
 
 ## Turn it on and off
 
@@ -56,7 +61,7 @@ bin/fm-watcher-liveness-timer.sh status
 bin/fm-watcher-liveness-timer.sh uninstall
 ```
 
-The daily timer runs at 12:10 AM Pacific and fills missing days from installation through yesterday when WSL resumes.
+The daily timer runs at 12:10 AM Pacific and fills missing days in the installer's `data/` directory from installation through yesterday when WSL resumes.
 Set `CLAUDE_CONFIG_DIR` in the installer's environment when the helm uses a nondefault Claude store.
 Reinstalling for the same home and destination preserves the start date.
 `uninstall` is the full rollback: it disables both timers and removes their unit files.
