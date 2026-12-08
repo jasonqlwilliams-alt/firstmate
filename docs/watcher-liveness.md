@@ -11,7 +11,7 @@ Every five minutes [`bin/fm-watcher-liveness.sh`](../bin/fm-watcher-liveness.sh)
 | Alert | Sent when |
 | --- | --- |
 | Watcher down | No healthy main watcher, and its last beat is more than 14 minutes old |
-| Helm waiting on a human prompt | The verified helm's terminal is blocked on a card or permission prompt for more than 60 minutes from the first observed blocked tick |
+| Helm waiting on a human prompt | The verified helm's terminal is sampled as blocked more than 60 minutes after the first blocked tick, with no observed unblocked tick in between |
 
 The watcher alert therefore lands 14 to 19 minutes after the last beat.
 It also fires during a single helm turn that runs that long, because no watcher runs then either.
@@ -19,14 +19,18 @@ It also fires during a single helm turn that runs that long, because no watcher 
 Alerts go only through `bin/fm-urgent-alert.sh`, so the checked home needs [`config/packet-router-inbox`](configuration.md#packet-router-inbox-configpacket-router-inbox).
 The check never arms, restarts, acknowledges, or answers anything, and writes nothing in the home.
 
-The check stores the last alerted episode in its own state directory so each outage or card alerts once, however long it lasts.
-A new watcher beat or a new card starts a new one.
+The check stores the last alerted episode in its own state directory so each watcher outage or sampled prompt wait alerts once.
+A new watcher beat starts a new watcher episode.
+An observed unblocked tick or a change of helm endpoint starts a new clock on the next blocked tick.
+Answering one prompt and opening another between ticks can look like one continuous wait.
 The script's header says where the last alert is remembered.
 
 The check exits nonzero when an alert could not be delivered or the recorded helm's prompt state could not be verified, which marks the service failed in `systemctl --user status fm-watcher-liveness.service`.
 An undelivered alert is tried again on the next tick.
 
-The prompt check uses Herdr's native blocked state for the Claude pane recorded by [primary launch](primary-recovery.md).
+The prompt check uses Herdr's native blocked state for the pane containing the live session-lock holder.
+When that mapping is unavailable, it can use a live pane from the [primary launch receipt](primary-recovery.md).
+Installation and status warn when the launch receipt is missing or disagrees with the live mapping.
 Claude may withhold the card from the transcript until the answer.
 
 ## Daily stop log
@@ -34,12 +38,13 @@ Claude may withhold the card from the transcript until the answer.
 [`bin/fm-stop-log.py`](../bin/fm-stop-log.py) writes one `firstmate-stop-log-YYYYMMDD.md` per Pacific day: the helm session, its compacts, the longest stretch with no Stop, main watcher gaps over 300 seconds, and the day's human cards.
 Text already in that day's file is kept, and running the same day again replaces only the generated entry.
 The owner-only file is the only output that includes card headers, with credential-like text masked.
-Scheduled runs update the opening day's card section when an overnight answer becomes available.
+Scheduled runs update the opening day's card section when an overnight answer becomes available and close recorded watcher gaps once recovery is verified.
+The daily entry reports when the prompt check is unavailable.
 The report verifies ownership against the current session lock and retains that evidence for later reports.
 Historical sessions without that evidence are omitted.
 
 Gaps come from confirmed watcher coverage in the home's bounded cycle log and the live watcher lock.
-The report identifies gaps whose recovery cannot be verified.
+The report uses a cycle's attributable last beacon to bound coverage and identifies uncertain gap boundaries.
 
 ## Turn it on and off
 

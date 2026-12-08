@@ -67,12 +67,14 @@ install_units() {
   [ -n "$home" ] || fail_usage "install needs --home"
   home=$(absolute_dir --home "$home")
   [ -d "$home/state" ] || fail_usage "--home has no state directory"
-  if ! [ -x "$home/bin/fm-watcher-liveness.sh" ] || ! [ -x "$home/bin/fm-stop-log.py" ]; then
+  if ! [ -x "$home/bin/fm-watcher-liveness.sh" ] || ! [ -x "$home/bin/fm-stop-log.py" ] ||
+    ! [ -x "$home/bin/fm-watcher-liveness-probe.sh" ]; then
     fail_usage "--home does not have this feature yet; update it first"
   fi
   log_dir=$(absolute_dir --stop-log-dir "$log_dir")
   claude_dir=$(absolute_dir CLAUDE_CONFIG_DIR "$claude_dir")
   case "$log_dir/" in "$home/state/"*) fail_usage "--stop-log-dir must be outside the checked home's state" ;; esac
+  "$home/bin/fm-watcher-liveness-probe.sh" "$home" --check-endpoint || true
   first_day=''
   if [ -f "$UNIT_DIR/$LOG.service" ]; then
     first_day=$(awk -v command="ExecStart=$home/bin/fm-stop-log.py --home $home --out-dir $log_dir --catch-up-from" '
@@ -108,7 +110,7 @@ uninstall_units() {
 }
 
 show_status() {
-  local name
+  local name home
   for name in "$CHECK" "$LOG"; do
     if [ -e "$UNIT_DIR/$name.timer" ]; then
       printf '%s: installed, %s, %s\n' "$name.timer" \
@@ -118,6 +120,13 @@ show_status() {
       printf '%s: not installed\n' "$name.timer"
     fi
   done
+  if [ -f "$UNIT_DIR/$CHECK.service" ]; then
+    home=$(awk '$2 == "--home" && $1 == "ExecStart=" $3 "/bin/fm-watcher-liveness.sh" { print $3 }' \
+      "$UNIT_DIR/$CHECK.service")
+    if [ -n "$home" ]; then
+      "$home/bin/fm-watcher-liveness-probe.sh" "$home" --check-endpoint || true
+    fi
+  fi
   printf 'lingering: %s\n' \
     "$(loginctl show-user "$(id -un)" --property=Linger --value 2>/dev/null || printf unknown)"
 }

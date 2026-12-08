@@ -35,7 +35,7 @@ make_world() {  # <name>
     # shellcheck disable=SC2016 # expanded by the stub, not here
     printf '#!/usr/bin/env bash\nprintf "%%s\\n" %s >> "$FM_TEST_FORBIDDEN"\n' "$name" > "$FMHOME/bin/$name"
   done
-  for name in fm-watcher-liveness.sh fm-wake-lib.sh fm-session-lock-record-lib.sh fm-backend.sh \
+  for name in fm-watcher-liveness.sh fm-watcher-liveness-probe.sh fm-wake-lib.sh fm-session-lock-record-lib.sh fm-backend.sh \
     fm-fresh-session-lib.sh fm-composer-lib.sh fm-transition-lib.sh fm-agent-process-lib.sh \
     fm-herdr-lab-lib.sh fm-session-lock-lib.sh fm-gemini-lib.sh fm-cursor-lib.sh; do
     cp "$ROOT/bin/$name" "$FMHOME/bin/$name"
@@ -52,15 +52,38 @@ make_world() {  # <name>
   printf 'phase=launched\nhome=%s\nsession=lab\nworkspace=w1\npane=w1:p1\nterminal=term-1\nherdr_bin=%s\n' \
     "$FMHOME" "$DIR/fakebin/herdr" > "$FMHOME/state/.primary-start"
   printf '%s\n' term-1 > "$DIR/terminal"
+  printf '%s\n' term-1 > "$DIR/inventory-terminal"
   cat > "$DIR/fakebin/herdr" <<'SH'
 #!/usr/bin/env bash
 case "$*" in
+  'session list --json --session lab'|'session list --json --session default')
+    printf '{"sessions":[{"running":true,"name":"lab"}]}\n' ;;
+  'pane list --session lab')
+    if [ -e "$FM_TEST_BACKEND/no-mapping" ]; then
+      printf '{"result":{"panes":[]}}\n'
+    else
+      printf '{"result":{"panes":[{"pane_id":"w1:p1","terminal_id":"%s"},{"pane_id":"w1:p2","terminal_id":"term-old"}]}}\n' \
+        "$(cat "$FM_TEST_BACKEND/inventory-terminal")"
+    fi ;;
   'pane get w1:p1 --session lab')
-    printf '{"result":{"pane":{"pane_id":"w1:p1","terminal_id":"%s"}}}\n' "$(cat "$FM_TEST_BACKEND/terminal")" ;;
+    printf '{"result":{"pane":{"pane_id":"w1:p1","workspace_id":"w1","terminal_id":"%s","cwd":"%s"}}}\n' \
+      "$(cat "$FM_TEST_BACKEND/terminal")" "$FM_TEST_BACKEND/home" ;;
+  'pane get w1:p2 --session lab')
+    printf '{"result":{"pane":{"pane_id":"w1:p2","workspace_id":"w1","terminal_id":"term-old","cwd":"%s"}}}\n' \
+      "$FM_TEST_BACKEND/home" ;;
   'pane process-info --pane w1:p1 --session lab')
-    printf '{"result":{"process_info":{"pane_id":"w1:p1","shell_pid":%s}}}\n' "$FM_TEST_OWNER" ;;
+    if [ -e "$FM_TEST_BACKEND/no-mapping" ]; then
+      printf '{"result":{"type":"pane_process_info","process_info":{"pane_id":"w1:p1","shell_pid":%s,"foreground_processes":[{"pid":%s,"name":"claude","argv":["claude"]}]}}}\n' \
+        "$FM_TEST_OWNER" "$FM_TEST_OWNER"
+    else
+      printf '{"result":{"process_info":{"pane_id":"w1:p1","shell_pid":%s}}}\n' "$FM_TEST_OWNER"
+    fi ;;
+  'pane process-info --pane w1:p2 --session lab')
+    printf '{"result":{"process_info":{"pane_id":"w1:p2","shell_pid":2147483647}}}\n' ;;
   'agent get w1:p1 --session lab')
     printf '{"result":{"agent":{"agent_status":"%s","title":"PrivateCase"}}}\n' "$(cat "$FM_TEST_BACKEND/status")" ;;
+  'agent get w1:p2 --session lab')
+    printf '{"result":{"agent":{"agent_status":"working"}}}\n' ;;
   *) printf 'herdr %s\n' "$*" >> "$FM_TEST_FORBIDDEN"; exit 1 ;;
 esac
 SH
@@ -101,7 +124,7 @@ stop_watcher() {
 # Sets OUT and RC. Overrides pointing at another home must not matter.
 tick() {  # [epoch]
   RC=0
-  OUT=$(env HOME="$DIR/user" XDG_STATE_HOME="$DIR/memory" CLAUDE_CONFIG_DIR="$DIR/claude" \
+  OUT=$(env PATH="$DIR/fakebin:$REAL_PATH" HOME="$DIR/user" XDG_STATE_HOME="$DIR/memory" \
     FM_HOME="$DIR/elsewhere" FM_STATE_OVERRIDE="$DIR/elsewhere/state" FM_ROOT_OVERRIDE="$DIR/elsewhere" \
     FM_CONFIG_OVERRIDE="$DIR/elsewhere/config" FM_LIVENESS_NOW="${1:-$NOW}" \
     FM_TEST_ALERTS="$ALERTS" FM_TEST_FORBIDDEN="$FORBIDDEN" FM_TEST_BACKEND="$DIR" FM_TEST_OWNER="$$" \
@@ -266,9 +289,34 @@ test_unreadable_helm_status_is_loud() {
   helm unknown
   tick
   expect_code 1 "$RC" "an unknown status"
-  assert_contains "$OUT" 'could not read the recorded helm prompt state' "an unreadable helm state was not reported"
+  assert_contains "$OUT" 'could not read the helm prompt state' "an unreadable helm state was not reported"
   expect_alerts 1 0 "the watcher half still runs"
   pass "an unreadable terminal status never supplies a prompt"
+}
+
+test_direct_launch_and_stale_receipt_use_lock_holder() {
+  make_world direct
+  printf 'phase=launched\nhome=%s\nsession=lab\nworkspace=w1\npane=w1:p2\nterminal=term-old\n' \
+    "$FMHOME" > "$FMHOME/state/.primary-start"
+  helm blocked
+  tick "$((NOW - 4200))"
+  expect_code 0 "$RC" "probe with a receipt for the wrong pane: $OUT"
+  python3 -c 'import os, sys; os.unlink(sys.argv[1])' "$FMHOME/state/.primary-start"
+  tick
+  expect_code 0 "$RC" "probe with no receipt: $OUT"
+  expect_alerts 0 1 "the two checks observe the same lock holder's wait"
+  pass "stale and missing launch receipts follow the live lock holder"
+}
+
+test_live_receipt_is_fallback() {
+  make_world receipt
+  : > "$DIR/no-mapping"
+  helm blocked
+  tick "$((NOW - 4200))"
+  expect_code 0 "$RC" "live receipt when mapping is unavailable: $OUT"
+  tick
+  expect_alerts 0 1 "live receipt can establish the endpoint without inventory"
+  pass "the recorded pane is used only when live mapping is unavailable"
 }
 
 test_check_never_arms_restarts_or_acks() {
@@ -387,6 +435,7 @@ timer() {
   RC=0
   OUT=$(env PATH="$DIR/fakebin:$REAL_PATH" HOME="$DIR/user" XDG_CONFIG_HOME="$DIR/xdg" \
     CLAUDE_CONFIG_DIR="$TIMER_CLAUDE" FM_TEST_TIMER_STATE="$DIR/enabled" FM_TEST_INSTALL_DAY="$INSTALL_DAY" \
+    FM_TEST_ALERTS="$ALERTS" FM_TEST_FORBIDDEN="$FORBIDDEN" FM_TEST_BACKEND="$DIR" FM_TEST_OWNER="$$" \
     "$DIR/installer/bin/fm-watcher-liveness-timer.sh" "$@" 2>&1) || RC=$?
 }
 
@@ -429,10 +478,14 @@ test_timer_install_status_uninstall() {
   assert_equals '' "$(ls "$DIR/enabled")" "a refused install enabled a timer"
 
   cp "$ROOT/bin/fm-stop-log.py" "$FMHOME/bin/"
+  printf 'phase=launched\nhome=%s\nsession=lab\nworkspace=w1\npane=w1:p2\nterminal=term-old\n' \
+    "$FMHOME" > "$FMHOME/state/.primary-start"
   timer install --home "$FMHOME"
   expect_code 0 "$RC" "install: $OUT"
+  assert_contains "$OUT" 'WARNING: primary launch receipt is stale' "install diagnoses a stale receipt"
   assert_unit_contract "$DIR/installer/data" "$DIR/claude" 2026-12-07
   timer status
+  assert_contains "$OUT" 'WARNING: primary launch receipt is stale' "status diagnoses a stale receipt"
   assert_contains "$OUT" 'fm-watcher-liveness.timer: installed, enabled, active' "status of liveness timer"
   assert_contains "$OUT" 'fm-stop-log.timer: installed, enabled, active' "status of daily timer"
 
@@ -484,7 +537,8 @@ for name, command, argv, calendar in (
     assert service["Type"] == "oneshot", service
     assert shlex.split(service["ExecStart"]) == [f"{helm}/bin/{command}", "--home", helm, *argv]
     if name == "fm-stop-log":
-        assert shlex.split(service["Environment"]) == [f"CLAUDE_CONFIG_DIR={claude}"]
+        assert shlex.split(service["Environment"]) == [f"CLAUDE_CONFIG_DIR={claude}",
+                                                        "PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin"]
     timer = load(name + ".timer")
     assert timer["Timer"]["OnCalendar"] == calendar
     assert timer["Timer"].get("Unit", name + ".service") == name + ".service"
@@ -513,6 +567,8 @@ test_card_and_watcher_down_alert_both
 test_card_only_alerts_card_only
 test_prompt_requires_verified_owner_and_endpoint
 test_unreadable_helm_status_is_loud
+test_direct_launch_and_stale_receipt_use_lock_holder
+test_live_receipt_is_fallback
 test_check_never_arms_restarts_or_acks
 test_replay_of_saturday_gap
 test_alert_is_a_spur_packet_and_retries_until_delivered

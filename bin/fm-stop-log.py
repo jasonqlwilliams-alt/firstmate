@@ -49,6 +49,10 @@ END = "<!-- fm-stop-log:end -->"
 THROUGH = re.compile(r"<!-- fm-stop-log:through=(\d+) -->")
 LOG_NAME = re.compile(r"firstmate-stop-log-(\d{8})\.md")
 CARD_HEADING = "### Open human cards"
+GAP_HEADING = "### Main watcher gaps over %d s" % GAP_SECONDS
+NO_TRANSCRIPT = ("No helm session transcript covers this day, so the session, compact, "
+                 "Stop and card fields cannot be derived.")
+UNVERIFIED_RECOVERY = "recovery unverified as of "
 
 
 def pacific(when):
@@ -137,7 +141,16 @@ def watcher_cycles(home):
                     and 0 < start <= end and origin in ("started", "attached")
                     and reason not in ("confirmation-timeout", "handling-handoff-failed")
                     and (origin == "started" or reason != "arm-interrupted")):
-                cycles.append((start, end))
+                after = fields.get("lock_after")
+                age = fields.get("beacon_age", "")
+                attributable = (after == fields["lock_before"]
+                                or (after == "pid:none|identity:none" and fields.get("successor") == "none"))
+                if attributable and age.isascii() and age.isdecimal() and int(age) != 999999:
+                    last_beat = end - int(age)
+                    if start <= last_beat <= end:
+                        cycles.append((start, last_beat, True))
+                        continue
+                cycles.append((start, start, False))
         except (KeyError, ValueError):
             continue
     return sorted(cycles)
@@ -150,9 +163,7 @@ def live_cycle_start(home):
           unset FM_ROOT FM_ROOT_OVERRIDE FM_STATE_OVERRIDE FM_CONFIG_OVERRIDE STATE
           export FM_HOME="$1"
           FM_WAKE_NO_MKDIR=1 . "$2/fm-wake-lib.sh"
-          watch="$FM_HOME/bin/fm-watch.sh"
-          [ -e "$watch" ] || watch="$2/fm-watch.sh"
-          fm_watcher_healthy "$STATE" "$watch" "$3" "$FM_HOME" &&
+          fm_watcher_healthy "$STATE" "$FM_HOME/bin/fm-watch.sh" "$3" "$FM_HOME" &&
             fm_path_mtime "$STATE/.watch.lock"
         ''', "_", home, helm.SCRIPT_DIR, str(GAP_SECONDS)],
         capture_output=True, text=True,
@@ -160,36 +171,29 @@ def live_cycle_start(home):
     return int(result.stdout) if result.returncode == 0 else None
 
 
-def watcher_gaps(home, start, end, now):
-    """Gap rows for the day, plus notes on what the cycle log cannot show."""
-    cycles = watcher_cycles(home)
+def watcher_gaps(cycles, live, now):
+    """Gaps between confirmed watcher coverage intervals."""
     if not cycles:
-        return [], ["The watcher cycle log holds no usable rows, so gaps cannot be derived."]
-    notes = []
-    if cycles[0][0] > start:
-        notes.append("The watcher cycle log starts at %s, so earlier gaps cannot be derived."
-                     % pacific(cycles[0][0]))
+        return []
+    if live is not None:
+        cycles = sorted([*cycles, (live, now, True)])
     gaps = []
-    covered = cycles[0][1]
-    for begin, finish in cycles[1:]:
+    _, covered, known = cycles[0]
+    for begin, finish, end_known in cycles[1:]:
         if begin - covered > GAP_SECONDS:
-            gaps.append((covered, begin))
-        covered = max(covered, finish)
-    if covered < end:
-        # A running cycle is logged only when it ends.
-        live = live_cycle_start(home)
-        finish = live if live is not None else now
-        if finish - covered > GAP_SECONDS:
-            gaps.append((covered, live))
-    rows = []
-    for begin, finish in gaps:
-        if begin < end and (finish is None or finish > start):
-            rows.append([
-                pacific(begin),
-                pacific(finish) if finish is not None else "recovery unverified as of %s" % pacific(now),
-                duration((now if finish is None else finish) - begin),
-            ])
-    return rows, notes
+            gaps.append((covered, begin, known))
+        covered, known = max((covered, known), (finish, end_known))
+    if now - covered > GAP_SECONDS:
+        gaps.append((covered, None, known))
+    return gaps
+
+
+def gap_row(begin, finish, known, now):
+    start = pacific(begin)
+    elapsed = duration((now if finish is None else finish) - begin)
+    return [start if known else "after %s (start unverified)" % start,
+            pacific(finish) if finish is not None else UNVERIFIED_RECOVERY + pacific(now),
+            elapsed if known else "up to " + elapsed]
 
 
 def answered(card, current):
@@ -226,7 +230,7 @@ def session_section(session, since, since_label, start, end, now, current):
     return parts
 
 
-def entry(args, day, now, live, observed, owner_prefix, prior_owners):
+def report_window(args, day, now):
     start = midnight(day)
     end = min(midnight(day + datetime.timedelta(days=1)), now)
     previous = last_entry(args.out_dir, day)
@@ -236,6 +240,11 @@ def entry(args, day, now, live, observed, owner_prefix, prior_owners):
         since, label = previous, "last entry ran to %s" % pacific(previous)
     else:
         since, label = start, "no earlier entry, counted from midnight"
+    return start, end, since, label
+
+
+def entry(args, day, now, live, observed, owner_prefix, prior_owners, cycles, gaps, prompt_available):
+    start, end, since, label = report_window(args, day, now)
     parts = [BEGIN, "<!-- fm-stop-log:through=%d -->" % end,
              "## Daily entry, %s" % day.isoformat(),
              "Covers %s to %s." % (pacific(start), pacific(end))]
@@ -246,17 +255,23 @@ def entry(args, day, now, live, observed, owner_prefix, prior_owners):
     parts.extend("%s%s -->" % (owner_prefix, sid)
                  for sid in sorted(retained.difference(session.id for session in sessions)))
     if not sessions:
-        parts.append("No helm session transcript covers this day, so the session, compact, "
-                     "Stop and card fields cannot be derived.")
+        parts.append(NO_TRANSCRIPT)
     for session in sessions:
         parts.append("%s%s -->" % (owner_prefix, session.id))
         parts += session_section(session, since, label, start, end, now,
                                  live == session.id)
-    rows, notes = watcher_gaps(args.home, start, end, now)
-    parts.append("### Main watcher gaps over %d s" % GAP_SECONDS)
+    if not prompt_available:
+        parts.append("Prompt check unavailable.")
+    rows = [gap_row(begin, finish, known, now) for begin, finish, known in gaps
+            if begin < end and (finish is None or finish > start)]
+    parts.append(GAP_HEADING)
     parts.append(table(["Start PT", "End PT", "Duration"], rows) if rows
                  else "None found in the watcher cycle log.")
-    parts += notes
+    if not cycles:
+        parts.append("The watcher cycle log holds no usable rows, so gaps cannot be derived.")
+    elif cycles[0][0] > start:
+        parts.append("The watcher cycle log starts at %s, so earlier gaps cannot be derived."
+                     % pacific(cycles[0][0]))
     parts.append(END)
     return "\n\n".join(parts)
 
@@ -267,22 +282,35 @@ def generated(text):
     return block if begin and end else ""
 
 
-def update_cards(block, sessions, day, live, owner_prefix):
-    start = midnight(day)
-    end = midnight(day + datetime.timedelta(days=1))
+def update_cards(block, sessions, window, now, live, owner_prefix):
+    start, end, since, label = window
     for session in sessions:
-        section = "%s%s -->\n\n| Field | Value |" % (owner_prefix, session.id)
+        owner = "%s%s -->" % (owner_prefix, session.id)
+        section = owner + "\n\n| Field | Value |"
         before, marker, rest = block.partition(section)
         if not marker:
-            return None
+            block = block.replace(owner + "\n\n", "", 1).replace(NO_TRANSCRIPT + "\n\n", "", 1)
+            parts = [owner, *session_section(session, since, label, start, end, now, live == session.id)]
+            block = block.replace("\n\n" + GAP_HEADING, "\n\n" + "\n\n".join(parts)
+                                  + "\n\n" + GAP_HEADING, 1)
+            continue
         marker_heading = "\n\n" + CARD_HEADING + "\n\n"
         fields, heading, card_table = rest.partition(marker_heading)
         if not heading or "\n\n" + owner_prefix in fields:
-            return None
+            continue
         _, separator, tail = card_table.partition("\n\n")
         replacement = "\n\n".join(card_section(session, start, end, live == session.id))
         block = before + marker + fields + "\n\n" + replacement + separator + tail
-    return BEGIN + block + END
+    return block
+
+
+def update_gaps(block, recoveries, start, end):
+    for row, begin, finish in recoveries:
+        if begin >= end or finish <= start:
+            continue
+        match = r"^\| " + re.escape(row[0] + " | " + UNVERIFIED_RECOVERY) + r"[^\n]+$"
+        block = re.sub(match, "| %s |" % " | ".join(row), block, count=1, flags=re.M)
+    return block
 
 
 def merge(existing, day, block):
@@ -357,11 +385,20 @@ def main(argv):
     sessions = [helm.scan(path) for path in helm.home_transcripts(args.home, owned)]
     sessions = sorted((session for session in sessions if session.first is not None),
                       key=lambda session: session.first)
+    cycles = watcher_cycles(args.home)
+    gaps = watcher_gaps(cycles, live_cycle_start(args.home), now)
+    recoveries = [(gap_row(begin, finish, known, now), begin, finish)
+                  for begin, finish, known in gaps if finish is not None]
+    prompt_available = subprocess.run(
+        [os.path.join(helm.SCRIPT_DIR, "fm-watcher-liveness-probe.sh"), args.home, "--check-endpoint"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    ).returncode == 0
     catch_up = args.catch_up_from is not None
     yesterday = today - datetime.timedelta(days=1)
     first_day = args.catch_up_from or args.date or yesterday
     last_day = yesterday if catch_up else first_day
     revisions = {}
+    gap_revisions = set()
     if catch_up:
         for session in sessions:
             for card in session.cards:
@@ -369,21 +406,31 @@ def main(argv):
                 if (opened_day <= last_day and reports.get(opened_day)
                         and card.outcome in ("answered", "dismissed")):
                     revisions.setdefault(opened_day, {})[session.id] = session
-    day = min(first_day, min(revisions, default=first_day))
+        if recoveries:
+            gap_revisions = {date for date, block in reports.items()
+                             if date <= last_day and UNVERIFIED_RECOVERY in block}
+    repair_days = revisions.keys() | gap_revisions
+    day = min(first_day, min(repair_days, default=first_day))
     while day <= last_day:
         following = day + datetime.timedelta(days=1)
         previous_block = reports.get(day, "")
         through = THROUGH.search(previous_block)
         incomplete = not through or int(through[1]) < midnight(following)
-        if not catch_up or (day >= first_day and incomplete) or day in revisions:
+        if not catch_up or (day >= first_day and incomplete) or day in repair_days:
             path = log_path(args.out_dir, day)
             existing = read_text(path)
-            block = None
-            if catch_up and day in revisions and (day < first_day or not incomplete):
-                block = update_cards(previous_block, revisions[day].values(), day, live, owner_prefix)
-            if block is None:
+            if not catch_up or (day >= first_day and incomplete):
                 prior_owners = set(owner_line.findall(previous_block)) & owned
-                block = entry(args, day, now, live, sessions, owner_prefix, prior_owners)
+                block = entry(args, day, now, live, sessions, owner_prefix, prior_owners,
+                              cycles, gaps, prompt_available)
+            else:
+                block = previous_block
+                if day in revisions:
+                    block = update_cards(block, revisions[day].values(), report_window(args, day, now),
+                                         now, live, owner_prefix)
+                if day in gap_revisions:
+                    block = update_gaps(block, recoveries, midnight(day), midnight(following))
+                block = BEGIN + block + END
             updated = merge(existing, day, block)
             if not catch_up or updated != existing:
                 write(path, updated)

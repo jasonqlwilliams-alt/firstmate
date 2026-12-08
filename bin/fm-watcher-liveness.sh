@@ -17,8 +17,8 @@
 #                 watcher beacon is more than 14 minutes old. With a tick every
 #                 five minutes the alert lands 14 to 19 minutes after the last
 #                 beat.
-#   human prompt  the recorded Herdr helm has been observed blocked on input
-#                 for more than 60 minutes.
+#   human prompt  the live Herdr helm has been sampled blocked for more than
+#                 60 minutes without an observed unblocked tick.
 #
 # One outage alerts once. The last alerted episode is remembered in
 # ${XDG_STATE_HOME:-~/.local/state}/firstmate-watcher-liveness: the beacon time
@@ -117,7 +117,6 @@ alert() {  # <kind> <episode> <why> <blocked> <ask> <action-hint>
 
 check_watcher() {
   local watch="$home/bin/fm-watch.sh" beat age since
-  [ -e "$watch" ] || watch="$SCRIPT_DIR/fm-watch.sh"
   if fm_watcher_healthy "$home/state" "$watch" "$BEACON_MAX" "$home"; then
     rm -f -- "${memo:?}/watcher-down"
     printf 'watcher-down: no, the main watcher is healthy\n'
@@ -141,45 +140,10 @@ check_watcher() {
     'Check the helm terminal'
 }
 
-helm_status() (
-  local receipt="$STATE/.primary-start" session pane terminal client status identity
-  [ -f "$receipt" ] && [ ! -L "$receipt" ] || return 1
-  # shellcheck source=bin/fm-backend.sh
-  . "$SCRIPT_DIR/fm-backend.sh"
-  # shellcheck source=bin/fm-fresh-session-lib.sh
-  . "$SCRIPT_DIR/fm-fresh-session-lib.sh"
-  [ "$(fm_backend_meta_exact_value "$receipt" home)" = "$FM_HOME" ] || return 1
-  case "$(fm_backend_meta_exact_value "$receipt" phase)" in detecting|launched) ;; *) return 1 ;; esac
-  session=$(fm_backend_meta_exact_value "$receipt" session) || return 1
-  case "$session" in *[!A-Za-z0-9_-]*) return 1 ;; esac
-  pane=$(fm_backend_meta_exact_value "$receipt" pane) || return 1
-  terminal=$(fm_backend_meta_exact_value "$receipt" terminal) || return 1
-  client=$(fm_meta_get "$receipt" herdr_bin)
-  if [ -n "$client" ]; then
-    fm_primary_herdr_path_valid "$client" || return 1
-    export FM_BACKEND_HERDR_BIN="$client" FM_BACKEND_HERDR_CLIENT_SESSION="$session"
-  fi
-  fm_backend_source herdr &&
-    fm_session_lock_read "$STATE/.lock" && [ -n "$FM_SESSION_LOCK_START" ] &&
-    [ "$FM_SESSION_LOCK_KIND" != startup ] &&
-    fm_session_owner_liveness "$FM_SESSION_LOCK_PID" "$FM_SESSION_LOCK_START" &&
-    fm_primary_herdr_pid_in_pane "$session" "$pane" "$FM_SESSION_LOCK_PID" || return 1
-  status=$(FM_BACKEND_HERDR_SPAWN_TARGET="$session:$pane" FM_BACKEND_HERDR_SPAWN_TERMINAL="$terminal" \
-    fm_backend_herdr_agent_status_raw "$session" "$pane") || return 1
-  case "$status" in
-    blocked)
-      identity=$(printf '%s\n' "$session" "$terminal" "$FM_SESSION_LOCK_PID" "$FM_SESSION_LOCK_START" \
-        "$FM_SESSION_LOCK_GENERATION" | fm_session_owner_hash) || return 1
-      printf '%s\n' "$identity" ;;
-    idle|working|done) return 0 ;;
-    *) return 1 ;;
-  esac
-)
-
 check_prompt() {
   local identity previous opened
-  if ! identity=$(helm_status 2>/dev/null); then
-    printf 'helm-card: could not read the recorded helm prompt state\n' >&2
+  if ! identity=$("$SCRIPT_DIR/fm-watcher-liveness-probe.sh" "$home" 2>/dev/null); then
+    printf 'helm-card: could not read the helm prompt state\n' >&2
     rc=1
     return 0
   fi

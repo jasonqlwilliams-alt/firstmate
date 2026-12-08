@@ -27,7 +27,9 @@ make_world() {  # <name>
   OUTDIR="$DIR/out"
   TRANSCRIPTS="$DIR/claude/projects/$(printf '%s' "$FMHOME" | sed 's/[^A-Za-z0-9]/-/g')"
   TRANSCRIPT="$TRANSCRIPTS/$SESSION.jsonl"
-  mkdir -p "$FMHOME/state" "$OUTDIR" "$TRANSCRIPTS"
+  mkdir -p "$FMHOME/state" "$FMHOME/bin" "$OUTDIR" "$TRANSCRIPTS" "$DIR/fakebin"
+  printf '%s\n' '#!/usr/bin/env bash' 'exit 1' > "$DIR/fakebin/herdr"
+  chmod +x "$DIR/fakebin/herdr"
 }
 
 record() {  # <time> <rest-of-record>
@@ -48,9 +50,9 @@ answer_at() {  # <time> <id> [is_error]
   record "$1" "\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"$2\",\"is_error\":${3:-false}}]}"
 }
 
-cycle() {  # <start> <end>
-  printf 'arm_pid=1\twatcher_pid=2\torigin=started\tstarted_at=%s\tended_at=%s\treason=actionable-signal\tlock_before=pid:2|identity:proc:123\n' \
-    "$(pacific_epoch "$1")" "$(pacific_epoch "$2")" >> "$FMHOME/state/.watch-cycle-exits.log"
+cycle() {  # <start> <end> [beacon-age] [final holder]
+  printf 'arm_pid=1\twatcher_pid=2\torigin=started\tstarted_at=%s\tended_at=%s\treason=actionable-signal\tbeacon_age=%s\tlock_before=pid:2|identity:proc:123\tlock_after=%s\tsuccessor=none\n' \
+    "$(pacific_epoch "$1")" "$(pacific_epoch "$2")" "${3:-0}" "${4:-pid:none|identity:none}" >> "$FMHOME/state/.watch-cycle-exits.log"
 }
 
 live_helm() {  # <session-id>
@@ -68,7 +70,7 @@ stop_log() {  # <now> [args...]
   local now=$1
   shift
   RC=0
-  OUT=$(env CLAUDE_CONFIG_DIR="$DIR/claude" FM_STOP_LOG_NOW="$(pacific_epoch "$now")" \
+  OUT=$(env PATH="$DIR/fakebin:$PATH" CLAUDE_CONFIG_DIR="$DIR/claude" FM_STOP_LOG_NOW="$(pacific_epoch "$now")" \
     "$ROOT/bin/fm-stop-log.py" --home "$FMHOME" --out-dir "$OUTDIR" "$@" 2>&1) || RC=$?
 }
 
@@ -103,6 +105,7 @@ test_daily_entry_fields() {
   assert_grep '# FirstMate stop log, 2026-03-03' "$file" "title"
   assert_grep "| Helm session id | \`$SESSION\` |" "$file" "session id"
   assert_grep '| Total compact count | 2 |' "$file" "total compacts"
+  assert_grep 'Prompt check unavailable.' "$file" "a missing prompt endpoint is reported"
   assert_grep '| New compacts since the last entry | 1 (no earlier entry, counted from midnight) |' "$file" "new compacts"
   assert_grep '| 2026-03-03 02:17:11 PM PT | 967,418 | 77,803 |' "$file" "compact row"
   assert_no_grep '74,495' "$file" "an older compact was listed as new"
@@ -155,9 +158,11 @@ test_scheduled_run_fills_missed_days() {
 
 test_scheduled_run_revisits_overnight_card() {
   local file
-  make_world overnight
+  make_world "overnight-$1"
   live_helm "$SESSION"
-  stop_at '2026-03-03 08:00:00'
+  if [ "$1" = recorded ]; then
+    stop_at '2026-03-03 08:00:00'
+  fi
   cycle '2026-03-03 00:00:00' '2026-03-03 10:00:00'
   cycle '2026-03-03 10:12:00' '2026-03-04 00:00:00'
   stop_log '2026-03-04 00:10:00' --catch-up-from 2026-03-03
@@ -167,17 +172,42 @@ test_scheduled_run_revisits_overnight_card() {
   printf '\nOriginal note.\n' >> "$file"
   card_at '2026-03-03 23:45:00' toolu_overnight Overnight
   answer_at '2026-03-04 07:00:00' toolu_overnight
+  card_at '2026-03-03 23:48:00' toolu_credential 'db_key xy2'
+  answer_at '2026-03-04 07:02:00' toolu_credential
   live_helm '99999999-2222-3333-4444-555555555555'
   rm "$FMHOME/state/.watch-cycle-exits.log"
   stop_log '2026-03-05 00:10:00' --catch-up-from 2026-03-03
   expect_code 0 "$RC" "report after the card was answered: $OUT"
   assert_grep '| Overnight | 2026-03-03 11:45:00 PM PT | 2026-03-04 07:00:00 AM PT |' "$file" "card appears on the opening day"
+  assert_grep '| [redacted] | 2026-03-03 11:48:00 PM PT |' "$file" "late credential label with an underscore"
   assert_grep '| 2026-03-03 10:00:00 AM PT | 2026-03-03 10:12:00 AM PT | 12m 00s |' "$file" "historical watcher evidence survived the card update"
   assert_grep 'Original note.' "$file" "original note survived the card update"
   stop_log '2026-03-05 00:15:00' --catch-up-from 2026-03-03
   expect_code 0 "$RC" "repeat after late card: $OUT"
   assert_equals '' "$OUT" "late card should update the opening day once"
   pass "scheduled reports reconcile delayed cards on their opening day"
+}
+
+test_scheduled_run_finalizes_overnight_gap() {
+  local file before
+  make_world gap-recovery
+  live_helm "$SESSION"
+  stop_at '2026-03-03 08:00:00'
+  cycle '2026-03-03 00:00:00' '2026-03-03 16:12:15'
+  stop_log '2026-03-04 00:10:00' --catch-up-from 2026-03-03
+  expect_code 0 "$RC" "report during the outage: $OUT"
+  file="$OUTDIR/firstmate-stop-log-20260303.md"
+  assert_grep '| 2026-03-03 04:12:15 PM PT | recovery unverified as of 2026-03-04 12:10:00 AM PT | 7h 57m 45s |' \
+    "$file" "overnight gap before recovery"
+  before=$(sed '/^| 2026-03-03 04:12:15 PM PT | /d' "$file")
+  cycle '2026-03-04 07:17:27' '2026-03-04 23:59:59'
+  stop_log '2026-03-05 00:10:00' --catch-up-from 2026-03-03
+  expect_code 0 "$RC" "report after the watcher recovered: $OUT"
+  assert_grep '| 2026-03-03 04:12:15 PM PT | 2026-03-04 07:17:27 AM PT | 15h 05m 12s |' \
+    "$file" "overnight gap after recovery"
+  assert_equals "$before" "$(sed '/^| 2026-03-03 04:12:15 PM PT | /d' "$file")" \
+    "recovery must preserve the rest of the report"
+  pass "scheduled reports close overnight watcher gaps using verified recovery"
 }
 
 test_existing_file_is_kept_and_rerun_replaces_the_entry() {
@@ -220,7 +250,7 @@ test_open_problems_are_reported_as_open() {
   mkdir "$FMHOME/state/.watch.lock"
   printf '%s\n' "$$" > "$FMHOME/state/.watch.lock/pid"
   printf '%s\n' "$FMHOME" > "$FMHOME/state/.watch.lock/fm-home"
-  printf '%s\n' "$ROOT/bin/fm-watch.sh" > "$FMHOME/state/.watch.lock/watcher-path"
+  printf '%s\n' "$FMHOME/bin/fm-watch.sh" > "$FMHOME/state/.watch.lock/watcher-path"
   printf '%s\n' 'stale identity' > "$FMHOME/state/.watch.lock/pid-identity"
   fm_touch_epoch "$(pacific_epoch '2026-03-03 11:00:00')" "$FMHOME/state/.watch.lock"
   : > "$FMHOME/state/.last-watcher-beat"
@@ -235,12 +265,15 @@ test_open_problems_are_reported_as_open() {
   answer_at '2026-03-03 10:48:00' toolu_key
   card_at '2026-03-03 10:49:00' toolu_code 'Code=31a'
   answer_at '2026-03-03 10:50:00' toolu_code
+  card_at '2026-03-03 10:51:00' toolu_underscore 'key_x4'
+  answer_at '2026-03-03 10:52:00' toolu_underscore
   stop_log '2026-03-03 12:00:00' --date 2026-03-03
   assert_grep '| 2026-03-03 09:30:00 AM PT | 2026-03-03 11:00:00 AM PT | 1h 30m 00s |' "$file" "gap ended by the verified watcher"
   assert_grep '| [redacted] | 2026-03-03 10:00:00 AM PT | 2026-03-03 10:30:00 AM PT |' "$file" "the answered card"
   assert_grep '| [redacted] | 2026-03-03 10:45:00 AM PT |' "$file" "short PIN"
   assert_grep '| [redacted] | 2026-03-03 10:47:00 AM PT |' "$file" "short key"
   assert_grep '| [redacted] | 2026-03-03 10:49:00 AM PT |' "$file" "short code"
+  assert_grep '| [redacted] | 2026-03-03 10:51:00 AM PT |' "$file" "underscore-delimited key"
   assert_no_grep '| still open |' "$file" "waiting status alone is not a card"
   pass "open cards, stretches and gaps say they are open"
 }
@@ -264,13 +297,27 @@ test_failed_cycles_do_not_split_a_gap() {
 test_owned_renewal_retains_coverage() {
   make_world renewal
   cycle '2026-03-03 00:00:00' '2026-03-03 06:00:00'
-  printf 'watcher_pid=2\torigin=started\tstarted_at=%s\tended_at=%s\treason=arm-interrupted\tlock_before=pid:2|identity:proc:456\n' \
+  printf 'watcher_pid=2\torigin=started\tstarted_at=%s\tended_at=%s\treason=arm-interrupted\tbeacon_age=30\tlock_before=pid:2|identity:proc:456\tlock_after=pid:none|identity:none\tsuccessor=none\n' \
     "$(pacific_epoch '2026-03-03 06:01:00')" "$(pacific_epoch '2026-03-03 12:00:00')" >> "$FMHOME/state/.watch-cycle-exits.log"
   cycle '2026-03-03 12:01:00' '2026-03-04 00:00:00'
   stop_log '2026-03-04 00:10:00' --date 2026-03-03
   expect_code 0 "$RC" "owned renewal: $OUT"
   assert_grep 'None found in the watcher cycle log.' "$OUT" "one-minute lease renewal is not a gap"
   pass "terminating a confirmed owned watcher retains the cycle coverage"
+}
+
+test_watcher_exit_does_not_hide_stale_beacon() {
+  make_world stale-beacon
+  cycle '2026-03-03 00:00:00' '2026-03-03 11:00:00' 3600
+  cycle '2026-03-03 11:01:00' '2026-03-03 12:00:00' 0 'pid:3|identity:proc:456'
+  cycle '2026-03-03 12:01:00' '2026-03-04 00:00:00'
+  stop_log '2026-03-04 00:10:00' --date 2026-03-03
+  expect_code 0 "$RC" "stale beacon report: $OUT"
+  assert_grep '| 2026-03-03 10:00:00 AM PT | 2026-03-03 11:01:00 AM PT | 1h 01m 00s |' \
+    "$OUT" "last own heartbeat, rather than process exit, establishes coverage"
+  assert_grep '| after 2026-03-03 11:01:00 AM PT (start unverified) | 2026-03-03 12:01:00 PM PT | up to 1h 00m 00s |' \
+    "$OUT" "a different lock holder's beacon cannot confirm a gap start"
+  pass "stale and foreign beacons cannot extend confirmed watcher coverage"
 }
 
 test_missing_data_is_said_not_invented() {
@@ -343,11 +390,14 @@ test_bad_arguments_write_nothing() {
 test_daily_entry_fields
 test_backfill_counts_from_the_last_entry
 test_scheduled_run_fills_missed_days
-test_scheduled_run_revisits_overnight_card
+test_scheduled_run_revisits_overnight_card recorded
+test_scheduled_run_revisits_overnight_card missing
+test_scheduled_run_finalizes_overnight_gap
 test_existing_file_is_kept_and_rerun_replaces_the_entry
 test_open_problems_are_reported_as_open
 test_failed_cycles_do_not_split_a_gap
 test_owned_renewal_retains_coverage
+test_watcher_exit_does_not_hide_stale_beacon
 test_missing_data_is_said_not_invented
 test_two_sessions_in_one_day
 test_bad_arguments_write_nothing

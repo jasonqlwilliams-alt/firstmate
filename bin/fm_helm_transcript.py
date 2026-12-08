@@ -27,9 +27,9 @@ import subprocess
 MARKERS = (b"stop_hook_summary", b"compact_boundary", b"AskUserQuestion")
 SESSION_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
 SECRET = re.compile(
-    r"\b(?:pass(?:word|phrase|wd)s?|pins?|keys?|tokens?|codes?|secrets?|credentials?|bearer|"
+    r"(?<![^\W_])(?:pass(?:word|phrase|wd)s?|pins?|keys?|tokens?|codes?|secrets?|credentials?|bearer|"
     r"(?:api|access|private|ssh|client|signing)[ _-]*keys?|"
-    r"(?:access|auth|refresh|session|api)[ _-]*tokens?)\b|"
+    r"(?:access|auth|refresh|session|api)[ _-]*tokens?)(?![^\W_])|"
     r"\b(?:sk[-_]|gh[pousr]_|github_pat_|xox[baprs]-|AKIA|ASIA)[\w-]{8,}|"
     r"\beyJ[\w-]+\.[\w-]+\.[\w-]+|"
     r"://[^/\s]+:[^/\s]+@|\b[A-Za-z0-9_+/=-]{24,}\b",
