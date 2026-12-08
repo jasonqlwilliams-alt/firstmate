@@ -412,7 +412,7 @@ classify_stale() {  # <window> <state> <task> <span-record> <span-status> [activ
     printf 'escalate|stale + actionable status: %s' "$event"
     return
   fi
-  if [ -n "$last" ] && status_is_paused_or_captain_held "$last"; then
+  if status_wait_is_current "$state" "$task" "$last"; then
     # A DECLARED external-wait pause or a verified captain-held transfer
     # (fm-classify-lib.sh owns which declarations qualify): an idle pane is
     # EXPECTED, so this is not a wedge. The caller records a pause marker (long
@@ -636,9 +636,12 @@ reconcile_pause_tracking() {  # <window> <state> <last-status-line> <task>
       herdr) clear_task_pause_tracking "$task" "$state" ;;
       *) clear_pause_tracking "$win" "$state" "$task" ;;
     esac
-  elif status_is_paused_or_captain_held "$last"; then
+  elif status_wait_is_current "$state" "$task" "$last"; then
     stale_marker_remove "$task" "$state"
     pause_marker_record "$task" "$state"
+  elif [ -e "$marker" ] && status_is_paused "$last"; then
+    pause_marker_remove "$task" "$state"
+    stale_marker_record "$task" "$state"
   elif [ -e "$marker" ] || [ -e "$state/.paused-$watcher_key" ]; then
     clear_pause_tracking "$win" "$state" "$task"
   fi
@@ -1164,7 +1167,7 @@ housekeeping() {  # <state>
     fi
     task=${owner%%$'\t'*}; win=${owner#*$'\t'}
     last=$(last_status_line "$state/$task.status")
-    if [ -n "$last" ] && status_is_paused_or_captain_held "$last"; then
+    if status_wait_is_current "$state" "$task" "$last"; then
       reconcile_pause_tracking "$win" "$state" "$last" "$task"
       continue
     fi
@@ -1176,7 +1179,6 @@ housekeeping() {  # <state>
       2) rm -f "$marker" ;;
       *) case "$(FM_STATE_OVERRIDE="$state" crew_absorb_class "$task" stale)" in
            merge-wait) _now > "$marker" ;;
-           completed) stale_marker_remove "$task" "$state" ;;
            *) if escalate_add "$state" "stale persisted ${age}s (possible wedge): $win"; then
                 stale_marker_remove "$task" "$state"
               fi ;;
@@ -1185,7 +1187,7 @@ housekeeping() {  # <state>
   done
 
   # (2b) pause re-surface recheck. A declared wait is waiting, not wedged (fm-classify-lib.sh's
-  # status_is_paused_or_captain_held owns which declarations qualify), so it is
+  # status_wait_is_current owns which declarations qualify), so it is
   # rechecked on a much longer cadence than a wedge (PAUSE_RESURFACE_SECS) and never
   # escalated as one - but it MUST re-surface, so neither a forgotten pause nor a
   # forgotten captain hold can rot invisibly. Past the window: gone -> drop; still
@@ -1193,11 +1195,8 @@ housekeeping() {  # <state>
   # repeats. The digest names WHICH human the wait is on, because the captain is the
   # one reading it: an external dependency for a paused: declaration, and the captain
   # themself for a verified hold transfer.
-  # Pane busy state does NOT end the wait. A declared wait can legitimately hold a
-  # pane busy - a worker parked on a long foreground call it keeps live for as long
-  # as the wait lasts - so reading busy as "the crew resumed" retires the window of
-  # exactly the declaration that needs it. The crew's own latest status line is the
-  # authority for the declaration. Earlier reconciliation also drops the marker
+  # A busy verdict without evidence of a newer turn does not end the wait.
+  # Earlier reconciliation also drops the marker
   # when a confirmed loss still matches this recorded endpoint.
   pause_secs=${FM_PAUSE_RESURFACE_SECS:-$FM_PAUSE_RESURFACE_SECS_DEFAULT}
   for marker in "$state"/.subsuper-paused-*; do
@@ -1209,7 +1208,7 @@ housekeeping() {  # <state>
     fi
     task=${owner%%$'\t'*}; win=${owner#*$'\t'}
     last=$(last_status_line "$state/$task.status")
-    if [ -z "$last" ] || ! status_is_paused_or_captain_held "$last"; then
+    if ! status_wait_is_current "$state" "$task" "$last"; then
       reconcile_pause_tracking "$win" "$state" "$last" "$task"
       continue
     fi
@@ -1248,7 +1247,7 @@ housekeeping() {  # <state>
           if escalate_add "$state" "captain-held ${age}s (awaiting the captain, answer the held decision or release the hold): $win"; then
             _now > "$marker"
           fi
-        elif [ -n "$last" ] && status_is_paused "$last"; then
+        elif status_pause_is_current "$state" "$task" "$last"; then
           if [ "$bounded_until" -eq 1 ]; then
             pause_reason="paused ${age}s (awaiting external, the declared time is beyond the recheck cadence; confirm the wait still holds): $win"
           else
@@ -1261,7 +1260,7 @@ housekeeping() {  # <state>
             fi
           fi
         else
-          rm -f "$marker"
+          reconcile_pause_tracking "$win" "$state" "$last" "$task"
         fi
         ;;
     esac
@@ -1475,7 +1474,6 @@ handle_wake() {  # <reason> <state>
                     break
                   done < <(fm_backend_recorded_local_endpoints "$state")
                   ;;
-                busy\ *s,\ possible\ wedge,\ escalation\ *) activity=busy ;;
               esac
               if [ -z "$decision" ]; then
                 kind=stale
@@ -1508,11 +1506,11 @@ handle_wake() {  # <reason> <state>
                   decision=$(classify_stale "$arg" "$state" "$task" "$span_record" "$span_rc" "$activity")
                 fi
                 case "$activity:$stale_detail" in
-                  inbox:*|busy:*|idle:idle\ *s,\ possible\ wedge,\ escalation\ *)
+                  inbox:*|idle:idle\ *s,\ possible\ wedge,\ escalation\ *)
                     if [ -n "$task" ] \
                       && { [ "$backend" = herdr ] || [ "$backend" = zellij ] \
                         || { [ "${decision%%|*}" != pause ] \
-                          && ! status_is_paused_or_captain_held "$(last_status_line "$state/$task.status")"; }; } \
+                          && ! status_wait_is_current "$state" "$task" "$(last_status_line "$state/$task.status")"; }; } \
                       && { [ "$activity" != idle ] \
                         || { [ "${decision%%|*}" != merge-wait ] && { [ "$span_rc" -eq 1 ] \
                           || ! FM_STATE_OVERRIDE="$state" crew_awaits_no_ci_merge "$task"; }; } \

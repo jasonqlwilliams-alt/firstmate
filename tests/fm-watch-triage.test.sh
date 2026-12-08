@@ -4410,17 +4410,18 @@ test_declared_pause_over_a_no_ci_merge_monitor_is_not_a_wedge() {
 }
 
 test_undeclared_no_ci_merge_monitor_is_not_a_wedge() {
-  local dir last
+  local dir last timer before
   for last in 'working: validating' 'done: PR https://example.invalid/o/r/pull/1'; do
     dir=$(make_run_case "noci-undeclared-${last%%:*}" "$last" ci "$NO_CI_MONITOR_LOG")
     run_case_rounds "$dir" grok 2 80
     assert_never_wedged "$dir" "a no-CI merge monitor behind '$last'"
     [ ! -s "$dir/watch.out" ] || fail "the first stale hash surfaced a merge wait: $(cat "$dir/watch.out")"
-    run_case_rounds "$dir" grok 1 300 2
-    grep -F 'monitoring a PR with no CI checks, deferral age' "$dir/watch.out" >/dev/null \
-      || fail "a no-CI merge monitor behind '$last' lost its bounded reminder: $(cat "$dir/watch.out")"
-    grep -F 'possible wedge' "$dir/watch.out" >/dev/null \
-      && fail "a rechecked no-CI merge monitor was called a wedge: $(cat "$dir/watch.out")"
+    timer="$dir/state/.stale-since-test_fm-run"
+    before=$(( $(date +%s) - 100 ))
+    printf '%s\n' "$before" > "$timer"
+    run_case_rounds "$dir" grok 1 60 2
+    [ ! -s "$dir/watch.out" ] || fail "the active monitor's recheck was not silent"
+    [ "$(cat "$timer")" -gt "$before" ] || fail "the active monitor did not get rechecked"
     cat > "$dir/axi-status" <<EOF
 run:
   id: "01RUN"
@@ -4430,8 +4431,8 @@ run:
   outcome: passed
 EOF
     run_case_rounds "$dir" grok 1 80
-    [ ! -s "$dir/watch.out" ] || fail "the completed merge monitor surfaced as stale: $(cat "$dir/watch.out")"
-    [ ! -e "$dir/state/.writing-since-test_fm-run" ] || fail "the completed merge monitor kept its deferral"
+    grep -F 'possible wedge' "$dir/watch.out" >/dev/null \
+      || fail "a finished run still exempted its stale worker: $(cat "$dir/watch.out")"
   done
   pass "a run whose only active step is a no-CI merge monitor counts as waiting"
 }
@@ -4446,9 +4447,51 @@ test_no_ci_monitor_does_not_hide_foreground_stall() {
   set_mtime $(( $(date +%s) - 500 )) "$state/run.turn-ended"
   prime_turnend_seen "$state/run.turn-ended"
   FM_BUSY_TURN_MAX_SECS=1 run_case_rounds "$dir" pi 1 100
-  grep -Eq '^stale: test:fm-run \(busy [0-9]+s, possible wedge' "$dir/watch.out" \
+  grep -Eq '^stale: test:fm-run \(idle [0-9]+s, possible wedge' "$dir/watch.out" \
     || fail "the no-CI monitor hid an overdue foreground turn: $(cat "$dir/watch.out")"
   pass "an overdue foreground turn escalates alongside a no-CI merge monitor"
+}
+
+test_ci_pause_ends_after_worker_activity() {
+  local dir state
+  dir=$(make_run_case ci-paused-worker-resumed 'paused: awaiting external input' ci 'CI checks running')
+  state="$dir/state"
+  run_case_rounds "$dir" grok 1 100
+  [ ! -s "$dir/watch.out" ] && [ -e "$state/.paused-test_fm-run" ] \
+    || fail "the initial CI pause was not tracked: $(cat "$dir/watch.out")"
+  touch "$state/run.turn-ended"
+  prime_turnend_seen "$state/run.turn-ended"
+  run_case_rounds "$dir" grok 1 240
+  grep -F 'possible wedge' "$dir/watch.out" >/dev/null \
+    || fail "the older CI pause hid a stall after the next turn ended: $(cat "$dir/watch.out")"
+
+  dir=$(make_run_case ci-paused-herdr-resumed 'paused: awaiting external input' ci 'CI checks running')
+  state="$dir/state"
+  cat > "$dir/fakebin/herdr" <<'SH'
+#!/usr/bin/env bash
+case "$*" in
+  'pane get w1:p2 --session test') printf '%s\n' '{"result":{"pane":{"pane_id":"w1:p2","terminal_id":"current"}}}' ;;
+  'pane read w1:p2 --source recent --lines 200 --session test') cat "$FM_TEST_WORKER_PANE" ;;
+  'agent get w1:p2 --session test') printf '%s\n' '{"result":{"agent":{"agent":"grok","agent_status":"idle"}}}' ;;
+  *) exit 1 ;;
+esac
+SH
+  chmod +x "$dir/fakebin/herdr"
+  fm_write_meta "$state/run.meta" window=test:w1:p2 "worktree=$dir/wt" kind=ship harness=grok backend=herdr \
+    herdr_terminal_id=current spawn_gen=current
+  FM_TEST_WORKER_PANE="$dir/pane.txt" FM_BACKEND_HERDR_EVENTS_FORCE=0 run_case_rounds "$dir" grok 1 100
+  [ -e "$state/.paused-test_w1_p2" ] || fail "the first Herdr capture did not preserve the pause"
+  printf 'paused: waiting for the upstream release instead\n' >> "$state/run.status"
+  printf '%s' "$(seen_sig "$state/run.status")" > "$state/.seen-run_status"
+  printf 'paused for the upstream release\n' > "$dir/pane.txt"
+  FM_TEST_WORKER_PANE="$dir/pane.txt" FM_BACKEND_HERDR_EVENTS_FORCE=0 run_case_rounds "$dir" grok 1 100
+  [ ! -s "$dir/watch.out" ] && [ -e "$state/.paused-test_w1_p2" ] \
+    || fail "the first Herdr capture after a new declaration expired the pause"
+  printf 'resumed the task and opened the editor\n' > "$dir/pane.txt"
+  FM_TEST_WORKER_PANE="$dir/pane.txt" FM_BACKEND_HERDR_EVENTS_FORCE=0 run_case_rounds "$dir" grok 1 240
+  grep -F 'possible wedge' "$dir/watch.out" >/dev/null \
+    || fail "the older CI pause hid a stall after the recorded Herdr pane changed"
+  pass "worker output and a newer turn end restore attended wedge triage"
 }
 
 test_wedges_outside_a_no_ci_merge_monitor_still_escalate() {
@@ -4853,7 +4896,8 @@ test_busy_declared_pause_is_rechecked_not_wedge_escalated() {
     FM_POLL=1 FM_SIGNAL_GRACE=1 \
     FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 "$WATCH" > "$out" &
   pid=$!
-  wait_poll_cycle "$state" "$pid" || { reap "$pid"; fail "a declared pause on a busy review pane was escalated: $(cat "$out")"; }
+  wait_for_absorbed "$state" "$pid" 'absorbed stale (paused, awaiting external' \
+    || { reap "$pid"; fail "a declared pause on a busy review pane did not enter pause triage: $(cat "$out")"; }
   reap "$pid"
   [ ! -s "$out" ] || fail "a declared pause on a busy review pane printed a wake reason: $(cat "$out")"
   [ -e "$state/.paused-$key" ] || fail "the busy-turn bound did not apply the declared-pause cadence"
@@ -4869,6 +4913,7 @@ test_busy_declared_pause_is_rechecked_not_wedge_escalated() {
   if [ "$(uname)" = Darwin ]; then touch -mt "$(date -r "$back" '+%Y%m%d%H%M.%S')" "$statusf"
   else touch -m -d "@$back" "$statusf"; fi
   sig=$(seen_sig "$statusf"); printf '%s' "$sig" > "$state/.seen-review-scout_status"
+  set_mtime "$(( back - 1 ))" "$state/review-scout.busy-state"
   printf '%s' "$(hash_text "$(cat "$capture_file")")" > "$state/.hash-$key"
   printf '1\n' > "$state/.count-$key"
   : > "$out"
@@ -4899,7 +4944,7 @@ test_busy_declared_pause_is_rechecked_not_wedge_escalated() {
     FM_POLL=1 FM_SIGNAL_GRACE=1 \
     FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 "$WATCH" > "$out" &
   pid=$!
-  wait_poll_cycle "$state" "$pid" || { reap "$pid"; fail "a lifted pause escalated before the wedge threshold: $(cat "$out")"; }
+  wait_numeric_file "$state/.stale-since-$key" 100 || { reap "$pid"; fail "a lifted pause did not restore the wedge timer: $(cat "$out")"; }
   reap "$pid"
   [ -s "$state/.stale-since-$key" ] || fail "a lifted pause did not restore the busy-turn wedge timer"
   [ ! -e "$state/.paused-$key" ] || fail "a lifted pause left stale declared-pause bookkeeping behind"
@@ -6461,6 +6506,7 @@ test_paused_authoritative_working_preserves_wedge_timer
 test_declared_pause_over_a_no_ci_merge_monitor_is_not_a_wedge
 test_undeclared_no_ci_merge_monitor_is_not_a_wedge
 test_no_ci_monitor_does_not_hide_foreground_stall
+test_ci_pause_ends_after_worker_activity
 test_wedges_outside_a_no_ci_merge_monitor_still_escalate
 test_nonterminal_stale_repairs_missing_or_corrupt_timer
 test_wedge_escalation_deferred_while_worktree_is_written

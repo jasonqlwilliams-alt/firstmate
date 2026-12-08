@@ -56,7 +56,7 @@
 #      a ci-step log-tail check overrides working -> done once checks pass, so
 #      a green PR is never silently read as still-validating. The
 #      "no CI checks reported - still monitoring" marker reads done as awaiting
-#      merge; a repository declaring no CI reads working with merge-wait detail.
+#      merge.
 #      Stale triage retains a current pause while a CI monitor is the only active step.
 #      A terminal FAILED run
 #      whose only failure is the ci monitor step, after
@@ -542,19 +542,27 @@ nm_ci_is_only_active_step() {
 # so the last match is current): passed checks mean CI is green right now,
 # still only waiting on merge/close.
 nm_ci_checks_state() {
-  local run_id log_tail marker
+  local run_id log_tail marker pattern
   run_id=$(strip_quotes "$(nm_field id)")
   [ -n "$run_id" ] || { printf 'unknown'; return; }
   log_tail=$(nm_run axi logs --step ci --run "$run_id") || true
   [ -n "$log_tail" ] || { printf 'unknown'; return; }
+  pattern='CI checks passed|no CI checks reported - still monitoring|no CI checks reported yet|checks failed|issues detected|CI checks running|base branch advanced.*re-arming CI monitor timeout'
+  if [ "${1:-0}" = 1 ]; then
+    pattern+='|repository declares no CI \(no_ci: true\).*monitoring until merged or closed|releasing without waiting for the merge'
+  fi
   marker=$(printf '%s\n' "$log_tail" \
-    | grep -E 'CI checks passed|no CI checks reported - still monitoring|repository declares no CI \(no_ci: true\)|no CI checks reported yet|checks failed|issues detected|CI checks running|base branch advanced.*re-arming CI monitor timeout' \
+    | grep -E "$pattern" \
     | tail -1)
+  if [ "${1:-0}" = 1 ]; then
+    case "$marker" in
+      *"releasing without waiting for the merge"*) printf 'unknown'; return ;;
+      *"repository declares no CI (no_ci: true)"*"monitoring until merged or closed"*) printf 'declared-no-ci'; return ;;
+    esac
+  fi
   case "$marker" in
-    # Matched first: the no-CI declaration also says "treating as all checks passed".
-    *"repository declares no CI (no_ci: true)"*) printf 'declared-no-ci' ;;
-    *"no CI checks reported - still monitoring"*) printf 'no-checks' ;;
     *"checks passed"*) printf 'green' ;;
+    *"no CI checks reported - still monitoring"*) printf 'no-checks' ;;
     *"no CI checks reported yet"*|*"checks failed"*|*"issues detected"*|*"CI checks running"*|*"base branch advanced"*"re-arming CI monitor timeout"*) printf 'not-ready' ;;
     *) printf 'unknown' ;;
   esac
@@ -602,6 +610,7 @@ HAVE_RUN=0
 RUN_SOURCE=full
 COARSE_STATUS=""
 ledger_record=""
+STALE_TRIAGE=${FM_CREW_STATE_STALE:-0}
 # Scouts and secondmates never drive a no-mistakes validation of their own
 # worktree, so skip the lookup for them and read state from pane/log directly.
 if [ "$KIND" = ship ] && [ -n "$CREW_BRANCH" ] && command -v no-mistakes >/dev/null 2>&1; then
@@ -645,26 +654,26 @@ if [ -n "$ledger_record" ]; then
   HAVE_RUN=1
   IFS=$' \t' read -r COARSE_STATUS ledger_branch ledger_head _ <<< "$ledger_record"
   RUN_SOURCE=coarse
-  case "$COARSE_STATUS" in
-    running)
-      if [ "$run_branch" = "$ledger_branch" ] \
-        && [[ $(strip_quotes "$(nm_field head)") = "$ledger_head"* ]] \
-        && fm_nm_run_is_active "$RUN_OUT"; then
-        RUN_SOURCE=full
-      else
-        run_id=$(fm_nm_ledger_run_id "$WT" "$ledger_branch" "$COARSE_STATUS" "$ledger_head") || run_id=
-        if [ -n "$run_id" ]; then
-          RUN_OUT=$(nm_run axi status --run "$run_id")
-          if [ "$(strip_quotes "$(nm_field id)")" = "$run_id" ] \
-            && [ "$(strip_quotes "$(nm_field branch)")" = "$ledger_branch" ] \
-            && [[ $(strip_quotes "$(nm_field head)") = "$ledger_head"* ]] \
-            && fm_nm_run_is_active "$RUN_OUT"; then
-            RUN_SOURCE=full
-          fi
+  if [ "$STALE_TRIAGE" != 1 ]; then
+    if [ "$run_branch" = "$ledger_branch" ] && [ -z "${live_record:-}" ]; then RUN_SOURCE=full; fi
+  elif [ "$COARSE_STATUS" = running ]; then
+    if [ "$run_branch" = "$ledger_branch" ] \
+      && [[ $(strip_quotes "$(nm_field head)") = "$ledger_head"* ]] \
+      && fm_nm_run_is_active "$RUN_OUT"; then
+      RUN_SOURCE=full
+    else
+      run_id=$(fm_nm_ledger_run_id "$WT" "$ledger_branch" "$COARSE_STATUS" "$ledger_head") || run_id=
+      if [ -n "$run_id" ]; then
+        RUN_OUT=$(nm_run axi status --run "$run_id")
+        if [ "$(strip_quotes "$(nm_field id)")" = "$run_id" ] \
+          && [ "$(strip_quotes "$(nm_field branch)")" = "$ledger_branch" ] \
+          && [[ $(strip_quotes "$(nm_field head)") = "$ledger_head"* ]] \
+          && fm_nm_run_is_active "$RUN_OUT"; then
+          RUN_SOURCE=full
         fi
       fi
-      ;;
-  esac
+    fi
+  fi
 fi
 
 # --- run-step authoritative path -------------------------------------------
@@ -755,11 +764,11 @@ if [ "$HAVE_RUN" = 1 ]; then
         CI_STEP_STATUS=$(nm_effective_ci_step_status)
         case "$CI_STEP_STATUS" in
           running)
-            if [ "${FM_CREW_STATE_STALE:-0}" = 1 ] && status_is_paused "$LOG_LINE" \
+            if [ "$STALE_TRIAGE" = 1 ] && status_pause_is_current "$STATE" "$ID" "$LOG_LINE" "$LOG" "$META" \
               && nm_ci_is_only_active_step; then
               emit paused run-step "$(status_line_note "$LOG_LINE")${SEP}run monitoring PR"
             fi
-            CI_LOG_STATE=$(nm_ci_checks_state)
+            CI_LOG_STATE=$(nm_ci_checks_state "$STALE_TRIAGE")
             case "$CI_LOG_STATE" in
               green)
                 RUN_STATE="done"
@@ -784,7 +793,7 @@ if [ "$HAVE_RUN" = 1 ]; then
     fi
   fi
 
-  if [ "$RUN_STATE" = working ] && log_reports_ci_ready; then
+  if [ "$RUN_STATE" = working ] && [ "$RUN_DETAIL" != "$FM_CREW_STATE_NO_CI_MERGE_WAIT" ] && log_reports_ci_ready; then
     if [ "$RUN_SOURCE" = coarse ]; then
       emit "done" status-log "$(status_line_note "$LOG_LINE")${SEP}run still monitoring PR"
     fi
@@ -796,10 +805,9 @@ if [ "$HAVE_RUN" = 1 ]; then
     elif [ "$CI_STEP_STATUS" = fixing ]; then
       CI_LOG_STATE=not-ready
     fi
-    case "$CI_LOG_STATE" in
-      not-ready|declared-no-ci) ;;
-      *) emit "done" status-log "$(status_line_note "$LOG_LINE")${SEP}run still monitoring PR" ;;
-    esac
+    if [ "$CI_LOG_STATE" != not-ready ]; then
+      emit "done" status-log "$(status_line_note "$LOG_LINE")${SEP}run still monitoring PR"
+    fi
   fi
 
   # Reconcile the status log. A needs-decision/blocked log line that the run-step

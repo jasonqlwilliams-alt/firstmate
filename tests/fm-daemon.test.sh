@@ -1588,17 +1588,17 @@ test_housekeeping_busy_declared_wait_matures_its_window() {
     dir=$(make_supercase "busy-declared-wait-$case_name")
     state="$dir/state"; fakebin="$dir/fakebin"
     task="held-w12b-$case_name"; win="sess:fm-$task"; pane="$dir/pane.txt"
+    printf 'Working...\n' > "$pane"
+    fm_write_meta "$state/$task.meta" "window=$win" "worktree=$dir/wt" "kind=ship" "harness=pi"
+    gen=$("$ROOT/bin/fm-busy-event.sh" arm "$state" "$task")
+    "$ROOT/bin/fm-busy-event.sh" apply "$state" "$task" busy --gen "$gen" \
+      --source pi-ext --event agent-start
     case "$case_name" in
       paused) printf 'paused: the audit engine is running to completion\n' > "$state/$task.status"
               digest="awaiting external" ;;
       captain-held) printf 'captain-held [key=route]: tracked by task-decision-route\n' > "$state/$task.status"
               digest="awaiting the captain" ;;
     esac
-    printf 'Working...\n' > "$pane"
-    fm_write_meta "$state/$task.meta" "window=$win" "worktree=$dir/wt" "kind=ship" "harness=pi"
-    gen=$("$ROOT/bin/fm-busy-event.sh" arm "$state" "$task")
-    "$ROOT/bin/fm-busy-event.sh" apply "$state" "$task" busy --gen "$gen" \
-      --source pi-ext --event agent-start
     key=$(printf '%s' "$task" | tr ':/.' '___')
     PATH="$fakebin:$PATH" FM_FAKE_TMUX_WINDOW="$win" FM_FAKE_TMUX_CAPTURE="$pane" \
       FM_STATE_OVERRIDE="$state" stale_window_is_busy "$win" "$state" "$task" \
@@ -1810,11 +1810,11 @@ test_housekeeping_persistent_stale_escalates() {
 }
 
 test_afk_merge_wait_is_rechecked_without_escalation() (
-  local dir state win marker detail
+  local dir state win marker detail result gen
   dir=$(make_supercase afk-merge-wait)
   state="$dir/state"; win=sess:fm-merge-wait
   marker="$state/.subsuper-stale-merge-wait"
-  fm_write_meta "$state/merge-wait.meta" "window=$win" "backend=tmux" "kind=ship"
+  fm_write_meta "$state/merge-wait.meta" "window=$win" "backend=tmux" "kind=ship" "harness=pi"
   printf 'idle prompt $\n' > "$dir/pane.txt"
   printf 'done: PR ready for review\n' > "$state/merge-wait.status"
   seen_through "$state" merge-wait
@@ -1837,17 +1837,15 @@ EOF
 
   handle_wake "stale: $win (idle 500s, possible wedge, escalation 2)" "$state"
   [ ! -s "$state/.subsuper-escalations" ] || fail "a queued wedge superseded the current merge wait"
-  printf 'state: done · source: run-step · run passed: PR merged/closed\n' > "$state/crew-state.out"
-  printf '%s\n' "$(( $(date +%s) - 500 ))" > "$marker"
-  housekeeping "$state"
-  assert_absent "$marker" "a completed merge monitor kept its recheck"
-  [ ! -s "$state/.subsuper-escalations" ] || fail "the completed merge monitor escalated"
-
-  printf 'working: validating again\n' >> "$state/merge-wait.status"
-  printf 'state: working · source: run-step · validating (running)\n' > "$state/crew-state.out"
-  printf '%s\n' "$(( $(date +%s) - 500 ))" > "$marker"
-  housekeeping "$state"
-  assert_contains "$(cat "$state/.subsuper-escalations")" "possible wedge" "the stale lane stopped escalating after the merge wait lifted"
+  for result in 'done · source: run-step · run passed: PR merged/closed' \
+    'failed · source: run-step · run failed' 'failed · source: run-step · run cancelled' \
+    'working · source: run-step · validating (running)'; do
+    : > "$state/.subsuper-escalations"
+    printf 'state: %s\n' "$result" > "$state/crew-state.out"
+    printf '%s\n' "$(( $(date +%s) - 500 ))" > "$marker"
+    housekeeping "$state"
+    assert_contains "$(cat "$state/.subsuper-escalations")" "possible wedge" "ordinary stale triage did not resume after the merge wait"
+  done
 
   : > "$state/.subsuper-escalations"
   printf 'state: working · source: run-step · no CI checks reported: PR awaiting merge\n' > "$state/crew-state.out"
@@ -1856,14 +1854,40 @@ EOF
   assert_contains "$(cat "$state/.subsuper-escalations")" "blocked: release owner must approve" "merge wait swallowed the actionable status"
   assert_not_contains "$(cat "$state/.subsuper-escalations")" "possible wedge" "the actionable status carried an obsolete wedge label"
 
-  for detail in 'busy 500s, possible wedge, escalation 3' \
+  gen=$("$ROOT/bin/fm-busy-event.sh" arm "$state" merge-wait)
+  "$ROOT/bin/fm-busy-event.sh" apply "$state" merge-wait busy --gen "$gen" --source pi-ext --event agent-start
+  stale_window_is_busy "$win" "$state" merge-wait || fail "the foreground alert fixture is idle"
+  for detail in 'idle 500s, possible wedge, escalation 3' \
     "unread firstmate instruction: $state/merge-wait.inbox/001.msg still unhandled" \
     "steering-inbox ladder bookkeeping unwritable: $state/merge-wait.inbox/.ring-state"; do
     : > "$state/.subsuper-escalations"
     handle_wake "stale: $win ($detail)" "$state"
     assert_contains "$(cat "$state/.subsuper-escalations")" "$detail" "a merge wait hid an independent alert"
   done
-  pass "away supervision retires completed waits and surfaces independent stalls"
+  pass "away supervision rechecks current merge waits and surfaces independent stalls"
+)
+
+test_afk_pause_ends_after_worker_activity() (
+  local dir state task=resumed win=sess:fm-resumed gen
+  dir=$(make_supercase afk-pause-activity); state="$dir/state"
+  fm_write_meta "$state/$task.meta" "window=$win" "backend=tmux" "kind=ship" "harness=pi"
+  printf 'idle prompt\n' > "$dir/pane.txt"
+  printf 'paused: postponed the follow-up\n' > "$state/$task.status"
+  export PATH="$dir/fakebin:$PATH" FM_STATE_OVERRIDE="$state" FM_FAKE_TMUX_WINDOW="$win" \
+    FM_FAKE_TMUX_CAPTURE="$dir/pane.txt" FM_ESCALATE_BATCH_SECS=999999 FM_STALE_ESCALATE_SECS=240
+  handle_wake "stale: $win" "$state"
+  assert_present "$state/.subsuper-paused-$task" "the initial pause did not defer stale triage"
+  touch -t 200001010000 "$state/$task.status"
+  gen=$("$ROOT/bin/fm-busy-event.sh" arm "$state" "$task")
+  "$ROOT/bin/fm-busy-event.sh" apply "$state" "$task" busy --gen "$gen" --source pi-ext --event agent-start
+  "$ROOT/bin/fm-busy-event.sh" apply "$state" "$task" idle --gen "$gen" --source pi-ext --event agent-settled
+  housekeeping "$state"
+  assert_absent "$state/.subsuper-paused-$task" "activity after the pause left it active"
+  assert_present "$state/.subsuper-stale-$task" "away supervision did not return to ordinary stale tracking"
+  printf '1\n' > "$state/.subsuper-stale-$task"
+  housekeeping "$state"
+  assert_contains "$(cat "$state/.subsuper-escalations")" "possible wedge" "the obsolete pause hid the later stall"
+  pass "away stale tracking resumes after a new worker turn"
 )
 
 test_housekeeping_resumed_stale_cleared() {
@@ -3467,6 +3491,7 @@ test_housekeeping_migrates_watcher_unpaused_marker_to_clear
 test_housekeeping_seeds_pause_marker_from_status
 test_housekeeping_persistent_stale_escalates
 test_afk_merge_wait_is_rechecked_without_escalation || exit 1
+test_afk_pause_ends_after_worker_activity || exit 1
 test_housekeeping_resumed_stale_cleared
 test_housekeeping_paused_resurfaces_and_resets
 test_housekeeping_captain_held_resurfaces_and_resets

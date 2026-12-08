@@ -220,6 +220,53 @@ status_is_paused_or_captain_held() {  # <status-line>
   status_is_paused "$line" || status_is_captain_held "$line"
 }
 
+hash_pane() {
+  if command -v md5 >/dev/null 2>&1; then md5 -q; else md5sum | cut -d' ' -f1; fi
+}
+
+window_key() {  # <window>
+  local key=${1//:/_}
+  key=${key//\//_}
+  printf '%s' "${key//./_}"
+}
+
+pane_hash_prefix() {  # <backend> <window> <meta>
+  local backend=$1 win=$2 meta=$3 incarnation owner
+  case "$backend" in herdr|zellij) ;; *) return 0 ;; esac
+  incarnation=$(fm_backend_endpoint_incarnation "$meta") || return 1
+  case "$incarnation" in "$backend:$win"$'\t'*) ;; *) return 1 ;; esac
+  owner=$(printf '%s\t%s' "${meta##*/}" "$incarnation" | hash_pane) || return 1
+  printf '%s\t' "$owner"
+}
+
+status_pause_is_current() {  # <state> <task> <line> [status-file] [meta-file]
+  local state=$1 task=$2 status=${4:-"$1/$2.status"} meta=${5:-"$1/$2.meta"}
+  local event verdict source win hash prefix capture
+  status_is_paused "$3" || return 1
+  for event in "$state/$task.turn-ended" "$state/$task.progress"; do
+    [ ! -f "$event" ] || [ ! "$event" -nt "$status" ] || [ "$meta" -nt "$event" ] || return 1
+  done
+  if [ -f "$state/$task.busy-state" ] && [ "$state/$task.busy-state" -nt "$status" ] \
+    && verdict=$(fm_busy_record_read "$state" "$task"); then
+    source=${verdict#* }; source=${source%% *}
+    case "$verdict:$source" in
+      unknown\ *:*|*:fm-*) ;;
+      *) fm_busy_source_trusted "$(fm_meta_get "$meta" harness)" "$source" && return 1 ;;
+    esac
+  fi
+  win=$(fm_backend_target_of_meta "$meta") || return 0
+  hash="$state/.hash-$(window_key "$win")"
+  [ -f "$hash" ] && [ "$hash" -nt "$status" ] || return 0
+  prefix=$(pane_hash_prefix "$(fm_backend_of_meta "$meta")" "$win" "$meta") || return 0
+  [ -n "$prefix" ] || return 0
+  capture=$(cat "$hash" 2>/dev/null) || return 0
+  if [[ "$capture" = "$prefix"* && ${capture#"$prefix"} =~ ^[0-9a-f]{32}$ ]]; then return 1; fi
+}
+
+status_wait_is_current() {  # <state> <task> <line>
+  status_is_captain_held "$3" || status_pause_is_current "$@"
+}
+
 # A condition-aware declared wait: a `paused:` line may say WHEN it expects to
 # clear with `until <YYYY-MM-DDTHH:MM[:SS]Z>` anywhere in its text (UTC only, so
 # no local-zone guess is ever recorded). Prints that time as epoch seconds so a
@@ -1933,7 +1980,6 @@ status_span_has_actionable() {  # <status-file> <start-offset>
 #             pause (paused:), which is EXPECTED to idle;
 #   paused-run - in stale triage, a current pause during an attributed CI-only monitor;
 #   merge-wait - in stale triage, the attributed run only monitors a no-CI PR;
-#   completed - in stale triage, a terminal successful run;
 #   none    - neither, so the wake must surface (a stopped/finished/parked/failed/
 #             torn-down/unknown crew, or an unreadable verdict).
 # One fm-crew-state.sh read serves all absorb reasons at once. Reading the state
@@ -1953,8 +1999,6 @@ crew_absorb_class() {  # <id> [stale]
     case "$line" in
       "state: paused · source: run-step · "*) printf 'paused-run'; return ;;
       "state: working · source: run-step · $FM_CREW_STATE_NO_CI_MERGE_WAIT"*) printf 'merge-wait'; return ;;
-      "state: done · source: run-step · run passed: PR merged/closed"*|\
-      "state: done · source: run-step · run completed"*) printf 'completed'; return ;;
     esac
   fi
   case "$line" in state:*) ;; *) printf 'none'; return ;; esac
