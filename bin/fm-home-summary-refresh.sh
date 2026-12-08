@@ -96,23 +96,18 @@ if [ "$HOME_SUMMARY_MODE" = parent ]; then
   # Live parents have distinct PIDs. Randomness also separates attempts across
   # PID reuse, including leftovers from a terminated parent.
   run_id="$$.$RANDOM.$RANDOM"
-elif [ "$HOME_SUMMARY_MODE" = worker ]; then
+elif [ "$HOME_SUMMARY_MODE" != log-failure ]; then
   run_id=${2:-}
   case "$run_id" in
     ''|*[!0-9.]*) exit 2 ;;
   esac
-fi
-if [ "$HOME_SUMMARY_MODE" = parent ] || [ "$HOME_SUMMARY_MODE" = worker ]; then
   publication_path="$STATE/.home-summary.json.$run_id"
   diagnostic_path="$STATE/.home-summary-error.$run_id"
 fi
 
 home_summary_sweep_orphans() {
   local path pid
-  fm_lock_try_acquire "$REFRESH_LOCK" same-owner || return 0
-  HOME_SUMMARY_LOCK_HELD=1
-  find "$STATE/." -maxdepth 1 -type f -name '.home-summary.*' -size 0 -exec rm -f -- {} +
-  for path in "$REFRESH_LOCK".owner.*; do
+  while IFS= read -r -d '' path; do
     [[ ! -L "$path" && -d "$path" ]] || continue
     [ "${path##*/}" != "${FM_LOCK_OWNER_DIR##*/}" ] || continue
     # A waiter can create its directory before it writes its PID. Use the
@@ -121,7 +116,9 @@ home_summary_sweep_orphans() {
     if fm_lock_recheck_stale_owner "$path" "" "$pid" same-owner; then
       fm_lock_discard_owner "$path"
     fi
-  done
+  done < <(find "$STATE/." -maxdepth 1 \
+    \( -type f -name '.home-summary.*' -size 0 -exec rm -f -- {} + \) -o \
+    \( -type d -name "${REFRESH_LOCK##*/}.owner.*" -print0 \))
 }
 
 # shellcheck disable=SC2329 # Invoked by the signal and EXIT traps below.
@@ -155,6 +152,7 @@ home_summary_refresh_once() {
     fm_lock_acquire_wait "$REFRESH_LOCK"
   fi
   HOME_SUMMARY_LOCK_HELD=1
+  home_summary_sweep_orphans >/dev/null 2>&1 || true
   # Create both files under the lock so an orphan sweep cannot see a live
   # refresh's empty files. Noclobber retains exclusive creation.
   (umask 077; set -C; : > "$publication_path") || {
@@ -266,7 +264,10 @@ fi
 if [ "$HOME_SUMMARY_MODE" = sweep-orphans ]; then
   trap home_summary_cleanup EXIT
   trap 'exit 143' TERM
-  home_summary_sweep_orphans
+  rm -f -- "$publication_path" "$diagnostic_path" 2>/dev/null || true
+  fm_lock_try_acquire "$REFRESH_LOCK" same-owner || exit 0
+  HOME_SUMMARY_LOCK_HELD=1
+  home_summary_sweep_orphans || true
   exit 0
 fi
 
@@ -280,8 +281,7 @@ if [ "$HOME_SUMMARY_MODE" = parent ]; then
   else
     refresh_rc=$?
   fi
-  rm -f -- "$publication_path" "$diagnostic_path" 2>/dev/null || true
-  fm_run_timed 2 "$SCRIPT_DIR/fm-home-summary-refresh.sh" --_sweep-orphans \
+  fm_run_timed 2 "$SCRIPT_DIR/fm-home-summary-refresh.sh" --_sweep-orphans "$run_id" \
     >/dev/null 2>&1 || true
   if [ "$BEST_EFFORT" -eq 1 ]; then
     if [ "$refresh_rc" -eq 124 ]; then

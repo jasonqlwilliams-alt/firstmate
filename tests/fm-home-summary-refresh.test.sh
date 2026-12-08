@@ -345,6 +345,26 @@ jq -e '
   || fail "fleet snapshot did not consume the published local ledger: $(jq -c '.secondmate_current.records[0]' "$TMP_ROOT/parent-snapshot.json")"
 pass "fleet snapshot consumes the published local ledger by default"
 
+legacy_orphan="$HOME_DIR/state/.home-summary.json.orphan"
+legacy_lock="$HOME_DIR/state/.home-summary-refresh.lock"
+touch "$legacy_orphan" || fail "could not seed the orphaned publication file"
+mkdir "$legacy_lock.owner.dead" "$legacy_lock.owner.live" \
+  || fail "could not seed the detached refresh lock owners"
+dead_pid=$(bash -c 'printf "%s\n" "$$"')
+printf '%s\n' "$dead_pid" > "$legacy_lock.owner.dead/pid"
+printf '%s\n' "$$" > "$legacy_lock.owner.live/pid"
+run_writer "$NOW_ONE" "$EPOCH_ONE" || fail "refresh failed with legacy orphans present"
+[[ ! -e "$legacy_orphan" && ! -e "$legacy_lock.owner.dead" ]] \
+  || fail "successful refresh left eligible orphans behind"
+[ -f "$legacy_lock.owner.live/pid" ] || fail "successful refresh removed a live owner"
+jq -e --arg now "$NOW_ONE" --argjson epoch "$EPOCH_ONE" '
+  .generated == $now and .generated_epoch == $epoch
+' "$HOME_DIR/state/home-summary.json" >/dev/null \
+  || fail "refresh did not publish the new ledger after sweeping orphans"
+rm -f "$legacy_lock.owner.live/pid"
+rmdir "$legacy_lock.owner.live"
+pass "successful refresh publishes and sweeps legacy orphans"
+
 # Restore the established ledger, then stop a real writer while its real producer
 # is blocked in a current-state read. The prior ledger must remain byte-identical
 # and valid because no partial producer output is ever published at its path.
