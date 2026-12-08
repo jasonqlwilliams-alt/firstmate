@@ -525,14 +525,14 @@ The chat host reports **Board feedback acknowledged** after the protected acknow
 The runner applies the capture classifier to explicit acknowledgement, automatic marker writes, and historical marker checks.
 Ordinary acknowledgement accepts complete prompt blocks with zero assignments, including supported footerless captures, and supported empty-close and poll-error envelopes.
 Captures whose content cannot establish the assignment classification stay pending for explicit supervisor resolution, including captures with historical capability stamps or handled markers.
-A capture that was marked handled before this requirement and cannot meet it can be retired with `bin/fm-procevent.sh retire-capture <source-id> <sequence>`.
-That command requires the existing handled marker, records the retirement against the captured bytes, and publishes or confirms nothing.
+A Lavish capture that decodes successfully as carrying helper requests and still has its empty handled marker from before this requirement can be retired with `bin/fm-procevent.sh retire-capture <source-id> <sequence>`.
+That command records retirement for the exact source, sequence, and captured bytes without publishing or confirming helper outcomes.
 Resolve the handled-marker upgrade path before enabling any surface, because an unreadable legacy handled marker can leave a settled capture pending when the protected publisher runs under a separate Unix UID.
 Resolve the lack of chat-surface binding for acknowledgement before enabling any surface, because a replacement surface can currently acknowledge another surface's settled capture.
 A legacy Lavish Send & End message with unescaped double quotes in the unquoted `prompt` field of a `uid,prompt,selector,tag,text` row stays pending until the supervisor resolves it manually.
 Explicit `fm-procevent.sh handled` can decode ordinary Lavish feedback twice because the durable marker write verifies the capture again under the source lock.
 History discovery and pending-workset recovery batch their Lavish marker checks.
-If the decoder is unavailable, those markers stay unresolved until it returns.
+If the decoder is unavailable, captures that still need classification stay unresolved until it returns.
 Protected preview and publication require a complete capture with assignments.
 See the [assignment and acknowledgement fixtures](verification/process-event-sources.md#protected-bearings-assignment-fixtures) for the verification entry points.
 

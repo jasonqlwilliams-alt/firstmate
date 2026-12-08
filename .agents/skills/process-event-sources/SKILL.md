@@ -116,8 +116,8 @@ Two rules the commands cannot enforce for you:
   bin/fm-procevent.sh handled <source-id> <sequence>
   ```
   This call is atomically deduplicated by the exact source and sequence: it prints `handled: <id> <seq>` only the first time and `already-handled: <id> <seq>` on every repeat, so a paired effect gated on that distinction is never authorized twice. Reading the event line or the result file is not handling - only this call durably retires the wake, so call it every time, including on a repeat wake for a sequence you already acted on.
-: If `handled` refuses a Lavish capture and names `retire-capture`, that capture already has a handled marker.
-  Once you have confirmed it was handled before the protected-outcome upgrade, run the `bin/fm-procevent.sh retire-capture <source-id> <sequence>` command it printed; never create a marker by hand to reach this path.
+: If `handled` reports that a Lavish capture requires protected outcomes and offers `retire-capture`, confirm it was handled before the upgrade and run the command it printed.
+  Follow the [legacy retirement requirements](../../../docs/configuration.md#bearings-assignment-routing) and preserve the original handled marker.
 : Ask the adapter what the result means rather than parsing it yourself.
   `bin/fm-procevent.sh classify <result-file>` routes through the immutable built-in or extension identity captured with that result; for Lavish, its existing direct command returns `feedback`, `ended`, `waiting`, `missing`, or `unknown`.
   Consume a Lavish capture with `bin/fm-procevent-lavish.sh read <result-file>` rather than grepping the raw file: that command reports declared and presented item counts plus a completeness verdict, enumerates every captured queued item while retaining supplied element identity, and surfaces a `tag=message` session-ending message as its own field.

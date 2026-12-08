@@ -272,19 +272,25 @@ seed_pick() {  # <sequence> [footer]
 }
 seed_pick 1; : > "$RETIRE_INBOX/old-board.1.handled"
 seed_pick 2 'next_step: "cut off'; : > "$RETIRE_INBOX/old-board.2.handled"
-seed_pick 3
+cp "$RETIRE_INBOX/old-board.1.result" "$RETIRE_INBOX/old-board.3.result"
+cp "$RETIRE_INBOX/old-board.1.adapter" "$RETIRE_INBOX/old-board.3.adapter"
 for _ in 1 2; do
   out=$(pe "$HRETIRE" reconcile)
-  assert_contains "$out" "published=3" "each historical pick re-announces until it is retired"
+  assert_contains "$out" "published=3" "the historical pick and unresolved captures re-announce"
 done
-for seq in 1 2; do
-  rc=0; out=$(pe "$HRETIRE" handled old-board "$seq" 2>&1) || rc=$?
-  assert_equals 1 "$rc" "plain acknowledgement still refuses historical pick $seq"
-  assert_contains "$out" "retire-capture old-board $seq" "the refusal names the way out for pick $seq"
-done
+rc=0; out=$(pe "$HRETIRE" handled old-board 1 2>&1) || rc=$?
+assert_equals 1 "$rc" "plain acknowledgement still refuses the historical pick"
+assert_contains "$out" "retire-capture old-board 1" "the refusal names the way out for the historical pick"
+rc=0; out=$(pe "$HRETIRE" handled old-board 2 2>&1) || rc=$?
+assert_equals 1 "$rc" "plain acknowledgement refuses the clipped capture"
+assert_not_contains "$out" "bin/fm-procevent.sh retire-capture " "a clipped capture is not offered retirement"
+rc=0; pe "$HRETIRE" retire-capture old-board 2 >/dev/null 2>&1 || rc=$?
+assert_equals 1 "$rc" "retirement refuses the clipped capture"
+assert_absent "$RETIRE_INBOX/old-board.2.retired" "the clipped capture gains no retirement record"
+assert_present "$RETIRE_INBOX/.pending/old-board.2" "the clipped capture stays pending"
 rc=0; out=$(pe "$HRETIRE" handled old-board 3 2>&1) || rc=$?
 assert_equals 1 "$rc" "plain acknowledgement refuses a new pick"
-assert_not_contains "$out" "retire-capture" "a new pick is not offered retirement"
+assert_not_contains "$out" "bin/fm-procevent.sh retire-capture " "a new pick is not offered retirement"
 rc=0; out=$(pe "$HRETIRE" retire-capture old-board 3 2>&1) || rc=$?
 [ "$rc" -ne 0 ] || fail "a new pick skipped the protected outcome: $out"
 assert_contains "$out" "no handled marker" "the new-pick refusal states its reason"
@@ -293,32 +299,86 @@ assert_absent "$RETIRE_INBOX/old-board.3.handled" "a refused retirement leaves n
 rc=0; pe "$HRETIRE" retire-capture old-board 4 >/dev/null 2>&1 || rc=$?
 [ "$rc" -ne 0 ] || fail "a missing capture was retired"
 
-for seq in 1 2; do
-  assert_equals "retired-capture: old-board $seq" "$(pe "$HRETIRE" retire-capture old-board "$seq")" "historical pick $seq retires"
-  assert_equals "already-handled: old-board $seq" "$(pe "$HRETIRE" retire-capture old-board "$seq")" "retiring pick $seq repeats safely"
-  assert_equals "already-handled: old-board $seq" "$(pe "$HRETIRE" handled old-board "$seq")" "acknowledgement honors retired pick $seq"
+RETIRE_READ_BIN=$(fm_fakebin "$TMP_ROOT/retirement-read")
+RETIRE_REAL_CAT=$(command -v cat)
+cat > "$RETIRE_READ_BIN/cat" <<'SH'
+#!/usr/bin/env bash
+if [ "$#" -eq 1 ] && [ "$1" = "$FM_TEST_FAILED_CAPTURE_READ" ]; then
+  printf 'partial capture read'
+  exit 1
+fi
+exec "$FM_TEST_RETIRE_REAL_CAT" "$@"
+SH
+chmod +x "$RETIRE_READ_BIN/cat"
+for suffix in adapter result; do
+  rc=0
+  PATH="$RETIRE_READ_BIN:$PATH" FM_TEST_RETIRE_REAL_CAT="$RETIRE_REAL_CAT" \
+    FM_TEST_FAILED_CAPTURE_READ="$RETIRE_INBOX/old-board.1.$suffix" \
+    pe "$HRETIRE" retire-capture old-board 1 >/dev/null 2>&1 || rc=$?
+  assert_equals 1 "$rc" "a partial $suffix read cannot retire the capture"
+  assert_absent "$RETIRE_INBOX/old-board.1.retired" "a partial $suffix read leaves no record"
+  assert_present "$RETIRE_INBOX/.pending/old-board.1" "a partial $suffix read keeps the wake pending"
 done
+assert_equals "retired-capture: old-board 1" "$(pe "$HRETIRE" retire-capture old-board 1)" "the historical pick retires"
+
+RETIRE_NO_CODEC_BIN=$(fm_fakebin "$TMP_ROOT/retirement-no-codec")
+fm_fake_exit0 "$RETIRE_NO_CODEC_BIN" lavish-axi
+assert_equals "already-handled: old-board 1" "$(PATH="$RETIRE_NO_CODEC_BIN:$PATH" pe "$HRETIRE" retire-capture old-board 1)" \
+  "retiring the same pick repeats safely without the decoder"
+assert_equals "already-handled: old-board 1" "$(PATH="$RETIRE_NO_CODEC_BIN:$PATH" pe "$HRETIRE" handled old-board 1)" \
+  "acknowledgement honors the retired pick without the decoder"
 : > "$HRETIRE/state/.wake-queue"
 out=$(pe "$HRETIRE" reconcile)
-assert_contains "$out" "published=1" "only the new pick is still announced"
-assert_equals "check: procevent lavish old-board 3" "$(wake_payloads "$HRETIRE")" "retired picks stay silent"
+assert_contains "$out" "published=2" "the clipped capture and new pick are still announced"
+assert_equals $'check: procevent lavish old-board 2\ncheck: procevent lavish old-board 3' \
+  "$(wake_payloads "$HRETIRE")" "the retired pick stays silent"
 # Rebuild the whole workset, with stale membership for a retired capture.
 rm -r "$RETIRE_INBOX/.pending"
 mkdir "$RETIRE_INBOX/.pending"; : > "$RETIRE_INBOX/.pending/old-board.1"
 out=$(pe "$HRETIRE" reconcile)
-assert_contains "$out" "published=1" "retired picks survive a full rescan"
+assert_contains "$out" "published=2" "retirement survives a full rescan"
 assert_absent "$RETIRE_INBOX/.pending/old-board.1" "a rescan drops stale membership of a retired pick"
 
-# Neither other bytes nor another sequence may inherit a retirement.
-printf 'help: changed\n' >> "$RETIRE_INBOX/old-board.1.result"
-cp "$RETIRE_INBOX/old-board.2.retired" "$RETIRE_INBOX/old-board.3.retired"
+cp "$RETIRE_INBOX/old-board.1.retired" "$RETIRE_INBOX/old-board.3.retired"
 : > "$RETIRE_INBOX/old-board.3.handled"
 rm -r "$RETIRE_INBOX/.pending"
-out=$(pe "$HRETIRE" reconcile)
-assert_contains "$out" "published=2" "a retirement record covers only its own capture"
-rm "$RETIRE_INBOX/old-board.2.handled"
-rc=0; pe "$HRETIRE" handled old-board 2 >/dev/null 2>&1 || rc=$?
+: > "$HRETIRE/state/.wake-queue"
+pe "$HRETIRE" reconcile >/dev/null
+assert_equals $'check: procevent lavish old-board 2\ncheck: procevent lavish old-board 3' \
+  "$(wake_payloads "$HRETIRE")" "the byte-identical destination stays pending at its own sequence"
+rc=0; pe "$HRETIRE" handled old-board 3 >/dev/null 2>&1 || rc=$?
+assert_equals 1 "$rc" "acknowledgement also rejects the copied retirement record"
+
+rm "$RETIRE_INBOX/old-board.1.handled"
+rc=0; pe "$HRETIRE" handled old-board 1 >/dev/null 2>&1 || rc=$?
 assert_equals 1 "$rc" "a retirement record without its handled marker proves nothing"
+: > "$RETIRE_INBOX/old-board.1.handled"
+printf 'help: changed\n' >> "$RETIRE_INBOX/old-board.1.result"
+rm -r "$RETIRE_INBOX/.pending"
+: > "$HRETIRE/state/.wake-queue"
+pe "$HRETIRE" reconcile >/dev/null
+assert_contains "$(wake_payloads "$HRETIRE")" "check: procevent lavish old-board 1" "changed bytes invalidate retirement"
+
+sed 's/^  1,.*/  1,Ordinary feedback,form,message,Looks good/' \
+  "$RETIRE_INBOX/old-board.3.result" > "$RETIRE_INBOX/old-board.5.result"
+printf 'lavish\n' > "$RETIRE_INBOX/old-board.5.adapter"
+assert_equals "handled: old-board 5" "$(pe "$HRETIRE" handled old-board 5)" "ordinary feedback can be acknowledged"
+assert_equals "already-handled: old-board 5" "$(pe "$HRETIRE" retire-capture old-board 5)" \
+  "ordinary feedback is already handled with the decoder available"
+rc=0; out=$(PATH="$RETIRE_NO_CODEC_BIN:$PATH" pe "$HRETIRE" handled old-board 5 2>&1) || rc=$?
+assert_equals 1 "$rc" "ordinary feedback cannot be classified without the decoder"
+assert_not_contains "$out" "bin/fm-procevent.sh retire-capture " "decoder failure offers no retirement"
+rc=0; PATH="$RETIRE_NO_CODEC_BIN:$PATH" pe "$HRETIRE" retire-capture old-board 5 >/dev/null 2>&1 || rc=$?
+assert_equals 1 "$rc" "decoder failure cannot retire ordinary feedback"
+assert_absent "$RETIRE_INBOX/old-board.5.retired" "ordinary feedback gains no retirement record"
+
+printf 'ordinary result\n' > "$RETIRE_INBOX/old-board.6.result"
+printf 'when\n' > "$RETIRE_INBOX/old-board.6.adapter"
+assert_equals "handled: old-board 6" "$(pe "$HRETIRE" handled old-board 6)" "non-Lavish captures can be acknowledged"
+: > "$RETIRE_INBOX/.pending/old-board.6"
+rc=0; pe "$HRETIRE" retire-capture old-board 6 >/dev/null 2>&1 || rc=$?
+assert_equals 1 "$rc" "retirement refuses non-Lavish captures"
+assert_present "$RETIRE_INBOX/.pending/old-board.6" "refusal leaves non-Lavish pending membership alone"
 pass "captures handled before protected outcomes can be retired without opening new picks"
 
 # --- inert with nothing configured ------------------------------------------
