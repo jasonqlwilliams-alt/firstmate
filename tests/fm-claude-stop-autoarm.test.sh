@@ -1630,7 +1630,7 @@ test_stalled_remote_observation_liveness() (
     printf '%s\n' '#!/bin/sh' 'exit 127' > "$dir/no-gnu/timeout"
     chmod 700 "$dir/no-gnu/timeout" || fail "could not mask timeout"
     ln -s timeout "$dir/no-gnu/gtimeout" || fail "could not mask gtimeout"
-    # shellcheck disable=SC2030 # Only this fixture selects the Bash timeout mechanism.
+    # shellcheck disable=SC2030,SC2031 # The PATH override and Bash timeout selection stay in this fixture's subshell and its children.
     export PATH="$dir/no-gnu:$PATH" FM_TIMEOUT_MECHANISM_OVERRIDE=bash
     export FM_FIXTURE_SSH_IGNORES_TERM=1
     cleanup_signal=KILL
