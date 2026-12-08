@@ -10,6 +10,7 @@
 #   fm-procevent-lavish.sh reconciles <result-file>
 #   fm-procevent-lavish.sh assignments <result-file>
 #   fm-procevent-lavish.sh assignments-for-handled <result-file>
+#   fm-procevent-lavish.sh assignments-for-retirement <result-file>
 #   fm-procevent-lavish.sh read <result-file>
 #   fm-procevent-lavish.sh source-id <artifact.html>
 #   fm-procevent-lavish.sh retire <artifact.html>
@@ -659,7 +660,7 @@ case "${1-}" in
   silent)    shift; cmd_silent "$@" ;;
   answers)   shift; cmd_answers "$@" ;;
   reconciles) shift; cmd_reconciles "$@" ;;
-  assignments|assignments-for-handled) cmd_assignments "$@" ;;
+  assignments|assignments-for-handled|assignments-for-retirement) cmd_assignments "$@" ;;
   pending-batch) cmd_pending_batch ;;
   read)      shift; cmd_read "$@" ;;
   ''|-h|--help|help) usage ;;

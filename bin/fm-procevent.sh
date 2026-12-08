@@ -84,11 +84,10 @@
 # retire-capture
 #            Retire one exact capture whose handled marker was written before
 #            protected outcomes were required, so it stops re-announcing.
-#            Requires a Lavish capture classified as carrying helper requests
-#            and its original empty handled marker. The durable record is bound
-#            to the captured bytes. Prints "retired-capture: id seq" the first
-#            time and "already-handled: id seq" for a Lavish capture whose
-#            handling is already settled.
+#            Requires a helper request in a complete Lavish prompt block and
+#            the original empty handled marker. A clipped footer is allowed.
+#            Prints "retired-capture: id seq" on success and "already-handled:
+#            id seq" when a retirement record already matches the capture.
 # retire     Drop a registration, stop a runner this home owns, release the claim.
 #            Idempotent, and still the supported explicit path after a source has
 #            already retired itself on its adapter's terminal verdict. Existing

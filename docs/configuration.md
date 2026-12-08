@@ -525,7 +525,8 @@ The chat host reports **Board feedback acknowledged** after the protected acknow
 The runner applies the capture classifier to explicit acknowledgement, automatic marker writes, and historical marker checks.
 Ordinary acknowledgement accepts complete prompt blocks with zero assignments, including supported footerless captures, and supported empty-close and poll-error envelopes.
 Captures whose content cannot establish the assignment classification stay pending for explicit supervisor resolution, including captures with historical capability stamps or handled markers.
-A Lavish capture that decodes successfully as carrying helper requests and still has its empty handled marker from before this requirement can be retired with `bin/fm-procevent.sh retire-capture <source-id> <sequence>`.
+A Lavish capture with a helper request in a complete prompt block and its original empty handled marker can be retired with `bin/fm-procevent.sh retire-capture <source-id> <sequence>` even if the footer was clipped.
+The command treats an earlier release's marker and a hand-written marker alike, so the operator must confirm that the capture was handled before the upgrade.
 That command records retirement for the exact source, sequence, and captured bytes without publishing or confirming helper outcomes.
 Resolve the handled-marker upgrade path before enabling any surface, because an unreadable legacy handled marker can leave a settled capture pending when the protected publisher runs under a separate Unix UID.
 Resolve the lack of chat-surface binding for acknowledgement before enabling any surface, because a replacement surface can currently acknowledge another surface's settled capture.
@@ -1379,7 +1380,7 @@ A value this command cannot use is refused by name before anything is launched, 
 For Lavish, the runner also persists a bounded framing hint beside the captured prefix so the adapter can recover complete rows at the cutoff without publishing bytes from the discarded fields.
 
 The runner stores the bounded result at mode `0600` before any event references it.
-Across any number of drains and restarts, only a durable handled acknowledgement stops bounded re-announcement of a captured result.
+Bounded re-announcement continues across drains and restarts until the result is durably acknowledged or [retired as a previously handled Lavish capture](#bearings-assignment-routing).
 The `bin/fm-procevent.sh handled` acknowledgement is generation-keyed, private, path-safe, and idempotent.
 It atomically deduplicates by the exact source and sequence, so a paired effect gated on its first-time-vs-repeat report is never authorized twice.
 For the acknowledgement requirements on Lavish captures with helper requests or uncertain classification, see [Bearings assignment routing](#bearings-assignment-routing).
