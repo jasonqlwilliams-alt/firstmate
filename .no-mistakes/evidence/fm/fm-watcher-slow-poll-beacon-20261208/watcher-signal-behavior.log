@@ -1,0 +1,42 @@
+Target 0cd8b413476881e0ad7ec7482522bcd6e02cf7c6
+Base   12d28783c01746fdcb2b7f081759aa7689f771ea
+
+The repository's test_provably_working_signal_absorbed drives the real watcher with a synthetic active status verdict. The manual ownership check simulates loss of the singleton lock during a suspended status read, then starts a second real watcher. The two watchers read synthetic task status.
+
+TARGET | Benign progress signal is absorbed
+Revision: target. Command: bash tests/selected-triage.sh triage absorbed
+ok - a no-verb signal whose crew is provably working is absorbed (no exit, no queue, suppressor advanced, beacon present)
+[state/.watch-triage.log]
+[2026-12-08T08:59:01+0000] absorbed benign signal: <fixture>/state/task.status
+[2026-12-08T08:59:01+0000] active captain backlog hold refresh unavailable; held-lane suppression disabled
+[watch.out]
+(empty)
+[state/.wake-queue]
+(absent)
+[state/.seen-task_status]
+(present and nonempty)
+[state/.last-watcher-beat]
+2026-12-08T08:59:01Z pid=1437159
+Selected case exit status: 0
+Disposable process session exited.
+
+TARGET | Displaced watcher stands down during the signal batch
+Revision: target. Command: bash tests/takeover.sh takeover ownership
+Original watcher PID 1827150 paused in task a. Successor PID 1831119 acquired the lock and published:
+2026-12-08T09:02:26Z pid=1831119
+Displaced watcher exited 0 after task a. Its output and wake queue were empty, and successor lock and beacon were intact.
+Successor output
+signal: a.turn-ended b.turn-ended
+Task signal keys in the successor queue
+a.turn-ended
+b.turn-ended
+Selected case exit status: 0
+Disposable process session exited.
+
+BASE | Displaced watcher continues reading (expected control failure)
+Revision: base. Command: bash tests/takeover.sh takeover ownership
+Original watcher PID 1827146 paused in task a. Successor PID 1831118 acquired the lock and published:
+2026-12-08T09:02:25Z pid=1831118
+not ok - displaced watcher continued reading: a,b
+Selected case exit status: 1
+Disposable process session exited.

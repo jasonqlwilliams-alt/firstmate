@@ -1,0 +1,53 @@
+Default 300-second watcher grace, real wall clock
+Target 0cd8b413476881e0ad7ec7482522bcd6e02cf7c6
+Base   12d28783c01746fdcb2b7f081759aa7689f771ea
+
+A disposable fixture supplies synthetic no-mistakes responses via the CLI boundary.
+The real task-state reader, watcher, guard, arm wrapper and Stop hook run locally.
+The shell parent supplies Claude's Stop event JSON and isolated session ownership.
+The target probe matches the hook's bounded signal preview against the original
+watcher's output and checks the complete set of persisted wake queue keys.
+Fixture paths are abbreviated.
+
+TARGET | Expected handling turn for the original watcher
+Revision: target. Command: bash tests/default-window.sh default target
+Using the real watcher, task-state reader, guard and Stop hook with 35 local task repos.
+Watcher and guard use the default 300s grace. Each of the first 34 status replies waits 9.2s.
+After 322s wall time: 34 status replies complete, final read open, watcher PID 2232486 alive, beacon age 0s.
+[Guard]
+(silent)
+watcher: attached pid=2232486 (beacon 0s)
+Watcher arm exited 0. Stop hook exited 2.
+[Watcher]
+watcher: started pid=2232486 (beacon fresh)
+signal: task-01.turn-ended task-02.turn-ended task-03.turn-ended task-04.turn-ended task-05.turn-ended task-06.turn-ended task-07.turn-ended task-08.turn-ended task-09.turn-ended task-10.turn-ended task-11.turn-ended task-12.turn-ended task-13.turn-ended task-14.turn-ended task-15.turn-ended task-16.turn-ended task-17.turn-ended task-18.turn-ended task-19.turn-ended task-20.turn-ended task-21.turn-ended task-22.turn-ended task-23.turn-ended task-24.turn-ended task-25.turn-ended task-26.turn-ended task-27.turn-ended task-28.turn-ended task-29.turn-ended task-30.turn-ended task-31.turn-ended task-32.turn-ended task-33.turn-ended task-34.turn-ended task-35.turn-ended
+[Stop hook]
+firstmate watcher wake - one supervision event needs a handling turn now.
+signal: task-01.turn-ended task-02.turn-ended task-03.turn-ended task-04.turn-ended task-05.turn-ended task-06.turn-ended task-07.turn-ended task-08.turn-ended task-09.turn-ended task-10.turn-ended task-11.turn-ended task-12.turn-ended task-13.turn-ended task-14.turn-ended task-15.turn-ended task-16.turn-ended task-17.turn-ended task-18.turn-ended task-19.turn-ended task-20.turn-ended task-21.turn-ended task-22.turn-ended [bounded preview]
+Stop hook committed a rewake for the original signal. Its banner carries 4096 of 6377 bytes, and the durable queue contains all 35 task keys.
+Selected case exit status: 0
+Disposable process session exited.
+
+BASE | Expected reproduction of the false heartbeat failure
+Revision: base. Command: bash tests/default-window.sh default base
+Using the real watcher, task-state reader, guard and Stop hook with 35 local task repos.
+Watcher and guard use the default 300s grace. Each of the first 34 status replies waits 9.2s.
+After 323s wall time: 34 status replies complete, final read open, watcher PID 1637249 alive, beacon age 318s.
+[Guard]
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  35 task(s) in flight, but no watcher has a fresh beacon (last beat: 318s ago, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  repair missing watcher supervision with a foreground checkpoint: bin/fm-watch-checkpoint.sh --seconds 180.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+Watcher arm exited 0. Stop hook exited 2.
+[Watcher]
+watcher: started pid=1637249 (beacon fresh)
+signal: task-01.turn-ended task-02.turn-ended task-03.turn-ended task-04.turn-ended task-05.turn-ended task-06.turn-ended task-07.turn-ended task-08.turn-ended task-09.turn-ended task-10.turn-ended task-11.turn-ended task-12.turn-ended task-13.turn-ended task-14.turn-ended task-15.turn-ended task-16.turn-ended task-17.turn-ended task-18.turn-ended task-19.turn-ended task-20.turn-ended task-21.turn-ended task-22.turn-ended task-23.turn-ended task-24.turn-ended task-25.turn-ended task-26.turn-ended task-27.turn-ended task-28.turn-ended task-29.turn-ended task-30.turn-ended task-31.turn-ended task-32.turn-ended task-33.turn-ended task-34.turn-ended task-35.turn-ended
+[Stop hook]
+firstmate watcher auto-arm FAILED - the Stop-owned automatic supervision mechanism is broken after 1 bounded attempts, and no live watcher with a fresh beacon was verified.
+watcher: lock held by live pid 1637249 but heartbeat is stale for 318s (>300s); inspect or stop that watcher before re-arming.
+watcher: FAILED - watcher cycle exited 1 without an actionable reason
+Selected case exit status: 0
+Disposable process session exited.

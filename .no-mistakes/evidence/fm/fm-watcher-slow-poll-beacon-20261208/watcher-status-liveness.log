@@ -1,0 +1,182 @@
+Target 0cd8b413476881e0ad7ec7482522bcd6e02cf7c6
+Base   12d28783c01746fdcb2b7f081759aa7689f771ea
+
+The repository's three test_slow_status_pass_liveness cases in tests/fm-claude-stop-autoarm.test.sh drive the real watcher, guard, arm wrapper and Stop hook with five synthetic tasks. Healthy cases use the fixture probe clock and 24s grace. The stuck reader ages the beacon in wall time. The same healthy cases against base are expected regression failures. Fixture paths and process identity details are abbreviated.
+
+TARGET | Ordinary signal batch, progressing status reads
+Revision: target. Command: bash tests/selected-autoarm.sh signals healthy
+ok - auto-arm: healthy status calls during a long signals pass keep beacon freshness meaning progress
+
+[calls]
+a
+b
+c
+d
+e
+
+[guard.out]
+(silent)
+
+[outer.out]
+watcher: started pid=1438192 (beacon fresh)
+signal: <fixture>/state/a.turn-ended <fixture>/state/b.turn-ended <fixture>/state/c.turn-ended <fixture>/state/d.turn-ended <fixture>/state/e.turn-ended
+
+[hook.out]
+firstmate watcher wake - one supervision event needs a handling turn now.
+signal: <fixture>/state/a.turn-ended <fixture>/state/b.turn-ended <fixture>/state/c.turn-ended <fixture>/state/d.turn-ended <fixture>/state/e.turn-ended
+
+[state/.watch-cycle-exits.log]
+arm_pid=1438072	watcher_pid=1438192	origin=started	started_at=1796720339	ended_at=1796720353	exit_code=0	signal=none	reason=actionable-signal	beacon_age=2
+arm_pid=1479411	watcher_pid=1438192	origin=attached	started_at=1796720368	ended_at=1796720358	exit_code=unknown	signal=unknown	reason=attached-delivered-wake	beacon_age=7
+Observed blocked status read: watcher PID 1438192; beacon age 17s (fixture probe clock); grace 24s
+watcher: attached pid=1438192 (beacon 17s)
+Selected case exit status: 0
+Disposable process session exited.
+
+BASE | Same ordinary signal batch (expected false alarm)
+Revision: base. Command: bash tests/selected-autoarm.sh signals healthy
+not ok - a progressing signals pass must stay fresh (unexpected: 'WATCHER DOWN')
+--- output ---
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  5 task(s) in flight, but no watcher has a fresh beacon (last beat: 26s ago, grace 24s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  use the foreground fallback bin/fm-watch-checkpoint.sh --seconds 180; drain, handle, acknowledge, and repeat after each return. This harness has no verified exit callback; the owning model must continue the loop.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+[calls]
+a
+b
+c
+d
+e
+
+[guard.out]
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  5 task(s) in flight, but no watcher has a fresh beacon (last beat: 26s ago, grace 24s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  use the foreground fallback bin/fm-watch-checkpoint.sh --seconds 180; drain, handle, acknowledge, and repeat after each return. This harness has no verified exit callback; the owning model must continue the loop.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+[outer.out]
+watcher: started pid=1437443 (beacon fresh)
+
+[hook.out]
+(silent before fixture teardown)
+
+[state/.watch-cycle-exits.log]
+arm_pid=1437314	watcher_pid=1437443	origin=started	started_at=1796720338	ended_at=1796720351	exit_code=143	signal=TERM	reason=arm-interrupted	beacon_age=10
+Observed blocked status read: watcher PID 1437443; beacon age 26s (fixture probe clock); grace 24s
+Selected case exit status: 1
+Disposable process session exited.
+
+TARGET | Pane-churn fallback, progressing status reads
+Revision: target. Command: bash tests/selected-autoarm.sh churn healthy
+ok - auto-arm: healthy status calls during a long churn pass keep beacon freshness meaning progress
+
+[calls]
+a
+a
+b
+c
+d
+e
+
+[guard.out]
+(silent)
+
+[outer.out]
+watcher: started pid=1437385 (beacon fresh)
+signal: <fixture>/state/a.turn-ended <fixture>/state/b.turn-ended <fixture>/state/c.turn-ended <fixture>/state/d.turn-ended <fixture>/state/e.turn-ended
+
+[hook.out]
+firstmate watcher wake - one supervision event needs a handling turn now.
+signal: <fixture>/state/a.turn-ended <fixture>/state/b.turn-ended <fixture>/state/c.turn-ended <fixture>/state/d.turn-ended <fixture>/state/e.turn-ended
+
+[state/.watch-cycle-exits.log]
+arm_pid=1437295	watcher_pid=1437385	origin=started	started_at=1796720338	ended_at=1796720353	exit_code=0	signal=none	reason=actionable-signal	beacon_age=2
+arm_pid=1477819	watcher_pid=1437385	origin=attached	started_at=1796720368	ended_at=1796720358	exit_code=unknown	signal=unknown	reason=attached-delivered-wake	beacon_age=7
+Observed blocked status read: watcher PID 1437385; beacon age 17s (fixture probe clock); grace 24s
+watcher: attached pid=1437385 (beacon 17s)
+Selected case exit status: 0
+Disposable process session exited.
+
+BASE | Same pane-churn fallback (expected false alarm)
+Revision: base. Command: bash tests/selected-autoarm.sh churn healthy
+not ok - a progressing churn pass must stay fresh (unexpected: 'WATCHER DOWN')
+--- output ---
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  5 task(s) in flight, but no watcher has a fresh beacon (last beat: 26s ago, grace 24s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  use the foreground fallback bin/fm-watch-checkpoint.sh --seconds 180; drain, handle, acknowledge, and repeat after each return. This harness has no verified exit callback; the owning model must continue the loop.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+[calls]
+a
+a
+b
+c
+d
+e
+
+[guard.out]
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  5 task(s) in flight, but no watcher has a fresh beacon (last beat: 26s ago, grace 24s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  use the foreground fallback bin/fm-watch-checkpoint.sh --seconds 180; drain, handle, acknowledge, and repeat after each return. This harness has no verified exit callback; the owning model must continue the loop.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+[outer.out]
+watcher: started pid=1437593 (beacon fresh)
+
+[hook.out]
+(silent before fixture teardown)
+
+[state/.watch-cycle-exits.log]
+arm_pid=1437428	watcher_pid=1437593	origin=started	started_at=1796720338	ended_at=1796720351	exit_code=143	signal=TERM	reason=arm-interrupted	beacon_age=10
+Observed blocked status read: watcher PID 1437593; beacon age 26s (fixture probe clock); grace 24s
+Selected case exit status: 1
+Disposable process session exited.
+
+TARGET | A status read stalls beyond grace with a live watcher
+Revision: target. Command: bash tests/selected-autoarm.sh signals stuck
+ok - auto-arm: stuck status calls during a long signals pass keep beacon freshness meaning progress
+
+[calls]
+a
+b
+c
+d
+e
+
+[guard.out]
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  5 task(s) in flight, but no watcher has a fresh beacon (last beat: 25s ago, grace 24s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  use the foreground fallback bin/fm-watch-checkpoint.sh --seconds 180; drain, handle, acknowledge, and repeat after each return. This harness has no verified exit callback; the owning model must continue the loop.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+[outer.out]
+watcher: started pid=1437566 (beacon fresh)
+signal: <fixture>/state/a.turn-ended <fixture>/state/b.turn-ended <fixture>/state/c.turn-ended <fixture>/state/d.turn-ended <fixture>/state/e.turn-ended
+
+[hook.out]
+firstmate watcher auto-arm FAILED - the Stop-owned automatic supervision mechanism is broken after 1 bounded attempts, and no live watcher with a fresh beacon was verified.
+watcher: lock held by live pid 1437566 but heartbeat is stale for 26s (>24s); inspect or stop that watcher before re-arming.
+watcher: FAILED - watcher cycle exited 1 without an actionable reason
+
+[state/.watch-cycle-exits.log]
+arm_pid=1532866	watcher_pid=1532913	origin=started	started_at=1796720367	ended_at=1796720368	exit_code=1	signal=none	reason=nonzero-exit	beacon_age=26
+arm_pid=1437417	watcher_pid=1437566	origin=started	started_at=1796720338	ended_at=1796720369	exit_code=0	signal=none	reason=actionable-signal	beacon_age=27
+Observed blocked status read: watcher PID 1437566; beacon age 26s (wall clock); grace 24s
+Selected case exit status: 0
+Disposable process session exited.
