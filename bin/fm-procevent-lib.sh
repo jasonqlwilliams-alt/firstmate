@@ -1226,7 +1226,11 @@ fm_procevent_pending() {
           base=${result%.result}
           marker="$base.handled"
           if [ -f "$marker" ] && [ ! -L "$marker" ] && fm_procevent_result_owner_load "$result"; then
-            if [ "$FM_PROCEVENT_RESULT_ADAPTER" = lavish ]; then
+            id=${base##*/}
+            seq=${id##*.}
+            id=${id%.*}
+            if [ "$FM_PROCEVENT_RESULT_ADAPTER" = lavish ] \
+              && ! fm_procevent_capture_retired "$result" "$id" "$seq"; then
               printf '%s\0%s\0' "$result" "$FM_PROCEVENT_RESULT_CAPTURE_TAIL"
             elif [ "$indexed" -eq 1 ] && [ -f "$index/${base##*/}" ]; then
               fm_procevent_pending_remove "$inbox" "${base##*/}" || failed=1
@@ -1305,23 +1309,81 @@ fm_procevent_assignment_handled_proof() {  # <result> <id> <seq> [is-handled|han
     return 1
   }
   [ "$FM_PROCEVENT_RESULT_ADAPTER" = lavish ] || return 0
+  ! fm_procevent_capture_retired "$result" "$id" "$seq" || return 0
   tools=${BASH_SOURCE[0]%/*}
-  assignments=$("$tools/fm-procevent-lavish.sh" assignments-for-handled "$result") || return 1
+  assignments=$("$tools/fm-procevent-lavish.sh" assignments-for-handled "$result") || {
+    fm_procevent_retire_capture_hint "$result" "$id" "$seq"
+    return 1
+  }
   [ -n "$assignments" ] || return 0
   if fm_procevent_protected_handled_proof "$result" "$id" "$seq" "$mode"; then
     return 0
   fi
   printf '%s\n' "$assignments" >&2
   printf 'error: Bearings helper requests require protected outcomes from trusted chat before acknowledgement.\n' >&2
+  fm_procevent_retire_capture_hint "$result" "$id" "$seq"
   return 1
+}
+
+fm_procevent_retire_capture_hint() {  # <result> <id> <seq>
+  local marker=${1%.result}.handled
+  [ -f "$marker" ] && [ ! -L "$marker" ] || return 0
+  printf 'This capture already has a handled marker. If it was handled before protected outcomes were required, retire it with: bin/fm-procevent.sh retire-capture %s %s\n' \
+    "$2" "$3" >&2
+}
+
+fm_procevent_capture_digest() {  # <result>
+  { cat "${1%.result}.adapter" && printf '\0' && cat "$1"; } \
+    | perl -MDigest::SHA -e 'print Digest::SHA->new(256)->addfile(*STDIN)->hexdigest'
+}
+
+fm_procevent_capture_retirement() {  # <result> <id> <seq>
+  local digest
+  [ -r "$1" ] && [ -r "${1%.result}.adapter" ] || return 1
+  digest=$(fm_procevent_capture_digest "$1") && [ -n "$digest" ] || return 1
+  printf 'fm-procevent-retired-capture.v1 %s %s %s\n' "$2" "$3" "$digest"
+}
+
+# True when an operator retired this exact previously handled capture. The
+# record beside it binds the source, the sequence, and the digest of the
+# captured bytes, and counts only while the handled marker also exists.
+fm_procevent_capture_retired() {  # <result> <id> <seq>
+  local base=${1%.result} expected recorded
+  [ -f "$base.retired" ] && [ ! -L "$base.retired" ] || return 1
+  [ -f "$base.handled" ] && [ ! -L "$base.handled" ] || return 1
+  expected=$(fm_procevent_capture_retirement "$1" "$2" "$3") || return 1
+  recorded=$(cat "$base.retired" 2>/dev/null) || return 1
+  [ "$recorded" = "$expected" ]
+}
+
+# fm_procevent_retire_capture <state> <source-id> <sequence>
+# Retire one Lavish capture that already has a handled marker but cannot meet
+# the protected-outcome requirement. Call with the source lock held.
+# 0 = newly retired, 1 = already handled, 2 = error, 3 = no handled marker.
+fm_procevent_retire_capture() {
+  local state=$1 id=$2 seq=$3 inbox base tmp status=2
+  inbox=$(fm_procevent_inbox_dir "$state")
+  base="$inbox/$id.$seq"
+  [ -f "$base.result" ] && [ ! -L "$base.result" ] || return 2
+  [ -f "$base.handled" ] && [ ! -L "$base.handled" ] || return 3
+  fm_procevent_result_owner_load "$base.result" || return 2
+  if fm_procevent_is_handled "$state" "$id" "$seq"; then
+    status=1
+  else
+    tmp=$(umask 077; mktemp "$inbox/.retired.XXXXXX") || return 2
+    if fm_procevent_capture_retirement "$base.result" "$id" "$seq" > "$tmp" \
+      && ln "$tmp" "$base.retired" 2>/dev/null; then
+      status=0
+    fi
+    rm -f -- "$tmp"
+  fi
+  [ "$status" -eq 2 ] || fm_procevent_pending_remove "$inbox" "$id.$seq" || true
+  return "$status"
 }
 
 fm_procevent_protected_handled_proof() {
   local result=$1 id=$2 seq=$3 mode=$4 digest tools=${BASH_SOURCE[0]%/*}
-  digest=$(
-    { cat "${result%.result}.adapter" && printf '\0' && cat "$result"; } \
-      | perl -MDigest::SHA -e 'print Digest::SHA->new(256)->addfile(*STDIN)->hexdigest'
-  ) || return 1
+  digest=$(fm_procevent_capture_digest "$result") || return 1
   FM_HOME="${FM_HOME:-$tools/..}" "$tools/fm-bearings-assignment.py" \
     "$mode" "$id" "$seq" "$digest" "$(dirname -- "$result")"
 }

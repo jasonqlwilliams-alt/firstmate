@@ -256,6 +256,71 @@ assert_contains "$out" "published=1" "the late legacy result is reannounced unti
 assert_contains "$(wake_payloads "$HLEGACY")" "procevent lavish old-runner 7" "the repeat wake retains its identity"
 pass "late pre-upgrade results remain discoverable and reannounced"
 
+# --- captures handled before protected outcomes were required ---------------
+# The earlier release wrote an empty marker without classifying the capture, so
+# a retained marker beside a helper pick is exactly what an upgraded home holds.
+HRETIRE="$TMP_ROOT/retire-capture"; new_home "$HRETIRE"
+RETIRE_INBOX="$HRETIRE/state/procevent-inbox"; mkdir -p "$RETIRE_INBOX"
+seed_pick() {  # <sequence> [footer]
+  {
+    printf '%s\n' 'session:' '  status: feedback' 'prompts[1]{uid,prompt,selector,tag,text}:'
+    printf '%s\n' '  1,"Request help\n\nContext data:\n{\"schema\":\"fm-bearings-assignment.v1\",\"question\":\"export-check\",\"owner\":\"(main)\",\"agent\":\"helper\"}",form,choice,Send help'
+    printf '%s\n' "${2:-next_step: Review the feedback}"
+  } > "$RETIRE_INBOX/old-board.$1.result"
+  printf 'lavish\n' > "$RETIRE_INBOX/old-board.$1.adapter"
+  chmod 0600 "$RETIRE_INBOX/old-board.$1".*
+}
+seed_pick 1; : > "$RETIRE_INBOX/old-board.1.handled"
+seed_pick 2 'next_step: "cut off'; : > "$RETIRE_INBOX/old-board.2.handled"
+seed_pick 3
+for _ in 1 2; do
+  out=$(pe "$HRETIRE" reconcile)
+  assert_contains "$out" "published=3" "each historical pick re-announces until it is retired"
+done
+for seq in 1 2; do
+  rc=0; out=$(pe "$HRETIRE" handled old-board "$seq" 2>&1) || rc=$?
+  assert_equals 1 "$rc" "plain acknowledgement still refuses historical pick $seq"
+  assert_contains "$out" "retire-capture old-board $seq" "the refusal names the way out for pick $seq"
+done
+rc=0; out=$(pe "$HRETIRE" handled old-board 3 2>&1) || rc=$?
+assert_equals 1 "$rc" "plain acknowledgement refuses a new pick"
+assert_not_contains "$out" "retire-capture" "a new pick is not offered retirement"
+rc=0; out=$(pe "$HRETIRE" retire-capture old-board 3 2>&1) || rc=$?
+[ "$rc" -ne 0 ] || fail "a new pick skipped the protected outcome: $out"
+assert_contains "$out" "no handled marker" "the new-pick refusal states its reason"
+assert_absent "$RETIRE_INBOX/old-board.3.retired" "a refused retirement leaves no record"
+assert_absent "$RETIRE_INBOX/old-board.3.handled" "a refused retirement leaves no marker"
+rc=0; pe "$HRETIRE" retire-capture old-board 4 >/dev/null 2>&1 || rc=$?
+[ "$rc" -ne 0 ] || fail "a missing capture was retired"
+
+for seq in 1 2; do
+  assert_equals "retired-capture: old-board $seq" "$(pe "$HRETIRE" retire-capture old-board "$seq")" "historical pick $seq retires"
+  assert_equals "already-handled: old-board $seq" "$(pe "$HRETIRE" retire-capture old-board "$seq")" "retiring pick $seq repeats safely"
+  assert_equals "already-handled: old-board $seq" "$(pe "$HRETIRE" handled old-board "$seq")" "acknowledgement honors retired pick $seq"
+done
+: > "$HRETIRE/state/.wake-queue"
+out=$(pe "$HRETIRE" reconcile)
+assert_contains "$out" "published=1" "only the new pick is still announced"
+assert_equals "check: procevent lavish old-board 3" "$(wake_payloads "$HRETIRE")" "retired picks stay silent"
+# Rebuild the whole workset, with stale membership for a retired capture.
+rm -r "$RETIRE_INBOX/.pending"
+mkdir "$RETIRE_INBOX/.pending"; : > "$RETIRE_INBOX/.pending/old-board.1"
+out=$(pe "$HRETIRE" reconcile)
+assert_contains "$out" "published=1" "retired picks survive a full rescan"
+assert_absent "$RETIRE_INBOX/.pending/old-board.1" "a rescan drops stale membership of a retired pick"
+
+# Neither other bytes nor another sequence may inherit a retirement.
+printf 'help: changed\n' >> "$RETIRE_INBOX/old-board.1.result"
+cp "$RETIRE_INBOX/old-board.2.retired" "$RETIRE_INBOX/old-board.3.retired"
+: > "$RETIRE_INBOX/old-board.3.handled"
+rm -r "$RETIRE_INBOX/.pending"
+out=$(pe "$HRETIRE" reconcile)
+assert_contains "$out" "published=2" "a retirement record covers only its own capture"
+rm "$RETIRE_INBOX/old-board.2.handled"
+rc=0; pe "$HRETIRE" handled old-board 2 >/dev/null 2>&1 || rc=$?
+assert_equals 1 "$rc" "a retirement record without its handled marker proves nothing"
+pass "captures handled before protected outcomes can be retired without opening new picks"
+
 # --- inert with nothing configured ------------------------------------------
 IDLE="$TMP_ROOT/idle"; mkdir -p "$IDLE"
 out=$(pe "$IDLE" list)
