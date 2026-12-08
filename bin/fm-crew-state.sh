@@ -774,7 +774,7 @@ if [ "$HAVE_RUN" = 1 ]; then
                 RUN_DETAIL="checks green: PR ready for review (still monitoring for merge/close)"
                 ;;
               no-checks)
-                RUN_STATE=done
+                RUN_STATE="done"
                 RUN_DETAIL=$FM_CREW_STATE_NO_CI_MERGE_WAIT
                 ;;
               declared-no-ci)

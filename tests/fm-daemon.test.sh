@@ -1811,7 +1811,7 @@ test_housekeeping_persistent_stale_escalates() {
   pass "persistent stale escalates after threshold and clears its marker"
 }
 
-test_afk_merge_wait_is_rechecked_without_escalation() (
+test_afk_merge_wait_is_rechecked_without_escalation() {
   local dir state win marker detail result gen activity
   dir=$(make_supercase afk-merge-wait)
   state="$dir/state"; win=sess:fm-merge-wait
@@ -1920,7 +1920,7 @@ EOF
   [ ! -s "$state/.subsuper-escalations" ] || fail "a confirmed worker exit during the merge wait escalated"
   [ "$(cat "$marker")" -gt 1 ] || fail "the merge wait recheck was lost after worker exit"
   pass "away merge waits require positive inactivity and preserve independent wedge and inbox routing"
-)
+}
 
 test_housekeeping_resumed_stale_cleared() {
   local dir state fakebin win pane key
@@ -3522,7 +3522,7 @@ test_housekeeping_migrates_watcher_pause_marker
 test_housekeeping_migrates_watcher_unpaused_marker_to_clear
 test_housekeeping_seeds_pause_marker_from_status
 test_housekeeping_persistent_stale_escalates
-test_afk_merge_wait_is_rechecked_without_escalation || exit 1
+(test_afk_merge_wait_is_rechecked_without_escalation) || exit 1
 test_housekeeping_resumed_stale_cleared
 test_housekeeping_paused_resurfaces_and_resets
 test_housekeeping_captain_held_resurfaces_and_resets
