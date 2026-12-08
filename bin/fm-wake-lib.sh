@@ -2491,6 +2491,9 @@ fm_wake_append() {
 # with the append (holding this lock excludes the drain's acknowledgement, which
 # deletes consumed rows under the same lock) acquire the lock once, run this and
 # their own write, then release.
+# The tab-separated row contains epoch, sequence, kind, key, and payload.
+# A stale wedge may add a sixth field, `foreground` or `unknown`, with the
+# worker activity verdict at enqueue time. Older five-field rows remain valid.
 fm_wake_append_locked() {
   local kind=$1 key=$2 payload=$3 clean_key clean_payload epoch seq seq_file status activity=
   local recovery_marker
@@ -2642,7 +2645,7 @@ fm_wake_restore_queue() {
 
 # Presentation generally keeps the newest row per kind and key and groups all
 # heartbeats together. See docs/watcher-continuity.md#recorded-endpoint-loss for
-# the stale-wake exception. Deduplication leaves the durable queue unchanged.
+# stale-wake grouping. Deduplication leaves the durable queue unchanged.
 fm_wake_print_deduped() {
   local file=$1
   _fm_wake_require_classify

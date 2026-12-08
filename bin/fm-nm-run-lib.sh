@@ -295,6 +295,10 @@ fm_nm_runs_record_for_worktree() {  # <worktree> <branch> <runs-list-output> [ex
   return 0
 }
 
+# Recover the run ID for a row already bound by fm_nm_runs_record_for_worktree.
+# The no-mistakes database is read-only evidence. Callers must still verify
+# the ID, branch, head, and active status in the targeted `axi status` response
+# before trusting that run's steps or logs.
 fm_nm_ledger_run_id() {  # <worktree> <branch> <ledger-status> <ledger-head>
   local wt=$1 nm_home=${NM_HOME:-${HOME:+$HOME/.no-mistakes}} common root db head
   [ -n "$nm_home" ] || return 1

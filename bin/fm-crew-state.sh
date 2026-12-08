@@ -56,10 +56,9 @@
 #      a ci-step log-tail check overrides working -> done once checks pass, so
 #      a green PR is never silently read as still-validating. The
 #      "no CI checks reported - still monitoring" marker reads done as awaiting
-#      merge.
-#      Stale triage retains a current pause while a CI monitor is the only active step.
-#      A terminal FAILED run
-#      whose only failure is the ci monitor step, after
+#      merge without claiming checks green. See docs/watcher-continuity.md
+#      under "Stale-wake rechecks" for stale triage during CI monitoring.
+#      A terminal FAILED run whose only failure is the ci monitor step, after
 #      every substantive step completed and the ci log's last marker reads
 #      checks green, also reads done (held-for-merge), never failed: a monitor
 #      whose only remaining job is to observe a human merge decision must not

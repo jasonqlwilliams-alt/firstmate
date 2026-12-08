@@ -224,6 +224,8 @@ hash_pane() {
   if command -v md5 >/dev/null 2>&1; then md5 -q; else md5sum | cut -d' ' -f1; fi
 }
 
+# Live homes use this key for per-window watcher markers. Reuse this derivation
+# when looking up or clearing them so existing markers stay reachable.
 window_key() {  # <window>
   local key=${1//:/_}
   key=${key//\//_}

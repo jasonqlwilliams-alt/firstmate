@@ -131,11 +131,11 @@ See [active limits](#active-limits-and-verification) for races during ownership 
 An endpoint loss report is keyed to the task record's backend, target, and spawn generation, so a relaunch can report a fresh loss even when it reuses the target.
 A successful capture or a positive presence verdict for that task re-arms its report, and teardown keeps the loss record until it retires the task record.
 The wake keeps its window key for routing.
-During recovery, the drain presents the latest loss row for every named task on a window, along with the latest unnamed loss and the latest other stale row for that window when present.
-If buffering an actionable alert fails and a later ordinary stale wake for the same pane arrives before the retry, the later wake can supersede the alert during the recovery drain.
+During recovery, the drain presents the latest loss row for each named task on a window, the latest unnamed loss, the latest wedge wake with recorded worker activity, and the latest other stale row for that window when present.
+If buffering an actionable stale alert without recorded worker activity fails and an ordinary stale wake for the same pane arrives before the retry, the later wake can supersede the alert during the recovery drain.
 Handle the presented wakes before running the drain's [printed acknowledgement](#recovery-episode-acknowledgement).
 The away daemon routes endpoint losses, Herdr and Zellij steering-inbox alerts, and native Herdr blocked alerts directly to the escalation digest.
-When the drain presents a Herdr or Zellij wedge alert, the away daemon includes it in the digest even if the pane's current owner declares a wait.
+An already-queued Herdr or Zellij wedge alert can still appear in the digest when the pane's current owner declares a pause.
 The digest preserves the actionable status event selected during wedge triage or its first unreadable-status notice before the daemon records the corresponding status position or error receipt.
 For a tmux task with a declared wait, the daemon follows the pause cadence and surfaces any actionable status or first unreadable-status notice on its own.
 For a named loss, it clears the named task's daemon pause and stale markers if the loss record still matches the task's current endpoint incarnation, leaving shared pane tracking to the watcher.
@@ -145,6 +145,16 @@ Pause reconciliation keeps that task's timers cleared while the loss record stil
 The [backend verification record](verification/runtime-backends.md#recorded-endpoint-loss) covers tmux and Herdr.
 The [watcher triage regressions](../tests/fm-watch-triage.test.sh) cover wake ordering, park marks, idle secondmate polling, Zellij presence verdicts, and quiet capture failures on the experimental backends.
 The [away daemon regressions](../tests/fm-daemon.test.sh) cover shared-pane attribution, timer rechecks, and delivery of presented alerts.
+
+### Stale-wake rechecks
+
+A worker's standing `paused:` declaration stays on the declared-wait cadence when an attributed run's only active step is the CI monitor, including after the turn that declared the pause ends.
+Without a declared pause, the attended watcher and away daemon recheck silently at `FM_STALE_ESCALATE_SECS` when the attributed run's only active step explicitly reports both `no_ci: true` and monitoring until the PR is merged or closed.
+The recheck requires an idle worker or an unknown activity verdict with independently confirmed worker exit.
+Ordinary wedge checks resume when the run stops monitoring or the worker no longer qualifies.
+The away daemon retains the watcher's recorded foreground or unknown activity verdict when triaging an already-queued wedge wake, even if the pane now reads idle.
+These rules govern stale wakes and leave the public `fm-crew-state.sh` readiness result independent.
+The [crew-state](../tests/fm-crew-state.test.sh), [watcher](../tests/fm-watch-triage.test.sh), and [away daemon](../tests/fm-daemon.test.sh) regressions cover the distinction.
 
 ### Parking a task with its copy retained
 
@@ -226,8 +236,9 @@ Because that exclusion makes those rows invisible to main, `bin/fm-guard.sh`'s q
 A row a live grant reserves is therefore never counted as drainable for main; rather than going silent about a visibly non-empty queue, the guard prints a distinct advisory naming the live supervision branch as the holder and saying not to drain those rows from here.
 The branch actor's queued-wake output stays suppressed in every case.
 A main drain with nothing of its own left, and a live grant still holding the queue, says so in one bounded line instead of exiting silently.
-A wedge wake may carry an optional sixth field, `foreground` or `unknown`, recording worker activity when the watcher queued it. The drain preserves that verdict through deduplication so the daemon can deliver the original reason even if the pane now reads idle.
-A row missing any of the five required fields or its numeric sequence can never be claimed, presented, or named by an `--ack-through` cutoff, so a main drain retires it under the queue lock and reports how many it removed together with those rows verbatim, bounded to the first 20 and a count of the rest, because the queue was their only durable record; a branch drain never does, because a grant can only name sequences that were structurally valid when it was published.
+A truncated row or a row with an invalid sequence cannot be claimed, presented, or named by an `--ack-through` cutoff, so a main drain retires it under the queue lock.
+The drain reports the count and prints the first 20 rows verbatim with a count of any remaining rows because the queue was their only durable record.
+A branch drain leaves these rows to main because a grant can only name sequences that were structurally valid when it was published.
 A retirement that cannot be read or written is reported and never fails the drain: the rows that remain usable are still presented with their acknowledgement command, the unusable ones stay queued for a later drain to retire, and failing the whole drain would strand the usable rows too.
 Its `--ack-through <SEQ>` deletes only claimed main rows at or below the cutoff, while a branch acknowledgement deletes only claimed branch rows at or below its cutoff.
 Every settled branch prompt releases any residual grant, so an omitted or failed acknowledgement leaves the durable row available to a later main drain; a successful acknowledgement has already removed it.

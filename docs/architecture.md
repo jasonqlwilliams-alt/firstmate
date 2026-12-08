@@ -18,11 +18,12 @@ The [watcher's secondmate polling rules](watcher-continuity.md#recorded-endpoint
 Repeated provably-working stale escalations on the same unchanged pane add an escalation count to the wake reason and, at `FM_WEDGE_DEMAND_INSPECT_COUNT`, a `demand-deep-inspection` marker.
 A pane holding a file newer than the start of its own quiet window, anywhere in the worktree recorded for that task, is deferred instead of escalated, because a crew writing source, then tests, then documentation behind a static pane is liveness that neither pane quietness nor the run step can show.
 That deferral re-surfaces on the same `FM_PAUSE_RESURFACE_SECS` cadence as a declared wait, with a reason naming the write evidence rather than a wedge, and it is bounded to one pruned, depth-bounded, wall-clock-bounded walk (`FM_WORKTREE_WRITE_PRUNE`, `FM_WORKTREE_WRITE_MAXDEPTH`, `FM_WORKTREE_WRITE_TIMEOUT`) taken only in the branch that was about to escalate, never on every poll.
-When the worker is confirmed idle or exited and the run's only active step explicitly monitors a no-CI PR until merge or close, the wedge timer rechecks the wait without emitting a reminder.
-Every absence of write evidence, including a missing worktree record, a torn-down worktree, a walk that outlives its wall-clock bound on a hung mount, and a failed walk, leaves the existing escalation schedule untouched, so a crew that writes nothing still escalates exactly as before.
+See [stale-wake rechecks](watcher-continuity.md#stale-wake-rechecks) for the merge-monitor exception and its interaction with a declared pause.
+A missing worktree record, a torn-down worktree, a timed-out walk, or a failed walk supplies no write evidence and leaves the timer to the remaining stale-wake checks.
 A secondmate's recorded worktree is never probed for write activity, because it is a provisioned firstmate home whose own supervision keeps writing inside it whether or not the mate produces anything, so its panes keep escalating on the unchanged schedule.
 A busy pane is otherwise exempt from staleness until its last completed turn or explicit native-harness progress reaches `FM_BUSY_TURN_MAX_SECS` (`bin/fm-watch.sh` owns marker selection).
 Past that bound it uses the same wake reason, escalation counter, worktree-write deferral, and `demand-deep-inspection` threshold for inspection only.
+The watcher never interrupts, signals, or restarts the worker in response to this escalation.
 An active captain backlog hold also parks a positively agent-less recorded endpoint, and a live worker with a captain-held status retains the wedge path while the captain is present.
 While the away-posture record exists, the watcher checks for a `captain-held` declaration before and after the worktree write probe, clearing the timer, escalation count, and write-deferral tracking when it sees one.
 This keeps a hold declared during the probe from producing a fresh wedge alert or a write-deferral recheck ([lifecycle regression](../tests/fm-wake-daemon-lifecycle-e2e.test.sh)).
@@ -98,7 +99,8 @@ A run head the task copy cannot resolve locally is attributed only when the pipe
 During no-mistakes' `ci` monitor phase, it also reads the ci step log tail because `axi status` reports both "still waiting on checks" and "checks green, waiting on merge" as `ci,running`.
 The most recent recognized ci log marker wins, so checks-green monitoring reports done while a later re-arm, failed-check, or issue marker returns the crew to working.
 A terminal failed run whose only failure is the ci monitor step, after every substantive step completed and the same marker reads checks green, also reports done with the run's PR URL, because a monitor whose only remaining job is to observe a human merge decision must not convert the absence of that decision into a failure verdict.
-In the coarse runs-ledger fallback, which has no steps table and no ci log, a terminal failed record whose daemon an explicit `daemon status` probe proves down reports unknown as unverified instead: an instrument failure must never read as work failure.
+Stale-wake triage can recover the active steps and CI log for a bound running ledger entry by verifying the run's identity through a targeted `axi status` lookup.
+In the coarse runs-ledger fallback, a terminal failed record whose daemon an explicit `daemon status` probe proves down reports unknown as unverified because an instrument failure must never read as work failure.
 The fallback rules for consulting the recorded endpoint or status log live in [`bin/fm-crew-state.sh`](../bin/fm-crew-state.sh).
 Decision-only events such as `resolved` never become current state or leak their prose into the current-state detail.
 In that status-log fallback, a declared external wait reports the distinct `paused` state with its reason.

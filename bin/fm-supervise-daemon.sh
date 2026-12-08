@@ -1193,8 +1193,8 @@ housekeeping() {  # <state>
   # repeats. The digest names WHICH human the wait is on, because the captain is the
   # one reading it: an external dependency for a paused: declaration, and the captain
   # themself for a verified hold transfer.
-  # A busy verdict without evidence of a newer turn does not end the wait.
-  # Earlier reconciliation also drops the marker
+  # The latest status line owns the pause declaration, even across a turn end
+  # or a busy verdict. Earlier reconciliation also drops the marker
   # when a confirmed loss still matches this recorded endpoint.
   pause_secs=${FM_PAUSE_RESURFACE_SECS:-$FM_PAUSE_RESURFACE_SECS_DEFAULT}
   for marker in "$state"/.subsuper-paused-*; do

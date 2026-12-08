@@ -44,10 +44,10 @@
 #                          worktree was written during the quiet window is
 #                          deferred rather than escalated (wedge_defer_writing),
 #                          because files appearing there are liveness the pane and
-#                          the run step cannot show. An idle pane whose only active
-#                          run step monitors a PR on a repository declaring no CI is
-#                          rechecked silently. Worktree-write deferral still
-#                          re-surfaces once per PAUSE_RESURFACE_SECS.
+#                          the run step cannot show. Worktree-write deferral still
+#                          re-surfaces once per PAUSE_RESURFACE_SECS. See
+#                          docs/watcher-continuity.md#stale-wake-rechecks for the
+#                          merge-monitor exception.
 #                          A genuinely busy pane
 #                          (window_is_busy true) is exempt from the above, but
 #                          only up to BUSY_TURN_MAX_SECS with no completed turn
@@ -2815,8 +2815,9 @@ EOF
           # unmodified terminal-status behavior).
         else
           # Non-terminal stale: a crew gone quiet without a captain-relevant status.
-          # Decided once per distinct stale hash (the costly state reads run only
-          # on first sight, never every poll) via pause_state_class, which returns:
+          # First sight of each distinct stale hash is classified via
+          # pause_state_class. Timer and pause checks can revisit the result.
+          # The initial classification returns:
           #   - working: an actively-running pipeline legitimately sits on a static
           #     pane (e.g. waiting on CI), so absorb and start the wedge timer so a
           #     genuinely frozen run still escalates past STALE_ESCALATE_SECS;
