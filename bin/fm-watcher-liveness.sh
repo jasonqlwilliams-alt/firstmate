@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # fm-watcher-liveness.sh - outside-the-helm check that a home's main watcher is
-# alive and its helm is not stuck on a human card.
+# alive and its helm is not stuck on a human prompt.
 #
 # Read and alert only. It never arms, restarts, drains, acknowledges or answers
 # anything, and writes nothing under the checked home. A systemd user timer
@@ -17,15 +17,13 @@
 #                 watcher beacon is more than 14 minutes old. With a tick every
 #                 five minutes the alert lands 14 to 19 minutes after the last
 #                 beat.
-#   human card    the helm transcript confirms an AskUserQuestion has been
-#                 open for more than 60 minutes.
-#                 bin/fm_helm_transcript.py owns how that is recognized.
+#   human prompt  the recorded Herdr helm has been observed blocked on input
+#                 for more than 60 minutes.
 #
 # One outage alerts once. The last alerted episode is remembered in
 # ${XDG_STATE_HOME:-~/.local/state}/firstmate-watcher-liveness: the beacon time
-# names a watcher outage, and the session and tool call identify a card.
-# A new beat or a new card is a new episode. An alert that was not delivered is not remembered, so
-# the next tick tries again.
+# names a watcher outage, and the endpoint and first observation name a wait.
+# An alert that was not delivered is tried again on the next tick.
 #
 # Environment:
 #   FM_LIVENESS_NOW  epoch seconds to use as the current time, for replays.
@@ -36,7 +34,7 @@ set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BEACON_MAX=840
-CARD_MAX=3600
+PROMPT_MAX=3600
 
 usage() {
   awk '
@@ -68,8 +66,21 @@ home=$(cd "$home" 2>/dev/null && pwd -P) || fail_usage "the home does not exist"
 now=${FM_LIVENESS_NOW:-$(date +%s)}
 case "$now" in ''|*[!0-9]*) fail_usage "FM_LIVENESS_NOW must be epoch seconds" ;; esac
 
-memo="${XDG_STATE_HOME:-$HOME/.local/state}/firstmate-watcher-liveness"
-case "$memo/" in "$home"/*) fail_usage "the alert memory must be outside the checked home" ;; esac
+memo=$(python3 - "$home" "${XDG_STATE_HOME:-$HOME/.local/state}/firstmate-watcher-liveness" <<'PY'
+import os
+import sys
+
+home, memo = map(os.path.realpath, sys.argv[1:])
+if os.path.commonpath([home, memo]) == home:
+    sys.exit(1)
+for name in ("watcher-down", "helm-card", "helm-wait"):
+    path = os.path.join(memo, name)
+    if os.path.islink(path) or (os.path.exists(path) and
+                               (not os.path.isfile(path) or os.stat(path).st_nlink != 1)):
+        sys.exit(1)
+print(memo)
+PY
+) || fail_usage "the alert memory must be outside the checked home in unaliased files"
 
 # Nothing inherited may point the checks at another home.
 unset FM_ROOT FM_ROOT_OVERRIDE FM_STATE_OVERRIDE FM_CONFIG_OVERRIDE STATE
@@ -130,30 +141,77 @@ check_watcher() {
     'Check the helm terminal'
 }
 
-check_card() {
-  local found id opened
-  if ! found=$(python3 "$SCRIPT_DIR/fm_helm_transcript.py" open-card --home "$home"); then
-    printf 'helm-card: could not check for an open human card\n' >&2
+helm_status() (
+  local receipt="$STATE/.primary-start" session pane terminal client status identity
+  [ -f "$receipt" ] && [ ! -L "$receipt" ] || return 1
+  # shellcheck source=bin/fm-backend.sh
+  . "$SCRIPT_DIR/fm-backend.sh"
+  # shellcheck source=bin/fm-fresh-session-lib.sh
+  . "$SCRIPT_DIR/fm-fresh-session-lib.sh"
+  [ "$(fm_backend_meta_exact_value "$receipt" home)" = "$FM_HOME" ] || return 1
+  case "$(fm_backend_meta_exact_value "$receipt" phase)" in detecting|launched) ;; *) return 1 ;; esac
+  session=$(fm_backend_meta_exact_value "$receipt" session) || return 1
+  case "$session" in *[!A-Za-z0-9_-]*) return 1 ;; esac
+  pane=$(fm_backend_meta_exact_value "$receipt" pane) || return 1
+  terminal=$(fm_backend_meta_exact_value "$receipt" terminal) || return 1
+  client=$(fm_meta_get "$receipt" herdr_bin)
+  if [ -n "$client" ]; then
+    fm_primary_herdr_path_valid "$client" || return 1
+    export FM_BACKEND_HERDR_BIN="$client" FM_BACKEND_HERDR_CLIENT_SESSION="$session"
+  fi
+  fm_backend_source herdr &&
+    fm_session_lock_read "$STATE/.lock" && [ -n "$FM_SESSION_LOCK_START" ] &&
+    [ "$FM_SESSION_LOCK_KIND" != startup ] &&
+    fm_session_owner_liveness "$FM_SESSION_LOCK_PID" "$FM_SESSION_LOCK_START" &&
+    fm_primary_herdr_pid_in_pane "$session" "$pane" "$FM_SESSION_LOCK_PID" || return 1
+  status=$(FM_BACKEND_HERDR_SPAWN_TARGET="$session:$pane" FM_BACKEND_HERDR_SPAWN_TERMINAL="$terminal" \
+    fm_backend_herdr_agent_status_raw "$session" "$pane") || return 1
+  case "$status" in
+    blocked)
+      identity=$(printf '%s\n' "$session" "$terminal" "$FM_SESSION_LOCK_PID" "$FM_SESSION_LOCK_START" \
+        "$FM_SESSION_LOCK_GENERATION" | fm_session_owner_hash) || return 1
+      printf '%s\n' "$identity" ;;
+    idle|working|done) return 0 ;;
+    *) return 1 ;;
+  esac
+)
+
+check_prompt() {
+  local identity previous opened
+  if ! identity=$(helm_status 2>/dev/null); then
+    printf 'helm-card: could not read the recorded helm prompt state\n' >&2
     rc=1
     return 0
   fi
-  if [ -z "$found" ]; then
-    rm -f -- "${memo:?}/helm-card"
-    printf 'helm-card: no open card\n'
+  if [ -z "$identity" ]; then
+    rm -f -- "$memo/helm-wait" "$memo/helm-card"
+    printf 'helm-card: no human prompt\n'
     return 0
   fi
-  IFS=$'\t' read -r id opened <<< "$found"
-  if [ "$((now - opened))" -le "$CARD_MAX" ]; then
-    printf 'helm-card: open, not yet 60 minutes\n'
+  previous='' opened=''
+  if [ -f "$memo/helm-wait" ]; then
+    read -r previous opened < "$memo/helm-wait"
+  fi
+  case "$opened" in ''|*[!0-9]*|?????????????*) previous='' ;; esac
+  if [ "$identity" != "$previous" ]; then
+    opened=$now
+    if ! { mkdir -p "$memo" && (umask 077; printf '%s %s\n' "$identity" "$opened" > "$memo/helm-wait"); }; then
+      printf 'helm-card: could not remember the blocked observation\n' >&2
+      rc=1
+      return 0
+    fi
+  fi
+  if [ "$((now - 10#$opened))" -le "$PROMPT_MAX" ]; then
+    printf 'helm-card: blocked, not yet over 60 minutes\n'
     return 0
   fi
-  alert helm-card "$id" \
-    "Helm blocked on a human card for $(((now - opened) / 60)) minutes." \
-    'The helm turn cannot end until that card is answered.' \
-    'Answer the open card in the helm terminal.' \
-    'Answer the card in the helm terminal'
+  alert helm-card "$identity-$opened" \
+    'Helm waiting on a human prompt.' \
+    'The helm is waiting on a human.' \
+    'Check the prompt in the helm terminal.' \
+    'Check the helm terminal'
 }
 
 check_watcher
-check_card
+check_prompt
 exit "$rc"

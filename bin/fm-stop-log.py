@@ -30,6 +30,8 @@ sys.dont_write_bytecode = True
 
 import argparse
 import datetime
+import hashlib
+import html
 import os
 import re
 import subprocess
@@ -45,6 +47,8 @@ GAP_SECONDS = 300
 BEGIN = "<!-- fm-stop-log:begin -->"
 END = "<!-- fm-stop-log:end -->"
 THROUGH = re.compile(r"<!-- fm-stop-log:through=(\d+) -->")
+LOG_NAME = re.compile(r"firstmate-stop-log-(\d{8})\.md")
+CARD_HEADING = "### Open human cards"
 
 
 def pacific(when):
@@ -92,26 +96,17 @@ def last_entry(out_dir, day):
     """Where the newest entry before this day stopped, or None."""
     own = os.path.basename(log_path(out_dir, day))
     for name in sorted(os.listdir(out_dir), reverse=True):
-        if re.fullmatch(r"firstmate-stop-log-\d{8}\.md", name) and name < own:
+        if LOG_NAME.fullmatch(name) and name < own:
             found = THROUGH.search(read_text(os.path.join(out_dir, name)))
             if found:
                 return int(found.group(1))
     return None
 
 
-def sessions_for(home, live, start, end):
+def sessions_for(sessions, live, start, end):
     """Every helm session with activity between start and end, oldest first."""
-    found = []
-    for path in helm.home_transcripts(home):
-        current = live is not None and os.path.basename(path) == live + ".jsonl"
-        if not current and os.path.getmtime(path) < start:
-            continue
-        session = helm.scan(path)
-        if (session.first is not None and session.first < end
-                and (current or (session.last >= start
-                                 and (session.stops or session.compacts or session.cards)))):
-            found.append(session)
-    return sorted(found, key=lambda session: session.first)
+    return [session for session in sessions if session.first < end
+            and (session.id == live or session.last >= start)]
 
 
 def longest_without_stop(session, start, end, now, current):
@@ -137,10 +132,11 @@ def watcher_cycles(home):
             pid = int(fields["watcher_pid"])
             start, end = int(fields["started_at"]), int(fields["ended_at"])
             holder, _, identity = fields["lock_before"].partition("|identity:")
+            origin, reason = fields["origin"], fields["reason"]
             if (pid > 1 and holder == "pid:%d" % pid and identity not in ("", "none")
-                    and 0 < start <= end and fields["origin"] in ("started", "attached")
-                    and fields["reason"] not in ("arm-interrupted", "confirmation-timeout",
-                                                 "handling-handoff-failed")):
+                    and 0 < start <= end and origin in ("started", "attached")
+                    and reason not in ("confirmation-timeout", "handling-handoff-failed")
+                    and (origin == "started" or reason != "arm-interrupted")):
                 cycles.append((start, end))
         except (KeyError, ValueError):
             continue
@@ -204,11 +200,17 @@ def answered(card, current):
     return prefix + pacific(card.closed)
 
 
+def card_section(session, start, end, current):
+    cards = [card for card in session.cards
+             if card.opened < end and (card.closed is None or card.closed >= start)]
+    rows = [[html.escape(card.header, quote=False), pacific(card.opened), answered(card, current)]
+            for card in cards]
+    return [CARD_HEADING, table(["Header", "Opened PT", "Answered PT"], rows) if rows else "None."]
+
+
 def session_section(session, since, since_label, start, end, now, current):
     total = sum(1 for compact in session.compacts if compact[0] < end)
     new = [compact for compact in session.compacts if since <= compact[0] < end]
-    cards = [card for card in session.cards
-             if card.opened < end and (card.closed is None or card.closed >= start)]
     parts = [table(["Field", "Value"], [
         ["Helm session id", "`%s`" % session.id],
         ["Total compact count", total],
@@ -220,13 +222,11 @@ def session_section(session, since, since_label, start, end, now, current):
     parts.append(table(["Time PT", "Tokens before", "Tokens after"], [
         [pacific(when), tokens(before), tokens(after)] for when, before, after in new
     ]) if new else "None.")
-    rows = [[card.header, pacific(card.opened), answered(card, current)] for card in cards]
-    parts.append("### Open human cards")
-    parts.append(table(["Header", "Opened PT", "Answered PT"], rows) if rows else "None.")
+    parts.extend(card_section(session, start, end, current))
     return parts
 
 
-def entry(args, day, now, live):
+def entry(args, day, now, live, observed, owner_prefix, prior_owners):
     start = midnight(day)
     end = min(midnight(day + datetime.timedelta(days=1)), now)
     previous = last_entry(args.out_dir, day)
@@ -239,11 +239,17 @@ def entry(args, day, now, live):
     parts = [BEGIN, "<!-- fm-stop-log:through=%d -->" % end,
              "## Daily entry, %s" % day.isoformat(),
              "Covers %s to %s." % (pacific(start), pacific(end))]
-    sessions = sessions_for(args.home, live, min(start, since), end)
+    sessions = sessions_for(observed, live, min(start, since), end)
+    retained = set(prior_owners)
+    if live is not None:
+        retained.add(live)
+    parts.extend("%s%s -->" % (owner_prefix, sid)
+                 for sid in sorted(retained.difference(session.id for session in sessions)))
     if not sessions:
         parts.append("No helm session transcript covers this day, so the session, compact, "
                      "Stop and card fields cannot be derived.")
     for session in sessions:
+        parts.append("%s%s -->" % (owner_prefix, session.id))
         parts += session_section(session, since, label, start, end, now,
                                  live == session.id)
     rows, notes = watcher_gaps(args.home, start, end, now)
@@ -253,6 +259,30 @@ def entry(args, day, now, live):
     parts += notes
     parts.append(END)
     return "\n\n".join(parts)
+
+
+def generated(text):
+    _, begin, tail = text.partition(BEGIN)
+    block, end, _ = tail.partition(END)
+    return block if begin and end else ""
+
+
+def update_cards(block, sessions, day, live, owner_prefix):
+    start = midnight(day)
+    end = midnight(day + datetime.timedelta(days=1))
+    for session in sessions:
+        section = "%s%s -->\n\n| Field | Value |" % (owner_prefix, session.id)
+        before, marker, rest = block.partition(section)
+        if not marker:
+            return None
+        marker_heading = "\n\n" + CARD_HEADING + "\n\n"
+        fields, heading, card_table = rest.partition(marker_heading)
+        if not heading or "\n\n" + owner_prefix in fields:
+            return None
+        _, separator, tail = card_table.partition("\n\n")
+        replacement = "\n\n".join(card_section(session, start, end, live == session.id))
+        block = before + marker + fields + "\n\n" + replacement + separator + tail
+    return BEGIN + block + END
 
 
 def merge(existing, day, block):
@@ -309,18 +339,55 @@ def main(argv):
     if os.path.commonpath([state, os.path.realpath(args.out_dir)]) == state:
         parser.error("--out-dir must be outside the home's state")
     live = helm.live_session_id(args.home)
+    owner_prefix = "<!-- fm-stop-log:helm=%s " % hashlib.sha256(os.fsencode(args.home)).hexdigest()
+    owner_line = re.compile(r"^" + re.escape(owner_prefix) + r"(\S+) -->$", re.M)
+    owned = {live} if live else set()
+    reports = {}
+    for name in os.listdir(args.out_dir):
+        match = LOG_NAME.fullmatch(name)
+        if not match:
+            continue
+        try:
+            report_day = datetime.datetime.strptime(match[1], "%Y%m%d").date()
+        except ValueError:
+            continue
+        block = generated(read_text(os.path.join(args.out_dir, name)))
+        reports[report_day] = block
+        owned.update(sid for sid in owner_line.findall(block) if helm.SESSION_ID.fullmatch(sid))
+    sessions = [helm.scan(path) for path in helm.home_transcripts(args.home, owned)]
+    sessions = sorted((session for session in sessions if session.first is not None),
+                      key=lambda session: session.first)
     catch_up = args.catch_up_from is not None
     yesterday = today - datetime.timedelta(days=1)
-    day = args.catch_up_from or args.date or yesterday
-    last_day = yesterday if catch_up else day
+    first_day = args.catch_up_from or args.date or yesterday
+    last_day = yesterday if catch_up else first_day
+    revisions = {}
+    if catch_up:
+        for session in sessions:
+            for card in session.cards:
+                opened_day = datetime.datetime.fromtimestamp(card.opened, PACIFIC).date()
+                if (opened_day <= last_day and reports.get(opened_day)
+                        and card.outcome in ("answered", "dismissed")):
+                    revisions.setdefault(opened_day, {})[session.id] = session
+    day = min(first_day, min(revisions, default=first_day))
     while day <= last_day:
         following = day + datetime.timedelta(days=1)
-        path = log_path(args.out_dir, day)
-        existing = read_text(path)
-        through = THROUGH.search(existing)
-        if not catch_up or not through or int(through.group(1)) < midnight(following):
-            write(path, merge(existing, day, entry(args, day, now, live)))
-            print(path)
+        previous_block = reports.get(day, "")
+        through = THROUGH.search(previous_block)
+        incomplete = not through or int(through[1]) < midnight(following)
+        if not catch_up or (day >= first_day and incomplete) or day in revisions:
+            path = log_path(args.out_dir, day)
+            existing = read_text(path)
+            block = None
+            if catch_up and day in revisions and (day < first_day or not incomplete):
+                block = update_cards(previous_block, revisions[day].values(), day, live, owner_prefix)
+            if block is None:
+                prior_owners = set(owner_line.findall(previous_block)) & owned
+                block = entry(args, day, now, live, sessions, owner_prefix, prior_owners)
+            updated = merge(existing, day, block)
+            if not catch_up or updated != existing:
+                write(path, updated)
+                print(path)
         day = following
     return 0
 

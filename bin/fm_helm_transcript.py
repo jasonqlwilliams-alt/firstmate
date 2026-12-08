@@ -1,15 +1,8 @@
 #!/usr/bin/env python3
 """Read-only reader for what Claude Code records about a home's helm session.
 
-Owns how the helm session is found and what its records mean.
-bin/fm-watcher-liveness.sh and bin/fm-stop-log.py are its two readers.
-
-Usage:
-  fm_helm_transcript.py open-card --home <dir>
-
-Prints `<episode> TAB <opened-epoch>` for the verified helm's oldest confirmed
-open AskUserQuestion, or nothing when its transcript shows no open card.
-Exit 1 means the live session could not be verified or read.
+Owns how bin/fm-stop-log.py identifies the live Claude session and reads its
+transcript. Claude may record an AskUserQuestion only after the answer.
 
 Two records are read, both under $CLAUDE_CONFIG_DIR (default ~/.claude):
 
@@ -24,10 +17,8 @@ import sys
 
 sys.dont_write_bytecode = True
 
-import argparse
 import datetime
 import glob
-import hashlib
 import json
 import os
 import re
@@ -36,10 +27,9 @@ import subprocess
 MARKERS = (b"stop_hook_summary", b"compact_boundary", b"AskUserQuestion")
 SESSION_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
 SECRET = re.compile(
-    r"\b(?:pass(?:word|phrase|wd)s?|secrets?|credentials?|bearer|"
+    r"\b(?:pass(?:word|phrase|wd)s?|pins?|keys?|tokens?|codes?|secrets?|credentials?|bearer|"
     r"(?:api|access|private|ssh|client|signing)[ _-]*keys?|"
     r"(?:access|auth|refresh|session|api)[ _-]*tokens?)\b|"
-    r"\b(?:keys?|tokens?)\s*[:=]|"
     r"\b(?:sk[-_]|gh[pousr]_|github_pat_|xox[baprs]-|AKIA|ASIA)[\w-]{8,}|"
     r"\beyJ[\w-]+\.[\w-]+\.[\w-]+|"
     r"://[^/\s]+:[^/\s]+@|\b[A-Za-z0-9_+/=-]{24,}\b",
@@ -171,12 +161,12 @@ def claude_dir():
     return os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
 
 
-def home_transcripts(home):
-    """Every transcript Claude keeps for sessions started in this home."""
+def home_transcripts(home, owned):
+    """Transcripts for session ids already proven to own this home."""
     slug = re.sub(r"[^A-Za-z0-9]", "-", os.path.realpath(home))
     paths = glob.glob(os.path.join(glob.escape(claude_dir()), "projects", slug, "*.jsonl"))
     return [path for path in paths
-            if SESSION_ID.fullmatch(os.path.splitext(os.path.basename(path))[0])]
+            if os.path.splitext(os.path.basename(path))[0] in owned]
 
 
 def live_session_id(home):
@@ -209,31 +199,3 @@ def live_session_id(home):
     return None
 
 
-def main(argv):
-    parser = argparse.ArgumentParser(
-        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
-    )
-    parser.add_argument("command", choices=["open-card"])
-    parser.add_argument("--home", required=True)
-    args = parser.parse_args(argv)
-    sid = live_session_id(args.home)
-    if sid is None:
-        print("no verified live Claude session holds this home's lock", file=sys.stderr)
-        return 1
-    path = next((p for p in home_transcripts(args.home) if os.path.basename(p) == sid + ".jsonl"), None)
-    if path is None:
-        return 0
-    try:
-        cards = scan(path).open_cards()
-    except OSError:
-        print("could not read the live Claude transcript", file=sys.stderr)
-        return 1
-    if cards:
-        card = min(cards, key=lambda item: item.opened)
-        episode = hashlib.sha256((sid + "\0" + card.id).encode("utf-8")).hexdigest()
-        print("%s\t%d" % (episode, card.opened))
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))

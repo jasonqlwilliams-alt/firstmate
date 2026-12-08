@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Opt-in drift guard for bin/fm_helm_transcript.py against the installed Claude
 # Code. It opens a real AskUserQuestion card in a private tmux server and checks
-# the report against Claude's transcript while the card waits and once answered.
+# the report against Claude's transcript once the card is answered.
 # The guard also checks the resulting Stop and a compact. Claude keeps its
 # existing sign-in; the home, tmux server and session are
 # this test's own.
@@ -32,10 +32,6 @@ live_fail() {
   fail "Claude $VERSION: $*"
 }
 
-open_card() {
-  python3 "$ROOT/bin/fm_helm_transcript.py" open-card --home "$FMHOME" 2>/dev/null
-}
-
 wait_for() {  # <seconds> <what> <command...>
   local limit=$1 what=$2 i
   shift 2
@@ -59,8 +55,6 @@ except (OSError, ValueError):
 sys.exit(record.get("sessionId") != sys.argv[2] or record.get("status") != "waiting")
 PY
 }
-
-no_card_is_open() { local found; found=$(open_card) && [ -z "$found" ]; }
 
 log_has() {  # <extended-regex>
   "$ROOT/bin/fm-stop-log.py" --home "$FMHOME" --out-dir "$OUTDIR" \
@@ -86,17 +80,11 @@ printf '%s\n' "$pid" > "$FMHOME/state/.lock"
 printf '%s\nstart=%s\n' "$pid" "$start" > "$FMHOME/state/.lock.start"
 
 wait_for 120 'the live card never reached waiting' card_is_waiting
-opened=$(open_card) || live_fail 'the live session could not be verified'
-if [ -n "$opened" ]; then
-  log_has '^\| Probe \| .* PT \| still open \|$' || live_fail 'missing confirmed open card in the log'
-fi
-
 tmux -L "$SOCKET" send-keys -t helm Enter
 wait_for 60 'the answered card was not recognized in the transcript' \
   log_has '^\| Probe \| .* PT \| [0-9-]+ [0-9:]+ [AP]M PT \|$'
 wait_for 60 'no Stop was recognized after the turn ended' \
   log_has '^\| Longest stretch with no Stop \| .*\(Stop\)'
-wait_for 10 'the answered card still reads as open' no_card_is_open
 
 tmux -L "$SOCKET" send-keys -t helm -l /compact
 sleep 1

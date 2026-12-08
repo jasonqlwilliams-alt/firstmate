@@ -75,6 +75,7 @@ stop_log() {  # <now> [args...]
 # Three days: a card left open overnight, a compact each day, a watcher gap.
 make_history() {  # <name>
   make_world "$1"
+  live_helm "$SESSION"
   stop_at '2026-03-02 08:00:00'
   compact_at '2026-03-02 21:03:38' 967335 74495
   stop_at '2026-03-02 23:50:00'
@@ -152,6 +153,33 @@ test_scheduled_run_fills_missed_days() {
   pass "scheduled run fills each missed day and completes partial entries"
 }
 
+test_scheduled_run_revisits_overnight_card() {
+  local file
+  make_world overnight
+  live_helm "$SESSION"
+  stop_at '2026-03-03 08:00:00'
+  cycle '2026-03-03 00:00:00' '2026-03-03 10:00:00'
+  cycle '2026-03-03 10:12:00' '2026-03-04 00:00:00'
+  stop_log '2026-03-04 00:10:00' --catch-up-from 2026-03-03
+  expect_code 0 "$RC" "midnight report: $OUT"
+  file="$OUTDIR/firstmate-stop-log-20260303.md"
+  assert_no_grep Overnight "$file" "a card still missing from the transcript"
+  printf '\nOriginal note.\n' >> "$file"
+  card_at '2026-03-03 23:45:00' toolu_overnight Overnight
+  answer_at '2026-03-04 07:00:00' toolu_overnight
+  live_helm '99999999-2222-3333-4444-555555555555'
+  rm "$FMHOME/state/.watch-cycle-exits.log"
+  stop_log '2026-03-05 00:10:00' --catch-up-from 2026-03-03
+  expect_code 0 "$RC" "report after the card was answered: $OUT"
+  assert_grep '| Overnight | 2026-03-03 11:45:00 PM PT | 2026-03-04 07:00:00 AM PT |' "$file" "card appears on the opening day"
+  assert_grep '| 2026-03-03 10:00:00 AM PT | 2026-03-03 10:12:00 AM PT | 12m 00s |' "$file" "historical watcher evidence survived the card update"
+  assert_grep 'Original note.' "$file" "original note survived the card update"
+  stop_log '2026-03-05 00:15:00' --catch-up-from 2026-03-03
+  expect_code 0 "$RC" "repeat after late card: $OUT"
+  assert_equals '' "$OUT" "late card should update the opening day once"
+  pass "scheduled reports reconcile delayed cards on their opening day"
+}
+
 test_existing_file_is_kept_and_rerun_replaces_the_entry() {
   local file first
   make_history keep
@@ -201,9 +229,18 @@ test_open_problems_are_reported_as_open() {
   FM_WAKE_NO_MKDIR=1 bash -c '. "$1"; fm_pid_identity "$2"' _ "$ROOT/bin/fm-wake-lib.sh" "$$" > "$FMHOME/state/.watch.lock/pid-identity"
 
   answer_at '2026-03-03 10:30:00' toolu_c
+  card_at '2026-03-03 10:45:00' toolu_pin 'PIN 4751'
+  answer_at '2026-03-03 10:46:00' toolu_pin
+  card_at '2026-03-03 10:47:00' toolu_key 'Key xy2'
+  answer_at '2026-03-03 10:48:00' toolu_key
+  card_at '2026-03-03 10:49:00' toolu_code 'Code=31a'
+  answer_at '2026-03-03 10:50:00' toolu_code
   stop_log '2026-03-03 12:00:00' --date 2026-03-03
   assert_grep '| 2026-03-03 09:30:00 AM PT | 2026-03-03 11:00:00 AM PT | 1h 30m 00s |' "$file" "gap ended by the verified watcher"
   assert_grep '| [redacted] | 2026-03-03 10:00:00 AM PT | 2026-03-03 10:30:00 AM PT |' "$file" "the answered card"
+  assert_grep '| [redacted] | 2026-03-03 10:45:00 AM PT |' "$file" "short PIN"
+  assert_grep '| [redacted] | 2026-03-03 10:47:00 AM PT |' "$file" "short key"
+  assert_grep '| [redacted] | 2026-03-03 10:49:00 AM PT |' "$file" "short code"
   assert_no_grep '| still open |' "$file" "waiting status alone is not a card"
   pass "open cards, stretches and gaps say they are open"
 }
@@ -224,6 +261,18 @@ test_failed_cycles_do_not_split_a_gap() {
   pass "failed arms and interrupted observers cannot establish coverage"
 }
 
+test_owned_renewal_retains_coverage() {
+  make_world renewal
+  cycle '2026-03-03 00:00:00' '2026-03-03 06:00:00'
+  printf 'watcher_pid=2\torigin=started\tstarted_at=%s\tended_at=%s\treason=arm-interrupted\tlock_before=pid:2|identity:proc:456\n' \
+    "$(pacific_epoch '2026-03-03 06:01:00')" "$(pacific_epoch '2026-03-03 12:00:00')" >> "$FMHOME/state/.watch-cycle-exits.log"
+  cycle '2026-03-03 12:01:00' '2026-03-04 00:00:00'
+  stop_log '2026-03-04 00:10:00' --date 2026-03-03
+  expect_code 0 "$RC" "owned renewal: $OUT"
+  assert_grep 'None found in the watcher cycle log.' "$OUT" "one-minute lease renewal is not a gap"
+  pass "terminating a confirmed owned watcher retains the cycle coverage"
+}
+
 test_missing_data_is_said_not_invented() {
   local file="$TMP_ROOT/missing/out/firstmate-stop-log-20260303.md"
   make_world missing
@@ -233,6 +282,7 @@ test_missing_data_is_said_not_invented() {
   assert_grep 'The watcher cycle log holds no usable rows' "$file" "missing cycle log"
   assert_no_grep 'Total compact count' "$file" "a count was given with no transcript"
 
+  live_helm "$SESSION"
   stop_at '2026-03-03 08:00:00'
   record '2026-03-03 09:00:00' '"type":"system","subtype":"compact_boundary"'
   cycle '2026-03-03 06:00:00' '2026-03-04 06:00:00'
@@ -246,8 +296,15 @@ test_missing_data_is_said_not_invented() {
 test_two_sessions_in_one_day() {
   local file="$TMP_ROOT/two/out/firstmate-stop-log-20260303.md"
   make_world two
+  live_helm "$SESSION"
   stop_at '2026-03-03 08:00:00'
   stop_at '2026-03-03 09:00:00'
+  stop_log '2026-03-03 09:30:00' --date 2026-03-03
+  expect_code 0 "$RC" "record the first verified helm: $OUT"
+  TRANSCRIPT="$TRANSCRIPTS/77777777-2222-3333-4444-555555555555.jsonl"
+  stop_at '2026-03-03 09:45:00'
+  compact_at '2026-03-03 09:46:00' 888 88
+  card_at '2026-03-03 09:47:00' toolu_foreign ForeignCase
   TRANSCRIPT="$TRANSCRIPTS/99999999-2222-3333-4444-555555555555.jsonl"
   live_helm '99999999-2222-3333-4444-555555555555'
   compact_at '2026-03-03 11:00:00' 900 90
@@ -259,11 +316,15 @@ test_two_sessions_in_one_day() {
   assert_grep '1h 00m 00s, from 2026-03-03 08:00:00 AM PT (Stop) to 2026-03-03 09:00:00 AM PT (Stop)' "$file" "first session stretch"
   assert_grep '| 2026-03-03 11:00:00 AM PT | 900 | 90 |' "$file" "compact before first Stop"
   assert_grep '| Before first Stop | 2026-03-03 12:00:00 PM PT | still open |' "$file" "card before first Stop"
+  assert_no_grep '77777777-2222-3333-4444-555555555555' "$file" "same-directory transcript without ownership proof"
+  assert_no_grep ForeignCase "$file" "foreign card header"
   pass "a day with a helm restart reports both sessions"
 }
 
 test_bad_arguments_write_nothing() {
+  local state_before
   make_history bad
+  state_before=$(ls -A "$FMHOME/state")
   stop_log '2026-03-05 09:00:00' --date 2026-03-06
   expect_code 2 "$RC" "a future date"
   RC=0
@@ -273,7 +334,7 @@ test_bad_arguments_write_nothing() {
   "$ROOT/bin/fm-stop-log.py" --home "$OUTDIR" --out-dir "$OUTDIR" >/dev/null 2>&1 || RC=$?
   expect_code 2 "$RC" "a home with no state"
   assert_equals '' "$(ls "$OUTDIR")" "a refused run wrote a file"
-  assert_equals .watch-cycle-exits.log "$(ls -A "$FMHOME/state")" "the home's state changed"
+  assert_equals "$state_before" "$(ls -A "$FMHOME/state")" "the home's state changed"
   stop_log '2026-03-05 09:00:00' --transcript "$TRANSCRIPT"
   expect_code 2 "$RC" "arbitrary transcript override"
   pass "bad arguments write nothing"
@@ -282,9 +343,11 @@ test_bad_arguments_write_nothing() {
 test_daily_entry_fields
 test_backfill_counts_from_the_last_entry
 test_scheduled_run_fills_missed_days
+test_scheduled_run_revisits_overnight_card
 test_existing_file_is_kept_and_rerun_replaces_the_entry
 test_open_problems_are_reported_as_open
 test_failed_cycles_do_not_split_a_gap
+test_owned_renewal_retains_coverage
 test_missing_data_is_said_not_invented
 test_two_sessions_in_one_day
 test_bad_arguments_write_nothing

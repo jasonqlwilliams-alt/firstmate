@@ -4,14 +4,13 @@
 #
 # Usage:
 #   fm-watcher-liveness-timer.sh install --home <dir> [--stop-log-dir <dir>]
-#                                [--claude-config-dir <dir>]
 #   fm-watcher-liveness-timer.sh uninstall
 #   fm-watcher-liveness-timer.sh status
 #
 # install    renders the unit files in bin/systemd/ into
 #            ${XDG_CONFIG_HOME:-~/.config}/systemd/user and enables the
 #            five-minute check and daily stop log. The log directory defaults
-#            to data/ beside the installer's bin/. Both units use the Claude
+#            to data/ beside the installer's bin/. The stop log uses the Claude
 #            configuration directory selected at install (CLAUDE_CONFIG_DIR or
 #            ~/.claude by default). The units run the code in the checked
 #            home's bin/, so that home must already have this feature.
@@ -61,7 +60,6 @@ install_units() {
     case "$1" in
       --home) shift; home=${1:-} ;;
       --stop-log-dir) shift; log_dir=${1:-}; [ -n "$log_dir" ] || fail_usage "--stop-log-dir needs a directory" ;;
-      --claude-config-dir) shift; claude_dir=${1:-}; [ -n "$claude_dir" ] || fail_usage "--claude-config-dir needs a directory" ;;
       *) fail_usage "unknown argument: $1" ;;
     esac
     [ "$#" -eq 0 ] || shift
@@ -73,9 +71,18 @@ install_units() {
     fail_usage "--home does not have this feature yet; update it first"
   fi
   log_dir=$(absolute_dir --stop-log-dir "$log_dir")
-  claude_dir=$(absolute_dir --claude-config-dir "$claude_dir")
+  claude_dir=$(absolute_dir CLAUDE_CONFIG_DIR "$claude_dir")
   case "$log_dir/" in "$home/state/"*) fail_usage "--stop-log-dir must be outside the checked home's state" ;; esac
-  first_day=$(TZ=America/Los_Angeles date +%F)
+  first_day=''
+  if [ -f "$UNIT_DIR/$LOG.service" ]; then
+    first_day=$(awk -v command="ExecStart=$home/bin/fm-stop-log.py --home $home --out-dir $log_dir --catch-up-from" '
+      /^ExecStart=/ {
+        if (++count == 1 && NF == 7 && $0 == command " " $NF) date = $NF
+      }
+      END { if (count == 1) print date }
+    ' "$UNIT_DIR/$LOG.service")
+  fi
+  [[ "$first_day" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || first_day=$(TZ=America/Los_Angeles date +%F)
   mkdir -p "$UNIT_DIR"
   for name in "$CHECK" "$LOG"; do
     render "$name.service" "$home" "$log_dir" "$claude_dir" "$first_day"

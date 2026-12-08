@@ -416,12 +416,11 @@ FM_CLAUDE_AUTOMATIC_INPUT_LIVE=1 bin/fm-test-run.sh tests/fm-claude-automatic-in
 
 ### Claude open question card
 
-Verified on 2026-12-07 with Claude Code 2.1.333 and 2.1.339 on Linux: while an `AskUserQuestion` card is open, the session transcript holds no record of it, and it appears only once answered.
-Over the same time `sessions/<pid>.json` in the Claude configuration directory reads `"status":"waiting"`, with a `statusUpdatedAt` that stays at the moment the card opened.
-[`bin/fm_helm_transcript.py`](../../bin/fm_helm_transcript.py) requires a recorded tool call before reporting an open card.
-With the observed versions the watcher check can report a stale watcher during that wait and the daily log can include the card once the tool call and result appear.
+On Linux on 2026-12-07, Claude Code 2.1.333 wrote the open `AskUserQuestion` call after a Bash call and as the first action of a later turn.
+Claude Code 2.1.339 wrote it after a Bash call, but deferred writing it until the answer when the card was the first action of a later turn or the session.
+The [watcher liveness check](../watcher-liveness.md) uses the terminal backend for prompt alerts and the transcript for daily card details.
 
-The guard spends one short prompt and one compact.
+The transcript guard spends one short prompt and one compact.
 
 ```sh
 FM_HELM_TRANSCRIPT_LIVE_E2E=1 bin/fm-test-run.sh tests/fm-helm-transcript-live-e2e.test.sh
