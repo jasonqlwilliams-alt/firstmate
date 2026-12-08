@@ -522,7 +522,15 @@ for script in fm-home-summary-refresh.sh fm-timeout-lib.sh fm-wake-lib.sh fm-ses
 done
 cat > "$TIMEOUT_HOME/bin/fm-fleet-snapshot.sh" <<'SH'
 #!/usr/bin/env bash
+set -e
 trap '' TERM
+state=$FM_STATE_OVERRIDE
+lock="$state/.home-summary-refresh.lock"
+touch "$state/.home-summary.json.orphan" "$state/.home-summary-error.orphan"
+mkdir "$lock".owner.{dead,old}
+dead_pid=$(bash -c 'printf "%s\n" "$$"')
+printf '%s\n' "$dead_pid" > "$lock.owner.dead/pid"
+touch -t 200001010000 "$lock.owner.old"
 printf 'partial producer output\n'
 printf 'partial diagnostic\n' >&2
 touch "$FM_HOME/producer-started"
@@ -530,15 +538,15 @@ exec sleep 30
 SH
 chmod +x "$TIMEOUT_HOME/bin/fm-fleet-snapshot.sh"
 cp "$HOME_DIR/state/home-summary.json" "$timeout_state/home-summary.json"
-touch "$timeout_state/.home-summary.json.orphan" "$timeout_state/.home-summary-refresh.log"
-printf 'keep\n' > "$timeout_state/.home-summary.json.nonempty"
-ln -s "$timeout_state/.home-summary-refresh.log" "$timeout_state/.home-summary.json.link"
-mkdir "$timeout_lock".owner.{dead,old,fresh,live} "$timeout_lock.steal.owner.old"
+touch "$timeout_state/.home-summary-refresh.log"
+for prefix in .home-summary.json .home-summary-error; do
+  printf 'keep\n' > "$timeout_state/$prefix.nonempty"
+  ln -s "$timeout_state/.home-summary-refresh.log" "$timeout_state/$prefix.link"
+done
+mkdir "$timeout_lock".owner.{fresh,live} "$timeout_lock.steal.owner.old"
 ln -s "$timeout_lock.owner.live" "$timeout_lock.owner.link"
-dead_pid=$(bash -c 'printf "%s\n" "$$"')
-printf '%s\n' "$dead_pid" > "$timeout_lock.owner.dead/pid"
 printf '%s\n' "$$" > "$timeout_lock.owner.live/pid"
-touch -t 200001010000 "$timeout_lock.owner.old" "$timeout_lock.steal.owner.old"
+touch -t 200001010000 "$timeout_lock.steal.owner.old"
 
 timeout_rc=0
 FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$TIMEOUT_HOME" FM_HOME_SUMMARY_TIMEOUT=2 \
@@ -550,17 +558,21 @@ grep -F 'refresh exceeded its 2-second deadline' "$TMP_ROOT/producer-timeout.err
   || fail "cleanup changed the deadline diagnostic"
 cmp -s "$HOME_DIR/state/home-summary.json" "$timeout_state/home-summary.json" \
   || fail "timed-out producer changed the prior ledger"
-for leaked in "$timeout_state"/.home-summary-error.* \
-  "$timeout_state/.home-summary.json.orphan" "$timeout_lock"{,.owner.dead,.owner.old}; do
+for leaked in "$timeout_state"/.home-summary{.json,-error}.orphan \
+  "$timeout_lock"{,.owner.dead,.owner.old}; do
   [[ ! -e "$leaked" && ! -L "$leaked" ]] || fail "deadline cleanup left ${leaked##*/}"
 done
-for retained in "$timeout_state"/.home-summary.json.{nonempty,link} \
+for retained in "$timeout_state"/.home-summary{.json,-error}.{nonempty,link} \
   "$timeout_state/.home-summary-refresh.log" "$timeout_lock".owner.{fresh,live,link} \
   "$timeout_lock.steal.owner.old"; do
   [ -e "$retained" ] || fail "deadline cleanup removed ${retained##*/}"
 done
+[ -s "$timeout_state/.home-summary-error.nonempty" ] && [ -L "$timeout_state/.home-summary-error.link" ] \
+  || fail "deadline cleanup changed the retained diagnostic artifacts"
 payloads=("$timeout_state"/.home-summary.json.*)
 [ "${#payloads[@]}" -eq 2 ] || fail "deadline cleanup left an extra publication file"
+diagnostics=("$timeout_state"/.home-summary-error.*)
+[ "${#diagnostics[@]}" -eq 2 ] || fail "deadline cleanup left an extra diagnostic file"
 owners=("$timeout_lock".owner.*)
 [ "${#owners[@]}" -eq 3 ] || fail "deadline cleanup left an extra refresh lock owner"
 pass "producer deadline cleans this run and only eligible orphans"

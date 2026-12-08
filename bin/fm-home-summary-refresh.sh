@@ -117,7 +117,8 @@ home_summary_sweep_orphans() {
       fm_lock_discard_owner "$path"
     fi
   done < <(find "$STATE/." -maxdepth 1 \
-    \( -type f -name '.home-summary.*' -size 0 -exec rm -f -- {} + \) -o \
+    \( -type f \( -name '.home-summary.*' -o -name '.home-summary-error.*' \) \
+      -size 0 -exec rm -f -- {} + \) -o \
     \( -type d -name "${REFRESH_LOCK##*/}.owner.*" -print0 \))
 }
 
@@ -281,7 +282,8 @@ if [ "$HOME_SUMMARY_MODE" = parent ]; then
   else
     refresh_rc=$?
   fi
-  fm_run_timed 2 "$SCRIPT_DIR/fm-home-summary-refresh.sh" --_sweep-orphans "$run_id" \
+  # Allow time for stale-lock recovery to release its .steal lock under load.
+  fm_run_timed 10 "$SCRIPT_DIR/fm-home-summary-refresh.sh" --_sweep-orphans "$run_id" \
     >/dev/null 2>&1 || true
   if [ "$BEST_EFFORT" -eq 1 ]; then
     if [ "$refresh_rc" -eq 124 ]; then
