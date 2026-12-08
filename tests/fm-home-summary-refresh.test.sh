@@ -191,12 +191,14 @@ jq -e '.schema == "fm-fleet-snapshot.v1"
   || fail "large fleet snapshot did not preserve the orphan inventory"
 PATH="$FAKEBIN:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$LARGE_HOME" \
   FM_SNAPSHOT_NOW="$NOW_ONE" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_ONE" \
+  FM_SNAPSHOT_SECONDMATE_MAX_BYTES=524288 \
   "$SNAPSHOT" --secondmate-home-summary > "$TMP_ROOT/large-summary.json" \
   || fail "secondmate home-summary mode failed for a large backlog"
 jq -e '.schema == "fm-secondmate-home-summary.v1"' "$TMP_ROOT/large-summary.json" \
   >/dev/null || fail "large secondmate home-summary output was not valid"
 PATH="$FAKEBIN:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$LARGE_HOME" \
   FM_SNAPSHOT_NOW="$NOW_ONE" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_ONE" \
+  FM_SNAPSHOT_SECONDMATE_MAX_BYTES=524288 \
   "$WRITER" || fail "home-summary writer failed for a large backlog"
 jq -e '.schema == "fm-secondmate-home-summary.v1"' \
   "$LARGE_HOME/state/home-summary.json" >/dev/null \

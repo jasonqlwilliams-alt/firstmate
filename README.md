@@ -210,6 +210,8 @@ Bearings invocation examples:
   Reports held on remote secondmate hosts show their paths without local links.
   See [configuration](docs/configuration.md#bearings-detail-canvas-export-configbearings-canvas-dir) to enable the optional Cursor Canvas export.
 
+When a Bearings digest reports omitted queued work, follow the warning's hint to expand the view or inspect the owning home's backlog.
+
 Agent-only reference skills live under `.agents/skills/` and are loaded by firstmate at the trigger points named in [`AGENTS.md`](AGENTS.md).
 
 ### Two-tier skill layout
