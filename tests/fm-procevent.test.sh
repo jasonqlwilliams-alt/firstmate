@@ -259,6 +259,7 @@ pass "late pre-upgrade results remain discoverable and reannounced"
 # --- captures handled before protected outcomes were required ---------------
 # The earlier release wrote an empty marker without classifying the capture, so
 # a retained marker beside a helper pick is exactly what an upgraded home holds.
+if fm_test_require_lavish_codec "retirement of legacy Lavish captures"; then
 HRETIRE="$TMP_ROOT/retire-capture"; new_home "$HRETIRE"
 RETIRE_INBOX="$HRETIRE/state/procevent-inbox"; mkdir -p "$RETIRE_INBOX"
 seed_pick() {  # <sequence> [footer]
@@ -414,6 +415,7 @@ rc=0; pe "$HRETIRE" retire-capture old-board 6 >/dev/null 2>&1 || rc=$?
 assert_equals 1 "$rc" "retirement refuses non-Lavish captures"
 assert_present "$RETIRE_INBOX/.pending/old-board.6" "refusal leaves non-Lavish pending membership alone"
 pass "captures handled before protected outcomes can be retired without opening new picks"
+fi
 
 # --- inert with nothing configured ------------------------------------------
 IDLE="$TMP_ROOT/idle"; mkdir -p "$IDLE"
