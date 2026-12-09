@@ -97,9 +97,10 @@ SH
 chmod +x "$REMOTE_ROOT/bin/tmux"
 install_remote_herdr_fixture "$REMOTE_ROOT" "$HERDR_STATE" "$HERDR_LOG" \
   "$TMP_ROOT/herdr-send-fail" "$TMP_ROOT/herdr.sock"
+real_mkdir=$(type -P mkdir) || fail "could not locate mkdir on PATH"
 {
   printf '#!/usr/bin/env bash\nreal_mkdir=%q\nstate=%q\ntrigger=%q\n' \
-    "$(type -P mkdir)" "$HERDR_STATE" "$TMP_ROOT/vanish-tasktmp"
+    "$real_mkdir" "$HERDR_STATE" "$TMP_ROOT/vanish-tasktmp"
   cat <<'SH'
 if [ "$#" -eq 2 ] && [ "$1" = -- ] && [ -f "$trigger" ] && [ "$2" = "$(cat "$trigger")/gotmp" ]; then
   pane=$(jq -er '[.tabs[] | select(.label == "fm-ios")] | last | .pane_id' "$state") || exit 1
@@ -802,18 +803,12 @@ assert_contains "$refused_line" 'failed: workspace_not_found: fixture refused ta
   "startup did not name Herdr's own tab-create diagnostic"
 pass "startup names a remote Herdr tab-create refusal rather than surrounding context"
 
-# assert_mkdir_cause <line> <message>: the line carries mkdir's own nonblank
-# cause before the remote wrapper. GNU and uutils mkdir word the cause
-# differently and only GNU names the path, so neither is asserted.
-assert_mkdir_cause() {
-  local cause=${1#*"error: mkdir:"}
-  cause=${cause%%" (error: remote host-local"*}
-  [[ $cause != "$1" && $cause = *[![:space:]]* ]] || fail "$2: $1"
-}
-
 blocked_task_tmp="$TMP_ROOT/ios-tasktmp"
 mkdir -p "$blocked_task_tmp"
 : > "$blocked_task_tmp/gotmp"
+if blocked_mkdir_error=$(LC_ALL=C "$real_mkdir" -- "$blocked_task_tmp/gotmp" 2>&1 >/dev/null) || [ -z "$blocked_mkdir_error" ]; then
+  fail "mkdir did not report the blocked Go temp directory"
+fi
 sed '/^tasktmp=/d' "$remote_route_meta" > "$TMP_ROOT/ios-blocked.meta"
 printf 'tasktmp=%s\n' "$blocked_task_tmp" >> "$TMP_ROOT/ios-blocked.meta"
 mv "$TMP_ROOT/ios-blocked.meta" "$remote_route_meta"
@@ -827,9 +822,8 @@ quarantine_files=("$REMOTE_HOME"/data/captain-shared.md.remote-quarantine-*)
 assert_equals 'divergent preferences before failed launch' "$(cat "${quarantine_files[0]}")" \
   "the quarantined file was not the preferences preceding the failed launch"
 blocked_line=$(printf '%s\n' "$BOOT_BLOCKED" | grep '^SECONDMATE_LIVENESS: secondmate ios: respawn failed' || true)
-assert_contains "$blocked_line" 'respawn failed after remote endpoint missing on its configured host: error: mkdir:' \
-  "startup did not lead with the unprefixed remote launch refusal"
-assert_mkdir_cause "$blocked_line" "startup did not name the blocked directory's mkdir cause"
+assert_contains "$blocked_line" "respawn failed after remote endpoint missing on its configured host: error: $blocked_mkdir_error" \
+  "startup did not lead with the blocked directory's mkdir diagnostic"
 assert_contains "$blocked_line" '(error: remote host-local secondmate launch failed)' "startup omitted the remote launch context"
 pass "startup preserves the mkdir error after inheritance quarantines divergent preferences"
 
@@ -840,10 +834,12 @@ assert_present "$TMP_ROOT/vanish-tasktmp.pane" "the fixture did not remove the n
 vanished_pane=$(cat "$TMP_ROOT/vanish-tasktmp.pane")
 assert_contains "$(cat "$HERDR_LOG")" "pane get $vanished_pane --session fm-remote" \
   "the cleanup identity guard did not inspect the vanished pane"
+if vanished_mkdir_error=$(LC_ALL=C "$real_mkdir" -- "$blocked_task_tmp/gotmp" 2>&1 >/dev/null) || [ -z "$vanished_mkdir_error" ]; then
+  fail "mkdir did not report the vanished Go temp directory"
+fi
 vanished_line=$(printf '%s\n' "$BOOT_VANISHED" | grep '^SECONDMATE_LIVENESS: secondmate ios: respawn failed' || true)
-assert_contains "$vanished_line" 'respawn failed after remote endpoint missing on its configured host: error: mkdir:' \
+assert_contains "$vanished_line" "respawn failed after remote endpoint missing on its configured host: error: $vanished_mkdir_error" \
   "the cleanup identity error replaced the vanished temp directory as the launch cause"
-assert_mkdir_cause "$vanished_line" "startup did not name the vanished temp directory's mkdir cause"
 pass "startup keeps the mkdir failure ahead of the missing-pane cleanup diagnostic"
 
 cp "$PARENT/state/ios.meta" "$TMP_ROOT/ios-before-ssh-255.meta" \

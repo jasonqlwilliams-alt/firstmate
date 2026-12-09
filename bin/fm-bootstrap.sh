@@ -55,8 +55,8 @@
 #          no such line. Selection preserves whitespace within each line and
 #          skips the task's retained-directory warning (docs/agent-control.md,
 #          Task temporary directories).
-#          A raw, unprefixed failure from spawn setup outside Herdr creation
-#          may still be reported only by its remote wrapper.
+#          If private task temp root allocation fails, the summary may retain
+#          only the generic allocation error and trailing context.
 #          See tests/fm-secondmate-liveness.test.sh for regression coverage.
 #          Already-live and successfully relaunched secondmates are silent
 #          unless FM_BOOTSTRAP_VERBOSE_FACTS=1 requests BOOTSTRAP_INFO facts.

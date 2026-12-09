@@ -357,7 +357,8 @@ A restored shell with a different terminal id is missing to the recorded worker,
 An explicit relaunch can create a fresh terminal in the recorded worktree, subject to the ordinary placement and tab collision checks.
 A same-labeled tab is eligible for replacement only when the adapter can identify its single pane and terminal, verify that the binding permits access, and confirm it is a husk.
 The adapter creates the replacement before closing the old tab and rechecks the candidate before close.
-If inventory shows that the old tab remains or Firstmate cannot verify its removal, the launch fails with that outcome and any available recheck or close diagnostic on the same line.
+Afterward, Firstmate checks the destination workspace inventory for any other tab with that label.
+If another tab with that label appears in the inventory or the inventory cannot be read, the launch fails with that outcome and any applicable recheck or close diagnostic on the same line.
 A same-labeled foreign tab in the destination workspace blocks relaunch and stays open.
 
 A registration alone never proves an agent.

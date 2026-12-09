@@ -536,34 +536,45 @@ test_sweep_reports_exit_status_without_output() {
 }
 
 test_sweep_reports_home_traversal_failure() {
-  local w fb tmuxfb log out line
-  w=$(new_world sweep-inaccessible-home)
+  local w fb tmuxfb log out line dir context
+  w=$(new_world sweep-inaccessible-directory)
   add_sm_home "$w" sm1 firstmate:fm-sm1 pi
   fb=$(make_toolchain "$w"); tmuxfb=$(make_liveness_tmux "$w")
   log="$w/calls.log"; : > "$log"
 
-  chmod u-x "$w/sm1" || fail "could not remove traversal permission from the fixture home"
-  if (cd "$w/sm1") 2>/dev/null; then
-    chmod u+x "$w/sm1"
-    printf '%s\n' 'ok - sweep: home traversal failure # SKIP current user can bypass directory permissions'
-    return
-  fi
-  out=$(LC_ALL=C run_bootstrap "$tmuxfb:$fb" "$w/home" missing "$log")
-  chmod u+x "$w/sm1"
+  for dir in "$w/sm1" "$w/sm1/projects"; do
+    chmod u-x "$dir" || fail "could not remove traversal permission from $dir"
+    if (cd "$dir") 2>/dev/null; then
+      chmod u+x "$dir"
+      printf '%s\n' 'ok - sweep: directory traversal failure # SKIP current user can bypass directory permissions'
+      return
+    fi
+    out=$(LC_ALL=C run_bootstrap "$tmuxfb:$fb" "$w/home" missing "$log")
+    chmod u+x "$dir"
 
-  line=$(printf '%s\n' "$out" | grep '^SECONDMATE_LIVENESS: secondmate sm1: respawn failed' || true)
-  assert_contains "$line" "cd: $w/sm1: Permission denied" "recovery failure should name the inaccessible home and permission error"
-  [ ! -s "$log" ] || fail "recovery acted on the endpoint despite the inaccessible home"
-  pass "sweep: an inaccessible secondmate home reports the permission error"
+    line=$(printf '%s\n' "$out" | grep '^SECONDMATE_LIVENESS: secondmate sm1: respawn failed' || true)
+    case "$dir" in
+      */projects) context='could not resolve secondmate projects directory' ;;
+      *) context='could not resolve firstmate home' ;;
+    esac
+    assert_contains "$line" "error: $context $dir:" "the traversal failure needs an error line so a remote wrapper cannot hide it"
+    assert_contains "$line" "cd: $dir: Permission denied" "recovery should report the shell's permission error"
+    [ ! -s "$log" ] || fail "recovery acted on the endpoint despite the inaccessible directory $dir"
+  done
+  pass "sweep: inaccessible secondmate home and projects directories report the permission error"
 }
 
 test_sweep_reports_task_temp_creation_failure() {
-  local w fb tmuxfb log out line task_tmp
+  local w fb tmuxfb log out line task_tmp real_mkdir cause
+  real_mkdir=$(PATH=$BASE_PATH type -P mkdir) || fail "could not locate mkdir on the test PATH"
   w=$(new_world sweep-temp-creation-failure)
   add_sm_home "$w" sm1 firstmate:fm-sm1 pi
   task_tmp="$w/worker-temp"
   mkdir -p "$task_tmp"
   : > "$task_tmp/gotmp"
+  if cause=$(LC_ALL=C "$real_mkdir" -- "$task_tmp/gotmp" 2>&1 >/dev/null) || [ -z "$cause" ]; then
+    fail "mkdir did not report the blocked Go temp directory"
+  fi
   printf 'tasktmp=%s\n' "$task_tmp" >> "$w/home/state/sm1.meta"
   fb=$(make_toolchain "$w"); tmuxfb=$(make_liveness_tmux "$w")
   log="$w/calls.log"; : > "$log"
@@ -571,9 +582,8 @@ test_sweep_reports_task_temp_creation_failure() {
   out=$(LC_ALL=C run_bootstrap "$tmuxfb:$fb" "$w/home" missing "$log")
   line=$(printf '%s\n' "$out" | grep '^SECONDMATE_LIVENESS: secondmate sm1: respawn failed' || true)
 
-  assert_contains "$line" 'respawn failed after recorded endpoint confidently missing: error: mkdir:' \
-    "recovery failure should name the mkdir error"
-  assert_contains "$line" "$task_tmp/gotmp" "recovery failure should name the blocked directory"
+  assert_contains "$line" "respawn failed after recorded endpoint confidently missing: error: $cause" \
+    "recovery failure should preserve mkdir's diagnostic"
   pass "sweep: a blocked Go temp directory reports the mkdir error"
 }
 
@@ -605,7 +615,8 @@ SH
 }
 
 test_sweep_reports_state_directory_failure() {
-  local mode w fb tmuxfb log state out line cause
+  local mode w fb tmuxfb log state out line real_mkdir cause
+  real_mkdir=$(PATH=$BASE_PATH type -P mkdir) || fail "could not locate mkdir on the test PATH"
   for mode in replaced vanished; do
     w=$(new_world "sweep-state-$mode")
     add_sm_home "$w" sm1 firstmate:fm-sm1
@@ -623,24 +634,22 @@ if [ "$#" -eq 2 ] && [ "$1" = -p ] && [ "$2" = "$FM_TEST_STATE" ] &&
     vanished) exit 0 ;;
   esac
 fi
-exec /usr/bin/mkdir "$@"
+exec "$FM_TEST_REAL_MKDIR" "$@"
 SH
     chmod +x "$fb/mkdir"
 
     out=$(LC_ALL=C run_bootstrap "$tmuxfb:$fb" "$w/home" missing "$log" \
-      FM_TEST_STATE="$state" FM_TEST_STATE_FAILURE="$mode")
+      FM_TEST_REAL_MKDIR="$real_mkdir" FM_TEST_STATE="$state" FM_TEST_STATE_FAILURE="$mode")
     line=$(printf '%s\n' "$out" | grep '^SECONDMATE_LIVENESS: secondmate sm1: respawn failed' || true)
 
     assert_present "$state.old/sm1.meta" "the original state directory was not moved during launch"
     case "$mode" in
       replaced)
-        assert_contains "$line" "error: could not create secondmate state directory $state: mkdir:" \
-          "the state creation failure needs an error line so a remote launch wrapper cannot hide it"
-        # GNU and uutils mkdir word this cause differently, so require only
-        # that mkdir's own nonblank cause follows its prefix.
-        cause=${line#*"$state: mkdir:"}
-        [[ $cause != "$line" && $cause = *[![:space:]]* ]] \
-          || fail "the liveness line lost the mkdir error: $line"
+        if cause=$(LC_ALL=C "$real_mkdir" -p "$state" 2>&1 >/dev/null) || [ -z "$cause" ]; then
+          fail "mkdir did not report the replaced state directory"
+        fi
+        assert_contains "$line" "error: could not create secondmate state directory $state: $cause" \
+          "the state creation failure should preserve mkdir's diagnostic on the error line"
         ;;
       vanished)
         assert_contains "$line" "error: could not resolve secondmate state directory $state:" \
