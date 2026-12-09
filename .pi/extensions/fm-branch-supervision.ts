@@ -508,9 +508,8 @@ function sameOutcome(left: OutcomeRow, right: OutcomeRow): boolean {
 type MirrorCollectionState = {
   collectAnchor: MirrorCursor | null;
   pendingCursor: MirrorCursor | null;
-  // Pi emits before_agent_start before it appends that turn's user message to
-  // SessionManager. The prompt is mirrored from the event immediately, then
-  // this marker suppresses the same persisted entry when turn_end collects it.
+  // Identifies the staged user prompt so collection can suppress its later
+  // persisted copy (docs/pi-supervision-branch.md).
   stagedCaptain: { file: string; index: number; text: string } | null;
   // Set at every main session start, where the branch conversation is
   // replaced too (createBranch). The durable cursor records what the PREVIOUS
@@ -1589,12 +1588,13 @@ ${context.command}
     const promptGeneration = generation;
     if (!(await enqueueDelivery(() => actingAsOwner(promptGeneration)))) return;
     if (promptGeneration !== generation || !currentMainSession || !collectCurrentMainDialog()) return;
+    if (!("prompt" in event)) return;
 
-    // This event is Pi's authoritative complete current prompt. At this point
+    // For a user-started run this is Pi's authoritative complete prompt.
     // SessionManager still contains only the preceding dialog, so relying on
     // getEntries() here loses the captain request that the next wake may answer.
-    // Stage it verbatim and remember the future persisted index for turn_end's
-    // duplicate suppression. Operational extension injections are not dialog.
+    // Remember the future persisted index for duplicate suppression.
+    // Operational extension injections are not dialog.
     const prompt = event.prompt.trim();
     if (!prompt || isOperationalUserText(prompt)) return;
     const file = currentMainSession.getSessionFile() ?? "";
@@ -1628,12 +1628,10 @@ ${context.command}
     });
   });
 
-  // before_agent_start stages Pi's authoritative in-flight prompt before
-  // SessionManager persists it. The dispatch handler then collects any newly
-  // persisted dialog immediately before accepting a wake, so all context joins
-  // the serialized chain before that wake's branch prompt. turn_end remains
-  // the idle-path mirror flush. The durable cursor advances only in
-  // flushMirror after the complete pending batch reaches the branch.
+  // The dispatch handler collects newly persisted dialog before accepting a
+  // wake, so all context joins the serialized chain before the branch prompt.
+  // turn_end flushes the mirror on the idle path. The durable cursor advances
+  // only in flushMirror after the complete pending batch reaches the branch.
   pi.on?.("turn_end", async (_event, ctx) => {
     rememberMainModel(ctx);
     currentMainSession = ctx.sessionManager;

@@ -112,7 +112,7 @@ export function installCalmOperationalUserLayout(): void {
     override render(width: number): string[] {
       if (patch.hidesOperationalInput()) return [];
       const lines = super.render(width);
-      return this.hasLeadingSpacer ? ["", ...lines] : lines;
+      return this.hasLeadingSpacer ? ["", ...lines] : [...lines];
     }
   }
 
