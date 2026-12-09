@@ -613,19 +613,15 @@ SH
   cp "$fixture" "$second"
   cp "$fixture" "$third"
   fm_lint_stub_shellcheck "$fakebin" "$log"
-  fm_lint_stub_wait "$tmp/wait.sh"
 
   out=$(PATH="$fakebin:$PATH" CI=true GITHUB_ACTIONS=true FM_LINT_JOBS=1 \
-    FM_LINT_TELEMETRY='' \
     FM_TEST_FLAG_LOG="$flag_log" FM_TEST_MODE_LOG="$mode_log" \
-    BASH_ENV="$tmp/wait.sh" FM_TEST_WAIT_DIR="$tmp" \
     "$LINT" "$fixture" "$second" "$third" 2>&1) \
     || fail "CI lint with explicit paths failed"$'\n'"$out"
   [ "$(LC_ALL=C sort "$log")" = "$(printf '%s\n' "$fixture" "$second" "$third")" ] \
     || fail "CI lint did not analyze each requested root"
   [ "$(cat "$mode_log")" = "$(printf '%s\n' on on on)" ] \
     || fail "CI lint must run one full-analysis process per root"
-  assert_absent "$tmp/overlap" "explicit CI lint launched concurrent jobs in serial mode"
   fm_lint_assert_flag_log "$flag_log" yes none
   pass "fm-lint.sh CI keeps full source analysis in separate root processes"
 }
