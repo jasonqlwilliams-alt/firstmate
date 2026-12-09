@@ -34,10 +34,11 @@ export FM_TEST_GH_AXI_VERSION=0.1.29
 fm_test_fake_timeout() {  # <fakebin>
   cat > "$1/timeout" <<'SH'
 #!/usr/bin/env bash
-while [ "${1:-}" = -k ] || [ "${1:-}" = -s ]; do
-  shift 2 || exit 2
-done
+case "${1:-}" in
+  -k|-s) shift 2 || exit 2 ;;
+esac
 [ "$#" -ge 2 ] || exit 2
+[[ "$1" != -* ]] || exit 2
 shift
 exec "$@"
 SH

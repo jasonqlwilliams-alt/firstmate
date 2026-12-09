@@ -140,7 +140,7 @@ wait_for_state "$SESSION:agent" alive \
 agent_pid=$("$REAL_TMUX" -L "$SOCKET" display-message -p -t "$SESSION:agent" '#{pane_pid}')
 [ -n "$agent_pid" ] && [ "$(fm_backend_tmux_foreground_pids "$SESSION:agent")" = "$agent_pid" ] \
   || fail "the foreground PID must match the launched pane process"
-[ "$(fm_backend_tmux_foreground_args "$SESSION:agent")" = "$LAB/bin/claude-link 900" ] \
+[ "$(ps -ww -p "$agent_pid" -o args=)" = "$LAB/bin/claude-link 900" ] \
   || fail "the foreground arguments must match the launched pane process"
 pass "tmux liveness: a harness-named foreground process classifies alive"
 
