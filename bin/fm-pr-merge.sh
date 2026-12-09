@@ -985,6 +985,9 @@ github_report_queue_rules() {
         if [ "$ALLOW_ZERO_CHECKS" = true ]; then
           printf 'error: if the head has no checks at retry time, explicitly add --allow-zero-checks before -- while attended\n' >&2
         fi
+        if [ "$ALLOW_MISSING_QA" = true ]; then
+          printf 'error: if QA is still owed at retry time, explicitly add --allow-missing-qa before -- while attended\n' >&2
+        fi
       fi
       ;;
     conflicting)

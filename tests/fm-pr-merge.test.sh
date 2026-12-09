@@ -1075,6 +1075,8 @@ test_github_zero_exit_queue_required_refuses_with_exact_retry() {
     "github-zero-exit-queue-required: refusal did not name the queue requirement"
   assert_grep '--attended-override -- --auto --rebase' "$case_dir/stderr" \
     "github-zero-exit-queue-required: refusal did not name the exact compatible flags"
+  assert_no_grep --allow-missing-qa "$case_dir/stderr" \
+    "github-zero-exit-queue-required: retry guidance offered a QA waiver the caller did not use"
   assert_grep 'api --paginate repos/example/repo/rules/branches/release%2F2026' "$case_dir/gh.log" \
     "github-zero-exit-queue-required: queue rules were not read with pagination and encoded branch path"
   assert_logged_gh_merge "$case_dir" 56 example/repo --squash
@@ -2128,6 +2130,9 @@ Until CI is complete, review remains required.
 Review: pending before merge.
 Review: passed; QA is still required.
 Wait before merging until independent QA passes.
+Until the required independent QA pass is recorded, do not merge.
+Independent QA was required and is still pending.
+Do not merge until QA passes.
 
 - Require green CI, a clean re-review and the independent QA Engineer's pass on this exact head.
 - QA Engineer sign-off and Arden's review of changed assertions are pending.
@@ -2871,7 +2876,7 @@ test_github_zero_checks_refuse_and_allow_zero_checks_waives() {
   pass "fm-pr-merge refuses a head with no checks unless --allow-zero-checks waives it"
 }
 
-test_github_zero_checks_queue_retry_requires_explicit_waiver() {
+test_github_queue_retry_requires_explicit_waivers() {
   local case_dir merge_status rc head
   head=a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2
   for merge_status in 0 1; do
@@ -2879,13 +2884,14 @@ test_github_zero_checks_queue_retry_requires_explicit_waiver() {
     mkdir -p "$case_dir/wt"
     add_gh_mocks "$case_dir" "$head"
     write_github_no_checks_json "$case_dir" "$head"
+    printf 'QA sign-off is pending.\n' | write_qa_body "$case_dir/github-view.json" body
     write_github_outcome "$case_dir" OPEN false false main
     printf 'merge_method=REBASE\n' > "$case_dir/github-rules"
     printf '%s\n' "$merge_status" > "$case_dir/github-merge-rc"
 
     rc=0
     run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/95 \
-      --allow-zero-checks > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+      --allow-zero-checks --allow-missing-qa > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
 
     expect_code 1 "$rc" "github-zero-checks-queue-retry-$merge_status: an unproved merge must fail"
     assert_logged_gh_merge "$case_dir" 95 example/repo --squash
@@ -2893,8 +2899,10 @@ test_github_zero_checks_queue_retry_requires_explicit_waiver() {
       "github-zero-checks-queue-retry-$merge_status: retry guidance omitted the queue flags"
     assert_grep 'if the head has no checks at retry time, explicitly add --allow-zero-checks before -- while attended' "$case_dir/stderr" \
       "github-zero-checks-queue-retry-$merge_status: retry guidance omitted the waiver requirement"
+    assert_grep 'if QA is still owed at retry time, explicitly add --allow-missing-qa before -- while attended' "$case_dir/stderr" \
+      "github-zero-checks-queue-retry-$merge_status: retry guidance omitted the QA waiver requirement"
   done
-  pass "fm-pr-merge says when to supply the zero-check waiver again for a queue retry"
+  pass "fm-pr-merge says when to supply the zero-check and QA waivers again for a queue retry"
 }
 
 test_allow_zero_checks_is_attended_only() {
@@ -3033,6 +3041,6 @@ test_away_grant_does_not_bypass_red_or_identity
 test_unreadable_away_record_refuses_merge
 test_allow_red_refused_on_gitlab
 test_github_zero_checks_refuse_and_allow_zero_checks_waives
-test_github_zero_checks_queue_retry_requires_explicit_waiver
+test_github_queue_retry_requires_explicit_waivers
 test_allow_zero_checks_is_attended_only
 test_attended_waivers_refuse_away_published_after_grant_read

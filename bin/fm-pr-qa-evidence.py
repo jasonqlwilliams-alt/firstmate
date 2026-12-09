@@ -21,23 +21,27 @@ HEADING = re.compile(r"^#{1,6}(?:\s+|$)")
 FENCE = re.compile(r"^(`{3,}(?=[^`]*$)|~{3,})(.*)$")
 INLINE_CODE_OR_COMMENT = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|<!--")
 TABLE_RULE = re.compile(r"^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?\s*$")
+UNTIL_REVIEW = r"\buntil\b[^,]*\b(?:qa|review|sign[ -]off)\b"
 REVIEW = re.compile(
     r"\b(?:qa|sign[ -]off|re-review)\b"
     r"|\b(?:independent|human|captain|peer|manual|owner|clean)(?:\s+\w+){0,2}\s+review\b"
     r"|\b[^\W_]+(?:'s|s')\s+review\b"
     r"|\breview(?:\s*:\s*|\s+)(?:(?:is|remains|still)\s+)*(?:pending|required|needed|before|prior to)\b"
-    r"|\b(?:awaits?|awaiting|waits? for|waiting for|pending|requires?|needs?)\s+(?:(?:a|the)\s+)?review\b",
+    r"|\b(?:awaits?|awaiting|waits? for|waiting for|pending|requires?|needs?)\s+(?:(?:a|the)\s+)?review\b"
+    rf"|{UNTIL_REVIEW}",
     re.IGNORECASE,
 )
 OWED = re.compile(
     r"\b(?:awaits?|awaiting|waits? for|waiting for|pending|requir(?:e|es|ed|ing)"
-    r"|need(?:s|ed)?|before (?:the )?merg(?:e|ing)|prior to (?:the )?merge)\b",
+    r"|need(?:s|ed)?|before (?:the )?merg(?:e|ing)|prior to (?:the )?merge)\b"
+    rf"|{UNTIL_REVIEW}",
     re.IGNORECASE,
 )
 SETTLED = re.compile(
     r"\b(?:not|no longer)\s+(?:\w+\s+)?(?:required|needed|pending|awaited)\b"
     r"|\b(?:no\s+(?:\w+\s+){0,4}(?:review|qa|sign[ -]off)\s+(?:is\s+)?(?:required|needed))\b"
-    r"|\b(?:has passed|passed|is complete|already (?:completed?|approved|signed off)|has signed off)\b"
+    r"|\b(?:has passed|passed)\b(?:\s+before (?:the )?merg(?:e|ing)\b)?"
+    r"|\b(?:is complete|already (?:completed?|approved|signed off)|has signed off)\b"
     r"|\b(?:was|were)\s+(?:still\s+)?(?:pending|required|needed)\b",
     re.IGNORECASE,
 )
@@ -135,26 +139,16 @@ def conditions(body):
             if heading and re.fullmatch(r"for\s+.+(?:'s|s')\s+review[.!]?", words, re.IGNORECASE):
                 yield sentence
                 continue
-            parts = re.split(r"\s*(?:;|\bbut\b|,\s*while\b)\s*", words, flags=re.IGNORECASE)
-            for part in parts:
-                if re.match(r"^review\s+step\s*:", part, re.IGNORECASE):
-                    continue
-                status = REVIEW_STATUS.fullmatch(part)
-                if status and (checkbox != " " or status[1].lower() != "pending"):
-                    continue
-                if checkbox == " " and (REVIEW.search(part) or re.search(r"\breview\b", part, re.IGNORECASE)):
-                    yield f"[ ] {sentence}"
-                    break
-                part = re.sub(r"^until\b[^,]+,\s*", "", part, flags=re.IGNORECASE)
-                # A settled clause can be followed by a separate pending review
-                # in the same sentence, joined with "and" instead of "but".
-                clauses = re.split(r"\band\b", part, flags=re.IGNORECASE) if SETTLED.search(part) else [part]
-                clauses += [re.sub(r"\buntil\b.*", "", clause, flags=re.IGNORECASE)
-                            for clause in clauses if SETTLED.search(clause)]
-                if any(REVIEW.search(clause) and OWED.search(clause) and not SETTLED.search(clause)
-                       for clause in clauses):
-                    yield sentence
-                    break
+            if re.match(r"^review\s+step\s*:", words, re.IGNORECASE):
+                continue
+            status = REVIEW_STATUS.fullmatch(words)
+            if status and (checkbox != " " or status[1].lower() != "pending"):
+                continue
+            is_review = REVIEW.search(words)
+            if checkbox == " " and (is_review or re.search(r"\breview\b", words, re.IGNORECASE)):
+                yield f"[ ] {sentence}"
+            elif is_review and OWED.search(SETTLED.sub(" ", words)):
+                yield sentence
 
 
 def evidence_folder(config):
