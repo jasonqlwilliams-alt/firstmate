@@ -83,7 +83,8 @@ PANE_BIN="$SCRATCH/pane-bin"
 mkdir -p "$FAKEBIN" "$PANE_BIN" || fail "could not create fixture directories"
 cat > "$PANE_BIN/fm-smoke-shell" <<'SH' || fail "could not write the lab pane shell"
 #!/bin/sh
-exec /bin/bash --norc "$@"
+unset ENV PROMPT_COMMAND PS0 PS1 PS2 PS4
+HISTFILE= exec /bin/bash --norc "$@"
 SH
 {
   printf '#!/usr/bin/env bash\nscratch=%q\nherdr_cli=%q\n' "$SCRATCH" "$FAKEBIN/herdr"
