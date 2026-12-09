@@ -150,9 +150,8 @@ phase_send() {
   body=$(bash -c '. "$1"; fm_task_inbox_body "$2"' _ "$ROOT/bin/fm-task-inbox-lib.sh" "$record")
   assert_contains "$body" '[fm-from-firstmate]' "the inbox request was not marked as from-firstmate"
   assert_contains "$body" 'route this work' "the original request text did not survive the marker"
-  assert_grep 'send-keys -t firstmate:fm-design -l : Firstmate instruction waiting:' "$LOG" "send did not ring the window recorded in this home's meta"
-  [ "$(grep '^submitted ' "$LOG")" = "$(fake_tmux_doorbell_submission firstmate:fm-design "$HOME_DIR/state/design.inbox")" ] \
-    || fail "send did not submit exactly one doorbell to the recorded window"
+  assert_tmux_doorbells "$LOG" firstmate:fm-design 1 1 \
+    "send did not type and submit exactly one doorbell to the recorded window"
   assert_no_grep 'route this work' "$LOG" "send typed the payload instead of only the doorbell"
   assert_no_grep 'send-keys -t other-session:fm-design' "$LOG" "send targeted a foreign same-named window"
   pass "send: a bare fm-<id> secondmate enqueues a marked request and rings the meta window"
@@ -177,16 +176,18 @@ phase_handoff() {
 ## Done
 - [x] old-task - shipped thing - local main (merged 2026-06-19)
 EOF
-  local out before submission
+  local out before body record="$HOME_DIR/state/design.inbox/002.msg"
   : > "$LOG"
-  submission=$(fake_tmux_doorbell_submission firstmate:fm-design "$HOME_DIR/state/design.inbox")
   out=$(PATH="$FAKEBIN:$PATH" FM_HOME="$HOME_DIR" FM_FAKE_TMUX_LOG="$LOG" \
     FM_FAKE_TMUX_COMPOSER=codex \
     "$ROOT/bin/fm-backlog-handoff.sh" design feat-x feat-y) \
     || fail "handoff failed for in-scope items"
   assert_contains "$out" "handed off 2 item(s) to design" "handoff did not report the moved items"
-  [ "$(grep '^submitted ' "$LOG")" = "$submission" ] \
-    || fail "handoff did not submit exactly one doorbell to the recorded window"
+  assert_tmux_doorbells "$LOG" firstmate:fm-design 1 1 \
+    "handoff did not type and submit exactly one doorbell to the recorded window"
+  assert_present "$record" "handoff did not enqueue the secondmate request"
+  body=$(bash -c '. "$1"; fm_task_inbox_body "$2"' _ "$ROOT/bin/fm-task-inbox-lib.sh" "$record")
+  assert_contains "$body" 'New routed work is in your backlog.' "handoff did not enqueue the receiver instruction"
 
   assert_no_grep 'feat-x' "$HOME_DIR/data/backlog.md" "feat-x was not removed from the main backlog"
   assert_no_grep 'feat-y' "$HOME_DIR/data/backlog.md" "feat-y was not removed from the main backlog"
@@ -207,7 +208,8 @@ EOF
   [ "$(grep -cF -- '- [ ] feat-x - add feature x (repo: alpha)' "$SUB/data/backlog.md")" -eq 1 ] \
     || fail "idempotent re-run duplicated feat-x in the subhome backlog"
   [ "$before" = "$(cat "$HOME_DIR/data/backlog.md")" ] || fail "idempotent re-run mutated the main backlog"
-  [ "$(grep '^submitted ' "$LOG")" = "$submission" ] || fail "idempotent re-run submitted another doorbell"
+  assert_tmux_doorbells "$LOG" firstmate:fm-design 1 1 \
+    "idempotent re-run typed or submitted another doorbell"
   pass "handoff: in-scope items move verbatim, out-of-scope stays, idempotent"
 }
 

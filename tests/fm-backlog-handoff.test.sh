@@ -53,10 +53,6 @@ inbox_record_count() { # <state-dir> <task-id>
   find "$1/$2.inbox" -maxdepth 1 -type f -name '*.msg' 2>/dev/null | wc -l | tr -d '[:space:]'
 }
 
-doorbell_count() { # <backend-log>
-  grep -c '^submitted firstmate:fm-design : Firstmate instruction waiting:' "$1" 2>/dev/null || true
-}
-
 # A live local receiver gets the routed-work instruction through its durable
 # inbox record while the endpoint receives only the constant doorbell.
 test_handoff_wakes_live_local_receiver() {
@@ -95,8 +91,8 @@ EOF
     'New routed work is in your backlog.' \
     "receiver inbox did not carry the routed-work instruction"
   wake_count=$(inbox_record_count "$home/state" design)
-  [ "$(doorbell_count "$TMP_ROOT/live-wake-tmux.log")" -eq 1 ] \
-    || fail "handoff did not ring exactly one constant receiver doorbell"
+  assert_tmux_doorbells "$TMP_ROOT/live-wake-tmux.log" firstmate:fm-design 1 1 \
+    "handoff did not ring exactly one constant receiver doorbell"
   FM_HOME="$home" FM_ROOT_OVERRIDE="$ROOT" PATH="$fakebin:$PATH" \
     FM_FAKE_TMUX_WINDOW='firstmate:fm-design' \
     FM_FAKE_TMUX_LOG="$TMP_ROOT/live-wake-tmux.log" \
@@ -106,8 +102,8 @@ EOF
     || fail "idempotent successful handoff rerun failed: $(cat "$TMP_ROOT/live-wake-rerun.out")"
   [ "$(inbox_record_count "$home/state" design)" -eq "$wake_count" ] \
     || fail "idempotent successful handoff rerun duplicated the receiver inbox record"
-  [ "$(doorbell_count "$TMP_ROOT/live-wake-tmux.log")" -eq 1 ] \
-    || fail "idempotent successful handoff rerun duplicated the receiver doorbell"
+  assert_tmux_doorbells "$TMP_ROOT/live-wake-tmux.log" firstmate:fm-design 1 1 \
+    "idempotent successful handoff rerun duplicated the receiver doorbell"
   pass "a routed handoff wakes once and a successful rerun stays idempotent"
 }
 
@@ -146,8 +142,8 @@ EOF
   assert_contains "$(inbox_body_stream "$home/state" design)" \
     'New routed work is in your backlog.' \
     "the recovery handoff did not enqueue the receiver instruction"
-  [ "$(doorbell_count "$TMP_ROOT/default-tmux.log")" -eq 1 ] \
-    || fail "the recovery handoff did not ring the receiver doorbell"
+  assert_tmux_doorbells "$TMP_ROOT/default-tmux.log" firstmate:fm-design 1 1 \
+    "the recovery handoff did not ring the receiver doorbell"
   pass "a failed receiver wake is loud and retries from an already-present handoff"
 }
 
@@ -330,8 +326,8 @@ EOF
   assert_contains "$(inbox_body_stream "$home/state" design)" \
     'New routed work is in your backlog.' \
     "post-move crash recovery did not enqueue the receiver instruction"
-  [ "$(doorbell_count "$TMP_ROOT/default-tmux.log")" -eq 1 ] \
-    || fail "post-move crash recovery did not ring the receiver doorbell: $(cat "$TMP_ROOT/move-crash-retry.out" "$TMP_ROOT/default-tmux.log")"
+  assert_tmux_doorbells "$TMP_ROOT/default-tmux.log" firstmate:fm-design 1 1 \
+    "post-move crash recovery did not ring the receiver doorbell: $(cat "$TMP_ROOT/move-crash-retry.out" "$TMP_ROOT/default-tmux.log")"
   assert_absent "$home/state/.backlog-handoff-design.wake-pending" \
     "confirmed crash recovery left receiver wake pending"
   pass "a post-move crash preserves wake intent for an idempotent retry"
@@ -407,8 +403,8 @@ EOF
   assert_grep 'pre-move-crash' "$sub/data/backlog.md" "pre-move crash recovery did not move the item"
   wake_count=$(inbox_record_count "$home/state" design)
   [ "$wake_count" -eq 1 ] || fail "pre-move crash recovery emitted $wake_count receiver records"
-  [ "$(doorbell_count "$TMP_ROOT/default-tmux.log")" -eq 1 ] \
-    || fail "pre-move crash recovery did not ring exactly one receiver doorbell"
+  assert_tmux_doorbells "$TMP_ROOT/default-tmux.log" firstmate:fm-design 1 1 \
+    "pre-move crash recovery did not ring exactly one receiver doorbell"
   pass "a pre-move crash wakes only after retry makes the item durable"
 }
 
@@ -453,8 +449,8 @@ SH
   [ "$rc" -ne 0 ] || fail "post-confirmation crash fixture unexpectedly reported success"
   wake_count=$(inbox_record_count "$home/state" design)
   [ "$wake_count" -eq 1 ] || fail "post-confirmation crash did not deliver exactly one receiver record"
-  [ "$(doorbell_count "$TMP_ROOT/default-tmux.log")" -eq 1 ] \
-    || fail "post-confirmation crash did not ring exactly one receiver doorbell"
+  assert_tmux_doorbells "$TMP_ROOT/default-tmux.log" firstmate:fm-design 1 1 \
+    "post-confirmation crash did not ring exactly one receiver doorbell"
   case "$(cat "$home/state/.backlog-handoff-design.wake-pending")" in
     pending:*) ;;
     *) fail "post-confirmation crash lost its stable delivery correlation" ;;
@@ -474,8 +470,8 @@ EOF
     || fail "new handoff after a confirmation crash failed: $(cat "$TMP_ROOT/after-confirm-crash.out")"
   [ "$(inbox_record_count "$home/state" design)" -eq "$((wake_count + 1))" ] \
     || fail "completed stale correlation suppressed or duplicated the new receiver record"
-  [ "$(doorbell_count "$TMP_ROOT/default-tmux.log")" -eq 2 ] \
-    || fail "completed stale correlation suppressed or duplicated the new doorbell"
+  assert_tmux_doorbells "$TMP_ROOT/default-tmux.log" firstmate:fm-design 2 2 \
+    "completed stale correlation suppressed or duplicated the new doorbell"
   assert_grep 'after-crash' "$sub/data/backlog.md" \
     "new item after a confirmation crash was not durably handed off"
 
@@ -484,8 +480,8 @@ EOF
     || fail "post-confirmation crash recovery failed: $(cat "$TMP_ROOT/confirm-crash-retry.out")"
   [ "$(inbox_record_count "$home/state" design)" -eq "$((wake_count + 1))" ] \
     || fail "post-confirmation crash recovery duplicated the receiver record"
-  [ "$(doorbell_count "$TMP_ROOT/default-tmux.log")" -eq 2 ] \
-    || fail "post-confirmation crash recovery duplicated the doorbell"
+  assert_tmux_doorbells "$TMP_ROOT/default-tmux.log" firstmate:fm-design 2 2 \
+    "post-confirmation crash recovery duplicated the doorbell"
   assert_absent "$home/state/.backlog-handoff-design.wake-pending" \
     "post-confirmation crash recovery left wake state pending"
   pass "a post-confirmation crash reconciles once without suppressing a later handoff wake"
@@ -529,8 +525,8 @@ SH
   [ "$rc" -ne 0 ] || fail "unresolved-attempt crash fixture unexpectedly reported success"
   wake_count=$(inbox_record_count "$home/state" design)
   [ "$wake_count" -eq 1 ] || fail "unresolved-attempt crash did not deliver exactly one receiver record"
-  [ "$(doorbell_count "$TMP_ROOT/default-tmux.log")" -eq 0 ] \
-    || fail "delivery bookkeeping crash unexpectedly reached the later doorbell step"
+  assert_tmux_doorbells "$TMP_ROOT/default-tmux.log" firstmate:fm-design 0 0 \
+    "delivery bookkeeping crash unexpectedly reached the later doorbell step"
 
   rc=0
   out=$(FM_HOME="$home" "$ROOT/bin/fm-backlog-handoff.sh" design attempt-crash 2>&1) || rc=$?
@@ -539,8 +535,8 @@ SH
     "immediate retry did not report the unresolved delivery boundary"
   [ "$(inbox_record_count "$home/state" design)" -eq "$wake_count" ] \
     || fail "immediate retry duplicated the unresolved receiver record"
-  [ "$(doorbell_count "$TMP_ROOT/default-tmux.log")" -eq 0 ] \
-    || fail "immediate retry rang for an unresolved delivery correlation"
+  assert_tmux_doorbells "$TMP_ROOT/default-tmux.log" firstmate:fm-design 0 0 \
+    "immediate retry rang for an unresolved delivery correlation"
   pass "an unresolved delivery attempt refuses an immediate duplicate wake"
 }
 
@@ -612,15 +608,15 @@ EOF
   assert_grep 'concurrent-b' "$sub/data/backlog.md" "second serialized item was lost"
   wake_count=$(inbox_record_count "$home/state" design)
   [ "$wake_count" -eq 2 ] || fail "serialized local handoffs produced $wake_count receiver records"
-  [ "$(doorbell_count "$TMP_ROOT/concurrent-tmux.log")" -eq 2 ] \
-    || fail "serialized local handoffs did not produce two receiver doorbells"
+  assert_tmux_doorbells "$TMP_ROOT/concurrent-tmux.log" firstmate:fm-design 2 2 \
+    "serialized local handoffs did not produce two receiver doorbells"
   pass "concurrent local handoffs serialize each durable move with its wake"
 }
 
 test_local_teardown_waits_for_handoff_wake() {
   local home="$TMP_ROOT/teardown-race-main" sub="$TMP_ROOT/teardown-race-sub"
-  local basebin blockbin="$TMP_ROOT/teardown-race-blockbin" handoff teardown i real_cat
-  local log="$TMP_ROOT/teardown-race-tmux.log" submission
+  local basebin blockbin="$TMP_ROOT/teardown-race-blockbin" handoff teardown i
+  local log="$TMP_ROOT/teardown-race-tmux.log" pending
   setup_homes "$home" "$sub" design codex
   printf 'project=%s\n' "$ROOT" >> "$home/state/design.meta"
   mkdir -p "$sub/data" "$blockbin"
@@ -632,7 +628,6 @@ test_local_teardown_waits_for_handoff_wake() {
 ## Done
 EOF
   basebin=$(make_fake_tmux "$TMP_ROOT/teardown-race-fake")
-  submission=$(fake_tmux_doorbell_submission firstmate:fm-design "$home/state/design.inbox")
   cat > "$blockbin/tmux" <<'SH'
 #!/usr/bin/env bash
 if [ "$#" -eq 4 ] && [ "$1" = send-keys ] && [ "$4" = Enter ]; then
@@ -644,19 +639,23 @@ if [ "$#" -eq 4 ] && [ "$1" = send-keys ] && [ "$4" = Enter ]; then
 fi
 exec "$FM_BASE_TMUX" "$@"
 SH
-  real_cat=$(command -v cat)
-  cat > "$blockbin/cat" <<'SH'
+  cat > "$blockbin/mktemp" <<'SH'
 #!/usr/bin/env bash
-if [ "$#" -eq 1 ] && [ "$1" = "${FM_LOCK_OWNER_RECORD:-}" ]; then
-  "$FM_REAL_CAT" "$@" || exit $?
-  touch "$FM_LOCK_WAITING"
+if [ "$#" -eq 2 ] && [ "$1" = -d ] &&
+   [ "$2" = "${FM_HANDOFF_LOCK:-}.owner.XXXXXX" ] && [ -e "$FM_HANDOFF_LOCK" ]; then
+  "$FM_BASE_MKTEMP" "$@" || exit $?
+  if [ -f "$FM_LOCK_WAITING.first" ]; then
+    : > "$FM_LOCK_WAITING"
+  else
+    : > "$FM_LOCK_WAITING.first"
+  fi
 else
-  exec "$FM_REAL_CAT" "$@"
+  exec "$FM_BASE_MKTEMP" "$@"
 fi
 SH
-  chmod +x "$blockbin/tmux" "$blockbin/cat"
+  chmod +x "$blockbin/tmux" "$blockbin/mktemp"
   PATH="$blockbin:$basebin:$PATH" FM_HOME="$home" FM_ROOT_OVERRIDE="$ROOT" \
-    FM_BASE_TMUX="$basebin/tmux" FM_REAL_CAT="$real_cat" \
+    FM_BASE_TMUX="$basebin/tmux" FM_BASE_MKTEMP="$basebin/mktemp" \
     FM_BLOCK_WAKE_ENTERED="$TMP_ROOT/teardown-race.entered" \
     FM_BLOCK_WAKE_RELEASE="$TMP_ROOT/teardown-race.release" \
     FM_FAKE_TMUX_WINDOW='firstmate:fm-design' \
@@ -670,14 +669,17 @@ SH
     [ "$i" -le 250 ] || fail "teardown-race handoff never reached its receiver wake"
     sleep 0.02
   done
-  FM_FAKE_TMUX_LOG="$log" FM_FAKE_TMUX_COMPOSER=codex \
+  pending=$(FM_FAKE_TMUX_LOG="$log" FM_FAKE_TMUX_COMPOSER=codex \
     "$basebin/tmux" capture-pane -e -p -t firstmate:fm-design -S 0 -E - \
-    | grep -Fxq "› ${submission#submitted firstmate:fm-design }" \
+    | grep '^› : Firstmate instruction waiting:') \
     || fail "the expected doorbell was missing from the receiver composer before Enter"
-  ! grep -q '^submitted ' "$log" || fail "the receiver submitted a doorbell before Enter was released"
+  assert_tmux_doorbells "$log" firstmate:fm-design 1 0 \
+    "the handoff did not leave exactly one unsubmitted doorbell on the receiver"
+  assert_contains "$(inbox_body_stream "$home/state" design)" \
+    'New routed work is in your backlog.' "the handoff did not enqueue the receiver instruction"
   PATH="$blockbin:$basebin:$PATH" TMUX_PANE= FM_HOME="$home" FM_ROOT_OVERRIDE="$ROOT" \
-    FM_BASE_TMUX="$basebin/tmux" FM_REAL_CAT="$real_cat" \
-    FM_LOCK_OWNER_RECORD="$home/state/.backlog-handoff-design.lock/pid" \
+    FM_BASE_TMUX="$basebin/tmux" FM_BASE_MKTEMP="$basebin/mktemp" \
+    FM_HANDOFF_LOCK="$home/state/.backlog-handoff-design.lock" \
     FM_LOCK_WAITING="$TMP_ROOT/teardown-race.waiting" \
     FM_FAKE_TMUX_WINDOW='firstmate:fm-design' \
     FM_FAKE_TMUX_LOG="$log" FM_FAKE_TMUX_COMPOSER=codex \
@@ -698,9 +700,12 @@ SH
     "local teardown removed routed work before handoff wake completed"
   touch "$TMP_ROOT/teardown-race.release"
   wait "$handoff" || fail "teardown-race handoff failed after releasing its wake"
-  [ "$(grep '^submitted ' "$log")" = "$submission" ] \
-    || fail "releasing Enter did not submit exactly one doorbell to the receiver"
-  wait "$teardown" 2>/dev/null || true
+  assert_tmux_doorbells "$log" firstmate:fm-design 1 1 \
+    "releasing Enter did not submit exactly one doorbell to the receiver"
+  grep -Fxq "submitted firstmate:fm-design ${pending#› }" "$log" \
+    || fail "releasing Enter did not submit the pending notice"
+  wait "$teardown" || fail "local teardown failed after Enter was released: $(cat "$TMP_ROOT/teardown-race-teardown.out")"
+  assert_absent "$sub" "local teardown did not remove the receiver home after Enter"
   pass "local teardown waits for the routed move and receiver wake"
 }
 
