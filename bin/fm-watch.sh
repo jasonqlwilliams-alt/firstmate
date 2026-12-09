@@ -597,6 +597,7 @@ signal_turnend_panes_churned() {  # <file> ...
   done
   for ((i = 0; i < ${#signal_tasks[@]}; i++)); do
     task=${signal_tasks[$i]}
+    watcher_progress_or_exit
     crew_is_provably_working "$task" && continue
     task_index=${signal_indexes[$i]}
     churn_indexes+=("$task_index")
@@ -2249,6 +2250,13 @@ watcher_publish_beat() {
   return 0
 }
 
+# These walks run in the main shell inside a wake decision, where a plain failure
+# would read as "surface this batch", so a displaced watcher exits instead of
+# queueing a wake its successor owns.
+watcher_progress_or_exit() {
+  watcher_publish_beat || exit 0
+}
+
 watcher_complete_startup() {
   local marker_lock="${WATCHER_DOWNTIME_MARKER}.lock" rc=0
   fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK" || return 1
@@ -2561,7 +2569,7 @@ EOF
     # bin/fm-supervise-daemon.sh).
     # shellcheck disable=SC2086  # same space-separated status-path list
     if afk_present || [ "$signal_actionable" -eq 0 ] \
-      || { ! signal_crew_provably_working $files && ! signal_turnend_panes_churned $files; }; then
+      || { ! signal_crew_provably_working --on-progress watcher_progress_or_exit $files && ! signal_turnend_panes_churned $files; }; then
       while IFS=$(printf '\t') read -r sf sig f; do
         [ -n "$sf" ] || continue
         file_reason="$reason"

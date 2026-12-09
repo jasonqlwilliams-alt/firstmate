@@ -526,12 +526,16 @@ The chat host reports **Board feedback acknowledged** after the protected acknow
 The runner applies the capture classifier to explicit acknowledgement, automatic marker writes, and historical marker checks.
 Ordinary acknowledgement accepts complete prompt blocks with zero assignments, including supported footerless captures, and supported empty-close and poll-error envelopes.
 Captures whose content cannot establish the assignment classification stay pending for explicit supervisor resolution, including captures with historical capability stamps or handled markers.
+A Lavish capture with a helper request in a complete prompt block and its original empty handled marker can be retired with `bin/fm-procevent.sh retire-capture <source-id> <sequence>` even if the footer was clipped.
+The command treats an earlier release's marker and a hand-written marker alike, so the operator must confirm that the capture was handled before the upgrade.
+That command records retirement without publishing or confirming helper outcomes.
+The record remains valid without the Lavish decoder while the empty handled marker is present and the source, sequence, result bytes, and adapter sidecar bytes still match.
 Resolve the handled-marker upgrade path before enabling any surface, because an unreadable legacy handled marker can leave a settled capture pending when the protected publisher runs under a separate Unix UID.
 Resolve the lack of chat-surface binding for acknowledgement before enabling any surface, because a replacement surface can currently acknowledge another surface's settled capture.
 A legacy Lavish Send & End message with unescaped double quotes in the unquoted `prompt` field of a `uid,prompt,selector,tag,text` row stays pending until the supervisor resolves it manually.
 Explicit `fm-procevent.sh handled` can decode ordinary Lavish feedback twice because the durable marker write verifies the capture again under the source lock.
 History discovery and pending-workset recovery batch their Lavish marker checks.
-If the decoder is unavailable, those markers stay unresolved until it returns.
+If the decoder is unavailable, captures that still need classification stay unresolved until it returns.
 Protected preview and publication require a complete capture with assignments.
 See the [assignment and acknowledgement fixtures](verification/process-event-sources.md#protected-bearings-assignment-fixtures) for the verification entry points.
 
@@ -688,6 +692,7 @@ An ordinary text steer remains durably enqueued when its doorbell is withheld, a
 The gate refuses the Codex update picker on every harness.
 For Codex, Rovo, and agy workers, the gate requires a proven-empty composer before typing and proof that the composer holds the full doorbell before Enter.
 The agy gate requires a styled capture, so cmux and Orca always leave agy steers queued without ringing.
+See [agy composer verification](verification/agy.md#composer-classification) for observed layouts that prevent the doorbell from ringing.
 See [Automatic Claude input](agent-control.md#claude-background-tasks-exit-confirmation) for Claude doorbells and typed sends, and [`fm-task-inbox-lib.sh`](../bin/fm-task-inbox-lib.sh) for the exact doorbell gate and retry ladder.
 An agy pane uses the short notice `: Firstmate message waiting: read your inbox, act, mv to handled/.` when the path in the scaffolded Firstmate instruction inbox section points to the same inbox directory as the queued record.
 The doorbell checks the launch brief when present and uses the original task brief when there is no launch brief.
@@ -695,7 +700,8 @@ Equivalent paths, including symlink aliases, qualify for the short notice, and t
 In other cases the doorbell uses the full path-bearing notice, which requires printable ASCII in the path it embeds.
 On agy either notice must fit on one composer row and stop before the last column of the closing divider.
 An 80-column pane fits the short notice, and widening a pane can resolve a width refusal.
-When the full text cannot be confirmed after typing, an unsubmitted draft may remain in the composer.
+On agy the gate requires the `? for shortcuts` footer even after typing.
+When the footer disappears or the full text cannot be confirmed, an unsubmitted draft may remain in the composer.
 muse is verified for crewmate and scout launches ONLY, and `fm-spawn.sh` refuses it for a secondmate, because muse ships no usable hook surface for a primary session's turn-end supervision; [`docs/verification/muse.md`](verification/muse.md) owns that evidence.
 Muse requires a worker-reachable credential before launch and refuses a fresh spawn without one before creating a worker endpoint.
 The portable credential is `<config>/muse/auth.json` from `muse login`, which preflight requires on backends other than tmux.
@@ -1251,10 +1257,11 @@ By default, results are published as ordinary `check` wakes carrying the source 
 The self-announcing adapter exception and its fail-safe ordering are defined below.
 The watcher delivers a queued result on its ordinary cycle by reporting it as an actionable `check` wake, so a default or fallback publication reaches firstmate through the same rewake path every other wake uses and never waits for a manual drain.
 A queued `check` delivery is reported at most once per captured source and sequence while any records for that key remain queued.
-A durable handled acknowledgement stops future source re-announcement, while a record already queued remains under the durable queue's authority until the ordinary drain's sequence-bound post-handling acknowledgement consumes it.
+Across drains and restarts, a capture remains eligible for bounded re-announcement until durably acknowledged or [retired as a previously handled Lavish capture](#bearings-assignment-routing).
+A record already queued remains under the durable queue's authority until the ordinary drain's sequence-bound post-handling acknowledgement consumes it.
 
 Discovery is never a timer.
-Each registered source has its own child process blocking on that source, and the watcher's per-cycle `reconcile` republishes every captured result with no durable handled acknowledgement yet - regardless of any earlier publication - restarts a source whose owner is gone, and stops this home's runner when reconciliation runs after its registration disappeared unexpectedly.
+Each registered source has its own child process blocking on that source, and the watcher's per-cycle `reconcile` republishes every pending capture regardless of any earlier publication, restarts a source whose owner is gone, and stops this home's runner when reconciliation runs after its registration disappeared unexpectedly.
 While the result inbox is unchanged, reconciliation visits the unhandled-result workset instead of scanning retained handled results; inbox changes trigger legacy-result discovery so results from pre-upgrade runners are not lost.
 `bin/fm-procevent-lib.sh` owns the workset and fallback mechanics.
 In supported steady state, a home with no registered source runs nothing, generates no state, and keeps its ordinary cadence.
@@ -1378,7 +1385,6 @@ A value this command cannot use is refused by name before anything is launched, 
 For Lavish, the runner also persists a bounded framing hint beside the captured prefix so the adapter can recover complete rows at the cutoff without publishing bytes from the discarded fields.
 
 The runner stores the bounded result at mode `0600` before any event references it.
-Across any number of drains and restarts, only a durable handled acknowledgement stops bounded re-announcement of a captured result.
 The `bin/fm-procevent.sh handled` acknowledgement is generation-keyed, private, path-safe, and idempotent.
 It atomically deduplicates by the exact source and sequence, so a paired effect gated on its first-time-vs-repeat report is never authorized twice.
 For the acknowledgement requirements on Lavish captures with helper requests or uncertain classification, see [Bearings assignment routing](#bearings-assignment-routing).
