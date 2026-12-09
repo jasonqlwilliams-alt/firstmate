@@ -258,7 +258,8 @@ pass "real herdr: interrupt refuses when herdr's own agent registry reports no a
 AGENT_BIN="$SCRATCH/agentbin"
 mkdir -p "$AGENT_BIN"
 fm_test_make_sleeping_process "$AGENT_BIN/claude" || fail "could not build the Claude stand-in"
-printf -v AGENT_Q '%q' "$AGENT_BIN/claude"
+CLAUDE_FRAME=$'\033[2J\033[H────────────────────────\n❯\302\240\n────────────────────────\n'
+printf -v AGENT_COMMAND 'printf %%s %q; %q 900' "$CLAUDE_FRAME" "$AGENT_BIN/claude"
 
 wait_process_state() {  # <expected> <tries>
   local expected=$1 tries=$2 i=0
@@ -280,7 +281,7 @@ agent_process_pid() {
 }
 
 start_agent_process() {
-  fm_backend_herdr_send_text_line "$SESSION:$PANE_ID" "$AGENT_Q 900" \
+  fm_backend_herdr_send_text_line "$SESSION:$PANE_ID" "$AGENT_COMMAND" \
     || fail "could not start the agent-named foreground process in the task pane"
   wait_process_state agent 50 \
     || version_fail "a real agent-named foreground process reads '$(fm_backend_herdr_pane_process_state "$SESSION" "$PANE_ID")' rather than 'agent' through pane process-info"
