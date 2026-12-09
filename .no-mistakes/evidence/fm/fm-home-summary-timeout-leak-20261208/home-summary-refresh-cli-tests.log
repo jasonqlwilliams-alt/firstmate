@@ -1,0 +1,56 @@
+FM_TEST_BEGIN 2026-12-09T01:13:52Z tests/fm-home-summary-refresh.test.sh family=snapshot-bearings expected_gate_skip=optional-binary
+ok - watcher-carried status append publishes the real home summary
+ok - large backlog snapshots and home-summary publication stay within exec limits
+ok - fleet snapshot transport does not require or mutate operational state
+ok - parent snapshot consumes large child ledgers without argument transport
+ok - live watcher cadence bounds publication staleness without signals
+ok - fleet snapshot consumes the published local ledger by default
+ok - successful refresh publishes and sweeps legacy orphans
+ok - writer kill and replacement preserve an atomic JSON ledger
+tests/fm-home-summary-refresh.test.sh: line 471: 224073 Killed                     PATH="$RECOVERY_BIN:$PATH" FM_TEST_REAL_RM="$REAL_RM" FM_TEST_RECOVERY_LOCK="$recovery_lock" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$HOME_DIR" "$WRITER" --_sweep-orphans 1.2.3
+tests/fm-home-summary-refresh.test.sh: line 471: 225391 Killed                     PATH="$RECOVERY_BIN:$PATH" FM_TEST_REAL_RM="$REAL_RM" FM_TEST_RECOVERY_LOCK="$recovery_lock" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$HOME_DIR" "$WRITER" --_sweep-orphans 1.2.3
+ok - idle-only and direct refresh recover an abandoned .steal lock
+ok - best-effort publication logs and continues
+Terminated                 sleep 0.1
+Terminated                 sleep 0.1
+ok - best-effort refresh bounds publication lock acquisition
+ok - producer deadline cleans this run and only eligible orphans
+Terminated                 jq -e --arg home "$FM_HOME" '
+    .schema == "fm-secondmate-home-summary.v1"
+    and .hold_classifier_schema == "fm-captain-hold-buckets.v1"
+    and .home == $home
+    and (.generated | type) == "string"
+    and (.generated | length) > 0
+    and (.generated_epoch | type) == "number"
+    and .generated_epoch >= 0
+    and (.generated_epoch | floor) == .generated_epoch
+    and (.valid | type) == "boolean"
+    and (.state | type) == "string"
+    and (.invalidity | type) == "object"
+    and (.active_children | type) == "array"
+    and (.decisions_open | type) == "array"
+    and (.holds | type) == "array"
+    and (.queued | type) == "array"
+    and (.landed | type) == "array"
+    and (.endpoints | type) == "array"
+    and (.counts | type) == "object"
+    and (.omitted | type) == "array"
+  ' "$HOME_SUMMARY_TMP" > /dev/null 2>&1
+ok - best-effort refresh bounds validation and publication
+ok - best-effort refresh bounds state initialization
+ok - best-effort refresh logs worker termination
+ok - best-effort refresh bounds failure reporting fallback
+ok - valid publication ignores an unavailable failure record
+ok - publication completes on a home carrying accumulated status history
+ok - producer skips remote per-task state probes
+ok - a stalled publication does not delay the watcher liveness beacon
+ok - publication remains single-flight across watcher restart
+ok - bootstrap scopes retained failures to the current publication
+Terminated                 sleep 0.1
+ok - failure records preserve refresh attempt ordering
+ok - repeated publication failure is reported at session start until it clears
+FM_TEST_END 2026-12-09T01:15:02Z tests/fm-home-summary-refresh.test.sh exit=0 duration_ms=70610 gate_skip=false
+FM_TEST_SUMMARY total=1 failed=0 skipped_gate=0 duration_ms=70658
+FM_TEST_SUMMARY_FAMILY family=snapshot-bearings count=1 duration_ms=70610 failed=0
+FM_TEST_SLOWEST rank=1 script=tests/fm-home-summary-refresh.test.sh duration_ms=70610
+fm-test-run: wrote timing artifact: {run-worktree}/.refresh-isolated.WpVQQz/results.json

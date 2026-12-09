@@ -1,0 +1,85 @@
+
+Revision 72518e7015009baa4cb25beff57976f1cb3fe1f2, disposable home, CASE=deadline
+CASE=normal fm-home-summary-refresh.sh  exit=0 elapsed=0.14s
+Prior valid ledger SHA-256 e2ce319bee9167c6443bd27e3d6014b604f4007a10e5b116f736247b291cd2e2
+CASE=deadline fm-home-summary-refresh.sh  exit=124 elapsed=2.01s
+fm-home-summary-refresh: refresh exceeded its 2-second deadline
+State entries after invocation:
+  .home-summary-error.PiCibq: file (30 bytes)
+  .home-summary-error.keep: file (22 bytes)
+  .home-summary-error.link: symlink -> .home-summary-error.keep
+  .home-summary-error.new-orphan: file (0 bytes)
+  .home-summary-error.old-empty: file (0 bytes)
+  .home-summary-refresh.lock: symlink -> .home-summary-refresh.lock.owner.2cUWoH
+  .home-summary-refresh.lock.owner.2cUWoH: directory
+  .home-summary-refresh.lock.owner.aged: directory
+  .home-summary-refresh.lock.owner.dead: directory
+  .home-summary-refresh.lock.owner.fresh: directory
+  .home-summary-refresh.lock.owner.link: symlink -> .home-summary-refresh.lock.owner.live
+  .home-summary-refresh.lock.owner.live: directory
+  .home-summary-refresh.lock.owner.new-orphan: directory
+  .home-summary.json.6tEuu1: file (16 bytes)
+  .home-summary.json.keep: file (22 bytes)
+  .home-summary.json.link: symlink -> .home-summary.json.keep
+  .home-summary.json.new-orphan: file (0 bytes)
+  .home-summary.json.old-empty: file (0 bytes)
+Ledger SHA-256 after invocation e2ce319bee9167c6443bd27e3d6014b604f4007a10e5b116f736247b291cd2e2
+Nested empty file preserved: True
+Process states at return (producer, worker): gone, gone
+
+Revision bae48c12d03d617ddb17fac5afd5f7ebef16c9e8, disposable home, CASE=deadline
+CASE=normal fm-home-summary-refresh.sh  exit=0 elapsed=0.34s
+Prior valid ledger SHA-256 659fe69b00600a8e9c241f6c34445730370f8b6cce3bf9b0fd2d8ee5f091345a
+CASE=deadline fm-home-summary-refresh.sh  exit=124 elapsed=2.19s
+fm-home-summary-refresh: refresh exceeded its 2-second deadline
+State entries after invocation:
+  .home-summary-error.keep: file (22 bytes)
+  .home-summary-error.link: symlink -> .home-summary-error.keep
+  .home-summary-refresh.lock.owner.fresh: directory
+  .home-summary-refresh.lock.owner.link: symlink -> .home-summary-refresh.lock.owner.live
+  .home-summary-refresh.lock.owner.live: directory
+  .home-summary.json.keep: file (22 bytes)
+  .home-summary.json.link: symlink -> .home-summary.json.keep
+Ledger SHA-256 after invocation 659fe69b00600a8e9c241f6c34445730370f8b6cce3bf9b0fd2d8ee5f091345a
+Nested empty file preserved: True
+Process states at return (producer, worker): gone, gone
+
+Revision bae48c12d03d617ddb17fac5afd5f7ebef16c9e8, disposable home, CASE=normal
+CASE=normal fm-home-summary-refresh.sh  exit=0 elapsed=0.18s
+Prior valid ledger SHA-256 3c5f09e0b111319902c4ccaea43cb08ba0fc034d0505bb0ef7014c7e039be673
+CASE=normal fm-home-summary-refresh.sh  exit=0 elapsed=0.19s
+State entries after invocation:
+  .home-summary-error.keep: file (22 bytes)
+  .home-summary-error.link: symlink -> .home-summary-error.keep
+  .home-summary-refresh.lock.owner.fresh: directory
+  .home-summary-refresh.lock.owner.link: symlink -> .home-summary-refresh.lock.owner.live
+  .home-summary-refresh.lock.owner.live: directory
+  .home-summary.json.keep: file (22 bytes)
+  .home-summary.json.link: symlink -> .home-summary.json.keep
+Ledger SHA-256 after invocation bb8d2907f6895bf2e4c9d1ba824992c80ef94e4b5a76db2e25e3c935699a6368
+Nested empty file preserved: True
+
+Revision bae48c12d03d617ddb17fac5afd5f7ebef16c9e8, disposable home, CASE=error
+CASE=normal fm-home-summary-refresh.sh  exit=0 elapsed=0.16s
+Prior valid ledger SHA-256 f1ee9150f71949304dad57b9380d166bf45f0ca37daba3182ead6fd075253300
+CASE=error fm-home-summary-refresh.sh  exit=1 elapsed=0.17s
+fm-home-summary-refresh: summary producer failed with exit 17: synthetic producer diagnostic
+State entries after invocation:
+  .home-summary-error.keep: file (22 bytes)
+  .home-summary-error.link: symlink -> .home-summary-error.keep
+  .home-summary-refresh.lock.owner.fresh: directory
+  .home-summary-refresh.lock.owner.link: symlink -> .home-summary-refresh.lock.owner.live
+  .home-summary-refresh.lock.owner.live: directory
+  .home-summary.json.keep: file (22 bytes)
+  .home-summary.json.link: symlink -> .home-summary.json.keep
+Ledger SHA-256 after invocation f1ee9150f71949304dad57b9380d166bf45f0ca37daba3182ead6fd075253300
+Nested empty file preserved: True
+Process states at return (producer, worker): gone, gone
+
+PASS base reproduces both temp leaks and the owner leak
+PASS deadline retains exactly the guarded state entries
+PASS deadline returns its public error and preserves the prior ledger
+PASS normal retains exactly the guarded state entries
+PASS successful refresh publishes the next ledger
+PASS error retains exactly the guarded state entries
+PASS error returns its public error and preserves the prior ledger

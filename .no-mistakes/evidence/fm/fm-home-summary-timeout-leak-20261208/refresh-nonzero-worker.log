@@ -1,0 +1,15 @@
+
+base 72518e7015009baa4cb25beff57976f1cb3fe1f2: fm-home-summary-refresh.sh exit=137, elapsed=0.07s, deadline=10s
+_: line 7: 527279 Killed                     "$@"
+Remaining refresh artifacts:
+  .home-summary-error.Dd2AnH: 19 bytes
+  .home-summary-refresh.lock: symlink
+  .home-summary-refresh.lock.owner.RZ3UZ4: directory
+  .home-summary.json.P9uIVI: 20 bytes
+Prior published ledger preserved byte-for-byte: True
+
+target bae48c12d03d617ddb17fac5afd5f7ebef16c9e8: fm-home-summary-refresh.sh exit=137, elapsed=0.23s, deadline=10s
+_: line 7: 528642 Killed                     "$@"
+Remaining refresh artifacts:
+  (none)
+Prior published ledger preserved byte-for-byte: True
