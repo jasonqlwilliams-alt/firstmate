@@ -10,11 +10,11 @@
 # comes from herdr's own agent registry.
 #
 # No real harness is launched. herdr's `pane report-agent` is the same registry
-# the adapter reads, and a symlink named like a harness is the same process
+# the adapter reads, and an executable named like a harness supplies the process
 # identity the adapter proves through `pane process-info`, so registering an
 # agent over a real agent-named process, over a plain shell, and not at all
 # exercises exactly the classification the control plane gates on - including
-# the registration Herdr keeps after the agent process is gone (issue #4115).
+# a registration over a shell-only pane (issue #4115).
 #
 # Always runs on a private, named, throwaway lab session, never the default
 # one (tests/herdr-test-safety.sh; the 2026-07-02 incident). Skips cleanly
@@ -24,6 +24,8 @@ set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=tests/lib.sh
 . "$ROOT/tests/lib.sh"
+# shellcheck source=tests/sleeping-process-helpers.sh
+. "$ROOT/tests/sleeping-process-helpers.sh"
 
 fail() {
   printf 'not ok - %s\n' "$1" >&2
@@ -66,19 +68,58 @@ cleanup_all() {
   local status=0
   [ "$CLEANED_UP" -eq 0 ] || return 0
   CLEANED_UP=1
-  [ -n "$SCRATCH" ] && rm -rf "$SCRATCH"
   env PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" teardown "$SESSION" || status=$?
+  [ -n "$SCRATCH" ] && rm -rf "$SCRATCH"
   fm_test_cleanup
   return "$status"
 }
 trap cleanup_all EXIT
-"$HERDR_LAB_HELPER" provision "$SESSION" || fail "could not provision isolated Herdr lab session"
 
-SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/fm-control-herdr.XXXXXX")
+SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/fm-control-herdr.XXXXXX") || fail "could not create scratch directory"
 SCRATCH=$(cd "$SCRATCH" && pwd)
 HOME_DIR="$SCRATCH/home"
 FAKEBIN="$SCRATCH/fakebin"
-mkdir -p "$FAKEBIN"
+PANE_BIN="$SCRATCH/pane-bin"
+mkdir -p "$FAKEBIN" "$PANE_BIN" || fail "could not create fixture directories"
+cat > "$PANE_BIN/fm-smoke-shell" <<'SH' || fail "could not write the lab pane shell"
+#!/bin/sh
+unset ENV PROMPT_COMMAND PS0 PS1 PS2 PS4
+HISTFILE= exec /bin/bash --norc "$@"
+SH
+{
+  printf '#!/usr/bin/env bash\nscratch=%q\nherdr_cli=%q\n' "$SCRATCH" "$FAKEBIN/herdr"
+  cat <<'SH'
+: > "$scratch/codex-launched"
+if [ -f "$scratch/codex-stay-alive" ] && [ -n "${HERDR_PANE_ID:-}" ] && [ -n "${HERDR_SESSION:-}" ]; then
+  "$herdr_cli" pane report-agent "$HERDR_PANE_ID" --source codex --agent codex --state busy --session "$HERDR_SESSION" >/dev/null 2>&1 || true
+  sleep 600 &
+  child=$!
+  trap 'kill "$child" 2>/dev/null || true; exit 0' TERM INT HUP
+  wait "$child"
+fi
+SH
+} > "$PANE_BIN/codex" || fail "could not write the Codex stand-in"
+chmod +x "$PANE_BIN/fm-smoke-shell" "$PANE_BIN/codex" || fail "could not enable the pane fixtures"
+cat > "$SCRATCH/herdr.toml" <<'TOML' || fail "could not write the lab config"
+[terminal]
+default_shell = "fm-smoke-shell"
+shell_mode = "non_login"
+TOML
+
+provision_lab() {
+  env -u BASH_ENV PATH="$PANE_BIN:$HERDR_ORIGINAL_PATH" HERDR_CONFIG_PATH="$SCRATCH/herdr.toml" \
+    "$HERDR_LAB_HELPER" provision "$SESSION"
+}
+
+wait_for_codex_launch() {
+  local attempt
+  for ((attempt = 0; attempt < 20; attempt++)); do
+    [ ! -e "$SCRATCH/codex-launched" ] || return 0
+    sleep 0.1
+  done
+  [ -e "$SCRATCH/codex-launched" ]
+}
+
 fm_test_track_task_tmps "$FAKEBIN"
 cat > "$FAKEBIN/herdr" <<'SH'
 #!/usr/bin/env bash
@@ -92,7 +133,7 @@ fi
 exec env PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" run "$HERDR_LAB_SESSION" "${args[@]}"
 SH
 chmod +x "$FAKEBIN/herdr"
-export PATH="$FAKEBIN:$PATH"
+export PATH="$FAKEBIN:$HERDR_ORIGINAL_PATH"
 mkdir -p "$HOME_DIR/state" "$HOME_DIR/data/hsmoke"
 cat > "$HOME_DIR/data/hsmoke/brief.md" <<'EOF'
 # Task
@@ -118,14 +159,14 @@ WT_REAL=$(cd "$WT" && pwd -P)
 # shellcheck source=/dev/null
 . "$ROOT/bin/fm-backend.sh"
 fm_backend_source herdr || fail "fm_backend_source herdr failed"
+provision_lab || fail "could not provision isolated Herdr lab session"
 env PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" stop "$SESSION" >/dev/null \
   || fail "could not stop isolated session for absence check"
 [ "$(fm_backend_herdr_server_running_state "$SESSION")" = stopped ] \
   || fail "a stopped lab session must report .server.running=false"
 [ "$(fm_backend_agent_state herdr "$SESSION:w1:p2")" = missing ] \
   || fail "a stopped lab session should make the endpoint recoverable"
-env PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" provision "$SESSION" \
-  || fail "could not restart isolated session"
+provision_lab || fail "could not restart isolated session"
 
 CONTAINER_RAW=$(fm_backend_herdr_container_ensure "$WT") || fail "container_ensure failed"
 CONTAINER=${CONTAINER_RAW%%$'\t'*}
@@ -201,15 +242,7 @@ STATE=$(fm_backend_agent_state herdr "$SESSION:$PANE_ID")
   || version_fail "a malformed endpoint target does not stay unreadable"
 pass "real herdr $HERDR_VERSION: a gone session reads recoverable while a live pane and a malformed target do not"
 
-cat > "$FAKEBIN/codex" <<EOF
-#!/usr/bin/env bash
-: > "$SCRATCH/codex-launched"
-EOF
-chmod +x "$FAKEBIN/codex"
-printf -v FAKEBIN_Q '%q' "$FAKEBIN"
 printf -v PROJ_Q '%q' "$PROJ"
-fm_backend_herdr_send_text_line "$SESSION:$PANE_ID" "export PATH=$FAKEBIN_Q:\$PATH" \
-  || fail "could not put the inert test harness on the pane PATH"
 fm_backend_herdr_send_text_line "$SESSION:$PANE_ID" "cd -- $PROJ_Q" \
   || fail "could not move the agent-free pane out of its recorded worktree"
 for _ in $(seq 1 20); do
@@ -222,11 +255,7 @@ done
 OUT=$(env PATH="$FAKEBIN:$PATH" FM_HOME="$HOME_DIR" HERDR_SESSION="$SESSION" FM_SPAWN_NO_GUARD=1 \
   "$ROOT/bin/fm-spawn.sh" hsmoke --relaunch --harness codex) \
   || fail "a drifted, agent-free Herdr pane should be re-homed and relaunched: $OUT"
-for _ in $(seq 1 20); do
-  [ ! -e "$SCRATCH/codex-launched" ] || break
-  sleep 0.1
-done
-[ -e "$SCRATCH/codex-launched" ] || fail "the replacement harness was not launched"
+wait_for_codex_launch || fail "the replacement harness was not launched"
 [ "$(fm_backend_herdr_current_path "$SESSION:$PANE_ID" 2>/dev/null || true)" = "$WT_REAL" ] \
   || fail "the relaunched Herdr shell did not end up in its recorded worktree"
 [ "$(sed -n 's/^window=//p' "$HOME_DIR/state/hsmoke.meta" | tail -1)" = "$SESSION:$PANE_ID" ] \
@@ -252,15 +281,12 @@ pass "real herdr: interrupt refuses when herdr's own agent registry reports no a
 #
 # A registration alone no longer proves an agent (issue #4115): the adapter
 # verifies the pane's processes through the real `pane process-info` view. So
-# the registered agent is backed by a real agent-named foreground process - a
-# symlink to a long-running system binary named `claude`, the same construction
-# tests/fm-tmux-agent-liveness.test.sh uses (a copied platform binary fails code
-# signing on macOS arm64; the symlink name is what the kernel records as argv[0]).
+# the registered agent is backed by a real foreground executable named `claude`.
 AGENT_BIN="$SCRATCH/agentbin"
 mkdir -p "$AGENT_BIN"
-SLEEP_BIN=$(command -v sleep) || fail "sleep not found"
-ln -s "$SLEEP_BIN" "$AGENT_BIN/claude"
-printf -v AGENT_Q '%q' "$AGENT_BIN/claude"
+fm_test_make_sleeping_process "$AGENT_BIN/claude" || fail "could not build the Claude stand-in"
+CLAUDE_FRAME_FORMAT='\033[2J\033[H────────────────────────\n❯\302\240\n────────────────────────\n'
+printf -v AGENT_COMMAND "printf '%s'; %q 900" "$CLAUDE_FRAME_FORMAT" "$AGENT_BIN/claude"
 
 wait_process_state() {  # <expected> <tries>
   local expected=$1 tries=$2 i=0
@@ -272,14 +298,40 @@ wait_process_state() {  # <expected> <tries>
   return 1
 }
 
+agent_process_pid() {
+  local pid
+  # Some Herdr versions report the foreground name and PID without argv.
+  pid=$(herdr pane process-info --pane "$PANE_ID" --session "$SESSION" 2>/dev/null \
+    | jq -r '.result.process_info.foreground_processes[] | select(.name == "claude") | .pid')
+  [ -n "$pid" ] && [[ "$(ps -ww -p "$pid" -o args=)" == *'/claude 900' ]] || return 1
+  printf '%s\n' "$pid"
+}
+
 start_agent_process() {
-  fm_backend_herdr_send_text_line "$SESSION:$PANE_ID" "$AGENT_Q 900" \
+  fm_backend_herdr_send_text_line "$SESSION:$PANE_ID" "$AGENT_COMMAND" \
     || fail "could not start the agent-named foreground process in the task pane"
   wait_process_state agent 50 \
     || version_fail "a real agent-named foreground process reads '$(fm_backend_herdr_pane_process_state "$SESSION" "$PANE_ID")' rather than 'agent' through pane process-info"
+  AGENT_PID=$(agent_process_pid) \
+    || fail "pane process-info did not identify the live Claude stand-in by PID and arguments"
 }
 
+# Exercise the crew shape with a nested foreground shell. Herdr can clean up
+# registrations at the pane's own prompt, so keep that top-level shell waiting
+# on the nested shell throughout the live and stale registration cases.
+fm_backend_herdr_send_text_line "$SESSION:$PANE_ID" "/bin/bash --noprofile --norc -i" \
+  || fail "could not start the nested fixture shell"
+for ((attempt = 0; attempt < 50; attempt++)); do
+  NESTED_PID=$(herdr pane process-info --pane "$PANE_ID" --session "$SESSION" 2>/dev/null \
+    | jq -r '.result.process_info | .shell_pid as $shell
+      | .foreground_processes[] | select(.name == "bash" and .pid != $shell) | .pid')
+  [ -z "$NESTED_PID" ] || break
+  sleep 0.1
+done
+[ -n "$NESTED_PID" ] || fail "the nested Bash shell did not take the foreground"
+
 start_agent_process
+pass "real herdr: pane process-info identifies the live stand-in by PID and arguments"
 herdr pane report-agent "$PANE_ID" --source fm-control-smoke --agent fm-control-smoke-agent \
   --state idle --session "$SESSION" >/dev/null 2>&1 \
   || fail "could not register a live agent on the task pane"
@@ -299,19 +351,15 @@ herdr pane get "$PANE_ID" --session "$SESSION" >/dev/null 2>&1 \
 [ -d "$WT" ] || fail "the control plane must never remove the task's local copy"
 pass "real herdr: no control verb removed the endpoint or the task's local copy"
 
-# --- the stale registration (issue #4115): the agent process is gone, the ---
-# --- record is not, and recovery must proceed anyway ------------------------
+# --- recovery from a stale registration over a shell-only pane (issue #4115) ---
 #
-# Stopping the agent-named process leaves the pane a plain shell while Herdr
-# keeps the registration, which is exactly the shape a Pi crew leaves behind
-# when it exits under a nested shell. Before the fix this read `alive` forever:
-# exit waited out its timeout and refused, and relaunch was refused for good.
+# Stopping the agent-named process leaves the pane a plain shell.
+# A registration over that shell must still allow recovery after agent exit.
 # This runs BEFORE the fail-closed exit case below, whose typed exit command
 # stays buffered in the pane's tty while the stand-in ignores it and would be
 # replayed into the shell the moment the stand-in died.
-AGENT_PID=$(herdr pane process-info --pane "$PANE_ID" --session "$SESSION" 2>/dev/null \
-  | jq -r '.result.process_info.foreground_processes[0].pid // empty')
-[ -n "$AGENT_PID" ] || fail "could not read the agent-named process pid from pane process-info"
+[ "$(agent_process_pid)" = "$AGENT_PID" ] \
+  || fail "the agent-named process changed before the stale registration check"
 kill "$AGENT_PID" 2>/dev/null || fail "could not stop the agent-named process"
 wait_process_state shell 50 \
   || version_fail "after the agent process exited the pane reads '$(fm_backend_herdr_pane_process_state "$SESSION" "$PANE_ID")' rather than 'shell' through pane process-info. Raw process-info: $(herdr pane process-info --pane "$PANE_ID" --session "$SESSION" 2>&1 | tr -d '\n')"
@@ -322,11 +370,16 @@ wait_process_state shell 50 \
 fm_backend_herdr_send_key "$SESSION:$PANE_ID" C-c \
   || fail "could not clear the exited stand-in's unread terminal input"
 
-# The divergence that makes this case non-vacuous: Herdr's own registry still
-# reports the agent, and only the process-level view disagrees.
+# Report the registration after the shell is back so agent-exit cleanup cannot
+# make the case depend on whether Herdr retains the live agent's record.
+herdr pane report-agent "$PANE_ID" --source fm-control-smoke --agent fm-control-smoke-agent \
+  --state idle --session "$SESSION" >/dev/null 2>&1 \
+  || fail "could not seed a stale registration over the shell-only pane"
+
+# Require the registration before asserting the process-level verdict.
 REGISTERED=$(herdr agent get "$PANE_ID" --session "$SESSION" 2>/dev/null | jq -r '.result.agent.agent_status // empty')
-[ -n "$REGISTERED" ] \
-  || version_fail "Herdr released the registration when the agent process exited, so this run cannot prove the stale-registration path; the classifier still reads dead through agent_not_found"
+[ "$REGISTERED" = idle ] \
+  || version_fail "the shell-only pane should have the seeded idle registration, got '$REGISTERED'"
 
 PANE_STATE=$(fm_backend_herdr_pane_agent_state "$SESSION" "$PANE_ID")
 [ "$PANE_STATE" = stale-agent ] \
@@ -334,7 +387,7 @@ PANE_STATE=$(fm_backend_herdr_pane_agent_state "$SESSION" "$PANE_ID")
 STATE=$(fm_backend_agent_state herdr "$SESSION:$PANE_ID")
 [ "$STATE" = dead ] \
   || version_fail "a registration over a shell-only pane recovers as '$STATE' rather than 'dead'; every relaunch would be refused"
-pass "real herdr $HERDR_VERSION: a registration Herdr keeps after its agent exits reads stale-agent and recovers as dead"
+pass "real herdr $HERDR_VERSION: a registration over a shell-only pane reads stale-agent and recovers as dead"
 
 OUT=$(run_control hsmoke exit) || fail "exit against a stale-registration pane should be idempotent success: $OUT"
 case "$OUT" in
@@ -347,11 +400,7 @@ rm -f "$SCRATCH/codex-launched"
 OUT=$(env PATH="$FAKEBIN:$PATH" FM_HOME="$HOME_DIR" HERDR_SESSION="$SESSION" FM_SPAWN_NO_GUARD=1 \
   "$ROOT/bin/fm-spawn.sh" hsmoke --relaunch --harness codex) \
   || fail "a stale-registration Herdr pane should be relaunched: $OUT"
-for _ in $(seq 1 20); do
-  [ ! -e "$SCRATCH/codex-launched" ] || break
-  sleep 0.1
-done
-[ -e "$SCRATCH/codex-launched" ] || fail "the replacement harness was not launched after the stale registration"
+wait_for_codex_launch || fail "the replacement harness was not launched after the stale registration"
 [ "$(sed -n 's/^window=//p' "$HOME_DIR/state/hsmoke.meta" | tail -1)" = "$SESSION:$PANE_ID" ] \
   || fail "the relaunch replaced its endpoint instead of reusing it"
 herdr pane get "$PANE_ID" --session "$SESSION" >/dev/null 2>&1 \
@@ -387,19 +436,6 @@ fm_backend_herdr_kill "$SESSION:$PANE_ID" 2>/dev/null || true
 STATE=$(fm_backend_agent_state herdr "$SESSION:$PANE_ID")
 [ "$STATE" = missing ] \
   || version_fail "after closing the task pane, the endpoint reads '$STATE' rather than 'missing'"
-
-cat > "$FAKEBIN/codex" <<EOF
-#!/usr/bin/env bash
-: > "$SCRATCH/codex-launched"
-if [ "\${FM_FAKE_CODEX_STAY_ALIVE:-0}" = 1 ] && [ -n "\${HERDR_PANE_ID:-}" ] && [ -n "\${HERDR_SESSION:-}" ]; then
-  "$FAKEBIN/herdr" pane report-agent "\$HERDR_PANE_ID" --source codex --agent codex --state busy --session "\$HERDR_SESSION" >/dev/null 2>&1 || true
-  sleep 600 &
-  child=\$!
-  trap 'kill "\$child" 2>/dev/null || true; exit 0' TERM INT HUP
-  wait "\$child"
-fi
-EOF
-chmod +x "$FAKEBIN/codex"
 
 SUP_RAW=$(herdr workspace create --label fm-supervisor --session "$SESSION") \
   || fail "could not create launcher workspace in Herdr lab session"
@@ -440,14 +476,19 @@ esac
 [ "${FM_TEST_EVIDENCE:-0}" != 1 ] || printf '# evidence: foreign socket refused: %s\n' "$OUT"
 
 # 3. Live launcher pane: missing worker pane is recreated in launcher workspace
-#    and re-bound to the same recorded worktree.
+#    and re-bound to the same recorded worktree. Select the long-running
+#    stand-in through a fixture file because the new pane inherits the server
+#    environment, which does not include the invoking client's variables.
 rm -f "$SCRATCH/codex-launched"
-OUT=$(env PATH="$FAKEBIN:$PATH" FM_FAKE_CODEX_STAY_ALIVE=1 \
+: > "$SCRATCH/codex-stay-alive"
+OUT=$(env PATH="$FAKEBIN:$PATH" \
   FM_HOME="$HOME_DIR" HERDR_SESSION="$SESSION" \
   HERDR_PANE_ID="$SUP_PANE" HERDR_SOCKET_PATH="$SOCKET_PATH" \
   FM_SPAWN_NO_GUARD=1 FM_CONTROL_POLL=0.2 FM_CONTROL_EXIT_WAIT=2 FM_CONTROL_LAUNCH_WAIT=5 \
   "$ROOT/bin/fm-control.sh" hsmoke relaunch --harness codex --note "recreate missing pane" 2>&1) \
   || fail "missing-endpoint Herdr relaunch from live launcher should succeed: $OUT"
+rm -f "$SCRATCH/codex-stay-alive"
+[ -e "$SCRATCH/codex-launched" ] || fail "the recreated Herdr pane did not launch the Codex stand-in"
 NEW_PANE_ID=$(sed -n 's/^herdr_pane_id=//p' "$HOME_DIR/state/hsmoke.meta" | tail -1)
 NEW_WS_ID=$(sed -n 's/^herdr_workspace_id=//p' "$HOME_DIR/state/hsmoke.meta" | tail -1)
 [ -n "$NEW_PANE_ID" ] && [ "$NEW_PANE_ID" != "$PANE_ID" ] \
@@ -477,6 +518,7 @@ OUT=$(env -u HERDR_PANE_ID -u HERDR_SOCKET_PATH \
   FM_SPAWN_NO_GUARD=1 \
   "$ROOT/bin/fm-spawn.sh" hsmoke --relaunch --harness codex 2>&1) \
   || fail "missing-endpoint Herdr spawn relaunch without launcher env should succeed: $OUT"
+wait_for_codex_launch || fail "the Herdr pane recreated without a launcher did not launch the Codex stand-in"
 THIRD_PANE_ID=$(sed -n 's/^herdr_pane_id=//p' "$HOME_DIR/state/hsmoke.meta" | tail -1)
 [ -n "$THIRD_PANE_ID" ] && [ "$THIRD_PANE_ID" != "$NEW_PANE_ID" ] \
   || fail "missing-endpoint Herdr spawn relaunch without launcher env did not publish a new pane id"
