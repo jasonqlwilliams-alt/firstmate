@@ -88,13 +88,15 @@ pass "handle_push_transition: enqueue failure cannot commit the Herdr dedupe mar
 reset_state
 fm_write_meta "$STATE_DIR/tk2.meta" "window=default:wG:pQ" "backend=herdr" "kind=ship" "herdr_terminal_id=term-worker"
 printf 'paused: waiting on the upstream release\n' > "$STATE_DIR/tk2.status"
+touch -t 200001010000 "$STATE_DIR/tk2.status"
+touch "$STATE_DIR/tk2.turn-ended"
 handle_push_transition herdr default "$(mkrec wG:pQ blocked)"
 if [ -e "$STATE_DIR/.wake-queue" ] && grep -q 'stale' "$STATE_DIR/.wake-queue"; then
   fail "a declared-pause crew must NOT be fast-escalated: $(cat "$STATE_DIR/.wake-queue")"
 fi
 [ ! -s "$WAKE_LOG" ] || fail "a declared-pause crew must not wake the supervisor from the event fast-path"
 grep -q 'absorbed push' "$STATE_DIR/.watch-triage.log" 2>/dev/null || fail "the paused absorb should be logged to the triage log"
-pass "handle_push_transition: a declared-pause crew is absorbed (no fast wake), left to the poll loop's long cadence"
+pass "handle_push_transition: a declared pause absorbs native blocked alerts even after a turn end"
 
 # --- handle_push_transition: absorb for a verified captain-held transfer -------
 

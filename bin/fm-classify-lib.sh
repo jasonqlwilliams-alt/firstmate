@@ -220,6 +220,27 @@ status_is_paused_or_captain_held() {  # <status-line>
   status_is_paused "$line" || status_is_captain_held "$line"
 }
 
+hash_pane() {
+  if command -v md5 >/dev/null 2>&1; then md5 -q; else md5sum | cut -d' ' -f1; fi
+}
+
+# Live homes use this key for per-window watcher markers. Reuse this derivation
+# when looking up or clearing them so existing markers stay reachable.
+window_key() {  # <window>
+  local key=${1//:/_}
+  key=${key//\//_}
+  printf '%s' "${key//./_}"
+}
+
+pane_hash_prefix() {  # <backend> <window> <meta>
+  local backend=$1 win=$2 meta=$3 incarnation owner
+  case "$backend" in herdr|zellij) ;; *) return 0 ;; esac
+  incarnation=$(fm_backend_endpoint_incarnation "$meta") || return 1
+  case "$incarnation" in "$backend:$win"$'\t'*) ;; *) return 1 ;; esac
+  owner=$(printf '%s\t%s' "${meta##*/}" "$incarnation" | hash_pane) || return 1
+  printf '%s\t' "$owner"
+}
+
 # A condition-aware declared wait: a `paused:` line may say WHEN it expects to
 # clear with `until <YYYY-MM-DDTHH:MM[:SS]Z>` anywhere in its text (UTC only, so
 # no local-zone guess is ever recorded). Prints that time as epoch seconds so a
@@ -1931,18 +1952,29 @@ status_span_has_actionable() {  # <status-file> <start-offset>
 #             (e.g. waiting on CI);
 #   paused  - the crew's authoritative current state is a declared external-wait
 #             pause (paused:), which is EXPECTED to idle;
+#   paused-run - in stale triage, a current pause during an attributed CI-only monitor;
+#   merge-wait - in stale triage, the attributed run only monitors a no-CI PR;
 #   none    - neither, so the wake must surface (a stopped/finished/parked/failed/
 #             torn-down/unknown crew, or an unreadable verdict).
-# One fm-crew-state.sh read serves BOTH absorb reasons at once. Reading the state
+# One fm-crew-state.sh read serves all absorb reasons at once. Reading the state
 # authoritatively (not the status log) is what keeps run-step precedence: a crew
-# that appended paused: but then STARTED a run reports working, never paused.
+# that appended paused: but then started substantive work reports working.
 # NOT a pure read: fm-crew-state.sh may make a bounded no-mistakes call, so callers
-# run it only on no-verb signal and first-sighting stale paths, never every wake.
+# use it on no-verb signals, stale classification and bounded timer checks.
 # FM_CREW_STATE_BIN lets tests stub the verdict.
-crew_absorb_class() {  # <id>
-  local id=$1 line state src
+FM_CREW_STATE_NO_CI_MERGE_WAIT='no CI checks reported: PR awaiting merge'
+
+crew_absorb_class() {  # <id> [stale]
+  local id=$1 line state src stale=0
   [ -n "$id" ] || { printf 'none'; return; }
-  line=$("$FM_CREW_STATE_BIN" "$id" 2>/dev/null) || true
+  [ "${2:-}" != stale ] || stale=1
+  line=$(FM_CREW_STATE_STALE="$stale" "$FM_CREW_STATE_BIN" "$id" 2>/dev/null) || true
+  if [ "$stale" = 1 ]; then
+    case "$line" in
+      "state: paused · source: run-step · "*) printf 'paused-run'; return ;;
+      "state: working · source: run-step · $FM_CREW_STATE_NO_CI_MERGE_WAIT"*) printf 'merge-wait'; return ;;
+    esac
+  fi
   case "$line" in state:*) ;; *) printf 'none'; return ;; esac
   state=${line#state: }; state=${state%% *}
   if [ "$state" = paused ]; then printf 'paused'; return; fi
@@ -1955,14 +1987,10 @@ crew_absorb_class() {  # <id>
 
 # 0 if crew <id> shows POSITIVE evidence it is still working (crew_absorb_class
 # reports `working`). This is the "provably working" predicate at the heart of
-# absorb-only-on-positive-evidence. This is the sole proof for stale wakes and the
-# shared authoritative proof for no-verb signals. Where a home opts in, fm-watch.sh
+# absorb-only-on-positive-evidence for no-verb signals. Where a home opts in, fm-watch.sh
 # may additionally absorb a bare turn-end on bounded pane churn, while every other
 # failed verdict surfaces
-# because the crew may be done, waiting on a decision, or wedged. For stale panes
-# it is checked before trusting the status log so a pre-validation captain-relevant
-# line does not override an active run. See crew_absorb_class for the exact
-# working/paused/none decision.
+# because the crew may be done, waiting on a decision, or wedged.
 crew_is_provably_working() {  # <id>
   [ "$(crew_absorb_class "$1")" = working ]
 }
@@ -1972,6 +2000,24 @@ crew_is_provably_working() {  # <id>
 # escalating a possible wedge.
 crew_is_paused() {  # <id>
   [ "$(crew_absorb_class "$1")" = paused ]
+}
+
+# 0 if crew <id>'s run is only waiting for such a PR to be merged or closed. The
+# run stays `running` for that whole wait, so an idle pane behind it is waiting,
+# not wedged. One fm-crew-state.sh read, with the same cost as crew_absorb_class.
+crew_awaits_no_ci_merge() {  # <id>
+  [ "$(crew_absorb_class "$1" stale)" = merge-wait ]
+}
+
+worker_is_idle_or_exited() {  # <activity> <backend> <target> <meta>
+  case "$1" in
+    idle) return 0 ;;
+    unknown)
+      local FM_BACKEND_HERDR_ENDPOINT_META=$4
+      [ "$(fm_backend_agent_state "$2" "$3" 2>/dev/null)" = dead ]
+      ;;
+    *) return 1 ;;
+  esac
 }
 
 # Directories excluded from the worktree write probe below, and the depth it walks.
@@ -2104,7 +2150,7 @@ signal_crew_provably_working() {  # <file> ...
 
 # 0 (terminal/actionable) if a stale window's last status line is
 # captain-relevant; 1 otherwise, including the no-status case. A 1 only means
-# "non-terminal"; the always-on watcher then applies crew_is_provably_working,
+# "non-terminal"; the always-on watcher then applies crew_absorb_class,
 # while the away-mode daemon applies its persistence recheck.
 stale_is_terminal() {  # <task> <state>
   local task=$1 state=$2 last

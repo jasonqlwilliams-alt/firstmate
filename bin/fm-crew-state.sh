@@ -55,9 +55,10 @@
 #      checks" from "checks green, waiting on merge" (see nm_ci_checks_state) -
 #      a ci-step log-tail check overrides working -> done once checks pass, so
 #      a green PR is never silently read as still-validating. The
-#      "no CI checks reported - still monitoring" marker also reads done as
-#      awaiting merge, but does not claim checks green. A terminal FAILED run
-#      whose only failure is the ci monitor step, after
+#      "no CI checks reported - still monitoring" marker reads done as awaiting
+#      merge without claiming checks green. See docs/watcher-continuity.md
+#      under "Stale-wake rechecks" for stale triage during CI monitoring.
+#      A terminal FAILED run whose only failure is the ci monitor step, after
 #      every substantive step completed and the ci log's last marker reads
 #      checks green, also reads done (held-for-merge), never failed: a monitor
 #      whose only remaining job is to observe a human merge decision must not
@@ -514,6 +515,17 @@ nm_effective_ci_step_status() {
   fi
 }
 
+nm_ci_is_only_active_step() {
+  local rows
+  rows=$(nm_active_steps_rows)
+  if [ -z "$rows" ]; then
+    rows=$(nm_steps_rows)
+    rows=$(printf '%s\n' "$rows" | grep -E '^[[:space:]]*[^,]+,[[:space:]]*"?(running|fixing)"?[[:space:]]*,')
+  fi
+  [ -n "$rows" ] || { [ "$RUN_STATUS" = ci ]; return; }
+  [[ "$rows" != *$'\n'* && "$rows" =~ ^[[:space:]]*ci[[:space:]]*, ]]
+}
+
 # Root cause of the PR #252 incident (2026-07): for a repo where merge is left
 # to the captain, no-mistakes' ci step (and therefore top-level status/outcome)
 # stays "running" for the ENTIRE CI-monitor phase, including long after GitHub
@@ -529,14 +541,24 @@ nm_effective_ci_step_status() {
 # so the last match is current): passed checks mean CI is green right now,
 # still only waiting on merge/close.
 nm_ci_checks_state() {
-  local run_id log_tail marker
+  local run_id log_tail marker pattern
   run_id=$(strip_quotes "$(nm_field id)")
   [ -n "$run_id" ] || { printf 'unknown'; return; }
   log_tail=$(nm_run axi logs --step ci --run "$run_id") || true
   [ -n "$log_tail" ] || { printf 'unknown'; return; }
+  pattern='CI checks passed|no CI checks reported - still monitoring|no CI checks reported yet|checks failed|issues detected|CI checks running|base branch advanced.*re-arming CI monitor timeout'
+  if [ "${1:-0}" = 1 ]; then
+    pattern+='|repository declares no CI \(no_ci: true\).*monitoring until merged or closed|releasing without waiting for the merge'
+  fi
   marker=$(printf '%s\n' "$log_tail" \
-    | grep -E 'CI checks passed|no CI checks reported - still monitoring|no CI checks reported yet|checks failed|issues detected|CI checks running|base branch advanced.*re-arming CI monitor timeout' \
+    | grep -E "$pattern" \
     | tail -1)
+  if [ "${1:-0}" = 1 ]; then
+    case "$marker" in
+      *"releasing without waiting for the merge"*) printf 'unknown'; return ;;
+      *"repository declares no CI (no_ci: true)"*"monitoring until merged or closed"*) printf 'declared-no-ci'; return ;;
+    esac
+  fi
   case "$marker" in
     *"checks passed"*) printf 'green' ;;
     *"no CI checks reported - still monitoring"*) printf 'no-checks' ;;
@@ -586,6 +608,8 @@ HAVE_RUN=0
 # the TOON field parsing entirely for this crew.
 RUN_SOURCE=full
 COARSE_STATUS=""
+ledger_record=""
+STALE_TRIAGE=${FM_CREW_STATE_STALE:-0}
 # Scouts and secondmates never drive a no-mistakes validation of their own
 # worktree, so skip the lookup for them and read state from pane/log directly.
 if [ "$KIND" = ship ] && [ -n "$CREW_BRANCH" ] && command -v no-mistakes >/dev/null 2>&1; then
@@ -608,10 +632,9 @@ if [ "$KIND" = ship ] && [ -n "$CREW_BRANCH" ] && command -v no-mistakes >/dev/n
       # displaces it: a terminal run with no live sibling keeps its full
       # `axi status` step and gate detail rather than degrading to the ledger.
       if ! fm_nm_run_is_active "$RUN_OUT"; then
-        live_status=$(fm_nm_runs_status_for_worktree "$WT" "$CREW_BRANCH" "$(nm_runs_list)")
-        if [ "$(fm_nm_run_status_class "$live_status")" = live ]; then
-          COARSE_STATUS=$live_status
-          RUN_SOURCE=coarse
+        live_record=$(fm_nm_runs_record_for_worktree "$WT" "$CREW_BRANCH" "$(nm_runs_list)")
+        if [ "$(fm_nm_run_status_class "${live_record%%[[:space:]]*}")" = live ]; then
+          ledger_record=$live_record
         fi
       fi
     else
@@ -621,15 +644,32 @@ if [ "$KIND" = ship ] && [ -n "$CREW_BRANCH" ] && command -v no-mistakes >/dev/n
       # `[ -n "$RUN_OUT" ]`: an empty/timed-out primary call means the CLI
       # itself did not respond, so retrying it immediately with a second
       # bounded call would just double the wait for no better answer.
-      COARSE_STATUS=$(fm_nm_runs_status_for_worktree "$WT" "$CREW_BRANCH" "$(nm_runs_list)")
-      if [ -n "$COARSE_STATUS" ]; then
-        HAVE_RUN=1
-        # A branch-matching answer the strict rule rejected is this branch's
-        # own current run once the ledger proves the pipeline-owned
-        # continuation, so its axi TOON is the authoritative run detail
-        # (RUN_SOURCE stays full); only a foreign-branch answer leaves
-        # coarse status-word detail.
-        [ "$run_branch" = "$CREW_BRANCH" ] || RUN_SOURCE=coarse
+      ledger_record=$(fm_nm_runs_record_for_worktree "$WT" "$CREW_BRANCH" "$(nm_runs_list)")
+    fi
+  fi
+fi
+
+if [ -n "$ledger_record" ]; then
+  HAVE_RUN=1
+  IFS=$' \t' read -r COARSE_STATUS ledger_branch ledger_head _ <<< "$ledger_record"
+  RUN_SOURCE=coarse
+  if [ "$STALE_TRIAGE" != 1 ]; then
+    if [ "$run_branch" = "$ledger_branch" ] && [ -z "${live_record:-}" ]; then RUN_SOURCE=full; fi
+  elif [ "$COARSE_STATUS" = running ]; then
+    if [ "$run_branch" = "$ledger_branch" ] \
+      && [[ $(strip_quotes "$(nm_field head)") = "$ledger_head"* ]] \
+      && fm_nm_run_is_active "$RUN_OUT"; then
+      RUN_SOURCE=full
+    else
+      run_id=$(fm_nm_ledger_run_id "$WT" "$ledger_branch" "$COARSE_STATUS" "$ledger_head") || run_id=
+      if [ -n "$run_id" ]; then
+        RUN_OUT=$(nm_run axi status --run "$run_id")
+        if [ "$(strip_quotes "$(nm_field id)")" = "$run_id" ] \
+          && [ "$(strip_quotes "$(nm_field branch)")" = "$ledger_branch" ] \
+          && [[ $(strip_quotes "$(nm_field head)") = "$ledger_head"* ]] \
+          && fm_nm_run_is_active "$RUN_OUT"; then
+          RUN_SOURCE=full
+        fi
       fi
     fi
   fi
@@ -723,7 +763,11 @@ if [ "$HAVE_RUN" = 1 ]; then
         CI_STEP_STATUS=$(nm_effective_ci_step_status)
         case "$CI_STEP_STATUS" in
           running)
-            CI_LOG_STATE=$(nm_ci_checks_state)
+            if [ "$STALE_TRIAGE" = 1 ] && status_is_paused "$LOG_LINE" \
+              && nm_ci_is_only_active_step; then
+              emit paused run-step "$(status_line_note "$LOG_LINE")${SEP}run monitoring PR"
+            fi
+            CI_LOG_STATE=$(nm_ci_checks_state "$STALE_TRIAGE")
             case "$CI_LOG_STATE" in
               green)
                 RUN_STATE="done"
@@ -731,7 +775,12 @@ if [ "$HAVE_RUN" = 1 ]; then
                 ;;
               no-checks)
                 RUN_STATE="done"
-                RUN_DETAIL="no CI checks reported: PR awaiting merge"
+                RUN_DETAIL=$FM_CREW_STATE_NO_CI_MERGE_WAIT
+                ;;
+              declared-no-ci)
+                if nm_ci_is_only_active_step; then
+                  RUN_DETAIL=$FM_CREW_STATE_NO_CI_MERGE_WAIT
+                fi
                 ;;
             esac
             ;;
@@ -743,7 +792,7 @@ if [ "$HAVE_RUN" = 1 ]; then
     fi
   fi
 
-  if [ "$RUN_STATE" = working ] && log_reports_ci_ready; then
+  if [ "$RUN_STATE" = working ] && [ "$RUN_DETAIL" != "$FM_CREW_STATE_NO_CI_MERGE_WAIT" ] && log_reports_ci_ready; then
     if [ "$RUN_SOURCE" = coarse ]; then
       emit "done" status-log "$(status_line_note "$LOG_LINE")${SEP}run still monitoring PR"
     fi
