@@ -2309,10 +2309,31 @@ test_qa_unreadable_body_refuses() {
   pass "fm-pr-merge requires a readable live body on both forges"
 }
 
+test_qa_markdown_checkboxes() {
+  local case_dir url=https://github.com/example/repo/pull/12 rc=0
+  case_dir=$(make_case github-qa-checkboxes)
+  add_gh_mocks "$case_dir" "$MR_HEAD"
+  printf '%s\n' '- [ ] QA sign-off' | write_qa_body "$case_dir/github-view.json" body
+  run_pr_merge "$case_dir" task-x1 "$url" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 1 "$rc" "an unchecked QA item requires a receipt"
+  assert_grep 'outstanding review condition: "[ ] QA sign-off"' "$case_dir/stderr" \
+    "QA refusal omitted the unchecked item"
+  assert_no_grep 'pr merge ' "$case_dir/gh.log" "GitHub merge ran despite the unchecked QA item"
+  pass "fm-pr-merge treats an unchecked QA item as an outstanding condition"
+
+  printf '%s\n' '- [x] QA sign-off' '- [X] Independent review remains required.' |
+    write_qa_body "$case_dir/github-view.json" body
+  run_pr_merge "$case_dir" task-x1 "$url" > "$case_dir/stdout" 2> "$case_dir/stderr" ||
+    fail "completed QA items should not require receipts"
+  assert_logged_gh_merge "$case_dir" 12 example/repo --squash
+  pass "fm-pr-merge treats checked review items as settled"
+}
+
 test_qa_conditions_and_receipts
 test_qa_skips_non_conditions
 test_qa_gitlab_and_attended_waiver
 test_qa_unreadable_body_refuses
+test_qa_markdown_checkboxes
 test_github_zero_exit_queue_required_refuses_with_exact_retry
 test_github_closed_unqueued_outcome_omits_retry_flags
 test_github_agreeing_queue_rules_keep_retry_guidance

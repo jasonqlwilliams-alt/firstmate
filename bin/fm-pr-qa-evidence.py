@@ -16,7 +16,7 @@ import unicodedata
 
 
 PATTERN = "qa-*.md"
-LIST_MARKER = re.compile(r"^\s*(?:[-+*]|\d+[.)])\s+(?:\[[ xX]\]\s+)?")
+LIST_MARKER = re.compile(r"^\s*(?:[-+*]|\d+[.)])\s+(?:\[([ xX])\]\s+)?")
 HEADING = re.compile(r"^#{1,6}(?:\s+|$)")
 FENCE = re.compile(r"^(`{3,}|~{3,})(.*)$")
 TABLE_RULE = re.compile(r"^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?\s*$")
@@ -77,14 +77,16 @@ def prose_blocks(body):
     """Join soft wraps and omit Markdown table headers, delimiters and rows."""
     lines = list(markdown_lines(body))
     paragraph = []
+    checkbox = None
     in_table = False
     for index, line in enumerate(lines):
         if "|" in line and index + 1 < len(lines) and TABLE_RULE.fullmatch(lines[index + 1]):
             in_table = True
         if in_table and "|" in line:
             if paragraph:
-                yield " ".join(paragraph), False
+                yield " ".join(paragraph), False, checkbox
                 paragraph = []
+                checkbox = None
             continue
         in_table = False
 
@@ -96,20 +98,25 @@ def prose_blocks(body):
         )
         item = LIST_MARKER.match(line)
         if paragraph and (heading or item or not line or setext):
-            yield " ".join(paragraph), False
+            yield " ".join(paragraph), False, checkbox
             paragraph = []
+            checkbox = None
         if heading:
-            yield line[heading.end():].rstrip("# "), True
+            yield line[heading.end():].rstrip("# "), True, None
         elif setext:
-            yield line, True
+            yield line, True, None
         elif line:
+            if item:
+                checkbox = item[1]
             paragraph.append(line[item.end():] if item else line)
     if paragraph:
-        yield " ".join(paragraph), False
+        yield " ".join(paragraph), False, checkbox
 
 
 def conditions(body):
-    for prose, heading in prose_blocks(body):
+    for prose, heading, checkbox in prose_blocks(body):
+        if checkbox in {"x", "X"}:
+            continue
         for sentence in re.split(r"(?<=[.!?])\s+", prose):
             words = re.sub(r"[*_`]", "", sentence).replace("’", "'")
             if heading and re.fullmatch(r"for\s+.+(?:'s|s')\s+review[.!]?", words, re.IGNORECASE):
@@ -120,6 +127,9 @@ def conditions(body):
                 r"^review\s+step\s*:|^review\s*:\s*(?:pass(?:ed)?|complete[d]?|"
                 r"fail(?:ed)?|skip(?:ped)?|pending)\b", words, re.IGNORECASE
             ):
+                continue
+            if checkbox == " " and (REVIEW.search(words) or re.search(r"\breview\b", words, re.IGNORECASE)):
+                yield f"[ ] {sentence}"
                 continue
             parts = re.split(r"\s*(?:;|\bbut\b|,\s*while\b)\s*", words, flags=re.IGNORECASE)
             for part in parts:
