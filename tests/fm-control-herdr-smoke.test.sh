@@ -10,7 +10,7 @@
 # comes from herdr's own agent registry.
 #
 # No real harness is launched. herdr's `pane report-agent` is the same registry
-# the adapter reads, and a symlink named like a harness is the same process
+# the adapter reads, and an executable named like a harness supplies the process
 # identity the adapter proves through `pane process-info`, so registering an
 # agent over a real agent-named process, over a plain shell, and not at all
 # exercises exactly the classification the control plane gates on - including
@@ -24,6 +24,8 @@ set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=tests/lib.sh
 . "$ROOT/tests/lib.sh"
+# shellcheck source=tests/sleeping-process-helpers.sh
+. "$ROOT/tests/sleeping-process-helpers.sh"
 
 fail() {
   printf 'not ok - %s\n' "$1" >&2
@@ -252,14 +254,10 @@ pass "real herdr: interrupt refuses when herdr's own agent registry reports no a
 #
 # A registration alone no longer proves an agent (issue #4115): the adapter
 # verifies the pane's processes through the real `pane process-info` view. So
-# the registered agent is backed by a real agent-named foreground process - a
-# symlink to a long-running system binary named `claude`, the same construction
-# tests/fm-tmux-agent-liveness.test.sh uses (a copied platform binary fails code
-# signing on macOS arm64; the symlink name is what the kernel records as argv[0]).
+# the registered agent is backed by a real foreground executable named `claude`.
 AGENT_BIN="$SCRATCH/agentbin"
 mkdir -p "$AGENT_BIN"
-SLEEP_BIN=$(command -v sleep) || fail "sleep not found"
-ln -s "$SLEEP_BIN" "$AGENT_BIN/claude"
+fm_test_make_sleeping_process "$AGENT_BIN/claude" || fail "could not build the Claude stand-in"
 printf -v AGENT_Q '%q' "$AGENT_BIN/claude"
 
 wait_process_state() {  # <expected> <tries>
@@ -272,14 +270,26 @@ wait_process_state() {  # <expected> <tries>
   return 1
 }
 
+agent_process_pid() {
+  local pid
+  # Some Herdr versions report the foreground name and PID without argv.
+  pid=$(herdr pane process-info --pane "$PANE_ID" --session "$SESSION" 2>/dev/null \
+    | jq -r '.result.process_info.foreground_processes[] | select(.name == "claude") | .pid')
+  [ -n "$pid" ] && [ "$(ps -ww -p "$pid" -o args=)" = "$AGENT_BIN/claude 900" ] || return 1
+  printf '%s\n' "$pid"
+}
+
 start_agent_process() {
   fm_backend_herdr_send_text_line "$SESSION:$PANE_ID" "$AGENT_Q 900" \
     || fail "could not start the agent-named foreground process in the task pane"
   wait_process_state agent 50 \
     || version_fail "a real agent-named foreground process reads '$(fm_backend_herdr_pane_process_state "$SESSION" "$PANE_ID")' rather than 'agent' through pane process-info"
+  AGENT_PID=$(agent_process_pid) \
+    || fail "pane process-info did not identify the live Claude stand-in by PID and arguments"
 }
 
 start_agent_process
+pass "real herdr: pane process-info identifies the live stand-in by PID and arguments"
 herdr pane report-agent "$PANE_ID" --source fm-control-smoke --agent fm-control-smoke-agent \
   --state idle --session "$SESSION" >/dev/null 2>&1 \
   || fail "could not register a live agent on the task pane"
@@ -309,9 +319,8 @@ pass "real herdr: no control verb removed the endpoint or the task's local copy"
 # This runs BEFORE the fail-closed exit case below, whose typed exit command
 # stays buffered in the pane's tty while the stand-in ignores it and would be
 # replayed into the shell the moment the stand-in died.
-AGENT_PID=$(herdr pane process-info --pane "$PANE_ID" --session "$SESSION" 2>/dev/null \
-  | jq -r '.result.process_info.foreground_processes[0].pid // empty')
-[ -n "$AGENT_PID" ] || fail "could not read the agent-named process pid from pane process-info"
+[ "$(agent_process_pid)" = "$AGENT_PID" ] \
+  || fail "the agent-named process changed before the stale registration check"
 kill "$AGENT_PID" 2>/dev/null || fail "could not stop the agent-named process"
 wait_process_state shell 50 \
   || version_fail "after the agent process exited the pane reads '$(fm_backend_herdr_pane_process_state "$SESSION" "$PANE_ID")' rather than 'shell' through pane process-info. Raw process-info: $(herdr pane process-info --pane "$PANE_ID" --session "$SESSION" 2>&1 | tr -d '\n')"
