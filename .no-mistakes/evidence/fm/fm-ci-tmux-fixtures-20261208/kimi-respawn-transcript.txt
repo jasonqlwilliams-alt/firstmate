@@ -1,0 +1,36 @@
+Firstmate target 9b4608ebc239b2f3f18a672c38a340ea67181f96
+$ python3 -u kimi-live.py
+Real Kimi Code 0.31.1, tmux 3.7c, Treehouse 3.1.8 and lsof. Two disposable Firstmate homes and a synthetic local HTTP completion provider.
+Path prefix replaced with [isolated workspace]. Output includes selected CLI and tmux capture lines.
+$ fm-spawn.sh live-kimi-903414 [isolated workspace]/kimi-world/a/project --harness kimi --mode local-only --yolo off  [exit 0]
+spawned live-kimi-903414 harness=kimi kind=ship mode=local-only yolo=off window=firstmate:fm-live-kimi-903414 worktree=[isolated workspace]/kimi-world/a/pool/.treehouse/project-4db687/1/project
+ │  ▐█▛█▛█▌  Welcome to Kimi Code! │
+ │  Version:   0.31.1 │
+ ✨ Read the brief at [isolated workspace]/kimi-world/a/home/data/live-kimi-903414/launch-brief.md and follow it exactly.
+ ● Synthetic brief pointer received.
+  context: 4% (1008/32k)
+$ fm-spawn.sh live-kimi-903414 [isolated workspace]/kimi-world/b/project --harness kimi --mode local-only --yolo off  [exit 0]
+spawned live-kimi-903414 harness=kimi kind=ship mode=local-only yolo=off window=firstmate:fm-live-kimi-903414 worktree=[isolated workspace]/kimi-world/b/pool/.treehouse/project-e4782a/1/project
+ │  ▐█▛█▛█▌  Welcome to Kimi Code! │
+ │  Version:   0.31.1 │
+ ✨ Read the brief at [isolated workspace]/kimi-world/b/home/data/live-kimi-903414/launch-brief.md and follow it exactly.
+ ● Synthetic brief pointer received.
+  context: 4% (1008/32k)
+Same task live-kimi-903414  home A root fm-live-kimi-903414+9WReIX (PID 970468), home B root fm-live-kimi-903414+D4vGQZ (PID 970469)
+$ fm-teardown.sh live-kimi-903414 --force  [exit 0]
+teardown live-kimi-903414 complete (window firstmate:fm-live-kimi-903414, worktree [isolated workspace]/kimi-world/a/pool/.treehouse/project-4db687/1/project)
+Home A's process exited (-15) and temp root vanished. Home B's process and sentinel survived.
+$ fm-spawn.sh live-kimi-903414 [isolated workspace]/kimi-world/a/project --harness kimi --mode local-only --yolo off  [exit 0]
+spawned live-kimi-903414 harness=kimi kind=ship mode=local-only yolo=off window=firstmate:fm-live-kimi-903414 worktree=[isolated workspace]/kimi-world/a/pool/.treehouse/project-4db687/1/project
+ │  ▐█▛█▛█▌  Welcome to Kimi Code! │
+ │  Version:   0.31.1 │
+ ✨ Read the brief at [isolated workspace]/kimi-world/a/home/data/live-kimi-903414/launch-brief.md and follow it exactly.
+ ● Synthetic brief pointer received.
+  context: 4% (1008/32k)
+Home A respawn moved from window @1 to @2 and got a fresh root fm-live-kimi-903414+kkcwPT.
+The localhost provider received one brief prompt per Kimi launch (3 total).
+$ fm-teardown.sh live-kimi-903414 --force  [exit 0]
+teardown live-kimi-903414 complete (window firstmate:fm-live-kimi-903414, worktree [isolated workspace]/kimi-world/a/pool/.treehouse/project-4db687/1/project)
+$ fm-teardown.sh live-kimi-903414 --force  [exit 0]
+teardown live-kimi-903414 complete (window firstmate:fm-live-kimi-903414, worktree [isolated workspace]/kimi-world/b/pool/.treehouse/project-e4782a/1/project)
+Verified Kimi same-ID isolation and respawn.

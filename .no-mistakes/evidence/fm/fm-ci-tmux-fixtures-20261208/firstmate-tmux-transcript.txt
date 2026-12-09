@@ -1,0 +1,133 @@
+Firstmate target 9b4608ebc239b2f3f18a672c38a340ea67181f96
+Firstmate entry points ran in isolated homes on real tmux 3.7c private sockets. Synthetic terminal receivers recorded complete submitted PTY lines.
+Path prefix replaced with [isolated workspace]. Watcher warnings from disposable homes are omitted.
+
+Explicit endpoints with and without matching metadata
+$ python3 -u live.py explicit
+tmux 3.7c
+$ fm-send.sh other:win ping  [exit 0]
+PTY receipt other:win at 1796853641.0470  'ping'
+sess:win still has its original draft and submitted zero lines
+$ fm-send.sh other:plain 'outside ping'  [exit 0]
+PTY receipt other:plain at 1796853643.0824  'outside ping'
+sess:plain still has its original draft and submitted zero lines
+Both explicit submissions match their payload bytes including the start and end.
+Verified explicit.
+
+Closed exact endpoint with same-name and prefix neighbours
+$ python3 -u live.py exact
+tmux 3.7c
+$ fm-peek.sh x 4  [exit 0]
+Pty receiver ready
+❯
+After close, raw tmux by-name read reaches the prefix neighbour
+$ tmux -S [isolated workspace]/s-e -f /dev/null list-windows -a -F '#{session_name}:#{window_name} #{window_id}'  [exit 0]
+firstmate:base @0
+firstmate:fm-x2 @3
+other:base @1
+other:fm-x @4
+$ fm-peek.sh x 4  [exit 1]
+error: tmux window firstmate:fm-x not found
+$ fm-send.sh x 'queue after the recorded window closed'  [exit 0]
+fm-send: doorbell not typed because the agent in firstmate:fm-x has exited; the steer is durably recorded at [isolated workspace]/exact/parent/state/x.inbox/001.msg for recovery (stuck-crewmate-recovery), and the watcher will not re-ring a dead pane
+The send stored a durable instruction. Neither surviving window received keys.
+Verified exact.
+
+Claude and Codex composer guards
+$ python3 -u live.py guard
+tmux 3.7c
+$ fm-send.sh claude-claude 'durable while the composer is unsafe'  [exit 0]
+fm-send: doorbell not typed because the screen or lifecycle lock for firstmate:fm-claude-claude blocked the doorbell; the steer is durably recorded at [isolated workspace]/guard/parent/state/claude-claude.inbox/001.msg and the watcher will retry, then escalate it as a stuck steer
+claude claude pane unchanged  '❯ operator draft'; zero submissions
+$ fm-send.sh claude-claude 'deliver to the empty composer'  [exit 0]
+PTY receipt firstmate:fm-claude-claude at 1796853504.4075  ": Firstmate instruction waiting: list '[isolated workspace]/guard/parent/state/claude-claude.inbox'/*.msg and, in numeric order, read and act on each, then mv each handled file to '[isolated workspace]/guard/parent/state/claude-claude.inbox'/handled/."
+$ fm-send.sh claude-unknown 'durable while the composer is unsafe'  [exit 0]
+fm-send: doorbell not typed because the screen or lifecycle lock for firstmate:fm-claude-unknown blocked the doorbell; the steer is durably recorded at [isolated workspace]/guard/parent/state/claude-unknown.inbox/001.msg and the watcher will retry, then escalate it as a stuck steer
+claude unknown pane unchanged  '$'; zero submissions
+$ fm-send.sh codex-codex 'durable while the composer is unsafe'  [exit 0]
+fm-send: doorbell not typed because the screen or lifecycle lock for firstmate:fm-codex-codex blocked the doorbell; the steer is durably recorded at [isolated workspace]/guard/parent/state/codex-codex.inbox/001.msg and the watcher will retry, then escalate it as a stuck steer
+codex codex pane unchanged  '› operator draft'; zero submissions
+$ fm-send.sh codex-codex 'deliver to the empty composer'  [exit 0]
+PTY receipt firstmate:fm-codex-codex at 1796853515.7931  ": Firstmate instruction waiting: list '[isolated workspace]/guard/parent/state/codex-codex.inbox'/*.msg and, in numeric order, read and act on each, then mv each handled file to '[isolated workspace]/guard/parent/state/codex-codex.inbox'/handled/."
+$ fm-send.sh codex-unknown 'durable while the composer is unsafe'  [exit 0]
+fm-send: doorbell not typed because the screen or lifecycle lock for firstmate:fm-codex-unknown blocked the doorbell; the steer is durably recorded at [isolated workspace]/guard/parent/state/codex-unknown.inbox/001.msg and the watcher will retry, then escalate it as a stuck steer
+codex unknown pane unchanged  '$'; zero submissions
+Verified guard.
+
+Recorded secondmate send, handoff replay and registry recovery
+$ python3 -u live.py lifecycle
+tmux 3.7c
+$ fm-home-seed.sh design [isolated workspace]/lifecycle/design --no-projects  [exit 0]
+scaffolded: [isolated workspace]/lifecycle/parent/data/design/brief.md (secondmate charter)
+home=[isolated workspace]/lifecycle/design
+$ fm-spawn.sh design [isolated workspace]/lifecycle/design 'exec /usr/bin/python3 [isolated workspace]/endpoint.py codex [isolated workspace]/lifecycle/firstmate-fm-design.jsonl' --secondmate  [exit 0]
+spawned design harness=exec kind=secondmate mode=secondmate yolo=off window=firstmate:fm-design worktree=[isolated workspace]/lifecycle/design
+$ fm-send.sh fm-design 'synthetic design request'  [exit 0]
+PTY receipt firstmate:fm-design at 1796853647.1766  ": Firstmate instruction waiting: list '[isolated workspace]/lifecycle/parent/state/design.inbox'/*.msg and, in numeric order, read and act on each, then mv each handled file to '[isolated workspace]/lifecycle/parent/state/design.inbox'/handled/."
+$ fm-backlog-handoff.sh design exercise  [exit 0]
+handed off 1 item(s) to design: exercise
+  into [isolated workspace]/lifecycle/design/data/backlog.md
+Second PTY submission on firstmate:fm-design after handoff at 1796853650.7237
+$ fm-backlog-handoff.sh design exercise  [exit 0]
+nothing to move: exercise already present in [isolated workspace]/lifecycle/design/data/backlog.md
+Handoff replay left the Codex composer at two total submissions, one per operation.
+$ fm-spawn.sh design 'exec /usr/bin/python3 [isolated workspace]/endpoint.py codex [isolated workspace]/lifecycle/firstmate-fm-design.jsonl' --secondmate  [exit 0]
+spawned design harness=exec kind=secondmate mode=secondmate yolo=off window=firstmate:fm-design worktree=[isolated workspace]/lifecycle/design
+Registry recovery reopened firstmate:fm-design as @4 after closing @3; home preserved
+$ fm-teardown.sh design --force  [exit 0]
+teardown design complete (window firstmate:fm-design, worktree [isolated workspace]/lifecycle/design)
+Verified lifecycle.
+
+Handoff moves the item body and submits only once
+$ python3 -u live.py handoff
+tmux 3.7c
+$ fm-home-seed.sh design [isolated workspace]/handoff/design --no-projects  [exit 0]
+scaffolded: [isolated workspace]/handoff/parent/data/design/brief.md (secondmate charter)
+home=[isolated workspace]/handoff/design
+$ fm-backlog-handoff.sh design exercise  [exit 0]
+handed off 1 item(s) to design: exercise
+  into [isolated workspace]/handoff/design/data/backlog.md
+PTY receipt firstmate:fm-design at 1796853503.4143  ": Firstmate instruction waiting: list '[isolated workspace]/handoff/parent/state/design.inbox'/*.msg and, in numeric order, read and act on each, then mv each handled file to '[isolated workspace]/handoff/parent/state/design.inbox'/handled/."
+Receiver backlog after move:
+## Queued
+- [ ] exercise - Synthetic handoff (repo: alpha)
+  preserve the item body
+
+## Done
+## In flight
+$ fm-backlog-handoff.sh design exercise  [exit 0]
+nothing to move: exercise already present in [isolated workspace]/handoff/design/data/backlog.md
+Retry kept one inbox record, one backlog item, and one terminal submission.
+Verified handoff.
+
+Teardown waits for the in-flight Codex doorbell
+$ python3 -u live.py race
+tmux 3.7c
+$ fm-home-seed.sh design [isolated workspace]/race/design --no-projects  [exit 0]
+scaffolded: [isolated workspace]/race/parent/data/design/brief.md (secondmate charter)
+home=[isolated workspace]/race/design
+While Enter is held, real pane shows "› : Firstmate instruction waiting: list '[isolated workspace]/race/parent/state/design.inbox'/*.msg and, in numeric order, read and act on each, then mv each handled file to '[isolated workspace]/race/parent/state/design.inbox'/handled/."
+Concurrent teardown was still waiting after 1.2 s; receiver home and backlog were present.
+$ fm-backlog-handoff.sh design exercise  [exit 0]
+handed off 1 item(s) to design: exercise
+  into [isolated workspace]/race/design/data/backlog.md
+PTY receipt firstmate:fm-design at 1796853677.9843  ": Firstmate instruction waiting: list '[isolated workspace]/race/parent/state/design.inbox'/*.msg and, in numeric order, read and act on each, then mv each handled file to '[isolated workspace]/race/parent/state/design.inbox'/handled/."
+$ fm-teardown.sh design --force  [exit 0]
+teardown design complete (window firstmate:fm-design, worktree [isolated workspace]/race/design)
+Teardown removed the receiver home after the pending notice was submitted.
+Verified race.
+
+Cooldown timestamp follows the delayed submission
+$ python3 -u live.py cooldown
+tmux 3.7c
+$ fm-home-seed.sh mate [isolated workspace]/cooldown/mate --no-projects  [exit 0]
+scaffolded: [isolated workspace]/cooldown/parent/data/mate/brief.md (secondmate charter)
+home=[isolated workspace]/cooldown/mate
+Delayed Enter over two seconds; no submission or cooldown timestamp existed at 1796853504.
+$ fm-secondmate-reconcile.sh notify --snapshot snapshot.json  [exit 0]
+sent: mate orphan_in_flight
+PTY receipt firstmate:fm-mate at 1796853504.2342  ": Firstmate instruction waiting: list '[isolated workspace]/cooldown/parent/state/mate.inbox'/*.msg and, in numeric order, read and act on each, then mv each handled file to '[isolated workspace]/cooldown/parent/state/mate.inbox'/handled/."
+Start 1796853495; observed terminal submission 1796853504; cooldown 1796853504.
+$ fm-secondmate-reconcile.sh notify --snapshot [isolated workspace]/cooldown/snapshot.json  [exit 0]
+cooldown: mate 0
+Verified cooldown.
