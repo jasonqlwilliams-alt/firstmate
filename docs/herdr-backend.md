@@ -279,7 +279,7 @@ Passive liveness and live identity checks query the named session without starti
 Session-scoped Herdr calls go through `fm_backend_herdr_cli`, which sets the environment and passes an explicit trailing `--session <name>`.
 An environment variable alone is not reliable when another Herdr server is running.
 When the selected named server is not running, the adapter launches it without inherited Firstmate home and directory overrides, harness identity markers, or the supervision-model override.
-That headless launch redirects standard streams and, on hosts with `/proc/self/fd` such as Linux, closes other inherited file descriptors so a caller's output capture can finish once the server reports running.
+That headless launch redirects standard streams to `/dev/null` and, on hosts with `/proc/self/fd` such as Linux, closes other inherited file descriptors so a caller's output capture can finish once the server reports running.
 During a [launch-bound continuing startup sweep](configuration.md#launch-bound-session-ownership-configsession-lock-owner), the adapter starts the server in its own process session so it survives sweep cleanup.
 If the server fails to become ready on the ordinary home-workspace launch path, the timeout includes the latest available diagnostic from a failed status check.
 Herdr passes its server startup environment to every later pane, so retaining those values could misroute panes for another Firstmate home or harness.
@@ -358,7 +358,8 @@ An explicit relaunch can create a fresh terminal in the recorded worktree, subje
 A same-labeled tab is eligible for replacement only when the adapter can identify its single pane and terminal, verify that the binding permits access, and confirm it is a husk.
 The adapter creates the replacement before closing the old tab and rechecks the candidate before close.
 Afterward, Firstmate checks the destination workspace inventory for any other tab with that label.
-If another tab with that label appears in the inventory or the inventory cannot be read, the launch fails with that outcome and any applicable recheck or close diagnostic on the same line.
+If the inventory is unreadable, the launch reports that removal could not be verified and includes any recorded recheck or close failure on the same line.
+If the inventory confirms that a same-labeled tab remains, the launch reports the remaining tab and any recorded recheck or close failure for it on the same line.
 A same-labeled foreign tab in the destination workspace blocks relaunch and stays open.
 
 A registration alone never proves an agent.
@@ -372,10 +373,11 @@ An unreadable or unparseable process view reads `unknown`, which refuses lifecyc
 
 The generic Herdr agent-liveness probe reuses that pane classifier and also checks any task binding.
 Pane presence, identity, and agent probes require exactly one structured reply.
-A successful stdout reply may be accompanied by a plain stderr advisory, while a refusal with an advisory or any second structured reply is unreadable.
+A successful reply on stdout can be accompanied by a plain-text advisory on stderr.
+A refusal accompanied by an advisory, or multiple structured replies, makes that probe inconclusive.
 A structurally gone pane, a session positively reported as having no running server, or a confirmed foreign terminal is `missing`.
 A matching or unbound pane is `dead` when agent-less or holding a stale registration over a shell-only pane, and `alive` when its registration is backed by a live process.
-An inconclusive probe or binding is `unreadable`.
+Otherwise, an inconclusive probe or binding is `unreadable`.
 The regular Herdr endpoint check in the session-start digest reports a foreign pane as `dead` for the recorded task and an unreadable binding as `unknown`.
 See [parking a task with its copy retained](watcher-continuity.md#parking-a-task-with-its-copy-retained) for when the digest shows the parked verdict.
 Neither the stopped-server exception nor the stale-registration verdict widens husk detection or any close authority; those paths still refuse an unreadable pane, and a `stale-agent` pane is reused by recovery, never closed as a husk, because the shell it holds may be a nested worktree shell.

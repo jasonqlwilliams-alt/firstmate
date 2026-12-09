@@ -933,10 +933,8 @@ Local routes use direct guarded filesystem operations, while remote routes deleg
 It emits `SECONDMATE_SYNC:` only when a home was skipped for an actionable sync reason, inheritance failed, or a divergent shared captain-preference copy was quarantined.
 When a running home advances and its loaded instruction surface (`AGENTS.md`, `bin/`, or `.agents/skills/`) changed, bootstrap sends the re-read nudge itself through the stable `fm-<id>` selector and reports the exact completed send as `BOOTSTRAP_INFO:`.
 If that send fails, bootstrap keeps an idempotent retry marker and emits `NUDGE_SECONDMATES:` with the failure reason.
-The same bootstrap run uses `SECONDMATE_LIVENESS:` for skipped registered secondmates and failed local or remote relaunches.
-Herdr launch refusals and secondmate directory setup errors can appear before a trailing remote wrapper or cleanup message in the [spawn failure summary](../bin/fm-bootstrap.sh).
-A remote wrapper or rollback message can hide a preceding error that lacks the `error:` prefix, and a nonfatal inheritance error can take precedence over the launch failure in the summary.
-If a Herdr probe returns a structured refusal alongside a plain stderr advisory or a second reply, startup treats the probe as unreadable and skips recovery.
+The same bootstrap run uses `SECONDMATE_LIVENESS:` for skipped registered secondmates and includes a [spawn failure summary](../bin/fm-bootstrap.sh) when a local or remote relaunch fails.
+See the Herdr guide for [launch diagnostics](herdr-backend.md#watching-and-task-containers) and [recovery decisions](herdr-backend.md#restart-and-liveness-behavior).
 See [task temporary directories](agent-control.md#task-temporary-directories) for the retained-directory diagnostic after a failed secondmate recovery.
 For a mid-session inherited local-material edit where tracked-file sync is not needed, run `bin/fm-config-push.sh`.
 It uses the same live secondmate discovery and propagation helper as bootstrap; its [help](../bin/fm-config-push.sh) owns reporting and exit semantics, and [`fm_config_inherit_items`](../bin/fm-config-inherit-lib.sh) declares the inherited items.
