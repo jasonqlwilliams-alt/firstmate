@@ -17,16 +17,7 @@ import unicodedata
 
 PATTERN = "qa-*.md"
 LIST_MARKER = re.compile(r"^\s*(?:[-+*]|\d+[.)])\s+")
-LIST_BLOCK = re.compile(r"( {0,3}(?:[-+*]|\d{1,9}[.)]))(?: {1,4}(?! )| |$)")
-QUOTE_MARKER = re.compile(r" {0,3}> ?")
-HEADING = re.compile(r"^#{1,6}(?:\s+|$)")
-BLOCK_END = re.compile(r" {0,3}(?:\*(?: *\*){2,}|-(?: *-){2,}|_(?: *_){2,}|=+) *$")
-FENCE = re.compile(r" {0,3}(`{3,}(?=[^`]*$)|~{3,})(.*)$")
-INLINE_CODE_OR_COMMENT = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|<!--")
-REVIEW = re.compile(
-    r"(?<![^\W_])(?:qa|review(?:s|ed|ing|ers?)?|sign[ _-]?offs?)(?![^\W_])",
-    re.IGNORECASE,
-)
+REVIEW = re.compile(r"\b(?:qa|review(?:s|ed|ing|ers?)?|sign[ -]?offs?)\b", re.IGNORECASE)
 QA_NOT_REQUIRED = "QA: not required"
 FIELD = re.compile(r"^(?P<bold>\*\*|__)?(Reviewer|Head reviewed|Verdict)"
                    r"(?:(?P=bold):|:(?P=bold)|:)(.*)$")
@@ -37,79 +28,19 @@ def printable(text):
     return "".join(char for char in text if unicodedata.category(char) not in {"Cc", "Cf", "Cs"})
 
 
-def markdown_lines(body):
-    """Yield source lines and their visible text outside code blocks."""
-    in_comment = False
-    in_paragraph = False
-    fence = ""
-    containers = []
-    for raw in re.split(r"\r\n?|\n", body):
-        line = raw.expandtabs(4)
-        depth = 0
-        for indent in containers:
-            if indent is None:
-                quote = QUOTE_MARKER.match(line)
-                if not quote:
-                    break
-                line = line[quote.end():]
-            else:
-                if line.strip() and not line.startswith(" " * indent):
-                    break
-                line = line[indent:]
-            depth += 1
-        if depth < len(containers):
-            del containers[depth:]
-            fence = ""
-            in_paragraph = False
-
-        if fence:
-            marker = FENCE.match(line)
-            if marker and marker[1].startswith(fence) and not marker[2].strip():
-                fence = ""
+def review_mentions(body):
+    text = re.sub(r"[*_~`]", "", body)
+    text = re.sub(r"\S+", lambda word: printable(word[0]), text)
+    text = re.sub(r"\s+", lambda gap: "\n" if "\n" in gap[0] or "\r" in gap[0] else " ", text)
+    excerpt_end = 0
+    for match in REVIEW.finditer(text.replace("\n", " ")):
+        if match.end() <= excerpt_end:
             continue
-
-        if not in_comment:
-            while not BLOCK_END.fullmatch(line):
-                quote = QUOTE_MARKER.match(line)
-                item = LIST_BLOCK.match(line)
-                if quote:
-                    containers.append(None)
-                    line = line[quote.end():]
-                elif item:
-                    line = line[item.end():]
-                    containers.append(item.end() if line.strip() else item.end(1) + 1)
-                else:
-                    break
-                in_paragraph = False
-
-            if not in_paragraph and line.startswith("    "):
-                continue
-            marker = FENCE.match(line)
-            if marker:
-                fence = marker[1]
-                in_paragraph = False
-                continue
-
-        visible = []
-        while line:
-            if in_comment:
-                _, closing, line = line.partition("-->")
-                in_comment = not closing
-                continue
-            for token in INLINE_CODE_OR_COMMENT.finditer(line):
-                if token[0] == "<!--":
-                    visible.append(line[:token.start()])
-                    line = line[token.end():]
-                    in_comment = True
-                    break
-            else:
-                visible.append(line)
-                break
-
-        line = printable("".join(visible)).strip()
-        heading = HEADING.match(line)
-        in_paragraph = bool(line) and not heading and not BLOCK_END.fullmatch(line)
-        yield raw, line[heading.end():].rstrip("# ") if heading else line
+        excerpt_start = text.rfind("\n", 0, match.start()) + 1
+        excerpt_end = text.find("\n", match.end())
+        if excerpt_end < 0:
+            excerpt_end = len(text)
+        yield text[excerpt_start:excerpt_end].replace("\n", " ").strip()
 
 
 def evidence_folder(config):
@@ -215,12 +146,9 @@ def main(body_field, config, pr_url, live_head, waiver):
     if not isinstance(body, str):
         print("  - could not read the live pull request body for QA or review mentions")
         return 1
-    mentions = {}
-    for raw, line in markdown_lines(body):
-        if raw == line == QA_NOT_REQUIRED:
-            return 0
-        if REVIEW.search(line):
-            mentions[line] = None
+    if re.split(r"\r\n?|\n", body, maxsplit=1)[0] == QA_NOT_REQUIRED:
+        return 0
+    mentions = dict.fromkeys(review_mentions(body))
     if not mentions:
         return 0
     if waiver == "true":

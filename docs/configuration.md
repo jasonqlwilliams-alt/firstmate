@@ -199,10 +199,9 @@ Enable one home at a time; each secondmate home has its own setting.
 
 Set the gitignored `config/qa-evidence-dir` to one absolute directory path on a single line.
 The merge helper requires `python3` and a readable GitHub PR or GitLab MR body, including when the body is empty.
-Any mention of QA, review, or sign-off outside Markdown code blocks requires a matching pass for the live head, even when CI is green.
-This rule includes review summaries, completed checklist items, tables, and historical or negated wording.
-Use a standalone line containing exactly `QA: not required` when the change requires no QA receipt.
-The marker must appear as plain text in the body, outside code blocks and comments.
+Any mention of QA, review, or sign-off anywhere in the body requires a matching pass for the live head, even when CI is green.
+The scan includes examples, comments, and link addresses, and it removes Markdown emphasis and code markers and collapses whitespace before matching.
+When the change requires no QA receipt, make the first line exactly `QA: not required`.
 A single matching pass covers all mentions.
 The helper reads the evidence configuration only when a receipt is required.
 

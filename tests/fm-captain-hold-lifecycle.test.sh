@@ -105,11 +105,24 @@ configure_merged_github() {  # <home>
 printf '%s\n' "$*" >> "$FM_TEST_GH_LOG"
 case "${1:-} ${2:-}" in
   "pr view")
-    case " $* " in
-      *statusCheckRollup*)
-        printf '%s\n' '{"state":"OPEN","isDraft":false,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","headRefOid":"1111111111111111111111111111111111111111","body":"","statusCheckRollup":[{"__typename":"CheckRun","name":"ci","status":"COMPLETED","conclusion":"SUCCESS"}]}'
+    fields=
+    while [ "$#" -gt 1 ]; do
+      if [ "$1" = --json ]; then
+        fields=$2
+        break
+      fi
+      shift
+    done
+    case ",$fields," in
+      *,statusCheckRollup,*)
+        jq --arg fields "$fields" '
+          ($fields | split(",")) as $requested
+          | with_entries(select(.key as $key | $requested | index($key) != null))
+        ' <<'JSON'
+{"state":"OPEN","isDraft":false,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","headRefOid":"1111111111111111111111111111111111111111","body":"","statusCheckRollup":[{"__typename":"CheckRun","name":"ci","status":"COMPLETED","conclusion":"SUCCESS"}]}
+JSON
         ;;
-      *headRefOid*) printf '%s\n' 1111111111111111111111111111111111111111 ;;
+      *,headRefOid,*) printf '%s\n' 1111111111111111111111111111111111111111 ;;
     esac
     ;;
   "pr merge") printf 'merged:\n  number: %s\n  status: ok\n' "${3:-}" ;;
