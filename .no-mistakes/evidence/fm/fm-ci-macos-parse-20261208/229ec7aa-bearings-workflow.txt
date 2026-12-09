@@ -1,0 +1,31 @@
+Target 229ec7aa workflow excerpt from the Bearings command onward, replayed on Linux
+GNU bash, version 3.2.57(2)-release (x86_64-unknown-linux-gnu)
+$ bash3.2.57 tests/fm-bearings-snapshot.test.sh
+not ok - 2 projection accuracy cases reproduced
+Workflow excerpt exit 1
+
+Actual target Bearings JSON from the failing synthetic backlog
+$ bin/fm-bearings-snapshot.sh --json --all-queued --fields bodies
+{
+  "queued": [
+    {
+      "id": "plain",
+      "repo": null,
+      "reason": ""
+    },
+    {
+      "id": "dated",
+      "repo": null,
+      "reason": "until 2099-01-01"
+    }
+  ],
+  "landed": [
+    {
+      "id": "landed",
+      "repo": null
+    }
+  ]
+}
+
+Same fixture on base df36ba9a using Linux Bash 5; its parsed projection must match the target
+Base and target produced identical JSON for the inspected rows.

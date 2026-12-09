@@ -1,0 +1,30 @@
+Workflow fleet snapshot command on Linux GNU Bash 3.2.57(2)-release
+ok - public snapshots resample backlog changes during two-task teardown
+ok - green registered PR and validated pending teardown avoid false mismatches while contradictions remain visible
+ok - a cancelled validation with a recorded green PR awaiting merge is not terminal in flight
+ok - held children remain visible without invalidating homes; registered watch owns its in-flight row
+ok - empty fleet snapshot and view use explicit absence markers
+ok - fixture snapshot covers task rows, backlog rows, pointers, and stable ordering
+ok - home-summary excludes kind=secondmate from unowned_current and terminal_in_flight
+ok - undated captain holds age after a configurable threshold, decided only from structured fields
+ok - captain-hold buckets are total, mutually exclusive, and never decided by prose
+ok - main_inventory discloses orphan/unstructured and clears when inventory is consistent
+ok - backlog normalization preserves strict roles and resolves every blocker compatibly
+ok - snapshot event hints follow reconciled current state
+ok - durable fold keeps an open decision past a later unrelated event
+ok - a live secondmate endpoint preserves unrelated open decisions
+ok - durable captain-held transfer closes the duplicate live status decision
+ok - durable fold clears a decision only on a keyed resolution
+ok - a completed scout's stale decision surfaces as a report pointer, not pending
+ok - a scout still parked at a decision stays pending (terminal clear does not over-fire)
+ok - snapshot includes durable scout reports after teardown
+ok - snapshot parses tasks-axi rows and respects operational overrides
+ok - fleet view renders the snapshot without secondmate peek guidance
+ok - fleet view renders secondmate agent liveness
+Target workflow assertion accepted 22 actual suite success lines (exit 0).
+Base workflow assertion, with the same actual suite output
+::error::expected 20 snapshot/fleet-view tests, got 22 (exit 1)
+Target workflow assertion, with one observed success line removed
+::error::expected 22 snapshot/fleet-view tests, got 21 (exit 1)
+Target workflow assertion, with one observed success line repeated
+::error::expected 22 snapshot/fleet-view tests, got 23 (exit 1)

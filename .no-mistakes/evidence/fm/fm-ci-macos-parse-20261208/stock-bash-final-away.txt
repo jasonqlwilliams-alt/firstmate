@@ -1,0 +1,14 @@
+Bash 3.2.57(2)-release, tmux 3.7c, isolated tmux and Firstmate home
+lock: held by live launch pid 1864543
+Daemon-owned watcher published its heartbeat.
+Independent fm-watch  exit 1
+error: fm-watch refused because the session launch no longer owns this home
+Independent fm-wake-drain  exit 1
+error: fm-wake-drain refused because the session launch no longer owns this home
+Independent fm-branch-outcome processed-init exit 1
+error: fm-branch-outcome refused because the session launch no longer owns this home
+Independent lock guard satisfied: 1
+[2026-12-08T19:19:46-0800] wake: signal: <fixture>/away/state/smoke-task.status
+Acknowledged wake sequence 2 and rebuilt the task index with outcome history preserved.
+Daemon wake handling satisfied: 1
+Stopped daemon, exit 0.

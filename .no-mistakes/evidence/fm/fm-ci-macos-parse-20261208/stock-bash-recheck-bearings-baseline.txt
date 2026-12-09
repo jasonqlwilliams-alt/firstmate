@@ -1,0 +1,27 @@
+Base df36ba9a
+$ bin/fm-test-run.sh --jobs 1 tests/fm-bearings-snapshot.test.sh
+Shell: 5.3.15(1)-release. jq-1.8.2. tasks-axi 0.2.5.
+FM_TEST_BEGIN 2026-12-09T03:10:29Z tests/fm-bearings-snapshot.test.sh family=snapshot-bearings expected_gate_skip=optional-binary
+REPRO projection: .gates[] | select(.id == "plain") | .repo == "alpha" and .reason == ""
+REPRO projection: .landed[] | select(.id == "landed") | .repo == "gamma"
+not ok - 2 projection accuracy cases reproduced
+FM_TEST_END 2026-12-09T03:11:04Z tests/fm-bearings-snapshot.test.sh exit=1 duration_ms=35393 gate_skip=false
+FM_TEST_SUMMARY total=1 failed=1 skipped_gate=0 duration_ms=35983
+FM_TEST_SUMMARY_FAMILY family=snapshot-bearings count=1 duration_ms=35393 failed=1
+FM_TEST_SLOWEST rank=1 script=tests/fm-bearings-snapshot.test.sh duration_ms=35393
+Test runner exit 1
+Base result 1
+
+Target 229ec7aa
+$ bin/fm-test-run.sh --jobs 1 tests/fm-bearings-snapshot.test.sh
+Shell: 5.3.15(1)-release. jq-1.8.2. tasks-axi 0.2.5.
+FM_TEST_BEGIN 2026-12-09T03:11:05Z tests/fm-bearings-snapshot.test.sh family=snapshot-bearings expected_gate_skip=optional-binary
+REPRO projection: .gates[] | select(.id == "plain") | .repo == "alpha" and .reason == ""
+REPRO projection: .landed[] | select(.id == "landed") | .repo == "gamma"
+not ok - 2 projection accuracy cases reproduced
+FM_TEST_END 2026-12-09T03:11:05Z tests/fm-bearings-snapshot.test.sh exit=1 duration_ms=678 gate_skip=false
+FM_TEST_SUMMARY total=1 failed=1 skipped_gate=0 duration_ms=792
+FM_TEST_SUMMARY_FAMILY family=snapshot-bearings count=1 duration_ms=678 failed=1
+FM_TEST_SLOWEST rank=1 script=tests/fm-bearings-snapshot.test.sh duration_ms=678
+Test runner exit 1
+Target result 1

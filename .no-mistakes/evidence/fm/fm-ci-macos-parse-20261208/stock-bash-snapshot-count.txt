@@ -1,0 +1,7 @@
+Stock macOS Bash snapshot compatibility, fleet-view count check (locally replayed predicate)
+Base df36ba9a, Linux Bash 5.3.15(1)-release: 22 success markers
+Target 1a39792f, Linux Bash 3.2.57(2)-release: 22 success markers
+Base and target emitted the same success lines in the same order.
+The workflow and snapshot suite are identical between the base and target.
+::error::expected 20 snapshot/fleet-view tests, got 22
+Count check exit: 1

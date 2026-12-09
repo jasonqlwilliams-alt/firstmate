@@ -1,0 +1,15 @@
+Linux Bash 3.2.57(2)-release, real tmux tmux 3.7c, synthetic local Firstmate home
+lock: held by live launch pid 4094091
+Daemon-owned watcher armed and published its heartbeat.
+Independent fm-watch.sh exited 1
+error: fm-watch refused because the session launch no longer owns this home
+Independent fm-wake-drain.sh exited 1
+error: fm-wake-drain refused because the session launch no longer owns this home
+Independent fm-branch-outcome.sh exited 1
+error: fm-branch-outcome refused because the session launch no longer owns this home
+Independent calls left the outcome history unchanged and the missing index untouched.
+[2026-12-09T02:59:32+0000] wake: signal: {run-worktree}/.fm-bash32-validation.7da2IU/away/state/smoke-task.status
+Daemon acknowledged the signal. Remaining queue bytes: 0
+Daemon restored outcome index readiness through sequence 1.
+{run-worktree}/.fm-bash32-validation.7da2IU/away-drive.sh: line 19: 4094091 Terminated              "$FM_BIN/fm-session-launch.sh" -- "$BASH32" "$FM_SCRATCH/owner.sh" > "$FM_HOME/owner.out" 2>&1
+[2026-12-09T02:59:34+0000] daemon shutting down

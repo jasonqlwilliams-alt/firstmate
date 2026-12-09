@@ -1,0 +1,9 @@
+GNU bash, version 3.2.57(1)-release (x86_64-unknown-linux-gnu)
+$ bash -n <base>/bin/fm-wake-lib.sh
+bin/fm-wake-lib.sh: line 58: syntax error near unexpected token `;;'
+bin/fm-wake-lib.sh: line 58: `          fm_afk_daemon_owns_supervision "$STATE" "$PPID" && exit 0 ;;'
+Base parser exit 2
+$ bash -n bin/fm-wake-lib.sh
+Target parser exit 0
+$ bash -ec ". bin/fm-wake-lib.sh; type -t fm_session_mutation_allowed"
+function

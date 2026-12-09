@@ -1,0 +1,11 @@
+Consumer Bash 3.2.57(2)-release on Linux
+lock: held by live launch pid 2761428
+Daemon-owned watcher armed and published its heartbeat.
+Independent fm-watch exit 1
+error: fm-watch refused because the session launch no longer owns this home
+Independent fm-wake-drain exit 1
+error: fm-wake-drain refused because the session launch no longer owns this home
+Independent invocations left the outcome store and its index unchanged.
+[2026-12-08T18:47:18-0800] wake: signal: {run-worktree}/.fm-macos-compat-test/away-home/state/smoke-task.status
+Daemon acknowledged the signal and rebuilt the missing outcome index. Queue bytes: 0
+Outcome index readiness record: 1

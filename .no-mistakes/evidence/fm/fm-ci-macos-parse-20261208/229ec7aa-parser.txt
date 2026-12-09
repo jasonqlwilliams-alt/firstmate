@@ -1,0 +1,6 @@
+Linux GNU Bash 3.2.57(2)-release
+Base df36ba9a bash -n exit 2
+{run-worktree}/.fm-bash32-validation.7da2IU/base/bin/fm-wake-lib.sh: line 58: syntax error near unexpected token `;;'
+{run-worktree}/.fm-bash32-validation.7da2IU/base/bin/fm-wake-lib.sh: line 58: `          fm_afk_daemon_owns_supervision "$STATE" "$PPID" && exit 0 ;;'
+Target 229ec7aa bash -n exit 0
+Target 229ec7aa sourced the wake library successfully.

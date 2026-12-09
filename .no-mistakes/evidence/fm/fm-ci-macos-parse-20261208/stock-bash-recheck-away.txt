@@ -1,0 +1,14 @@
+Running Bash 3.2.57(1)-release with tmux 3.7c and a synthetic Firstmate home.
+lock: held by live launch pid 847690
+Away daemon started its watcher, which published a heartbeat.
+Independent fm-watch.sh exit 1
+error: fm-watch refused because the session launch no longer owns this home
+Independent fm-wake-drain.sh exit 1
+error: fm-wake-drain refused because the session launch no longer owns this home
+Independent fm-branch-outcome.sh exit 1
+error: fm-branch-outcome refused because the session launch no longer owns this home
+Independent calls left outcome history intact and could not rebuild the index.
+1
+[2026-12-08T19:12:22-0800] wake: signal: {run-worktree}/.stock-bash-test.j6jsAJ/away-retry/state/smoke-task.status
+Daemon drained and acknowledged the status signal, rebuilt the index, and preserved history.
+[2026-12-08T19:12:25-0800] daemon shutting down

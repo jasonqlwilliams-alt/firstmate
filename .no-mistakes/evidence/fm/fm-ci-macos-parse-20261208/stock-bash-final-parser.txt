@@ -1,0 +1,23 @@
+
+base on Bash 3.2.57(2)-release
+<fixture>/base/bin/fm-wake-lib.sh: line 58: syntax error near unexpected token `;;'
+<fixture>/base/bin/fm-wake-lib.sh: line 58: `          fm_afk_daemon_owns_supervision "$STATE" "$PPID" && exit 0 ;;'
+Interpreter syntax-check exit 2
+fm-wake-drain.sh exit 1
+<fixture>/base/bin/fm-wake-lib.sh: line 58: syntax error near unexpected token `;;'
+<fixture>/base/bin/fm-wake-lib.sh: line 58: `          fm_afk_daemon_owns_supervision "$STATE" "$PPID" && exit 0 ;;'
+<fixture>/base/bin/fm-wake-drain.sh: line 18: fm_session_mutation_allowed: command not found
+
+target on Bash 3.2.57(2)-release
+Interpreter syntax-check exit 0
+fm-wake-drain.sh exit 0
+1796786380	1	check	compatibility	check: synthetic compatibility wake
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 1 --recovery-generation 1861532.1796786380.fubIHP
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  Pending wakes or captain inbox notes need supervision, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  After draining queued wakes, use the foreground fallback bin/fm-watch-checkpoint.sh --seconds 180; drain, handle, acknowledge, and repeat after each return. This harness has no verified exit callback; the owning model must continue the loop.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.

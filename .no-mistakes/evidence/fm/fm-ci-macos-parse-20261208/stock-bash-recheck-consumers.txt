@@ -1,0 +1,50 @@
+Shell: 3.2.57(1)-release
+$ bin/fm-fleet-snapshot.sh --json
+{
+  "schema": "fm-fleet-snapshot.v1",
+  "records": [
+    {
+      "id": "plain",
+      "repo": "alpha"
+    },
+    {
+      "id": "quiet",
+      "repo": "alpha"
+    },
+    {
+      "id": "dated",
+      "repo": "beta"
+    },
+    {
+      "id": "landed",
+      "repo": "gamma"
+    }
+  ]
+}
+$ bin/fm-bearings-snapshot.sh --json --all-queued --fields bodies
+{
+  "schema": "fm-bearings.v1",
+  "queued": [
+    {
+      "id": "plain",
+      "repo": null,
+      "reason": ""
+    },
+    {
+      "id": "quiet",
+      "repo": null,
+      "reason": ""
+    },
+    {
+      "id": "dated",
+      "repo": null,
+      "reason": "until 2099-01-01"
+    }
+  ],
+  "landed": [
+    {
+      "id": "landed",
+      "repo": null
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+GNU bash, version 3.2.57(2)-release (x86_64-unknown-linux-gnu)
+Base df36ba9a: bash -n bin/fm-wake-lib.sh (unmodified base contents)
+.fm-macos-compat-test/base-fm-wake-lib.sh: line 58: syntax error near unexpected token `;;'
+.fm-macos-compat-test/base-fm-wake-lib.sh: line 58: `          fm_afk_daemon_owns_supervision "$STATE" "$PPID" && exit 0 ;;'
+Base parse exit: 2
+Target 1a39792f: bash -n bin/fm-wake-lib.sh
+Target parse exit: 0

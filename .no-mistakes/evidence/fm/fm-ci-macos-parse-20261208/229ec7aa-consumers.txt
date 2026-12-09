@@ -1,0 +1,15 @@
+Linux GNU Bash 3.2.57(2)-release, synthetic backlog entry smoke-queued
+$ bin/fm-fleet-snapshot.sh --json
+{
+  "schema": "fm-fleet-snapshot.v1",
+  "queued": [
+    "smoke-queued"
+  ]
+}
+$ bin/fm-bearings-snapshot.sh --json --all-queued
+{
+  "schema": "fm-bearings.v1",
+  "queued": [
+    "smoke-queued"
+  ]
+}

@@ -1,0 +1,15 @@
+GNU bash, version 3.2.57(2)-release (x86_64-unknown-linux-gnu)
+$ bin/fm-fleet-snapshot.sh --json (synthetic backlog)
+{
+  "schema": "fm-fleet-snapshot.v1",
+  "queued": [
+    "smoke-queued"
+  ]
+}
+$ bin/fm-bearings-snapshot.sh --json (same synthetic backlog)
+{
+  "schema": "fm-bearings.v1",
+  "task": [
+    "smoke-queued"
+  ]
+}
