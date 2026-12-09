@@ -2282,7 +2282,7 @@ BODY
     "QA refusal omitted a quoted code block"
   assert_no_grep 'pr merge ' "$case_dir/gh.log" "GitHub merged with QA mentions in comments and code blocks"
 
-  printf '%s\n' 'Ordinary release notes.' | write_qa_body "$case_dir/github-view.json" body
+  printf '%s\n' 'Ordinary release notes for preview_results.' | write_qa_body "$case_dir/github-view.json" body
   run_pr_merge "$case_dir" task-x1 "$url" > "$case_dir/stdout" 2> "$case_dir/stderr" ||
     fail "a body without mentions should allow the merge without reading QA config"
   assert_logged_gh_merge "$case_dir" 12 example/repo --squash
@@ -2317,7 +2317,6 @@ BODY
   while IFS= read -r line; do
     case "$line" in
       ''|'| --- | --- |'|'Summary | Status'|'--- | ---') continue ;;
-      'The change was **reviewed** by the team.') line='The change was reviewed by the team.' ;;
     esac
     grep -qF "QA or review mention: \"$line\"" "$case_dir/stderr" ||
       fail "QA refusal omitted $line"
@@ -2351,6 +2350,7 @@ BODY
 
 test_qa_gitlab_and_attended_waiver() {
   local case_dir rc=0 config evidence
+  local path_condition='QA must compare reports/qa_baseline.json before merge.'
   case_dir=$(make_gitlab_case gitlab-qa-waiver pipeline_status=failed)
   config="$case_dir/config/qa-evidence-dir"
   write_qa_body "$case_dir/mr.json" description <<'BODY'
@@ -2374,13 +2374,15 @@ BODY
   [ -z "$(glab_merge_line "$case_dir/glab.log")" ] || fail "GitLab merged with a failed pipeline"
 
   write_mr_json "$case_dir/mr.json"
-  printf '\033QA Engineer sign-off is pending.\nUntil we automated QA, we collected logs manually.\n' |
+  printf '\033QA Engineer sign-off is pending.\nUntil we automated QA, we collected logs manually.\n%s\n' "$path_condition" |
     write_qa_body "$case_dir/mr.json" description
   printf '%s\n' "$case_dir/missing" > "$config"
   rc=0
   run_pr_merge "$case_dir" task-x1 "$MR_URL" --attended-override \
     > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
   expect_code 1 "$rc" "forge flag permission does not waive missing QA"
+  assert_grep "QA or review mention: \"$path_condition\"" "$case_dir/stderr" \
+    "GitLab refusal changed the literal report path"
   grep -qF 'evidence folder is missing or unreadable' "$case_dir/stderr" || fail "missing folder was omitted"
   rc=0
   run_pr_merge "$case_dir" task-x1 "$MR_URL" --allow-missing-qa=yes \
@@ -2393,6 +2395,7 @@ BODY
   grep -qF 'waived "QA Engineer sign-off is pending."' "$case_dir/stderr" || fail "waiver did not report condition"
   assert_grep 'waived "Until we automated QA, we collected logs manually."' "$case_dir/stderr" \
     "waiver did not report the historical QA mention"
+  assert_grep "waived \"$path_condition\"" "$case_dir/stderr" "GitLab waiver changed the literal report path"
   assert_no_grep $'\033' "$case_dir/stderr" "QA waiver printed a body control character"
   [ -n "$(glab_merge_line "$case_dir/glab.log")" ] || fail "GitLab did not merge with attended QA waiver"
 
@@ -2620,20 +2623,18 @@ test_qa_normalizes_formatted_mentions() {
   local case_dir url=https://github.com/example/repo/pull/12 rc body expected
   case_dir=$(make_case github-qa-formatted-mentions)
   add_gh_mocks "$case_dir" "$MR_HEAD"
-  for body in $'Independent sign\noff is pending.' 'Independent re**view** is required.' \
-    'Independent `Q`~~A~~ is pending.'; do
-    case "$body" in
-      'Independent sign'*) expected='Independent sign off is pending.' ;;
-      'Independent re'*) expected='Independent review is required.' ;;
-      *) expected='Independent QA is pending.' ;;
-    esac
+  for body in $'Independent sign\noff is pending.' $'Independent sign-\noff is pending.' \
+    'Independent re**view** is required.' 'Independent `Q`~~A~~ is pending.' \
+    'QA_pending' 'https://example.invalid/review_results/' \
+    'QA must compare reports/qa_baseline.json before merge.'; do
+    expected=${body//$'\n'/ }
     printf '%s\n' "$body" | write_qa_body "$case_dir/github-view.json" body
     rc=0
     run_pr_merge "$case_dir" task-x1 "$url" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
-    expect_code 1 "$rc" "a formatted QA or review mention requires evidence"
+    expect_code 1 "$rc" "a QA or review mention with formatting or delimiters requires evidence"
     assert_grep "QA or review mention: \"$expected\"" "$case_dir/stderr" \
-      "QA refusal omitted a normalized mention"
-    assert_no_grep 'pr merge ' "$case_dir/gh.log" "GitHub merged with a formatted QA or review mention"
+      "QA refusal omitted or rewrote the mention"
+    assert_no_grep 'pr merge ' "$case_dir/gh.log" "GitHub merged with a QA or review mention"
   done
   pass "fm-pr-merge recognizes QA and review mentions across formatting and line wraps"
 }

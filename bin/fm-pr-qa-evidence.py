@@ -5,6 +5,7 @@ Usage: python3 fm-pr-qa-evidence.py BODY_FIELD CONFIG PR_URL HEAD true|false
 Read the forge payload from stdin and print detail for the caller's merge verdict.
 """
 
+from bisect import bisect_right
 import fnmatch
 import json
 import os
@@ -17,7 +18,10 @@ import unicodedata
 
 PATTERN = "qa-*.md"
 LIST_MARKER = re.compile(r"^\s*(?:[-+*]|\d+[.)])\s+")
-REVIEW = re.compile(r"\b(?:qa|review(?:s|ed|ing|ers?)?|sign[ -]?offs?)\b", re.IGNORECASE)
+REVIEW = re.compile(
+    r"(?<![^\W_])(?:qa|review(?:s|ed|ing|ers?)?|sign(?:\s*[-_]\s*|\s+)?offs?)(?![^\W_])",
+    re.IGNORECASE,
+)
 QA_NOT_REQUIRED = "QA: not required"
 FIELD = re.compile(r"^(?P<bold>\*\*|__)?(Reviewer|Head reviewed|Verdict)"
                    r"(?:(?P=bold):|:(?P=bold)|:)(.*)$")
@@ -28,19 +32,18 @@ def printable(text):
     return "".join(char for char in text if unicodedata.category(char) not in {"Cc", "Cf", "Cs"})
 
 
-def review_mentions(body):
-    text = re.sub(r"[*_~`]", "", body)
-    text = re.sub(r"\S+", lambda word: printable(word[0]), text)
-    text = re.sub(r"\s+", lambda gap: "\n" if "\n" in gap[0] or "\r" in gap[0] else " ", text)
-    excerpt_end = 0
-    for match in REVIEW.finditer(text.replace("\n", " ")):
-        if match.end() <= excerpt_end:
-            continue
-        excerpt_start = text.rfind("\n", 0, match.start()) + 1
-        excerpt_end = text.find("\n", match.end())
-        if excerpt_end < 0:
-            excerpt_end = len(text)
-        yield text[excerpt_start:excerpt_end].replace("\n", " ").strip()
+def review_mentions(lines):
+    without_markup = [re.sub(r"[*_~`]", "", line) for line in lines]
+    excerpts = set()
+    for view in (lines, without_markup):
+        text = "\n".join(printable(" ".join(line.split())) for line in view)
+        line_starts = [0, *(newline.end() for newline in re.finditer("\n", text))]
+        for match in REVIEW.finditer(text):
+            start = bisect_right(line_starts, match.start()) - 1
+            end = bisect_right(line_starts, match.end() - 1)
+            excerpts.add((start, end))
+    for start, end in sorted(excerpts):
+        yield printable(" ".join(lines[start:end]))
 
 
 def evidence_folder(config):
@@ -146,9 +149,10 @@ def main(body_field, config, pr_url, live_head, waiver):
     if not isinstance(body, str):
         print("  - could not read the live pull request body for QA or review mentions")
         return 1
-    if re.split(r"\r\n?|\n", body, maxsplit=1)[0] == QA_NOT_REQUIRED:
+    lines = re.split(r"\r\n?|\n", body)
+    if lines[0] == QA_NOT_REQUIRED:
         return 0
-    mentions = dict.fromkeys(review_mentions(body))
+    mentions = dict.fromkeys(review_mentions(lines))
     if not mentions:
         return 0
     if waiver == "true":

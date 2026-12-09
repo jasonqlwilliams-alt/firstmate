@@ -200,7 +200,8 @@ Enable one home at a time; each secondmate home has its own setting.
 Set the gitignored `config/qa-evidence-dir` to one absolute directory path on a single line.
 The merge helper requires `python3` and a readable GitHub PR or GitLab MR body, including when the body is empty.
 Any mention of QA, review, or sign-off anywhere in the body requires a matching pass for the live head, even when CI is green.
-The scan includes examples, comments, and link addresses, and it removes Markdown emphasis and code markers and collapses whitespace before matching.
+The scan checks literal text as well as text with Markdown emphasis and code markers removed, and it recognizes sign-off across line wraps.
+Examples, comments, and link addresses are included.
 When the change requires no QA receipt, make the first line exactly `QA: not required`.
 A single matching pass covers all mentions.
 The helper reads the evidence configuration only when a receipt is required.
@@ -210,7 +211,7 @@ Include the exact pull request or merge request URL, `Reviewer: QA Engineer`, `H
 The fields can be Markdown list items with bold or inline code around their values.
 A receipt containing the matching URL, reviewer, and head blocks the merge if the reviewer or head is ambiguous or the overall `Verdict` field is missing, repeated, or has any value other than `PASS`.
 This applies even when another receipt passes.
-A receipt refusal lists the detected mentions and the evidence it searched for, including any unreadable candidate files.
+A receipt refusal quotes the relevant body excerpts and lists the evidence it searched for, including any unreadable candidate files.
 The [merge helper](../bin/fm-pr-merge.sh) documents the attended waiver for explicit captain approval.
 
 ## Repository delivery policy (config/repository-policy.json)
