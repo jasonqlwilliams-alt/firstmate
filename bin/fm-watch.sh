@@ -170,6 +170,8 @@ mkdir -p "$STATE"
 # (inbox_steer_check below).
 # shellcheck source=bin/fm-task-inbox-lib.sh
 . "$SCRIPT_DIR/fm-task-inbox-lib.sh"
+# shellcheck source=bin/fm-inbox-lib.sh
+. "$SCRIPT_DIR/fm-inbox-lib.sh"
 # The away-posture record (state/.afk-contract) is the posture in both the
 # attended and the afk session; bin/fm-afk-contract.sh owns its schema and this
 # watcher reads only its presence (afk_record_present below).
@@ -2231,6 +2233,43 @@ resurface_after_downtime() {
   wake "check: rearm-resurface"
 }
 
+inbox_rewake_pending() {
+  local inbox="$STATE/inbox" f id mark queued rewoke=1
+  local FM_WAKE_APPEND_RECOVERY_FAILED=0
+  set -- "$inbox"/*.note
+  for f in "$@"; do
+    [ -f "$f" ] && break
+  done
+  [ -f "${f:-}" ] || return 1
+  (
+    fm_lock_try_acquire "$FM_WAKE_QUEUE_LOCK" || exit 1
+    trap 'fm_lock_release "$FM_WAKE_QUEUE_LOCK"' EXIT
+
+    if ! queued=$(fm_wake_read_queued_keys_locked check 2>/dev/null); then
+      triage_log "captain inbox sweep could not read the wake queue"
+      exit 1
+    fi
+    for f in "$@"; do
+      id=${f##*/}
+      id=${id%.note}
+      fm_inbox_needs_wake_locked "$inbox" "$id" "$queued" || continue
+      if fm_inbox_append_wake_locked "$id" sweep; then
+        rewoke=0
+        if [ "$FM_WAKE_APPEND_RECOVERY_FAILED" -eq 1 ]; then
+          triage_log "captain inbox sweep queued a wake but could not publish its recovery marker"
+        fi
+        mark="$inbox/.rewake/$id"
+        { mkdir -p "$inbox/.rewake" && rm -f -- "$mark" && : > "$mark"; } 2>/dev/null \
+          || triage_log "captain inbox re-wake time could not be recorded"
+      else
+        [ "$?" -ne 75 ] || break
+        triage_log "captain inbox sweep failed"
+      fi
+    done
+    exit "$rewoke"
+  )
+}
+
 watcher_publish_beat() {
   local beat_tmp
   # A displaced watcher must stand down without refreshing the successor's
@@ -2388,6 +2427,10 @@ while :; do
   # A process-event result carries richer adapter-owned wake context than the
   # generic recovery reason, so give that owner first refusal.
   resurface_after_downtime
+
+  if inbox_rewake_pending; then
+    wake "check: captain inbox notes pending"
+  fi
 
   # The existing poll loop also owns the bounded inactive-outcome cadence.
   # This is mechanical and silent unless a durable terminal-outcome obligation

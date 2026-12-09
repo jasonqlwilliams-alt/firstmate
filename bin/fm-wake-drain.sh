@@ -4,7 +4,8 @@
 # annotate every unread line for validated signal status keys, warn about folded
 # reserved-key needs-decision lines, surface unread informational status lines,
 # latest captain-facing statuses not covered by a newer branch outcome, OPEN
-# DECISIONS, and captain-call record divergence, then assert liveness.
+# DECISIONS, captain-call record divergence, and still-pending captain inbox
+# notes, then assert liveness.
 #
 # Keep sequence-bound row consumption independent from generation-bound episode
 # retirement; docs/watcher-continuity.md owns the recovery contract.
@@ -634,6 +635,20 @@ print_status_presentation() {  # [<deduped-raw-rows>]
   return "$rc"
 }
 
+print_pending_inbox_section() {
+  local inbox="$STATE/inbox" f id shown=false
+  [ "$ACTOR" = main ] || return 0
+  for f in "$inbox"/*.note; do
+    [ -f "$f" ] || continue
+    if [ "$shown" = false ]; then
+      printf 'PENDING CAPTAIN NOTES (still in the inbox; handle each, then run bin/fm-inbox.sh drain --ack <id>):\n' || return 1
+      shown=true
+    fi
+    id=${f##*/}
+    printf '%s\n' "${id%.note}" || return 1
+  done
+}
+
 # shellcheck disable=SC2317,SC2329 # Invoked by trap handlers below.
 cleanup() {
   local status=$?
@@ -805,6 +820,7 @@ if [ ! -s "$FM_WAKE_QUEUE" ]; then
   fm_lock_release "$FM_WAKE_QUEUE_LOCK"
   DRAIN_LOCK_HELD=false
   (print_status_presentation) || true
+  (print_pending_inbox_section) || true
   if [ "$RECOVERY_ACK_REQUIRED" = true ]; then
     printf 'WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 0 --recovery-generation %s\n' "${RECOVERY_MARKER_TOKEN##*:}" >&2
   fi
@@ -826,6 +842,7 @@ if [ "$ACTOR" = main ]; then
     fm_lock_release "$FM_WAKE_QUEUE_LOCK"
     DRAIN_LOCK_HELD=false
     (print_status_presentation) || true
+    (print_pending_inbox_section) || true
     assert_watcher_liveness
     exit 0
   fi
@@ -888,5 +905,6 @@ printf 'WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --a
   "$ACK_THROUGH" "${RECOVERY_MARKER_TOKEN##*:}" >&2
 
 (print_status_presentation "$RAW_ROWS") || true
+(print_pending_inbox_section) || true
 assert_watcher_liveness
 exit 0
