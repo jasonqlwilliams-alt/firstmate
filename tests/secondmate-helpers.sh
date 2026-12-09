@@ -223,10 +223,18 @@ SH
   printf '%s\n' "$fakebin"
 }
 
-fake_tmux_doorbell_submission() {
-  local target=$1 inbox=$2
-  printf "submitted %s : Firstmate instruction waiting: list '%s'/*.msg and, in numeric order, read and act on each, then mv each handled file to '%s'/handled/." \
-    "$target" "$inbox" "$inbox"
+assert_tmux_doorbells() {  # <log> <window> <writes> <submissions> <message>
+  awk -v window="$2" -v writes="$3" -v submissions="$4" '
+    /^send-keys -t [^ ]+ -l : Firstmate instruction waiting:/ {
+      typed++
+      if ($3 != window) bad = 1
+    }
+    /^submitted / {
+      submitted++
+      if (index($0, "submitted " window " : Firstmate instruction waiting:") != 1) bad = 1
+    }
+    END { exit (bad || typed + 0 != writes || submitted + 0 != submissions) }
+  ' "$1" || fail "$5"
 }
 
 # A fake no-mistakes that touches .no-mistakes-init / .no-mistakes-doctor markers.

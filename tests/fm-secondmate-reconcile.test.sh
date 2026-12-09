@@ -287,9 +287,11 @@ SH
   started=$(date +%s)
   run_notify "$home" "$fakebin" deliverytime "$snap" > "$home/notify.out" 2>&1 \
     || fail "the delayed reconcile ask failed: $(cat "$home/notify.out")"
-  [ "$(grep '^submitted ' "$TMP_ROOT/deliverytime-tmux.log")" = \
-    "$(fake_tmux_doorbell_submission firstmate:fm-mate "$home/state/mate.inbox")" ] \
-    || fail "the delayed reconcile did not submit exactly one doorbell to the mate"
+  assert_tmux_doorbells "$TMP_ROOT/deliverytime-tmux.log" firstmate:fm-mate 1 1 \
+    "the delayed reconcile did not type and submit exactly one doorbell to the mate"
+  [ "$(inbox_records "$home/state" mate)" -eq 1 ] || fail "the delayed reconcile did not enqueue exactly one request"
+  assert_contains "$(inbox_text "$home/state" mate)" "check your current books" \
+    "the delayed reconcile did not ask the mate to inspect its current state"
   assert_present "$TMP_ROOT/deliverytime-tmux.log.finished" \
     "the delayed doorbell Enter never finished: $(cat "$home/notify.out" "$TMP_ROOT/deliverytime-tmux.log" 2>/dev/null)"
   finished=$(cat "$TMP_ROOT/deliverytime-tmux.log.finished")
