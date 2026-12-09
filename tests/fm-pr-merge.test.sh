@@ -2630,7 +2630,7 @@ test_qa_normalizes_formatted_mentions() {
     $'Independent sign\xE2\x80\x90off is pending.' $'Independent sign\xE2\x80\x91off is pending.' \
     $'Independent sign\xE2\x80\x93off is pending.' $'Independent sign\xE2\x80\x94off is pending.' \
     $'Independent sign\xC2\xA0off is pending.' $'QA\tsign-off is pending.' \
-    'Independent re**view** is required.' 'Independent `Q`~~A~~ is pending.' \
+    'Independent re**view** is required.' "Independent \`Q\`~~A~~ is pending." \
     'QA_pending' 'https://example.invalid/review_results/' \
     'QA must compare reports/qa_baseline.json before merge.' \
     'Independent quality assurance must pass before merge' \
