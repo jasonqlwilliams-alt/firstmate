@@ -1,0 +1,36 @@
+OpenCode relaunch with a regular file at .opencode/plugins
+Firstmate and tmux ran locally in disposable homes and Git worktrees. The tmux pane held a synthetic foreground worker.
+A PATH wrapper called the host mkdir and relayed its failure status while substituting pathless stderr for this file collision.
+
+base (df36ba9a1bd9a9414703a588589feff7a65bb2ad)
+Command: bin/fm-control.sh <task> relaunch --harness opencode --note "Keep the current worker."
+Command exit: 1
+mkdir: Already exists
+error: replacement preparation for <task> failed; the previous agent was not stopped. Inspect with bin/fm-crew-state.sh <task>
+error: relaunch of <task> was refused before its agent was touched; its record and instructions were preserved
+Real mkdir refused the project file with exit 1
+Diagnostic omits the rejected .opencode/plugins path.
+The original foreground worker remains alive in the same tmux pane.
+Pane contents were unchanged and the OpenCode executable received no launch.
+Project-owned file, worker metadata, instructions and hook are byte-identical.
+
+Focused repository regression using bin/fm-test-run.sh and test_relaunch_rejects_unlaunchable_replacement_before_stop
+Runner exit: 1
+not ok - refusal should name the invalid prerequisite (missing: '.opencode/plugins')
+
+target (929de69eedc71e34cc338d05143358b0a33f0b06)
+Command: bin/fm-control.sh <task> relaunch --harness opencode --note "Keep the current worker."
+Command exit: 1
+mkdir: Already exists
+error: could not create OpenCode plugin directory: <worktree>/.opencode/plugins
+error: replacement preparation for <task> failed; the previous agent was not stopped. Inspect with bin/fm-crew-state.sh <task>
+error: relaunch of <task> was refused before its agent was touched; its record and instructions were preserved
+Real mkdir refused the project file with exit 1
+Diagnostic names the rejected .opencode/plugins path.
+The original foreground worker remains alive in the same tmux pane.
+Pane contents were unchanged and the OpenCode executable received no launch.
+Project-owned file, worker metadata, instructions and hook are byte-identical.
+
+Focused repository regression using bin/fm-test-run.sh and test_relaunch_rejects_unlaunchable_replacement_before_stop
+Runner exit: 0
+ok - fm-control relaunch: invalid plugin paths and unavailable executables preserve the running worker
