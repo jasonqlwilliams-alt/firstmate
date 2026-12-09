@@ -1,0 +1,200 @@
+Target d3bab0c8 (disposable code root with adjacent test data)
+FM_TEST_BEGIN 2026-12-09T05:03:11Z tests/.phase-teardown.8u6YZh.test.sh family=unclassified expected_gate_skip=none
+
+Child reparenting case child
+ok - cleanup protects its original caller after reparenting (child, prior close: none)
+
+fm-teardown.sh stderr
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no live watcher process holds this home lock (last beat: 1s ago).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  use the foreground fallback bin/fm-watch-checkpoint.sh --seconds 180; drain, handle, acknowledge, and repeat after each return. This harness has no verified exit callback; the owning model must continue the loop.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+warning: leaving tmux window firstmate:fm-child-a open: cannot verify the exact window and its pane inventory
+fatal: Unable to create '{run-worktree}/.phase-test.Asfmxw/tmp/fm-teardown-tests.UzES9w/reparented-teardown-child-none/project/.git/worktrees/child-a-wt/index.lock': File exists.
+teardown: child worktree return failed with transient git lock ({run-worktree}/.phase-test.Asfmxw/tmp/fm-teardown-tests.UzES9w/reparented-teardown-child-none/project/.git/worktrees/child-a-wt/index.lock); waiting 0s and retrying (1/1)
+REFUSED: teardown caller or ancestor (PID 1873656) is in Treehouse copy {run-worktree}/.phase-test.Asfmxw/tmp/fm-teardown-tests.UzES9w/reparented-teardown-child-none/child-a-wt. Retry from a separate terminal outside the task copy.
+
+Child reparenting case child-error
+ok - cleanup protects its original caller after reparenting (child-error, prior close: none)
+
+fm-teardown.sh stderr
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no live watcher process holds this home lock (last beat: 1s ago).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  use the foreground fallback bin/fm-watch-checkpoint.sh --seconds 180; drain, handle, acknowledge, and repeat after each return. This harness has no verified exit callback; the owning model must continue the loop.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+warning: leaving tmux window firstmate:fm-child-a open: cannot verify the exact window and its pane inventory
+treehouse: simulated child return error
+REFUSED: teardown caller or ancestor (PID 1878099) is in Treehouse copy {run-worktree}/.phase-test.Asfmxw/tmp/fm-teardown-tests.UzES9w/reparented-teardown-child-error-none/child-a-wt. Retry from a separate terminal outside the task copy.
+ok - worktree safety refusal preserves dirty work and cancels the pending close (initial)
+ok - worktree safety refusal preserves dirty work and cancels the pending close (stale)
+FM_TEST_END 2026-12-09T05:03:21Z tests/.phase-teardown.8u6YZh.test.sh exit=0 duration_ms=9629 gate_skip=false
+FM_TEST_BEGIN 2026-12-09T05:03:21Z tests/fm-teardown.test.sh family=pr-forge expected_gate_skip=none
+ok - non-Linux cleanup skips reaping the caller group (worktree)
+ok - non-Linux cleanup skips reaping the caller group (tasktmp)
+ok - non-Linux cleanup skips reaping the headless group (worktree)
+ok - non-Linux cleanup skips reaping the leak group (worktree)
+ok - non-Linux cleanup skips reaping the leak group (tasktmp)
+ok - a leaked descendant process rooted under the task's worktree is reaped by teardown, not left surviving
+ok - Linux teardown without lsof scopes reaping to its owned worktree (visible ancestry)
+ok - Linux teardown refuses to return a copy when caller ancestry is incomplete even without a cwd match
+ok - a failed cwd read for a live directory refuses teardown
+ok - cleanup with proc refuses an ambiguous ancestor without signalling either cwd match
+ok - cleanup with lsof refuses an ambiguous ancestor without signalling either cwd match
+ok - non-Treehouse cleanup reaps leaks without requiring a verified Linux session (orca)
+ok - non-Treehouse cleanup reaps leaks without requiring a verified Linux session (tasktmp)
+ok - cleanup protects its original caller after reparenting (inside, prior close: none)
+ok - cleanup protects its original caller after reparenting (inside-backlog, prior close: none)
+ok - cleanup protects its original caller after reparenting (inside-backlog, prior close: matching)
+ok - cleanup protects its original caller after reparenting (inside-backlog, prior close: relocated)
+ok - cleanup protects its original caller after reparenting (outside, prior close: none)
+ok - cleanup protects its original caller after reparenting (retry, prior close: none)
+ok - cleanup protects its original caller after reparenting (stale, prior close: none)
+ok - cleanup protects its original caller after reparenting (stale, prior close: matching)
+ok - cleanup protects its original caller after reparenting (stale, prior close: relocated)
+ok - cleanup protects its original caller after reparenting (stale, prior close: unrelated)
+ok - cleanup protects its original caller after reparenting (stale-edit, prior close: none)
+ok - cleanup refuses cwd matches with unknown startup ancestry (hidden)
+ok - cleanup refuses cwd matches with unknown startup ancestry (before-start)
+ok - cleanup protects its original caller after reparenting (child, prior close: none)
+ok - cleanup protects its original caller after reparenting (child-error, prior close: none)
+ok - Linux keep-pane cleanup without lsof detaches the shell and reaps the leak before returning the worktree
+ok - keep-pane retires a landed task and its own slot with exact pane survival and shell detachment
+ok - keep-pane retires its exact journal when the recorded workspace id is stale
+ok - keep-pane refuses ambiguous, invalid, or unretirable journals without losing task identity
+ok - counterfactual: pane survival fails without keep-pane; default cleanup still closes
+ok - keep-pane refuses dirty/unlanded work, running or ambiguous endpoints, incarnation drift and slot ownership conflicts before return
+ok - keep-pane retains records and keeps the pending close only after the copy is returned
+ok - keep-pane retires worker records while retaining the open captain call
+ok - keep-pane explicitly refuses unsupported kinds, backends and discard/legacy/stale combinations
+ok - local-only worktree with HEAD on a fork remote is torn down and the home summary is refreshed
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no live watcher process holds this home lock (last beat: 1s ago).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  use the foreground fallback bin/fm-watch-checkpoint.sh --seconds 180; drain, handle, acknowledge, and repeat after each return. This harness has no verified exit callback; the owning model must continue the loop.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+warning: leaving tmux window firstmate:fm-task-x1 open: cannot verify the exact window and its pane inventory
+ok - teardown closes its own backlog item before reporting success
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no live watcher process holds this home lock (last beat: 0s ago).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  use the foreground fallback bin/fm-watch-checkpoint.sh --seconds 180; drain, handle, acknowledge, and repeat after each return. This harness has no verified exit callback; the owning model must continue the loop.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+warning: leaving tmux window firstmate:fm-task-x1 open: cannot verify the exact window and its pane inventory
+ok - teardown honors config/backlog-backend=manual and still finishes cleanly
+ok - teardown keeps endpoint-loss and park records until the task record is retired
+ok - a parked retained-copy mark leaves cleanup's unlanded-work refusal intact and is retired with the record
+ok - local-only worktree with truly unpushed work is refused (safety preserved)
+ok - local-only worktree with work merged into local main is torn down (no regression)
+ok - no-mistakes worktree with HEAD on origin is torn down (no regression)
+ok - no-mistakes worktree with genuinely unlanded work is refused (safety preserved)
+ok - local-only worktree with unpushed work is torn down under --force (escape hatch)
+ok - fm-pr-check publishes the PR-ready line on a secondmate's parent channel once
+ok - a secondmate home's teardown delivers the child's final line or refuses until it can
+ok - teardown completes when an exact busy-state sidecar is already absent
+ok - herdr teardown removes pane-owned escalation dedupe state
+ok - herdr flat teardown refuses before returning the isolated copy under lock contention and the retry completes cleanly
+ok - herdr flat teardown never erases records when pane presence is unparseable
+ok - herdr flat teardown preflight refuses before every destructive change
+ok - forced secondmate teardown preflights every Herdr child before cleanup mutation
+ok - forced secondmate teardown holds every descendant lifecycle and metadata lock
+ok - successful Treehouse return retires the slot after a reported hook cleanup error (direct, unlink)
+ok - successful Treehouse return retires the slot after a reported hook cleanup error (child, unlink)
+ok - successful Treehouse return retires the slot after a reported hook cleanup error (direct, index)
+ok - successful Treehouse return retires the slot after a reported hook cleanup error (child, index)
+ok - forced retirement preflights every child before touching the leased home (linked)
+ok - forced retirement preflights every child before touching the leased home (pool)
+ok - failed child removal retains the copy and handles its pending close (lock)
+ok - failed child removal retains the copy and handles its pending close (remove)
+ok - failed child removal retains the copy and handles its pending close (direct)
+ok - failed child removal retains the copy and handles its pending close (nested)
+ok - forced secondmate teardown retains Herdr child identity until exact pane disappearance
+ok - forced teardown retains a nested secondmate home and its grandchild's Herdr identity when the grandchild close is unconfirmed
+ok - herdr projection teardown retires its journal only after confirming the exact recorded pane is gone
+ok - herdr projection teardown retains every record when post-close presence is unknown
+ok - herdr projection teardown surfaces failed focus restoration without turning confirmed cleanup into a hard failure
+ok - squash-merged + deleted-branch worktree (PR merged) is torn down (the fix)
+ok - squash-merged PR accepts a local HEAD that is an ancestor of the final PR head
+ok - teardown discovers a merged PR by branch name and tears down when no pr= was ever recorded
+ok - squash-merged PR accepts replayed unpushed local patches contained in the PR head
+ok - merged PR does not allow teardown after a later local commit
+ok - squash-merged task whose local branch followed the pipeline rebase is torn down
+ok - squash-merged same-path different content still refuses
+ok - squash-merged rebased local still refuses a genuinely unlanded follow-up commit
+ok - squash-merged stale local still refuses when the forge is unreachable
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no live watcher process holds this home lock (last beat: 0s ago).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  use the foreground fallback bin/fm-watch-checkpoint.sh --seconds 180; drain, handle, acknowledge, and repeat after each return. This harness has no verified exit callback; the owning model must continue the loop.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+WARNING: watcher still down (same stale episode; last beat: 1s ago, grace 300s) - full banner already printed this episode.
+ok - fm-pr-check does not refresh PR head after HEAD moves
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no live watcher process holds this home lock (last beat: 0s ago).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  use the foreground fallback bin/fm-watch-checkpoint.sh --seconds 180; drain, handle, acknowledge, and repeat after each return. This harness has no verified exit callback; the owning model must continue the loop.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ok - fm-pr-check records the remote PR head when the local worktree lags
+ok - worktree whose content already landed in the default branch is torn down (content fallback)
+not ok - tests/fm-teardown.test.sh exceeded the per-script bound of 420s and was terminated
+FM_TEST_END 2026-12-09T05:10:21Z tests/fm-teardown.test.sh exit=124 duration_ms=420087 gate_skip=false
+FM_TEST_SUMMARY total=2 failed=1 skipped_gate=0 duration_ms=429818
+FM_TEST_SUMMARY_FAMILY family=pr-forge count=1 duration_ms=420087 failed=1
+FM_TEST_SUMMARY_FAMILY family=unclassified count=1 duration_ms=9629 failed=0
+FM_TEST_SLOWEST rank=1 script=tests/fm-teardown.test.sh duration_ms=420087
+FM_TEST_SLOWEST rank=2 script=tests/.phase-teardown.8u6YZh.test.sh duration_ms=9629
+Target runner exit: 1
+
+Base df36ba9a
+FM_TEST_BEGIN 2026-12-09T05:02:47Z tests/.phase-teardown.8u6YZh.test.sh family=unclassified expected_gate_skip=none
+
+Child reparenting case child
+ok - cleanup protects its original caller after reparenting (child, prior close: none)
+
+fm-teardown.sh stderr
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no live watcher process holds this home lock (last beat: 1s ago).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  use the foreground fallback bin/fm-watch-checkpoint.sh --seconds 180; drain, handle, acknowledge, and repeat after each return. This harness has no verified exit callback; the owning model must continue the loop.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+warning: leaving tmux window firstmate:fm-child-a open: cannot verify the exact window and its pane inventory
+fatal: Unable to create '{run-worktree}/.phase-test.Asfmxw/tmp/fm-teardown-tests.Rf9gr0/reparented-teardown-child-none/project/.git/worktrees/child-a-wt/index.lock': File exists.
+teardown: child worktree return failed with transient git lock ({run-worktree}/.phase-test.Asfmxw/tmp/fm-teardown-tests.Rf9gr0/reparented-teardown-child-none/project/.git/worktrees/child-a-wt/index.lock); waiting 0s and retrying (1/1)
+REFUSED: teardown caller or ancestor (PID 1814428) is in Treehouse copy {run-worktree}/.phase-test.Asfmxw/tmp/fm-teardown-tests.Rf9gr0/reparented-teardown-child-none/child-a-wt. Retry from a separate terminal outside the task copy.
+
+Child reparenting case child-error
+ok - cleanup protects its original caller after reparenting (child-error, prior close: none)
+
+fm-teardown.sh stderr
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no live watcher process holds this home lock (last beat: 1s ago).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  use the foreground fallback bin/fm-watch-checkpoint.sh --seconds 180; drain, handle, acknowledge, and repeat after each return. This harness has no verified exit callback; the owning model must continue the loop.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+warning: leaving tmux window firstmate:fm-child-a open: cannot verify the exact window and its pane inventory
+treehouse: simulated child return error
+REFUSED: teardown caller or ancestor (PID 1818667) is in Treehouse copy {run-worktree}/.phase-test.Asfmxw/tmp/fm-teardown-tests.Rf9gr0/reparented-teardown-child-error-none/child-a-wt. Retry from a separate terminal outside the task copy.
+ok - worktree safety refusal preserves dirty work and cancels the pending close (initial)
+ok - worktree safety refusal preserves dirty work and cancels the pending close (stale)
+FM_TEST_END 2026-12-09T05:02:57Z tests/.phase-teardown.8u6YZh.test.sh exit=0 duration_ms=10499 gate_skip=false
+FM_TEST_SUMMARY total=1 failed=0 skipped_gate=0 duration_ms=10573
+FM_TEST_SUMMARY_FAMILY family=unclassified count=1 duration_ms=10499 failed=0
+FM_TEST_SLOWEST rank=1 script=tests/.phase-teardown.8u6YZh.test.sh duration_ms=10499
+Test runner exit: 0

@@ -1,0 +1,262 @@
+Initial targeted run. The backup probe refused the inherited Git context, and child teardown refused a fixture home under the code root. The successful retries are retained in firstmate-focused-scenarios.log and firstmate-teardown-comparison.log.
+
+FM_TEST_BEGIN 2026-12-09T04:55:26Z tests/fm-backup-helm.test.sh family=standalone expected_gate_skip=none
+ok - condition classifies Claude all_models runway
+not ok - probe must clear the home and binding before invoking the successor
+FM_TEST_END 2026-12-09T04:55:26Z tests/fm-backup-helm.test.sh exit=1 duration_ms=547 gate_skip=false
+FM_TEST_BEGIN 2026-12-09T04:55:27Z tests/fm-send-resolve-key.test.sh family=backend-dispatch expected_gate_skip=none
+ok - fm-send --resolve-key: a worker reserved-prefix needs-decision is not an open decision
+ok - fm-send --resolve-key: the answer send itself closes the open decision
+ok - fm-send --resolve-key: the close never re-wakes its own home, later lines still do
+ok - fm-send --resolve-key: a colon-first stated key is open under that key and answerable
+ok - fm-send --resolve-key: an answer that starts a workstream leaves no orphaned decision
+ok - fm-send: a send without --resolve-key never closes a decision, and working/done still cannot
+ok - fm-send --resolve-key: a key that is not open refuses loudly before anything is sent
+ok - fm-send --resolve-key: the close happens at enqueue, surviving a failed doorbell
+ok - fm-send --resolve-key: a failed enqueue never closes the decision
+ok - fm-send --resolve-key: one answer closes each named key and only those
+ok - fm-send --resolve-key: a marked local-secondmate answer closes with the plain answer text
+ok - fm-send --resolve-key: a remote-secondmate answer closes the same local ledger, transport-only difference
+ok - fm-send --resolve-key: a remote reply's leading [corr=...] tag no longer blocks closing its stated key
+ok - fm-send --resolve-key: a failed remote transport never closes the decision
+ok - fm-send --resolve-key: --key, empty message, explicit targets, and malformed keys refuse loudly
+ok - fm-send --resolve-key: a reserved pending-reply key actually closes through the operator path
+ok - fm-send --resolve-key: an unrelated writer cannot close or hijack a reserved key, and the operator close still can
+ok - fm-send --resolve-key: a reserved key this send cannot close refuses loudly before anything is sent
+ok - fm-send --resolve-key: an overlong decision key refuses before sending
+ok - fm-send --resolve-key: failed-close recovery commands safely quote operator text and paths
+ok - fm-send --resolve-key: a remote secondmate reserved-key close is the same local ledger append
+FM_TEST_END 2026-12-09T04:55:58Z tests/fm-send-resolve-key.test.sh exit=0 duration_ms=31112 gate_skip=false
+FM_TEST_BEGIN 2026-12-09T04:55:58Z tests/fm-primary-start.test.sh family=standalone expected_gate_skip=none
+ok - fresh boot submits one environment-bound interactive Claude launch and distinguishes initialization
+ok - repeated start recognizes the live home primary without sending another prompt
+ok - retry finishes the pending helm name without relaunching or touching another agent
+ok - an unrelated home Claude is preserved while a fresh helm pane is launched
+ok - an unrelated busy Claude is preserved while a fresh helm pane is launched
+ok - a personal workspace at the primary home is not adopted
+ok - a display-renamed helm workspace does not collide or get adopted
+ok - a terminal-bound launch receipt proves the new helm during a foreground tool
+ok - a recycled pane id without the recorded terminal cannot prove primary identity
+ok - a live session lock proves the exact primary pane without a launch receipt
+ok - a lock-proven busy helm remains ready without another launch
+ok - auto mode and the existing cleaned server-start owner are used
+ok - invalid, empty and dangling permission policy refuse before terminal mutation
+ok - a live harness lock without a matching primary refuses and preserves ownership
+ok - malformed session ownership fails closed
+ok - an incompatible server is preserved without restart
+ok - restored home workspace gets a fresh launch tab while its utility shell is preserved
+ok - a matching label without home evidence gets a fresh primary workspace
+ok - a changed terminal between creation and submission prevents command delivery
+ok - a lost create response retains uncertainty and prevents duplicate creation on retry
+ok - a timed-out launch is not resubmitted into its retained shell
+ok - ready never starts a stopped server
+ok - current initialized generation with no mates or supervision demand is ready
+ok - launcher readiness rejects PID-only completion and old start tokens
+ok - recovery readiness and first-Stop supervision health are independent
+ok - unfinished, failed, stale-owner, recycled-pid and probe-only generations do not satisfy the gate
+ok - registered missing mates and unavailable home-binding support keep layout gated
+ok - only the existing home-binding owner can establish a recovered mate endpoint
+ok - unsupported primary harnesses and backends refuse before mutation
+ok - simultaneous starts serialize before workspace creation
+ok - remote readiness requires home-bound liveness and a matching parent endpoint
+ok - ready leaves all durable private-state bytes unchanged
+ok - Claude autoarm accepts a fresh beacon after the watcher exits
+ok - stale and absent Claude autoarm evidence remain unhealthy without blocking recovery
+ok - the public startup-generation readiness probe creates no state even for an absent home
+ok - lock acquisition uses the home flag even with a separate config directory
+ok - fresh mode honors an in-home config link and ignores a foreign config link
+ok - preparation requires the verified owner and a complete local checkpoint
+ok - a write error during decision output leaves no handoff note or receipt
+ok - opted-in lock owner publishes the complete private brief handoff before launch
+ok - non-Markdown handoff retains due captain calls and excludes closed or unrelated work
+ok - fresh start binds the note before submitting a launch whose acknowledgement may be lost
+ok - the correct note alone cannot claim the stale predecessor lock from outside the recorded pane
+ok - a successor that exits during final pane verification leaves the predecessor eligible for handoff
+ok - the recorded-pane successor wins a concurrent retry after interrupted publication even with a different Herdr on PATH
+ok - preparation preserves the old binding until the previous launch is settled
+ok - live start and next preparation settle a proven interrupted launch without resubmitting
+ok - both Claude Stop hooks protect the new owner from a competing session
+ok - a reused PID gets its own Stop recovery and failure episode
+ok - a Stop hook whose lock owner changed before watcher admission stays silent
+ok - turning off the flag refuses the submitted fresh launch and lets the resumed session acquire
+ok - the refused fresh launch leaves the resumed session Stop budget intact after opt-out
+ok - a consumed receipt cannot report or launch a fresh brief
+ok - the fresh launcher waits for agent registration without resubmitting the pane
+ok - readiness refuses an ambiguous rollback while both panes stay open
+ok - a different brief launches after the previous refused pane closes
+ok - rollback starts a new Stop failure episode after the fresh owner exits
+lock acquired: launch pid 1284259
+initialization_reason=current primary has not completed native session-start
+agent_detected=true
+primary_initialized=false
+recovery_ready=false
+supervision_healthy=false
+home={run-worktree}/.phase-test.Asfmxw/tmp/fm-primary-start.49aTmz/home with spaces
+session=fixture
+workspace=w1
+tab=w1:t1
+pane=w1:p1
+lock acquired: launch pid 1285599
+ok - the recorded-pane launch-v1 claimant alone can replace the stale predecessor
+firstmate watcher wake - one supervision event needs a handling turn now.
+signal: launch owner wake
+Run bin/fm-wake-drain.sh first, handle the wake, then run its exact WAKE_ACK_REQUIRED --ack-through command. Until that post-handling acknowledgement, interruption leaves the wake durable for idempotent re-handling. This Stop hook owns watcher continuity: when the handling turn ends, the next needed cycle arms automatically - do NOT run bin/fm-watch-arm.sh after an ordinary wake.
+firstmate watcher auto-arm FAILED - the Stop-owned automatic supervision mechanism is broken after 1 bounded attempts, and no live watcher with a fresh beacon was verified.
+Do not launch a manual background arm from this notice; investigate the automatic Stop hook and watcher startup before ending blind.
+ok - launch-bound Stop blocks before rewake and keeps the session PID only on rewake
+FM_TEST_END 2026-12-09T04:58:17Z tests/fm-primary-start.test.sh exit=0 duration_ms=138867 gate_skip=false
+FM_TEST_BEGIN 2026-12-09T04:58:17Z tests/fm-fleet-snapshot-view.test.sh family=snapshot-bearings expected_gate_skip=optional-binary
+ok - public snapshots resample backlog changes during two-task teardown
+ok - green registered PR and validated pending teardown avoid false mismatches while contradictions remain visible
+ok - a cancelled validation with a recorded green PR awaiting merge is not terminal in flight
+ok - held children remain visible without invalidating homes; registered watch owns its in-flight row
+ok - empty fleet snapshot and view use explicit absence markers
+ok - fixture snapshot covers task rows, backlog rows, pointers, and stable ordering
+ok - home-summary excludes kind=secondmate from unowned_current and terminal_in_flight
+ok - undated captain holds age after a configurable threshold, decided only from structured fields
+ok - captain-hold buckets are total, mutually exclusive, and never decided by prose
+ok - main_inventory discloses orphan/unstructured and clears when inventory is consistent
+ok - backlog normalization preserves strict roles and resolves every blocker compatibly
+ok - snapshot event hints follow reconciled current state
+ok - durable fold keeps an open decision past a later unrelated event
+ok - a live secondmate endpoint preserves unrelated open decisions
+ok - durable captain-held transfer closes the duplicate live status decision
+ok - durable fold clears a decision only on a keyed resolution
+ok - a completed scout's stale decision surfaces as a report pointer, not pending
+ok - a scout still parked at a decision stays pending (terminal clear does not over-fire)
+ok - snapshot includes durable scout reports after teardown
+ok - snapshot parses tasks-axi rows and respects operational overrides
+ok - fleet view renders the snapshot without secondmate peek guidance
+ok - fleet view renders secondmate agent liveness
+FM_TEST_END 2026-12-09T04:58:59Z tests/fm-fleet-snapshot-view.test.sh exit=0 duration_ms=42629 gate_skip=false
+FM_TEST_BEGIN 2026-12-09T04:58:59Z tests/fm-gotmp.test.sh family=session-bootstrap expected_gate_skip=none
+ok - fm-teardown removes the private tasktmp (ordinary)
+ok - fm-teardown removes the private tasktmp (legacy-loop)
+ok - fm-teardown handles a recorded temp parent loop (initial)
+ok - fm-teardown handles a recorded temp parent loop (removal)
+ok - the exact generated spelling qualifies through a system temp alias
+ok - ownership checks recognise the doubled-slash spelling and teardown preserves its files
+ok - ownership checks recognise the trailing-slash spelling and teardown preserves its files
+ok - ownership checks recognise the trailing-dot spelling and teardown preserves its files
+ok - ownership checks recognise the dotdot-segment spelling and teardown preserves its files
+ok - ownership checks recognise the linked-parent spelling and teardown preserves its files
+ok - fm-teardown leaves a detached process under a trailing-slash record running
+ok - fm-teardown preserves scratch when the recorded path becomes canonical after the scan
+ok - fm-teardown preserves a replacement directory when the task root moves during capture
+ok - fm-teardown preserves a replacement directory when the task root moves during bound-capture
+ok - fm-teardown preserves a replacement directory when the task root moves during scan
+ok - fm-teardown preserves a replacement directory when the task root moves during cleanup
+ok - fm-teardown retains the task record when temp leaf inspection fails during capture
+ok - fm-teardown retains the task record when temp leaf inspection fails during removal
+ok - fm-teardown retains the task record when temp parent inspection fails during capture
+ok - fm-teardown retains the task record when temp parent inspection fails during removal
+ok - fm-teardown retains the task record when temp parent inspection fails during bound
+ok - fm-teardown skips uninspectable scratch recorded with a trailing slash
+ok - fm-teardown preserves scratch when the legacy alias becomes uninspectable during capture
+ok - fm-teardown preserves scratch when the legacy alias becomes uninspectable during scan
+ok - fm-teardown preserves scratch when the legacy alias becomes uninspectable during removal
+skip: legacy task temp process preservation requires lsof
+ok - fm-teardown leaves the legacy task temp path alone
+skip: symlink task temp process preservation requires lsof
+ok - fm-teardown leaves the symlink task temp path alone
+skip: symlink-dot task temp process preservation requires lsof
+ok - fm-teardown leaves the symlink-dot task temp path alone
+skip: doubled-slash task temp process preservation requires lsof
+ok - fm-teardown leaves the doubled-slash task temp path alone
+skip: dot-segment task temp process preservation requires lsof
+ok - fm-teardown leaves the dot-segment task temp path alone
+skip: dotdot-segment task temp process preservation requires lsof
+ok - fm-teardown leaves the dotdot-segment task temp path alone
+skip: trailing-dot task temp process preservation requires lsof
+ok - fm-teardown leaves the trailing-dot task temp path alone
+skip: linked-parent task temp process preservation requires lsof
+ok - fm-teardown leaves the linked-parent task temp path alone
+skip: relative task temp process preservation requires lsof
+ok - fm-teardown leaves the relative task temp path alone
+skip: canonical-target task temp process preservation requires lsof
+ok - fm-teardown leaves the canonical-target task temp path alone
+ok - fm-teardown skips gracefully when tasktmp= is absent (backward compat)
+ok - fm-teardown skips gracefully when tasktmp= points to a nonexistent dir
+FM_TEST_END 2026-12-09T04:59:22Z tests/fm-gotmp.test.sh exit=0 duration_ms=23069 gate_skip=false
+FM_TEST_BEGIN 2026-12-09T04:59:22Z tests/fm-teardown.test.sh family=pr-forge expected_gate_skip=none
+ok - non-Linux cleanup skips reaping the caller group (worktree)
+ok - non-Linux cleanup skips reaping the caller group (tasktmp)
+ok - non-Linux cleanup skips reaping the headless group (worktree)
+ok - non-Linux cleanup skips reaping the leak group (worktree)
+ok - non-Linux cleanup skips reaping the leak group (tasktmp)
+ok - a leaked descendant process rooted under the task's worktree is reaped by teardown, not left surviving
+ok - Linux teardown without lsof scopes reaping to its owned worktree (visible ancestry)
+ok - Linux teardown refuses to return a copy when caller ancestry is incomplete even without a cwd match
+ok - a failed cwd read for a live directory refuses teardown
+ok - cleanup with proc refuses an ambiguous ancestor without signalling either cwd match
+ok - cleanup with lsof refuses an ambiguous ancestor without signalling either cwd match
+ok - non-Treehouse cleanup reaps leaks without requiring a verified Linux session (orca)
+ok - non-Treehouse cleanup reaps leaks without requiring a verified Linux session (tasktmp)
+ok - cleanup protects its original caller after reparenting (inside, prior close: none)
+ok - cleanup protects its original caller after reparenting (inside-backlog, prior close: none)
+ok - cleanup protects its original caller after reparenting (inside-backlog, prior close: matching)
+ok - cleanup protects its original caller after reparenting (inside-backlog, prior close: relocated)
+ok - cleanup protects its original caller after reparenting (outside, prior close: none)
+ok - cleanup protects its original caller after reparenting (retry, prior close: none)
+ok - cleanup protects its original caller after reparenting (stale, prior close: none)
+ok - cleanup protects its original caller after reparenting (stale, prior close: matching)
+ok - cleanup protects its original caller after reparenting (stale, prior close: relocated)
+ok - cleanup protects its original caller after reparenting (stale, prior close: unrelated)
+ok - cleanup protects its original caller after reparenting (stale-edit, prior close: none)
+ok - cleanup refuses cwd matches with unknown startup ancestry (hidden)
+ok - cleanup refuses cwd matches with unknown startup ancestry (before-start)
+not ok - reparented teardown: parent did not change
+FM_TEST_END 2026-12-09T05:01:10Z tests/fm-teardown.test.sh exit=1 duration_ms=107579 gate_skip=false
+FM_TEST_BEGIN 2026-12-09T05:01:10Z tests/fm-tmux-exact-target.test.sh family=backend-dispatch expected_gate_skip=none
+ok - explicit tmux pane syntax works for capture and presence
+ok - open worker window reads its own screen
+ok - precondition: raw tmux resolves the closed name to the surviving neighbour
+ok - capture: closed worker window reads as missing, not the neighbour's screen
+ok - liveness: closed worker window reads as missing
+ok - agent state: closed worker window is missing
+ok - composer, busy, and process reads: closed worker window reads nothing
+ok - fm-peek: closed recorded worker reads as missing
+skip: tmux rejects multiline window names
+ok - surviving neighbour still reads its own screen
+ok - repeated links to one window resolve to that window
+ok - duplicate worker names leave the endpoint unresolved
+ok - a qualified percent-prefixed name reads exactly
+ok - inventory preserves non-ASCII names from a C locale
+ok - inventory matches format punctuation in window names literally
+ok - inventory reads a session with a terminal semicolon
+ok - closed recorded session reads as missing despite a prefix-named session
+ok - dotted window name reads exactly beside a live decoy
+ok - detached spawn creates and reuses the literal firstmate session
+ok - guarded close closes the window the task created
+ok - guarded close leaves a window whose name no longer matches
+ok - guarded close leaves another home's window that reused the id after a restart
+FM_TEST_END 2026-12-09T05:01:12Z tests/fm-tmux-exact-target.test.sh exit=0 duration_ms=1862 gate_skip=false
+FM_TEST_BEGIN 2026-12-09T05:01:12Z tests/fm-turn-gap-check.test.sh family=unclassified expected_gate_skip=none
+ok - fresh Claude turns notify once at tool use or Stop and preserve the inbox and queue
+ok - an unset grace first reports the watcher gap at 600 seconds
+ok - the rewake start survives auto-arm ledger rotation and Stop appends to the configured log
+ok - queued prompts preserve the open turn's start and alert claim
+ok - a reused PID inherits neither the previous rewake nor its notice
+ok - both alert checkpoints report failed appends without blocking
+ok - both alert checkpoints report failed claims and append to a writable stop log
+ok - turn-start write failures notify without blocking or discarding a known overdue rewake
+ok - macOS treats withheld watcher paths as unknown and visible sibling paths as unrelated
+ok - supervision requires an executed watcher with matching home and state paths
+ok - away supervision needs both a live daemon and a fresh watcher beacon
+ok - the current lock owner alone may record, report, and retire a turn
+FM_TEST_END 2026-12-09T05:01:37Z tests/fm-turn-gap-check.test.sh exit=0 duration_ms=25520 gate_skip=false
+FM_TEST_SUMMARY total=8 failed=2 skipped_gate=0 duration_ms=371449
+FM_TEST_SUMMARY_FAMILY family=backend-dispatch count=2 duration_ms=32974 failed=0
+FM_TEST_SUMMARY_FAMILY family=pr-forge count=1 duration_ms=107579 failed=1
+FM_TEST_SUMMARY_FAMILY family=session-bootstrap count=1 duration_ms=23069 failed=0
+FM_TEST_SUMMARY_FAMILY family=snapshot-bearings count=1 duration_ms=42629 failed=0
+FM_TEST_SUMMARY_FAMILY family=standalone count=2 duration_ms=139414 failed=1
+FM_TEST_SUMMARY_FAMILY family=unclassified count=1 duration_ms=25520 failed=0
+FM_TEST_SLOWEST rank=1 script=tests/fm-primary-start.test.sh duration_ms=138867
+FM_TEST_SLOWEST rank=2 script=tests/fm-teardown.test.sh duration_ms=107579
+FM_TEST_SLOWEST rank=3 script=tests/fm-fleet-snapshot-view.test.sh duration_ms=42629
+FM_TEST_SLOWEST rank=4 script=tests/fm-send-resolve-key.test.sh duration_ms=31112
+FM_TEST_SLOWEST rank=5 script=tests/fm-turn-gap-check.test.sh duration_ms=25520
+FM_TEST_SLOWEST rank=6 script=tests/fm-gotmp.test.sh duration_ms=23069
+FM_TEST_SLOWEST rank=7 script=tests/fm-tmux-exact-target.test.sh duration_ms=1862
+FM_TEST_SLOWEST rank=8 script=tests/fm-backup-helm.test.sh duration_ms=547
