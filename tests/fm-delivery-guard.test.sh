@@ -168,6 +168,46 @@ EOF
   pass "delivery guard: authenticated-account mismatch fails closed before transmission"
 }
 
+test_authenticated_account_parses_gh_axi_output_shapes() {
+  local dir out rc
+  dir="$TMP_ROOT/account-shapes"
+  mkdir -p "$dir/bin"
+  cat > "$dir/bin/gh-axi" <<'SH'
+#!/usr/bin/env bash
+printf '%b' "$FAKE_GH_AXI_OUTPUT"
+exit "${FAKE_GH_AXI_RC:-0}"
+SH
+  chmod +x "$dir/bin/gh-axi"
+  resolve_account() {  # <gh-axi output>
+    FAKE_GH_AXI_OUTPUT=$1 PATH="$dir/bin:$PATH" bash -c \
+      '. "$1/bin/fm-repository-policy-lib.sh"; fm_repository_authenticated_account github.com' _ "$ROOT" 2>&1
+  }
+
+  out=$(resolve_account 'captain\n')
+  rc=$?
+  expect_code 0 "$rc" "bare gh-axi login should resolve: $out"
+  [ "$out" = captain ] || fail "bare gh-axi login resolved to '$out'"
+
+  out=$(resolve_account '  "captain-2"  \n\n')
+  rc=$?
+  expect_code 0 "$rc" "quoted bare gh-axi login should resolve: $out"
+  [ "$out" = captain-2 ] || fail "quoted bare gh-axi login resolved to '$out'"
+
+  out=$(resolve_account 'api_response:\n  body: "captain"\n  truncated: false\n')
+  rc=$?
+  expect_code 0 "$rc" "legacy body line should resolve: $out"
+  [ "$out" = captain ] || fail "legacy body line resolved to '$out'"
+
+  for bad in '' 'error: HTTP 401 Bad credentials\n' 'captain\nsecond-line\n' 'capt/ain\n' 'api_response:\n  body: "bad login"\n'; do
+    out=$(resolve_account "$bad")
+    rc=$?
+    [ "$rc" -ne 0 ] || fail "gh-axi output '$bad' should refuse but resolved '$out'"
+    assert_contains "$out" "REFUSED: gh-axi returned no authenticated GitHub account for github.com." \
+      "gh-axi output '$bad' did not refuse with the existing message"
+  done
+  pass "delivery guard: authenticated account resolves bare and legacy gh-axi output and refuses anything else"
+}
+
 test_effective_push_url_rewrite_refuses() {
   local rec repo home fakebin upstream fork gate out rc log
   rec=$(make_repo effective-rewrite)
@@ -1178,6 +1218,7 @@ test_shims_refuse_self_reference
 
 test_upstream_push_refuses_and_fork_push_succeeds
 test_authenticated_account_mismatch_refuses
+test_authenticated_account_parses_gh_axi_output_shapes
 test_effective_push_url_rewrite_refuses
 test_no_mistakes_checks_branch_and_pr_targets
 test_gh_axi_pr_write_shim_refuses_and_allows

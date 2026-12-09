@@ -229,9 +229,18 @@ fm_repository_authenticated_account() {  # <github-host>
     printf 'REFUSED: could not resolve the authenticated GitHub account for %s: %s\n' "$host" "$output" >&2
     return 1
   }
+  # Older gh-axi releases wrap the login in a `body:` line; current releases
+  # print the bare login as the only non-blank line.  Anything else refuses.
   account=$(printf '%s\n' "$output" | sed -n 's/^[[:space:]]*body:[[:space:]]*//p' | head -1)
+  if [ -z "$account" ] && [ "$(printf '%s\n' "$output" | grep -c '[^[:space:]]')" -eq 1 ]; then
+    account=$(printf '%s\n' "$output" | grep '[^[:space:]]')
+  fi
+  account=$(printf '%s' "$account" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
   account=${account#\"}
   account=${account%\"}
+  case $account in
+    *[!A-Za-z0-9-]*) account= ;;
+  esac
   if [ -z "$account" ]; then
     printf 'REFUSED: gh-axi returned no authenticated GitHub account for %s.\n' "$host" >&2
     return 1
