@@ -1,0 +1,26 @@
+Base Bearings repository case (isolated selector)
+  REPRO projection: .gates[] | select(.id == "plain") | .repo == "alpha" and .reason == ""
+  REPRO projection: .landed[] | select(.id == "landed") | .repo == "gamma"
+  not ok - 2 projection accuracy cases reproduced
+  FM_TEST_END 2026-12-09T04:14:10Z tests/fm-bearings-snapshot.test.sh exit=1 duration_ms=408 gate_skip=false
+
+Target Bearings script
+  ok - gate and landed rows carry repo across homes, absent reasons stay empty, and task body preserves quiet-window prerequisite
+  not ok - canonical secondmate or child bounds were not enforced:
+  FM_TEST_END 2026-12-09T04:13:07Z tests/fm-bearings-snapshot.test.sh exit=1 duration_ms=72169 gate_skip=false
+  Canonical snapshot fields: {"total_registered": 3, "shown": 2, "truncated": 1, "homes": [{"id": "a", "state": "unknown", "active_children_count": 0, "active_children_shown": 0, "invalidity": {"kind": "child_current_unavailable", "ids": ["child-1", "child-2", "child-3"]}}, {"id": "b", "state": "no_active_work", "active_children_count": 0, "active_children_shown": 0, "invalidity": {"kind": null, "ids": []}}]}
+
+Base AFK return script
+  not ok - catch-up removed filed from the TOON gate schema (missing: '{id,title,blocked_by,reason,owner,filed}')
+  FM_TEST_END 2026-12-09T04:14:14Z tests/fm-afk-return.test.sh exit=1 duration_ms=1585 gate_skip=false
+
+Target AFK return script
+  ok - return catch-up owns live blocker remediation, reports itself to Bearings as content, preserves evidence once, and clears idempotently
+  FM_TEST_END 2026-12-09T04:13:33Z tests/fm-afk-return.test.sh exit=0 duration_ms=26043 gate_skip=false
+
+Base canonical bounds case (isolated selector)
+  not ok - canonical secondmate or child bounds were not enforced:
+  FM_TEST_END 2026-12-09T04:14:12Z tests/fm-bearings-snapshot.test.sh exit=1 duration_ms=1748 gate_skip=false
+  Canonical snapshot fields: {"total_registered": 3, "shown": 2, "truncated": 1, "homes": [{"id": "a", "state": "unknown", "active_children_count": 0, "active_children_shown": 0, "invalidity": {"kind": "child_current_unavailable", "ids": ["child-1", "child-2", "child-3"]}}, {"id": "b", "state": "no_active_work", "active_children_count": 0, "active_children_shown": 0, "invalidity": {"kind": null, "ids": []}}]}
+
+The base and target canonical bounds assertions failed with the same child state and counts.

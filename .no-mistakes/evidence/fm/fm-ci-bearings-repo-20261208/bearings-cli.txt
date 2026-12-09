@@ -1,0 +1,55 @@
+
+$ FM_HOME=<synthetic secondmate> bin/fm-home-summary-refresh.sh
+
+Synthetic input: two local homes share task IDs, with independently recorded repository names.
+- [ ] queue-shared - Main queue item (repo: atlas-cli) (kind: ship) (since 2026-06-20)
+- [ ] queue-dated - Main dated item (repo: beacon-ui) (hold-kind: captain) (hold: -) (hold-until: 2099-01-01) (since 2026-06-19)
+- [x] landed-shared - Main landed item (repo: compass-api) (kind: ship) (merged 2026-07-10)
+- [ ] queue-shared - Secondmate queue item (repo: delta-docs) (kind: ship) (since 2026-06-18)
+- [x] landed-shared - Secondmate landed item (repo: echo-web) (kind: ship) (merged 2026-07-11)
+
+$ [base] FM_HOME=<synthetic fleet> bin/fm-bearings-snapshot.sh --json
+{"table":"gates","id":"queue-shared","owner":"(main)","title":"Main queue item","reason":"","filed":"2026-06-20","repo_present":false,"repo":null}
+{"table":"gates","id":"queue-dated","owner":"(main)","title":"Main dated item","reason":"until 2099-01-01","filed":"2026-06-19","repo_present":false,"repo":null}
+{"table":"gates","id":"queue-shared","owner":"field-mate","title":"Secondmate queue item","reason":"","filed":"2026-06-18","repo_present":false,"repo":null}
+{"table":"landed","id":"landed-shared","owner":"(main)","what":"Main landed item","repo_present":false,"repo":null}
+{"table":"landed","id":"landed-shared","owner":"field-mate","what":"Secondmate landed item","repo_present":false,"repo":null}
+
+$ [target] FM_HOME=<synthetic fleet> bin/fm-bearings-snapshot.sh --json
+{"table":"gates","id":"queue-shared","owner":"(main)","title":"Main queue item","reason":"","filed":"2026-06-20","repo_present":true,"repo":"atlas-cli"}
+{"table":"gates","id":"queue-dated","owner":"(main)","title":"Main dated item","reason":"until 2099-01-01","filed":"2026-06-19","repo_present":true,"repo":"beacon-ui"}
+{"table":"gates","id":"queue-shared","owner":"field-mate","title":"Secondmate queue item","reason":"","filed":"2026-06-18","repo_present":true,"repo":"delta-docs"}
+{"table":"landed","id":"landed-shared","owner":"(main)","what":"Main landed item","repo_present":true,"repo":"compass-api"}
+{"table":"landed","id":"landed-shared","owner":"field-mate","what":"Secondmate landed item","repo_present":true,"repo":"echo-web"}
+Observed the original omission on base and matched each target repository to its owning backlog.
+
+$ [target] FM_HOME=<synthetic fleet with active away marker> bin/fm-bearings-snapshot.sh
+fm-afk-return: away mode is still active; run bin/fm-afk-return.sh before ordinary captain work
+exit=3
+
+$ [target] FM_HOME=<synthetic fleet with pending catch-up> bin/fm-afk-return.sh guard
+fm-afk-return: return catch-up is pending; remediate or durably reclassify every listed blocker, then run bin/fm-afk-return.sh check
+firstmate-actionable blocker: repair-task [key=synthetic-dependency] Refresh the synthetic token
+exit=4
+
+$ [base] FM_HOME=<synthetic fleet with pending catch-up> bin/fm-bearings-snapshot.sh
+landed[2]{id,what,artifact,owner,filed,landed_on,pr_url,report,report_remote}:
+  landed-shared,Main landed item,"-",(main),null,2026-07-10,null,null,false
+  landed-shared,Secondmate landed item,"-",field-mate,null,2026-07-11,null,null,false
+gates[4]{id,title,blocked_by,reason,owner,filed,waits_since,pr_url,report,report_remote}:
+  (return-catchup),1 blocker(s) to clear before ordinary work,"-",away-return catch-up,(main),null,null,null,null,false
+  queue-shared,Main queue item,"-","",(main),2026-06-20,2026-06-20,null,null,false
+  queue-dated,Main dated item,"-",until 2099-01-01,(main),2026-06-19,2026-06-19,null,null,false
+  queue-shared,Secondmate queue item,"-","",field-mate,2026-06-18,2026-06-18,null,null,false
+
+$ [target] FM_HOME=<synthetic fleet with pending catch-up> bin/fm-bearings-snapshot.sh
+landed[2]{id,what,artifact,owner,filed,landed_on,pr_url,report,report_remote,repo}:
+  landed-shared,Main landed item,"-",(main),null,2026-07-10,null,null,false,compass-api
+  landed-shared,Secondmate landed item,"-",field-mate,null,2026-07-11,null,null,false,echo-web
+gates[4]{id,title,blocked_by,reason,owner,filed,waits_since,pr_url,report,report_remote,repo}:
+  (return-catchup),1 blocker(s) to clear before ordinary work,"-",away-return catch-up,(main),null,null,null,null,false,null
+  queue-shared,Main queue item,"-","",(main),2026-06-20,2026-06-20,null,null,false,atlas-cli
+  queue-dated,Main dated item,"-",until 2099-01-01,(main),2026-06-19,2026-06-19,null,null,false,beacon-ui
+  queue-shared,Secondmate queue item,"-","",field-mate,2026-06-18,2026-06-18,null,null,false,delta-docs
+Parsed the real TOON tables by column. Both revisions contain filed; the old six-column assertion rejects the base header.
+During pending catch-up, the notice has null filed and repo cells while queued rows retain their own filed dates and repository names.
