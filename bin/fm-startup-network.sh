@@ -29,7 +29,7 @@
 #     worker, truncated digest, crashed session) loses no finding: the next run
 #     re-derives the same inactive terminal child, dead secondmate, stuck clone,
 #     or undelivered handoff. There is no once-only signal to miss.
-#   - Results are durable and always surface. Network sweep output lands in
+#   - Finished results are durable. Network sweep output lands in
 #     state/.startup-network.report and reaches the agent either inline in the
 #     digest or, when it finishes too late for the digest to inline it, as a
 #     `check: startup-network` wake. Inactive-scan findings land directly in the
@@ -42,11 +42,13 @@
 #     acknowledgement written after harvest prints the finished result
 #     suppresses the wake, so a claimant that exits first cannot lose the
 #     result. While the worker is still running the digest states by name what
-#     is not yet confirmed.
+#     is not yet confirmed. For held cleanup diagnostics, see the launch-bound
+#     session ownership section of docs/configuration.md.
 #   - The worker takes the acquisition claim a successor needs to publish its
 #     owner record, then rechecks the captured owner under that claim before
 #     running the sweep. On a launch-bound home it passes the generation and
-#     claim holder proof to bootstrap and the inactive-outcome scan.
+#     claim holder proof to bootstrap and the inactive-outcome scan, and it
+#     owns the sweep deadline and holds the claim through deadline cleanup.
 #
 # Usage: fm-startup-network.sh start --locked <0|1> --harvest-pid <pid>
 #          Launch the detached worker and return immediately. Single-flight: a
@@ -68,13 +70,12 @@
 #          Print the digest's NETWORK CHECKS section and release the inline-print
 #          claim. Called by bin/fm-session-start.sh, not by hand.
 #        fm-startup-network.sh report
-#          Print the current state and report without changing anything, then the
-#          last run's per-step elapsed times. This is the ONLY command that prints
-#          those timings: `harvest` composes the session-start digest, and adding
-#          diagnostic detail there would make every startup pay for a question
-#          only a slow run raises.
+#          Print the current state and report without changing anything.
+#          While a cleanup diagnostic is present, print it in place of the
+#          normal report. Only `report` prints per-step elapsed times.
 #        fm-startup-network.sh wait [<seconds>]
 #          Block until the report is published, up to <seconds> (default 120).
+#          Print a held cleanup diagnostic and exit 1 if one appears.
 #          For operators and tests. Session start does not call wait.
 #        fm-startup-network.sh ready <lock-pid>
 #          Read-only: exit 0 only for a successfully published locked generation
@@ -117,8 +118,8 @@
 #
 # Reconciliation and network sweeps share FM_STARTUP_NETWORK_TIMEOUT (default
 # 120s). Home-summary publication has its own FM_HOME_SUMMARY_TIMEOUT bound.
-# Hitting the bound is reported as an actionable NETWORK_CHECKS: line, never as
-# silence. bin/fm-timeout-lib.sh remains the single owner of bounded execution.
+# A finished timeout is reported as an actionable NETWORK_CHECKS: line.
+# bin/fm-timeout-lib.sh remains the single owner of bounded execution.
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -155,6 +156,11 @@ usage() {
 status_get() {  # <key>
   [ -f "$STATUS_FILE" ] || return 0
   sed -n "s/^$1=//p" "$STATUS_FILE" 2>/dev/null | tail -1
+}
+
+report_unproven_cleanup() {
+  local reap_error="$STATE/.lock.acquire/reap-error"
+  [ -f "$reap_error" ] && [ -s "$reap_error" ] && [ ! -L "$reap_error" ] && cat "$reap_error" 2>/dev/null
 }
 
 lock_identity_value() {  # <pid>; encode the shared identity for this line record
@@ -459,15 +465,17 @@ run_home_summary() {
     printf 'HOME_SUMMARY: deferred publication failed; the prior ledger is retained; see the producer diagnostic above\n'
 }
 
-run_network_bootstrap() {  # <lock-pid> <sweep-budget>
+run_network_bootstrap() {  # <lock-pid> [legacy-sweep-budget]
+  local -a runner=()
+  [ "$#" -ne 2 ] || runner=(fm_run_timed "$2")
   # shellcheck disable=SC2016
-  fm_run_timed "$2" env FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
+  ${runner[@]+"${runner[@]}"} env FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
     FM_BOOTSTRAP_NETWORK=only FM_BOOTSTRAP_NETWORK_LOCK_PID="$1" bash -c '
     if [ -n "${FM_BOOTSTRAP_NETWORK_LOCK_GEN:-}" ]; then
       . "$1/fm-session-lock-record-lib.sh"
       fm_session_network_worker_owns_claim "$FM_STATE_OVERRIDE" || exit 75
     fi
-    "$1/fm-inactive-reconcile.sh" scan --startup >/dev/null 2>&1 || true
+    "$1/fm-inactive-reconcile.sh" scan --startup 3>&- >/dev/null 2>&1 || true
     exec "$1/fm-bootstrap.sh"
   ' _ "$SCRIPT_DIR"
 }
@@ -483,18 +491,28 @@ lock_unchanged() {  # <lock-pid> <owner-generation>
     && [ "$(cat "$STATE/.lock" 2>/dev/null)" = "$expected" ]
 }
 
+# The claim holder controls the deadline and keeps the acquisition claim
+# until required cleanup within the sweep's process session is proven.
 run_sweeps() {  # <lock-pid> <owner-generation> <sweep-budget>
-  local lock_pid=$1 lock_generation=$2 budget=$3 claim="$STATE/.lock.acquire" kind
+  local lock_pid=$1 lock_generation=$2 budget=$3 claim="$STATE/.lock.acquire"
+  local deadline=$3 reap_mode=() began=$SECONDS
+  local claim_owner
   fm_session_owner_context || return 75
   if [ "$FM_SESSION_OWNER_KIND" = startup ]; then
     fm_lock_try_acquire "$claim" startup-network || return 75
   else
-    fm_lock_acquire_wait "$claim" startup-network || return 1
+    deadline=$((budget + $(summary_budget) + 2))
+    reap_mode=(--deadline-only)
+    until fm_lock_try_acquire "$claim" startup-network; do
+      [ "$((SECONDS - began))" -lt "$deadline" ] || return 124
+      sleep 0.1
+    done
+    deadline=$((deadline - (SECONDS - began)))
+    [ "$deadline" -gt 0 ] || { fm_lock_release "$claim"; return 124; }
   fi
   trap 'fm_lock_release "$STATE/.lock.acquire"' EXIT
   lock_unchanged "$lock_pid" "$lock_generation" && fm_session_owner_context \
     && fm_session_owner_matches_context || return 75
-  kind=$FM_SESSION_LOCK_KIND
   fm_session_owner_clear
 
   export FM_HOME FM_STATE_OVERRIDE="$STATE"
@@ -502,13 +520,10 @@ run_sweeps() {  # <lock-pid> <owner-generation> <sweep-budget>
   export FM_BOOTSTRAP_NETWORK_WORKER_PID="$$" FM_BOOTSTRAP_NETWORK_WORKER_START
   FM_BOOTSTRAP_NETWORK_WORKER_START=$(cat "$claim/start" 2>/dev/null) || return 75
   fm_session_network_worker_owns_claim "$STATE" || return 75
-  if [ "$kind" = startup ]; then
-    fm_run_startup_interruptible fm_run_startup_deadline "$budget" \
-      "$SCRIPT_DIR/fm-startup-network.sh" _checks "$lock_pid" "$budget"
-  else
-    run_home_summary
-    run_network_bootstrap "$lock_pid" "$budget"
-  fi
+  claim_owner=$(fm_lock_link_owner "$claim") || return 75
+  FM_STARTUP_REAP_DIAGNOSTIC="$claim_owner/reap-error" \
+    fm_run_startup_interruptible fm_run_startup_deadline ${reap_mode[@]+"${reap_mode[@]}"} \
+      --network-budget "$budget" "$deadline" "$SCRIPT_DIR/fm-startup-network.sh" _checks "$lock_pid"
 }
 
 cmd_run() {  # <locked> <lock-pid> <network-generation> <owner-generation>
@@ -583,12 +598,8 @@ EOF
         downgraded=1
       fi
       fm_lock_release "$STATE/.lock.acquire"
-    elif [ "${FM_SESSION_OWNER_KIND:-}" = startup ]; then
-      fm_run_startup_interruptible "$SCRIPT_DIR/fm-startup-network.sh" _sweep "$lock_pid" "$lock_generation" "$budget" \
-        >>"$out" 2>&1 || rc=$?
     else
-      local claim_budget=$((budget + $(summary_budget) + 2))
-      fm_run_timed "$claim_budget" "$SCRIPT_DIR/fm-startup-network.sh" _sweep "$lock_pid" "$lock_generation" "$budget" \
+      fm_run_startup_interruptible --own-group "$SCRIPT_DIR/fm-startup-network.sh" _sweep "$lock_pid" "$lock_generation" "$budget" \
         >>"$out" 2>&1 || rc=$?
     fi
     if [ -n "$lock_generation" ] && [ "$rc" -eq 75 ]; then
@@ -653,11 +664,7 @@ print_finished() {  # <state>
   fi
 }
 
-# Deliberately NOT part of print_state, and so deliberately not part of harvest:
-# harvest composes the digest's NETWORK CHECKS section, and this record is
-# diagnostic detail nobody needs on an ordinary session start. It is printed only
-# by the on-demand `report` command, so the timings cost a reader nothing until
-# a run is actually slow enough to ask about.
+# Timing detail is printed only by the on-demand `report` command.
 print_timings() {
   fm_timing_render "$TIMINGS_FILE"
 }
@@ -676,6 +683,7 @@ print_pending() {
 }
 
 print_state() {
+  report_unproven_cleanup && return 0
   case "$(status_get state)" in
     done|timeout|failed) print_finished "$(status_get state)" ;;
     running)
@@ -688,6 +696,7 @@ print_state() {
       ;;
     *) printf 'not started - no deferred network checks have run for this home yet.\n' ;;
   esac
+  if [ "${1:-}" = timings ]; then print_timings; fi
 }
 
 cmd_owner() {
@@ -759,6 +768,7 @@ cmd_wait() {  # <seconds>
   local limit=$1 waited=0
   case "$limit" in ''|*[!0-9]*) limit=120 ;; esac
   while [ "$waited" -lt "$limit" ]; do
+    if report_unproven_cleanup; then return 1; fi
     case "$(status_get state)" in
       done|timeout|failed) return 0 ;;
       running) worker_alive || return 1 ;;
@@ -766,6 +776,7 @@ cmd_wait() {  # <seconds>
     sleep 1
     waited=$((waited + 1))
   done
+  report_unproven_cleanup || true
   return 1
 }
 
@@ -791,6 +802,10 @@ done
 case "$LOCKED" in 0|1) ;; *) LOCKED=0 ;; esac
 
 case "$MODE" in
+  start|run) if report_unproven_cleanup; then exit 1; fi ;;
+esac
+
+case "$MODE" in
   start) cmd_start "$LOCKED" "${HARVEST_PID:-0}" ;;
   run)
     if fm_session_owner_mode_active "$STATE"; then
@@ -806,13 +821,14 @@ case "$MODE" in
     exit $?
     ;;
   _checks)
-    [ "$#" -eq 2 ] && fm_session_network_worker_owns_claim "$STATE" || exit 75
-    run_home_summary
+    [ "$#" -eq 1 ] && fm_session_network_worker_owns_claim "$STATE" || exit 75
+    run_home_summary 3>&-
+    printf '\n' >&3 || exit 1
     run_network_bootstrap "$@"
     exit $?
     ;;
   harvest) cmd_harvest "${HARVEST_PID:-}" ;;
-  report) print_state; print_timings ;;
+  report) print_state timings ;;
   ready) [ "$#" -eq 1 ] || { usage >&2; exit 2; }; cmd_ready "$1" || exit $? ;;
   owner) [ "$#" -eq 1 ] || { usage >&2; exit 2; }; cmd_owner "$1" || exit $? ;;
   wait) cmd_wait "${1:-120}" || exit $? ;;
