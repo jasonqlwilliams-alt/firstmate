@@ -102,6 +102,13 @@ real_mkdir=$(type -P mkdir) || fail "could not locate mkdir on PATH"
   printf '#!/usr/bin/env bash\nreal_mkdir=%q\nstate=%q\ntrigger=%q\n' \
     "$real_mkdir" "$HERDR_STATE" "$TMP_ROOT/vanish-tasktmp"
   cat <<'SH'
+if [ "$#" -eq 2 ] && [ "$1" = -p ] && [ "$2" = "${FM_STATE_OVERRIDE:-}" ] && [ -f "$state.state-mkdir-refused" ]; then
+  if [ -f "$state.state-mkdir-refused.$PPID" ]; then
+    printf 'mkdir: %s: Permission denied\n' "$2" >&2
+    exit 1
+  fi
+  : > "$state.state-mkdir-refused.$PPID"
+fi
 if [ "$#" -eq 2 ] && [ "$1" = -- ] && [ -f "$trigger" ] && [ "$2" = "$(cat "$trigger")/gotmp" ]; then
   pane=$(jq -er '[.tabs[] | select(.label == "fm-ios")] | last | .pane_id' "$state") || exit 1
   rmdir "${2%/*}" || exit 1
@@ -802,6 +809,14 @@ assert_contains "$refused_line" "respawn failed after remote endpoint missing on
 assert_contains "$refused_line" 'failed: workspace_not_found: fixture refused tab create' \
   "startup did not name Herdr's own tab-create diagnostic"
 pass "startup names a remote Herdr tab-create refusal rather than surrounding context"
+
+: > "$HERDR_STATE.state-mkdir-refused"
+BOOT_STATE_REFUSED=$(remote_env "$ROOT/bin/fm-bootstrap.sh")
+rm -f "$HERDR_STATE.state-mkdir-refused"
+state_refused_line=$(printf '%s\n' "$BOOT_STATE_REFUSED" | grep '^SECONDMATE_LIVENESS: secondmate ios: respawn failed' || true)
+assert_equals "SECONDMATE_LIVENESS: secondmate ios: respawn failed after remote endpoint missing on its configured host: mkdir: $REMOTE_HOME/state/parent-route: Permission denied (error: could not create parent state directory) (error: remote host-local secondmate launch failed)" \
+  "$state_refused_line" "startup should preserve the state-directory permission error ahead of both wrappers"
+pass "startup names the raw remote state-directory permission error"
 
 blocked_task_tmp="$TMP_ROOT/ios-tasktmp"
 mkdir -p "$blocked_task_tmp"
