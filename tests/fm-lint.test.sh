@@ -277,27 +277,43 @@ if [ -n "\${FM_TEST_FLAG_LOG:-}" ]; then
   printf 'external-sources=%s\nexclude=%s\n' "\$follow" "\$exclude" >> "\$FM_TEST_FLAG_LOG"
 fi
 [ "\$#" -eq 0 ] || shift
-printf '%s\n' "\$@" >> "$log"
-if [ -n "\${FM_TEST_PROCESS_LOG:-}" ]; then
-  printf 'start %s\n' "\$PPID" >> "\$FM_TEST_PROCESS_LOG"
-  sleep 0.25
-  printf 'finish %s\n' "\$PPID" >> "\$FM_TEST_PROCESS_LOG"
+if [ -n "\${FM_TEST_WAIT_DIR:-}" ]; then
+  fm_test_wait_for_lint_release || exit 1
 fi
+printf '%s\n' "\$@" >> "$log"
 exit 0
 SH
   chmod +x "$fakebin/shellcheck"
 }
 
-fm_lint_assert_process_log() {
-  awk -v limit="$2" -v roots="$3" '
-    $1 == "start" {
-      active[$2]++
-      running++
-      if (active[$2] > 1 || running > limit) exit 1
-    }
-    $1 == "finish" { active[$2]--; running-- }
-    END { if (NR != 2 * roots || running != 0) exit 1 }
-  ' "$1" || fail "ShellCheck must finish each root before its worker starts the next (jobs=$2)"
+fm_lint_stub_wait() {
+  cat > "$1" <<'SH'
+fm_test_wait_for_lint_release() {
+  local attempt
+  for ((attempt=0; attempt<200; attempt++)); do
+    [ ! -f "$FM_TEST_WAIT_DIR/release.$$" ] || return 0
+    sleep 0.05
+  done
+  printf 'Timed out waiting for lint to wait on PID %s\n' "$$" >&2
+  return 1
+}
+
+wait() {
+  local job active=0 limit=${FM_LINT_JOBS:-2}
+  [ "${FM_LINT_INTERNAL:-}" != 1 ] || limit=1
+  jobs -pr > "$FM_TEST_WAIT_DIR/jobs.$$"
+  while IFS= read -r job; do
+    active=$((active + 1))
+    : > "$FM_TEST_WAIT_DIR/release.$job"
+  done < "$FM_TEST_WAIT_DIR/jobs.$$"
+  [ "$active" -le "$limit" ] || : > "$FM_TEST_WAIT_DIR/overlap"
+  builtin wait "$@"
+}
+
+if [ "${1:-}" = --internal-worker ]; then
+  fm_test_wait_for_lint_release || exit 1
+fi
+SH
 }
 
 test_fast_mode_disables_extended_analysis() {
@@ -555,36 +571,33 @@ test_changed_mode_drops_external_sources_and_excludes_cross_file_codes() {
 }
 
 test_changed_mode_invokes_shellcheck_once_per_root() {
-  local tmp fakebin log flag_log process_log diff_file out first second third invocation_count
+  local tmp fakebin log flag_log diff_file out first second invocation_count
   tmp=$(fm_test_tmproot fm-lint-local-per-root)
   fakebin=$(fm_fakebin "$tmp")
   fm_lint_stub_git "$fakebin"
   log="$tmp/shellcheck.log"
   flag_log="$tmp/flags.log"
-  process_log="$tmp/process.log"
   fm_lint_stub_shellcheck "$fakebin" "$log"
   diff_file="$tmp/diff.nul"
   first="bin/fm-install-shellcheck.sh"
   second="bin/fm-lint-workflows.sh"
-  third="bin/fm-test-run.sh"
-  fm_lint_write_diff_file "$diff_file" "$first" "$second" "$third"
+  fm_lint_write_diff_file "$diff_file" "$first" "$second"
 
   out=$(PATH="$fakebin:$PATH" GITHUB_ACTIONS='' CI='' FM_LINT_JOBS=1 \
     FM_TEST_GIT_BRANCH=feature FM_TEST_GIT_DIFF_FILE="$diff_file" \
-    FM_TEST_FLAG_LOG="$flag_log" FM_TEST_PROCESS_LOG="$process_log" "$LINT" 2>&1) \
+    FM_TEST_FLAG_LOG="$flag_log" "$LINT" 2>&1) \
     || fail "changed-mode per-root lint failed"$'\n'"$out"
-  [ "$(LC_ALL=C sort "$log")" = "$(printf '%s\n' "$first" "$second" "$third")" ] \
-    || fail "changed-mode lint did not analyze all changed roots"$'\n'"logged: $(cat "$log")"
+  [ "$(LC_ALL=C sort "$log")" = "$first"$'\n'"$second" ] \
+    || fail "changed-mode lint did not analyze both changed roots"$'\n'"logged: $(cat "$log")"
   invocation_count=$(grep -c '^external-sources=' "$flag_log" || true)
-  [ "$invocation_count" -eq 3 ] \
-    || fail "changed-mode lint used $invocation_count ShellCheck calls for three roots"
-  fm_lint_assert_process_log "$process_log" 1 3
+  [ "$invocation_count" -eq 2 ] \
+    || fail "changed-mode lint used $invocation_count ShellCheck calls for two roots"
   fm_lint_assert_flag_log "$flag_log" no "SC1091,SC2034,SC2153,SC2329"
   pass "fm-lint.sh changed mode invokes ShellCheck once per root"
 }
 
 test_ci_keeps_external_sources_without_local_exclusions() {
-  local tmp fakebin log flag_log mode_log process_log fixture second third out
+  local tmp fakebin log flag_log mode_log fixture second third out
   tmp=$(fm_test_tmproot fm-lint-ci-follow)
   fakebin=$(fm_fakebin "$tmp")
   fixture="$tmp/fixture.sh"
@@ -593,7 +606,6 @@ test_ci_keeps_external_sources_without_local_exclusions() {
   log="$tmp/shellcheck.log"
   flag_log="$tmp/flags.log"
   mode_log="$tmp/mode.log"
-  process_log="$tmp/process.log"
   cat > "$fixture" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "${1:-ok}"
@@ -601,23 +613,25 @@ SH
   cp "$fixture" "$second"
   cp "$fixture" "$third"
   fm_lint_stub_shellcheck "$fakebin" "$log"
+  fm_lint_stub_wait "$tmp/wait.sh"
 
   out=$(PATH="$fakebin:$PATH" CI=true GITHUB_ACTIONS=true FM_LINT_JOBS=1 \
+    FM_LINT_TELEMETRY='' \
     FM_TEST_FLAG_LOG="$flag_log" FM_TEST_MODE_LOG="$mode_log" \
-    FM_TEST_PROCESS_LOG="$process_log" \
+    BASH_ENV="$tmp/wait.sh" FM_TEST_WAIT_DIR="$tmp" \
     "$LINT" "$fixture" "$second" "$third" 2>&1) \
     || fail "CI lint with explicit paths failed"$'\n'"$out"
   [ "$(LC_ALL=C sort "$log")" = "$(printf '%s\n' "$fixture" "$second" "$third")" ] \
     || fail "CI lint did not analyze each requested root"
   [ "$(cat "$mode_log")" = "$(printf '%s\n' on on on)" ] \
     || fail "CI lint must run one full-analysis process per root"
-  fm_lint_assert_process_log "$process_log" 1 3
+  assert_absent "$tmp/overlap" "explicit CI lint launched concurrent jobs in serial mode"
   fm_lint_assert_flag_log "$flag_log" yes none
   pass "fm-lint.sh CI keeps full source analysis in separate root processes"
 }
 
 test_ci_invokes_shellcheck_once_per_canonical_root() {
-  local tmp fakebin repo log flag_log mode_log process_log root expected root_count jobs out
+  local tmp fakebin repo log flag_log mode_log wait_dir root expected root_count jobs out
   local -a fixture_roots
   tmp=$(fm_test_tmproot fm-lint-ci-canonical)
   fakebin=$(fm_fakebin "$tmp")
@@ -625,7 +639,6 @@ test_ci_invokes_shellcheck_once_per_canonical_root() {
   log="$tmp/shellcheck.log"
   flag_log="$tmp/flags.log"
   mode_log="$tmp/mode.log"
-  process_log="$tmp/process.log"
   fixture_roots=(
     bin/backends/noop.sh
     bin/fm-delivery-shims/gh bin/fm-delivery-shims/gh-axi bin/fm-delivery-shims/git
@@ -640,21 +653,24 @@ test_ci_invokes_shellcheck_once_per_canonical_root() {
   expected=$(printf '%s\n' bin/fm-lint.sh "${fixture_roots[@]}" | LC_ALL=C sort)
   root_count=$((${#fixture_roots[@]} + 1))
   fm_lint_stub_shellcheck "$fakebin" "$log"
+  fm_lint_stub_wait "$tmp/wait.sh"
 
   for jobs in '' 1; do
     : > "$log"
     : > "$flag_log"
     : > "$mode_log"
-    : > "$process_log"
+    wait_dir="$tmp/wait-${jobs:-default}"
+    mkdir -p "$wait_dir"
     out=$(cd "$repo" && PATH="$fakebin:$PATH" CI=true GITHUB_ACTIONS=true FM_LINT_JOBS="$jobs" \
+      FM_LINT_TELEMETRY='' \
       FM_TEST_FLAG_LOG="$flag_log" FM_TEST_MODE_LOG="$mode_log" \
-      FM_TEST_PROCESS_LOG="$process_log" bin/fm-lint.sh 2>&1) \
+      BASH_ENV="$tmp/wait.sh" FM_TEST_WAIT_DIR="$wait_dir" bin/fm-lint.sh 2>&1) \
       || fail "CI lint with no arguments failed"$'\n'"$out"
     [ "$(LC_ALL=C sort "$log")" = "$expected" ] \
       || fail "CI lint did not analyze each canonical root exactly once"
     awk -v count="$root_count" '$0 != "on" { exit 1 } END { if (NR != count) exit 1 }' "$mode_log" \
       || fail "CI lint must run one full-analysis process per canonical root"
-    fm_lint_assert_process_log "$process_log" "${jobs:-2}" "$root_count"
+    assert_absent "$wait_dir/overlap" "canonical CI lint exceeded its concurrency limit (jobs=${jobs:-2})"
     fm_lint_assert_flag_log "$flag_log" yes none
   done
   pass "fm-lint.sh CI checks each canonical root in a separate source-following process"

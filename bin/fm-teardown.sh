@@ -364,6 +364,12 @@ SUB_HOME_PARENT_MARKER=".fm-secondmate-parent"
 . "$SCRIPT_DIR/fm-nm-run-lib.sh"
 # shellcheck source=bin/fm-repository-policy-lib.sh
 . "$SCRIPT_DIR/fm-repository-policy-lib.sh"
+
+teardown_source_wake() {
+  # shellcheck source=bin/fm-wake-lib.sh
+  . "$SCRIPT_DIR/fm-wake-lib.sh"
+}
+
 if [ "${1:-}" = --release-orphaned-slot-claim ]; then
   if [ "$#" -ne 2 ] || [ -z "${2:-}" ]; then
     echo "error: invalid teardown request" >&2
@@ -374,8 +380,7 @@ if [ "${1:-}" = --release-orphaned-slot-claim ]; then
     echo "error: teardown refused: $FM_BACKLOG_TRANSITION_ERROR" >&2
     exit 1
   }
-  # shellcheck source=bin/fm-wake-lib.sh
-  . "$SCRIPT_DIR/fm-wake-lib.sh"
+  teardown_source_wake
   teardown_release_orphaned_slot_claim() {  # <worktree>
     local worktree=$1 slot project common marker rc=0
     slot=$(fm_treehouse_canonical_dir "$worktree") || {
@@ -512,9 +517,7 @@ fm_backlog_directory_present "$STATE" "state directory" || {
   echo "error: teardown refused: $FM_BACKLOG_TRANSITION_ERROR" >&2
   exit 1
 }
-# The earlier import covers the wake library for ShellCheck.
-# shellcheck source=/dev/null
-. "$SCRIPT_DIR/fm-wake-lib.sh"
+teardown_source_wake
 fm_session_mutation_allowed "fm-teardown" || exit 1
 # Supervision lease guard: post-landing cleanup is overlap territory between
 # the two Pi supervision actors; refuse while the OTHER actor holds this
@@ -3511,9 +3514,7 @@ teardown_herdr_require_prerequisites() {  # <task-id>
     fi
   done
   if ! declare -F fm_lock_try_acquire >/dev/null 2>&1; then
-    # The earlier import covers the wake library for ShellCheck.
-    # shellcheck source=/dev/null
-    . "$SCRIPT_DIR/fm-wake-lib.sh"
+    teardown_source_wake
   fi
   if ! declare -F fm_lock_try_acquire >/dev/null 2>&1 \
     || ! declare -F fm_lock_release >/dev/null 2>&1; then
