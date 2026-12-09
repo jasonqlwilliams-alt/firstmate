@@ -593,6 +593,45 @@ SH
   pass "fm-lint.sh CI keeps full source analysis in separate root processes"
 }
 
+test_ci_invokes_shellcheck_once_per_canonical_root() {
+  local tmp fakebin repo log flag_log mode_log root expected jobs out
+  local -a fixture_roots
+  tmp=$(fm_test_tmproot fm-lint-ci-canonical)
+  fakebin=$(fm_fakebin "$tmp")
+  repo="$tmp/repo"
+  log="$tmp/shellcheck.log"
+  flag_log="$tmp/flags.log"
+  mode_log="$tmp/mode.log"
+  fixture_roots=(
+    bin/backends/noop.sh
+    bin/fm-delivery-shims/gh bin/fm-delivery-shims/gh-axi bin/fm-delivery-shims/git
+    bin/fm-lint-workflows.sh tests/noop.test.sh
+  )
+  mkdir -p "$repo/bin/backends" "$repo/bin/fm-delivery-shims" "$repo/tests"
+  for root in "${fixture_roots[@]}"; do
+    printf '#!/usr/bin/env bash\nexit 0\n' > "$repo/$root"
+  done
+  cp "$LINT" "$repo/bin/fm-lint.sh"
+  chmod +x "$repo/bin/fm-lint.sh" "$repo/bin/fm-lint-workflows.sh"
+  expected=$(printf '%s\n' bin/fm-lint.sh "${fixture_roots[@]}" | LC_ALL=C sort)
+  fm_lint_stub_shellcheck "$fakebin" "$log"
+
+  for jobs in '' 1; do
+    : > "$log"
+    : > "$flag_log"
+    : > "$mode_log"
+    out=$(cd "$repo" && PATH="$fakebin:$PATH" CI=true GITHUB_ACTIONS=true FM_LINT_JOBS="$jobs" \
+      FM_TEST_FLAG_LOG="$flag_log" FM_TEST_MODE_LOG="$mode_log" bin/fm-lint.sh 2>&1) \
+      || fail "CI lint with no arguments failed"$'\n'"$out"
+    [ "$(LC_ALL=C sort "$log")" = "$expected" ] \
+      || fail "CI lint did not analyze each canonical root exactly once"
+    awk -v count="$((${#fixture_roots[@]} + 1))" '$0 != "on" { exit 1 } END { if (NR != count) exit 1 }' "$mode_log" \
+      || fail "CI lint must run one full-analysis process per canonical root"
+    fm_lint_assert_flag_log "$flag_log" yes none
+  done
+  pass "fm-lint.sh CI checks each canonical root in a separate source-following process"
+}
+
 test_main_branch_keeps_external_sources() {
   local tmp fakebin log flag_log out
   tmp=$(fm_test_tmproot fm-lint-main-follow)
@@ -1400,6 +1439,7 @@ test_list_files_respects_changed_mode
 test_changed_mode_drops_external_sources_and_excludes_cross_file_codes
 test_changed_mode_invokes_shellcheck_once_per_root
 test_ci_keeps_external_sources_without_local_exclusions
+test_ci_invokes_shellcheck_once_per_canonical_root
 test_main_branch_keeps_external_sources
 test_merge_base_less_keeps_external_sources
 test_explicit_path_keeps_external_sources
