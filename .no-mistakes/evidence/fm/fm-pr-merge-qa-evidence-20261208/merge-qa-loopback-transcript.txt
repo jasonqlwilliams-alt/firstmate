@@ -1,0 +1,338 @@
+Firstmate merge command at e7c1539 with gh 2.100.0 and glab built from v1.64.0.
+The clients connected only to a loopback API emulator. All repository state, homes and receipts were synthetic.
+Repeated watcher startup advisories are omitted. Disposable local home paths are shown as <isolated-home>.
+The CLI exit status and captured API side effects are included for every attempt.
+
+[green-refusal/github]
+Fixture: qa-evidence-dir is unconfigured
+CI: green
+PR body: 'Review step: Clean Codex review pending; QA is still required.\n\n- [ ] Review step: Clean Codex review pending; QA sign-off\n\nMarkdown uses `<!--` to start a comment.\n\nQA sign-off is pending.'
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/qa-demo/pull/12
+armed: state/task-x1.check.sh
+error: refusing to merge https://github.com/example/qa-demo/pull/12
+  - outstanding review condition: "Review step: Clean Codex review pending; QA is still required."
+  - outstanding review condition: "[ ] Review step: Clean Codex review pending; QA sign-off"
+  - outstanding review condition: "QA sign-off is pending."
+  - QA evidence needed. Searched folder "(unconfigured)" for qa-*.md,
+    URL https://github.com/example/qa-demo/pull/12, full head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, Reviewer: QA Engineer and Verdict: PASS.
+    - config/qa-evidence-dir is absent or unreadable
+    Use attended --allow-missing-qa only for the captain's explicit word on this pull request.
+Exit status: 1
+GitHub live PR read: CI green, body requested=True, head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+Forge merge requests: 0
+Forge landed: no
+
+[green-refusal/gitlab]
+Fixture: qa-evidence-dir is unconfigured
+CI: green
+PR body: 'QA sign-off is pending.'
+$ bin/fm-pr-merge.sh task-x1 https://gitlab.example/group/qa-demo/-/merge_requests/7
+armed: state/task-x1.check.sh
+error: refusing to merge https://gitlab.example/group/qa-demo/-/merge_requests/7
+  - outstanding review condition: "QA sign-off is pending."
+  - QA evidence needed. Searched folder "(unconfigured)" for qa-*.md,
+    URL https://gitlab.example/group/qa-demo/-/merge_requests/7, full head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, Reviewer: QA Engineer and Verdict: PASS.
+    - config/qa-evidence-dir is absent or unreadable
+    Use attended --allow-missing-qa only for the captain's explicit word on this pull request.
+Exit status: 1
+GitLab MR read: CI green, description present=True, state=opened, head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+Forge merge requests: 0
+Forge landed: no
+
+[receipt-boundary/link]
+Fixture: the only apparent pass is a symlink to a sibling receipt outside the configured folder
+CI: green
+PR body: 'QA sign-off is pending.'
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/qa-demo/pull/12
+armed: state/task-x1.check.sh
+error: refusing to merge https://github.com/example/qa-demo/pull/12
+  - outstanding review condition: "QA sign-off is pending."
+  - QA evidence needed. Searched folder "<isolated-home>/receipts" for qa-*.md,
+    URL https://github.com/example/qa-demo/pull/12, full head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, Reviewer: QA Engineer and Verdict: PASS.
+    Use attended --allow-missing-qa only for the captain's explicit word on this pull request.
+Exit status: 1
+GitHub live PR read: CI green, body requested=True, head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+Forge merge requests: 0
+Forge landed: no
+
+[receipt-boundary/nested]
+Fixture: an exact pass in a nested folder and under the wrong filename, plus a FIFO candidate
+CI: green
+PR body: 'QA sign-off is pending.'
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/qa-demo/pull/12
+armed: state/task-x1.check.sh
+error: refusing to merge https://github.com/example/qa-demo/pull/12
+  - outstanding review condition: "QA sign-off is pending."
+  - QA evidence needed. Searched folder "<isolated-home>/receipts" for qa-*.md,
+    URL https://github.com/example/qa-demo/pull/12, full head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, Reviewer: QA Engineer and Verdict: PASS.
+    Use attended --allow-missing-qa only for the captain's explicit word on this pull request.
+Exit status: 1
+GitHub live PR read: CI green, body requested=True, head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+Forge merge requests: 0
+Forge landed: no
+
+[receipt-boundary/identity]
+Fixture: one pass for PR 125 and one for the old head of PR 12
+CI: green
+PR body: 'QA sign-off is pending.'
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/qa-demo/pull/12
+armed: state/task-x1.check.sh
+error: refusing to merge https://github.com/example/qa-demo/pull/12
+  - outstanding review condition: "QA sign-off is pending."
+  - QA evidence needed. Searched folder "<isolated-home>/receipts" for qa-*.md,
+    URL https://github.com/example/qa-demo/pull/12, full head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, Reviewer: QA Engineer and Verdict: PASS.
+    - qa-stale.md: other or ambiguous head 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+    Use attended --allow-missing-qa only for the captain's explicit word on this pull request.
+Exit status: 1
+GitHub live PR read: CI green, body requested=True, head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+Forge merge requests: 0
+Forge landed: no
+
+[receipt-boundary/code-verdict]
+Fixture: a receipt has Code verdict: PASS and no overall verdict
+CI: green
+PR body: 'QA sign-off is pending.'
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/qa-demo/pull/12
+armed: state/task-x1.check.sh
+error: refusing to merge https://github.com/example/qa-demo/pull/12
+  - outstanding review condition: "QA sign-off is pending."
+  - QA evidence needed. Searched folder "<isolated-home>/receipts" for qa-*.md,
+    URL https://github.com/example/qa-demo/pull/12, full head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, Reviewer: QA Engineer and Verdict: PASS.
+    - qa-code.md: missing field Verdict
+    Use attended --allow-missing-qa only for the captain's explicit word on this pull request.
+Exit status: 1
+GitHub live PR read: CI green, body requested=True, head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+Forge merge requests: 0
+Forge landed: no
+
+[receipt-decision/qualified-veto]
+Fixture: current-head Markdown PASS and unreadable neighbor, plus a matching qualified verdict
+CI: green
+PR body: 'QA sign-off is pending.'
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/qa-demo/pull/12
+armed: state/task-x1.check.sh
+error: refusing to merge https://github.com/example/qa-demo/pull/12
+  - outstanding review condition: "QA sign-off is pending."
+  - QA evidence needed. Searched folder "<isolated-home>/receipts" for qa-*.md,
+    URL https://github.com/example/qa-demo/pull/12, full head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, Reviewer: QA Engineer and Verdict: PASS.
+    - qa-qualified.md: qualified or non-pass verdict 'PASS with conditions'
+    - qa-unreadable.md: could not read candidate receipt
+    Use attended --allow-missing-qa only for the captain's explicit word on this pull request.
+Exit status: 1
+GitHub live PR read: CI green, body requested=True, head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+Forge merge requests: 0
+Forge landed: no
+
+[receipt-decision/github-pass]
+Fixture: current-head Markdown PASS and unreadable neighbor
+CI: green
+PR body: 'Review step: Clean Codex review pending; QA is still required.\n\n- [ ] Review step: Clean Codex review pending; QA sign-off\n\nMarkdown uses `<!--` to start a comment.\n\nQA sign-off is pending.'
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/qa-demo/pull/12
+armed: state/task-x1.check.sh
+verified: https://github.com/example/qa-demo/pull/12 is merged (state=MERGED, merged=true, isInMergeQueue=false)
+verified: https://github.com/example/qa-demo/pull/12 is open and mergeable, with every required check green at head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+Exit status: 0
+GitHub live PR read: CI green, body requested=True, head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+GitHub mergePullRequest: method=SQUASH, expectedHeadOid=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+GitHub outcome: state=MERGED, isInMergeQueue=false
+Forge merge requests: 1
+Forge landed: yes
+
+[receipt-decision/gitlab-pass]
+Fixture: current-head Markdown PASS and unreadable neighbor
+CI: green
+PR body: 'QA sign-off is pending.'
+$ bin/fm-pr-merge.sh task-x1 https://gitlab.example/group/qa-demo/-/merge_requests/7
+armed: state/task-x1.check.sh
+✓ Pipeline succeeded.
+✓ Merged!
+https://gitlab.example/group/qa-demo/-/merge_requests/7
+verified: https://gitlab.example/group/qa-demo/-/merge_requests/7 is open and mergeable, with a successful pipeline at head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+Exit status: 0
+GitLab MR read: CI green, description present=True, state=opened, head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+GitLab MR read: CI green, description present=True, state=opened, head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+GitLab merge request: sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+GitLab MR read: CI green, description present=True, state=merged, head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+Forge merge requests: 1
+Forge landed: yes
+
+[no-outstanding-condition/closed-items-and-examples]
+Fixture: unreadable FIFO at qa-evidence-dir
+CI: green
+PR body: 'QA already passed before merge. Independent review is not required.\n\n- [x] QA sign-off\n- [ ] Review step: Clean Codex review pending.\n\n<!-- QA sign-off remains required. -->\n\n```text\nIndependent review is still required.\n```\n'
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/qa-demo/pull/12
+armed: state/task-x1.check.sh
+verified: https://github.com/example/qa-demo/pull/12 is merged (state=MERGED, merged=true, isInMergeQueue=false)
+verified: https://github.com/example/qa-demo/pull/12 is open and mergeable, with every required check green at head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+Exit status: 0
+GitHub live PR read: CI green, body requested=True, head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+GitHub mergePullRequest: method=SQUASH, expectedHeadOid=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+GitHub outcome: state=MERGED, isInMergeQueue=false
+Forge merge requests: 1
+Forge landed: yes
+
+[no-outstanding-condition/empty-gitlab-description]
+Fixture: qa-evidence-dir is unconfigured
+CI: green
+PR body: ''
+$ bin/fm-pr-merge.sh task-x1 https://gitlab.example/group/qa-demo/-/merge_requests/7
+armed: state/task-x1.check.sh
+✓ Pipeline succeeded.
+✓ Merged!
+https://gitlab.example/group/qa-demo/-/merge_requests/7
+verified: https://gitlab.example/group/qa-demo/-/merge_requests/7 is open and mergeable, with a successful pipeline at head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+Exit status: 0
+GitLab MR read: CI green, description present=True, state=opened, head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+GitLab MR read: CI green, description present=True, state=opened, head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+GitLab merge request: sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+GitLab MR read: CI green, description present=True, state=merged, head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+Forge merge requests: 1
+Forge landed: yes
+
+[attended-waiver/attended-gitlab]
+Fixture: qa-evidence-dir is unconfigured
+CI: green
+PR body: 'QA sign-off is pending.'
+$ bin/fm-pr-merge.sh task-x1 https://gitlab.example/group/qa-demo/-/merge_requests/7 --allow-missing-qa
+armed: state/task-x1.check.sh
+✓ Pipeline succeeded.
+✓ Merged!
+https://gitlab.example/group/qa-demo/-/merge_requests/7
+notice: --allow-missing-qa waived "QA sign-off is pending."
+verified: https://gitlab.example/group/qa-demo/-/merge_requests/7 is open and mergeable, with a successful pipeline at head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+Exit status: 0
+GitLab MR read: CI green, description present=True, state=opened, head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+GitLab MR read: CI green, description present=True, state=opened, head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+GitLab merge request: sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+GitLab MR read: CI green, description present=True, state=merged, head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+Forge merge requests: 1
+Forge landed: yes
+
+[attended-waiver/failed-gitlab-pipeline]
+Fixture: qa-evidence-dir is unconfigured
+CI: red
+PR body: 'QA sign-off is pending.'
+$ bin/fm-pr-merge.sh task-x1 https://gitlab.example/group/qa-demo/-/merge_requests/7 --allow-missing-qa
+armed: state/task-x1.check.sh
+notice: --allow-missing-qa waived "QA sign-off is pending."
+error: refusing to merge https://gitlab.example/group/qa-demo/-/merge_requests/7
+  - the head pipeline status is "failed", not success
+Exit status: 1
+GitLab MR read: CI red, description present=True, state=opened, head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+Forge merge requests: 0
+Forge landed: no
+
+[attended-waiver/unrelated-forge-override]
+Fixture: qa-evidence-dir is unconfigured
+CI: green
+PR body: 'QA sign-off is pending.'
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/qa-demo/pull/12 --attended-override
+armed: state/task-x1.check.sh
+error: refusing to merge https://github.com/example/qa-demo/pull/12
+  - outstanding review condition: "QA sign-off is pending."
+  - QA evidence needed. Searched folder "(unconfigured)" for qa-*.md,
+    URL https://github.com/example/qa-demo/pull/12, full head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, Reviewer: QA Engineer and Verdict: PASS.
+    - config/qa-evidence-dir is absent or unreadable
+    Use attended --allow-missing-qa only for the captain's explicit word on this pull request.
+Exit status: 1
+GitHub live PR read: CI green, body requested=True, head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+Forge merge requests: 0
+Forge landed: no
+
+[attended-waiver/waiver-after-separator]
+Fixture: qa-evidence-dir is unconfigured
+CI: green
+PR body: 'QA sign-off is pending.'
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/qa-demo/pull/12 -- --allow-missing-qa
+error: --allow-missing-qa must appear before the extra forge arguments
+Exit status: 1
+Forge merge requests: 0
+Forge landed: no
+
+[attended-waiver/away-with-grant]
+Fixture: away record with a task-specific merge grant
+CI: green
+PR body: 'QA sign-off is pending.'
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/qa-demo/pull/12 --allow-missing-qa
+error: --allow-missing-qa is attended-only and is refused while the away-posture record exists
+Exit status: 2
+Forge merge requests: 0
+Forge landed: no
+
+[attended-waiver/away-published-during-read]
+Fixture: away record with a task-specific merge grant, published during live PR read
+CI: green
+PR body: 'QA sign-off is pending.'
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/qa-demo/pull/12 --allow-missing-qa
+armed: state/task-x1.check.sh
+notice: --allow-missing-qa waived "QA sign-off is pending."
+verified: https://github.com/example/qa-demo/pull/12 is open and mergeable, with every required check green at head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+error: --allow-missing-qa is attended-only and is refused while the away-posture record exists
+Exit status: 2
+GitHub live PR read: CI green, body requested=True, head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+Forge merge requests: 0
+Forge landed: no
+
+[unreadable-body/github-malformed-body]
+Fixture: qa-evidence-dir is unconfigured
+CI: green
+PR body: {'invalid': 'QA sign-off is pending.'}
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/qa-demo/pull/12 --allow-missing-qa
+armed: state/task-x1.check.sh
+error: could not read the GitHub pull request state before merging
+Exit status: 1
+GitHub live PR read: CI green, body requested=True, head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+Forge merge requests: 0
+Forge landed: no
+
+[unreadable-body/gitlab-malformed-description]
+Fixture: qa-evidence-dir is unconfigured
+CI: green
+PR body: {'invalid': 'QA sign-off is pending.'}
+$ bin/fm-pr-merge.sh task-x1 https://gitlab.example/group/qa-demo/-/merge_requests/7 --allow-missing-qa
+armed: state/task-x1.check.sh
+error: could not read the GitLab merge request state before merging
+Exit status: 1
+GitLab MR read: CI green, description present=True, state=opened, head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+Forge merge requests: 0
+Forge landed: no
+
+[queue-retry/accepted-still-open]
+Fixture: qa-evidence-dir is unconfigured
+CI: green
+PR body: 'QA sign-off is pending.'
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/qa-demo/pull/12 --allow-missing-qa
+armed: state/task-x1.check.sh
+notice: --allow-missing-qa waived "QA sign-off is pending."
+verified: https://github.com/example/qa-demo/pull/12 is open and mergeable, with every required check green at head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+error: GitHub merge outcome was not successful: state=OPEN, merged=false, isInMergeQueue=false
+error: base branch main requires the merge queue; retry with: bin/fm-pr-merge.sh task-x1 https://github.com/example/qa-demo/pull/12 --attended-override -- --auto --squash
+error: if QA is still owed at retry time, explicitly add --allow-missing-qa before -- while attended
+Exit status: 1
+GitHub live PR read: CI green, body requested=True, head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+GitHub mergePullRequest: method=SQUASH, expectedHeadOid=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+GitHub outcome: state=OPEN, isInMergeQueue=false
+GitHub branch rules: merge queue / SQUASH
+Forge merge requests: 1
+Forge landed: no
+
+[queue-retry/merge-request-rejected]
+Fixture: qa-evidence-dir is unconfigured
+CI: green
+PR body: 'QA sign-off is pending.'
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/qa-demo/pull/12 --allow-missing-qa
+armed: state/task-x1.check.sh
+notice: --allow-missing-qa waived "QA sign-off is pending."
+verified: https://github.com/example/qa-demo/pull/12 is open and mergeable, with every required check green at head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+GraphQL: Base branch requires the merge queue
+error: GitHub merge outcome was not successful: state=OPEN, merged=false, isInMergeQueue=false
+error: base branch main requires the merge queue; retry with: bin/fm-pr-merge.sh task-x1 https://github.com/example/qa-demo/pull/12 --attended-override -- --auto --squash
+error: if QA is still owed at retry time, explicitly add --allow-missing-qa before -- while attended
+Exit status: 1
+GitHub live PR read: CI green, body requested=True, head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+GitHub mergePullRequest: method=SQUASH, expectedHeadOid=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+GitHub outcome: state=OPEN, isInMergeQueue=false
+GitHub branch rules: merge queue / SQUASH
+Forge merge requests: 1
+Forge landed: no
+
