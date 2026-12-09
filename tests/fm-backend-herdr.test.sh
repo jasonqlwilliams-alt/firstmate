@@ -1413,6 +1413,20 @@ test_container_ensure_reuses_existing_workspace() {
   [ "$out" = $'fmtest:w9\t' ] || fail "container_ensure should reuse the existing firstmate workspace id with an EMPTY seeded-tab field (an ADOPTED workspace is never a prune candidate), got '$out'"
   assert_not_contains "$(cat "$log")" $'\x1f''workspace'$'\x1f''create' "container_ensure should not create a workspace that already exists"
   pass "fm_backend_herdr_container_ensure: reuses an existing firstmate workspace without recreating it, and reports no seeded default tab (adopted, not created)"
+
+  : > "$log"
+  printf '0\n' > "$resp/.count"
+  printf '%s\n' '{"result":{"workspaces":[{"workspace_id":"w9","label":"2ndmate-ios"},false]}}' > "$resp/3.out"
+  printf '%s\n' '{"result":{"workspace":{"workspace_id":"w10"}}}' > "$resp/4.out"
+  mkdir -p "$dir/ios"
+  printf 'ios\n' > "$dir/ios/.fm-secondmate-home"
+  out=$(PATH="$fb:$PATH" FM_HOME="$dir/ios" FM_HERDR_LOG="$log" FM_HERDR_RESPONSES="$resp" \
+    FM_HERDR_SCRIPT_STATUS=1 HERDR_SESSION=fmtest \
+    bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_container_ensure /tmp other-home' "$ROOT") \
+    || fail "container_ensure should reuse the secondmate workspace found before a malformed inventory record"
+  assert_equals $'fmtest:w9\t' "$out" "the already-listed workspace should be reused without a seeded tab"
+  assert_not_contains "$(cat "$log")" $'\x1f''workspace'$'\x1f''create' "a later malformed record authorized a duplicate workspace"
+  pass "fm_backend_herdr_container_ensure: reuses the workspace found before a malformed inventory record"
 }
 
 test_create_task_refuses_duplicate_label() {
@@ -1466,6 +1480,18 @@ test_create_task_refuses_duplicate_label_when_agent_live() {
   assert_not_contains "$(cat "$log")" $'\x1f''tab'$'\x1f''create' "create_task must not create a replacement tab when the duplicate is live"
   assert_not_contains "$(cat "$log")" $'\x1f''pane'$'\x1f''close' "create_task must not close a live agent's pane"
   pass "fm_backend_herdr_create_task: a same-labeled tab with a live (even idle) registered agent still refuses exactly as before"
+
+  : > "$log"
+  printf '0\n' > "$resp/.count"
+  printf '%s\n' 'herdr: fixture could not inspect the process' > "$resp/5.err"
+  printf '1\n' > "$resp/5.exit"
+  if out=$(PATH="$fb:$PATH" FM_HERDR_LOG="$log" FM_HERDR_RESPONSES="$resp" \
+    bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_create_task fmtest:w1 fm-dup1 /tmp/proj' "$ROOT" 2>&1); then
+    fail "create_task accepted a registered duplicate after process inspection failed"
+  fi
+  assert_equals "error: herdr tab 'fm-dup1' already exists in workspace w1 (session fmtest)" \
+    "$out" "a process inspection error should leave the duplicate-label refusal intact"
+  assert_not_contains "$(cat "$log")" $'\x1f''tab'$'\x1f''create' "failed process inspection authorized replacement"
 }
 
 test_create_task_refuses_when_any_duplicate_label_is_live() {

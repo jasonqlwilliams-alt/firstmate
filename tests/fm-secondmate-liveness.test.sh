@@ -615,6 +615,23 @@ SH
   pass "sweep: a brief directory that vanishes during launch reports the underlying directory error"
 }
 
+test_traced_spawn_preserves_secondmate_path() {
+  local w fb tmuxfb log
+  w=$(new_world 'traced spawn')
+  add_sm_home "$w" sm1 firstmate:fm-sm1 pi
+  fb=$(make_toolchain "$w"); tmuxfb=$(make_liveness_tmux "$w")
+  log="$w/calls.log"; : > "$log"
+
+  PATH="$tmuxfb:$fb:$BASE_PATH" TMUX='' FM_BACKEND=tmux FM_HOME="$w/home" \
+    FM_TEST_PANE_CMD=missing FM_TMUX_CALL_LOG="$log" FM_SPAWN_NO_GUARD=1 \
+    bash -x "$ROOT/bin/fm-spawn.sh" sm1 --secondmate > "$w/spawn.out" 2> "$w/spawn.trace" \
+    || fail "traced secondmate spawn failed: $(tail -n 15 "$w/spawn.trace")"
+  assert_equals "$w/sm1" "$(sed -n 's/^home=//p' "$w/home/state/sm1.meta")" \
+    "the published home must contain only the resolved path"
+  assert_contains "$(cat "$w/spawn.out")" "worktree=$w/sm1" "spawn did not report the resolved secondmate worktree"
+  pass "spawn: shell tracing preserves the resolved secondmate path"
+}
+
 test_sweep_reports_state_directory_failure() {
   local mode w fb tmuxfb log state out line real_mkdir cause
   real_mkdir=$(PATH=$BASE_PATH type -P mkdir) || fail "could not locate mkdir on the test PATH"
@@ -897,6 +914,7 @@ test_sweep_reports_exit_status_without_output
 test_sweep_reports_home_traversal_failure
 test_sweep_reports_task_temp_creation_failure
 test_sweep_reports_vanished_brief_directory
+test_traced_spawn_preserves_secondmate_path
 test_sweep_reports_state_directory_failure
 test_sweep_reports_retained_temp_root_after_failed_recovery
 test_sweep_names_spawn_error_over_earlier_advisory

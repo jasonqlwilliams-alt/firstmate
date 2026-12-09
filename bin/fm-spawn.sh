@@ -2661,17 +2661,17 @@ rovo_config_override_flag() {
 }
 
 spawn_setup_step() {  # <failure context> <command> [<args>...]
-  local context=$1 output
+  local context=$1 diagnostic
   shift
   if [ "$KIND" != secondmate ]; then
     "$@"
     return $?
   fi
   # Startup keeps the first error line when the remote wrapper or rollback adds context.
-  if output=$("$@" 2>&1); then
-    printf '%s' "$output"
+  if { diagnostic=$("$@" 2>&1 1>&3 3>&-); } 3>&1; then
+    [ -z "$diagnostic" ] || printf '%s\n' "$diagnostic" >&2
   else
-    printf 'error: %s%s\n' "$context" "${output:+: $output}" >&2
+    printf 'error: %s%s\n' "$context" "${diagnostic:+: $diagnostic}" >&2
     return 1
   fi
 }

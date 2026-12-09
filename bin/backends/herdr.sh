@@ -2000,12 +2000,7 @@ fm_backend_herdr_workspace_find_all() {  # <session> [diagnosed]
   # ALWAYS return empty and every spawn mint a fresh "firstmate" workspace
   # (the workspace leak).
   printf '%s' "$list" | jq -r --arg want "$label" \
-    '.result.workspaces[]? | select(.label == $want) | .workspace_id' 2>/dev/null || {
-    if [ "$diagnostics" = diagnosed ]; then
-      echo "error: could not parse herdr workspace list output for session '$session'" >&2
-    fi
-    return 1
-  }
+    '.result.workspaces[]? | select(.label == $want) | .workspace_id' 2>/dev/null || [ "$diagnostics" = diagnosed ]
 }
 
 # fm_backend_herdr_workspace_find: this HOME's own workspace id inside
@@ -2454,25 +2449,12 @@ fm_backend_herdr_pane_process_state() {  # <session> <pane_id>
 fm_backend_herdr_pane_process_state_sample() {  # <session> <pane_id>
   local session=$1 pane_id=$2 info shell_pid count i pid name argv0 args verdict
   local others=0 ps_bin rows
-  if [ "${herdr_husk_diagnostics:-0}" = 1 ]; then
-    if ! fm_backend_herdr_cli_diagnosed "$session" pane process-info --pane "$pane_id"; then
-      printf 'error: herdr pane process-info for %s:%s failed: %s\n' "$session" "$pane_id" "$FM_BACKEND_HERDR_CLI_REASON" >&2
-      printf 'unreadable'
-      return 0
-    fi
-    info=$FM_BACKEND_HERDR_CLI_OUT
-  else
-    info=$(fm_backend_herdr_cli "$session" pane process-info --pane "$pane_id" 2>/dev/null) \
-      || { printf 'unreadable'; return 0; }
-  fi
+  info=$(fm_backend_herdr_cli "$session" pane process-info --pane "$pane_id" 2>/dev/null) \
+    || { printf 'unreadable'; return 0; }
   printf '%s' "$info" | jq -e --arg pane "$pane_id" '
     .result.type == "pane_process_info"
     and .result.process_info.pane_id == $pane
-  ' >/dev/null 2>&1 || {
-    fm_backend_herdr_report_probe_failure "pane process-info for $session:$pane_id" "$info" 0
-    printf 'unreadable'
-    return 0
-  }
+  ' >/dev/null 2>&1 || { printf 'unreadable'; return 0; }
   shell_pid=$(printf '%s' "$info" | jq -er \
     '.result.process_info.shell_pid | select(type == "number" and . > 1) | floor' 2>/dev/null) \
     || { printf 'unreadable'; return 0; }
