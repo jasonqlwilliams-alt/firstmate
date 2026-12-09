@@ -1,0 +1,403 @@
+Firstmate merge CLI with real gh 2.100.0 and glab 1.80.0 against a loopback HTTPS forge emulator.
+All requests, commit IDs, task state and receipts are synthetic. No upstream API requests.
+glab 1.80.0 serializes a null API description as an empty string. The separate fixture regression supplies literal null at the CLI JSON boundary.
+Disposable watcher warnings omitted from transcripts. <sandbox> replaces the fixture path.
+
+=== green GitHub with pending QA and no configured folder [target] ===
+$ bin/fm-pr-merge.sh task-synthetic https://github.com/example/repo/pull/12
+Synthetic forge input: body="Independent QA is pending.", CI=green
+exit=1
+armed: state/task-synthetic.check.sh
+error: refusing to merge https://github.com/example/repo/pull/12
+  - QA or review mention: "Independent QA is pending."
+  - QA evidence needed. Searched folder "(unconfigured)" for qa-*.md,
+    URL https://github.com/example/repo/pull/12, full head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, Reviewer: QA Engineer and Verdict: PASS.
+    - config/qa-evidence-dir is absent or unreadable
+    Use attended --allow-missing-qa only for the captain's explicit word on this pull request.
+Local forge: ["github read", "OPEN", "body requested"]
+Local forge landed state: open
+Observed expected exit, messages, and forge state.
+
+=== green GitLab with pending review and no configured folder [target] ===
+$ bin/fm-pr-merge.sh task-synthetic https://gitlab.example/group/subgroup/project/-/merge_requests/7
+Synthetic forge input: body="Captain review remains pending.", CI=green
+exit=1
+armed: state/task-synthetic.check.sh
+error: refusing to merge https://gitlab.example/group/subgroup/project/-/merge_requests/7
+  - QA or review mention: "Captain review remains pending."
+  - QA evidence needed. Searched folder "(unconfigured)" for qa-*.md,
+    URL https://gitlab.example/group/subgroup/project/-/merge_requests/7, full head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, Reviewer: QA Engineer and Verdict: PASS.
+    - config/qa-evidence-dir is absent or unreadable
+    Use attended --allow-missing-qa only for the captain's explicit word on this pull request.
+Local forge: ["gitlab read", "opened", "description", "Captain review remains pending."]
+Local forge landed state: open
+Observed expected exit, messages, and forge state.
+
+=== ordinary GitHub body [target] ===
+$ bin/fm-pr-merge.sh task-synthetic https://github.com/example/repo/pull/12
+Synthetic forge input: body="Updates release packaging.", CI=green
+exit=0
+armed: state/task-synthetic.check.sh
+verified: https://github.com/example/repo/pull/12 is merged (state=MERGED, merged=true, isInMergeQueue=false)
+verified: https://github.com/example/repo/pull/12 is open and mergeable, with every required check green at head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+Local forge: ["github read", "OPEN", "body requested"]
+Local forge: ["github read", "OPEN", "body not requested"]
+Local forge: ["github mutation", {"input": {"pullRequestId": "pr-id", "expectedHeadOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "mergeMethod": "SQUASH"}}]
+Local forge: ["github read", "MERGED", "body not requested"]
+Local forge landed state: merged
+Observed expected exit, messages, and forge state.
+
+=== sole plain-language condition [target] ===
+$ bin/fm-pr-merge.sh task-synthetic https://github.com/example/repo/pull/12
+Synthetic forge input: body="Independent quality assurance must pass before merge.", CI=green
+exit=1
+armed: state/task-synthetic.check.sh
+error: refusing to merge https://github.com/example/repo/pull/12
+  - QA or review mention: "Independent quality assurance must pass before merge."
+  - QA evidence needed. Searched folder "(unconfigured)" for qa-*.md,
+    URL https://github.com/example/repo/pull/12, full head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, Reviewer: QA Engineer and Verdict: PASS.
+    - config/qa-evidence-dir is absent or unreadable
+    Use attended --allow-missing-qa only for the captain's explicit word on this pull request.
+Local forge: ["github read", "OPEN", "body requested"]
+Local forge landed state: open
+Observed expected exit, messages, and forge state.
+
+=== sole plain-language condition [target] ===
+$ bin/fm-pr-merge.sh task-synthetic https://github.com/example/repo/pull/12
+Synthetic forge input: body="The release lead must have signed off before merge.", CI=green
+exit=1
+armed: state/task-synthetic.check.sh
+error: refusing to merge https://github.com/example/repo/pull/12
+  - QA or review mention: "The release lead must have signed off before merge."
+  - QA evidence needed. Searched folder "(unconfigured)" for qa-*.md,
+    URL https://github.com/example/repo/pull/12, full head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, Reviewer: QA Engineer and Verdict: PASS.
+    - config/qa-evidence-dir is absent or unreadable
+    Use attended --allow-missing-qa only for the captain's explicit word on this pull request.
+Local forge: ["github read", "OPEN", "body requested"]
+Local forge landed state: open
+Observed expected exit, messages, and forge state.
+Receipt candidates: linked outside, nested, wrong filename, wrong URL, stale head, wrong reviewer, FIFO
+
+=== excluded and mismatched GitHub receipts [target] ===
+$ bin/fm-pr-merge.sh task-synthetic https://github.com/example/repo/pull/12
+Synthetic forge input: body="Independent QA is pending.", CI=green
+Filesystem observer: excluded receipt candidates produced no open/read events
+exit=1
+armed: state/task-synthetic.check.sh
+error: refusing to merge https://github.com/example/repo/pull/12
+  - QA or review mention: "Independent QA is pending."
+  - QA evidence needed. Searched folder "<sandbox>/evidence" for qa-*.md,
+    URL https://github.com/example/repo/pull/12, full head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, Reviewer: QA Engineer and Verdict: PASS.
+    - qa-stale.md: other or ambiguous head 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+    - qa-wrong-reviewer.md: Reviewer must be QA Engineer
+    Use attended --allow-missing-qa only for the captain's explicit word on this pull request.
+Local forge: ["github read", "OPEN", "body requested"]
+Local forge landed state: open
+Observed expected exit, messages, and forge state.
+Receipt candidates: Markdown-formatted PASS for the exact request and head, unreadable sibling
+Additional receipt: matching PASS with conditions
+
+=== valid GitHub receipt beside a qualified verdict [target] ===
+$ bin/fm-pr-merge.sh task-synthetic https://github.com/example/repo/pull/12
+Synthetic forge input: body="Independent QA is pending.", CI=green
+exit=1
+armed: state/task-synthetic.check.sh
+error: refusing to merge https://github.com/example/repo/pull/12
+  - QA or review mention: "Independent QA is pending."
+  - QA evidence needed. Searched folder "<sandbox>/evidence" for qa-*.md,
+    URL https://github.com/example/repo/pull/12, full head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, Reviewer: QA Engineer and Verdict: PASS.
+    - qa-qualified.md: qualified or non-pass verdict 'PASS with conditions'
+    - qa-unreadable.md: could not read candidate receipt
+    Use attended --allow-missing-qa only for the captain's explicit word on this pull request.
+Local forge: ["github read", "OPEN", "body requested"]
+Local forge landed state: open
+Observed expected exit, messages, and forge state.
+Receipt candidates: Markdown-formatted PASS for the exact request and head, unreadable sibling
+
+=== github with a valid Markdown receipt at the live head [target] ===
+$ bin/fm-pr-merge.sh task-synthetic https://github.com/example/repo/pull/12
+Synthetic forge input: body="Independent QA is pending.", CI=green
+exit=0
+armed: state/task-synthetic.check.sh
+verified: https://github.com/example/repo/pull/12 is merged (state=MERGED, merged=true, isInMergeQueue=false)
+verified: https://github.com/example/repo/pull/12 is open and mergeable, with every required check green at head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+Local forge: ["github read", "OPEN", "body requested"]
+Local forge: ["github read", "OPEN", "body not requested"]
+Local forge: ["github mutation", {"input": {"pullRequestId": "pr-id", "expectedHeadOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "mergeMethod": "SQUASH"}}]
+Local forge: ["github read", "MERGED", "body not requested"]
+Local forge landed state: merged
+Observed expected exit, messages, and forge state.
+Receipt candidates: Markdown-formatted PASS for the exact request and head, unreadable sibling
+
+=== gitlab with a valid Markdown receipt at the live head [target] ===
+$ bin/fm-pr-merge.sh task-synthetic https://gitlab.example/group/subgroup/project/-/merge_requests/7
+Synthetic forge input: body="Independent QA is pending.", CI=green
+exit=0
+armed: state/task-synthetic.check.sh
+✓ Pipeline succeeded.
+✓ Merged!
+https://gitlab.example/group/subgroup/project/-/merge_requests/7
+verified: https://gitlab.example/group/subgroup/project/-/merge_requests/7 is open and mergeable, with a successful pipeline at head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+Local forge: ["gitlab read", "opened", "description", "Independent QA is pending."]
+Local forge: ["gitlab read", "opened", "description", "Independent QA is pending."]
+Local forge: ["gitlab mutation", {"auto_merge": true, "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]
+Local forge: ["gitlab read", "merged", "description", "Independent QA is pending."]
+Local forge landed state: merged
+Observed expected exit, messages, and forge state.
+
+=== pending QA after unclosed quoted fence prior to fix [before] ===
+$ bin/fm-pr-merge.sh task-synthetic https://github.com/example/repo/pull/12
+Synthetic forge input: body="> ```text\n> Example transcript\n\nIndependent QA is pending.", CI=green
+exit=0
+armed: state/task-synthetic.check.sh
+verified: https://github.com/example/repo/pull/12 is merged (state=MERGED, merged=true, isInMergeQueue=false)
+verified: https://github.com/example/repo/pull/12 is open and mergeable, with every required check green at head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+Local forge: ["github read", "OPEN", "body requested"]
+Local forge: ["github read", "OPEN", "body not requested"]
+Local forge: ["github mutation", {"input": {"pullRequestId": "pr-id", "expectedHeadOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "mergeMethod": "SQUASH"}}]
+Local forge: ["github read", "MERGED", "body not requested"]
+Local forge landed state: merged
+Observed expected exit, messages, and forge state.
+
+=== pending QA after unclosed quoted fence on original fix [original-fix] ===
+$ bin/fm-pr-merge.sh task-synthetic https://github.com/example/repo/pull/12
+Synthetic forge input: body="> ```text\n> Example transcript\n\nIndependent QA is pending.", CI=green
+exit=1
+armed: state/task-synthetic.check.sh
+error: refusing to merge https://github.com/example/repo/pull/12
+  - outstanding review condition: "Independent QA is pending."
+  - QA evidence needed. Searched folder "(unconfigured)" for qa-*.md,
+    URL https://github.com/example/repo/pull/12, full head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, Reviewer: QA Engineer and Verdict: PASS.
+    - config/qa-evidence-dir is absent or unreadable
+    Use attended --allow-missing-qa only for the captain's explicit word on this pull request.
+Local forge: ["github read", "OPEN", "body requested"]
+Local forge landed state: open
+Observed expected exit, messages, and forge state.
+
+=== pending QA after unclosed quoted fence on final head [target] ===
+$ bin/fm-pr-merge.sh task-synthetic https://github.com/example/repo/pull/12
+Synthetic forge input: body="> ```text\n> Example transcript\n\nIndependent QA is pending.", CI=green
+exit=1
+armed: state/task-synthetic.check.sh
+error: refusing to merge https://github.com/example/repo/pull/12
+  - QA or review mention: "Independent QA is pending."
+  - QA evidence needed. Searched folder "(unconfigured)" for qa-*.md,
+    URL https://github.com/example/repo/pull/12, full head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, Reviewer: QA Engineer and Verdict: PASS.
+    - config/qa-evidence-dir is absent or unreadable
+    Use attended --allow-missing-qa only for the captain's explicit word on this pull request.
+Local forge: ["github read", "OPEN", "body requested"]
+Local forge landed state: open
+Observed expected exit, messages, and forge state.
+
+=== literal settled sentence prior to fix [before] ===
+$ bin/fm-pr-merge.sh task-synthetic https://github.com/example/repo/pull/12
+Synthetic forge input: body="QA is not required before merge.", CI=green
+exit=1
+armed: state/task-synthetic.check.sh
+error: refusing to merge https://github.com/example/repo/pull/12
+  - outstanding review condition: "QA is not required before merge."
+  - QA evidence needed. Searched folder "(unconfigured)" for qa-*.md,
+    URL https://github.com/example/repo/pull/12, full head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, Reviewer: QA Engineer and Verdict: PASS.
+    - config/qa-evidence-dir is absent or unreadable
+    Use attended --allow-missing-qa only for the captain's explicit word on this pull request.
+Local forge: ["github read", "OPEN", "body requested"]
+Local forge landed state: open
+Observed expected exit, messages, and forge state.
+
+=== literal settled sentence on original fix [original-fix] ===
+$ bin/fm-pr-merge.sh task-synthetic https://github.com/example/repo/pull/12
+Synthetic forge input: body="QA is not required before merge.", CI=green
+exit=0
+armed: state/task-synthetic.check.sh
+verified: https://github.com/example/repo/pull/12 is merged (state=MERGED, merged=true, isInMergeQueue=false)
+verified: https://github.com/example/repo/pull/12 is open and mergeable, with every required check green at head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+Local forge: ["github read", "OPEN", "body requested"]
+Local forge: ["github read", "OPEN", "body not requested"]
+Local forge: ["github mutation", {"input": {"pullRequestId": "pr-id", "expectedHeadOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "mergeMethod": "SQUASH"}}]
+Local forge: ["github read", "MERGED", "body not requested"]
+Local forge landed state: merged
+Observed expected exit, messages, and forge state.
+
+=== literal settled sentence under final recorded mention rule [target] ===
+$ bin/fm-pr-merge.sh task-synthetic https://github.com/example/repo/pull/12
+Synthetic forge input: body="QA is not required before merge.", CI=green
+exit=1
+armed: state/task-synthetic.check.sh
+error: refusing to merge https://github.com/example/repo/pull/12
+  - QA or review mention: "QA is not required before merge."
+  - QA evidence needed. Searched folder "(unconfigured)" for qa-*.md,
+    URL https://github.com/example/repo/pull/12, full head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, Reviewer: QA Engineer and Verdict: PASS.
+    - config/qa-evidence-dir is absent or unreadable
+    Use attended --allow-missing-qa only for the captain's explicit word on this pull request.
+Local forge: ["github read", "OPEN", "body requested"]
+Local forge landed state: open
+Observed expected exit, messages, and forge state.
+
+=== exact first-line marker under final recorded mention rule [target] ===
+$ bin/fm-pr-merge.sh task-synthetic https://github.com/example/repo/pull/12
+Synthetic forge input: body="QA: not required\n\nIndependent QA is pending.", CI=green
+exit=0
+armed: state/task-synthetic.check.sh
+verified: https://github.com/example/repo/pull/12 is merged (state=MERGED, merged=true, isInMergeQueue=false)
+verified: https://github.com/example/repo/pull/12 is open and mergeable, with every required check green at head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+Local forge: ["github read", "OPEN", "body requested"]
+Local forge: ["github read", "OPEN", "body not requested"]
+Local forge: ["github mutation", {"input": {"pullRequestId": "pr-id", "expectedHeadOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "mergeMethod": "SQUASH"}}]
+Local forge: ["github read", "MERGED", "body not requested"]
+Local forge landed state: merged
+Observed expected exit, messages, and forge state.
+
+=== first-line marker inside an example is ineffective [target] ===
+$ bin/fm-pr-merge.sh task-synthetic https://github.com/example/repo/pull/12
+Synthetic forge input: body="```\nQA: not required\n```\nIndependent QA is pending.", CI=green
+exit=1
+armed: state/task-synthetic.check.sh
+error: refusing to merge https://github.com/example/repo/pull/12
+  - QA or review mention: "QA: not required"
+  - QA or review mention: "Independent QA is pending."
+  - QA evidence needed. Searched folder "(unconfigured)" for qa-*.md,
+    URL https://github.com/example/repo/pull/12, full head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, Reviewer: QA Engineer and Verdict: PASS.
+    - config/qa-evidence-dir is absent or unreadable
+    Use attended --allow-missing-qa only for the captain's explicit word on this pull request.
+Local forge: ["github read", "OPEN", "body requested"]
+Local forge landed state: open
+Observed expected exit, messages, and forge state.
+
+=== github attended waiver [target] ===
+$ bin/fm-pr-merge.sh task-synthetic https://github.com/example/repo/pull/12 --allow-missing-qa
+Synthetic forge input: body="Independent QA is pending.", CI=green
+exit=0
+armed: state/task-synthetic.check.sh
+verified: https://github.com/example/repo/pull/12 is merged (state=MERGED, merged=true, isInMergeQueue=false)
+notice: --allow-missing-qa waived "Independent QA is pending."
+verified: https://github.com/example/repo/pull/12 is open and mergeable, with every required check green at head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+Local forge: ["github read", "OPEN", "body requested"]
+Local forge: ["github read", "OPEN", "body not requested"]
+Local forge: ["github mutation", {"input": {"pullRequestId": "pr-id", "expectedHeadOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "mergeMethod": "SQUASH"}}]
+Local forge: ["github read", "MERGED", "body not requested"]
+Local forge landed state: merged
+Observed expected exit, messages, and forge state.
+
+=== gitlab attended waiver [target] ===
+$ bin/fm-pr-merge.sh task-synthetic https://gitlab.example/group/subgroup/project/-/merge_requests/7 --allow-missing-qa
+Synthetic forge input: body="Independent QA is pending.", CI=green
+exit=0
+armed: state/task-synthetic.check.sh
+✓ Pipeline succeeded.
+✓ Merged!
+https://gitlab.example/group/subgroup/project/-/merge_requests/7
+notice: --allow-missing-qa waived "Independent QA is pending."
+verified: https://gitlab.example/group/subgroup/project/-/merge_requests/7 is open and mergeable, with a successful pipeline at head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+Local forge: ["gitlab read", "opened", "description", "Independent QA is pending."]
+Local forge: ["gitlab read", "opened", "description", "Independent QA is pending."]
+Local forge: ["gitlab mutation", {"auto_merge": true, "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]
+Local forge: ["gitlab read", "merged", "description", "Independent QA is pending."]
+Local forge landed state: merged
+Observed expected exit, messages, and forge state.
+
+=== GitLab attended waiver with failed pipeline [target] ===
+$ bin/fm-pr-merge.sh task-synthetic https://gitlab.example/group/subgroup/project/-/merge_requests/7 --allow-missing-qa
+Synthetic forge input: body="Independent QA is pending.", CI=red
+exit=1
+armed: state/task-synthetic.check.sh
+notice: --allow-missing-qa waived "Independent QA is pending."
+error: refusing to merge https://gitlab.example/group/subgroup/project/-/merge_requests/7
+  - the head pipeline status is "failed", not success
+Local forge: ["gitlab read", "opened", "description", "Independent QA is pending."]
+Local forge landed state: open
+Observed expected exit, messages, and forge state.
+
+=== GitHub waiver placed after forge-argument separator [target] ===
+$ bin/fm-pr-merge.sh task-synthetic https://github.com/example/repo/pull/12 -- --allow-missing-qa
+Synthetic forge input: body="Independent QA is pending.", CI=green
+exit=1
+error: --allow-missing-qa must appear before the extra forge arguments
+Local forge landed state: open
+Observed expected exit, messages, and forge state.
+
+=== GitHub waiver supplied with a value [target] ===
+$ bin/fm-pr-merge.sh task-synthetic https://github.com/example/repo/pull/12 --allow-missing-qa=true
+Synthetic forge input: body="Independent QA is pending.", CI=green
+exit=2
+error: --allow-missing-qa takes no value
+Local forge landed state: open
+Observed expected exit, messages, and forge state.
+Away posture: active with an ordinary merge grant for this task
+
+=== GitHub waiver attempted while away with a merge grant [target] ===
+$ bin/fm-pr-merge.sh task-synthetic https://github.com/example/repo/pull/12 --allow-missing-qa
+Synthetic forge input: body="Independent QA is pending.", CI=green
+exit=2
+error: --allow-missing-qa is attended-only and is refused while the away-posture record exists
+Local forge landed state: open
+Observed expected exit, messages, and forge state.
+Captain hold: active for this task
+
+=== GitHub waiver attempted with an active captain hold [target] ===
+$ bin/fm-pr-merge.sh task-synthetic https://github.com/example/repo/pull/12 --allow-missing-qa
+Synthetic forge input: body="Independent QA is pending.", CI=green
+exit=1
+armed: state/task-synthetic.check.sh
+error: task task-synthetic is still held for the captain; release it before merging
+Local forge landed state: open
+Observed expected exit, messages, and forge state.
+
+=== GitHub merge queue retry preserves waiver guidance [target] ===
+$ bin/fm-pr-merge.sh task-synthetic https://github.com/example/repo/pull/12 --allow-missing-qa
+Synthetic forge input: body="Independent QA is pending.", CI=green
+exit=1
+armed: state/task-synthetic.check.sh
+notice: --allow-missing-qa waived "Independent QA is pending."
+verified: https://github.com/example/repo/pull/12 is open and mergeable, with every required check green at head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+error: GitHub merge outcome was not successful: state=OPEN, merged=false, isInMergeQueue=false
+error: base branch main requires the merge queue; retry with: <worktree>/bin/fm-pr-merge.sh task-synthetic https://github.com/example/repo/pull/12 --attended-override -- --auto --squash
+error: if a QA receipt is still required at retry time, explicitly add --allow-missing-qa before -- while attended
+Local forge: ["github read", "OPEN", "body requested"]
+Local forge: ["github read", "OPEN", "body not requested"]
+Local forge: ["github mutation", {"input": {"pullRequestId": "pr-id", "expectedHeadOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "mergeMethod": "SQUASH"}}]
+Local forge: ["github read", "OPEN", "body not requested"]
+Local forge: ["github branch rules", "/repos/example/repo/rules/branches/main"]
+Local forge landed state: open
+Observed expected exit, messages, and forge state.
+
+=== GitLab API null description [target] ===
+$ bin/fm-pr-merge.sh task-synthetic https://gitlab.example/group/subgroup/project/-/merge_requests/7
+Synthetic forge input: body=null, CI=green
+exit=0
+armed: state/task-synthetic.check.sh
+✓ Pipeline succeeded.
+✓ Merged!
+https://gitlab.example/group/subgroup/project/-/merge_requests/7
+verified: https://gitlab.example/group/subgroup/project/-/merge_requests/7 is open and mergeable, with a successful pipeline at head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+Local forge: ["gitlab read", "opened", "description", null]
+Local forge: ["gitlab read", "opened", "description", null]
+Local forge: ["gitlab mutation", {"auto_merge": true, "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]
+Local forge: ["gitlab read", "merged", "description", null]
+Local forge landed state: merged
+Observed expected exit, messages, and forge state.
+
+=== GitLab API null description [target] ===
+$ bin/fm-pr-merge.sh task-synthetic https://gitlab.example/group/subgroup/project/-/merge_requests/7 --allow-missing-qa
+Synthetic forge input: body=null, CI=green
+exit=0
+armed: state/task-synthetic.check.sh
+✓ Pipeline succeeded.
+✓ Merged!
+https://gitlab.example/group/subgroup/project/-/merge_requests/7
+verified: https://gitlab.example/group/subgroup/project/-/merge_requests/7 is open and mergeable, with a successful pipeline at head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+Local forge: ["gitlab read", "opened", "description", null]
+Local forge: ["gitlab read", "opened", "description", null]
+Local forge: ["gitlab mutation", {"auto_merge": true, "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]
+Local forge: ["gitlab read", "merged", "description", null]
+Local forge landed state: merged
+Observed expected exit, messages, and forge state.
+
+=== GitHub unreadable body fails closed even with waiver [target] ===
+$ bin/fm-pr-merge.sh task-synthetic https://github.com/example/repo/pull/12 --allow-missing-qa
+Synthetic forge input: body={}, CI=green
+exit=1
+armed: state/task-synthetic.check.sh
+error: could not read the GitHub pull request state before merging
+Local forge: ["github read", "OPEN", "body requested"]
+Local forge landed state: open
+Observed expected exit, messages, and forge state.

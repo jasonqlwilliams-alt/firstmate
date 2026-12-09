@@ -1,0 +1,28 @@
+Original tests replayed through the Firstmate merge CLI using the repository’s synthetic forge-command fixtures.
+Both source snapshots ran the same test functions from commit 458c3d7b.
+Only unrelated sandbox watcher warnings were omitted from this transcript.
+
+=== 43c0ea2c (before follow-up) / test_qa_fence_ends_with_blockquote ===
+not ok - an unclosed quoted fence must not hide the pending condition after the quote: expected exit 1, got 0
+exit=1
+=== 458c3d7b (original follow-up) / test_qa_fence_ends_with_blockquote ===
+ok - fm-pr-merge checks conditions after a blockquote with an unclosed fence
+exit=0
+=== 43c0ea2c (before follow-up) / test_qa_not_required_before_merge ===
+not ok - explicitly unnecessary QA should allow the merge: error: refusing to merge https://github.com/example/repo/pull/12
+  - outstanding review condition: "QA is not required before merge."
+  - QA evidence needed. Searched folder "(unconfigured)" for qa-*.md,
+    URL https://github.com/example/repo/pull/12, full head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, Reviewer: QA Engineer and Verdict: PASS.
+    - config/qa-evidence-dir is absent or unreadable
+    Use attended --allow-missing-qa only for the captain's explicit word on this pull request.
+exit=1
+=== 458c3d7b (original follow-up) / test_qa_not_required_before_merge ===
+ok - fm-pr-merge treats QA explicitly unneeded before merge as settled
+exit=0
+=== 43c0ea2c (before follow-up) / test_qa_gitlab_null_description ===
+not ok - GitLab null description should be accepted as empty: error: refusing to merge https://gitlab.example/group/subgroup/project/-/merge_requests/7
+  - could not read the live pull request body for QA conditions
+exit=1
+=== 458c3d7b (original follow-up) / test_qa_gitlab_null_description ===
+ok - fm-pr-merge accepts an explicit null GitLab description as empty
+exit=0
