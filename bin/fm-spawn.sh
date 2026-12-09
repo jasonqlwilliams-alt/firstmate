@@ -2660,10 +2660,30 @@ rovo_config_override_flag() {
   printf -- '--config-override %s ' "$(shell_quote "$config_json")"
 }
 
+spawn_setup_step() {  # <failure context> <command> [<args>...]
+  local context=$1 diagnostic
+  shift
+  if [ "$KIND" != secondmate ]; then
+    "$@"
+    return $?
+  fi
+  # Startup keeps the first error line when the remote wrapper or rollback adds context.
+  if { diagnostic=$("$@" 2>&1 1>&3 3>&-); } 3>&1; then
+    [ -z "$diagnostic" ] || printf '%s\n' "$diagnostic" >&2
+  else
+    printf 'error: %s%s\n' "$context" "${diagnostic:+: $diagnostic}" >&2
+    return 1
+  fi
+}
+
+spawn_resolve_directory() {
+  cd "$1" && pwd -P
+}
+
 resolved_existing_dir() {
   local path=$1
   [ -d "$path" ] || { echo "error: firstmate home does not exist or is not a directory: $path" >&2; return 1; }
-  cd "$path" && pwd -P
+  spawn_setup_step "could not resolve firstmate home $path" spawn_resolve_directory "$path"
 }
 
 resolve_project_dir_arg() {
@@ -2688,8 +2708,8 @@ path_is_ancestor_of() {
 validate_firstmate_home_for_spawn() {
   local id=$1 home=$2 abs_home abs_active_home abs_root marker_id
   abs_home=$(resolved_existing_dir "$home") || return 1
-  abs_active_home=$(resolved_existing_dir "$FM_HOME")
-  abs_root=$(resolved_existing_dir "$FM_ROOT")
+  abs_active_home=$(resolved_existing_dir "$FM_HOME") || return 1
+  abs_root=$(resolved_existing_dir "$FM_ROOT") || return 1
   if [ "$abs_home" = "/" ]; then
     echo "error: secondmate home cannot be the filesystem root: $home" >&2
     return 1
@@ -2748,7 +2768,7 @@ validate_firstmate_operational_dirs() {
       return 1
     fi
     if [ -d "$dir" ]; then
-      abs_dir=$(cd "$dir" && pwd -P)
+      abs_dir=$(spawn_setup_step "could not resolve secondmate $name directory $dir" spawn_resolve_directory "$dir") || return 1
     elif [ -e "$dir" ]; then
       echo "error: secondmate $name path is not a directory: $dir" >&2
       return 1
@@ -2783,7 +2803,7 @@ if [ "$KIND" = secondmate ]; then
   WT="$PROJ_ABS"
   prepare_secondmate_home() {
     fm_config_inherit_destination_check "$PROJ_ABS" || return 1
-    mkdir -p "$PROJ_ABS/state" || return 1
+    spawn_setup_step "could not create secondmate state directory $PROJ_ABS/state" mkdir -p "$PROJ_ABS/state" || return 1
     if [ "${FM_SKIP_SECONDMATE_INHERIT:-0}" != 1 ]; then
       CONFIG_INHERIT_LOCK=$(fm_config_inherit_lock_path "$PROJ_ABS") || return 1
       fm_lock_try_acquire "$CONFIG_INHERIT_LOCK" || {
@@ -2820,10 +2840,7 @@ if [ "$KIND" = secondmate ]; then
   else
     echo "warning: secondmate $ID sync skipped before launch: primary default-branch commit cannot be resolved" >&2
   fi
-  mkdir -p "$PROJ_ABS/state" || {
-    echo "error: could not create secondmate state directory for $PROJ_ABS" >&2
-    exit 1
-  }
+  spawn_setup_step "could not create secondmate state directory $PROJ_ABS/state" mkdir -p "$PROJ_ABS/state" || exit 1
   if [ "${FM_SKIP_SECONDMATE_INHERIT:-0}" != 1 ]; then
     CONFIG_INHERIT_LOCK=$(fm_config_inherit_lock_path "$PROJ_ABS") || {
       echo "error: could not resolve secondmate inheritance lock for $PROJ_ABS" >&2
@@ -2993,7 +3010,8 @@ if [ "$KIND" = ship ]; then
   fi
 fi
 
-BRIEF_DIR_REAL=$(cd "$(dirname "$BRIEF")" && pwd -P)
+BRIEF_DIR_REAL=$(spawn_setup_step "could not resolve brief directory for $BRIEF" \
+  spawn_resolve_directory "$(dirname "$BRIEF")")
 BRIEF_REAL="$BRIEF_DIR_REAL/$(basename "$BRIEF")"
 
 # PROJ_ABS can still carry a symlinked path component (e.g. macOS's /tmp ->
@@ -4160,7 +4178,11 @@ fi
 if [ ! -d "$TASK_TMP/gotmp" ] &&
    ! task_tmp_mkdir_error=$(mkdir -- "$TASK_TMP/gotmp" 2>&1) &&
    ! { [ "$SPAWN_TASK_TMP_CREATED" != 1 ] && [ -d "$TASK_TMP/gotmp" ] && spawn_task_tmp_is_current; }; then
-  [ -z "$task_tmp_mkdir_error" ] || printf '%s\n' "$task_tmp_mkdir_error" >&2
+  if [ "$KIND" = secondmate ]; then
+    printf 'error: %s\n' "${task_tmp_mkdir_error:-could not create task temporary directory $TASK_TMP/gotmp}" >&2
+  elif [ -n "$task_tmp_mkdir_error" ]; then
+    printf '%s\n' "$task_tmp_mkdir_error" >&2
+  fi
   if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" = secondmate ] && ! spawn_task_tmp_is_current; then
     SPAWN_ENDPOINT_ABORT_CLEANUP=1
   fi
@@ -4171,8 +4193,8 @@ fi
 # state/<id>.turn-ended when the agent finishes a turn. Worktree-resident hooks
 # and token pointers stay out of git's view so they never block teardown's dirty
 # check or leak into a commit.
-mkdir -p "$STATE"
-STATE_REAL=$(cd "$STATE" && pwd -P)
+spawn_setup_step "could not create secondmate state directory $STATE" mkdir -p "$STATE"
+STATE_REAL=$(spawn_setup_step "could not resolve secondmate state directory $STATE" spawn_resolve_directory "$STATE")
 TURNEND="$STATE_REAL/$ID.turn-ended"
 exclude_path() {
   local rel=$1 EXCL

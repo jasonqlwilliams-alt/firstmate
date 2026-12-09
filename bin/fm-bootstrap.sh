@@ -52,10 +52,15 @@
 #          The summary leads with the first error: line when present and adds
 #          the final nonblank line if different. With no error: line, it uses
 #          the final nonblank line alone, or the spawn exit status if there is
-#          no such line. Selection preserves whitespace within each line and
-#          skips the task's retained-directory warning (docs/agent-control.md,
-#          Task temporary directories).
-#          See tests/fm-secondmate-liveness.test.sh for regression coverage.
+#          no such line. The summary preserves whitespace within each line
+#          and appends the task's retained-directory warning separately
+#          (docs/agent-control.md, Task temporary directories).
+#          Secondmate directory setup failures can supply the error: line
+#          with the failing filesystem operation's diagnostic.
+#          A wrapper or rollback message can hide a preceding unprefixed error.
+#          A nonfatal inheritance error can take precedence over the launch failure.
+#          See tests/fm-secondmate-liveness.test.sh and
+#          tests/fm-remote-secondmate-lifecycle-e2e.test.sh for regression coverage.
 #          Already-live and successfully relaunched secondmates are silent
 #          unless FM_BOOTSTRAP_VERBOSE_FACTS=1 requests BOOTSTRAP_INFO facts.
 #          A TANGLE line means the firstmate primary checkout (FM_ROOT) is stranded
