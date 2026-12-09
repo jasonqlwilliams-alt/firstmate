@@ -564,10 +564,12 @@ test_changed_mode_invokes_shellcheck_once_per_root() {
 }
 
 test_ci_keeps_external_sources_without_local_exclusions() {
-  local tmp fakebin log flag_log mode_log fixture out
+  local tmp fakebin log flag_log mode_log fixture second third out
   tmp=$(fm_test_tmproot fm-lint-ci-follow)
   fakebin=$(fm_fakebin "$tmp")
   fixture="$tmp/fixture.sh"
+  second="$tmp/second.sh"
+  third="$tmp/third.sh"
   log="$tmp/shellcheck.log"
   flag_log="$tmp/flags.log"
   mode_log="$tmp/mode.log"
@@ -575,16 +577,20 @@ test_ci_keeps_external_sources_without_local_exclusions() {
 #!/usr/bin/env bash
 printf '%s\n' "${1:-ok}"
 SH
+  cp "$fixture" "$second"
+  cp "$fixture" "$third"
   fm_lint_stub_shellcheck "$fakebin" "$log"
 
   out=$(PATH="$fakebin:$PATH" CI=true GITHUB_ACTIONS=true FM_LINT_JOBS=1 \
     FM_TEST_FLAG_LOG="$flag_log" FM_TEST_MODE_LOG="$mode_log" \
-    "$LINT" "$fixture" 2>&1) \
-    || fail "CI lint with explicit path failed"$'\n'"$out"
-  [ "$(cat "$mode_log")" = on ] \
-    || fail "CI lint disabled dataflow analysis"
+    "$LINT" "$fixture" "$second" "$third" 2>&1) \
+    || fail "CI lint with explicit paths failed"$'\n'"$out"
+  [ "$(LC_ALL=C sort "$log")" = "$(printf '%s\n' "$fixture" "$second" "$third")" ] \
+    || fail "CI lint did not analyze each requested root"
+  [ "$(cat "$mode_log")" = "$(printf '%s\n' on on on)" ] \
+    || fail "CI lint must run one full-analysis process per root"
   fm_lint_assert_flag_log "$flag_log" yes none
-  pass "fm-lint.sh CI keeps source following without the local exclusion list"
+  pass "fm-lint.sh CI keeps full source analysis in separate root processes"
 }
 
 test_main_branch_keeps_external_sources() {
