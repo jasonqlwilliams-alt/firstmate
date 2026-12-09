@@ -258,8 +258,8 @@ pass "real herdr: interrupt refuses when herdr's own agent registry reports no a
 AGENT_BIN="$SCRATCH/agentbin"
 mkdir -p "$AGENT_BIN"
 fm_test_make_sleeping_process "$AGENT_BIN/claude" || fail "could not build the Claude stand-in"
-CLAUDE_FRAME=$'\033[2J\033[H────────────────────────\n❯\302\240\n────────────────────────\n'
-printf -v AGENT_COMMAND 'printf %%s %q; %q 900' "$CLAUDE_FRAME" "$AGENT_BIN/claude"
+CLAUDE_FRAME_FORMAT='\033[2J\033[H────────────────────────\n❯\302\240\n────────────────────────\n'
+printf -v AGENT_COMMAND "printf '%s'; %q 900" "$CLAUDE_FRAME_FORMAT" "$AGENT_BIN/claude"
 
 wait_process_state() {  # <expected> <tries>
   local expected=$1 tries=$2 i=0
