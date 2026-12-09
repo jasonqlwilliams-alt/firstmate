@@ -453,6 +453,17 @@ fm_backend_target_of_meta() {  # <meta-file>
   [ -n "$window" ] && printf '%s' "$window"
 }
 
+fm_backend_recorded_local_endpoints() {  # <state-dir>
+  local state=$1 meta target task
+  for meta in "$state"/*.meta; do
+    [ -e "$meta" ] || continue
+    [ -z "$(fm_meta_get "$meta" remote_host)" ] || continue
+    target=$(fm_backend_target_of_meta "$meta") || continue
+    task=${meta##*/}
+    printf '%s\t%s\t%s\n' "$target" "${task%.meta}" "$(fm_backend_of_meta "$meta")"
+  done
+}
+
 fm_backend_endpoint_incarnation() {
   local meta=$1 generation backend target
   [ -f "$meta" ] || return 1
@@ -472,12 +483,18 @@ fm_backend_endpoint_park_identity() {  # <meta-file>
 }
 
 # The header of bin/fm-park-retained.sh owns the park mark contract.
-fm_backend_endpoint_parked_retained() {  # <meta-file>
-  local meta=$1 mark incarnation recorded
+# Readers that selected an endpoint earlier can require that same identity.
+fm_backend_endpoint_parked_retained() {  # <meta-file> [<state-dir> [<selected-endpoint>]]
+  local meta=$1 state=${2:-} mark incarnation recorded
   case "$meta" in *.meta) ;; *) return 1 ;; esac
-  mark="${meta%.meta}.parked-retained"
+  mark=$meta
+  [ -z "$state" ] || mark="${state%/}/${meta##*/}"
+  mark="${mark%.meta}.parked-retained"
   [ -f "$mark" ] && [ ! -L "$mark" ] || return 1
   incarnation=$(fm_backend_endpoint_park_identity "$meta") || return 1
+  if [ "$#" -ge 3 ] && [ "$incarnation" != "$3" ]; then
+    return 1
+  fi
   recorded=$(cat "$mark" 2>/dev/null) || return 1
   [ "$recorded" = "$incarnation" ]
 }
@@ -1062,6 +1079,7 @@ fm_backend_composer_snapshot() {  # <backend> <target> [expected-label] [visible
   FM_COMPOSER_SNAPSHOT_CAPS=
   FM_COMPOSER_SNAPSHOT_CURSOR=
   FM_COMPOSER_SNAPSHOT_TMUX_TARGET=
+  FM_COMPOSER_SNAPSHOT_TMUX_GEOMETRY=
   fm_backend_source "$backend" || return 1
   case "$backend" in
     tmux) fm_tmux_composer_snapshot "$1" ;;
@@ -1143,8 +1161,8 @@ fm_backend_guarded_composer_state() {  # <backend> <target> [expected-label] [ex
 }
 
 _fm_backend_guarded_composer_state() {  # <backend> <target> [expected-label] [expected-pending] [harness] [automatic] [fit-text]
-  local backend=$1 target=$2 label=${3:-} expected=${4:-} harness=${5:-} picker verdict styled=0
-  local mode=${6:-} fit=${7:-} capture='' proof='' anchor
+  local backend=$1 target=$2 label=${3:-} harness=${5:-}
+  local capture=
   if [ "$harness" = claude ]; then
     capture=visible
     if [ "$backend" = tmux ]; then
@@ -1156,6 +1174,15 @@ _fm_backend_guarded_composer_state() {  # <backend> <target> [expected-label] [e
   fi
   fm_backend_composer_snapshot "$backend" "$target" "$label" "$capture" || { printf 'unknown'; return 0; }
   [ -n "$FM_COMPOSER_SNAPSHOT_SCREEN" ] || { printf 'unknown'; return 0; }
+  fm_backend_guarded_composer_classify_snapshot "$backend" "$target" "${4:-}" "$harness" "${7:-}" "${6:-}"
+}
+
+# Requires a successful, nonempty snapshot from the supplied target. Callers
+# comparing expectations in command substitutions can reuse the captured screen
+# and keep this classifier's snapshot adjustments local to each verdict.
+fm_backend_guarded_composer_classify_snapshot() {  # <backend> <target> [expected-pending] [harness] [fit-text] [automatic]
+  local backend=$1 target=$2 expected=${3:-} harness=${4:-} fit=${5:-} mode=${6:-} picker verdict styled=0
+  local proof='' anchor
   if [ "$harness" = claude ]; then
     if fm_composer_claude_exit_confirm_screen "$FM_COMPOSER_SNAPSHOT_SCREEN"; then
       printf 'exit-confirm'

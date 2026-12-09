@@ -299,8 +299,8 @@ fm_backend_zellij_pane_exists() {  # <session> <pane_id>
     | jq -e --argjson p "$pane_id" '[.[]? | select(.id == $p and .is_plugin == false)] | length > 0' >/dev/null 2>&1
 }
 
-# fm_backend_zellij_tab_matches_label: does <tab_id> in <session> carry the
-# tab name firstmate expects for the caller-facing task label <label>?
+# fm_backend_zellij_tab_label_match: report whether <tab_id> in <session>
+# matches the caller-facing task label via its scoped or legacy title.
 # Checks the home-scoped, tagged title first (fm_backend_zellij_scoped_title
 # - what every NEW tab is created with), then falls back to the legacy
 # untagged bare title (the plain <label>, e.g. "fm-<id>") for a tab created
@@ -314,18 +314,23 @@ fm_backend_zellij_pane_exists() {  # <session> <pane_id>
 # scoped check, the bare check, and the ambiguity count all read the SAME
 # already-fetched JSON), so a caller whose fake-CLI fixture supplies exactly
 # one list-tabs response keeps working unchanged.
-fm_backend_zellij_tab_matches_label() {  # <session> <tab_id> <label>
+fm_backend_zellij_tab_label_match() {  # <session> <tab_id> <label>
   local session=$1 tab_id=$2 label=$3 scoped tabs
   scoped=$(fm_backend_zellij_scoped_title "$label")
   tabs=$(fm_backend_zellij_cli "$session" action list-tabs --json 2>/dev/null) || return 1
-  printf '%s' "$tabs" | jq -es --argjson tab "$tab_id" --arg label "$label" --arg scoped "$scoped" '
+  printf '%s' "$tabs" | jq -ers --argjson tab "$tab_id" --arg label "$label" --arg scoped "$scoped" '
     select(length == 1) | .[0]
     | select(type == "array" and all(.[];
         (.tab_id | type == "number" and . >= 0 and floor == .) and (.name | type == "string")))
     | map(select(.tab_id == $tab)) as $matches | select($matches | length == 1)
-    | $matches[0].name == $scoped
-        or ($matches[0].name == $label and (map(select(.name == $label)) | length) == 1)
-  ' >/dev/null 2>&1
+    | if $matches[0].name == $scoped then "scoped"
+      elif $matches[0].name == $label and (map(select(.name == $label)) | length) == 1 then "legacy"
+      else empty end
+  ' 2>/dev/null
+}
+
+fm_backend_zellij_tab_matches_label() {  # <session> <tab_id> <label>
+  fm_backend_zellij_tab_label_match "$@" >/dev/null
 }
 
 # fm_backend_zellij_create_task: create the task's tab (one terminal pane) in
@@ -403,14 +408,17 @@ fm_backend_zellij_target_ready() {  # <target> [expected-label]
   fm_backend_zellij_pane_exists "$FM_BACKEND_ZELLIJ_SESSION" "$FM_BACKEND_ZELLIJ_PANE"
 }
 
+fm_backend_zellij_endpoint_label_match() {  # <target> <expected-label>
+  local expected_label=${2:-} tab_id
+  [ -n "$expected_label" ] || return 1
+  fm_backend_zellij_parse_target "$1" || return 1
+  tab_id=$(fm_backend_zellij_tab_for_pane "$FM_BACKEND_ZELLIJ_SESSION" "$FM_BACKEND_ZELLIJ_PANE") || return 1
+  fm_backend_zellij_tab_label_match "$FM_BACKEND_ZELLIJ_SESSION" "$tab_id" "$expected_label"
+}
+
 # See bin/fm-backend.sh's fm_backend_endpoint_state contract.
 fm_backend_zellij_endpoint_state() {  # <target> <expected-label>
-  local expected_label=${2:-} tab_id
-  [ -n "$expected_label" ] || { printf 'unreadable'; return 0; }
-  fm_backend_zellij_parse_target "$1" || { printf 'unreadable'; return 0; }
-  tab_id=$(fm_backend_zellij_tab_for_pane "$FM_BACKEND_ZELLIJ_SESSION" "$FM_BACKEND_ZELLIJ_PANE") \
-    || { printf 'unreadable'; return 0; }
-  if fm_backend_zellij_tab_matches_label "$FM_BACKEND_ZELLIJ_SESSION" "$tab_id" "$expected_label"; then
+  if fm_backend_zellij_endpoint_label_match "$@" >/dev/null; then
     printf 'present'
   else
     printf 'unreadable'

@@ -4,7 +4,7 @@
 # "run a real tmux smoke test (create session, send text + Enter, capture,
 # list, kill)" from data/fm-backend-design-d7/report.md. Every other suite in
 # this repo fakes tmux; this one is the one place that talks to a REAL tmux
-# server, isolated on a private socket (`-L`) so it never touches the host's
+# server, isolated on a private socket (`-S`) so it never touches the host's
 # actual sessions.
 set -u
 
@@ -28,22 +28,24 @@ wait_for_capture_text() {  # <target> <text> [samples]
 
 command -v tmux >/dev/null 2>&1 || { echo "skip: tmux not found"; exit 0; }
 REAL_TMUX=$(command -v tmux)
-SOCKET="fm-backend-smoke-$$"
 SHIM_DIR=
 trap cleanup_all EXIT
 
 cleanup_all() {
-  "$REAL_TMUX" -L "$SOCKET" kill-server >/dev/null 2>&1 || true
-  [ -n "${SHIM_DIR:-}" ] && rm -rf "$SHIM_DIR"
+  [ -n "$SHIM_DIR" ] || return 0
+  "$REAL_TMUX" -S "$SHIM_DIR/main" kill-server >/dev/null 2>&1 || true
+  "$REAL_TMUX" -S "$SHIM_DIR/cold" kill-server >/dev/null 2>&1 || true
+  rm -rf "$SHIM_DIR"
 }
 
 # A `tmux` shim on PATH that transparently redirects every call to the private
 # socket, so bin/backends/tmux.sh's bare `tmux ...` invocations never touch the
 # host's real sessions.
-SHIM_DIR=$(mktemp -d "${TMPDIR:-/tmp}/fm-backend-smoke.XXXXXX")
+SHIM_DIR=$(mktemp -d /tmp/fm-tmux.XXXXXX) || fail "could not create a private tmux directory"
+export FM_TEST_TMUX_SOCKET="$SHIM_DIR/main"
 cat > "$SHIM_DIR/tmux" <<SH
 #!/usr/bin/env bash
-exec "$REAL_TMUX" -L "$SOCKET" "\$@"
+exec "$REAL_TMUX" -S "\$FM_TEST_TMUX_SOCKET" "\$@"
 SH
 chmod +x "$SHIM_DIR/tmux"
 PATH="$SHIM_DIR:$PATH"
@@ -168,6 +170,29 @@ state=$(fm_backend_agent_state tmux "$TARGET")
 # Best-effort contract: killing an already-gone window must not error.
 fm_backend_tmux_kill "$TARGET" || fail "fm_backend_tmux_kill on an already-dead target must stay best-effort (never fail)"
 pass "real tmux: kill removes the window and the readable session inventory authoritatively classifies it missing"
+
+# --- cold start from a bound session outside tmux -----------------------------
+# The server keeps its starting environment for every later pane, so a launch
+# binding must never reach it.
+FM_TEST_TMUX_SOCKET="$SHIM_DIR/cold"
+[ ! -e "$FM_TEST_TMUX_SOCKET" ] || fail "real tmux: cold-start socket already exists"
+(
+  unset TMUX
+  export FM_SESSION_OWNER_ID=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  export FM_SESSION_OWNER_HOME=/fixture-home FM_SESSION_OWNER_PID=12345
+  export FM_SESSION_OWNER_START=linux:fixture FM_SESSION_OWNER_KIND=launch
+  fm_backend_tmux_container_ensure coldstart >/dev/null
+) || fail "real tmux: container_ensure could not cold-start the server"
+global_env=$(tmux show-environment -g) || fail "real tmux: could not read the server environment"
+session_env=$(tmux show-environment -t '=coldstart') || fail "real tmux: could not read the cold-started session environment"
+binding_fields='^FM_SESSION_OWNER_(ID|HOME|PID|START|KIND)='
+if printf '%s\n' "$global_env" | grep -Eq "$binding_fields"; then
+  fail "real tmux: a cold-started server inherited a launch-binding field"
+fi
+if printf '%s\n' "$session_env" | grep -Eq "$binding_fields"; then
+  fail "real tmux: the cold-started session inherited a launch-binding field"
+fi
+pass "real tmux: a bound caller outside tmux cold-starts the server without its launch binding"
 
 cleanup_all
 trap - EXIT

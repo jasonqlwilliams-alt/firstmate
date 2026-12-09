@@ -9,7 +9,7 @@
 # re-validates), the log's last line stays stale. This helper never infers the
 # current state from a tail of the log: it reads the authoritative source (a
 # no-mistakes run-step attributed under bin/fm-nm-run-lib.sh's contract, else
-# the pane busy-signature) and reconciles the possibly-stale log against it.
+# the fallback below) and reconciles the possibly-stale log against it.
 #
 # The determinism lives entirely here - only run-step / pane / log reads plus
 # fixed mapping logic, no heuristics and no LLM. Output is one stable, parseable,
@@ -77,10 +77,15 @@
 #      running/fixing with recent reported activity: a killed or timed-out drive
 #      call is not daemon death, so that claim is answered by steering the crew
 #      to reattach, not by escalating.
-#   4. No run for this crew (pre-validation, or kind=scout): fall back to the
-#      recorded backend's pane busy state, then the status log's last line only
-#      when its verb maps to a recognized run-state. Decision-only events such as
-#      `resolved` never become current state or detail.
+#   4. No run for this crew (pre-validation, or kind=scout): before probing the
+#      endpoint, a current retained-copy park mark for the selected worker
+#      incarnation returns unknown · none with detail "endpoint parked, copy
+#      retained". If the selected incarnation changed, return unknown · none
+#      with detail "task generation changed during state read". Otherwise, for
+#      ordinary crew, exact busy reports working and exact idle permits
+#      status-log fallback. The last event supplies state only when its verb
+#      maps to a recognized run-state. Decision-only events such as `resolved`
+#      never become current state or detail.
 #   5. Missing meta or torn-down worktree: report unknown · none. If no run is
 #      attributed to this crew, a dead endpoint also reports unknown · none rather
 #      than trusting a stale status log. On tmux and herdr, which own a
@@ -116,7 +121,8 @@ ID=${1:-}
 
 # Fleet snapshot composition supplies its captured metadata path here so every
 # state read resolves the same task generation selected by that snapshot.
-META=${FM_CREW_STATE_META_OVERRIDE:-"$STATE/$ID.meta"}
+LIVE_META="$STATE/$ID.meta"
+META=${FM_CREW_STATE_META_OVERRIDE:-"$LIVE_META"}
 FM_BACKEND_HERDR_ENDPOINT_META=$META
 LOG=${FM_CREW_STATE_STATUS_OVERRIDE:-"$STATE/$ID.status"}
 NM_TIMEOUT=${FM_CREW_STATE_NM_TIMEOUT:-10}
@@ -142,6 +148,7 @@ emit() {  # <state> <source> [detail]
 # --- meta resolution --------------------------------------------------------
 
 [ -f "$META" ] || emit unknown none "no metadata for $ID"
+SELECTED_ENDPOINT=$(fm_backend_endpoint_park_identity "$META") || SELECTED_ENDPOINT=
 
 meta_value() {  # <key>
   grep "^$1=" "$META" 2>/dev/null | tail -1 | cut -d= -f2- || true
@@ -238,6 +245,15 @@ fi
 TASK_BACKEND=$(fm_backend_of_meta "$META")
 BACKEND_TARGET=$(fm_backend_target_of_meta "$META")
 EXPECTED_LABEL="fm-$ID"
+require_current_endpoint() {
+  local current
+  if fm_backend_endpoint_parked_retained "$LIVE_META" "$STATE" "$SELECTED_ENDPOINT"; then
+    emit unknown none "endpoint parked, copy retained"
+  fi
+  current=$(fm_backend_endpoint_park_identity "$LIVE_META") || current=
+  [ -n "$SELECTED_ENDPOINT" ] && [ "$current" = "$SELECTED_ENDPOINT" ] \
+    || emit unknown none "task generation changed during state read"
+}
 pane_readable() {  # <target>
   case "$TASK_BACKEND" in
     tmux) fm_backend_target_exists tmux "$1" ;;
@@ -796,6 +812,7 @@ fi
 # verdict reports unknown rather than trusting a possibly-stale status log as
 # the current state.
 [ -n "$BACKEND_TARGET" ] || emit unknown none "no backend target recorded"
+require_current_endpoint
 if ! pane_readable "$BACKEND_TARGET"; then
   # A failed probe is not itself evidence the pane is gone: the herdr CLI can
   # error or stall under load, and tmux can fail to be executed at all (a
@@ -819,7 +836,10 @@ if ! pane_readable "$BACKEND_TARGET"; then
   # Backends with no classifier (orca, zellij, and cmux all report unverified)
   # keep their historical capture-failure-means-gone reading.
   case "$TASK_BACKEND" in
-    tmux|herdr) AGENT_STATE=$(fm_backend_agent_state "$TASK_BACKEND" "$BACKEND_TARGET") ;;
+    tmux|herdr)
+      require_current_endpoint
+      AGENT_STATE=$(fm_backend_agent_state "$TASK_BACKEND" "$BACKEND_TARGET")
+      ;;
     *) AGENT_STATE=none ;;
   esac
   case "$TASK_BACKEND:$AGENT_STATE" in
@@ -846,6 +866,7 @@ fi
 # verdict permits the status-log fallback below. Missing, malformed, stale, or
 # unverified semantic state remains unknown.
 if [ "$KIND" != secondmate ]; then
+  require_current_endpoint
   BUSY_VERDICT=$(crew_busy_verdict "$BACKEND_TARGET")
   case "${BUSY_VERDICT%% *}" in
     busy) emit working pane "harness busy (${BUSY_VERDICT#* })" ;;

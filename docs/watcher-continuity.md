@@ -10,7 +10,7 @@ Each adapter starts the next arm before delivering the wake prompt, checks curre
 A failed follow-up never cancels continuity restoration.
 Pi same-process session replacement follows the generation-owner contract in `.pi/extensions/fm-primary-pi-watch.ts`: an owning `session_start` arms the replacement generation without waiting for a model turn, and a state-scoped replacement handoff carries every actionable close whose delivery overlapped `session_shutdown`, including a main follow-up Pi accepted but had not yet consumed, branch handling, and a retiring child that reports after the bounded shutdown wait.
 A main follow-up counts as delivered once Pi accepts it, never once the model reads it, because a follow-up queued while main is streaming joins the running run without a `before_agent_start`; the extension header owns how consumption is observed and why it only decides what a replacement replays.
-omp's replacement follows the same generation-owner contract in `.omp/extensions/fm-primary-omp-watch.ts`, whose header owns the one difference: omp reports no shutdown reason, so every shutdown with a pending actionable close persists the handoff for the next owning `session_start` to replay.
+omp's replacement follows the same generation-owner contract in `.omp/extensions/fm-primary-omp-watch.ts`, whose header owns the one difference: omp reports no shutdown reason, so every shutdown with a pending actionable close persists the handoff for the next owning `session_start` to reconcile.
 Cursor's `.cursor/hooks.json` `stop` hook (`bin/fm-turnend-guard-cursor.sh`) owns routine tokenless re-arm for a Cursor primary by parking that awaited hook on `bin/fm-watch-arm.sh` and returning an actionable close as one follow-up; [`turnend-guard.md`](turnend-guard.md#harness-integrations) owns its Pi-host stand-down, loop bounds, and supersession baton.
 Claude's `.claude/settings.json` Stop `asyncRewake` hook (`bin/fm-claude-stop-autoarm.sh`) owns routine re-arm.
 Quiet waiting uses no model tokens between events, but ongoing Claude supervision needs one short maintenance turn about every six hours.
@@ -36,8 +36,9 @@ While supervision is still needed and away mode remains inactive, an actionable 
 ## Actionable wake ordering
 
 After an actionable Pi, omp, or OpenCode child close, the adapter starts and verifies one singleton successor before it delivers the original wake.
-It confirms the handling handoff against that successor before scheduling the follow-up, retries once against the current generation and successor, and treats a failed confirmation as a restoration failure: it classifies the error, retires a successor that is no longer alive, and surfaces exactly one typed message.
-A failed confirmation is never swallowed.
+It confirms the handling handoff against that successor before scheduling the follow-up, retries confirmation once, and reports a rejected handoff with the original wake.
+On a [launch-bound home](configuration.md#launch-bound-session-ownership-configsession-lock-owner), the adapter retires a rejected successor that is still waiting for handoff confirmation or whose watcher has exited.
+After retirement, the bounded retry for an ordinary watcher waits for prompt delivery to settle, so a stalled prompt can leave supervision down.
 It waits at most one readiness timeout per attempt, then sends TERM and waits a bounded retirement confirmation before the next lock-verified exponential retry.
 If the unready arm does not retire within that bound, the adapter keeps ownership, starts no overlapping retry, and delivers the typed fallback immediately.
 When that retained arm later closes, its actual close is classified as a new supervised event without replaying the earlier fallback.
@@ -48,7 +49,9 @@ Claude's Stop hook starts the successor arm at the next Stop after the handling 
 The durable wake queue preserves actionable events during the residual active-turn window, and the bounded turn-end guard enforces recovery at Stop when no watcher is live and no open generation claim is still deciding, so a finished, hung, or identity-mismatched claim cannot suppress it ([`turnend-guard.md`](turnend-guard.md#harness-integrations) owns that boundary).
 See the [watcher-gap alert](#claude-watcher-gap-alert) for the checks during this active-turn window.
 The recovery-episode contract below owns once-per-generation announcement.
-A handling successor does not re-announce; it enters its poll loop immediately and keeps scanning signals, stale panes, and checks.
+A handling successor skips the recovery re-announcement.
+On a launch-bound home, it keeps its beacon fresh while awaiting handoff confirmation and starts polling when the handoff is released.
+In Pi or omp on a launch-bound home, when the previous adapter finishes delivering an in-flight wake during session replacement, the replacement restores ordinary polling without prompting again for that wake.
 Claude's model no longer re-arms after ordinary wakes.
 No PreToolUse hook denies fleet commands based on watcher status.
 A genuine auto-arm failure describes the automatic mechanism as broken and never directs a routine manual background arm.
@@ -114,18 +117,34 @@ On Herdr and Zellij, the watcher ties each saved pane hash to the task record an
 A capture for a different task or incarnation starts a fresh stale check even when the screen contents are identical.
 On upgrade, an older hash without that identity also starts a fresh check and can repeat a reminder once if the watcher cannot tie the saved reminder to the currently verified task.
 
-The report is keyed to the task record's backend, target, and spawn generation, so a relaunch can report a fresh loss even when it reuses the target.
+For an ordinary Herdr or Zellij stale wake, the away daemon checks local task records against the live pane's Herdr worker binding or Zellij tab title, even when only one record names the pane.
+It uses the status log of the task it finds at drain time and attributes any resulting stale or pause timer to that task, including after pane reuse.
+If the lookup finds no verified owner, the daemon surfaces `task owner unverified` without consulting a task's status or updating its timers.
+Stale and pause timer rechecks look up the recorded endpoint by the timer's task key, and rechecks on Herdr or Zellij require a capture verified for that task.
+A timed recheck that cannot read the recorded pane drops the timer quietly.
+When reconciling a Herdr or Zellij task record, the daemon verifies ownership before clearing the watcher's pane-keyed markers.
+For these daemon checks on Zellij, a verified scoped tab title takes precedence over a matching legacy title.
+The away daemon skips timer rechecks and periodic pause reconciliation for ambiguous task keys, such as when `worker.old` and `worker_old` share a key.
+If one of two tasks sharing a timer key is retired while a recheck is deferred, the surviving task can inherit the timer.
+See [active limits](#active-limits-and-verification) for races during ownership lookup and other attribution limits.
+
+An endpoint loss report is keyed to the task record's backend, target, and spawn generation, so a relaunch can report a fresh loss even when it reuses the target.
 A successful capture or a positive presence verdict for that task re-arms its report, and teardown keeps the loss record until it retires the task record.
 The wake keeps its window key for routing.
-During recovery, the drain presents the latest loss row for every named task on a window, along with the latest unnamed loss and ordinary stale rows for that window when present.
+During recovery, the drain presents the latest loss row for every named task on a window, along with the latest unnamed loss and the latest other stale row for that window when present.
+If buffering an actionable alert fails and a later ordinary stale wake for the same pane arrives before the retry, the later wake can supersede the alert during the recovery drain.
 Handle the presented wakes before running the drain's [printed acknowledgement](#recovery-episode-acknowledgement).
-Where the away daemon runs, it routes the loss to its escalation digest.
+The away daemon routes endpoint losses, Herdr and Zellij steering-inbox alerts, and native Herdr blocked alerts directly to the escalation digest.
+When the drain presents a Herdr or Zellij wedge alert, the away daemon includes it in the digest even if the pane's current owner declares a wait.
+The digest preserves the actionable status event selected during wedge triage or its first unreadable-status notice before the daemon records the corresponding status position or error receipt.
+For a tmux task with a declared wait, the daemon follows the pause cadence and surfaces any actionable status or first unreadable-status notice on its own.
 For a named loss, it clears the named task's daemon pause and stale markers if the loss record still matches the task's current endpoint incarnation, leaving shared pane tracking to the watcher.
+For an unnamed loss, the daemon clears task timers only if the recorded window lookup identifies a task with a current loss record for that window.
 Pause reconciliation keeps that task's timers cleared while the loss record still matches, even if the task still declares a wait.
-The away daemon's existing marker names can alias task IDs such as `worker.old` and `worker_old`.
 
 The [backend verification record](verification/runtime-backends.md#recorded-endpoint-loss) covers tmux and Herdr.
 The [watcher triage regressions](../tests/fm-watch-triage.test.sh) cover wake ordering, park marks, idle secondmate polling, Zellij presence verdicts, and quiet capture failures on the experimental backends.
+The [away daemon regressions](../tests/fm-daemon.test.sh) cover shared-pane attribution, timer rechecks, and delivery of presented alerts.
 
 ### Parking a task with its copy retained
 
@@ -133,12 +152,18 @@ On tmux or Herdr, use the `mark` action in [`fm-park-retained.sh`](../bin/fm-par
 Marking requires a recovery-grade `missing` verdict for the recorded endpoint.
 On Zellij, Orca, and cmux, the command refuses to set the mark and explains that the backend cannot confirm endpoint loss.
 Both park actions leave the copy and its work intact.
+When a current mark matches the worker incarnation selected for the row, the session-start fleet digest shows `endpoint: parked, copy retained` without probing the recorded endpoint, even when another worker now reuses that target.
+If the digest detects a relaunch while reading a row, it shows `unknown` for the earlier incarnation.
+Without a current mark, the regular endpoint check reports `dead` when it detects that the recorded endpoint is gone.
+Deferred home-summary publication and inactive reconciliation also skip endpoint probes for tasks with a current mark under the [fleet snapshot](../bin/fm-fleet-snapshot.sh) and [crew state](../bin/fm-crew-state.sh) contracts.
 Secondmates follow the reporting rule above.
 A loss wake queued before marking remains pending until [normal wake acknowledgement](#per-actor-acknowledgement).
 When resuming, use `clear` to remove the mark, including after the worker is running again.
 Clearing restores reporting eligibility and preserves the existing loss deduplication, so an already reported loss stays deduplicated for that incarnation.
 A park mark applies only to the worker incarnation that was marked.
 A relaunched worker or another task that reuses the same target remains eligible for loss reporting.
+
+The [session-start regressions](../tests/fm-session-start.test.sh) cover current, stale, and absent marks, relaunches during reads, legacy teardown stamps, exact window-name reuse on tmux, and a recycled Herdr pane during deferred startup.
 
 ## Foreground checkpoint boundary
 
@@ -232,11 +257,13 @@ The file is size-capped through `FM_WATCH_CYCLE_LOG_MAX_BYTES` and `FM_WATCH_CYC
 `state/.watch-triage.log` remains only the watcher's bounded absorbed-wake debug log and carries no lifecycle semantics.
 
 The watcher checks singleton lock ownership before updating `state/.last-watcher-beat` at cycle checkpoints, including between pending-reply records, around registered checks, and between slices of ordinary poll and signal-coalescing sleeps.
+When deciding whether to absorb a signal batch, the watcher refreshes the beacon before each task-state read used to verify that a crew is still working, including the reads in the opt-in pane-churn fallback.
+If a checkpoint in either path finds that the watcher has lost the lock, the watcher exits and leaves wake delivery to its successor.
 The mtime is authoritative for freshness, and the one-line content is informational.
 The sleep slice limit is half the smaller positive value of the ordinary guard threshold (`FM_GUARD_GRACE`) and the watcher's resolved pre-acquisition threshold (`FM_WATCHER_STALE_GRACE`), rounded down and clamped to 1–150 seconds.
 The slices add up to the requested sleep duration, including for a poll sleep entered after native event fallback.
 The beacon is a progress signal, so a watcher that stops reaching checkpoints still ages out.
-A native Herdr subscription waits uninterrupted, and an individual operation such as a check, recovery repost, or process-event launch keeps its own budget and can run past the freshness threshold between checkpoints.
+A native Herdr subscription waits uninterrupted, and an individual operation such as a task-state read, check, recovery repost, or process-event launch keeps its own budget and can run past the freshness threshold between checkpoints.
 
 When GNU `timeout` or `gtimeout` is available, the watcher uses the sleep slice limit as a deadline for each remote pending-reply observation.
 At the deadline the capture process group gets a short shutdown allowance before KILL, and watcher shutdown also attempts to stop any active capture group.
@@ -256,12 +283,20 @@ The same suite covers ordinary same-process session replacement for `/new`, `/re
 It drives the real guard, watcher and Stop hook through a stalled remote observation, a long polling sleep, and a check sweep longer than the grace window, verifying delivery by the original owner and stale-beacon failure when the watcher stops making progress.
 It checks observation cleanup on normal shutdown and Claude lease expiry, the errors and checkpoint receipt behavior when cleanup cannot be confirmed, and the operation budgets for checks, recovery reposts, and process-event launches.
 It also covers generation-claim single-flight, stuck-claim supersession, superseded-owner silence, notice-marker refusal and retry, ownership-atomic episode reset, and the legacy upgrade shim; [`turnend-guard.md`](turnend-guard.md) owns those behavior contracts.
+The suite's slow task-state cases check that the Stop hook attaches during a signal pass with either ordinary working-state checks or the pane-churn fallback, then receives the original watcher's wake.
+The stalled-read case checks that a signal pass stalled on one read raises the stale-beacon failure.
 `FM_CLAUDE_LIVE_E2E=1 tests/fm-claude-stop-autoarm-live-e2e.test.sh` starts with the reproduced stale-lock state, runs session start first, completes two immediate fixture cycles, and checks the competing-live-owner negative control.
 It also runs a real parked watcher with a 40-second lease and 60-second native deadline, delivers an inbox note after that original deadline with no additional human turn, checks singleton ownership and exact acknowledgements, and verifies that held backlog alone does not renew.
 Set `FM_CLAUDE_LIVE_E2E_KEEP=1` to retain the isolated transcripts and evidence.
 `tests/fm-turnend-guard.test.sh` covers the cooperative `--claude` guard, including monotonic failed-epoch progression, the integrated bounded fail-open, post-alarm continuation suppression, and positive recovery reset; [`turnend-guard.md`](turnend-guard.md#regression-coverage) lists that suite's full generation and legacy claim coverage.
 
 ## Active limits and verification
+
+A bare legacy Zellij tab title can match another task's home-scoped title when both records name the same pane.
+A transient Zellij inventory read failure can let a retired record's legacy title match win ownership.
+If the verified owner relaunches onto another pane while the away daemon is still resolving a stale wake's owner, the wake can be judged against that task's new endpoint.
+A status signal for a task whose metadata was rolled back can match another live task sharing its timer key, which can postpone that task's pause reminder.
+If an idle secondmate takes a Herdr or Zellij pane before an earlier worker's queued stale wake drains, the away daemon can start a stale timer for the secondmate and later report a false wedge.
 
 The goal is continuity without a Pi, omp, or OpenCode model-memory re-arm step.
 No zero-latency guarantee is claimed because lock verification, watcher startup, and bounded retry delays remain deliberate safety work.

@@ -597,6 +597,7 @@ signal_turnend_panes_churned() {  # <file> ...
   done
   for ((i = 0; i < ${#signal_tasks[@]}; i++)); do
     task=${signal_tasks[$i]}
+    watcher_progress_or_exit
     crew_is_provably_working "$task" && continue
     task_index=${signal_indexes[$i]}
     churn_indexes+=("$task_index")
@@ -672,18 +673,6 @@ signal_turnend_panes_churned() {  # <file> ...
     fi
   done
   return 0
-}
-
-recorded_endpoints() {
-  local meta w task
-  for meta in "$STATE"/*.meta; do
-    [ -e "$meta" ] || continue
-    [ -z "$(fm_meta_get "$meta" remote_host)" ] || continue
-    w=$(fm_backend_target_of_meta "$meta")
-    [ -n "$w" ] || continue
-    task=${meta##*/}
-    printf '%s\t%s\t%s\n' "$w" "${task%.meta}" "$(fm_backend_of_meta "$meta")"
-  done
 }
 
 # Refresh the exact task ids tasks-axi currently classifies as captain-held. The
@@ -943,6 +932,14 @@ clear_write_tracking() {  # <window-key>
   rm -f "$STATE/.writing-since-$key" "$STATE/.writing-resurfaced-$key"
 }
 
+suppress_held_wedge() {  # <window> <since-file> <escalation-count-file> <task>
+  local win=$1 since_file=$2 escalation_file=$3 task=$4
+  captain_held_silenced "$(last_status_line "$STATE/$task.status")" || return 1
+  rm -f "$since_file" "$escalation_file"
+  clear_write_tracking "$(window_key "$win")"
+  return 0
+}
+
 # Repeat-poll wedge-timer bookkeeping for an already-classified stale hash
 # absorbed as provably-working - repairs a missing/corrupt timer (self-heals a
 # watcher restart between recording the hash and recording the timer), or
@@ -955,7 +952,8 @@ clear_write_tracking() {  # <window-key>
 # about to escalate: at most one bounded walk per window per STALE_ESCALATE_SECS,
 # never per poll.
 wedge_timer_check() {  # <window> <since-file> <triage-label> <escalation-count-file> <task>
-  local win=$1 since_file=$2 label=$3 escalation_file=$4 task=$5 since age n reason
+  local win=$1 since_file=$2 label=$3 escalation_file=$4 task=$5 since age n reason written
+  suppress_held_wedge "$win" "$since_file" "$escalation_file" "$task" && return 0
   since=$(cat "$since_file" 2>/dev/null || true)
   case "$since" in
     ''|*[!0-9]*)
@@ -968,7 +966,10 @@ wedge_timer_check() {  # <window> <since-file> <triage-label> <escalation-count-
     *)
       age=$(( $(date +%s) - since ))
       if [ "$age" -ge "$STALE_ESCALATE_SECS" ]; then
-        if crew_worktree_written_since "$task" "$STATE" "$since_file"; then
+        written=0
+        crew_worktree_written_since "$task" "$STATE" "$since_file" && written=1
+        suppress_held_wedge "$win" "$since_file" "$escalation_file" "$task" && return 0
+        if [ "$written" -eq 1 ]; then
           wedge_defer_writing "$win" "$since_file" "$label" "$age"
           return 0
         fi
@@ -1085,12 +1086,10 @@ handle_paused_stale() {  # <window> <task> <hash>
 # A busy pane past BUSY_TURN_MAX_SECS is normally a wedge suspect because a hung
 # foreground call can hide behind a busy signature. A `paused:` declaration
 # instead identifies that live foreground call as the expected external wait.
-# An active captain backlog hold takes the same cadence only when the recorded
-# endpoint is positively agent-less. A live worker retains the wedge path even
-# with a captain-held status: queue ownership is not evidence of agent health. handle_paused_stale keeps either exception bounded by re-surfacing
-# it once per PAUSE_RESURFACE_SECS. Away mode receives a paused declaration as an
-# undecorated wake identity for daemon classification, which is why that
-# declaration is read before the afk branch rather than after it.
+# A backlog hold alone qualifies only when the recorded endpoint is positively
+# agent-less. The wedge timer separately checks a live worker's captain-held
+# declaration while the away-posture record exists. The watcher hands external
+# waits to the daemon as plain stale wakes under the legacy daemon flag.
 busy_turn_bound_check() {  # <window> <task> <hash> <since-file> <escalation-file>
   local win=$1 task=$2 h=$3 since_file=$4 escalation_file=$5 key statusf declared last
   statusf="$STATE/$task.status"
@@ -1101,13 +1100,8 @@ busy_turn_bound_check() {  # <window> <task> <hash> <since-file> <escalation-fil
   fi
   if status_is_paused "$last"; then
     if afk_present; then
-      # Away mode is daemon-owned, so this bound hands off the PLAIN wake identity
-      # and lets the daemon classify the declaration itself - the undecorated
-      # identity the rest of this function's contract promises. Running the wedge
-      # timer here instead would decorate the wake as a possible wedge, and that
-      # decoration overrides the daemon's own pause verdict for the pane: the
-      # ladder then climbs on every re-arm, escalating a crew that declared the
-      # wait itself once per FM_STALE_ESCALATE_SECS for as long as the wait lasts.
+      # The plain wake requests wait triage. The daemon may surface an enriched
+      # wedge despite a current pause (docs/watcher-continuity.md#recorded-endpoint-loss).
       # The one-shot is keyed on the DECLARATION (the status log's signature),
       # never on the pane hash: a busy pane's harness footer ticks on every
       # capture, so a hash-keyed one-shot would re-fire on every poll and the
@@ -1575,10 +1569,16 @@ procevent_surface_after_output() {
 }
 
 procevent_surface_queued() {
-  local key reason captured="" stranded="" unstarted=""
+  [ -s "$FM_WAKE_QUEUE" ] || return 0
+  fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK" || return 1
+  procevent_surface_queued_locked
+  fm_lock_release "$FM_WAKE_QUEUE_LOCK"
+}
+
+procevent_surface_queued_locked() {
+  local marker_lock=${1:-} key reason captured="" stranded="" unstarted=""
   PROCEVENT_SURFACED=
   [ -s "$FM_WAKE_QUEUE" ] || return 0
-  fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK"
   while IFS= read -r key; do
     case "$key" in procevent:*) ;; *) continue ;; esac
     [ -e "$(procevent_surfaced_marker "$key")" ] && continue
@@ -1593,10 +1593,7 @@ procevent_surface_queued() {
       *) captured="$captured $key" ;;
     esac
   done < <(fm_wake_queued_keys_locked check)
-  if [ -z "$PROCEVENT_SURFACED" ]; then
-    fm_lock_release "$FM_WAKE_QUEUE_LOCK"
-    return 0
-  fi
+  [ -n "$PROCEVENT_SURFACED" ] || return 0
   reason="check:"
   [ -z "$captured" ] || reason="$reason process-event result captured:$captured"
   if [ -n "$stranded" ]; then
@@ -1609,6 +1606,7 @@ procevent_surface_queued() {
   fi
   # shellcheck disable=SC2034 # Consumed by wake() in the separately linted transition owner.
   FM_WAKE_POST_OUTPUT_ACTION=procevent_surface_after_output
+  [ -z "$marker_lock" ] || fm_lock_release "$marker_lock"
   wake "$reason"
 }
 
@@ -1632,6 +1630,7 @@ run_check() {
 FM_ACTIVE_CHECK_PID=
 FM_ACTIVE_CHECK_PGID=
 FM_CHECK_OUTPUT=
+FM_CHECK_SCRATCH_DIR=
 FM_CHECK_RESULT=
 FM_CAPTURE_RC=
 FM_CHECK_SIGNAL_PENDING=
@@ -1654,7 +1653,12 @@ watcher_interrupted() {
 }
 
 fm_check_output_cleanup() {
-  [ -z "$FM_CHECK_OUTPUT" ] || rm -f -- "$FM_CHECK_OUTPUT"
+  if [ -n "$FM_CHECK_SCRATCH_DIR" ]; then
+    rm -rf -- "$FM_CHECK_SCRATCH_DIR"
+    FM_CHECK_SCRATCH_DIR=
+  elif [ -n "$FM_CHECK_OUTPUT" ]; then
+    rm -f -- "$FM_CHECK_OUTPUT"
+  fi
   FM_CHECK_OUTPUT=
 }
 
@@ -1693,15 +1697,27 @@ watcher_start_capture() {
   local pgid
   fm_check_output_cleanup
   FM_CHECK_RESULT=
-  FM_CHECK_OUTPUT=$(mktemp "$STATE/.fm-check-output.XXXXXX") || return 1
-  chmod 0600 "$FM_CHECK_OUTPUT" || { fm_check_output_cleanup; return 1; }
-  FM_CHECK_SIGNAL_PENDING=
-  trap 'FM_CHECK_SIGNAL_PENDING=1' HUP INT TERM
-  set -m
-  ( set +m; "$@" ) > "$FM_CHECK_OUTPUT" 2>/dev/null &
-  FM_ACTIVE_CHECK_PID=$!
-  FM_ACTIVE_CHECK_PGID=$FM_ACTIVE_CHECK_PID
-  set +m
+  if [ "$1" = --scratch-dir ]; then
+    shift
+    FM_CHECK_SCRATCH_DIR=$(mktemp -d "$STATE/.fm-check-output.XXXXXX") || return 1
+    FM_CHECK_OUTPUT="$FM_CHECK_SCRATCH_DIR/output"
+  else
+    FM_CHECK_OUTPUT=$(mktemp "$STATE/.fm-check-output.XXXXXX") || return 1
+    chmod 0600 "$FM_CHECK_OUTPUT" || { fm_check_output_cleanup; return 1; }
+  fi
+  if {
+    FM_CHECK_SIGNAL_PENDING=
+    trap 'FM_CHECK_SIGNAL_PENDING=1' HUP INT TERM
+    set -m
+    ( set +m; "$@" ) >&3 3>&- 2>/dev/null &
+    FM_ACTIVE_CHECK_PID=$!
+    FM_ACTIVE_CHECK_PGID=$FM_ACTIVE_CHECK_PID
+  } 3>"$FM_CHECK_OUTPUT"; then
+    set +m
+  else
+    fm_check_output_cleanup
+    return 1
+  fi
   pgid=$(ps -o pgid= -p "$FM_ACTIVE_CHECK_PID" 2>/dev/null | tr -d '[:space:]')
   trap watcher_interrupted HUP INT TERM
   if [ -n "$pgid" ] && [ "$pgid" != "$FM_ACTIVE_CHECK_PGID" ]; then
@@ -1846,23 +1862,48 @@ heartbeat_scan_finds_actionable() {
   return "$found"
 }
 
+watcher_sleep() {
+  local rc=0
+  FM_CHECK_SIGNAL_PENDING=
+  trap 'FM_CHECK_SIGNAL_PENDING=1' HUP INT TERM
+  sleep "$@" &
+  FM_ACTIVE_CHECK_PID=$!
+  trap watcher_interrupted HUP INT TERM
+  [ -z "$FM_CHECK_SIGNAL_PENDING" ] || watcher_interrupted
+  wait "$FM_ACTIVE_CHECK_PID" || rc=$?
+  FM_ACTIVE_CHECK_PID=
+  return "$rc"
+}
+
 watcher_wait() {
-  local duration=$1 remaining next
+  local duration=$1 remaining next wait_command=sleep
+  if fm_session_owner_mode_active "$STATE"; then
+    wait_command=watcher_sleep
+  fi
   remaining=$(LC_ALL=C awk -v duration="$duration" 'BEGIN {
     if (duration !~ /^\+?([0-9]+([.][0-9]*)?|[.][0-9]+)([eE][-+]?[0-9]+)?[smhd]?$/)
       exit 1
     unit = substr(duration, length(duration))
     scale = unit == "m" ? 60 : unit == "h" ? 3600 : unit == "d" ? 86400 : 1
     printf "%.15g\n", (duration + 0) * scale
-  }') || { sleep "$duration"; return 0; }
+  }') || { "$wait_command" "$duration"; return 0; }
   while next=$(LC_ALL=C awk -v seconds="$remaining" -v limit="$WATCHER_WAIT_LIMIT" \
     'BEGIN { if (seconds + 0 <= limit) exit 1; printf "%.15g\n", seconds - limit }'); do
-    sleep "$WATCHER_WAIT_LIMIT"
+    "$wait_command" "$WATCHER_WAIT_LIMIT"
     watcher_publish_beat || exit 0
     remaining=$next
   done
-  sleep "$remaining"
+  "$wait_command" "$remaining"
   return 0
+}
+
+watcher_event_read() {
+  TMPDIR="$FM_CHECK_SCRATCH_DIR" FM_BACKEND_EVENTS_CAPABILITY_CONFIRMED=1 fm_backend_wait_transition "$@"
+}
+
+watcher_owner_current() {
+  ! fm_session_owner_mode_active "$STATE" \
+    || fm_watcher_owner_matches "$STATE" "${watcher_owner_generation:-}"
 }
 
 # event_wait_or_sleep: the terminal wait of each supervision cycle. For a home
@@ -1899,7 +1940,7 @@ event_wait_or_sleep() {
     case "$seen" in *"|$w|"*) continue ;; esac
     seen="$seen|$w|"
     windows+=("$w")
-  done < <(recorded_endpoints)
+  done < <(fm_backend_recorded_local_endpoints "$STATE")
 
   if [ "${#windows[@]}" -eq 0 ]; then
     watcher_wait "$POLL"
@@ -1922,11 +1963,26 @@ event_wait_or_sleep() {
     return
   fi
 
-  rec=$(FM_BACKEND_EVENTS_CAPABILITY_CONFIRMED=1 fm_backend_wait_transition "$first_backend" "$first_session" "$POLL" "$STATE" "${windows[@]}")
-  rc=$?
+  if fm_session_owner_mode_active "$STATE"; then
+    rc=0
+    watcher_start_capture --scratch-dir watcher_event_read "$first_backend" "$first_session" "$POLL" "$STATE" "${windows[@]}" < /dev/null || rc=$?
+    case "$rc" in
+      0)
+        watcher_finish_capture || exit 1
+        rc=$FM_CAPTURE_RC
+        rec=$FM_CHECK_RESULT
+        ;;
+      1) rc=2 ;;
+      *) exit 1 ;;
+    esac
+  else
+    rec=$(FM_BACKEND_EVENTS_CAPABILITY_CONFIRMED=1 fm_backend_wait_transition "$first_backend" "$first_session" "$POLL" "$STATE" "${windows[@]}")
+    rc=$?
+  fi
   case "$rc" in
     0)
       _event_cap_fails=0
+      watcher_owner_current || exit 0
       handle_push_transition "$first_backend" "$first_session" "$rec"
       ;;
     2)
@@ -1970,6 +2026,26 @@ if ! fm_procevent_launch_confirm_seconds >/dev/null; then
   exit 1
 fi
 
+watcher_record_identity() {
+  WATCHER_PID=${BASHPID:-$$}
+  printf '%s\n' "$FM_HOME" > "$WATCH_LOCK/fm-home" || true
+  printf '%s\n' "$WATCH_PATH" > "$WATCH_LOCK/watcher-path" || true
+  # shellcheck disable=SC2034 # Consumed by wake() in the separately linted transition owner.
+  FM_WATCH_DELIVERY_PID=$WATCHER_PID
+  FM_WATCH_DELIVERY_IDENTITY=$(fm_pid_identity "$WATCHER_PID" 2>/dev/null || true)
+  printf '%s\n' "$FM_WATCH_DELIVERY_IDENTITY" > "$WATCH_LOCK/pid-identity" 2>/dev/null || true
+}
+
+watcher_launch_bound=0
+watcher_owner_generation=
+if fm_session_owner_mode_active "$STATE"; then
+  watcher_launch_bound=1
+  trap watcher_interrupted HUP INT TERM
+fi
+fm_session_mutation_allowed fm-watch watcher_owner_generation || exit 1
+if [ "$watcher_launch_bound" -eq 1 ] && [ -z "$watcher_owner_generation" ]; then
+  watcher_owner_generation=$(fm_watcher_owner_generation "$STATE") || exit 1
+fi
 if ! fm_lock_try_acquire "$WATCH_LOCK"; then
   BEAT="$STATE/.last-watcher-beat"
   if [ -n "${FM_LOCK_HELD_PID:-}" ]; then
@@ -1989,6 +2065,18 @@ if ! fm_lock_try_acquire "$WATCH_LOCK"; then
   fi
   exit 0
 fi
+if [ "$watcher_launch_bound" -eq 1 ]; then
+  if ! watcher_owner_current; then
+    fm_lock_release "$WATCH_LOCK"
+    exit 0
+  fi
+  if ! { : > "$WATCH_LOCK/starting" \
+    && printf '%s\n' "$watcher_owner_generation" > "$WATCH_LOCK/owner-generation"; }; then
+    fm_lock_release "$WATCH_LOCK"
+    exit 1
+  fi
+  watcher_record_identity
+fi
 WATCHER_RECOVERY_PENDING=0
 if [ -n "${FM_LOCK_RECOVERED_PID:-}" ]; then
   WATCHER_RECOVERY_PENDING=1
@@ -1999,7 +2087,7 @@ if [ "${FM_WATCH_HANDLING_SUCCESSOR:-0}" != 1 ]; then
     exit 1
   fi
 fi
-if ! fm_recovery_marker_arm_check "$WATCHER_DOWNTIME_MARKER"; then
+if [ "$watcher_launch_bound" -eq 0 ] && ! fm_recovery_marker_arm_check "$WATCHER_DOWNTIME_MARKER"; then
   echo "watcher: recovery state could not be consumed safely; retaining stale lock evidence" >&2
   exit 1
 fi
@@ -2087,10 +2175,14 @@ watcher_cleanup() {
   fm_check_output_cleanup
   fm_custom_check_snapshot_cleanup
   fm_pr_closure_stage_cleanup
-  if [ "$owns_lock" -eq 1 ] \
-    && ! fm_recovery_transition "$WATCHER_DOWNTIME_MARKER" "$transition" "$WATCH_LOCK" downtime; then
-    echo "watcher: recovery state could not be persisted; retaining stale lock evidence" >&2
-    cleanup_status=1
+  if [ "$owns_lock" -eq 1 ]; then
+    if ! watcher_owner_current; then
+      fm_lock_release "$WATCH_LOCK"
+      owns_lock=0
+    elif ! fm_recovery_transition "$WATCHER_DOWNTIME_MARKER" "$transition" "$WATCH_LOCK" downtime; then
+      echo "watcher: recovery state could not be persisted; retaining stale lock evidence" >&2
+      cleanup_status=1
+    fi
   fi
   if [ -n "$WATCHER_CHECKPOINT_CLOSE" ] && [ "$owns_lock" -eq 1 ] \
     && [ "$cleanup_status" -eq 0 ] && [ ! -e "$WATCH_LOCK" ] && [ ! -L "$WATCH_LOCK" ]; then
@@ -2103,29 +2195,12 @@ watcher_cleanup() {
   return "$cleanup_status"
 }
 trap watcher_cleanup EXIT
-trap watcher_interrupted HUP INT TERM
-# This watcher's own pid, as recorded in the lock by fm_lock_claim (which writes
-# ${BASHPID:-$$} from this same main shell). Read directly, never via a command
-# substitution, so it matches the stored holder pid for the self-eviction check.
-WATCHER_PID=${BASHPID:-$$}
-printf '%s\n' "$FM_HOME" > "$WATCH_LOCK/fm-home" || true
-printf '%s\n' "$WATCH_PATH" > "$WATCH_LOCK/watcher-path" || true
-# shellcheck disable=SC2034 # Consumed by wake() in the separately linted transition owner.
-FM_WATCH_DELIVERY_PID=$WATCHER_PID
-FM_WATCH_DELIVERY_IDENTITY=$(fm_pid_identity "$WATCHER_PID" 2>/dev/null || true)
-printf '%s\n' "$FM_WATCH_DELIVERY_IDENTITY" > "$WATCH_LOCK/pid-identity" 2>/dev/null || true
+if [ "$watcher_launch_bound" -eq 0 ]; then
+  trap watcher_interrupted HUP INT TERM
+  watcher_record_identity
+fi
 
 [ -e "$STATE/.last-heartbeat" ] || touch "$STATE/.last-heartbeat"
-
-# A merged poll may have queued its terminal wake and then lost the process
-# between receipt publication and fixed-path removal.
-# Finish only identity-bound retirement receipts before any check can run.
-if ! fm_pr_poll_retirement_recover_all "$STATE" "$SCRIPT_DIR/fm-pr-poll.sh"; then
-  reason="check: rejected unauthenticated PR poll retirement receipts:$FM_PR_POLL_RETIREMENT_REJECTED"
-  fm_wake_append check pr-poll-retirement "$reason" || exit 1
-  touch "$STATE/.last-check"
-  wake "$reason"
-fi
 
 # Shared by both the first-notification and already-notified paths below so
 # the retirement sequence (bin/fm-pr-lib.sh) is stated once.
@@ -2170,13 +2245,102 @@ watcher_publish_beat() {
     || ! printf '%s pid=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$WATCHER_PID" > "$beat_tmp" \
     || ! mv -f -- "$beat_tmp" "$STATE/.last-watcher-beat"; then
     [ -z "$beat_tmp" ] || rm -f -- "$beat_tmp"
-    touch "$STATE/.last-watcher-beat"
+    touch "$STATE/.last-watcher-beat" || [ "${1:-}" != startup ] || return 1
   fi
   return 0
 }
 
-while :; do
+# These walks run in the main shell inside a wake decision, where a plain failure
+# would read as "surface this batch", so a displaced watcher exits instead of
+# queueing a wake its successor owns.
+watcher_progress_or_exit() {
   watcher_publish_beat || exit 0
+}
+
+watcher_complete_startup() {
+  local marker_lock="${WATCHER_DOWNTIME_MARKER}.lock" rc=0
+  fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK" || return 1
+  if fm_lock_acquire_wait "$marker_lock"; then
+    if ! fm_recovery_marker_arm_check_locked "$WATCHER_DOWNTIME_MARKER"; then
+      echo "watcher: recovery state could not be consumed safely" >&2
+      rc=1
+    else
+      if [ "${FM_WATCH_HANDLING_SUCCESSOR:-0}" = 1 ]; then
+        printf '%s\n' "$WATCHER_PID" > "$WATCH_LOCK/awaiting-handling" || rc=$?
+      else
+        if [ "$FM_RECOVERY_MARKER_ACTION" = recover ]; then
+          WATCHER_RECOVERY_PENDING=1
+        fi
+        procevent_surface_queued_locked "$marker_lock"
+      fi
+      if [ "$rc" -eq 0 ] && [ "$WATCHER_RECOVERY_PENDING" -eq 0 ]; then
+        rm -f -- "$WATCH_LOCK/starting" || rc=$?
+      fi
+    fi
+    fm_lock_release "$marker_lock"
+  else
+    rc=1
+  fi
+  fm_lock_release "$FM_WAKE_QUEUE_LOCK"
+  [ "$rc" -eq 0 ] || return "$rc"
+  if [ "$WATCHER_RECOVERY_PENDING" -eq 1 ]; then
+    resurface_after_downtime
+  fi
+  fm_session_mutation_release
+}
+
+watcher_handling_authorized() {
+  fm_session_owner_liveness "$handling_arm_pid" "$handling_arm_start" \
+    && fm_session_owner_liveness "${FM_WATCH_HANDLING_CALLER_PID:-}" "${FM_WATCH_HANDLING_CALLER_START:-invalid}" \
+    && fm_pid_has_ancestor "$handling_arm_pid" "$FM_WATCH_HANDLING_CALLER_PID" \
+    && { ! fm_session_owner_context_present || fm_session_lock_owned_by_self "$STATE"; }
+}
+
+if [ "$watcher_launch_bound" -eq 1 ] && [ "${FM_WATCH_HANDLING_SUCCESSOR:-0}" = 1 ]; then
+  # shellcheck source=bin/fm-session-lock-lib.sh
+  . "$SCRIPT_DIR/fm-session-lock-lib.sh"
+  handling_arm_pid=$PPID
+  handling_arm_start=$(fm_session_owner_token "$handling_arm_pid") || exit 1
+  watcher_handling_authorized || exit 1
+fi
+
+# A merged poll may have queued its terminal wake and then lost the process
+# between receipt publication and fixed-path removal.
+# Finish only identity-bound retirement receipts before any check can run.
+retirement_wake=
+watcher_owner_current || exit 0
+if ! fm_pr_poll_retirement_recover_all "$STATE" "$SCRIPT_DIR/fm-pr-poll.sh"; then
+  retirement_wake="check: rejected unauthenticated PR poll retirement receipts:$FM_PR_POLL_RETIREMENT_REJECTED"
+  fm_wake_append check pr-poll-retirement "$retirement_wake" || exit 1
+  touch "$STATE/.last-check"
+fi
+
+if [ "$watcher_launch_bound" -eq 1 ] && [ "${FM_WATCH_HANDLING_SUCCESSOR:-0}" = 1 ]; then
+  watcher_handling_authorized || exit 1
+  watcher_publish_beat startup || exit 1
+  watcher_complete_startup || exit 1
+  watcher_launch_bound=0
+  while [ -e "$WATCH_LOCK/awaiting-handling" ]; do
+    watcher_sleep 1
+    [ -e "$WATCH_LOCK/awaiting-handling" ] || break
+    watcher_owner_current || exit 0
+    watcher_handling_authorized || exit 1
+    watcher_publish_beat || exit 0
+  done
+  watcher_owner_current || exit 0
+  watcher_handling_authorized || exit 1
+fi
+[ -z "$retirement_wake" ] || wake "$retirement_wake"
+
+while :; do
+  watcher_owner_current || exit 0
+  if [ "$watcher_launch_bound" -eq 1 ]; then
+    watcher_publish_beat startup || exit 1
+    watcher_complete_startup || exit 1
+    watcher_launch_bound=0
+  else
+    watcher_publish_beat || exit 0
+  fi
 
   if [ "$(age_of "$STATE/home-summary.json")" -ge "$HOME_SUMMARY_INTERVAL" ]; then
     home_summary_refresh_detached
@@ -2405,7 +2569,7 @@ EOF
     # bin/fm-supervise-daemon.sh).
     # shellcheck disable=SC2086  # same space-separated status-path list
     if afk_present || [ "$signal_actionable" -eq 0 ] \
-      || { ! signal_crew_provably_working $files && ! signal_turnend_panes_churned $files; }; then
+      || { ! signal_crew_provably_working --on-progress watcher_progress_or_exit $files && ! signal_turnend_panes_churned $files; }; then
       while IFS=$(printf '\t') read -r sf sig f; do
         [ -n "$sf" ] || continue
         file_reason="$reason"
@@ -2765,7 +2929,7 @@ EOF
         clear_pause_tracking "$key"
       fi
     fi
-  done < <(recorded_endpoints)
+  done < <(fm_backend_recorded_local_endpoints "$STATE")
 
   # Heartbeat: the watcher runs a cheap fleet-scan at a regular cadence no matter
   # what. Time-based via .last-heartbeat mtime; interval doubles per consecutive

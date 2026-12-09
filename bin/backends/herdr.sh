@@ -411,7 +411,24 @@ fm_backend_herdr_cli() {  # <session> <herdr-subcommand-and-args...>
   # lifetime. Only fm_backend_herdr_server_ensure's detached launch subshell
   # calls it.
   if [ "${1:-}" = server ]; then
-    HERDR_SESSION="$session" exec "$client_bin" "$@" --session "$session"
+    local detach=0
+    if [ -n "${FM_BOOTSTRAP_NETWORK_LOCK_GEN:-}" ] && [ "${FM_TIMEOUT_STARTUP_SCOPE:-0}" != 1 ]; then
+      detach=1
+    fi
+    # shellcheck source=bin/fm-launch-policy-lib.sh
+    . "$FM_BACKEND_HERDR_ROOT/bin/fm-launch-policy-lib.sh"
+    fm_launch_environment_clear
+    export HERDR_SESSION="$session"
+    if [ "$detach" -eq 1 ]; then
+      exec node -e '
+        const { spawn } = require("node:child_process");
+        const [command, ...args] = process.argv.slice(1);
+        const server = spawn(command, args, { detached: true, stdio: "ignore" });
+        server.once("error", () => { process.exitCode = 1; });
+        server.unref();
+      ' -- "$client_bin" "$@" --session "$session"
+    fi
+    exec "$client_bin" "$@" --session "$session"
   fi
   failed_bin=$client_bin
   { err=$(HERDR_SESSION="$session" fm_backend_herdr_client_call "$failed_bin" "$@" --session "$session" 2>&1 1>&3 3>&-) || rc=$?; } 3>&1
@@ -1928,9 +1945,6 @@ fm_backend_herdr_server_ensure() {  # <session> [diagnosed]
     esac
     if [ "$i" -eq 0 ]; then
       (
-        # shellcheck source=bin/fm-launch-policy-lib.sh
-        . "$FM_BACKEND_HERDR_ROOT/bin/fm-launch-policy-lib.sh"
-        fm_launch_environment_clear
         exec </dev/null >/dev/null 2>&1
         fm_backend_herdr_close_inherited_fds
         fm_backend_herdr_cli "$session" server

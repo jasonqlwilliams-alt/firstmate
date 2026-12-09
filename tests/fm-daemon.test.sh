@@ -209,21 +209,34 @@ test_stale_masked_event_escalates_at_captured_endpoint() {
 }
 
 test_stale_read_failure_surfaces_without_advancing_seen() {
-  local dir state key out
-  dir=$(make_supercase stale-unreadable); state="$dir/state"
-  printf 'working: retrying upload\n' > "$state/stale-r3.status"
-  key=$(printf '%s' stale-r3 | tr ':/.' '___')
-  printf '3@%s' "$(_fm_open_decisions_file_ident "$state/stale-r3.status")" \
-    > "$state/.subsuper-seen-status-$key"
-  (
-    # shellcheck disable=SC2329 # Invoked indirectly by the function under test.
-    _fm_status_read_span() { return 1; }
-    FM_ESCALATE_BATCH_SECS=999 handle_wake "stale: sess:fm-stale-r3" "$state"
-  )
-  out=$(cat "$state/.subsuper-escalations" 2>/dev/null || true)
-  case "$out" in *"unreadable status span"*) ;; *) fail "a stale span read failure was silently absorbed" ;; esac
-  [ "$(status_seen_offset "$state" stale-r3)" = 3 ] \
-    || fail "a stale span read failure advanced the daemon seen marker"
+  local dir state wake_type target out
+  for wake_type in ordinary enriched; do
+    dir=$(make_supercase "stale-unreadable-$wake_type"); state="$dir/state"
+    target=sess:fm-stale-r3
+    if [ "$wake_type" = enriched ]; then
+      target="$target (idle 500s, possible wedge, escalation 3)"
+    fi
+    printf 'working: retrying upload\n' > "$state/stale-r3.status"
+    printf '3@%s' "$(_fm_open_decisions_file_ident "$state/stale-r3.status")" \
+      > "$state/.subsuper-seen-status-stale-r3"
+    (
+      # shellcheck disable=SC2329 # Invoked indirectly by the function under test.
+      _fm_status_read_span() { return 1; }
+      FM_ESCALATE_BATCH_SECS=999 handle_wake "stale: $target" "$state"
+    ) || fail "$wake_type: could not handle the stale wake"
+    out=$(cat "$state/.subsuper-escalations" 2>/dev/null || true)
+    assert_contains "$out" "unreadable status span for stale-r3" "$wake_type: stale wake missed the read error"
+    [ "$(status_seen_offset "$state" stale-r3)" = 3 ] \
+      || fail "$wake_type: a stale span read failure advanced the status position"
+    status_presentation_marker_reported_matches "$state/.subsuper-seen-status-stale-r3" \
+      "$(status_observed_signature "$state/stale-r3.status")" \
+      || fail "$wake_type: the buffered read error did not leave a receipt"
+    if [ "$wake_type" = enriched ]; then
+      assert_contains "$out" "$target" "the read error displaced the wedge detail"
+      [ "$(wc -l < "$state/.subsuper-escalations" | tr -d ' ')" = 1 ] \
+        || fail "the wedge and read error did not share a digest entry"
+    fi
+  done
   pass "a stale span read failure surfaces without advancing its marker"
 }
 
@@ -606,15 +619,13 @@ test_classify_check_and_unknown_escalate() {
 }
 
 test_stale_transient_self_records_marker() {
-  local dir state out key
+  local dir state
   dir=$(make_supercase stale-transient)
   state="$dir/state"
   printf 'working: building\n' > "$state/qux-w4.status"
-  stale_marker_record "sess:fm-qux-w4" "$state"
-  out=$(FM_STATE_OVERRIDE="$state" classify_stale "sess:fm-qux-w4" "$state")
-  case "$out" in self\|*) ;; *) fail "transient stale did not self-handle: $out" ;; esac
-  key=$(printf '%s' "$(window_to_task "sess:fm-qux-w4")" | tr ':/.' '___')
-  [ -e "$state/.subsuper-stale-$key" ] || fail "stale marker was not recorded"
+  FM_STATE_OVERRIDE="$state" handle_wake "stale: sess:fm-qux-w4" "$state"
+  [ -e "$state/.subsuper-stale-qux-w4" ] || fail "stale marker was not recorded"
+  [ ! -s "$state/.subsuper-escalations" ] || fail "transient stale did not self-handle"
   pass "transient stale self-handles and records a persistence marker"
 }
 
@@ -700,10 +711,9 @@ test_enriched_wedge_under_declared_wait_uses_pause_cadence() {
   printf 'working: dispatching the long audit\npaused: the audit engine is running to completion\n' \
     > "$state/$task.status"
   printf 'idle prompt $\n' > "$pane"
-  case "$(FM_STATE_OVERRIDE="$state" classify_stale "$win" "$state")" in
-    pause\|*) ;;
-    *) fail "the fixture's own classifier verdict is not a pause, so this case pins nothing about the override" ;;
-  esac
+  FM_STATE_OVERRIDE="$state" handle_wake "stale: $win" "$state"
+  assert_present "$state/.subsuper-paused-$key" "ordinary stale did not recognize the declared pause"
+  [ ! -s "$state/.subsuper-escalations" ] || fail "ordinary stale escalated the declared pause"
 
   # Four consecutive wedge-cadence deliveries, exactly as the watcher emits them once
   # a pane crosses STALE_ESCALATE_SECS repeatedly.
@@ -760,16 +770,19 @@ test_enriched_wedge_under_declared_wait_uses_pause_cadence() {
 }
 
 test_stale_terminal_escalates() {
-  local dir state out
+  local dir state
   dir=$(make_supercase stale-terminal)
   state="$dir/state"
   printf 'done: ready in branch fm/t1\n' > "$state/fin-t5.status"
-  out=$(FM_STATE_OVERRIDE="$state" classify_stale "sess:fm-fin-t5" "$state")
-  case "$out" in escalate\|*) ;; *) fail "terminal stale did not escalate: $out" ;; esac
-  fm_write_meta "$state/herdr-t5.meta" "window=default:w1:p2" "backend=herdr"
+  FM_STATE_OVERRIDE="$state" handle_wake "stale: sess:fm-fin-t5" "$state"
+  assert_contains "$(cat "$state/.subsuper-escalations")" "done: ready in branch fm/t1" "terminal tmux stale did not escalate"
+  fm_write_meta "$state/herdr-t5.meta" "window=default:w1:p2" backend=herdr herdr_terminal_id=live
   printf 'done: ready in branch fm/herdr\n' > "$state/herdr-t5.status"
-  out=$(FM_STATE_OVERRIDE="$state" classify_stale "default:w1:p2" "$state")
-  case "$out" in escalate\|*) ;; *) fail "terminal herdr stale did not escalate through metadata: $out" ;; esac
+  (
+    stub_herdr_live_terminal
+    FM_STATE_OVERRIDE="$state" handle_wake "stale: default:w1:p2" "$state"
+  ) || fail "could not handle terminal Herdr stale"
+  assert_contains "$(cat "$state/.subsuper-escalations")" "done: ready in branch fm/herdr" "terminal Herdr stale missed the verified owner's status"
   pass "stale + terminal status escalates immediately"
 }
 
@@ -780,10 +793,6 @@ test_stale_actionable_wait_escalates_and_keeps_pause_cadence() {
   printf 'blocked [key=release]: need captain approval\npaused: waiting for release access\n' \
     > "$state/waiting-r10.status"
 
-  out=$(FM_STATE_OVERRIDE="$state" classify_stale "$win" "$state")
-  case "$out" in escalate\|*"blocked [key=release]: need captain approval"*) ;;
-    *) fail "a current wait hid an unreported blocker from stale classification: $out" ;;
-  esac
   reason="stale: $win (idle 250s, possible wedge, escalation 3, demand-deep-inspection: inspect the repeated wedge)"
   FM_ESCALATE_BATCH_SECS=999 handle_wake "$reason" "$state"
   out=$(cat "$state/.subsuper-escalations" 2>/dev/null || true)
@@ -810,14 +819,16 @@ test_stale_actionable_wait_escalates_and_keeps_pause_cadence() {
 # escalation: classify_stale returns the `pause` action so handle_wake records a
 # pause marker (long re-surface cadence) rather than a wedge stale marker.
 test_stale_paused_classifies_pause() {
-  local dir state out pause_reason
+  local dir state pause_reason
   dir=$(make_supercase stale-paused)
   state="$dir/state"
   pause_reason='paused: waiting for upstream checks green, merged, and blocked state to clear'
   status_is_captain_relevant "$pause_reason" && fail "pause reason phrases made the status captain-relevant"
   printf '%s\n' "$pause_reason" > "$state/held-w9.status"
-  out=$(FM_STATE_OVERRIDE="$state" classify_stale "sess:fm-held-w9" "$state")
-  case "$out" in pause\|*) ;; *) fail "declared pause did not classify as pause: $out" ;; esac
+  FM_STATE_OVERRIDE="$state" handle_wake "stale: sess:fm-held-w9" "$state"
+  assert_present "$state/.subsuper-paused-held-w9" "stale wake did not track the declared wait"
+  assert_absent "$state/.subsuper-stale-held-w9" "declared wait started a wedge timer"
+  [ ! -s "$state/.subsuper-escalations" ] || fail "stale wake escalated the declared wait"
   pass "paused reasons with captain phrases remain pause-classified"
 }
 
@@ -825,14 +836,16 @@ test_stale_paused_classifies_pause() {
 # EXPECTED, so it earns the same pause action as paused: rather than being aged as a
 # wedge. The wait itself is already durable in the captain-held backlog task.
 test_stale_captain_held_classifies_pause() {
-  local dir state out held_reason
+  local dir state held_reason
   dir=$(make_supercase stale-captain-held)
   state="$dir/state"
   held_reason='captain-held [key=route]: tracked by task-decision-route'
   status_is_captain_relevant "$held_reason" && fail "a captain-held transfer line was treated as captain-relevant"
   printf '%s\n' "$held_reason" > "$state/held-w9h.status"
-  out=$(FM_STATE_OVERRIDE="$state" classify_stale "sess:fm-held-w9h" "$state")
-  case "$out" in pause\|*) ;; *) fail "captain-held transfer did not classify as pause: $out" ;; esac
+  FM_STATE_OVERRIDE="$state" handle_wake "stale: sess:fm-held-w9h" "$state"
+  assert_present "$state/.subsuper-paused-held-w9h" "stale wake did not track the captain-held transfer"
+  assert_absent "$state/.subsuper-stale-held-w9h" "captain-held transfer started a wedge timer"
+  [ ! -s "$state/.subsuper-escalations" ] || fail "stale wake escalated the captain-held transfer"
   pass "a captain-held transfer classifies as pause, not as a wedge candidate"
 }
 
@@ -890,19 +903,501 @@ test_named_endpoint_loss_preserves_the_live_tasks_tracking() {
   pass "named endpoint loss escalates the lost record without clearing the replacement's tracking"
 }
 
-test_queued_stale_does_not_start_tracking_replacement() {
+export_stale_fixture_env() {
+  local fixture_root=$1 fixture_state=$2
+  export PATH="$fixture_root/fakebin:$PATH" FM_HOME="$fixture_root" \
+    FM_STATE_OVERRIDE="$fixture_state" FM_ESCALATE_BATCH_SECS=999
+}
+
+test_queued_stale_uses_verified_owner_at_drain_time() {
   local dir state win=shared:w1:p2
   dir=$(make_supercase queued-stale-pane-reuse)
   state="$dir/state"
-  export PATH="$dir/fakebin:$PATH" FM_HOME="$dir" FM_STATE_OVERRIDE="$state" FM_ESCALATE_BATCH_SECS=999
+  export_stale_fixture_env "$dir" "$state"
   fm_write_meta "$state/a-original.meta" "window=$win" backend=herdr kind=ship herdr_terminal_id=original
   append_wake "$state" stale "$win" "stale: $win" || fail "could not queue the original worker's stale wake"
 
-  fm_write_meta "$state/z-replacement.meta" "window=$win" backend=herdr kind=ship herdr_terminal_id=replacement
+  fm_write_meta "$state/z-replacement.meta" "window=$win" backend=herdr kind=ship herdr_terminal_id=live
+  stub_herdr_live_terminal
   handle_durable_wakes fallback "$state" || fail "could not handle the queued stale wake"
-  assert_present "$state/.subsuper-stale-a-original" "the queued stale wake did not start tracking the original worker"
-  assert_absent "$state/.subsuper-stale-z-replacement" "a wake queued by the original worker started the replacement's stale timer"
-  pass "a queued stale wake leaves the replacement's timer untouched after Herdr pane reuse"
+  assert_absent "$state/.subsuper-stale-a-original" "the queued stale wake tracked the worker formerly on the pane"
+  assert_present "$state/.subsuper-stale-z-replacement" "the queued stale wake did not track the verified owner at drain time"
+  pass "a queued stale wake follows the verified owner at drain time after Herdr pane reuse"
+}
+
+# Two task records name one Herdr pane: the earlier record's terminal is gone
+# and a later worker owns the pane now. Only the recorded terminal identity
+# says which record the live pane belongs to. The stub matches a record whose
+# recorded terminal is "live", like a real pane read would.
+stub_herdr_live_terminal() {
+  fm_backend_source herdr || fail "could not load the Herdr backend"
+  fm_backend_herdr_task_identity_state() {
+    if [ "$(fm_meta_get "${FM_BACKEND_HERDR_ENDPOINT_META:-}" herdr_terminal_id)" = live ]; then
+      printf 'match'
+    else
+      printf 'mismatch'
+    fi
+  }
+}
+
+test_unnamed_endpoint_loss_leaves_replacement_tracking() {
+  local dir state reason win=shared:w1:p2
+  dir=$(make_supercase unnamed-endpoint-loss)
+  state="$dir/state"
+  fm_write_meta "$state/a-original.meta" "window=$win" backend=herdr spawn_gen=old herdr_terminal_id=old
+  fm_write_meta "$state/z-replacement.meta" "window=$win" backend=herdr spawn_gen=new herdr_terminal_id=live
+  printf 'herdr:%s\told\n' "$win" > "$state/a-original.missing-endpoint"
+  printf '1\n' > "$state/.subsuper-stale-a-original"
+  printf '2\n' > "$state/.subsuper-stale-z-replacement"
+  stub_herdr_live_terminal
+  reason="$win (the recorded endpoint is gone)"
+  FM_ESCALATE_BATCH_SECS=999 handle_wake "stale: $reason" "$state" || fail "could not route the unnamed loss"
+  [ "$(cat "$state/.subsuper-escalations")" = "$reason" ] || fail "the unnamed loss did not reach the digest"
+  assert_absent "$state/.subsuper-stale-a-original" "the confirmed lost record kept its stale timer"
+  [ "$(cat "$state/.subsuper-stale-z-replacement")" = 2 ] || fail "the old loss changed the replacement's stale timer"
+  pass "an unnamed loss escalates and clears only a record with confirmed loss"
+}
+
+# shellcheck disable=SC2329 # The daemon calls the backend stubs indirectly.
+test_away_stale_wake_surfaces_when_shared_owner_is_unreadable() {
+  local dir state backend win reason digest
+  dir=$(make_supercase away-stale-unreadable)
+  for backend in herdr zellij; do
+    state="$dir/$backend"; mkdir "$state"
+    case "$backend" in herdr) win=shared:w1:p2 ;; zellij) win=shared:2 ;; esac
+    fm_write_meta "$state/a-old.meta" "window=$win" "backend=$backend" herdr_terminal_id=old
+    fm_write_meta "$state/z-live.meta" "window=$win" "backend=$backend" herdr_terminal_id=live
+    printf 'paused: waiting on the vendor\n' > "$state/a-old.status"
+    printf 'working: implementing\n' > "$state/z-live.status"
+    printf '1\n' > "$state/.subsuper-stale-z-live"
+    reason="$win (idle 500s, possible wedge, escalation 2)"
+    (
+      fm_backend_source "$backend" || fail "could not load the $backend backend"
+      fm_backend_herdr_task_identity_state() {
+        case "$(fm_meta_get "$FM_BACKEND_HERDR_ENDPOINT_META" herdr_terminal_id)" in
+          old) printf 'mismatch' ;;
+          live) printf 'unreadable' ;;
+        esac
+      }
+      fm_backend_herdr_server_running_state() { printf 'unknown'; }
+      fm_backend_zellij_tab_for_pane() { return 1; }
+      FM_ESCALATE_BATCH_SECS=999 handle_wake "stale: $reason" "$state"
+    ) || fail "$backend: could not route the unverified stale wake"
+    digest=$(cat "$state/.subsuper-escalations" 2>/dev/null || true)
+    assert_contains "$digest" "$reason" "$backend: the unverified stale wake was suppressed"
+    assert_contains "$digest" "task owner unverified" "$backend: the stale wake did not report the unknown owner"
+    assert_absent "$state/.subsuper-paused-a-old" "$backend: the old task's pause was attributed to the pane"
+    [ "$(cat "$state/.subsuper-stale-z-live")" = 1 ] || fail "$backend: the unverified wake changed the live timer"
+  done
+  pass "an unreadable shared Herdr or Zellij pane surfaces without assigning a task"
+}
+
+# shellcheck disable=SC2329 # The daemon calls the backend stubs indirectly.
+test_queued_stale_surfaces_after_owner_relaunches_elsewhere() {
+  local dir state backend old_win new_win digest
+  dir=$(make_supercase queued-stale-owner-relaunched)
+  for backend in herdr zellij; do
+    state="$dir/$backend"; mkdir "$state"
+    case "$backend" in
+      herdr) old_win=shared:w1:p2; new_win=shared:w1:p3 ;;
+      zellij) old_win=shared:2; new_win=shared:3 ;;
+    esac
+    fm_write_meta "$state/a-retired.meta" "window=$old_win" "backend=$backend" herdr_terminal_id=old
+    fm_write_meta "$state/z-worker.meta" "window=$old_win" "backend=$backend" herdr_terminal_id=before
+    printf 'paused: waiting on the vendor\n' > "$state/a-retired.status"
+    append_wake "$state" stale "$old_win" "stale: $old_win" || fail "$backend: could not queue the stale wake"
+    fm_write_meta "$state/z-worker.meta" "window=$new_win" "backend=$backend" herdr_terminal_id=after
+    (
+      export_stale_fixture_env "$dir" "$state"
+      fm_backend_source "$backend" || fail "could not load the $backend backend"
+      fm_backend_herdr_task_identity_state() {
+        if [ "$1" = "$old_win" ]; then printf 'mismatch'; else printf 'match'; fi
+      }
+      fm_backend_zellij_tab_for_pane() {
+        [ "$2" = 3 ] && printf '7'
+      }
+      fm_backend_zellij_tab_label_match() { [ "$2" = 7 ] && [ "$3" = fm-z-worker ] && printf 'legacy'; }
+      handle_durable_wakes fallback "$state" || fail "$backend: could not drain the stale wake"
+      handle_wake "stale: $new_win" "$state" || fail "$backend: could not handle the new pane's wake"
+    ) || fail "$backend: stale wake handling failed"
+    digest=$(cat "$state/.subsuper-escalations" 2>/dev/null || true)
+    [ "$digest" = "$old_win (task owner unverified)" ] || fail "$backend: expected only the retired pane to surface, got '$digest'"
+    assert_absent "$state/.subsuper-paused-a-retired" "$backend: the retired record suppressed the stale wake"
+    assert_present "$state/.subsuper-stale-z-worker" "$backend: the new pane did not track its verified owner"
+  done
+  pass "a queued stale wake surfaces after its owner relaunches on another pane"
+}
+
+# shellcheck disable=SC2329 # The daemon calls the backend stubs indirectly.
+test_shared_pane_cleanup_preserves_live_owners_watcher_markers() {
+  local dir state backend win key marker
+  local -a markers=(paused paused-rechecked paused-resurfaced stale stale-since wedge-escalations writing-since writing-resurfaced)
+  dir=$(make_supercase shared-pane-pause-cleanup)
+  for backend in herdr zellij; do
+    state="$dir/$backend"; mkdir "$state"
+    case "$backend" in
+      herdr) win=shared:w1:p2; key=shared_w1_p2 ;;
+      zellij) win=shared:2; key=shared_2 ;;
+    esac
+    fm_write_meta "$state/a-retired.meta" "window=$win" "backend=$backend" kind=ship herdr_terminal_id=old
+    fm_write_meta "$state/z-live.meta" "window=$win" "backend=$backend" kind=secondmate "worktree=$dir/live-home"
+    printf 'working: old status from before replacement\n' > "$state/a-retired.status"
+    printf 'paused: awaiting a vendor release\n' > "$state/z-live.status"
+    printf '1\n' > "$state/.subsuper-paused-a-retired"
+    for marker in "${markers[@]}"; do
+      printf '1\n' > "$state/.$marker-$key"
+    done
+    (
+      if [ "$backend" = herdr ]; then
+        fm_backend_source herdr || fail "could not load the Herdr backend"
+        fm_backend_herdr_pane_identity_state() {
+          if [ "$3" = cwd ] && [ "$4" = "$dir/live-home" ]; then
+            printf 'match'
+          else
+            printf 'mismatch'
+          fi
+        }
+      else
+        fm_backend_source zellij || fail "could not load the Zellij backend"
+        fm_backend_zellij_tab_for_pane() { [ "$2" = 2 ] && printf '7'; }
+        fm_backend_zellij_tab_label_match() { [ "$2" = 7 ] && [ "$3" = fm-z-live ] && printf 'legacy'; }
+      fi
+      FM_STATE_OVERRIDE="$state" handle_wake "signal: $state/a-retired.status" "$state"
+      assert_absent "$state/.subsuper-paused-a-retired" "$backend: old task retained its own pause timer"
+      for marker in "${markers[@]}"; do
+        assert_present "$state/.$marker-$key" "$backend: retired task's signal erased the live owner's $marker marker"
+      done
+      FM_STATE_OVERRIDE="$state" housekeeping "$state"
+      assert_present "$state/.subsuper-paused-z-live" "$backend: housekeeping did not track the live owner's wait"
+      for marker in "${markers[@]}"; do
+        assert_present "$state/.$marker-$key" "$backend: housekeeping erased the live owner's $marker marker"
+      done
+      printf 'working: release arrived, resuming\n' >> "$state/z-live.status"
+      FM_STATE_OVERRIDE="$state" handle_wake "signal: $state/z-live.status" "$state"
+      assert_absent "$state/.subsuper-paused-z-live" "$backend: resumed owner retained its daemon pause"
+      for marker in "${markers[@]}"; do
+        assert_absent "$state/.$marker-$key" "$backend: verified owner could not clear its $marker marker"
+      done
+    ) || fail "$backend: shared-pane pause cleanup failed"
+  done
+  pass "only the verified pane owner can clear shared watcher markers during pause reconciliation"
+}
+
+# shellcheck disable=SC2329 # The Zellij adapter calls the stubs indirectly.
+test_zellij_scoped_owner_wins_over_colliding_legacy_title() {
+  local dir state digest win=shared:2 retired=firstmate-12ab34cd-build
+  dir=$(make_supercase zellij-scoped-owner)
+  state="$dir/state"; digest="$state/.subsuper-escalations"
+  export_stale_fixture_env "$dir" "$state"
+  fm_write_meta "$state/build.meta" "window=$win" backend=zellij kind=ship harness=claude
+  fm_write_meta "$state/$retired.meta" "window=$win" backend=zellij kind=ship harness=claude
+  printf 'paused: awaiting a vendor release\n' > "$state/build.status"
+  printf 'working: retired task progress\n' > "$state/$retired.status"
+  printf '1\n' > "$state/.paused-shared_2"
+  printf '1\n' > "$state/.paused-resurfaced-shared_2"
+  fm_backend_source zellij || fail "could not load the Zellij backend"
+  fm_backend_zellij_home_label() { printf 'firstmate-12ab34cd'; }
+  fm_backend_zellij_session_exists() { [ "$1" = shared ]; }
+  fm_backend_zellij_cli() {
+    case "$*" in
+      'shared action list-panes --json') printf '[{"id":2,"tab_id":7,"is_plugin":false}]' ;;
+      'shared action list-tabs --json') printf '[{"tab_id":7,"name":"fm-firstmate-12ab34cd-build"}]' ;;
+      'shared action dump-screen --pane-id 2') printf 'idle prompt\n' ;;
+      *) return 1 ;;
+    esac
+  }
+
+  append_wake "$state" stale "$win" "stale: $win" || fail "could not queue the Zellij stale wake"
+  handle_durable_wakes fallback "$state" || fail "could not drain the Zellij stale wake"
+  [ ! -s "$digest" ] || fail "the colliding legacy title hid the scoped owner's pause"
+  assert_present "$state/.subsuper-paused-build" "the scoped owner did not enter pause tracking"
+  handle_wake "signal: $state/$retired.status" "$state" || fail "could not handle the retired task's signal"
+  assert_present "$state/.paused-resurfaced-shared_2" "the retired task cleared the scoped owner's pause throttle"
+  FM_PAUSE_RESURFACE_SECS=0 housekeeping "$state"
+  assert_contains "$(cat "$digest" 2>/dev/null || true)" "awaiting external" "the scoped owner's pause recheck did not surface"
+  assert_present "$state/.paused-shared_2" "housekeeping cleared the scoped owner's pause tracking"
+
+  printf 'working: release arrived\n' >> "$state/build.status"
+  handle_wake "signal: $state/build.status" "$state" || fail "could not handle the scoped owner's resume signal"
+  assert_absent "$state/.paused-shared_2" "the scoped owner could not clear its pause tracking"
+  : > "$digest"
+  printf '1\n' > "$state/.subsuper-stale-$retired"
+  FM_STALE_ESCALATE_SECS=0 housekeeping "$state"
+  [ ! -s "$digest" ] || fail "the retired task's timer read the scoped owner's pane"
+  handle_wake "stale: $win" "$state" || fail "could not handle the scoped owner's stale wake"
+  FM_STALE_ESCALATE_SECS=0 housekeeping "$state"
+  assert_contains "$(cat "$digest" 2>/dev/null || true)" "(possible wedge): $win" "the scoped owner's stale timer did not recheck its idle pane"
+  pass "the scoped Zellij owner wins attribution, pause cleanup and rechecks against a colliding legacy title"
+}
+
+test_inbox_alerts_keep_the_original_task_after_pane_reuse() {
+  local dir state win=shared:w1:p2 inbox rec detail reason
+  dir=$(make_supercase shared-pane-inbox-alert)
+  state="$dir/state"
+  inbox="$state/a-retired.inbox"
+  rec="$inbox/001.msg"
+  fm_write_meta "$state/a-retired.meta" "window=$win" backend=herdr herdr_terminal_id=old
+  fm_write_meta "$state/z-live.meta" "window=$win" backend=herdr herdr_terminal_id=live
+  printf 'working: replacement worker progress\n' > "$state/z-live.status"
+  stub_herdr_live_terminal
+  for detail in \
+    "unread firstmate instruction: $rec is unhandled and the worker's agent has exited or its endpoint is missing, so the doorbell was not typed; recover the worker" \
+    "steering-inbox ladder bookkeeping unwritable: $inbox/.ring-state cannot be written while $rec stays unhandled; the doorbell cannot advance toward escalation - inspect the inbox directory" \
+    "unread firstmate instruction: $rec still unhandled after 3 doorbell delivery attempts with an idle pane; inspect the worker"; do
+    reason="$win ($detail)"
+    : > "$state/.subsuper-escalations"
+    FM_ESCALATE_BATCH_SECS=999 handle_wake "stale: $reason" "$state" || fail "could not handle inbox alert"
+    [ "$(cat "$state/.subsuper-escalations")" = "$reason" ] || fail "inbox alert did not surface with its original task path: $detail"
+    assert_absent "$state/.subsuper-seen-status-z-live" "inbox alert advanced the replacement's status cursor"
+    assert_absent "$state/.subsuper-stale-z-live" "inbox alert started the replacement's wedge timer"
+  done
+  pass "all steering-inbox alerts preserve the original task after Herdr pane reuse"
+}
+
+test_remote_route_does_not_shadow_zellij_inbox_alerts() {
+  local dir state win=remote:2 inbox rec detail reason buffer
+  dir=$(make_supercase zellij-inbox-remote-collision)
+  state="$dir/state"
+  inbox="$state/a-retired.inbox"
+  rec="$inbox/001.msg"
+  buffer="$state/.subsuper-escalations"
+  fm_write_meta "$state/2.meta" "window=$win" kind=secondmate remote_host=another-host
+  fm_write_meta "$state/a-retired.meta" "window=$win" backend=zellij kind=ship
+  fm_write_meta "$state/z-replacement.meta" "window=$win" backend=zellij kind=ship
+  printf 'paused: waiting on the vendor\n' > "$state/z-replacement.status"
+  cat > "$dir/fakebin/zellij" <<'SH'
+#!/usr/bin/env bash
+case "$*" in
+  '--session remote action list-panes --json') printf '[{"id":2,"tab_id":7,"is_plugin":false}]' ;;
+  '--session remote action list-tabs --json') printf '[{"tab_id":7,"name":"fm-z-replacement"}]' ;;
+  *) exit 1 ;;
+esac
+SH
+  chmod +x "$dir/fakebin/zellij"
+
+  for detail in \
+    "unread firstmate instruction: $rec still unhandled after 3 doorbell delivery attempts with an idle pane; inspect the worker" \
+    "steering-inbox ladder bookkeeping unwritable: $inbox/.ring-state cannot be written while $rec stays unhandled; the doorbell cannot advance toward escalation - inspect the inbox directory"; do
+    reason="$win ($detail)"
+    : > "$buffer"
+    append_wake "$state" stale "$win" "stale: $reason" || fail "could not queue the Zellij inbox alert"
+    FM_HOME="$dir" FM_STATE_OVERRIDE="$state" PATH="$dir/fakebin:$PATH" FM_ESCALATE_BATCH_SECS=999 \
+      handle_durable_wakes fallback "$state" || fail "could not drain the Zellij inbox alert"
+    [ "$(cat "$buffer")" = "$reason" ] || fail "the remote route hid or changed the Zellij inbox alert"
+    [ ! -s "$state/.wake-queue" ] || fail "the surfaced Zellij inbox alert was not acknowledged"
+    assert_absent "$state/.subsuper-paused-z-replacement" "the inbox alert was classified using the replacement's pause"
+  done
+
+  : > "$buffer"
+  FM_HOME="$dir" PATH="$dir/fakebin:$PATH" FM_ESCALATE_BATCH_SECS=999 \
+    handle_wake "stale: $win" "$state" || fail "could not classify ordinary Zellij staleness"
+  [ ! -s "$buffer" ] || fail "ordinary Zellij staleness bypassed the replacement's pause"
+  assert_present "$state/.subsuper-paused-z-replacement" "ordinary Zellij staleness did not track the verified owner's pause"
+  pass "a matching remote route cannot hide the original Zellij inbox alert"
+}
+
+test_tmux_inbox_alerts_follow_declared_wait() {
+  local dir state win=sess:fm-paused-worker inbox rec detail
+  dir=$(make_supercase tmux-inbox-alert-pause)
+  state="$dir/state"
+  inbox="$state/paused-worker.inbox"
+  rec="$inbox/001.msg"
+  fm_write_meta "$state/paused-worker.meta" "window=$win" backend=tmux
+  printf 'paused: waiting on the vendor\n' > "$state/paused-worker.status"
+  for detail in \
+    "unread firstmate instruction: $rec is unhandled and the worker's agent has exited or its endpoint is missing, so the doorbell was not typed; recover the worker" \
+    "steering-inbox ladder bookkeeping unwritable: $inbox/.ring-state cannot be written while $rec stays unhandled; the doorbell cannot advance toward escalation - inspect the inbox directory" \
+    "unread firstmate instruction: $rec still unhandled after 3 doorbell delivery attempts with an idle pane; inspect the worker"; do
+    printf '1\n' > "$state/.subsuper-stale-paused-worker"
+    FM_ESCALATE_BATCH_SECS=999 handle_wake "stale: $win ($detail)" "$state" || fail "could not handle tmux inbox alert"
+    assert_absent "$state/.subsuper-escalations" "the tmux inbox alert bypassed the declared wait"
+    assert_present "$state/.subsuper-paused-paused-worker" "the tmux inbox alert skipped pause tracking"
+    assert_absent "$state/.subsuper-stale-paused-worker" "the tmux inbox alert kept wedge tracking for a declared wait"
+  done
+  pass "tmux steering-inbox alerts follow the declared-wait cadence"
+}
+
+test_queued_herdr_blocked_alert_surfaces_after_pane_reuse() {
+  local dir state win=shared:w1:p2 alert
+  dir=$(make_supercase queued-herdr-blocked)
+  state="$dir/state"
+  export_stale_fixture_env "$dir" "$state"
+  fm_write_meta "$state/a-blocked.meta" "window=$win" backend=herdr kind=ship herdr_terminal_id=old
+  alert="$win (herdr: agent blocked - waiting on human, escalated immediately, not via wedge timer)"
+  append_wake "$state" stale "$win" "stale: $alert" || fail "could not queue the native blocked alert"
+
+  fm_write_meta "$state/z-replacement.meta" "window=$win" backend=herdr kind=ship herdr_terminal_id=live
+  printf 'paused: awaiting a vendor release\n' > "$state/z-replacement.status"
+  stub_herdr_live_terminal
+  handle_durable_wakes fallback "$state" || fail "could not drain the native blocked alert"
+  [ "$(cat "$state/.subsuper-escalations" 2>/dev/null)" = "$alert" ] || fail "the replacement's pause suppressed or changed the native blocked alert"
+  [ ! -s "$state/.wake-queue" ] || fail "the escalated native blocked alert was not acknowledged"
+  assert_absent "$state/.subsuper-paused-z-replacement" "the blocked alert started the replacement's pause timer"
+  assert_absent "$state/.subsuper-stale-z-replacement" "the blocked alert started the replacement's stale timer"
+  assert_absent "$state/.subsuper-seen-status-z-replacement" "the blocked alert advanced the replacement's status cursor"
+  pass "a native Herdr blocked alert reaches the digest despite a paused replacement"
+}
+
+# shellcheck disable=SC2329 # The daemon calls the backend stubs indirectly.
+test_queued_wedge_survives_replacement_pause() {
+  local dir state backend win wedge buffer
+  dir=$(make_supercase queued-wedge-paused-replacement)
+  for backend in herdr zellij; do
+    state="$dir/$backend"; mkdir "$state"
+    buffer="$state/.subsuper-escalations"
+    case "$backend" in
+      herdr)
+        win=shared:w1:p2
+        wedge="$win (idle 500s, possible wedge, escalation 1)"
+        ;;
+      zellij)
+        win=shared:2
+        wedge="$win (idle 500s, possible wedge, escalation 3, demand-deep-inspection: inspect the repeated wedge)"
+        ;;
+    esac
+    fm_write_meta "$state/a-original.meta" "window=$win" "backend=$backend" herdr_terminal_id=old
+    printf 'working: compiling\n' > "$state/a-original.status"
+    append_wake "$state" stale "$win" "stale: $wedge" || fail "$backend: could not queue the wedge"
+
+    fm_write_meta "$state/z-replacement.meta" "window=$win" "backend=$backend" herdr_terminal_id=live
+    printf 'paused: awaiting a vendor release\n' > "$state/z-replacement.status"
+    printf '17\n' > "$state/.subsuper-paused-z-replacement"
+    (
+      export_stale_fixture_env "$dir" "$state"
+      if [ "$backend" = herdr ]; then
+        stub_herdr_live_terminal
+      else
+        fm_backend_source zellij || fail "could not load the Zellij backend"
+        fm_backend_zellij_tab_for_pane() { [ "$2" = 2 ] && printf '7'; }
+        fm_backend_zellij_tab_label_match() { [ "$2" = 7 ] && [ "$3" = fm-z-replacement ] && printf 'legacy'; }
+      fi
+      handle_durable_wakes fallback "$state" || fail "$backend: could not drain the wedge"
+      [ "$(cat "$buffer" 2>/dev/null)" = "$wedge" ] || fail "$backend: the replacement's pause hid the queued wedge"
+      [ ! -s "$state/.wake-queue" ] || fail "$backend: the surfaced wedge was not acknowledged"
+      [ "$(cat "$state/.subsuper-paused-z-replacement")" = 17 ] || fail "$backend: the wedge altered the replacement's pause timer"
+
+      : > "$buffer"
+      handle_wake "stale: $win" "$state" || fail "$backend: could not handle ordinary stale"
+      [ ! -s "$buffer" ] || fail "$backend: ordinary stale escalated a declared wait"
+      [ "$(cat "$state/.subsuper-paused-z-replacement")" = 17 ] || fail "$backend: ordinary stale altered the pause timer"
+    ) || fail "$backend: could not handle stale wakes on the reused pane"
+  done
+  pass "a paused replacement can absorb ordinary stale wakes and still surface a queued wedge"
+}
+
+test_enriched_wedge_keeps_the_verified_owners_blocker() {
+  local dir state win=shared:w1:p2 wedge blocker buffer out
+  dir=$(make_supercase shared-pane-wedge-blocker)
+  state="$dir/state"
+  buffer="$state/.subsuper-escalations"
+  fm_write_meta "$state/a-retired.meta" "window=$win" backend=herdr herdr_terminal_id=old
+  fm_write_meta "$state/z-live.meta" "window=$win" backend=herdr herdr_terminal_id=live
+  printf 'paused: waiting on a vendor\n' > "$state/a-retired.status"
+  blocker='blocked [key=deploy]: need approval to release'
+  printf '%s\nworking: preparing release notes\n' "$blocker" > "$state/z-live.status"
+  wedge="$win (idle 500s, possible wedge, escalation 3, demand-deep-inspection: inspect the repeated wedge)"
+  stub_herdr_live_terminal
+
+  mkdir "$buffer"
+  if FM_ESCALATE_BATCH_SECS=999 handle_wake "stale: $wedge" "$state" 2>/dev/null; then
+    fail "an unwritable digest accepted the enriched wedge"
+  fi
+  assert_absent "$state/.subsuper-seen-status-z-live" "failed buffering marked the blocker as seen"
+  rmdir "$buffer"
+  FM_ESCALATE_BATCH_SECS=999 handle_wake "stale: $wedge" "$state" || fail "the enriched wedge did not recover"
+  out=$(cat "$buffer" 2>/dev/null || true)
+  assert_contains "$out" "$wedge" "the enriched wedge lost its diagnostic detail"
+  assert_contains "$out" "$blocker" "the enriched wedge lost the verified owner's blocker"
+  [ "$(wc -l < "$buffer" | tr -d ' ')" = 1 ] || fail "the wedge and blocker did not share a digest entry"
+  [ "$(status_seen_offset "$state" z-live)" = "$(log_size "$state/z-live.status")" ] \
+    || fail "successful buffering did not commit the verified owner's captured position"
+  assert_absent "$state/.subsuper-seen-status-a-retired" "the enriched wedge acknowledged the retired record's status"
+  pass "an enriched wedge reports the verified owner's blocker before marking it seen"
+}
+
+test_away_stale_wake_judges_the_pane_owner_on_a_shared_pane() {
+  local dir state win=shared:w1:p2 order gone live
+  dir=$(make_supercase away-stale-shared-pane)
+  for order in gone-first live-first; do
+    state="$dir/$order"; mkdir "$state"
+    case "$order" in
+      gone-first) gone=a-gone; live=z-live ;;
+      live-first) gone=z-gone; live=a-live ;;
+    esac
+    fm_write_meta "$state/$gone.meta" "window=$win" backend=herdr kind=ship herdr_terminal_id=old
+    fm_write_meta "$state/$live.meta" "window=$win" backend=herdr kind=ship herdr_terminal_id=live
+    printf 'paused: waiting on the vendor\n' > "$state/$gone.status"
+    printf 'working: implementing\n' > "$state/$live.status"
+    (
+      stub_herdr_live_terminal
+      FM_STATE_OVERRIDE="$state" handle_wake "stale: $win" "$state"
+    ) || fail "$order: could not handle the stale wake"
+    assert_present "$state/.subsuper-stale-$live" "$order: the stale wake did not start the pane owner's wedge timer"
+    assert_absent "$state/.subsuper-paused-$gone" "$order: the stale wake judged the pane by the other record's declared wait"
+    assert_absent "$state/.subsuper-stale-$gone" "$order: the stale wake started a timer for a record that no longer owns the pane"
+  done
+  pass "an away stale wake on a shared Herdr pane judges the record whose recorded terminal owns it"
+}
+
+test_away_stale_recheck_judges_the_marked_record_on_a_shared_pane() {
+  local dir state win=shared:w1:p3 order gone live
+  dir=$(make_supercase away-stale-recheck-shared-pane)
+  for order in gone-first live-first; do
+    state="$dir/$order"; mkdir "$state"
+    case "$order" in
+      gone-first) gone=a-gone; live=z-live ;;
+      live-first) gone=z-gone; live=a-live ;;
+    esac
+    fm_write_meta "$state/$gone.meta" "window=$win" backend=herdr kind=ship herdr_terminal_id=old
+    fm_write_meta "$state/$live.meta" "window=$win" backend=herdr kind=ship herdr_terminal_id=live harness=claude
+    printf 'paused: waiting on the vendor\n' > "$state/$gone.status"
+    printf 'working: implementing\n' > "$state/$live.status"
+    echo $(( $(date +%s) - 500 )) > "$state/.subsuper-stale-$live"
+    (
+      stub_herdr_live_terminal
+      fm_backend_capture() {
+        [ "${FM_BACKEND_HERDR_ENDPOINT_META:-}" = "$state/$live.meta" ] || return 1
+        printf 'idle prompt\n'
+      }
+      fm_backend_busy_state() { printf 'idle'; }
+      FM_STATE_OVERRIDE="$state" FM_STALE_ESCALATE_SECS=240 housekeeping "$state"
+    ) || fail "$order: housekeeping failed"
+    grep -Fq "possible wedge" "$state/.subsuper-escalations" 2>/dev/null \
+      || fail "$order: the persisted stale was judged by the other record and never escalated"
+    assert_absent "$state/.subsuper-stale-$live" "$order: the escalated wedge kept its persistence timer"
+  done
+  pass "the away stale persistence recheck judges the record that owns its timer on a shared Herdr pane"
+}
+
+test_away_rechecks_leave_aliased_timers_alone() {
+  local dir state win=shared:w1:p3 started
+  dir=$(make_supercase away-stale-marker-alias)
+  state="$dir/state"
+  fm_write_meta "$state/worker.old.meta" "window=$win" backend=herdr herdr_terminal_id=old
+  fm_write_meta "$state/worker_old.meta" "window=$win" backend=herdr herdr_terminal_id=live
+  printf 'working: implementing\n' > "$state/worker_old.status"
+  (
+    stub_herdr_live_terminal
+    handle_wake "stale: $win" "$state" || fail "could not handle the first stale wake"
+  ) || fail "the verified worker's stale wake failed"
+  [ -s "$state/.subsuper-stale-worker_old" ] || fail "the first stale wake did not start a timer"
+  started=$(cat "$state/.subsuper-stale-worker_old")
+  fm_backend_capture() {
+    [ "${FM_BACKEND_HERDR_ENDPOINT_META:-}" = "$state/worker_old.meta" ] || return 1
+    printf 'idle prompt\n'
+  }
+  FM_HEARTBEAT_SCAN_SECS=999999 FM_STALE_ESCALATE_SECS=0 housekeeping "$state"
+  [ "$(cat "$state/.subsuper-stale-worker_old")" = "$started" ] || fail "the stale recheck changed an ambiguous timer"
+
+  printf 'paused: waiting on the vendor\n' > "$state/worker_old.status"
+  printf '2\n' > "$state/.subsuper-paused-worker_old"
+  printf '3\n' > "$state/.subsuper-pause-until-due-worker_old"
+  FM_HEARTBEAT_SCAN_SECS=999999 FM_PAUSE_RESURFACE_SECS=0 housekeeping "$state"
+  [ "$(cat "$state/.subsuper-paused-worker_old")" = 2 ] || fail "the pause recheck changed an ambiguous timer"
+  [ "$(cat "$state/.subsuper-pause-until-due-worker_old")" = 3 ] || fail "the pause recheck cleared an ambiguous due marker"
+  [ "$(cat "$state/.subsuper-stale-worker_old")" = "$started" ] || fail "pause reconciliation changed an ambiguous stale timer"
+  [ ! -s "$state/.subsuper-escalations" ] || fail "a recheck escalated an ambiguous timer"
+  pass "stale and pause rechecks leave colliding task markers untouched"
 }
 
 test_handle_wake_paused_signal_records_pause_marker() {
@@ -1068,7 +1563,7 @@ test_housekeeping_paused_resumed_cleared() {
   key=$(printf '%s' "held-w12" | tr ':/.' '___')
   echo $(( $(date +%s) - 5000 )) > "$state/.subsuper-paused-$key"
   PATH="$fakebin:$PATH" FM_FAKE_TMUX_WINDOW="$win" FM_FAKE_TMUX_CAPTURE="$pane" \
-    FM_STATE_OVERRIDE="$state" stale_window_is_busy "$win" "$state" \
+    FM_STATE_OVERRIDE="$state" stale_window_is_busy "$win" "$state" held-w12 \
     || fail "the resumed-pause fixture does not actually read busy, so it pins nothing about busy state"
   PATH="$fakebin:$PATH" FM_FAKE_TMUX_WINDOW="$win" FM_FAKE_TMUX_CAPTURE="$pane" \
     FM_STATE_OVERRIDE="$state" FM_PAUSE_RESURFACE_SECS=240 housekeeping "$state"
@@ -1106,7 +1601,7 @@ test_housekeeping_busy_declared_wait_matures_its_window() {
       --source pi-ext --event agent-start
     key=$(printf '%s' "$task" | tr ':/.' '___')
     PATH="$fakebin:$PATH" FM_FAKE_TMUX_WINDOW="$win" FM_FAKE_TMUX_CAPTURE="$pane" \
-      FM_STATE_OVERRIDE="$state" stale_window_is_busy "$win" "$state" \
+      FM_STATE_OVERRIDE="$state" stale_window_is_busy "$win" "$state" "$task" \
       || fail "the $case_name fixture does not actually read busy, so it pins nothing about busy state"
 
     # Immature window: ticks inside PAUSE_RESURFACE_SECS neither escalate nor let the
@@ -1976,22 +2471,22 @@ test_classify_signal_dedup_against_scan() {
   pass "classify_signal dedupes against the catch-all scan seen marker"
 }
 
-test_classify_stale_dedup_against_signal() {
+test_stale_wake_dedup_against_signal() {
   # If the signal path already escalated a status (seen marker matches),
   # classify_stale must self-handle to avoid a duplicate in the digest.
-  local dir state key out
+  local dir state key
   dir=$(make_supercase stale-dedup)
   state="$dir/state"
   printf 'done: PR https://x/y/pull/10\n' > "$state/dup-s10.status"
   key=$(printf '%s' "dup-s10" | tr ':/.' '___')
   seen_through "$state" "dup-s10"
-  out=$(FM_STATE_OVERRIDE="$state" classify_stale "sess:fm-dup-s10" "$state")
-  case "$out" in self\|*) ;; *) fail "stale not deduped against signal: $out" ;; esac
+  FM_STATE_OVERRIDE="$state" handle_wake "stale: sess:fm-dup-s10" "$state"
+  [ ! -s "$state/.subsuper-escalations" ] || fail "stale duplicated a status already escalated by signal"
   # Without the seen marker, it should escalate.
   rm -f "$state/.subsuper-seen-status-$key"
-  out=$(FM_STATE_OVERRIDE="$state" classify_stale "sess:fm-dup-s10" "$state")
-  case "$out" in escalate\|*) ;; *) fail "stale should escalate when not seen: $out" ;; esac
-  pass "classify_stale dedupes against the signal path seen marker"
+  FM_STATE_OVERRIDE="$state" handle_wake "stale: sess:fm-dup-s10" "$state"
+  assert_contains "$(cat "$state/.subsuper-escalations")" "done: PR https://x/y/pull/10" "stale did not escalate the unseen status"
+  pass "the stale wake dedupes against the signal path seen marker"
 }
 
 # AFK incident regression: a nonterminal working: line that was already surfaced
@@ -1999,7 +2494,7 @@ test_classify_stale_dedup_against_signal() {
 # aging. handle_wake must record the stale marker; housekeeping re-escalates
 # once at the configured bound.
 test_afk_nonterminal_working_merged_keeps_wedge_aging() {
-  local dir state key out win pane incident fakebin
+  local dir state key win pane incident fakebin
   dir=$(make_supercase afk-working-merged-wedge)
   state="$dir/state"
   fakebin="$dir/fakebin"
@@ -2011,17 +2506,6 @@ test_afk_nonterminal_working_merged_keeps_wedge_aging() {
   key=$(printf '%s' "wishlist-w1" | tr ':/.' '___')
   # Simulate an earlier false-positive escalate that wrote the seen marker.
   seen_through "$state" "wishlist-w1"
-  out=$(FM_STATE_OVERRIDE="$state" classify_stale "$win" "$state")
-  case "$out" in
-    self\|*transient*) ;;
-    escalate\|*) fail "nonterminal working: escalated as terminal stale: $out" ;;
-    *)
-      case "$out" in
-        *already\ escalated*) fail "nonterminal working: treated as already-escalated terminal: $out" ;;
-        *) fail "nonterminal working: unexpected classify_stale: $out" ;;
-      esac
-      ;;
-  esac
   FM_STATE_OVERRIDE="$state" handle_wake "stale: $win" "$state"
   [ -e "$state/.subsuper-stale-$key" ] \
     || fail "wedge stale marker was not recorded for already-seen nonterminal working:"
@@ -2044,8 +2528,8 @@ test_afk_genuine_done_still_terminal_stale() {
   state="$dir/state"
   printf 'done: PR https://example.com/pull/76 checks green; stage 1 of 4 ready for firstmate merge\n' \
     > "$state/stage1-w2.status"
-  out=$(FM_STATE_OVERRIDE="$state" classify_stale "sess:fm-stage1-w2" "$state")
-  case "$out" in escalate\|*) ;; *) fail "genuine done: stale did not escalate: $out" ;; esac
+  FM_STATE_OVERRIDE="$state" handle_wake "stale: sess:fm-stage1-w2" "$state"
+  assert_contains "$(cat "$state/.subsuper-escalations")" "done: PR https://example.com/pull/76" "genuine done: stale did not escalate"
   out=$(classify_check "check: /s/t.check.sh: merged")
   case "$out" in escalate\|*) ;; *) fail "validated merge-check did not escalate: $out" ;; esac
   pass "genuine done: and merge-check events still escalate"
@@ -2904,7 +3388,21 @@ test_stale_paused_classifies_pause
 test_stale_captain_held_classifies_pause
 test_handle_wake_paused_records_pause_marker
 test_named_endpoint_loss_preserves_the_live_tasks_tracking
-(test_queued_stale_does_not_start_tracking_replacement) || exit 1
+(test_unnamed_endpoint_loss_leaves_replacement_tracking) || exit 1
+(test_queued_stale_uses_verified_owner_at_drain_time) || exit 1
+(test_away_stale_wake_surfaces_when_shared_owner_is_unreadable) || exit 1
+(test_queued_stale_surfaces_after_owner_relaunches_elsewhere) || exit 1
+(test_shared_pane_cleanup_preserves_live_owners_watcher_markers) || exit 1
+(test_zellij_scoped_owner_wins_over_colliding_legacy_title) || exit 1
+(test_inbox_alerts_keep_the_original_task_after_pane_reuse) || exit 1
+(test_remote_route_does_not_shadow_zellij_inbox_alerts) || exit 1
+(test_tmux_inbox_alerts_follow_declared_wait) || exit 1
+(test_queued_herdr_blocked_alert_surfaces_after_pane_reuse) || exit 1
+(test_queued_wedge_survives_replacement_pause) || exit 1
+(test_enriched_wedge_keeps_the_verified_owners_blocker) || exit 1
+(test_away_stale_wake_judges_the_pane_owner_on_a_shared_pane) || exit 1
+(test_away_stale_recheck_judges_the_marked_record_on_a_shared_pane) || exit 1
+(test_away_rechecks_leave_aliased_timers_alone) || exit 1
 test_handle_wake_paused_signal_records_pause_marker
 test_handle_wake_terminal_signal_clears_pause_tracking
 test_housekeeping_migrates_watcher_pause_marker
@@ -2968,7 +3466,7 @@ test_transient_unreadable_signal_recovers_without_advancing
 test_permission_recovery_reclassifies_catchall_status
 test_permanent_classification_failure_is_reported_and_acknowledged
 test_catchall_scan_surfaces_a_masked_event
-test_classify_stale_dedup_against_signal
+test_stale_wake_dedup_against_signal
 test_afk_nonterminal_working_merged_keeps_wedge_aging
 test_afk_genuine_done_still_terminal_stale
 test_pane_input_pending_bordered_idle_not_pending

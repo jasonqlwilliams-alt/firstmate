@@ -355,54 +355,55 @@ fleet_sync_relay_all_output() {
   done < "$tmp"
 }
 
+FLEET_SYNC_REAP_RC=76
+fleet_sync_request_cleanup() {
+  local response
+  printf 'clone-cleanup %s\n' "$1" >&3 \
+    && IFS= read -r -u 3 response && [ "$response" = clean ]
+}
+
 fleet_sync() (
   [ -x "$FM_ROOT/bin/fm-fleet-sync.sh" ] || return 0
   [ -d "$PROJECTS" ] || return 0
 
   tmp=$(mktemp "${TMPDIR:-/tmp}/fm-fleet-sync.XXXXXX" 2>/dev/null) || return 0
   timeout=$(fleet_sync_bootstrap_timeout)
-  if [ "${FM_TIMEOUT_STARTUP_SCOPE:-0}" = 1 ]; then
-    local rc=0
-    fm_run_timed "$timeout" "$FM_ROOT/bin/fm-fleet-sync.sh" >"$tmp" 2>/dev/null || rc=$?
-    if [ "$rc" -eq 124 ]; then
-      fleet_sync_relay_all_output "$tmp"
-      echo "FLEET_SYNC: fleet: skipped: bootstrap refresh timed out (timeout=${timeout}s elapsed=${timeout}s)"
-    else
-      fleet_sync_relay_filtered_output "$tmp"
-    fi
-    rm -f "$tmp"
-    return 0
-  fi
   monitor_was_on=0
   case $- in *m*) monitor_was_on=1 ;; esac
   set -m 2>/dev/null || true
-  "$FM_ROOT/bin/fm-fleet-sync.sh" >"$tmp" 2>/dev/null &
+  "$FM_ROOT/bin/fm-fleet-sync.sh" 3>&- >"$tmp" 2>/dev/null &
   pid=$!
-  if fm_session_owner_mode_active "$STATE"; then
-    trap 'kill -KILL -- "-$pid" 2>/dev/null || true' EXIT
-    trap 'exit 143' TERM
-  fi
-
   start=$SECONDS
-  while jobs -r -p | grep -qx "$pid"; do
+  while if [ -n "${FM_BOOTSTRAP_NETWORK_LOCK_GEN:-}" ]; then
+    jobs -p | grep -qx "$pid" && kill -0 "$pid" 2>/dev/null
+  else
+    jobs -r -p | grep -qx "$pid"
+  fi; do
     elapsed=$((SECONDS - start))
     if [ "$elapsed" -ge "$timeout" ]; then
-      kill -TERM "-$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true
-      wait "$pid" 2>/dev/null || true
+      if [ -n "${FM_BOOTSTRAP_NETWORK_LOCK_GEN:-}" ]; then
+        fleet_sync_request_cleanup "$pid" || true
+      else
+        kill -TERM "-$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true
+        wait "$pid" 2>/dev/null || true
+      fi
       [ "$monitor_was_on" -eq 1 ] || set +m 2>/dev/null || true
       fleet_sync_relay_all_output "$tmp"
       echo "FLEET_SYNC: fleet: skipped: bootstrap refresh timed out (timeout=${timeout}s elapsed=${elapsed}s)"
       rm -f "$tmp"
+      [ -z "${FM_BOOTSTRAP_NETWORK_LOCK_GEN:-}" ] || return "$FLEET_SYNC_REAP_RC"
       return 0
     fi
     sleep 1
   done
   wait "$pid" 2>/dev/null || true
-  trap - EXIT TERM
   [ "$monitor_was_on" -eq 1 ] || set +m 2>/dev/null || true
 
   fleet_sync_relay_filtered_output "$tmp"
   rm -f "$tmp"
+  if [ -n "${FM_BOOTSTRAP_NETWORK_LOCK_GEN:-}" ] && ! fleet_sync_request_cleanup "$pid"; then
+    return "$FLEET_SYNC_REAP_RC"
+  fi
 )
 
 secondmate_sync() {
@@ -1705,11 +1706,12 @@ detect_home_summary_publication() {
 local_phase && detect_local_tools
 if network_phase; then
   __fm_timing_stamp=$(fm_timing_now_ms)
-  gh auth status >/dev/null 2>&1 || echo "NEEDS_GH_AUTH"
+  gh auth status 3>&- >/dev/null 2>&1 || echo "NEEDS_GH_AUTH"
   fm_timing_record phase gh-auth "$__fm_timing_stamp"
 fi
 local_phase && detect_local_config
 
+fleet_sync_rc=0
 if [ "${FM_BOOTSTRAP_DETECT_ONLY:-0}" != 1 ]; then
   # secondmate_sync consumes SECONDMATE_RESPAWNED_IDS from the liveness sweep, so
   # those two always run together in the same phase. Clone refresh does not
@@ -1722,16 +1724,18 @@ if [ "${FM_BOOTSTRAP_DETECT_ONLY:-0}" != 1 ]; then
       (
         if fm_session_owner_mode_active "$STATE"; then network_mutation_authorized || exit 0; fi
         __fm_timing_stamp=$(fm_timing_now_ms)
-        fleet_sync
+        fleet_sync || fleet_sync_rc=$?
         fm_timing_record phase fleet-sync "$__fm_timing_stamp"
+        exit "$fleet_sync_rc"
       ) >"$fleet_sync_out" 2>&1 &
       fleet_sync_pid=$!
     else
       __fm_timing_stamp=$(fm_timing_now_ms)
-      fleet_sync
+      fleet_sync || fleet_sync_rc=$?
       fm_timing_record phase fleet-sync "$__fm_timing_stamp"
     fi
   fi
+  [ -z "${FM_BOOTSTRAP_NETWORK_LOCK_GEN:-}" ] || exec 3>&-
   if network_phase; then
     if network_sweep_authorized 'dead-secondmate relaunch'; then
       __fm_timing_stamp=$(fm_timing_now_ms)
@@ -1752,7 +1756,7 @@ if [ "${FM_BOOTSTRAP_DETECT_ONLY:-0}" != 1 ]; then
   # x_mode_setup writes local Relay artifacts only and never leaves the machine.
   local_phase && x_mode_setup
   if [ -n "$fleet_sync_pid" ]; then
-    wait "$fleet_sync_pid" || true
+    wait "$fleet_sync_pid" || fleet_sync_rc=$?
     cat "$fleet_sync_out"
     rm -f "$fleet_sync_out"
   fi
@@ -1764,4 +1768,5 @@ if [ "${FM_BOOTSTRAP_DETECT_ONLY:-0}" != 1 ]; then
   fi
 fi
 local_phase && secondmate_handoff_detect
+[ "$fleet_sync_rc" -ne "$FLEET_SYNC_REAP_RC" ] || exit "$FLEET_SYNC_REAP_RC"
 exit 0
