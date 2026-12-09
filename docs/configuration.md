@@ -233,7 +233,7 @@ The current schema is:
 ```
 
 `approvedOwners` is the durable allowlist for destination repository owners.
-`approvedAccounts` is the durable allowlist for the GitHub account returned immediately before a write by `gh-axi api /user` on the destination host.
+`approvedAccounts` is the durable allowlist for the GitHub account resolved by `gh-axi api /user` on the verified destination host before a write is authorized.
 It defaults to `approvedOwners` when omitted.
 The account lookup works with `GH_REPO` exported because it omits the variable from the lookup process.
 Every remotely delivered project needs an explicit `upstreamFetchUrl` and `forkPushUrl`, even when both URLs intentionally name the same captain-owned repository.
@@ -253,15 +253,76 @@ When no policy file is present it arms nothing and refuses nothing.
 The hook checks Git's effective push URL regardless of the remote name or the value of `GH_REPO`.
 For a `no-mistakes` proxy push, the hook requires the effective destination to resolve to this checkout's registered gate under `${NM_HOME:-$HOME/.no-mistakes}/repos`.
 It then requires both the reported fork branch destination and upstream PR destination to match `forkPushUrl` before the local gate receives objects.
-Spawned workers in an armed home receive guarded `gh` and `gh-axi` command shims that apply the same repository and account check to pull-request and REST repository writes and refuse GraphQL calls whose mutation destination cannot be proven.
-For `gh-axi pr create` without an explicit repository selector, the shim checks a nonempty `GH_REPO` against the policy and passes it through on approval.
-Raw REST writes through `gh-axi api` require `GH_REPO` to be unset because `gh api` rejects the `--repo` flag that `gh-axi` adds when the variable is set.
-Their guarded `git` shim refuses `send-pack` and `--no-verify` hook bypasses.
+Spawned workers in an armed home receive guarded `gh` and `gh-axi` command shims that apply the same repository and account check to pull-request and REST repository writes.
+The shims refuse GraphQL calls because they cannot prove the destination of a mutation.
+The shims pin the resolved host in `GH_HOST` for destination authorization, account lookup, and delegation.
+
+For pull-request writes, the shims resolve the destination through GitHub CLI and verify that pinning the host preserves the repository.
+The shims honor explicit repository selection, including caller-supplied `GH_REPO`.
+To select a repository explicitly with `gh-axi`, use `GH_REPO=OWNER/REPO` and establish the host separately.
+For an implicit selection, the shims refuse a repository change detected before final authorization and bind the delegated write to the verified repository.
+The binding sets `GH_REPO` for the delegate when needed and leaves the configured repository default in place.
+Pull-request creation with an implicit repository requires an explicit `--head` so the shim can preserve the source branch when it binds the repository.
+Interactive native PR creation with an implicit repository refuses template selection that can depend on the checkout. Supply the body with `--body` or `--body-file`, or select a browser template with `--web --template`.
+The guard can also refuse an explicit template combined with fill flags or editor prompting when the repository is implicit. Supply the body or select the repository explicitly.
+When an implicit PR create has a configured default, the shim verifies the repository and its host from the GitHub CLI's default view and the remote that records the default.
+If only the remote's push URL resolves to GitHub, select the repository explicitly so the guard can verify the destination.
+Interactive implicit operations can require a configured default repository or an explicit selector even when prompting is disabled through configuration or an empty `GH_PROMPT_DISABLED`.
+Pull-request branch updates require the head repository to match the approved repository.
+Native `gh` updates use the verified pull-request URL.
+Guarded `gh-axi pr update-branch` uses the verified repository and requires a pull-request number in decimal without leading zeroes.
+
+REST host selection uses `--hostname` when supplied, then `GH_HOST`, then the GitHub CLI configuration.
+With neither selector set, the guard uses the sole configured host or `github.com` when it finds zero or multiple hosts.
+Host discovery reads top-level host names without querying credentials.
+Set `GH_HOST` explicitly if the guard cannot resolve the configuration, and use lowercase host spelling for guarded REST writes.
+The shims refuse absolute write URLs.
+Relative account-scoped REST calls such as `/user/keys` and `/user/repos` use the selected CLI's own input support and fall outside repository destination authorization.
+REST filters such as `--jq` do not turn reads into writes.
+The guard recognizes `-X PATCH`, `-X=PATCH`, and `-XPATCH` as explicit write methods.
+Without an explicit method, `gh-axi` defaults to GET, while native `gh api` defaults to POST when given input or fields.
+Guarded repository REST writes with owner or repository placeholders in an endpoint or typed field require an explicit `GH_REPO` because the API and PR commands can resolve different checkout defaults.
+Guarded REST writes bind the expanded endpoint and typed field values before authorization and preserve caller-supplied `GH_REPO`.
+The shims refuse a typed REST field expansion that the CLI would reinterpret as a number, Boolean, null, or file reference.
+Guarded `gh-axi` REST writes accept caller-owned `GH_REPO` but refuse `--repo` and `-R` flags.
+Guarded repository REST writes refuse custom authorization or cookie headers.
+
+The shims capture file and stdin inputs for guarded REST writes and body files for PR create, edit, and merge before final authorization and send the captured bytes.
+The guard scans supplied PR bodies for create, edit, and merge and scans REST body fields and payloads for private fleet markers and local paths.
+The REST scan includes decoded JSON body and comment text and refuses publication payloads it cannot decode.
+For PR comment, PR review, and native `gh pr revert`, the shims capture standard input and other body streams before authorization, and the delegate opens regular body files itself.
+For native PR create and edit with attachments, a regular body file needs a writable directory outside a Git worktree or already ignored by Git so the guard can preserve the base for Markdown links.
+If the guard refuses that directory, pipe the Markdown with `--body-file -` and make its attachment links relative to the working directory.
+
+Guarded GitHub writes and shared repository authorization refuse `GH_BIN` overrides because the executable and profile used for authorization can differ from the delegate's.
+Delivery authorization refuses an alternate `api_host` on the selected GitHub host or a global `http_unix_socket` before account lookup.
+The shims also check transport before head lookups and after account lookup, before delegation.
+The account and transport checks are separate.
+Either setting can change after its own last check, including while the other check runs or before the delegated command starts.
+
+For guarded repository writes with `GH_REPO`, `gh-axi` 0.1.41 and later 0.1 releases delegate with their own output formatting and validation.
+Earlier verified 0.1 releases fall back to native `gh api` because they forward `GH_REPO` as a flag that native `gh api` rejects.
+The API `--full` option requires wrapper delegation.
+The guard refuses a write with `GH_REPO` when it cannot verify the wrapper's repository forwarding and no legacy stdin fallback applies.
+Regular-file `--input` through the native fallback requires `GH_REPO` and verified wrapper support from 0.1.33 onward.
+Native fallback accepts `--raw-field` from verified 0.1.36 and later 0.1 releases.
+For legacy `gh-axi` versions without `--input`, the guarded native fallback supports piped input on supported relative repository routes and sends GET unless a method is supplied.
+Piped GET and HEAD requests on those routes also use the fallback when a legacy wrapper cannot forward `GH_REPO`.
+On piped reads, caller-supplied `--repo` and `-R` stay with the selected wrapper and may still fail on legacy releases.
+Absolute reads retain the selected CLI's input support.
+Reads with a `GH_BIN` override stay with the wrapper and use its own input support.
+For wrapper help, use command-level forms such as `gh-axi api --help` or `gh-axi pr create --help` when arguments are incomplete or an option value contains a help token.
+If the guard cannot determine the PR action, place read filters after the subcommand, as in `gh pr list --json number --jq '.[].number'`.
+Pipe or redirect standard input with `--input -` through the guarded `gh-axi` API, including native fallback reads and writes.
+To stream a typed field with `@-`, invoke `gh api` directly.
+Streamed repository writes require a literal `repos/` endpoint prefix so the guard can identify repository input before resolving the destination.
+
+The spawned workers' guarded `git` shim refuses `send-pack` and `--no-verify` hook bypasses.
 When no-mistakes starts validation with `git push --no-verify`, the shim strips the flag only from an armed checkout with the managed hook pinned and only for a direct push with no leading Git options, optional `-o` push options, the `no-mistakes` remote, and one branch refspec.
 Git must report a single effective push URL as an absolute filesystem path to the registered gate, which Git must open directly as a bare repository.
 This launch requires the remote configuration to use only `remote.no-mistakes.url`, `remote.no-mistakes.pushurl`, and `remote.no-mistakes.fetch`, with no `remotes.no-mistakes` group.
 The managed hook still authorizes both forge destinations, and ordinary proxy pushes can also identify the gate with a `file:///` URL.
-The [delivery guard regression tests](../tests/fm-delivery-guard.test.sh) cover the validator launch, the managed hook's refusals, and guarded pushes and pull-request creation with `GH_REPO` exported.
+The [delivery guard regression tests](../tests/fm-delivery-guard.test.sh) cover the validator launch, the managed hook's refusals, pinned GitHub hosts, and guarded writes with `GH_REPO` exported.
 The `git` shim also checks `core.hooksPath` without regard to key capitalization in separate `-c` arguments, both `--config-env` forms, and `GIT_CONFIG_*` environment overrides.
 In an armed repository it also asks Git for the hooks directory each push actually resolves, including included files, rewritten repository config, and leading options in push aliases; it refuses unless that is the managed hooks directory and pins that directory for the push so a later config edit cannot redirect it.
 A worker that deletes every arming marker or rewrites the managed hook itself is beyond what a command shim can enforce.

@@ -214,25 +214,57 @@ fm_repository_effective_push_url() {  # <bare-or-common-git-dir> <configured-url
   printf '%s\n' "$effective"
 }
 
+fm_repository_check_github_transport() {
+  local gh=$1 host=$2 config setting
+  if ! config=$(GH_HOST="$host" GH_FORCE_TTY='' NO_COLOR=1 CLICOLOR_FORCE=0 \
+    "$gh" config list --host "$host" </dev/null 2>/dev/null); then
+    printf 'REFUSED: could not verify the GitHub API host for %s.\n' "$host" >&2
+    return 1
+  fi
+  while IFS= read -r setting; do
+    case "$setting" in
+      api_host=?*)
+        printf 'REFUSED: cannot write using an alternate GitHub API host.\n' >&2
+        return 1 ;;
+    esac
+  done <<< "$config"
+  if ! setting=$(GH_HOST="$host" GH_FORCE_TTY='' NO_COLOR=1 CLICOLOR_FORCE=0 \
+    "$gh" config get http_unix_socket </dev/null 2>/dev/null && printf '.'); then
+    printf 'REFUSED: could not verify the GitHub HTTP transport for %s.\n' "$host" >&2
+    return 1
+  fi
+  if [ "$setting" != . ]; then
+    printf 'REFUSED: cannot authorize GitHub delivery using an HTTP Unix socket.\n' >&2
+    return 1
+  fi
+}
+
 fm_repository_authenticated_account() {  # <github-host>
   local host=$1 output account
+  if [ -n "${GH_BIN:-}" ]; then
+    printf 'REFUSED: cannot verify the GitHub CLI profile for repository authorization with GH_BIN set.\n' >&2
+    return 1
+  fi
   if ! command -v gh-axi >/dev/null 2>&1; then
     printf 'REFUSED: gh-axi is required to resolve the authenticated GitHub account for %s.\n' "$host" >&2
     return 1
   fi
+  fm_repository_check_github_transport gh "$host" || return 1
   # gh-axi selects a host through GH_HOST; unlike gh it deliberately does not
   # expose a --hostname flag on its api surface.  The account is not
   # repository-scoped, and gh-axi forwards an exported GH_REPO to gh api as an
   # unsupported --repo flag, so the lookup drops GH_REPO; callers still
   # validate GH_REPO or the push URL as the effective target.
-  output=$(unset GH_REPO; GH_HOST="$host" gh-axi api /user --jq .login 2>&1) || {
+  output=$(unset GH_REPO; GH_HOST="$host" GH_FORCE_TTY='' NO_COLOR=1 CLICOLOR_FORCE=0 \
+    gh-axi api /user --jq '{login: .login} | select(.login | type == "string")') || {
     printf 'REFUSED: could not resolve the authenticated GitHub account for %s: %s\n' "$host" "$output" >&2
     return 1
   }
-  account=$(printf '%s\n' "$output" | sed -n 's/^[[:space:]]*body:[[:space:]]*//p' | head -1)
-  account=${account#\"}
-  account=${account%\"}
-  if [ -z "$account" ]; then
+  account=${output#'login: '}
+  if [[ "$account" = \"*\" ]]; then
+    account=${account:1:${#account}-2}
+  fi
+  if [[ "$output" != 'login: '* || ! "$account" =~ ^[a-zA-Z0-9_-]+(\[bot\])?$ ]]; then
     printf 'REFUSED: gh-axi returned no authenticated GitHub account for %s.\n' "$host" >&2
     return 1
   fi
@@ -258,8 +290,7 @@ fm_repository_policy_authorize_identity() {  # <action> <identity>
   FM_REPOSITORY_POLICY_AUTH_ACCOUNT=$account
 }
 
-# shellcheck disable=SC2034 # Public target global is consumed by sourcing callers.
-fm_repository_policy_authorize_url() {  # <action> <effective-url> <expected-identity>
+fm_repository_policy_match_url() {  # <action> <effective-url> <expected-identity>
   local action=$1 url=$2 expected=$3 actual
   actual=$(fm_repository_url_identity "$url") || {
     printf 'REFUSED: %s has no verifiable GitHub repository target: %s.\n' "$action" "$url" >&2
@@ -270,7 +301,14 @@ fm_repository_policy_authorize_url() {  # <action> <effective-url> <expected-ide
       "$action" "$actual" "$FM_REPOSITORY_POLICY_PROJECT" "$expected" >&2
     return 1
   fi
-  fm_repository_policy_authorize_identity "$action" "$actual" || return 1
+  printf '%s\n' "$actual"
+}
+
+# shellcheck disable=SC2034 # Public target global is consumed by sourcing callers.
+fm_repository_policy_authorize_url() {  # <action> <effective-url> <expected-identity>
+  local actual
+  actual=$(fm_repository_policy_match_url "$@") || return 1
+  fm_repository_policy_authorize_identity "$1" "$actual" || return 1
   FM_REPOSITORY_POLICY_EFFECTIVE_ID=$actual
 }
 

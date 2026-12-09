@@ -102,8 +102,10 @@ add_gh_mocks() {
 #!/usr/bin/env bash
 if [ "${1:-}" = api ]; then
   [ "${GH_HOST:-}" = github.com ] || exit 3
-  printf 'api_response:\n  body: captain\n  truncated: false\n'
-  exit 0
+  [ "${3:-}" = --jq ] || exit 2
+  projected=$(jq -c "$4" <<< '{"login":"captain","id":42}') || exit $?
+  jq -r 'if type == "object" then to_entries[] | "\(.key): \(.value)" else . end' <<< "$projected"
+  exit $?
 fi
 printf '%s\n' "$*" >> "$FM_TEST_GH_AXI_LOG"
 case "${1:-} ${2:-}" in
@@ -116,6 +118,10 @@ exit 0
 SH
   cat > "$case_dir/fakebin/gh" <<'SH'
 #!/usr/bin/env bash
+case "$*" in
+  'config get http_unix_socket') exit 0 ;;
+  'config list --host github.com') printf 'git_protocol=ssh\n'; exit 0 ;;
+esac
 printf '%s\n' "$*" >> "$FM_TEST_GH_LOG"
 case "${1:-} ${2:-}" in
   "pr view")
