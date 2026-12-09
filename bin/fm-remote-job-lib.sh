@@ -14,12 +14,13 @@
 # supervisor, supervisor_start, group, group_start, and armed records while
 # work executes.
 # Stage writes state=queued last. seq is a queue-wide monotonic staging
-# sequence reserved atomically by its persistent .seq-claims directory; the
-# counter is only a forward-moving allocation hint. If the bounded hint walk
-# is exhausted, allocation rescans the claims for the maximum and continues
-# above it. Expired claims are reaped by an independently hourly-rate-limited
-# sweep. seq is the worker's FIFO ordering key within a home, with the job id
-# as the deterministic tiebreak.
+# sequence reserved by exclusively creating .reserved inside its persistent
+# .seq-claims/<seq> directory. The counter is only an allocation hint. If the
+# bounded hint walk is exhausted, allocation rescans the claims for the maximum
+# and continues above it. An independent, hourly-rate-limited sweep reaps
+# expired claims, including legacy empty claim directories.
+# seq is the worker's FIFO ordering key within a home, with the job id as the
+# deterministic tiebreak.
 # FIFO is defined over completed stagings: a stage that returns before another
 # begins executes first; concurrently overlapping stagings have no relative
 # ordering contract.
@@ -568,7 +569,6 @@ fm_remote_job_next_seq() { # [stage-dir destination]
       [ -d "$claim" ] && [ ! -L "$claim" ] || return 1
       chmod 700 "$claim" || return 1
       # Affected uutils mkdir builds report success to both racing creators.
-      # The shell's exclusive file creation gives the reservation one winner.
       reservation="$claim/.reserved"
       [ ! -L "$reservation" ] || return 1
       if ! (umask 077; set -C; : > "$reservation") 2>/dev/null; then
