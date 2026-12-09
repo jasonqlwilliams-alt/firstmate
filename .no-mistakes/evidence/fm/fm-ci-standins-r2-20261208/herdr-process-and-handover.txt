@@ -1,0 +1,29 @@
+Named Herdr lab using native process-info, Firstmate liveness and real pane input
+
+herdr 0.9.5
+Herdr foreground shell only: ["bash"]
+Firstmate with a background Pi stand-in under bin: alive
+Herdr foreground shell only: ["bash"]
+Firstmate with a background Pi stand-in under Application Support/Some Dir: alive
+Firstmate after the last Pi child exits with a registration still present: dead
+lock: held by live harness pid [fixture]
+probe=backup-helm-successor harness=pi model=default effort=default status=ok
+backup-helm: waiting for idle Claude pane (mid-turn is waited out, never interrupted)
+backup-helm: sending /stow
+backup-helm: sending /exit
+backup-helm: waiting for session lock free or stale
+backup-helm: launched harness=pi model=default effort=default; its session start takes the helm and arms supervision
+Claude received /stow
+Claude received /exit
+Pi successor started interactively.
+The handover preserved the original lock record and launched its successor in the same live pane.
+
+Affected Herdr backend case with the synthetic shell-only view and real descendants
+
+ok - herdr stale registration: the descendant walk reads a spaced executable path whole
+ok - herdr stale registration: an empty foreground list over a real shell is not unreadable, it settles via the descendant walk
+
+Affected registered backup-helm watch case with recycled-pane metadata
+
+ok - armed Herdr handover reaches the live supervisor when a dead worker claimed its pane ID
+

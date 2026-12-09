@@ -1,0 +1,50 @@
+Pinned Herdr 0.7.4 smoke in an isolated named lab
+
+herdr 0.7.4
+Isolated running default session armed the unchanged fleet-state tripwire.
+ok - real herdr: exit on a pane with no registered agent is idempotent success
+ok - real herdr 0.7.4: a gone session reads recoverable while a live pane and a malformed target do not
+spawned [test worker] harness=codex kind=ship mode=no-mistakes yolo=off
+ok - real herdr: a drifted agent-free shell returns to its worktree and reuses the same endpoint
+ok - real herdr: interrupt refuses when herdr's own agent registry reports no agent
+ok - real herdr: pane process-info identifies the live stand-in by PID and arguments
+ok - real herdr: interrupt delivers the harness's key and proves the agent survived it
+ok - real herdr: no control verb removed the endpoint or the task's local copy
+ok - real herdr 0.7.4: a registration over a shell-only pane reads stale-agent and recovers as dead
+ok - real herdr: exit on a pane with a stale registration is idempotent success
+spawned [test worker] harness=codex kind=ship mode=no-mistakes yolo=off
+ok - real herdr: a stale registration no longer blocks relaunch, and the endpoint and local copy survive
+ok - real herdr: an agent that does not stop fails closed instead of being reported as stopped
+refusing to place a worker without its exact parent workspace
+refusing to place a worker from a cross-session parent identity
+relaunched [test worker] harness=codex from=claude model=default effort=default backend=herdr
+Live pane agent registration {"agent": "codex", "agent_status": "idle"}
+ok - real herdr: missing-endpoint control relaunch recreates the pane in the launcher workspace while refusing stale or foreign launchers
+ok - real herdr: missing-endpoint spawn relaunch without a launcher pane recreates cleanly
+
+Herdr 0.9.5 smoke with hostile synthetic startup hooks, an alternate Codex and sentinel history
+
+herdr 0.9.5
+Isolated running default session armed the unchanged fleet-state tripwire.
+ok - real herdr: exit on a pane with no registered agent is idempotent success
+ok - real herdr 0.9.5: a gone session reads recoverable while a live pane and a malformed target do not
+spawned [test worker] harness=codex kind=ship mode=no-mistakes yolo=off
+ok - real herdr: a drifted agent-free shell returns to its worktree and reuses the same endpoint
+ok - real herdr: interrupt refuses when herdr's own agent registry reports no agent
+ok - real herdr: pane process-info identifies the live stand-in by PID and arguments
+ok - real herdr: interrupt delivers the harness's key and proves the agent survived it
+ok - real herdr: no control verb removed the endpoint or the task's local copy
+ok - real herdr 0.9.5: a registration over a shell-only pane reads stale-agent and recovers as dead
+ok - real herdr: exit on a pane with a stale registration is idempotent success
+spawned [test worker] harness=codex kind=ship mode=no-mistakes yolo=off
+ok - real herdr: a stale registration no longer blocks relaunch, and the endpoint and local copy survive
+ok - real herdr: an agent that does not stop fails closed instead of being reported as stopped
+refusing to place a worker without its exact parent workspace
+refusing to place a worker from a cross-session parent identity
+relaunched [test worker] harness=codex from=claude model=default effort=default backend=herdr
+Live pane agent registration {"agent": "codex", "agent_status": "idle"}
+ok - real herdr: missing-endpoint control relaunch recreates the pane in the launcher workspace while refusing stale or foreign launchers
+ok - real herdr: missing-endpoint spawn relaunch without a launcher pane recreates cleanly
+Synthetic startup files, prompt hook and alternate Codex were never executed.
+Synthetic operator history retained identical bytes.
+

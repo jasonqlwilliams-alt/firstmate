@@ -1,0 +1,36 @@
+Ubuntu 26.04 rust-coreutils 0.8.0-0ubuntu3 on the isolated Linux host
+
+sleep (uutils coreutils) 0.8.0
+coreutils: unknown program 'pi'
+Renamed Ubuntu multicall sleep (pi) returned 1
+error: 2 values required for '<FILES> <FILES>' but 1 was provided
+Renamed Ubuntu multicall sleep (claude-link) returned 1
+coreutils: unknown program 'claude-fixture'
+Renamed Ubuntu multicall sleep (claude-fixture) returned 1
+
+Target under tmux 3.7c with C locale and a long UTF-8 scratch path
+
+ok - tmux liveness: a harness-named foreground process classifies alive
+ok - tmux liveness: muse's version-suffixed muse-bin-<version> classifies alive
+ok - tmux liveness: unrelated muse-containing command names stay ambiguous
+ok - tmux liveness: omp's bare binary name classifies alive
+ok - tmux liveness: unrelated omp-containing command names stay ambiguous
+ok - tmux liveness: a version-named executable under a harness install path classifies alive
+ok - tmux liveness: a version-named executable under a decoy path stays ambiguous
+ok - tmux liveness: a process neither name source attributes stays ambiguous rather than inventing an agent
+ok - tmux liveness: a launcher whose own identity reads as a bare shell classifies alive from its harness child
+ok - tmux liveness: an idle shell pane classifies dead
+ok - tmux liveness: a harness-named background process in an idle pane still classifies dead
+ok - tmux liveness: an absent window classifies missing rather than inheriting tmux's active-window fallback
+
+Target's ordinary fixture with COLUMNS=80
+
+ok - tmux liveness: a harness-named foreground process classifies alive
+
+Base comparison at COLUMNS=80 with standalone GNU sleep, followed by the base under Ubuntu's multicall sleep
+
+last verdict for liveness:titled was ambiguous (expected alive); title=2.1.220 comms=[2.1.220 ]
+not ok - a version-named executable under a harness install path must classify alive
+last verdict for liveness:agent was missing (expected alive); title= comms=[]
+not ok - a running harness-named foreground process must classify alive
+

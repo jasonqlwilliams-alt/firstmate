@@ -1,0 +1,56 @@
+Base reviewer suite with the old timeout fixture
+
+not ok - review-only Pi scout should spawn: expected exit 0, got 1
+
+Target reviewer and secondmate suites using catalog stand-ins
+
+ok - scout spawn applies the review-only Pi posture, pin, and xhigh default
+ok - ordinary Pi scout launch is unchanged without the review posture
+ok - spawn refuses ship, non-Pi, Fable 5, Hugging Face, and unknown posture before records exist
+ok - pi-signed scout spawn applies the review-only posture
+ok - Cursor is accepted for secondmates and launches with the contract its park needs
+
+Real Firstmate spawn through tmux with synthetic Pi, Pi-signed and Cursor CLI binaries
+
+spawned [test worker] harness=pi kind=scout
+--tools read,grep,find,ls,bash
+--thinking xhigh
+spawned [test worker] harness=pi kind=scout
+spawned [test worker] harness=pi-signed kind=scout
+spawned [test worker] harness=cursor kind=secondmate mode=secondmate yolo=off
+--model cursor-grok-4.5-high
+--trust
+harness=cursor
+kind=secondmate
+model=cursor-grok-4.5-high
+timeout prefix: -k 1 3
+timeout prefix: -k 1 3
+timeout prefix: -k 1 3
+timeout prefix: -k 1 3
+pi started
+--model openrouter/anthropic/claude-sonnet-5
+--thinking xhigh
+--no-skills
+--no-prompt-templates
+--no-context-files
+--no-approve
+--tools read,grep,find,ls,bash
+pi started
+--model openrouter/anthropic/claude-sonnet-5
+--thinking high
+pi-signed started
+--model openrouter/anthropic/claude-sonnet-5
+--thinking xhigh
+--no-skills
+--no-prompt-templates
+--no-context-files
+--no-approve
+--tools read,grep,find,ls,bash
+cursor-agent started
+--trust
+--model cursor-grok-4.5-high
+--workspace
+Bare-duration invocation reached the command
+Single signal option reached the command
+Stacked options returned status 2 without running the command.
+
