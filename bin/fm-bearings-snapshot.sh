@@ -149,8 +149,8 @@ Default fields: schema, home, generated, prs, in_flight{id,kind,state,repo,name,
   secondmates{id,state,doing,provenance,freshness,age_seconds,contradiction,reason},
   secondmate_reconcile{id,spawn_gen,host,kind,ids},
   decisions_open{id,key,verb,summary,owner},
-  landed{id,what,artifact,owner,filed,landed_on,pr_url,report,report_remote},
-  gates{id,title,blocked_by,reason,owner,filed,waits_since,pr_url,report,report_remote},
+  landed{id,what,artifact,owner,filed,landed_on,pr_url,report,report_remote,repo},
+  gates{id,title,blocked_by,reason,owner,filed,waits_since,pr_url,report,report_remote,repo},
   gate_blockers{gate,owner,id,title}, reports{id,path}, recorded_prs{id,url},
   unhealthy_endpoints{...} (only when non-empty), omitted{surface,reveal}.
 Default gates are selected newest filed first before their bound; undated gates
@@ -428,7 +428,7 @@ MODEL=$(printf '%s' "$SNAP" | jq \
   # list, looked up in the records of the owning home; the final projection
   # moves it into the flat gate_blockers[] table so TOON stays scalar.
   def as_gate($owner; $titles; $prs; $reports; $remote):
-    {id, title:(.title | clean),
+    {id, repo, title:(.title | clean),
      blocked_by:((.unresolved_blocker_ids // []) | if length > 0 then join(",") else "-" end | trunc(120)),
      reason:(hold_gate_reason | clean), owner:$owner,
      filed:((.since // null) | trunc(40)),
@@ -441,7 +441,7 @@ MODEL=$(printf '%s' "$SNAP" | jq \
   def gate_shape:
     {id, title, blocked_by, reason, owner, filed,
      waits_since:(.waits_since // null), pr_url:(.pr_url // null),
-     report:(.report // null), report_remote:(.report_remote // false)};
+     report:(.report // null), report_remote:(.report_remote // false), repo};
   def title_map: map(select(.id != null) | {key:(.id | tostring), value:(.title // .name // null)})
     | map(select(.value != null)) | from_entries;
   def resolve_report($home):
@@ -462,7 +462,7 @@ MODEL=$(printf '%s' "$SNAP" | jq \
   | (($fl | index("endpoints")) != null) as $f_endpoints
   | ((.backlog.records // []) | title_map) as $main_titles
   | ([ .backlog.records[] | select(landed_record)
-       | {id, title, kind, hold_kind, pr_url, report_path, local_note, completion, since,
+       | {id, title, kind, hold_kind, pr_url, report_path, local_note, completion, since, repo,
           home:"(main)", home_id:"(main)"} ]) as $main_done
   | ((.secondmate_landed.records) // []) as $mate_done
   | ($main_done + $mate_done) as $all_landed_rows
@@ -645,7 +645,7 @@ MODEL=$(printf '%s' "$SNAP" | jq \
                             report:((if .home_id == "(main)" then .report_path
                                      elif .remote == true then .report_path
                                      else (resolve_report(.home) | .report_path) end // null) | trunc(500)),
-                            report_remote:(.remote == true)})),
+                            report_remote:(.remote == true), repo})),
       gates: ($shown_gates | map(gate_shape)),
       gate_blockers: [$shown_gates[] | . as $g | (._blockers // [])[]
                       | {gate:$g.id, owner:$g.owner, id, title}],
