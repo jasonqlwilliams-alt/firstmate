@@ -206,6 +206,7 @@ Put each receipt in a regular `qa-*.md` file directly inside the folder.
 Include the exact pull request or merge request URL, `Reviewer: QA Engineer`, `Head reviewed:` with the full commit SHA, and `Verdict: PASS`.
 The fields can be Markdown list items with bold or inline code around their values.
 A matching receipt with any other verdict blocks the merge, even when there is also a pass.
+Unreadable candidate files appear in refusal details when the scan refuses the merge.
 See the [merge helper](../bin/fm-pr-merge.sh) for the attended waiver.
 
 ## Repository delivery policy (config/repository-policy.json)

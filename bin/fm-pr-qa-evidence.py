@@ -18,12 +18,15 @@ import unicodedata
 PATTERN = "qa-*.md"
 LIST_MARKER = re.compile(r"^\s*(?:[-+*]|\d+[.)])\s+(?:\[([ xX])\]\s+)?")
 HEADING = re.compile(r"^#{1,6}(?:\s+|$)")
-FENCE = re.compile(r"^(`{3,}|~{3,})(.*)$")
+FENCE = re.compile(r"^(`{3,}(?=[^`]*$)|~{3,})(.*)$")
+INLINE_CODE_OR_COMMENT = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|<!--")
 TABLE_RULE = re.compile(r"^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?\s*$")
 REVIEW = re.compile(
     r"\b(?:qa|sign[ -]off|re-review)\b"
     r"|\b(?:independent|human|captain|peer|manual|owner|clean)(?:\s+\w+){0,2}\s+review\b"
-    r"|\b[^\W_]+(?:'s|s')\s+review\b",
+    r"|\b[^\W_]+(?:'s|s')\s+review\b"
+    r"|\breview(?:\s*:\s*|\s+)(?:(?:is|remains|still)\s+)*(?:pending|required|needed|before|prior to)\b"
+    r"|\b(?:awaits?|awaiting|waits? for|waiting for|pending|requires?|needs?)\s+(?:(?:a|the)\s+)?review\b",
     re.IGNORECASE,
 )
 OWED = re.compile(
@@ -34,9 +37,12 @@ OWED = re.compile(
 SETTLED = re.compile(
     r"\b(?:not|no longer)\s+(?:\w+\s+)?(?:required|needed|pending|awaited)\b"
     r"|\b(?:no\s+(?:\w+\s+){0,4}(?:review|qa|sign[ -]off)\s+(?:is\s+)?(?:required|needed))\b"
-    r"|\b(?:has passed|passed|is complete|already (?:completed?|approved|signed off)|has signed off)\b",
+    r"|\b(?:has passed|passed|is complete|already (?:completed?|approved|signed off)|has signed off)\b"
+    r"|\b(?:was|were)\s+(?:still\s+)?(?:pending|required|needed)\b",
     re.IGNORECASE,
 )
+REVIEW_STATUS = re.compile(r"review\s*:\s*(pending|pass(?:ed)?|complete[d]?|fail(?:ed)?|skip(?:ped)?)[.!?]?",
+                           re.IGNORECASE)
 FIELD = re.compile(r"^(?P<bold>\*\*|__)?(Reviewer|Head reviewed|Verdict)"
                    r"(?:(?P=bold):|:(?P=bold)|:)(.*)$")
 URL = re.compile(r"https://[^\s<>()\[\]`*\"']+")
@@ -64,12 +70,19 @@ def markdown_lines(body):
 
         visible = []
         while line:
-            delimiter = "-->" if in_comment else "<!--"
-            prefix, found, line = line.partition(delimiter)
-            if not in_comment:
-                visible.append(prefix)
-            if found:
-                in_comment = not in_comment
+            if in_comment:
+                _, closing, line = line.partition("-->")
+                in_comment = not closing
+                continue
+            for token in INLINE_CODE_OR_COMMENT.finditer(line):
+                if token[0] == "<!--":
+                    visible.append(line[:token.start()])
+                    line = line[token.end():]
+                    in_comment = True
+                    break
+            else:
+                visible.append(line)
+                break
         yield printable("".join(visible).replace("\t", " "))
 
 
@@ -122,20 +135,22 @@ def conditions(body):
             if heading and re.fullmatch(r"for\s+.+(?:'s|s')\s+review[.!]?", words, re.IGNORECASE):
                 yield sentence
                 continue
-            # Pipeline summaries use Review as a field or step name.
-            if re.match(
-                r"^review\s+step\s*:|^review\s*:\s*(?:pass(?:ed)?|complete[d]?|"
-                r"fail(?:ed)?|skip(?:ped)?|pending)\b", words, re.IGNORECASE
-            ):
-                continue
-            if checkbox == " " and (REVIEW.search(words) or re.search(r"\breview\b", words, re.IGNORECASE)):
-                yield f"[ ] {sentence}"
-                continue
             parts = re.split(r"\s*(?:;|\bbut\b|,\s*while\b)\s*", words, flags=re.IGNORECASE)
             for part in parts:
+                if re.match(r"^review\s+step\s*:", part, re.IGNORECASE):
+                    continue
+                status = REVIEW_STATUS.fullmatch(part)
+                if status and (checkbox != " " or status[1].lower() != "pending"):
+                    continue
+                if checkbox == " " and (REVIEW.search(part) or re.search(r"\breview\b", part, re.IGNORECASE)):
+                    yield f"[ ] {sentence}"
+                    break
+                part = re.sub(r"^until\b[^,]+,\s*", "", part, flags=re.IGNORECASE)
                 # A settled clause can be followed by a separate pending review
                 # in the same sentence, joined with "and" instead of "but".
                 clauses = re.split(r"\band\b", part, flags=re.IGNORECASE) if SETTLED.search(part) else [part]
+                clauses += [re.sub(r"\buntil\b.*", "", clause, flags=re.IGNORECASE)
+                            for clause in clauses if SETTLED.search(clause)]
                 if any(REVIEW.search(clause) and OWED.search(clause) and not SETTLED.search(clause)
                        for clause in clauses):
                     yield sentence
@@ -224,7 +239,6 @@ def check_receipts(folder_fd, pr_url, live_head):
         try:
             text = receipt_text(folder_fd, name)
         except (OSError, UnicodeError):
-            blocked = True
             details.append(f"{printable(name)}: could not read candidate receipt")
             continue
         reason, is_pass, is_blocked = receipt_result(text, pr_url, live_head)

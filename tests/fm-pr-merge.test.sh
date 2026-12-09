@@ -2121,6 +2121,13 @@ test_qa_conditions_and_receipts() {
 Independent QA remains required on this head.
 Merge awaits the QA Engineer's pass and clean Codex review on the final head.
 The independent QA Engineer pass and Arden’s review are required on the checked head.
+Review is required before merge.
+QA is still pending until CI has passed.
+QA pending until all CI checks have passed.
+Until CI is complete, review remains required.
+Review: pending before merge.
+Review: passed; QA is still required.
+Wait before merging until independent QA passes.
 
 - Require green CI, a clean re-review and the independent QA Engineer's pass on this exact head.
 - QA Engineer sign-off and Arden's review of changed assertions are pending.
@@ -2155,6 +2162,7 @@ BODY
   cp "$case_dir/qa-outside.md" "$evidence/nested/qa-nested.md"
   cp "$case_dir/qa-outside.md" "$evidence/notes.md"
   mkfifo "$evidence/qa-pipe.md"
+  printf '\377' > "$evidence/qa-unreadable.md"
   rc=0
   run_pr_merge "$case_dir" task-x1 "$url" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
   expect_code 1 "$rc" "only direct matching receipts can meet QA conditions"
@@ -2165,6 +2173,8 @@ BODY
     fail "QA refusal omitted the stale receipt"
   grep -qF 'qa-code-verdict.md: missing field Verdict' "$case_dir/stderr" ||
     fail "QA refusal treated a code verdict as an overall verdict"
+  grep -qF 'qa-unreadable.md: could not read candidate receipt' "$case_dir/stderr" ||
+    fail "QA refusal omitted the unreadable candidate"
   for line in qa-prefix.md qa-link.md qa-nested.md notes.md qa-pipe.md; do
     ! grep -qF "$line" "$case_dir/stderr" || fail "QA search counted $line as a near miss"
   done
@@ -2186,7 +2196,7 @@ EOF
   assert_no_grep $'\033' "$case_dir/stderr" "QA refusal printed a receipt control character"
   rm "$evidence/qa-qualified.md"
   run_pr_merge "$case_dir" task-x1 "$url" > "$case_dir/stdout" 2> "$case_dir/stderr" ||
-    fail "a formatted matching pass should meet every QA condition"
+    fail "a formatted matching pass should meet every QA condition alongside an unreadable candidate"
   assert_logged_gh_merge "$case_dir" 12 example/repo --squash
   pass "fm-pr-merge recognizes outstanding QA wording and requires exact, local QA evidence"
 }
@@ -2198,6 +2208,10 @@ test_qa_skips_non_conditions() {
   mkfifo "$case_dir/config/qa-evidence-dir"
   write_qa_body "$case_dir/github-view.json" body <<'BODY'
 QA already passed before merge. Independent review is not required.
+QA was pending until CI passed.
+Until CI passed, review was required.
+Review: pending
+
 Review step: Clean Codex review pending.
 
 <!--
@@ -2226,6 +2240,29 @@ BODY
     fail "irrelevant Markdown and settled review should not require evidence"
   assert_logged_gh_merge "$case_dir" 12 example/repo --squash
   pass "fm-pr-merge ignores transcript Markdown and settled review without reading QA config"
+}
+
+test_qa_inline_comment_marker() {
+  local case_dir url=https://github.com/example/repo/pull/12 rc=0
+  case_dir=$(make_case github-qa-inline-comment)
+  add_gh_mocks "$case_dir" "$MR_HEAD"
+  write_qa_body "$case_dir/github-view.json" body <<'BODY'
+Markdown uses `<!--` to open comments.
+
+QA sign-off is pending.
+
+```<!--``` is another way to write the same literal.
+
+Independent review is still required.
+BODY
+  run_pr_merge "$case_dir" task-x1 "$url" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 1 "$rc" "an inline code example leaves the later QA condition visible"
+  assert_grep 'outstanding review condition: "QA sign-off is pending."' "$case_dir/stderr" \
+    "QA refusal omitted the condition after the inline code example"
+  assert_grep 'outstanding review condition: "Independent review is still required."' "$case_dir/stderr" \
+    "QA refusal treated a backtick span at the start of a line as a fence"
+  assert_no_grep 'pr merge ' "$case_dir/gh.log" "GitHub merged after an inline code example hid pending QA"
+  pass "fm-pr-merge recognizes live QA after an inline code comment marker"
 }
 
 test_qa_gitlab_and_attended_waiver() {
@@ -2313,15 +2350,18 @@ test_qa_markdown_checkboxes() {
   local case_dir url=https://github.com/example/repo/pull/12 rc=0
   case_dir=$(make_case github-qa-checkboxes)
   add_gh_mocks "$case_dir" "$MR_HEAD"
-  printf '%s\n' '- [ ] QA sign-off' | write_qa_body "$case_dir/github-view.json" body
+  printf '%s\n' '- [ ] QA sign-off' '- [ ] Review: pending' |
+    write_qa_body "$case_dir/github-view.json" body
   run_pr_merge "$case_dir" task-x1 "$url" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
   expect_code 1 "$rc" "an unchecked QA item requires a receipt"
   assert_grep 'outstanding review condition: "[ ] QA sign-off"' "$case_dir/stderr" \
     "QA refusal omitted the unchecked item"
+  assert_grep 'outstanding review condition: "[ ] Review: pending"' "$case_dir/stderr" \
+    "QA refusal omitted the unchecked pending review"
   assert_no_grep 'pr merge ' "$case_dir/gh.log" "GitHub merge ran despite the unchecked QA item"
   pass "fm-pr-merge treats an unchecked QA item as an outstanding condition"
 
-  printf '%s\n' '- [x] QA sign-off' '- [X] Independent review remains required.' |
+  printf '%s\n' '- [x] QA sign-off' '- [X] Independent review remains required.' '- [x] Review: pending' |
     write_qa_body "$case_dir/github-view.json" body
   run_pr_merge "$case_dir" task-x1 "$url" > "$case_dir/stdout" 2> "$case_dir/stderr" ||
     fail "completed QA items should not require receipts"
@@ -2331,6 +2371,7 @@ test_qa_markdown_checkboxes() {
 
 test_qa_conditions_and_receipts
 test_qa_skips_non_conditions
+test_qa_inline_comment_marker
 test_qa_gitlab_and_attended_waiver
 test_qa_unreadable_body_refuses
 test_qa_markdown_checkboxes
