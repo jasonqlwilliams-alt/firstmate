@@ -1,0 +1,16 @@
+Ubuntu 26.04 archive package: rust-coreutils 0.8.0-0ubuntu3 (amd64)
+SHA-256: c5c87994f543e3a771803e8cffce87a7e4e133dda59318bd874f58aaf40ac91f
+sleep (uutils coreutils) 0.8.0
+Unmodified sleep invocation exit=0
+coreutils: unknown program 'pi'
+Original symlink named pi exit=1
+error: 2 values required for '<FILES> <FILES>' but 1 was provided
+
+Usage: link FILE1 FILE2
+
+For more information, try '--help'.
+Original symlink named claude-link exit=1
+coreutils: unknown program 'claude'
+Original symlink named claude exit=1
+coreutils: unknown program 'claude-fixture'
+Original copy named claude-fixture exit=1

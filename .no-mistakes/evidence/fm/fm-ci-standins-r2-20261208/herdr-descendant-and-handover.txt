@@ -1,0 +1,42 @@
+Real named Herdr lab with synthetic harnesses and quota.
+$ herdr pane process-info --pane <fixture-pane>; fm_backend_agent_state herdr <lab:pane>
+herdr 0.7.4
+Synthetic Pi is running from Application Support/Some Dir/pi with duration 300
+{
+  "foreground_names": [
+    "bash"
+  ],
+  "background_pi_present_in_foreground": false
+}
+Firstmate backend verdict with the background descendant: alive
+Firstmate backend verdict after the background descendant exits: dead
+Herdr registry after exit: idle
+
+$ bin/fm-backup-helm.sh arm --workspace <fixture-home> --interval 0.1 --stable 1 --action-timeout 35
+$ bin/fm-procevent-when.sh run when-backup-helm-claude-runway
+Before handover: lock: held by live harness pid <fixture-pid>
+probe=backup-helm-successor harness=pi model=default effort=default status=ok
+armed: when-backup-helm-claude-runway
+armed: when-backup-helm-claude-runway
+status: fired
+action_exit: 0
+probe=backup-helm-successor harness=pi model=default effort=default status=ok
+backup-helm: waiting for idle Claude pane (mid-turn is waited out, never interrupted)
+backup-helm: sending /stow
+backup-helm: sending /exit
+backup-helm: waiting for session lock free or stale
+backup-helm: launched harness=pi model=default effort=default; its session start takes the helm and arms supervision
+Commands received in the real pane:
+/stow
+/exit
+Pi successor reached the recycled Herdr pane
+After handover: lock: stale (pid <fixture-pid> dead, reused, or not a harness)
+retired: when-backup-helm-claude-runway
+retired: when-backup-helm-claude-runway
+[{"name":"default","default":true,"running":true}]
+
+ok - herdr stale registration: an agent process outside the foreground group still counts as alive
+ok - herdr stale registration: the descendant walk reads a spaced executable path whole
+FM_TEST_END 2026-12-09T06:24:51Z tests/fm-backend-herdr.test.sh exit=0 duration_ms=147394 gate_skip=false
+ok - armed Herdr handover reaches the live supervisor when a dead worker claimed its pane ID
+FM_TEST_END 2026-12-09T06:30:21Z tests/fm-backup-helm.test.sh exit=0 duration_ms=8550 gate_skip=false
