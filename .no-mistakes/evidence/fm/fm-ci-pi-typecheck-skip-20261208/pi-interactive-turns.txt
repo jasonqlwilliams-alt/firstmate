@@ -1,0 +1,26 @@
+Pi 1.8.0 in a private tmux terminal with an isolated Firstmate home and a deterministic local provider.
+The branch supervision and watcher extensions both loaded.
+
+Before the runtime fix, /custom-probe recorded:
+before_agent_start messageType=custom hasPrompt=false
+agent_settled
+TUI diagnostic from fm-branch-supervision.ts: Cannot read properties of undefined (reading 'trim')
+Ctrl+D returned exit 0.
+
+With the runtime fix, the monitoring input, /custom-probe, and the next typed prompt recorded:
+before_agent_start messageType=user hasPrompt=true
+agent_settled
+before_agent_start messageType=custom hasPrompt=false
+agent_settled
+before_agent_start messageType=user hasPrompt=true
+agent_settled
+TUI: Custom operation completed.
+TUI: Regular user input received.
+No extension error appeared. Ctrl+D returned exit 0.
+
+Persisted session messages:
+user: FIRSTMATE_OP: v1 watcher: Synthetic monitoring notification
+assistant: Monitor input received.
+assistant: Custom operation completed.
+user: Hello from the isolated Pi session
+assistant: Regular user input received.
