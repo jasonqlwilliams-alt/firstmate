@@ -1,0 +1,7 @@
+Target 98600c0b, test_return_gate_owns_remediation_and_reports_catchup_to_bearings.
+bin/fm-test-run.sh --jobs 1 tests/fm-afk-return.test.sh
+Runner exit 0.
+Selected rows from the default Bearings TOON output over synthetic return catch-up data.
+gates[21]{id,title,blocked_by,reason,owner,filed,waits_since,pr_url,report,report_remote,repo}:
+  (return-catchup),1 blocker(s) to clear before ordinary work,"-",away-return catch-up,(main),null,null,null,null,false,null
+  queued-20,Queued gate 20,"-","",(main),2026-06-20,2026-06-20,null,null,false,sample

@@ -1,0 +1,27 @@
+Firstmate snapshot regression checks with isolated synthetic homes and the test suite's tmux fixture.
+Focused copies preserve the fixture and original assertions and select a single existing test.
+
+10477f74, before the endpoint fixture repair (same product scripts as cad23933)
+bin/fm-test-run.sh --jobs 1 --per-script-timeout-secs 240, test_secondmate_and_child_bounds_are_disclosed
+Exit 1
+not ok - canonical secondmate or child bounds were not enforced
+{"secondmate": "a", "state": "unknown", "active_children": 0, "holds": [], "reason": "structured home state invalid: child current state unavailable: child-1, child-2, child-3"}
+
+bin/fm-test-run.sh --jobs 1 --per-script-timeout-secs 240, test_nonprogressing_child_states_are_explicit
+Exit 1
+not ok - parked child was classified as active work
+{"secondmate": "states", "state": "unknown", "active_children": 0, "holds": [], "reason": "structured home state invalid: child current state unavailable: parked"}
+
+cad23933, unchanged Bearings snapshot test file
+bin/fm-test-run.sh --jobs 1 --per-script-timeout-secs 600 tests/fm-bearings-snapshot.test.sh
+Exit 1
+ok - gate and landed rows carry repo across homes, absent reasons stay empty, and task body preserves quiet-window prerequisite
+ok - secondmate and per-home child counts are bounded, disclosed, and explicitly expandable
+ok - parent evidence reconciliation distinguishes matching holds, blocks, and decisions
+not ok - parked child was classified as active work
+{"secondmate": "states", "state": "unknown", "active_children": 0, "holds": [], "reason": "structured home state invalid: child current state unavailable: parked"}
+
+cad23933, focused away-return check
+bin/fm-test-run.sh --jobs 1 --per-script-timeout-secs 240, test_return_gate_owns_remediation_and_reports_catchup_to_bearings
+Exit 0
+ok - return catch-up owns live blocker remediation, reports itself to Bearings as content, preserves evidence once, and clears idempotently

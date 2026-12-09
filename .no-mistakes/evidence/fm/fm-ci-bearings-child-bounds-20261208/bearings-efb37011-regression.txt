@@ -1,0 +1,37 @@
+Pre-fix fixture from 36abfe35, run through the existing child-bounds assertion against the current CLI.
+Exit 1 at the canonical bounds assertion. The previous fixture had no exact endpoints for the three children.
+{
+  "state": "unknown",
+  "reason": "structured home state invalid: child current state unavailable: child-1, child-2, child-3",
+  "active_children": 0,
+  "shown": []
+}
+
+The repaired fixture supplies one exact firstmate session/window match and a successful pane lookup for each synthetic worker:
+
+- Child counts: fm-child-1, fm-child-2, fm-child-3.
+- Parent evidence: fm-decision-child.
+- Parked and terminal children: fm-parked, fm-done, fm-failed.
+- Live blocker: fm-ship-task.
+- Working holds: fm-working-live, fm-working-live-two, fm-working-blocked, fm-working-dated, fm-working-aged.
+- Active children with a home hold: fm-child-a, fm-child-b.
+- Task names and filed dates: fm-main-ship, fm-mate-child.
+- Mixed-home readiness: fm-hibit-worker, fm-wheel-worker, fm-prep, fm-unreadable-child (restored endpoint).
+
+The absent and duplicate tmux fixtures still exercise the negative cases.
+
+The first snapshot run kept its fixtures inside the source worktree. Git discovered the enclosing worktree's remote from the synthetic directories, so the repository-cap case observed "PR repositories showing 2 of 6" where it expected "PR repositories showing 2 of 5". A fixture-local Git discovery ceiling corrected the setup. The rerun used the original test file and unchanged assertions.
+
+bin/fm-test-run.sh --jobs 1 --per-script-timeout-secs 600 tests/fm-bearings-snapshot.test.sh
+ok - secondmate and per-home child counts are bounded, disclosed, and explicitly expandable
+ok - parent evidence reconciliation distinguishes matching holds, blocks, and decisions
+ok - nonprogressing child states are explicit and inconsistent terminal rows invalidate
+ok - mixed secondmate roles, partial state, and captain readiness project independently
+ok - live PR enrichment caps repositories with counted expansion
+FM_TEST_END 2026-12-09T10:04:33Z tests/fm-bearings-snapshot.test.sh exit=0 duration_ms=239846 gate_skip=false
+
+bin/fm-test-run.sh --jobs 1 --per-script-timeout-secs 600 tests/fm-bearings-snapshot.test.sh tests/fm-afk-return.test.sh (AFK file from the first run)
+ok - return catch-up owns live blocker remediation, reports itself to Bearings as content, preserves evidence once, and clears idempotently
+FM_TEST_END 2026-12-09T09:59:55Z tests/fm-afk-return.test.sh exit=0 duration_ms=27570 gate_skip=false
+
+The initial board setup used the fleet fixture root for adapter discovery. The board rerun used the product root for its installed adapter, a private loopback server, and the same synthetic Bearings snapshot payload.

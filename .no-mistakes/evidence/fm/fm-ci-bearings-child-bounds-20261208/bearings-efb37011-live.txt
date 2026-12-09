@@ -1,0 +1,209 @@
+Firstmate CLI with synthetic homes, real ledgers and private tmux.
+
+Canonical fleet snapshot with home and child limits of two
+anchor 1
+fm-child-1 1
+fm-child-2 1
+fm-child-3 1
+{
+  "homes": {
+    "total": 3,
+    "shown": 2,
+    "omitted": 1
+  },
+  "a": {
+    "state": "active_child_work",
+    "active": 3,
+    "shown": [
+      "child-1",
+      "child-2"
+    ],
+    "omitted": [
+      {
+        "surface": "active_children",
+        "count": 1
+      },
+      {
+        "surface": "endpoints",
+        "count": 1
+      }
+    ]
+  },
+  "b": "no_active_work"
+}
+Scenario canonical-bounds passed
+
+Bearings snapshot with canonical home and child limits of two and Bearings home limit of one
+{
+  "secondmates": [
+    "a"
+  ],
+  "underway": [
+    "a/child-1",
+    "a/child-2"
+  ],
+  "omissions": [
+    {
+      "surface": "secondmate a active children omitted by snapshot bound: 1",
+      "reveal": "raise FM_SNAPSHOT_SECONDMATE_CHILDREN"
+    },
+    {
+      "surface": "secondmates showing 1 of 2",
+      "reveal": "--all-secondmates"
+    },
+    {
+      "surface": "registered secondmates omitted by snapshot bound: 1",
+      "reveal": "raise FM_SNAPSHOT_SECONDMATES"
+    }
+  ]
+}
+Scenario bearings-disclosure passed
+
+Bearings snapshot with the same limits and --all-secondmates
+{
+  "secondmates": [
+    "a",
+    "b",
+    "c"
+  ],
+  "underway": [
+    "a/child-1",
+    "a/child-2"
+  ],
+  "omissions": [
+    {
+      "surface": "secondmate a active children omitted by snapshot bound: 1",
+      "reveal": "raise FM_SNAPSHOT_SECONDMATE_CHILDREN"
+    }
+  ]
+}
+Scenario expanded-homes passed
+
+Canonical snapshot after renaming the third worker to a similar window name
+fm-child-3-neighbor 1
+{
+  "state": "unknown",
+  "reason": "structured home state invalid: child current state unavailable: child-3",
+  "active": 2,
+  "omitted": [
+    {
+      "surface": "endpoints",
+      "count": 1
+    }
+  ]
+}
+
+Canonical snapshot after restoring that window and creating a second exact match
+fm-child-3 1
+fm-child-3 1
+{
+  "state": "unknown",
+  "reason": "structured home state invalid: child current state unavailable: child-3",
+  "active": 2,
+  "omitted": [
+    {
+      "surface": "endpoints",
+      "count": 1
+    }
+  ]
+}
+Scenario exact-window-guard passed
+
+Canonical snapshot with a parked child and a conflicting stale parent decision
+{
+  "state": "captain_decision",
+  "active": [],
+  "keys": [
+    "current-route"
+  ],
+  "holds": [
+    {
+      "id": "decision-child",
+      "source": "child-state"
+    }
+  ],
+  "evidence": [
+    {
+      "key": "stale-route",
+      "verdict": "contradicts"
+    }
+  ]
+}
+
+Canonical snapshot after replacing the parked child with done and failed workers
+{
+  "state": "no_active_work",
+  "reason": "structured home state invalid: in-flight backlog item has terminal child state: done=done, failed=failed",
+  "active": []
+}
+Scenario parked-and-terminal passed
+
+Bearings JSON and TOON for queued and landed work
+{
+  "gates": [
+    {
+      "id": "main-queued",
+      "owner": "(main)",
+      "repo": "main-queue-repo",
+      "reason": ""
+    },
+    {
+      "id": "mate-queued",
+      "owner": "a",
+      "repo": "mate-queue-repo",
+      "reason": ""
+    },
+    {
+      "id": "unknown-repo",
+      "owner": "(main)",
+      "repo": null,
+      "reason": ""
+    }
+  ],
+  "landed": [
+    {
+      "id": "mate-landed",
+      "owner": "a",
+      "repo": "mate-landed-repo"
+    },
+    {
+      "id": "main-landed",
+      "owner": "(main)",
+      "repo": "main-landed-repo"
+    }
+  ]
+}
+landed[2]{id,what,artifact,owner,filed,landed_on,pr_url,report,report_remote,repo}:
+  mate-landed,Land secondmate release,"-",a,null,2026-07-17,null,null,false,mate-landed-repo
+  main-landed,Land main release,"-",(main),null,2026-07-16,null,null,false,main-landed-repo
+gates[3]{id,title,blocked_by,reason,owner,filed,waits_since,pr_url,report,report_remote,repo}:
+  main-queued,Queue main release,"-","",(main),2026-07-16,2026-07-16,null,null,false,main-queue-repo
+  mate-queued,Queue secondmate release,"-","",a,2026-07-16,2026-07-16,null,null,false,mate-queue-repo
+  unknown-repo,Queue unnamed release,"-","",(main),null,null,null,null,false,null
+Scenario repository-projection passed
+
+Default Bearings after synthetic away-return catch-up
+gates[4]{id,title,blocked_by,reason,owner,filed,waits_since,pr_url,report,report_remote,repo}:
+  (return-catchup),1 blocker(s) to clear before ordinary work,"-",away-return catch-up,(main),null,null,null,null,false,null
+  main-queued,Queue main release,"-","",(main),2026-07-16,2026-07-16,null,null,false,main-queue-repo
+Scenario catchup passed
+
+
+Private tmux server stopped and reaped.
+
+Firstmate board detail built from those same JSON rows
+Local board build exit 0
+Published bearings-board.html
+Published bearings-detail.html
+session: live
+Armed private board listener
+listening: live
+Fetched the board and linked detail over the private Lavish server.
+charted | Queue main release | main-queue-repo
+charted | Queue secondmate release | mate-queue-repo
+landed | Land secondmate release | mate-landed-repo
+landed | Land main release | main-landed-repo
+Scenario rendered-repositories passed
+
+Private board listener retired.
+Private Lavish server stopped and reaped.

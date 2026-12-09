@@ -1,0 +1,6 @@
+Selected lines from the default fm-bearings-snapshot.sh output during a synthetic return catch-up.
+The existing return-catch-up Bearings case ran through bin/fm-test-run.sh in a disposable copy.
+
+gates[21]{id,title,blocked_by,reason,owner,filed,waits_since,pr_url,report,report_remote,repo}:
+  (return-catchup),1 blocker(s) to clear before ordinary work,"-",away-return catch-up,(main),null,null,null,null,false,null
+  queued-20,Queued gate 20,"-","",(main),2026-06-20,2026-06-20,null,null,false,sample

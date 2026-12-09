@@ -1,0 +1,187 @@
+Synthetic local homes refreshed by fm-home-summary-refresh.sh. Real private tmux windows and pane counts
+[
+  "fm-child-1 1",
+  "fm-child-2 1",
+  "fm-child-3 1"
+]
+
+fm-fleet-snapshot.sh --json, caps of two homes and two children
+{
+  "total_registered": 3,
+  "shown": 2,
+  "truncated": 1,
+  "a": {
+    "state": "active_child_work",
+    "reason": null,
+    "active_count": 3,
+    "active_children": [
+      "child-1",
+      "child-2"
+    ],
+    "omitted": [
+      {
+        "surface": "active_children",
+        "count": 1
+      },
+      {
+        "surface": "endpoints",
+        "count": 1
+      }
+    ]
+  }
+}
+
+fm-bearings-snapshot.sh --json, caps of one Bearings home and two children
+{
+  "secondmates": [
+    {
+      "id": "a",
+      "state": "active_child_work",
+      "reason": "-"
+    }
+  ],
+  "in_flight": [
+    "a/child-1",
+    "a/child-2"
+  ],
+  "omitted": [
+    {
+      "surface": "secondmate a active children omitted by snapshot bound: 1",
+      "reveal": "raise FM_SNAPSHOT_SECONDMATE_CHILDREN"
+    },
+    {
+      "surface": "secondmates showing 1 of 2",
+      "reveal": "--all-secondmates"
+    },
+    {
+      "surface": "registered secondmates omitted by snapshot bound: 1",
+      "reveal": "raise FM_SNAPSHOT_SECONDMATES"
+    }
+  ]
+}
+
+fm-bearings-snapshot.sh --json --all-secondmates, child cap of two retained
+{
+  "secondmates": [
+    {
+      "id": "a",
+      "state": "active_child_work",
+      "reason": "-"
+    },
+    {
+      "id": "b",
+      "state": "no_active_work",
+      "reason": "-"
+    },
+    {
+      "id": "c",
+      "state": "no_active_work",
+      "reason": "-"
+    }
+  ],
+  "in_flight": [
+    "a/child-1",
+    "a/child-2"
+  ],
+  "omitted": [
+    {
+      "surface": "secondmate a active children omitted by snapshot bound: 1",
+      "reveal": "raise FM_SNAPSHOT_SECONDMATE_CHILDREN"
+    }
+  ]
+}
+
+Real tmux windows after replacing child-3's exact name with a prefix match
+[
+  "fm-child-1 1",
+  "fm-child-2 1",
+  "fm-child-3-neighbor 1"
+]
+
+fm-fleet-snapshot.sh --json after refresh with a similarly named window
+{
+  "total_registered": 3,
+  "shown": 2,
+  "truncated": 1,
+  "a": {
+    "state": "unknown",
+    "reason": "structured home state invalid: child current state unavailable: child-3",
+    "active_count": 2,
+    "active_children": [
+      "child-1",
+      "child-2"
+    ],
+    "omitted": [
+      {
+        "surface": "endpoints",
+        "count": 1
+      }
+    ]
+  }
+}
+
+fm-bearings-snapshot.sh --json with the similarly named window
+{
+  "secondmates": [
+    {
+      "id": "a",
+      "state": "unknown",
+      "reason": "structured home state invalid: child current state unavailable: child-3"
+    }
+  ],
+  "in_flight": [
+    "a/child-1",
+    "a/child-2"
+  ],
+  "omitted": [
+    {
+      "surface": "secondmates showing 1 of 2",
+      "reveal": "--all-secondmates"
+    },
+    {
+      "surface": "registered secondmates omitted by snapshot bound: 1",
+      "reveal": "raise FM_SNAPSHOT_SECONDMATES"
+    }
+  ]
+}
+
+fm-bearings-snapshot.sh --json --all-queued --all-landed, owner and repo by task id
+{
+  "gates": {
+    "main-queued": [
+      "(main)",
+      "main-queue-repo"
+    ],
+    "mate-queued": [
+      "a",
+      "mate-queue-repo"
+    ]
+  },
+  "landed": {
+    "mate-landed": [
+      "a",
+      "mate-landed-repo"
+    ],
+    "main-landed": [
+      "(main)",
+      "main-landed-repo"
+    ]
+  }
+}
+
+fm-bearings-snapshot.sh --all-queued --all-landed, raw TOON excerpts
+landed[2]{id,what,artifact,owner,filed,landed_on,pr_url,report,report_remote,repo}:
+  mate-landed,Land secondmate release,"https://github.com/example/mate-landed-repo/pull/2",a,null,2026-07-17,"https://github.com/example/mate-landed-repo/pull/2",null,false,mate-landed-repo
+  main-landed,Land main release,"https://github.com/example/main-landed-repo/pull/1",(main),null,2026-07-16,"https://github.com/example/main-landed-repo/pull/1",null,false,main-landed-repo
+gates[2]{id,title,blocked_by,reason,owner,filed,waits_since,pr_url,report,report_remote,repo}:
+  main-queued,Queue main release,"-","",(main),2026-07-16,2026-07-16,null,null,false,main-queue-repo
+  mate-queued,Queue secondmate release,"-","",a,2026-07-16,2026-07-16,null,null,false,mate-queue-repo
+
+fm-bearings-board.sh build, from the snapshot gates and landed rows
+Rendered the detail page. The attach response was isolated to the user-ended path, which starts no session or watcher.
+
+fm-bearings-snapshot.sh, raw TOON excerpt during synthetic return catch-up
+gates[2]{id,title,blocked_by,reason,owner,filed,waits_since,pr_url,report,report_remote,repo}:
+  (return-catchup),1 blocker(s) to clear before ordinary work,"-",away-return catch-up,(main),null,null,null,null,false,null
+  queued-gate,A dated queued gate,"-","",(main),2026-06-20,2026-06-20,null,null,false,sample
+

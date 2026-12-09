@@ -1,0 +1,189 @@
+Local Firstmate CLI with synthetic main and secondmate homes.
+fm-home-summary-refresh.sh wrote each secondmate ledger using a private tmux server.
+The CLI values below are selected fields from the product responses.
+
+Real tmux windows and pane counts
+[
+  "fm-child-1 1",
+  "fm-child-2 1",
+  "fm-child-3 1"
+]
+
+fm-fleet-snapshot.sh --json (caps of two homes and two children)
+{
+  "total_registered": 3,
+  "shown": 2,
+  "homes_omitted": 1,
+  "home_a": {
+    "state": "active_child_work",
+    "reason": null,
+    "active_count": 3,
+    "active_children": [
+      "child-1",
+      "child-2"
+    ],
+    "omitted": [
+      {
+        "surface": "active_children",
+        "count": 1
+      },
+      {
+        "surface": "endpoints",
+        "count": 1
+      }
+    ]
+  }
+}
+
+fm-bearings-snapshot.sh --json (caps of one Bearings home and two children)
+{
+  "secondmates": [
+    {
+      "id": "a",
+      "state": "active_child_work",
+      "reason": "-"
+    }
+  ],
+  "in_flight": [
+    "a/child-1",
+    "a/child-2"
+  ],
+  "omitted": [
+    {
+      "surface": "secondmate a active children omitted by snapshot bound: 1",
+      "reveal": "raise FM_SNAPSHOT_SECONDMATE_CHILDREN"
+    },
+    {
+      "surface": "secondmates showing 1 of 2",
+      "reveal": "--all-secondmates"
+    },
+    {
+      "surface": "registered secondmates omitted by snapshot bound: 1",
+      "reveal": "raise FM_SNAPSHOT_SECONDMATES"
+    }
+  ]
+}
+
+fm-bearings-snapshot.sh --json --all-secondmates (child cap stays at two)
+{
+  "secondmates": [
+    {
+      "id": "a",
+      "state": "active_child_work",
+      "reason": "-"
+    },
+    {
+      "id": "b",
+      "state": "no_active_work",
+      "reason": "-"
+    },
+    {
+      "id": "c",
+      "state": "no_active_work",
+      "reason": "-"
+    }
+  ],
+  "in_flight": [
+    "a/child-1",
+    "a/child-2"
+  ],
+  "omitted": [
+    {
+      "surface": "secondmate a active children omitted by snapshot bound: 1",
+      "reveal": "raise FM_SNAPSHOT_SECONDMATE_CHILDREN"
+    }
+  ]
+}
+
+Real tmux windows after renaming the exact child window to a prefix match
+[
+  "fm-child-1 1",
+  "fm-child-2 1",
+  "fm-child-3-neighbor 1"
+]
+
+fm-fleet-snapshot.sh --json after refreshing the affected ledger
+{
+  "total_registered": 3,
+  "shown": 2,
+  "homes_omitted": 1,
+  "home_a": {
+    "state": "unknown",
+    "reason": "structured home state invalid: child current state unavailable: child-3",
+    "active_count": 2,
+    "active_children": [
+      "child-1",
+      "child-2"
+    ],
+    "omitted": [
+      {
+        "surface": "endpoints",
+        "count": 1
+      }
+    ]
+  }
+}
+
+fm-bearings-snapshot.sh --json with the similarly named window
+{
+  "secondmates": [
+    {
+      "id": "a",
+      "state": "unknown",
+      "reason": "structured home state invalid: child current state unavailable: child-3"
+    }
+  ],
+  "in_flight": [
+    "a/child-1",
+    "a/child-2"
+  ],
+  "omitted": [
+    {
+      "surface": "secondmates showing 1 of 2",
+      "reveal": "--all-secondmates"
+    },
+    {
+      "surface": "registered secondmates omitted by snapshot bound: 1",
+      "reveal": "raise FM_SNAPSHOT_SECONDMATES"
+    }
+  ]
+}
+
+fm-bearings-snapshot.sh --json --all-queued --all-landed
+{
+  "gates": [
+    {
+      "id": "main-queued",
+      "owner": "(main)",
+      "repo": "main-queue-repo"
+    },
+    {
+      "id": "mate-queued",
+      "owner": "a",
+      "repo": "mate-queue-repo"
+    }
+  ],
+  "landed": [
+    {
+      "id": "mate-landed",
+      "owner": "a",
+      "repo": "mate-landed-repo"
+    },
+    {
+      "id": "main-landed",
+      "owner": "(main)",
+      "repo": "main-landed-repo"
+    }
+  ]
+}
+
+fm-bearings-snapshot.sh --all-queued --all-landed (TOON excerpts)
+gates[2]{id,title,blocked_by,reason,owner,filed,waits_since,pr_url,report,report_remote,repo}:
+  main-queued,Queue the main release,"-","",(main),2026-07-16,2026-07-16,null,null,false,main-queue-repo
+  mate-queued,Queue the secondmate release,"-","",a,2026-07-16,2026-07-16,null,null,false,mate-queue-repo
+landed[2]{id,what,artifact,owner,filed,landed_on,pr_url,report,report_remote,repo}:
+  main-landed,Land the main release,"https://github.com/example/main-landed-repo/pull/1",(main),2026-07-11,2026-07-16,"https://github.com/example/main-landed-repo/pull/1",null,false,main-landed-repo
+  mate-landed,Land the secondmate release,"https://github.com/example/mate-landed-repo/pull/2",a,2026-07-11,2026-07-17,"https://github.com/example/mate-landed-repo/pull/2",null,false,mate-landed-repo
+
+The same repository values appear in the real board builder's generated detail page.
+The Lavish attach was isolated with the user-ended response, so no polling or shared server was used.

@@ -1,0 +1,44 @@
+Firstmate targeted regression runs using disposable sources and synthetic homes.
+Focused copies ran the named existing case selections with the original fixtures and assertions.
+
+Pre-fixture 10477f74, test_secondmate_and_child_bounds_are_disclosed.
+bin/fm-test-run.sh --jobs 1 tests/fm-bearings-snapshot.test.sh
+Runner exit 1.
+not ok - canonical secondmate or child bounds were not enforced
+{
+  "secondmate": "a",
+  "active_children": 0,
+  "state": "unknown",
+  "reason": "structured home state invalid: child current state unavailable: child-1, child-2, child-3"
+}
+
+Pre-fixture 10477f74, test_parent_evidence_reconciles_by_verb_and_key.
+bin/fm-test-run.sh --jobs 1 tests/fm-bearings-snapshot.test.sh
+Runner exit 1.
+not ok - parent evidence was not reconciled by verb and key
+{
+  "secondmate": "decision",
+  "active_children": 0,
+  "state": "unknown",
+  "reason": "structured home state invalid: child current state unavailable: decision-child"
+}
+
+Target 98600c0b, test_gate_and_landed_repo_and_empty_reason and test_secondmate_and_child_bounds_are_disclosed.
+bin/fm-test-run.sh --jobs 1 tests/fm-bearings-snapshot.test.sh
+Runner exit 0.
+ok - gate and landed rows carry repo across homes, absent reasons stay empty, and task body preserves quiet-window prerequisite
+ok - secondmate and per-home child counts are bounded, disclosed, and explicitly expandable
+
+Target 98600c0b, unchanged Bearings snapshot script.
+bin/fm-test-run.sh --jobs 1 tests/fm-bearings-snapshot.test.sh
+Runner exit 1.
+ok - gate and landed rows carry repo across homes, absent reasons stay empty, and task body preserves quiet-window prerequisite
+ok - secondmate and per-home child counts are bounded, disclosed, and explicitly expandable
+not ok - parent evidence was not reconciled by verb and key
+{
+  "secondmate": "decision",
+  "active_children": 0,
+  "state": "unknown",
+  "reason": "structured home state invalid: child current state unavailable: decision-child"
+}
+The parent-evidence assertion expected captain_decision.

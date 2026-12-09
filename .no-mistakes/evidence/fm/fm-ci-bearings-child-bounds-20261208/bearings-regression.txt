@@ -1,0 +1,38 @@
+Bearings snapshot regression with existing assertions and synthetic homes.
+
+Base df36ba9a, existing repository projection case via bin/fm-test-run.sh.
+Exit 1. Main queued and landed repository fields failed their expected-value assertions.
+
+Pre-fixture 10477f74, bin/fm-test-run.sh tests/fm-bearings-snapshot.test.sh.
+Exit 1 after repository preservation passed.
+not ok - canonical secondmate or child bounds were not enforced
+{
+  "total_registered": 3,
+  "shown": 2,
+  "active_children_in_home_a": 0,
+  "home_a_status": {
+    "state": "unknown",
+    "reason": "structured home state invalid: child current state unavailable: child-1, child-2, child-3"
+  },
+  "fixture_expectation": {
+    "active_children_in_home_a": 3,
+    "shown_children_in_home_a": 2
+  }
+}
+
+Target 98600c0b, focused copy running the existing repository and child-bounds cases.
+Exit 0. The focus copy retained both cases and their assertions.
+ok - secondmate and per-home child counts are bounded, disclosed, and explicitly expandable
+
+Target 98600c0b, bin/fm-test-run.sh tests/fm-bearings-snapshot.test.sh.
+Exit 1 after repository preservation and child bounds passed.
+not ok - parent evidence was not reconciled by verb and key
+{
+  "expected_home_state": "captain_decision",
+  "observed_home_state": "unknown",
+  "reason": "structured home state invalid: child current state unavailable: decision-child",
+  "decision_child_endpoint": "absent"
+}
+
+Pre-fixture 10477f74, focused copy running repository preservation and the later parent-evidence case.
+Exit 1. The parent-evidence assertion produced the same observed home state and missing endpoint as the target.

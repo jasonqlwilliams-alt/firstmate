@@ -1,0 +1,35 @@
+Firstmate snapshot regression using synthetic homes and the existing assertions.
+
+The focused runs used bin/fm-test-run.sh with only the named case invocations selected in disposable copies.
+The original fixture, inputs, and assertions for each selected case were preserved.
+
+Pre-fixture 10477f74: repository projection and child-bounds cases. Runner exit 1.
+ok - gate and landed rows carry repo across homes
+not ok - canonical secondmate or child bounds were not enforced
+{
+  "total_registered": 3,
+  "shown": 2,
+  "active_children_in_home_a": 0,
+  "state": "unknown",
+  "reason": "structured home state invalid: child current state unavailable: child-1, child-2, child-3"
+}
+
+Target 98600c0b: repository projection and child-bounds cases. Runner exit 0.
+ok - gate and landed rows carry repo across homes
+ok - secondmate and per-home child counts are bounded, disclosed, and explicitly expandable
+
+Target 98600c0b: bin/fm-test-run.sh tests/fm-bearings-snapshot.test.sh. Runner exit 1.
+ok - secondmate and per-home child counts are bounded, disclosed, and explicitly expandable
+not ok - parent evidence was not reconciled by verb and key
+Expected home state: captain_decision
+{
+  "state": "unknown",
+  "reason": "structured home state invalid: child current state unavailable: decision-child"
+}
+
+Pre-fixture 10477f74: focused parent-evidence case. Runner exit 1.
+not ok - parent evidence was not reconciled by verb and key
+{
+  "state": "unknown",
+  "reason": "structured home state invalid: child current state unavailable: decision-child"
+}

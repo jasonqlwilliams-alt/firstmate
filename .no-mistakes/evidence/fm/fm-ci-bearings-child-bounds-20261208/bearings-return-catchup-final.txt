@@ -1,0 +1,7 @@
+Local Firstmate CLI during synthetic away-return catch-up.
+The existing test_return_gate_owns_remediation_and_reports_catchup_to_bearings case ran through bin/fm-test-run.sh and exited 0.
+
+Selected lines from the default fm-bearings-snapshot.sh response.
+gates[21]{id,title,blocked_by,reason,owner,filed,waits_since,pr_url,report,report_remote,repo}:
+  (return-catchup),1 blocker(s) to clear before ordinary work,"-",away-return catch-up,(main),null,null,null,null,false,null
+  queued-20,Queued gate 20,"-","",(main),2026-06-20,2026-06-20,null,null,false,sample

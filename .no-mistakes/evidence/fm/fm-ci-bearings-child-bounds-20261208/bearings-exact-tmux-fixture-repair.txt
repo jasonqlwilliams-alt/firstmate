@@ -1,0 +1,21 @@
+bin/fm-test-run.sh --jobs 1 --per-script-timeout-secs 600 tests/fm-bearings-snapshot.test.sh
+Before repair: exit 1. Child bounds and parent evidence reconciliation passed.
+The parked-child case expected captain_decision. The snapshot reported current.state=unknown and endpoint.status=absent for firstmate:fm-parked.
+After adding the parked endpoint, the focused nonprogressing-child case reached its terminal assertion and reported endpoint.status=absent for firstmate:fm-done and firstmate:fm-failed. Both children reported unknown.
+
+The first full rerun, after the initial fixture registrations, passed the child-bounds, parent-evidence, parked/terminal, live blocker, working hold, active child, and Underway cases. It exited 1 when the mixed-home scenario restored a worker to firstmate:fm-unreadable-child. That exact window was absent in the fake, so the home still reported child current state unavailable. The test's earlier firstmate:dead-sshhip-child endpoint remains intentionally absent.
+
+The tmux fixture now returns one exact session and window match and a successful list-panes response for each of these synthetic workers.
+
+- Parked and terminal children: firstmate:fm-parked, firstmate:fm-done, firstmate:fm-failed.
+- Live blocker: firstmate:fm-ship-task.
+- Working hold buckets: firstmate:fm-working-live, firstmate:fm-working-live-two, firstmate:fm-working-blocked, firstmate:fm-working-dated, firstmate:fm-working-aged.
+- Active children under a captain hold: firstmate:fm-child-a, firstmate:fm-child-b.
+- Underway task names: firstmate:fm-main-ship, firstmate:fm-mate-child.
+- Mixed-home active workers: firstmate:fm-hibit-worker, firstmate:fm-wheel-worker, firstmate:fm-prep, firstmate:fm-unreadable-child (restored endpoint).
+
+The three child-bounds fixtures and the decision-child fixture retain their exact windows. Intentionally absent and duplicate endpoints and all assertions retain their original behavior. The pane probe uses exit status.
+
+Final verification passed all 64 cases in the complete Bearings snapshot test file.
+FM_TEST_END 2026-12-09T09:53:43Z tests/fm-bearings-snapshot.test.sh exit=0 duration_ms=271709 gate_skip=false
+FM_TEST_SUMMARY total=1 failed=0 skipped_gate=0 duration_ms=271830

@@ -1,0 +1,151 @@
+Local Firstmate snapshot commands using synthetic backlog records, ledger refreshes, and a private tmux server.
+
+Tmux windows and pane counts
+fm-child-1 1
+fm-child-2 1
+fm-child-3 1
+
+FM_SNAPSHOT_SECONDMATES=2 FM_SNAPSHOT_SECONDMATE_CHILDREN=2 bin/fm-fleet-snapshot.sh --json
+{
+  "total_registered": 3,
+  "shown": 2,
+  "truncated": 1,
+  "homes": [
+    {
+      "id": "a",
+      "state": "active_child_work",
+      "active": 3,
+      "children": [
+        "child-1",
+        "child-2"
+      ],
+      "omitted": [
+        {
+          "surface": "active_children",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "b",
+      "state": "no_active_work",
+      "active": 0,
+      "children": [],
+      "omitted": []
+    }
+  ]
+}
+
+FM_SNAPSHOT_SECONDMATES=2 FM_SNAPSHOT_SECONDMATE_CHILDREN=2 FM_BEARINGS_SECONDMATES=1 bin/fm-bearings-snapshot.sh --json
+{
+  "secondmates": [
+    "a"
+  ],
+  "in_flight": [
+    "a/child-1",
+    "a/child-2"
+  ],
+  "omitted": [
+    {
+      "surface": "secondmate a active children omitted by snapshot bound: 1",
+      "reveal": "raise FM_SNAPSHOT_SECONDMATE_CHILDREN"
+    },
+    {
+      "surface": "secondmates showing 1 of 2",
+      "reveal": "--all-secondmates"
+    },
+    {
+      "surface": "registered secondmates omitted by snapshot bound: 1",
+      "reveal": "raise FM_SNAPSHOT_SECONDMATES"
+    }
+  ]
+}
+
+Same Bearings command with --all-secondmates
+{
+  "secondmates": [
+    "a",
+    "b",
+    "c"
+  ],
+  "in_flight": [
+    "a/child-1",
+    "a/child-2"
+  ],
+  "omitted": [
+    {
+      "surface": "secondmate a active children omitted by snapshot bound: 1",
+      "reveal": "raise FM_SNAPSHOT_SECONDMATE_CHILDREN"
+    }
+  ]
+}
+
+Tmux windows after renaming fm-child-3
+fm-child-1 1
+fm-child-2 1
+fm-child-3-neighbor 1
+
+Fleet snapshot after refreshing the affected ledger
+{
+  "id": "a",
+  "state": "unknown",
+  "reason": "structured home state invalid: child current state unavailable: child-3",
+  "active": 2,
+  "children": [
+    "child-1",
+    "child-2"
+  ]
+}
+
+Bearings snapshot with the prefix-matching neighbor
+{
+  "secondmates": [
+    {
+      "id": "a",
+      "state": "unknown",
+      "reason": "structured home state invalid: child current state unavailable: child-3"
+    }
+  ],
+  "in_flight": [
+    "a/child-1",
+    "a/child-2"
+  ],
+  "omitted": [
+    {
+      "surface": "secondmates showing 1 of 2",
+      "reveal": "--all-secondmates"
+    },
+    {
+      "surface": "registered secondmates omitted by snapshot bound: 1",
+      "reveal": "raise FM_SNAPSHOT_SECONDMATES"
+    }
+  ]
+}
+
+bin/fm-bearings-snapshot.sh --json --all-queued --all-landed
+{
+  "gates": [
+    {
+      "id": "main-queued",
+      "owner": "(main)",
+      "repo": "main-queue-repo"
+    },
+    {
+      "id": "mate-queued",
+      "owner": "a",
+      "repo": "mate-queue-repo"
+    }
+  ],
+  "landed": [
+    {
+      "id": "mate-landed",
+      "owner": "a",
+      "repo": "mate-landed-repo"
+    },
+    {
+      "id": "main-landed",
+      "owner": "(main)",
+      "repo": "main-landed-repo"
+    }
+  ]
+}

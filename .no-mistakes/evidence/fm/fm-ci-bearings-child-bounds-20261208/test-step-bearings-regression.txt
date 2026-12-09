@@ -1,0 +1,34 @@
+Targeted Firstmate regression runs with synthetic homes and the repository's tmux fixture.
+Focused copies keep the original test functions and assertions. Only their final invocation list changes.
+
+Target 98600c0b, unchanged Bearings snapshot test script
+bin/fm-test-run.sh --jobs 1 --per-script-timeout-secs 240 tests/fm-bearings-snapshot.test.sh
+Test script exit 1.
+ok - gate and landed rows carry repo across homes, absent reasons stay empty, and task body preserves quiet-window prerequisite
+ok - secondmate and per-home child counts are bounded, disclosed, and explicitly expandable
+not ok - parent evidence was not reconciled by verb and key
+{"secondmate": "decision", "active_children": 0, "state": "unknown", "reason": "structured home state invalid: child current state unavailable: decision-child"}
+
+Pre-fixture 10477f74, canonical child-bounds regression
+bin/fm-test-run.sh --jobs 1 --per-script-timeout-secs 240 tests/fm-bearings-snapshot.test.sh
+Exit 1.
+not ok - canonical secondmate or child bounds were not enforced
+{"secondmate": "a", "active_children": 0, "state": "unknown", "reason": "structured home state invalid: child current state unavailable: child-1, child-2, child-3"}
+
+Pre-fixture 10477f74, later parent-evidence case
+bin/fm-test-run.sh --jobs 1 --per-script-timeout-secs 240 tests/fm-bearings-snapshot.test.sh
+Exit 1.
+not ok - parent evidence was not reconciled by verb and key
+{"secondmate": "decision", "active_children": 0, "state": "unknown", "reason": "structured home state invalid: child current state unavailable: decision-child"}
+
+Target 98600c0b, repository identity and canonical child-bounds regressions
+bin/fm-test-run.sh --jobs 1 --per-script-timeout-secs 240 tests/fm-bearings-snapshot.test.sh
+Exit 0.
+ok - gate and landed rows carry repo across homes, absent reasons stay empty, and task body preserves quiet-window prerequisite
+ok - secondmate and per-home child counts are bounded, disclosed, and explicitly expandable
+
+Target 98600c0b, away-return catch-up TOON case
+bin/fm-test-run.sh --jobs 1 --per-script-timeout-secs 240 tests/fm-afk-return.test.sh
+Exit 0.
+ok - return catch-up owns live blocker remediation, reports itself to Bearings as content, preserves evidence once, and clears idempotently
+
