@@ -127,6 +127,7 @@ Some of those loops are also catching a transient rather than waiting for a sett
 Discover tests by listing `tests/*.test.sh`: each is a self-contained bash script named `<subject>.test.sh`, and its header comment describes what it covers, so pass one to `bin/fm-test-run.sh` to focus on a subject with canonical timing output.
 Shared test helpers live in `tests/lib.sh` (reporters, temp roots, git fixtures), `tests/fixtures.sh` (fake toolchain and spawn-world builders), `tests/wake-helpers.sh`, `tests/secondmate-helpers.sh`, and `tests/git-config-helpers.sh` (fixture Git isolation from the host's global and system configuration, already sourced by `tests/lib.sh` and `tests/herdr-test-safety.sh`; a suite that sources neither must source it itself before its first Git operation so a direct invocation stays isolated).
 Source those instead of copying a fake toolchain into a new suite.
+Test cases that use the shared [named process fixture](tests/sleeping-process-helpers.sh) require `cc` or `gcc` on `PATH`.
 See the [test runner header](bin/fm-test-run.sh) for Treehouse test isolation.
 Use the test helper from a Firstmate checkout to reproduce an issue in a disposable clone with a Treehouse build that supports `--root`.
 
