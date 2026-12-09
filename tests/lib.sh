@@ -634,6 +634,18 @@ fm_fakebin() {
   printf '%s\n' "$fakebin"
 }
 
+fm_fake_tmux_scope_windows() {  # <list-windows args...>, reads ID and name pairs from stdin
+  local session
+  while [ "$#" -ge 2 ] && [ "$1" != -t ]; do shift; done
+  if [ "$#" -lt 2 ]; then
+    cat
+  else
+    session=${2#=}
+    awk -v prefix="${session%:}:" 'index($2, prefix) == 1'
+  fi
+}
+export -f fm_fake_tmux_scope_windows
+
 fm_fake_tmux_window_ids() {  # <tmux args...>, reads ID and name pairs from stdin
   local id name target
   while [ "$#" -ge 2 ] && [ "$1" != -f ]; do shift; done
