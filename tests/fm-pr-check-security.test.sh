@@ -22,10 +22,8 @@ REAL_CP=$(command -v cp)
 REAL_MV=$(command -v mv)
 REAL_STAT=$(command -v stat)
 REAL_CHMOD=$(command -v chmod)
-# The merge path reads a merge request's JSON with the real jq, and BASE_PATH is
-# deliberately restricted, so a case that needs jq exposes this one rather than
-# depending on the host keeping jq in one of those four directories.
-REAL_JQ=$(command -v jq) || fail "these tests read glab's JSON with the real jq, which was not found"
+REAL_JQ=$(command -v jq) || fail "the merge tests require jq, which was not found"
+REAL_PYTHON3=$(command -v python3) || fail "the merge tests require python3, which was not found"
 
 ack_watcher_cycle() {  # <state> [<expected wake kind, key, and payload>]
   local state=$1 expected=${2-} err drained rows sequence generation
@@ -245,6 +243,8 @@ run_check_entry() {
 run_merge_entry() {
   local dir=$1
   shift
+  ln -sf "$REAL_JQ" "$dir/fakebin/jq" || fail "could not expose jq in the merge fixture"
+  ln -sf "$REAL_PYTHON3" "$dir/fakebin/python3" || fail "could not expose python3 in the merge fixture"
   FM_ROOT_OVERRIDE="$dir/root" FM_HOME="$dir/home" \
     FM_TEST_GUARD_LOG="$dir/guard.log" FM_TEST_GH_LOG="$dir/gh.log" \
     FM_TEST_GH_AXI_LOG="$dir/gh-axi.log" FM_TEST_GLAB_LOG="$dir/glab.log" \
@@ -1554,9 +1554,6 @@ EOF
   # state it could not read.
   write_task_meta "$dir" task-c
   : > "$dir/glab.log"
-  # The merge path needs jq before it reads anything, so this case supplies it
-  # and the refusal below is the unreadable state rather than a missing tool.
-  ln -sf "$REAL_JQ" "$dir/fakebin/jq"
   set +e
   run_merge_entry "$dir" task-c "$url" >/dev/null 2> "$dir/merge-c.err"
   rc=$?
