@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Check the local no-mistakes run inventory for a GitHub repository during a merge freeze.
+# Check the local no-mistakes run inventory for a github.com repository during a merge freeze.
 # Usage: fm-freeze-check.sh <owner/repo>
 # Run from the main Firstmate home to scan it and its registered local secondmate homes.
 # Query home checkouts, direct project entries, and recorded project and worktree paths once per Git common directory.
 # Report registered remote homes as Not inspected.
-# Match unfinished runs by their canonical GitHub PR or GitLab MR URL.
+# Use canonical PR or MR URLs to identify destinations and report unfinished runs for the target repository.
 # If the URL is absent or unrecognized, use the repository registered with no-mistakes or report a coverage gap.
 # Exit 0 when no matching unfinished runs or coverage gaps were found.
 # Exit 1 for matching unfinished runs even if coverage gaps were also found, 3 for coverage gaps alone, or 2 for bad use.
