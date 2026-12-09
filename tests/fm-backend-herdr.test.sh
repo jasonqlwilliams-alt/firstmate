@@ -1564,6 +1564,8 @@ EOF
     bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_create_task fmtest:w1 fm-husk2 /tmp/proj' "$ROOT" 2>&1); then
     fail "create_task accepted a husk with conflicting terminal identities across streams"
   fi
+  assert_equals 'error: herdr pane get for fmtest:w1:p2 failed: herdr: conflicting replies on stdout and stderr' \
+    "${out%%$'\n'*}" "the launch diagnostic should lead with the conflicting replies"
   assert_contains "$out" "already exists" "create_task did not refuse the ambiguous same-labeled tab"
   assert_not_contains "$(cat "$log")" $'\x1f''tab'$'\x1f''close' "conflicting replies authorized closing a tab"
   assert_not_contains "$(cat "$log")" $'\x1f''tab'$'\x1f''create' "conflicting replies authorized creating a replacement tab"

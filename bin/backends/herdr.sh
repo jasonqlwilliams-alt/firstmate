@@ -515,11 +515,19 @@ fm_backend_herdr_probe() {  # <session> <subcommand> [<args>...]
           [$replies[] | objects | select(has("result") or has("error"))] as $structured
           | if ($structured | length) == 0 then $stdout
             else ($stdout | fromjson) as $reply
-              | select(all($structured[]; . == $reply)) | $stdout
+              | if all($structured[]; . == $reply) then $stdout else "" | halt_error(10) end
             end
         end
     ' \
-      <<< "$FM_BACKEND_HERDR_CLI_ERR" 2>/dev/null) || FM_BACKEND_HERDR_PROBE_OUT=
+      <<< "$FM_BACKEND_HERDR_CLI_ERR" 2>/dev/null) || {
+        case $? in
+          10)
+            FM_BACKEND_HERDR_CLI_ERR='herdr: conflicting replies on stdout and stderr'
+            [ "$rc" -ne 0 ] || rc=1
+            ;;
+        esac
+        FM_BACKEND_HERDR_PROBE_OUT=
+      }
   fi
   return "$rc"
 }
