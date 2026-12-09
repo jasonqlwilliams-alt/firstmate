@@ -1589,8 +1589,9 @@ ${context.command}
     const promptGeneration = generation;
     if (!(await enqueueDelivery(() => actingAsOwner(promptGeneration)))) return;
     if (promptGeneration !== generation || !currentMainSession || !collectCurrentMainDialog()) return;
+    if (!("prompt" in event)) return;
 
-    // This event is Pi's authoritative complete current prompt. At this point
+    // For a user-started run this is Pi's authoritative complete prompt.
     // SessionManager still contains only the preceding dialog, so relying on
     // getEntries() here loses the captain request that the next wake may answer.
     // Stage it verbatim and remember the future persisted index for turn_end's
