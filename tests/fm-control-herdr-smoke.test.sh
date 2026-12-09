@@ -80,7 +80,8 @@ SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/fm-control-herdr.XXXXXX")
 SCRATCH=$(cd "$SCRATCH" && pwd)
 HOME_DIR="$SCRATCH/home"
 FAKEBIN="$SCRATCH/fakebin"
-mkdir -p "$FAKEBIN"
+CODEX_BIN="$SCRATCH/codex-bin"
+mkdir -p "$FAKEBIN" "$CODEX_BIN"
 fm_test_track_task_tmps "$FAKEBIN"
 cat > "$FAKEBIN/herdr" <<'SH'
 #!/usr/bin/env bash
@@ -94,7 +95,7 @@ fi
 exec env PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" run "$HERDR_LAB_SESSION" "${args[@]}"
 SH
 chmod +x "$FAKEBIN/herdr"
-export PATH="$FAKEBIN:$PATH"
+export PATH="$FAKEBIN:$CODEX_BIN:$PATH"
 mkdir -p "$HOME_DIR/state" "$HOME_DIR/data/hsmoke"
 cat > "$HOME_DIR/data/hsmoke/brief.md" <<'EOF'
 # Task
@@ -126,7 +127,9 @@ env PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" stop "$SESSION" >/dev/null \
   || fail "a stopped lab session must report .server.running=false"
 [ "$(fm_backend_agent_state herdr "$SESSION:w1:p2")" = missing ] \
   || fail "a stopped lab session should make the endpoint recoverable"
-env PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" provision "$SESSION" \
+# New worker panes inherit the server's PATH, which the relaunch preflight
+# probes for codex. Keep the Herdr client shim out of the server's PATH.
+env PATH="$CODEX_BIN:$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" provision "$SESSION" \
   || fail "could not restart isolated session"
 
 CONTAINER_RAW=$(fm_backend_herdr_container_ensure "$WT") || fail "container_ensure failed"
@@ -203,14 +206,14 @@ STATE=$(fm_backend_agent_state herdr "$SESSION:$PANE_ID")
   || version_fail "a malformed endpoint target does not stay unreadable"
 pass "real herdr $HERDR_VERSION: a gone session reads recoverable while a live pane and a malformed target do not"
 
-cat > "$FAKEBIN/codex" <<EOF
+cat > "$CODEX_BIN/codex" <<EOF
 #!/usr/bin/env bash
 : > "$SCRATCH/codex-launched"
 EOF
-chmod +x "$FAKEBIN/codex"
-printf -v FAKEBIN_Q '%q' "$FAKEBIN"
+chmod +x "$CODEX_BIN/codex"
+printf -v CODEX_BIN_Q '%q' "$CODEX_BIN"
 printf -v PROJ_Q '%q' "$PROJ"
-fm_backend_herdr_send_text_line "$SESSION:$PANE_ID" "export PATH=$FAKEBIN_Q:\$PATH" \
+fm_backend_herdr_send_text_line "$SESSION:$PANE_ID" "export PATH=$CODEX_BIN_Q:\$PATH" \
   || fail "could not put the inert test harness on the pane PATH"
 fm_backend_herdr_send_text_line "$SESSION:$PANE_ID" "cd -- $PROJ_Q" \
   || fail "could not move the agent-free pane out of its recorded worktree"
@@ -398,10 +401,10 @@ STATE=$(fm_backend_agent_state herdr "$SESSION:$PANE_ID")
 [ "$STATE" = missing ] \
   || version_fail "after closing the task pane, the endpoint reads '$STATE' rather than 'missing'"
 
-cat > "$FAKEBIN/codex" <<EOF
+cat > "$CODEX_BIN/codex" <<EOF
 #!/usr/bin/env bash
 : > "$SCRATCH/codex-launched"
-if [ "\${FM_FAKE_CODEX_STAY_ALIVE:-0}" = 1 ] && [ -n "\${HERDR_PANE_ID:-}" ] && [ -n "\${HERDR_SESSION:-}" ]; then
+if [ -f "$SCRATCH/codex-stay-alive" ] && [ -n "\${HERDR_PANE_ID:-}" ] && [ -n "\${HERDR_SESSION:-}" ]; then
   "$FAKEBIN/herdr" pane report-agent "\$HERDR_PANE_ID" --source codex --agent codex --state busy --session "\$HERDR_SESSION" >/dev/null 2>&1 || true
   sleep 600 &
   child=\$!
@@ -409,7 +412,7 @@ if [ "\${FM_FAKE_CODEX_STAY_ALIVE:-0}" = 1 ] && [ -n "\${HERDR_PANE_ID:-}" ] && 
   wait "\$child"
 fi
 EOF
-chmod +x "$FAKEBIN/codex"
+chmod +x "$CODEX_BIN/codex"
 
 SUP_RAW=$(herdr workspace create --label fm-supervisor --session "$SESSION") \
   || fail "could not create launcher workspace in Herdr lab session"
@@ -450,14 +453,19 @@ esac
 [ "${FM_TEST_EVIDENCE:-0}" != 1 ] || printf '# evidence: foreign socket refused: %s\n' "$OUT"
 
 # 3. Live launcher pane: missing worker pane is recreated in launcher workspace
-#    and re-bound to the same recorded worktree.
+#    and re-bound to the same recorded worktree. Select the long-running
+#    stand-in through a fixture file because the new pane inherits the server
+#    environment, which does not include the invoking client's variables.
 rm -f "$SCRATCH/codex-launched"
-OUT=$(env PATH="$FAKEBIN:$PATH" FM_FAKE_CODEX_STAY_ALIVE=1 \
+: > "$SCRATCH/codex-stay-alive"
+OUT=$(env PATH="$FAKEBIN:$PATH" \
   FM_HOME="$HOME_DIR" HERDR_SESSION="$SESSION" \
   HERDR_PANE_ID="$SUP_PANE" HERDR_SOCKET_PATH="$SOCKET_PATH" \
   FM_SPAWN_NO_GUARD=1 FM_CONTROL_POLL=0.2 FM_CONTROL_EXIT_WAIT=2 FM_CONTROL_LAUNCH_WAIT=5 \
   "$ROOT/bin/fm-control.sh" hsmoke relaunch --harness codex --note "recreate missing pane" 2>&1) \
   || fail "missing-endpoint Herdr relaunch from live launcher should succeed: $OUT"
+rm -f "$SCRATCH/codex-stay-alive"
+[ -e "$SCRATCH/codex-launched" ] || fail "the recreated Herdr pane did not launch the Codex stand-in"
 NEW_PANE_ID=$(sed -n 's/^herdr_pane_id=//p' "$HOME_DIR/state/hsmoke.meta" | tail -1)
 NEW_WS_ID=$(sed -n 's/^herdr_workspace_id=//p' "$HOME_DIR/state/hsmoke.meta" | tail -1)
 [ -n "$NEW_PANE_ID" ] && [ "$NEW_PANE_ID" != "$PANE_ID" ] \
