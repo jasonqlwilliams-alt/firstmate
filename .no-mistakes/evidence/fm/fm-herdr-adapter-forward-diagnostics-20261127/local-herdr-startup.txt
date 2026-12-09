@@ -1,0 +1,36 @@
+Firstmate 3a3f4680 with real Herdr herdr 0.9.5 in isolated lab fm-lab-diag-7-10359
+
+# Local bootstrap after real workspace disappearance
+Native Herdr stderr: {"code":"workspace_not_found","message":"workspace w1 not found"}
+SECONDMATE_LIVENESS: secondmate sm1: respawn failed after recorded endpoint confidently missing: error: herdr tab create for 'fm-sm1' in workspace w1 (session fm-lab-diag-7-10359) failed: workspace_not_found: workspace w1 not found
+fm-config-inherit: warning: skipped crew-harness for synthetic secondmate config: destination does not allow inherited item (not gitignored or guard failed)
+Route remained byte-for-byte identical.
+
+# Local bootstrap with a second, contradictory pane reply
+SECONDMATE_LIVENESS: secondmate sm1: skipped: endpoint probe unreadable (backend=herdr)
+Matching live Herdr tabs: ["w2:t2"]
+Route remained byte-for-byte identical.
+
+# Local bootstrap with husk close refusal and unreadable verification
+SECONDMATE_LIVENESS: secondmate sm1: respawn failed after recorded endpoint confidently missing: error: herdr tab close for w2:t2 in workspace w2 (session fm-lab-diag-7-10359) failed: tab_busy: injected close refusal | could not verify herdr husk removal for tab 'fm-sm1' in workspace w2 (session fm-lab-diag-7-10359): could not parse herdr tab list output
+Matching live Herdr tabs: ["w2:t2","w2:t3"]
+Route remained byte-for-byte identical.
+
+# Local bootstrap with valid pane replies plus plain stderr advisories
+herdr_workspace_id=w2
+herdr_pane_id=w2:p4
+Matching live Herdr tabs: ["w2:t4"]
+
+# Traced local spawn with an existing workspace and no same-labeled tab
+Spawn exit status: 0
+spawned sm1 harness=codex kind=secondmate mode=secondmate yolo=off window=fm-lab-diag-7-10359:w2:p5 worktree=<fixture>/secondmate
+herdr_workspace_id=w2
+herdr_pane_id=w2:p5
+Matching live Herdr tabs: ["w2:t5"]
+Matching Herdr workspaces: ["w2"]
+
+native-refusal pass
+conflict pass
+husk pass
+advisory pass
+traced pass

@@ -1,0 +1,13 @@
+Firstmate 3a3f4680 over OpenSSH to a disposable loopback endpoint, with the real Firstmate remote worker and herdr 0.9.5.
+
+# Parent startup after remote mkdir refusal
+SECONDMATE_LIVENESS: secondmate ios: respawn failed after remote endpoint missing on its configured host: error: mkdir: cannot create directory '/tmp/fm-ios+3LOKgS/gotmp': File exists (error: remote host-local secondmate launch failed)
+Original parent route remained byte-for-byte identical.
+The divergent synthetic preferences were quarantined before launch.
+
+# Parent startup after OpenSSH disconnects following a real route reply
+SECONDMATE_LIVENESS: secondmate ios: respawn failed after remote endpoint missing on its configured host: error: remote secondmate ios is unavailable or launch completion is unknown; preserved route test-remote:<fixture>/secondmate
+Host-local pane before and after: w1:p2 -> w3:p2
+Original parent route remained byte-for-byte identical.
+mkdir pass
+ssh-255 pass
