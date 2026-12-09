@@ -1331,41 +1331,65 @@ test_jobs_requires_proven_isolated() {
   pass "--jobs refuses non-proven / stateful selections"
 }
 
+# The recorded paths select the real family proof and scheduling weights.
+create_family_runner_fixture() {
+  local repo=$1 script
+  shift
+  mkdir -p "$repo/bin" "$repo/tests"
+  cp "$RUNNER" "$repo/bin/fm-test-run.sh"
+  cp "$ROOT/tests/git-config-helpers.sh" "$ROOT/tests/treehouse-test-helpers.sh" "$repo/tests/"
+  cp "$ROOT/bin/fm-wake-lib.sh" "$ROOT/bin/fm-session-lock-record-lib.sh" "$repo/bin/"
+  chmod +x "$repo/bin/fm-test-run.sh"
+  for script in "$@"; do
+    printf '#!/usr/bin/env bash\necho "ok - %s fixture"\n' "$script" >"$repo/$script"
+    chmod +x "$repo/$script"
+  done
+}
+
 # The complement of the refusal above: a family carrying a recorded concurrent
-# proof is admitted and actually scheduled, so the admission rule is two-sided
-# rather than a blanket refusal that happens to pass its negative cases.
+# proof must be admitted and actually scheduled.
 test_jobs_admits_a_concurrent_safe_family() {
-  local tmp rc external
+  local tmp repo runner rc external script
+  local supervision_events=tests/fm-supervision-events.test.sh
+  local session_lock_ancestry=tests/fm-session-lock-ancestry.test.sh
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-jobs-admit.XXXXXX")
-  # --list exits before the admission guard, so this has to be a real run for
-  # the assertion to mean anything. Two cheap watcher-wake-lock scripts exercise
-  # admission and the concurrent scheduler for real.
+  repo="$tmp/repo"
+  runner="$repo/bin/fm-test-run.sh"
+  create_family_runner_fixture "$repo" "$supervision_events" "$session_lock_ancestry"
+
   set +e
-  "$RUNNER" --jobs 2 \
-    tests/fm-supervision-events.test.sh tests/fm-session-lock-ancestry.test.sh \
+  "$runner" --jobs 2 "$supervision_events" "$session_lock_ancestry" \
     >"$tmp/out" 2>"$tmp/err"
   rc=$?
   set -e
   [ "$rc" -eq 0 ] || fail "--jobs on a proven family must be admitted, got $rc: $(cat "$tmp/err") $(cat "$tmp/out")"
   grep -Fq 'FM_TEST_SUMMARY total=2 failed=0' "$tmp/out" \
     || fail "the admitted concurrent run did not report both scripts green: $(cat "$tmp/out")"
+  for script in "$supervision_events" "$session_lock_ancestry"; do
+    grep -Fxq "ok - $script fixture" "$tmp/out" \
+      || fail "the admitted concurrent run did not execute $script: $(cat "$tmp/out")"
+  done
 
   set +e
-  "$RUNNER" --jobs 5 tests/fm-session-lock-ancestry.test.sh \
+  "$runner" --jobs 5 "$session_lock_ancestry" \
     >"$tmp/over-cap.out" 2>"$tmp/over-cap.err"
   rc=$?
   set -e
   [ "$rc" -eq 2 ] || fail "a family run above its proven four-worker cap must be refused, got $rc"
+  grep -Fq 'proven only up to 4 concurrent workers' "$tmp/over-cap.err" \
+    || fail "the family cap refusal message is missing: $(cat "$tmp/over-cap.err")"
 
-  external="$tmp/fm-session-lock-ancestry.test.sh"
+  external="$tmp/${session_lock_ancestry##*/}"
   printf '#!/usr/bin/env bash\necho "ok - colliding external fixture"\n' >"$external"
   chmod +x "$external"
   set +e
-  "$RUNNER" --jobs 2 "$external" >"$tmp/external.out" 2>"$tmp/external.err"
+  "$runner" --jobs 2 "$external" >"$tmp/external.out" 2>"$tmp/external.err"
   rc=$?
   set -e
   [ "$rc" -eq 2 ] \
     || fail "an external script colliding with a proven family member must be refused, got $rc"
+  grep -Fq 'not in the proven-isolated set' "$tmp/external.err" \
+    || fail "the external collision refusal message is missing: $(cat "$tmp/external.err")"
   rm -rf "$tmp"
   pass "--jobs admits and schedules a family with a recorded concurrent proof"
 }
@@ -1429,21 +1453,20 @@ test_unmapped_new_test_never_inherits_family_concurrency() {
 # Workers are handed scripts in order, so the slowest script must start first or
 # it runs alone at the tail and throws away most of the concurrency.
 test_concurrent_runs_are_ordered_longest_first() {
-  local tmp listed first
+  local tmp repo first
+  local short=tests/fm-session-lock-ancestry.test.sh
+  local long=tests/fm-task-inbox.test.sh
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-order.XXXXXX")
-  set +e
-  "$RUNNER" --jobs 2 --family watcher-wake-lock --list >"$tmp/serial" 2>&1
-  set -e
-  # The scheduler reorders the real run, so assert on the begin-marker order of
-  # a real concurrent run over scripts whose hints differ by a wide margin.
-  set +e
-  "$RUNNER" --jobs 2 \
-    tests/fm-session-lock-ancestry.test.sh tests/fm-task-inbox.test.sh \
-    >"$tmp/out" 2>"$tmp/err"
-  set -e
+  repo="$tmp/repo"
+  create_family_runner_fixture "$repo" "$short" "$long"
+  # Pass the lower-weight path first so the first begin marker proves reorder.
+  "$repo/bin/fm-test-run.sh" --jobs 2 "$short" "$long" >"$tmp/out" 2>"$tmp/err" \
+    || fail "the ordered concurrent run failed: $(cat "$tmp/err") $(cat "$tmp/out")"
   first=$(grep -m1 '^FM_TEST_BEGIN' "$tmp/out" | awk '{print $3}')
-  [ "$first" = tests/fm-task-inbox.test.sh ] \
+  [ "$first" = "$long" ] \
     || fail "concurrent run did not start the longest script first, started: $first"
+  grep -Fq 'FM_TEST_SUMMARY total=2 failed=0' "$tmp/out" \
+    || fail "the ordered concurrent run did not report both scripts green: $(cat "$tmp/out")"
   rm -rf "$tmp"
   pass "a concurrent run starts the longest-hint script first"
 }
