@@ -677,7 +677,7 @@ SH
     "the handoff did not leave exactly one unsubmitted doorbell on the receiver"
   assert_contains "$(inbox_body_stream "$home/state" design)" \
     'New routed work is in your backlog.' "the handoff did not enqueue the receiver instruction"
-  PATH="$blockbin:$basebin:$PATH" TMUX_PANE= FM_HOME="$home" FM_ROOT_OVERRIDE="$ROOT" \
+  PATH="$blockbin:$basebin:$PATH" TMUX_PANE='' FM_HOME="$home" FM_ROOT_OVERRIDE="$ROOT" \
     FM_BASE_TMUX="$basebin/tmux" FM_BASE_MKTEMP="$basebin/mktemp" \
     FM_HANDOFF_LOCK="$home/state/.backlog-handoff-design.lock" \
     FM_LOCK_WAITING="$TMP_ROOT/teardown-race.waiting" \
