@@ -639,11 +639,13 @@ test_secondmate_marked_request_reporting_contract() {
   assert_grep 'resolved [key=<work-slug>]' "$brief" \
     "secondmate charter lost resolved closure for a keyed material phase"
 
-  assert_grep 'include that exact token in your parent status reply' "$brief" \
+  # shellcheck disable=SC2016 # The backticks are literal charter text.
+  assert_grep 'Put that exact token at the head of your parent status reply or document pointer as `<verb> [corr=<id>]: <answer>`.' "$brief" \
     "secondmate charter lost correlated parent results"
-  assert_grep 'bin/fm-secondmate-report.sh <verb> <corr_id> <note>' "$brief" \
+  # shellcheck disable=SC2016
+  assert_grep '"${FM_HOME:?}/bin/fm-secondmate-report.sh" --stdin <verb> <corr_id>' "$brief" \
     "secondmate charter lost the mechanical helper invocation"
-  assert_grep 'do not pass a status path' "$brief" \
+  assert_grep 'The helper resolves the status path from your home.' "$brief" \
     "secondmate charter still tells the mate to pass a hand path to the helper"
   assert_grep 'For a terse result, a status line is the whole answer.' "$brief" \
     "secondmate charter lost terse result reporting"
@@ -664,6 +666,7 @@ test_secondmate_marked_request_reporting_contract() {
 
 test_secondmate_directory_paths_are_absolute_and_output_is_stable() {
   local root home data_override state_override brief baseline err status
+  local id brief_dir status_dir command
   root="$TMP_ROOT/relative-directory-inputs"
   mkdir -p "$root"
   root=$(cd "$root" && pwd -P)
@@ -673,6 +676,7 @@ test_secondmate_directory_paths_are_absolute_and_output_is_stable() {
   mkdir -p "$home/data" "$home/state" "$data_override" "$state_override" \
     "$root/cdpath/home/data" "$root/cdpath/home/state" \
     "$root/cdpath/data-override" "$root/cdpath/state-override"
+  ln -s "$ROOT/bin" "$home/bin"
 
   brief="$home/data/relative-home/brief.md"
   FM_HOME="$home" FM_SECONDMATE_CHARTER=x \
@@ -687,8 +691,6 @@ test_secondmate_directory_paths_are_absolute_and_output_is_stable() {
   )
   cmp -s "$baseline" "$brief" \
     || fail "relative FM_HOME changed charter bytes compared with the same absolute home"
-  assert_grep ">> '$home/state/relative-home.status'" "$brief" \
-    "relative FM_HOME did not render an absolute secondmate status path"
 
   brief="$home/data/relative-state/brief.md"
   FM_HOME="$home" FM_STATE_OVERRIDE="$state_override" FM_SECONDMATE_CHARTER=x \
@@ -703,8 +705,6 @@ test_secondmate_directory_paths_are_absolute_and_output_is_stable() {
   )
   cmp -s "$baseline" "$brief" \
     || fail "relative FM_STATE_OVERRIDE changed charter bytes compared with the same absolute state directory"
-  assert_grep ">> '$state_override/relative-state.status'" "$brief" \
-    "relative FM_STATE_OVERRIDE did not render an absolute secondmate status path"
 
   brief="$data_override/relative-data/brief.md"
   FM_HOME="$home" FM_DATA_OVERRIDE="$data_override" FM_SECONDMATE_CHARTER=x \
@@ -719,8 +719,24 @@ test_secondmate_directory_paths_are_absolute_and_output_is_stable() {
   )
   cmp -s "$baseline" "$brief" \
     || fail "relative FM_DATA_OVERRIDE changed charter bytes compared with the same absolute data directory"
-  assert_grep ">> '$home/state/relative-data.status'" "$brief" \
-    "relative FM_DATA_OVERRIDE changed the absolute default status path"
+  for id in relative-home relative-state relative-data; do
+    brief_dir="$home/data"
+    status_dir="$home/state"
+    case "$id" in
+      relative-state) status_dir=$state_override ;;
+      relative-data) brief_dir=$data_override ;;
+    esac
+    brief="$brief_dir/$id/brief.md"
+    status="$status_dir/$id.status"
+    # shellcheck disable=SC2016
+    command=$(sed -n 's/^   `\(.*\)"{state}: {one short line}"\(.*\)`$/\1"$1"\2/p' "$brief")
+    [ -n "$command" ] || fail "the $id charter has no runnable status command"
+    printf '%s' 'done: unfinished report' > "$status"
+    (cd "$root" && FM_HOME="$home" bash -c "$command" _ 'blocked: needs review') \
+      || fail "the $id charter status command failed"
+    cmp -s "$status" <(printf 'done: unfinished report\nblocked: needs review\n') \
+      || fail "the $id charter did not write a complete report at $status"
+  done
 
   err="$root/unresolved.err"
   (

@@ -3750,7 +3750,7 @@ kimi_wait_for_delivery() {
 }
 
 kimi_spawn_fail() {  # <detail>
-  printf 'failed: %s\n' "$1" >> "$STATE/$ID.status"
+  "$SCRIPT_DIR/fm-status-append.sh" "$STATE/$ID.status" "failed: $1"
   echo "error: $1; inspect window $T" >&2
 }
 

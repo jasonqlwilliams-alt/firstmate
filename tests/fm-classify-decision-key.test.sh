@@ -262,6 +262,22 @@ test_incremental_agrees_with_full_fold_across_appends() {
   pass "the incremental fold matches the full fold across appends in both key positions"
 }
 
+test_incremental_rebuilds_nested_key_decisions() {
+  local dir status expected
+  dir=$(case_dir nested-key-cursor)
+  status="$dir/audit.status"
+  printf 'blocked [source=retry[key=old]]: [key=audit] audit incomplete\n' > "$status"
+  {
+    printf 'version=5\n'
+    printf 'offset=%s\n' "$(LC_ALL=C wc -c < "$status" | tr -d '[:space:]')"
+    printf 'ident=%s\n' "$(_fm_open_decisions_file_ident "$status")"
+    printf 'old\tblocked\t[key=audit] audit incomplete\n'
+  } > "$dir/.audit.open-decisions-cursor"
+  printf -v expected 'audit\tblocked\taudit incomplete'
+  assert_fold "$status" "$expected" "the previous cursor must be rebuilt with the top-level decision key"
+  pass "the decision fold rebuilds old cursors that counted nested keys"
+}
+
 test_stated_key_is_honored_in_both_positions
 test_bare_keyless_line_still_folds_to_default
 test_resolution_closes_across_positions
@@ -275,6 +291,7 @@ test_corr_only_tag_opens_as_default_like_a_bare_line
 test_key_only_before_colon_still_opens_no_regression
 test_blocked_and_resolved_are_tag_order_independent
 test_incremental_agrees_with_full_fold_across_appends
+test_incremental_rebuilds_nested_key_decisions
 
 # status_key_closing_verb reports HOW the status side currently reads one key,
 # which is what lets a consumer tell a settled key from a key handed to a
