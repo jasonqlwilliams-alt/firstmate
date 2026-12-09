@@ -371,7 +371,8 @@ A server response below 0.9.0 has not been measured for this parse.
 An unreadable or unparseable process view reads `unknown`, which refuses lifecycle verbs and recovery rather than trusting the registration.
 
 The generic Herdr agent-liveness probe reuses that pane classifier and also checks any task binding.
-Pane presence, identity, and agent probes read the structured reply independently of accompanying stderr advisories.
+Pane presence, identity, and agent probes require exactly one structured reply.
+A successful stdout reply may be accompanied by a plain stderr advisory, while a refusal with an advisory or any second structured reply is unreadable.
 A structurally gone pane, a session positively reported as having no running server, or a confirmed foreign terminal is `missing`.
 A matching or unbound pane is `dead` when agent-less or holding a stale registration over a shell-only pane, and `alive` when its registration is backed by a live process.
 An inconclusive probe or binding is `unreadable`.

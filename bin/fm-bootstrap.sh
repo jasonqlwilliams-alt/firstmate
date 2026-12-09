@@ -57,6 +57,8 @@
 #          (docs/agent-control.md, Task temporary directories).
 #          A wrapper or rollback message can hide a preceding unprefixed error.
 #          A nonfatal inheritance error can take precedence over the launch failure.
+#          A Herdr refusal with a stderr advisory or a second reply reads as
+#          unreadable, so startup skips recovery.
 #          See tests/fm-secondmate-liveness.test.sh for regression coverage.
 #          Already-live and successfully relaunched secondmates are silent
 #          unless FM_BOOTSTRAP_VERBOSE_FACTS=1 requests BOOTSTRAP_INFO facts.

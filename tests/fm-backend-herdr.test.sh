@@ -1492,13 +1492,12 @@ test_create_task_refuses_when_any_duplicate_label_is_live() {
 }
 
 test_create_task_closes_and_replaces_dead_pane_husk() {
-  local dir log resp fb out status tab pane
+  local dir log resp fb out status tab pane extra
   dir="$TMP_ROOT/husk-dead"; mkdir -p "$dir/responses"; log="$dir/log"; resp="$dir/responses"; : > "$log"
   printf '{"result":{"tabs":[{"tab_id":"w1:t2","label":"fm-husk1","workspace_id":"w1"}]}}\n' > "$resp/1.out"
   printf '{"result":{"panes":[{"pane_id":"w1:p2","tab_id":"w1:t2","terminal_id":"term-2"}]}}\n' > "$resp/2.out"
   # 3: pane get -> pane_not_found: the restored pane is dead
-  printf '%s\n' '{"error":{"code":"pane_not_found","message":"pane w1:p2 not found"}}' \
-    'herdr: advisory accompanying the missing pane' > "$resp/3.err"
+  printf '%s\n' '{"error":{"code":"pane_not_found","message":"pane w1:p2 not found"}}' > "$resp/3.err"
   printf '1\n' > "$resp/3.exit"
   # 4: tab create -> the replacement tab (created BEFORE the husk is closed)
   printf '{"result":{"tab":{"tab_id":"w1:t3"},"root_pane":{"pane_id":"w1:p3"}}}\n' > "$resp/4.out"
@@ -1520,6 +1519,21 @@ EOF
     "create_task did not create the replacement tab"
   assert_contains "$(cat "$log")" $'\x1f''tab'$'\x1f''close'$'\x1f''w1:t2' "create_task did not close the dead husk's tab"
   pass "fm_backend_herdr_create_task: closes and replaces a same-labeled tab whose pane is dead (pane_not_found)"
+
+  for extra in 'herdr: advisory accompanying the missing pane' '{"result":{"pane":{"pane_id":"w1:p2"}}}'; do
+    : > "$log"
+    printf '0\n' > "$resp/.count"
+    cp "$resp/5.err" "$resp/3.err"
+    printf '%s\n' "$extra" >> "$resp/3.err"
+    if out=$(PATH="$fb:$PATH" FM_HERDR_LOG="$log" FM_HERDR_RESPONSES="$resp" \
+      bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_create_task fmtest:w1 fm-husk1 /tmp/proj' "$ROOT" 2>&1); then
+      fail "create_task accepted a pane refusal accompanied by $extra"
+    fi
+    assert_not_contains "$out" 'pane_not_found' "the launch diagnostic treated an unreadable set as a missing pane"
+    assert_not_contains "$(cat "$log")" $'\x1f''tab'$'\x1f''create' "an unreadable pane authorized replacement"
+    assert_not_contains "$(cat "$log")" $'\x1f''tab'$'\x1f''close' "an unreadable pane authorized closing a tab"
+  done
+  pass "fm_backend_herdr_create_task: a refusal with an advisory or a second reply blocks husk replacement"
 }
 
 test_create_task_closes_and_replaces_no_agent_husk() {
@@ -1531,8 +1545,7 @@ test_create_task_closes_and_replaces_no_agent_husk() {
   printf '{"result":{"pane":{"pane_id":"w1:p2","terminal_id":"term-2"}}}\n' > "$resp/3.out"
   printf 'herdr: advisory accompanying the pane response\n' > "$resp/3.err"
   # 4: agent get -> agent_not_found: nothing registered - a restored plain shell
-  printf '%s\n' '{"error":{"code":"agent_not_found","message":"agent target w1:p2 not found"}}' \
-    'herdr: advisory accompanying the absent agent' > "$resp/4.err"
+  printf '%s\n' '{"error":{"code":"agent_not_found","message":"agent target w1:p2 not found"}}' > "$resp/4.err"
   printf '1\n' > "$resp/4.exit"
   # 5: tab create -> the replacement tab (created BEFORE the husk is closed)
   printf '{"result":{"tab":{"tab_id":"w1:t3"},"root_pane":{"pane_id":"w1:p3"}}}\n' > "$resp/5.out"
@@ -1564,8 +1577,6 @@ EOF
     bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_create_task fmtest:w1 fm-husk2 /tmp/proj' "$ROOT" 2>&1); then
     fail "create_task accepted a husk with conflicting terminal identities across streams"
   fi
-  assert_equals 'error: herdr pane get for fmtest:w1:p2 failed: herdr: conflicting replies on stdout and stderr' \
-    "${out%%$'\n'*}" "the launch diagnostic should lead with the conflicting replies"
   assert_contains "$out" "already exists" "create_task did not refuse the ambiguous same-labeled tab"
   assert_not_contains "$(cat "$log")" $'\x1f''tab'$'\x1f''close' "conflicting replies authorized closing a tab"
   assert_not_contains "$(cat "$log")" $'\x1f''tab'$'\x1f''create' "conflicting replies authorized creating a replacement tab"
@@ -5204,13 +5215,21 @@ case "$1 $2" in
       malformed) printf '%s\n' 'broken reply'; exit 0 ;;
       ambiguous) printf '%s\n' '{"result":{"pane":{"pane_id":"w1:p2","terminal_id":"term-worker"}}}' \
         '{"result":{"pane":{"pane_id":"w1:p2","terminal_id":"term-foreign"}}}'; exit 0 ;;
-      gone) printf '%s\n' '{"error":{"code":"pane_not_found"}}' 'herdr: advisory accompanying the missing pane' >&2; exit 1 ;;
-      conflicting) printf '%s\n' '{"error":{"code":"pane_not_found"}}' 'herdr: advisory between replies' \
+      gone) printf '%s\n' '{"error":{"code":"pane_not_found"}}' >&2; exit 1 ;;
+      gone-advisory) printf '%s\n' '{"error":{"code":"pane_not_found"}}' 'herdr: advisory accompanying the missing pane' >&2; exit 1 ;;
+      gone-stdout-advisory)
+        printf '%s\n' '{"error":{"code":"pane_not_found"}}'
+        printf '%s\n' 'herdr: advisory accompanying the missing pane' >&2; exit 0 ;;
+      conflicting) printf '%s\n' '{"error":{"code":"pane_not_found"}}' \
         '{"result":{"pane":{"pane_id":"w1:p2","terminal_id":"term-worker"}}}' >&2; exit 1 ;;
       conflicting-streams)
         printf '%s\n' '{"result":{"pane":{"pane_id":"w1:p2","terminal_id":"term-worker"}}}'
-        printf '%s\n' 'herdr: advisory accompanying the pane identity' \
-          '{"result":{"pane":{"pane_id":"w1:p2","terminal_id":"term-foreign"}}}' >&2
+        printf '%s\n' '{"result":{"pane":{"pane_id":"w1:p2","terminal_id":"term-foreign"}}}' >&2
+        exit 0 ;;
+      duplicate-streams)
+        reply='{"result":{"pane":{"pane_id":"w1:p2","terminal_id":"term-worker"}}}'
+        printf '%s\n' "$reply"
+        printf '%s\n' "$reply" >&2
         exit 0 ;;
     esac
     identity=$FM_TEST_IDENTITY
@@ -5282,7 +5301,7 @@ SH
     [ "$(fm_meta_get "$state/worker.meta" herdr_terminal_id)" = term-foreign ] || fail "fixture did not rebind the record"
     fm_write_meta "$state/worker.meta" "window=$target" "backend=herdr" "herdr_terminal_id=term-worker"
 
-    for identity in term-foreign malformed ambiguous conflicting conflicting-streams gone; do
+    for identity in term-foreign malformed ambiguous conflicting conflicting-streams duplicate-streams gone gone-advisory gone-stdout-advisory; do
       export FM_TEST_IDENTITY=$identity
       : > "$log"
       out=$(FM_BACKEND_HERDR_ENDPOINT_META="$state/worker.meta" fm_backend_agent_state herdr "$target")

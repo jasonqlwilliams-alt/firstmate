@@ -500,35 +500,24 @@ fm_backend_herdr_failure_reason() {  # <stderr> <stdout> <exit-status>
 }
 
 fm_backend_herdr_probe() {  # <session> <subcommand> [<args>...]
-  local rc=0
+  local rc=0 reply
   fm_backend_herdr_call_capture fm_backend_herdr_cli "$@" || rc=$?
-  FM_BACKEND_HERDR_PROBE_OUT=$FM_BACKEND_HERDR_CLI_OUT
-  if [ -n "$FM_BACKEND_HERDR_CLI_ERR" ]; then
-    FM_BACKEND_HERDR_PROBE_OUT=$(jq -Rcers --rawfile stdout <(printf '%s' "$FM_BACKEND_HERDR_CLI_OUT") '
-      . as $stderr | (try [fromjson] catch (
-        $stderr | split("\n") | map(if test("^[[:space:]]*[{]") then fromjson else fromjson? end)
-      )) as $replies
-      | if $stdout == "" then
-          $replies | select(length == 1) | .[0] | objects
-          | select(.result == null and (.error | type == "object"))
-        else
-          [$replies[] | objects | select(has("result") or has("error"))] as $structured
-          | if ($structured | length) == 0 then $stdout
-            else ($stdout | fromjson) as $reply
-              | if all($structured[]; . == $reply) then $stdout else "" | halt_error(10) end
-            end
-        end
-    ' \
-      <<< "$FM_BACKEND_HERDR_CLI_ERR" 2>/dev/null) || {
-        case $? in
-          10)
-            FM_BACKEND_HERDR_CLI_ERR='herdr: conflicting replies on stdout and stderr'
-            [ "$rc" -ne 0 ] || rc=1
-            ;;
-        esac
-        FM_BACKEND_HERDR_PROBE_OUT=
-      }
+  reply=$FM_BACKEND_HERDR_CLI_OUT
+  if [[ $FM_BACKEND_HERDR_CLI_ERR =~ (^|$'\n')[[:space:]]*\{ ]]; then
+    reply=$FM_BACKEND_HERDR_CLI_ERR
+    FM_BACKEND_HERDR_CLI_ERR=
+    if [ -n "$FM_BACKEND_HERDR_CLI_OUT" ]; then
+      FM_BACKEND_HERDR_PROBE_OUT=
+      return "$rc"
+    fi
   fi
+  FM_BACKEND_HERDR_PROBE_OUT=$(jq -ces --arg stdout "${FM_BACKEND_HERDR_CLI_OUT:+1}" \
+    --arg advisory "${FM_BACKEND_HERDR_CLI_ERR:+1}" '
+      select(length == 1) | .[0] | objects
+      | select(if $stdout == "" then .result == null and (.error | type == "object")
+        elif $advisory != "" then .error == null
+        else true end)
+    ' <<< "$reply" 2>/dev/null) || FM_BACKEND_HERDR_PROBE_OUT=
   return "$rc"
 }
 
