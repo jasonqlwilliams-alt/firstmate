@@ -788,8 +788,16 @@ fm_backlog_dispatch_transition() {
 }
 
 fm_backlog_dispatch_rollback() {
-  local meta=$1 busy_script=$2 state=$3 id=$4 gen=$5 failed=0
-  fm_backlog_record_remove "$meta" "provisional task record" "$state" || failed=1
+  local meta=$1 busy_script=$2 state=$3 id=$4 spawn_gen=$5 gen=$6 record_gen failed=0
+  if [ -e "$meta" ] || [ -L "$meta" ]; then
+    if ! record_gen=$(fm_backlog_meta_spawn_gen_optional "$meta" "$state" && printf '%s\n' "$FM_BACKLOG_META_SPAWN_GEN"); then
+      failed=1
+    elif [ -n "$record_gen" ] && [ "$record_gen" = "$spawn_gen" ]; then
+      fm_backlog_record_remove "$meta" "provisional task record" "$state" || failed=1
+    fi
+  elif [ ! -d "$state" ] || [ ! -x "$state" ]; then
+    failed=1
+  fi
   if [ -n "$gen" ]; then
     "$busy_script" retire "$state" "$id" --gen "$gen" >/dev/null 2>&1 || failed=1
     if [ -e "$state/$id.busy-state" ] || [ -L "$state/$id.busy-state" ] \

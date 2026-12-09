@@ -2124,8 +2124,14 @@ crew_worktree_written_since() {  # <id> <state> <anchor-file>
 # raised decision, a mirrored remote line), and a busy mate agent makes its note
 # more current, not less deliverable. Scoped to .status files - a mate's bare
 # turn-ended ping still uses the ordinary provably-working absorb.
-signal_crew_provably_working() {  # <file> ...
-  local f base dir task seen=""
+# --on-progress names a command run before each task's bounded state read, so a
+# caller with a liveness signal can refresh it between reads but never during one.
+signal_crew_provably_working() {  # [--on-progress <command>] <file> ...
+  local f base dir task seen="" on_progress=true
+  if [ "${1:-}" = --on-progress ]; then
+    on_progress=$2
+    shift 2
+  fi
   for f in "$@"; do
     base=${f##*/}
     dir=${f%/*}
@@ -2145,6 +2151,7 @@ signal_crew_provably_working() {  # <file> ...
     esac
     case " $seen " in *" $task "*) continue ;; esac
     seen="$seen $task"
+    "$on_progress" || return 1
     crew_is_provably_working "$task" || return 1
   done
   [ -n "$seen" ] || return 1

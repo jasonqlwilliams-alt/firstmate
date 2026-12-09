@@ -4,11 +4,7 @@ import { resolve } from "node:path";
 import { encodeFirstmateOperationalInput } from "./lib/fm-operational-input.js";
 
 const COORDINATOR_KEY = "__firstmateOpenCodeWatchArm";
-// 35s on Windows so the budget stays above arm's MSYS confirm default (30s in
-// bin/fm-watch-arm.sh): a slow but successful Git Bash cold start must not be
-// SIGTERMed mid-confirmation. Conditioned on win32 so other platforms keep 12s.
 const ARM_READY_TIMEOUT_DEFAULT_MS = process.platform === "win32" ? 35000 : 12000;
-const ARM_READY_TIMEOUT_MS = positiveInteger("FM_OPENCODE_ARM_READY_TIMEOUT_MS", ARM_READY_TIMEOUT_DEFAULT_MS);
 const ARM_RETIRE_TIMEOUT_MS = positiveInteger("FM_WATCH_ARM_RETIRE_TIMEOUT_MS", 1000);
 const REARM_RETRY_BASE_MS = positiveInteger("FM_WATCH_REARM_RETRY_BASE_MS", 250);
 const REARM_RETRY_MAX_MS = positiveInteger("FM_WATCH_REARM_RETRY_MAX_MS", 4000);
@@ -34,11 +30,15 @@ function setArmStatus(status) {
   armStatus = status;
 }
 
-function waitForArmReady(armChild) {
+function waitForArmReady(paths, armChild) {
   const readiness = armReadiness.get(armChild);
   if (!readiness) return Promise.resolve("failed");
+  const readyTimeoutMs = positiveInteger(
+    "FM_OPENCODE_ARM_READY_TIMEOUT_MS",
+    ARM_READY_TIMEOUT_DEFAULT_MS + (usesLaunchOwners(paths) ? 190_000 : 0),
+  );
   return new Promise((resolve) => {
-    const timer = setTimeout(() => resolve("timeout"), ARM_READY_TIMEOUT_MS);
+    const timer = setTimeout(() => resolve("timeout"), readyTimeoutMs);
     timer.unref();
     void readiness.then((status) => {
       clearTimeout(timer);
@@ -111,7 +111,7 @@ function shouldArm(paths) {
   }
 }
 
-async function sessionOwnsLock(paths) {
+function usesLaunchOwners(paths) {
   let launchOwners = false;
   try {
     lstatSync(`${paths.state}/.lock.owner-format`);
@@ -125,7 +125,11 @@ async function sessionOwnsLock(paths) {
       launchOwners = lstatSync(gate).isFile() && readFileSync(gate, "utf8").replace(/\n+$/, "") === "launch-v1";
     } catch {}
   }
-  if (launchOwners) {
+  return launchOwners;
+}
+
+async function sessionOwnsLock(paths) {
+  if (usesLaunchOwners(paths)) {
     const result = await runProcess(`${paths.root}/bin/fm-lock.sh`, ["verify-hook"], {
       env: { ...process.env, FM_HOME: paths.home, FM_STATE_OVERRIDE: paths.state },
     });
@@ -180,14 +184,18 @@ function classifyArmClose(stdout, stderr, code, signal) {
   };
 }
 
-function observeArmOutput(stdout, stderr, settleReadiness) {
+function observeArmOutput(armChild, stdout, stderr, settleReadiness) {
+  const ready = /^watcher: (?:started|attached)\b[^\n]*\n/m;
+  const line = ready.exec(stdout)?.[0] ?? ready.exec(stderr)?.[0];
+  const recovery = line && /^watcher: started pid=([0-9]+).* recovery-generation=([A-Za-z0-9._-]+)$/m.exec(line);
+  if (recovery) armRecovery.set(armChild, { watcherPid: recovery[1], generation: recovery[2] });
   const combined = `${stdout}\n${stderr}`;
   if (combined.split(/\r?\n/).some((line) => /^(signal:|stale:|check:|heartbeat($|:))/.test(line))) {
     setArmStatus("wake");
     settleReadiness("wake");
     return;
   }
-  if (combined.split(/\r?\n/).some((line) => /^watcher: (?:started|attached)\b/.test(line))) {
+  if (line) {
     setArmStatus("armed");
     settleReadiness("armed");
     return;
@@ -245,18 +253,35 @@ function confirmHandlingDeliveryWithRetry(paths, recovery) {
   return confirmHandlingDelivery(paths, snapshot());
 }
 
+function shouldRetireRejectedHandoff(paths, watcherPid, armWatcherPid) {
+  try {
+    process.kill(Number(watcherPid), 0);
+  } catch {
+    return true;
+  }
+  if (!armWatcherPid) return false;
+  try {
+    return readFileSync(`${paths.state}/.watch.lock/awaiting-handling`, "utf8").trim() === armWatcherPid;
+  } catch {
+    return false;
+  }
+}
+
 async function deliverActionableWake(paths, client, sessionID, message, recovery) {
   if (recovery) {
     const confirmed = confirmHandlingDeliveryWithRetry(paths, recovery);
     if (!confirmed.ok) {
-      if (recovery.watcherPid) {
-        try {
-          process.kill(Number(recovery.watcherPid), 0);
-        } catch {
-          await retireArm(child);
+      const arm = child;
+      const armWatcherPid = arm ? armRecovery.get(arm)?.watcherPid : undefined;
+      const retired = arm && shouldRetireRejectedHandoff(paths, recovery.watcherPid, armWatcherPid)
+        && await retireArm(arm);
+      try {
+        await sendPrompt(paths, client, sessionID, wakePrompt(`${message}\n\n${confirmed.detail}`));
+      } finally {
+        if (retired && usesLaunchOwners(paths)) {
+          void scheduleRetry(paths, sessionID, client, confirmed.detail, String(arm.pid ?? ""));
         }
       }
-      await sendPrompt(paths, client, sessionID, wakePrompt(`${message}\n\n${confirmed.detail}`));
       return;
     }
   }
@@ -309,7 +334,10 @@ function restorationFailure(status) {
 async function restoreAfterActionableClose(paths, sessionID, client, predecessorArmPid) {
   let failure = "";
   for (let attempt = 0; attempt <= REARM_RETRY_LIMIT; attempt += 1) {
-    const { status, armChild } = await ensureArm(paths, sessionID, client, predecessorArmPid, true);
+    const { status, armChild } = await ensureArm(paths, sessionID, client, predecessorArmPid, {
+      includeArmChild: true,
+      requestHandoff: true,
+    });
     if (status === "armed") return { failure: "", recovery: armRecovery.get(armChild) };
     // An actionable line belongs to this arm's close handler.
     // Do not retire it before that handler can start the successor cycle.
@@ -352,7 +380,7 @@ async function scheduleRetry(paths, sessionID, client, reason, predecessorArmPid
   retryTimer = timer;
 }
 
-function spawnArm(paths, sessionID, client, predecessorArmPid = "") {
+function spawnArm(paths, sessionID, client, predecessorArmPid, requestHandoff) {
   setArmStatus("starting");
   const env = {
     ...process.env,
@@ -360,6 +388,7 @@ function spawnArm(paths, sessionID, client, predecessorArmPid = "") {
     FM_ROOT_OVERRIDE: paths.root,
     FM_CONFIG_OVERRIDE: paths.config,
     FM_WATCH_PREDECESSOR_ARM_PID: predecessorArmPid,
+    FM_WATCH_REQUEST_HANDOFF: requestHandoff ? "1" : "0",
   };
   const armChild = spawn("bash", ["-lc", 'config_dir="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"; [ -f "$config_dir/x-mode.env" ] && . "$config_dir/x-mode.env"; exec "$FM_ROOT_OVERRIDE/bin/fm-watch-arm.sh" --restart'], {
     cwd: paths.root,
@@ -389,19 +418,13 @@ function spawnArm(paths, sessionID, client, predecessorArmPid = "") {
   const releaseChild = () => {
     if (child === armChild) child = null;
   };
-  const observeRecovery = () => {
-    const recovery = `${stdout}\n${stderr}`.match(/^watcher: started pid=([0-9]+).* recovery-generation=([A-Za-z0-9._-]+)$/m);
-    if (recovery) armRecovery.set(armChild, { watcherPid: recovery[1], generation: recovery[2] });
-  };
   armChild.stdout.on("data", (chunk) => {
     stdout += chunk.toString();
-    observeRecovery();
-    observeArmOutput(stdout, stderr, settleReadiness);
+    observeArmOutput(armChild, stdout, stderr, settleReadiness);
   });
   armChild.stderr.on("data", (chunk) => {
     stderr += chunk.toString();
-    observeRecovery();
-    observeArmOutput(stdout, stderr, settleReadiness);
+    observeArmOutput(armChild, stdout, stderr, settleReadiness);
   });
   armChild.on("close", (code, signal) => {
     if (settled) return;
@@ -462,24 +485,24 @@ function spawnArm(paths, sessionID, client, predecessorArmPid = "") {
   return armChild;
 }
 
-async function beginArm(paths, sessionID, client, predecessorArmPid) {
+async function beginArm(paths, sessionID, client, predecessorArmPid, requestHandoff) {
   if (!sessionID) return { status: "skipped", armChild: null };
   if (!(await isPrimaryRoot(paths.root, paths.home))) return { status: "not-primary", armChild: null };
   if (!(await sessionOwnsLock(paths))) return { status: "read-only", armChild: null };
   if (child) return { status: "existing", armChild: child };
   if (retryTimer) return { status: "retrying", armChild: null };
   if (!shouldArm(paths)) return { status: "not-needed", armChild: null };
-  return { status: "spawned", armChild: spawnArm(paths, sessionID, client, predecessorArmPid) };
+  return { status: "spawned", armChild: spawnArm(paths, sessionID, client, predecessorArmPid, requestHandoff) };
 }
 
 function armAttempt(status, armChild, includeArmChild) {
   return includeArmChild ? { status, armChild } : status;
 }
 
-async function ensureArm(paths, sessionID, client, predecessorArmPid = "", includeArmChild = false) {
+async function ensureArm(paths, sessionID, client, predecessorArmPid = "", { includeArmChild = false, requestHandoff = false } = {}) {
   let launchResult = null;
   if (!launchInFlight) {
-    const launch = beginArm(paths, sessionID, client, predecessorArmPid);
+    const launch = beginArm(paths, sessionID, client, predecessorArmPid, requestHandoff);
     launchInFlight = launch;
     try {
       launchResult = await launch;
@@ -493,7 +516,7 @@ async function ensureArm(paths, sessionID, client, predecessorArmPid = "", inclu
   if (!armChild) {
     return armAttempt(launchResult.status, null, includeArmChild);
   }
-  return armAttempt(await waitForArmReady(armChild), armChild, includeArmChild);
+  return armAttempt(await waitForArmReady(paths, armChild), armChild, includeArmChild);
 }
 
 export const FmPrimaryWatchArm = async ({ client, directory, worktree }) => {

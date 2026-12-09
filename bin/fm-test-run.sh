@@ -343,7 +343,7 @@ family_for_basename() {
     fm-bearings-board-lavish-live-e2e.test.sh|\
     fm-claude-automatic-input-live-e2e.test.sh|fm-claude-stop-autoarm-live-e2e.test.sh|\
     fm-cmux-claude-composer-live-e2e.test.sh|\
-    fm-composer-matrix-live-e2e.test.sh|\
+    fm-agy-composer-live-e2e.test.sh|fm-composer-matrix-live-e2e.test.sh|\
     fm-codex-continuity-live-e2e.test.sh|fm-codex-signin-live-e2e.test.sh|fm-grok-continuity-live-e2e.test.sh|\
     fm-cursor-primary-live-e2e.test.sh|\
     fm-grok-stop-live-e2e.test.sh|fm-harness-adapter-instructions-live-e2e.test.sh|\
@@ -1393,6 +1393,12 @@ families_for_changed_path() {
       printf '%s\n' real-herdr-gated
       printf '%s\n' pure-contract-unit
       ;;
+    bin/fm-wake-lib.sh)
+      printf '%s\n' watcher-wake-lock "__script__:fm-primary-start.test.sh" "__script__:fm-claude-stop-autoarm.test.sh"
+      ;;
+    bin/fm-turnend-guard.sh)
+      printf '%s\n' watcher-wake-lock "__script__:fm-primary-start.test.sh"
+      ;;
     bin/fm-watch*|bin/fm-wake*|bin/fm-inactive-reconcile.sh|\
     bin/fm-classify-lib.sh|bin/fm-daemon*|bin/fm-turnend-guard*|bin/fm-guard.sh)
       printf '%s\n' watcher-wake-lock
@@ -1417,6 +1423,9 @@ families_for_changed_path() {
     bin/fm-stow-cascade.sh)
       printf '%s\n' secondmate
       ;;
+    bin/fm-lock.sh)
+      printf '%s\n' session-bootstrap "__script__:fm-primary-start.test.sh" "__script__:fm-claude-stop-autoarm.test.sh"
+      ;;
     bin/fm-session-start.sh|bin/fm-fleet-sync.sh|\
     bin/fm-sessionstart-nudge.sh|bin/fm-startup-network.sh|bin/fm-tangle*|bin/fm-update.sh|\
     bin/fm-gate-refuse*|bin/fm-lock*)
@@ -1437,8 +1446,11 @@ families_for_changed_path() {
     bin/fm-backup-helm.sh|docs/backup-helm.md)
       printf '%s\n' "__script__:fm-backup-helm.test.sh"
       ;;
-    bin/fm-primary-start.sh|bin/fm-primary-start-lib.sh|docs/primary-recovery.md|tests/primary-start-herdr-fixture.py)
+    bin/fm-primary-start.sh|bin/fm-primary-start-lib.sh|docs/primary-recovery.md)
       printf '%s\n' "__script__:fm-primary-start.test.sh"
+      ;;
+    bin/fm-fresh-session-lib.sh|tests/primary-start-herdr-fixture.py)
+      printf '%s\n' "__script__:fm-primary-start.test.sh" "__script__:fm-session-start.test.sh"
       ;;
     bin/fm-launch-policy-lib.sh)
       printf '%s\n' "__script__:fm-primary-start.test.sh"

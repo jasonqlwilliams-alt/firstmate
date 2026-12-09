@@ -360,6 +360,80 @@ fm_meta_get() {  # <meta-file> <key>
   printf '%s' "$value"
 }
 
+# fm_task_tmp_private_root: the single ownership check for a task's recorded
+# private temp root (meta tasktmp=). Prints its device:inode and physical path
+# on separate lines for an owned, non-legacy directory.
+# Returns 1 when ineligible, 2 on root lookup failure, 3 on identity-read
+# failure, or 4 when only the legacy lookup failed.
+# Doubled slashes, `.` segments and a trailing slash are dropped before the final
+# component is checked for a symlink, and the legacy shared root /tmp/fm-<id>
+# is recognised by device and inode however it is spelled, including through
+# `..` segments or a symlinked parent. A relative value is refused because it
+# depends on the reader's working directory, as is a final `..` component.
+fm_task_tmp_private_root() {  # <recorded-tasktmp> <task-id> [previous-identity]
+  local status=0
+  perl -MCwd=getcwd -MErrno=ENOENT,ENOTDIR,ELOOP -MFcntl=S_ISDIR -e '
+    my $legacy_lookup_failed;
+    sub read_entry {
+      my ($path, $follow_link, $loop_is_missing, $legacy_lookup) = @_;
+      my @entry = $follow_link ? stat($path) : lstat($path);
+      return @entry if @entry || $! == ENOENT || $! == ENOTDIR || ($loop_is_missing && $! == ELOOP);
+      if ($legacy_lookup) {
+        $legacy_lookup_failed = 1;
+        return ();
+      }
+      exit 2;
+    }
+    sub same_root {
+      my ($root, @entry) = @_;
+      return @entry && $entry[0] == $root->[0] && $entry[1] == $root->[1];
+    }
+
+    my ($recorded, $legacy, $previous_identity) = @ARGV;
+    exit 1 unless $recorded =~ m{^/} && $recorded !~ /\n/;
+    my @parts = grep { length && $_ ne "." } split m{/}, $recorded;
+    exit 1 unless @parts && $parts[-1] ne "..";
+    my $normalized = "/" . join "/", @parts;
+    my @entry = read_entry($normalized, 0, $previous_identity eq "");
+    exit 1 unless @entry && S_ISDIR($entry[2]) && $entry[4] == $>;
+    exit 1 if same_root(\@entry, read_entry($legacy, 1, 1, 1));
+
+    chdir $normalized or exit(($! == ENOENT || $! == ENOTDIR || $! == ELOOP) ? 3 : 2);
+    my @root = stat ".";
+    exit 3 unless same_root(\@entry, @root);
+    exit 1 unless $root[4] == $>;
+    my $physical = getcwd();
+    exit 3 unless same_root(\@root, read_entry($normalized, 0, 1))
+               && same_root(\@root, read_entry($recorded, 1, 1));
+    exit 2 unless defined $physical && length $physical;
+    exit 3 unless same_root(\@root, read_entry($physical, 0, 1));
+    exit 1 if $physical eq "/" || $physical =~ /\n/;
+    exit 1 if same_root(\@root, read_entry($legacy, 1, 1, 1));
+    exit 4 if $legacy_lookup_failed;
+    print "$root[0]:$root[1]\n$physical\n";
+  ' -- "$1" "/tmp/fm-$2" "${3:-}" || status=$?
+  case "$status" in
+    0|1|2|3|4) return "$status" ;;
+    *) return 2 ;;
+  esac
+}
+
+fm_task_tmp_spelling_eligible() {
+  case "$1" in
+    "/tmp/fm-$2"|*/|*//*|*/./*|*/.|*/../*|*/..|*$'\n'*) return 1 ;;
+    /*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+fm_task_tmp_has_canonical_spelling() {
+  local recorded=$1 physical=$2 id=$3
+  [ "$recorded" = "$physical" ] ||
+    { [[ "$recorded" =~ ^"/tmp/fm-$id+"[A-Za-z0-9]{6}$ ]] &&
+      [ "${recorded##*/}" = "${physical##*/}" ] &&
+      test /tmp -ef "${physical%/*}"; }
+}
+
 # fm_backend_of_meta: the backend recorded in <meta-file>, defaulting to
 # `tmux` when the field is absent - the P1 compatibility contract.
 fm_backend_of_meta() {  # <meta-file>
@@ -377,6 +451,17 @@ fm_backend_target_of_meta() {  # <meta-file>
   fi
   window=$(fm_meta_get "$meta" window)
   [ -n "$window" ] && printf '%s' "$window"
+}
+
+fm_backend_recorded_local_endpoints() {  # <state-dir>
+  local state=$1 meta target task
+  for meta in "$state"/*.meta; do
+    [ -e "$meta" ] || continue
+    [ -z "$(fm_meta_get "$meta" remote_host)" ] || continue
+    target=$(fm_backend_target_of_meta "$meta") || continue
+    task=${meta##*/}
+    printf '%s\t%s\t%s\n' "$target" "${task%.meta}" "$(fm_backend_of_meta "$meta")"
+  done
 }
 
 fm_backend_endpoint_incarnation() {
@@ -398,12 +483,18 @@ fm_backend_endpoint_park_identity() {  # <meta-file>
 }
 
 # The header of bin/fm-park-retained.sh owns the park mark contract.
-fm_backend_endpoint_parked_retained() {  # <meta-file>
-  local meta=$1 mark incarnation recorded
+# Readers that selected an endpoint earlier can require that same identity.
+fm_backend_endpoint_parked_retained() {  # <meta-file> [<state-dir> [<selected-endpoint>]]
+  local meta=$1 state=${2:-} mark incarnation recorded
   case "$meta" in *.meta) ;; *) return 1 ;; esac
-  mark="${meta%.meta}.parked-retained"
+  mark=$meta
+  [ -z "$state" ] || mark="${state%/}/${meta##*/}"
+  mark="${mark%.meta}.parked-retained"
   [ -f "$mark" ] && [ ! -L "$mark" ] || return 1
   incarnation=$(fm_backend_endpoint_park_identity "$meta") || return 1
+  if [ "$#" -ge 3 ] && [ "$incarnation" != "$3" ]; then
+    return 1
+  fi
   recorded=$(cat "$mark" 2>/dev/null) || return 1
   [ "$recorded" = "$incarnation" ]
 }
@@ -988,6 +1079,7 @@ fm_backend_composer_snapshot() {  # <backend> <target> [expected-label] [visible
   FM_COMPOSER_SNAPSHOT_CAPS=
   FM_COMPOSER_SNAPSHOT_CURSOR=
   FM_COMPOSER_SNAPSHOT_TMUX_TARGET=
+  FM_COMPOSER_SNAPSHOT_TMUX_GEOMETRY=
   fm_backend_source "$backend" || return 1
   case "$backend" in
     tmux) fm_tmux_composer_snapshot "$1" ;;
@@ -1069,8 +1161,8 @@ fm_backend_guarded_composer_state() {  # <backend> <target> [expected-label] [ex
 }
 
 _fm_backend_guarded_composer_state() {  # <backend> <target> [expected-label] [expected-pending] [harness] [automatic] [fit-text]
-  local backend=$1 target=$2 label=${3:-} expected=${4:-} harness=${5:-} picker verdict styled=0
-  local mode=${6:-} fit=${7:-} capture='' proof='' anchor
+  local backend=$1 target=$2 label=${3:-} harness=${5:-}
+  local capture=
   if [ "$harness" = claude ]; then
     capture=visible
     if [ "$backend" = tmux ]; then
@@ -1082,6 +1174,15 @@ _fm_backend_guarded_composer_state() {  # <backend> <target> [expected-label] [e
   fi
   fm_backend_composer_snapshot "$backend" "$target" "$label" "$capture" || { printf 'unknown'; return 0; }
   [ -n "$FM_COMPOSER_SNAPSHOT_SCREEN" ] || { printf 'unknown'; return 0; }
+  fm_backend_guarded_composer_classify_snapshot "$backend" "$target" "${4:-}" "$harness" "${7:-}" "${6:-}"
+}
+
+# Requires a successful, nonempty snapshot from the supplied target. Callers
+# comparing expectations in command substitutions can reuse the captured screen
+# and keep this classifier's snapshot adjustments local to each verdict.
+fm_backend_guarded_composer_classify_snapshot() {  # <backend> <target> [expected-pending] [harness] [fit-text] [automatic]
+  local backend=$1 target=$2 expected=${3:-} harness=${4:-} fit=${5:-} mode=${6:-} picker verdict styled=0
+  local proof='' anchor
   if [ "$harness" = claude ]; then
     if fm_composer_claude_exit_confirm_screen "$FM_COMPOSER_SNAPSHOT_SCREEN"; then
       printf 'exit-confirm'

@@ -82,6 +82,18 @@ fm_tmux_window_filter_available() {
   [ "$diagnostic" = 'no current target' ] || fm_tmux_no_server_error "$diagnostic"
 }
 
+# fm_tmux_format_literal: <text> escaped so a tmux format comparison such as
+# #{==:...,<literal>} matches it literally rather than expanding `#`, `,`, `}`
+# or a `#[` style sequence inside it.
+fm_tmux_format_literal() {  # <text>
+  local literal=${1:-}
+  literal=${literal//#/##}
+  literal=${literal//,/#,}
+  literal=${literal//\}/#\}}
+  literal=${literal//\#\#\[/\#\{a:35\}\[}
+  printf '%s' "$literal"
+}
+
 # fm_tmux_exact_target: the read boundary for a recorded `session:window`
 # target. tmux resolves a session or window NAME that is not an exact match by
 # prefix (and, for a pane read, an absent window can fall back to another
@@ -110,10 +122,7 @@ fm_tmux_exact_target() {  # <target> [explicit]
     *) printf '%s' "$target"; return 0 ;;
   esac
   session=${target%%:*}
-  literal=${target//#/##}
-  literal=${literal//,/#,}
-  literal=${literal//\}/#\}}
-  literal=${literal//\#\#\[/\#\{a:35\}\[}
+  literal=$(fm_tmux_format_literal "$target")
   if ! inventory=$(tmux list-windows -t "=$session:" \
     -f "#{==:#{session_name}:#{window_name},$literal}" -F '#{window_id}' 2>&1); then
     fm_tmux_read_failure_status "$inventory"
@@ -200,15 +209,28 @@ fm_tmux_composer_state() {  # <target> [explicit] -> empty|pending|pending-unpro
 # fm_tmux_composer_snapshot: the cursor row and styled screen of one composer
 # read, into the snapshot globals (bin/fm-composer-lib.sh "Composer
 # SNAPSHOT"); fails when either read fails or the cursor row is not numeric.
-fm_tmux_composer_snapshot() {  # <target> [explicit]
-  local target cy pane
+# The optional geometry mode reads `x y widthxheight` in the same tmux command
+# sequence as the screen, so capture exports need no separate cursor sample.
+fm_tmux_composer_snapshot() {  # <target> [explicit] [geometry]
+  local target cy pane sample geometry=
   FM_COMPOSER_SNAPSHOT_TMUX_TARGET=
+  FM_COMPOSER_SNAPSHOT_TMUX_GEOMETRY=
   # Resolve once so the cursor row and the screen come from the same window.
   target=$(fm_tmux_exact_target "$@") || return 1
-  cy=$(tmux display-message -p -t "$target" '#{cursor_y}' 2>/dev/null) || return 1
-  case "$cy" in ''|*[!0-9]*) return 1 ;; esac
-  pane=$(tmux capture-pane -e -p -t "$target" -S 0 -E - 2>/dev/null) || return 1
+  if [ "${3:-}" = geometry ]; then
+    sample=$(tmux display-message -p -t "$target" '#{cursor_x} #{cursor_y} #{pane_width}x#{pane_height}' \; \
+      capture-pane -e -p -t "$target" -S 0 -E - 2>/dev/null) || return 1
+    geometry=${sample%%$'\n'*}
+    [[ "$sample" == *$'\n'* && "$geometry" =~ ^[0-9]+\ ([0-9]+)\ [0-9]+x[0-9]+$ ]] || return 1
+    cy=${BASH_REMATCH[1]}
+    pane=${sample#*$'\n'}
+  else
+    cy=$(tmux display-message -p -t "$target" '#{cursor_y}' 2>/dev/null) || return 1
+    case "$cy" in ''|*[!0-9]*) return 1 ;; esac
+    pane=$(tmux capture-pane -e -p -t "$target" -S 0 -E - 2>/dev/null) || return 1
+  fi
   FM_COMPOSER_SNAPSHOT_TMUX_TARGET=$target
+  FM_COMPOSER_SNAPSHOT_TMUX_GEOMETRY=$geometry
   FM_COMPOSER_SNAPSHOT_CURSOR=$cy
   FM_COMPOSER_SNAPSHOT_SCREEN=$pane
   FM_COMPOSER_SNAPSHOT_CAPS=$(fm_tmux_composer_caps)

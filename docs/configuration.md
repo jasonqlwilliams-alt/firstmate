@@ -141,9 +141,30 @@ Ordinary dead-direct-report recovery is owned by `stuck-crewmate-recovery`, whil
 ## Launch-bound session ownership (config/session-lock-owner)
 
 The gitignored per-home file `config/session-lock-owner` enables launch-bound ownership when it contains `launch-v1`.
-Leave it absent in every primary and secondmate home for this release.
-Before enabling any home, unbound recovery must retain the acquisition claim through its mutations, continuing network sweeps must end before their claim can be reclaimed, and worker delegation must verify the caller as well as the claim holder.
-Once those requirements are met, enable it only on a clean restart after every lock writer and authority reader for the home understands the generation record, including startup and watcher scripts, hook registrations, and loaded extensions.
+Leave it absent in every primary and secondmate home until that home is deliberately enabled as described below.
+When no session owner is live, unbound recovery holds the acquisition claim through its recovery command, and a launch waits for that claim.
+An unbound watcher start holds the claim until startup recovery and the first beacon are complete, or until failed-start cleanup finishes.
+A watcher checks for a change of owner before its next poll or push event, and a replacement session rejects a watcher started under a different owner.
+If an unbound watcher passes the owner check before a replacement session publishes, an in-flight action such as a pane doorbell, a push-handling write, or shutdown recovery publication can still complete, and the watcher exits at its next cycle if it is still running.
+On restart the claim also covers the bounded wait for the predecessor's shutdown.
+If the predecessor or an initializing watcher exceeds its shutdown window, the arm refuses the restart or stop and reports its PID and process state for manual shutdown.
+The acquisition claim stays held until the watcher has exited or its process identity has changed.
+If an unrelated process reuses the PID in a pre-enablement watcher record that lacks a start token, restart can keep the acquisition claim held and report that PID as an unproven watcher shutdown.
+See [watcher continuity](watcher-continuity.md#actionable-wake-ordering) for the handling handoff and retry behavior.
+If removing the acquisition claim fails, a watcher arm can report ready while it still holds the claim, leaving a later sweep or launch waiting until the arm exits.
+Local Git fetches and fast-forwards in a claimed network sweep run their automatic maintenance in the foreground.
+A continuing network sweep holds its claim through cleanup of the local clone-refresh group on a clone timeout or of the whole local sweep process session on a network or whole-sweep timeout.
+If the final scan cannot prove that whole-sweep cleanup succeeded, the sweep stops retrying and keeps the acquisition claim held.
+Check `bin/fm-startup-network.sh report` for the cleanup diagnostic and its host restart instructions, as a sweep held in cleanup produces no wake.
+A process group first discovered after the cleanup window keeps the claim held until manual recovery if the final scan still finds it running.
+When the whole-sweep deadline fires while a clone refresh is stopped, cleanup can kill the refresh without resuming it for rollback, leaving a Git lock that the next refresh may need to recover.
+A clone-refresh timeout leaves a diagnostic in the report and allows the stage to report completion if the other checks finish.
+A slow cleanup scan after clone refresh can push the startup network stage past its deadline and leave it reported as incomplete, with the acquisition claim held until cleanup proves the clone group has stopped.
+The verifier checks the current session generation and live claim holder, and accepts only that worker and its current descendants.
+The [Herdr server launch](herdr-backend.md#current-transport-behavior) covers server lifetime during continuing-sweep recovery.
+A remote secondmate's in-flight fetch or fast-forward can finish after the local sweep deadline releases the claim.
+The remote worker checks for cancellation on its next poll and stops the job if it is still running.
+The tmux worker-container launch clears the launch binding before starting a tmux server or opening a worker window.
 Removing the setting alone leaves the published format sealed.
 Retire the versioned owner and its sealed record before downgrading to a build that only reads legacy locks.
 A writable home must stay in one host and PID namespace.
@@ -159,6 +180,19 @@ Use a launch-bound session to handle wakes or supervise the home afterward.
 
 The [session-start adapter guide](sessionstart-nudge.md#source-routing) covers completion and re-emission.
 [`bin/fm-session-lock-record-lib.sh`](../bin/fm-session-lock-record-lib.sh) owns the record format and process liveness proof.
+
+### Enabling a home at a clean restart
+
+Enable one home at a time; each secondmate home has its own setting.
+
+1. Save the session, then stop it while no worker launch, teardown, merge, or startup sweep is under way. Confirm the old harness processes have exited, `bin/fm-lock.sh status` reports the lock free or stale, and `bin/fm-startup-network.sh report` shows no running stage or held cleanup claim.
+2. Stop any independently running supervision for the home through its normal owner path and confirm it has exited.
+   This includes a legacy away daemon started by `bin/fm-afk-start.sh`, which is stopped through `bin/fm-afk-launch.sh stop`.
+3. Bring the stopped home to a build that contains the guarantees above, including its startup and watcher scripts, hook registrations, and harness extensions. Write `launch-v1` to `config/session-lock-owner`.
+4. Start the session through its adapter and confirm the startup digest is present. Run `bin/fm-session-start.sh` from that session only if the adapter did not produce the digest.
+   The digest must show `lock acquired: launch pid` for a launcher-bound session or `lock acquired: native pid` when the adapter binds from the continuing engine.
+   Run `bin/fm-lock.sh verify` from that session and confirm it prints a 64-character generation.
+5. If verification fails, stop the session and resolve the failure before any other session starts.
 
 ## Repository delivery policy (config/repository-policy.json)
 
@@ -491,12 +525,16 @@ The chat host reports **Board feedback acknowledged** after the protected acknow
 The runner applies the capture classifier to explicit acknowledgement, automatic marker writes, and historical marker checks.
 Ordinary acknowledgement accepts complete prompt blocks with zero assignments, including supported footerless captures, and supported empty-close and poll-error envelopes.
 Captures whose content cannot establish the assignment classification stay pending for explicit supervisor resolution, including captures with historical capability stamps or handled markers.
+A Lavish capture with a helper request in a complete prompt block and its original empty handled marker can be retired with `bin/fm-procevent.sh retire-capture <source-id> <sequence>` even if the footer was clipped.
+The command treats an earlier release's marker and a hand-written marker alike, so the operator must confirm that the capture was handled before the upgrade.
+That command records retirement without publishing or confirming helper outcomes.
+The record remains valid without the Lavish decoder while the empty handled marker is present and the source, sequence, result bytes, and adapter sidecar bytes still match.
 Resolve the handled-marker upgrade path before enabling any surface, because an unreadable legacy handled marker can leave a settled capture pending when the protected publisher runs under a separate Unix UID.
 Resolve the lack of chat-surface binding for acknowledgement before enabling any surface, because a replacement surface can currently acknowledge another surface's settled capture.
 A legacy Lavish Send & End message with unescaped double quotes in the unquoted `prompt` field of a `uid,prompt,selector,tag,text` row stays pending until the supervisor resolves it manually.
 Explicit `fm-procevent.sh handled` can decode ordinary Lavish feedback twice because the durable marker write verifies the capture again under the source lock.
 History discovery and pending-workset recovery batch their Lavish marker checks.
-If the decoder is unavailable, those markers stay unresolved until it returns.
+If the decoder is unavailable, captures that still need classification stay unresolved until it returns.
 Protected preview and publication require a complete capture with assignments.
 See the [assignment and acknowledgement fixtures](verification/process-event-sources.md#protected-bearings-assignment-fixtures) for the verification entry points.
 
@@ -564,6 +602,14 @@ Shared captain preferences that apply across secondmate domains live only in the
 Fleet-local operational facts and gotchas live locally in `data/learnings.md`; it is gitignored and printed after the captain-preference files in the session-start context digest.
 The file is created lazily on first learning and follows the internal [`stow` skill's](../.agents/skills/stow/SKILL.md) aging-tier and cold-archive contract: inspect the current file first and curate it instead of appending forever.
 There is no shared learnings file by captain decision.
+
+## Fresh Claude session per brief (config/fresh-session-per-brief)
+
+To opt in to coordinated Claude primary handoffs through the Herdr launcher, create an empty regular file at `config/fresh-session-per-brief` in the primary home after checking the prerequisites in [primary recovery](primary-recovery.md#fresh-session-per-brief).
+The flag is off by default and is gitignored.
+Firstmate checks the flag in the home that owns the session lock even when `FM_CONFIG_OVERRIDE` points elsewhere.
+Firstmate ignores a symlink at the flag path.
+When `config/` is a symlink, Firstmate reads the flag only if `config/` resolves to a directory inside the owning home and warns otherwise.
 
 ## Startup memory budget (config/startup-memory-budget)
 
@@ -645,6 +691,7 @@ An ordinary text steer remains durably enqueued when its doorbell is withheld, a
 The gate refuses the Codex update picker on every harness.
 For Codex, Rovo, and agy workers, the gate requires a proven-empty composer before typing and proof that the composer holds the full doorbell before Enter.
 The agy gate requires a styled capture, so cmux and Orca always leave agy steers queued without ringing.
+See [agy composer verification](verification/agy.md#composer-classification) for observed layouts that prevent the doorbell from ringing.
 See [Automatic Claude input](agent-control.md#claude-background-tasks-exit-confirmation) for Claude doorbells and typed sends, and [`fm-task-inbox-lib.sh`](../bin/fm-task-inbox-lib.sh) for the exact doorbell gate and retry ladder.
 An agy pane uses the short notice `: Firstmate message waiting: read your inbox, act, mv to handled/.` when the path in the scaffolded Firstmate instruction inbox section points to the same inbox directory as the queued record.
 The doorbell checks the launch brief when present and uses the original task brief when there is no launch brief.
@@ -652,7 +699,8 @@ Equivalent paths, including symlink aliases, qualify for the short notice, and t
 In other cases the doorbell uses the full path-bearing notice, which requires printable ASCII in the path it embeds.
 On agy either notice must fit on one composer row and stop before the last column of the closing divider.
 An 80-column pane fits the short notice, and widening a pane can resolve a width refusal.
-When the full text cannot be confirmed after typing, an unsubmitted draft may remain in the composer.
+On agy the gate requires the `? for shortcuts` footer even after typing.
+When the footer disappears or the full text cannot be confirmed, an unsubmitted draft may remain in the composer.
 muse is verified for crewmate and scout launches ONLY, and `fm-spawn.sh` refuses it for a secondmate, because muse ships no usable hook surface for a primary session's turn-end supervision; [`docs/verification/muse.md`](verification/muse.md) owns that evidence.
 Muse requires a worker-reachable credential before launch and refuses a fresh spawn without one before creating a worker endpoint.
 The portable credential is `<config>/muse/auth.json` from `muse login`, which preflight requires on backends other than tmux.
@@ -1208,10 +1256,11 @@ By default, results are published as ordinary `check` wakes carrying the source 
 The self-announcing adapter exception and its fail-safe ordering are defined below.
 The watcher delivers a queued result on its ordinary cycle by reporting it as an actionable `check` wake, so a default or fallback publication reaches firstmate through the same rewake path every other wake uses and never waits for a manual drain.
 A queued `check` delivery is reported at most once per captured source and sequence while any records for that key remain queued.
-A durable handled acknowledgement stops future source re-announcement, while a record already queued remains under the durable queue's authority until the ordinary drain's sequence-bound post-handling acknowledgement consumes it.
+Across drains and restarts, a capture remains eligible for bounded re-announcement until durably acknowledged or [retired as a previously handled Lavish capture](#bearings-assignment-routing).
+A record already queued remains under the durable queue's authority until the ordinary drain's sequence-bound post-handling acknowledgement consumes it.
 
 Discovery is never a timer.
-Each registered source has its own child process blocking on that source, and the watcher's per-cycle `reconcile` republishes every captured result with no durable handled acknowledgement yet - regardless of any earlier publication - restarts a source whose owner is gone, and stops this home's runner when reconciliation runs after its registration disappeared unexpectedly.
+Each registered source has its own child process blocking on that source, and the watcher's per-cycle `reconcile` republishes every pending capture regardless of any earlier publication, restarts a source whose owner is gone, and stops this home's runner when reconciliation runs after its registration disappeared unexpectedly.
 While the result inbox is unchanged, reconciliation visits the unhandled-result workset instead of scanning retained handled results; inbox changes trigger legacy-result discovery so results from pre-upgrade runners are not lost.
 `bin/fm-procevent-lib.sh` owns the workset and fallback mechanics.
 In supported steady state, a home with no registered source runs nothing, generates no state, and keeps its ordinary cadence.
@@ -1335,7 +1384,6 @@ A value this command cannot use is refused by name before anything is launched, 
 For Lavish, the runner also persists a bounded framing hint beside the captured prefix so the adapter can recover complete rows at the cutoff without publishing bytes from the discarded fields.
 
 The runner stores the bounded result at mode `0600` before any event references it.
-Across any number of drains and restarts, only a durable handled acknowledgement stops bounded re-announcement of a captured result.
 The `bin/fm-procevent.sh handled` acknowledgement is generation-keyed, private, path-safe, and idempotent.
 It atomically deduplicates by the exact source and sequence, so a paired effect gated on its first-time-vs-repeat report is never authorized twice.
 For the acknowledgement requirements on Lavish captures with helper requests or uncertain classification, see [Bearings assignment routing](#bearings-assignment-routing).
@@ -1462,8 +1510,13 @@ FM_TURN_GAP_LOG=        # Claude watcher-gap stop log path; defaults to turn-gap
 FM_CLAUDE_TURNEND_BLOCK_BUDGET=3   # consecutive --claude guard re-blocks before the verified one-time attended fail-open; safely below Claude Code's 8-block override
 FM_ARM_CONFIRM_TIMEOUT=10   # seconds fm-watch-arm waits to confirm a fresh watcher before reporting FAILED; default 30 on Git Bash/MSYS
 FM_ARM_ATTACH_POLL=0.5  # seconds between checks while fm-watch-arm is attached to an existing healthy watcher cycle
-FM_OPENCODE_ARM_READY_TIMEOUT_MS=12000   # milliseconds the OpenCode primary watcher plugin waits for an arm attempt to report started, healthy, wake, or failure; default 35000 on Windows to stay above the MSYS confirm budget
-FM_PI_ARM_READY_TIMEOUT_MS=12000   # milliseconds the Pi watcher extension waits for a successor arm to report started or attached; default 35000 on Windows to stay above the MSYS confirm budget
+# The readiness timeout defaults to 12,000 ms, or 35,000 ms on Windows, in homes without launch-bound ownership.
+# In launch-bound homes, it defaults to 202,000 ms, or 225,000 ms on Windows.
+# The extra time on Windows lets a slow Git Bash/MSYS watcher finish confirmation before the adapter retires its arm.
+# Copying the shorter legacy values into a launch-bound home's environment overrides the longer defaults and can retire an arm while it waits for a startup sweep.
+# FM_OPENCODE_ARM_READY_TIMEOUT_MS=   # OpenCode waits for an arm attempt to report started, healthy, wake, or failure.
+# FM_PI_ARM_READY_TIMEOUT_MS=         # Pi waits for a successor arm to report started or attached.
+# FM_OMP_ARM_READY_TIMEOUT_MS=        # omp waits for a successor arm to report started or attached.
 FM_WATCH_ARM_RETIRE_TIMEOUT_MS=1000   # milliseconds Pi/OpenCode wait for an unready successor arm to exit before abandoning retries
 FM_WATCH_REARM_RETRY_BASE_MS=250   # Pi/OpenCode adapter base delay for continuity restoration retries
 FM_WATCH_REARM_RETRY_MAX_MS=4000   # Pi/OpenCode adapter cap for exponential continuity retry delay
@@ -1476,7 +1529,7 @@ FM_TURNEND_CHURN_ABSORB_SECS=900   # longest one endpoint's bare turn-ends may b
 FM_CAPTAIN_RE='done:|needs-decision:|blocked:|failed:|PR ready|checks green|ready in branch|merged'   # captain-relevant status regex; nonterminal progress verbs remain excluded even when their prose matches
 FM_CLASSIFY_PAUSED_VERB=paused     # leading status verb for a declared external wait; excluded from FM_CAPTAIN_RE and distinct from blocked
 FM_STALE_ESCALATE_SECS=240         # idle seconds before a provably-working stale pane escalates; stale panes whose crew is not provably working surface immediately unless admitted directly to the declared-wait cadence, while a live idle declared wait still surfaces once before that cadence bounds repeats; an active captain backlog hold with a positively agent-less endpoint is also admitted directly
-FM_BUSY_TURN_MAX_SECS=3600         # maximum age without a completed turn or explicit native-harness progress (bin/fm-watch.sh owns marker selection), before the same wedge escalation used for a provably-working non-busy stale takes over; inspection-only, never an automatic interrupt or restart; a declared external wait takes the FM_PAUSE_RESURFACE_SECS recheck below instead; a captain hold requires a positively agent-less recorded endpoint
+FM_BUSY_TURN_MAX_SECS=3600         # maximum age without a completed turn or explicit native-harness progress before inspection-only wedge detection applies (bin/fm-watch.sh owns marker selection); see docs/architecture.md#event-driven-supervision for declared waits and captain holds
 FM_PAUSE_RESURFACE_SECS=14400      # four hours between bounded rechecks of a declared external wait or verified captain-held transfer, and between repeated new-hash stale alarms for an ordinary crew task with an open backlog captain call; a structured until time can make an external-wait recheck occur sooner but cannot extend this bound; this includes a live idle pane after its first inconclusive stale wake and an externally paused busy pane past FM_BUSY_TURN_MAX_SECS, while the away-mode daemon uses the same setting and ages its window against the crew's own latest status line rather than pane busy state; a captain-held transfer is never rechecked while the away-posture record exists; active captain backlog holds paired with positively agent-less endpoints use this cadence while attended, with the pair refreshed every poll
 FM_SECONDMATE_WAKE_STALL_SECS=180  # minimum interval with no change of the oldest actionable foreign wake-queue row (it advances as the mate drains, and a queue reprovisioned under the same task id starts a fresh interval at whatever sequence it restarts) before an endpoint-recorded local secondmate produces one durable parent wake-loop-stall notification for that no-progress episode; a mate that is provably inside an active turn (an exact busy verdict, bounded by the same FM_BUSY_TURN_MAX_SECS above) never escalates whatever this interval says, declared external-wait pause rows are excluded, and zero or invalid values use 180
 FM_WEDGE_DEMAND_INSPECT_COUNT=3    # consecutive provably-working stale escalations on the same unchanged pane before demand-deep-inspection is added

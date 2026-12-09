@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # fm-supervise-daemon.sh — presence-gated sub-supervisor (closes #27's P2).
 #
-# Wraps bin/fm-watch.sh: runs it as a child, presents and classifies every
-# durable wake after an actionable close, acknowledges only after routing, and
+# Wraps bin/fm-watch.sh: runs it as a child, classifies the wakes presented by
+# the durable drain after an actionable close, acknowledges after routing, and
 # either SELF-HANDLES the routine majority in bash (no firstmate turn) or
 # ESCALATES a batched, distilled digest to the supervisor pane on
 # captain-relevant events plus bounded declared-wait rechecks. This is the
@@ -33,23 +33,16 @@
 # /afk.
 #
 # Reliability model (see the /afk skill):
-#   - Nothing is lost in away mode: while state/.afk exists, the watcher reverts
-#     to daemon-owned one-shot behavior and enqueues every wake to
-#     state/.wake-queue BEFORE advancing its suppression markers, so a
-#     crash/restart/missed injection is recovered on the next fm-wake-drain.sh.
-#     After a watcher cycle, the daemon handles every durable row through that
-#     drain and acknowledges it only after routing completes.
+#   - While state/.afk exists, the watcher enqueues wakes to state/.wake-queue
+#     before advancing its suppression markers, so they survive a restart.
+#     See docs/watcher-continuity.md#recorded-endpoint-loss for stale and loss
+#     row selection during recovery.
 #   - Fail-safe-to-escalate: any wake the classifier cannot confidently mark
 #     routine is escalated.
-#   - Bounded wedge latency: a stale pane without a declared wait is escalated
-#     only after it has been idle for STALE_ESCALATE_SECS
-#     (configurable), rechecked once. A wedged crewmate is therefore detected
-#     within STALE_ESCALATE_SECS + a tick, never lost. A declared wait - either a
-#     paused: external wait or a verified captain-held transfer, per
-#     fm-classify-lib.sh's combined predicate - instead gets its own longer
-#     PAUSE_RESURFACE_SECS recheck, never a wedge escalation, whether its pane
-#     reads idle or busy. For the endpoint-loss exception see
-#     docs/watcher-continuity.md#recorded-endpoint-loss.
+#   - Housekeeping rechecks ordinary stale wakes at STALE_ESCALATE_SECS and
+#     uses PAUSE_RESURFACE_SECS for declared waits, whether idle or busy.
+#     See docs/watcher-continuity.md#recorded-endpoint-loss for ownership and
+#     the routing of endpoint losses and already-queued wedge alerts.
 #     A captain-held transfer is not rechecked at all while
 #     the away-posture record (state/.afk-contract) exists: nobody is there to
 #     answer it, and the return brief lists it.
@@ -406,14 +399,8 @@ classify_signal() {  # <reason-after-colon> <state>
 # classify_stale decides the WAKE itself (one-shot per distinct hash). On a
 # first sight of a non-terminal stale it returns "self" and the caller records a
 # timestamp marker; persistence is escalated by housekeeping's recheck, not here.
-classify_stale() {  # <window> <state> [<span-record> <span-status>]
-  local win=$1 state=$2 record=${3-} rc=${4-} task last event rest
-  task=$(window_to_task "$win" "$state")
-  if [ -z "$rc" ]; then
-    record=$(status_span_first_actionable_record "$state/$task.status" \
-      "$(status_seen_offset "$state" "$task")")
-    rc=$?
-  fi
+classify_stale() {  # <window> <state> <task> <span-record> <span-status>
+  local win=$1 state=$2 task=$3 record=$4 rc=$5 last event rest
   last=$(last_status_line "$state/$task.status")
   if [ "$rc" -eq 2 ]; then
     printf 'escalate|unreadable status span for %s' "$task"
@@ -481,16 +468,104 @@ classify_unknown() {  # <reason>
 
 _stale_key() { printf '%s' "$1" | tr ':/.' '___'; }
 
-stale_marker_record() {  # <window> <state>  — create if absent
-  local win=$1 state=$2 key marker
-  key=$(_stale_key "$(window_to_task "$win" "$state")")
+stale_herdr_endpoint_is_present() {  # <window> <task> <meta>
+  local win=$1 task=$2 meta=$3
+  [ "$(FM_BACKEND_HERDR_ENDPOINT_META="$meta" \
+    fm_backend_endpoint_state herdr "$win" "fm-$task" 2>/dev/null)" = present ]
+}
+
+# stale_owner_task: the task record and backend a window-keyed stale wake judges.
+# A Herdr or Zellij target can stay named by several task records after pane
+# reuse. Among those, the one record whose recorded terminal identity matches
+# the live endpoint (the same per-record check the watcher's loss path uses)
+# owns the pane. A scoped Zellij title takes precedence over a bare legacy
+# label that happens to spell the same title.
+stale_owner_task() {  # <window> <state>
+  local win=$1 state=$2 target task backend recorded='' owner='' needs_verification=0
+  local match legacy_owner='' legacy_ambiguous=0
+  while IFS=$'\t' read -r target task backend; do
+    [ "$target" = "$win" ] || continue
+    case "$backend" in
+      herdr)
+        needs_verification=1
+        stale_herdr_endpoint_is_present "$win" "$task" "$state/$task.meta" || continue
+        [ -z "$owner" ] || return 1
+        owner="$task"$'\t'"$backend"
+        ;;
+      zellij)
+        needs_verification=1
+        fm_backend_source zellij || continue
+        match=$(fm_backend_zellij_endpoint_label_match "$win" "fm-$task") || continue
+        case "$match" in
+          scoped)
+            [ -z "$owner" ] || return 1
+            owner="$task"$'\t'"$backend"
+            ;;
+          legacy)
+            [ -z "$legacy_owner" ] || legacy_ambiguous=1
+            legacy_owner="$task"$'\t'"$backend"
+            ;;
+        esac
+        ;;
+      *) [ -n "$recorded" ] || recorded="$task"$'\t'"$backend" ;;
+    esac
+  done < <(fm_backend_recorded_local_endpoints "$state")
+  if [ "$needs_verification" -eq 1 ]; then
+    if [ -n "$owner" ]; then
+      printf '%s' "$owner"
+    elif [ -n "$legacy_owner" ] && [ "$legacy_ambiguous" -eq 0 ]; then
+      printf '%s' "$legacy_owner"
+    else
+      return 1
+    fi
+  elif [ -n "$recorded" ]; then
+    printf '%s' "$recorded"
+  else
+    case "$win" in
+      *:fm-?*) printf '%s\ttmux' "${win##*:fm-}" ;;
+      *) return 1 ;;
+    esac
+  fi
+}
+
+stale_zellij_owner_matches() {  # <window> <state> <task>
+  [ "$(stale_owner_task "$1" "$2")" = "$3"$'\t'zellij ]
+}
+
+stale_marker_task() {  # <key> <state>
+  local key=$1 state=$2 meta task owner=''
+  for meta in "$state"/*.meta; do
+    [ -e "$meta" ] || continue
+    task=${meta##*/}; task=${task%.meta}
+    [ "$(_stale_key "$task")" = "$key" ] || continue
+    [ -z "$owner" ] || return 1
+    owner=$task
+  done
+  printf '%s' "$owner"
+}
+
+# stale_marker_owner: "<task>\t<target>" for a task-derived marker key.
+stale_marker_owner() {  # <key> <state>
+  local key=$1 state=$2 task win
+  task=$(stale_marker_task "$key" "$state") || return 1
+  if [ -n "$task" ] && win=$(fm_backend_target_of_meta "$state/$task.meta"); then
+    printf '%s\t%s' "$task" "$win"
+    return
+  fi
+  # Legacy markers that predate metadata lookup resolve through the live tmux list.
+  win=$(legacy_tmux_window_for_task "$key" "$state") || return 0
+  printf '%s\t%s' "$(window_to_task "$win" "$state")" "$win"
+}
+
+stale_marker_record() {  # <task> <state> - create if absent
+  local task=$1 state=$2 key marker
+  key=$(_stale_key "$task")
   marker="$state/.subsuper-stale-$key"
   [ -e "$marker" ] || _now > "$marker"
 }
 
-stale_marker_remove() {  # <window> <state> [task]
-  local win=$1 state=$2 task=${3:-} key
-  [ -n "$task" ] || task=$(window_to_task "$win" "$state")
+stale_marker_remove() {  # <task> <state>
+  local task=$1 state=$2 key
   key=$(_stale_key "$task")
   rm -f "$state/.subsuper-stale-$key"
 }
@@ -505,9 +580,9 @@ pause_marker_record() {  # <task> <state> - create if absent
   [ -e "$marker" ] || _now > "$marker"
 }
 
-pause_marker_remove() {  # <window> <state>
-  local win=$1 state=$2 key
-  key=$(_stale_key "$(window_to_task "$win" "$state")")
+pause_marker_remove() {  # <task> <state>
+  local task=$1 state=$2 key
+  key=$(_stale_key "$task")
   rm -f "$state/.subsuper-paused-$key" "$state/.subsuper-pause-until-due-$key"
 }
 
@@ -518,9 +593,22 @@ clear_task_pause_tracking() {  # <task> <state>
 }
 
 clear_pause_tracking() {  # <window> <state> <task>
-  local win=$1 state=$2 task=$3 watcher_key
-  watcher_key=$(_stale_key "$win")
+  local win=$1 state=$2 task=$3 meta="$2/$3.meta" backend watcher_key
   clear_task_pause_tracking "$task" "$state"
+  backend=$(fm_backend_of_meta "$meta")
+  case "$backend" in
+    herdr)
+      [ "$(fm_backend_target_of_meta "$meta")" = "$win" ] || return 0
+      stale_herdr_endpoint_is_present "$win" "$task" "$meta" || return 0
+      ;;
+    zellij)
+      stale_zellij_owner_matches "$win" "$state" "$task" || return 0
+      ;;
+    tmux)
+      case "$win" in *:fm-?*) ;; *) [ -f "$meta" ] || return 0 ;; esac
+      ;;
+  esac
+  watcher_key=$(_stale_key "$win")
   rm -f "$state/.paused-$watcher_key" "$state/.paused-rechecked-$watcher_key" "$state/.paused-resurfaced-$watcher_key" \
     "$state/.stale-$watcher_key" "$state/.stale-since-$watcher_key" "$state/.wedge-escalations-$watcher_key" \
     "$state/.writing-since-$watcher_key" "$state/.writing-resurfaced-$watcher_key"
@@ -534,9 +622,8 @@ task_has_current_endpoint_loss() {  # <task> <state>
     && [ "$incarnation" = "$(cat "$marker" 2>/dev/null)" ]
 }
 
-reconcile_pause_tracking() {  # <window> <state> <last-status-line> [task]
-  local win=$1 state=$2 last=$3 task=${4:-} key marker watcher_key
-  [ -n "$task" ] || task=$(window_to_task "$win" "$state")
+reconcile_pause_tracking() {  # <window> <state> <last-status-line> <task>
+  local win=$1 state=$2 last=$3 task=$4 key marker watcher_key
   key=$(_stale_key "$task")
   marker="$state/.subsuper-paused-$key"
   watcher_key=$(_stale_key "$win")
@@ -546,7 +633,7 @@ reconcile_pause_tracking() {  # <window> <state> <last-status-line> [task]
       *) clear_pause_tracking "$win" "$state" "$task" ;;
     esac
   elif status_is_paused_or_captain_held "$last"; then
-    stale_marker_remove "$win" "$state" "$task"
+    stale_marker_remove "$task" "$state"
     pause_marker_record "$task" "$state"
   elif [ -e "$marker" ] || [ -e "$state/.paused-$watcher_key" ]; then
     clear_pause_tracking "$win" "$state" "$task"
@@ -564,6 +651,7 @@ migrate_watcher_pause_markers() {  # <state>
     watcher_key=$(_stale_key "$win")
     last=$(last_status_line "$state/$task.status")
     if status_is_paused_or_captain_held "$last" || [ -e "$state/.subsuper-paused-$key" ] || [ -e "$state/.paused-$watcher_key" ]; then
+      stale_marker_task "$key" "$state" >/dev/null || continue
       reconcile_pause_tracking "$win" "$state" "$last" "$task"
     fi
   done
@@ -578,8 +666,9 @@ sync_pause_markers_from_signal() {  # <state> <signal files>
     [ -e "$f" ] || continue
     last=$(last_status_line "$f")
     task=$(basename "$f"); task=${task%.status}
-    win=$(window_for_task "$task" "$state" 2>/dev/null || true)
-    [ -n "$win" ] || continue
+    win=$(fm_backend_target_of_meta "$state/$task.meta") \
+      || win=$(legacy_tmux_window_for_task "$(_stale_key "$task")" "$state") \
+      || continue
     reconcile_pause_tracking "$win" "$state" "$last" "$task"
   done
 }
@@ -676,32 +765,21 @@ pane_input_pending() {  # <target> [backend]
   [ "$(fm_backend_composer_state "$backend" "$target" 2>/dev/null)" != empty ]
 }
 
-task_window_backend() {  # <window> <state>
-  local win=$1 state=$2 task meta
-  task=$(window_to_task "$win" "$state")
-  meta="$state/$task.meta"
-  fm_backend_of_meta "$meta"
-}
-
-task_window_harness() {  # <window> <state>
-  local win=$1 state=$2 task meta
-  task=$(window_to_task "$win" "$state")
-  meta="$state/$task.meta"
-  grep '^harness=' "$meta" 2>/dev/null | cut -d= -f2- || true
-}
-
 # stale_window_is_busy: 0 when the task is PROVABLY working through the
 # semantic busy-state contract (bin/fm-busy-lib.sh), 1 when it is not, and 2
 # when the endpoint could not be read at all. Only an exact busy verdict is
 # working: unknown semantic state never becomes busy and never becomes a
 # silent idle, so a stale pane whose state cannot be proven surfaces.
-stale_window_is_busy() {  # <window> <state>
-  local win=$1 state=$2 backend harness label task tail40 verdict
-  backend=$(task_window_backend "$win" "$state")
-  harness=$(task_window_harness "$win" "$state")
-  task=$(window_to_task "$win" "$state")
+stale_window_is_busy() {  # <window> <state> <task>
+  local win=$1 state=$2 task=$3 meta backend harness label tail40 verdict
+  meta="$state/$task.meta"
+  backend=$(fm_backend_of_meta "$meta")
+  harness=$(grep '^harness=' "$meta" 2>/dev/null | cut -d= -f2- || true)
   label="fm-$task"
-  local FM_BACKEND_HERDR_ENDPOINT_META="$state/$task.meta"
+  local FM_BACKEND_HERDR_ENDPOINT_META="$meta"
+  if [ "$backend" = zellij ]; then
+    stale_zellij_owner_matches "$win" "$state" "$task" || return 2
+  fi
   tail40=$(fm_backend_capture "$backend" "$win" 40 "$label" 2>/dev/null) || return 2
   verdict=$(fm_busy_classify "$backend" "$win" "$harness" "$task" "$state" "$tail40")
   [ "${verdict%% *}" = busy ]
@@ -1035,7 +1113,7 @@ _oldest_line_age() {  # <buf> -> seconds since the oldest buffered item first ar
 #  3) heartbeat scan: every HEARTBEAT_SCAN_SECS, grep state/*.status for a
 #     captain-relevant line the per-wake classifier missed and escalate it.
 housekeeping() {  # <state>
-  local state=$1 now due f key task win marker age last max_defer oldest pause_secs marker_epoch until bounded_until pause_reason
+  local state=$1 now due f key task win marker age last max_defer oldest pause_secs marker_epoch until bounded_until pause_reason owner
   now=$(_now)
   migrate_watcher_pause_markers "$state"
 
@@ -1073,27 +1151,27 @@ housekeeping() {  # <state>
   for marker in "$state"/.subsuper-stale-*; do
     [ -e "$marker" ] || continue
     key="${marker##*.subsuper-stale-}"
-    # Reconstruct the backend target from metadata, with the live tmux list as the
-    # legacy fallback for old markers that predate meta lookup.
-    win=$(window_for_task "$key" "$state" 2>/dev/null || true)
-    if [ -z "$win" ]; then
+    # The marker key names its task record, so a pane shared by several records
+    # is judged by the record that owns this marker.
+    owner=$(stale_marker_owner "$key" "$state") || continue
+    if [ -z "$owner" ]; then
       # Window gone (task torn down): drop the marker, nothing to escalate.
       rm -f "$marker"; continue
     fi
-    task=$(window_to_task "$win" "$state")
+    task=${owner%%$'\t'*}; win=${owner#*$'\t'}
     last=$(last_status_line "$state/$task.status")
     if [ -n "$last" ] && status_is_paused_or_captain_held "$last"; then
-      reconcile_pause_tracking "$win" "$state" "$last"
+      reconcile_pause_tracking "$win" "$state" "$last" "$task"
       continue
     fi
     age=$(( now - $(cat "$marker" 2>/dev/null || echo "$now") ))
     [ "$age" -ge "${FM_STALE_ESCALATE_SECS:-$STALE_ESCALATE_SECS_DEFAULT}" ] || continue
-    stale_window_is_busy "$win" "$state"
+    stale_window_is_busy "$win" "$state" "$task"
     case "$?" in
       0) rm -f "$marker" ;;
       2) rm -f "$marker" ;;
       *) if escalate_add "$state" "stale persisted ${age}s (possible wedge): $win"; then
-           stale_marker_remove "$win" "$state"
+           stale_marker_remove "$task" "$state"
          fi ;;
     esac
   done
@@ -1117,14 +1195,14 @@ housekeeping() {  # <state>
   for marker in "$state"/.subsuper-paused-*; do
     [ -e "$marker" ] || continue
     key="${marker##*.subsuper-paused-}"
-    win=$(window_for_task "$key" "$state" 2>/dev/null || true)
-    if [ -z "$win" ]; then
+    owner=$(stale_marker_owner "$key" "$state") || continue
+    if [ -z "$owner" ]; then
       rm -f "$marker"; continue
     fi
-    task=$(window_to_task "$win" "$state")
+    task=${owner%%$'\t'*}; win=${owner#*$'\t'}
     last=$(last_status_line "$state/$task.status")
     if [ -z "$last" ] || ! status_is_paused_or_captain_held "$last"; then
-      reconcile_pause_tracking "$win" "$state" "$last"
+      reconcile_pause_tracking "$win" "$state" "$last" "$task"
       continue
     fi
     marker_epoch=$(cat "$marker" 2>/dev/null || echo "$now")
@@ -1147,13 +1225,13 @@ housekeeping() {  # <state>
     else
       [ "$age" -ge "$pause_secs" ] || continue
     fi
-    # Endpoint-readability probe only: exit code 2 means the capture failed, so the
-    # endpoint is gone and there is nothing left to re-surface. The busy/idle verdict
-    # is deliberately discarded here. Do NOT reinstate a `0)` arm dropping the marker
+    # Endpoint-readability probe only: exit code 2 means this recheck could not
+    # read the recorded task's pane. The busy/idle verdict is deliberately
+    # discarded here. Do NOT reinstate a `0)` arm dropping the marker
     # on busy: migrate_watcher_pause_markers recreates it with a fresh timestamp on
     # the very next tick while the declaration still stands, so the window would
     # restart forever and the wait would never mature into its one recheck.
-    stale_window_is_busy "$win" "$state"
+    stale_window_is_busy "$win" "$state" "$task"
     case "$?" in
       2) rm -f "$marker" ;;
       *)
@@ -1221,15 +1299,8 @@ housekeeping() {  # <state>
 }
 
 # Find a recorded or live window target whose task id matches the marker key.
-window_for_task() {  # <task-key> [state]
-  local key=$1 state=${2:-$(_state_root)} meta task w t
-  for meta in "$state"/*.meta; do
-    [ -e "$meta" ] || continue
-    task=$(basename "$meta"); task=${task%.meta}
-    [ "$(_stale_key "$task")" = "$key" ] || continue
-    w=$(fm_backend_target_of_meta "$meta")
-    [ -n "$w" ] && { printf '%s' "$w"; return 0; }
-  done
+legacy_tmux_window_for_task() {  # <task-key> <state>
+  local key=$1 state=$2 w t
   for w in $(tmux list-windows -a -F '#{session_name}:#{window_name}' 2>/dev/null | grep ':fm-' || true); do
     t=$(window_to_task "$w" "$state")
     [ "$(_stale_key "$t")" = "$key" ] && { printf '%s' "$w"; return 0; }
@@ -1345,7 +1416,7 @@ is_wake_reason() {  # <reason>
 # is populated, suppression markers commit, and the digest names the decision
 # instead of "unknown wake:".
 handle_wake() {  # <reason> <state>
-  local reason=$1 state=$2 decision action distilled task last stale_detail
+  local reason=$1 state=$2 decision='' action distilled owner task backend last stale_detail target
   local capture="$state/.subsuper-classified-end.$$" span_record='' span_rc='' endpoint ident rest sig marker
   local kind="" arg="" classification_failed=0 span_failure_repeat=0
   : > "$capture" || return 1
@@ -1363,9 +1434,14 @@ handle_wake() {  # <reason> <state>
               esac
               decision=$(FM_STATUS_SPAN_ENDPOINT_FILE="$capture" classify_signal "$arg" "$state") ;;
     stale:\ *" ($FM_RECORDED_ENDPOINT_GONE)")
-              kind=stale; arg=${reason#stale: }
+              arg=${reason#stale: }
               decision="escalate|$arg"
-              arg=${arg%" ($FM_RECORDED_ENDPOINT_GONE)"} ;;
+              arg=${arg%" ($FM_RECORDED_ENDPOINT_GONE)"}
+              task=$(window_to_task "$arg" "$state")
+              if task_has_current_endpoint_loss "$task" "$state" \
+                && [ "$(fm_backend_target_of_meta "$state/$task.meta")" = "$arg" ]; then
+                clear_task_pause_tracking "$task" "$state"
+              fi ;;
     stale:\ *" ($FM_RECORDED_ENDPOINT_GONE for task "*")")
               arg=${reason#stale: }
               task=${arg##*" ($FM_RECORDED_ENDPOINT_GONE for task "}
@@ -1376,56 +1452,66 @@ handle_wake() {  # <reason> <state>
                 clear_task_pause_tracking "$task" "$state"
               fi
               decision="escalate|$arg" ;;
-    stale:*)  kind=stale; arg="${reason#stale: }"; stale_detail="${arg#"$arg"}"
+    stale:\ *" (herdr: agent blocked - waiting on human, escalated immediately, not via wedge timer)")
+              decision="escalate|${reason#stale: }" ;;
+    stale:*)  arg="${reason#stale: }"; stale_detail="${arg#"$arg"}"
               case "$arg" in *" ("*) stale_detail="${arg#*" ("}"; arg="${arg%% \(*}" ;; esac
-              task=$(window_to_task "$arg" "$state")
-              if [ -n "$task" ]; then
-                span_record=$(status_span_first_actionable_record "$state/$task.status" \
-                  "$(status_seen_offset "$state" "$task")")
-                span_rc=$?
-                case "$span_rc" in
-                  0|1)
-                    if [ -n "$span_record" ]; then endpoint=${span_record%%$'\t'*}; rest=${span_record#*$'\t'}; ident=${rest%%$'\t'*}; printf '%s\t%s\t%s\n' "$task" "$endpoint" "$ident" > "$capture"; fi
-                    ;;
-                  *)
-                    sig=$(status_observed_signature "$state/$task.status")
-                    marker=$(_seen_status_path "$state" "$task")
-                    if status_presentation_marker_reported_matches "$marker" "$sig"; then
-                      span_failure_repeat=1
-                    else
-                      printf 'ERROR\t%s\t%s\n' "$task" "$sig" > "$capture"
+              case "$stale_detail" in
+                "unread firstmate instruction: "*")"|"steering-inbox ladder bookkeeping unwritable: "*")")
+                  while IFS=$'\t' read -r target _ backend; do
+                    [ "$target" = "$arg" ] || continue
+                    case "$backend" in
+                      herdr|zellij) decision="escalate|${reason#stale: }" ;;
+                    esac
+                    break
+                  done < <(fm_backend_recorded_local_endpoints "$state")
+                  ;;
+              esac
+              if [ -z "$decision" ]; then
+                kind=stale
+                owner=$(stale_owner_task "$arg" "$state") || owner=''
+                task=${owner%%$'\t'*}; backend=${owner#*$'\t'}
+                if [ -n "$task" ]; then
+                  span_record=$(status_span_first_actionable_record "$state/$task.status" \
+                    "$(status_seen_offset "$state" "$task")")
+                  span_rc=$?
+                  case "$span_rc" in
+                    0|1)
+                      if [ -n "$span_record" ]; then endpoint=${span_record%%$'\t'*}; rest=${span_record#*$'\t'}; ident=${rest%%$'\t'*}; printf '%s\t%s\t%s\n' "$task" "$endpoint" "$ident" > "$capture"; fi
+                      ;;
+                    *)
+                      sig=$(status_observed_signature "$state/$task.status")
+                      marker=$(_seen_status_path "$state" "$task")
+                      if status_presentation_marker_reported_matches "$marker" "$sig"; then
+                        span_failure_repeat=1
+                      else
+                        printf 'ERROR\t%s\t%s\n' "$task" "$sig" > "$capture"
+                      fi
+                      ;;
+                  esac
+                fi
+                if [ -z "$task" ]; then
+                  decision="escalate|${reason#stale: } (task owner unverified)"
+                elif [ "$span_failure_repeat" -eq 1 ]; then
+                  decision="self|unreadable status span already reported for $task"
+                else
+                  decision=$(classify_stale "$arg" "$state" "$task" "$span_record" "$span_rc")
+                fi
+                case "$stale_detail" in
+                  idle\ *s,\ possible\ wedge,\ escalation\ *)
+                    if [ -n "$task" ]; then
+                      if [ "$backend" = herdr ] || [ "$backend" = zellij ] \
+                        || { [ "${decision%%|*}" != pause ] \
+                          && ! status_is_paused_or_captain_held "$(last_status_line "$state/$task.status")"; }; then
+                        case "$decision" in
+                          escalate\|*) decision="escalate|${reason#stale: }; ${decision#*|}" ;;
+                          *) decision="escalate|${reason#stale: }" ;;
+                        esac
+                      fi
                     fi
                     ;;
                 esac
-              else
-                span_rc=2
-                printf 'ERROR\t%s\n' "$arg" > "$capture"
-              fi
-              if [ "$span_failure_repeat" -eq 1 ]; then
-                decision="self|unreadable status span already reported for $task"
-              else
-                decision=$(classify_stale "$arg" "$state" "$span_record" "$span_rc")
-              fi
-              # An enriched wedge reason carries the watcher's own escalation count
-              # and its "do not re-absorb on the run-step/pane state alone" demand,
-              # so it outranks this daemon's cheaper status-log absorption - EXCEPT
-              # under a current declared wait. A `pause` verdict is not run-step or
-              # pane state at all: it is the crew's own declaration that this pane
-              # waits by design, which is the one question the wedge timer cannot
-              # answer for itself. Overriding it escalated healthy declared waits
-              # once per STALE_ESCALATE_SECS for as long as the wait lasted.
-              # Housekeeping (2b) then owns the re-surface, so the wait is still
-              # bounded - by one recheck per PAUSE_RESURFACE_SECS instead.
-              case "${decision%%|*}" in
-                pause) : ;;
-                *) case "$stale_detail" in
-                     idle\ *s,\ possible\ wedge,\ escalation\ *)
-                       last=$(last_status_line "$state/$task.status")
-                       status_is_paused_or_captain_held "$last" \
-                         || decision="escalate|${reason#stale: }"
-                       ;;
-                   esac ;;
-              esac ;;
+              fi ;;
     check:*)  decision=$(classify_check "$reason") ;;
     heartbeat|heartbeat:*) decision=$(classify_heartbeat) ;;
     *)        decision=$(classify_unknown "$reason") ;;
@@ -1433,10 +1519,9 @@ handle_wake() {  # <reason> <state>
   action=${decision%%|*}
   distilled=${decision#*|}
   [ "$kind" = signal ] && sync_pause_markers_from_signal "$state" "$arg"
-  if [ "$kind" = stale ] && [ "$action" = escalate ]; then
-    task=$(window_to_task "$arg" "$state")
+  if [ "$kind" = stale ] && [ "$action" = escalate ] && [ -n "$task" ]; then
     last=$(last_status_line "$state/$task.status")
-    reconcile_pause_tracking "$arg" "$state" "$last"
+    reconcile_pause_tracking "$arg" "$state" "$last" "$task"
   fi
   case "$action" in
     escalate)
@@ -1444,7 +1529,7 @@ handle_wake() {  # <reason> <state>
       if escalate_add "$state" "$distilled"; then
         # A terminal-stale escalate must not leave a persistence marker behind, or
         # housekeeping re-escalates the same pane as a false wedge later.
-        [ "$kind" = "stale" ] && stale_marker_remove "$arg" "$state"
+        [ "$kind" = "stale" ] && [ -n "$task" ] && stale_marker_remove "$task" "$state"
         mark_escalated_seen "$state" "$capture" || classification_failed=1
         [ "${FM_ESCALATE_BATCH_SECS:-$ESCALATE_BATCH_SECS_DEFAULT}" -le 0 ] && { escalate_flush "$state" || true; }
       else
@@ -1458,7 +1543,7 @@ handle_wake() {  # <reason> <state>
       # still wedge-aged. Only stale produces this action.
       if [ "$kind" = "stale" ]; then
         last=$(last_status_line "$state/$task.status")
-        reconcile_pause_tracking "$arg" "$state" "$last"
+        reconcile_pause_tracking "$arg" "$state" "$last" "$task"
       fi
       log "self-handle (paused): $reason -> $distilled"
       ;;
@@ -1468,7 +1553,6 @@ handle_wake() {  # <reason> <state>
       # pause reverts to normal wedge aging). The persistence recheck, not this
       # wake, escalates a wedge.
       if [ "$kind" = "stale" ]; then
-        task=$(window_to_task "$arg" "$state")
         last=$(last_status_line "$state/$task.status")
         # Clear wedge aging only for terminal (or legacy free-text) captain lines.
         # Nonterminal progress verbs keep possible-wedge markers even if free text
@@ -1485,10 +1569,10 @@ handle_wake() {  # <reason> <state>
           fi
         fi
         if [ "$_clear_wedge" = 1 ]; then
-          stale_marker_remove "$arg" "$state"
+          stale_marker_remove "$task" "$state"
         else
-          pause_marker_remove "$arg" "$state"
-          stale_marker_record "$arg" "$state"
+          pause_marker_remove "$task" "$state"
+          stale_marker_record "$task" "$state"
         fi
       fi
       log "self-handle: $reason -> $distilled"

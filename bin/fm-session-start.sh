@@ -23,7 +23,8 @@
 # was bootstrap-then-lock):
 #
 #   1. lock          - acquire the per-home session lock FIRST, before any
-#                       mutating step runs.
+#                       mutating step runs. A verified fresh Claude launch
+#                       receives its private brief handoff path here.
 #   2. bootstrap      - home-local stale Herdr projection cleanup runs only
 #                       when this session actually holds the lock. Detect-only
 #                       diagnostics always run. Bootstrap's six MUTATING sweeps
@@ -43,8 +44,9 @@
 #   6. fleet digest   - a compact data/backlog.md identity/metadata listing,
 #                       every state/*.meta, a bounded state/*.status tail,
 #                       the away posture (state/.afk-contract and the legacy
-#                       state/.afk daemon flag), and a cheap per-task
-#                       endpoint-liveness read:
+#                       state/.afk daemon flag), and a per-task endpoint status.
+#                       See docs/watcher-continuity.md#parking-a-task-with-its-copy-retained
+#                       for the parked status.
 #                       read-only, always runs.
 #   7. network checks - a continuing session harvests the deferred result
 #                       without waiting. Startup-only runs report the
@@ -700,6 +702,21 @@ if [ "$LOCK_RC" -ne 0 ]; then
     printf '%s\n' "$BAR"
   }
 fi
+if [ "$READ_ONLY" -eq 0 ] && [ "$REEMIT" -eq 0 ] && [ -n "${FM_FRESH_SESSION_NOTE:-}" ] \
+  && fm_fresh_session_enabled "$FM_HOME"; then
+  # shellcheck source=bin/fm-fresh-session-lib.sh
+  . "$SCRIPT_DIR/fm-fresh-session-lib.sh"
+  if fm_fresh_session_read "$STATE" \
+    && [ "$FM_FRESH_SESSION_NOTE" = "$FM_FRESH_NOTE" ] && fm_fresh_session_owned_by_self "$STATE" \
+    && ! fm_fresh_session_pending "$FM_SESSION_LOCK_PID" "$FM_SESSION_LOCK_START"; then
+    subsection "BRIEF HANDOFF"
+    if fm_fresh_note_available; then
+      printf 'Read the handoff for %s at %s.\n' "$FM_FRESH_BRIEF" "$FM_FRESH_NOTE"
+    else
+      printf 'The handoff note for %s is unavailable at %s. Use the durable records below.\n' "$FM_FRESH_BRIEF" "$FM_FRESH_NOTE"
+    fi
+  fi
+fi
 STARTUP_OWNER_PID='' STARTUP_OWNER_START='' STARTUP_OWNER_GEN=''
 if [ "$READ_ONLY" -eq 0 ] && fm_session_lock_owned_by_self "$STATE" && [ -n "$FM_SESSION_LOCK_START" ]; then
   STARTUP_OWNER_PID=$FM_SESSION_LOCK_PID STARTUP_OWNER_START=$FM_SESSION_LOCK_START
@@ -900,24 +917,28 @@ subsection "Work under way (state/*.meta)"
 META_FOUND=0
 for meta in "$STATE"/*.meta; do
   [ -f "$meta" ] || continue
+  selected_endpoint=$(fm_backend_endpoint_park_identity "$meta") || selected_endpoint=
   META_FOUND=1
-  id=$(basename "$meta" .meta)
+  id=${meta##*/}
+  id=${id%.meta}
+  window=$(fm_meta_get "$meta" window)
+  target=$(fm_backend_target_of_meta "$meta")
+  backend=$(fm_backend_of_meta "$meta")
   printf '\n--- %s ---\n' "$id"
   cat "$meta"
 
-  window=$(fm_meta_get "$meta" window)
-  target=$(fm_backend_target_of_meta "$meta")
-  if [ -n "$window" ]; then
-    backend=$(fm_backend_of_meta "$meta")
-    if FM_BACKEND_HERDR_ENDPOINT_META="$meta" fm_backend_target_exists "$backend" "${target:-$window}" "fm-$id"; then
-      printf 'endpoint: alive (backend=%s window=%s)\n' "$backend" "$window"
-    elif [ "$?" -eq 2 ] && [[ "$backend" = tmux || "$backend" = herdr ]]; then
-      printf 'endpoint: unknown (unreadable identity, backend=%s window=%s)\n' "$backend" "$window"
-    else
-      printf 'endpoint: dead (backend=%s window=%s)\n' "$backend" "$window"
-    fi
-  else
+  if [ -z "$window" ]; then
     printf 'endpoint: unknown (no window recorded)\n'
+  elif fm_backend_endpoint_parked_retained "$meta" "$STATE" "$selected_endpoint"; then
+    printf 'endpoint: parked, copy retained (backend=%s window=%s)\n' "$backend" "$window"
+  elif [ -z "$selected_endpoint" ] || [ "$(fm_backend_endpoint_park_identity "$meta")" != "$selected_endpoint" ]; then
+    printf 'endpoint: unknown (task generation changed during digest)\n'
+  elif FM_BACKEND_HERDR_ENDPOINT_META="$meta" fm_backend_target_exists "$backend" "${target:-$window}" "fm-$id"; then
+    printf 'endpoint: alive (backend=%s window=%s)\n' "$backend" "$window"
+  elif [ "$?" -eq 2 ] && [[ "$backend" = tmux || "$backend" = herdr ]]; then
+    printf 'endpoint: unknown (unreadable identity, backend=%s window=%s)\n' "$backend" "$window"
+  else
+    printf 'endpoint: dead (backend=%s window=%s)\n' "$backend" "$window"
   fi
 
   status="$STATE/$id.status"

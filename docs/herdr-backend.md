@@ -193,6 +193,13 @@ Operational compromises:
 `tests/fm-backend-herdr-stale-active-tab-e2e.test.sh` proves a persisted-focused tab still closes when no foreground client is attached.
 `tests/fm-herdr-attached-viewer-live-e2e.test.sh` proves the other half against a real attached viewer, which `bin/fm-herdr-lab.sh viewer start` supplies over a pty sized before the fork; [`verification/runtime-backends.md`](verification/runtime-backends.md#attached-foreground-viewer) owns the active versioned evidence and the re-run trigger.
 
+### Aborted replacement cleanup
+
+When a relaunch or secondmate recovery aborts and attempts to close a pane it created, Firstmate uses bounded Herdr calls under the session lock and rechecks the pane's creation-time terminal identity and location.
+Cleanup refuses when its focus check finds the target on the active tab and requires a sibling-pane check before an explicit close.
+If pane removal is confirmed and its repositioned workspace survives, Firstmate attempts to restore the workspace's original order, with focus restoration handled separately.
+See [active limits](#active-limits) for cases where abort cleanup can leave the presentation changed.
+
 ## Default-tab prune safety
 
 `herdr workspace create` seeds one default tab.
@@ -268,7 +275,8 @@ Passive liveness and live identity checks query the named session without starti
 Every Herdr invocation goes through `fm_backend_herdr_cli`, which sets the environment and passes an explicit trailing `--session <name>`.
 An environment variable alone is not reliable when another Herdr server is running.
 When the selected named server is not running, the adapter launches it without inherited Firstmate home and directory overrides, harness identity markers, or the supervision-model override.
-That headless launch replaces the launcher shell, redirects standard streams, and, on hosts with `/proc/self/fd` such as Linux, closes other inherited file descriptors so a caller's output capture can finish once the server reports running.
+That headless launch redirects standard streams and, on hosts with `/proc/self/fd` such as Linux, closes other inherited file descriptors so a caller's output capture can finish once the server reports running.
+During a [launch-bound continuing startup sweep](configuration.md#launch-bound-session-ownership-configsession-lock-owner), the adapter starts the server in its own process session so it survives sweep cleanup.
 Herdr passes its server startup environment to every later pane, so retaining those values could misroute panes for another Firstmate home or harness.
 An already-running server is reused without restart or environment changes.
 Explicit named-session routing and unrelated launch environment remain intact.
@@ -359,7 +367,8 @@ The generic Herdr agent-liveness probe reuses that pane classifier and also chec
 A structurally gone pane, a session positively reported as having no running server, or a confirmed foreign terminal is `missing`.
 A matching or unbound pane is `dead` when agent-less or holding a stale registration over a shell-only pane, and `alive` when its registration is backed by a live process.
 An inconclusive probe or binding is `unreadable`.
-The session-start digest reports a foreign pane as dead for the recorded task and an unreadable binding as unknown.
+The regular Herdr endpoint check in the session-start digest reports a foreign pane as `dead` for the recorded task and an unreadable binding as `unknown`.
+See [parking a task with its copy retained](watcher-continuity.md#parking-a-task-with-its-copy-retained) for when the digest shows the parked verdict.
 Neither the stopped-server exception nor the stale-registration verdict widens husk detection or any close authority; those paths still refuse an unreadable pane, and a `stale-agent` pane is reused by recovery, never closed as a husk, because the shell it holds may be a nested worktree shell.
 Native registration still identifies Pi by name where tmux would see a generic interpreter; the process-level proof only decides whether that registration is backed by a running process.
 `tests/fm-backend-herdr-agent-exit-shell-e2e.test.sh` pins the live-Pi versus leftover-shell distinction; [`verification/runtime-backends.md`](verification/runtime-backends.md#agent-lifecycle-control) owns the versioned evidence.
@@ -427,6 +436,8 @@ Tests use thin compatibility wrappers in `tests/herdr-test-safety.sh` and never 
 ## Active limits
 
 - Presentation ordering needs protocol 16 and Python and is best-effort only.
+- After `SIGHUP` or `SIGKILL` during Herdr abort cleanup, Firstmate may restore the tab that was active before the last signal even if the viewer switched tabs while waiting, whether the pane closes or survives.
+- If a pane close during Herdr abort cleanup takes effect but its response times out, cleanup may leave a surviving workspace in its temporary position.
 - Mutable labels can collide; they are never placement or destructive authority.
 - A Firstmate outside Herdr cannot resolve a launcher workspace, so a colliding home label refuses new spawns until the collision is cleared.
 - Ghost and placeholder recognition uses ANSI de-emphasis when available; an unstyled glyph row carrying trailing non-idle text fails safely to `unknown`.

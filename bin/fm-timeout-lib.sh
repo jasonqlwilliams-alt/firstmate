@@ -37,6 +37,8 @@
 # mode to give the bounded child its own group before signaling it.
 set -u
 
+FM_SWEEP_TERM_GRACE_SECONDS=2
+
 fm_timeout_mechanism() {
   if [ "${FM_TIMEOUT_MECHANISM_OVERRIDE:-}" = bash ]; then
     printf 'bash\n'
@@ -163,47 +165,91 @@ fm_timeout_seconds() {  # <milliseconds>
 }
 
 fm_cancel_startup_child() {
+  startup_cancel=${startup_cancel:-$1}
+  [ -n "$startup_child" ] || return 0
   trap '' HUP INT TERM
   kill -TERM "$startup_child" 2>/dev/null || true
   wait "$startup_child" 2>/dev/null || true
-  exit "$1"
+  exit "$startup_cancel"
 }
 
 fm_run_startup_interruptible() {
-  local startup_child rc=0
-  "$@" &
-  startup_child=$!
+  local startup_child='' startup_cancel='' rc=0 restore_monitor=0
+  if [ "$1" = --own-group ]; then
+    shift
+    if [[ "$-" != *m* ]]; then
+      set -m || return 1
+      restore_monitor=1
+    fi
+  fi
   trap 'fm_cancel_startup_child 129' HUP
   trap 'fm_cancel_startup_child 130' INT
   trap 'fm_cancel_startup_child 143' TERM
+  [ -z "$startup_cancel" ] || exit "$startup_cancel"
+  "$@" &
+  startup_child=$!
+  [ "$restore_monitor" -eq 0 ] || set +m
+  [ -z "$startup_cancel" ] || fm_cancel_startup_child "$startup_cancel"
   wait "$startup_child" || rc=$?
   trap - HUP INT TERM
   return "$rc"
 }
 
-fm_run_startup_deadline() {  # <seconds> <command...>; called as a background job
+# Run the command as its own process session and, when it exits, reap every
+# process group left in that session, including groups that nested bounds
+# created. With --deadline-only, a command that exits normally without timing
+# out leaves its session alone.
+fm_run_startup_deadline() {  # [--deadline-only] --network-budget <seconds> <seconds> <command...>
+  local scope=startup scanner python='' network_budget
+  if [ "${1:-}" = --deadline-only ]; then
+    scope=deadline
+    shift
+  fi
+  [ "$#" -ge 4 ] && [ "$1" = --network-budget ] || return 2
+  network_budget=$2
+  case "$network_budget" in ''|*[!0-9]*|0) return 2 ;; esac
+  shift 2
+  scanner=$(type -P ps) || {
+    printf 'NETWORK_CHECKS: startup process scanner ps is unavailable\n' >&2
+    return 127
+  }
+  case ${OSTYPE:-} in
+    darwin*)
+      python=$(type -P python3) || {
+        printf 'NETWORK_CHECKS: startup process scanner python3 is unavailable\n' >&2
+        return 127
+      }
+      ;;
+  esac
+  # shellcheck disable=SC2016 # Node evaluates the template literals.
   exec node -e '
     const { execFileSync, spawn } = require("node:child_process");
-    const [seconds, command, ...args] = process.argv.slice(1);
-    const child = spawn(command, args, {
-      detached: true,
-      env: { ...process.env, FM_TIMEOUT_STARTUP_SCOPE: "1" },
-      stdio: "inherit",
-    });
-    function killGroup(group) {
+    const { writeFileSync } = require("node:fs");
+    const { createInterface } = require("node:readline");
+    const [scope, seconds, networkBudget, graceSeconds, scanner, python, command, ...args] = process.argv.slice(1);
+    const diagnostic = process.env.FM_STARTUP_REAP_DIAGNOSTIC;
+    const env = { ...process.env };
+    delete env.FM_STARTUP_REAP_DIAGNOSTIC;
+    if (scope === "startup") env.FM_TIMEOUT_STARTUP_SCOPE = "1";
+    const cloneRefreshTimedOut = 76;
+    const grace = Number(graceSeconds) * 1000;
+    const termUntil = new Map();
+    function signalGroup(group, signal) {
       try {
-        process.kill(-group, "SIGKILL");
+        process.kill(-group, signal);
       } catch (error) {
-        if (error.code !== "ESRCH") throw error;
+        if (error.code !== "ESRCH" && error.code !== "EPERM") throw error;
       }
     }
     function sessionGroups(session) {
-      const options = { encoding: "utf8" };
+      const options = { encoding: "utf8", timeout: 5000, killSignal: "SIGKILL" };
       if (process.platform === "darwin") {
-        const groups = execFileSync("python3", ["-c", `
+        const groups = execFileSync(python, ["-c", `
 import os, subprocess, sys
 session = int(sys.argv[1])
-rows = subprocess.check_output(["/bin/ps", "-ax", "-o", "pid=", "-o", "pgid=", "-o", "stat="], text=True)
+rows = subprocess.check_output([sys.argv[2], "-ax", "-o", "pid=", "-o", "pgid=", "-o", "stat="], text=True, timeout=4)
+if not rows.strip():
+    raise RuntimeError("empty process snapshot")
 for row in rows.splitlines():
     pid, group, state = row.split()
     if int(group) <= 1 or state[0] in "ZX":
@@ -213,43 +259,175 @@ for row in rows.splitlines():
             print(group)
     except ProcessLookupError:
         continue
-`, String(session)], options);
+`, String(session), scanner], options);
         return new Set(groups.trim().split(/\s+/).filter(Boolean).map(Number));
       }
-      const rows = execFileSync("/bin/ps", ["-ax", "-o", "pgid=", "-o", "sid=", "-o", "stat="], options);
-      return new Set(rows.trim().split("\n").map((row) => row.trim().split(/\s+/))
-        .filter(([group, sid, state]) => Number(group) > 1 && Number(sid) === session && !/^[ZX]/.test(state))
-        .map(([group]) => Number(group)));
+      const rows = execFileSync(scanner, ["-ax", "-o", "pgid=", "-o", "sid=", "-o", "stat="], options);
+      const groups = new Set();
+      for (const row of rows.trim().split("\n")) {
+        const fields = row.match(/^\s*(\d+)\s+(\d+)\s+(\S+)\s*$/);
+        if (!fields) throw new Error("invalid process snapshot");
+        const [, group, sid, state] = fields;
+        if (Number(group) > 1 && Number(sid) === session && !/^[ZX]/.test(state)) groups.add(Number(group));
+      }
+      return groups;
     }
-    let interrupted;
+    let child, interrupted, deadline, holdReason, reaping = false;
     function stop(status) {
       interrupted ??= status;
-      if (child.pid) killGroup(child.pid);
+      if (child?.pid) reapSession(child.pid);
     }
     process.on("SIGHUP", () => stop(129));
     process.on("SIGINT", () => stop(130));
     process.on("SIGTERM", () => stop(143));
-    const deadline = setTimeout(() => stop(124), Number(seconds) * 1000);
-    child.once("error", (error) => {
-      clearTimeout(deadline);
-      console.error(error.message);
-      process.exitCode = 127;
+    try {
+      sessionGroups(process.pid);
+    } catch (error) {
+      console.error(`NETWORK_CHECKS: startup process scanner is unavailable (${error.code ?? error.status ?? "error"})`);
+      process.exit(127);
+    }
+    child = spawn(command, args, {
+      detached: true,
+      env,
+      stdio: ["inherit", "inherit", "inherit", "pipe"],
     });
-    child.once("exit", (code, exitSignal) => {
+    const expiresAt = performance.now() + Number(seconds) * 1000;
+    deadline = setTimeout(() => stop(124), Number(seconds) * 1000);
+    const control = child.stdio[3];
+    const frames = createInterface({ input: control });
+    frames.on("error", () => stop(1));
+    frames.once("line", () => {
+      if (reaping) return;
       clearTimeout(deadline);
-      killGroup(child.pid);
-      function reap() {
-        const groups = sessionGroups(child.pid);
-        if (groups.size) {
-          for (const group of groups) killGroup(group);
-          setTimeout(reap, 20);
+      deadline = setTimeout(() => stop(124),
+        Math.min(Number(networkBudget) * 1000, expiresAt - performance.now()));
+      frames.once("line", (line) => {
+        if (reaping) return;
+        const match = /^clone-cleanup ([1-9][0-9]*)$/.exec(line);
+        if (!match) return stop(1);
+        const group = Number(match[1]);
+        let groups;
+        try {
+          groups = sessionGroups(child.pid);
+        } catch {
+          setTimeout(() => reapProcesses(child.pid, group), 100).unref();
+          control.write("reaping\n");
           return;
         }
-        process.exitCode = interrupted ?? code ?? (exitSignal === "SIGKILL" ? 137 : 143);
+        if (!groups.has(group)) return control.write("clean\n");
+        try {
+          stopGroup(group, performance.now(), true);
+          setTimeout(() => reapProcesses(child.pid, group), grace).unref();
+          control.write("reaping\n");
+        } catch {
+          stop(1);
+        }
+      });
+    });
+    child.once("error", (error) => {
+      clearTimeout(deadline);
+      control.destroy();
+      console.error(error.message);
+      process.exitCode = interrupted ?? 127;
+    });
+    child.once("exit", (code, exitSignal) => {
+      control.destroy();
+      if (scope === "deadline" && interrupted === undefined && exitSignal === null
+          && code !== 124 && code !== cloneRefreshTimedOut) {
+        clearTimeout(deadline);
+        process.exitCode = code;
+        return;
+      }
+      reapSession(child.pid);
+    });
+    if (interrupted !== undefined) stop(interrupted);
+
+    function stopGroup(group, now, resume = false) {
+      const until = termUntil.get(group);
+      if (until === undefined) {
+        signalGroup(group, "SIGTERM");
+        if (resume) signalGroup(group, "SIGCONT");
+        termUntil.set(group, now + grace);
+      } else if (now >= until) {
+        signalGroup(group, "SIGKILL");
+      }
+    }
+
+    function reapSession(session) {
+      if (reaping) return;
+      reaping = true;
+      clearTimeout(deadline);
+      control.destroy();
+      reapProcesses(session);
+    }
+
+    function reportHold(reason) {
+      if (holdReason) return;
+      holdReason = reason;
+      const message = `NETWORK_CHECKS: startup cleanup unproven, claim held (${reason}). If the claim persists, restart the host before starting this home again.`;
+      if (diagnostic) {
+        try { writeFileSync(diagnostic, message + "\n", { flag: "wx" }); } catch {}
+      }
+    }
+
+    function reapProcesses(session, targetGroup) {
+      const targeted = targetGroup !== undefined;
+      let firstGraceEnds = termUntil.get(targetGroup);
+      function scheduleScan(callback, delay) {
+        const timer = setTimeout(callback, delay);
+        if (targeted) timer.unref();
+      }
+      function reap(confirmOnly = false) {
+        if (targeted && reaping) return;
+        let groups;
+        try {
+          groups = sessionGroups(session);
+          if (targeted) groups = groups.has(targetGroup) ? [targetGroup] : [];
+          else groups = [...groups];
+        } catch (error) {
+          if (!targeted) {
+            reportHold(`process scan: ${error.code ?? error.status ?? "error"}`);
+            if (!confirmOnly && child.exitCode === null && child.signalCode === null) {
+              stopGroup(session, performance.now());
+            }
+          }
+        }
+        if (groups?.length === 0) {
+          if (targeted) {
+            termUntil.delete(targetGroup);
+            return;
+          }
+          if (holdReason) {
+            console.error(`NETWORK_CHECKS: startup cleanup confirmed after a temporary scan failure (${holdReason}).`);
+          }
+          const code = child.exitCode;
+          process.exitCode = interrupted ?? (code === cloneRefreshTimedOut ? 0 : code)
+            ?? (child.signalCode === "SIGKILL" ? 137 : 143);
+          return;
+        }
+        if (confirmOnly) {
+          if (!targeted) {
+            reportHold("process groups still running");
+            setInterval(() => {}, 2147483647);
+          }
+          return;
+        }
+        const now = performance.now();
+        for (const group of groups ?? []) {
+          if (targeted || firstGraceEnds === undefined || now >= firstGraceEnds) stopGroup(group, now, targeted);
+        }
+        firstGraceEnds ??= now + grace;
+        const scanDelay = groups ? 20 : 100;
+        if (now < firstGraceEnds + 3000) {
+          scheduleScan(reap, scanDelay);
+        } else {
+          const lastGraceEnds = targeted ? now : Math.max(now, ...termUntil.values());
+          scheduleScan(() => reap(true), lastGraceEnds - now + scanDelay);
+        }
       }
       reap();
-    });
-  ' -- "$@"
+    }
+  ' -- "$scope" "$1" "$network_budget" "$FM_SWEEP_TERM_GRACE_SECONDS" "$scanner" "$python" "${@:2}"
 }
 
 fm_run_timed() {  # [--kill | --wait-on-term] <seconds> <command...>

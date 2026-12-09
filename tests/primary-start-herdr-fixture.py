@@ -3,11 +3,11 @@
 import json
 import os
 from pathlib import Path
+import signal
 import sys
 import time
 
 state_path = Path(os.environ["FM_PRIMARY_TEST_STATE"])
-state = json.loads(state_path.read_text())
 args = sys.argv[1:]
 pid = int(os.environ["FM_PRIMARY_TEST_PID"])
 
@@ -16,10 +16,20 @@ if Path(sys.argv[0]).name == "ps":
         print(f"{pid} 1 bash")
     elif "-o" in args:
         field = args[args.index("-o") + 1]
-        print({"stat=": "S", "comm=": "claude", "args=": "claude", "ppid=": "1",
-               "lstart=": "fixture-start claude"}.get(field, ""))
+        if field == "lstart=":
+            os.execv("/bin/ps", ["/bin/ps", *args])
+        requested = args[args.index("-p") + 1]
+        claimant = os.environ.get("FM_PRIMARY_TEST_LOCK_CLAIMANT")
+        is_harness = requested in {
+            str(pid), os.environ.get("FM_PRIMARY_TEST_SUCCESSOR_PID"),
+            os.environ.get("FM_PRIMARY_TEST_RIVAL_PID"),
+        }
+        command_name = "claude" if is_harness else "bash"
+        print({"stat=": "S", "comm=": command_name, "args=": command_name,
+               "ppid=": "1" if is_harness else claimant or "1"}.get(field, ""))
     sys.exit(0)
 
+state = json.loads(state_path.read_text())
 if len(args) < 2 or args[-2:] != ["--session", "fixture"]:
     raise SystemExit("fake Herdr refuses a missing or unexpected trailing session")
 args = args[:-2]
@@ -29,7 +39,9 @@ with open(os.environ["FM_PRIMARY_TEST_LOG"], "a") as log:
 
 
 def save():
-    state_path.write_text(json.dumps(state))
+    temporary = state_path.with_name(f"{state_path.name}.{os.getpid()}.tmp")
+    temporary.write_text(json.dumps(state))
+    temporary.replace(state_path)
 
 
 def emit(result):
@@ -56,7 +68,8 @@ def create(workspace, home):
 
 
 def public(pane):
-    return {k: v for k, v in pane.items() if k not in ("active", "kind", "status", "process")}
+    return {k: v for k, v in pane.items()
+            if k not in ("active", "kind", "status", "process", "process_pid", "registration_pending")}
 
 
 command = args[:2]
@@ -93,26 +106,52 @@ elif command in (["pane", "get"], ["pane", "process-info"], ["agent", "get"],
         state["gets"] = state.get("gets", 0) + 1
         if state.get("change_terminal") and state["gets"] >= 2:
             pane["terminal_id"] = "foreign-terminal"
+        exiting_claimant = state.get("exit_claimant_during_final_read")
+        if (
+            exiting_claimant is not None
+            and state["gets"] == 2
+            and exiting_claimant == pane.get("process_pid")
+        ):
+            os.kill(exiting_claimant, signal.SIGTERM)
+            for _ in range(200):
+                try:
+                    os.kill(exiting_claimant, 0)
+                except ProcessLookupError:
+                    break
+                time.sleep(0.01)
+            else:
+                raise SystemExit("fixture claimant did not exit")
         save()
         emit({"pane": public(pane)})
     elif command == ["pane", "process-info"]:
         process = pane.get("process", "claude" if pane["active"] else "bash")
+        process_pid = pane.get("process_pid", pid)
         emit({"type": "pane_process_info", "process_info": {
-            "pane_id": target, "shell_pid": pid, "foreground_process_group_id": pid,
-            "foreground_processes": [{"pid": pid, "name": process, "argv0": process,
+            "pane_id": target, "shell_pid": process_pid, "foreground_process_group_id": process_pid,
+            "foreground_processes": [{"pid": process_pid, "name": process, "argv0": process,
                                       "argv": [process], "cmdline": process}]}})
     elif command == ["agent", "get"]:
         if not pane["active"]:
             error("agent_not_found")
+        status = pane.get("status", "idle")
+        if pane.pop("registration_pending", False):
+            status = "unknown"
+            save()
         emit({"agent": {"agent": pane.get("kind", "claude"),
-                        "agent_status": pane.get("status", "idle")}})
+                        "agent_status": status}})
     elif command == ["pane", "run"]:
         state["submitted"] = args[3]
         if not state.get("stall"):
             pane["active"] = True
+            if state.get("registration_pending_once"):
+                pane["registration_pending"] = True
+            if state.get("launch_pid"):
+                pane["process_pid"] = state["launch_pid"]
             if state.get("launch_process"):
                 pane["process"] = state["launch_process"]
         save()
+        if state.get("lost_run_response"):
+            error("simulated_lost_run_response")
         emit({"type": "submitted"})
     else:
         if state.get("rename_fail_once"):

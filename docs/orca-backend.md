@@ -62,7 +62,8 @@ A scout still requires its report and completed decision inventory.
 A ship still refuses dirty or unlanded work.
 Before release, cleanup resolves the recorded Orca worktree id and verifies its path matches the recorded worktree path.
 A missing, unreadable, or mismatched identity preserves metadata and stops rather than deleting anything.
-After those checks, Firstmate closes the exact terminal and releases the exact worktree with Orca's worktree command.
+After those checks, Firstmate requests closure of the exact terminal and releases the exact worktree with Orca's worktree command.
+See [task temporary directories](agent-control.md#task-temporary-directories) for what happens to scratch files when Orca cannot confirm the stop.
 It never raw-deletes an Orca worktree.
 
 ## Active limits
