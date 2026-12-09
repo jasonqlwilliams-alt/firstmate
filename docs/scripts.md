@@ -39,6 +39,7 @@ Ask the worker to reissue the question with an unreserved key so it can enter `O
 | [`fm-backlog-handoff.sh`](../bin/fm-backlog-handoff.sh) | Move queued backlog items into a secondmate home; its header owns route-specific wake outcomes and retries |
 | `fm-backlog-receive.sh`  | Idempotently ingest one confined remote handoff outbox through tasks-axi             |
 | `fm-captain-hold.sh`     | Hold tasks for the captain, record the captain's answers, gate investigation completion, and report record divergence between the status log and the backlog |
+| `fm-packet-router-lib.sh` | Shared read of a home's configured Packet Router inbox setting |
 | `fm-urgent-alert.sh`     | Write one URGENT-ALERT packet into a configured Packet Router inbox, or no-op when this home has none |
 | `fm-decision-hold.sh`    | One-release compatibility shim mapping the retired decision commands onto fm-captain-hold.sh |
 | `fm-brief.sh`            | Scaffold ship (explicit `--mode`), scout, secondmate-charter, and Herdr-lab briefs, with Captain's intent and Firstmate spec subsections on ship/scout |
@@ -57,6 +58,7 @@ Ask the worker to reissue the question with an unreserved key so it can enter `O
 | [fm-session-lock-record-lib.sh](../bin/fm-session-lock-record-lib.sh) | Shared session-lock record, process liveness proof, and owner publication |
 | `fm-claude-stop-autoarm.sh` | Claude Stop `asyncRewake` hook owning watcher continuity with demand-gated six-hour renewal and single-flight exit-2 rewake (docs/watcher-continuity.md) |
 | `fm-turn-gap-check.sh`   | [Claude watcher-gap alert](watcher-continuity.md#claude-watcher-gap-alert) |
+| `fm-unfiled-work-check.sh` | [Claude unfiled-work alert](watcher-continuity.md#unfiled-work-alert) |
 | `fm-turnend-guard.sh`    | Shared primary turn-end guard predicate so no turn ends blind (docs/turnend-guard.md) |
 | `fm-turnend-guard-grok.sh` | Grok Stop-hook adapter for the primary turn-end guard                              |
 | `fm-kimi-turnend-hook.sh` | Surgically install or remove Kimi's guarded global crew turn-end hook                |
