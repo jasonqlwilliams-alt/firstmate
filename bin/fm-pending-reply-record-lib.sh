@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Read and locate durable pending-reply records and delivery markers.
+# Teardown can source this helper without loading the pending-reply lifecycle.
+# FM_PENDING_REPLY_DIR_OVERRIDE overrides the pending-replies directory in tests.
 
 # Directory holding durable pending-reply records for <state-dir>.
 fm_pending_reply_dir() {  # <state-dir>
