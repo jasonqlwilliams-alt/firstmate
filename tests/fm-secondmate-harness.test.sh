@@ -424,6 +424,7 @@ make_noop_tmux() {
   fm_test_track_task_tmps "$fakebin"
   cat > "$fakebin/tmux" <<'SH'
 #!/usr/bin/env bash
+fm_fake_tmux_dispatch "$@"
 case "${1:-}" in
   -V) printf 'tmux 3.2\n' ;;
   new-window) fm_fake_tmux_new_window "$0.windows" @1 "$@" ;;
@@ -668,6 +669,7 @@ test_spawn_cursor_secondmate_launches_with_its_primary_contract() {
   fakebin=$(make_launch_capturing_tmux "$w/tmux")
   cat > "$fakebin/timeout" <<'SH'
 #!/usr/bin/env bash
+while [ "${1:-}" = -k ] || [ "${1:-}" = -s ]; do shift 2; done
 shift
 exec "$@"
 SH
@@ -686,9 +688,9 @@ SH
     FM_STATE_OVERRIDE="$w/home/state" FM_DATA_OVERRIDE="$w/home/data" \
     FM_PROJECTS_OVERRIDE="$w/home/projects" FM_CONFIG_OVERRIDE="$w/home/config" \
     FM_SPAWN_NO_GUARD=1 FM_FAKE_LAUNCH_LOG="$launchlog" FM_FAKE_PANE_PATH="$sm" \
-    "$ROOT/bin/fm-spawn.sh" sm "$sm" --secondmate >/dev/null 2>&1 || rc=$?
+    "$ROOT/bin/fm-spawn.sh" sm "$sm" --secondmate >"$w/spawn.log" 2>&1 || rc=$?
 
-  [ "$rc" -eq 0 ] || fail "cursor secondmate spawn with an allowlisted model should succeed"
+  [ "$rc" -eq 0 ] || fail "cursor secondmate spawn with an allowlisted model should succeed: $(cat "$w/spawn.log")"
   meta="$w/home/state/sm.meta"
   [ "$(meta_field "$meta" harness)" = cursor ] || fail "a cursor secondmate must record its own harness"
   [ "$(meta_field "$meta" kind)" = secondmate ] || fail "a cursor secondmate must record kind=secondmate"
@@ -726,6 +728,7 @@ make_launch_capturing_tmux() {
   cat > "$fakebin/tmux" <<'SH'
 #!/usr/bin/env bash
 set -u
+fm_fake_tmux_dispatch "$@"
 case "$*" in
   *"#{pane_current_path}"*) printf '%s\n' "${FM_FAKE_PANE_PATH:-}"; exit 0 ;;
 esac
@@ -1159,23 +1162,31 @@ SH
   # FM_FAKE_TMUX_LOG / FM_FAKE_TMUX_FAIL_LITERAL for reread-nudge assertions.
   cat > "$fakebin/tmux" <<'SH'
 #!/usr/bin/env bash
+fm_fake_tmux_dispatch "$@"
 if [ -n "${FM_FAKE_TMUX_LOG:-}" ]; then
   printf '%s\n' "$*" >> "$FM_FAKE_TMUX_LOG"
 fi
 fixture_windows() {
-  sed -n 's/^window=//p' "${FM_HOME:?}"/state/*.meta
+  if [ -n "${FM_FAKE_TMUX_INVENTORY:-}" ]; then
+    cat "$FM_FAKE_TMUX_INVENTORY"
+  else
+    sed -n 's/^window=//p' "${FM_HOME:?}"/state/*.meta | awk '{ print "@" NR " " $0 }'
+  fi
 }
 case "$*" in
   list-windows*)
     case "$*" in
       *'#{window_id}'*)
-        fixture_windows | awk '{ print "@" NR " " $0 }' | fm_fake_tmux_window_ids "$@" ;;
+        fixture_windows | fm_fake_tmux_window_ids "$@" ;;
       *) fixture_windows | cut -d: -f2- ;;
     esac
     exit 0
     ;;
   list-panes*)
-    fixture_windows | awk -v target="$3" '"@" NR == target { print "%" NR; found = 1 } END { exit !found }'
+    fixture_windows | awk -v target="$3" '
+      substr($1, 2) == substr(target, 2) { print "%" substr($1, 2); found = 1 }
+      END { exit !found }
+    '
     exit $?
     ;;
   *display-message*'#{pane_current_command}'*) printf '%s\n' codex; exit 0 ;;
@@ -1910,7 +1921,8 @@ test_config_reread_per_home_changed_sets_and_exact_bytes() {
   record_live_watcher_fixture "$w/home"
   log="$w/config-reread-per-home.tmux.log"
   err="$w/config-reread-per-home.err"
-  out=$(run_config_push "$w" "$log" 2>"$err"); status=$?
+  printf '%s\n' '@42 firstmate:fm-beta' '@17 firstmate:fm-alpha' > "$w/tmux.inventory"
+  out=$(FM_FAKE_TMUX_INVENTORY="$w/tmux.inventory" run_config_push "$w" "$log" 2>"$err"); status=$?
   expect_code 0 "$status" "per-home reread config push should succeed"
   [ ! -s "$err" ] || fail "unexpected stderr: $(cat "$err")"
 
@@ -1990,8 +2002,7 @@ test_config_reread_per_home_changed_sets_and_exact_bytes() {
   assert_not_contains "$(inbox_stream "$w/home/state" alpha)" '"harness": "grok"' "sent message must not inline multiline JSON"
   assert_not_contains "$(inbox_stream "$w/home/state" alpha)" "Default worker" "sent message must not summarize"
   [ "$(grep -c '^send-keys ' "$log")" -eq 4 ] || fail "config reread should type and submit exactly two doorbells"
-  for id in alpha beta; do
-    target="firstmate:fm-$id"
+  while read -r id target; do
     inbox=$(cd "$w/home/state/$id.inbox" && pwd) || fail "$id inbox was not created"
     quoted_inbox=$(printf '%s' "$inbox" | sed "s/'/'\\\\''/g")
     expected=$(printf '%s\n' \
@@ -1999,7 +2010,10 @@ test_config_reread_per_home_changed_sets_and_exact_bytes() {
       "send-keys -t $target Enter")
     actual=$(grep -F "send-keys -t $target " "$log")
     [ "$actual" = "$expected" ] || fail "$id should receive only its inbox doorbell followed by Enter: $actual"
-  done
+  done <<'ROWS'
+alpha %17
+beta %42
+ROWS
   pass "B15 config reread is per-home, exact-byte, ordered, and pointer-only"
 }
 
@@ -2322,14 +2336,10 @@ test_config_reread_serializes_concurrent_pushes() {
   log="$w/config-reread-serialized.tmux.log"
   cat > "$fakebin/tmux" <<SH
 #!/usr/bin/env bash
-case "\$*" in
-  *send-keys*)
-    if (set -o noclobber; : > "$marker") 2>/dev/null; then
-      : > "$entered"
-      sleep 1
-    fi
-    ;;
-esac
+if fm_fake_tmux_send_args "\$@" && (set -o noclobber; : > "$marker") 2>/dev/null; then
+  : > "$entered"
+  sleep 1
+fi
 exec "$fakebin/tmux.real" "\$@"
 SH
   chmod +x "$fakebin/tmux"
@@ -2458,8 +2468,9 @@ SH
 }
 
 test_config_reread_stops_after_failed_generation() {
-  local w fakebin state_real old new report log out status
+  local w fakebin state_real old new report real_mv rejected out status inbox
   w=$(new_world config-reread-order)
+  add_sm_worktree "$w" sm HEAD
   mkdir -p "$w/sm/state"
   state_real=$(cd "$w/sm/state" && pwd -P)
   old="$state_real/.fm-inherited-config-reread.0000-fail"
@@ -2472,25 +2483,33 @@ test_config_reread_stops_after_failed_generation() {
   fm_config_reread_mark_pending "$new" "$new.pending" \
     || fail "could not mark newer generation pending"
   fakebin=$(make_fake_toolchain "$w")
-  mv "$fakebin/tmux" "$fakebin/tmux.real"
-  cat > "$fakebin/tmux" <<SH
+  real_mv=$(command -v mv)
+  rejected="$w/older-inbox-publish-rejected"
+  cat > "$fakebin/mv" <<SH
 #!/usr/bin/env bash
-case "\$*" in
-  *send-keys*'.0000-fail'*) exit 1 ;;
+case "\${2:-}" in
+  */sm.inbox/*.msg)
+    if grep -Fq -- $(printf '%q' "CONFIG_REREAD: $old") "\$1"; then
+      : > $(printf '%q' "$rejected")
+      exit 1
+    fi
+    ;;
 esac
-exec "$fakebin/tmux.real" "\$@"
+exec "$real_mv" "\$@"
 SH
-  chmod +x "$fakebin/tmux"
+  chmod +x "$fakebin/mv"
   report="$w/empty-reread.report"
   : > "$report"
-  log="$w/config-reread-order.tmux.log"
   out=$(PATH="$fakebin:$BASE_PATH" FM_HOME="$w/home" FM_ROOT_OVERRIDE="$ROOT" \
-    FM_SEND_SETTLE=0 FM_FAKE_TMUX_LOG="$log" \
+    FM_SEND_SETTLE=0 \
     fm_config_send_reread_nudge sm "$w/sm" "$report" 2>&1); status=$?
-  expect_code 1 "$status" "an older failed generation should remain diagnostic"
+  expect_code 1 "$status" "an older failed generation should remain diagnostic: $out"
   assert_contains "$out" "CONFIG_REREAD: secondmate sm: send failed" \
     "older generation failure diagnostic missing"
-  assert_not_contains "$(cat "$log" 2>/dev/null || true)" ".0001-new" \
+  assert_present "$rejected" "the older generation did not fail at inbox publication"
+  inbox=$(inbox_stream "$w/home/state" sm)
+  assert_not_contains "$inbox" "CONFIG_REREAD: $old" "the failed older generation reached the inbox"
+  assert_not_contains "$inbox" "CONFIG_REREAD: $new" \
     "newer generation was delivered after an older failure"
   assert_present "$old.pending" "older failed generation lost its retry marker"
   assert_present "$new.pending" "newer generation was sent after an older failure"

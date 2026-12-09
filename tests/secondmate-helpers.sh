@@ -26,6 +26,7 @@ make_fake_tmux() {
   cat > "$fakebin/tmux" <<'SH'
 #!/usr/bin/env bash
 set -u
+fm_fake_tmux_dispatch "$@"
 case "${1:-}" in
   -V) printf 'tmux 3.2\n'; exit 0 ;;
   has-session|new-session|new-window|send-keys|kill-window)
@@ -33,6 +34,14 @@ case "${1:-}" in
     case "$1" in
       new-window) fm_fake_tmux_new_window "$0.windows" @100 "$@" ;;
       kill-window) rm -f "$0.windows" ;;
+      send-keys)
+        if [ -n "${FM_FAKE_TMUX_COMPOSER:-}" ]; then
+          case "${4:-}" in
+            -l) printf '%s\n' "$5" > "$0.pending" ;;
+            Enter) rm -f "$0.pending" ;;
+          esac
+        fi
+        ;;
     esac
     exit 0
     ;;
@@ -47,7 +56,7 @@ case "${1:-}" in
     exit 0
     ;;
   list-windows)
-    if [ -r "$0.close-windows" ] && [ "$#" = 5 ] && [ "$2 $3 $4" = '-t =firstmate: -F' ]; then
+    if [ -r "$0.close-windows" ] && [ "$#" = 5 ] && [ "$2 $3 $4" = '-t $1: -F' ]; then
       count=$(awk 'END { print NR }' "$0.close-windows")
       while read -r name number; do
         if [[ "$5" == *"$name"* ]]; then
@@ -70,7 +79,14 @@ case "${1:-}" in
       [ -n "$recorded" ] || continue
       n=$((n + 1))
       if [ -z "$session" ]; then
-        printf '%s\n' "$recorded"
+        if [ "$ids" = 1 ]; then
+          case "$recorded" in
+            *:*) printf '@%s %s\n' "$n" "$recorded" ;;
+            *) printf '@%s firstmate:%s\n' "$n" "$recorded" ;;
+          esac
+        else
+          printf '%s\n' "$recorded"
+        fi
         continue
       fi
       case "$recorded" in
@@ -87,25 +103,36 @@ case "${1:-}" in
     exit 0
     ;;
   list-panes)
-    if [ "${3:-}" = @100 ] && [ -f "$0.windows" ]; then
+    if [[ "${3:-}" = @100 || "${3:-}" = %100 ]] && [ -f "$0.windows" ]; then
       printf '%%100\n'
       exit 0
     fi
     printf '%s\n' "${FM_FAKE_TMUX_WINDOW:-}" | awk -v target="${3:-}" '
-      length { n++; if ("@" n == target || $0 == target) present=1 }
+      length { n++; if ("@" n == target || "%" n == target || $0 == target) present=1 }
       END { exit !present }
     '
     ;;
   display-message)
     case "$*" in
-      *'#{cursor_y}'*) printf '0\n' ;;
+      *'#{cursor_y}'*)
+        if [ -n "${FM_FAKE_TMUX_COMPOSER:-}" ]; then printf '1\n'; else printf '0\n'; fi
+        ;;
+      *'#{pane_current_command}'*)
+        printf '%s\n' "${FM_FAKE_TMUX_COMPOSER:-firstmate}"
+        ;;
       *) printf 'firstmate\n' ;;
     esac
     exit 0
     ;;
   capture-pane)
     printf '%s\n' "$*" >> "$FM_FAKE_TMUX_LOG"
-    cat "$FM_FAKE_TMUX_CAPTURE"
+    if [ -n "${FM_FAKE_TMUX_COMPOSER:-}" ]; then
+      composer=
+      [ ! -f "$0.pending" ] || composer=$(cat "$0.pending")
+      printf '────────────────────────\n❯ %s\n────────────────────────\n' "$composer"
+    else
+      cat "$FM_FAKE_TMUX_CAPTURE"
+    fi
     exit 0
     ;;
 esac

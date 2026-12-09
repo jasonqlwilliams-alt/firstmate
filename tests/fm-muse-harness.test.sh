@@ -74,6 +74,13 @@ make_spawn_fakebin() {
 #!/usr/bin/env bash
 set -u
 session=${FM_FAKE_MUSE_SESSION:-firstmate}
+FM_FAKE_TMUX_SESSION_NAME=$session
+if [ -n "${FM_FAKE_MUSE_TMUX_LOG:-}" ]; then
+  case "${1:-}" in
+    -V|list-sessions|show-environment) printf '%s\n' "$1" >> "$FM_FAKE_MUSE_TMUX_LOG" ;;
+  esac
+fi
+fm_fake_tmux_dispatch "$@"
 case "$*" in
   *"#{pane_current_path}"*) printf '%s\n' "${FM_FAKE_PANE_PATH:-}"; exit 0 ;;
 esac
@@ -87,7 +94,7 @@ case "${1:-}" in
     ;;
   show-environment)
     case "$3" in
-      "=$session:"|"$session"|firstmate) ;;
+      '$1'|"=$session:"|"$session"|firstmate) ;;
       *) exit 1 ;;
     esac
     [ "${FM_FAKE_WORKER_META_KEY:-}" = present ] || exit 1
@@ -165,6 +172,7 @@ run_muse_spawn() {  # <home> <proj> <wt> <fakebin> <id> [extra args...]
     FM_PROJECTS_OVERRIDE="$home/projects" FM_CONFIG_OVERRIDE="$home/config" \
     FM_SPAWN_NO_GUARD=1 FM_FAKE_PANE_PATH="$wt" TMUX="${FM_TEST_MUSE_TMUX-fake,1,0}" \
     FM_FAKE_MUSE_SESSION="${FM_TEST_MUSE_SESSION:-firstmate}" \
+    FM_FAKE_MUSE_TMUX_LOG="$home/tmux-preflight.log" \
     FM_FAKE_LAUNCH_LOG="$home/launch.log" \
     FM_FAKE_MUSE_EXECUTABLE="$fakebin/muse" \
     FM_FAKE_MUSE_VERSIONED="$fakebin/muse-bin-test-version" \
@@ -369,7 +377,9 @@ EOF
     --mode no-mistakes --yolo off >/dev/null
   status=$?
   expect_code 0 "$status" "muse spawn should accept a stored credential"
-  pass "muse spawn accepts a stored credential without META_API_KEY"
+  [ "$(cat "$home/tmux-preflight.log")" = $'-V\nlist-sessions' ] \
+    || fail "the stored credential must leave session discovery to window placement"
+  pass "muse uses stored credentials before discovering the tmux destination"
 }
 
 test_spawn_checks_credentials_in_its_destination_session() {
@@ -386,6 +396,8 @@ EOF
     if [ "$expected" -eq 0 ]; then
       grep -Fxq "window=$session:fm-$id" "$home/state/$id.meta" \
         || fail "Muse did not launch in the session that holds its key"
+      grep -Fxq "@1 $session:fm-$id" "$fakebin/tmux.windows" \
+        || fail "the allocated window and task record name different sessions"
     else
       assert_contains "$out" "no worker-reachable credential" "a neighbour's key must not satisfy preflight"
       assert_absent "$fakebin/tmux.windows" "Muse allocated a worker without a destination credential"
@@ -397,6 +409,51 @@ attached-session|fake,1,0|firstmate-lab|0
 ROWS
   pass "Muse fresh spawn checks credentials in the session that receives the worker"
 }
+
+test_spawn_places_worker_in_an_id_shaped_session() (
+  local rec case_dir home proj wt fakebin id real_tmux socket decoy_id launcher session_id launch_env out status
+  real_tmux=$(command -v tmux) || { printf 'skip: tmux not found for Muse session placement\n'; return 0; }
+  rec=$(make_spawn_case id-shaped-session)
+  IFS='|' read -r case_dir home proj wt fakebin id <<EOF
+$rec
+EOF
+  socket="$TMP_ROOT/muse-placement.sock"
+  unset TMUX TMUX_PANE META_API_KEY
+  trap '"$real_tmux" -S "$socket" kill-server 2>/dev/null || true' EXIT
+  decoy_id=$(HOME="$home" "$real_tmux" -S "$socket" -f /dev/null new-session -dP -F '#{session_id}' \
+    -s decoy -n decoy -c "$proj" /bin/bash --noprofile --norc) || fail 'could not create the decoy session'
+  "$real_tmux" -S "$socket" set-option -g default-shell "$BASH" || fail 'could not set the fixture shell'
+  "$real_tmux" -S "$socket" set-option -g default-command 'exec bash --noprofile --norc' || fail 'could not set the fixture command'
+  launcher=$("$real_tmux" -S "$socket" new-session -dP -F '#{pane_id}' -s "$decoy_id" -n initial -c "$proj") \
+    || fail 'could not create a session named for the decoy ID'
+  session_id=$("$real_tmux" -S "$socket" display-message -p -t "$launcher" '#{session_id}')
+  launch_env=$("$real_tmux" -S "$socket" display-message -p -t "$launcher" '#{socket_path},#{pid}')
+  [ "$("$real_tmux" -S "$socket" list-windows -t "=$decoy_id:" -F '#{window_name}')" = decoy ] \
+    || fail 'native placement must resolve the ID-shaped name to the decoy session'
+  "$real_tmux" -S "$socket" set-environment -t "$session_id" META_API_KEY fixture-key \
+    || fail 'could not set the credential in the literal destination'
+  "$real_tmux" -S "$socket" set-environment -g PATH "$fakebin:$PATH" || fail 'could not set the worker PATH'
+  "$real_tmux" -S "$socket" set-environment -g FM_TREEHOUSE_TEST_SLOT "$wt" || fail 'could not set the fixture slot'
+  cat > "$fakebin/tmux" <<SH
+#!/usr/bin/env bash
+exec "$real_tmux" -S "$socket" "\$@"
+SH
+  cat > "$fakebin/treehouse" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$FM_TREEHOUSE_TEST_SLOT"
+SH
+  out=$(FM_TEST_MUSE_KEY='' FM_TEST_MUSE_TMUX="$launch_env,${session_id#\$}" TMUX_PANE="$launcher" \
+    run_muse_spawn "$home" "$proj" "$wt" "$fakebin" "$id" --backend tmux --mode no-mistakes --yolo off)
+  status=$?
+  expect_code 0 "$status" "Muse spawn must use the session with the credential: $out"
+  [ "$("$real_tmux" -S "$socket" list-windows -t "$session_id:" -F '#{window_name}')" = "initial"$'\n'"fm-$id" ] \
+    || fail 'the literal session did not receive the Muse worker'
+  [ "$("$real_tmux" -S "$socket" list-windows -t "$decoy_id:" -F '#{window_name}')" = decoy ] \
+    || fail 'the decoy session received a Muse worker'
+  grep -Fxq "window=$decoy_id:fm-$id" "$home/state/$id.meta" \
+    || fail 'the task record did not name the literal session'
+  pass 'Muse checks the credential and creates its worker in the literal ID-shaped session'
+)
 
 test_spawn_resolves_relative_xdg_roots() {
   local rec case_dir home proj wt fakebin id caller resolved_caller launch binding out status
@@ -495,11 +552,12 @@ make_send_case() {  # <name> <harness>
   cat > "$fakebin/tmux" <<'SH'
 #!/usr/bin/env bash
 set -u
+fm_fake_tmux_dispatch "$@"
 case "${1:-}" in
   display-message) printf 'fakepane\n'; exit 0 ;;
   has-session) exit 0 ;;
   list-windows) printf '@1 %s\n' "$FM_FAKE_TMUX_WINDOW" | fm_fake_tmux_window_ids "$@"; exit 0 ;;
-  list-panes) [ "${3:-}" = @1 ] || exit 1; printf '%%1\n'; exit 0 ;;
+  list-panes) [[ "${3:-}" = @1 || "${3:-}" = %1 ]] || exit 1; printf '%%1\n'; exit 0 ;;
   send-keys)
     shift
     printf '%s\n' "$*" >> "$FM_FAKE_KEY_LOG"
@@ -536,7 +594,7 @@ EOF
     out=$(run_send_key "$home" "$fakebin" "$id" "$key" "$keylog")
     status=$?
     expect_code 0 "$status" "muse $key send should succeed: $out"
-    [ "$(cat "$keylog")" = "$(printf '%s\n' "-t fm-send:fm-$id $key" "-t fm-send:fm-$id C-u")" ] \
+    [ "$(cat "$keylog")" = "$(printf '%s\n' "-t %1 $key" "-t %1 C-u")" ] \
       || fail "$key should reach the recorded Muse window before C-u"
   done
   pass "every accepted muse Escape alias clears the restored composer"
@@ -552,7 +610,7 @@ EOF
   : > "$keylog"
   run_send_key "$home" "$fakebin" "$id" Escape "$keylog" >/dev/null \
     || fail "Codex Escape should succeed"
-  [ "$(cat "$keylog")" = "-t fm-send:fm-$id Escape" ] \
+  [ "$(cat "$keylog")" = "-t %1 Escape" ] \
     || fail "Codex should receive only Escape in its recorded window"
   pass "the composer clear is scoped to muse and does not touch other adapters"
 }
@@ -567,11 +625,11 @@ $rec
 EOF
   keylog="$case_dir/keys.log"
   : > "$keylog"
-  out=$(FM_FAKE_KEY_FAIL="-t fm-send:fm-$id C-u" run_send_key "$home" "$fakebin" "$id" Escape "$keylog")
+  out=$(FM_FAKE_KEY_FAIL="-t %1 C-u" run_send_key "$home" "$fakebin" "$id" Escape "$keylog")
   status=$?
   [ "$status" -ne 0 ] || fail "a failed muse composer clear was reported as success"
   assert_contains "$out" "could not be cleared" "the failed clear did not explain the pane state"
-  [ "$(cat "$keylog")" = "$(printf '%s\n' "-t fm-send:fm-$id Escape" "-t fm-send:fm-$id C-u")" ] \
+  [ "$(cat "$keylog")" = "$(printf '%s\n' "-t %1 Escape" "-t %1 C-u")" ] \
     || fail "the failed clear should follow Escape to the recorded Muse window"
   pass "a failed muse composer clear fails loudly instead of leaving stale input"
 }
@@ -997,6 +1055,7 @@ test_spawn_refuses_without_credential
 test_spawn_refuses_caller_only_environment_credential
 test_spawn_accepts_stored_credential
 test_spawn_checks_credentials_in_its_destination_session
+test_spawn_places_worker_in_an_id_shaped_session || exit $?
 test_spawn_resolves_relative_xdg_roots
 test_spawn_refuses_secondmate
 test_spawn_writes_busy_binding_and_teardown_removes_it

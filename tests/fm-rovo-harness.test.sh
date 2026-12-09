@@ -29,6 +29,12 @@ make_rovo_fakebin() {
   cat > "$fakebin/tmux" <<'SH'
 #!/usr/bin/env bash
 set -u
+if [ "$1" = if-shell ] && [[ ${6:-} = 'kill-window -t '* ]]; then
+  fm_fake_tmux_if_shell_kill "$0.windows" "$@" || exit $?
+  if [ ! -s "$0.windows" ]; then printf 'closed\n' > "$FM_FAKE_ROVO_STATE"; fi
+  exit 0
+fi
+fm_fake_tmux_dispatch "$@"
 printf '%s\n' "$*" >> "$FM_FAKE_TMUX_CALL_LOG"
 state=$(cat "$FM_FAKE_ROVO_STATE" 2>/dev/null || true)
 fake_screen() {
@@ -63,13 +69,19 @@ case "${1:-}" in
   -V) printf 'tmux 3.2\n'; exit 0 ;;
   display-message) printf 'firstmate\n'; exit 0 ;;
   list-windows)
-    case "$*" in
-      *window_id*)
-        sed -n 's/^new-window .*-n \([^ ]*\).*/\1/p' "$FM_FAKE_TMUX_CALL_LOG" | awk '{ print "@" NR " firstmate:" $0 }' | fm_fake_tmux_window_ids "$@" ;;
-    esac
+    if [[ "$*" = *window_id* ]] && [ -f "$0.windows" ]; then
+      fm_fake_tmux_window_ids "$@" < "$0.windows"
+    fi
     exit 0 ;;
-  new-window) printf '@1\n'; exit 0 ;;
-  has-session|new-session|kill-window) exit 0 ;;
+  new-window) fm_fake_tmux_new_window "$0.windows" @1 "$@"; exit $? ;;
+  has-session|new-session) exit 0 ;;
+  kill-window)
+    target=${3:-}
+    case "$target" in %*) target="@${target#%}" ;; esac
+    awk -v target="${target//=/}" '$1 != target && $2 != target' "$0.windows" > "$0.remaining" || exit 1
+    mv "$0.remaining" "$0.windows" || exit 1
+    if [ ! -s "$0.windows" ]; then printf 'closed\n' > "$FM_FAKE_ROVO_STATE"; fi
+    exit 0 ;;
   send-keys)
     prev=
     literal=
@@ -94,6 +106,14 @@ case "${1:-}" in
       *' Enter '*)
         case "$state" in
           launched)
+            if [ -n "${FM_FAKE_ROVO_REPLACE_ROUTE_ON_LAUNCH:-}" ]; then
+              awk -v route="$FM_FAKE_ROVO_REPLACE_ROUTE_ON_LAUNCH" '
+                $1 == "@1" { $2 = "firstmate:diagnostics" }
+                $1 == "@2" { $2 = route }
+                { print }
+              ' "$0.windows" > "$0.remaining" || exit 1
+              mv "$0.remaining" "$0.windows" || exit 1
+            fi
             if [ "${FM_FAKE_ROVO_READY:-yes}" = yes ]; then
               printf 'ready\n' > "$FM_FAKE_ROVO_STATE"
             fi
@@ -312,9 +332,28 @@ test_rovo_readiness_gate_precedes_pointer() {
   assert_grep 'failed: rovo did not show a verified ready signal' "$HOME_DIR/state/$id.status" \
     "rovo readiness failure did not leave a supervisor-visible failure"
   [ ! -s "$CASE_DIR/pointer.log" ] || fail "rovo pointer was sent before an observable ready signal"
-  grep -q "kill-window.*fm-$id" "$CASE_DIR/tmux-calls.log" \
+  grep -Fxq closed "$CASE_DIR/rovo.state" \
     || fail "a failed rovo readiness gate must tear down the exact endpoint it created instead of leaking an orphaned --yolo process"
   pass "fm-spawn: rovo never sends the brief pointer before an observable ready signal, and tears down the created endpoint on failure"
+}
+
+test_rovo_readiness_failure_leaves_both_windows_open() {
+  local id rec out route rc=0
+  id="rovo-renamed-z8-$$"
+  route="firstmate:fm-$id"
+  rec=$(make_spawn_case renamed "$id")
+  read_spawn_record "$rec"
+  printf '@2 firstmate:standby\n' > "$FAKEBIN_DIR/tmux.windows"
+  out=$(FM_FAKE_ROVO_READY=no FM_FAKE_ROVO_REPLACE_ROUTE_ON_LAUNCH="$route" run_spawn \
+    "$CASE_DIR" "$HOME_DIR" "$PROJ_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$id") || rc=$?
+  expect_code 1 "$rc" "rovo spawn should fail after readiness times out: $out"
+  assert_contains "$out" "rovo did not show a verified ready signal" "rovo did not reach the readiness gate"
+  assert_absent "$HOME_DIR/state/$id.meta" "failed rovo spawn retained its task record"
+  grep -Fxq '@1 firstmate:diagnostics' "$FAKEBIN_DIR/tmux.windows" \
+    || fail "failed rovo spawn closed the renamed window"
+  grep -Fxq "@2 $route" "$FAKEBIN_DIR/tmux.windows" \
+    || fail "failed rovo spawn closed the standby window that took over the route"
+  pass "fm-spawn: a failed rovo readiness gate leaves both windows open after route replacement"
 }
 
 test_rovo_unconfirmed_delivery_fails_loudly() {
@@ -333,7 +372,7 @@ test_rovo_unconfirmed_delivery_fails_loudly() {
     "unconfirmed rovo delivery lacked a loud diagnostic"
   assert_grep 'failed: rovo brief pointer delivery was not confirmed' "$HOME_DIR/state/$id.status" \
     "unconfirmed rovo delivery did not leave a supervisor-visible failure"
-  grep -q "kill-window.*fm-$id" "$CASE_DIR/tmux-calls.log" \
+  grep -Fxq closed "$CASE_DIR/rovo.state" \
     || fail "an unconfirmed rovo delivery must tear down the exact endpoint it created instead of leaking an orphaned --yolo process"
   pass "fm-spawn: rovo treats a silent pointer drop as a failed spawn, and tears down the created endpoint"
 }
@@ -480,6 +519,7 @@ test_rovo_launch_then_send_is_verified
 test_rovo_effort_xhigh_is_recorded_but_omitted
 test_rovo_effort_high_sets_config_override
 test_rovo_readiness_gate_precedes_pointer
+test_rovo_readiness_failure_leaves_both_windows_open
 test_rovo_unconfirmed_delivery_fails_loudly
 test_rovo_missing_binary_refuses_before_pane_creation
 test_rovo_secondmate_is_refused

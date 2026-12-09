@@ -326,7 +326,8 @@ fm_task_inbox_doorbell_line() {  # <record-path> [harness]
 # Returns:
 #   0 rang: typed and one Enter sent
 #   1 refused before typing: the screen or Claude lifecycle lock did not allow typing
-#   2 the notice could not be built or the backend send failed
+#   2 the tmux binding was inconclusive, the notice could not be built, or the
+#     backend send failed
 #   3 the endpoint is positively dead or missing (nothing typed; recovery owns
 #     the record)
 #   4 refused: the Codex global-update picker is on screen; no Enter was sent
@@ -338,12 +339,15 @@ fm_task_inbox_doorbell_line() {  # <record-path> [harness]
 # delivery signal, and every refusal leaves the durable record for the
 # watcher's ladder, which counts it as an attempt and escalates a record that
 # stays unread as a stuck steer (fm_task_inbox_due_action).
-fm_task_inbox_ring() {  # <backend> <target> <record-path> [expected-label] [harness] [meta]
-  if [ "$(fm_control_harness_family "${5:-}" || true)" = claude ]; then
-    fm_control_with_claude_input_lock "${6:-}" "$1" "$2" \
-      _fm_task_inbox_ring "$1" "$2" "$3" "${4:-}" claude
+# The watcher can reuse its operation target after the busy check. The Claude
+# lifecycle lock still verifies the recorded target against metadata.
+fm_task_inbox_ring() {  # <backend> <target> <record-path> [expected-label] [harness] [meta] [operation-target]
+  local backend=$1 target=$2 rec=$3 label=${4:-} harness=${5:-} bound_target=${7:-}
+  if [ "$(fm_control_harness_family "$harness" || true)" = claude ]; then
+    fm_control_with_claude_input_lock "${6:-}" "$backend" "$target" \
+      _fm_task_inbox_ring "$backend" "${bound_target:-$target}" "$rec" "$label" claude
   else
-    _fm_task_inbox_ring "$@"
+    _fm_task_inbox_ring "$backend" "${bound_target:-$target}" "$rec" "$label" "$harness"
   fi
 }
 
@@ -351,6 +355,16 @@ _fm_task_inbox_ring() {
   local backend=$1 target=$2 rec=$3 label=${4:-} harness=${5:-} line screen state i=0 strict=0
   local -a probe=(fm_backend_agent_state)
   case "$harness" in claude|codex|rovo|agy) strict=1 ;; esac
+  if [ "$backend" = tmux ]; then
+    fm_backend_source tmux || return 2
+    if target=$(fm_tmux_exact_target "$target" 2>/dev/null); then
+      :
+    elif [ "$?" -eq 1 ]; then
+      return 3
+    else
+      return 2
+    fi
+  fi
   [ "$harness" != claude ] || probe=(fm_backend_run_timed "$FM_COMPOSER_CLAUDE_READ_MS" "${probe[@]}")
   state=$("${probe[@]}" "$backend" "$target" 2>/dev/null) || [ "$harness" != claude ] || return 1
   case "$state" in

@@ -479,9 +479,11 @@ printf ' <%s>' "\$@" >> "\${FM_RUNTIME_LOG:?}"
 printf '\n' >> "\${FM_RUNTIME_LOG:?}"
 cd '$dir'
 if [ "\${1:-}" = list-windows ]; then
-  for arg in "\$@"; do
-    [ "\$arg" != -f ] || exit 1
-  done
+  if [ "\${FM_TEST_TMUX_DIRECT_KILL:-}" != 1 ]; then
+    for arg in "\$@"; do
+      [ "\$arg" != -f ] || exit 1
+    done
+  fi
   if [ -n "\${FM_TEST_TMUX_BLANK_WINDOW:-}" ]; then
     inventory=\$('$REAL_TMUX' -S '$socket' "\$@")
     awk -v id="\$FM_TEST_TMUX_BLANK_WINDOW" '
@@ -555,7 +557,7 @@ SH
 
   "$REAL_TMUX" -S "$socket" new-window -d -t "=$session:" -n "$prefix_survivor" 'exec sleep 60'
   # shellcheck disable=SC2016 # $1 and $2 expand inside the isolated child shell.
-  env -u TMUX -u TMUX_PANE FM_TEST_TMUX_SOCKET="$socket_id" FM_RUNTIME_LOG="$dir/runtime.log" \
+  env -u TMUX -u TMUX_PANE FM_TEST_TMUX_DIRECT_KILL=1 FM_TEST_TMUX_SOCKET="$socket_id" FM_RUNTIME_LOG="$dir/runtime.log" \
     PATH="$dir/fakebin:$PATH" bash -c \
     '. "$1/bin/fm-backend.sh"; fm_backend_source tmux; fm_backend_tmux_kill "$2"' _ "$ROOT" "$session:$prefix_target"
   isolated_tmux_window_exists "$dir" "$socket" "$session" "$prefix_survivor" \
@@ -1055,6 +1057,7 @@ test_retire_stale_record_drops_the_unheld_copy_without_touching_the_slot() {
   claim_pool_slot "$dir" "$id" "$dir/home"
   cat > "$dir/fakebin/tmux" <<SH
 #!/usr/bin/env bash
+fm_fake_tmux_dispatch "\$@"
 printf 'tmux' >> "\${FM_RUNTIME_LOG:?}"
 printf ' <%s>' "\$@" >> "\${FM_RUNTIME_LOG:?}"
 printf '\\n' >> "\${FM_RUNTIME_LOG:?}"
@@ -1067,7 +1070,7 @@ case "\${1:-}" in
   display-message)
     for a in "\$@"; do
       case "\$a" in
-        *pane_current_command*) [ "\${4:-}" = @1 ] || exit 1; printf 'claude\\n'; exit 0 ;;
+        *pane_current_command*) [[ "\${3:-}" = %1 || "\${4:-}" = @1 ]] || exit 1; printf 'claude\\n'; exit 0 ;;
       esac
     done
     printf 'fakepane\\n'; exit 0 ;;
@@ -1166,6 +1169,24 @@ test_retire_stale_record_transfers_a_cross_home_claiming_dead_record() {
   assert_contains "$(cat "$dir/stderr")" "still has a live record" \
     "orphaned-claim release should refuse a claiming record that still exists"
 
+  cat > "$dir/fakebin/tmux" <<SH
+#!/usr/bin/env bash
+fm_fake_tmux_dispatch "\$@"
+replacement='$dir/replacement-window'
+case "\${1:-}" in
+  list-windows)
+    if [ -f "\$replacement" ]; then
+      : > '$dir/replacement-lookup'
+      printf '%s\n' '@29:1:\$1:fm-$id:2147483647:%29:/dev/ttys029:|1'
+    else
+      : > "\$replacement"
+    fi
+    ;;
+  if-shell|kill-window)
+    rm -f -- "\$replacement"
+    ;;
+esac
+SH
   : > "$dir/runtime.log"
   set +e
   run_teardown "$dir" "$id" --force --retire-stale-record \
@@ -1174,6 +1195,8 @@ test_retire_stale_record_transfers_a_cross_home_claiming_dead_record() {
   set -e
   [ "$rc" -eq 0 ] || fail "retiring a claiming dead record occupied by another home failed: $(cat "$dir/stderr")"
   kill -0 "$worker" 2>/dev/null || fail "cross-home claiming-record retire killed the occupying worker"
+  assert_present "$dir/replacement-window" "retiring the absent owner closed a replacement with the same window name"
+  assert_absent "$dir/replacement-lookup" "retiring the absent owner re-resolved its window name for closing"
   assert_absent "$dir/home/state/$id.meta" "cross-home claiming-record retire left the dead record"
   assert_present "$second_home/state/$other.meta" \
     "cross-home claiming-record retire removed the occupying home's record"
