@@ -37,7 +37,6 @@ fi
 target=github.com/$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
 limit=10000
 seen=()
-repositories=0
 unfinished=0
 incomplete=0
 shopt -s nullglob dotglob
@@ -144,7 +143,6 @@ inspect_checkout() {  # <home> <checkout>
     [ "$previous" != "$common" ] || return 0
   done
   seen+=("$common")
-  repositories=$((repositories + 1))
 
   inspect_runs "$label" "$checkout"
 }
@@ -166,7 +164,7 @@ inspect_recorded_checkout() {  # <home> <checkout>
 
 inspect_home() {  # <label> <operational-home> <checkout> [projects] [state]
   local label=$1 path=$2 checkout=$3 projects=${4:-$2/projects} state=${5:-$2/state}
-  local project meta records line count=$repositories
+  local project meta records line
   if [ ! -d "$path" ] || [ ! -r "$path" ] || [ ! -x "$path" ]; then
     not_inspected "$label" "$path" 'home is missing or inaccessible'
     return
@@ -201,9 +199,6 @@ inspect_home() {  # <label> <operational-home> <checkout> [projects] [state]
         done <<< "$records"
       done
     fi
-  fi
-  if [ "$repositories" -eq "$count" ]; then
-    printf 'Scanned | home=%s | %s | no additional repositories\n' "$label" "$path"
   fi
 }
 
