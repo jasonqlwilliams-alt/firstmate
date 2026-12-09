@@ -147,6 +147,7 @@ A board answer arrives as an ordinary `procevent lavish <source-id> <sequence>` 
 Identify it by comparing the wake source id with `bin/fm-procevent-lavish.sh source-id "$(bin/fm-bearings-board.sh path)"`, regardless of which answer kinds the result contains.
 If the board path changes while a mixed capture is pending, its other actions go through generic Lavish wake handling.
 Load `process-event-sources` for the result read, adapter classification, and handled acknowledgement.
+Follow its historical retirement procedure before replaying any action from a board capture already handled before the upgrade.
 Run `bin/fm-procevent-lavish.sh assignments <result-file>` on the same captured result before deciding whether to acknowledge the wake.
 Handle every decoded helper request, even when the ordinary read shows only a choice label.
 
@@ -171,7 +172,7 @@ See [Bearings assignment routing](../../../docs/configuration.md#bearings-assign
 #### Acknowledge the board wake
 
 Handle the other captured actions before invoking the ordinary `handled` command in `process-event-sources`.
-A helper capture stays pending until the protected publisher has an outcome for each request and the complete capture can be acknowledged.
+Except under the historical retirement procedure, a helper capture stays pending until the protected publisher has an outcome for each request and the complete capture can be acknowledged.
 Leave the supervised listener in place for later submissions while the session is live.
 
 After handling, rebuild the board from a fresh snapshot with plain `build <data.json>` so acted-on items leave Captain's Call.
