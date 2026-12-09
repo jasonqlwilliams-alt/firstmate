@@ -1528,7 +1528,7 @@ test_create_task_closes_and_replaces_no_agent_husk() {
   printf '{"result":{"tabs":[{"tab_id":"w1:t2","label":"fm-husk2","workspace_id":"w1"}]}}\n' > "$resp/1.out"
   printf '{"result":{"panes":[{"pane_id":"w1:p2","tab_id":"w1:t2","terminal_id":"term-2"}]}}\n' > "$resp/2.out"
   # 3: pane get -> the pane is alive (a session-restore restarts the shell)
-  printf '{"result":{"pane":{"pane_id":"w1:p2"}}}\n' > "$resp/3.out"
+  printf '{"result":{"pane":{"pane_id":"w1:p2","terminal_id":"term-2"}}}\n' > "$resp/3.out"
   printf 'herdr: advisory accompanying the pane response\n' > "$resp/3.err"
   # 4: agent get -> agent_not_found: nothing registered - a restored plain shell
   printf '%s\n' '{"error":{"code":"agent_not_found","message":"agent target w1:p2 not found"}}' \
@@ -1556,6 +1556,18 @@ EOF
     "create_task did not create the replacement tab"
   assert_contains "$(cat "$log")" $'\x1f''tab'$'\x1f''close'$'\x1f''w1:t2' "create_task did not close the no-agent husk's tab"
   pass "fm_backend_herdr_create_task: closes and replaces a same-labeled tab whose pane is alive but hosts no registered agent (a restored plain shell)"
+
+  : > "$log"
+  printf '0\n' > "$resp/.count"
+  printf '%s\n' '{"result":{"pane":{"pane_id":"w1:p2","terminal_id":"term-replacement"}}}' >> "$resp/3.err"
+  if out=$(PATH="$fb:$PATH" FM_HERDR_LOG="$log" FM_HERDR_RESPONSES="$resp" \
+    bash -c '. "$0/bin/fm-backend.sh" && fm_backend_source herdr; fm_backend_herdr_create_task fmtest:w1 fm-husk2 /tmp/proj' "$ROOT" 2>&1); then
+    fail "create_task accepted a husk with conflicting terminal identities across streams"
+  fi
+  assert_contains "$out" "already exists" "create_task did not refuse the ambiguous same-labeled tab"
+  assert_not_contains "$(cat "$log")" $'\x1f''tab'$'\x1f''close' "conflicting replies authorized closing a tab"
+  assert_not_contains "$(cat "$log")" $'\x1f''tab'$'\x1f''create' "conflicting replies authorized creating a replacement tab"
+  pass "fm_backend_herdr_create_task: differing pane replies on stdout and stderr block husk replacement"
 }
 
 test_create_task_closes_all_duplicate_husks_after_replacement() {
@@ -5193,6 +5205,11 @@ case "$1 $2" in
       gone) printf '%s\n' '{"error":{"code":"pane_not_found"}}' 'herdr: advisory accompanying the missing pane' >&2; exit 1 ;;
       conflicting) printf '%s\n' '{"error":{"code":"pane_not_found"}}' 'herdr: advisory between replies' \
         '{"result":{"pane":{"pane_id":"w1:p2","terminal_id":"term-worker"}}}' >&2; exit 1 ;;
+      conflicting-streams)
+        printf '%s\n' '{"result":{"pane":{"pane_id":"w1:p2","terminal_id":"term-worker"}}}'
+        printf '%s\n' 'herdr: advisory accompanying the pane identity' \
+          '{"result":{"pane":{"pane_id":"w1:p2","terminal_id":"term-foreign"}}}' >&2
+        exit 0 ;;
     esac
     identity=$FM_TEST_IDENTITY
     if [ "${FM_TEST_READ_RECYCLES:-0}" = 1 ] && grep -q '^pane read ' "$FM_HERDR_LOG"; then
@@ -5263,7 +5280,7 @@ SH
     [ "$(fm_meta_get "$state/worker.meta" herdr_terminal_id)" = term-foreign ] || fail "fixture did not rebind the record"
     fm_write_meta "$state/worker.meta" "window=$target" "backend=herdr" "herdr_terminal_id=term-worker"
 
-    for identity in term-foreign malformed ambiguous conflicting gone; do
+    for identity in term-foreign malformed ambiguous conflicting conflicting-streams gone; do
       export FM_TEST_IDENTITY=$identity
       : > "$log"
       out=$(FM_BACKEND_HERDR_ENDPOINT_META="$state/worker.meta" fm_backend_agent_state herdr "$target")
@@ -5272,6 +5289,7 @@ SH
         *) [ "$out" = unreadable ] || fail "$identity should be unreadable" ;;
       esac
       if out=$("$ROOT/bin/fm-peek.sh" worker 5 2>&1); then fail "$identity was captured"; fi
+      assert_not_contains "$out" 'captured worker' "$identity disclosed pane content"
       if out=$("$ROOT/bin/fm-send.sh" "$target" --key Escape 2>&1); then fail "$identity accepted keys"; fi
       if out=$("$ROOT/bin/fm-send.sh" worker /test 2>&1); then fail "$identity accepted typed text"; fi
       [ ! -s "$log" ] || fail "$identity reached a terminal action: $(cat "$log")"
