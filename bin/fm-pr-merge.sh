@@ -68,12 +68,12 @@
 # recorded value stale. Reading that state needs glab and jq, and either one
 # absent stops the merge before any state is recorded.
 #
-# Both forge reads must supply a readable body. Outstanding QA and human
-# review conditions in that body require a matching QA pass for the live head
-# under config/qa-evidence-dir; fm-pr-qa-evidence.py owns the receipt check.
-# Attended --allow-missing-qa takes no value and waives only the receipt
-# requirement, for the captain's explicit word on this PR or MR. It reports
-# each waived condition and is refused while the away-posture record exists.
+# Both forge reads must supply a readable body. fm-pr-qa-evidence.py checks it
+# for outstanding review conditions and uses the folder named in
+# config/qa-evidence-dir. Attended --allow-missing-qa takes no value and must
+# precede the extra forge arguments. It waives only the receipt requirement,
+# for the captain's explicit word on this PR or MR. It reports each waived
+# condition and is refused while the away-posture record exists.
 #
 # Before either forge merge, the task's existing per-task control lock
 # serializes the captain-hold check through the forge command. A still-held or
@@ -96,7 +96,7 @@
 # deletion (--delete-branch, -d and short-flag clusters, and GitLab's
 # --remove-source-branch) are refused by default; --attended-override, parsed
 # before the optional -- separator, re-enables those forge flags for an
-# explicit captain instruction and never skips the live green check, the
+# explicit captain instruction and never skips the live merge guards, the
 # away-grant check, or a captain hold.
 #
 # Usage: fm-pr-merge.sh <task-id> <pr-url> [--attended-override] [--allow-red <check-name>] [--allow-zero-checks] [--allow-missing-qa] [-- <extra forge merge args>]

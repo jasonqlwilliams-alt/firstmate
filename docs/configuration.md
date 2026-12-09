@@ -198,16 +198,19 @@ Enable one home at a time; each secondmate home has its own setting.
 ## QA evidence folder
 
 Set the gitignored `config/qa-evidence-dir` to one absolute directory path on a single line.
-When the live GitHub or GitLab body lists an outstanding review condition, the merge requires a pass in this folder for the live head.
-The merge helper uses `python3` to check body conditions and receipts.
-Bodies without review conditions need no QA evidence configuration.
+The merge helper requires `python3` and a readable GitHub PR or GitLab MR body, including when the body is empty.
+Write outstanding QA or review conditions in prose such as `Independent QA sign-off is pending` or in unchecked Markdown list items such as `- [ ] QA sign-off`.
+Detected conditions require a matching pass for the live head even when CI is green.
+A single pass for that head covers all detected conditions.
+The helper reads the evidence configuration only when it detects a condition that still requires a receipt.
 
 Put each receipt in a regular `qa-*.md` file directly inside the folder.
 Include the exact pull request or merge request URL, `Reviewer: QA Engineer`, `Head reviewed:` with the full commit SHA, and `Verdict: PASS`.
 The fields can be Markdown list items with bold or inline code around their values.
-A matching receipt with any other verdict blocks the merge, even when there is also a pass.
-Unreadable candidate files appear in refusal details when the scan refuses the merge.
-See the [merge helper](../bin/fm-pr-merge.sh) for the attended waiver.
+A receipt containing the matching URL, reviewer, and head blocks the merge if the reviewer or head is ambiguous or the overall `Verdict` field is missing, repeated, or has any value other than `PASS`.
+This applies even when another receipt passes.
+A receipt refusal lists the detected conditions and the evidence it searched for, including any unreadable candidate files.
+The [merge helper](../bin/fm-pr-merge.sh) documents the attended waiver for explicit captain approval.
 
 ## Repository delivery policy (config/repository-policy.json)
 

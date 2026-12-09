@@ -334,13 +334,13 @@ An attended `--allow-red <check-name>` may appear once and waives only GitHub ch
 The helper refuses both check waivers while the away-posture record exists, even for tasks with a merge grant or standing merge authority.
 A `https://<host>/<path>/-/merge_requests/<n>` URL (see [docs/gitlab-merge-watch.md](gitlab-merge-watch.md)) invokes `glab mr merge <n> -R https://<host>/<path>`, so the instance comes from the URL, and adds no merge-method flag because the project's own merge method applies.
 That path merges only after one live read of the merge request confirms it is open, mergeable, conflict-free, with blocking discussions resolved and a successful pipeline at the current head, and it binds the merge to that verified head; recorded metadata is never the authority for those conditions because a rebase leaves it stale.
-Both forge paths check the body from the same read as the live head and require [local QA evidence](configuration.md#qa-evidence-folder) for outstanding review conditions.
-The evidence helper opens the directory once and reads candidate files relative to that open directory with symlink following disabled.
-The merge helper reports missing QA evidence alongside other live pre-merge failures and accepts `--allow-missing-qa` only while attended.
+Both forge paths check [QA evidence](configuration.md#qa-evidence-folder) using the body and head from the same live read.
+The evidence helper opens the configured directory once and reads candidate files relative to that descriptor, skipping symlinked entries.
+The [merge fixture tests](../tests/fm-pr-merge.test.sh) cover this search boundary and QA refusals alongside other pre-merge failures.
 After either forge command returns, the script confirms the PR or MR actually landed, and only a confirmed landing records a landed outcome; a queued or unconfirmed request records none and leaves its poll armed.
 On GitLab an auto-merge-queued or unconfirmed request is reported without failing the run.
 On GitHub an outcome that is neither merged nor queued is refused loudly and non-zero, naming the observed state.
-When the helper suggests a merge-queue retry, it names the configured forge flags and reminds an operator who used the zero-check waiver to supply it again if the head still has no checks.
+When the helper suggests a merge-queue retry, it names the configured forge flags and reminds the operator to supply any previously used zero-check or QA waiver again if its condition still holds.
 When the forge already accepted exactly those flags and the pull request still has not entered the queue, that refusal points at the queue state to re-check instead of echoing back the flags the caller just ran.
 An auto-merge request is held to the same standard: `--auto` that leaves the pull request neither merged nor queued is refused rather than reported as success.
 Every GitHub refusal states what it could not observe as plainly as what it did, so an unreadable branch-rule response, an unrecognised queue method, and a merge queue no available read can see are each named rather than left to look like a base branch with no queue at all.
