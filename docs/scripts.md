@@ -151,6 +151,7 @@ Ask the worker to reissue the question with an unreserved key so it can enter `O
 | `fm-pr-poll.sh`          | Provide the byte-static watcher program for validated PR/MR-poll sidecars           |
 | `fm-pr-check.sh`         | Record validated `pr=` and `pr_head=` values, then atomically arm a static merge poll |
 | `fm-pr-merge.sh`         | Record PR metadata, merge a task's canonical full GitHub or GitLab URL under the [live merge guards](architecture.md#delivery-modes-are-explicit-per-task), and verify the outcome |
+| [`fm-freeze-check.sh`](../bin/fm-freeze-check.sh) | Inspect local homes for unfinished no-mistakes runs during a merge freeze and report coverage gaps |
 | `fm-merge-outcome-lib.sh` | Publish a confirmed merge's durable, role-routed supervision outcome                 |
 | `fm-parent-channel-lib.sh` | Resolve a secondmate home's parent channel and append a captain-facing outcome line to it at most once |
 | `fm-promote.sh`          | Promote a scout task in place to a protected ship task with an explicit delivery mode, and write the ship instructions carrying that mode's definition of done |
