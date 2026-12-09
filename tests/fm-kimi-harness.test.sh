@@ -43,7 +43,13 @@ make_spawn_fakebin() {
 #!/usr/bin/env bash
 set -u
 printf '%s\n' "$*" >> "$FM_FAKE_TMUX_CALL_LOG"
-state=$(cat "$FM_FAKE_KIMI_STATE" 2>/dev/null || true)
+inventory="$0.window"
+close_snapshot() {
+  local id target
+  read -r id target < "$inventory" || return 1
+  printf '%s:1:$1:%s:2147483647:%%%s:/dev/ttys999:\n' "$id" "${target#*:}" "${id#@}"
+}
+state=$(cat "${FM_FAKE_KIMI_STATE:-/dev/null}" 2>/dev/null || true)
 fake_screen() {
   case "$state" in
     ready)
@@ -75,13 +81,37 @@ case "${1:-}" in
   -V) printf 'tmux 3.2\n'; exit 0 ;;
   display-message) printf 'firstmate\n'; exit 0 ;;
   list-windows)
-    case "$*" in
-      *window_id*)
-        sed -n 's/^new-window .*-n \([^ ]*\).*/\1/p' "$FM_FAKE_TMUX_CALL_LOG" | awk '{ print "@" NR " firstmate:" $0 }' | fm_fake_tmux_window_ids "$@" ;;
+    [ -s "$inventory" ] || exit 0
+    case "${*: -1}" in
+      '#{window_id}') fm_fake_tmux_window_ids "$@" < "$inventory" ;;
+      '#{window_name}') cut -d: -f2- "$inventory" ;;
+      *'#{E:session_windows}'*)
+        read -r id target < "$inventory"
+        if [[ "$3" = "=${target%%:*}:" && "${*: -1}" == *"#{==:#{window_name},${target#*:}}"* ]]; then
+          printf '%s|1\n' "$(close_snapshot)"
+        else
+          printf '%s\n' '-|1'
+        fi
+        ;;
     esac
     exit 0 ;;
-  new-window) printf '@1\n'; exit 0 ;;
-  has-session|new-session|kill-window) exit 0 ;;
+  new-window)
+    id=$(grep -c '^new-window ' "$FM_FAKE_TMUX_CALL_LOG")
+    fm_fake_tmux_new_window "$inventory" "@$id" "$@"
+    exit $? ;;
+  if-shell)
+    if [ "$#" = 7 ]; then
+      snapshot=$(close_snapshot) || exit 1
+      if [[ "$4" = "\$1:${snapshot%%:*}" && "$5" == *"$snapshot"* && "$6" = "kill-window -t '$4'" ]]; then
+        rm -f "$inventory"
+      else
+        printf '%s\n' changed
+      fi
+    else
+      fm_fake_tmux_if_shell_kill "$inventory" "$@"
+    fi
+    exit $? ;;
+  has-session|new-session) exit 0 ;;
   send-keys)
     prev=
     literal=
@@ -469,7 +499,7 @@ test_kimi_teardown_removes_pointer_and_registry_token() {
   HOME="$HOME_DIR" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$HOME_DIR" \
     FM_STATE_OVERRIDE="$HOME_DIR/state" FM_DATA_OVERRIDE="$HOME_DIR/data" \
     FM_PROJECTS_OVERRIDE="$HOME_DIR/projects" FM_CONFIG_OVERRIDE="$HOME_DIR/config" \
-    FM_SPAWN_NO_GUARD=1 PATH="$FAKEBIN_DIR:$BASE_PATH" \
+    FM_SPAWN_NO_GUARD=1 FM_FAKE_TMUX_CALL_LOG="$CASE_DIR/tmux-calls.log" PATH="$FAKEBIN_DIR:$BASE_PATH" \
     "$TEARDOWN" "$id" --force >/dev/null 2>&1 || fail "Kimi teardown failed"
   assert_absent "$WT_DIR/.fm-kimi-turnend" "Kimi token pointer survived teardown"
   assert_absent "$HOME_DIR/.kimi-code/fm-turn-end.d/$token" "Kimi registry token survived teardown"
@@ -518,7 +548,7 @@ EOF
   HOME="$home_a" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$home_a" \
     FM_STATE_OVERRIDE="$home_a/state" FM_DATA_OVERRIDE="$home_a/data" \
     FM_PROJECTS_OVERRIDE="$home_a/projects" FM_CONFIG_OVERRIDE="$home_a/config" \
-    FM_SPAWN_NO_GUARD=1 PATH="$fakebin_a:$BASE_PATH" \
+    FM_SPAWN_NO_GUARD=1 FM_FAKE_TMUX_CALL_LOG="$case_a/tmux-calls.log" PATH="$fakebin_a:$BASE_PATH" \
     "$TEARDOWN" "$id" --force > "$case_a/teardown.log" 2>&1 \
     || fail "home A teardown failed: $(cat "$case_a/teardown.log")"
   assert_absent "$tmp_a" "home A cleanup left its own task temp root"
@@ -537,7 +567,7 @@ EOF
 
   out=$(run_spawn "$case_a" "$home_a" "$proj_a" "$wt_a" "$fakebin_a" "$id")
   rc=$?
-  expect_code 0 "$rc" "home A respawn should succeed: $out"
+  expect_code 0 "$rc" "home A respawn should succeed: $out"$'\n'"$(cat "$case_a/teardown.log")"
   tmp_a2=$(sed -n 's/^tasktmp=//p' "$home_a/state/$id.meta")
   [ -n "$tmp_a2" ] && [ -d "$tmp_a2/gotmp" ] \
     || fail "home A respawn did not record a task root with a Go temp directory"

@@ -11,7 +11,8 @@
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 # A fake tmux (window ops are logged to FM_FAKE_TMUX_LOG, list-windows returns
-# FM_FAKE_TMUX_WINDOW, capture-pane echoes FM_FAKE_TMUX_CAPTURE) plus a fake
+# FM_FAKE_TMUX_WINDOW, capture-pane echoes FM_FAKE_TMUX_CAPTURE or models
+# FM_FAKE_TMUX_COMPOSER when set to an agent command) plus a fake
 # treehouse (durable lease of FM_FAKE_TREEHOUSE_HOME, recording the lease holder
 # to FM_FAKE_TREEHOUSE_LEASE_FILE; `return` removes the target and lease unless
 # FM_FAKE_TREEHOUSE_RETURN_FAIL is set). Echoes the fakebin dir.
@@ -20,12 +21,31 @@ make_fake_tmux() {
   fakebin=$(fm_fakebin "$dir")
   fm_test_track_task_tmps "$fakebin"
   capture="$dir/pane.txt"
-  # A real, positively identified empty agent composer. A blank capture is
-  # deliberately unknown under the fleet-wide strict blank-row posture.
   printf '❯\n' > "$capture"
   cat > "$fakebin/tmux" <<'SH'
 #!/usr/bin/env bash
 set -u
+# Name and ID targets must address the same composer. Each fixture window
+# contains one pane, numbered like its window.
+pane_number() {
+  local target=$1 id recorded n=0
+  case "$target" in @*|%*) target=${target:1} ;; esac
+  if [ -r "$0.windows" ]; then
+    while read -r id recorded; do
+      if [ "$target" = "${id#@}" ] || [ "$target" = "$recorded" ]; then
+        printf '%s\n' "${id#@}"
+        return
+      fi
+    done < "$0.windows"
+  fi
+  while IFS= read -r recorded; do
+    [ -n "$recorded" ] || continue
+    n=$((n + 1))
+    case "$recorded" in *:*) ;; *) recorded="firstmate:$recorded" ;; esac
+    if [ "$target" = "$n" ] || [ "$target" = "$recorded" ]; then printf '%s\n' "$n"; return; fi
+  done <<< "${FM_FAKE_TMUX_WINDOW:-}"
+  return 1
+}
 case "${1:-}" in
   -V) printf 'tmux 3.2\n'; exit 0 ;;
   has-session|new-session|new-window|send-keys|kill-window)
@@ -33,6 +53,18 @@ case "${1:-}" in
     case "$1" in
       new-window) fm_fake_tmux_new_window "$0.windows" @100 "$@" ;;
       kill-window) rm -f "$0.windows" ;;
+      send-keys)
+        if [ -n "${FM_FAKE_TMUX_COMPOSER:-}" ]; then
+          case "${4:-}" in
+            -l|Enter)
+              pane=$(pane_number "$3") || exit 1
+              if [ "$4" = -l ]; then printf '%s\n' "$5" > "$0.pending.$pane"
+              else rm -f "$0.pending.$pane"
+              fi
+              ;;
+          esac
+        fi
+        ;;
     esac
     exit 0
     ;;
@@ -87,25 +119,33 @@ case "${1:-}" in
     exit 0
     ;;
   list-panes)
-    if [ "${3:-}" = @100 ] && [ -f "$0.windows" ]; then
-      printf '%%100\n'
-      exit 0
-    fi
-    printf '%s\n' "${FM_FAKE_TMUX_WINDOW:-}" | awk -v target="${3:-}" '
-      length { n++; if ("@" n == target || $0 == target) present=1 }
-      END { exit !present }
-    '
+    pane=$(pane_number "${3:-}") || exit 1
+    printf '%%%s\n' "$pane"
+    exit 0
     ;;
   display-message)
     case "$*" in
-      *'#{cursor_y}'*) printf '0\n' ;;
+      *'#{pane_id}'*) pane=$(pane_number "$4") || exit 1; printf '%%%s\n' "$pane" ;;
+      *'#{pane_current_command}'*) printf '%s\n' "${FM_FAKE_TMUX_COMPOSER:-firstmate}" ;;
+      *'#{cursor_y}'*)
+        if [ -n "${FM_FAKE_TMUX_COMPOSER:-}" ]; then printf '1\n'; else printf '0\n'; fi
+        ;;
       *) printf 'firstmate\n' ;;
     esac
     exit 0
     ;;
   capture-pane)
     printf '%s\n' "$*" >> "$FM_FAKE_TMUX_LOG"
-    cat "$FM_FAKE_TMUX_CAPTURE"
+    if [ -n "${FM_FAKE_TMUX_COMPOSER:-}" ]; then
+      if [ "$2" = -e ]; then pane=$(pane_number "$5")
+      else pane=$(pane_number "$4")
+      fi || exit 1
+      pending=
+      [ ! -f "$0.pending.$pane" ] || pending=$(cat "$0.pending.$pane")
+      printf '────────────────────────\n❯ %s\n────────────────────────\n' "$pending"
+    else
+      cat "$FM_FAKE_TMUX_CAPTURE"
+    fi
     exit 0
     ;;
 esac

@@ -19,6 +19,7 @@ export PATH="$HANDOFF_FAKEBIN:$PATH"
 export FM_FAKE_TMUX_WINDOW='firstmate:fm-design'
 export FM_FAKE_TMUX_LOG="$TMP_ROOT/default-tmux.log"
 export FM_FAKE_TMUX_CAPTURE="$TMP_ROOT/default-fake/pane.txt"
+export FM_FAKE_TMUX_COMPOSER=claude
 export FM_SEND_SETTLE=0 FM_SEND_SLEEP=0 FM_SEND_RETRIES=1
 
 setup_homes() {
@@ -330,7 +331,7 @@ EOF
     'New routed work is in your backlog.' \
     "post-move crash recovery did not enqueue the receiver instruction"
   [ "$(doorbell_count "$TMP_ROOT/default-tmux.log")" -eq 1 ] \
-    || fail "post-move crash recovery did not ring the receiver doorbell"
+    || fail "post-move crash recovery did not ring the receiver doorbell: $(cat "$TMP_ROOT/move-crash-retry.out" "$TMP_ROOT/default-tmux.log")"
   assert_absent "$home/state/.backlog-handoff-design.wake-pending" \
     "confirmed crash recovery left receiver wake pending"
   pass "a post-move crash preserves wake intent for an idempotent retry"
@@ -618,7 +619,7 @@ EOF
 
 test_local_teardown_waits_for_handoff_wake() {
   local home="$TMP_ROOT/teardown-race-main" sub="$TMP_ROOT/teardown-race-sub"
-  local basebin blockbin="$TMP_ROOT/teardown-race-blockbin" handoff teardown i
+  local basebin blockbin="$TMP_ROOT/teardown-race-blockbin" handoff teardown i real_rm
   setup_homes "$home" "$sub"
   printf 'project=%s\n' "$ROOT" >> "$home/state/design.meta"
   mkdir -p "$sub/data" "$blockbin"
@@ -630,19 +631,20 @@ test_local_teardown_waits_for_handoff_wake() {
 ## Done
 EOF
   basebin=$(make_fake_tmux "$TMP_ROOT/teardown-race-fake")
-  cat > "$blockbin/tmux" <<'SH'
+  real_rm=$(command -v rm)
+  cat > "$blockbin/rm" <<'SH'
 #!/usr/bin/env bash
-case "$*" in
-  *"Firstmate instruction waiting:"*)
-    touch "$FM_BLOCK_WAKE_ENTERED"
-    while [ ! -f "$FM_BLOCK_WAKE_RELEASE" ]; do sleep 0.02; done
-    ;;
-esac
-exec "$FM_BASE_TMUX" "$@"
+# Marker cleanup follows the send, so only the handoff lock is still held.
+if [ "$#" -eq 3 ] && [ "$3" = "$FM_BLOCK_WAKE_MARKER" ]; then
+  touch "$FM_BLOCK_WAKE_ENTERED"
+  while [ ! -f "$FM_BLOCK_WAKE_RELEASE" ]; do sleep 0.02; done
+fi
+exec "$FM_REAL_RM" "$@"
 SH
-  chmod +x "$blockbin/tmux"
+  chmod +x "$blockbin/rm"
   PATH="$blockbin:$basebin:$PATH" FM_HOME="$home" FM_ROOT_OVERRIDE="$ROOT" \
-    FM_BASE_TMUX="$basebin/tmux" FM_BLOCK_WAKE_ENTERED="$TMP_ROOT/teardown-race.entered" \
+    FM_REAL_RM="$real_rm" FM_BLOCK_WAKE_MARKER="$home/state/.backlog-handoff-design.wake-pending" \
+    FM_BLOCK_WAKE_ENTERED="$TMP_ROOT/teardown-race.entered" \
     FM_BLOCK_WAKE_RELEASE="$TMP_ROOT/teardown-race.release" \
     FM_FAKE_TMUX_WINDOW='firstmate:fm-design' \
     FM_FAKE_TMUX_LOG="$TMP_ROOT/teardown-race-tmux.log" \
@@ -656,6 +658,8 @@ SH
     [ "$i" -le 250 ] || fail "teardown-race handoff never reached its receiver wake"
     sleep 0.02
   done
+  grep -Fxq 'send-keys -t firstmate:fm-design Enter' "$TMP_ROOT/teardown-race-tmux.log" \
+    || fail "the handoff reached wake cleanup before submitting the doorbell"
   PATH="$basebin:$PATH" FM_HOME="$home" FM_ROOT_OVERRIDE="$ROOT" \
     FM_FAKE_TMUX_WINDOW='firstmate:fm-design' \
     FM_FAKE_TMUX_LOG="$TMP_ROOT/teardown-race-tmux.log" \

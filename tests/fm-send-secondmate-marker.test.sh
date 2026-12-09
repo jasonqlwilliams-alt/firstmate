@@ -44,22 +44,30 @@ case "${1:-}" in
   send-keys)
     shift
     literal=0
+    target=
     while [ $# -gt 0 ]; do
       case "$1" in
-        -t) shift 2 ;;
+        -t) target=$2; shift 2 ;;
         -l) literal=1; shift ;;
         *) break ;;
       esac
     done
     if [ "$literal" = 1 ]; then
       printf '%s' "${1:-}" >> "$FM_SEND_LOG"
+      printf '%s\n' "$target" >> "$FM_SEND_LOG.targets"
     fi
     exit 0 ;;
   display-message)
     for a in "$@"; do case "$a" in *cursor_y*) printf '1\n'; exit 0 ;; esac; done
     printf 'fakepane\n'; exit 0 ;;
   capture-pane) printf '╭────╮\n│    │\n╰────╯\n'; exit 0 ;;
-  list-windows) case "$*" in *window_id*) printf '@1 sess:fm-build\n@2 sess:win\n@3 sess:window\n' | fm_fake_tmux_window_ids "$@" ;; esac; exit 0 ;;
+  list-windows)
+    case "$*" in
+      *window_id*)
+        printf '%s\n' '@1 sess:fm-build' '@2 sess:win' '@3 other:win' '@4 sess:fm-domain' '@5 outside:window' \
+          | fm_fake_tmux_window_ids "$@" ;;
+    esac
+    exit 0 ;;
 esac
 exit 0
 SH
@@ -81,6 +89,7 @@ SH
 run_send() {
   local fb=$1 home=$2 log=$3; shift 3
   : > "$log"
+  : > "$log.targets"
   env PATH="$fb:$PATH" \
     FM_ROOT_OVERRIDE="$home" FM_HOME="$home" FM_SEND_LOG="$log" FM_SEND_SETTLE=0 \
     "$SEND" "$@" 2>/dev/null
@@ -190,6 +199,8 @@ test_explicit_window_is_not_marked() {
   got=$(cat "$log")
   [ "$got" = "ping" ] \
     || fail "explicit session:window send with meta: expected bare text, got marker"$'\n'"--- bytes ---"$'\n'"$(printf '%s' "$got" | od -An -c)"
+  [ "$(cat "$log.targets")" = "other:win" ] \
+    || fail "explicit send did not deliver exclusively to other:win"
 
   home=$(setup_home explicit-no-meta)
   run_send "$fb" "$home" "$log" "outside:window" "outside ping"; rc=$?
