@@ -351,8 +351,7 @@ herdr pane get "$PANE_ID" --session "$SESSION" >/dev/null 2>&1 \
 [ -d "$WT" ] || fail "the control plane must never remove the task's local copy"
 pass "real herdr: no control verb removed the endpoint or the task's local copy"
 
-# --- the stale registration (issue #4115): the agent process is gone, the ---
-# --- record is not, and recovery must proceed anyway ------------------------
+# --- recovery from a stale registration over a shell-only pane (issue #4115) ---
 #
 # Stopping the agent-named process leaves the pane a plain shell.
 # A registration over that shell must still allow recovery after agent exit.
