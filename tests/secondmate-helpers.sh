@@ -90,6 +90,7 @@ case "${1:-}" in
               row=$(pane_row "$3") || exit 1
               pending="$0.pending.${row%% *}"
               if [ "$4" = -l ]; then
+                [ "$#" -eq 5 ] || exit 1
                 printf '%s' "$5" >> "$pending"
               elif [ -s "$pending" ]; then
                 log_tmux submitted "${row#* }" "$(cat "$pending")"

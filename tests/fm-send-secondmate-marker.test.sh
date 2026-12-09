@@ -56,6 +56,7 @@ case "${1:-}" in
     row=$(window_row "$target") || exit 1
     pending="$0.pending.${row%% *}"
     if [ "$literal" = 1 ]; then
+      [ "$#" -eq 1 ] || exit 1
       printf '%s' "$1" >> "$FM_SEND_LOG"
       printf '%s' "$1" >> "$pending"
     elif [ "${1:-}" = Enter ] && [ -s "$pending" ]; then
