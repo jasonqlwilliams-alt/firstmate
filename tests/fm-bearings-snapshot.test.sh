@@ -43,9 +43,10 @@ case "${1:-}" in
       *window_id*) printf '%s\n' '@1 firstmate:fm-phase8' '@2 firstmate:fm-domain-alpha' \
         '@3 firstmate:fm-duplicate' '@4 firstmate:fm-duplicate' '@5 fixture:captured-status' \
         '@6 firstmate:fm-child-1' '@7 firstmate:fm-child-2' '@8 firstmate:fm-child-3' \
+        '@9 firstmate:fm-decision-child' \
         | fm_fake_tmux_window_ids "$@" ;;
     esac ;;
-  list-panes) case "$3" in @1|@2|@5|@6|@7|@8) ;; *) exit 1 ;; esac ;;
+  list-panes) case "$3" in @1|@2|@5|@6|@7|@8|@9) ;; *) exit 1 ;; esac ;;
   display-message) case "$*" in *dead-*) exit 1 ;; *) printf '%%1\n' ;; esac ;;
   capture-pane)
     case "$*" in
