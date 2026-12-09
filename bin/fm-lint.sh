@@ -5,18 +5,10 @@
 # ambient configuration disabled, and one exact ShellCheck version. CI and
 # no-mistakes both invoke this script with no arguments, so this owner selects
 # the context-appropriate rule set without duplicating lint configuration.
-# The explicit --fast mode is local-only and disables ShellCheck's extended
-# dataflow analysis while preserving ordinary shell lint checks and source
-# following. CI, main, and merge-base-less runs keep --norc --external-sources
-# with full dataflow over the whole canonical set. An ordinary local branch
-# (changed-file mode, including the no-mistakes lint step) drops
-# --external-sources, keeps dataflow, and excludes SC1091, SC2034, SC2153,
-# and SC2329, the codes that need library context. Those codes still run in
-# CI over the whole set. Explicit paths keep --external-sources with the
-# selected dataflow mode.
-# ShellCheck can follow production imports from tests. Tests can mark an
-# import with source=/dev/null to omit it from that test root's analysis.
-# CI also analyzes each canonical production script as its own source-aware root.
+# The local-only --fast mode disables extended dataflow analysis and uses
+# --external-sources without the changed-file exclusion list.
+# In source-following modes, ShellCheck can follow production imports from tests.
+# Tests can mark an import with source=/dev/null to omit it from that test root's analysis.
 # The default (no explicit-path) path also runs bin/fm-lint-workflows.sh so a
 # malformed GitHub workflow, including a self-broken ci.yml, fails locally
 # before merge instead of only failing to run as CI.
@@ -26,26 +18,26 @@
 #   - In CI (GITHUB_ACTIONS=true or CI=true), on the main branch, or when no
 #     merge-base against origin/main (or local main) can be found, it lints
 #     the full canonical set: bin/*.sh bin/backends/*.sh, the executable
-#     delivery shims, and tests/*.sh, with --external-sources and full
-#     dataflow. This is what CI always runs, so CI coverage never depends
-#     on a local diff.
+#     delivery shims, and tests/*.sh, with --external-sources. CI always
+#     runs this set with full dataflow and without the changed-file exclusions.
 #   - Otherwise (an ordinary local branch with a real merge-base) it lints
 #     only the canonical-set files changed since that merge-base, including
 #     uncommitted local edits, via plain local `git diff` (no network, no
-#     `gh`). That local pass drops --external-sources and excludes SC1091,
-#     SC2034, SC2153, and SC2329. A branch with zero matching changed files
+#     `gh`). With full dataflow, that local pass drops --external-sources and
+#     excludes the codes that need library context: SC1091, SC2034, SC2153,
+#     and SC2329. A branch with zero matching changed files
 #     skips ShellCheck and prints a "no changed lint targets" note, then
 #     still runs the backend-purity check and validates workflows.
-# Explicit paths always bypass this file-set selection and lint exactly the
-# given paths, matching the same config, without the workflow YAML check.
+# Explicit paths bypass this file-set selection and lint the given paths with
+# --external-sources and the selected dataflow mode, skipping workflow validation.
 # Explicit core bin/ and bin/backends/ scripts still receive the
 # backend-purity check. The backend-purity check rejects direct Beads CLI
 # invocations in the core bin/ and bin/backends/ scripts so every configured
 # backlog backend follows the same tasks-axi lifecycle path.
 #
 # Canonical lint defaults to two bounded workers over two stable logical shards.
-# Each worker runs one ShellCheck process per root so analysis memory is released
-# before loading the next root. Source following and the canonical set stay intact.
+# In every mode, each worker runs one ShellCheck process per root and waits for
+# it to exit before starting the next root, releasing analysis memory between roots.
 # Each shard writes separate diagnostics, and the parent replays those outputs in
 # deterministic shard and root order after every worker finishes. FM_LINT_JOBS=1
 # runs the same shards serially with byte-identical diagnostics and exit selection.
@@ -152,8 +144,6 @@ fm_lint_usage() {
   ' "$SELF"
 }
 
-# Default no-args lint also validates GitHub workflows. Explicit paths stay a
-# ShellCheck-only override so callers can target one shell root.
 fm_lint_run_workflows() {
   [ "$EXPLICIT_PATHS" -eq 0 ] || return 0
   "$SELF_DIR/fm-lint-workflows.sh"
