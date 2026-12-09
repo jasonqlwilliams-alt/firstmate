@@ -42,7 +42,8 @@ The `resume`, `reload`, and `fork` nudge is suppressed only when the hook can ve
 ## Runtime bound
 
 The run tier blocks either hook-driven session initialization or Pi's first provider preflight while the digest runs, so `bin/fm-session-start.sh` bounds itself rather than betting on an unbounded prerequisite.
-In a continuing session, the separately bounded stage owned by `bin/fm-startup-network.sh` keeps external-network calls off the digest's blocking path.
+In a continuing session, the deferred stage keeps external-network calls off the digest's blocking path.
+See [`bin/fm-startup-network.sh --help`](../bin/fm-startup-network.sh) for the stage deadlines.
 What remains is still not individually bounded - tool version probes, the backlog listing, and the per-task endpoint reads are all local but unbounded subprocesses - so the whole digest runs as one bounded child, default 120s via `FM_SESSION_START_TIMEOUT`.
 The shared timeout owner falls back to a pure-Bash process-group watchdog when timeout, gtimeout, and perl are unavailable, so no supported host runs the digest unbounded.
 Because the child streams into the native transport as it runs, everything emitted before the bound was hit is retained for delivery; the parent then prints a `STARTUP TRUNCATED` banner naming the stage that did not finish and the stages that were therefore never emitted, and still exits 0.

@@ -119,6 +119,10 @@
 # Reconciliation and network sweeps share FM_STARTUP_NETWORK_TIMEOUT (default
 # 120s). See fm-home-summary-refresh.sh --help for the FM_HOME_SUMMARY_TIMEOUT
 # worker deadline and the separate failure cleanup deadline.
+# For a launch-bound continuing session, the aggregate sweep deadline includes
+# time for the summary worker, failure cleanup, and its termination grace.
+# The separate network budget starts after the summary attempt. Startup-only
+# runs within the network timeout capped by the time remaining for startup.
 # A finished timeout is reported as an actionable NETWORK_CHECKS: line.
 # bin/fm-timeout-lib.sh remains the single owner of bounded execution.
 set -u
