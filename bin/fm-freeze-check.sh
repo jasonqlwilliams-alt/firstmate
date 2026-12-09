@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # Check the local no-mistakes run inventory for a GitHub repository during a merge freeze.
 # Usage: fm-freeze-check.sh <owner/repo>
-# Run from the main Firstmate home. Home checkouts, direct project entries, and
-# checkouts recorded in local state are queried once per Git common directory.
-# Exit 0 for a complete, clear check, 1 for unfinished runs, 3 for incomplete
-# coverage without unfinished runs, or 2 for bad use.
+# Run from the main Firstmate home to scan it and its registered local secondmate homes.
+# Query home checkouts, direct project entries, and recorded project and worktree paths once per Git common directory.
+# Report registered remote homes as Not inspected.
+# Match unfinished runs by their recorded PR URL when available.
+# For a run with no recorded URL, match the repository registered with no-mistakes or report a coverage gap if it cannot be resolved.
+# Exit 0 when no matching unfinished runs or coverage gaps were found.
+# Exit 1 for matching unfinished runs even if coverage gaps were also found, 3 for coverage gaps alone, or 2 for bad use.
 set -u
 export LC_ALL=C
 unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR
@@ -42,8 +45,17 @@ not_inspected() {  # <home> <subject> <reason>
   incomplete=1
 }
 
-inspect_runs() {  # <home> <checkout> <origin-matches>
-  local label=$1 checkout=$2 origin_matches=$3 output summary rc=0 row rows=0 reason='' status branch head pr pr_url
+registered_pr_repository() {  # <checkout>
+  local output remote
+  output=$(NO_MISTAKES_NO_UPDATE_CHECK=1 NO_COLOR=1 CLICOLOR_FORCE=0 \
+    fm_nm_run_bounded "$1" 10 status 2>/dev/null) || return 1
+  # The registered remote is the PR base. The fork field is the branch push destination.
+  remote=$(sed -n 's/^[[:blank:]]*remote:[[:blank:]]*//p' <<< "$output")
+  fm_repository_url_identity "$remote"
+}
+
+inspect_runs() {  # <home> <checkout>
+  local label=$1 checkout=$2 output summary rc=0 row rows=0 reason='' status branch head pr pr_url registration=''
   local row_re='^[[:blank:]]*([a-z][a-z_-]*)[[:blank:]]+([^[:space:]]+)[[:blank:]]+([[:xdigit:]]{7,64})[[:blank:]]+[0-9]{4}-[0-9]{2}-[0-9]{2}[[:blank:]]+([01][0-9]|2[0-3]):[0-5][0-9]([[:blank:]]+(https://[^[:space:]]+))?[[:blank:]]*$'
   local more_re='^[[:blank:]]*\([0-9]+ more runs?, use --limit to see more\)[[:blank:]]*$'
   local pr_re='^https://(github\.com/[a-z0-9-]+/[a-z0-9._-]+)/pull/[0-9]+$'
@@ -69,10 +81,17 @@ inspect_runs() {  # <home> <checkout> <origin-matches>
       status=${BASH_REMATCH[1]} branch=${BASH_REMATCH[2]} head=${BASH_REMATCH[3]} pr=${BASH_REMATCH[6]:-}
       rows=$((rows + 1))
       case "$status" in completed|failed|cancelled|handed_off|checks_passed|ci_monitor_interrupted) continue ;; esac
-      if [ "$origin_matches" -eq 0 ]; then
-        [ -n "$pr" ] || continue
+      if [ -n "$pr" ]; then
         pr_url=$(printf '%s' "$pr" | tr '[:upper:]' '[:lower:]')
         [[ $pr_url =~ $pr_re ]] && [ "${BASH_REMATCH[1]}" = "$target" ] || continue
+      else
+        if [ -z "$registration" ]; then
+          registration=$(registered_pr_repository "$checkout") || {
+            registration=unknown
+            reason='cannot resolve registered pull-request repository'
+          }
+        fi
+        [ "$registration" = "$target" ] || continue
       fi
       printf 'Unfinished | home=%s | branch=%s | status=%s | head=%s | pr=%s\n' \
         "$label" "$branch" "$status" "$head" "${pr:--}"
@@ -96,7 +115,7 @@ inspect_runs() {  # <home> <checkout> <origin-matches>
 }
 
 inspect_checkout() {  # <home> <checkout>
-  local label=$1 checkout=$2 origin origin_matches=0 rc=0 common previous
+  local label=$1 checkout=$2 common previous
   if [ -d "$checkout" ] && [ ! -x "$checkout" ]; then
     not_inspected "$label" "$checkout" 'project path is inaccessible'
     return
@@ -113,21 +132,7 @@ inspect_checkout() {  # <home> <checkout>
   seen+=("$common")
   repositories=$((repositories + 1))
 
-  origin=$(git -C "$checkout" config --get remote.origin.url 2>/dev/null) || rc=$?
-  case "$rc" in
-    0)
-      if [ "$(fm_repository_url_identity "$origin")" = "$target" ]; then
-        origin_matches=1
-      elif ! origin=$(git -C "$checkout" remote get-url origin 2>/dev/null); then
-        not_inspected "$label" "$checkout" 'cannot resolve Git origin URL'
-      elif [ "$(fm_repository_url_identity "$origin")" = "$target" ]; then
-        origin_matches=1
-      fi
-      ;;
-    1) ;;
-    *) not_inspected "$label" "$checkout" 'cannot read Git origin' ;;
-  esac
-  inspect_runs "$label" "$checkout" "$origin_matches"
+  inspect_runs "$label" "$checkout"
 }
 
 inspect_home() {  # <label> <operational-home> <checkout> [projects] [state]

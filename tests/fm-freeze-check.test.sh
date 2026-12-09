@@ -35,6 +35,11 @@ printf '%s\n' '# Secondmates' "- local-mate - Fixture (home: $mate; scope: fixtu
 cat > "$tmp/bin/no-mistakes" <<'FAKE'
 #!/usr/bin/env bash
 set -eu
+if [ "$#" -eq 1 ] && [ "$1" = status ]; then
+  [ -f .fixture-pr-remote ] || exit 8
+  printf '  remote:  %s\n    fork:  https://github.com/synthetic/push-fork\n' "$(cat .fixture-pr-remote)"
+  exit 0
+fi
 printf '%s\n' "${PWD##*/}" >> "$CALL_LOG"
 [ "$#" -eq 3 ] && [ "$1" = runs ] && [ "$2" = --limit ] || exit 90
 if [ "${ANNOUNCE_UPDATE:-0}" -eq 1 ] && [ "${NO_MISTAKES_NO_UPDATE_CHECK:-0}" != 1 ]; then
@@ -117,13 +122,20 @@ assert_contains "$output" 'run listing failed (exit 9): backend unavailable' 'a 
 printf 'no-runs\n' > "$clone/.fixture-runs"
 pass 'ignore CLI update notices across run listing outcomes'
 
-git -C "$mate" config url.https://github.com/example/repo.git.insteadOf 'https://github.com/example/home.git'
+printf 'https://github.com/example/repo.git\n' > "$mate/.fixture-pr-remote"
 printf 'fixing\n' > "$mate/.fixture-runs"
 check 1 example/repo
-assert_contains "$output" 'Unfinished | home=local-mate | branch=repair | status=fixing | head=01234567 | pr=-' 'query the secondmate home checkout through its rewritten origin'
+assert_contains "$output" 'Unfinished | home=local-mate | branch=repair | status=fixing | head=01234567 | pr=-' 'use the registered PR destination before a PR exists'
+printf 'https://github.com/example/home.git\n' > "$mate/.fixture-pr-remote"
+git -C "$mate" config url.https://github.com/example/repo.git.insteadOf 'https://github.com/example/home.git'
+check 0 example/repo
+assert_not_contains "$output" 'branch=repair' 'a rewritten origin is not the registered PR destination'
 git -C "$mate" config --unset url.https://github.com/example/repo.git.insteadOf
+rm "$mate/.fixture-pr-remote"
+check 3 example/repo
+assert_contains "$output" 'cannot resolve registered pull-request repository' 'an unfinished run with no verifiable PR destination leaves coverage incomplete'
 printf 'no-runs\n' > "$mate/.fixture-runs"
-pass 'query the home checkout and report unfinished runs without a PR URL'
+pass 'require the registered PR destination for unfinished runs without a PR URL'
 
 cp "$registry" "$tmp/local-registry"
 printf '%s\n' \
@@ -158,6 +170,9 @@ check 1 example/repo
 assert_contains "$output" 'branch=fork-pr | status=running | head=01234567 | pr=https://github.com/Example/RePo/pull/12' 'a fork can deliver a PR to the target regardless of case'
 assert_not_contains "$output" 'branch=similar-repo' 'a repository name prefix does not match'
 assert_not_contains "$output" 'branch=other-host' 'a PR on another host does not match'
+git -C "$unrelated" remote set-url origin 'https://github.com/example/repo.git'
+check 1 example/repo
+assert_not_contains "$output" 'branch=similar-repo' 'a matching origin does not override the recorded PR repository'
 git -C "$unrelated" remote remove origin
 check 1 Example/Repo
 assert_contains "$output" 'branch=fork-pr' 'a missing origin does not rule out a PR to the target'
@@ -172,6 +187,9 @@ make_checkout "$tmp/mate-extra" 'https://github.com/example/repo.git'
 printf 'fixing\n' > "$tmp/custom-projects/override/.fixture-runs"
 printf 'fixing\n' > "$tmp/main extra/.fixture-runs"
 printf 'fixing\n' > "$tmp/mate-extra/.fixture-runs"
+for repo in "$tmp/custom-projects/override" "$tmp/main extra" "$tmp/mate-extra"; do
+  printf 'https://github.com/example/repo.git\n' > "$repo/.fixture-pr-remote"
+done
 printf 'project=%s' "$tmp/main extra" > "$tmp/custom-state/main.meta"
 printf 'project=%s\n' "$tmp/custom-projects/override" > "$tmp/custom-state/duplicate.meta"
 printf 'project=%s\n' "$tmp/mate-extra" > "$mate/state/mate.meta"
@@ -189,6 +207,7 @@ make_checkout "$older_clone" 'https://github.com/example/repo.git'
 git -C "$older_clone" -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm base --allow-empty
 git -C "$older_clone" worktree add -q --detach "$worker"
 printf 'worker-run\n' > "$worker/.fixture-runs"
+printf 'https://github.com/example/repo.git\n' > "$worker/.fixture-pr-remote"
 printf 'project=%s\nworktree=%s\n' "$clone" "$worker" > "$mate/state/reused.meta"
 printf 'worktree=%s\n' "$worker" > "$mate/state/worktree-alias.meta"
 printf 'worktree=%s\n' "$tmp/missing-slot" > "$mate/state/stale-worktree.meta"
