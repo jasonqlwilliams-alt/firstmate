@@ -55,6 +55,7 @@ config/herdr-presentation-spaces  Herdr task projection preference (see docs/her
 config/trace-context  native W3C trace-context opt-in (see "Trace context propagation" below)
 config/turnend-churn-absorb  pane-churn wake absorption opt-in (see "Turn-end pane-churn absorb" below)
 config/repository-policy.json  repository delivery guard opt-in (see "Repository delivery policy" below)
+config/qa-evidence-dir  local QA receipt folder (see "QA evidence folder" below)
 config/cmux-socket-password  optional cmux control-socket password (see docs/cmux-backend.md "Setup")
 config/wedge-alarm  away-mode active-alert directives (see docs/wedge-alarm.md "Channels")
 config/packet-router-inbox  home-local Packet Router destination (see "Packet Router inbox" below)
@@ -193,6 +194,28 @@ Enable one home at a time; each secondmate home has its own setting.
    The digest must show `lock acquired: launch pid` for a launcher-bound session or `lock acquired: native pid` when the adapter binds from the continuing engine.
    Run `bin/fm-lock.sh verify` from that session and confirm it prints a 64-character generation.
 5. If verification fails, stop the session and resolve the failure before any other session starts.
+
+## QA evidence folder
+
+Set the gitignored `config/qa-evidence-dir` to one absolute directory path on a single line.
+The merge helper requires `python3` on both forges, including for an empty body.
+An explicit GitLab `null` description counts as empty.
+A missing or unreadable body field blocks the merge even with an attended waiver.
+A recognized mention of QA, quality assurance, review, or sign-off anywhere in the body requires a matching pass for the live head, even when CI is green.
+The scan checks literal text as well as text with Markdown emphasis and code markers removed.
+It recognizes forms such as `signed off`, `signs off`, and `signing off`, including with Unicode dashes, non-breaking spaces, and line wraps.
+The scan includes code examples, comments, link addresses, and statements that QA has passed or is unnecessary.
+When the change requires no QA receipt, the exact first line `QA: not required` skips the scan for the entire body.
+A single matching pass covers all mentions.
+The helper reads the evidence configuration only when a receipt is required.
+
+Put each receipt in a regular `qa-*.md` file directly inside the folder.
+Include the exact pull request or merge request URL, `Reviewer: QA Engineer`, `Head reviewed:` with the full commit SHA, and `Verdict: PASS`.
+The fields can be ordinary Markdown list items, with bold labels and bold or inline-code values.
+A receipt containing the matching URL, reviewer, and head blocks the merge if the reviewer or head is ambiguous or the overall `Verdict` field is missing, repeated, or has any value other than `PASS`.
+This applies even when another receipt passes.
+A receipt refusal quotes the relevant body excerpts and lists the evidence it searched for, including any unreadable candidate files.
+The [merge helper](../bin/fm-pr-merge.sh) documents the attended waiver for explicit captain approval.
 
 ## Repository delivery policy (config/repository-policy.json)
 

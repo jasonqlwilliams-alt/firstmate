@@ -105,11 +105,24 @@ configure_merged_github() {  # <home>
 printf '%s\n' "$*" >> "$FM_TEST_GH_LOG"
 case "${1:-} ${2:-}" in
   "pr view")
-    case " $* " in
-      *statusCheckRollup*)
-        printf '%s\n' '{"state":"OPEN","isDraft":false,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","headRefOid":"1111111111111111111111111111111111111111","statusCheckRollup":[{"__typename":"CheckRun","name":"ci","status":"COMPLETED","conclusion":"SUCCESS"}]}'
+    fields=
+    while [ "$#" -gt 1 ]; do
+      if [ "$1" = --json ]; then
+        fields=$2
+        break
+      fi
+      shift
+    done
+    case ",$fields," in
+      *,statusCheckRollup,*)
+        jq --arg fields "$fields" '
+          ($fields | split(",")) as $requested
+          | with_entries(select(.key as $key | $requested | index($key) != null))
+        ' <<'JSON'
+{"state":"OPEN","isDraft":false,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","headRefOid":"1111111111111111111111111111111111111111","body":"","statusCheckRollup":[{"__typename":"CheckRun","name":"ci","status":"COMPLETED","conclusion":"SUCCESS"}]}
+JSON
         ;;
-      *headRefOid*) printf '%s\n' 1111111111111111111111111111111111111111 ;;
+      *,headRefOid,*) printf '%s\n' 1111111111111111111111111111111111111111 ;;
     esac
     ;;
   "pr merge") printf 'merged:\n  number: %s\n  status: ok\n' "${3:-}" ;;
@@ -2261,7 +2274,7 @@ test_board_answer_reaches_the_keyed_answer_intake() {
   local home sid stub cap out queue show
   fm_test_require_lavish_codec "captain hold intake from a clipped Lavish capture" || return 0
   home=$(make_home board-channel)
-  sid=lavish-b0a4d0000000f1e2
+  sid='lavish-b0a4d0000000f1e2'
   fm_test_track_procevent_home "$home" "$home/procevent-claims"
 
   run_captain "$home" hold sample-board-call --title "Choose the sample board route" \

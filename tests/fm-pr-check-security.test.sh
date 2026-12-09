@@ -22,10 +22,8 @@ REAL_CP=$(command -v cp)
 REAL_MV=$(command -v mv)
 REAL_STAT=$(command -v stat)
 REAL_CHMOD=$(command -v chmod)
-# The merge path reads a merge request's JSON with the real jq, and BASE_PATH is
-# deliberately restricted, so a case that needs jq exposes this one rather than
-# depending on the host keeping jq in one of those four directories.
-REAL_JQ=$(command -v jq) || fail "these tests read glab's JSON with the real jq, which was not found"
+REAL_JQ=$(command -v jq) || fail "the merge tests require jq, which was not found"
+REAL_PYTHON3=$(command -v python3) || fail "the merge tests require python3, which was not found"
 
 ack_watcher_cycle() {  # <state> [<expected wake kind, key, and payload>]
   local state=$1 expected=${2-} err drained rows sequence generation
@@ -152,10 +150,23 @@ case "${1:-} ${2:-}" in
     exit 0
     ;;
   "pr view")
-    case " $* " in
-      *statusCheckRollup*)
-        printf '%s\n' "{\"state\":\"OPEN\",\"isDraft\":false,\"mergeable\":\"MERGEABLE\",\"mergeStateStatus\":\"CLEAN\",\"headRefOid\":\"${FM_TEST_GH_HEAD:-0123456789abcdef0123456789abcdef01234567}\",\"statusCheckRollup\":[{\"__typename\":\"CheckRun\",\"name\":\"ci\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"}]}"
-        exit 0
+    fields=
+    while [ "$#" -gt 1 ]; do
+      if [ "$1" = --json ]; then
+        fields=$2
+        break
+      fi
+      shift
+    done
+    case ",$fields," in
+      *,statusCheckRollup,*)
+        jq --arg fields "$fields" '
+          ($fields | split(",")) as $requested
+          | with_entries(select(.key as $key | $requested | index($key) != null))
+        ' <<JSON
+{"state":"OPEN","isDraft":false,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","headRefOid":"${FM_TEST_GH_HEAD:-0123456789abcdef0123456789abcdef01234567}","body":"","statusCheckRollup":[{"__typename":"CheckRun","name":"ci","status":"COMPLETED","conclusion":"SUCCESS"}]}
+JSON
+        exit $?
         ;;
     esac
     ;;
@@ -232,6 +243,8 @@ run_check_entry() {
 run_merge_entry() {
   local dir=$1
   shift
+  ln -sf "$REAL_JQ" "$dir/fakebin/jq" || fail "could not expose jq in the merge fixture"
+  ln -sf "$REAL_PYTHON3" "$dir/fakebin/python3" || fail "could not expose python3 in the merge fixture"
   FM_ROOT_OVERRIDE="$dir/root" FM_HOME="$dir/home" \
     FM_TEST_GUARD_LOG="$dir/guard.log" FM_TEST_GH_LOG="$dir/gh.log" \
     FM_TEST_GH_AXI_LOG="$dir/gh-axi.log" FM_TEST_GLAB_LOG="$dir/glab.log" \
@@ -1541,9 +1554,6 @@ EOF
   # state it could not read.
   write_task_meta "$dir" task-c
   : > "$dir/glab.log"
-  # The merge path needs jq before it reads anything, so this case supplies it
-  # and the refusal below is the unreadable state rather than a missing tool.
-  ln -sf "$REAL_JQ" "$dir/fakebin/jq"
   set +e
   run_merge_entry "$dir" task-c "$url" >/dev/null 2> "$dir/merge-c.err"
   rc=$?
@@ -2495,6 +2505,8 @@ test_closure_cleanup_tolerates_a_stage_disappearing() (
   stage="$state/.task-a.pr-poll-closed.ABC123"
   touch "$stage"
   (
+    # The library calls this stub from fm_pr_poll_registration_remove.
+    # shellcheck disable=SC2329
     fm_pr_file_link_count() {
       [ "$1" = "$stage" ] || return 1
       rm -- "$stage"
@@ -2594,6 +2606,8 @@ SH
     FM_CHECK_INTERVAL=0 FM_CHECK_TIMEOUT=15 FM_POLL=0.1 \
     FM_HOME="$dir/home" PATH="$dir/fakebin:$BASE_PATH" \
     "$ROOT/bin/fm-watch-checkpoint.sh" --seconds 40 >"$dir/watch.log" 2>&1 &
+  # The command starts and is waited on in this test's own subshell.
+  # shellcheck disable=SC2031
   watcher=$!
   for ((i=0; i<200; i++)); do
     [ ! -e "$dir/home/stage-requested" ] || break
@@ -2604,6 +2618,8 @@ SH
   TEST_REAL_RM="$(command -v rm)" TEST_REAL_MKTEMP="$(command -v mktemp)" FM_HOME="$dir/home" FM_ROOT_OVERRIDE="$ROOT" \
     FM_SSH_BIN="$dir/fakebin/ssh" FM_PROCEVENT_CLAIM_ROOT="$dir/claims" \
     PATH="$dir/teardownbin:$dir/fakebin:$BASE_PATH" "$TEARDOWN" task-a >"$dir/teardown.out" 2>"$dir/teardown.err" &
+  # The command starts and is waited on in this test's own subshell.
+  # shellcheck disable=SC2031
   teardown=$!
   for ((i=0; i<200; i++)); do
     [ ! -e "$dir/home/cleanup-gap" ] || break

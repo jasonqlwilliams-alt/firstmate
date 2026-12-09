@@ -68,6 +68,13 @@
 # recorded value stale. Reading that state needs glab and jq, and either one
 # absent stops the merge before any state is recorded.
 #
+# Both forge reads must supply a readable body. fm-pr-qa-evidence.py checks it
+# for QA or review mentions and uses the folder named in
+# config/qa-evidence-dir. Attended --allow-missing-qa takes no value and must
+# precede the extra forge arguments. It waives only the receipt requirement,
+# for the captain's explicit word on this PR or MR. It reports each waived
+# mention and is refused while the away-posture record exists.
+#
 # Before either forge merge, the task's existing per-task control lock
 # serializes the captain-hold check through the forge command. A still-held or
 # unreadable row refuses before that command, so a captain approval must be
@@ -89,10 +96,10 @@
 # deletion (--delete-branch, -d and short-flag clusters, and GitLab's
 # --remove-source-branch) are refused by default; --attended-override, parsed
 # before the optional -- separator, re-enables those forge flags for an
-# explicit captain instruction and never skips the live green check, the
+# explicit captain instruction and never skips the live merge guards, the
 # away-grant check, or a captain hold.
 #
-# Usage: fm-pr-merge.sh <task-id> <pr-url> [--attended-override] [--allow-red <check-name>] [--allow-zero-checks] [-- <extra forge merge args>]
+# Usage: fm-pr-merge.sh <task-id> <pr-url> [--attended-override] [--allow-red <check-name>] [--allow-zero-checks] [--allow-missing-qa] [-- <extra forge merge args>]
 #
 # On GitLab, this script confirms the MR is actually merged before reporting it;
 # an auto-merge-queued or unconfirmed request leaves the poll armed and records
@@ -139,6 +146,7 @@ shift 2
 ATTENDED_OVERRIDE=false
 ALLOW_RED=()
 ALLOW_ZERO_CHECKS=false
+ALLOW_MISSING_QA=false
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --attended-override)
@@ -165,6 +173,14 @@ while [ "$#" -gt 0 ]; do
       ;;
     --allow-zero-checks=*)
       echo "error: --allow-zero-checks takes no value" >&2
+      exit 2
+      ;;
+    --allow-missing-qa)
+      ALLOW_MISSING_QA=true
+      shift
+      ;;
+    --allow-missing-qa=*)
+      echo "error: --allow-missing-qa takes no value" >&2
       exit 2
       ;;
     --) shift; break ;;
@@ -254,6 +270,10 @@ reject_head_overrides() {
   local arg
   for arg in "$@"; do
     case "$arg" in
+      --allow-missing-qa|--allow-missing-qa=*)
+        echo "error: --allow-missing-qa must appear before the extra forge arguments" >&2
+        return 1
+        ;;
       --sha|--sha=*|--match-head-commit|--match-head-commit=*)
         echo "error: extra merge arguments must not override the head commit" >&2
         return 1
@@ -384,12 +404,28 @@ if [ "$PROVIDER" = gitlab ]; then
   RECORDED_HEAD=$(grep '^pr_head=' "$META" | tail -1 | cut -d= -f2- || true)
 fi
 
+verify_qa_evidence() {
+  local json=$1 body_field=$2 head=$3 result
+  if ! command -v python3 >/dev/null 2>&1; then
+    printf '  - reading QA or review mentions from the live body requires python3\n'
+    return 1
+  fi
+  if ! result=$(printf '%s' "$json" | python3 "$SCRIPT_DIR/fm-pr-qa-evidence.py" \
+      "$body_field" "$CONFIG/qa-evidence-dir" "$URL" "$head" "$ALLOW_MISSING_QA"); then
+    printf '%s\n' "${result:-  - could not verify QA or review mentions from the live body}"
+    return 1
+  fi
+  if [ -n "$result" ]; then
+    printf '%s\n' "$result" >&2
+  fi
+}
+
 # Pre-merge conditions for a GitLab merge request, read from one live view of
 # the merge request. Sets FM_PR_MERGE_HEAD to the verified head on success and
 # returns non-zero after reporting every condition that failed.
 FM_PR_MERGE_HEAD=
 gitlab_verify_mergeable() {
-  local json fields line
+  local json fields line qa_refusal
   local total=0 named=0 refusals=''
   local state='' detail='' conflicts='' discussions=''
   local live_head='' pipeline_sha='' pipeline_status=''
@@ -474,6 +510,9 @@ FIELDS
   [ "$pipeline_sha" = "$live_head" ] \
     || refusals="$refusals  - the head pipeline ran at \"${pipeline_sha:-none}\", not at the current head $live_head
 "
+  if ! qa_refusal=$(verify_qa_evidence "$json" description "$live_head"); then
+    refusals="$refusals$qa_refusal"$'\n'
+  fi
 
   if [ -n "$refusals" ]; then
     printf 'error: refusing to merge %s\n' "$URL" >&2
@@ -508,12 +547,12 @@ github_checks_not_green() {
 # Pre-merge conditions for a GitHub pull request, read from one live view.
 # Sets FM_PR_MERGE_HEAD to the verified head on success.
 github_verify_mergeable() {
-  local json fields line red name covered
+  local json fields line red name covered qa_refusal
   local total=0 named=0 refusals='' check_count='' verified_checks
   verified_checks='every required check green'
   local state='' draft='' mergeable='' merge_state='' live_head=''
 
-  if ! json=$(gh pr view "$URL" --repo "$PR_OWNER/$PR_REPO" --json state,isDraft,mergeable,mergeStateStatus,headRefOid,statusCheckRollup 2>/dev/null) \
+  if ! json=$(gh pr view "$URL" --repo "$PR_OWNER/$PR_REPO" --json state,isDraft,mergeable,mergeStateStatus,headRefOid,statusCheckRollup,body 2>/dev/null) \
     || [ -z "$json" ]; then
     echo "error: could not read the GitHub pull request state before merging" >&2
     return 1
@@ -607,6 +646,9 @@ FIELDS
   done <<EOF
 $red
 EOF
+  if ! qa_refusal=$(verify_qa_evidence "$json" body "$live_head"); then
+    refusals="$refusals$qa_refusal"$'\n'
+  fi
 
   if [ -n "$refusals" ]; then
     printf 'error: refusing to merge %s\n' "$URL" >&2
@@ -855,10 +897,14 @@ EOF
 
 require_current_away_authority() {
   require_away_merge_grant || return 1
-  if [ "${#ALLOW_RED[@]}" -eq 0 ] && [ "$ALLOW_ZERO_CHECKS" != true ]; then
+  if [ "${#ALLOW_RED[@]}" -eq 0 ] && [ "$ALLOW_ZERO_CHECKS" != true ] && [ "$ALLOW_MISSING_QA" != true ]; then
     return 0
   fi
   fm_afk_contract_present "$STATE" || return 0
+  if [ "$ALLOW_MISSING_QA" = true ]; then
+    echo "error: --allow-missing-qa is attended-only and is refused while the away-posture record exists" >&2
+    return 2
+  fi
   if [ "${#ALLOW_RED[@]}" -gt 0 ]; then
     echo "error: --allow-red is attended-only; while the away-posture record exists the green check is absolute" >&2
     return 2
@@ -938,6 +984,9 @@ github_report_queue_rules() {
           "$FM_PR_GITHUB_BASE" "$0" "$ID" "$URL" "$queue_method" >&2
         if [ "$ALLOW_ZERO_CHECKS" = true ]; then
           printf 'error: if the head has no checks at retry time, explicitly add --allow-zero-checks before -- while attended\n' >&2
+        fi
+        if [ "$ALLOW_MISSING_QA" = true ]; then
+          printf 'error: if a QA receipt is still required at retry time, explicitly add --allow-missing-qa before -- while attended\n' >&2
         fi
       fi
       ;;

@@ -183,11 +183,11 @@ Arm a current watch with `bin/fm-pr-check.sh`.
 
 ## Merging a merge request
 
-`bin/fm-pr-merge.sh` now merges a GitLab merge request through the shared recording helper and GitLab's own live pre-merge guards.
+See the [live merge guards](architecture.md#delivery-modes-are-explicit-per-task) for current merge requirements.
 Every run below used a throwaway `FM_HOME`, so no live task record was touched, and a `glab` wrapper that refused any `merge` subcommand outright, so no merge could reach the forge even if a check were wrong.
-That wrapper is why the open fixture merge request could be used as evidence at all: it is `mergeable` with discussions resolved, so the pipeline conditions are the only thing between it and a real merge.
+In the recorded run, the open fixture was `mergeable` with discussions resolved, and the pipeline conditions were the only refusals.
 
-Merging needs `glab` for the read and `jq` to parse it, and either one absent refuses before anything is recorded:
+The missing-tool cases show that absent `glab` or `jq` prevents the helper from recording the merge request.
 
 ```
 $ PATH="$noglab" fm-pr-merge.sh e5 https://gitlab.com/KarotKris/gitlab-merge-watch-fixture/-/merge_requests/2
@@ -219,8 +219,7 @@ $ echo $?
 1
 ```
 
-The open half is `mergeable`, conflict-free, and has its discussions resolved, so only the pipeline conditions refuse it.
-The fixture runs no CI, so its `head_pipeline` is `null`, which is reported as `none` rather than treated as nothing to check:
+The open fixture ran no CI, so its `head_pipeline` was `null` and the helper reported it as `none`.
 
 ```
 $ fm-pr-merge.sh e2 https://gitlab.com/KarotKris/gitlab-merge-watch-fixture/-/merge_requests/2
@@ -259,7 +258,7 @@ The verified head is passed to `glab mr merge --sha`, so GitLab refuses the merg
 Without it, a push landing in that window would merge commits nothing verified.
 
 `--yes` is passed for the same reason the watch poll needs no terminal: an unattended run cannot answer a confirmation prompt, and a wedged prompt is worse than a refusal.
-It skips only that prompt; the conditions above are what authorize the merge.
+The flag skips only that prompt.
 
 ## Why a recorded head is not the authority
 
