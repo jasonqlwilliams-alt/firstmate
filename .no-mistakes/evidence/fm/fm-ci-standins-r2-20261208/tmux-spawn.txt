@@ -1,0 +1,50 @@
+Firstmate spawned workers in real tmux panes using a disposable Treehouse pool and synthetic Pi and Cursor CLI inputs. The timeout trace records the arguments the real spawn path sent to the fixture. The first three synthetic argument results correspond to a bare duration, -k 1, and -s KILL.
+
+Timeout fixture contract and old failure
+synthetic argument
+synthetic argument
+synthetic argument
+stacked options: exit=2, command marker=absent
+<validation-worktree>/.gate-runtime/spawn/bin/old-timeout: line 3: exec: 1: not found
+old timeout with -k: exit=127
+
+$ bin/fm-spawn.sh vet --backend tmux
+spawned vet harness=pi kind=scout window=firstmate:fm-vet worktree=<treehouse-scratch>/pool/.treehouse/project-6154b1/1/project
+kind=scout
+harness=pi
+model=openrouter/anthropic/claude-sonnet-5
+tmux pane: fm-vet %1
+pi fixture started in the real tmux pane
+--no-context-files
+xhigh
+$ bin/fm-spawn.sh check --backend tmux
+spawned check harness=pi kind=scout window=firstmate:fm-check worktree=<treehouse-scratch>/pool/.treehouse/project-6154b1/2/project
+kind=scout
+harness=pi
+model=openrouter/anthropic/claude-sonnet-5
+tmux pane: fm-check %2
+pi fixture started in the real tmux pane
+high
+$ bin/fm-spawn.sh signed --backend tmux
+spawned signed harness=pi-signed kind=scout window=firstmate:fm-signed worktree=<treehouse-scratch>/pool/.treehouse/project-6154b1/3/project
+kind=scout
+harness=pi-signed
+model=openrouter/anthropic/claude-sonnet-5
+tmux pane: fm-signed %3
+pi-signed fixture started in the real tmux pane
+--no-context-files
+$ bin/fm-spawn.sh mate --backend tmux
+spawned mate harness=cursor kind=secondmate mode=secondmate yolo=off window=firstmate:fm-mate worktree=/tmp/spawn-secondmate
+kind=secondmate
+harness=cursor
+model=cursor-grok-4.5-high
+tmux pane: fm-mate %4
+Cursor fixture started in the real tmux pane
+--trust
+--workspace
+
+Timeout prefixes observed while driving fm-spawn.sh
+-k 1 10
+-k 1 3
+-k 1 60
+10

@@ -1,0 +1,68 @@
+Targeted suites on a disposable Linux host using the Ubuntu 26.04 coreutils package. The local tmux server was real. Separate evidence shows the real Herdr and spawn drivers.
+
+Ubuntu 26.04 uutils runtime check
+$ sleep --version
+sleep (uutils coreutils) 0.8.0
+
+$ sleep 0
+
+$ claude-old-alias 0
+coreutils: unknown program 'claude-old-alias'
+renamed multicall binary exit=1
+
+$ timeout -k 1 3 bash -c "exit 0"
+
+Before the fixture change, the base tmux suite was run with multicall sleep first on PATH.
+Base tmux test with Ubuntu multicall sleep and a short TMPDIR
+last verdict for liveness:agent was missing (expected alive); title= comms=[]
+not ok - a running harness-named foreground process must classify alive
+Base with multicall sleep: exit=1
+
+Base tmux with standalone sleep and the initial long TMPDIR
+ok - tmux liveness: a harness-named foreground process classifies alive
+ok - tmux liveness: muse's version-suffixed muse-bin-<version> classifies alive
+ok - tmux liveness: unrelated muse-containing command names stay ambiguous
+ok - tmux liveness: omp's bare binary name classifies alive
+ok - tmux liveness: unrelated omp-containing command names stay ambiguous
+last verdict for liveness:titled was ambiguous (expected alive); title=2.1.220 comms=[2.1.220 ]
+not ok - a version-named executable under a harness install path must classify alive
+Base with standalone sleep and long TMPDIR: exit=1
+
+The same long scratch path on the target commit passed the new Claude fixture check before reaching the existing version-name failure.
+ok - tmux liveness: a harness-named foreground process classifies alive
+last verdict for liveness:titled was ambiguous (expected alive); title=2.1.220 comms=[2.1.220 ]
+not ok - a version-named executable under a harness install path must classify alive
+
+Repaired tmux and Herdr backend paths with LC_ALL=C, COLUMNS=80, and a non-ASCII scratch prefix
+$ bin/fm-test-run.sh --jobs 1 tests/fm-tmux-agent-liveness.test.sh tests/fm-backend-herdr.test.sh tests/fm-backup-helm.test.sh tests/fm-pi-system-vault-reviewer.test.sh tests/fm-secondmate-harness.test.sh
+ok - tmux liveness: a harness-named foreground process classifies alive
+ok - tmux liveness: muse's version-suffixed muse-bin-<version> classifies alive
+ok - tmux liveness: unrelated muse-containing command names stay ambiguous
+ok - tmux liveness: omp's bare binary name classifies alive
+ok - tmux liveness: unrelated omp-containing command names stay ambiguous
+ok - tmux liveness: a version-named executable under a harness install path classifies alive
+ok - tmux liveness: a version-named executable under a decoy path stays ambiguous
+ok - tmux liveness: a process neither name source attributes stays ambiguous rather than inventing an agent
+ok - tmux liveness: a launcher whose own identity reads as a bare shell classifies alive from its harness child
+ok - tmux liveness: an idle shell pane classifies dead
+ok - tmux liveness: a harness-named background process in an idle pane still classifies dead
+ok - tmux liveness: an absent window classifies missing rather than inheriting tmux's active-window fallback
+ok - cursor composer: an idle Cursor pane reads empty even though the cursor row is blind
+ok - cursor composer: real typed text still reads pending, so the injection guard holds
+ok - cursor composer: an identical screen stays unknown when the pane is not Cursor
+ok - cursor composer: a stale Cursor screen over a dead shell never reads empty
+FM_TEST_END 2026-12-09T07:41:38Z tests/fm-tmux-agent-liveness.test.sh exit=0 duration_ms=4097 gate_skip=false
+ok - herdr stale registration: an agent process outside the foreground group still counts as alive
+ok - herdr stale registration: the descendant walk reads a spaced executable path whole
+FM_TEST_END 2026-12-09T07:42:37Z tests/fm-backend-herdr.test.sh exit=0 duration_ms=59812 gate_skip=false
+ok - scout spawn applies the review-only Pi posture, pin, and xhigh default
+ok - ordinary Pi scout launch is unchanged without the review posture
+ok - pi-signed scout spawn applies the review-only posture
+FM_TEST_END 2026-12-09T07:42:53Z tests/fm-pi-system-vault-reviewer.test.sh exit=0 duration_ms=10969 gate_skip=false
+
+Backup helm and secondmate suites rerun with an ASCII scratch prefix
+$ bin/fm-test-run.sh --jobs 1 tests/fm-backup-helm.test.sh tests/fm-secondmate-harness.test.sh
+ok - armed Herdr handover reaches the live supervisor when a dead worker claimed its pane ID
+FM_TEST_END 2026-12-09T07:51:02Z tests/fm-backup-helm.test.sh exit=0 duration_ms=10732 gate_skip=false
+ok - Cursor is accepted for secondmates and launches with the contract its park needs
+FM_TEST_END 2026-12-09T07:53:43Z tests/fm-secondmate-harness.test.sh exit=0 duration_ms=160858 gate_skip=false

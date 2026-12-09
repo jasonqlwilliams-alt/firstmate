@@ -1,0 +1,49 @@
+Real Herdr 0.7.4 and Firstmate on a private lab. Pi, Claude and quota inputs are local fixtures. The backup watch was explicitly run once and retired.
+
+herdr 0.7.4
+
+Herdr spaced-path Pi descendant
+{"shell_pid":2754036,"foreground_processes":[{"pid":2754036,"name":"bash"}],"descendant_is_foreground":false}
+Pi descendant /Application Support/Some Dir/pi 300 is running outside the foreground process group
+Registered pane with descendant: alive
+{"agent_status":"idle","agent":"pi"}
+Same registration after the descendant exits: dead
+
+Backup helm from a recycled Herdr pane
+lock: held by live harness pid 2754637
+$ bin/fm-backup-helm.sh arm --backend herdr --target [isolated supervisor] --interval 0.1 --stable 1
+probe=backup-helm-successor harness=pi model=default effort=default status=ok
+armed: when-backup-helm-claude-runway
+starts on the watcher's next cycle; or run: bin/fm-procevent.sh reconcile
+reminder: deterministic, safe, reversible actions only; judgment and destructive actions stay on the wake-and-decide path
+armed: when-backup-helm-claude-runway
+provider: claude
+scope: all_models
+runway-seconds: 43200
+backend: herdr
+target: <backend-lab>:w2:p1
+successor: pi
+model: default
+effort: default
+$ bin/fm-procevent-when.sh run when-backup-helm-claude-runway
+when: when-backup-helm-claude-runway
+status: fired
+detail: the condition held and the action exited 0
+condition_polls: 1
+action_exit: 0
+output:
+probe=backup-helm-successor harness=pi model=default effort=default status=ok
+backup-helm: waiting for idle Claude pane (mid-turn is waited out, never interrupted)
+backup-helm: sending /stow
+backup-helm: sending /exit
+backup-helm: waiting for session lock free or stale
+backup-helm: launched harness=pi model=default effort=default; its session start takes the helm and arms supervision
+status: fired
+Successor entered the same Herdr pane: w2:p1
+Observed Claude input:
+/stow
+/exit
+lock: free
+warning: the action had fired but no outcome was captured; verify its effect manually
+retired: when-backup-helm-claude-runway
+retired: when-backup-helm-claude-runway
