@@ -14,8 +14,9 @@
 # and SC2329, the codes that need library context. Those codes still run in
 # CI over the whole set. Explicit paths keep --external-sources with the
 # selected dataflow mode.
-# Tests stop source analysis at imported production modules because CI analyzes
-# every production shell separately as a canonical, source-aware root.
+# ShellCheck can follow production imports from tests. Tests can mark an
+# import with source=/dev/null to omit it from that test root's analysis.
+# CI also analyzes each canonical production script as its own source-aware root.
 # The default (no explicit-path) path also runs bin/fm-lint-workflows.sh so a
 # malformed GitHub workflow, including a self-broken ci.yml, fails locally
 # before merge instead of only failing to run as CI.
