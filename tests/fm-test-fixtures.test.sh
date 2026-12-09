@@ -76,6 +76,7 @@ SH
 
   cp "$dir/tests/fm-treehouse-lease-safety.test.sh" "$dir/tests/fm-test-run.test.sh"
   printf '%s\n' 'exit 0' > "$dir/tests/fm-test-isolation-proof.test.sh"
+  # shellcheck disable=SC2329 # Exported for the fixture runner to invoke.
   stat() {
     [ "${!#}" -ef "${FM_TEST_CANCEL_MARKER:-}" ] && command stat "$@"
   }

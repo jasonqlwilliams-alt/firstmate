@@ -1277,16 +1277,16 @@ SH
 }
 
 test_cancelled_run_with_registered_green_pr_is_not_terminal_in_flight() {
-  local home fakebin out pr other_pr head branch state read_command
+  local home fakebin out pr other_pr pr_head branch summary_state read_command
   home=$(make_home cancelled-open-pr)
   fakebin=$(make_fakebin "$home")
-  state=$home/state
+  summary_state=$home/state
   pr=https://github.com/kunchenguid/firstmate/pull/46
   other_pr=https://github.com/kunchenguid/firstmate/pull/47
   mkdir -p "$home/projects/cancelled"
   git -C "$home/projects/cancelled" init -q
   git -C "$home/projects/cancelled" -c user.name=fixture -c user.email=fixture@example.invalid commit -q --allow-empty -m init
-  head=$(git -C "$home/projects/cancelled" rev-parse HEAD)
+  pr_head=$(git -C "$home/projects/cancelled" rev-parse HEAD)
   branch=$(git -C "$home/projects/cancelled" symbolic-ref --short HEAD)
   cat > "$home/data/backlog.md" <<'MD'
 ## In flight
@@ -1296,17 +1296,17 @@ test_cancelled_run_with_registered_green_pr_is_not_terminal_in_flight() {
 
 ## Done
 MD
-  fm_write_meta "$state/cancelled.meta" \
+  fm_write_meta "$summary_state/cancelled.meta" \
     "window=firstmate:fm-cancelled" "worktree=$home/projects/cancelled" \
     "project=alpha" "harness=claude" "kind=ship" "mode=no-mistakes" \
     "pr=$pr"
-  record_claude_idle "$state" cancelled
-  printf 'done: PR %s checks green\n' "$pr" > "$state/cancelled.status"
+  record_claude_idle "$summary_state" cancelled
+  printf 'done: PR %s checks green\n' "$pr" > "$summary_state/cancelled.status"
   cat > "$home/run.txt" <<RUN
 run:
   id: "cancelled-run"
   branch: $branch
-  head: "$head"
+  head: "$pr_head"
   status: cancelled
   outcome: cancelled
 RUN
@@ -1350,7 +1350,7 @@ SH
   printf '%s' "$out" | jq -e '.valid == true and .invalidity == {kind:null,ids:[]}' >/dev/null \
     || fail "a cancelled validation with a recorded green PR must stay in flight: $out"
 
-  printf 'blocked: waiting for guidance\n' >> "$state/cancelled.status"
+  printf 'blocked: waiting for guidance\n' >> "$summary_state/cancelled.status"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --json)
   printf '%s' "$out" | jq -e --arg detail "run cancelled · status-log superseded (run failed)" \
     '.tasks[0].current_state.detail == $detail' >/dev/null \
@@ -1359,50 +1359,50 @@ SH
   printf '%s' "$out" | jq -e '.valid == true and .invalidity == {kind:null,ids:[]}' >/dev/null \
     || fail "the superseded cancellation detail must stay in flight: $out"
 
-  sed '/^pr=/d' "$state/cancelled.meta" > "$state/rewrite"
-  mv "$state/rewrite" "$state/cancelled.meta"
+  sed '/^pr=/d' "$summary_state/cancelled.meta" > "$summary_state/rewrite"
+  mv "$summary_state/rewrite" "$summary_state/cancelled.meta"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
   printf '%s' "$out" | jq -e '.valid == false and .invalidity == {kind:"terminal_in_flight",ids:["cancelled"]}' >/dev/null \
     || fail "a cancelled validation with no recorded PR must stay terminal: $out"
-  fm_write_meta "$state/cancelled.meta" \
+  fm_write_meta "$summary_state/cancelled.meta" \
     "window=firstmate:fm-cancelled" "worktree=$home/projects/cancelled" \
     "project=alpha" "harness=claude" "kind=ship" "mode=no-mistakes" \
     "pr=$pr"
 
-  printf 'done: PR %s checks green\nblocked: waiting for guidance\n' "$other_pr" > "$state/cancelled.status"
+  printf 'done: PR %s checks green\nblocked: waiting for guidance\n' "$other_pr" > "$summary_state/cancelled.status"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
   printf '%s' "$out" | jq -e '.valid == false and .invalidity == {kind:"terminal_in_flight",ids:["cancelled"]}' >/dev/null \
     || fail "a checks-green event for another PR must stay terminal: $out"
-  printf 'done: PR %s checks green\n' "$pr" > "$state/cancelled.status"
+  printf 'done: PR %s checks green\n' "$pr" > "$summary_state/cancelled.status"
 
   (
     . "$ROOT/bin/fm-pr-lib.sh"
-    fm_pr_poll_merge_mark_notified "$state" cancelled github github.com kunchenguid/firstmate 46
+    fm_pr_poll_merge_mark_notified "$summary_state" cancelled github github.com kunchenguid/firstmate 46
   ) || fail "could not record the matching PR merge in the fixture"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
   printf '%s' "$out" | jq -e '.valid == false and .invalidity == {kind:"terminal_in_flight",ids:["cancelled"]}' >/dev/null \
     || fail "a recorded merge must end the exemption: $out"
-  rm -f "$state/cancelled.pr-poll-merge-notified"
+  rm -f "$summary_state/cancelled.pr-poll-merge-notified"
   [ ! -s "$home/forge-reads" ] || fail "snapshot queried the forge before any poll"
 
-  cat > "$state/z-cycle-end.check.sh" <<'SH'
+  cat > "$summary_state/z-cycle-end.check.sh" <<'SH'
 #!/usr/bin/env bash
 if [ "$(wc -l < "$FM_HOME/state-reads")" -eq 2 ]; then
   printf 'poll-cycle-end\n'
 fi
 SH
-  chmod 0700 "$state/z-cycle-end.check.sh"
+  chmod 0700 "$summary_state/z-cycle-end.check.sh"
   FM_HOME="$home" "$ROOT/bin/fm-check-register.sh" z-cycle-end >/dev/null \
     || fail "could not register the poll-cycle control check"
-  TEST_PR_HEAD="$head" PATH="$fakebin:$PATH" FM_HOME="$home" \
+  TEST_PR_HEAD="$pr_head" PATH="$fakebin:$PATH" FM_HOME="$home" \
     "$ROOT/bin/fm-pr-check.sh" cancelled "$pr" >"$home/register.log" 2>&1 \
     || fail "could not register the PR with the watcher: $(cat "$home/register.log")"
   # Keep the existing checks-green event from waking the watcher between the
   # two forge polls, then put it back before observing the snapshot.
-  mv "$state/cancelled.status" "$home/checks-green.status"
+  mv "$summary_state/cancelled.status" "$home/checks-green.status"
   : > "$home/state-reads"
-  touch "$state/home-summary.json"
-  out=$(TEST_PR_HEAD="$head" TEST_PR_URL="$pr" TEST_PR_CHECK="$ROOT/bin/fm-pr-check.sh" \
+  touch "$summary_state/home-summary.json"
+  out=$(TEST_PR_HEAD="$pr_head" TEST_PR_URL="$pr" TEST_PR_CHECK="$ROOT/bin/fm-pr-check.sh" \
     FM_HOME="$home" FM_CHECK_INTERVAL=0 FM_CHECK_TIMEOUT=15 FM_POLL=0.1 FM_SIGNAL_GRACE=0 \
     PATH="$fakebin:$PATH" "$ROOT/bin/fm-watch-checkpoint.sh" --seconds 30) \
     || fail "watcher failed: $out"$'\n'"$(cat "$home/forge-reads" "$home/rearm.log" 2>/dev/null)"
@@ -1413,41 +1413,41 @@ SH
   read_command="pr view $pr --repo kunchenguid/firstmate --json state -q .state"
   [ "$(cat "$home/state-reads")" = "$read_command"$'\n'"$read_command" ] \
     || fail "watcher did not poll the exact PR through its closure and reopening: $out"
-  mv "$home/checks-green.status" "$state/cancelled.status"
+  mv "$home/checks-green.status" "$summary_state/cancelled.status"
   : > "$home/forge-reads"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
   [ ! -s "$home/forge-reads" ] || fail "snapshot queried the forge"
   printf '%s' "$out" | jq -e '.valid == false and .invalidity == {kind:"terminal_in_flight",ids:["cancelled"]}' >/dev/null \
     || fail "a polled closed-unmerged PR must end the exemption: $out"
-  TEST_PR_HEAD="$head" PATH="$fakebin:$PATH" FM_HOME="$home" \
+  TEST_PR_HEAD="$pr_head" PATH="$fakebin:$PATH" FM_HOME="$home" \
     "$ROOT/bin/fm-pr-check.sh" cancelled "$other_pr" >"$home/register.log" 2>&1 \
     || fail "could not register the replacement PR: $(cat "$home/register.log")"
-  printf 'done: PR %s checks green\n' "$other_pr" > "$state/cancelled.status"
+  printf 'done: PR %s checks green\n' "$other_pr" > "$summary_state/cancelled.status"
   : > "$home/forge-reads"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
   [ ! -s "$home/forge-reads" ] || fail "snapshot queried the forge for a replacement PR"
   printf '%s' "$out" | jq -e '.valid == true and .invalidity == {kind:null,ids:[]}' >/dev/null \
     || fail "a closed outcome for a different PR must preserve the exemption: $out"
 
-  TEST_PR_HEAD="$head" PATH="$fakebin:$PATH" FM_HOME="$home" \
+  TEST_PR_HEAD="$pr_head" PATH="$fakebin:$PATH" FM_HOME="$home" \
     "$ROOT/bin/fm-pr-check.sh" cancelled "$pr" >"$home/register.log" 2>&1 \
     || fail "could not re-register the closed PR: $(cat "$home/register.log")"
-  printf 'done: PR %s checks green\n' "$pr" > "$state/cancelled.status"
+  printf 'done: PR %s checks green\n' "$pr" > "$summary_state/cancelled.status"
   : > "$home/forge-reads"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
   [ ! -s "$home/forge-reads" ] || fail "snapshot queried the forge for a re-registered PR"
   printf '%s' "$out" | jq -e '.valid == false and .invalidity == {kind:"terminal_in_flight",ids:["cancelled"]}' >/dev/null \
     || fail "re-registering the PR lost its recorded closure: $out"
 
-  TEST_PR_HEAD="$head" PATH="$fakebin:$PATH" FM_HOME="$home" \
+  TEST_PR_HEAD="$pr_head" PATH="$fakebin:$PATH" FM_HOME="$home" \
     "$ROOT/bin/fm-pr-check.sh" cancelled "$other_pr" >"$home/register.log" 2>&1 \
     || fail "could not re-register the other PR: $(cat "$home/register.log")"
-  printf 'done: PR %s checks green\n' "$other_pr" > "$state/cancelled.status"
+  printf 'done: PR %s checks green\n' "$other_pr" > "$summary_state/cancelled.status"
   cat > "$home/run.txt" <<RUN
 run:
   id: "failed-run"
   branch: $branch
-  head: "$head"
+  head: "$pr_head"
   status: failed
   outcome: failed
 RUN

@@ -1718,6 +1718,7 @@ status_open_activities() {  # <status-file-or-dash>
   _fm_status_open_activities_stream < "$f"
 }
 
+# shellcheck disable=SC2034 # Shared wording read by watcher and wake presentation callers.
 FM_RECORDED_ENDPOINT_GONE='the recorded endpoint is gone'
 
 # task id from a recorded window target, falling back to the tmux-shaped

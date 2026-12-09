@@ -298,6 +298,7 @@ if [ "${FM_TEST_FIXTURE_REAPER_CHILD:-0}" != 1 ]; then
   FM_TEST_OWNED_TREEHOUSE=
   if [ -z "${FM_TEST_TREEHOUSE_DIR:-}" ] || [ ! -f "$FM_TEST_TREEHOUSE_DIR/.fm-test-treehouse" ]; then
     fm_test_treehouse_setup "$$" "$FM_TEST_OWNER_IDENTITY" || fail "cannot create a Treehouse test directory"
+    # shellcheck disable=SC2034 # The live sign-in fixture reads the owned directory during cleanup.
     FM_TEST_OWNED_TREEHOUSE=$FM_TEST_TREEHOUSE_DIR
     if ! fm_test_track_treehouse_scratch "$FM_TEST_TREEHOUSE_DIR"; then
       fm_test_treehouse_remove "$FM_TEST_TREEHOUSE_DIR"

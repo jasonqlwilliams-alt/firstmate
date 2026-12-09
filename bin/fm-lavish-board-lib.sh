@@ -62,6 +62,7 @@ establish_board_session() {  # <board> [--reopen]
     out=$(lavish-axi "$@") || fail "cannot reopen the ended board Lavish session"
     printf '%s\n' "$out"
     if lavish_session_listed_open "$real"; then
+      # shellcheck disable=SC2034 # Board callers read this flag to decide whether to redispatch.
       BOARD_SESSION_REOPENED=1
       printf 'session: reopened\n'
       return 0

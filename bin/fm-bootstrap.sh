@@ -891,8 +891,10 @@ secondmate_liveness_one() {  # <meta> <id>
   expected_home=$(fm_meta_get "$meta" home)
   [ -n "$expected_home" ] || expected_home=$(fm_meta_get "$meta" worktree)
   if [ "$backend" = herdr ] && [ -z "$expected_home" ]; then
+    # shellcheck disable=SC2031 # Registry validation fills the match outputs in this shell.
     if secondmate_registry_validate_bindings "$DATA/secondmates.md" resolve_path "$id" \
       && [ "$SECONDMATE_REGISTRY_MATCH_REMOTE" -eq 0 ]; then
+      # shellcheck disable=SC2031 # Registry validation fills the match outputs in this shell.
       expected_home=$SECONDMATE_REGISTRY_MATCH_HOME
     fi
   fi
@@ -1115,7 +1117,9 @@ x_mode_remove_artifact() {
 # the emitted harness-aware supervision repair instruction.
 x_mode_setup() {
   local env_file token shim cadence shim_body cadence_body tool missing shim_home
+  # shellcheck disable=SC2031 # The recovery spawn sources wake defaults inside its own subshell.
   env_file="$FM_HOME/.env"
+  # shellcheck disable=SC2031 # The recovery spawn sources wake defaults inside its own subshell.
   shim="$STATE/x-watch.check.sh"
   cadence="$CONFIG/x-mode.env"
 
@@ -1175,8 +1179,10 @@ x_mode_setup() {
     fi
   }
 
+  # shellcheck disable=SC2031 # The recovery spawn sources wake defaults inside its own subshell.
   mkdir -p "$STATE" "$CONFIG" 2>/dev/null || { fmx_arm_failed; return 0; }
 
+  # shellcheck disable=SC2031 # The recovery spawn sources wake defaults inside its own subshell.
   case "$FM_HOME" in
     /*) shim_home=$FM_HOME ;;
     *)
@@ -1184,8 +1190,10 @@ x_mode_setup() {
         || { fmx_arm_failed; return 0; }
       ;;
   esac
+  # shellcheck disable=SC2031 # The recovery spawn sources wake defaults inside its own subshell.
   shim_body=$(fmx_poll_shim_content "$shim_home" "$FM_ROOT")
   x_mode_write_if_changed "$shim" "$shim_body" 700 || { fmx_arm_failed; return 0; }
+  # shellcheck disable=SC2031 # The recovery spawn sources wake defaults inside its own subshell.
   fmx_poll_shim_valid "$shim" "$shim_home" "$FM_ROOT" \
     || { fmx_arm_failed; return 0; }
 
@@ -1319,7 +1327,9 @@ backlog_record_reconcile() {
   local marker meta control_lock meta_lock id row label has_record=0 gate_status
   # A fresh home with no state directory has no physical task records to pair.
   # Keep bootstrap diagnostics working without creating state just for a no-op.
+  # shellcheck disable=SC2031 # The recovery spawn sources wake defaults inside its own subshell.
   [ -e "$STATE" ] || [ -L "$STATE" ] || return 0
+  # shellcheck disable=SC2031 # The recovery spawn sources wake defaults inside its own subshell.
   if ! fm_backlog_directory_present "$STATE" "state directory"; then
     echo "error: backlog reconciliation refused: $FM_BACKLOG_TRANSITION_ERROR" >&2
     return 2

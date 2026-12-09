@@ -1107,6 +1107,7 @@ test_unpublished_worker_result_is_accounted_for() {
   rc_file="$dir/restart.rc"
 
   ( run_restart "$dir" sm1 > "$out" 2>&1; printf '%s\n' "$?" > "$rc_file" ) &
+  # shellcheck disable=SC2031 # Capture the background job started immediately above in this shell.
   driver=$!
   result_dir=
   i=0
@@ -1403,6 +1404,7 @@ test_remote_blocker_in_same_delta_as_receipt_stops_restart() {
   arm_answer "$dir" sm1
   FM_FAKE_ROOT="$ROOT" FM_TEST_PERSIST_POLL=16 FM_TEST_PERSIST_WAIT=16 \
     run_restart "$dir" sm2 sm1 > "$dir/restart.out" &
+  # shellcheck disable=SC2031 # Capture the background job started immediately above in this shell.
   restart_pid=$!
   deadline=$((SECONDS + 15))
   until [ -e "$dir/fake/mirror-fetching" ] || [ "$SECONDS" -ge "$deadline" ]; do /bin/sleep 0.05; done

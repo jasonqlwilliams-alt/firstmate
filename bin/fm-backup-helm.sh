@@ -369,7 +369,7 @@ probe_detail() {  # <file>
 # answer never appears verbatim in the prompt, so an echoed prompt or an error
 # banner cannot pass.
 probe_successor() {
-  local bin dir out rc timeout nonce expected prompt
+  local bin dir probe_output rc timeout nonce probe_answer prompt
   local -a argv
   bin=$(successor_bin) || {
     probe_line unavailable "$SUCCESSOR_HARNESS executable not found"
@@ -382,7 +382,7 @@ probe_successor() {
   timeout=${FM_BACKUP_HELM_PROBE_TIMEOUT:-120}
   positive_int "$timeout" || timeout=120
   nonce="$((RANDOM % 9000 + 1000))$((RANDOM % 9000 + 1000))"
-  expected="FMHELMOK$nonce"
+  probe_answer="FMHELMOK$nonce"
   prompt="Concatenate the two strings FMHELM and OK$nonce with nothing between them. Reply with only the result."
   successor_flags
   case "$SUCCESSOR_HARNESS" in
@@ -396,7 +396,7 @@ probe_successor() {
   esac
   # shellcheck source=bin/fm-timeout-lib.sh
   . "$SCRIPT_DIR/fm-timeout-lib.sh"
-  out=$(mktemp "${TMPDIR:-/tmp}/fm-backup-helm-probe-out.XXXXXX") || {
+  probe_output=$(mktemp "${TMPDIR:-/tmp}/fm-backup-helm-probe-out.XXXXXX") || {
     probe_line refused "could not create a probe output file"
     return 1
   }
@@ -404,20 +404,20 @@ probe_successor() {
     # shellcheck source=bin/fm-session-lock-lib.sh
     . "$SCRIPT_DIR/fm-session-lock-lib.sh"
     fm_session_owner_clear
-    cd "$dir" && fm_run_timed "$timeout" env "${PROBE_ENV_UNSET[@]}" "${argv[@]}" </dev/null >"$out" 2>&1
+    cd "$dir" && fm_run_timed "$timeout" env "${PROBE_ENV_UNSET[@]}" "${argv[@]}" </dev/null >"$probe_output" 2>&1
   )
   rc=$?
-  if [ "$rc" -eq 0 ] && grep -qF "$expected" "$out"; then
-    rm -f "$out"
+  if [ "$rc" -eq 0 ] && grep -qF "$probe_answer" "$probe_output"; then
+    rm -f "$probe_output"
     probe_line ok
     return 0
   fi
   if [ "$rc" -eq 124 ]; then
     probe_line timeout "no answer within ${timeout}s"
   else
-    probe_line no-answer "$(probe_detail "$out")"
+    probe_line no-answer "$(probe_detail "$probe_output")"
   fi
-  rm -f "$out"
+  rm -f "$probe_output"
   return 1
 }
 

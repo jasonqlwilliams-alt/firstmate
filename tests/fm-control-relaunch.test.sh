@@ -2482,6 +2482,7 @@ SH
         /bin/bash -c 'trap '"'"': > "$1/signaled"; case "$2" in unsafe-kill|escalated-focus) ;; *) exit 0 ;; esac'"'"' HUP
           : > "$1/shell-ready"
           for ((i=0; i<750; i++)); do /bin/sleep 0.02; done' _ "$dir/fake" "$scenario" >/dev/null 2>&1 &
+        # shellcheck disable=SC2031 # Capture the background job started immediately above in this shell.
         shell_pid=$!
         local attempt
         for ((attempt=0; attempt<100; attempt++)); do

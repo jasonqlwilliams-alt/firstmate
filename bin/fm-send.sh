@@ -632,12 +632,12 @@ if [ -n "$RESOLVE_KEYS" ]; then
   # reserved key with an answered: note is a silent no-op in the fold.
   resolve_excerpt=$(printf '%s' "$*" | tr '\n\r\t' '   ' | LC_ALL=C tr -d '\000-\037\177')
   for k in $RESOLVE_STATUS_KEYS; do
-    probe=$(fm_send_resolve_close_note "$k" "$resolve_excerpt")
-    if ! _fm_decision_key_transition_allowed "$k" "$probe"; then
+    close_note=$(fm_send_resolve_close_note "$k" "$resolve_excerpt")
+    if ! _fm_decision_key_transition_allowed "$k" "$close_note"; then
       echo "error: --resolve-key '$k' cannot take effect: this key is reserved for its owning library, and this send cannot produce a close note that library's fold will accept. Refusing rather than writing a silent no-op; nothing was sent." >&2
       exit 1
     fi
-    probe_line="resolved [key=$k]: $probe"
+    probe_line="resolved [key=$k]: $close_note"
     fm_cap_line_var "$probe_line"
     probe_key=$(_fm_decision_key "$FM_LINE_CAP_LINE") || probe_key=
     if [ "$(status_line_verb "$FM_LINE_CAP_LINE")" != resolved ] || [ "$probe_key" != "$k" ]; then
