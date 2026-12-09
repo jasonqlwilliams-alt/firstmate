@@ -305,6 +305,22 @@ test_changed_runner_surfaces_select_their_family() {
   pass "runner and its documentation surfaces select their curated family, not just their contract owners"
 }
 
+test_changed_treehouse_helper_selects_gate_skip_regressions() {
+  local tmp repo listed suite
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-treehouse-helper.XXXXXX")
+  repo="$tmp/repo"
+  init_changed_fixture_repo "$repo"
+  printf '\n' >>"$repo/tests/treehouse-test-helpers.sh"
+  listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD) \
+    || fail "could not select tests for the changed Treehouse helper"
+  for suite in tests/fm-test-run.test.sh tests/fm-test-isolation-proof.test.sh; do
+    grep -Fxq "$suite" <<<"$listed" \
+      || fail "Treehouse helper change did not select $suite: $listed"
+  done
+  rm -rf "$tmp"
+  pass "a Treehouse helper change selects both gate-skip regressions"
+}
+
 test_shell_line_ending_policy_selects_runner_contract() {
   local tmp repo listed
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-attributes.XXXXXX")
@@ -966,6 +982,47 @@ assert doc["summary"]["failed"] == 0
 ' "$json" || { rm -rf "$tmp"; fail "JSON gate_skip accounting is wrong"; }
   rm -rf "$tmp"
   pass "gate-skip accounting is honest and non-failing"
+}
+
+test_gate_skip_survives_orphan_sweep_warning() {
+  local tmp skip_f out json stuck
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-sweepskip.XXXXXX")
+  skip_f="$tmp/skip.test.sh"
+  out="$tmp/out.txt"
+  json="$tmp/timing.json"
+  stuck="$tmp/orphans/fm-test-stuck"
+  mkdir -p "$stuck"
+  touch -t 202001010000 "$stuck/.fm-test-fixture"
+  # The suite runs the real stale-fixture sweep before its gate, as every suite
+  # sourcing the test helpers does, and the sweep cannot remove one fixture.
+  cat >"$skip_f" <<'SH'
+#!/usr/bin/env bash
+ROOT=$FM_SWEEP_ROOT
+. "$ROOT/tests/treehouse-test-helpers.sh"
+rm() {
+  [ "${!#}" != "$FM_SWEEP_STUCK" ] || { echo "rm: simulated refusal" >&2; return 1; }
+  command rm "$@"
+}
+fm_test_reap_orphans "$FM_SWEEP_ORPHANS" fm-test-
+echo "skip: herdr not found"
+exit 0
+SH
+  chmod +x "$skip_f"
+  FM_SWEEP_ROOT="$ROOT" FM_SWEEP_STUCK="$stuck" FM_SWEEP_ORPHANS="$tmp/orphans" \
+    "$RUNNER" --json "$json" "$skip_f" >"$out" 2>"$tmp/err.txt" \
+    || fail "a gate skip after a sweep warning must exit 0 from the runner"
+  grep -Fxq "warning: could not remove orphaned fixture $stuck: rm: simulated refusal" "$out" \
+    || fail "the sweep warning must be one line naming the fixture and the cause: $(cat "$out")"
+  grep -Eq '^FM_TEST_END .+ exit=0 duration_ms=[0-9]+ gate_skip=true$' "$out" \
+    || fail "a sweep warning must not hide the gate skip: $(grep '^FM_TEST_END' "$out")"
+  python3 -c '
+import json, sys
+record = json.load(open(sys.argv[1]))["scripts"][0]
+assert record["gate_skip"] is True, record
+assert record["gate_skip_reason"] == "herdr not found", record
+' "$json" || { rm -rf "$tmp"; fail "the timing artifact must record the skip behind the sweep warning"; }
+  rm -rf "$tmp"
+  pass "a stale-fixture sweep warning does not hide a gate skip"
 }
 
 test_gate_skip_reason_is_recorded() {
@@ -1794,6 +1851,7 @@ test_single_script_selection
 test_changed_file_selection_is_conservative
 test_task_marker_refuses_the_primary_checkout
 test_changed_runner_surfaces_select_their_family
+test_changed_treehouse_helper_selects_gate_skip_regressions
 test_shell_line_ending_policy_selects_runner_contract
 test_changed_dependency_selection_and_unmapped_failure
 test_changed_fresh_handover_inputs_select_regressions
@@ -1807,6 +1865,7 @@ test_timing_markers_and_json
 test_aggregate_exit_behavior
 test_gate_skip_accounting
 test_gate_skip_reason_is_recorded
+test_gate_skip_survives_orphan_sweep_warning
 test_a_run_that_ran_records_no_skip_reason
 test_live_guards_expect_a_capability_skip_class
 test_fail_on_gate_skip_token

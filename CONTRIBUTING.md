@@ -128,7 +128,7 @@ Discover tests by listing `tests/*.test.sh`: each is a self-contained bash scrip
 Shared test helpers live in `tests/lib.sh` (reporters, temp roots, git fixtures), `tests/fixtures.sh` (fake toolchain and spawn-world builders), `tests/wake-helpers.sh`, `tests/secondmate-helpers.sh`, and `tests/git-config-helpers.sh` (fixture Git isolation from the host's global and system configuration, already sourced by `tests/lib.sh` and `tests/herdr-test-safety.sh`; a suite that sources neither must source it itself before its first Git operation so a direct invocation stays isolated).
 Source those instead of copying a fake toolchain into a new suite.
 See the [test runner header](bin/fm-test-run.sh) for Treehouse test isolation.
-Use the test helper from a Firstmate checkout to reproduce an issue in a disposable clone with a Treehouse build that supports `--root`.
+Run this example from a terminal in a Firstmate checkout with a Treehouse build that supports `--root`.
 
 ```bash
 bash -e <<'BASH'
@@ -140,11 +140,18 @@ fm_test_treehouse_setup "$$" "$owner_identity"
 trap 'fm_test_treehouse_remove "$FM_TEST_TREEHOUSE_DIR"' EXIT
 git clone --no-local -- /path/to/fixture-repo "$FM_TEST_TREEHOUSE_DIR/repo"
 cd "$FM_TEST_TREEHOUSE_DIR/repo"
-treehouse get --lease
+if ! checkout=$(treehouse get --lease) || [ -z "$checkout" ]; then
+  printf '%s\n' 'Treehouse did not return a leased checkout.' >&2
+  exit 1
+fi
+cd -- "$checkout"
+HISTFILE= bash --norc -i </dev/tty
 BASH
 ```
 
-Start any terminal server used for the reproduction inside this Bash session so it inherits the test PATH.
+Reproduce inside the interactive shell this opens in the leased checkout.
+Exiting that shell removes the disposable clone, scratch pool, and leased checkout.
+Start any terminal server used for the reproduction inside that shell so it inherits the test PATH.
 Opt-in live tests against an already-running terminal app use that app's pane environment and are outside scratch Treehouse isolation.
 A fixture may shorten a production timeout to keep a failure path prompt, but never below what the real work inside that window costs on a loaded machine: a fork, an exec, a lock acquisition, a beacon publication, or a first-poll check.
 Where a case's assertion is not about the timeout itself, give that window headroom over the measured loaded cost, and bound the test's own waiting with iteration-counted poll loops, which stretch under load where a wall-clock budget does not.
