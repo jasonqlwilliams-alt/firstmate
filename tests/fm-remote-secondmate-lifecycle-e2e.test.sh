@@ -802,6 +802,15 @@ assert_contains "$refused_line" 'failed: workspace_not_found: fixture refused ta
   "startup did not name Herdr's own tab-create diagnostic"
 pass "startup names a remote Herdr tab-create refusal rather than surrounding context"
 
+# assert_mkdir_cause <line> <message>: the line carries mkdir's own nonblank
+# cause before the remote wrapper. GNU and uutils mkdir word the cause
+# differently and only GNU names the path, so neither is asserted.
+assert_mkdir_cause() {
+  local cause=${1#*"error: mkdir:"}
+  cause=${cause%%" (error: remote host-local"*}
+  [[ $cause != "$1" && $cause = *[![:space:]]* ]] || fail "$2: $1"
+}
+
 blocked_task_tmp="$TMP_ROOT/ios-tasktmp"
 mkdir -p "$blocked_task_tmp"
 : > "$blocked_task_tmp/gotmp"
@@ -820,7 +829,7 @@ assert_equals 'divergent preferences before failed launch' "$(cat "${quarantine_
 blocked_line=$(printf '%s\n' "$BOOT_BLOCKED" | grep '^SECONDMATE_LIVENESS: secondmate ios: respawn failed' || true)
 assert_contains "$blocked_line" 'respawn failed after remote endpoint missing on its configured host: error: mkdir:' \
   "startup did not lead with the unprefixed remote launch refusal"
-assert_contains "$blocked_line" "$blocked_task_tmp/gotmp" "startup did not name the blocked directory"
+assert_mkdir_cause "$blocked_line" "startup did not name the blocked directory's mkdir cause"
 assert_contains "$blocked_line" '(error: remote host-local secondmate launch failed)' "startup omitted the remote launch context"
 pass "startup preserves the mkdir error after inheritance quarantines divergent preferences"
 
@@ -834,7 +843,7 @@ assert_contains "$(cat "$HERDR_LOG")" "pane get $vanished_pane --session fm-remo
 vanished_line=$(printf '%s\n' "$BOOT_VANISHED" | grep '^SECONDMATE_LIVENESS: secondmate ios: respawn failed' || true)
 assert_contains "$vanished_line" 'respawn failed after remote endpoint missing on its configured host: error: mkdir:' \
   "the cleanup identity error replaced the vanished temp directory as the launch cause"
-assert_contains "$vanished_line" "$blocked_task_tmp/gotmp" "startup did not name the vanished temp directory"
+assert_mkdir_cause "$vanished_line" "startup did not name the vanished temp directory's mkdir cause"
 pass "startup keeps the mkdir failure ahead of the missing-pane cleanup diagnostic"
 
 cp "$PARENT/state/ios.meta" "$TMP_ROOT/ios-before-ssh-255.meta" \

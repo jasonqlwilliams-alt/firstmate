@@ -605,7 +605,7 @@ SH
 }
 
 test_sweep_reports_state_directory_failure() {
-  local mode w fb tmuxfb log state out line
+  local mode w fb tmuxfb log state out line cause
   for mode in replaced vanished; do
     w=$(new_world "sweep-state-$mode")
     add_sm_home "$w" sm1 firstmate:fm-sm1
@@ -636,7 +636,11 @@ SH
       replaced)
         assert_contains "$line" "error: could not create secondmate state directory $state: mkdir:" \
           "the state creation failure needs an error line so a remote launch wrapper cannot hide it"
-        assert_contains "$line" "File exists" "the liveness line lost the mkdir error"
+        # GNU and uutils mkdir word this cause differently, so require only
+        # that mkdir's own nonblank cause follows its prefix.
+        cause=${line#*"$state: mkdir:"}
+        [[ $cause != "$line" && $cause = *[![:space:]]* ]] \
+          || fail "the liveness line lost the mkdir error: $line"
         ;;
       vanished)
         assert_contains "$line" "error: could not resolve secondmate state directory $state:" \
