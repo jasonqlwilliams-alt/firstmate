@@ -1,0 +1,55 @@
+Firstmate merge freeze CLI with real Git and no-mistakes v1.106.1.
+The installed CLI created its schema on the first read-only runs call. Each scenario seeds only disposable local SQLite records. GitHub PR URLs and remote routes are synthetic. The harness redacts the scratch directory as <fixture>.
+
+--- A secondmate reports an older monitor by its exact PR destination ---
+
+$ (cd <fixture>/mate/projects/forked-widgets &&  no-mistakes runs)
+  completed    closed-10            87ddaf2a  2026-01-05 00:11
+  completed    closed-09            87ddaf2a  2026-01-05 00:10
+  completed    closed-08            87ddaf2a  2026-01-05 00:09
+  completed    closed-07            87ddaf2a  2026-01-05 00:08
+  completed    closed-06            87ddaf2a  2026-01-05 00:07
+  completed    closed-05            87ddaf2a  2026-01-05 00:06
+  completed    closed-04            87ddaf2a  2026-01-05 00:05
+  completed    closed-03            87ddaf2a  2026-01-05 00:04
+  completed    closed-02            87ddaf2a  2026-01-05 00:03
+  completed    closed-01            87ddaf2a  2026-01-05 00:02
+
+  (2 more runs, use --limit to see more)
+[exit 0]
+
+$ (cd <fixture> && FM_HOME=<fixture>/main bin/fm-freeze-check.sh Freeze-Fixture/Widgets)
+Merge freeze check | freeze-fixture/widgets
+Unfinished | home=main | branch=different-repo | status=running | head=87ddaf2a | pr=https://github.com/freeze-fixture/widgets-next/pull/43
+Inspected | home=main | <fixture>/main | 1 run(s)
+Inspected | home=local-mate | <fixture>/mate | no runs
+Unfinished | home=local-mate | branch=older-pr-monitor | status=running | head=87ddaf2a | pr=https://github.com/Freeze-Fixture/Widgets/pull/42
+Inspected | home=local-mate | <fixture>/mate/projects/forked-widgets | 12 run(s)
+[exit 1]
+
+FAIL | unexpected 'branch=different-repo'
+
+--- The checker uses the registered PR destination for a pre-PR run ---
+
+$ (cd <fixture>/main &&  no-mistakes status)
+    repo:  <fixture>/main
+  remote:  https://github.com/freeze-fixture/widgets
+    fork:  https://github.com/fixture-push/widgets
+    gate:  <fixture>/os-home/.no-mistakes/repos/main.git
+  daemon:  ○ stopped
+
+  Active run
+       id:  main/fork-repair-before-pr
+   branch:  fork-repair-before-pr
+   status:  running
+     head:  87ddaf2a
+  started:  2026-01-05 00:00:00
+[exit 0]
+
+$ (cd <fixture> && FM_HOME=<fixture>/main bin/fm-freeze-check.sh freeze-fixture/widgets)
+Merge freeze check | freeze-fixture/widgets
+Inspected | home=main | <fixture>/main | 1 run(s)
+Clear | no unfinished runs found
+[exit 0]
+
+FAIL | expected exit 1, got 0; missing 'Unfinished | home=main | branch=fork-repair-before-pr'; missing 'pr=-'; unexpected 'Clear |'
