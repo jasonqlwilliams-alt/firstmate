@@ -80,7 +80,7 @@ If the session lock cannot be acquired and verified, report its exact diagnostic
 A lock-refused session must not spawn, steer, merge, drain the wake queue, repair supervision, repair a checkout, or perform any other fleet mutation.
 
 Use `NETWORK CHECKS` for startup results and [`bin/fm-startup-network.sh`](bin/fm-startup-network.sh) for check details.
-When that section reports its checks still in progress it names exactly what is unconfirmed; treat none of those as passed until `bin/fm-startup-network.sh report` returns the finished result, while a failed or otherwise actionable result also arrives as a `check: startup-network` wake.
+Treat in-progress checks as unconfirmed until `bin/fm-startup-network.sh report` returns the finished result, and see the [startup network worker](bin/fm-startup-network.sh) for when a `check: startup-network` wake arrives.
 
 Bootstrap detects first, asks for consent, and installs only after the captain approves in the current session.
 Do not dispatch until the essential launch tools are present and GitHub authentication is good; presentation availability follows `bootstrap-diagnostics` and does not block nonvisual work.
