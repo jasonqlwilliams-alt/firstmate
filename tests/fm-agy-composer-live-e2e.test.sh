@@ -28,7 +28,8 @@
 #     own proven draft;
 #   - the private tmux server is stopped on exit.
 #
-# Run with FM_AGY_COMPOSER_LIVE_OAUTH=1 and FM_AGY_COMPOSER_LIVE=1 (or FM_LIVE=1).
+# Authorize the token copy with FM_AGY_COMPOSER_LIVE_OAUTH=1.
+# Enable the live gate with either FM_AGY_COMPOSER_LIVE=1 or FM_LIVE=1.
 # Set FM_AGY_COMPOSER_LIVE_CAPTURE_DIR to keep each wrapped-draft pair in a new
 # subdirectory, with banner rows blanked. Refresh
 # docs/verification/agy.md "Composer classification" from this guard's output
@@ -38,13 +39,14 @@ set -u
 # shellcheck source=tests/lib.sh
 FM_TEST_SKIP_ORPHAN_REAP=1 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh" || exit 1
 
-CAPTURE_DIR=${FM_AGY_COMPOSER_LIVE_CAPTURE_DIR:-}
+fm_live_gate opt-in FM_AGY_COMPOSER_LIVE
 if [ "${FM_AGY_COMPOSER_LIVE_OAUTH:-}" != 1 ]; then
   printf '%s\n' 'skip: live: set FM_AGY_COMPOSER_LIVE_OAUTH=1 to authorize an isolated copy of the agy sign-in token'
   exit 0
 fi
 fm_live_gate opt-in FM_AGY_COMPOSER_LIVE tmux agy unshare flock ip jq install
 
+CAPTURE_DIR=${FM_AGY_COMPOSER_LIVE_CAPTURE_DIR:-}
 REAL_TMUX=$(command -v tmux)
 SOCKET="fm-agy-live-$$"
 SESSION="agylive"
