@@ -14,7 +14,7 @@
 # identity the adapter proves through `pane process-info`, so registering an
 # agent over a real agent-named process, over a plain shell, and not at all
 # exercises exactly the classification the control plane gates on - including
-# the registration Herdr keeps after the agent process is gone (issue #4115).
+# a registration over a shell-only pane (issue #4115).
 #
 # Always runs on a private, named, throwaway lab session, never the default
 # one (tests/herdr-test-safety.sh; the 2026-07-02 incident). Skips cleanly
@@ -113,7 +113,7 @@ provision_lab() {
 
 wait_for_codex_launch() {
   local attempt
-  for attempt in $(seq 1 20); do
+  for ((attempt = 0; attempt < 20; attempt++)); do
     [ ! -e "$SCRATCH/codex-launched" ] || return 0
     sleep 0.1
   done
@@ -316,6 +316,20 @@ start_agent_process() {
     || fail "pane process-info did not identify the live Claude stand-in by PID and arguments"
 }
 
+# Exercise the crew shape with a nested foreground shell. Herdr can clean up
+# registrations at the pane's own prompt, so keep that top-level shell waiting
+# on the nested shell throughout the live and stale registration cases.
+fm_backend_herdr_send_text_line "$SESSION:$PANE_ID" "/bin/bash --noprofile --norc -i" \
+  || fail "could not start the nested fixture shell"
+for ((attempt = 0; attempt < 50; attempt++)); do
+  NESTED_PID=$(herdr pane process-info --pane "$PANE_ID" --session "$SESSION" 2>/dev/null \
+    | jq -r '.result.process_info | .shell_pid as $shell
+      | .foreground_processes[] | select(.name == "bash" and .pid != $shell) | .pid')
+  [ -z "$NESTED_PID" ] || break
+  sleep 0.1
+done
+[ -n "$NESTED_PID" ] || fail "the nested Bash shell did not take the foreground"
+
 start_agent_process
 pass "real herdr: pane process-info identifies the live stand-in by PID and arguments"
 herdr pane report-agent "$PANE_ID" --source fm-control-smoke --agent fm-control-smoke-agent \
@@ -340,10 +354,8 @@ pass "real herdr: no control verb removed the endpoint or the task's local copy"
 # --- the stale registration (issue #4115): the agent process is gone, the ---
 # --- record is not, and recovery must proceed anyway ------------------------
 #
-# Stopping the agent-named process leaves the pane a plain shell while Herdr
-# keeps the registration, which is exactly the shape a Pi crew leaves behind
-# when it exits under a nested shell. Before the fix this read `alive` forever:
-# exit waited out its timeout and refused, and relaunch was refused for good.
+# Stopping the agent-named process leaves the pane a plain shell.
+# A registration over that shell must still allow recovery after agent exit.
 # This runs BEFORE the fail-closed exit case below, whose typed exit command
 # stays buffered in the pane's tty while the stand-in ignores it and would be
 # replayed into the shell the moment the stand-in died.
@@ -359,11 +371,16 @@ wait_process_state shell 50 \
 fm_backend_herdr_send_key "$SESSION:$PANE_ID" C-c \
   || fail "could not clear the exited stand-in's unread terminal input"
 
-# The divergence that makes this case non-vacuous: Herdr's own registry still
-# reports the agent, and only the process-level view disagrees.
+# Report the registration after the shell is back so agent-exit cleanup cannot
+# make the case depend on whether Herdr retains the live agent's record.
+herdr pane report-agent "$PANE_ID" --source fm-control-smoke --agent fm-control-smoke-agent \
+  --state idle --session "$SESSION" >/dev/null 2>&1 \
+  || fail "could not seed a stale registration over the shell-only pane"
+
+# Require the registration before asserting the process-level verdict.
 REGISTERED=$(herdr agent get "$PANE_ID" --session "$SESSION" 2>/dev/null | jq -r '.result.agent.agent_status // empty')
-[ -n "$REGISTERED" ] \
-  || version_fail "Herdr released the registration when the agent process exited, so this run cannot prove the stale-registration path; the classifier still reads dead through agent_not_found"
+[ "$REGISTERED" = idle ] \
+  || version_fail "the shell-only pane should have the seeded idle registration, got '$REGISTERED'"
 
 PANE_STATE=$(fm_backend_herdr_pane_agent_state "$SESSION" "$PANE_ID")
 [ "$PANE_STATE" = stale-agent ] \
@@ -371,7 +388,7 @@ PANE_STATE=$(fm_backend_herdr_pane_agent_state "$SESSION" "$PANE_ID")
 STATE=$(fm_backend_agent_state herdr "$SESSION:$PANE_ID")
 [ "$STATE" = dead ] \
   || version_fail "a registration over a shell-only pane recovers as '$STATE' rather than 'dead'; every relaunch would be refused"
-pass "real herdr $HERDR_VERSION: a registration Herdr keeps after its agent exits reads stale-agent and recovers as dead"
+pass "real herdr $HERDR_VERSION: a registration over a shell-only pane reads stale-agent and recovers as dead"
 
 OUT=$(run_control hsmoke exit) || fail "exit against a stale-registration pane should be idempotent success: $OUT"
 case "$OUT" in

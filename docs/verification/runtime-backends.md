@@ -1229,7 +1229,8 @@ ok - real herdr: an agent that does not stop fails closed instead of being repor
 ```
 
 The current smoke test prints a fixture frame representing an empty Claude composer before launching a compiled `claude` stand-in so the interrupt exercises the composer guard.
-It backs a `herdr pane report-agent` registration with that process, then stops it and checks the stale verdict while `herdr agent get` still returns the registration. [Herdr liveness contract](../herdr-backend.md#restart-and-liveness-behavior)
+The stand-in runs within a nested foreground shell so Herdr's top-level prompt cleanup cannot race the fixture.
+The test stops the stand-in, reports an idle registration over the shell-only pane, and checks the stale verdict. [Herdr liveness contract](../herdr-backend.md#restart-and-liveness-behavior)
 The named lab starts panes with the Codex stand-in first on `PATH` and uses a Bash wrapper that bypasses user startup files, clears inherited prompt hooks, and disables history-file access.
 Each missing-pane relaunch checks a fresh marker from the stand-in to verify executable selection in the recreated pane.
 Rerun the smoke test after each Herdr upgrade to refresh this record.
