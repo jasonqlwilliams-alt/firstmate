@@ -19,6 +19,7 @@ TMP_ROOT=$(fm_test_tmproot fm-secondmate-reconcile)
 command -v jq >/dev/null 2>&1 || { echo "skip: jq not found"; exit 0; }
 
 export FM_SEND_SETTLE=0 FM_SEND_SLEEP=0 FM_SEND_RETRIES=1
+export FM_FAKE_TMUX_COMPOSER=claude
 
 # A main home with one registered, live, local secondmate reachable through the
 # fake tmux backend, so fm-send's real inbox plane is exercised end to end.
@@ -260,7 +261,7 @@ test_a_mismatch_still_there_after_the_window_earns_one_more_nudge() {
 }
 
 test_the_cooldown_starts_when_delivery_finishes() {
-  local home mate fakebin snap started nudged
+  local home mate fakebin snap started finished nudged
   { read -r home; read -r mate; read -r fakebin; } < <(make_main_home deliverytime mate)
   snap="$home/snapshot.json"
   write_snapshot "$snap" mate '{"kind":"orphan_in_flight","ids":["ghost"]}'
@@ -268,17 +269,28 @@ test_the_cooldown_starts_when_delivery_finishes() {
   cat > "$fakebin/tmux" <<'SH'
 #!/usr/bin/env bash
 set -u
-if [ "${1:-}" = send-keys ]; then sleep 2; fi
-exec "$(dirname "$0")/tmux-real" "$@"
+base="$(dirname "$0")/tmux-real"
+if [ "${1:-}" = send-keys ] && [ "${4:-}" = Enter ]; then
+  sleep 2
+  "$base" "$@" || exit $?
+  date +%s > "$FM_FAKE_TMUX_LOG.finished"
+else
+  exec "$base" "$@"
+fi
 SH
   chmod +x "$fakebin/tmux"
 
   started=$(date +%s)
-  run_notify "$home" "$fakebin" deliverytime "$snap" >/dev/null \
-    || fail "the delayed reconcile ask failed"
+  run_notify "$home" "$fakebin" deliverytime "$snap" > "$home/notify.out" 2>&1 \
+    || fail "the delayed reconcile ask failed: $(cat "$home/notify.out")"
+  assert_present "$TMP_ROOT/deliverytime-tmux.log.finished" \
+    "the delayed doorbell Enter never finished: $(cat "$home/notify.out" "$TMP_ROOT/deliverytime-tmux.log" 2>/dev/null)"
+  finished=$(cat "$TMP_ROOT/deliverytime-tmux.log.finished")
   nudged=$(cat "$home/state/mate.reconcile-nudged")
   [ "$nudged" -ge "$((started + 2))" ] \
     || fail "the cooldown began before delivery finished: start=$started nudged=$nudged"
+  [ "$nudged" -ge "$finished" ] \
+    || fail "the cooldown timestamp predates the completed doorbell: finish=$finished nudged=$nudged"
   pass "the cooldown begins when delivery finishes"
 }
 
