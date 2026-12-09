@@ -69,11 +69,11 @@
 # absent stops the merge before any state is recorded.
 #
 # Both forge reads must supply a readable body. fm-pr-qa-evidence.py checks it
-# for outstanding review conditions and uses the folder named in
+# for QA or review mentions and uses the folder named in
 # config/qa-evidence-dir. Attended --allow-missing-qa takes no value and must
 # precede the extra forge arguments. It waives only the receipt requirement,
 # for the captain's explicit word on this PR or MR. It reports each waived
-# condition and is refused while the away-posture record exists.
+# mention and is refused while the away-posture record exists.
 #
 # Before either forge merge, the task's existing per-task control lock
 # serializes the captain-hold check through the forge command. A still-held or
@@ -407,12 +407,12 @@ fi
 verify_qa_evidence() {
   local json=$1 body_field=$2 head=$3 result
   if ! command -v python3 >/dev/null 2>&1; then
-    printf '  - reading QA conditions from the live body requires python3\n'
+    printf '  - reading QA or review mentions from the live body requires python3\n'
     return 1
   fi
   if ! result=$(printf '%s' "$json" | python3 "$SCRIPT_DIR/fm-pr-qa-evidence.py" \
       "$body_field" "$CONFIG/qa-evidence-dir" "$URL" "$head" "$ALLOW_MISSING_QA"); then
-    printf '%s\n' "${result:-  - could not verify QA conditions from the live body}"
+    printf '%s\n' "${result:-  - could not verify QA or review mentions from the live body}"
     return 1
   fi
   if [ -n "$result" ]; then
@@ -986,7 +986,7 @@ github_report_queue_rules() {
           printf 'error: if the head has no checks at retry time, explicitly add --allow-zero-checks before -- while attended\n' >&2
         fi
         if [ "$ALLOW_MISSING_QA" = true ]; then
-          printf 'error: if QA is still owed at retry time, explicitly add --allow-missing-qa before -- while attended\n' >&2
+          printf 'error: if a QA receipt is still required at retry time, explicitly add --allow-missing-qa before -- while attended\n' >&2
         fi
       fi
       ;;

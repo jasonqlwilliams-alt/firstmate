@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check live forge JSON for review conditions and validate local QA receipts.
+"""Check live forge JSON for QA or review mentions and validate local QA receipts.
 
 Usage: python3 fm-pr-qa-evidence.py BODY_FIELD CONFIG PR_URL HEAD true|false
 Read the forge payload from stdin and print detail for the caller's merge verdict.
@@ -17,43 +17,17 @@ import unicodedata
 
 PATTERN = "qa-*.md"
 LIST_MARKER = re.compile(r"^\s*(?:[-+*]|\d+[.)])\s+")
-CHECKBOX = re.compile(r"^\[([ xX])\]\s+")
-QUOTE_MARKER = re.compile(r"[ \t]*>[ \t]?")
+LIST_BLOCK = re.compile(r"( {0,3}(?:[-+*]|\d{1,9}[.)]))(?: {1,4}(?! )| |$)")
+QUOTE_MARKER = re.compile(r" {0,3}> ?")
 HEADING = re.compile(r"^#{1,6}(?:\s+|$)")
-FENCE = re.compile(r"^(`{3,}(?=[^`]*$)|~{3,})(.*)$")
+BLOCK_END = re.compile(r" {0,3}(?:\*(?: *\*){2,}|-(?: *-){2,}|_(?: *_){2,}|=+) *$")
+FENCE = re.compile(r" {0,3}(`{3,}(?=[^`]*$)|~{3,})(.*)$")
 INLINE_CODE_OR_COMMENT = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|<!--")
-TABLE_RULE = re.compile(r"^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?\s*$")
-UNTIL_REVIEW = r"\buntil\b[^,]*\b(?:qa|review|sign[ -]off)\b"
-MERGE_TIMING = r"(?:before (?:the )?merg(?:e|ing)|prior to (?:the )?merge)"
 REVIEW = re.compile(
-    r"\b(?:qa|sign[ -]off|re-review)\b"
-    r"|\b(?:independent|human|captain|peer|manual|owner|clean)(?:\s+\w+){0,2}\s+review\b"
-    r"|\b[^\W_]+(?:'s|s')\s+review\b"
-    r"|\breview(?:\s*:\s*|\s+)(?:(?:is|remains|still)\s+)*(?:pending|required|needed|before|prior to)\b"
-    r"|\b(?:awaits?|awaiting|waits? for|waiting for|pending|requires?|needs?)\s+(?:(?:a|the)\s+)?review\b"
-    rf"|{UNTIL_REVIEW}",
+    r"(?<![^\W_])(?:qa|review(?:s|ed|ing|ers?)?|sign[ _-]?offs?)(?![^\W_])",
     re.IGNORECASE,
 )
-OWED = re.compile(
-    r"\b(?:awaits?|awaiting|waits? for|waiting for|pending|requir(?:e|es|ed|ing)"
-    rf"|need(?:s|ed)?|{MERGE_TIMING})\b"
-    rf"|{UNTIL_REVIEW}",
-    re.IGNORECASE,
-)
-SETTLED = re.compile(
-    r"\b(?:(?:not|no longer)\s+(?:required|needed|pending|awaited)"
-    r"|no\s+(?:\w+\s+){0,4}(?:review|qa|sign[ -]off)\s+(?:is\s+)?(?:required|needed)"
-    rf"|has passed|passed)\b(?:\s+{MERGE_TIMING}\b)?"
-    r"|\b(?:is complete|already (?:completed?|approved|signed off)|has signed off)\b"
-    r"|\b(?:was|were)\s+(?:still\s+)?(?:pending|required|needed)\b",
-    re.IGNORECASE,
-)
-REVIEW_STATUS = re.compile(r"review\s*:\s*(pending|pass(?:ed)?|complete[d]?|fail(?:ed)?|skip(?:ped)?)[.!?]?",
-                           re.IGNORECASE)
-PIPELINE_SUMMARY = re.compile(
-    r"^review\s+step\s*:\s*clean\s+codex\s+review\s+pending(?:;\s*|[.!?]?$)",
-    re.IGNORECASE,
-)
+QA_NOT_REQUIRED = "QA: not required"
 FIELD = re.compile(r"^(?P<bold>\*\*|__)?(Reviewer|Head reviewed|Verdict)"
                    r"(?:(?P=bold):|:(?P=bold)|:)(.*)$")
 URL = re.compile(r"https://[^\s<>()\[\]`*\"']+")
@@ -64,46 +38,56 @@ def printable(text):
 
 
 def markdown_lines(body):
-    """Yield visible lines with comments and fences removed."""
+    """Yield source lines and their visible text outside code blocks."""
     in_comment = False
+    in_paragraph = False
     fence = ""
-    fence_quote_depth = 0
-    fence_list_indent = 0
-    list_quote_depth = 0
-    list_indents = []
-    for raw in body.splitlines():
-        quote_ends = [0]
-        while quote := QUOTE_MARKER.match(raw, quote_ends[-1]):
-            quote_ends.append(quote.end())
-        quote_depth = len(quote_ends) - 1
-        if fence and quote_depth >= fence_quote_depth:
-            content = raw[quote_ends[fence_quote_depth]:].expandtabs(4)
-            if not content.strip() or content.startswith(" " * fence_list_indent):
-                marker = FENCE.match(content.lstrip())
-                if marker and marker[1].startswith(fence) and not marker[2].strip():
-                    fence = ""
-                continue
-        fence = ""
+    containers = []
+    for raw in re.split(r"\r\n?|\n", body):
+        line = raw.expandtabs(4)
+        depth = 0
+        for indent in containers:
+            if indent is None:
+                quote = QUOTE_MARKER.match(line)
+                if not quote:
+                    break
+                line = line[quote.end():]
+            else:
+                if line.strip() and not line.startswith(" " * indent):
+                    break
+                line = line[indent:]
+            depth += 1
+        if depth < len(containers):
+            del containers[depth:]
+            fence = ""
+            in_paragraph = False
 
-        line = raw[quote_ends[-1]:]
-        if quote_depth != list_quote_depth:
-            list_quote_depth = quote_depth
-            list_indents.clear()
+        if fence:
+            marker = FENCE.match(line)
+            if marker and marker[1].startswith(fence) and not marker[2].strip():
+                fence = ""
+            continue
+
         if not in_comment:
-            expanded = line.expandtabs(4)
-            if expanded.strip():
-                indent = len(expanded) - len(expanded.lstrip(" "))
-                while list_indents and indent < list_indents[-1]:
-                    list_indents.pop()
-            item = LIST_MARKER.match(expanded)
-            if item:
-                list_indents.append(item.end())
-            marker = FENCE.match((expanded[item.end():] if item else expanded).lstrip())
+            while not BLOCK_END.fullmatch(line):
+                quote = QUOTE_MARKER.match(line)
+                item = LIST_BLOCK.match(line)
+                if quote:
+                    containers.append(None)
+                    line = line[quote.end():]
+                elif item:
+                    line = line[item.end():]
+                    containers.append(item.end() if line.strip() else item.end(1) + 1)
+                else:
+                    break
+                in_paragraph = False
+
+            if not in_paragraph and line.startswith("    "):
+                continue
+            marker = FENCE.match(line)
             if marker:
                 fence = marker[1]
-                fence_quote_depth = quote_depth
-                fence_list_indent = list_indents[-1] if list_indents else 0
-                yield ""
+                in_paragraph = False
                 continue
 
         visible = []
@@ -121,76 +105,11 @@ def markdown_lines(body):
             else:
                 visible.append(line)
                 break
-        yield printable("".join(visible).replace("\t", " "))
 
-
-def prose_blocks(body):
-    """Join soft wraps and omit Markdown table headers, delimiters and rows."""
-    lines = list(markdown_lines(body))
-    paragraph = []
-    checkbox = None
-    in_table = False
-    for index, line in enumerate(lines):
-        if "|" in line and index + 1 < len(lines) and TABLE_RULE.fullmatch(lines[index + 1]):
-            in_table = True
-        if in_table and "|" in line:
-            if paragraph:
-                yield " ".join(paragraph), False, checkbox
-                paragraph = []
-                checkbox = None
-            continue
-        in_table = False
-
-        line = line.strip()
+        line = printable("".join(visible)).strip()
         heading = HEADING.match(line)
-        setext = (
-            bool(line) and index + 1 < len(lines)
-            and re.fullmatch(r"\s*(?:=+|-+)\s*", lines[index + 1])
-        )
-        item = LIST_MARKER.match(line)
-        if heading or item or not line or setext:
-            if paragraph:
-                yield " ".join(paragraph), False, checkbox
-            paragraph = []
-            checkbox = None
-        if heading:
-            yield line[heading.end():].rstrip("# "), True, None
-        elif setext:
-            yield line, True, None
-        elif line:
-            if item:
-                line = line[item.end():]
-                task = CHECKBOX.match(line)
-                if task:
-                    checkbox = task[1]
-                    line = line[task.end():]
-            if not PIPELINE_SUMMARY.fullmatch(review_words(line)):
-                paragraph.append(line)
-    if paragraph:
-        yield " ".join(paragraph), False, checkbox
-
-
-def review_words(text):
-    return re.sub(r"[*_`]", "", text).replace("’", "'")
-
-
-def conditions(body):
-    for prose, heading, checkbox in prose_blocks(body):
-        if checkbox in {"x", "X"}:
-            continue
-        for sentence in re.split(r"(?<=[.!?])\s+", prose):
-            words = PIPELINE_SUMMARY.sub("", review_words(sentence))
-            if heading and re.fullmatch(r"for\s+.+(?:'s|s')\s+review[.!]?", words, re.IGNORECASE):
-                yield sentence
-                continue
-            status = REVIEW_STATUS.fullmatch(words)
-            if status and (checkbox != " " or status[1].lower() != "pending"):
-                continue
-            is_review = REVIEW.search(words)
-            if checkbox == " " and (is_review or re.search(r"\breview\b", words, re.IGNORECASE)):
-                yield f"[ ] {sentence}"
-            elif is_review and OWED.search(SETTLED.sub(" ", words)):
-                yield sentence
+        in_paragraph = bool(line) and not heading and not BLOCK_END.fullmatch(line)
+        yield raw, line[heading.end():].rstrip("# ") if heading else line
 
 
 def evidence_folder(config):
@@ -294,14 +213,19 @@ def main(body_field, config, pr_url, live_head, waiver):
         if body_field == "description" and body is None:
             body = ""
     if not isinstance(body, str):
-        print("  - could not read the live pull request body for QA conditions")
+        print("  - could not read the live pull request body for QA or review mentions")
         return 1
-    owed = list(dict.fromkeys(conditions(body)))
-    if not owed:
+    mentions = {}
+    for raw, line in markdown_lines(body):
+        if raw == line == QA_NOT_REQUIRED:
+            return 0
+        if REVIEW.search(line):
+            mentions[line] = None
+    if not mentions:
         return 0
     if waiver == "true":
-        for condition in owed:
-            print(f'notice: --allow-missing-qa waived "{condition}"')
+        for mention in mentions:
+            print(f'notice: --allow-missing-qa waived "{mention}"')
         return 0
 
     folder, config_error = evidence_folder(Path(config))
@@ -320,8 +244,8 @@ def main(body_field, config, pr_url, live_head, waiver):
             details = ["configured QA evidence folder is missing or unreadable"]
     if passed:
         return 0
-    for condition in owed:
-        print(f'  - outstanding review condition: "{condition}"')
+    for mention in mentions:
+        print(f'  - QA or review mention: "{mention}"')
     print(f'  - QA evidence needed. Searched folder "{printable(folder)}" for {PATTERN},')
     print(f"    URL {pr_url}, full head {live_head}, Reviewer: QA Engineer and Verdict: PASS.")
     for detail in details:
