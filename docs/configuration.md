@@ -480,10 +480,14 @@ The publisher's enablement record binds the surface, originating home, and owner
 The supervisor client uses locally authenticated Unix socket peer credentials to identify the protected publisher and supports only preview, publish, and capture acknowledgement operations.
 Each enabled chat surface requires its own protected supervisor principal.
 Surfaces that share a Unix account must be prevented from reaching one another's publisher endpoints, since a Unix UID alone cannot distinguish those surfaces.
+Before granting access, the trusted host must verify that every chat surface serving an originating home uses that home's single protected publisher ledger.
+While the home retains assignment captures, the host must prevent replacement surfaces from using a fresh, copied, or restored ledger because acknowledgement authority depends on the settlement history in the existing ledger.
 
 The chat host presents the draft stored by the publisher and records a separate authenticated human confirmation or decline through host-owned ingress.
 The decision binds the exact capture and request position, task generation, owner, recipient role, destination inbox, prerequisites, and advisory note shown in the preview.
-The supervisor's preview response contains only the request ID and outcome.
+On success, the supervisor's preview response contains only the request ID and outcome.
+Preview checks the full history of the request position and refuses if another surface recorded a terminal outcome or publication attempt there.
+For an acknowledged capture, preview reports that it is already acknowledged only to the surface bound to the proof and returns a generic scope refusal to other surfaces or when the proof is unbound.
 Prove that the model cannot invoke that ingress through browser control, pane input, synthetic user messages, ordinary hold intake, or transcript text.
 Prove that the model cannot write the publisher ledger, canonical Packet Router inbox, or parent routing storage through any alias or alternate mount.
 The deployment must preserve URGENT-ALERT and system-state publishing through narrowly typed operations with fixed packet kinds and destinations.
@@ -519,8 +523,14 @@ The trusted chat host reports **Published to Packet Router** after the publisher
 The helper note asks for evidence or recommendations and leaves the task's existing start conditions in force.
 Delivery outcomes that cannot be established after a possible installation remain pending.
 
-The publisher accepts an explicit acknowledgement of a complete assignment capture once every request has a publication receipt, an explicit decline, or a verified stale or ineligible outcome.
+The publisher accepts an explicit acknowledgement of a complete assignment capture only when the authenticated calling surface settled every request.
+Each settlement requires a publication receipt, an explicit decline, or a verified stale or ineligible outcome.
 It can acknowledge a settled capture while the backlog owner is offline, provided it can verify the exact capture and commit the handled marker.
+The stored acknowledgement binds the proof to that surface, and only that surface can verify it through the protected status check.
+A capture settled through more than one surface stays pending for explicit supervisor resolution.
+An acknowledgement recorded before surface binding stays unbound, with its existing handled marker preserved.
+The publisher refuses to bind that proof to a caller and reports the capture as pending on a protected status check.
+After upgrading to surface-bound acknowledgements, pending-work recovery rechecks retained assignment captures even if the runner previously accepted their markers and dropped them from its pending index, so captures with unbound proofs return to pending for explicit supervisor resolution.
 The chat host reports **Board feedback acknowledged** after the protected acknowledgement succeeds.
 The runner applies the capture classifier to explicit acknowledgement, automatic marker writes, and historical marker checks.
 Ordinary acknowledgement accepts complete prompt blocks with zero assignments, including supported footerless captures, and supported empty-close and poll-error envelopes.
@@ -530,7 +540,9 @@ The command treats an earlier release's marker and a hand-written marker alike, 
 That command records retirement without publishing or confirming helper outcomes.
 The record remains valid without the Lavish decoder while the empty handled marker is present and the source, sequence, result bytes, and adapter sidecar bytes still match.
 Resolve the handled-marker upgrade path before enabling any surface, because an unreadable legacy handled marker can leave a settled capture pending when the protected publisher runs under a separate Unix UID.
-Resolve the lack of chat-surface binding for acknowledgement before enabling any surface, because a replacement surface can currently acknowledge another surface's settled capture.
+Resolve re-announcement after chat surface replacement before enabling any surface.
+If a surface is replaced before the runner clears an acknowledged capture, the publisher refuses the replacement's protected status check and the runner can re-announce the capture to that surface.
+The runner keeps the capture pending for explicit supervisor resolution.
 A legacy Lavish Send & End message with unescaped double quotes in the unquoted `prompt` field of a `uid,prompt,selector,tag,text` row stays pending until the supervisor resolves it manually.
 Explicit `fm-procevent.sh handled` can decode ordinary Lavish feedback twice because the durable marker write verifies the capture again under the source lock.
 History discovery and pending-workset recovery batch their Lavish marker checks.
