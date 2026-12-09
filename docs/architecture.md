@@ -328,7 +328,8 @@ PR-based task merges go through `bin/fm-pr-merge.sh`, which records `pr=` and an
 The helper requires a full canonical URL and rejects malformed URLs or repo override flags before recording merge state.
 A `https://github.com/<owner>/<repo>/pull/<n>` URL requires `gh` and `jq` to verify in one live read that the pull request is open, mergeable, out of draft, and free of conflicts.
 The helper verifies the checks in the same read, and `gh pr merge` binds the merge to the verified head with `--match-head-commit`.
-`--auto`, `--admin`, and branch-deletion flags are refused unless `--attended-override` is passed for an explicit captain instruction; that override never skips the live green check, the away-grant check, or a captain hold.
+`--auto`, `--admin`, and branch-deletion flags require `--attended-override` for an explicit captain instruction.
+The override leaves all live merge guards, the away-grant check, and captain holds in force.
 The GitHub head must have at least one check unless an attended operator passes `--allow-zero-checks`, and every unwaived check must be green.
 An attended `--allow-red <check-name>` may appear once and waives only GitHub checks with that exact name.
 The helper refuses both check waivers while the away-posture record exists, even for tasks with a merge grant or standing merge authority.

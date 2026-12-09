@@ -198,18 +198,20 @@ Enable one home at a time; each secondmate home has its own setting.
 ## QA evidence folder
 
 Set the gitignored `config/qa-evidence-dir` to one absolute directory path on a single line.
-The merge helper requires `python3` and a readable GitHub PR or GitLab MR body, including when the body is empty.
-Any mention of QA, quality assurance, review, or sign-off anywhere in the body requires a matching pass for the live head, even when CI is green.
+The merge helper requires `python3` on both forges, including for an empty body.
+An explicit GitLab `null` description counts as empty.
+A missing or unreadable body field blocks the merge even with an attended waiver.
+A recognized mention of QA, quality assurance, review, or sign-off anywhere in the body requires a matching pass for the live head, even when CI is green.
 The scan checks literal text as well as text with Markdown emphasis and code markers removed.
-It recognizes sign-off and verb forms such as signed off, including with Unicode dashes, non-breaking spaces, and line wraps.
-Examples, comments, and link addresses are included.
-When the change requires no QA receipt, make the first line exactly `QA: not required`.
+It recognizes forms such as `signed off`, `signs off`, and `signing off`, including with Unicode dashes, non-breaking spaces, and line wraps.
+The scan includes code examples, comments, link addresses, and statements that QA has passed or is unnecessary.
+When the change requires no QA receipt, the exact first line `QA: not required` skips the scan for the entire body.
 A single matching pass covers all mentions.
 The helper reads the evidence configuration only when a receipt is required.
 
 Put each receipt in a regular `qa-*.md` file directly inside the folder.
 Include the exact pull request or merge request URL, `Reviewer: QA Engineer`, `Head reviewed:` with the full commit SHA, and `Verdict: PASS`.
-The fields can be Markdown list items with bold or inline code around their values.
+The fields can be ordinary Markdown list items, with bold labels and bold or inline-code values.
 A receipt containing the matching URL, reviewer, and head blocks the merge if the reviewer or head is ambiguous or the overall `Verdict` field is missing, repeated, or has any value other than `PASS`.
 This applies even when another receipt passes.
 A receipt refusal quotes the relevant body excerpts and lists the evidence it searched for, including any unreadable candidate files.
