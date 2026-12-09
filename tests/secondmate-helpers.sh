@@ -26,6 +26,10 @@ make_fake_tmux() {
 #!/usr/bin/env bash
 set -u
 inventory="$0.windows"
+log_tmux() {
+  local line=$*
+  printf '%s\n' "${line//$'\n'/\\n}" >> "$FM_FAKE_TMUX_LOG"
+}
 live_windows() {
   if [ -f "$inventory" ]; then
     cat "$inventory"
@@ -58,7 +62,15 @@ close_window() {
 case "${1:-}" in
   -V) printf 'tmux 3.2\n'; exit 0 ;;
   has-session|new-session|new-window|send-keys|kill-window)
-    printf '%s\n' "$*" >> "$FM_FAKE_TMUX_LOG"
+    if [ "$1" = send-keys ]; then
+      writes=$(printf '%s\n' "${@:2}" | grep -cF 'Firstmate instruction waiting:' || true)
+      if [ "$writes" -gt 0 ]; then
+        target=-
+        if [ "${2:-}" = -t ]; then target=${3:--}; fi
+        log_tmux doorbell-write "$target" "$writes"
+      fi
+    fi
+    log_tmux "$@"
     case "$1" in
       new-window)
         next_id=100
@@ -80,7 +92,7 @@ case "${1:-}" in
               if [ "$4" = -l ]; then
                 printf '%s' "$5" >> "$pending"
               elif [ -s "$pending" ]; then
-                printf 'submitted %s %s\n' "${row#* }" "$(cat "$pending")" >> "$FM_FAKE_TMUX_LOG"
+                log_tmux submitted "${row#* }" "$(cat "$pending")"
                 rm -f "$pending"
               fi
               ;;
@@ -91,7 +103,7 @@ case "${1:-}" in
     exit 0
     ;;
   if-shell)
-    printf '%s\n' "$*" >> "$FM_FAKE_TMUX_LOG"
+    log_tmux "$@"
     [ "$#" = 7 ] && [ "$2 $3" = '-F -t' ] || exit 1
     window_id=${4#\$1:}
     [ "$4" = "\$1:$window_id" ] && [[ "$window_id" =~ ^@[0-9]+$ ]] || exit 1
@@ -99,26 +111,19 @@ case "${1:-}" in
     if [[ "$5" == *"$(close_snapshot "$window_id" "${row#*:}")"* ]] &&
       [ "$6" = "kill-window -t '$4'" ] && [ "$7" = 'display-message -p changed' ]; then
       close_window "$window_id" || exit 1
-      printf 'guarded-close %s\n' "$window_id" >> "$FM_FAKE_TMUX_LOG"
+      log_tmux guarded-close "$window_id"
     else
       printf '%s\n' changed
     fi
     exit 0
     ;;
   list-windows)
-    session=
-    if [ "${2:-}" = -t ]; then session=${3#=}; session=${session%:}; fi
+    windows=$(live_windows | fm_fake_tmux_scope_windows "$@")
+    [ -n "$windows" ] || exit 0
     case "${*: -1}" in
-      '#{window_id}') live_windows | fm_fake_tmux_window_ids "$@" ;;
-      '#{window_name}')
-        live_windows | awk -v session="$session" '$2 ~ /:/ {
-          split($2, target, ":")
-          if (target[1] == session) print target[2]
-        }'
-        ;;
+      '#{window_id}') fm_fake_tmux_window_ids "$@" <<< "$windows" ;;
+      '#{window_name}') cut -d: -f2- <<< "$windows" ;;
       *'#{E:session_windows}'*)
-        windows=$(live_windows | awk -v session="$session" 'index($2, session ":") == 1')
-        [ -n "$windows" ] || exit 0
         count=$(printf '%s\n' "$windows" | wc -l | tr -d '[:space:]')
         while read -r id target; do
           name=${target#*:}
@@ -130,7 +135,7 @@ case "${1:-}" in
           printf '|%s\n' "$count"
         done <<< "$windows"
         ;;
-      *) live_windows | awk '{ print $2 }' ;;
+      *) awk '{ print $2 }' <<< "$windows" ;;
     esac
     exit 0
     ;;
@@ -156,7 +161,7 @@ case "${1:-}" in
     exit 0
     ;;
   capture-pane)
-    printf '%s\n' "$*" >> "$FM_FAKE_TMUX_LOG"
+    log_tmux "$@"
     if [ -n "${FM_FAKE_TMUX_COMPOSER:-}" ]; then
       [ "$2" = -e ] || exit 1
       row=$(pane_row "$5") || exit 1
@@ -225,9 +230,9 @@ SH
 
 assert_tmux_doorbells() {  # <log> <window> <writes> <submissions> <message>
   awk -v window="$2" -v writes="$3" -v submissions="$4" '
-    /^send-keys / && /Firstmate instruction waiting:/ {
-      typed++
-      if ($2 != "-t" || $3 != window) bad = 1
+    /^doorbell-write / {
+      typed += $3
+      if ($2 != window) bad = 1
     }
     /^submitted / {
       submitted++

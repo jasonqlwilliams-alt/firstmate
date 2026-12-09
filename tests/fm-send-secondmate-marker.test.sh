@@ -80,7 +80,7 @@ case "${1:-}" in
     exit 0 ;;
   list-windows)
     case "$*" in
-      *window_id*) windows | fm_fake_tmux_window_ids "$@" ;;
+      *window_id*) windows | fm_fake_tmux_scope_windows "$@" | fm_fake_tmux_window_ids "$@" ;;
     esac
     exit 0 ;;
 esac
