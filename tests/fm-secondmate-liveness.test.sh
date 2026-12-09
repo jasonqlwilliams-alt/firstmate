@@ -36,6 +36,8 @@ set -u
 
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+# shellcheck source=tests/remote-herdr-fixture.sh
+. "$(dirname "${BASH_SOURCE[0]}")/remote-herdr-fixture.sh"
 
 BASE_PATH=${FM_TEST_BASE_PATH:-/usr/bin:/bin:/usr/sbin:/sbin}
 fm_git_identity fmtest fmtest@example.com
@@ -632,6 +634,36 @@ test_traced_spawn_preserves_secondmate_path() {
   pass "spawn: shell tracing preserves the resolved secondmate path"
 }
 
+test_traced_herdr_spawn_reuses_workspace() {
+  local w fb jq_bin fixture state log
+  jq_bin=$(type -P jq) || fail "jq is required for the Herdr liveness fixture"
+  case "$jq_bin" in /*) ;; *) jq_bin="$PWD/$jq_bin" ;; esac
+  w=$(new_world 'traced herdr spawn')
+  add_sm_home "$w" sm1 fmtest:w1:p9 pi
+  printf 'backend=herdr\n' >> "$w/home/state/sm1.meta"
+  fb=$(make_toolchain "$w")
+  fixture="$w/herdr"
+  state="$fixture/state.json"
+  log="$fixture/calls.log"
+  install_remote_herdr_fixture "$fixture" "$state" "$log" "$fixture/send-fail" "$fixture/socket"
+  ln -s "$jq_bin" "$fixture/bin/jq" || fail "could not expose jq to the Herdr liveness fixture"
+  jq -n --arg cwd "$w/sm1" '{next:2, tabs:[], typed:{}, working:{}, composer:{},
+    workspaces:[{workspace_id:"w1", label:"2ndmate-sm1", cwd:$cwd}]
+  }' > "$state" || fail "could not seed the Herdr workspace"
+
+  PATH="$fixture/bin:$fb:$BASE_PATH" TMUX='' HERDR_ENV='' HERDR_PANE_ID='' HERDR_SESSION=fmtest \
+    FM_BACKEND=herdr FM_HOME="$w/home" FM_SPAWN_NO_GUARD=1 \
+    bash -x "$ROOT/bin/fm-spawn.sh" sm1 --secondmate > "$w/spawn.out" 2> "$w/spawn.trace" \
+    || fail "traced Herdr secondmate spawn failed: $(grep '^error:' "$w/spawn.trace" || tail -n 15 "$w/spawn.trace")"
+
+  assert_equals w1 "$(sed -n 's/^herdr_workspace_id=//p' "$w/home/state/sm1.meta")" \
+    "the secondmate should retain its existing workspace"
+  assert_not_contains "$(cat "$log")" 'workspace create' "spawn created a duplicate workspace"
+  jq -e '.tabs | any(.workspace_id == "w1" and .label == "fm-sm1")' "$state" >/dev/null \
+    || fail "the secondmate tab should be created in its existing workspace"
+  pass "spawn: traced Herdr launch reuses the existing secondmate workspace"
+}
+
 test_sweep_reports_state_directory_failure() {
   local mode w fb tmuxfb log state out line real_mkdir cause
   real_mkdir=$(PATH=$BASE_PATH type -P mkdir) || fail "could not locate mkdir on the test PATH"
@@ -915,6 +947,7 @@ test_sweep_reports_home_traversal_failure
 test_sweep_reports_task_temp_creation_failure
 test_sweep_reports_vanished_brief_directory
 test_traced_spawn_preserves_secondmate_path
+test_traced_herdr_spawn_reuses_workspace
 test_sweep_reports_state_directory_failure
 test_sweep_reports_retained_temp_root_after_failed_recovery
 test_sweep_names_spawn_error_over_earlier_advisory

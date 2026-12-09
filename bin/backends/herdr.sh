@@ -2282,9 +2282,10 @@ fm_backend_herdr_workspace_ensure() {  # <session> <cwd> [<launcher-relationship
     esac
   fi
   label=$(fm_backend_herdr_workspace_label)
-  if ! matches=$(fm_backend_herdr_workspace_find_all "$session" diagnosed 2>&1); then
-    inventory_detail=${matches##*$'\n'}
-    inventory_detail=${inventory_detail#error: }
+  if fm_backend_herdr_call_capture fm_backend_herdr_workspace_find_all "$session" diagnosed; then
+    matches=$FM_BACKEND_HERDR_CLI_OUT
+  else
+    inventory_detail=$(printf '%s\n' "$FM_BACKEND_HERDR_CLI_ERR" | awk '/^error: / { print substr($0, 8); exit }')
     matches=
   fi
   count=$(printf '%s' "$matches" | grep -c '[^[:space:]]' || true)
@@ -2879,10 +2880,10 @@ EOF
     for ((i = 0; i < ${#dup_tab_ids[@]}; i++)); do
       dup=${dup_tab_ids[$i]}
       binding=${dup_bindings[$i]}
-      if ! check_output=$(fm_backend_herdr_husk_close_allowed "$session" "${binding%%$'\t'*}" 2>&1) ||
-        ! check_output=$(fm_backend_herdr_single_pane_binding "$session" "$wsid" "$dup" 2>&1); then
-        dup_failures[i]=$check_output
-      elif [ "$check_output" = "$binding" ] && ! fm_backend_herdr_cli_diagnosed "$session" tab close "$dup"; then
+      if ! fm_backend_herdr_call_capture fm_backend_herdr_husk_close_allowed "$session" "${binding%%$'\t'*}" ||
+        ! fm_backend_herdr_call_capture fm_backend_herdr_single_pane_binding "$session" "$wsid" "$dup"; then
+        dup_failures[i]=$(printf '%s\n' "$FM_BACKEND_HERDR_CLI_ERR" | sed -n '/^error: /p')
+      elif [ "$FM_BACKEND_HERDR_CLI_OUT" = "$binding" ] && ! fm_backend_herdr_cli_diagnosed "$session" tab close "$dup"; then
         dup_failures[i]="error: herdr tab close for $dup in workspace $wsid (session $session) failed: $FM_BACKEND_HERDR_CLI_REASON"
       fi
     done
