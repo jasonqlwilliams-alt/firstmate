@@ -2,7 +2,7 @@
 # Check the local no-mistakes run inventory for a GitHub repository during a merge freeze.
 # Usage: fm-freeze-check.sh <owner/repo>
 # Run from the main Firstmate home. Home checkouts, direct project entries, and
-# projects recorded in local state are queried once per Git common directory.
+# checkouts recorded in local state are queried once per Git common directory.
 # Exit 0 for a complete, clear check, 1 for unfinished runs, 3 for incomplete
 # coverage without unfinished runs, or 2 for bad use.
 set -u
@@ -47,12 +47,11 @@ inspect_runs() {  # <home> <checkout> <origin-matches>
   local row_re='^[[:blank:]]*([a-z][a-z_-]*)[[:blank:]]+([^[:space:]]+)[[:blank:]]+([[:xdigit:]]{7,64})[[:blank:]]+[0-9]{4}-[0-9]{2}-[0-9]{2}[[:blank:]]+([01][0-9]|2[0-3]):[0-5][0-9]([[:blank:]]+(https://[^[:space:]]+))?[[:blank:]]*$'
   local more_re='^[[:blank:]]*\([0-9]+ more runs?, use --limit to see more\)[[:blank:]]*$'
   local pr_re='^https://(github\.com/[a-z0-9-]+/[a-z0-9._-]+)/pull/[0-9]+$'
-  output=$(fm_nm_run_bounded "$checkout" 10 runs --limit "$limit" 2>"$diagnostics_file") || rc=$?
+  output=$(NO_MISTAKES_NO_UPDATE_CHECK=1 fm_nm_run_bounded "$checkout" 10 runs --limit "$limit" 2>"$diagnostics_file") || rc=$?
   if [ "$rc" -eq 0 ]; then
     summary=$(fm_nm_trim "$output")
   else
-    summary=$(sed '/^[[:space:]]*A new version of no-mistakes is available:/d' "$diagnostics_file")
-    summary=$(fm_nm_trim "$summary")
+    summary=$(fm_nm_trim "$(<"$diagnostics_file")")
   fi
   case "$rc:$summary" in
     '1:repo not initialized'|'1:Error: repo not initialized'|\
@@ -69,7 +68,7 @@ inspect_runs() {  # <home> <checkout> <origin-matches>
     if [[ $row =~ $row_re ]]; then
       status=${BASH_REMATCH[1]} branch=${BASH_REMATCH[2]} head=${BASH_REMATCH[3]} pr=${BASH_REMATCH[6]:-}
       rows=$((rows + 1))
-      case "$status" in completed|failed|cancelled|handed_off) continue ;; esac
+      case "$status" in completed|failed|cancelled|handed_off|checks_passed|ci_monitor_interrupted) continue ;; esac
       if [ "$origin_matches" -eq 0 ]; then
         [ -n "$pr" ] || continue
         pr_url=$(printf '%s' "$pr" | tr '[:upper:]' '[:lower:]')
@@ -162,8 +161,8 @@ inspect_home() {  # <label> <operational-home> <checkout> [projects] [state]
           continue
         fi
         while IFS= read -r line; do
-          [[ $line == project=* ]] || continue
-          project=${line#project=}
+          [[ $line == project=* || $line == worktree=* ]] || continue
+          project=${line#*=}
           [ ! -e "$project" ] || inspect_checkout "$label" "$project"
         done <<< "$records"
       done

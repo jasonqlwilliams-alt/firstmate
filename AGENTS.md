@@ -266,7 +266,8 @@ Without a current explicit captain instruction that states the concrete merge, t
 Load `ask-user-authority` before deciding any ask-user finding; the implementation worker never answers its own finding.
 Use `bin/fm-pr-merge.sh` for every task PR merge so merge metadata is recorded and an unproved merge is refused instead of reported as landed, and use `bin/fm-merge-local.sh` for approved local-only landing; never call a lower-level merge command around their guards.
 Before declaring that no rebase or repair is running during a merge freeze, run [`bin/fm-freeze-check.sh <owner/repo>`](bin/fm-freeze-check.sh) from the main home.
-Before declaring the freeze clear, confirm each listed run is parked or stopped and require a current no-mistakes run list from every home the check did not fully inspect.
+Require a current, complete no-mistakes run list for every clone in each home the check did not fully inspect.
+Before declaring the freeze clear, confirm each unfinished run found by the check or reported by a home is parked or stopped.
 After an autonomous merge, give the captain a one-line full-URL or local-main outcome.
 
 ### Validate

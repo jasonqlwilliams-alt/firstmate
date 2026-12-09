@@ -5,7 +5,7 @@ set -eu
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-unset FM_DATA_OVERRIDE FM_STATE_OVERRIDE FM_PROJECTS_OVERRIDE
+unset FM_DATA_OVERRIDE FM_STATE_OVERRIDE FM_PROJECTS_OVERRIDE NO_MISTAKES_NO_UPDATE_CHECK
 tmp=$(fm_test_tmproot fm-freeze-check)
 main=$tmp/main
 mate=$tmp/mate
@@ -37,8 +37,8 @@ cat > "$tmp/bin/no-mistakes" <<'FAKE'
 set -eu
 printf '%s\n' "${PWD##*/}" >> "$CALL_LOG"
 [ "$#" -eq 3 ] && [ "$1" = runs ] && [ "$2" = --limit ] || exit 90
-if [ "${ANNOUNCE_UPDATE:-0}" -eq 1 ]; then
-  printf 'A new version of no-mistakes is available: v1.46.0 -> v1.47.0\n' >&2
+if [ "${ANNOUNCE_UPDATE:-0}" -eq 1 ] && [ "${NO_MISTAKES_NO_UPDATE_CHECK:-0}" != 1 ]; then
+  printf '%s\n' 'A new version of no-mistakes is available: v1.46.0 -> v1.47.0' 'Run "no-mistakes update" to update' >&2
 fi
 case "$(cat .fixture-runs)" in
   old)
@@ -52,7 +52,8 @@ case "$(cat .fixture-runs)" in
     fi
     ;;
   terminal)
-    printf '  %s done 01234567  2026-01-01  00:00\n' completed failed cancelled handed_off
+    printf '  %s done 01234567  2026-01-01  00:00\n' completed failed cancelled handed_off checks_passed ci_monitor_interrupted
+    printf 'CLI diagnostic\n' >&2
     ;;
   no-runs) printf '  no runs yet\n' ;;
   no-runs-help) printf '\n  \t\n  no runs yet. Push through the gate to start a pipeline:\n    git push gate HEAD\n' ;;
@@ -67,6 +68,7 @@ case "$(cat .fixture-runs)" in
   corrupt) printf 'unexpected reply\n' ;;
   incomplete) printf '  handed_off done 01234567  2026-01-01  00:00\n\n  (2 more runs, use --limit to see more)\n' ;;
   fixing) printf '  fixing repair 01234567  2026-01-01  00:00\n' ;;
+  worker-run) printf '  future_status pooled-worker 01234567  2026-01-01  00:00\n' ;;
   *) exit 91 ;;
 esac
 FAKE
@@ -93,7 +95,7 @@ pass 'find an old run across homes and query each Git repository once'
 printf 'terminal\n' > "$clone/.fixture-runs"
 check 0 example/repo
 assert_contains "$output" "Inspected | home=main | $main | no runs" 'uninitialized checkout counts as empty'
-assert_contains "$output" "Inspected | home=local-mate | $clone | 4 run(s)" 'terminal runs count as inspected'
+assert_contains "$output" "Inspected | home=local-mate | $clone | 6 run(s)" 'terminal runs, including finished CI monitors, count as inspected'
 assert_contains "$output" 'Clear | no unfinished runs found' 'complete clear coverage is explicit'
 printf 'no-runs\n' > "$clone/.fixture-runs"
 check 0 example/repo
@@ -107,8 +109,8 @@ pass 'accept a successful empty listing with gate help'
 
 printf 'terminal\n' > "$clone/.fixture-runs"
 ANNOUNCE_UPDATE=1 check 0 example/repo
-assert_contains "$output" "Inspected | home=main | $main | no runs" 'a stderr notice does not hide an uninitialized clone'
-assert_contains "$output" "Inspected | home=local-mate | $clone | 4 run(s)" 'a stderr notice does not corrupt terminal rows on stdout'
+assert_contains "$output" "Inspected | home=main | $main | no runs" 'suppress the full update notice to recognize an uninitialized clone'
+assert_contains "$output" "Inspected | home=local-mate | $clone | 6 run(s)" 'a stderr diagnostic does not corrupt terminal rows on stdout'
 printf 'failure\n' > "$clone/.fixture-runs"
 ANNOUNCE_UPDATE=1 check 3 example/repo
 assert_contains "$output" 'run listing failed (exit 9): backend unavailable' 'a stderr notice does not replace the failure diagnostic'
@@ -179,6 +181,22 @@ assert_equals $'main\noverride\nmain extra\nmate\ntarget\nunrelated\nmate-extra'
 assert_contains "$output" "Inspected | home=override-mate | $tmp/mate-extra | 1 run(s)" 'discover the mate in the effective registry and query its recorded project'
 assert_not_contains "$output" 'Not inspected' 'a stale project record leaves no coverage gap'
 pass 'honor main overrides and discover external projects recorded by each home'
+
+printf 'no-runs\n' > "$tmp/mate-extra/.fixture-runs"
+older_clone=$tmp/older-clone
+worker=$tmp/reused-slot
+make_checkout "$older_clone" 'https://github.com/example/repo.git'
+git -C "$older_clone" -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm base --allow-empty
+git -C "$older_clone" worktree add -q --detach "$worker"
+printf 'worker-run\n' > "$worker/.fixture-runs"
+printf 'project=%s\nworktree=%s\n' "$clone" "$worker" > "$mate/state/reused.meta"
+printf 'worktree=%s\n' "$worker" > "$mate/state/worktree-alias.meta"
+printf 'worktree=%s\n' "$tmp/missing-slot" > "$mate/state/stale-worktree.meta"
+check 1 example/repo
+assert_contains "$output" 'Unfinished | home=local-mate | branch=pooled-worker | status=future_status' 'surface an unfinished run from the older clone behind a reused worktree, even with an unknown status'
+assert_equals $'main\nmate\ntarget\nunrelated\nmate-extra\nreused-slot' "$(cat "$CALL_LOG")" 'query the older clone once through its recorded worktree'
+assert_not_contains "$output" 'Not inspected' 'a removed slot leaves no coverage gap'
+pass 'query a recorded worker slot with a separate Git common directory'
 
 CHECK_HOME=$mate check 2 example/repo
 assert_contains "$output" 'from the main Firstmate home' 'secondmate cannot issue a fleet verdict'
