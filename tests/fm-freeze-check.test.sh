@@ -67,6 +67,7 @@ case "$(cat .fixture-runs)" in
     printf '  running similar-repo 01234567  2026-01-01  00:00  https://github.com/example/repo-next/pull/13\n'
     printf '  running other-host 01234567  2026-01-01  00:00  https://example.invalid/example/repo/pull/14\n'
     ;;
+  trailing-slash-pr) printf '  running trailing-slash 01234567  2026-01-01  00:00  https://github.com/example/repo/pull/15/\n' ;;
   uninitialized) printf "repo not initialized (run 'no-mistakes init' first)\n" >&2; exit 1 ;;
   failure) printf 'backend unavailable\n' >&2; exit 9 ;;
   timeout) exit 124 ;;
@@ -179,6 +180,15 @@ assert_contains "$output" 'branch=fork-pr' 'a missing origin does not rule out a
 printf 'no-runs\n' > "$unrelated/.fixture-runs"
 pass 'match unfinished runs by exact PR destination across origins'
 
+printf 'trailing-slash-pr\n' > "$clone/.fixture-runs"
+check 3 example/repo
+assert_contains "$output" 'cannot resolve registered pull-request repository' 'a noncanonical PR URL without a usable fallback leaves coverage incomplete'
+printf 'https://github.com/example/repo.git\n' > "$clone/.fixture-pr-remote"
+check 1 example/repo
+assert_contains "$output" 'branch=trailing-slash | status=running' 'a noncanonical PR URL can use the registered repository'
+printf 'no-runs\n' > "$clone/.fixture-runs"
+pass 'fall back to the registered repository for a noncanonical PR URL'
+
 mkdir -p "$tmp/custom-data" "$tmp/custom-projects" "$tmp/custom-state" "$mate/state"
 printf '%s\n' "- override-mate - Fixture (home: $mate; scope: fixture; projects: none; added 2026-01-01)" > "$tmp/custom-data/secondmates.md"
 make_checkout "$tmp/custom-projects/override" 'https://github.com/example/repo.git'
@@ -216,6 +226,27 @@ assert_contains "$output" 'Unfinished | home=local-mate | branch=pooled-worker |
 assert_equals $'main\nmate\ntarget\nunrelated\nmate-extra\nreused-slot' "$(cat "$CALL_LOG")" 'query the older clone once through its recorded worktree'
 assert_not_contains "$output" 'Not inspected' 'a removed slot leaves no coverage gap'
 pass 'query a recorded worker slot with a separate Git common directory'
+
+printf 'no-runs\n' > "$worker/.fixture-runs"
+ln -s "$tmp/missing-slot" "$tmp/broken-slot"
+printf 'worktree=%s\n' "$tmp/broken-slot" > "$mate/state/broken.meta"
+check 3 example/repo
+assert_contains "$output" "Not inspected | home=local-mate | $tmp/broken-slot |" 'a broken recorded worktree link leaves coverage incomplete'
+rm "$mate/state/broken.meta"
+
+mkdir -p "$tmp/locked/checkout"
+printf 'worktree=%s\n' "$tmp/locked/checkout" > "$mate/state/locked.meta"
+chmod 600 "$tmp/locked"
+if [ ! -x "$tmp/locked" ]; then
+  code=0
+  output=$(FM_HOME="$main" "$checker" example/repo 2>&1) || code=$?
+  chmod 700 "$tmp/locked"
+  assert_equals 3 "$code" "$output"
+  assert_contains "$output" "Not inspected | home=local-mate | $tmp/locked/checkout |" 'a recorded checkout beneath an inaccessible directory leaves coverage incomplete'
+else
+  chmod 700 "$tmp/locked"
+fi
+pass 'report unreadable recorded checkout paths'
 
 CHECK_HOME=$mate check 2 example/repo
 assert_contains "$output" 'from the main Firstmate home' 'secondmate cannot issue a fleet verdict'

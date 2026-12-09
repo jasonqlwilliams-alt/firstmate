@@ -5,7 +5,7 @@
 # Query home checkouts, direct project entries, and recorded project and worktree paths once per Git common directory.
 # Report registered remote homes as Not inspected.
 # Match unfinished runs by their recorded PR URL when available.
-# For a run with no recorded URL, match the repository registered with no-mistakes or report a coverage gap if it cannot be resolved.
+# For a run without a recognizable PR URL, match the repository registered with no-mistakes or report a coverage gap.
 # Exit 0 when no matching unfinished runs or coverage gaps were found.
 # Exit 1 for matching unfinished runs even if coverage gaps were also found, 3 for coverage gaps alone, or 2 for bad use.
 set -u
@@ -58,7 +58,7 @@ inspect_runs() {  # <home> <checkout>
   local label=$1 checkout=$2 output summary rc=0 row rows=0 reason='' status branch head pr pr_url registration=''
   local row_re='^[[:blank:]]*([a-z][a-z_-]*)[[:blank:]]+([^[:space:]]+)[[:blank:]]+([[:xdigit:]]{7,64})[[:blank:]]+[0-9]{4}-[0-9]{2}-[0-9]{2}[[:blank:]]+([01][0-9]|2[0-3]):[0-5][0-9]([[:blank:]]+(https://[^[:space:]]+))?[[:blank:]]*$'
   local more_re='^[[:blank:]]*\([0-9]+ more runs?, use --limit to see more\)[[:blank:]]*$'
-  local pr_re='^https://(github\.com/[a-z0-9-]+/[a-z0-9._-]+)/pull/[0-9]+$'
+  local pr_re='^https://([a-z0-9.-]+/[a-z0-9-]+/[a-z0-9._-]+)/pull/[0-9]+$'
   output=$(NO_MISTAKES_NO_UPDATE_CHECK=1 fm_nm_run_bounded "$checkout" 10 runs --limit "$limit" 2>"$diagnostics_file") || rc=$?
   if [ "$rc" -eq 0 ]; then
     summary=$(fm_nm_trim "$output")
@@ -81,9 +81,9 @@ inspect_runs() {  # <home> <checkout>
       status=${BASH_REMATCH[1]} branch=${BASH_REMATCH[2]} head=${BASH_REMATCH[3]} pr=${BASH_REMATCH[6]:-}
       rows=$((rows + 1))
       case "$status" in completed|failed|cancelled|handed_off|checks_passed|ci_monitor_interrupted) continue ;; esac
-      if [ -n "$pr" ]; then
-        pr_url=$(printf '%s' "$pr" | tr '[:upper:]' '[:lower:]')
-        [[ $pr_url =~ $pr_re ]] && [ "${BASH_REMATCH[1]}" = "$target" ] || continue
+      pr_url=$(printf '%s' "$pr" | tr '[:upper:]' '[:lower:]')
+      if [[ $pr_url =~ $pr_re ]]; then
+        [ "${BASH_REMATCH[1]}" = "$target" ] || continue
       else
         if [ -z "$registration" ]; then
           registration=$(registered_pr_repository "$checkout") || {
@@ -135,6 +135,21 @@ inspect_checkout() {  # <home> <checkout>
   inspect_runs "$label" "$checkout"
 }
 
+inspect_recorded_checkout() {  # <home> <checkout>
+  local label=$1 checkout=$2 probe=$2
+  if [ -e "$checkout" ]; then
+    inspect_checkout "$label" "$checkout"
+    return
+  fi
+  # A failed existence test can also mean a broken link or an unsearchable ancestor.
+  while [ ! -e "$probe" ] && [ ! -L "$probe" ]; do
+    probe=$(dirname -- "$probe")
+  done
+  if [ ! -e "$probe" ] || { [ -d "$probe" ] && [ ! -x "$probe" ]; }; then
+    not_inspected "$label" "$checkout" 'recorded checkout path is inaccessible'
+  fi
+}
+
 inspect_home() {  # <label> <operational-home> <checkout> [projects] [state]
   local label=$1 path=$2 checkout=$3 projects=${4:-$2/projects} state=${5:-$2/state}
   local project meta records line count=$repositories
@@ -168,7 +183,7 @@ inspect_home() {  # <label> <operational-home> <checkout> [projects] [state]
         while IFS= read -r line; do
           [[ $line == project=* || $line == worktree=* ]] || continue
           project=${line#*=}
-          [ ! -e "$project" ] || inspect_checkout "$label" "$project"
+          inspect_recorded_checkout "$label" "$project"
         done <<< "$records"
       done
     fi
