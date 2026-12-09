@@ -205,6 +205,8 @@ Run the OAuth-profile guard on Linux with network namespace support and an exist
 FM_AGY_COMPOSER_LIVE=1 FM_AGY_COMPOSER_LIVE_OAUTH=1 bash tests/fm-agy-composer-live-e2e.test.sh
 ```
 
+The guard checks the shared live gate first.
+An enabled guard skips without OAuth consent and checks for required tools only after consent.
 The OAuth opt-in authorizes copying the operator's sign-in token into the temporary profile with mode `0600` after the launcher verifies network isolation.
 The guard attempts to unlink the token copy when it sees the signed-in startup banner and requires its removal before sending any keystrokes.
 On normal exit or a handled signal such as TERM, the guard attempts to unlink the token before contacting tmux, including when it cannot stop the server.
