@@ -319,7 +319,7 @@ case "${1:-}" in
     [ "${1:-}" = kill-window ] && : > "${FM_TMUX_CALL_LOG}.killed"
     if [ "${1:-}" = new-window ]; then
       case "${FM_TEST_FAIL_NEW_WINDOW:-0}" in
-        1) printf 'create window failed: fixture refused new-window\n\n \t\n' >&2; exit 1 ;;
+        1) printf 'errno=EACCES\ncreate window failed: fixture refused new-window\n\n \t\n' >&2; exit 1 ;;
         silent) exit 1 ;;
       esac
       rm -f "${FM_TMUX_CALL_LOG}.killed"
@@ -506,7 +506,7 @@ test_sweep_reports_missing_endpoint_relaunch_failure() {
     FM_TEST_PANE_CMD=missing FM_TMUX_CALL_LOG="$log" FM_SPAWN_NO_GUARD=1 FM_TEST_FAIL_NEW_WINDOW=1 \
     "$ROOT/bin/fm-spawn.sh" sm1 --secondmate 2>&1) && fail "fixture drift: spawn unexpectedly succeeded"
   case "$raw" in
-    *"SECONDMATE_SYNC: secondmate home $w/sm1: quarantined data/captain-shared.md drift at "*$'\n'*'create window failed: fixture refused new-window'*) ;;
+    *"SECONDMATE_SYNC: secondmate home $w/sm1: quarantined data/captain-shared.md drift at "*$'\n'*$'errno=EACCES\ncreate window failed: fixture refused new-window'*) ;;
     *) fail "fixture drift: expected a spawn quarantine advisory before the tmux refusal: $raw" ;;
   esac
 
@@ -514,8 +514,8 @@ test_sweep_reports_missing_endpoint_relaunch_failure() {
   out=$(run_bootstrap "$tmuxfb:$fb" "$w/home" missing "$log" FM_TEST_FAIL_NEW_WINDOW=1)
 
   assert_absent "$prefs" "fixture drift: inheritance did not quarantine the local preferences"
-  assert_contains "$out" "SECONDMATE_LIVENESS: secondmate sm1: respawn failed after recorded endpoint confidently missing: create window failed: fixture refused new-window" \
-    "a failed missing-endpoint relaunch should retain its authorizing cause and name the backend refusal"
+  assert_contains "$out" "SECONDMATE_LIVENESS: secondmate sm1: respawn failed after recorded endpoint confidently missing: errno=EACCES (create window failed: fixture refused new-window)" \
+    "a failed relaunch should preserve an assignment-shaped backend diagnostic and its trailing context"
   assert_not_contains "$(printf '%s\n' "$out" | grep '^SECONDMATE_LIVENESS: secondmate sm1: respawn failed')" \
     "sync skipped before launch" "a best-effort advisory displaced the actionable refusal"
   pass "sweep: failed relaunch diagnostics distinguish a confidently missing endpoint"
@@ -733,14 +733,26 @@ SH
 }
 
 test_sweep_names_herdr_tab_create_refusal_over_earlier_advisory() {
-  local w fb herdrfb jq_bin out line
+  local w fb herdrfb jq_bin out line raw
   jq_bin=$(type -P jq) || fail "jq is required for the Herdr liveness fixture"
   case "$jq_bin" in /*) ;; *) jq_bin="$PWD/$jq_bin" ;; esac
   w=$(new_world 'sweep herdr-refusal')
   add_sm_home "$w" sm1 fmtest:w1:p9
   printf 'backend=herdr\n' >> "$w/home/state/sm1.meta"
+  git -C "$w/sm1" init -q || fail "could not initialize the secondmate fixture repository"
+  printf 'claude\n' > "$w/sm1/config/crew-harness"
+  git -C "$w/sm1" add -f config/crew-harness || fail "could not track the local harness config"
+  mkdir "$w/home/config/cursor-model-allowlist"
   fb=$(make_toolchain "$w"); herdrfb=$(make_refusing_herdr "$w")
   ln -s "$jq_bin" "$herdrfb/jq" || fail "could not expose jq to the Herdr liveness fixture"
+
+  raw=$(PATH="$herdrfb:$fb:$BASE_PATH" TMUX='' HERDR_ENV='' HERDR_PANE_ID='' HERDR_SESSION=fmtest \
+    FM_BACKEND=herdr FM_HOME="$w/home" FM_SPAWN_NO_GUARD=1 "$ROOT/bin/fm-spawn.sh" sm1 --secondmate 2>&1) \
+    && fail "fixture drift: spawn unexpectedly succeeded"
+  assert_contains "$raw" "fm-config-inherit: warning: skipped crew-harness for $w/sm1/config" \
+    "fixture should exercise the tracked destination warning"
+  assert_contains "$raw" "fm-config-inherit: error: primary source is not a regular file cursor-model-allowlist at $w/home/config/cursor-model-allowlist" \
+    "fixture should exercise the failed inheritance diagnostic"
 
   out=$(PATH="$herdrfb:$fb:$BASE_PATH" TMUX='' HERDR_ENV='' HERDR_PANE_ID='' HERDR_SESSION=fmtest \
     FM_BACKEND=herdr FM_HOME="$w/home" "$ROOT/bin/fm-bootstrap.sh" 2>&1)
@@ -748,7 +760,7 @@ test_sweep_names_herdr_tab_create_refusal_over_earlier_advisory() {
 
   assert_equals "SECONDMATE_LIVENESS: secondmate sm1: respawn failed after recorded endpoint confidently missing: error: herdr tab create for 'fm-sm1' in workspace w1 (session fmtest) failed: workspace_not_found: fixture refused tab create" \
     "$line" "the liveness line should name Herdr's tab-create refusal"
-  pass "sweep: failed Herdr relaunch names Herdr's own tab-create diagnostic over an earlier advisory"
+  pass "sweep: failed Herdr relaunch names the tab-create refusal over inheritance diagnostics"
 }
 
 test_sweep_never_acts_on_unverified_harness_dead_reading() {

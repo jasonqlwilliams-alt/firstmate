@@ -800,7 +800,8 @@ report_secondmate_respawn_failure() {
       if (/^error:/ && first == "") first = $0
       if (first == "" && raw == "" &&
           tolower($0) !~ /^[[:space:]]*(●|warning:|notice:|info:|hint:|quarantined:|secondmate_sync:|config_reread:|bootstrap_info:)/ &&
-          $0 !~ /^[[:space:]]*[[:alpha:]_][[:alnum:]_]*=/)
+          $0 !~ /^fm-config-inherit: (warning|error):/ &&
+          $0 !~ /^(schema|backend|target|herdr_session|harness|traceparent)=/)
         raw = $0
     }
     END {
