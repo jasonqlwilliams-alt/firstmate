@@ -43,10 +43,24 @@ case "${1:-}" in
       *window_id*) printf '%s\n' '@1 firstmate:fm-phase8' '@2 firstmate:fm-domain-alpha' \
         '@3 firstmate:fm-duplicate' '@4 firstmate:fm-duplicate' '@5 fixture:captured-status' \
         '@6 firstmate:fm-child-1' '@7 firstmate:fm-child-2' '@8 firstmate:fm-child-3' \
-        '@9 firstmate:fm-decision-child' \
+        '@9 firstmate:fm-decision-child' '@10 firstmate:fm-parked' \
+        '@11 firstmate:fm-done' '@12 firstmate:fm-failed' \
+        '@13 firstmate:fm-ship-task' \
+        '@14 firstmate:fm-working-live' '@15 firstmate:fm-working-live-two' \
+        '@16 firstmate:fm-working-blocked' '@17 firstmate:fm-working-dated' '@18 firstmate:fm-working-aged' \
+        '@19 firstmate:fm-child-a' '@20 firstmate:fm-child-b' \
+        '@21 firstmate:fm-main-ship' '@22 firstmate:fm-mate-child' \
+        '@23 firstmate:fm-hibit-worker' '@24 firstmate:fm-wheel-worker' '@25 firstmate:fm-prep' \
+        '@26 firstmate:fm-unreadable-child' \
         | fm_fake_tmux_window_ids "$@" ;;
     esac ;;
-  list-panes) case "$3" in @1|@2|@5|@6|@7|@8|@9) ;; *) exit 1 ;; esac ;;
+  list-panes)
+    case "$3" in
+      @1|@2|@5|@6|@7|@8|@9|@10|@11|@12|@13|\
+      @14|@15|@16|@17|@18|@19|@20|@21|@22|@23|@24|@25|@26) ;;
+      *) exit 1 ;;
+    esac
+    ;;
   display-message) case "$*" in *dead-*) exit 1 ;; *) printf '%%1\n' ;; esac ;;
   capture-pane)
     case "$*" in
