@@ -136,10 +136,9 @@ def conditions(body):
             continue
         for sentence in re.split(r"(?<=[.!?])\s+", prose):
             words = re.sub(r"[*_`]", "", sentence).replace("’", "'")
+            words = re.sub(r"^review\s+step\s*:[^;]*(?:;\s*|$)", "", words, flags=re.IGNORECASE)
             if heading and re.fullmatch(r"for\s+.+(?:'s|s')\s+review[.!]?", words, re.IGNORECASE):
                 yield sentence
-                continue
-            if re.match(r"^review\s+step\s*:", words, re.IGNORECASE):
                 continue
             status = REVIEW_STATUS.fullmatch(words)
             if status and (checkbox != " " or status[1].lower() != "pending"):
