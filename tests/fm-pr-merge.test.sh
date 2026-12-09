@@ -2394,6 +2394,54 @@ test_qa_markdown_checkboxes() {
   pass "fm-pr-merge skips checked review items and standalone pipeline summaries"
 }
 
+test_qa_fence_ends_with_blockquote() {
+  local case_dir url=https://github.com/example/repo/pull/12 rc=0
+  case_dir=$(make_case github-qa-quoted-fence)
+  add_gh_mocks "$case_dir" "$MR_HEAD"
+  write_qa_body "$case_dir/github-view.json" body <<'BODY'
+> ```text
+> Example transcript
+
+Independent QA is pending.
+BODY
+  run_pr_merge "$case_dir" task-x1 "$url" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 1 "$rc" "an unclosed quoted fence must not hide the pending condition after the quote"
+  assert_grep 'outstanding review condition: "Independent QA is pending."' "$case_dir/stderr" \
+    "QA refusal omitted the condition after the blockquote"
+  assert_no_grep 'pr merge ' "$case_dir/gh.log" "GitHub merged with pending QA after a blockquote"
+  pass "fm-pr-merge checks conditions after a blockquote with an unclosed fence"
+}
+
+test_qa_not_required_before_merge() {
+  local case_dir url=https://github.com/example/repo/pull/12
+  case_dir=$(make_case github-qa-not-required)
+  add_gh_mocks "$case_dir" "$MR_HEAD"
+  printf '%s\n' 'QA is not required before merge.' | write_qa_body "$case_dir/github-view.json" body
+  run_pr_merge "$case_dir" task-x1 "$url" > "$case_dir/stdout" 2> "$case_dir/stderr" ||
+    fail "explicitly unnecessary QA should allow the merge: $(cat "$case_dir/stderr")"
+  assert_logged_gh_merge "$case_dir" 12 example/repo --squash
+  pass "fm-pr-merge treats QA explicitly unneeded before merge as settled"
+}
+
+test_qa_gitlab_null_description() {
+  local case_dir waiver
+  for waiver in '' --allow-missing-qa; do
+    case_dir=$(make_gitlab_case "gitlab-qa-null-description${waiver}")
+    jq '.description = null' "$case_dir/mr.json" > "$case_dir/mr-null.json" ||
+      fail "could not create a null description fixture"
+    mv "$case_dir/mr-null.json" "$case_dir/mr.json"
+    run_pr_merge "$case_dir" task-x1 "$MR_URL" ${waiver:+"$waiver"} \
+      > "$case_dir/stdout" 2> "$case_dir/stderr" ||
+      fail "GitLab null description should be accepted as empty: $(cat "$case_dir/stderr")"
+    assert_no_grep 'waived "' "$case_dir/stderr" "an empty description should have no waived conditions"
+    [ -n "$(glab_merge_line "$case_dir/glab.log")" ] || fail "GitLab null description did not reach the forge merge"
+  done
+  pass "fm-pr-merge accepts an explicit null GitLab description as empty"
+}
+
+test_qa_fence_ends_with_blockquote
+test_qa_not_required_before_merge
+test_qa_gitlab_null_description
 test_qa_conditions_and_receipts
 test_qa_skips_non_conditions
 test_qa_inline_comment_marker

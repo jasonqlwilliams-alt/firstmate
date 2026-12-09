@@ -38,9 +38,9 @@ OWED = re.compile(
     re.IGNORECASE,
 )
 SETTLED = re.compile(
-    r"\b(?:not|no longer)\s+(?:\w+\s+)?(?:required|needed|pending|awaited)\b"
-    r"|\b(?:no\s+(?:\w+\s+){0,4}(?:review|qa|sign[ -]off)\s+(?:is\s+)?(?:required|needed))\b"
-    r"|\b(?:has passed|passed)\b(?:\s+before (?:the )?merg(?:e|ing)\b)?"
+    r"\b(?:(?:not|no longer)\s+(?:\w+\s+)?(?:required|needed|pending|awaited)"
+    r"|no\s+(?:\w+\s+){0,4}(?:review|qa|sign[ -]off)\s+(?:is\s+)?(?:required|needed)"
+    r"|has passed|passed)\b(?:\s+before (?:the )?merg(?:e|ing)\b)?"
     r"|\b(?:is complete|already (?:completed?|approved|signed off)|has signed off)\b"
     r"|\b(?:was|were)\s+(?:still\s+)?(?:pending|required|needed)\b",
     re.IGNORECASE,
@@ -60,15 +60,21 @@ def markdown_lines(body):
     """Yield visible lines with comments and fences removed."""
     in_comment = False
     fence = ""
+    fence_quote_depth = 0
     for raw in body.splitlines():
-        line = re.sub(r"^(?:\s*>\s*)+", "", raw)
+        quote = re.match(r"^(?:\s*>\s*)+", raw)
+        quote_depth = quote[0].count(">") if quote else 0
+        line = raw[quote.end():] if quote else raw
+        if fence and quote_depth < fence_quote_depth:
+            fence = ""
         marker = FENCE.match(LIST_MARKER.sub("", line, count=1).lstrip())
         if fence:
-            if marker and marker[1].startswith(fence) and not marker[2].strip():
+            if quote_depth == fence_quote_depth and marker and marker[1].startswith(fence) and not marker[2].strip():
                 fence = ""
             continue
         if not in_comment and marker:
             fence = marker[1]
+            fence_quote_depth = quote_depth
             yield ""
             continue
 
@@ -247,6 +253,9 @@ def main(body_field, config, pr_url, live_head, waiver):
         body = json.load(sys.stdin)[body_field]
     except (ValueError, UnicodeError, KeyError, TypeError):
         body = None
+    else:
+        if body_field == "description" and body is None:
+            body = ""
     if not isinstance(body, str):
         print("  - could not read the live pull request body for QA conditions")
         return 1
