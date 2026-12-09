@@ -131,8 +131,8 @@ See [active limits](#active-limits-and-verification) for races during ownership 
 An endpoint loss report is keyed to the task record's backend, target, and spawn generation, so a relaunch can report a fresh loss even when it reuses the target.
 A successful capture or a positive presence verdict for that task re-arms its report, and teardown keeps the loss record until it retires the task record.
 The wake keeps its window key for routing.
-During recovery, the drain presents the latest loss row for every named task on a window, along with the latest unnamed loss and the latest other stale row for that window when present.
-If buffering an actionable alert fails and a later ordinary stale wake for the same pane arrives before the retry, the later wake can supersede the alert during the recovery drain.
+For each window, the drain presents the latest ordinary stale wake, the latest unnamed endpoint loss, and the latest endpoint loss for each named task, when present.
+For native Herdr blocked alerts, unread-instruction alerts, and unwritable steering-inbox bookkeeping alerts, the drain presents the latest row for each distinct reason on that window, even when an ordinary stale wake arrives later.
 Handle the presented wakes before running the drain's [printed acknowledgement](#recovery-episode-acknowledgement).
 The away daemon routes endpoint losses, Herdr and Zellij steering-inbox alerts, and native Herdr blocked alerts directly to the escalation digest.
 When the drain presents a Herdr or Zellij wedge alert, the away daemon includes it in the digest even if the pane's current owner declares a wait.
@@ -145,6 +145,7 @@ Pause reconciliation keeps that task's timers cleared while the loss record stil
 The [backend verification record](verification/runtime-backends.md#recorded-endpoint-loss) covers tmux and Herdr.
 The [watcher triage regressions](../tests/fm-watch-triage.test.sh) cover wake ordering, park marks, idle secondmate polling, Zellij presence verdicts, and quiet capture failures on the experimental backends.
 The [away daemon regressions](../tests/fm-daemon.test.sh) cover shared-pane attribution, timer rechecks, and delivery of presented alerts.
+The [wake queue regressions](../tests/fm-wake-queue.test.sh) cover recovery presentation of distinct task losses and of actionable alerts alongside ordinary staleness on a shared pane.
 
 ### Parking a task with its copy retained
 
