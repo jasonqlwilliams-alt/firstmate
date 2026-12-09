@@ -262,16 +262,18 @@ function assignmentsIn(capture) {
   return assignments;
 }
 
-function projectAssignments(path, capture, forHandled, batch = false) {
+function projectAssignments(path, capture, projection, batch = false) {
   if (capture.error) {
     if (!batch) process.stderr.write(`unreadable and incomplete Lavish prompt capture: ${path} (${capture.error})\n`);
     return 4;
   }
   const assignments = assignmentsIn(capture);
-  if (!capture.complete && (!forHandled || assignments.length || !capture.prompts_complete)) {
-    const detail = !forHandled && capture.prompts_complete ? ' (prompt block complete)' : '';
+  const forInspection = projection === 'assignments';
+  const forHandled = projection === 'assignments-for-handled';
+  if (!capture.complete && (forInspection || !capture.prompts_complete || (forHandled && assignments.length))) {
+    const detail = forInspection && capture.prompts_complete ? ' (prompt block complete)' : '';
     if (!batch) process.stderr.write(`incomplete Lavish prompt capture: ${path}${detail}\n`);
-    if (forHandled) return 3;
+    if (!forInspection) return 3;
   }
   if (batch) return assignments.length ? 1 : 0;
   for (const assignment of assignments) process.stdout.write(`${JSON.stringify(assignment)}\n`);
@@ -296,16 +298,17 @@ if (projection === 'pending-batch') {
     let verdict = 'pending';
     try {
       const capture = decodeCapture(result, resultTail, 'assignments-for-handled', resultLifecycle);
-      const status = projectAssignments(result, capture, true, true);
+      const status = projectAssignments(result, capture, 'assignments-for-handled', true);
       if (status === 0) verdict = 'ordinary';
       if (status === 1) verdict = 'assignment';
     } catch {}
     process.stdout.write(`${result}\0${verdict}\0`);
   }
 } else {
-  const capture = decodeCapture(path, tail, projection, lifecycle);
-  if (projection === 'assignments-for-handled' || projection === 'assignments') {
-    process.exitCode = projectAssignments(path, capture, projection !== 'assignments');
+  const captureProjection = projection === 'assignments-for-retirement' ? 'assignments-for-handled' : projection;
+  const capture = decodeCapture(path, tail, captureProjection, lifecycle);
+  if (captureProjection === 'assignments-for-handled' || projection === 'assignments') {
+    process.exitCode = projectAssignments(path, capture, projection);
   } else {
     process.stdout.write(JSON.stringify(capture));
   }

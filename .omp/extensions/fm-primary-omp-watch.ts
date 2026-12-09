@@ -133,12 +133,9 @@ const extensionVersion = `sha256:${createHash("sha256").update(readFileSync(exte
 const retryBaseMs = positiveInteger("FM_WATCH_REARM_RETRY_BASE_MS", 250);
 const retryMaxMs = positiveInteger("FM_WATCH_REARM_RETRY_MAX_MS", 4000);
 const retryLimit = positiveInteger("FM_WATCH_REARM_RETRY_LIMIT", 5);
-// 35s on Windows so the budget stays above arm's MSYS confirm default (30s in
-// bin/fm-watch-arm.sh): a slow but successful Git Bash cold start must not be
-// SIGTERMed mid-confirmation. Conditioned on win32 so other platforms keep 12s.
 const armReadyTimeoutMs = positiveInteger(
   "FM_OMP_ARM_READY_TIMEOUT_MS",
-  process.platform === "win32" ? 35000 : 12000,
+  (process.platform === "win32" ? 35000 : 12000) + (usesLaunchOwners(ownerPaths) ? 190_000 : 0),
 );
 const armRetireTimeoutMs = positiveInteger("FM_WATCH_ARM_RETIRE_TIMEOUT_MS", 1000);
 const repairOnlyHint = "call fm_watch_arm_omp again only after a later notification says the cycle is missing, failed, or unhealthy";
@@ -541,6 +538,14 @@ export default function (pi: ExtensionAPI) {
     }
   }
 
+  function watcherAwaitingHandling(watcherPid: string): boolean {
+    try {
+      return readFileSync(`${state}/.watch.lock/awaiting-handling`, "utf8").trim() === watcherPid;
+    } catch {
+      return false;
+    }
+  }
+
   function confirmHandlingDelivery(recovery: { generation: string; watcherPid: string }): {
     ok: boolean;
     detail: string;
@@ -570,17 +575,25 @@ export default function (pi: ExtensionAPI) {
     }
   }
 
-  function confirmHandlingDeliveryWithRetry(
+  async function settleHandlingSuccessor(
     owner: SessionGeneration,
     recovery: { generation: string; watcherPid: string },
-  ): { ok: boolean; detail: string } {
-    const snapshot = (): { generation: string; watcherPid: string } => {
-      const current = owner.child ? armRecovery.get(owner.child) : undefined;
-      return current ?? recovery;
-    };
-    const first = confirmHandlingDelivery(snapshot());
-    if (first.ok) return first;
-    return confirmHandlingDelivery(snapshot());
+  ): Promise<string> {
+    const arm = owner.child;
+    const current = arm ? armRecovery.get(arm) : undefined;
+    const handoff = current ?? recovery;
+    const first = confirmHandlingDelivery(handoff);
+    const confirmed = first.ok ? first : confirmHandlingDelivery(handoff);
+    if (confirmed.ok) {
+      if (arm && current && usesLaunchOwners(ownerPaths)) armRecovery.delete(arm);
+      return "";
+    }
+    if (arm && (!pidAlive(recovery.watcherPid) || (current && watcherAwaitingHandling(current.watcherPid)))) {
+      if (await retireArm(arm) && usesLaunchOwners(ownerPaths)) {
+        owner.deferredClose = { message: confirmed.detail, predecessorArmPid: String(arm.pid ?? "") };
+      }
+    }
+    return confirmed.detail;
   }
 
   async function deliverActionableWake(
@@ -591,14 +604,9 @@ export default function (pi: ExtensionAPI) {
   ): Promise<boolean> {
     if (!generationIsLive(owner)) return false;
     if (recovery) {
-      const confirmed = confirmHandlingDeliveryWithRetry(owner, recovery);
-      if (!confirmed.ok) {
-        const watcherPid = recovery.watcherPid;
-        if (!pidAlive(watcherPid)) {
-          await retireArm(owner.child);
-        }
-        return await sendWake(owner, `${message}\n\n${confirmed.detail}`, pending);
-      }
+      const failure = await settleHandlingSuccessor(owner, recovery);
+      if (!generationIsLive(owner)) return false;
+      if (failure) return await sendWake(owner, `${message}\n\n${failure}`, pending);
     }
     // No supervision branch on omp: every actionable wake goes to main.
     return await sendWake(owner, message, pending);
@@ -688,6 +696,16 @@ export default function (pi: ExtensionAPI) {
           if (!generationIsLive(owner)) return;
           if (settlement === "delivered") {
             pending.delivered = true;
+            if (usesLaunchOwners(ownerPaths)) {
+              const restoration = await restoreAfterActionableClose(owner, pending.predecessorArmPid, false);
+              if (!generationIsLive(owner)) return;
+              if (restoration.failure) {
+                surfaceFailure(owner, restoration.failure);
+              } else if (restoration.recovery && watcherAwaitingHandling(restoration.recovery.watcherPid)) {
+                const failure = await settleHandlingSuccessor(owner, restoration.recovery);
+                if (failure) surfaceFailure(owner, failure);
+              }
+            }
             continue;
           }
           if (replacementCoordinator.deliveries.get(pending.token) === existingClaim) {
@@ -818,14 +836,18 @@ export default function (pi: ExtensionAPI) {
     });
   }
 
-  async function restoreAfterActionableClose(owner: SessionGeneration, predecessorArmPid: string): Promise<{
+  async function restoreAfterActionableClose(
+    owner: SessionGeneration,
+    predecessorArmPid: string,
+    requestHandoff = true,
+  ): Promise<{
     failure: string;
     recovery?: { generation: string; watcherPid: string };
   }> {
     let failure = "";
     for (let attempt = 0; attempt <= retryLimit; attempt += 1) {
       if (!generationIsLive(owner)) return { failure: "" };
-      const replacement = startArm(owner, predecessorArmPid);
+      const replacement = startArm(owner, predecessorArmPid, requestHandoff);
       const successorChild = owner.child;
       if (replacement.ok && successorChild && await waitForReadiness(successorChild)) {
         return { failure: "", recovery: armRecovery.get(successorChild) };
@@ -873,7 +895,7 @@ export default function (pi: ExtensionAPI) {
     owner.retryTimer = timer;
   }
 
-  function startArm(owner: SessionGeneration, predecessorArmPid = ""): ArmResult {
+  function startArm(owner: SessionGeneration, predecessorArmPid = "", requestHandoff = false): ArmResult {
     if (!generationIsLive(owner)) return { ok: false, message: shuttingDownMessage };
     const ownership = lockOwnership();
     if (ownership === "other") return { ok: false, message: "watcher: read-only - session lock is held by another firstmate session" };
@@ -904,6 +926,7 @@ export default function (pi: ExtensionAPI) {
       FM_CONFIG_OVERRIDE: config,
       FM_WATCH_ARM_SCRIPT: armScript,
       FM_WATCH_PREDECESSOR_ARM_PID: predecessorArmPid,
+      FM_WATCH_REQUEST_HANDOFF: requestHandoff ? "1" : "0",
     };
     const armChild = spawn("bash", ["-lc", "config_dir=\"${FM_CONFIG_OVERRIDE:-$FM_HOME/config}\"; [ -f \"$config_dir/x-mode.env\" ] && . \"$config_dir/x-mode.env\"; exec \"$FM_WATCH_ARM_SCRIPT\" --restart"], {
       cwd: fmRoot,
@@ -933,11 +956,14 @@ export default function (pi: ExtensionAPI) {
       resolveReadiness(ready);
     };
     const observeEstablishedArm = (): void => {
-      const combined = `${stdout}\n${stderr}`;
-      const recovery = combined.match(/^watcher: started pid=([0-9]+).* recovery-generation=([A-Za-z0-9._-]+)$/m);
-      if (recovery) armRecovery.set(armChild, { watcherPid: recovery[1], generation: recovery[2] });
-      if (/^watcher: (?:started|attached)\b/m.test(combined)) {
-        settleReadiness(true);
+      if (!readinessSettled) {
+        const ready = /^watcher: (?:started|attached)\b[^\n]*\n/m;
+        const line = ready.exec(stdout)?.[0] ?? ready.exec(stderr)?.[0];
+        if (line) {
+          const recovery = /^watcher: started pid=([0-9]+).* recovery-generation=([A-Za-z0-9._-]+)$/m.exec(line);
+          if (recovery) armRecovery.set(armChild, { watcherPid: recovery[1], generation: recovery[2] });
+          settleReadiness(true);
+        }
       }
       const reason = completedActionableLine(stdout) || completedActionableLine(stderr);
       if (reason && !armPendingActionable.has(armChild)) {
@@ -1020,7 +1046,9 @@ export default function (pi: ExtensionAPI) {
     }
     if (owner.pendingActionables.length > 0) {
       if (loadFailure) surfaceFailure(owner, loadFailure);
-      const armResult = startArm(owner, owner.pendingActionables[0].predecessorArmPid);
+      const pendingWake = owner.pendingActionables.find((item) => !item.delivered);
+      const predecessor = pendingWake ?? owner.pendingActionables[0];
+      const armResult = startArm(owner, predecessor.predecessorArmPid, Boolean(pendingWake));
       if (!armResult.ok) {
         surfaceFailure(owner, `watcher: FAILED - omp extension could not arm before replacement wake delivery\n${armResult.message}`);
       }

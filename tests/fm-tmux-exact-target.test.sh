@@ -380,6 +380,14 @@ second_pane=$(tmux split-window -dP -F '#{pane_id}' -t "$input_pane" -- \
   sh -c "$input_loop" sh SECOND-PANE) || fail "could not create a split pane"
 wait_for_marker "$second_pane" SECOND-PANE
 tmux select-pane -t "$second_pane" || fail "could not change the active pane"
+expected_geometry=$(tmux display-message -p -t "$input_pane" '#{cursor_x} #{cursor_y} #{pane_width}x#{pane_height}')
+fm_tmux_composer_snapshot "$original_pane" '' geometry || fail "could not capture the bound geometry snapshot"
+if [ "$FM_COMPOSER_SNAPSHOT_TMUX_GEOMETRY" != "$expected_geometry" ] ||
+   [[ "$FM_COMPOSER_SNAPSHOT_SCREEN" != *'received: recorded-key'* ]]; then
+  fail "geometry snapshot did not use the original pane"
+fi
+fm_tmux_composer_snapshot "$second_pane" explicit geometry || fail "could not capture the explicit geometry snapshot"
+[[ "$FM_COMPOSER_SNAPSHOT_SCREEN" == *SECOND-PANE* ]] || fail "geometry snapshot ignored the explicit pane"
 if ! fm_backend_send_literal tmux "$original_pane" 'binding-kept' ||
    ! fm_backend_send_key tmux "$original_pane" Enter; then
   fail "the original pane binding did not deliver"
@@ -483,6 +491,9 @@ tmux unlink-window -t "$fmla_id:$linked_index" || fail "could not unlink worker 
 wait_for_marker "$input_pane" 'received: pane-index-changed'
 fm_backend_target_exists tmux "$linked_binding" && fail "the old link still proved presence"
 fm_backend_capture tmux "$linked_binding" 40 2>/dev/null && fail "the old link still returned a screen"
+fm_tmux_composer_snapshot "$linked_binding" '' geometry && fail "the old link still returned a geometry snapshot"
+[[ -z "$FM_COMPOSER_SNAPSHOT_TMUX_TARGET" && -z "$FM_COMPOSER_SNAPSHOT_TMUX_GEOMETRY" ]] ||
+  fail "a refused geometry snapshot retained its preceding target or geometry"
 fm_backend_send_literal tmux "$linked_binding" 'unlinked-write' 2>/dev/null && fail "the old link still accepted text"
 fm_backend_send_key tmux "$linked_binding" Enter 2>/dev/null && fail "the old link still accepted Enter"
 fm_backend_kill tmux "$linked_binding" || fail "stale link cleanup must remain best-effort"

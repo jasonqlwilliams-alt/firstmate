@@ -841,7 +841,60 @@ test_arm_refuses_an_unusable_launch_confirm_window() {
   pass "watch-arm: an unusable launch confirm window refuses to arm by name"
 }
 
+test_legacy_arm_joins_a_peer_after_its_child_stands_down() {
+  local dir state home fakebin peer armout real_ln
+  dir=$(make_case legacy-peer-race)
+  state="$dir/state"
+  home="$dir/home"
+  fakebin="$dir/fakebin"
+  armout="$dir/arm.out"
+  real_ln=$(command -v ln)
+  mkdir -p "$home/config"
+  printf 'manual\n' > "$home/config/backlog-backend"
+  touch "$state/home-summary.json"
+  cat > "$fakebin/ln" <<'SH'
+#!/bin/bash
+if [ "${FM_TEST_HOLD_WATCH_CHILD:-0}" = 1 ] && [ "${!#}" = "$FM_STATE_OVERRIDE/.watch.lock" ]; then
+  : > "$FM_HOME/child-starting"
+  for _ in $(seq 1 200); do
+    [ ! -e "$FM_HOME/child-may-continue" ] || exec "$FM_TEST_REAL_LN" "$@"
+    sleep 0.05
+  done
+  exit 1
+fi
+exec "$FM_TEST_REAL_LN" "$@"
+SH
+  chmod +x "$fakebin/ln"
+  PATH="$fakebin:$PATH" FM_TEST_REAL_LN="$real_ln" FM_TEST_HOLD_WATCH_CHILD=1 FM_HOME="$home" FM_STATE_OVERRIDE="$state" \
+    FM_ARM_CONFIRM_TIMEOUT=1 "$WATCH_ARM" > "$armout" 2>&1 &
+  ARM_PID=$!
+  for _ in $(seq 1 80); do
+    [ ! -e "$home/child-starting" ] || break
+    sleep 0.05
+  done
+  [ -e "$home/child-starting" ] || fail 'the arm did not start its competing watcher'
+  PATH="$fakebin:$PATH" FM_TEST_REAL_LN="$real_ln" FM_HOME="$home" FM_STATE_OVERRIDE="$state" \
+    FM_POLL=1 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 "$WATCH" > "$dir/peer.out" 2>&1 &
+  peer=$!
+  for _ in $(seq 1 80); do
+    [ ! -e "$state/.last-watcher-beat" ] || break
+    sleep 0.05
+  done
+  [ "$(cat "$state/.watch.lock/pid" 2>/dev/null)" = "$peer" ] \
+    && [ -e "$state/.last-watcher-beat" ] || fail 'the peer did not establish a healthy watcher'
+  sleep 3
+  is_live_non_zombie "$ARM_PID" || fail "the legacy arm timed out despite a healthy peer: $(cat "$armout")"
+  : > "$home/child-may-continue"
+  wait_for_file_text "$armout" "watcher: attached pid=$peer" \
+    || fail "the arm did not follow the peer: $(cat "$armout")"
+  kill -TERM "$ARM_PID" "$peer"
+  wait_for_exit "$ARM_PID" 100 || [ "$?" -eq 143 ] || fail 'the attached arm did not stop'
+  wait_for_exit "$peer" 100 || [ "$?" -eq 1 ] || fail 'the peer watcher did not stop'
+  pass 'watch-arm: a legacy arm waits for its child and follows a healthy peer'
+}
+
 test_attached_arm_reports_the_delivered_wake
+test_legacy_arm_joins_a_peer_after_its_child_stands_down
 test_attached_arm_reports_the_delivered_wake_after_drain
 test_arm_refuses_an_unusable_launch_confirm_window
 test_attached_arm_still_fails_on_a_wake_it_did_not_deliver

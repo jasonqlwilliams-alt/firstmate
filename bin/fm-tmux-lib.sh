@@ -150,6 +150,10 @@ fm_tmux_exact_target() {  # <target> [explicit]
 # The condition proves both IDs in that context and rejects a replacement
 # server before its reused IDs can resolve. The failure branch deliberately
 # raises a tmux error so a skipped write cannot report success.
+fm_tmux_guarded_queue() {  # <context> <condition> <tmux command string>
+  tmux if-shell -F -t "$1" "$2" "$3" 'show-options -s firstmate-tmux-binding-lost'
+}
+
 fm_tmux_guarded_command() {  # <context> <condition> <command> [args...]
   local context=$1 condition=$2 command='' arg
   shift 2
@@ -158,7 +162,7 @@ fm_tmux_guarded_command() {  # <context> <condition> <command> [args...]
     arg=${arg//$'\n'/\'\\n\'}
     command="$command '$arg'"
   done
-  tmux if-shell -F -t "$context" "$condition" "${command# }" 'show-options -s firstmate-tmux-binding-lost'
+  fm_tmux_guarded_queue "$context" "$condition" "${command# }"
 }
 
 fm_tmux_pane_binding_matches() {  # <server-and-window-identity> <pane-id>
@@ -166,23 +170,35 @@ fm_tmux_pane_binding_matches() {  # <server-and-window-identity> <pane-id>
 }
 
 fm_tmux_pane_command() {  # <bound-or-native-target> <command> [args...]
-  local target=$1 verb=$2 context identity pane
+  local target=$1 verb=$2 context identity pane condition=
   shift 2
   if [[ $target =~ $FM_TMUX_PANE_PATTERN ]]; then
     pane=${BASH_REMATCH[5]}
     context="${BASH_REMATCH[3]}:${BASH_REMATCH[4]}"
     identity=${target#tmux-pane:}
     identity=${identity%:*}
+    target="$context.$pane"
+    # tmux can resolve a pane ID independently of the requested window.
+    # Check membership in the window's pane list before targeting that ID.
+    condition=$(fm_tmux_pane_binding_matches "$identity" "$pane")
     if [ "$verb" = send-keys ]; then
       case "${1:-}" in
         -l) shift; set -- -l -- "$@" ;;
         *) set -- -- "$@" ;;
       esac
     fi
-    # tmux can resolve a pane ID independently of the requested window.
-    # Check membership in the window's pane list before targeting that ID.
-    fm_tmux_guarded_command "$context" "$(fm_tmux_pane_binding_matches "$identity" "$pane")" \
-      "$verb" -t "$context.$pane" "$@"
+  fi
+  if [ "$verb" = composer-geometry-snapshot ]; then
+    local format='#{cursor_x} #{cursor_y} #{pane_width}x#{pane_height}'
+    if [ -n "$condition" ]; then
+      # The binding pattern limits target to numeric tmux IDs and separators.
+      fm_tmux_guarded_queue "$context" "$condition" \
+        "display-message -p -t '$target' '$format' ; capture-pane -e -p -t '$target' -S 0 -E -"
+    else
+      tmux display-message -p -t "$target" "$format" \; capture-pane -e -p -t "$target" -S 0 -E -
+    fi
+  elif [ -n "$condition" ]; then
+    fm_tmux_guarded_command "$context" "$condition" "$verb" -t "$target" "$@"
   else
     tmux "$verb" -t "$target" "$@"
   fi
@@ -257,15 +273,27 @@ fm_tmux_composer_state() {  # <target> [explicit] -> empty|pending|pending-unpro
 # fm_tmux_composer_snapshot: the cursor row and styled screen of one composer
 # read, into the snapshot globals (bin/fm-composer-lib.sh "Composer
 # SNAPSHOT"); fails when either read fails or the cursor row is not numeric.
-fm_tmux_composer_snapshot() {  # <target> [explicit]
-  local target cy pane
+# The optional geometry mode reads `x y widthxheight` in the same tmux command
+# sequence as the screen, so capture exports need no separate cursor sample.
+fm_tmux_composer_snapshot() {  # <target> [explicit] [geometry]
+  local target cy pane sample geometry=
   FM_COMPOSER_SNAPSHOT_TMUX_TARGET=
+  FM_COMPOSER_SNAPSHOT_TMUX_GEOMETRY=
   # Resolve once so the cursor row and the screen come from the same pane.
   target=$(fm_tmux_exact_target "$@") || return 1
-  cy=$(fm_tmux_pane_command "$target" display-message -p '#{cursor_y}' 2>/dev/null) || return 1
-  case "$cy" in ''|*[!0-9]*) return 1 ;; esac
-  pane=$(fm_tmux_pane_command "$target" capture-pane -e -p -S 0 -E - 2>/dev/null) || return 1
+  if [ "${3:-}" = geometry ]; then
+    sample=$(fm_tmux_pane_command "$target" composer-geometry-snapshot 2>/dev/null) || return 1
+    geometry=${sample%%$'\n'*}
+    [[ "$sample" == *$'\n'* && "$geometry" =~ ^[0-9]+\ ([0-9]+)\ [0-9]+x[0-9]+$ ]] || return 1
+    cy=${BASH_REMATCH[1]}
+    pane=${sample#*$'\n'}
+  else
+    cy=$(fm_tmux_pane_command "$target" display-message -p '#{cursor_y}' 2>/dev/null) || return 1
+    case "$cy" in ''|*[!0-9]*) return 1 ;; esac
+    pane=$(fm_tmux_pane_command "$target" capture-pane -e -p -S 0 -E - 2>/dev/null) || return 1
+  fi
   FM_COMPOSER_SNAPSHOT_TMUX_TARGET=$target
+  FM_COMPOSER_SNAPSHOT_TMUX_GEOMETRY=$geometry
   FM_COMPOSER_SNAPSHOT_CURSOR=$cy
   FM_COMPOSER_SNAPSHOT_SCREEN=$pane
   FM_COMPOSER_SNAPSHOT_CAPS=$(fm_tmux_composer_caps)

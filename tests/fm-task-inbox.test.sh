@@ -563,6 +563,65 @@ test_watcher_rerings_idle_pane_quietly() {
   pass "watcher: an unhandled aged message on an idle pane re-rings without waking firstmate, and the ack silences it"
 }
 
+test_unbound_watcher_stands_down_after_owner_replacement() (
+  local dir state log pid rec i
+  dir=$(setup_watch_case replaced-owner)
+  state="$dir/state"
+  log="$dir/send.log"
+  mkdir -p "$dir/config"
+  printf 'launch-v1\n' > "$dir/config/session-lock-owner"
+  printf 'manual\n' > "$dir/config/backlog-backend"
+  touch "$state/home-summary.json"
+  cat > "$dir/fakebin/sleep" <<'SH'
+#!/bin/bash
+if [ "$1" = 23 ]; then
+  : > "$FM_HOME/between-polls"
+  for ((i = 0; i < 200; i++)); do
+    [ ! -e "$FM_HOME/next-poll" ] || exit 0
+    "$FM_TEST_REAL_SLEEP" 0.05
+  done
+  exit 1
+fi
+exec "$FM_TEST_REAL_SLEEP" "$@"
+SH
+  chmod +x "$dir/fakebin/sleep"
+  rec=$(inbox_lib "$state" fm_task_inbox_write "$state" t1 "first instruction")
+  age_path "$rec"
+  watch_bg "$state" "$dir/fakebin" "$dir/watch.out" \
+    FM_HOME="$dir" FM_POLL=23 FM_TEST_REAL_SLEEP="$(command -v sleep)" FM_SEND_LOG="$log"
+  pid=$!
+  trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true' EXIT
+  for ((i = 0; i < 200; i++)); do
+    [ ! -e "$dir/between-polls" ] || break
+    sleep 0.05
+  done
+  [ -e "$dir/between-polls" ] || fail 'the unbound watcher did not reach its poll wait'
+  assert_grep 'Firstmate instruction waiting' "$log" 'the initial poll did not ring the doorbell'
+  mv "$rec" "$state/t1.inbox/handled/"
+  : > "$log"
+  rec=$(inbox_lib "$state" fm_task_inbox_write "$state" t1 "second instruction")
+  age_path "$rec"
+
+  # shellcheck disable=SC2016 # The replacement shell expands its environment and argument.
+  FM_HOME="$dir" FM_BIN="$ROOT/bin" "$ROOT/bin/fm-session-launch.sh" -- bash -ec '
+    "$FM_BIN/fm-lock.sh"
+    . "$FM_BIN/fm-wake-lib.sh"
+    kill -0 "$1"
+    ! fm_watcher_healthy "$STATE" "$FM_BIN/fm-watch.sh" 300 "$FM_HOME" || exit 1
+    : > "$FM_HOME/next-poll"
+    for ((i = 0; i < 200; i++)); do
+      [[ -e "$STATE/.watch.lock" || -L "$STATE/.watch.lock" ]] || exit 0
+      sleep 0.05
+    done
+    exit 1
+  ' _ "$pid" || fail 'the replacement adopted the old watcher or the old watcher retained its lock'
+  wait "$pid" || fail 'the displaced watcher did not exit cleanly'
+  trap - EXIT
+  [ ! -s "$log" ] || fail 'the displaced watcher rang the doorbell'
+  [ -f "$rec" ] || fail 'the second instruction was lost on ownership change'
+  pass 'watcher: ownership replacement prevents adoption and the next doorbell'
+)
+
 test_watcher_waits_on_busy_pane() {
   local dir state out log pid rec
   dir=$(setup_watch_case busywait)
@@ -1342,6 +1401,9 @@ test_ladder_writes_ignore_vanished_inbox
 test_fire_and_forget_records_never_enter_the_ladder
 test_ring_ladder_policy
 test_watcher_rerings_idle_pane_quietly
+if command -v node >/dev/null 2>&1 && [ "$(uname -s)" = Linux ]; then
+  test_unbound_watcher_stands_down_after_owner_replacement || exit 1
+fi
 test_watcher_waits_on_busy_pane
 test_watcher_rerings_the_pane_that_passed_the_busy_check
 test_watcher_quiet_on_healthy_inbox

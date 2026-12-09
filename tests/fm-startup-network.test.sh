@@ -1225,3 +1225,634 @@ SHSUMMARY
   pass 'fm-startup-network: summary publishes before a slow sweep exhausts its deadline'
 }
 test_summary_publishes_before_a_sweep_exhausts_its_deadline
+
+test_deadline_runner_accepts_cancellation_during_spawn() {
+  local preload="$TMP_ROOT/cancel-during-spawn.cjs" pid_file="$TMP_ROOT/cancelled-runner-pid" rc=0 pid
+  cat > "$preload" <<'JS'
+const fs = require("node:fs");
+const childProcess = require("node:child_process");
+const spawn = childProcess.spawn;
+childProcess.spawn = (...args) => {
+  const child = spawn(...args);
+  fs.writeFileSync(process.env.FM_TEST_CANCELLED_RUNNER_PID, String(child.pid) + "\n");
+  process.emit("SIGTERM");
+  return child;
+};
+JS
+  # shellcheck disable=SC2016 # The fixture shell expands its positional argument.
+  NODE_OPTIONS="--require=$preload" FM_TEST_CANCELLED_RUNNER_PID="$pid_file" \
+    fm_test_run_fixture bash -uc '
+      . "$1/bin/fm-timeout-lib.sh"
+      fm_run_startup_interruptible fm_run_startup_deadline --deadline-only --network-budget 3 3 bash -c "echo >&3; exec 3>&-; exec sleep 10"
+    ' _ "$ROOT" || rc=$?
+  [ "$rc" -eq 143 ] || fail "cancellation during spawn returned $rc instead of 143"
+  read -r pid < "$pid_file" || fail 'the deadline runner did not spawn the fixture'
+  if process_is_running "$pid"; then
+    kill "$pid" 2>/dev/null || true
+    fail 'the deadline runner returned before the cancelled child stopped'
+  fi
+  pass 'fm-startup-network: the deadline runner joins a child cancelled during spawn'
+}
+
+test_deadline_runner_allows_rollback() {
+  local mode=${1:-normal} parent="$TMP_ROOT/rollback-parent" nested="$TMP_ROOT/rollback-nested"
+  local home="$TMP_ROOT/deadline-rollback-$mode" preload="$TMP_ROOT/delay-rollback.cjs" rc=0 fixture i
+  mkdir -p "$home"
+  cat > "$nested" <<'SH'
+#!/bin/bash
+trap 'sleep 0.1; rm -f "$FM_TEST_ROLLBACK/unfinished-nested"; exit 0' TERM
+: > "$FM_TEST_ROLLBACK/unfinished-nested"
+: > "$FM_TEST_ROLLBACK/nested-started"
+while :; do sleep 1; done
+SH
+  cat > "$parent" <<'SH'
+#!/bin/bash
+echo >&3
+exec 3>&-
+set -m
+rollback() {
+  (
+    sleep 0.2
+    rm -f "$FM_TEST_ROLLBACK/unfinished-parent"
+  ) &
+  wait "$!"
+  exit 0
+}
+trap rollback TERM
+: > "$FM_TEST_ROLLBACK/unfinished-parent"
+bash "$1" &
+wait "$!"
+SH
+  cat > "$preload" <<'JS'
+const fs = require("node:fs");
+const childProcess = require("node:child_process");
+const scan = childProcess.execFileSync;
+let scans = 0;
+childProcess.execFileSync = (file, args, ...options) => {
+  if (process.env.FM_TEST_ROLLBACK_MODE === "late" &&
+      fs.existsSync(process.env.FM_TEST_ROLLBACK + "/nested-started")) {
+    if (++scans === 1) throw Object.assign(new Error("scanner unavailable"), { code: "EAGAIN" });
+    if (scans === 2) {
+      const snapshot = scan(file, args, ...options);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5200);
+      return snapshot;
+    }
+  }
+  return scan(file, args, ...options);
+};
+JS
+  # shellcheck disable=SC2016 # The fixture shell expands its positional arguments.
+  FM_TEST_ROLLBACK="$home" FM_TEST_ROLLBACK_MODE="$mode" NODE_OPTIONS="--require=$preload" fm_test_start_fixture bash -uc '
+    . "$1/bin/fm-timeout-lib.sh"
+    fm_run_startup_interruptible fm_run_startup_deadline --deadline-only --network-budget 2 3 bash "$2" "$3"
+  ' _ "$ROOT" "$parent" "$nested" || fail 'could not start the deadline rollback fixture'
+  fixture=$FM_TEST_FIXTURE_PID
+  for i in $(seq 1 260); do
+    process_is_running "$fixture" || break
+    sleep 0.05
+  done
+  ! process_is_running "$fixture" || fail 'the reaper stayed parked after the process groups stopped'
+  wait "$fixture" || rc=$?
+  [ "$rc" -eq 124 ] || fail "deadline rollback returned $rc instead of 124"
+  [ -e "$home/nested-started" ] || fail 'the nested rollback fixture did not start'
+  assert_absent "$home/unfinished-parent" 'the main group missed its rollback'
+  assert_absent "$home/unfinished-nested" 'the nested group missed its rollback'
+  pass "fm-startup-network: deadline cancellation waits for both process groups to roll back ($mode scan)"
+}
+
+test_unavailable_startup_scanner_prevents_work() {
+  local fakebin ran="$TMP_ROOT/unscanned-startup" scope rc
+  local -a options
+  fakebin=$(fm_fakebin "$TMP_ROOT/unavailable-startup-scanner")
+  printf '#!/bin/sh\nexit 127\n' > "$fakebin/ps"
+  chmod +x "$fakebin/ps"
+  for scope in startup deadline; do
+    options=()
+    [ "$scope" != deadline ] || options=(--deadline-only)
+    rc=0
+    # shellcheck disable=SC2016 # Each child shell expands its own script.
+    PATH="$fakebin:$PATH" FM_TEST_STARTUP_UNSCANNED="$ran" fm_test_run_fixture bash -uc '
+      . "$1/bin/fm-timeout-lib.sh"
+      shift
+      fm_run_startup_interruptible fm_run_startup_deadline "$@" --network-budget 2 2 bash -c '\''
+        echo >&3
+        : > "$FM_TEST_STARTUP_UNSCANNED"
+      '\''
+    ' _ "$ROOT" ${options[@]+"${options[@]}"} > "$fakebin/output" 2>&1 || rc=$?
+    [ "$rc" -eq 127 ] || fail "$scope did not fail promptly when the scanner was unavailable"
+    assert_absent "$ran" "$scope started work without a functioning process scanner"
+    assert_grep 'startup process scanner is unavailable' "$fakebin/output" 'the scanner failure was not reported'
+  done
+  pass 'fm-startup-network: unavailable process scanning prevents both startup sweep modes'
+}
+
+test_startup_only_group_timeout_preserves_claim() {
+  local home=$1 root=$2 log=$3 startup refresh scan_failure="$1/startup-scan-failure" contender i
+  rm -f "$home/refresh-pid"
+  FM_HOME="$home" FM_ROOT_OVERRIDE="$root" FM_SESSION_START_TIMEOUT=30 FM_STARTUP_NETWORK_TIMEOUT=20 \
+    FM_FAKE_CLONE_REFRESH=group FM_FAKE_BOOTSTRAP_LOG="$log" \
+    NODE_OPTIONS="--require=$home/fail-scan.cjs" FM_TEST_SWEEP_SCAN_FAILED="$scan_failure" \
+    PATH="$root/bin:$PATH" fm_test_start_fixture "$root/bin/fm-session-start.sh" > "$home/hard-kill-digest" 2>&1
+  startup=$FM_TEST_FIXTURE_PID
+  for i in $(seq 1 200); do
+    [ ! -s "$home/refresh-pid" ] || break
+    sleep 0.05
+  done
+  read -r refresh < "$home/refresh-pid" || fail "startup-only digest did not start refresh: $(cat "$home/hard-kill-digest")"
+  kill -TERM -- "-$startup" || fail 'could not cancel the startup process group'
+  for i in $(seq 1 60); do
+    [ ! -s "$scan_failure" ] || break
+    sleep 0.05
+  done
+  [ -s "$scan_failure" ] || fail 'startup cancellation did not reach the sweep reaper'
+  kill -KILL -- "-$startup" || fail 'the startup group exited before the hard-kill fixture'
+  wait "$startup" 2>/dev/null || true
+  # shellcheck disable=SC2016 # The successor shell expands its launch environment.
+  FM_HOME="$home" FM_ROOT_OVERRIDE="$root" fm_test_start_fixture "$root/bin/fm-session-launch.sh" -- bash -ec '
+    : > "$FM_HOME/digest-successor-entered"
+    "$FM_ROOT_OVERRIDE/bin/fm-lock.sh"
+    : > "$FM_HOME/digest-successor-published"
+  ' || fail 'could not start a replacement after killing the startup caller'
+  contender=$FM_TEST_FIXTURE_PID
+  for i in $(seq 1 40); do
+    [ ! -e "$home/digest-successor-entered" ] || break
+    sleep 0.05
+  done
+  [ -e "$home/digest-successor-entered" ] || fail 'the replacement did not attempt acquisition'
+  sleep 0.5
+  if [ -e "$home/digest-successor-published" ] || ! process_is_running "$refresh"; then
+    kill -TERM "$refresh" 2>/dev/null || true
+    fail 'startup hard kill broke the live refresh claim fixture'
+  fi
+  : > "$scan_failure.resolved"
+  for i in $(seq 1 100); do
+    [ ! -e "$home/digest-successor-published" ] || break
+    sleep 0.05
+  done
+  [ -e "$home/digest-successor-published" ] || fail 'the reaper did not finish and release the claim'
+  wait "$contender" || fail 'the replacement failed to acquire after cleanup'
+  ! process_is_running "$refresh" || fail 'a nested refresh group survived the claim release'
+  pass 'fm-startup-network: startup hard kill leaves the claim held until refresh cleanup'
+}
+
+# A continuing sweep on a launch-bound home is bounded by the acquisition claim
+# holder itself. When the deadline fires, local refresh work must stop before the
+# claim can be reclaimed. Recovered terminal servers survive sweep cleanup.
+test_continuing_sweep_cannot_outlive_its_claim() {
+  local rec home root log daemon daemon_state deadline summary_sleep summary_limit clone object i budget began elapsed herdr_pid_file
+  local scan_failure claim_owner command output rc attempts contender failure base_home attempts_file reason survivor rollback
+  local cases=(inner outer fleet fleet-tight fleet-stopped fleet-stubborn fleet-orphan fleet-clean-scan fleet-initial-scan)
+  rec=$(new_world continuing-sweep-claim)
+  IFS='|' read -r home root log <<< "$rec"
+  mkdir -p "$home/config"
+  printf 'launch-v1\n' > "$home/config/session-lock-owner"
+  printf 'manual\n' > "$home/config/backlog-backend"
+  ln -s "$ROOT/bin/fm-session-owner-publish.mjs" "$root/bin/fm-session-owner-publish.mjs"
+  ln -s "$ROOT/bin/fm-session-owner-darwin.py" "$root/bin/fm-session-owner-darwin.py"
+  ln -s "$ROOT/docs" "$root/docs"
+  unlink "$root/bin/fm-inactive-reconcile.sh"
+  printf '#!/bin/sh\nexit 0\n' > "$root/bin/fm-inactive-reconcile.sh"
+  unlink "$root/bin/fm-home-summary-refresh.sh"
+  cat > "$root/bin/fm-home-summary-refresh.sh" <<'SH'
+#!/bin/sh
+sleep "${FM_FAKE_SUMMARY_SLEEP:-0}"
+SH
+  git init -q "$home/remote" || fail 'could not create the refresh remote'
+  {
+    git -C "$home/remote" config maintenance.autoDetach true &&
+      git -C "$home/remote" config gc.autoDetach true
+  } || fail 'could not set ordinary Git defaults'
+  git -C "$home/remote" -c user.name=fixture -c user.email=fixture@example.invalid \
+    -c commit.gpgsign=false -c maintenance.auto=false commit -qm initial --allow-empty \
+    || fail 'could not populate the refresh remote'
+  cat > "$home/hold-maintenance" <<'SH'
+#!/bin/sh
+[ -z "${FM_TEST_SWEEP_SURVIVOR:-}" ] || trap '' TERM
+case "${FM_TEST_FLEET_MODE:-}" in
+  fleet-clean-scan)
+    printf '%s\n' "$$" > "$FM_HOME/refresh-pid"
+    exit 0
+    ;;
+  fleet-stubborn|fleet-orphan)
+    trap ': > "$FM_HOME/refresh-term"' TERM
+    printf '%s\n' "$$" > "$FM_HOME/refresh-pid"
+    while :; do sleep 1; done
+    ;;
+esac
+if [ "${FM_TEST_SWEEP_ROLLBACK:-0}" = 1 ]; then
+  delay=0.2
+  [ "${FM_TEST_FLEET_MODE:-}" != fleet-tight ] || delay=1.5
+  trap 'sleep "$delay"; : > "$FM_HOME/refresh-rollback"; exit 0' TERM
+  printf '%s\n' "$$" > "$FM_HOME/refresh-pid"
+  while :; do sleep 1; done
+fi
+printf '%s\n' "$$" > "$FM_HOME/refresh-pid"
+exec sleep 30
+SH
+  chmod +x "$home/hold-maintenance"
+  mkdir -p "$home/projects"
+  unlink "$root/bin/fm-fleet-sync.sh"
+  cat > "$root/bin/fm-fleet-sync.sh" <<'SH'
+#!/bin/bash
+trap 'exit 0' TERM
+"$FM_HOME/hold-maintenance" &
+case "${FM_TEST_FLEET_MODE:-}" in
+  fleet-stopped|fleet-orphan)
+    for _ in $(seq 1 100); do
+      [ ! -s "$FM_HOME/refresh-pid" ] || break
+      sleep 0.02
+    done
+    [ -s "$FM_HOME/refresh-pid" ] || exit 1
+    if [ "$FM_TEST_FLEET_MODE" = fleet-orphan ]; then
+      exit 0
+    fi
+    printf '%s\n' "$$" > "$FM_HOME/stopped-fleet-pid"
+    kill -STOP "$$"
+    ;;
+esac
+wait "$!"
+SH
+  cat > "$root/bin/git" <<'SH'
+#!/bin/bash
+case "${FM_TEST_FLEET_MODE:-}:${3:-}" in
+  fleet:symbolic-ref|fleet-stubborn:symbolic-ref|fleet-orphan:symbolic-ref|fleet-clean-scan:symbolic-ref|fleet-initial-scan:symbolic-ref)
+    : > "$FM_HOME/secondmate-check-started"
+    for _ in $(seq 1 160); do
+      [ ! -e "$FM_HOME/allow-secondmate-check" ] || break
+      sleep 0.05
+    done
+    : > "$FM_HOME/secondmate-check-finished"
+    ;;
+esac
+exec "$FM_TEST_REAL_GIT" "$@"
+SH
+  printf '#!/bin/sh\nexit 0\n' > "$root/bin/gh"
+  chmod +x "$root/bin/fm-fleet-sync.sh" "$root/bin/gh" "$root/bin/git"
+  if command -v jq >/dev/null 2>&1; then
+    cat > "$root/bin/herdr" <<'SH'
+#!/bin/bash
+case "$1" in
+  status)
+    running=false
+    if read -r pid < "$FM_FAKE_HERDR_PID_FILE" 2>/dev/null && kill -0 "$pid" 2>/dev/null; then
+      running=true
+    fi
+    printf '{"server":{"running":%s}}\n' "$running"
+    ;;
+  server)
+    printf '%s\n' "$$" > "$FM_FAKE_HERDR_PID_FILE"
+    exec sleep 30
+    ;;
+esac
+SH
+    chmod +x "$root/bin/herdr"
+  fi
+  cat > "$root/bin/fm-bootstrap.sh" <<'SH'
+#!/bin/bash
+if [ "${FM_FAKE_CLONE_REFRESH:-}" = fleet ]; then
+  PATH="${0%/*}:$PATH" exec "$FM_TEST_REPO_ROOT/bin/fm-bootstrap.sh"
+fi
+if [ -n "${FM_FAKE_HERDR_PID_FILE:-}" ]; then
+  . "$FM_TEST_REPO_ROOT/bin/fm-backend.sh"
+  fm_backend_source herdr &&
+    FM_HOME="$FM_HOME/secondmate" PATH="${0%/*}:$PATH" fm_backend_herdr_server_ensure sweep-fixture || exit 1
+fi
+if [ "${FM_BOOTSTRAP_NETWORK:-}" = only ] && [ -n "${FM_FAKE_CLONE_REFRESH:-}" ]; then
+  if [ "${FM_TEST_SWEEP_ROLLBACK:-0}" = 1 ]; then
+    trap 'sleep 0.2; : > "$FM_HOME/bootstrap-rollback"; exit 0' TERM
+  fi
+  set -m
+  if [ "$FM_FAKE_CLONE_REFRESH" = group ]; then
+    "$FM_HOME/hold-maintenance" &
+  else
+    . "${0%/*}/fm-session-lock-record-lib.sh"
+    fm_session_sweep_git -C "$FM_FAKE_CLONE_REFRESH" fetch "$FM_HOME/remote" HEAD:refs/remotes/origin/main &
+  fi
+  wait "$!"
+  exit $?
+fi
+if [ -n "${FM_FAKE_DAEMON:-}" ]; then
+  bash -ec '
+    maintenance=$(git -C "$FM_HOME/remote" config --bool --get maintenance.autoDetach)
+    gc=$(git -C "$FM_HOME/remote" config --bool --get gc.autoDetach)
+    printf "%s %s\n" "$maintenance" "$gc" > "$FM_HOME/daemon-git-settings"
+    exec sleep 30
+  ' </dev/null >/dev/null 2>&1 &
+  printf '%s\n' "$!" > "$FM_HOME/daemon-pid"
+fi
+SH
+  chmod +x "$root/bin/fm-inactive-reconcile.sh" "$root/bin/fm-home-summary-refresh.sh" "$root/bin/fm-bootstrap.sh"
+  cat > "$home/owner" <<'SH'
+#!/bin/bash
+"$FM_ROOT_OVERRIDE/bin/fm-lock.sh" > /dev/null || exit 1
+if [ -n "${FM_FAKE_CLONE_REFRESH:-}" ]; then
+  "$FM_ROOT_OVERRIDE/bin/fm-startup-network.sh" run --locked 1 &
+  for _ in $(seq 1 400); do
+    [ ! -s "$FM_HOME/refresh-pid" ] || exit 0
+    sleep 0.05
+  done
+  exit 1
+fi
+"$FM_ROOT_OVERRIDE/bin/fm-startup-network.sh" run --locked 1
+SH
+  chmod +x "$home/owner"
+  cat > "$home/fail-scan.cjs" <<'JS'
+const fs = require("node:fs");
+const childProcess = require("node:child_process");
+const execFileSync = childProcess.execFileSync;
+const failure = process.env.FM_TEST_SWEEP_SCAN_FAILED;
+const survivor = process.env.FM_TEST_SWEEP_SURVIVOR;
+const fleetMode = process.env.FM_TEST_FLEET_MODE;
+if (survivor) {
+  const kill = process.kill.bind(process);
+  process.kill = (pid, signal) => {
+    const refresh = process.env.FM_HOME + "/refresh-pid";
+    if (signal === "SIGKILL" && pid < 0 && fs.existsSync(refresh)
+        && pid === -Number(fs.readFileSync(refresh, "utf8"))) {
+      fs.appendFileSync(survivor, "SIGKILL\n");
+      return true;
+    }
+    return kill(pid, signal);
+  };
+}
+childProcess.execFileSync = (file, args, ...options) => {
+  const home = process.env.FM_HOME;
+  const cloneScanTrigger = ["fleet-clean-scan", "fleet-initial-scan", "fleet-orphan"].includes(fleetMode)
+    ? "refresh-pid" : fleetMode === "fleet-stubborn" ? "refresh-term" : null;
+  if (cloneScanTrigger && /\/(ps|python3)$/.test(file) && fs.existsSync(home + "/" + cloneScanTrigger)
+      && !fs.existsSync(home + "/clone-scan-failed")) {
+    fs.writeFileSync(home + "/clone-scan-failed", "");
+    throw Object.assign(new Error("clone process scan temporarily unavailable"), { code: "EAGAIN" });
+  }
+  if (failure && !fs.existsSync(failure + ".resolved")
+      && fs.existsSync(process.env.FM_HOME + "/refresh-pid") && /\/(ps|python3)$/.test(file)) {
+    fs.appendFileSync(failure, "EAGAIN\n");
+    throw Object.assign(new Error("process scan temporarily unavailable"), { code: "EAGAIN" });
+  }
+  return execFileSync(file, args, ...options);
+};
+JS
+
+  if git help --config | grep -Fxi 'gc.recentObjectsHook' >/dev/null; then
+    cases+=(maintenance)
+  fi
+  for deadline in "${cases[@]}"; do
+    summary_sleep=0
+    summary_limit=12
+    budget=4
+    herdr_pid_file=
+    scan_failure=
+    rollback=0
+    if [ "$deadline" = inner ]; then
+      scan_failure="$home/sweep-scan-failed"
+      rollback=1
+    fi
+    if [ "$deadline" = outer ]; then
+      summary_sleep=8
+      summary_limit=1
+      budget=10
+      [ ! -x "$root/bin/herdr" ] || herdr_pid_file="$home/herdr-pid"
+    fi
+    clone=group
+    if [[ "$deadline" = fleet* ]]; then
+      clone=fleet
+      budget=12
+      [ "$deadline" != fleet-tight ] || budget=3
+      rollback=1
+      rm -f "$home/refresh-rollback" "$home/refresh-term" "$home/secondmate-check-started" "$home/allow-secondmate-check"
+      rm -f "$home/clone-scan-failed" "$home/secondmate-check-finished"
+    fi
+    if [ "$deadline" = maintenance ]; then
+      clone="$home/clone"
+      git init -q "$clone" || fail 'could not create the clone refresh fixture'
+      # shellcheck disable=SC2016 # Git's hook shell expands FM_HOME at runtime.
+      {
+        git -C "$clone" config maintenance.strategy gc &&
+          git -C "$clone" config maintenance.auto true &&
+          git -C "$clone" config maintenance.autoDetach true &&
+          git -C "$clone" config gc.autoDetach true &&
+          git -C "$clone" config gc.autoPackLimit 1 &&
+          git -C "$clone" config gc.cruftPacks true &&
+          git -C "$clone" config gc.recentObjectsHook 'exec "$FM_HOME/hold-maintenance"'
+      } || fail 'could not configure maintenance in the refresh fixture'
+      for object in first second; do
+        {
+          object=$(printf '%s\n' "$object" | git -C "$clone" hash-object -w --stdin) &&
+            printf '%s\n' "$object" | git -C "$clone" pack-objects .git/objects/pack/pack >/dev/null
+        } || fail 'could not seed a pack for automatic maintenance'
+      done
+      {
+        git -C "$clone" prune-packed &&
+          touch -t 200001010000 "$clone"/.git/objects/pack/*.pack
+      } || fail 'could not age the unreachable fixture objects'
+    fi
+    rm -f "$home/refresh-pid"
+    began=$SECONDS
+    FM_HOME="$home" FM_ROOT_OVERRIDE="$root" FM_STARTUP_NETWORK_TIMEOUT="$budget" FM_HOME_SUMMARY_TIMEOUT="$summary_limit" \
+      FM_TEST_REPO_ROOT="$ROOT" FM_FAKE_HERDR_PID_FILE="$herdr_pid_file" \
+      NODE_OPTIONS="--require=$home/fail-scan.cjs" FM_TEST_SWEEP_SCAN_FAILED="$scan_failure" \
+      FM_TEST_SWEEP_ROLLBACK="$rollback" \
+      FM_TEST_FLEET_MODE="$deadline" FM_TEST_REAL_GIT="$(type -P git)" \
+      FM_FLEET_SYNC_BOOTSTRAP_TIMEOUT=2 \
+      FM_FAKE_SUMMARY_SLEEP="$summary_sleep" FM_FAKE_CLONE_REFRESH="$clone" \
+      fm_test_run_fixture "$root/bin/fm-session-launch.sh" -- "$home/owner" \
+      || fail "the $deadline timeout launch fixture failed"
+    case "$deadline" in
+      fleet|fleet-stubborn|fleet-orphan|fleet-clean-scan|fleet-initial-scan)
+        for i in $(seq 1 120); do
+          if [ -e "$home/secondmate-check-started" ] && ! process_is_running "$(cat "$home/refresh-pid")"; then
+            [ "$deadline" = fleet-clean-scan ] && [ ! -e "$home/clone-scan-failed" ] || break
+          fi
+          sleep 0.05
+        done
+        assert_present "$home/secondmate-check-started" 'the secondmate check did not overlap clone refresh'
+        case "$deadline" in
+          fleet|fleet-initial-scan) assert_present "$home/refresh-rollback" 'the clone deadline did not cancel refresh while the secondmate check was blocked' ;;
+          fleet-stubborn|fleet-orphan) assert_present "$home/refresh-term" 'the reaper did not send TERM before escalation' ;;
+        esac
+        ! process_is_running "$(cat "$home/refresh-pid")" \
+          || fail "the $deadline refresh survived while the secondmate check was blocked"
+        case "$deadline" in
+          fleet-stubborn|fleet-clean-scan|fleet-initial-scan|fleet-orphan)
+            assert_present "$home/clone-scan-failed" 'the clone scan did not exercise a transient failure'
+            output=$(run_stage "$home" "$root" report) || fail 'could not report pending checks'
+            assert_not_contains "$output" 'claim held' 'clone-only reaping published a whole-sweep hold'
+            ;;
+        esac
+        : > "$home/allow-secondmate-check"
+        ;;
+    esac
+    if [ "$deadline" = fleet-stopped ]; then
+      for i in $(seq 1 50); do
+        [ ! -s "$home/stopped-fleet-pid" ] || break
+        sleep 0.02
+      done
+      assert_present "$home/stopped-fleet-pid" 'the clone refresh did not exercise a stopped shell'
+    fi
+    if [ -n "$scan_failure" ]; then
+      for i in $(seq 1 150); do
+        [ ! -s "$home/state/.lock.acquire/reap-error" ] || break
+        sleep 0.05
+      done
+      [ -s "$scan_failure" ] || fail 'the deadline did not exercise a failed process scan'
+      run_stage "$home" "$root" report > "$log" || fail 'could not read the pending network report'
+      assert_grep 'startup cleanup unproven, claim held' "$log" 'the scanner failure was hidden while the claim was held'
+      : > "$scan_failure.resolved"
+    fi
+    # shellcheck disable=SC2016
+    FM_HOME="$home" FM_ROOT_OVERRIDE="$root" \
+      fm_test_run_fixture "$root/bin/fm-session-launch.sh" -- bash -ec '
+        "$FM_ROOT_OVERRIDE/bin/fm-lock.sh"
+        refresh_pid=$(cat "$FM_HOME/refresh-pid")
+        state=$(/bin/ps -p "$refresh_pid" -o stat=) || state=
+        case "$state" in
+          ""|Z*|X*) ;;
+          *) kill "$refresh_pid"; exit 1 ;;
+        esac
+      ' || fail "the successor could not acquire a clean claim after the $deadline timeout"
+    elapsed=$((SECONDS - began))
+    if [ -n "$herdr_pid_file" ]; then
+      daemon=$(cat "$herdr_pid_file") || fail 'the sweep did not start its terminal server'
+      daemon_state=$(/bin/ps -p "$daemon" -o stat=) || daemon_state=
+      case "$daemon_state" in
+        ""|Z*|X*) fail 'the continuing sweep killed its recovered terminal server' ;;
+      esac
+      kill "$daemon"
+    fi
+    if [ "$deadline" = outer ]; then
+      [ "$elapsed" -ge "$((budget + 1))" ] &&
+        [ "$elapsed" -lt "$((summary_sleep + budget))" ] \
+        || fail "successor acquired after ${elapsed}s, outside the aggregate deadline window"
+    elif [[ "$deadline" != fleet* ]]; then
+      [ "$elapsed" -ge "$budget" ] && [ "$elapsed" -le "$((budget + 5))" ] \
+        || fail "successor acquired after ${elapsed}s, outside the $deadline network deadline window"
+    fi
+    run_stage "$home" "$root" wait 15 >/dev/null || fail "the $deadline timeout sweep never settled"
+    if [ -n "$scan_failure" ]; then
+      assert_present "$home/bootstrap-rollback" 'the inner deadline killed bootstrap before rollback'
+      assert_present "$home/refresh-rollback" 'the reaper killed a late-discovered group before rollback'
+      for command in report harvest; do
+        output=$(run_stage "$home" "$root" "$command") || fail "could not read completed output via $command"
+        assert_contains "$output" 'startup cleanup confirmed after a temporary scan failure' "$command lost the resolved scan diagnostic"
+        assert_not_contains "$output" 'claim held' "$command still reported a held claim after cleanup"
+        assert_not_contains "$output" 'restart the host' "$command still advised a host restart after cleanup"
+      done
+    fi
+    if [[ "$deadline" = fleet* ]]; then
+      case "$deadline" in
+        fleet-stubborn|fleet-orphan|fleet-clean-scan)
+          assert_present "$home/secondmate-check-finished" 'clone cleanup cut off the secondmate check'
+          ;;
+        *) assert_present "$home/refresh-rollback" "the $deadline cleanup cut off a refresh after TERM" ;;
+      esac
+      assert_equals 'done' "$(sed -n 's/^state=//p' "$home/state/.startup-network.status")" \
+        'a clone-only timeout marked the whole stage incomplete'
+      assert_equals 0 "$(sed -n 's/^rc=//p' "$home/state/.startup-network.status")" \
+        'a clone-only timeout published an unsuccessful stage'
+      [ "$deadline" = fleet-tight ] || [ "$elapsed" -lt "$budget" ] \
+        || fail "the clone-refresh timeout waited for the network deadline"
+      if [[ "$deadline" = fleet-orphan || "$deadline" = fleet-clean-scan ]]; then
+        assert_no_grep 'bootstrap refresh timed out' "$home/state/.startup-network.report" \
+          'the reaper falsely reported a clone timeout after successful shell exit'
+      else
+        assert_grep 'bootstrap refresh timed out (timeout=2s' "$home/state/.startup-network.report" \
+          'the real bootstrap clone-refresh timeout did not fire'
+      fi
+    else
+      assert_equals timeout "$(sed -n 's/^state=//p' "$home/state/.startup-network.status")" \
+        "the sweep did not reach its $deadline timeout"
+    fi
+  done
+
+  FM_HOME="$home" FM_ROOT_OVERRIDE="$root" FM_FAKE_DAEMON=1 \
+    fm_test_run_fixture "$root/bin/fm-session-launch.sh" -- "$home/owner" \
+    || fail 'the second continuing launch fixture failed'
+  [ "$(sed -n 's/^state=//p' "$home/state/.startup-network.status")" = 'done' ] \
+    || fail "the bounded sweep did not finish: $(cat "$home/state/.startup-network.report" 2>/dev/null)"
+  for i in $(seq 1 100); do
+    [ ! -s "$home/daemon-git-settings" ] || break
+    sleep 0.05
+  done
+  assert_equals 'true true' "$(cat "$home/daemon-git-settings")" 'the launched service inherited sweep-only Git settings'
+  daemon=$(cat "$home/daemon-pid")
+  daemon_state=$(/bin/ps -p "$daemon" -o stat=) || daemon_state=
+  case "$daemon_state" in
+    ""|Z*|X*) fail 'a finished continuing sweep reaped a process it started' ;;
+  esac
+  kill "$daemon"
+  pass 'fm-startup-network: deadlines stop local refresh before releasing the claim and preserve the terminal server'
+
+  test_startup_only_group_timeout_preserves_claim "$home" "$root" "$log"
+
+  base_home=$home
+  for failure in scanner survivor; do
+    home="$base_home/$failure"
+    mkdir -p "$home/state"
+    cp -R "$base_home/config" "$home/config"
+    ln -s "$base_home/owner" "$base_home/hold-maintenance" "$home/"
+    scan_failure=
+    survivor=
+    attempts_file="$home/cleanup-attempts"
+    case "$failure" in
+      scanner) scan_failure=$attempts_file; reason='process scan: EAGAIN' ;;
+      survivor) survivor=$attempts_file; reason='process groups still running' ;;
+    esac
+    FM_HOME="$home" FM_ROOT_OVERRIDE="$root" FM_STARTUP_NETWORK_TIMEOUT=2 FM_HOME_SUMMARY_TIMEOUT=12 \
+      NODE_OPTIONS="--require=$base_home/fail-scan.cjs" FM_TEST_SWEEP_SCAN_FAILED="$scan_failure" \
+      FM_TEST_SWEEP_SURVIVOR="$survivor" FM_FAKE_CLONE_REFRESH=group \
+      fm_test_run_fixture "$root/bin/fm-session-launch.sh" -- "$home/owner" \
+      || fail "the $failure fixture did not start its refresh"
+    for i in $(seq 1 240); do
+      [ ! -s "$home/state/.lock.acquire/reap-error" ] || break
+      sleep 0.05
+    done
+    claim_owner=$(readlink "$home/state/.lock.acquire") || fail 'the stalled cleanup lost the acquisition claim'
+    if [ "$failure" = survivor ]; then
+      process_is_running "$(cat "$home/refresh-pid")" || fail 'the surviving process was absent during the cleanup hold'
+    fi
+    [ -z "$scan_failure" ] || sleep 6
+    attempts=$(wc -l < "$attempts_file") || fail 'the reaper did not attempt cleanup'
+    for command in report harvest start run wait; do
+      rc=0
+      output=$(run_stage "$home" "$root" "$command" 2>&1) || rc=$?
+      case "$command" in
+        report|harvest) [ "$rc" -eq 0 ] || fail "$command failed to report the hold" ;;
+        *) [ "$rc" -eq 1 ] || fail "$command did not refuse the held claim" ;;
+      esac
+      case "$output" in
+        *$'\n'*|'') fail "$command did not report a single cleanup diagnostic: $output" ;;
+      esac
+      assert_contains "$output" 'startup cleanup unproven, claim held' "$command lost the cleanup state"
+      assert_contains "$output" "$reason" "$command did not report the cause of the held claim"
+      assert_contains "$output" 'restart the host' "$command did not name the manual recovery"
+    done
+    # shellcheck disable=SC2016 # The replacement shell expands its launch environment.
+    FM_HOME="$home" FM_ROOT_OVERRIDE="$root" fm_test_start_fixture "$root/bin/fm-session-launch.sh" -- bash -ec '
+      : > "$FM_HOME/replacement-entered"
+      "$FM_ROOT_OVERRIDE/bin/fm-lock.sh"
+      : > "$FM_HOME/replacement-published"
+    ' || fail 'could not start a competing launch'
+    contender=$FM_TEST_FIXTURE_PID
+    for i in $(seq 1 100); do
+      [ ! -e "$home/replacement-entered" ] || break
+      sleep 0.05
+    done
+    [ -e "$home/replacement-entered" ] || fail 'the competing launch never entered'
+    sleep 1
+    assert_absent "$home/replacement-published" 'a competing launch acquired without proof of cleanup'
+    assert_equals "$attempts" "$(wc -l < "$attempts_file")" 'cleanup kept retrying after the bound'
+    assert_equals "$claim_owner" "$(readlink "$home/state/.lock.acquire")" 'the stalled cleanup no longer held the same claim'
+    kill -TERM "$contender" 2>/dev/null || true
+    if [ "$failure" = survivor ]; then
+      kill -KILL "$(cat "$home/refresh-pid")" 2>/dev/null || true
+    fi
+    pass "fm-startup-network: stalled cleanup ($failure) stops retries and refuses replacement work"
+  done
+}
+if command -v node >/dev/null 2>&1; then
+  test_deadline_runner_accepts_cancellation_during_spawn
+test_deadline_runner_allows_rollback
+test_deadline_runner_allows_rollback late
+  test_unavailable_startup_scanner_prevents_work
+  test_continuing_sweep_cannot_outlive_its_claim
+fi
