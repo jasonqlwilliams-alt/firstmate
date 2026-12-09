@@ -274,7 +274,7 @@ if [ "${1:-}" = send-keys ] && [ "${4:-}" = Enter ]; then
   sleep 2
   "$base" "$@" || exit $?
   case "$(tail -n 1 "$FM_FAKE_TMUX_LOG")" in
-    'submitted firstmate:fm-mate : Firstmate instruction waiting:'*)
+    'submitted '*)
       date +%s > "$FM_FAKE_TMUX_LOG.finished"
       ;;
   esac

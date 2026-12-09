@@ -225,9 +225,9 @@ SH
 
 assert_tmux_doorbells() {  # <log> <window> <writes> <submissions> <message>
   awk -v window="$2" -v writes="$3" -v submissions="$4" '
-    /^send-keys -t [^ ]+ -l : Firstmate instruction waiting:/ {
+    /^send-keys / && /Firstmate instruction waiting:/ {
       typed++
-      if ($3 != window) bad = 1
+      if ($2 != "-t" || $3 != window) bad = 1
     }
     /^submitted / {
       submitted++

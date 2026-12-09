@@ -59,7 +59,11 @@ case "${1:-}" in
       printf '%s' "$1" >> "$FM_SEND_LOG"
       printf '%s' "$1" >> "$pending"
     elif [ "${1:-}" = Enter ] && [ -s "$pending" ]; then
-      printf '%s\t%s\n' "${row#* }" "$(cat "$pending")" >> "$FM_SEND_LOG.submitted"
+      {
+        printf '%s\t' "${row#* }"
+        cat "$pending"
+        printf '\n'
+      } >> "$FM_SEND_LOG.submitted"
       rm -f "$pending"
     fi
     exit 0 ;;
@@ -70,9 +74,9 @@ case "${1:-}" in
     if [ "$2" = -e ]; then shift; fi
     row=$(window_row "$4") || exit 1
     pending="$0.pending.${row%% *}"
-    text=
-    [ ! -f "$pending" ] || text=$(cat "$pending")
-    printf '╭────╮\n│%-4s│\n╰────╯\n' "$text"
+    printf '╭────╮\n│'
+    if [ -s "$pending" ]; then cat "$pending"; else printf '    '; fi
+    printf '│\n╰────╯\n'
     exit 0 ;;
   list-windows)
     case "$*" in
@@ -198,7 +202,7 @@ test_crewmate_target_is_not_marked() {
 }
 
 test_explicit_window_is_not_marked() {
-  local dir fb log home rc got
+  local dir fb log home rc
   dir="$TMP_ROOT/explicit"; mkdir -p "$dir"
   fb=$(make_stubs "$dir"); log="$dir/send.log"
   home=$(setup_home explicit)
@@ -209,10 +213,9 @@ test_explicit_window_is_not_marked() {
     || fail "could not seed the sibling composer"
   run_send "$fb" "$home" "$log" "other:win" "ping"; rc=$?
   expect_code 0 "$rc" "send to an explicit window with matching meta should succeed"
-  got=$(cat "$log")
-  [ "$got" = "ping" ] \
-    || fail "explicit session:window send with meta: expected bare text, got marker"$'\n'"--- bytes ---"$'\n'"$(printf '%s' "$got" | od -An -c)"
-  [ "$(cat "$log.submitted")" = $'other:win\tping' ] \
+  cmp -s "$log" <(printf '%s' 'ping') \
+    || fail "explicit session:window send with meta: expected bare text"$'\n'"$(od -An -c "$log")"
+  cmp -s "$log.submitted" <(printf 'other:win\tping\n') \
     || fail "explicit send did not submit bare text exclusively to other:win"
 
   home=$(setup_home explicit-no-meta)
@@ -220,10 +223,9 @@ test_explicit_window_is_not_marked() {
     || fail "could not seed the no-meta sibling composer"
   run_send "$fb" "$home" "$log" "outside:window" "outside ping"; rc=$?
   expect_code 0 "$rc" "send to an explicit window with no local meta should succeed"
-  got=$(cat "$log")
-  [ "$got" = "outside ping" ] \
-    || fail "explicit session:window send without meta: expected bare text, got marker"$'\n'"--- bytes ---"$'\n'"$(printf '%s' "$got" | od -An -c)"
-  [ "$(cat "$log.submitted")" = $'outside:window\toutside ping' ] \
+  cmp -s "$log" <(printf '%s' 'outside ping') \
+    || fail "explicit session:window send without meta: expected bare text"$'\n'"$(od -An -c "$log")"
+  cmp -s "$log.submitted" <(printf 'outside:window\toutside ping\n') \
     || fail "explicit send without meta did not submit bare text exclusively to outside:window"
   pass "fm-send: explicit endpoints stay unmarked with or without local metadata"
 }

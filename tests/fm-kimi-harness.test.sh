@@ -44,6 +44,13 @@ make_spawn_fakebin() {
 set -u
 printf '%s\n' "$*" >> "$FM_FAKE_TMUX_CALL_LOG"
 inventory="$0.window"
+live_window_id() {
+  local id target
+  while [ "$#" -ge 2 ] && [ "$1" != -t ]; do shift; done
+  [ "$#" -ge 2 ] && [ -r "$inventory" ] && read -r id target < "$inventory" || return 1
+  [ "$2" = "$id" ] || [ "$2" = "$target" ] || return 1
+  printf '%s\n' "$id"
+}
 close_snapshot() {
   local id target
   read -r id target < "$inventory" || return 1
@@ -73,13 +80,24 @@ fake_cursor_y() {
     *) printf '1\n' ;;
   esac
 }
-case "$*" in
-  *"#{pane_current_path}"*) printf '%s\n' "$FM_FAKE_PANE_PATH"; exit 0 ;;
-  *"#{cursor_y}"*) fake_cursor_y; exit 0 ;;
-esac
 case "${1:-}" in
   -V) printf 'tmux 3.2\n'; exit 0 ;;
-  display-message) printf 'firstmate\n'; exit 0 ;;
+  display-message)
+    if [ "${3:-}" = '#S' ]; then
+      printf 'firstmate\n'
+    else
+      live_window_id "$@" >/dev/null || exit 1
+      case "${*: -1}" in
+        '#{pane_current_path}') printf '%s\n' "$FM_FAKE_PANE_PATH" ;;
+        '#{cursor_y}') fake_cursor_y ;;
+        *) printf 'firstmate\n' ;;
+      esac
+    fi
+    exit 0 ;;
+  list-panes)
+    id=$(live_window_id "$@") || exit 1
+    printf '%%%s\n' "${id#@}"
+    exit 0 ;;
   list-windows)
     [ -s "$inventory" ] || exit 0
     case "${*: -1}" in
@@ -111,6 +129,7 @@ case "${1:-}" in
     exit $? ;;
   has-session|new-session) exit 0 ;;
   send-keys)
+    live_window_id "$@" >/dev/null || exit 1
     prev=
     literal=
     for arg in "$@"; do
@@ -156,6 +175,7 @@ case "${1:-}" in
     exit 0
     ;;
   capture-pane)
+    live_window_id "$@" >/dev/null || exit 1
     start= end= prev=
     for arg in "$@"; do
       case "$prev" in
