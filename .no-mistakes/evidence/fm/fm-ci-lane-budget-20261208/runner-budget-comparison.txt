@@ -1,0 +1,30 @@
+
+Baseline revision, disposable repository and home
+$ bin/fm-test-run.sh --per-script-timeout-secs 660 --max-wall-ms 600000 --fail-on-gate-skip 'Pi extension typecheck prerequisite not found' --json <timing.json> tests/fm-test-run.test.sh
+FM_TEST_BEGIN 2026-12-09T04:25:54Z tests/fm-test-run.test.sh family=pure-contract-unit expected_gate_skip=none
+FM_TEST_END 2026-12-09T04:33:48Z tests/fm-test-run.test.sh exit=1 duration_ms=473405 gate_skip=false
+FM_TEST_SUMMARY total=1 failed=1 skipped_gate=0 duration_ms=473695
+FM_TEST_BUDGET max_wall_ms=600000 duration_ms=473695
+Baseline failure: the nested session-lock ancestry suite timed out waiting for its watcher-recovery fixture.
+Host load increased during the baseline run.
+runner_exit=1
+runner_duration_seconds=473.695
+checkout child starts: fm-session-lock-ancestry.test.sh (1)
+checkout child starts: fm-supervision-events.test.sh (1)
+full checkout suites started: 2
+
+Target revision, disposable repository and home
+$ bin/fm-test-run.sh --per-script-timeout-secs 660 --max-wall-ms 600000 --fail-on-gate-skip 'Pi extension typecheck prerequisite not found' --json <timing.json> tests/fm-test-run.test.sh
+FM_TEST_BEGIN 2026-12-09T04:24:11Z tests/fm-test-run.test.sh family=pure-contract-unit expected_gate_skip=none
+ok - --jobs admits and schedules a family with a recorded concurrent proof
+ok - a concurrent run starts the longest-hint script first
+ok - Herdr CI family-run step times out at 20 min under a 75 min job backstop
+FM_TEST_END 2026-12-09T04:25:46Z tests/fm-test-run.test.sh exit=0 duration_ms=94934 gate_skip=false
+FM_TEST_SUMMARY total=1 failed=0 skipped_gate=0 duration_ms=95010
+FM_TEST_BUDGET max_wall_ms=600000 duration_ms=95010
+runner_exit=0
+runner_duration_seconds=95.010
+fixture child starts: fm-session-lock-ancestry.test.sh (2)
+fixture child starts: fm-supervision-events.test.sh (1)
+fixture child starts: fm-task-inbox.test.sh (1)
+full checkout suites started: 0
