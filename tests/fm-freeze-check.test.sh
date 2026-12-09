@@ -5,6 +5,7 @@ set -eu
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
+unset FM_DATA_OVERRIDE FM_STATE_OVERRIDE FM_PROJECTS_OVERRIDE
 tmp=$(fm_test_tmproot fm-freeze-check)
 main=$tmp/main
 mate=$tmp/mate
@@ -36,6 +37,9 @@ cat > "$tmp/bin/no-mistakes" <<'FAKE'
 set -eu
 printf '%s\n' "${PWD##*/}" >> "$CALL_LOG"
 [ "$#" -eq 3 ] && [ "$1" = runs ] && [ "$2" = --limit ] || exit 90
+if [ "${ANNOUNCE_UPDATE:-0}" -eq 1 ]; then
+  printf 'A new version of no-mistakes is available: v1.46.0 -> v1.47.0\n' >&2
+fi
 case "$(cat .fixture-runs)" in
   old)
     for ((i=1; i<=260 && i<=$3; i++)); do
@@ -51,6 +55,12 @@ case "$(cat .fixture-runs)" in
     printf '  %s done 01234567  2026-01-01  00:00\n' completed failed cancelled handed_off
     ;;
   no-runs) printf '  no runs yet\n' ;;
+  no-runs-help) printf '\n  \t\n  no runs yet. Push through the gate to start a pipeline:\n    git push gate HEAD\n' ;;
+  fork-prs)
+    printf '  running fork-pr 01234567  2026-01-01  00:00  https://github.com/Example/RePo/pull/12\n'
+    printf '  running similar-repo 01234567  2026-01-01  00:00  https://github.com/example/repo-next/pull/13\n'
+    printf '  running other-host 01234567  2026-01-01  00:00  https://example.invalid/example/repo/pull/14\n'
+    ;;
   uninitialized) printf "repo not initialized (run 'no-mistakes init' first)\n" >&2; exit 1 ;;
   failure) printf 'backend unavailable\n' >&2; exit 9 ;;
   timeout) exit 124 ;;
@@ -63,6 +73,8 @@ FAKE
 chmod +x "$tmp/bin/no-mistakes"
 printf 'uninitialized\n' > "$main/.fixture-runs"
 printf 'old\n' > "$clone/.fixture-runs"
+printf 'no-runs\n' > "$mate/.fixture-runs"
+printf 'no-runs\n' > "$unrelated/.fixture-runs"
 
 check() {
   local expected=$1
@@ -75,8 +87,8 @@ check() {
 
 check 1 example/repo
 assert_contains "$output" 'Unfinished | home=local-mate | branch=older | status=running | head=01234567 | pr=https://github.com/example/repo/pull/42' 'find an old unfinished run in an independent secondmate clone'
-assert_equals $'main\ntarget' "$(cat "$CALL_LOG")" 'linked worktree is deduplicated and unrelated checkouts are ignored'
-pass 'find an old run across homes and query each matching Git repository once'
+assert_equals $'main\nmate\ntarget\nunrelated' "$(cat "$CALL_LOG")" 'each clone is queried and the linked worktree is deduplicated'
+pass 'find an old run across homes and query each Git repository once'
 
 printf 'terminal\n' > "$clone/.fixture-runs"
 check 0 example/repo
@@ -88,11 +100,27 @@ check 0 example/repo
 assert_contains "$output" "Inspected | home=local-mate | $clone | no runs" 'empty initialized checkout counts as inspected'
 pass 'report clear coverage for uninitialized, terminal and empty listings'
 
+printf 'no-runs-help\n' > "$clone/.fixture-runs"
+check 0 example/repo
+assert_contains "$output" "Inspected | home=local-mate | $clone | no runs" 'the CLI empty inventory may include a gate hint after its first nonblank line'
+pass 'accept a successful empty listing with gate help'
+
+printf 'terminal\n' > "$clone/.fixture-runs"
+ANNOUNCE_UPDATE=1 check 0 example/repo
+assert_contains "$output" "Inspected | home=main | $main | no runs" 'a stderr notice does not hide an uninitialized clone'
+assert_contains "$output" "Inspected | home=local-mate | $clone | 4 run(s)" 'a stderr notice does not corrupt terminal rows on stdout'
+printf 'failure\n' > "$clone/.fixture-runs"
+ANNOUNCE_UPDATE=1 check 3 example/repo
+assert_contains "$output" 'run listing failed (exit 9): backend unavailable' 'a stderr notice does not replace the failure diagnostic'
+printf 'no-runs\n' > "$clone/.fixture-runs"
+pass 'ignore CLI update notices across run listing outcomes'
+
 git -C "$mate" config url.https://github.com/example/repo.git.insteadOf 'https://github.com/example/home.git'
 printf 'fixing\n' > "$mate/.fixture-runs"
 check 1 example/repo
 assert_contains "$output" 'Unfinished | home=local-mate | branch=repair | status=fixing | head=01234567 | pr=-' 'query the secondmate home checkout through its rewritten origin'
 git -C "$mate" config --unset url.https://github.com/example/repo.git.insteadOf
+printf 'no-runs\n' > "$mate/.fixture-runs"
 pass 'query the home checkout and report unfinished runs without a PR URL'
 
 cp "$registry" "$tmp/local-registry"
@@ -102,7 +130,7 @@ printf '%s\n' \
 check 3 example/repo
 assert_contains "$output" 'remote home (example.invalid)' 'report remote coverage gap'
 assert_contains "$output" 'home is missing or inaccessible' 'report missing home'
-assert_equals $'main\ntarget' "$(cat "$CALL_LOG")" 'remote route does not query even a locally existing path'
+assert_equals $'main\nmate\ntarget\nunrelated' "$(cat "$CALL_LOG")" 'remote route does not query even a locally existing path'
 printf 'old\n' > "$clone/.fixture-runs"
 check 1 example/repo
 assert_contains "$output" 'Not inspected | home=remote-mate' 'show coverage gaps alongside unfinished runs'
@@ -121,6 +149,36 @@ for reason in failure timeout corrupt incomplete; do
   assert_contains "$output" "Not inspected | home=local-mate | $clone | $diagnostic" "explain $reason"
 done
 pass 'fail closed for command errors, timeouts, unknown output and truncated listings'
+
+printf 'no-runs\n' > "$clone/.fixture-runs"
+printf 'fork-prs\n' > "$unrelated/.fixture-runs"
+check 1 example/repo
+assert_contains "$output" 'branch=fork-pr | status=running | head=01234567 | pr=https://github.com/Example/RePo/pull/12' 'a fork can deliver a PR to the target regardless of case'
+assert_not_contains "$output" 'branch=similar-repo' 'a repository name prefix does not match'
+assert_not_contains "$output" 'branch=other-host' 'a PR on another host does not match'
+git -C "$unrelated" remote remove origin
+check 1 Example/Repo
+assert_contains "$output" 'branch=fork-pr' 'a missing origin does not rule out a PR to the target'
+printf 'no-runs\n' > "$unrelated/.fixture-runs"
+pass 'match unfinished runs by exact PR destination across origins'
+
+mkdir -p "$tmp/custom-data" "$tmp/custom-projects" "$tmp/custom-state" "$mate/state"
+printf '%s\n' "- override-mate - Fixture (home: $mate; scope: fixture; projects: none; added 2026-01-01)" > "$tmp/custom-data/secondmates.md"
+make_checkout "$tmp/custom-projects/override" 'https://github.com/example/repo.git'
+make_checkout "$tmp/main extra" 'https://github.com/example/repo.git'
+make_checkout "$tmp/mate-extra" 'https://github.com/example/repo.git'
+printf 'fixing\n' > "$tmp/custom-projects/override/.fixture-runs"
+printf 'fixing\n' > "$tmp/main extra/.fixture-runs"
+printf 'fixing\n' > "$tmp/mate-extra/.fixture-runs"
+printf 'project=%s' "$tmp/main extra" > "$tmp/custom-state/main.meta"
+printf 'project=%s\n' "$tmp/custom-projects/override" > "$tmp/custom-state/duplicate.meta"
+printf 'project=%s\n' "$tmp/mate-extra" > "$mate/state/mate.meta"
+printf 'project=%s\n' "$tmp/missing-project" > "$mate/state/stale.meta"
+FM_DATA_OVERRIDE=$tmp/custom-data FM_PROJECTS_OVERRIDE=$tmp/custom-projects FM_STATE_OVERRIDE=$tmp/custom-state check 1 example/repo
+assert_equals $'main\noverride\nmain extra\nmate\ntarget\nunrelated\nmate-extra' "$(cat "$CALL_LOG")" 'visit effective main directories and the mate state paths once each'
+assert_contains "$output" "Inspected | home=override-mate | $tmp/mate-extra | 1 run(s)" 'discover the mate in the effective registry and query its recorded project'
+assert_not_contains "$output" 'Not inspected' 'a stale project record leaves no coverage gap'
+pass 'honor main overrides and discover external projects recorded by each home'
 
 CHECK_HOME=$mate check 2 example/repo
 assert_contains "$output" 'from the main Firstmate home' 'secondmate cannot issue a fleet verdict'

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Check the local no-mistakes run inventory for a GitHub repository during a merge freeze.
 # Usage: fm-freeze-check.sh <owner/repo>
-# Run from the main Firstmate home. Each matching checkout under the home roots
-# or their direct projects/ entries is queried once per Git common directory.
+# Run from the main Firstmate home. Home checkouts, direct project entries, and
+# projects recorded in local state are queried once per Git common directory.
 # Exit 0 for a complete, clear check, 1 for unfinished runs, 3 for incomplete
 # coverage without unfinished runs, or 2 for bad use.
 set -u
@@ -29,7 +29,7 @@ fi
 # shellcheck source=bin/fm-secondmate-registry-lib.sh
 . "$BIN/fm-secondmate-registry-lib.sh"
 
-target=$(fm_repository_url_identity "github.com/$1")
+target=github.com/$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
 limit=10000
 seen=()
 repositories=0
@@ -42,22 +42,27 @@ not_inspected() {  # <home> <subject> <reason>
   incomplete=1
 }
 
-inspect_runs() {  # <home> <checkout>
-  local label=$1 checkout=$2 output rc=0 row rows=0 reason='' status branch head pr
+inspect_runs() {  # <home> <checkout> <origin-matches>
+  local label=$1 checkout=$2 origin_matches=$3 output summary rc=0 row rows=0 reason='' status branch head pr pr_url
   local row_re='^[[:blank:]]*([a-z][a-z_-]*)[[:blank:]]+([^[:space:]]+)[[:blank:]]+([[:xdigit:]]{7,64})[[:blank:]]+[0-9]{4}-[0-9]{2}-[0-9]{2}[[:blank:]]+([01][0-9]|2[0-3]):[0-5][0-9]([[:blank:]]+(https://[^[:space:]]+))?[[:blank:]]*$'
   local more_re='^[[:blank:]]*\([0-9]+ more runs?, use --limit to see more\)[[:blank:]]*$'
-  output=$(fm_nm_run_bounded "$checkout" 10 runs --limit "$limit" 2>&1) || rc=$?
-  case "$rc:$(fm_nm_trim "$output")" in
+  local pr_re='^https://(github\.com/[a-z0-9-]+/[a-z0-9._-]+)/pull/[0-9]+$'
+  output=$(fm_nm_run_bounded "$checkout" 10 runs --limit "$limit" 2>"$diagnostics_file") || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    summary=$(fm_nm_trim "$output")
+  else
+    summary=$(sed '/^[[:space:]]*A new version of no-mistakes is available:/d' "$diagnostics_file")
+    summary=$(fm_nm_trim "$summary")
+  fi
+  case "$rc:$summary" in
     '1:repo not initialized'|'1:Error: repo not initialized'|\
-    "1:repo not initialized (run 'no-mistakes init' first)"|'0:no runs yet')
+    "1:repo not initialized (run 'no-mistakes init' first)"|'0:no runs yet'*)
       printf 'Inspected | home=%s | %s | no runs\n' "$label" "$checkout"
       return
       ;;
-  esac
-  case "$rc" in
-    0) ;;
-    124) not_inspected "$label" "$checkout" 'run listing timed out'; return ;;
-    *) not_inspected "$label" "$checkout" "run listing failed (exit $rc): ${output%%$'\n'*}"; return ;;
+    0:*) ;;
+    124:*) not_inspected "$label" "$checkout" 'run listing timed out'; return ;;
+    *) not_inspected "$label" "$checkout" "run listing failed (exit $rc): ${summary%%$'\n'*}"; return ;;
   esac
 
   while IFS= read -r row; do
@@ -65,6 +70,11 @@ inspect_runs() {  # <home> <checkout>
       status=${BASH_REMATCH[1]} branch=${BASH_REMATCH[2]} head=${BASH_REMATCH[3]} pr=${BASH_REMATCH[6]:-}
       rows=$((rows + 1))
       case "$status" in completed|failed|cancelled|handed_off) continue ;; esac
+      if [ "$origin_matches" -eq 0 ]; then
+        [ -n "$pr" ] || continue
+        pr_url=$(printf '%s' "$pr" | tr '[:upper:]' '[:lower:]')
+        [[ $pr_url =~ $pr_re ]] && [ "${BASH_REMATCH[1]}" = "$target" ] || continue
+      fi
       printf 'Unfinished | home=%s | branch=%s | status=%s | head=%s | pr=%s\n' \
         "$label" "$branch" "$status" "$head" "${pr:--}"
       unfinished=1
@@ -87,68 +97,97 @@ inspect_runs() {  # <home> <checkout>
 }
 
 inspect_checkout() {  # <home> <checkout>
-  local label=$1 checkout=$2 origin rc=0 common previous
+  local label=$1 checkout=$2 origin origin_matches=0 rc=0 common previous
+  if [ -d "$checkout" ] && [ ! -x "$checkout" ]; then
+    not_inspected "$label" "$checkout" 'project path is inaccessible'
+    return
+  fi
   [ -e "$checkout/.git" ] || [ -L "$checkout/.git" ] || return 0
   if ! common=$(git -C "$checkout" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) ||
      ! common=$(cd "$common" && pwd -P); then
     not_inspected "$label" "$checkout" 'cannot resolve Git repository'
     return
   fi
-  origin=$(git -C "$checkout" config --get remote.origin.url 2>/dev/null) || rc=$?
-  case "$rc" in
-    0) ;;
-    1) return 0 ;; # No configured origin.
-    *) not_inspected "$label" "$checkout" 'cannot read Git origin'; return ;;
-  esac
-  if [ "$(fm_repository_url_identity "$origin")" != "$target" ]; then
-    origin=$(git -C "$checkout" remote get-url origin 2>/dev/null) || {
-      not_inspected "$label" "$checkout" 'cannot resolve Git origin URL'
-      return
-    }
-    [ "$(fm_repository_url_identity "$origin")" = "$target" ] || return 0
-  fi
   for previous in ${seen[@]+"${seen[@]}"}; do
     [ "$previous" != "$common" ] || return 0
   done
   seen+=("$common")
   repositories=$((repositories + 1))
-  inspect_runs "$label" "$checkout"
+
+  origin=$(git -C "$checkout" config --get remote.origin.url 2>/dev/null) || rc=$?
+  case "$rc" in
+    0)
+      if [ "$(fm_repository_url_identity "$origin")" = "$target" ]; then
+        origin_matches=1
+      elif ! origin=$(git -C "$checkout" remote get-url origin 2>/dev/null); then
+        not_inspected "$label" "$checkout" 'cannot resolve Git origin URL'
+      elif [ "$(fm_repository_url_identity "$origin")" = "$target" ]; then
+        origin_matches=1
+      fi
+      ;;
+    1) ;;
+    *) not_inspected "$label" "$checkout" 'cannot read Git origin' ;;
+  esac
+  inspect_runs "$label" "$checkout" "$origin_matches"
 }
 
-inspect_home() {  # <label> <operational-home> <checkout>
-  local label=$1 path=$2 checkout=$3 project count=$repositories
+inspect_home() {  # <label> <operational-home> <checkout> [projects] [state]
+  local label=$1 path=$2 checkout=$3 projects=${4:-$2/projects} state=${5:-$2/state}
+  local project meta records line count=$repositories
   if [ ! -d "$path" ] || [ ! -r "$path" ] || [ ! -x "$path" ]; then
     not_inspected "$label" "$path" 'home is missing or inaccessible'
     return
   fi
   inspect_checkout "$label" "$checkout"
-  if [ -e "$path/projects" ] || [ -L "$path/projects" ]; then
-    if [ ! -d "$path/projects" ] || [ ! -r "$path/projects" ] || [ ! -x "$path/projects" ]; then
-      not_inspected "$label" "$path/projects" 'projects directory is inaccessible'
-      return
+  if [ -e "$projects" ] || [ -L "$projects" ]; then
+    if [ ! -d "$projects" ] || [ ! -r "$projects" ] || [ ! -x "$projects" ]; then
+      not_inspected "$label" "$projects" 'projects directory is inaccessible'
+    else
+      for project in "$projects/"*; do
+        if [ -L "$project" ] && [ ! -e "$project" ]; then
+          not_inspected "$label" "$project" 'project path is inaccessible'
+        else
+          inspect_checkout "$label" "$project"
+        fi
+      done
     fi
-    for project in "$path/projects/"*; do
-      if { [ -d "$project" ] && [ ! -x "$project" ]; } ||
-         { [ -L "$project" ] && [ ! -e "$project" ]; }; then
-        not_inspected "$label" "$project" 'project path is inaccessible'
-      else
-        inspect_checkout "$label" "$project"
-      fi
-    done
+  fi
+  if [ -e "$state" ] || [ -L "$state" ]; then
+    if [ ! -d "$state" ] || [ ! -r "$state" ] || [ ! -x "$state" ]; then
+      not_inspected "$label" "$state" 'state directory is inaccessible'
+    else
+      for meta in "$state/"*.meta; do
+        if ! [ -f "$meta" ] || ! records=$(cat "$meta"); then
+          not_inspected "$label" "$meta" 'cannot read project metadata'
+          continue
+        fi
+        while IFS= read -r line; do
+          [[ $line == project=* ]] || continue
+          project=${line#project=}
+          [ ! -e "$project" ] || inspect_checkout "$label" "$project"
+        done <<< "$records"
+      done
+    fi
   fi
   if [ "$repositories" -eq "$count" ]; then
-    printf 'Scanned | home=%s | %s | no additional matching repositories\n' "$label" "$path"
+    printf 'Scanned | home=%s | %s | no additional repositories\n' "$label" "$path"
   fi
 }
 
 printf 'Merge freeze check | %s\n' "${target#github.com/}"
+diagnostics_file=$(mktemp "${TMPDIR:-/tmp}/fm-freeze-check.XXXXXX") || {
+  not_inspected main "$home" 'cannot capture run listing diagnostics'
+  exit 3
+}
+trap 'rm -f -- "$diagnostics_file"' EXIT
 main_checkout=$home
 if [ ! -e "$home/.git" ] && [ ! -L "$home/.git" ]; then
   main_checkout=${FM_ROOT_OVERRIDE:-${BIN%/bin}}
 fi
-inspect_home main "$home" "$main_checkout"
-registry=$home/data/secondmates.md
-if { [ -e "$home/data" ] || [ -L "$home/data" ]; } && [ ! -x "$home/data" ]; then
+inspect_home main "$home" "$main_checkout" "${FM_PROJECTS_OVERRIDE:-}" "${FM_STATE_OVERRIDE:-}"
+data=${FM_DATA_OVERRIDE:-$home/data}
+registry=$data/secondmates.md
+if { [ -e "$data" ] || [ -L "$data" ]; } && { [ ! -d "$data" ] || [ ! -x "$data" ]; }; then
   not_inspected main "$registry" 'secondmate registry directory is inaccessible'
 elif [ -e "$registry" ] || [ -L "$registry" ]; then
   if [ -f "$registry" ] && records=$(cat "$registry"); then
