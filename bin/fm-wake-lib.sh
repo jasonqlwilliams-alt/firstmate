@@ -38,13 +38,16 @@ _fm_wake_require_timeout() {
 
 # Firstmate fleet mutation entry points reject a stale carried binding. The
 # network stage is the sole bounded exception and holds the acquisition mutex.
-fm_session_mutation_allowed() { # <action>
-  local action=$1
+# Unbound recovery acts only while no owner is live, and it holds the
+# acquisition mutex in the calling process until that process exits or calls
+# fm_session_mutation_release. Its descendants act within that hold.
+fm_session_mutation_allowed() { # <action> [binding-var]
+  local action=$1 binding_var=${2:-} rc=0 verified_binding
   if ! fm_session_owner_mode_active "$STATE" \
     && [ -z "${FM_SESSION_OWNER_ID:-}${FM_SESSION_OWNER_HOME:-}${FM_SESSION_OWNER_PID:-}${FM_SESSION_OWNER_START:-}${FM_SESSION_OWNER_KIND:-}${FM_BOOTSTRAP_NETWORK_LOCK_GEN:-}" ]; then
     return 0
   fi
-  (
+  verified_binding=$(
     # shellcheck source=bin/fm-session-lock-lib.sh
     . "$FM_WAKE_LIB_DIR/fm-session-lock-lib.sh"
     if [ -n "${FM_BOOTSTRAP_NETWORK_LOCK_GEN:-}" ]; then
@@ -53,25 +56,71 @@ fm_session_mutation_allowed() { # <action>
       case "$action" in
         fm-wake-drain|fm-branch-outcome-index)
           fm_afk_daemon_owns_supervision "$STATE" "$PPID" && exit 0 ;;
+        fm-watch)
+          fm_afk_daemon_owns_supervision "$STATE" "$PPID" && exit 4 ;;
       esac
-      fm_session_lock_owned_by_self "$STATE" && exit 0
-      if ! fm_session_owner_context_present; then
-        if fm_lock_try_acquire "$STATE/.lock.acquire"; then
-          trap 'fm_lock_release "$STATE/.lock.acquire"' EXIT
-          if [ ! -e "$STATE/.lock" ] && [ ! -L "$STATE/.lock" ]; then
-            exit 0
-          fi
-          if fm_session_lock_read "$STATE/.lock"; then
-            local rc=0
-            fm_session_owner_liveness "$FM_SESSION_LOCK_PID" "$FM_SESSION_LOCK_START" || rc=$?
-            [ "$rc" -ne 2 ] || exit 0
-          fi
+      if fm_session_lock_owned_by_self "$STATE"; then
+        if [ -n "$binding_var" ] && [ -n "$FM_SESSION_LOCK_GENERATION" ]; then
+          printf 'bound:%s\n' "$FM_SESSION_LOCK_GENERATION"
         fi
+        exit 0
       fi
+      fm_session_owner_context_present || exit 3
     fi
-    printf 'error: %s refused because the session launch no longer owns this home\n' "$action" >&2
     exit 1
-  )
+  ) || rc=$?
+  case "$rc" in
+    3) if fm_session_recovery_hold; then rc=0; fi ;;
+    4) if fm_session_recovery_hold away; then rc=0; fi ;;
+  esac
+  if [ "$rc" -eq 0 ]; then
+    [ -z "$binding_var" ] || printf -v "$binding_var" '%s' "$verified_binding"
+    return 0
+  fi
+  printf 'error: %s refused because the session launch no longer owns this home\n' "$action" >&2
+  return 1
+}
+
+FM_SESSION_MUTATION_HOLD_PID=
+fm_session_mutation_claim() {
+  local claim="$STATE/.lock.acquire" self holder start
+  fm_current_pid self || return 1
+  holder=$(cat "$claim/pid" 2>/dev/null) || holder=
+  start=$(cat "$claim/start" 2>/dev/null) || start=
+  if ! { fm_session_owner_token_valid "$start" && fm_session_owner_liveness "$holder" "$start" \
+    && fm_pid_has_ancestor "$self" "$holder"; }; then
+    fm_lock_try_acquire "$claim" || return 1
+    FM_SESSION_MUTATION_HOLD_PID=$self
+  fi
+}
+
+fm_session_recovery_hold() {
+  local mode=${1:-} held_before=$FM_SESSION_MUTATION_HOLD_PID rc=0
+  fm_session_mutation_claim || return 1
+  if [ -e "$STATE/.lock" ] || [ -L "$STATE/.lock" ]; then
+    if fm_session_lock_read "$STATE/.lock"; then
+      fm_session_owner_liveness "$FM_SESSION_LOCK_PID" "$FM_SESSION_LOCK_START" || rc=$?
+    else
+      rc=1
+    fi
+    case "$rc:$mode:${FM_SESSION_LOCK_KIND:-}" in
+      2:*|0:away:launch|0:away:native) ;;
+      *)
+        [ "$held_before" = "$FM_SESSION_MUTATION_HOLD_PID" ] || fm_session_mutation_release
+        return 1
+        ;;
+    esac
+  fi
+}
+
+# End an acquisition hold this process took, before it waits on work that
+# is not its own mutation. A hold left in place ends when its process exits.
+fm_session_mutation_release() {
+  local self
+  [ -n "$FM_SESSION_MUTATION_HOLD_PID" ] && fm_current_pid self \
+    && [ "$self" = "$FM_SESSION_MUTATION_HOLD_PID" ] || return 0
+  fm_lock_release "$STATE/.lock.acquire"
+  FM_SESSION_MUTATION_HOLD_PID=
 }
 
 # Pass a variable name to capture this frame's pid without forking it in $().
@@ -95,19 +144,6 @@ fm_pid_alive() {
   kill -0 "$pid" 2>/dev/null
 }
 
-fm_pid_has_ancestor() {
-  local pid=$1 ancestor=$2 parent depth=0
-  while [ "$depth" -lt 64 ]; do
-    fm_session_owner_pid_valid "$pid" || return 1
-    [ "$pid" != "$ancestor" ] || return 0
-    parent=$(ps -o ppid= -p "$pid" 2>/dev/null) || return 1
-    parent=${parent//[[:space:]]/}
-    [ "$parent" != "$pid" ] || return 1
-    pid=$parent
-    depth=$((depth + 1))
-  done
-  return 1
-}
 
 fm_pid_identity() {
   local pid=$1 out proc_root starttime cmdline_hex identity_key
@@ -180,41 +216,82 @@ fm_watcher_lock_unheld() {
   [ -z "$pid" ]
 }
 
+fm_watcher_owner_generation() {
+  local lock="$1/.lock"
+  [ -e "$lock" ] || [ -L "$lock" ] || return 0
+  fm_session_lock_read "$lock" || return 1
+  case "$FM_SESSION_LOCK_KIND" in
+    launch|native|startup) printf '%s\n' "$FM_SESSION_LOCK_GENERATION" ;;
+  esac
+}
+
+fm_watcher_owner_matches() {
+  local state=$1 expected=$2 current
+  case "$expected" in
+    bound:*) (
+      fm_session_lock_read "$state/.lock" \
+        && [ -n "$FM_SESSION_LOCK_GENERATION" ] \
+        && [ "$FM_SESSION_LOCK_GENERATION" = "${expected#bound:}" ] \
+        && fm_session_owner_liveness "$FM_SESSION_LOCK_PID" "$FM_SESSION_LOCK_START"
+    ) ;;
+    *) current=$(fm_watcher_owner_generation "$state") && [ "$current" = "$expected" ] ;;
+  esac
+}
+
 FM_WATCHER_MATCHED_IDENTITY=
 fm_watcher_lock_matches_pid() {
-  local state=$1 watch_path=$2 pid=$3 home=${4:-$FM_HOME} lockdir lock_home lock_path lock_identity current_identity
+  local state=$1 watch_path=$2 pid=$3 home=${4:-$FM_HOME} mode=${5:-} grace=${6:-}
+  local lockdir record lock_home lock_path lock_identity current_identity held_pid age
   FM_WATCHER_MATCHED_IDENTITY=
   lockdir="$state/.watch.lock"
-  lock_home=$(cat "$lockdir/fm-home" 2>/dev/null || true)
-  lock_path=$(cat "$lockdir/watcher-path" 2>/dev/null || true)
-  lock_identity=$(cat "$lockdir/pid-identity" 2>/dev/null || true)
+  record=$lockdir
+  if [ "$mode" = ready ] && FM_HOME="$home" fm_session_owner_mode_active "$state"; then
+    record=$(fm_lock_link_owner "$lockdir") || return 1
+    held_pid=$(cat "$record/pid" 2>/dev/null) || return 1
+    [ "$held_pid" = "$pid" ] || return 1
+  fi
+  lock_home=$(cat "$record/fm-home" 2>/dev/null || true)
+  lock_path=$(cat "$record/watcher-path" 2>/dev/null || true)
+  lock_identity=$(cat "$record/pid-identity" 2>/dev/null || true)
   [ "$lock_home" = "$home" ] || return 1
   [ "$lock_path" = "$watch_path" ] || return 1
   [ -n "$lock_identity" ] || return 1
   current_identity=$(fm_pid_identity "$pid") || return 1
   [ "$current_identity" = "$lock_identity" ] || return 1
+  if [ -n "$grace" ]; then
+    age=$(fm_path_age "$state/.last-watcher-beat")
+    [ "$age" -lt "$grace" ] || return 1
+  fi
+  if [ "$record" != "$lockdir" ]; then
+    [ ! -e "$record/starting" ] && [ ! -L "$record/starting" ] \
+      && FM_HOME="$home" fm_watcher_owner_matches "$state" "$(cat "$record/owner-generation" 2>/dev/null || true)" \
+      && fm_lock_points_to_owner "$lockdir" "$record" || return 1
+  fi
   FM_WATCHER_MATCHED_IDENTITY=$lock_identity
 }
 
 FM_WATCHER_HEALTHY_PID=
 FM_WATCHER_HEALTHY_IDENTITY=
 fm_watcher_healthy() {
-  local state=$1 watch_path=$2 grace=${3:-${FM_GUARD_GRACE:-300}} home=${4:-$FM_HOME} lockdir beat pid identity age
+  local state=$1 watch_path=$2 grace=${3:-${FM_GUARD_GRACE:-300}} home=${4:-$FM_HOME} pid
   FM_WATCHER_HEALTHY_PID=
   FM_WATCHER_HEALTHY_IDENTITY=
-  lockdir="$state/.watch.lock"
-  beat="$state/.last-watcher-beat"
-  pid=$(cat "$lockdir/pid" 2>/dev/null || true)
+  pid=$(cat "$state/.watch.lock/pid" 2>/dev/null || true)
   fm_pid_alive "$pid" || return 1
-  fm_watcher_lock_matches_pid "$state" "$watch_path" "$pid" "$home" || return 1
-  identity=$FM_WATCHER_MATCHED_IDENTITY
-  age=$(fm_path_age "$beat")
-  [ "$age" -lt "$grace" ] || return 1
+  fm_watcher_lock_matches_pid "$state" "$watch_path" "$pid" "$home" ready "$grace" || return 1
   # shellcheck disable=SC2034 # Read by callers after fm_watcher_healthy returns.
   FM_WATCHER_HEALTHY_PID=$pid
   # shellcheck disable=SC2034 # Read by callers after fm_watcher_healthy returns.
-  FM_WATCHER_HEALTHY_IDENTITY=$identity
+  FM_WATCHER_HEALTHY_IDENTITY=$FM_WATCHER_MATCHED_IDENTITY
   return 0
+}
+
+fm_watcher_release_handling_wait() {
+  local state=$1 pid=$2 owner
+  owner=$(fm_lock_link_owner "$state/.watch.lock") || return 1
+  [ "$(cat "$owner/pid" 2>/dev/null)" = "$pid" ] || return 1
+  [ "$#" -lt 3 ] || fm_watcher_owner_matches "$state" "$3" || return 1
+  rm -f -- "$owner/awaiting-handling"
 }
 
 # fm_watcher_healthy above is the PID-STRICT primitive: true only when a live,
@@ -487,7 +564,11 @@ fm_lock_clean_known_files() {
     "$lockdir/start" \
     "$lockdir/fm-home" \
     "$lockdir/pid-identity" \
+    "$lockdir/owner-generation" \
     "$lockdir/role" \
+    "$lockdir/starting" \
+    "$lockdir/awaiting-handling" \
+    "$lockdir/reap-error" \
     "$lockdir/watcher-path" \
     2>/dev/null || true
 }
@@ -526,7 +607,7 @@ fm_lock_owner_dir() {
 
 fm_lock_uses_start_token() {
   case "$1" in
-    "$STATE/.lock.acquire"|"$STATE/.lock.acquire.steal"*) fm_session_owner_mode_active "$STATE" ;;
+    "$STATE/.lock.acquire"|"$STATE/.lock.acquire.steal"*|"$STATE/.watch.lock") fm_session_owner_mode_active "$STATE" ;;
     *) return 1 ;;
   esac
 }
@@ -671,7 +752,7 @@ fm_lock_mid_acquire_is_fresh() {
 
 fm_lock_claimant_occupied() { # <mutex-path> <pid>
   local lockdir=$1 pid=$2 rc=0 start
-  if fm_lock_uses_start_token "$lockdir" && fm_session_owner_pid_valid "$pid"; then
+  if fm_session_owner_pid_valid "$pid" && fm_lock_uses_start_token "$lockdir"; then
     if [ -e "$lockdir/start" ] || [ -L "$lockdir/start" ]; then
       start=$(cat "$lockdir/start" 2>/dev/null) && fm_session_owner_token_valid "$start" || return 0
       fm_session_owner_liveness "$pid" "$start" || rc=$?
@@ -747,17 +828,13 @@ _fm_recovery_marker_write_locked() {
 # already-announced generation announced so it cannot be re-presented until a
 # new down stretch mints a new generation.
 # docs/watcher-continuity.md owns the recovery contract and sequence-safety rationale.
-_fm_recovery_marker_publish() {
-  local marker=$1 kind=${2:-downtime} lock saved_token generation='' status=pending
+_fm_recovery_marker_publish_locked() {
+  local marker=$1 kind=${2:-downtime} saved_token generation='' status=pending
   case "$kind" in handling|downtime) ;; *) return 1 ;; esac
-  lock="${marker}.lock"
-  fm_lock_acquire_wait "$lock" || return 1
   if [ "$#" -ge 3 ] && ! fm_autoarm_session_current "${marker%/*}" "${@:3}"; then
-    fm_lock_release "$lock"
     return 1
   fi
   if [ -d "$marker" ] && [ ! -L "$marker" ]; then
-    fm_lock_release "$lock"
     return 1
   fi
   if [ "$kind" = downtime ]; then
@@ -779,17 +856,28 @@ _fm_recovery_marker_publish() {
     fi
     FM_RECOVERY_MARKER_TOKEN=$saved_token
   fi
-  if ! _fm_recovery_marker_write_locked "$marker" "$kind" "$generation" "$status"; then
-    fm_lock_release "$lock"
-    return 1
-  fi
+  _fm_recovery_marker_write_locked "$marker" "$kind" "$generation" "$status"
+}
+
+_fm_recovery_marker_publish() {
+  local lock="$1.lock" rc=0
+  fm_lock_acquire_wait "$lock" || return 1
+  _fm_recovery_marker_publish_locked "$@" || rc=$?
   fm_lock_release "$lock"
+  return "$rc"
 }
 
 _fm_recovery_marker_begin_handling() {
-  local marker=$1 expected_generation=${2:-} lock line generation
+  local marker=$1 expected_generation=${2:-} watcher=${3:-} watch_path=${4:-} lock line generation rc=0
   lock="${marker}.lock"
-  fm_lock_acquire_wait "$lock" || return 1
+  if [ "$#" -ge 5 ]; then
+    if ! fm_lock_try_acquire "$lock"; then
+      printf 'watcher: FAILED - recovery marker lock is busy\n' >&2
+      return 75
+    fi
+  else
+    fm_lock_acquire_wait "$lock" || return 1
+  fi
   if ! fm_recovery_marker_read "$marker"; then
     fm_lock_release "$lock"
     return 1
@@ -799,6 +887,15 @@ _fm_recovery_marker_begin_handling() {
   if [ -n "$expected_generation" ] && [ "$generation" != "$expected_generation" ]; then
     fm_lock_release "$lock"
     return 3
+  fi
+  if [ -n "$watcher" ] && ! { fm_watcher_healthy "${marker%/*}" "$watch_path" \
+    && [ "$FM_WATCHER_HEALTHY_PID" = "$watcher" ]; }; then
+    fm_lock_release "$lock"
+    return 1
+  fi
+  if [ "$#" -ge 5 ] && ! fm_watcher_owner_matches "${marker%/*}" "$5"; then
+    fm_lock_release "$lock"
+    return 1
   fi
   case "$line" in
     pending:handling:*|announced:handling:*) ;;
@@ -818,7 +915,11 @@ _fm_recovery_marker_begin_handling() {
       ;;
     *) fm_lock_release "$lock"; return 1 ;;
   esac
-  fm_lock_release "$lock"
+  if [ -n "$watcher" ]; then
+    fm_watcher_release_handling_wait "${marker%/*}" "$watcher" "${@:5}" || rc=$?
+  fi
+  fm_lock_release "$lock" || return $?
+  return "$rc"
 }
 
 fm_recovery_marker_snapshot() {
@@ -858,77 +959,55 @@ _fm_recovery_marker_ack() {
 }
 
 _fm_recovery_marker_arm_check() {
-  local marker=$1 lock line quarantine
-  FM_RECOVERY_MARKER_ACTION='none'
-  lock="${marker}.lock"
+  local marker=$1 lock="${1}.lock" rc=0
   fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK" || return 1
-  if ! fm_lock_acquire_wait "$lock"; then
-    fm_lock_release "$FM_WAKE_QUEUE_LOCK"
-    return 1
+  if fm_lock_acquire_wait "$lock"; then
+    fm_recovery_marker_arm_check_locked "$marker" || rc=$?
+    fm_lock_release "$lock"
+  else
+    rc=1
   fi
+  fm_lock_release "$FM_WAKE_QUEUE_LOCK"
+  return "$rc"
+}
+
+fm_recovery_marker_arm_check_locked() {
+  local marker=$1 line quarantine
+  FM_RECOVERY_MARKER_ACTION='none'
   if [ ! -e "$marker" ] && [ ! -L "$marker" ]; then
     if [ -s "$FM_WAKE_QUEUE" ]; then
-      if ! _fm_recovery_marker_write_locked "$marker" downtime "" announced; then
-        fm_lock_release "$lock"
-        fm_lock_release "$FM_WAKE_QUEUE_LOCK"
-        return 1
-      fi
+      _fm_recovery_marker_write_locked "$marker" downtime "" announced || return 1
       FM_RECOVERY_MARKER_ACTION='recover'
     fi
-    fm_lock_release "$lock"
-    fm_lock_release "$FM_WAKE_QUEUE_LOCK"
     return 0
   fi
   if ! fm_recovery_marker_read "$marker"; then
-    quarantine=$(mktemp -d "${marker}.invalid.XXXXXX") \
-      || {
-        fm_lock_release "$lock"
-        fm_lock_release "$FM_WAKE_QUEUE_LOCK"
-        return 1
-      }
+    quarantine=$(mktemp -d "${marker}.invalid.XXXXXX") || return 1
     if ! mv -- "$marker" "$quarantine/marker" \
       || ! _fm_recovery_marker_write_locked "$marker" downtime "" announced; then
       rmdir "$quarantine" 2>/dev/null || true
-      fm_lock_release "$lock"
-      fm_lock_release "$FM_WAKE_QUEUE_LOCK"
       return 1
     fi
     FM_RECOVERY_MARKER_ACTION='recover'
-    fm_lock_release "$lock"
-    fm_lock_release "$FM_WAKE_QUEUE_LOCK"
     return 0
   fi
   line=$FM_RECOVERY_MARKER_TOKEN
   case "$line" in
     pending:handling:*|announced:handling:*|announced:downtime:*)
       FM_RECOVERY_MARKER_ACTION='wait'
-      fm_lock_release "$lock"
-      fm_lock_release "$FM_WAKE_QUEUE_LOCK"
-      return 0
       ;;
     pending:downtime:*)
-      if ! _fm_recovery_marker_write_locked "$marker" downtime "${line##*:}" announced; then
-        fm_lock_release "$lock"
-        fm_lock_release "$FM_WAKE_QUEUE_LOCK"
-        return 1
-      fi
+      _fm_recovery_marker_write_locked "$marker" downtime "${line##*:}" announced || return 1
       FM_RECOVERY_MARKER_TOKEN="announced:downtime:${line##*:}"
       FM_RECOVERY_MARKER_ACTION='recover'
       ;;
     acked:*)
       if [ -s "$FM_WAKE_QUEUE" ]; then
-        if ! _fm_recovery_marker_write_locked "$marker" downtime "" announced; then
-          fm_lock_release "$lock"
-          fm_lock_release "$FM_WAKE_QUEUE_LOCK"
-          return 1
-        fi
-        # shellcheck disable=SC2034 # Output read by callers after this function returns.
+        _fm_recovery_marker_write_locked "$marker" downtime "" announced || return 1
         FM_RECOVERY_MARKER_ACTION='recover'
       fi
       ;;
   esac
-  fm_lock_release "$lock"
-  fm_lock_release "$FM_WAKE_QUEUE_LOCK"
 }
 
 # A non-successor watcher start after an announced-but-unacked episode is a new
@@ -969,21 +1048,23 @@ fm_recovery_transition() {
     reopen-announced)
       _fm_recovery_marker_reopen_announced "$marker"
       ;;
-    release-lock)
+    release-lock|release-lock-existing)
       [ -n "$target" ] || return 1
-      _fm_recovery_marker_publish "$marker" "${value:-downtime}" "${@:5}" || return 1
-      fm_lock_release "$target"
-      ;;
-    release-lock-existing)
-      [ -n "$target" ] || return 1
-      local lock="${marker}.lock"
-      fm_lock_acquire_wait "$lock" || return 1
-      if ! fm_recovery_marker_read "$marker"; then
-        fm_lock_release "$lock"
-        return 1
+      if [ "$action" = release-lock ] && ! fm_session_owner_mode_active "${marker%/*}"; then
+        _fm_recovery_marker_publish "$marker" "${value:-downtime}" "${@:5}" || return 1
+        fm_lock_release "$target"
+        return
       fi
-      fm_lock_release "$target"
+      local lock="${marker}.lock" rc=0
+      fm_lock_acquire_wait "$lock" || return 1
+      if [ "$action" = release-lock ]; then
+        _fm_recovery_marker_publish_locked "$marker" "${value:-downtime}" "${@:5}" || rc=$?
+      else
+        fm_recovery_marker_read "$marker" || rc=$?
+      fi
+      [ "$rc" -ne 0 ] || fm_lock_release "$target" || rc=$?
       fm_lock_release "$lock"
+      return "$rc"
       ;;
     clear-stale-lock)
       [ -n "$target" ] || return 1
@@ -1003,7 +1084,7 @@ fm_recovery_marker_ack() {
 }
 
 fm_recovery_marker_begin_handling() {
-  _fm_recovery_marker_begin_handling "$1" "${2:-}"
+  _fm_recovery_marker_begin_handling "$@"
 }
 
 fm_recovery_marker_arm_check() {

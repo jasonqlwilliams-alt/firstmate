@@ -277,7 +277,8 @@ Passive liveness and live identity checks query the named session without starti
 Every Herdr invocation goes through `fm_backend_herdr_cli`, which sets the environment and passes an explicit trailing `--session <name>`.
 An environment variable alone is not reliable when another Herdr server is running.
 When the selected named server is not running, the adapter launches it without inherited Firstmate home and directory overrides, harness identity markers, or the supervision-model override.
-That headless launch replaces the launcher shell, redirects standard streams, and, on hosts with `/proc/self/fd` such as Linux, closes other inherited file descriptors so a caller's output capture can finish once the server reports running.
+That headless launch redirects standard streams and, on hosts with `/proc/self/fd` such as Linux, closes other inherited file descriptors so a caller's output capture can finish once the server reports running.
+During a [launch-bound continuing startup sweep](configuration.md#launch-bound-session-ownership-configsession-lock-owner), the adapter starts the server in its own process session so it survives sweep cleanup.
 Herdr passes its server startup environment to every later pane, so retaining those values could misroute panes for another Firstmate home or harness.
 An already-running server is reused without restart or environment changes.
 Explicit named-session routing and unrelated launch environment remain intact.
