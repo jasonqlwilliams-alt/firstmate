@@ -137,7 +137,7 @@ RECOVER_SESSION_LOCK=0
 STOP_OWNER_PID=''
 STOP_OWNER_START=''
 if fm_fresh_session_enabled "$FM_HOME" \
-  || fm_fresh_launch_receipt_matches_note "$STATE/.primary-start" "${FM_FRESH_SESSION_NOTE:-}"; then
+  || fm_fresh_launch_identity_matches "$FM_HOME" "${FM_FRESH_SESSION_NOTE:-}"; then
   fm_fresh_session_owned_by_self "$STATE" || exit 0
   STOP_OWNER_PID=$FM_SESSION_LOCK_PID
   if [ -z "$FM_SESSION_LOCK_GENERATION" ]; then

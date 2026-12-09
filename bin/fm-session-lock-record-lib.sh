@@ -41,6 +41,17 @@ fm_fresh_launch_receipt_matches_note() {  # <launch-receipt> <handoff-note>
   [ "$(sed -n 's/^handoff_note=//p' "$1")" = "$2" ]
 }
 
+# A fresh launch is identified by the handoff note it carries, not by the
+# replaceable latest-launch receipt: an ordinary start may rewrite the receipt
+# while the refused fresh session is still open. Notes of another home do not
+# match, so an inherited variable cannot refuse a different home's session.
+fm_fresh_launch_identity_matches() {  # <operational-home> <handoff-note>
+  local home note=$2
+  case "${note##*/}" in ''|.|..) return 1 ;; esac
+  home=$(CDPATH='' cd -P -- "$1" 2>/dev/null && pwd -P) || return 1
+  [ "${note%/*}" = "${home%/}/data/session-handoffs" ]
+}
+
 fm_proc_start_ticks() {
   local path=$1 stat_line ticks
   local -a stat_fields

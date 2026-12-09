@@ -23,7 +23,7 @@ No synthetic maintenance record is queued, so renewal cannot create its own supe
 Handle renewal by draining and acknowledging any real wakes, then stop promptly: the next eligible Stop acquires the successor generation.
 `FM_CLAUDE_AUTOARM_LEASE_SECONDS` may shorten the lease for isolated tests; zero, invalid values, and values above 21,600 use the six-hour bound.
 The hook fires on every Stop, and an eligible primary with supervision need admits one home-scoped owner that foregrounds `bin/fm-watch-arm.sh` inside the hook-owned process tree.
-The hook uses the [shared session-lock verifier](../bin/fm-session-lock-lib.sh) before changing auto-arm state and, outside fresh-session mode, delegates stale-owner recovery to `bin/fm-lock.sh`.
+The hook uses the [shared session-lock verifier](../bin/fm-session-lock-lib.sh) before changing auto-arm state and delegates eligible stale-owner recovery to `bin/fm-lock.sh`.
 An absent lock, an unreadable owner record, or a live owner the hook cannot verify keeps it inert.
 The stale-owner claim occurs only after the existing AFK and supervision-need gates pass.
 See the [turn-end guard](turnend-guard.md#harness-integrations) for session-bound Stop ownership during fresh handoff and rollback.
