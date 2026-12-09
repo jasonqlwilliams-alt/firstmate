@@ -73,6 +73,8 @@ case "$(cat .fixture-runs)" in
   gitlab-mr) printf '  running gitlab-mr 01234567  2026-01-01  00:00  https://gitlab.example.invalid/example/subgroup/repo/-/merge_requests/14\n' ;;
   trailing-slash-pr) printf '  running trailing-slash 01234567  2026-01-01  00:00  https://github.com/example/repo/pull/15/\n' ;;
   uninitialized) printf "repo not initialized (run 'no-mistakes init' first)\n" >&2; exit 1 ;;
+  short-uninitialized) printf 'repo not initialized\n' >&2; exit 1 ;;
+  prefixed-uninitialized) printf 'Error: repo not initialized\n' >&2; exit 1 ;;
   failure) printf 'backend unavailable\n' >&2; exit 9 ;;
   timeout) exit 124 ;;
   corrupt) printf 'unexpected reply\n' ;;
@@ -112,9 +114,16 @@ check 0 example/repo
 assert_contains "$output" "Inspected | home=local-mate | $clone | no runs" 'empty initialized checkout counts as inspected'
 pass 'report clear coverage for uninitialized, terminal and empty listings'
 
+git -C "$clone" remote add no-mistakes "$tmp/previous-gate.git"
+printf 'uninitialized\n' > "$clone/.fixture-runs"
+check 3 example/repo
+assert_contains "$output" "Not inspected | home=local-mate | $clone | cannot rule out a configured no-mistakes gate" 'a moved clone with a gate still needs an inventory'
+pass 'report a configured gate whose checkout registration cannot be found'
+
 printf 'no-runs-help\n' > "$clone/.fixture-runs"
 check 0 example/repo
 assert_contains "$output" "Inspected | home=local-mate | $clone | no runs" 'the CLI empty inventory may include a gate hint after its first nonblank line'
+git -C "$clone" remote remove no-mistakes
 pass 'accept a successful empty listing with gate help'
 
 printf 'terminal\n' > "$clone/.fixture-runs"
@@ -127,7 +136,7 @@ assert_contains "$output" 'run listing failed (exit 9): backend unavailable' 'a 
 printf 'no-runs\n' > "$clone/.fixture-runs"
 pass 'ignore CLI update notices across run listing outcomes'
 
-printf 'https://github.com/example/repo.git\n' > "$mate/.fixture-pr-remote"
+printf 'git@github.com:example/repo.git\n' > "$mate/.fixture-pr-remote"
 printf 'fixing\n' > "$mate/.fixture-runs"
 check 1 example/repo
 assert_contains "$output" 'Unfinished | home=local-mate | branch=repair | status=fixing | head=01234567 | pr=-' 'use the registered PR destination before a PR exists'
@@ -136,6 +145,9 @@ git -C "$mate" config url.https://github.com/example/repo.git.insteadOf 'https:/
 check 0 example/repo
 assert_not_contains "$output" 'branch=repair' 'a rewritten origin is not the registered PR destination'
 git -C "$mate" config --unset url.https://github.com/example/repo.git.insteadOf
+printf 'git@work-github:example/repo.git\n' > "$mate/.fixture-pr-remote"
+check 3 example/repo
+assert_contains "$output" "Not inspected | home=local-mate | $mate | cannot resolve registered pull-request repository" 'an SSH alias may point to the target even when its literal hostname differs'
 rm "$mate/.fixture-pr-remote"
 check 3 example/repo
 assert_contains "$output" 'cannot resolve registered pull-request repository' 'an unfinished run with no verifiable PR destination leaves coverage incomplete'
@@ -156,7 +168,7 @@ assert_contains "$output" 'Not inspected | home=remote-mate' 'show coverage gaps
 cp "$tmp/local-registry" "$registry"
 pass 'report local and remote coverage gaps even when an unfinished run is found'
 
-for reason in failure timeout corrupt incomplete; do
+for reason in failure timeout corrupt incomplete short-uninitialized prefixed-uninitialized; do
   printf '%s\n' "$reason" > "$clone/.fixture-runs"
   check 3 example/repo
   case "$reason" in
@@ -164,6 +176,8 @@ for reason in failure timeout corrupt incomplete; do
     timeout) diagnostic='run listing timed out' ;;
     corrupt) diagnostic='unrecognized run listing output' ;;
     incomplete) diagnostic='run listing omitted rows' ;;
+    short-uninitialized) diagnostic='run listing failed (exit 1): repo not initialized' ;;
+    prefixed-uninitialized) diagnostic='run listing failed (exit 1): Error: repo not initialized' ;;
   esac
   assert_contains "$output" "Not inspected | home=local-mate | $clone | $diagnostic" "explain $reason"
 done
@@ -195,6 +209,9 @@ pass 'use the recorded GitLab MR destination before considering registration'
 printf 'trailing-slash-pr\n' > "$clone/.fixture-runs"
 check 3 example/repo
 assert_contains "$output" 'cannot resolve registered pull-request repository' 'a noncanonical PR URL without a usable fallback leaves coverage incomplete'
+printf 'ssh://git@work-github/example/repo.git\n' > "$clone/.fixture-pr-remote"
+check 3 example/repo
+assert_contains "$output" "Not inspected | home=local-mate | $clone | cannot resolve registered pull-request repository" 'an unrecognized PR URL cannot establish a destination through an SSH alias'
 printf 'https://github.com/example/repo.git\n' > "$clone/.fixture-pr-remote"
 check 1 example/repo
 assert_contains "$output" 'branch=trailing-slash | status=running' 'a noncanonical PR URL can use the registered repository'

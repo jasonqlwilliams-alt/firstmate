@@ -48,16 +48,22 @@ not_inspected() {  # <home> <subject> <reason>
 }
 
 registered_pr_repository() {  # <checkout>
-  local output remote
+  local output remote identity
   output=$(NO_MISTAKES_NO_UPDATE_CHECK=1 NO_COLOR=1 CLICOLOR_FORCE=0 \
     fm_nm_run_bounded "$1" 10 status 2>/dev/null) || return 1
   # The registered remote is the PR base. The fork field is the branch push destination.
   remote=$(sed -n 's/^[[:blank:]]*remote:[[:blank:]]*//p' <<< "$output")
-  fm_repository_url_identity "$remote"
+  identity=$(fm_repository_url_identity "$remote") || return 1
+  case "$remote" in
+    http://*|https://*|git://*) ;;
+    *:*) [[ $identity == github.com/* ]] || return 1 ;;
+    *) return 1 ;;
+  esac
+  printf '%s\n' "$identity"
 }
 
 inspect_runs() {  # <home> <checkout>
-  local label=$1 checkout=$2 output summary rc=0 row rows=0 reason='' status branch head pr registration=''
+  local label=$1 checkout=$2 output summary rc=0 remotes row rows=0 reason='' status branch head pr registration=''
   local row_re='^[[:blank:]]*([a-z][a-z_-]*)[[:blank:]]+([^[:space:]]+)[[:blank:]]+([[:xdigit:]]{7,64})[[:blank:]]+[0-9]{4}-[0-9]{2}-[0-9]{2}[[:blank:]]+([01][0-9]|2[0-3]):[0-5][0-9]([[:blank:]]+(https://[^[:space:]]+))?[[:blank:]]*$'
   local more_re='^[[:blank:]]*\([0-9]+ more runs?, use --limit to see more\)[[:blank:]]*$'
   output=$(NO_MISTAKES_NO_UPDATE_CHECK=1 NO_COLOR=1 CLICOLOR_FORCE=0 \
@@ -68,9 +74,15 @@ inspect_runs() {  # <home> <checkout>
     summary=$(fm_nm_trim "$(<"$diagnostics_file")")
   fi
   case "$rc:$summary" in
-    '1:repo not initialized'|'1:Error: repo not initialized'|\
     "1:repo not initialized (run 'no-mistakes init' first)"|'0:no runs yet'*)
-      printf 'Inspected | home=%s | %s | no runs\n' "$label" "$checkout"
+      if [ "$rc" -eq 1 ] && {
+        ! remotes=$(git -C "$checkout" remote 2>/dev/null) ||
+          [[ $'\n'$remotes$'\n' == *$'\nno-mistakes\n'* ]]
+      }; then
+        not_inspected "$label" "$checkout" 'cannot rule out a configured no-mistakes gate'
+      else
+        printf 'Inspected | home=%s | %s | no runs\n' "$label" "$checkout"
+      fi
       return
       ;;
     0:*) ;;
