@@ -154,7 +154,7 @@ case "${1:-} ${2:-}" in
   "pr view")
     case " $* " in
       *statusCheckRollup*)
-        printf '%s\n' "{\"state\":\"OPEN\",\"isDraft\":false,\"mergeable\":\"MERGEABLE\",\"mergeStateStatus\":\"CLEAN\",\"headRefOid\":\"${FM_TEST_GH_HEAD:-0123456789abcdef0123456789abcdef01234567}\",\"statusCheckRollup\":[{\"__typename\":\"CheckRun\",\"name\":\"ci\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"}]}"
+        printf '%s\n' "{\"state\":\"OPEN\",\"isDraft\":false,\"mergeable\":\"MERGEABLE\",\"mergeStateStatus\":\"CLEAN\",\"headRefOid\":\"${FM_TEST_GH_HEAD:-0123456789abcdef0123456789abcdef01234567}\",\"body\":\"\",\"statusCheckRollup\":[{\"__typename\":\"CheckRun\",\"name\":\"ci\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"}]}"
         exit 0
         ;;
     esac
@@ -2495,6 +2495,8 @@ test_closure_cleanup_tolerates_a_stage_disappearing() (
   stage="$state/.task-a.pr-poll-closed.ABC123"
   touch "$stage"
   (
+    # The library calls this stub from fm_pr_poll_registration_remove.
+    # shellcheck disable=SC2329
     fm_pr_file_link_count() {
       [ "$1" = "$stage" ] || return 1
       rm -- "$stage"
@@ -2594,6 +2596,8 @@ SH
     FM_CHECK_INTERVAL=0 FM_CHECK_TIMEOUT=15 FM_POLL=0.1 \
     FM_HOME="$dir/home" PATH="$dir/fakebin:$BASE_PATH" \
     "$ROOT/bin/fm-watch-checkpoint.sh" --seconds 40 >"$dir/watch.log" 2>&1 &
+  # The command starts and is waited on in this test's own subshell.
+  # shellcheck disable=SC2031
   watcher=$!
   for ((i=0; i<200; i++)); do
     [ ! -e "$dir/home/stage-requested" ] || break
@@ -2604,6 +2608,8 @@ SH
   TEST_REAL_RM="$(command -v rm)" TEST_REAL_MKTEMP="$(command -v mktemp)" FM_HOME="$dir/home" FM_ROOT_OVERRIDE="$ROOT" \
     FM_SSH_BIN="$dir/fakebin/ssh" FM_PROCEVENT_CLAIM_ROOT="$dir/claims" \
     PATH="$dir/teardownbin:$dir/fakebin:$BASE_PATH" "$TEARDOWN" task-a >"$dir/teardown.out" 2>"$dir/teardown.err" &
+  # The command starts and is waited on in this test's own subshell.
+  # shellcheck disable=SC2031
   teardown=$!
   for ((i=0; i<200; i++)); do
     [ ! -e "$dir/home/cleanup-gap" ] || break

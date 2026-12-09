@@ -334,6 +334,9 @@ An attended `--allow-red <check-name>` may appear once and waives only GitHub ch
 The helper refuses both check waivers while the away-posture record exists, even for tasks with a merge grant or standing merge authority.
 A `https://<host>/<path>/-/merge_requests/<n>` URL (see [docs/gitlab-merge-watch.md](gitlab-merge-watch.md)) invokes `glab mr merge <n> -R https://<host>/<path>`, so the instance comes from the URL, and adds no merge-method flag because the project's own merge method applies.
 That path merges only after one live read of the merge request confirms it is open, mergeable, conflict-free, with blocking discussions resolved and a successful pipeline at the current head, and it binds the merge to that verified head; recorded metadata is never the authority for those conditions because a rebase leaves it stale.
+Both forge paths check the body from the same read as the live head and require [local QA evidence](configuration.md#qa-evidence-folder) for outstanding review conditions.
+The evidence helper opens the directory once and reads candidate files relative to that open directory with symlink following disabled.
+The merge helper reports missing QA evidence alongside other live pre-merge failures and accepts `--allow-missing-qa` only while attended.
 After either forge command returns, the script confirms the PR or MR actually landed, and only a confirmed landing records a landed outcome; a queued or unconfirmed request records none and leaves its poll armed.
 On GitLab an auto-merge-queued or unconfirmed request is reported without failing the run.
 On GitHub an outcome that is neither merged nor queued is refused loudly and non-zero, naming the observed state.

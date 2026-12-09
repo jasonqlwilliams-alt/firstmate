@@ -55,6 +55,7 @@ config/herdr-presentation-spaces  Herdr task projection preference (see docs/her
 config/trace-context  native W3C trace-context opt-in (see "Trace context propagation" below)
 config/turnend-churn-absorb  pane-churn wake absorption opt-in (see "Turn-end pane-churn absorb" below)
 config/repository-policy.json  repository delivery guard opt-in (see "Repository delivery policy" below)
+config/qa-evidence-dir  local QA receipt folder (see "QA evidence folder" below)
 config/cmux-socket-password  optional cmux control-socket password (see docs/cmux-backend.md "Setup")
 config/wedge-alarm  away-mode active-alert directives (see docs/wedge-alarm.md "Channels")
 config/packet-router-inbox  home-local Packet Router destination (see "Packet Router inbox" below)
@@ -193,6 +194,19 @@ Enable one home at a time; each secondmate home has its own setting.
    The digest must show `lock acquired: launch pid` for a launcher-bound session or `lock acquired: native pid` when the adapter binds from the continuing engine.
    Run `bin/fm-lock.sh verify` from that session and confirm it prints a 64-character generation.
 5. If verification fails, stop the session and resolve the failure before any other session starts.
+
+## QA evidence folder
+
+Set the gitignored `config/qa-evidence-dir` to one absolute directory path on a single line.
+When the live GitHub or GitLab body lists an outstanding review condition, the merge requires a pass in this folder for the live head.
+The merge helper uses `python3` to check body conditions and receipts.
+Bodies without review conditions need no QA evidence configuration.
+
+Put each receipt in a regular `qa-*.md` file directly inside the folder.
+Include the exact pull request or merge request URL, `Reviewer: QA Engineer`, `Head reviewed:` with the full commit SHA, and `Verdict: PASS`.
+The fields can be Markdown list items with bold or inline code around their values.
+A matching receipt with any other verdict blocks the merge, even when there is also a pass.
+See the [merge helper](../bin/fm-pr-merge.sh) for the attended waiver.
 
 ## Repository delivery policy (config/repository-policy.json)
 
