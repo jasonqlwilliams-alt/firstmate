@@ -345,6 +345,26 @@ jq -e '
   || fail "fleet snapshot did not consume the published local ledger: $(jq -c '.secondmate_current.records[0]' "$TMP_ROOT/parent-snapshot.json")"
 pass "fleet snapshot consumes the published local ledger by default"
 
+legacy_orphan="$HOME_DIR/state/.home-summary.json.orphan"
+legacy_lock="$HOME_DIR/state/.home-summary-refresh.lock"
+touch "$legacy_orphan" || fail "could not seed the orphaned publication file"
+mkdir "$legacy_lock.owner.dead" "$legacy_lock.owner.live" \
+  || fail "could not seed the detached refresh lock owners"
+dead_pid=$(bash -c 'printf "%s\n" "$$"')
+printf '%s\n' "$dead_pid" > "$legacy_lock.owner.dead/pid"
+printf '%s\n' "$$" > "$legacy_lock.owner.live/pid"
+run_writer "$NOW_ONE" "$EPOCH_ONE" || fail "refresh failed with legacy orphans present"
+[[ ! -e "$legacy_orphan" && ! -e "$legacy_lock.owner.dead" ]] \
+  || fail "successful refresh left eligible orphans behind"
+[ -f "$legacy_lock.owner.live/pid" ] || fail "successful refresh removed a live owner"
+jq -e --arg now "$NOW_ONE" --argjson epoch "$EPOCH_ONE" '
+  .generated == $now and .generated_epoch == $epoch
+' "$HOME_DIR/state/home-summary.json" >/dev/null \
+  || fail "refresh did not publish the new ledger after sweeping orphans"
+rm -f "$legacy_lock.owner.live/pid"
+rmdir "$legacy_lock.owner.live"
+pass "successful refresh publishes and sweeps legacy orphans"
+
 # Restore the established ledger, then stop a real writer while its real producer
 # is blocked in a current-state read. The prior ledger must remain byte-identical
 # and valid because no partial producer output is ever published at its path.
@@ -401,6 +421,10 @@ jq -e . "$HOME_DIR/state/home-summary.json" >/dev/null \
   || fail "killing the writer exposed invalid JSON at the ledger path"
 cmp -s "$TMP_ROOT/prior-ledger.json" "$HOME_DIR/state/home-summary.json" \
   || fail "killing the writer replaced the prior complete ledger"
+for leaked in "$HOME_DIR/state"/.home-summary.json.* "$HOME_DIR/state"/.home-summary-error.* \
+  "$HOME_DIR/state"/.home-summary-refresh.lock{,.owner.*}; do
+  [[ ! -e "$leaked" && ! -L "$leaked" ]] || fail "killed refresh left ${leaked##*/}"
+done
 
 # Observe the ledger continuously through one successful replacement. Every read
 # must parse, and the final document must be the newly computed complete summary.
@@ -429,6 +453,53 @@ jq -e --arg now "$NOW_THREE" --argjson epoch "$EPOCH_THREE" '
 ' "$HOME_DIR/state/home-summary.json" >/dev/null \
   || fail "the successful replacement did not publish the new complete document"
 pass "writer kill and replacement preserve an atomic JSON ledger"
+
+# Interrupt recovery just after the primary unlink, leaving only the recovery
+# mutex. Each caller must publish a new ledger on its first retry.
+RECOVERY_BIN="$TMP_ROOT/recovery-bin"
+recovery_lock="$HOME_DIR/state/.home-summary-refresh.lock"
+REAL_RM=$(command -v rm)
+mkdir "$RECOVERY_BIN" || fail "could not create the recovery fixture bin"
+cat > "$RECOVERY_BIN/rm" <<'SH'
+#!/usr/bin/env bash
+"$FM_TEST_REAL_RM" "$@" || exit $?
+if [ "${!#}" = "$FM_TEST_RECOVERY_LOCK" ] && [ -L "$FM_TEST_RECOVERY_LOCK.steal" ]; then
+  kill -KILL "$PPID"
+fi
+SH
+chmod +x "$RECOVERY_BIN/rm"
+for idle_only in 1 0; do
+  mkdir "$recovery_lock.owner.stale" || fail "could not seed the stale primary lock"
+  printf '%s\n' "$dead_pid" > "$recovery_lock.owner.stale/pid"
+  ln -s "$recovery_lock.owner.stale" "$recovery_lock" || fail "could not link the stale primary lock"
+  interrupted_rc=0
+  PATH="$RECOVERY_BIN:$PATH" FM_TEST_REAL_RM="$REAL_RM" \
+    FM_TEST_RECOVERY_LOCK="$recovery_lock" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$HOME_DIR" \
+    "$WRITER" --_sweep-orphans 1.2.3 || interrupted_rc=$?
+  steal_owner=$(readlink "$recovery_lock.steal") || fail "recovery did not leave a .steal lock"
+  recovery_pid=$(cat "$steal_owner/pid") || fail "recovery did not record its owner"
+  if [ "$interrupted_rc" -ne 137 ] || [ -L "$recovery_lock" ] || kill -0 "$recovery_pid" 2>/dev/null; then
+    fail "recovery was not interrupted after unlinking the primary lock"
+  fi
+
+  retry_flag=
+  retry_epoch=$EPOCH_TWO
+  retry_now=$NOW_TWO
+  if [ "$idle_only" -eq 1 ]; then
+    retry_flag=--best-effort
+    retry_epoch=$EPOCH_ONE
+    retry_now=$NOW_ONE
+  fi
+  FM_HOME_SUMMARY_IF_IDLE="$idle_only" FM_HOME_SUMMARY_TIMEOUT=5 \
+    run_writer "$retry_now" "$retry_epoch" ${retry_flag:+"$retry_flag"} \
+    || fail "retry failed after interrupted lock recovery (idle-only=$idle_only)"
+  jq -e --argjson epoch "$retry_epoch" '.generated_epoch == $epoch' \
+    "$HOME_DIR/state/home-summary.json" >/dev/null \
+    || fail "retry did not publish after interrupted lock recovery (idle-only=$idle_only)"
+  [[ ! -L "$recovery_lock.steal" && ! -e "$steal_owner" ]] \
+    || fail "retry left the abandoned recovery lock or owner directory"
+done
+pass "idle-only and direct refresh recover an abandoned .steal lock"
 
 # Best-effort mode is the contract used by every lifecycle trigger. A failed
 # producer records the failure and returns success without touching the ledger.
@@ -466,6 +537,8 @@ while [ ! -e "$LOCK_MARKER" ] && [ "$i" -lt 100 ]; do
   i=$((i + 1))
 done
 [ -e "$LOCK_MARKER" ] || fail "could not hold the publication lock for timeout coverage"
+held_owner=$(readlink "$HOME_DIR/state/.home-summary-refresh.lock")
+touch "$HOME_DIR/state/.home-summary.json.held"
 started=$(date +%s)
 PATH="$FAKEBIN:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$HOME_DIR" \
   FM_HOME_SUMMARY_TIMEOUT=1 "$WRITER" --best-effort \
@@ -477,10 +550,79 @@ PATH="$FAKEBIN:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$HOME_DIR" \
   || fail "repeated lock timeout changed the best-effort caller result"
 [ "$(grep -c 'refresh exceeded its 1-second deadline' "$HOME_DIR/state/.home-summary-refresh.log" 2>/dev/null || true)" -ge 2 ] \
   || fail "repeated publication lock timeouts vanished from failure reporting"
+[ "$(readlink "$HOME_DIR/state/.home-summary-refresh.lock")" = "$held_owner" ] \
+  && [ -d "$held_owner" ] && [ -f "$HOME_DIR/state/.home-summary.json.held" ] \
+  || fail "cleanup disturbed a live refresh's lock or temporary file"
 kill "$LOCK_HOLDER_PID" >/dev/null 2>&1 || true
 wait "$LOCK_HOLDER_PID" >/dev/null 2>&1 || true
 LOCK_HOLDER_PID=
 pass "best-effort refresh bounds publication lock acquisition"
+
+# A producer that ignores TERM can hold the worker in a foreground command
+# until the deadline monitor kills the whole group.
+TIMEOUT_HOME="$TMP_ROOT/timeout-home"
+timeout_state="$TIMEOUT_HOME/state"
+timeout_lock="$timeout_state/.home-summary-refresh.lock"
+mkdir -p "$TIMEOUT_HOME/bin" "$timeout_state"
+for script in fm-home-summary-refresh.sh fm-timeout-lib.sh fm-wake-lib.sh fm-session-lock-record-lib.sh; do
+  cp "$ROOT/bin/$script" "$TIMEOUT_HOME/bin/"
+done
+cat > "$TIMEOUT_HOME/bin/fm-fleet-snapshot.sh" <<'SH'
+#!/usr/bin/env bash
+set -e
+trap '' TERM
+state=$FM_STATE_OVERRIDE
+lock="$state/.home-summary-refresh.lock"
+touch "$state/.home-summary.json.orphan" "$state/.home-summary-error.orphan"
+mkdir "$lock".owner.{dead,old}
+dead_pid=$(bash -c 'printf "%s\n" "$$"')
+printf '%s\n' "$dead_pid" > "$lock.owner.dead/pid"
+touch -t 200001010000 "$lock.owner.old"
+printf 'partial producer output\n'
+printf 'partial diagnostic\n' >&2
+touch "$FM_HOME/producer-started"
+exec sleep 30
+SH
+chmod +x "$TIMEOUT_HOME/bin/fm-fleet-snapshot.sh"
+cp "$HOME_DIR/state/home-summary.json" "$timeout_state/home-summary.json"
+touch "$timeout_state/.home-summary-refresh.log"
+for prefix in .home-summary.json .home-summary-error; do
+  printf 'keep\n' > "$timeout_state/$prefix.nonempty"
+  ln -s "$timeout_state/.home-summary-refresh.log" "$timeout_state/$prefix.link"
+done
+mkdir "$timeout_lock".owner.{fresh,live} "$timeout_lock.steal.owner.old"
+ln -s "$timeout_lock.owner.live" "$timeout_lock.owner.link"
+printf '%s\n' "$$" > "$timeout_lock.owner.live/pid"
+touch -t 200001010000 "$timeout_lock.steal.owner.old"
+
+timeout_rc=0
+FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$TIMEOUT_HOME" FM_HOME_SUMMARY_TIMEOUT=2 \
+  FM_LOCK_STALE_AFTER=30 "$TIMEOUT_HOME/bin/fm-home-summary-refresh.sh" \
+  2>"$TMP_ROOT/producer-timeout.err" || timeout_rc=$?
+[ -f "$TIMEOUT_HOME/producer-started" ] && [ "$timeout_rc" -eq 124 ] \
+  || fail "the fixture producer did not run to the deadline (exit $timeout_rc)"
+grep -F 'refresh exceeded its 2-second deadline' "$TMP_ROOT/producer-timeout.err" >/dev/null \
+  || fail "cleanup changed the deadline diagnostic"
+cmp -s "$HOME_DIR/state/home-summary.json" "$timeout_state/home-summary.json" \
+  || fail "timed-out producer changed the prior ledger"
+for leaked in "$timeout_state"/.home-summary{.json,-error}.orphan \
+  "$timeout_lock"{,.owner.dead,.owner.old}; do
+  [[ ! -e "$leaked" && ! -L "$leaked" ]] || fail "deadline cleanup left ${leaked##*/}"
+done
+for retained in "$timeout_state"/.home-summary{.json,-error}.{nonempty,link} \
+  "$timeout_state/.home-summary-refresh.log" "$timeout_lock".owner.{fresh,live,link} \
+  "$timeout_lock.steal.owner.old"; do
+  [ -e "$retained" ] || fail "deadline cleanup removed ${retained##*/}"
+done
+[ -s "$timeout_state/.home-summary-error.nonempty" ] && [ -L "$timeout_state/.home-summary-error.link" ] \
+  || fail "deadline cleanup changed the retained diagnostic artifacts"
+payloads=("$timeout_state"/.home-summary.json.*)
+[ "${#payloads[@]}" -eq 2 ] || fail "deadline cleanup left an extra publication file"
+diagnostics=("$timeout_state"/.home-summary-error.*)
+[ "${#diagnostics[@]}" -eq 2 ] || fail "deadline cleanup left an extra diagnostic file"
+owners=("$timeout_lock".owner.*)
+[ "${#owners[@]}" -eq 3 ] || fail "deadline cleanup left an extra refresh lock owner"
+pass "producer deadline cleans this run and only eligible orphans"
 
 HANGBIN="$TMP_ROOT/hangbin"
 REAL_JQ=$(command -v jq)

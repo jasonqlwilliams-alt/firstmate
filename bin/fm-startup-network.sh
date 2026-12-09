@@ -117,7 +117,12 @@
 #                             and the wake decision.
 #
 # Reconciliation and network sweeps share FM_STARTUP_NETWORK_TIMEOUT (default
-# 120s). Home-summary publication has its own FM_HOME_SUMMARY_TIMEOUT bound.
+# 120s). See fm-home-summary-refresh.sh --help for the FM_HOME_SUMMARY_TIMEOUT
+# worker deadline and the separate failure cleanup deadline.
+# For a launch-bound continuing session, the aggregate sweep deadline includes
+# time for the summary worker, failure cleanup, and its termination grace.
+# The separate network budget starts after the summary attempt. Startup-only
+# runs within the network timeout capped by the time remaining for startup.
 # A finished timeout is reported as an actionable NETWORK_CHECKS: line.
 # bin/fm-timeout-lib.sh remains the single owner of bounded execution.
 set -u
@@ -501,7 +506,8 @@ run_sweeps() {  # <lock-pid> <owner-generation> <sweep-budget>
   if [ "$FM_SESSION_OWNER_KIND" = startup ]; then
     fm_lock_try_acquire "$claim" startup-network || return 75
   else
-    deadline=$((budget + $(summary_budget) + 2))
+    # Reserve 10 seconds for failed summary cleanup plus the timeout's kill grace.
+    deadline=$((budget + $(summary_budget) + 2 + 10 + 1))
     reap_mode=(--deadline-only)
     until fm_lock_try_acquire "$claim" startup-network; do
       [ "$((SECONDS - began))" -lt "$deadline" ] || return 124

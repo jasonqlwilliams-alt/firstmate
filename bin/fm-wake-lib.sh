@@ -1113,9 +1113,23 @@ fm_lock_try_acquire() {
     return 0
   fi
 
-  # Removal can race creation, and a deleted working directory still passes
-  # the parent check for relative paths. There is no absent lock to reclaim.
-  [ -e "$lockdir" ] || [ -L "$lockdir" ] || return 1
+  steal="$lockdir.steal"
+  if [ ! -e "$lockdir" ] && [ ! -L "$lockdir" ]; then
+    # Recovery can die after unlinking the primary but before releasing .steal.
+    # Acquire that mutex through the ordinary stale-owner checks before retrying.
+    [ -e "$steal" ] || [ -L "$steal" ] || return 1
+    rc=1
+    if fm_lock_try_acquire "$steal"; then
+      fm_lock_try_create "$lockdir" "$FM_LOCK_OWNER_DIR" "$mode" && rc=0
+      fm_lock_release "$steal"
+    fi
+    # The recovered owner belonged to .steal, so omit it from the primary result.
+    FM_LOCK_RECOVERED_PID=
+    if [ "$rc" -ne 0 ]; then
+      FM_LOCK_HELD_PID=$(cat "$lockdir/pid" 2>/dev/null || true)
+    fi
+    return "$rc"
+  fi
   if [ "$mode" = same-owner ] && [ -L "$lockdir" ]; then
     primary_owner=$(fm_lock_link_owner "$lockdir") || return 1
   fi
@@ -1147,7 +1161,6 @@ fm_lock_try_acquire() {
     return 1
   fi
 
-  steal="$lockdir.steal"
   if ! fm_lock_try_acquire "$steal"; then
     FM_LOCK_HELD_PID=$(cat "$lockdir/pid" 2>/dev/null || true)
     FM_LOCK_OWNER_DIR=

@@ -42,12 +42,14 @@ The `resume`, `reload`, and `fork` nudge is suppressed only when the hook can ve
 ## Runtime bound
 
 The run tier blocks either hook-driven session initialization or Pi's first provider preflight while the digest runs, so `bin/fm-session-start.sh` bounds itself rather than betting on an unbounded prerequisite.
-In a continuing session, the separately bounded stage owned by `bin/fm-startup-network.sh` keeps external-network calls off the digest's blocking path.
+In a continuing session, the deferred stage keeps external-network calls off the digest's blocking path.
+See [`bin/fm-startup-network.sh --help`](../bin/fm-startup-network.sh) for the stage deadlines.
 What remains is still not individually bounded - tool version probes, the backlog listing, and the per-task endpoint reads are all local but unbounded subprocesses - so the whole digest runs as one bounded child, default 120s via `FM_SESSION_START_TIMEOUT`.
 The shared timeout owner falls back to a pure-Bash process-group watchdog when timeout, gtimeout, and perl are unavailable, so no supported host runs the digest unbounded.
 Because the child streams into the native transport as it runs, everything emitted before the bound was hit is retained for delivery; the parent then prints a `STARTUP TRUNCATED` banner naming the stage that did not finish and the stages that were therefore never emitted, and still exits 0.
 The registered hook timeouts sit above that budget so the harness never preempts the banner.
-The deferred startup stage runs in its own process group; a locked start publishes the home summary there under its own `FM_HOME_SUMMARY_TIMEOUT` bound before the separately bounded network checks and inactive-outcome scan.
+The deferred startup stage runs in its own process group and, on a locked start, attempts to publish the home summary before the separately bounded network checks and inactive-outcome scan.
+See [`bin/fm-home-summary-refresh.sh --help`](../bin/fm-home-summary-refresh.sh) for the `FM_HOME_SUMMARY_TIMEOUT` worker deadline and the separate failure cleanup deadline.
 A truncated digest neither kills that work nor orphans unbounded network work.
 See [launch-bound ownership](configuration.md#launch-bound-session-ownership-configsession-lock-owner) for the standalone startup path.
 

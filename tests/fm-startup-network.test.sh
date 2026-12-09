@@ -1401,7 +1401,7 @@ test_startup_only_group_timeout_preserves_claim() {
 test_continuing_sweep_cannot_outlive_its_claim() {
   local rec home root log daemon daemon_state deadline summary_sleep summary_limit clone object i budget began elapsed herdr_pid_file
   local scan_failure claim_owner command output rc attempts contender failure base_home attempts_file reason survivor rollback
-  local cases=(inner outer fleet fleet-tight fleet-stopped fleet-stubborn fleet-orphan fleet-clean-scan fleet-initial-scan)
+  local cases=(inner outer long-summary fleet fleet-tight fleet-stopped fleet-stubborn fleet-orphan fleet-clean-scan fleet-initial-scan)
   rec=$(new_world continuing-sweep-claim)
   IFS='|' read -r home root log <<< "$rec"
   mkdir -p "$home/config"
@@ -1608,6 +1608,12 @@ JS
       rollback=1
     fi
     if [ "$deadline" = outer ]; then
+      summary_sleep=18
+      summary_limit=1
+      budget=10
+      [ ! -x "$root/bin/herdr" ] || herdr_pid_file="$home/herdr-pid"
+    elif [ "$deadline" = long-summary ]; then
+      # Model a one-second refresh followed by seven seconds of failure cleanup.
       summary_sleep=8
       summary_limit=1
       budget=10
@@ -1723,6 +1729,10 @@ JS
       [ "$elapsed" -ge "$((budget + 1))" ] &&
         [ "$elapsed" -lt "$((summary_sleep + budget))" ] \
         || fail "successor acquired after ${elapsed}s, outside the aggregate deadline window"
+    elif [ "$deadline" = long-summary ]; then
+      [ "$elapsed" -ge "$((summary_sleep + budget - 1))" ] &&
+        [ "$elapsed" -le "$((summary_sleep + budget + 5))" ] \
+        || fail "successor acquired after ${elapsed}s, outside the network deadline window after summary cleanup"
     elif [[ "$deadline" != fleet* ]]; then
       [ "$elapsed" -ge "$budget" ] && [ "$elapsed" -le "$((budget + 5))" ] \
         || fail "successor acquired after ${elapsed}s, outside the $deadline network deadline window"
