@@ -2374,13 +2374,16 @@ BODY
   [ -z "$(glab_merge_line "$case_dir/glab.log")" ] || fail "GitLab merged with a failed pipeline"
 
   write_mr_json "$case_dir/mr.json"
-  printf '\033QA Engineer sign-off is pending.\nUntil we automated QA, we collected logs manually.\n%s\n' "$path_condition" |
+  printf '\033QA\tEngineer sign-off is pending.\nUntil we automated QA, we collected logs manually.\n%s\n' "$path_condition" |
     write_qa_body "$case_dir/mr.json" description
   printf '%s\n' "$case_dir/missing" > "$config"
   rc=0
   run_pr_merge "$case_dir" task-x1 "$MR_URL" --attended-override \
     > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
   expect_code 1 "$rc" "forge flag permission does not waive missing QA"
+  assert_grep 'QA or review mention: "QA Engineer sign-off is pending."' "$case_dir/stderr" \
+    "GitLab refusal lost the tab separator"
+  assert_no_grep $'\033' "$case_dir/stderr" "GitLab refusal printed a body control character"
   assert_grep "QA or review mention: \"$path_condition\"" "$case_dir/stderr" \
     "GitLab refusal changed the literal report path"
   grep -qF 'evidence folder is missing or unreadable' "$case_dir/stderr" || fail "missing folder was omitted"
@@ -2624,10 +2627,14 @@ test_qa_normalizes_formatted_mentions() {
   case_dir=$(make_case github-qa-formatted-mentions)
   add_gh_mocks "$case_dir" "$MR_HEAD"
   for body in $'Independent sign\noff is pending.' $'Independent sign-\noff is pending.' \
+    $'Independent sign\xE2\x80\x90off is pending.' $'Independent sign\xE2\x80\x91off is pending.' \
+    $'Independent sign\xE2\x80\x93off is pending.' $'Independent sign\xE2\x80\x94off is pending.' \
+    $'Independent sign\xC2\xA0off is pending.' $'QA\tsign-off is pending.' \
     'Independent re**view** is required.' 'Independent `Q`~~A~~ is pending.' \
     'QA_pending' 'https://example.invalid/review_results/' \
     'QA must compare reports/qa_baseline.json before merge.'; do
     expected=${body//$'\n'/ }
+    expected=${expected//$'\t'/ }
     printf '%s\n' "$body" | write_qa_body "$case_dir/github-view.json" body
     rc=0
     run_pr_merge "$case_dir" task-x1 "$url" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?

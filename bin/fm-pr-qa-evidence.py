@@ -33,17 +33,17 @@ def printable(text):
 
 
 def review_mentions(lines):
-    without_markup = [re.sub(r"[*_~`]", "", line) for line in lines]
+    text = "\n".join(printable(" ".join(line.split())) for line in lines)
+    text = "".join("-" if unicodedata.category(char) == "Pd" else char for char in text)
     excerpts = set()
-    for view in (lines, without_markup):
-        text = "\n".join(printable(" ".join(line.split())) for line in view)
-        line_starts = [0, *(newline.end() for newline in re.finditer("\n", text))]
-        for match in REVIEW.finditer(text):
+    for view in (text, re.sub(r"[*_~`]", "", text)):
+        line_starts = [0, *(newline.end() for newline in re.finditer("\n", view))]
+        for match in REVIEW.finditer(view):
             start = bisect_right(line_starts, match.start()) - 1
             end = bisect_right(line_starts, match.end() - 1)
             excerpts.add((start, end))
     for start, end in sorted(excerpts):
-        yield printable(" ".join(lines[start:end]))
+        yield printable(" ".join(lines[start:end]).replace("\t", " "))
 
 
 def evidence_folder(config):
