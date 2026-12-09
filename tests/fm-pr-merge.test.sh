@@ -2127,7 +2127,7 @@ write_qa_body() {
 }
 
 test_qa_conditions_and_receipts() {
-  local case_dir url=https://github.com/example/repo/pull/12 head=$MR_HEAD evidence rc=0 line
+  local case_dir url=https://github.com/example/repo/pull/12 head=$MR_HEAD evidence rc=0 line field
   case_dir=$(make_case github-qa-conditions)
   add_gh_mocks "$case_dir" "$head"
   write_qa_body "$case_dir/github-view.json" body <<'BODY'
@@ -2201,6 +2201,27 @@ BODY
   assert_grep 'qa-code-verdict.md: missing field Verdict' "$case_dir/stderr" \
     "QA refusal treated a code verdict as an overall verdict"
   rm "$evidence/qa-code-verdict.md"
+
+  for field in Reviewer 'Head reviewed' Verdict; do
+    {
+      printf 'PR: %s\n' "$url"
+      for line in 'Reviewer: QA Engineer' "Head reviewed: $head" 'Verdict: PASS'; do
+        if [ "${line%%:*}" = "$field" ]; then
+          printf -- '- [ ] %s\n' "$line"
+        else
+          printf -- '- %s\n' "$line"
+        fi
+      done
+    } > "$evidence/qa-checkbox.md"
+    rc=0
+    run_pr_merge "$case_dir" task-x1 "$url" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+    expect_code 1 "$rc" "a checkbox cannot supply the receipt field $field"
+    assert_grep "qa-checkbox.md: missing field $field" "$case_dir/stderr" \
+      "QA refusal did not identify the missing receipt field $field"
+    assert_no_grep 'pr merge ' "$case_dir/gh.log" "GitHub merged with a checkbox receipt field"
+  done
+  rm "$evidence/qa-checkbox.md"
+
   cat > "$evidence/qa-pass.md" <<EOF
 - Pull request: [example]($url)
 - **Reviewer:** **QA Engineer**
@@ -2394,33 +2415,85 @@ test_qa_markdown_checkboxes() {
   pass "fm-pr-merge skips checked review items and standalone pipeline summaries"
 }
 
-test_qa_fence_ends_with_blockquote() {
-  local case_dir url=https://github.com/example/repo/pull/12 rc=0
-  case_dir=$(make_case github-qa-quoted-fence)
-  add_gh_mocks "$case_dir" "$MR_HEAD"
-  write_qa_body "$case_dir/github-view.json" body <<'BODY'
+test_qa_fence_ends_with_container() {
+  local case_dir url=https://github.com/example/repo/pull/12 rc container
+  for container in quote quoted-list list-continuation; do
+    case_dir=$(make_case "github-qa-fence-$container")
+    add_gh_mocks "$case_dir" "$MR_HEAD"
+    case "$container" in
+      quote)
+        write_qa_body "$case_dir/github-view.json" body <<'BODY'
 > ```text
 > Example transcript
 
 Independent QA is pending.
 BODY
-  run_pr_merge "$case_dir" task-x1 "$url" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
-  expect_code 1 "$rc" "an unclosed quoted fence must not hide the pending condition after the quote"
-  assert_grep 'outstanding review condition: "Independent QA is pending."' "$case_dir/stderr" \
-    "QA refusal omitted the condition after the blockquote"
-  assert_no_grep 'pr merge ' "$case_dir/gh.log" "GitHub merged with pending QA after a blockquote"
-  pass "fm-pr-merge checks conditions after a blockquote with an unclosed fence"
+        ;;
+      quoted-list)
+        write_qa_body "$case_dir/github-view.json" body <<'BODY'
+> - ```text
+>   - Example QA is pending.
+> - Independent QA is pending.
+BODY
+        ;;
+      list-continuation)
+        write_qa_body "$case_dir/github-view.json" body <<'BODY'
+1. Example transcript
+   ~~~text
+   - Example QA is pending.
+2. Independent QA is pending.
+BODY
+        ;;
+    esac
+    rc=0
+    run_pr_merge "$case_dir" task-x1 "$url" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+    expect_code 1 "$rc" "an unclosed fence in $container must leave the later condition visible"
+    assert_grep 'outstanding review condition: "Independent QA is pending."' "$case_dir/stderr" \
+      "QA refusal omitted the condition after the fence in $container"
+    assert_no_grep 'Example QA is pending' "$case_dir/stderr" "QA refusal included fenced content"
+    assert_no_grep 'pr merge ' "$case_dir/gh.log" "GitHub merged with pending QA after a fence in $container"
+  done
+  pass "fm-pr-merge checks conditions after an unclosed fence's container ends"
 }
 
 test_qa_not_required_before_merge() {
-  local case_dir url=https://github.com/example/repo/pull/12
+  local case_dir url=https://github.com/example/repo/pull/12 rc=0
+  local owed='QA is not only required before merge but must pass on the final head.'
   case_dir=$(make_case github-qa-not-required)
   add_gh_mocks "$case_dir" "$MR_HEAD"
-  printf '%s\n' 'QA is not required before merge.' | write_qa_body "$case_dir/github-view.json" body
+  printf '%s\n' "$owed" | write_qa_body "$case_dir/github-view.json" body
+  run_pr_merge "$case_dir" task-x1 "$url" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 1 "$rc" "an emphatic QA requirement still needs evidence"
+  grep -qF "outstanding review condition: \"$owed\"" "$case_dir/stderr" ||
+    fail "QA refusal omitted the emphatic requirement"
+  assert_no_grep 'pr merge ' "$case_dir/gh.log" "GitHub merged with an emphatic QA requirement"
+
+  printf '%s\n' 'QA is not required before merge.' 'QA is not required prior to merge.' |
+    write_qa_body "$case_dir/github-view.json" body
   run_pr_merge "$case_dir" task-x1 "$url" > "$case_dir/stdout" 2> "$case_dir/stderr" ||
     fail "explicitly unnecessary QA should allow the merge: $(cat "$case_dir/stderr")"
   assert_logged_gh_merge "$case_dir" 12 example/repo --squash
   pass "fm-pr-merge treats QA explicitly unneeded before merge as settled"
+}
+
+test_qa_pipeline_summary_preserves_conditions() {
+  local case_dir url=https://github.com/example/repo/pull/12 rc condition prefix
+  case_dir=$(make_case github-qa-pipeline-summary)
+  add_gh_mocks "$case_dir" "$MR_HEAD"
+  for condition in 'Independent QA is required before merge.' 'Review step: Captain review is pending.'; do
+    prefix=
+    if [ "$condition" = 'Independent QA is required before merge.' ]; then
+      prefix=$'Review step: Clean Codex review pending\n'
+    fi
+    printf '%s%s\n' "$prefix" "$condition" | write_qa_body "$case_dir/github-view.json" body
+    rc=0
+    run_pr_merge "$case_dir" task-x1 "$url" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+    expect_code 1 "$rc" "a review-step summary cannot waive a QA condition"
+    grep -qF "outstanding review condition: \"$condition\"" "$case_dir/stderr" ||
+      fail "QA refusal omitted $condition"
+    assert_no_grep 'pr merge ' "$case_dir/gh.log" "GitHub merged despite $condition"
+  done
+  pass "fm-pr-merge distinguishes the pipeline summary from outstanding conditions"
 }
 
 test_qa_gitlab_null_description() {
@@ -2439,8 +2512,9 @@ test_qa_gitlab_null_description() {
   pass "fm-pr-merge accepts an explicit null GitLab description as empty"
 }
 
-test_qa_fence_ends_with_blockquote
+test_qa_fence_ends_with_container
 test_qa_not_required_before_merge
+test_qa_pipeline_summary_preserves_conditions
 test_qa_gitlab_null_description
 test_qa_conditions_and_receipts
 test_qa_skips_non_conditions

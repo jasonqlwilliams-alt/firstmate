@@ -16,12 +16,15 @@ import unicodedata
 
 
 PATTERN = "qa-*.md"
-LIST_MARKER = re.compile(r"^\s*(?:[-+*]|\d+[.)])\s+(?:\[([ xX])\]\s+)?")
+LIST_MARKER = re.compile(r"^\s*(?:[-+*]|\d+[.)])\s+")
+CHECKBOX = re.compile(r"^\[([ xX])\]\s+")
+QUOTE_MARKER = re.compile(r"[ \t]*>[ \t]?")
 HEADING = re.compile(r"^#{1,6}(?:\s+|$)")
 FENCE = re.compile(r"^(`{3,}(?=[^`]*$)|~{3,})(.*)$")
 INLINE_CODE_OR_COMMENT = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|<!--")
 TABLE_RULE = re.compile(r"^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?\s*$")
 UNTIL_REVIEW = r"\buntil\b[^,]*\b(?:qa|review|sign[ -]off)\b"
+MERGE_TIMING = r"(?:before (?:the )?merg(?:e|ing)|prior to (?:the )?merge)"
 REVIEW = re.compile(
     r"\b(?:qa|sign[ -]off|re-review)\b"
     r"|\b(?:independent|human|captain|peer|manual|owner|clean)(?:\s+\w+){0,2}\s+review\b"
@@ -33,20 +36,24 @@ REVIEW = re.compile(
 )
 OWED = re.compile(
     r"\b(?:awaits?|awaiting|waits? for|waiting for|pending|requir(?:e|es|ed|ing)"
-    r"|need(?:s|ed)?|before (?:the )?merg(?:e|ing)|prior to (?:the )?merge)\b"
+    rf"|need(?:s|ed)?|{MERGE_TIMING})\b"
     rf"|{UNTIL_REVIEW}",
     re.IGNORECASE,
 )
 SETTLED = re.compile(
-    r"\b(?:(?:not|no longer)\s+(?:\w+\s+)?(?:required|needed|pending|awaited)"
+    r"\b(?:(?:not|no longer)\s+(?:required|needed|pending|awaited)"
     r"|no\s+(?:\w+\s+){0,4}(?:review|qa|sign[ -]off)\s+(?:is\s+)?(?:required|needed)"
-    r"|has passed|passed)\b(?:\s+before (?:the )?merg(?:e|ing)\b)?"
+    rf"|has passed|passed)\b(?:\s+{MERGE_TIMING}\b)?"
     r"|\b(?:is complete|already (?:completed?|approved|signed off)|has signed off)\b"
     r"|\b(?:was|were)\s+(?:still\s+)?(?:pending|required|needed)\b",
     re.IGNORECASE,
 )
 REVIEW_STATUS = re.compile(r"review\s*:\s*(pending|pass(?:ed)?|complete[d]?|fail(?:ed)?|skip(?:ped)?)[.!?]?",
                            re.IGNORECASE)
+PIPELINE_SUMMARY = re.compile(
+    r"^review\s+step\s*:\s*clean\s+codex\s+review\s+pending(?:;\s*|[.!?]?$)",
+    re.IGNORECASE,
+)
 FIELD = re.compile(r"^(?P<bold>\*\*|__)?(Reviewer|Head reviewed|Verdict)"
                    r"(?:(?P=bold):|:(?P=bold)|:)(.*)$")
 URL = re.compile(r"https://[^\s<>()\[\]`*\"']+")
@@ -61,22 +68,43 @@ def markdown_lines(body):
     in_comment = False
     fence = ""
     fence_quote_depth = 0
+    fence_list_indent = 0
+    list_quote_depth = 0
+    list_indents = []
     for raw in body.splitlines():
-        quote = re.match(r"^(?:\s*>\s*)+", raw)
-        quote_depth = quote[0].count(">") if quote else 0
-        line = raw[quote.end():] if quote else raw
-        if fence and quote_depth < fence_quote_depth:
-            fence = ""
-        marker = FENCE.match(LIST_MARKER.sub("", line, count=1).lstrip())
-        if fence:
-            if quote_depth == fence_quote_depth and marker and marker[1].startswith(fence) and not marker[2].strip():
-                fence = ""
-            continue
-        if not in_comment and marker:
-            fence = marker[1]
-            fence_quote_depth = quote_depth
-            yield ""
-            continue
+        quote_ends = [0]
+        while quote := QUOTE_MARKER.match(raw, quote_ends[-1]):
+            quote_ends.append(quote.end())
+        quote_depth = len(quote_ends) - 1
+        if fence and quote_depth >= fence_quote_depth:
+            content = raw[quote_ends[fence_quote_depth]:].expandtabs(4)
+            if not content.strip() or content.startswith(" " * fence_list_indent):
+                marker = FENCE.match(content.lstrip())
+                if marker and marker[1].startswith(fence) and not marker[2].strip():
+                    fence = ""
+                continue
+        fence = ""
+
+        line = raw[quote_ends[-1]:]
+        if quote_depth != list_quote_depth:
+            list_quote_depth = quote_depth
+            list_indents.clear()
+        if not in_comment:
+            expanded = line.expandtabs(4)
+            if expanded.strip():
+                indent = len(expanded) - len(expanded.lstrip(" "))
+                while list_indents and indent < list_indents[-1]:
+                    list_indents.pop()
+            item = LIST_MARKER.match(expanded)
+            if item:
+                list_indents.append(item.end())
+            marker = FENCE.match((expanded[item.end():] if item else expanded).lstrip())
+            if marker:
+                fence = marker[1]
+                fence_quote_depth = quote_depth
+                fence_list_indent = list_indents[-1] if list_indents else 0
+                yield ""
+                continue
 
         visible = []
         while line:
@@ -120,8 +148,9 @@ def prose_blocks(body):
             and re.fullmatch(r"\s*(?:=+|-+)\s*", lines[index + 1])
         )
         item = LIST_MARKER.match(line)
-        if paragraph and (heading or item or not line or setext):
-            yield " ".join(paragraph), False, checkbox
+        if heading or item or not line or setext:
+            if paragraph:
+                yield " ".join(paragraph), False, checkbox
             paragraph = []
             checkbox = None
         if heading:
@@ -130,10 +159,19 @@ def prose_blocks(body):
             yield line, True, None
         elif line:
             if item:
-                checkbox = item[1]
-            paragraph.append(line[item.end():] if item else line)
+                line = line[item.end():]
+                task = CHECKBOX.match(line)
+                if task:
+                    checkbox = task[1]
+                    line = line[task.end():]
+            if not PIPELINE_SUMMARY.fullmatch(review_words(line)):
+                paragraph.append(line)
     if paragraph:
         yield " ".join(paragraph), False, checkbox
+
+
+def review_words(text):
+    return re.sub(r"[*_`]", "", text).replace("’", "'")
 
 
 def conditions(body):
@@ -141,8 +179,7 @@ def conditions(body):
         if checkbox in {"x", "X"}:
             continue
         for sentence in re.split(r"(?<=[.!?])\s+", prose):
-            words = re.sub(r"[*_`]", "", sentence).replace("’", "'")
-            words = re.sub(r"^review\s+step\s*:[^;]*(?:;\s*|$)", "", words, flags=re.IGNORECASE)
+            words = PIPELINE_SUMMARY.sub("", review_words(sentence))
             if heading and re.fullmatch(r"for\s+.+(?:'s|s')\s+review[.!]?", words, re.IGNORECASE):
                 yield sentence
                 continue
