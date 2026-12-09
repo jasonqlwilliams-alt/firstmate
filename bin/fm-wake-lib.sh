@@ -54,9 +54,9 @@ fm_session_mutation_allowed() { # <action> [binding-var]
       fm_session_network_worker_owns_claim "$STATE" && exit 0
     else
       case "$action" in
-        fm-wake-drain|fm-branch-outcome-index)
+        (fm-wake-drain|fm-branch-outcome-index)
           fm_afk_daemon_owns_supervision "$STATE" "$PPID" && exit 0 ;;
-        fm-watch)
+        (fm-watch)
           fm_afk_daemon_owns_supervision "$STATE" "$PPID" && exit 4 ;;
       esac
       if fm_session_lock_owned_by_self "$STATE"; then
