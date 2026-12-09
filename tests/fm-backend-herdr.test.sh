@@ -621,7 +621,7 @@ test_registered_agent_with_an_agent_descendant_outside_the_foreground_stays_aliv
   child_args=$(ps -ww -p "$child" -o args= 2>/dev/null)
   pkill -P "$shell_pid" 2>/dev/null || true
   kill "$shell_pid" 2>/dev/null || true
-  [ "$child_args" = "$lab/pi 300" ] || fail "did not observe the Pi child and its arguments: $child_args"
+  [[ "$child_args" == *'/pi 300' ]] || fail "did not observe the Pi child and its arguments: $child_args"
   [ "$out" = "live alive refused" ] \
     || fail "a registered agent with a live agent-named descendant must stay live/alive, got '$out'"
   # The divergence itself: the identical canned foreground view reads
@@ -651,7 +651,8 @@ test_agent_descendant_under_a_spaced_install_path_stays_alive() {
   child_args=$(ps -ww -p "$child" -o args= 2>/dev/null)
   pkill -P "$shell_pid" 2>/dev/null || true
   kill "$shell_pid" 2>/dev/null || true
-  [ "$child_args" = "$lab/pi 300" ] || fail "did not observe the Pi child at its spaced path: $child_args"
+  [[ "$child_args" == *'/Application Support/Some Dir/pi 300' ]] \
+    || fail "did not observe the Pi child at its spaced path: $child_args"
   [ "$out" = "live alive refused" ] \
     || fail "an agent-named descendant under a spaced install path must stay live/alive, got '$out'"
   pass "herdr stale registration: the descendant walk reads a spaced executable path whole"

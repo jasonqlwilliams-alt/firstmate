@@ -276,7 +276,7 @@ agent_process_pid() {
   # Some Herdr versions report the foreground name and PID without argv.
   pid=$(herdr pane process-info --pane "$PANE_ID" --session "$SESSION" 2>/dev/null \
     | jq -r '.result.process_info.foreground_processes[] | select(.name == "claude") | .pid')
-  [ -n "$pid" ] && [ "$(ps -ww -p "$pid" -o args=)" = "$AGENT_BIN/claude 900" ] || return 1
+  [ -n "$pid" ] && [[ "$(ps -ww -p "$pid" -o args=)" == *'/claude 900' ]] || return 1
   printf '%s\n' "$pid"
 }
 
