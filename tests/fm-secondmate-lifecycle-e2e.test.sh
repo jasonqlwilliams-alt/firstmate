@@ -135,9 +135,8 @@ phase_spawn() {
 
 phase_send() {
   : > "$LOG"
-  # The meta window (firstmate:fm-design) must win over a foreign same-named
-  # window returned by list-windows. The recorded endpoint is already live
-  # in the fake inventory from the spawn phase.
+  # Both same-named windows are live after spawn, so the read must look up
+  # the recorded session as well as the window name.
   PATH="$FAKEBIN:$PATH" FM_HOME="$HOME_DIR" \
     FM_FAKE_TMUX_LOG="$LOG" FM_FAKE_TMUX_COMPOSER=codex \
     "$ROOT/bin/fm-send.sh" fm-design 'route this work' >/dev/null 2>&1 \

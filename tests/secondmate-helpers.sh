@@ -10,12 +10,15 @@
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-# A fake tmux (window ops are logged to FM_FAKE_TMUX_LOG, list-windows returns
-# FM_FAKE_TMUX_WINDOW, capture-pane echoes FM_FAKE_TMUX_CAPTURE or models
-# FM_FAKE_TMUX_COMPOSER when set to an agent command) plus a fake
-# treehouse (durable lease of FM_FAKE_TREEHOUSE_HOME, recording the lease holder
-# to FM_FAKE_TREEHOUSE_LEASE_FILE; `return` removes the target and lease unless
-# FM_FAKE_TREEHOUSE_RETURN_FAIL is set). Echoes the fakebin dir.
+# Fake tmux and Treehouse for secondmate suites. Echoes the fakebin directory.
+# The live window inventory starts from FM_FAKE_TMUX_WINDOW or the guarded-close
+# fixture. Creates and closes update that inventory, and lists scope it by session.
+# Set FM_FAKE_TMUX_COMPOSER to claude or codex to read each pane's draft via
+# capture-pane -e. Without it, capture-pane reads FM_FAKE_TMUX_CAPTURE.
+# FM_FAKE_TMUX_LOG records doorbell writes separately from Enter consuming a draft.
+# Treehouse leases FM_FAKE_TREEHOUSE_HOME and records the lease holder in
+# FM_FAKE_TREEHOUSE_LEASE_FILE. `return` removes the target and lease unless
+# FM_FAKE_TREEHOUSE_RETURN_FAIL is set.
 make_fake_tmux() {
   local dir=$1 fakebin capture
   fakebin=$(fm_fakebin "$dir")
