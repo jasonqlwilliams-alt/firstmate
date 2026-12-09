@@ -1477,6 +1477,131 @@ SH
   pass "auto-arm: $mode watcher during a long check sweep preserves singleton and wake delivery"
 )
 
+# One pass over several tasks, each with a status call shorter than the grace
+# window, carries the pass past that window. Every surface that walks tasks with
+# those calls must keep the beacon fresh between them, while a single call that
+# never returns must still age it out.
+test_slow_status_pass_liveness() (
+  local surface=$1 mode=$2 dir state id i hook_rc real_date wake
+  local arm_pid='' watcher_pid='' RUN_AUTOARM_BG_PID=''
+  real_date=$(command -v date) || fail "could not locate the real clock"
+  dir=$(make_primary_dir "$TMP_ROOT/status-pass-$surface-$mode")
+  state="$dir/state"
+  cp -R "$ROOT/bin/." "$dir/bin/" || fail "could not install watcher scripts"
+  cp "$ROOT/.tasks.toml" "$dir/.tasks.toml" || fail "could not install backlog configuration"
+  mkdir -p "$dir/config" "$dir/fakebin"
+  # shellcheck disable=SC2030,SC2031 # These exports apply only to the fixture and its children.
+  export FM_HOME="$dir" FM_ROOT_OVERRIDE="$dir" FM_STATE_OVERRIDE="$state" \
+    FM_GUARD_GRACE=24 FM_WATCHER_STALE_GRACE=24 FM_CHECK_INTERVAL=999999 \
+    FM_POLL=1 FM_SIGNAL_GRACE=1 FM_HEARTBEAT=999999 FM_ARM_CONFIRM_TIMEOUT=4 \
+    FM_CLAUDE_AUTOARM_ATTEMPTS=1 FM_CLAUDE_AUTOARM_LEASE_SECONDS=90 \
+    FM_CREW_STATE_BIN="$dir/crew-state" FM_FAKE_STATUS=working \
+    FM_STATUS_PASS_MODE="$mode" FM_STATUS_REAL_DATE="$real_date" PATH="$dir/fakebin:$PATH"
+
+  # shellcheck disable=SC2329 # The fixture invokes this through its EXIT trap.
+  cleanup_status_pass() {
+    touch "$dir/finish"
+    stop_liveness_fixture "$arm_pid"
+    stop_liveness_fixture "$RUN_AUTOARM_BG_PID"
+  }
+  trap cleanup_status_pass EXIT
+  trap 'exit 1' HUP INT TERM
+
+  # The last task's call holds the pass open for the probe and then reports no
+  # proof of work, so the pass ends in one actionable wake.
+  cat > "$dir/crew-state" <<'SH'
+#!/usr/bin/env bash
+set -e
+printf '%s\n' "$1" >> "$FM_HOME/calls"
+if [ "$1" = e ]; then
+  if [ "$FM_STATUS_PASS_MODE" = healthy ]; then
+    printf '%s\n' "$(( $(date +%s) + 17 ))" > "$FM_HOME/next-probe-time"
+    mv "$FM_HOME/next-probe-time" "$FM_HOME/probe-time"
+  fi
+  touch "$FM_HOME/ready"
+  until [ -f "$FM_HOME/finish" ]; do sleep 0.1; done
+  echo 'state: unknown · source: none · fixture'
+else
+  if [ "$1" = d ] && [ "$FM_STATUS_PASS_MODE" = healthy ]; then
+    . "$FM_HOME/bin/fm-wake-lib.sh"
+    previous_beat=$(fm_path_mtime "$STATE/.last-watcher-beat")
+    sleep 9
+    printf '%s\n' "$((previous_beat + 9))" > "$FM_HOME/probe-time"
+  fi
+  echo "state: $FM_FAKE_STATUS · source: run-step · fixture"
+fi
+SH
+  cat > "$dir/fakebin/date" <<'SH'
+#!/usr/bin/env bash
+if [ "${1:-}" = +%s ] && [ -s "$FM_HOME/probe-time" ] && [ ! -f "$FM_HOME/finish" ]; then
+  exec cat "$FM_HOME/probe-time"
+fi
+exec "$FM_STATUS_REAL_DATE" "$@"
+SH
+  chmod 700 "$dir/crew-state" "$dir/fakebin/date"
+  # Pane-churn proof re-reads every task once any of them lacks proof.
+  if [ "$surface" = churn ]; then
+    touch "$dir/config/turnend-churn-absorb"
+    FM_FAKE_STATUS=unknown
+  fi
+  for id in a b c d e; do
+    fm_write_meta "$state/$id.meta" "window=test:fm-$id" 'kind=ship'
+    touch "$state/$id.turn-ended"
+  done
+
+  "$dir/bin/fm-watch-arm.sh" > "$dir/outer.out" 2>&1 &
+  arm_pid=$!
+  for ((i=0; i<600; i++)); do
+    [ ! -e "$dir/ready" ] || break
+    kill -0 "$arm_pid" 2>/dev/null || break
+    sleep 0.1
+  done
+  [ -f "$dir/ready" ] || fail "$surface pass did not reach its final status call: $(cat "$dir/outer.out")"
+  for id in a b c d; do
+    assert_grep "$id" "$dir/calls" "the $surface pass must read each task's status in turn"
+  done
+  watcher_pid=$(cat "$state/.watch.lock/pid") || fail "original watcher did not hold the lock"
+  [ "$mode" != stuck ] || sleep "$((FM_GUARD_GRACE + 1))"
+  kill -0 "$watcher_pid" || fail "the watcher must stay alive throughout the status pass"
+  "$dir/bin/fm-guard.sh" --read-only > "$dir/guard.out" 2>&1
+  run_autoarm_bg "$dir" "$dir/hook.out"
+  if [ "$mode" = healthy ]; then
+    assert_not_contains "$(cat "$dir/guard.out")" 'WATCHER DOWN' "a progressing $surface pass must stay fresh"
+    for ((i=0; i<120; i++)); do
+      grep -qsF "watcher: attached pid=$watcher_pid " "$state"/.claude-autoarm-output.* && break
+      kill -0 "$RUN_AUTOARM_BG_PID" 2>/dev/null || break
+      sleep 0.1
+    done
+    grep -qsF "watcher: attached pid=$watcher_pid " "$state"/.claude-autoarm-output.* \
+      || fail "Stop hook did not attach during a progressing $surface pass: $(cat "$dir/hook.out")"
+  else
+    assert_grep 'WATCHER DOWN' "$dir/guard.out" "a stuck status call must become stale"
+    wait_for_liveness_fixture "$RUN_AUTOARM_BG_PID" 300
+    hook_rc=$?
+    [ "$hook_rc" -ne 124 ] || fail "Stop hook did not finish: $(cat "$dir/hook.out")"
+    RUN_AUTOARM_BG_PID=
+    expect_code 2 "$hook_rc" "the Stop hook must report the stuck status call"
+    assert_grep 'auto-arm FAILED' "$dir/hook.out" "a stuck status call must trigger the ordinary failure"
+    assert_grep 'heartbeat is stale' "$dir/hook.out" "the live lock must fail on beacon age"
+  fi
+  [ "$(cat "$state/.watch.lock/pid")" = "$watcher_pid" ] || fail "Stop hook replaced the original watcher"
+  touch "$dir/finish"
+  wait_for_liveness_fixture "$arm_pid" 600 || fail "original watcher cycle did not succeed: $(cat "$dir/outer.out")"
+  arm_pid=
+  wake=$(grep -m 1 '^signal: ' "$dir/outer.out") || fail "original watcher must deliver the signal batch"
+  if [ "$mode" = healthy ]; then
+    wait_for_liveness_fixture "$RUN_AUTOARM_BG_PID" 300
+    hook_rc=$?
+    [ "$hook_rc" -ne 124 ] || fail "Stop hook did not finish: $(cat "$dir/hook.out")"
+    RUN_AUTOARM_BG_PID=
+    expect_code 2 "$hook_rc" "the attached Stop hook must request a handling turn"
+    grep -Fxq -- "$wake" "$dir/hook.out" \
+      || fail "Stop hook did not relay the original signal batch: $(cat "$dir/hook.out")"
+    assert_not_contains "$(cat "$dir/hook.out")" 'auto-arm FAILED' "a progressing $surface pass must never report arm failure"
+  fi
+  pass "auto-arm: $mode status calls during a long $surface pass keep beacon freshness meaning progress"
+)
+
 test_stalled_remote_observation_liveness() (
   local mode=${1:-poll} dir state corr rec i watcher_pid hook_rc ssh_pid='' transport_pid=''
   local arm_pid='' RUN_AUTOARM_BG_PID='' cleanup_signal=TERM
@@ -1505,7 +1630,7 @@ test_stalled_remote_observation_liveness() (
     printf '%s\n' '#!/bin/sh' 'exit 127' > "$dir/no-gnu/timeout"
     chmod 700 "$dir/no-gnu/timeout" || fail "could not mask timeout"
     ln -s timeout "$dir/no-gnu/gtimeout" || fail "could not mask gtimeout"
-    # shellcheck disable=SC2030 # Only this fixture selects the Bash timeout mechanism.
+    # shellcheck disable=SC2030,SC2031 # The PATH override and Bash timeout selection stay in this fixture's subshell and its children.
     export PATH="$dir/no-gnu:$PATH" FM_TIMEOUT_MECHANISM_OVERRIDE=bash
     export FM_FIXTURE_SSH_IGNORES_TERM=1
     cleanup_signal=KILL
@@ -1809,6 +1934,9 @@ test_stalled_remote_observation_liveness stop || exit $?
 test_stalled_remote_observation_liveness || exit $?
 test_slow_check_sweep_liveness healthy || exit $?
 test_slow_check_sweep_liveness stalled || exit $?
+test_slow_status_pass_liveness signals healthy || exit $?
+test_slow_status_pass_liveness signals stuck || exit $?
+test_slow_status_pass_liveness churn healthy || exit $?
 test_inert_in_child_worktree
 test_inert_without_session_lock
 test_reclaims_stale_session_lock_before_arming

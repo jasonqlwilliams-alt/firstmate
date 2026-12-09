@@ -193,6 +193,8 @@ OK
 ok - separate principals prevent copied decisions and direct writes while the owner can publish
 ```
 
+The retirement fixture in [the runner suite](../../tests/fm-procevent.test.sh) uses the Lavish codec to exercise repeated wakes, clipped footers, and retirement records copied to another sequence with identical capture bytes.
+
 Live authentication and successful end-to-end acknowledgement through a runnable trusted chat host are separate deployment checks.
 See [Bearings assignment routing](../configuration.md#bearings-assignment-routing).
 
