@@ -45,12 +45,7 @@ case "${1:-}" in
         '@6 firstmate:fm-child-1' '@7 firstmate:fm-child-2' '@8 firstmate:fm-child-3' \
         | fm_fake_tmux_window_ids "$@" ;;
     esac ;;
-  list-panes)
-    case "$3" in
-      @1|@2|@5) ;;
-      @6|@7|@8) printf '%%%s\n' "${3#@}" ;;
-      *) exit 1 ;;
-    esac ;;
+  list-panes) case "$3" in @1|@2|@5|@6|@7|@8) ;; *) exit 1 ;; esac ;;
   display-message) case "$*" in *dead-*) exit 1 ;; *) printf '%%1\n' ;; esac ;;
   capture-pane)
     case "$*" in
