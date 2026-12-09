@@ -4,8 +4,8 @@
 # Run from the main Firstmate home to scan it and its registered local secondmate homes.
 # Query home checkouts, direct project entries, and recorded project and worktree paths once per Git common directory.
 # Report registered remote homes as Not inspected.
-# Match unfinished runs by their recorded PR URL when available.
-# For a run without a recognizable PR URL, match the repository registered with no-mistakes or report a coverage gap.
+# Match unfinished runs by their canonical GitHub PR or GitLab MR URL.
+# If the URL is absent or unrecognized, use the repository registered with no-mistakes or report a coverage gap.
 # Exit 0 when no matching unfinished runs or coverage gaps were found.
 # Exit 1 for matching unfinished runs even if coverage gaps were also found, 3 for coverage gaps alone, or 2 for bad use.
 set -u
@@ -27,6 +27,8 @@ fi
 
 # shellcheck source=bin/fm-nm-run-lib.sh
 . "$BIN/fm-nm-run-lib.sh"
+# shellcheck source=bin/fm-pr-lib.sh
+. "$BIN/fm-pr-lib.sh"
 # shellcheck source=bin/fm-repository-policy-lib.sh
 . "$BIN/fm-repository-policy-lib.sh"
 # shellcheck source=bin/fm-secondmate-registry-lib.sh
@@ -55,11 +57,11 @@ registered_pr_repository() {  # <checkout>
 }
 
 inspect_runs() {  # <home> <checkout>
-  local label=$1 checkout=$2 output summary rc=0 row rows=0 reason='' status branch head pr pr_url registration=''
+  local label=$1 checkout=$2 output summary rc=0 row rows=0 reason='' status branch head pr registration=''
   local row_re='^[[:blank:]]*([a-z][a-z_-]*)[[:blank:]]+([^[:space:]]+)[[:blank:]]+([[:xdigit:]]{7,64})[[:blank:]]+[0-9]{4}-[0-9]{2}-[0-9]{2}[[:blank:]]+([01][0-9]|2[0-3]):[0-5][0-9]([[:blank:]]+(https://[^[:space:]]+))?[[:blank:]]*$'
   local more_re='^[[:blank:]]*\([0-9]+ more runs?, use --limit to see more\)[[:blank:]]*$'
-  local pr_re='^https://([a-z0-9.-]+/[a-z0-9-]+/[a-z0-9._-]+)/pull/[0-9]+$'
-  output=$(NO_MISTAKES_NO_UPDATE_CHECK=1 fm_nm_run_bounded "$checkout" 10 runs --limit "$limit" 2>"$diagnostics_file") || rc=$?
+  output=$(NO_MISTAKES_NO_UPDATE_CHECK=1 NO_COLOR=1 CLICOLOR_FORCE=0 \
+    fm_nm_run_bounded "$checkout" 10 runs --limit "$limit" 2>"$diagnostics_file") || rc=$?
   if [ "$rc" -eq 0 ]; then
     summary=$(fm_nm_trim "$output")
   else
@@ -81,9 +83,9 @@ inspect_runs() {  # <home> <checkout>
       status=${BASH_REMATCH[1]} branch=${BASH_REMATCH[2]} head=${BASH_REMATCH[3]} pr=${BASH_REMATCH[6]:-}
       rows=$((rows + 1))
       case "$status" in completed|failed|cancelled|handed_off|checks_passed|ci_monitor_interrupted) continue ;; esac
-      pr_url=$(printf '%s' "$pr" | tr '[:upper:]' '[:lower:]')
-      if [[ $pr_url =~ $pr_re ]]; then
-        [ "${BASH_REMATCH[1]}" = "$target" ] || continue
+      if fm_pr_url_parse "$pr"; then
+        [ "$FM_PR_PROVIDER" = github ] || continue
+        [ "$FM_PR_HOST/$(printf '%s' "$FM_PR_PATH" | tr '[:upper:]' '[:lower:]')" = "$target" ] || continue
       else
         if [ -z "$registration" ]; then
           registration=$(registered_pr_repository "$checkout") || {

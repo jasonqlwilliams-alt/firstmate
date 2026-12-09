@@ -57,6 +57,10 @@ case "$(cat .fixture-runs)" in
     fi
     ;;
   terminal)
+    if [ "${CLICOLOR_FORCE:-0}" = 1 ]; then
+      printf '  \033[32mcompleted\033[0m done 01234567  2026-01-01  00:00\n'
+      exit 0
+    fi
     printf '  %s done 01234567  2026-01-01  00:00\n' completed failed cancelled handed_off checks_passed ci_monitor_interrupted
     printf 'CLI diagnostic\n' >&2
     ;;
@@ -65,8 +69,8 @@ case "$(cat .fixture-runs)" in
   fork-prs)
     printf '  running fork-pr 01234567  2026-01-01  00:00  https://github.com/Example/RePo/pull/12\n'
     printf '  running similar-repo 01234567  2026-01-01  00:00  https://github.com/example/repo-next/pull/13\n'
-    printf '  running other-host 01234567  2026-01-01  00:00  https://example.invalid/example/repo/pull/14\n'
     ;;
+  gitlab-mr) printf '  running gitlab-mr 01234567  2026-01-01  00:00  https://gitlab.example.invalid/example/subgroup/repo/-/merge_requests/14\n' ;;
   trailing-slash-pr) printf '  running trailing-slash 01234567  2026-01-01  00:00  https://github.com/example/repo/pull/15/\n' ;;
   uninitialized) printf "repo not initialized (run 'no-mistakes init' first)\n" >&2; exit 1 ;;
   failure) printf 'backend unavailable\n' >&2; exit 9 ;;
@@ -99,9 +103,9 @@ assert_equals $'main\nmate\ntarget\nunrelated' "$(cat "$CALL_LOG")" 'each clone 
 pass 'find an old run across homes and query each Git repository once'
 
 printf 'terminal\n' > "$clone/.fixture-runs"
-check 0 example/repo
+CLICOLOR_FORCE=1 check 0 example/repo
 assert_contains "$output" "Inspected | home=main | $main | no runs" 'uninitialized checkout counts as empty'
-assert_contains "$output" "Inspected | home=local-mate | $clone | 6 run(s)" 'terminal runs, including finished CI monitors, count as inspected'
+assert_contains "$output" "Inspected | home=local-mate | $clone | 6 run(s)" 'terminal runs, including finished CI monitors, count as inspected with inherited forced color'
 assert_contains "$output" 'Clear | no unfinished runs found' 'complete clear coverage is explicit'
 printf 'no-runs\n' > "$clone/.fixture-runs"
 check 0 example/repo
@@ -170,7 +174,6 @@ printf 'fork-prs\n' > "$unrelated/.fixture-runs"
 check 1 example/repo
 assert_contains "$output" 'branch=fork-pr | status=running | head=01234567 | pr=https://github.com/Example/RePo/pull/12' 'a fork can deliver a PR to the target regardless of case'
 assert_not_contains "$output" 'branch=similar-repo' 'a repository name prefix does not match'
-assert_not_contains "$output" 'branch=other-host' 'a PR on another host does not match'
 git -C "$unrelated" remote set-url origin 'https://github.com/example/repo.git'
 check 1 example/repo
 assert_not_contains "$output" 'branch=similar-repo' 'a matching origin does not override the recorded PR repository'
@@ -179,6 +182,15 @@ check 1 Example/Repo
 assert_contains "$output" 'branch=fork-pr' 'a missing origin does not rule out a PR to the target'
 printf 'no-runs\n' > "$unrelated/.fixture-runs"
 pass 'match unfinished runs by exact PR destination across origins'
+
+printf 'gitlab-mr\n' > "$clone/.fixture-runs"
+check 0 example/repo
+assert_contains "$output" "Inspected | home=local-mate | $clone | 1 run(s)" 'a GitLab subgroup MR is classifiable without a registration'
+printf 'https://github.com/example/repo.git\n' > "$clone/.fixture-pr-remote"
+check 0 example/repo
+assert_contains "$output" 'Clear | no unfinished runs found' 'a matching GitHub registration cannot override a canonical GitLab MR'
+rm "$clone/.fixture-pr-remote"
+pass 'use the recorded GitLab MR destination before considering registration'
 
 printf 'trailing-slash-pr\n' > "$clone/.fixture-runs"
 check 3 example/repo
