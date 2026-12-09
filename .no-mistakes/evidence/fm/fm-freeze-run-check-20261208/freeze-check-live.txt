@@ -1,133 +1,158 @@
-Firstmate merge freeze CLI with real Git and no-mistakes v1.106.1.
-The installed CLI created its schema on the first read-only runs call. Each scenario seeds only disposable local SQLite records. GitHub PR URLs and remote routes are synthetic. The harness redacts the scratch directory as <fixture>.
-
---- Main home blocks an unfinished run that is still before its PR ---
-
-$ (cd <fixture> && FM_HOME=<fixture>/main bin/fm-freeze-check.sh freeze-fixture/widgets)
-Merge freeze check | freeze-fixture/widgets
-Unfinished | home=main | branch=repair-before-pr | status=running | head=8169f002 | pr=-
-Inspected | home=main | <fixture>/main | 1 run(s)
-[exit 1]
-
---- A secondmate reports an older monitor by its exact PR destination ---
-
-$ (cd <fixture>/mate/projects/forked-widgets &&  no-mistakes runs)
-  completed    closed-10            8169f002  2026-01-05 00:11
-  completed    closed-09            8169f002  2026-01-05 00:10
-  completed    closed-08            8169f002  2026-01-05 00:09
-  completed    closed-07            8169f002  2026-01-05 00:08
-  completed    closed-06            8169f002  2026-01-05 00:07
-  completed    closed-05            8169f002  2026-01-05 00:06
-  completed    closed-04            8169f002  2026-01-05 00:05
-  completed    closed-03            8169f002  2026-01-05 00:04
-  completed    closed-02            8169f002  2026-01-05 00:03
-  completed    closed-01            8169f002  2026-01-05 00:02
-
-  (2 more runs, use --limit to see more)
+Firstmate merge-freeze CLI with the installed no-mistakes CLI.
+Synthetic Git checkouts, Firstmate routing records and SQLite inventory.
+HOME, NM_HOME, Git config and Firstmate data all isolated. No daemon or forge calls.
+$ (cd <fixture> &&  no-mistakes --version)
+no-mistakes version v1.106.1 (5732d1e) 2026-10-31T05:16:02Z
 [exit 0]
 
-$ (cd <fixture> && FM_HOME=<fixture>/main bin/fm-freeze-check.sh Freeze-Fixture/Widgets)
-Merge freeze check | freeze-fixture/widgets
-Inspected | home=main | <fixture>/main | 1 run(s)
-Inspected | home=local-mate | <fixture>/mate | no runs
-Unfinished | home=local-mate | branch=older-pr-monitor | status=running | head=8169f002 | pr=https://github.com/Freeze-Fixture/Widgets/pull/42
-Inspected | home=local-mate | <fixture>/mate/projects/forked-widgets | 12 run(s)
-[exit 1]
+## 1. Find matching monitors from the main home and a fork clone in a secondmate
 
---- The checker uses the registered PR destination for a pre-PR run ---
+Both matching PRs have bases different from their clone's origin and registration.
+The secondmate monitor is older than the CLI's default 10 rows.
+$ (cd <fixture>/local-mate-home/projects/fork-clone &&  no-mistakes runs)
+completed    recent-11            ad770aa0  2026-12-08 00:00
+  completed    recent-10            ad770aa0  2026-12-08 00:00
+  completed    recent-09            ad770aa0  2026-12-08 00:00
+  completed    recent-08            ad770aa0  2026-12-08 00:00
+  completed    recent-07            ad770aa0  2026-12-08 00:00
+  completed    recent-06            ad770aa0  2026-12-08 00:00
+  completed    recent-05            ad770aa0  2026-12-08 00:00
+  completed    recent-04            ad770aa0  2026-12-08 00:00
+  completed    recent-03            ad770aa0  2026-12-08 00:00
+  completed    recent-02            ad770aa0  2026-12-08 00:00
 
-$ (cd <fixture>/main &&  no-mistakes status)
-    repo:  <fixture>/main
-  remote:  https://github.com/freeze-fixture/widgets
-    fork:  https://github.com/fixture-push/widgets
-    gate:  <fixture>/os-home/.no-mistakes/repos/main.git
-  daemon:  ○ stopped
-
-  Active run
-       id:  main/fork-repair-before-pr
-   branch:  fork-repair-before-pr
-   status:  running
-     head:  8169f002
-  started:  2026-01-05 00:00:00
+  (3 more runs, use --limit to see more)
 [exit 0]
-
-$ (cd <fixture> && FM_HOME=<fixture>/main bin/fm-freeze-check.sh freeze-fixture/widgets)
+$ (cd <fixture> &&  <worktree>/bin/fm-freeze-check.sh freeze-fixture/widgets)
 Merge freeze check | freeze-fixture/widgets
-Unfinished | home=main | branch=fork-repair-before-pr | status=running | head=8169f002 | pr=-
-Inspected | home=main | <fixture>/main | 1 run(s)
+Unfinished | home=main | branch=main-pr-monitor | status=running | head=ad770aa0 | pr=https://github.com/freeze-fixture/widgets/pull/41
+Inspected | home=main | <fixture>/main-home | 1 run(s)
+Inspected | home=local-mate | <fixture>/local-mate-home | no runs
+Unfinished | home=local-mate | branch=older-pr-monitor | status=running | head=ad770aa0 | pr=https://github.com/Freeze-Fixture/Widgets/pull/42
+Inspected | home=local-mate | <fixture>/local-mate-home/projects/fork-clone | 13 run(s)
 [exit 1]
 
---- The checker follows effective paths and inspects a reused worker worktree once ---
 
-$ (cd <fixture> && FM_HOME=<fixture>/main FM_DATA_OVERRIDE=<fixture>/effective-data FM_STATE_OVERRIDE=<fixture>/effective-state FM_PROJECTS_OVERRIDE=<fixture>/effective-projects bin/fm-freeze-check.sh freeze-fixture/widgets)
-Merge freeze check | freeze-fixture/widgets
-Inspected | home=main | <fixture>/main | no runs
-Unfinished | home=main | branch=override-monitor | status=running | head=e8f13dce | pr=https://github.com/freeze-fixture/widgets/pull/78
-Inspected | home=main | <fixture>/effective-projects/override | 1 run(s)
-Unfinished | home=main | branch=external-monitor | status=running | head=e8f13dce | pr=https://github.com/freeze-fixture/widgets/pull/79
-Inspected | home=main | <fixture>/external project | 1 run(s)
-Inspected | home=override-mate | <fixture>/mate | no runs
-Inspected | home=override-mate | <fixture>/mate/projects/newer-clone | no runs
-Unfinished | home=override-mate | branch=worker-monitor | status=running | head=e8f13dce | pr=https://github.com/freeze-fixture/widgets/pull/77
-Inspected | home=override-mate | <fixture>/reused-slot | 1 run(s)
-[exit 1]
+## 2. Clear a complete inventory with finished, empty and unrelated runs
 
---- Complete local inventory clears empty, uninitialized, and terminal records ---
-
-$ (cd <fixture>/main &&  no-mistakes runs)
-  no runs yet. Push through the gate to start a pipeline:
+$ (cd <fixture>/main-home/projects/registered-empty &&  no-mistakes runs)
+no runs yet. Push through the gate to start a pipeline:
   git push no-mistakes <branch>
 [exit 0]
-
-$ (cd <fixture>/mate &&  no-mistakes runs)
-  handed_off   handed-off           e8f13dce  2026-01-05 00:02  https://github.com/freeze-fixture/widgets/pull/83
-  ci_monitor_interrupted interrupted-monitor  e8f13dce  2026-01-05 00:01  https://github.com/freeze-fixture/widgets/pull/82
-  checks_passed finished-checks      e8f13dce  2026-01-05 00:00  https://github.com/freeze-fixture/widgets/pull/81
-[exit 0]
-
-$ (cd <fixture> && FM_HOME=<fixture>/main bin/fm-freeze-check.sh freeze-fixture/widgets)
+$ (cd <fixture> && CLICOLOR_FORCE=1 <worktree>/bin/fm-freeze-check.sh freeze-fixture/widgets)
 Merge freeze check | freeze-fixture/widgets
-Inspected | home=main | <fixture>/main | no runs
-Inspected | home=local-mate | <fixture>/mate | 3 run(s)
-Inspected | home=local-mate | <fixture>/mate/projects/unregistered | no runs
+Inspected | home=main | <fixture>/main-home | 1 run(s)
+Inspected | home=main | <fixture>/main-home/projects/registered-empty | no runs
+Inspected | home=local-mate | <fixture>/local-mate-home | no runs
+Inspected | home=local-mate | <fixture>/local-mate-home/projects/fork-clone | 15 run(s)
 Clear | no unfinished runs found
 [exit 0]
 
---- Remote and missing homes remain uninspected, even alongside a local blocker ---
 
-$ (cd <fixture> && FM_HOME=<fixture>/main bin/fm-freeze-check.sh freeze-fixture/widgets)
-Merge freeze check | freeze-fixture/widgets
-Inspected | home=main | <fixture>/main | no runs
-Not inspected | home=remote-mate | <fixture>/remote-decoy | remote home (remote.example.invalid)
-Not inspected | home=missing-mate | <fixture>/missing | home is missing or inaccessible
-[exit 3]
+## 3. Find runs through the effective directories and a recorded reused worktree
 
-$ (cd <fixture> && FM_HOME=<fixture>/main bin/fm-freeze-check.sh freeze-fixture/widgets)
+$ (cd <fixture>/reused-slot &&  no-mistakes status)
+repo:  <fixture>/previous-clone
+  remote:  https://github.com/freeze-fixture/widgets
+    fork:  https://github.com/push-fixture/widgets.git
+    gate:  <fixture>/nm/repos/previous.git
+  daemon:  ○ stopped
+
+  Active run
+       id:  previous-previous-run
+   branch:  previous-run
+   status:  pending
+     head:  1699baad
+  started:  2026-12-08 00:00:00
+[exit 0]
+$ (cd <fixture> && FM_DATA_OVERRIDE=<fixture>/custom-data FM_PROJECTS_OVERRIDE=<fixture>/custom-projects FM_STATE_OVERRIDE=<fixture>/custom-state <worktree>/bin/fm-freeze-check.sh freeze-fixture/widgets)
 Merge freeze check | freeze-fixture/widgets
-Unfinished | home=main | branch=local-monitor | status=running | head=e56a8ccc | pr=https://github.com/freeze-fixture/widgets/pull/92
-Inspected | home=main | <fixture>/main | 1 run(s)
-Not inspected | home=remote-mate | <fixture>/remote-decoy | remote home (remote.example.invalid)
-Not inspected | home=missing-mate | <fixture>/missing | home is missing or inaccessible
+Inspected | home=main | <fixture>/main-home | 1 run(s)
+Unfinished | home=main | branch=override-run | status=pending | head=1699baad | pr=-
+Inspected | home=main | <fixture>/custom-projects/override-project | 1 run(s)
+Unfinished | home=main | branch=external-run | status=pending | head=1699baad | pr=-
+Inspected | home=main | <fixture>/recorded project | 1 run(s)
+Inspected | home=local-mate | <fixture>/local-mate-home | no runs
+Inspected | home=local-mate | <fixture>/local-mate-home/projects/fork-clone | 15 run(s)
+Unfinished | home=local-mate | branch=previous-run | status=pending | head=1699baad | pr=-
+Inspected | home=local-mate | <fixture>/reused-slot | 1 run(s)
 [exit 1]
 
---- The checker refuses clearance for truncated and failed run listings ---
 
-$ (cd <fixture> && FM_HOME=<fixture>/main bin/fm-freeze-check.sh freeze-fixture/widgets)
+## 4. Report remote and unavailable homes, even when another home has a blocker
+
+$ (cd <fixture> &&  <worktree>/bin/fm-freeze-check.sh freeze-fixture/widgets)
 Merge freeze check | freeze-fixture/widgets
-Not inspected | home=main | <fixture>/main | run listing omitted rows
+Inspected | home=main | <fixture>/main-home | 1 run(s)
+Inspected | home=main | <fixture>/main-home/projects/registered-empty | no runs
+Inspected | home=local-mate | <fixture>/local-mate-home | no runs
+Inspected | home=local-mate | <fixture>/local-mate-home/projects/fork-clone | 15 run(s)
+Not inspected | home=remote-mate | <fixture>/local-mate-home/projects/fork-clone | remote home (remote.invalid)
+Not inspected | home=missing-mate | <fixture>/missing-home | home is missing or inaccessible
 [exit 3]
 
-$ (cd <fixture> && FM_HOME=<fixture>/main bin/fm-freeze-check.sh freeze-fixture/widgets)
+$ (cd <fixture> &&  <worktree>/bin/fm-freeze-check.sh freeze-fixture/widgets)
 Merge freeze check | freeze-fixture/widgets
-Not inspected | home=main | <fixture>/main | run listing failed (exit 1): open database: migrate db: file is not a database (26)
+Unfinished | home=main | branch=main-pr-monitor | status=running | head=ad770aa0 | pr=https://github.com/freeze-fixture/widgets/pull/41
+Inspected | home=main | <fixture>/main-home | 1 run(s)
+Inspected | home=main | <fixture>/main-home/projects/registered-empty | no runs
+Inspected | home=local-mate | <fixture>/local-mate-home | no runs
+Inspected | home=local-mate | <fixture>/local-mate-home/projects/fork-clone | 15 run(s)
+Not inspected | home=remote-mate | <fixture>/local-mate-home/projects/fork-clone | remote home (remote.invalid)
+Not inspected | home=missing-mate | <fixture>/missing-home | home is missing or inaccessible
+[exit 1]
+
+
+## 5. Reject a capped listing and expose the hidden run in the complete inventory
+
+$ (cd <fixture> &&  <worktree>/bin/fm-freeze-check.sh freeze-fixture/widgets)
+Merge freeze check | freeze-fixture/widgets
+Inspected | home=main | <fixture>/main-home | 1 run(s)
+Inspected | home=main | <fixture>/main-home/projects/registered-empty | no runs
+Inspected | home=local-mate | <fixture>/local-mate-home | no runs
+Not inspected | home=local-mate | <fixture>/local-mate-home/projects/fork-clone | run listing omitted rows
 [exit 3]
 
---- Secondmate and malformed invocations cannot issue a freeze verdict ---
+$ (cd <fixture>/local-mate-home/projects/fork-clone &&  no-mistakes runs --limit 0)
+[exit 0]
+Run rows printed: 10001
+Oldest row: running      truncated-pr-monitor ad770aa0  2026-12-08 00:00  https://github.com/freeze-fixture/widgets/pull/61
 
-$ (cd <fixture> && FM_HOME=<fixture>/mate bin/fm-freeze-check.sh freeze-fixture/widgets)
+## 6. Withhold clearance for a moved gate, unresolved SSH alias, or failed query
+
+$ (cd <fixture> &&  <worktree>/bin/fm-freeze-check.sh freeze-fixture/widgets)
+Merge freeze check | freeze-fixture/widgets
+Inspected | home=main | <fixture>/main-home | 1 run(s)
+Inspected | home=main | <fixture>/main-home/projects/registered-empty | no runs
+Inspected | home=local-mate | <fixture>/local-mate-home | no runs
+Not inspected | home=local-mate | <fixture>/local-mate-home/projects/moved-clone | cannot rule out a configured no-mistakes gate
+[exit 3]
+
+$ (cd <fixture> &&  <worktree>/bin/fm-freeze-check.sh freeze-fixture/widgets)
+Merge freeze check | freeze-fixture/widgets
+Inspected | home=main | <fixture>/main-home | 1 run(s)
+Inspected | home=main | <fixture>/main-home/projects/registered-empty | no runs
+Not inspected | home=local-mate | <fixture>/local-mate-home | cannot resolve registered pull-request repository
+Inspected | home=local-mate | <fixture>/local-mate-home/projects/fork-clone | no runs
+[exit 3]
+
+$ (cd <fixture> &&  <worktree>/bin/fm-freeze-check.sh freeze-fixture/widgets)
+Merge freeze check | freeze-fixture/widgets
+Not inspected | home=main | <fixture>/main-home | run listing failed (exit 1): open database: migrate db: file is not a database (26)
+Not inspected | home=main | <fixture>/main-home/projects/registered-empty | run listing failed (exit 1): open database: migrate db: file is not a database (26)
+Not inspected | home=local-mate | <fixture>/local-mate-home | run listing failed (exit 1): open database: migrate db: file is not a database (26)
+Not inspected | home=local-mate | <fixture>/local-mate-home/projects/fork-clone | run listing failed (exit 1): open database: migrate db: file is not a database (26)
+[exit 3]
+
+
+## 7. Reject a secondmate-initiated fleet check and malformed repository input
+
+$ (cd <fixture> && FM_HOME=<fixture>/local-mate-home <worktree>/bin/fm-freeze-check.sh freeze-fixture/widgets)
 Run fm-freeze-check.sh from the main Firstmate home.
 [exit 2]
 
-$ (cd <fixture> && FM_HOME=<fixture>/main bin/fm-freeze-check.sh not-a-repository)
+$ (cd <fixture> &&  <worktree>/bin/fm-freeze-check.sh widgets)
 Usage: fm-freeze-check.sh <owner/repo>
 [exit 2]
+
+Live checks completed.
