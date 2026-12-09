@@ -1213,7 +1213,7 @@ Herdr is one of the two backends whose recovery-grade agent-state classifier the
 tests/fm-control-herdr-smoke.test.sh
 ```
 
-Observed output, refreshed 2026-09-10 on Herdr 0.9.0 after the stale-registration fix:
+Output from the previous fixture, recorded 2026-09-10 on Herdr 0.9.0:
 
 ```text
 ok - real herdr: exit on a pane with no registered agent is idempotent success
