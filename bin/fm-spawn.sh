@@ -4390,7 +4390,11 @@ EOF
       fi
       ;;
     opencode*)
-      mkdir -p "$WT/.opencode/plugins"
+      mkdir -p "$WT/.opencode/plugins" || {
+        mkdir_status=$?
+        printf 'error: could not create OpenCode plugin directory: %s\n' "$WT/.opencode/plugins" >&2
+        exit "$mkdir_status"
+      }
       spawn_wiring_file "$WT/.opencode/plugins/fm-busy-state.js"
       cat > "$WIRING_FILE" <<EOF
 // Firstmate semantic busy-state events + turn-end notification; written by

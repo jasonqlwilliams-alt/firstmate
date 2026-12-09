@@ -118,6 +118,7 @@ An already registered PR merge poll remains armed and authenticated across relau
    A harness executable is selected by its owner resolver on that `PATH`, including the owner's fallback install locations.
    For a direct raw-command relaunch through `fm-spawn.sh`, the explicitly selected executable token is resolved against the pane `HOME`, `PATH`, and worktree.
    Before readiness, `prepare_relaunch` passes the selected executable through that one token resolver and verifies staged hook and plugin files and their destinations.
+   If Firstmate cannot create the OpenCode plugin directory, preparation fails and the error names the full path to `.opencode/plugins` in the recorded worktree.
    It obtains validated retirement paths through `bin/fm-control-lib.sh`, including any Grok or Kimi token sidecar and its resolved registry entry.
    For a secondmate, it also proves inheritance destination access and acquires the required inheritance lock through the shared lock owner, including recovery of abandoned legacy locks; home synchronization and inherited-file publication wait until the old agent has stopped.
    Preparation preserves the previous wiring, active busy generation, and task record.
