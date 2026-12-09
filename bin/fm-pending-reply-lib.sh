@@ -119,6 +119,8 @@
 
 # shellcheck source=bin/fm-marker-lib.sh
 _FM_PENDING_REPLY_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd 2>/dev/null)" || _FM_PENDING_REPLY_LIB_DIR="."
+# shellcheck source=bin/fm-pending-reply-record-lib.sh
+. "$_FM_PENDING_REPLY_LIB_DIR/fm-pending-reply-record-lib.sh"
 # shellcheck source=bin/fm-marker-lib.sh
 . "$_FM_PENDING_REPLY_LIB_DIR/fm-marker-lib.sh"
 # shellcheck source=bin/fm-backend.sh
@@ -162,20 +164,6 @@ fm_pending_reply_grace_secs() {
     ''|*[!0-9]*) g=$FM_PENDING_REPLY_GRACE_DEFAULT ;;
   esac
   printf '%s' "$g"
-}
-
-# Directory holding durable pending-reply records for <state-dir>.
-fm_pending_reply_dir() {  # <state-dir>
-  local state=$1
-  if [ -n "${FM_PENDING_REPLY_DIR_OVERRIDE:-}" ]; then
-    printf '%s' "$FM_PENDING_REPLY_DIR_OVERRIDE"
-    return 0
-  fi
-  printf '%s/pending-replies' "$state"
-}
-
-fm_pending_reply_path() {  # <state-dir> <corr_id>
-  printf '%s/%s' "$(fm_pending_reply_dir "$1")" "$2"
 }
 
 # Add before publishing a new record so even a concurrent legacy rebuild
@@ -279,12 +267,6 @@ fm_pending_reply_summarize() {  # <text>
     cleaned="${cleaned:0:117}..."
   fi
   printf '%s' "$cleaned"
-}
-
-fm_pending_reply_get() {  # <record-path> <key>
-  local rec=$1 key=$2
-  [ -f "$rec" ] || return 0
-  grep "^${key}=" "$rec" 2>/dev/null | tail -1 | cut -d= -f2- || true
 }
 
 fm_pending_reply_sighting_encode() {  # <path> <line-number>
@@ -460,10 +442,6 @@ fm_pending_reply_mark_delivered() {  # <state-dir> <corr_id> [confirmed-epoch]
     fm_pending_reply_set "$rec" phase awaiting_report || return 1
   fi
   return 0
-}
-
-fm_pending_reply_delivery_confirmation_path() {  # <state-dir> <corr_id>
-  printf '%s/.delivery-confirmed-%s' "$(fm_pending_reply_dir "$1")" "$2"
 }
 
 fm_pending_reply_write_delivery_confirmation() {  # <state-dir> <corr_id> <state> <value>
