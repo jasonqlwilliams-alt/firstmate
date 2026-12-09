@@ -56,6 +56,8 @@
 #          With no output it uses the spawn exit status. Selection preserves
 #          whitespace within each line and appends the task's retained-directory
 #          warning separately (docs/agent-control.md, Task temporary directories).
+#          A remote SSH login banner can appear first in the combined launch
+#          output and obscure an unprefixed host-local error in the summary.
 #          See tests/fm-secondmate-liveness.test.sh for regression coverage.
 #          Already-live and successfully relaunched secondmates are silent
 #          unless FM_BOOTSTRAP_VERBOSE_FACTS=1 requests BOOTSTRAP_INFO facts.

@@ -935,6 +935,7 @@ When a running home advances and its loaded instruction surface (`AGENTS.md`, `b
 If that send fails, bootstrap keeps an idempotent retry marker and emits `NUDGE_SECONDMATES:` with the failure reason.
 The same bootstrap run uses `SECONDMATE_LIVENESS:` for skipped registered secondmates and failed local or remote relaunches.
 Herdr launch refusals and secondmate directory setup errors can appear before a trailing remote wrapper or cleanup message in the [spawn failure summary](../bin/fm-bootstrap.sh).
+On a failed remote launch, an SSH login banner can appear first in the combined output and obscure an unprefixed host-local error in the summary.
 See [task temporary directories](agent-control.md#task-temporary-directories) for the retained-directory diagnostic after a failed secondmate recovery.
 For a mid-session inherited local-material edit where tracked-file sync is not needed, run `bin/fm-config-push.sh`.
 It uses the same live secondmate discovery and propagation helper as bootstrap; its [help](../bin/fm-config-push.sh) owns reporting and exit semantics, and [`fm_config_inherit_items`](../bin/fm-config-inherit-lib.sh) declares the inherited items.

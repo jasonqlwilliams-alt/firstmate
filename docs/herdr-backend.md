@@ -79,7 +79,7 @@ Existing task operations use recorded endpoint ids and do not move a live task w
 The per-home workspace is reused while it has task tabs.
 Closing its last tab can remove the workspace, and the next spawn recreates it.
 
-Firstmate names the operation when a Herdr call fails during the launch client check, home workspace creation, tab listing, or task tab creation.
+On the ordinary home-workspace launch path, Firstmate names the operation when a Herdr call fails during the client check, workspace creation, tab listing, or task tab creation.
 The error includes Herdr's structured refusal, a plain-text diagnostic, or the exit status if Herdr is silent.
 If the workspace list fails, Firstmate can still try to create the home workspace and includes the list failure as context if creation also fails.
 
@@ -281,7 +281,7 @@ An environment variable alone is not reliable when another Herdr server is runni
 When the selected named server is not running, the adapter launches it without inherited Firstmate home and directory overrides, harness identity markers, or the supervision-model override.
 That headless launch redirects standard streams and, on hosts with `/proc/self/fd` such as Linux, closes other inherited file descriptors so a caller's output capture can finish once the server reports running.
 During a [launch-bound continuing startup sweep](configuration.md#launch-bound-session-ownership-configsession-lock-owner), the adapter starts the server in its own process session so it survives sweep cleanup.
-If the server fails to become ready during task launch, the timeout includes the latest diagnostic available from a failed status check.
+If the server fails to become ready on the ordinary home-workspace launch path, the timeout includes the latest available diagnostic from a failed status check.
 Herdr passes its server startup environment to every later pane, so retaining those values could misroute panes for another Firstmate home or harness.
 An already-running server is reused without restart or environment changes.
 Explicit named-session routing and unrelated launch environment remain intact.
