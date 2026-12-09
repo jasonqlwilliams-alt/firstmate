@@ -514,8 +514,9 @@ test_sweep_reports_missing_endpoint_relaunch_failure() {
   out=$(run_bootstrap "$tmuxfb:$fb" "$w/home" missing "$log" FM_TEST_FAIL_NEW_WINDOW=1)
 
   assert_absent "$prefs" "fixture drift: inheritance did not quarantine the local preferences"
-  assert_contains "$out" "SECONDMATE_LIVENESS: secondmate sm1: respawn failed after recorded endpoint confidently missing: errno=EACCES (create window failed: fixture refused new-window)" \
-    "a failed relaunch should preserve an assignment-shaped backend diagnostic and its trailing context"
+  assert_equals "SECONDMATE_LIVENESS: secondmate sm1: respawn failed after recorded endpoint confidently missing: create window failed: fixture refused new-window" \
+    "$(printf '%s\n' "$out" | grep '^SECONDMATE_LIVENESS: secondmate sm1: respawn failed')" \
+    "a failure with no error: line should report only the final nonblank line"
   assert_not_contains "$(printf '%s\n' "$out" | grep '^SECONDMATE_LIVENESS: secondmate sm1: respawn failed')" \
     "sync skipped before launch" "a best-effort advisory displaced the actionable refusal"
   pass "sweep: failed relaunch diagnostics distinguish a confidently missing endpoint"

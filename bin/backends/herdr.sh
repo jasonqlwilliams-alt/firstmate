@@ -504,7 +504,12 @@ fm_backend_herdr_probe() {  # <session> <subcommand> [<args>...]
   fm_backend_herdr_call_capture fm_backend_herdr_cli "$@" || rc=$?
   FM_BACKEND_HERDR_PROBE_OUT=$FM_BACKEND_HERDR_CLI_OUT
   if [ -z "$FM_BACKEND_HERDR_PROBE_OUT" ] && [ -n "$FM_BACKEND_HERDR_CLI_ERR" ]; then
-    FM_BACKEND_HERDR_PROBE_OUT=$(jq -ces 'select(length == 1) | .[0] | select(.error | type == "object")' \
+    FM_BACKEND_HERDR_PROBE_OUT=$(jq -Rces '
+      . as $stderr | (try [fromjson] catch (
+        $stderr | split("\n") | map(if test("^[[:space:]]*[{]") then fromjson else fromjson? end)
+      )) | select(length == 1) | .[0] | objects
+      | select(.result == null and (.error | type == "object"))
+    ' \
       <<< "$FM_BACKEND_HERDR_CLI_ERR" 2>/dev/null) || FM_BACKEND_HERDR_PROBE_OUT=
   fi
   return "$rc"

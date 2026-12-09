@@ -49,15 +49,14 @@
 #          process, an unreadable target, and an unverified backend; respawn
 #          failed names whether the endpoint was missing or agent-less and
 #          summarizes the spawn output for both local and remote relaunches.
-#          The summary retains the first raw diagnostic before an error: line
-#          or trailing failure context, then includes the first error: line and
-#          the final nonblank line when distinct. Tagged advisories, guard
-#          banners, and remote route fields do not count as raw diagnostics.
-#          With no output it uses the spawn exit status. Selection preserves
-#          whitespace within each line and appends the task's retained-directory
-#          warning separately (docs/agent-control.md, Task temporary directories).
-#          A remote SSH login banner can appear first in the combined launch
-#          output and obscure an unprefixed host-local error in the summary.
+#          The summary leads with the first error: line when present and adds
+#          the final nonblank line if different. With no error: line, it uses
+#          the final nonblank line alone, or the spawn exit status if there is
+#          no such line. Selection preserves whitespace within each line and
+#          appends the task's retained-directory warning separately
+#          (docs/agent-control.md, Task temporary directories).
+#          A wrapper or rollback message can hide a preceding unprefixed error.
+#          A nonfatal inheritance error can take precedence over the launch failure.
 #          See tests/fm-secondmate-liveness.test.sh for regression coverage.
 #          Already-live and successfully relaunched secondmates are silent
 #          unless FM_BOOTSTRAP_VERBOSE_FACTS=1 requests BOOTSTRAP_INFO facts.
@@ -795,22 +794,11 @@ report_secondmate_respawn_failure() {
   retained_prefix="warning: task $id's temporary directory remains at "
   reason=$(awk -v prefix="$retained_prefix" '
     index($0, prefix) == 1 { next }
-    /[^[:space:]]/ {
-      last = $0
-      if (/^error:/ && first == "") first = $0
-      if (first == "" && raw == "" &&
-          tolower($0) !~ /^[[:space:]]*(●|warning:|notice:|info:|hint:|quarantined:|secondmate_sync:|config_reread:|bootstrap_info:)/ &&
-          $0 !~ /^fm-config-inherit: (warning|error):/ &&
-          $0 !~ /^(schema|backend|target|herdr_session|harness|traceparent)=/)
-        raw = $0
-    }
+    /^error:/ && !first { first = $0 }
+    /[^[:space:]]/ { last = $0 }
     END {
-      lead = raw != "" ? raw : first
-      if (lead == "") { print last; exit }
-      printf "%s", lead
-      if (first != "" && first != lead && first != last) printf " (%s)", first
-      if (last != lead) printf " (%s)", last
-      print ""
+      if (first && first != last) printf "%s (%s)\n", first, last
+      else print last
     }
   ' <<< "$output")
   reason="${reason:-no diagnostic (spawn exit status $status)}"

@@ -1497,10 +1497,13 @@ test_create_task_closes_and_replaces_dead_pane_husk() {
   printf '{"result":{"tabs":[{"tab_id":"w1:t2","label":"fm-husk1","workspace_id":"w1"}]}}\n' > "$resp/1.out"
   printf '{"result":{"panes":[{"pane_id":"w1:p2","tab_id":"w1:t2","terminal_id":"term-2"}]}}\n' > "$resp/2.out"
   # 3: pane get -> pane_not_found: the restored pane is dead
-  printf '{"error":{"code":"pane_not_found","message":"pane w1:p2 not found"}}\n' > "$resp/3.out"
+  printf '%s\n' '{"error":{"code":"pane_not_found","message":"pane w1:p2 not found"}}' \
+    'herdr: advisory accompanying the missing pane' > "$resp/3.err"
+  printf '1\n' > "$resp/3.exit"
   # 4: tab create -> the replacement tab (created BEFORE the husk is closed)
   printf '{"result":{"tab":{"tab_id":"w1:t3"},"root_pane":{"pane_id":"w1:p3"}}}\n' > "$resp/4.out"
-  cp "$resp/3.out" "$resp/5.out"
+  cp "$resp/3.err" "$resp/5.err"
+  cp "$resp/3.exit" "$resp/5.exit"
   cp "$resp/2.out" "$resp/6.out"
   printf '{"result":{"tabs":[{"tab_id":"w1:t3","label":"fm-husk1","workspace_id":"w1"}]}}\n' > "$resp/8.out"
   fb=$(make_herdr_fakebin "$dir")
@@ -1528,7 +1531,8 @@ test_create_task_closes_and_replaces_no_agent_husk() {
   printf '{"result":{"pane":{"pane_id":"w1:p2"}}}\n' > "$resp/3.out"
   printf 'herdr: advisory accompanying the pane response\n' > "$resp/3.err"
   # 4: agent get -> agent_not_found: nothing registered - a restored plain shell
-  printf '{"error":{"code":"agent_not_found","message":"agent target w1:p2 not found"}}\n' > "$resp/4.err"
+  printf '%s\n' '{"error":{"code":"agent_not_found","message":"agent target w1:p2 not found"}}' \
+    'herdr: advisory accompanying the absent agent' > "$resp/4.err"
   printf '1\n' > "$resp/4.exit"
   # 5: tab create -> the replacement tab (created BEFORE the husk is closed)
   printf '{"result":{"tab":{"tab_id":"w1:t3"},"root_pane":{"pane_id":"w1:p3"}}}\n' > "$resp/5.out"
@@ -5186,7 +5190,9 @@ case "$1 $2" in
       malformed) printf '%s\n' 'broken reply'; exit 0 ;;
       ambiguous) printf '%s\n' '{"result":{"pane":{"pane_id":"w1:p2","terminal_id":"term-worker"}}}' \
         '{"result":{"pane":{"pane_id":"w1:p2","terminal_id":"term-foreign"}}}'; exit 0 ;;
-      gone) printf '%s\n' '{"error":{"code":"pane_not_found"}}' >&2; exit 1 ;;
+      gone) printf '%s\n' '{"error":{"code":"pane_not_found"}}' 'herdr: advisory accompanying the missing pane' >&2; exit 1 ;;
+      conflicting) printf '%s\n' '{"error":{"code":"pane_not_found"}}' 'herdr: advisory between replies' \
+        '{"result":{"pane":{"pane_id":"w1:p2","terminal_id":"term-worker"}}}' >&2; exit 1 ;;
     esac
     identity=$FM_TEST_IDENTITY
     if [ "${FM_TEST_READ_RECYCLES:-0}" = 1 ] && grep -q '^pane read ' "$FM_HERDR_LOG"; then
@@ -5257,7 +5263,7 @@ SH
     [ "$(fm_meta_get "$state/worker.meta" herdr_terminal_id)" = term-foreign ] || fail "fixture did not rebind the record"
     fm_write_meta "$state/worker.meta" "window=$target" "backend=herdr" "herdr_terminal_id=term-worker"
 
-    for identity in term-foreign malformed ambiguous gone; do
+    for identity in term-foreign malformed ambiguous conflicting gone; do
       export FM_TEST_IDENTITY=$identity
       : > "$log"
       out=$(FM_BACKEND_HERDR_ENDPOINT_META="$state/worker.meta" fm_backend_agent_state herdr "$target")
