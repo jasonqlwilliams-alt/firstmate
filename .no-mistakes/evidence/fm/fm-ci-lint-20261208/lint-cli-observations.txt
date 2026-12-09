@@ -1,0 +1,32 @@
+Firstmate CLI behavior with a synthetic canonical inventory.
+The real fm-lint.sh CLI launched recording executables at the ShellCheck and workflow boundaries.
+Reported analysis flags, arguments, exit codes, and cleanup were observed locally.
+
+Prior revision, no arguments, CI=true: [1, 7] roots per process.
+Target, no arguments, CI=true, workers=default: 8 processes, one canonical root per process.
+  --norc --external-sources -- bin/backends/local.sh
+  --norc --external-sources -- bin/fm-delivery-shims/gh
+  --norc --external-sources -- bin/fm-delivery-shims/gh-axi
+  --norc --external-sources -- bin/fm-delivery-shims/git
+  --norc --external-sources -- bin/fm-lint-workflows.sh
+  --norc --external-sources -- bin/fm-lint.sh
+  --norc --external-sources -- bin/helper.sh
+  --norc --external-sources -- tests/sample.test.sh
+Target, no arguments, CI=true, workers=serial: 8 processes, one canonical root per process.
+  --norc --external-sources -- bin/backends/local.sh
+  --norc --external-sources -- bin/fm-delivery-shims/gh
+  --norc --external-sources -- bin/fm-delivery-shims/gh-axi
+  --norc --external-sources -- bin/fm-delivery-shims/git
+  --norc --external-sources -- bin/fm-lint-workflows.sh
+  --norc --external-sources -- bin/fm-lint.sh
+  --norc --external-sources -- bin/helper.sh
+  --norc --external-sources -- tests/sample.test.sh
+Wrong version: exit 1 before any root was assigned.
+fm-lint.sh: ShellCheck 0.11.0 required for CI parity, found 0.10.0. Install 0.11.0 with bin/fm-install-shellcheck.sh <destination-directory>.
+Explicit roots, workers=1 and workers=2: byte-identical output and exit 2, matching the prior batched driver.
+diagnostic fixture: a.sh, status=1
+diagnostic fixture: c.sh, status=2
+diagnostic fixture: b.sh, status=3
+diagnostic fixture: d.sh, status=0
+SIGTERM, workers=1: exit 143, process tree stopped, worker scratch removed.
+SIGTERM, workers=2: exit 143, process tree stopped, worker scratch removed.
