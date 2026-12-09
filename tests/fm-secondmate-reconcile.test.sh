@@ -273,7 +273,11 @@ base="$(dirname "$0")/tmux-real"
 if [ "${1:-}" = send-keys ] && [ "${4:-}" = Enter ]; then
   sleep 2
   "$base" "$@" || exit $?
-  date +%s > "$FM_FAKE_TMUX_LOG.finished"
+  case "$(tail -n 1 "$FM_FAKE_TMUX_LOG")" in
+    'submitted firstmate:fm-mate : Firstmate instruction waiting:'*)
+      date +%s > "$FM_FAKE_TMUX_LOG.finished"
+      ;;
+  esac
 else
   exec "$base" "$@"
 fi
@@ -283,6 +287,9 @@ SH
   started=$(date +%s)
   run_notify "$home" "$fakebin" deliverytime "$snap" > "$home/notify.out" 2>&1 \
     || fail "the delayed reconcile ask failed: $(cat "$home/notify.out")"
+  [ "$(grep '^submitted ' "$TMP_ROOT/deliverytime-tmux.log")" = \
+    "$(fake_tmux_doorbell_submission firstmate:fm-mate "$home/state/mate.inbox")" ] \
+    || fail "the delayed reconcile did not submit exactly one doorbell to the mate"
   assert_present "$TMP_ROOT/deliverytime-tmux.log.finished" \
     "the delayed doorbell Enter never finished: $(cat "$home/notify.out" "$TMP_ROOT/deliverytime-tmux.log" 2>/dev/null)"
   finished=$(cat "$TMP_ROOT/deliverytime-tmux.log.finished")

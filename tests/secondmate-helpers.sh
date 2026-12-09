@@ -25,41 +25,63 @@ make_fake_tmux() {
   cat > "$fakebin/tmux" <<'SH'
 #!/usr/bin/env bash
 set -u
-# Name and ID targets must address the same composer. Each fixture window
-# contains one pane, numbered like its window.
-pane_number() {
-  local target=$1 id recorded n=0
-  case "$target" in @*|%*) target=${target:1} ;; esac
-  if [ -r "$0.windows" ]; then
-    while read -r id recorded; do
-      if [ "$target" = "${id#@}" ] || [ "$target" = "$recorded" ]; then
-        printf '%s\n' "${id#@}"
-        return
-      fi
-    done < "$0.windows"
+inventory="$0.windows"
+live_windows() {
+  if [ -f "$inventory" ]; then
+    cat "$inventory"
+  elif [ -r "$0.close-windows" ]; then
+    awk '{ print "@" $2, "firstmate:" $1 }' "$0.close-windows"
+  else
+    awk 'NF { print "@" ++n, ($0 ~ /:/ ? $0 : "firstmate:" $0) }' <<< "${FM_FAKE_TMUX_WINDOW:-}"
   fi
-  while IFS= read -r recorded; do
-    [ -n "$recorded" ] || continue
-    n=$((n + 1))
-    case "$recorded" in *:*) ;; *) recorded="firstmate:$recorded" ;; esac
-    if [ "$target" = "$n" ] || [ "$target" = "$recorded" ]; then printf '%s\n' "$n"; return; fi
-  done <<< "${FM_FAKE_TMUX_WINDOW:-}"
+}
+pane_row() {
+  local target=$1 id recorded
+  while read -r id recorded; do
+    if [ "$target" = "$id" ] || [ "$target" = "%${id#@}" ] || [ "$target" = "$recorded" ]; then
+      printf '%s %s\n' "$id" "$recorded"
+      return
+    fi
+  done < <(live_windows)
   return 1
+}
+close_snapshot() {
+  local id=$1 name=$2
+  printf '%s:1:$1:%s:2147483647:%%%s:/dev/ttys%s:' "$id" "$name" "${id#@}" "${id#@}"
+}
+close_window() {
+  local id=$1
+  live_windows | awk -v id="$id" '$1 != id' > "$inventory.remaining" &&
+    mv "$inventory.remaining" "$inventory" &&
+    rm -f "$0.pending.$id"
 }
 case "${1:-}" in
   -V) printf 'tmux 3.2\n'; exit 0 ;;
   has-session|new-session|new-window|send-keys|kill-window)
     printf '%s\n' "$*" >> "$FM_FAKE_TMUX_LOG"
     case "$1" in
-      new-window) fm_fake_tmux_new_window "$0.windows" @100 "$@" ;;
-      kill-window) rm -f "$0.windows" ;;
+      new-window)
+        next_id=100
+        if [ -f "$0.next-window" ]; then read -r next_id < "$0.next-window"; fi
+        printf '%s\n' "$((next_id + 1))" > "$0.next-window"
+        if [ ! -f "$inventory" ]; then live_windows > "$inventory.initial" && mv "$inventory.initial" "$inventory"; fi
+        fm_fake_tmux_new_window "$inventory" "@$next_id" "$@" || exit 1
+        ;;
+      kill-window)
+        row=$(pane_row "$3") || exit 1
+        close_window "${row%% *}" || exit 1
+        ;;
       send-keys)
         if [ -n "${FM_FAKE_TMUX_COMPOSER:-}" ]; then
           case "${4:-}" in
             -l|Enter)
-              pane=$(pane_number "$3") || exit 1
-              if [ "$4" = -l ]; then printf '%s\n' "$5" > "$0.pending.$pane"
-              else rm -f "$0.pending.$pane"
+              row=$(pane_row "$3") || exit 1
+              pending="$0.pending.${row%% *}"
+              if [ "$4" = -l ]; then
+                printf '%s' "$5" >> "$pending"
+              elif [ -s "$pending" ]; then
+                printf 'submitted %s %s\n' "${row#* }" "$(cat "$pending")" >> "$FM_FAKE_TMUX_LOG"
+                rm -f "$pending"
               fi
               ;;
           esac
@@ -70,62 +92,61 @@ case "${1:-}" in
     ;;
   if-shell)
     printf '%s\n' "$*" >> "$FM_FAKE_TMUX_LOG"
-    [ -r "$0.close-windows" ] && [ "$#" = 7 ] && [ "$2 $3" = '-F -t' ] || exit 1
+    [ "$#" = 7 ] && [ "$2 $3" = '-F -t' ] || exit 1
     window_id=${4#\$1:}
     [ "$4" = "\$1:$window_id" ] && [[ "$window_id" =~ ^@[0-9]+$ ]] || exit 1
-    [[ "$5" == *'#{'* ]] \
-      && [ "$6" = "kill-window -t '\$1:$window_id'" ] && [ "$7" = 'display-message -p changed' ] || exit 1
-    printf 'guarded-close %s\n' "$window_id" >> "$FM_FAKE_TMUX_LOG"
+    row=$(pane_row "$window_id") || exit 1
+    if [[ "$5" == *"$(close_snapshot "$window_id" "${row#*:}")"* ]] &&
+      [ "$6" = "kill-window -t '$4'" ] && [ "$7" = 'display-message -p changed' ]; then
+      close_window "$window_id" || exit 1
+      printf 'guarded-close %s\n' "$window_id" >> "$FM_FAKE_TMUX_LOG"
+    else
+      printf '%s\n' changed
+    fi
     exit 0
     ;;
   list-windows)
-    if [ -r "$0.close-windows" ] && [ "$#" = 5 ] && [ "$2 $3 $4" = '-t =firstmate: -F' ]; then
-      count=$(awk 'END { print NR }' "$0.close-windows")
-      while read -r name number; do
-        if [[ "$5" == *"$name"* ]]; then
-          printf '@%s:1:$1:%s:2147483647:%%%s:/dev/ttys%s:|%s\n' "$number" "$name" "$number" "$number" "$count"
-        else
-          printf -- '-|%s\n' "$count"
-        fi
-      done < "$0.close-windows"
-      exit 0
-    fi
     session=
-    prev=
-    for arg in "$@"; do
-      if [ "$prev" = -t ]; then session=${arg#=}; session=${session%:}; break; fi
-      prev=$arg
-    done
-    case "$*" in *window_id*) ids=1 ;; *) ids=0 ;; esac
-    n=0
-    while IFS= read -r recorded; do
-      [ -n "$recorded" ] || continue
-      n=$((n + 1))
-      if [ -z "$session" ]; then
-        printf '%s\n' "$recorded"
-        continue
-      fi
-      case "$recorded" in
-        "$session":*) name=${recorded#*:} ;;
-        *:*) continue ;;
-        *) name=$recorded ;;
-      esac
-      if [ "$ids" = 1 ]; then printf '@%s %s:%s\n' "$n" "$session" "$name"; else printf '%s\n' "$name"; fi
-    done <<< "${FM_FAKE_TMUX_WINDOW:-}" | if [ "$ids" = 1 ]; then
-      { cat; [ ! -f "$0.windows" ] || cat "$0.windows"; } | fm_fake_tmux_window_ids "$@"
-    else
-      cat
-    fi
+    if [ "${2:-}" = -t ]; then session=${3#=}; session=${session%:}; fi
+    case "${*: -1}" in
+      '#{window_id}') live_windows | fm_fake_tmux_window_ids "$@" ;;
+      '#{window_name}')
+        live_windows | awk -v session="$session" '$2 ~ /:/ {
+          split($2, target, ":")
+          if (target[1] == session) print target[2]
+        }'
+        ;;
+      *'#{E:session_windows}'*)
+        windows=$(live_windows | awk -v session="$session" 'index($2, session ":") == 1')
+        [ -n "$windows" ] || exit 0
+        count=$(printf '%s\n' "$windows" | wc -l | tr -d '[:space:]')
+        while read -r id target; do
+          name=${target#*:}
+          if [[ "${*: -1}" == *"#{==:#{window_name},$name}"* ]]; then
+            close_snapshot "$id" "$name"
+          else
+            printf -- '-'
+          fi
+          printf '|%s\n' "$count"
+        done <<< "$windows"
+        ;;
+      *) live_windows | awk '{ print $2 }' ;;
+    esac
     exit 0
     ;;
   list-panes)
-    pane=$(pane_number "${3:-}") || exit 1
-    printf '%%%s\n' "$pane"
+    row=$(pane_row "${3:-}") || exit 1
+    id=${row%% *}
+    printf '%%%s\n' "${id#@}"
     exit 0
     ;;
   display-message)
     case "$*" in
-      *'#{pane_id}'*) pane=$(pane_number "$4") || exit 1; printf '%%%s\n' "$pane" ;;
+      *'#{pane_id}'*)
+        row=$(pane_row "$4") || exit 1
+        id=${row%% *}
+        printf '%%%s\n' "${id#@}"
+        ;;
       *'#{pane_current_command}'*) printf '%s\n' "${FM_FAKE_TMUX_COMPOSER:-firstmate}" ;;
       *'#{cursor_y}'*)
         if [ -n "${FM_FAKE_TMUX_COMPOSER:-}" ]; then printf '1\n'; else printf '0\n'; fi
@@ -137,12 +158,13 @@ case "${1:-}" in
   capture-pane)
     printf '%s\n' "$*" >> "$FM_FAKE_TMUX_LOG"
     if [ -n "${FM_FAKE_TMUX_COMPOSER:-}" ]; then
-      if [ "$2" = -e ]; then pane=$(pane_number "$5")
-      else pane=$(pane_number "$4")
-      fi || exit 1
+      [ "$2" = -e ] || exit 1
+      row=$(pane_row "$5") || exit 1
       pending=
-      [ ! -f "$0.pending.$pane" ] || pending=$(cat "$0.pending.$pane")
-      printf '────────────────────────\n❯ %s\n────────────────────────\n' "$pending"
+      [ ! -f "$0.pending.${row%% *}" ] || pending=$(cat "$0.pending.${row%% *}")
+      prompt=❯
+      [ "$FM_FAKE_TMUX_COMPOSER" != codex ] || prompt=›
+      printf '────────────────────────\n%s %s\n────────────────────────\n' "$prompt" "$pending"
     else
       cat "$FM_FAKE_TMUX_CAPTURE"
     fi
@@ -199,6 +221,12 @@ SH
   chmod +x "$fakebin/treehouse"
   : > "$dir/tmux.log"
   printf '%s\n' "$fakebin"
+}
+
+fake_tmux_doorbell_submission() {
+  local target=$1 inbox=$2
+  printf "submitted %s : Firstmate instruction waiting: list '%s'/*.msg and, in numeric order, read and act on each, then mv each handled file to '%s'/handled/." \
+    "$target" "$inbox" "$inbox"
 }
 
 # A fake no-mistakes that touches .no-mistakes-init / .no-mistakes-doctor markers.

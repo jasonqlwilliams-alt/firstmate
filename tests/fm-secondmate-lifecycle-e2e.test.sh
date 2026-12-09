@@ -35,7 +35,7 @@ SUB="$TMP_ROOT/design-home"
 SUB_ABS=
 FAKEBIN=
 LOG="$TMP_ROOT/tmux.log"
-PANE="$TMP_ROOT/pane.txt"
+PANE="$TMP_ROOT/fake/pane.txt"
 ALPHA_ORIGIN=
 BETA_ORIGIN=
 
@@ -113,7 +113,7 @@ phase_seed() {
 phase_spawn() {
   : > "$LOG"
   PATH="$FAKEBIN:$PATH" FM_HOME="$HOME_DIR" FM_CONFIG_OVERRIDE="$HOME_DIR/parent-config" \
-    FM_FAKE_TMUX_LOG="$LOG" FM_FAKE_TMUX_CAPTURE="$PANE" \
+    FM_FAKE_TMUX_WINDOW=other-session:fm-design FM_FAKE_TMUX_LOG="$LOG" FM_FAKE_TMUX_CAPTURE="$PANE" \
     "$ROOT/bin/fm-spawn.sh" design "$SUB" codex --secondmate >/dev/null \
     || fail "secondmate spawn failed"
 
@@ -135,11 +135,10 @@ phase_spawn() {
 
 phase_send() {
   : > "$LOG"
-  printf '❯\n' > "$PANE"
   # The meta window (firstmate:fm-design) must win over a foreign same-named
   # window returned by list-windows. The recorded endpoint is already live
   # in the fake inventory from the spawn phase.
-  PATH="$FAKEBIN:$PATH" FM_HOME="$HOME_DIR" FM_FAKE_TMUX_WINDOW="other-session:fm-design" \
+  PATH="$FAKEBIN:$PATH" FM_HOME="$HOME_DIR" \
     FM_FAKE_TMUX_LOG="$LOG" FM_FAKE_TMUX_COMPOSER=codex \
     "$ROOT/bin/fm-send.sh" fm-design 'route this work' >/dev/null 2>&1 \
     || fail "fm-send failed for a bare firstmate window with home metadata"
@@ -152,7 +151,8 @@ phase_send() {
   assert_contains "$body" '[fm-from-firstmate]' "the inbox request was not marked as from-firstmate"
   assert_contains "$body" 'route this work' "the original request text did not survive the marker"
   assert_grep 'send-keys -t firstmate:fm-design -l : Firstmate instruction waiting:' "$LOG" "send did not ring the window recorded in this home's meta"
-  grep -Fxq 'send-keys -t firstmate:fm-design Enter' "$LOG" || fail "send did not submit the doorbell"
+  [ "$(grep '^submitted ' "$LOG")" = "$(fake_tmux_doorbell_submission firstmate:fm-design "$HOME_DIR/state/design.inbox")" ] \
+    || fail "send did not submit exactly one doorbell to the recorded window"
   assert_no_grep 'route this work' "$LOG" "send typed the payload instead of only the doorbell"
   assert_no_grep 'send-keys -t other-session:fm-design' "$LOG" "send targeted a foreign same-named window"
   pass "send: a bare fm-<id> secondmate enqueues a marked request and rings the meta window"
@@ -177,12 +177,16 @@ phase_handoff() {
 ## Done
 - [x] old-task - shipped thing - local main (merged 2026-06-19)
 EOF
-  local out before
+  local out before submission
+  : > "$LOG"
+  submission=$(fake_tmux_doorbell_submission firstmate:fm-design "$HOME_DIR/state/design.inbox")
   out=$(PATH="$FAKEBIN:$PATH" FM_HOME="$HOME_DIR" FM_FAKE_TMUX_LOG="$LOG" \
-    FM_FAKE_TMUX_CAPTURE="$PANE" \
+    FM_FAKE_TMUX_COMPOSER=codex \
     "$ROOT/bin/fm-backlog-handoff.sh" design feat-x feat-y) \
     || fail "handoff failed for in-scope items"
   assert_contains "$out" "handed off 2 item(s) to design" "handoff did not report the moved items"
+  [ "$(grep '^submitted ' "$LOG")" = "$submission" ] \
+    || fail "handoff did not submit exactly one doorbell to the recorded window"
 
   assert_no_grep 'feat-x' "$HOME_DIR/data/backlog.md" "feat-x was not removed from the main backlog"
   assert_no_grep 'feat-y' "$HOME_DIR/data/backlog.md" "feat-y was not removed from the main backlog"
@@ -197,18 +201,19 @@ EOF
   # Idempotent: a second handoff neither errors nor duplicates, and leaves main alone.
   before=$(cat "$HOME_DIR/data/backlog.md")
   PATH="$FAKEBIN:$PATH" FM_HOME="$HOME_DIR" FM_FAKE_TMUX_LOG="$LOG" \
-    FM_FAKE_TMUX_CAPTURE="$PANE" \
+    FM_FAKE_TMUX_COMPOSER=codex \
     "$ROOT/bin/fm-backlog-handoff.sh" design feat-x feat-y >/dev/null 2>&1 \
     || fail "idempotent re-run failed"
   [ "$(grep -cF -- '- [ ] feat-x - add feature x (repo: alpha)' "$SUB/data/backlog.md")" -eq 1 ] \
     || fail "idempotent re-run duplicated feat-x in the subhome backlog"
   [ "$before" = "$(cat "$HOME_DIR/data/backlog.md")" ] || fail "idempotent re-run mutated the main backlog"
+  [ "$(grep '^submitted ' "$LOG")" = "$submission" ] || fail "idempotent re-run submitted another doorbell"
   pass "handoff: in-scope items move verbatim, out-of-scope stays, idempotent"
 }
 
 phase_recovery() {
-  # Simulate a restart: drop the live meta, then respawn from the registry +
-  # persistent home (no explicit home argument).
+  FM_FAKE_TMUX_LOG="$LOG" "$FAKEBIN/tmux" kill-window -t firstmate:fm-design \
+    || fail "could not close the original endpoint before recovery"
   rm -f "$HOME_DIR/state/design.meta"
   PATH="$FAKEBIN:$PATH" FM_HOME="$HOME_DIR" FM_FAKE_TMUX_LOG="$LOG" FM_FAKE_TMUX_CAPTURE="$PANE" \
     "$ROOT/bin/fm-spawn.sh" design "echo relaunch" --secondmate >/dev/null 2>&1 \
@@ -236,7 +241,7 @@ phase_teardown() {
     || fail "could not settle receiver wake retirement state"
   printf 'confirmed:%s\n' "$corr" > "$HOME_DIR/state/.backlog-handoff-design.wake-pending"
   : > "$LOG"
-  teardown_out=$(PATH="$FAKEBIN:$PATH" FM_HOME="$HOME_DIR" FM_FAKE_TMUX_LOG="$LOG" FM_FAKE_TMUX_CAPTURE="$PANE" \
+  teardown_out=$(PATH="$FAKEBIN:$PATH" TMUX_PANE= FM_HOME="$HOME_DIR" FM_FAKE_TMUX_LOG="$LOG" FM_FAKE_TMUX_CAPTURE="$PANE" \
     "$ROOT/bin/fm-teardown.sh" design 2>&1) \
     || fail "teardown failed for the empty secondmate home"
   printf '%s\n' "$teardown_out" | grep -F 'Backlog:' >/dev/null \
