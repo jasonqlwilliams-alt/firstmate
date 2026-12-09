@@ -126,7 +126,7 @@ state/               runtime records and signals; gitignored
   .cursor-park-owner .cursor-park-owner.lock .turnend-cursor-blocks   Cursor stop-hook owner record, publication and commit lock, and bounded repair-nag budget; never touch
   .hash-* .count-* .stale-* .stale-since-* .churn-since-* .paused-* .wedge-escalations-* .writing-* .seen-* .hb-surfaced-* .last-* .heartbeat-streak   watcher internals; never touch
   .watch-triage.log  watcher's absorbed-wake debug log (size-capped); never relied on, safe to delete
-  turn-gap.log      Claude watcher-gap stop log (see docs/watcher-continuity.md)
+  turn-gap.log      Claude turn-gap hook log (see docs/watcher-continuity.md)
   .last-watcher-beat watcher liveness beacon (see docs/watcher-continuity.md)
   .subsuper-* .supervise-daemon.*   sub-supervisor internals; never touch
 .no-mistakes/        local validation state and evidence; gitignored
@@ -457,8 +457,9 @@ See [`wedge-alarm.md`](wedge-alarm.md) for the current channel reference, [`veri
 
 The optional local, gitignored `config/packet-router-inbox` file is this home's absolute path to a Packet Router `inbox/new` directory.
 Firstmate writes one URGENT-ALERT packet there when `bin/fm-captain-hold.sh hold --urgent-alert` records a live halt-progress captain call, so Spur can ping the captain.
+The [watcher liveness check](watcher-liveness.md) sends its alerts the same way.
 Secondmate homes configure their own machine-local path.
-For URGENT-ALERT packets, an absent, empty, or unreadable file or a non-absolute path is a silent no-op.
+The packet helper silently skips emission if the file is absent, empty, unreadable, or contains a non-absolute path.
 `bin/fm-urgent-alert.sh` is the single owner of the read, packet shape, and best-effort write; a configured inbox that is missing or cannot take the packet prints one `actionable:` stderr line, and packet write failure never fails the hold.
 The first non-comment, non-blank line is the directory path.
 The same inbox path is the Eleusis publish plane for `bin/fm-system-state-card.sh`: when configured, that generator drops a named-C: packet asking Eleusis to write Packet Router `Evidence/SYSTEM_STATE.md`.
@@ -1506,7 +1507,7 @@ FM_CLAUDE_AUTOARM_ATTEMPTS=2   # bounded Stop-owned arm attempts per Claude auto
 FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=800   # milliseconds the --claude turn-end guard waits for watcher health, an open Stop auto-arm generation claim, or a fresh epoch before deciding recovery ownership or failure progression
 FM_CLAUDE_AUTOARM_EPOCH_FRESH=15   # seconds a recorded auto-arm outcome remains eligible for the current event epoch's recovery or failure decision
 FM_TURN_GAP_GRACE=600   # Claude watcher-gap threshold in seconds; positive decimal value of up to nine digits, otherwise defaults to 600
-FM_TURN_GAP_LOG=        # Claude watcher-gap stop log path; defaults to turn-gap.log in the effective state directory; may point to an external operator log
+FM_TURN_GAP_LOG=        # Claude turn-gap hook log path; defaults to turn-gap.log in the effective state directory; may point to an external operator log
 FM_CLAUDE_TURNEND_BLOCK_BUDGET=3   # consecutive --claude guard re-blocks before the verified one-time attended fail-open; safely below Claude Code's 8-block override
 FM_ARM_CONFIRM_TIMEOUT=10   # seconds fm-watch-arm waits to confirm a fresh watcher before reporting FAILED; default 30 on Git Bash/MSYS
 FM_ARM_ATTACH_POLL=0.5  # seconds between checks while fm-watch-arm is attached to an existing healthy watcher cycle

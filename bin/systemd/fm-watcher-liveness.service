@@ -1,0 +1,8 @@
+[Unit]
+Description=Firstmate main watcher liveness check (read and alert only)
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=@FM_HOME@/bin/fm-watcher-liveness.sh --home @FM_HOME@
+TimeoutStartSec=2min

@@ -527,6 +527,10 @@
       "audience": "operator-current"
     },
     {
+      "path": "docs/watcher-liveness.md",
+      "audience": "operator-current"
+    },
+    {
       "path": "docs/wedge-alarm.md",
       "audience": "operator-current"
     },

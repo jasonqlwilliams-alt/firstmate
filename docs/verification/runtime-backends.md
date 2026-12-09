@@ -415,6 +415,13 @@ The live guard has yet to be run.
 FM_CLAUDE_AUTOMATIC_INPUT_LIVE=1 bin/fm-test-run.sh tests/fm-claude-automatic-input-live-e2e.test.sh
 ```
 
+### Claude open question card
+
+On Linux on 2026-12-07, Claude Code 2.1.333 wrote the open `AskUserQuestion` call after a Bash call and as the first action of a later turn.
+Claude Code 2.1.339 wrote it after a Bash call, but deferred writing it until the answer when the card was the first action of a later turn or the session.
+See [watcher liveness and stop-log behavior](../watcher-liveness.md).
+The [liveness](../../tests/fm-watcher-liveness.test.sh) and [stop-log](../../tests/fm-stop-log.test.sh) regressions use fixtures to exercise prompt observations and late transcript records.
+
 ## Gemini
 
 The Gemini crewmate adapter was verified on 2026-09-04 with gemini-cli 0.58.0 on Linux, Node v24.20.0, tmux 3.4.

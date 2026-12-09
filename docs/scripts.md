@@ -57,6 +57,10 @@ Ask the worker to reissue the question with an unreserved key so it can enter `O
 | [fm-session-lock-record-lib.sh](../bin/fm-session-lock-record-lib.sh) | Shared session-lock record, process liveness proof, and owner publication |
 | `fm-claude-stop-autoarm.sh` | Claude Stop `asyncRewake` hook owning watcher continuity with demand-gated six-hour renewal and single-flight exit-2 rewake (docs/watcher-continuity.md) |
 | `fm-turn-gap-check.sh`   | [Claude watcher-gap alert](watcher-continuity.md#claude-watcher-gap-alert) |
+| `fm-watcher-liveness.sh` | [Outside-the-helm liveness check](watcher-liveness.md#liveness-check) |
+| `fm-watcher-liveness-timer.sh` | [Liveness and stop-log timer setup](watcher-liveness.md#turn-it-on-and-off) |
+| `fm-stop-log.py`         | [Daily stop log](watcher-liveness.md#daily-stop-log)                                |
+| `fm_helm_transcript.py`  | Read what Claude Code records about a home's helm session                            |
 | `fm-turnend-guard.sh`    | Shared primary turn-end guard predicate so no turn ends blind (docs/turnend-guard.md) |
 | `fm-turnend-guard-grok.sh` | Grok Stop-hook adapter for the primary turn-end guard                              |
 | `fm-kimi-turnend-hook.sh` | Surgically install or remove Kimi's guarded global crew turn-end hook                |

@@ -2,12 +2,14 @@
 # fm-urgent-alert.sh - write one URGENT-ALERT v1 packet into this home's
 # Packet Router inbox, when one is configured.
 #
-# Firstmate drops this packet so Spur can ping the captain when captain-held
-# work actually stops progress. Merge-ready work and routine holds are not
-# that class; this helper does not decide the class. Callers opt in.
+# Callers decide when Spur should ping the captain.
 #
 # Usage:
 #   fm-urgent-alert.sh --task-id <id> --why <text> --blocked <text> --ask <text>
+#     [--action-hint <text>]
+#
+# --action-hint replaces the packet's default "Answer the captain hold" hint,
+# for an alert that is not about a hold.
 #
 # Configuration:
 #   config/packet-router-inbox  first non-comment, non-blank line is the
@@ -123,6 +125,7 @@ task_id=''
 why=''
 blocked=''
 ask=''
+action_hint='Answer the captain hold'
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -130,6 +133,7 @@ while [ "$#" -gt 0 ]; do
     --why) shift; why=${1:-} ;;
     --blocked) shift; blocked=${1:-} ;;
     --ask) shift; ask=${1:-} ;;
+    --action-hint) shift; action_hint=${1:-} ;;
     -h|--help) usage; exit 0 ;;
     *) fail_usage "unknown argument: $1" ;;
   esac
@@ -140,6 +144,7 @@ validate_slug "$task_id"
 validate_one_line why "$why"
 validate_one_line blocked "$blocked"
 validate_one_line ask "$ask"
+validate_one_line action-hint "$action_hint"
 
 inbox=$(read_inbox_setting)
 case "$inbox" in
@@ -175,7 +180,7 @@ packet=$(printf '%s\n' \
   "why: $why" \
   "blocked: $blocked" \
   "ask: $ask" \
-  'action_hint: Answer the captain hold' \
+  "action_hint: $action_hint" \
   'link:')
 
 write_packet "$dest" "$packet" || true
