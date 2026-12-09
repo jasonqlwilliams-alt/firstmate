@@ -2632,18 +2632,23 @@ test_qa_normalizes_formatted_mentions() {
     $'Independent sign\xC2\xA0off is pending.' $'QA\tsign-off is pending.' \
     'Independent re**view** is required.' 'Independent `Q`~~A~~ is pending.' \
     'QA_pending' 'https://example.invalid/review_results/' \
-    'QA must compare reports/qa_baseline.json before merge.'; do
+    'QA must compare reports/qa_baseline.json before merge.' \
+    'Independent quality assurance must pass before merge' \
+    $'Independent quality\nassurance must pass before merge' \
+    'The release lead must have signed off before merge' \
+    'Wait until the release lead signs off before merge' \
+    'The release lead is signing off before merge'; do
     expected=${body//$'\n'/ }
     expected=${expected//$'\t'/ }
     printf '%s\n' "$body" | write_qa_body "$case_dir/github-view.json" body
     rc=0
     run_pr_merge "$case_dir" task-x1 "$url" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
-    expect_code 1 "$rc" "a QA or review mention with formatting or delimiters requires evidence"
+    expect_code 1 "$rc" "a QA, review, or sign-off mention requires evidence"
     assert_grep "QA or review mention: \"$expected\"" "$case_dir/stderr" \
       "QA refusal omitted or rewrote the mention"
     assert_no_grep 'pr merge ' "$case_dir/gh.log" "GitHub merged with a QA or review mention"
   done
-  pass "fm-pr-merge recognizes QA and review mentions across formatting and line wraps"
+  pass "fm-pr-merge recognizes QA, review, and sign-off wording across formatting and line wraps"
 }
 
 test_qa_pipeline_summary_preserves_conditions() {

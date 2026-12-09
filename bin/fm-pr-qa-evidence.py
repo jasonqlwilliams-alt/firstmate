@@ -18,8 +18,10 @@ import unicodedata
 
 PATTERN = "qa-*.md"
 LIST_MARKER = re.compile(r"^\s*(?:[-+*]|\d+[.)])\s+")
+WORD_SEPARATOR = r"(?:\s*[-_]\s*|\s+)"
 REVIEW = re.compile(
-    r"(?<![^\W_])(?:qa|review(?:s|ed|ing|ers?)?|sign(?:\s*[-_]\s*|\s+)?offs?)(?![^\W_])",
+    rf"(?<![^\W_])(?:qa|quality{WORD_SEPARATOR}assurance|review(?:s|ed|ing|ers?)?"
+    rf"|sign(?:offs?|(?:ed|ing|s)?{WORD_SEPARATOR}offs?))(?![^\W_])",
     re.IGNORECASE,
 )
 QA_NOT_REQUIRED = "QA: not required"

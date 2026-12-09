@@ -199,9 +199,9 @@ Enable one home at a time; each secondmate home has its own setting.
 
 Set the gitignored `config/qa-evidence-dir` to one absolute directory path on a single line.
 The merge helper requires `python3` and a readable GitHub PR or GitLab MR body, including when the body is empty.
-Any mention of QA, review, or sign-off anywhere in the body requires a matching pass for the live head, even when CI is green.
+Any mention of QA, quality assurance, review, or sign-off anywhere in the body requires a matching pass for the live head, even when CI is green.
 The scan checks literal text as well as text with Markdown emphasis and code markers removed.
-It recognizes sign-off with Unicode dashes, non-breaking spaces, and line wraps.
+It recognizes sign-off and verb forms such as signed off, including with Unicode dashes, non-breaking spaces, and line wraps.
 Examples, comments, and link addresses are included.
 When the change requires no QA receipt, make the first line exactly `QA: not required`.
 A single matching pass covers all mentions.
