@@ -97,18 +97,16 @@ case "${1:-}" in
     exit 0 ;;
   new-window)
     id=$(grep -c '^new-window ' "$FM_FAKE_TMUX_CALL_LOG")
+    printf 'shell\n' > "$FM_FAKE_KIMI_STATE" || exit 1
     fm_fake_tmux_new_window "$inventory" "@$id" "$@"
     exit $? ;;
   if-shell)
-    if [ "$#" = 7 ]; then
-      snapshot=$(close_snapshot) || exit 1
-      if [[ "$4" = "\$1:${snapshot%%:*}" && "$5" == *"$snapshot"* && "$6" = "kill-window -t '$4'" ]]; then
-        rm -f "$inventory"
-      else
-        printf '%s\n' changed
-      fi
+    [ "$#" = 7 ] && [ "$2 $3" = '-F -t' ] || exit 1
+    snapshot=$(close_snapshot) || exit 1
+    if [[ "$4" = "\$1:${snapshot%%:*}" && "$5" == *"$snapshot"* && "$6" = "kill-window -t '$4'" ]]; then
+      rm -f "$inventory"
     else
-      fm_fake_tmux_if_shell_kill "$inventory" "$@"
+      printf '%s\n' changed
     fi
     exit $? ;;
   has-session|new-session) exit 0 ;;
@@ -499,7 +497,7 @@ test_kimi_teardown_removes_pointer_and_registry_token() {
   HOME="$HOME_DIR" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$HOME_DIR" \
     FM_STATE_OVERRIDE="$HOME_DIR/state" FM_DATA_OVERRIDE="$HOME_DIR/data" \
     FM_PROJECTS_OVERRIDE="$HOME_DIR/projects" FM_CONFIG_OVERRIDE="$HOME_DIR/config" \
-    FM_SPAWN_NO_GUARD=1 FM_FAKE_TMUX_CALL_LOG="$CASE_DIR/tmux-calls.log" PATH="$FAKEBIN_DIR:$BASE_PATH" \
+    FM_SPAWN_NO_GUARD=1 TMUX_PANE= FM_FAKE_TMUX_CALL_LOG="$CASE_DIR/tmux-calls.log" PATH="$FAKEBIN_DIR:$BASE_PATH" \
     "$TEARDOWN" "$id" --force >/dev/null 2>&1 || fail "Kimi teardown failed"
   assert_absent "$WT_DIR/.fm-kimi-turnend" "Kimi token pointer survived teardown"
   assert_absent "$HOME_DIR/.kimi-code/fm-turn-end.d/$token" "Kimi registry token survived teardown"
@@ -548,7 +546,7 @@ EOF
   HOME="$home_a" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$home_a" \
     FM_STATE_OVERRIDE="$home_a/state" FM_DATA_OVERRIDE="$home_a/data" \
     FM_PROJECTS_OVERRIDE="$home_a/projects" FM_CONFIG_OVERRIDE="$home_a/config" \
-    FM_SPAWN_NO_GUARD=1 FM_FAKE_TMUX_CALL_LOG="$case_a/tmux-calls.log" PATH="$fakebin_a:$BASE_PATH" \
+    FM_SPAWN_NO_GUARD=1 TMUX_PANE= FM_FAKE_TMUX_CALL_LOG="$case_a/tmux-calls.log" PATH="$fakebin_a:$BASE_PATH" \
     "$TEARDOWN" "$id" --force > "$case_a/teardown.log" 2>&1 \
     || fail "home A teardown failed: $(cat "$case_a/teardown.log")"
   assert_absent "$tmp_a" "home A cleanup left its own task temp root"

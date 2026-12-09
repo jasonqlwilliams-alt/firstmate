@@ -23,7 +23,7 @@ export FM_FAKE_TMUX_COMPOSER=claude
 export FM_SEND_SETTLE=0 FM_SEND_SLEEP=0 FM_SEND_RETRIES=1
 
 setup_homes() {
-  local home=$1 subhome=$2 id=${3:-design}
+  local home=$1 subhome=$2 id=${3:-design} harness=${4:-claude}
   mkdir -p "$home/data" "$home/state"
   seed_secondmate_home_marker "$subhome" "$id"
   local sub_abs
@@ -33,7 +33,7 @@ setup_homes() {
   cat > "$home/state/$id.meta" <<EOF
 window=firstmate:fm-$id
 kind=secondmate
-harness=claude
+harness=$harness
 backend=tmux
 home=$sub_abs
 worktree=$sub_abs
@@ -54,7 +54,7 @@ inbox_record_count() { # <state-dir> <task-id>
 }
 
 doorbell_count() { # <backend-log>
-  grep -cF 'Firstmate instruction waiting:' "$1" 2>/dev/null || true
+  grep -c '^submitted firstmate:fm-design : Firstmate instruction waiting:' "$1" 2>/dev/null || true
 }
 
 # A live local receiver gets the routed-work instruction through its durable
@@ -619,8 +619,9 @@ EOF
 
 test_local_teardown_waits_for_handoff_wake() {
   local home="$TMP_ROOT/teardown-race-main" sub="$TMP_ROOT/teardown-race-sub"
-  local basebin blockbin="$TMP_ROOT/teardown-race-blockbin" handoff teardown i real_rm
-  setup_homes "$home" "$sub"
+  local basebin blockbin="$TMP_ROOT/teardown-race-blockbin" handoff teardown i real_cat
+  local log="$TMP_ROOT/teardown-race-tmux.log" submission
+  setup_homes "$home" "$sub" design codex
   printf 'project=%s\n' "$ROOT" >> "$home/state/design.meta"
   mkdir -p "$sub/data" "$blockbin"
   printf '## Queued\n\n## Done\n' > "$sub/data/backlog.md"
@@ -631,24 +632,35 @@ test_local_teardown_waits_for_handoff_wake() {
 ## Done
 EOF
   basebin=$(make_fake_tmux "$TMP_ROOT/teardown-race-fake")
-  real_rm=$(command -v rm)
-  cat > "$blockbin/rm" <<'SH'
+  submission=$(fake_tmux_doorbell_submission firstmate:fm-design "$home/state/design.inbox")
+  cat > "$blockbin/tmux" <<'SH'
 #!/usr/bin/env bash
-# Marker cleanup follows the send, so only the handoff lock is still held.
-if [ "$#" -eq 3 ] && [ "$3" = "$FM_BLOCK_WAKE_MARKER" ]; then
+if [ "$#" -eq 4 ] && [ "$1" = send-keys ] && [ "$4" = Enter ]; then
   touch "$FM_BLOCK_WAKE_ENTERED"
-  while [ ! -f "$FM_BLOCK_WAKE_RELEASE" ]; do sleep 0.02; done
+  while [ ! -f "$FM_BLOCK_WAKE_RELEASE" ]; do
+    [ -d "${FM_BLOCK_WAKE_RELEASE%/*}" ] || exit 1
+    sleep 0.02
+  done
 fi
-exec "$FM_REAL_RM" "$@"
+exec "$FM_BASE_TMUX" "$@"
 SH
-  chmod +x "$blockbin/rm"
+  real_cat=$(command -v cat)
+  cat > "$blockbin/cat" <<'SH'
+#!/usr/bin/env bash
+if [ "$#" -eq 1 ] && [ "$1" = "${FM_LOCK_OWNER_RECORD:-}" ]; then
+  "$FM_REAL_CAT" "$@" || exit $?
+  touch "$FM_LOCK_WAITING"
+else
+  exec "$FM_REAL_CAT" "$@"
+fi
+SH
+  chmod +x "$blockbin/tmux" "$blockbin/cat"
   PATH="$blockbin:$basebin:$PATH" FM_HOME="$home" FM_ROOT_OVERRIDE="$ROOT" \
-    FM_REAL_RM="$real_rm" FM_BLOCK_WAKE_MARKER="$home/state/.backlog-handoff-design.wake-pending" \
+    FM_BASE_TMUX="$basebin/tmux" FM_REAL_CAT="$real_cat" \
     FM_BLOCK_WAKE_ENTERED="$TMP_ROOT/teardown-race.entered" \
     FM_BLOCK_WAKE_RELEASE="$TMP_ROOT/teardown-race.release" \
     FM_FAKE_TMUX_WINDOW='firstmate:fm-design' \
-    FM_FAKE_TMUX_LOG="$TMP_ROOT/teardown-race-tmux.log" \
-    FM_FAKE_TMUX_CAPTURE="$TMP_ROOT/teardown-race-fake/pane.txt" \
+    FM_FAKE_TMUX_LOG="$log" FM_FAKE_TMUX_COMPOSER=codex \
     "$ROOT/bin/fm-backlog-handoff.sh" design teardown-race > "$TMP_ROOT/teardown-race-handoff.out" 2>&1 &
   handoff=$!
   i=0
@@ -658,15 +670,27 @@ SH
     [ "$i" -le 250 ] || fail "teardown-race handoff never reached its receiver wake"
     sleep 0.02
   done
-  grep -Fxq 'send-keys -t firstmate:fm-design Enter' "$TMP_ROOT/teardown-race-tmux.log" \
-    || fail "the handoff reached wake cleanup before submitting the doorbell"
-  PATH="$basebin:$PATH" FM_HOME="$home" FM_ROOT_OVERRIDE="$ROOT" \
+  FM_FAKE_TMUX_LOG="$log" FM_FAKE_TMUX_COMPOSER=codex \
+    "$basebin/tmux" capture-pane -e -p -t firstmate:fm-design -S 0 -E - \
+    | grep -Fxq "› ${submission#submitted firstmate:fm-design }" \
+    || fail "the expected doorbell was missing from the receiver composer before Enter"
+  ! grep -q '^submitted ' "$log" || fail "the receiver submitted a doorbell before Enter was released"
+  PATH="$blockbin:$basebin:$PATH" TMUX_PANE= FM_HOME="$home" FM_ROOT_OVERRIDE="$ROOT" \
+    FM_BASE_TMUX="$basebin/tmux" FM_REAL_CAT="$real_cat" \
+    FM_LOCK_OWNER_RECORD="$home/state/.backlog-handoff-design.lock/pid" \
+    FM_LOCK_WAITING="$TMP_ROOT/teardown-race.waiting" \
     FM_FAKE_TMUX_WINDOW='firstmate:fm-design' \
-    FM_FAKE_TMUX_LOG="$TMP_ROOT/teardown-race-tmux.log" \
-    FM_FAKE_TMUX_CAPTURE="$TMP_ROOT/teardown-race-fake/pane.txt" \
+    FM_FAKE_TMUX_LOG="$log" FM_FAKE_TMUX_COMPOSER=codex \
     "$ROOT/bin/fm-teardown.sh" design --force > "$TMP_ROOT/teardown-race-teardown.out" 2>&1 &
   teardown=$!
-  sleep 0.3
+  i=0
+  while [ ! -f "$TMP_ROOT/teardown-race.waiting" ]; do
+    kill -0 "$teardown" 2>/dev/null \
+      || fail "local teardown bypassed the in-flight handoff lock: $(cat "$TMP_ROOT/teardown-race-teardown.out")"
+    i=$((i + 1))
+    [ "$i" -le 250 ] || fail "local teardown never waited on the in-flight handoff lock"
+    sleep 0.02
+  done
   kill -0 "$teardown" 2>/dev/null \
     || fail "local teardown bypassed the in-flight handoff lock: $(cat "$TMP_ROOT/teardown-race-teardown.out")"
   [ -d "$sub" ] || fail "local teardown removed the receiver home before handoff wake completed"
@@ -674,6 +698,8 @@ SH
     "local teardown removed routed work before handoff wake completed"
   touch "$TMP_ROOT/teardown-race.release"
   wait "$handoff" || fail "teardown-race handoff failed after releasing its wake"
+  [ "$(grep '^submitted ' "$log")" = "$submission" ] \
+    || fail "releasing Enter did not submit exactly one doorbell to the receiver"
   wait "$teardown" 2>/dev/null || true
   pass "local teardown waits for the routed move and receiver wake"
 }
