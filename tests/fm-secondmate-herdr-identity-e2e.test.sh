@@ -2,6 +2,7 @@
 # Real Herdr, fake agents: secondmate recovery must reject recycled pane ids
 # and recover several homes in one bootstrap pass without task-set contention.
 set -eu
+# shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 . "$ROOT/tests/herdr-test-safety.sh"
 herdr_forget_inherited_pane

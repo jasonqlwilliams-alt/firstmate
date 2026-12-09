@@ -3,6 +3,7 @@
 # pane ids, then exercise recorded liveness, local actions and host-side remote
 # actions against the resulting foreign terminals.
 set -eu
+# shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 . "$ROOT/tests/herdr-test-safety.sh"
 herdr_forget_inherited_pane

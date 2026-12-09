@@ -50,7 +50,9 @@ trap 'fm_test_cleanup_exit "$?" fm_test_cleanup_after cleanup_lane_fixture' EXIT
 cp "$ROOT/bin/fm-remote-job-lib.sh" "$ROOT/bin/fm-remote-job-worker.sh" \
   "$ROOT/bin/fm-remote-entrypoint.sh" "$ROOT/bin/fm-remote-delta-read.sh" \
   "$ROOT/bin/fm-remote-secondmate-control.sh" "$ROOT/bin/fm-backend.sh" \
-  "$ROOT/bin/fm-pending-reply-lib.sh" "$ROOT/bin/fm-task-inbox-lib.sh" \
+  "$ROOT/bin/fm-pending-reply-lib.sh" "$ROOT/bin/fm-pending-reply-record-lib.sh" \
+  "$ROOT/bin/fm-workset-lib.sh" "$ROOT/bin/fm-task-inbox-lib.sh" \
+  "$ROOT/bin/fm-dod-lib.sh" "$ROOT/bin/fm-control-lib.sh" \
   "$ROOT/bin/fm-wake-lib.sh" "$ROOT/bin/fm-session-lock-record-lib.sh" "$ROOT/bin/fm-marker-lib.sh" \
   "$ROOT/bin/fm-operational-input.sh" "$ROOT/bin/fm-tmux-lib.sh" \
   "$ROOT/bin/fm-composer-lib.sh" "$ROOT/bin/fm-cursor-lib.sh" \

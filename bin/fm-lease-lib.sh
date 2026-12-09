@@ -106,6 +106,7 @@ fm_lease_valid_id() {
 }
 
 fm_lease_path() {
+  # shellcheck disable=SC2153 # The calling script supplies STATE before sourcing the lease library.
   printf '%s/.lease-%s\n' "$STATE" "$1"
 }
 

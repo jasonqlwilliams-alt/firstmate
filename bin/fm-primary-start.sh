@@ -107,6 +107,7 @@ if [ "$MODE" = ready ]; then
   exit $?
 fi
 [ -z "$PRIMARY_WORKSPACE" ] || primary_die "--workspace is a readiness constraint, not authority to launch in a pane"
+# shellcheck disable=SC2031 # A sourced startup probe sets the same variable in its own subshell.
 fm_claude_permission_resolve "$FM_HOME/config" || exit 2
 PRIMARY_CLAUDE=$(command -v claude) || primary_die "claude executable is unavailable"
 case "$PRIMARY_CLAUDE" in /*) ;; *) primary_die "claude must resolve to an executable path" ;; esac

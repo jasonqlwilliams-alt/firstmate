@@ -322,9 +322,8 @@ pass "detached spawn creates and reuses the literal firstmate session"
 window_present() { tmux list-windows -a -F '#{window_id} #{session_name}:#{window_name}' 2>/dev/null | grep -Fxq -- "$1"; }
 # A server just killed can still be exiting on the socket, so a restart retries.
 restart_server() {  # <session> <window> <dir>
-  local attempt
   "$REAL_TMUX" -L "$SOCKET" kill-server >/dev/null 2>&1 || true
-  for attempt in 1 2 3 4 5 6 7 8 9 10; do
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
     "$REAL_TMUX" -L "$SOCKET" -f /dev/null new-session -d -s "$1" -n "$2" -c "$3" >/dev/null 2>&1 && return 0
     "$SLEEP_BIN" 0.3
   done

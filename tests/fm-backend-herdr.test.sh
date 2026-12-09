@@ -4973,6 +4973,7 @@ SH
   chmod +x "$fb/herdr"
   local PATH="$fb:$PATH"
   (
+    # shellcheck disable=SC2030,SC2031 # Only the fixture subprocess uses this home and root.
     export PATH FM_ROOT_OVERRIDE="$neutral" FM_HOME="$neutral" FM_STATE_OVERRIDE="$state"
     export FM_HERDR_LOG="$log" FM_TEST_IDENTITY=term-worker
     export HERDR_SESSION=fmtest

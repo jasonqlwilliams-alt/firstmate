@@ -99,10 +99,12 @@ fm_session_recovery_hold() {
   fm_session_mutation_claim || return 1
   if [ -e "$STATE/.lock" ] || [ -L "$STATE/.lock" ]; then
     if fm_session_lock_read "$STATE/.lock"; then
+      # shellcheck disable=SC2031 # The lock parser populates these values in this shell.
       fm_session_owner_liveness "$FM_SESSION_LOCK_PID" "$FM_SESSION_LOCK_START" || rc=$?
     else
       rc=1
     fi
+    # shellcheck disable=SC2031 # The lock parser populates these values in this shell.
     case "$rc:$mode:${FM_SESSION_LOCK_KIND:-}" in
       2:*|0:away:launch|0:away:native) ;;
       *)
@@ -220,6 +222,7 @@ fm_watcher_owner_generation() {
   local lock="$1/.lock"
   [ -e "$lock" ] || [ -L "$lock" ] || return 0
   fm_session_lock_read "$lock" || return 1
+  # shellcheck disable=SC2031 # The lock parser populates these values in this shell.
   case "$FM_SESSION_LOCK_KIND" in
     launch|native|startup) printf '%s\n' "$FM_SESSION_LOCK_GENERATION" ;;
   esac
@@ -229,6 +232,7 @@ fm_watcher_owner_matches() {
   local state=$1 expected=$2 current
   case "$expected" in
     bound:*) (
+      # shellcheck disable=SC2031 # The lock parser populates these values in this shell.
       fm_session_lock_read "$state/.lock" \
         && [ -n "$FM_SESSION_LOCK_GENERATION" ] \
         && [ "$FM_SESSION_LOCK_GENERATION" = "${expected#bound:}" ] \
@@ -1004,6 +1008,7 @@ fm_recovery_marker_arm_check_locked() {
     acked:*)
       if [ -s "$FM_WAKE_QUEUE" ]; then
         _fm_recovery_marker_write_locked "$marker" downtime "" announced || return 1
+        # shellcheck disable=SC2034 # The watcher reads the marker action after this call.
         FM_RECOVERY_MARKER_ACTION='recover'
       fi
       ;;

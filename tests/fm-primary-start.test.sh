@@ -1287,8 +1287,8 @@ lock_as "$successor_pid" "$note" >/dev/null || fail 'fresh session could not tak
 printf '#!/bin/sh\nexit 1\n' > "$CODE/bin/fm-watch-arm.sh"
 
 assert_stop_alarm_as() {
-  local turn result
-  for turn in 1 2 3; do
+  local result
+  for _ in 1 2 3; do
     result=0
     OUT=$(FM_CLAUDE_TURNEND_BLOCK_BUDGET=1 FM_CLAUDE_AUTOARM_EPOCH_FRESH=300 guard_as "$1" 2>&1) || result=$?
     if [ "$result" = 0 ] && [ -f "$state/.claude-autoarm-failure-alarmed" ]; then
