@@ -1,0 +1,97 @@
+Firstmate live-gate CLI checks
+All processes use disposable home, XDG, and temporary directories.
+OAuth consent is unset throughout. The restricted PATH excludes tmux and agy.
+
+Base df36ba9a1bd9a9414703a588589feff7a65bb2ad — reproduce the canonical regression
+$ env -u FM_AGY_COMPOSER_LIVE_OAUTH -u FM_LIVE -u FM_AGY_COMPOSER_LIVE bin/fm-test-run.sh tests/fm-live-gate.test.sh
+FM_TEST_BEGIN 2026-12-09T03:26:35Z tests/fm-live-gate.test.sh family=standalone expected_gate_skip=none
+ok - a default-on guard runs wherever its tools are installed
+ok - an absent tool is a named capability skip, not a silent pass
+ok - a prompt-submitting guard stays off until it is asked for
+ok - a guard's own variable turns it on
+ok - a demanded run refuses to pass as a skip
+ok - FM_LIVE switches the whole family
+ok - a guard's own setting wins over FM_LIVE
+ok - any entry point of a multi-mode guard turns it on
+ok - the shared gate carries the gate-refusal bypass into every live guard
+not ok - fm-agy-composer-live-e2e.test.sh must open with the shared live gate (missing: 'skip: live: disabled by FM_LIVE=0')
+--- output ---
+skip: live: set FM_AGY_COMPOSER_LIVE_OAUTH=1 to authorize an isolated copy of the agy sign-in token
+FM_TEST_END 2026-12-09T03:26:37Z tests/fm-live-gate.test.sh exit=1 duration_ms=2255 gate_skip=false
+FM_TEST_SUMMARY total=1 failed=1 skipped_gate=0 duration_ms=2374
+FM_TEST_SUMMARY_FAMILY family=standalone count=1 duration_ms=2255 failed=1
+FM_TEST_SLOWEST rank=1 script=tests/fm-live-gate.test.sh duration_ms=2255
+exit 1
+
+Target — canonical regression through the Firstmate runner
+$ env -u FM_AGY_COMPOSER_LIVE_OAUTH -u FM_LIVE -u FM_AGY_COMPOSER_LIVE bin/fm-test-run.sh tests/fm-live-gate.test.sh
+FM_TEST_BEGIN 2026-12-09T03:26:37Z tests/fm-live-gate.test.sh family=standalone expected_gate_skip=none
+ok - a default-on guard runs wherever its tools are installed
+ok - an absent tool is a named capability skip, not a silent pass
+ok - a prompt-submitting guard stays off until it is asked for
+ok - a guard's own variable turns it on
+ok - a demanded run refuses to pass as a skip
+ok - FM_LIVE switches the whole family
+ok - a guard's own setting wins over FM_LIVE
+ok - any entry point of a multi-mode guard turns it on
+ok - the shared gate carries the gate-refusal bypass into every live guard
+ok - all 30 live guards refuse together on FM_LIVE=0
+FM_TEST_END 2026-12-09T03:26:41Z tests/fm-live-gate.test.sh exit=0 duration_ms=4041 gate_skip=false
+FM_TEST_SUMMARY total=1 failed=0 skipped_gate=0 duration_ms=4140
+FM_TEST_SUMMARY_FAMILY family=standalone count=1 duration_ms=4041 failed=0
+FM_TEST_SLOWEST rank=1 script=tests/fm-live-gate.test.sh duration_ms=4041
+exit 0
+
+Target — explicit global opt-out
+$ env -u FM_AGY_COMPOSER_LIVE_OAUTH -u FM_AGY_COMPOSER_LIVE FM_LIVE=0 bin/fm-test-run.sh tests/fm-agy-composer-live-e2e.test.sh
+FM_TEST_BEGIN 2026-12-09T03:26:41Z tests/fm-agy-composer-live-e2e.test.sh family=live-harness-optin expected_gate_skip=live-capability
+skip: live: disabled by FM_LIVE=0
+fm-test-run: gate skip: tests/fm-agy-composer-live-e2e.test.sh: live: disabled by FM_LIVE=0
+FM_TEST_END 2026-12-09T03:26:42Z tests/fm-agy-composer-live-e2e.test.sh exit=0 duration_ms=107 gate_skip=true
+FM_TEST_SUMMARY total=1 failed=0 skipped_gate=1 duration_ms=188
+FM_TEST_SUMMARY_FAMILY family=live-harness-optin count=1 duration_ms=107 failed=0
+FM_TEST_SLOWEST rank=1 script=tests/fm-agy-composer-live-e2e.test.sh duration_ms=107
+exit 0
+
+Target — no live opt-in
+$ env -u FM_AGY_COMPOSER_LIVE_OAUTH -u FM_LIVE -u FM_AGY_COMPOSER_LIVE bin/fm-test-run.sh tests/fm-agy-composer-live-e2e.test.sh
+FM_TEST_BEGIN 2026-12-09T03:26:42Z tests/fm-agy-composer-live-e2e.test.sh family=live-harness-optin expected_gate_skip=live-capability
+skip: live: opt-in; set FM_AGY_COMPOSER_LIVE=1 to run
+fm-test-run: gate skip: tests/fm-agy-composer-live-e2e.test.sh: live: opt-in; set FM_AGY_COMPOSER_LIVE=1 to run
+FM_TEST_END 2026-12-09T03:26:42Z tests/fm-agy-composer-live-e2e.test.sh exit=0 duration_ms=108 gate_skip=true
+FM_TEST_SUMMARY total=1 failed=0 skipped_gate=1 duration_ms=196
+FM_TEST_SUMMARY_FAMILY family=live-harness-optin count=1 duration_ms=108 failed=0
+FM_TEST_SLOWEST rank=1 script=tests/fm-agy-composer-live-e2e.test.sh duration_ms=108
+exit 0
+
+Before review fix 141c6623 — explicit request with consent absent and prerequisites missing
+$ env -u FM_AGY_COMPOSER_LIVE_OAUTH -u FM_AGY_COMPOSER_LIVE 'PATH=<isolated-shell-utilities>' FM_LIVE=1 bash tests/fm-agy-composer-live-e2e.test.sh
+
+exit 1
+
+Target — FM_LIVE=1 with consent absent and prerequisites missing
+$ env -u FM_AGY_COMPOSER_LIVE_OAUTH -u FM_AGY_COMPOSER_LIVE 'PATH=<isolated-shell-utilities>' FM_LIVE=1 bash tests/fm-agy-composer-live-e2e.test.sh
+
+exit 1
+
+Target — FM_AGY_COMPOSER_LIVE=1 with consent absent and prerequisites missing
+$ env -u FM_AGY_COMPOSER_LIVE_OAUTH -u FM_LIVE 'PATH=<isolated-shell-utilities>' FM_AGY_COMPOSER_LIVE=1 bash tests/fm-agy-composer-live-e2e.test.sh
+
+exit 1
+
+Consent-path retry — added cat to the isolated PATH so the shared helper can read the fixture process identity. The three previous exit-1 results in this transcript occurred during fixture setup.
+
+Before review fix 141c6623 — consent unset, tmux and agy unavailable on PATH
+$ env -u FM_AGY_COMPOSER_LIVE_OAUTH -u FM_AGY_COMPOSER_LIVE 'PATH=<isolated-shell-utilities>' FM_LIVE=1 bash tests/fm-agy-composer-live-e2e.test.sh
+not ok - FM_AGY_COMPOSER_LIVE was requested but tmux is not installed
+exit 1
+
+Target, global opt-in — consent unset, tmux and agy unavailable on PATH
+$ env -u FM_AGY_COMPOSER_LIVE_OAUTH -u FM_AGY_COMPOSER_LIVE 'PATH=<isolated-shell-utilities>' FM_LIVE=1 bash tests/fm-agy-composer-live-e2e.test.sh
+skip: live: set FM_AGY_COMPOSER_LIVE_OAUTH=1 to authorize an isolated copy of the agy sign-in token
+exit 0
+
+Target, guard-specific opt-in — consent unset, tmux and agy unavailable on PATH
+$ env -u FM_AGY_COMPOSER_LIVE_OAUTH -u FM_LIVE 'PATH=<isolated-shell-utilities>' FM_AGY_COMPOSER_LIVE=1 bash tests/fm-agy-composer-live-e2e.test.sh
+skip: live: set FM_AGY_COMPOSER_LIVE_OAUTH=1 to authorize an isolated copy of the agy sign-in token
+exit 0
