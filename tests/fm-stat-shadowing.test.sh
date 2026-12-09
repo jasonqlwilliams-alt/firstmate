@@ -121,18 +121,17 @@ if [ -z "$HELPER_SIZE" ] || [ "$HELPER_SIZE" != "$RESULT_SIZE" ]; then
 fi
 pass "_fm_status_file_size returns correct byte size under GNU stat shadowing"
 
-# 4. stat_mtime from bin/fm-watch.sh
-# fm-watch.sh runs a top-level `mkdir -p` on its state dir when sourced; pin it
-# to the temp root via FM_STATE_OVERRIDE so no artifact escapes into the repo's
-# git-ignored state/ directory.
+# 4. The watcher's portable mtime helper in bin/fm-wake-lib.sh.
+# Pin the wake library's source-time state setup to the fixture directory.
 export FM_STATE_OVERRIDE="$TMP_ROOT/state"
-. "$ROOT/bin/fm-watch.sh"
-RESULT_WATCH_MTIME=$(stat_mtime "$TESTFILE") || true
+# shellcheck source=bin/fm-wake-lib.sh
+. "$ROOT/bin/fm-wake-lib.sh"
+RESULT_WATCH_MTIME=$(fm_path_mtime "$TESTFILE") || true
 if [ -z "$RESULT_WATCH_MTIME" ] || [ "$RESULT_WATCH_MTIME" != "$EXPECTED_MTIME" ]; then
   PATH="$ORIGINAL_PATH"
-  fail "stat_mtime (fm-watch.sh): expected $EXPECTED_MTIME, got '$RESULT_WATCH_MTIME'"
+  fail "fm_path_mtime: expected $EXPECTED_MTIME, got '$RESULT_WATCH_MTIME'"
 fi
-pass "stat_mtime from fm-watch.sh returns correct epoch mtime under GNU stat shadowing"
+pass "fm_path_mtime returns correct epoch mtime under GNU stat shadowing"
 
 # Restore PATH before exit
 PATH="$ORIGINAL_PATH"
