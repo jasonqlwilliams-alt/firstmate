@@ -100,12 +100,14 @@ case "${1:-}" in
     exit 0 ;;
   list-windows)
     [ -s "$inventory" ] || exit 0
+    windows=$(fm_fake_tmux_scope_windows "$@" < "$inventory")
+    [ -n "$windows" ] || exit 0
     case "${*: -1}" in
-      '#{window_id}') fm_fake_tmux_window_ids "$@" < "$inventory" ;;
-      '#{window_name}') cut -d: -f2- "$inventory" ;;
+      '#{window_id}') fm_fake_tmux_window_ids "$@" <<< "$windows" ;;
+      '#{window_name}') cut -d: -f2- <<< "$windows" ;;
       *'#{E:session_windows}'*)
-        read -r id target < "$inventory"
-        if [[ "$3" = "=${target%%:*}:" && "${*: -1}" == *"#{==:#{window_name},${target#*:}}"* ]]; then
+        read -r id target <<< "$windows"
+        if [[ "${*: -1}" == *"#{==:#{window_name},${target#*:}}"* ]]; then
           printf '%s|1\n' "$(close_snapshot)"
         else
           printf '%s\n' '-|1'
