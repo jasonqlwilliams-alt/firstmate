@@ -1,0 +1,30 @@
+Local CI-mode dispatcher with synthetic analyzer output
+
+FM_LINT_JOBS=1 exit=2
+fm-lint.sh: ShellCheck 0.11.0 (pinned 0.11.0)
+fm-lint.sh: full ShellCheck extended analysis enabled
+analyzer argv: --norc --external-sources -- bin/fm-lint.sh
+analyzer argv: --norc --external-sources -- bin/fm-lint-workflows.sh
+analyzer argv: --norc --external-sources -- bin/backends/example.sh
+analyzer argv: --norc --external-sources -- bin/fm-delivery-shims/gh
+analyzer argv: --norc --external-sources -- bin/fm-delivery-shims/gh-axi
+analyzer argv: --norc --external-sources -- bin/fm-delivery-shims/git
+analyzer argv: --norc --external-sources -- tests/a-open.test.sh
+fixture diagnostic: analyzer returned 2
+analyzer argv: --norc --external-sources -- tests/z-later.test.sh
+fixture diagnostic: later root analyzed
+workflow hook called
+FM_LINT_JOBS=2 exit=2
+fm-lint.sh: ShellCheck 0.11.0 (pinned 0.11.0)
+fm-lint.sh: full ShellCheck extended analysis enabled
+analyzer argv: --norc --external-sources -- bin/fm-lint.sh
+analyzer argv: --norc --external-sources -- bin/fm-lint-workflows.sh
+analyzer argv: --norc --external-sources -- bin/backends/example.sh
+analyzer argv: --norc --external-sources -- bin/fm-delivery-shims/gh
+analyzer argv: --norc --external-sources -- bin/fm-delivery-shims/gh-axi
+analyzer argv: --norc --external-sources -- bin/fm-delivery-shims/git
+analyzer argv: --norc --external-sources -- tests/a-open.test.sh
+fixture diagnostic: analyzer returned 2
+analyzer argv: --norc --external-sources -- tests/z-later.test.sh
+fixture diagnostic: later root analyzed
+workflow hook called

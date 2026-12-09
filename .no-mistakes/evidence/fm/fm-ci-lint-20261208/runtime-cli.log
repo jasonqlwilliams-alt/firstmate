@@ -1,0 +1,20 @@
+fm-backup-helm.sh probe with a synthetic successor
+probe=backup-helm-successor harness=pi model=m1 effort=high status=ok
+probe=backup-helm-successor harness=pi model=default effort=default status=no-answer detail=ActionRequiredError: You have an unpaid invoice
+probe=backup-helm-successor harness=pi model=default effort=default status=no-answer detail=FMHELM OK
+probe=backup-helm-successor harness=pi model=default effort=default status=timeout detail=no answer within 1s
+probe=backup-helm-successor harness=omp model=default effort=default status=unavailable detail=omp executable not found
+probe=backup-helm-successor harness=pi model=default effort=default status=refused detail=probe directory is not a private directory outside every git checkout
+
+fm-watch.sh after the synthetic pause aged past its threshold
+stale: [fixture endpoint] (paused 501s, awaiting external - declared pause, rechecked on a long cadence not a wedge; confirm the wait still holds)
+
+fm-teardown.sh after retrying removal of the disposable secondmate home
+teardown [fixture task] complete (window [fixture endpoint], worktree [disposable home])
+
+fm-on.sh secondmate control state with the caller input pipe still open
+missing
+
+Correlated replies persisted to the parent status stream
+done [corr=REDACTED]: release chain audited
+done [corr=REDACTED]: notarization confirmed
