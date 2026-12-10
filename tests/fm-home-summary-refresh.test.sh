@@ -502,6 +502,31 @@ mate_state=$(FM_TEST_MATE_PS_MARK="$TMP_ROOT/symlink-mate-process" read_local_ma
 [ ! -e "$TMP_ROOT/symlink-mate-process" ] || fail "symlinked task metadata authorized a process inspection"
 mv "$archived_meta" "$LOCAL_PARENT/state/local-mate.meta"
 
+cp "$LOCAL_PARENT/data/backlog.md" "$TMP_ROOT/before-refused-worker-backlog"
+cat > "$LOCAL_PARENT/data/backlog.md" <<'MD'
+## In flight
+- [ ] refused-worker - Tracked ship (repo: firstmate) (kind: ship) (since 2026-08-28)
+
+## Queued
+
+## Done
+MD
+ln -s "$TMP_ROOT/missing-refused-worker.meta" "$LOCAL_PARENT/state/refused-worker.meta"
+local_parent_snapshot | jq -e '
+  any(.tasks[]; .id == "refused-worker" and .kind == null and .current_state.state == "unknown")
+  and (.main_inventory.valid | not)
+  and .main_inventory.orphan_in_flight == ["refused-worker"]
+' >/dev/null || fail "refused worker metadata covered an in-flight inventory gap"
+PATH="$FAKEBIN:$PATH" FM_HOME="$LOCAL_PARENT" FM_ROOT_OVERRIDE="$ROOT" \
+  FM_SNAPSHOT_NOW="$NOW_TWO" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_TWO" \
+  "$ROOT/bin/fm-bearings-snapshot.sh" --json --fields endpoints | jq -e '
+    any(.endpoints[]; .id == "refused-worker" and .exists == null and .agent == "unknown")
+    and all(.in_flight[]; .id != "refused-worker")
+    and any(.gates[]; .id == "(main-inventory)" and .title == "in-flight backlog item has no child metadata")
+  ' >/dev/null || fail "Bearings missed the refused worker inventory gap or endpoint diagnostic"
+unlink "$LOCAL_PARENT/state/refused-worker.meta"
+mv "$TMP_ROOT/before-refused-worker-backlog" "$LOCAL_PARENT/data/backlog.md"
+
 mv "$LOCAL_MATE/state/home-summary.json" "$TMP_ROOT/before-legacy-ledger-race.json"
 jq '.counts.holds = "2"' "$TMP_ROOT/before-legacy-ledger-race.json" > "$LOCAL_MATE/state/home-summary.json"
 mv "$LOCAL_PARENT/state/local-mate.meta" "$resampled_meta"
@@ -644,12 +669,22 @@ assert_contains "$mate_state" 'state: unknown · source: none · no current-stat
   "the direct read keeps an unbound receipt unknown"
 [ ! -e "$TMP_ROOT/oversized-direct-registry-process" ] || fail "an oversized registry authorized a direct process inspection"
 mv "$LOCAL_PARENT/state/local-mate.meta" "$TMP_ROOT/before-registry-cap.meta"
-printf '%s\n' "$registry_line" > "$local_registry"
-FM_SNAPSHOT_REGISTRY_BYTES="$((registry_bytes))" local_parent_snapshot | jq -e '
+for termination in newline eof blank; do
+  case "$termination" in
+    newline) printf '%s\n' "$registry_line"; max_lines=1 ;;
+    eof) printf '%s' "$registry_line"; max_lines=1 ;;
+    blank) printf '%s\n\n' "$registry_line"; max_lines=2 ;;
+  esac > "$local_registry"
+  max_bytes=$(LC_ALL=C wc -c < "$local_registry")
+  FM_SNAPSHOT_REGISTRY_BYTES="$((max_bytes))" FM_SNAPSHOT_REGISTRY_LINES="$max_lines" \
+    local_parent_snapshot | jq -e --argjson lines "$max_lines" '
     any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "captain_decision"
       and .provenance.summary_source == "local-ledger" and any(.queued[]; .id == "mate-queued"))
     and .secondmate_current.registry.complete
-  ' >/dev/null || fail "a complete bounded registry lost its baseline local ledger"
+    and .secondmate_current.registry.lines_in_window == $lines
+  ' >/dev/null || fail "a complete bounded registry lost its baseline local ledger with $termination termination"
+done
+printf '%s\n' "$registry_line" > "$local_registry"
 printf -- '- local-mate - Conflicting route (home: %s; scope: fixture; projects: firstmate; added 2026-08-28)\n' \
   "$later_mate" >> "$local_registry"
 cp "$TMP_ROOT/before-registry-cap.meta" "$resampled_meta"
@@ -906,9 +941,20 @@ case "$1 $2" in
       printf '{"error":{"code":"pane_not_found"}}\n'
       exit 1
     fi
+    if [ "$*" = 'pane get w1:p1 --session fmtest' ] && [ -n "$FM_TEST_MATE_HERDR_SERVER" ]; then
+      printf '{"error":{"code":"transport_unavailable"}}\n'
+      exit 1
+    fi
     jq -cn --arg pane "$3" --arg cwd "${FM_TEST_MATE_PANE_CWD:-$FM_TEST_MATE_HOME}" \
       --arg current "${FM_TEST_MATE_CWD:-$FM_TEST_MATE_HOME}" \
       '{result:{pane:{pane_id:$pane,cwd:$cwd,foreground_cwd:$current}}}' ;;
+  'status --json')
+    [ "$*" = 'status --json --session fmtest' ] || exit 1
+    case "$FM_TEST_MATE_HERDR_SERVER" in
+      stopped) printf '{"server":{"running":false}}\n' ;;
+      running) printf '{"server":{"running":true}}\n' ;;
+      *) exit 1 ;;
+    esac ;;
   'agent get')
     if [ -n "${FM_TEST_MATE_DETAILS_MARK:-}" ]; then touch "$FM_TEST_MATE_DETAILS_MARK"; fi
     if [ "${FM_TEST_MATE_AGENT_STATUS:-idle}" = unregistered ]; then
@@ -939,6 +985,26 @@ PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_HERDR_MISSING=1 FM_SNAPSHOT_CREW_STAT
 jq -e 'any(.endpoints[]; .id == "local-mate" and .state == "unknown"
   and .endpoint.exists == false and .endpoint.agent_alive == "dead")' \
   "$LOCAL_PARENT/state/home-summary.json" >/dev/null || fail "Fleet masked definitive Herdr pane absence"
+record_local_herdr_mate
+herdr_status_details="$TMP_ROOT/herdr-status-process-details"
+for server in stopped running unknown; do
+  case "$server" in
+    stopped) expected_exists=false; expected_agent=dead; expected_detail='backend target gone: fmtest:w1:p1' ;;
+    *) expected_exists=null; expected_agent=unknown; expected_detail='backend unreachable (herdr endpoint state unverified)' ;;
+  esac
+  mate_state=$(PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_HERDR_SERVER="$server" \
+    FM_TEST_MATE_DETAILS_MARK="$herdr_status_details" read_local_mate)
+  [ "$mate_state" = "state: unknown · source: none · $expected_detail" ] \
+    || fail "standalone did not distinguish a $server Herdr session"
+  PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_HERDR_SERVER="$server" \
+    FM_TEST_MATE_DETAILS_MARK="$herdr_status_details" publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" \
+    || fail "a $server Herdr session prevented summary publication"
+  jq -e --argjson exists "$expected_exists" --arg agent "$expected_agent" '
+    (.valid | not) and any(.endpoints[]; .id == "local-mate" and .state == "unknown"
+      and .endpoint.exists == $exists and .endpoint.agent_alive == $agent)
+  ' "$LOCAL_PARENT/state/home-summary.json" >/dev/null || fail "Fleet did not distinguish a $server Herdr session"
+done
+[ ! -e "$herdr_status_details" ] || fail "the Herdr status observation requested process details"
 record_local_herdr_mate "home=$LOCAL_PARENT"
 for pane_home in "$LOCAL_MATE" "$LOCAL_PARENT"; do
   mate_state=$(PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_PANE_CWD="$pane_home" read_local_mate)

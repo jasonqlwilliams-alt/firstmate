@@ -1439,6 +1439,10 @@ fm_backend_observed_agent_state() {  # <local-secondmate-meta> <id> <registry> [
           match) printf 'present'; return 0 ;;
           missing|mismatch) printf 'missing'; return 0 ;;
         esac
+        if [ "$(fm_backend_herdr_server_running_state "$FM_BACKEND_HERDR_SESSION")" = stopped ]; then
+          printf 'missing'
+          return 0
+        fi
       fi
       printf 'unverified'
       ;;

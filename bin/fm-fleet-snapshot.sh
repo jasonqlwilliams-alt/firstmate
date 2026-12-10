@@ -1116,7 +1116,7 @@ main_inventory_json() {  # <backlog-json-file> <tasks-json-file> <registered-che
          | select(.requires_child_metadata)
          | select(check_owned | not)
          | select(transitioning | not)
-         | select(.id as $id | [$tasks[].id] | index($id) | not)
+         | select(.id as $id | [$tasks[] | select(.kind != null) | .id] | index($id) | not)
          | .id ]) as $orphan_in_flight
     | ([ $tasks[]
          | select(.kind != null and .kind != "secondmate")
@@ -1421,25 +1421,18 @@ registry_secondmates_json() {
       content=${content%$'\036'}
       complete=${content%$'\n'*}
       if [ "$complete" != "$content" ]; then
-        content=$complete
+        content="$complete"$'\n'
       else
         content=
       fi
     fi
-    if [ -n "$content" ]; then
-      lines=$(printf "%s\n" "$content" | awk "END {print NR}")
-    else
-      lines=0
-    fi
+    lines=$(printf "%s" "$content" | awk "END {print NR+0}")
     line_truncated=false
     if [ "$lines" -gt "$max_lines" ]; then line_truncated=true; fi
-    window=$(printf "%s\n" "$content" | LC_ALL=C head -n "$max_lines") || exit 3
-    if [ -n "$window" ]; then
-      lines_in_window=$(printf "%s\n" "$window" | awk "END {print NR}")
-    else
-      lines_in_window=0
-    fi
-    records=$(printf "%s\n" "$window" | jq -Rn "$parse_filter") || exit 3
+    window=$(printf "%s" "$content" | LC_ALL=C head -n "$max_lines" && printf "\036") || exit 3
+    window=${window%$'\036'}
+    lines_in_window=$(printf "%s" "$window" | awk "END {print NR+0}")
+    records=$(printf "%s" "$window" | jq -Rn "$parse_filter") || exit 3
     records_in_window=$(printf "%s" "$records" | jq "length") || exit 3
     records_truncated=false
     if [ "$records_in_window" -gt "$max_records" ]; then records_truncated=true; fi
