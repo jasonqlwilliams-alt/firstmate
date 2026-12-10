@@ -51,16 +51,19 @@ case "${1:-}" in
   list-windows)
     [ "${FM_TEST_MATE_MISSING:-0}" = 0 ] || exit 0
     [ ! -e "${FM_TEST_MATE_TTY_CLOSE_WINDOW_MARK:-}" ] || exit 0
-    if [ -n "${FM_TEST_MATE_COMMAND:-}" ]; then
-      printf '@1 fmtest:fm-local-mate\n' | fm_fake_tmux_window_ids "$@"
-    fi ;;
+    {
+      printf '@2 fmtest:fm-ledger-task\n'
+      if [ -n "${FM_TEST_MATE_COMMAND:-}" ]; then printf '@1 fmtest:fm-local-mate\n'; fi
+    } | fm_fake_tmux_window_ids "$@" ;;
   list-panes)
     if [ -n "${FM_TEST_MATE_PANE_ERROR:-}" ]; then
       printf '%s\n' "$FM_TEST_MATE_PANE_ERROR" >&2
       exit 1
     fi
     printf '%%1\n'
-    if [ "${FM_TEST_MATE_SPLIT:-0}" = 1 ]; then printf '%%2\n'; fi ;;
+    if [ "${FM_TEST_MATE_SPLIT:-0}" = 1 ] || [ -e "${FM_TEST_MATE_SPLIT_AFTER_PS_MARK:-}" ]; then
+      printf '%%2\n'
+    fi ;;
   display-message)
     case "${*: -1}" in
       '#{pane_current_command}')
@@ -93,6 +96,7 @@ cat > "$FAKEBIN/ps" <<'SH'
 #!/usr/bin/env bash
 if [ "$1 ${2:-}" = '-t fm-local-fixture' ] || [ "$1 ${2:-}" = '-t fm-local-shell' ]; then
   if [ -n "${FM_TEST_MATE_PS_MARK:-}" ]; then touch "$FM_TEST_MATE_PS_MARK"; fi
+  if [ -n "${FM_TEST_MATE_SPLIT_AFTER_PS_MARK:-}" ]; then touch "$FM_TEST_MATE_SPLIT_AFTER_PS_MARK"; fi
   if { [ -n "${FM_CREW_STATE_META_OVERRIDE:-}" ] || [ "${FM_TEST_MATE_RELAUNCH_DIRECT:-0}" = 1 ]; } \
     && [ -f "${FM_TEST_MATE_RELAUNCH_META:-}" ]; then
     mv "$FM_TEST_MATE_RELAUNCH_META" "$FM_HOME/state/local-mate.meta" || exit 1
@@ -143,8 +147,8 @@ fm_write_meta "$HOME_DIR/state/ledger-task.meta" \
   "mode=no-mistakes" \
   "spawn_gen=fm.ledger123456"
 busy_gen=$("$ROOT/bin/fm-busy-event.sh" arm "$HOME_DIR/state" ledger-task)
-"$ROOT/bin/fm-busy-event.sh" apply "$HOME_DIR/state" ledger-task idle \
-  --gen "$busy_gen" --source claude-hook --event stop
+"$ROOT/bin/fm-busy-event.sh" apply "$HOME_DIR/state" ledger-task busy \
+  --gen "$busy_gen" --source claude-hook --event user-prompt-submit
 
 NOW_ONE=2026-08-28T10:00:00Z
 EPOCH_ONE=1787911200
@@ -186,8 +190,14 @@ jq -e --arg home "$HOME_DIR" --arg now "$NOW_ONE" --argjson epoch "$EPOCH_ONE" '
   and .home == $home
   and .generated == $now
   and .generated_epoch == $epoch
+  and .valid == true and .reason == null and .invalidity == {kind:null,ids:[]}
+  and .state == "active_child_work"
+  and any(.active_children[]; .id == "ledger-task" and .state == "working" and .source == "pane")
+  and any(.endpoints[]; .id == "ledger-task" and .state == "working" and .endpoint.exists == true)
 ' "$HOME_DIR/state/home-summary.json" >/dev/null \
-  || fail "initial ledger did not expose the extended producer schema"
+  || fail "the writer did not publish a valid ledger for the reachable worker with a trusted busy hook"
+"$ROOT/bin/fm-busy-event.sh" apply "$HOME_DIR/state" ledger-task idle \
+  --gen "$busy_gen" --source claude-hook --event stop
 
 LOCAL_MATE="$TMP_ROOT/local-mate"
 LOCAL_PARENT="$TMP_ROOT/local-parent"
@@ -699,6 +709,20 @@ jq -e '(.valid | not) and any(.endpoints[]; .id == "local-mate" and .state == "u
   and .endpoint.exists == true and .endpoint.agent_alive == "unknown")' "$LOCAL_PARENT/state/home-summary.json" >/dev/null \
   || fail "the parent summary attributed a split window to its active shell"
 [ ! -e "$TMP_ROOT/split-mate-process" ] || fail "a split window authorized a foreground process read"
+
+for pid in 1000 1001; do
+  split_mark="$TMP_ROOT/direct-split-after-$pid"
+  mate_state=$(FM_TEST_MATE_PID="$pid" FM_TEST_MATE_SPLIT_AFTER_PS_MARK="$split_mark" read_local_mate)
+  [ -e "$split_mark" ] || fail "the direct split fixture did not reach the foreground probe"
+  [ "$mate_state" = 'state: unknown · source: none · no current-state source available (endpoint present, agent unverified)' ] \
+    || fail "the standalone read published liveness from before the window split"
+done
+FM_TEST_MATE_PID=1000 FM_TEST_MATE_SPLIT_AFTER_PS_MARK="$TMP_ROOT/parent-split-after-ps" \
+  publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" || fail "an intervening split blocked publication"
+[ -e "$TMP_ROOT/parent-split-after-ps" ] || fail "the parent split fixture did not reach the foreground probe"
+jq -e '(.valid | not) and any(.endpoints[]; .id == "local-mate" and .state == "unknown"
+  and .endpoint.exists == true and .endpoint.agent_alive == "unknown")' "$LOCAL_PARENT/state/home-summary.json" >/dev/null \
+  || fail "the parent summary published liveness from before the window split"
 
 printf 'working [key=fixture]: child work started\n' > "$LOCAL_PARENT/state/local-mate.status"
 LOCAL_HERDR_BIN="$TMP_ROOT/herdr-bin"

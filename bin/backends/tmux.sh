@@ -520,13 +520,21 @@ EOF
   esac
 }
 
-fm_backend_tmux_observed_agent_state() {  # <target> [<expected-harness> <canonical-home>]
-  local target=$1 harness=${2:-} home=${3:-} window pane tty pid lookup_rc=0 shell_seen=0 other_seen=0
-  [[ "$target" = *:* ]] || { printf 'unverified'; return 0; }
-  window=$(fm_tmux_exact_target "$target") || lookup_rc=$?
-  if [ "$lookup_rc" -eq 0 ] && ! pane=$(tmux list-panes -t "$window" -F '#{pane_id}' 2>&1); then
-    fm_tmux_read_failure_status "$pane" || lookup_rc=$?
+fm_backend_tmux_window_panes() {
+  local window panes
+  window=$(fm_tmux_exact_target "$1") || return $?
+  if panes=$(tmux list-panes -t "$window" -F '#{pane_id}' 2>&1); then
+    printf '%s' "$panes"
+  else
+    fm_tmux_read_failure_status "$panes"
   fi
+}
+
+fm_backend_tmux_observed_agent_state() {  # <target> [<expected-harness> <canonical-home>]
+  local target=$1 harness=${2:-} home=${3:-} pane tty pid lookup_rc=0 shell_seen=0 other_seen=0
+  local verdict=present current_panes
+  [[ "$target" = *:* ]] || { printf 'unverified'; return 0; }
+  pane=$(fm_backend_tmux_window_panes "$target") || lookup_rc=$?
   case "$lookup_rc" in
     0) ;;
     1) printf 'missing'; return 0 ;;
@@ -548,16 +556,23 @@ fm_backend_tmux_observed_agent_state() {  # <target> [<expected-harness> <canoni
   while IFS= read -r pid; do
     [ -n "$pid" ] || continue
     case "$(fm_agent_process_state_at_home "$pid" "$harness" "$home")" in
-      agent) printf 'alive'; return 0 ;;
+      agent) verdict=alive; break ;;
       shell) shell_seen=1 ;;
       *) other_seen=1 ;;
     esac
   done < <(fm_backend_tmux_foreground_pids_on_tty "$tty")
-  if [ "$shell_seen" -eq 1 ] && [ "$other_seen" -eq 0 ]; then
-    printf 'dead'
-  else
-    printf 'present'
+  if [ "$verdict" != alive ] && [ "$shell_seen" -eq 1 ] && [ "$other_seen" -eq 0 ]; then
+    verdict=dead
   fi
+  if [ "$verdict" != present ]; then
+    current_panes=$(fm_backend_tmux_window_panes "$target") || lookup_rc=$?
+    case "$lookup_rc" in
+      0) [ "$current_panes" = "$pane" ] || verdict=present ;;
+      1) verdict=missing ;;
+      *) verdict=unverified ;;
+    esac
+  fi
+  printf '%s' "$verdict"
 }
 
 # Backward-compatible three-state view for callers that only need a yes/no

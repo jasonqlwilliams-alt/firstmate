@@ -506,7 +506,7 @@ EOF
 }
 
 test_structured_child_decision_reaches_captains_call() {
-  local home mate fakebin json canonical
+  local home mate fakebin json canonical shared_id
   home=$(make_home child-decision-parent)
   mate="$TMP_ROOT/child-decision-home"
   write_domain_alpha_fixture "$home" "$mate"
@@ -585,6 +585,30 @@ EOF
     any(.gates[]; .id == "phase9" and .owner == "domain-alpha")
     and any(.omitted[]; .surface == "secondmate domain-alpha holds inventory incomplete")
   ' >/dev/null || fail "the fleet hid an unverified hold after its supporting queue entry was capped"
+
+  shared_id=$(printf '%120s' '' | tr ' ' 'x')
+  cat > "$mate/data/backlog.md" <<EOF
+## In flight
+- [ ] phase8 - Existing Phase 8 hold (repo: sample) (kind: ship) (hold: vendor release pending) (hold-kind: external)
+- [ ] ${shared_id}-held - In-flight external hold (repo: sample) (kind: ship) (hold: vendor release pending) (hold-kind: external)
+
+## Queued
+- [ ] ${shared_id}-queued - Unrelated queued work (repo: sample) (kind: ship)
+- [ ] short-hold - Confirm the release blocked-by: vendor - Wait for the vendor (repo: sample) (kind: ship)
+
+## Done
+EOF
+  refresh_local_secondmate_ledgers "$home"
+  jq -e '. as $ledger | any(.holds[]; .title == "In-flight external hold"
+    and (.id as $id | any($ledger.queued[]; .id == $id and .title == "Unrelated queued work")))' \
+    "$mate/state/home-summary.json" >/dev/null || fail "the writer did not produce the display ID collision"
+  canonical=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$ROOT/bin/fm-fleet-snapshot.sh" --json)
+  printf '%s' "$canonical" | jq -e '
+    any(.secondmate_current.records[]; .id == "domain-alpha"
+      and [.holds[].id] == ["short-hold"] and .counts.holds == null
+      and any(.queued[]; .title == "Unrelated queued work")
+      and any(.omitted[]; .surface == "holds" and .count == 2))
+  ' >/dev/null || fail "a clipped queue ID vouched for an unrelated hold or hid incomplete inventory"
   pass "a structured child captain hold reaches Captain's Call"
 }
 

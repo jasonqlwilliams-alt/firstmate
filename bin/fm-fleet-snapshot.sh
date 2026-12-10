@@ -1882,7 +1882,7 @@ FM_SECONDMATE_DURABLE_JQ_DEFS='
     | .queued |= map(select(.hold_bucket != null
         or (has("hold_kind") and .hold_kind == null)
         or (has("hold_reason") and .hold_reason == null)))
-    | ([(.queued[].id, .decisions_open[].id) | strings] | unique) as $durable_ids
+    | ([(.queued[].id, .decisions_open[].id) | select(length <= 120)] | unique) as $durable_ids
     | .holds |= map(select(.source == "backlog" and (.id as $id | $durable_ids | index($id) != null)))
     | . as $inventory
     | ($holds_total - ($inventory.holds | length)) as $holds_gap
