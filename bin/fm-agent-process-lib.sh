@@ -39,7 +39,7 @@ fm_agent_process_matches_harness() {  # <expected-harness> <name> <argv0>
     base=${path##*/}
     case "$expected:${base#-}" in
       claude:claude|opencode:opencode|\
-      grok:grok|grok:grok-*|kimi:kimi|kimi:kimi-code|omp:omp|\
+      grok:grok|kimi:kimi|kimi:kimi-code|omp:omp|\
       pi:pi|pi:Pi|pi:pi-launcher|pi:pi-signed)
         return 0 ;;
       claude:[0-9]*)

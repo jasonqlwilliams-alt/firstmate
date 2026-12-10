@@ -2450,6 +2450,7 @@ EOF
 #                 backstop the husk check depends on.
 fm_backend_herdr_pane_agent_state() {  # <session> <pane_id> [expected-harness] [canonical-home]
   local session=$1 pane_id=$2 harness=${3:-} out code presence status agent
+  local home=${4:-}
   presence=$(fm_backend_herdr_pane_presence_state "$session" "$pane_id")
   if [ "$presence" != present ]; then
     case "$presence" in
@@ -2461,7 +2462,13 @@ fm_backend_herdr_pane_agent_state() {  # <session> <pane_id> [expected-harness] 
   out=$(fm_backend_herdr_cli "$session" agent get "$pane_id" 2>&1)
   code=$(printf '%s' "$out" | jq -r '.error.code // empty' 2>/dev/null)
   if [ -n "$code" ]; then
-    [ "$code" = "agent_not_found" ] && printf 'no-agent' || printf 'unknown'
+    if [ "$code" != agent_not_found ]; then
+      printf 'unknown'
+    elif [ -z "$harness" ] || [ "$(fm_backend_herdr_pane_process_state "$session" "$pane_id" "$harness" "$home")" = shell ]; then
+      printf 'no-agent'
+    else
+      printf 'unconfirmed'
+    fi
     return 0
   fi
   if [ -n "$harness" ]; then
@@ -2477,7 +2484,7 @@ fm_backend_herdr_pane_agent_state() {  # <session> <pane_id> [expected-harness] 
       *) printf 'unknown'; return 0 ;;
     esac
   fi
-  case "$(fm_backend_herdr_pane_process_state "$session" "$pane_id" "$harness" "${4:-}")" in
+  case "$(fm_backend_herdr_pane_process_state "$session" "$pane_id" "$harness" "$home")" in
     agent) printf 'live' ;;
     other)
       if [ -n "$harness" ]; then printf 'unconfirmed'; else printf 'live'; fi

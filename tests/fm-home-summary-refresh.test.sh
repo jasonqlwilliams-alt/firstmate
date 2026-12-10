@@ -284,6 +284,10 @@ case "$1 $2" in
     jq -cn --arg pane "$3" --arg cwd "$FM_TEST_MATE_HOME" --arg current "${FM_TEST_MATE_CWD:-$FM_TEST_MATE_HOME}" \
       '{result:{pane:{pane_id:$pane,cwd:$cwd,foreground_cwd:$current}}}' ;;
   'agent get')
+    if [ "${FM_TEST_MATE_AGENT_STATUS:-idle}" = unregistered ]; then
+      printf '{"error":{"code":"agent_not_found"}}\n'
+      exit 1
+    fi
     printf '{"result":{"agent":{"agent":"%s","agent_status":"%s"}}}\n' \
       "${FM_TEST_MATE_REGISTERED_HARNESS:-codex}" "${FM_TEST_MATE_AGENT_STATUS:-idle}" ;;
   'pane process-info')
@@ -325,15 +329,28 @@ assert_local_parent_unverified "Herdr Codex running from a foreign home"
 cat > "$LOCAL_HERDR_BIN/pane-ps" <<'SH'
 #!/usr/bin/env bash
 case "$1" in
-  -axo) printf '1000 1 bash\n1004 1000 codex\n' ;;
+  -axo) printf '1000 1 bash\n%s' "${FM_TEST_MATE_DESCENDANT:-}" ;;
   -p) printf 'codex\n' ;;
 esac
 SH
 chmod +x "$LOCAL_HERDR_BIN/pane-ps"
 PATH="$LOCAL_HERDR_BIN:$PATH" FM_HERDR_PS_BIN="$LOCAL_HERDR_BIN/pane-ps" \
+  FM_TEST_MATE_DESCENDANT='1004 1000 codex' \
   FM_TEST_MATE_PID=1000 FM_BACKEND_HERDR_IDLE_SHELL_PROOF_POLLS=1 \
   publish_local_parent bash "$NOW_TWO" "$EPOCH_TWO" || fail "Herdr parent refresh with a foreign descendant did not publish"
 assert_local_parent_unverified "Herdr foreground shell at home and Codex descendant in a foreign home"
+
+FM_TEST_META_HARNESS=pi record_local_herdr_mate
+PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_PID=1005 FM_TEST_MATE_AGENT_STATUS=unregistered \
+  publish_local_parent pi "$NOW_TWO" "$EPOCH_TWO" || fail "Herdr refresh with an unregistered Pi process did not publish"
+assert_local_parent_unverified "Herdr live Pi without a registration"
+PATH="$LOCAL_HERDR_BIN:$PATH" FM_HERDR_PS_BIN="$LOCAL_HERDR_BIN/pane-ps" \
+  FM_TEST_MATE_PID=1000 FM_TEST_MATE_AGENT_STATUS=unregistered \
+  publish_local_parent bash "$NOW_TWO" "$EPOCH_TWO" || fail "Herdr refresh of an unregistered shell did not publish"
+jq -e '(.valid | not) and .invalidity.kind == "child_current_unavailable"
+  and any(.endpoints[]; .id == "local-mate" and .state == "unknown"
+    and .endpoint.exists == true and .endpoint.agent_alive == "dead")' \
+  "$LOCAL_PARENT/state/home-summary.json" >/dev/null || fail "Herdr did not recognize an unregistered shell-only pane"
 
 record_local_mate "worktree=$LOCAL_MATE"
 FM_TEST_MATE_PID=1002 publish_local_parent claude "$NOW_TWO" "$EPOCH_TWO" || fail "tmux parent refresh with Claude did not publish"
@@ -369,6 +386,8 @@ claude /fixture/.local/share/claude/versions/2.1.220-helper unknown
 claude claude-helper unknown
 opencode opencode valid
 opencode opencode-helper unknown
+grok grok valid
+grok grok-helper unknown
 CASES
 for backend in tmux herdr; do
   probe_path=$PATH

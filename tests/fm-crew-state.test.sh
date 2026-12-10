@@ -1492,9 +1492,21 @@ test_no_run_codex_rejects_unattributed_herdr_registration() {
   assert_contains "$out" "harness state unavailable (unknown codex-unverified)" \
     "the working registration has no process identity"
   FM_FAKE_HERDR_PROCESS_PID=424243
-  out=$(run_crew_state "$d" feat-codex)
-  assert_contains "$out" "harness state unavailable (unknown codex-unverified)" \
-    "the replacement Codex cannot inherit the previous turn on the same terminal"
+  fm_test_record_proc "$d/proc" "$FM_FAKE_HERDR_PROCESS_PID" codex "$d/wt"
+  out=$(PATH="$d/fakebin:$PATH" FM_BACKEND_HERDR_ENDPOINT_META="$d/state/feat-codex.meta" \
+    FM_PROC_ROOT_OVERRIDE="$d/proc" \
+    bash -c '
+      . "$1/bin/fm-backend.sh"
+      . "$1/bin/fm-busy-lib.sh"
+      fm_busy_codex_hooks_verified() { return 0; }
+      fm_backend_source herdr || exit 1
+      home=$(cd "$2/wt" && pwd -P) || exit 1
+      [ "$(fm_backend_herdr_pane_process_state default w1:p2 codex "$home")" = agent ] || exit 1
+      [ "$(fm_backend_busy_state herdr default:w1:p2)" = busy ] || exit 1
+      fm_busy_classify_meta "$FM_BACKEND_HERDR_ENDPOINT_META" feat-codex "$2/state"
+    ' bash "$ROOT" "$d") || fail "replacement Codex fixture lacks a live endpoint or retained native working status"
+  [ "$out" = "unknown missing" ] \
+    || fail "the replacement Codex cannot inherit the previous turn on the same terminal, got '$out'"
   FM_FAKE_HERDR_PROCESS_NAME=claude
   out=$(run_crew_state "$d" feat-codex)
   assert_contains "$out" "harness state unavailable (unknown codex-unverified)" \
