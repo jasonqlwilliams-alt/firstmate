@@ -121,7 +121,7 @@ secondmate_registry_path_key() {
 
 secondmate_registry_validate_bindings() {
   local reg=$1 resolver=$2 expected_id=${3:-} expected_home=${4:-}
-  local tmp snapshot bindings line id host root home home_key duplicate_homes duplicate_ids overlaps expected_home_key
+  local snapshot bindings='' binding line id host root home home_key duplicate_homes duplicate_ids overlaps expected_home_key
   SECONDMATE_REGISTRY_MATCH_HOST=
   SECONDMATE_REGISTRY_MATCH_ROOT=
   SECONDMATE_REGISTRY_MATCH_HOME=
@@ -134,14 +134,7 @@ secondmate_registry_validate_bindings() {
     SECONDMATE_REGISTRY_ERROR="secondmate registry is unavailable or unsafe: $reg"
     return 1
   fi
-  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-secondmate-registry.XXXXXX") || {
-    SECONDMATE_REGISTRY_ERROR="could not create secondmate registry validation state"
-    return 1
-  }
-  snapshot="$tmp/registry"
-  bindings="$tmp/bindings"
-  if ! cat "$reg" > "$snapshot" 2>/dev/null || ! : > "$bindings"; then
-    rm -rf -- "$tmp"
+  if ! snapshot=$(cat "$reg" 2>/dev/null); then
     SECONDMATE_REGISTRY_ERROR="secondmate registry is unavailable or unsafe: $reg"
     return 1
   fi
@@ -149,7 +142,6 @@ secondmate_registry_validate_bindings() {
     case "$line" in
       "- "*)
         if ! secondmate_registry_parse_line "$line"; then
-          rm -rf -- "$tmp"
           SECONDMATE_REGISTRY_ERROR="malformed secondmate registry entry: $line"
           return 1
         fi
@@ -160,62 +152,52 @@ secondmate_registry_validate_bindings() {
         case "$home" in
           /*) ;;
           *)
-            rm -rf -- "$tmp"
             SECONDMATE_REGISTRY_ERROR="unsafe non-absolute secondmate home for $id: $home"
             return 1
             ;;
         esac
         case "$home$host$root" in
           *$'\t'*|*$'\n'*|*$'\r'*)
-            rm -rf -- "$tmp"
             SECONDMATE_REGISTRY_ERROR="unsafe secondmate route for $id"
             return 1
             ;;
         esac
         if [ "$SECONDMATE_REGISTRY_REMOTE" -eq 1 ]; then
           case "$host" in ''|-*|*[!A-Za-z0-9._-]*)
-            rm -rf -- "$tmp"
             SECONDMATE_REGISTRY_ERROR="unsafe SSH host alias for $id: $host"
             return 1
             ;;
           esac
           case "$root" in /*) ;; *)
-            rm -rf -- "$tmp"
             SECONDMATE_REGISTRY_ERROR="unsafe non-absolute remote root for $id: $root"
             return 1
             ;;
           esac
           case "/$root/" in */../*|*/./*)
-            rm -rf -- "$tmp"
             SECONDMATE_REGISTRY_ERROR="remote code root contains traversal components for $id: $root"
             return 1
             ;;
           esac
           case "/$home/" in */../*|*/./*)
-            rm -rf -- "$tmp"
             SECONDMATE_REGISTRY_ERROR="remote home contains traversal components for $id: $home"
             return 1
             ;;
           esac
           case "$root$home" in *'//'*)
-            rm -rf -- "$tmp"
             SECONDMATE_REGISTRY_ERROR="remote route contains an empty path component for $id"
             return 1
             ;;
           esac
           if [ "$root" = "$home" ]; then
-            rm -rf -- "$tmp"
             SECONDMATE_REGISTRY_ERROR="overlapping remote root and home for $id: $root"
             return 1
           fi
           case "$home/" in "$root/"*)
-            rm -rf -- "$tmp"
             SECONDMATE_REGISTRY_ERROR="remote home for $id is inside its code root: $home"
             return 1
             ;;
           esac
           case "$root/" in "$home/"*)
-            rm -rf -- "$tmp"
             SECONDMATE_REGISTRY_ERROR="remote code root for $id is inside its home: $root"
             return 1
             ;;
@@ -224,13 +206,13 @@ secondmate_registry_validate_bindings() {
         else
           home_key=$("$resolver" "$home" 2>/dev/null || true)
           if [ -z "$home_key" ]; then
-            rm -rf -- "$tmp"
             SECONDMATE_REGISTRY_ERROR="unresolvable secondmate home for $id: $home"
             return 1
           fi
           home_key="local:$home_key"
         fi
-        printf '%s\t%s\n' "$home_key" "$id" >> "$bindings"
+        printf -v binding '%s\t%s\n' "$home_key" "$id"
+        bindings+=$binding
         if [ -n "$expected_id" ] && [ "$id" = "$expected_id" ]; then
           SECONDMATE_REGISTRY_MATCH_HOST=$host
           SECONDMATE_REGISTRY_MATCH_ROOT=$root
@@ -241,8 +223,8 @@ secondmate_registry_validate_bindings() {
         fi
         ;;
     esac
-  done < "$snapshot"
-  duplicate_homes=$(awk -F '\t' '
+  done < <(printf '%s' "$snapshot")
+  duplicate_homes=$(printf '%s' "$bindings" | awk -F '\t' '
     {
       if ($1 in owner) {
         print $1 ": " owner[$1] ", " $2
@@ -252,12 +234,11 @@ secondmate_registry_validate_bindings() {
       }
     }
     END { exit bad ? 1 : 0 }
-  ' "$bindings" 2>/dev/null) || {
-    rm -rf -- "$tmp"
+  ' 2>/dev/null) || {
     SECONDMATE_REGISTRY_ERROR="duplicate secondmate home assignment: $duplicate_homes"
     return 1
   }
-  duplicate_ids=$(awk -F '\t' '
+  duplicate_ids=$(printf '%s' "$bindings" | awk -F '\t' '
     {
       if ($2 in home) {
         print $2 ": " home[$2] ", " $1
@@ -267,12 +248,11 @@ secondmate_registry_validate_bindings() {
       }
     }
     END { exit bad ? 1 : 0 }
-  ' "$bindings" 2>/dev/null) || {
-    rm -rf -- "$tmp"
+  ' 2>/dev/null) || {
     SECONDMATE_REGISTRY_ERROR="duplicate secondmate id assignment: $duplicate_ids"
     return 1
   }
-  overlaps=$(awk -F '\t' '
+  overlaps=$(printf '%s' "$bindings" | awk -F '\t' '
     function ancestor(a, b) { return a != b && index(b, a "/") == 1 }
     {
       for (i = 1; i <= count; i++) {
@@ -289,12 +269,10 @@ secondmate_registry_validate_bindings() {
       id[count]=$2
     }
     END { exit bad ? 1 : 0 }
-  ' "$bindings" 2>/dev/null) || {
-    rm -rf -- "$tmp"
+  ' 2>/dev/null) || {
     SECONDMATE_REGISTRY_ERROR="overlapping secondmate home assignment: $overlaps"
     return 1
   }
-  rm -rf -- "$tmp"
   if [ -n "$expected_id" ] && [ -z "$SECONDMATE_REGISTRY_MATCH_HOME" ]; then
     SECONDMATE_REGISTRY_ERROR="no registry binding for secondmate $expected_id"
     return 1

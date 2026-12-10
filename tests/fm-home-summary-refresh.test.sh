@@ -274,6 +274,31 @@ local_parent_snapshot | jq -e '
       and .provenance.summary_source == "local-ledger")
   ' >/dev/null || fail "fleet collection did not accept the exact registered home"
 
+record_local_mate "worktree=$LOCAL_MATE"
+validator_tmp="$TMP_ROOT/validator-tmp"
+mkdir "$validator_tmp"
+cat > "$TMP_ROOT/stall-registry.bash" <<'SH'
+cd() {
+  if [ -n "${FM_CREW_STATE_META_OVERRIDE:-}" ] && [ "${1:-}" = "$FM_TEST_MATE_HOME/." ]; then
+    touch "$FM_TEST_REGISTRY_STALL_MARKER"
+    sleep 20
+  fi
+  builtin cd "$@"
+}
+SH
+TMPDIR="$validator_tmp" BASH_ENV="$TMP_ROOT/stall-registry.bash" \
+  FM_TEST_REGISTRY_STALL_MARKER="$TMP_ROOT/registry-stalled" FM_SNAPSHOT_CREW_STATE_TIMEOUT=3 \
+  local_parent_snapshot > "$TMP_ROOT/stalled-registry-snapshot.json" \
+  || fail "the snapshot failed when resolving a registered home stalled"
+[ -f "$TMP_ROOT/registry-stalled" ] || fail "the snapshot did not reach the stalled registry resolver"
+jq -e 'any(.tasks[]; .id == "local-mate" and .endpoint.agent_alive == "alive"
+  and .current_state.state == "unknown" and .current_state.source == "none")' \
+  "$TMP_ROOT/stalled-registry-snapshot.json" >/dev/null \
+  || fail "the timed-out registry read did not leave the live mate state unknown"
+if compgen -G "$validator_tmp/fm-secondmate-registry.*" >/dev/null; then
+  fail "the timed-out registry read left a private registry copy"
+fi
+
 printf 'working [key=fixture]: child work started\n' > "$LOCAL_PARENT/state/local-mate.status"
 LOCAL_HERDR_BIN="$TMP_ROOT/herdr-bin"
 mkdir -p "$LOCAL_HERDR_BIN"
