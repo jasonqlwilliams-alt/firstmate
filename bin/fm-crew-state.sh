@@ -818,8 +818,22 @@ fi
 require_current_endpoint
 if [ "$KIND" = secondmate ]; then
   [ ! -L "$LIVE_META" ] || emit unknown none "no current-state source available"
-  MATE_AGENT=$(fm_backend_observed_agent_state "$META" "$ID" "$DATA/secondmates.md" \
-    "${FM_CREW_STATE_REGISTRY_MAX_BYTES:-}" 2>/dev/null)
+  MATE_REGISTRY_BYTES=${FM_CREW_STATE_REGISTRY_MAX_BYTES:-${FM_SNAPSHOT_REGISTRY_BYTES:-65536}}
+  if [ -n "${FM_CREW_STATE_META_OVERRIDE:-}" ]; then
+    MATE_AGENT=$(fm_backend_observed_agent_state "$META" "$ID" "$DATA/secondmates.md" "$MATE_REGISTRY_BYTES" 2>/dev/null)
+  else
+    # shellcheck source=bin/fm-timeout-lib.sh
+    . "$SCRIPT_DIR/fm-timeout-lib.sh"
+    MATE_TIMEOUT=${FM_SNAPSHOT_CREW_STATE_TIMEOUT:-10}
+    case "$MATE_TIMEOUT" in *[!0-9]*) MATE_TIMEOUT=10 ;; esac
+    [ "$MATE_TIMEOUT" -gt 0 ] 2>/dev/null || MATE_TIMEOUT=10
+    MATE_AGENT=$(FM_HOME="$FM_HOME" FM_ROOT="$FM_ROOT" fm_run_timed "$MATE_TIMEOUT" bash -c '
+      . "$1/fm-backend.sh"
+      shift
+      fm_backend_observed_agent_state "$@"
+    ' fm-secondmate-observation "$SCRIPT_DIR" "$META" "$ID" "$DATA/secondmates.md" "$MATE_REGISTRY_BYTES" 2>/dev/null) \
+      || MATE_AGENT=unverified
+  fi
   require_current_endpoint
   case "$MATE_AGENT" in
     alive) ;;

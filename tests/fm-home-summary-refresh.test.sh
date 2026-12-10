@@ -193,7 +193,7 @@ record_local_mate() {
 }
 record_local_herdr_mate() {
   fm_write_meta "$LOCAL_PARENT/state/local-mate.meta" "window=fmtest:w1:p1" \
-    "backend=herdr" "kind=secondmate" "harness=${FM_TEST_META_HARNESS:-codex}" "worktree=$LOCAL_MATE"
+    "backend=herdr" "kind=secondmate" "harness=${FM_TEST_META_HARNESS:-codex}" "worktree=$LOCAL_MATE" "$@"
 }
 publish_local_parent() {  # <endpoint-command> <now> <snapshot-epoch>
   PATH="$FAKEBIN:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$LOCAL_PARENT" FM_TEST_MATE_COMMAND="$1" \
@@ -391,10 +391,32 @@ PATH="$late_probe_bin:$PATH" FM_TEST_REAL_HEAD="$real_head" FM_TEST_MATE_LATE_ME
       and .pr == {url:"https://github.com/example/fixture/pull/34",source:"meta"}
       and .paths.report.present == false and .paths.status_log.present == false)
     and any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "unknown"
-      and .reconcile_inventory == null and .endpoints == [] and .terminal_evidence.captured == false)
+      and .reconcile_inventory == null and .endpoints == [] and .terminal_evidence.captured == false
+      and .provenance.selected == "structured-home" and .provenance.summary_source == "local-ledger"
+      and .freshness.status == "stale" and .freshness.age_seconds != null)
     and any(.secondmate_landed.records[]; .home_id == "local-mate" and .id == "landed-before-launch")
   ' >/dev/null || fail "fleet reused a mate sample superseded during the next ledger read"
 [ ! -e "$resampled_meta" ] || fail "the mate did not relaunch during the later ledger read"
+
+mv "$LOCAL_MATE/state/home-summary.json" "$TMP_ROOT/before-fallback-race.json"
+record_local_mate "worktree=$LOCAL_MATE" "spawn_gen=$old_generation"
+local_parent_snapshot | jq -e '
+    any(.secondmate_current.records[]; .id == "local-mate"
+      and .provenance.selected == "parent-event-fallback" and .freshness.status == "historical-event"
+      and .freshness.age_seconds != null and .parent_event.note != "")
+  ' >/dev/null || fail "the fixture did not select a historical parent event without a ledger"
+record_local_mate "worktree=$LOCAL_MATE" "spawn_gen=$new_generation"
+mv "$LOCAL_PARENT/state/local-mate.meta" "$resampled_meta"
+record_local_mate "worktree=$LOCAL_MATE" "spawn_gen=$old_generation"
+PATH="$late_probe_bin:$PATH" FM_TEST_REAL_HEAD="$real_head" FM_TEST_MATE_LATE_META="$resampled_meta" \
+  FM_TEST_MATE_LATE_LEDGER="$later_mate/state/home-summary.json" local_parent_snapshot | jq -e '
+    any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "unknown"
+      and .current.reason == "task generation changed during snapshot"
+      and .parent_event.raw == "" and .provenance.selected == "unknown"
+      and .freshness.status == "unknown" and .freshness.age_seconds == null)
+  ' >/dev/null || fail "the fleet retained provenance or age from a superseded parent event"
+[ ! -e "$resampled_meta" ] || fail "the mate did not relaunch during the fallback observation"
+mv "$TMP_ROOT/before-fallback-race.json" "$LOCAL_MATE/state/home-summary.json"
 printf '%s\n' "$initial_registry" > "$LOCAL_PARENT/data/secondmates.md"
 mv "$TMP_ROOT/before-late-relaunch-status" "$LOCAL_PARENT/state/local-mate.status"
 unlink "$LOCAL_PARENT/data/local-mate/report.md"
@@ -492,25 +514,26 @@ FM_TEST_MATE_PS_MARK="$TMP_ROOT/oversized-registry-process" \
     and (.secondmate_current.registry.reasons | index("byte_limit") != null)
   ' >/dev/null || fail "the fleet trusted a prefix of an oversized registry"
 [ ! -e "$TMP_ROOT/oversized-registry-process" ] || fail "an oversized registry authorized a process inspection"
-mate_state=$(read_local_mate)
+mate_state=$(FM_TEST_MATE_PS_MARK="$TMP_ROOT/oversized-direct-registry-process" \
+  FM_SNAPSHOT_REGISTRY_BYTES="$((registry_bytes + 1))" read_local_mate)
 assert_contains "$mate_state" 'state: unknown · source: none · no current-state source available' \
   "the direct read keeps an unbound receipt unknown"
+[ ! -e "$TMP_ROOT/oversized-direct-registry-process" ] || fail "an oversized registry authorized a direct process inspection"
 printf '%s\n' "$registry_line" > "$local_registry"
 
 partial_registry_bin="$TMP_ROOT/partial-registry-bin"
 mkdir "$partial_registry_bin"
-cat > "$partial_registry_bin/cat" <<'SH'
+cat > "$partial_registry_bin/head" <<'SH'
 #!/usr/bin/env bash
 if [ "${*: -1}" = "$FM_TEST_REGISTRY_FILE" ]; then
-  head -n 1 "$FM_TEST_REGISTRY_FILE"
+  "$FM_TEST_REAL_HEAD" -n 1 "$FM_TEST_REGISTRY_FILE"
   touch "$FM_TEST_REGISTRY_FAILED"
   exit 1
 fi
-exec "$FM_TEST_REAL_CAT" "$@"
+exec "$FM_TEST_REAL_HEAD" "$@"
 SH
-chmod +x "$partial_registry_bin/cat"
-real_cat=$(command -v cat)
-mate_state=$(PATH="$partial_registry_bin:$PATH" FM_TEST_REAL_CAT="$real_cat" \
+chmod +x "$partial_registry_bin/head"
+mate_state=$(PATH="$partial_registry_bin:$PATH" FM_TEST_REAL_HEAD="$real_head" \
   FM_TEST_REGISTRY_FILE="$local_registry" FM_TEST_REGISTRY_FAILED="$TMP_ROOT/registry-read-failed" \
   FM_TEST_MATE_PS_MARK="$TMP_ROOT/partial-registry-process" \
   read_local_mate)
@@ -544,6 +567,28 @@ if compgen -G "$validator_tmp/fm-secondmate-registry.*" >/dev/null; then
   fail "the timed-out registry read left a private registry copy"
 fi
 
+cat > "$TMP_ROOT/stall-unrelated-registry.bash" <<'SH'
+cd() {
+  if [ "${1:-}" = "$FM_TEST_STALLED_HOME" ]; then
+    touch "$FM_TEST_REGISTRY_STALL_MARKER"
+    sleep 20
+  fi
+  builtin cd "$@"
+}
+SH
+printf -- '- zz-later-mate - Unrelated home (home: %s; scope: fixture; projects: firstmate; added 2026-08-28)\n' \
+  "$later_mate" >> "$local_registry"
+started=$(date +%s)
+mate_state=$(BASH_ENV="$TMP_ROOT/stall-unrelated-registry.bash" FM_TEST_STALLED_HOME="$later_mate" \
+  FM_TEST_REGISTRY_STALL_MARKER="$TMP_ROOT/direct-registry-stalled" FM_SNAPSHOT_CREW_STATE_TIMEOUT=3 \
+  FM_TEST_MATE_PS_MARK="$TMP_ROOT/stalled-direct-registry-process" read_local_mate)
+[ -e "$TMP_ROOT/direct-registry-stalled" ] || fail "the standalone reader did not resolve the unrelated home"
+[ "$(( $(date +%s) - started ))" -lt 15 ] || fail "the standalone registry read ran past its observation deadline"
+[ ! -e "$TMP_ROOT/stalled-direct-registry-process" ] || fail "a timed-out registry read authorized a direct process inspection"
+assert_contains "$mate_state" 'state: unknown · source: none · backend unreachable (tmux endpoint state unverified)' \
+  "the standalone registry timeout must report an unverified endpoint"
+printf '%s\n' "$registry_line" > "$local_registry"
+
 printf 'working [key=fixture]: child work started\n' > "$LOCAL_PARENT/state/local-mate.status"
 LOCAL_HERDR_BIN="$TMP_ROOT/herdr-bin"
 mkdir -p "$LOCAL_HERDR_BIN"
@@ -575,6 +620,17 @@ case "$1 $2" in
 esac
 SH
 chmod +x "$LOCAL_HERDR_BIN/herdr"
+record_local_herdr_mate "home=$LOCAL_PARENT"
+for pane_home in "$LOCAL_MATE" "$LOCAL_PARENT"; do
+  mate_state=$(PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_PANE_CWD="$pane_home" read_local_mate)
+  assert_contains "$mate_state" 'state: unknown · source: none · backend unreachable (herdr endpoint state unverified)' \
+    "direct Herdr observation must reject conflicting recorded paths"
+  PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_PANE_CWD="$pane_home" publish_local_parent codex-rs "$NOW_TWO" "$EPOCH_TWO" \
+    || fail "conflicting recorded paths prevented summary publication"
+  jq -e '(.valid | not) and any(.endpoints[]; .id == "local-mate" and .state == "unknown"
+    and .endpoint.exists == null and .endpoint.agent_alive == "unknown")' \
+    "$LOCAL_PARENT/state/home-summary.json" >/dev/null || fail "fleet inferred Herdr presence from one of two conflicting paths"
+done
 record_local_herdr_mate
 foreign_details="$TMP_ROOT/foreign-pane-inspected"
 mate_state=$(PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_PANE_CWD="$LOCAL_PARENT" \

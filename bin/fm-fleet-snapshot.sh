@@ -694,6 +694,7 @@ prefetch_task_observations() {  # <meta> <id>
             dead) presence_rc=0; agent_alive=dead ;;
             present) presence_rc=0 ;;
             missing) presence_rc=1; agent_alive=dead ;;
+            *) if [ "$backend" = herdr ]; then presence_rc=2; fi ;;
           esac
         fi
       else
@@ -2170,6 +2171,10 @@ snapshot_revalidate_secondmates() {  # <tasks-file> [secondmate-current-file]
         | retain_durable_inventory
         | .parent_event = {raw:"",note:"",age_seconds:null,open_activities:[],
                            open_decisions:[],activity_scan:$no_activities}
+        | if .provenance.selected == "parent-event-fallback" then
+            .provenance.selected = "unknown"
+            | .freshness += {status:"unknown",age_seconds:null}
+          else . end
       else . end)
   ' "$current_file" > "$current_file.checked" && mv -- "$current_file.checked" "$current_file"
 }
