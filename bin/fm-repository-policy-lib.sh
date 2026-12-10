@@ -239,7 +239,7 @@ fm_repository_authenticated_account() {  # <github-host>
   account=${account#\"}
   account=${account%\"}
   case $account in
-    *[!A-Za-z0-9-]*) account= ;;
+    *[!A-Za-z0-9_-]*) account= ;;
   esac
   if [ -z "$account" ]; then
     printf 'REFUSED: gh-axi returned no authenticated GitHub account for %s.\n' "$host" >&2

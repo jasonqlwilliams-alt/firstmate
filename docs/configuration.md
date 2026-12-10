@@ -237,7 +237,7 @@ The current schema is:
 `approvedAccounts` is the durable allowlist for the GitHub account returned immediately before a write by `gh-axi api /user` on the destination host.
 It defaults to `approvedOwners` when omitted.
 The account lookup accepts a login on a single nonblank line or in the legacy `body:` field.
-In either format, the extracted login must contain only ASCII letters, digits, and hyphens.
+In either format, the extracted login must contain only ASCII letters, digits, hyphens, and underscores, which GitHub Enterprise Managed User logins can contain.
 The account lookup works with `GH_REPO` exported because it omits the variable from the lookup process.
 Every remotely delivered project needs an explicit `upstreamFetchUrl` and `forkPushUrl`, even when both URLs intentionally name the same captain-owned repository.
 Repository keys use letters, digits, dot, underscore, or dash and match registered project names; the firstmate code repository itself uses `firstmate`.

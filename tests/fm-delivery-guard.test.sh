@@ -169,7 +169,7 @@ EOF
 }
 
 test_authenticated_account_parses_gh_axi_output_shapes() {
-  local dir out rc
+  local dir out rc managed_output
   dir="$TMP_ROOT/account-shapes"
   mkdir -p "$dir/bin"
   cat > "$dir/bin/gh-axi" <<'SH'
@@ -197,6 +197,13 @@ SH
   rc=$?
   expect_code 0 "$rc" "legacy body line should resolve: $out"
   [ "$out" = captain ] || fail "legacy body line resolved to '$out'"
+
+  for managed_output in 'mona-cat_octo\n' 'api_response:\n  body: "mona-cat_octo"\n  truncated: false\n'; do
+    out=$(resolve_account "$managed_output")
+    rc=$?
+    expect_code 0 "$rc" "managed-user gh-axi login should resolve: $out"
+    [ "$out" = mona-cat_octo ] || fail "managed-user gh-axi login resolved to '$out'"
+  done
 
   for bad in '' 'error: HTTP 401 Bad credentials\n' 'captain\nsecond-line\n' 'capt/ain\n' 'api_response:\n  body: "bad login"\n'; do
     out=$(resolve_account "$bad")
