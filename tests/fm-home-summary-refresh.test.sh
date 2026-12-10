@@ -49,6 +49,7 @@ export FM_TEST_REAL_DATE FM_TEST_REAL_PS
 cat > "$FAKEBIN/date" <<'SH'
 #!/usr/bin/env bash
 if [ "$*" = '+%s' ] && [ -n "${FM_TEST_RECEIPT_EPOCH:-}" ]; then
+  if [ -n "${FM_TEST_MATE_EXIT_MARK:-}" ]; then touch "$FM_TEST_MATE_EXIT_MARK"; fi
   printf '%s\n' "$FM_TEST_RECEIPT_EPOCH"
 else
   exec "$FM_TEST_REAL_DATE" "$@"
@@ -59,12 +60,6 @@ cat > "$FAKEBIN/tmux" <<'SH'
 case "${1:-}" in
   list-windows)
     if [ -n "${FM_TEST_MATE_COMMAND:-}" ]; then
-      if [ -n "${FM_TEST_MATE_WRITER:-}" ] && [ ! -f "$FM_TEST_MATE_HOME/state/home-summary.json" ]; then
-        FM_TEST_MATE_COMMAND= FM_HOME="$FM_TEST_MATE_HOME/." FM_STATE_OVERRIDE="$FM_TEST_MATE_HOME/state" \
-          FM_DATA_OVERRIDE="$FM_TEST_MATE_HOME/data" FM_CONFIG_OVERRIDE="$FM_TEST_MATE_HOME/config" \
-          FM_PROJECTS_OVERRIDE="$FM_TEST_MATE_HOME/projects" FM_SNAPSHOT_NOW="$FM_TEST_MATE_NOW" \
-          FM_SNAPSHOT_NOW_EPOCH="$FM_TEST_RECEIPT_EPOCH" "$FM_TEST_MATE_WRITER" || exit 1
-      fi
       printf '@1 fmtest:fm-local-mate\n' | fm_fake_tmux_window_ids "$@"
     fi ;;
   display-message)
@@ -87,7 +82,8 @@ cat > "$FAKEBIN/ps" <<'SH'
 #!/usr/bin/env bash
 if [ "$1 ${2:-}" = '-t fm-local-fixture' ]; then
   pid=${FM_TEST_MATE_PID:-1001}
-  if [ "${FM_TEST_MATE_ENDPOINT_DEAD:-0}" = 1 ] && [ -z "${FM_CREW_STATE_META_OVERRIDE:-}" ]; then
+  if { [ "${FM_TEST_MATE_ENDPOINT_DEAD:-0}" = 1 ] && [ -z "${FM_CREW_STATE_META_OVERRIDE:-}" ]; } \
+    || [ -f "${FM_TEST_MATE_EXIT_MARK:-}" ]; then
     pid=1000
   fi
   printf '%s %s %s %s\n' "$pid" "$pid" "$pid" "$(cat "$FM_PROC_ROOT_OVERRIDE/$pid/comm")"
@@ -220,9 +216,11 @@ assert_local_parent_current() {
 
 record_local_mate "worktree=$LOCAL_MATE"
 printf 'working [key=fixture]: child work started\n' > "$LOCAL_PARENT/state/local-mate.status"
-FM_TEST_MATE_WRITER="$WRITER" FM_TEST_MATE_NOW="$NOW_ONE" \
-  publish_local_parent codex 2026-08-28T09:59:59Z "$((EPOCH_ONE - 1))" "$EPOCH_ONE" \
-  || fail "local parent refresh did not publish while the child refreshed"
+PATH="$FAKEBIN:$PATH" FM_HOME="$LOCAL_MATE/." FM_ROOT_OVERRIDE="$ROOT" \
+  FM_SNAPSHOT_NOW="$NOW_ONE" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_ONE" "$WRITER" \
+  || fail "child refresh could not publish using its home alias"
+publish_local_parent codex 2026-08-28T09:59:59Z "$((EPOCH_ONE - 1))" "$EPOCH_ONE" \
+  || fail "local parent refresh did not publish with a ledger newer than the snapshot clock"
 assert_local_parent_current
 jq -e --arg alias "$LOCAL_MATE/." '.home == $alias' "$LOCAL_MATE/state/home-summary.json" >/dev/null \
   || fail "the writer did not publish the alias spelling under test"
@@ -231,6 +229,13 @@ mate_state=$(PATH="$FAKEBIN:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$LOCAL_PARE
   FM_TEST_RECEIPT_EPOCH="$EPOCH_TWO" "$ROOT/bin/fm-crew-state.sh" local-mate)
 assert_contains "$mate_state" 'state: no_active_work · source: local-ledger' \
   "direct read uses the child ledger before the historical working event"
+mate_state=$(PATH="$FAKEBIN:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$LOCAL_PARENT" \
+  FM_TEST_MATE_COMMAND=codex FM_TEST_MATE_HOME="$LOCAL_MATE" FM_PROC_ROOT_OVERRIDE="$LOCAL_PROC" \
+  FM_TEST_RECEIPT_EPOCH="$EPOCH_TWO" FM_TEST_MATE_EXIT_MARK="$TMP_ROOT/mate-exited" \
+  "$ROOT/bin/fm-crew-state.sh" local-mate)
+[ -f "$TMP_ROOT/mate-exited" ] || fail "mate exit was not triggered at ledger receipt"
+assert_contains "$mate_state" 'state: unknown · source: none' \
+  "direct read rejects a ledger when the mate exits at receipt"
 local_parent_snapshot() {
   PATH="$FAKEBIN:$PATH" FM_HOME="$LOCAL_PARENT" FM_TEST_MATE_COMMAND=codex FM_PROC_ROOT_OVERRIDE="$LOCAL_PROC" \
     FM_TEST_MATE_HOME="$LOCAL_MATE" FM_TEST_RECEIPT_EPOCH="$EPOCH_TWO" \
@@ -359,6 +364,8 @@ while read -r harness command verdict; do
 done <<'CASES'
 claude claude valid
 claude /fixture/.local/share/claude/versions/2.1.220 valid
+claude /fixture/claude/01-check unknown
+claude /fixture/.local/share/claude/versions/2.1.220-helper unknown
 claude claude-helper unknown
 opencode opencode valid
 opencode opencode-helper unknown

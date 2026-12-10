@@ -43,7 +43,8 @@ fm_agent_process_matches_harness() {  # <expected-harness> <name> <argv0>
       pi:pi|pi:Pi|pi:pi-launcher|pi:pi-signed)
         return 0 ;;
       claude:[0-9]*)
-        [ "$(fm_harness_path_name "$path")" != claude ] || return 0 ;;
+        [[ "$path" =~ /share/claude/versions/[0-9]+\.[0-9]+\.[0-9]+$ ]] && return 0
+        ;;
     esac
   done
   return 1

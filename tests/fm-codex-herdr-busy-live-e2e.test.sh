@@ -54,8 +54,8 @@ python3 - "$SCRATCH" <<'PY' &
 import http.server
 import json
 import pathlib
+import select
 import sys
-import time
 
 scratch = pathlib.Path(sys.argv[1])
 
@@ -84,9 +84,11 @@ class Responses(http.server.BaseHTTPRequestHandler):
             for _ in range(900):
                 if (scratch / "release").exists():
                     break
-                time.sleep(0.1)
+                if select.select([self.connection], [], [], 0.1)[0]:
+                    return
         finally:
             (scratch / "request-ended").touch()
+            (scratch / "response-open").unlink(missing_ok=True)
 
         item = {"id": "msg_fixture", "type": "message", "role": "assistant",
                 "status": "in_progress", "content": []}

@@ -817,12 +817,6 @@ fi
 [ -n "$BACKEND_TARGET" ] || emit unknown none "no backend target recorded"
 require_current_endpoint
 if [ "$KIND" = secondmate ]; then
-  case "$(fm_backend_observed_agent_state "$META")" in
-    alive) ;;
-    missing) emit unknown none "backend target gone: $BACKEND_TARGET" ;;
-    dead) emit unknown none "backend target gone: $BACKEND_TARGET (agent gone, pane shell remains)" ;;
-    *) emit unknown none "backend unreachable ($TASK_BACKEND endpoint state unverified)" ;;
-  esac
   # shellcheck source=bin/fm-ff-lib.sh
   . "$SCRIPT_DIR/fm-ff-lib.sh"
   # shellcheck source=bin/fm-home-summary-lib.sh
@@ -846,7 +840,14 @@ if [ "$KIND" = secondmate ]; then
         or . == "captain_decision" or . == "externally_held")
     ' <<< "$ledger"
   }
-  if MATE_STATE=$(local_secondmate_state 2>/dev/null); then
+  MATE_STATE=$(local_secondmate_state 2>/dev/null) || MATE_STATE=
+  case "$(fm_backend_observed_agent_state "$META")" in
+    alive) ;;
+    missing) emit unknown none "backend target gone: $BACKEND_TARGET" ;;
+    dead) emit unknown none "backend target gone: $BACKEND_TARGET (agent gone, pane shell remains)" ;;
+    *) emit unknown none "backend unreachable ($TASK_BACKEND endpoint state unverified)" ;;
+  esac
+  if [ -n "$MATE_STATE" ]; then
     require_current_endpoint
     emit "$MATE_STATE" local-ledger
   fi
