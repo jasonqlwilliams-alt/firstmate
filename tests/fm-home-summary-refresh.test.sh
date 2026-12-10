@@ -91,6 +91,7 @@ if [ "$1 ${2:-}" = '-t fm-local-fixture' ]; then
   fi
   printf '%s %s %s %s\n' "$pid" "$pid" "$pid" "$(cat "$FM_PROC_ROOT_OVERRIDE/$pid/comm")"
 elif [ "$1" = -p ] && [ -f "${FM_PROC_ROOT_OVERRIDE:-/nonexistent}/${2:-0}/cmdline" ]; then
+  if [ "${*: -1}" = args= ] && [ -n "${FM_TEST_MATE_ARGS_MARK:-}" ]; then touch "$FM_TEST_MATE_ARGS_MARK"; fi
   tr '\0' '\n' < "$FM_PROC_ROOT_OVERRIDE/$2/cmdline"
 else
   exec "$FM_TEST_REAL_PS" "$@"
@@ -312,6 +313,37 @@ FM_TEST_MATE_RELAUNCH_META="$resampled_meta" local_parent_snapshot | jq -e --arg
   and any(.secondmate_landed.records[]; .home_id == "local-mate" and .id == "landed-before-launch")
 ' >/dev/null || fail "fleet published current evidence from the superseded sample or dropped landed history"
 [ ! -e "$resampled_meta" ] || fail "the mate did not relaunch during the task probe"
+
+late_probe_bin="$TMP_ROOT/late-probe-bin"
+mkdir "$late_probe_bin"
+cat > "$late_probe_bin/head" <<'SH'
+#!/usr/bin/env bash
+if [ "${*: -1}" = "$FM_TEST_MATE_HOME/state/home-summary.json" ] \
+  && [ -z "${FM_CREW_STATE_META_OVERRIDE:-}" ] && [ -f "$FM_TEST_MATE_LATE_META" ]; then
+  mv "$FM_TEST_MATE_LATE_META" "$FM_HOME/state/local-mate.meta" || exit 1
+fi
+exec "$FM_TEST_REAL_HEAD" "$@"
+SH
+chmod +x "$late_probe_bin/head"
+real_head=$(command -v head)
+for prior_generation in absent "$old_generation"; do
+  record_local_mate "worktree=$LOCAL_MATE" "spawn_gen=$new_generation"
+  mv "$LOCAL_PARENT/state/local-mate.meta" "$resampled_meta"
+  if [ "$prior_generation" != absent ]; then
+    record_local_mate "worktree=$LOCAL_MATE" "spawn_gen=$prior_generation"
+  fi
+  PATH="$late_probe_bin:$PATH" FM_TEST_REAL_HEAD="$real_head" FM_TEST_MATE_LATE_META="$resampled_meta" \
+    local_parent_snapshot | jq -e --arg prior "$prior_generation" '
+      ([.tasks[] | select(.id == "local-mate")] as $tasks
+      | if $prior == "absent" then $tasks == [] else
+        any($tasks[]; .spawn_gen == $prior and .current_state.state == "unknown"
+          and .current_state.source == "none" and .endpoint.exists == null) end)
+      and any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "unknown"
+        and .reconcile_inventory == null and .active_children == [] and .endpoints == [])
+      and any(.secondmate_landed.records[]; .home_id == "local-mate" and .id == "landed-before-launch")
+    ' >/dev/null || fail "fleet did not withhold superseded evidence for $prior_generation"
+  [ ! -e "$resampled_meta" ] || fail "the mate did not launch during fleet ledger acquisition"
+done
 record_local_mate "worktree=$LOCAL_MATE" "spawn_gen=$old_generation"
 
 local_registry="$LOCAL_PARENT/data/secondmates.md"
@@ -400,6 +432,7 @@ case "$1 $2" in
       "${FM_TEST_MATE_REGISTERED_HARNESS:-codex}" "${FM_TEST_MATE_AGENT_STATUS:-idle}" ;;
   'pane process-info')
     if [ -n "${FM_TEST_MATE_DETAILS_MARK:-}" ]; then touch "$FM_TEST_MATE_DETAILS_MARK"; fi
+    if [ -n "${FM_TEST_MATE_PROCESS_MARK:-}" ]; then touch "$FM_TEST_MATE_PROCESS_MARK"; fi
     jq -cn --arg pane "$4" --arg name "$FM_TEST_MATE_COMMAND" --argjson pid "${FM_TEST_MATE_PID:-1001}" '
       {result:{type:"pane_process_info",process_info:{pane_id:$pane,shell_pid:1000,
         foreground_processes:[{pid:$pid,name:$name,argv0:$name}]}}}' ;;
@@ -423,6 +456,19 @@ jq -e '(.valid | not) and any(.endpoints[]; .id == "local-mate" and .state == "u
   and .endpoint.exists == false)' "$LOCAL_PARENT/state/home-summary.json" >/dev/null \
   || fail "parent summary did not reject the foreign Herdr pane"
 [ ! -e "$foreign_details" ] || fail "an observation requested the foreign Herdr pane's details"
+foreign_process="$TMP_ROOT/foreign-foreground-inspected"
+mate_state=$(PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_CWD="$LOCAL_PARENT" \
+  FM_TEST_MATE_PROCESS_MARK="$foreign_process" FM_TEST_MATE_AGENT_STATUS=unregistered read_local_mate)
+assert_contains "$mate_state" 'state: unknown · source: none' \
+  "direct Herdr observation rejects foreground activity from another home"
+PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_CWD="$LOCAL_PARENT" \
+  FM_TEST_MATE_PROCESS_MARK="$foreign_process" FM_TEST_MATE_AGENT_STATUS=unregistered \
+  publish_local_parent codex-rs "$NOW_TWO" "$EPOCH_TWO" || fail "foreign foreground prevented summary publication"
+jq -e '(.valid | not) and any(.endpoints[]; .id == "local-mate" and .state == "unknown"
+  and .endpoint.exists == true and .endpoint.agent_alive == "unknown")' \
+  "$LOCAL_PARENT/state/home-summary.json" >/dev/null \
+  || fail "parent summary trusted foreign Herdr foreground activity"
+[ ! -e "$foreign_process" ] || fail "an observation requested the foreign Herdr foreground process details"
 for observation in 'pane get' 'pane process-info'; do
   stall_marker="$TMP_ROOT/${observation// /-}.stalled"
   PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_STALL_OBSERVATION="$observation" \
@@ -463,15 +509,19 @@ cat > "$LOCAL_HERDR_BIN/pane-ps" <<'SH'
 #!/usr/bin/env bash
 case "$1" in
   -axo) printf '1000 1 bash\n%s' "${FM_TEST_MATE_DESCENDANT:-}" ;;
-  -p) printf 'codex\n' ;;
+  -p)
+    if [ -n "${FM_TEST_MATE_ARGS_MARK:-}" ]; then touch "$FM_TEST_MATE_ARGS_MARK"; fi
+    printf 'codex\n' ;;
 esac
 SH
 chmod +x "$LOCAL_HERDR_BIN/pane-ps"
 PATH="$LOCAL_HERDR_BIN:$PATH" FM_HERDR_PS_BIN="$LOCAL_HERDR_BIN/pane-ps" \
   FM_TEST_MATE_DESCENDANT='1004 1000 codex' \
+  FM_TEST_MATE_ARGS_MARK="$TMP_ROOT/foreign-descendant-args" \
   FM_TEST_MATE_PID=1000 FM_BACKEND_HERDR_IDLE_SHELL_PROOF_POLLS=1 \
   publish_local_parent bash "$NOW_TWO" "$EPOCH_TWO" || fail "Herdr parent refresh with a foreign descendant did not publish"
 assert_local_parent_unverified "Herdr foreground shell at home and Codex descendant in a foreign home"
+[ ! -e "$TMP_ROOT/foreign-descendant-args" ] || fail "Herdr inspected a foreign descendant's arguments"
 
 FM_TEST_META_HARNESS=pi record_local_herdr_mate
 PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_PID=1005 FM_TEST_MATE_AGENT_STATUS=unregistered \
@@ -488,9 +538,11 @@ jq -e '(.valid | not) and .invalidity.kind == "child_current_unavailable"
 record_local_mate "worktree=$LOCAL_MATE"
 FM_TEST_MATE_PID=1002 publish_local_parent claude "$NOW_TWO" "$EPOCH_TWO" || fail "tmux parent refresh with Claude did not publish"
 assert_local_parent_unverified "tmux Claude process in the recorded Codex window"
-FM_TEST_MATE_PID=1004 publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" \
+FM_TEST_MATE_PID=1004 FM_TEST_MATE_ARGS_MARK="$TMP_ROOT/foreign-tmux-args" \
+  publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" \
   || fail "tmux parent refresh with a foreign cwd did not publish"
 assert_local_parent_unverified "tmux Codex running from a foreign home"
+[ ! -e "$TMP_ROOT/foreign-tmux-args" ] || fail "tmux inspected a foreign foreground process's arguments"
 fm_test_record_proc "$LOCAL_PROC" 1008 codex-aarch64-a "$LOCAL_MATE"
 printf '%s\0' /fixture/codex-aarch64-apple-darwin > "$LOCAL_PROC/1008/cmdline"
 FM_TEST_MATE_PID=1008 publish_local_parent codex-aarch64-a "$NOW_TWO" "$EPOCH_TWO" \
@@ -558,25 +610,33 @@ darwin_pi_home_probe() {
       [[ " $* " = *" -p 1006 "* ]] || return 1
       case "${*: -1}" in
         lstart=) printf "Thu Dec 10 08:00:00 2026\n" ;;
-        comm=|args=) printf "pi\n" ;;
+        comm=) printf "pi\n" ;;
+        args=)
+          if [ -n "${FM_TEST_MATE_ARGS_MARK:-}" ]; then touch "$FM_TEST_MATE_ARGS_MARK"; fi
+          printf "pi\n" ;;
         *) return 1 ;;
       esac
     }
     lsof() {
       [ "$3" = 1006 ] || return 1
-      printf "n%s\n" "$fixture_home"
+      printf "n%s\n" "${FM_TEST_MATE_CWD:-$fixture_home}"
     }
     python3() {
       [ "${1##*/}" = fm-process-path.py ] && [ "$2:$3" = "1006:FM_PI_HARNESS" ] || return 1
       printf "%s" "$fixture_profile"
     }
-    fm_agent_process_matches_home 1006 "$3" "$fixture_home"
+    [ "$(fm_agent_process_state_at_home 1006 "$3" "$fixture_home")" = agent ]
   ' bash "$ROOT" "$LOCAL_MATE" "$1" "$2"
 }
 darwin_pi_home_probe pi-signed pi-signed || fail "Darwin Pi process did not match its recorded profile and home"
 if darwin_pi_home_probe pi pi-signed || darwin_pi_home_probe pi-signed $'pi-signed\n'; then
   fail "Darwin Pi process matched a different profile marker"
 fi
+if FM_TEST_MATE_CWD="$LOCAL_PARENT" FM_TEST_MATE_ARGS_MARK="$TMP_ROOT/darwin-foreign-args" \
+  darwin_pi_home_probe pi-signed pi-signed; then
+  fail "Darwin Pi process matched a foreign home"
+fi
+[ ! -e "$TMP_ROOT/darwin-foreign-args" ] || fail "Darwin probe inspected a foreign process's arguments"
 pass "Darwin Pi liveness requires the exact PID-scoped profile marker"
 
 for scenario in stale future dead foreign-home foreign-worktree foreign-marker; do

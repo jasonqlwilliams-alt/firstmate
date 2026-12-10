@@ -2312,6 +2312,10 @@ fm_backend_herdr_pane_process_state() {  # <session> <pane_id> [expected-harness
 fm_backend_herdr_pane_process_state_sample() {  # <session> <pane_id> [expected-harness] [canonical-home]
   local session=$1 pane_id=$2 harness=${3:-} info shell_pid count i pid name argv0 args verdict
   local home=${4:-} others=0 ps_bin rows
+  if [ -n "$harness" ] && [ "$(fm_backend_herdr_pane_identity_state "$session" "$pane_id" foreground_cwd "$home")" != match ]; then
+    printf 'unreadable'
+    return 0
+  fi
   info=$(fm_backend_herdr_cli "$session" pane process-info --pane "$pane_id" 2>/dev/null) \
     || { printf 'unreadable'; return 0; }
   printf '%s' "$info" | jq -e --arg pane "$pane_id" '
@@ -2328,23 +2332,21 @@ fm_backend_herdr_pane_process_state_sample() {  # <session> <pane_id> [expected-
   while [ "$i" -lt "$count" ]; do
     pid=$(printf '%s' "$info" | jq -r --argjson i "$i" \
       '.result.process_info.foreground_processes[$i].pid | select(type == "number" and floor == .)' 2>/dev/null)
-    name=$(printf '%s' "$info" | jq -r --argjson i "$i" \
-      '.result.process_info.foreground_processes[$i].name // empty' 2>/dev/null)
-    argv0=$(printf '%s' "$info" | jq -r --argjson i "$i" '
-      .result.process_info.foreground_processes[$i] as $p
-      | (($p.argv // [])[0]) // $p.argv0 // empty' 2>/dev/null)
-    args=$(printf '%s' "$info" | jq -r --argjson i "$i" '
-      .result.process_info.foreground_processes[$i] as $p
-      | $p.cmdline // (($p.argv // []) | join(" ")) // empty' 2>/dev/null)
-    verdict=$(fm_agent_process_classify "$name" "$argv0" "$args" "$pid")
+    if [ -n "$harness" ]; then
+      verdict=$(fm_agent_process_state_at_home "$pid" "$harness" "$home") || verdict=other
+    else
+      name=$(printf '%s' "$info" | jq -r --argjson i "$i" \
+        '.result.process_info.foreground_processes[$i].name // empty' 2>/dev/null)
+      argv0=$(printf '%s' "$info" | jq -r --argjson i "$i" '
+        .result.process_info.foreground_processes[$i] as $p
+        | (($p.argv // [])[0]) // $p.argv0 // empty' 2>/dev/null)
+      args=$(printf '%s' "$info" | jq -r --argjson i "$i" '
+        .result.process_info.foreground_processes[$i] as $p
+        | $p.cmdline // (($p.argv // []) | join(" ")) // empty' 2>/dev/null)
+      verdict=$(fm_agent_process_classify "$name" "$argv0" "$args" "$pid")
+    fi
     case "$verdict" in
-      agent)
-        if [ -z "$harness" ] || fm_agent_process_matches_home "$pid" "$harness" "$home"; then
-          printf 'agent'
-          return 0
-        fi
-        others=$((others + 1))
-        ;;
+      agent) printf 'agent'; return 0 ;;
       shell) ;;
       *) others=$((others + 1)) ;;
     esac
@@ -2364,16 +2366,20 @@ fm_backend_herdr_pane_process_state_sample() {  # <session> <pane_id> [expected-
     || { printf 'unreadable'; return 0; }
   while IFS=$'\t' read -r pid name; do
     [ -n "$pid" ] || continue
-    args=$(LC_ALL=C "$ps_bin" -p "$pid" -o args= 2>/dev/null) || continue
-    args=${args#"${args%%[![:space:]]*}"}
-    argv0=${args%%[[:space:]]*}
-    if [ "$(fm_agent_process_classify "$name" "$argv0" "$args" "$pid")" = agent ]; then
-      if [ -z "$harness" ] || fm_agent_process_matches_home "$pid" "$harness" "$home"; then
-        printf 'agent'
-        return 0
-      fi
-      others=$((others + 1))
+    if [ -n "$harness" ]; then
+      verdict=$(fm_agent_process_state_at_home "$pid" "$harness" "$home") || verdict=other
+    else
+      args=$(LC_ALL=C "$ps_bin" -p "$pid" -o args= 2>/dev/null) || continue
+      args=${args#"${args%%[![:space:]]*}"}
+      argv0=${args%%[[:space:]]*}
+      verdict=$(fm_agent_process_classify "$name" "$argv0" "$args" "$pid")
+      [ "$verdict" = agent ] || continue
     fi
+    case "$verdict" in
+      agent) printf 'agent'; return 0 ;;
+      shell) ;;
+      *) others=$((others + 1)) ;;
+    esac
   done <<EOF
 $(printf '%s\n' "$rows" | awk -v shell="$shell_pid" '
   {
@@ -2547,7 +2553,7 @@ fm_backend_herdr_server_running_state() {  # <session>
 # creation, independent of the shell's cwd, the agent process, and labels.
 # Secondmates launch directly in their home, so use canonical creation cwd.
 # A missing or malformed identity never confirms ownership or absence.
-fm_backend_herdr_pane_identity_state() {  # <session> <pane> <terminal_id|cwd> <expected> [binding]
+fm_backend_herdr_pane_identity_state() {  # <session> <pane> <terminal_id|cwd|foreground_cwd> <expected> [binding]
   local session=$1 pane=$2 field=$3 expected=$4 detail=${5:-} info actual rc=0
   info=$(fm_backend_herdr_cli "$session" pane get "$pane" 2>&1) || rc=$?
   actual=$(printf '%s' "$info" | jq -esr --arg pane "$pane" --arg field "$field" --argjson rc "$rc" '
@@ -2563,7 +2569,7 @@ fm_backend_herdr_pane_identity_state() {  # <session> <pane> <terminal_id|cwd> <
   if [ "$actual" = missing ]; then printf 'missing'; return 0; fi
   actual=${actual#value=}
   case "$field" in
-    cwd)
+    cwd|foreground_cwd)
       case "$expected" in /*) ;; *) printf 'unreadable'; return 0 ;; esac
       case "$actual" in /*) ;; *) printf 'unreadable'; return 0 ;; esac
       expected=$(cd -- "$expected" 2>/dev/null && pwd -P) || { printf 'unreadable'; return 0; }

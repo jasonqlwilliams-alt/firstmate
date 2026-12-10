@@ -516,20 +516,25 @@ EOF
 }
 
 fm_backend_tmux_observed_agent_state() {  # <target> <expected-harness> <canonical-home>
-  local target=$1 harness=$2 home=$3 pid
-  [[ "$target" = *:* ]] || { printf 'unreadable'; return 0; }
+  local target=$1 harness=$2 home=$3 pid shell_seen=0 other_seen=0
+  case "$(fm_backend_tmux_endpoint_state "$target")" in
+    present) ;;
+    missing) printf 'missing'; return 0 ;;
+    *) printf 'unverified'; return 0 ;;
+  esac
   while IFS= read -r pid; do
     [ -n "$pid" ] || continue
-    if fm_agent_process_matches_home "$pid" "$harness" "$home"; then
-      printf 'alive'
-      return 0
-    fi
+    case "$(fm_agent_process_state_at_home "$pid" "$harness" "$home")" in
+      agent) printf 'alive'; return 0 ;;
+      shell) shell_seen=1 ;;
+      *) other_seen=1 ;;
+    esac
   done < <(fm_backend_tmux_foreground_pids "$target")
-  case "$(fm_backend_tmux_agent_state "$target")" in
-    dead) printf 'dead' ;;
-    missing) printf 'missing' ;;
-    *) printf 'unverified' ;;
-  esac
+  if [ "$shell_seen" -eq 1 ] && [ "$other_seen" -eq 0 ]; then
+    printf 'dead'
+  else
+    printf 'unverified'
+  fi
 }
 
 # Backward-compatible three-state view for callers that only need a yes/no

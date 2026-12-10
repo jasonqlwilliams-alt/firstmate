@@ -631,6 +631,10 @@ snapshot_mark_optional_present() {  # <source> <destination>
 snapshot_task_generation_is_current() {  # <captured-meta> <id>
   local captured_meta=$1 id=$2 current_meta captured_gen current_gen captured_contents current_contents
   current_meta="$STATE/$id.meta"
+  if [ ! -e "$captured_meta" ]; then
+    [ ! -e "$current_meta" ] && [ ! -L "$current_meta" ]
+    return
+  fi
   [ -f "$current_meta" ] || return 1
   captured_gen=$(meta_value "$captured_meta" spawn_gen)
   if [ -n "$captured_gen" ]; then
@@ -1855,12 +1859,12 @@ parent_evidence_reconciliation_json() {  # <summary-json-file> <activities-json>
        inconclusive:any(($activity_results + $decision_results)[]; .verdict == "inconclusive")}'
 }
 
-secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
-  local tasks_file=$1 output_file=$2 registry_file union_file records_file rows total_registered total shown truncated
+secondmate_current_json() {  # <parent-tasks-json-file> <output-file> <changed-task-ids-file>
+  local tasks_file=$1 output_file=$2 changed_file=$3 registry_file union_file records_file rows total_registered total shown truncated
   local row id home host remote registered registry_error task sampled_spawn_gen status_file status_observation_file event_raw event_note event_epoch event_age
   local activity_scan activities decisions reconciliation provenance freshness reason summary_file summary_sampled summary_valid summary_invalidity state terminal terminal_contradiction contradiction
   local summary_source summary_age summary_observed summary_freshness cache_path collection_status collection_slot summary_index=0
-  local summary_historical
+  local summary_historical local_task omitted_tasks
   local seen_homes=''
   registry_file="$JSON_TRANSPORT_DIR/secondmate-registry.json"
   union_file="$JSON_TRANSPORT_DIR/secondmate-union.json"
@@ -1891,6 +1895,7 @@ secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
   shown=$(printf '%s\n' "$rows" | grep -c . || true)
   truncated=$((total - shown))
   : > "$records_file"
+  : > "$changed_file" || return 1
   if [ -n "$rows" ]; then
     prepare_remote_summary_collection "$rows" || return 1
   fi
@@ -1904,6 +1909,7 @@ secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
     registered=$(printf '%s' "$row" | jq -r '.registered')
     registry_error=$(printf '%s' "$row" | jq -r '.registry_error // ""')
     task=$(printf '%s' "$row" | jq -c '.parent_task // {}')
+    local_task=$(printf '%s' "$task" | jq -r '.kind == "secondmate" and .remote == null')
     sampled_spawn_gen=$(printf '%s' "$task" | jq -r '.spawn_gen // ""')
     status_file=$(printf '%s' "$task" | jq -r '.paths.status_log.path // ""')
     status_observation_file=
@@ -1983,15 +1989,20 @@ secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
       if [ -z "$reason" ]; then
         summary_age=$(snapshot_summary_age "$summary_file")
         summary_observed=$(jq -r '.generated' "$summary_file")
-        if [ "$remote" = false ]; then
-          if [ "$task" != '{}' ] && ! snapshot_task_generation_is_current "$SNAPSHOT_TASK_DIR/$id.meta" "$id"; then
-            reason="task generation changed during snapshot"
-          elif ! fm_home_summary_covers_launch "$sampled_spawn_gen" < "$summary_file"; then
-            reason="structured home ledger has no receipt later than the recorded launch"
-          fi
-          [ -z "$reason" ] || summary_historical=true
-        fi
       fi
+    fi
+    if [[ "$remote" = false || "$local_task" = true ]] \
+      && ! snapshot_task_generation_is_current "$SNAPSHOT_TASK_DIR/$id.meta" "$id"; then
+      if [ "$local_task" = true ]; then printf '%s\n' "$id" >> "$changed_file" || return 1; fi
+      if [ "$remote" = false ] && [ -z "$reason" ]; then
+        reason="task generation changed during snapshot"
+        summary_historical=true
+      fi
+    fi
+    if [ -z "$reason" ] && [ "$remote" = false ] \
+      && ! fm_home_summary_covers_launch "$sampled_spawn_gen" < "$summary_file"; then
+      reason="structured home ledger has no receipt later than the recorded launch"
+      summary_historical=true
     fi
     if [ -z "$reason" ]; then
       summary_sampled=true
@@ -2086,6 +2097,15 @@ secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
   done <<EOF
 $rows
 EOF
+  omitted_tasks=$(jq -r --argjson shown "$shown" '
+    .records[$shown:][] | .parent_task | select(.kind == "secondmate" and .remote == null) | .id
+  ' "$union_file") || return 1
+  while IFS= read -r id; do
+    [ -n "$id" ] || continue
+    if ! snapshot_task_generation_is_current "$SNAPSHOT_TASK_DIR/$id.meta" "$id"; then
+      printf '%s\n' "$id" >> "$changed_file" || return 1
+    fi
+  done <<< "$omitted_tasks"
   snapshot_collection_cleanup
   jq -s \
     --slurpfile registry "$registry_file" \
@@ -2156,6 +2176,7 @@ MAIN_INVENTORY_JSON_FILE="$JSON_TRANSPORT_DIR/main-inventory.json"
 SCOUT_REPORTS_JSON_FILE="$JSON_TRANSPORT_DIR/scout-reports.json"
 SECONDMATE_CURRENT_JSON_FILE="$JSON_TRANSPORT_DIR/secondmate-current.json"
 SECONDMATE_LANDED_JSON_FILE="$JSON_TRANSPORT_DIR/secondmate-landed.json"
+CHANGED_SECONDMATE_IDS_FILE="$JSON_TRANSPORT_DIR/changed-secondmate-ids"
 printf '%s\n' "$BACKLOG_JSON" > "$BACKLOG_JSON_FILE" \
   || { echo "fm-fleet-snapshot: temporary backlog file write failed" >&2; exit 1; }
 printf '%s\n' "$TASKS_JSON" > "$TASKS_JSON_FILE" \
@@ -2171,7 +2192,7 @@ scout_report_lines > "$SCOUT_REPORTS_JSON_FILE" \
   || { echo "fm-fleet-snapshot: scout report snapshot failed" >&2; exit 1; }
 main_inventory_json "$BACKLOG_JSON_FILE" "$TASKS_JSON_FILE" > "$MAIN_INVENTORY_JSON_FILE" \
   || { echo "fm-fleet-snapshot: main inventory summary failed" >&2; exit 1; }
-secondmate_current_json "$TASKS_JSON_FILE" "$SECONDMATE_CURRENT_JSON_FILE" \
+secondmate_current_json "$TASKS_JSON_FILE" "$SECONDMATE_CURRENT_JSON_FILE" "$CHANGED_SECONDMATE_IDS_FILE" \
   || { echo "fm-fleet-snapshot: registered secondmate aggregation failed" >&2; exit 1; }
 secondmate_landed_from_current_json "$SECONDMATE_CURRENT_JSON_FILE" "$SECONDMATE_LANDED_JSON_FILE" \
   || { echo "fm-fleet-snapshot: secondmate landed projection failed" >&2; exit 1; }
@@ -2190,8 +2211,14 @@ jq -n \
   --slurpfile scout_reports "$SCOUT_REPORTS_JSON_FILE" \
   --slurpfile secondmate_current "$SECONDMATE_CURRENT_JSON_FILE" \
   --slurpfile secondmate_landed "$SECONDMATE_LANDED_JSON_FILE" \
+  --rawfile changed_secondmates "$CHANGED_SECONDMATE_IDS_FILE" \
   '($backlog[0]) as $backlog
-   | ($tasks[0]) as $tasks
+   | ($changed_secondmates | split("\n")) as $changed_ids
+   | ($tasks[0] | map(
+       .id as $id | if ($changed_ids | index($id)) == null then . else
+         .current_state += {state:"unknown",source:"none",detail:"task generation changed during snapshot",raw:""}
+         | .endpoint += {exists:null,agent_alive:"unknown",status:"unknown"}
+       end)) as $tasks
    | ($main_inventory[0]) as $main_inventory
    | ($scout_reports[0]) as $scout_reports
    | ($secondmate_current[0]) as $secondmate_current

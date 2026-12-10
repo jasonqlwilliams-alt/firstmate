@@ -50,26 +50,34 @@ fm_agent_process_matches_harness() {  # <expected-harness> <name> <argv0>
   return 1
 }
 
-fm_agent_process_matches_home() {  # <pid> <expected-harness> <canonical-home>
-  local pid=$1 harness=$2 home=$3 proc start name argv0 args cwd entry profile=''
+fm_agent_process_state_at_home() {  # <pid> <expected-harness> <canonical-home>
+  local pid=$1 harness=$2 home=$3 proc start name argv0 args cwd entry profile='' use_proc=0
   [ -n "$home" ] && [ -n "$harness" ] || return 1
   start=$(fm_pid_start_time "$pid") || return 1
   proc=${FM_PROC_ROOT_OVERRIDE:-/proc}/$pid
   if [ -r "$proc/comm" ]; then
+    use_proc=1
+    cwd=$(cd -- "$proc/cwd" 2>/dev/null && pwd -P) || return 1
+  else
+    cwd=$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p') || return 1
+    [[ "$cwd" = /* && "$cwd" != *$'\n'* ]] || return 1
+    cwd=$(cd -- "$cwd" 2>/dev/null && pwd -P) || return 1
+  fi
+  [ "$cwd" = "$home" ] && fm_session_lock_start_matches "$pid" "$start" || return 1
+  if [ "$use_proc" -eq 1 ]; then
     IFS= read -r name < "$proc/comm" || return 1
     IFS= read -r -d '' argv0 < "$proc/cmdline" || return 1
-    cwd=$(cd -- "$proc/cwd" 2>/dev/null && pwd -P) || return 1
   else
     name=$(LC_ALL=C ps -p "$pid" -o comm= 2>/dev/null) || return 1
     name=${name#"${name%%[![:space:]]*}"}
     args=$(LC_ALL=C ps -ww -p "$pid" -o args= 2>/dev/null) || return 1
     args=${args#"${args%%[![:space:]]*}"}
     argv0=${args%%[[:space:]]*}
-    cwd=$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p') || return 1
-    [[ "$cwd" = /* && "$cwd" != *$'\n'* ]] || return 1
-    cwd=$(cd -- "$cwd" 2>/dev/null && pwd -P) || return 1
   fi
-  [ "$cwd" = "$home" ] || return 1
+  if [ "$(fm_agent_process_classify "$name" "$argv0" '')" = shell ]; then
+    fm_session_lock_start_matches "$pid" "$start" && printf 'shell'
+    return
+  fi
   case "$harness" in
     pi|pi-signed)
       if [ -r "$proc/environ" ]; then
@@ -86,7 +94,7 @@ fm_agent_process_matches_home() {  # <pid> <expected-harness> <canonical-home>
       ;;
   esac
   fm_agent_process_matches_harness "$harness" "$name" "$argv0" \
-    && fm_session_lock_start_matches "$pid" "$start"
+    && fm_session_lock_start_matches "$pid" "$start" && printf 'agent'
 }
 
 # fm_agent_process_classify_name: the single owner of the process-name
