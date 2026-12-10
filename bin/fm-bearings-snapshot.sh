@@ -676,8 +676,14 @@ MODEL=$(printf '%s' "$SNAP" | jq \
          | if $n > 0 then {surface:("main unstructured current backlog row(s): \($n)"), reveal:"inspect main data/backlog.md In flight and Queued free-form rows"} else empty end),
         (if $all_in_flight == 0 and ($in_flight_all | length) > $in_flight_n then {surface:("in_flight showing \($in_flight_n) of \($in_flight_all | length)"), reveal:"--all-in-flight"} else empty end),
         (($snap.secondmate_current.records // [])[] as $m
-         | ([($m.omitted // [])[] | select(.surface == "active_children") | .count] | add // 0) as $n
-         | if $n > 0 then {surface:("secondmate " + $m.id + " active children omitted by snapshot bound: \($n)"), reveal:"raise FM_SNAPSHOT_SECONDMATE_CHILDREN"} else empty end),
+         | $m.omitted[]? as $gap
+         | if ($gap.surface == "active_children" or $gap.surface == "endpoints") and $gap.count == null then
+             {surface:("secondmate " + $m.id + " " + $gap.surface + " inventory unavailable"),
+              reveal:"inspect the secondmate launch and home ledger"}
+           elif $gap.surface == "active_children" and $gap.count > 0 then
+             {surface:("secondmate " + $m.id + " active children omitted by snapshot bound: \($gap.count)"),
+              reveal:"raise FM_SNAPSHOT_SECONDMATE_CHILDREN"}
+           else empty end),
         (($snap.secondmate_current.records // [])[] as $m
          | select($m.provenance.summary_source == "local-ledger"
                   and $m.provenance.parent_event_role == "fallback-only-not-current")

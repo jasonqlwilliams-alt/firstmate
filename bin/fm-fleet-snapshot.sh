@@ -1895,6 +1895,11 @@ FM_SECONDMATE_DURABLE_JQ_DEFS='
      (.omitted[] | select(.surface == $surface) | .count)] | max;
   def inventory_count($gap; $rows):
     if $gap > 0 then null else ($rows | length) end;
+  def withhold_current_inventory:
+    .active_children = [] | .endpoints = []
+    | .counts += {active_children:null,endpoints:null}
+    | .omitted |= (map(select(.surface != "active_children" and .surface != "endpoints"))
+        + [{surface:"active_children",count:null},{surface:"endpoints",count:null}]);
   def retain_durable_inventory($backlog_readable):
     .current.reason as $reason
     | (inventory_gap("decisions_open")
@@ -1905,7 +1910,6 @@ FM_SECONDMATE_DURABLE_JQ_DEFS='
     | .invalidity |= (if .kind == "missing_backlog" or .kind == "unstructured_current"
                           or .kind == "orphan_in_flight" then . else null end)
     | .reconcile_inventory = null | .contradiction = false
-    | .active_children = [] | .endpoints = []
     | .decisions_open |= map(select($backlog_readable and .source == "backlog" and .verb == "captain-hold"))
     | .queued |= map(select($backlog_readable and (.hold_bucket != null
         or (has("hold_kind") and .hold_kind == null)
@@ -1917,14 +1921,14 @@ FM_SECONDMATE_DURABLE_JQ_DEFS='
     | ($decisions_total - ($inventory.decisions_open | length)) as $decisions_gap
     | ($holds_total - ($inventory.holds | length)) as $holds_gap
     | ($queued_total - ($inventory.queued | length)) as $queued_gap
-    | .counts += {active_children:0,endpoints:0,
-                  decisions_open:inventory_count($decisions_gap; $inventory.decisions_open),
+    | .counts += {decisions_open:inventory_count($decisions_gap; $inventory.decisions_open),
                   holds:inventory_count($holds_gap; $inventory.holds),
                   queued:inventory_count($queued_gap; $inventory.queued),
                   landed:($inventory.counts.landed // ($inventory.landed | length))}
     | .omitted |= (map(select(.surface == "landed"))
         + [({surface:"queued",count:$queued_gap}, {surface:"holds",count:$holds_gap},
             {surface:"decisions_open",count:$decisions_gap}) | select(.count > 0)])
+    | withhold_current_inventory
     | del(.parent_event.reconciliation)
     | .terminal_evidence += {captured:false,freshness:"unknown",reason:$reason,
                              lines:0,bytes:0,event_note_seen:false,contradiction:false}
@@ -2153,7 +2157,7 @@ secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
         --arg provenance "$provenance" --arg freshness "$freshness" --arg event_raw "$event_raw" --arg event_note "$event_note" \
         --argjson registered "$registered" --argjson event_age "$event_age" --argjson activities "$activities" --argjson activity_scan "$activity_scan" \
         --argjson decisions "$decisions" --argjson terminal "$terminal" --slurpfile summary "$summary_file" \
-        --argjson summary_sampled "$summary_sampled" "$FM_HOME_SUMMARY_INVALID_REASON_JQ"'
+        --argjson summary_sampled "$summary_sampled" "$FM_SECONDMATE_DURABLE_JQ_DEFS$FM_HOME_SUMMARY_INVALID_REASON_JQ"'
         ($summary[0]) as $summary
         |
         {id:$id,home:($home | if . == "" then null else . end),host:($host | if . == "" then null else . end),remote:$remote,registered:$registered,
@@ -2164,7 +2168,8 @@ secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
          freshness:{status:$freshness,observed_at:$observed,age_seconds:$event_age},
          active_children:[],decisions_open:[],holds:[],queued:[],landed:[],endpoints:[],counts:{active_children:0,decisions_open:0,holds:0,queued:0,landed:0,endpoints:0},omitted:[],
          parent_event:{raw:$event_raw,note:$event_note,age_seconds:$event_age,open_activities:$activities,open_decisions:$decisions,activity_scan:$activity_scan},
-         terminal_evidence:$terminal,contradiction:false}' >> "$records_file" || return 1
+         terminal_evidence:$terminal,contradiction:false}
+        | if $remote then . else withhold_current_inventory end' >> "$records_file" || return 1
     fi
   done <<EOF
 $rows

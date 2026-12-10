@@ -190,7 +190,7 @@ case "${1:-}" in
         fi
         [ -n "${FM_FAKE_HERDR_AGENT_STATUS:-}" ] || exit 1
         printf '{"result":{"agent":{"agent":"%s","agent_status":"%s"}}}\n' \
-          "${FM_FAKE_HERDR_AGENT_NAME:-claude}" "$FM_FAKE_HERDR_AGENT_STATUS"
+          "${FM_FAKE_HERDR_AGENT_NAME-claude}" "$FM_FAKE_HERDR_AGENT_STATUS"
         exit 0 ;;
     esac ;;
 esac
@@ -1478,7 +1478,7 @@ test_no_run_herdr_unknown_uses_backend_capture() {
 
 test_no_run_codex_rejects_unattributed_herdr_registration() {
   reset_fakes
-  local d out status
+  local d out status harness registration
   d=$(new_case herdr-codex)
   make_repo_on_branch "$d/wt" fm/feat-codex
   make_fakebin "$d" >/dev/null
@@ -1508,11 +1508,23 @@ test_no_run_codex_rejects_unattributed_herdr_registration() {
     ' bash "$ROOT" "$d") || fail "replacement Codex fixture lacks a live endpoint or retained native working status"
   [ "$out" = "unknown missing" ] \
     || fail "the replacement Codex cannot inherit the previous turn on the same terminal, got '$out'"
-  FM_FAKE_HERDR_PROCESS_NAME=claude
-  out=$(run_crew_state "$d" feat-codex)
-  assert_contains "$out" "harness state unavailable (unknown codex-unverified)" \
-    "the retained Codex registration cannot borrow a different harness either"
+  : > "$d/state/feat-codex.status"
+  for harness in exec grok; do
+    FM_FAKE_HERDR_PROCESS_NAME=$harness
+    if [ "$harness" = exec ]; then FM_FAKE_HERDR_PROCESS_NAME=codex; fi
+    fm_write_meta "$d/state/feat-codex.meta" "window=default:w1:p2" "worktree=$d/wt" \
+      "kind=scout" "backend=herdr" "herdr_terminal_id=crew-terminal" "harness=$harness"
+    for registration in codex '' helper; do
+      FM_FAKE_HERDR_AGENT_NAME=$registration
+      out=$(run_crew_state "$d" feat-codex)
+      assert_contains "$out" "state: unknown" \
+        "metadata for $harness cannot turn a retained or unidentified registration into current work"
+    done
+  done
 
+  fm_write_meta "$d/state/feat-codex.meta" "window=default:w1:p2" "worktree=$d/wt" \
+    "kind=scout" "backend=herdr" "herdr_terminal_id=crew-terminal" "harness=codex"
+  FM_FAKE_HERDR_AGENT_NAME=codex
   FM_FAKE_HERDR_PROCESS_NAME=codex
   FM_FAKE_HERDR_BUSY=1
   for status in idle done blocked unknown; do

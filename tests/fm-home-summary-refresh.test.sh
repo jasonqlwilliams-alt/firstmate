@@ -119,6 +119,7 @@ if [ "$1 ${2:-}" = '-t fm-local-fixture' ] || [ "$1 ${2:-}" = '-t fm-local-shell
     pid=1000
   fi
   printf '%s %s %s %s\n' "$pid" "$pid" "$pid" "$(cat "$FM_PROC_ROOT_OVERRIDE/$pid/comm")"
+  if [ "${FM_TEST_MATE_PARTIAL_PS:-0}" = 1 ]; then exit 1; fi
 elif [ "$1" = -p ] && [ -f "${FM_PROC_ROOT_OVERRIDE:-/nonexistent}/${2:-0}/cmdline" ]; then
   tr '\0' '\n' < "$FM_PROC_ROOT_OVERRIDE/$2/cmdline"
 else
@@ -286,6 +287,19 @@ jq -e '(.valid | not) and .invalidity.kind == "child_current_unavailable"
   "$LOCAL_PARENT/state/home-summary.json" >/dev/null \
   || fail "a dead endpoint observation did not invalidate the ledger-backed row"
 
+for partial_pid in 1000 1001; do
+  mate_state=$(FM_TEST_MATE_PID="$partial_pid" FM_TEST_MATE_PARTIAL_PS=1 read_local_mate)
+  assert_contains "$mate_state" 'state: unknown · source: none · no current-state source available (endpoint present, agent unverified)' \
+    "a partial tmux process inventory cannot prove death or liveness"
+  FM_TEST_MATE_PID="$partial_pid" FM_TEST_MATE_PARTIAL_PS=1 publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" \
+    || fail "parent refresh failed after a partial process inventory"
+  jq -e '(.valid | not) and .invalidity.kind == "child_current_unavailable"
+    and any(.endpoints[]; .id == "local-mate" and .state == "unknown"
+      and .endpoint.exists == true and .endpoint.agent_alive == "unknown")' \
+    "$LOCAL_PARENT/state/home-summary.json" >/dev/null \
+    || fail "the writer lost confirmed pane presence or trusted a partial process inventory"
+done
+
 printf 'resolved [key=fixture]: decision closed\n' > "$LOCAL_PARENT/state/local-mate.status"
 for path_fields in home both; do
   case "$path_fields" in
@@ -320,6 +334,27 @@ local_parent_snapshot | jq -e '
   ' >/dev/null || fail "fleet did not distinguish a readable ledger from launch-bound state"
 
 cp "$LOCAL_MATE/state/home-summary.json" "$TMP_ROOT/valid-inventory-ledger.json"
+jq --slurpfile worker "$HOME_DIR/state/home-summary.json" '
+  .active_children = $worker[0].active_children
+  | .endpoints = $worker[0].endpoints
+  | .counts.active_children = 3 | .counts.endpoints = 1
+  | .omitted += [{surface:"active_children",count:2}]
+' "$TMP_ROOT/valid-inventory-ledger.json" > "$LOCAL_MATE/state/home-summary.json"
+local_parent_snapshot | jq -e '
+  any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "unknown"
+    and .provenance.summary_source == "local-ledger" and .reconcile_inventory == null
+    and .active_children == [] and .endpoints == []
+    and .counts.active_children == null and .counts.endpoints == null
+    and [.omitted[] | select(.surface == "active_children" or .surface == "endpoints")]
+      == [{surface:"active_children",count:null},{surface:"endpoints",count:null}])
+' >/dev/null || fail "fleet gave withheld live inventories a definitive count"
+PATH="$FAKEBIN:$PATH" FM_HOME="$LOCAL_PARENT" FM_ROOT_OVERRIDE="$ROOT" FM_TEST_MATE_COMMAND=codex \
+  FM_PROC_ROOT_OVERRIDE="$LOCAL_PROC" FM_TEST_MATE_HOME="$LOCAL_MATE" \
+  FM_SNAPSHOT_NOW="$NOW_TWO" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_TWO" "$ROOT/bin/fm-bearings-snapshot.sh" --json | jq -e '
+  any(.omitted[]; .surface == "secondmate local-mate active_children inventory unavailable")
+  and any(.omitted[]; .surface == "secondmate local-mate endpoints inventory unavailable")
+  and all(.omitted[]; .surface != "secondmate local-mate active children omitted by snapshot bound: 2")
+' >/dev/null || fail "Bearings treated withheld inventory as a snapshot cap"
 for diagnostic in '"unstructured current backlog row"' '42'; do
   case "$diagnostic" in 42) detail='unknown reason' ;; *) detail='unstructured current backlog row' ;; esac
   jq --argjson reason "$diagnostic" \
@@ -361,6 +396,7 @@ for refusal in missing oversized malformed; do
     any(.tasks[]; .id == "local-mate" and .endpoint.exists == true)
     and any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "unknown"
       and .current.reason == $expected and .provenance.selected == "parent-event-fallback"
+      and .counts.active_children == null and .counts.endpoints == null
       and .terminal_evidence.captured == false and .terminal_evidence.reason == $expected)
   ' >/dev/null || fail "a $refusal local ledger did not preserve its refusal"
 done
@@ -510,6 +546,7 @@ PATH="$late_probe_bin:$PATH" FM_TEST_REAL_HEAD="$real_head" FM_TEST_MATE_LATE_ME
       and .paths.report.present == false and .paths.status_log.present == false)
     and any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "unknown"
       and .reconcile_inventory == null and .endpoints == [] and .terminal_evidence.captured == false
+      and .counts.active_children == null and .counts.endpoints == null
       and .provenance.selected == "structured-home" and .provenance.summary_source == "local-ledger"
       and .freshness.status == "stale" and .freshness.age_seconds != null)
     and any(.secondmate_landed.records[]; .home_id == "local-mate" and .id == "landed-before-launch")

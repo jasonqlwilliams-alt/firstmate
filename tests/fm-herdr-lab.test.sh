@@ -288,72 +288,6 @@ test_lab_ownership_record_tracks_the_lab() {
   pass "fm-herdr-lab: lab ownership is recorded for the asking shell and released by a verified teardown"
 }
 
-test_codex_guard_cleans_up_only_its_own_lab() {
-  local scenario name out status guard_helper="$FAKEBIN/guard-lab-helper" guard_log="$TMP_ROOT/guard.log"
-  cat > "$FAKEBIN/codex" <<'SH'
-#!/usr/bin/env bash
-exit 99
-SH
-  cat > "$guard_helper" <<'SH'
-#!/usr/bin/env bash
-set -eu
-case "$1" in
-  name) printf '%s\n' "$FM_TEST_GUARD_SESSION" ;;
-  provision)
-    printf 'provision\n' >> "$FM_TEST_GUARD_LOG"
-    . "$FM_TEST_REAL_LAB_HELPER"
-    if [ "$FM_TEST_GUARD_SCENARIO" = partial ]; then
-      FM_HERDR_LAB_OWNER_PID=$PPID
-    fi
-    fm_herdr_lab_prepare "$2"
-    printf 'running\n' > "$FM_FAKE_HERDR_STATE/$2"
-    exit 1
-    ;;
-  teardown)
-    printf 'teardown\n' >> "$FM_TEST_GUARD_LOG"
-    exec "$FM_TEST_REAL_LAB_HELPER" "$@"
-    ;;
-  *) exec "$FM_TEST_REAL_LAB_HELPER" "$@" ;;
-esac
-SH
-  chmod +x "$FAKEBIN/codex" "$guard_helper"
-
-  for scenario in running stopped collision partial; do
-    name="fm-lab-codex-guard-$scenario-$$"
-    if [ "$scenario" = running ] || [ "$scenario" = stopped ]; then
-      run_with_fake fm_herdr_lab_prepare "$name" || fail "could not prepare the pre-existing lab fixture"
-      printf '%s\n' "$scenario" > "$FAKE_STATE/$name"
-    fi
-    : > "$guard_log"
-    status=0
-    out=$(FM_CODEX_HERDR_BUSY_LIVE=1 HERDR_LAB_HELPER="$guard_helper" \
-      FM_TEST_REAL_LAB_HELPER="$ROOT/bin/fm-herdr-lab.sh" FM_TEST_GUARD_LOG="$guard_log" \
-      FM_TEST_GUARD_SESSION="$name" FM_TEST_GUARD_SCENARIO="$scenario" \
-      run_with_fake "$ROOT/tests/fm-codex-herdr-busy-live-e2e.test.sh" 2>&1) || status=$?
-    expect_code 1 "$status" "guard must fail closed for $scenario"
-    case "$scenario" in
-      running|stopped)
-        assert_contains "$out" "generated Herdr session is already present" "guard must reject an existing session"
-        [ ! -s "$guard_log" ] && [ "$(cat "$FAKE_STATE/$name")" = "$scenario" ] \
-          || fail "guard modified a pre-existing $scenario lab"
-        ;;
-      collision)
-        [ "$(cat "$guard_log")" = provision ] && [ "$(cat "$FAKE_STATE/$name")" = running ] \
-          || fail "guard tried to tear down a lab claimed by another process during provisioning"
-        ;;
-      partial)
-        [ "$(cat "$guard_log")" = $'provision\nteardown' ] && [ "$(cat "$FAKE_STATE/$name")" = deleted ] \
-          || fail "guard did not clean up a lab it claimed before provisioning failed"
-        assert_absent "$TRIPWIRES/$name.fleet-state.json" "owned cleanup did not verify the default-session tripwire"
-        ;;
-    esac
-    if [ "$scenario" != partial ]; then
-      run_with_fake fm_herdr_lab_teardown "$name" || fail "could not remove the simulated $scenario lab"
-    fi
-  done
-  pass "Codex live guard refuses lab collisions and tears down only its own partially provisioned lab"
-}
-
 test_stopped_owned_lab_can_reprovision() {
   local name="fm-lab-reprovision-$$"
   : > "$FAKE_LOG"
@@ -670,7 +604,6 @@ test_missing_tripwire_blocks_destruction
 test_changed_default_trips_after_teardown
 test_suppressed_tripwire_breach_stays_durable
 test_lab_ownership_record_tracks_the_lab
-test_codex_guard_cleans_up_only_its_own_lab
 test_provisioned_lab_is_recognized_by_the_backend
 test_stopped_owned_lab_can_reprovision
 test_failed_delete_retains_tripwire

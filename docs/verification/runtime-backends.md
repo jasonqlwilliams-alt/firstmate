@@ -658,21 +658,6 @@ The CLI matrix was checked directly:
 All destructive verification used `bin/fm-herdr-lab.sh` with a non-default `fm-lab-` name and a byte-identical default-session tripwire.
 No ambient `herdr server stop` command is a supported test operation.
 
-### Codex native working observation
-
-Observed on 2026-12-10 UTC with Codex CLI 0.175.0 and Herdr 0.9.5 on Linux, using the TUI in explicit `--no-daemon` mode against a loopback Responses fixture.
-Herdr reported `working` while the fixture response was open.
-The guard expects FirstMate to leave current state unverified when it has only native Herdr status, and to publish an invalid home summary for that in-flight child.
-This verifies that the refresh withholds validity when the worker state is unverified.
-The portable refresh tests cover valid publication with trusted worker evidence and the [launch-proof limit for tracked secondmates](../architecture.md).
-
-```sh
-FM_CODEX_HERDR_BUSY_LIVE=1 bin/fm-test-run.sh tests/fm-codex-herdr-busy-live-e2e.test.sh
-```
-
-This guard uses a named lab session and never needs a provider credential.
-The portable crew-state test covers `idle`.
-
 ### Worker terminal identity
 
 Measured 2026-11-20 with Herdr 0.9.5 (protocol 22).
