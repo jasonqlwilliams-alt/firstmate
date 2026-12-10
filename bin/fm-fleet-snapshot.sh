@@ -341,6 +341,8 @@ last_nonempty_line() {  # <file>
 # A local read that hits the bound folds to state unknown.
 crew_state_json() {  # <id> <captured-meta> <captured-status>
   local id=$1 captured_meta=$2 captured_status=$3 raw rest state source detail sep
+  local ledger_home_mode=exact
+  if [ "$OUTPUT_MODE" = secondmate-home-summary ]; then ledger_home_mode=local; fi
   raw=$(
     fm_run_timed "$FM_SNAPSHOT_CREW_STATE_TIMEOUT" \
       env FM_ROOT_OVERRIDE="$FM_ROOT" \
@@ -348,6 +350,7 @@ crew_state_json() {  # <id> <captured-meta> <captured-status>
       FM_STATE_OVERRIDE="$STATE" \
       FM_CREW_STATE_META_OVERRIDE="$captured_meta" \
       FM_CREW_STATE_STATUS_OVERRIDE="$captured_status" \
+      FM_CREW_STATE_LEDGER_HOME_MODE="$ledger_home_mode" \
       FM_DATA_OVERRIDE="$DATA" \
       FM_PROJECTS_OVERRIDE="$PROJECTS" \
       FM_CONFIG_OVERRIDE="$CONFIG" \

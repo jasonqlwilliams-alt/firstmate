@@ -2464,16 +2464,17 @@ fm_backend_herdr_pane_agent_state() {  # <session> <pane_id> [expected-harness] 
     [ "$code" = "agent_not_found" ] && printf 'no-agent' || printf 'unknown'
     return 0
   fi
-  status=$(printf '%s' "$out" | jq -r '.result.agent.agent_status // empty' 2>/dev/null)
-  case "$status" in
-    working|idle|done|blocked) ;;
-    *) printf 'unknown'; return 0 ;;
-  esac
   if [ -n "$harness" ]; then
     agent=$(printf '%s' "$out" | jq -r '.result.agent.agent // empty' 2>/dev/null)
     case "$harness:$agent" in
       "$harness:$harness"|pi-signed:pi|cursor:cursor-agent) ;;
       *) printf 'unconfirmed'; return 0 ;;
+    esac
+  else
+    status=$(printf '%s' "$out" | jq -r '.result.agent.agent_status // empty' 2>/dev/null)
+    case "$status" in
+      working|idle|done|blocked) ;;
+      *) printf 'unknown'; return 0 ;;
     esac
   fi
   case "$(fm_backend_herdr_pane_process_state "$session" "$pane_id" "$harness" "${4:-}")" in
