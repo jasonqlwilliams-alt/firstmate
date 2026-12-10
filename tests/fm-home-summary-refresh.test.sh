@@ -49,9 +49,13 @@ cat > "$FAKEBIN/tmux" <<'SH'
 #!/usr/bin/env bash
 case "${1:-}" in
   list-windows)
+    [ "${FM_TEST_MATE_MISSING:-0}" = 0 ] || exit 0
     if [ -n "${FM_TEST_MATE_COMMAND:-}" ]; then
       printf '@1 fmtest:fm-local-mate\n' | fm_fake_tmux_window_ids "$@"
     fi ;;
+  list-panes)
+    printf '%%1\n'
+    if [ "${FM_TEST_MATE_SPLIT:-0}" = 1 ]; then printf '%%2\n'; fi ;;
   display-message)
     case "${*: -1}" in
       '#{pane_current_command}')
@@ -61,7 +65,12 @@ case "${1:-}" in
           printf '%s\n' "${FM_TEST_MATE_COMMAND:-}"
         fi ;;
       '#{pane_current_path}') printf '%s\n' "${FM_TEST_MATE_CWD:-${FM_TEST_MATE_HOME:-}}" ;;
-      '#{pane_tty}') [ -z "${FM_TEST_MATE_COMMAND:-}" ] || printf '/dev/fm-local-fixture\n' ;;
+      '#{pane_tty}')
+        if [ "${FM_TEST_MATE_SPLIT:-0}" = 1 ] && [ "$4" != '%1' ]; then
+          printf '/dev/fm-local-shell\n'
+        elif [ -n "${FM_TEST_MATE_COMMAND:-}" ]; then
+          printf '/dev/fm-local-fixture\n'
+        fi ;;
       *) printf '%%1\n' ;;
     esac ;;
   capture-pane) printf 'fixture pane\n> \n' ;;
@@ -70,13 +79,14 @@ exit 0
 SH
 cat > "$FAKEBIN/ps" <<'SH'
 #!/usr/bin/env bash
-if [ "$1 ${2:-}" = '-t fm-local-fixture' ]; then
+if [ "$1 ${2:-}" = '-t fm-local-fixture' ] || [ "$1 ${2:-}" = '-t fm-local-shell' ]; then
   if [ -n "${FM_TEST_MATE_PS_MARK:-}" ]; then touch "$FM_TEST_MATE_PS_MARK"; fi
   if { [ -n "${FM_CREW_STATE_META_OVERRIDE:-}" ] || [ "${FM_TEST_MATE_RELAUNCH_DIRECT:-0}" = 1 ]; } \
     && [ -f "${FM_TEST_MATE_RELAUNCH_META:-}" ]; then
     mv "$FM_TEST_MATE_RELAUNCH_META" "$FM_HOME/state/local-mate.meta" || exit 1
   fi
   pid=${FM_TEST_MATE_PID:-1001}
+  if [ "${2:-}" = fm-local-shell ]; then pid=1000; fi
   if { [ "${FM_TEST_MATE_ENDPOINT_DEAD:-0}" = 1 ] && [ -z "${FM_CREW_STATE_META_OVERRIDE:-}" ]; }; then
     pid=1000
   fi
@@ -587,7 +597,29 @@ mate_state=$(BASH_ENV="$TMP_ROOT/stall-unrelated-registry.bash" FM_TEST_STALLED_
 [ ! -e "$TMP_ROOT/stalled-direct-registry-process" ] || fail "a timed-out registry read authorized a direct process inspection"
 assert_contains "$mate_state" 'state: unknown · source: none · backend unreachable (tmux endpoint state unverified)' \
   "the standalone registry timeout must report an unverified endpoint"
+mate_state=$(BASH_ENV="$TMP_ROOT/stall-unrelated-registry.bash" FM_TEST_STALLED_HOME="$later_mate" \
+  FM_TEST_REGISTRY_STALL_MARKER="$TMP_ROOT/missing-mate-registry-stalled" FM_SNAPSHOT_CREW_STATE_TIMEOUT=3 \
+  FM_TEST_MATE_MISSING=1 read_local_mate)
+[ "$mate_state" = 'state: unknown · source: none · backend target gone: fmtest:fm-local-mate' ] \
+  || fail "the standalone read lost exact absence when a registry route would stall"
+BASH_ENV="$TMP_ROOT/stall-unrelated-registry.bash" FM_TEST_STALLED_HOME="$later_mate" \
+  FM_TEST_REGISTRY_STALL_MARKER="$TMP_ROOT/missing-mate-registry-stalled" FM_SNAPSHOT_CREW_STATE_TIMEOUT=3 \
+  FM_TEST_MATE_MISSING=1 FM_SNAPSHOT_REGISTRY_RECORDS=1 local_parent_snapshot | jq -e '
+    any(.tasks[]; .id == "local-mate" and .endpoint.exists == false and .endpoint.agent_alive == "dead"
+      and .current_state.state == "unknown" and .current_state.detail == "backend target gone: fmtest:fm-local-mate")
+  ' >/dev/null || fail "the fleet read lost exact absence when a registry route would stall"
+[ ! -e "$TMP_ROOT/missing-mate-registry-stalled" ] || fail "an absent endpoint triggered registry resolution"
 printf '%s\n' "$registry_line" > "$local_registry"
+
+mate_state=$(FM_TEST_MATE_SPLIT=1 FM_TEST_MATE_PS_MARK="$TMP_ROOT/split-mate-process" read_local_mate)
+[ "$mate_state" = 'state: unknown · source: none · no current-state source available (endpoint present, agent unverified)' ] \
+  || fail "the standalone read attributed a split window to its active shell"
+FM_TEST_MATE_SPLIT=1 FM_TEST_MATE_PS_MARK="$TMP_ROOT/split-mate-process" \
+  publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" || fail "a split window blocked summary publication"
+jq -e '(.valid | not) and any(.endpoints[]; .id == "local-mate" and .state == "unknown"
+  and .endpoint.exists == true and .endpoint.agent_alive == "unknown")' "$LOCAL_PARENT/state/home-summary.json" >/dev/null \
+  || fail "the parent summary attributed a split window to its active shell"
+[ ! -e "$TMP_ROOT/split-mate-process" ] || fail "a split window authorized a foreground process read"
 
 printf 'working [key=fixture]: child work started\n' > "$LOCAL_PARENT/state/local-mate.status"
 LOCAL_HERDR_BIN="$TMP_ROOT/herdr-bin"

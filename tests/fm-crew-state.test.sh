@@ -125,6 +125,7 @@ case "${1:-}" in
       case "$w" in *:*) n=$((n + 1)); printf '@%s %s\n' "$n" "$w" ;; esac
     done | fm_fake_tmux_window_ids "$@"
     ;;
+  list-panes) printf '%%1\n' ;;
   display-message)
     [ "${FM_FAKE_TMUX_MISSING:-0}" = 1 ] && exit 1
     case "${*: -1}" in
@@ -1789,14 +1790,18 @@ test_no_run_idle_pane_custom_paused_verb() {
   pass "no run + idle pane honors the configured paused verb"
 }
 
-test_live_unbound_secondmate_keeps_parent_events_historical() {
+test_live_secondmate_keeps_parent_events_historical() {
   reset_fakes
   local d; d=$(new_case resolved-idle)
-  mkdir -p "$d/wt" "$d/data"
-  local FM_FAKE_TMUX_COMMAND=codex FM_FAKE_TMUX_TTY=/dev/fm-crew-fixture FM_DATA_OVERRIDE="$d/data"
+  mkdir -p "$d/wt/bin" "$d/home/data"
+  printf '# Seeded Firstmate home\n' > "$d/wt/AGENTS.md"
+  printf 'mate\n' > "$d/wt/.fm-secondmate-home"
+  printf -- '- mate - Fixture (home: %s; scope: fixture; projects: firstmate; added 2026-07-11)\n' \
+    "$d/wt" > "$d/home/data/secondmates.md"
+  local FM_FAKE_TMUX_COMMAND=codex FM_FAKE_TMUX_TTY=/dev/fm-crew-fixture FM_HOME="$d/home"
   local FM_PROC_ROOT_OVERRIDE="$d/proc" FM_TEST_REAL_PS
   FM_TEST_REAL_PS=$(command -v ps)
-  export FM_FAKE_TMUX_COMMAND FM_FAKE_TMUX_TTY FM_DATA_OVERRIDE FM_PROC_ROOT_OVERRIDE FM_TEST_REAL_PS
+  export FM_FAKE_TMUX_COMMAND FM_FAKE_TMUX_TTY FM_HOME FM_PROC_ROOT_OVERRIDE FM_TEST_REAL_PS
   make_fakebin "$d" >/dev/null
   fm_test_record_proc "$FM_PROC_ROOT_OVERRIDE" 1001 codex "$d/wt"
   cat > "$d/fakebin/ps" <<'SH'
@@ -1809,20 +1814,17 @@ SH
   printf 'resolved [key=race]: went with subscribe-before-write\n' >> "$d/state/mate.status"
   FM_FAKE_AXI_STATUS=""
   FM_FAKE_BUSY=0
+  local expected='state: unknown · source: none · no current-state source available'
   local out; out=$(run_crew_state "$d" mate)
-  assert_contains "$out" "state: unknown" "resolved-then-idle secondmate is not a spurious run-state"
-  assert_contains "$out" "source: none · no current-state source available" "a live mate without a ledger remains unknown"
-  assert_not_contains "$out" "subscribe-before-write" "resolution prose must not leak into the detail"
+  [ "$out" = "$expected" ] || fail "a verified live secondmate must keep a resolved event historical: $out"
   # A bare (non-keyed) resolved: closes the default key and behaves the same.
   printf 'blocked: waiting on infra\nresolved: infra access granted\n' > "$d/state/mate.status"
   out=$(run_crew_state "$d" mate)
-  assert_contains "$out" "source: none" "a bare resolved: is not a state source either"
-  assert_not_contains "$out" "infra access granted" "bare resolution prose must not leak into the detail"
+  [ "$out" = "$expected" ] || fail "a bare resolution must stay historical for a verified live secondmate: $out"
   printf 'working: reconciling routed items\n' > "$d/state/mate.status"
   out=$(run_crew_state "$d" mate)
-  assert_contains "$out" "state: unknown · source: none" "a trailing working event cannot replace a local ledger"
-  assert_not_contains "$out" "reconciling routed items" "historical work does not become current detail"
-  pass "a live unbound secondmate keeps resolved and working events historical"
+  [ "$out" = "$expected" ] || fail "verified liveness must keep a trailing working event historical: $out"
+  pass "a verified live secondmate keeps resolved and working events historical"
 }
 
 test_dead_window_ignores_stale_status_log() {
@@ -2604,7 +2606,7 @@ test_no_run_idle_pane_uses_log
 test_no_run_idle_pane_uses_keyed_log
 test_no_run_idle_pane_paused
 test_no_run_idle_pane_custom_paused_verb
-test_live_unbound_secondmate_keeps_parent_events_historical
+test_live_secondmate_keeps_parent_events_historical
 test_dead_window_ignores_stale_status_log
 test_no_run_tmux_unreadable_reads_unreachable_not_gone
 test_dead_window_still_reports_terminal_run_step

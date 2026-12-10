@@ -57,6 +57,7 @@ case "${1:-}" in
       *) sed -n 's/^window=[^:]*://p' "${FM_HOME:?}"/state/*.meta ;;
     esac
     ;;
+  list-panes) printf '%%1\n' ;;
   display-message)
     case "$*" in
       *pane_tty*) if [ -f "${FM_PROC_ROOT_OVERRIDE:-/nonexistent}/1001/stat" ]; then printf '/dev/fm-view-fixture\n'; fi ;;

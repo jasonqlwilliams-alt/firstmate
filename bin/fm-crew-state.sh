@@ -818,7 +818,7 @@ fi
 require_current_endpoint
 if [ "$KIND" = secondmate ]; then
   [ ! -L "$LIVE_META" ] || emit unknown none "no current-state source available"
-  MATE_REGISTRY_BYTES=${FM_CREW_STATE_REGISTRY_MAX_BYTES:-${FM_SNAPSHOT_REGISTRY_BYTES:-65536}}
+  MATE_REGISTRY_BYTES=${FM_SNAPSHOT_REGISTRY_BYTES:-65536}
   if [ -n "${FM_CREW_STATE_META_OVERRIDE:-}" ]; then
     MATE_AGENT=$(fm_backend_observed_agent_state "$META" "$ID" "$DATA/secondmates.md" "$MATE_REGISTRY_BYTES" 2>/dev/null)
   else

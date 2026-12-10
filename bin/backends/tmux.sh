@@ -516,12 +516,17 @@ EOF
 }
 
 fm_backend_tmux_observed_agent_state() {  # <target> <expected-harness> <canonical-home>
-  local target=$1 harness=$2 home=$3 pid shell_seen=0 other_seen=0
-  case "$(fm_backend_tmux_endpoint_state "$target")" in
-    present) ;;
-    missing) printf 'missing'; return 0 ;;
-    *) printf 'unverified'; return 0 ;;
-  esac
+  local target=$1 harness=$2 home=$3 window pane pid shell_seen=0 other_seen=0
+  if window=$(fm_tmux_exact_target "$target"); then
+    pane=$(tmux list-panes -t "$window" -F '#{pane_id}' 2>/dev/null) || pane=
+    [[ "$pane" =~ ^%[0-9]+$ ]] || { printf 'present'; return 0; }
+  else
+    case $? in
+      1) printf 'missing' ;;
+      *) printf 'unverified' ;;
+    esac
+    return 0
+  fi
   while IFS= read -r pid; do
     [ -n "$pid" ] || continue
     case "$(fm_agent_process_state_at_home "$pid" "$harness" "$home")" in
@@ -529,7 +534,7 @@ fm_backend_tmux_observed_agent_state() {  # <target> <expected-harness> <canonic
       shell) shell_seen=1 ;;
       *) other_seen=1 ;;
     esac
-  done < <(fm_backend_tmux_foreground_pids "$target")
+  done < <(fm_backend_tmux_foreground_pids "$pane")
   if [ "$shell_seen" -eq 1 ] && [ "$other_seen" -eq 0 ]; then
     printf 'dead'
   else

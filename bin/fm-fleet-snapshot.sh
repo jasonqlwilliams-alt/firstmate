@@ -348,7 +348,7 @@ crew_state_json() {  # <id> <captured-meta> <captured-status>
       FM_STATE_OVERRIDE="$STATE" \
       FM_CREW_STATE_META_OVERRIDE="$captured_meta" \
       FM_CREW_STATE_STATUS_OVERRIDE="$captured_status" \
-      FM_CREW_STATE_REGISTRY_MAX_BYTES="$FM_SNAPSHOT_REGISTRY_BYTES" \
+      FM_SNAPSHOT_REGISTRY_BYTES="$FM_SNAPSHOT_REGISTRY_BYTES" \
       FM_DATA_OVERRIDE="$DATA" \
       FM_PROJECTS_OVERRIDE="$PROJECTS" \
       FM_CONFIG_OVERRIDE="$CONFIG" \
@@ -684,7 +684,11 @@ prefetch_task_observations() {  # <meta> <id>
             . "$1/fm-backend.sh"
             presence_rc=0
             fm_backend_target_exists "$2" "$3" "$4" >/dev/null || presence_rc=$?
-            agent=$(fm_backend_observed_agent_state "$FM_BACKEND_HERDR_ENDPOINT_META" "$5" "$6" "$7") || exit 1
+            if [ "$2:$presence_rc" = tmux:1 ]; then
+              agent=missing
+            else
+              agent=$(fm_backend_observed_agent_state "$FM_BACKEND_HERDR_ENDPOINT_META" "$5" "$6" "$7") || exit 1
+            fi
             printf "%s %s\n" "$presence_rc" "$agent"
           ' fm-secondmate-endpoint "$SCRIPT_DIR" "$backend" "$target" "fm-$id" "$id" \
             "$DATA/secondmates.md" "$FM_SNAPSHOT_REGISTRY_BYTES" 2>/dev/null); then

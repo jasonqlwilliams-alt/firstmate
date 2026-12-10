@@ -1397,10 +1397,15 @@ fm_backend_observed_agent_state() {  # <local-secondmate-meta> <id> <registry> [
   backend=$(fm_backend_of_meta "$meta")
   case "$backend" in tmux|herdr) ;; *) printf 'unverified'; return 0 ;; esac
   target=$(fm_backend_meta_exact_value "$meta" window) || { printf 'unverified'; return 0; }
-  home=$(fm_backend_secondmate_recorded_home "$meta") || home=
   fm_backend_source "$backend" || { printf 'unverified'; return 0; }
   case "$backend" in
     tmux)
+      case "$(fm_backend_tmux_endpoint_state "$target")" in
+        present) ;;
+        missing) printf 'missing'; return 0 ;;
+        *) printf 'unverified'; return 0 ;;
+      esac
+      home=$(fm_backend_secondmate_recorded_home "$meta") || home=
       # shellcheck source=bin/fm-ff-lib.sh
       . "$FM_BACKEND_LIB_DIR/fm-ff-lib.sh"
       if [ -n "$home" ] \
@@ -1419,6 +1424,7 @@ fm_backend_observed_agent_state() {  # <local-secondmate-meta> <id> <registry> [
       fi
       ;;
     herdr)
+      home=$(fm_backend_secondmate_recorded_home "$meta") || home=
       if [ -n "$home" ] && fm_backend_herdr_parse_target "$target"; then
         case "$(fm_backend_herdr_pane_identity_state "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE" cwd "$home")" in
           match) printf 'present'; return 0 ;;
