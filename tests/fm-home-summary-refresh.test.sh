@@ -50,6 +50,9 @@ cat > "$FAKEBIN/date" <<'SH'
 #!/usr/bin/env bash
 if [ "$*" = '+%s' ] && [ -n "${FM_TEST_RECEIPT_EPOCH:-}" ]; then
   if [ -n "${FM_TEST_MATE_EXIT_MARK:-}" ]; then touch "$FM_TEST_MATE_EXIT_MARK"; fi
+  if [ -n "${FM_CREW_STATE_META_OVERRIDE:-}" ] && [ -f "${FM_TEST_MATE_RELAUNCH_META:-}" ]; then
+    mv "$FM_TEST_MATE_RELAUNCH_META" "$FM_HOME/state/local-mate.meta" || exit 1
+  fi
   printf '%s\n' "$FM_TEST_RECEIPT_EPOCH"
 else
   exec "$FM_TEST_REAL_DATE" "$@"
@@ -295,6 +298,22 @@ record_local_mate "worktree=$LOCAL_MATE" "spawn_gen=s$((EPOCH_ONE - 1)).1001.1"
 publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" || fail "parent refresh with a later ledger did not publish"
 assert_local_parent_current
 
+old_generation="s$((EPOCH_ONE - 1)).1001.1"
+new_generation="s$EPOCH_TWO.1001.1"
+resampled_meta="$TMP_ROOT/relaunched-mate.meta"
+record_local_mate "worktree=$LOCAL_MATE" "spawn_gen=$new_generation"
+mv "$LOCAL_PARENT/state/local-mate.meta" "$resampled_meta"
+record_local_mate "worktree=$LOCAL_MATE" "spawn_gen=$old_generation"
+FM_TEST_MATE_RELAUNCH_META="$resampled_meta" local_parent_snapshot | jq -e --arg old "$old_generation" '
+  any(.tasks[]; .id == "local-mate" and .spawn_gen == $old and .current_state.state == "unknown"
+    and .endpoint.exists == null)
+  and any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "unknown"
+    and .reconcile_inventory == null and .active_children == [] and .endpoints == [])
+  and any(.secondmate_landed.records[]; .home_id == "local-mate" and .id == "landed-before-launch")
+' >/dev/null || fail "fleet published current evidence from the superseded sample or dropped landed history"
+[ ! -e "$resampled_meta" ] || fail "the mate did not relaunch during the task probe"
+record_local_mate "worktree=$LOCAL_MATE" "spawn_gen=$old_generation"
+
 local_registry="$LOCAL_PARENT/data/secondmates.md"
 registry_line=$(cat "$local_registry")
 registry_bytes=$(LC_ALL=C wc -c < "$local_registry")
@@ -368,9 +387,11 @@ if [ "${FM_TEST_MATE_STALL_OBSERVATION:-}" = "$1 $2" ] && [ -z "${FM_CREW_STATE_
 fi
 case "$1 $2" in
   'pane get')
-    jq -cn --arg pane "$3" --arg cwd "$FM_TEST_MATE_HOME" --arg current "${FM_TEST_MATE_CWD:-$FM_TEST_MATE_HOME}" \
+    jq -cn --arg pane "$3" --arg cwd "${FM_TEST_MATE_PANE_CWD:-$FM_TEST_MATE_HOME}" \
+      --arg current "${FM_TEST_MATE_CWD:-$FM_TEST_MATE_HOME}" \
       '{result:{pane:{pane_id:$pane,cwd:$cwd,foreground_cwd:$current}}}' ;;
   'agent get')
+    if [ -n "${FM_TEST_MATE_DETAILS_MARK:-}" ]; then touch "$FM_TEST_MATE_DETAILS_MARK"; fi
     if [ "${FM_TEST_MATE_AGENT_STATUS:-idle}" = unregistered ]; then
       printf '{"error":{"code":"agent_not_found"}}\n'
       exit 1
@@ -378,6 +399,7 @@ case "$1 $2" in
     printf '{"result":{"agent":{"agent":"%s","agent_status":"%s"}}}\n' \
       "${FM_TEST_MATE_REGISTERED_HARNESS:-codex}" "${FM_TEST_MATE_AGENT_STATUS:-idle}" ;;
   'pane process-info')
+    if [ -n "${FM_TEST_MATE_DETAILS_MARK:-}" ]; then touch "$FM_TEST_MATE_DETAILS_MARK"; fi
     jq -cn --arg pane "$4" --arg name "$FM_TEST_MATE_COMMAND" --argjson pid "${FM_TEST_MATE_PID:-1001}" '
       {result:{type:"pane_process_info",process_info:{pane_id:$pane,shell_pid:1000,
         foreground_processes:[{pid:$pid,name:$name,argv0:$name}]}}}' ;;
@@ -389,6 +411,18 @@ record_local_herdr_mate
 PATH="$LOCAL_HERDR_BIN:$PATH" publish_local_parent codex-rs "$NOW_TWO" "$EPOCH_TWO" \
   || fail "local parent refresh with a live Herdr mate did not publish"
 assert_local_parent_current
+foreign_details="$TMP_ROOT/foreign-pane-inspected"
+mate_state=$(PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_PANE_CWD="$LOCAL_PARENT" \
+  FM_TEST_MATE_DETAILS_MARK="$foreign_details" FM_TEST_MATE_AGENT_STATUS=unregistered read_local_mate)
+assert_contains "$mate_state" 'state: unknown · source: none' \
+  "direct Herdr observation rejects a pane from another home"
+PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_PANE_CWD="$LOCAL_PARENT" \
+  FM_TEST_MATE_DETAILS_MARK="$foreign_details" FM_TEST_MATE_AGENT_STATUS=unregistered \
+  publish_local_parent codex-rs "$NOW_TWO" "$EPOCH_TWO" || fail "foreign pane prevented summary publication"
+jq -e '(.valid | not) and any(.endpoints[]; .id == "local-mate" and .state == "unknown"
+  and .endpoint.exists == false)' "$LOCAL_PARENT/state/home-summary.json" >/dev/null \
+  || fail "parent summary did not reject the foreign Herdr pane"
+[ ! -e "$foreign_details" ] || fail "an observation requested the foreign Herdr pane's details"
 for observation in 'pane get' 'pane process-info'; do
   stall_marker="$TMP_ROOT/${observation// /-}.stalled"
   PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_STALL_OBSERVATION="$observation" \

@@ -2451,13 +2451,22 @@ EOF
 fm_backend_herdr_pane_agent_state() {  # <session> <pane_id> [expected-harness] [canonical-home]
   local session=$1 pane_id=$2 harness=${3:-} out code presence status agent
   local home=${4:-}
-  presence=$(fm_backend_herdr_pane_presence_state "$session" "$pane_id")
-  if [ "$presence" != present ]; then
-    case "$presence" in
-      dead|unknown) printf '%s' "$presence" ;;
-      *) printf 'unknown' ;;
+  if [ -n "$harness" ]; then
+    [ -n "$home" ] || { printf 'unconfirmed'; return 0; }
+    case "$(fm_backend_herdr_pane_identity_state "$session" "$pane_id" cwd "$home")" in
+      match) ;;
+      missing|mismatch) printf 'dead'; return 0 ;;
+      *) printf 'unknown'; return 0 ;;
     esac
-    return 0
+  else
+    presence=$(fm_backend_herdr_pane_presence_state "$session" "$pane_id")
+    if [ "$presence" != present ]; then
+      case "$presence" in
+        dead|unknown) printf '%s' "$presence" ;;
+        *) printf 'unknown' ;;
+      esac
+      return 0
+    fi
   fi
   out=$(fm_backend_herdr_cli "$session" agent get "$pane_id" 2>&1)
   code=$(printf '%s' "$out" | jq -r '.error.code // empty' 2>/dev/null)

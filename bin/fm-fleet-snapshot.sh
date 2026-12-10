@@ -1860,7 +1860,7 @@ secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
   local row id home host remote registered registry_error task sampled_spawn_gen status_file status_observation_file event_raw event_note event_epoch event_age
   local activity_scan activities decisions reconciliation provenance freshness reason summary_file summary_sampled summary_valid summary_invalidity state terminal terminal_contradiction contradiction
   local summary_source summary_age summary_observed summary_freshness cache_path collection_status collection_slot summary_index=0
-  local summary_prelaunch
+  local summary_historical
   local seen_homes=''
   registry_file="$JSON_TRANSPORT_DIR/secondmate-registry.json"
   union_file="$JSON_TRANSPORT_DIR/secondmate-union.json"
@@ -1926,7 +1926,7 @@ secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
     printf '{}\n' > "$summary_file" || return 1
     summary_sampled=false
     summary_valid=false
-    summary_prelaunch=false
+    summary_historical=false
     if [ -z "$reason" ] && [ -z "$home" ]; then reason="no recorded secondmate home"; fi
     if [ -z "$reason" ]; then
       case "$home" in
@@ -1983,9 +1983,13 @@ secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
       if [ -z "$reason" ]; then
         summary_age=$(snapshot_summary_age "$summary_file")
         summary_observed=$(jq -r '.generated' "$summary_file")
-        if [ "$remote" = false ] && ! fm_home_summary_covers_launch "$sampled_spawn_gen" < "$summary_file"; then
-          reason="structured home ledger has no receipt later than the recorded launch"
-          summary_prelaunch=true
+        if [ "$remote" = false ]; then
+          if [ "$task" != '{}' ] && ! snapshot_task_generation_is_current "$SNAPSHOT_TASK_DIR/$id.meta" "$id"; then
+            reason="task generation changed during snapshot"
+          elif ! fm_home_summary_covers_launch "$sampled_spawn_gen" < "$summary_file"; then
+            reason="structured home ledger has no receipt later than the recorded launch"
+          fi
+          [ -z "$reason" ] || summary_historical=true
         fi
       fi
     fi
@@ -2037,7 +2041,7 @@ secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
          parent_event:{raw:$event_raw,note:$event_note,age_seconds:$event_age,open_activities:$activities,open_decisions:$decisions,activity_scan:$activity_scan,reconciliation:$reconciliation},
          terminal_evidence:$terminal,contradiction:$contradiction}' >> "$records_file" || return 1
     else
-      if [ "$summary_prelaunch" = true ]; then
+      if [ "$summary_historical" = true ]; then
         provenance=structured-home
         freshness=stale
       elif [ -n "$event_raw" ]; then
@@ -2059,7 +2063,7 @@ secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
         --arg provenance "$provenance" --arg freshness "$freshness" --arg event_raw "$event_raw" --arg event_note "$event_note" \
         --argjson registered "$registered" --argjson event_age "$event_age" --argjson activities "$activities" --argjson activity_scan "$activity_scan" \
         --argjson decisions "$decisions" --argjson terminal "$terminal" --slurpfile summary "$summary_file" \
-        --argjson summary_sampled "$summary_sampled" --argjson summary_prelaunch "$summary_prelaunch" \
+        --argjson summary_sampled "$summary_sampled" --argjson summary_historical "$summary_historical" \
         --argjson summary_age "$summary_age" '
         ($summary[0]) as $summary
         |
@@ -2072,7 +2076,7 @@ secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
          active_children:[],decisions_open:[],holds:[],queued:[],landed:[],endpoints:[],counts:{active_children:0,decisions_open:0,holds:0,queued:0,landed:0,endpoints:0},omitted:[],
          parent_event:{raw:$event_raw,note:$event_note,age_seconds:$event_age,open_activities:$activities,open_decisions:$decisions,activity_scan:$activity_scan},
          terminal_evidence:$terminal,contradiction:false}
-        | if $summary_prelaunch then
+        | if $summary_historical then
             .provenance += {summary_source:"local-ledger",summary_valid:false,trust:"partial-structured"}
             | .freshness += {observed_at:$summary.generated,age_seconds:$summary_age}
             | .landed = $summary.landed
