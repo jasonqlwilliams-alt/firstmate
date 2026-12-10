@@ -341,8 +341,6 @@ last_nonempty_line() {  # <file>
 # A local read that hits the bound folds to state unknown.
 crew_state_json() {  # <id> <captured-meta> <captured-status>
   local id=$1 captured_meta=$2 captured_status=$3 raw rest state source detail sep
-  local ledger_home_mode=exact
-  if [ "$OUTPUT_MODE" = secondmate-home-summary ]; then ledger_home_mode=local; fi
   raw=$(
     fm_run_timed "$FM_SNAPSHOT_CREW_STATE_TIMEOUT" \
       env FM_ROOT_OVERRIDE="$FM_ROOT" \
@@ -350,7 +348,6 @@ crew_state_json() {  # <id> <captured-meta> <captured-status>
       FM_STATE_OVERRIDE="$STATE" \
       FM_CREW_STATE_META_OVERRIDE="$captured_meta" \
       FM_CREW_STATE_STATUS_OVERRIDE="$captured_status" \
-      FM_CREW_STATE_LEDGER_HOME_MODE="$ledger_home_mode" \
       FM_CREW_STATE_REGISTRY_MAX_BYTES="$FM_SNAPSHOT_REGISTRY_BYTES" \
       FM_DATA_OVERRIDE="$DATA" \
       FM_PROJECTS_OVERRIDE="$PROJECTS" \
@@ -687,9 +684,10 @@ prefetch_task_observations() {  # <meta> <id>
             . "$1/fm-backend.sh"
             presence_rc=0
             fm_backend_target_exists "$2" "$3" "$4" >/dev/null || presence_rc=$?
-            agent=$(fm_backend_observed_agent_state "$FM_BACKEND_HERDR_ENDPOINT_META") || exit 1
+            agent=$(fm_backend_observed_agent_state "$FM_BACKEND_HERDR_ENDPOINT_META" "$5" "$6" "$7") || exit 1
             printf "%s %s\n" "$presence_rc" "$agent"
-          ' fm-secondmate-endpoint "$SCRIPT_DIR" "$backend" "$target" "fm-$id" 2>/dev/null); then
+          ' fm-secondmate-endpoint "$SCRIPT_DIR" "$backend" "$target" "fm-$id" "$id" \
+            "$DATA/secondmates.md" "$FM_SNAPSHOT_REGISTRY_BYTES" 2>/dev/null); then
           read -r presence_rc observed_agent <<< "$endpoint_sample"
           case "$observed_agent" in
             alive) agent_alive=alive ;;
@@ -722,10 +720,6 @@ prefetch_task_observations() {  # <meta> <id>
       > "$current_file" || current_rc=1
     endpoint_exists=null
     agent_alive=unknown
-  elif [[ "$kind" = secondmate && ( "$endpoint_exists" != true || "$agent_alive" != alive ) ]] \
-    && jq -e '.source == "local-ledger"' "$current_file" >/dev/null; then
-    jq -n '{state:"unknown",source:"none",detail:"live endpoint observation did not confirm the local ledger",raw:""}' \
-      > "$current_file" || current_rc=1
   fi
   printf 'endpoint_exists=%s\nagent_alive=%s\n' "$endpoint_exists" "$agent_alive" > "$endpoint_file" || current_rc=1
   return "$current_rc"
@@ -1069,11 +1063,11 @@ registered_check_ids_json() {  # <backlog-json-file>
 
 # Main-home inventory shares the home summary's orphan checks. Metadata remains
 # the sole source of workers; pending teardown is disclosed as unavailable.
-main_inventory_json() {  # <backlog-json-file> <tasks-json-file>
+main_inventory_json() {  # <backlog-json-file> <tasks-json-file> <registered-check-ids-json>
   jq -n \
     --slurpfile backlog "$1" \
     --argjson pending "$PENDING_TEARDOWNS_JSON" \
-    --argjson checks "$(registered_check_ids_json "$1")" \
+    --argjson checks "$3" \
     --slurpfile tasks "$2" '
     def transitioning: .id as $id | $pending | index($id) != null;
     def held_child($backlog): .id as $id
@@ -1118,7 +1112,7 @@ main_inventory_json() {  # <backlog-json-file> <tasks-json-file>
 
 # Project one home's canonical structured inventory into the bounded shape a
 # validated parent read needs. It does not collect nested inventory.
-secondmate_home_summary_json() {  # <backlog-json-file> <tasks-json-file>
+secondmate_home_summary_json() {  # <backlog-json-file> <tasks-json-file> <registered-check-ids-json>
   jq -n \
     --arg generated "$SNAPSHOT_NOW" \
     --argjson generated_epoch "$SNAPSHOT_EPOCH" \
@@ -1129,7 +1123,7 @@ secondmate_home_summary_json() {  # <backlog-json-file> <tasks-json-file>
     --argjson landed_n "$FM_SNAPSHOT_SECONDMATE_LANDED_PER_HOME" \
     --slurpfile backlog "$1" \
     --argjson pending "$PENDING_TEARDOWNS_JSON" \
-    --argjson checks "$(registered_check_ids_json "$1")" \
+    --argjson checks "$3" \
     --slurpfile tasks "$2" "$FM_LANDED_JQ_DEFS"'
     def transitioning: .id as $id | $pending | index($id) != null;
     def held_child($backlog): .id as $id
@@ -1990,8 +1984,12 @@ secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
       fi
     fi
     if [ -z "$reason" ] && [ "$remote" = false ] \
-      && ! fm_home_summary_covers_launch "$sampled_spawn_gen" < "$summary_file"; then
-      reason="structured home ledger has no receipt later than the recorded launch"
+      && { [ -n "$sampled_spawn_gen" ] || jq -e '.endpoint.target != null' <<< "$task" >/dev/null; }; then
+      if fm_home_summary_predates_launch "$sampled_spawn_gen" < "$summary_file"; then
+        reason="structured home ledger receipt does not follow spawn selection"
+      else
+        reason="structured home ledger has no receipt bound to the current launch"
+      fi
       summary_historical=true
     fi
     if [ -z "$reason" ]; then
@@ -2205,18 +2203,20 @@ printf '%s\n' "$BACKLOG_JSON" > "$BACKLOG_JSON_FILE" \
   || { echo "fm-fleet-snapshot: temporary backlog file write failed" >&2; exit 1; }
 printf '%s\n' "$TASKS_JSON" > "$TASKS_JSON_FILE" \
   || { echo "fm-fleet-snapshot: temporary task file write failed" >&2; exit 1; }
+REGISTERED_CHECK_IDS=$(registered_check_ids_json "$BACKLOG_JSON_FILE") \
+  || { echo "fm-fleet-snapshot: registered check observation failed" >&2; exit 1; }
 
 if [ "$OUTPUT_MODE" = secondmate-home-summary ]; then
   snapshot_revalidate_secondmates "$TASKS_JSON_FILE" \
     || { echo "fm-fleet-snapshot: secondmate generation validation failed" >&2; exit 1; }
-  secondmate_home_summary_json "$BACKLOG_JSON_FILE" "$TASKS_JSON_FILE" \
+  secondmate_home_summary_json "$BACKLOG_JSON_FILE" "$TASKS_JSON_FILE" "$REGISTERED_CHECK_IDS" \
     || { echo "fm-fleet-snapshot: secondmate home summary failed" >&2; exit 1; }
   exit 0
 fi
 
 scout_report_lines > "$SCOUT_REPORTS_JSON_FILE" \
   || { echo "fm-fleet-snapshot: scout report snapshot failed" >&2; exit 1; }
-main_inventory_json "$BACKLOG_JSON_FILE" "$TASKS_JSON_FILE" > "$MAIN_INVENTORY_JSON_FILE" \
+main_inventory_json "$BACKLOG_JSON_FILE" "$TASKS_JSON_FILE" "$REGISTERED_CHECK_IDS" > "$MAIN_INVENTORY_JSON_FILE" \
   || { echo "fm-fleet-snapshot: main inventory summary failed" >&2; exit 1; }
 secondmate_current_json "$TASKS_JSON_FILE" "$SECONDMATE_CURRENT_JSON_FILE" \
   || { echo "fm-fleet-snapshot: registered secondmate aggregation failed" >&2; exit 1; }

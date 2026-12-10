@@ -80,6 +80,8 @@ fm_agent_process_state_at_home() {  # <pid> <expected-harness> <canonical-home>
   fi
   case "$harness" in
     pi|pi-signed)
+      fm_agent_process_matches_harness pi "$name" "$argv0" \
+        && fm_session_lock_start_matches "$pid" "$start" || return 1
       if [ -r "$proc/environ" ]; then
         while IFS= read -r -d '' entry; do
           case "$entry" in FM_PI_HARNESS=*) profile=${entry#*=}; break ;; esac
@@ -90,7 +92,8 @@ fm_agent_process_state_at_home() {  # <pid> <expected-harness> <canonical-home>
         profile=${profile%.}
       fi
       [ "$profile" = "$harness" ] || return 1
-      harness=pi
+      fm_session_lock_start_matches "$pid" "$start" && printf 'agent'
+      return
       ;;
   esac
   fm_agent_process_matches_harness "$harness" "$name" "$argv0" \

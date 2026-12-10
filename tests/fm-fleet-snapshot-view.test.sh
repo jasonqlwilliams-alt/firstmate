@@ -95,9 +95,17 @@ record_claude_idle() {  # <state-dir> <id>
     --source claude-hook --event stop
 }
 
+register_fixture_mate() {  # <parent> <id> <home>
+  mkdir -p "$3/bin"
+  printf '# Seeded Firstmate home\n' > "$3/AGENTS.md"
+  printf '%s\n' "$2" > "$3/.fm-secondmate-home"
+  printf -- '- %s - Fixture (home: %s; scope: local fixture; projects: alpha; added 2026-07-11)\n' \
+    "$2" "$3" >> "$1/data/secondmates.md"
+}
+
 write_fixture() {  # <home>
   local home=$1 fixture_gen
-  mkdir -p "$home/projects/alpha-worktree" "$home/projects/scout-worktree" "$home/secondmate-home"
+  mkdir -p "$home/projects/alpha-worktree" "$home/projects/scout-worktree"
   cat > "$home/data/backlog.md" <<EOF
 ## In flight
 - [ ] scout-task - Scout Task data/scout-task/report.md (repo: alpha) (kind: scout) (since 2026-07-07)
@@ -138,14 +146,15 @@ EOF
     "mode=scout" \
     "yolo=off"
   printf 'done: report ready\n' > "$home/state/scout-task.status"
+  register_fixture_mate "$home" secondmate-task "$home-secondmate"
   fm_write_meta "$home/state/secondmate-task.meta" \
     "window=firstmate:fm-secondmate-task" \
-    "worktree=$home/secondmate-home" \
-    "project=$home/secondmate-home" \
+    "worktree=$home-secondmate" \
+    "project=$home-secondmate" \
     "harness=codex" \
     "kind=secondmate" \
     "mode=secondmate" \
-    "home=$home/secondmate-home" \
+    "home=$home-secondmate" \
     "projects=alpha, beta, gamma, "
   printf 'working: watching delegated scope\n' > "$home/state/secondmate-task.status"
   fm_write_meta "$home/state/cmux-task.meta" \
@@ -775,7 +784,7 @@ test_view_renders_snapshot() {
     "view should render done backlog row"
   assert_contains "$view" "bin/fm-send.sh fm-secondmate-task" \
     "view should show secondmate send guidance"
-  assert_contains "$view" "| secondmate-task | unknown / none | secondmate | $home/secondmate-home | tmux | present / alive |" \
+  assert_contains "$view" "| secondmate-task | unknown / none | secondmate | $home-secondmate | tmux | present / alive |" \
     "view should show secondmate endpoint agent liveness"
   assert_not_contains "$view" "fm-peek.sh fm-secondmate-task" \
     "view must not tell firstmate to routinely peek secondmates"
@@ -787,11 +796,11 @@ test_view_renders_dead_secondmate_agent_status() {
   home=$(make_home dead-secondmate)
   fm_write_meta "$home/state/dead-secondmate.meta" \
     "window=firstmate:fm-dead-secondmate" \
-    "project=$home/secondmate-home" \
+    "project=$home-secondmate" \
     "harness=codex" \
     "kind=secondmate" \
     "mode=secondmate" \
-    "home=$home/secondmate-home" \
+    "home=$home-secondmate" \
     "projects=alpha, beta"
   printf 'working: watching delegated scope\n' > "$home/state/dead-secondmate.status"
   fakebin=$(make_fakebin "$home")
@@ -799,12 +808,12 @@ test_view_renders_dead_secondmate_agent_status() {
   export FM_PROC_ROOT_OVERRIDE
   fm_test_record_proc "$FM_PROC_ROOT_OVERRIDE" 1001 zsh "$home"
   view=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$VIEW")
-  assert_contains "$view" "| dead-secondmate | unknown / none | secondmate | $home/secondmate-home | tmux | present / unknown | - | $home/secondmate-home (absent) |" \
+  assert_contains "$view" "| dead-secondmate | unknown / none | secondmate | $home-secondmate | tmux | present / unknown | - | $home-secondmate (absent) |" \
     "view should leave agent state unknown when the recorded home is absent"
-  mkdir "$home/secondmate-home"
-  fm_test_record_proc "$FM_PROC_ROOT_OVERRIDE" 1001 zsh "$home/secondmate-home"
+  register_fixture_mate "$home" dead-secondmate "$home-secondmate"
+  fm_test_record_proc "$FM_PROC_ROOT_OVERRIDE" 1001 zsh "$home-secondmate"
   view=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$VIEW")
-  assert_contains "$view" "| dead-secondmate | unknown / none | secondmate | $home/secondmate-home | tmux | present / dead |" \
+  assert_contains "$view" "| dead-secondmate | unknown / none | secondmate | $home-secondmate | tmux | present / dead |" \
     "view should distinguish a present secondmate endpoint from a dead agent"
   pass "fleet view renders secondmate agent liveness"
 }
@@ -845,15 +854,15 @@ test_open_decision_survives_later_unrelated_event() {
 test_secondmate_open_decision_survives_live_endpoint() {
   local home fakebin out
   home=$(make_home active-secondmate)
-  mkdir -p "$home/secondmate-home"
+  register_fixture_mate "$home" active-secondmate "$home-secondmate"
   fm_write_meta "$home/state/active-secondmate.meta" \
     "window=firstmate:fm-active-secondmate" \
-    "worktree=$home/secondmate-home" \
-    "project=$home/secondmate-home" \
+    "worktree=$home-secondmate" \
+    "project=$home-secondmate" \
     "harness=codex" \
     "kind=secondmate" \
     "mode=secondmate" \
-    "home=$home/secondmate-home" \
+    "home=$home-secondmate" \
     "projects=alpha"
   printf 'needs-decision [key=race]: choose ordering\n' > "$home/state/active-secondmate.status"
   fakebin=$(make_fakebin "$home")
@@ -1025,13 +1034,13 @@ EOF
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
   printf '%s' "$out" | jq -e '
     .schema == "fm-secondmate-home-summary.v1"
-      and .valid == true
-      and .reason == null
-      and .invalidity == {kind:null,ids:[]}
-      and any(.endpoints[]; .id == "mate" and .state == "no_active_work" and .source == "local-ledger")
+      and .valid == false
+      and .invalidity == {kind:"child_current_unavailable",ids:["mate"]}
+      and any(.endpoints[]; .id == "mate" and .state == "unknown" and .source == "none"
+        and .endpoint.agent_alive == "alive")
       and (.invalidity.kind != "unowned_current")
       and (.invalidity.kind != "terminal_in_flight")
-  ' >/dev/null || fail "secondmate-only home with a clean backlog must be VALID: $out"
+  ' >/dev/null || fail "the live mate must keep its launch-unbound state unknown: $out"
 
   cat > "$home/data/backlog.md" <<'EOF'
 ## In flight
@@ -1044,9 +1053,8 @@ EOF
   printf 'done: delegated scope complete\n' > "$home/state/mate.status"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
   printf '%s' "$out" | jq -e '
-    .valid == true
-      and .reason == null
-      and .invalidity == {kind:null,ids:[]}
+    .valid == false
+      and .invalidity == {kind:"child_current_unavailable",ids:["mate"]}
       and (.invalidity.kind != "terminal_in_flight")
   ' >/dev/null || fail "historical completion with a matching in-flight row must not produce terminal_in_flight: $out"
 

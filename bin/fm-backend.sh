@@ -1389,8 +1389,8 @@ fm_backend_secondmate_recorded_home() {  # <meta-file>
   [ -n "$canonical" ] && printf '%s' "$canonical"
 }
 
-fm_backend_observed_agent_state() {  # <local-secondmate-meta>
-  local meta=$1 backend target harness home
+fm_backend_observed_agent_state() {  # <local-secondmate-meta> <id> <registry> [registry-max-bytes]
+  local meta=$1 id=$2 registry=$3 registry_limit=${4:-} backend target harness home
   [ -f "$meta" ] && [ ! -L "$meta" ] || { printf 'unverified'; return 0; }
   [ "$(fm_backend_meta_exact_value "$meta" kind)" = secondmate ] \
     && [ -z "$(fm_meta_get "$meta" remote_host)" ] || { printf 'unverified'; return 0; }
@@ -1401,7 +1401,23 @@ fm_backend_observed_agent_state() {  # <local-secondmate-meta>
   home=$(fm_backend_secondmate_recorded_home "$meta") || home=
   fm_backend_source "$backend" || { printf 'unverified'; return 0; }
   case "$backend" in
-    tmux) fm_backend_tmux_observed_agent_state "$target" "$harness" "$home" ;;
+    tmux)
+      # shellcheck source=bin/fm-ff-lib.sh
+      . "$FM_BACKEND_LIB_DIR/fm-ff-lib.sh"
+      if [ -n "$home" ] \
+        && secondmate_registry_validate_bindings "$registry" resolve_path "$id" "" "$registry_limit" \
+        && [ "$SECONDMATE_REGISTRY_MATCH_REMOTE" -eq 0 ] \
+        && validate_secondmate_home "$id" "$SECONDMATE_REGISTRY_MATCH_HOME" \
+        && [ "$home" = "$VALIDATED_HOME" ]; then
+        fm_backend_tmux_observed_agent_state "$target" "$harness" "$home"
+      else
+        case "$(fm_backend_tmux_endpoint_state "$target")" in
+          present) printf 'present' ;;
+          missing) printf 'missing' ;;
+          *) printf 'unverified' ;;
+        esac
+      fi
+      ;;
     herdr)
       if [ -n "$home" ] && fm_backend_herdr_parse_target "$target"; then
         case "$(fm_backend_herdr_pane_identity_state "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE" cwd "$home")" in

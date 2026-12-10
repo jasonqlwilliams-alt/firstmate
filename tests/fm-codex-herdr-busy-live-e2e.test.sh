@@ -95,31 +95,11 @@ class Responses(http.server.BaseHTTPRequestHandler):
             emit("response.created", response=response)
             (scratch / "response-open").touch()
             for _ in range(900):
-                if (scratch / "release").exists():
-                    break
                 if select.select([self.connection], [], [], 0.1)[0]:
                     return
         finally:
             (scratch / "request-ended").touch()
             (scratch / "response-open").unlink(missing_ok=True)
-
-        item = {"id": "msg_fixture", "type": "message", "role": "assistant",
-                "status": "in_progress", "content": []}
-        part = {"type": "output_text", "text": "", "annotations": []}
-        emit("response.output_item.added", output_index=0, item=item)
-        emit("response.content_part.added", output_index=0, content_index=0, item_id=item["id"], part=part)
-        part["text"] = "fixture"
-        emit("response.output_text.delta", output_index=0, content_index=0, item_id=item["id"], delta=part["text"])
-        emit("response.content_part.done", output_index=0, content_index=0, item_id=item["id"], part=part)
-        item.update(status="completed", content=[part])
-        emit("response.output_item.done", output_index=0, item=item)
-        response.update(status="completed", output=[item], usage={
-            "input_tokens": 1, "output_tokens": 1, "total_tokens": 2,
-            "input_tokens_details": {"cached_tokens": 0},
-            "output_tokens_details": {"reasoning_tokens": 0},
-        })
-        emit("response.completed", response=response)
-
 
 with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Responses) as server:
     (scratch / "port").write_text(str(server.server_port))
@@ -172,7 +152,7 @@ native_status() {
 }
 fixture_working() {
   [ "$(native_status)" = working ] && [ -f "$SCRATCH/response-open" ] \
-    && [ ! -e "$SCRATCH/release" ] && [ ! -e "$SCRATCH/request-ended" ]
+    && [ ! -e "$SCRATCH/request-ended" ]
 }
 for ((poll = 0; poll < 100; poll++)); do
   if fixture_working; then break; fi
@@ -191,18 +171,3 @@ jq -e '(.valid | not) and .invalidity.kind == "child_current_unavailable"
   and any(.endpoints[]; .id == "codex-guard" and .state == "unknown")' \
   "$FM_HOME/state/home-summary.json" >/dev/null || version_fail "summary trusted the native working report"
 pass "$CODEX_VERSION --no-daemon on Herdr $HERDR_VERSION: native working stays unverified"
-
-touch "$SCRATCH/release"
-for ((poll = 0; poll < 100; poll++)); do
-  raw=$(native_status || true)
-  [ "$raw" != idle ] || break
-  sleep 0.25
-done
-if [ "$raw" = idle ]; then
-  out=$(run_state_reader "$ROOT/bin/fm-crew-state.sh" codex-guard)
-  if [ "$(native_status || true)" = idle ]; then
-    assert_contains "$out" 'harness state unavailable (unknown codex-unverified)' \
-      "$CODEX_VERSION --no-daemon on Herdr $HERDR_VERSION: native idle must keep Codex state unverified"
-    pass "$CODEX_VERSION --no-daemon on Herdr $HERDR_VERSION: native idle stays unverified"
-  fi
-fi

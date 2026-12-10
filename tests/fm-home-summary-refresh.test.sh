@@ -43,21 +43,8 @@ trap 'cleanup; exit 143' TERM
 
 command -v jq >/dev/null 2>&1 || { echo "skip: jq not found"; exit 0; }
 
-FM_TEST_REAL_DATE=$(command -v date)
 FM_TEST_REAL_PS=$(command -v ps)
-export FM_TEST_REAL_DATE FM_TEST_REAL_PS
-cat > "$FAKEBIN/date" <<'SH'
-#!/usr/bin/env bash
-if [ "$*" = '+%s' ] && [ -n "${FM_TEST_RECEIPT_EPOCH:-}" ]; then
-  if [ -n "${FM_TEST_MATE_EXIT_MARK:-}" ]; then touch "$FM_TEST_MATE_EXIT_MARK"; fi
-  if [ -n "${FM_CREW_STATE_META_OVERRIDE:-}" ] && [ -f "${FM_TEST_MATE_RELAUNCH_META:-}" ]; then
-    mv "$FM_TEST_MATE_RELAUNCH_META" "$FM_HOME/state/local-mate.meta" || exit 1
-  fi
-  printf '%s\n' "$FM_TEST_RECEIPT_EPOCH"
-else
-  exec "$FM_TEST_REAL_DATE" "$@"
-fi
-SH
+export FM_TEST_REAL_PS
 cat > "$FAKEBIN/tmux" <<'SH'
 #!/usr/bin/env bash
 case "${1:-}" in
@@ -84,9 +71,12 @@ SH
 cat > "$FAKEBIN/ps" <<'SH'
 #!/usr/bin/env bash
 if [ "$1 ${2:-}" = '-t fm-local-fixture' ]; then
+  if [ -n "${FM_TEST_MATE_PS_MARK:-}" ]; then touch "$FM_TEST_MATE_PS_MARK"; fi
+  if [ -n "${FM_CREW_STATE_META_OVERRIDE:-}" ] && [ -f "${FM_TEST_MATE_RELAUNCH_META:-}" ]; then
+    mv "$FM_TEST_MATE_RELAUNCH_META" "$FM_HOME/state/local-mate.meta" || exit 1
+  fi
   pid=${FM_TEST_MATE_PID:-1001}
-  if { [ "${FM_TEST_MATE_ENDPOINT_DEAD:-0}" = 1 ] && [ -z "${FM_CREW_STATE_META_OVERRIDE:-}" ]; } \
-    || [ -f "${FM_TEST_MATE_EXIT_MARK:-}" ]; then
+  if { [ "${FM_TEST_MATE_ENDPOINT_DEAD:-0}" = 1 ] && [ -z "${FM_CREW_STATE_META_OVERRIDE:-}" ]; }; then
     pid=1000
   fi
   printf '%s %s %s %s\n' "$pid" "$pid" "$pid" "$(cat "$FM_PROC_ROOT_OVERRIDE/$pid/comm")"
@@ -105,7 +95,7 @@ if [ -n "${FM_TEST_NM_MARKER:-}" ]; then
 fi
 exit 0
 SH
-chmod +x "$FAKEBIN/date" "$FAKEBIN/tmux" "$FAKEBIN/ps" "$FAKEBIN/no-mistakes"
+chmod +x "$FAKEBIN/tmux" "$FAKEBIN/ps" "$FAKEBIN/no-mistakes"
 
 mkdir -p "$HOME_DIR/state" "$HOME_DIR/data" "$HOME_DIR/config" \
   "$HOME_DIR/projects/task" "$HOME_DIR/bin"
@@ -205,17 +195,16 @@ record_local_herdr_mate() {
   fm_write_meta "$LOCAL_PARENT/state/local-mate.meta" "window=fmtest:w1:p1" \
     "backend=herdr" "kind=secondmate" "harness=${FM_TEST_META_HARNESS:-codex}" "worktree=$LOCAL_MATE"
 }
-publish_local_parent() {  # <endpoint-command> <now> <snapshot-epoch> [receipt-epoch]
+publish_local_parent() {  # <endpoint-command> <now> <snapshot-epoch>
   PATH="$FAKEBIN:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$LOCAL_PARENT" FM_TEST_MATE_COMMAND="$1" \
-    FM_TEST_MATE_HOME="$LOCAL_MATE" FM_PROC_ROOT_OVERRIDE="$LOCAL_PROC" FM_SNAPSHOT_NOW="$2" FM_SNAPSHOT_NOW_EPOCH="$3" \
-    FM_TEST_RECEIPT_EPOCH="${4:-$3}" "$WRITER"
+    FM_TEST_MATE_HOME="$LOCAL_MATE" FM_PROC_ROOT_OVERRIDE="$LOCAL_PROC" FM_SNAPSHOT_NOW="$2" FM_SNAPSHOT_NOW_EPOCH="$3" "$WRITER"
 }
-assert_local_parent_current() {
-  jq -e '.valid and .state == "no_active_work" and .invalidity.ids == []
-    and any(.endpoints[]; .id == "local-mate" and .state == "no_active_work"
-      and .source == "local-ledger" and .endpoint.agent_alive == "alive")' \
+assert_local_parent_alive() {
+  jq -e '(.valid | not) and .invalidity == {kind:"child_current_unavailable",ids:["local-mate"]}
+    and any(.endpoints[]; .id == "local-mate" and .state == "unknown"
+      and .source == "none" and .endpoint.exists == true and .endpoint.agent_alive == "alive")' \
     "$LOCAL_PARENT/state/home-summary.json" >/dev/null \
-    || fail "fresh, valid local mate ledger did not supply current state"
+    || fail "verified endpoint liveness must leave launch-unbound state unknown"
 }
 
 record_local_mate "worktree=$LOCAL_MATE"
@@ -223,26 +212,21 @@ printf 'working [key=fixture]: child work started\n' > "$LOCAL_PARENT/state/loca
 PATH="$FAKEBIN:$PATH" FM_HOME="$LOCAL_MATE/." FM_ROOT_OVERRIDE="$ROOT" \
   FM_SNAPSHOT_NOW="$NOW_ONE" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_ONE" "$WRITER" \
   || fail "child refresh could not publish using its home alias"
-publish_local_parent codex 2026-08-28T09:59:59Z "$((EPOCH_ONE - 1))" "$EPOCH_ONE" \
+publish_local_parent codex 2026-08-28T09:59:59Z "$((EPOCH_ONE - 1))" \
   || fail "local parent refresh did not publish with a ledger newer than the snapshot clock"
-assert_local_parent_current
+assert_local_parent_alive
 jq -e --arg alias "$LOCAL_MATE/." '.home == $alias' "$LOCAL_MATE/state/home-summary.json" >/dev/null \
   || fail "the writer did not publish the alias spelling under test"
 read_local_mate() {
   PATH="$FAKEBIN:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$LOCAL_PARENT" \
-    FM_TEST_MATE_COMMAND=codex FM_TEST_MATE_HOME="$LOCAL_MATE" FM_PROC_ROOT_OVERRIDE="$LOCAL_PROC" \
-    FM_TEST_RECEIPT_EPOCH="$EPOCH_TWO" "$ROOT/bin/fm-crew-state.sh" local-mate
+    FM_TEST_MATE_COMMAND=codex FM_TEST_MATE_HOME="$LOCAL_MATE" FM_PROC_ROOT_OVERRIDE="$LOCAL_PROC" "$ROOT/bin/fm-crew-state.sh" local-mate
 }
 mate_state=$(read_local_mate)
-assert_contains "$mate_state" 'state: no_active_work · source: local-ledger' \
-  "direct read uses the child ledger before the historical working event"
-mate_state=$(FM_TEST_MATE_EXIT_MARK="$TMP_ROOT/mate-exited" read_local_mate)
-[ -f "$TMP_ROOT/mate-exited" ] || fail "mate exit was not triggered at ledger receipt"
-assert_contains "$mate_state" 'state: unknown · source: none' \
-  "direct read rejects a ledger when the mate exits at receipt"
+assert_contains "$mate_state" 'state: unknown · source: none · no current-state source available' \
+  "direct read keeps an unbound receipt and a historical working event out of current state"
 local_parent_snapshot() {
   PATH="$FAKEBIN:$PATH" FM_HOME="$LOCAL_PARENT" FM_TEST_MATE_COMMAND=codex FM_PROC_ROOT_OVERRIDE="$LOCAL_PROC" \
-    FM_TEST_MATE_HOME="$LOCAL_MATE" FM_TEST_RECEIPT_EPOCH="$EPOCH_TWO" \
+    FM_TEST_MATE_HOME="$LOCAL_MATE" \
     FM_SNAPSHOT_NOW="$NOW_TWO" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_TWO" "$SNAPSHOT" --json
 }
 local_parent_snapshot | jq -e '
@@ -266,7 +250,7 @@ for path_fields in home both; do
     both) record_local_mate "home=$LOCAL_MATE/." "worktree=$LOCAL_MATE" ;;
   esac
   publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" || fail "local parent $path_fields ledger did not publish"
-  assert_local_parent_current
+  assert_local_parent_alive
 done
 printf -- '- [x] landed-before-launch - Prior work (repo: firstmate) (kind: ship) (merged 2026-08-28)\n' \
   >> "$LOCAL_MATE/data/backlog.md"
@@ -274,31 +258,27 @@ PATH="$FAKEBIN:$PATH" FM_HOME="$LOCAL_MATE" FM_ROOT_OVERRIDE="$ROOT" \
   FM_SNAPSHOT_NOW="$NOW_ONE" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_ONE" "$WRITER" \
   || fail "child refresh could not publish with the exact registered home"
 local_parent_snapshot | jq -e '
-    any(.tasks[]; .id == "local-mate" and .current_state.state == "no_active_work"
-      and .current_state.source == "local-ledger")
-    and any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "no_active_work"
-      and .provenance.summary_source == "local-ledger")
-  ' >/dev/null || fail "fleet collection did not accept the exact registered home"
+    any(.tasks[]; .id == "local-mate" and .current_state.state == "unknown"
+      and .current_state.source == "none" and .endpoint.agent_alive == "alive")
+    and any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "unknown"
+      and .provenance.summary_source == "local-ledger" and .reconcile_inventory == null)
+  ' >/dev/null || fail "fleet did not distinguish a readable ledger from launch-bound state"
 
-for launch_epoch in "$EPOCH_TWO" "$EPOCH_ONE"; do
+for launch_epoch in "$EPOCH_TWO" "$EPOCH_ONE" "$((EPOCH_ONE - 1))"; do
   record_local_mate "worktree=$LOCAL_MATE" "spawn_gen=s$launch_epoch.1001.1"
   mate_state=$(read_local_mate)
   assert_contains "$mate_state" 'state: unknown · source: none' \
-    "direct read requires a ledger receipt strictly later than launch $launch_epoch"
+    "direct read withholds a receipt without launch proof for $launch_epoch"
   publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" || fail "parent refresh after relaunch did not publish"
   jq -e '(.valid | not) and .invalidity.kind == "child_current_unavailable"
     and any(.endpoints[]; .id == "local-mate" and .state == "unknown" and .endpoint.agent_alive == "alive")' \
-    "$LOCAL_PARENT/state/home-summary.json" >/dev/null || fail "parent accepted a ledger without a later receipt"
+    "$LOCAL_PARENT/state/home-summary.json" >/dev/null || fail "parent accepted a ledger without launch proof"
   local_parent_snapshot | jq -e '
     any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "unknown"
       and .reconcile_inventory == null and .active_children == [] and .endpoints == [])
     and any(.secondmate_landed.records[]; .home_id == "local-mate" and .id == "landed-before-launch")
-  ' >/dev/null || fail "fleet accepted a ledger without a later receipt or dropped landed history"
+  ' >/dev/null || fail "fleet accepted a ledger without launch proof or dropped landed history"
 done
-record_local_mate "worktree=$LOCAL_MATE" "spawn_gen=s$((EPOCH_ONE - 1)).1001.1"
-publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" || fail "parent refresh with a later ledger did not publish"
-assert_local_parent_current
-
 old_generation="s$((EPOCH_ONE - 1)).1001.1"
 new_generation="s$EPOCH_TWO.1001.1"
 resampled_meta="$TMP_ROOT/relaunched-mate.meta"
@@ -370,7 +350,8 @@ printf '%s\n' "$initial_registry" > "$LOCAL_PARENT/data/secondmates.md"
 
 cat > "$late_probe_bin/jq" <<'SH'
 #!/usr/bin/env bash
-if [ "${3:-}" = path ] && [ "${4:-}" = "$FM_HOME/data/backlog.md" ] && [ -f "$FM_TEST_MATE_LATE_META" ]; then
+if [ -n "${FM_TEST_READ_BACKLOG:-}" ] && [ "${3:-}" = path ] \
+  && [ "${4:-}" = "$FM_HOME/data/backlog.md" ] && [ -f "$FM_TEST_MATE_LATE_META" ]; then
   if [ -f "$FM_TEST_READ_BACKLOG" ]; then
     mv "$FM_TEST_MATE_LATE_META" "$FM_HOME/state/local-mate.meta" || exit 1
   else
@@ -394,11 +375,62 @@ jq -e '(.valid | not) and .invalidity.kind == "child_current_unavailable"
   "$LOCAL_PARENT/state/home-summary.json" >/dev/null || fail "home summary published a superseded endpoint"
 record_local_mate "worktree=$LOCAL_MATE" "spawn_gen=$old_generation"
 
+cp "$LOCAL_PARENT/data/backlog.md" "$TMP_ROOT/before-watch-backlog"
+cat > "$LOCAL_PARENT/data/backlog.md" <<'MD'
+## In flight
+- [ ] watch - Standing check (repo: firstmate) (kind: watch)
+
+## Queued
+
+## Done
+MD
+printf '#!/usr/bin/env bash\nexit 0\n' > "$LOCAL_PARENT/state/watch.check.sh"
+chmod 700 "$LOCAL_PARENT/state/watch.check.sh"
+FM_HOME="$LOCAL_PARENT" "$ROOT/bin/fm-check-register.sh" watch >/dev/null || fail "cannot register the late check fixture"
+real_hash=$(command -v shasum || command -v sha256sum)
+cat > "$late_probe_bin/${real_hash##*/}" <<'SH'
+#!/usr/bin/env bash
+if [ "${*: -1}" = "$FM_HOME/state/watch.check.sh" ] && [ -f "$FM_TEST_MATE_LATE_META" ]; then
+  mv "$FM_TEST_MATE_LATE_META" "$FM_HOME/state/local-mate.meta" || exit 1
+fi
+exec "$FM_TEST_REAL_HASH" "$@"
+SH
+chmod +x "$late_probe_bin/${real_hash##*/}"
+record_local_mate "worktree=$LOCAL_MATE" "spawn_gen=$new_generation"
+mv "$LOCAL_PARENT/state/local-mate.meta" "$resampled_meta"
+record_local_mate "worktree=$LOCAL_MATE" "spawn_gen=$old_generation"
+PATH="$late_probe_bin:$PATH" FM_TEST_REAL_HEAD="$real_head" FM_TEST_REAL_JQ="$real_jq" \
+  FM_TEST_REAL_HASH="$real_hash" FM_TEST_MATE_LATE_META="$resampled_meta" \
+  FM_TEST_MATE_LATE_LEDGER="$TMP_ROOT/no-trigger-ledger" \
+  publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" || fail "relaunch during check validation prevented publication"
+[ ! -e "$resampled_meta" ] || fail "the mate did not relaunch during the registered check hash"
+jq -e '.invalidity == {kind:"child_current_unavailable",ids:["local-mate"]}
+  and any(.endpoints[]; .id == "local-mate" and .endpoint.exists == null and .endpoint.agent_alive == "unknown")' \
+  "$LOCAL_PARENT/state/home-summary.json" >/dev/null || fail "home summary kept an endpoint superseded during check validation"
+mv "$TMP_ROOT/before-watch-backlog" "$LOCAL_PARENT/data/backlog.md"
+record_local_mate "worktree=$LOCAL_MATE" "spawn_gen=$old_generation"
+
 local_registry="$LOCAL_PARENT/data/secondmates.md"
 registry_line=$(cat "$local_registry")
+for registry_case in missing foreign; do
+  if [ "$registry_case" = missing ]; then
+    : > "$local_registry"
+  else
+    printf -- '- local-mate - Other route (home: %s; scope: fixture; projects: firstmate; added 2026-08-28)\n' \
+      "$later_mate" > "$local_registry"
+  fi
+  unbound_process="$TMP_ROOT/unbound-$registry_case-process"
+  mate_state=$(FM_TEST_MATE_PS_MARK="$unbound_process" read_local_mate)
+  assert_contains "$mate_state" 'state: unknown · source: none' "direct read with a $registry_case registry binding"
+  FM_TEST_MATE_PS_MARK="$unbound_process" local_parent_snapshot | jq -e '
+    any(.tasks[]; .id == "local-mate" and .endpoint.exists == true and .endpoint.agent_alive == "unknown")
+  ' >/dev/null || fail "fleet trusted a process without its registered home"
+  [ ! -e "$unbound_process" ] || fail "a $registry_case registry binding authorized a process inspection"
+done
+printf '%s\n' "$registry_line" > "$local_registry"
 registry_bytes=$(LC_ALL=C wc -c < "$local_registry")
 FM_SNAPSHOT_REGISTRY_BYTES="$((registry_bytes))" local_parent_snapshot | jq -e '
-    any(.tasks[]; .id == "local-mate" and .current_state.source == "local-ledger")
+    any(.tasks[]; .id == "local-mate" and .endpoint.agent_alive == "alive")
   ' >/dev/null || fail "fleet rejected a registry exactly at the byte limit"
 printf '# prose beyond the first complete route\n' >> "$local_registry"
 FM_SNAPSHOT_REGISTRY_BYTES="$((registry_bytes + 1))" local_parent_snapshot | jq -e '
@@ -407,8 +439,8 @@ FM_SNAPSHOT_REGISTRY_BYTES="$((registry_bytes + 1))" local_parent_snapshot | jq 
     and (.secondmate_current.registry.reasons | index("byte_limit") != null)
   ' >/dev/null || fail "the fleet trusted a prefix of an oversized registry"
 mate_state=$(read_local_mate)
-assert_contains "$mate_state" 'state: no_active_work · source: local-ledger' \
-  "the direct read still validates the full registry"
+assert_contains "$mate_state" 'state: unknown · source: none · no current-state source available' \
+  "the direct read keeps an unbound receipt unknown"
 printf '%s\n' "$registry_line" > "$local_registry"
 
 partial_registry_bin="$TMP_ROOT/partial-registry-bin"
@@ -547,7 +579,7 @@ fm_test_record_proc "$LOCAL_PROC" 1008 codex-aarch64-a "$LOCAL_MATE"
 printf '%s\0' /fixture/codex-aarch64-apple-darwin > "$LOCAL_PROC/1008/cmdline"
 FM_TEST_MATE_PID=1008 publish_local_parent codex-aarch64-a "$NOW_TWO" "$EPOCH_TWO" \
   || fail "tmux parent refresh with target-suffixed Codex did not publish"
-assert_local_parent_current
+assert_local_parent_alive
 printf '%s\0' /fixture/codex-aarch64-apple-darwin-helper > "$LOCAL_PROC/1008/cmdline"
 FM_TEST_MATE_PID=1008 publish_local_parent codex-aarch64-a "$NOW_TWO" "$EPOCH_TWO" \
   || fail "tmux parent refresh with a similarly named process did not publish"
@@ -559,7 +591,7 @@ while read -r harness command verdict; do
   FM_TEST_MATE_PID=1010 publish_local_parent "${command##*/}" "$NOW_TWO" "$EPOCH_TWO" \
     || fail "parent refresh with $command did not publish"
   if [ "$verdict" = valid ]; then
-    assert_local_parent_current
+    assert_local_parent_alive
   else
     assert_local_parent_unverified "$command registered as $harness"
   fi
@@ -580,7 +612,7 @@ for profile in pi pi-signed; do
   for pid in "$good" "$bad" 1007; do
     FM_TEST_MATE_PID="$pid" publish_local_parent pi "$NOW_TWO" "$EPOCH_TWO" \
       || fail "parent refresh for $profile on tmux did not publish"
-    if [ "$pid" = "$good" ]; then assert_local_parent_current; else assert_local_parent_unverified "$profile with a mismatched or missing Pi marker"; fi
+    if [ "$pid" = "$good" ]; then assert_local_parent_alive; else assert_local_parent_unverified "$profile with a mismatched or missing Pi marker"; fi
   done
 done
 FM_TEST_META_HARNESS=pi record_local_herdr_mate
@@ -589,7 +621,7 @@ recovery=$(PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_COMMAND=pi FM_TEST_MATE_HO
   FM_BACKEND_HERDR_ENDPOINT_META="$LOCAL_PARENT/state/local-mate.meta" \
   bash -c '. "$1/bin/fm-backend.sh"; fm_backend_agent_state herdr fmtest:w1:p1' bash "$ROOT")
 [ "$recovery" = unreadable ] || fail "Herdr recovery accepted an unknown agent turn status"
-pass "tmux ledgers require live process ownership and Herdr withholds unbound observations"
+pass "tmux liveness requires registered process ownership and Herdr withholds unbound observations"
 
 darwin_pi_home_probe() {
   FM_PROC_ROOT_OVERRIDE="$TMP_ROOT/no-proc" bash -c '
@@ -601,10 +633,10 @@ darwin_pi_home_probe() {
       [[ " $* " = *" -p 1006 "* ]] || return 1
       case "${*: -1}" in
         lstart=) printf "Thu Dec 10 08:00:00 2026\n" ;;
-        comm=) printf "pi\n" ;;
+        comm=) printf "%s\n" "${FM_TEST_MATE_EXECUTABLE:-pi}" ;;
         args=)
           if [ -n "${FM_TEST_MATE_ARGS_MARK:-}" ]; then touch "$FM_TEST_MATE_ARGS_MARK"; fi
-          printf "pi\n" ;;
+          printf "%s\n" "${FM_TEST_MATE_EXECUTABLE:-pi}" ;;
         *) return 1 ;;
       esac
     }
@@ -614,6 +646,7 @@ darwin_pi_home_probe() {
     }
     python3() {
       [ "${1##*/}" = fm-process-path.py ] && [ "$2:$3" = "1006:FM_PI_HARNESS" ] || return 1
+      if [ -n "${FM_TEST_MATE_ENV_MARK:-}" ]; then touch "$FM_TEST_MATE_ENV_MARK"; fi
       printf "%s" "$fixture_profile"
     }
     [ "$(fm_agent_process_state_at_home 1006 "$3" "$fixture_home")" = agent ]
@@ -628,6 +661,11 @@ if FM_TEST_MATE_CWD="$LOCAL_PARENT" FM_TEST_MATE_ARGS_MARK="$TMP_ROOT/darwin-for
   fail "Darwin Pi process matched a foreign home"
 fi
 [ ! -e "$TMP_ROOT/darwin-foreign-args" ] || fail "Darwin probe inspected a foreign process's arguments"
+if FM_TEST_MATE_EXECUTABLE=less FM_TEST_MATE_ENV_MARK="$TMP_ROOT/non-pi-env" \
+  darwin_pi_home_probe pi-signed pi-signed; then
+  fail "a process with a different executable matched a Pi profile"
+fi
+[ ! -e "$TMP_ROOT/non-pi-env" ] || fail "observer inspected a non-Pi process's environment"
 pass "Darwin Pi liveness requires the exact PID-scoped profile marker"
 
 for scenario in stale future dead foreign-home foreign-worktree foreign-marker; do
@@ -652,7 +690,7 @@ for scenario in stale future dead foreign-home foreign-worktree foreign-marker; 
     "$LOCAL_PARENT/state/home-summary.json" >/dev/null \
     || fail "local mate with $scenario evidence did not remain unknown"
 done
-pass "live local mate uses its fresh ledger; stale, future, dead and foreign evidence stay unknown"
+pass "tracked local mate state stays unknown with launch-unbound ledger evidence"
 
 PATH="$FAKEBIN:$PATH" \
   FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$HOME_DIR" \
@@ -766,8 +804,6 @@ printf -- '- large-child - fixture domain (home: %s; scope: fixture work; projec
   "$LARGE_CHILD_HOME" > "$LARGE_PARENT_HOME/data/secondmates.md"
 printf '%s\n' '## In flight' '' '## Queued' '' '## Done' \
   > "$LARGE_PARENT_HOME/data/backlog.md"
-fm_write_secondmate_meta "$LARGE_PARENT_HOME/state/large-child.meta" \
-  "$LARGE_CHILD_HOME" "fmtest:fm-large-child" firstmate claude
 PATH="$FAKEBIN:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$LARGE_PARENT_HOME" \
   FM_SNAPSHOT_NOW="$NOW_ONE" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_ONE" \
   "$SNAPSHOT" --json > "$TMP_ROOT/large-parent-snapshot.json" \
@@ -861,12 +897,13 @@ PATH="$FAKEBIN:$PATH" \
 jq -e '
   .secondmate_current.records[0].provenance.selected == "structured-home"
   and .secondmate_current.records[0].provenance.summary_source == "local-ledger"
-  and .secondmate_current.records[0].current.state == "no_active_work"
+  and .secondmate_current.records[0].current.state == "unknown"
+  and .secondmate_current.records[0].reconcile_inventory == null
   and (.secondmate_current.records[0].active_children | length) == 0
   and (.secondmate_current.records[0].holds | length) == 0
 ' "$TMP_ROOT/parent-snapshot.json" >/dev/null \
   || fail "fleet snapshot did not consume the published local ledger: $(jq -c '.secondmate_current.records[0]' "$TMP_ROOT/parent-snapshot.json")"
-pass "fleet snapshot consumes the published local ledger by default"
+pass "fleet snapshot reads the local ledger and withholds launch-unbound state"
 
 # Restore the established ledger, then stop a real writer while its real producer
 # is blocked in a current-state read. The prior ledger must remain byte-identical

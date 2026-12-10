@@ -151,17 +151,6 @@ EOF
     "mode=scout"
   record_claude_state "$home/state" scout-x idle
   printf 'done: report ready\n' > "$home/state/scout-x.status"
-  fm_write_meta "$home/state/mate.meta" \
-    "window=firstmate:fm-mate" \
-    "worktree=$mate" \
-    "project=$mate" \
-    "harness=codex" \
-    "kind=secondmate" \
-    "mode=secondmate" \
-    "home=$mate" \
-    "projects=firstmate"
-  printf 'needs-decision [key=race]: pick subscribe order\n' > "$home/state/mate.status"
-  printf 'done: an unrelated subtask finished\n' >> "$home/state/mate.status"
   fm_write_meta "$home/state/external-wait.meta" \
     "window=firstmate:fm-external-wait" \
     "worktree=$home/projects/ship-wt" \
@@ -373,11 +362,11 @@ test_domain_alpha_stale_parent_event_does_not_become_current_work() {
     (.in_flight | any(.[]; .id == "domain-alpha") | not)
       and (.secondmates | any(.[];
         .id == "domain-alpha"
-          and .state == "externally_held"
+          and .state == "unknown"
           and .provenance == "structured-home"
-          and .freshness == "fresh"
-          and .contradiction == true))
-      and (.gates | any(.[]; .id == "legal-release" and .owner == "domain-alpha"))
+          and .freshness == "stale"
+          and .contradiction == false))
+      and (.gates | all(.owner != "domain-alpha"))
       and (.landed | any(.[]; .id == "phase7" and .owner == "domain-alpha"))
   ' >/dev/null || fail "stale parent Phase 7 event overrode authoritative Domain Alpha state: $json"
   canonical=$(PATH="$fakebin:$PATH" FM_HOME="$home" FM_SNAPSHOT_NOW=2026-07-11T18:00:00Z \
@@ -386,7 +375,7 @@ test_domain_alpha_stale_parent_event_does_not_become_current_work() {
   printf '%s' "$canonical" | jq -e '
     .secondmate_current.records[] | select(.id == "domain-alpha")
     | .provenance.selected == "structured-home"
-      and .freshness.status == "fresh"
+      and .freshness.status == "stale"
       and .terminal_evidence.provenance == "parent-direct-report-terminal"
       and .terminal_evidence.trust == "untrusted-supplement"
       and .terminal_evidence.captured == true
@@ -394,11 +383,12 @@ test_domain_alpha_stale_parent_event_does_not_become_current_work() {
       and .terminal_evidence.bytes <= 64
       and (.terminal_evidence | has("content") | not)
       and .terminal_evidence.event_note_seen == true
-      and .terminal_evidence.contradiction == true
-      and .contradiction == true
+      and .reconcile_inventory == null
+      and .terminal_evidence.contradiction == false
+      and .contradiction == false
   ' >/dev/null || fail "bounded terminal contradiction evidence was not labeled and subordinate: $canonical"
   [ ! -s "$home/net.log" ] || fail "Domain Alpha structured-home read made a network call: $(cat "$home/net.log")"
-  pass "Domain Alpha structured state overrides a stale parent Phase 7 event"
+  pass "Domain Alpha preserves landed history and withholds launch-unbound state"
 }
 
 test_gnu_stat_uses_file_formats_without_bsd_fallback_pollution() {
@@ -482,6 +472,7 @@ test_active_child_overrides_old_parent_event() {
   home=$(make_home active-child-parent)
   mate="$TMP_ROOT/active-child-home"
   write_domain_alpha_fixture "$home" "$mate"
+  rm "$home/state/domain-alpha.meta"
   mkdir -p "$mate/projects/phase8"
   cat > "$mate/data/backlog.md" <<'EOF'
 ## In flight
@@ -521,6 +512,7 @@ test_structured_child_decision_reaches_captains_call() {
   home=$(make_home child-decision-parent)
   mate="$TMP_ROOT/child-decision-home"
   write_domain_alpha_fixture "$home" "$mate"
+  rm "$home/state/domain-alpha.meta"
   mkdir -p "$mate/projects/phase8"
   cat > "$mate/data/backlog.md" <<'EOF'
 ## In flight
@@ -632,17 +624,15 @@ test_bad_secondmate_homes_never_revive_parent_work() {
       and (.in_flight | map(.id) | all(. != "invalid" and . != "unreadable" and . != "malformed" and . != "unknown-child"))
       and (.secondmates | any(.[]; .id == "missing" and .provenance == "unknown"
         and .freshness == "unknown" and (.reason | contains("invalid home"))))
-      and ([.secondmates[] | select(.id == "invalid" or .id == "unreadable" or .id == "malformed")]
+      and ([.secondmates[] | select(.id == "invalid" or .id == "unreadable")]
         | all(.provenance == "parent-event-fallback" and .freshness == "historical-event"))
       and (.secondmates | any(.[]; .id == "unknown-child" and .provenance == "structured-home"
-        and .freshness == "fresh"))
+        and .freshness == "stale"))
       and (.secondmates | any(.[]; .id == "invalid" and (.reason | contains("marked for"))))
       and (.secondmates | any(.[]; .id == "unreadable" and (.reason | test("invalid home|unreadable"))))
-      and (.secondmates | any(.[]; .id == "malformed" and (.reason | contains("unstructured current backlog row"))))
-      and (.secondmates | any(.[]; .id == "unknown-child" and (.reason | contains("child current state unavailable"))))
-      and ([.secondmate_reconcile[].id] == ["malformed", "unknown-child"])
-      and (.secondmate_reconcile[0].kind == "unstructured_current")
-      and (.secondmate_reconcile[1].kind == "child_current_unavailable")
+      and (.secondmates | any(.[]; .id == "malformed" and (.reason | contains("no receipt bound"))))
+      and (.secondmates | any(.[]; .id == "unknown-child" and (.reason | contains("no receipt bound"))))
+      and .secondmate_reconcile == []
   ' >/dev/null || fail "bad home outcomes revived stale work or lacked provenance: $json"
   pass "missing, invalid, unreadable, malformed, and unavailable-child homes stay explicit unknowns"
 }
@@ -751,20 +741,20 @@ test_parent_decision_is_untrusted_contradiction_only() {
     "$ROOT/bin/fm-fleet-snapshot.sh" --json)
   printf '%s' "$canonical" | jq -e '
     .secondmate_current.records[] | select(.id == "authority")
-    | .current.state == "no_active_work"
+    | .current.state == "unknown"
       and .decisions_open == []
-      and .contradiction == true
+      and .contradiction == false
       and (.parent_event.open_decisions | any(.key == "stale" and .verb == "needs-decision"))
   ' >/dev/null || fail "parent decision crossed structured-home authority boundary: $canonical"
   json=$(run "$home" "$fakebin" --json)
   printf '%s' "$json" | jq -e '
-    (.secondmates | any(.[]; .id == "authority" and .state == "no_active_work" and .contradiction == true))
+    (.secondmates | any(.[]; .id == "authority" and .state == "unknown" and .contradiction == false))
       and (.decisions_open | any(.[]; .id == "authority") | not)
   ' >/dev/null || fail "bearings promoted a stale parent decision: $json"
-  pass "parent decisions remain untrusted contradiction evidence"
+  pass "parent decisions remain historical without launch proof"
 }
 
-test_parent_evidence_reconciles_by_verb_and_key() {
+test_launch_unbound_parent_evidence_remains_historical() {
   local home hold blocked decision fakebin canonical mate child
   home=$(make_home keyed-parent-evidence)
   hold="$TMP_ROOT/keyed-parent-hold-home"
@@ -822,33 +812,15 @@ EOF
   canonical=$(PATH="$fakebin:$PATH" FM_HOME="$home" FM_SNAPSHOT_NOW=2026-07-11T18:00:00Z \
     "$ROOT/bin/fm-fleet-snapshot.sh" --json)
   printf '%s' "$canonical" | jq -e '
-    (.secondmate_current.records[] | select(.id == "hold")
-      | .current.state == "externally_held"
-        and .contradiction == true
-        and .terminal_evidence.captured == false
-        and (.parent_event.reconciliation.activities
-          | any(.verb == "paused" and .key == "legal-release" and .verdict == "corroborates"))
-        and (.parent_event.reconciliation.activities
-          | any(.verb == "paused" and .key == "default" and .verdict == "inconclusive" and .matched == null))
-        and (.parent_event.reconciliation.activities
-          | any(.verb == "working" and .key == "stale-work" and .verdict == "contradicts")))
-      and (.secondmate_current.records[] | select(.id == "blocked")
-        | .current.state == "externally_held"
-          and .contradiction == false
-          and (.parent_event.reconciliation.decisions
-            | any(.verb == "blocked" and .key == "vendor-release" and .verdict == "corroborates"))
-          and (.parent_event.reconciliation.decisions
-            | any(.verb == "blocked" and .key == "default" and .verdict == "inconclusive" and .matched == null)))
-      and (.secondmate_current.records[] | select(.id == "decision")
-        | .current.state == "captain_decision"
-          and .contradiction == true
-          and .terminal_evidence.captured == false
-          and (.parent_event.reconciliation.activities
-            | any(.verb == "working" and .key == "default" and .verdict == "inconclusive" and .matched == null))
-          and (.parent_event.reconciliation.decisions
-            | any(.verb == "needs-decision" and .key == "stale-route" and .verdict == "contradicts")))
-  ' >/dev/null || fail "parent evidence was not reconciled by verb and key: $canonical"
-  pass "parent evidence reconciliation distinguishes matching holds, blocks, and decisions"
+    [.secondmate_current.records[] | select(.id == "hold" or .id == "blocked" or .id == "decision")]
+    | length == 3
+      and all(.[]; .current.state == "unknown" and .contradiction == false
+        and .reconcile_inventory == null and .parent_event.reconciliation == null)
+      and any(.[]; .id == "hold" and any(.parent_event.open_activities[]; .key == "stale-work"))
+      and any(.[]; .id == "blocked" and any(.parent_event.open_decisions[]; .key == "vendor-release"))
+      and any(.[]; .id == "decision" and any(.parent_event.open_decisions[]; .key == "stale-route"))
+  ' >/dev/null || fail "launch-unbound observations lost historical evidence or supplied reconciliation: $canonical"
+  pass "keyed parent evidence remains historical without launch proof"
 }
 
 test_nonprogressing_child_states_are_explicit() {
@@ -3552,7 +3524,7 @@ test_bad_secondmate_homes_never_revive_parent_work
 test_oversized_secondmate_summary_stays_strict_unknown
 test_secondmate_and_child_bounds_are_disclosed
 test_parent_decision_is_untrusted_contradiction_only
-test_parent_evidence_reconciles_by_verb_and_key
+test_launch_unbound_parent_evidence_remains_historical
 test_nonprogressing_child_states_are_explicit
 test_registry_unavailability_and_bounds_are_explicit
 test_current_landed_baseline_is_repeatable_and_prior_report_independent

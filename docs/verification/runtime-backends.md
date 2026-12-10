@@ -669,8 +669,7 @@ FM_CODEX_HERDR_BUSY_LIVE=1 bin/fm-test-run.sh tests/fm-codex-herdr-busy-live-e2e
 ```
 
 This guard uses a named lab session and never needs a provider credential.
-It reports live idle coverage only when Herdr reports `idle` before and after the crew-state read.
-The portable crew-state test covers `idle` independently of the live transition.
+The portable crew-state test covers `idle`.
 
 ### Worker terminal identity
 

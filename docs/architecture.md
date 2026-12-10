@@ -121,6 +121,9 @@ The parent-status contract also required explicit keyed resolution for decisions
 Generated secondmate charters reject generic receipt or start acknowledgements, key only supervisor-actionable material phase reports, and close an opened phase with a same-key later state or `resolved` event, while the structured home remains authoritative even if that closure is missing.
 Cross-home reads validate the seeded identity and operational-directory boundaries without reviving a parent event as current work; `bin/fm-fleet-snapshot.sh`'s header owns collection, cache selection, unreadable-home behavior, and which incomplete homes retain trustworthy structured surfaces or report unknown current state.
 Home-summary publication uses the local secondmate state reconciled by [the crew-state command](../bin/fm-crew-state.sh).
+For a tracked local secondmate, a live endpoint and a ledger newer than spawn selection still leave current state unknown because the ledger has no receipt bound to that launch.
+The fleet snapshot retains landed history from the validated ledger and withholds its reconciliation evidence for that launch.
+Process inspection for a tmux secondmate requires a validated binding to its registered home.
 Local Herdr secondmates with a present pane report unknown for this ledger read because the available foreground process response includes arguments before the reader can independently bind those processes to the registered home.
 This applies to registered and unregistered Herdr panes, including panes that appear to contain only a shell.
 Raw secondmate launches record the generic `exec` harness, which leaves liveness unverified for this local ledger read.
