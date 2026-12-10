@@ -820,7 +820,7 @@ if [ "$KIND" = secondmate ]; then
   [ ! -L "$LIVE_META" ] || emit unknown none "no current-state source available"
   MATE_REGISTRY_BYTES=${FM_SNAPSHOT_REGISTRY_BYTES:-65536}
   if [ -n "${FM_CREW_STATE_META_OVERRIDE:-}" ]; then
-    MATE_AGENT=$(fm_backend_observed_agent_state "$META" "$ID" "$DATA/secondmates.md" "$MATE_REGISTRY_BYTES" 2>/dev/null)
+    MATE_AGENT=$(fm_backend_observed_agent_state "$META" "$ID" "$DATA/secondmates.md" "$MATE_REGISTRY_BYTES" 2>/dev/null) || true
   else
     # shellcheck source=bin/fm-timeout-lib.sh
     . "$SCRIPT_DIR/fm-timeout-lib.sh"
@@ -832,10 +832,10 @@ if [ "$KIND" = secondmate ]; then
       shift
       fm_backend_observed_agent_state "$@"
     ' fm-secondmate-observation "$SCRIPT_DIR" "$META" "$ID" "$DATA/secondmates.md" "$MATE_REGISTRY_BYTES" 2>/dev/null) \
-      || MATE_AGENT=unverified
+      || true
   fi
   require_current_endpoint
-  case "$MATE_AGENT" in
+  case "${MATE_AGENT##*$'\n'}" in
     alive) ;;
     present) emit unknown none "no current-state source available (endpoint present, agent unverified)" ;;
     missing) emit unknown none "backend target gone: $BACKEND_TARGET" ;;

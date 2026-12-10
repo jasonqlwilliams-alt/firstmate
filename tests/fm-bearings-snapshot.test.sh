@@ -817,7 +817,7 @@ test_parent_decision_is_untrusted_contradiction_only() {
 }
 
 test_launch_unbound_parent_evidence_remains_historical() {
-  local home hold blocked decision fakebin canonical mate child
+  local home hold blocked decision fakebin canonical child ssh_bin
   home=$(make_home keyed-parent-evidence)
   hold="$TMP_ROOT/keyed-parent-hold-home"
   blocked="$TMP_ROOT/keyed-parent-blocked-home"
@@ -883,6 +883,29 @@ EOF
       and any(.[]; .id == "decision" and any(.parent_event.open_decisions[]; .key == "stale-route"))
   ' >/dev/null || fail "launch-unbound observations lost historical evidence or supplied reconciliation: $canonical"
   pass "keyed parent evidence remains historical without launch proof"
+
+  hold=$(cd "$hold" && pwd -P)
+  printf -- '- hold - Remote hold fixture (host: host-keyed; root: /remote/root; home: %s; scope: fixture; projects: sample; added 2026-07-11)\n' \
+    "$hold" > "$home/data/secondmates.md"
+  fm_write_meta "$home/state/hold.meta" "kind=secondmate" "mode=secondmate" "harness=pi" \
+    "remote_host=host-keyed" "remote_root=/remote/root" "home=$hold"
+  ssh_bin=$(make_remote_ledger_ssh "$home/remote-ssh")
+  canonical=$(PATH="$fakebin:$PATH" FM_HOME="$home" FM_ROOT_OVERRIDE="$ROOT" FM_SSH_BIN="$ssh_bin/fake-ssh" \
+    FM_TEST_LEDGER_CALL_LOG="$home/ledger-calls.log" FM_SNAPSHOT_NOW=2026-07-11T18:00:00Z \
+    "$ROOT/bin/fm-fleet-snapshot.sh" --json)
+  printf '%s' "$canonical" | jq -e '
+    any(.secondmate_current.records[]; .id == "hold" and .remote
+      and .provenance.summary_source == "remote-ledger" and .current.state == "externally_held"
+      and .contradiction == true
+      and (.parent_event.reconciliation.activities
+        | any(.key == "legal-release" and .verb == "paused" and .verdict == "corroborates"
+          and .matched.id == "legal-release"))
+      and (.parent_event.reconciliation.activities
+        | any(.key == "default" and .verb == "paused" and .verdict == "inconclusive" and .matched == null))
+      and (.parent_event.reconciliation.activities
+        | any(.key == "stale-work" and .verb == "working" and .verdict == "contradicts" and .matched == null)))
+  ' >/dev/null || fail "the validated remote ledger did not reconcile keyed parent evidence"
+  pass "a validated remote ledger reconciles keyed parent evidence"
 }
 
 test_nonprogressing_child_states_are_explicit() {

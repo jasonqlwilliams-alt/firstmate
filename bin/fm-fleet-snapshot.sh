@@ -679,28 +679,28 @@ prefetch_task_observations() {  # <meta> <id>
       && snapshot_task_generation_is_current "$meta" "$id"; then
       if [ "$kind" = secondmate ]; then
         agent_alive=unknown
-        if endpoint_sample=$(fm_run_timed "$FM_SNAPSHOT_CREW_STATE_TIMEOUT" \
+        endpoint_sample=$(fm_run_timed "$FM_SNAPSHOT_CREW_STATE_TIMEOUT" \
           env FM_BACKEND_HERDR_ENDPOINT_META="$meta" bash -c '
             . "$1/fm-backend.sh"
             presence_rc=0
             fm_backend_target_exists "$2" "$3" "$4" >/dev/null || presence_rc=$?
+            printf "%s\n" "$presence_rc"
             if [ "$2:$presence_rc" = tmux:1 ]; then
-              agent=missing
+              printf "missing\n"
             else
-              agent=$(fm_backend_observed_agent_state "$FM_BACKEND_HERDR_ENDPOINT_META" "$5" "$6" "$7") || exit 1
+              fm_backend_observed_agent_state "$FM_BACKEND_HERDR_ENDPOINT_META" "$5" "$6" "$7"
             fi
-            printf "%s %s\n" "$presence_rc" "$agent"
           ' fm-secondmate-endpoint "$SCRIPT_DIR" "$backend" "$target" "fm-$id" "$id" \
-            "$DATA/secondmates.md" "$FM_SNAPSHOT_REGISTRY_BYTES" 2>/dev/null); then
-          read -r presence_rc observed_agent <<< "$endpoint_sample"
-          case "$observed_agent" in
-            alive) presence_rc=0; agent_alive=alive ;;
-            dead) presence_rc=0; agent_alive=dead ;;
-            present) presence_rc=0 ;;
-            missing) presence_rc=1; agent_alive=dead ;;
-            *) if [ "$backend" = herdr ]; then presence_rc=2; fi ;;
-          esac
-        fi
+            "$DATA/secondmates.md" "$FM_SNAPSHOT_REGISTRY_BYTES" 2>/dev/null) || true
+        presence_rc=${endpoint_sample%%$'\n'*}
+        observed_agent=${endpoint_sample##*$'\n'}
+        case "$observed_agent" in
+          alive) presence_rc=0; agent_alive=alive ;;
+          dead) presence_rc=0; agent_alive=dead ;;
+          present) presence_rc=0 ;;
+          missing) presence_rc=1; agent_alive=dead ;;
+          *) if [ "$backend" = herdr ]; then presence_rc=2; fi ;;
+        esac
       else
         presence_rc=0
         FM_BACKEND_HERDR_ENDPOINT_META="$meta" fm_backend_target_exists "$backend" "$target" "fm-$id" \
@@ -1482,9 +1482,9 @@ SNAPSHOT_COLLECT_DIR=
 SNAPSHOT_CACHE_AVAILABLE=0
 SNAPSHOT_COLLECTION_TIMED_OUT=0
 
-summary_file_read() {  # <file> <expected-home> <output-file>
+summary_file_read() {  # <file> <expected-home> <output-file> [durable]
   local summary
-  summary=$(fm_home_summary_read "$1" "$2" 2>/dev/null) || return 1
+  summary=$(fm_home_summary_read "$1" "$2" "${4:-}" 2>/dev/null) || return 1
   printf '%s\n' "$summary" > "$3"
 }
 
@@ -1880,7 +1880,7 @@ FM_SECONDMATE_DURABLE_JQ_DEFS='
     | .queued |= map(select(.hold_bucket != null
         or (has("hold_kind") and .hold_kind == null)
         or (has("hold_reason") and .hold_reason == null)))
-    | ([.queued[].id, .decisions_open[].id] | unique) as $durable_ids
+    | ([(.queued[].id, .decisions_open[].id) | strings] | unique) as $durable_ids
     | .holds |= map(select(.source == "backlog" and (.id as $id | $durable_ids | index($id) != null)))
     | . as $inventory
     | ($holds_total - ($inventory.holds | length)) as $holds_gap
@@ -2020,7 +2020,7 @@ secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
         else
           reason="structured home ledger is missing, unreadable, or invalid and no valid cached copy is available"
         fi
-      elif summary_file_read "$home/state/home-summary.json" "$home" "$summary_file"; then
+      elif summary_file_read "$home/state/home-summary.json" "$home" "$summary_file" durable; then
         summary_source='local-ledger'
       elif summary_file_oversized "$home/state/home-summary.json"; then
         reason="structured home ledger exceeded byte limit"

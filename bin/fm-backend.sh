@@ -1400,8 +1400,8 @@ fm_backend_observed_agent_state() {  # <local-secondmate-meta> <id> <registry> [
   fm_backend_source "$backend" || { printf 'unverified'; return 0; }
   case "$backend" in
     tmux)
-      case "$(fm_backend_tmux_endpoint_state "$target")" in
-        present) ;;
+      case "$(fm_backend_tmux_observed_agent_state "$target")" in
+        present) printf 'present\n' ;;
         missing) printf 'missing'; return 0 ;;
         *) printf 'unverified'; return 0 ;;
       esac
@@ -1416,11 +1416,7 @@ fm_backend_observed_agent_state() {  # <local-secondmate-meta> <id> <registry> [
         && [ "$home" = "$VALIDATED_HOME" ]; then
         fm_backend_tmux_observed_agent_state "$target" "$harness" "$home"
       else
-        case "$(fm_backend_tmux_endpoint_state "$target")" in
-          present) printf 'present' ;;
-          missing) printf 'missing' ;;
-          *) printf 'unverified' ;;
-        esac
+        fm_backend_tmux_observed_agent_state "$target"
       fi
       ;;
     herdr)

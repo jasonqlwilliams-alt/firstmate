@@ -54,6 +54,10 @@ case "${1:-}" in
       printf '@1 fmtest:fm-local-mate\n' | fm_fake_tmux_window_ids "$@"
     fi ;;
   list-panes)
+    if [ -n "${FM_TEST_MATE_PANE_ERROR:-}" ]; then
+      printf '%s\n' "$FM_TEST_MATE_PANE_ERROR" >&2
+      exit 1
+    fi
     printf '%%1\n'
     if [ "${FM_TEST_MATE_SPLIT:-0}" = 1 ]; then printf '%%2\n'; fi ;;
   display-message)
@@ -285,6 +289,18 @@ local_parent_snapshot | jq -e '
       and any(.holds[]; .id == "mate-hold" and .source == "backlog")
       and any(.queued[]; .id == "mate-queued") and .counts.queued == 2)
   ' >/dev/null || fail "fleet did not distinguish a readable ledger from launch-bound state"
+
+cp "$LOCAL_MATE/state/home-summary.json" "$TMP_ROOT/valid-inventory-ledger.json"
+for damage in '.counts.holds = "2"' '.omitted += [{surface:"queued",count:"2"}]' '.queued[0] = "invalid row"'; do
+  jq "$damage" "$TMP_ROOT/valid-inventory-ledger.json" > "$LOCAL_MATE/state/home-summary.json"
+  malformed_snapshot=$(local_parent_snapshot) || fail "a malformed child ledger aborted the fleet snapshot"
+  printf '%s\n' "$malformed_snapshot" | jq -e '
+    any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "unknown"
+      and (.current.reason | contains("missing, unreadable, or invalid"))
+      and .provenance.selected != "structured-home" and .queued == [])
+  ' >/dev/null || fail "a malformed local ledger bypassed the per-home fallback"
+done
+mv "$TMP_ROOT/valid-inventory-ledger.json" "$LOCAL_MATE/state/home-summary.json"
 
 for launch_epoch in "$EPOCH_TWO" "$EPOCH_ONE" "$((EPOCH_ONE - 1))"; do
   record_local_mate "worktree=$LOCAL_MATE" "spawn_gen=s$launch_epoch.1001.1"
@@ -595,8 +611,15 @@ mate_state=$(BASH_ENV="$TMP_ROOT/stall-unrelated-registry.bash" FM_TEST_STALLED_
 [ -e "$TMP_ROOT/direct-registry-stalled" ] || fail "the standalone reader did not resolve the unrelated home"
 [ "$(( $(date +%s) - started ))" -lt 15 ] || fail "the standalone registry read ran past its observation deadline"
 [ ! -e "$TMP_ROOT/stalled-direct-registry-process" ] || fail "a timed-out registry read authorized a direct process inspection"
-assert_contains "$mate_state" 'state: unknown · source: none · backend unreachable (tmux endpoint state unverified)' \
-  "the standalone registry timeout must report an unverified endpoint"
+[ "$mate_state" = 'state: unknown · source: none · no current-state source available (endpoint present, agent unverified)' ] \
+  || fail "the standalone registry timeout lost confirmed endpoint presence"
+BASH_ENV="$TMP_ROOT/stall-unrelated-registry.bash" FM_TEST_STALLED_HOME="$later_mate" \
+  FM_TEST_REGISTRY_STALL_MARKER="$TMP_ROOT/fleet-registry-stalled" FM_SNAPSHOT_CREW_STATE_TIMEOUT=3 \
+  FM_SNAPSHOT_REGISTRY_RECORDS=1 local_parent_snapshot | jq -e '
+    any(.tasks[]; .id == "local-mate" and .endpoint.exists == true and .endpoint.agent_alive == "unknown"
+      and .current_state.state == "unknown")
+  ' >/dev/null || fail "the fleet registry timeout lost confirmed endpoint presence"
+[ -e "$TMP_ROOT/fleet-registry-stalled" ] || fail "the fleet fixture did not stall registry resolution"
 mate_state=$(BASH_ENV="$TMP_ROOT/stall-unrelated-registry.bash" FM_TEST_STALLED_HOME="$later_mate" \
   FM_TEST_REGISTRY_STALL_MARKER="$TMP_ROOT/missing-mate-registry-stalled" FM_SNAPSHOT_CREW_STATE_TIMEOUT=3 \
   FM_TEST_MATE_MISSING=1 read_local_mate)
@@ -610,6 +633,17 @@ BASH_ENV="$TMP_ROOT/stall-unrelated-registry.bash" FM_TEST_STALLED_HOME="$later_
   ' >/dev/null || fail "the fleet read lost exact absence when a registry route would stall"
 [ ! -e "$TMP_ROOT/missing-mate-registry-stalled" ] || fail "an absent endpoint triggered registry resolution"
 printf '%s\n' "$registry_line" > "$local_registry"
+
+pane_error="can't find window: @1"
+mate_state=$(FM_TEST_MATE_PANE_ERROR="$pane_error" read_local_mate)
+[ "$mate_state" = 'state: unknown · source: none · backend target gone: fmtest:fm-local-mate' ] \
+  || fail "the standalone reader lost definitive absence after a successful window inventory"
+FM_TEST_MATE_PANE_ERROR="$pane_error" local_parent_snapshot | jq -e '
+    any(.tasks[]; .id == "local-mate" and .endpoint.exists == false and .endpoint.agent_alive == "dead")
+  ' >/dev/null || fail "the fleet reader lost definitive absence after a successful window inventory"
+mate_state=$(FM_TEST_MATE_PANE_ERROR='no current client' read_local_mate)
+[ "$mate_state" = 'state: unknown · source: none · backend unreachable (tmux endpoint state unverified)' ] \
+  || fail "an inconclusive pane query proved endpoint presence or absence"
 
 mate_state=$(FM_TEST_MATE_SPLIT=1 FM_TEST_MATE_PS_MARK="$TMP_ROOT/split-mate-process" read_local_mate)
 [ "$mate_state" = 'state: unknown · source: none · no current-state source available (endpoint present, agent unverified)' ] \

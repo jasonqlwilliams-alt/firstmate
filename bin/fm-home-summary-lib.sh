@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 
-fm_home_summary_read() (  # <file> <expected-home> -> validated JSON
-  local file=$1 home=$2 limit=${FM_SNAPSHOT_SECONDMATE_MAX_BYTES:-262144}
+fm_home_summary_read() (  # <file> <expected-home> [durable] -> validated JSON
+  local file=$1 home=$2 projection=${3:-} limit=${FM_SNAPSHOT_SECONDMATE_MAX_BYTES:-262144}
   case "$limit" in ''|*[!0-9]*|0) return 1 ;; esac
   [ -f "$file" ] && [ ! -L "$file" ] || return 1
   set -o pipefail
   LC_ALL=C head -c "$((limit + 1))" "$file" | jq -Rcse \
-    --arg home "$home" --argjson limit "$limit" '
+    --arg home "$home" --argjson limit "$limit" --arg projection "$projection" '
+    def optional_count:
+      . == null or (type == "number" and isfinite and . >= 0 and floor == .);
+    def optional_text: . == null or type == "string";
     select(utf8bytelength <= $limit)
     | fromjson
     | select(
@@ -21,5 +24,14 @@ fm_home_summary_read() (  # <file> <expected-home> -> validated JSON
       and (.holds | type) == "array" and (.queued | type) == "array"
       and (.landed | type) == "array" and (.endpoints | type) == "array"
       and (.counts | type) == "object" and (.omitted | type) == "array"
-    )'
+    )
+    | select($projection != "durable" or (
+      ([.counts.decisions_open, .counts.holds, .counts.queued, .counts.landed] | all(.[]; optional_count))
+      and all(.omitted[]; type == "object" and (.surface | optional_text) and (.count | optional_count))
+      and (.invalidity.kind | optional_text)
+      and all(.decisions_open[]; type == "object" and ([.source, .verb, .id] | all(.[]; optional_text)))
+      and all(.queued[]; type == "object" and ([.hold_bucket, .hold_kind, .hold_reason, .id] | all(.[]; optional_text)))
+      and all(.holds[]; type == "object" and ([.source, .id] | all(.[]; optional_text)))
+      and all(.landed[]; type == "object")
+    ))'
 )
