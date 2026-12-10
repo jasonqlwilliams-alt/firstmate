@@ -341,9 +341,14 @@ fm_backend_tmux_foreground_args() {  # <target>
 }
 
 fm_backend_tmux_foreground_pids() {  # <target>
-  local target tty pid pgid tpgid comm
+  local target tty
   target=$(fm_tmux_exact_target "$1") || return 0
   tty=$(tmux display-message -p -t "$target" '#{pane_tty}' 2>/dev/null) || return 0
+  fm_backend_tmux_foreground_pids_on_tty "$tty"
+}
+
+fm_backend_tmux_foreground_pids_on_tty() {
+  local tty=$1 pid pgid tpgid comm
   [ -n "$tty" ] || return 0
   LC_ALL=C ps -t "${tty#/dev/}" -o pid=,pgid=,tpgid=,comm= 2>/dev/null \
     | while read -r pid pgid tpgid comm; do
@@ -516,7 +521,7 @@ EOF
 }
 
 fm_backend_tmux_observed_agent_state() {  # <target> [<expected-harness> <canonical-home>]
-  local target=$1 harness=${2:-} home=${3:-} window pane pid lookup_rc=0 shell_seen=0 other_seen=0
+  local target=$1 harness=${2:-} home=${3:-} window pane tty pid lookup_rc=0 shell_seen=0 other_seen=0
   [[ "$target" = *:* ]] || { printf 'unverified'; return 0; }
   window=$(fm_tmux_exact_target "$target") || lookup_rc=$?
   if [ "$lookup_rc" -eq 0 ] && ! pane=$(tmux list-panes -t "$window" -F '#{pane_id}' 2>&1); then
@@ -528,6 +533,14 @@ fm_backend_tmux_observed_agent_state() {  # <target> [<expected-harness> <canoni
     *) printf 'unverified'; return 0 ;;
   esac
   [ -n "$harness" ] && [[ "$pane" =~ ^%[0-9]+$ ]] || { printf 'present'; return 0; }
+  if ! tty=$(tmux display-message -p -t "$pane" '#{pane_tty}' 2>&1); then
+    fm_tmux_read_failure_status "$tty" || lookup_rc=$?
+    case "$lookup_rc" in
+      1) printf 'missing' ;;
+      *) printf 'unverified' ;;
+    esac
+    return 0
+  fi
   while IFS= read -r pid; do
     [ -n "$pid" ] || continue
     case "$(fm_agent_process_state_at_home "$pid" "$harness" "$home")" in
@@ -535,7 +548,7 @@ fm_backend_tmux_observed_agent_state() {  # <target> [<expected-harness> <canoni
       shell) shell_seen=1 ;;
       *) other_seen=1 ;;
     esac
-  done < <(fm_backend_tmux_foreground_pids "$pane")
+  done < <(fm_backend_tmux_foreground_pids_on_tty "$tty")
   if [ "$shell_seen" -eq 1 ] && [ "$other_seen" -eq 0 ]; then
     printf 'dead'
   else

@@ -817,7 +817,7 @@ test_parent_decision_is_untrusted_contradiction_only() {
 }
 
 test_launch_unbound_parent_evidence_remains_historical() {
-  local home hold blocked decision fakebin canonical child ssh_bin
+  local home hold blocked decision fakebin canonical child ssh_bin id mate
   home=$(make_home keyed-parent-evidence)
   hold="$TMP_ROOT/keyed-parent-hold-home"
   blocked="$TMP_ROOT/keyed-parent-blocked-home"
@@ -865,7 +865,7 @@ EOF
 ## Done
 EOF
   fm_write_meta "$decision/state/$child.meta" \
-    "window=firstmate:fm-$child" "worktree=$decision/projects/$child" "project=sample" \
+    "window=firstmate:fm-phase8" "worktree=$decision/projects/$child" "project=sample" \
     "harness=claude" "kind=ship" "mode=no-mistakes"
   record_claude_state "$decision/state" "$child" idle
   printf 'needs-decision [key=live-route]: choose the current route\n' > "$decision/state/$child.status"
@@ -884,11 +884,14 @@ EOF
   ' >/dev/null || fail "launch-unbound observations lost historical evidence or supplied reconciliation: $canonical"
   pass "keyed parent evidence remains historical without launch proof"
 
-  hold=$(cd "$hold" && pwd -P)
-  printf -- '- hold - Remote hold fixture (host: host-keyed; root: /remote/root; home: %s; scope: fixture; projects: sample; added 2026-07-11)\n' \
-    "$hold" > "$home/data/secondmates.md"
-  fm_write_meta "$home/state/hold.meta" "kind=secondmate" "mode=secondmate" "harness=pi" \
-    "remote_host=host-keyed" "remote_root=/remote/root" "home=$hold"
+  : > "$home/data/secondmates.md"
+  for id in hold blocked decision; do
+    mate=$(cd "${!id}" && pwd -P)
+    printf -- '- %s - Remote fixture (host: host-keyed; root: /remote/root; home: %s; scope: fixture; projects: sample; added 2026-07-11)\n' \
+      "$id" "$mate" >> "$home/data/secondmates.md"
+    fm_write_meta "$home/state/$id.meta" "kind=secondmate" "mode=secondmate" "harness=pi" \
+      "remote_host=host-keyed" "remote_root=/remote/root" "home=$mate"
+  done
   ssh_bin=$(make_remote_ledger_ssh "$home/remote-ssh")
   canonical=$(PATH="$fakebin:$PATH" FM_HOME="$home" FM_ROOT_OVERRIDE="$ROOT" FM_SSH_BIN="$ssh_bin/fake-ssh" \
     FM_TEST_LEDGER_CALL_LOG="$home/ledger-calls.log" FM_SNAPSHOT_NOW=2026-07-11T18:00:00Z \
@@ -904,6 +907,19 @@ EOF
         | any(.key == "default" and .verb == "paused" and .verdict == "inconclusive" and .matched == null))
       and (.parent_event.reconciliation.activities
         | any(.key == "stale-work" and .verb == "working" and .verdict == "contradicts" and .matched == null)))
+    and any(.secondmate_current.records[]; .id == "blocked" and .remote
+      and .provenance.summary_source == "remote-ledger"
+      and (.parent_event.reconciliation.decisions
+        | any(.key == "vendor-release" and .verb == "blocked" and .verdict == "corroborates"
+          and .matched.surface == "holds" and .matched.id == "vendor-release"))
+      and (.parent_event.reconciliation.decisions
+        | any(.key == "default" and .verb == "blocked" and .verdict == "inconclusive" and .matched == null)))
+    and any(.secondmate_current.records[]; .id == "decision" and .remote
+      and .provenance.summary_source == "remote-ledger" and .provenance.summary_valid
+      and .counts.decisions_open == 1
+      and any(.decisions_open[]; .id == "decision-child" and .key == "live-route" and .verb == "needs-decision")
+      and (.parent_event.reconciliation.decisions
+        | any(.key == "stale-route" and .verb == "needs-decision" and .verdict == "contradicts" and .matched == null)))
   ' >/dev/null || fail "the validated remote ledger did not reconcile keyed parent evidence"
   pass "a validated remote ledger reconciles keyed parent evidence"
 }
