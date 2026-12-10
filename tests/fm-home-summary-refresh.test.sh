@@ -94,7 +94,9 @@ case "${1:-}" in
         fi ;;
       *) printf '%%1\n' ;;
     esac ;;
-  capture-pane) printf 'fixture pane\n> \n' ;;
+  capture-pane)
+    if [ -n "${FM_TEST_MATE_CAPTURE_MARK:-}" ]; then touch "$FM_TEST_MATE_CAPTURE_MARK"; fi
+    printf 'fixture pane\n> \n' ;;
 esac
 exit 0
 SH
@@ -319,18 +321,37 @@ local_parent_snapshot | jq -e '
   ' >/dev/null || fail "fleet did not distinguish a readable ledger from launch-bound state"
 
 cp "$LOCAL_MATE/state/home-summary.json" "$TMP_ROOT/valid-inventory-ledger.json"
+jq '.valid = false | .invalidity = {kind:"unstructured_current",ids:[]}
+    | .reason = "unstructured current backlog row"' \
+  "$TMP_ROOT/valid-inventory-ledger.json" > "$LOCAL_MATE/state/home-summary.json"
+local_parent_snapshot | jq -e '
+  any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "unknown"
+    and (.current.reason | contains("unstructured current backlog row"))
+    and .invalidity.kind == "unstructured_current" and .reconcile_inventory == null
+    and .queued == [] and .holds == [] and .decisions_open == []
+    and any(.omitted[]; .surface == "queued" and .count == 2)
+    and any(.omitted[]; .surface == "holds" and .count == 1)
+    and any(.omitted[]; .surface == "decisions_open" and .count == 1)
+    and any(.landed[]; .id == "landed-before-launch"))
+' >/dev/null || fail "an invalid historical backlog supplied actionable inventory or lost landed history"
+
+printf 'working [key=fixture]: recorded work observation\n' > "$LOCAL_PARENT/state/local-mate.status"
 for damage in '.counts.holds = "2"' '.omitted += [{surface:"queued",count:"2"}]' \
   '.queued[0] = "invalid row"' '.landed[0].completion = "merged"' \
   'del(.decisions_open[0].id)' '.holds[0].id = ""' '.landed[0].id = false' \
   '.queued[0].blockers = [{title:"Missing blocker identity"}]'; do
   jq "$damage" "$TMP_ROOT/valid-inventory-ledger.json" > "$LOCAL_MATE/state/home-summary.json"
-  malformed_snapshot=$(local_parent_snapshot) || fail "a malformed child ledger aborted the fleet snapshot"
+  malformed_snapshot=$(FM_TEST_MATE_CAPTURE_MARK="$TMP_ROOT/refused-ledger-capture" local_parent_snapshot) \
+    || fail "a malformed child ledger aborted the fleet snapshot"
   printf '%s\n' "$malformed_snapshot" | jq -e '
     any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "unknown"
       and (.current.reason | contains("missing, unreadable, or invalid"))
-      and .provenance.selected != "structured-home" and .queued == [])
+      and .provenance.selected == "parent-event-fallback" and .queued == []
+      and .terminal_evidence.captured == false and .terminal_evidence.reason == .current.reason)
   ' >/dev/null || fail "a malformed local ledger bypassed the per-home fallback"
 done
+[ ! -e "$TMP_ROOT/refused-ledger-capture" ] || fail "a refused historical ledger authorized a terminal capture"
+printf 'resolved [key=fixture]: decision closed\n' > "$LOCAL_PARENT/state/local-mate.status"
 for damage in '.unresolved_blocker_ids = "broken"' '.id = null'; do
   jq ".queued[] |= (if .id == \"mate-queued\" then $damage else . end)" \
     "$TMP_ROOT/valid-inventory-ledger.json" > "$LOCAL_MATE/state/home-summary.json"
@@ -524,6 +545,10 @@ PATH="$FAKEBIN:$PATH" FM_HOME="$LOCAL_PARENT" FM_ROOT_OVERRIDE="$ROOT" \
     and all(.in_flight[]; .id != "refused-worker")
     and any(.gates[]; .id == "(main-inventory)" and .title == "in-flight backlog item has no child metadata")
   ' >/dev/null || fail "Bearings missed the refused worker inventory gap or endpoint diagnostic"
+publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" || fail "refused worker metadata prevented summary publication"
+jq -e '(.valid | not) and .invalidity == {kind:"orphan_in_flight",ids:["refused-worker"]}
+  and any(.endpoints[]; .id == "refused-worker" and .state == "unknown" and .endpoint.exists == null)' \
+  "$LOCAL_PARENT/state/home-summary.json" >/dev/null || fail "the writer treated refused worker metadata as usable"
 unlink "$LOCAL_PARENT/state/refused-worker.meta"
 mv "$TMP_ROOT/before-refused-worker-backlog" "$LOCAL_PARENT/data/backlog.md"
 
@@ -688,6 +713,9 @@ printf '%s\n' "$registry_line" > "$local_registry"
 printf -- '- local-mate - Conflicting route (home: %s; scope: fixture; projects: firstmate; added 2026-08-28)\n' \
   "$later_mate" >> "$local_registry"
 cp "$TMP_ROOT/before-registry-cap.meta" "$resampled_meta"
+mv "$LOCAL_PARENT/state/local-mate.status" "$TMP_ROOT/before-registry-cap.status"
+printf 'working [key=fixture]: recorded work observation\n' > "$LOCAL_PARENT/state/local-mate.status"
+cp "$TMP_ROOT/before-registry-cap.meta" "$LOCAL_PARENT/state/local-mate.meta"
 for bound in byte_limit line_limit; do
   case "$bound" in
     byte_limit) max_bytes=$registry_bytes; max_lines=2 ;;
@@ -696,18 +724,23 @@ for bound in byte_limit line_limit; do
   PATH="$late_probe_bin:$PATH" FM_TEST_REAL_HEAD="$real_head" FM_TEST_REAL_JQ="$real_jq" \
     FM_TEST_MATE_LATE_META="$resampled_meta" \
     FM_TEST_MATE_LATE_LEDGER="$LOCAL_MATE/state/home-summary.json" \
+    FM_TEST_MATE_CAPTURE_MARK="$TMP_ROOT/refused-route-capture" \
     FM_SNAPSHOT_REGISTRY_BYTES="$((max_bytes))" FM_SNAPSHOT_REGISTRY_LINES="$max_lines" local_parent_snapshot \
     | jq -e --arg bound "$bound" '
       any(.secondmate_current.records[]; .id == "local-mate" and .registered and .current.state == "unknown"
         and (.current.reason | contains("cannot verify a unique local route"))
         and .provenance.summary_source == null and .reconcile_inventory == null
+        and .provenance.selected == "parent-event-fallback"
+        and .terminal_evidence.captured == false and .terminal_evidence.reason == .current.reason
         and .decisions_open == [] and .holds == [] and .queued == [] and .landed == [])
       and (.secondmate_current.registry.reasons | index($bound) != null)
     ' >/dev/null || fail "an unseen conflicting route authorized local ledger data at $bound"
   [ -f "$resampled_meta" ] || fail "Fleet opened a local ledger before proving a unique route at $bound"
 done
+[ ! -e "$TMP_ROOT/refused-route-capture" ] || fail "a refused local route authorized a terminal capture"
 unlink "$resampled_meta"
 mv "$TMP_ROOT/before-registry-cap.meta" "$LOCAL_PARENT/state/local-mate.meta"
+mv "$TMP_ROOT/before-registry-cap.status" "$LOCAL_PARENT/state/local-mate.status"
 printf '%s\n' "$registry_line" > "$local_registry"
 
 partial_registry_bin="$TMP_ROOT/partial-registry-bin"
@@ -1144,20 +1177,18 @@ recovery=$(PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_COMMAND=pi FM_TEST_MATE_HO
 [ "$recovery" = unreadable ] || fail "Herdr recovery accepted an unknown agent turn status"
 pass "tmux liveness requires registered process ownership and Herdr withholds unbound observations"
 
-darwin_pi_home_probe() {
+darwin_mate_home_probe() {
   FM_PROC_ROOT_OVERRIDE="$TMP_ROOT/no-proc" bash -c '
     . "$1/bin/fm-agent-process-lib.sh"
     fixture_home=$2
-    fixture_profile=$4
+    fixture_executable=$4
     uname() { printf "Darwin\n"; }
     ps() {
       [[ " $* " = *" -p 1006 "* ]] || return 1
       case "${*: -1}" in
         lstart=) printf "Thu Dec 10 08:00:00 2026\n" ;;
-        comm=) printf "%s\n" "${FM_TEST_MATE_EXECUTABLE:-pi}" ;;
-        args=)
-          if [ -n "${FM_TEST_MATE_ARGS_MARK:-}" ]; then touch "$FM_TEST_MATE_ARGS_MARK"; fi
-          printf "%s\n" "${FM_TEST_MATE_EXECUTABLE:-pi}" ;;
+        ucomm=|comm=) printf "%s\n" "$fixture_executable" ;;
+        args=) touch "$FM_TEST_MATE_ARGS_MARK"; printf "%s\n" "$fixture_executable" ;;
         *) return 1 ;;
       esac
     }
@@ -1165,29 +1196,22 @@ darwin_pi_home_probe() {
       [ "$3" = 1006 ] || return 1
       printf "n%s\n" "${FM_TEST_MATE_CWD:-$fixture_home}"
     }
-    python3() {
-      [ "${1##*/}" = fm-process-path.py ] && [ "$2:$3" = "1006:FM_PI_HARNESS" ] || return 1
-      if [ -n "${FM_TEST_MATE_ENV_MARK:-}" ]; then touch "$FM_TEST_MATE_ENV_MARK"; fi
-      printf "%s" "$fixture_profile"
-    }
-    [ "$(fm_agent_process_state_at_home 1006 "$3" "$fixture_home")" = agent ]
+    python3() { touch "$FM_TEST_MATE_ENV_MARK"; printf "pi-signed"; }
+    fm_agent_process_state_at_home 1006 "$3" "$fixture_home"
   ' bash "$ROOT" "$LOCAL_MATE" "$1" "$2"
 }
-darwin_pi_home_probe pi-signed pi-signed || fail "Darwin Pi process did not match its recorded profile and home"
-if darwin_pi_home_probe pi pi-signed || darwin_pi_home_probe pi-signed $'pi-signed\n'; then
-  fail "Darwin Pi process matched a different profile marker"
-fi
-if FM_TEST_MATE_CWD="$LOCAL_PARENT" FM_TEST_MATE_ARGS_MARK="$TMP_ROOT/darwin-foreign-args" \
-  darwin_pi_home_probe pi-signed pi-signed; then
-  fail "Darwin Pi process matched a foreign home"
-fi
-[ ! -e "$TMP_ROOT/darwin-foreign-args" ] || fail "Darwin probe inspected a foreign process's arguments"
-if FM_TEST_MATE_EXECUTABLE=less FM_TEST_MATE_ENV_MARK="$TMP_ROOT/non-pi-env" \
-  darwin_pi_home_probe pi-signed pi-signed; then
-  fail "a process with a different executable matched a Pi profile"
-fi
-[ ! -e "$TMP_ROOT/non-pi-env" ] || fail "observer inspected a non-Pi process's environment"
-pass "Darwin Pi liveness requires the exact PID-scoped profile marker"
+export FM_TEST_MATE_ARGS_MARK="$TMP_ROOT/darwin-process-args" \
+  FM_TEST_MATE_ENV_MARK="$TMP_ROOT/darwin-process-env"
+[ "$(darwin_mate_home_probe codex codex)" = agent ] || fail "Darwin Codex executable did not match its recorded home"
+[ -z "$(FM_TEST_MATE_CWD="$LOCAL_PARENT" darwin_mate_home_probe codex codex)" ] \
+  || fail "Darwin Codex executable matched a foreign home"
+for profile in pi pi-signed; do
+  [ -z "$(darwin_mate_home_probe "$profile" pi)" ] || fail "Darwin Pi liveness was reported without profile proof"
+done
+[ ! -e "$FM_TEST_MATE_ARGS_MARK" ] || fail "Darwin observation requested a private argument snapshot"
+[ ! -e "$FM_TEST_MATE_ENV_MARK" ] || fail "Darwin observation requested a private environment snapshot"
+unset FM_TEST_MATE_ARGS_MARK FM_TEST_MATE_ENV_MARK
+pass "Darwin liveness uses executable identity without private process snapshots"
 
 for scenario in stale future dead foreign-home foreign-worktree foreign-marker; do
   record_local_mate "home=$LOCAL_MATE/." "worktree=$LOCAL_MATE"

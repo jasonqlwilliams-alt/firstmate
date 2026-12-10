@@ -51,7 +51,7 @@ fm_agent_process_matches_harness() {  # <expected-harness> <name> <argv0>
 }
 
 fm_agent_process_state_at_home() {  # <pid> <expected-harness> <canonical-home>
-  local pid=$1 harness=$2 home=$3 proc start name argv0 args cwd entry profile='' use_proc=0
+  local pid=$1 harness=$2 home=$3 proc start name argv0='' cwd entry profile='' use_proc=0
   [ -n "$home" ] && [ -n "$harness" ] || return 1
   start=$(fm_pid_start_time "$pid") || return 1
   proc=${FM_PROC_ROOT_OVERRIDE:-/proc}/$pid
@@ -68,29 +68,21 @@ fm_agent_process_state_at_home() {  # <pid> <expected-harness> <canonical-home>
     IFS= read -r name < "$proc/comm" || return 1
     IFS= read -r -d '' argv0 < "$proc/cmdline" || return 1
   else
-    name=$(LC_ALL=C ps -p "$pid" -o comm= 2>/dev/null) || return 1
+    name=$(LC_ALL=C ps -p "$pid" -o ucomm= 2>/dev/null) || return 1
     name=${name#"${name%%[![:space:]]*}"}
-    args=$(LC_ALL=C ps -ww -p "$pid" -o args= 2>/dev/null) || return 1
-    args=${args#"${args%%[![:space:]]*}"}
-    argv0=${args%%[[:space:]]*}
   fi
-  if [ "$(fm_agent_process_classify "$name" "$argv0" '')" = shell ]; then
+  if [ "$use_proc" -eq 1 ] && [ "$(fm_agent_process_classify "$name" "$argv0" '')" = shell ]; then
     fm_session_lock_start_matches "$pid" "$start" && printf 'shell'
     return
   fi
   case "$harness" in
     pi|pi-signed)
-      fm_agent_process_matches_harness pi "$name" "$argv0" \
+      [ "$use_proc" -eq 1 ] && [ -r "$proc/environ" ] \
+        && fm_agent_process_matches_harness pi "$name" "$argv0" \
         && fm_session_lock_start_matches "$pid" "$start" || return 1
-      if [ -r "$proc/environ" ]; then
-        while IFS= read -r -d '' entry; do
-          case "$entry" in FM_PI_HARNESS=*) profile=${entry#*=}; break ;; esac
-        done < "$proc/environ"
-      elif [ "$(uname -s)" = Darwin ]; then
-        profile=$(python3 "$(dirname -- "${BASH_SOURCE[0]}")/fm-process-path.py" \
-          "$pid" FM_PI_HARNESS 2>/dev/null && printf '.') || return 1
-        profile=${profile%.}
-      fi
+      while IFS= read -r -d '' entry; do
+        case "$entry" in FM_PI_HARNESS=*) profile=${entry#*=}; break ;; esac
+      done < "$proc/environ"
       [ "$profile" = "$harness" ] || return 1
       fm_session_lock_start_matches "$pid" "$start" && printf 'agent'
       return

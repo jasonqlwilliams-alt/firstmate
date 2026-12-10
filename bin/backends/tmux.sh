@@ -348,11 +348,11 @@ fm_backend_tmux_foreground_pids() {  # <target>
 }
 
 fm_backend_tmux_foreground_pids_on_tty() {
-  local tty=$1 pid pgid tpgid comm
+  local tty=$1 pid pgid tpgid
   [ -n "$tty" ] || return 0
-  LC_ALL=C ps -t "${tty#/dev/}" -o pid=,pgid=,tpgid=,comm= 2>/dev/null \
-    | while read -r pid pgid tpgid comm; do
-        [ -n "$comm" ] || continue
+  LC_ALL=C ps -t "${tty#/dev/}" -o pid=,pgid=,tpgid= 2>/dev/null \
+    | while read -r pid pgid tpgid _; do
+        [ -n "$pid" ] || continue
         [ "$pgid" = "$tpgid" ] || continue
         printf '%s\n' "$pid"
       done

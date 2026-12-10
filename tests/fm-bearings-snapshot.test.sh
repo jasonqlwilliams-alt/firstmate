@@ -699,7 +699,8 @@ test_bad_secondmate_homes_never_revive_parent_work() {
   canonical=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$ROOT/bin/fm-fleet-snapshot.sh" --json)
   printf '%s' "$canonical" | jq -e '
     any(.secondmate_current.records[]; .id == "malformed"
-      and .invalidity.kind == "unstructured_current" and .reconcile_inventory == null)
+      and .invalidity.kind == "unstructured_current" and .reconcile_inventory == null
+      and .queued == [] and any(.omitted[]; .surface == "queued" and .count == 1))
   ' >/dev/null || fail "the backlog diagnostic was lost or turned into a reconciliation request"
   chmod 700 "$unreadable/data"
   printf '%s' "$json" | jq -e '
@@ -714,8 +715,9 @@ test_bad_secondmate_homes_never_revive_parent_work() {
         and .freshness == "stale"))
       and (.secondmates | any(.[]; .id == "invalid" and (.reason | contains("marked for"))))
       and (.secondmates | any(.[]; .id == "unreadable" and (.reason | test("invalid home|unreadable"))))
-      and (.secondmates | any(.[]; .id == "malformed" and (.reason | contains("no receipt bound"))))
+      and (.secondmates | any(.[]; .id == "malformed" and (.reason | contains("unstructured current backlog row"))))
       and (.secondmates | any(.[]; .id == "unknown-child" and (.reason | contains("no receipt bound"))))
+      and all(.gates[]; .id != "invalid-queued")
       and .secondmate_reconcile == []
   ' >/dev/null || fail "bad home outcomes revived stale work or lacked provenance: $json"
   unlink "$home/state/malformed.meta"

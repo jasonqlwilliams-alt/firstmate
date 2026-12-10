@@ -1211,7 +1211,7 @@ secondmate_home_summary_json() {  # <backlog-json-file> <tasks-json-file> <regis
          | select(.requires_child_metadata)
          | select(check_owned | not)
          | select(transitioning | not)
-         | select(.id as $id | [$tasks[].id] | index($id) | not) ]) as $orphan_in_flight
+         | select(.id as $id | [$tasks[] | select(.kind != null) | .id] | index($id) | not) ]) as $orphan_in_flight
     | ([ $tasks[]
          | select(.kind != null and .kind != "secondmate")
          | select(held_child($backlog) | not)
@@ -1378,6 +1378,8 @@ else
   file_mode_octal() { stat -c '%a' "$1" 2>/dev/null || true; }
 fi
 
+LOCAL_ROUTE_UNVERIFIED_REASON="incomplete registered secondmate table cannot verify a unique local route"
+
 registry_secondmates_json() {
   local reg="$DATA/secondmates.md" out rc reason mode script parse_filter output_filter
   if [ ! -f "$reg" ]; then
@@ -1401,6 +1403,7 @@ registry_secondmates_json() {
     observed=$6
     parse_filter=$7
     output_filter=$8
+    local_route_unverified_reason=$9
     [ "$max_bytes" -gt 0 ] && [ "$max_bytes" -lt 9223372036854775807 ] || exit 3
     content=$(
       set -o pipefail
@@ -1438,6 +1441,7 @@ registry_secondmates_json() {
     if [ "$records_in_window" -gt "$max_records" ]; then records_truncated=true; fi
     printf "%s" "$records" | jq \
       --arg path "$path" --arg observed "$observed" \
+      --arg local_route_unverified_reason "$local_route_unverified_reason" \
       --argjson byte_truncated "$byte_truncated" \
       --argjson line_truncated "$line_truncated" \
       --argjson records_truncated "$records_truncated" \
@@ -1468,7 +1472,7 @@ JQ
        records:(if length > $max_records then .[:$max_records] else . end
          | if $byte_truncated or $line_truncated then
              map(if .remote == false and .registry_error == null then
-                   .registry_error = "incomplete registered secondmate table cannot verify a unique local route"
+                   .registry_error = $local_route_unverified_reason
                  else . end)
            else . end),
        input_truncated:($byte_truncated or $line_truncated),records_truncated:$records_truncated,
@@ -1483,7 +1487,7 @@ JQ
   out=$(fm_run_timed "$FM_SNAPSHOT_REGISTRY_TIMEOUT" bash -c "$script" \
     fm-secondmate-registry "$reg" "$FM_SNAPSHOT_REGISTRY_LINES" \
     "$FM_SNAPSHOT_REGISTRY_BYTES" "$FM_SNAPSHOT_REGISTRY_RECORDS" "$reg" "$SNAPSHOT_NOW" \
-    "$parse_filter" "$output_filter" 2>/dev/null)
+    "$parse_filter" "$output_filter" "$LOCAL_ROUTE_UNVERIFIED_REASON" 2>/dev/null)
   rc=$?
   if [ "$rc" -eq 0 ] && printf '%s' "$out" | jq -e '
     .available == true and (.records | type) == "array"
@@ -1890,9 +1894,10 @@ FM_SECONDMATE_DURABLE_JQ_DEFS='
      (.omitted[] | select(.surface == $surface) | .count)] | max;
   def inventory_count($gap; $rows):
     if $gap > 0 then null else ($rows | length) end;
-  def retain_durable_inventory:
+  def retain_durable_inventory($backlog_readable):
     .current.reason as $reason
-    | inventory_gap("decisions_open") as $decisions_gap
+    | (inventory_gap("decisions_open")
+       + ([.decisions_open[] | select(.source == "backlog" and .verb == "captain-hold")] | length)) as $decisions_total
     | (inventory_gap("holds") + ([.holds[] | select(.source == "backlog")] | length)) as $holds_total
     | (inventory_gap("queued") + (.queued | length)) as $queued_total
     | .current.state = "unknown"
@@ -1900,14 +1905,15 @@ FM_SECONDMATE_DURABLE_JQ_DEFS='
                           or .kind == "orphan_in_flight" then . else null end)
     | .reconcile_inventory = null | .contradiction = false
     | .active_children = [] | .endpoints = []
-    | .decisions_open |= map(select(.source == "backlog" and .verb == "captain-hold"))
-    | .queued |= map(select(.hold_bucket != null
+    | .decisions_open |= map(select($backlog_readable and .source == "backlog" and .verb == "captain-hold"))
+    | .queued |= map(select($backlog_readable and (.hold_bucket != null
         or (has("hold_kind") and .hold_kind == null)
-        or (has("hold_reason") and .hold_reason == null)))
+        or (has("hold_reason") and .hold_reason == null))))
     | ([(.queued[].id, .decisions_open[].id) | select(length <= 120 and (test("[[:space:]]") | not))]
        | unique) as $durable_ids
     | .holds |= map(select(.source == "backlog" and (.id as $id | $durable_ids | index($id) != null)))
     | . as $inventory
+    | ($decisions_total - ($inventory.decisions_open | length)) as $decisions_gap
     | ($holds_total - ($inventory.holds | length)) as $holds_gap
     | ($queued_total - ($inventory.queued | length)) as $queued_gap
     | .counts += {active_children:0,endpoints:0,
@@ -1930,7 +1936,7 @@ FM_SECONDMATE_DURABLE_JQ_DEFS='
 secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
   local tasks_file=$1 output_file=$2 registry_file union_file records_file rows total_registered total shown truncated
   local row id home host remote registered registry_error task sampled_spawn_gen status_file status_observation_file event_raw event_note event_epoch event_age
-  local activity_scan activities decisions reconciliation provenance freshness reason summary_file summary_sampled summary_valid summary_invalidity terminal terminal_contradiction contradiction
+  local activity_scan activities decisions reconciliation provenance freshness reason summary_file summary_sampled summary_valid summary_invalidity summary_readable terminal terminal_contradiction contradiction
   local summary_source summary_age summary_observed summary_freshness cache_path collection_status collection_slot summary_index=0
   local summary_historical
   local seen_homes=''
@@ -1999,6 +2005,7 @@ secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
     summary_sampled=false
     summary_valid=false
     summary_historical=false
+    summary_readable=true
     if [ -z "$reason" ] && [ -z "$home" ]; then reason="no recorded secondmate home"; fi
     if [ -z "$reason" ]; then
       case "$home" in
@@ -2069,12 +2076,15 @@ secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
     if [ -z "$reason" ] || [ "$summary_historical" = true ]; then
       summary_sampled=true
       summary_valid=$(jq -r '.valid' "$summary_file")
-      if [ -z "$reason" ] && [ "$summary_valid" != true ]; then
+      if [ "$summary_valid" != true ]; then
         summary_invalidity=$(jq -r '.invalidity.kind // "unknown"' "$summary_file")
         case "$summary_invalidity" in
           child_current_unavailable|orphan_in_flight|unowned_current|terminal_in_flight) : ;;
-          *) reason="structured home state invalid" ;;
+          *) summary_readable=false ;;
         esac
+      fi
+      if [ "$summary_historical" = false ] && [ "$summary_readable" = false ]; then
+        reason="structured home state invalid"
       fi
     fi
 
@@ -2097,7 +2107,7 @@ secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
       if printf '%s' "$terminal" | jq -e '.contradiction == true' >/dev/null; then contradiction=true; fi
       jq -n \
         --arg id "$id" --arg home "$home" --arg host "$host" --argjson remote "$remote" --arg observed "$summary_observed" \
-        --arg reason "$reason" --argjson summary_historical "$summary_historical" \
+        --arg reason "$reason" --argjson summary_historical "$summary_historical" --argjson summary_readable "$summary_readable" \
         --arg summary_source "$summary_source" --arg summary_freshness "$summary_freshness" --argjson summary_age "$summary_age" \
         --arg spawn_gen "$sampled_spawn_gen" \
         --argjson registered "$registered" --slurpfile summary "$summary_file" --argjson summary_valid "$summary_valid" --argjson decisions "$decisions" \
@@ -2108,7 +2118,8 @@ secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
         |
         {id:$id,home:$home,host:($host | if . == "" then null else . end),remote:$remote,registered:$registered,
          spawn_gen:($spawn_gen | if . == "" then null else . end),
-         current:{state:$summary.state,reason:(if $summary_historical then $reason elif $summary_valid then null else "structured home state invalid: " + ($summary.reason // "unknown reason") end)},invalidity:$summary.invalidity,
+         current:{state:$summary.state,reason:(if $summary_historical and $summary_readable then $reason
+           elif $summary_valid then null else "structured home state invalid: " + ($summary.reason // "unknown reason") end)},invalidity:$summary.invalidity,
          reconcile_inventory:$summary.invalidity,
          provenance:{selected:"structured-home",structured_home:$home,summary_source:$summary_source,summary_valid:$summary_valid,
            trust:(if $summary_valid then "complete" else "partial-structured" end),parent_event_role:"historical-only"},
@@ -2118,7 +2129,7 @@ secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
          landed:$summary.landed,endpoints:$summary.endpoints,counts:$summary.counts,omitted:$summary.omitted,
          parent_event:{raw:$event_raw,note:$event_note,age_seconds:$event_age,open_activities:$activities,open_decisions:$decisions,activity_scan:$activity_scan,reconciliation:$reconciliation},
          terminal_evidence:$terminal,contradiction:$contradiction}
-        | if $summary_historical then retain_durable_inventory else . end' >> "$records_file" || return 1
+        | if $summary_historical then retain_durable_inventory($summary_readable) else . end' >> "$records_file" || return 1
     else
       if [ -n "$event_raw" ]; then
         provenance='parent-event-fallback'
@@ -2127,7 +2138,11 @@ secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
         provenance=unknown
         freshness=unknown
       fi
-      if [ -n "$event_raw" ]; then
+      if [ "$registry_error" = "$LOCAL_ROUTE_UNVERIFIED_REASON" ] \
+        || { [ "$summary_source" = local-ledger ] && [ "$summary_sampled" = false ]; }; then
+        terminal=$(jq -n --arg observed "$SNAPSHOT_NOW" --arg reason "$reason" \
+          '{provenance:"parent-direct-report-terminal",trust:"untrusted-supplement",captured:false,observed_at:$observed,freshness:"not-collected",reason:$reason,lines:0,bytes:0,event_note_seen:false,contradiction:false}')
+      elif [ -n "$event_raw" ]; then
         terminal=$(terminal_evidence_json "$task" "$event_note" false)
       else
         terminal=$(jq -n --arg observed "$SNAPSHOT_NOW" \
@@ -2207,7 +2222,7 @@ snapshot_revalidate_secondmates() {  # <tasks-file> [secondmate-current-file]
             | .freshness += {status:"unknown",age_seconds:null}
             | . + {invalidity:null,decisions_open:[],holds:[],queued:[],landed:[],counts:{},omitted:[]}
           else . end
-        | retain_durable_inventory
+        | retain_durable_inventory(true)
         | .parent_event = {raw:"",note:"",age_seconds:null,open_activities:[],
                            open_decisions:[],activity_scan:$no_activities}
         | if .provenance.selected == "parent-event-fallback" then
