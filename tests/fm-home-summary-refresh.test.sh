@@ -51,6 +51,12 @@ case "${1:-}" in
   list-windows)
     [ "${FM_TEST_MATE_MISSING:-0}" = 0 ] || exit 0
     [ ! -e "${FM_TEST_MATE_TTY_CLOSE_WINDOW_MARK:-}" ] || exit 0
+    if [ -z "${FM_CREW_STATE_META_OVERRIDE:-}" ] && [ -e "${FM_TEST_MATE_EMPTY_PS_MARK:-}" ]; then
+      case "$FM_TEST_MATE_WINDOW_AFTER_EMPTY_PS" in
+        closed) exit 0 ;;
+        unverified) printf 'no current client\n' >&2; exit 1 ;;
+      esac
+    fi
     {
       printf '@2 fmtest:fm-ledger-task\n'
       if [ -n "${FM_TEST_MATE_COMMAND:-}" ]; then printf '@1 fmtest:fm-local-mate\n'; fi
@@ -95,6 +101,10 @@ SH
 cat > "$FAKEBIN/ps" <<'SH'
 #!/usr/bin/env bash
 if [ "$1 ${2:-}" = '-t fm-local-fixture' ] || [ "$1 ${2:-}" = '-t fm-local-shell' ]; then
+  if [ -z "${FM_CREW_STATE_META_OVERRIDE:-}" ] && [ -n "${FM_TEST_MATE_EMPTY_PS_MARK:-}" ]; then
+    : > "$FM_TEST_MATE_EMPTY_PS_MARK"
+    exit 0
+  fi
   if [ -n "${FM_TEST_MATE_PS_MARK:-}" ]; then touch "$FM_TEST_MATE_PS_MARK"; fi
   if [ -n "${FM_TEST_MATE_SPLIT_AFTER_PS_MARK:-}" ]; then touch "$FM_TEST_MATE_SPLIT_AFTER_PS_MARK"; fi
   if { [ -n "${FM_CREW_STATE_META_OVERRIDE:-}" ] || [ "${FM_TEST_MATE_RELAUNCH_DIRECT:-0}" = 1 ]; } \
@@ -723,6 +733,23 @@ FM_TEST_MATE_PID=1000 FM_TEST_MATE_SPLIT_AFTER_PS_MARK="$TMP_ROOT/parent-split-a
 jq -e '(.valid | not) and any(.endpoints[]; .id == "local-mate" and .state == "unknown"
   and .endpoint.exists == true and .endpoint.agent_alive == "unknown")' "$LOCAL_PARENT/state/home-summary.json" >/dev/null \
   || fail "the parent summary published liveness from before the window split"
+
+for outcome in closed unverified; do
+  case "$outcome" in
+    closed) expected_exists=false; expected_agent=dead; expected_detail='backend target gone: fmtest:fm-local-mate' ;;
+    unverified) expected_exists=null; expected_agent=unknown; expected_detail='backend unreachable (tmux endpoint state unverified)' ;;
+  esac
+  mate_state=$(FM_TEST_MATE_WINDOW_AFTER_EMPTY_PS="$outcome" \
+    FM_TEST_MATE_EMPTY_PS_MARK="$TMP_ROOT/direct-empty-ps-$outcome" read_local_mate)
+  [ -e "$TMP_ROOT/direct-empty-ps-$outcome" ] || fail "the standalone reader skipped the empty foreground probe"
+  [ "$mate_state" = "state: unknown · source: none · $expected_detail" ] \
+    || fail "the standalone reader retained stale presence after a $outcome window check"
+  FM_TEST_MATE_WINDOW_AFTER_EMPTY_PS="$outcome" FM_TEST_MATE_EMPTY_PS_MARK="$TMP_ROOT/fleet-empty-ps-$outcome" \
+    local_parent_snapshot | jq -e --argjson exists "$expected_exists" --arg agent "$expected_agent" '
+      any(.tasks[]; .id == "local-mate" and .endpoint.exists == $exists and .endpoint.agent_alive == $agent)
+    ' >/dev/null || fail "Fleet retained stale presence after a $outcome window check"
+  [ -e "$TMP_ROOT/fleet-empty-ps-$outcome" ] || fail "Fleet skipped the empty foreground probe"
+done
 
 printf 'working [key=fixture]: child work started\n' > "$LOCAL_PARENT/state/local-mate.status"
 LOCAL_HERDR_BIN="$TMP_ROOT/herdr-bin"
@@ -1575,15 +1602,17 @@ exec cat "$FM_TEST_REMOTE_SUMMARY"
 SH
 chmod +x "$TMP_ROOT/sshbin/ledger-ssh"
 for expected_source in remote-ledger remote-ledger-cache; do
-  PATH="$FAKEBIN:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$REMOTE_HOME" \
-    FM_SSH_BIN="$TMP_ROOT/sshbin/ledger-ssh" FM_TEST_REMOTE_SUMMARY="$remote_summary" \
-    FM_SNAPSHOT_NOW="$NOW_TWO" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_TWO" \
-    FM_SNAPSHOT_REGISTRY_BYTES="$((remote_registry_bytes + 1))" "$SNAPSHOT" --json \
-    | jq -e --arg source "$expected_source" '
-        (.secondmate_current.registry.reasons | index("byte_limit") != null)
-        and any(.secondmate_current.records[]; .id == "rsm" and .remote
-          and .current.state == "no_active_work" and .provenance.summary_source == $source)
-      ' >/dev/null || fail "registry byte limit excluded the complete route from $expected_source"
+  for registry_limit in "$remote_registry_bytes" "$((remote_registry_bytes + 1))"; do
+    PATH="$FAKEBIN:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$REMOTE_HOME" \
+      FM_SSH_BIN="$TMP_ROOT/sshbin/ledger-ssh" FM_TEST_REMOTE_SUMMARY="$remote_summary" \
+      FM_SNAPSHOT_NOW="$NOW_TWO" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_TWO" \
+      FM_SNAPSHOT_REGISTRY_BYTES="$registry_limit" "$SNAPSHOT" --json \
+      | jq -e --arg source "$expected_source" '
+          (.secondmate_current.registry.reasons | index("byte_limit") != null)
+          and any(.secondmate_current.records[]; .id == "rsm" and .remote
+            and .current.state == "no_active_work" and .provenance.summary_source == $source)
+        ' >/dev/null || fail "registry byte limit $registry_limit excluded the complete route from $expected_source"
+  done
   if [ "$expected_source" = remote-ledger ]; then rm "$remote_summary"; fi
 done
 pass "a complete remote route retains collection and cache eligibility"

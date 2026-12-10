@@ -564,14 +564,12 @@ fm_backend_tmux_observed_agent_state() {  # <target> [<expected-harness> <canoni
   if [ "$verdict" != alive ] && [ "$shell_seen" -eq 1 ] && [ "$other_seen" -eq 0 ]; then
     verdict=dead
   fi
-  if [ "$verdict" != present ]; then
-    current_panes=$(fm_backend_tmux_window_panes "$target") || lookup_rc=$?
-    case "$lookup_rc" in
-      0) [ "$current_panes" = "$pane" ] || verdict=present ;;
-      1) verdict=missing ;;
-      *) verdict=unverified ;;
-    esac
-  fi
+  current_panes=$(fm_backend_tmux_window_panes "$target") || lookup_rc=$?
+  case "$lookup_rc" in
+    0) [ "$current_panes" = "$pane" ] || verdict=present ;;
+    1) verdict=missing ;;
+    *) verdict=unverified ;;
+  esac
   printf '%s' "$verdict"
 }
 

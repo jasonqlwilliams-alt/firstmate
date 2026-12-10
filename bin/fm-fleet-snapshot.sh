@@ -701,6 +701,7 @@ prefetch_task_observations() {  # <meta> <id>
           dead) presence_rc=0; agent_alive=dead ;;
           present) presence_rc=0 ;;
           missing) presence_rc=1; agent_alive=dead ;;
+          unverified) presence_rc=2 ;;
           *) if [ "$backend" = herdr ]; then presence_rc=2; fi ;;
         esac
       else
@@ -1391,7 +1392,11 @@ registry_secondmates_json() {
     byte_truncated=false
     if [ "$bytes" -gt "$max_bytes" ]; then
       byte_truncated=true
-      content=$(printf "%s" "$content" | LC_ALL=C head -c "$max_bytes")
+      content=$(
+        LC_ALL=C
+        printf "%s\036" "${content%?}"
+      )
+      content=${content%$'\036'}
       complete=${content%$'\n'*}
       if [ "$complete" != "$content" ]; then
         content=$complete
@@ -1882,7 +1887,8 @@ FM_SECONDMATE_DURABLE_JQ_DEFS='
     | .queued |= map(select(.hold_bucket != null
         or (has("hold_kind") and .hold_kind == null)
         or (has("hold_reason") and .hold_reason == null)))
-    | ([(.queued[].id, .decisions_open[].id) | select(length <= 120)] | unique) as $durable_ids
+    | ([(.queued[].id, .decisions_open[].id) | select(length <= 120 and (test("[[:space:]]") | not))]
+       | unique) as $durable_ids
     | .holds |= map(select(.source == "backlog" and (.id as $id | $durable_ids | index($id) != null)))
     | . as $inventory
     | ($holds_total - ($inventory.holds | length)) as $holds_gap
