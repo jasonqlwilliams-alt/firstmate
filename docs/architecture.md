@@ -121,6 +121,7 @@ The parent-status contract also required explicit keyed resolution for decisions
 Generated secondmate charters reject generic receipt or start acknowledgements, key only supervisor-actionable material phase reports, and close an opened phase with a same-key later state or `resolved` event, while the structured home remains authoritative even if that closure is missing.
 Cross-home reads validate the seeded identity and operational-directory boundaries without reviving a parent event as current work; `bin/fm-fleet-snapshot.sh`'s header owns collection, cache selection, unreadable-home behavior, and which incomplete homes retain trustworthy structured surfaces or report unknown current state.
 Home-summary publication uses the local secondmate state reconciled by [the crew-state command](../bin/fm-crew-state.sh).
+Raw secondmate launches record the generic `exec` harness, which leaves liveness unverified for this local ledger read.
 A bounded direct-report terminal tail can help diagnose a mismatch by showing that historical parent wording is still visible, but it is untrusted supplemental evidence because scrollback, prompts, copied output, idle shells, and agent prose are not durable state.
 The snapshot strips control sequences, retains only capture metadata and literal event-corroboration flags, and never lets terminal evidence override a valid structured classification.
 Live GitHub enrichment exists only behind the bearings `--include-prs` opt-in.

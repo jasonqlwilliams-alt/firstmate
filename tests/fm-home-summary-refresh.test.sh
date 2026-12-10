@@ -345,6 +345,24 @@ printf '%s\0' /fixture/codex-aarch64-apple-darwin-helper > "$LOCAL_PROC/1008/cmd
 FM_TEST_MATE_PID=1008 publish_local_parent codex-aarch64-a "$NOW_TWO" "$EPOCH_TWO" \
   || fail "tmux parent refresh with a similarly named process did not publish"
 assert_local_parent_unverified "tmux process with truncated Codex name and unrelated argv0"
+while read -r harness command verdict; do
+  fm_test_record_proc "$LOCAL_PROC" 1010 "${command##*/}" "$LOCAL_MATE"
+  printf '%s\0' "$command" > "$LOCAL_PROC/1010/cmdline"
+  FM_TEST_META_HARNESS="$harness" record_local_mate "worktree=$LOCAL_MATE"
+  FM_TEST_MATE_PID=1010 publish_local_parent "${command##*/}" "$NOW_TWO" "$EPOCH_TWO" \
+    || fail "parent refresh with $command did not publish"
+  if [ "$verdict" = valid ]; then
+    assert_local_parent_current
+  else
+    assert_local_parent_unverified "$command registered as $harness"
+  fi
+done <<'CASES'
+claude claude valid
+claude /fixture/.local/share/claude/versions/2.1.220 valid
+claude claude-helper unknown
+opencode opencode valid
+opencode opencode-helper unknown
+CASES
 for backend in tmux herdr; do
   probe_path=$PATH
   for profile in pi pi-signed; do
