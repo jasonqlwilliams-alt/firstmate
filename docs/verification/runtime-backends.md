@@ -80,9 +80,9 @@ fm_backend_agent_state tmux museliv:zsh
 alive
 ```
 
-`#{pane_current_command}` and foreground `ps -o comm=` read different name fields, but which one preserves executable identity is platform-dependent.
-On macOS the pane command reflected the rewritable title while the full install path could survive in `ps -o comm=`; in the Linux portable regression those roles reversed for the version-named native executable, with the identifying path retained in argv[0].
-The classifier therefore accepts a harness basename first, then an exact harness path component in the full executable path, then the same component in argv[0], without depending on which field carries it on a given platform.
+On macOS the pane command reflected the rewritable title while the full install path could survive in `ps -o comm=`.
+In the Linux portable regression the version-named native executable retained the identifying path in argv[0].
+The [tmux liveness probe](../tmux-backend.md#agent-liveness-probe) owns how those sources contribute to the verdict.
 
 The portable regression is CI-enforced.
 The real-harness drift guard spends no model tokens, so under the policy in `.agents/skills/firstmate-coding-guidelines/SKILL.md` it runs by default wherever tmux is installed and reports a capability skip elsewhere; `FM_HARNESS_LIVENESS_DRIFT=1` additionally turns an absent tool into a failure.
@@ -675,8 +675,8 @@ ok - a restored layout keeps pane ids but changes the worker terminal identity
 The guarded lab closes and recreates a named session to recycle exact pane ids, then separately checks normal layout restoration after a guarded stop.
 The test uses inert processes and verifies the running default session at teardown.
 The portable fixture in [`tests/fm-daemon.test.sh`](../../tests/fm-daemon.test.sh#L2621) exercises supervisor delivery when a stale worker record claims the same pane id, then checks that a literal `fm-peek.sh` selector for that id refuses access through the worker's binding.
-The fixture in [`tests/fm-backup-helm.test.sh`](../../tests/fm-backup-helm.test.sh#L474) exercises arming and completing a Herdr handover at a supervisor pane claimed by a dead worker's record.
-The fixture in [`tests/fm-secondmate-harness.test.sh`](../../tests/fm-secondmate-harness.test.sh#L467) checks that a fresh local secondmate can launch at a recycled pane id while the old worker record is still present.
+The `test_herdr_handover_at_reused_pane` case in [`tests/fm-backup-helm.test.sh`](../../tests/fm-backup-helm.test.sh) exercises arming and completing a Herdr handover at a supervisor pane claimed by a dead worker's record.
+The `test_herdr_secondmate_launch_at_reused_pane` case in [`tests/fm-secondmate-harness.test.sh`](../../tests/fm-secondmate-harness.test.sh) checks that a fresh local secondmate can launch at a recycled pane id while the old worker record is still present.
 
 ### Lab-context session refusal and durable tripwire breaches
 
@@ -1213,7 +1213,7 @@ Herdr is one of the two backends whose recovery-grade agent-state classifier the
 tests/fm-control-herdr-smoke.test.sh
 ```
 
-Observed output, refreshed 2026-09-10 on Herdr 0.9.0 after the stale-registration fix (the two stale-registration lines are recorded under "Stale agent registration" below):
+Output from the previous fixture, recorded 2026-09-10 on Herdr 0.9.0:
 
 ```text
 ok - real herdr: exit on a pane with no registered agent is idempotent success
@@ -1228,8 +1228,13 @@ ok - real herdr: a stale registration no longer blocks relaunch, and the endpoin
 ok - real herdr: an agent that does not stop fails closed instead of being reported as stopped
 ```
 
-The registry read through `herdr pane report-agent` is the same source `fm_backend_herdr_agent_state` classifies, and since 2026-09-10 that registration counts as an agent only while `pane process-info` shows a harness process behind it, so the guard backs the registration with a real process named like a harness (a symlink to `sleep`) and then stops that process, with no real harness launched.
-That command is the guard that refreshes this record; run it after every Herdr upgrade rather than trusting the version above.
+The current smoke test prints a fixture frame representing an empty Claude composer before launching a compiled `claude` stand-in so the interrupt exercises the composer guard.
+It verifies the stand-in by reading the foreground PID from Herdr and checking the arguments of that PID with `ps`.
+The stand-in runs within a nested foreground shell so Herdr's top-level prompt cleanup cannot race the fixture.
+The test stops the stand-in, reports an idle registration over the shell-only pane, and checks the stale verdict. [Herdr liveness contract](../herdr-backend.md#restart-and-liveness-behavior)
+The named lab starts panes with the Codex stand-in first on `PATH` and uses a Bash wrapper that bypasses user startup files, clears inherited prompt hooks, and disables history-file access.
+Each missing-pane relaunch checks a fresh marker from the stand-in to verify executable selection in the recreated pane.
+Rerun the smoke test after each Herdr upgrade to refresh this record.
 
 For Pi on Herdr 0.9.0, `herdr agent get` reflects whether the agent process remains live; its registration does not persist merely because the pane and parent shell do.
 A Pi launched as a child of the pane shell (not via `exec`) that then `/quit`s or is SIGKILL'd leaves the pane and shell in place, and `agent get` returns `agent_not_found`.
@@ -1333,7 +1338,7 @@ The registration is still present after the wait, and Herdr's own `pane report-a
 
 Two vendor facts the fix rests on, both read from the outputs above and from `fm_backend_herdr_pane_process_state`'s `pane process-info` parse:
 
-- Pi's process presents with kernel name `node` and argv0 `pi` (its foreground group also carries Pi's child `node` helpers with argv0 such as `npm view ... version`), so a running Pi is attributed by argv[0] exactly as the tmux probe attributes it; a symlink named `claude` to `sleep` presents as name `sleep`, argv0 `claude`.
+- Pi's process presents with kernel name `node` and argv0 `pi` (its foreground group also carries Pi's child `node` helpers with argv0 such as `npm view ... version`), so a running Pi is attributed by argv[0] exactly as the tmux probe attributes it.
 - Herdr creates the record with its own placeholder `agent_status` of `unknown` the moment it notices Pi, before Pi's extension reports `idle`; that transient reads `unknown` in the pane classifier as it always did, and only a lifecycle status is subject to the process-level proof.
 
 Subcommand presence below the 0.9.0 measurement, checked 2026-09-10 on macOS aarch64 against the pinned upstream release clients fetched from `https://github.com/ogulcancelik/herdr/releases/download/v<version>/herdr-macos-aarch64`:
@@ -1368,7 +1373,7 @@ ok - real herdr 0.9.0 + pi 0.85.1: a running registered pi classifies alive at p
 ok - real herdr 0.9.0 + pi 0.85.1: the registration left behind by a quit pi reads stale-agent and recovers as dead
 ```
 
-`tests/fm-control-herdr-smoke.test.sh` proves the same shape through the control plane with no harness launched (the two `stale` lines under "Agent lifecycle control" above): a registration over a real agent-named process reads `alive`, stopping that process makes the pane read `stale-agent` and recover as `dead` while `agent get` still reports the record, `exit` then reports `already-stopped`, and `--relaunch` reuses the same endpoint with the local copy intact.
+The [agent lifecycle control smoke test](#agent-lifecycle-control) exercises stale registration through exit and relaunch using a stand-in.
 `tests/fm-backend-herdr.test.sh` pins the logic portably with canned `process-info` bodies over real processes, driving the signals apart: the identical shell-only foreground reads `stale-agent` for a childless shell and `live` when an agent-named process is still a descendant of that shell, a `working`, `done`, or `blocked` record over a shell-only pane reads the same as `idle`, an unreadable process view reads `unknown` and refuses husk closing, a transient prompt helper beside the shell settles into `stale-agent` on the next shell-only sample while a foreground that never settles within the bound still reads `live`, and `busy_state` verifies a `working` record before reporting busy.
 `tests/fm-crew-state.test.sh` pins the recovery classifier: a stale registration over a shell-only pane reports agent gone rather than alive or unreachable, and a stale `working` record never reports the pane working.
 A stale-registration pane is never a husk: create, reclaim, presentation recovery, and session cleanup keep refusing it, and only recovery reuses it.

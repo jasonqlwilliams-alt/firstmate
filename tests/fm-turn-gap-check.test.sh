@@ -453,7 +453,7 @@ SH
 }
 
 start_fixture_process() {
-  local gate=$1 attempt
+  local gate=$1
   shift
   rm -f "$gate.ready"
   (
@@ -461,9 +461,10 @@ start_fixture_process() {
     exec env -u FM_HOME -u FM_ROOT_OVERRIDE -u FM_STATE_OVERRIDE \
       WATCHER_GATE="$gate" WATCHER_READY="$gate.ready" "$@"
   ) &
+  # shellcheck disable=SC2031 # Capture the background job started immediately above in this shell.
   WATCHER_PID=$!
   PIDS+=("$WATCHER_PID")
-  for attempt in 1 2 3 4 5 6 7 8 9 10; do
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
     [ ! -f "$gate.ready" ] || break
     sleep 0.1
   done
@@ -493,6 +494,7 @@ test_current_supervision() {
   cwd=$PWD
   cd "$dir/home" || fail "could not enter the watcher fixture directory"
   sleep 300 &
+  # shellcheck disable=SC2031 # Capture the background job started immediately above in this shell.
   pid=$!
   PIDS+=("$pid")
   record_live_lock "$lock" "$pid"
@@ -635,6 +637,7 @@ test_away_daemon() {
   start_turn "$dir" 120
   touch "$dir/home/state/.afk"
   sleep 300 &
+  # shellcheck disable=SC2031 # Capture the background job started immediately above in this shell.
   pid=$!
   PIDS+=("$pid")
   record_live_lock "$dir/home/state/.supervise-daemon.lock" "$pid"

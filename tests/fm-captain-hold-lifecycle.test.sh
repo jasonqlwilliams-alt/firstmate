@@ -2261,7 +2261,7 @@ test_board_answer_reaches_the_keyed_answer_intake() {
   local home sid stub cap out queue show
   fm_test_require_lavish_codec "captain hold intake from a clipped Lavish capture" || return 0
   home=$(make_home board-channel)
-  sid=lavish-b0a4d0000000f1e2
+  sid='lavish-b0a4d0000000f1e2'
   fm_test_track_procevent_home "$home" "$home/procevent-claims"
 
   run_captain "$home" hold sample-board-call --title "Choose the sample board route" \

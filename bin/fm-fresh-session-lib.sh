@@ -217,6 +217,7 @@ fm_fresh_handoff_snapshot() {  # <state> <data> <backlog-backend>; no wake ackno
   local queue="$1/.wake-queue" queue_lock="$1/.wake-queue.lock" queue_timeout=${FM_STATUS_PRESENTATION_LOCK_TIMEOUT:-10}
   printf '\n## Backlog and holds\n\n' || return 1
   if [ "$backend" != markdown ]; then
+    # shellcheck disable=SC2031 # The launch-identity probe sources backend defaults in its own subshell.
     fm_fresh_backlog_config_safe "$FM_HOME" || return 1
     printf 'Source: %s backlog via fm-tasks-axi.sh\n\n' "$backend" || return 1
     rows=$(TASKS_AXI_BACKEND="$backend" fm_run_timed 15 "$SCRIPT_DIR/fm-tasks-axi.sh" list --limit 100000 \

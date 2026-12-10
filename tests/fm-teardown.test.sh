@@ -1627,8 +1627,8 @@ test_lsof_error_never_clears_index_lock() {
 }
 
 test_worktree_safety_refusal_cancels_close() {
-  local mode=$1 case_dir rc=0 lock
-  case_dir=$(make_case "worktree-safety-refusal-$mode")
+  local fixture_mode=$1 case_dir rc=0 lock
+  case_dir=$(make_case "worktree-safety-refusal-$fixture_mode")
   write_meta "$case_dir" no-mistakes ship
   wt_commit_file "$case_dir" feature.txt landed "landed work"
   git -C "$case_dir/wt" push -q origin fm/task-x1
@@ -1650,7 +1650,7 @@ test_worktree_safety_refusal_cancels_close() {
 if [ "${1:-}" = return ]; then touch "$FM_TEST_RETURN_LOG"; fi
 SH
   chmod +x "$case_dir/fakebin/treehouse"
-  if [ "$mode" = stale ]; then
+  if [ "$fixture_mode" = stale ]; then
     add_git_status_lock_failure "$case_dir"
     lock=$(git_index_lock_path "$case_dir/wt")
     touch -t 200001010000 "$lock"
@@ -1659,8 +1659,8 @@ SH
   FM_STALE_WORKTREE_LOCK_RETRY_WAIT_SECS=0 FM_STALE_WORKTREE_LOCK_AGE_SECS=1 \
     run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
 
-  expect_code 1 "$rc" "worktree safety ($mode) should refuse dirty work"
-  if [ "$mode" = stale ]; then
+  expect_code 1 "$rc" "worktree safety ($fixture_mode) should refuse dirty work"
+  if [ "$fixture_mode" = stale ]; then
     assert_grep 'removed provably-stale git lock' "$case_dir/stderr" 'teardown did not report clearing the stale lock'
     assert_absent "$lock" 'teardown left the stale lock in place'
   fi
@@ -1670,7 +1670,7 @@ SH
   [ "$(git -C "$case_dir/wt" symbolic-ref --short HEAD)" = fm/task-x1 ] || fail 'safety refusal changed the checkout'
   assert_pending_close_replay_preserves_task "$case_dir" task-x1 "$case_dir/home" \
     || fail 'startup replay changed the task after a safety refusal'
-  pass "worktree safety refusal preserves dirty work and cancels the pending close ($mode)"
+  pass "worktree safety refusal preserves dirty work and cancels the pending close ($fixture_mode)"
 }
 
 test_non_linked_index_lock_path_is_checked_from_worktree() {
@@ -4110,11 +4110,11 @@ test_reparented_teardown_preserves_original_caller() (
     printf 'skip: reparented caller fixture requires Linux\n'
     return 0
   fi
-  local mode=$1 case_dir leak_pid rc=0 i lock retries=1 copy task_branch hook parent
+  local fixture_mode=$1 case_dir leak_pid rc=0 i lock retries=1 copy task_branch hook parent
   local backlog_case=0 prior_close=${2:-none} prior_gen replay_data
   local -a teardown_args=()
-  case_dir=$(make_case "reparented-teardown-$mode-$prior_close")
-  if [[ "$mode" == child* ]]; then
+  case_dir=$(make_case "reparented-teardown-$fixture_mode-$prior_close")
+  if [[ "$fixture_mode" == child* ]]; then
     write_meta "$case_dir" local-only secondmate
     configure_secondmate_with_tmux_children "$case_dir"
     seed_descendant_close_for_replay "$case_dir/secondmate-home" child-a || fail 'could not stage the descendant close'
@@ -4124,7 +4124,7 @@ test_reparented_teardown_preserves_original_caller() (
     teardown_args=(--force)
   else
     write_meta "$case_dir" no-mistakes ship
-    case "$mode" in
+    case "$fixture_mode" in
       inside)
         printf '%s\n' manual > "$case_dir/config/backlog-backend"
         ;;
@@ -4134,11 +4134,11 @@ test_reparented_teardown_preserves_original_caller() (
         printf 'PR closure evidence\n' > "$case_dir/state/task-x1.pr-poll-closed"
         ;;
     esac
-    if [ "$mode" = retry ]; then
+    if [ "$fixture_mode" = retry ]; then
       write_legacy_meta "$case_dir" no-mistakes ship
       teardown_args=(--legacy-record)
     fi
-    if [ "$mode" = stale-edit ]; then
+    if [ "$fixture_mode" = stale-edit ]; then
       wt_commit_file "$case_dir" feature.txt landed
     fi
     land_shippable_commit "$case_dir"
@@ -4170,9 +4170,9 @@ test_reparented_teardown_preserves_original_caller() (
   mkdir -p "${hook%/*}"
   printf 'configured hook\n' > "$hook"
   lock=$(git_index_lock_path "$copy")
-  case "$mode" in stale|stale-edit) retries=0 ;; esac
+  case "$fixture_mode" in stale|stale-edit) retries=0 ;; esac
   mkfifo "$case_dir/result" || fail 'reparented teardown: could not create result pipe'
-  if [ "$mode" = hidden ]; then
+  if [ "$fixture_mode" = hidden ]; then
     configure_teardown_ancestry_ps "$case_dir"
   fi
 
@@ -4268,23 +4268,23 @@ SH
   [ -f "$case_dir/ready" ] || fail 'reparented teardown: leak did not start'
 
   (
-    if [ "$mode" = inside ] || [ "$mode" = inside-backlog ] || [ "$mode" = hidden ] || [ "$mode" = before-start ]; then
+    if [ "$fixture_mode" = inside ] || [ "$fixture_mode" = inside-backlog ] || [ "$fixture_mode" = hidden ] || [ "$fixture_mode" = before-start ]; then
       cd "$copy" || exit 1
     fi
-    if [ "$mode" = inside ]; then
+    if [ "$fixture_mode" = inside ]; then
       FM_FAKE_AXI_STATUS=$(parked_axi_status_toon "$task_branch" "$(git rev-parse HEAD)")
       export FM_FAKE_AXI_STATUS FM_FAKE_NM_ABORT_LOG="$case_dir/nm-abort.log"
     fi
     exec 3<>"$case_dir/result"
     export FM_TEST_REAP_CALLER=$BASHPID FM_TEST_REAP_LEAK=$leak_pid FM_TEST_REPARENT_DIR="$case_dir"
-    export FM_TEST_REPARENT_MODE=$mode FM_TEST_REPARENT_LOCK=$lock
+    export FM_TEST_REPARENT_MODE=$fixture_mode FM_TEST_REPARENT_LOCK=$lock
     (
       cd "$case_dir" || exit 1
       # shellcheck disable=SC2031 # This fixture exports its own wrapper PID.
       export FM_TEST_REAP_WRAPPER=$BASHPID FM_TEST_HIDDEN_ANCESTOR=$BASHPID
       (
         export FM_TEST_REAP_RUNNER=$BASHPID
-        if [ "$mode" = before-start ]; then
+        if [ "$fixture_mode" = before-start ]; then
           for ((i=0; i<100; i++)); do
             parent=$(ps -o ppid= -p "$FM_TEST_REAP_RUNNER")
             parent=${parent//[[:space:]]/}
@@ -4299,7 +4299,7 @@ SH
         : > "$case_dir/finished"
         printf '%s\n' "$rc" >&3
       ) &
-      [ "$mode" != before-start ] || exit 0
+      [ "$fixture_mode" != before-start ] || exit 0
       for ((i=0; i<300; i++)); do
         if [ -f "$case_dir/release" ] || [ -f "$case_dir/term" ] || [ -f "$case_dir/finished" ]; then
           exit 0
@@ -4308,14 +4308,14 @@ SH
       done
       exit 1
     ) || exit 1
-    if [ "$mode" = retry ] || [ "$retries" -eq 0 ] || [[ "$mode" == child* ]]; then
+    if [ "$fixture_mode" = retry ] || [ "$retries" -eq 0 ] || [[ "$fixture_mode" == child* ]]; then
       for ((i=0; i<100; i++)); do
         [ ! -f "$case_dir/move-caller" ] || break
         sleep 0.05
       done
       [ "$i" -lt 100 ] || exit 1
       cd "$copy" || exit 1
-      if [ "$mode" = stale-edit ] || [ "$mode" = child-error ]; then
+      if [ "$fixture_mode" = stale-edit ] || [ "$fixture_mode" = child-error ]; then
         printf 'caller edit\n' > feature.txt
       fi
       : > "$case_dir/caller-moved"
@@ -4325,13 +4325,13 @@ SH
     exit "$rc"
   ) > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
 
-  case "$mode" in
+  case "$fixture_mode" in
     inside|inside-backlog|hidden) ;;
     *) assert_present "$case_dir/reparented" 'reparented teardown: parent did not change' ;;
   esac
   assert_present "$case_dir/caller" 'reparented teardown: cleanup signalled the original caller'
   assert_absent "$case_dir/would-stop" 'Treehouse return would have stopped the original caller'
-  if [ "$mode" = hidden ] || [ "$mode" = before-start ]; then
+  if [ "$fixture_mode" = hidden ] || [ "$fixture_mode" = before-start ]; then
     expect_code 1 "$rc" 'reparented teardown: unknown startup ancestry should block cleanup'
     assert_present "$case_dir/state/task-x1.meta" 'reparented teardown: refusal retired task metadata'
     assert_absent "$case_dir/treehouse.log" 'reparented teardown: returned a copy with unknown startup ancestry'
@@ -4339,35 +4339,35 @@ SH
     kill -0 "$leak_pid" 2>/dev/null || fail 'reparented teardown: refusal came after killing the leak'
     assert_grep 'REFUSED: cannot verify teardown caller ancestry' "$case_dir/stderr" \
       'reparented teardown: refusal did not report ambiguous ancestry'
-    pass "cleanup refuses cwd matches with unknown startup ancestry ($mode)"
+    pass "cleanup refuses cwd matches with unknown startup ancestry ($fixture_mode)"
     return 0
   fi
-  if [ "$mode" = inside ] || [ "$mode" = inside-backlog ]; then
+  if [ "$fixture_mode" = inside ] || [ "$fixture_mode" = inside-backlog ]; then
     assert_absent "$case_dir/term" 'initial caller refusal let the reaper signal the leak'
     kill -0 "$leak_pid" 2>/dev/null || fail 'initial caller refusal came after killing the leak'
     assert_absent "$case_dir/nm-abort.log" 'initial caller refusal let teardown cancel a parked run'
-  elif [[ "$mode" != child* ]]; then
+  elif [[ "$fixture_mode" != child* ]]; then
     wait "$leak_pid" || fail 'reparented teardown: leak did not exit through its TERM handler'
     trap - EXIT
   fi
-  if [ "$mode" = outside ]; then
+  if [ "$fixture_mode" = outside ]; then
     expect_code 0 "$rc" 'reparented teardown: cleanup should return the copy with the caller outside'
     assert_present "$case_dir/treehouse.log" 'reparented teardown: did not return the copy'
     assert_absent "$case_dir/state/task-x1.meta" 'reparented teardown: cleanup left the task record'
     assert_absent "$hook" 'successful teardown left the task hook behind'
   else
-    if [[ "$mode" == child* ]]; then
+    if [[ "$fixture_mode" == child* ]]; then
       expect_code 5 "$rc" 'child teardown should propagate a caller refusal'
       assert_present "$case_dir/secondmate-home/state/child-a.meta" 'refusal retired the child task record'
       assert_pending_close_replay_preserves_task "$case_dir/secondmate-home" child-a || fail 'descendant replay did not preserve the return refusal'
-      if [ "$mode" = child-error ]; then
+      if [ "$fixture_mode" = child-error ]; then
         assert_grep 'treehouse: simulated child return error' "$case_dir/stderr" 'fallback fixture missed the non-lock return error'
         [ "$(cat "$copy/feature.txt")" = 'caller edit' ] || fail 'child fallback lost the caller edit'
       fi
     else
-      expect_code 1 "$rc" "reparented teardown ($mode): cleanup should refuse an in-copy caller"
+      expect_code 1 "$rc" "reparented teardown ($fixture_mode): cleanup should refuse an in-copy caller"
     fi
-    if [ "$mode" = stale-edit ]; then
+    if [ "$fixture_mode" = stale-edit ]; then
       assert_grep 'return aborted after stale-lock cleanup because safety checks failed' "$case_dir/stderr" 'missing safety refusal after the caller edit'
       [ "$(cat "$copy/feature.txt")" = 'caller edit' ] || fail 'reparented teardown: refusal lost the caller edit'
     else
@@ -4382,7 +4382,7 @@ SH
     [ "$(git -C "$copy" symbolic-ref --short HEAD)" = "$task_branch" ] \
       || fail 'reparented teardown: refusal detached the task branch'
     [ "$(cat "$hook")" = 'configured hook' ] || fail 'reparented teardown: refusal changed the task hook'
-    if [ "$mode" = inside ] || [ "$mode" = inside-backlog ]; then
+    if [ "$fixture_mode" = inside ] || [ "$fixture_mode" = inside-backlog ]; then
       assert_absent "$case_dir/treehouse.log" 'reparented teardown: invoked Treehouse despite an in-copy caller'
     else
       [ "$(cat "$case_dir/treehouse.log")" = return ] \
@@ -4402,7 +4402,7 @@ SH
         || fail 'caller refusal or startup replay changed the task record'
       [ "$(backlog_row_state "$case_dir")" = in_flight ] || fail 'startup replay closed a refused task'
     fi
-    if [ "$mode" = retry ]; then
+    if [ "$fixture_mode" = retry ]; then
       # shellcheck disable=SC2016 # The Treehouse stub expands its own third argument.
       printf '#!/usr/bin/env bash\ngit -C "$3" checkout --detach -q main\n' > "$case_dir/fakebin/treehouse"
       rm -f "$case_dir/fakebin/lsof"
@@ -4414,7 +4414,7 @@ SH
       fi
     fi
   fi
-  pass "cleanup protects its original caller after reparenting ($mode, prior close: $prior_close)"
+  pass "cleanup protects its original caller after reparenting ($fixture_mode, prior close: $prior_close)"
 )
 
 test_non_linux_skips_process_group_reap() (

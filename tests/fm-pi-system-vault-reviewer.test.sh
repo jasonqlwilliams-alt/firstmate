@@ -43,12 +43,7 @@ make_spawn_world() {
   wt="$case_dir/wt"
   launchlog="$case_dir/launch.log"
   fakebin=$(fm_test_make_spawn_fakebin "$case_dir/fake")
-  cat > "$fakebin/timeout" <<'SH'
-#!/usr/bin/env bash
-shift
-exec "$@"
-SH
-  chmod +x "$fakebin/timeout"
+  fm_test_fake_timeout "$fakebin"
   make_reviewer_pi "$fakebin"
   fm_test_spawn_home "$home" "$harness"
   fm_git_worktree "$proj" "$wt" "wt-$name"
@@ -246,7 +241,7 @@ test_spawn_applies_posture_defaults_and_flags() {
   out=$(run_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" \
     "$id" "$PROJ_DIR" --scout --harness pi --pi-posture system-vault-review)
   status=$?
-  expect_code 0 "$status" "review-only Pi scout should spawn"
+  expect_code 0 "$status" "review-only Pi scout should spawn ($out)"
   assert_contains "$out" "spawned $id harness=pi kind=scout" "spawn did not report the Pi scout"
   launch=$(cat "$LAUNCH_LOG")
   assert_contains "$launch" "--model '$PIN'" "launch omitted the pinned model"
@@ -276,7 +271,7 @@ test_normal_pi_scout_omits_review_posture() {
   out=$(run_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" \
     "$id" "$PROJ_DIR" --scout --harness pi --model "$PIN" --effort high)
   status=$?
-  expect_code 0 "$status" "ordinary Pi scout should still spawn"
+  expect_code 0 "$status" "ordinary Pi scout should still spawn ($out)"
   launch=$(cat "$LAUNCH_LOG")
   assert_contains "$launch" "--model '$PIN'" "ordinary launch omitted the requested model"
   assert_contains "$launch" "--thinking 'high'" "ordinary launch omitted requested thinking"
@@ -348,7 +343,7 @@ test_spawn_pi_signed_applies_posture() {
   out=$(run_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" \
     "$id" "$PROJ_DIR" --scout --harness pi-signed --pi-posture system-vault-review)
   status=$?
-  expect_code 0 "$status" "review-only pi-signed scout should spawn"
+  expect_code 0 "$status" "review-only pi-signed scout should spawn ($out)"
   assert_contains "$out" "spawned $id harness=pi-signed kind=scout" "spawn did not report the pi-signed scout"
   launch=$(cat "$LAUNCH_LOG")
   assert_contains "$launch" "--model '$PIN'" "pi-signed launch omitted the pinned model"

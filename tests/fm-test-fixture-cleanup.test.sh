@@ -193,7 +193,9 @@ test_fixture_registration_failure_rolls_back_root() {
 }
 
 start_suite_for_orphan_sweep() (
+  # shellcheck disable=SC2030 # Only the child suite uses this temporary directory.
   export TMPDIR="$1" FM_TEST_STALE_TREEHOUSE_DIR="${2:-}"
+  # shellcheck disable=SC2329 # Exported for the child suite to invoke.
   stat() {
     case "${!#}" in
       "$TMPDIR"/*) command stat "$@" ;;
@@ -267,6 +269,7 @@ test_orphan_sweep_continues_after_removal_failure() (
   mkdir "$stuck_dir" "$stale_dir"
   touch -t 202001010000 "$stuck_dir/.fm-test-fixture" "$stale_dir/.fm-test-fixture"
   export FM_TEST_STUCK_ORPHAN="$stuck_dir"
+  # shellcheck disable=SC2329 # Exported for the child suite to invoke.
   rm() {
     [ "${!#}" != "$FM_TEST_STUCK_ORPHAN" ] || return 1
     command rm "$@"

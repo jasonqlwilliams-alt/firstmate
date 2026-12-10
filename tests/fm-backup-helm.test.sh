@@ -7,6 +7,8 @@ set -u
 
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+# shellcheck source=tests/sleeping-process-helpers.sh
+. "$ROOT/tests/sleeping-process-helpers.sh"
 
 BIN="$ROOT/bin/fm-backup-helm.sh"
 TMP_ROOT=$(fm_test_tmproot fm-backup-helm)
@@ -548,7 +550,7 @@ test_herdr_handover_at_reused_pane() {
       'herdr_terminal_id=term-dead-worker' > "$home/state/old-worker.meta"
 
     # A real, inert process supplies the live session lock without a harness.
-    cp "$(command -v sleep)" "$FAKEBIN/claude-fixture"
+    fm_test_make_sleeping_process "$FAKEBIN/claude-fixture" || fail "could not build the Claude lock holder"
     "$FAKEBIN/claude-fixture" 60 &
     holder=$!
     trap 'kill "$holder" 2>/dev/null || true; wait "$holder" 2>/dev/null || true' EXIT

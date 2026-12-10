@@ -28,38 +28,62 @@ SEND="$ROOT/bin/fm-send.sh"
 
 TMP_ROOT=$(fm_test_tmproot fm-send-marker)
 
-# A fake tmux that (a) records the literal text of every `send-keys -l` to
-# FM_SEND_LOG and (b) lets fm-send's submit path reach a clean "empty" verdict.
-# display-message yields a numeric cursor_y; capture-pane returns an empty
-# bordered composer so fm_tmux_composer_state reads "empty" (submit landed) on the
-# first Enter. Only the literal (-l) text is logged; Enter retries and --key sends
-# are not, so the log holds exactly what was typed into the composer.
 make_stubs() {  # <dir> -> echoes fakebin dir
   local dir=$1 fb="$1/fakebin"
   mkdir -p "$fb"
   cat > "$fb/tmux" <<'SH'
 #!/usr/bin/env bash
 set -u
+windows() {
+  printf '%s\n' '@1 sess:fm-build' '@2 sess:win' '@3 other:win' '@4 sess:fm-domain' \
+    '@5 outside:window' '@6 sess:window'
+}
+window_row() {
+  windows | awk -v target="$1" '$1 == target || $2 == target { print; found=1 } END { exit !found }'
+}
 case "${1:-}" in
   send-keys)
     shift
     literal=0
+    target=
     while [ $# -gt 0 ]; do
       case "$1" in
-        -t) shift 2 ;;
+        -t) target=$2; shift 2 ;;
         -l) literal=1; shift ;;
         *) break ;;
       esac
     done
+    row=$(window_row "$target") || exit 1
+    pending="$0.pending.${row%% *}"
     if [ "$literal" = 1 ]; then
-      printf '%s' "${1:-}" >> "$FM_SEND_LOG"
+      [ "$#" -eq 1 ] || exit 1
+      printf '%s' "$1" >> "$FM_SEND_LOG"
+      printf '%s' "$1" >> "$pending"
+    elif [ "${1:-}" = Enter ] && [ -s "$pending" ]; then
+      {
+        printf '%s\t' "${row#* }"
+        cat "$pending"
+        printf '\n'
+      } >> "$FM_SEND_LOG.submitted"
+      rm -f "$pending"
     fi
     exit 0 ;;
   display-message)
     for a in "$@"; do case "$a" in *cursor_y*) printf '1\n'; exit 0 ;; esac; done
     printf 'fakepane\n'; exit 0 ;;
-  capture-pane) printf '╭────╮\n│    │\n╰────╯\n'; exit 0 ;;
-  list-windows) case "$*" in *window_id*) printf '@1 sess:fm-build\n@2 sess:win\n@3 sess:window\n' | fm_fake_tmux_window_ids "$@" ;; esac; exit 0 ;;
+  capture-pane)
+    if [ "$2" = -e ]; then shift; fi
+    row=$(window_row "$4") || exit 1
+    pending="$0.pending.${row%% *}"
+    printf '╭────╮\n│'
+    if [ -s "$pending" ]; then cat "$pending"; else printf '    '; fi
+    printf '│\n╰────╯\n'
+    exit 0 ;;
+  list-windows)
+    case "$*" in
+      *window_id*) windows | fm_fake_tmux_scope_windows "$@" | fm_fake_tmux_window_ids "$@" ;;
+    esac
+    exit 0 ;;
 esac
 exit 0
 SH
@@ -81,6 +105,7 @@ SH
 run_send() {
   local fb=$1 home=$2 log=$3; shift 3
   : > "$log"
+  : > "$log.submitted"
   env PATH="$fb:$PATH" \
     FM_ROOT_OVERRIDE="$home" FM_HOME="$home" FM_SEND_LOG="$log" FM_SEND_SETTLE=0 \
     "$SEND" "$@" 2>/dev/null
@@ -178,25 +203,31 @@ test_crewmate_target_is_not_marked() {
 }
 
 test_explicit_window_is_not_marked() {
-  local dir fb log home rc got
+  local dir fb log home rc
   dir="$TMP_ROOT/explicit"; mkdir -p "$dir"
   fb=$(make_stubs "$dir"); log="$dir/send.log"
   home=$(setup_home explicit)
   # An explicit endpoint is not a task selector, so even matching secondmate
   # metadata must not make fm-send guess the caller's intent and mark it.
   fm_write_secondmate_meta "$home/state/win.meta" "$home" "other:win"
+  FM_SEND_LOG="$log" "$fb/tmux" send-keys -t sess:win -l "sibling draft" \
+    || fail "could not seed the sibling composer"
   run_send "$fb" "$home" "$log" "other:win" "ping"; rc=$?
   expect_code 0 "$rc" "send to an explicit window with matching meta should succeed"
-  got=$(cat "$log")
-  [ "$got" = "ping" ] \
-    || fail "explicit session:window send with meta: expected bare text, got marker"$'\n'"--- bytes ---"$'\n'"$(printf '%s' "$got" | od -An -c)"
+  cmp -s "$log" <(printf '%s' 'ping') \
+    || fail "explicit session:window send with meta: expected bare text"$'\n'"$(od -An -c "$log")"
+  cmp -s "$log.submitted" <(printf 'other:win\tping\n') \
+    || fail "explicit send did not submit bare text exclusively to other:win"
 
   home=$(setup_home explicit-no-meta)
+  FM_SEND_LOG="$log" "$fb/tmux" send-keys -t sess:window -l "other sibling draft" \
+    || fail "could not seed the no-meta sibling composer"
   run_send "$fb" "$home" "$log" "outside:window" "outside ping"; rc=$?
   expect_code 0 "$rc" "send to an explicit window with no local meta should succeed"
-  got=$(cat "$log")
-  [ "$got" = "outside ping" ] \
-    || fail "explicit session:window send without meta: expected bare text, got marker"$'\n'"--- bytes ---"$'\n'"$(printf '%s' "$got" | od -An -c)"
+  cmp -s "$log" <(printf '%s' 'outside ping') \
+    || fail "explicit session:window send without meta: expected bare text"$'\n'"$(od -An -c "$log")"
+  cmp -s "$log.submitted" <(printf 'outside:window\toutside ping\n') \
+    || fail "explicit send without meta did not submit bare text exclusively to outside:window"
   pass "fm-send: explicit endpoints stay unmarked with or without local metadata"
 }
 

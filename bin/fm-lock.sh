@@ -178,6 +178,7 @@ if [ -f "$LOCK" ] && [ ! -L "$LOCK" ] && fm_session_lock_read "$LOCK"; then
   old=$FM_SESSION_LOCK_PID
   if [ "$old" = "$me" ]; then
     if [ "$FM_SESSION_LOCK_START" = "$me_start" ] && { [ -n "$me_start" ] || {
+      # shellcheck disable=SC2031 # A sourced startup probe sets the same variable in its own subshell.
       ! fm_fresh_session_enabled "$FM_HOME" && ! fm_fresh_launch_receipt_matches_note "$launch_receipt" "$launch_note"
     }; }; then
       echo "lock acquired: harness pid $me"
@@ -191,6 +192,7 @@ if [ -f "$LOCK" ] && [ ! -L "$LOCK" ] && fm_session_lock_read "$LOCK"; then
 fi
 
 if ! fm_lock_try_acquire "$CLAIM_LOCK"; then
+  # shellcheck disable=SC2031 # A sourced startup probe sets the same variable in its own subshell.
   if [ "$legacy_self" -eq 1 ] && ! fm_fresh_session_enabled "$FM_HOME" \
     && ! fm_fresh_launch_receipt_matches_note "$launch_receipt" "$launch_note"; then
     require_legacy_mode || exit 1

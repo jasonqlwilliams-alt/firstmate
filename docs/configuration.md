@@ -12,7 +12,8 @@ This section owns the operational-home layout and per-path listing.
 Producer script headers and their help own exact file fields and mutation contracts.
 The tracked code root contains the shared instruction, skill, documentation, workflow, and `bin/` surfaces, while each effective `FM_HOME` contains private operational directories.
 `data/` holds durable private fleet records such as the project and secondmate registries, captain preferences, optional shared captain preferences, learnings, backlog, briefs, scout reports, and explicitly installed content-addressed extension packages under `data/extensions/packages/`.
-`state/` holds runtime records such as task metadata, append-only status events, endpoint signals, watcher and wake-queue coordination, inactive terminal-outcome receipts under `state/terminal-outcomes/`, enabled extension working namespaces under `state/extensions/`, away-mode state, generated Relay artifacts, parent-side remote ledger copies under `state/secondmate-summary-cache/`, one-shot Bearings reconcile requests under `state/reconcile-notify/`, private secondmate config-reread generations with their retry and quarantine state, per-task steering-inbox records under `state/<id>.inbox/` (`bin/fm-task-inbox-lib.sh`), and parent-owned secondmate pending-reply records under `state/pending-replies/` (`bin/fm-pending-reply-lib.sh`).
+`state/` holds runtime records such as task metadata, append-only status events, endpoint signals, watcher and wake-queue coordination, inactive terminal-outcome receipts under `state/terminal-outcomes/`, enabled extension working namespaces under `state/extensions/`, away-mode state, generated Relay artifacts, parent-side remote ledger copies under `state/secondmate-summary-cache/`, one-shot Bearings reconcile requests under `state/reconcile-notify/`, private secondmate config-reread generations with their retry and quarantine state, per-task steering-inbox records under `state/<id>.inbox/` (`bin/fm-task-inbox-lib.sh`), and parent-owned secondmate pending-reply records under `state/pending-replies/`.
+[`bin/fm-pending-reply-record-lib.sh`](../bin/fm-pending-reply-record-lib.sh) owns pending-reply paths and field reads.
 Resolved pending-reply records remain available for late correlated reports.
 While their directory is unchanged, watcher polls visit only records still requiring reconciliation or an escalation close; directory changes trigger legacy-record discovery so records created by pre-upgrade writers are not lost.
 `bin/fm-pending-reply-lib.sh` owns the workset and fallback mechanics.
@@ -101,7 +102,7 @@ state/               runtime records and signals; gitignored
   tool-updates.check.sh  generated watched-tool poll shim (see "Watched tool updates" below for its trust binding and .tool-updates record)
   mail.check.sh      generated received-mail poll shim and its .check-trust binding; present only after bin/fm-mail-check.sh arm; report record .mail-check (mail schema: "Mail plane" below)
   .mail-seen .mail-woken .mail-retry .mail-retry-pos .mail-turn .mail-seen.lock  mail-plane poll cursor, emission journal, transient-fetch retry set, retry-scan position, contended-slot turn flag, and overlapping-poll lock; written only by bin/fm-mail.sh (mail schema: "Mail plane" below)
-  pending-replies/   parent-owned secondmate pending-reply records (see bin/fm-pending-reply-lib.sh)
+  pending-replies/   parent-owned secondmate pending-reply records
   procevent/         registered process-to-event sources, one private record per canonical source id; written only by bin/fm-procevent.sh, and their presence alone keeps supervision required (AGENTS.md section 13)
   procevent-inbox/   private captured results and their durable handled-acknowledgement markers; source output lives here and never in an event line
   decision-bindings/ private records marking a captured-answer source as feeding the keyed-answer intake, with a legacy origin on pre-collapse records; written only by bin/fm-captain-hold.sh bind, dropped by unbind and by source retirement (AGENTS.md section 13; docs/captain-hold-lifecycle.md)
@@ -235,6 +236,9 @@ The current schema is:
 `approvedOwners` is the durable allowlist for destination repository owners.
 `approvedAccounts` is the durable allowlist for the GitHub account returned immediately before a write by `gh-axi api /user` on the destination host.
 It defaults to `approvedOwners` when omitted.
+The account lookup accepts a login on a single nonblank line or in the legacy `body:` field.
+In either format, the extracted login must consist of characters in `[A-Za-z0-9_-]`.
+For a GitHub Enterprise Managed User, list the full login, including its underscore, in the applicable account allowlist.
 The account lookup works with `GH_REPO` exported because it omits the variable from the lookup process.
 Every remotely delivered project needs an explicit `upstreamFetchUrl` and `forkPushUrl`, even when both URLs intentionally name the same captain-owned repository.
 Repository keys use letters, digits, dot, underscore, or dash and match registered project names; the firstmate code repository itself uses `firstmate`.
@@ -261,7 +265,7 @@ When no-mistakes starts validation with `git push --no-verify`, the shim strips 
 Git must report a single effective push URL as an absolute filesystem path to the registered gate, which Git must open directly as a bare repository.
 This launch requires the remote configuration to use only `remote.no-mistakes.url`, `remote.no-mistakes.pushurl`, and `remote.no-mistakes.fetch`, with no `remotes.no-mistakes` group.
 The managed hook still authorizes both forge destinations, and ordinary proxy pushes can also identify the gate with a `file:///` URL.
-The [delivery guard regression tests](../tests/fm-delivery-guard.test.sh) cover the validator launch, the managed hook's refusals, and guarded pushes and pull-request creation with `GH_REPO` exported.
+The [delivery guard regression tests](../tests/fm-delivery-guard.test.sh) cover account lookup, the validator launch, the managed hook's refusals, and guarded pushes and pull-request creation with `GH_REPO` exported.
 The `git` shim also checks `core.hooksPath` without regard to key capitalization in separate `-c` arguments, both `--config-env` forms, and `GIT_CONFIG_*` environment overrides.
 In an armed repository it also asks Git for the hooks directory each push actually resolves, including included files, rewritten repository config, and leading options in push aliases; it refuses unless that is the managed hooks directory and pins that directory for the push so a later config edit cannot redirect it.
 A worker that deletes every arming marker or rewrites the managed hook itself is beyond what a command shim can enforce.

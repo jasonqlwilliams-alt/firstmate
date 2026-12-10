@@ -298,6 +298,7 @@ if [ "${FM_TEST_FIXTURE_REAPER_CHILD:-0}" != 1 ]; then
   FM_TEST_OWNED_TREEHOUSE=
   if [ -z "${FM_TEST_TREEHOUSE_DIR:-}" ] || [ ! -f "$FM_TEST_TREEHOUSE_DIR/.fm-test-treehouse" ]; then
     fm_test_treehouse_setup "$$" "$FM_TEST_OWNER_IDENTITY" || fail "cannot create a Treehouse test directory"
+    # shellcheck disable=SC2034 # The live sign-in fixture reads the owned directory during cleanup.
     FM_TEST_OWNED_TREEHOUSE=$FM_TEST_TREEHOUSE_DIR
     if ! fm_test_track_treehouse_scratch "$FM_TEST_TREEHOUSE_DIR"; then
       fm_test_treehouse_remove "$FM_TEST_TREEHOUSE_DIR"
@@ -633,6 +634,18 @@ fm_fakebin() {
   mkdir -p "$fakebin"
   printf '%s\n' "$fakebin"
 }
+
+fm_fake_tmux_scope_windows() {  # <list-windows args...>, reads ID and name pairs from stdin
+  local session
+  while [ "$#" -ge 2 ] && [ "$1" != -t ]; do shift; done
+  if [ "$#" -lt 2 ]; then
+    cat
+  else
+    session=${2#=}
+    awk -v prefix="${session%:}:" 'index($2, prefix) == 1'
+  fi
+}
+export -f fm_fake_tmux_scope_windows
 
 fm_fake_tmux_window_ids() {  # <tmux args...>, reads ID and name pairs from stdin
   local id name target

@@ -230,6 +230,7 @@ fm_tmux_composer_snapshot() {  # <target> [explicit] [geometry]
     pane=$(tmux capture-pane -e -p -t "$target" -S 0 -E - 2>/dev/null) || return 1
   fi
   FM_COMPOSER_SNAPSHOT_TMUX_TARGET=$target
+  # shellcheck disable=SC2034 # The live composer test reads the snapshot geometry.
   FM_COMPOSER_SNAPSHOT_TMUX_GEOMETRY=$geometry
   FM_COMPOSER_SNAPSHOT_CURSOR=$cy
   FM_COMPOSER_SNAPSHOT_SCREEN=$pane

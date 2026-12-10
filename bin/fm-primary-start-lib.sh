@@ -36,18 +36,24 @@ PRIMARY_FRESH_HERDR=''
 PRIMARY_LABEL=$(fm_backend_herdr_workspace_label)
 
 primary_validate_home() {
+  # shellcheck disable=SC2031 # A sourced startup probe sets the same variable in its own subshell.
   case "$FM_HOME" in *$'\n'*|*$'\r'*|*$'\t'*) primary_die "home contains a record separator" ;; esac
+  # shellcheck disable=SC2031 # A sourced startup probe sets the same variable in its own subshell.
   [ ! -e "$FM_HOME/.fm-secondmate-home" ] && [ ! -L "$FM_HOME/.fm-secondmate-home" ] \
     || primary_die "secondmate homes cannot be started as primary"
+  # shellcheck disable=SC2031 # A sourced startup probe sets the same variable in its own subshell.
   fm_primary_scope_matches "$FM_HOME" "$STATE" || primary_die "home is not a primary checkout with an existing state directory"
   [ ! -L "$STATE" ] && [ -r "$STATE" ] || primary_die "state directory is unavailable or unsafe"
+  # shellcheck disable=SC2031 # A sourced startup probe sets the same variable in its own subshell.
   [ -x "$FM_HOME/bin/fm-session-start.sh" ] && [ -x "$FM_HOME/bin/fm-startup-network.sh" ] \
     || primary_die "primary startup owners are missing"
   primary_hooks_present || primary_die "tracked Claude SessionStart, Stop auto-arm and turn-end hooks are required"
 }
 
 primary_hooks_present() {
+  # shellcheck disable=SC2031 # A sourced startup probe sets the same variable in its own subshell.
   [ -f "$FM_HOME/.claude/settings.json" ] || return 1
+  # shellcheck disable=SC2031 # A sourced startup probe sets the same variable in its own subshell.
   jq -e '
     def hook($event; $part): any(.hooks[$event][]?.hooks[]?; (.command // "" | contains($part)));
     hook("SessionStart"; "bin/fm-sessionstart-run.sh")
@@ -65,6 +71,7 @@ primary_pin_fresh_herdr() {
   bin=$(command -v "$(fm_backend_herdr_bin)") || primary_die "cannot resolve the selected Herdr client"
   PRIMARY_FRESH_HERDR=$(fm_lock_abs_path "$bin") || primary_die "cannot resolve the selected Herdr client path"
   fm_primary_herdr_path_valid "$PRIMARY_FRESH_HERDR" || primary_die "the selected Herdr client path is invalid"
+  # shellcheck disable=SC2034 # Read by the selected Herdr adapter.
   FM_BACKEND_HERDR_BIN=$PRIMARY_FRESH_HERDR
 }
 
@@ -120,11 +127,13 @@ primary_receipt_matches_pane() {
   local id=$1 ws=$2 receipt="$STATE/.primary-start" terminal
   [ -f "$receipt" ] && [ ! -L "$receipt" ] && [ -r "$receipt" ] || return 1
   case "$(fm_meta_get "$receipt" phase)" in detecting|launched) ;; *) return 1 ;; esac
+  # shellcheck disable=SC2031 # A sourced startup probe sets the same variable in its own subshell.
   [ "$(fm_meta_get "$receipt" home)" = "$FM_HOME" ] \
     && [ "$(fm_meta_get "$receipt" session)" = "$PRIMARY_SESSION" ] \
     && [ "$(fm_meta_get "$receipt" workspace)" = "$ws" ] \
     && [ "$(fm_meta_get "$receipt" pane)" = "$id" ] || return 1
   terminal=$(fm_meta_get "$receipt" terminal)
+  # shellcheck disable=SC2031 # A sourced startup probe sets the same variable in its own subshell.
   fm_primary_herdr_pane_matches "$PRIMARY_SESSION" "$id" "$ws" "$terminal" "$FM_HOME"
 }
 
@@ -138,6 +147,7 @@ primary_discover() {  # [fresh pane just submitted]
   printf '%s' "$workspaces" | jq -e '.error == null and (.result.workspaces | type == "array")' >/dev/null \
     || primary_die "malformed workspace inventory"
   while IFS= read -r row; do
+    # shellcheck disable=SC2031 # A sourced startup probe sets the same variable in its own subshell.
     fm_primary_pane_home_matches "$row" "$FM_HOME" || continue
     id=$(printf '%s' "$row" | jq -er '.pane_id') || primary_die "home pane lacks an id"
     ws=$(printf '%s' "$row" | jq -er '.workspace_id') || primary_die "home pane lacks a workspace"
@@ -188,6 +198,7 @@ primary_owner_in_pane() {
 }
 
 primary_mates_ready() {
+  # shellcheck disable=SC2031 # A sourced startup probe sets the same variable in its own subshell.
   local registry="$FM_HOME/data/secondmates.md" line id meta expected host target backend route verdict seen='' endpoint
   local meta_ids='' registry_ids='' found seen_homes='' home_key session mate_pane info harness
   for meta in "$STATE"/*.meta; do
@@ -260,6 +271,7 @@ primary_mates_ready() {
       [ -n "$found" ] || found=$(fm_meta_get "$meta" worktree)
       found=$(cd -- "$found" 2>/dev/null && pwd -P) || return 1
       expected=$(cd -- "$expected" 2>/dev/null && pwd -P) || return 1
+      # shellcheck disable=SC2031 # A sourced startup probe sets the same variable in its own subshell.
       [ "$found" = "$expected" ] && [ "$expected" != "$FM_HOME" ] || return 1
       [ "$(fm_backend_herdr_pane_home_state "${target%%:*}" "${target#*:}" "$expected")" = match ] || return 1
       verdict=$(fm_backend_agent_state herdr "$target" "$expected")
@@ -277,9 +289,11 @@ primary_report() {
   [ -z "$PRIMARY_PANE" ] || detected=true
   before=$PRIMARY_OWNER before_start=$PRIMARY_OWNER_START
   if primary_owner_in_pane "$PRIMARY_PANE"; then
+    # shellcheck disable=SC2031 # A sourced startup probe sets the same variable in its own subshell.
     if fm_session_start_completion_matches "$STATE/.session-start-complete" "$before" "$before_start" \
       && FM_WAKE_NO_MKDIR=1 "$FM_HOME/bin/fm-startup-network.sh" owner "$PRIMARY_OWNER"; then
       initialized=true
+      # shellcheck disable=SC2031 # A sourced startup probe sets the same variable in its own subshell.
       if FM_WAKE_NO_MKDIR=1 "$FM_HOME/bin/fm-startup-network.sh" ready "$PRIMARY_OWNER"; then
         if primary_mates_ready; then recovered=true; else printf 'recovery_reason=one or more secondmate bindings remain unverified\n'; fi
       else
@@ -293,6 +307,7 @@ primary_report() {
     if ! fm_supervision_needed "$STATE"; then
       supervised=true
     else
+      # shellcheck disable=SC2031 # A sourced startup probe sets the same variable in its own subshell.
       FM_SUPERVISION_MODEL=autoarm fm_watcher_supervision_verdict \
         "$STATE" "$FM_HOME/bin/fm-watch.sh" "$(fm_poll_derived_grace)" "$FM_HOME" "$FM_ROOT"
       supervised=$FM_WATCHER_VERDICT_OK
@@ -308,6 +323,7 @@ primary_report() {
   fi
   printf 'agent_detected=%s\nprimary_initialized=%s\nrecovery_ready=%s\nsupervision_healthy=%s\n' \
     "$detected" "$initialized" "$recovered" "$supervised"
+  # shellcheck disable=SC2031 # A sourced startup probe sets the same variable in its own subshell.
   printf 'home=%s\nsession=%s\nworkspace=%s\ntab=%s\npane=%s\n' "$FM_HOME" "$PRIMARY_SESSION" "$PRIMARY_FOUND_WORKSPACE" "$PRIMARY_TAB" "$PRIMARY_PANE"
   [ "$initialized" = true ] && [ "$recovered" = true ]
 }
@@ -316,6 +332,7 @@ primary_record() {  # <phase> [terminal-id] [handoff-note] [herdr-bin]
   local tmp
   tmp=$(umask 077; mktemp "$STATE/.primary-start.XXXXXX") || primary_die "cannot publish launch receipt"
   if ! {
+    # shellcheck disable=SC2031 # A sourced startup probe sets the same variable in its own subshell.
     printf 'phase=%s\nhome=%s\nsession=%s\nworkspace=%s\npane=%s\nterminal=%s\n' \
       "$1" "$FM_HOME" "$PRIMARY_SESSION" "$PRIMARY_FOUND_WORKSPACE" "$PRIMARY_PANE" "${2:-}" \
       && { [ -z "${3:-}" ] || printf 'handoff_note=%s\n' "$3"; } \
@@ -342,6 +359,7 @@ primary_finish_pending_name() {
 primary_settle_prepared_launch() {
   local receipt="$STATE/.primary-start" selected_session=$PRIMARY_SESSION
   local PRIMARY_SESSION PRIMARY_FOUND_WORKSPACE PRIMARY_PANE terminal
+  # shellcheck disable=SC2031 # A sourced startup probe sets the same variable in its own subshell.
   fm_fresh_session_enabled "$FM_HOME" && [ -f "$receipt" ] && [ ! -L "$receipt" ] \
     && [ "$(fm_meta_get "$receipt" phase)" = prepared ] || return 0
   PRIMARY_SESSION=$(fm_meta_get "$receipt" session)
@@ -359,8 +377,11 @@ primary_settle_prepared_launch() {
 
 primary_prepare_fresh() {
   local checkpoint_path checkpoint dir note tmp created backlog_backend=markdown receipt="$STATE/.fresh-session"
+  # shellcheck disable=SC2031 # A sourced startup probe sets the same variable in its own subshell.
   local data="$FM_HOME/data"
+  # shellcheck disable=SC2031 # A sourced startup probe sets the same variable in its own subshell.
   local launch_receipt="$STATE/.primary-start" backend_config="$FM_HOME/config/backlog-backend"
+  # shellcheck disable=SC2031 # A sourced startup probe sets the same variable in its own subshell.
   fm_fresh_session_enabled "$FM_HOME" || primary_die "fresh-session-per-brief is disabled"
   fm_fresh_brief_id_valid "$PRIMARY_BRIEF" || primary_die "prepare-fresh requires a valid --brief id"
   [ -n "$PRIMARY_CHECKPOINT" ] || primary_die "prepare-fresh requires a checkpoint JSON file"
@@ -382,11 +403,15 @@ primary_prepare_fresh() {
   checkpoint=$(fm_fresh_checkpoint_render "$checkpoint_path") || primary_die "invalid brief checkpoint"
 
   if [ -e "$backend_config" ] || [ -L "$backend_config" ]; then
+    # shellcheck disable=SC2031 # A sourced startup probe sets the same variable in its own subshell.
     fm_backlog_record_present "$backend_config" "backlog backend selection" "$FM_HOME" \
       || primary_die "$FM_BACKLOG_TRANSITION_ERROR"
   fi
+  # shellcheck disable=SC2031 # A sourced startup probe sets the same variable in its own subshell.
   if ! fm_backlog_backend_manual "$FM_HOME/config"; then
+    # shellcheck disable=SC2031 # A sourced startup probe sets the same variable in its own subshell.
     fm_fresh_backlog_config_safe "$FM_HOME" || primary_die "cannot use the home's backlog configuration"
+    # shellcheck disable=SC2031 # A sourced startup probe sets the same variable in its own subshell.
     backlog_backend=$(fm_tasks_axi_backend_resolve "$FM_HOME") || primary_die "cannot resolve the backlog backend"
   fi
   if [ -e "$receipt" ] || [ -L "$receipt" ]; then
@@ -396,6 +421,7 @@ primary_prepare_fresh() {
     [ -f "$launch_receipt" ] && [ ! -L "$launch_receipt" ] && [ -r "$launch_receipt" ] \
       || primary_die "prior primary launch receipt is unsafe"
     primary_settle_prepared_launch
+    # shellcheck disable=SC2031 # A sourced startup probe sets the same variable in its own subshell.
     [ "$(fm_meta_get "$launch_receipt" phase)" = launched ] \
       && [ "$(fm_meta_get "$launch_receipt" home)" = "$FM_HOME" ] \
       || primary_die "prior primary launch is unsettled; retry fm-primary-start.sh start without --brief in the recorded Herdr session while its owner is live, or archive the receipt after verifying the prior launch is retired"
@@ -427,6 +453,7 @@ primary_prepare_fresh() {
 
 primary_select_fresh_handoff() {
   local rc=0
+  # shellcheck disable=SC2031 # A sourced startup probe sets the same variable in its own subshell.
   if ! fm_fresh_session_enabled "$FM_HOME"; then
     [ -z "$PRIMARY_BRIEF" ] || primary_die "fresh-session-per-brief is disabled"
     return 0
@@ -471,6 +498,7 @@ primary_start() {
   [ "$PRIMARY_LOCK" != live ] || primary_die "another live harness holds the session lock"
   if [ -e "$receipt" ] || [ -L "$receipt" ]; then
     [ -f "$receipt" ] && [ ! -L "$receipt" ] || primary_die "unsafe launch receipt"
+    # shellcheck disable=SC2031 # A sourced startup probe sets the same variable in its own subshell.
     [ "$(fm_meta_get "$receipt" home)" = "$FM_HOME" ] && [ "$(fm_meta_get "$receipt" session)" = "$PRIMARY_SESSION" ] \
       || primary_die "launch receipt belongs to another home/session"
     case "$(fm_meta_get "$receipt" phase)" in
@@ -489,9 +517,11 @@ primary_start() {
   fi
   primary_record creating
   if [ -n "$PRIMARY_FOUND_WORKSPACE" ]; then
+    # shellcheck disable=SC2031 # A sourced startup probe sets the same variable in its own subshell.
     out=$(primary_cli tab create --workspace "$PRIMARY_FOUND_WORKSPACE" --label helm --cwd "$FM_HOME" --no-focus) \
       || primary_die "tab creation outcome is unknown; receipt retained"
   else
+    # shellcheck disable=SC2031 # A sourced startup probe sets the same variable in its own subshell.
     out=$(primary_cli workspace create --cwd "$FM_HOME" --label "$PRIMARY_LABEL" --no-focus) \
       || primary_die "workspace creation outcome is unknown; receipt retained"
   fi
@@ -499,6 +529,7 @@ primary_start() {
   PRIMARY_FOUND_WORKSPACE=$(printf '%s' "$out" | jq -er '.result.root_pane.workspace_id') || primary_die "created workspace response is incomplete"
   pane=$(primary_cli pane get "$PRIMARY_PANE") || primary_die "created pane cannot be revalidated"
   pane=$(printf '%s' "$pane" | jq -ec '.result.pane') || primary_die "created pane is unreadable"
+  # shellcheck disable=SC2031 # A sourced startup probe sets the same variable in its own subshell.
   fm_primary_pane_home_matches "$pane" "$FM_HOME" || primary_die "created pane belongs to another home"
   [ "$(printf '%s' "$pane" | jq -r '.workspace_id')" = "$PRIMARY_FOUND_WORKSPACE" ] || primary_die "created pane moved unexpectedly"
   terminal=$(printf '%s' "$pane" | jq -er '.terminal_id') || primary_die "created terminal identity is unreadable"
@@ -508,7 +539,9 @@ primary_start() {
   [ "$PRIMARY_LOCK" != live ] || primary_die "a primary took the lock during creation; no launch was submitted"
   primary_record prepared "$terminal" "$PRIMARY_FRESH_NOTE" "$PRIMARY_FRESH_HERDR"
   prompt='Take the primary role in this home. Read the native session-start digest; run bin/fm-session-start.sh exactly once only if it was not delivered. Defer auxiliary tabs and relabeling. Finish current-generation secondmate recovery through the existing owners, then check bin/fm-primary-start.sh ready with this exact home, backend herdr, harness claude, session and workspace. Only after recovery_ready=true run any private layout with those exact IDs. Follow the emitted Claude supervision protocol; Stop owns watcher arming. Read docs/primary-recovery.md for the recovery sequence.'
+  # shellcheck disable=SC2031 # A sourced startup probe sets the same variable in its own subshell.
   prompt="$prompt Session=$PRIMARY_SESSION Workspace=$PRIMARY_FOUND_WORKSPACE Home=$FM_HOME"
+  # shellcheck disable=SC2031 # A sourced startup probe sets the same variable in its own subshell.
   printf -v command 'cd -- %q && exec env' "$FM_HOME"
   for name in "${FM_LAUNCH_CLEAR_NAMES[@]}" FM_ROOT FM_BACKEND FM_TASK_ID FM_OMP_HARNESS ANTIGRAVITY_AGENT GEMINI_CLI GEMINI_CLI_SYSTEM_SETTINGS_PATH GROK_HOOK_EVENT FM_FRESH_SESSION_NOTE; do
     printf -v command '%s -u %q' "$command" "$name"
@@ -517,8 +550,10 @@ primary_start() {
     printf -v command '%s %q' "$command" "FM_FRESH_SESSION_NOTE=$PRIMARY_FRESH_NOTE"
     prompt="$prompt Read the prepared brief handoff at the path reported in the digest."
   fi
+  # shellcheck disable=SC2031 # A sourced startup probe sets the same variable in its own subshell.
   printf -v command '%s %q %q %q' "$command" "FM_HOME=$FM_HOME" 'CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false' 'CLAUDE_CODE_SEND_FEEDBACK=0'
   if fm_session_owner_enabled; then
+    # shellcheck disable=SC2031 # A sourced startup probe sets the same variable in its own subshell.
     printf -v command '%s %q --' "$command" "$FM_HOME/bin/fm-session-launch.sh"
   fi
   printf -v command '%s %q' "$command" "$PRIMARY_CLAUDE"
@@ -526,6 +561,7 @@ primary_start() {
   printf -v command '%s --settings %q %q' "$command" '{"feedbackDrafts":"off","attribution":{"commit":"","pr":"","sessionUrl":false}}' "$prompt"
   launch_pane=$PRIMARY_PANE
   out=$(primary_cli pane get "$launch_pane") || primary_die "launch pane became unreadable"
+  # shellcheck disable=SC2031 # A sourced startup probe sets the same variable in its own subshell.
   [ "$(printf '%s' "$out" | jq -r '.result.pane.terminal_id')" = "$terminal" ] \
     && fm_primary_pane_home_matches "$(printf '%s' "$out" | jq -c '.result.pane')" "$FM_HOME" \
     && [ "$(fm_backend_herdr_pane_idle_shell_pid "$PRIMARY_SESSION" "$launch_pane")" = "$shell_pid" ] \
@@ -533,12 +569,16 @@ primary_start() {
   primary_read_lock
   [ "$PRIMARY_LOCK" != live ] || primary_die "another primary took the lock; no command was submitted"
   if [ -n "$PRIMARY_FRESH_NOTE" ]; then
+    # shellcheck disable=SC2031 # A sourced startup probe sets the same variable in its own subshell.
     if ! { fm_fresh_session_enabled "$FM_HOME" && fm_fresh_session_read "$STATE" \
       && fm_fresh_session_pending "$PRIMARY_OWNER" "$PRIMARY_OWNER_START" && [ "$PRIMARY_FRESH_NOTE" = "$FM_FRESH_NOTE" ] \
       && fm_fresh_note_available; }; then
       primary_die "brief handoff changed during launch preparation; no command was submitted"
     fi
-  elif fm_fresh_session_enabled "$FM_HOME"; then
+  elif {
+    # shellcheck disable=SC2031 # A sourced startup probe sets the same variable in its own subshell.
+    fm_fresh_session_enabled "$FM_HOME"
+  }; then
     primary_die "fresh-session-per-brief was enabled during launch preparation; no command was submitted. $(fm_fresh_session_preparation_hint)"
   fi
   primary_cli pane run "$PRIMARY_PANE" "$command" >/dev/null || primary_die "launch outcome is unknown; receipt retained, no retry"

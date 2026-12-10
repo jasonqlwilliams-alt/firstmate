@@ -2,9 +2,10 @@
 # tests/fm-tmux-agent-liveness.test.sh - portable regression for the tmux
 # agent-liveness classifier (bin/backends/tmux.sh).
 #
-# It runs REAL processes in a REAL tmux server on a private socket (`-L`), and
-# needs no harness and no credentials, so it runs everywhere CI runs tmux. The
-# live per-harness counterpart is tests/fm-harness-liveness-drift-live-e2e.test.sh.
+# It runs credential-free harness stand-ins in a real tmux server on a private
+# socket (`-L`).
+# For the named process fixture prerequisite, see CONTRIBUTING.md.
+# The live per-harness counterpart is tests/fm-harness-liveness-drift-live-e2e.test.sh.
 #
 # The defect it exists for: a harness that rewrites its own process title made
 # `#{pane_current_command}` report a version string, the classifier could not
@@ -23,7 +24,8 @@ fail() { printf 'not ok - %s\n' "$1" >&2; cleanup_all; exit 1; }
 pass() { printf 'ok - %s\n' "$1"; }
 
 command -v tmux >/dev/null 2>&1 || { echo "skip: tmux not found"; exit 0; }
-SLEEP_BIN=$(command -v sleep) || { echo "skip: sleep not found"; exit 0; }
+# shellcheck source=tests/sleeping-process-helpers.sh
+. "$ROOT/tests/sleeping-process-helpers.sh"
 
 REAL_TMUX=$(command -v tmux)
 SOCKET="fm-liveness-$$"
@@ -47,29 +49,12 @@ chmod +x "$LAB/shim/tmux"
 PATH="$LAB/shim:$PATH"
 export PATH
 
-# Stand-in "harness" binaries. These are SYMLINKS to a real long-running system
-# binary, never copies: a copied platform binary fails code-signing validation
-# and is killed on macOS arm64. The symlink name is what the kernel records as
-# the executable identity, which is exactly the signal under test.
-ln -s "$SLEEP_BIN" "$LAB/bin/claude-link"
-ln -s "$SLEEP_BIN" "$LAB/bin/pi"
-ln -s "$SLEEP_BIN" "$LAB/bin/notaharness"
-# omp (Oh My Pi) is a single binary whose live process name is the bare word
-# `omp`; the two decoys are the substrings an unanchored glob would misread.
-ln -s "$SLEEP_BIN" "$LAB/bin/omp"
-ln -s "$SLEEP_BIN" "$LAB/bin/ompd"
-ln -s "$SLEEP_BIN" "$LAB/bin/comp"
-# muse's installed binary is muse-bin-<version>: the launcher execs it, so the
-# version is the LIVE process name and it changes on every auto-update. Unlike
-# Claude Code's version-named binary there is no `muse` path component to fall
-# back on (~/.local/bin/muse-bin-<version>), so the executable name is the ONLY
-# signal, and `muse` alone is a common English fragment that must not widen into
-# a substring match. The last two names are the decoys that would be misread.
-ln -s "$SLEEP_BIN" "$LAB/bin/muse-bin-0.1.0-R708.1"
-ln -s "$SLEEP_BIN" "$LAB/bin/musescore"
-ln -s "$SLEEP_BIN" "$LAB/bin/amuse"
-ln -s "$SLEEP_BIN" "$LAB/bin/muse-binary"
-ln -s "$SLEEP_BIN" "$LAB/bin/muse-bind"
+# The live processes carry the harness names, including version-suffixed Muse
+# and bare OMP. The decoys guard against accepting substrings of other names.
+for name in claude-link pi notaharness omp ompd comp muse-bin-0.1.0-R708.1 \
+  musescore amuse muse-binary muse-bind cursor-agent notcursor; do
+  fm_test_make_sleeping_process "$LAB/bin/$name" || fail "could not build process fixture $name"
+done
 
 # A launcher whose own process identity is a bare shell, running the harness as
 # a child in the same foreground process group - the shape the real Pi Launcher
@@ -150,14 +135,12 @@ assert_sources_disagree() {  # <target> <label>
 }
 
 # --- a harness-named foreground process -------------------------------------
-# Invoking the symlink by its harness name proves the ordinary positive path
-# with a real process. macOS exposes different names for the symlink through
-# tmux and ps, while Linux can expose the symlink name through both, so the
-# version-string case below owns the cross-platform divergence assertion.
-
 new_window agent "$LAB/bin/claude-link" 900
 wait_for_state "$SESSION:agent" alive \
   || fail "a running harness-named foreground process must classify alive"
+agent_pid=$("$REAL_TMUX" -L "$SOCKET" display-message -p -t "$SESSION:agent" '#{pane_pid}')
+[[ "$(ps -ww -p "$agent_pid" -o args=)" == *'/claude-link 900' ]] \
+  || fail "the foreground arguments must match the launched pane process"
 pass "tmux liveness: a harness-named foreground process classifies alive"
 
 # --- muse's version-suffixed binary name ------------------------------------
@@ -197,28 +180,19 @@ pass "tmux liveness: unrelated omp-containing command names stay ambiguous"
 # --- a version name blinds one source ---------------------------------------
 # Giving a genuine harness-named executable the version-string argv[0] that
 # Claude Code 2.1.220 reports drives the two sources apart on both supported
-# platforms and proves the surviving source carries the verdict. This needs a
-# real executable file rather than a symlink, because macOS takes the title
-# from the resolved target's name, so it is skipped where no C compiler exists.
+# platforms and proves the surviving source carries the verdict.
+fm_test_make_sleeping_process "$LAB/bin/claude/2.1.220" || fail "could not build the version-named harness fixture"
+fm_test_make_sleeping_process "$LAB/bin/decoy/2.1.220" || fail "could not build the version-named decoy"
+new_window titled "$LAB/bin/claude/2.1.220"
+wait_for_state "$SESSION:titled" alive \
+  || fail "a version-named executable under a harness install path must classify alive"
+assert_sources_disagree "$SESSION:titled" "version-string process name"
+pass "tmux liveness: a version-named executable under a harness install path classifies alive"
 
-CC_BIN=$(command -v cc 2>/dev/null || command -v gcc 2>/dev/null || true)
-if [ -n "$CC_BIN" ] &&
-  printf '%s\n' '#include <unistd.h>' 'int main(void){for(;;)sleep(60);return 0;}' > "$LAB/spin.c" &&
-  "$CC_BIN" -o "$LAB/bin/claude/2.1.220" "$LAB/spin.c" 2>/dev/null &&
-  "$CC_BIN" -o "$LAB/bin/decoy/2.1.220" "$LAB/spin.c" 2>/dev/null; then
-  new_window titled "$LAB/bin/claude/2.1.220"
-  wait_for_state "$SESSION:titled" alive \
-    || fail "a version-named executable under a harness install path must classify alive"
-  assert_sources_disagree "$SESSION:titled" "version-string process name"
-  pass "tmux liveness: a version-named executable under a harness install path classifies alive"
-
-  new_window path-decoy "$LAB/bin/decoy/2.1.220"
-  wait_for_state "$SESSION:path-decoy" ambiguous \
-    || fail "a version-named executable without a whole harness path component must stay ambiguous"
-  pass "tmux liveness: a version-named executable under a decoy path stays ambiguous"
-else
-  echo "skip: no C compiler, so the version-string process-name case cannot build its executable"
-fi
+new_window path-decoy "$LAB/bin/decoy/2.1.220"
+wait_for_state "$SESSION:path-decoy" ambiguous \
+  || fail "a version-named executable without a whole harness path component must stay ambiguous"
+pass "tmux liveness: a version-named executable under a decoy path stays ambiguous"
 
 # --- neither source names a harness: no invented agent ----------------------
 
@@ -289,9 +263,6 @@ pass "tmux liveness: an absent window classifies missing rather than inheriting 
 
 # shellcheck source=bin/fm-tmux-lib.sh
 . "$ROOT/bin/fm-tmux-lib.sh"
-
-ln -s "$SLEEP_BIN" "$LAB/bin/cursor-agent"
-ln -s "$SLEEP_BIN" "$LAB/bin/notcursor"
 
 # Cursor's real screen shape: a BARE composer row carrying its U+2192 glyph, two
 # footer rows below it, and the terminal cursor left on a blank row past the

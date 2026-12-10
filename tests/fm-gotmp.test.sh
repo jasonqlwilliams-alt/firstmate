@@ -64,10 +64,7 @@ SH
   ln -s "$ROOT/bin/fm-x-lib.sh" "$fake/bin/fm-x-lib.sh"
   ln -s "$ROOT/bin/fm-secondmate-registry-lib.sh" "$fake/bin/fm-secondmate-registry-lib.sh"
   ln -s "$ROOT/bin/fm-secondmate-parent-lib.sh" "$fake/bin/fm-secondmate-parent-lib.sh"
-  # Receiver-wake retirement sources the pending-reply library, which in turn
-  # requires the marker helper even for this ordinary-task teardown fixture.
-  ln -s "$ROOT/bin/fm-pending-reply-lib.sh" "$fake/bin/fm-pending-reply-lib.sh"
-  ln -s "$ROOT/bin/fm-marker-lib.sh" "$fake/bin/fm-marker-lib.sh"
+  ln -s "$ROOT/bin/fm-pending-reply-record-lib.sh" "$fake/bin/fm-pending-reply-record-lib.sh"
   ln -s "$ROOT/bin/fm-workset-lib.sh" "$fake/bin/fm-workset-lib.sh"
   ln -s "$ROOT/bin/fm-operational-input.sh" "$fake/bin/fm-operational-input.sh"
   # Ordinary teardown reports any final ledger outcome before removing records.
@@ -197,35 +194,35 @@ test_generated_tasktmp_accepts_system_tmp_alias() (
 )
 
 test_teardown_checks_but_preserves_noncanonical_tasktmp() {
-  local variant=$1 id task_tmp recorded fake resolution
-  id="td-sp-$variant"
-  task_tmp="$TMP_ROOT/fm-$id+private"
+  local variant=$1 fixture_id task_tmp recorded_path fake resolution
+  fixture_id="td-sp-$variant"
+  task_tmp="$TMP_ROOT/fm-$fixture_id+private"
   mkdir -p "$task_tmp/gotmp"
   printf 'leftover\n' > "$task_tmp/gotmp/build-artifact"
   case "$variant" in
-    doubled-slash) recorded="/${task_tmp//\//\/\/}" ;;
-    trailing-slash) recorded="$task_tmp/" ;;
-    trailing-dot) recorded="$task_tmp/." ;;
-    dotdot-segment) recorded="$task_tmp/../${task_tmp##*/}" ;;
+    doubled-slash) recorded_path="/${task_tmp//\//\/\/}" ;;
+    trailing-slash) recorded_path="$task_tmp/" ;;
+    trailing-dot) recorded_path="$task_tmp/." ;;
+    dotdot-segment) recorded_path="$task_tmp/../${task_tmp##*/}" ;;
     linked-parent)
-      ln -s "$TMP_ROOT" "$TMP_ROOT/root-link-$id"
-      recorded="$TMP_ROOT/root-link-$id/${task_tmp##*/}"
+      ln -s "$TMP_ROOT" "$TMP_ROOT/root-link-$fixture_id"
+      recorded_path="$TMP_ROOT/root-link-$fixture_id/${task_tmp##*/}"
       ;;
   esac
-  [ "$recorded" -ef "$task_tmp" ] || fail "precondition: $recorded does not name $task_tmp"
+  [ "$recorded_path" -ef "$task_tmp" ] || fail "precondition: $recorded_path does not name $task_tmp"
   resolution=$(
     # shellcheck source=bin/fm-backend.sh
     . "$ROOT/bin/fm-backend.sh"
-    fm_task_tmp_private_root "$recorded" "$id"
+    fm_task_tmp_private_root "$recorded_path" "$fixture_id"
   ) || fail "ownership check rejected the $variant spelling"
   [ "${resolution#*$'\n'}" = "$task_tmp" ] || fail "ownership check returned the wrong physical root"
-  fake=$(make_fake_root "$id" "$recorded")
+  fake=$(make_fake_root "$fixture_id" "$recorded_path")
   printf '#!/bin/sh\nexit 1\n' > "$fake/bin/lsof"
   chmod +x "$fake/bin/lsof"
-  FM_HOME="$fake" PATH="$fake/bin:$PATH" bash "$fake/bin/fm-teardown.sh" "$id" > "$fake/teardown.log" 2>&1 \
+  FM_HOME="$fake" PATH="$fake/bin:$PATH" bash "$fake/bin/fm-teardown.sh" "$fixture_id" > "$fake/teardown.log" 2>&1 \
     || fail "$variant teardown failed: $(cat "$fake/teardown.log")"
   assert_present "$task_tmp/gotmp/build-artifact" "teardown removed a root recorded with the $variant spelling"
-  assert_absent "$fake/state/$id.meta" "teardown did not retire the task"
+  assert_absent "$fake/state/$fixture_id.meta" "teardown did not retire the task"
   pass "ownership checks recognise the $variant spelling and teardown preserves its files"
 }
 
@@ -585,8 +582,7 @@ SH
   ln -s "$ROOT/bin/fm-x-lib.sh" "$fake/bin/fm-x-lib.sh"
   ln -s "$ROOT/bin/fm-secondmate-registry-lib.sh" "$fake/bin/fm-secondmate-registry-lib.sh"
   ln -s "$ROOT/bin/fm-secondmate-parent-lib.sh" "$fake/bin/fm-secondmate-parent-lib.sh"
-  ln -s "$ROOT/bin/fm-pending-reply-lib.sh" "$fake/bin/fm-pending-reply-lib.sh"
-  ln -s "$ROOT/bin/fm-marker-lib.sh" "$fake/bin/fm-marker-lib.sh"
+  ln -s "$ROOT/bin/fm-pending-reply-record-lib.sh" "$fake/bin/fm-pending-reply-record-lib.sh"
   ln -s "$ROOT/bin/fm-workset-lib.sh" "$fake/bin/fm-workset-lib.sh"
   ln -s "$ROOT/bin/fm-operational-input.sh" "$fake/bin/fm-operational-input.sh"
   ln -s "$ROOT/bin/fm-inactive-reconcile.sh" "$fake/bin/fm-inactive-reconcile.sh"

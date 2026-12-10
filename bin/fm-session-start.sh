@@ -806,7 +806,9 @@ else
   # pi/pi-signed primary so a non-Pi home runs neither step - homes on any
   # other harness stay entirely untouched (captain-decided criterion).
   if [ "$PRIMARY_HARNESS" = pi ] || [ "$PRIMARY_HARNESS" = pi-signed ]; then
+    # shellcheck disable=SC2031 # A sourced startup probe sets the same variable in its own subshell.
     FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" "$SCRIPT_DIR/fm-lease.sh" sweep 2>/dev/null || true
+    # shellcheck disable=SC2031 # A sourced startup probe sets the same variable in its own subshell.
     BRANCH_REPLAY_OUT=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
       "$SCRIPT_DIR/fm-branch-outcome.sh" startup-replay 2>&1) || BRANCH_REPLAY_OUT=
     if [ -n "$BRANCH_REPLAY_OUT" ]; then
@@ -831,7 +833,9 @@ X_MODE_PRESENT=0
 [ -f "$CONFIG/x-mode.env" ] && X_MODE_PRESENT=1
 
 if [ "$PRIMARY_HARNESS" = pi ] || [ "$PRIMARY_HARNESS" = pi-signed ]; then
+  # shellcheck disable=SC2031 # A sourced startup probe sets the same variable in its own subshell.
   PI_EXT="$FM_ROOT/.pi/extensions/fm-primary-pi-watch.ts"
+  # shellcheck disable=SC2031 # A sourced startup probe sets the same variable in its own subshell.
   PI_TURNEND_EXT="$FM_ROOT/.pi/extensions/fm-primary-turnend-guard.ts"
   PI_WATCH_MARKER="$STATE/.pi-watch-extension-loaded"
   PI_TURNEND_MARKER="$STATE/.pi-turnend-extension-loaded"
@@ -851,7 +855,9 @@ fi
 # config, or a build older than the tracked file. The markers carry the loaded
 # build plus the loading pid, exactly as the Pi ones do (bin/fm-wake-lib.sh).
 if [ "$PRIMARY_HARNESS" = omp ]; then
+  # shellcheck disable=SC2031 # A sourced startup probe sets the same variable in its own subshell.
   OMP_EXT="$FM_ROOT/.omp/extensions/fm-primary-omp-watch.ts"
+  # shellcheck disable=SC2031 # A sourced startup probe sets the same variable in its own subshell.
   OMP_TURNEND_EXT="$FM_ROOT/.omp/extensions/fm-primary-turnend-guard.ts"
   OMP_WATCH_MARKER="$STATE/.omp-watch-extension-loaded"
   OMP_TURNEND_MARKER="$STATE/.omp-turnend-extension-loaded"
@@ -984,6 +990,7 @@ fi
 # here rather than from conversation memory. fm-public-followup-lib.sh owns both
 # gates: a home that never opted into the relay runs one [ -f ] test, prints no
 # subsection, and never reaches fm-public-followup.sh.
+# shellcheck disable=SC2031 # A sourced startup probe sets the same variable in its own subshell.
 if fm_pf_relay_active "$FM_HOME" \
   && { fm_pf_has_registrations "$STATE" || fm_pf_has_events "$STATE"; }; then
   PUBLIC_FOLLOWUP=$("$SCRIPT_DIR/fm-public-followup.sh" pending 2>/dev/null) || PUBLIC_FOLLOWUP=
@@ -991,8 +998,11 @@ if fm_pf_relay_active "$FM_HOME" \
     subsection "Public commitments"
     printf '%s\n' "$PUBLIC_FOLLOWUP"
     printf '\nEach line is a public loop this home still holds: a reply still owed, or an open loop with nothing owed.\n'
+    # shellcheck disable=SC2031 # A sourced startup probe sets the same variable in its own subshell.
     printf 'Reconcile terminal results with %s/bin/fm-public-followup.sh consume, then deliver a ready one with\n' "$FM_ROOT"
+    # shellcheck disable=SC2031 # A sourced startup probe sets the same variable in its own subshell.
     printf '%s/bin/fm-public-followup.sh deliver <id>. Hand a delivered loop on with rechain, or close it with\n' "$FM_ROOT"
+    # shellcheck disable=SC2031 # A sourced startup probe sets the same variable in its own subshell.
     printf '%s/bin/fm-public-followup.sh retire <id> --reason "...". Load fmx-respond for the procedure.\n' "$FM_ROOT"
   fi
 fi

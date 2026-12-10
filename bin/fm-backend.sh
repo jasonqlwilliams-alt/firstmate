@@ -970,6 +970,7 @@ fm_backend_send_literal() {  # <backend> <target> <text> [expected-label]
 fm_backend_send_text_submit() {  # <backend> <target> <text> <retries> <enter-sleep> <settle> [expected-label] [claude|explicit]
   local backend=$1
   shift
+  # shellcheck disable=SC2034 # The submit cores read this context through Bash dynamic scope.
   local fm_submit_claude_backend='' fm_submit_label=${6:-} fm_submit_text=$2
   if [ "${7:-}" = claude ]; then
     case "$fm_submit_text" in
@@ -1078,7 +1079,9 @@ fm_backend_composer_snapshot() {  # <backend> <target> [expected-label] [visible
   FM_COMPOSER_SNAPSHOT_SCREEN=
   FM_COMPOSER_SNAPSHOT_CAPS=
   FM_COMPOSER_SNAPSHOT_CURSOR=
+  # shellcheck disable=SC2034 # Reset for callers that inspect the snapshot globals.
   FM_COMPOSER_SNAPSHOT_TMUX_TARGET=
+  # shellcheck disable=SC2034 # Reset for callers that inspect the snapshot globals.
   FM_COMPOSER_SNAPSHOT_TMUX_GEOMETRY=
   fm_backend_source "$backend" || return 1
   case "$backend" in
@@ -1106,6 +1109,7 @@ fm_backend_run_timed() (  # <milliseconds> <backend-function> [args...]
   local limit_ms=$1
   shift
   [ "$limit_ms" -gt 0 ] || return 124
+  # shellcheck source=bin/fm-timeout-lib.sh
   . "$FM_BACKEND_LIB_DIR/fm-timeout-lib.sh" || return 1
   # shellcheck disable=SC2016  # Expansion is deliberately deferred to the child shell.
   FM_HOME="$FM_HOME" FM_ROOT="$FM_ROOT" FM_BACKEND_HERDR_ENDPOINT_META="${FM_BACKEND_HERDR_ENDPOINT_META:-}" \

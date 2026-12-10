@@ -196,10 +196,8 @@ WATCHER_DOWNTIME_MARKER="$STATE/.watcher-down"
 # On Darwin, call /usr/bin/stat rather than PATH-resolved stat so GNU coreutils
 # cannot shadow the BSD `-f` syntax.
 if [ "$(uname)" = Darwin ]; then
-  stat_mtime() { /usr/bin/stat -f %m "$1" 2>/dev/null; }        # epoch seconds of mtime
   stat_link_count() { /usr/bin/stat -f %l "$1" 2>/dev/null; }
 else
-  stat_mtime() { stat -c %Y "$1" 2>/dev/null; }
   stat_link_count() { stat -c %h "$1" 2>/dev/null; }
 fi
 # bin/fm-classify-lib.sh owns status reported-state signatures and presentation
@@ -1027,7 +1025,7 @@ handle_paused_stale() {  # <window> <task> <hash>
   rm -f "$STATE/.stale-since-$key" "$STATE/.wedge-escalations-$key"
   clear_write_tracking "$key"
   statusf="$STATE/$task.status"
-  mtime=$(stat_mtime "$statusf")
+  mtime=$(fm_path_mtime "$statusf")
   case "$mtime" in ''|*[!0-9]*) mtime=$(date +%s) ;; esac
   now=$(date +%s)
   age=$(( now - mtime ))
@@ -1504,7 +1502,7 @@ surface_nonterminal_stale() {  # <window> <task> <hash>
 # busy fleet. Persist the schedule as file mtimes instead.
 age_of() {  # seconds since file mtime; "due immediately" if missing
   local f=$1 m now
-  m=$(stat_mtime "$f") || { echo 999999; return; }
+  m=$(fm_path_mtime "$f") || { echo 999999; return; }
   now=$(date +%s)
   [ "$m" -le "$now" ] || { echo 999999; return; }
   echo $(( now - m ))
