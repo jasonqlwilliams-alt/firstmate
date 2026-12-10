@@ -236,6 +236,8 @@ The current schema is:
 `approvedOwners` is the durable allowlist for destination repository owners.
 `approvedAccounts` is the durable allowlist for the GitHub account returned immediately before a write by `gh-axi api /user` on the destination host.
 It defaults to `approvedOwners` when omitted.
+The account lookup accepts a login on a single nonblank line or in the legacy `body:` field.
+In either format, the extracted login must contain only ASCII letters, digits, and hyphens.
 The account lookup works with `GH_REPO` exported because it omits the variable from the lookup process.
 Every remotely delivered project needs an explicit `upstreamFetchUrl` and `forkPushUrl`, even when both URLs intentionally name the same captain-owned repository.
 Repository keys use letters, digits, dot, underscore, or dash and match registered project names; the firstmate code repository itself uses `firstmate`.
@@ -262,7 +264,7 @@ When no-mistakes starts validation with `git push --no-verify`, the shim strips 
 Git must report a single effective push URL as an absolute filesystem path to the registered gate, which Git must open directly as a bare repository.
 This launch requires the remote configuration to use only `remote.no-mistakes.url`, `remote.no-mistakes.pushurl`, and `remote.no-mistakes.fetch`, with no `remotes.no-mistakes` group.
 The managed hook still authorizes both forge destinations, and ordinary proxy pushes can also identify the gate with a `file:///` URL.
-The [delivery guard regression tests](../tests/fm-delivery-guard.test.sh) cover the validator launch, the managed hook's refusals, and guarded pushes and pull-request creation with `GH_REPO` exported.
+The [delivery guard regression tests](../tests/fm-delivery-guard.test.sh) cover account lookup, the validator launch, the managed hook's refusals, and guarded pushes and pull-request creation with `GH_REPO` exported.
 The `git` shim also checks `core.hooksPath` without regard to key capitalization in separate `-c` arguments, both `--config-env` forms, and `GIT_CONFIG_*` environment overrides.
 In an armed repository it also asks Git for the hooks directory each push actually resolves, including included files, rewritten repository config, and leading options in push aliases; it refuses unless that is the managed hooks directory and pins that directory for the push so a later config edit cannot redirect it.
 A worker that deletes every arming marker or rewrites the managed hook itself is beyond what a command shim can enforce.
