@@ -174,6 +174,9 @@ status_no_mistakes_socket_blocker_note() {  # <key-tab-verb-tab-note>
   lowered=$(printf '%s' "$note" | tr '[:upper:]' '[:lower:]')
   case "$lowered" in
     'no-mistakes daemon '*) lowered=${lowered#'no-mistakes daemon '} ;;
+    'no-mistakes daemon:'*)
+      lowered=${lowered#'no-mistakes daemon:'}
+      lowered=${lowered#"${lowered%%[![:space:]]*}"} ;;
     *) return 1 ;;
   esac
   case "$lowered" in

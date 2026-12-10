@@ -151,7 +151,8 @@ cat > "$FAKEBIN/no-mistakes" <<'SH'
 if [ -n "${FM_TEST_ACTIVE_RUN_HEAD:-}" ]; then
   case "$1 $2" in
     'axi status')
-      printf 'run:\n  id: fixture-run\n  branch: fm/ledger-task\n  status: running\n  head: "%s"\n' "$FM_TEST_ACTIVE_RUN_HEAD" ;;
+      printf 'run:\n  id: fixture-run\n  branch: fm/ledger-task\n  status: %s\n  head: "%s"\n' \
+        "${FM_TEST_RUN_STATUS:-running}" "$FM_TEST_ACTIVE_RUN_HEAD" ;;
     'daemon status')
       if [ "${FM_TEST_DAEMON_DOWN:-0}" = 1 ]; then
         printf 'daemon is not running\n' >&2
@@ -1347,13 +1348,13 @@ jq -e '(.valid | not) and .invalidity == {kind:"child_current_unavailable",ids:[
 active_run_head=$(git -C "$HOME_DIR/projects/task" rev-parse HEAD)
 printf '%s\n' 'needs-decision [key=release]: choose a release date' \
   'blocked [key=package]: waiting for the package' \
-  'blocked [key=pipeline]: no-mistakes daemon socket refused connections' > "$rendered_home/state/ledger-task.status"
+  'blocked [key=pipeline]: no-mistakes daemon: connection refused' > "$rendered_home/state/ledger-task.status"
 FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" run_rendered_fixture "$SNAPSHOT" --json | jq -e '
   any(.tasks[]; .id == "ledger-task" and .current_state.state == "working" and .current_state.source == "run-step"
     and .hints.pending_decision and .hints.blocked_event
     and [.hints.open_decisions[] | [.key,.verb,.summary]] ==
       [["release","needs-decision","choose a release date"],["package","blocked","waiting for the package"]]
-    and .paths.status_log.last_event.raw == "blocked [key=pipeline]: no-mistakes daemon socket refused connections")
+    and .paths.status_log.last_event.raw == "blocked [key=pipeline]: no-mistakes daemon: connection refused")
 ' >/dev/null || fail "reconciling a historical socket event lost unrelated keys or the source event"
 FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" FM_SNAPSHOT_CREW_STATE_TIMEOUT=5 \
   FM_TEST_DAEMON_PROBE_MARK="$TMP_ROOT/daemon-confirmation-started" run_rendered_fixture "$WRITER" \
@@ -1380,7 +1381,7 @@ FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" run_rendered_fixture "$SNAPSHOT" --js
 FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" FM_TEST_DAEMON_DOWN=1 run_rendered_fixture "$WRITER" \
   || fail "the writer did not publish during a confirmed outage"
 jq -e '.valid and .invalidity == {kind:null,ids:[]} and .active_children == []
-  and any(.holds[]; .id == "ledger-task" and (.reason | contains("no-mistakes daemon socket refused connections")))
+  and any(.holds[]; .id == "ledger-task" and (.reason | contains("no-mistakes daemon: connection refused")))
   and any(.endpoints[]; .id == "ledger-task" and .state == "blocked" and .source == "status-log")
   and [.decisions_open[] | select(.id == "ledger-task") | .key] == ["release","package","pipeline","container"]' \
   "$rendered_home/state/home-summary.json" >/dev/null \
@@ -1395,6 +1396,27 @@ jq -e '.valid and .invalidity == {kind:null,ids:[]} and .holds == []
     [["release","needs-decision"],["package","blocked"],["container","blocked"]]' \
   "$rendered_home/state/home-summary.json" >/dev/null \
   || fail "resolving the pipeline key lost the attributed run or unrelated open decisions"
+
+printf '%s\n' 'needs-decision [key=release]: choose a release date' \
+  'blocked [key=container]: Docker daemon connection refused' > "$rendered_home/state/ledger-task.status"
+for run_status in completed failed; do
+  expected_state=$run_status
+  [ "$run_status" != completed ] || expected_state=done
+  FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" FM_TEST_RUN_STATUS="$run_status" \
+    run_rendered_fixture "$SNAPSHOT" --json | jq -e --arg state "$expected_state" '
+      any(.tasks[]; .id == "ledger-task" and .current_state.state == $state and .current_state.source == "run-step"
+        and .hints.open_decisions == [] and (.hints.pending_decision | not) and (.hints.blocked_event | not)
+        and .paths.status_log.last_event.raw == "blocked [key=container]: Docker daemon connection refused")
+    ' >/dev/null || fail "an unrelated terminal Herdr run retained stale decisions or lost the status event"
+done
+
+printf '%s\n' 'blocked [key=pipeline]: no-mistakes daemon: connection refused' \
+  >> "$rendered_home/state/ledger-task.status"
+FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" FM_TEST_RUN_STATUS=completed \
+  run_rendered_fixture "$SNAPSHOT" --json | jq -e '
+    any(.tasks[]; .id == "ledger-task" and .current_state.state == "done" and .current_state.source == "run-step"
+      and [.hints.open_decisions[].key] == ["release","container"])
+  ' >/dev/null || fail "a terminal run with a superseded socket blocker lost unrelated open keys"
 
 fm_write_meta "$rendered_home/state/ledger-task.meta" "window=fmtest:fm-ledger-task" "backend=tmux" \
   "harness=codex" "kind=ship" "project=firstmate" "worktree=$HOME_DIR/projects/task"
@@ -1845,15 +1867,11 @@ wait "$WATCH_PID" >/dev/null 2>&1 || true
 WATCH_PID=
 pass "live watcher cadence bounds publication staleness without signals"
 
-# Consumer boundary: first serialize behind any watcher-started publication,
-# then replace the ledger with a structurally complete but semantically false
-# state. The default parent snapshot must consume that publication rather than
-# silently recomputing a different view of the owning home.
 run_writer "$NOW_TWO" "$EPOCH_TWO" || fail "could not settle the ledger before the consumer check"
-jq '.state = "no_active_work" | .active_children = [] | .holds = []
-    | .counts.active_children = 0 | .counts.holds = 0' \
-  "$HOME_DIR/state/home-summary.json" > "$HOME_DIR/state/home-summary.poisoned"
-mv -f "$HOME_DIR/state/home-summary.poisoned" "$HOME_DIR/state/home-summary.json"
+jq '.landed += [{id:"published-only",title:"Published ledger sentinel",kind:"ship",
+                 completion:{verb:"merged",date:"2026-08-28"}}] | .counts.landed += 1' \
+  "$HOME_DIR/state/home-summary.json" > "$HOME_DIR/state/home-summary.with-landed-fixture"
+mv -f "$HOME_DIR/state/home-summary.with-landed-fixture" "$HOME_DIR/state/home-summary.json"
 mkdir -p "$PARENT_HOME/state" "$PARENT_HOME/data" "$PARENT_HOME/config" "$PARENT_HOME/projects"
 printf -- '- mate - fixture domain (home: %s; scope: fixture work; projects: firstmate; added 2026-08-28)\n' \
   "$HOME_DIR" > "$PARENT_HOME/data/secondmates.md"
@@ -1878,6 +1896,9 @@ jq -e '
   and .secondmate_current.records[0].reconcile_inventory == null
   and (.secondmate_current.records[0].active_children | length) == 0
   and (.secondmate_current.records[0].holds | length) == 0
+  and any(.secondmate_current.records[0].landed[]; .id == "published-only"
+    and .title == "Published ledger sentinel" and .completion == {verb:"merged",date:"2026-08-28"})
+  and any(.secondmate_landed.records[]; .home_id == "mate" and .id == "published-only")
 ' "$TMP_ROOT/parent-snapshot.json" >/dev/null \
   || fail "fleet snapshot did not consume the published local ledger: $(jq -c '.secondmate_current.records[0]' "$TMP_ROOT/parent-snapshot.json")"
 pass "fleet snapshot reads the local ledger and withholds launch-unbound state"
