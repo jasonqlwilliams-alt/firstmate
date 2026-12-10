@@ -127,7 +127,11 @@ case "${1:-}" in
     ;;
   display-message)
     [ "${FM_FAKE_TMUX_MISSING:-0}" = 1 ] && exit 1
-    printf '%%1\n' ;;
+    case "${*: -1}" in
+      '#{pane_current_command}') printf '%s\n' "${FM_FAKE_TMUX_COMMAND:-}" ;;
+      '#{pane_tty}') printf '\n' ;;
+      *) printf '%%1\n' ;;
+    esac ;;
   capture-pane)
     [ "${FM_FAKE_TMUX_MISSING:-0}" = 1 ] && exit 1
     if [ "${FM_FAKE_BUSY:-0}" = 1 ]; then printf 'work in progress\n%s\n' "${FM_FAKE_BUSY_TEXT:-esc to interrupt}"
@@ -169,7 +173,8 @@ case "${1:-}" in
         # it), and anything else answers nothing (unreadable).
         pane=""; args=("$@"); for ((i=0; i<${#args[@]}; i++)); do [ "${args[$i]}" = --pane ] && pane=${args[$((i+1))]:-}; done
         case "${FM_FAKE_HERDR_PROCESS:-agent}" in
-          agent) printf '{"result":{"type":"pane_process_info","process_info":{"pane_id":"%s","shell_pid":%s,"foreground_process_group_id":424242,"foreground_processes":[{"pid":424242,"name":"claude","argv0":"claude"}]}}}\n' "$pane" "${FM_FAKE_HERDR_SHELL_PID:-$PPID}" ;;
+          agent) printf '{"result":{"type":"pane_process_info","process_info":{"pane_id":"%s","shell_pid":%s,"foreground_process_group_id":424242,"foreground_processes":[{"pid":424242,"name":"%s","argv0":"%s"}]}}}\n' \
+            "$pane" "${FM_FAKE_HERDR_SHELL_PID:-$PPID}" "${FM_FAKE_HERDR_PROCESS_NAME:-claude}" "${FM_FAKE_HERDR_PROCESS_NAME:-claude}" ;;
           shell) printf '{"result":{"type":"pane_process_info","process_info":{"pane_id":"%s","shell_pid":%s,"foreground_process_group_id":%s,"foreground_processes":[{"pid":%s,"name":"zsh","argv0":"zsh","argv":["-zsh"]}]}}}\n' "$pane" "${FM_FAKE_HERDR_SHELL_PID:-$PPID}" "${FM_FAKE_HERDR_SHELL_PID:-$PPID}" "${FM_FAKE_HERDR_SHELL_PID:-$PPID}" ;;
         esac
         exit 0 ;;
@@ -1480,11 +1485,17 @@ test_no_run_codex_uses_only_bound_herdr_working() {
   printf 'paused: previous wait ended\n' > "$d/state/feat-codex.status"
 
   local FM_FAKE_HERDR_AGENT_NAME=codex
-  export FM_FAKE_HERDR_AGENT_NAME
+  local FM_FAKE_HERDR_PROCESS_NAME=claude
+  export FM_FAKE_HERDR_AGENT_NAME FM_FAKE_HERDR_PROCESS_NAME
   FM_FAKE_HERDR_AGENT_STATUS=working
   out=$(run_crew_state "$d" feat-codex)
+  assert_contains "$out" "harness state unavailable (unknown codex-unverified)" \
+    "a stale Codex registration cannot borrow a live Claude process"
+
+  FM_FAKE_HERDR_PROCESS_NAME=codex
+  out=$(run_crew_state "$d" feat-codex)
   assert_contains "$out" "state: working · source: pane · harness busy (herdr-native)" \
-    "exact native working plus a bound live agent proves current work"
+    "exact native working plus a bound Codex process proves current work"
 
   # Keep the pane/footer readable and the old status event present while varying
   # the independent native and process evidence.
@@ -1502,6 +1513,24 @@ test_no_run_codex_uses_only_bound_herdr_working() {
     "another agent's working registration is not Codex evidence"
 
   FM_FAKE_HERDR_AGENT_NAME=codex
+  cat > "$d/pane-ps" <<'SH'
+#!/usr/bin/env bash
+case "$1" in
+  -axo) printf '%s 1 zsh\n424242 %s %s\n' "$FM_FAKE_HERDR_SHELL_PID" "$FM_FAKE_HERDR_SHELL_PID" "$FM_FAKE_HERDR_PROCESS_NAME" ;;
+  -p) printf '%s\n' "$FM_FAKE_HERDR_PROCESS_NAME" ;;
+esac
+SH
+  chmod +x "$d/pane-ps"
+  FM_FAKE_HERDR_PROCESS=shell
+  FM_FAKE_HERDR_PROCESS_NAME=claude
+  out=$(FM_HERDR_PS_BIN="$d/pane-ps" run_crew_state "$d" feat-codex)
+  assert_contains "$out" "harness state unavailable (unknown codex-unverified)" \
+    "a stale Codex registration cannot borrow a live Claude descendant"
+  FM_FAKE_HERDR_PROCESS_NAME=codex
+  out=$(FM_HERDR_PS_BIN="$d/pane-ps" run_crew_state "$d" feat-codex)
+  assert_contains "$out" "state: working · source: pane · harness busy (herdr-native)" \
+    "a live Codex descendant qualifies when the pane shell is foreground"
+
   FM_FAKE_HERDR_PROCESS=unreadable
   out=$(run_crew_state "$d" feat-codex)
   assert_contains "$out" "harness state unavailable (unknown codex-unverified)" \
@@ -1781,17 +1810,12 @@ test_no_run_idle_pane_custom_paused_verb() {
   pass "no run + idle pane honors the configured paused verb"
 }
 
-# A trailing keyed resolved: event is a decision-CLOSING event, not a run-state
-# verb. It must never become the current state or leak its resolution prose as the
-# detail: a healthy idle secondmate that just closed a keyed decision falls through
-# to the idle default (unknown/none), not `unknown` with the resolution note as its
-# `doing`. Regression for the bearings render bug where such a secondmate showed
-# state=unknown with resolution prose. The one-owner keyed fold in fm-classify-lib.sh
-# is untouched; this only stops the deriver from reading a non-state event as state.
-test_no_run_idle_secondmate_resolved_event_not_state() {
+test_live_unbound_secondmate_keeps_parent_events_historical() {
   reset_fakes
   local d; d=$(new_case resolved-idle)
-  mkdir -p "$d/wt"
+  mkdir -p "$d/wt" "$d/data"
+  local FM_FAKE_TMUX_COMMAND=codex FM_DATA_OVERRIDE="$d/data"
+  export FM_FAKE_TMUX_COMMAND FM_DATA_OVERRIDE
   make_fakebin "$d" >/dev/null
   fm_write_meta "$d/state/mate.meta" "window=fm:fm-mate" "worktree=$d/wt" "kind=secondmate" "home=$d/wt"
   printf 'needs-decision [key=race]: pick subscribe order\n' > "$d/state/mate.status"
@@ -1800,19 +1824,18 @@ test_no_run_idle_secondmate_resolved_event_not_state() {
   FM_FAKE_BUSY=0
   local out; out=$(run_crew_state "$d" mate)
   assert_contains "$out" "state: unknown" "resolved-then-idle secondmate is not a spurious run-state"
-  assert_contains "$out" "source: none" "a resolved event is not treated as a status-log state source"
+  assert_contains "$out" "source: none · no current-state source available" "a live mate without a ledger remains unknown"
   assert_not_contains "$out" "subscribe-before-write" "resolution prose must not leak into the detail"
   # A bare (non-keyed) resolved: closes the default key and behaves the same.
   printf 'blocked: waiting on infra\nresolved: infra access granted\n' > "$d/state/mate.status"
   out=$(run_crew_state "$d" mate)
   assert_contains "$out" "source: none" "a bare resolved: is not a state source either"
   assert_not_contains "$out" "infra access granted" "bare resolution prose must not leak into the detail"
-  # Control: a genuine trailing state verb still renders from the log.
   printf 'working: reconciling routed items\n' > "$d/state/mate.status"
   out=$(run_crew_state "$d" mate)
-  assert_contains "$out" "state: working" "a real trailing state verb still renders"
-  assert_contains "$out" "reconciling routed items" "a real state line still carries its detail"
-  pass "a trailing resolved: event does not corrupt state render (idle stays idle)"
+  assert_contains "$out" "state: unknown · source: none" "a trailing working event cannot replace a local ledger"
+  assert_not_contains "$out" "reconciling routed items" "historical work does not become current detail"
+  pass "a live unbound secondmate keeps resolved and working events historical"
 }
 
 test_dead_window_ignores_stale_status_log() {
@@ -2594,7 +2617,7 @@ test_no_run_idle_pane_uses_log
 test_no_run_idle_pane_uses_keyed_log
 test_no_run_idle_pane_paused
 test_no_run_idle_pane_custom_paused_verb
-test_no_run_idle_secondmate_resolved_event_not_state
+test_live_unbound_secondmate_keeps_parent_events_historical
 test_dead_window_ignores_stale_status_log
 test_no_run_tmux_unreadable_reads_unreachable_not_gone
 test_dead_window_still_reports_terminal_run_step

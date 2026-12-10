@@ -2306,11 +2306,15 @@ fm_backend_herdr_pane_process_state() {  # <session> <pane_id>
   printf '%s' "$verdict"
 }
 
+fm_backend_herdr_process_matches() {  # <expected-agent> <name> <argv0>
+  [ -z "$1" ] || [ "${2##*/}" = "$1" ] || [ "${3##*/}" = "$1" ]
+}
+
 # fm_backend_herdr_pane_process_state_sample: one instantaneous observation
 # for fm_backend_herdr_pane_process_state, which owns the verdict contract and
 # the settle retry.
-fm_backend_herdr_pane_process_state_sample() {  # <session> <pane_id>
-  local session=$1 pane_id=$2 info shell_pid count i pid name argv0 args verdict
+fm_backend_herdr_pane_process_state_sample() {  # <session> <pane_id> [expected-agent]
+  local session=$1 pane_id=$2 expected_agent=${3:-} info shell_pid count i pid name argv0 args verdict
   local others=0 ps_bin rows
   info=$(fm_backend_herdr_cli "$session" pane process-info --pane "$pane_id" 2>/dev/null) \
     || { printf 'unreadable'; return 0; }
@@ -2338,7 +2342,13 @@ fm_backend_herdr_pane_process_state_sample() {  # <session> <pane_id>
       | $p.cmdline // (($p.argv // []) | join(" ")) // empty' 2>/dev/null)
     verdict=$(fm_agent_process_classify "$name" "$argv0" "$args" "$pid")
     case "$verdict" in
-      agent) printf 'agent'; return 0 ;;
+      agent)
+        if fm_backend_herdr_process_matches "$expected_agent" "$name" "$argv0"; then
+          printf 'agent'
+          return 0
+        fi
+        others=$((others + 1))
+        ;;
       shell) ;;
       *) others=$((others + 1)) ;;
     esac
@@ -2361,7 +2371,8 @@ fm_backend_herdr_pane_process_state_sample() {  # <session> <pane_id>
     args=$(LC_ALL=C "$ps_bin" -p "$pid" -o args= 2>/dev/null) || continue
     args=${args#"${args%%[![:space:]]*}"}
     argv0=${args%%[[:space:]]*}
-    if [ "$(fm_agent_process_classify "$name" "$argv0" "$args" "$pid")" = agent ]; then
+    if fm_backend_herdr_process_matches "$expected_agent" "$name" "$argv0" \
+      && [ "$(fm_agent_process_classify "$name" "$argv0" "$args" "$pid")" = agent ]; then
       printf 'agent'
       return 0
     fi
@@ -3806,7 +3817,7 @@ fm_backend_herdr_busy_state() {  # <target> [expected-agent]
       && [ "${binding%%:*}" = match ] \
       && identity=$(fm_backend_herdr_agent_identity_raw "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE") \
       && [ "$identity" = "$expected_agent"$'\t'working ] \
-      && [ "$(fm_backend_herdr_pane_process_state "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE")" = agent ] \
+      && [ "$(fm_backend_herdr_pane_process_state_sample "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE" "$expected_agent")" = agent ] \
       && fm_backend_herdr_recheck_read_binding "$target" "$binding"; then
       printf 'busy'
     else

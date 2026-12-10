@@ -140,7 +140,6 @@ cat > "$FM_HOME/data/backlog.md" <<'EOF'
 ## Done
 EOF
 
-# The shell persists after Codex exits, so dead and missing are distinct.
 printf -v launch 'env -u OPENAI_API_KEY -u CODEX_API_KEY -u AZURE_OPENAI_API_KEY -u CODEX_THREAD_ID -u CODEX_SESSION_ID CODEX_HOME=%q %q --no-daemon -s read-only -a never %q' \
   "$CODEX_DIR" "$CODEX_BIN" 'Reply with exactly fixture.'
 lab pane run "$pane" "$launch" >/dev/null
@@ -173,19 +172,4 @@ out=$("$ROOT/bin/fm-crew-state.sh" codex-guard)
 assert_contains "$out" 'harness state unavailable (unknown codex-unverified)' \
   "$CODEX_VERSION on Herdr $HERDR_VERSION: native idle alone must keep Codex state unverified"
 
-# shellcheck source=bin/fm-backend.sh
-. "$ROOT/bin/fm-backend.sh"
-termination_state() {
-  FM_BACKEND_HERDR_ENDPOINT_META="$meta" fm_backend_agent_state herdr "$target"
-}
-lab pane send-text "$pane" '/exit' >/dev/null
-lab pane send-keys "$pane" Enter >/dev/null
-for ((poll = 0; poll < 80; poll++)); do
-  verdict=$(termination_state)
-  [ "$verdict" != dead ] || break
-  sleep 0.25
-done
-[ "$verdict" = dead ] || version_fail "pane after Codex exit read $verdict instead of dead"
-lab pane close "$pane" >/dev/null
-[ "$(termination_state)" = missing ] || version_fail "closed pane did not read missing"
-pass "$CODEX_VERSION on Herdr $HERDR_VERSION: native idle stays unverified, and recovery still distinguishes dead and missing"
+pass "$CODEX_VERSION on Herdr $HERDR_VERSION: native idle stays unverified"

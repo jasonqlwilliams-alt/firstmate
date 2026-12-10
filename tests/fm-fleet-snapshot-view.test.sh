@@ -752,7 +752,7 @@ test_view_renders_snapshot() {
     "view should render done backlog row"
   assert_contains "$view" "bin/fm-send.sh fm-secondmate-task" \
     "view should show secondmate send guidance"
-  assert_contains "$view" "| secondmate-task | working / status-log | secondmate | $home/secondmate-home | tmux | present / alive |" \
+  assert_contains "$view" "| secondmate-task | unknown / none | secondmate | $home/secondmate-home | tmux | present / alive |" \
     "view should show secondmate endpoint agent liveness"
   assert_not_contains "$view" "fm-peek.sh fm-secondmate-task" \
     "view must not tell firstmate to routinely peek secondmates"
@@ -959,9 +959,13 @@ test_parked_scout_decision_stays_pending() {
 # in-flight children. They have no backlog rows, so they must not produce
 # unowned_current or terminal_in_flight. Ordinary crew/ship metas still do.
 test_home_summary_excludes_secondmate_from_child_inventory() {
-  local home fakebin out
+  local home mate fakebin out
   home=$(make_home summary-secondmate-only)
-  mkdir -p "$home/secondmate-home" "$home/projects/unowned" "$home/projects/terminal"
+  mate=$(make_home summary-secondmate-child)
+  mate=$(cd "$mate" && pwd -P)
+  mkdir -p "$mate/bin" "$home/projects/unowned" "$home/projects/terminal"
+  printf 'mate\n' > "$mate/.fm-secondmate-home"
+  printf '# Seeded Firstmate home\n' > "$mate/AGENTS.md"
   cat > "$home/data/backlog.md" <<'EOF'
 ## In flight
 
@@ -969,23 +973,29 @@ test_home_summary_excludes_secondmate_from_child_inventory() {
 
 ## Done
 EOF
+  cp "$home/data/backlog.md" "$mate/data/backlog.md"
+  printf -- '- mate - Fixture (home: %s; scope: delegated work; projects: alpha; added 2026-07-11)\n' \
+    "$mate" > "$home/data/secondmates.md"
   fm_write_meta "$home/state/mate.meta" \
     "window=firstmate:fm-mate" \
-    "worktree=$home/secondmate-home" \
-    "project=$home/secondmate-home" \
+    "worktree=$mate" \
+    "project=$mate" \
     "harness=codex" \
     "kind=secondmate" \
     "mode=secondmate" \
-    "home=$home/secondmate-home" \
+    "home=$mate" \
     "projects=alpha"
   printf 'working: watching delegated scope\n' > "$home/state/mate.status"
   fakebin=$(make_fakebin "$home")
+  PATH="$fakebin:$PATH" FM_HOME="$mate" "$ROOT/bin/fm-home-summary-refresh.sh" \
+    || fail "child ledger publication failed"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
   printf '%s' "$out" | jq -e '
     .schema == "fm-secondmate-home-summary.v1"
       and .valid == true
       and .reason == null
       and .invalidity == {kind:null,ids:[]}
+      and any(.endpoints[]; .id == "mate" and .state == "no_active_work" and .source == "local-ledger")
       and (.invalidity.kind != "unowned_current")
       and (.invalidity.kind != "terminal_in_flight")
   ' >/dev/null || fail "secondmate-only home with a clean backlog must be VALID: $out"
@@ -1005,7 +1015,7 @@ EOF
       and .reason == null
       and .invalidity == {kind:null,ids:[]}
       and (.invalidity.kind != "terminal_in_flight")
-  ' >/dev/null || fail "terminal secondmate with a matching in-flight row must not produce terminal_in_flight: $out"
+  ' >/dev/null || fail "historical completion with a matching in-flight row must not produce terminal_in_flight: $out"
 
   fm_write_meta "$home/state/unowned-ship.meta" \
     "window=firstmate:fm-unowned-ship" \

@@ -11,11 +11,11 @@
 # no-mistakes run-step attributed under bin/fm-nm-run-lib.sh's contract, else
 # the fallback below) and reconciles the possibly-stale log against it.
 #
-# The determinism lives entirely here - only run-step / pane / log reads plus
+# The determinism lives entirely here - run-step / pane / ledger / log reads plus
 # fixed mapping logic, no heuristics and no LLM. Output is one stable, parseable,
 # token-tight line firstmate can read every heartbeat:
 #
-#   state: <working|parked|done|blocked|paused|failed|unknown> · source: <run-step|pane|status-log|remote-endpoint|none> · <detail>
+#   state: <state> · source: <run-step|pane|local-ledger|status-log|remote-endpoint|none> · <detail>
 #
 # Logic, in order:
 #   1. Resolve worktree + backend target + kind from state/<id>.meta. A meta
@@ -82,7 +82,9 @@
 #      incarnation returns unknown · none with detail "endpoint parked, copy
 #      retained". If the selected incarnation changed, return unknown · none
 #      with detail "task generation changed during state read". Otherwise, for
-#      ordinary crew, exact busy reports working and exact idle permits
+#      a live local secondmate, a valid ledger from its bound registered home
+#      supplies the home state when it is no more than 600 seconds old at receipt.
+#      For ordinary crew, exact busy reports working and exact idle permits
 #      status-log fallback. The last event supplies state only when its verb
 #      maps to a recognized run-state. Decision-only events such as `resolved`
 #      never become current state or detail.
@@ -104,6 +106,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
+DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
 
 # shellcheck source=bin/fm-tmux-lib.sh
 . "$SCRIPT_DIR/fm-tmux-lib.sh"
@@ -163,7 +166,7 @@ REMOTE_HOST=$(meta_value remote_host)
 # A torn-down (or never-created) worktree has no current state to read. A
 # remote secondmate's recorded worktree is a path on ITS host, so the local
 # probe proves nothing for it - the remote arm below reads the true source.
-if [ -z "$REMOTE_HOST" ] && { [ -z "$WT" ] || [ ! -d "$WT" ]; }; then
+if [ "$KIND" != secondmate ] && [ -z "$REMOTE_HOST" ] && { [ -z "$WT" ] || [ ! -d "$WT" ]; }; then
   emit unknown none "worktree gone (torn down?)"
 fi
 
@@ -813,6 +816,50 @@ fi
 # the current state.
 [ -n "$BACKEND_TARGET" ] || emit unknown none "no backend target recorded"
 require_current_endpoint
+if [ "$KIND" = secondmate ]; then
+  case "$(fm_backend_agent_state "$TASK_BACKEND" "$BACKEND_TARGET")" in
+    alive) ;;
+    missing) emit unknown none "backend target gone: $BACKEND_TARGET" ;;
+    dead) emit unknown none "backend target gone: $BACKEND_TARGET (agent gone, pane shell remains)" ;;
+    *) emit unknown none "backend unreachable ($TASK_BACKEND endpoint state unverified)" ;;
+  esac
+  # shellcheck source=bin/fm-ff-lib.sh
+  . "$SCRIPT_DIR/fm-ff-lib.sh"
+  # shellcheck source=bin/fm-home-summary-lib.sh
+  . "$SCRIPT_DIR/fm-home-summary-lib.sh"
+  local_secondmate_state() {
+    local home worktree=$WT recorded_home ledger now path
+    [ ! -L "$LIVE_META" ] && [ ! -L "$META" ] || return 1
+    recorded_home=$(meta_value home)
+    [ -n "$worktree" ] || [ -n "$recorded_home" ] || return 1
+    secondmate_registry_validate_bindings "$DATA/secondmates.md" resolve_path "$ID" || return 1
+    [ "$SECONDMATE_REGISTRY_MATCH_REMOTE" -eq 0 ] || return 1
+    validate_secondmate_home "$ID" "$SECONDMATE_REGISTRY_MATCH_HOME" || return 1
+    home=$VALIDATED_HOME
+    for path in "$worktree" "$recorded_home"; do
+      case "$path" in
+        '') ;;
+        /*) [ "$(resolved_existing_dir "$path")" = "$home" ] || return 1 ;;
+        *) return 1 ;;
+      esac
+    done
+    ledger=$(fm_home_summary_read "$home/state/home-summary.json" "$home") || return 1
+    now=$(date +%s) || return 1
+    jq -er --argjson now "$now" '
+      select(.valid and .invalidity.kind == null and .invalidity.ids == []
+        and .generated_epoch <= $now and .generated_epoch >= ($now - 600))
+      | .state
+      | select(. == "no_active_work" or . == "active_child_work"
+        or . == "captain_decision" or . == "externally_held")
+    ' <<< "$ledger"
+  }
+  if MATE_STATE=$(local_secondmate_state 2>/dev/null); then
+    require_current_endpoint
+    emit "$MATE_STATE" local-ledger
+  fi
+  emit unknown none "no current-state source available"
+fi
+
 if ! pane_readable "$BACKEND_TARGET"; then
   # A failed probe is not itself evidence the pane is gone: the herdr CLI can
   # error or stall under load, and tmux can fail to be executed at all (a
@@ -860,28 +907,23 @@ if ! pane_readable "$BACKEND_TARGET"; then
   esac
 fi
 
-# Secondmates idle on their own watcher (idle pane = healthy), so the busy
-# state is not meaningful for them; read their state from the status log only.
 # Only an exact busy verdict reports working here, and only an exact idle
 # verdict permits the status-log fallback below. Missing, malformed, stale, or
 # unverified semantic state remains unknown.
-if [ "$KIND" != secondmate ]; then
-  require_current_endpoint
-  BUSY_VERDICT=$(crew_busy_verdict "$BACKEND_TARGET")
-  case "${BUSY_VERDICT%% *}" in
-    busy) emit working pane "harness busy (${BUSY_VERDICT#* })" ;;
-    idle) ;;
-    *) emit unknown pane "harness state unavailable ($BUSY_VERDICT)" ;;
-  esac
-fi
+require_current_endpoint
+BUSY_VERDICT=$(crew_busy_verdict "$BACKEND_TARGET")
+case "${BUSY_VERDICT%% *}" in
+  busy) emit working pane "harness busy (${BUSY_VERDICT#* })" ;;
+  idle) ;;
+  *) emit unknown pane "harness state unavailable ($BUSY_VERDICT)" ;;
+esac
 
 # Fall back to the status log's last line, but ONLY when its verb maps to a real
 # run-state. A decision-closing event - resolved: (fm-classify-lib.sh's
 # FM_CLASSIFY_RESOLVE_VERB), and any future decision-only sibling - is NOT a state:
 # it exists solely to CLOSE a keyed decision in the durable fold, so a trailing
 # resolved: must never become the current state or leak its resolution prose as the
-# detail. Skipping it lets a just-resolved idle crew (typically a secondmate, which
-# has no busy check above) fall through to the idle default instead of rendering
+# detail. Skipping it lets a just-resolved idle crew fall through instead of rendering
 # `unknown` with the resolution note as `doing`. map_log_state is the single owner of
 # the verb->state mapping (including the configurable paused verb), so reusing its
 # `unknown` verdict as the "not a state" test needs no second verb list here.

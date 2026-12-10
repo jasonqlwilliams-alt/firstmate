@@ -1033,7 +1033,7 @@ fm_backend_worktree_path() {  # <backend> <worktree-id>
 # uses unknown as the cue for harness-scoped pane-tail detection, while
 # fm-crew-state.sh also corroborates native idle verdicts with the recorded
 # harness's signature before treating a no-run crew as not busy.
-fm_backend_busy_state() {  # <backend> <target>
+fm_backend_busy_state() {  # <backend> <target> [expected-agent]
   local backend=$1
   shift
   fm_backend_source "$backend" || { printf 'unknown'; return 0; }

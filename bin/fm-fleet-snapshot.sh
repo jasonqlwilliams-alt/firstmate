@@ -239,6 +239,9 @@ esac
 # shellcheck source=bin/fm-ff-lib.sh
 # shellcheck disable=SC1091
 . "$SCRIPT_DIR/fm-ff-lib.sh"  # validate_secondmate_home: shared seeded-home boundary checks
+# shellcheck source=bin/fm-home-summary-lib.sh
+# shellcheck disable=SC1091
+. "$SCRIPT_DIR/fm-home-summary-lib.sh"
 # shellcheck source=bin/fm-timeout-lib.sh
 # shellcheck disable=SC1091
 . "$SCRIPT_DIR/fm-timeout-lib.sh"  # fm_run_timed: the shared hard bound
@@ -261,9 +264,7 @@ refreshes only its parent-side remote-summary cache as an observational side eff
 validated registered-home handoff. It is local-only, skips nested secondmate
 aggregation, includes generated_epoch for freshness arithmetic, and marks
 inventory contradictions or unavailable child state invalid.
-For an otherwise unknown local secondmate with a verified live endpoint, a
-valid ledger from its registered home can supply the endpoint's current state
-while its generation is at most 600 seconds old.
+Local secondmate endpoint state follows fm-crew-state.sh.
 kind=secondmate meta records are not child inventory for unowned_current or
 terminal_in_flight; they never have backlog rows.
 Its invalidity object names the normalized failure kind and affected ids.
@@ -1100,7 +1101,6 @@ secondmate_home_summary_json() {  # <backlog-json-file> <tasks-json-file>
     --slurpfile backlog "$1" \
     --argjson pending "$PENDING_TEARDOWNS_JSON" \
     --argjson checks "$(registered_check_ids_json "$1")" \
-    --slurpfile local_mates "$JSON_TRANSPORT_DIR/local-mate-state.jsonl" \
     --slurpfile tasks "$2" "$FM_LANDED_JQ_DEFS"'
     def transitioning: .id as $id | $pending | index($id) != null;
     def held_child($backlog): .id as $id
@@ -1108,10 +1108,7 @@ secondmate_home_summary_json() {  # <backlog-json-file> <tasks-json-file>
             and .hold_reason != null and .hold_kind != null);
     def check_owned: .id as $id | $checks | index($id) != null;
     ($backlog[0]) as $backlog
-    | ($local_mates | from_entries) as $local_mate_states
-    | ($tasks[0] | map(
-        ($local_mate_states[.id] // null) as $mate
-        | if $mate == null then . else .current_state = $mate end)) as $tasks
+    | ($tasks[0]) as $tasks
     | def trunc($n):
       tostring | gsub("\\s+"; " ")
       | if length > $n then .[:$n] + "…" else . end;
@@ -1442,37 +1439,14 @@ JQ
 # fm-timeout-lib's single fleet-wide deadline. A timed-out child therefore cannot
 # survive the snapshot and convoy a later read.
 SNAPSHOT_COLLECT_DIR=
-SNAPSHOT_SUMMARY_FILTER=
 SNAPSHOT_CACHE_AVAILABLE=0
 SNAPSHOT_COLLECTION_TIMED_OUT=0
 
 summary_file_read() {  # <file> <expected-home> <output-file>
-  local file=$1 home=$2 output=$3 captured bytes rc
-  [ -f "$file" ] && [ ! -L "$file" ] || return 1
-  captured=$(umask 077; mktemp "$SNAPSHOT_COLLECT_DIR/.selected-summary.XXXXXX") || return 1
-  if ! LC_ALL=C head -c "$((FM_SNAPSHOT_SECONDMATE_MAX_BYTES + 1))" "$file" > "$captured"; then
-    rm -f -- "$captured"
-    return 1
-  fi
-  bytes=$(LC_ALL=C wc -c < "$captured" | tr -d ' ')
-  case "$bytes" in
-    ''|*[!0-9]*) rm -f -- "$captured"; return 1 ;;
-  esac
-  if [ "$bytes" -gt "$FM_SNAPSHOT_SECONDMATE_MAX_BYTES" ] \
-    || ! jq -e -s --arg home "$home" -f "$SNAPSHOT_SUMMARY_FILTER" "$captured" >/dev/null 2>&1; then
-    rm -f -- "$captured"
-    return 1
-  fi
-  jq -c -s '.[0]' "$captured" > "$output"
-  rc=$?
-  rm -f -- "$captured"
-  if [ "$rc" -ne 0 ]; then
-    rm -f -- "$output"
-    return "$rc"
-  fi
-  return 0
+  local summary
+  summary=$(fm_home_summary_read "$1" "$2" 2>/dev/null) || return 1
+  printf '%s\n' "$summary" > "$3"
 }
-
 
 summary_file_oversized() {  # <file>
   local bytes
@@ -1526,29 +1500,9 @@ snapshot_cache_store() {  # <summary-json-file> <destination>
   return 1
 }
 
-prepare_summary_reader() {
-  SNAPSHOT_COLLECT_DIR=$(umask 077; mktemp -d "${TMPDIR:-/tmp}/fm-fleet-ledgers.XXXXXX") || return 1
-  SNAPSHOT_SUMMARY_FILTER="$SNAPSHOT_COLLECT_DIR/summary-filter.jq"
-  cat > "$SNAPSHOT_SUMMARY_FILTER" <<'JQ'
-length == 1 and (.[0] |
-  .schema == "fm-secondmate-home-summary.v1"
-  and .hold_classifier_schema == "fm-captain-hold-buckets.v1"
-  and .home == $home
-  and (.generated | type) == "string"
-  and (.generated_epoch | type) == "number" and .generated_epoch >= 0 and (.generated_epoch | floor) == .generated_epoch
-  and (.valid | type) == "boolean" and (.state | type) == "string"
-  and (.invalidity | type) == "object" and (.invalidity.ids | type) == "array"
-  and (.active_children | type) == "array" and (.decisions_open | type) == "array"
-  and (.holds | type) == "array" and (.queued | type) == "array"
-  and (.landed | type) == "array" and (.endpoints | type) == "array"
-  and (.counts | type) == "object" and (.omitted | type) == "array"
-)
-JQ
-}
-
 prepare_remote_summary_collection() {  # <sampled-row-json-lines>
   local rows=$1 manifest collector row id home host cache_path remote_rows rc slot=0
-  prepare_summary_reader || return 1
+  SNAPSHOT_COLLECT_DIR=$(umask 077; mktemp -d "${TMPDIR:-/tmp}/fm-fleet-ledgers.XXXXXX") || return 1
   snapshot_cache_prepare || true
   manifest="$SNAPSHOT_COLLECT_DIR/manifest.jsonl"
   : > "$manifest"
@@ -1578,17 +1532,9 @@ set -u
 script_dir=$1
 manifest=$2
 out_dir=$3
-filter=$4
-max_bytes=$5
-
-valid_summary() {  # <file> <home>
-  local file=$1 home=$2 bytes
-  [ -f "$file" ] && [ ! -L "$file" ] || return 1
-  bytes=$(LC_ALL=C wc -c < "$file" | tr -d ' ')
-  case "$bytes" in ''|*[!0-9]*) return 1 ;; esac
-  [ "$bytes" -le "$max_bytes" ] || return 1
-  jq -e -s --arg home "$home" -f "$filter" "$file" >/dev/null 2>&1
-}
+max_bytes=$4
+FM_SNAPSHOT_SECONDMATE_MAX_BYTES=$max_bytes
+. "$script_dir/fm-home-summary-lib.sh"
 
 bounded_collect() {  # <output> <error> <command...>
   local output=$1 error=$2 producer_rc bytes
@@ -1611,11 +1557,11 @@ collect_one() {  # <manifest-row>
   status="$out_dir/$slot.status"
   if bounded_collect "$fetch" "$out_dir/$slot.fetch.err" \
       "$script_dir/fm-on.sh" "$id" fm-remote-file.sh get state/home-summary.json "$max_bytes" \
-      && valid_summary "$fetch" "$home"; then
+      && fm_home_summary_read "$fetch" "$home" >/dev/null 2>&1; then
     printf 'fresh\n' > "$status"
     return
   fi
-  if [ -n "$cache" ] && valid_summary "$cache" "$home"; then
+  if [ -n "$cache" ] && fm_home_summary_read "$cache" "$home" >/dev/null 2>&1; then
     printf 'cached\n' > "$status"
     return
   fi
@@ -1631,8 +1577,7 @@ BASH
   chmod 700 "$collector"
   SNAPSHOT_COLLECTION_TIMED_OUT=0
   if fm_run_timed "$FM_SNAPSHOT_BUDGET" bash "$collector" \
-      "$SCRIPT_DIR" "$manifest" "$SNAPSHOT_COLLECT_DIR" "$SNAPSHOT_SUMMARY_FILTER" \
-      "$FM_SNAPSHOT_SECONDMATE_MAX_BYTES"; then
+      "$SCRIPT_DIR" "$manifest" "$SNAPSHOT_COLLECT_DIR" "$FM_SNAPSHOT_SECONDMATE_MAX_BYTES"; then
     :
   else
     rc=$?
@@ -1650,48 +1595,9 @@ snapshot_summary_age() {  # <summary-json-file>
   printf '%s\n' "$age"
 }
 
-# Fill only missing local secondmate activity from the authority used by
-# Bearings. Parent liveness, registry route, task generation, and a recent
-# complete ledger are independent requirements. Two default publication
-# intervals allow a late cadence tick without treating stale history as current.
-local_secondmate_summary_states() {  # <tasks-json-file>
-  local tasks=$1 registry rows id home state
-  [ -f "$DATA/secondmates.md" ] || return 0
-  registry=$(registry_secondmates_json) || return 1
-  rows=$(printf '%s\n' "$registry" | jq -r --slurpfile tasks "$tasks" '
-    select(.complete) | .records[] as $route
-    | select($route.registered and ($route.remote | not) and $route.registry_error == null)
-    | select(any($tasks[0][];
-        .id == $route.id and .kind == "secondmate" and .remote == null
-        and .current_state.state == "unknown" and .endpoint.exists == true and .endpoint.agent_alive == "alive"
-        and .paths.home.path == $route.home and .paths.worktree.path == $route.home))
-    | $route
-    | [.id, .home] | @tsv
-  ') || return 1
-  [ -n "$rows" ] || return 0
-  prepare_summary_reader || return 1
-  while IFS=$'\t' read -r id home; do
-    validate_secondmate_home "$id" "$home" 2>/dev/null || continue
-    [ "$VALIDATED_HOME" = "$home" ] || continue
-    summary_file_read "$home/state/home-summary.json" "$home" "$SNAPSHOT_COLLECT_DIR/local-summary.json" || continue
-    state=$(jq -er --argjson now "$SNAPSHOT_EPOCH" '
-      select(.valid and .invalidity.kind == null and .invalidity.ids == []
-        and .generated_epoch <= $now and .generated_epoch >= ($now - 600))
-      | .state
-      | select(. == "no_active_work" or . == "active_child_work"
-        or . == "captain_decision" or . == "externally_held")
-    ' "$SNAPSHOT_COLLECT_DIR/local-summary.json") || continue
-    snapshot_task_generation_is_current "$SNAPSHOT_TASK_DIR/$id.meta" "$id" || continue
-    fm_backend_endpoint_parked_retained "$STATE/$id.meta" "$STATE" && continue
-    jq -cn --arg key "$id" --arg state "$state" \
-      '{key:$key,value:{state:$state,source:"local-ledger"}}' || return 1
-  done <<< "$rows"
-}
-
 snapshot_collection_cleanup() {
   [ -z "$SNAPSHOT_COLLECT_DIR" ] || rm -rf -- "$SNAPSHOT_COLLECT_DIR"
   SNAPSHOT_COLLECT_DIR=
-  SNAPSHOT_SUMMARY_FILTER=
 }
 snapshot_cleanup() {
   snapshot_task_cleanup
@@ -2200,8 +2106,6 @@ printf '%s\n' "$TASKS_JSON" > "$TASKS_JSON_FILE" \
   || { echo "fm-fleet-snapshot: temporary task file write failed" >&2; exit 1; }
 
 if [ "$OUTPUT_MODE" = secondmate-home-summary ]; then
-  local_secondmate_summary_states "$TASKS_JSON_FILE" > "$JSON_TRANSPORT_DIR/local-mate-state.jsonl" \
-    || { echo "fm-fleet-snapshot: local secondmate observation failed" >&2; exit 1; }
   secondmate_home_summary_json "$BACKLOG_JSON_FILE" "$TASKS_JSON_FILE" \
     || { echo "fm-fleet-snapshot: secondmate home summary failed" >&2; exit 1; }
   exit 0

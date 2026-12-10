@@ -43,11 +43,27 @@ trap 'cleanup; exit 143' TERM
 
 command -v jq >/dev/null 2>&1 || { echo "skip: jq not found"; exit 0; }
 
+FM_TEST_REAL_DATE=$(command -v date)
+export FM_TEST_REAL_DATE
+cat > "$FAKEBIN/date" <<'SH'
+#!/usr/bin/env bash
+if [ "$*" = '+%s' ] && [ -n "${FM_TEST_RECEIPT_EPOCH:-}" ]; then
+  printf '%s\n' "$FM_TEST_RECEIPT_EPOCH"
+else
+  exec "$FM_TEST_REAL_DATE" "$@"
+fi
+SH
 cat > "$FAKEBIN/tmux" <<'SH'
 #!/usr/bin/env bash
 case "${1:-}" in
   list-windows)
     if [ -n "${FM_TEST_MATE_COMMAND:-}" ]; then
+      if [ -n "${FM_TEST_MATE_WRITER:-}" ] && [ ! -f "$FM_TEST_MATE_HOME/state/home-summary.json" ]; then
+        FM_TEST_MATE_COMMAND= FM_HOME="$FM_TEST_MATE_HOME" FM_STATE_OVERRIDE="$FM_TEST_MATE_HOME/state" \
+          FM_DATA_OVERRIDE="$FM_TEST_MATE_HOME/data" FM_CONFIG_OVERRIDE="$FM_TEST_MATE_HOME/config" \
+          FM_PROJECTS_OVERRIDE="$FM_TEST_MATE_HOME/projects" FM_SNAPSHOT_NOW="$FM_TEST_MATE_NOW" \
+          FM_SNAPSHOT_NOW_EPOCH="$FM_TEST_RECEIPT_EPOCH" "$FM_TEST_MATE_WRITER" || exit 1
+      fi
       printf '@1 fmtest:fm-local-mate\n' | fm_fake_tmux_window_ids "$@"
     fi ;;
   display-message)
@@ -68,7 +84,7 @@ if [ -n "${FM_TEST_NM_MARKER:-}" ]; then
 fi
 exit 0
 SH
-chmod +x "$FAKEBIN/tmux" "$FAKEBIN/no-mistakes"
+chmod +x "$FAKEBIN/date" "$FAKEBIN/tmux" "$FAKEBIN/no-mistakes"
 
 mkdir -p "$HOME_DIR/state" "$HOME_DIR/data" "$HOME_DIR/config" \
   "$HOME_DIR/projects/task" "$HOME_DIR/bin"
@@ -140,42 +156,68 @@ jq -e --arg home "$HOME_DIR" --arg now "$NOW_ONE" --argjson epoch "$EPOCH_ONE" '
 ' "$HOME_DIR/state/home-summary.json" >/dev/null \
   || fail "initial ledger did not expose the extended producer schema"
 
-# A parent event can end in a decision-only verb even when the registered,
-# live mate has a fresh structured current state. Publish both ledgers through
-# the real writer and then age the child's generation without touching its bytes.
 LOCAL_MATE="$TMP_ROOT/local-mate"
 LOCAL_PARENT="$TMP_ROOT/local-parent"
 mkdir -p "$LOCAL_MATE"/{bin,state,data,config,projects} "$LOCAL_PARENT"/{state,data,config,projects}
+LOCAL_MATE=$(cd "$LOCAL_MATE" && pwd -P)
 printf '# Seeded Firstmate home\n' > "$LOCAL_MATE/AGENTS.md"
 printf 'local-mate\n' > "$LOCAL_MATE/.fm-secondmate-home"
 printf '## In flight\n\n## Queued\n\n## Done\n' > "$LOCAL_MATE/data/backlog.md"
 cp "$LOCAL_MATE/data/backlog.md" "$LOCAL_PARENT/data/backlog.md"
 printf -- '- local-mate - Fixture (home: %s; scope: local fixture; projects: firstmate; added 2026-08-28)\n' \
-  "$LOCAL_MATE" > "$LOCAL_PARENT/data/secondmates.md"
-fm_write_meta "$LOCAL_PARENT/state/local-mate.meta" "window=fmtest:fm-local-mate" \
-  "worktree=$LOCAL_MATE" "home=$LOCAL_MATE" "kind=secondmate" "harness=codex"
-printf 'resolved [key=fixture]: decision closed\n' > "$LOCAL_PARENT/state/local-mate.status"
-PATH="$FAKEBIN:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$LOCAL_MATE" \
-  FM_SNAPSHOT_NOW="$NOW_ONE" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_ONE" "$WRITER" \
-  || fail "local secondmate fixture ledger did not publish"
+  "$LOCAL_MATE/." > "$LOCAL_PARENT/data/secondmates.md"
 
-publish_local_parent() {  # <endpoint-command> <now> <epoch>
+record_local_mate() {
+  fm_write_meta "$LOCAL_PARENT/state/local-mate.meta" "window=fmtest:fm-local-mate" \
+    "kind=secondmate" "harness=codex" "$@"
+}
+publish_local_parent() {  # <endpoint-command> <now> <snapshot-epoch> [receipt-epoch]
   PATH="$FAKEBIN:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$LOCAL_PARENT" FM_TEST_MATE_COMMAND="$1" \
-    FM_SNAPSHOT_NOW="$2" FM_SNAPSHOT_NOW_EPOCH="$3" "$WRITER"
+    FM_SNAPSHOT_NOW="$2" FM_SNAPSHOT_NOW_EPOCH="$3" FM_TEST_RECEIPT_EPOCH="${4:-$3}" "$WRITER"
+}
+assert_local_parent_current() {
+  jq -e '.valid and .state == "no_active_work" and .invalidity.ids == []
+    and any(.endpoints[]; .id == "local-mate" and .state == "no_active_work"
+      and .source == "local-ledger" and .endpoint.agent_alive == "alive")' \
+    "$LOCAL_PARENT/state/home-summary.json" >/dev/null \
+    || fail "fresh, valid local mate ledger did not supply current state"
 }
 
-publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" || fail "local parent fixture ledger did not publish"
-jq -e '.valid and .state == "no_active_work" and .invalidity.ids == []
-  and any(.endpoints[]; .id == "local-mate" and .state == "no_active_work"
-    and .source == "local-ledger" and .endpoint.agent_alive == "alive")' \
-  "$LOCAL_PARENT/state/home-summary.json" >/dev/null \
-  || fail "fresh, valid local mate ledger did not supply current state"
-for scenario in stale future dead foreign; do
+record_local_mate "worktree=$LOCAL_MATE"
+printf 'working [key=fixture]: child work started\n' > "$LOCAL_PARENT/state/local-mate.status"
+FM_TEST_MATE_WRITER="$WRITER" FM_TEST_MATE_HOME="$LOCAL_MATE" FM_TEST_MATE_NOW="$NOW_ONE" \
+  publish_local_parent codex 2026-08-28T09:59:59Z "$((EPOCH_ONE - 1))" "$EPOCH_ONE" \
+  || fail "local parent refresh did not publish while the child refreshed"
+assert_local_parent_current
+mate_state=$(PATH="$FAKEBIN:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$LOCAL_PARENT" \
+  FM_TEST_MATE_COMMAND=codex FM_TEST_RECEIPT_EPOCH="$EPOCH_TWO" "$ROOT/bin/fm-crew-state.sh" local-mate)
+assert_contains "$mate_state" 'state: no_active_work · source: local-ledger' \
+  "direct read uses the child ledger before the historical working event"
+
+printf 'resolved [key=fixture]: decision closed\n' > "$LOCAL_PARENT/state/local-mate.status"
+for path_fields in home both; do
+  case "$path_fields" in
+    home) record_local_mate "home=$LOCAL_MATE/." ;;
+    both) record_local_mate "home=$LOCAL_MATE/." "worktree=$LOCAL_MATE" ;;
+  esac
+  publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" || fail "local parent $path_fields ledger did not publish"
+  assert_local_parent_current
+done
+
+printf 'working [key=fixture]: child work started\n' > "$LOCAL_PARENT/state/local-mate.status"
+for scenario in stale future dead foreign-home foreign-worktree foreign-marker; do
+  record_local_mate "home=$LOCAL_MATE/." "worktree=$LOCAL_MATE"
   case "$scenario" in
     stale) publish_local_parent codex 2026-08-28T10:10:01Z "$((EPOCH_ONE + 601))" ;;
     future) publish_local_parent codex 2026-08-28T09:59:59Z "$((EPOCH_ONE - 1))" ;;
     dead) publish_local_parent bash "$NOW_TWO" "$EPOCH_TWO" ;;
-    foreign)
+    foreign-home)
+      record_local_mate "home=$LOCAL_PARENT" "worktree=$LOCAL_MATE"
+      publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" ;;
+    foreign-worktree)
+      record_local_mate "home=$LOCAL_MATE" "worktree=$LOCAL_PARENT"
+      publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" ;;
+    foreign-marker)
       printf 'other-mate\n' > "$LOCAL_MATE/.fm-secondmate-home"
       publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" ;;
   esac || fail "local parent $scenario fixture ledger did not publish"
