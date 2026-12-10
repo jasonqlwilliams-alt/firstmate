@@ -30,6 +30,21 @@ export FM_TEST_NO_MISTAKES_FAKE_VERSION="no-mistakes version v${FM_TEST_NO_MISTA
 export FM_TEST_NO_MISTAKES_FAKE_VERSION_TS="${FM_TEST_NO_MISTAKES_FAKE_VERSION} 2026-06-27T00:02:18Z"
 export FM_TEST_GH_AXI_VERSION=0.1.29
 
+# Run the fixture command directly, consuming timeout options and duration.
+fm_test_fake_timeout() {  # <fakebin>
+  cat > "$1/timeout" <<'SH'
+#!/usr/bin/env bash
+case "${1:-}" in
+  -k|-s) shift 2 || exit 2 ;;
+esac
+[ "$#" -ge 2 ] || exit 2
+[[ "$1" != -* ]] || exit 2
+shift
+exec "$@"
+SH
+  chmod +x "$1/timeout"
+}
+
 # --- fake no-mistakes -------------------------------------------------------
 
 # fm_test_fake_no_mistakes <fakebin>

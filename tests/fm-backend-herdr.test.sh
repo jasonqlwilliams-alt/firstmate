@@ -10,8 +10,10 @@
 # gated on the herdr binary actually being installed.
 set -u
 
-# shellcheck source=tests/lib.sh
-. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+# shellcheck source=tests/fixtures.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fixtures.sh"
+# shellcheck source=tests/sleeping-process-helpers.sh
+. "$ROOT/tests/sleeping-process-helpers.sh"
 # shellcheck source=tests/herdr-test-safety.sh
 . "$(dirname "${BASH_SOURCE[0]}")/herdr-test-safety.sh"
 # shellcheck source=tests/herdr-client-pair-fixture.sh
@@ -605,20 +607,21 @@ test_exhausted_settle_window_keeps_a_non_shell_foreground_live() {
 }
 
 test_registered_agent_with_an_agent_descendant_outside_the_foreground_stays_alive() {
-  local lab sleep_bin shell_pid out shell_verdict
+  local lab sleep_bin shell_pid out shell_verdict child child_args
   sleep_bin=$(command -v sleep) || fail "sleep not found"
   lab="$TMP_ROOT/stale-reg-descendant-bin"; mkdir -p "$lab"
-  # A symlink to a real long-running binary so the kernel records `pi` as the
-  # executable identity (a copied platform binary fails code signing on macOS).
-  ln -sf "$sleep_bin" "$lab/pi"
+  fm_test_make_sleeping_process "$lab/pi" || fail "could not build the Pi stand-in"
   # A real shell whose child is that agent-named process, while the canned
   # foreground view shows only the shell (a suspended or backgrounded agent).
   sh -c "'$lab/pi' 300; :" &
   shell_pid=$!
   sleep 0.3
   out=$(stale_registration_case descendant idle "$(shell_only_process_info "$shell_pid")")
+  child=$(pgrep -P "$shell_pid")
+  child_args=$(ps -ww -p "$child" -o args= 2>/dev/null)
   pkill -P "$shell_pid" 2>/dev/null || true
   kill "$shell_pid" 2>/dev/null || true
+  [[ "$child_args" == *'/pi 300' ]] || fail "did not observe the Pi child and its arguments: $child_args"
   [ "$out" = "live alive refused" ] \
     || fail "a registered agent with a live agent-named descendant must stay live/alive, got '$out'"
   # The divergence itself: the identical canned foreground view reads
@@ -634,19 +637,22 @@ test_registered_agent_with_an_agent_descendant_outside_the_foreground_stays_aliv
 }
 
 test_agent_descendant_under_a_spaced_install_path_stays_alive() {
-  local lab sleep_bin shell_pid out
-  sleep_bin=$(command -v sleep) || fail "sleep not found"
+  local lab shell_pid out child child_args
   # The executable path the process table reports contains a space (the macOS
   # `/Library/Application Support/...` shape), so a field-split read of the
   # process table sees only a fragment of the name.
   lab="$TMP_ROOT/stale-reg-spaced-bin/Application Support/Some Dir"; mkdir -p "$lab"
-  ln -sf "$sleep_bin" "$lab/pi"
+  fm_test_make_sleeping_process "$lab/pi" || fail "could not build the Pi stand-in at a spaced path"
   sh -c "'$lab/pi' 300; :" &
   shell_pid=$!
   sleep 0.3
   out=$(stale_registration_case spaced-descendant idle "$(shell_only_process_info "$shell_pid")")
+  child=$(pgrep -P "$shell_pid")
+  child_args=$(ps -ww -p "$child" -o args= 2>/dev/null)
   pkill -P "$shell_pid" 2>/dev/null || true
   kill "$shell_pid" 2>/dev/null || true
+  [[ "$child_args" == *'/Application Support/Some Dir/pi 300' ]] \
+    || fail "did not observe the Pi child at its spaced path: $child_args"
   [ "$out" = "live alive refused" ] \
     || fail "an agent-named descendant under a spaced install path must stay live/alive, got '$out'"
   pass "herdr stale registration: the descendant walk reads a spaced executable path whole"
@@ -1777,6 +1783,55 @@ test_presentation_default_falls_back_below_the_floor() {
   assert_contains "$(cat "$stderr")" "0.8.0" \
     "the below-floor warning must name the upgrade that fixes it"
   pass "herdr presentation: an unconfigured home below the floor falls back flat with one naming warning"
+}
+
+test_spawn_reuses_flat_workspace_below_the_floor() {
+  local dir home proj wt fb id=below-floor out
+  dir="$TMP_ROOT/spawn-below-floor"
+  home="$dir/home"; proj="$dir/project"; wt="$dir/worktree"
+  fm_test_spawn_home "$home" claude
+  fm_test_spawn_brief "$home" "$id"
+  fm_git_worktree "$proj" "$wt" "fm/$id" || fail "could not prepare below-floor spawn worktree"
+  fb=$(fm_test_make_spawn_fakebin "$dir" claude)
+  cat > "$fb/herdr" <<'SH'
+#!/usr/bin/env bash
+set -eu
+case "$1 $2" in
+  'status --json')
+    printf '{"client":{"version":"%s","protocol":%s},"server":{"running":true,"version":"%s","protocol":%s}}\n' \
+      "$FM_TEST_HERDR_VERSION" "$FM_TEST_HERDR_PROTOCOL" "$FM_TEST_HERDR_VERSION" "$FM_TEST_HERDR_PROTOCOL" ;;
+  'session list')
+    jq -n --arg session "$HERDR_SESSION" --arg socket "$FM_TEST_HERDR_DIR/herdr.sock" \
+      '{sessions:[{name:$session,running:true,socket_path:$socket}]}' ;;
+  'workspace list')
+    printf '%s\n' '{"result":{"workspaces":[{"workspace_id":"w7","label":"firstmate","focused":true,"active_tab_id":"w7:t1"}]}}' ;;
+  'tab list') printf '%s\n' '{"result":{"tabs":[{"tab_id":"w7:t1","label":"helm"}]}}' ;;
+  'workspace create'|'tab create')
+    printf '%s\n' "$1 $2 $3 $4" >> "$FM_TEST_HERDR_DIR/creates"
+    [ "$1 $3 $4" = 'tab --workspace w7' ] || exit 1
+    printf '%s\n' '{"result":{"tab":{"tab_id":"w7:t2"},"root_pane":{"pane_id":"w7:p2","terminal_id":"term-worker"}}}' ;;
+  'pane get')
+    [ "$3" = w7:p2 ] || exit 1
+    jq -n --arg cwd "$FM_FAKE_PANE_PATH" \
+      '{result:{pane:{pane_id:"w7:p2",terminal_id:"term-worker",foreground_cwd:$cwd}}}' ;;
+  'pane run'|'pane send-text'|'pane send-keys') [ "$3" = w7:p2 ] ;;
+  *) exit 1 ;;
+esac
+SH
+  chmod +x "$fb/herdr"
+
+  out=$(HERDR_SESSION=fmtest-below-floor FM_BACKEND_HERDR_CLIENT_SESSION='' FM_TRACE_CONTEXT=off \
+    FM_TEST_HERDR_DIR="$dir" FM_TEST_HERDR_VERSION="$BELOW_FLOOR_VERSION" FM_TEST_HERDR_PROTOCOL="$BELOW_FLOOR_PROTOCOL" \
+    fm_test_run_spawn "$home" "$wt" "$fb" "$id" "$proj" --backend herdr --mode local-only --yolo off) \
+    || fail "below-floor Herdr spawn failed: $out"
+  [ "$(cat "$dir/creates")" = 'tab create --workspace w7' ] \
+    || fail "below-floor spawn must create only a task tab in the existing firstmate workspace"
+  grep -Fxq 'herdr_workspace_id=w7' "$home/state/$id.meta" \
+    || fail "below-floor spawn did not record the existing workspace"
+  assert_absent "$home/state/$id.herdr-presentation" "below-floor spawn published a presentation journal"
+  assert_contains "$(grep '^warning:' <<< "$out")" "$BELOW_FLOOR_VERSION" \
+    "below-floor spawn did not warn about Herdr $BELOW_FLOOR_VERSION: $out"
+  pass "fm-spawn: an unconfigured home reuses its flat workspace below the Herdr presentation floor"
 }
 
 test_presentation_unreadable_release_falls_back() {
@@ -5659,6 +5714,7 @@ test_create_task_creates_and_parses_ids
 test_create_task_creates_with_no_focus_flag
 test_presentation_defaults_on_at_or_above_the_floor
 test_presentation_default_falls_back_below_the_floor
+test_spawn_reuses_flat_workspace_below_the_floor
 test_presentation_unreadable_release_falls_back
 test_presentation_explicit_opt_in_survives_the_floor
 test_presentation_explicit_off_opts_out

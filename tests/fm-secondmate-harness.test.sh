@@ -43,8 +43,8 @@
 #      flags still win.
 set -u
 
-# shellcheck source=tests/lib.sh
-. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+# shellcheck source=tests/fixtures.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fixtures.sh"
 # shellcheck source=/dev/null
 . "$ROOT/bin/fm-ff-lib.sh"
 # shellcheck source=/dev/null
@@ -658,7 +658,7 @@ test_spawn_unverified_secondmate_harness_refused() {
 }
 
 test_spawn_cursor_secondmate_launches_with_its_primary_contract() {
-  local w sm fakebin launchlog launch meta rc
+  local w sm fakebin launchlog launch meta rc out
   w="$TMP_ROOT/spawn-cursor-secondmate"
   sm="$w/sm"
   launchlog="$w/launch.log"
@@ -666,11 +666,7 @@ test_spawn_cursor_secondmate_launches_with_its_primary_contract() {
   printf 'cursor cursor-grok-4.5-high\n' > "$w/home/config/secondmate-harness"
   make_seeded_home "$sm" sm
   fakebin=$(make_launch_capturing_tmux "$w/tmux")
-  cat > "$fakebin/timeout" <<'SH'
-#!/usr/bin/env bash
-shift
-exec "$@"
-SH
+  fm_test_fake_timeout "$fakebin"
   cat > "$fakebin/cursor-agent" <<'SH'
 #!/usr/bin/env bash
 if [ "${1:-}" = --list-models ]; then
@@ -678,17 +674,17 @@ if [ "${1:-}" = --list-models ]; then
 fi
 exit 0
 SH
-  chmod +x "$fakebin/timeout" "$fakebin/cursor-agent"
+  chmod +x "$fakebin/cursor-agent"
   : > "$launchlog"
   rc=0
-  PATH="$fakebin:$BASE_PATH" TMUX='' CLAUDECODE=1 \
+  out=$(PATH="$fakebin:$BASE_PATH" TMUX='' CLAUDECODE=1 \
     FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$w/home" \
     FM_STATE_OVERRIDE="$w/home/state" FM_DATA_OVERRIDE="$w/home/data" \
     FM_PROJECTS_OVERRIDE="$w/home/projects" FM_CONFIG_OVERRIDE="$w/home/config" \
     FM_SPAWN_NO_GUARD=1 FM_FAKE_LAUNCH_LOG="$launchlog" FM_FAKE_PANE_PATH="$sm" \
-    "$ROOT/bin/fm-spawn.sh" sm "$sm" --secondmate >/dev/null 2>&1 || rc=$?
+    "$ROOT/bin/fm-spawn.sh" sm "$sm" --secondmate 2>&1) || rc=$?
 
-  [ "$rc" -eq 0 ] || fail "cursor secondmate spawn with an allowlisted model should succeed"
+  [ "$rc" -eq 0 ] || fail "cursor secondmate spawn with an allowlisted model should succeed: $out"
   meta="$w/home/state/sm.meta"
   [ "$(meta_field "$meta" harness)" = cursor ] || fail "a cursor secondmate must record its own harness"
   [ "$(meta_field "$meta" kind)" = secondmate ] || fail "a cursor secondmate must record kind=secondmate"
