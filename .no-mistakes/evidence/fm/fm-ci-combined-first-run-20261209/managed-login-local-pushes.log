@@ -1,0 +1,63 @@
+Regression control: immediately before the managed-login correction (f72e8aa7)
+armed: project=widgets repository={run-worktree}/.test-phase-01M9ET/guard/repo push=github.com/approved-owner/widgets upstream=github.com/synthetic-upstream/widgets
+
+$ git push fork HEAD:refs/heads/control-bare   [synthetic gh-axi response: bare / mona-cat_octo]
+REFUSED: gh-axi returned no authenticated GitHub account for github.com.
+error: failed to push some refs to 'github.com:approved-owner/widgets.git'
+exit=1
+receiver ref absent: refs/heads/control-bare
+
+$ git push fork HEAD:refs/heads/control-legacy   [synthetic gh-axi response: legacy / mona-cat_octo]
+REFUSED: gh-axi returned no authenticated GitHub account for github.com.
+error: failed to push some refs to 'github.com:approved-owner/widgets.git'
+exit=1
+receiver ref absent: refs/heads/control-legacy
+
+Target: b50a4af7
+armed: project=widgets repository={run-worktree}/.test-phase-01M9ET/guard/repo push=github.com/approved-owner/widgets upstream=github.com/synthetic-upstream/widgets
+
+$ git push fork HEAD:refs/heads/managed-bare   [synthetic gh-axi response: bare / mona-cat_octo]
+DELIVERY TARGET: project=widgets action=branch-push repository=github.com/approved-owner/widgets account=mona-cat_octo
+To github.com:approved-owner/widgets.git
+ * [new branch]      HEAD -> managed-bare
+exit=0
+receiver ref: 8e3bbeba48f7c7261e8e0fc270f571a0438f08dd refs/heads/managed-bare
+
+$ git push fork HEAD:refs/heads/managed-legacy   [synthetic gh-axi response: legacy / mona-cat_octo]
+DELIVERY TARGET: project=widgets action=branch-push repository=github.com/approved-owner/widgets account=mona-cat_octo
+To github.com:approved-owner/widgets.git
+ * [new branch]      HEAD -> managed-legacy
+exit=0
+receiver ref: 8e3bbeba48f7c7261e8e0fc270f571a0438f08dd refs/heads/managed-legacy
+
+$ git push fork HEAD:refs/heads/ordinary-bare   [synthetic gh-axi response: bare / regular-user]
+DELIVERY TARGET: project=widgets action=branch-push repository=github.com/approved-owner/widgets account=regular-user
+To github.com:approved-owner/widgets.git
+ * [new branch]      HEAD -> ordinary-bare
+exit=0
+receiver ref: 8e3bbeba48f7c7261e8e0fc270f571a0438f08dd refs/heads/ordinary-bare
+
+$ git push fork HEAD:refs/heads/ordinary-legacy   [synthetic gh-axi response: legacy / regular-user]
+DELIVERY TARGET: project=widgets action=branch-push repository=github.com/approved-owner/widgets account=regular-user
+To github.com:approved-owner/widgets.git
+ * [new branch]      HEAD -> ordinary-legacy
+exit=0
+receiver ref: 8e3bbeba48f7c7261e8e0fc270f571a0438f08dd refs/heads/ordinary-legacy
+
+$ git push fork HEAD:refs/heads/denied-bare   [synthetic gh-axi response: bare / stranger_octo]
+REFUSED: authenticated GitHub account stranger_octo is not captain-approved in {run-worktree}/.test-phase-01M9ET/guard/home/config/repository-policy.json; branch-push would target github.com/approved-owner/widgets.
+error: failed to push some refs to 'github.com:approved-owner/widgets.git'
+exit=1
+receiver ref absent: refs/heads/denied-bare
+
+$ git push fork HEAD:refs/heads/denied-legacy   [synthetic gh-axi response: legacy / stranger_octo]
+REFUSED: authenticated GitHub account stranger_octo is not captain-approved in {run-worktree}/.test-phase-01M9ET/guard/home/config/repository-policy.json; branch-push would target github.com/approved-owner/widgets.
+error: failed to push some refs to 'github.com:approved-owner/widgets.git'
+exit=1
+receiver ref absent: refs/heads/denied-legacy
+
+$ git push fork HEAD:refs/heads/denied-multiline   [synthetic gh-axi response: multiline / mona-cat_octo]
+REFUSED: gh-axi returned no authenticated GitHub account for github.com.
+error: failed to push some refs to 'github.com:approved-owner/widgets.git'
+exit=1
+receiver ref absent: refs/heads/denied-multiline

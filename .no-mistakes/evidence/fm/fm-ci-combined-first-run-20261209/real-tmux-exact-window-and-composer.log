@@ -1,0 +1,93 @@
+❯
+❯
+❯
+
+$ bin/fm-send.sh domain "Review synthetic task"
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the requested message WILL still be sent.
+●  use the foreground fallback bin/fm-watch-checkpoint.sh --seconds 180; drain, handle, acknowledge, and repeat after each return. This harness has no verified exit callback; the owning model must continue the loop.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+Exactly one recording at firstmate:fm-domain (every Enter is recorded, including blank lines):
+: Firstmate instruction waiting: list '{run-worktree}/.test-phase-01M9ET/send/home/state/domain.inbox'/*.msg and, in numeric order, read and act on each, then mv each handled file to '{run-worktree}/.test-phase-01M9ET/send/home/state/domain.inbox'/handled/.
+Submissions at firstmate:fm-domain2 and foreign:fm-domain: zero
+schema=fm-task-inbox.v1
+at=2026-12-10T02:05:49Z
+--
+[fm-from-firstmate]⁣corr=b4b534b47a4cbec8 Review synthetic task
+Persisted reply expectation:
+schema=fm-pending-reply.v1
+corr_id=b4b534b47a4cbec8
+task_id=domain
+parent_home={run-worktree}/.test-phase-01M9ET/send/home
+parent_status={run-worktree}/.test-phase-01M9ET/send/home/state/domain.status
+parent_status_scan_signature=
+request_summary=Review synthetic task
+created_epoch=1796868349
+phase=awaiting_report
+turn_seen_busy=0
+request_turn_completed_epoch=
+recovery_attempted_epoch=
+recovery_sender_pid=
+recovery_sender_identity=
+recovery_sent_epoch=
+recovery_delivery_outcome=
+recovery_turn_seen_busy=0
+recovery_turn_completed_epoch=
+escalated_epoch=
+resolved_epoch=
+resolved_via=
+wrong_home_hits=0
+wrong_home_first_sighting=
+wrong_home_sightings=
+wrong_home_scan_signature=
+grace_secs=120
+delivered_epoch=1796868349
+
+$ tmux send-keys -t firstmate:fm-domain -l "operator draft"
+
+$ bin/fm-send.sh domain "Review queued task"
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+fm-send: doorbell not typed because the screen or lifecycle lock for firstmate:fm-domain blocked the doorbell; the steer is durably recorded at {run-worktree}/.test-phase-01M9ET/send/home/state/domain.inbox/002.msg and the watcher will retry, then escalate it as a stuck steer
+Exactly one recording at firstmate:fm-domain (every Enter is recorded, including blank lines):
+: Firstmate instruction waiting: list '{run-worktree}/.test-phase-01M9ET/send/home/state/domain.inbox'/*.msg and, in numeric order, read and act on each, then mv each handled file to '{run-worktree}/.test-phase-01M9ET/send/home/state/domain.inbox'/handled/.
+Submissions at firstmate:fm-domain2 and foreign:fm-domain: zero
+❯ operator draft
+[fm-from-firstmate]⁣corr=aa50aae6dd61adad Review queued task
+
+$ tmux kill-window -t =firstmate:=fm-domain
+$ tmux list-windows -a
+firstmate:fm-domain2
+foreign:fm-domain
+$ tmux capture-pane -p -t firstmate:fm-domain
+❯
+$ bin/fm-peek.sh domain 20
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+error: tmux window firstmate:fm-domain not found
+exit=1
+
+$ bash tests/fm-tmux-exact-target.test.sh
+ok - explicit tmux pane syntax works for capture and presence
+ok - open worker window reads its own screen
+ok - precondition: raw tmux resolves the closed name to the surviving neighbour
+ok - capture: closed worker window reads as missing, not the neighbour's screen
+ok - liveness: closed worker window reads as missing
+ok - agent state: closed worker window is missing
+ok - composer, busy, and process reads: closed worker window reads nothing
+ok - fm-peek: closed recorded worker reads as missing
+skip: tmux rejects multiline window names
+ok - surviving neighbour still reads its own screen
+ok - repeated links to one window resolve to that window
+ok - duplicate worker names leave the endpoint unresolved
+ok - a qualified percent-prefixed name reads exactly
+ok - inventory preserves non-ASCII names from a C locale
+ok - inventory matches format punctuation in window names literally
+ok - inventory reads a session with a terminal semicolon
+ok - closed recorded session reads as missing despite a prefix-named session
+ok - dotted window name reads exactly beside a live decoy
+ok - detached spawn creates and reuses the literal firstmate session
+ok - guarded close closes the window the task created
+ok - guarded close leaves a window whose name no longer matches
+ok - guarded close leaves another home's window that reused the id after a restart

@@ -1,0 +1,156 @@
+Herdr 0.7.4 (pinned protocol 16) on a private headless server.
+{
+  "default": true,
+  "name": "default",
+  "running": true,
+  "session_dir": "/proc/1623499/cwd/.test-phase-01M9ET/h1/herdr",
+  "socket_path": "/proc/1623499/cwd/.test-phase-01M9ET/h1/herdr/herdr.sock"
+}
+ok - real herdr: exit on a pane with no registered agent is idempotent success
+ok - real herdr 0.7.4: a gone session reads recoverable while a live pane and a malformed target do not
+warning: {run-worktree}/.test-phase-01M9ET/tmp/fm-control-herdr.uHHicX/home/data/hsmoke/launch-brief.md records no delivery contract line (scaffolded before ship briefs recorded one); launching on the explicit --mode no-mistakes - confirm its definition of done matches
+# evidence begin: real Herdr exited-shell recovery
+$ bin/fm-spawn.sh hsmoke --relaunch --harness codex
+spawned hsmoke harness=codex kind=ship mode=no-mistakes yolo=off window=fm-lab-control-smoke-1624015-135:w1:p2 worktree={run-worktree}/.test-phase-01M9ET/tmp/fm-control-herdr.uHHicX/wt
+pane cwd={run-worktree}/.test-phase-01M9ET/tmp/fm-control-herdr.uHHicX/wt
+saved task metadata:
+window=fm-lab-control-smoke-1624015-135:w1:p2
+endpoint_task_id=hsmoke
+worktree={run-worktree}/.test-phase-01M9ET/tmp/fm-control-herdr.uHHicX/wt
+project={run-worktree}/.test-phase-01M9ET/tmp/fm-control-herdr.uHHicX/proj
+harness=codex
+kind=ship
+mode=no-mistakes
+yolo=off
+tasktmp=/tmp/fm-hsmoke+BDng0y
+model=default
+effort=default
+spawn_gen=s1796868296.1628248.29224
+backend=herdr
+herdr_session=fm-lab-control-smoke-1624015-135
+herdr_workspace_id=w1
+herdr_tab_id=w1:t2
+herdr_pane_id=w1:p2
+herdr_terminal_id=term_6623dffefd5872
+actual pane output:
+bash-5.3$ cd -- '{worktrees}
+5238b70e4e/01M9ETBQT0Y3BW869XM5DTHQNE/.test-phase-01M9
+ET/tmp/fm-control-herdr.uHHicX/wt'
+bash-5.3$ printf '%s\n%s\n' "$PATH" "$HOME" > '~
+ason/.no-mistakes/worktrees/e95238b70e4e/01M9ETBQT0Y3B
+W869XM5DTHQNE/.test-phase-01M9ET/tmp/fm-control-herdr.
+uHHicX/home/state/.hsmoke.relaunch-path.6vmgGnZR'
+bash-5.3$ export GOTMPDIR=/tmp/fm-hsmoke+BDng0y/gotmp
+bash-5.3$ export FM_TASK_ID=hsmoke
+bash-5.3$ unset TRACEPARENT; unset FM_SESSION_OWNER_ID
+ FM_SESSION_OWNER_HOME FM_SESSION_OWNER_PID FM_SESSION
+_OWNER_START FM_SESSION_OWNER_KIND FM_BOOTSTRAP_NETWOR
+K_LOCK_PID FM_BOOTSTRAP_NETWORK_LOCK_GEN FM_BOOTSTRAP_
+NETWORK_WORKER_PID FM_BOOTSTRAP_NETWORK_WORKER_START F
+M_TIMEOUT_STARTUP_SCOPE; export FM_CLASSIFY_RESERVED_K
+EY_PREFIXES='pending-reply-'; env -u CURSOR_AGENT -u C
+URSOR_INVOKED_AS -u GEMINI_CLI '~/.no-mistak
+es/worktrees/e95238b70e4e/01M9ETBQT0Y3BW869XM5DTHQNE/.
+test-phase-01M9ET/tmp/fm-control-herdr.uHHicX/pane-bin
+/codex' --dangerously-bypass-approvals-and-sandbox -c
+"notify=[\"bash\",\"-c\",\"touch '~/.no-mist
+akes/worktrees/e95238b70e4e/01M9ETBQT0Y3BW869XM5DTHQNE
+/.test-phase-01M9ET/tmp/fm-control-herdr.uHHicX/home/s
+tate/hsmoke.turn-ended'\"]" "$('~/.no-mistak
+es/worktrees/e95238b70e4e/01M9ETBQT0Y3BW869XM5DTHQNE/b
+in/fm-operational-input.sh' encode launch-brief < '/ho
+me/jason/.no-mistakes/worktrees/e95238b70e4e/01M9ETBQT
+0Y3BW869XM5DTHQNE/.test-phase-01M9ET/tmp/fm-control-he
+rdr.uHHicX/home/data/hsmoke/launch-brief.md')"
+bash-5.3$
+# evidence end
+ok - real herdr: a drifted agent-free shell returns to its worktree and reuses the same endpoint
+ok - real herdr: interrupt refuses when herdr's own agent registry reports no agent
+ok - real herdr: pane process-info identifies the live stand-in by PID and arguments
+ok - real herdr: interrupt delivers the harness's key and proves the agent survived it
+ok - real herdr: no control verb removed the endpoint or the task's local copy
+ok - real herdr 0.7.4: a registration over a shell-only pane reads stale-agent and recovers as dead
+ok - real herdr: exit on a pane with a stale registration is idempotent success
+warning: {run-worktree}/.test-phase-01M9ET/tmp/fm-control-herdr.uHHicX/home/data/hsmoke/launch-brief.md records no delivery contract line (scaffolded before ship briefs recorded one); launching on the explicit --mode no-mistakes - confirm its definition of done matches
+# evidence begin: real Herdr stale-registration recovery
+$ bin/fm-spawn.sh hsmoke --relaunch --harness codex
+spawned hsmoke harness=codex kind=ship mode=no-mistakes yolo=off window=fm-lab-control-smoke-1624015-135:w1:p2 worktree={run-worktree}/.test-phase-01M9ET/tmp/fm-control-herdr.uHHicX/wt
+pane cwd={run-worktree}/.test-phase-01M9ET/tmp/fm-control-herdr.uHHicX/wt
+saved task metadata:
+window=fm-lab-control-smoke-1624015-135:w1:p2
+endpoint_task_id=hsmoke
+worktree={run-worktree}/.test-phase-01M9ET/tmp/fm-control-herdr.uHHicX/wt
+project={run-worktree}/.test-phase-01M9ET/tmp/fm-control-herdr.uHHicX/proj
+harness=codex
+kind=ship
+mode=no-mistakes
+yolo=off
+tasktmp=/tmp/fm-hsmoke+BDng0y
+model=default
+effort=default
+spawn_gen=s1796868308.1679604.11045
+backend=herdr
+herdr_session=fm-lab-control-smoke-1624015-135
+herdr_workspace_id=w1
+herdr_tab_id=w1:t2
+herdr_pane_id=w1:p2
+herdr_terminal_id=term_6623dffefd5872
+actual pane output:
+t-phase-01M9ET/tmp/fm-control-herdr.uHHicX/agentbin/cl
+aude 900
+bash-5.3$ ^C
+bash-5.3$ printf '%s\n%s\n' "$PATH" "$HOME" > '~
+ason/.no-mistakes/worktrees/e95238b70e4e/01M9ETBQT0Y3B
+W869XM5DTHQNE/.test-phase-01M9ET/tmp/fm-control-herdr.
+uHHicX/home/state/.hsmoke.relaunch-path.jrNGvplI'
+bash-5.3$ export GOTMPDIR=/tmp/fm-hsmoke+BDng0y/gotmp
+bash-5.3$ export FM_TASK_ID=hsmoke
+bash-5.3$ unset TRACEPARENT; unset FM_SESSION_OWNER_ID
+ FM_SESSION_OWNER_HOME FM_SESSION_OWNER_PID FM_SESSION
+_OWNER_START FM_SESSION_OWNER_KIND FM_BOOTSTRAP_NETWOR
+K_LOCK_PID FM_BOOTSTRAP_NETWORK_LOCK_GEN FM_BOOTSTRAP_
+NETWORK_WORKER_PID FM_BOOTSTRAP_NETWORK_WORKER_START F
+M_TIMEOUT_STARTUP_SCOPE; export FM_CLASSIFY_RESERVED_K
+EY_PREFIXES='pending-reply-'; env -u CURSOR_AGENT -u C
+URSOR_INVOKED_AS -u GEMINI_CLI '~/.no-mistak
+es/worktrees/e95238b70e4e/01M9ETBQT0Y3BW869XM5DTHQNE/.
+test-phase-01M9ET/tmp/fm-control-herdr.uHHicX/pane-bin
+/codex' --dangerously-bypass-approvals-and-sandbox -c
+"notify=[\"bash\",\"-c\",\"touch '~/.no-mist
+akes/worktrees/e95238b70e4e/01M9ETBQT0Y3BW869XM5DTHQNE
+/.test-phase-01M9ET/tmp/fm-control-herdr.uHHicX/home/s
+tate/hsmoke.turn-ended'\"]" "$('~/.no-mistak
+es/worktrees/e95238b70e4e/01M9ETBQT0Y3BW869XM5DTHQNE/b
+in/fm-operational-input.sh' encode launch-brief < '/ho
+me/jason/.no-mistakes/worktrees/e95238b70e4e/01M9ETBQT
+0Y3BW869XM5DTHQNE/.test-phase-01M9ET/tmp/fm-control-he
+rdr.uHHicX/home/data/hsmoke/launch-brief.md')"
+bash-5.3$
+# evidence end
+ok - real herdr: a stale registration no longer blocks relaunch, and the endpoint and local copy survive
+ok - real herdr: an agent that does not stop fails closed instead of being reported as stopped
+# evidence: stale launcher refused: warning: {run-worktree}/.test-phase-01M9ET/tmp/fm-control-herdr.uHHicX/home/data/hsmoke/launch-brief.md records no delivery contract line (scaffolded before ship briefs recorded one); launching on the explicit --mode no-mistakes - confirm its definition of done matches
+error: herdr launcher pane 'w999:p999' could not be read in session 'fm-lab-control-smoke-1624015-135'; refusing to place a worker without its exact parent workspace
+error: replacement preparation for hsmoke failed; the previous agent was not stopped. Inspect with bin/fm-crew-state.sh hsmoke
+error: relaunch of hsmoke was refused before its agent was touched; its record and instructions were preserved
+# evidence: foreign socket refused: warning: {run-worktree}/.test-phase-01M9ET/tmp/fm-control-herdr.uHHicX/home/data/hsmoke/launch-brief.md records no delivery contract line (scaffolded before ship briefs recorded one); launching on the explicit --mode no-mistakes - confirm its definition of done matches
+error: herdr launcher pane 'w2:p1' belongs to the server at '{run-worktree}/.test-phase-01M9ET/tmp/fm-control-herdr.uHHicX/foreign.sock', not session 'fm-lab-control-smoke-1624015-135' at '{run-worktree}/.test-phase-01M9ET/h1/herdr/sessions/fm-lab-control-smoke-1624015-135/herdr.sock'; refusing to place a worker from a cross-session parent identity
+error: replacement preparation for hsmoke failed; the previous agent was not stopped. Inspect with bin/fm-crew-state.sh hsmoke
+error: relaunch of hsmoke was refused before its agent was touched; its record and instructions were preserved
+# evidence begin: recreated Herdr worker endpoint
+control result: warning: {run-worktree}/.test-phase-01M9ET/tmp/fm-control-herdr.uHHicX/home/data/hsmoke/launch-brief.md records no delivery contract line (scaffolded before ship briefs recorded one); launching on the explicit --mode no-mistakes - confirm its definition of done matches
+relaunched hsmoke harness=codex from=claude model=default effort=default backend=herdr endpoint=fm-lab-control-smoke-1624015-135:w2:p2 worktree={run-worktree}/.test-phase-01M9ET/tmp/fm-control-herdr.uHHicX/wt
+old pane: w1:p2; new pane: w2:p2; launcher workspace: w2
+saved task endpoint and copy:
+window=fm-lab-control-smoke-1624015-135:w2:p2
+worktree={run-worktree}/.test-phase-01M9ET/tmp/fm-control-herdr.uHHicX/wt
+herdr_workspace_id=w2
+herdr_tab_id=w2:t2
+herdr_pane_id=w2:p2
+Herdr pane record:
+{"id":"cli:pane:get","result":{"pane":{"agent":"codex","agent_status":"idle","cwd":"{run-worktree}/.test-phase-01M9ET/tmp/fm-control-herdr.uHHicX/wt","focused":false,"foreground_cwd":"{run-worktree}/.test-phase-01M9ET/tmp/fm-control-herdr.uHHicX/wt","pane_id":"w2:p2","revision":0,"scroll":{"max_offset_from_bottom":4,"offset_from_bottom":0,"viewport_rows":23},"tab_id":"w2:t2","terminal_id":"term_6623e02301cd34","workspace_id":"w2"},"type":"pane_info"}}
+# evidence end
+ok - real herdr: missing-endpoint control relaunch recreates the pane in the launcher workspace while refusing stale or foreign launchers
+ok - real herdr: missing-endpoint spawn relaunch without a launcher pane recreates cleanly
+Herdr smoke exit=0
+{"sessions":[{"default":true,"name":"default","running":true,"session_dir":"/proc/1623499/cwd/.test-phase-01M9ET/h1/herdr","socket_path":"/proc/1623499/cwd/.test-phase-01M9ET/h1/herdr/herdr.sock"}]}
