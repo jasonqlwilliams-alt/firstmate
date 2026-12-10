@@ -490,6 +490,17 @@ nm_reclassify_failed_run_as_held_green() {
 # refused socket, timeout, non-zero answer - means the daemon is not provably
 # up, which is the only fact the coarse fallback needs.
 nm_daemon_probe_down() {
+  local diagnostic
+  if [ "${1:-}" = confirmed ]; then
+    if diagnostic=$(fm_nm_run_bounded "$WT" "$NM_TIMEOUT" daemon status 2>&1); then
+      return 1
+    fi
+    case "$diagnostic" in
+      [Dd]aemon\ not\ running|[Dd]aemon\ is\ not\ running) return 0 ;;
+    esac
+    log_reports_daemon_socket_down "$diagnostic"
+    return
+  fi
   fm_nm_run_checked "$WT" "$NM_TIMEOUT" daemon status >/dev/null || return 0
   return 1
 }
@@ -778,7 +789,8 @@ if [ "$HAVE_RUN" = 1 ]; then
   case "$LOG_VERB" in
     needs-decision|blocked)
       if [ "$LOG_VERB" = blocked ] \
-        && log_reports_daemon_socket_down "$LOG_LINE"; then
+        && log_reports_daemon_socket_down "$LOG_LINE" \
+        && { [ "$REPORT_HERDR" = false ] || nm_daemon_probe_down confirmed; }; then
         emit blocked status-log "$(status_line_note "$LOG_LINE")${SEP}daemon socket down despite attributed run record"
       fi
       if [ "$RUN_STATE" != parked ]; then
@@ -898,13 +910,10 @@ fi
 # unverified semantic state remains unknown.
 require_current_endpoint
 BUSY_VERDICT=$(crew_busy_verdict "$BACKEND_TARGET")
-case "${BUSY_VERDICT%% *}" in
-  busy) emit working pane "harness busy (${BUSY_VERDICT#* })" ;;
-  idle)
-    if [ "$REPORT_HERDR" = true ]; then
-      emit unknown pane "harness idle evidence is not bound to the current launch"
-    fi
-    ;;
+case "$REPORT_HERDR:${BUSY_VERDICT%% *}" in
+  true:busy|true:idle) emit unknown pane "harness turn evidence is not bound to the current launch" ;;
+  *:busy) emit working pane "harness busy (${BUSY_VERDICT#* })" ;;
+  *:idle) ;;
   *) emit unknown pane "harness state unavailable ($BUSY_VERDICT)" ;;
 esac
 

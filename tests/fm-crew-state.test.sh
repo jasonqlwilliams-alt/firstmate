@@ -94,7 +94,10 @@ case "${1:-}" in
   daemon)
     # FM_FAKE_DAEMON_DOWN: the explicit down-probe fails, as the real
     # `no-mistakes daemon status` does when the daemon is not running.
-    [ "${FM_FAKE_DAEMON_DOWN:-0}" = 1 ] && exit 1
+    if [ "${FM_FAKE_DAEMON_DOWN:-0}" = 1 ]; then
+      printf '%s\n' "${FM_FAKE_DAEMON_DIAGNOSTIC:-daemon is not running}" >&2
+      exit 1
+    fi
     printf '%s\n' 'daemon running (pid 4242)'
     exit 0 ;;
 esac
@@ -651,6 +654,28 @@ test_socket_refusal_over_terminal_run_reports_blocked() {
   assert_contains "$out" "source: status-log" "terminal run cannot suppress socket-failure evidence"
   assert_not_contains "$out" "state: failed" "terminal run state is not emitted over socket-failure evidence"
   pass "socket refusal over a terminal attributed run reports blocked"
+}
+
+test_herdr_socket_event_requires_current_daemon_evidence() {
+  reset_fakes
+  local d out
+  d=$(new_case herdr-daemon-socket)
+  make_repo_on_branch "$d/wt" fm/feat-herdr-socket
+  make_fakebin "$d" >/dev/null
+  fm_write_meta "$d/state/feat-herdr-socket.meta" "window=default:w1:p2" "worktree=$d/wt" "kind=ship" \
+    "backend=herdr" "herdr_terminal_id=crew-terminal" "harness=claude"
+  printf 'blocked [key=pipeline]: no-mistakes daemon socket refused connections\n' \
+    > "$d/state/feat-herdr-socket.status"
+  FM_FAKE_AXI_STATUS="$(run_fixing_active_quiet fm/feat-herdr-socket)"
+  out=$(run_crew_state "$d" feat-herdr-socket)
+  assert_contains "$out" "state: working · source: run-step" "a healthy daemon leaves the socket event historical"
+  out=$(FM_FAKE_DAEMON_DOWN=1 FM_FAKE_DAEMON_DIAGNOSTIC='status unavailable' run_crew_state "$d" feat-herdr-socket)
+  assert_contains "$out" "state: working · source: run-step" "an inconclusive current probe cannot confirm the old socket event"
+  out=$(FM_FAKE_DAEMON_DOWN=1 run_crew_state "$d" feat-herdr-socket)
+  assert_contains "$out" "state: blocked · source: status-log" "confirmed current daemon failure preserves the blocker"
+  [ "$(PATH="$d/fakebin:$PATH" FM_STATE_OVERRIDE="$d/state" crew_absorb_class feat-herdr-socket)" = none ] \
+    || fail "reporting policy changed watcher absorption for an established socket blocker"
+  pass "Herdr reports current daemon failure and keeps historical socket events subordinate to an attributed run"
 }
 
 # And the claim half: an ordinary blocked line over the same live run keeps the
@@ -1480,10 +1505,10 @@ test_no_run_herdr_claude_replacement_requires_worker_evidence() {
   gen=$("$ROOT/bin/fm-busy-event.sh" arm "$d/state" feat-herdr)
   "$ROOT/bin/fm-busy-event.sh" apply "$d/state" feat-herdr busy --gen "$gen" \
     --source claude-hook --event user-prompt-submit
-  out=$(run_crew_state "$d" feat-herdr)
-  assert_contains "$out" "state: working" "a trusted hook proves current work for the replacement"
-  assert_contains "$out" "harness busy (claude-hook)" "current work is attributed to the worker evidence"
-  pass "same-harness replacement requires independent evidence of current work"
+  out=$(FM_FAKE_HERDR_PROCESS=shell run_crew_state "$d" feat-herdr)
+  assert_contains "$out" "state: unknown · source: pane · harness turn evidence is not bound to the current launch" \
+    "a retained busy hook record cannot prove live work over a readable shell"
+  pass "same-harness replacement cannot inherit retained registered or hook work evidence"
 }
 
 test_no_run_herdr_rendered_work_stays_unknown() {
@@ -1641,9 +1666,9 @@ test_no_run_herdr_alive_with_failed_read_stays_live() {
   "$ROOT/bin/fm-busy-event.sh" apply "$d/state" feat-herdr-alive busy --gen "$gen" \
     --source claude-hook --event user-prompt-submit
   out=$(run_crew_state "$d" feat-herdr-alive)
-  assert_contains "$out" "state: working" "authoritative worker evidence remains usable after a failed scrollback read"
-  assert_contains "$out" "harness busy (claude-hook)" "a working turn is attributed to the trusted record"
-  pass "failed scrollback preserves reachability and the worker's independent turn evidence"
+  assert_contains "$out" "state: unknown · source: pane · harness turn evidence is not bound to the current launch" \
+    "a live agent verdict and old hook record do not prove a current turn"
+  pass "failed scrollback preserves reachability without promoting a retained hook record"
 }
 
 # Issue #4115: a registration Herdr kept after its Pi exited to a plain shell is
@@ -1744,10 +1769,9 @@ test_no_run_herdr_idle_agent_status_outranked_by_record() {
   local gen; gen=$("$ROOT/bin/fm-busy-event.sh" arm "$d/state" feat-herdr-idle)
   "$ROOT/bin/fm-busy-event.sh" apply "$d/state" feat-herdr-idle busy --gen "$gen" \
     --source claude-hook --event user-prompt-submit
-  local out; out=$(run_crew_state "$d" feat-herdr-idle)
-  assert_contains "$out" "state: working" "a busy record with herdr idle agent_status -> working"
-  assert_contains "$out" "claude-hook" "the record's source outranks herdr's narrower native verdict"
-  pass "a mid-tool-call crew stays working because its record outranks herdr's generation state"
+  PATH="$d/fakebin:$PATH" FM_STATE_OVERRIDE="$d/state" crew_is_provably_working feat-herdr-idle \
+    || fail "watcher absorption lost the busy hook record over Herdr's narrower generation state"
+  pass "watcher absorption still honors a busy hook record while Herdr generation is idle"
 }
 
 test_herdr_idle_receipt_and_status_history_are_not_current_evidence() {
@@ -1771,7 +1795,7 @@ test_herdr_idle_receipt_and_status_history_are_not_current_evidence() {
   for event in working done failed paused; do
     printf '%s: previous launch\n' "$event" > "$d/state/feat-herdr-stopped.status"
     out=$(run_crew_state "$d" feat-herdr-stopped)
-    [ "$out" = 'state: unknown · source: pane · harness idle evidence is not bound to the current launch' ] \
+    [ "$out" = 'state: unknown · source: pane · harness turn evidence is not bound to the current launch' ] \
       || fail "a retained $event event or idle hook was treated as current"
   done
   [ "$(PATH="$d/fakebin:$PATH" FM_STATE_OVERRIDE="$d/state" crew_absorb_class feat-herdr-stopped)" = paused ] \
@@ -2629,6 +2653,7 @@ test_stale_needs_decision_superseded
 test_stale_blocked_superseded
 test_daemon_claim_over_live_run_reads_run_alive
 test_socket_refusal_over_stale_fixing_run_reports_blocked
+test_herdr_socket_event_requires_current_daemon_evidence
 test_socket_refusal_over_terminal_run_reports_blocked
 test_ordinary_blocked_over_live_run_keeps_plain_superseded
 test_genuine_daemon_down_reports_blocked

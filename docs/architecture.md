@@ -101,7 +101,8 @@ The fallback rules for consulting the recorded endpoint or status log live in [`
 Decision-only events such as `resolved` never become current state or leak their prose into the current-state detail.
 In that status-log fallback, a declared external wait reports the distinct `paused` state with its reason.
 The semantic branch reports working only on an exact busy verdict and names the source that produced it; an unknown verdict never becomes working, never permits the status-log fallback, and never becomes a silent idle.
-Herdr reporting withholds idle evidence that lacks a binding to the current live launch.
+Herdr reporting withholds turn evidence that lacks a binding to the current live launch.
+For Herdr reporting, a socket event can override an attributed run only when a current daemon probe confirms the failure.
 The status log remains available as event history, and its keyed decision fold remains visible.
 For whole-fleet review, `bin/fm-fleet-snapshot.sh --json` emits schema `fm-fleet-snapshot.v1` from the backlog, task metadata, local current crew state, supervision-owned endpoint evidence, PR/report pointers, scout reports, bounded current summaries from registered secondmate homes, and secondmate return-channel guidance.
 Each home atomically publishes that bounded home summary with freshness epoch metadata at `state/home-summary.json` during a locked session start's separately bounded deferred stage, after a watcher-observed status change, task spawn, task teardown, and on a recurring live-watcher cadence; `bin/fm-home-summary-refresh.sh` owns the publication mechanics.

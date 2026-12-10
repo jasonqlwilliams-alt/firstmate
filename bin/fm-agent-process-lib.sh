@@ -73,7 +73,7 @@ fm_agent_process_state_at_home() {  # <pid> <expected-harness> <canonical-home>
     name=$(LC_ALL=C ps -p "$pid" -o ucomm= 2>/dev/null) || return 1
     name=${name#"${name%%[![:space:]]*}"}
   fi
-  if [ "$use_proc" -eq 1 ] && [ "$(fm_agent_process_classify "$name" "$argv0" '')" = shell ]; then
+  if [ "$(fm_agent_process_classify "$name" "$argv0" '')" = shell ]; then
     verdict=shell
   elif fm_agent_process_matches_harness "$harness" "$name" "$argv0"; then
     verdict=agent

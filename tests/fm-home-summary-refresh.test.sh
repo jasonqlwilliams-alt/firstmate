@@ -1245,6 +1245,16 @@ replacement_busy_gen=$("$ROOT/bin/fm-busy-event.sh" arm "$rendered_home/state" l
 fm_write_meta "$rendered_home/state/ledger-task.meta" "window=fmtest:w1:p7" \
   "backend=herdr" "herdr_terminal_id=fixture-terminal" "harness=claude" "kind=ship" \
   "project=firstmate" "worktree=$HOME_DIR/projects/task" "spawn_gen=after-relaunch"
+"$ROOT/bin/fm-busy-event.sh" apply "$rendered_home/state" ledger-task busy \
+  --gen "$replacement_busy_gen" --source claude-hook --event user-prompt-submit
+FM_TEST_MATE_COMMAND=bash FM_TEST_MATE_PID=1000 run_rendered_fixture "$WRITER" \
+  || fail "the writer could not publish after a crash left a readable shell"
+jq -e '(.valid | not) and .invalidity == {kind:"child_current_unavailable",ids:["ledger-task"]}
+  and .active_children == []
+  and any(.endpoints[]; .id == "ledger-task" and .state == "unknown" and .endpoint.exists == true)
+  and [.decisions_open[] | select(.id == "ledger-task") | [.key,.verb]] == [["access","blocked"]]' \
+  "$rendered_home/state/home-summary.json" >/dev/null \
+  || fail "a retained busy hook record validated a crashed worker or erased the keyed blocker"
 "$ROOT/bin/fm-busy-event.sh" apply "$rendered_home/state" ledger-task idle \
   --gen "$replacement_busy_gen" --source claude-hook --event stop
 run_rendered_fixture "$SNAPSHOT" --json | jq -e '
@@ -1265,7 +1275,7 @@ for event in done failed paused; do
 done
 run_rendered_fixture "$ROOT/bin/fm-bearings-snapshot.sh" --json | jq -e '
   any(.in_flight[]; .id == "ledger-task" and .state == "unknown"
-    and .doing == "harness idle evidence is not bound to the current launch")
+    and .doing == "harness turn evidence is not bound to the current launch")
 ' >/dev/null || fail "Bearings treated the unbound idle receipt or pause as current"
 
 printf '%s\n' 'needs-decision [key=storage]: choose a storage engine' \
@@ -1520,6 +1530,9 @@ darwin_mate_home_probe() {
 export FM_TEST_MATE_ARGS_MARK="$TMP_ROOT/darwin-process-args" \
   FM_TEST_MATE_ENV_MARK="$TMP_ROOT/darwin-process-env"
 [ "$(darwin_mate_home_probe codex codex)" = agent ] || fail "Darwin Codex executable did not match its recorded home"
+[ "$(darwin_mate_home_probe claude zsh)" = shell ] || fail "Darwin shell in the recorded home was not identified"
+[ -z "$(FM_TEST_MATE_CWD_MARK="$TMP_ROOT/darwin-shell-cwd-changed" darwin_mate_home_probe claude zsh)" ] \
+  || fail "Darwin returned a shell verdict after the process left its recorded home"
 [ -z "$(FM_TEST_MATE_CWD="$LOCAL_PARENT" darwin_mate_home_probe codex codex)" ] \
   || fail "Darwin Codex executable matched a foreign home"
 [ -z "$(FM_TEST_MATE_CWD_MARK="$TMP_ROOT/darwin-cwd-changed" darwin_mate_home_probe codex codex)" ] \
