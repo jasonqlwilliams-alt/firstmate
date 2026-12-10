@@ -276,21 +276,23 @@ local_parent_snapshot | jq -e '
       and .provenance.summary_source == "local-ledger")
   ' >/dev/null || fail "fleet collection did not accept the exact registered home"
 
-record_local_mate "worktree=$LOCAL_MATE" "spawn_gen=s$EPOCH_TWO.1001.1"
-mate_state=$(read_local_mate)
-assert_contains "$mate_state" 'state: unknown · source: none' \
-  "direct read rejects a fresh ledger from before the selected launch"
-publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" || fail "parent refresh after relaunch did not publish"
-jq -e '(.valid | not) and .invalidity.kind == "child_current_unavailable"
-  and any(.endpoints[]; .id == "local-mate" and .state == "unknown" and .endpoint.agent_alive == "alive")' \
-  "$LOCAL_PARENT/state/home-summary.json" >/dev/null || fail "the replacement mate vouched for a pre-launch ledger"
-local_parent_snapshot | jq -e '
+for launch_epoch in "$EPOCH_TWO" "$EPOCH_ONE"; do
+  record_local_mate "worktree=$LOCAL_MATE" "spawn_gen=s$launch_epoch.1001.1"
+  mate_state=$(read_local_mate)
+  assert_contains "$mate_state" 'state: unknown · source: none' \
+    "direct read requires a ledger receipt strictly later than launch $launch_epoch"
+  publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" || fail "parent refresh after relaunch did not publish"
+  jq -e '(.valid | not) and .invalidity.kind == "child_current_unavailable"
+    and any(.endpoints[]; .id == "local-mate" and .state == "unknown" and .endpoint.agent_alive == "alive")' \
+    "$LOCAL_PARENT/state/home-summary.json" >/dev/null || fail "parent accepted a ledger without a later receipt"
+  local_parent_snapshot | jq -e '
     any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "unknown"
       and .reconcile_inventory == null and .active_children == [] and .endpoints == [])
     and any(.secondmate_landed.records[]; .home_id == "local-mate" and .id == "landed-before-launch")
-  ' >/dev/null || fail "fleet attributed pre-launch state to the replacement or dropped landed history"
-record_local_mate "worktree=$LOCAL_MATE" "spawn_gen=s$EPOCH_ONE.1001.1"
-publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" || fail "parent refresh for the same launch second did not publish"
+  ' >/dev/null || fail "fleet accepted a ledger without a later receipt or dropped landed history"
+done
+record_local_mate "worktree=$LOCAL_MATE" "spawn_gen=s$((EPOCH_ONE - 1)).1001.1"
+publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" || fail "parent refresh with a later ledger did not publish"
 assert_local_parent_current
 
 local_registry="$LOCAL_PARENT/data/secondmates.md"
@@ -1174,6 +1176,31 @@ jq -e '
 ' "$TMP_ROOT/stalled-summary.json" >/dev/null \
   || fail "an unreachable remote task was not reported as unknown"
 pass "producer skips remote per-task state probes"
+
+remote_registry="$REMOTE_HOME/data/secondmates.md"
+remote_registry_bytes=$(LC_ALL=C wc -c < "$remote_registry")
+printf '# prose beyond the complete remote route\n' >> "$remote_registry"
+remote_summary="$TMP_ROOT/remote-ledger.json"
+jq -e 'select(.valid) | .home = "/remote/home"' \
+  "$LOCAL_MATE/state/home-summary.json" > "$remote_summary" || fail "could not prepare a remote ledger fixture"
+cat > "$TMP_ROOT/sshbin/ledger-ssh" <<'SH'
+#!/usr/bin/env bash
+exec cat "$FM_TEST_REMOTE_SUMMARY"
+SH
+chmod +x "$TMP_ROOT/sshbin/ledger-ssh"
+for expected_source in remote-ledger remote-ledger-cache; do
+  PATH="$FAKEBIN:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$REMOTE_HOME" \
+    FM_SSH_BIN="$TMP_ROOT/sshbin/ledger-ssh" FM_TEST_REMOTE_SUMMARY="$remote_summary" \
+    FM_SNAPSHOT_NOW="$NOW_TWO" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_TWO" \
+    FM_SNAPSHOT_REGISTRY_BYTES="$((remote_registry_bytes + 1))" "$SNAPSHOT" --json \
+    | jq -e --arg source "$expected_source" '
+        (.secondmate_current.registry.reasons | index("byte_limit") != null)
+        and any(.secondmate_current.records[]; .id == "rsm" and .remote
+          and .current.state == "no_active_work" and .provenance.summary_source == $source)
+      ' >/dev/null || fail "registry byte limit excluded the complete route from $expected_source"
+  if [ "$expected_source" = remote-ledger ]; then rm "$remote_summary"; fi
+done
+pass "a complete remote route retains collection and cache eligibility"
 
 # The watcher's beacon is what the rest of supervision reads as proof it is
 # alive. Publication is side-band, so no matter how long it takes, the beacon

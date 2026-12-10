@@ -1439,7 +1439,9 @@ JQ
       {present:true,available:true,reason:null,provenance:"registered-table",path:$path,
        freshness:{status:"fresh",observed_at:$observed},
        records:(if length > $max_records then .[:$max_records] else . end
-         | if $byte_truncated then map(.registry_error = "registered secondmate table exceeded byte limit") else . end),
+         | if $byte_truncated then
+             map(if .remote then . else .registry_error = "registered secondmate table exceeded byte limit" end)
+           else . end),
        input_truncated:($byte_truncated or $line_truncated),records_truncated:$records_truncated,
        complete:(($byte_truncated or $line_truncated or $records_truncated) | not),
        reasons:[
@@ -1982,7 +1984,7 @@ secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
         summary_age=$(snapshot_summary_age "$summary_file")
         summary_observed=$(jq -r '.generated' "$summary_file")
         if [ "$remote" = false ] && ! fm_home_summary_covers_launch "$sampled_spawn_gen" < "$summary_file"; then
-          reason="structured home ledger predates the recorded launch"
+          reason="structured home ledger has no receipt later than the recorded launch"
           summary_prelaunch=true
         fi
       fi

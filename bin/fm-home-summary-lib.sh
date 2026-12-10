@@ -3,7 +3,7 @@
 fm_home_summary_covers_launch() {  # <spawn-gen>, reads validated ledger JSON on stdin
   [[ "$1" =~ ^s(0|[1-9][0-9]*)\.[0-9]+\.[0-9]+$ ]] || return 0
   jq -e --argjson launch_epoch "${BASH_REMATCH[1]}" \
-    '.generated_epoch >= $launch_epoch' >/dev/null
+    '.generated_epoch > $launch_epoch' >/dev/null
 }
 
 fm_home_summary_read() (  # <file> <expected-home> [local] -> validated JSON

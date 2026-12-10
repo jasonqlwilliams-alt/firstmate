@@ -22,23 +22,18 @@ cleanup() {
   PATH="$ORIGINAL_PATH" "$HERDR_LAB_HELPER" teardown "$HERDR_LAB_SESSION" || rc=1
   fm_test_cleanup_exit "$rc" fm_test_cleanup
 }
-trap cleanup EXIT
-"$HERDR_LAB_HELPER" provision "$HERDR_LAB_SESSION" || fail "could not provision Codex's isolated Herdr session"
 lab() { PATH="$ORIGINAL_PATH" "$HERDR_LAB_HELPER" run "$HERDR_LAB_SESSION" "$@"; }
 
-CODEX_VERSION=$(codex --version)
-HERDR_VERSION=$(lab status --json | jq -er '.client.version')
-version_fail() { fail "$CODEX_VERSION --no-daemon on Herdr $HERDR_VERSION: $*"; }
 CODEX_BIN=$(command -v codex)
 CODEX_DIR="$SCRATCH/codex"
 WORKTREE="$SCRATCH/work"
-FAKEBIN="$SCRATCH/bin"
+READER_BIN="$SCRATCH/bin"
 export FM_HOME="$SCRATCH/home"
 unset FM_STATE_OVERRIDE FM_CONFIG_OVERRIDE FM_DATA_OVERRIDE FM_PROJECTS_OVERRIDE
-mkdir -p "$CODEX_DIR" "$WORKTREE" "$FAKEBIN" "$FM_HOME"/{state,data,config,projects}
+mkdir -p "$CODEX_DIR" "$WORKTREE" "$READER_BIN" "$FM_HOME"/{state,data,config,projects}
 
 export HERDR_LAB_HELPER HERDR_LAB_SESSION ORIGINAL_PATH
-cat > "$FAKEBIN/herdr" <<'STUB'
+cat > "$READER_BIN/herdr" <<'STUB'
 #!/usr/bin/env bash
 set -eu
 args=("$@")
@@ -47,8 +42,26 @@ n=${#args[@]}
   && [ "${args[n-1]}" = "$HERDR_LAB_SESSION" ] || exit 98
 exec env PATH="$ORIGINAL_PATH" "$HERDR_LAB_HELPER" run "$HERDR_LAB_SESSION" "${args[@]:0:n-2}"
 STUB
-chmod +x "$FAKEBIN/herdr"
-export PATH="$FAKEBIN:$PATH" HERDR_SESSION="$HERDR_LAB_SESSION"
+chmod +x "$READER_BIN/herdr"
+for tool in awk basename bash cat chmod cmp codex cp cut date dirname env find git grep gtimeout \
+  head hostname id jq ln lsof mkdir mktemp mv node perl ps python3 readlink rg rm rmdir sed setsid \
+  sleep sort stat tail timeout touch tr uname wc xargs; do
+  executable=$(type -P "$tool") || continue
+  case "$executable" in /*) ;; *) executable="$PWD/$executable" ;; esac
+  ln -s "$executable" "$READER_BIN/$tool"
+done
+
+run_state_reader() (
+  unset BASH_ENV ENV FM_BACKEND_HERDR_BIN FM_BACKEND_HERDR_CLIENT_SESSION
+  unset -f herdr
+  PATH="$READER_BIN" HERDR_SESSION="$HERDR_LAB_SESSION" exec "$@"
+)
+
+trap cleanup EXIT
+"$HERDR_LAB_HELPER" provision "$HERDR_LAB_SESSION" || fail "could not provision Codex's isolated Herdr session"
+CODEX_VERSION=$(codex --version)
+HERDR_VERSION=$(lab status --json | jq -er '.client.version')
+version_fail() { fail "$CODEX_VERSION --no-daemon on Herdr $HERDR_VERSION: $*"; }
 
 python3 - "$SCRATCH" <<'PY' &
 import http.server
@@ -166,12 +179,12 @@ for ((poll = 0; poll < 100; poll++)); do
   sleep 0.25
 done
 fixture_working || version_fail "native working with an open response was not observed before the current-state read"
-out=$("$ROOT/bin/fm-crew-state.sh" codex-guard)
+out=$(run_state_reader "$ROOT/bin/fm-crew-state.sh" codex-guard)
 fixture_working || version_fail "the open working turn did not last through the current-state read"
 assert_contains "$out" 'harness state unavailable (unknown codex-unverified)' \
   "$CODEX_VERSION --no-daemon on Herdr $HERDR_VERSION: native working must keep Codex state unverified"
 fixture_working || version_fail "the open working turn did not last until the summary refresh"
-"$ROOT/bin/fm-home-summary-refresh.sh" || version_fail "active turn summary failed"
+run_state_reader "$ROOT/bin/fm-home-summary-refresh.sh" || version_fail "active turn summary failed"
 fixture_working || version_fail "the open working turn did not last through the summary refresh"
 jq -e '(.valid | not) and .invalidity.kind == "child_current_unavailable"
   and .invalidity.ids == ["codex-guard"]
@@ -186,7 +199,7 @@ for ((poll = 0; poll < 100; poll++)); do
   sleep 0.25
 done
 if [ "$raw" = idle ]; then
-  out=$("$ROOT/bin/fm-crew-state.sh" codex-guard)
+  out=$(run_state_reader "$ROOT/bin/fm-crew-state.sh" codex-guard)
   if [ "$(native_status || true)" = idle ]; then
     assert_contains "$out" 'harness state unavailable (unknown codex-unverified)' \
       "$CODEX_VERSION --no-daemon on Herdr $HERDR_VERSION: native idle must keep Codex state unverified"
