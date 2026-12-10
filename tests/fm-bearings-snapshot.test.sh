@@ -513,10 +513,12 @@ test_structured_child_decision_reaches_captains_call() {
   mkdir -p "$mate/projects/phase8"
   cat > "$mate/data/backlog.md" <<'EOF'
 ## In flight
-- [ ] phase8 - Sample rollout Phase 8 (repo: sample) (kind: ship) (since 2026-07-13)
+- [ ] phase8 - Sample rollout Phase 8 (repo: sample) (kind: ship) (hold: vendor release pending) (hold-kind: external)
 
 ## Queued
 - [ ] phase8-decision-release - Choose sample release (repo: sample) (kind: captain) (hold: captain release choice pending) (hold-kind: captain)
+- [ ] phase8-decision-region - Choose release region (repo: sample) (kind: captain) (hold: captain region choice pending) (hold-kind: captain)
+- [ ] phase9 - Prepare deployment (repo: sample) (kind: ship)
 
 ## Done
 - [x] phase7 - Sample rollout Phase 7 (repo: sample) (kind: ship) (done 2026-07-12)
@@ -532,14 +534,34 @@ EOF
     (.secondmates | any(.[]; .id == "domain-alpha" and .state == "unknown"))
       and (.decisions_open | any(.[]; .id == "domain-alpha/phase8-decision-release"
         and .key == "phase8-decision-release" and .verb == "captain-hold"))
+      and (.gates | any(.id == "phase9" and .owner == "domain-alpha"))
+      and (.gates | all(.id != "phase8"))
       and (.in_flight | any(.[]; .id == "domain-alpha") | not)
   ' >/dev/null || fail "structured child captain hold did not reach Captain Call: $json"
+  jq -e 'any(.queued[]; .id == "phase8") and any(.holds[]; .id == "phase8")' \
+    "$mate/state/home-summary.json" >/dev/null || fail "the child ledger did not exercise the sampled idle hold"
   canonical=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$ROOT/bin/fm-fleet-snapshot.sh" --json)
   printf '%s' "$canonical" | jq -e '
     any(.secondmate_current.records[]; .id == "domain-alpha"
-      and [.decisions_open[] | {id, source}] == [{id:"phase8-decision-release",source:"backlog"}]
+      and [.decisions_open[].id] == ["phase8-decision-release", "phase8-decision-region"]
+      and all(.decisions_open[]; .source == "backlog")
+      and all(.queued[]; .id != "phase8") and all(.holds[]; .id != "phase8")
+      and .counts.queued == 3 and .counts.holds == 2
       and .endpoints == [] and .reconcile_inventory == null)
   ' >/dev/null || fail "fleet inventory did not distinguish the durable hold from endpoint-dependent claims"
+  json=$(FM_SNAPSHOT_SECONDMATE_DECISIONS=1 FM_SNAPSHOT_SECONDMATE_QUEUED=1 run "$home" "$fakebin" --json)
+  printf '%s' "$json" | jq -e '
+    any(.decisions_open[]; .id == "domain-alpha/phase8-decision-release")
+    and any(.omitted[]; .surface == "secondmate domain-alpha decisions_open inventory incomplete")
+    and any(.omitted[]; .surface == "secondmate domain-alpha holds inventory incomplete")
+  ' >/dev/null || fail "Captain Call hid a bounded decision or hold inventory"
+  canonical=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$ROOT/bin/fm-fleet-snapshot.sh" --json)
+  printf '%s' "$canonical" | jq -e '
+    any(.secondmate_current.records[]; .id == "domain-alpha"
+      and .counts.decisions_open == null and .counts.holds == null and .counts.queued == null
+      and any(.omitted[]; .surface == "decisions_open" and .count >= 1)
+      and any(.omitted[]; .surface == "holds" and .count == 2))
+  ' >/dev/null || fail "fleet inventory reported clipped slices as complete totals"
   pass "a structured child captain hold reaches Captain's Call"
 }
 
@@ -603,7 +625,8 @@ test_bad_secondmate_homes_never_revive_parent_work() {
   write_parent_secondmate_event "$home" unreadable "$unreadable" "old unreadable work"
 
   make_valid_secondmate_home malformed "$malformed"
-  printf '## In flight\nthis current row is not structured\n' > "$malformed/data/backlog.md"
+  printf '## In flight\nthis current row is not structured\n\n## Queued\n- [ ] invalid-queued - Queued work (repo: sample) (kind: ship)\n' \
+    > "$malformed/data/backlog.md"
   append_secondmate_registry "$home" malformed "$malformed"
   write_parent_secondmate_event "$home" malformed "$malformed" "old malformed work"
 
@@ -642,6 +665,14 @@ test_bad_secondmate_homes_never_revive_parent_work() {
       and (.secondmates | any(.[]; .id == "unknown-child" and (.reason | contains("no receipt bound"))))
       and .secondmate_reconcile == []
   ' >/dev/null || fail "bad home outcomes revived stale work or lacked provenance: $json"
+  unlink "$home/state/malformed.meta"
+  json=$(run "$home" "$fakebin" --json)
+  printf '%s' "$json" | jq -e '
+    any(.secondmates[]; .id == "malformed" and .state == "unknown"
+      and (.reason | contains("unstructured current backlog row")))
+    and any(.secondmate_reconcile[]; .id == "malformed" and .kind == "unstructured_current")
+    and all(.gates[]; .id != "invalid-queued")
+  ' >/dev/null || fail "an untracked invalid ledger bypassed its existing fallback"
   pass "missing, invalid, unreadable, malformed, and unavailable-child homes stay explicit unknowns"
 }
 

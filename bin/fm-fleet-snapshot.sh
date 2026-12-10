@@ -690,8 +690,10 @@ prefetch_task_observations() {  # <meta> <id>
             "$DATA/secondmates.md" "$FM_SNAPSHOT_REGISTRY_BYTES" 2>/dev/null); then
           read -r presence_rc observed_agent <<< "$endpoint_sample"
           case "$observed_agent" in
-            alive) agent_alive=alive ;;
-            dead|missing) agent_alive=dead ;;
+            alive) presence_rc=0; agent_alive=alive ;;
+            dead) presence_rc=0; agent_alive=dead ;;
+            present) presence_rc=0 ;;
+            missing) presence_rc=1; agent_alive=dead ;;
           esac
         fi
       else
@@ -1854,21 +1856,36 @@ parent_evidence_reconciliation_json() {  # <summary-json-file> <activities-json>
 }
 
 FM_SECONDMATE_DURABLE_JQ_DEFS='
+  def inventory_gap($surface):
+    [0, ((.counts[$surface] // 0) - (.[$surface] | length)),
+     (.omitted[] | select(.surface == $surface) | .count)] | max;
+  def inventory_count($gap; $rows):
+    if $gap > 0 then null else ($rows | length) end;
   def retain_durable_inventory:
     .current.reason as $reason
+    | inventory_gap("decisions_open") as $decisions_gap
+    | inventory_gap("holds") as $holds_gap
+    | inventory_gap("queued") as $queued_gap
     | .current.state = "unknown"
     | .invalidity |= (if .kind == "missing_backlog" or .kind == "unstructured_current"
                           or .kind == "orphan_in_flight" then . else null end)
     | .reconcile_inventory = null | .contradiction = false
     | .active_children = [] | .endpoints = []
     | .decisions_open |= map(select(.source == "backlog" and .verb == "captain-hold"))
-    | .holds |= map(select(.source == "backlog"))
+    | .queued |= map(select(.hold_bucket != null
+        or (has("hold_kind") and .hold_kind == null)
+        or (has("hold_reason") and .hold_reason == null)))
+    | ([.queued[].id, .decisions_open[].id] | unique) as $durable_ids
+    | .holds |= map(select(.source == "backlog" and (.id as $id | $durable_ids | index($id) != null)))
     | . as $inventory
-    | .counts += {active_children:0,decisions_open:($inventory.decisions_open | length),
-                  holds:($inventory.holds | length),endpoints:0,
-                  queued:($inventory.counts.queued // ($inventory.queued | length)),
+    | .counts += {active_children:0,endpoints:0,
+                  decisions_open:inventory_count($decisions_gap; $inventory.decisions_open),
+                  holds:inventory_count($holds_gap; $inventory.holds),
+                  queued:inventory_count($queued_gap; $inventory.queued),
                   landed:($inventory.counts.landed // ($inventory.landed | length))}
-    | .omitted |= map(select(.surface == "queued" or .surface == "landed"))
+    | .omitted |= (map(select(.surface == "landed"))
+        + [({surface:"queued",count:$queued_gap}, {surface:"holds",count:$holds_gap},
+            {surface:"decisions_open",count:$decisions_gap}) | select(.count > 0)])
     | del(.parent_event.reconciliation)
     | .terminal_evidence += {captured:false,freshness:"unknown",reason:$reason,
                              lines:0,bytes:0,event_note_seen:false,contradiction:false}
@@ -2010,11 +2027,7 @@ secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
     fi
     if [ -z "$reason" ] && [ "$remote" = false ] \
       && { [ -n "$sampled_spawn_gen" ] || jq -e '.endpoint.target != null' <<< "$task" >/dev/null; }; then
-      if fm_home_summary_predates_launch "$sampled_spawn_gen" < "$summary_file"; then
-        reason="structured home ledger receipt does not follow spawn selection"
-      else
-        reason="structured home ledger has no receipt bound to the current launch"
-      fi
+      reason="structured home ledger has no receipt bound to the current launch"
       summary_historical=true
     fi
     if [ -z "$reason" ] || [ "$summary_historical" = true ]; then
@@ -2024,13 +2037,7 @@ secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
         summary_invalidity=$(jq -r '.invalidity.kind // "unknown"' "$summary_file")
         case "$summary_invalidity" in
           child_current_unavailable|orphan_in_flight|unowned_current|terminal_in_flight) : ;;
-          *)
-            reason="structured home state invalid"
-            if [ "$remote" = false ]; then
-              reason="$reason: $(jq -r '.reason // "unknown reason"' "$summary_file")"
-              summary_historical=true
-            fi
-            ;;
+          *) reason="structured home state invalid" ;;
         esac
       fi
     fi

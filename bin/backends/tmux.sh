@@ -533,7 +533,7 @@ fm_backend_tmux_observed_agent_state() {  # <target> <expected-harness> <canonic
   if [ "$shell_seen" -eq 1 ] && [ "$other_seen" -eq 0 ]; then
     printf 'dead'
   else
-    printf 'unverified'
+    printf 'present'
   fi
 }
 

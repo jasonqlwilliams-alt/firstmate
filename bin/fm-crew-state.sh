@@ -11,11 +11,11 @@
 # no-mistakes run-step attributed under bin/fm-nm-run-lib.sh's contract, else
 # the fallback below) and reconciles the possibly-stale log against it.
 #
-# The determinism lives entirely here - run-step / pane / ledger / log reads plus
+# The determinism lives entirely here - run-step / pane / log reads plus
 # fixed mapping logic, no heuristics and no LLM. Output is one stable, parseable,
 # token-tight line firstmate can read every heartbeat:
 #
-#   state: <state> · source: <run-step|pane|local-ledger|status-log|remote-endpoint|none> · <detail>
+#   state: <state> · source: <run-step|pane|status-log|remote-endpoint|none> · <detail>
 #
 # Logic, in order:
 #   1. Resolve worktree + backend target + kind from state/<id>.meta. A meta
@@ -81,9 +81,9 @@
 #      endpoint, a current retained-copy park mark for the selected worker
 #      incarnation returns unknown · none with detail "endpoint parked, copy
 #      retained". If the selected incarnation changed, return unknown · none
-#      with detail "task generation changed during state read". Otherwise, for
-#      a live local secondmate, a valid ledger from its bound registered home
-#      supplies the home state when it is no more than 600 seconds old at receipt.
+#      with detail "task generation changed during state read". Local secondmate
+#      observation can confirm pane presence or agent liveness, but the home
+#      ledger does not establish current state without proof of its launch.
 #      For ordinary crew, exact busy reports working and exact idle permits
 #      status-log fallback. The last event supplies state only when its verb
 #      maps to a recognized run-state. Decision-only events such as `resolved`
@@ -822,7 +822,8 @@ if [ "$KIND" = secondmate ]; then
     "${FM_CREW_STATE_REGISTRY_MAX_BYTES:-}" 2>/dev/null)
   require_current_endpoint
   case "$MATE_AGENT" in
-    alive|present) ;;
+    alive) ;;
+    present) emit unknown none "no current-state source available (endpoint present, agent unverified)" ;;
     missing) emit unknown none "backend target gone: $BACKEND_TARGET" ;;
     dead) emit unknown none "backend target gone: $BACKEND_TARGET (agent gone, pane shell remains)" ;;
     *) emit unknown none "backend unreachable ($TASK_BACKEND endpoint state unverified)" ;;

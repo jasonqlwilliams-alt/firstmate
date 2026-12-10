@@ -82,7 +82,6 @@ if [ "$1 ${2:-}" = '-t fm-local-fixture' ]; then
   fi
   printf '%s %s %s %s\n' "$pid" "$pid" "$pid" "$(cat "$FM_PROC_ROOT_OVERRIDE/$pid/comm")"
 elif [ "$1" = -p ] && [ -f "${FM_PROC_ROOT_OVERRIDE:-/nonexistent}/${2:-0}/cmdline" ]; then
-  if [ "${*: -1}" = args= ] && [ -n "${FM_TEST_MATE_ARGS_MARK:-}" ]; then touch "$FM_TEST_MATE_ARGS_MARK"; fi
   tr '\0' '\n' < "$FM_PROC_ROOT_OVERRIDE/$2/cmdline"
 else
   exec "$FM_TEST_REAL_PS" "$@"
@@ -578,7 +577,7 @@ herdr_process_details="$TMP_ROOT/herdr-process-details"
 for registration in working unregistered; do
   mate_state=$(PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_DETAILS_MARK="$herdr_process_details" \
     FM_TEST_MATE_AGENT_STATUS="$registration" read_local_mate)
-  assert_contains "$mate_state" 'state: unknown · source: none' \
+  assert_contains "$mate_state" 'state: unknown · source: none · no current-state source available (endpoint present, agent unverified)' \
     "direct read withholds the Herdr ledger for a $registration registration"
   PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_DETAILS_MARK="$herdr_process_details" \
     FM_TEST_MATE_AGENT_STATUS="$registration" publish_local_parent codex-rs "$NOW_TWO" "$EPOCH_TWO" \
@@ -600,7 +599,24 @@ jq -e '(.valid | not) and .invalidity.kind == "child_current_unavailable"
 record_local_mate "worktree=$LOCAL_MATE"
 FM_TEST_MATE_PID=1002 publish_local_parent claude "$NOW_TWO" "$EPOCH_TWO" || fail "tmux parent refresh with Claude did not publish"
 assert_local_parent_unverified "tmux Claude process in the recorded Codex window"
-FM_TEST_MATE_PID=1004 FM_TEST_MATE_ARGS_MARK="$TMP_ROOT/foreign-tmux-args" \
+mate_state=$(FM_TEST_MATE_PID=1002 read_local_mate)
+assert_contains "$mate_state" 'state: unknown · source: none · no current-state source available (endpoint present, agent unverified)' \
+  "direct tmux observation must preserve pane presence without attributing the agent"
+cat > "$TMP_ROOT/watch-proc-read.bash" <<'SH'
+read() {
+  if [[ /dev/fd/0 -ef "$FM_TEST_PROC_ARGS_FILE" ]]; then
+    touch "$FM_TEST_PROC_ARGS_MARK"
+  fi
+  builtin read "$@"
+}
+SH
+BASH_ENV="$TMP_ROOT/watch-proc-read.bash" FM_TEST_PROC_ARGS_FILE="$LOCAL_PROC/1001/cmdline" \
+  FM_TEST_PROC_ARGS_MARK="$TMP_ROOT/owned-tmux-args" publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" \
+  || fail "tmux parent refresh with an owned process did not publish"
+assert_local_parent_alive
+[ -e "$TMP_ROOT/owned-tmux-args" ] || fail "the fixture did not detect the owned process's cmdline read"
+BASH_ENV="$TMP_ROOT/watch-proc-read.bash" FM_TEST_PROC_ARGS_FILE="$LOCAL_PROC/1004/cmdline" \
+  FM_TEST_MATE_PID=1004 FM_TEST_PROC_ARGS_MARK="$TMP_ROOT/foreign-tmux-args" \
   publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" \
   || fail "tmux parent refresh with a foreign cwd did not publish"
 assert_local_parent_unverified "tmux Codex running from a foreign home"
