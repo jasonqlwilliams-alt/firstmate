@@ -129,6 +129,7 @@ case "${1:-}" in
     [ "${FM_FAKE_TMUX_MISSING:-0}" = 1 ] && exit 1
     case "${*: -1}" in
       '#{pane_current_command}') printf '%s\n' "${FM_FAKE_TMUX_COMMAND:-}" ;;
+      '#{pane_current_path}') printf '%s\n' "${FM_FAKE_TMUX_PATH:-}" ;;
       '#{pane_tty}') printf '\n' ;;
       *) printf '%%1\n' ;;
     esac ;;
@@ -173,8 +174,8 @@ case "${1:-}" in
         # it), and anything else answers nothing (unreadable).
         pane=""; args=("$@"); for ((i=0; i<${#args[@]}; i++)); do [ "${args[$i]}" = --pane ] && pane=${args[$((i+1))]:-}; done
         case "${FM_FAKE_HERDR_PROCESS:-agent}" in
-          agent) printf '{"result":{"type":"pane_process_info","process_info":{"pane_id":"%s","shell_pid":%s,"foreground_process_group_id":424242,"foreground_processes":[{"pid":424242,"name":"%s","argv0":"%s"}]}}}\n' \
-            "$pane" "${FM_FAKE_HERDR_SHELL_PID:-$PPID}" "${FM_FAKE_HERDR_PROCESS_NAME:-claude}" "${FM_FAKE_HERDR_PROCESS_NAME:-claude}" ;;
+          agent) printf '{"result":{"type":"pane_process_info","process_info":{"pane_id":"%s","shell_pid":%s,"foreground_process_group_id":%s,"foreground_processes":[{"pid":%s,"name":"%s","argv0":"%s"}]}}}\n' \
+            "$pane" "${FM_FAKE_HERDR_SHELL_PID:-$PPID}" "${FM_FAKE_HERDR_PROCESS_PID:-424242}" "${FM_FAKE_HERDR_PROCESS_PID:-424242}" "${FM_FAKE_HERDR_PROCESS_NAME:-claude}" "${FM_FAKE_HERDR_PROCESS_NAME:-claude}" ;;
           shell) printf '{"result":{"type":"pane_process_info","process_info":{"pane_id":"%s","shell_pid":%s,"foreground_process_group_id":%s,"foreground_processes":[{"pid":%s,"name":"zsh","argv0":"zsh","argv":["-zsh"]}]}}}\n' "$pane" "${FM_FAKE_HERDR_SHELL_PID:-$PPID}" "${FM_FAKE_HERDR_SHELL_PID:-$PPID}" "${FM_FAKE_HERDR_SHELL_PID:-$PPID}" ;;
         esac
         exit 0 ;;
@@ -1474,9 +1475,9 @@ test_no_run_herdr_unknown_uses_backend_capture() {
   pass "herdr's native busy verdict reads working with no record present"
 }
 
-test_no_run_codex_uses_only_bound_herdr_working() {
+test_no_run_codex_rejects_unattributed_herdr_registration() {
   reset_fakes
-  local d out status process
+  local d out status
   d=$(new_case herdr-codex)
   make_repo_on_branch "$d/wt" fm/feat-codex
   make_fakebin "$d" >/dev/null
@@ -1484,27 +1485,22 @@ test_no_run_codex_uses_only_bound_herdr_working() {
     "kind=scout" "backend=herdr" "herdr_terminal_id=crew-terminal" "harness=codex"
   printf 'paused: previous wait ended\n' > "$d/state/feat-codex.status"
 
-  local FM_FAKE_HERDR_AGENT_NAME=codex
-  local FM_FAKE_HERDR_PROCESS_NAME=claude
-  export FM_FAKE_HERDR_AGENT_NAME FM_FAKE_HERDR_PROCESS_NAME
+  local FM_FAKE_HERDR_AGENT_NAME=codex FM_FAKE_HERDR_PROCESS_NAME=codex FM_FAKE_HERDR_PROCESS_PID=424242
+  export FM_FAKE_HERDR_AGENT_NAME FM_FAKE_HERDR_PROCESS_NAME FM_FAKE_HERDR_PROCESS_PID
   FM_FAKE_HERDR_AGENT_STATUS=working
   out=$(run_crew_state "$d" feat-codex)
   assert_contains "$out" "harness state unavailable (unknown codex-unverified)" \
-    "a stale Codex registration cannot borrow a live Claude process"
-
-  FM_FAKE_HERDR_PROCESS_NAME=codex-helper
+    "the working registration has no process identity"
+  FM_FAKE_HERDR_PROCESS_PID=424243
   out=$(run_crew_state "$d" feat-codex)
   assert_contains "$out" "harness state unavailable (unknown codex-unverified)" \
-    "a helper with Codex in its name cannot prove a Codex turn"
-  for process in codex codex-rs codex-cli; do
-    FM_FAKE_HERDR_PROCESS_NAME=$process
-    out=$(run_crew_state "$d" feat-codex)
-    assert_contains "$out" "state: working · source: pane · harness busy (herdr-native)" \
-      "bound foreground executable $process proves current work"
-  done
+    "the replacement Codex cannot inherit the previous turn on the same terminal"
+  FM_FAKE_HERDR_PROCESS_NAME=claude
+  out=$(run_crew_state "$d" feat-codex)
+  assert_contains "$out" "harness state unavailable (unknown codex-unverified)" \
+    "the retained Codex registration cannot borrow a different harness either"
 
-  # Keep the pane/footer readable and the old status event present while varying
-  # the independent native and process evidence.
+  FM_FAKE_HERDR_PROCESS_NAME=codex
   FM_FAKE_HERDR_BUSY=1
   for status in idle done blocked unknown; do
     FM_FAKE_HERDR_AGENT_STATUS=$status
@@ -1512,44 +1508,7 @@ test_no_run_codex_uses_only_bound_herdr_working() {
     assert_contains "$out" "harness state unavailable (unknown codex-unverified)" \
       "native $status must not imply a Codex busy or idle turn"
   done
-  FM_FAKE_HERDR_AGENT_STATUS=working
-  FM_FAKE_HERDR_AGENT_NAME=claude
-  out=$(run_crew_state "$d" feat-codex)
-  assert_contains "$out" "harness state unavailable (unknown codex-unverified)" \
-    "another agent's working registration is not Codex evidence"
-
-  FM_FAKE_HERDR_AGENT_NAME=codex
-  cat > "$d/pane-ps" <<'SH'
-#!/usr/bin/env bash
-case "$1" in
-  -axo) printf '%s 1 zsh\n424242 %s %s\n' "$FM_FAKE_HERDR_SHELL_PID" "$FM_FAKE_HERDR_SHELL_PID" "$FM_FAKE_HERDR_PROCESS_NAME" ;;
-  -p) printf '%s\n' "$FM_FAKE_HERDR_PROCESS_NAME" ;;
-esac
-SH
-  chmod +x "$d/pane-ps"
-  FM_FAKE_HERDR_PROCESS=shell
-  FM_FAKE_HERDR_PROCESS_NAME=claude
-  out=$(FM_HERDR_PS_BIN="$d/pane-ps" run_crew_state "$d" feat-codex)
-  assert_contains "$out" "harness state unavailable (unknown codex-unverified)" \
-    "a stale Codex registration cannot borrow a live Claude descendant"
-  for process in codex codex-rs codex-cli; do
-    FM_FAKE_HERDR_PROCESS_NAME=$process
-    out=$(FM_HERDR_PS_BIN="$d/pane-ps" run_crew_state "$d" feat-codex)
-    assert_contains "$out" "state: working · source: pane · harness busy (herdr-native)" \
-      "bound descendant executable $process proves current work with the shell in foreground"
-  done
-
-  FM_FAKE_HERDR_PROCESS=unreadable
-  out=$(run_crew_state "$d" feat-codex)
-  assert_contains "$out" "harness state unavailable (unknown codex-unverified)" \
-    "native working without confirmed agent process remains unverified"
-
-  FM_FAKE_HERDR_PROCESS=agent
-  printf 'stale data\n' > "$d/state/feat-codex.busy-state"
-  out=$(run_crew_state "$d" feat-codex)
-  assert_contains "$out" "harness state unavailable (unknown codex-unverified)" \
-    "an unexpected Codex busy record still fails closed"
-  pass "Codex borrows only positive native Herdr working evidence for its recorded endpoint"
+  pass "a retained native Codex registration cannot prove current work across process replacement"
 }
 
 # Regression (2026-09 G7 stale-claim incident): a herdr CLI that errors or
@@ -1822,10 +1781,10 @@ test_live_unbound_secondmate_keeps_parent_events_historical() {
   reset_fakes
   local d; d=$(new_case resolved-idle)
   mkdir -p "$d/wt" "$d/data"
-  local FM_FAKE_TMUX_COMMAND=codex FM_DATA_OVERRIDE="$d/data"
-  export FM_FAKE_TMUX_COMMAND FM_DATA_OVERRIDE
+  local FM_FAKE_TMUX_COMMAND=codex FM_FAKE_TMUX_PATH="$d/wt" FM_DATA_OVERRIDE="$d/data"
+  export FM_FAKE_TMUX_COMMAND FM_FAKE_TMUX_PATH FM_DATA_OVERRIDE
   make_fakebin "$d" >/dev/null
-  fm_write_meta "$d/state/mate.meta" "window=fm:fm-mate" "worktree=$d/wt" "kind=secondmate" "home=$d/wt"
+  fm_write_meta "$d/state/mate.meta" "window=fm:fm-mate" "worktree=$d/wt" "kind=secondmate" "home=$d/wt" "harness=codex"
   printf 'needs-decision [key=race]: pick subscribe order\n' > "$d/state/mate.status"
   printf 'resolved [key=race]: went with subscribe-before-write\n' >> "$d/state/mate.status"
   FM_FAKE_AXI_STATUS=""
@@ -2615,7 +2574,7 @@ test_no_run_busy_pane
 test_no_run_footer_text_alone_is_not_working
 test_no_run_grok_uses_isolated_fallback
 test_no_run_herdr_unknown_uses_backend_capture
-test_no_run_codex_uses_only_bound_herdr_working
+test_no_run_codex_rejects_unattributed_herdr_registration
 test_no_run_herdr_cli_failure_reads_unreachable_not_gone
 test_no_run_herdr_alive_with_failed_read_stays_live
 test_no_run_herdr_husk_dead_still_reads_gone

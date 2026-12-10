@@ -41,6 +41,7 @@ case "${1:-}" in
     ;;
   display-message)
     case "$*" in
+      *pane_current_path*) sed -n 's/^worktree=//p' "${FM_HOME:?}/state/${target#fm-}.meta" ;;
       *pane_current_command*)
         case "$target" in
           *dead-secondmate*) printf 'zsh\n' ;;

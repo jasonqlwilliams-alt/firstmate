@@ -817,7 +817,7 @@ fi
 [ -n "$BACKEND_TARGET" ] || emit unknown none "no backend target recorded"
 require_current_endpoint
 if [ "$KIND" = secondmate ]; then
-  case "$(fm_backend_observed_agent_state "$TASK_BACKEND" "$BACKEND_TARGET")" in
+  case "$(fm_backend_observed_agent_state "$META")" in
     alive) ;;
     missing) emit unknown none "backend target gone: $BACKEND_TARGET" ;;
     dead) emit unknown none "backend target gone: $BACKEND_TARGET (agent gone, pane shell remains)" ;;
@@ -828,21 +828,13 @@ if [ "$KIND" = secondmate ]; then
   # shellcheck source=bin/fm-home-summary-lib.sh
   . "$SCRIPT_DIR/fm-home-summary-lib.sh"
   local_secondmate_state() {
-    local home worktree=$WT recorded_home ledger now path
+    local home ledger now
     [ ! -L "$LIVE_META" ] && [ ! -L "$META" ] || return 1
-    recorded_home=$(meta_value home)
-    [ -n "$worktree" ] || [ -n "$recorded_home" ] || return 1
+    home=$(fm_backend_secondmate_recorded_home "$META") || return 1
     secondmate_registry_validate_bindings "$DATA/secondmates.md" resolve_path "$ID" || return 1
     [ "$SECONDMATE_REGISTRY_MATCH_REMOTE" -eq 0 ] || return 1
     validate_secondmate_home "$ID" "$SECONDMATE_REGISTRY_MATCH_HOME" || return 1
-    home=$VALIDATED_HOME
-    for path in "$worktree" "$recorded_home"; do
-      case "$path" in
-        '') ;;
-        /*) [ "$(resolved_existing_dir "$path")" = "$home" ] || return 1 ;;
-        *) return 1 ;;
-      esac
-    done
+    [ "$home" = "$VALIDATED_HOME" ] || return 1
     ledger=$(fm_home_summary_read "$home/state/home-summary.json" "$home") || return 1
     now=$(date +%s) || return 1
     jq -er --argjson now "$now" '

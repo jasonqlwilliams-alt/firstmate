@@ -1042,10 +1042,6 @@ fm_backend_busy_state() {  # <backend> <target>
   esac
 }
 
-fm_backend_codex_native_working() {  # <target>
-  fm_backend_source herdr && fm_backend_herdr_codex_working "$1"
-}
-
 # fm_backend_composer_state: classify the composer/input area of <target> as
 # empty|pending|pending-unproven|unknown for callers that need a pre-submit
 # input guard, a submit acknowledgement, or a launch-readiness check. It is
@@ -1375,12 +1371,48 @@ fm_backend_agent_state() {  # <backend> <target> [<expected-home>]
   esac
 }
 
-fm_backend_observed_agent_state() {  # <backend> <target>
-  if [ "$1" = herdr ]; then
-    fm_backend_source herdr || { printf 'unverified'; return 0; }
-    fm_backend_herdr_read_agent_state observation "$2"
+fm_backend_secondmate_recorded_home() {  # <meta-file>
+  local meta=$1 line path canonical='' resolved
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      home=*|worktree=*) path=${line#*=} ;;
+      *) continue ;;
+    esac
+    case "$path" in
+      '') continue ;;
+      /*) resolved=$(cd -- "$path" 2>/dev/null && pwd -P) || return 1 ;;
+      *) return 1 ;;
+    esac
+    [ -z "$canonical" ] || [ "$canonical" = "$resolved" ] || return 1
+    canonical=$resolved
+  done < "$meta"
+  [ -n "$canonical" ] && printf '%s' "$canonical"
+}
+
+fm_backend_observed_agent_state() {  # <local-secondmate-meta>
+  local meta=$1 backend target harness home state cwd
+  [ -f "$meta" ] && [ ! -L "$meta" ] || { printf 'unverified'; return 0; }
+  [ "$(fm_backend_meta_exact_value "$meta" kind)" = secondmate ] \
+    && [ -z "$(fm_meta_get "$meta" remote_host)" ] || { printf 'unverified'; return 0; }
+  backend=$(fm_backend_of_meta "$meta")
+  case "$backend" in tmux|herdr) ;; *) printf 'unverified'; return 0 ;; esac
+  target=$(fm_backend_meta_exact_value "$meta" window) || { printf 'unverified'; return 0; }
+  harness=$(fm_backend_meta_exact_value "$meta" harness) || { printf 'unverified'; return 0; }
+  home=$(fm_backend_secondmate_recorded_home "$meta") || home=
+  fm_backend_source "$backend" || { printf 'unverified'; return 0; }
+  case "$backend" in
+    tmux) state=$(fm_backend_tmux_agent_state "$target" "$harness") ;;
+    herdr) state=$(fm_backend_herdr_agent_state "$target" "$home" "$harness") ;;
+  esac
+  if [ "$state" != alive ]; then printf '%s' "$state"; return 0; fi
+  case "$backend" in
+    tmux) cwd=$(fm_backend_tmux_current_path "$target") || cwd= ;;
+    herdr) cwd=$(FM_BACKEND_HERDR_ENDPOINT_META="$meta" fm_backend_herdr_current_path "$target") || cwd= ;;
+  esac
+  if [[ "$cwd" = /* && -n "$home" ]] && [ "$(cd -- "$cwd" 2>/dev/null && pwd -P)" = "$home" ]; then
+    printf 'alive'
   else
-    fm_backend_agent_state "$1" "$2"
+    printf 'unverified'
   fi
 }
 

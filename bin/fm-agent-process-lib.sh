@@ -25,6 +25,27 @@ fm_agent_process_is_native_codex() {  # <executable>
   esac
 }
 
+fm_agent_process_matches_harness() {  # <expected-harness> <name> <argv0>
+  local expected=$1 path base
+  case "$expected" in
+    '') return 0 ;;
+    codex) fm_agent_process_is_native_codex "$2" || fm_agent_process_is_native_codex "$3"; return ;;
+    cursor) fm_cursor_process_matches "$2" '' "$3" || fm_cursor_process_matches "$3" '' "$3"; return ;;
+  esac
+  for path in "$2" "$3"; do
+    base=${path##*/}
+    case "$expected:${base#-}" in
+      claude:claude|claude:claude-*|opencode:opencode|opencode:opencode-*|\
+      grok:grok|grok:grok-*|kimi:kimi|kimi:kimi-code|omp:omp|\
+      pi:pi|pi:Pi|pi:pi-launcher|pi-signed:pi-signed)
+        return 0 ;;
+      claude:[0-9]*)
+        [ "$(fm_harness_path_name "$path")" != claude ] || return 0 ;;
+    esac
+  done
+  return 1
+}
+
 # fm_agent_process_classify_name: the single owner of the process-name
 # vocabulary shared by every liveness signal - `agent` for a verified harness,
 # `shell` for an idle login/interactive shell, `other` for anything else.

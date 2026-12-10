@@ -28,7 +28,7 @@ lab() { PATH="$ORIGINAL_PATH" "$HERDR_LAB_HELPER" run "$HERDR_LAB_SESSION" "$@";
 
 CODEX_VERSION=$(codex --version)
 HERDR_VERSION=$(lab status --json | jq -er '.client.version')
-version_fail() { fail "$CODEX_VERSION on Herdr $HERDR_VERSION: $*"; }
+version_fail() { fail "$CODEX_VERSION --no-daemon on Herdr $HERDR_VERSION: $*"; }
 CODEX_BIN=$(command -v codex)
 CODEX_DIR="$SCRATCH/codex"
 WORKTREE="$SCRATCH/work"
@@ -154,12 +154,14 @@ for ((poll = 0; poll < 100; poll++)); do
 done
 [ -f "$SCRATCH/request" ] && [ "$raw" = working ] || version_fail "native working was not observed"
 out=$("$ROOT/bin/fm-crew-state.sh" codex-guard)
-assert_contains "$out" 'state: working · source: pane · harness busy (herdr-native)' \
-  "$CODEX_VERSION on Herdr $HERDR_VERSION: current-state read lost native working"
+assert_contains "$out" 'harness state unavailable (unknown codex-unverified)' \
+  "$CODEX_VERSION --no-daemon on Herdr $HERDR_VERSION: native working must keep Codex state unverified"
 "$ROOT/bin/fm-home-summary-refresh.sh" || version_fail "active turn summary failed"
-jq -e '.valid and .state == "active_child_work" and .invalidity.ids == []' \
-  "$FM_HOME/state/home-summary.json" >/dev/null || version_fail "active turn summary was invalid"
-pass "$CODEX_VERSION on Herdr $HERDR_VERSION: proven working makes the home summary valid"
+jq -e '(.valid | not) and .invalidity.kind == "child_current_unavailable"
+  and .invalidity.ids == ["codex-guard"]
+  and any(.endpoints[]; .id == "codex-guard" and .state == "unknown")' \
+  "$FM_HOME/state/home-summary.json" >/dev/null || version_fail "summary trusted the native working report"
+pass "$CODEX_VERSION --no-daemon on Herdr $HERDR_VERSION: native working stays unverified"
 
 touch "$SCRATCH/release"
 for ((poll = 0; poll < 100; poll++)); do
@@ -170,10 +172,10 @@ done
 case "$raw" in idle|done) ;; *) version_fail "native idle or done was not observed" ;; esac
 out=$("$ROOT/bin/fm-crew-state.sh" codex-guard)
 assert_contains "$out" 'harness state unavailable (unknown codex-unverified)' \
-  "$CODEX_VERSION on Herdr $HERDR_VERSION: settled native state must keep Codex state unverified"
+  "$CODEX_VERSION --no-daemon on Herdr $HERDR_VERSION: settled native state must keep Codex state unverified"
 after=$(native_status || true)
 case "$after" in idle|done) ;; *) version_fail "the native state changed during the settled-state read" ;; esac
-pass "$CODEX_VERSION on Herdr $HERDR_VERSION: settled native state stays unverified"
+pass "$CODEX_VERSION --no-daemon on Herdr $HERDR_VERSION: settled native state stays unverified"
 if [ "$raw:$after" = idle:idle ]; then
-  pass "$CODEX_VERSION on Herdr $HERDR_VERSION: native idle stays unverified"
+  pass "$CODEX_VERSION --no-daemon on Herdr $HERDR_VERSION: native idle stays unverified"
 fi

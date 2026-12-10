@@ -422,8 +422,8 @@ fm_backend_tmux_endpoint_state() {  # <target>
 # live worktree, while the foreground process group - when it is readable - is
 # authoritative for the negative verdicts, since it is the only source that can
 # distinguish a truly idle pane from a rewritten process title.
-fm_backend_tmux_agent_state() {  # <target>
-  local target=$1 comm resolved resolve_status
+fm_backend_tmux_agent_state() {  # <target> [expected-harness]
+  local target=$1 harness=${2:-} comm resolved resolve_status
   local foreground argv0s name pid fg_seen=0 fg_shell=0 fg_other=0
   [[ $target = *:* ]] || { printf 'unreadable'; return 0; }
   if resolved=$(fm_tmux_exact_target "$target"); then
@@ -442,7 +442,10 @@ fm_backend_tmux_agent_state() {  # <target>
     [ -n "$name" ] || continue
     fg_seen=1
     case "$(fm_agent_process_classify_name "$name")" in
-      agent) printf 'alive'; return 0 ;;
+      agent)
+        if fm_agent_process_matches_harness "$harness" "$name" ''; then printf 'alive'; return 0; fi
+        fg_other=1
+        ;;
       shell) fg_shell=1 ;;
       *) fg_other=1 ;;
     esac
@@ -454,43 +457,48 @@ EOF
   while IFS= read -r name; do
     [ -n "$name" ] || continue
     if [ "$(fm_agent_process_classify_name '' "$name")" = agent ]; then
-      printf 'alive'
-      return 0
+      if fm_agent_process_matches_harness "$harness" '' "$name"; then printf 'alive'; return 0; fi
+      fg_seen=1
+      fg_other=1
     fi
   done <<EOF
 $argv0s
 EOF
 
-  # Preserve argv boundaries where the platform exposes them. This is needed
-  # when the Gemini script path contains whitespace, which flattened ps output
-  # cannot represent unambiguously.
-  while IFS= read -r pid; do
-    [ -n "$pid" ] || continue
-    if fm_gemini_pid_is_gemini "$pid"; then
-      printf 'alive'
-      return 0
-    fi
-  done <<EOF
+  if [ -z "$harness" ]; then
+    # Preserve argv boundaries where the platform exposes them. This is needed
+    # when the Gemini script path contains whitespace, which flattened ps output
+    # cannot represent unambiguously.
+    while IFS= read -r pid; do
+      [ -n "$pid" ] || continue
+      if fm_gemini_pid_is_gemini "$pid"; then
+        printf 'alive'
+        return 0
+      fi
+    done <<EOF
 $(fm_backend_tmux_foreground_pids "$target")
 EOF
 
-  # Fall back to flattened arguments on platforms without /proc. Positive
-  # evidence only - a bare interpreter still reaches the negative verdicts.
-  while IFS= read -r name; do
-    [ -n "$name" ] || continue
-    if fm_gemini_args_are_gemini "$name"; then
-      printf 'alive'
-      return 0
-    fi
-  done <<EOF
+    # Fall back to flattened arguments on platforms without /proc. Positive
+    # evidence only - a bare interpreter still reaches the negative verdicts.
+    while IFS= read -r name; do
+      [ -n "$name" ] || continue
+      if fm_gemini_args_are_gemini "$name"; then
+        printf 'alive'
+        return 0
+      fi
+    done <<EOF
 $(fm_backend_tmux_foreground_args "$target")
 EOF
+  fi
 
   comm=$(fm_backend_tmux_current_command "$target") || {
     printf 'unreadable'
     return 0
   }
-  if [ "$(fm_agent_process_classify_name "$comm")" = agent ]; then
+  if { [ -z "$harness" ] || [ "$fg_seen" -eq 0 ]; } \
+    && [ "$(fm_agent_process_classify_name "$comm")" = agent ] \
+    && fm_agent_process_matches_harness "$harness" "$comm" ''; then
     printf 'alive'
     return 0
   fi

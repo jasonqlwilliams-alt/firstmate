@@ -69,6 +69,7 @@ case "${1:-}" in
   display-message)
     case "${*: -1}" in
       '#{pane_current_command}') printf '%s\n' "${FM_TEST_MATE_COMMAND:-}" ;;
+      '#{pane_current_path}') printf '%s\n' "${FM_TEST_MATE_CWD:-${FM_TEST_MATE_HOME:-}}" ;;
       '#{pane_tty}') printf '\n' ;;
       *) printf '%%1\n' ;;
     esac ;;
@@ -173,7 +174,8 @@ record_local_mate() {
 }
 publish_local_parent() {  # <endpoint-command> <now> <snapshot-epoch> [receipt-epoch]
   PATH="$FAKEBIN:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$LOCAL_PARENT" FM_TEST_MATE_COMMAND="$1" \
-    FM_SNAPSHOT_NOW="$2" FM_SNAPSHOT_NOW_EPOCH="$3" FM_TEST_RECEIPT_EPOCH="${4:-$3}" "$WRITER"
+    FM_TEST_MATE_HOME="$LOCAL_MATE" FM_SNAPSHOT_NOW="$2" FM_SNAPSHOT_NOW_EPOCH="$3" \
+    FM_TEST_RECEIPT_EPOCH="${4:-$3}" "$WRITER"
 }
 assert_local_parent_current() {
   jq -e '.valid and .state == "no_active_work" and .invalidity.ids == []
@@ -185,12 +187,13 @@ assert_local_parent_current() {
 
 record_local_mate "worktree=$LOCAL_MATE"
 printf 'working [key=fixture]: child work started\n' > "$LOCAL_PARENT/state/local-mate.status"
-FM_TEST_MATE_WRITER="$WRITER" FM_TEST_MATE_HOME="$LOCAL_MATE" FM_TEST_MATE_NOW="$NOW_ONE" \
+FM_TEST_MATE_WRITER="$WRITER" FM_TEST_MATE_NOW="$NOW_ONE" \
   publish_local_parent codex 2026-08-28T09:59:59Z "$((EPOCH_ONE - 1))" "$EPOCH_ONE" \
   || fail "local parent refresh did not publish while the child refreshed"
 assert_local_parent_current
 mate_state=$(PATH="$FAKEBIN:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$LOCAL_PARENT" \
-  FM_TEST_MATE_COMMAND=codex FM_TEST_RECEIPT_EPOCH="$EPOCH_TWO" "$ROOT/bin/fm-crew-state.sh" local-mate)
+  FM_TEST_MATE_COMMAND=codex FM_TEST_MATE_HOME="$LOCAL_MATE" \
+  FM_TEST_RECEIPT_EPOCH="$EPOCH_TWO" "$ROOT/bin/fm-crew-state.sh" local-mate)
 assert_contains "$mate_state" 'state: no_active_work · source: local-ledger' \
   "direct read uses the child ledger before the historical working event"
 
@@ -211,9 +214,10 @@ cat > "$LOCAL_HERDR_BIN/herdr" <<'SH'
 #!/usr/bin/env bash
 case "$1 $2" in
   'pane get')
-    jq -cn --arg pane "$3" --arg cwd "$FM_TEST_MATE_HOME" '{result:{pane:{pane_id:$pane,cwd:$cwd}}}' ;;
+    jq -cn --arg pane "$3" --arg cwd "$FM_TEST_MATE_HOME" --arg current "${FM_TEST_MATE_CWD:-$FM_TEST_MATE_HOME}" \
+      '{result:{pane:{pane_id:$pane,cwd:$cwd,foreground_cwd:$current}}}' ;;
   'agent get')
-    printf '{"result":{"agent":{"agent":"codex","agent_status":"idle"}}}\n' ;;
+    printf '{"result":{"agent":{"agent":"%s","agent_status":"idle"}}}\n' "${FM_TEST_MATE_REGISTERED_HARNESS:-codex}" ;;
   'pane process-info')
     jq -cn --arg pane "$4" --arg name "$FM_TEST_MATE_COMMAND" '
       {result:{type:"pane_process_info",process_info:{pane_id:$pane,shell_pid:1000,
@@ -224,23 +228,40 @@ SH
 chmod +x "$LOCAL_HERDR_BIN/herdr"
 fm_write_meta "$LOCAL_PARENT/state/local-mate.meta" "window=fmtest:w1:p1" \
   "backend=herdr" "kind=secondmate" "harness=codex" "worktree=$LOCAL_MATE"
-PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_HOME="$LOCAL_MATE" \
-  publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" \
+PATH="$LOCAL_HERDR_BIN:$PATH" publish_local_parent codex-rs "$NOW_TWO" "$EPOCH_TWO" \
   || fail "local parent refresh with a live Herdr mate did not publish"
 assert_local_parent_current
 recovery=$(PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_COMMAND=less FM_TEST_MATE_HOME="$LOCAL_MATE" \
   FM_BACKEND_HERDR_IDLE_SHELL_PROOF_POLLS=1 FM_BACKEND_HERDR_ENDPOINT_META="$LOCAL_PARENT/state/local-mate.meta" \
   bash -c '. "$1/bin/fm-backend.sh"; fm_backend_agent_state herdr fmtest:w1:p1' bash "$ROOT")
 [ "$recovery" = alive ] || fail "a pager with a lingering Herdr registration must remain unsafe to replace"
-PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_HOME="$LOCAL_MATE" FM_BACKEND_HERDR_IDLE_SHELL_PROOF_POLLS=1 \
-  publish_local_parent less "$NOW_TWO" "$EPOCH_TWO" || fail "local parent refresh with an ambiguous Herdr mate did not publish"
-jq -e '(.valid | not) and .invalidity.kind == "child_current_unavailable"
-  and .invalidity.ids == ["local-mate"]
-  and any(.endpoints[]; .id == "local-mate" and .state == "unknown"
-    and .endpoint.exists == true and .endpoint.agent_alive == "unknown")' \
-  "$LOCAL_PARENT/state/home-summary.json" >/dev/null \
-  || fail "a pager with a lingering Herdr registration vouched for the child ledger"
-pass "Herdr ledger trust requires a live agent even when recovery preserves the pane"
+assert_local_parent_unverified() {
+  jq -e '(.valid | not) and .invalidity.kind == "child_current_unavailable"
+    and .invalidity.ids == ["local-mate"]
+    and any(.endpoints[]; .id == "local-mate" and .state == "unknown"
+      and .endpoint.exists == true and .endpoint.agent_alive == "unknown")' \
+    "$LOCAL_PARENT/state/home-summary.json" >/dev/null \
+    || fail "$1 vouched for the child ledger"
+}
+for command in less claude; do
+  PATH="$LOCAL_HERDR_BIN:$PATH" FM_BACKEND_HERDR_IDLE_SHELL_PROOF_POLLS=1 \
+    publish_local_parent "$command" "$NOW_TWO" "$EPOCH_TWO" || fail "Herdr parent refresh with $command did not publish"
+  assert_local_parent_unverified "Herdr $command process with a retained Codex registration"
+done
+PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_REGISTERED_HARNESS=claude \
+  publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" || fail "Herdr parent refresh with a foreign registration did not publish"
+assert_local_parent_unverified "Herdr Claude registration with a Codex process"
+PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_CWD="$LOCAL_PARENT" \
+  publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" || fail "Herdr parent refresh with a foreign cwd did not publish"
+assert_local_parent_unverified "Herdr Codex running from a foreign home"
+
+record_local_mate "worktree=$LOCAL_MATE"
+publish_local_parent claude "$NOW_TWO" "$EPOCH_TWO" || fail "tmux parent refresh with Claude did not publish"
+assert_local_parent_unverified "tmux Claude process in the recorded Codex window"
+FM_TEST_MATE_CWD="$LOCAL_PARENT" publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" \
+  || fail "tmux parent refresh with a foreign cwd did not publish"
+assert_local_parent_unverified "tmux Codex running from a foreign home"
+pass "local ledgers require the recorded harness and live home on Herdr and tmux"
 
 for scenario in stale future dead foreign-home foreign-worktree foreign-marker; do
   record_local_mate "home=$LOCAL_MATE/." "worktree=$LOCAL_MATE"
