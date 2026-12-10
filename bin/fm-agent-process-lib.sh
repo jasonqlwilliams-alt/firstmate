@@ -67,10 +67,15 @@ fm_agent_process_matches_home() {  # <pid> <expected-harness> <canonical-home>
   [ "$cwd" = "$home" ] || return 1
   case "$harness" in
     pi|pi-signed)
-      [ -r "$proc/environ" ] || return 1
-      while IFS= read -r -d '' entry; do
-        case "$entry" in FM_PI_HARNESS=*) profile=${entry#*=}; break ;; esac
-      done < "$proc/environ"
+      if [ -r "$proc/environ" ]; then
+        while IFS= read -r -d '' entry; do
+          case "$entry" in FM_PI_HARNESS=*) profile=${entry#*=}; break ;; esac
+        done < "$proc/environ"
+      elif [ "$(uname -s)" = Darwin ]; then
+        profile=$(python3 "$(dirname -- "${BASH_SOURCE[0]}")/fm-process-path.py" \
+          "$pid" FM_PI_HARNESS 2>/dev/null && printf '.') || return 1
+        profile=${profile%.}
+      fi
       [ "$profile" = "$harness" ] || return 1
       harness=pi
       ;;

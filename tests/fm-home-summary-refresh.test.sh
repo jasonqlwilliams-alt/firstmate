@@ -233,9 +233,9 @@ assert_contains "$mate_state" 'state: no_active_work · source: local-ledger' \
   "direct read uses the child ledger before the historical working event"
 PATH="$FAKEBIN:$PATH" FM_HOME="$LOCAL_PARENT" FM_TEST_MATE_COMMAND=codex FM_PROC_ROOT_OVERRIDE="$LOCAL_PROC" \
   "$SNAPSHOT" --json | jq -e '
-    any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "no_active_work"
-      and .provenance.summary_source == "local-ledger")
-  ' >/dev/null || fail "fleet collection did not accept the local writer home alias"
+    any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "unknown"
+      and .provenance.selected != "structured-home")
+  ' >/dev/null || fail "fleet collection accepted an alias reserved for primary summary reads"
 
 FM_TEST_MATE_ENDPOINT_DEAD=1 publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" \
   || fail "parent refresh failed during contradictory observations"
@@ -339,6 +339,37 @@ for backend in tmux herdr; do
   done
 done
 pass "local ledgers require the recorded harness and live home on Herdr and tmux"
+
+darwin_pi_home_probe() {
+  FM_PROC_ROOT_OVERRIDE="$TMP_ROOT/no-proc" bash -c '
+    . "$1/bin/fm-agent-process-lib.sh"
+    fixture_home=$2
+    fixture_profile=$4
+    uname() { printf "Darwin\n"; }
+    ps() {
+      [[ " $* " = *" -p 1006 "* ]] || return 1
+      case "${*: -1}" in
+        lstart=) printf "Thu Dec 10 08:00:00 2026\n" ;;
+        comm=|args=) printf "pi\n" ;;
+        *) return 1 ;;
+      esac
+    }
+    lsof() {
+      [ "$3" = 1006 ] || return 1
+      printf "n%s\n" "$fixture_home"
+    }
+    python3() {
+      [ "${1##*/}" = fm-process-path.py ] && [ "$2:$3" = "1006:FM_PI_HARNESS" ] || return 1
+      printf "%s" "$fixture_profile"
+    }
+    fm_agent_process_matches_home 1006 "$3" "$fixture_home"
+  ' bash "$ROOT" "$LOCAL_MATE" "$1" "$2"
+}
+darwin_pi_home_probe pi-signed pi-signed || fail "Darwin Pi process did not match its recorded profile and home"
+if darwin_pi_home_probe pi pi-signed || darwin_pi_home_probe pi-signed $'pi-signed\n'; then
+  fail "Darwin Pi process matched a different profile marker"
+fi
+pass "Darwin Pi liveness requires the exact PID-scoped profile marker"
 
 for scenario in stale future dead foreign-home foreign-worktree foreign-marker; do
   record_local_mate "home=$LOCAL_MATE/." "worktree=$LOCAL_MATE"

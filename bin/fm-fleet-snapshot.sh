@@ -1450,9 +1450,9 @@ SNAPSHOT_COLLECT_DIR=
 SNAPSHOT_CACHE_AVAILABLE=0
 SNAPSHOT_COLLECTION_TIMED_OUT=0
 
-summary_file_read() {  # <file> <expected-home> <output-file> [local]
+summary_file_read() {  # <file> <expected-home> <output-file>
   local summary
-  summary=$(fm_home_summary_read "$1" "$2" "${4:-}" 2>/dev/null) || return 1
+  summary=$(fm_home_summary_read "$1" "$2" 2>/dev/null) || return 1
   printf '%s\n' "$summary" > "$3"
 }
 
@@ -1944,7 +1944,7 @@ secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
         else
           reason="structured home ledger is missing, unreadable, or invalid and no valid cached copy is available"
         fi
-      elif summary_file_read "$home/state/home-summary.json" "$home" "$summary_file" local; then
+      elif summary_file_read "$home/state/home-summary.json" "$home" "$summary_file"; then
         summary_source='local-ledger'
       elif summary_file_oversized "$home/state/home-summary.json"; then
         reason="structured home ledger exceeded byte limit"

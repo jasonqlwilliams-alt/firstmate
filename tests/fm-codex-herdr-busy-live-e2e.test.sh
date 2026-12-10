@@ -63,6 +63,12 @@ scratch = pathlib.Path(sys.argv[1])
 class Responses(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         self.rfile.read(int(self.headers["Content-Length"]))
+        try:
+            (scratch / "request").touch(exist_ok=False)
+        except FileExistsError:
+            (scratch / "request-ended").touch()
+            self.send_error(409)
+            return
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
@@ -74,11 +80,11 @@ class Responses(http.server.BaseHTTPRequestHandler):
         response = {"id": "resp_fixture", "object": "response", "created_at": 0,
                     "status": "in_progress", "output": [], "model": "fixture"}
         emit("response.created", response=response)
-        (scratch / "request").touch()
         for _ in range(900):
             if (scratch / "release").exists():
                 break
             time.sleep(0.1)
+        (scratch / "request-ended").touch()
 
         item = {"id": "msg_fixture", "type": "message", "role": "assistant",
                 "status": "in_progress", "content": []}
@@ -147,16 +153,22 @@ lab pane run "$pane" "$launch" >/dev/null
 native_status() {
   lab agent get "$pane" 2>/dev/null | jq -r '.result.agent.agent_status // empty'
 }
+fixture_working() {
+  [ "$(native_status)" = working ] && [ -f "$SCRATCH/request" ] \
+    && [ ! -e "$SCRATCH/release" ] && [ ! -e "$SCRATCH/request-ended" ]
+}
 for ((poll = 0; poll < 100; poll++)); do
-  raw=$(native_status || true)
-  if [ -f "$SCRATCH/request" ] && [ "$raw" = working ]; then break; fi
+  if fixture_working; then break; fi
   sleep 0.25
 done
-[ -f "$SCRATCH/request" ] && [ "$raw" = working ] || version_fail "native working was not observed"
+fixture_working || version_fail "native working with an open response was not observed before the current-state read"
 out=$("$ROOT/bin/fm-crew-state.sh" codex-guard)
+fixture_working || version_fail "the open working turn did not last through the current-state read"
 assert_contains "$out" 'harness state unavailable (unknown codex-unverified)' \
   "$CODEX_VERSION --no-daemon on Herdr $HERDR_VERSION: native working must keep Codex state unverified"
+fixture_working || version_fail "the open working turn did not last until the summary refresh"
 "$ROOT/bin/fm-home-summary-refresh.sh" || version_fail "active turn summary failed"
+fixture_working || version_fail "the open working turn did not last through the summary refresh"
 jq -e '(.valid | not) and .invalidity.kind == "child_current_unavailable"
   and .invalidity.ids == ["codex-guard"]
   and any(.endpoints[]; .id == "codex-guard" and .state == "unknown")' \
