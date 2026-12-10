@@ -13,13 +13,26 @@ herdr_forget_inherited_pane
 SCRATCH=$(fm_test_tmproot fm-codex-herdr-busy)
 HERDR_LAB_HELPER=${HERDR_LAB_HELPER:-$ROOT/bin/fm-herdr-lab.sh}
 HERDR_LAB_SESSION=$("$HERDR_LAB_HELPER" name "${FM_CODEX_HERDR_BUSY_LAB_LABEL:-codex-herdr-busy}")
+fm_herdr_lab_validate_name "$HERDR_LAB_SESSION"
+LAB_OWNER_START=$(fm_herdr_lab_process_start "$$")
+[ -n "$LAB_OWNER_START" ] || fail "could not identify the live guard process"
+LAB_OWNER_RECORD=$(fm_herdr_lab_owner_path "$HERDR_LAB_SESSION")
 ORIGINAL_PATH=$PATH
 PROVIDER_PID=
+lab_owned_by_this_guard() {
+  [ -f "$LAB_OWNER_RECORD" ] && [ ! -L "$LAB_OWNER_RECORD" ] \
+    && [ "$(fm_herdr_lab_owner_field "$LAB_OWNER_RECORD" version)" = 1 ] \
+    && [ "$(fm_herdr_lab_owner_field "$LAB_OWNER_RECORD" session)" = "$HERDR_LAB_SESSION" ] \
+    && [ "$(fm_herdr_lab_owner_field "$LAB_OWNER_RECORD" pid)" = "$$" ] \
+    && [ "$(fm_herdr_lab_owner_field "$LAB_OWNER_RECORD" start)" = "$LAB_OWNER_START" ]
+}
 cleanup() {
   local rc=$?
   trap - EXIT
   if [ -n "$PROVIDER_PID" ]; then kill "$PROVIDER_PID" 2>/dev/null || true; fi
-  PATH="$ORIGINAL_PATH" "$HERDR_LAB_HELPER" teardown "$HERDR_LAB_SESSION" || rc=1
+  if lab_owned_by_this_guard; then
+    PATH="$ORIGINAL_PATH" "$HERDR_LAB_HELPER" teardown "$HERDR_LAB_SESSION" || rc=1
+  fi
   fm_test_cleanup_exit "$rc" fm_test_cleanup
 }
 lab() { PATH="$ORIGINAL_PATH" "$HERDR_LAB_HELPER" run "$HERDR_LAB_SESSION" "$@"; }
@@ -57,8 +70,14 @@ run_state_reader() (
   PATH="$READER_BIN" HERDR_SESSION="$HERDR_LAB_SESSION" exec "$@"
 )
 
+sessions=$(lab session list --json) || fail "could not check whether the generated Herdr session exists"
+jq -e --arg name "$HERDR_LAB_SESSION" \
+  '.sessions | type == "array" and all(.[]; (.name | type == "string" and . != $name))' \
+  <<< "$sessions" >/dev/null || fail "generated Herdr session is already present or could not be checked"
+[ ! -e "$LAB_OWNER_RECORD" ] && [ ! -L "$LAB_OWNER_RECORD" ] || fail "generated Herdr session already has an ownership record"
 trap cleanup EXIT
 "$HERDR_LAB_HELPER" provision "$HERDR_LAB_SESSION" || fail "could not provision Codex's isolated Herdr session"
+lab_owned_by_this_guard || fail "the helper did not establish ownership of Codex's isolated Herdr session"
 CODEX_VERSION=$(codex --version)
 HERDR_VERSION=$(lab status --json | jq -er '.client.version')
 version_fail() { fail "$CODEX_VERSION --no-daemon on Herdr $HERDR_VERSION: $*"; }

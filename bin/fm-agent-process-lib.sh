@@ -33,14 +33,11 @@ fm_agent_process_matches_harness() {  # <expected-harness> <name> <argv0>
         || [ "${2##*/}" = codex-aarch64-apple-darwin ] || [ "${3##*/}" = codex-aarch64-apple-darwin ]
       return
       ;;
-    cursor) fm_cursor_process_matches "$2" '' "$3" || fm_cursor_process_matches "$3" '' "$3"; return ;;
   esac
   for path in "$2" "$3"; do
     base=${path##*/}
     case "$expected:${base#-}" in
-      claude:claude|opencode:opencode|\
-      grok:grok|kimi:kimi|kimi:kimi-code|omp:omp|\
-      pi:pi|pi:Pi|pi:pi-launcher|pi:pi-signed)
+      claude:claude|opencode:opencode|grok:grok)
         return 0 ;;
       claude:[0-9]*)
         [[ "$path" =~ /share/claude/versions/[0-9]+\.[0-9]+\.[0-9]+$ ]] && return 0
@@ -50,19 +47,24 @@ fm_agent_process_matches_harness() {  # <expected-harness> <name> <argv0>
   return 1
 }
 
+fm_agent_process_cwd() {  # <pid> <proc-directory> <use-proc>
+  local cwd
+  if [ "$3" -eq 1 ]; then
+    cwd=$2/cwd
+  else
+    cwd=$(lsof -a -p "$1" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p') || return 1
+    [[ "$cwd" = /* && "$cwd" != *$'\n'* ]] || return 1
+  fi
+  cd -- "$cwd" 2>/dev/null && pwd -P
+}
+
 fm_agent_process_state_at_home() {  # <pid> <expected-harness> <canonical-home>
-  local pid=$1 harness=$2 home=$3 proc start name argv0='' cwd entry profile='' use_proc=0
+  local pid=$1 harness=$2 home=$3 proc start name argv0='' cwd verdict use_proc=0
   [ -n "$home" ] && [ -n "$harness" ] || return 1
   start=$(fm_pid_start_time "$pid") || return 1
   proc=${FM_PROC_ROOT_OVERRIDE:-/proc}/$pid
-  if [ -r "$proc/comm" ]; then
-    use_proc=1
-    cwd=$(cd -- "$proc/cwd" 2>/dev/null && pwd -P) || return 1
-  else
-    cwd=$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p') || return 1
-    [[ "$cwd" = /* && "$cwd" != *$'\n'* ]] || return 1
-    cwd=$(cd -- "$cwd" 2>/dev/null && pwd -P) || return 1
-  fi
+  if [ -r "$proc/comm" ]; then use_proc=1; fi
+  cwd=$(fm_agent_process_cwd "$pid" "$proc" "$use_proc") || return 1
   [ "$cwd" = "$home" ] && fm_session_lock_start_matches "$pid" "$start" || return 1
   if [ "$use_proc" -eq 1 ]; then
     IFS= read -r name < "$proc/comm" || return 1
@@ -72,24 +74,14 @@ fm_agent_process_state_at_home() {  # <pid> <expected-harness> <canonical-home>
     name=${name#"${name%%[![:space:]]*}"}
   fi
   if [ "$use_proc" -eq 1 ] && [ "$(fm_agent_process_classify "$name" "$argv0" '')" = shell ]; then
-    fm_session_lock_start_matches "$pid" "$start" && printf 'shell'
-    return
+    verdict=shell
+  elif fm_agent_process_matches_harness "$harness" "$name" "$argv0"; then
+    verdict=agent
+  else
+    return 1
   fi
-  case "$harness" in
-    pi|pi-signed)
-      [ "$use_proc" -eq 1 ] && [ -r "$proc/environ" ] \
-        && fm_agent_process_matches_harness pi "$name" "$argv0" \
-        && fm_session_lock_start_matches "$pid" "$start" || return 1
-      while IFS= read -r -d '' entry; do
-        case "$entry" in FM_PI_HARNESS=*) profile=${entry#*=}; break ;; esac
-      done < "$proc/environ"
-      [ "$profile" = "$harness" ] || return 1
-      fm_session_lock_start_matches "$pid" "$start" && printf 'agent'
-      return
-      ;;
-  esac
-  fm_agent_process_matches_harness "$harness" "$name" "$argv0" \
-    && fm_session_lock_start_matches "$pid" "$start" && printf 'agent'
+  cwd=$(fm_agent_process_cwd "$pid" "$proc" "$use_proc") || return 1
+  [ "$cwd" = "$home" ] && fm_session_lock_start_matches "$pid" "$start" && printf '%s' "$verdict"
 }
 
 # fm_agent_process_classify_name: the single owner of the process-name

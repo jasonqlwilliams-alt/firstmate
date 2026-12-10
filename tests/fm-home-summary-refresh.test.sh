@@ -229,7 +229,6 @@ fm_test_record_proc "$LOCAL_PROC" 1003 less "$LOCAL_MATE"
 fm_test_record_proc "$LOCAL_PROC" 1004 codex "$LOCAL_PARENT"
 fm_test_record_proc "$LOCAL_PROC" 1005 pi-signed "$LOCAL_MATE" pi
 fm_test_record_proc "$LOCAL_PROC" 1006 pi "$LOCAL_MATE" pi-signed
-fm_test_record_proc "$LOCAL_PROC" 1007 pi "$LOCAL_MATE"
 
 record_local_mate() {
   fm_write_meta "$LOCAL_PARENT/state/local-mate.meta" "window=fmtest:fm-local-mate" \
@@ -321,21 +320,50 @@ local_parent_snapshot | jq -e '
   ' >/dev/null || fail "fleet did not distinguish a readable ledger from launch-bound state"
 
 cp "$LOCAL_MATE/state/home-summary.json" "$TMP_ROOT/valid-inventory-ledger.json"
-jq '.valid = false | .invalidity = {kind:"unstructured_current",ids:[]}
-    | .reason = "unstructured current backlog row"' \
-  "$TMP_ROOT/valid-inventory-ledger.json" > "$LOCAL_MATE/state/home-summary.json"
-local_parent_snapshot | jq -e '
+for diagnostic in '"unstructured current backlog row"' '42'; do
+  case "$diagnostic" in 42) detail='unknown reason' ;; *) detail='unstructured current backlog row' ;; esac
+  jq --argjson reason "$diagnostic" \
+    '.valid = false | .invalidity = {kind:"unstructured_current",ids:[]} | .reason = $reason' \
+    "$TMP_ROOT/valid-inventory-ledger.json" > "$LOCAL_MATE/state/home-summary.json"
+  local_parent_snapshot | jq -e --arg detail "$detail" '
   any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "unknown"
-    and (.current.reason | contains("unstructured current backlog row"))
+    and .current.reason == ("structured home state invalid: " + $detail)
     and .invalidity.kind == "unstructured_current" and .reconcile_inventory == null
     and .queued == [] and .holds == [] and .decisions_open == []
     and any(.omitted[]; .surface == "queued" and .count == 2)
     and any(.omitted[]; .surface == "holds" and .count == 1)
     and any(.omitted[]; .surface == "decisions_open" and .count == 1)
     and any(.landed[]; .id == "landed-before-launch"))
-' >/dev/null || fail "an invalid historical backlog supplied actionable inventory or lost landed history"
+  ' >/dev/null || fail "an invalid historical backlog supplied actionable inventory or lost landed history"
+done
+mv "$LOCAL_PARENT/state/local-mate.meta" "$TMP_ROOT/before-invalid-reason.meta"
+local_parent_snapshot | jq -e '
+  any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "unknown"
+    and .current.reason == "structured home state invalid: unknown reason" and .queued == [])
+' >/dev/null || fail "a malformed ordinary ledger diagnostic aborted its fallback"
+mv "$TMP_ROOT/before-invalid-reason.meta" "$LOCAL_PARENT/state/local-mate.meta"
 
 printf 'working [key=fixture]: recorded work observation\n' > "$LOCAL_PARENT/state/local-mate.status"
+for refusal in missing oversized malformed; do
+  max_bytes=262144
+  expected='structured home ledger is missing, unreadable, or invalid'
+  case "$refusal" in
+    missing) unlink "$LOCAL_MATE/state/home-summary.json" ;;
+    oversized)
+      cp "$TMP_ROOT/valid-inventory-ledger.json" "$LOCAL_MATE/state/home-summary.json"
+      max_bytes=128
+      expected='structured home ledger exceeded byte limit'
+      ;;
+    malformed) printf '[]\n' > "$LOCAL_MATE/state/home-summary.json" ;;
+  esac
+  FM_TEST_MATE_CAPTURE_MARK="$TMP_ROOT/refused-ledger-capture" FM_SNAPSHOT_SECONDMATE_MAX_BYTES="$max_bytes" \
+    local_parent_snapshot | jq -e --arg expected "$expected" '
+    any(.tasks[]; .id == "local-mate" and .endpoint.exists == true)
+    and any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "unknown"
+      and .current.reason == $expected and .provenance.selected == "parent-event-fallback"
+      and .terminal_evidence.captured == false and .terminal_evidence.reason == $expected)
+  ' >/dev/null || fail "a $refusal local ledger did not preserve its refusal"
+done
 for damage in '.counts.holds = "2"' '.omitted += [{surface:"queued",count:"2"}]' \
   '.queued[0] = "invalid row"' '.landed[0].completion = "merged"' \
   'del(.decisions_open[0].id)' '.holds[0].id = ""' '.landed[0].id = false' \
@@ -737,6 +765,14 @@ for bound in byte_limit line_limit; do
     ' >/dev/null || fail "an unseen conflicting route authorized local ledger data at $bound"
   [ -f "$resampled_meta" ] || fail "Fleet opened a local ledger before proving a unique route at $bound"
 done
+printf '# clipped before the local route\n%s\n' "$registry_line" > "$local_registry"
+FM_TEST_MATE_CAPTURE_MARK="$TMP_ROOT/refused-route-capture" FM_SNAPSHOT_REGISTRY_LINES=1 \
+  local_parent_snapshot | jq -e '
+    any(.secondmate_current.records[]; .id == "local-mate" and .registered == null
+      and .provenance.selected == "parent-event-fallback"
+      and (.current.reason | contains("registry read is incomplete"))
+      and .terminal_evidence.captured == false and .terminal_evidence.reason == .current.reason)
+  ' >/dev/null || fail "an incomplete registry hiding the tracked route did not preserve its refusal"
 [ ! -e "$TMP_ROOT/refused-route-capture" ] || fail "a refused local route authorized a terminal capture"
 unlink "$resampled_meta"
 mv "$TMP_ROOT/before-registry-cap.meta" "$LOCAL_PARENT/state/local-mate.meta"
@@ -1107,6 +1143,9 @@ cat > "$TMP_ROOT/watch-proc-read.bash" <<'SH'
 read() {
   if [[ /dev/fd/0 -ef "$FM_TEST_PROC_ARGS_FILE" ]]; then
     touch "$FM_TEST_PROC_ARGS_MARK"
+    if [ -n "${FM_TEST_PROC_NEW_CWD:-}" ]; then
+      ln -sfn "$FM_TEST_PROC_NEW_CWD" "${FM_TEST_PROC_ARGS_FILE%/*}/cwd"
+    fi
   fi
   builtin read "$@"
 }
@@ -1122,6 +1161,16 @@ BASH_ENV="$TMP_ROOT/watch-proc-read.bash" FM_TEST_PROC_ARGS_FILE="$LOCAL_PROC/10
   || fail "tmux parent refresh with a foreign cwd did not publish"
 assert_local_parent_unverified "tmux Codex running from a foreign home"
 [ ! -e "$TMP_ROOT/foreign-tmux-args" ] || fail "tmux inspected a foreign foreground process's arguments"
+for pid in 1000 1001; do
+  cwd_mark="$TMP_ROOT/cwd-changed-$pid"
+  mate_state=$(BASH_ENV="$TMP_ROOT/watch-proc-read.bash" FM_TEST_MATE_PID="$pid" \
+    FM_TEST_PROC_ARGS_FILE="$LOCAL_PROC/$pid/cmdline" FM_TEST_PROC_ARGS_MARK="$cwd_mark" \
+    FM_TEST_PROC_NEW_CWD="$LOCAL_PARENT" read_local_mate)
+  [ -e "$cwd_mark" ] || fail "the cwd fixture did not reach process identification"
+  assert_contains "$mate_state" 'endpoint present, agent unverified' \
+    "a process that changed cwd must leave the pane's liveness unverified"
+  ln -sfn "$LOCAL_MATE" "$LOCAL_PROC/$pid/cwd"
+done
 fm_test_record_proc "$LOCAL_PROC" 1008 codex-aarch64-a "$LOCAL_MATE"
 printf '%s\0' /fixture/codex-aarch64-apple-darwin > "$LOCAL_PROC/1008/cmdline"
 FM_TEST_MATE_PID=1008 publish_local_parent codex-aarch64-a "$NOW_TWO" "$EPOCH_TWO" \
@@ -1159,15 +1208,20 @@ opencode opencode valid
 opencode opencode-helper unknown
 grok grok valid
 grok grok-helper unknown
+cursor cursor-agent unknown
+kimi kimi unknown
+kimi kimi-code unknown
+omp omp unknown
 CASES
 for profile in pi pi-signed; do
   FM_TEST_META_HARNESS="$profile" record_local_mate "worktree=$LOCAL_MATE"
-  case "$profile" in pi) good=1005 bad=1006 ;; pi-signed) good=1006 bad=1005 ;; esac
-  for pid in "$good" "$bad" 1007; do
-    FM_TEST_MATE_PID="$pid" publish_local_parent pi "$NOW_TWO" "$EPOCH_TWO" \
-      || fail "parent refresh for $profile on tmux did not publish"
-    if [ "$pid" = "$good" ]; then assert_local_parent_alive; else assert_local_parent_unverified "$profile with a mismatched or missing Pi marker"; fi
-  done
+  case "$profile" in pi) pid=1005 ;; pi-signed) pid=1006 ;; esac
+  env_mark="$TMP_ROOT/$profile-environment-read"
+  BASH_ENV="$TMP_ROOT/watch-proc-read.bash" FM_TEST_PROC_ARGS_FILE="$LOCAL_PROC/$pid/environ" \
+    FM_TEST_PROC_ARGS_MARK="$env_mark" FM_TEST_MATE_PID="$pid" \
+    publish_local_parent pi "$NOW_TWO" "$EPOCH_TWO" || fail "parent refresh for $profile on tmux did not publish"
+  assert_local_parent_unverified "$profile without authorized profile proof"
+  [ ! -e "$env_mark" ] || fail "tmux observation read the Pi process environment"
 done
 FM_TEST_META_HARNESS=pi record_local_herdr_mate
 recovery=$(PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_COMMAND=pi FM_TEST_MATE_HOME="$LOCAL_MATE" \
@@ -1182,29 +1236,39 @@ darwin_mate_home_probe() {
     . "$1/bin/fm-agent-process-lib.sh"
     fixture_home=$2
     fixture_executable=$4
+    foreign_home=$5
     uname() { printf "Darwin\n"; }
     ps() {
       [[ " $* " = *" -p 1006 "* ]] || return 1
       case "${*: -1}" in
         lstart=) printf "Thu Dec 10 08:00:00 2026\n" ;;
-        ucomm=|comm=) printf "%s\n" "$fixture_executable" ;;
+        ucomm=|comm=)
+          if [ -n "${FM_TEST_MATE_CWD_MARK:-}" ]; then touch "$FM_TEST_MATE_CWD_MARK"; fi
+          printf "%s\n" "$fixture_executable" ;;
         args=) touch "$FM_TEST_MATE_ARGS_MARK"; printf "%s\n" "$fixture_executable" ;;
         *) return 1 ;;
       esac
     }
     lsof() {
       [ "$3" = 1006 ] || return 1
-      printf "n%s\n" "${FM_TEST_MATE_CWD:-$fixture_home}"
+      if [ -e "${FM_TEST_MATE_CWD_MARK:-}" ]; then
+        printf "n%s\n" "$foreign_home"
+      else
+        printf "n%s\n" "${FM_TEST_MATE_CWD:-$fixture_home}"
+      fi
     }
     python3() { touch "$FM_TEST_MATE_ENV_MARK"; printf "pi-signed"; }
     fm_agent_process_state_at_home 1006 "$3" "$fixture_home"
-  ' bash "$ROOT" "$LOCAL_MATE" "$1" "$2"
+  ' bash "$ROOT" "$LOCAL_MATE" "$1" "$2" "$LOCAL_PARENT"
 }
 export FM_TEST_MATE_ARGS_MARK="$TMP_ROOT/darwin-process-args" \
   FM_TEST_MATE_ENV_MARK="$TMP_ROOT/darwin-process-env"
 [ "$(darwin_mate_home_probe codex codex)" = agent ] || fail "Darwin Codex executable did not match its recorded home"
 [ -z "$(FM_TEST_MATE_CWD="$LOCAL_PARENT" darwin_mate_home_probe codex codex)" ] \
   || fail "Darwin Codex executable matched a foreign home"
+[ -z "$(FM_TEST_MATE_CWD_MARK="$TMP_ROOT/darwin-cwd-changed" darwin_mate_home_probe codex codex)" ] \
+  || fail "Darwin Codex executable matched after leaving its home"
+[ -e "$TMP_ROOT/darwin-cwd-changed" ] || fail "Darwin cwd fixture did not reach process identification"
 for profile in pi pi-signed; do
   [ -z "$(darwin_mate_home_probe "$profile" pi)" ] || fail "Darwin Pi liveness was reported without profile proof"
 done

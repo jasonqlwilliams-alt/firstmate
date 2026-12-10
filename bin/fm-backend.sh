@@ -1414,7 +1414,10 @@ fm_backend_observed_agent_state() {  # <local-secondmate-meta> <id> <registry> [
       harness=$(fm_backend_meta_exact_value "$meta" harness) || harness=
       case "$(fm_backend_tmux_observed_agent_state "$target")" in
         present)
-          if [ "$harness" = exec ]; then printf 'present'; return 0; fi
+          case "$harness" in
+            claude|codex|grok|opencode) ;;
+            *) printf 'present'; return 0 ;;
+          esac
           printf 'present\n'
           ;;
         missing) printf 'missing'; return 0 ;;
@@ -1423,7 +1426,7 @@ fm_backend_observed_agent_state() {  # <local-secondmate-meta> <id> <registry> [
       home=$(fm_backend_secondmate_recorded_home "$meta") || home=
       # shellcheck source=bin/fm-ff-lib.sh
       . "$FM_BACKEND_LIB_DIR/fm-ff-lib.sh"
-      if [ -n "$home" ] && [ -n "$harness" ] \
+      if [ -n "$home" ] \
         && secondmate_registry_validate_bindings "$registry" resolve_path "$id" "" "$registry_limit" \
         && [ "$SECONDMATE_REGISTRY_MATCH_REMOTE" -eq 0 ] \
         && validate_secondmate_home "$id" "$SECONDMATE_REGISTRY_MATCH_HOME" \

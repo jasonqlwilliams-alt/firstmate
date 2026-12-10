@@ -1378,8 +1378,6 @@ else
   file_mode_octal() { stat -c '%a' "$1" 2>/dev/null || true; }
 fi
 
-LOCAL_ROUTE_UNVERIFIED_REASON="incomplete registered secondmate table cannot verify a unique local route"
-
 registry_secondmates_json() {
   local reg="$DATA/secondmates.md" out rc reason mode script parse_filter output_filter
   if [ ! -f "$reg" ]; then
@@ -1403,7 +1401,6 @@ registry_secondmates_json() {
     observed=$6
     parse_filter=$7
     output_filter=$8
-    local_route_unverified_reason=$9
     [ "$max_bytes" -gt 0 ] && [ "$max_bytes" -lt 9223372036854775807 ] || exit 3
     content=$(
       set -o pipefail
@@ -1441,7 +1438,6 @@ registry_secondmates_json() {
     if [ "$records_in_window" -gt "$max_records" ]; then records_truncated=true; fi
     printf "%s" "$records" | jq \
       --arg path "$path" --arg observed "$observed" \
-      --arg local_route_unverified_reason "$local_route_unverified_reason" \
       --argjson byte_truncated "$byte_truncated" \
       --argjson line_truncated "$line_truncated" \
       --argjson records_truncated "$records_truncated" \
@@ -1472,7 +1468,7 @@ JQ
        records:(if length > $max_records then .[:$max_records] else . end
          | if $byte_truncated or $line_truncated then
              map(if .remote == false and .registry_error == null then
-                   .registry_error = $local_route_unverified_reason
+                   .registry_error = "incomplete registered secondmate table cannot verify a unique local route"
                  else . end)
            else . end),
        input_truncated:($byte_truncated or $line_truncated),records_truncated:$records_truncated,
@@ -1487,7 +1483,7 @@ JQ
   out=$(fm_run_timed "$FM_SNAPSHOT_REGISTRY_TIMEOUT" bash -c "$script" \
     fm-secondmate-registry "$reg" "$FM_SNAPSHOT_REGISTRY_LINES" \
     "$FM_SNAPSHOT_REGISTRY_BYTES" "$FM_SNAPSHOT_REGISTRY_RECORDS" "$reg" "$SNAPSHOT_NOW" \
-    "$parse_filter" "$output_filter" "$LOCAL_ROUTE_UNVERIFIED_REASON" 2>/dev/null)
+    "$parse_filter" "$output_filter" 2>/dev/null)
   rc=$?
   if [ "$rc" -eq 0 ] && printf '%s' "$out" | jq -e '
     .available == true and (.records | type) == "array"
@@ -1760,11 +1756,16 @@ BASH
     '{records:[],available:false,input_truncated:false,retained_truncated:false,reasons:[$reason],lines_in_window:0,records_in_window:0}'
 }
 
-terminal_evidence_json() {  # <parent-task-json> <event-note> <evidence-contradicts>
-  local task=$1 note=$2 evidence_contradicts=$3 backend target exists expected out rc clean bytes lines seen=false contradiction=false reason='' remote_host id captured_meta
+terminal_evidence_json() {  # <parent-task-json> <event-note> <evidence-contradicts> <skip-reason>
+  local task=$1 note=$2 evidence_contradicts=$3 reason=$4 backend target exists expected out rc clean bytes lines seen=false contradiction=false remote_host id captured_meta
+  if [ -n "$reason" ]; then
+    jq -n --arg observed "$SNAPSHOT_NOW" --arg reason "$reason" \
+      '{provenance:"parent-direct-report-terminal",trust:"untrusted-supplement",captured:false,observed_at:$observed,freshness:"not-collected",reason:$reason,lines:0,bytes:0,event_note_seen:false,contradiction:false}'
+    return
+  fi
   backend=$(printf '%s' "$task" | jq -r '.backend // ""')
   target=$(printf '%s' "$task" | jq -r '.endpoint.target // ""')
-  exists=$(printf '%s' "$task" | jq -r '.endpoint.exists // "unknown"')
+  exists=$(printf '%s' "$task" | jq -r '.endpoint.exists')
   remote_host=$(printf '%s' "$task" | jq -r '.remote.host // ""')
   id=$(printf '%s' "$task" | jq -r '.id // ""')
   if [ -n "$remote_host" ]; then
@@ -1933,12 +1934,16 @@ FM_SECONDMATE_DURABLE_JQ_DEFS='
       else . end;
 '
 
+FM_HOME_SUMMARY_INVALID_REASON_JQ='
+  def invalid_home_reason: "structured home state invalid: " + ((.reason | strings) // "unknown reason");
+'
+
 secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
   local tasks_file=$1 output_file=$2 registry_file union_file records_file rows total_registered total shown truncated
   local row id home host remote registered registry_error task sampled_spawn_gen status_file status_observation_file event_raw event_note event_epoch event_age
   local activity_scan activities decisions reconciliation provenance freshness reason summary_file summary_sampled summary_valid summary_invalidity summary_readable terminal terminal_contradiction contradiction
   local summary_source summary_age summary_observed summary_freshness cache_path collection_status collection_slot summary_index=0
-  local summary_historical
+  local summary_historical terminal_skip_reason
   local seen_homes=''
   registry_file="$JSON_TRANSPORT_DIR/secondmate-registry.json"
   union_file="$JSON_TRANSPORT_DIR/secondmate-union.json"
@@ -2098,12 +2103,9 @@ secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
         terminal_contradiction=$(printf '%s' "$reconciliation" | jq -r --arg note "$event_note" '
           any(.activities[]; .verdict == "contradicts" and .summary == $note)')
       fi
-      if [ "$terminal_contradiction" = true ]; then
-        terminal=$(terminal_evidence_json "$task" "$event_note" true)
-      else
-        terminal=$(jq -n --arg observed "$SNAPSHOT_NOW" \
-          '{provenance:"parent-direct-report-terminal",trust:"untrusted-supplement",captured:false,observed_at:$observed,freshness:"not-collected",reason:"no useful contradiction check",lines:0,bytes:0,event_note_seen:false,contradiction:false}')
-      fi
+      terminal_skip_reason=
+      if [ "$terminal_contradiction" = false ]; then terminal_skip_reason="no useful contradiction check"; fi
+      terminal=$(terminal_evidence_json "$task" "$event_note" "$terminal_contradiction" "$terminal_skip_reason")
       if printf '%s' "$terminal" | jq -e '.contradiction == true' >/dev/null; then contradiction=true; fi
       jq -n \
         --arg id "$id" --arg home "$home" --arg host "$host" --argjson remote "$remote" --arg observed "$summary_observed" \
@@ -2113,13 +2115,13 @@ secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
         --argjson registered "$registered" --slurpfile summary "$summary_file" --argjson summary_valid "$summary_valid" --argjson decisions "$decisions" \
         --argjson activities "$activities" --argjson activity_scan "$activity_scan" \
         --argjson reconciliation "$reconciliation" --argjson terminal "$terminal" --argjson contradiction "$contradiction" \
-        --arg event_raw "$event_raw" --arg event_note "$event_note" --argjson event_age "$event_age" "$FM_SECONDMATE_DURABLE_JQ_DEFS"'
+        --arg event_raw "$event_raw" --arg event_note "$event_note" --argjson event_age "$event_age" "$FM_SECONDMATE_DURABLE_JQ_DEFS$FM_HOME_SUMMARY_INVALID_REASON_JQ"'
         ($summary[0]) as $summary
         |
         {id:$id,home:$home,host:($host | if . == "" then null else . end),remote:$remote,registered:$registered,
          spawn_gen:($spawn_gen | if . == "" then null else . end),
          current:{state:$summary.state,reason:(if $summary_historical and $summary_readable then $reason
-           elif $summary_valid then null else "structured home state invalid: " + ($summary.reason // "unknown reason") end)},invalidity:$summary.invalidity,
+           elif $summary_valid then null else ($summary | invalid_home_reason) end)},invalidity:$summary.invalidity,
          reconcile_inventory:$summary.invalidity,
          provenance:{selected:"structured-home",structured_home:$home,summary_source:$summary_source,summary_valid:$summary_valid,
            trust:(if $summary_valid then "complete" else "partial-structured" end),parent_event_role:"historical-only"},
@@ -2138,28 +2140,25 @@ secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
         provenance=unknown
         freshness=unknown
       fi
-      if [ "$registry_error" = "$LOCAL_ROUTE_UNVERIFIED_REASON" ] \
-        || { [ "$summary_source" = local-ledger ] && [ "$summary_sampled" = false ]; }; then
-        terminal=$(jq -n --arg observed "$SNAPSHOT_NOW" --arg reason "$reason" \
-          '{provenance:"parent-direct-report-terminal",trust:"untrusted-supplement",captured:false,observed_at:$observed,freshness:"not-collected",reason:$reason,lines:0,bytes:0,event_note_seen:false,contradiction:false}')
-      elif [ -n "$event_raw" ]; then
-        terminal=$(terminal_evidence_json "$task" "$event_note" false)
-      else
-        terminal=$(jq -n --arg observed "$SNAPSHOT_NOW" \
-          '{provenance:"parent-direct-report-terminal",trust:"untrusted-supplement",captured:false,observed_at:$observed,freshness:"not-collected",reason:"no parent event to compare",lines:0,bytes:0,event_note_seen:false,contradiction:false}')
+      terminal_skip_reason=
+      if [ "$remote" = false ]; then
+        terminal_skip_reason=$reason
+      elif [ -z "$event_raw" ]; then
+        terminal_skip_reason="no parent event to compare"
       fi
+      terminal=$(terminal_evidence_json "$task" "$event_note" false "$terminal_skip_reason")
       jq -n \
         --arg id "$id" --arg home "$home" --arg host "$host" --argjson remote "$remote" --arg reason "$reason" --arg observed "$SNAPSHOT_NOW" \
         --arg spawn_gen "$sampled_spawn_gen" \
         --arg provenance "$provenance" --arg freshness "$freshness" --arg event_raw "$event_raw" --arg event_note "$event_note" \
         --argjson registered "$registered" --argjson event_age "$event_age" --argjson activities "$activities" --argjson activity_scan "$activity_scan" \
         --argjson decisions "$decisions" --argjson terminal "$terminal" --slurpfile summary "$summary_file" \
-        --argjson summary_sampled "$summary_sampled" '
+        --argjson summary_sampled "$summary_sampled" "$FM_HOME_SUMMARY_INVALID_REASON_JQ"'
         ($summary[0]) as $summary
         |
         {id:$id,home:($home | if . == "" then null else . end),host:($host | if . == "" then null else . end),remote:$remote,registered:$registered,
          spawn_gen:($spawn_gen | if . == "" then null else . end),
-         current:{state:"unknown",reason:(if $summary_sampled then "structured home state invalid: " + ($summary.reason // "unknown reason") else $reason end)},invalidity:null,
+         current:{state:"unknown",reason:(if $summary_sampled then ($summary | invalid_home_reason) else $reason end)},invalidity:null,
          reconcile_inventory:(if $summary_sampled then $summary.invalidity else null end),
          provenance:{selected:$provenance,structured_home:($home | if . == "" then null else . end),parent_event_role:"fallback-only-not-current"},
          freshness:{status:$freshness,observed_at:$observed,age_seconds:$event_age},
