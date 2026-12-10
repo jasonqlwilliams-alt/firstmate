@@ -2294,10 +2294,10 @@ fm_backend_herdr_explicit_close_pane_confirmed() {  # <session> <pane_id>
 # Pi, `zsh` for a shell), `.argv0` the argv[0] basename (`pi`), and `.argv` /
 # `.cmdline` the full command line, so Pi is identified by argv[0] exactly as
 # the tmux probe identifies it from `ps`.
-fm_backend_herdr_pane_process_state() {  # <session> <pane_id> [expected-harness] [canonical-home]
+fm_backend_herdr_pane_process_state() {  # <session> <pane_id>
   local attempt=0 max_attempts=${FM_BACKEND_HERDR_IDLE_SHELL_PROOF_POLLS:-10} verdict
   while :; do
-    verdict=$(fm_backend_herdr_pane_process_state_sample "$@")
+    verdict=$(fm_backend_herdr_pane_process_state_sample "$1" "$2")
     [ "$verdict" = other ] || break
     attempt=$((attempt + 1))
     [ "$attempt" -lt "$max_attempts" ] || break
@@ -2309,13 +2309,9 @@ fm_backend_herdr_pane_process_state() {  # <session> <pane_id> [expected-harness
 # fm_backend_herdr_pane_process_state_sample: one instantaneous observation
 # for fm_backend_herdr_pane_process_state, which owns the verdict contract and
 # the settle retry.
-fm_backend_herdr_pane_process_state_sample() {  # <session> <pane_id> [expected-harness] [canonical-home]
-  local session=$1 pane_id=$2 harness=${3:-} info shell_pid count i pid name argv0 args verdict
-  local home=${4:-} others=0 ps_bin rows
-  if [ -n "$harness" ] && [ "$(fm_backend_herdr_pane_identity_state "$session" "$pane_id" foreground_cwd "$home")" != match ]; then
-    printf 'unreadable'
-    return 0
-  fi
+fm_backend_herdr_pane_process_state_sample() {  # <session> <pane_id>
+  local session=$1 pane_id=$2 info shell_pid count i pid name argv0 args verdict
+  local others=0 ps_bin rows
   info=$(fm_backend_herdr_cli "$session" pane process-info --pane "$pane_id" 2>/dev/null) \
     || { printf 'unreadable'; return 0; }
   printf '%s' "$info" | jq -e --arg pane "$pane_id" '
@@ -2332,19 +2328,15 @@ fm_backend_herdr_pane_process_state_sample() {  # <session> <pane_id> [expected-
   while [ "$i" -lt "$count" ]; do
     pid=$(printf '%s' "$info" | jq -r --argjson i "$i" \
       '.result.process_info.foreground_processes[$i].pid | select(type == "number" and floor == .)' 2>/dev/null)
-    if [ -n "$harness" ]; then
-      verdict=$(fm_agent_process_state_at_home "$pid" "$harness" "$home") || verdict=other
-    else
-      name=$(printf '%s' "$info" | jq -r --argjson i "$i" \
-        '.result.process_info.foreground_processes[$i].name // empty' 2>/dev/null)
-      argv0=$(printf '%s' "$info" | jq -r --argjson i "$i" '
-        .result.process_info.foreground_processes[$i] as $p
-        | (($p.argv // [])[0]) // $p.argv0 // empty' 2>/dev/null)
-      args=$(printf '%s' "$info" | jq -r --argjson i "$i" '
-        .result.process_info.foreground_processes[$i] as $p
-        | $p.cmdline // (($p.argv // []) | join(" ")) // empty' 2>/dev/null)
-      verdict=$(fm_agent_process_classify "$name" "$argv0" "$args" "$pid")
-    fi
+    name=$(printf '%s' "$info" | jq -r --argjson i "$i" \
+      '.result.process_info.foreground_processes[$i].name // empty' 2>/dev/null)
+    argv0=$(printf '%s' "$info" | jq -r --argjson i "$i" '
+      .result.process_info.foreground_processes[$i] as $p
+      | (($p.argv // [])[0]) // $p.argv0 // empty' 2>/dev/null)
+    args=$(printf '%s' "$info" | jq -r --argjson i "$i" '
+      .result.process_info.foreground_processes[$i] as $p
+      | $p.cmdline // (($p.argv // []) | join(" ")) // empty' 2>/dev/null)
+    verdict=$(fm_agent_process_classify "$name" "$argv0" "$args" "$pid")
     case "$verdict" in
       agent) printf 'agent'; return 0 ;;
       shell) ;;
@@ -2366,20 +2358,13 @@ fm_backend_herdr_pane_process_state_sample() {  # <session> <pane_id> [expected-
     || { printf 'unreadable'; return 0; }
   while IFS=$'\t' read -r pid name; do
     [ -n "$pid" ] || continue
-    if [ -n "$harness" ]; then
-      verdict=$(fm_agent_process_state_at_home "$pid" "$harness" "$home") || verdict=other
-    else
-      args=$(LC_ALL=C "$ps_bin" -p "$pid" -o args= 2>/dev/null) || continue
-      args=${args#"${args%%[![:space:]]*}"}
-      argv0=${args%%[[:space:]]*}
-      verdict=$(fm_agent_process_classify "$name" "$argv0" "$args" "$pid")
-      [ "$verdict" = agent ] || continue
+    args=$(LC_ALL=C "$ps_bin" -p "$pid" -o args= 2>/dev/null) || continue
+    args=${args#"${args%%[![:space:]]*}"}
+    argv0=${args%%[[:space:]]*}
+    if [ "$(fm_agent_process_classify "$name" "$argv0" "$args" "$pid")" = agent ]; then
+      printf 'agent'
+      return 0
     fi
-    case "$verdict" in
-      agent) printf 'agent'; return 0 ;;
-      shell) ;;
-      *) others=$((others + 1)) ;;
-    esac
   done <<EOF
 $(printf '%s\n' "$rows" | awk -v shell="$shell_pid" '
   {
@@ -2402,12 +2387,11 @@ $(printf '%s\n' "$rows" | awk -v shell="$shell_pid" '
     }
   }')
 EOF
-  if [ "$others" -eq 0 ]; then printf 'shell'; else printf 'other'; fi
+  printf 'shell'
 }
 
 # fm_backend_herdr_pane_agent_state: classify <pane_id> in <session> as one of
-# dead|no-agent|stale-agent|live|unknown, or unconfirmed in observation mode,
-# from the JSON body of two read-only
+# dead|no-agent|stale-agent|live|unknown, from the JSON body of two read-only
 # calls plus, for a registered agent, the pane's process-level view - never
 # from process exit status, since a business-logic "not found" response is a
 # normal, expected outcome here, not a call failure (real herdr 0.7.1 exits 1
@@ -2454,56 +2438,29 @@ EOF
 #                 not claimed either. The caller must fail safe toward refusal
 #                 here, never toward closing - this is the conservative
 #                 backstop the husk check depends on.
-fm_backend_herdr_pane_agent_state() {  # <session> <pane_id> [expected-harness] [canonical-home]
-  local session=$1 pane_id=$2 harness=${3:-} out code presence status agent
-  local home=${4:-}
-  if [ -n "$harness" ]; then
-    [ -n "$home" ] || { printf 'unconfirmed'; return 0; }
-    case "$(fm_backend_herdr_pane_identity_state "$session" "$pane_id" cwd "$home")" in
-      match) ;;
-      missing|mismatch) printf 'dead'; return 0 ;;
-      *) printf 'unknown'; return 0 ;;
+fm_backend_herdr_pane_agent_state() {  # <session> <pane_id>
+  local session=$1 pane_id=$2 out code presence status
+  presence=$(fm_backend_herdr_pane_presence_state "$session" "$pane_id")
+  if [ "$presence" != present ]; then
+    case "$presence" in
+      dead|unknown) printf '%s' "$presence" ;;
+      *) printf 'unknown' ;;
     esac
-  else
-    presence=$(fm_backend_herdr_pane_presence_state "$session" "$pane_id")
-    if [ "$presence" != present ]; then
-      case "$presence" in
-        dead|unknown) printf '%s' "$presence" ;;
-        *) printf 'unknown' ;;
-      esac
-      return 0
-    fi
+    return 0
   fi
   out=$(fm_backend_herdr_cli "$session" agent get "$pane_id" 2>&1)
   code=$(printf '%s' "$out" | jq -r '.error.code // empty' 2>/dev/null)
   if [ -n "$code" ]; then
-    if [ "$code" != agent_not_found ]; then
-      printf 'unknown'
-    elif [ -z "$harness" ] || [ "$(fm_backend_herdr_pane_process_state "$session" "$pane_id" "$harness" "$home")" = shell ]; then
-      printf 'no-agent'
-    else
-      printf 'unconfirmed'
-    fi
+    [ "$code" = "agent_not_found" ] && printf 'no-agent' || printf 'unknown'
     return 0
   fi
-  if [ -n "$harness" ]; then
-    agent=$(printf '%s' "$out" | jq -r '.result.agent.agent // empty' 2>/dev/null)
-    case "$harness:$agent" in
-      "$harness:$harness"|pi-signed:pi|cursor:cursor-agent) ;;
-      *) printf 'unconfirmed'; return 0 ;;
-    esac
-  else
-    status=$(printf '%s' "$out" | jq -r '.result.agent.agent_status // empty' 2>/dev/null)
-    case "$status" in
-      working|idle|done|blocked) ;;
-      *) printf 'unknown'; return 0 ;;
-    esac
-  fi
-  case "$(fm_backend_herdr_pane_process_state "$session" "$pane_id" "$harness" "$home")" in
-    agent) printf 'live' ;;
-    other)
-      if [ -n "$harness" ]; then printf 'unconfirmed'; else printf 'live'; fi
-      ;;
+  status=$(printf '%s' "$out" | jq -r '.result.agent.agent_status // empty' 2>/dev/null)
+  case "$status" in
+    working|idle|done|blocked) ;;
+    *) printf 'unknown'; return 0 ;;
+  esac
+  case "$(fm_backend_herdr_pane_process_state "$session" "$pane_id")" in
+    agent|other) printf 'live' ;;
     shell) printf 'stale-agent' ;;
     *) printf 'unknown' ;;
   esac
@@ -2553,7 +2510,7 @@ fm_backend_herdr_server_running_state() {  # <session>
 # creation, independent of the shell's cwd, the agent process, and labels.
 # Secondmates launch directly in their home, so use canonical creation cwd.
 # A missing or malformed identity never confirms ownership or absence.
-fm_backend_herdr_pane_identity_state() {  # <session> <pane> <terminal_id|cwd|foreground_cwd> <expected> [binding]
+fm_backend_herdr_pane_identity_state() {  # <session> <pane> <terminal_id|cwd> <expected> [binding]
   local session=$1 pane=$2 field=$3 expected=$4 detail=${5:-} info actual rc=0
   info=$(fm_backend_herdr_cli "$session" pane get "$pane" 2>&1) || rc=$?
   actual=$(printf '%s' "$info" | jq -esr --arg pane "$pane" --arg field "$field" --argjson rc "$rc" '
@@ -2569,7 +2526,7 @@ fm_backend_herdr_pane_identity_state() {  # <session> <pane> <terminal_id|cwd|fo
   if [ "$actual" = missing ]; then printf 'missing'; return 0; fi
   actual=${actual#value=}
   case "$field" in
-    cwd|foreground_cwd)
+    cwd)
       case "$expected" in /*) ;; *) printf 'unreadable'; return 0 ;; esac
       case "$actual" in /*) ;; *) printf 'unreadable'; return 0 ;; esac
       expected=$(cd -- "$expected" 2>/dev/null && pwd -P) || { printf 'unreadable'; return 0; }
@@ -2606,14 +2563,13 @@ fm_backend_herdr_pane_home_state() {  # <session> <pane> <expected-home>
 # A positively stopped server authorizes endpoint recreation (issue #4091).
 # Keep that proof here so the husk and presence classifiers still require
 # their own positive evidence before allowing destructive cleanup.
-fm_backend_herdr_agent_state() {  # <target> [expected-home] [expected-harness]
-  local target=$1 harness=${3:-} state identity
+fm_backend_herdr_agent_state() {  # <target> [<expected-home>]
+  local target=$1 state identity
   fm_backend_herdr_parse_target "$target" || { printf 'unreadable'; return 0; }
-  case "$(fm_backend_herdr_pane_agent_state "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE" "$harness" "${2:-}")" in
+  case "$(fm_backend_herdr_pane_agent_state "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE")" in
     dead) state=missing ;;
     no-agent|stale-agent) state=dead ;;
     live) state=alive ;;
-    unconfirmed) state=unreadable ;;
     *)
       case "$(fm_backend_herdr_server_running_state "$FM_BACKEND_HERDR_SESSION")" in
         stopped) state=missing ;;
@@ -2629,9 +2585,9 @@ fm_backend_herdr_agent_state() {  # <target> [expected-home] [expected-harness]
     else
       identity=$(fm_backend_herdr_task_identity_state "$target")
     fi
-    case "$identity:$harness" in
-      match:*|unbound:) ;;
-      mismatch:*|missing:*) state=missing ;;
+    case "$identity" in
+      match|unbound) ;;
+      mismatch|missing) state=missing ;;
       *) state=unreadable ;;
     esac
   fi

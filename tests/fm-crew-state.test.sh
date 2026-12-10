@@ -1501,7 +1501,7 @@ test_no_run_codex_rejects_unattributed_herdr_registration() {
       fm_busy_codex_hooks_verified() { return 0; }
       fm_backend_source herdr || exit 1
       home=$(cd "$2/wt" && pwd -P) || exit 1
-      [ "$(fm_backend_herdr_pane_process_state default w1:p2 codex "$home")" = agent ] || exit 1
+      [ "$(fm_agent_process_state_at_home "$FM_FAKE_HERDR_PROCESS_PID" codex "$home")" = agent ] || exit 1
       [ "$(fm_backend_busy_state herdr default:w1:p2)" = busy ] || exit 1
       fm_busy_classify_meta "$FM_BACKEND_HERDR_ENDPOINT_META" feat-codex "$2/state"
     ' bash "$ROOT" "$d") || fail "replacement Codex fixture lacks a live endpoint or retained native working status"

@@ -26,7 +26,12 @@ make_fakebin() {  # <dir>
   done
   cat > "$fb/ps" <<'SH'
 #!/usr/bin/env bash
-if [ "$1 ${2:-}" = '-t fm-view-fixture' ]; then printf '1001 1001 1001 codex\n'; else exec "$FM_TEST_REAL_PS" "$@"; fi
+if [ "$1 ${2:-}" = '-t fm-view-fixture' ]; then
+  name=$(cat "$FM_PROC_ROOT_OVERRIDE/1001/comm") || exit 1
+  printf '1001 1001 1001 %s\n' "$name"
+else
+  exec "$FM_TEST_REAL_PS" "$@"
+fi
 SH
   cat > "$fb/no-mistakes" <<'SH'
 #!/usr/bin/env bash
@@ -790,11 +795,17 @@ test_view_renders_dead_secondmate_agent_status() {
     "projects=alpha, beta"
   printf 'working: watching delegated scope\n' > "$home/state/dead-secondmate.status"
   fakebin=$(make_fakebin "$home")
+  local FM_PROC_ROOT_OVERRIDE="$fakebin/proc"
+  export FM_PROC_ROOT_OVERRIDE
+  fm_test_record_proc "$FM_PROC_ROOT_OVERRIDE" 1001 zsh "$home"
+  view=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$VIEW")
+  assert_contains "$view" "| dead-secondmate | unknown / none | secondmate | $home/secondmate-home | tmux | present / unknown | - | $home/secondmate-home (absent) |" \
+    "view should leave agent state unknown when the recorded home is absent"
+  mkdir "$home/secondmate-home"
+  fm_test_record_proc "$FM_PROC_ROOT_OVERRIDE" 1001 zsh "$home/secondmate-home"
   view=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$VIEW")
   assert_contains "$view" "| dead-secondmate | unknown / none | secondmate | $home/secondmate-home | tmux | present / dead |" \
     "view should distinguish a present secondmate endpoint from a dead agent"
-  assert_contains "$view" "| dead-secondmate | unknown / none | secondmate | $home/secondmate-home | tmux | present / dead | - | $home/secondmate-home (absent) |" \
-    "view should show a recorded missing secondmate home path"
   pass "fleet view renders secondmate agent liveness"
 }
 

@@ -318,7 +318,7 @@ late_probe_bin="$TMP_ROOT/late-probe-bin"
 mkdir "$late_probe_bin"
 cat > "$late_probe_bin/head" <<'SH'
 #!/usr/bin/env bash
-if [ "${*: -1}" = "$FM_TEST_MATE_HOME/state/home-summary.json" ] \
+if [ "${*: -1}" = "${FM_TEST_MATE_LATE_LEDGER:-$FM_TEST_MATE_HOME/state/home-summary.json}" ] \
   && [ -z "${FM_CREW_STATE_META_OVERRIDE:-}" ] && [ -f "$FM_TEST_MATE_LATE_META" ]; then
   mv "$FM_TEST_MATE_LATE_META" "$FM_HOME/state/local-mate.meta" || exit 1
 fi
@@ -344,6 +344,54 @@ for prior_generation in absent "$old_generation"; do
     ' >/dev/null || fail "fleet did not withhold superseded evidence for $prior_generation"
   [ ! -e "$resampled_meta" ] || fail "the mate did not launch during fleet ledger acquisition"
 done
+
+later_mate="$TMP_ROOT/zz-later-mate"
+mkdir -p "$later_mate"/{bin,state,data,config,projects}
+later_mate=$(cd "$later_mate" && pwd -P)
+printf '# Firstmate fixture\n' > "$later_mate/AGENTS.md"
+printf 'zz-later-mate\n' > "$later_mate/.fm-secondmate-home"
+jq --arg home "$later_mate" '.home = $home' "$LOCAL_MATE/state/home-summary.json" > "$later_mate/state/home-summary.json"
+initial_registry=$(cat "$LOCAL_PARENT/data/secondmates.md")
+printf -- '- zz-later-mate - Fixture (home: %s; scope: local fixture; projects: firstmate; added 2026-08-28)\n' \
+  "$later_mate" >> "$LOCAL_PARENT/data/secondmates.md"
+record_local_mate "worktree=$LOCAL_MATE" "spawn_gen=$new_generation"
+mv "$LOCAL_PARENT/state/local-mate.meta" "$resampled_meta"
+record_local_mate "worktree=$LOCAL_MATE" "spawn_gen=$old_generation"
+PATH="$late_probe_bin:$PATH" FM_TEST_REAL_HEAD="$real_head" FM_TEST_MATE_LATE_META="$resampled_meta" \
+  FM_TEST_MATE_LATE_LEDGER="$later_mate/state/home-summary.json" local_parent_snapshot | jq -e '
+    any(.secondmate_current.records[]; .id == "zz-later-mate" and .current.state == "no_active_work")
+    and any(.tasks[]; .id == "local-mate" and .current_state.state == "unknown" and .endpoint.exists == null)
+    and any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "unknown"
+      and .reconcile_inventory == null and .endpoints == [] and .terminal_evidence.captured == false)
+    and any(.secondmate_landed.records[]; .home_id == "local-mate" and .id == "landed-before-launch")
+  ' >/dev/null || fail "fleet reused a mate sample superseded during the next ledger read"
+[ ! -e "$resampled_meta" ] || fail "the mate did not relaunch during the later ledger read"
+printf '%s\n' "$initial_registry" > "$LOCAL_PARENT/data/secondmates.md"
+
+cat > "$late_probe_bin/jq" <<'SH'
+#!/usr/bin/env bash
+if [ "${3:-}" = path ] && [ "${4:-}" = "$FM_HOME/data/backlog.md" ] && [ -f "$FM_TEST_MATE_LATE_META" ]; then
+  if [ -f "$FM_TEST_READ_BACKLOG" ]; then
+    mv "$FM_TEST_MATE_LATE_META" "$FM_HOME/state/local-mate.meta" || exit 1
+  else
+    touch "$FM_TEST_READ_BACKLOG"
+  fi
+fi
+exec "$FM_TEST_REAL_JQ" "$@"
+SH
+chmod +x "$late_probe_bin/jq"
+real_jq=$(command -v jq)
+record_local_mate "worktree=$LOCAL_MATE" "spawn_gen=$new_generation"
+mv "$LOCAL_PARENT/state/local-mate.meta" "$resampled_meta"
+record_local_mate "worktree=$LOCAL_MATE" "spawn_gen=$old_generation"
+PATH="$late_probe_bin:$PATH" FM_TEST_REAL_HEAD="$real_head" FM_TEST_REAL_JQ="$real_jq" \
+  FM_TEST_MATE_LATE_META="$resampled_meta" FM_TEST_READ_BACKLOG="$TMP_ROOT/first-backlog-read" \
+  publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" || fail "late relaunch prevented summary publication"
+[ ! -e "$resampled_meta" ] || fail "the mate did not relaunch during the summary's trailing backlog read"
+jq -e '(.valid | not) and .invalidity.kind == "child_current_unavailable"
+  and any(.endpoints[]; .id == "local-mate" and .state == "unknown" and .source == "none"
+    and .endpoint.exists == null and .endpoint.agent_alive == "unknown")' \
+  "$LOCAL_PARENT/state/home-summary.json" >/dev/null || fail "home summary published a superseded endpoint"
 record_local_mate "worktree=$LOCAL_MATE" "spawn_gen=$old_generation"
 
 local_registry="$LOCAL_PARENT/data/secondmates.md"
@@ -432,7 +480,6 @@ case "$1 $2" in
       "${FM_TEST_MATE_REGISTERED_HARNESS:-codex}" "${FM_TEST_MATE_AGENT_STATUS:-idle}" ;;
   'pane process-info')
     if [ -n "${FM_TEST_MATE_DETAILS_MARK:-}" ]; then touch "$FM_TEST_MATE_DETAILS_MARK"; fi
-    if [ -n "${FM_TEST_MATE_PROCESS_MARK:-}" ]; then touch "$FM_TEST_MATE_PROCESS_MARK"; fi
     jq -cn --arg pane "$4" --arg name "$FM_TEST_MATE_COMMAND" --argjson pid "${FM_TEST_MATE_PID:-1001}" '
       {result:{type:"pane_process_info",process_info:{pane_id:$pane,shell_pid:1000,
         foreground_processes:[{pid:$pid,name:$name,argv0:$name}]}}}' ;;
@@ -441,9 +488,6 @@ esac
 SH
 chmod +x "$LOCAL_HERDR_BIN/herdr"
 record_local_herdr_mate
-PATH="$LOCAL_HERDR_BIN:$PATH" publish_local_parent codex-rs "$NOW_TWO" "$EPOCH_TWO" \
-  || fail "local parent refresh with a live Herdr mate did not publish"
-assert_local_parent_current
 foreign_details="$TMP_ROOT/foreign-pane-inspected"
 mate_state=$(PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_PANE_CWD="$LOCAL_PARENT" \
   FM_TEST_MATE_DETAILS_MARK="$foreign_details" FM_TEST_MATE_AGENT_STATUS=unregistered read_local_mate)
@@ -456,31 +500,6 @@ jq -e '(.valid | not) and any(.endpoints[]; .id == "local-mate" and .state == "u
   and .endpoint.exists == false)' "$LOCAL_PARENT/state/home-summary.json" >/dev/null \
   || fail "parent summary did not reject the foreign Herdr pane"
 [ ! -e "$foreign_details" ] || fail "an observation requested the foreign Herdr pane's details"
-foreign_process="$TMP_ROOT/foreign-foreground-inspected"
-mate_state=$(PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_CWD="$LOCAL_PARENT" \
-  FM_TEST_MATE_PROCESS_MARK="$foreign_process" FM_TEST_MATE_AGENT_STATUS=unregistered read_local_mate)
-assert_contains "$mate_state" 'state: unknown · source: none' \
-  "direct Herdr observation rejects foreground activity from another home"
-PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_CWD="$LOCAL_PARENT" \
-  FM_TEST_MATE_PROCESS_MARK="$foreign_process" FM_TEST_MATE_AGENT_STATUS=unregistered \
-  publish_local_parent codex-rs "$NOW_TWO" "$EPOCH_TWO" || fail "foreign foreground prevented summary publication"
-jq -e '(.valid | not) and any(.endpoints[]; .id == "local-mate" and .state == "unknown"
-  and .endpoint.exists == true and .endpoint.agent_alive == "unknown")' \
-  "$LOCAL_PARENT/state/home-summary.json" >/dev/null \
-  || fail "parent summary trusted foreign Herdr foreground activity"
-[ ! -e "$foreign_process" ] || fail "an observation requested the foreign Herdr foreground process details"
-for observation in 'pane get' 'pane process-info'; do
-  stall_marker="$TMP_ROOT/${observation// /-}.stalled"
-  PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_STALL_OBSERVATION="$observation" \
-    FM_TEST_MATE_STALL_MARKER="$stall_marker" FM_SNAPSHOT_CREW_STATE_TIMEOUT=3 FM_HOME_SUMMARY_TIMEOUT=12 \
-    publish_local_parent codex-rs "$NOW_TWO" "$EPOCH_TWO" \
-    || fail "a stalled Herdr $observation prevented the parent refresh from publishing"
-  [ -e "$stall_marker" ] || fail "the snapshot did not reach the stalled Herdr $observation probe"
-  jq -e '(.valid | not) and .invalidity.kind == "child_current_unavailable"
-    and any(.endpoints[]; .id == "local-mate" and .state == "unknown"
-      and .endpoint.exists == null and .endpoint.agent_alive == "unknown")' \
-    "$LOCAL_PARENT/state/home-summary.json" >/dev/null || fail "a stalled Herdr $observation was not reported as unknown"
-done
 recovery=$(PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_COMMAND=less FM_TEST_MATE_HOME="$LOCAL_MATE" \
   FM_BACKEND_HERDR_IDLE_SHELL_PROOF_POLLS=1 FM_BACKEND_HERDR_ENDPOINT_META="$LOCAL_PARENT/state/local-mate.meta" \
   bash -c '. "$1/bin/fm-backend.sh"; fm_backend_agent_state herdr fmtest:w1:p1' bash "$ROOT")
@@ -493,47 +512,28 @@ assert_local_parent_unverified() {
     "$LOCAL_PARENT/state/home-summary.json" >/dev/null \
     || fail "$1 vouched for the child ledger"
 }
-PATH="$LOCAL_HERDR_BIN:$PATH" FM_BACKEND_HERDR_IDLE_SHELL_PROOF_POLLS=1 FM_TEST_MATE_PID=1003 \
-  publish_local_parent less "$NOW_TWO" "$EPOCH_TWO" || fail "Herdr parent refresh with a pager did not publish"
-assert_local_parent_unverified "Herdr pager with a retained Codex registration"
-PATH="$LOCAL_HERDR_BIN:$PATH" FM_BACKEND_HERDR_IDLE_SHELL_PROOF_POLLS=1 FM_TEST_MATE_PID=1002 \
-  publish_local_parent claude "$NOW_TWO" "$EPOCH_TWO" || fail "Herdr parent refresh with Claude did not publish"
-assert_local_parent_unverified "Herdr Claude process with a retained Codex registration"
-PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_REGISTERED_HARNESS=claude FM_TEST_MATE_AGENT_STATUS=unknown \
-  publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" || fail "Herdr parent refresh with a foreign registration did not publish"
-assert_local_parent_unverified "Herdr Claude registration with a Codex process"
-PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_PID=1004 FM_BACKEND_HERDR_IDLE_SHELL_PROOF_POLLS=1 \
-  publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" || fail "Herdr parent refresh with a foreign cwd did not publish"
-assert_local_parent_unverified "Herdr Codex running from a foreign home"
-cat > "$LOCAL_HERDR_BIN/pane-ps" <<'SH'
-#!/usr/bin/env bash
-case "$1" in
-  -axo) printf '1000 1 bash\n%s' "${FM_TEST_MATE_DESCENDANT:-}" ;;
-  -p)
-    if [ -n "${FM_TEST_MATE_ARGS_MARK:-}" ]; then touch "$FM_TEST_MATE_ARGS_MARK"; fi
-    printf 'codex\n' ;;
-esac
-SH
-chmod +x "$LOCAL_HERDR_BIN/pane-ps"
-PATH="$LOCAL_HERDR_BIN:$PATH" FM_HERDR_PS_BIN="$LOCAL_HERDR_BIN/pane-ps" \
-  FM_TEST_MATE_DESCENDANT='1004 1000 codex' \
-  FM_TEST_MATE_ARGS_MARK="$TMP_ROOT/foreign-descendant-args" \
-  FM_TEST_MATE_PID=1000 FM_BACKEND_HERDR_IDLE_SHELL_PROOF_POLLS=1 \
-  publish_local_parent bash "$NOW_TWO" "$EPOCH_TWO" || fail "Herdr parent refresh with a foreign descendant did not publish"
-assert_local_parent_unverified "Herdr foreground shell at home and Codex descendant in a foreign home"
-[ ! -e "$TMP_ROOT/foreign-descendant-args" ] || fail "Herdr inspected a foreign descendant's arguments"
-
-FM_TEST_META_HARNESS=pi record_local_herdr_mate
-PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_PID=1005 FM_TEST_MATE_AGENT_STATUS=unregistered \
-  publish_local_parent pi "$NOW_TWO" "$EPOCH_TWO" || fail "Herdr refresh with an unregistered Pi process did not publish"
-assert_local_parent_unverified "Herdr live Pi without a registration"
-PATH="$LOCAL_HERDR_BIN:$PATH" FM_HERDR_PS_BIN="$LOCAL_HERDR_BIN/pane-ps" \
-  FM_TEST_MATE_PID=1000 FM_TEST_MATE_AGENT_STATUS=unregistered \
-  publish_local_parent bash "$NOW_TWO" "$EPOCH_TWO" || fail "Herdr refresh of an unregistered shell did not publish"
+herdr_process_details="$TMP_ROOT/herdr-process-details"
+for registration in working unregistered; do
+  mate_state=$(PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_DETAILS_MARK="$herdr_process_details" \
+    FM_TEST_MATE_AGENT_STATUS="$registration" read_local_mate)
+  assert_contains "$mate_state" 'state: unknown · source: none' \
+    "direct read withholds the Herdr ledger for a $registration registration"
+  PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_DETAILS_MARK="$herdr_process_details" \
+    FM_TEST_MATE_AGENT_STATUS="$registration" publish_local_parent codex-rs "$NOW_TWO" "$EPOCH_TWO" \
+    || fail "Herdr pane with $registration registration prevented summary publication"
+  assert_local_parent_unverified "Herdr pane with $registration registration"
+  [ ! -e "$herdr_process_details" ] || fail "the Herdr ledger observer requested unbound process details"
+done
+stall_marker="$TMP_ROOT/pane-get.stalled"
+PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_STALL_OBSERVATION='pane get' \
+  FM_TEST_MATE_STALL_MARKER="$stall_marker" FM_SNAPSHOT_CREW_STATE_TIMEOUT=3 FM_HOME_SUMMARY_TIMEOUT=12 \
+  publish_local_parent codex-rs "$NOW_TWO" "$EPOCH_TWO" \
+  || fail "a stalled Herdr pane lookup prevented the parent refresh from publishing"
+[ -e "$stall_marker" ] || fail "the snapshot did not reach the stalled Herdr pane lookup"
 jq -e '(.valid | not) and .invalidity.kind == "child_current_unavailable"
   and any(.endpoints[]; .id == "local-mate" and .state == "unknown"
-    and .endpoint.exists == true and .endpoint.agent_alive == "dead")' \
-  "$LOCAL_PARENT/state/home-summary.json" >/dev/null || fail "Herdr did not recognize an unregistered shell-only pane"
+    and .endpoint.exists == null and .endpoint.agent_alive == "unknown")' \
+  "$LOCAL_PARENT/state/home-summary.json" >/dev/null || fail "a stalled Herdr pane lookup was not reported as unknown"
 
 record_local_mate "worktree=$LOCAL_MATE"
 FM_TEST_MATE_PID=1002 publish_local_parent claude "$NOW_TWO" "$EPOCH_TWO" || fail "tmux parent refresh with Claude did not publish"
@@ -574,31 +574,22 @@ opencode opencode-helper unknown
 grok grok valid
 grok grok-helper unknown
 CASES
-for backend in tmux herdr; do
-  probe_path=$PATH
-  for profile in pi pi-signed; do
-    if [ "$backend" = herdr ]; then
-      probe_path="$LOCAL_HERDR_BIN:$PATH"
-      FM_TEST_META_HARNESS="$profile" record_local_herdr_mate
-    else
-      FM_TEST_META_HARNESS="$profile" record_local_mate "worktree=$LOCAL_MATE"
-    fi
-    case "$profile" in pi) good=1005 bad=1006 ;; pi-signed) good=1006 bad=1005 ;; esac
-    for pid in "$good" "$bad" 1007; do
-      PATH="$probe_path" FM_TEST_MATE_REGISTERED_HARNESS=pi FM_TEST_MATE_PID="$pid" \
-        FM_TEST_MATE_AGENT_STATUS=unknown \
-        FM_BACKEND_HERDR_IDLE_SHELL_PROOF_POLLS=1 publish_local_parent pi "$NOW_TWO" "$EPOCH_TWO" \
-        || fail "parent refresh for $profile on $backend did not publish"
-      if [ "$pid" = "$good" ]; then assert_local_parent_current; else assert_local_parent_unverified "$profile on $backend with a mismatched or missing Pi marker"; fi
-    done
+for profile in pi pi-signed; do
+  FM_TEST_META_HARNESS="$profile" record_local_mate "worktree=$LOCAL_MATE"
+  case "$profile" in pi) good=1005 bad=1006 ;; pi-signed) good=1006 bad=1005 ;; esac
+  for pid in "$good" "$bad" 1007; do
+    FM_TEST_MATE_PID="$pid" publish_local_parent pi "$NOW_TWO" "$EPOCH_TWO" \
+      || fail "parent refresh for $profile on tmux did not publish"
+    if [ "$pid" = "$good" ]; then assert_local_parent_current; else assert_local_parent_unverified "$profile with a mismatched or missing Pi marker"; fi
   done
 done
+FM_TEST_META_HARNESS=pi record_local_herdr_mate
 recovery=$(PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_COMMAND=pi FM_TEST_MATE_HOME="$LOCAL_MATE" \
   FM_TEST_MATE_PID=1006 FM_TEST_MATE_REGISTERED_HARNESS=pi FM_TEST_MATE_AGENT_STATUS=unknown \
   FM_BACKEND_HERDR_ENDPOINT_META="$LOCAL_PARENT/state/local-mate.meta" \
   bash -c '. "$1/bin/fm-backend.sh"; fm_backend_agent_state herdr fmtest:w1:p1' bash "$ROOT")
 [ "$recovery" = unreadable ] || fail "Herdr recovery accepted an unknown agent turn status"
-pass "local ledgers require the recorded harness and live home on Herdr and tmux"
+pass "tmux ledgers require live process ownership and Herdr withholds unbound observations"
 
 darwin_pi_home_probe() {
   FM_PROC_ROOT_OVERRIDE="$TMP_ROOT/no-proc" bash -c '

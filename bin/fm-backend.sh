@@ -1402,7 +1402,14 @@ fm_backend_observed_agent_state() {  # <local-secondmate-meta>
   fm_backend_source "$backend" || { printf 'unverified'; return 0; }
   case "$backend" in
     tmux) fm_backend_tmux_observed_agent_state "$target" "$harness" "$home" ;;
-    herdr) fm_backend_herdr_agent_state "$target" "$home" "$harness" ;;
+    herdr)
+      if [ -n "$home" ] && fm_backend_herdr_parse_target "$target"; then
+        case "$(fm_backend_herdr_pane_identity_state "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE" cwd "$home")" in
+          missing|mismatch) printf 'missing'; return 0 ;;
+        esac
+      fi
+      printf 'unverified'
+      ;;
   esac
 }
 
