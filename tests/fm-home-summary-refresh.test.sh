@@ -467,6 +467,22 @@ PATH="$late_probe_bin:$PATH" FM_TEST_REAL_HEAD="$real_head" FM_TEST_MATE_LATE_ME
   ' >/dev/null || fail "fleet reused a mate sample superseded during the next ledger read"
 [ ! -e "$resampled_meta" ] || fail "the mate did not relaunch during the later ledger read"
 
+archived_meta="$TMP_ROOT/archived-mate.meta"
+cp "$LOCAL_PARENT/state/local-mate.meta" "$archived_meta"
+ln -s "$archived_meta" "$resampled_meta"
+PATH="$late_probe_bin:$PATH" FM_TEST_REAL_HEAD="$real_head" FM_TEST_MATE_LATE_META="$resampled_meta" \
+  FM_TEST_MATE_LATE_LEDGER="$later_mate/state/home-summary.json" local_parent_snapshot | jq -e '
+    any(.tasks[]; .id == "local-mate" and .endpoint.exists == null and .endpoint.agent_alive == "unknown"
+      and .current_state.detail == "task generation changed during snapshot")
+  ' >/dev/null || fail "Fleet retained an observation after the live record became a symlink"
+[ -L "$LOCAL_PARENT/state/local-mate.meta" ] || fail "the fixture did not replace the record with a symlink"
+FM_TEST_MATE_PS_MARK="$TMP_ROOT/symlink-mate-process" local_parent_snapshot | jq -e '
+    all(.tasks[]; .id != "local-mate")
+    and any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "unknown")
+  ' >/dev/null || fail "Fleet selected task metadata from a symlink"
+[ ! -e "$TMP_ROOT/symlink-mate-process" ] || fail "symlinked task metadata authorized a process inspection"
+mv "$archived_meta" "$LOCAL_PARENT/state/local-mate.meta"
+
 mv "$LOCAL_MATE/state/home-summary.json" "$TMP_ROOT/before-legacy-ledger-race.json"
 jq '.counts.holds = "2"' "$TMP_ROOT/before-legacy-ledger-race.json" > "$LOCAL_MATE/state/home-summary.json"
 mv "$LOCAL_PARENT/state/local-mate.meta" "$resampled_meta"
@@ -693,6 +709,22 @@ BASH_ENV="$TMP_ROOT/stall-unrelated-registry.bash" FM_TEST_STALLED_HOME="$later_
       and .current_state.state == "unknown" and .current_state.detail == "backend target gone: fmtest:fm-local-mate")
   ' >/dev/null || fail "the fleet read lost exact absence when a registry route would stall"
 [ ! -e "$TMP_ROOT/missing-mate-registry-stalled" ] || fail "an absent endpoint triggered registry resolution"
+FM_TEST_META_HARNESS=exec record_local_mate "worktree=$LOCAL_MATE"
+mate_state=$(BASH_ENV="$TMP_ROOT/stall-unrelated-registry.bash" FM_TEST_STALLED_HOME="$later_mate" \
+  FM_TEST_REGISTRY_STALL_MARKER="$TMP_ROOT/raw-mate-registry-stalled" FM_SNAPSHOT_CREW_STATE_TIMEOUT=3 \
+  FM_TEST_MATE_PS_MARK="$TMP_ROOT/raw-mate-registry-process" read_local_mate)
+[ "$mate_state" = 'state: unknown · source: none · no current-state source available (endpoint present, agent unverified)' ] \
+  || fail "the standalone raw mate read lost confirmed pane presence"
+BASH_ENV="$TMP_ROOT/stall-unrelated-registry.bash" FM_TEST_STALLED_HOME="$later_mate" \
+  FM_TEST_REGISTRY_STALL_MARKER="$TMP_ROOT/raw-mate-registry-stalled" FM_SNAPSHOT_CREW_STATE_TIMEOUT=3 \
+  FM_TEST_MATE_PS_MARK="$TMP_ROOT/raw-mate-registry-process" FM_SNAPSHOT_REGISTRY_RECORDS=1 \
+  local_parent_snapshot | jq -e '
+    any(.tasks[]; .id == "local-mate" and .endpoint.exists == true and .endpoint.agent_alive == "unknown"
+      and .current_state.state == "unknown")
+  ' >/dev/null || fail "Fleet lost the raw mate pane presence verdict"
+[ ! -e "$TMP_ROOT/raw-mate-registry-stalled" ] || fail "raw mate observation resolved an unrelated registry home"
+[ ! -e "$TMP_ROOT/raw-mate-registry-process" ] || fail "raw mate observation inspected a foreground process"
+record_local_mate "worktree=$LOCAL_MATE"
 printf '%s\n' "$registry_line" > "$local_registry"
 
 pane_error="can't find window: @1"
@@ -815,6 +847,10 @@ if [ "${FM_TEST_MATE_STALL_OBSERVATION:-}" = "$1 $2" ] && [ -z "${FM_CREW_STATE_
 fi
 case "$1 $2" in
   'pane get')
+    if [ "$*" = 'pane get w1:p1 --session fmtest' ] && [ "${FM_TEST_MATE_HERDR_MISSING:-0}" = 1 ]; then
+      printf '{"error":{"code":"pane_not_found"}}\n'
+      exit 1
+    fi
     jq -cn --arg pane "$3" --arg cwd "${FM_TEST_MATE_PANE_CWD:-$FM_TEST_MATE_HOME}" \
       --arg current "${FM_TEST_MATE_CWD:-$FM_TEST_MATE_HOME}" \
       '{result:{pane:{pane_id:$pane,cwd:$cwd,foreground_cwd:$current}}}' ;;
@@ -835,6 +871,17 @@ case "$1 $2" in
 esac
 SH
 chmod +x "$LOCAL_HERDR_BIN/herdr"
+fm_write_meta "$LOCAL_PARENT/state/local-mate.meta" "window=fmtest:w1:p1" \
+  "backend=herdr" "kind=secondmate" "harness=codex" "worktree=$TMP_ROOT/missing-mate-home"
+mate_state=$(PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_HERDR_MISSING=1 read_local_mate)
+[ "$mate_state" = 'state: unknown · source: none · backend target gone: fmtest:w1:p1' ] \
+  || fail "an unavailable home masked definitive Herdr pane absence in the standalone read"
+PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_HERDR_MISSING=1 \
+  publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" \
+  || fail "Herdr pane absence prevented summary publication"
+jq -e 'any(.endpoints[]; .id == "local-mate" and .state == "unknown"
+  and .endpoint.exists == false and .endpoint.agent_alive == "dead")' \
+  "$LOCAL_PARENT/state/home-summary.json" >/dev/null || fail "Fleet masked definitive Herdr pane absence"
 record_local_herdr_mate "home=$LOCAL_PARENT"
 for pane_home in "$LOCAL_MATE" "$LOCAL_PARENT"; do
   mate_state=$(PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_PANE_CWD="$pane_home" read_local_mate)

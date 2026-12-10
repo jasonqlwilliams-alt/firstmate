@@ -630,11 +630,12 @@ snapshot_mark_optional_present() {  # <source> <destination>
 snapshot_task_generation_is_current() {  # <captured-meta> <id>
   local captured_meta=$1 id=$2 current_meta captured_gen current_gen captured_contents current_contents
   current_meta="$STATE/$id.meta"
+  [ ! -L "$captured_meta" ] && [ ! -L "$current_meta" ] || return 1
   if [ ! -e "$captured_meta" ]; then
-    [ ! -e "$current_meta" ] && [ ! -L "$current_meta" ]
+    [ ! -e "$current_meta" ]
     return
   fi
-  [ -f "$current_meta" ] || return 1
+  [ -f "$captured_meta" ] && [ -f "$current_meta" ] || return 1
   captured_gen=$(meta_value "$captured_meta" spawn_gen)
   if [ -n "$captured_gen" ]; then
     current_gen=$(meta_value "$current_meta" spawn_gen)
@@ -747,10 +748,10 @@ prefetch_task_current_states() {
   # Publishers replace metadata atomically, so copying before workers start gives
   # composition one coherent task manifest even if publication or teardown races it.
   for meta in "$STATE"/*.meta; do
-    [ -e "$meta" ] || continue
+    [ ! -L "$meta" ] && [ -f "$meta" ] || continue
     id=$(basename "$meta" .meta)
     captured_meta="$SNAPSHOT_TASK_DIR/$id.meta"
-    if ! cp -- "$meta" "$captured_meta" 2>"$captured_meta.copy-error"; then
+    if ! cp -P -- "$meta" "$captured_meta" 2>"$captured_meta.copy-error"; then
       # Teardown may unlink a task after the glob selected it but before cp opens
       # it. That task is no longer in the inventory; other copy failures remain
       # fatal rather than silently producing a partial snapshot.
@@ -763,6 +764,10 @@ prefetch_task_current_states() {
       return 1
     fi
     rm -f -- "$captured_meta.copy-error"
+    if [ -L "$captured_meta" ]; then
+      rm -f -- "$captured_meta"
+      continue
+    fi
     SNAPSHOT_TASK_METAS[SNAPSHOT_TASK_META_COUNT]=$captured_meta
     SNAPSHOT_TASK_META_COUNT=$((SNAPSHOT_TASK_META_COUNT + 1))
   done
@@ -1041,9 +1046,11 @@ snapshot_pending_teardowns_json() {
   for marker in "$STATE"/*.backlog-close; do
     [ -f "$marker" ] || continue
     id=${marker##*/}; id=${id%.backlog-close}
+    [ ! -L "$STATE/$id.meta" ] || continue
     fm_backlog_close_marker_validate "$marker" "$DATA" "$id" "$STATE" || continue
     gen=$FM_BACKLOG_CLOSE_VALIDATED_SPAWN_GEN
     if [ -e "$STATE/$id.meta" ]; then
+      [ -f "$STATE/$id.meta" ] || continue
       current_gen=$(meta_value "$STATE/$id.meta" spawn_gen)
       [ "$current_gen" = "$gen" ] || continue
     fi
