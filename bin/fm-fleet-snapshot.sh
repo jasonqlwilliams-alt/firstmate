@@ -630,6 +630,7 @@ snapshot_mark_optional_present() {  # <source> <destination>
 snapshot_task_generation_is_current() {  # <captured-meta> <id>
   local captured_meta=$1 id=$2 current_meta captured_gen current_gen captured_contents current_contents
   current_meta="$STATE/$id.meta"
+  [ ! -f "$captured_meta.refused" ] || return 1
   [ ! -L "$captured_meta" ] && [ ! -L "$current_meta" ] || return 1
   if [ ! -e "$captured_meta" ]; then
     [ ! -e "$current_meta" ]
@@ -654,6 +655,7 @@ prefetch_task_observations() {  # <meta> <id>
   local status_log status_capture report_path report_capture
   local kind='' backend target endpoint_exists=null agent_alive=not_checked generation_current=1
   local endpoint_sample presence_rc='' observed_agent
+  [ ! -f "$meta.refused" ] || return 0
   remote_host=$(meta_value "$meta" remote_host)
   current_file="$SNAPSHOT_TASK_DIR/$id.json"
   endpoint_file="$SNAPSHOT_TASK_DIR/$id.endpoint"
@@ -685,12 +687,16 @@ prefetch_task_observations() {  # <meta> <id>
         endpoint_sample=$(fm_run_timed "$FM_SNAPSHOT_CREW_STATE_TIMEOUT" \
           env FM_BACKEND_HERDR_ENDPOINT_META="$meta" bash -c '
             . "$1/fm-backend.sh"
+            if [ "$2" = herdr ]; then
+              fm_backend_observed_agent_state "$FM_BACKEND_HERDR_ENDPOINT_META" "$5" "$6" "$7"
+              exit
+            fi
             presence_rc=0
             fm_backend_target_exists "$2" "$3" "$4" >/dev/null || presence_rc=$?
             printf "%s\n" "$presence_rc"
             case "$2:$presence_rc" in
               tmux:1) printf "missing\n" ;;
-              tmux:*|herdr:*) fm_backend_observed_agent_state "$FM_BACKEND_HERDR_ENDPOINT_META" "$5" "$6" "$7" ;;
+              tmux:*) fm_backend_observed_agent_state "$FM_BACKEND_HERDR_ENDPOINT_META" "$5" "$6" "$7" ;;
             esac
           ' fm-secondmate-endpoint "$SCRIPT_DIR" "$backend" "$target" "fm-$id" "$id" \
             "$DATA/secondmates.md" "$FM_SNAPSHOT_REGISTRY_BYTES" 2>/dev/null) || true
@@ -702,7 +708,6 @@ prefetch_task_observations() {  # <meta> <id>
           present) presence_rc=0 ;;
           missing) presence_rc=1; agent_alive=dead ;;
           unverified) presence_rc=2 ;;
-          *) if [ "$backend" = herdr ]; then presence_rc=2; fi ;;
         esac
       else
         presence_rc=0
@@ -748,10 +753,12 @@ prefetch_task_current_states() {
   # Publishers replace metadata atomically, so copying before workers start gives
   # composition one coherent task manifest even if publication or teardown races it.
   for meta in "$STATE"/*.meta; do
-    [ ! -L "$meta" ] && [ -f "$meta" ] || continue
+    [ -L "$meta" ] || [ -e "$meta" ] || continue
     id=$(basename "$meta" .meta)
     captured_meta="$SNAPSHOT_TASK_DIR/$id.meta"
-    if ! cp -P -- "$meta" "$captured_meta" 2>"$captured_meta.copy-error"; then
+    if [ -L "$meta" ] || [ ! -f "$meta" ]; then
+      : > "$captured_meta.refused" || return 1
+    elif ! cp -P -- "$meta" "$captured_meta" 2>"$captured_meta.copy-error"; then
       # Teardown may unlink a task after the glob selected it but before cp opens
       # it. That task is no longer in the inventory; other copy failures remain
       # fatal rather than silently producing a partial snapshot.
@@ -765,8 +772,7 @@ prefetch_task_current_states() {
     fi
     rm -f -- "$captured_meta.copy-error"
     if [ -L "$captured_meta" ]; then
-      rm -f -- "$captured_meta"
-      continue
+      rm -f -- "$captured_meta" && : > "$captured_meta.refused" || return 1
     fi
     SNAPSHOT_TASK_METAS[SNAPSHOT_TASK_META_COUNT]=$captured_meta
     SNAPSHOT_TASK_META_COUNT=$((SNAPSHOT_TASK_META_COUNT + 1))
@@ -818,6 +824,16 @@ task_json_one() {  # <captured-meta>
 
   id=${meta##*/}; id=${id%.meta}
   original_meta="$STATE/$id.meta"
+  if [ -f "$meta.refused" ]; then
+    jq -n --arg id "$id" --arg path "$original_meta" --arg observed "$SNAPSHOT_NOW" '
+      {id:$id,kind:null,backend:"unknown",paths:{meta:{path:$path,present:true}},
+       current_state:{state:"unknown",source:"none",detail:"task metadata is not a regular file",
+                      raw:"",observed_at:$observed,freshness:"fresh"},
+       endpoint:{target:null,exists:null,agent_alive:"unknown",status:"unknown",
+                 observed_at:$observed,freshness:"fresh"}}
+    '
+    return $?
+  fi
   kind=$(meta_value "$meta" kind)
   [ -n "$kind" ] || kind=ship
   harness=$(meta_value "$meta" harness)
@@ -1189,7 +1205,7 @@ secondmate_home_summary_json() {  # <backlog-json-file> <tasks-json-file> <regis
             local_note:((.local_note // null) | if . == null then null else trunc(120) end),
             since:((.since // null) | if . == null then null else trunc(40) end),completion} ]
        | sort_by([(.completion.date // ""), .id]) | reverse) as $landed_all
-    | ([ $tasks[] | select(held_child($backlog) | not)
+    | ([ $tasks[] | select(.kind == null or (held_child($backlog) | not))
                     | select(.current_state.state == "unknown") ]) as $unknown_children
     | ([ $owned_in_flight[]
          | select(.requires_child_metadata)
@@ -1197,7 +1213,7 @@ secondmate_home_summary_json() {  # <backlog-json-file> <tasks-json-file> <regis
          | select(transitioning | not)
          | select(.id as $id | [$tasks[].id] | index($id) | not) ]) as $orphan_in_flight
     | ([ $tasks[]
-         | select(.kind != "secondmate")
+         | select(.kind != null and .kind != "secondmate")
          | select(held_child($backlog) | not)
          | select(transitioning | not)
          | select(.id as $id | [$owned_in_flight[].id] | index($id) | not)
@@ -1456,10 +1472,7 @@ JQ
   output_filter=$(cat <<'JQ'
       {present:true,available:true,reason:null,provenance:"registered-table",path:$path,
        freshness:{status:"fresh",observed_at:$observed},
-       records:(if length > $max_records then .[:$max_records] else . end
-         | if $byte_truncated then
-             map(if .remote then . else .registry_error = "registered secondmate table exceeded byte limit" end)
-           else . end),
+       records:(if length > $max_records then .[:$max_records] else . end),
        input_truncated:($byte_truncated or $line_truncated),records_truncated:$records_truncated,
        complete:(($byte_truncated or $line_truncated or $records_truncated) | not),
        reasons:[

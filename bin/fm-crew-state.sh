@@ -150,6 +150,7 @@ emit() {  # <state> <source> [detail]
 
 # --- meta resolution --------------------------------------------------------
 
+[ ! -L "$META" ] && [ ! -L "$LIVE_META" ] || emit unknown none "task metadata is not a regular file"
 [ -f "$META" ] || emit unknown none "no metadata for $ID"
 SELECTED_ENDPOINT=$(fm_backend_endpoint_park_identity "$META") || SELECTED_ENDPOINT=
 
@@ -250,6 +251,7 @@ BACKEND_TARGET=$(fm_backend_target_of_meta "$META")
 EXPECTED_LABEL="fm-$ID"
 require_current_endpoint() {
   local current
+  [ ! -L "$LIVE_META" ] || emit unknown none "task metadata is not a regular file"
   if fm_backend_endpoint_parked_retained "$LIVE_META" "$STATE" "$SELECTED_ENDPOINT"; then
     emit unknown none "endpoint parked, copy retained"
   fi
@@ -817,7 +819,6 @@ fi
 [ -n "$BACKEND_TARGET" ] || emit unknown none "no backend target recorded"
 require_current_endpoint
 if [ "$KIND" = secondmate ]; then
-  [ ! -L "$LIVE_META" ] || emit unknown none "no current-state source available"
   MATE_REGISTRY_BYTES=${FM_SNAPSHOT_REGISTRY_BYTES:-65536}
   if [ -n "${FM_CREW_STATE_META_OVERRIDE:-}" ]; then
     MATE_AGENT=$(fm_backend_observed_agent_state "$META" "$ID" "$DATA/secondmates.md" "$MATE_REGISTRY_BYTES" 2>/dev/null) || true

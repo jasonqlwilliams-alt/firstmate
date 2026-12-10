@@ -477,9 +477,19 @@ PATH="$late_probe_bin:$PATH" FM_TEST_REAL_HEAD="$real_head" FM_TEST_MATE_LATE_ME
   ' >/dev/null || fail "Fleet retained an observation after the live record became a symlink"
 [ -L "$LOCAL_PARENT/state/local-mate.meta" ] || fail "the fixture did not replace the record with a symlink"
 FM_TEST_MATE_PS_MARK="$TMP_ROOT/symlink-mate-process" local_parent_snapshot | jq -e '
-    all(.tasks[]; .id != "local-mate")
+    any(.tasks[]; .id == "local-mate" and .kind == null and .endpoint.target == null
+      and .endpoint.exists == null and .current_state.state == "unknown")
     and any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "unknown")
-  ' >/dev/null || fail "Fleet selected task metadata from a symlink"
+  ' >/dev/null || fail "Fleet lost the unavailable task or followed symlinked metadata"
+FM_TEST_MATE_PS_MARK="$TMP_ROOT/symlink-mate-process" publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" \
+  || fail "refused metadata prevented the writer from publishing an unavailable summary"
+jq -e '(.valid | not) and .invalidity == {kind:"child_current_unavailable",ids:["local-mate"]}
+  and any(.endpoints[]; .id == "local-mate" and .state == "unknown"
+    and .endpoint.exists == null and .endpoint.agent_alive == "unknown")' \
+  "$LOCAL_PARENT/state/home-summary.json" >/dev/null || fail "the writer omitted a child with refused metadata"
+mate_state=$(FM_TEST_MATE_PS_MARK="$TMP_ROOT/symlink-mate-process" read_local_mate)
+[ "$mate_state" = 'state: unknown · source: none · task metadata is not a regular file' ] \
+  || fail "standalone crew-state did not refuse a symlinked task record"
 [ ! -e "$TMP_ROOT/symlink-mate-process" ] || fail "symlinked task metadata authorized a process inspection"
 mv "$archived_meta" "$LOCAL_PARENT/state/local-mate.meta"
 
@@ -613,15 +623,23 @@ FM_TEST_MATE_PS_MARK="$TMP_ROOT/oversized-registry-process" \
   FM_SNAPSHOT_REGISTRY_BYTES="$((registry_bytes + 1))" local_parent_snapshot | jq -e '
     any(.tasks[]; .id == "local-mate" and .current_state.state == "unknown"
       and .current_state.source == "none" and .endpoint.agent_alive == "unknown")
-    and any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "unknown")
+    and any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "unknown"
+      and .provenance.summary_source == "local-ledger" and any(.queued[]; .id == "mate-queued"))
     and (.secondmate_current.registry.reasons | index("byte_limit") != null)
-  ' >/dev/null || fail "the fleet trusted a prefix of an oversized registry"
+  ' >/dev/null || fail "the fleet lost a complete local route or promoted unbound state at the byte cap"
 [ ! -e "$TMP_ROOT/oversized-registry-process" ] || fail "an oversized registry authorized a process inspection"
 mate_state=$(FM_TEST_MATE_PS_MARK="$TMP_ROOT/oversized-direct-registry-process" \
   FM_SNAPSHOT_REGISTRY_BYTES="$((registry_bytes + 1))" read_local_mate)
 assert_contains "$mate_state" 'state: unknown · source: none · no current-state source available' \
   "the direct read keeps an unbound receipt unknown"
 [ ! -e "$TMP_ROOT/oversized-direct-registry-process" ] || fail "an oversized registry authorized a direct process inspection"
+mv "$LOCAL_PARENT/state/local-mate.meta" "$TMP_ROOT/before-registry-cap.meta"
+FM_SNAPSHOT_REGISTRY_BYTES="$((registry_bytes))" local_parent_snapshot | jq -e '
+    any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "captain_decision"
+      and .provenance.summary_source == "local-ledger" and any(.queued[]; .id == "mate-queued"))
+    and (.secondmate_current.registry.reasons | index("byte_limit") != null)
+  ' >/dev/null || fail "the byte cap dropped a complete local ledger route ending at the newline"
+mv "$TMP_ROOT/before-registry-cap.meta" "$LOCAL_PARENT/state/local-mate.meta"
 printf '%s\n' "$registry_line" > "$local_registry"
 
 partial_registry_bin="$TMP_ROOT/partial-registry-bin"
@@ -848,6 +866,10 @@ fi
 case "$1 $2" in
   'pane get')
     if [ "$*" = 'pane get w1:p1 --session fmtest' ] && [ "${FM_TEST_MATE_HERDR_MISSING:-0}" = 1 ]; then
+      if [ -n "$FM_TEST_MATE_HERDR_ABSENCE_MARK" ] && [ -z "$FM_CREW_STATE_META_OVERRIDE" ]; then
+        if [ -e "$FM_TEST_MATE_HERDR_ABSENCE_MARK" ]; then sleep 20; fi
+        : > "$FM_TEST_MATE_HERDR_ABSENCE_MARK"
+      fi
       printf '{"error":{"code":"pane_not_found"}}\n'
       exit 1
     fi
@@ -876,9 +898,11 @@ fm_write_meta "$LOCAL_PARENT/state/local-mate.meta" "window=fmtest:w1:p1" \
 mate_state=$(PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_HERDR_MISSING=1 read_local_mate)
 [ "$mate_state" = 'state: unknown · source: none · backend target gone: fmtest:w1:p1' ] \
   || fail "an unavailable home masked definitive Herdr pane absence in the standalone read"
-PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_HERDR_MISSING=1 \
+PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_HERDR_MISSING=1 FM_SNAPSHOT_CREW_STATE_TIMEOUT=3 \
+  FM_TEST_MATE_HERDR_ABSENCE_MARK="$TMP_ROOT/confirmed-herdr-absence" \
   publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" \
   || fail "Herdr pane absence prevented summary publication"
+[ -e "$TMP_ROOT/confirmed-herdr-absence" ] || fail "Fleet did not observe the Herdr pane absence"
 jq -e 'any(.endpoints[]; .id == "local-mate" and .state == "unknown"
   and .endpoint.exists == false and .endpoint.agent_alive == "dead")' \
   "$LOCAL_PARENT/state/home-summary.json" >/dev/null || fail "Fleet masked definitive Herdr pane absence"
