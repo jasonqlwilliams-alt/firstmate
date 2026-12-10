@@ -1757,6 +1757,7 @@ test_no_run_herdr_idle_agent_status_and_idle_record_stays_idle() {
   make_fakebin "$d" >/dev/null
   fm_write_meta "$d/state/feat-herdr-stopped.meta" "window=default:w1:p4" "worktree=$d/wt" "kind=ship" \
     "backend=herdr" "herdr_terminal_id=crew-terminal" "harness=claude"
+  "$ROOT/bin/fm-busy-event.sh" arm "$d/state" feat-herdr-stopped >/dev/null
   printf 'working: implementing\n' > "$d/state/feat-herdr-stopped.status"
   FM_FAKE_AXI_STATUS=""
   FM_FAKE_RUNS_LIST=""
@@ -1767,9 +1768,13 @@ test_no_run_herdr_idle_agent_status_and_idle_record_stays_idle() {
   "$ROOT/bin/fm-busy-event.sh" apply "$d/state" feat-herdr-stopped idle --gen "$gen" \
     --source claude-hook --event stop
   local out; out=$(run_crew_state "$d" feat-herdr-stopped)
-  assert_not_contains "$out" "source: pane" "an idle record must not read as busy"
-  assert_contains "$out" "source: status-log" "an idle record falls to the status log"
-  pass "an idle record with idle agent_status stays not-busy (no regression for a human-blocked agent)"
+  [ "$out" = 'state: idle · source: pane · harness idle (claude-hook)' ] \
+    || fail "the replacement's verified idle state was overridden by the old working event"
+  printf 'needs-decision [key=q1]: which database?\n' >> "$d/state/feat-herdr-stopped.status"
+  out=$(run_crew_state "$d" feat-herdr-stopped)
+  assert_contains "$out" "state: parked · source: status-log · which database?" \
+    "verified idle still permits the keyed decision fallback"
+  pass "a Herdr replacement stays idle with a retained working event and still reports a keyed decision"
 }
 
 # (g) no run + idle pane -> the status-log verb, as-is

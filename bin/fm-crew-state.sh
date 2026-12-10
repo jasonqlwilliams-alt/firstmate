@@ -911,6 +911,9 @@ esac
 # `unknown` verdict as the "not a state" test needs no second verb list here.
 if [ -n "$LOG_VERB" ]; then
   LOG_STATE=$(map_log_state "$LOG_LINE")
+  if [ "$TASK_BACKEND:$LOG_STATE" = herdr:working ]; then
+    emit idle pane "harness idle (${BUSY_VERDICT#* })"
+  fi
   if [ "$LOG_STATE" != unknown ]; then
     emit "$LOG_STATE" status-log "$(status_line_note "$LOG_LINE")"
   fi

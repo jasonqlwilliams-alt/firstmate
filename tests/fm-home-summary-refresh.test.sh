@@ -1228,6 +1228,33 @@ jq -e '(.valid | not) and .invalidity.kind == "child_current_unavailable"
   "$rendered_home/state/home-summary.json" >/dev/null \
   || fail "a keyed resolution did not clear only the resolved decision"
 
+fm_write_meta "$rendered_home/state/ledger-task.meta" "window=fmtest:w1:p7" \
+  "backend=herdr" "herdr_terminal_id=fixture-terminal" "harness=claude" "kind=ship" \
+  "project=firstmate" "worktree=$HOME_DIR/projects/task" "spawn_gen=before-relaunch"
+"$ROOT/bin/fm-busy-event.sh" arm "$rendered_home/state" ledger-task >/dev/null
+printf 'working: work from the previous launch\n' >> "$rendered_home/state/ledger-task.status"
+replacement_busy_gen=$("$ROOT/bin/fm-busy-event.sh" arm "$rendered_home/state" ledger-task)
+fm_write_meta "$rendered_home/state/ledger-task.meta" "window=fmtest:w1:p7" \
+  "backend=herdr" "herdr_terminal_id=fixture-terminal" "harness=claude" "kind=ship" \
+  "project=firstmate" "worktree=$HOME_DIR/projects/task" "spawn_gen=after-relaunch"
+"$ROOT/bin/fm-busy-event.sh" apply "$rendered_home/state" ledger-task idle \
+  --gen "$replacement_busy_gen" --source claude-hook --event stop
+run_rendered_fixture "$SNAPSHOT" --json | jq -e '
+  any(.tasks[]; .id == "ledger-task" and .spawn_gen == "after-relaunch"
+    and .current_state.state == "idle" and .current_state.source == "pane"
+    and [.hints.open_decisions[] | [.key,.verb]] == [["access","blocked"]])
+' >/dev/null || fail "Fleet revived work from the previous launch or lost the keyed blocker"
+run_rendered_fixture "$WRITER" || fail "the writer could not publish for the idle replacement"
+jq -e '.valid and .invalidity == {kind:null,ids:[]} and .state == "no_active_work"
+  and .active_children == []
+  and any(.endpoints[]; .id == "ledger-task" and .state == "idle" and .endpoint.exists == true)
+  and [.decisions_open[] | select(.id == "ledger-task") | [.key,.verb]] == [["access","blocked"]]' \
+  "$rendered_home/state/home-summary.json" >/dev/null \
+  || fail "the writer reported the old work as active or lost the keyed blocker"
+run_rendered_fixture "$ROOT/bin/fm-bearings-snapshot.sh" --json | jq -e '
+  any(.in_flight[]; .id == "ledger-task" and .state == "idle" and .doing == "harness idle (claude-hook)")
+' >/dev/null || fail "Bearings did not report the verified idle replacement"
+
 fm_write_meta "$LOCAL_PARENT/state/local-mate.meta" "window=fmtest:w1:p1" \
   "backend=herdr" "kind=secondmate" "harness=codex" "worktree=$TMP_ROOT/missing-mate-home"
 mate_state=$(PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_HERDR_MISSING=1 read_local_mate)

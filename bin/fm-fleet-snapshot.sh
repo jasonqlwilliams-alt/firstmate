@@ -1933,10 +1933,8 @@ FM_SECONDMATE_DURABLE_JQ_DEFS='
             {surface:"decisions_open",count:$decisions_gap}) | select(.count > 0)])
     | withhold_inventory(["active_children","endpoints"])
     | discard_current_evidence
-    | if .provenance.summary_source == "local-ledger" then
-        .provenance += {summary_valid:false,trust:"partial-structured",parent_event_role:"fallback-only-not-current"}
-        | .freshness.status = "stale"
-      else . end;
+    | .provenance += {summary_valid:false,trust:"partial-structured",parent_event_role:"fallback-only-not-current"}
+    | .freshness.status = "stale";
 '
 
 FM_HOME_SUMMARY_INVALID_REASON_JQ='
