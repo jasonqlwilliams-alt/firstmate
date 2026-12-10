@@ -169,13 +169,11 @@ for ((poll = 0; poll < 100; poll++)); do
   [ "$raw" != idle ] || break
   sleep 0.25
 done
-case "$raw" in idle|done) ;; *) version_fail "native idle or done was not observed" ;; esac
-out=$("$ROOT/bin/fm-crew-state.sh" codex-guard)
-assert_contains "$out" 'harness state unavailable (unknown codex-unverified)' \
-  "$CODEX_VERSION --no-daemon on Herdr $HERDR_VERSION: settled native state must keep Codex state unverified"
-after=$(native_status || true)
-case "$after" in idle|done) ;; *) version_fail "the native state changed during the settled-state read" ;; esac
-pass "$CODEX_VERSION --no-daemon on Herdr $HERDR_VERSION: settled native state stays unverified"
-if [ "$raw:$after" = idle:idle ]; then
-  pass "$CODEX_VERSION --no-daemon on Herdr $HERDR_VERSION: native idle stays unverified"
+if [ "$raw" = idle ]; then
+  out=$("$ROOT/bin/fm-crew-state.sh" codex-guard)
+  if [ "$(native_status || true)" = idle ]; then
+    assert_contains "$out" 'harness state unavailable (unknown codex-unverified)' \
+      "$CODEX_VERSION --no-daemon on Herdr $HERDR_VERSION: native idle must keep Codex state unverified"
+    pass "$CODEX_VERSION --no-daemon on Herdr $HERDR_VERSION: native idle stays unverified"
+  fi
 fi

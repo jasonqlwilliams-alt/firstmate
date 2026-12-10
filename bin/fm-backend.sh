@@ -1390,7 +1390,7 @@ fm_backend_secondmate_recorded_home() {  # <meta-file>
 }
 
 fm_backend_observed_agent_state() {  # <local-secondmate-meta>
-  local meta=$1 backend target harness home state cwd
+  local meta=$1 backend target harness home
   [ -f "$meta" ] && [ ! -L "$meta" ] || { printf 'unverified'; return 0; }
   [ "$(fm_backend_meta_exact_value "$meta" kind)" = secondmate ] \
     && [ -z "$(fm_meta_get "$meta" remote_host)" ] || { printf 'unverified'; return 0; }
@@ -1401,19 +1401,9 @@ fm_backend_observed_agent_state() {  # <local-secondmate-meta>
   home=$(fm_backend_secondmate_recorded_home "$meta") || home=
   fm_backend_source "$backend" || { printf 'unverified'; return 0; }
   case "$backend" in
-    tmux) state=$(fm_backend_tmux_agent_state "$target" "$harness") ;;
-    herdr) state=$(fm_backend_herdr_agent_state "$target" "$home" "$harness") ;;
+    tmux) fm_backend_tmux_observed_agent_state "$target" "$harness" "$home" ;;
+    herdr) fm_backend_herdr_agent_state "$target" "$home" "$harness" ;;
   esac
-  if [ "$state" != alive ]; then printf '%s' "$state"; return 0; fi
-  case "$backend" in
-    tmux) cwd=$(fm_backend_tmux_current_path "$target") || cwd= ;;
-    herdr) cwd=$(FM_BACKEND_HERDR_ENDPOINT_META="$meta" fm_backend_herdr_current_path "$target") || cwd= ;;
-  esac
-  if [[ "$cwd" = /* && -n "$home" ]] && [ "$(cd -- "$cwd" 2>/dev/null && pwd -P)" = "$home" ]; then
-    printf 'alive'
-  else
-    printf 'unverified'
-  fi
 }
 
 # Backward-compatible three-state view for existing callers. An

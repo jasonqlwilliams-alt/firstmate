@@ -835,7 +835,7 @@ if [ "$KIND" = secondmate ]; then
     [ "$SECONDMATE_REGISTRY_MATCH_REMOTE" -eq 0 ] || return 1
     validate_secondmate_home "$ID" "$SECONDMATE_REGISTRY_MATCH_HOME" || return 1
     [ "$home" = "$VALIDATED_HOME" ] || return 1
-    ledger=$(fm_home_summary_read "$home/state/home-summary.json" "$home") || return 1
+    ledger=$(fm_home_summary_read "$home/state/home-summary.json" "$home" local) || return 1
     now=$(date +%s) || return 1
     jq -er --argjson now "$now" '
       select(.valid and .invalidity.kind == null and .invalidity.ids == []

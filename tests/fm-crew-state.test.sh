@@ -130,7 +130,7 @@ case "${1:-}" in
     case "${*: -1}" in
       '#{pane_current_command}') printf '%s\n' "${FM_FAKE_TMUX_COMMAND:-}" ;;
       '#{pane_current_path}') printf '%s\n' "${FM_FAKE_TMUX_PATH:-}" ;;
-      '#{pane_tty}') printf '\n' ;;
+      '#{pane_tty}') printf '%s\n' "${FM_FAKE_TMUX_TTY:-}" ;;
       *) printf '%%1\n' ;;
     esac ;;
   capture-pane)
@@ -1781,9 +1781,17 @@ test_live_unbound_secondmate_keeps_parent_events_historical() {
   reset_fakes
   local d; d=$(new_case resolved-idle)
   mkdir -p "$d/wt" "$d/data"
-  local FM_FAKE_TMUX_COMMAND=codex FM_FAKE_TMUX_PATH="$d/wt" FM_DATA_OVERRIDE="$d/data"
-  export FM_FAKE_TMUX_COMMAND FM_FAKE_TMUX_PATH FM_DATA_OVERRIDE
+  local FM_FAKE_TMUX_COMMAND=codex FM_FAKE_TMUX_TTY=/dev/fm-crew-fixture FM_DATA_OVERRIDE="$d/data"
+  local FM_PROC_ROOT_OVERRIDE="$d/proc" FM_TEST_REAL_PS
+  FM_TEST_REAL_PS=$(command -v ps)
+  export FM_FAKE_TMUX_COMMAND FM_FAKE_TMUX_TTY FM_DATA_OVERRIDE FM_PROC_ROOT_OVERRIDE FM_TEST_REAL_PS
   make_fakebin "$d" >/dev/null
+  fm_test_record_proc "$FM_PROC_ROOT_OVERRIDE" 1001 codex "$d/wt"
+  cat > "$d/fakebin/ps" <<'SH'
+#!/usr/bin/env bash
+if [ "$1 ${2:-}" = '-t fm-crew-fixture' ]; then printf '1001 1001 1001 codex\n'; else exec "$FM_TEST_REAL_PS" "$@"; fi
+SH
+  chmod +x "$d/fakebin/ps"
   fm_write_meta "$d/state/mate.meta" "window=fm:fm-mate" "worktree=$d/wt" "kind=secondmate" "home=$d/wt" "harness=codex"
   printf 'needs-decision [key=race]: pick subscribe order\n' > "$d/state/mate.status"
   printf 'resolved [key=race]: went with subscribe-before-write\n' >> "$d/state/mate.status"

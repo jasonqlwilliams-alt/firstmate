@@ -11,10 +11,23 @@ VIEW="$ROOT/bin/fm-fleet-view.sh"
 TMP_ROOT=$(fm_test_tmproot fm-fleet-snapshot)
 
 command -v jq >/dev/null 2>&1 || { echo "skip: jq not found"; exit 0; }
+FM_TEST_REAL_PS=$(command -v ps)
+export FM_TEST_REAL_PS
 
 make_fakebin() {  # <dir>
-  local fb
+  local fb meta cwd
   fb=$(fm_fakebin "$1")
+  for meta in "$1"/state/*.meta; do
+    grep -qx 'kind=secondmate' "$meta" 2>/dev/null || continue
+    cwd=$(sed -n 's/^worktree=//p' "$meta")
+    [ -d "$cwd" ] || continue
+    fm_test_record_proc "$fb/proc" 1001 codex "$cwd"
+    break
+  done
+  cat > "$fb/ps" <<'SH'
+#!/usr/bin/env bash
+if [ "$1 ${2:-}" = '-t fm-view-fixture' ]; then printf '1001 1001 1001 codex\n'; else exec "$FM_TEST_REAL_PS" "$@"; fi
+SH
   cat > "$fb/no-mistakes" <<'SH'
 #!/usr/bin/env bash
 exit 0
@@ -41,7 +54,7 @@ case "${1:-}" in
     ;;
   display-message)
     case "$*" in
-      *pane_current_path*) sed -n 's/^worktree=//p' "${FM_HOME:?}/state/${target#fm-}.meta" ;;
+      *pane_tty*) if [ -f "${FM_PROC_ROOT_OVERRIDE:-/nonexistent}/1001/stat" ]; then printf '/dev/fm-view-fixture\n'; fi ;;
       *pane_current_command*)
         case "$target" in
           *dead-secondmate*) printf 'zsh\n' ;;
@@ -60,7 +73,7 @@ case "${1:-}" in
 esac
 exit 0
 SH
-  chmod +x "$fb/no-mistakes" "$fb/tmux"
+  chmod +x "$fb/no-mistakes" "$fb/tmux" "$fb/ps"
   printf '%s\n' "$fb"
 }
 
@@ -164,6 +177,8 @@ test_fixture_snapshot_json() {
   home=$(make_home fixture)
   write_fixture "$home"
   fakebin=$(make_fakebin "$home")
+  local FM_PROC_ROOT_OVERRIDE="$fakebin/proc"
+  export FM_PROC_ROOT_OVERRIDE
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --json)
   printf '%s' "$out" | jq -e . >/dev/null || fail "snapshot must be valid JSON"
   ids=$(printf '%s' "$out" | jq -r '.tasks | map(.id) | join(",")')
@@ -744,6 +759,8 @@ test_view_renders_snapshot() {
   home=$(make_home view)
   write_fixture "$home"
   fakebin=$(make_fakebin "$home")
+  local FM_PROC_ROOT_OVERRIDE="$fakebin/proc"
+  export FM_PROC_ROOT_OVERRIDE
   view=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$VIEW")
   assert_contains "$view" "| ship-task | working / pane | ship | alpha | tmux | present | https://github.com/kunchenguid/firstmate/pull/9" \
     "view should render ship row from snapshot"
@@ -829,6 +846,8 @@ test_secondmate_open_decision_survives_live_endpoint() {
     "projects=alpha"
   printf 'needs-decision [key=race]: choose ordering\n' > "$home/state/active-secondmate.status"
   fakebin=$(make_fakebin "$home")
+  local FM_PROC_ROOT_OVERRIDE="$fakebin/proc"
+  export FM_PROC_ROOT_OVERRIDE
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --json)
   printf '%s' "$out" | jq -e '
     .tasks[] | select(.id == "active-secondmate")
@@ -988,6 +1007,8 @@ EOF
     "projects=alpha"
   printf 'working: watching delegated scope\n' > "$home/state/mate.status"
   fakebin=$(make_fakebin "$home")
+  local FM_PROC_ROOT_OVERRIDE="$fakebin/proc"
+  export FM_PROC_ROOT_OVERRIDE
   PATH="$fakebin:$PATH" FM_HOME="$mate" "$ROOT/bin/fm-home-summary-refresh.sh" \
     || fail "child ledger publication failed"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)

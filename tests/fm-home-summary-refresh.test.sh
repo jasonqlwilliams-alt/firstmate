@@ -44,7 +44,8 @@ trap 'cleanup; exit 143' TERM
 command -v jq >/dev/null 2>&1 || { echo "skip: jq not found"; exit 0; }
 
 FM_TEST_REAL_DATE=$(command -v date)
-export FM_TEST_REAL_DATE
+FM_TEST_REAL_PS=$(command -v ps)
+export FM_TEST_REAL_DATE FM_TEST_REAL_PS
 cat > "$FAKEBIN/date" <<'SH'
 #!/usr/bin/env bash
 if [ "$*" = '+%s' ] && [ -n "${FM_TEST_RECEIPT_EPOCH:-}" ]; then
@@ -59,7 +60,7 @@ case "${1:-}" in
   list-windows)
     if [ -n "${FM_TEST_MATE_COMMAND:-}" ]; then
       if [ -n "${FM_TEST_MATE_WRITER:-}" ] && [ ! -f "$FM_TEST_MATE_HOME/state/home-summary.json" ]; then
-        FM_TEST_MATE_COMMAND= FM_HOME="$FM_TEST_MATE_HOME" FM_STATE_OVERRIDE="$FM_TEST_MATE_HOME/state" \
+        FM_TEST_MATE_COMMAND= FM_HOME="$FM_TEST_MATE_HOME/." FM_STATE_OVERRIDE="$FM_TEST_MATE_HOME/state" \
           FM_DATA_OVERRIDE="$FM_TEST_MATE_HOME/data" FM_CONFIG_OVERRIDE="$FM_TEST_MATE_HOME/config" \
           FM_PROJECTS_OVERRIDE="$FM_TEST_MATE_HOME/projects" FM_SNAPSHOT_NOW="$FM_TEST_MATE_NOW" \
           FM_SNAPSHOT_NOW_EPOCH="$FM_TEST_RECEIPT_EPOCH" "$FM_TEST_MATE_WRITER" || exit 1
@@ -68,14 +69,33 @@ case "${1:-}" in
     fi ;;
   display-message)
     case "${*: -1}" in
-      '#{pane_current_command}') printf '%s\n' "${FM_TEST_MATE_COMMAND:-}" ;;
+      '#{pane_current_command}')
+        if [ "${FM_TEST_MATE_ENDPOINT_DEAD:-0}" = 1 ] && [ -z "${FM_CREW_STATE_META_OVERRIDE:-}" ]; then
+          printf 'bash\n'
+        else
+          printf '%s\n' "${FM_TEST_MATE_COMMAND:-}"
+        fi ;;
       '#{pane_current_path}') printf '%s\n' "${FM_TEST_MATE_CWD:-${FM_TEST_MATE_HOME:-}}" ;;
-      '#{pane_tty}') printf '\n' ;;
+      '#{pane_tty}') [ -z "${FM_TEST_MATE_COMMAND:-}" ] || printf '/dev/fm-local-fixture\n' ;;
       *) printf '%%1\n' ;;
     esac ;;
   capture-pane) printf 'fixture pane\n> \n' ;;
 esac
 exit 0
+SH
+cat > "$FAKEBIN/ps" <<'SH'
+#!/usr/bin/env bash
+if [ "$1 ${2:-}" = '-t fm-local-fixture' ]; then
+  pid=${FM_TEST_MATE_PID:-1001}
+  if [ "${FM_TEST_MATE_ENDPOINT_DEAD:-0}" = 1 ] && [ -z "${FM_CREW_STATE_META_OVERRIDE:-}" ]; then
+    pid=1000
+  fi
+  printf '%s %s %s %s\n' "$pid" "$pid" "$pid" "$(cat "$FM_PROC_ROOT_OVERRIDE/$pid/comm")"
+elif [ "$1" = -p ] && [ -f "${FM_PROC_ROOT_OVERRIDE:-/nonexistent}/${2:-0}/cmdline" ]; then
+  tr '\0' '\n' < "$FM_PROC_ROOT_OVERRIDE/$2/cmdline"
+else
+  exec "$FM_TEST_REAL_PS" "$@"
+fi
 SH
 cat > "$FAKEBIN/no-mistakes" <<'SH'
 #!/usr/bin/env bash
@@ -85,7 +105,7 @@ if [ -n "${FM_TEST_NM_MARKER:-}" ]; then
 fi
 exit 0
 SH
-chmod +x "$FAKEBIN/date" "$FAKEBIN/tmux" "$FAKEBIN/no-mistakes"
+chmod +x "$FAKEBIN/date" "$FAKEBIN/tmux" "$FAKEBIN/ps" "$FAKEBIN/no-mistakes"
 
 mkdir -p "$HOME_DIR/state" "$HOME_DIR/data" "$HOME_DIR/config" \
   "$HOME_DIR/projects/task" "$HOME_DIR/bin"
@@ -167,14 +187,27 @@ printf '## In flight\n\n## Queued\n\n## Done\n' > "$LOCAL_MATE/data/backlog.md"
 cp "$LOCAL_MATE/data/backlog.md" "$LOCAL_PARENT/data/backlog.md"
 printf -- '- local-mate - Fixture (home: %s; scope: local fixture; projects: firstmate; added 2026-08-28)\n' \
   "$LOCAL_MATE/." > "$LOCAL_PARENT/data/secondmates.md"
+LOCAL_PROC="$TMP_ROOT/local-proc"
+fm_test_record_proc "$LOCAL_PROC" 1000 bash "$LOCAL_MATE"
+fm_test_record_proc "$LOCAL_PROC" 1001 codex-rs "$LOCAL_MATE"
+fm_test_record_proc "$LOCAL_PROC" 1002 claude "$LOCAL_MATE"
+fm_test_record_proc "$LOCAL_PROC" 1003 less "$LOCAL_MATE"
+fm_test_record_proc "$LOCAL_PROC" 1004 codex "$LOCAL_PARENT"
+fm_test_record_proc "$LOCAL_PROC" 1005 pi-signed "$LOCAL_MATE" pi
+fm_test_record_proc "$LOCAL_PROC" 1006 pi "$LOCAL_MATE" pi-signed
+fm_test_record_proc "$LOCAL_PROC" 1007 pi "$LOCAL_MATE"
 
 record_local_mate() {
   fm_write_meta "$LOCAL_PARENT/state/local-mate.meta" "window=fmtest:fm-local-mate" \
-    "kind=secondmate" "harness=codex" "$@"
+    "kind=secondmate" "harness=${FM_TEST_META_HARNESS:-codex}" "$@"
+}
+record_local_herdr_mate() {
+  fm_write_meta "$LOCAL_PARENT/state/local-mate.meta" "window=fmtest:w1:p1" \
+    "backend=herdr" "kind=secondmate" "harness=${FM_TEST_META_HARNESS:-codex}" "worktree=$LOCAL_MATE"
 }
 publish_local_parent() {  # <endpoint-command> <now> <snapshot-epoch> [receipt-epoch]
   PATH="$FAKEBIN:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$LOCAL_PARENT" FM_TEST_MATE_COMMAND="$1" \
-    FM_TEST_MATE_HOME="$LOCAL_MATE" FM_SNAPSHOT_NOW="$2" FM_SNAPSHOT_NOW_EPOCH="$3" \
+    FM_TEST_MATE_HOME="$LOCAL_MATE" FM_PROC_ROOT_OVERRIDE="$LOCAL_PROC" FM_SNAPSHOT_NOW="$2" FM_SNAPSHOT_NOW_EPOCH="$3" \
     FM_TEST_RECEIPT_EPOCH="${4:-$3}" "$WRITER"
 }
 assert_local_parent_current() {
@@ -191,11 +224,25 @@ FM_TEST_MATE_WRITER="$WRITER" FM_TEST_MATE_NOW="$NOW_ONE" \
   publish_local_parent codex 2026-08-28T09:59:59Z "$((EPOCH_ONE - 1))" "$EPOCH_ONE" \
   || fail "local parent refresh did not publish while the child refreshed"
 assert_local_parent_current
+jq -e --arg alias "$LOCAL_MATE/." '.home == $alias' "$LOCAL_MATE/state/home-summary.json" >/dev/null \
+  || fail "the writer did not publish the alias spelling under test"
 mate_state=$(PATH="$FAKEBIN:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$LOCAL_PARENT" \
-  FM_TEST_MATE_COMMAND=codex FM_TEST_MATE_HOME="$LOCAL_MATE" \
+  FM_TEST_MATE_COMMAND=codex FM_TEST_MATE_HOME="$LOCAL_MATE" FM_PROC_ROOT_OVERRIDE="$LOCAL_PROC" \
   FM_TEST_RECEIPT_EPOCH="$EPOCH_TWO" "$ROOT/bin/fm-crew-state.sh" local-mate)
 assert_contains "$mate_state" 'state: no_active_work · source: local-ledger' \
   "direct read uses the child ledger before the historical working event"
+PATH="$FAKEBIN:$PATH" FM_HOME="$LOCAL_PARENT" FM_TEST_MATE_COMMAND=codex FM_PROC_ROOT_OVERRIDE="$LOCAL_PROC" \
+  "$SNAPSHOT" --json | jq -e '
+    any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "no_active_work"
+      and .provenance.summary_source == "local-ledger")
+  ' >/dev/null || fail "fleet collection did not accept the local writer home alias"
+
+FM_TEST_MATE_ENDPOINT_DEAD=1 publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" \
+  || fail "parent refresh failed during contradictory observations"
+jq -e '(.valid | not) and .invalidity.kind == "child_current_unavailable"
+  and any(.endpoints[]; .id == "local-mate" and .state == "unknown" and .endpoint.agent_alive == "dead")' \
+  "$LOCAL_PARENT/state/home-summary.json" >/dev/null \
+  || fail "a dead endpoint observation did not invalidate the ledger-backed row"
 
 printf 'resolved [key=fixture]: decision closed\n' > "$LOCAL_PARENT/state/local-mate.status"
 for path_fields in home both; do
@@ -219,15 +266,14 @@ case "$1 $2" in
   'agent get')
     printf '{"result":{"agent":{"agent":"%s","agent_status":"idle"}}}\n' "${FM_TEST_MATE_REGISTERED_HARNESS:-codex}" ;;
   'pane process-info')
-    jq -cn --arg pane "$4" --arg name "$FM_TEST_MATE_COMMAND" '
+    jq -cn --arg pane "$4" --arg name "$FM_TEST_MATE_COMMAND" --argjson pid "${FM_TEST_MATE_PID:-1001}" '
       {result:{type:"pane_process_info",process_info:{pane_id:$pane,shell_pid:1000,
-        foreground_processes:[{pid:1001,name:$name,argv0:$name}]}}}' ;;
+        foreground_processes:[{pid:$pid,name:$name,argv0:$name}]}}}' ;;
   *) exit 1 ;;
 esac
 SH
 chmod +x "$LOCAL_HERDR_BIN/herdr"
-fm_write_meta "$LOCAL_PARENT/state/local-mate.meta" "window=fmtest:w1:p1" \
-  "backend=herdr" "kind=secondmate" "harness=codex" "worktree=$LOCAL_MATE"
+record_local_herdr_mate
 PATH="$LOCAL_HERDR_BIN:$PATH" publish_local_parent codex-rs "$NOW_TWO" "$EPOCH_TWO" \
   || fail "local parent refresh with a live Herdr mate did not publish"
 assert_local_parent_current
@@ -243,24 +289,55 @@ assert_local_parent_unverified() {
     "$LOCAL_PARENT/state/home-summary.json" >/dev/null \
     || fail "$1 vouched for the child ledger"
 }
-for command in less claude; do
-  PATH="$LOCAL_HERDR_BIN:$PATH" FM_BACKEND_HERDR_IDLE_SHELL_PROOF_POLLS=1 \
-    publish_local_parent "$command" "$NOW_TWO" "$EPOCH_TWO" || fail "Herdr parent refresh with $command did not publish"
-  assert_local_parent_unverified "Herdr $command process with a retained Codex registration"
-done
+PATH="$LOCAL_HERDR_BIN:$PATH" FM_BACKEND_HERDR_IDLE_SHELL_PROOF_POLLS=1 FM_TEST_MATE_PID=1003 \
+  publish_local_parent less "$NOW_TWO" "$EPOCH_TWO" || fail "Herdr parent refresh with a pager did not publish"
+assert_local_parent_unverified "Herdr pager with a retained Codex registration"
+PATH="$LOCAL_HERDR_BIN:$PATH" FM_BACKEND_HERDR_IDLE_SHELL_PROOF_POLLS=1 FM_TEST_MATE_PID=1002 \
+  publish_local_parent claude "$NOW_TWO" "$EPOCH_TWO" || fail "Herdr parent refresh with Claude did not publish"
+assert_local_parent_unverified "Herdr Claude process with a retained Codex registration"
 PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_REGISTERED_HARNESS=claude \
   publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" || fail "Herdr parent refresh with a foreign registration did not publish"
 assert_local_parent_unverified "Herdr Claude registration with a Codex process"
-PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_CWD="$LOCAL_PARENT" \
+PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_PID=1004 FM_BACKEND_HERDR_IDLE_SHELL_PROOF_POLLS=1 \
   publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" || fail "Herdr parent refresh with a foreign cwd did not publish"
 assert_local_parent_unverified "Herdr Codex running from a foreign home"
+cat > "$LOCAL_HERDR_BIN/pane-ps" <<'SH'
+#!/usr/bin/env bash
+case "$1" in
+  -axo) printf '1000 1 bash\n1004 1000 codex\n' ;;
+  -p) printf 'codex\n' ;;
+esac
+SH
+chmod +x "$LOCAL_HERDR_BIN/pane-ps"
+PATH="$LOCAL_HERDR_BIN:$PATH" FM_HERDR_PS_BIN="$LOCAL_HERDR_BIN/pane-ps" \
+  FM_TEST_MATE_PID=1000 FM_BACKEND_HERDR_IDLE_SHELL_PROOF_POLLS=1 \
+  publish_local_parent bash "$NOW_TWO" "$EPOCH_TWO" || fail "Herdr parent refresh with a foreign descendant did not publish"
+assert_local_parent_unverified "Herdr foreground shell at home and Codex descendant in a foreign home"
 
 record_local_mate "worktree=$LOCAL_MATE"
-publish_local_parent claude "$NOW_TWO" "$EPOCH_TWO" || fail "tmux parent refresh with Claude did not publish"
+FM_TEST_MATE_PID=1002 publish_local_parent claude "$NOW_TWO" "$EPOCH_TWO" || fail "tmux parent refresh with Claude did not publish"
 assert_local_parent_unverified "tmux Claude process in the recorded Codex window"
-FM_TEST_MATE_CWD="$LOCAL_PARENT" publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" \
+FM_TEST_MATE_PID=1004 publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" \
   || fail "tmux parent refresh with a foreign cwd did not publish"
 assert_local_parent_unverified "tmux Codex running from a foreign home"
+for backend in tmux herdr; do
+  probe_path=$PATH
+  for profile in pi pi-signed; do
+    if [ "$backend" = herdr ]; then
+      probe_path="$LOCAL_HERDR_BIN:$PATH"
+      FM_TEST_META_HARNESS="$profile" record_local_herdr_mate
+    else
+      FM_TEST_META_HARNESS="$profile" record_local_mate "worktree=$LOCAL_MATE"
+    fi
+    case "$profile" in pi) good=1005 bad=1006 ;; pi-signed) good=1006 bad=1005 ;; esac
+    for pid in "$good" "$bad" 1007; do
+      PATH="$probe_path" FM_TEST_MATE_REGISTERED_HARNESS=pi FM_TEST_MATE_PID="$pid" \
+        FM_BACKEND_HERDR_IDLE_SHELL_PROOF_POLLS=1 publish_local_parent pi "$NOW_TWO" "$EPOCH_TWO" \
+        || fail "parent refresh for $profile on $backend did not publish"
+      if [ "$pid" = "$good" ]; then assert_local_parent_current; else assert_local_parent_unverified "$profile on $backend with a mismatched or missing Pi marker"; fi
+    done
+  done
+done
 pass "local ledgers require the recorded harness and live home on Herdr and tmux"
 
 for scenario in stale future dead foreign-home foreign-worktree foreign-marker; do
@@ -268,7 +345,7 @@ for scenario in stale future dead foreign-home foreign-worktree foreign-marker; 
   case "$scenario" in
     stale) publish_local_parent codex 2026-08-28T10:10:01Z "$((EPOCH_ONE + 601))" ;;
     future) publish_local_parent codex 2026-08-28T09:59:59Z "$((EPOCH_ONE - 1))" ;;
-    dead) publish_local_parent bash "$NOW_TWO" "$EPOCH_TWO" ;;
+    dead) FM_TEST_MATE_PID=1000 publish_local_parent bash "$NOW_TWO" "$EPOCH_TWO" ;;
     foreign-home)
       record_local_mate "home=$LOCAL_PARENT" "worktree=$LOCAL_MATE"
       publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" ;;

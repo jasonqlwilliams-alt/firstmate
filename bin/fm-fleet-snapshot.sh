@@ -644,7 +644,7 @@ snapshot_task_generation_is_current() {  # <captured-meta> <id>
 prefetch_task_observations() {  # <meta> <id>
   local meta=$1 id=$2 remote_host current_file endpoint_file current_pid='' current_rc=0
   local status_log status_capture report_path report_capture
-  local kind backend target endpoint_exists=null agent_alive=not_checked generation_current=1
+  local kind='' backend target endpoint_exists=null agent_alive=not_checked generation_current=1
   remote_host=$(meta_value "$meta" remote_host)
   current_file="$SNAPSHOT_TASK_DIR/$id.json"
   endpoint_file="$SNAPSHOT_TASK_DIR/$id.endpoint"
@@ -701,6 +701,10 @@ prefetch_task_observations() {  # <meta> <id>
       > "$current_file" || current_rc=1
     endpoint_exists=null
     agent_alive=unknown
+  elif [[ "$kind" = secondmate && ( "$endpoint_exists" != true || "$agent_alive" != alive ) ]] \
+    && jq -e '.source == "local-ledger"' "$current_file" >/dev/null; then
+    jq -n '{state:"unknown",source:"none",detail:"live endpoint observation did not confirm the local ledger",raw:""}' \
+      > "$current_file" || current_rc=1
   fi
   printf 'endpoint_exists=%s\nagent_alive=%s\n' "$endpoint_exists" "$agent_alive" > "$endpoint_file" || current_rc=1
   return "$current_rc"
@@ -1446,9 +1450,9 @@ SNAPSHOT_COLLECT_DIR=
 SNAPSHOT_CACHE_AVAILABLE=0
 SNAPSHOT_COLLECTION_TIMED_OUT=0
 
-summary_file_read() {  # <file> <expected-home> <output-file>
+summary_file_read() {  # <file> <expected-home> <output-file> [local]
   local summary
-  summary=$(fm_home_summary_read "$1" "$2" 2>/dev/null) || return 1
+  summary=$(fm_home_summary_read "$1" "$2" "${4:-}" 2>/dev/null) || return 1
   printf '%s\n' "$summary" > "$3"
 }
 
@@ -1940,7 +1944,7 @@ secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
         else
           reason="structured home ledger is missing, unreadable, or invalid and no valid cached copy is available"
         fi
-      elif summary_file_read "$home/state/home-summary.json" "$home" "$summary_file"; then
+      elif summary_file_read "$home/state/home-summary.json" "$home" "$summary_file" local; then
         summary_source='local-ledger'
       elif summary_file_oversized "$home/state/home-summary.json"; then
         reason="structured home ledger exceeded byte limit"
